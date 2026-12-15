@@ -1,75 +1,75 @@
-# Đảm bảo filter order cho Custom Authentication Filter xác thực HMAC
+# Ensuring Filter Order for a Custom HMAC Authentication Filter
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong chương **Custom authentication filter**, bài **Đảm bảo filter order** tập trung vào việc sắp xếp filter xác thực tự viết trong Spring Security sao cho HTTP request được kiểm tra đúng trình tự, lỗi được chuyển thành phản hồi hợp lý và quy tắc phân quyền chỉ chạy sau khi server đã xác định danh tính client.
+In the **Custom authentication filter** chapter, the **Ensuring filter order** lesson focuses on positioning a custom-written authentication filter in Spring Security so that HTTP requests are verified in the proper sequence, errors are translated into appropriate responses, and authorization rules run only after the server has established the client's identity.
 
-Bài thuộc mô-đun `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`: thiết kế xác thực HTTP request bằng HMAC với **shared secret** và **canonical request** gồm HTTP method, URI, header và/hoặc body theo hợp đồng ký. Trong luồng này, server phải xác minh chữ ký, kiểm soát timestamp/nonce để chống replay, quản lý key rotation, xử lý các thay đổi do proxy/gateway gây ra và tách biệt **authentication** với **authorization**.
+This lesson belongs to the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module: designing HTTP request authentication using HMAC with a **shared secret** and a **canonical request** composed of HTTP method, URI, headers, and/or body per the signing contract. In this flow, the server must verify the signature, enforce timestamp/nonce anti-replay checks, manage key rotation, account for proxy/gateway modifications, and separate **authentication** from **authorization**.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt ba khái niệm thứ tự thường bị nhầm: thứ tự Servlet filter, thứ tự lựa chọn `SecurityFilterChain` và thứ tự các security filter **bên trong** chain.
-- Chọn vị trí phù hợp cho `HmacAuthenticationFilter`, giải thích vì sao `ExceptionTranslationFilter` cần bao quanh filter ném `AuthenticationException` và vì sao `AuthorizationFilter` phải chạy sau bước xác thực.
-- Sử dụng `addFilterBefore`, `addFilterAfter`, `addFilterAt` và `@Order` đúng mục đích.
-- Ngăn custom filter bị đăng ký hai lần giữa Servlet container và Spring Security.
-- Kiểm chứng thứ tự thực tế bằng test, log và các tình huống lỗi chữ ký, replay, thiếu quyền, nhiều chain và reverse proxy.
+- Distinguish three commonly confused ordering layers: Servlet filter order, `SecurityFilterChain` selection order, and security filter order **inside** a chain.
+- Choose the right position for `HmacAuthenticationFilter`, explain why `ExceptionTranslationFilter` must wrap filters throwing `AuthenticationException`, and explain why `AuthorizationFilter` must run after authentication.
+- Use `addFilterBefore`, `addFilterAfter`, `addFilterAt`, and `@Order` for their intended purposes.
+- Prevent a custom filter from being registered twice across the Servlet container and Spring Security.
+- Verify the actual order using tests, logs, and scenarios involving bad signatures, replays, missing authorities, multiple chains, and reverse proxies.
 
-**Phạm vi kỹ thuật:** ví dụ dùng Spring Security trên **Servlet/Spring MVC**, theo DSL phổ biến của Spring Security 6 với `SecurityFilterChain` bean. Với WebFlux/reactive security, cơ chế filter và API cấu hình khác; không áp dụng nguyên xi ví dụ Servlet bên dưới.
+**Technical scope:** examples use Spring Security on **Servlet/Spring MVC**, following the common Spring Security 6 DSL with `SecurityFilterChain` beans. In WebFlux/reactive security, filter mechanics and configuration APIs differ; do not copy Servlet examples verbatim.
 
-## 2. Vì sao filter order ảnh hưởng trực tiếp tới bảo mật?
+## 2. Why Does Filter Order Directly Affect Security?
 
-Giả sử hệ thống nhận `POST /integration/hmac/orders`. Client gửi `X-Client-Id`, `X-Key-Id`, `X-Timestamp`, `X-Nonce`, `X-Signature` và body của đơn hàng. Server dùng metadata đã ký để tái tạo canonical request, tìm shared secret phù hợp, tính HMAC, kiểm nonce và tạo một `Authentication` đại diện cho client đã được xác minh.
+Suppose the system receives `POST /integration/hmac/orders`. The client sends `X-Client-Id`, `X-Key-Id`, `X-Timestamp`, `X-Nonce`, `X-Signature`, and the order body. The server uses signed metadata to reconstruct the canonical request, look up the matching shared secret, compute the HMAC, check the nonce, and build an `Authentication` representing the verified client.
 
-Nếu thứ tự sai, có thể xảy ra các lỗi sau:
+If the ordering is wrong, the following bugs can happen:
 
-| Thứ tự hoặc vị trí sai | Hệ quả |
+| Wrong Order or Placement | Consequence |
 | --- | --- |
-| `AuthorizationFilter` chạy trước HMAC filter | Request chưa có principal/authorities đã xác thực; bị từ chối nhầm, hoặc rơi vào chính sách khác ngoài dự kiến. |
-| HMAC filter ném `AuthenticationException` khi đang đứng **trước** `ExceptionTranslationFilter` | Exception translation không bao quanh lỗi này; có thể thành phản hồi 500 hoặc bị xử lý không thống nhất. |
-| Servlet container tự đăng ký HMAC filter bên ngoài Spring Security | Filter có thể chạy trước chuỗi Spring Security, không nhận đúng security context và error handler. |
-| Một chain khác khớp `/integration/hmac/**` sớm hơn chain HMAC | HMAC filter của chain dự định có thể không được gọi; endpoint được bảo vệ bằng chain không phù hợp. |
-| HMAC filter chạy trước lớp xử lý body cần thiết, nhưng đọc hết input stream | Filter sau hoặc controller có thể không đọc lại được body; chữ ký/body nghiệp vụ không khớp. |
-| Một cơ chế xác thực khác tự ghi đè security context sau HMAC | Principal được downstream dùng có thể khác client đã xác minh HMAC. |
+| `AuthorizationFilter` runs before the HMAC filter | Request lacks verified principal/authorities; wrongly rejected, or falls under an unintended policy. |
+| HMAC filter throws `AuthenticationException` while sitting **before** `ExceptionTranslationFilter` | Exception translation does not wrap this error; may turn into a 500 response or inconsistent error handling. |
+| Servlet container auto-registers the HMAC filter outside Spring Security | Filter may run ahead of the Spring Security chain without proper security context and error handling. |
+| Another chain matches `/integration/hmac/**` earlier than the HMAC chain | The intended chain's HMAC filter may never be invoked; endpoint becomes protected by the wrong chain. |
+| HMAC filter runs ahead of needed body processing and exhausts the input stream | Downstream filters or controller cannot re-read the body; signature/business body mismatch. |
+| Another authentication mechanism overwrites the security context after HMAC | The principal seen downstream may differ from the HMAC-verified client. |
 
-Tính an toàn cần được kiểm chứng trên **đường đi thực tế của request**, không chỉ nhìn vào tên lớp filter hay một annotation.
+Security must be verified along the **actual request path**, not merely by inspecting filter class names or a single annotation.
 
-## 3. Ba lớp thứ tự phải phân biệt
+## 3. Three Ordering Layers to Distinguish
 
-### 3.1. Servlet container filter order
+### 3.1. Servlet Container Filter Order
 
-Servlet container gọi các `Filter` đã được đăng ký ở tầng web. Spring Security thường tham gia thông qua một `DelegatingFilterProxy` trỏ đến bean `springSecurityFilterChain` (thực chất thường là `FilterChainProxy`).
+The Servlet container invokes `Filter` instances registered at the web layer. Spring Security typically participates through a `DelegatingFilterProxy` pointing to the `springSecurityFilterChain` bean (in practice usually `FilterChainProxy`).
 
-Nếu tự đánh dấu `@Component` trên một lớp vừa `implements Filter` / `extends OncePerRequestFilter`, Spring Boot có thể đăng ký nó như **Servlet filter độc lập**. Khi ấy, filter có thể chạy bên ngoài SecurityFilterChain, bất chấp bạn đã thêm nó bằng `http.addFilterBefore(...)`.
+If you put `@Component` on a class that `implements Filter` or `extends OncePerRequestFilter`, Spring Boot may register it as a **standalone Servlet filter**. It can then execute outside `SecurityFilterChain`, even if you also added it with `http.addFilterBefore(...)`.
 
-> `@Order` trên một Servlet filter/`FilterRegistrationBean` điều khiển thứ tự **đăng ký Servlet filters**, chứ không thay thế thứ tự filter trong `HttpSecurity`.
+> `@Order` on a Servlet filter/`FilterRegistrationBean` controls the registration order of **Servlet filters**, and does not replace filter ordering inside `HttpSecurity`.
 
-### 3.2. Thứ tự lựa chọn `SecurityFilterChain`
+### 3.2. `SecurityFilterChain` Selection Order
 
-`FilterChainProxy` duyệt các `SecurityFilterChain` theo thứ tự ưu tiên và chọn **chain đầu tiên khớp** request. Cấu hình `securityMatcher(...)` xác định request nào thuộc chain; `@Order(1)`, `@Order(2)` trên các bean chain xác định độ ưu tiên giữa các chain.
+`FilterChainProxy` iterates through `SecurityFilterChain` beans in priority order and picks the **first matching** chain for the request. `securityMatcher(...)` defines which requests belong to a chain; `@Order(1)`, `@Order(2)` on chain beans define priority among chains.
 
-Ví dụ:
+For example:
 
-- Chain có `@Order(1)` và `securityMatcher("/integration/hmac/**")` được chọn cho endpoint HMAC.
-- Chain có `@Order(2)` và matcher mặc định xử lý các request còn lại.
+- A chain with `@Order(1)` and `securityMatcher("/integration/hmac/**")` is selected for HMAC endpoints.
+- A chain with `@Order(2)` and a default matcher handles remaining requests.
 
-Nếu chain ưu tiên cao lại có `securityMatcher("/**")`, nó khớp cả API HMAC và có thể khiến chain HMAC phía sau **không bao giờ được chọn**.
+If a higher-priority chain has `securityMatcher("/**")`, it matches the HMAC API too and can prevent the downstream HMAC chain from **ever being selected**.
 
-**Lưu ý:** `requestMatchers(...)` trong `authorizeHttpRequests(...)` chỉ chọn **chính sách phân quyền** sau khi chain đã được chọn; nó không thêm filter mới và không chuyển request sang chain khác.
+**Note:** `requestMatchers(...)` inside `authorizeHttpRequests(...)` only selects **authorization rules** after a chain has been chosen; it does not add new filters or route the request to another chain.
 
-### 3.3. Thứ tự các filter trong một `SecurityFilterChain`
+### 3.3. Order of Filters Inside a `SecurityFilterChain`
 
-Các security filter thực thi theo thứ tự nội bộ do Spring Security xác định. Các filter quan trọng cho bài này gồm:
+Security filters execute in an internal order defined by Spring Security. Key filters relevant to this lesson include:
 
-| Filter | Vai trò liên quan |
+| Filter | Relevant Role |
 | --- | --- |
-| `SecurityContextHolderFilter` | Chuẩn bị security context của request và dọn dẹp theo vòng đời xử lý. |
-| Các filter xác thực được bật, chẳng hạn Basic/Bearer | Có thể xác định principal theo cơ chế xác thực khác; cần thiết kế rõ nếu chain đồng thời hỗ trợ nhiều cơ chế. |
-| `AnonymousAuthenticationFilter` | Cung cấp anonymous authentication khi chưa có authentication thực sự. |
-| `ExceptionTranslationFilter` | Bắt `AuthenticationException` và `AccessDeniedException` từ phần chain chạy sau nó để ủy quyền cho entry point/handler. |
-| **`HmacAuthenticationFilter` (custom)** | Xác minh HMAC, freshness, nonce, key; tạo authentication đã xác thực. |
-| `AuthorizationFilter` | Kiểm tra principal/authorities theo quy tắc truy cập đã cấu hình. |
+| `SecurityContextHolderFilter` | Prepares the request's security context and cleans up per processing lifecycle. |
+| Enabled authentication filters, e.g. Basic/Bearer | May establish a principal under another scheme; design clearly if a chain supports multiple schemes simultaneously. |
+| `AnonymousAuthenticationFilter` | Supplies an anonymous authentication when no real authentication is present. |
+| `ExceptionTranslationFilter` | Catches `AuthenticationException` and `AccessDeniedException` from downstream parts of the chain and delegates to entry point/handlers. |
+| **`HmacAuthenticationFilter` (custom)** | Verifies HMAC, freshness, nonce, and key; builds an authenticated `Authentication`. |
+| `AuthorizationFilter` | Checks principal/authorities against configured access rules. |
 
-Một **đích thiết kế hợp lý** đối với API chỉ dùng HMAC là:
+A **sensible target design** for an HMAC-only API is:
 
 ```text
 ... SecurityContextHolderFilter
@@ -85,55 +85,55 @@ Một **đích thiết kế hợp lý** đối với API chỉ dùng HMAC là:
     DispatcherServlet / Controller
 ```
 
-Đây là sơ đồ rút gọn, không phải danh sách đầy đủ mọi filter mặc định. Từng chain có thể bao gồm thêm CORS, CSRF, headers, session, logout hoặc filter nghiệp vụ khác. Thứ tự cụ thể cần đọc từ chain **đang chạy**.
+This is a simplified diagram, not an exhaustive list of every default filter. Individual chains may also include CORS, CSRF, headers, session, logout, or other business filters. Inspect the actual order from the **running** chain.
 
-## 4. Chọn vị trí cho HMAC filter và hiểu ranh giới xử lý lỗi
+## 4. Choosing the HMAC Filter Position and Understanding Error Boundaries
 
-`ExceptionTranslationFilter` hoạt động theo mẫu bao quanh: nó gọi `filterChain.doFilter(...)` cho các filter **ở phía sau** rồi bắt những security exception phù hợp từ phần xử lý đó. Do vậy, với HMAC verifier có thể ném `BadCredentialsException` hoặc `AuthenticationException`, hãy bố trí:
+`ExceptionTranslationFilter` works as a wrapper: it calls `filterChain.doFilter(...)` for **downstream** filters and catches matching security exceptions thrown during that execution. Therefore, when an HMAC verifier may throw `BadCredentialsException` or `AuthenticationException`, arrange:
 
 ```text
 ExceptionTranslationFilter  <  HmacAuthenticationFilter  <  AuthorizationFilter
 ```
 
-Dấu `<` ở đây có nghĩa là **chạy trước**, không phải toán tử của API.
+Here `<` means **runs before**, not an API operator.
 
-Luồng thành công và thất bại:
+Success and failure flows:
 
 ```mermaid
 flowchart TD
-    R["POST /integration/hmac/orders"] --> S["FilterChainProxy chọn chain khớp đầu tiên"]
-    S --> C["SecurityContextHolderFilter và các filter trước đó"]
-    C --> E["ExceptionTranslationFilter bao quanh phần downstream"]
+    R["POST /integration/hmac/orders"] --> S["FilterChainProxy selects first matching chain"]
+    S --> C["SecurityContextHolderFilter and preceding filters"]
+    C --> E["ExceptionTranslationFilter wraps downstream execution"]
     E --> H["HmacAuthenticationFilter"]
-    H --> V{"HMAC + timestamp + nonce + key hợp lệ?"}
-    V -->|Không| X["AuthenticationException"]
+    H --> V{"HMAC + timestamp + nonce + key valid?"}
+    V -->|No| X["AuthenticationException"]
     X --> EP["AuthenticationEntryPoint: 401"]
-    V -->|Có| CTX["Đặt Authentication đã xác thực vào SecurityContext"]
+    V -->|Yes| CTX["Set authenticated Authentication in SecurityContext"]
     CTX --> A["AuthorizationFilter"]
-    A --> P{"Đủ authority cho endpoint?"}
-    P -->|Không| D["AccessDeniedException"]
+    A --> P{"Sufficient authority for endpoint?"}
+    P -->|No| D["AccessDeniedException"]
     D --> AH["AccessDeniedHandler: 403"]
-    P -->|Có| B["Controller xử lý nghiệp vụ"]
+    P -->|Yes| B["Controller processes business logic"]
 ```
 
-Hai nhánh lỗi trong sơ đồ được `ExceptionTranslationFilter` chuyển đến handler tương ứng. Trên một request thiếu xác thực/anonymous bị từ chối quyền, Spring Security thường khởi động `AuthenticationEntryPoint`; bảng `401`/`403` dưới đây giả định principal HMAC đã xác thực khi xét lỗi thiếu authority.
+Both error branches in the diagram are routed by `ExceptionTranslationFilter` to their corresponding handlers. On an unauthenticated/anonymous request denied access, Spring Security typically invokes `AuthenticationEntryPoint`; the `401`/`403` table below assumes an already-authenticated HMAC principal when evaluating missing-authority errors.
 
-| Trạng thái request | Nơi phát hiện | Kết quả mong đợi |
+| Request State | Detection Point | Expected Result |
 | --- | --- | --- |
-| Thiếu chữ ký, chữ ký sai, timestamp quá hạn, nonce lặp | HMAC filter/verifier | `401 Unauthorized` |
-| Chữ ký hợp lệ, client chưa có quyền `orders:write` | AuthorizationFilter | `403 Forbidden` |
-| Chữ ký hợp lệ, client có `orders:write` | Controller | Phản hồi nghiệp vụ, ví dụ `201 Created` |
-| Body quá giới hạn đã công bố | Tầng giới hạn body | `413 Content Too Large` |
-| Kho chống replay gặp sự cố | HMAC verifier / tầng hạ tầng | Fail closed; có thể dùng `503 Service Unavailable` theo chính sách lỗi của API |
+| Missing signature, bad signature, expired timestamp, replayed nonce | HMAC filter/verifier | `401 Unauthorized` |
+| Valid signature, client lacks `orders:write` authority | AuthorizationFilter | `403 Forbidden` |
+| Valid signature, client has `orders:write` | Controller | Business response, e.g. `201 Created` |
+| Body exceeds advertised limit | Body limit layer | `413 Content Too Large` |
+| Anti-replay store outage | HMAC verifier / infrastructure layer | Fail closed; may use `503 Service Unavailable` per API error policy |
 
-Chú ý hai vấn đề độc lập:
+Note two independent concerns:
 
-1. **HMAC thành công** chỉ chứng minh phía gửi biết shared secret và request chưa bị sửa đổi trong phạm vi các trường đã ký; xác thực còn phải ràng buộc đúng credential/client và chống replay.
-2. **Phân quyền** đọc principal và authorities do server tin cậy tạo ra; client không được tự quyết định authorities bằng một header chưa được kiểm chứng.
+1. **HMAC success** only proves the sender holds the shared secret and the request was not altered within signed fields; authentication must still bind the right credential/client and prevent replay.
+2. **Authorization** reads the server-trusted principal and authorities; the client must never dictate authorities via an unverified header.
 
-## 5. Cấu hình `SecurityFilterChain` có kiểm soát thứ tự
+## 5. Configuring `SecurityFilterChain` with Controlled Ordering
 
-Đoạn mã sau minh họa một chain riêng cho API HMAC. Các lớp `HmacVerifier` và `HmacAuthenticationFilter` là phần ứng dụng tự triển khai. Không có filter HMAC tích hợp sẵn chỉ bằng một dòng cấu hình Spring Security.
+The code below illustrates a dedicated chain for an HMAC API. `HmacVerifier` and `HmacAuthenticationFilter` are implemented by the application. There is no built-in HMAC filter enabled by a single Spring Security configuration line.
 
 ```java
 @Configuration
@@ -147,12 +147,12 @@ public class HmacSecurityConfig {
             HmacVerifier verifier) throws Exception {
 
         http
-            // Chọn chain dành riêng cho API HMAC.
+            // Select dedicated chain for HMAC API.
             .securityMatcher("/integration/hmac/**")
             .sessionManagement(session -> session
                 .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            // Chỉ dùng cho API máy-gọi-máy không dựa vào
-            // cookie/session browser để xác thực thao tác.
+            // Use only for machine-to-machine APIs not relying on
+            // browser cookies/sessions to authenticate actions.
             .csrf(AbstractHttpConfigurer::disable)
             .httpBasic(AbstractHttpConfigurer::disable)
             .formLogin(AbstractHttpConfigurer::disable)
@@ -169,8 +169,8 @@ public class HmacSecurityConfig {
                     "/integration/hmac/orders"
                 ).hasAuthority("orders:write")
                 .anyRequest().authenticated())
-            // Anchor sau ExceptionTranslationFilter
-            // và trước AuthorizationFilter.
+            // Anchor after ExceptionTranslationFilter
+            // and before AuthorizationFilter.
             .addFilterBefore(
                 new HmacAuthenticationFilter(verifier),
                 AuthorizationFilter.class
@@ -183,7 +183,7 @@ public class HmacSecurityConfig {
     @Order(2)
     SecurityFilterChain fallbackChain(HttpSecurity http)
             throws Exception {
-        // Minh họa fail closed cho request không thuộc API HMAC.
+        // Illustrates fail-closed for requests outside HMAC API.
         return http
             .authorizeHttpRequests(auth -> auth
                 .anyRequest().denyAll())
@@ -192,32 +192,32 @@ public class HmacSecurityConfig {
 }
 ```
 
-Các điểm cần giải thích:
+Key points to note:
 
-- `@Order(1)`, `@Order(2)` chỉ sắp xếp **hai `SecurityFilterChain` bean**.
-- `securityMatcher("/integration/hmac/**")` giới hạn phạm vi request có thể vào chain HMAC.
-- `addFilterBefore(custom, AuthorizationFilter.class)` chỉ định thứ tự **bên trong chain HMAC**. Trong cấu hình chuẩn có `ExceptionTranslationFilter` trước `AuthorizationFilter`, custom filter này cũng đứng sau `ExceptionTranslationFilter`.
-- `exceptionHandling(...)` thiết lập đường trả về `401` và `403` khi exception được bộ dịch lỗi bắt và phân loại theo trạng thái xác thực.
-- `STATELESS` tránh phụ thuộc HTTP session để duy trì danh tính giữa các request. CSRF chỉ được vô hiệu hóa trong chain API máy-gọi-máy đã xác định rõ; nếu dùng cookie xác thực trình duyệt cần đánh giá lại.
-- Fallback chain `denyAll()` chỉ là lựa chọn minh họa nhằm biểu diễn phân vùng chain. Ứng dụng có web UI/OAuth2 hoặc endpoints khác phải thay bằng policy phù hợp nhưng vẫn giữ quy tắc **first matching chain**.
+- `@Order(1)` and `@Order(2)` order only the **two `SecurityFilterChain` beans**.
+- `securityMatcher("/integration/hmac/**")` restricts which requests can enter the HMAC chain.
+- `addFilterBefore(custom, AuthorizationFilter.class)` sets the order **inside the HMAC chain**. Since standard configurations place `ExceptionTranslationFilter` before `AuthorizationFilter`, this custom filter also sits after `ExceptionTranslationFilter`.
+- `exceptionHandling(...)` configures `401` and `403` handling when exceptions are caught by the translator and classified by authentication state.
+- `STATELESS` avoids relying on HTTP sessions to maintain identity across requests. CSRF is disabled only in a clearly scoped machine-to-machine API chain; if browser cookie authentication is used, re-evaluate CSRF.
+- The `denyAll()` fallback chain is merely illustrative to show chain partitioning. Applications with web UIs, OAuth2, or other endpoints must replace it with appropriate policies while preserving the **first matching chain** rule.
 
-Các import quan trọng trong ví dụ là `org.springframework.security.web.access.intercept.AuthorizationFilter`, `org.springframework.security.config.annotation.web.builders.HttpSecurity`, `org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer`, `org.springframework.security.config.http.SessionCreationPolicy` và `jakarta.servlet.http.HttpServletResponse`.
+Key imports in the example are `org.springframework.security.web.access.intercept.AuthorizationFilter`, `org.springframework.security.config.annotation.web.builders.HttpSecurity`, `org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer`, `org.springframework.security.config.http.SessionCreationPolicy`, and `jakarta.servlet.http.HttpServletResponse`.
 
-### Vì sao không đặt HMAC filter trước `UsernamePasswordAuthenticationFilter` theo thói quen?
+### Why Not Place the HMAC Filter Before `UsernamePasswordAuthenticationFilter` Out of Habit?
 
-Nhiều ví dụ custom filter trên Internet dùng:
+Many custom filter examples on the Internet use:
 
 ```java
 http.addFilterBefore(customFilter, UsernamePasswordAuthenticationFilter.class);
 ```
 
-Vị trí này không bảo đảm `ExceptionTranslationFilter` đứng trước custom filter. Nếu custom filter **tự ném** `AuthenticationException`, `ExceptionTranslationFilter` phía sau sẽ không bao quanh exception. Vì vậy “đặt trước UsernamePasswordAuthenticationFilter” không tự động là đáp án đúng cho filter HMAC tự xác minh và chủ động báo lỗi.
+This position does not guarantee `ExceptionTranslationFilter` sits ahead of the custom filter. If the custom filter **throws** `AuthenticationException` itself, a downstream `ExceptionTranslationFilter` will not wrap that exception. Hence "before UsernamePasswordAuthenticationFilter" is not automatically the right answer for an HMAC filter that verifies and throws errors on its own.
 
-Nếu kiến trúc buộc custom filter phải chạy trước `ExceptionTranslationFilter`, filter cần **tự bắt** lỗi xác thực ở vị trí đó, gọi `AuthenticationEntryPoint` một cách nhất quán và kết thúc request. Không vừa gửi response vừa ném lại exception gây hai lần xử lý.
+If the architecture forces the custom filter to run before `ExceptionTranslationFilter`, the filter must **catch** authentication failures at that point, invoke `AuthenticationEntryPoint` consistently, and terminate the request. Never both write a response and rethrow an exception, which causes double handling.
 
-## 6. Triển khai trách nhiệm filter theo đúng thứ tự nội bộ
+## 6. Implementing Filter Responsibilities in the Right Internal Order
 
-Ví dụ dưới đây chủ yếu làm rõ chỗ thiết lập `SecurityContext`. `ReplayableRequest`, `HmacVerifier` và phần đọc body có giới hạn là các thành phần **do ứng dụng tự viết**; muốn chạy cần triển khai và kiểm thử các lớp này.
+The example below mainly clarifies where `SecurityContext` is set. `ReplayableRequest`, `HmacVerifier`, and bounded body reading are components **written by the application**; running this requires implementing and testing those classes.
 
 ```java
 public final class HmacAuthenticationFilter
@@ -236,14 +236,14 @@ public final class HmacAuthenticationFilter
             FilterChain chain)
             throws ServletException, IOException {
 
-        // Wrapper tự viết để tính digest body theo byte gốc,
-        // giới hạn payload và cho controller đọc lại được body.
+        // Custom wrapper to compute body digest from raw bytes,
+        // bound payload size, and allow controller to re-read the body.
         HttpServletRequest wrapped =
             ReplayableRequest.wrapWithLimit(request, 1024 * 1024);
 
-        // Phải xác minh: canonical request, HMAC, timestamp,
-        // nonce/replay, trạng thái key, ràng buộc client/tenant.
-        // Chỉ trả token "authenticated" nếu mọi bước đều đạt.
+        // Must verify: canonical request, HMAC, timestamp,
+        // nonce/replay, key status, client/tenant binding.
+        // Only return an "authenticated" token if all checks pass.
         Authentication result = verifier.authenticate(wrapped);
 
         if (result == null || !result.isAuthenticated()) {
@@ -261,39 +261,39 @@ public final class HmacAuthenticationFilter
 }
 ```
 
-Với cách đặt filter đã chọn, `ExceptionTranslationFilter` có thể xử lý `AuthenticationException` từ `verifier.authenticate(...)`. Spring Security chịu trách nhiệm dọn `SecurityContextHolder` theo vòng đời request; không giữ principal trong biến `static` hay `ThreadLocal` do ứng dụng tự quản lý. Nếu ứng dụng sử dụng async dispatch, cần đánh giá cách truyền context qua luồng thực thi khác.
+With the chosen filter placement, `ExceptionTranslationFilter` can handle `AuthenticationException` thrown by `verifier.authenticate(...)`. Spring Security is responsible for clearing `SecurityContextHolder` per request lifecycle; do not retain principals in `static` variables or application-managed `ThreadLocal`s. If the application uses async dispatches, evaluate context propagation across execution threads.
 
-Thứ tự nghiệp vụ **bên trong** verifier cũng quan trọng:
+Business ordering **inside** the verifier also matters:
 
-1. **Kiểm tra dữ liệu đầu vào**: đủ header, độ dài hợp lệ, key ID và timestamp đúng định dạng; từ chối header lặp/mơ hồ theo hợp đồng.
-2. **Tra credential**: ánh xạ key ID về đúng client/tenant theo nguồn tin cậy của server, kiểm trạng thái key (`ACTIVE`, `VERIFY_ONLY`, `REVOKED`) và khoảng hiệu lực.
-3. **Kiểm tra timestamp**: ràng buộc cửa sổ thời gian và độ lệch đồng hồ theo UTC, từ chối timestamp quá cũ hoặc quá xa tương lai.
-4. **Dựng canonical bytes**: method, raw/normalized URI/query, header được ký, body hoặc body digest theo **cùng một đặc tả** của client và server. Dùng byte UTF-8/byte body đúng hợp đồng, không ngầm parse rồi serialize lại JSON.
-5. **Kiểm MAC**: tính HMAC-SHA256 với secret tương ứng, decode chữ ký đúng định dạng, so sánh byte phù hợp để tránh rò rỉ thời gian, chẳng hạn `MessageDigest.isEqual`.
-6. **Đánh dấu nonce nguyên tử**: chỉ sau chữ ký hợp lệ, ghi khóa replay gồm client/tenant + key ID + nonce vào kho dùng chung bằng thao tác atomic insert-if-absent, có TTL bao phủ cửa sổ hợp lệ. Nếu nonce đã có thì từ chối.
-7. **Cấp principal và authorities**: suy từ thông tin server đã xác minh, tránh tin quyền do client gửi. Chỉ đến đây mới trả về `Authentication` đã xác thực.
+1. **Validate inputs**: required headers present, valid lengths, well-formed key ID and timestamp; reject duplicate/ambiguous headers per contract.
+2. **Look up credential**: map key ID to the right client/tenant from a trusted server-side source, checking key state (`ACTIVE`, `VERIFY_ONLY`, `REVOKED`) and validity window.
+3. **Validate timestamp**: enforce time window and clock skew in UTC, rejecting timestamps too old or too far in the future.
+4. **Construct canonical bytes**: method, raw/normalized URI/query, signed headers, and body or body digest per the **same specification** on client and server. Use UTF-8 bytes/raw body bytes per contract, never silently parsing and re-serializing JSON.
+5. **Verify MAC**: compute HMAC-SHA256 with the corresponding secret, decode the signature strictly in the expected format, and compare bytes safely against timing leaks, such as via `MessageDigest.isEqual`.
+6. **Atomically mark nonce**: only after a valid signature, record a replay key containing client/tenant + key ID + nonce in a shared store via an atomic insert-if-absent operation with a TTL covering the validity window. Reject if the nonce already exists.
+7. **Grant principal and authorities**: derive from server-verified data, avoiding trusting client-supplied permissions. Only at this point return an authenticated `Authentication`.
 
-Không lưu nonce chỉ trong RAM một node khi load balancer có nhiều backend. Với Redis có thể dùng phép tương đương `SET replay:<scope>:<key-id>:<nonce> 1 NX PX <ttl>`. Khi kho replay lỗi, API đòi hỏi bảo vệ chống replay nên từ chối request theo chính sách **fail closed**.
+Do not store nonces solely in a single node's RAM when a load balancer fronts multiple backend instances. With Redis, an equivalent such as `SET replay:<scope>:<key-id>:<nonce> 1 NX PX <ttl>` can be used. When the replay store fails, an API requiring anti-replay protection must reject requests under a **fail-closed** policy.
 
-Với body lớn, streaming hoặc file upload, yêu cầu đọc lại toàn bộ body trong RAM có thể không phù hợp. Cần giới hạn kích thước và dùng chiến lược hash, buffer hay lưu tạm riêng, không đánh đổi an toàn vì muốn đặt filter sớm. `ContentCachingRequestWrapper` không tự biến một body đã bị đọc hết thành input stream có thể đọc lại; phải hiểu cách wrapper hoạt động.
+For large bodies, streaming, or file uploads, buffering the entire body in RAM may be unsuitable. Enforce size limits and use a dedicated hashing, buffering, or temporary-storage strategy rather than compromising safety just to keep the filter early. `ContentCachingRequestWrapper` does not turn an already-consumed body into a re-readable input stream; understand how the wrapper works.
 
-## 7. Hiểu chính xác `addFilterBefore`, `addFilterAfter` và `addFilterAt`
+## 7. Understanding `addFilterBefore`, `addFilterAfter`, and `addFilterAt` Precisely
 
-| API | Ý nghĩa | Khi nào dùng trong bài này |
+| API | Meaning | When to Use in This Lesson |
 | --- | --- | --- |
-| `http.addFilterBefore(hmac, AuthorizationFilter.class)` | Xếp HMAC ngay trước vị trí của filter làm mốc trong bảng thứ tự security filter. | Cách minh họa ưu tiên khi muốn HMAC chạy sau exception translation và trước phân quyền. |
-| `http.addFilterAfter(hmac, ExceptionTranslationFilter.class)` | Xếp HMAC ngay sau vị trí của `ExceptionTranslationFilter`. | Cũng có thể phù hợp, **nếu kiểm chứng** nó còn đứng trước `AuthorizationFilter` trong chain cụ thể. |
-| `http.addFilterAt(hmac, SomeKnownFilter.class)` | Xếp custom filter vào cùng vị trí thứ tự với một loại filter đã biết. | Tránh dùng khi không chủ đích thay thế cơ chế tương đương; nhiều filter cùng vị trí không có quan hệ trước/sau được bảo đảm. |
-| `@Order` trên bean `SecurityFilterChain` | Sắp thứ tự **các chain** để chọn chain khớp đầu tiên. | Quy định chain HMAC có ưu tiên cao hơn chain fallback. |
-| `@Order`/`FilterRegistrationBean#setOrder` ở Servlet layer | Sắp thứ tự Servlet filters do container gọi. | Không dùng để sắp xếp vị trí một filter trong `HttpSecurity`. |
+| `http.addFilterBefore(hmac, AuthorizationFilter.class)` | Places HMAC immediately before the anchor filter's registered slot in the security filter order table. | Preferred illustrative approach when HMAC should run after exception translation and before authorization. |
+| `http.addFilterAfter(hmac, ExceptionTranslationFilter.class)` | Places HMAC immediately after `ExceptionTranslationFilter`'s slot. | Also suitable, **if verified** that it still sits before `AuthorizationFilter` in the specific chain. |
+| `http.addFilterAt(hmac, SomeKnownFilter.class)` | Places custom filter at the same order slot as a known filter type. | Avoid unless intentionally replacing an equivalent mechanism; multiple filters at the same slot have no guaranteed before/after ordering. |
+| `@Order` on a `SecurityFilterChain` bean | Orders **chains** to select the first match. | Gives the HMAC chain higher priority than the fallback chain. |
+| `@Order`/`FilterRegistrationBean#setOrder` at Servlet layer | Orders Servlet filters invoked by the container. | Do not use to order a filter inside `HttpSecurity`. |
 
-`addFilterBefore/After` làm việc theo **vị trí thứ tự đã đăng ký của loại filter làm mốc**; không nên suy luận rằng filter làm mốc nhất thiết đang bật trong tất cả chain. Kiểm chứng danh sách filter **thực tế** khi có nhiều cấu hình, starter hoặc thư viện can thiệp.
+`addFilterBefore/After` operates against the **registered order slot of the anchor filter class**; do not assume the anchor filter is necessarily enabled in every chain. Verify the **actual** runtime filter list when multiple configurations, starters, or libraries interact.
 
-Nếu đồng thời bật Basic, Bearer token hoặc custom authentication khác trong **cùng một chain**, phải định nghĩa rõ ai có quyền xác thực endpoint nào. Khi chỉ có HMAC, cấu hình tắt các cơ chế không dùng trong chain giảm khả năng một request vô tình được xác thực qua đường khác.
+If Basic, Bearer token, or another custom authentication mechanism is enabled simultaneously in the **same chain**, explicitly define which mechanism handles which endpoints. When using HMAC only, disabling unused mechanisms in the chain reduces the risk of a request accidentally authenticating via another path.
 
-## 8. Ngăn double registration của custom filter
+## 8. Preventing Double Registration of the Custom Filter
 
-Một lỗi phổ biến trong Spring Boot là khai báo:
+A common mistake in Spring Boot is declaring:
 
 ```java
 @Component
@@ -302,19 +302,19 @@ public class HmacAuthenticationFilter extends OncePerRequestFilter {
 }
 ```
 
-sau đó thêm chính bean đó vào `HttpSecurity`:
+and then adding that same bean to `HttpSecurity`:
 
 ```java
 http.addFilterBefore(hmacFilter, AuthorizationFilter.class);
 ```
 
-Boot có thể tự đăng ký `Filter` bean ở Servlet container. Kết quả là cùng một filter được container gọi ngoài chain và được tham chiếu bên trong Spring Security. `OncePerRequestFilter` chỉ ngăn một số lần chạy lặp trên cùng request/dispatch; nó **không sửa được sai thứ tự tầng đăng ký**. Thậm chí khi marker “already filtered” làm phương thức `doFilterInternal` chỉ chạy một lần, lần chạy đó có thể diễn ra ở vị trí bên ngoài security chain.
+Boot may auto-register the `Filter` bean in the Servlet container. As a result, the same filter is invoked by the container outside the chain and referenced inside Spring Security. `OncePerRequestFilter` only prevents certain repeated runs within the same request/dispatch; it **cannot fix registration at the wrong layer**. Even when the "already filtered" marker causes `doFilterInternal` to run only once, that single execution may happen outside the security chain.
 
-Có hai cách kiểm soát rõ ràng:
+There are two clear ways to control this:
 
-**Cách A – tạo filter trực tiếp trong chain.** Dùng `new HmacAuthenticationFilter(verifier)` như cấu hình ở mục 5; filter này không tự trở thành Servlet filter bean do component scanning.
+**Approach A – instantiate the filter directly inside the chain.** Use `new HmacAuthenticationFilter(verifier)` as in Section 5's configuration; this filter will not become a Servlet filter bean via component scanning.
 
-**Cách B – giữ filter là bean để inject nhưng vô hiệu hóa đăng ký Servlet container.** Ví dụ:
+**Approach B – keep the filter as a bean for injection, but disable Servlet container registration.** For example:
 
 ```java
 @Bean
@@ -327,34 +327,34 @@ FilterRegistrationBean<HmacAuthenticationFilter> hmacServletRegistration(
 }
 ```
 
-Khi chọn cách B, chỉ add bean vào đúng `SecurityFilterChain` và kiểm tra đường đi thực tế. Không áp dụng đồng thời cách A và B mà tạo ra hai instance HMAC không chủ ý.
+When choosing Approach B, add the bean only to the intended `SecurityFilterChain` and test the actual execution path. Do not mix Approach A and B in a way that creates two unintended HMAC filter instances.
 
-## 9. Bảo đảm đúng thứ tự khi dùng nhiều `SecurityFilterChain`
+## 9. Ensuring Correct Order Across Multiple `SecurityFilterChain`s
 
-Đường dẫn `/integration/hmac/orders` có thể đồng thời khớp `/integration/**`, `/integration/hmac/**` và `/**`. Spring Security chỉ chạy filter của **chain đầu tiên khớp**, nên cần đảm bảo:
+The path `/integration/hmac/orders` may simultaneously match `/integration/**`, `/integration/hmac/**`, and `/**`. Spring Security runs only the filters of the **first matching chain**, so ensure:
 
-- Chain HMAC có `securityMatcher` đủ hẹp, đúng endpoint cần ký.
-- `@Order` của chain HMAC đứng trước các chain có matcher rộng hơn.
-- Một endpoint HMAC không lọt vào fallback hoặc chain có `permitAll` khi chain HMAC bị bỏ qua.
-- Một request bình thường ngoài vùng HMAC không bị HMAC filter xử lý nhầm, trừ khi đây là hợp đồng cố ý.
-- Thêm, xóa hoặc thay đổi một chain khác luôn đi kèm test đường dẫn chồng lấn.
+- The HMAC chain has a sufficiently narrow `securityMatcher` covering the exact endpoints requiring signatures.
+- The HMAC chain's `@Order` precedes chains with broader matchers.
+- An HMAC endpoint cannot fall into a fallback or `permitAll` chain when the HMAC chain is bypassed.
+- Normal requests outside the HMAC area are not mistakenly processed by the HMAC filter unless that is an intentional contract.
+- Adding, removing, or modifying another chain is always accompanied by tests for overlapping paths.
 
-Ví dụ đường đi:
+Example routing:
 
-| Request | Chain được kỳ vọng | Cách xác thực |
+| Request | Expected Chain | Authentication Method |
 | --- | --- | --- |
-| `POST /integration/hmac/orders` | HMAC chain, `@Order(1)` | HMAC có timestamp và nonce |
-| `GET /integration/hmac/status` | HMAC chain, `@Order(1)` | HMAC (trừ khi thiết kế route và policy riêng) |
-| `GET /public/info` | Fallback/chain công khai được cấu hình phù hợp | Theo policy riêng của endpoint |
-| `POST /integration/other/orders` | Chain khác hoặc fallback | Không tự nhiên đi qua HMAC chain |
+| `POST /integration/hmac/orders` | HMAC chain, `@Order(1)` | HMAC with timestamp and nonce |
+| `GET /integration/hmac/status` | HMAC chain, `@Order(1)` | HMAC (unless separate route and policy designed) |
+| `GET /public/info` | Appropriately configured public/fallback chain | Per endpoint's own policy |
+| `POST /integration/other/orders` | Another chain or fallback | Does not accidentally enter the HMAC chain |
 
-Thay đổi từ `securityMatcher("/integration/hmac/**")` sang `securityMatcher("/integration/**")` có thể làm phạm vi HMAC filter lớn hơn dự tính; thay đổi `@Order` có thể làm cả chain mất hiệu lực. Đây là các thay đổi security behavior cần kiểm thử sau khi cấu hình.
+Changing `securityMatcher("/integration/hmac/**")` to `securityMatcher("/integration/**")` can broaden the HMAC filter's scope beyond intent; changing `@Order` can render an entire chain ineffective. These are security-behavior changes that require testing after configuration edits.
 
-## 10. Kiểm chứng filter order bằng kiểm thử và quan sát
+## 10. Verifying Filter Order Through Testing and Observation
 
-### 10.1. Kiểm tra thứ tự filter từ chain đã được chọn
+### 10.1. Inspecting Filter Order from the Selected Chain
 
-Một integration test có thể lấy danh sách filter ở chain khớp request và so sánh chỉ số tương đối. Ví dụ dưới dùng Spring Security Test/Mock Servlet, JUnit và AssertJ:
+An integration test can retrieve the filter list from the chain matching a request and compare relative indices. Example using Spring Security Test/Mock Servlet, JUnit, and AssertJ:
 
 ```java
 @SpringBootTest
@@ -401,78 +401,78 @@ class HmacFilterOrderTest {
 }
 ```
 
-Để chạy test này cần các dependency Spring Boot Test, Spring Security Test/JUnit/AssertJ thích hợp và imports (chẳng hạn `jakarta.servlet.Filter`, `FilterChainProxy`, `MockHttpServletRequest`). Mục tiêu là xác minh **vị trí tương đối**; không hardcode chỉ số tuyệt đối vì các filter khác có thể xuất hiện khi cấu hình/phiên bản thay đổi.
+Running this test requires the appropriate Spring Boot Test, Spring Security Test/JUnit/AssertJ dependencies and imports (such as `jakarta.servlet.Filter`, `FilterChainProxy`, `MockHttpServletRequest`). The goal is to verify **relative position**; do not hardcode absolute indices because other filters may appear as configurations or versions change.
 
-Nên bổ sung assertion để chain cho `/integration/hmac/orders` có đúng **một instance** HMAC filter và để một URL không thuộc phạm vi không chọn chain HMAC. Test thứ tự nội bộ vẫn chưa chứng minh không có **Servlet filter registration bên ngoài**; cần kiểm tra cấu hình đăng ký hoặc kiểm thử end-to-end.
+Add assertions ensuring the chain for `/integration/hmac/orders` contains exactly **one instance** of the HMAC filter and that an out-of-scope URL does not select the HMAC chain. Testing internal chain order alone still does not prove there is no **external Servlet filter registration**; inspect registration configuration or run end-to-end tests.
 
-### 10.2. Integration test phải chứng minh phản hồi đúng
+### 10.2. Integration Tests Must Prove the Right Responses
 
-| Tình huống | Điều cần quan sát |
+| Situation | What to Observe |
 | --- | --- |
-| Request có HMAC đúng, nonce mới, quyền phù hợp | Controller được gọi; phản hồi nghiệp vụ đúng. |
-| Chữ ký sai hoặc thiếu, key bị thu hồi | HTTP `401`; controller không được gọi. |
-| Timestamp quá cũ hoặc quá xa tương lai | HTTP `401` theo hợp đồng; controller không chạy. |
-| Request hợp lệ bị replay, kể cả gửi đồng thời trên hai node | Chỉ request đầu tiên có thể được nhận theo chính sách; các bản sao bị từ chối. |
-| HMAC hợp lệ, authorities không đủ | HTTP `403`; chứng minh authorization chạy sau authentication. |
-| Cùng method/path nhưng thay query, header được ký hoặc body | HMAC verification thất bại. |
-| URL được nhiều chain match | Chọn đúng chain HMAC ưu tiên; endpoint không thể đi qua chain công khai. |
-| Spring Boot quét filter bean | HMAC filter chạy trong security chain đúng vị trí, không bị Servlet auto-registration. |
-| Proxy rewrite path/prefix/query | Hai đầu tái tạo canonical request nhất quán theo hợp đồng ký. |
-| Request sử dụng body | Controller vẫn đọc được byte body cần thiết, không bị HMAC filter tiêu thụ hết. |
-| Key rotation | `keyId` cũ chỉ dùng trong giai đoạn chuyển tiếp, key bị revoke bị từ chối. |
-| Replay store ngừng hoạt động | Fail closed, không cho qua xác thực vì thiếu khả năng chặn replay. |
+| Request with valid HMAC, fresh nonce, appropriate authority | Controller invoked; business response succeeds. |
+| Missing or wrong signature, revoked key | HTTP `401`; controller not invoked. |
+| Timestamp too old or too far in the future | HTTP `401` per contract; controller does not run. |
+| Valid request replayed, including concurrently across two nodes | Only the first request may be accepted per policy; duplicates rejected. |
+| Valid HMAC, insufficient authorities | HTTP `403`; proves authorization runs after authentication. |
+| Same method/path, altered query, signed header, or body | HMAC verification fails. |
+| URL matched by multiple chains | Higher-priority HMAC chain is chosen; endpoint cannot route through public chain. |
+| Spring Boot scans filter beans | HMAC filter runs in the right position inside the security chain, not via Servlet auto-registration. |
+| Proxy rewrites path/prefix/query | Both ends reconstruct a consistent canonical request per signing contract. |
+| Request uses a body | Controller still reads the required body bytes, not consumed by the HMAC filter. |
+| Key rotation | Old `keyId` accepted only during transition window; revoked keys rejected. |
+| Replay store outage | Fail closed; do not pass authentication without replay protection. |
 
-Các kiểm thử nên xác nhận mã HTTP **và** việc controller có thực sự bị chặn, tránh trường hợp lỗi 401/403 được gửi sau khi nghiệp vụ đã chạy.
+Tests should assert both the HTTP status code **and** that the controller was actually blocked, avoiding bugs where 401/403 is returned after business logic has already run.
 
-### 10.3. Log thứ tự thực thi, nhưng bảo vệ dữ liệu nhạy cảm
+### 10.3. Logging Execution Order While Protecting Sensitive Data
 
-Trong môi trường phát triển, có thể bật TRACE tạm thời cho `org.springframework.security.web.FilterChainProxy` để xem filter nào được gọi theo thứ tự và DEBUG cho cấu hình security tương ứng. Khi troubleshooting, ghi log mã lỗi không nhạy cảm như `HMAC_INVALID_SIGNATURE`, `HMAC_REPLAY`, `HMAC_UNKNOWN_KEY`, `HMAC_MISSING_AUTHORITY`.
+In development environments, temporarily enable TRACE on `org.springframework.security.web.FilterChainProxy` to inspect which filters run in what order, and DEBUG for the corresponding security configuration. During troubleshooting, log non-sensitive error codes such as `HMAC_INVALID_SIGNATURE`, `HMAC_REPLAY`, `HMAC_UNKNOWN_KEY`, `HMAC_MISSING_AUTHORITY`.
 
-Không ghi raw shared secret, chữ ký toàn phần, raw body nhạy cảm hay toàn bộ thông tin định danh vào log. Nên liên kết sự kiện với request ID để theo dõi luồng qua gateway, backend và replay store mà không làm lộ credential.
+Never log raw shared secrets, full signatures, sensitive raw bodies, or full identifying credentials. Correlate events with a request ID to trace the flow across gateway, backend, and replay store without exposing credentials.
 
-## 11. Những tình huống nâng cao cần để ý
+## 11. Advanced Scenarios to Watch For
 
-### 11.1. Proxy/gateway thay đổi request trước khi filter chạy
+### 11.1. Proxy/Gateway Modifies the Request Before the Filter Runs
 
-Filter có thể được đặt đúng thứ tự nhưng vẫn từ chối request hợp lệ nếu client ký `/public/integration/hmac/orders` còn gateway chuyển thành `/integration/hmac/orders` trước khi ứng dụng nhận. Hợp đồng ký phải xác định **URI nào được ký**, cách xử lý query, percent-encoding, header được giữ lại và thay đổi body. Chỉ dùng `Forwarded` / `X-Forwarded-*` từ proxy đáng tin cậy, tuyệt đối không tự tin header client cung cấp để tái tạo URI tùy ý.
+The filter may be in the right order yet still reject valid requests if the client signs `/public/integration/hmac/orders` while the gateway rewrites it to `/integration/hmac/orders` before the application sees it. The signing contract must define **which URI is signed**, how queries, percent-encoding, preserved headers, and body modifications are handled. Use `Forwarded` / `X-Forwarded-*` only from trusted proxies, and never trust client-supplied headers to reconstruct arbitrary URIs.
 
-Khi gateway tự xác minh HMAC, phải thiết kế lại ranh giới tin cậy: backend tin kết quả gateway qua kết nối đã xác thực và không nhận cùng một header xác nhận từ client ngoài. Đây là mô hình khác với backend tự kiểm HMAC và cần threat model riêng.
+When the gateway verifies HMAC itself, redesign the trust boundary: the backend trusts the gateway's outcome over an authenticated connection and rejects the same assertion headers from external clients. This differs from backend-side HMAC verification and requires its own threat model.
 
-### 11.2. Body buffering và canonical request
+### 11.2. Body Buffering and Canonical Requests
 
-Nếu chữ ký bao gồm body, wrapper phải đọc **byte gốc** theo giới hạn, tính digest trên đúng byte đã được ký rồi cung cấp lại stream cho controller. Parse JSON trước rồi serialize lại có thể đổi khoảng trắng, thứ tự thuộc tính hoặc encoding và phá vỡ chữ ký. Cần bảo đảm lọc/gzip/body transformation xảy ra tại tầng đã thỏa thuận.
+If the signature covers the body, the wrapper must read the **raw bytes** within bounds, compute the digest on the exact signed bytes, and then provide the stream again to the controller. Parsing JSON and re-serializing it can change whitespace, field ordering, or encoding and break the signature. Ensure filtering/gzip/body transformations occur at the agreed layer.
 
-### 11.3. Key rotation và multi-client
+### 11.3. Key Rotation and Multi-Client
 
-Việc tra key theo `X-Key-Id` cần bị ràng buộc với client/tenant server-side, trạng thái key và giới hạn hiệu lực. Trong quá trình rotation, key cũ có thể `VERIFY_ONLY` một thời gian nhưng không tiếp tục được dùng để ký request mới; quy tắc cụ thể phải nằm trong hợp đồng credential. Đừng để header `clientId` chưa được ký xác định authority mà server gán vào `Authentication`.
+Key lookup by `X-Key-Id` must be bound to the server-side client/tenant, key status, and validity window. During rotation, an old key may remain `VERIFY_ONLY` for a period while no longer allowed for signing new requests; exact rules belong in the credential contract. Never let an unsigned `clientId` header determine the authorities assigned by the server in `Authentication`.
 
-### 11.4. Async/error dispatch
+### 11.4. Async and Error Dispatches
 
-`OncePerRequestFilter` cung cấp cơ chế đánh dấu request đã xử lý trong một dispatch và các hook như `shouldNotFilterAsyncDispatch`, `shouldNotFilterErrorDispatch`. Nếu có `ASYNC`/`ERROR` dispatch, hãy kiểm tra filter có chạy lại hay không. Không được vô tình đánh dấu nonce lần hai khi cùng một request logic được dispatch lại; đồng thời cần quản lý security context qua async execution thích hợp.
+`OncePerRequestFilter` provides mechanisms to mark a request as handled within a dispatch along with hooks like `shouldNotFilterAsyncDispatch` and `shouldNotFilterErrorDispatch`. If `ASYNC`/`ERROR` dispatches occur, verify whether the filter re-runs. Never accidentally mark a nonce a second time when the same logical request is re-dispatched; also manage security context propagation cleanly across async executions.
 
-### 11.5. Exception ngoài phạm vi `ExceptionTranslationFilter`
+### 11.5. Exceptions Outside `ExceptionTranslationFilter`'s Scope
 
-`ExceptionTranslationFilter` xử lý các **security exception** ở phần downstream của nó; nó không tự động chuyển mọi lỗi thành 401/403. Lỗi body vượt ngưỡng, sai định dạng HTTP, lỗi Redis, timeout hoặc `IOException` cần được ánh xạ riêng theo hợp đồng API. Không gom lỗi hạ tầng thành “signature invalid” vì sẽ che mất nguyên nhân vận hành và làm sai semantics của phản hồi.
+`ExceptionTranslationFilter` handles **security exceptions** downstream of it; it does not automatically map every failure to 401/403. Oversized body errors, malformed HTTP formats, Redis failures, timeouts, or `IOException` must be mapped explicitly per the API contract. Do not lump infrastructure errors into "signature invalid," as that masks operational root causes and breaks response semantics.
 
-## 12. Checklist review cấu hình trước khi triển khai
+## 12. Pre-Deployment Configuration Review Checklist
 
-- [ ] Xác định đúng endpoint cần HMAC, `securityMatcher` của chain đủ chính xác.
-- [ ] Kiểm tra `@Order` giữa các chain và test URL chồng lấn.
-- [ ] Bảo đảm `ExceptionTranslationFilter` chạy trước HMAC filter khi filter ném `AuthenticationException`.
-- [ ] Bảo đảm HMAC filter chạy trước `AuthorizationFilter` và chỉ cấp `Authentication` sau khi verifier thành công.
-- [ ] Kiểm tra filter không bị Spring Boot đăng ký thêm ở Servlet container.
-- [ ] Xác minh raw body có thể được đọc lại và canonicalization client/server giống nhau.
-- [ ] Xác minh nonce được lưu nguyên tử trên kho dùng chung, có TTL phù hợp.
-- [ ] Kiểm thử 401/403, key rotation, proxy rewrite, request replay và error/async dispatch.
-- [ ] Có log/metric đủ theo dõi chain và lỗi, nhưng che dữ liệu nhạy cảm.
+- [ ] HMAC-required endpoints are accurately identified; the chain's `securityMatcher` is sufficiently precise.
+- [ ] `@Order` across chains is verified and overlapping URLs are tested.
+- [ ] `ExceptionTranslationFilter` runs before the HMAC filter when the filter throws `AuthenticationException`.
+- [ ] The HMAC filter runs before `AuthorizationFilter` and grants `Authentication` only after verifier success.
+- [ ] The filter is not additionally registered in the Servlet container by Spring Boot.
+- [ ] Raw body replay works and client/server canonicalization matches.
+- [ ] Nonces are stored atomically in a shared store with an appropriate TTL.
+- [ ] Tests cover 401/403, key rotation, proxy rewrites, request replay, and error/async dispatches.
+- [ ] Logs/metrics capture chain behavior and errors while redacting sensitive data.
 
-## 13. Câu hỏi củng cố
+## 13. Reinforcement Questions
 
-1. `@Order(1)` trên `SecurityFilterChain` khác `http.addFilterBefore(...)` ở điểm nào?
-2. Vì sao HMAC filter được thêm trước `UsernamePasswordAuthenticationFilter` có thể không được `ExceptionTranslationFilter` xử lý lỗi?
-3. Khi cùng một lớp `OncePerRequestFilter` vừa là bean Servlet filter vừa được thêm vào `HttpSecurity`, điều gì có thể xảy ra dù filter dường như chỉ chạy một lần?
-4. Vì sao kiểm tra index của filter trong đúng `SecurityFilterChain` vẫn chưa đủ để phát hiện mọi lỗi double registration?
-5. Tại sao HMAC signature hợp lệ nhưng thiếu authority `orders:write` phải được xử lý như lỗi phân quyền?
-6. Một gateway sửa URI đã ký trước khi backend nhận request. Bạn sẽ kiểm chứng hợp đồng ký và thứ tự filter như thế nào?
+1. How does `@Order(1)` on a `SecurityFilterChain` differ from `http.addFilterBefore(...)`?
+2. Why might an HMAC filter added before `UsernamePasswordAuthenticationFilter` fail to have its errors handled by `ExceptionTranslationFilter`?
+3. When the same `OncePerRequestFilter` class is both a Servlet filter bean and added to `HttpSecurity`, what can happen even if the filter appears to execute only once?
+4. Why is checking the filter's index inside the right `SecurityFilterChain` still insufficient to detect all double-registration bugs?
+5. Why must a valid HMAC signature lacking the `orders:write` authority be handled as an authorization error?
+6. A gateway modifies the signed URI before the backend receives the request. How would you verify the signing contract and filter order?
 
-**Ghi nhớ:** Để đảm bảo filter order cho xác thực HMAC, cần kiểm soát đồng thời việc **chọn đúng SecurityFilterChain**, **đặt custom filter ở đúng vị trí giữa xử lý ngoại lệ và phân quyền**, và **chỉ chạy filter trong tầng đăng ký mong muốn**. Kết quả xác thực phải có đủ HMAC, thời gian, nonce và key hợp lệ trước khi Spring Security cho phép ra quyết định quyền truy cập.
+**Remember:** To ensure proper filter order for HMAC authentication, simultaneously control **selecting the right SecurityFilterChain**, **placing the custom filter accurately between exception translation and authorization**, and **running the filter only in the intended registration layer**. Authentication results must satisfy HMAC, time, nonce, and key validity before Spring Security allows access-control decisions.

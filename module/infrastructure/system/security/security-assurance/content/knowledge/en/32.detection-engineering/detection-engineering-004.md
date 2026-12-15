@@ -1,142 +1,142 @@
-# Detection rule: thiết kế quy tắc phát hiện có thể kiểm chứng
+# Detection Rules: Designing Verifiable Detection Logic
 
-## 1. Detection rule là gì?
+## 1. What Is a Detection Rule?
 
-Trong **Detection engineering**, *detection rule* (quy tắc phát hiện) là một đặc tả có thể thực thi, mô tả **dấu hiệu cần tìm trong dữ liệu quan sát được**, cách kết hợp các dấu hiệu, điều kiện kích hoạt và ngữ cảnh cần đưa vào cảnh báo. Rule có thể chạy trong SIEM, EDR, NDR, hệ thống giám sát cloud, công cụ phân tích sự kiện hoặc một bộ xử lý luồng dữ liệu.
+In **Detection engineering**, a *detection rule* is an executable specification describing **signs to look for in observable data**, how to combine those signs, trigger conditions, and the context to include in alerts. Rules may execute in a SIEM, EDR, NDR, cloud monitoring platform, event-analysis tool, or stream processor.
 
-Trong học phần **SECURITY_SECURITY_ASSURANCE**, detection rule còn đóng vai trò **kiểm soát có bằng chứng**: tổ chức cần chứng minh đã chọn đúng hành vi cần phát hiện, nguồn log có khả năng quan sát hành vi đó, logic xử lý đúng, cảnh báo được chuyển tới người chịu trách nhiệm và khả năng phát hiện vẫn hoạt động sau khi hệ thống thay đổi. Đó là một phần của việc đánh giá hệ thống đáp ứng mục tiêu bảo mật liên tục, bên cạnh quản trị rủi ro, security controls, kiểm thử, audit và khắc phục phát hiện.
+In the **SECURITY_SECURITY_ASSURANCE** module, a detection rule also serves as an **evidence-backed control**: the organization must prove it chose the right behaviors to detect, log sources can observe them, logic processes accurately, alerts route to responsible owners, and detection capability persists after system changes. This forms part of continuously assessing whether the system meets security objectives, alongside risk management, security controls, testing, auditing, and finding remediation.
 
-Ví dụ, mục tiêu “phát hiện hành vi xóa nhật ký bảo mật trên Windows” có thể được triển khai thành rule tìm **Windows Security event ID 1102**. Nhưng chỉ có cú pháp tìm kiếm là chưa đủ: nếu nguồn sự kiện không được bật hoặc việc chuyển log bị lỗi, rule sẽ không nhìn thấy sự kiện; nếu rule không có người tiếp nhận cảnh báo, dấu hiệu phát hiện cũng không dẫn tới hành động.
+For example, the objective "detect clearing of Windows security logs" can be implemented as a rule looking for **Windows Security event ID 1102**. Yet search syntax alone is insufficient: if the event source is disabled or log forwarding breaks, the rule never sees the event; if nobody receives the alert, detection leads to no action.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt detection rule, giả thuyết phát hiện, tín hiệu, alert, incident và các kiểm soát ngăn chặn.
-- Chuyển một rủi ro hoặc kỹ thuật tấn công thành điều kiện phát hiện có dữ liệu đầu vào, logic và tiêu chí chấp nhận rõ ràng.
-- Viết, kiểm thử, điều chỉnh, triển khai và giám sát rule mà vẫn kiểm soát false positive và false negative.
-- Thu thập bằng chứng về độ phủ, chất lượng logic, luồng xử lý và hiệu quả hoạt động phục vụ security assurance.
+- Distinguish detection rules, detection hypotheses, signals, alerts, incidents, and preventive controls.
+- Turn a risk or attack technique into detection conditions with clear input data, logic, and acceptance criteria.
+- Author, test, tune, deploy, and monitor rules while controlling false positives and false negatives.
+- Collect evidence on coverage, logic correctness, pipeline processing, and operational effectiveness for security assurance.
 
-## 2. Rule nằm ở đâu trong chuỗi phát hiện?
+## 2. Where Does a Rule Fit in the Detection Chain?
 
-Một chuỗi tối giản gồm:
+A minimal chain includes:
 
 ```mermaid
 flowchart LR
-    A["Hành vi trên hệ thống"] --> B["Telemetry / nhật ký"]
-    B --> C["Thu thập và chuẩn hóa"]
+    A["System behavior"] --> B["Telemetry / logs"]
+    B --> C["Collection and normalization"]
     C --> D["Detection rule"]
-    D --> E{"Điều kiện khớp?"}
-    E -->|Có| F["Alert + ngữ cảnh"]
-    E -->|Không| G["Tiếp tục giám sát"]
+    D --> E{"Conditions match?"}
+    E -->|Yes| F["Alert + context"]
+    E -->|No| G["Continue monitoring"]
     F --> H["Triage / investigation"]
-    H --> I["Incident hoặc đóng cảnh báo"]
-    I --> J["Tuning và kiểm thử hồi quy"]
+    H --> I["Incident or close alert"]
+    I --> J["Tuning and regression testing"]
     J --> D
 ```
 
-Các thuật ngữ khác nhau:
+Distinct terms:
 
-| Thành phần | Chức năng | Ví dụ |
+| Component | Function | Example |
 |---|---|---|
-| **Detection hypothesis** | Phát biểu hành vi nguy hiểm và bằng chứng kỳ vọng | “Người có quyền quản trị có thể xóa Security log để che dấu vết” |
-| **Telemetry** | Sự kiện, trường dữ liệu, thời gian, nguồn gốc | Windows Security event 1102, tài khoản thực hiện, máy phát sinh |
-| **Detection rule** | Logic lựa chọn, tương quan và làm giàu tín hiệu | Khi nhận event 1102, tạo một phát hiện cần điều tra |
-| **Signal / detection result** | Kết quả khớp logic ở một lần đánh giá | Sự kiện từ máy `HOST-01` khớp rule |
-| **Alert** | Đối tượng để con người hoặc hệ thống xử lý | Cảnh báo với mức ưu tiên, bằng chứng, liên kết tới log gốc |
-| **Incident** | Vụ việc đã được đánh giá và quản lý theo quy trình | Phát hiện xóa log kết hợp đăng nhập trái phép và thay đổi đặc quyền |
-| **Prevention control** | Biện pháp ngăn hoặc giảm khả năng hành vi xảy ra | Phân quyền, bảo vệ cấu hình ghi log, chống sửa/xóa |
+| **Detection hypothesis** | Statement of risky behavior and expected evidence | "Privileged actors may clear Security logs to hide traces" |
+| **Telemetry** | Events, fields, timestamps, provenance | Windows Security event 1102, executing account, originating host |
+| **Detection rule** | Selection, correlation, and signal-enrichment logic | On receiving event 1102, generate a finding requiring investigation |
+| **Signal / detection result** | Logic-match outcome for one evaluation | Event from host `HOST-01` matches rule |
+| **Alert** | Object for human or system handling | Alert with priority, evidence, links to raw logs |
+| **Incident** | Situation evaluated and managed per process | Log clearing combined with unauthorized login and privilege change |
+| **Prevention control** | Measure blocking or reducing likelihood of behavior | Access control, log-config protection, tamper/delete prevention |
 
-**Một rule chạy thành công không có nghĩa đã phát hiện toàn bộ một kỹ thuật tấn công.** Nó chỉ phát hiện một tập hành vi quan sát được theo các điều kiện đã đặt. Tương tự, một alert không tự động chứng minh có xâm nhập; phải được phân tích với ngữ cảnh thích hợp.
+**A rule executing cleanly does not mean an entire attack technique is detected.** It detects only an observable subset of behaviors under defined conditions. Similarly, an alert does not automatically prove an intrusion; it must be analyzed with proper context.
 
-## 3. Các loại detection rule phổ biến
+## 3. Common Types of Detection Rules
 
-| Loại | Điều kiện đặc trưng | Điểm mạnh | Giới hạn thường gặp |
+| Type | Characteristic Condition | Strengths | Common Limitations |
 |---|---|---|---|
-| **Indicator matching (IOC)** | IP, domain, file hash hoặc dấu hiệu đã biết | Dễ diễn giải, hữu ích khi IOC còn hiệu lực | IOC biến đổi nhanh; trùng khớp có thể thiếu ngữ cảnh |
-| **Event/behavior matching** | Hành động cụ thể như xóa audit log hoặc gán quyền cao | Sát hành vi, thường giải thích được | Cần nguồn log đủ chi tiết và trường dữ liệu chuẩn |
-| **Threshold / aggregation** | Số sự kiện vượt ngưỡng trong một cửa sổ thời gian | Phát hiện tần suất bất thường, giảm nhiễu đơn lẻ | Ngưỡng phụ thuộc baseline; sự kiện phân tán có thể lọt |
-| **Sequence / correlation** | Nhiều hành động theo trình tự và điều kiện liên kết | Tăng ngữ cảnh, hỗ trợ phát hiện chuỗi hành vi | Join sai hoặc thiếu sự kiện gây false negative |
-| **Statistical / anomaly** | Lệch khỏi baseline hoặc mô hình xác suất | Tìm hành vi hiếm, chưa có mẫu cứng | Phụ thuộc chất lượng dữ liệu và khả năng giải thích |
-| **State / configuration change** | Chuyển trạng thái kiểm soát như tắt audit hoặc thay policy | Hữu ích để kiểm chứng thay đổi bảo mật | Cần biết trạng thái trước/sau và ngữ cảnh phê duyệt |
+| **Indicator matching (IOC)** | Known IP, domain, file hash, or artifact | Easy to interpret, useful while IOCs remain valid | IOCs rotate rapidly; matches may lack context |
+| **Event/behavior matching** | Specific action like clearing audit logs or granting high privileges | Close to behavior, usually explainable | Requires granular log sources and normalized fields |
+| **Threshold / aggregation** | Event count exceeding threshold in a time window | Catches abnormal frequency, cuts single-event noise | Thresholds depend on baselines; distributed events can slip through |
+| **Sequence / correlation** | Multiple actions in order with join conditions | Adds context, detects behavior chains | Bad joins or dropped events cause false negatives |
+| **Statistical / anomaly** | Deviation from baseline or probabilistic model | Finds rare behaviors lacking rigid signatures | Depends on data quality and explainability |
+| **State / configuration change** | Control state transitions like disabling audit or altering policy | Useful for verifying security posture changes | Needs before/after state and approval context |
 
-Ví dụ, phát hiện một sự kiện xóa log có thể dùng event matching; phát hiện nhiều lần đăng nhập thất bại trong 10 phút dùng threshold; phát hiện **nhiều lần đăng nhập thất bại rồi đăng nhập thành công cùng tài khoản** dùng sequence/correlation.
+For example, detecting a single log-clear event uses event matching; detecting multiple failed logins in 10 minutes uses a threshold; detecting **multiple failed logins followed by a successful login on the same account** uses sequence/correlation.
 
-Đừng nhầm việc gán tên kỹ thuật trong một khung như **MITRE ATT&CK** với chứng minh độ phủ. Một rule có thể liên quan tới một hành vi trong khung nhưng vẫn chỉ bao phủ một nguồn telemetry, một nền tảng, một biến thể hoặc một điều kiện rất hẹp. Khi ánh xạ kỹ thuật, ghi rõ **lý do, phạm vi hệ thống và bằng chứng kiểm thử**.
+Do not confuse tagging a technique in a framework like **MITRE ATT&CK** with proving coverage. A rule may relate to a behavior in the framework yet cover only one telemetry source, one platform, one variant, or a very narrow condition. When mapping techniques, document **rationale, system scope, and test evidence**.
 
-## 4. Từ rủi ro đến giả thuyết phát hiện
+## 4. From Risk to Detection Hypothesis
 
-Bắt đầu từ một hành vi cần quan sát thay vì bắt đầu từ câu lệnh truy vấn. Mỗi đề xuất rule nên trả lời những câu hỏi sau:
+Start from an observable behavior rather than starting from a query statement. Every rule proposal should answer:
 
-1. **Đối tượng cần bảo vệ là gì?** Tài khoản đặc quyền, dữ liệu nhạy cảm, máy chủ ứng dụng, khóa mã hóa hay dịch vụ xác thực?
-2. **Mối đe dọa diễn ra như thế nào?** Hành vi hoặc chuỗi thao tác nào có thể chứng tỏ một rủi ro đang xảy ra?
-3. **Nguồn nào nhìn thấy hành vi đó?** Security log, audit API, IAM event, process event, DNS, network flow hay ứng dụng?
-4. **Dấu hiệu quan sát được gồm trường nào?** `event.action`, `event.code`, `user.id`, `source.ip`, `host.id`, `process.command_line`, thời gian, kết quả...
-5. **Điều gì phân biệt với hoạt động hợp lệ?** Thay đổi đã duyệt, tác vụ bảo trì, tài khoản dịch vụ, kiểm thử an ninh được phép.
-6. **Cần đáp ứng mức thời gian và độ tin cậy nào?** Phát hiện gần thời gian thực hay theo lô, được phép trễ bao lâu, ai sẽ xử lý?
-7. **Kết quả nào được coi là đạt?** Dữ liệu thử phải kích hoạt alert; trường hợp hợp lệ không tạo alert; có thể truy vấn ngược về log gốc.
+1. **What is the protected target?** Privileged accounts, sensitive data, app servers, encryption keys, or authentication services?
+2. **How does the threat unfold?** Which action or operation sequence demonstrates a risk is occurring?
+3. **Which source observes that behavior?** Security logs, audit APIs, IAM events, process events, DNS, network flows, or applications?
+4. **Which fields make up the observable signs?** `event.action`, `event.code`, `user.id`, `source.ip`, `host.id`, `process.command_line`, timestamp, outcome...
+5. **What distinguishes it from legitimate activity?** Approved changes, maintenance tasks, service accounts, authorized security tests.
+6. **What timeliness and reliability levels are required?** Near real-time or batch, maximum allowed lag, who handles it?
+7. **What outcome counts as passing?** Test data must trigger the alert; legitimate cases must not alert; raw logs must be queryable back from alerts.
 
-Mẫu phát biểu giả thuyết:
+Hypothesis template:
 
-> Nếu có hành vi **X** trên tài sản thuộc phạm vi **Y**, hệ thống sẽ phát sinh các sự kiện **Z**. Khi các điều kiện **C** khớp trong khoảng thời gian **W**, rule phải tạo cảnh báo kèm bằng chứng **E** để đội **R** xử lý trong thời gian **T**.
+> If behavior **X** occurs on assets within scope **Y**, the system will emit events **Z**. When conditions **C** match within time window **W**, the rule must emit an alert with evidence **E** for team **R** to handle within time **T**.
 
-Mẫu này tạo ra một hợp đồng giữa chủ rủi ro, người triển khai telemetry, kỹ sư detection và người vận hành SOC. Khi không có dữ liệu đủ để xác minh giả thuyết, trạng thái đúng là **telemetry gap / coverage gap** cần xử lý, chứ không mặc nhiên coi việc tạo một rule rỗng là hoàn thành kiểm soát.
+This template forms a contract among risk owners, telemetry engineers, detection engineers, and SOC operators. When data is insufficient to verify the hypothesis, the accurate status is a **telemetry gap / coverage gap** to resolve—never pretend an empty rule completes a control.
 
-## 5. Phần cấu thành của một detection rule hoàn chỉnh
+## 5. Components of a Complete Detection Rule
 
-Một rule phục vụ vận hành và audit thường có nhiều hơn điều kiện tìm kiếm:
+A rule built for operations and auditing typically has far more than a search filter:
 
-| Thành phần | Câu hỏi phải trả lời |
+| Component | Question to Answer |
 |---|---|
-| **ID, tên, phiên bản** | Xác định và truy vết rule nào đã chạy tại thời điểm nào? |
-| **Mục tiêu / giả thuyết** | Hành vi rủi ro nào cần phát hiện? |
-| **Phạm vi và tài sản** | Rule áp dụng ở môi trường, nhóm máy, tenant, hệ thống nào? |
-| **Nguồn telemetry và schema** | Log bắt buộc từ đâu, chuẩn hóa ra sao, có kiểm tra độ phủ không? |
-| **Logic** | Điều kiện lọc, phép so sánh, tương quan, tập khóa nhóm và cửa sổ thời gian là gì? |
-| **Ngưỡng và ngoại lệ** | Mức kích hoạt, allowlist, suppression, lý do giảm nhiễu? |
-| **Mức ưu tiên** | Severity, confidence và bối cảnh tài sản có tính riêng biệt không? |
-| **Kết quả** | Alert cần những trường nào để điều tra? |
-| **Owner và runbook** | Ai tiếp nhận, phản hồi và cập nhật rule? |
-| **Test và bằng chứng** | Những dữ liệu nào phải match hoặc không match, lần thử cuối có đạt? |
-| **Vòng đời** | Phê duyệt, ngày kích hoạt, rollback, lịch rà soát và tiêu chí ngừng sử dụng? |
+| **ID, name, version** | Identify and trace which rule ran at which point in time? |
+| **Objective / hypothesis** | Which risky behavior needs detection? |
+| **Scope and assets** | Which environments, host groups, tenants, and systems does the rule cover? |
+| **Telemetry sources and schema** | Where are logs required from, how normalized, is coverage checked? |
+| **Logic** | What are filter predicates, comparisons, correlations, grouping keys, and time windows? |
+| **Thresholds and exceptions** | Trigger levels, allowlists, suppressions, noise-reduction rationale? |
+| **Priority** | Are severity, confidence, and asset context differentiated? |
+| **Output** | Which fields must the alert include for investigation? |
+| **Owner and runbook** | Who receives, responds to, and maintains the rule? |
+| **Tests and evidence** | Which inputs must match or not match, and did the last run pass? |
+| **Lifecycle** | Approval, activation date, rollback, review schedule, and retirement criteria? |
 
-Một rule được giao rõ **owner** giúp tránh tình trạng cảnh báo tồn tại nhưng không ai có quyền sửa, không ai chịu trách nhiệm khi dữ liệu nguồn thay đổi và không ai xem lại ngưỡng sau khi hành vi của hệ thống đổi.
+Assigning a clear **owner** avoids situations where alerts exist yet nobody has authority to tune them, nobody takes responsibility when source data changes, and nobody revisits thresholds when system behavior evolves.
 
-### 5.1. Tiền điều kiện về dữ liệu
+### 5.1. Data Preconditions
 
-Trước khi viết điều kiện, cần kiểm tra hợp đồng dữ liệu:
+Before writing conditions, inspect the data contract:
 
-- **Nguồn và độ phủ:** log có mặt trên tất cả tài sản thuộc phạm vi không, tài sản mới có được tự động đăng ký nguồn log không?
-- **Thời gian:** lưu `event_time` và `ingested_at` riêng, chuẩn hóa UTC, theo dõi sai lệch đồng hồ và sự kiện đến muộn.
-- **Định danh:** các hệ thống dùng cùng `user.id`, `principal.id`, `host.id` hoặc quy tắc liên kết danh tính được xác định rõ.
-- **Chuẩn hóa:** mapping trường `EventID` sang `event.code`, trạng thái thành công/thất bại và kiểu dữ liệu phải nhất quán.
-- **Đầy đủ và chống trùng:** dữ liệu thiếu trường bắt buộc, ingest lặp, mất bản ghi do hàng đợi đầy và sampling có thể ảnh hưởng đến logic.
-- **Bảo vệ dữ liệu:** log đủ thông tin phân tích nhưng không chứa mật khẩu, token, khóa bí mật hoặc payload nhạy cảm không cần thiết.
+- **Sources and coverage:** are logs enabled across all in-scope assets, and are new assets automatically registered as log sources?
+- **Time:** store `event_time` and `ingested_at` separately, normalize to UTC, monitor clock skew and late arrivals.
+- **Identity:** systems share `user.id`, `principal.id`, `host.id`, or define explicit identity-linking rules.
+- **Normalization:** mapping fields like `EventID` to `event.code`, success/failure outcomes, and data types must remain consistent.
+- **Completeness and deduplication:** missing required fields, duplicate ingestion, queue-full drops, and sampling can distort logic.
+- **Data protection:** logs retain enough analytical detail without storing passwords, tokens, secret keys, or unnecessary sensitive payloads.
 
-Ví dụ, điều kiện “5 lần đăng nhập thất bại” sẽ sai nếu một nguồn gắn `outcome: failure`, nguồn khác dùng `result: DENIED`, nhưng pipeline chỉ chuẩn hóa nguồn thứ nhất. Đây là lỗi **data contract** gây false negative dù câu lệnh rule đúng về cú pháp.
+For instance, "5 failed logins" breaks if one source emits `outcome: failure` and another uses `result: DENIED` while the pipeline normalizes only the first. This is a **data contract** failure causing false negatives even though rule syntax is valid.
 
-### 5.2. Thời gian và phạm vi tính toán
+### 5.2. Time and Computation Scope
 
-Một rule threshold hoặc sequence phải nêu rõ:
+A threshold or sequence rule must specify:
 
-- Cửa sổ thời gian theo **event time** hay **ingestion time**? Cửa sổ trượt (*sliding*) hay cửa sổ cố định (*tumbling*)?
-- Khóa nhóm là `user.id`, `source.ip`, `device.id` hay bộ giá trị kết hợp?
-- Sự kiện đến muộn có được tính lại hay có thời gian chấp nhận muộn (*allowed lateness*)?
-- Sau khi khớp, rule được phát lại trên các lần chạy sau hay có suppression/deduplication?
-- Thời gian lưu dữ liệu có đủ cho cửa sổ tương quan và điều tra không?
+- Is the time window based on **event time** or **ingestion time**? *Sliding* or *tumbling* window?
+- Is the grouping key `user.id`, `source.ip`, `device.id`, or a composite tuple?
+- Are late-arriving events re-evaluated, or is there an *allowed lateness* interval?
+- Once matched, does the rule re-trigger on subsequent runs, or is suppression/deduplication applied?
+- Is data retention long enough for correlation windows and investigations?
 
-Khi threshold hoạt động trên một cặp `(user, source.ip)`, các lần thử đăng nhập được phân tán qua nhiều IP có thể không đạt ngưỡng. Nếu thay bằng chỉ `source.ip`, các máy dùng chung NAT có thể bị gộp sai. Đây là **quyết định nghiệp vụ quan trọng** cần phản ánh trong đặc tả và bài kiểm thử.
+When a threshold groups by `(user, source.ip)`, login attempts distributed across IPs may stay below threshold. Switching solely to `source.ip` may wrongly merge hosts behind a shared NAT. This is a **critical business decision** that must be reflected in the specification and test suite.
 
-## 6. Ví dụ 1: event matching với Sigma
+## 6. Example 1: Event Matching with Sigma
 
-**Giả thuyết:** việc xóa nhật ký *Windows Security* là một hoạt động nhạy cảm cần điều tra, đặc biệt nếu diễn ra ngoài lịch bảo trì hoặc bởi tài khoản không được kỳ vọng.
+**Hypothesis:** clearing *Windows Security* logs is a sensitive activity needing investigation, particularly outside maintenance windows or by unexpected accounts.
 
-Sự kiện **Windows Security Event ID 1102** biểu thị việc Security audit log bị xóa. Một rule mẫu ở dạng **Sigma** có thể diễn đạt điều kiện đơn giản:
+**Windows Security Event ID 1102** indicates the Security audit log was cleared. A sample rule in **Sigma** format can express the basic condition:
 
 ```yaml
 title: Windows Security Audit Log Cleared
 status: experimental
 description: >
-  Phat hien su kien Windows Security event ID 1102,
-  can doi chieu voi hoat dong quan tri duoc phe duyet.
+  Detects Windows Security event ID 1102,
+  requiring reconciliation against approved administrative activity.
 logsource:
   product: windows
   service: security
@@ -149,36 +149,36 @@ fields:
   - SubjectDomainName
   - SubjectLogonId
 falsepositives:
-  - Hoat dong bao tri hoac xu ly su co duoc phe duyet
+  - Approved maintenance or incident handling activity
 level: high
 ```
 
-Đây là **ví dụ minh họa một tín hiệu đầu vào**. Trong môi trường thực tế, đội triển khai cần xác nhận tên trường, phiên bản Sigma/backend chuyển đổi, cấu hình thu thập, định dạng event và cách sinh alert sau khi dịch rule. Không mặc định mọi SIEM hiểu trực tiếp YAML này. Cần kiểm tra cả việc log được chuyển đến kho độc lập đủ nhanh và được bảo vệ để người thao tác trên máy nguồn khó xóa luôn bản sao đã thu thập.
+This is an **illustrative example of one input signal**. In real environments, implementers must verify field names, Sigma/backend converter versions, collection config, event formats, and post-conversion alert generation. Never assume every SIEM natively parses this YAML. Also verify logs ship fast enough to an independent store and are protected so an operator on the source host cannot easily delete collected copies.
 
-Rule còn có thể cần:
+The rule may also need:
 
-- Thêm tài sản, chủ sở hữu, mức độ quan trọng, người dùng thực hiện và log gốc vào alert.
-- Đối chiếu ticket bảo trì và hoạt động có phê duyệt, nhưng **không bỏ qua mọi sự kiện từ tài khoản admin** vì tài khoản đặc quyền cũng có thể bị chiếm đoạt.
-- Theo dõi số lượng event 1102, tình trạng agent forward log và các khoảng trống thu thập.
-- Xác định runbook xác minh: ai xóa log, trên host nào, cùng thời điểm có đăng nhập bất thường hoặc thay đổi quyền không?
+- Attaching asset, owner, criticality, executing user, and raw logs to the alert.
+- Reconciling maintenance tickets and approved activities, while **not ignoring every event from admin accounts** because privileged accounts can be compromised.
+- Tracking event 1102 counts, log-forwarder health, and collection gaps.
+- Defining a verification runbook: who cleared the log, on which host, and were there simultaneous unusual logins or privilege changes?
 
-**Giới hạn phạm vi:** event 1102 nói về **Windows Security log**, không đại diện cho mọi loại event log, mọi hệ điều hành hoặc mọi hành vi phá hoại chứng cứ. Rule là một mắt xích trong chiến lược phát hiện, không chứng minh đầy đủ rủi ro “xóa mọi log”.
+**Scope limitation:** event 1102 covers the **Windows Security log**, not all log types, all operating systems, or all evidence-destruction behaviors. The rule is one link in a detection strategy, not full coverage of the "all log deletion" risk.
 
-## 7. Ví dụ 2: threshold và correlation trong xác thực
+## 7. Example 2: Authentication Threshold and Correlation
 
-**Giả thuyết:** nhiều lần xác thực thất bại rồi thành công đối với cùng tài khoản và một nguồn truy cập có thể là dấu hiệu dò mật khẩu hoặc tài khoản đang bị tấn công.
+**Hypothesis:** multiple failed authentications followed by a success for the same account and source may indicate password guessing or an account under attack.
 
-Một thiết kế thử nghiệm đặt các điều kiện:
+An experimental design sets these conditions:
 
-- Cửa sổ trượt **10 phút**, theo `event_time` UTC.
-- Nhóm theo `tenant_id`, `user.id` và `source.ip`.
-- Có **ít nhất 5** lần thất bại, tiếp theo là **1** lần thành công trong cùng cửa sổ.
-- Bỏ qua bản ghi thiếu `user.id` hoặc `source.ip` khỏi phép tương quan, đồng thời ghi nhận riêng tỷ lệ thiếu dữ liệu.
-- Tạo **một alert trên nhóm và khoảng suppression đã định**, giữ danh sách sự kiện gốc để kiểm tra.
+- **10-minute** sliding window by UTC `event_time`.
+- Group by `tenant_id`, `user.id`, and `source.ip`.
+- **At least 5** failures followed by **1** success within the same window.
+- Exclude records missing `user.id` or `source.ip` from correlation, while separately tracking missing-data rates.
+- Generate **one alert per group and defined suppression interval**, keeping source event IDs for inspection.
 
-Đây là **ngưỡng minh họa**, phải điều chỉnh theo môi trường và kiểm thử. Không có lý do coi 5 lần/10 phút là hằng số bảo mật cho mọi hệ thống.
+These are **illustrative thresholds** that must be tuned per environment and tested. There is no basis for treating 5 attempts per 10 minutes as a universal security constant.
 
-Một cách diễn tả bằng mã giả độc lập nhà cung cấp:
+Vendor-neutral pseudocode expression:
 
 ```text
 FOR EACH successful_login s:
@@ -203,11 +203,11 @@ FOR EACH successful_login s:
         )
 ```
 
-**Lưu ý:** đây là mô tả logic, không phải cú pháp SPL, KQL, SQL hay EQL chạy trực tiếp. Triển khai thực tế cần giải quyết hành vi khi event đến muộn, trạng thái lưu cho mỗi khóa nhóm, dedup alert và giới hạn bộ nhớ.
+**Note:** this is logical pseudocode, not directly runnable SPL, KQL, SQL, or EQL. Actual implementations must handle late arrivals, per-key state storage, alert dedup, and memory limits.
 
-Dữ liệu giả lập:
+Synthetic dataset:
 
-| Thời gian UTC | User | IP | Kết quả |
+| UTC Time | User | IP | Outcome |
 |---|---|---|---|
 | 10:00:00 | `alice` | `198.51.100.24` | failure |
 | 10:01:00 | `alice` | `198.51.100.24` | failure |
@@ -216,82 +216,82 @@ Dữ liệu giả lập:
 | 10:04:00 | `alice` | `198.51.100.24` | failure |
 | 10:04:30 | `alice` | `198.51.100.24` | success |
 
-Với sáu sự kiện trên, kỳ vọng là một alert liên kết đúng các event ID. Nếu 5 thất bại của `alice` xuất phát từ một IP còn lần thành công từ IP khác, rule này **không kích hoạt** theo đặc tả. Đó có thể là hành vi thực sự nguy hiểm; cần một rule khác hoặc chiến lược tương quan khác nếu rủi ro đó thuộc mục tiêu phát hiện.
+For these six events, the expected outcome is one alert linking all event IDs. If `alice`'s 5 failures came from one IP and the success came from another, this rule **does not fire** per specification. That could still be genuinely dangerous; build another rule or correlation strategy if that risk is in scope.
 
-**False positive có thể gặp:** người dùng quên mật khẩu, ứng dụng retry lỗi, shared egress/NAT, kiểm thử xâm nhập được cấp phép. **False negative có thể gặp:** tấn công phân tán qua IP, nằm dưới ngưỡng, thành công sau thời gian quy định, thiếu log hoặc trường định danh không nhất quán. Tuning cần làm rõ những trường hợp này, không tự động loại bỏ hết cảnh báo “phiền”.
+**Potential false positives:** users forgetting passwords, buggy app retries, shared egress/NAT, authorized penetration testing. **Potential false negatives:** attacks distributed across IPs, staying under threshold, succeeding after the window, missing logs, or inconsistent identifier fields. Tuning must account for these rather than automatically silencing "annoying" alerts.
 
-## 8. Làm giàu tín hiệu và xử lý ngoại lệ
+## 8. Signal Enrichment and Exception Handling
 
-Thông tin đúng ở thời điểm phát hiện giúp người phân tích quyết định nhanh và chính xác hơn. Ví dụ:
+Accurate information at detection time helps analysts decide faster and more accurately. Examples:
 
-| Ngữ cảnh bổ sung | Giá trị trong triage |
+| Additional Context | Value in Triage |
 |---|---|
-| Mức quan trọng của tài sản | Ưu tiên máy quản trị hệ thống nhận dạng hoặc máy xử lý dữ liệu nhạy cảm |
-| Loại và vai trò tài khoản | Phân biệt tài khoản dịch vụ, người dùng thường và quản trị viên |
-| Lịch thay đổi / maintenance window | Xem xét hoạt động có được phê duyệt đúng phạm vi và thời điểm không |
-| Lịch sử hoạt động | So sánh với baseline của cùng user, host, IP hoặc ứng dụng |
-| Kết quả MFA và tình trạng thiết bị | Bổ sung ngữ cảnh nhưng không coi MFA thành công là bằng chứng an toàn tuyệt đối |
-| Khoảng trống telemetry | Cảnh báo người xử lý rằng độ tin cậy suy luận có thể thấp |
+| Asset criticality | Prioritize identity-management hosts or machines handling sensitive data |
+| Account type and role | Distinguish service accounts, standard users, and administrators |
+| Change schedule / maintenance window | Check whether activity was approved for the right scope and time |
+| Historical activity | Compare against baseline for the same user, host, IP, or app |
+| MFA outcomes and device posture | Adds context, yet never treat MFA success as absolute proof of safety |
+| Telemetry gaps | Warn responders that inference confidence may be low |
 
-Enrichment phải có khả năng truy vết về **nguồn, thời điểm và chất lượng**. Ví dụ, danh sách “tài khoản quản trị” lấy từ dữ liệu cập nhật tuần trước có thể không phản ánh quyền hiện tại; đánh giá một alert lịch sử cần xác định ngữ cảnh tại thời điểm sự kiện thay vì dùng dữ liệu hiện tại một cách thiếu kiểm soát.
+Enrichment must be traceable to **source, timestamp, and quality**. For instance, an "admin accounts" list refreshed last week may not reflect current privileges; evaluating a historical alert requires context as of the event time rather than blindly applying current state.
 
-**Allowlist và suppression** là các thay đổi logic có rủi ro, cần:
+**Allowlists and suppressions** are risk-bearing logic changes requiring:
 
-1. Có lý do rõ ràng, phạm vi hẹp theo định danh/tài sản/hành vi và người phê duyệt.
-2. Có thời điểm hết hạn hoặc kỳ rà soát; không sử dụng wildcard mở rộng thiếu kiểm soát.
-3. Có bài test xác minh trường hợp thực sự nguy hiểm vẫn phát hiện được.
-4. Có số liệu số alert bị giảm và tác động đối với độ phủ.
-5. Có lịch sử thay đổi để rollback nếu xuất hiện lỗ hổng.
+1. Explicit rationale, narrow scope across identity/asset/action, and approver.
+2. Expiration date or review cycle; no uncontrolled wildcards.
+3. Tests verifying genuinely dangerous cases are still detected.
+4. Metrics on suppressed alerts and coverage impact.
+5. Change history for rollback if gaps emerge.
 
-Không nên “tối ưu” bằng cách loại bỏ tất cả event từ tài khoản đặc quyền, IP nội bộ hoặc dịch vụ quan trọng. Những đối tượng này có thể vừa phát sinh hoạt động hợp lệ thường xuyên, vừa là mục tiêu tấn công có giá trị cao.
+Do not "optimize" by filtering out all events from privileged accounts, internal IPs, or critical services. Those entities generate frequent legitimate activity yet are also high-value attack targets.
 
-## 9. Severity, confidence và mức ưu tiên điều tra
+## 9. Severity, Confidence, and Investigation Priority
 
-**Severity** là mức độ tác động tiềm tàng nếu phát hiện đúng; **confidence** là mức tin cậy rằng tín hiệu phản ánh điều đang tìm; **priority** có thể là kết quả kết hợp severity, confidence, giá trị tài sản và bối cảnh vận hành.
+**Severity** is potential impact if the detection is accurate; **confidence** is certainty that the signal reflects the target condition; **priority** can combine severity, confidence, asset value, and operational context.
 
-Ví dụ:
+Examples:
 
-- Rule phát hiện xóa Security log trên máy kiểm thử trong đợt bảo trì được phê duyệt: hành vi được xác thực, nhưng mức ưu tiên điều tra có thể được điều chỉnh bằng ngữ cảnh.
-- Cùng hành vi trên hệ thống định danh quan trọng, từ tài khoản bất thường, ngoài lịch thay đổi: mức ưu tiên có thể cao hơn.
-- Một IOC trùng IP nằm trên danh sách đe dọa chung: có thể cần bổ sung ngữ cảnh, vì IP có thể được chia sẻ hoặc danh sách đã lỗi thời.
+- Rule detects Security log clearing on a test machine during an approved maintenance window: behavior is confirmed, yet investigation priority can be adjusted with context.
+- Same behavior on a critical identity system, from an unusual account, outside change schedules: priority should be higher.
+- An IOC matching an IP on a generic threat feed: may require extra context, since IPs can be shared or feeds stale.
 
-Không gán `high` cho mọi alert rồi để đội vận hành tự phân biệt. Cũng không dùng confidence như xác suất chính xác nếu chưa có dữ liệu và phương pháp hiệu chỉnh chứng minh cho ý nghĩa xác suất đó.
+Do not set `high` on every alert and leave operations to sort them out. Nor should confidence be treated as an exact probability without calibrated data backing that probabilistic meaning.
 
-Một alert hữu ích cần gồm ít nhất: `rule_id`, `rule_version`, `event_time`/thời điểm đánh giá, tài sản, chủ thể, điều kiện khớp, ID các log liên quan, severity, ngữ cảnh làm giàu, liên kết truy vấn bằng chứng, người/nhóm nhận và liên kết runbook.
+A useful alert must contain at least: `rule_id`, `rule_version`, `event_time`/evaluation time, asset, subject, matching condition, related log IDs, severity, enrichment context, evidence query link, receiving person/team, and runbook link.
 
-## 10. Kiểm thử detection rule
+## 10. Testing Detection Rules
 
-Mỗi rule cần kế hoạch kiểm thử dựa trên **tiêu chí chấp nhận** cụ thể. Nên phân biệt nhiều lớp kiểm thử:
+Every rule needs a test plan grounded in explicit **acceptance criteria**. Distinguish multiple testing layers:
 
-| Lớp kiểm thử | Câu hỏi | Ví dụ bằng chứng |
+| Test Layer | Question | Evidence Examples |
 |---|---|---|
-| **Schema / static validation** | Metadata, cú pháp, field, điều kiện, ID có hợp lệ và nhất quán? | Linter/validation result, phiên bản parser/backend |
-| **Unit / fixture tests** | Rule match event đúng và loại event sai theo bảng dữ liệu định trước? | Bộ fixture, đầu ra kỳ vọng/thực tế |
-| **Integration tests** | Dữ liệu từ agent tới pipeline, normalizer và detector có tới đủ? | Event ID chạy xuyên suốt, dashboard health |
-| **Adversary / purple-team validation** | Một hoạt động kiểm thử có kiểm soát có tạo đúng telemetry, alert và ngữ cảnh? | Kịch bản đã phê duyệt, timeline, kết quả |
-| **End-to-end response** | Alert được chuyển, tiếp nhận và xử lý theo SLA? | Ticket/case, người nhận, thời gian phản hồi |
-| **Regression tests** | Sau tuning, thay schema hoặc backend, những trường hợp từng phát hiện còn đúng? | Kết quả so sánh trước/sau và lịch sử triển khai |
+| **Schema / static validation** | Are metadata, syntax, fields, conditions, and IDs valid and consistent? | Linter/validation results, parser/backend versions |
+| **Unit / fixture tests** | Does the rule match positive events and reject negative events per predefined tables? | Fixture suite, expected/actual outputs |
+| **Integration tests** | Does data flow cleanly from agent to pipeline, normalizer, and detector? | Event IDs traced end-to-end, health dashboards |
+| **Adversary / purple-team validation** | Does a controlled test activity produce expected telemetry, alerts, and context? | Approved scenario, timeline, outcomes |
+| **End-to-end response** | Are alerts routed, acknowledged, and handled within SLA? | Ticket/case, assignee, response times |
+| **Regression tests** | After tuning or schema/backend changes, do previously detected cases still pass? | Before/after comparisons and deployment history |
 
-Với rule tương quan trong phần 7, bộ fixture tối thiểu nên có:
+For the correlation rule in Section 7, a minimum fixture suite should include:
 
-| Test case | Đầu vào | Kết quả kỳ vọng |
+| Test Case | Input | Expected Output |
 |---|---|---|
-| **Positive** | 5 failure + 1 success, cùng khóa nhóm trong 10 phút | Tạo 1 alert, giữ đúng 6 event ID |
-| **Below threshold** | 4 failure + 1 success | Không tạo alert |
-| **Wrong identity** | 5 failure của `alice`, success của `bob` | Không tạo alert |
-| **Wrong source** | 5 failure IP A, success IP B | Không tạo alert theo rule này |
-| **Outside window** | 5 failure quá 10 phút trước success | Không tạo alert |
-| **Duplicate event** | 4 failure hợp lệ và 1 bản ghi trùng ID | Không được tính thành 5 |
-| **Late arrival** | Một failure đến sau success ở pipeline | Hành vi theo chính sách event-time/allowed-lateness đã định |
-| **Missing user ID** | Thiếu trường `user.id` ở các failure | Không ghép sai tài khoản, có metric dữ liệu thiếu |
-| **Repeated matching** | Hai lượt đánh giá cùng tập sự kiện | Không tạo alert trùng ngoài chính sách |
-| **Approved activity** | Bộ sự kiện hợp lệ thuộc ngoại lệ đã phê duyệt | Giảm nhiễu theo đúng phạm vi, vẫn giữ audit trail |
+| **Positive** | 5 failures + 1 success, same grouping key within 10 minutes | Emit 1 alert retaining all 6 event IDs |
+| **Below threshold** | 4 failures + 1 success | No alert |
+| **Wrong identity** | 5 failures for `alice`, success for `bob` | No alert |
+| **Wrong source** | 5 failures from IP A, success from IP B | No alert under this rule |
+| **Outside window** | 5 failures more than 10 minutes before success | No alert |
+| **Duplicate event** | 4 valid failures plus 1 duplicate-ID record | Must not count as 5 |
+| **Late arrival** | A failure arrives after the success in the pipeline | Behaves per defined event-time/allowed-lateness policy |
+| **Missing user ID** | `user.id` missing on failures | Does not mis-group accounts; emits missing-data metric |
+| **Repeated matching** | Two evaluation passes over the same event set | Does not emit duplicate alerts outside policy |
+| **Approved activity** | Legitimate event set matching an approved exception | Cuts noise within exact scope while retaining audit trail |
 
-Nên kiểm thử bằng **sự kiện tổng hợp, replay hoặc thao tác được cấp phép trong môi trường kiểm soát**. Ghi dữ liệu đầu vào và kết quả mà không đưa mật khẩu thật, token thật hoặc nội dung nhạy cảm vào bộ test.
+Test using **synthetic events, replays, or authorized actions in controlled environments**. Record inputs and outputs without putting real passwords, real tokens, or sensitive content into test suites.
 
-### 10.1. Đo chất lượng phát hiện
+### 10.1. Measuring Detection Quality
 
-Hai khái niệm thường dùng:
+Two common definitions:
 
 \[
 \mathrm{Precision} = \frac{TP}{TP+FP}
@@ -299,97 +299,97 @@ Hai khái niệm thường dùng:
 \mathrm{Recall} = \frac{TP}{TP+FN}
 \]
 
-Trong đó:
+Where:
 
-- `TP` (*true positive*): rule cảnh báo đúng trường hợp thực sự thuộc phạm vi phát hiện.
-- `FP` (*false positive*): rule cảnh báo nhưng trường hợp không thuộc mục tiêu đã xác định.
-- `FN` (*false negative*): trường hợp thuộc mục tiêu nhưng rule bỏ sót.
+- `TP` (*true positive*): rule accurately alerts on a case truly inside detection scope.
+- `FP` (*false positive*): rule alerts on a case outside the defined target.
+- `FN` (*false negative*): target case missed by the rule.
 
-Ví dụ, nếu một **tập kiểm thử đã gán nhãn** có 18 TP, 42 FP và 12 FN thì precision = 18 / 60 = **30%**, recall = 18 / 30 = **60%** trong tập đó. Các chỉ số này **không tự động phản ánh tỷ lệ ngoài thực tế** khi dữ liệu thử khác môi trường production. Không thể kết luận recall thật chỉ từ số alert đã điều tra, vì những sự cố không kích hoạt alert chưa chắc được biết đến.
+For instance, if a **labeled test set** has 18 TP, 42 FP, and 12 FN, then precision = 18 / 60 = **30%** and recall = 18 / 30 = **60%** on that dataset. These metrics **do not automatically reflect real-world rates** when test data differs from production. You cannot determine true recall solely from investigated alerts, because incidents that failed to alert may remain unknown.
 
-Ngoài ra cần theo dõi:
+Also track:
 
-- **Time to detect:** từ mốc hành vi (hoặc mốc có thể quan sát) đến khi alert được tạo, có định nghĩa thống nhất.
-- **Alert volume/rate:** số alert theo ngày, theo nguồn, theo tài sản và theo rule.
-- **Duplicate rate:** số alert lặp không bổ sung thông tin hành động.
-- **Telemetry health:** độ trễ ingest, tỷ lệ nguồn gửi log, tỷ lệ trường bắt buộc bị thiếu.
-- **Investigation effort:** thời gian triage và tỷ lệ alert có đủ ngữ cảnh.
-- **Validation coverage:** bao nhiêu giả thuyết/biến thể đã được kiểm tra trong môi trường nào.
+- **Time to detect:** from behavior milestone (or first observable milestone) to alert creation, consistently defined.
+- **Alert volume/rate:** alerts per day, source, asset, and rule.
+- **Duplicate rate:** repeated alerts adding no actionable information.
+- **Telemetry health:** ingest lag, reporting source rate, missing required field rate.
+- **Investigation effort:** triage time and proportion of alerts with sufficient context.
+- **Validation coverage:** how many hypotheses/variants were tested in which environments.
 
-Một rule im lặng không nhất thiết là một rule tốt: có thể đơn giản là telemetry mất, mapping schema đổi hoặc logic quá hẹp. Mỗi rule quan trọng nên có **cách kiểm tra sức khỏe độc lập** với lưu lượng cảnh báo.
+A silent rule is not necessarily a good rule: telemetry may have stopped, schema mappings changed, or logic narrowed too far. Every critical rule should have a **health check independent** of alert volume.
 
-## 11. Triển khai và vòng đời vận hành
+## 11. Deployment and Operational Lifecycle
 
-Detection rule nên được quản lý như một thay đổi có kiểm soát:
+Detection rules should be managed as controlled changes:
 
 ```mermaid
 flowchart TD
-    A["Rủi ro / giả thuyết"] --> B["Thiết kế và dữ liệu cần thiết"]
-    B --> C["Viết rule + test fixture"]
-    C --> D["Review logic, privacy, ảnh hưởng vận hành"]
-    D --> E["Kiểm thử static, unit, integration"]
-    E --> F{"Đạt tiêu chí?"}
-    F -->|Không| C
-    F -->|Có| G["Triển khai có phiên bản"]
-    G --> H["Theo dõi hiệu quả và telemetry"]
-    H --> I{"Drift / FP cao / FN / thay đổi môi trường?"}
-    I -->|Có| J["Tuning, review, kiểm thử hồi quy"]
+    A["Risk / hypothesis"] --> B["Design and required data"]
+    B --> C["Write rule + test fixtures"]
+    C --> D["Review logic, privacy, operational impact"]
+    D --> E["Static, unit, integration testing"]
+    E --> F{"Criteria met?"}
+    F -->|No| C
+    F -->|Yes| G["Versioned deployment"]
+    G --> H["Monitor effectiveness and telemetry"]
+    H --> I{"Drift / high FP / FN / environment change?"}
+    I -->|Yes| J["Tune, review, regression test"]
     J --> E
-    I -->|Không| K["Rà soát định kỳ"]
+    I -->|No| K["Periodic review"]
     K --> H
 ```
 
-Quy trình có thể tổ chức bằng Git và CI/CD:
+Workflows can be organized with Git and CI/CD:
 
-1. **Đề xuất và review:** lưu giả thuyết, yêu cầu log, logic, mức ưu tiên, chủ sở hữu, impact và bằng chứng trong mô tả thay đổi. Người phụ trách security/detection review những ngoại lệ làm giảm độ phủ.
-2. **Kiểm thử trước triển khai:** kiểm tra cấu trúc, cú pháp trên backend đích, fixture positive/negative, tích hợp pipeline và kịch bản phát hiện có kiểm soát.
-3. **Triển khai theo giai đoạn:** có thể sử dụng chế độ quan sát/shadow hoặc rollout nhóm nhỏ nếu nền tảng hỗ trợ, đo alert volume và độ trễ. Lưu phiên bản rule đang chạy.
-4. **Giám sát liên tục:** phát hiện rule bị tắt, lỗi chạy truy vấn, sai quyền truy cập, nguồn thiếu dữ liệu, cảnh báo không có nơi nhận, quota/chi phí tăng và thay đổi mapping trường.
-5. **Tuning có kiểm soát:** so sánh kết quả trước/sau, cập nhật test, phê duyệt allowlist, ghi rõ những hành vi có thể không còn được phát hiện.
-6. **Rollback / retirement:** có kế hoạch đưa phiên bản ổn định trở lại; khi xóa rule, phải xác định rủi ro được chấp nhận, kiểm soát thay thế hoặc lý do mục tiêu không còn áp dụng.
+1. **Proposal and review:** document hypothesis, log needs, logic, priority, owner, impact, and evidence in the change description. Security/detection reviewers inspect coverage-reducing exceptions.
+2. **Pre-deployment testing:** structure checks, target-backend syntax, positive/negative fixtures, pipeline integration, and controlled detection scenarios.
+3. **Phased deployment:** use observation/shadow mode or small-group rollout if supported, measuring alert volume and latency. Record the running rule version.
+4. **Continuous monitoring:** detect disabled rules, query execution errors, permission errors, missing source data, unrouted alerts, quota/cost spikes, and field-mapping shifts.
+5. **Controlled tuning:** compare before/after results, update tests, approve allowlists, note behaviors that may no longer be detected.
+6. **Rollback / retirement:** plan restoration of stable versions; when deleting a rule, document accepted risk, replacement controls, or why the objective no longer applies.
 
-Cần kiểm soát riêng việc **bật/tắt rule**, **đổi mức severity**, **sửa điều kiện lọc**, **thêm ngoại lệ** và **thay người nhận alert**, vì đều có thể làm một kiểm soát mất hiệu lực mà không thay đổi nội dung SQL/Sigma cốt lõi.
+Separately govern **enabling/disabling rules**, **changing severity**, **editing filters**, **adding exceptions**, and **changing alert recipients**, since each can nullify a control without touching core SQL/Sigma logic.
 
-### 11.1. Rule khác nền tảng và tính tương thích
+### 11.1. Cross-Platform Rules and Compatibility
 
-Một rule được mô tả theo Sigma, pseudocode hoặc ngôn ngữ vendor không tự đảm bảo cùng hành vi sau khi dịch sang backend khác. Các vấn đề phải thử lại gồm:
+A rule expressed in Sigma, pseudocode, or a vendor language does not guarantee identical behavior after translation to another backend. Aspects requiring retesting:
 
-- Khác biệt phép toán null, chữ hoa/chữ thường, wildcard, regex, so sánh chuỗi.
-- Trường thời gian được chọn và cửa sổ tính toán.
-- Kiểu dữ liệu IP/username/event code; normalization và field alias.
-- Khả năng thực thi join, aggregation, sequence và thao tác trên event đến muộn.
-- Giới hạn truy vấn, quota, lịch chạy, độ trễ đánh chỉ mục và giới hạn bộ nhớ.
-- Cách backend suppression, dedup và tạo alert.
+- Differences in null handling, case sensitivity, wildcards, regex, and string matching.
+- Selected time fields and window evaluation semantics.
+- Data types for IP/username/event code; normalization and field aliases.
+- Execution of joins, aggregations, sequences, and late-arriving events.
+- Query limits, quotas, schedules, indexing latency, and memory caps.
+- Backend suppression, dedup, and alert-generation mechanics.
 
-Vì vậy, **kiểm thử trên backend đích** là điều kiện bắt buộc trước khi tuyên bố rule đã sẵn sàng. Khả năng chuyển đổi cú pháp chỉ là một phần của kiểm chứng.
+Therefore, **testing on the target backend** is mandatory before declaring a rule ready. Successful syntax conversion is only part of verification.
 
-## 12. Detection rule dưới góc nhìn security assurance
+## 12. Detection Rules from a Security Assurance Perspective
 
-Trong security assurance, chỉ số “đã viết 100 rule” không trực tiếp chứng minh khả năng phát hiện. Cần truy vết mối liên hệ từ mục tiêu bảo mật đến bằng chứng thực thi:
+In security assurance, "we wrote 100 rules" does not directly prove detection capability. Traceability from security objective to execution evidence is required:
 
-| Lớp bằng chứng | Cần chứng minh gì? | Ví dụ |
+| Evidence Layer | What Must Be Proven? | Example |
 |---|---|---|
-| **Risk → objective** | Vì sao cần phát hiện hành vi này? | Kịch bản lạm dụng tài khoản đặc quyền và nguy cơ che dấu log |
-| **Objective → rule** | Rule giải quyết phần nào của rủi ro? | Điều kiện Security event 1102 và phạm vi máy Windows |
-| **Rule → telemetry** | Nguồn đủ dữ liệu, có độ phủ và bảo vệ? | Danh sách host, collector health, schema contract |
-| **Logic → expected result** | Điều kiện hoạt động đúng trong các tình huống đã mô tả? | Fixture positive/negative và kết quả kiểm thử |
-| **Deployment → actual operation** | Rule đang bật, đúng phiên bản, không bị lỗi hoặc tắt ngoài quy trình? | Export cấu hình, health/status, change history |
-| **Alert → response** | Đội chịu trách nhiệm tiếp nhận và xử lý? | Case/ticket, thời gian triage, runbook |
-| **Finding → remediation** | Điểm yếu hoặc false negative có được sửa và kiểm thử lại? | Finding, commit, test hồi quy, phê duyệt đóng |
+| **Risk → objective** | Why detect this behavior? | Privileged account abuse scenario and log-tampering risk |
+| **Objective → rule** | What slice of risk does the rule address? | Security event 1102 condition and Windows host scope |
+| **Rule → telemetry** | Do sources supply sufficient, covered, protected data? | Host inventory, collector health, schema contract |
+| **Logic → expected result** | Does logic work accurately in described scenarios? | Positive/negative fixtures and test outcomes |
+| **Deployment → actual operation** | Is the rule enabled, right version, error-free, and not disabled out-of-band? | Config export, health/status, change history |
+| **Alert → response** | Do responsible teams receive and act on alerts? | Cases/tickets, triage times, runbooks |
+| **Finding → remediation** | Are weaknesses or false negatives fixed and retested? | Finding, commit, regression tests, closure approval |
 
-**Bằng chứng thiết kế** cho thấy rule nên hoạt động; **bằng chứng vận hành** cho thấy rule thật sự hoạt động trong hệ thống và thời điểm cần đánh giá. Cả hai cần hiện diện trong báo cáo assurance.
+**Design evidence** shows the rule should work; **operational evidence** shows the rule actually works in the live system at the assessment point. Both belong in assurance reports.
 
-Một hồ sơ rule có thể chứa những mục sau:
+A rule profile may include:
 
 ```yaml
-# MẪU THIẾT KẾ MINH HỌA, không phải cấu hình SIEM chạy trực tiếp
+# ILLUSTRATIVE DESIGN TEMPLATE, not directly runnable SIEM config
 id: DET-WIN-LOG-CLEAR-001
 name: Windows Security audit log cleared
 owner: Detection Engineering
 risk_reference: RISK-AUDIT-TAMPERING
 hypothesis: >
-  Viec xoa Windows Security log tren tai san duoc giam sat
-  can duoc phat hien de dieu tra.
+  Clearing Windows Security logs on monitored assets
+  must be detected for investigation.
 scope:
   platform: Windows
   required_logsource: Windows Security
@@ -414,57 +414,56 @@ change_control:
   rollback_version_tracked: true
 ```
 
-Mã nhận dạng như `RISK-AUDIT-TAMPERING` và `RUNBOOK-LOG-TAMPERING` trong ví dụ là giá trị giả định; khi áp dụng phải gắn với hồ sơ thật của tổ chức. Mẫu không thay thế nội dung test hoặc cấu hình triển khai của nhà cung cấp.
+Identifiers like `RISK-AUDIT-TAMPERING` and `RUNBOOK-LOG-TAMPERING` in the example are hypothetical values; map them to real organizational records when applying. Templates do not replace test contents or vendor deployment configurations.
 
-### 12.1. Audit kiểm soát detection rule như thế nào?
+### 12.1. How to Audit a Detection Rule Control?
 
-Người đánh giá có thể lấy một mẫu rule rủi ro cao và thực hiện chuỗi xác minh:
+Assessors can sample high-risk rules and perform a verification sequence:
 
-1. Đọc mục tiêu và phạm vi từ hồ sơ rủi ro; xác định kịch bản nào được bao phủ và kịch bản nào chưa.
-2. Chọn một máy/tài khoản thuộc phạm vi; xác minh nguồn log đang phát sự kiện và được thu thập đầy đủ.
-3. Kiểm tra điều kiện logic đang triển khai trùng với phiên bản đã phê duyệt, bao gồm ngưỡng và ngoại lệ.
-4. Xem kết quả thử nghiệm có kiểm soát ở cả trường hợp match và non-match; kiểm tra thời gian sinh cảnh báo.
-5. Theo dấu alert đến runbook và một kết quả triage hoặc diễn tập xử lý.
-6. Xem thay đổi, cảnh báo lỗi telemetry và các phát hiện chưa xử lý trong kỳ đánh giá.
+1. Read objectives and scope from risk records; determine which scenarios are covered and which are not.
+2. Pick an in-scope host/account; verify the log source emits events and is collected completely.
+3. Verify deployed rule logic matches the approved version, including thresholds and exceptions.
+4. Inspect controlled test results across matching and non-matching cases; check alert latency.
+5. Trace an alert to its runbook and a triage outcome or handling drill.
+6. Review changes, telemetry error alerts, and open findings during the assessment period.
 
-Nếu thiếu bằng chứng cho một mắt xích, báo cáo nên mô tả chính xác **khoảng trống bảo đảm**: ví dụ rule có logic hợp lệ nhưng độ phủ nguồn chỉ được xác minh trên một phần tài sản. Không nên ghi “đã kiểm soát đầy đủ” chỉ vì rule được bật trên dashboard.
+If evidence is missing for one link, the report should precisely describe the **assurance gap**: e.g., rule logic is valid yet source coverage is verified for only a subset of assets. Never mark "fully controlled" merely because a rule appears enabled on a dashboard.
 
-## 13. Các lỗi thiết kế thường gặp và cách xử lý
+## 13. Common Design Errors and Fixes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Error | Consequence | Fix |
 |---|---|---|
-| Bắt đầu từ truy vấn có sẵn mà không có giả thuyết | Có nhiều rule nhưng không biết đo rủi ro nào | Ghi giả thuyết, scope và yêu cầu trước khi viết |
-| Tin rằng “log có trong SIEM” nghĩa là đủ quan sát | Thiếu trường hoặc mất một phần nguồn | Kiểm thử data contract, giám sát health theo nguồn |
-| Đặt threshold theo cảm tính và không có fixture | Nhiễu cao hoặc bỏ sót hành vi sát ngưỡng | Xây dựng baseline, test ranh giới và điều chỉnh có phê duyệt |
-| Group theo IP hoặc user mà bỏ qua NAT/định danh | Trộn hoặc tách sai chuỗi hành vi | Lựa chọn khóa theo mục tiêu và kiểm tra dữ liệu thực |
-| Suppression vô hạn | Hành vi nguy hiểm bị loại bỏ âm thầm | Phạm vi hẹp, người phê duyệt, hết hạn và regression |
-| Chỉ test câu truy vấn, không test pipeline | Rule pass trên CSV nhưng không có alert thật | Integration test qua telemetry, scheduler và routing |
-| Đo hiệu quả bằng số alert tăng/giảm | Không biết giảm là bớt nhiễu hay mất khả năng quan sát | Kết hợp precision có nhãn, validation và health |
-| Không kiểm tra rule sau khi ứng dụng đổi schema | Rule không match hoặc match sai | Theo dõi schema drift, CI và định kỳ replay fixture |
-| Thiếu owner/runbook | Alert không được xử lý hoặc rule không được bảo trì | Gắn người chịu trách nhiệm và quy trình trực |
-| Không lưu phiên bản, input, output của kiểm thử | Không tái lập được kết luận assurance | Version hóa rule, fixture, backend và kết quả |
+| Starting from prebuilt queries without hypotheses | Many rules with unclear risk alignment | Document hypothesis, scope, and requirements first |
+| Assuming "logs in SIEM" means adequate visibility | Missing fields or partial source loss | Test data contracts, monitor health per source |
+| Setting thresholds by gut feel without fixtures | High noise or misses near boundary | Build baselines, test boundaries, tune with approval |
+| Grouping by IP or user ignoring NAT/identity | Wrongly merging or splitting behavior chains | Pick keys by objective and validate on real data |
+| Unlimited suppression | Dangerous behaviors silently dropped | Narrow scope, approver, expiry, and regression tests |
+| Testing only queries, not the pipeline | Rule passes on CSV yet yields no real alerts | Integration tests across telemetry, scheduler, and routing |
+| Measuring success by alert increase/decrease | Unclear whether noise dropped or visibility died | Combine labeled precision, validation, and health |
+| Not retesting after app schema changes | Rule fails to match or matches wrongly | Track schema drift, CI, and periodic fixture replay |
+| Missing owner/runbook | Alerts go unhandled or rules rot | Assign accountable owners and on-call workflows |
+| Failing to record versions, inputs, and test outputs | Assurance conclusions are non-reproducible | Version rules, fixtures, backends, and results |
 
-## 14. Bài thực hành: thiết kế rule cho thay đổi quyền quản trị
+## 14. Practical Exercise: Designing a Rule for Admin Privilege Changes
 
-Bối cảnh giả định: một tổ chức dùng dịch vụ quản lý danh tính có audit event `role.grant` mỗi khi có người cấp vai trò quản trị. Đội bảo mật muốn cảnh báo khi vai trò đặc quyền được cấp **ngoài một yêu cầu thay đổi được phê duyệt**.
+Hypothetical context: an organization uses an identity management service emitting `role.grant` audit events whenever an admin role is assigned. Security wants alerts when privileged roles are granted **outside an approved change request**.
 
-**Yêu cầu triển khai:**
+**Implementation tasks:**
 
-1. Mô tả giả thuyết, tài sản và phạm vi tenant, vai trò nào được coi là đặc quyền.
-2. Liệt kê trường phải có trong audit event: `event.id`, `event.time`, `tenant.id`, `actor.id`, `target.user.id`, `target.role`, `outcome`, `request.id`.
-3. Thiết kế một rule match sự kiện cấp quyền thành công; kiểm tra tham chiếu thay đổi hợp lệ bằng nguồn có thời điểm hiệu lực và dữ liệu phê duyệt.
-4. Chỉ định mức ưu tiên và runbook khi có/không có phê duyệt. Không tự loại bỏ mọi thay đổi do quản trị viên thực hiện.
-5. Tạo tối thiểu 5 test: cấp quyền trái phép; cấp quyền có phê duyệt đúng hạn; cấp quyền có ticket hết hạn; event thất bại; event thiếu trường `target.role`. Nêu kỳ vọng alert và metric dữ liệu lỗi.
-6. Mô tả cách kiểm chứng end-to-end: sinh sự kiện giả lập được phép, thu log, chạy rule, mở alert, tra lại log gốc, lưu case thử.
-7. Đề xuất báo cáo giám sát định kỳ: bao phủ nguồn, rule health, alert latency, số ngoại lệ đang hiệu lực, kết quả regression.
+1. Describe hypothesis, assets, tenant scope, and which roles count as privileged.
+2. List required audit event fields: `event.id`, `event.time`, `tenant.id`, `actor.id`, `target.user.id`, `target.role`, `outcome`, `request.id`.
+3. Design a rule matching successful privilege grant events; verify valid change references against a source carrying validity times and approval metadata.
+4. Assign priority and runbooks for approved vs. unapproved cases. Do not blindly exclude all changes performed by administrators.
+5. Create at least 5 tests: unauthorized grant; grant with timely approval; grant with expired ticket; failed event; event missing `target.role`. State alert expectations and error-data metrics.
+6. Describe end-to-end verification: generate an authorized synthetic event, collect logs, run rule, open alert, trace back to raw logs, archive test case.
+7. Propose periodic monitoring reports: source coverage, rule health, alert latency, active exception counts, regression results.
 
-**Tiêu chí hoàn thành:** người đọc có thể chỉ ra logic rule, nguồn dữ liệu và tiền điều kiện, kết quả kỳ vọng cho từng fixture, owner xử lý, cũng như bằng chứng để một người độc lập tái kiểm tra kết luận. Nếu nền tảng không cung cấp đủ thông tin phê duyệt, cần ghi thành **gap** và thiết kế kiểm soát bù trước khi diễn giải rule như công cụ phân biệt cấp quyền hợp lệ và trái phép.
+**Completion criteria:** a reader can point to rule logic, data sources and preconditions, expected outcomes per fixture, operational owner, and evidence enabling an independent reviewer to reproduce the conclusion. If the platform lacks sufficient approval details, record it as a **gap** and design compensating controls before interpreting the rule as separating legitimate from unauthorized grants.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-Detection rule là **đặc tả phát hiện có khả năng kiểm thử**, không chỉ là một biểu thức tìm kiếm. Giá trị bảo mật của rule đến từ chuỗi liên kết:
+A detection rule is a **testable detection specification**, not just a search expression. A rule's security value derives from the linked chain:
 
-**Rủi ro → giả thuyết → telemetry → điều kiện phát hiện → alert → triage → phản hồi → kiểm thử và giám sát liên tục.**
+**Risk → hypothesis → telemetry → detection condition → alert → triage → response → continuous testing and monitoring.**
 
-Trong security assurance, chỉ có thể nói rule góp phần đáp ứng mục tiêu khi có **bằng chứng đủ về thiết kế, dữ liệu nguồn, độ đúng của logic, trạng thái triển khai và khả năng xử lý cảnh báo**. Rule cần được điều chỉnh khi hệ thống, threat landscape, hành vi người dùng hoặc điều kiện quan sát thay đổi; mọi điều chỉnh có thể làm giảm độ phủ đều phải được kiểm chứng và có lịch sử phê duyệt.
-
+In security assurance, you can claim a rule helps satisfy an objective only with **sufficient evidence of design, source data, logic correctness, deployment state, and alert-handling capability**. Rules must evolve as systems, threat landscapes, user behaviors, or observation conditions change; any adjustment that could reduce coverage requires verification and approval history.

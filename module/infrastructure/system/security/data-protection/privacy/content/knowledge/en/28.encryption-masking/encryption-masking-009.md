@@ -1,205 +1,205 @@
-# Tránh nhầm masking với anonymization
+# Avoiding Confusing Masking with Anonymization
 
-## 1. Tại sao cần phân biệt?
+## 1. Why Must We Distinguish Them?
 
-Trong các hệ thống quản lý dữ liệu cá nhân, một màn hình hiển thị số điện thoại dạng **09•••••123**, một tệp xuất có tên khách hàng dạng **N••• V••• A•••**, hoặc một bảng đã bỏ cột email thường được gọi chung là “dữ liệu đã che”. Những thao tác ấy có thể rất hữu ích để giảm lộ thông tin, nhưng **không đủ căn cứ để kết luận dữ liệu đã được ẩn danh**.
+In personal data management systems, a screen displaying a phone number as **09•••••123**, an export file with customer names as **N••• V••• A•••**, or a table with the email column dropped are often loosely called "masked data." Such operations can be very helpful for reducing data exposure, yet **do not provide sufficient grounds to conclude the data is anonymized**.
 
-**Masking (che giấu dữ liệu)** chủ yếu hạn chế khả năng nhìn thấy hoặc sử dụng những giá trị cụ thể. **Anonymization (ẩn danh hóa)** hướng đến việc loại bỏ hoặc giảm khả năng nhận diện một cá nhân đến mức phù hợp với bối cảnh và rủi ro tái định danh. Đây là hai câu hỏi khác nhau:
+**Masking** primarily restricts visibility or usage of specific values. **Anonymization** aims to eliminate or reduce the ability to identify an individual to a level appropriate for the context and re-identification risk. These are two different questions:
 
-- **Masking:** Người đang xem hoặc nhận dữ liệu được phép thấy chính xác những phần nào?
-- **Anonymization:** Khi tính cả dữ liệu được phát hành, thông tin phụ trợ và phương tiện có thể được sử dụng một cách hợp lý, người ta còn có thể xác định hoặc suy ra thông tin về một cá nhân cụ thể hay không?
+- **Masking:** Exactly which parts are viewers or data recipients permitted to see?
+- **Anonymization:** Accounting for the released data, auxiliary information, and means reasonably likely to be used, can someone still identify or infer information about a specific individual?
 
-Phân biệt này đặc biệt quan trọng trong module **SECURITY_DATA_PROTECTION_PRIVACY**: bảo vệ quyền riêng tư suốt vòng đời dữ liệu cá nhân, từ xác định mục đích và giảm thiểu thu thập đến thông báo minh bạch, thực thi quyền của chủ thể dữ liệu, **Privacy by Design**, chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+This distinction is especially important in the **SECURITY_DATA_PROTECTION_PRIVACY** module: protecting privacy across the entire personal data lifecycle, from purpose specification and collection minimization to transparent notice, fulfilling data subject rights, **Privacy by Design**, sharing, retention, data deletion, and privacy impact assessments.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao **masking không đồng nghĩa anonymization**, ngay cả khi giá trị được che không thể khôi phục trực tiếp.
-2. Phân biệt masking với **redaction**, **pseudonymization**, **encryption** và dữ liệu tổng hợp.
-3. Nhận diện rủi ro từ quasi-identifier, khả năng liên kết, suy luận thuộc tính và các bản công bố nối tiếp.
-4. Chọn và kiểm chứng biện pháp phù hợp với quyền truy cập, mục đích dùng dữ liệu và đối tượng nhận.
+1. Explain why **masking does not equal anonymization**, even when masked values cannot be directly recovered.
+2. Distinguish masking from **redaction**, **pseudonymization**, **encryption**, and aggregated data.
+3. Identify risks from quasi-identifiers, linkability, attribute inference, and sequential releases.
+4. Select and verify measures suited to access permissions, data usage purpose, and recipients.
 
-## 2. Khái niệm cốt lõi
+## 2. Core Concepts
 
-### 2.1. Masking: giảm mức lộ dữ liệu theo ngữ cảnh
+### 2.1. Masking: Context-Based Exposure Reduction
 
-Masking là nhóm kỹ thuật **ẩn, thay thế hoặc làm biến đổi** một phần hay toàn bộ giá trị dữ liệu theo quy tắc. Ví dụ:
+Masking is a family of techniques that **hide, replace, or transform** part or all of a data value according to rules. Examples:
 
-| Dữ liệu nguồn giả lập | Dạng che giấu | Điều còn có thể nhận biết |
+| Simulated source data | Masked form | What remains recognizable |
 | --- | --- | --- |
-| Số điện thoại **0912345678** | **09••••••78** | Đầu số, hai số cuối; có thể khớp với thông tin khác. |
-| Email **mai.nguyen@example.test** | **m•••@example.test** | Chữ đầu và miền email; miền có thể tiết lộ tổ chức. |
-| Mã khách hàng **KH-003582** | **KH-••••••82** | Loại mã và hậu tố; có thể đủ để tra cứu ở hệ thống khác. |
-| Ngày sinh **1993-04-17** | **1993-••-••** | Năm sinh còn được giữ; vẫn góp phần phân biệt người. |
-| Thu nhập **42.700.000** | **40–50 triệu** | Khoảng thu nhập vẫn có thể là thông tin nhạy cảm. |
+| Phone number **0912345678** | **09••••••78** | Prefix, last two digits; can match against other info. |
+| Email **mai.nguyen@example.test** | **m•••@example.test** | Initial letter and email domain; domain may reveal organization. |
+| Customer ID **KH-003582** | **KH-••••••82** | Code type and suffix; may suffice to look up in another system. |
+| Date of birth **1993-04-17** | **1993-••-••** | Birth year retained; still helps distinguish people. |
+| Income **42,700,000** | **40–50 million** | Income bracket can still be sensitive information. |
 
-Các dạng masking phổ biến:
+Common forms of masking:
 
-- **Dynamic data masking:** Thay đổi giá trị trả về theo vai trò hoặc ngữ cảnh truy vấn; dữ liệu gốc vẫn ở nơi lưu trữ. Ví dụ nhân viên hỗ trợ chỉ thấy bốn số cuối điện thoại.
-- **Static data masking:** Tạo bản sao đã biến đổi để đưa vào môi trường kiểm thử, phân tích hoặc chia sẻ. Nếu áp dụng sai, bản sao vẫn có thể tiết lộ cá nhân.
-- **Partial masking:** Giữ lại một số ký tự hoặc thành phần hữu ích để nhận diện giao dịch, ví dụ hậu tố mã thanh toán.
-- **Replacement/shuffling:** Thay bằng giá trị giả, hoán đổi giữa các hàng hoặc sinh giá trị tương tự. Những phép này có thể bảo toàn tính chất dữ liệu phục vụ kiểm thử, nhưng vẫn cần đánh giá tổ hợp các thuộc tính còn lại.
+- **Dynamic data masking:** Alters returned values by role or query context; original data remains in storage. For instance, support staff see only the last four digits of a phone number.
+- **Static data masking:** Creates a transformed copy for testing, analytics, or sharing environments. If applied improperly, the copy can still identify individuals.
+- **Partial masking:** Retains certain useful characters or components to identify transactions, such as a payment code suffix.
+- **Replacement/shuffling:** Replaces with fake values, swaps across rows, or generates similar values. These operations can preserve data characteristics for testing, yet still require assessing the combination of remaining attributes.
 
-**Masking không nhất thiết là phép đảo ngược được.** Một phép che có thể xóa hẳn ký tự gốc khỏi bản xuất; tuy nhiên, tính không đảo ngược của *một trường* vẫn không chứng minh tính vô danh của *toàn bộ bản ghi*. Ngược lại, che ở giao diện có thể chỉ là thay đổi cách hiển thị, trong khi API hoặc cơ sở dữ liệu vẫn lưu đủ giá trị gốc.
+**Masking is not necessarily a reversible operation.** A masking step might permanently strip original characters from an export; however, the irreversibility of *one field* does not prove the anonymity of the *entire record*. Conversely, UI masking might merely alter display while the API or database still stores full original values.
 
-### 2.2. Anonymization: đánh giá khả năng nhận diện của cả tập dữ liệu
+### 2.2. Anonymization: Assessing Identifiability of the Entire Dataset
 
-Ẩn danh hóa là quá trình xử lý dữ liệu nhằm làm cho việc nhận diện cá nhân trở nên không khả thi hoặc không còn hợp lý theo **bối cảnh đánh giá**, phương tiện tái định danh dự kiến và khuôn khổ pháp lý áp dụng. Cần xét toàn bộ dữ liệu, không chỉ một cột:
+Anonymization is the process of transforming data so identifying an individual becomes infeasible or no longer reasonable given the **assessment context**, anticipated re-identification means, and applicable legal framework. The entire dataset must be examined, not just a single column:
 
-- **Singling out:** Có thể cô lập một bản ghi hoặc một cá nhân nhờ tổ hợp đặc trưng hiếm không?
-- **Linkability:** Có thể ghép các bản ghi hoặc bộ dữ liệu để phát hiện chúng thuộc cùng một người không?
-- **Inference:** Có thể suy ra sức khỏe, thu nhập, hành vi hoặc sự hiện diện của một người trong tập từ thông tin còn lại không?
+- **Singling out:** Can a record or individual be isolated via a rare combination of attributes?
+- **Linkability:** Can records or datasets be joined to discover they belong to the same person?
+- **Inference:** Can health, income, behavior, or a person's presence in the set be deduced from remaining information?
 
-Ẩn danh hóa có thể dùng tổng quát hóa, loại bỏ trường, phân nhóm, tổng hợp, nhiễu thống kê hoặc các cơ chế bảo vệ khác, tùy mục đích. **Không có một thao tác đơn lẻ hoặc ngưỡng chung áp dụng cho mọi trường hợp**. Kết luận về mức độ ẩn danh phải dựa trên đánh giá rủi ro trong tình huống cụ thể, kể cả thông tin người nhận có thể đối chiếu.
+Anonymization may use generalization, field suppression, bucketing, aggregation, statistical noise, or other safeguards depending on purpose. **There is no single operation or universal threshold applicable to every case.** Conclusions about anonymity level must rest on risk assessment in the specific scenario, including information recipients can cross-reference.
 
-### 2.3. Các thuật ngữ dễ bị dùng thay thế cho nhau
+### 2.3. Terms Often Mistaken as Interchangeable
 
-| Khái niệm | Cơ chế và mục đích | Có thể tự kết luận là ẩn danh? |
+| Concept | Mechanism and purpose | Can it automatically be deemed anonymous? |
 | --- | --- | --- |
-| **Masking** | Che hoặc thay giá trị để giảm mức hiển thị/sử dụng | **Không.** Nhiều thuộc tính khác và dữ liệu nguồn vẫn có thể nhận diện cá nhân. |
-| **Redaction (loại bỏ thông tin cần che)** | Xóa hẳn nội dung không được phép công bố khỏi bản xuất hoặc tài liệu | **Không.** Phần còn lại vẫn cần đánh giá; lớp che thị giác không phải xóa thật. |
-| **Pseudonymization (giả danh hóa)** | Thay định danh bằng mã/bí danh; có thể còn bảng ánh xạ hoặc phương tiện liên kết | **Không.** Khả năng liên kết hoặc tái định danh có thể vẫn tồn tại. |
-| **Encryption (mã hóa)** | Bảo vệ tính bí mật bằng thuật toán và khóa, cho phép giải mã hợp lệ | **Không.** Dữ liệu gốc vẫn có thể được khôi phục bằng khóa. |
-| **Aggregation (tổng hợp)** | Công bố số đếm, tỷ lệ, tổng hoặc trung bình thay cho dữ liệu từng hàng | **Không mặc nhiên.** Nhóm quá nhỏ hoặc nhiều truy vấn chồng lấn vẫn có thể lộ thông tin. |
-| **Anonymization** | Kết hợp biến đổi và thẩm định rủi ro nhận diện trong ngữ cảnh sử dụng | **Cần đánh giá và chứng minh mức bảo vệ phù hợp**, không chỉ dựa vào tên kỹ thuật. |
+| **Masking** | Hides or replaces values to reduce visibility/use | **No.** Many other attributes and source data can still identify individuals. |
+| **Redaction** | Permanently removes unauthorized content from exports or documents | **No.** Remaining content still requires evaluation; visual overlays are not true deletion. |
+| **Pseudonymization** | Replaces identifiers with codes/aliases; mapping tables or linking means may persist | **No.** Linkability or re-identification capability may still exist. |
+| **Encryption** | Protects confidentiality via algorithms and keys, allowing valid decryption | **No.** Original data can still be recovered with the key. |
+| **Aggregation** | Publishes counts, percentages, sums, or averages instead of row-level data | **Not by default.** Small groups or overlapping queries can still leak information. |
+| **Anonymization** | Combines transformations and identification risk evaluation within usage context | **Requires assessing and demonstrating adequate protection**, not merely relying on the technique's name. |
 
-**Ví dụ cần nhớ:** Thay mã khách hàng bằng mã token duy nhất có thể giúp giảm lộ mã gốc; nếu token được giữ ổn định giữa các dịch vụ, người nhận vẫn theo dõi hành vi của cùng một cá nhân qua nhiều bảng. Đó là rủi ro liên kết, dù cột họ tên đã biến mất.
+**Key example to remember:** Replacing customer IDs with unique tokens can reduce raw ID exposure; if tokens remain consistent across services, recipients can still track the same individual's behavior across tables. That is a linkability risk, even though the full-name column vanished.
 
-## 3. Ví dụ: đã che tên nhưng người vẫn có thể bị nhận ra
+## 3. Example: Names Masked, Yet People Remain Identifiable
 
-Giả sử một phòng khám muốn chuyển dữ liệu giả lập để phân tích lịch khám. Bản dữ liệu nội bộ có những trường sau:
+Suppose a clinic wants to transfer simulated data to analyze appointment schedules. The internal dataset contains these fields:
 
-| ID nội bộ | Họ tên | Email | Tuổi | Khu vực | Thời điểm khám | Dịch vụ |
+| Internal ID | Full name | Email | Age | Area | Appointment time | Service |
 | --- | --- | --- | ---: | --- | --- | --- |
-| 101 | Người A | a01@example.test | 27 | Khu X | 05/11/2026 08:20 | Khám tổng quát |
-| 102 | Người B | b02@example.test | 34 | Khu Y | 05/11/2026 09:10 | Xét nghiệm chuyên biệt |
-| 103 | Người C | c03@example.test | 45 | Khu X | 06/11/2026 15:30 | Tư vấn chuyên khoa |
-| 104 | Người D | d04@example.test | 34 | Khu Y | 07/11/2026 14:05 | Khám tổng quát |
+| 101 | Person A | a01@example.test | 27 | Zone X | 05/11/2026 08:20 | General checkup |
+| 102 | Person B | b02@example.test | 34 | Zone Y | 05/11/2026 09:10 | Specialized lab test |
+| 103 | Person C | c03@example.test | 45 | Zone X | 06/11/2026 15:30 | Specialist consultation |
+| 104 | Person D | d04@example.test | 34 | Zone Y | 07/11/2026 14:05 | General checkup |
 
-Đây chỉ là ví dụ giảng dạy, **không phải hồ sơ bệnh nhân thật**. Nếu tệp xuất bỏ ID, thay phần lớn ký tự tên bằng dấu chấm tròn và chỉ giữ chữ đầu email, bảng có thể trông như sau:
+This is purely a teaching example, **not real patient records**. If the export drops the ID, replaces most name characters with dots, and keeps only the initial email character, the table might look like:
 
-| Tên đã mask | Email đã mask | Tuổi | Khu vực | Thời điểm khám | Dịch vụ |
+| Masked name | Masked email | Age | Area | Appointment time | Service |
 | --- | --- | ---: | --- | --- | --- |
-| N••• A | a•••@example.test | 27 | Khu X | 05/11/2026 08:20 | Khám tổng quát |
-| N••• B | b•••@example.test | 34 | Khu Y | 05/11/2026 09:10 | Xét nghiệm chuyên biệt |
-| N••• C | c•••@example.test | 45 | Khu X | 06/11/2026 15:30 | Tư vấn chuyên khoa |
-| N••• D | d•••@example.test | 34 | Khu Y | 07/11/2026 14:05 | Khám tổng quát |
+| N••• A | a•••@example.test | 27 | Zone X | 05/11/2026 08:20 | General checkup |
+| N••• B | b•••@example.test | 34 | Zone Y | 05/11/2026 09:10 | Specialized lab test |
+| N••• C | c•••@example.test | 45 | Zone X | 06/11/2026 15:30 | Specialist consultation |
+| N••• D | d•••@example.test | 34 | Zone Y | 07/11/2026 14:05 | General checkup |
 
-Người chỉ nhìn tệp xuất có thể không đọc được tên hoặc email đầy đủ. Tuy vậy:
+Someone looking solely at the export cannot read full names or emails. Even so:
 
-1. **Thời điểm khám chính xác + tuổi + khu vực** có thể tạo ra tổ hợp hiếm, nhất là khi người nhận có thêm thông tin lịch hẹn hoặc bài đăng mạng xã hội.
-2. **Dịch vụ khám** có thể là thông tin nhạy cảm. Người nhận biết ai đến phòng khám vào 09:10 có thể suy ra dịch vụ của người đó.
-3. Chữ đầu email, miền email, lịch sử phát hành trước đó hoặc mã ổn định có thể trở thành **điểm nối dữ liệu**.
-4. Bỏ một cột định danh không loại bỏ bản ghi cá nhân khỏi dữ liệu, và **không bảo đảm sự hiện diện của người đó trong tập không bị tiết lộ**.
+1. **Exact appointment time + age + area** can create rare combinations, especially if recipients possess appointment reminders or social media posts.
+2. **Medical service** can be sensitive information. A recipient who knows who visited the clinic at 09:10 can infer that person's service.
+3. Initial email characters, email domains, prior releases, or consistent IDs can become **data join points**.
+4. Dropping an identifier column does not remove a person's record from the dataset, and **does not guarantee that person's presence in the dataset is hidden**.
 
-Vì vậy, bảng trên **được masking**, nhưng **không thể tuyên bố đã anonymization** chỉ dựa vào việc che hai cột. Muốn phát hành ra ngoài, đơn vị cần xác định mục đích phân tích rồi cân nhắc giảm độ chính xác thời gian, nhóm tuổi, mở rộng khu vực, bỏ trường không cần, tổng hợp dữ liệu hoặc giới hạn đối tượng được nhận. Sau mọi phép biến đổi, phải đánh giá rủi ro của **tổ hợp trường còn lại**.
+Therefore, the table above is **masked**, yet **cannot be claimed anonymized** merely from masking two columns. To release it externally, the organization must define the analytical purpose and consider coarsening timestamps, bucketing ages, broadening areas, dropping unneeded fields, aggregating data, or restricting recipients. After every transformation, the risk of the **remaining field combinations** must be assessed.
 
-> Quy tắc: **Che tên là một phép biến đổi cột. Đánh giá ẩn danh hóa là phép kiểm tra rủi ro của cả dữ liệu, đối tượng nhận và ngữ cảnh liên kết.**
+> Rule: **Masking names is a column transformation. Evaluating anonymization is a risk check across the whole dataset, recipients, and linking context.**
 
-## 4. Những kiểu rò rỉ mà masking thường bỏ sót
+## 4. Leak Patterns That Masking Commonly Misses
 
-### 4.1. Quasi-identifier: mỗi cột đều “bình thường” nhưng tổ hợp có thể độc nhất
+### 4.1. Quasi-Identifiers: Every Column Looks "Ordinary," Yet Combinations Can Be Unique
 
-**Quasi-identifier (QID)** là thuộc tính có thể góp phần nhận diện khi kết hợp các nguồn dữ liệu khác, chẳng hạn nhóm tuổi, nghề, khu vực, thời điểm, tọa độ, lịch sử tương tác. Một tập dữ liệu đã mask số điện thoại vẫn có thể chứa **ngày sinh chính xác + mã khu vực + chức danh rất hiếm**; tổ hợp ấy có thể chỉ khớp một người.
+A **Quasi-identifier (QID)** is an attribute capable of aiding identification when combined with other data sources, such as age band, occupation, area, timestamp, coordinates, or interaction history. A dataset with masked phone numbers may still contain **exact date of birth + area code + rare job title**; that combination might match only one person.
 
-Không có danh sách QID cố định cho mọi hệ thống. Một trường được xem là ít rủi ro trong bảng này có thể là khóa nối hiệu quả trong bảng khác. Đặc biệt cần rà soát **văn bản tự do, URL, dấu thời gian, tọa độ và thiết bị định danh**.
+There is no fixed QID list for every system. A field deemed low-risk in one table can be an effective join key in another. Pay special attention to **free-form text, URLs, timestamps, coordinates, and device identifiers**.
 
-### 4.2. Suy luận thuộc tính và tiết lộ sự hiện diện
+### 4.2. Attribute Inference and Membership Disclosure
 
-Ngay cả khi nhiều bản ghi giống nhau trên các QID, người quan sát có thể suy ra thông tin nhạy cảm nếu toàn bộ nhóm có cùng một thuộc tính. Ví dụ, một nhóm năm người cùng khu vực, cùng nhóm tuổi và đều được gán một chẩn đoán: che tên hay thậm chí đạt **5-anonymity** đối với các QID được chọn không ngăn việc suy ra chẩn đoán của người đã biết thuộc nhóm và có mặt trong bộ dữ liệu.
+Even when multiple records share identical QIDs, an observer can infer sensitive info if the whole group shares the same attribute. For instance, a group of five people in the same area and age band all carry the same diagnosis: masking names or even achieving **5-anonymity** on selected QIDs does not stop inferring the diagnosis of someone known to be in that group and present in the dataset.
 
-Nếu nguồn dữ liệu chỉ gồm người tham gia một dịch vụ nhạy cảm, việc xác nhận **một cá nhân có mặt** trong tập cũng có thể gây tổn hại, dù người đó không bị gắn chắc chắn vào hàng cụ thể.
+If a data source consists solely of participants in a sensitive service, confirming **an individual is present** in the dataset can itself cause harm, even if that person is not definitively tied to a specific row.
 
-### 4.3. Liên kết qua nhiều bản xuất và nhiều hệ thống
+### 4.3. Linking Across Multiple Exports and Systems
 
-- **Token ổn định:** Cùng một bí danh xuất hiện ở ứng dụng, bảng phân tích và bản sao kiểm thử, cho phép dựng lại lịch sử hành vi.
-- **Mặt nạ ổn định:** Bốn số cuối điện thoại + một thời gian giao dịch + địa điểm có thể trở thành tổ hợp nhận biết.
-- **Các bản xuất nối tiếp:** Mỗi bản đều mask tên, nhưng bản thứ hai bổ sung nghề hoặc thời gian chi tiết, làm người nhận thu hẹp các ứng viên.
-- **Phép hiệu giữa các bảng thống kê:** Tổng của tập A và tập B có thể tiết lộ người duy nhất khác nhau nếu các công bố quá gần nhau.
-- **Dữ liệu nguồn và bản sao:** Có thể tìm ra giá trị gốc từ sao lưu, log, cache, URL truy vấn hoặc một hệ thống cho xem đầy đủ.
+- **Consistent tokens:** The same alias appears across apps, analytics tables, and test copies, allowing behavior histories to be reconstructed.
+- **Consistent masks:** Last four phone digits + transaction timestamp + location can form an identifying combination.
+- **Sequential exports:** Each export masks names, yet the second export adds occupation or finer timestamps, letting recipients narrow candidates.
+- **Differencing between statistical tables:** Sums from set A and set B can expose a unique differing person if releases are too similar.
+- **Source data and copies:** Original values may be found from backups, logs, caches, query URLs, or another system permitting full views.
 
-### 4.4. Che giao diện nhưng lộ ở tầng khác
+### 4.4. Masking in the UI While Leaking at Other Layers
 
-Một ô input hiển thị dấu sao không có nghĩa trình duyệt, API, quyền tải xuống và bản ghi log đều an toàn. Ví dụ:
+An input box showing asterisks does not mean the browser, API, download rights, and logs are safe. Example:
 
 ~~~text
-Giao diện hỗ trợ:     09******78
-API trả về cho client: 0912345678      <- vẫn lộ cho client
-Log request:          phone=0912345678 <- vẫn tồn tại trong log
-Tệp CSV xuất ra:      0912345678      <- vẫn tồn tại trong bản xuất
+Support UI:             09******78
+API returned to client: 0912345678      <- still exposed to client
+Request log:            phone=0912345678 <- still exists in logs
+Exported CSV file:      0912345678      <- still exists in export
 ~~~
 
-Với mục tiêu che số điện thoại khỏi vai trò hỗ trợ, **backend phải áp dụng quyền truy cập và phép che trên giá trị được trả về cho vai trò đó**. Chỉ thay nội dung ô HTML/CSS ở frontend không hạn chế được dữ liệu đã tới client. Cần xét cả ảnh chụp màn hình, clipboard, bảng lịch sử, tìm kiếm và xuất báo cáo.
+When the goal is hiding phone numbers from a support role, **the backend must enforce access controls and masking on values returned to that role**. Changing HTML/CSS content only on the frontend does not restrict data that has already reached the client. Screenshots, clipboard, history tables, search, and report exports must also be considered.
 
-## 5. Khi nào dùng biện pháp nào?
+## 5. When to Use Which Measure?
 
-Không nên bắt đầu bằng câu hỏi “cần mask bao nhiêu ký tự?”. Trước tiên hãy trả lời **ai dùng, dùng để làm gì, có cần dữ liệu từng người không, và ai khác có khả năng kết hợp dữ liệu đó**.
+Do not start by asking "how many characters should we mask?". First answer **who uses it, for what purpose, whether individual-level data is needed, and who else could combine that data**.
 
-| Nhu cầu | Biện pháp thường phù hợp | Điều vẫn phải kiểm tra |
+| Need | Typically suitable measure | What still must be verified |
 | --- | --- | --- |
-| Nhân viên hỗ trợ chỉ cần nhận diện đúng giao dịch | Mask theo vai trò ở backend; chỉ hiển thị hậu tố cần thiết; kiểm soát truy cập | API, log, tính năng “xem đầy đủ”, lịch sử tải/xuất |
-| Nhà phát triển kiểm thử trên dữ liệu gần giống thực tế | Dữ liệu giả lập ưu tiên; khi bắt buộc dùng bản sao nguồn thì static masking, loại bỏ trường, phân tách môi trường | Tổ hợp QID, token ổn định, tài liệu đính kèm, bản sao lưu, dữ liệu ngoại lệ |
-| Nhóm phân tích nội bộ cần xu hướng sử dụng | Giảm thiểu biến, tổng hợp hoặc biến đổi phù hợp, chỉ cấp quyền cần thiết | Nhóm hiếm, ghép bảng, mục đích sử dụng, thời hạn lưu giữ |
-| Đối tác nghiên cứu cần dữ liệu từng hàng | Đánh giá rủi ro tái định danh; cân nhắc tổng quát hóa, suppression, k-anonymity và các mô hình bổ sung; hạn chế chia sẻ | Thông tin người nhận đang có, nguy cơ suy luận, công bố nhiều lần, điều kiện truy cập |
-| Công bố báo cáo thống kê rộng rãi | Ưu tiên số liệu tổng hợp, kiểm soát ô nhỏ và truy vấn chồng lấn; xem xét cơ chế bảo vệ thống kê thích hợp | Nguy cơ suy ra từng người từ nhóm nhỏ hoặc hiệu của các công bố |
-| Bảo vệ dữ liệu khi truyền hoặc lưu trữ | Encryption và quản lý khóa, kết hợp quyền truy cập | Người có quyền giải mã vẫn truy cập được dữ liệu; không được gọi đây là ẩn danh hóa |
+| Support agent only needs to verify the right transaction | Role-based backend masking; show only needed suffix; access controls | APIs, logs, "show full" features, download/export histories |
+| Developers testing on realistic data | Synthetic data preferred; when a source copy is unavoidable, static masking, field removal, environment isolation | QID combinations, consistent tokens, attachments, backups, outlier records |
+| Internal analytics needs usage trends | Variable minimization, aggregation, or appropriate transformations; grant only needed permissions | Rare groups, table joins, usage purpose, retention limits |
+| Research partner needs row-level data | Assess re-identification risk; consider generalization, suppression, k-anonymity, and supplementary models; restrict sharing | Info recipients already hold, inference risks, repeated releases, access conditions |
+| Broadly publishing statistical reports | Prefer aggregated metrics, small-cell suppression, and overlapping-query controls; consider suitable statistical disclosure controls | Risk of inferring individuals from small groups or differencing releases |
+| Protecting data in transit or at rest | Encryption and key management combined with access controls | Users with decryption rights still access data; never call this anonymization |
 
-**Điểm quan trọng:** Static masking có thể tạo một bản dữ liệu khó khôi phục trường gốc, nhưng nếu tuổi, nghề, tọa độ hoặc lịch sử hành vi vẫn nhận diện được người thì bản sao ấy vẫn có rủi ro quyền riêng tư. Ngược lại, dữ liệu tổng hợp cũng không tự động vô danh nếu nhóm quá nhỏ hoặc truy vấn cho phép suy ra bản ghi cá nhân.
+**Key point:** Static masking can produce a dataset where original fields are hard to recover, yet if age, occupation, coordinates, or behavior history still identify people, that copy still carries privacy risk. Conversely, aggregated data is not automatically anonymous if groups are too small or queries allow inferring individual records.
 
-## 6. Quy trình đánh giá trước khi chia sẻ dữ liệu
+## 6. Pre-Sharing Assessment Workflow
 
 ~~~mermaid
 flowchart TD
-    A[Xác định mục đích và người nhận] --> B[Liệt kê dữ liệu thật sự cần]
-    B --> C[Phân loại định danh, QID, thuộc tính nhạy cảm]
-    C --> D[Chọn masking, giảm thiểu, tổng hợp hoặc biến đổi]
-    D --> E[Đánh giá nhận diện, liên kết, suy luận và tiện ích]
-    E --> F{Rủi ro đã chấp nhận được?}
-    F -- Chưa --> D
-    F -- Có --> G[Phê duyệt truy cập và điều kiện sử dụng]
-    G --> H[Theo dõi, lưu giữ, xóa và đánh giá lại]
+    A[Define purpose and recipients] --> B[List genuinely needed data]
+    B --> C[Classify identifiers, QIDs, sensitive attributes]
+    C --> D[Choose masking, minimization, aggregation, or transformation]
+    D --> E[Assess identifiability, linkability, inference, and utility]
+    E --> F{Is risk acceptable?}
+    F -- Not yet --> D
+    F -- Yes --> G[Approve access and usage conditions]
+    G --> H[Monitor, retain, delete, and re-assess]
 ~~~
 
-### Bước 1. Xác định mục đích và phạm vi người nhận
+### Step 1. Define Purpose and Recipient Scope
 
-Ghi rõ câu hỏi phân tích hoặc tác vụ hỗ trợ nào cần dữ liệu. Phân biệt dữ liệu chỉ nằm trong màn hình nội bộ, dữ liệu đi tới bên xử lý theo hợp đồng và dữ liệu công khai. Không tự dùng cùng một mức masking cho mọi mục đích.
+Clearly state which analytical question or support task requires the data. Distinguish data remaining on internal screens, data going to contractual processors, and public data. Never blindly apply the same masking level to every purpose.
 
-### Bước 2. Phân loại dữ liệu và các điểm liên kết
+### Step 2. Classify Data and Linking Points
 
-Kiểm kê **định danh trực tiếp** (họ tên, số điện thoại), **quasi-identifier** (tuổi, khu vực, thời gian, nghề, vị trí), **thuộc tính nhạy cảm** (sức khỏe, thông tin tài chính, hành vi nhạy cảm), các ID/tokens có thể ghép và nội dung tự do. Rà soát cả các trường phát sinh trong pipeline, log, file đính kèm, backup và siêu dữ liệu.
+Inventory **direct identifiers** (full name, phone number), **quasi-identifiers** (age, area, time, occupation, location), **sensitive attributes** (health, financial info, sensitive behaviors), joinable IDs/tokens, and free-form content. Inspect fields generated in pipelines, logs, attachments, backups, and metadata as well.
 
-### Bước 3. Giảm dữ liệu trước khi biến đổi
+### Step 3. Minimize Data Before Transforming
 
-Nếu mục đích chỉ cần số cuộc hẹn theo tuần, không cần chuyển từng hàng với giờ khám chính xác và loại dịch vụ. Loại bỏ trường không cần ngay ở nguồn xuất giúp giảm rủi ro tốt hơn việc mask hình thức từng trường không sử dụng.
+If the purpose only needs weekly appointment counts, there is no need to transfer individual rows with exact visit times and service types. Removing unneeded fields at the export source reduces risk better than cosmetically masking unused fields.
 
-### Bước 4. Chọn kỹ thuật và biên quyền truy cập
+### Step 4. Choose Techniques and Access Boundaries
 
-- **Masking theo vai trò:** Thiết kế ở server hoặc tầng truy vấn có kiểm soát; không gửi giá trị gốc về client nếu client không được phép xem.
-- **Bản sao kiểm thử:** Ưu tiên sinh dữ liệu giả lập không suy ra từ cá nhân thật; nếu biến đổi dữ liệu thật, cần kiểm thử khả năng liên kết và xóa dữ liệu nguồn khỏi môi trường không cần.
-- **Bản phát hành thống kê:** Tổng hợp, giới hạn độ phân giải hoặc áp dụng cơ chế bảo vệ công bố thích hợp, kiểm tra nhóm quá nhỏ.
-- **Bản phát hành vi mô:** Xem xét tổng quát hóa QID, suppression và những mô hình bảo vệ thuộc tính nhạy cảm; đừng coi mỗi k-anonymity là chứng nhận vô danh.
+- **Role-based masking:** Design at the server or controlled query layer; never send raw values to clients if clients are unauthorized to view them.
+- **Test copies:** Prefer generating synthetic data not derived from real individuals; if transforming real data, test linkability and purge source data from unneeded environments.
+- **Statistical releases:** Aggregate, limit resolution, or apply appropriate disclosure controls, checking overly small groups.
+- **Microdata releases:** Consider QID generalization, suppression, and models protecting sensitive attributes; never treat k-anonymity alone as an anonymity certificate.
 
-### Bước 5. Đánh giá rủi ro và sự hữu dụng của dữ liệu
+### Step 5. Assess Risk and Data Utility
 
-Đặt mình vào vị trí người nhận: họ có thể biết lịch hẹn, bài đăng công khai, địa chỉ, mốc thời gian, hay một bản xuất cũ không? Cần đánh giá đồng thời:
+Put yourself in the recipient's shoes: could they know appointment schedules, public posts, addresses, timestamps, or an older export? Evaluate simultaneously:
 
-1. Khả năng **cô lập một người**, ngay cả khi không biết tên.
-2. Khả năng **liên kết** các hàng hoặc nguồn dữ liệu.
-3. Khả năng **suy luận thuộc tính nhạy cảm** hoặc việc một cá nhân xuất hiện trong bộ dữ liệu.
-4. Độ lệch của số liệu, tỷ lệ hàng bị loại và tác động lên các nhóm có ít thành viên.
-5. Các thay đổi khi thêm trường, thêm người nhận hoặc phát hành phiên bản mới.
+1. Ability to **single out a person**, even without knowing their name.
+2. Ability to **link** rows or data sources.
+3. Ability to **infer sensitive attributes** or whether an individual appears in the dataset.
+4. Metric distortion, row suppression rates, and impact on minority groups.
+5. Changes when adding fields, adding recipients, or publishing new versions.
 
-### Bước 6. Quản trị suốt vòng đời
+### Step 6. Lifecycle Governance
 
-Ghi nhận quyết định, phạm vi truy cập, mục đích, thời hạn lưu giữ và cơ chế xóa ở nơi nhận. Giám sát các lần xuất, giới hạn chia sẻ tiếp, bảo vệ bảng ánh xạ, khóa mã hóa và dữ liệu nguồn. Thực hiện nghĩa vụ minh bạch, quyền của chủ thể dữ liệu và đánh giá tác động quyền riêng tư theo quy định áp dụng. Việc một tệp đã được gắn nhãn “masked” **không thay thế** các bước quản trị này.
+Record decisions, access scope, purpose, retention period, and deletion mechanisms at the destination. Monitor exports, restrict onward sharing, protect mapping tables, encryption keys, and source data. Fulfill transparency obligations, data subject rights, and privacy impact assessments under applicable regulations. A file labeled "masked" **does not replace** these governance steps.
 
-## 7. Bài kiểm tra kỹ thuật minh họa: tổ hợp QID vẫn có thể nhận diện
+## 7. Illustrative Technical Check: QID Combinations Still Identify
 
-Giả sử hệ thống xuất dữ liệu đã che tên và email, nhưng vẫn có các trường **nhóm tuổi, khu vực và tuần sử dụng dịch vụ**. Đoạn Python sau mô phỏng cách đếm kích thước tổ hợp QID trong dữ liệu giả lập:
+Suppose a system exports data with names and emails masked, yet retains **age band, area, and service week**. The Python snippet below simulates counting QID combination sizes in simulated data:
 
 ~~~python
 from collections import Counter
 
-# Không chứa dữ liệu người thật; các giá trị đã được tạo cho ví dụ học tập.
+# Contains no real personal data; values generated for educational example.
 export_rows = [
     {"name_masked": "N*** A", "age_band": "20-29", "area": "K1", "week": "W44"},
     {"name_masked": "N*** B", "age_band": "20-29", "area": "K1", "week": "W44"},
@@ -216,100 +216,100 @@ counts = Counter(
 )
 
 unique_combinations = {key: n for key, n in counts.items() if n == 1}
-print("Kích thước nhóm:", sorted(counts.values()))  # [1, 2, 2]
-print("Tổ hợp xuất hiện một lần:", unique_combinations)
+print("Group sizes:", sorted(counts.values()))  # [1, 2, 2]
+print("Combinations appearing once:", unique_combinations)
 # {('30-39', 'K2', 'W44'): 1}
 ~~~
 
-Mặc dù tất cả tên đều đã che, **có một tổ hợp QID chỉ xuất hiện một lần**. Nếu người nhận biết một cá nhân thuộc nhóm tuổi 30–39, ở K2 và đã sử dụng dịch vụ tuần W44, họ có thể liên kết đến hàng duy nhất trong bản xuất. Ngay cả khi không có tổ hợp đơn nhất, thông tin nền và dữ liệu qua nhiều lần phát hành vẫn có thể làm giảm nhóm ứng viên.
+Even though all names are masked, **one QID combination appears only once**. If a recipient knows someone in the 30–39 age band, in K2, who used the service in week W44, they can link to that unique row in the export. Even without unique combinations, background information and data across multiple releases can shrink candidate pools.
 
-Đây **chỉ là phép rà soát ban đầu**, không phải phép chứng nhận anonymization: bản thực tế có thể còn biến nhạy cảm, văn bản tự do, dữ liệu ngoại lai, lịch sử công bố hoặc nhiều hàng của cùng một người. Kích thước nhóm theo **số hàng** cũng không đồng nghĩa với số **cá nhân khác nhau**.
+This is **only an initial screening check**, not an anonymization certification: real exports may still contain sensitive variables, free text, outliers, prior releases, or multiple rows per person. Group size by **row count** also does not equal the count of **distinct individuals**.
 
-### Vì sao không thể dùng “mức độ che” làm thước đo ẩn danh?
+### Why Can't "Masking Percentage" Measure Anonymity?
 
-Không có phép tính hợp lệ kiểu “che 80% ký tự thì dữ liệu đã 80% vô danh”. Một cột chỉ còn hai chữ số cuối có thể rất ít rủi ro khi đứng riêng, nhưng nguy hiểm khi kết hợp thời điểm, địa điểm và hồ sơ bên ngoài. Ngược lại, một phép tổng quát hóa thích hợp đối với thuộc tính cần phân tích có thể giữ lại nhiều giá trị hữu ích mà giảm khả năng phân biệt hiệu quả hơn. Chất lượng bảo vệ nằm ở **rủi ro nhận diện sau cùng**, không nằm ở tỷ lệ ký tự dấu sao.
+There is no valid formula like "masking 80% of characters makes data 80% anonymous." A column retaining only the last two digits may be very low-risk on its own, yet dangerous when combined with timestamps, locations, and external records. Conversely, appropriate generalization of an analytical attribute can retain high utility while reducing distinguishability far more effectively. Protection quality lies in **residual identification risk**, not the ratio of asterisk characters.
 
-## 8. Các lưu ý triển khai dễ bị bỏ qua
+## 8. Easily Overlooked Implementation Notes
 
-### 8.1. “Dấu sao” ở UI và redaction trong tệp không giống nhau
+### 8.1. UI "Asterisks" and File Redaction Are Not the Same
 
-Ở giao diện, các ký tự che như **••••** có thể chỉ là lớp hiển thị. Trong tài liệu hoặc PDF, vẽ hình chữ nhật đè lên tên cũng có thể để lại văn bản thật bên dưới, văn bản trong lớp tìm kiếm, chú thích hoặc metadata. Khi cần loại bỏ thật, phải dùng cơ chế redaction làm mất nội dung ở lớp dữ liệu, sau đó kiểm tra lại kết quả bằng tìm kiếm, sao chép văn bản và kiểm tra metadata phù hợp.
+In UIs, masking characters like **••••** may be purely a display layer. In documents or PDFs, drawing rectangles over names can still leave real text underneath, text in searchable layers, annotations, or metadata. When true removal is required, use redaction mechanisms that remove content at the data layer, then verify results via search, text copy, and metadata inspection.
 
-Với ảnh, làm mờ hoặc che một vùng bằng cách vẫn giữ lớp ảnh gốc có thể gây rò rỉ nếu hệ thống xuất giữ các lớp không mong muốn. Hãy xác minh đầu ra cuối cùng, bao gồm cả bản xem trước, bản tải xuống và các bản sao.
+For images, blurring or covering an area while preserving the original image layer can leak data if exports keep unwanted layers. Verify the final output, including previews, downloads, and copies.
 
-### 8.2. Băm và token không tự động biến dữ liệu thành vô danh
+### 8.2. Hashing and Tokens Do Not Automatically Anonymize Data
 
-Băm trực tiếp số điện thoại hoặc email có tập giá trị dễ đoán có thể bị thử đoán ngoại tuyến. Sử dụng cơ chế có khóa, giới hạn truy cập và tách bảng ánh xạ có thể giảm một số rủi ro, nhưng **một định danh ổn định vẫn cho phép liên kết hành vi**. Nếu tổ chức có phương tiện ánh xạ lại, dữ liệu cần được quản trị phù hợp với bản chất dữ liệu cá nhân và rủi ro còn lại.
+Directly hashing phone numbers or emails with predictable value sets can be brute-forced offline via guessing. Using keyed mechanisms, restricting access, and isolating mapping tables can reduce some risks, yet **a consistent identifier still enables behavioral linking**. If the organization holds means to map back, data must be governed commensurate with its personal data nature and residual risk.
 
-### 8.3. Mã hóa là lớp bảo mật, không phải phép ẩn danh
+### 8.3. Encryption Is a Security Layer, Not Anonymization
 
-Mã hóa bảo vệ dữ liệu khi lưu trữ hoặc truyền, với điều kiện thuật toán, quản lý khóa và truy cập được thiết kế đúng. Người có quyền giải mã vẫn đọc được dữ liệu gốc. Vì vậy bản ghi mã hóa không thể được xem là đã anonymization chỉ vì người ngoài thiếu khóa.
+Encryption protects data at rest or in transit, provided algorithms, key management, and access are properly designed. Parties with decryption permissions still read original data. Thus encrypted records cannot be deemed anonymized simply because outsiders lack keys.
 
-### 8.4. Masking ở một bước của pipeline không đủ
+### 8.4. Masking at One Pipeline Step Is Insufficient
 
-Luồng dữ liệu thường đi qua cơ sở dữ liệu, hàng đợi, cache, log, file xuất, công cụ phân tích và kho backup. Nếu masking chỉ xảy ra khi hiển thị trên màn hình, các bản sao trung gian vẫn chứa dữ liệu gốc. Cần kiểm soát quyền theo từng bước, tránh đẩy giá trị thô vào nơi không cần và bảo đảm chính sách lưu giữ/xóa áp dụng cho các bản sao liên quan.
+Data flows typically traverse databases, queues, caches, logs, export files, analytics tools, and backup stores. If masking happens only on screen display, intermediate copies still hold raw data. Enforce permissions at every step, avoid pushing raw values where unneeded, and ensure retention/deletion policies apply to related copies.
 
-### 8.5. Dữ liệu tổng hợp và dữ liệu tổng hợp giả lập cũng cần được xem xét
+### 8.5. Aggregated and Synthetic Data Still Need Review
 
-Một bảng thống kê với ô chỉ có một người có thể lộ thông tin; nhiều bảng có thể bị lấy hiệu để suy ra một cá nhân. Dữ liệu **synthetic** được tạo bởi mô hình học từ dữ liệu thật cũng có thể ghi nhớ hoặc tiết lộ mẫu hiếm nếu thiết kế và đánh giá thiếu chặt chẽ. Tên gọi “aggregate” hoặc “synthetic” không thay thế việc kiểm chứng rủi ro.
+A statistical table with a single-person cell can leak info; multiple tables can be differenced to deduce an individual. **Synthetic** data generated by models trained on real data can also memorize or leak rare patterns if design and evaluation lack rigor. Labels like "aggregate" or "synthetic" do not replace risk verification.
 
-## 9. Checklist nghiệm thu theo mục đích
+## 9. Purpose-Driven Acceptance Checklist
 
-Trước khi phê duyệt một bản xuất “đã mask”, nhóm kỹ thuật và nhóm phụ trách quyền riêng tư nên trả lời được các câu hỏi sau:
+Before approving a "masked" export, engineering and privacy teams should be able to answer:
 
-- [ ] Mục đích được mô tả rõ; người nhận có thật sự cần dữ liệu **từng cá nhân/từng hàng** không?
-- [ ] Những trường không phục vụ mục đích đã được **loại bỏ**, thay vì chỉ che để trông an toàn?
-- [ ] Đã rà soát định danh trực tiếp, QID, thuộc tính nhạy cảm, metadata và nội dung tự do?
-- [ ] Có khả năng đối chiếu với dữ liệu công khai, dữ liệu nội bộ khác hoặc các bản xuất trước đó không?
-- [ ] Đã thử các tình huống cô lập cá nhân, liên kết, suy luận và tiết lộ sự hiện diện trong tập?
-- [ ] Với dynamic masking, giá trị nguyên gốc có bị trả về API, client, log, cache hoặc tải xuống không?
-- [ ] Với static masking, các bản sao trong môi trường kiểm thử, phân tích và sao lưu có quyền truy cập cùng thời hạn phù hợp không?
-- [ ] Với redaction, đã xác nhận nội dung không còn trong lớp dữ liệu và metadata của tệp xuất?
-- [ ] Có ghi rõ điều kiện chia sẻ, quyền truy cập, trách nhiệm bên nhận, thời hạn lưu giữ, xóa và quy trình xử lý sự cố?
-- [ ] Có lưu kết quả đánh giá và kế hoạch **đánh giá lại** khi thay đổi dữ liệu, người nhận hoặc cách công bố?
+- [ ] Is the purpose clearly described; do recipients genuinely need **individual/row-level** data?
+- [ ] Have fields not serving the purpose been **removed**, rather than merely masked to look safe?
+- [ ] Have direct identifiers, QIDs, sensitive attributes, metadata, and free-form content been reviewed?
+- [ ] Can the output be cross-referenced against public data, other internal data, or prior exports?
+- [ ] Have scenarios for singling out, linkability, inference, and membership disclosure been tested?
+- [ ] For dynamic masking, are raw values ever returned to APIs, clients, logs, caches, or downloads?
+- [ ] For static masking, do copies in testing, analytics, and backup environments have appropriate access controls and retention limits?
+- [ ] For redaction, has it been verified that content no longer exists in the export file's data layers and metadata?
+- [ ] Are sharing conditions, access permissions, recipient responsibilities, retention limits, deletion, and incident response procedures documented?
+- [ ] Are assessment results and a **re-assessment** plan saved when data, recipients, or release methods change?
 
-**Tiêu chí đạt:** Có bằng chứng rằng các biện pháp phù hợp với mục đích và rủi ro cụ thể. Cụm từ “đã mask tất cả trường định danh” **không phải** bằng chứng đủ để phê duyệt một tuyên bố “đã ẩn danh”.
+**Pass criterion:** Evidence exists that measures fit the specific purpose and risks. Saying "all identifier fields were masked" is **not** sufficient evidence to approve an "anonymized" claim.
 
-## 10. Những phát biểu sai thường gặp và cách sửa
+## 10. Common Misstatements and Corrections
 
-| Phát biểu dễ gây nhầm | Cách diễn đạt chính xác hơn |
+| Misleading statement | More accurate phrasing |
 | --- | --- |
-| “Đã che email và điện thoại nên đây là dữ liệu vô danh.” | “Đã che hai định danh trực tiếp; cần đánh giá các trường còn lại, khả năng liên kết và suy luận.” |
-| “Masking luôn có thể đảo ngược.” | “Một số phương pháp chỉ che khi hiển thị, một số tạo bản sao không giữ giá trị gốc; cả hai vẫn cần thẩm định rủi ro nhận diện.” |
-| “Dữ liệu đã mã hóa thì không còn là dữ liệu cá nhân.” | “Mã hóa hạn chế truy cập khi không có khóa; dữ liệu vẫn có thể được giải mã và liên kết.” |
-| “Băm mã khách hàng rồi thì không ai theo dõi được nữa.” | “Mã băm/token ổn định vẫn có thể nối dữ liệu; mức khó suy ngược phụ thuộc miền giá trị và cách thiết kế.” |
-| “Đạt k-anonymity là đủ để công khai.” | “Cần xem tập QID, phân bố thuộc tính nhạy cảm, nguồn phụ trợ và các bản công bố liên tiếp.” |
-| “Thông tin chỉ được hiển thị dạng dấu sao nên API không lộ dữ liệu.” | “Phải xác minh dữ liệu thật được giới hạn trước khi trả về client và không lộ ở log, export hoặc cache.” |
-| “Một lần kiểm tra là đủ cho mọi bản phát hành.” | “Phải đánh giá lại khi thêm biến, đổi đối tượng nhận, cập nhật bản ghi hoặc công bố thêm dữ liệu.” |
+| "We masked email and phone, so this data is anonymous." | "We masked two direct identifiers; remaining fields, linkability, and inference still require assessment." |
+| "Masking is always reversible." | "Some methods mask only on display, while others create copies without raw values; both still require identification risk assessment." |
+| "Encrypted data is no longer personal data." | "Encryption restricts access without keys; data can still be decrypted and linked." |
+| "Once customer IDs are hashed, nobody can track them anymore." | "Consistent hashes/tokens can still join data; reversal difficulty depends on value domain and design." |
+| "Achieving k-anonymity is enough to publish." | "Must examine QID sets, sensitive attribute distributions, auxiliary sources, and sequential releases." |
+| "Info is displayed as asterisks, so the API doesn't leak data." | "Must verify real data is restricted before returning to the client and does not leak in logs, exports, or caches." |
+| "One check suffices for every release." | "Must re-assess when adding variables, changing recipients, updating records, or releasing additional data." |
 
-## 11. Bài tập ứng dụng
+## 11. Applied Exercises
 
-### Tình huống 1 — Quyền truy cập trên màn hình hỗ trợ
+### Scenario 1 — Access Permissions on a Support Screen
 
-Một nhân viên cần đối chiếu hai số cuối điện thoại khi tra cứu giao dịch. Giao diện hiển thị **09••••••78**, nhưng API vẫn trả cả số gốc cho trình duyệt.
+An agent needs to match the last two phone digits when looking up transactions. The UI displays **09••••••78**, yet the API still returns the full original number to the browser.
 
-**Câu hỏi:** Có thể xem mục tiêu masking đã đạt không? Cần sửa ở đâu?
+**Question:** Can the masking goal be considered achieved? Where must fixes be made?
 
-**Gợi ý:** Chưa đạt mục tiêu giới hạn dữ liệu đối với vai trò đó. Cần kiểm soát tại backend/API hoặc tầng dữ liệu đáng tin cậy, chỉ trả phần được phép; rà soát các endpoint tải xuống, log, lịch sử và cơ chế xem đầy đủ.
+**Hint:** The data-minimization goal for that role is not yet met. Enforce controls in the backend/API or a trusted data layer, returning only permitted portions; review download endpoints, logs, history, and full-view mechanisms.
 
-### Tình huống 2 — Đối tác nhận dữ liệu khảo sát
+### Scenario 2 — Partner Receiving Survey Data
 
-Một tệp đã che họ tên và số định danh nhưng giữ **tuổi chính xác, xã/phường, nghề hiếm và sự kiện theo giờ**. Bên nhận dự định công bố kết quả nghiên cứu.
+A file masks full names and ID numbers, yet retains **exact age, ward/commune, rare occupation, and hourly events**. The recipient plans to publish research results.
 
-**Câu hỏi:** Có thể gọi đây là anonymized data không? Nên làm gì trước khi chia sẻ?
+**Question:** Can this be called anonymized data? What should be done before sharing?
 
-**Gợi ý:** Chưa đủ cơ sở. Cần đánh giá tổ hợp QID, mục đích cần thiết, thông tin bên nhận có thể ghép và rủi ro suy luận. Cân nhắc gộp tuổi/khu vực, giảm độ chính xác thời gian, loại bỏ nghề hiếm hoặc dùng thống kê thay dữ liệu từng hàng; thêm giới hạn truy cập và điều kiện sử dụng.
+**Hint:** Insufficient basis. Assess QID combinations, necessary purpose, info recipients might join, and inference risks. Consider bucketing age/area, coarsening timestamps, dropping rare occupations, or using statistics instead of row-level data; add access limits and usage conditions.
 
-### Tình huống 3 — Bộ dữ liệu kiểm thử
+### Scenario 3 — Test Dataset
 
-Một nhóm thay email của mọi khách hàng bằng **user001@example.test**, **user002@example.test**,… nhưng giữ nguyên lịch sử mua hàng, địa chỉ giao, ngày giờ và ghi chú chăm sóc khách hàng.
+A team replaces every customer's email with **user001@example.test**, **user002@example.test**, etc., yet keeps purchase histories, delivery addresses, timestamps, and customer support notes intact.
 
-**Câu hỏi:** Dữ liệu này đã an toàn để đưa lên một môi trường thử nghiệm mở rộng quyền truy cập chưa?
+**Question:** Is this data safe to place in a test environment with broadened access?
 
-**Gợi ý:** Chưa. Dữ liệu còn chứa nhiều điểm nối, chi tiết hành vi và văn bản tự do. Nên ưu tiên dữ liệu giả lập; nếu bắt buộc biến đổi từ nguồn thật, cần xử lý cả QID, địa chỉ, ghi chú, quyền truy cập, log và vòng đời bản sao.
+**Hint:** No. The data still contains many join points, behavioral details, and free text. Prefer synthetic data; if transforming real sources is mandatory, also handle QIDs, addresses, notes, access permissions, logs, and copy lifecycles.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-**Masking là một biện pháp che dữ liệu; anonymization là một mục tiêu xử lý cần đánh giá theo rủi ro tái định danh.** Một bản xuất có thể không khôi phục được tên gốc nhưng vẫn nhận diện hoặc suy luận được cá nhân qua tuổi, địa điểm, thời gian, hành vi hay nguồn dữ liệu khác.
+**Masking is a data-obscuring control; anonymization is a processing goal evaluated against re-identification risk.** An export may prevent recovering original names yet still identify or infer individuals via age, location, time, behavior, or external data sources.
 
-Trong Privacy by Design, hãy bắt đầu bằng **mục đích và dữ liệu tối thiểu**, sau đó chọn masking, giảm thiểu, tổng hợp, giả danh hóa hoặc kỹ thuật ẩn danh hóa phù hợp; xác minh với kịch bản tấn công thực tế, quản lý người nhận và đánh giá lại trong suốt vòng đời dữ liệu. Chỉ dùng kết luận “đã ẩn danh” khi đã có cơ sở thẩm định phù hợp với phạm vi và bối cảnh cụ thể.
+In Privacy by Design, start with **purpose and minimal data**, then choose masking, minimization, aggregation, pseudonymization, or anonymization techniques as appropriate; verify against realistic attack scenarios, govern recipients, and re-assess throughout the data lifecycle. Only claim "anonymized" when backed by validation fitting the specific scope and context.

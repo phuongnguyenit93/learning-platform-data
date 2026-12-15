@@ -1,16 +1,16 @@
-# Mount hệ thống máy chủ (Host mount)
+# Host mount
 
-Host mount là cơ chế đưa một phần filesystem của máy chủ hoặc node vào filesystem namespace của container. Trong Docker, cơ chế thường gặp là bind mount; trong Kubernetes, volume type `hostPath` cho phép Pod truy cập một đường dẫn trên node. Mount giúp workload đọc log, dùng thiết bị, truy cập socket hoặc chia sẻ dữ liệu với agent của node. Tuy nhiên, nó cũng nối workload với tài nguyên nằm ngoài filesystem riêng của container.
+A host mount is a mechanism that exposes part of a host or node filesystem inside a container's filesystem namespace. In Docker, this is commonly a bind mount; in Kubernetes, the `hostPath` volume type lets a Pod access a path on the node. Mounts let workloads read logs, use devices, access sockets, or share data with node agents. However, they also connect workloads to resources outside the container's isolated filesystem.
 
-Một container được cô lập không có nghĩa mọi đường dẫn bên trong nó đều độc lập với máy chủ. Nếu container được mount thư mục host có quyền ghi, tiến trình trong container có thể thay đổi dữ liệu trên node theo quyền filesystem thực tế. Nếu mount runtime socket, container có thể gửi lệnh tới container runtime. Nếu mount thư mục cấu hình, credential hoặc kubelet, workload có thể đọc dữ liệu nhạy cảm hoặc tác động tới hoạt động của node.
+An isolated container does not mean every path inside it is independent of the host. If a container has a writable host mount, processes inside the container can modify data on the node according to actual filesystem permissions. If a runtime socket is mounted, the container can send commands to the container runtime. If configuration, credential, or kubelet directories are mounted, the workload can read sensitive data or interfere with node operations.
 
-Rà soát host mount cần xác định chính xác đường dẫn host nào được đưa vào container, mount có read-only hay không, tiến trình chạy với UID/GID nào, mount propagation ra sao, workload có đặc quyền gì và node nào có thể chạy workload. Bài học này tập trung vào thiết kế, kiểm kê và bảo vệ host mount trong môi trường container và Kubernetes.
+Reviewing host mounts requires identifying the exact host path exposed into the container, whether the mount is read-only, which UID/GID processes run under, mount propagation settings, workload privileges, and which nodes can schedule the workload. This lesson focuses on designing, inventorying, and securing host mounts in container and Kubernetes environments.
 
-## 1. Host mount trong ranh giới bảo mật container
+## 1. Host mounts in the container security boundary
 
-Container thường có filesystem view riêng được tạo từ image, writable layer và các mount được cấu hình khi khởi chạy. Bind mount đưa một đường dẫn host vào container tại một mount point. Trong Kubernetes, `hostPath` là một volume source tham chiếu đường dẫn trên node.
+Containers typically receive their own filesystem view built from the image, a writable layer, and configured launch-time mounts. A bind mount attaches a host path into the container at a mount point. In Kubernetes, `hostPath` is a volume source referencing a path on the node.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 Node filesystem:          Container filesystem:
@@ -19,45 +19,45 @@ Node filesystem:          Container filesystem:
  /etc/agent/config  --->   /etc/agent/config
 ~~~
 
-Container nhìn thấy nội dung được mount tại đích đã cấu hình. Nếu mount cho phép ghi, thao tác ghi trong container có thể tác động trực tiếp lên dữ liệu host. Nếu mount chỉ đọc, container không thể ghi qua mount đó theo quyền mount, nhưng vẫn có thể đọc dữ liệu và khai thác thông tin mà dữ liệu tiết lộ.
+The container sees contents mounted at the configured destination. If the mount permits writes, write operations in the container can directly affect host data. If the mount is read-only, the container cannot write through that mount per mount flags, yet can still read data and exploit information disclosed by that data.
 
-Cần phân biệt:
+Distinguish:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Container root filesystem | Filesystem view của container |
-| Bind mount | Gắn một đường dẫn host vào container |
-| Kubernetes hostPath | Volume trỏ tới đường dẫn trên node |
-| Named volume / PVC | Storage được quản lý độc lập với đường dẫn host tùy ý |
-| Mount point | Vị trí đường dẫn xuất hiện trong container |
-| Read-only mount | Mount không cho ghi qua mount trong container |
-| Mount propagation | Cách mount/submount mới được truyền giữa các mount namespace |
-| Mount namespace | Namespace Linux cô lập danh sách mount của process |
+| Container root filesystem | Container's filesystem view |
+| Bind mount | Attaches a host path into a container |
+| Kubernetes `hostPath` | Volume pointing to a path on the node |
+| Named volume / PVC | Storage managed independently of arbitrary host paths |
+| Mount point | Path location appearing inside the container |
+| Read-only mount | Mount disallowing writes through the mount inside the container |
+| Mount propagation | How new mounts/submounts propagate between mount namespaces |
+| Mount namespace | Linux namespace isolating a process's mount table |
 
-Mount namespace giúp tách cách process nhìn thấy mount, nhưng bind mount vẫn có thể tham chiếu cùng đối tượng filesystem trên host. Vì vậy, quyền truy cập phụ thuộc cả cấu hình mount, quyền Unix, MAC policy và đặc quyền của process.
+Mount namespaces separate how processes view mounts, yet bind mounts still reference the underlying host filesystem object. Effective access therefore depends on mount options, Unix permissions, MAC policies, and process privileges.
 
-## 2. Vì sao host mount mở rộng attack surface?
+## 2. Why host mounts expand the attack surface
 
-Host mount tạo thêm đường truy cập từ workload tới tài nguyên của node. Mức độ rủi ro phụ thuộc vào đường dẫn, quyền truy cập và khả năng kết hợp với các đặc quyền khác.
+Host mounts add access paths from workloads to node resources. Risk depends on the path, access permissions, and combinations with other privileges.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Mount thư mục host có quyền ghi và cho phép sửa file cấu hình hoặc dữ liệu hệ thống.
-- Mount thư mục chứa log, token hoặc thông tin kết nối.
-- Mount Docker/containerd/CRI-O socket để workload điều khiển runtime.
-- Mount `/proc`, `/sys` hoặc `/dev` với phạm vi rộng.
-- Mount thư mục kubelet, cấu hình Kubernetes hoặc credential node.
-- Dùng `Bidirectional` mount propagation không cần thiết.
-- Kết hợp host mount với privileged container, hostPID hoặc hostNetwork.
-- Cho phép workload không tin cậy chọn host path.
-- Dùng chung thư mục host giữa nhiều tenant hoặc workload.
-- Để pod có quyền ghi vào thư mục chứa executable, plugin hoặc startup script của host.
+- Mounting writable host directories that allow editing configuration files or system data.
+- Mounting directories holding logs, tokens, or connection details.
+- Mounting Docker/containerd/CRI-O sockets allowing workloads to control the runtime.
+- Broadly mounting `/proc`, `/sys`, or `/dev`.
+- Mounting kubelet directories, Kubernetes configs, or node credentials.
+- Unnecessarily using `Bidirectional` mount propagation.
+- Combining host mounts with privileged containers, `hostPID`, or `hostNetwork`.
+- Letting untrusted workloads choose host paths.
+- Sharing host directories across multiple tenants or workloads.
+- Granting Pods write access to directories holding host executables, plugins, or startup scripts.
 
-Một mount chỉ đọc vẫn có thể làm lộ token, certificate, log, topology hoặc dữ liệu nhạy cảm. Một mount ghi vào thư mục tưởng như ít nhạy cảm cũng có thể trở thành đường persistence nếu host agent hoặc process khác tin cậy nội dung ở đó.
+Even a read-only mount can leak tokens, certificates, logs, topology, or sensitive data. Even writing to a seemingly low-sensitivity directory can establish persistence if host agents or other processes trust contents there.
 
-## 3. Đường đi của host mount
+## 3. Path of a host mount
 
-Cần kiểm tra toàn bộ cấu hình từ manifest tới runtime mount:
+Inspect the full chain from manifest to runtime mount:
 
 ~~~mermaid
 flowchart TD
@@ -72,100 +72,100 @@ flowchart TD
     K --> R[Runtime and node audit]
 ~~~
 
-Ở từng bước cần trả lời:
+At each step, answer:
 
-1. Ai có quyền khai báo hoặc sửa host path?
-2. Admission policy có kiểm tra source path và readOnly không?
-3. Pod có thể được schedule lên node nào?
-4. Node path có tồn tại và thuộc owner nào?
-5. Kubelet/runtime tạo mount với option nào?
-6. Process trong container có UID/GID và capability gì?
-7. Mount có chứa submount hoặc socket không?
-8. Có thể tạo thêm mount hoặc truyền mount sang namespace khác không?
-9. Log và audit có thể liên kết Pod, node, image và manifest version không?
+1. Who is permitted to declare or edit host paths?
+2. Do admission policies check source paths and `readOnly`?
+3. Which nodes can the Pod be scheduled onto?
+4. Does the node path exist and who owns it?
+5. With which options do kubelet/runtime create the mount?
+6. What UID/GID and capabilities do processes in the container hold?
+7. Does the mount contain submounts or sockets?
+8. Can additional mounts be created or propagated into other namespaces?
+9. Can logs and audits link Pod, node, image, and manifest version?
 
-Manifest là ý định khai báo. Cần đối chiếu mount thực tế trong container và node để phát hiện drift hoặc hành vi runtime khác dự kiến.
+Manifests represent declared intent. Reconcile actual runtime mounts inside containers and nodes to detect drift or unexpected runtime behavior.
 
-## 4. Kiểm kê host mount
+## 4. Inventorying host mounts
 
-Tạo inventory cho mọi container hoặc Pod sử dụng đường dẫn host. Không chỉ tìm từ khóa `hostPath`; Docker Compose, runtime configuration, DaemonSet, CSI node plugin và script khởi chạy cũng có thể tạo bind mount.
+Maintain an inventory of every container or Pod using host paths. Do not search only for `hostPath`; Docker Compose, runtime configurations, DaemonSets, CSI node plugins, and launch scripts can also create bind mounts.
 
-Nguồn cần đối chiếu:
+Sources to reconcile:
 
-- Kubernetes Pod, Deployment, StatefulSet, DaemonSet và Job manifest.
-- Helm chart, Kustomize overlay và GitOps repository.
-- Docker Compose, container run configuration và systemd unit.
-- Runtime configuration của containerd, CRI-O hoặc Docker.
-- CSI driver và node plugin.
-- Monitoring, logging, security agent và backup agent.
-- Admission policy và exception record.
-- Runtime inventory từ node hoặc container platform.
-- Host filesystem permission và ownership.
-- Audit log của API server, kubelet và container runtime.
+- Kubernetes Pod, Deployment, StatefulSet, DaemonSet, and Job manifests.
+- Helm charts, Kustomize overlays, and GitOps repositories.
+- Docker Compose, container run configs, and systemd units.
+- Runtime configurations for containerd, CRI-O, or Docker.
+- CSI drivers and node plugins.
+- Monitoring, logging, security agents, and backup agents.
+- Admission policies and exception records.
+- Live runtime inventory from nodes or container platforms.
+- Host filesystem permissions and ownership.
+- Audit logs from the API server, kubelet, and container runtime.
 
-Trường inventory nên gồm:
+Inventory fields should include:
 
-| Trường | Nội dung |
+| Field | Contents |
 |---|---|
-| Workload | Namespace, Pod, container hoặc service |
-| Node scope | Node pool, label, selector hoặc host |
-| Host source | Đường dẫn host |
-| Container target | Mount point trong container |
-| Mount type | hostPath, bind mount hoặc volume khác |
-| Read/write | Read-only hay read-write |
-| HostPath type | Directory, File, Socket, Device hoặc loại khác |
-| Propagation | None, HostToContainer hoặc Bidirectional |
-| UID/GID | Identity process và quyền filesystem |
-| Capabilities | Linux capability được cấp |
-| Security context | Privileged, seccomp, AppArmor, SELinux |
-| Purpose | Lý do nghiệp vụ/kỹ thuật |
-| Owner | Nhóm chịu trách nhiệm |
-| Data sensitivity | Loại dữ liệu tại host path |
-| Exception | Approval, expiry và review date |
+| Workload | Namespace, Pod, container, or service |
+| Node scope | Node pool, label, selector, or host |
+| Host source | Host path |
+| Container target | Mount point inside the container |
+| Mount type | `hostPath`, bind mount, or other volume |
+| Read/write | Read-only or read-write |
+| HostPath type | `Directory`, `File`, `Socket`, `Device`, or other |
+| Propagation | `None`, `HostToContainer`, or `Bidirectional` |
+| UID/GID | Process identity and filesystem permissions |
+| Capabilities | Granted Linux capabilities |
+| Security context | `privileged`, seccomp, AppArmor, SELinux |
+| Purpose | Business/technical justification |
+| Owner | Responsible team |
+| Data sensitivity | Data classification at the host path |
+| Exception | Approval, expiration, and review date |
 
-Không lưu nội dung secret hoặc file nhạy cảm vào inventory. Chỉ ghi đường dẫn, loại dữ liệu, owner và bằng chứng kiểm tra.
+Never store secret contents or sensitive files inside the inventory. Record only paths, data types, owners, and verification evidence.
 
-## 5. Phân loại host path theo mức độ nhạy cảm
+## 5. Classifying host paths by sensitivity
 
-Không phải mọi host path đều có cùng tác động. Phân loại theo dữ liệu, khả năng ghi và vai trò của đường dẫn trên node.
+Not every host path carries equal impact. Classify by data, writability, and role of the path on the node.
 
-| Nhóm | Ví dụ | Rủi ro chính |
+| Category | Examples | Primary risk |
 |---|---|---|
-| Runtime control | `/var/run/docker.sock`, containerd socket | Điều khiển container runtime |
-| Orchestration | Thư mục kubelet, kubeconfig, cluster credential | Truy cập hoặc tác động node/cluster |
-| System configuration | `/etc`, service config | Thay đổi cấu hình host |
-| Process/kernel interface | `/proc`, `/sys` | Lộ thông tin hoặc tác động kernel/device |
-| Device | `/dev` | Truy cập thiết bị và kernel interface |
-| Host logs | `/var/log` | Lộ thông tin, token hoặc dữ liệu vận hành |
-| Application data | Thư mục dữ liệu service trên host | Đọc/sửa dữ liệu ứng dụng |
-| Executable/plugin | Thư mục binary, plugin, startup hook | Persistence hoặc thực thi mã |
-| Temporary data | `/tmp`, cache | Symlink, race và dữ liệu không tin cậy |
-| Agent integration | Socket hoặc thư mục agent | Điều khiển agent và luồng dữ liệu |
+| Runtime control | `/var/run/docker.sock`, containerd socket | Control over container runtime |
+| Orchestration | Kubelet directories, kubeconfig, cluster credentials | Access or impact to node/cluster |
+| System configuration | `/etc`, service configs | Altering host configuration |
+| Process/kernel interfaces | `/proc`, `/sys` | Information disclosure or kernel/device manipulation |
+| Devices | `/dev` | Direct device and kernel interface access |
+| Host logs | `/var/log` | Exposure of info, tokens, or operational data |
+| Application data | Service data directories on host | Reading/modifying application data |
+| Executables/plugins | Binary, plugin, startup hook directories | Persistence or code execution |
+| Temporary data | `/tmp`, caches | Symlinks, race conditions, and untrusted data |
+| Agent integration | Agent sockets or directories | Controlling agents and data flows |
 
-Đường dẫn chỉ là một phần của đánh giá. Cần xem symlink, mount lồng nhau, quyền ACL, file owner, filesystem type và process nào sử dụng nội dung trong đường dẫn đó.
+Path name is only part of evaluation. Also check symlinks, nested mounts, ACLs, file owners, filesystem types, and which processes consume contents in that path.
 
-## 6. Nguyên tắc ưu tiên: không mount host path nếu không cần
+## 6. Priority principle: avoid host mounts unless necessary
 
-Mỗi host mount cần có lý do cụ thể. Nếu ứng dụng chỉ cần lưu dữ liệu, ưu tiên PVC hoặc storage abstraction. Nếu cần cấu hình, dùng ConfigMap hoặc cấu hình được quản lý. Nếu cần credential, dùng Secret hoặc external secret provider với access policy phù hợp. Nếu cần quan sát node, dùng agent chuyên dụng với phạm vi quyền và mount được giới hạn.
+Every host mount needs explicit justification. If applications only need data storage, prefer PVCs or storage abstractions. If they need configuration, use ConfigMaps or managed config. If they need credentials, use Secrets or external secret providers with proper access policies. If node observation is required, use dedicated agents with tightly scoped privileges and mounts.
 
-Các câu hỏi trước khi phê duyệt:
+Questions before approving:
 
-- Tác vụ có thực sự cần truy cập filesystem host không?
-- Có thể dùng API, socket proxy giới hạn hoặc volume được quản lý không?
-- Chỉ cần một file hay cả thư mục?
-- Chỉ cần đọc hay bắt buộc ghi?
-- Có thể dùng path chuyên dụng không chứa dữ liệu nhạy cảm khác không?
-- Có thể giới hạn workload chạy trên một node pool không?
-- Có thể thay host mount bằng CSI hoặc service endpoint không?
-- Khi workload bị xâm nhập, host path này cho phép attacker làm gì?
+- Does the task genuinely require host filesystem access?
+- Can an API, scoped socket proxy, or managed volume be used instead?
+- Is only a single file needed rather than an entire directory?
+- Is only read access needed rather than mandatory writes?
+- Can a dedicated path devoid of other sensitive data be used?
+- Can the workload be restricted to a dedicated node pool?
+- Can CSI or a service endpoint replace the host mount?
+- If the workload is compromised, what does this host path let an attacker do?
 
-Nếu không xác định được owner, mục đích hoặc tác động khi bị ghi, không nên cấp host mount.
+If owner, purpose, or write impact cannot be determined, do not grant the host mount.
 
 ## 7. Kubernetes hostPath
 
-Volume source `hostPath` cho phép Pod truy cập một đường dẫn trên node. Đây là cơ chế mạnh và cần được kiểm soát qua admission policy, RBAC, scheduling và node hardening.
+The `hostPath` volume source gives Pods access to a path on the node. It is a powerful mechanism and must be governed via admission policies, RBAC, scheduling, and node hardening.
 
-Ví dụ minh họa một mount chỉ đọc vào thư mục log chuyên dụng:
+Illustrative example of a read-only mount to a dedicated log directory:
 
 ~~~yaml
 apiVersion: v1
@@ -193,25 +193,25 @@ spec:
         type: Directory
 ~~~
 
-Đây là ví dụ cấu trúc, không phải manifest dùng trực tiếp trong mọi cluster. Image, namespace, policy và đường dẫn phải được thay bằng giá trị đã phê duyệt. `readOnlyRootFilesystem` chỉ áp dụng cho root filesystem của container; mount volume vẫn cần `readOnly: true` riêng.
+This is a structural example, not a ready-to-use manifest for every cluster. Replace image, namespace, policies, and paths with approved values. `readOnlyRootFilesystem` applies only to the container's root filesystem; volume mounts still require `readOnly: true` separately.
 
-### 7.1. Chọn hostPath type
+### 7.1. Choosing hostPath type
 
-Kubernetes hỗ trợ các loại kiểm tra đường dẫn như `Directory`, `DirectoryOrCreate`, `File`, `FileOrCreate`, `Socket`, `CharDevice` và `BlockDevice`.
+Kubernetes supports path validation types such as `Directory`, `DirectoryOrCreate`, `File`, `FileOrCreate`, `Socket`, `CharDevice`, and `BlockDevice`.
 
-- Ưu tiên `Directory` hoặc `File` khi tài nguyên phải tồn tại sẵn và được provision ngoài Pod.
-- Tránh `DirectoryOrCreate` hoặc `FileOrCreate` nếu Pod không nên tự tạo đường dẫn trên host.
-- Chỉ dùng `Socket` khi tích hợp socket là yêu cầu đã được phê duyệt.
-- Không mount device nếu workload không có nhu cầu thiết bị rõ ràng.
-- Kiểm tra owner, mode và nội dung thực tế trước khi schedule.
+- Prefer `Directory` or `File` when resources must already exist and be provisioned outside the Pod.
+- Avoid `DirectoryOrCreate` or `FileOrCreate` if Pods should not create paths on the host.
+- Use `Socket` only when socket integration is an approved requirement.
+- Never mount devices unless the workload has explicit hardware requirements.
+- Verify actual owner, mode, and contents before scheduling.
 
-`hostPath.type` giúp kiểm tra loại đối tượng ở đường dẫn. Nó không tự giới hạn quyền truy cập bên trong, không thay thế filesystem permission và không làm một host path nhạy cảm trở nên an toàn.
+`hostPath.type` validates the object type at the path. It does not restrict access inside it, replace filesystem permissions, or make a sensitive host path safe.
 
-## 8. Docker bind mount và runtime configuration
+## 8. Docker bind mounts and runtime configuration
 
-Docker và các runtime khác cho phép gắn đường dẫn host vào container. Cần review cả cú pháp ngắn và cú pháp dài, Compose file, systemd unit và script deploy.
+Docker and other runtimes allow attaching host paths into containers. Review both short and long syntax, Compose files, systemd units, and deployment scripts.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ~~~yaml
 services:
@@ -224,221 +224,221 @@ services:
         read_only: true
 ~~~
 
-Kiểm tra:
+Check:
 
-- Source có phải đường dẫn cụ thể đã được phê duyệt?
-- Target có bị trùng với thư mục ứng dụng cần ghi không?
-- Mount có read-only thực sự ở runtime?
-- Có propagation option không cần thiết không?
-- Runtime có tự tạo source path khi đường dẫn không tồn tại không?
-- User namespace hoặc rootless mode có được bật không?
-- Container có privileged hoặc capability bổ sung không?
-- Mount có lộ socket hoặc file credential không?
+- Is `source` a specific approved path?
+- Does `target` collide with directories the application needs to write to?
+- Is the mount actually read-only at runtime?
+- Are unnecessary propagation options set?
+- Does the runtime auto-create `source` if the path does not exist?
+- Are user namespaces or rootless mode enabled?
+- Does the container have `privileged` or extra capabilities?
+- Does the mount expose sockets or credential files?
 
-Không giả định cấu hình Compose giống nhau giữa các phiên bản runtime. Đọc trạng thái container thực tế và kiểm tra mount options sau khi deploy.
+Never assume Compose behavior is identical across runtime versions. Inspect live container state and mount options after deployment.
 
-## 9. Read-only mount và read-only root filesystem
+## 9. Read-only mounts and read-only root filesystems
 
-Hai cơ chế này giải quyết hai phạm vi khác nhau:
+These two controls protect different scopes:
 
-- `readOnlyRootFilesystem` làm root filesystem của container chỉ đọc.
-- `volumeMounts[].readOnly: true` làm volume cụ thể chỉ đọc trong container.
-- Bind mount option read-only áp dụng cho mount được khai báo ở runtime.
+- `readOnlyRootFilesystem` makes the container's root filesystem read-only.
+- `volumeMounts[].readOnly: true` makes a specific volume read-only inside the container.
+- Bind mount `read_only` options apply to mounts declared at runtime.
 
-Nếu container có root filesystem read-only nhưng một hostPath vẫn read-write, process vẫn có thể sửa nội dung qua volume đó. Ngược lại, read-only volume không ngăn process ghi vào writable layer hoặc volume khác.
+If a container has a read-only root filesystem while a `hostPath` remains read-write, processes can still modify contents via that volume. Conversely, a read-only volume does not stop processes from writing to the writable layer or other volumes.
 
-Read-only là kiểm soát quan trọng nhưng không ngăn đọc dữ liệu, sao chép thông tin, lạm dụng socket có giao thức cho phép thao tác hoặc khai thác lỗ hổng parser. Cần kết hợp quyền Unix, MAC policy, capability và kiểm soát network.
+Read-only is a critical control, yet does not stop reading data, copying information, abusing a socket whose protocol allows state-changing commands, or exploiting parser bugs. Combine Unix permissions, MAC policies, capabilities, and network controls.
 
-Khi có nhu cầu ghi, tạo một thư mục host chuyên dụng, giới hạn quyền sở hữu và nội dung, không mount toàn bộ `/var` hoặc `/etc` chỉ để ghi một file.
+When write access is required, create a dedicated host directory with tight ownership and contents rather than mounting all of `/var` or `/etc` just to write one file.
 
-## 10. Quyền UID, GID và filesystem
+## 10. UID, GID, and filesystem permissions
 
-Quyền truy cập qua mount được đánh giá dựa trên identity và filesystem permission của host, cùng user namespace hoặc cơ chế mapping nếu có.
+Access through mounts is evaluated based on identity and host filesystem permissions, alongside user namespaces or mapping mechanisms if present.
 
-Rà soát:
+Review:
 
-- Process chạy bằng UID/GID nào trong container?
-- UID/GID đó ánh xạ thế nào sang host?
-- File hoặc directory trên host thuộc owner/group nào?
-- Mode và ACL có cho phép đọc/ghi không?
-- Có supplementary group không cần thiết không?
-- Có setuid/setgid file hoặc executable không?
-- Runtime có user namespace remapping hoặc rootless mode không?
-- SELinux label hoặc AppArmor policy có giới hạn truy cập không?
+- Under which UID/GID does the container process run?
+- How does that UID/GID map to the host?
+- Which owner/group owns the files or directories on the host?
+- Do modes and ACLs permit reading/writing?
+- Are unnecessary supplementary groups attached?
+- Are setuid/setgid files or executables present?
+- Does the runtime enable user namespace remapping or rootless mode?
+- Do SELinux labels or AppArmor policies restrict access?
 
-Không chạy process bằng root nếu không cần. Tuy nhiên, container root không phải lúc nào cũng tương đương host root; user namespace và runtime policy ảnh hưởng mapping. Cần xác minh cấu hình thực tế thay vì dựa vào UID hiển thị trong container.
+Never run processes as root unnecessarily. Remember that container root is not always identical to host root; user namespaces and runtime policies affect mapping. Verify live configuration rather than relying solely on UID displayed inside the container.
 
-`fsGroup` trong Kubernetes có thể ảnh hưởng quyền truy cập volume theo driver và cấu hình. Với thư mục lớn, thay đổi ownership có thể gây chậm khởi động. Không dùng `fsGroup` rộng như cách sửa permission tùy tiện cho host path.
+`fsGroup` in Kubernetes can alter volume ownership depending on driver and configuration. For large directories, recursive ownership changes can delay startup. Never use broad `fsGroup` as a shortcut to fix permissions on host paths.
 
 ## 11. Mount propagation
 
-Mount propagation điều khiển cách các mount và submount được tạo sau đó truyền giữa mount namespace của host và container.
+Mount propagation controls how subsequently created mounts and submounts propagate between host and container mount namespaces.
 
-Trong Kubernetes, các giá trị thường gặp:
+In Kubernetes, common values:
 
-| Giá trị | Hành vi khái quát | Mức cần chú ý |
+| Value | General behavior | Attention level |
 |---|---|---|
-| `None` | Không truyền mount mới giữa hai phía theo cấu hình mặc định | Lựa chọn mặc định nên ưu tiên |
-| `HostToContainer` | Mount mới từ host có thể xuất hiện trong container | Container có thể nhìn thấy submount được tạo trên host |
-| `Bidirectional` | Mount propagation hai chiều | Có thể cho phép mount từ container xuất hiện ở host |
+| `None` | No new mounts propagate either way by default | Preferred default |
+| `HostToContainer` | New mounts on the host can appear inside the container | Container can see submounts created on the host |
+| `Bidirectional` | Two-way mount propagation | Can allow mounts from the container to appear on the host |
 
-`Bidirectional` có thể cần cho một số node-level agent hoặc storage plugin, nhưng làm tăng đáng kể rủi ro. Chỉ cấp khi workload thực sự cần và hiểu rõ tác động của mount namespace.
+`Bidirectional` may be needed by certain node-level agents or storage plugins, yet significantly raises risk. Grant it only when the workload genuinely requires it and mount namespace impact is understood.
 
-Khi dùng propagation:
+When using propagation:
 
-- Xác định ai tạo submount và ở namespace nào.
-- Giới hạn source path và node pool.
-- Không kết hợp với quyền privileged nếu không cần.
-- Kiểm thử cleanup khi Pod bị xóa hoặc worker crash.
-- Theo dõi mount mới và mount còn sót trên host.
-- Có owner và exception expiry.
+- Identify who creates submounts and in which namespace.
+- Restrict source paths and node pools.
+- Avoid combining with `privileged` unless required.
+- Test cleanup when Pods are deleted or workers crash.
+- Monitor new mounts and orphaned mounts on hosts.
+- Maintain an owner and exception expiration.
 
-Không bật propagation chỉ để khắc phục một lỗi volume chưa được hiểu rõ.
+Never enable propagation merely to silence an poorly understood volume error.
 
-## 12. Runtime socket và control socket
+## 12. Runtime sockets and control sockets
 
-Mount container runtime socket thường có rủi ro rất cao. Socket như Docker daemon socket hoặc containerd/CRI endpoint có thể cho phép client gửi yêu cầu quản lý container. Nếu container có quyền truy cập socket với quyền rộng, nó có thể tạo workload mới, mount host path khác hoặc điều khiển tài nguyên runtime theo quyền của daemon.
+Mounting container runtime sockets typically carries very high risk. Sockets such as the Docker daemon socket or containerd/CRI endpoints allow clients to issue container management requests. If a container accesses the socket with broad privileges, it can launch new workloads, mount other host paths, or control runtime resources with daemon-level privileges.
 
-Nguyên tắc:
+Principles:
 
-- Không mount runtime socket vào ứng dụng thông thường.
-- Không cấp socket cho workload tenant hoặc mã không tin cậy.
-- Nếu agent bắt buộc cần truy cập, đánh giá API cụ thể và giới hạn quyền bằng proxy có kiểm soát.
-- Tách node management agent khỏi workload application.
-- Giới hạn quyền filesystem trên socket.
-- Theo dõi client/process kết nối và API call.
-- Ưu tiên runtime API hoặc service chuyên biệt với quyền hẹp thay cho socket quản trị toàn phần.
+- Never mount runtime sockets into standard applications.
+- Never grant sockets to tenant workloads or untrusted code.
+- If an agent strictly requires access, inspect exact APIs and restrict privileges via a controlled proxy.
+- Separate node management agents from application workloads.
+- Restrict filesystem permissions on the socket.
+- Monitor connected clients/processes and API calls.
+- Prefer dedicated runtime APIs or scoped services over full administrative sockets.
 
-Một socket có mode chỉ cho root truy cập vẫn có thể nguy hiểm nếu container chạy root hoặc có group tương ứng. Read-only mount của socket cũng không đồng nghĩa các lệnh qua socket là read-only; quyền được quyết định bởi giao thức và daemon.
+A socket accessible only to root remains dangerous if the container runs as root or holds matching groups. A `readOnly` mount on a socket also does not make commands sent over the socket read-only; permissions are governed by the protocol and daemon.
 
-## 13. Các đường dẫn host nhạy cảm
+## 13. Sensitive host paths
 
-Một số đường dẫn có thể chứa cấu hình, credential hoặc giao diện điều khiển hệ thống. Tránh mount rộng các đường dẫn sau vào workload thông thường:
+Certain paths contain configurations, credentials, or system control interfaces. Avoid broadly mounting these paths into normal workloads:
 
-- `/etc` và thư mục cấu hình hệ thống.
-- `/root`, `/home` và thư mục chứa credential người dùng.
-- `/var/lib/kubelet` và cấu hình node orchestration.
-- `/etc/kubernetes` hoặc kubeconfig.
-- `/var/run` và các Unix domain socket.
-- `/var/lib/containerd`, `/var/lib/docker` và runtime state.
-- `/proc`, `/sys` và `/dev`.
-- Thư mục binary, plugin, systemd unit hoặc startup hook.
-- `/var/log` nếu log có token, dữ liệu cá nhân hoặc secret.
+- `/etc` and system configuration directories.
+- `/root`, `/home`, and user credential directories.
+- `/var/lib/kubelet` and node orchestration configs.
+- `/etc/kubernetes` or kubeconfigs.
+- `/var/run` and Unix domain sockets.
+- `/var/lib/containerd`, `/var/lib/docker`, and runtime state.
+- `/proc`, `/sys`, and `/dev`.
+- Binary, plugin, systemd unit, or startup hook directories.
+- `/var/log` if logs contain tokens, personal data, or secrets.
 
-Nếu một node-level agent cần một phần dữ liệu, mount đường dẫn con cụ thể và chỉ đọc khi có thể. Xác minh file nào thực sự được đọc; tránh mount cả parent directory khiến các file mới xuất hiện trong tương lai tự động trở thành khả dụng.
+If a node-level agent needs part of this data, mount only the exact subdirectory and read-only wherever possible. Verify which files are genuinely read; avoid mounting an entire parent directory that automatically exposes future files.
 
-## 14. Filesystem đặc biệt: proc, sys và dev
+## 14. Special filesystems: proc, sys, and dev
 
-Đây là các filesystem hoặc interface đặc biệt, không phải thư mục dữ liệu thông thường.
+These are special filesystems or interfaces, not ordinary data directories.
 
-- `/proc` cung cấp thông tin process và kernel; khả năng quan sát phụ thuộc PID namespace, mount options và quyền.
-- `/sys` cung cấp interface tới kernel và device; một số node cho phép thay đổi trạng thái hệ thống.
-- `/dev` chứa device node và interface thiết bị; quyền truy cập có thể mở rộng khả năng tác động phần cứng hoặc kernel.
+- `/proc` exposes process and kernel information; visibility depends on PID namespace, mount options, and permissions.
+- `/sys` exposes interfaces to the kernel and devices; some nodes permit altering system state.
+- `/dev` contains device nodes and hardware interfaces; access can broaden hardware or kernel interaction capabilities.
 
-Không mount toàn bộ các đường dẫn này vào workload thông thường. Dùng device plugin hoặc interface chuyên biệt cho nhu cầu thiết bị. Nếu agent node cần đọc một phần thông tin, giới hạn path, quyền, namespace và policy.
+Never mount these entire paths into normal workloads. Use device plugins or dedicated interfaces for hardware needs. If node agents must read subsets of information, restrict paths, permissions, namespaces, and policies.
 
-Tránh kết hợp host mount của `/proc`, `/sys` hoặc `/dev` với privileged container, hostPID hay capability `SYS_ADMIN` trừ khi có thiết kế và approval cụ thể.
+Avoid combining host mounts of `/proc`, `/sys`, or `/dev` with privileged containers, `hostPID`, or `CAP_SYS_ADMIN` unless explicitly designed and approved.
 
-## 15. SubPath, symlink và path validation
+## 15. SubPath, symlinks, and path validation
 
-Kubernetes `subPath` cho phép mount một phần của volume vào container. Việc chọn đường dẫn con cần được kiểm soát vì symlink, thay đổi filesystem và dữ liệu do người dùng kiểm soát có thể tạo ra path confusion nếu ứng dụng tự xây dựng đường dẫn.
+Kubernetes `subPath` mounts a portion of a volume into a container. Subpath selection must be governed because symlinks, filesystem changes, and user-controlled data can cause path confusion if applications construct paths dynamically.
 
-Nguyên tắc:
+Principles:
 
-- Không lấy `subPath` trực tiếp từ input không tin cậy.
-- Dùng giá trị cố định hoặc allowlist.
-- Kiểm tra canonical path nằm trong thư mục gốc được phép.
-- Tránh để attacker có thể thay symlink trong lúc mount hoặc sử dụng.
-- Cập nhật Kubernetes và runtime theo security advisory.
-- Kiểm tra ownership và quyền của parent directory.
-- Không dùng `subPath` để tạo sandbox thay thế cho permission boundary.
-- Kiểm thử thay đổi file và symlink trong môi trường riêng.
+- Never derive `subPath` directly from untrusted input.
+- Use fixed values or allowlists.
+- Verify canonical paths stay within permitted base directories.
+- Prevent attackers from swapping symlinks during mount or access.
+- Keep Kubernetes and runtimes patched per security advisories.
+- Check ownership and permissions of parent directories.
+- Never use `subPath` as a sandbox replacing permission boundaries.
+- Test file changes and symlinks in isolated environments.
 
-Nếu ứng dụng cần nhiều file con, cân nhắc volume riêng hoặc API đọc dữ liệu thay vì tự ghép path từ tham số người dùng.
+If an application needs multiple subfiles, consider separate volumes or data APIs rather than concatenating paths from user parameters.
 
-## 16. Kết hợp host mount với privileged mode và Linux capabilities
+## 16. Combining host mounts with privileged mode and Linux capabilities
 
-Host mount có thể trở nên nguy hiểm hơn nhiều khi container có quyền bổ sung.
+Host mounts become vastly more dangerous when containers hold additional privileges.
 
-Các cấu hình cần rà soát cùng nhau:
+Settings to review together:
 
 - `privileged: true`.
 - `allowPrivilegeEscalation: true`.
-- Linux capabilities như `SYS_ADMIN`, `SYS_PTRACE`, `DAC_OVERRIDE`, `MKNOD`.
-- `hostPID`, `hostNetwork` và `hostIPC`.
-- Seccomp bị tắt hoặc dùng unconfined profile.
-- AppArmor bị tắt hoặc profile quá rộng.
-- SELinux label và type enforcement.
-- Device access và cgroup configuration.
+- Linux capabilities such as `SYS_ADMIN`, `SYS_PTRACE`, `DAC_OVERRIDE`, `MKNOD`.
+- `hostPID`, `hostNetwork`, and `hostIPC`.
+- Disabled seccomp or `unconfined` profiles.
+- Disabled AppArmor or overly broad profiles.
+- SELinux labels and type enforcement.
+- Device access and cgroup configuration.
 
-Đặt mặc định:
+Set safe defaults:
 
 - `privileged: false`.
 - `allowPrivilegeEscalation: false`.
-- Drop toàn bộ capabilities rồi chỉ thêm capability cần thiết.
-- Dùng seccomp và AppArmor/SELinux profile phù hợp.
-- Không dùng host namespace nếu workload không cần.
-- Dùng read-only mount và filesystem permission hẹp.
-- Áp dụng Pod Security Standards hoặc admission policy tương đương.
+- Drop all capabilities, adding back only required ones.
+- Enforce appropriate seccomp and AppArmor/SELinux profiles.
+- Avoid host namespaces unless needed by the workload.
+- Use read-only mounts and tight filesystem permissions.
+- Enforce Pod Security Standards or equivalent admission policies.
 
-Một cấu hình riêng lẻ có thể trông chấp nhận được nhưng tổ hợp nhiều quyền có thể làm mất phần lớn lợi ích cô lập của container. Rà soát theo workload hoàn chỉnh.
+An individual setting may look benign while a combination eliminates most container isolation benefits. Review each workload as a whole.
 
-## 17. Scheduling và phạm vi node
+## 17. Scheduling and node scope
 
-HostPath tham chiếu filesystem của node nơi Pod chạy. Cùng một manifest có thể nhìn thấy dữ liệu khác nhau tùy node, và dữ liệu có thể không tồn tại trên node khác.
+`hostPath` references the filesystem of whichever node schedules the Pod. Identical manifests may see different data across nodes, or paths may not exist on other nodes.
 
-Cần xem xét:
+Consider:
 
-- Pod có thể chạy trên mọi node hay chỉ node pool chuyên dụng?
-- Node label, selector, affinity và toleration có giới hạn đúng không?
-- Có thể bị schedule sang node production hoặc node chứa dữ liệu nhạy cảm không?
-- DaemonSet có triển khai trên toàn cluster không?
-- Node pool có workload khác tenant không?
-- Host path có cùng cấu trúc và permission trên mọi node không?
-- Khi reschedule, Pod có đọc dữ liệu khác hoặc tạo thư mục mới không?
-- Node replacement hoặc autoscaling ảnh hưởng dữ liệu ra sao?
+- Can the Pod run on any node or only a dedicated node pool?
+- Are node labels, selectors, affinities, and tolerations properly constrained?
+- Can it be scheduled onto production nodes or nodes holding sensitive data?
+- Are DaemonSets deployed cluster-wide?
+- Do node pools co-locate workloads from different tenants?
+- Do host paths share identical structure and permissions across all nodes?
+- Upon rescheduling, could the Pod read different data or create new directories?
+- How do node replacements or autoscaling affect data?
 
-Với agent node-level, dùng DaemonSet hoặc placement policy rõ ràng, giới hạn node label và quyền service account. Không cho workload tenant tự chọn node chỉ để truy cập host path.
+For node-level agents, use explicit DaemonSets or placement policies, protecting node labels and service account permissions. Never allow tenant workloads to select nodes just to reach host paths.
 
-## 18. Host mount trong CSI và storage plugin
+## 18. Host mounts in CSI and storage plugins
 
-CSI node plugin có thể cần mount propagation và quyền truy cập filesystem của node để quản lý volume. Đây là use case hạ tầng đặc biệt, không nên lấy làm mẫu cho ứng dụng thông thường.
+CSI node plugins may require mount propagation and node filesystem access to manage volumes. This is a specialized infrastructure use case, not a pattern for regular applications.
 
-Rà soát:
+Review:
 
-- Driver và version được hỗ trợ.
-- Image provenance và signature.
-- Quyền privileged, capabilities và host mount cần thiết.
-- Socket kubelet hoặc CSI registration path.
-- Node plugin chạy trên node pool nào.
-- Controller và node service account có quyền gì.
-- Network egress và secret access.
-- Cách driver mount, unmount và cleanup.
-- Audit log và quy trình vá lỗi.
-- Exception được giới hạn theo vendor, version và mục đích.
+- Supported driver and version.
+- Image provenance and signatures.
+- Required `privileged`, capabilities, and host mounts.
+- Kubelet sockets or CSI registration paths.
+- Which node pools run the node plugin.
+- Controller and node service account permissions.
+- Network egress and secret access.
+- How the driver mounts, unmounts, and cleans up.
+- Audit logs and patching processes.
+- Exceptions scoped by vendor, version, and purpose.
 
-Nếu plugin cần privileged mode hoặc `Bidirectional` propagation, ghi rõ lý do và cách giảm blast radius. Tách workload ứng dụng khỏi Pod của plugin và không cấp quyền điều khiển plugin cho tenant.
+If a plugin needs privileged mode or `Bidirectional` propagation, document rationale and blast-radius controls. Separate application workloads from plugin Pods and deny tenants control over plugins.
 
-## 19. Pod Security và admission policy
+## 19. Pod Security and admission policies
 
-Admission control là điểm phù hợp để ngăn manifest tạo host mount không được phép trước khi Pod được lưu hoặc khởi chạy.
+Admission control is the right gate to block unauthorized host mounts before Pods are persisted or launched.
 
-Policy có thể:
+Policies can:
 
-- Từ chối `hostPath` mặc định.
-- Chỉ cho phép path cụ thể trong namespace hoặc workload đã phê duyệt.
-- Yêu cầu mount read-only.
-- Chặn path nhạy cảm như runtime socket, kubelet và system configuration.
-- Từ chối `Bidirectional` propagation nếu không có exception.
-- Từ chối privileged container và host namespace.
-- Yêu cầu `runAsNonRoot`, seccomp và capability drop.
-- Yêu cầu owner label, purpose và expiry cho exception.
-- Kiểm tra image provenance và service account.
-- Ghi audit khi policy cho phép ngoại lệ.
+- Deny `hostPath` by default.
+- Allow only specific paths in approved namespaces or workloads.
+- Mandate read-only mounts.
+- Block sensitive paths such as runtime sockets, kubelet, and system configs.
+- Deny `Bidirectional` propagation without an exception.
+- Deny privileged containers and host namespaces.
+- Require `runAsNonRoot`, seccomp, and dropped capabilities.
+- Require `owner` labels, purpose, and expiration for exceptions.
+- Check image provenance and service accounts.
+- Log audits whenever exceptions are permitted.
 
-Pod Security Admission và Pod Security Standards cung cấp baseline cho nhiều cấu hình nguy hiểm; tổ chức có thể cần policy engine bổ sung để kiểm soát path cụ thể, owner và thời hạn ngoại lệ. Kiểm tra policy theo phiên bản cluster và mode enforcement thực tế.
+Pod Security Admission and Pod Security Standards provide baselines for many dangerous settings; organizations may add policy engines to enforce specific paths, owners, and exception expirations. Verify policies against cluster version and live enforcement mode.
 
-Ví dụ policy dạng khái niệm:
+Conceptual policy example:
 
 ~~~yaml
 policy:
@@ -456,192 +456,191 @@ policy:
   privileged: deny
 ~~~
 
-Đây là mô hình minh họa, không phải cú pháp trực tiếp của một policy engine. Cần triển khai bằng công cụ và schema đang được tổ chức sử dụng.
+This is an illustrative model, not direct syntax for a specific policy engine. Implement using your organization's chosen tooling and schema.
 
-## 20. Thay thế host mount bằng thiết kế ít quyền hơn
+## 20. Replacing host mounts with least-privilege designs
 
-Nhiều nhu cầu có thể được đáp ứng mà không cấp quyền truy cập filesystem host tùy ý.
+Many needs can be met without granting arbitrary host filesystem access.
 
-| Nhu cầu | Lựa chọn nên xem xét |
+| Need | Preferred alternative to consider |
 |---|---|
-| Lưu dữ liệu ứng dụng | PVC hoặc storage service |
-| Cấu hình không nhạy cảm | ConfigMap hoặc config service |
-| Credential | Secret manager hoặc external secret integration |
-| Log | stdout/stderr và log collector |
-| Metrics | Metrics endpoint có xác thực hoặc agent chuyên dụng |
-| Device | Kubernetes device plugin |
-| Truy cập dữ liệu node | API quản trị hoặc agent giới hạn |
-| Đồng bộ file | Object storage hoặc service transfer |
-| Runtime operation | API chuyên biệt với quyền hẹp |
-| Chứng thư | Certificate manager hoặc CSI integration |
+| Storing application data | PVC or storage service |
+| Non-sensitive configuration | ConfigMap or config service |
+| Credentials | Secret manager or external secret integration |
+| Logs | stdout/stderr and log collectors |
+| Metrics | Authenticated metrics endpoints or dedicated agents |
+| Devices | Kubernetes device plugins |
+| Accessing node data | Administrative APIs or tightly scoped agents |
+| File synchronization | Object storage or service transfers |
+| Runtime operations | Dedicated APIs with narrow permissions |
+| Certificates | Certificate managers or CSI integrations |
 
-Nếu buộc phải dùng host mount, giảm phạm vi tới một path chuyên dụng, chỉ đọc nếu có thể, owner rõ ràng, node pool giới hạn và exception có thời hạn.
+If a host mount is unavoidable, restrict it to one dedicated path, read-only if possible, clear owner, restricted node pool, and time-bound exception.
 
-## 21. Logging và giám sát host mount
+## 21. Logging and monitoring host mounts
 
-Theo dõi thay đổi host mount giúp phát hiện workload mới truy cập filesystem node hoặc quyền mount bị mở rộng.
+Tracking host mount changes catches new workloads accessing node filesystems or expanded mount permissions.
 
-Sự kiện cần theo dõi:
+Events to monitor:
 
-- Pod mới khai báo `hostPath`.
-- Source path hoặc mount target thay đổi.
-- `readOnly` chuyển từ true sang false.
-- Mount propagation thay đổi.
-- Container chuyển sang privileged hoặc thêm capability.
-- `hostPID`, `hostNetwork` hoặc `hostIPC` được bật.
-- Service account hoặc node selector thay đổi.
-- DaemonSet/CSI plugin được cập nhật.
-- Process trong container truy cập runtime socket hoặc path nhạy cảm.
-- Host file hoặc permission thay đổi bất thường.
-- Admission policy bị sửa hoặc exception hết hạn.
+- New Pods declaring `hostPath`.
+- Source path or mount target changes.
+- `readOnly` flipping from `true` to `false`.
+- Mount propagation changes.
+- Containers switching to `privileged` or adding capabilities.
+- Enabling `hostPID`, `hostNetwork`, or `hostIPC`.
+- Service account or node selector changes.
+- DaemonSet/CSI plugin updates.
+- Container processes accessing runtime sockets or sensitive paths.
+- Anomalous host file or permission changes.
+- Modified admission policies or expired exceptions.
 
-Trường log hữu ích:
+Useful log fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Timestamp | Thời điểm |
-| Cluster / node | Phạm vi hạ tầng |
+| Timestamp | Event time |
+| Cluster / node | Infrastructure scope |
 | Namespace / Pod | Workload |
 | Container / image | Process context |
-| Host source / target | Đường dẫn mount |
+| Host source / target | Mount paths |
 | Read/write | Access mode |
 | Propagation | Mount propagation |
-| Security context | UID, capability, privileged |
-| Service account | Identity của workload |
-| Policy decision | Allow, deny hoặc exception |
-| Request ID | Tương quan sự kiện |
+| Security context | UID, capabilities, `privileged` |
+| Service account | Workload identity |
+| Policy decision | Allow, deny, or exception |
+| Request ID | Event correlation |
 
-Không ghi nội dung file, token hoặc secret để chứng minh truy cập. Dùng metadata, file audit event và request ID.
+Never log file contents, tokens, or secrets to prove access. Use metadata, file audit events, and request IDs.
 
-## 22. Kiểm thử host mount có phạm vi
+## 22. Scoped host mount testing
 
-Kiểm thử cần xác minh manifest, admission policy và mount runtime bằng workload thử nghiệm trên node được phê duyệt. Không thử đọc hoặc sửa file nhạy cảm trên host production.
+Testing must verify manifests, admission policies, and runtime mounts using test workloads on approved nodes. Never attempt reading or editing sensitive files on production hosts.
 
-### 22.1. Ma trận kiểm thử
+### 22.1. Testing matrix
 
-| Trường hợp | Kiểm tra | Kết quả mong đợi |
+| Case | Check | Expected result |
 |---|---|---|
-| HostPath mặc định | Tạo Pod test khai báo path không được phép | Admission từ chối |
-| Allowed path | Deploy workload đã phê duyệt | Chỉ path đã định nghĩa được mount |
-| Read-only | Thử ghi vào mount test | Ghi bị từ chối |
-| Root filesystem | Kiểm tra `readOnlyRootFilesystem` | Rootfs không ghi được |
-| Sensitive path | Policy với runtime socket/kubelet path | Bị từ chối |
-| Propagation | Kiểm tra mode None và exception | Không có propagation ngoài nhu cầu |
-| UID/GID | Kiểm tra file permission với UID workload | Chỉ quyền được dự kiến có hiệu lực |
-| Symlink/subPath | Dùng fixture test trong sandbox | Không thoát khỏi path được phép |
-| Privileged combination | Thử manifest bật privileged/host namespace | Admission từ chối |
-| Scheduling | Kiểm tra node selector và toleration | Chỉ node pool được phê duyệt |
-| Runtime socket | Workload không có quyền socket | Không thể truy cập socket |
-| CSI plugin | Rà soát version, mount và privilege | Đúng baseline và exception |
-| Audit | Tạo manifest test allow/deny | Có event và owner |
-| Cleanup | Xóa Pod test | Mount và file tạm được dọn theo thiết kế |
+| Default `hostPath` | Create test Pod declaring disallowed path | Rejected by admission |
+| Allowed path | Deploy approved workload | Only defined path is mounted |
+| Read-only | Attempt write to test mount | Write denied |
+| Root filesystem | Check `readOnlyRootFilesystem` | Rootfs not writable |
+| Sensitive path | Policy on runtime socket/kubelet paths | Rejected |
+| Propagation | Check `None` mode and exceptions | No unneeded propagation |
+| UID/GID | Test file permissions under workload UID | Only intended permissions apply |
+| Symlink/`subPath` | Use test fixtures in sandbox | Cannot escape allowed path |
+| Privileged combo | Test manifest enabling `privileged`/host namespaces | Rejected by admission |
+| Scheduling | Verify node selectors and tolerations | Schedules only on approved node pools |
+| Runtime socket | Workload lacking socket permissions | Cannot access socket |
+| CSI plugin | Review version, mounts, and privileges | Matches baseline and exceptions |
+| Auditing | Submit allowed/denied test manifests | Events and owners recorded |
+| Cleanup | Delete test Pod | Mounts and temp files cleaned up per design |
 
-### 22.2. Phương pháp
+### 22.2. Methodology
 
-- Ưu tiên đọc manifest, admission policy và runtime state.
-- Dùng namespace và node pool test.
-- Tạo host directory giả lập, không chứa dữ liệu thật.
-- Dùng principal và service account thử nghiệm.
-- Kiểm tra quyền bằng thao tác đọc/ghi trên fixture.
-- Ghi image digest, Pod UID, node, request ID và policy version.
-- Xác minh mount thực tế trong container và trên node.
-- Dọn fixture và workload sau khi kiểm tra.
+- Prefer reading manifests, admission policies, and runtime state.
+- Use test namespaces and test node pools.
+- Create synthetic host directories without real data.
+- Use test principals and service accounts.
+- Verify permissions via read/write checks on fixtures.
+- Record image digest, Pod UID, node, request ID, and policy version.
+- Verify live mounts inside containers and on nodes.
+- Clean up fixtures and workloads post-test.
 
-### 22.3. Giới hạn an toàn
+### 22.3. Safety boundaries
 
-- Không mount runtime socket production để thử lệnh quản trị.
-- Không đọc `/etc`, credential, kubelet state hoặc dữ liệu người dùng thật.
-- Không ghi vào filesystem host production.
-- Không thử `Bidirectional` propagation trên node đang chạy workload quan trọng.
-- Không bật privileged hoặc host namespace trên production chỉ để chứng minh rủi ro.
-- Dừng khi phát hiện mount ngoài phạm vi hoặc node có dấu hiệu bất ổn.
+- Never mount production runtime sockets to test administrative commands.
+- Never read `/etc`, credentials, kubelet state, or real user data.
+- Never write to production host filesystems.
+- Never test `Bidirectional` propagation on nodes running critical workloads.
+- Never enable `privileged` or host namespaces in production just to prove risk.
+- Stop if out-of-scope mounts appear or nodes show instability.
 
-## 23. Ứng phó khi host mount bị lạm dụng
+## 23. Responding to host mount abuse
 
-Khi phát hiện workload có thể đã truy cập hoặc sửa dữ liệu host ngoài mục đích:
+When a workload is suspected of accessing or modifying host data beyond intent:
 
-1. Xác định cluster, node, namespace, Pod, container và image digest.
-2. Thu thập manifest, mount configuration, admission decision và audit log.
-3. Xác định host source, target, access mode và propagation.
-4. Đánh giá dữ liệu hoặc socket mà workload có thể truy cập.
-5. Cô lập workload hoặc node theo incident playbook.
-6. Thu hồi service account token và credential có thể bị lộ.
-7. Kiểm tra file host, permission, systemd unit, runtime state và process bất thường.
-8. Kiểm tra các Pod hoặc workload khác dùng chung node/path.
-9. Thay đổi admission policy và mount configuration sau khi xác định nguyên nhân.
-10. Khôi phục file hoặc node từ nguồn tin cậy nếu integrity bị ảnh hưởng.
-11. Xác minh không còn mount, process hoặc credential persistence.
-12. Bổ sung regression test và review các exception tương tự.
+1. Identify cluster, node, namespace, Pod, container, and image digest.
+2. Collect manifests, mount configuration, admission decisions, and audit logs.
+3. Identify host source, target, access mode, and propagation.
+4. Assess which data or sockets the workload could reach.
+5. Isolate the workload or node per incident playbook.
+6. Revoke potentially exposed service account tokens and credentials.
+7. Check host files, permissions, systemd units, runtime state, and anomalous processes.
+8. Inspect other Pods or workloads sharing the same node/path.
+9. Update admission policies and mount configurations after identifying root cause.
+10. Restore files or rebuild nodes from trusted sources if integrity was affected.
+11. Confirm no mount, process, or credential persistence remains.
+12. Add regression tests and review similar exceptions.
 
-Nếu runtime socket hoặc kubelet credential có thể đã bị truy cập, đánh giá sự cố ở cấp node/cluster, không chỉ xóa Pod. Kiểm tra thay đổi workload, RBAC, secret, node configuration và audit pipeline.
+If runtime sockets or kubelet credentials may have been accessed, treat the incident at the node/cluster level rather than merely deleting a Pod. Inspect workload changes, RBAC, secrets, node configurations, and audit pipelines.
 
-## 24. Sai lầm thường gặp
+## 24. Common mistakes
 
-**Coi container filesystem là ranh giới tuyệt đối.** Bind mount có thể nối trực tiếp tới host. Kiểm kê source và quyền của mọi mount.
+**Treating the container filesystem as an absolute boundary.** Bind mounts connect directly to the host. Inventory sources and permissions of every mount.
 
-**Mount cả thư mục host để đọc một file.** Những file khác có thể xuất hiện trong tương lai và bị lộ. Chỉ mount path con cần thiết.
+**Mounting an entire host directory to read one file.** Future files appearing there become exposed too. Mount only the exact subpath needed.
 
-**Nghĩ read-only rootfs làm mọi volume read-only.** Volume mount có mode riêng. Đặt `readOnly: true` cho từng mount cần bảo vệ.
+**Thinking `readOnlyRootFilesystem` makes all volumes read-only.** Volume mounts have their own mode. Set `readOnly: true` on each mount needing protection.
 
-**Mount runtime socket để tiện quản lý.** Socket có thể trao quyền điều khiển runtime. Dùng API chuyên biệt và quyền hẹp.
+**Mounting runtime sockets for operational convenience.** Sockets can hand over full control of the runtime. Use dedicated APIs with narrow permissions.
 
-**Dùng `DirectoryOrCreate` tùy tiện.** Pod có thể tạo path trên host với owner/mode không như dự kiến. Provision directory trước và kiểm soát permission.
+**Using `DirectoryOrCreate` casually.** Pods can create paths on the host with unintended owners/modes. Provision directories upfront and control permissions.
 
-**Bật `Bidirectional` propagation để sửa lỗi.** Mount có thể truyền ngược lên host. Chỉ dùng cho plugin cần thiết và có sandbox.
+**Enabling `Bidirectional` propagation to fix errors.** Mounts can propagate back up to the host. Use only for required plugins with proper sandboxing.
 
-**Dựa vào `hostPath.type` để bảo vệ dữ liệu.** Type chỉ kiểm tra loại đối tượng. Cần permission, policy và path restriction.
+**Relying on `hostPath.type` for data protection.** Type validates only object kind. Permissions, policies, and path restrictions are still required.
 
-**Cho Pod tenant tự chọn host path.** Tenant có thể truy cập tài nguyên node ngoài phạm vi. Admission policy cần deny mặc định.
+**Letting tenant Pods choose host paths.** Tenants can reach node resources out of scope. Admission policies must deny by default.
 
-**Chỉ kiểm tra manifest.** Runtime, chart overlay hoặc admission mutation có thể làm mount thực tế khác dự kiến. Xác minh trạng thái sau deploy.
+**Inspecting only manifests.** Runtimes, chart overlays, or admission mutations can alter live mounts. Verify state post-deployment.
 
-**Bỏ qua UID/GID và MAC policy.** Quyền thực tế phụ thuộc filesystem owner, user namespace, SELinux và AppArmor. Kiểm tra identity và policy tại runtime.
+**Overlooking UID/GID and MAC policies.** Effective access depends on filesystem owners, user namespaces, SELinux, and AppArmor. Verify identities and policies at runtime.
 
-**Cho rằng hostPath có dữ liệu giống nhau trên mọi node.** Path có thể khác hoặc không tồn tại. Giới hạn scheduling và kiểm tra node pool.
+**Assuming `hostPath` holds identical data on all nodes.** Paths can differ or be absent. Constrain scheduling and inspect node pools.
 
-**Không rà soát CSI/DaemonSet.** Plugin hạ tầng thường cần quyền cao. Inventory và review chúng như workload đặc quyền.
+**Neglecting CSI/DaemonSets.** Infrastructure plugins often require high privileges. Inventory and review them as privileged workloads.
 
-## 25. Checklist rà soát host mount
+## 25. Host mount review checklist
 
-- [ ] Đã kiểm kê mọi bind mount và `hostPath` ở manifest lẫn runtime.
-- [ ] Mỗi host mount có owner, purpose, source path và review date.
-- [ ] Không dùng host mount nếu có storage/API/volume thay thế phù hợp.
-- [ ] Source path cụ thể, không mount parent directory quá rộng.
-- [ ] Mount read-only nếu workload chỉ cần đọc.
-- [ ] Root filesystem được đặt read-only khi ứng dụng hỗ trợ.
-- [ ] `hostPath.type` được chọn phù hợp; không tự tạo path ngoài ý muốn.
-- [ ] Runtime socket và kubelet credential không được mount vào workload thường.
-- [ ] `/proc`, `/sys`, `/dev`, `/etc` và thư mục credential được bảo vệ.
-- [ ] Mount propagation giữ ở None trừ ngoại lệ đã phê duyệt.
-- [ ] `subPath` không nhận input tùy ý và được kiểm tra path.
-- [ ] UID/GID, mode, ACL và MAC policy được xác minh.
-- [ ] Privileged, hostPID, hostNetwork và capabilities được giới hạn.
-- [ ] Seccomp, AppArmor hoặc SELinux được bật theo baseline.
-- [ ] Pod scheduling chỉ tới node pool phù hợp.
-- [ ] Admission policy deny hostPath mặc định và kiểm soát exception.
-- [ ] CSI và DaemonSet đặc quyền có inventory và version review.
-- [ ] Audit ghi nhận mount, policy decision và security context.
-- [ ] Có kiểm thử read/write bằng fixture trong môi trường riêng.
-- [ ] Có quy trình xử lý host file hoặc credential bị truy cập ngoài ý muốn.
+- [ ] Inventoried all bind mounts and `hostPath` in both manifests and runtime.
+- [ ] Every host mount has an owner, purpose, source path, and review date.
+- [ ] Host mounts avoided whenever suitable storage/API/volume alternatives exist.
+- [ ] Source paths are specific, avoiding overly broad parent directories.
+- [ ] Mounts are read-only if workloads only need read access.
+- [ ] Root filesystem set to read-only where supported by the application.
+- [ ] `hostPath.type` chosen appropriately without creating unintended paths.
+- [ ] Runtime sockets and kubelet credentials never mounted into normal workloads.
+- [ ] `/proc`, `/sys`, `/dev`, `/etc`, and credential directories protected.
+- [ ] Mount propagation kept at `None` outside approved exceptions.
+- [ ] `subPath` takes no arbitrary input and undergoes path validation.
+- [ ] UID/GID, modes, ACLs, and MAC policies verified.
+- [ ] `privileged`, `hostPID`, `hostNetwork`, and capabilities restricted.
+- [ ] Seccomp, AppArmor, or SELinux enabled per baseline.
+- [ ] Pod scheduling constrained to appropriate node pools.
+- [ ] Admission policies deny `hostPath` by default and govern exceptions.
+- [ ] Privileged CSI and DaemonSets have inventories and version reviews.
+- [ ] Audits log mounts, policy decisions, and security contexts.
+- [ ] Read/write fixture testing performed in isolated environments.
+- [ ] Response workflow exists for unintended host file or credential access.
 
-## 26. Đầu ra cần có
+## 26. Required deliverables
 
-Một hoạt động rà soát host mount nên tạo ra:
+A host mount review should produce:
 
-1. **Host mount inventory:** workload, node, source path, target path, type, mode và owner.
-2. **Host path sensitivity map:** dữ liệu, socket, device hoặc cấu hình có thể truy cập.
-3. **Mount data-flow map:** manifest, admission, scheduler, kubelet, runtime và process consumer.
-4. **Permission matrix:** UID/GID, owner, group, mode, ACL và MAC policy.
-5. **Mount propagation register:** mode, use case, node scope và exception.
-6. **Privileged workload register:** hostPath, runtime socket, capability và host namespace kết hợp.
-7. **Admission policy baseline:** deny mặc định, allowlist path và điều kiện exception.
-8. **Alternative design record:** PVC, ConfigMap, Secret, CSI, API hoặc agent chuyên dụng.
-9. **Runtime evidence:** Pod UID, image digest, node, mount option và policy decision.
-10. **Test evidence:** fixture, thao tác đọc/ghi, kết quả policy và cleanup.
-11. **Monitoring plan:** host mount drift, socket access, file change và exception expiry.
-12. **Incident playbook:** isolate workload/node, revoke credential, kiểm tra integrity và recovery.
+1. **Host mount inventory:** workload, node, source path, target path, type, mode, and owner.
+2. **Host path sensitivity map:** accessible data, sockets, devices, or configurations.
+3. **Mount data-flow map:** manifest, admission, scheduler, kubelet, runtime, and consuming processes.
+4. **Permission matrix:** UID/GID, owner, group, mode, ACLs, and MAC policies.
+5. **Mount propagation register:** mode, use case, node scope, and exceptions.
+6. **Privileged workload register:** combined `hostPath`, runtime sockets, capabilities, and host namespaces.
+7. **Admission policy baseline:** default deny, path allowlists, and exception criteria.
+8. **Alternative design record:** PVC, ConfigMap, Secret, CSI, API, or dedicated agent options.
+9. **Runtime evidence:** Pod UID, image digest, node, mount options, and policy decisions.
+10. **Test evidence:** fixtures, read/write tests, policy outcomes, and cleanup.
+11. **Monitoring plan:** host mount drift, socket access, file modifications, and exception expirations.
+12. **Incident playbook:** isolating workloads/nodes, revoking credentials, integrity checks, and recovery.
 
-Các đầu ra phải liên kết mount với workload, node, path, permission, security context và owner. Khi một chart hoặc DaemonSet mới yêu cầu hostPath, nhóm có thể xác định dữ liệu node nào sẽ lộ, quyền nào được cấp, node nào chịu ảnh hưởng và cách kiểm tra sau triển khai.
+Deliverables must link mounts to workloads, nodes, paths, permissions, security contexts, and owners. Whenever a new chart or DaemonSet requests `hostPath`, teams can determine which node data would be exposed, which privileges are granted, which nodes are impacted, and how to verify post-deployment.
 
-Host mount là một đường nối trực tiếp giữa container và filesystem của node. Khi tổ chức hạn chế host path, ưu tiên mount chỉ đọc, loại bỏ runtime socket khỏi workload thường, kiểm soát propagation và privilege, giới hạn node placement và xác minh runtime state, ranh giới container có thể được duy trì rõ ràng hơn và blast radius khi workload bị xâm nhập được thu hẹp.
-
+Host mounts directly bridge containers and the node filesystem. When organizations restrict host paths, favor read-only mounts, eliminate runtime sockets from regular workloads, control propagation and privileges, confine node placement, and verify live runtime state, container boundaries remain far clearer and blast radius shrinks when workloads are compromised.

@@ -1,34 +1,34 @@
-# Dữ liệu trong event và message
+# Data in Events and Messages
 
-Khi chuyển từ một ứng dụng đơn khối sang **API và microservices**, dữ liệu cá nhân thường không còn nằm trong một cơ sở dữ liệu hoặc đi qua một API duy nhất. Một hành động như đặt hàng có thể tạo sự kiện để dịch vụ kho, vận chuyển, thanh toán, chăm sóc khách hàng và phân tích cùng xử lý. Nếu gửi nguyên hồ sơ khách hàng trong mỗi sự kiện, dữ liệu có thể bị nhân bản vào hàng đợi, hệ thống ghi log, vùng lưu tạm, dead-letter queue và các dịch vụ vốn không cần biết danh tính người mua.
+When moving from a monolithic application to **APIs and microservices**, personal data often no longer resides in one database or passes through a single API. An action like placing an order can trigger events processed concurrently by inventory, shipping, payment, customer support, and analytics services. Sending the entire customer profile in every event duplicates data into queues, logging systems, temporary stores, dead-letter queues, and services that do not need to know the buyer's identity.
 
-Bài học **“Dữ liệu trong event và message”** thuộc module **SECURITY_DATA_PROTECTION_PRIVACY** tập trung vào cách thiết kế, truyền, lưu trữ và xóa dữ liệu trong giao tiếp bất đồng bộ. Mục tiêu là áp dụng **Privacy by Design** xuyên suốt vòng đời dữ liệu: xác định mục đích, tối thiểu hóa thông tin, kiểm soát người nhận, thông báo minh bạch, bảo vệ quyền của chủ thể dữ liệu, quản lý thời hạn lưu và đánh giá tác động khi có rủi ro đáng kể.
+The lesson **"Data in Events and Messages"** in the **SECURITY_DATA_PROTECTION_PRIVACY** module focuses on designing, transmitting, storing, and deleting data in asynchronous communication. The goal is applying **Privacy by Design** throughout the data lifecycle: purpose definition, information minimization, recipient control, transparency notices, protecting data subject rights, retention management, and impact assessment when significant risks arise.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Nhận diện dữ liệu cá nhân trong **payload, metadata, header, khóa định tuyến và log** của event/message.
-- Thiết kế hợp đồng sự kiện cho phép dịch vụ tiêu thụ hoàn thành công việc với dữ liệu tối thiểu.
-- Phân biệt việc **thông báo sự kiện**, **chuyển trạng thái dữ liệu** và **truy vấn thông tin theo quyền**.
-- Kiểm soát rủi ro từ broker, phân quyền topic, retry, replay, dead-letter queue, backup và quan sát hệ thống.
-- Thiết kế việc lưu giữ, xóa, sửa và đáp ứng yêu cầu của chủ thể trong kiến trúc có nhiều bản sao dữ liệu.
-- Kiểm thử hợp đồng dữ liệu và thực thi quyền riêng tư khi thay đổi schema hoặc thêm consumer.
+- Identify personal data across **payloads, metadata, headers, routing keys, and logs** of events/messages.
+- Design event contracts that enable consuming services to complete their work with minimal data.
+- Distinguish **event notification**, **state transfer**, and **authorized data lookup**.
+- Control risks from brokers, topic permissions, retries, replays, dead-letter queues, backups, and system observability.
+- Design retention, deletion, rectification, and subject rights fulfillment in architectures with many data copies.
+- Test data contracts and privacy enforcement during schema evolution or consumer additions.
 
-## 1. Event và message khác nhau như thế nào?
+## 1. How Do Events and Messages Differ?
 
-Trong hệ thống bất đồng bộ, **message** là đơn vị thông tin được đưa qua một kênh truyền hoặc broker. **Event** mô tả một việc đã xảy ra trong miền nghiệp vụ, chẳng hạn “đơn hàng được thanh toán”. Một message có thể mang event, command hoặc thông báo kỹ thuật. Phân biệt này giúp quyết định ai cần nhận dữ liệu và họ được phép làm gì.
+In asynchronous systems, a **message** is the unit of information passed through a transport channel or broker. An **event** describes something that happened in a business domain, such as "order paid." A message may carry an event, a command, or a technical notification. Making this distinction helps decide who needs to receive data and what they are permitted to do with it.
 
-| Khái niệm | Ví dụ | Câu hỏi quyền riêng tư |
+| Concept | Example | Privacy Question |
 | --- | --- | --- |
-| **Domain event** | OrderPaid: đơn hàng đã được thanh toán | Consumer nào thật sự cần biết đơn hàng đã thanh toán? |
-| **Command** | ReserveInventory: yêu cầu giữ hàng | Có thể gửi mã hàng và số lượng mà không gửi danh tính khách không? |
-| **Integration event** | Thông báo trạng thái cho các dịch vụ khác | Những trường nào bắt buộc trong hợp đồng liên dịch vụ? |
-| **Event notification** | OrderReadyForDispatch kèm mã tham chiếu | Consumer có thể lấy thêm dữ liệu theo quyền khi cần không? |
-| **Event-carried state transfer** | Bản sao trạng thái đơn hàng đi cùng sự kiện | Có đang sao chép email, số điện thoại và địa chỉ sang quá nhiều nơi không? |
-| **Event log / event sourcing** | Lưu chuỗi sự kiện để tái tạo trạng thái | Việc lưu lâu dài ảnh hưởng thế nào tới sửa/xóa dữ liệu và truy cập về sau? |
+| **Domain event** | OrderPaid: order has been paid | Which consumers genuinely need to know the order was paid? |
+| **Command** | ReserveInventory: request to reserve stock | Can item codes and quantities be sent without customer identity? |
+| **Integration event** | Status notification to other services | Which fields are mandatory in the inter-service contract? |
+| **Event notification** | OrderReadyForDispatch with reference ID | Can the consumer fetch extra data under authorization when needed? |
+| **Event-carried state transfer** | Order state copy carried inside the event | Is email, phone number, and address being replicated to too many places? |
+| **Event log / event sourcing** | Storing an event sequence to rebuild state | How does long-term retention affect future rectification/deletion and access? |
 
-**Event-driven** không mặc định an toàn hoặc kém an toàn hơn API đồng bộ. Rủi ro tăng khi một sự kiện được phát theo kiểu *fan-out* cho nhiều consumer và tồn tại trong nhiều bản sao. Nhưng thiết kế đúng cũng có thể giảm sự phụ thuộc vào dữ liệu thô và giới hạn quyền đọc của từng dịch vụ.
+**Event-driven** is not inherently safer or riskier than synchronous APIs. Risk rises when an event fans out to many consumers and persists in multiple copies. Yet proper design can also reduce reliance on raw data and restrict each service's read scope.
 
-### Ví dụ một luồng đặt hàng
+### Example Ordering Flow
 
 ~~~mermaid
 flowchart LR
@@ -36,60 +36,60 @@ flowchart LR
     B --> C[Warehouse Service]
     B --> D[Shipping Service]
     B --> E[Analytics Service]
-    D --> F[Shipping API có phân quyền]
-    A --> G[(Kho đơn hàng gốc)]
+    D --> F[Authorized Shipping API]
+    A --> G[(Primary Order Store)]
     F --> G
 ~~~
 
-Nếu OrderPaid chứa tên, email, địa chỉ đầy đủ và thông tin thanh toán, tất cả consumer trong hình có thể nhận dữ liệu không cần thiết. Thay vào đó, hệ thống có thể phát **tham chiếu đơn hàng và trạng thái tối thiểu**, cho dịch vụ giao hàng lấy địa chỉ qua API chuyên trách sau khi được xác thực và ủy quyền. Dịch vụ kho chỉ cần mã sản phẩm, số lượng; dịch vụ phân tích có thể nhận thông tin tổng hợp hoặc sự kiện đã giảm chi tiết theo mục đích đã đánh giá.
+If `OrderPaid` carries name, email, full address, and payment details, every consumer in the diagram may receive unnecessary data. Instead, the system can publish an **order reference and minimal status**, letting the delivery service retrieve the address via a dedicated API after authentication and authorization. Warehouse needs only SKU and quantity; analytics can receive aggregated info or reduced-detail events aligned with its assessed purpose.
 
-## 2. Dữ liệu nhạy cảm không chỉ nằm trong payload
+## 2. Sensitive Data Lives Beyond the Payload
 
-Một event thường có **envelope**: loại sự kiện, ID, phiên bản schema, thời điểm, nguồn phát, correlation ID, routing key và phần dữ liệu nghiệp vụ. Thông tin cá nhân có thể xuất hiện ở bất kỳ phần nào.
+An event typically has an **envelope**: event type, ID, schema version, timestamp, producer, correlation ID, routing key, and business data payload. Personal information can appear in any of those parts.
 
-| Vị trí | Ví dụ dễ bị bỏ qua | Hậu quả và cách giảm rủi ro |
+| Location | Easily Overlooked Examples | Consequence and Risk Reduction |
 | --- | --- | --- |
-| Payload | Email, số điện thoại, địa chỉ giao hàng, ghi chú khách, dữ liệu sức khỏe | Consumer không liên quan nhận thông tin riêng tư; chỉ đưa trường cần thiết theo mục đích |
-| Header / message attributes | Authorization header, customer email, token truy cập | Header thường được log và chuyển tiếp; không gắn bí mật xác thực hoặc PII không cần thiết |
-| Topic / queue / routing key | customer.email, số giấy tờ, mã hồ sơ nhạy cảm | Tên và khóa có thể hiện trong dashboard, log, metrics; dùng tên nghiệp vụ và ID không tiết lộ nội dung |
-| Partition key | User ID ổn định, định danh thiết bị | Hỗ trợ liên kết nhiều hoạt động; cân nhắc phạm vi ổn định và quyền truy cập |
-| Correlation / trace ID | Mã có thể truy đến người hoặc nhiều giao dịch | Hữu ích vận hành nhưng có thể làm khóa liên kết; giới hạn chia sẻ và thời hạn lưu |
-| Error và dead-letter queue | Bản sao toàn bộ message thất bại | Dữ liệu có thể tồn tại lâu hơn queue chính; đặt retention và quyền chặt chẽ |
-| Logging, tracing, telemetry | Payload mẫu, object được serialize, stack trace, exception | Redact trước khi gửi sang hệ thống quan sát hoặc đối tác |
-| Snapshot, replay, backup | Trạng thái cũ hoặc sự kiện lịch sử | Dữ liệu đã sửa/xóa có thể quay lại nếu phát lại không kiểm soát |
+| Payload | Email, phone number, delivery address, customer notes, health data | Unrelated consumers receive private info; include only purpose-necessary fields |
+| Headers / message attributes | Authorization header, customer email, access token | Headers are often logged and forwarded; omit auth secrets or unneeded PII |
+| Topic / queue / routing key | customer.email, ID document numbers, sensitive case IDs | Names and keys appear in dashboards, logs, metrics; use business names and non-disclosing IDs |
+| Partition key | Stable User ID, device identifier | Enables cross-activity linkage; assess stability scope and access control |
+| Correlation / trace ID | IDs traceable to a person or multiple transactions | Useful operationally but can serve as a linkage key; limit sharing and retention |
+| Error and dead-letter queues | Full copies of failed messages | Data may persist longer than main queues; set strict retention and permissions |
+| Logging, tracing, telemetry | Sample payloads, serialized objects, stack traces, exceptions | Redact before sending to observability systems or partners |
+| Snapshots, replays, backups | Historical state or historical events | Modified/deleted data can return if replayed without controls |
 
-**Dữ liệu giả danh vẫn có thể là dữ liệu cá nhân.** Một customer_ref không có tên nhưng có thể tra về hồ sơ gốc hoặc liên kết toàn bộ lịch sử mua hàng vẫn cần kiểm soát mục đích, bảo mật và thời hạn. Mã băm email có tính ổn định cũng không mặc nhiên trở thành dữ liệu ẩn danh.
+**Pseudonymous data can still be personal data.** A `customer_ref` without a name that maps back to a master profile or links an entire purchase history still requires purpose, security, and retention controls. Deterministic email hashes likewise do not automatically become anonymous data.
 
-## 3. Thiết kế dữ liệu sự kiện theo mục đích của consumer
+## 3. Designing Event Data for Consumer Purpose
 
-Trước khi định nghĩa schema, hãy trả lời: **ai tạo sự kiện, ai sẽ nhận, quyết định nào cần được thực hiện và trường dữ liệu nào thực sự phục vụ quyết định đó?** Một sơ đồ dữ liệu có thể hợp lý cho dịch vụ vận chuyển nhưng dư thừa đối với dịch vụ phân tích.
+Before defining a schema, answer: **who produces the event, who will receive it, what decision must be made, and which fields genuinely serve that decision?** A schema suitable for shipping may be excessive for analytics.
 
-### 3.1. Ví dụ thiết kế chưa tốt
+### 3.1. Example of a Poor Design
 
-Sự kiện sau được gửi lên một topic mà nhiều dịch vụ cùng đăng ký:
+The following event is published to a topic subscribed to by multiple services:
 
 ~~~json
 {
   "event_type": "OrderPaid",
   "order_id": "order-demo-2048",
   "customer": {
-    "name": "KHACH_HANG_GIA_LAP",
+    "name": "SYNTHETIC_CUSTOMER",
     "email": "buyer@example.invalid",
     "phone": "000-555-0142",
-    "shipping_address": "DIA_CHI_GIA_LAP"
+    "shipping_address": "SYNTHETIC_ADDRESS"
   },
   "payment_card": "CARD_DATA_MOCK",
   "items": [{"sku": "SKU-01", "quantity": 2}],
   "total": 450000,
-  "internal_note": "GHI_CHU_RIENG_TU_GIA_LAP"
+  "internal_note": "SYNTHETIC_PRIVATE_NOTE"
 }
 ~~~
 
-Đây là **dữ liệu giả lập**, không sử dụng dữ liệu cá nhân thật. Dù có mã hóa trên đường truyền, sự kiện vẫn sao chép quá nhiều dữ liệu: dịch vụ kho chỉ cần SKU và số lượng, dịch vụ phân tích không cần địa chỉ hay thông tin liên hệ, còn thông tin thẻ thanh toán không thuộc nhiệm vụ của các consumer này.
+This is **synthetic data**, using no real personal information. Even with transport encryption, the event copies too much data: warehouse needs only SKU and quantity, analytics needs neither address nor contact info, and payment card data does not belong to these consumers.
 
-### 3.2. Tách sự kiện và quyền lấy thông tin
+### 3.2. Separating Events and Data-Lookup Permissions
 
-Một thiết kế gọn hơn cho sự kiện phục vụ kho:
+A leaner design for the warehouse-facing event:
 
 ~~~json
 {
@@ -104,34 +104,34 @@ Một thiết kế gọn hơn cho sự kiện phục vụ kho:
 }
 ~~~
 
-Tùy ranh giới nghiệp vụ, có thể dùng **topic riêng** như fulfillment.order-paid và cấp cho dịch vụ kho, thay vì một topic công khai cho mọi consumer. Nếu dịch vụ vận chuyển thực sự cần địa chỉ, nó có thể dùng một API nội bộ với quyền **đọc địa chỉ của đơn hàng đang xử lý**, kiểm soát mục đích, thời hạn, giới hạn trường và ghi nhận truy cập. Không gửi địa chỉ đầy đủ cho mọi consumer để “tiện về sau”.
+Depending on domain boundaries, use a **dedicated topic** like `fulfillment.order-paid` granted to warehouse, rather than a shared topic open to every consumer. If shipping genuinely needs the address, it can call an internal API authorized to **read the address for the active order**, checking purpose, expiration, field limits, and access logging. Never send full addresses to every consumer "just in case for later."
 
-**Lưu ý:** order_ref vẫn có thể liên kết với một người. Nó chỉ **giảm thông tin được phơi lộ**, không chứng minh rằng toàn bộ sự kiện đã ẩn danh. Nếu SKU hoặc thời điểm trong một bối cảnh đặc biệt có thể tiết lộ sở thích hoặc tình trạng nhạy cảm, vẫn cần đánh giá riêng.
+**Note:** `order_ref` can still be linked to an individual. It only **reduces exposed data**; it does not prove the entire event is anonymized. If an SKU or timestamp in a specific context reveals sensitive preferences or conditions, perform a dedicated assessment.
 
-### 3.3. Chọn mô hình chia sẻ
+### 3.3. Choosing a Sharing Pattern
 
-| Mô hình | Ưu điểm | Rủi ro / điều kiện áp dụng |
+| Pattern | Advantage | Risk / Applicability Condition |
 | --- | --- | --- |
-| **Notification + reference**: thông báo sự kiện và tham chiếu | Payload nhỏ, hạn chế nhân bản PII, có thể kiểm tra quyền tại API | Consumer phụ thuộc API để lấy dữ liệu; cần quản lý availability, rate limit, độ mới của dữ liệu |
-| **Event-carried state**: mang dữ liệu nghiệp vụ cần dùng | Consumer có thể xử lý độc lập, ít call đồng bộ | Phải giới hạn field, audience, retention; dữ liệu bị sao chép nhiều nơi |
-| **Topic theo mục đích / audience** | Consumer chỉ đọc những sự kiện phù hợp | Cần phân quyền, quản lý thêm topic và tránh phát bản sao dư thừa |
-| **Derived event**: sự kiện đã biến đổi/tổng hợp | Giảm độ nhạy cho phân tích, giảm phụ thuộc dữ liệu gốc | Phải đánh giá nguy cơ liên kết và suy luận, đặc biệt với nhóm nhỏ |
+| **Notification + reference**: event notice and ref | Small payload, limits PII duplication, enforces permissions at API | Consumer depends on API to fetch data; manage availability, rate limits, freshness |
+| **Event-carried state**: carries needed business data | Consumers process independently, fewer synchronous calls | Must cap fields, audience, retention; data is replicated in multiple places |
+| **Topic per purpose / audience** | Consumers read only appropriate events | Requires ACLs, extra topic management, avoiding duplicate emissions |
+| **Derived event**: transformed/aggregated event | Lower sensitivity for analytics, less reliance on raw data | Assess linkage and inference risks, especially for small groups |
 
-Không có một mô hình tối ưu cho mọi hệ thống. Hãy ưu tiên phương án **ít dữ liệu và ít bên nhận nhất** mà vẫn đáp ứng yêu cầu vận hành được chứng minh.
+No single pattern fits every system. Prefer the option with **the least data and fewest recipients** that still meets proven operational requirements.
 
-## 4. Hợp đồng dữ liệu: schema, phân loại và quyền sử dụng
+## 4. Data Contracts: Schema, Classification, and Usage Rights
 
-Đối với mỗi event, hợp đồng nên thể hiện **cả cấu trúc và giới hạn sử dụng**:
+For each event, the contract should specify **both structure and usage limits**:
 
-1. **Tên, phiên bản, owner:** mô tả chính xác sự kiện biểu thị điều gì và đội chịu trách nhiệm.
-2. **Mục đích và consumer được phép:** chức năng nào dùng event, không để quyền subscribe mở rộng tùy tiện.
-3. **Danh mục trường:** tên, kiểu, bắt buộc/tùy chọn, phân loại nhạy cảm, cách tạo, giá trị ví dụ an toàn.
-4. **Quy tắc tối thiểu hóa:** trường nào phải loại, tổng hợp, che hoặc token hóa trước khi publish.
-5. **Thời hạn và nơi lưu:** retention trên broker, consumer store, log, DLQ, bản sao, backup.
-6. **Thay đổi và thu hồi:** schema evolution, xử lý field mới, thông báo thay đổi và kiểm thử người nhận.
-7. **Yêu cầu quyền riêng tư:** sửa/xóa dữ liệu nguồn, xác định bản sao tại downstream, xử lý yêu cầu của chủ thể.
+1. **Name, version, owner:** precisely what the event signifies and which team is accountable.
+2. **Purpose and authorized consumers:** which functions use the event; prevent arbitrary subscription expansion.
+3. **Field catalog:** name, type, required/optional, sensitivity classification, derivation, safe sample values.
+4. **Minimization rules:** which fields must be omitted, aggregated, masked, or tokenized before publishing.
+5. **Retention and storage locations:** retention on broker, consumer stores, logs, DLQs, copies, backups.
+6. **Changes and revocation:** schema evolution, handling new fields, change notices, and consumer testing.
+7. **Privacy rights requirements:** rectifying/deleting source data, locating downstream copies, handling subject requests.
 
-Một schema dùng danh sách trường được phép có thể ngăn một thay đổi lập trình vô ý gửi nguyên object khách hàng. Ví dụ **JSON Schema (minh họa)**:
+An allowlist schema prevents an inadvertent code change from emitting the entire customer object. Example **JSON Schema (illustrative)**:
 
 ~~~json
 {
@@ -170,120 +170,120 @@ Một schema dùng danh sách trường được phép có thể ngăn một tha
 }
 ~~~
 
-Vì đặt additionalProperties thành false ở cả lớp ngoài và mỗi item, các trường ngoài hợp đồng như email hoặc address sẽ bị từ chối khi **trình xác thực schema thực sự được chạy**. Một số thư viện JSON Schema không tự kiểm tra định dạng date-time nếu chưa bật format validation; phải kiểm thử cấu hình công cụ đang dùng. Schema chỉ ngăn trường ngoài danh sách, **không tự ngăn việc nhét PII vào trường chuỗi đã được phép**, chẳng hạn gắn email vào order_ref. Cần bổ sung quy tắc nghiệp vụ và kiểm thử theo giá trị.
+Setting `additionalProperties` to `false` on both the outer object and each item rejects out-of-contract fields like email or address when **the schema validator is actually executed**. Some JSON Schema libraries do not enforce `date-time` format validation unless format validation is enabled; test your tooling configuration. Schemas block unlisted keys, **not PII stuffed into an allowed string field**, such as placing an email into `order_ref`. Complement with business rules and value checks.
 
-### Thay đổi schema an toàn
+### Safe Schema Evolution
 
-Một quy tắc chung là **không tự thêm field nhạy cảm vào một event đã được subscribe rộng**. Ngay cả khi về mặt kỹ thuật thay đổi tương thích ngược, consumer cũ có thể tự động ghi log hoặc lưu trường mới. Trước khi bổ sung, cần xác nhận mục đích, phân loại, audience, retention và kiểm thử hợp đồng với tất cả người nhận hiện tại.
+A general rule is **never add sensitive fields to an already widely subscribed event**. Even when technically backward-compatible, legacy consumers may automatically log or persist the new field. Before adding fields, confirm purpose, classification, audience, retention, and contract tests across all existing recipients.
 
-Nếu phải thay đổi đáng kể, cân nhắc một loại event hoặc topic riêng, có quyền và thời hạn phù hợp. Việc đổi phiên bản không làm mất trách nhiệm với những bản sao phiên bản cũ còn nằm trong broker hoặc kho consumer.
+For substantial changes, consider a distinct event type or topic with appropriate permissions and retention. Versioning does not absolve responsibility for legacy-version copies remaining in brokers or consumer stores.
 
-## 5. Quyền truy cập và bảo mật từ producer đến consumer
+## 5. Access Control and Security From Producer to Consumer
 
-**Mã hóa khi truyền và khi lưu là cần thiết theo mô hình rủi ro, nhưng không thay thế kiểm soát người nhận.** Một consumer hợp lệ có quyền giải mã vẫn có thể xử lý dữ liệu vượt quá nhu cầu nếu được subscribe quá rộng.
+**Encryption in transit and at rest is necessary per risk models, yet does not replace recipient control.** An authorized consumer holding decryption rights can still process data beyond need if overly broadly subscribed.
 
-Các lớp kiểm soát cần phối hợp:
+Control layers to coordinate:
 
-| Lớp | Biện pháp | Rủi ro cần kiểm tra |
+| Layer | Measure | Risk to Verify |
 | --- | --- | --- |
-| Producer | Chỉ publish event đã được kiểm tra schema và field | Serialize nguyên domain object hoặc gắn PII vào header |
-| Kết nối broker | TLS, xác thực workload, quản lý chứng chỉ/credential | Kết nối hoặc client không được bảo vệ đúng cấu hình |
-| Broker/topic/queue | ACL theo producer và consumer, tách topic theo mục đích, quyền tối thiểu | Dịch vụ analytics đọc được dữ liệu giao hàng hoặc thanh toán |
-| Message storage | Mã hóa khi lưu, quản lý khóa và sao lưu | Bản sao/snapshot hoặc tài khoản vận hành có quyền rộng |
-| Consumer | Kiểm tra quyền cho dữ liệu tham chiếu, chỉ lưu field cần, phân quyền kho riêng | Consumer ghi full payload vào cơ sở dữ liệu hoặc log |
-| Kết nối bên thứ ba | Hợp đồng chia sẻ, đánh giá nhà cung cấp, giới hạn trường | Dữ liệu được chuyển tiếp đến nhiều nơi ngoài phạm vi đã thông báo |
-| Quan sát hệ thống | Redaction và giới hạn dữ liệu log, trace, metric | Hệ thống monitor trở thành bản sao PII truy cập rộng |
+| Producer | Publish only schema- and field-checked events | Serializing full domain objects or placing PII in headers |
+| Broker connection | TLS, workload auth, certificate/credential management | Misconfigured unprotected connections or clients |
+| Broker/topic/queue | Per-producer/consumer ACLs, topic split by purpose, least privilege | Analytics reading shipping or payment data |
+| Message storage | Encryption at rest, key management, backups | Broadly accessible copies/snapshots or operator accounts |
+| Consumer | Authorize reference lookups, store only needed fields, isolate own store | Consumer writing full payload into database or logs |
+| Third-party links | Sharing contracts, vendor assessments, field limits | Data forwarded beyond disclosed scope |
+| Observability | Redaction and minimization in logs, traces, metrics | Monitoring becoming an unrestricted PII copy |
 
-Với thông tin đặc biệt nhạy cảm, có thể cần **mã hóa cấp ứng dụng/cấp trường** và cấp quyền giải mã cho consumer cụ thể. Điều này làm tăng độ phức tạp quản lý khóa, vòng đời khóa, sửa lỗi và khôi phục. Không nên chia sẻ khóa giải mã cho tất cả dịch vụ rồi coi đó là phân quyền.
+For highly sensitive data, **application/field-level encryption** granting decryption keys only to specific consumers may be needed. This increases key management, rotation, debugging, and recovery complexity. Never share one decryption key across all services and call it authorization.
 
-### Vì sao một topic chung dễ gây rò rỉ?
+### Why Does a Shared Topic Easily Cause Leaks?
 
-Giả sử topic customer.events ban đầu chỉ chứa cập nhật trạng thái đăng ký. Sau một tháng, đội sản phẩm thêm email và ghi chú chăm sóc khách hàng vào payload. Mọi dịch vụ đã có quyền subscribe đều có thể nhận trường mới mà không cần thay quyền. Kiểu **mở rộng dữ liệu ngoài ý định** này cần được ngăn bằng việc phân loại trường và review consumer, không chỉ bằng review schema về mặt cú pháp.
+Suppose `customer.events` initially carries only registration status updates. A month later, the product team adds email and support notes to the payload. Every service already subscribed receives the new fields without any permission change. This **unintended data expansion** must be stopped via field classification and consumer reviews, not merely syntactic schema reviews.
 
-## 6. Vòng đời bất đồng bộ: retry, replay, DLQ và backup
+## 6. Asynchronous Lifecycle: Retries, Replay, DLQ, and Backups
 
-Hệ thống message thường ưu tiên giao hàng đáng tin cậy, có thể cho phép **at-least-once delivery**, lưu lịch sử hoặc phát lại. Những cơ chế hữu ích về vận hành lại tạo thách thức cho bảo vệ dữ liệu.
+Messaging systems prioritize reliable delivery, often supporting **at-least-once delivery**, history retention, or replay. These operationally helpful features create data protection challenges.
 
-### 6.1. Retry và bản sao
+### 6.1. Retries and Duplicates
 
-Một message có thể được gửi nhiều lần do timeout hoặc lỗi xác nhận. Consumer nên xử lý **idempotent** theo event_id hoặc khóa nghiệp vụ phù hợp để tránh tạo nhiều bản sao hồ sơ. Nhưng idempotency key cũng có thể trở thành định danh liên kết, vì vậy cần giới hạn người đọc và thời hạn lưu.
+A message can be delivered multiple times due to timeouts or ack failures. Consumers should process **idempotently** by `event_id` or an appropriate business key to prevent creating duplicate profile copies. Yet idempotency keys can also become linkable identifiers, so restrict who reads them and set retention limits.
 
-Không đưa toàn bộ payload cá nhân vào log để kiểm tra retry. Có thể ghi event_id, event_type, trạng thái, mã lỗi đã được làm sạch và số lần thử; dùng công cụ xem payload đặc quyền khi thật sự cần.
+Do not log full personal payloads to troubleshoot retries. Log `event_id`, `event_type`, status, sanitized error codes, and attempt counts; reserve privileged payload inspection for genuine necessity.
 
-### 6.2. Dead-letter queue (DLQ)
+### 6.2. Dead-Letter Queue (DLQ)
 
-DLQ thường chứa **bản sao nguyên message thất bại**, đôi khi kèm exception, header và thông tin định tuyến. Vì vậy:
+A DLQ typically holds **copies of raw failed messages**, sometimes alongside exceptions, headers, and routing metadata. Therefore:
 
-- Đặt quyền truy cập DLQ hẹp hơn hoặc tối thiểu tương đương topic chính; giới hạn người vận hành được đọc nội dung.
-- Định nghĩa thời hạn lưu cụ thể, chính sách xóa và đường chuyển tiếp an toàn.
-- Redact dữ liệu nhạy cảm khỏi metadata bổ sung; tránh ghi raw stack trace có nguyên payload.
-- Khi replay DLQ, kiểm tra lại quyền, mục đích, schema và hiệu lực của dữ liệu; không mặc định dữ liệu cũ vẫn được phép xử lý.
+- Set DLQ access permissions narrower than or at least as strict as the main topic; limit which operators can read contents.
+- Define explicit retention periods, deletion policies, and safe reprocessing paths.
+- Redact sensitive data from extra metadata; avoid logging raw stack traces containing full payloads.
+- When replaying a DLQ, re-verify permissions, purpose, schema, and data validity; never assume old data remains authorized for processing.
 
-### 6.3. Replay và event sourcing
+### 6.3. Replay and Event Sourcing
 
-Replay giúp phục hồi trạng thái sau sự cố, nhưng cũng có thể **khôi phục dữ liệu đã được chỉnh sửa hoặc xóa** nếu không quản lý các sự kiện thay đổi/quyền riêng tư về sau. Event sourcing lưu lịch sử lâu dài có yêu cầu kiến trúc đặc biệt: cân nhắc không đưa PII trực tiếp vào event store bất biến, tách dữ liệu có thể xóa khỏi event tham chiếu, hoặc sử dụng biện pháp quản lý vòng đời và khóa phù hợp.
+Replay helps restore state after incidents, yet can also **restore modified or deleted data** if subsequent privacy/change events are not respected. Long-lived event sourcing has distinct architectural needs: avoid embedding PII directly in immutable event stores, separate erasable data from referenced events, or apply lifecycle and key-management mechanisms properly.
 
-**Tombstone/compaction không phải phép xóa tức thì mọi bản sao.** Một marker xóa có thể làm dữ liệu biến mất khỏi trạng thái logic hoặc khỏi bản compact sau này, nhưng bản ghi vẫn có thể tồn tại trong log cũ, replica, backup, consumer store hay file xuất. Phải xác nhận cơ chế của broker và thực tế dữ liệu ở từng tầng.
+**Tombstones/compaction do not guarantee instant removal of all copies.** A deletion marker removes data from logical state or subsequent compaction, yet records may persist in old logs, replicas, backups, consumer stores, or exports. Verify broker mechanics and actual data across each tier.
 
-### 6.4. Retention và sao lưu
+### 6.4. Retention and Backups
 
-Retention của topic, DLQ, ứng dụng tiêu thụ, cache, log và backup có thể khác nhau. Việc đổi thời hạn lưu trên topic hôm nay không tự động xóa các bản sao từng được xuất hoặc sao lưu. Cần có **bảng kiểm kê vị trí và vòng đời dữ liệu** với chủ sở hữu rõ ràng.
+Retention periods for topics, DLQs, consumer apps, caches, logs, and backups can differ. Changing topic retention today does not automatically erase previously exported or backed-up copies. Maintain a **location and lifecycle inventory** with clear owners.
 
-| Vị trí dữ liệu | Quyết định cần thiết |
+| Data Location | Required Decision |
 | --- | --- |
-| Topic/queue chính | Giữ message bao lâu là đủ cho nhu cầu giao nhận và replay? |
-| DLQ/retry queue | Thời hạn điều tra lỗi, quyền truy cập và xóa sau xử lý? |
-| Kho consumer | Có thật sự cần lưu riêng payload không, hay chỉ lưu kết quả tối thiểu? |
-| Event store | Giới hạn trường và cách xử lý dữ liệu cần sửa/xóa trong lịch sử? |
-| Trace/log | Có vô tình ghi raw payload, header, exception hoặc định danh lâu dài? |
-| Backup và snapshot | Thời hạn hết hạn, quyền khôi phục, cách kiểm soát dữ liệu sau restore? |
-| Báo cáo/export | Có thể xóa/cập nhật bản sao, thu hồi quyền và thông báo cho bên nhận không? |
+| Main topic/queue | How long must messages remain for delivery and replay needs? |
+| DLQ/retry queue | Error investigation window, access control, and post-handling deletion? |
+| Consumer store | Is storing the payload separately truly needed, or only minimal outcomes? |
+| Event store | Field restrictions and how to handle historical records needing rectification/deletion? |
+| Traces/logs | Are raw payloads, headers, exceptions, or long-lived IDs accidentally logged? |
+| Backups and snapshots | Expiration period, restore permissions, controls on post-restore data? |
+| Reports/exports | Can copies be deleted/updated, access revoked, and recipients notified? |
 
-**Hủy khóa mã hóa (crypto-erasure)** có thể làm một phần dữ liệu mã hóa không còn giải mã được nếu được thiết kế đúng với khóa riêng biệt và bản sao/khóa đều được kiểm soát; không được mặc định việc xóa một khóa chung tương đương xóa dữ liệu cá nhân ở mọi nơi.
+**Crypto-erasure** can render encrypted subsets undecryptable if properly designed with dedicated keys and controlled copies/keys; never assume deleting a shared key equals erasing personal data everywhere.
 
-## 7. Quyền của chủ thể dữ liệu trong hệ thống nhiều consumer
+## 7. Data Subject Rights in Multi-Consumer Systems
 
-Khi một người yêu cầu truy cập, chỉnh sửa hoặc xóa dữ liệu theo quyền được áp dụng, producer không thể chỉ xử lý cơ sở dữ liệu của mình rồi coi yêu cầu đã hoàn thành. Phải biết **những dịch vụ nào đã nhận, giữ hoặc phát sinh dữ liệu liên quan**.
+When an individual requests access, rectification, or deletion under applicable rights, the producer cannot merely update its own database and mark the request done. You must know **which services received, retained, or derived related data**.
 
-Quy trình gợi ý:
+Suggested workflow:
 
-1. **Lập bản đồ:** từ hồ sơ nguồn xác định event và consumer đã/đang nhận dữ liệu cá nhân; bao gồm đường xuất bên thứ ba.
-2. **Xác minh yêu cầu và phạm vi quyền:** kiểm tra tư cách chủ thể, phạm vi xử lý, nghĩa vụ giữ dữ liệu và trường hợp ngoại lệ theo quy định áp dụng.
-3. **Phát lệnh xử lý có kiểm soát:** cập nhật/xóa ở nguồn và gửi yêu cầu tới consumer được phép; bảo vệ định danh tham chiếu trong message.
-4. **Xác nhận kết quả:** mỗi consumer có trách nhiệm xử lý và báo trạng thái; retries, idempotency và giám sát các bước lỗi.
-5. **Xử lý bản sao và lưu trữ:** xác định log, cache, export, DLQ, backup, cùng giới hạn kỹ thuật và lịch xóa theo chính sách áp dụng.
-6. **Ghi nhận bằng chứng tối thiểu:** lưu mã yêu cầu, tác vụ, thời điểm, kết quả mà không nhân bản thêm dữ liệu nhạy cảm.
+1. **Map:** trace from the source record which events and consumers received/are receiving personal data, including third-party exports.
+2. **Verify request and scope:** check subject identity, processing scope, retention obligations, and exceptions under applicable rules.
+3. **Dispatch controlled actions:** update/delete at the source and send requests to authorized consumers; protect reference IDs inside messages.
+4. **Confirm outcomes:** each consumer handles its copy and reports status; apply retries, idempotency, and failure monitoring.
+5. **Handle copies and archives:** address logs, caches, exports, DLQs, backups, plus technical constraints and retention schedules per policy.
+6. **Record minimal evidence:** store request ID, action, timestamp, and outcome without duplicating sensitive data.
 
 ~~~mermaid
 sequenceDiagram
-    participant R as Quy trình quyền riêng tư
+    participant R as Privacy Workflow
     participant O as Order Service
     participant B as Broker
     participant S as Shipping Service
     participant A as Analytics Service
-    R->>O: Yêu cầu xử lý theo định danh đã xác minh
-    O->>O: Kiểm tra phạm vi và cập nhật dữ liệu nguồn
-    O->>B: PrivacyActionRequested (tham chiếu tối thiểu)
-    B-->>S: Sự kiện tác vụ theo quyền
-    B-->>A: Sự kiện tác vụ theo quyền
-    S-->>R: Kết quả xử lý
-    A-->>R: Kết quả xử lý
-    R->>R: Đối soát và lưu dấu vết tối thiểu
+    R->>O: Action request with verified identifier
+    O->>O: Check scope and update source data
+    O->>B: PrivacyActionRequested (minimal reference)
+    B-->>S: Rights action event
+    B-->>A: Rights action event
+    S-->>R: Execution outcome
+    A-->>R: Execution outcome
+    R->>R: Reconcile and save minimal audit trail
 ~~~
 
-Trong triển khai thực tế, **một message yêu cầu xóa không chứng minh consumer đã xóa**. Cần theo dõi xác nhận, lỗi, quá hạn và cơ chế khắc phục. Việc xóa dữ liệu gốc khỏi một bảng cũng không loại trừ việc hệ thống phân tích có thể nhận dạng người từ lịch sử sự kiện lưu ở nơi khác.
+In practice, **sending a deletion message does not prove the consumer deleted the data**. Track confirmations, errors, overdue tasks, and remediation. Deleting source rows from one table also does not rule out an analytics system identifying individuals from event histories stored elsewhere.
 
-Nếu dữ liệu từng được cung cấp cho đối tác, việc thông báo hoặc phối hợp xử lý tùy thuộc vai trò của các bên, cơ sở pháp lý, hợp đồng và yêu cầu áp dụng. Tránh khẳng định quyền xóa luôn tuyệt đối hoặc một nút lệnh có thể xóa ngay mọi backup.
+If data was shared with partners, notification or coordination depends on each party's role, legal basis, contracts, and applicable rules. Avoid claiming deletion is always absolute or that one button instantly wipes every backup.
 
-## 8. Gắn Privacy by Design vào luồng publish
+## 8. Embedding Privacy by Design Into Publishing Flows
 
-Thiết kế API và event là cơ hội thực thi **data minimization** từ đầu, thay vì đợi một công cụ DLP tìm dữ liệu thừa sau khi đã lan sang nhiều hệ thống.
+API and event design is the opportunity to enforce **data minimization** upfront, rather than waiting for a DLP scanner to find excess data after it spreads across systems.
 
-### 8.1. Không serialize nguyên domain object
+### 8.1. Do Not Serialize Whole Domain Objects
 
-Thói quen nguy hiểm là chuyển nguyên đối tượng database hoặc request thành JSON. Khi thêm cột mới vào cơ sở dữ liệu, event có thể vô tình chứa trường nhạy cảm mà không ai duyệt.
+A risky habit is converting whole database or request objects to JSON. When a database column is added, events may inadvertently emit sensitive fields unreviewed.
 
-Ví dụ **Python minh họa** tạo sự kiện từ danh sách trường cho phép:
+Illustrative **Python example** building an event from an allowlist:
 
 ~~~python
 from datetime import datetime, timezone
@@ -291,7 +291,7 @@ from uuid import uuid4
 
 
 def build_order_paid_for_warehouse(order: dict) -> dict:
-    """Chỉ tạo dữ liệu được hợp đồng event cho phép."""
+    """Build only the fields permitted by the event contract."""
     items = [
         {
             "sku": item["sku"],
@@ -332,104 +332,104 @@ def test_order_paid_does_not_include_contact_details():
     assert "shipping_address" not in event
 ~~~
 
-Ví dụ này cho thấy phép ánh xạ field có kiểm soát. Trong sản phẩm thực tế, cần kết hợp **xác thực JSON Schema**, loại bỏ dữ liệu không hợp lệ, ràng buộc nghiệp vụ và quyền publish. Nếu bản thân order["id"] chứa email hoặc định danh nhạy cảm, mã trên vẫn có thể gửi dữ liệu ngoài ý muốn. Không thể dựa duy nhất vào tên trường.
+This example shows controlled field mapping. In production, pair it with **JSON Schema validation**, invalid-value rejection, business constraints, and publish authorization. If `order["id"]` itself contains an email or sensitive identifier, this code could still emit unintended data. Never rely solely on field names.
 
-### 8.2. Hạn chế xuất dữ liệu trong logging
+### 8.2. Limit Data Emitted in Logging
 
-Nên ghi loại sự kiện, event ID, dịch vụ, kết quả xử lý và số lần retry khi phù hợp, thay vì ghi toàn bộ message. Với lỗi, không in raw payload vào exception hoặc trace. Nếu cần xem nội dung để điều tra, áp dụng kiểm soát truy cập đặc quyền, audit và thời hạn rất hạn chế.
+Log event type, event ID, service, processing status, sanitized error codes, and retry count where appropriate, rather than full messages. On errors, never print raw payloads into exceptions or traces. If inspecting contents is required for investigation, use privileged access controls, auditing, and tightly bounded retention.
 
-**Không đưa bí mật vào header, URL, routing key hay metric labels** vì các trường này thường được nhân bản rộng trong hệ thống quan sát. Correlation ID cũng cần được tạo và quản lý sao cho không trở thành định danh cá nhân không giới hạn thời gian.
+**Never place secrets in headers, URLs, routing keys, or metric labels**, as those fields replicate broadly across observability pipelines. Correlation IDs must also be generated and managed so they do not become unbounded personal identifiers.
 
-### 8.3. Giảm lượng dữ liệu do analytics nhận
+### 8.3. Reduce Data Sent to Analytics
 
-Analytics có thể cần số đơn hàng theo ngày, vùng và loại sản phẩm thay vì nhận mỗi đơn hàng gắn với một người. Có thể xử lý thống kê trong miền dữ liệu được cấp quyền, sau đó xuất **chỉ số tổng hợp** với độ hạt phù hợp. Phải xem xét nhóm nhỏ, bảng chồng lấn và nguy cơ suy diễn trước khi chia sẻ rộng; dữ liệu tổng hợp không tự động đồng nghĩa ẩn danh.
+Analytics may only need order counts by day, region, and product type rather than every person-linked order. Statistics can be computed within an authorized domain, exporting **aggregated metrics** at appropriate granularity. Evaluate small groups, overlapping tables, and inference risks before broad sharing; aggregated data does not automatically mean anonymous.
 
-### 8.4. Bảo đảm phát sự kiện nhất quán
+### 8.4. Ensuring Consistent Event Publishing
 
-Với nghiệp vụ quan trọng, một **transactional outbox** có thể giúp ghi trạng thái thay đổi và bản ghi event cùng một giao dịch cơ sở dữ liệu, rồi chuyển phát bằng worker sau đó. Pattern này hỗ trợ tính nhất quán khi có lỗi mạng, nhưng **không tự bảo đảm quyền riêng tư**: bảng outbox cũng phải có dữ liệu tối thiểu, quyền truy cập, mã hóa và retention. Consumer vẫn cần idempotency vì có thể nhận sự kiện lặp.
+For critical workflows, a **transactional outbox** writes state changes and event records in the same database transaction, later dispatched by a worker. This pattern helps consistency across network errors, yet **does not automatically ensure privacy**: the outbox table also needs minimal data, access control, encryption, and retention. Consumers still require idempotency since duplicate events may arrive.
 
-## 9. Mô hình rủi ro: ai có thể đọc dữ liệu và bằng cách nào?
+## 9. Risk Model: Who Can Read the Data and How?
 
-Khi đánh giá tác động quyền riêng tư, hãy xem cả người truy cập gián tiếp:
+When assessing privacy impact, examine indirect viewers too:
 
-- **Nhà phát triển/vận hành:** có quyền vào console broker, topic, tracing, backup hoặc replay hay không? Có thể nhìn payload thật không?
-- **Consumer mới:** có được subscribe các event cũ rộng hơn mục đích ban đầu không? Có cơ chế xét duyệt và audit?
-- **Nhà cung cấp dịch vụ:** broker cloud, hệ thống quan sát, nền tảng phân tích có nhận nội dung hay metadata có thể liên kết không?
-- **Người không được phép:** có thể đoán topic, chiếm credential hoặc dùng tài khoản nội bộ quyền quá rộng để truy cập không?
-- **Người xem báo cáo:** có thể nối event ID hoặc các thuộc tính hiếm để nhận dạng chủ thể không?
+- **Developers/operators:** can they access broker consoles, topics, traces, backups, or replays? Can they read real payloads?
+- **New consumers:** can they subscribe to historical events broader than the original purpose? Are review and audit processes in place?
+- **Service providers:** do cloud brokers, observability platforms, or analytics vendors receive linkable content or metadata?
+- **Unauthorized actors:** could someone guess topic names, compromise credentials, or abuse over-privileged internal accounts?
+- **Report viewers:** can someone join event IDs or rare attributes to identify subjects?
 
-Các kịch bản cần xem xét:
+Scenarios to evaluate:
 
-| Kịch bản | Nguyên nhân | Hướng giảm thiểu |
+| Scenario | Cause | Mitigation |
 | --- | --- | --- |
-| Consumer phân tích nhận địa chỉ giao hàng | Topic chia sẻ quá rộng, producer gửi nguyên order | Topic theo mục đích, schema allowlist, phân quyền subscribe |
-| Email xuất hiện trong trace khi message lỗi | Exception ghi raw payload | Redact tại nguồn, kiểm thử log/tracing và hạn chế quyền |
-| Đơn hàng đã xóa vẫn xuất hiện khi replay | Lịch sử giữ bản ghi PII và consumer không áp dụng trạng thái xóa mới nhất | Thiết kế lifecycle, điều phối sửa/xóa, kiểm tra đường replay |
-| DLQ lưu thông tin quá hạn | Không đặt retention hoặc quyền đọc mặc định quá rộng | TTL chính sách, ACL riêng, giám sát dữ liệu tồn |
-| Event field mới lộ thông tin sức khỏe | Schema change chỉ qua kiểm tra kỹ thuật | Phân loại field, review privacy, kiểm thử contract và người nhận |
-| Phân tích tạo hồ sơ cá nhân không dự kiến | ID ổn định nối nhiều nguồn sự kiện | Giới hạn mục đích, quyền truy cập, giảm độ chi tiết và thời hạn liên kết |
+| Analytics consumer receives street addresses | Overly broad shared topic, producer dumps full order | Purpose-specific topics, schema allowlists, subscribe ACLs |
+| Email appears in trace on message failure | Exception logs raw payload | Redact at source, test logs/traces, restrict access |
+| Deleted order reappears during replay | History retains PII and consumer ignores latest delete state | Lifecycle design, rectify/delete orchestration, replay checks |
+| DLQ retains data past expiration | Missing retention or overly broad default read access | Policy TTLs, dedicated ACLs, backlog monitoring |
+| New event field leaks health info | Schema change only checked technically | Field classification, privacy review, contract and consumer tests |
+| Analytics builds unintended personal profiles | Stable ID links multiple event streams | Purpose limits, access control, reduced granularity and link lifetimes |
 
-Một event có thể an toàn khi chỉ chia sẻ trong hai dịch vụ được phân quyền nhưng rủi ro cao nếu xuất ra data lake hoặc mở subscribe cho tất cả đội. Đánh giá phải gắn với **phạm vi người nhận và dữ liệu phụ trợ họ có thể truy cập**.
+An event may be safe when shared solely between two authorized services, yet high-risk if exported to a data lake or opened for company-wide subscription. Evaluation must reflect **recipient scope and auxiliary data they can access**.
 
-## 10. Kiểm thử dữ liệu trong event và message
+## 10. Testing Data in Events and Messages
 
-Kiểm thử theo **trạng thái hệ thống thực sự**, không chỉ theo kiểu dữ liệu. Các ca kiểm tra nên có dữ liệu **giả lập/canary**, không đưa thông tin thật vào môi trường kiểm thử không được phê duyệt.
+Test against **actual runtime system state**, not merely static types. Test cases should use **synthetic/canary** data, never putting real info into unapproved test environments.
 
-| Mã test | Tình huống | Kết quả mong đợi |
+| Test ID | Scenario | Expected Result |
 | --- | --- | --- |
-| EVT-01 | Producer publish OrderPaid từ hồ sơ thử có email/địa chỉ | Chỉ xuất field trong hợp đồng, không lộ canary riêng tư |
-| EVT-02 | Thêm trường contact_phone vào model nguồn | Event cũ không tự xuất trường mới; schema/contract test phát hiện thay đổi không phê duyệt |
-| EVT-03 | Consumer không có quyền subscribe topic | Broker từ chối; quyền không mở rộng do cấu hình mặc định |
-| EVT-04 | Gửi event thất bại để kích hoạt retry | Log và trace không chứa raw payload/secret; idempotency ngăn xử lý lặp sai |
-| EVT-05 | Đẩy message lỗi vào DLQ | ACL, TTL, metadata và chức năng replay được kiểm soát |
-| EVT-06 | Consumer vận chuyển dùng order_ref lấy địa chỉ | API kiểm tra quyền và mục đích, chỉ trả trường cần thiết |
-| EVT-07 | Nhận yêu cầu xóa/chỉnh sửa dữ liệu | Consumer theo dõi kết quả; không hồi sinh dữ liệu qua replay thông thường |
-| EVT-08 | Tạo bản export phân tích | Không có dữ liệu cá nhân ở mức bản ghi khi không cần thiết; đánh giá nhóm nhỏ |
-| EVT-09 | Thay đổi schema và thêm consumer | Có review mục đích, dữ liệu, quyền và retention; hợp đồng không phát tán PII vô ý |
-| EVT-10 | Khôi phục bản backup rồi chạy consumer | Chính sách xóa/quyền hiện hành được áp dụng; phát hiện bản sao ngoài thời hạn |
-| EVT-11 | Gửi event tới dịch vụ giám sát | Không truyền nội dung nhạy cảm qua tag, header, attribute, URL |
-| EVT-12 | Vô hiệu hóa credential consumer cũ | Dịch vụ cũ không tiếp tục đọc event hoặc lấy PII qua API |
+| EVT-01 | Producer publishes OrderPaid from test profile with email/address | Emits only contract fields; no private canary leaked |
+| EVT-02 | `contact_phone` column added to source model | Existing event does not auto-emit new field; schema/contract test flags unapproved change |
+| EVT-03 | Unauthorized consumer subscribes to topic | Broker denies; default config does not widen access |
+| EVT-04 | Fail event delivery to trigger retry | Logs and traces contain no raw payloads/secrets; idempotency prevents bad duplicates |
+| EVT-05 | Route failed message to DLQ | ACLs, TTL, metadata, and replay controls enforced |
+| EVT-06 | Shipping consumer uses `order_ref` to fetch address | API verifies permissions and purpose, returning only needed fields |
+| EVT-07 | Receive data deletion/rectification request | Consumers track execution; ordinary replays do not resurrect data |
+| EVT-08 | Generate analytics export | No record-level personal data unless necessary; small groups assessed |
+| EVT-09 | Schema change and new consumer added | Reviewed for purpose, data, permissions, retention; contract avoids PII sprawl |
+| EVT-10 | Restore backup and run consumer | Active deletion/permission policies apply; expired copies detected |
+| EVT-11 | Send event telemetry to monitoring | No sensitive content passed in tags, headers, attributes, or URLs |
+| EVT-12 | Revoke legacy consumer credentials | Legacy service can no longer read events or fetch PII via API |
 
-### Quy trình kiểm thử một đường sự kiện
+### Procedure for Testing an Event Pipeline
 
-1. **Tạo dữ liệu giả:** dùng email thuộc miền .invalid, chuỗi riêng tư có dấu CANARY và order ID không trùng người thật.
-2. **Quan sát producer:** xác nhận field theo allowlist và metadata của message không chứa canary.
-3. **Xác nhận broker:** phân quyền, kết nối và retention đúng chính sách; kiểm tra quyền với vai trò trái phép.
-4. **Quan sát consumer:** dữ liệu chỉ đi đến những dịch vụ được phép; phần dữ liệu được lưu phù hợp mục đích.
-5. **Kích hoạt lỗi có kiểm soát:** kiểm tra retry, DLQ, log, trace và khả năng replay.
-6. **Thử vòng đời:** cập nhật hoặc xóa dữ liệu giả trong luồng được phê duyệt; xác nhận nguồn, consumer và bản sao theo lịch xử lý.
-7. **Ghi bằng chứng tối thiểu:** mã sự kiện, môi trường, service, loại thông tin bị lộ, nơi xuất hiện, expected/actual và quyền đọc bằng chứng.
+1. **Create synthetic data:** use `.invalid` emails, private strings marked `CANARY`, and order IDs disjoint from real people.
+2. **Inspect producer:** confirm allowlist fields and verify message metadata holds no canaries.
+3. **Verify broker:** permissions, connections, and retention match policy; test unauthorized roles.
+4. **Inspect consumers:** data reaches only authorized services; persisted portions match purpose.
+5. **Trigger controlled failures:** check retries, DLQ, logs, traces, and replay behavior.
+6. **Test lifecycle:** update or delete synthetic data through approved flows; verify source, consumers, and copies per schedule.
+7. **Record minimal evidence:** event ID, environment, service, leaked data category, location found, expected/actual, and restricted evidence access.
 
-Với một phép thử không phát hiện canary, kết luận đúng là **“chưa tìm thấy rò rỉ trong các điểm và đường xử lý đã kiểm tra”**. Không thể suy ra toàn bộ dữ liệu trong hệ thống được ẩn danh hoặc không thể bị lộ.
+When a test detects no canary, the accurate conclusion is **"no leak found in the checked points and processing paths."** You cannot conclude that all data in the system is anonymous or impossible to leak.
 
-## 11. Ví dụ xử lý tình huống thực tế
+## 11. Practical Scenario Walkthrough
 
-**Bối cảnh:** dịch vụ đặt lịch khám phát sự kiện AppointmentBooked lên một topic chung cho dịch vụ thông báo, analytics và vận hành. Payload có mã bệnh nhân, ngày giờ hẹn, loại chuyên khoa, số điện thoại và ghi chú lý do khám. Dịch vụ analytics dùng sự kiện để đếm lịch hẹn mỗi ngày theo cơ sở. Producer đề xuất thêm email vào event vì “một consumer tương lai có thể cần”.
+**Context:** an appointment booking service emits `AppointmentBooked` onto a shared topic consumed by notification, analytics, and operations services. The payload carries patient ID, appointment datetime, clinic specialty, phone number, and visit-reason notes. Analytics uses the event to count daily appointments per facility. The producer proposes adding email to the event because "a future consumer might need it."
 
-**Phân tích:**
+**Analysis:**
 
-1. Thông báo và analytics có **mục đích khác nhau**. Dịch vụ analytics chỉ cần số lịch hẹn theo ngày/cơ sở; không cần bệnh nhân, số điện thoại hay lý do khám.
-2. Ghi chú lý do khám và loại chuyên khoa có thể đặc biệt nhạy cảm; fan-out dữ liệu sang nhiều consumer làm tăng số bản sao và nguy cơ tái nhận dạng.
-3. Nhu cầu giả định của “consumer tương lai” chưa đủ để mở rộng mục đích thu thập hoặc phạm vi phát tán.
-4. Dịch vụ thông báo có thể nhận tham chiếu cuộc hẹn, rồi lấy kênh liên hệ phù hợp qua API được phân quyền và kiểm soát theo nhu cầu hiện hành.
-5. Dịch vụ analytics nên xử lý chỉ số tổng hợp, được đánh giá khả năng nhận diện từ nhóm nhỏ và các lát cắt khác.
-6. Topic chứa dữ liệu nhạy cảm đã tồn tại cần được rà soát retention, consumer hiện tại, DLQ, log và quyền truy cập; chỉ sửa payload mới là chưa đủ.
+1. Notifications and analytics have **different purposes**. Analytics only needs daily counts by facility; it does not need patient ID, phone number, or visit-reason notes.
+2. Visit-reason notes and specialty can be particularly sensitive; fanning data out to many consumers multiplies copies and re-identification risks.
+3. Speculative needs of a "future consumer" do not justify expanding collection purpose or distribution scope.
+4. Notifications can receive an appointment reference and look up the appropriate contact channel via an access-controlled API for active needs.
+5. Analytics should consume aggregated metrics, assessed for identification risks across small groups and slices.
+6. Existing topics holding sensitive data must be reviewed for retention, current consumers, DLQs, logs, and access rights; fixing only new payloads is insufficient.
 
-**Hướng thiết kế:** tách các luồng theo mục đích, áp dụng schema allowlist và ACL, định nghĩa retention, kiểm thử canary, bổ sung quy trình sửa/xóa tại downstream. Nếu có hoạt động xử lý thuộc nhóm rủi ro cao, cần đánh giá tác động quyền riêng tư và yêu cầu pháp lý tương ứng trước khi mở rộng.
+**Design direction:** split streams by purpose, apply allowlist schemas and ACLs, set retention, run canary tests, and add downstream rectify/delete workflows. If processing falls into high-risk categories, complete privacy impact assessments and applicable legal reviews before expanding.
 
-## 12. Danh sách kiểm tra trước khi phát hành
+## 12. Pre-Release Checklist
 
-- [ ] Mỗi loại event/message có **mục đích, owner, danh sách consumer và schema** rõ ràng.
-- [ ] Producer chỉ phát trường tối thiểu; không serialize nguyên request, domain object hoặc hồ sơ cá nhân.
-- [ ] Payload, headers, attributes, routing/partition key và correlation ID đều được rà soát nguy cơ nhận dạng/liên kết.
-- [ ] Consumer và topic được phân quyền tối thiểu; có xác thực workload, kênh truyền bảo vệ và quản lý khóa phù hợp.
-- [ ] Dữ liệu nhạy cảm không được ghi vô ý vào log, trace, metrics, exception, DLQ và các kênh giám sát.
-- [ ] Có thời hạn lưu và người chịu trách nhiệm đối với topic, retry, DLQ, outbox, consumer store, backup và export.
-- [ ] Replay, idempotency, compaction và khôi phục được kiểm tra để không tạo bản sao trái mục đích hoặc hồi sinh dữ liệu đã xóa.
-- [ ] Quy trình đáp ứng quyền của chủ thể dữ liệu có đường đến consumer và xác minh kết quả, theo quy định áp dụng.
-- [ ] Thay đổi schema hoặc thêm consumer có review về mục đích, phân loại dữ liệu, chia sẻ và kiểm thử hợp đồng.
-- [ ] Sử dụng canary trong phép thử end-to-end, có minh chứng đầu ra thực tế và không đưa dữ liệu thật vào báo cáo lỗi.
-- [ ] Báo cáo analytics và luồng chia sẻ đối tác đã được đánh giá khả năng suy luận, phân quyền và thời hạn sử dụng.
-- [ ] Có quy trình đánh giá lại khi event, dữ liệu, thời hạn lưu, nhà cung cấp hoặc phạm vi consumer thay đổi.
+- [ ] Each event/message type has a clear **purpose, owner, consumer list, and schema**.
+- [ ] Producers emit only minimal fields; never serialize raw requests, domain objects, or full profiles.
+- [ ] Payloads, headers, attributes, routing/partition keys, and correlation IDs reviewed for identification/linkage risks.
+- [ ] Consumers and topics use least-privilege ACLs, workload auth, encrypted transport, and proper key management.
+- [ ] Sensitive data is never inadvertently written to logs, traces, metrics, exceptions, DLQs, or monitoring channels.
+- [ ] Retention limits and owners exist for topics, retries, DLQs, outboxes, consumer stores, backups, and exports.
+- [ ] Replay, idempotency, compaction, and restores are tested so they do not create out-of-purpose copies or resurrect deleted data.
+- [ ] Data subject rights workflows reach consumers and verify completion under applicable rules.
+- [ ] Schema changes or new consumers trigger reviews of purpose, data classification, sharing, and contract tests.
+- [ ] End-to-end canary tests run with real output evidence, keeping real data out of bug reports.
+- [ ] Analytics reports and partner sharing flows are evaluated for inference, access control, and usage duration.
+- [ ] Re-evaluation processes exist when events, fields, retention, vendors, or consumer scopes change.
 
-**Ghi nhớ:** trong kiến trúc microservices, việc bảo vệ dữ liệu cá nhân phụ thuộc vào **toàn bộ đường đi của message**, không chỉ endpoint đầu tiên hoặc khả năng mã hóa của broker. Khi event chứa đúng phần dữ liệu cần cho từng consumer, phạm vi người nhận được kiểm soát, và các bản sao có vòng đời rõ ràng, hệ thống vừa giữ được lợi ích của xử lý bất đồng bộ vừa giảm rủi ro xâm phạm quyền riêng tư.
+**Takeaway:** in microservices architectures, protecting personal data depends on **the message's entire journey**, not just the first endpoint or broker encryption. When events carry only what each consumer needs, recipient scopes are controlled, and copies have explicit lifecycles, systems gain the benefits of asynchronous processing while curbing privacy risks.

@@ -1,240 +1,240 @@
-# Identity retention
+# Identity Retention
 
-## 1. Identity retention là gì?
+## 1. What Is Identity Retention?
 
-**Identity retention** là việc xác định và thực thi thời gian lưu giữ dữ liệu liên quan đến danh tính: dữ liệu nào cần giữ, cho mục đích nào, tính thời hạn từ đâu, ai được sử dụng và điều gì phải xảy ra khi thời hạn kết thúc.
+**Identity retention** is defining and enforcing how long identity-related data is kept: which data must be kept, for what purpose, from what starting point the duration is measured, who may use it, and what must happen when the duration expires.
 
-Trong IAM, dữ liệu danh tính không chỉ nằm trong bảng tài khoản. Nó còn có ở thuộc tính hồ sơ, liên kết danh tính bên ngoài, membership, quyền được cấp, credential, phiên, thiết bị, log kiểm toán, bản sao đồng bộ và bản sao lưu.
+In IAM, identity data does not live only in an accounts table. It also exists in profile attributes, external identity links, memberships, granted permissions, credentials, sessions, devices, audit logs, synced copies, and backups.
 
-Một chính sách tốt phải đáp ứng đồng thời hai nhu cầu: giữ dữ liệu cần thiết cho hoạt động và truy vết đã được xác định, đồng thời không tích lũy hồ sơ danh tính vô hạn chỉ vì hệ thống có khả năng lưu trữ.
+A sound policy must satisfy two needs at once: keeping data required for defined operations and traceability, while not accumulating identity profiles indefinitely merely because the system has storage capacity.
 
-Ví dụ, khi một nhân viên rời tổ chức, hệ thống cần ngăn truy cập theo quy trình offboarding. Một số bằng chứng về hoạt động quản trị trước đó có thể vẫn cần được lưu theo chính sách riêng. Điều này không có nghĩa tài khoản phải tiếp tục đăng nhập được hoặc toàn bộ hồ sơ cá nhân phải được giữ cùng thời gian với log.
+For example, when an employee leaves an organization, the system must prevent access under the offboarding workflow. Certain evidence of prior administrative actions may still need to be kept under a separate policy. That does not mean the account should remain able to log in or that the entire personal profile must be kept for the same duration as logs.
 
-Retain một dữ liệu, cho phép sử dụng nó và giữ quyền truy cập của chủ thể là ba quyết định khác nhau.
+Retaining data, permitting its use, and keeping the subject's access active are three distinct decisions.
 
-## 2. Phân biệt retention với những thời hạn và trạng thái khác
+## 2. Distinguishing Retention from Other Lifetimes and States
 
-| Khái niệm | Ý nghĩa | Không nên suy diễn thành |
+| Concept | Meaning | Must Not Be Inferred As |
 |---|---|---|
-| Account disabled | Tài khoản bị ngăn thực hiện một số hoạt động theo cơ chế hệ thống | Mọi bản sao dữ liệu và mọi credential đã biến mất |
-| Deprovisioning | Gỡ hoặc vô hiệu hóa tài khoản, quyền và tài nguyên liên quan ở hệ thống đích | Toàn bộ log và backup đã được xóa |
-| Token lifetime | Khoảng thời gian token có thể được chấp nhận theo hợp đồng và điều kiện kiểm tra | Thời gian cần giữ toàn bộ hồ sơ người dùng |
-| Session timeout | Thời gian hoặc điều kiện kết thúc phiên | Chính sách xóa log xác thực |
-| Data freshness | Dữ liệu còn đủ mới cho quyết định cần thực hiện không | Dữ liệu đã hết nhu cầu lưu giữ hay chưa |
-| Retention period | Khoảng thời gian giữ một loại dữ liệu theo mục đích đã xác định | Quyền tự do sử dụng dữ liệu cho mọi mục đích |
-| Deletion hoặc anonymization | Xóa hoặc biến đổi dữ liệu theo một phương pháp và phạm vi cụ thể | Đã xử lý mọi bản sao chỉ vì bảng chính không còn một dòng |
+| Account disabled | Account is prevented from performing certain actions per system mechanism | All data copies and all credentials have vanished |
+| Deprovisioning | Removing or disabling accounts, permissions, and related resources in target systems | All logs and backups have been deleted |
+| Token lifetime | Period a token may be accepted under contract and validation rules | How long the entire user profile must be kept |
+| Session timeout | Duration or condition ending a session | Policy for deleting authentication logs |
+| Data freshness | Whether data is recent enough for the decision to be made | Whether the data has reached the end of its retention need |
+| Retention period | Duration to keep a data category for a defined purpose | Blanket permission to use data freely for any purpose |
+| Deletion or anonymization | Deleting or transforming data via a specific method and scope | All copies handled merely because the primary table lacks a row |
 
-Một claim quyền hạn có thể quá cũ để dùng cho authorization dù bản ghi audit về claim đó vẫn còn trong thời gian cần lưu. Ngược lại, một tài khoản đang hoạt động không có nghĩa mọi thuộc tính từng thu thập đều phải được giữ mãi.
+An entitlement claim can be too stale to use for authorization while the audit record of that claim remains within its retention period. Conversely, an active account does not mean every attribute ever collected must be kept forever.
 
-Không chờ hết thời hạn lưu hồ sơ mới thu hồi quyền. Thu hồi quyền phải đi theo trạng thái và sự kiện bảo mật tương ứng, còn retention xử lý vòng đời dữ liệu theo từng loại.
+Do not wait until profile retention expires to revoke permissions. Permission revocation must follow state and security events immediately, whereas retention governs data lifecycle per category.
 
-## 3. Kiểm kê toàn bộ dữ liệu liên quan đến danh tính
+## 3. Inventorying All Identity-Related Data
 
-Trước khi đặt thời hạn, cần biết dữ liệu ở đâu và quan hệ giữa các bản sao.
+Before setting durations, know where data resides and the relationships between copies.
 
-| Nhóm dữ liệu | Ví dụ | Câu hỏi về retention |
+| Data Category | Examples | Retention Questions |
 |---|---|---|
-| Định danh và hồ sơ | Subject ID, tên hiển thị, email, đơn vị | Thuộc tính nào còn cần khi quan hệ sử dụng đã kết thúc? |
-| Liên kết tài khoản | Mapping tới IdP khác hoặc tài khoản SaaS | Khi nào mapping không còn cần và làm sao tránh nối nhầm về sau? |
-| Credential và yếu tố xác thực | Password hash, dữ liệu đăng ký MFA, khóa truy cập | Khi vô hiệu hóa hoặc xóa danh tính, loại nào phải được thu hồi hay loại bỏ? |
-| Phiên và grant | Session, refresh token record, quyền ủy quyền | Cơ chế thực thi mất hiệu lực và dọn trạng thái là gì? |
-| Quyền và quan hệ | Role, group, entitlement, phê duyệt | Cần giữ trạng thái hiện hành hay bằng chứng lịch sử nào? |
-| Thiết bị và tín hiệu rủi ro | Đăng ký thiết bị, đánh giá đăng nhập | Mục đích, độ mới và phạm vi lưu giữ có còn hợp lý không? |
-| Audit và telemetry | Sự kiện xác thực, cấp quyền, hoạt động đặc quyền | Cần mức chi tiết nào để truy vết mà không nhân bản hồ sơ? |
-| Bản sao dẫn xuất | Search index, cache, kho phân tích, file xuất | Ai cập nhật hoặc xóa chúng khi nguồn thay đổi? |
-| Backup và snapshot | Bản sao phục hồi, bản sao bất biến | Khi nào hết vòng đời và khôi phục có làm dữ liệu cũ xuất hiện lại không? |
+| Identifiers and profiles | Subject ID, display name, email, unit | Which attributes are still needed once the usage relationship ends? |
+| Account links | Mappings to other IdPs or SaaS accounts | When is the mapping no longer needed, and how to avoid future mis-linking? |
+| Credentials and auth factors | Password hashes, MFA enrollment data, access keys | Upon disabling or deleting an identity, which must be revoked or removed? |
+| Sessions and grants | Sessions, refresh token records, delegation grants | What enforces invalidation and cleans up state? |
+| Permissions and relationships | Roles, groups, entitlements, approvals | Is current state needed, or which historical evidence is required? |
+| Devices and risk signals | Device registrations, login evaluations | Are purpose, freshness, and retention scope still justified? |
+| Audits and telemetry | Authentication events, privilege grants, privileged activity | What granularity enables traceability without duplicating profiles? |
+| Derived copies | Search indexes, caches, analytics stores, export files | Who updates or deletes them when the source changes? |
+| Backups and snapshots | Recovery copies, immutable copies | When does lifecycle end, and could restore bring old data back? |
 
-Không coi dữ liệu đã băm hoặc thay tên là đã ra ngoài phạm vi quản trị. Password hash vẫn là dữ liệu cần bảo vệ. Một ID giả danh vẫn có thể liên kết với người thật qua bảng mapping hoặc các dữ liệu khác.
+Do not treat hashed or renamed data as outside governance scope. Password hashes are still data requiring protection. A pseudonymous ID can still link to a real person via a mapping table or auxiliary data.
 
-Kiểm kê cũng phải bao gồm tài khoản dịch vụ, workload và người chịu trách nhiệm quản lý chúng. Một workload đã ngừng sử dụng có thể để lại credential hoặc quyền vượt quá nhu cầu nếu chỉ theo dõi tài khoản con người.
+Inventorying must also cover service accounts, workloads, and the people responsible for managing them. A retired workload can leave behind credentials or excessive permissions if only human accounts are tracked.
 
-## 4. Gắn thời hạn với mục đích và loại dữ liệu
+## 4. Tying Durations to Purpose and Data Category
 
-Không nên dùng một thời hạn chung như “giữ mọi thứ 5 năm” cho toàn bộ IAM. Các loại dữ liệu có mục đích, độ nhạy cảm và yêu cầu vận hành khác nhau.
+Do not apply one blanket duration such as "keep everything for 5 years" across all of IAM. Different data categories have different purposes, sensitivities, and operational needs.
 
-Với mỗi loại dữ liệu, cần xác định:
+For each data category, define:
 
-- Mục đích lưu giữ và người chịu trách nhiệm cho mục đích đó.
-- Phạm vi hệ thống, tenant, chủ thể và bản sao liên quan.
-- Sự kiện bắt đầu tính thời hạn.
-- Khoảng lưu giữ được phê duyệt và hành động khi hết hạn.
-- Những ngoại lệ có thẩm quyền, điều kiện xem xét và giới hạn của chúng.
-- Cách xác minh đã thực thi, kể cả khi một hệ thống đích đang lỗi.
+- The retention purpose and the person accountable for that purpose.
+- Applicable systems, tenants, subjects, and related copies.
+- The event that starts the retention clock.
+- Approved retention duration and action upon expiration.
+- Authorized exceptions, review conditions, and their limits.
+- How execution is verified, including when a target system is failing.
 
-Các thời hạn phải được lựa chọn từ yêu cầu thực tế đã được xác định cho hệ thống. Bài học không đặt ra một mốc bắt buộc chung cho mọi tổ chức hoặc mọi loại dữ liệu.
+Durations must be chosen from concrete requirements established for the system. This lesson does not prescribe a single mandatory timeframe across all organizations or all data types.
 
-Ví dụ, mục đích vận hành tài khoản có thể kết thúc khi quan hệ sử dụng kết thúc. Mục đích điều tra hoặc audit đối với một số sự kiện có thể còn tồn tại lâu hơn. Khi đó chỉ giữ dữ liệu cần cho mục đích còn hiệu lực, với quyền truy cập phù hợp.
+For example, account-operational purposes may end when the usage relationship ends. Investigation or audit purposes for certain events may persist longer. In that case, retain only data needed for the active purpose, with appropriate access controls.
 
-Nếu không xác định được mục đích hay chủ sở hữu, trạng thái đó cần được giải quyết trong quản trị dữ liệu. Không biến “chưa quyết định” thành chính sách giữ vô hạn.
+If no purpose or owner can be identified, resolve that gap in data governance. Do not turn "undecided" into an indefinite retention policy.
 
-## 5. Xác định đúng điểm bắt đầu tính thời hạn
+## 5. Choosing the Right Clock Start Point
 
-Một khoảng thời gian không đủ để triển khai nếu thiếu mốc bắt đầu.
+A duration cannot be implemented cleanly without a defined starting milestone.
 
-| Loại mốc | Có thể phù hợp với | Rủi ro cần tránh |
+| Milestone Type | May Fit | Risks to Avoid |
 |---|---|---|
-| Thời gian sự kiện xảy ra | Log hoặc bằng chứng lịch sử | Dùng thời gian nhập lại log làm mới toàn bộ thời hạn |
-| Thời gian tạo bản sao | Snapshot hoặc file xuất | Không quản lý các bản sao được sao chép tiếp |
-| Kết thúc quan hệ sử dụng | Một phần hồ sơ sau offboarding | Chờ một trường trạng thái không bao giờ được cập nhật |
-| Credential hết hạn hoặc bị thu hồi | Dọn trạng thái credential theo thiết kế | Nhầm hết hạn credential với hết nhu cầu audit |
-| Sự kiện đóng mục đích cụ thể | Hồ sơ phê duyệt hoặc tác vụ quản trị | Không có sự kiện kết thúc rõ ràng |
+| Event occurrence time | Logs or historical evidence | Using log re-ingestion time to reset the entire duration |
+| Copy creation time | Snapshots or export files | Failing to manage subsequent copies made downstream |
+| End of usage relationship | Portions of profile after offboarding | Waiting on a status field that never gets updated |
+| Credential expiration or revocation | Cleaning credential state per design | Confusing credential expiration with end of audit need |
+| Closing event of specific purpose | Approval records or admin tasks | Having no clear closing event |
 
-Trường `updatedAt` chung không nhất thiết là mốc retention phù hợp. Một tác vụ đồng bộ chạy hằng ngày có thể cập nhật nó và khiến dữ liệu không bao giờ đến hạn xóa.
+A generic `updatedAt` field is not necessarily a suitable retention clock. A daily sync job may update it and keep the data from ever reaching its deletion due date.
 
-Tương tự, không nên để một lần đăng nhập thất bại từ bên ngoài tự làm mới vô hạn thời gian giữ hồ sơ của tài khoản đã ngừng hoạt động. Nếu dùng hoạt động làm căn cứ, phải định nghĩa hoạt động nào có ý nghĩa và nguồn nào được tin cậy.
+Similarly, do not let an external failed login attempt indefinitely refresh profile retention on an inactive account. If activity is used as a basis, define which activity is meaningful and which sources are trusted.
 
-Sự kiện đến muộn hoặc bị sửa cần được xử lý theo quy tắc rõ ràng. Không âm thầm tính lại mọi thời hạn từ lúc pipeline nhận dữ liệu nếu điều đó làm lệch hợp đồng lưu giữ.
+Late-arriving or amended events must follow explicit rules. Do not silently recalculate all durations from pipeline ingestion time if doing so skews the retention contract.
 
-## 6. Vòng đời tài khoản và vòng đời dữ liệu chạy song song
+## 6. Account Lifecycle and Data Lifecycle Running in Parallel
 
-Một quy trình minh họa có thể gồm hai nhánh phối hợp:
+An illustrative workflow can include two coordinated branches:
 
 ```text
-Nhận sự kiện kết thúc quan hệ sử dụng đã được xác minh
+Receive verified relationship-end event
     |
-    +-> Nhánh quyền truy cập
-    |     vô hiệu hóa đăng nhập theo thiết kế
-    |     thu hồi phiên, grant, credential và quyền liên quan
-    |     deprovision hệ thống đích và theo dõi kết quả
+    +-> Access branch
+    |     disable sign-in per design
+    |     revoke related sessions, grants, credentials, and permissions
+    |     deprovision target systems and track outcomes
     |
-    +-> Nhánh dữ liệu
-          phân loại dữ liệu còn cần giữ
-          xác định mốc retention và ngoại lệ hợp lệ
-          giảm thuộc tính không còn cần thiết
-          xóa hoặc biến đổi khi đến hạn
-          xử lý bản sao và xác minh hoàn tất
+    +-> Data branch
+          classify data still requiring retention
+          determine retention clocks and valid exceptions
+          strip attributes no longer needed
+          delete or transform upon expiration
+          handle copies and verify completion
 ```
 
-Một ngoại lệ giữ dữ liệu phục vụ điều tra không phải ngoại lệ cho phép tài khoản tiếp tục truy cập. Hai nhánh phải có trạng thái và bằng chứng riêng.
+An exception retaining data for investigation is not an exception allowing the account to keep accessing systems. Both branches require separate states and evidence.
 
-Nếu offboarding ở một SaaS thất bại, hệ thống cần thể hiện còn tác vụ thu hồi quyền chưa hoàn tất. Nếu tài khoản đã bị khóa thành công nhưng backup vẫn còn trong vòng đời đã được phê duyệt, cần thể hiện trạng thái dữ liệu tương ứng, không gộp tất cả thành một cờ `deleted=true` thiếu ý nghĩa.
+If offboarding in a SaaS app fails, the system must surface incomplete permission revocation tasks. If the account is successfully locked yet backups remain within their approved lifecycle, reflect the corresponding data state rather than lumping everything into a meaningless `deleted=true` flag.
 
-Trong khi tài khoản còn hoạt động, vẫn nên đánh giá các thuộc tính không còn dùng, dữ liệu đăng ký yếu tố xác thực cũ và bản sao đã hết mục đích. Retention không chỉ bắt đầu sau khi tài khoản bị xóa.
+Even while an account remains active, evaluate unused attributes, stale authentication factor enrollments, and copies whose purpose has ended. Retention does not begin only after an account is deleted.
 
-## 7. Xóa, giả danh hóa và giữ tham chiếu tối thiểu
+## 7. Deletion, Pseudonymization, and Keeping Minimal References
 
-### 7.1. Các phương án có ý nghĩa khác nhau
+### 7.1. Options Have Distinct Meanings
 
-| Phương án | Điều thay đổi | Giới hạn |
+| Option | What Changes | Limitations |
 |---|---|---|
-| Xóa bản ghi | Loại bỏ dữ liệu khỏi một nơi lưu trữ cụ thể | Không tự xử lý replica, log, backup hoặc bản xuất |
-| Xóa một số thuộc tính | Giữ bản ghi tối thiểu nhưng bỏ dữ liệu không còn cần | Phần còn lại vẫn có thể xác định hoặc liên kết chủ thể |
-| Giả danh hóa | Thay định danh trực tiếp bằng mã tham chiếu có kiểm soát | Có thể nối lại qua mapping hoặc dữ liệu phụ trợ |
-| Tổng hợp | Giữ thống kê thay vì từng hồ sơ | Nhóm quá nhỏ hoặc nhiều chiều vẫn có thể làm lộ thông tin |
-| Ẩn danh hóa theo đánh giá phù hợp | Loại khả năng gắn dữ liệu với cá nhân ở mức yêu cầu | Không thể khẳng định chỉ dựa trên việc bỏ tên hoặc băm email |
+| Record deletion | Removes data from a specific store | Does not automatically handle replicas, logs, backups, or exports |
+| Attribute removal | Keeps minimal record while dropping unneeded data | Remainder can still identify or link the subject |
+| Pseudonymization | Replaces direct identifiers with controlled reference codes | Can be re-linked via mappings or auxiliary data |
+| Aggregation | Keeps statistics instead of individual records | Small groups or many dimensions can still disclose info |
+| Anonymization per appropriate assessment | Removes ability to tie data to an individual to the required degree | Cannot be claimed solely from dropping names or hashing emails |
 
-Lựa chọn phải dựa trên mục đích và khả năng thực tế của hệ thống. Không đổi nhãn thành “anonymous” để thay thế việc đánh giá dữ liệu còn có thể liên kết ra sao.
+Choices must rest on purpose and actual system capabilities. Do not relabel data as "anonymous" as a substitute for evaluating how the data can still be linked.
 
-### 7.2. Tombstone và định danh đã nghỉ sử dụng
+### 7.2. Tombstones and Retired Identifiers
 
-Một số hệ thống cần giữ một tham chiếu tối thiểu để biết danh tính đã bị xóa, tránh khôi phục lại hoặc nối nhầm tài khoản. Bản ghi này thường được gọi là tombstone.
+Some systems must keep a minimal reference indicating an identity was deleted, to prevent restoration or mis-linking accounts. Such a record is commonly called a tombstone.
 
-Tombstone không cần chứa toàn bộ hồ sơ cũ. Nó cần phạm vi, mục đích, quyền truy cập và thời hạn riêng, tương xứng với các bản sao hoặc đường khôi phục phải kiểm soát.
+A tombstone does not need to contain the entire old profile. It needs its own scope, purpose, access permissions, and duration commensurate with the copies or recovery paths it must control.
 
-Việc tái sử dụng một email hoặc username cho người khác có thể gây nhầm nếu ứng dụng dùng chúng làm khóa liên kết duy nhất. Dữ liệu lịch sử và tài khoản mới phải được phân biệt bằng định danh đúng ngữ cảnh, tránh cấp lại quyền hoặc hiển thị lịch sử của người cũ cho người mới.
+Reusing an email or username for another person can cause mix-ups if applications treat them as unique linking keys. Historical data and new accounts must be separated using context-accurate identifiers, avoiding granting old permissions or exposing a former user's history to a new user.
 
-Định danh kỹ thuật ổn định cũng không phải lý do để giữ mọi dữ liệu cá nhân đi kèm mã đó vô hạn. Cần tách nhu cầu bảo toàn tham chiếu khỏi nhu cầu giữ hồ sơ chi tiết.
+Stable technical identifiers are also not a reason to keep all personal data attached to that code indefinitely. Separate the need to preserve references from the need to keep detailed profiles.
 
-## 8. Thực thi retention qua nhiều hệ thống
+## 8. Enforcing Retention Across Multiple Systems
 
-Xóa một dòng trong kho IAM chính thường chưa hoàn thành toàn bộ công việc. Cần điều phối các nơi lưu trữ thuộc phạm vi được xác định.
+Deleting one row in the primary IAM store rarely completes the full job. Coordinate across all storage locations within the defined scope.
 
-Một tác vụ thực thi có thể trải qua các trạng thái:
-
-```text
-đến hạn -> kiểm tra điều kiện và ngoại lệ -> lập tác vụ
-        -> xử lý từng đích -> xác minh từng đích
-        -> hoàn tất / còn đích lỗi / đang được giữ theo ngoại lệ
-```
-
-Đầu vào tác vụ cần định danh chủ thể rõ ràng, nguồn hoặc issuer, tenant và loại dữ liệu. Không dùng email hiện tại làm khóa duy nhất cho thao tác xóa trên nhiều hệ thống vì email có thể thay đổi hoặc được tái sử dụng.
-
-Những thuộc tính kỹ thuật cần có gồm:
-
-- **Đúng phạm vi:** chỉ xử lý dữ liệu của chủ thể, tenant và mục đích đã xác định.
-- **Idempotent:** chạy lại không làm mất dữ liệu của danh tính mới hoặc gây trạng thái sai.
-- **Theo dõi từng đích:** phân biệt đã gửi yêu cầu, đã được xác nhận và đã kiểm chứng kết quả.
-- **Retry có kiểm soát:** lỗi một đích không làm che mất tác vụ còn dở hoặc phát lệnh vô hạn.
-- **Kiểm tra xung đột:** phát hiện hold, thay đổi trạng thái hoặc quan hệ dữ liệu cần xử lý riêng.
-- **Bằng chứng tối thiểu:** ghi kết quả cần thiết mà không lưu lại toàn bộ dữ liệu vừa xóa.
-
-Quan hệ tham chiếu phải được xem xét trước khi xóa. Một đơn hàng hoặc bản ghi audit có thể còn nhu cầu lưu riêng; xử lý quan hệ bằng cách tách tham chiếu hoặc giảm dữ liệu theo thiết kế, thay vì xóa dây chuyền không có phạm vi rõ ràng.
-
-Nếu một đối tác hoặc SaaS chỉ trả xác nhận đã nhận yêu cầu, đó chưa nhất thiết là bằng chứng mọi bản sao đã được xử lý. Trạng thái hoàn tất phải dựa trên hợp đồng và khả năng xác minh thực tế của từng đích.
-
-## 9. Credential, phiên và token cần cách xử lý riêng
-
-Retention của hồ sơ không được thay thế quy trình thu hồi credential.
-
-Khi kết thúc quyền sử dụng, cần xem xét session, refresh token, API key, chứng thư, yếu tố MFA và các grant ủy quyền còn có thể được dùng. Credential của workload có thể nằm ở các hệ thống khác với tài khoản con người sở hữu nó.
-
-Một access token tự chứa có thể vẫn được resource server chấp nhận tới khi hết hạn hoặc tới khi một cơ chế kiểm tra trạng thái thích hợp ngăn được nó. Xóa tài khoản ở IdP không tự chứng minh mọi token đã phát hành lập tức mất hiệu lực ở tất cả nơi dùng.
-
-Password hash, seed MFA hoặc vật liệu credential không nên được giữ trong hồ sơ lưu trữ thông thường chỉ vì muốn giữ bằng chứng tài khoản từng tồn tại. Bằng chứng cần thiết thường có thể được thiết kế tách khỏi bí mật xác thực; nếu có yêu cầu đặc biệt, nó cần phạm vi và kiểm soát riêng.
-
-Khóa ký dùng chung cho nhiều chủ thể cũng khác credential của một chủ thể. Không xóa khóa ký chung như một bước “xóa người dùng” vì có thể ảnh hưởng mọi token và dịch vụ liên quan. Tương tự, một biện pháp xóa bằng cách hủy khóa mã hóa chỉ có ý nghĩa khi thiết kế khóa, phạm vi dữ liệu và các bản sao của khóa thực sự hỗ trợ mục tiêu đó.
-
-Thao tác xóa logic trong một database không tự bảo đảm từng byte đã được ghi đè trên mọi thiết bị lưu trữ. Cần hiểu khả năng của nơi lưu trữ, replication, bản sao lưu và phương pháp hủy dữ liệu đang áp dụng, tránh khẳng định mạnh hơn bằng chứng.
-
-## 10. Audit và log: giữ khả năng truy vết với dữ liệu tối thiểu
-
-Một tổ chức có thể cần biết ai đã cấp quyền quản trị, cho đối tượng nào, khi nào và theo phê duyệt nào. Điều đó không có nghĩa log phải chứa toàn bộ hồ sơ, token hoặc credential của các bên.
-
-Có thể tách:
-
-- Bằng chứng sự kiện với định danh tham chiếu và loại hành động.
-- Thông tin cần để phân giải tham chiếu khi điều tra được cho phép.
-- Hồ sơ vận hành thông thường của tài khoản.
-
-Mỗi phần có thể có thời hạn, quyền truy cập và cơ chế bảo vệ khác nhau. Khi cần giữ mapping để giải thích lịch sử, phải quản trị mapping đó; giả danh hóa không tự biến dữ liệu thành vô danh.
-
-Không sửa hoặc xóa chọn lọc bằng chứng để che giấu một hoạt động. Xử lý retention của audit phải theo chính sách được xác định, với kiểm soát thay đổi và bằng chứng thực thi phù hợp.
-
-Các bản ghi về chính tác vụ xóa cũng cần tối thiểu hóa. Có thể lưu policy version, mã tác vụ, nhóm dữ liệu, đích xử lý, thời gian và kết quả. Nếu chúng chứa subject ID hoặc dữ liệu liên kết, chúng vẫn thuộc phạm vi quản trị retention.
-
-## 11. Backup, snapshot và nguy cơ tái xuất hiện dữ liệu
-
-### 11.1. Bản sao lưu có vòng đời riêng
-
-Một backup bất biến có thể không cho phép sửa từng bản ghi. Khi đó phải hiểu rõ chu kỳ hết hạn, quyền phục hồi, các bản sao tiếp theo và cách hạn chế sử dụng dữ liệu trong backup.
-
-Nếu dữ liệu đã được xóa khỏi hệ thống đang chạy nhưng còn trong backup chưa hết vòng đời, báo cáo phải phản ánh đúng thực tế đó. Không tuyên bố mọi bản sao đã biến mất chỉ dựa trên kết quả của kho chính.
-
-Thiết kế cần xác định backup nào còn chứa dữ liệu, chúng sẽ được loại bỏ theo mốc nào và có ngoại lệ được phê duyệt nào không. File export cá nhân hoặc snapshot không được quản lý có thể phá vỡ mọi thời hạn đã đặt cho backup chính thức.
-
-### 11.2. Khôi phục phải áp dụng lại các quyết định đã có
-
-Một backup cũ có thể chứa tài khoản đã bị vô hiệu hóa hoặc hồ sơ đã được xóa sau thời điểm tạo backup. Khôi phục nguyên trạng rồi mở hệ thống cho truy cập có thể đưa cả quyền cũ lẫn dữ liệu đã xử lý trở lại.
-
-Quy trình phục hồi cần có cách đối chiếu những quyết định phát sinh sau mốc backup, chẳng hạn:
+An execution task can transition through states:
 
 ```text
-Khôi phục vào môi trường kiểm soát
-    -> đối chiếu trạng thái danh tính và quyết định xóa/thu hồi mới hơn
-    -> áp dụng lại xử lý cần thiết và kiểm tra hệ thống đích
-    -> xác minh không tái kích hoạt quyền hoặc dữ liệu ngoài chính sách
-    -> mới mở phục vụ theo quy trình phục hồi
+due -> check conditions and exceptions -> create task
+    -> process each target -> verify each target
+    -> complete / targets failing / held under exception
 ```
 
-Nguồn đối chiếu phải sống sót qua tình huống phục hồi tương ứng và được bảo vệ phù hợp. Một deletion journal chỉ nằm trong chính backup cũ có thể thiếu các quyết định cần áp dụng lại.
+Task inputs require clear subject identifier, source or issuer, tenant, and data category. Do not use current email as the sole key for cross-system deletion because email can change or be reused.
 
-Journal hoặc tombstone dùng cho phục hồi cần thời hạn đủ cho các bản sao còn có thể được khôi phục và quy trình liên quan, đồng thời vẫn phải giới hạn nội dung và mục đích. Không mặc định cần giữ toàn bộ hồ sơ cũ để thực hiện đối chiếu.
+Necessary technical properties include:
 
-## 12. Ngoại lệ lưu giữ và quản lý hold
+- **Properly scoped:** process only data of the specified subject, tenant, and purpose.
+- **Idempotent:** re-running must not destroy a new identity's data or cause invalid states.
+- **Per-target tracking:** distinguish request sent, acknowledged, and outcome verified.
+- **Controlled retry:** failure at one target must not mask incomplete work or issue infinite commands.
+- **Conflict checking:** detect holds, state changes, or data relationships requiring separate handling.
+- **Minimal evidence:** log needed outcomes without storing back all deleted data.
 
-Một số dữ liệu có thể phải được giữ theo một ngoại lệ đã được người có thẩm quyền xác định, chẳng hạn để bảo toàn bằng chứng cho một cuộc điều tra cụ thể. Ngoại lệ cần được quản trị như một quyết định có phạm vi, không phải một cờ giữ vô hạn cho mọi dữ liệu của chủ thể.
+Referential relationships must be reviewed before deletion. An order or audit record may still have independent retention needs; handle relationships by detaching references or reducing data per design instead of unscoped cascading deletes.
 
-Một hold nên có người chịu trách nhiệm, lý do, nhóm dữ liệu, phạm vi thời gian hoặc sự kiện, điều kiện xem xét lại và tiêu chí kết thúc. Quyền tạo hoặc gỡ hold cần được kiểm soát và audit.
+If a partner or SaaS provider returns only an acknowledgment that the request was received, that is not necessarily proof all copies have been processed. Completion status must rely on the contract and actual verification capabilities of each target.
 
-Giữ bằng chứng về một hành động đặc quyền không mặc nhiên đòi giữ toàn bộ địa chỉ, số điện thoại và các credential của tài khoản. Dữ liệu không nằm trong phạm vi ngoại lệ vẫn phải được xử lý theo chính sách tương ứng.
+## 9. Credentials, Sessions, and Tokens Require Separate Handling
 
-Khi hold kết thúc, cần tính lại tác vụ còn phải làm theo thời hạn đã xác định. Không tự bắt đầu một khoảng retention mới đầy đủ chỉ vì vừa gỡ hold, trừ khi chính sách có căn cứ rõ ràng cho cách tính đó.
+Profile retention must not replace credential revocation workflows.
 
-Tài khoản đang được giữ dữ liệu cho điều tra vẫn phải chịu trạng thái vô hiệu hóa và các biện pháp thu hồi quyền phù hợp. Không dùng hold như lý do khôi phục khả năng đăng nhập.
+When usage rights end, review sessions, refresh tokens, API keys, certificates, MFA factors, and authorization grants that could still be used. Workload credentials may reside in different systems from the human account that owns them.
 
-## 13. Ví dụ mô hình chính sách và diễn biến thực thi
+A self-contained access token may continue to be accepted by resource servers until expiration or until an appropriate state-checking mechanism blocks it. Deleting an account at the IdP does not prove all issued tokens instantly lose validity everywhere they are used.
 
-Ví dụ sau dùng schema tự đặt và những thời hạn giả định để giải thích thiết kế. Các con số không phải thời hạn phù hợp chung hoặc yêu cầu bắt buộc cho hệ thống thực tế.
+Password hashes, MFA seeds, or credential material should not be kept in ordinary archival records merely to prove an account once existed. Required evidence can usually be designed separately from authentication secrets; if an exceptional requirement exists, it needs its own scope and controls.
+
+Signing keys shared across many subjects also differ from a single subject's credentials. Do not delete a shared signing key as a "user deletion" step because it can break all related tokens and services. Likewise, deleting via encryption key destruction is meaningful only when key design, data scope, and key copies truly support that goal.
+
+Logical deletion in a database does not automatically guarantee every byte was overwritten across all storage devices. Understand storage, replication, backups, and data destruction capabilities in use, avoiding claims stronger than the evidence.
+
+## 10. Audits and Logs: Preserving Traceability with Minimal Data
+
+An organization may need to know who granted admin permissions, to whom, when, and under which approval. That does not mean logs must contain full profiles, tokens, or credentials of the parties.
+
+Separate:
+
+- Event evidence with reference identifiers and action types.
+- Information needed to resolve references during authorized investigations.
+- Ordinary operational account profiles.
+
+Each part can have different durations, access controls, and protection mechanisms. When mappings must be kept to explain history, govern those mappings; pseudonymization does not automatically turn data anonymous.
+
+Do not selectively alter or delete evidence to conceal an activity. Handling audit retention must follow defined policy, with change controls and appropriate execution evidence.
+
+Records of deletion tasks themselves also need minimization. Store policy version, job ID, data category, target systems, timestamp, and outcome. If they contain subject IDs or linkable data, they remain within retention governance scope.
+
+## 11. Backups, Snapshots, and Data Reappearance Risk
+
+### 11.1. Backups Have Their Own Lifecycle
+
+An immutable backup may not allow editing individual records. In that case, clearly understand expiration cycles, restore permissions, downstream copies, and how to restrict data usage within backups.
+
+If data was deleted from active systems yet remains in unexpired backups, reporting must reflect that reality accurately. Do not claim all copies disappeared based solely on primary store results.
+
+Design must identify which backups still contain data, at which milestone they age out, and whether approved exceptions apply. Unmanaged personal exports or snapshots can defeat every timeframe set for official backups.
+
+### 11.2. Restoration Must Reapply Prior Decisions
+
+An older backup may contain accounts disabled or profiles deleted after the backup timestamp. Restoring verbatim and opening the system to traffic can bring back both old permissions and previously processed data.
+
+Recovery procedures need a way to reconcile decisions made after the backup milestone, such as:
+
+```text
+Restore into controlled environment
+    -> reconcile identity state and newer deletion/revocation decisions
+    -> reapply needed processing and check target systems
+    -> verify no permissions or data are reactivated outside policy
+    -> open service per recovery procedure
+```
+
+The reconciliation source must survive the corresponding recovery scenario and be appropriately protected. A deletion journal stored only inside the old backup itself will lack newer decisions that must be reapplied.
+
+A journal or tombstone used for recovery needs a duration covering recoverable copies and related workflows, while still limiting content and purpose. Do not assume the entire old profile must be kept just to perform reconciliation.
+
+## 12. Retention Exceptions and Hold Management
+
+Some data may need to be held under an exception authorized by an appropriate authority, such as preserving evidence for a specific investigation. Exceptions must be governed as scoped decisions, not an indefinite hold flag on all subject data.
+
+A hold should have an accountable owner, rationale, data categories, time or event scope, review conditions, and release criteria. Permissions to place or lift holds must be controlled and audited.
+
+Holding evidence of a privileged action does not inherently require holding all addresses, phone numbers, and account credentials. Data outside the exception scope must still follow its respective policy.
+
+When a hold ends, recalculate remaining tasks under established durations. Do not automatically restart a full new retention period just because a hold was lifted, unless policy provides explicit grounds for doing so.
+
+An account whose data is held for investigation must still remain disabled with appropriate permission revocations. Never use a hold as a reason to restore sign-in capability.
+
+## 13. Example Policy Model and Execution Flow
+
+The following example uses an invented schema and hypothetical durations to explain design. Numbers are not universal durations or mandatory requirements for production systems.
 
 ```yaml
 policyId: identity-retention-example
@@ -265,42 +265,42 @@ restoration:
   reconcileLaterDeletionAndRevocationDecisions: true
 ```
 
-Các tên hành động trong ví dụ là yêu cầu thiết kế cần triển khai và kiểm chứng, không phải bằng chứng hệ thống tự thực hiện được. `remove_nonrequired_profile_attributes` cũng không đồng nghĩa đã xóa mọi danh tính ở mọi nơi.
+Action names in this example are design requirements to implement and verify, not proof that a system executes them automatically. `remove_nonrequired_profile_attributes` also does not mean deleting all identities everywhere.
 
-Một diễn biến minh họa:
+An illustrative progression:
 
-1. Khi nhận sự kiện kết thúc quan hệ đã được xác minh, hệ thống thực thi offboarding và ghi trạng thái từng đích.
-2. Bộ quản lý dữ liệu phân loại hồ sơ, log, mapping và những bản sao liên quan theo các rule khác nhau.
-3. Khi hồ sơ đến hạn, những thuộc tính không còn nhu cầu được xử lý ở kho chính và các bản sao đang chạy thuộc phạm vi; đích lỗi được theo dõi riêng.
-4. Audit còn trong thời gian lưu được bảo vệ theo hợp đồng riêng, với dữ liệu tối thiểu cần thiết.
-5. Backup cũ hết hạn theo thời điểm tạo của từng bản; trước khi hết hạn, mọi lần phục hồi phải đối chiếu quyết định xóa và thu hồi mới hơn.
-6. Khi không còn công việc hoặc bản sao phải theo dõi cho mục đích tương ứng, dữ liệu điều phối cũng được xử lý theo thời hạn của nó.
+1. Upon receiving a verified relationship-end event, the system runs offboarding and records per-target status.
+2. The data manager classifies profiles, logs, mappings, and related copies under distinct rules.
+3. When profiles reach expiration, unneeded attributes are processed in the primary store and in-scope active copies; failing targets are tracked separately.
+4. Audits still within retention are protected under a separate contract with minimal necessary data.
+5. Old backups expire based on each copy's creation timestamp; prior to expiration, any restoration must reconcile newer deletion and revocation decisions.
+6. When no tasks or copies remain to track for that purpose, orchestration data is likewise processed per its duration.
 
-Nếu xuất hiện hold hợp lệ, chỉ phần dữ liệu trong phạm vi hold được điều chỉnh theo quyết định đó. Các công việc thu hồi quyền và xử lý dữ liệu ngoài phạm vi vẫn tiếp tục.
+If a valid hold arises, only data within the hold scope is adjusted per that decision. Permission revocations and out-of-scope data processing proceed.
 
-## 14. Theo dõi và kiểm chứng chính sách retention
+## 14. Monitoring and Verifying Retention Policies
 
-Một scheduler chạy thành công không đủ chứng minh retention đã được thực thi. Cần quan sát kết quả và những trường hợp chưa hoàn tất.
+A scheduler succeeding is not enough to prove retention was enforced. Monitor actual outcomes and incomplete cases.
 
-Các tín hiệu hữu ích gồm số tác vụ đến hạn, quá hạn, đích lỗi, hold cần xem xét, bản sao chưa được xử lý và lần kiểm chứng khôi phục gần nhất. Metric tổng hợp nên tránh dùng email hoặc subject ID làm label có cardinality cao; chi tiết điều tra nằm trong nơi được phân quyền.
+Useful signals include tasks due, overdue tasks, failing targets, holds needing review, unprocessed copies, and most recent restore verification. Aggregate metrics should avoid using email or subject ID as high-cardinality labels; investigation details belong in access-controlled stores.
 
-Phân biệt dữ liệu đang được giữ theo ngoại lệ hợp lệ với dữ liệu quá hạn do lỗi vận hành. Cả hai cần được thấy rõ nhưng không có cùng ý nghĩa.
+Distinguish data held under valid exceptions from overdue data caused by operational failures. Both must be visible, yet they do not carry the same meaning.
 
-| Tình huống kiểm chứng | Kết quả cần xác nhận |
+| Verification Scenario | Outcome to Confirm |
 |---|---|
-| Kết thúc quan hệ sử dụng | Quyền được xử lý theo offboarding, không chờ hết thời hạn hồ sơ |
-| Thuộc tính hết nhu cầu khi tài khoản còn hoạt động | Có thể xử lý riêng mà không chờ xóa tài khoản |
-| Đồng bộ cập nhật `updatedAt` hằng ngày | Không vô tình làm mới đồng hồ retention đã xác định |
-| Tài khoản đã nghỉ nhận request đăng nhập thất bại | Request đó không tự kéo dài lưu hồ sơ ngoài chính sách |
-| Một đích provisioning hoặc kho phân tích đang lỗi | Có tác vụ còn dở, retry và chủ sở hữu xử lý |
-| Chạy lại tác vụ đã hoàn tất | Không xóa nhầm dữ liệu mới hoặc danh tính khác |
-| Email cũ được cấp cho người khác | Không nối tài khoản hoặc lịch sử của hai chủ thể |
-| Token cũ còn được resource server chấp nhận | Phạm vi và giới hạn thu hồi được nhận diện, không suy ra từ việc xóa hồ sơ |
-| Audit còn mục đích lưu sau khi hồ sơ được giảm dữ liệu | Vẫn truy vết được trong phạm vi được phép, không giữ dư credential |
-| Hold chỉ áp dụng một nhóm sự kiện | Không giữ toàn bộ dữ liệu chủ thể theo mặc định |
-| Hold kết thúc | Tác vụ retention được đánh giá lại theo mốc và policy đúng |
-| Khôi phục từ backup trước thời điểm xóa | Quyết định xóa và thu hồi mới hơn được áp dụng trước khi mở phục vụ |
-| Backup hoặc bản export hết hạn | Có bằng chứng xử lý theo khả năng và hợp đồng lưu trữ |
-| Báo cáo tác vụ xóa được tạo | Không nhân bản lại hồ sơ hoặc bí mật vừa được loại bỏ |
+| Usage relationship ends | Permissions processed via offboarding without waiting for profile retention expiry |
+| Attribute loses need while account active | Can be processed separately without waiting for account deletion |
+| Daily sync updates `updatedAt` | Does not accidentally reset defined retention clock |
+| Departed account receives failed login request | Request does not auto-extend profile retention beyond policy |
+| A provisioning target or analytics store is failing | Incomplete task, retry, and owner handling exist |
+| Re-running a completed task | Does not mistakenly delete new data or another identity |
+| Old email reassigned to another person | Does not link accounts or history of the two subjects |
+| Old token still accepted by resource server | Revocation scope and limits are identified, not inferred from profile deletion |
+| Audit remains within retention after profile reduction | Still traceable within permitted scope without keeping redundant credentials |
+| Hold applies only to one event group | Does not retain all subject data by default |
+| Hold ends | Retention task re-evaluated against proper milestone and policy |
+| Restoring from backup predating deletion | Newer deletion and revocation decisions applied before opening service |
+| Backup or export expires | Processing evidence aligns with storage capabilities and contracts |
+| Deletion task report generated | Does not duplicate removed profiles or secrets |
 
-Identity retention có hiệu quả khi quyền truy cập, mục đích lưu dữ liệu và trạng thái thực thi được quản lý riêng nhưng phối hợp với nhau. Cần giữ đúng phần dữ liệu còn cần, xử lý phần đã hết mục đích và kiểm chứng mọi đường sao chép hoặc phục hồi có thể làm danh tính cũ xuất hiện trở lại.
+Identity retention is effective when access permissions, data retention purposes, and execution state are managed separately yet coordinated together. Keep the exact data still needed, process what has reached the end of its purpose, and verify every copy or restore path that could make old identities reappear.

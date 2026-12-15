@@ -1,203 +1,203 @@
-# KRI (Key Risk Indicator): đo tín hiệu rủi ro để điều hành security assurance
+# KRI (Key Risk Indicator): Measuring Risk Signals to Govern Security Assurance
 
-## 1. KRI là gì?
+## 1. What Is a KRI?
 
-**KRI (Key Risk Indicator)**, hay *chỉ số rủi ro trọng yếu*, là thước đo được lựa chọn để **theo dõi sự thay đổi của mức phơi nhiễm, điều kiện làm tăng rủi ro hoặc dấu hiệu rủi ro đang hiện thực hóa**. KRI giúp người chịu trách nhiệm rủi ro nhận biết khi nào cần điều tra, điều chỉnh ưu tiên, tăng cường kiểm soát, chấp nhận rủi ro theo thẩm quyền hoặc kích hoạt hành động ứng phó.
+A **KRI (Key Risk Indicator)** is a metric selected to **monitor changes in exposure, conditions that increase risk, or signs that a risk is materializing**. KRIs help risk owners recognize when to investigate, adjust priorities, strengthen controls, accept risk within their authority, or trigger response actions.
 
-Trong chương **Metrics và reporting** của module **SECURITY_SECURITY_ASSURANCE**, KRI không chỉ là một con số đặt trên dashboard. Module hướng tới **đánh giá có bằng chứng rằng hệ thống đáp ứng mục tiêu bảo mật**, từ phân tích rủi ro, yêu cầu, security controls đến kiểm thử, audit, khắc phục và assurance liên tục. Vì vậy, một KRI có giá trị phải gắn với **kịch bản rủi ro và quyết định quản trị**, có định nghĩa đo lường rõ, dữ liệu đáng tin, ngưỡng giải thích được và lịch sử hành động sau cảnh báo.
+In the **Metrics and Reporting** chapter of the **SECURITY_SECURITY_ASSURANCE** module, a KRI is not merely a number placed on a dashboard. The module aims at **evidence-based assessment that a system meets its security objectives**, from risk analysis, requirements, and security controls to testing, auditing, remediation, and continuous assurance. Therefore, a valuable KRI must be tied to a **risk scenario and governance decision**, with a clear measurement definition, reliable data, explainable thresholds, and a history of post-alert actions.
 
-Ví dụ, tổ chức có rủi ro **tài khoản quản trị bị chiếm đoạt**. KRI có thể đo **số danh tính đặc quyền không đáp ứng phương thức xác thực bắt buộc**, được phân tầng theo môi trường production và mức quan trọng. Nếu xu hướng tăng hoặc vượt ngưỡng được phê duyệt, đội quản trị IAM phải xem nguyên nhân và phản ứng, chứ không chỉ chụp lại số liệu vào báo cáo tháng.
+For example, suppose an organization faces the risk of **administrative account compromise**. A KRI may measure the **number of privileged identities not meeting the required authentication method**, segmented by production environment and criticality level. If the trend rises or breaches the approved threshold, the IAM governance team must investigate the root cause and respond, rather than merely capturing the figure in a monthly report.
 
-KRI **không trực tiếp chứng minh xác suất xảy ra sự cố**. Nó là tín hiệu về rủi ro theo một mô hình và tập dữ liệu xác định. Ngay cả KRI “xanh” cũng không có nghĩa hệ thống không thể bị tấn công.
+A KRI **does not directly prove the probability of an incident occurring**. It is a risk signal under a defined model and dataset. Even a "green" KRI does not mean a system cannot be attacked.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt KRI với KPI, KCI, KGI và các số liệu hoạt động thuần túy.
-- Thiết kế KRI từ risk scenario, mục tiêu an toàn, mức chịu đựng rủi ro và quyết định quản trị.
-- Định nghĩa công thức, population, nguồn dữ liệu, mốc thời gian, chiều hướng và ngưỡng cảnh báo.
-- Kiểm chứng chất lượng dữ liệu và nhận biết điểm mù, thiếu mẫu số, chỉ số dễ bị thao túng.
-- Xây dashboard, quy trình escalation, evidence trail, ví dụ tính toán và bài kiểm thử KRI.
+- Distinguish KRIs from KPIs, KCIs, KGIs, and purely operational metrics.
+- Design KRIs from risk scenarios, security objectives, risk tolerance, and governance decisions.
+- Define formulas, populations, data sources, timestamps, directions, and alerting thresholds.
+- Validate data quality and identify blind spots, missing denominators, and metrics susceptible to manipulation.
+- Build dashboards, escalation processes, evidence trails, calculation examples, and KRI test cases.
 
-## 2. Vì sao tổ chức cần KRI?
+## 2. Why Does an Organization Need KRIs?
 
-Các kiểm soát bảo mật có thể được triển khai theo kế hoạch nhưng rủi ro thực tế vẫn thay đổi:
+Security controls may be deployed as planned, yet actual risk still changes:
 
-- Số tài khoản đặc quyền tăng nhanh, trong khi quy trình rà soát quyền không theo kịp.
-- Dịch vụ mới được đưa lên cloud nhưng chưa được gắn logging, EDR hoặc chính sách backup.
-- Lỗ hổng có khả năng bị khai thác vẫn tồn tại trên các tài sản quan trọng sau thời hạn xử lý.
-- Một nhà cung cấp trọng yếu thay đổi dịch vụ, tăng phạm vi dữ liệu hoặc chậm khắc phục phát hiện.
-- Incident chưa được triage hoặc tình trạng mất telemetry kéo dài khiến đội bảo mật không nhận ra bất thường.
-- Backup job thành công nhưng tuổi điểm dữ liệu có thể khôi phục vượt RPO của nghiệp vụ.
+- The number of privileged accounts grows rapidly while access review processes fail to keep pace.
+- New services are deployed to the cloud without logging, EDR, or backup policies attached.
+- Exploitable vulnerabilities remain on critical assets past their remediation deadlines.
+- A critical vendor changes its service, expands data scope, or delays remediating findings.
+- Untriaged incidents or prolonged telemetry loss prevent the security team from noticing anomalies.
+- Backup jobs succeed, but the age of the recoverable data point exceeds the business RPO.
 
-Các ví dụ trên có thể báo hiệu **rủi ro tăng lên trước khi thiệt hại xuất hiện**. KRI được chọn tốt cho phép tổ chức phát hiện xu hướng, quyết định sử dụng nguồn lực và xác minh liệu cải tiến kiểm soát có đang giúp giảm phơi nhiễm.
+These examples can signal **increasing risk before damage occurs**. Well-chosen KRIs enable an organization to detect trends, decide how to allocate resources, and verify whether control improvements are actually reducing exposure.
 
-Một chỉ số chỉ có ý nghĩa quản trị nếu người dùng trả lời được bốn câu hỏi:
+An indicator has governance value only if its users can answer four questions:
 
-1. **Nó liên hệ với rủi ro nào?** Có kịch bản, tài sản và hậu quả cụ thể không?
-2. **Con số thay đổi nói gì?** Tăng/giảm cho thấy tăng hay giảm phơi nhiễm, dưới điều kiện nào?
-3. **Khi vượt ngưỡng phải làm gì?** Ai nhận thông báo, trong thời gian nào, quyết định gì?
-4. **Dữ liệu có đủ đáng tin để hành động không?** Population, kỳ, nguồn, sai lệch và phần chưa quan sát được đã rõ chưa?
+1. **Which risk does it relate to?** Are there specific scenarios, assets, and consequences?
+2. **What does a change in the number indicate?** Does an increase or decrease reflect higher or lower exposure, and under what conditions?
+3. **What must be done when a threshold is breached?** Who receives notification, within what timeframe, and what decision is made?
+4. **Is the data reliable enough to act upon?** Are the population, period, sources, biases, and unobserved portions clear?
 
-Nếu không trả lời được, số liệu có thể là **metric để tham khảo**, chưa nên gọi là KRI trọng yếu trong chương trình assurance.
+If these questions cannot be answered, the figure may be a **reference metric**, not yet suitable as a primary KRI in an assurance program.
 
-## 3. Phân biệt KRI, KPI, KCI và KGI
+## 3. Distinguishing KRI, KPI, KCI, and KGI
 
-| Khái niệm | Trọng tâm | Câu hỏi ví dụ |
+| Concept | Focus | Example Question |
 |---|---|---|
-| **KRI – Key Risk Indicator** | Mức phơi nhiễm rủi ro, điều kiện nguy hiểm hoặc tín hiệu rủi ro hiện thực hóa | Có bao nhiêu tài khoản đặc quyền chưa đáp ứng xác thực yêu cầu? |
-| **KPI – Key Performance Indicator** | Hiệu quả thực hiện hoạt động hoặc quy trình | Tỷ lệ yêu cầu cấp quyền được xử lý trong thời hạn? |
-| **KCI – Key Control Indicator** | Tình trạng, độ phủ hoặc hiệu quả vận hành của một kiểm soát | Tỷ lệ hệ thống đã bật MFA policy/EDR theo scope? |
-| **KGI – Key Goal Indicator** | Mức độ đạt một mục tiêu kết quả được đặt ra | Mức độ đạt mục tiêu giảm gián đoạn dịch vụ trọng yếu? |
-| **Operational metric** | Dữ liệu vận hành mô tả tải/công việc | SIEM nhận bao nhiêu triệu event mỗi ngày? |
+| **KRI – Key Risk Indicator** | Risk exposure level, hazardous conditions, or signs of risk materializing | How many privileged accounts fail to meet required authentication? |
+| **KPI – Key Performance Indicator** | Efficiency or execution performance of an activity or process | What percentage of access requests are processed within the deadline? |
+| **KCI – Key Control Indicator** | Status, coverage, or operating effectiveness of a control | What percentage of systems have MFA policy/EDR enabled per scope? |
+| **KGI – Key Goal Indicator** | Degree to which an established outcome goal is achieved | To what extent is the goal of reducing critical service disruptions met? |
+| **Operational metric** | Operational data describing workload or volume | How many million events per day does the SIEM ingest? |
 
-Những tên gọi này có thể khác nhau giữa các tổ chức hoặc hệ thống GRC. **Cùng một phép đo có thể đóng nhiều vai trò** tùy mục đích sử dụng, nhưng phải định nghĩa rõ cách diễn giải và quyết định liên quan.
+These labels may vary across organizations or GRC systems. **The same measurement can serve multiple roles** depending on intended use, provided its interpretation and associated decisions are clearly defined.
 
-Ví dụ:
+For example:
 
-- `Số ticket patch đã đóng`: KPI về khối lượng công việc.
-- `Tỷ lệ máy chủ có bản vá bắt buộc đang được áp dụng`: KCI về độ phủ kiểm soát.
-- `Số tài sản internet-facing quan trọng còn lỗ hổng có mức phơi nhiễm cao quá hạn xử lý`: một KRI có thể phản ánh nguy cơ bị khai thác.
-- `Số cuộc tấn công thành công được xác nhận`: số liệu kết quả sự cố (*lagging*), có thể được dùng làm KRI hậu nghiệm nhưng không đủ làm chỉ số cảnh báo sớm.
+- `Number of patch tickets closed`: an operational workload KPI.
+- `Percentage of servers with required patches currently applied`: a control coverage KCI.
+- `Number of critical internet-facing assets with overdue high-exposure vulnerabilities`: a KRI that can reflect exploitation risk.
+- `Number of confirmed successful attacks`: an incident outcome metric (*lagging*), which can serve as a post-hoc KRI but is insufficient as an early-warning indicator.
 
-**Không đánh giá chất lượng chương trình chỉ từ số metric cao hay thấp.** Một SOC nhận nhiều alert hơn sau khi cải thiện telemetry có thể là tiến bộ về độ quan sát, không nhất thiết là rủi ro tăng tương ứng.
+**Do not judge program quality solely by whether a metric is high or low.** A SOC receiving more alerts after improving telemetry may represent progress in observability, not necessarily a corresponding increase in risk.
 
-## 4. Chuỗi liên kết từ rủi ro đến KRI
+## 4. The Linkage Chain from Risk to KRI
 
-KRI nên được thiết kế từ **risk statement**, không phải từ biểu đồ mà công cụ dễ xuất.
+KRIs should be designed from a **risk statement**, not from charts that a tool happens to export easily.
 
 ```mermaid
 flowchart TD
-    A["Bối cảnh kinh doanh và tài sản quan trọng"] --> B["Risk scenario: nguyên nhân - sự kiện - hậu quả"]
-    B --> C["Risk appetite/tolerance và mục tiêu bảo mật"]
-    C --> D["Chọn biến có quan hệ với mức phơi nhiễm"]
-    D --> E["Đặc tả KRI: population, công thức, nguồn, kỳ"]
-    E --> F["Đặt threshold, owner, quy tắc hành động"]
-    F --> G["Thu thập và kiểm tra chất lượng dữ liệu"]
-    G --> H["Đo lường, phân tầng, so xu hướng"]
-    H --> I{"Trong giới hạn đã phê duyệt?"}
-    I -->|Có| J["Ghi bằng chứng, tiếp tục giám sát"]
-    I -->|Không / dữ liệu thiếu| K["Điều tra, escalation, action và retest"]
+    A["Business context and critical assets"] --> B["Risk scenario: cause - event - consequence"]
+    B --> C["Risk appetite/tolerance and security objectives"]
+    C --> D["Select variables related to exposure"]
+    D --> E["KRI specification: population, formula, sources, period"]
+    E --> F["Set thresholds, owners, action rules"]
+    F --> G["Collect and check data quality"]
+    G --> H["Measure, stratify, compare trends"]
+    H --> I{"Within approved limits?"}
+    I -->|Yes| J["Record evidence, continue monitoring"]
+    I -->|No / missing data| K["Investigate, escalate, act, and retest"]
     K --> G
 ```
 
-Ví dụ đầy đủ:
+Full example:
 
-| Bước | Nội dung |
+| Step | Content |
 |---|---|
-| **Risk scenario** | Danh tính privileged bị chiếm đoạt dẫn đến sửa IAM và truy cập dữ liệu trái phép |
-| **Risk driver** | Tài khoản privileged thiếu phương thức xác thực bắt buộc hoặc quyền không được rà soát |
-| **Security objective** | Các quyền đặc quyền thuộc phạm vi được xác thực, giới hạn, giám sát và kiểm soát theo chính sách |
-| **KRI đề xuất** | Số lượng và tỷ lệ privileged identities thiếu bảo vệ xác thực theo tiêu chí áp dụng |
-| **Population** | Toàn bộ human privileged identities và các nhánh khác được đo riêng trên tenant production |
-| **Dữ liệu nguồn** | IAM role inventory, IdP policy assignment, ngoại lệ, lịch sử role grant |
-| **Ngưỡng** | Do risk owner phê duyệt dựa trên tác động, không lấy mặc định từ công cụ |
-| **Phản ứng** | Xác minh ngoại lệ, xử lý tài khoản, báo owner và theo dõi hiệu quả sửa |
-| **Assurance evidence** | Snapshot và query, population reconciliation, test policy, quyết định và retest |
+| **Risk scenario** | Privileged identity compromise leads to unauthorized IAM modifications and data access |
+| **Risk driver** | Privileged accounts lack required authentication methods or permissions go unreviewed |
+| **Security objective** | In-scope privileged rights are authenticated, restricted, monitored, and controlled per policy |
+| **Proposed KRI** | Count and percentage of privileged identities lacking authentication protection under applicable criteria |
+| **Population** | All human privileged identities, with other branches measured separately on the production tenant |
+| **Data sources** | IAM role inventory, IdP policy assignments, exceptions, role grant history |
+| **Threshold** | Approved by the risk owner based on impact, not taken by default from tools |
+| **Response** | Verify exceptions, remediate accounts, notify owners, and track fix effectiveness |
+| **Assurance evidence** | Snapshots and queries, population reconciliation, policy tests, decisions, and retests |
 
-Một KRI tốt phải giữ **quan hệ nhân quả hoặc quan hệ tín hiệu hợp lý** với rủi ro. “Số người tham gia khóa học an ninh mạng” có thể là KPI về đào tạo nhưng không tự là tín hiệu trực tiếp đáng tin về nguy cơ bị chiếm quyền admin.
+A good KRI must maintain a **plausible causal or signal relationship** with the risk. "Number of people completing a cybersecurity course" may be a training KPI, but it is not on its own a reliable direct signal of admin account takeover risk.
 
-## 5. Xây dựng risk scenario trước khi đo
+## 5. Building a Risk Scenario Before Measuring
 
-Một cách mô tả scenario:
+One way to describe a scenario:
 
-> **Do [nguồn đe dọa/điều kiện], [sự kiện bất lợi] có thể xảy ra đối với [tài sản/quy trình], dẫn tới [hậu quả nghiệp vụ và an ninh].**
+> **Due to [threat source/condition], [adverse event] may occur to [asset/process], leading to [business and security consequences].**
 
-Ví dụ:
+Example:
 
-> “Do các cấu hình hạ tầng mới được đưa vào production mà không áp dụng đầy đủ logging, hành vi truy cập trái phép có thể không được phát hiện kịp thời, làm tăng thiệt hại dữ liệu và thời gian điều tra.”
+> "Because newly provisioned infrastructure configurations are deployed to production without full logging applied, unauthorized access activity may not be detected in time, increasing data loss and investigation duration."
 
-Từ scenario này, có thể đề xuất hai nhóm KRI:
+From this scenario, two KRI groups can be proposed:
 
-- **Độ phơi nhiễm:** số/tỷ lệ tài sản production trọng yếu chưa có telemetry theo data contract đã duyệt.
-- **Khoảng trống kéo dài:** thời gian mà một nguồn log trọng yếu mất tín hiệu trước khi khôi phục hoặc có phương án bù.
+- **Exposure:** number/percentage of critical production assets lacking telemetry per the approved data contract.
+- **Duration gap:** how long a critical log source loses signal before recovery or compensating measures are applied.
 
-Cần cân nhắc có nhiều yếu tố ảnh hưởng cùng một hậu quả: telemetry khỏe không bảo đảm detection rule đúng, còn rule đúng không bảo đảm SOC phản ứng đúng. Vì thế một scenario có thể cần **một tập KRI bổ sung** thay vì một “siêu chỉ số” duy nhất.
+Consider that multiple factors affect the same consequence: healthy telemetry does not guarantee detection rules are accurate, and accurate rules do not guarantee the SOC responds properly. Therefore, a scenario may require **a complementary set of KRIs** rather than a single "super-metric."
 
-### 5.1. Leading và lagging indicators
+### 5.1. Leading and Lagging Indicators
 
-| Loại | Ý nghĩa | Ví dụ | Giới hạn |
+| Type | Meaning | Example | Limitation |
 |---|---|---|---|
-| **Leading KRI** | Chỉ ra điều kiện có thể làm rủi ro tăng trước khi sự cố xảy ra | Tài sản internet-facing trọng yếu quá hạn xử lý lỗ hổng có thể khai thác |
-| **Lagging KRI** | Ghi nhận hậu quả hoặc sự kiện rủi ro đã xuất hiện | Số incident được xác nhận có tác động lớn trong kỳ |
-| **Near-real-time exposure** | Đo phơi nhiễm hoặc suy giảm kiểm soát gần thời điểm phát sinh | Nguồn log trọng yếu đang mất dữ liệu quá ngưỡng cho phép |
-| **Composite KRI** | Kết hợp nhiều tín hiệu có mô hình định nghĩa rõ | Điểm phơi nhiễm theo asset criticality, access và tình trạng control |
+| **Leading KRI** | Points to conditions that may increase risk before an incident occurs | Critical internet-facing assets with overdue exploitable vulnerabilities |
+| **Lagging KRI** | Records consequences or risk events that have already occurred | Number of confirmed high-impact incidents in the period |
+| **Near-real-time exposure** | Measures exposure or control degradation close to the time it arises | Critical log source losing data beyond the allowed threshold |
+| **Composite KRI** | Combines multiple signals using a clearly defined model | Exposure score based on asset criticality, access, and control status |
 
-Leading không có nghĩa **dự báo chắc chắn**; lagging không đồng nghĩa vô ích. Sau một sự cố, chỉ số hậu nghiệm có thể kiểm tra liệu mô hình rủi ro và bộ chỉ báo trước sự cố đã bỏ sót điều gì.
+Leading does not mean **guaranteed prediction**; lagging does not mean useless. After an incident, lagging metrics can test whether the risk model and pre-incident indicators missed something.
 
-Đặc biệt với các rủi ro hiếm nhưng hậu quả rất lớn, **số sự cố bằng 0** không chứng minh rủi ro thấp. Cần giám sát các điều kiện dẫn đến sự cố và kiểm tra khả năng phát hiện.
+Especially for rare but catastrophic risks, **zero incidents** does not prove low risk. Conditions leading to incidents and detection capabilities must still be monitored and tested.
 
-## 6. Chọn KRI: các tiêu chí chất lượng
+## 6. Selecting KRIs: Quality Criteria
 
-Một KRI nên được đánh giá trước khi đưa vào dashboard:
+A KRI should be evaluated before being placed on a dashboard:
 
-| Tiêu chí | Câu hỏi xem xét |
+| Criterion | Review Question |
 |---|---|
-| **Risk relevance** | Chỉ số có liên hệ được giải thích với scenario và tác động không? |
-| **Sensitivity** | Khi phơi nhiễm thay đổi đáng kể, metric có phản ánh đủ nhanh không? |
-| **Specificity** | Số liệu có bị tác động mạnh bởi yếu tố không liên quan rủi ro không? |
-| **Actionability** | Có owner và hành động rõ khi vượt ngưỡng không? |
-| **Timeliness** | Dữ liệu cập nhật đủ nhanh cho quyết định cần đưa ra không? |
-| **Measurability** | Công thức, population, đơn vị, trường nguồn và kỳ có rõ không? |
-| **Reliability** | Nguồn và data pipeline có thể đối chiếu/kiểm chứng không? |
-| **Comparability** | Có thể so giữa các kỳ sau khi điều chỉnh scope và định nghĩa không? |
-| **Resistance to gaming** | Metric có dễ được làm đẹp bằng cách đổi nhãn, đóng ticket hoặc thu hẹp mẫu số không? |
-| **Cost proportionality** | Chi phí thu thập/kiểm tra phù hợp với giá trị quyết định không? |
+| **Risk relevance** | Is the indicator demonstrably linked to the scenario and impact? |
+| **Sensitivity** | When exposure changes materially, does the metric reflect it fast enough? |
+| **Specificity** | Is the metric heavily distorted by factors unrelated to risk? |
+| **Actionability** | Is there a clear owner and action when a threshold is breached? |
+| **Timeliness** | Is data updated quickly enough for the decision that must be made? |
+| **Measurability** | Are the formula, population, unit, source fields, and period clear? |
+| **Reliability** | Can the sources and data pipeline be reconciled/verified? |
+| **Comparability** | Can periods be compared after adjusting for scope and definitions? |
+| **Resistance to gaming** | Is the metric easy to make look good by relabeling, closing tickets, or shrinking the denominator? |
+| **Cost proportionality** | Is the cost of collection/verification proportionate to decision value? |
 
-Một chỉ số rất dễ đo nhưng khó giải thích thành quyết định có thể được giữ là **metric vận hành**, không cần nâng thành KRI chính thức.
+An indicator that is very easy to measure but hard to translate into a decision can be kept as an **operational metric**, without elevating it to a formal KRI.
 
-### 6.1. Phương pháp thử một KRI trước khi vận hành
+### 6.1. How to Test a KRI Before Operations
 
-Với KRI đề xuất, hãy chạy thử trên dữ liệu lịch sử hoặc tình huống giả lập:
+For a proposed KRI, run a dry test on historical data or simulated scenarios:
 
-1. Khi một asset trọng yếu bị mất EDR, KRI có thay đổi không?
-2. Khi số lượng tài sản tăng gấp đôi, KRI có tăng giả chỉ vì population lớn hơn không?
-3. Khi một log connector lỗi, KRI hiển thị `unknown` hay tự về 0?
-4. Khi nhóm vận hành chỉ đóng ticket mà chưa sửa quyền, KRI có giảm nhầm không?
-5. Khi một ngoại lệ được phê duyệt, metric còn phản ánh đúng **phơi nhiễm còn lại** không?
-6. Khi nguồn event bị đổi schema, data quality check có phát hiện không?
+1. When a critical asset loses EDR, does the KRI change?
+2. When the number of assets doubles, does the KRI increase artificially simply because the population is larger?
+3. When a log connector fails, does the KRI display `unknown` or silently drop to 0?
+4. When an operations team closes a ticket without fixing permissions, does the KRI drop mistakenly?
+5. When an exception is approved, does the metric still accurately reflect **residual exposure**?
+6. When an event source changes schema, does the data quality check detect it?
 
-Nếu metric không vượt qua các kiểm tra này, cần sửa định nghĩa hoặc công bố giới hạn trước khi dùng cho quyết định.
+If the metric fails these checks, fix the definition or disclose the limitations before using it for decisions.
 
-## 7. Data dictionary: định nghĩa KRI như một data product
+## 7. Data Dictionary: Defining a KRI as a Data Product
 
-Một KRI có thể được mô tả bằng bộ metadata sau:
+A KRI can be described using the following metadata set:
 
-| Trường | Nội dung cần xác định |
+| Field | Content to Define |
 |---|---|
-| `kri_id`, `version` | Định danh và phiên bản không bị thay đổi âm thầm |
-| `name`, `description` | Tên, mục đích và cách diễn giải ngắn |
-| `risk_scenario_ref` | Kịch bản rủi ro và tài sản/nghiệp vụ liên quan |
-| `risk_owner`, `metric_owner` | Người quyết định về rủi ro và người quản trị metric |
-| `population_definition` | Tập đối tượng có thể kiểm chứng được |
-| `inclusion_exclusion_rules` | Bao gồm/loại trừ và căn cứ, phê duyệt |
-| `numerator_definition` | Khi nào một đối tượng được coi là đang phơi nhiễm? |
-| `denominator_definition` | Số đối tượng thuộc scope và quy tắc trùng lặp |
-| `aggregation_unit` | Đếm identity, host, ứng dụng, account, ngày hay event? |
+| `kri_id`, `version` | Identifier and version that cannot be silently altered |
+| `name`, `description` | Name, purpose, and brief interpretation |
+| `risk_scenario_ref` | Related risk scenario and assets/business processes |
+| `risk_owner`, `metric_owner` | Risk decision-maker and metric custodian |
+| `population_definition` | Verifiable set of subjects |
+| `inclusion_exclusion_rules` | Inclusions/exclusions with rationale and approval |
+| `numerator_definition` | When is a subject considered exposed? |
+| `denominator_definition` | Number of in-scope subjects and deduplication rules |
+| `aggregation_unit` | Counting identities, hosts, applications, accounts, days, or events? |
 | `measurement_type` | Count, rate, duration, age, quantile, composite score |
-| `direction` | Tăng là xấu, giảm là xấu, hay tốt nhất nằm trong một dải? |
-| `source_and_lineage` | Hệ thống nguồn, query, mapping và cách đối soát |
-| `event_time`, `as_of`, `ingested_at` | Mốc nghiệp vụ, snapshot và thời gian hệ thống nhận dữ liệu |
-| `frequency`, `allowed_lag` | Tần suất đo và độ trễ dữ liệu cho phép |
-| `thresholds`, `baseline` | Ngưỡng đã được phê duyệt, mốc so sánh và lý do |
-| `data_quality_rules` | Xử lý null, duplicate, stale, incomplete, unknown |
-| `escalation`, `response_plan` | Ai nhận thông báo và hành động tương ứng |
-| `evidence_ref`, `review_cycle` | Hồ sơ kiểm chứng, ngày rà soát |
-| `limitations` | Những điều không thể suy ra từ KRI |
+| `direction` | Is higher worse, lower worse, or is a specific range optimal? |
+| `source_and_lineage` | Source systems, queries, mappings, and reconciliation method |
+| `event_time`, `as_of`, `ingested_at` | Business timestamp, snapshot time, and system ingestion time |
+| `frequency`, `allowed_lag` | Measurement cadence and allowed data latency |
+| `thresholds`, `baseline` | Approved thresholds, comparison baseline, and rationale |
+| `data_quality_rules` | Handling of null, duplicate, stale, incomplete, unknown |
+| `escalation`, `response_plan` | Who receives alerts and corresponding actions |
+| `evidence_ref`, `review_cycle` | Verification records and review date |
+| `limitations` | What cannot be inferred from the KRI |
 
-**Nếu có nhiều đơn vị đo, không gộp thiếu định nghĩa.** Ví dụ “số tài sản vi phạm” khác “số lần vi phạm” vì một host có thể tạo 20 alert. Quyết định chọn đơn vị phụ thuộc scenario, cách tránh đếm trùng và hành động cần thực hiện.
+**If multiple units of measurement exist, do not merge them without definition.** For instance, "number of violating assets" differs from "number of violations" because one host can generate 20 alerts. Choosing the unit depends on the scenario, deduplication method, and required action.
 
-## 8. Công thức KRI: count, rate, duration và severity
+## 8. KRI Formulas: Count, Rate, Duration, and Severity
 
-### 8.1. Số lượng (count)
+### 8.1. Count
 
 \[
 \mathrm{KRI}_{\mathrm{count}}(t)
-= \#\{\text{đối tượng thuộc phạm vi thỏa điều kiện rủi ro tại }t\}
+= \#\{\text{in-scope subjects satisfying the risk condition at }t\}
 \]
 
-Ví dụ **7 tài khoản đặc quyền không đáp ứng yêu cầu xác thực** tại thời điểm chụp. Count dễ hiểu, nhưng cần nhìn cả tổng population và mức quan trọng. Tăng từ 7 lên 8 có thể là nhỏ với tổ chức hàng nghìn tài khoản, nhưng cực nghiêm trọng nếu đó là các tài khoản quản trị root.
+For example, **7 privileged accounts not meeting authentication requirements** at the snapshot time. Counts are easy to understand, but both total population and criticality must be considered. An increase from 7 to 8 may be minor in an organization with thousands of accounts, but extremely severe if those are root administrative accounts.
 
-### 8.2. Tỷ lệ (rate)
+### 8.2. Rate
 
 \[
 \mathrm{KRI}_{\mathrm{rate}}(t)
@@ -205,368 +205,368 @@ Ví dụ **7 tài khoản đặc quyền không đáp ứng yêu cầu xác th�
 {\mathrm{EligiblePopulation}(t)} \times 100\%
 \]
 
-Nếu có **7/350** danh tính privileged thuộc scope không đáp ứng kiểm soát, tỷ lệ là:
+If **7/350** in-scope privileged identities fail to meet the control, the rate is:
 
 \[
 7/350 \times 100\% = 2\%.
 \]
 
-Tỷ lệ giúp so sánh khi quy mô thay đổi, nhưng có thể **che giấu một trường hợp nguy hiểm ở tài sản trọng yếu**. Do đó nên hiển thị song song count, rate và phân tầng criticality.
+Rates facilitate comparison when scale changes, but they can **mask a dangerous case on a critical asset**. Therefore, count, rate, and criticality stratification should be displayed side by side.
 
-### 8.3. Age và duration
+### 8.3. Age and Duration
 
 \[
 \mathrm{Age}_i = t_{\mathrm{measurement}}-t_{\mathrm{due},i}
 \]
 
-Trong đó `t_due` là hạn xử lý hợp lệ theo chính sách, **không phải ngày phát hiện** nếu các mốc này khác nhau. Với backlog quá hạn, có thể đo **số finding quá hạn**, **tuổi quá hạn lớn nhất**, **median** hoặc **P95** của tuổi quá hạn.
+Where `t_due` is the valid policy remediation deadline, **not the detection date** if these timestamps differ. For an overdue backlog, one can measure **overdue finding count**, **maximum overdue age**, **median**, or **P95** of overdue age.
 
-P95 của thời gian xử lý cũng có thể có ích khi phân phối lệch. Tuy nhiên, P95 trên 10 mẫu rất khó ổn định, và chọn “case đã đóng” có thể bỏ qua các case vẫn đang tồn đọng. Phải ghi rõ **population, window và censoring** của trường hợp chưa hoàn tất.
+The P95 of remediation time can also be useful when distributions are skewed. However, P95 over 10 samples is unstable, and selecting only "closed cases" may omit cases still in backlog. **Population, window, and censoring** of incomplete cases must be explicitly stated.
 
-### 8.4. Mức trọng yếu và số đo phân tầng
+### 8.4. Criticality and Stratified Measurements
 
-Ví dụ:
+For example:
 
-- **KRI A:** số asset internet-facing critical quá hạn khắc phục lỗ hổng trọng yếu.
-- **KRI B:** tỷ lệ asset medium/low quá hạn.
-- **KRI C:** số ngày tuổi lớn nhất của các phát hiện rủi ro cao chưa đóng.
+- **KRI A:** number of critical internet-facing assets with overdue critical vulnerability remediation.
+- **KRI B:** percentage of medium/low assets overdue.
+- **KRI C:** maximum age in days of open high-risk findings.
 
-Đây thường là cấu trúc dễ hành động hơn một điểm tổng hợp duy nhất. Trường hợp cần composite score, phải mô tả **trọng số, chuẩn hóa, rule gating, sensitivity, cách xử lý missing data và người phê duyệt mô hình**. Không lấy trọng số tùy ý rồi gọi kết quả là “risk probability”.
+This is usually a more actionable structure than a single composite score. If a composite score is needed, **weights, normalization, gating rules, sensitivity, missing-data handling, and model approver** must be documented. Do not pick arbitrary weights and call the result "risk probability."
 
-## 9. Chọn population và mẫu số đúng
+## 9. Choosing the Right Population and Denominator
 
-Sai ở mẫu số có thể khiến KRI thay đổi mà rủi ro thật không đổi.
+An error in the denominator can cause a KRI to change while actual risk has not changed.
 
-Ví dụ:
+Example:
 
-- Có 200 máy chủ production trong CMDB, nhưng cloud discovery tìm thêm 25 máy đang chạy chưa nhập CMDB.
-- Dashboard EDR cho thấy 190/200 máy “healthy”, tương đương 95% theo CMDB.
-- Nếu 25 máy mới đều chưa được xét, **không thể kết luận 95% của toàn bộ máy production đã có EDR**.
+- There are 200 production servers in the CMDB, but cloud discovery finds 25 additional running servers not yet entered into the CMDB.
+- The EDR dashboard shows 190/200 servers "healthy," corresponding to 95% per the CMDB.
+- If the 25 new servers have not been evaluated, **it cannot be concluded that 95% of all production servers have EDR**.
 
-Để đo phơi nhiễm, phải xác định **universe từ nguồn có thẩm quyền**, hoặc nếu nhiều nguồn không hoàn chỉnh thì lưu rõ phần chênh lệch chưa xác minh.
+To measure exposure, the **universe must come from an authoritative source**, or if multiple sources are incomplete, the unverified discrepancy must be explicitly recorded.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Eligible**: đối tượng thuộc phạm vi theo định nghĩa đã được duyệt.
-- **Non-compliant/exposed**: có bằng chứng cho thấy đối tượng vi phạm điều kiện.
-- **Compliant/not exposed by this test**: có bằng chứng đáp ứng tiêu chí đo.
-- **Unknown/unobserved**: đối tượng thuộc scope nhưng thiếu dữ liệu để xác định.
-- **Excluded/exceptional**: có căn cứ hợp lệ, thẩm quyền và hạn hiệu lực nếu cần.
+- **Eligible**: subjects in scope per the approved definition.
+- **Non-compliant/exposed**: evidence shows the subject violates the condition.
+- **Compliant/not exposed by this test**: evidence shows the subject meets the measurement criteria.
+- **Unknown/unobserved**: subjects in scope lacking sufficient data to determine status.
+- **Excluded/exceptional**: valid rationale, authority, and expiration date if required.
 
-Không ép `unknown` thành `compliant`. Cũng không tự coi mọi `unknown` là sự cố đã xác nhận; nên hiển thị riêng mức **không chắc chắn** và quy trình xử lý khoảng trống.
+Do not force `unknown` into `compliant`. Nor should every `unknown` automatically be treated as a confirmed incident; the level of **uncertainty** and the process for resolving gaps should be displayed separately.
 
-### 9.1. Ví dụ có dữ liệu thiếu
+### 9.1. Example with Missing Data
 
-Giả sử inventory xác định **60 máy chủ trọng yếu**:
+Suppose inventory identifies **60 critical servers**:
 
-| Trạng thái kiểm tra log | Số máy |
+| Log Check Status | Server Count |
 |---|---:|
-| Có bằng chứng gửi log đầy đủ | 53 |
-| Có bằng chứng mất log vượt ngưỡng | 3 |
-| Chưa xác minh vì collector/export lỗi | 4 |
-| **Tổng** | **60** |
+| Evidence of complete log delivery | 53 |
+| Evidence of log loss exceeding threshold | 3 |
+| Unverified due to collector/export failure | 4 |
+| **Total** | **60** |
 
-Ta có:
+We have:
 
-- **Phơi nhiễm đã xác nhận:** `3/60 = 5%`.
-- **Chưa xác định:** `4/60 \approx 6,67%`.
-- **Tỷ lệ máy có bằng chứng đạt:** `53/60 \approx 88,33%`.
+- **Confirmed exposure:** `3/60 = 5%`.
+- **Undetermined:** `4/60 \approx 6.67%`.
+- **Rate of servers with passing evidence:** `53/60 \approx 88.33%`.
 
-Nếu cả bốn trường hợp chưa xác định sau đó bị xác nhận mất log, tỷ lệ phơi nhiễm là `7/60 \approx 11,67%`; nếu đều tốt thì tỷ lệ phơi nhiễm vẫn là 5%. Có thể báo **khoảng 5%–11,67% trong giả định hai trạng thái của phần unknown**, nhưng không nên trình bày đó là khoảng tin cậy thống kê.
+If all four undetermined cases are later confirmed to have lost logs, the exposure rate is `7/60 \approx 11.67%`; if all are healthy, the exposure rate remains 5%. One can report a **range of 5%–11.67% under the two-state assumption for the unknown portion**, but this should not be presented as a statistical confidence interval.
 
-Khi dữ liệu thiếu, dashboard cần hiển thị **coverage và unknown** đủ nổi bật. Nếu chỉ ghi 3 máy và gọi số còn lại an toàn, người ra quyết định có thể đánh giá thấp rủi ro.
+When data is missing, the dashboard must display **coverage and unknown** prominently. Reporting only 3 servers and calling the rest safe may cause decision-makers to underestimate risk.
 
-## 10. Thời gian, độ trễ và quy tắc tổng hợp
+## 10. Time, Latency, and Aggregation Rules
 
-Một KRI phải được hiểu trong **cửa sổ và thời điểm đo cụ thể**:
+A KRI must be understood within a **specific measurement window and point in time**:
 
-| Kiểu đo | Phù hợp với | Ví dụ |
+| Measurement Type | Suitable For | Example |
 |---|---|---|
-| **Snapshot (as-of)** | Tình trạng đang tồn tại | Số tài khoản đặc quyền không có bảo vệ tại 09:00 UTC |
-| **Period flow** | Sự kiện phát sinh trong kỳ | Số incident P1 được xác nhận trong tháng |
-| **Rolling window** | Tín hiệu thay đổi nhanh | Tỷ lệ tài sản mất logging trong 24 giờ gần nhất |
-| **Cumulative** | Số liệu tích lũy theo mốc | Số finding quá hạn chưa xử lý tính đến cuối kỳ |
-| **Duration** | Mức phơi nhiễm kéo dài | Tổng giờ tài sản critical không có EDR trong tuần |
-| **Event-driven** | Tín hiệu tức thời khi điều kiện xảy ra | Một kho backup quan trọng bị tắt bất thường |
+| **Snapshot (as-of)** | Currently existing state | Number of unprotected privileged accounts at 09:00 UTC |
+| **Period flow** | Events occurring during a period | Number of confirmed P1 incidents in a month |
+| **Rolling window** | Rapidly changing signals | Percentage of assets losing logging in the last 24 hours |
+| **Cumulative** | Cumulative figures up to a milestone | Number of open overdue findings as of period end |
+| **Duration** | Prolonged exposure level | Total hours critical assets lacked EDR during the week |
+| **Event-driven** | Immediate signal when a condition occurs | A critical backup repository is abnormally disabled |
 
-Các mốc `event_time`, `ingested_at`, `evaluated_at` và `report_generated_at` không đồng nghĩa. Nếu log đến muộn sau 2 giờ, một báo cáo theo event time có thể thay đổi sau khi đã phát hành. Cần quy định:
+The timestamps `event_time`, `ingested_at`, `evaluated_at`, and `report_generated_at` are not synonymous. If logs arrive 2 hours late, a report based on event time may change after publication. Define:
 
-1. Đo theo **event time** hay theo thời gian ingestion?
-2. Window dùng `[start_inclusive, end_exclusive)` hay quy tắc nào khác?
-3. Dữ liệu đến muộn được chấp nhận đến thời điểm nào?
-4. Snapshot được đóng băng khi báo cáo, hay có thể restate với version mới?
-5. Timezone nào là chuẩn? Nên lưu UTC và quy đổi giờ địa phương khi trình bày.
-6. Khi dữ liệu nguồn tạm mất, KRI có phải gắn `stale` hoặc `unavailable`?
+1. Measure by **event time** or ingestion time?
+2. Does the window use `[start_inclusive, end_exclusive)` or another rule?
+3. Until when is late-arriving data accepted?
+4. Is the snapshot frozen upon reporting, or can it be restated with a new version?
+5. Which timezone is standard? Store in UTC and convert to local time only for display.
+6. When source data is temporarily unavailable, must the KRI be marked `stale` or `unavailable`?
 
-Không so sánh một snapshot sáng thứ Hai với tổng sự kiện của cả tháng như thể chúng là cùng một loại số đo.
+Do not compare a Monday morning snapshot with a full month's event total as if they were the same type of measurement.
 
-## 11. Risk appetite, tolerance và threshold
+## 11. Risk Appetite, Tolerance, and Thresholds
 
-**Risk appetite** là mức độ và loại rủi ro tổ chức sẵn sàng chấp nhận khi theo đuổi mục tiêu; **risk tolerance** thường được dùng để chỉ mức sai lệch có thể chấp nhận quanh mục tiêu/risk appetite trong ngữ cảnh quản trị cụ thể. Cách định nghĩa chi tiết có thể khác theo framework và chính sách nội bộ, vì vậy cần dùng **nghĩa đã được tổ chức phê duyệt**.
+**Risk appetite** is the level and type of risk an organization is willing to accept in pursuit of its objectives; **risk tolerance** is typically used to denote the acceptable level of deviation around an objective/risk appetite within a specific governance context. Detailed definitions may vary by framework and internal policy, so use the **meaning approved by the organization**.
 
-Ngưỡng KRI giúp chuyển mức phơi nhiễm thành **quy tắc xem xét và hành động**, nhưng **ngưỡng cảnh báo không tự bằng giới hạn pháp lý hoặc tiêu chí compliance**.
+KRI thresholds translate exposure levels into **review and action rules**, but **alert thresholds do not automatically equal legal limits or compliance criteria**.
 
-Ví dụ giả định cho tỷ lệ tài khoản privileged không đáp ứng cơ chế xác thực trong một nhóm hệ thống:
+Hypothetical example for the percentage of privileged accounts failing authentication mechanisms in a system group:
 
-| Mức tín hiệu nội bộ | Điều kiện minh họa | Hành động |
+| Internal Signal Level | Illustrative Condition | Action |
 |---|---|---|
-| **Normal** | 0 trường hợp đã xác nhận trong population đầy đủ | Giám sát và ghi evidence theo kỳ |
-| **Watch** | 1 trường hợp mới trên tài khoản không thuộc nhóm đặc biệt trọng yếu | Xác minh trong thời hạn vận hành đã phê duyệt |
-| **Action required** | Có vi phạm đã xác nhận hoặc xu hướng tăng vượt điều kiện nội bộ | Tạo remediation, giao owner và theo dõi |
-| **Critical escalation** | Tài khoản đặc quyền cực cao không bảo vệ hoặc có dấu hiệu lạm dụng đang diễn ra | Kích hoạt điều phối khẩn theo quy trình |
+| **Normal** | 0 confirmed cases in a complete population | Monitor and record periodic evidence |
+| **Watch** | 1 new case on an account not in the highest-criticality group | Verify within the approved operational timeframe |
+| **Action required** | Confirmed violation or upward trend exceeding internal conditions | Create remediation, assign owner, and track |
+| **Critical escalation** | Ultra-high privileged account unprotected or active signs of abuse | Trigger emergency coordination per procedure |
 
-Bảng là **giả định quản trị**, không phải thang bắt buộc. Với requirement bắt buộc “mọi tài khoản thuộc scope phải đáp ứng”, ngay **một sai lệch** có thể đã là vấn đề compliance, dù chương trình vận hành dùng mức `Watch` cho phản ứng ban đầu.
+This table is a **governance illustration**, not a mandatory scale. Under a mandatory requirement that "all in-scope accounts must comply," even **a single deviation** may already be a compliance issue, even if the operational program uses `Watch` for initial triage.
 
-### 11.1. Các cách đặt ngưỡng
+### 11.1. Ways to Set Thresholds
 
-- **Theo nghĩa vụ và mục tiêu được duyệt:** không có vi phạm được phép, hoặc thời gian tối đa theo SLA/BCP.
-- **Theo hậu quả rủi ro:** một hệ thống crown-jewel không được dùng cùng ngưỡng số lượng với hệ thống thí nghiệm ít ảnh hưởng.
-- **Theo baseline lịch sử:** xem mức biến động bình thường, nhưng không lấy lịch sử sai lệch kéo dài làm mức chấp nhận mới.
-- **Theo xu hướng tốc độ:** tăng nhanh trong 24 giờ có thể quan trọng hơn một số dư ổn định thấp.
-- **Theo khả năng phát hiện:** đặt mức `unknown / stale` riêng; mất dữ liệu không được xem là rủi ro giảm.
+- **By approved obligations and objectives:** zero violations allowed, or maximum time per SLA/BCP.
+- **By risk consequence:** a crown-jewel system must not use the same count threshold as a low-impact experimental system.
+- **By historical baseline:** observe normal fluctuation, but do not treat a prolonged history of deviations as the new acceptable level.
+- **By rate of change (velocity):** a rapid spike in 24 hours may matter more than a low, stable backlog.
+- **By detectability:** set separate `unknown / stale` thresholds; missing data must not be treated as reduced risk.
 
-### 11.2. Hysteresis và chống nhiễu
+### 11.2. Hysteresis and Anti-Flapping
 
-Một KRI thay đổi từng phút có thể liên tục nhảy giữa các mức cảnh báo. Có thể dùng **hysteresis**, ví dụ điều kiện vào vùng cảnh báo khác điều kiện trở về bình thường, hoặc yêu cầu vượt ngưỡng kéo dài một khoảng thời gian. Tuy nhiên không áp dụng trì hoãn cho các tín hiệu cần ứng phó khẩn như **mất kiểm soát root account hoặc phá hủy dữ liệu đang diễn ra**.
+A KRI recalculated every minute can bounce continuously between alert states. **Hysteresis** can be used—for example, using a different condition to enter an alert zone than to return to normal, or requiring a threshold breach to persist for a set duration. However, do not apply delays to signals requiring emergency response, such as **loss of control of a root account or active data destruction**.
 
-Cơ chế chống nhiễu phải được tài liệu hóa và kiểm thử để không vô tình che sự kiện hiếm nhưng hậu quả lớn.
+Noise-suppression mechanisms must be documented and tested so they do not inadvertently hide rare, high-consequence events.
 
-## 12. Ví dụ KRI 1: quyền truy cập đặc quyền
+## 12. KRI Example 1: Privileged Access
 
-**Risk scenario:** kẻ tấn công chiếm hoặc lạm dụng tài khoản privileged để thay cấu hình hoặc lấy dữ liệu.
+**Risk scenario:** an attacker compromises or abuses a privileged account to alter configurations or exfiltrate data.
 
-**KRI đề xuất:** `Privileged identities without approved strong authentication protection`.
+**Proposed KRI:** `Privileged identities without approved strong authentication protection`.
 
-Định nghĩa:
+Definition:
 
-- Population là mọi **human privileged identities** trong tenant production theo role inventory và lịch sử quyền.
-- Numerator là số danh tính thuộc scope có bằng chứng **không** chịu cơ chế xác thực bắt buộc theo chính sách được duyệt tại thời điểm đo.
-- Trường hợp thiếu policy export hoặc role mapping được ghi `unknown`, không mặc định pass.
-- Tài khoản **workload/service** được theo dõi bằng requirement xác thực và quản lý credential phù hợp, không ép tiêu chí MFA người dùng cho machine identity.
-- Trường hợp emergency có chính sách đặc thù được phân tầng và ghi ngoại lệ rõ.
+- Population is all **human privileged identities** in the production tenant per role inventory and permission history.
+- Numerator is the count of in-scope identities with evidence that they are **not** subject to the required authentication mechanism under approved policy at the measurement time.
+- Missing policy exports or role mappings are recorded as `unknown`, never defaulted to pass.
+- **Workload/service** accounts are tracked via appropriate authentication and credential management requirements; do not force human MFA criteria onto machine identities.
+- Emergency accounts with dedicated policies are stratified and explicitly recorded as exceptions.
 
-Một bộ chỉ số bổ sung hợp lý:
+A reasonable complementary metric set:
 
-| KRI / metric | Điều phát hiện |
+| KRI / Metric | What It Detects |
 |---|---|
-| **Count unprotected privileged identities** | Số trường hợp nguy hiểm cần hành động |
-| **Share of privileged identities exposed** | Mức phơi nhiễm tương đối khi population đổi |
-| **Critical privileged exposure** | Trường hợp root/admin đặc biệt trọng yếu |
-| **Days since exposure first observed** | Khoảng kéo dài của sai lệch |
-| **Unknown privileged coverage** | Điểm mù trong population/policy mapping |
-| **Control health metric** | IdP policy và auditing có đang hoạt động đúng không? |
+| **Count unprotected privileged identities** | Dangerous cases requiring action |
+| **Share of privileged identities exposed** | Relative exposure when population changes |
+| **Critical privileged exposure** | Particularly critical root/admin cases |
+| **Days since exposure first observed** | Duration of the deviation |
+| **Unknown privileged coverage** | Blind spots in population/policy mapping |
+| **Control health metric** | Are IdP policies and auditing operating properly? |
 
-Nếu đợt đo tiếp theo số tài khoản không có MFA giảm từ 7 xuống 1, cần kiểm tra **vì đã sửa kiểm soát, đã loại khỏi scope hợp lệ, hay hệ thống mất dữ liệu**. Chỉ thay đổi một con số không đủ chứng minh giảm rủi ro.
+If in the next measurement cycle the number of accounts without MFA drops from 7 to 1, verify **whether the control was fixed, accounts were validly excluded from scope, or data was lost**. A change in one number alone does not prove risk reduction.
 
-## 13. Ví dụ KRI 2: lỗ hổng, bản vá và mức phơi nhiễm
+## 13. KRI Example 2: Vulnerabilities, Patching, and Exposure
 
-**Risk scenario:** kẻ tấn công khai thác lỗ hổng trên các tài sản có thể truy cập từ internet dẫn tới thực thi mã hoặc lấy dữ liệu.
+**Risk scenario:** an attacker exploits a vulnerability on internet-accessible assets leading to code execution or data exfiltration.
 
-Một KRI có thể là:
+A KRI could be:
 
-> “Số tài sản production có phơi nhiễm internet, độ quan trọng cao và tồn tại lỗ hổng đã được xác nhận vượt thời hạn xử lý theo quy tắc ưu tiên nội bộ.”
+> "Number of internet-exposed, high-criticality production assets with confirmed vulnerabilities exceeding remediation deadlines under internal prioritization rules."
 
-Dữ liệu cần:
+Required data:
 
-- **Asset inventory:** ID ổn định, owner, môi trường, trạng thái đang chạy, criticality.
-- **Exposure mapping:** thực sự public/internet-reachable, qua network path nào, thời điểm và phạm vi.
-- **Finding:** CVE hoặc mô tả lỗ hổng, phiên bản, phát hiện đầu tiên, tình trạng hiện tại, bằng chứng xác thực.
-- **Remediation policy:** hạn theo mức rủi ro đã duyệt, ngoại lệ và biện pháp bù nếu có.
-- **Validation:** kết quả re-scan/kiểm tra sau sửa, không chỉ ticket đóng.
-- **Data quality:** tài sản chưa được scan, scanner lỗi, signature cũ, vùng mạng không có coverage.
+- **Asset inventory:** stable ID, owner, environment, running state, criticality.
+- **Exposure mapping:** truly public/internet-reachable, via which network path, timestamp, and scope.
+- **Finding:** CVE or vulnerability description, version, first detected, current status, validation evidence.
+- **Remediation policy:** risk-approved deadlines, exceptions, and compensating controls if any.
+- **Validation:** post-fix rescan/verification results, not just ticket closure.
+- **Data quality:** unscanned assets, scanner errors, stale signatures, uncovered network zones.
 
-Không nên chỉ dùng **số lượng CVE**: một asset có 20 CVE và một asset có 1 CVE nhưng là hệ thống thanh toán quan trọng có thể có mức rủi ro khác nhau. Mức CVSS, tín hiệu khai thác và mức phơi nhiễm là yếu tố đánh giá, **không phải xác suất bị tấn công**. Nếu công cụ cung cấp điểm xác suất riêng, phải hiểu phạm vi và giới hạn mô hình trước khi diễn giải.
+Do not use **CVE count** alone: an asset with 20 CVEs and an asset with 1 CVE on a critical payment system may carry very different risk. CVSS score, exploitation signals, and exposure are evaluation factors, **not the probability of attack**. If a tool provides a proprietary probability score, understand the model's scope and limits before interpreting it.
 
-### 13.1. Đếm lỗ hổng hay đếm tài sản?
+### 13.1. Count Vulnerabilities or Count Assets?
 
-- **Count findings:** cho biết khối lượng lỗ hổng cần xử lý, có thể nhiều finding trên cùng asset.
-- **Count impacted critical assets:** cho biết có bao nhiêu tài sản trọng yếu đang phơi nhiễm.
-- **Age past due:** phản ánh mức kéo dài không đáp ứng chính sách.
-- **Potential business impact:** kết hợp dữ liệu BIA hoặc criticality, không đơn thuần cộng số CVE.
+- **Count findings:** shows vulnerability remediation workload; one asset may have many findings.
+- **Count impacted critical assets:** shows how many critical assets are exposed.
+- **Age past due:** reflects how long policy has not been met.
+- **Potential business impact:** combines BIA or criticality data, rather than merely summing CVE counts.
 
-Chọn phép đo theo câu hỏi quyết định: muốn ưu tiên sửa hệ thống nào hay muốn dự báo khối lượng công việc đội patching?
+Choose the measurement based on the decision question: prioritizing which systems to fix, or forecasting patching team workload?
 
-## 14. Ví dụ KRI 3: logging, detection và response
+## 14. KRI Example 3: Logging, Detection, and Response
 
-**Risk scenario:** hoạt động tấn công không được phát hiện hoặc phản ứng kịp thời do mất telemetry, rule yếu hoặc case tồn đọng.
+**Risk scenario:** attack activity is not detected or responded to in time due to telemetry loss, weak rules, or case backlogs.
 
-Các KRI liên quan:
+Related KRIs:
 
-| KRI | Định nghĩa cần chú ý | Khi tăng có thể có nghĩa |
+| KRI | Definition Notes | What an Increase May Mean |
 |---|---|---|
-| **Critical assets without required telemetry** | Tài sản bắt buộc nhưng chưa có log đủ điều kiện | Vùng mù giám sát mở rộng |
-| **Time exposed due to source outage** | Thời gian nguồn log trọng yếu không quan sát được | Rủi ro bị bỏ sót tăng theo thời gian |
-| **Untriaged high-priority case age** | Tuổi case P0/P1 chưa triage so với mốc chính sách | Tồn đọng làm chậm phản ứng |
-| **Detection regression failures** | Số detection test thất bại trên bộ kiểm thử đã duyệt | Khả năng phát hiện một số hành vi suy giảm |
-| **Critical detection coverage gaps** | Threat scenario quan trọng chưa có năng lực kiểm chứng | Phơi nhiễm trước các kỹ thuật chưa được quan sát |
+| **Critical assets without required telemetry** | Mandatory assets lacking qualifying logs | Monitoring blind spots are expanding |
+| **Time exposed due to source outage** | Duration a critical log source is unobservable | Risk of missed detections grows over time |
+| **Untriaged high-priority case age** | Age of untriaged P0/P1 cases relative to policy milestones | Backlog is delaying response |
+| **Detection regression failures** | Number of failed detection tests on the approved test suite | Detection capability for certain behaviors has degraded |
+| **Critical detection coverage gaps** | Critical threat scenarios lacking verified capability | Exposure to unobserved techniques |
 
-**Số alert tăng không mặc nhiên là KRI rủi ro tăng.** Có thể detector vừa được cải thiện, một đối tác mới bắt đầu gửi log hoặc tăng false positives. Cần so với telemetry health, detection precision, thay đổi rule và kết quả điều tra.
+**An increase in alert volume is not automatically a KRI of rising risk.** A detector may have just been improved, a new partner may have started sending logs, or false positives may have increased. Cross-check against telemetry health, detection precision, rule changes, and investigation outcomes.
 
-Đối với incident response, nên ghi riêng các metric như **time to acknowledge**, **time to triage**, **time to escalate**, và chọn KRI nếu các độ trễ này phản ánh một risk scenario đã xác định. Chỉ tính các case “đã đóng” có thể che backlog chưa xử lý; cần xem cả case còn mở và thời gian đang tiếp diễn.
+For incident response, track metrics separately such as **time to acknowledge**, **time to triage**, and **time to escalate**, and select a KRI if these delays reflect an identified risk scenario. Counting only "closed" cases can hide an unaddressed backlog; open cases and ongoing durations must also be considered.
 
-## 15. Ví dụ KRI 4: backup và khả năng phục hồi
+## 15. KRI Example 4: Backup and Recoverability
 
-**Risk scenario:** ransomware, lỗi vận hành hoặc hỏng dữ liệu khiến nghiệp vụ không khôi phục được trong giới hạn BIA.
+**Risk scenario:** ransomware, operational error, or data corruption prevents business operations from recovering within BIA limits.
 
-Các lựa chọn:
+Options:
 
-- Số workload quan trọng mà **điểm phục hồi sử dụng được mới nhất** cũ hơn RPO đã duyệt.
-- Số workload quan trọng **quá hạn restore test** theo chính sách dựa trên rủi ro.
-- Số workload chưa có bản backup tách khỏi **failure/control domain** được xác định trong threat model.
-- Số diễn tập phục hồi **không đạt RTO/RPO** hoặc còn finding chưa được retest.
-- Thời gian gián đoạn liên tục của backup log shipping trên các hệ thống trọng yếu.
+- Number of critical workloads whose **latest usable recovery point** is older than the approved RPO.
+- Number of critical workloads with **overdue restore tests** under risk-based policy.
+- Number of workloads lacking backups isolated from the **failure/control domain** defined in the threat model.
+- Number of recovery exercises **failing RTO/RPO** or still having unretested findings.
+- Continuous outage duration of backup log shipping on critical systems.
 
-Phải phân biệt:
+Distinguish between:
 
-- `backup_job_success = true` là một tín hiệu hoạt động.
-- `recoverable_point_age <= RPO` đòi hỏi bằng chứng về điểm dữ liệu **có thể khôi phục nhất quán**.
-- `restore_test_passed` có giá trị khi kịch bản, môi trường, quyền truy cập, data consistency và nghiệp vụ được kiểm tra theo tiêu chí.
-- `recovery risk` có thể còn cao dù RPO đo tốt nếu bản sao có thể bị xóa bởi cùng một tài khoản admin.
+- `backup_job_success = true` is an operational signal.
+- `recoverable_point_age <= RPO` requires evidence of a **consistently recoverable** data point.
+- `restore_test_passed` is valid when scenario, environment, access permissions, data consistency, and business workflow are verified against criteria.
+- `recovery risk` may remain high even if measured RPO looks good if copies can be deleted by the same admin account.
 
-Đối với BIA, tổ chức cần xem **độ quan trọng nghiệp vụ**: một lần thất bại restore của cơ sở dữ liệu thanh toán có thể quan trọng hơn nhiều lần thất bại backup trên dữ liệu có thể tái tạo.
+Regarding BIA, consider **business criticality**: one restore failure on a payment database may matter far more than multiple backup failures on regenerable data.
 
-## 16. Ví dụ KRI 5: third-party và compliance assurance
+## 16. KRI Example 5: Third-Party and Compliance Assurance
 
-**Risk scenario:** nhà cung cấp trọng yếu không đáp ứng cam kết bảo mật hoặc làm gián đoạn một hoạt động then chốt.
+**Risk scenario:** a critical vendor fails to meet security commitments or disrupts a key operation.
 
-KRI đề xuất:
+Proposed KRIs:
 
-- Số engagement rủi ro cao có **finding critical/high quá hạn** chưa được kiểm chứng khắc phục.
-- Số vendor quan trọng có **bằng chứng đánh giá đã hết thời kỳ áp dụng** và chưa có nguồn thay thế phù hợp.
-- Tỷ lệ hoạt động trọng yếu phụ thuộc **một fourth party hoặc một failure domain** không có phương án thay thế đã kiểm tra.
-- Số third-party privileged integrations chưa có owner và đường thu hồi quyền được xác nhận.
-- Số hợp đồng trọng yếu đến hạn gia hạn mà chưa được đánh giá lại các yêu cầu liên quan.
+- Number of high-risk engagements with **overdue critical/high findings** lacking verified remediation.
+- Number of critical vendors with **expired assessment evidence** and no suitable alternative source.
+- Percentage of critical operations dependent on **a single fourth party or failure domain** without a tested fallback.
+- Number of third-party privileged integrations lacking a confirmed owner and revocation path.
+- Number of critical contracts due for renewal without reassessment of relevant requirements.
 
-Cần tách **trạng thái chứng cứ** khỏi **thực trạng rủi ro**. Vendor chưa gửi báo cáo mới có thể tạo *evidence gap*, nhưng không chứng minh ngay vendor đã vi phạm kiểm soát. Tuy nhiên, sự thiếu khả năng chứng minh trong một quan hệ quan trọng có thể là **rủi ro quản trị đáng quan tâm** và vẫn cần KRI theo dõi riêng.
+Separate **evidence status** from **actual risk posture**. A vendor failing to send a new report may create an *evidence gap*, which does not immediately prove the vendor violated a control. However, an inability to demonstrate assurance in a critical relationship can itself be a **significant governance risk** requiring a dedicated KRI.
 
-**Compliance KRI** cũng không phải một cột “compliant = yes/no” lấy từ bảng checklist. Hãy dùng các tín hiệu có cơ chế diễn giải: yêu cầu critical chưa có implementation, control test thất bại, finding quá hạn, ngoại lệ hết hạn, nguồn bằng chứng bị mất hoặc tài sản mới ngoài phạm vi đánh giá.
+A **compliance KRI** is likewise not a "compliant = yes/no" column pulled from a checklist. Use signals with explainable mechanisms: critical requirements lacking implementation, failed control tests, overdue findings, expired exceptions, missing evidence sources, or new assets outside assessment scope.
 
-## 17. Thiết kế ngưỡng, cảnh báo và escalation
+## 17. Designing Thresholds, Alerts, and Escalation
 
-KRI có giá trị khi được đưa vào một **chuỗi quyết định có trách nhiệm**:
+A KRI is valuable when placed into an **accountable decision chain**:
 
 ```mermaid
 flowchart TD
-    A["KRI được tính với dữ liệu và quality status"] --> B{"Đủ dữ liệu?"}
-    B -->|Không| C["Unknown/stale: tạo data-quality incident hoặc task"]
-    B -->|Có| D{"Vượt threshold đã duyệt?"}
-    D -->|Không| E["Lưu metric/evidence, giám sát xu hướng"]
-    D -->|Có| F["Xác minh tín hiệu, kiểm tra thay đổi scope"]
-    F --> G{"Tình huống khẩn/đang gây hại?"}
-    G -->|Có| H["Kích hoạt IR hoặc escalation khẩn đúng thẩm quyền"]
-    G -->|Không| I["Risk owner: điều tra, quyết định và kế hoạch xử lý"]
-    I --> J["Remediation, exception có hạn hoặc xử lý rủi ro"]
+    A["KRI calculated with data and quality status"] --> B{"Sufficient data?"}
+    B -->|No| C["Unknown/stale: create data-quality incident or task"]
+    B -->|Yes| D{"Breaches approved threshold?"}
+    D -->|No| E["Store metric/evidence, monitor trend"]
+    D -->|Yes| F["Verify signal, check scope changes"]
+    F --> G{"Emergency / active harm?"}
+    G -->|Yes| H["Trigger IR or emergency escalation per authority"]
+    G -->|No| I["Risk owner: investigate, decide, and plan treatment"]
+    I --> J["Remediation, time-bound exception, or risk treatment"]
     H --> J
-    J --> K["Kiểm tra lại control và KRI"]
+    J --> K["Retest control and KRI"]
     K --> E
 ```
 
-Đối với mỗi mức cảnh báo, cần định nghĩa:
+For each alert level, define:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `trigger_condition` | Count/rate/duration nào tạo cảnh báo? Có cần liên tục vượt ngưỡng không? |
-| `severity_and_criticality` | Rủi ro trên asset critical có quy tắc riêng không? |
-| `notification_target` | Ai nhận: SOC, control owner, risk owner, lãnh đạo, BCM? |
-| `acknowledgement_target` | Thời hạn xác nhận tiếp nhận theo mức rủi ro |
-| `triage_steps` | Dữ liệu nguồn, thay đổi quy mô, nguyên nhân, ngoại lệ cần xem |
-| `decision_authority` | Ai có quyền sửa kiểm soát, kích hoạt response hoặc chấp nhận rủi ro? |
-| `response_action` | Hành động giảm phơi nhiễm và mốc theo dõi |
-| `closure_criteria` | Bằng chứng nào cho thấy tình trạng đã được xử lý? |
-| `retest` | Cách đo lại từ nguồn tin cậy, kể cả dữ liệu chưa quan sát được |
+| `trigger_condition` | Which count/rate/duration triggers an alert? Must the breach be sustained? |
+| `severity_and_criticality` | Do risks on critical assets have separate rules? |
+| `notification_target` | Who is notified: SOC, control owner, risk owner, leadership, BCM? |
+| `acknowledgement_target` | Acknowledgement deadline by risk level |
+| `triage_steps` | Source data, scale changes, root cause, exceptions to check |
+| `decision_authority` | Who has authority to fix controls, trigger response, or accept risk? |
+| `response_action` | Exposure-reduction actions and tracking milestones |
+| `closure_criteria` | What evidence shows the condition has been resolved? |
+| `retest` | How to re-measure from trusted sources, including previously unobserved data |
 
-**Vượt ngưỡng cảnh báo không tự đồng nghĩa đã có incident bảo mật.** Có thể là vấn đề cần điều tra. Nếu phát hiện hành vi gây hại đang xảy ra, quy trình incident response phải được kích hoạt theo điều kiện và quyền hạn, không chờ báo cáo KRI tháng sau.
+**Breaching an alert threshold does not automatically mean a security incident has occurred.** It may be an issue requiring investigation. If active harmful behavior is detected, incident response procedures must be triggered according to conditions and authority, without waiting for next month's KRI report.
 
-### 17.1. Tránh biến threshold thành mục tiêu “làm đẹp”
+### 17.1. Avoiding Turning Thresholds into "Cosmetic" Targets
 
-Nếu một chỉ số dùng ngưỡng `< 3%` số máy không có EDR, nhóm vận hành có thể vô tình hoặc cố ý loại các máy khó đo khỏi inventory để giữ dashboard xanh. Kiểm soát hiệu quả cần **đối chiếu population độc lập và theo dõi số unknown/exception**, không chỉ hiển thị tỷ lệ đã chuẩn hóa.
+If a metric uses a `< 3%` threshold for servers lacking EDR, an operations team might accidentally or intentionally exclude hard-to-measure servers from inventory to keep the dashboard green. Effective governance requires **reconciling independent populations and tracking unknown/exception counts**, rather than showing only normalized percentages.
 
-## 18. Thiết kế dashboard KRI cho từng đối tượng
+## 18. Designing KRI Dashboards for Each Audience
 
-Dashboard không nên chỉ là một bảng màu. Các vai trò có câu hỏi khác nhau:
+A dashboard should not be just a color grid. Different roles have different questions:
 
-| Người nhận | Cần biết | Mức chi tiết phù hợp |
+| Audience | What They Need to Know | Appropriate Level of Detail |
 |---|---|---|
-| **Board / lãnh đạo** | Những rủi ro nào đang vượt mức chịu đựng và cần quyết định nguồn lực? | KRI trọng yếu, tác động, xu hướng, quyết định và chủ sở hữu |
-| **Risk committee** | Ngưỡng nào bị vượt, vì sao, rủi ro còn lại và kế hoạch xử lý? | Risk scenario, segment, finding, lịch sử threshold và action |
-| **CISO / Security assurance** | Mức phơi nhiễm, chất lượng bằng chứng, gap kiểm soát và tiến độ kiểm chứng? | Drill-down, evidence refs, data quality, retest |
-| **SOC / IAM / SRE** | Cần sửa asset, identity, case hoặc job nào ngay? | Danh sách đối tượng cụ thể, event IDs, runbook, owner |
-| **Audit / Compliance** | Số liệu có tái hiện được và kết luận có giới hạn gì? | Metric definition, query/version, source, cutoff, exceptions |
+| **Board / Executive Leadership** | Which risks exceed tolerance and require resource decisions? | Key KRIs, impact, trends, decisions, and owners |
+| **Risk Committee** | Which thresholds were breached, why, residual risk, and treatment plans? | Risk scenarios, segments, findings, threshold history, and actions |
+| **CISO / Security Assurance** | Exposure level, evidence quality, control gaps, and verification progress? | Drill-downs, evidence refs, data quality, retests |
+| **SOC / IAM / SRE** | Which specific asset, identity, case, or job needs immediate fixing? | Specific object lists, event IDs, runbooks, owners |
+| **Audit / Compliance** | Are figures reproducible and what are the conclusion's limitations? | Metric definitions, queries/versions, sources, cutoffs, exceptions |
 
-Một dashboard nên hiển thị cho mỗi KRI:
+A dashboard should display for each KRI:
 
-- **Giá trị hiện tại**, đơn vị, thời điểm đo và kỳ.
-- **Count + denominator**, không chỉ phần trăm.
-- **Trend và baseline**, kèm thông tin khi định nghĩa hoặc scope thay đổi.
-- **Threshold và lý do**, trạng thái theo quy tắc đã duyệt.
-- **Critical segment**, ví dụ tài sản crown-jewel hoặc quyền admin cao nhất.
-- **Unknown/stale coverage**, khả năng data lag và kết quả quality checks.
-- **Owner, next action, due date**, trạng thái finding và retest.
-- **Nguồn và method version** để có thể truy lại.
+- **Current value**, unit, measurement timestamp, and period.
+- **Count + denominator**, not just percentage.
+- **Trend and baseline**, with notes when definitions or scope change.
+- **Threshold and rationale**, plus status per approved rules.
+- **Critical segments**, such as crown-jewel assets or highest admin privileges.
+- **Unknown/stale coverage**, potential data lag, and quality check results.
+- **Owner, next action, due date**, finding status, and retest status.
+- **Source and method version** for traceability.
 
-Khi báo cáo cấp cao, hãy kết hợp số liệu với câu giải thích hành động, ví dụ: “Có 3 hệ thống trọng yếu mất log trên population 60; 4 hệ thống chưa xác minh do lỗi collector; đội logging đang xử lý với hạn đã phê duyệt”. Câu này hữu ích hơn một nhãn đỏ thiếu bối cảnh.
+In executive reporting, pair numbers with an actionable explanation, e.g.: "3 of 60 critical systems lost logs; 4 systems are unverified due to collector errors; the logging team is remediating against an approved deadline." This is far more useful than a red badge lacking context.
 
-## 19. KRI trend và so sánh qua thời gian
+## 19. KRI Trends and Comparisons Over Time
 
-KRI tháng này tăng có thể do:
+An increase in this month's KRI may be caused by:
 
-1. Phơi nhiễm thực sự tăng.
-2. Phát hiện tốt hơn, nguồn mới được bổ sung.
-3. Scope hoặc asset inventory thay đổi.
-4. Chuyển phương pháp tính, định nghĩa severity hoặc parser.
-5. Dữ liệu tháng trước bị thiếu hoặc được cập nhật muộn.
-6. Ngoại lệ hết hạn hoặc chính sách quản lý thay đổi.
+1. Actual exposure increasing.
+2. Better detection or newly added sources.
+3. Scope or asset inventory changes.
+4. Changes in calculation methodology, severity definitions, or parsers.
+5. Missing or late-arriving data from the prior month.
+6. Expiring exceptions or policy management changes.
 
-Vì vậy nên lưu **series với metric version và scope version**. Khi thay đổi định nghĩa, đừng ghép hai đường đồ thị như thể phép đo giống nhau.
+Therefore, store **series with metric version and scope version**. When definitions change, do not splice two chart lines together as if the measurements were identical.
 
-### 19.1. Snapshot đúng và so sánh cùng population
+### 19.1. Accurate Snapshots and Comparing Same Populations
 
-Ví dụ:
+Example:
 
-| Thời điểm | Total eligible | Exposed | Unknown | Exposed / eligible |
+| Time | Total Eligible | Exposed | Unknown | Exposed / Eligible |
 |---|---:|---:|---:|---:|
-| Tháng 1 | 100 | 10 | 0 | 10,0% |
-| Tháng 2 | 200 | 12 | 15 | 6,0% |
+| Month 1 | 100 | 10 | 0 | 10.0% |
+| Month 2 | 200 | 12 | 15 | 6.0% |
 
-Tỷ lệ giảm từ 10% xuống 6%, nhưng **số trường hợp phơi nhiễm tăng từ 10 lên 12** và có 15 trường hợp chưa biết. Không thể kết luận chắc chắn rủi ro giảm chỉ bằng tỷ lệ. Cần xem khối lượng mới, criticality, thời gian phơi nhiễm, nguyên nhân unknown và chất lượng dữ liệu.
+The rate dropped from 10% to 6%, yet **the number of exposed cases increased from 10 to 12** and 15 cases are unknown. One cannot conclude with certainty that risk fell based solely on the rate. Examine new volume, criticality, exposure duration, causes of unknowns, and data quality.
 
-Nếu report được restate do log đến muộn, phải lưu **as-reported** và **revised** (hoặc cơ chế version tương đương) để audit phân biệt những gì người quản trị đã thấy ở thời điểm ra quyết định.
+If a report is restated due to late-arriving logs, retain both **as-reported** and **revised** values (or an equivalent versioning mechanism) so audits can distinguish what leaders saw at the time of decision-making.
 
-### 19.2. Chuẩn hóa theo mức rủi ro có điều kiện
+### 19.2. Conditional Risk Normalization
 
-Không nên xếp hai nhóm ngang nhau nếu một nhóm có 3 máy quan trọng và một nhóm có 300 máy ít ảnh hưởng. Có thể phân tầng:
+Do not treat two groups equally if one has 3 critical servers and another has 300 low-impact servers. Stratify into:
 
 - Critical/internet-facing.
-- Production có dữ liệu nhạy cảm.
+- Production with sensitive data.
 - Internal production.
-- Development/test và phần ngoài scope.
+- Development/test and out-of-scope items.
 
-Một điểm tổng hợp có trọng số chỉ nên được tạo nếu **risk owner phê duyệt và người dùng có thể drill-down** tới các trường hợp gốc. Một sai lệch critical không được “bù” bởi hàng nghìn điểm đạt low-risk trong một chỉ số trung bình.
+A weighted composite score should only be created if **approved by the risk owner and users can drill down** to underlying cases. A critical deviation must not be "offset" by thousands of passing low-risk items in an average metric.
 
-## 20. Dữ liệu nguồn, lineage và kiểm soát chất lượng
+## 20. Source Data, Lineage, and Quality Controls
 
-KRI chịu rủi ro **garbage in, garbage out**. Một data pipeline cần có quy tắc về nguồn và khả năng đối chiếu.
+KRIs are vulnerable to **garbage in, garbage out**. A data pipeline needs source rules and reconciliation capabilities.
 
-| Kiểm tra | Vấn đề có thể phát hiện | Hành động |
+| Check | Detectable Issue | Action |
 |---|---|---|
-| **Source freshness** | Connector không cập nhật, data lag | Gắn stale, không công bố như dữ liệu mới |
-| **Schema validation** | Đổi `asset_id`, `role`, `event_time` | Dừng/đánh dấu không đáng tin, điều tra mapping |
-| **Completeness check** | Một tenant, page API hoặc khoảng ngày bị bỏ | Tạo gap và tính lại population |
-| **Referential integrity** | Identity/host không ánh xạ vào asset inventory | Hàng đợi xử lý unknown |
-| **Deduplication** | Một asset có nhiều bản ghi do nhiều scanner | Quy tắc unique ID và snapshot |
-| **Timezone/window** | Event lùi/nhảy kỳ do timezone | Chuẩn hóa UTC, lưu cả event và ingest time |
-| **Exception verification** | Bản ghi loại trừ không có phê duyệt/hạn | Không mặc nhiên hạ phơi nhiễm |
-| **Independent reconciliation** | KRI từ một công cụ bỏ sót assets trong nguồn khác | Đối chiếu sample hoặc full population |
-| **Permission/audit trail** | Người vận hành có thể sửa kết quả sau tính | Role separation và log thay đổi |
-| **Outlier review** | Giá trị nhảy đột biến do thay đổi parser | Kiểm tra trước khi kết luận risk trend |
+| **Source freshness** | Connector not updating, data lag | Flag as stale; do not publish as fresh data |
+| **Schema validation** | Changes to `asset_id`, `role`, `event_time` | Halt/mark unreliable, investigate mapping |
+| **Completeness check** | Missing tenant, API page, or date range | Create gap and recalculate population |
+| **Referential integrity** | Identity/host fails to map to asset inventory | Queue for unknown resolution |
+| **Deduplication** | One asset has multiple records from multiple scanners | Unique ID and snapshot rules |
+| **Timezone/window** | Events shift periods due to timezone | Normalize to UTC, store both event and ingest times |
+| **Exception verification** | Exclusion records lacking approval/expiry | Do not default to lowering exposure |
+| **Independent reconciliation** | KRI from one tool misses assets in another source | Reconcile sample or full population |
+| **Permission/audit trail** | Operator can alter results post-calculation | Role separation and change logging |
+| **Outlier review** | Sudden spikes caused by parser changes | Verify before concluding a risk trend |
 
-Cần có chính sách cho **dữ liệu thiếu**: `not_available`, `stale`, `partial`, `unknown` hoặc trạng thái tương đương. Không thay null bằng 0 rồi báo “không còn rủi ro”.
+A policy is needed for **missing data**: `not_available`, `stale`, `partial`, `unknown`, or equivalent states. Do not replace null with 0 and report "no remaining risk."
 
-Với dữ liệu có tính bảo mật, chỉ hiển thị mức tổng hợp phù hợp cho lãnh đạo; record chi tiết về lỗ hổng, quyền đặc biệt hay tài khoản người dùng phải được phân quyền và lưu theo chính sách.
+For security-sensitive data, display only appropriate aggregate levels to leadership; detailed records on vulnerabilities, special privileges, or user accounts must be access-controlled and stored per policy.
 
-## 21. Mẫu đặc tả KRI có thể kiểm toán
+## 21. Example of an Auditable KRI Specification
 
-Ví dụ YAML dưới đây là **schema mô tả nội bộ phục vụ học tập**, không phải cấu hình chạy trực tiếp trên GRC/SIEM/BI. Các ID, ngưỡng và ngày là giả định; tổ chức phải phê duyệt theo bối cảnh riêng.
+The YAML example below is an **internal descriptive schema for learning purposes**, not a configuration to run directly on a GRC/SIEM/BI tool. IDs, thresholds, and dates are hypothetical; organizations must approve them based on their own context.
 
 ```yaml
 kri:
@@ -635,16 +635,16 @@ governance:
   approval_status: pending
 ```
 
-YAML cố ý có `approval_status: pending`, để **không ngộ nhận ngưỡng minh họa đã là chính sách thực tế**. Một bản ghi KRI chỉ nên được dùng cho quyết định chính thức sau khi định nghĩa, owner, ngưỡng, nguồn và cách xử lý thiếu dữ liệu đã được review.
+The YAML intentionally has `approval_status: pending` so that **illustrative thresholds are not mistaken for actual policy**. A KRI record should be used for formal decisions only after its definition, owner, thresholds, sources, and missing-data handling have been reviewed.
 
-## 22. Ví dụ SQL tính KRI theo snapshot
+## 22. SQL Example: Calculating a Snapshot KRI
 
-Giả sử hệ thống dữ liệu có hai bảng *đã được chuẩn hóa và có nguồn được kiểm tra*:
+Suppose the data system has two tables *that are normalized and source-verified*:
 
-- `asset_snapshot(snapshot_at, asset_id, environment, criticality, active)` — một bản ghi mỗi asset tại mốc snapshot.
-- `log_health_snapshot(snapshot_at, asset_id, health)` — tối đa một bản ghi mỗi asset tại cùng mốc, với `health` thuộc `healthy`, `missing`, `unknown`.
+- `asset_snapshot(snapshot_at, asset_id, environment, criticality, active)` — one record per asset at the snapshot timestamp.
+- `log_health_snapshot(snapshot_at, asset_id, health)` — at most one record per asset at the same timestamp, where `health` is in `healthy`, `missing`, `unknown`.
 
-Đoạn SQL minh họa (theo cú pháp gần PostgreSQL), chỉ là **logic báo cáo trong một snapshot giả định**:
+Illustrative SQL snippet (PostgreSQL-like syntax), representing only **reporting logic within a hypothetical snapshot**:
 
 ```sql
 WITH eligible AS (
@@ -684,139 +684,139 @@ SELECT
 FROM summary;
 ```
 
-**Giả định bắt buộc:** hai bảng đã được xây dựng với uniqueness constraint hoặc pre-aggregation thích hợp; trạng thái `missing` đã phản ánh điều kiện “mất log vượt cửa sổ được phép”; dữ liệu `healthy` thực sự đã được kiểm tra theo data contract. Nếu mỗi asset có nhiều dòng trong `log_health_snapshot`, join có thể tạo **nhân đôi mẫu số**, cần chọn bản ghi hợp lệ một cách xác định trước khi tính. Nếu `eligible_count = 0`, tỷ lệ trả về `NULL` chứ không nên tự chuyển thành 0% rủi ro.
+**Mandatory assumptions:** both tables are built with uniqueness constraints or appropriate pre-aggregation; the `missing` state already reflects the condition "log loss exceeding the allowed window"; `healthy` data has genuinely been validated under the data contract. If an asset has multiple rows in `log_health_snapshot`, the join can cause **denominator multiplication**, so a valid record must be deterministically selected before calculation. If `eligible_count = 0`, the rate returns `NULL` rather than silently defaulting to 0% risk.
 
-Đây **không** phải câu truy vấn có thể chạy trực tiếp trên một hệ thống SIEM cụ thể. Quy tắc chống trùng, ngoại lệ, tài sản mới và quality status phải được triển khai theo schema thật, kiểm thử và version hóa.
+This is **not** a query that can be run directly on a specific SIEM system. Deduplication rules, exceptions, new assets, and quality statuses must be implemented against the real schema, tested, and versioned.
 
-### 22.1. Một lỗi tính toán dễ gặp
+### 22.1. A Common Calculation Error
 
-Nếu join một máy chủ với 20 sự kiện log trong ngày mà không gom về **một trạng thái theo asset**, máy chủ đó có thể được đếm 20 lần. Khi KRI định nghĩa đơn vị là **asset**, phải xác minh mỗi `asset_id` được tính đúng một lần tại thời điểm đo. Nếu đơn vị là **thời gian phơi nhiễm**, cần dùng interval logic riêng, không lấy count event thay cho duration.
+If a server is joined against 20 log events in a day without aggregating to **one state per asset**, that server may be counted 20 times. When a KRI defines its unit as **asset**, verify that each `asset_id` is counted exactly once at the measurement time. If the unit is **exposure duration**, use dedicated interval logic rather than substituting event counts for duration.
 
-## 23. Kiểm thử KRI để tạo evidence assurance
+## 23. Testing KRIs to Produce Assurance Evidence
 
-KRI dùng làm căn cứ ra quyết định phải được **kiểm thử như một kiểm soát dữ liệu và quy trình**, không chỉ kiểm tra dashboard hiện ra số.
+A KRI used as a basis for decision-making must be **tested like a data and process control**, not merely checked to see if a number appears on a dashboard.
 
-| Tình huống thử | Đầu vào giả lập | Kết quả kỳ vọng |
+| Test Scenario | Simulated Input | Expected Result |
 |---|---|---|
-| **Positive exposure** | Một critical asset mất log vượt ngưỡng | Count và tỷ lệ tăng, tạo cảnh báo tương ứng |
-| **Healthy recovery** | Asset khôi phục logging, có kiểm tra nguồn | Trạng thái chuyển đúng kỳ, ghi thời gian và evidence |
-| **Missing data** | Connector lỗi/không gửi dữ liệu | `unknown/stale`, không tự về `healthy` |
-| **Duplicate source rows** | Asset xuất hiện nhiều lần trong dữ liệu health | Không nhân đôi numerator/denominator |
-| **New production asset** | Discovery tìm asset mới chưa có telemetry | Asset có trong population hoặc queue xác minh, không bị bỏ âm thầm |
-| **Scope change** | Một asset chuyển từ test sang production | Version/snapshot cho thấy thay đổi, so trend đúng ngữ cảnh |
-| **Exception expired** | Ngoại lệ hết thời hạn | Trường hợp được đưa vào kiểm tra rủi ro theo quy tắc |
-| **Threshold boundary** | Giá trị đúng bằng và ngay trên ngưỡng | Quy tắc `>`/`>=` nhất quán, test có kết quả dự kiến |
-| **Critical override** | Một root identity đặc biệt trọng yếu thiếu bảo vệ | Escalate theo điều kiện rủi ro dù tỷ lệ tổng thể thấp |
-| **History restatement** | Log đến muộn sau cutoff | Báo cáo phiên bản mới hoặc ghi giới hạn theo chính sách |
-| **False improvement** | 10 assets biến mất khỏi CMDB nhưng vẫn còn hoạt động | Reconciliation phát hiện, dashboard không xanh giả |
-| **Escalation failure** | Người trực không xác nhận cảnh báo vượt ngưỡng | Đường chuyển cấp dự phòng hoạt động, có audit log |
-| **Metric tampering** | Ai đó sửa source/filter/threshold | Có phân quyền, phê duyệt thay đổi và dấu vết |
+| **Positive exposure** | A critical asset loses logs beyond threshold | Count and rate increase; corresponding alert is generated |
+| **Healthy recovery** | Asset restores logging, with source check | State transitions in the right period; time and evidence logged |
+| **Missing data** | Connector fails / sends no data | `unknown/stale`, does not revert to `healthy` |
+| **Duplicate source rows** | Asset appears multiple times in health data | Does not multiply numerator or denominator |
+| **New production asset** | Discovery finds a new asset without telemetry | Asset appears in population or verification queue, not silently dropped |
+| **Scope change** | An asset moves from test to production | Version/snapshot shows the change; trend compared in context |
+| **Exception expired** | An exception passes its expiration date | Case enters risk evaluation per rules |
+| **Threshold boundary** | Value exactly at and immediately above threshold | Consistent `>`/`>=` rules; test yields expected outcome |
+| **Critical override** | A particularly critical root identity lacks protection | Escalates per risk conditions even if overall rate is low |
+| **History restatement** | Logs arrive late after cutoff | Reports new version or notes limitation per policy |
+| **False improvement** | 10 assets vanish from CMDB while still running | Reconciliation detects discrepancy; dashboard does not turn falsely green |
+| **Escalation failure** | On-call responder fails to acknowledge threshold breach alert | Fallback escalation path activates with audit log |
+| **Metric tampering** | Someone modifies source/filter/threshold | Role-based access, change approval, and audit trail exist |
 
-Một test case nên ghi **ID, input, phạm vi giả lập, expected result, actual result, query version, người thực hiện, ngày và bằng chứng**, cùng việc khắc phục nếu sai lệch. Không chạy test phá hoại production ngoài phạm vi được phê duyệt; có thể dùng dữ liệu tổng hợp hoặc môi trường cô lập.
+A test case should record **ID, input, simulated scope, expected result, actual result, query version, executor, date, and evidence**, along with remediation if discrepancies occur. Do not run destructive tests in production outside approved scope; synthetic data or isolated environments can be used.
 
-### 23.1. Bằng chứng cho mỗi kỳ báo cáo
+### 23.1. Evidence for Each Reporting Period
 
-Để có thể tái kiểm tra một số KRI đã công bố, nên lưu:
+To re-verify a published KRI figure, retain:
 
-1. **Risk context:** risk register entry, scenario, asset criticality và mức appetite/tolerance đã duyệt.
-2. **Metric definition:** công thức, population, exclusions, thời gian, aggregation và metric version.
-3. **Nguồn và lineage:** snapshot, query, filter, schema, row count, ID, mốc UTC, chất lượng/độ trễ.
-4. **Kết quả đo:** numerator, denominator, unknown, giá trị, kỳ và baseline.
-5. **Threshold and decision:** ngưỡng có hiệu lực, người phê duyệt, cảnh báo và hành động đã kích hoạt.
-6. **Response evidence:** ticket, owner, ETA, thay đổi kiểm soát, exception hoặc risk decision.
-7. **Retest:** dữ liệu sau khắc phục và kết luận có còn vượt mức cho phép không.
-8. **Review:** ý kiến người có thẩm quyền, giới hạn kết luận và kế hoạch cải tiến metric.
+1. **Risk context:** risk register entry, scenario, asset criticality, and approved appetite/tolerance levels.
+2. **Metric definition:** formula, population, exclusions, timestamps, aggregation, and metric version.
+3. **Sources and lineage:** snapshot, query, filter, schema, row count, IDs, UTC timestamp, quality/latency.
+4. **Measurement results:** numerator, denominator, unknown, value, period, and baseline.
+5. **Threshold and decision:** effective threshold, approver, alerts, and triggered actions.
+6. **Response evidence:** ticket, owner, ETA, control changes, exception, or risk decision.
+7. **Retest:** post-remediation data and conclusion on whether levels still exceed allowed thresholds.
+8. **Review:** authorized reviewer comments, conclusion limitations, and metric improvement plan.
 
-**Báo cáo KRI là bằng chứng quan sát và điều hành rủi ro, không tự là bằng chứng hoàn chỉnh rằng mọi kiểm soát đã đạt.** Claim về control effectiveness vẫn cần phép kiểm tra tương ứng.
+**A KRI report is evidence of risk observation and governance, not complete proof on its own that all controls pass.** Claims regarding control effectiveness still require corresponding verification tests.
 
-## 24. Rủi ro Goodhart, gaming và nghịch lý của metric
+## 24. Goodhart Risk, Gaming, and Metric Paradoxes
 
-Khi một metric trở thành mục tiêu đánh giá hiệu suất, người thực hiện có thể tối ưu số thay vì mục tiêu an ninh. Những tình huống thường gặp:
+When a metric becomes a performance evaluation target, actors may optimize the number rather than the security goal. Common situations include:
 
-| Cách làm đẹp số | Hệ quả | Kiểm soát chống sai lệch |
+| Way to Make Numbers Look Good | Consequence | Anti-Bias Control |
 |---|---|---|
-| Đóng finding trước khi retest | Backlog giảm dù lỗ hổng còn tồn tại | Chỉ tính đã xử lý khi có evidence kiểm chứng |
-| Xóa asset khó kiểm tra khỏi population | Tỷ lệ tuân thủ tăng giả | Đối chiếu nguồn inventory độc lập |
-| Đổi mức severity của incident | KRI P1 giảm nhưng rủi ro không đổi | Log thay đổi classification, review độc lập |
-| Thêm ngoại lệ vô thời hạn | Vi phạm biến mất trên dashboard | Ngoại lệ có owner, thẩm quyền, hạn, test bù |
-| Tắt detection rule gây nhiều alert | Số alert giảm nhưng mất khả năng phát hiện | KRI coverage/regression test riêng |
-| Báo backup success thay vì recoverability | RPO nhìn đạt trong khi restore thất bại | Restore exercise và checkpoint validation |
-| Chuyển metric từ count sang rate không giải thích | Trend có vẻ tốt nhờ mẫu số tăng | Hiển thị cả count và rate, version định nghĩa |
+| Closing findings before retest | Backlog shrinks while vulnerabilities remain | Count as resolved only with verification evidence |
+| Removing hard-to-test assets from population | Compliance rate rises artificially | Reconcile against independent inventory sources |
+| Downgrading incident severity | P1 KRI drops while risk is unchanged | Log classification changes; independent review |
+| Adding indefinite exceptions | Violations vanish from dashboard | Exceptions require owner, authority, expiry, compensating test |
+| Disabling noisy detection rules | Alert count drops but detection capability is lost | Separate coverage/regression test KRIs |
+| Reporting backup success instead of recoverability | RPO looks met while restores fail | Restore exercises and checkpoint validation |
+| Switching from count to rate without explanation | Trend looks good due to growing denominator | Show both count and rate; version definitions |
 
-Bộ KRI nên có **metric về data quality, coverage và biện pháp đối chiếu** để giảm nguy cơ điều hành dựa trên số “đẹp”. Tuy nhiên, cũng không nên tạo hàng trăm chỉ số chỉ để chống gaming; hãy ưu tiên những tín hiệu có đường tác động tới quyết định.
+A KRI suite should include **metrics on data quality, coverage, and reconciliation checks** to reduce the risk of governing based on "pretty" numbers. However, do not create hundreds of metrics solely to counter gaming; prioritize signals with a clear path to decisions.
 
-## 25. Case study: KRI logging cho nền tảng giao dịch
+## 25. Case Study: Logging KRI for a Transaction Platform
 
-**Bối cảnh giả định:** một tổ chức vận hành 60 máy chủ production trọng yếu, yêu cầu audit log phục vụ phát hiện và điều tra sự cố. Một số máy được thay mới liên tục. Đội assurance muốn biết liệu mức phơi nhiễm do mất telemetry có tăng không.
+**Hypothetical context:** an organization operates 60 critical production servers requiring audit logs for detection and incident investigation. Some servers are continuously replaced. The assurance team wants to know whether exposure from telemetry loss is increasing.
 
-### 25.1. Đặc tả KRI và dữ liệu
+### 25.1. KRI Specification and Data
 
-- **Scenario:** hoạt động trái phép trên máy trọng yếu có thể không được nhận ra kịp thời.
-- **KRI:** số và tỷ lệ máy chủ critical không gửi đủ sự kiện bắt buộc vượt cửa sổ lỗi cho phép.
-- **Population:** từ asset inventory đã đối chiếu với cloud/server discovery.
-- **Nguồn trạng thái:** telemetry health và log pipeline với độ trễ có kiểm tra.
-- **Unknown:** asset chưa có trạng thái đáng tin phải được báo riêng.
-- **Hành động:** khi mất log trên hệ thống critical, logging owner xác minh, mở ticket, thông báo SOC để áp dụng giám sát hoặc kiểm soát bù theo chính sách; thời gian xử lý theo rủi ro đã được duyệt.
+- **Scenario:** unauthorized activity on critical servers may not be recognized in time.
+- **KRI:** count and percentage of critical servers failing to emit sufficient required events beyond the allowed outage window.
+- **Population:** from an asset inventory reconciled with cloud/server discovery.
+- **Status source:** telemetry health and log pipeline with verified latency.
+- **Unknown:** assets lacking a reliable status must be reported separately.
+- **Action:** when logging is lost on a critical system, the logging owner verifies, opens a ticket, and notifies the SOC to apply monitoring or compensating controls per policy; remediation timelines follow approved risk tiers.
 
-Giả sử ở mốc 09:00 UTC:
+Suppose at 09:00 UTC:
 
-| Nhóm | Count | Tỷ lệ trên 60 |
+| Group | Count | Percentage of 60 |
 |---|---:|---:|
-| Healthy được xác minh | 53 | 88,33% |
-| Missing được xác minh | 3 | 5,00% |
-| Unknown | 4 | 6,67% |
+| Verified healthy | 53 | 88.33% |
+| Verified missing | 3 | 5.00% |
+| Unknown | 4 | 6.67% |
 
-**Kết luận phù hợp:** có ít nhất **3 máy chủ đã xác nhận phơi nhiễm** theo tiêu chí KRI; **4 máy chưa đủ dữ liệu**. Không được ghi “57/60 không có rủi ro” hay “KRI chính xác 5% trên mọi trường hợp” khi chưa xác minh bốn máy.
+**Appropriate conclusion:** at least **3 servers have confirmed exposure** per KRI criteria; **4 servers have insufficient data**. Do not state "57/60 have no risk" or "KRI is exactly 5% across all cases" before verifying the four servers.
 
-### 25.2. Đặt thử ngưỡng và phản ứng
+### 25.2. Trial Thresholds and Response
 
-Giả định risk owner phê duyệt:
+Suppose the risk owner approves:
 
-- **Mất log trên bất kỳ critical asset**: phải được đội logging và SOC nhận để xác minh, có hạn xử lý.
-- **Mất log vượt thời hạn rủi ro chấp nhận:** escalation tới cấp quản lý rủi ro.
-- **Unknown do nguồn lỗi kéo dài:** tạo task chất lượng dữ liệu với mức ưu tiên phù hợp; nếu có dấu hiệu mất giám sát nghiêm trọng, kích hoạt quy trình bảo mật theo thực tế.
+- **Log loss on any critical asset:** must be acknowledged by the logging team and SOC for verification, with a remediation deadline.
+- **Log loss exceeding accepted risk duration:** escalation to risk management.
+- **Unknown due to prolonged source failure:** create a data-quality task with appropriate priority; if there are signs of severe monitoring loss, trigger security procedures according to actual conditions.
 
-Đây chỉ là **ví dụ thiết kế**, không phải ngưỡng bắt buộc. Cảnh báo có thể chỉ phản ánh collector ngừng hoạt động nhưng chưa chứng minh có tấn công; tuy nhiên cần xem xét khả năng phát hiện và điều tra bị ảnh hưởng.
+This is only a **design example**, not a mandatory threshold. An alert may merely reflect a stopped collector without proving an attack; however, the impact on detection and investigation capabilities must be assessed.
 
-### 25.3. Sau khắc phục
+### 25.3. Post-Remediation
 
-Ngày hôm sau, hai máy missing đã được sửa và một máy có bản ghi log liên tục, nhưng trên snapshot mới phát hiện thêm năm máy vừa được triển khai, chưa có health status. Khi đó:
+The next day, two missing servers are fixed and one server has continuous log records, but a new snapshot discovers five newly deployed servers lacking health status. In that case:
 
-- Không nên báo “KRI giảm mạnh nên rủi ro đã hết” mà không cập nhật population.
-- Cần xác nhận 60 máy cũ có còn active và năm máy mới có thuộc scope không.
-- Phải kiểm tra lại **tuổi phơi nhiễm**, loại sự kiện log bắt buộc và các khoảng mất giám sát.
-- Phải ghi cả **metric version, population version, kiểm soát được sửa và evidence**.
+- Do not report "KRI dropped sharply so risk is gone" without updating the population.
+- Confirm whether the original 60 servers remain active and whether the five new servers are in scope.
+- Re-check **exposure age**, required log event types, and monitoring gap intervals.
+- Record **metric version, population version, fixed controls, and evidence**.
 
-**Assurance finding mẫu:** “Quy trình tích hợp nguồn log cho máy chủ mới không bảo đảm có trạng thái giám sát trước khi máy được khai thác production.” Phương án khắc phục có thể gồm gate trong pipeline triển khai, kiểm tra đăng ký asset, và cảnh báo khi host mới không xuất hiện ở telemetry trong ngưỡng. Test lại phải chứng minh gate/alert hoạt động, không chỉ xác nhận năm máy đã gửi log.
+**Example assurance finding:** "The log source onboarding process for new servers does not ensure monitoring status is established before servers enter production." Remediation may include a deployment pipeline gate, asset registration check, and an alert when a new host fails to appear in telemetry within the threshold. Retesting must prove the gate/alert works, not merely confirm that the five servers started sending logs.
 
-## 26. Bài thực hành: thiết kế bộ KRI bảo mật cho dịch vụ học trực tuyến
+## 26. Hands-on Exercise: Designing a Security KRI Suite for an Online Learning Service
 
-Một nền tảng học tập giả định có các thành phần: IAM của quản trị viên, API public, cơ sở dữ liệu học viên, dịch vụ thanh toán, hệ thống log/SIEM, backup và hai SaaS hỗ trợ vận hành. Chủ nghiệp vụ xác định dịch vụ thanh toán và dữ liệu học viên là quan trọng. Một đợt đánh giá trước đã phát hiện asset inventory chưa bao phủ đầy đủ workload cloud mới.
+A hypothetical learning platform includes: administrator IAM, public API, student database, payment service, logging/SIEM system, backups, and two operational SaaS tools. The business owner identifies the payment service and student data as critical. A prior assessment found that the asset inventory did not fully cover new cloud workloads.
 
-Yêu cầu:
+Requirements:
 
-1. Viết **ba risk scenario** có nguyên nhân, sự kiện bất lợi, tài sản và hậu quả: privileged access, dữ liệu học viên/đối tác, và khả năng phục hồi.
-2. Đề xuất **một leading KRI và một lagging/near-real-time metric** hỗ trợ mỗi scenario; giải thích tại sao liên quan rủi ro.
-3. Với **mỗi KRI**, ghi ID, owner, population, numerator, denominator hoặc đơn vị đo, data source, thời kỳ, direction và limitations.
-4. Đặt **ngưỡng giả định** gắn mức chịu đựng rủi ro nội bộ; nêu loại quyết định và người có quyền phê duyệt, không dùng ngưỡng như yêu cầu pháp lý chung.
-5. Thiết kế **ít nhất hai data-quality checks** cho mỗi KRI và cách báo `unknown` khi nguồn không đáng tin.
-6. Xây một bảng gồm `current value, previous value, count, population, unknown, threshold, trend, owner, action, due date`.
-7. Chọn một KRI về lỗ hổng hoặc logging, tính bằng dữ liệu giả định: 12 assets có phơi nhiễm đã xác nhận, 240 assets eligible, 15 assets unknown. Nêu tỷ lệ đã xác nhận và phần chưa biết, không tự suy ra mọi asset còn lại đạt nếu chưa kiểm tra.
-8. Chứng minh một trường hợp KRI **giảm nhưng rủi ro không giảm** do thay đổi mẫu số, source hoặc ngoại lệ; đề xuất cách phát hiện gaming.
-9. Thiết kế hai test: **tín hiệu thực vượt threshold** và **collector mất dữ liệu**; nêu kết quả dashboard, cảnh báo và escalation kỳ vọng.
-10. Viết một assurance finding giả định khi dữ liệu thiếu làm KRI không thể dùng để kết luận và đề xuất owner, hành động khắc phục, retest.
-11. Chuẩn bị gói evidence gồm risk context, metric definition, query version, source snapshot, reviewer, threshold approval, hành động và lịch sử kết quả.
+1. Write **three risk scenarios** containing cause, adverse event, asset, and consequence: privileged access, student/partner data, and resilience.
+2. Propose **one leading KRI and one lagging/near-real-time metric** supporting each scenario; explain their relevance to risk.
+3. For **each KRI**, record ID, owner, population, numerator, denominator or unit, data source, period, direction, and limitations.
+4. Set **hypothetical thresholds** tied to internal risk tolerance; state decision type and approval authority, without treating thresholds as universal legal requirements.
+5. Design **at least two data-quality checks** per KRI and how to report `unknown` when sources are unreliable.
+6. Build a table containing `current value, previous value, count, population, unknown, threshold, trend, owner, action, due date`.
+7. Choose one KRI for vulnerabilities or logging and calculate with hypothetical data: 12 assets with confirmed exposure, 240 eligible assets, 15 unknown assets. State the confirmed rate and unknown portion without assuming remaining assets pass before verification.
+8. Demonstrate a case where a KRI **decreases while risk does not decrease** due to changes in denominator, sources, or exceptions; propose how to detect gaming.
+9. Design two tests: **real signal breaching threshold** and **collector data loss**; state expected dashboard results, alerts, and escalations.
+10. Write a hypothetical assurance finding when missing data renders a KRI inconclusive, proposing owner, remediation, and retest.
+11. Prepare an evidence package including risk context, metric definition, query version, source snapshot, reviewer, threshold approval, actions, and result history.
 
-**Gợi ý tính toán:** với dữ liệu câu 7, tỷ lệ phơi nhiễm đã xác nhận là `12/240 = 5%`; tỷ lệ chưa xác định là `15/240 = 6,25%`. Nếu 15 trường hợp unknown đều có phơi nhiễm, tỷ lệ có thể là `27/240 = 11,25%` trong giả định đơn giản; không nên gọi đó là khoảng tin cậy thống kê.
+**Calculation hint:** with the data in question 7, the confirmed exposure rate is `12/240 = 5%`; the undetermined rate is `15/240 = 6.25%`. If all 15 unknown cases are exposed, the rate could be `27/240 = 11.25%` under a simple assumption; do not call this a statistical confidence interval.
 
-**Tiêu chí đạt:** mỗi KRI có thể tái tính từ nguồn xác định, giải thích rõ quan hệ với rủi ro, nêu được điểm mù, không đánh đồng KPI/KCI với KRI, có owner và quyết định khi vượt ngưỡng, và có bằng chứng để một reviewer độc lập kiểm tra lại.
+**Pass criteria:** each KRI can be recalculated from defined sources, clearly explains its relationship to risk, identifies blind spots, does not conflate KPI/KCI with KRI, has an owner and decision upon threshold breach, and has evidence allowing an independent reviewer to re-verify.
 
-## 27. Ghi nhớ
+## 27. Key Takeaways
 
-KRI giúp tổ chức **nhận biết biến động phơi nhiễm và quyết định hành động trước hoặc sau khi rủi ro hiện thực hóa**. Chất lượng KRI phụ thuộc vào cách liên kết với kịch bản rủi ro, định nghĩa population, nguồn và thời gian, ngưỡng được phê duyệt, data quality, khả năng diễn giải và quy trình xử lý.
+KRIs help organizations **recognize changes in exposure and decide on actions before or after risk materializes**. KRI quality depends on linkage to risk scenarios, population definitions, sources and timing, approved thresholds, data quality, interpretability, and response processes.
 
-Chuỗi triển khai:
+Implementation chain:
 
-**Risk scenario → risk appetite/tolerance → KRI specification → data lineage + data-quality checks → threshold/trend → owner và escalation → khắc phục → retest + assurance evidence.**
+**Risk scenario → risk appetite/tolerance → KRI specification → data lineage + data-quality checks → threshold/trend → owner and escalation → remediation → retest + assurance evidence.**
 
-Trong **SECURITY_SECURITY_ASSURANCE**, một dashboard KRI chỉ có giá trị assurance khi người khác có thể **truy lại vì sao chỉ số này quan trọng, tính lại con số, nhìn thấy dữ liệu thiếu, hiểu điều kiện phản ứng và xác minh kết quả cải tiến**. Con số thấp không tự chứng minh an toàn; con số cao không tự xác nhận có incident. KRI là **tín hiệu ra quyết định có giới hạn**, không phải sự thay thế cho đánh giá rủi ro, kiểm thử kiểm soát hoặc điều tra sự cố.
+In **SECURITY_SECURITY_ASSURANCE**, a KRI dashboard has assurance value only when others can **trace why the indicator matters, recalculate the numbers, see missing data, understand response conditions, and verify improvement outcomes**. A low number does not prove safety on its own; a high number does not confirm an incident on its own. KRIs are **bounded decision-making signals**, not a substitute for risk assessment, control testing, or incident investigation.

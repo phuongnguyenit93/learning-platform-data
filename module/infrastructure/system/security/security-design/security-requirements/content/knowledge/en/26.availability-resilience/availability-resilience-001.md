@@ -1,354 +1,354 @@
-# Availability requirement — Đặc tả yêu cầu tính sẵn sàng
+# Availability requirement — Specifying availability requirements
 
-## 1. Mục tiêu và vị trí trong yêu cầu bảo mật
+## 1. Objective and role in security requirements
 
-**Availability requirement** là yêu cầu mô tả một năng lực của hệ thống phải tiếp tục phục vụ ai, trong điều kiện nào, với chất lượng tối thiểu ra sao và trong bao lâu khi có lỗi hoặc hành vi gây gián đoạn. Yêu cầu tốt phải có cách đo và tiêu chí chấp nhận, thay vì chỉ viết “hệ thống luôn sẵn sàng” hoặc “có tính sẵn sàng cao”.
+An **availability requirement** describes which system capability must continue serving whom, under what conditions, at what minimum quality, and for how long when faults or disruptive behavior occur. A good requirement must include a measurement method and acceptance criteria, rather than simply stating "the system is always available" or "has high availability."
 
-Trong môn đặc tả yêu cầu bảo mật, tính sẵn sàng bảo vệ khả năng sử dụng dịch vụ của chủ thể hợp lệ. Mối đe dọa có thể là lưu lượng gây cạn tài nguyên, thao tác tốn chi phí của một tài khoản đã xác thực, phá hoại dữ liệu, vô hiệu hóa dịch vụ định danh hoặc làm mất khả năng vận hành. Lỗi phần mềm, lỗi hạ tầng và thay đổi cấu hình cũng cần được đưa vào điều kiện kiểm chứng khi chúng gây cùng một hậu quả nghiệp vụ.
+In security requirements specification, availability protects the ability of legitimate principals to use the service. Threats may include resource-exhausting traffic, expensive operations from an authenticated account, data destruction, disabling an identity service, or disrupting operational capability. Software defects, infrastructure failures, and configuration changes must also be included in verification conditions when they produce the same business impact.
 
-Bài học này tập trung vào cách chuyển mục tiêu an toàn thông tin và mô hình đe dọa thành yêu cầu về tính sẵn sàng có thể đo, truy vết và kiểm thử. Sau khi học, người đọc có thể:
+This lesson focuses on translating information security objectives and threat models into measurable, traceable, and testable availability requirements. After studying this lesson, the reader can:
 
-- Xác định hành trình nghiệp vụ, người dùng và tài nguyên cần được bảo vệ.
-- Viết chỉ số đo, mục tiêu dịch vụ, phạm vi lỗi và ngân sách lỗi rõ ràng.
-- Đặc tả hành vi khi quá tải, khi phụ thuộc hỏng và khi phải phục hồi.
-- Liên kết yêu cầu với rủi ro, quyết định kiến trúc và bằng chứng nghiệm thu.
+- Identify the business journeys, users, and resources that must be protected.
+- Write clear metrics, service objectives, failure scopes, and error budgets.
+- Specify behavior under overload, dependency failure, and recovery.
+- Link requirements to risks, architectural decisions, and acceptance evidence.
 
-Các ngưỡng trong bài là **số liệu minh họa cho một hệ thống giả định**. Chúng cần được hiệu chỉnh theo tác động nghiệp vụ, khả năng vận hành, kinh phí và kết quả kiểm thử của hệ thống thực tế.
+The thresholds in this lesson are **illustrative figures for a hypothetical system**. They must be calibrated according to business impact, operational capability, budget, and test results of the actual system.
 
-## 2. Phân biệt các khái niệm trước khi đặt con số
+## 2. Distinguishing concepts before setting numbers
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Example |
 |---|---|---|
-| Availability — tính sẵn sàng | Người dùng hợp lệ có sử dụng được năng lực cần thiết tại thời điểm cần không? | Người mua có tạo được đơn trong thời hạn cho phép không? |
-| Reliability — độ tin cậy | Hệ thống có thực hiện đúng chức năng một cách ổn định trong điều kiện và khoảng thời gian xác định không? | Đơn đã được xác nhận không bị mất hoặc xử lý sai khi chạy lâu dài. |
-| Resilience — khả năng chống chịu và phục hồi | Hệ thống duy trì hoặc khôi phục chức năng thế nào khi gặp gián đoạn? | Khi một tiến trình chết, phần còn lại tiếp tục phục vụ và năng lực được khôi phục. |
-| SLI — chỉ số mức dịch vụ | Đo trải nghiệm dịch vụ bằng đại lượng nào? | Tỷ lệ yêu cầu tạo đơn hợp lệ được xác nhận đúng trong hai giây. |
-| SLO — mục tiêu mức dịch vụ | Chỉ số phải đạt ngưỡng nào trong cửa sổ nào? | SLI đạt ít nhất 99,9% trong mỗi cửa sổ trượt 30 ngày. |
-| SLA — thỏa thuận mức dịch vụ | Các bên cam kết gì và xử lý thế nào khi vi phạm? | Thỏa thuận với khách hàng quy định cách đo, ngoại lệ và cơ chế bồi hoàn. |
-| RTO — mục tiêu thời gian phục hồi | Cho phép mất bao lâu để khôi phục năng lực sau gián đoạn được xác định? | Khôi phục tạo đơn trong 60 phút kể từ lúc chức năng mất khả dụng. |
-| RPO — mục tiêu điểm phục hồi | Chấp nhận mất dữ liệu mới nhất tới mức nào? | Sau sự cố thuộc phạm vi đã thỏa thuận, điểm dữ liệu phục hồi không cũ hơn năm phút trước sự cố. |
+| Availability | Can legitimate users use the required capability when needed? | Can a buyer create an order within the allowed time limit? |
+| Reliability | Does the system perform its functions correctly and consistently under stated conditions and over a specified period? | Confirmed orders are not lost or misprocessed during sustained operation. |
+| Resilience | How does the system maintain or restore functionality during disruption? | When one process terminates, the remaining processes continue serving and capacity is restored. |
+| SLI — Service Level Indicator | Which metric measures the service experience? | The proportion of valid order creation requests correctly confirmed within two seconds. |
+| SLO — Service Level Objective | What threshold must the metric meet over which window? | The SLI reaches at least 99.9% in each rolling 30-day window. |
+| SLA — Service Level Agreement | What do the parties commit to, and how are violations handled? | An agreement with customers specifying measurement methods, exclusions, and compensation mechanisms. |
+| RTO — Recovery Time Objective | How long is allowed to restore the capability after a defined disruption? | Restore order creation within 60 minutes from the moment the capability becomes unavailable. |
+| RPO — Recovery Point Objective | How much recent data loss is acceptable? | After an incident within the agreed scope, the recovered data point is no older than five minutes before the incident. |
 
-Một dịch vụ có tiến trình đang chạy vẫn có thể không khả dụng nếu mọi thao tác đều timeout, kiểm tra quyền bị treo hoặc phản hồi trả về dữ liệu sai. Ngược lại, việc từ chối một yêu cầu không có quyền có thể là hành vi đúng; yêu cầu ấy không đương nhiên thuộc mẫu số trải nghiệm của người dùng hợp lệ.
+A service with running processes can still be unavailable if every operation times out, authorization checks hang, or responses return incorrect data. Conversely, rejecting an unauthorized request may be the correct behavior; such a request does not automatically belong in the denominator of legitimate user experience.
 
-Tỷ lệ sẵn sàng cao cũng không bảo đảm không có gián đoạn kéo dài. Cùng một lượng lỗi có thể tập trung vào một sự cố nghiêm trọng hoặc rải đều trong tháng. Vì vậy, cần bổ sung ràng buộc về thời gian gián đoạn liên tục, thời gian phát hiện hoặc phục hồi khi tác động nghiệp vụ đòi hỏi.
+A high availability percentage also does not guarantee the absence of prolonged outages. The same amount of error budget can be concentrated in a single severe incident or spread across the month. Therefore, constraints on continuous outage duration, detection time, or recovery time must be added when required by business impact.
 
-## 3. Bắt đầu từ tác động nghiệp vụ và mô hình đe dọa
+## 3. Starting from business impact and threat modeling
 
-Giả sử một cổng đặt hàng B2B có các chức năng đăng nhập, xem danh mục, tạo đơn và xuất báo cáo. Tạo đơn là năng lực trọng yếu; xuất báo cáo có thể trì hoãn. Người dùng được phân theo tổ chức thuê dịch vụ, gọi là tenant.
+Suppose a B2B ordering portal provides login, catalog browsing, order creation, and report export functions. Order creation is a critical capability; report export can be delayed. Users are grouped by subscribing organizations, called tenants.
 
-Không nên gán một mục tiêu chung cho mọi endpoint chỉ vì chúng nằm trên cùng một máy chủ. Cần xác định riêng hành trình nào bị gián đoạn, ai bị ảnh hưởng và thiệt hại tăng theo thời gian ra sao.
+You should not assign a single generic target to every endpoint just because they share the same server. You must determine separately which journey is disrupted, who is affected, and how damage grows over time.
 
-| Tình huống rủi ro | Tác động cần hạn chế | Hướng chuyển thành yêu cầu |
+| Risk scenario | Impact to limit | Direction for turning into a requirement |
 |---|---|---|
-| Một tài khoản xuất nhiều báo cáo nặng | Hết CPU hoặc kết nối cơ sở dữ liệu, người khác không tạo đơn được | Giới hạn công việc tốn chi phí và cô lập tài nguyên giữa báo cáo với giao dịch trọng yếu. |
-| Một tenant gửi lưu lượng lớn | Tenant khác bị timeout dù vẫn dùng trong hạn mức | Đặt hạn mức có phạm vi và kiểm thử khả năng phục vụ tenant không gây quá tải. |
-| Dịch vụ định danh không phản hồi | Không đăng nhập mới được hoặc toàn bộ giao dịch bị treo | Giới hạn thời gian chờ; quy định riêng đăng nhập mới và phiên đang hợp lệ. |
-| Một tiến trình ứng dụng bị dừng đột ngột | Yêu cầu đang xử lý thất bại, có nguy cơ gửi lại và tạo đơn trùng | Giới hạn gián đoạn và đặc tả kết quả khi retry bằng cùng khóa idempotency. |
-| Lưu lượng từ ngoài vượt khả năng hệ thống | Cạn tài nguyên tại biên hoặc bên trong dịch vụ | Xác định biên lưu lượng được cam kết, hành vi từ chối và năng lực cần duy trì. |
-| Tài khoản quản trị bị chiếm dụng và xóa dữ liệu | Dịch vụ ngừng hoạt động, không còn trạng thái đáng tin cậy | Quy định bảo vệ bản phục hồi, phân quyền thao tác và diễn tập khôi phục an toàn. |
+| One account exports many heavy reports | Exhausts CPU or database connections, preventing others from creating orders | Limit expensive jobs and isolate resources between reporting and critical transactions. |
+| One tenant sends high traffic volume | Other tenants time out even while staying within their limits | Set scoped quotas and test the ability to serve non-overloading tenants. |
+| Identity service does not respond | New logins fail or all transactions hang | Bound wait times; specify separate rules for new logins and existing valid sessions. |
+| An application process terminates abruptly | In-flight requests fail, risking retries and duplicate orders | Bound disruption and specify outcomes when retrying with the same idempotency key. |
+| External traffic exceeds system capacity | Resource exhaustion at the edge or inside the service | Define committed traffic boundaries, rejection behavior, and capacity to maintain. |
+| Admin account is compromised and deletes data | Service stops operating with no trustworthy state remaining | Require recovery-copy protection, separation of duties for operations, and secure recovery drills. |
 
-Chuỗi truy vết nên có dạng:
+The traceability chain should follow the form:
 
-> Tài sản và tác động → kịch bản đe dọa → yêu cầu → quyết định kiến trúc → ca kiểm thử → bằng chứng.
+> Assets and impact → threat scenarios → requirements → architectural decisions → test cases → evidence.
 
-Ví dụ: rủi ro một tenant chiếm hết tài nguyên dẫn tới yêu cầu duy trì tạo đơn cho tenant khác trong một kịch bản tải xác định. Quyết định kiến trúc có thể gồm hàng đợi, hạn ngạch hoặc phân vùng tài nguyên. Bằng chứng phải chứng minh kết quả phục vụ, không chỉ chứng minh đã bật một cấu hình giới hạn tốc độ.
+For example, the risk of one tenant exhausting all resources leads to a requirement to maintain order creation for other tenants under a defined load scenario. Architectural decisions may include queues, quotas, or resource partitioning. Evidence must prove the serving outcome, not merely prove that a rate-limit configuration was enabled.
 
-## 4. Những thành phần bắt buộc phải làm rõ
+## 4. Mandatory elements to clarify
 
-Một câu yêu cầu có thể ngắn, nhưng đặc tả đi kèm phải trả lời đầy đủ các điểm sau.
+A requirement statement may be short, but the accompanying specification must fully answer the following points.
 
-| Thành phần | Nội dung cần xác định |
+| Element | Content to specify |
 |---|---|
-| Mã và chủ sở hữu | Mã ổn định, người chịu trách nhiệm nghiệp vụ, vận hành và chấp nhận rủi ro. |
-| Năng lực được bảo vệ | Hành trình hoặc thao tác cụ thể; ranh giới đầu cuối của phép đo. |
-| Người dùng và phạm vi | Tenant, nhóm người dùng, khu vực hoặc kênh truy cập nằm trong cam kết. |
-| Điều kiện hợp lệ | Dữ liệu đầu vào, quyền truy cập, trạng thái phiên và hạn mức đã công bố. |
-| Điều kiện tải | Tốc độ, mức đồng thời, tỷ lệ thao tác, kích thước dữ liệu và phân bố tenant. |
-| Điều kiện gián đoạn | Lỗi đơn, lỗi phụ thuộc, kiểu quá tải hoặc kịch bản tấn công được xét. |
-| Chỉ số và ngưỡng | Tử số, mẫu số, thời hạn phản hồi, mục tiêu và cửa sổ đo. |
-| Hành vi suy giảm | Chức năng nào được trì hoãn hoặc từ chối; chức năng nào phải duy trì. |
-| Ràng buộc bảo mật | Xác thực, phân quyền, tính toàn vẹn, logging và bí mật dữ liệu cần giữ. |
-| Nguồn bằng chứng | Điểm đo, log, bộ đếm, truy vấn tính toán và cách phát hiện mất dữ liệu đo. |
-| Tiêu chí chấp nhận | Kịch bản kiểm thử, ngưỡng đạt, môi trường và người xác nhận kết quả. |
-| Phụ thuộc và ngoại lệ | Phụ thuộc quan trọng, giới hạn trách nhiệm và điều kiện loại trừ minh bạch. |
+| ID and owner | Stable identifier, business owner, operational owner, and risk acceptor. |
+| Protected capability | Specific journey or operation; end-to-end measurement boundary. |
+| Users and scope | Tenants, user groups, regions, or access channels covered by the commitment. |
+| Eligibility conditions | Input data, access permissions, session state, and published quotas. |
+| Load conditions | Rate, concurrency, operation mix, data size, and tenant distribution. |
+| Disruption conditions | Single faults, dependency faults, overload patterns, or attack scenarios considered. |
+| Metrics and thresholds | Numerator, denominator, response deadline, target, and measurement window. |
+| Degraded behavior | Which functions are delayed or rejected; which functions must be maintained. |
+| Security constraints | Authentication, authorization, integrity, logging, and data confidentiality to preserve. |
+| Evidence sources | Measurement points, logs, counters, calculation queries, and telemetry-loss detection. |
+| Acceptance criteria | Test scenarios, passing thresholds, environment, and result sign-off authority. |
+| Dependencies and exclusions | Critical dependencies, responsibility boundaries, and transparent exclusion conditions. |
 
-Mẫu câu có thể dùng:
+A template statement you can use:
 
-> Đối với [năng lực] phục vụ [nhóm người dùng], trong [điều kiện tải và lỗi], hệ thống phải đạt [chỉ số, ngưỡng, cửa sổ]; khi không thể đáp ứng phải [hành vi suy giảm], đồng thời duy trì [ràng buộc bảo mật]. Kết quả được kiểm chứng bằng [phép đo và kịch bản].
+> For [capability] serving [user group], under [load and fault conditions], the system must achieve [metric, threshold, window]; when unable to satisfy this, it must [degraded behavior] while maintaining [security constraints]. Compliance is verified by [measurements and scenarios].
 
-“Có hai máy chủ”, “dùng nhiều vùng” hoặc “có autoscaling” mô tả giải pháp. Chúng chỉ trở thành yêu cầu thiết kế bắt buộc khi có lý do riêng. Yêu cầu về kết quả phục vụ vẫn cần tồn tại để đánh giá giải pháp đó có hiệu quả hay không.
+"Having two servers," "using multiple regions," or "having autoscaling" describes a solution. They only become mandatory design requirements when there is a specific reason. Service-outcome requirements still need to exist to evaluate whether that solution is effective.
 
-## 5. Định nghĩa SLI theo trải nghiệm thực tế
+## 5. Defining SLIs around real experience
 
-### 5.1. Chọn đơn vị đo và ranh giới
+### 5.1. Choosing measurement units and boundaries
 
-Với tạo đơn, có thể định nghĩa một sự kiện đủ điều kiện là một lần gửi yêu cầu qua cổng vào được quản lý, có quyền tạo đơn, dữ liệu đúng và nằm trong hạn mức sử dụng đã cam kết.
+For order creation, an eligible event can be defined as a request submitted through the managed ingress with permission to create orders, valid data, and usage within the committed quota.
 
-Một sự kiện tốt phải đáp ứng đồng thời:
+A good event must simultaneously satisfy:
 
-1. Hệ thống trả kết quả xác nhận trong không quá hai giây, tính từ khi cổng vào nhận yêu cầu tới khi cổng vào phát xong phản hồi.
-2. Đơn được ghi nhận bền vững theo cam kết của hệ thống trước khi xác nhận thành công.
-3. Đơn gắn đúng tenant, đúng chủ thể và không bị nhân đôi khi người dùng gửi lại cùng khóa idempotency trong thời hạn hỗ trợ.
-4. Các kiểm soát xác thực và phân quyền bắt buộc đã được thực thi.
+1. The system returns a confirmation result within at most two seconds, measured from when the ingress receives the request until the ingress finishes sending the response.
+2. The order is durably persisted according to the system commitment before confirming success.
+3. The order is bound to the correct tenant and principal, and is not duplicated when the user resends with the same idempotency key within the supported window.
+4. Mandatory authentication and authorization controls have been enforced.
 
-Ranh giới trên chưa bao gồm toàn bộ đường truyền tới thiết bị người dùng. Nếu cam kết bao gồm trải nghiệm từ một khu vực truy cập, cần thêm phép đo bên ngoài từ khu vực đó và ghi rõ giới hạn của phép đo.
+The boundary above does not include the entire network path to the user's device. If the commitment covers experience from a specific access region, external measurements from that region must be added and the measurement limits explicitly documented.
 
-Trạng thái HTTP thành công chỉ là một tín hiệu. Phản hồi thành công nhưng đơn không tồn tại, thuộc sai tenant hoặc bị tạo trùng phải được coi là lỗi khi đánh giá tính đúng của hành trình. Việc đối soát tính đúng có thể đến muộn hơn phép đo độ trễ; quy tắc cập nhật kết quả SLI cần được xác định trước.
+An HTTP success status is only one signal. A success response where the order does not exist, belongs to the wrong tenant, or was duplicated must be counted as a failure when evaluating journey correctness. Correctness reconciliation may arrive later than latency measurements; the rule for updating SLI results must be defined upfront.
 
-### 5.2. Công thức theo sự kiện
-
-~~~text
-SLI = số sự kiện tốt / tổng số sự kiện đủ điều kiện
-
-Sự kiện tốt = đúng chức năng
-              AND đúng kiểm soát bảo mật
-              AND hoàn thành trong thời hạn
-~~~
-
-Ví dụ một cửa sổ có 2.000.000 sự kiện đủ điều kiện và 1.998.400 sự kiện tốt:
+### 5.2. Event-based formula
 
 ~~~text
-SLI = 1.998.400 / 2.000.000 = 99,92%
+SLI = number of good events / total number of eligible events
+
+Good event = functionally correct
+             AND security controls enforced
+             AND completed within the deadline
 ~~~
 
-Với mục tiêu 99,9%, cửa sổ này đạt yêu cầu về tỷ lệ. Tuy nhiên, vẫn phải kiểm tra các ràng buộc bổ sung như thời gian gián đoạn liên tục hoặc tác động riêng lên một tenant.
-
-Một yêu cầu retry cần có quy tắc đếm nhất quán. Nếu đơn vị đo là từng lần thử thì mỗi lần thử hợp lệ đều được tính. Nếu đo theo giao dịch nghiệp vụ duy nhất thì phải có định danh và quy tắc gộp. Không được thay đổi cách gộp sau sự cố để làm chỉ số đẹp hơn.
-
-### 5.3. Không để cách phân loại che mất lỗi
-
-- Yêu cầu không có quyền hoặc dữ liệu sai theo hợp đồng API có thể được loại khỏi SLI nghiệp vụ, nhưng vẫn cần quan sát để phát hiện tấn công và lỗi tích hợp.
-- Yêu cầu hợp lệ nằm trong hạn mức mà nhận mã từ chối do hệ thống cạn tài nguyên phải được tính là lỗi phục vụ.
-- Không được loại yêu cầu chỉ vì chúng đã timeout trước khi tới ứng dụng. Bộ đếm cần quan sát được tại biên đã chọn.
-- Khi dịch vụ xác thực lỗi, không thể kết luận mọi yêu cầu bị từ chối đều là “người dùng không hợp lệ”. Cần dữ liệu kiểm thử có danh tính biết trước và phương pháp đối soát lỗi xác thực.
-- Lưu lượng tấn công nằm ngoài mẫu số trải nghiệm người dùng hợp lệ vẫn phải được ghi nhận trong chỉ số tấn công và tác động lên hạ tầng.
-- Khoảng mất telemetry phải được thể hiện là thiếu bằng chứng, kèm cách xử lý đã thống nhất; không mặc nhiên tính là hoạt động tốt.
-
-Đánh giá theo tenant hoặc khu vực khi tác động có thể không đồng đều. Chỉ số tổng hợp 99,9% có thể che việc một tenant nhỏ mất toàn bộ khả năng sử dụng dịch vụ.
-
-### 5.4. Khi nào dùng chỉ số theo thời gian?
-
-Với chức năng được kiểm tra định kỳ, có thể dùng:
+For example, in a window with 2,000,000 eligible events and 1,998,400 good events:
 
 ~~~text
-Availability theo thời gian
-  = thời gian được xác nhận khả dụng / thời gian nằm trong phạm vi đo
+SLI = 1,998,400 / 2,000,000 = 99.92%
 ~~~
 
-Phải mô tả tần suất probe, nơi chạy probe, thao tác được kiểm tra, điều kiện xác nhận lỗi và quy tắc suy ra thời điểm bắt đầu, kết thúc gián đoạn. Probe chỉ kiểm tra trang chủ không chứng minh thao tác tạo đơn hoạt động.
+With a 99.9% target, this window meets the ratio requirement. However, additional constraints such as continuous outage duration or isolated impact on a single tenant must still be checked.
 
-Nhiều sự cố chồng lấn trong cùng một khoảng thời gian không được cộng thành nhiều lần thời gian ngừng phục vụ của cùng một phạm vi. Đồng thời, probe thưa có thể bỏ sót gián đoạn ngắn; độ chính xác phép đo phải phù hợp với ngưỡng cần chứng minh.
+Retried requests require a consistent counting rule. If the measurement unit is individual attempts, every valid attempt is counted. If measured per unique business transaction, an identifier and aggregation rule must be defined. The aggregation rule must not be changed after an incident to make metrics look better.
 
-Không quy đổi trực tiếp tỷ lệ lỗi theo sự kiện thành số phút downtime nếu chưa có giả định về phân bố lưu lượng. Hai cách đo trả lời những câu hỏi khác nhau.
+### 5.3. Do not let classification hide failures
 
-## 6. Đặt mục tiêu và ngân sách lỗi
+- Unauthorized requests or requests violating the API contract may be excluded from the business SLI, but must still be observed to detect attacks and integration bugs.
+- Valid requests within quota that receive rejection codes due to system resource exhaustion must be counted as serving failures.
+- Requests must not be excluded simply because they timed out before reaching the application. Counters must be observable at the chosen boundary.
+- When the authentication service fails, you cannot conclude that every rejected request is an "invalid user." Test data with known identities and a method to reconcile authentication failures are required.
+- Attack traffic outside the denominator of legitimate user experience must still be recorded in attack metrics and infrastructure impact metrics.
+- Telemetry gaps must be represented as missing evidence, along with an agreed handling rule; they must not be assumed by default to be healthy operation.
 
-Với SLO tính theo thời gian, trong một cửa sổ cố định 30 ngày, nếu toàn bộ thời gian đều thuộc phạm vi cam kết:
+Evaluate per tenant or per region when impact may be uneven. An aggregate 99.9% metric can conceal a small tenant losing complete service availability.
 
-| Mục tiêu | Tỷ lệ thời gian lỗi tối đa | Thời gian lỗi tối đa trong 30 ngày |
+### 5.4. When to use time-based metrics
+
+For periodically probed functions, you can use:
+
+~~~text
+Time-based availability
+  = time confirmed available / time within measurement scope
+~~~
+
+You must specify probe frequency, probe origin, checked operation, failure confirmation criteria, and rules for inferring outage start and end times. Probing only the homepage does not prove that order creation works.
+
+Multiple overlapping incidents during the same period must not be summed into multiple outage durations for the same scope. At the same time, sparse probes can miss brief outages; measurement precision must match the threshold being proven.
+
+Do not directly convert an event-based error rate into downtime minutes without assumptions about traffic distribution. The two measurement approaches answer different questions.
+
+## 6. Setting targets and error budgets
+
+For time-based SLOs, in a fixed 30-day window, assuming the entire period is within commitment scope:
+
+| Target | Maximum error time ratio | Maximum error time in 30 days |
 |---|---:|---:|
-| 99,9% | 0,1% | 43 phút 12 giây |
-| 99,95% | 0,05% | 21 phút 36 giây |
-| 99,99% | 0,01% | 4 phút 19,2 giây |
+| 99.9% | 0.1% | 43 minutes 12 seconds |
+| 99.95% | 0.05% | 21 minutes 36 seconds |
+| 99.99% | 0.01% | 4 minutes 19.2 seconds |
 
-Với SLO theo sự kiện, ngân sách lỗi được tính bằng số sự kiện:
+For event-based SLOs, the error budget is calculated in events:
 
 ~~~text
-Ngân sách lỗi = (1 - SLO) × số sự kiện đủ điều kiện
+Error budget = (1 - SLO) × number of eligible events
 ~~~
 
-Trong ví dụ 2.000.000 sự kiện, mục tiêu 99,9% cho phép tối đa 2.000 sự kiện không tốt. Có 1.600 sự kiện không tốt nghĩa là đã dùng 80% ngân sách của cửa sổ ấy. Với cửa sổ trượt, tổng sự kiện và các sự kiện lỗi thay đổi khi dữ liệu đi vào hoặc ra khỏi cửa sổ; đây không phải một hạn mức cố định tồn tại mãi.
+In the 2,000,000-event example, a 99.9% target allows at most 2,000 bad events. Having 1,600 bad events means 80% of that window's budget has been consumed. With a rolling window, both total events and error events change as data enters and leaves the window; this is not a permanently fixed quota.
 
-Cần thống nhất thêm:
+Additional agreements required:
 
-- Dùng tháng lịch hay cửa sổ trượt; mốc thời gian và múi giờ tính toán.
-- Bảo trì có được tính là gián đoạn hay không. Nếu có loại trừ thì phải chỉ rõ khoảng, cách thông báo và tác động; vẫn nên quan sát trải nghiệm tổng thể.
-- Mục tiêu riêng cho chức năng trọng yếu hoặc nhóm khách hàng có yêu cầu khác nhau.
-- Ngưỡng cảnh báo khi ngân sách bị tiêu thụ nhanh và ai phải xử lý.
-- Quyết định vận hành khi ngân sách gần hết, chẳng hạn ưu tiên sửa lỗi hoặc hoãn thay đổi làm tăng rủi ro.
+- Whether to use calendar months or rolling windows; calculation boundaries and time zone.
+- Whether maintenance counts as downtime. If excluded, specify windows, notification methods, and impact; overall user experience should still be observed.
+- Separate targets for critical functions or customer groups with different requirements.
+- Alert thresholds when the budget burns rapidly and who must respond.
+- Operational decisions when the budget is nearly exhausted, such as prioritizing bug fixes or deferring risk-increasing changes.
 
-Độ trễ nên được đưa vào định nghĩa sự kiện tốt hoặc một SLO riêng. Trung bình thấp có thể che nhiều người dùng chờ quá lâu. Nếu dùng percentile, phải ghi rõ tập mẫu và cửa sổ; không lấy trung bình các giá trị p99 của nhiều máy để coi là p99 chung.
+Latency should be incorporated into the definition of a good event or into a separate SLO. A low average can hide many users waiting too long. When using percentiles, specify the sample set and window; do not average per-machine p99 values to treat them as an overall p99.
 
-## 7. Đặc tả điều kiện tải và lỗi
+## 7. Specifying load and fault conditions
 
-Một cam kết “chịu được 1.000 request/giây” còn thiếu nhiều thông tin. Một request đọc dữ liệu nhỏ khác xa một request xuất báo cáo lớn. Cùng tổng lưu lượng nhưng dồn vào một tenant hoặc một khóa dữ liệu nóng có thể gây hậu quả khác.
+A commitment to "withstand 1,000 requests/second" leaves out critical details. A small data-read request differs vastly from a large report-export request. The same total traffic concentrated on one tenant or a hot data key can produce different consequences.
 
-Đặc tả tải cần mô tả ít nhất:
+A load specification must describe at least:
 
-- Tốc độ và mức đồng thời của từng nhóm thao tác, cùng thời gian duy trì.
-- Kích thước yêu cầu, khối lượng dữ liệu và các trường hợp tốn chi phí.
-- Phân bố tenant, kết nối và tài khoản; trạng thái cache đầu thử nghiệm.
-- Cách phát tải: giữ tốc độ gửi hay chờ phản hồi rồi mới gửi tiếp.
-- Vị trí phát tải, năng lực bộ phát tải và điểm bắt đầu đo.
-- Lưu lượng hợp lệ cần bảo vệ, lưu lượng gây nhiễu và quy tắc nhận diện chúng.
+- Rate and concurrency of each operation group, along with sustained duration.
+- Request sizes, data volumes, and expensive edge cases.
+- Tenant, connection, and account distribution; cache state at test start.
+- Load generation model: fixed arrival rate (open loop) or waiting for responses before sending next (closed loop).
+- Load generator placement, generator capacity, and measurement start point.
+- Protected valid traffic, noisy traffic, and rules for identifying them.
 
-Bộ phát tải chờ mỗi phản hồi rồi mới gửi tiếp có thể tự giảm tải khi hệ thống chậm. Kết quả vì thế có thể bỏ sót mức quá tải mà người dùng thực tế tạo ra. Cần chọn mô hình phù hợp và báo cáo cả số yêu cầu dự kiến gửi, thực sự gửi và bị rơi tại bộ phát tải.
+A load generator that waits for each response before sending the next can throttle itself when the system slows down. Results may therefore miss overload levels produced by real users. Choose the appropriate model and report intended, actually sent, and generator-dropped request counts.
 
-Phạm vi lỗi cũng phải cụ thể:
+Fault scope must also be specific:
 
-| Tình huống | Điều cần ghi rõ |
+| Scenario | Details to specify |
 |---|---|
-| Mất một tiến trình | Dừng tiến trình nào, đột ngột hay có drain, số tiến trình còn lại và trạng thái giao dịch đang chạy. |
-| Phụ thuộc bị chậm | Thêm độ trễ bao nhiêu, tỷ lệ yêu cầu bị ảnh hưởng, có timeout hay mất kết nối không. |
-| Mất cơ sở dữ liệu ghi | Chế độ failover, ngữ nghĩa giao dịch đã xác nhận, khả năng đọc và ghi trong chuyển đổi. |
-| Cạn kết nối hoặc hàng đợi | Giới hạn tài nguyên, hành vi khi đầy, thời gian tối đa một tác vụ được chờ. |
-| Mất một vùng triển khai | Vùng nào, tài nguyên phụ thuộc có chung vùng không, các điều kiện ngoài phạm vi. |
-| Gián đoạn dịch vụ định danh | Ảnh hưởng đến đăng nhập mới, phiên hiện hữu, kiểm tra thu hồi quyền và thao tác nhạy cảm. |
+| Loss of one process | Which process stops, abrupt termination or graceful drain, remaining processes, and state of in-flight transactions. |
+| Slow dependency | How much latency is injected, percentage of affected requests, whether timeouts or connection drops occur. |
+| Loss of write database | Failover mode, semantics of committed transactions, read and write capability during switchover. |
+| Connection or queue exhaustion | Resource limits, behavior when full, maximum wait time for a task. |
+| Loss of an availability zone | Which zone, whether dependent resources share that zone, and out-of-scope conditions. |
+| Identity service disruption | Impact on new logins, existing sessions, permission revocation checks, and sensitive operations. |
 
-Không suy ra khả năng chịu lỗi toàn vùng từ một bài thử dừng một tiến trình. Không suy ra khả năng chống mọi cuộc tấn công từ một bài thử tăng request tại tầng ứng dụng. Nếu lưu lượng làm đầy đường truyền trước điểm kiểm soát, cơ chế giới hạn trong ứng dụng không thể tự bảo đảm khả năng truy cập.
+Do not infer zone-wide fault tolerance from a test that stops a single process. Do not infer resilience against all attacks from an application-layer request-rate test. If traffic saturates the network link before reaching the control point, in-application rate limiting cannot by itself guarantee reachability.
 
-## 8. Ví dụ một bộ yêu cầu có thể kiểm chứng
+## 8. Example of a verifiable requirement set
 
-Giả định chủ nghiệp vụ xác định tạo đơn là năng lực trọng yếu. Các mã dưới đây minh họa cách tách yêu cầu để mỗi yêu cầu có bằng chứng riêng.
+Assume the business owner identifies order creation as a critical capability. The IDs below illustrate how to separate requirements so each has dedicated evidence.
 
-### SR-AVL-001 — Khả dụng của hành trình tạo đơn
+### SR-AVL-001 — Availability of the order creation journey
 
-Trong mỗi cửa sổ trượt 30 ngày, ít nhất 99,9% lần thử tạo đơn đủ điều kiện qua cổng vào được quản lý phải được xác nhận đúng trong hai giây. Tính đúng và ranh giới đo tuân theo mục 5. Thời gian bảo trì được tính trong chỉ số này.
+In each rolling 30-day window, at least 99.9% of eligible order creation attempts through the managed ingress must be confirmed correctly within two seconds. Correctness and measurement boundaries follow Section 5. Maintenance windows are included in this metric.
 
-Phạm vi phục vụ gồm các tenant đã kích hoạt, có quyền tạo đơn và đang dùng trong hạn mức được công bố. Những lần thử đủ điều kiện bị từ chối vì thiếu tài nguyên hoặc lỗi phụ thuộc được tính là lỗi.
+Service scope covers activated tenants that have order creation permission and operate within published quotas. Eligible attempts rejected due to resource exhaustion or dependency errors count as failures.
 
-Bằng chứng gồm bộ đếm tại cổng vào, log kết quả giao dịch, đối soát đơn theo tenant và truy vấn tính SLI có phiên bản. Mục tiêu vận hành 30 ngày được theo dõi sau triển khai; một bài thử ngắn chỉ cung cấp bằng chứng trong điều kiện thử, không tự chứng minh toàn bộ SLO vận hành.
+Evidence consists of ingress counters, transaction outcome logs, per-tenant order reconciliation, and versioned SLI calculation queries. The 30-day operational objective is monitored post-deployment; a short test only provides evidence under test conditions and does not by itself prove the entire operational SLO.
 
-### SR-AVL-002 — Cô lập lưu lượng gây cạn tài nguyên
+### SR-AVL-002 — Isolating resource-exhausting traffic
 
-Trong môi trường nghiệm thu đã mô tả cấu hình và dữ liệu, hệ thống phải phục vụ luồng tạo đơn hợp lệ 200 lần/giây trong 60 phút. Trong 15 phút giữa bài thử, bổ sung 1.000 lần/giây từ nhóm tài khoản gây nhiễu, gửi vượt hạn mức đã công bố của nhóm đó.
+In an acceptance environment with documented configuration and data, the system must serve a valid order creation stream of 200 requests/second for 60 minutes. During the middle 15 minutes of the test, inject an additional 1,000 requests/second from a noisy account group exceeding that group's published quota.
 
-Ít nhất 99,9% lần thử hợp lệ của các tenant được bảo vệ phải thành công đúng trong hai giây, tính trên chính khoảng 15 phút có gây nhiễu. Lưu lượng trước và sau khoảng này được báo cáo riêng để không che tác động bằng thời gian hệ thống hoạt động bình thường.
+At least 99.9% of valid attempts from protected tenants must succeed correctly within two seconds, calculated strictly over that 15-minute interference interval. Traffic before and after this interval is reported separately so normal operating periods do not mask the impact.
 
-Yêu cầu vượt hạn mức có thể bị từ chối bằng phản hồi đã đặc tả. Hàng đợi, bộ nhớ và kết nối phải có giới hạn đã cấu hình; không được bỏ kiểm tra quyền để tăng tỷ lệ thành công. Bộ phát tải phải chứng minh đã gửi đủ tải theo kế hoạch và không tự trở thành nút thắt.
+Requests exceeding quota may be rejected with the specified response. Queues, memory, and connections must have configured limits; authorization checks must not be bypassed to boost success rates. The load generator must prove it sent the planned load and did not itself become a bottleneck.
 
-Với 200 lần/giây được phát đủ trong 15 phút, có 180.000 lần thử hợp lệ; ngưỡng 99,9% tương ứng tối đa 180 lần không tốt. Bài thử này chứng minh một kịch bản cạn tài nguyên đã xác định, chưa phải cam kết chịu mọi dạng DDoS.
+With 200 requests/second fully delivered over 15 minutes, there are 180,000 valid attempts; the 99.9% threshold corresponds to at most 180 bad attempts. This test proves a defined resource-exhaustion scenario, not a commitment to withstand all forms of DDoS.
 
-### SR-AVL-003 — Hành vi khi phụ thuộc định danh không phản hồi
+### SR-AVL-003 — Behavior when the identity dependency is unresponsive
 
-Khi dịch vụ định danh không phản hồi trong bài thử kéo dài mười phút:
+When the identity service is unresponsive during a ten-minute test:
 
-- Các lần đăng nhập mới phải kết thúc bằng phản hồi thành công hoặc lỗi tạm thời được đặc tả trong tối đa ba giây tại ranh giới đo; không chờ vô hạn.
-- Đăng nhập thất bại do phụ thuộc được ghi nhận trong SLI đăng nhập, kể cả khi phản hồi lỗi được trả đúng hạn.
-- Thao tác bắt buộc phải xác minh quyền trực tuyến phải bị từ chối an toàn nếu không thể xác minh; lỗi không được dẫn tới cấp quyền mặc định.
-- Phiên hiện hữu chỉ tiếp tục dùng được trong phạm vi chính sách đã phê duyệt về hiệu lực, kiểm tra chữ ký và khả năng thu hồi. Yêu cầu này không tự tạo ngoại lệ cho xác thực hoặc phân quyền.
-- Lỗi phải sinh sự kiện vận hành có mã tương quan; thông tin hiển thị cho người dùng không chứa token hoặc chi tiết nội bộ nhạy cảm.
+- New login attempts must conclude with a success response or a specified temporary error within at most three seconds at the measurement boundary; never wait indefinitely.
+- Logins that fail due to the dependency are recorded in the login SLI, even when the error response is returned on time.
+- Operations requiring online permission verification must fail securely if verification cannot be completed; errors must not lead to default permission grants.
+- Existing sessions may continue to be used only within the approved policy scope regarding validity, signature verification, and revocation capability. This requirement does not create an automatic exemption for authentication or authorization.
+- Failures must emit an operational event with a correlation ID; user-facing messages must not contain tokens or sensitive internal details.
 
-Bằng chứng phải tách đăng nhập mới, phiên đang hợp lệ, phiên hết hạn và chủ thể đã bị thu hồi quyền. Một phản hồi từ chối nhanh bảo vệ tài nguyên nhưng không được ghi nhận thành công cho hành trình đăng nhập.
+Evidence must separate new logins, currently valid sessions, expired sessions, and principals whose permissions have been revoked. A fast rejection protects resources but must not be recorded as a success for the login journey.
 
-### SR-AVL-004 — Phục hồi sau sự cố thuộc phạm vi đã chọn
+### SR-AVL-004 — Recovery after an in-scope incident
 
-Với kịch bản mất vùng triển khai chính và các nguồn phục hồi được giả định vẫn truy cập được, năng lực tạo đơn phải được khôi phục trong 60 phút. Điểm bắt đầu là thời điểm phép đo độc lập xác định năng lực mất khả dụng; điểm kết thúc là khi kiểm thử giao dịch đúng và kiểm tra bảo mật bắt buộc đều đạt trên hệ thống phục hồi.
+Under a scenario where the primary deployment zone is lost and recovery sources are assumed reachable, the order creation capability must be restored within 60 minutes. The start point is when independent measurement confirms the capability is unavailable; the end point is when correctness transaction tests and mandatory security checks all pass on the recovered system.
 
-Điểm dữ liệu phục hồi phải không cũ hơn năm phút trước thời điểm sự cố theo bộ giao dịch đối chứng. Yêu cầu này chấp nhận khả năng mất một phần dữ liệu gần sự cố; chủ nghiệp vụ phải chấp nhận mức mất đó và quy định cách đối soát các đơn đã được thông báo thành công.
+The recovered data point must be no older than five minutes before the incident according to the reference transaction set. This requirement accepts potential partial loss of data close to the incident; the business owner must accept that loss level and define how to reconcile orders previously reported as successful.
 
-Nếu nghiệp vụ không chấp nhận mất bất kỳ đơn đã xác nhận nào, phải đặt yêu cầu riêng về độ bền và RPO cho các đơn ấy, đồng thời chứng minh cơ chế ghi nhận đáp ứng được. Không được giữ RPO năm phút rồi diễn giải thành “không mất dữ liệu”.
+If the business cannot accept losing any confirmed order, separate durability and RPO requirements must be set for those orders, and the persistence mechanism must be proven to satisfy them. Do not keep a five-minute RPO and then interpret it as "zero data loss."
 
-Kịch bản mã độc làm hỏng dữ liệu trong thời gian dài cần một yêu cầu phục hồi riêng, vì bản sao mới nhất có thể đã bị nhiễm hoặc chứa trạng thái sai. Mục tiêu của sự cố hạ tầng không tự chứng minh có thể phục hồi an toàn sau xâm nhập.
+A scenario where malware corrupts data over an extended period requires a separate recovery requirement, because the latest replica may already be infected or hold corrupted state. Targets for infrastructure incidents do not automatically prove safe recovery after an intrusion.
 
-## 9. Thiết kế chế độ suy giảm mà vẫn giữ bảo mật
+## 9. Designing degraded modes while preserving security
 
-Chế độ suy giảm phải được mô tả trước sự cố. Mục tiêu là dành tài nguyên cho năng lực cần thiết và cho người dùng biết trạng thái giao dịch rõ ràng.
+Degraded modes must be specified prior to an incident. The goal is to reserve resources for essential capabilities and communicate transaction status clearly to users.
 
-| Chức năng | Hành vi suy giảm có thể đặc tả | Ràng buộc phải giữ |
+| Function | Specifiable degraded behavior | Constraint to preserve |
 |---|---|---|
-| Xem danh mục công khai | Phục vụ bản cache không quá độ cũ đã chấp nhận | Không dùng cache công khai cho dữ liệu riêng của tenant. |
-| Xem dữ liệu riêng | Chỉ dùng cache khi quyền và độ cũ đáp ứng chính sách | Không rò dữ liệu giữa tenant hoặc giữ quyền đã bị thu hồi vượt giới hạn cho phép. |
-| Xuất báo cáo | Xếp hàng hữu hạn, trì hoãn hoặc từ chối khi đầy | Giới hạn tài nguyên, thời gian lưu và quyền truy cập tệp kết quả. |
-| Tạo đơn | Ưu tiên tài nguyên; từ chối rõ ràng khi không thể xử lý đúng | Không báo thành công nếu chưa đạt cam kết ghi nhận; chống tạo trùng khi retry. |
-| Thay đổi quyền hoặc thao tác nhạy cảm | Tạm dừng nếu không thể kiểm tra điều kiện bảo mật bắt buộc | Không cho phép bỏ qua kiểm tra chỉ vì phụ thuộc hỏng. |
-| Ghi log bảo mật | Dùng bộ đệm hữu hạn hoặc cơ chế lưu dự phòng theo chính sách | Không âm thầm bỏ audit bắt buộc; không ghi bí mật để bù thiếu khả năng quan sát. |
+| View public catalog | Serve cached copies within acceptable staleness bounds | Do not use public caches for tenant-private data. |
+| View private data | Use cache only when permissions and staleness meet policy | Do not leak data across tenants or retain revoked permissions beyond allowed bounds. |
+| Export reports | Bounded queuing, deferral, or rejection when full | Limit resources, retention duration, and result-file access permissions. |
+| Create order | Prioritize resources; reject explicitly when unable to process correctly | Do not report success before meeting persistence commitments; prevent duplicates on retry. |
+| Modify permissions or sensitive operations | Pause if mandatory security conditions cannot be verified | Do not allow skipping checks merely because a dependency failed. |
+| Security logging | Use bounded buffers or policy-approved fallback storage | Do not silently drop mandatory audit logs; do not log secrets to compensate for lost observability. |
 
-Nếu một thao tác chỉ được phép hoàn tất khi audit được lưu bền vững, yêu cầu phải nói rõ thao tác sẽ thất bại hoặc bị tạm dừng khi không thể đáp ứng điều đó. Với loại log chẩn đoán có thể mất một phần, cần quy định mức mất chấp nhận được và cảnh báo tương ứng.
+If an operation is only allowed to complete when audit records are durably persisted, the requirement must state explicitly that the operation will fail or pause when that condition cannot be met. For diagnostic logs where partial loss is acceptable, specify the acceptable loss level and corresponding alerts.
 
-Cơ chế retry phải có giới hạn số lần, tổng thời gian và khoảng chờ phù hợp. Nhiều tầng cùng retry có thể nhân lưu lượng lên và kéo dài sự cố. Yêu cầu nên ràng buộc ngân sách retry toàn hành trình và kết quả giao dịch, thay vì chỉ yêu cầu “tự động retry”.
+Retry mechanisms must have bounded attempt counts, total duration, and appropriate backoff intervals. Multiple layers retrying concurrently can amplify traffic and prolong incidents. Requirements should constrain the journey-wide retry budget and transaction outcome, rather than merely requiring "automatic retry."
 
-Các lựa chọn như timeout, circuit breaker, bulkhead, hạn ngạch hay backpressure là phương tiện thiết kế. Giá trị của chúng được đánh giá bằng việc giảm tác động, giữ đúng quyền và đáp ứng tiêu chí đã đặc tả.
+Choices such as timeouts, circuit breakers, bulkheads, quotas, or backpressure are design mechanisms. Their value is evaluated by how well they reduce impact, preserve correct permissions, and meet specified criteria.
 
-## 10. Đặc tả phục hồi sâu hơn việc “có backup”
+## 10. Specifying recovery deeper than "having backups"
 
-Backup chỉ có ích khi có thể khôi phục đúng dữ liệu, đúng khóa, đúng cấu hình và đúng quyền trong thời gian cho phép. Tần suất tạo backup không tự chứng minh RPO; thời gian chép dữ liệu cũng không phải toàn bộ RTO.
+Backups are useful only when the right data, keys, configurations, and permissions can be restored within the allowed time. Backup creation frequency does not prove RPO; data copy time is not the entirety of RTO.
 
-Một yêu cầu phục hồi đầy đủ cần làm rõ:
+A complete recovery requirement must clarify:
 
-1. **Điểm bắt đầu và kết thúc:** thời gian phát hiện, ra quyết định và khôi phục có được tính vào RTO hay không. Trong ví dụ trên, thời gian được tính từ lúc mất khả dụng nên có bao gồm độ trễ phát hiện.
-2. **Dữ liệu và phụ thuộc cần phục hồi:** dữ liệu nghiệp vụ, cấu hình, khóa cần thiết, danh tính dịch vụ và các thành phần hạ tầng liên quan.
-3. **Độ tin cậy của nguồn phục hồi:** cách phát hiện bản sao hỏng, nguồn bị sửa trái phép và quyền xóa hoặc thay thế bản sao.
-4. **Trình tự khôi phục:** phụ thuộc nào phải có trước, giới hạn tài nguyên và đường truy cập quản trị khi hệ thống chính đã hỏng.
-5. **Kiểm tra trước mở phục vụ:** đối soát dữ liệu, phân quyền tenant, khóa và bí mật, phiên hoặc quyền đã bị thu hồi, audit và các giao dịch đang ở trạng thái không rõ.
-6. **Đối soát sau phục hồi:** tìm giao dịch bị mất, bị gửi lại hoặc bị lặp; quy định người chịu trách nhiệm giải quyết.
-7. **Tần suất diễn tập:** lịch phù hợp với mức rủi ro, các thay đổi buộc diễn tập lại và bằng chứng phải lưu.
+1. **Start and end points:** whether detection, decision-making, and restoration times count toward RTO. In the example above, time is measured from unavailability, so detection latency is included.
+2. **Data and dependencies to restore:** business data, configurations, required keys, service identities, and related infrastructure components.
+3. **Trustworthiness of recovery sources:** how to detect corrupted backups, unauthorized source modifications, and who has permission to delete or replace copies.
+4. **Restoration sequence:** which dependencies must come up first, resource limits, and administrative access paths when the primary system is down.
+5. **Pre-cutover checks:** data reconciliation, tenant isolation, keys and secrets, revoked sessions or permissions, audit logging, and transactions in unknown states.
+6. **Post-recovery reconciliation:** finding lost, resent, or duplicated transactions; assigning responsibility for resolution.
+7. **Drill frequency:** schedule aligned with risk level, changes that mandate re-drilling, and evidence to retain.
 
-Khôi phục một bản dữ liệu cũ có thể làm sống lại quyền truy cập đã bị thu hồi. Vì vậy, tiêu chí “ứng dụng khởi động được” chưa đủ để kết thúc phục hồi an toàn. Cần kiểm tra nguồn trạng thái quyền hiện hành hoặc cơ chế tái áp dụng các thay đổi an ninh trước khi mở giao dịch nhạy cảm.
+Restoring an old data copy can resurrect revoked access permissions. Therefore, "the application starts up" is not sufficient to conclude safe recovery. Current permission-state sources or mechanisms to reapply security changes must be checked before opening sensitive transactions.
 
-## 11. Liên kết yêu cầu với kiến trúc và phép thử
+## 11. Linking requirements to architecture and tests
 
-Bảng truy vết giúp phát hiện yêu cầu không có bằng chứng hoặc một lựa chọn kiến trúc không phục vụ mục tiêu đã xác định.
+A traceability matrix helps uncover requirements lacking evidence or architectural choices that fail to serve defined objectives.
 
-| Rủi ro | Yêu cầu | Quyết định kiến trúc cần xem xét | Bằng chứng chấp nhận |
+| Risk | Requirement | Architectural decisions to review | Acceptance evidence |
 |---|---|---|---|
-| Người dùng hợp lệ không hoàn tất tạo đơn | SR-AVL-001 | Điểm đo đầu vào, kiểm soát thời gian xử lý, đối soát kết quả | Báo cáo SLI, truy vấn có phiên bản và mẫu giao dịch đối chứng. |
-| Một tenant chiếm tài nguyên dùng chung | SR-AVL-002 | Hạn ngạch, hàng đợi hữu hạn, cô lập tài nguyên | Kết quả tải đồng thời với số liệu riêng cho tenant được bảo vệ. |
-| Lỗi định danh làm treo hoặc mở quyền | SR-AVL-003 | Timeout, xử lý phiên và chính sách khi không thể xác minh | Kịch bản gián đoạn phụ thuộc; bằng chứng từ chối và kiểm tra quyền. |
-| Mất vùng chính làm ngừng nghiệp vụ | SR-AVL-004 | Nguồn phục hồi, quyền quản trị, phụ thuộc tại vùng phục hồi | Biên bản diễn tập có mốc thời gian và đối soát dữ liệu. |
+| Valid users cannot complete order creation | SR-AVL-001 | Ingress measurement points, processing time controls, outcome reconciliation | SLI reports, versioned queries, and reference transaction samples. |
+| One tenant consumes shared resources | SR-AVL-002 | Quotas, bounded queues, resource isolation | Concurrent load results with dedicated metrics for protected tenants. |
+| Identity failure causes hangs or open access | SR-AVL-003 | Timeouts, session handling, and policy when verification is impossible | Dependency outage scenarios; rejection and authorization check evidence. |
+| Primary zone loss halts business | SR-AVL-004 | Recovery sources, admin permissions, dependencies in recovery zone | Drill logs with timestamps and data reconciliation. |
 
-Các lỗi cần được chèn trong môi trường kiểm thử hoặc môi trường diễn tập được kiểm soát, với phạm vi và điều kiện dừng xác định. Không cần dùng lưu lượng ngoài phạm vi được phép để chứng minh một yêu cầu thiết kế.
+Faults must be injected in a controlled test or drill environment with defined scope and stop conditions. Unauthorized external traffic is not needed to prove a design requirement.
 
-Ví dụ kịch bản nghiệm thu cho SR-AVL-002:
+Example acceptance scenario for SR-AVL-002:
 
 ~~~gherkin
-Feature: Duy trì tạo đơn khi một nhóm tài khoản gây quá tải
+Feature: Maintain order creation when an account group causes overload
 
-  Scenario: Tenant trong hạn mức tiếp tục tạo đơn
-    Given cấu hình, dữ liệu và hạn mức đã được cố định trong hồ sơ thử
-    And luồng tạo đơn hợp lệ chạy ở mức 200 lần mỗi giây trong 60 phút
-    When nhóm gây nhiễu gửi 1000 lần mỗi giây trong 15 phút giữa bài thử
-    Then ít nhất 99,9% lần thử hợp lệ trong 15 phút đó thành công trong 2 giây
-    And số lần phát tải thực tế khớp kế hoạch trong sai số đã công bố
-    And không có đơn được ghi nhận sai tenant hoặc bị tạo trùng
-    And các lần từ chối vượt hạn mức có thể được đối soát
-    And các giới hạn tài nguyên và lỗi quan sát được có báo cáo
+  Scenario: Tenants within quota continue creating orders
+    Given configuration, data, and quotas are fixed in the test profile
+    And valid order creation traffic runs at 200 requests per second for 60 minutes
+    When the noisy group sends 1000 requests per second for the middle 15 minutes
+    Then at least 99.9% of valid attempts during those 15 minutes succeed within 2 seconds
+    And actual generated load matches the plan within published tolerance
+    And no order is recorded under the wrong tenant or duplicated
+    And over-quota rejections can be reconciled
+    And observed resource limits and errors are reported
 ~~~
 
-Điều kiện về sai số phát tải phải được ấn định trước khi chạy. Nếu phát tải thiếu đáng kể, bài thử không đủ bằng chứng để kết luận đạt ở mức đã cam kết.
+Load-generation tolerance conditions must be fixed before execution. If actual load falls significantly short, the test lacks sufficient evidence to conclude compliance at the committed level.
 
-Hồ sơ kiểm thử nên lưu phiên bản ứng dụng và cấu hình, bố trí phụ thuộc, dữ liệu thử, lịch chèn lỗi, số liệu thô cần thiết, cách tính chỉ số và kết luận. Khi dùng tài khoản thử để kiểm tra phân quyền hoặc chống tạo trùng, phải có kết quả đối chiếu bên ngoài mã phản hồi HTTP.
+Test records should preserve application and configuration versions, dependency layout, test data, fault-injection schedule, required raw metrics, calculation formulas, and conclusions. When using test accounts to verify authorization or deduplication, verification results outside HTTP status codes must be captured.
 
-## 12. Bằng chứng trong vòng đời phát triển
+## 12. Evidence across the development lifecycle
 
-Yêu cầu cần được duy trì cùng những thay đổi ảnh hưởng tới khả năng phục vụ:
+Requirements must be maintained alongside changes affecting serviceability:
 
-- Khi phân tích nghiệp vụ, xác nhận thời gian gián đoạn và mất dữ liệu có thể chấp nhận; xác định ai chấp nhận rủi ro còn lại.
-- Khi mô hình hóa đe dọa, bổ sung kịch bản cạn tài nguyên, phụ thuộc bảo mật bị lỗi và lạm dụng chức năng hợp lệ.
-- Khi thiết kế, liên kết mỗi yêu cầu với các thành phần thực thi và điểm đo; nhận diện phụ thuộc dùng chung có thể làm nhiều lớp cùng hỏng.
-- Khi phát triển, triển khai giới hạn tài nguyên và hợp đồng lỗi; bảo đảm client biết khi nào được retry và cách xử lý kết quả không rõ.
-- Khi nghiệm thu, kiểm chứng tải, gián đoạn, phục hồi và ràng buộc bảo mật bằng các kịch bản tương ứng.
-- Khi vận hành, đo SLI theo định nghĩa đã thống nhất, theo dõi ngân sách lỗi và cập nhật yêu cầu khi phạm vi phục vụ thay đổi.
+- During business analysis, confirm acceptable outage duration and data loss; identify who accepts residual risk.
+- During threat modeling, add resource-exhaustion scenarios, failed security dependencies, and abuse of legitimate functions.
+- During design, map each requirement to enforcing components and measurement points; identify shared dependencies that could cause multi-layer failures.
+- During development, implement resource limits and error contracts; ensure clients know when retries are permitted and how to handle unknown outcomes.
+- During acceptance, verify load, disruption, recovery, and security constraints via corresponding scenarios.
+- During operations, measure SLIs per agreed definitions, track error budgets, and update requirements when service scope changes.
 
-Ví dụ, chuyển kiểm tra quyền từ xử lý cục bộ sang một dịch vụ gọi qua mạng làm xuất hiện phụ thuộc mới trên đường tạo đơn. Thay đổi đó cần được xem lại trong SR-AVL-001 và SR-AVL-003; kết quả thử cũ có thể không còn đủ để chứng minh hành vi mới.
+For example, moving authorization checks from local processing to a network-called service introduces a new dependency on the order-creation path. That change must be reviewed against SR-AVL-001 and SR-AVL-003; old test results may no longer suffice to prove the new behavior.
 
-Cảnh báo vận hành cũng phải gắn với năng lực được bảo vệ. CPU cao là dấu hiệu điều tra, trong khi tỷ lệ giao dịch hợp lệ thất bại hoặc ngân sách lỗi bị tiêu thụ nhanh phản ánh trực tiếp hơn tác động cần xử lý. Hai loại tín hiệu có thể bổ sung cho nhau.
+Operational alerts must also tie to protected capabilities. High CPU is an investigation signal, whereas rising valid-transaction failure rates or rapid error-budget burn more directly reflect the impact requiring action. Both types of signals can complement each other.
 
-## 13. Những cách viết dễ gây hiểu sai
+## 13. Phrasings that easily cause misunderstandings
 
-| Cách viết chưa đủ | Điểm thiếu | Cách làm rõ |
+| Insufficient phrasing | Missing element | How to clarify |
 |---|---|---|
-| “Hệ thống luôn sẵn sàng.” | Không có phạm vi, ngưỡng hoặc phương pháp đo. | Chỉ rõ hành trình, nhóm người dùng, SLI, SLO và cửa sổ. |
-| “API trả HTTP 200 là khả dụng.” | Có thể trả sai dữ liệu, sai quyền hoặc chưa ghi nhận giao dịch. | Đưa tính đúng, độ bền theo cam kết và kiểm soát bảo mật vào sự kiện tốt. |
-| “Có nhiều replica nên đạt 99,99%.” | Chưa xét phụ thuộc chung, lưu lượng và thao tác thực tế. | Đo tại ranh giới đã chọn và thử các lỗi thuộc phạm vi cam kết. |
-| “Không tính downtime của nhà cung cấp.” | Có thể làm chỉ số không còn phản ánh trải nghiệm người dùng. | Ghi rõ giới hạn trách nhiệm và duy trì số đo đầu cuối cho hành trình. |
-| “Khi xác thực lỗi thì cho truy cập tạm.” | Có thể cấp quyền cho chủ thể không được phép. | Đặc tả theo loại thao tác, trạng thái phiên và giới hạn của chính sách quyền. |
-| “Backup mỗi năm phút nên RPO năm phút.” | Chưa chứng minh bản sao dùng được và điểm khôi phục thực tế. | Khôi phục và đối chiếu giao dịch để đo khoảng mất dữ liệu. |
-| “Bài load test đạt nên SLO cả tháng đạt.” | Thời gian và điều kiện thử không đại diện toàn bộ vận hành. | Tách kết quả nghiệm thu với bằng chứng SLO sau triển khai. |
-| “Đạt chỉ số tổng nên mọi tenant đều tốt.” | Nhóm nhỏ có thể chịu phần lớn lỗi. | Bổ sung phép đo theo nhóm chịu rủi ro và tiêu chí bảo vệ phù hợp. |
+| "The system is always available." | Lacks scope, threshold, or measurement method. | Specify journey, user group, SLI, SLO, and window. |
+| "API returning HTTP 200 means available." | May return wrong data, wrong permissions, or unpersisted transactions. | Include correctness, committed durability, and security controls in good events. |
+| "Multiple replicas guarantee 99.99%." | Ignores shared dependencies, actual traffic, and real operations. | Measure at the chosen boundary and test in-scope failures. |
+| "Exclude provider downtime." | May cause metrics to stop reflecting user experience. | State responsibility boundaries explicitly and maintain end-to-end journey measurements. |
+| "Grant temporary access when auth fails." | May grant permissions to unauthorized principals. | Specify by operation type, session state, and permission policy limits. |
+| "Backups every five minutes give a five-minute RPO." | Does not prove backups are usable or verify actual recovery points. | Restore and reconcile transactions to measure actual data loss window. |
+| "Passing load tests means monthly SLO will pass." | Test duration and conditions do not represent full operations. | Separate acceptance test results from post-deployment operational SLO evidence. |
+| "Overall metric passes so every tenant is fine." | A small group may suffer most of the errors. | Add measurements per at-risk group and appropriate protection criteria. |
 
-## 14. Bài tập áp dụng
+## 14. Practice exercise
 
-Một nền tảng học trực tuyến yêu cầu: “Hệ thống thi phải sẵn sàng cao, có backup và chống được tấn công.”
+An online learning platform specifies: "The exam system must be highly available, backed up, and resistant to attacks."
 
-Hãy viết lại thành các yêu cầu có thể nghiệm thu cho ba hành trình: bắt đầu bài thi, lưu câu trả lời và nộp bài. Với mỗi hành trình:
+Rewrite this into testable requirements for three journeys: starting an exam, saving answers, and submitting the exam. For each journey:
 
-1. Xác định người dùng hợp lệ, ranh giới đo và một sự kiện tốt.
-2. Nêu điều kiện tải, thời gian cao điểm và tình huống lỗi hoặc lạm dụng cần xét.
-3. Chọn SLO và giải thích tác động khi dùng hết ngân sách lỗi.
-4. Quy định hành vi khi mất kết nối tới dịch vụ định danh hoặc hệ thống lưu trữ.
-5. Xác định RTO, RPO và cách xử lý câu trả lời đã được báo lưu thành công.
-6. Viết một ca kiểm thử cùng bằng chứng đủ để quyết định đạt hoặc không đạt.
-7. Liên kết từng yêu cầu với một rủi ro và một quyết định kiến trúc cần đánh giá.
+1. Define legitimate users, measurement boundaries, and a good event.
+2. Specify load conditions, peak periods, and fault or abuse scenarios to consider.
+3. Choose an SLO and explain the impact when the error budget is exhausted.
+4. Define behavior when connectivity to the identity service or storage system is lost.
+5. Specify RTO, RPO, and handling for answers already reported as saved successfully.
+6. Write one test case with sufficient evidence to decide pass or fail.
+7. Link each requirement to a risk and an architectural decision to evaluate.
 
-Một điểm cần phân tích là khác biệt giữa “nộp bài thất bại rõ ràng” và “hiển thị đã nộp nhưng làm mất bài”. Cả hai đều ảnh hưởng người học, nhưng tình huống thứ hai còn vi phạm tính toàn vẹn và độ tin cậy của xác nhận. Đặc tả tính sẵn sàng phải đi cùng tính đúng của kết quả và các kiểm soát bảo mật bắt buộc.
+One point to analyze is the difference between "exam submission explicitly failed" and "displayed as submitted while losing the exam." Both affect learners, but the second also violates data integrity and confirmation trustworthiness. Availability specification must go hand in hand with outcome correctness and mandatory security controls.

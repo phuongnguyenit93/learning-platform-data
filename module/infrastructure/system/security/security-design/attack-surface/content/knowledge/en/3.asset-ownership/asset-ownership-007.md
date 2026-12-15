@@ -1,82 +1,82 @@
-# Database asset
+# Database Asset
 
-Database là một tài sản quan trọng trong attack surface vì nó thường lưu trữ hoặc cung cấp dữ liệu cho các quy trình cốt lõi của tổ chức. Một database có thể chứa thông tin khách hàng, hồ sơ nhân viên, giao dịch, dữ liệu xác thực, cấu hình hệ thống hoặc dữ liệu vận hành. Nếu bị truy cập trái phép, dữ liệu có thể bị đọc, sửa, xóa hoặc dùng làm bàn đạp để tác động đến ứng dụng và dịch vụ khác.
+A database is a critical asset in the attack surface because it typically stores or supplies data for an organization's core processes. A database may contain customer information, employee records, transactions, authentication data, system configurations, or operational data. If accessed without authorization, data can be read, modified, deleted, or leveraged as a pivot to impact other applications and services.
 
-Quản lý database như một tài sản bảo mật có nghĩa là biết database nào đang tồn tại, phục vụ mục đích gì, chứa loại dữ liệu nào, ai chịu trách nhiệm, được truy cập qua những đường nào, danh tính nào có quyền và nó phụ thuộc vào thành phần nào. Phạm vi này bao gồm database tự quản lý, dịch vụ database được quản lý trên cloud, data warehouse, database nhúng, cache có lưu dữ liệu, bản sao đọc, replica, snapshot, bản backup và các bản sao dữ liệu được tạo cho kiểm thử hoặc phân tích.
+Managing a database as a security asset means knowing which databases exist, what purpose they serve, what data types they contain, who is accountable, through which paths they are accessed, which identities hold permissions, and what components they depend on. This scope includes self-managed databases, cloud-managed database services, data warehouses, embedded databases, persistent caches, read replicas, replicas, snapshots, backups, and data copies created for testing or analytics.
 
-Chỉ ghi tên database hoặc địa chỉ máy chủ là chưa đủ. Cần liên kết database với ứng dụng sử dụng nó, danh tính truy cập, mạng, dữ liệu, cơ chế backup và chủ sở hữu. Những quan hệ đó giúp nhóm bảo mật đánh giá một database bị xâm nhập có thể ảnh hưởng đến hệ thống nào và chọn biện pháp gia cố phù hợp.
+Recording only the database name or server address is insufficient. You must link the database to the applications using it, accessing identities, networks, data, backup mechanisms, and owners. Those relationships enable security teams to assess which systems could be impacted if a database is compromised and choose appropriate hardening controls.
 
-## 1. Database asset là gì?
+## 1. What is a database asset?
 
-Trong inventory, database asset là một đơn vị tài sản dữ liệu có định danh, chủ sở hữu, mục đích và ranh giới quản trị rõ ràng. Tùy kiến trúc, đơn vị đó có thể là một database logic, một instance, một cluster, một dịch vụ DBaaS hoặc một kho dữ liệu. Cần chọn cấp quản lý nhất quán để tránh vừa bỏ sót vừa tạo quá nhiều bản ghi trùng nhau.
+In an inventory, a database asset is a unit of data assets with a clear identifier, owner, purpose, and governance boundary. Depending on architecture, that unit may be a logical database, an instance, a cluster, a DBaaS service, or a data store. Choose a consistent management granularity to avoid both missing assets and creating excessive duplicate records.
 
-Phân biệt một số đối tượng thường gặp:
+Distinguish common objects:
 
-- **Database service hoặc engine:** công nghệ và dịch vụ quản lý dữ liệu, chẳng hạn PostgreSQL, MySQL, SQL Server, Oracle, MongoDB, Redis hoặc dịch vụ database cloud.
-- **Instance hoặc cluster:** tài nguyên triển khai có cấu hình, endpoint, mạng, phiên bản, danh tính và cơ chế vận hành riêng.
-- **Database logic:** đơn vị dữ liệu có mục đích, schema, owner và quyền truy cập cụ thể bên trong instance hoặc cluster.
-- **Schema, table, collection hoặc bucket dữ liệu:** cấu trúc lưu trữ chi tiết. Có thể được quản lý ở catalog hoặc data governance và liên kết về database asset cấp cao.
-- **Replica và read replica:** bản sao phục vụ tính sẵn sàng hoặc đọc phân tải; có thể có endpoint, quyền và luồng dữ liệu riêng.
-- **Backup, snapshot và bản export:** bản sao có thể chứa toàn bộ hoặc một phần dữ liệu gốc, do đó cũng cần được bảo vệ như tài sản dữ liệu.
-- **Data warehouse, lakehouse và analytical store:** kho dữ liệu phục vụ phân tích, báo cáo hoặc huấn luyện mô hình; thường nhận dữ liệu từ nhiều hệ thống.
-- **Cache và search index:** có thể lưu bản sao dữ liệu nhạy cảm hoặc token trong thời gian nhất định dù không được gọi là database chính.
+- **Database service or engine:** the data management technology or service, such as PostgreSQL, MySQL, SQL Server, Oracle, MongoDB, Redis, or a cloud database service.
+- **Instance or cluster:** the deployed resource with its own configuration, endpoint, network, version, identities, and operational mechanisms.
+- **Logical database:** a data unit with a specific purpose, schema, owner, and access permissions within an instance or cluster.
+- **Schema, table, collection, or data bucket:** granular storage structures. These can be managed in a data catalog or data governance system and linked back to the high-level database asset.
+- **Replica and read replica:** copies serving availability or read scaling; they may have distinct endpoints, permissions, and data flows.
+- **Backups, snapshots, and exports:** copies that may contain all or part of the original data and therefore require protection as data assets.
+- **Data warehouse, lakehouse, and analytical store:** stores serving analytics, reporting, or model training; typically ingesting data from multiple systems.
+- **Cache and search index:** may hold copies of sensitive data or tokens for a duration even when not called a primary database.
 
-Một cluster có thể chứa nhiều database logic với mức phân loại dữ liệu và owner khác nhau. Ngược lại, một database logic có thể được sao chép sang nhiều region hoặc môi trường. Inventory nên biểu diễn được quan hệ cha-con và các bản sao, đồng thời xác định rõ đâu là đơn vị chịu trách nhiệm cấu hình nền tảng, đâu là đơn vị chịu trách nhiệm nội dung dữ liệu.
+One cluster can host multiple logical databases with different data classifications and owners. Conversely, one logical database may be replicated across multiple regions or environments. The inventory should represent parent-child and replica relationships while clearly separating who governs platform configuration from who governs data content.
 
-## 2. Vì sao database cần được quản lý như tài sản trong attack surface?
+## 2. Why manage databases as assets in the attack surface?
 
-Database thường nằm phía sau ứng dụng và không có giao diện công khai cho người dùng cuối, nhưng điều đó không làm nó tự động an toàn. Database có thể bị tiếp cận qua API, workload identity, mạng nội bộ, VPN, công cụ quản trị, pipeline, tài khoản nhà cung cấp hoặc một replica cấu hình sai.
+Databases typically sit behind applications without a public end-user interface, yet that does not make them automatically safe. A database can be reached via APIs, workload identities, internal networks, VPNs, admin tools, pipelines, vendor accounts, or a misconfigured replica.
 
-Một số rủi ro thường bắt đầu từ những quan hệ ít được chú ý:
+Risks often start from overlooked relationships:
 
-- Ứng dụng web bị xâm nhập và sử dụng quyền của service account để đọc dữ liệu vượt quá phạm vi cần thiết.
-- Database được đánh dấu private nhưng có thể truy cập từ nhiều subnet hoặc workload không liên quan.
-- Tài khoản quản trị dùng chung giữa môi trường phát triển và production.
-- Snapshot hoặc bản backup được sao chép sang account khác nhưng không kế thừa chính sách bảo vệ phù hợp.
-- Read replica có endpoint riêng, rule mạng rộng hoặc credential cũ vẫn còn hiệu lực.
-- Pipeline migration có quyền DDL hoặc quyền quản trị cao hơn mức cần thiết và được kích hoạt từ quy trình build ít được bảo vệ.
-- Dữ liệu production được sao chép sang môi trường thử nghiệm mà không che hoặc giảm định danh nhạy cảm.
+- A web application is compromised and abuses its service account permissions to read data beyond necessary scope.
+- A database marked private is reachable from numerous unrelated subnets or workloads.
+- Administrative accounts are shared between development and production environments.
+- Snapshots or backups are copied to another account without inheriting appropriate protection policies.
+- Read replicas expose separate endpoints, overly broad network rules, or stale credentials that remain valid.
+- Migration pipelines hold DDL or admin privileges broader than needed and can be triggered from weakly protected build workflows.
+- Production data is copied to test environments without masking or reducing sensitive identifiers.
 
-Inventory database giúp trả lời những câu hỏi có ý nghĩa đối với bảo mật: dữ liệu nào sẽ bị ảnh hưởng nếu tài khoản này bị chiếm? Endpoint nào có thể đến database? Danh tính nào có quyền đọc, ghi, tạo user hoặc thay đổi cấu hình? Bản sao dữ liệu đang nằm ở đâu? Ai có thể phê duyệt và thực hiện thay đổi?
+A database inventory answers security-critical questions: what data would be affected if this account were compromised? Which endpoints can reach the database? Which identities can read, write, create users, or alter configs? Where do copies of the data live? Who can approve and execute changes?
 
-## 3. Phân loại các nhóm database cần kiểm kê
+## 3. Categorizing database groups to inventory
 
-Hãy kiểm kê theo chức năng lưu trữ và luồng dữ liệu, không chỉ theo sản phẩm hoặc nhà cung cấp.
+Inventory by storage function and data flow, not solely by product or vendor.
 
-| Nhóm | Ví dụ | Điểm cần chú ý trong inventory |
+| Category | Examples | Inventory points to note |
 |---|---|---|
-| Database giao dịch | PostgreSQL, MySQL, SQL Server, Oracle | Dữ liệu nghiệp vụ, quyền đọc/ghi, endpoint ứng dụng và khả năng khôi phục |
-| NoSQL và document store | MongoDB, DynamoDB, document database | Quyền theo collection/item, access policy và endpoint API |
-| Key-value và cache | Redis, Memcached, managed cache | Token, session, dữ liệu tạm có thể nhạy cảm; thời hạn lưu và network exposure |
-| Data warehouse | BigQuery, Snowflake, Redshift, Synapse | Dữ liệu tổng hợp từ nhiều nguồn, chia sẻ dataset và quyền truy vấn |
-| Data lake và lakehouse | Object storage, Delta/Iceberg tables | Bucket/container, catalog, file dữ liệu, quyền theo prefix và bản sao |
-| Search và analytics index | Elasticsearch, OpenSearch, search service | Nội dung được lập chỉ mục, endpoint, snapshot và quyền truy vấn |
-| Time-series và telemetry store | Metrics, logs, traces, time-series DB | Log có thể chứa thông tin định danh, token hoặc dữ liệu vận hành nhạy cảm |
-| Database nhúng hoặc cục bộ | SQLite, file database, local app store | Bản sao trong thiết bị, file chia sẻ, quyền hệ điều hành và backup |
-| Replica và bản sao | Read replica, cross-region replica, CDC target | Luồng sao chép, độ trễ, quyền độc lập và mức bảo vệ dữ liệu |
-| Backup và snapshot | Full backup, incremental backup, export | Quyền khôi phục, mã hóa, retention, vị trí và khả năng truy cập |
+| Transactional databases | PostgreSQL, MySQL, SQL Server, Oracle | Business data, read/write permissions, application endpoints, and recoverability |
+| NoSQL and document stores | MongoDB, DynamoDB, document databases | Collection/item-level permissions, access policies, and API endpoints |
+| Key-value and caches | Redis, Memcached, managed caches | Potentially sensitive tokens, sessions, temp data; TTL and network exposure |
+| Data warehouses | BigQuery, Snowflake, Redshift, Synapse | Aggregated multi-source data, dataset sharing, and query permissions |
+| Data lakes and lakehouses | Object storage, Delta/Iceberg tables | Buckets/containers, catalogs, data files, prefix permissions, and copies |
+| Search and analytics indices | Elasticsearch, OpenSearch, search services | Indexed content, endpoints, snapshots, and query permissions |
+| Time-series and telemetry stores | Metrics, logs, traces, time-series DBs | Logs may contain identifiers, tokens, or sensitive operational data |
+| Embedded or local databases | SQLite, file databases, local app stores | Copies on devices, file shares, OS permissions, and backups |
+| Replicas and copies | Read replicas, cross-region replicas, CDC targets | Replication flows, lag, independent permissions, and data protection levels |
+| Backups and snapshots | Full backups, incremental backups, exports | Restore permissions, encryption, retention, location, and reachability |
 
-Đối với mỗi nhóm, xác định cách thu thập tài sản. Cloud control plane có thể phát hiện instance và snapshot; database catalog có thể cho biết database logic và schema; data catalog có thể cung cấp phân loại và lineage; hệ thống backup có thể liệt kê recovery point. Một nguồn không nhất thiết bao phủ tất cả các lớp.
+For each group, determine how assets are discovered. The cloud control plane can discover instances and snapshots; the database catalog reveals logical databases and schemas; the data catalog provides classification and lineage; backup systems list recovery points. No single source necessarily covers every layer.
 
-## 4. Thông tin cần có trong database inventory
+## 4. Required information in a database inventory
 
-Một bản ghi hữu ích nên có định danh ổn định, thông tin vận hành và các thuộc tính bảo mật. Không cần mọi trường cho mọi loại database, nhưng các trường quan trọng phải có giá trị hoặc trạng thái chưa xác định kèm người xử lý.
+A useful record should contain stable identifiers, operational metadata, and security attributes. Not every field is needed for every database type, but key fields should hold values or an unverified status with an assigned owner.
 
-| Nhóm thông tin | Trường gợi ý | Câu hỏi được trả lời |
+| Information group | Suggested fields | Question answered |
 |---|---|---|
-| Định danh | Asset ID, tên, engine, loại tài sản, resource ID | Đây là database nào và được nhận diện ra sao? |
-| Phân cấp | Ứng dụng cha, instance/cluster, database logic, schema | Nó thuộc dịch vụ hoặc sản phẩm nào? |
-| Vị trí | Cloud account/project, region, VPC/VNet, subnet, môi trường | Database nằm ở đâu và trong ranh giới nào? |
-| Endpoint | Hostname, port, giao thức, private/public endpoint | Thành phần nào có thể kết nối đến nó? |
-| Trách nhiệm | Business owner, data owner, technical owner, DBA/operations | Ai quyết định mục đích và ai vận hành? |
-| Dữ liệu | Phân loại, chủ thể dữ liệu, loại bản ghi, retention | Database chứa dữ liệu gì và nhạy cảm đến đâu? |
-| Danh tính và quyền | User, role, service account, workload identity, quyền hiệu lực | Ai có thể đọc, ghi, quản trị hoặc cấp quyền? |
-| Kiểm soát | Encryption, key reference, TLS, audit log, backup policy | Các biện pháp bảo vệ nào đang áp dụng? |
-| Quan hệ | Ứng dụng, job, replica, backup, ETL, nhà cung cấp | Dữ liệu đến từ đâu và đi đến đâu? |
-| Vòng đời | Trạng thái, phiên bản, ngày tạo, ngày rà soát, ngày ngừng | Database còn cần thiết và được hỗ trợ không? |
-| Nguồn và độ mới | Discovery source, observed_at, lần đồng bộ gần nhất | Thông tin đến từ đâu và có còn mới không? |
+| Identification | Asset ID, name, engine, asset type, resource ID | Which database is this and how is it identified? |
+| Hierarchy | Parent application, instance/cluster, logical database, schema | Which service or product does it belong to? |
+| Location | Cloud account/project, region, VPC/VNet, subnet, environment | Where is the database located and within what boundary? |
+| Endpoint | Hostname, port, protocol, private/public endpoint | Which components can connect to it? |
+| Accountability | Business owner, data owner, technical owner, DBA/operations | Who decides purpose and who operates it? |
+| Data | Classification, data subjects, record types, retention | What data does the database hold and how sensitive is it? |
+| Identity and permissions | Users, roles, service accounts, workload identities, effective permissions | Who can read, write, administer, or grant permissions? |
+| Controls | Encryption, key reference, TLS, audit logging, backup policy | What protective measures are applied? |
+| Relationships | Applications, jobs, replicas, backups, ETLs, vendors | Where does data come from and where does it go? |
+| Lifecycle | Status, version, creation date, review date, retirement date | Is the database still needed and supported? |
+| Source and freshness | Discovery source, observed_at, latest sync | Where did the info come from and is it current? |
 
-Ví dụ bản ghi database production:
+Example production database record:
 
 ```yaml
 asset_id: db-orders-prod-primary
@@ -122,307 +122,307 @@ discovery:
   observed_at: 2026-11-28T09:00:00Z
 ```
 
-Các giá trị trong ví dụ chỉ minh họa. Không đưa mật khẩu, connection string có credential, private key hoặc token vào inventory. Nếu cần tham chiếu bí mật, chỉ lưu ID hoặc đường dẫn đến secret manager có kiểm soát truy cập.
+Values in the example are illustrative only. Do not place passwords, connection strings containing credentials, private keys, or tokens in the inventory. If secret references are needed, store only IDs or paths to an access-controlled secrets manager.
 
-## 5. Xác định owner của database và dữ liệu
+## 5. Identifying database and data owners
 
-Database thường nằm giữa trách nhiệm của nhiều nhóm. Nhóm nền tảng quản lý dịch vụ, DBA vận hành engine, nhóm ứng dụng sử dụng dữ liệu và đơn vị nghiệp vụ quyết định mục đích xử lý. Nếu chỉ có một trường `owner`, trách nhiệm có thể bị hiểu sai hoặc bị bỏ trống khi có sự cố.
+Databases often sit across multiple teams' responsibilities. The platform team manages the service, DBAs operate the engine, the application team uses the data, and the business unit decides processing purpose. Using a single `owner` field can cause responsibilities to be misunderstood or left vacant during an incident.
 
-Nên phân biệt các vai trò:
+Distinguish these roles:
 
-- **Business owner:** chịu trách nhiệm về mục đích nghiệp vụ, mức độ quan trọng và quyết định tiếp tục sử dụng database.
-- **Data owner:** xác định mục đích xử lý, phân loại, quyền sử dụng, chia sẻ và yêu cầu lưu giữ dữ liệu.
-- **Technical owner:** chịu trách nhiệm về kiến trúc, tích hợp, cấu hình kỹ thuật và thay đổi ứng dụng.
-- **Database/platform owner:** quản lý engine, instance, phiên bản, cấu hình nền tảng, khả năng sẵn sàng và năng lực.
-- **DBA hoặc operations owner:** thực hiện vận hành, backup, restore, giám sát, vá lỗi và xử lý sự cố theo quy trình.
-- **Security contact:** phối hợp đánh giá quyền, exposure, audit và xử lý phát hiện bảo mật.
+- **Business owner:** accountable for business purpose, criticality, and the decision to continue using the database.
+- **Data owner:** determines processing purpose, classification, usage permissions, sharing, and data retention requirements.
+- **Technical owner:** responsible for architecture, integration, technical configuration, and application changes.
+- **Database/platform owner:** manages engine, instance, version, platform configuration, availability, and capacity.
+- **DBA or operations owner:** performs operations, backups, restores, monitoring, patching, and incident handling per procedures.
+- **Security contact:** coordinates reviews of permissions, exposure, auditing, and security finding remediation.
 
-Một người hoặc nhóm có thể đảm nhiệm nhiều vai trò, nhưng inventory cần chỉ rõ trách nhiệm nào đang được giao. Với database dùng chung, xác định owner cấp dịch vụ và owner dữ liệu cho từng miền dữ liệu. Nhà cung cấp DBaaS có thể chịu trách nhiệm cho hạ tầng vật lý hoặc một phần control plane; tổ chức vẫn phải quản lý cấu hình, danh tính, dữ liệu, endpoint và quyền sử dụng theo mô hình trách nhiệm chung của dịch vụ.
+One person or team can hold multiple roles, yet the inventory must clearly specify which responsibilities are assigned. For shared databases, identify the service-level owner and data owners for each data domain. A DBaaS provider may be accountable for physical infrastructure or part of the control plane; the organization must still manage configuration, identities, data, endpoints, and access permissions under the service's shared responsibility model.
 
-Owner cần được xác định trước khi database được đưa vào production. Khi chuyển ứng dụng, chuyển dữ liệu, thay nhà cung cấp hoặc thay nhóm vận hành, inventory phải được cập nhật. Database không có owner cần được đưa vào hàng đợi xác minh và có đầu mối tạm thời để xử lý rủi ro trong lúc chờ xác nhận.
+Owners must be assigned before a database enters production. When moving applications, migrating data, changing providers, or changing operations teams, the inventory must be updated. Databases lacking an owner must enter a verification queue with an interim coordinator to address risks while awaiting confirmation.
 
-## 6. Phân loại dữ liệu và mức độ quan trọng
+## 6. Data classification and criticality
 
-Mức rủi ro của database phụ thuộc lớn vào dữ liệu mà nó lưu trữ hoặc có thể truy cập. Cần ghi nhận dữ liệu trực tiếp trong database và dữ liệu có thể xuất hiện trong log, cache, replica, export hoặc backup.
+A database's risk level depends heavily on the data it stores or can access. Record both data directly in the database and data that may appear in logs, caches, replicas, exports, or backups.
 
-Các nhóm dữ liệu có thể gồm:
+Data categories may include:
 
-- Dữ liệu công khai, không gây ảnh hưởng đáng kể nếu bị lộ.
-- Dữ liệu nội bộ về hoạt động, cấu hình hoặc quy trình của tổ chức.
-- Dữ liệu khách hàng, nhân viên, đối tác hoặc dữ liệu kinh doanh mật.
-- Dữ liệu cá nhân, tài chính, thanh toán, định danh hoặc dữ liệu chịu yêu cầu pháp lý đặc thù.
-- Bí mật xác thực, token, password hash, khóa hoặc thông tin có thể giúp truy cập hệ thống khác.
+- Public data causing negligible impact if disclosed.
+- Internal data about organizational operations, configurations, or processes.
+- Customer, employee, partner, or confidential business data.
+- Personal, financial, payment, identity, or specially regulated data.
+- Authentication secrets, tokens, password hashes, keys, or information enabling access to other systems.
 
-Áp dụng hệ thống phân loại dữ liệu của tổ chức và ghi nguồn xác nhận. Không tự suy luận rằng một database ít nhạy cảm chỉ vì tên của nó có từ `cache`, `test` hoặc `analytics`. Nếu chưa rõ nội dung, hãy ghi `unclassified` hoặc `unknown`, xác định người xác minh và hạn hoàn thành.
+Apply the organization's data classification scheme and record the confirming source. Do not assume a database is low-sensitivity merely because its name includes `cache`, `test`, or `analytics`. If content is unclear, mark `unclassified` or `unknown`, assign a verifier, and set a completion deadline.
 
-Ngoài phân loại dữ liệu, đánh giá mức độ quan trọng của database đối với hoạt động. Xem xét tác động khi mất tính bí mật, tính toàn vẹn hoặc tính sẵn sàng; thời gian gián đoạn chấp nhận được; khả năng khôi phục; phụ thuộc của dịch vụ và nghĩa vụ với khách hàng. Database giao dịch chính có thể cần mức bảo vệ và phục hồi cao hơn kho dữ liệu phân tích có thể tái tạo, dù kho phân tích vẫn chứa dữ liệu nhạy cảm.
+Beyond data classification, evaluate the database's operational criticality. Consider impact from loss of confidentiality, integrity, or availability; acceptable downtime; recoverability; service dependencies; and customer obligations. A primary transactional database may require stronger protection and recovery than a reproducible analytics store, even when the analytics store holds sensitive data.
 
-## 7. Xác định endpoint và đường truy cập
+## 7. Identifying endpoints and access paths
 
-Endpoint database là một phần của attack surface. Cần xác định mọi cách kết nối, không chỉ hostname chính được ghi trong tài liệu triển khai.
+Database endpoints are part of the attack surface. Identify every connection path, not just the primary hostname documented at deployment.
 
-Những đường truy cập thường gặp gồm:
+Common access paths include:
 
-- Kết nối từ ứng dụng qua private network hoặc service endpoint.
-- Kết nối quản trị từ VPN, bastion host, privileged access workstation hoặc công cụ DBA.
-- Kết nối từ workload, job định kỳ, worker, ETL, BI hoặc data science notebook.
-- Kết nối từ CI/CD để chạy migration hoặc kiểm tra dữ liệu.
-- Kết nối replication, change data capture (CDC), backup và restore.
-- Kết nối cross-account, cross-region, private link hoặc peering.
-- Kết nối của nhà cung cấp hỗ trợ hoặc dịch vụ giám sát bên ngoài.
+- Application connections via private networks or service endpoints.
+- Administrative connections from VPNs, bastion hosts, privileged access workstations, or DBA tools.
+- Connections from workloads, scheduled jobs, workers, ETLs, BI tools, or data science notebooks.
+- Connections from CI/CD to run migrations or verify data.
+- Replication, change data capture (CDC), backup, and restore connections.
+- Cross-account, cross-region, private link, or peering connections.
+- Support vendor connections or external monitoring services.
 
-Với từng đường truy cập, ghi nguồn, đích, giao thức, port, danh tính, mục đích và quyền cần thiết. Kiểm tra cấu hình mạng thực tế như firewall, security group, route, network ACL, private endpoint và DNS. Một endpoint được gọi là private vẫn có thể mở rộng đến nhiều mạng hoặc workload hơn dự kiến.
+For each access path, record source, destination, protocol, port, identity, purpose, and required permissions. Inspect live network configs such as firewalls, security groups, routes, network ACLs, private endpoints, and DNS. An endpoint labeled private may still be exposed to more networks or workloads than intended.
 
-Sơ đồ đơn giản cho một database phục vụ ứng dụng:
+Simple diagram for an application-serving database:
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> A[API Gateway]
+    U[User] --> A[API Gateway]
     A --> S[Orders API]
-    S -->|Workload identity và quyền ứng dụng| D[(Orders Database)]
-    W[Orders Worker] -->|Role riêng, quyền giới hạn| D
-    O[DBA qua đường quản trị] -->|MFA và phiên truy cập đặc quyền| D
+    S -->|Workload identity and app permissions| D[(Orders Database)]
+    W[Orders Worker] -->|Separate role, restricted permissions| D
+    O[DBA via admin path] -->|MFA and privileged access session| D
     D --> R[(Read Replica)]
     D --> B[(Backup Storage)]
     D --> L[Audit Log]
 ```
 
-Mỗi mũi tên cần có owner, cơ chế xác thực, quyền và mục đích. Ví dụ, API có thể cần quyền đọc và ghi một số bảng nghiệp vụ; worker chỉ cần cập nhật trạng thái xử lý; DBA có quyền quản trị nhưng truy cập qua phiên đặc quyền có ghi nhận. Replica và backup có thể có endpoint hoặc quyền riêng nên phải được kiểm kê độc lập hoặc liên kết thành tài sản con.
+Each arrow needs an owner, authentication mechanism, permissions, and purpose. For instance, the API may need read/write on certain business tables; the worker only needs to update processing states; DBAs hold admin rights but connect through logged privileged sessions. Replicas and backups may have separate endpoints or permissions and must be inventoried independently or linked as child assets.
 
-## 8. Kiểm kê danh tính và quyền database
+## 8. Inventorying database identities and permissions
 
-Danh tính là một phần quan trọng của database asset. Một database có thể được bảo vệ bởi firewall chặt nhưng vẫn có rủi ro nếu credential bị lộ hoặc role được cấp quyền quá rộng.
+Identities are a crucial part of a database asset. A database protected by tight firewalls still faces risk if credentials leak or roles receive overly broad privileges.
 
-Inventory nên liên kết các nhóm danh tính sau:
+The inventory should link these identity groups:
 
-- Tài khoản ứng dụng và workload identity dùng trong runtime.
-- Tài khoản người dùng, DBA, operator và tài khoản hỗ trợ.
-- Role phục vụ migration, backup, replication, monitoring và ETL.
-- Danh tính cloud hoặc service principal có quyền thay đổi cấu hình database.
-- Tài khoản khẩn cấp (break-glass) và tài khoản nhà cung cấp.
+- Application accounts and workload identities used at runtime.
+- User accounts, DBAs, operators, and support accounts.
+- Roles serving migrations, backups, replication, monitoring, and ETL.
+- Cloud identities or service principals permitted to alter database configuration.
+- Break-glass accounts and vendor accounts.
 
-Với từng danh tính, cần biết owner, mục đích, phương thức xác thực, thời hạn credential, nguồn cấp quyền và quyền hiệu lực. Phân biệt quyền trong hệ thống IAM cloud với quyền ở tầng database engine. Một role cloud có thể tạo hoặc khôi phục database; một database role có thể đọc hoặc sửa bảng. Hai lớp quyền này cần được rà soát riêng và cùng nhau.
+For each identity, know its owner, purpose, authentication method, credential lifetime, grant source, and effective permissions. Distinguish permissions in cloud IAM from permissions at the database engine layer. A cloud role can create or restore a database; a database role can read or alter tables. Both permission layers must be reviewed separately and together.
 
-Áp dụng nguyên tắc quyền tối thiểu:
+Apply least privilege:
 
-- Dùng role riêng cho từng ứng dụng hoặc workload có nhu cầu khác nhau.
-- Chỉ cấp quyền trên database, schema, table hoặc hành động cần thiết.
-- Tách quyền đọc, ghi, migration, quản trị và backup khi phù hợp.
-- Hạn chế tài khoản dùng chung và quyền quản trị thường trực.
-- Ưu tiên danh tính workload hoặc cơ chế credential ngắn hạn khi nền tảng hỗ trợ.
-- Thu hồi tài khoản và quyền khi ứng dụng, nhân sự hoặc nhà cung cấp không còn cần truy cập.
-- Rà soát role membership, grant, ownership và quyền kế thừa định kỳ.
+- Use separate roles for applications or workloads with distinct needs.
+- Grant permissions only on necessary databases, schemas, tables, or actions.
+- Separate read, write, migration, administration, and backup privileges where appropriate.
+- Limit shared accounts and standing administrative privileges.
+- Prefer workload identities or short-lived credential mechanisms where supported by the platform.
+- Revoke accounts and permissions when applications, personnel, or vendors no longer need access.
+- Periodically review role memberships, grants, ownership, and inherited permissions.
 
-Không lưu secret trong inventory hoặc ticket. Khi credential cần thay đổi, ghi nhận quy trình xoay vòng và tham chiếu đến secret manager. Việc đổi mật khẩu mà không kiểm tra connection pool, job và replica có thể gây gián đoạn; cần phối hợp với owner và có kế hoạch xác minh sau thay đổi.
+Do not store secrets in inventories or tickets. When credentials must change, document rotation procedures and reference the secrets manager. Changing passwords without checking connection pools, jobs, and replicas can cause outages; coordinate with owners and plan post-change verification.
 
-## 9. Bảo vệ database và các bản sao dữ liệu
+## 9. Protecting databases and data copies
 
-Kiểm soát database cần bao phủ cấu hình, truy cập, dữ liệu, vận hành và khả năng phục hồi. Các yêu cầu cụ thể phụ thuộc engine, nền tảng và phân loại dữ liệu.
+Database controls must span configuration, access, data, operations, and recoverability. Specific requirements depend on the engine, platform, and data classification.
 
-**Giảm phơi lộ mạng.** Ưu tiên private endpoint hoặc mạng riêng cho database không cần truy cập Internet. Chỉ cho phép nguồn kết nối cần thiết; hạn chế đường quản trị; kiểm tra IPv4/IPv6, route, peering và rule kế thừa. Không coi việc đổi port mặc định là biện pháp bảo vệ chính.
+**Reduce network exposure.** Prefer private endpoints or private networks for databases not requiring Internet access. Allow only needed connection sources; restrict admin paths; check IPv4/IPv6, routes, peering, and inherited rules. Do not treat changing the default port as a primary security control.
 
-**Bảo vệ dữ liệu khi truyền và khi lưu.** Yêu cầu TLS cho kết nối phù hợp, xác minh chứng thư và cấu hình mã hóa lưu trữ theo chính sách. Xác định ai quản lý khóa, quyền sử dụng khóa, quy trình xoay vòng và ảnh hưởng khi khóa bị thu hồi. Mã hóa không thay thế kiểm soát truy cập và phân quyền ở tầng dữ liệu.
+**Protect data in transit and at rest.** Require TLS for appropriate connections, validate certificates, and configure storage encryption per policy. Identify who manages keys, key usage permissions, rotation procedures, and impact of key revocation. Encryption does not replace access control and authorization at the data layer.
 
-**Bảo vệ tài khoản và cấu hình.** Tắt tài khoản mặc định hoặc không dùng, loại bỏ quyền dư thừa, cấu hình xác thực mạnh, cập nhật engine và extension được hỗ trợ, giới hạn giao diện quản trị và kiểm soát thay đổi cấu hình. Đánh giá cấu hình theo baseline được tổ chức phê duyệt.
+**Protect accounts and configuration.** Disable default or unused accounts, remove excess permissions, enforce strong authentication, keep engines and extensions on supported versions, restrict management interfaces, and control config changes. Evaluate configurations against an organization-approved baseline.
 
-**Bảo vệ audit và giám sát.** Ghi nhận đăng nhập, thay đổi quyền, thay đổi cấu hình, thao tác quản trị và truy cập dữ liệu quan trọng theo khả năng của engine. Chuyển log đến nơi được bảo vệ, đồng bộ thời gian và giới hạn dữ liệu nhạy cảm xuất hiện trong log. Xác định ai xem log và thời gian lưu giữ.
+**Protect auditing and monitoring.** Log logins, permission changes, config changes, admin actions, and critical data access per engine capabilities. Ship logs to a protected destination, synchronize time, and limit sensitive data appearing in logs. Define who views logs and retention periods.
 
-**Bảo vệ backup, snapshot và replica.** Áp dụng mã hóa, quyền truy cập riêng, retention, vùng lưu trữ và kiểm soát xóa. Hạn chế ai có thể tạo, tải xuống, chia sẻ hoặc khôi phục bản sao. Backup thường chứa dữ liệu tương đương database nguồn nên phải được phân loại và bảo vệ tương xứng. Kiểm thử restore định kỳ để biết bản backup thực sự sử dụng được.
+**Protect backups, snapshots, and replicas.** Apply encryption, separate access permissions, retention, storage regions, and deletion controls. Restrict who can create, download, share, or restore copies. Backups typically hold data equivalent to the source database and must be classified and protected accordingly. Periodically test restores to confirm backups are genuinely usable.
 
-**Bảo vệ môi trường ngoài production.** Nếu dữ liệu production được sao chép sang development, staging hoặc phân tích, cần có phê duyệt, giới hạn truy cập, che hoặc giả danh dữ liệu khi phù hợp và thời hạn xóa rõ ràng. Không giả định môi trường thử nghiệm ít rủi ro nếu chứa dữ liệu thật.
+**Protect non-production environments.** If production data is copied to development, staging, or analytics, require approval, access limits, data masking or de-identification where appropriate, and explicit deletion deadlines. Do not assume test environments are low risk if they contain real data.
 
-## 10. Quản lý replica, backup và luồng dữ liệu
+## 10. Managing replicas, backups, and data flows
 
-Một database thường có nhiều bản sao để đảm bảo sẵn sàng, khôi phục, phân tích hoặc chia sẻ. Mỗi bản sao có thể tạo ra một điểm truy cập và rủi ro riêng.
+A database often has multiple copies for availability, recovery, analytics, or sharing. Each copy can introduce an independent access point and risk.
 
-| Bản sao hoặc luồng | Cần ghi nhận | Rủi ro cần xem xét |
+| Copy or flow | Must record | Risks to consider |
 |---|---|---|
-| Read replica | Region, endpoint, quyền đọc, nguồn replication | Endpoint bị mở rộng, quyền hoặc dữ liệu khác với primary |
-| Cross-region replica | Region nguồn/đích, encryption key, network path | Yêu cầu lưu trú dữ liệu, quyền liên vùng và độ trễ đồng bộ |
-| Backup và snapshot | Vị trí, retention, encryption, owner, quyền restore/delete | Rò rỉ bản sao, xóa trái phép hoặc không khôi phục được |
-| Export và data dump | Nơi lưu file, người tạo, thời hạn, kênh truyền | File rời khỏi cơ chế kiểm soát database gốc |
-| CDC và streaming | Topic, queue, consumer, credential và schema | Dữ liệu được chuyển tiếp đến hệ thống có mức bảo vệ khác |
-| ETL/ELT và BI | Job, service account, dataset đích và lịch chạy | Quyền đọc rộng, dữ liệu tồn tại lâu ở kho phân tích |
-| Cache và search index | TTL, endpoint, quyền, cơ chế xóa và đồng bộ | Dữ liệu nhạy cảm tồn tại sau khi bản ghi gốc đã xóa |
+| Read replica | Region, endpoint, read permissions, replication source | Broadened endpoint exposure, differing permissions or data vs. primary |
+| Cross-region replica | Source/target regions, encryption keys, network path | Data residency requirements, cross-region permissions, and sync lag |
+| Backups and snapshots | Location, retention, encryption, owner, restore/delete rights | Copy leakage, unauthorized deletion, or inability to restore |
+| Exports and data dumps | File storage location, creator, expiration, transfer channel | Files leaving original database controls |
+| CDC and streaming | Topics, queues, consumers, credentials, and schemas | Data forwarded to systems with different protection levels |
+| ETL/ELT and BI | Jobs, service accounts, target datasets, and run schedules | Broad read rights, data persisting long-term in analytics stores |
+| Caches and search indices | TTL, endpoints, permissions, deletion and sync mechanisms | Sensitive data persisting after original records are deleted |
 
-Hãy vẽ luồng dữ liệu từ nguồn đến đích, gồm cả các bản sao trung gian. Khi dữ liệu bị sửa hoặc xóa theo yêu cầu, xác định cơ chế lan truyền đến replica, cache, search index, export và backup; chính sách lưu giữ có thể yêu cầu xử lý khác nhau cho từng loại bản sao. Không hứa rằng xóa bản ghi ở database chính sẽ tự động xóa mọi bản sao.
+Map data flows from source to destination, including intermediate copies. When data must be updated or deleted upon request, determine propagation mechanisms to replicas, caches, search indices, exports, and backups; retention policies may require different handling per copy type. Do not promise that deleting a row in the primary database automatically removes every copy.
 
-## 11. Phân tích đường tấn công liên quan đến database
+## 11. Analyzing attack paths involving databases
 
-Đường tấn công mô tả cách một tác nhân có thể đi từ điểm tiếp cận đến dữ liệu hoặc quyền có giá trị thông qua một chuỗi quan hệ. Với database, cần xem xét cả điểm vào ứng dụng, danh tính, mạng, quyền database và các bản sao dữ liệu.
+An attack path describes how an actor could move from an access point to valuable data or privileges through a chain of relationships. For databases, examine application entry points, identities, networks, database permissions, and data copies together.
 
-Ví dụ một chuỗi giả định:
+Example hypothetical chain:
 
 ```mermaid
 flowchart TD
-    A[API có thể truy cập từ Internet] --> B[Lỗi kiểm soát quyền hoặc xử lý đầu vào]
-    B --> C[Quyền của workload bị lạm dụng]
-    C --> D[Database role có quyền đọc quá rộng]
-    D --> E[(Database chứa dữ liệu nhạy cảm)]
-    E --> F[Nguy cơ truy cập dữ liệu ngoài phạm vi]
+    A[Internet-reachable API] --> B[Authorization or input-handling flaw]
+    B --> C[Workload permissions abused]
+    C --> D[Overly broad database read role]
+    D --> E[(Database containing sensitive data)]
+    E --> F[Risk of out-of-scope data access]
 ```
 
-Sơ đồ là giả thuyết để phân tích, không khẳng định một API cụ thể có thể truy cập database theo cách đó. Khi đánh giá môi trường thật, xác minh từng bước bằng cấu hình, quyền hiệu lực, log và kiểm thử được phê duyệt.
+This diagram is an analytical hypothesis, not a claim that a specific API can reach a database that way. When assessing real environments, verify each step using configurations, effective permissions, logs, and authorized testing.
 
-Một số tình huống khác cần kiểm tra:
+Other scenarios to check:
 
-- Tài khoản quản trị bị chiếm và có thể tạo user mới, thay đổi audit hoặc export dữ liệu.
-- Pipeline migration bị lạm dụng để chạy thay đổi schema hoặc truy cập dữ liệu production.
-- Máy chủ ứng dụng bị xâm nhập và sử dụng credential của connection pool.
-- Backup storage có policy rộng, cho phép danh tính ngoài nhóm database tải bản sao.
-- Replica hoặc analytics store có quyền truy cập yếu hơn database chính nhưng chứa cùng dữ liệu.
-- Tài khoản nhà cung cấp có quyền truy cập từ xa mà không có giới hạn thời gian hoặc giám sát phù hợp.
+- An admin account is compromised and can create new users, alter auditing, or export data.
+- A migration pipeline is abused to execute schema changes or access production data.
+- An application server is compromised and abuses connection pool credentials.
+- Backup storage has a broad policy allowing identities outside the database team to download copies.
+- A replica or analytics store has weaker access controls than the primary database yet holds identical data.
+- A vendor account holds remote access without appropriate time bounds or monitoring.
 
-Với mỗi đường dẫn, ghi rõ bước đã xác minh, bước còn giả định, điều kiện tiên quyết, quyền cần có, dữ liệu đích và biện pháp có thể cắt đường dẫn. Ưu tiên giảm quyền và loại bỏ quan hệ không cần thiết ở những điểm có thể làm giảm nhiều đường tấn công cùng lúc.
+For each path, document verified steps, remaining assumptions, prerequisites, required permissions, target data, and controls that can break the path. Prioritize reducing permissions and removing unneeded relationships at choke points that sever multiple attack paths at once.
 
-## 12. Rà soát và kiểm thử database có phạm vi
+## 12. Scoped database review and testing
 
-Kiểm thử database cần có phạm vi, tài khoản, thời gian và giới hạn rõ ràng. Mục tiêu có thể là xác minh exposure, kiểm tra quyền, đánh giá cấu hình, rà soát backup hoặc xác nhận khả năng khôi phục.
+Database testing requires explicit scope, accounts, timing, and boundaries. Goals may include verifying exposure, checking permissions, evaluating configuration, reviewing backups, or confirming recoverability.
 
-Một kế hoạch kiểm thử nên xác định:
+A test plan should define:
 
-- Database, instance, cluster, endpoint, replica và môi trường nằm trong phạm vi.
-- Tài khoản thử nghiệm, role được cấp và loại thao tác được phép.
-- Dữ liệu thử nghiệm hoặc bản ghi không nhạy cảm dùng để xác minh.
-- Giới hạn kết nối, truy vấn, tải, thời gian và cửa sổ kiểm thử.
-- Các thao tác bị loại trừ như xóa dữ liệu, thay đổi schema production, failover hoặc restore ghi đè.
-- Người liên hệ, điều kiện dừng, phương án khôi phục và cách báo cáo phát hiện.
+- Databases, instances, clusters, endpoints, replicas, and environments in scope.
+- Test accounts, assigned roles, and permitted operation types.
+- Test data or non-sensitive records used for verification.
+- Limits on connections, queries, load, duration, and testing windows.
+- Excluded operations such as deleting data, modifying production schemas, failover, or overwriting restores.
+- Contacts, stop conditions, recovery plans, and finding reporting procedures.
 
-Các hoạt động rà soát thường gồm:
+Review activities typically include:
 
-1. Đối chiếu inventory với cloud control plane, database catalog, DNS và hệ thống backup.
-2. Kiểm tra endpoint, firewall, route, private access và nguồn kết nối thực tế.
-3. Rà soát user, role, grant, tài khoản không hoạt động và quyền quản trị.
-4. Xác minh TLS, mã hóa lưu trữ, quản lý khóa, audit log và phiên bản engine.
-5. Kiểm tra quyền backup, snapshot, replica, export và khả năng restore.
-6. Dùng tài khoản thử nghiệm để xác minh quyền đọc/ghi theo đúng phạm vi được phê duyệt.
-7. Xác minh lại sau khắc phục và cập nhật inventory cùng bằng chứng.
+1. Reconciling the inventory against the cloud control plane, database catalogs, DNS, and backup systems.
+2. Checking endpoints, firewalls, routes, private access, and live connection sources.
+3. Reviewing users, roles, grants, inactive accounts, and administrative privileges.
+4. Verifying TLS, storage encryption, key management, audit logs, and engine versions.
+5. Inspecting permissions on backups, snapshots, replicas, exports, and restore capability.
+6. Using test accounts to verify read/write permissions strictly within approved scope.
+7. Re-verifying after remediation and updating the inventory with evidence.
 
-Tránh chạy truy vấn nặng hoặc quét có cường độ cao trên production khi chưa đánh giá tác động. Không dùng dữ liệu cá nhân hoặc bí mật thật làm bằng chứng nếu có thể chứng minh bằng dữ liệu thử nghiệm. Báo cáo nên ghi tài sản, cấu hình hoặc quyền liên quan, tác động, bằng chứng tối thiểu, owner và thời hạn khắc phục.
+Avoid running heavy queries or high-intensity scans on production without evaluating impact. Do not use real personal data or real secrets as evidence when test data can demonstrate the issue. Reports should record the asset, relevant config or permission, impact, minimal evidence, owner, and remediation deadline.
 
-## 13. Vòng đời và thay đổi của database asset
+## 13. Lifecycle and changes of a database asset
 
-Database có thể được tạo cùng ứng dụng, mở rộng khi tải tăng, di chuyển sang dịch vụ managed, tách thành nhiều database hoặc ngừng khi sản phẩm kết thúc. Inventory cần theo dõi những thay đổi này để tránh tài sản mồ côi.
+Databases may be provisioned alongside applications, scaled as load grows, migrated to managed services, split into multiple databases, or retired when products end. The inventory must track these changes to avoid orphaned assets.
 
-| Giai đoạn | Việc cần làm | Cập nhật inventory |
+| Stage | Actions needed | Inventory update |
 |---|---|---|
-| Thiết kế | Xác định mục đích, dữ liệu, phân loại, owner, engine và phụ thuộc | Bản ghi dự kiến, đánh giá rủi ro và owner |
-| Provisioning | Ghi resource ID, endpoint, network, encryption, IAM và cấu hình | Bản ghi hoạt động cùng nguồn phát hiện |
-| Vận hành | Theo dõi phiên bản, quyền, dữ liệu, backup, replica và log | Trạng thái và quan hệ được cập nhật |
-| Thay đổi/migration | Đánh giá luồng dữ liệu, downtime, quyền và rollback | Lịch sử thay đổi, nguồn/đích và owner |
-| Tách hoặc hợp nhất | Xác định database mới, dữ liệu chuyển, quyền và phụ thuộc | Quan hệ thay thế, bản sao và trạng thái tài sản cũ |
-| Ngừng sử dụng | Xác nhận phụ thuộc, retention, export, backup, endpoint và credential | Trạng thái retired cùng bằng chứng xử lý |
+| Design | Define purpose, data, classification, owner, engine, and dependencies | Planned record, risk assessment, and owner |
+| Provisioning | Record resource ID, endpoint, network, encryption, IAM, and config | Active record with discovery source |
+| Operations | Track version, permissions, data, backups, replicas, and logs | Updated status and relationships |
+| Change/migration | Assess data flows, downtime, permissions, and rollback | Change history, source/target, and owner |
+| Split or merge | Identify new databases, migrated data, permissions, and dependencies | Replacement links, copies, and legacy asset status |
+| Decommissioning | Confirm dependencies, retention, exports, backups, endpoints, and credentials | Retired status with handling evidence |
 
-Không xóa bản ghi inventory ngay khi instance bị xóa. Trước đó cần xác nhận dữ liệu và backup đã được xử lý theo chính sách, endpoint đã đóng, DNS đã cập nhật, credential và role đã thu hồi, job/replication đã dừng và ứng dụng không còn phụ thuộc. Lưu lịch sử tối thiểu để phục vụ điều tra và kiểm toán theo quy định của tổ chức.
+Do not delete an inventory record as soon as an instance is deleted. First confirm that data and backups have been handled per policy, endpoints are closed, DNS is updated, credentials and roles are revoked, jobs/replication are stopped, and applications no longer depend on it. Retain minimal history for investigations and audits per organizational rules.
 
-Các thay đổi cần theo dõi gồm tạo endpoint mới, đổi public/private exposure, thêm user hoặc role đặc quyền, đổi encryption key, tắt audit, thay đổi retention, tạo snapshot, thêm replica, thay engine version và cấp quyền cross-account. Với Infrastructure as Code, đưa cấu hình database vào review và kiểm tra policy trước khi triển khai; với thay đổi thủ công, thu thập sự kiện audit từ nền tảng.
+Changes to monitor include creating new endpoints, changing public/private exposure, adding privileged users or roles, rotating/changing encryption keys, disabling auditing, altering retention, creating snapshots, adding replicas, changing engine versions, and granting cross-account permissions. With Infrastructure as Code, bring database configs into code review and pre-deploy policy checks; for manual changes, collect platform audit events.
 
-## 14. Tự động hóa discovery và giám sát
+## 14. Automating discovery and monitoring
 
-Inventory database cần kết hợp nhiều nguồn để phát hiện cả tài nguyên nền tảng lẫn nội dung logic. Một luồng tổng quát có thể như sau:
+Database inventories should combine multiple sources to detect both platform resources and logical content. A general flow might look like:
 
 ```mermaid
 flowchart TD
-    A[Cloud control plane] --> C[Thu thập database resources]
-    B[Database catalog] --> D[Thu thập database và role metadata]
-    E[Backup và data catalog] --> F[Thu thập bản sao và phân loại dữ liệu]
-    C --> G[Chuẩn hóa và đối chiếu định danh]
+    A[Cloud control plane] --> C[Collect database resources]
+    B[Database catalog] --> D[Collect database and role metadata]
+    E[Backup and data catalog] --> F[Collect copies and data classification]
+    C --> G[Normalize and reconcile identifiers]
     D --> G
     F --> G
-    G --> H[Inventory database]
-    H --> I[Liên kết owner, endpoint, identity và dependency]
-    I --> J[Đánh giá rủi ro và phát cảnh báo]
-    J --> K[Owner xác minh và khắc phục]
+    G --> H[Database inventory]
+    H --> I[Link owner, endpoint, identity, and dependencies]
+    I --> J[Assess risk and emit alerts]
+    J --> K[Owner verifies and remediates]
     K --> H
 ```
 
-Các sự kiện nên theo dõi:
+Events to monitor:
 
-- Database, instance, cluster, endpoint, replica hoặc snapshot mới được tạo.
-- Thay đổi exposure, firewall, route, DNS hoặc private endpoint.
-- User, role, grant, service account hoặc trust relationship được thêm hay thay đổi.
-- Audit log bị tắt, retention thay đổi hoặc encryption/key policy bị sửa.
-- Backup thất bại, backup bị xóa, restore bất thường hoặc snapshot được chia sẻ.
-- Engine hoặc extension hết hỗ trợ, cấu hình baseline bị drift.
-- Owner thay đổi, tài sản mất kết nối với nguồn inventory hoặc không được rà soát đúng hạn.
+- New database, instance, cluster, endpoint, replica, or snapshot created.
+- Changes to exposure, firewall, routes, DNS, or private endpoints.
+- Users, roles, grants, service accounts, or trust relationships added or modified.
+- Audit logging disabled, retention altered, or encryption/key policies modified.
+- Backup failures, backup deletions, unusual restores, or shared snapshots.
+- End-of-support engines or extensions; configuration baseline drift.
+- Owner changes, assets losing sync with inventory sources, or overdue reviews.
 
-Quyền của bộ thu thập inventory nên chỉ đọc và giới hạn trong phạm vi cần thiết. Nếu một nguồn không truy cập được, ghi trạng thái đồng bộ thất bại và thời điểm lỗi; không kết luận database đã bị xóa. Dùng quy tắc đối soát và xác minh owner trước khi đổi trạng thái hoặc loại bỏ bản ghi.
+Inventory collector permissions should be read-only and scoped to what is needed. If a source is unreachable, record sync failure status and timestamp; do not conclude the database was deleted. Use reconciliation rules and owner verification before changing status or removing records.
 
-## 15. Ưu tiên rủi ro và chỉ số quản lý
+## 15. Risk prioritization and management metrics
 
-Khi có nhiều database, ưu tiên theo khả năng tiếp cận, loại dữ liệu, quyền hiệu lực, mức quan trọng và khả năng phát hiện/khôi phục.
+When managing many databases, prioritize by reachability, data type, effective permissions, criticality, and detectability/recoverability.
 
-Những trường hợp thường cần xử lý sớm:
+Cases typically needing early action:
 
-- Database chứa dữ liệu nhạy cảm có endpoint Internet hoặc nguồn truy cập rộng ngoài dự kiến.
-- Tài khoản ứng dụng có quyền quản trị hoặc đọc toàn bộ database dù chỉ cần một số bảng.
-- Database production không có owner hoặc chưa xác định được data classification.
-- Backup, snapshot hoặc replica chứa dữ liệu nhạy cảm nhưng có policy truy cập không rõ ràng.
-- Tài khoản đặc quyền không có MFA, credential sống lâu hoặc không có owner.
-- Engine hết hỗ trợ, audit không hoạt động hoặc backup chưa từng được kiểm thử restore.
-- Database thử nghiệm chứa dữ liệu production mà không có biện pháp giảm định danh và giới hạn truy cập.
+- Databases holding sensitive data with Internet endpoints or unexpectedly broad access sources.
+- Application accounts holding admin privileges or read access to an entire database when only certain tables are needed.
+- Production databases lacking an owner or undetermined data classification.
+- Backups, snapshots, or replicas holding sensitive data with unclear access policies.
+- Privileged accounts without MFA, long-lived credentials, or no owner.
+- Unsupported engines, inactive auditing, or backups never tested for restore.
+- Test databases holding production data without de-identification and access restrictions.
 
-Không nên xếp hạng chỉ dựa trên tên engine, số lượng bảng hoặc điểm của một lỗ hổng riêng lẻ. Hãy xem xét đường tấn công thực tế và hậu quả nếu dữ liệu bị lộ, sửa hoặc mất.
+Do not rank solely by engine name, table count, or an isolated vulnerability score. Evaluate actual attack paths and consequences if data is exposed, altered, or lost.
 
-Các chỉ số có thể theo dõi:
+Metrics to track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ database có owner hợp lệ | Đo mức độ rõ ràng của trách nhiệm |
-| Tỷ lệ database có phân loại dữ liệu | Đo khả năng đánh giá tác động |
-| Tỷ lệ endpoint có exposure được xác minh | Đo khả năng hiểu bề mặt truy cập |
-| Tỷ lệ database có quyền được rà soát | Đo mức độ kiểm soát danh tính |
-| Tỷ lệ backup có restore test thành công | Đo khả năng phục hồi thực tế |
-| Số database/backup có quyền public hoặc ngoài phạm vi | Theo dõi phơi lộ không mong muốn |
-| Số tài khoản đặc quyền không owner hoặc quá hạn rà soát | Theo dõi rủi ro danh tính |
-| Thời gian xử lý phát hiện nghiêm trọng | Đo hiệu quả khắc phục |
-| Tỷ lệ database được đồng bộ inventory đúng hạn | Đo độ mới của danh mục |
+| Percentage of databases with valid owners | Measures accountability clarity |
+| Percentage of databases with data classification | Measures impact assessment capability |
+| Percentage of endpoints with verified exposure | Measures access surface visibility |
+| Percentage of databases with reviewed permissions | Measures identity control rigor |
+| Percentage of backups with successful restore tests | Measures actual recoverability |
+| Number of databases/backups with public or out-of-scope access | Tracks unintended exposure |
+| Number of unowned or overdue-review privileged accounts | Tracks identity risk |
+| Time to remediate severe findings | Measures remediation effectiveness |
+| Percentage of databases synced to inventory on schedule | Measures catalog freshness |
 
-Mỗi chỉ số cần định nghĩa rõ phạm vi, mẫu số, chu kỳ và nguồn dữ liệu. Ví dụ, tỷ lệ backup có restore test cần tính theo chính sách và nhóm backup có yêu cầu khôi phục; một bản backup chưa đến lịch kiểm thử không nên bị coi là thất bại nếu chưa có tiêu chí phù hợp.
+Each metric needs a clear scope, denominator, cadence, and data source. For instance, backup restore-test rate should align with policy and backups requiring recovery; a backup not yet due for testing should not be counted as failed without appropriate criteria.
 
-## 16. Ví dụ thực hành: rà soát database đơn hàng trên cloud
+## 16. Practical example: reviewing an order database in the cloud
 
-Một nhóm bảo mật rà soát dịch vụ đơn hàng và phát hiện inventory chỉ có database primary. Khi đối chiếu cloud control plane và hệ thống backup, nhóm tìm thấy thêm read replica ở region khác, snapshot tự động và một export được dùng cho báo cáo. Các tài sản này chứa dữ liệu đơn hàng tương tự primary nhưng chưa có owner và phân loại riêng.
+A security team reviews an order service and finds the inventory lists only the primary database. Reconciling the cloud control plane and backup system reveals a cross-region read replica, automated snapshots, and an export used for reporting. These assets contain order data similar to the primary yet lack separate owners and classifications.
 
-Nhóm tiếp tục kiểm tra quan hệ truy cập. API sử dụng một database role có quyền đọc/ghi nhiều schema; worker dùng chung credential; pipeline migration có role quản trị; nhóm báo cáo đọc từ replica. Snapshot được lưu trong một account backup riêng và có quyền restore cho một nhóm vận hành rộng hơn.
+The team inspects access relationships next. The API uses a database role with read/write across multiple schemas; a worker shares credentials; the migration pipeline holds an admin role; the reporting team reads from the replica. Snapshots reside in a separate backup account with restore permissions granted to a broader operations group.
 
-| Phát hiện | Ý nghĩa đối với attack surface | Hướng xử lý |
+| Finding | Attack surface implication | Remediation direction |
 |---|---|---|
-| Replica chưa có bản ghi inventory | Có endpoint và dữ liệu bản sao chưa được theo dõi | Tạo bản ghi con, ghi region, owner, endpoint và quyền |
-| Snapshot nằm ở account backup | Dữ liệu production tồn tại ngoài account chính | Xác minh encryption, key, retention và quyền restore/delete |
-| API và worker dùng chung role | Khó giới hạn tác động nếu một workload bị xâm nhập | Tách role theo chức năng và cấp quyền tối thiểu |
-| Pipeline migration có quyền quản trị | Quy trình build có thể tác động trực tiếp database | Giới hạn người kích hoạt, phê duyệt và thời gian cấp quyền |
-| Export báo cáo thiếu owner | Không rõ dữ liệu còn cần thiết hay thời hạn lưu | Xác minh data owner, mục đích và lịch xóa |
+| Replica lacks inventory record | Untracked endpoint and data copy exist | Create child record; log region, owner, endpoint, and permissions |
+| Snapshots reside in backup account | Production data exists outside primary account | Verify encryption, keys, retention, and restore/delete rights |
+| API and worker share a role | Hard to limit blast radius if one workload is compromised | Split roles by function and grant least privilege |
+| Migration pipeline has admin role | Build workflow can directly impact database | Restrict triggers, require approvals, and time-bound grants |
+| Report export lacks owner | Unclear if data is still needed or its retention period | Confirm data owner, purpose, and deletion schedule |
 
-Sau khi owner xác nhận, nhóm tách role cho API và worker, giới hạn quyền migration theo phiên triển khai, bổ sung owner và phân loại cho replica/snapshot/export, rà soát quyền account backup và kiểm thử restore. Inventory được cập nhật với các quan hệ nguồn-đích để lần sau có thể nhận ra một bản sao mới hoặc một thay đổi quyền ngoài dự kiến.
+After owner confirmation, the team splits roles for the API and worker, scopes migration privileges to deployment windows, adds owners and classifications for the replica/snapshots/export, reviews backup account permissions, and tests restores. The inventory is updated with source-destination links so future reviews can spot new copies or unexpected permission changes.
 
-## 17. Sai lầm thường gặp
+## 17. Common mistakes
 
-- **Chỉ kiểm kê database primary:** bỏ sót replica, snapshot, backup, export, cache và kho phân tích.
-- **Coi database private là an toàn:** bỏ qua các workload, VPN, peering và danh tính có thể truy cập từ bên trong.
-- **Chỉ quản lý quyền ở cloud IAM:** không rà soát user, role, grant và quyền kế thừa trong database engine.
-- **Dùng chung tài khoản ứng dụng:** làm tăng phạm vi ảnh hưởng và khó truy vết hành động.
-- **Không phân loại dữ liệu:** không thể đánh giá đúng tác động của việc truy cập hoặc rò rỉ.
-- **Không kiểm tra backup:** có thể có bản sao không mã hóa, không owner hoặc không thể restore.
-- **Coi replica là bản sao vô hại:** replica có endpoint và quyền riêng, đồng thời có thể chứa dữ liệu đầy đủ.
-- **Sao chép dữ liệu production sang test tùy tiện:** mở rộng nơi lưu dữ liệu nhạy cảm và người có thể truy cập.
-- **Không cập nhật inventory sau migration hoặc decommission:** để lại endpoint, credential, export và phụ thuộc mồ côi.
+- **Inventorying only the primary database:** missing replicas, snapshots, backups, exports, caches, and analytics stores.
+- **Assuming private databases are safe:** overlooking workloads, VPNs, peering, and identities that can connect internally.
+- **Managing permissions only in cloud IAM:** failing to review users, roles, grants, and inherited rights inside the database engine.
+- **Sharing application accounts:** expands blast radius and hinders action attribution.
+- **Skipping data classification:** makes it impossible to accurately assess the impact of access or leakage.
+- **Not checking backups:** unencrypted, unowned, or unrestorable copies may exist.
+- **Treating replicas as harmless copies:** replicas have independent endpoints and permissions and can contain full data.
+- **Copying production data to test arbitrarily:** expands where sensitive data resides and who can access it.
+- **Failing to update inventory after migration or decommissioning:** leaves orphaned endpoints, credentials, exports, and dependencies.
 
-## 18. Checklist quản lý database asset
+## 18. Database asset management checklist
 
-- [ ] Đã kiểm kê database service, instance, cluster, database logic và các kho dữ liệu liên quan.
-- [ ] Đã tìm replica, backup, snapshot, export, cache, search index và data warehouse có chứa bản sao dữ liệu.
-- [ ] Mỗi tài sản quan trọng có định danh, vị trí, môi trường, engine/version và trạng thái vòng đời.
-- [ ] Business owner, data owner, technical owner và operations owner đã được xác định.
-- [ ] Dữ liệu đã được phân loại và mức độ quan trọng được xác nhận.
-- [ ] Endpoint, port, giao thức, exposure và nguồn kết nối đã được ghi nhận.
-- [ ] Danh tính và quyền ở cả lớp cloud IAM lẫn database engine đã được rà soát.
-- [ ] Quyền ứng dụng, worker, migration, backup và quản trị được tách theo nhu cầu.
-- [ ] TLS, encryption at rest, key management, audit log và baseline cấu hình đã được kiểm tra.
-- [ ] Backup có owner, retention, quyền truy cập và bằng chứng kiểm thử restore.
-- [ ] Luồng dữ liệu, replica, CDC, ETL và bản sao ngoài production đã được lập bản đồ.
-- [ ] Kiểm thử database có phạm vi, tài khoản, giới hạn và điều kiện dừng rõ ràng.
-- [ ] Thay đổi endpoint, IAM, backup, encryption và engine được giám sát.
-- [ ] Quy trình ngừng database thu hồi endpoint, credential, quyền và xử lý dữ liệu/bản sao.
+- [ ] Database services, instances, clusters, logical databases, and related data stores are inventoried.
+- [ ] Replicas, backups, snapshots, exports, caches, search indices, and data warehouses holding data copies are identified.
+- [ ] Each critical asset has an identifier, location, environment, engine/version, and lifecycle status.
+- [ ] Business owner, data owner, technical owner, and operations owner are assigned.
+- [ ] Data is classified and criticality is confirmed.
+- [ ] Endpoints, ports, protocols, exposure, and connection sources are recorded.
+- [ ] Identities and permissions at both cloud IAM and database engine layers are reviewed.
+- [ ] Application, worker, migration, backup, and administrative privileges are separated as needed.
+- [ ] TLS, encryption at rest, key management, audit logging, and baseline configurations are checked.
+- [ ] Backups have an owner, retention policy, access controls, and restore test evidence.
+- [ ] Data flows, replicas, CDC, ETL, and non-production copies are mapped.
+- [ ] Database testing has explicit scope, accounts, limits, and stop conditions.
+- [ ] Changes to endpoints, IAM, backups, encryption, and engines are monitored.
+- [ ] Database decommissioning revokes endpoints, credentials, permissions, and handles data/copies.
 
-Quản lý database asset hiệu quả đòi hỏi nhìn database cùng dữ liệu, danh tính, endpoint, bản sao và quan hệ phụ thuộc của nó. Khi inventory phản ánh được các thành phần đó và gắn với owner chịu trách nhiệm, tổ chức có thể ưu tiên bảo vệ đúng dữ liệu, giới hạn đường truy cập và phát hiện sớm những thay đổi làm tăng attack surface.
+Effective database asset management requires viewing the database together with its data, identities, endpoints, copies, and dependencies. When the inventory captures these elements and ties them to accountable owners, the organization can prioritize protecting the right data, limit access paths, and detect changes that expand the attack surface early.

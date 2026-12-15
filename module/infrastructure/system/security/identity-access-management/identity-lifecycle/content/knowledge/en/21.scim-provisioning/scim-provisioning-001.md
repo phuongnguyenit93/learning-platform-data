@@ -1,46 +1,46 @@
-# SCIM là gì? Chuẩn hóa provisioning danh tính trong IAM
+# What Is SCIM? Standardizing Identity Provisioning in IAM
 
-> **Chương:** SCIM provisioning  
-> **Bài:** SCIM là gì  
+> **Chapter:** SCIM provisioning  
+> **Lesson:** What is SCIM  
 > **Module:** `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`  
-> **Ngữ cảnh:** Quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**, từ xác minh danh tính, tạo tài khoản và cấp quyền đến cập nhật vai trò, thu hồi và kiểm toán. SCIM kết nối hệ thống danh tính với ứng dụng đích, đồng thời phối hợp IdP, SSO, RBAC/ABAC và quản lý tài khoản dịch vụ để giảm quyền truy cập tồn dư.
+> **Context:** Managing the identity lifecycle under **Joiner–Mover–Leaver (JML)**, from identity verification, account creation, and entitlement assignment to role updates, revocation, and auditing. SCIM connects the identity system with target applications while coordinating with the IdP, SSO, RBAC/ABAC, and service account management to reduce residual access.
 
-## 1. Bài toán thực tế: tạo tài khoản dễ hơn giữ tài khoản đúng trạng thái
+## 1. The Practical Problem: Creating Accounts Is Easier Than Keeping Them in the Right State
 
-Một doanh nghiệp sử dụng một Identity Provider (IdP), hệ thống nhân sự (HRIS) và nhiều ứng dụng: email, CRM, quản lý dự án, hệ thống tài chính. Khi nhân viên An bắt đầu làm việc, nhóm IT phải tạo tài khoản và nhóm/quyền phù hợp trên từng ứng dụng. Sau ba tháng, An chuyển từ Hà Nội sang Đà Nẵng; quyền ở chi nhánh cũ phải giảm trong khi quyền mới được bổ sung. Khi An nghỉ việc, các ứng dụng cần ngừng cho An truy cập.
+An enterprise uses an Identity Provider (IdP), a Human Resources Information System (HRIS), and multiple applications: email, CRM, project management, and finance systems. When employee An starts working, the IT team must create accounts and assign appropriate groups/permissions in each application. Three months later, An transfers from Hanoi to Da Nang; permissions in the old branch must be removed while new permissions are added. When An leaves the organization, the applications must stop allowing An access.
 
-Nếu mỗi ứng dụng có một API riêng, bộ phận IAM phải duy trì nhiều connector khác nhau, dễ gặp các lỗi:
+If every application exposes its own custom API, the IAM team has to maintain many different connectors, which makes the following errors common:
 
-- Tài khoản đã bị khóa ở IdP nhưng vẫn `active` trên một SaaS.
-- Nhân viên chuyển bộ phận vẫn giữ nhóm/role của bộ phận cũ.
-- Email đổi nhưng connector tạo thêm một tài khoản thay vì cập nhật tài khoản cũ.
-- Yêu cầu thu hồi được gửi thành công nhưng hệ thống đích vẫn còn quyền cấp trực tiếp.
-- Không có bằng chứng ứng dụng đã nhận và thực thi thay đổi.
+- An account is locked in the IdP but remains `active` in a SaaS application.
+- An employee transfers departments yet retains groups/roles from the old department.
+- An email address changes, and the connector creates a second account instead of updating the existing one.
+- A revocation request is sent successfully, yet the target system still has directly granted permissions.
+- There is no evidence that the application received and executed the change.
 
-**SCIM (System for Cross-domain Identity Management)** ra đời để tiêu chuẩn hóa việc **trao đổi và quản lý dữ liệu danh tính giữa các miền/hệ thống**. Thay vì mỗi ứng dụng tự định nghĩa một bộ API User/Group hoàn toàn khác nhau, SCIM cung cấp **mô hình tài nguyên và giao thức HTTP có thể tương tác** cho provisioning.
+**SCIM (System for Cross-domain Identity Management)** was created to standardize **exchanging and managing identity data across domains/systems**. Instead of each application inventing a completely different User/Group API, SCIM provides an **interoperable resource model and HTTP protocol** for provisioning.
 
-**Điểm cần nhớ:** SCIM giúp đồng bộ **danh tính, tài khoản, thuộc tính và membership**. Nó không tự thay thế xác thực bằng SSO/OIDC, không tự bảo đảm mọi quyền SaaS được gỡ, và không tự chấm dứt mọi phiên/token đang hoạt động.
+**Key takeaway:** SCIM helps synchronize **identities, accounts, attributes, and memberships**. It does not replace SSO/OIDC authentication, does not guarantee all SaaS permissions are removed, and does not automatically terminate all active sessions/tokens.
 
-## 2. SCIM trong một câu và các chuẩn liên quan
+## 2. SCIM in One Sentence and Related Standards
 
-SCIM 2.0 gồm những thành phần quan trọng được chuẩn hóa bởi IETF:
+SCIM 2.0 consists of key components standardized by the IETF:
 
-| Tài liệu | Chủ đề | Công dụng |
+| Document | Topic | Purpose |
 |---|---|---|
-| **RFC 7642** | Definitions, Overview, Concepts, and Requirements | Giải thích kiến trúc, mục tiêu và cách sử dụng SCIM |
-| **RFC 7643** | Core Schema | Định nghĩa các tài nguyên và thuộc tính chuẩn như User, Group, thuộc tính mở rộng |
-| **RFC 7644** | Protocol | Định nghĩa truy cập tài nguyên qua HTTP: GET, POST, PUT, PATCH, DELETE; filter, search, pagination, lỗi và discovery |
+| **RFC 7642** | Definitions, Overview, Concepts, and Requirements | Explains the architecture, goals, and usage of SCIM |
+| **RFC 7643** | Core Schema | Defines standard resources and attributes such as User, Group, and schema extensions |
+| **RFC 7644** | Protocol | Defines resource access over HTTP: GET, POST, PUT, PATCH, DELETE; filtering, search, pagination, errors, and discovery |
 
-Trong triển khai, một hệ thống có thể là:
+In an implementation, a system can act as:
 
-- **SCIM client:** bên chủ động gửi yêu cầu provisioning, ví dụ IdP hoặc hệ thống Identity Governance and Administration (IGA).
-- **SCIM service provider:** ứng dụng/connector phía đích triển khai các endpoint SCIM và lưu/quản lý đối tượng User/Group của nó.
-- **Nguồn có thẩm quyền (source of truth):** HRIS, danh mục workload hoặc hệ thống khác có trách nhiệm quyết định trạng thái nghiệp vụ. Source of truth không nhất thiết trực tiếp gọi SCIM.
+- **SCIM client:** the party initiating provisioning requests, such as an IdP or an Identity Governance and Administration (IGA) system.
+- **SCIM service provider:** the target application/connector that implements SCIM endpoints and stores/manages its User/Group objects.
+- **Authoritative source (source of truth):** an HRIS, workload catalog, or other system responsible for deciding business status. The source of truth does not necessarily call SCIM directly.
 
-Một ví dụ định tuyến:
+An example routing flow:
 
 ~~~text
-HRIS / nguồn nhân sự
+HRIS / HR source
       |
       | Joiner / Mover / Leaver
       v
@@ -48,59 +48,59 @@ IAM / IGA / IdP  -- SCIM 2.0 HTTPS --> SaaS CRM
       |                                  | /Users
       |                                  | /Groups
       |                                  | local account / group state
-      +-- SCIM / API khác ------------> Ứng dụng quản lý dự án
+      +-- SCIM / other API ------------> Project management app
 ~~~
 
-Ở đây **SCIM là giao diện quản lý danh tính**, không phải phiên SSO mà An thực hiện khi đăng nhập ứng dụng.
+Here, **SCIM is the identity management interface**, not the SSO session that An performs when signing into the application.
 
-### 2.1. Tên “cross-domain” nghĩa là gì?
+### 2.1. What Does “Cross-Domain” Mean?
 
-Hai hệ thống có thể có cơ sở dữ liệu tài khoản, group ID, tenant và mô hình quyền khác nhau. SCIM cho phép chúng trao đổi dữ liệu danh tính theo định dạng/giao thức chung mà không buộc tất cả dùng cùng một database hoặc cùng một địa chỉ email làm khóa.
+Two systems may have different account databases, group IDs, tenants, and permission models. SCIM allows them to exchange identity data using a common format and protocol without forcing all systems to share a single database or use the same email address as a key.
 
-“Có chuẩn chung” không có nghĩa hai hệ thống đều hỗ trợ chính xác toàn bộ thuộc tính, extension, thao tác hoặc vòng đời. Phải **kiểm tra capability của từng SCIM provider** và hợp đồng tích hợp.
+“Having a common standard” does not mean two systems support the exact same set of attributes, extensions, operations, or lifecycle semantics. You must **inspect the capabilities of each SCIM provider** and the integration contract.
 
-## 3. SCIM và năm khái niệm IAM dễ nhầm
+## 3. SCIM and Five Easily Confused IAM Concepts
 
-| Thành phần | Câu hỏi nó chủ yếu trả lời | Không nên suy diễn |
+| Component | Primary Question It Answers | What Not to Assume |
 |---|---|---|
-| **Identity proofing / HRIS** | Người này là ai và quan hệ công việc có hợp lệ không? | HRIS tự cấp mọi role kỹ thuật |
-| **IdP / Authentication** | Ai đang đăng nhập, đã chứng minh danh tính như thế nào? | Đăng nhập đúng nghĩa là có quyền trên mọi tài nguyên |
-| **SSO / OIDC / SAML** | Ứng dụng nhận kết quả xác thực/phiên theo giao thức nào? | SSO tự tạo/xóa toàn bộ account tại SaaS |
-| **SCIM** | Làm thế nào tạo, đọc, cập nhật, vô hiệu hóa hoặc xóa tài nguyên User/Group tại đích? | SCIM tự thu hồi mọi access token, API key và role local |
-| **RBAC / ABAC** | Chủ thể được làm gì, trên tài nguyên nào, trong điều kiện nào? | Có mặt trong group SCIM tự bảo đảm được phép mọi hành động |
+| **Identity proofing / HRIS** | Who is this person and is their employment relationship valid? | That the HRIS automatically grants all technical roles |
+| **IdP / Authentication** | Who is signing in and how did they prove their identity? | That signing in validly means having permissions on all resources |
+| **SSO / OIDC / SAML** | Which protocol delivers the authentication/session result to the app? | That SSO automatically creates/deletes all SaaS accounts |
+| **SCIM** | How do we create, read, update, disable, or delete User/Group resources at the target? | That SCIM automatically revokes all access tokens, API keys, and local roles |
+| **RBAC / ABAC** | What may a subject do, on which resources, and under what conditions? | That membership in a SCIM group automatically permits every action |
 
-**OAuth 2.0** cũng xuất hiện trong bức tranh này: một SCIM API có thể dùng OAuth access token để xác thực và phân quyền cho **SCIM client** gọi endpoint quản trị. Nhưng việc truyền access token tới SCIM API và việc dùng SCIM để đồng bộ User/Group là **hai mục đích khác nhau**.
+**OAuth 2.0** also appears in this picture: a SCIM API can use an OAuth access token to authenticate and authorize the **SCIM client** calling administrative endpoints. However, passing an access token to a SCIM API and using SCIM to synchronize Users/Groups serve **two different purposes**.
 
-Một ứng dụng có thể dùng **SSO để đăng nhập**, **SCIM để cấp/thu hồi account** và **RBAC/ABAC để kiểm tra quyền từng request**.
+An application can use **SSO for sign-in**, **SCIM for account provisioning/revocation**, and **RBAC/ABAC to enforce per-request permissions**.
 
-## 4. Mô hình tài nguyên của SCIM
+## 4. The SCIM Resource Model
 
-SCIM định nghĩa hai loại tài nguyên cơ bản:
+SCIM defines two foundational resource types:
 
-1. **User:** biểu diễn một người dùng/tài khoản trong phạm vi SCIM service provider.
-2. **Group:** biểu diễn một tập thành viên, thường được dùng để điều phối quyền, assignment hoặc đơn vị tổ chức.
+1. **User:** represents a user/account within the scope of a SCIM service provider.
+2. **Group:** represents a set of members, commonly used to coordinate permissions, assignments, or organizational units.
 
-Ngoài ra có **schema extension**, ví dụ Enterprise User extension hỗ trợ thuộc tính liên quan tổ chức như mã nhân viên, bộ phận, quản lý hoặc đơn vị.
+There are also **schema extensions**, such as the Enterprise User extension, which supports organization-related attributes like employee number, department, manager, or division.
 
-Các thuộc tính quan trọng:
+Key attributes:
 
-| Thuộc tính | Ý nghĩa | Lưu ý quản trị |
+| Attribute | Meaning | Governance Notes |
 |---|---|---|
-| `schemas` | Danh sách URN schema tài nguyên tuân thủ | Phải phù hợp loại User/Group và extension |
-| `id` | ID tài nguyên do service provider cấp | Không tự tạo/đổi khi client cập nhật |
-| `externalId` | ID tham chiếu do provisioning client quản lý | Hữu ích để đối chiếu nguồn; không mặc định là ID duy nhất toàn cục |
-| `userName` | Tên định danh user theo schema, bắt buộc và duy nhất theo phạm vi provider | Không mặc định là email hay định danh bất biến |
-| `name` | Tên có cấu trúc, ví dụ `givenName`, `familyName` | Chủ yếu phục vụ hồ sơ và hiển thị |
-| `emails` | Mảng địa chỉ email với thuộc tính phụ | Không nên làm khóa nối account duy nhất |
-| `active` | Cờ trạng thái hành chính của User | Ngữ nghĩa chặn đăng nhập/session phụ thuộc ứng dụng đích |
-| `groups` trên User | Tham chiếu group membership theo schema | Thường là thuộc tính chỉ đọc, nên quản lý membership qua Group |
-| `displayName` trên Group | Tên hiển thị nhóm | Có thể đổi, không nên dùng làm khóa duy nhất |
-| `members` trên Group | Danh sách thành viên, mỗi phần tử tham chiếu tài nguyên | `value` tham chiếu ID tài nguyên của **provider đích** |
-| `meta` | Metadata như loại tài nguyên, địa chỉ resource, phiên bản | Có thể hỗ trợ optimistic concurrency tùy provider |
+| `schemas` | List of resource schema URNs conformed to | Must match User/Group types and extensions |
+| `id` | Resource ID assigned by the service provider | Not generated or changed by the client on updates |
+| `externalId` | Reference ID managed by the provisioning client | Useful for source correlation; not guaranteed globally unique |
+| `userName` | Schema-defined user identifier, required and unique per provider scope | Do not assume it equals email or is immutable |
+| `name` | Structured name, e.g., `givenName`, `familyName` | Primarily for profile and display |
+| `emails` | Array of email addresses with sub-attributes | Should not serve as the sole account correlation key |
+| `active` | Administrative status flag for the User | Semantics for blocking login/sessions depend on the target app |
+| `groups` on User | Schema-defined group membership references | Typically read-only; manage membership via Group |
+| `displayName` on Group | Group display name | Mutable; should not be used as a unique key |
+| `members` on Group | Member list, each element referencing a resource | `value` references the resource ID in the **target provider** |
+| `meta` | Metadata such as resource type, resource location, version | May support optimistic concurrency depending on provider |
 
-### 4.1. Phân biệt `id`, `externalId` và `userName`
+### 4.1. Distinguishing `id`, `externalId`, and `userName`
 
-Giả sử trong hệ thống IAM, An có `employeeId=emp-1042`. SaaS CRM có User ID nội bộ `f9ab-12` và tên đăng nhập `an@corp.example`.
+Suppose in the IAM system, An has `employeeId=emp-1042`. The SaaS CRM has internal User ID `f9ab-12` and username `an@corp.example`.
 
 ~~~text
 Source identity ID (HR/IAM):  emp-1042
@@ -110,13 +110,13 @@ SCIM userName (CRM):          an@corp.example
 OIDC subject (IdP):          u-4792
 ~~~
 
-Các giá trị trên **có thể khác nhau mà không sai**. SCIM `id` là ID do provider cấp; `externalId` do client cung cấp và hữu ích cho correlation; `userName` có thể thay đổi theo chính sách; `sub` thuộc ngữ cảnh của OIDC issuer.
+These values **can differ without anything being wrong**. SCIM `id` is assigned by the provider; `externalId` is supplied by the client and helps with correlation; `userName` may change per policy; `sub` belongs to the OIDC issuer's context.
 
-Để chống liên kết nhầm, IAM cần lưu **bảng ánh xạ có kiểm soát** giữa identity nguồn, SCIM resource ID, tenant/provider và account được liên kết. Không suy rằng email giống nhau đồng nghĩa cùng người, nhất là khi email được tái cấp.
+To prevent mis-linking, IAM must maintain a **controlled mapping table** linking the source identity, SCIM resource ID, tenant/provider, and linked account. Do not assume identical email addresses mean the same person, especially when emails are recycled.
 
-## 5. Ví dụ User resource trong SCIM 2.0
+## 5. Example User Resource in SCIM 2.0
 
-Một User resource mẫu:
+A sample User resource:
 
 ~~~json
 {
@@ -155,32 +155,32 @@ Một User resource mẫu:
 }
 ~~~
 
-Đây là **JSON minh họa**. Một số trường, extension hoặc thuộc tính có thể không được provider hỗ trợ; client phải dựa trên discovery, schema và hợp đồng tích hợp. Không giả định có thể ghi `id`, `meta` hoặc mọi thuộc tính do provider quản lý.
+This is **illustrative JSON**. Some fields, extensions, or attributes may not be supported by a provider; the client must rely on discovery, schemas, and the integration contract. Do not assume you can write `id`, `meta`, or any provider-managed attribute.
 
-### 5.1. Thuộc tính SCIM có đặc tính riêng
+### 5.1. SCIM Attributes Have Distinct Characteristics
 
-Core Schema định nghĩa metadata của thuộc tính như:
+The Core Schema defines attribute metadata such as:
 
-- **Type:** string, boolean, number, complex và các kiểu khác.
-- **Multi-valued:** một hay nhiều giá trị, ví dụ `emails`, `phoneNumbers`.
-- **Mutability:** readOnly, readWrite, immutable hoặc writeOnly theo định nghĩa schema.
-- **Required / uniqueness:** giá trị bắt buộc hoặc quy tắc duy nhất.
-- **Case exact:** phép so sánh chữ hoa–chữ thường theo định nghĩa thuộc tính.
+- **Type:** string, boolean, number, complex, and other types.
+- **Multi-valued:** single or multiple values, e.g., `emails`, `phoneNumbers`.
+- **Mutability:** readOnly, readWrite, immutable, or writeOnly as defined by the schema.
+- **Required / uniqueness:** mandatory values or uniqueness rules.
+- **Case exact:** case sensitivity rules for matching as defined per attribute.
 
-Không nên biến tất cả thuộc tính thành string tùy ý. Ví dụ `active` là boolean; gửi `"false"` dạng chuỗi có thể không hợp lệ hoặc bị provider xử lý khác dự kiến.
+Do not treat all attributes as arbitrary strings. For example, `active` is a boolean; sending `"false"` as a string may be invalid or handled unexpectedly by the provider.
 
-### 5.2. Extension giúp mở rộng nhưng không bảo đảm tính tương thích tuyệt đối
+### 5.2. Extensions Expand Data Without Guaranteeing Absolute Compatibility
 
-Doanh nghiệp có thể dùng enterprise extension hoặc extension riêng cho cost center, loại hợp đồng, mã tenant. Tuy nhiên:
+Enterprises can use the enterprise extension or custom extensions for cost center, contract type, or tenant code. However:
 
-- Client và provider phải thống nhất URN schema, tên, kiểu, mutability.
-- Không đưa dữ liệu nhạy cảm không cần thiết vào mọi SaaS.
-- Role/permission đặc thù của ứng dụng không mặc nhiên trở thành SCIM standard attribute.
-- Khi extension thay đổi, cần version/migration và kiểm thử mapping.
+- Client and provider must agree on schema URNs, attribute names, types, and mutability.
+- Do not push unnecessary sensitive data into every SaaS application.
+- Application-specific roles/permissions do not automatically become standard SCIM attributes.
+- When an extension changes, versioning/migration and mapping tests are required.
 
-## 6. Ví dụ Group resource và membership
+## 6. Example Group Resource and Membership
 
-Group giúp biểu diễn ai thuộc nhóm phục vụ provisioning hoặc role assignment.
+Groups represent who belongs to a group for provisioning or role assignment.
 
 ~~~json
 {
@@ -204,72 +204,72 @@ Group giúp biểu diễn ai thuộc nhóm phục vụ provisioning hoặc role 
 }
 ~~~
 
-Lưu ý:
+Notes:
 
-1. `members[].value` phải là ID của tài nguyên thành viên **trong SCIM provider đích**, không phải cứ dùng employee ID nguồn.
-2. Provider có thể hỗ trợ hoặc hạn chế việc tạo/đồng bộ Group; một số ứng dụng chỉ nhận User.
-3. Group membership **không mặc định** cấp quyền. Ứng dụng có thể cần bảng group-to-role mapping riêng.
-4. SCIM có thể biểu diễn nhóm lồng nhau theo mô hình thành viên Group, nhưng **khả năng và cách diễn giải nested groups của provider/connector không được mặc định là như nhau**.
-5. Nếu cần xóa một thành viên, phải xử lý đúng ID và trạng thái group ở hệ thống đích, tránh vô tình xóa cả nhóm.
+1. `members[].value` must be the member resource ID **within the target SCIM provider**, not blindly the source employee ID.
+2. Providers may support or restrict creating/syncing Groups; some apps only accept Users.
+3. Group membership **does not automatically** grant permissions. The application may require a separate group-to-role mapping table.
+4. SCIM can represent nested groups via Group-typed members, but **support and interpretation of nested groups across providers/connectors must not be assumed identical**.
+5. When removing a member, target the exact member ID and group state on the destination system to avoid accidentally deleting the entire group.
 
-### 6.1. Group để chọn người được provisioning và Group để cấp role
+### 6.1. Groups for Provisioning Selection vs. Groups for Role Assignment
 
-Hai cơ chế trong một hệ sinh thái IdP có thể khác nhau:
+Two mechanisms within an IdP ecosystem may differ:
 
-- **Assignment group:** xác định user nào nằm trong phạm vi cần có account tại SaaS.
-- **Group push/synchronization:** đẩy đối tượng group và membership sang SaaS.
-- **Role mapping:** cấu hình của SaaS hoặc connector chuyển membership thành entitlement.
+- **Assignment group:** determines which users are in scope to have an account in the SaaS app.
+- **Group push/synchronization:** pushes group objects and memberships to the SaaS app.
+- **Role mapping:** configuration in the SaaS app or connector that translates membership into entitlements.
 
-Một user thuộc assignment group có thể được tạo account nhưng chưa nhận quyền nghiệp vụ. Một group được đồng bộ sang SaaS cũng không tự bảo đảm member được phép xuất dữ liệu.
+A user in an assignment group might get an account created without receiving business permissions yet. A group synced to the SaaS app likewise does not guarantee members are permitted to export data.
 
-## 7. Endpoint và khả năng khám phá của SCIM
+## 7. SCIM Endpoints and Discovery
 
-Một SCIM 2.0 service provider thường cung cấp tài nguyên và endpoint phù hợp như:
+A SCIM 2.0 service provider typically exposes relevant resources and endpoints such as:
 
-| Endpoint | Mục đích |
+| Endpoint | Purpose |
 |---|---|
-| `/Users` | Danh sách, tìm kiếm hoặc tạo User |
-| `/Users/{id}` | Đọc/cập nhật/thay thế/xóa User cụ thể |
-| `/Groups` | Danh sách, tìm kiếm hoặc tạo Group |
-| `/Groups/{id}` | Đọc/cập nhật/thay thế/xóa Group cụ thể |
-| `/ServiceProviderConfig` | Công bố capability của provider, ví dụ PATCH, bulk, filter, etag |
-| `/ResourceTypes` | Liệt kê resource types và các schema/extension liên quan |
-| `/Schemas` | Truy vấn các định nghĩa schema thuộc tính được hỗ trợ |
-| `/.search` theo tài nguyên nếu hỗ trợ | Tìm kiếm qua POST khi tình huống yêu cầu theo profile |
+| `/Users` | List, search, or create Users |
+| `/Users/{id}` | Read/update/replace/delete a specific User |
+| `/Groups` | List, search, or create Groups |
+| `/Groups/{id}` | Read/update/replace/delete a specific Group |
+| `/ServiceProviderConfig` | Advertises provider capabilities, e.g., PATCH, bulk, filter, etag |
+| `/ResourceTypes` | Lists resource types and associated schemas/extensions |
+| `/Schemas` | Queries supported attribute schema definitions |
+| `/.search` per resource if supported | Search via POST when required by profile |
 
-Đường dẫn cơ sở như `https://crm.example/scim/v2` chỉ là ví dụ. Một số ứng dụng đặt endpoint dưới tenant hoặc đường dẫn khác. Client phải dùng **địa chỉ đã được cấu hình/tin cậy**.
+Base paths like `https://crm.example/scim/v2` are only examples. Some apps place endpoints under a tenant or different path. Clients must use **configured/trusted addresses**.
 
-### 7.1. Discovery trước khi đồng bộ
+### 7.1. Discovery Before Syncing
 
-Trước khi triển khai, kiểm tra:
+Before deploying, verify:
 
-- Provider có hỗ trợ `PATCH` không?
-- `filter` và `sort` có được hỗ trợ như cần không?
-- Có `etag` và conditional requests không?
-- Có `bulk` không và giới hạn số operation?
-- Thuộc tính/extension nào hiện có, trường nào readOnly hoặc immutable?
-- Group, nested group và thao tác `members` hoạt động thế nào?
-- Provider sử dụng HTTP status và lỗi theo hợp đồng nào?
-- Cần credential/scope nào để gọi SCIM API?
+- Does the provider support `PATCH`?
+- Are `filter` and `sort` supported as needed?
+- Are `etag` and conditional requests supported?
+- Is `bulk` supported and what are the operation limits?
+- Which attributes/extensions exist, and which fields are readOnly or immutable?
+- How do groups, nested groups, and `members` operations behave?
+- What HTTP status and error contract does the provider use?
+- What credentials/scopes are needed to call the SCIM API?
 
-**Không xây connector bằng cách giả định mọi capability đều bật.** SCIM tiêu chuẩn hóa cách biểu diễn và giao thức; provider có thể công bố những khả năng tùy chọn.
+**Never build a connector assuming every capability is enabled.** SCIM standardizes representation and protocol; providers may advertise optional capabilities.
 
-## 8. Các thao tác HTTP cơ bản
+## 8. Core HTTP Operations
 
-| Phương thức | Ý nghĩa thường gặp | Ghi chú |
+| Method | Common Meaning | Notes |
 |---|---|---|
-| `POST /Users` | Tạo User mới | Cần xử lý trùng `userName`/mapping để tránh duplicate |
-| `GET /Users/{id}` | Đọc User | Kiểm tra ID thực tại đích |
-| `GET /Users?filter=...` | Tìm User theo filter | Kiểm tra provider hỗ trợ và cú pháp |
-| `PUT /Users/{id}` | Thay thế representation theo ngữ nghĩa PUT của provider/SCIM | Tránh vô tình làm mất thuộc tính nếu không hiểu policy |
-| `PATCH /Users/{id}` | Cập nhật một phần, ví dụ đổi `active` | Cần dùng SCIM PatchOp, không tùy tiện dùng JSON Patch |
-| `DELETE /Users/{id}` | Xóa User theo hành vi hỗ trợ | Có thể ảnh hưởng dữ liệu, không mặc định là cách Leaver tối ưu |
-| `PATCH /Groups/{id}` | Thêm/gỡ membership | Phải kiểm tra ID thành viên và role mapping thực tế |
-| `POST /Groups` | Tạo Group | Không phải ứng dụng nào cũng cho tạo nhóm qua SCIM |
+| `POST /Users` | Create a new User | Must handle `userName`/mapping collisions to prevent duplicates |
+| `GET /Users/{id}` | Read a User | Verify real ID at target |
+| `GET /Users?filter=...` | Search Users by filter | Check provider support and syntax |
+| `PUT /Users/{id}` | Replace representation per provider/SCIM PUT semantics | Avoid unintentionally dropping attributes if policy is unclear |
+| `PATCH /Users/{id}` | Partial update, e.g., changing `active` | Must use SCIM PatchOp, not arbitrary JSON Patch |
+| `DELETE /Users/{id}` | Delete User per supported behavior | May affect data; not automatically the optimal Leaver action |
+| `PATCH /Groups/{id}` | Add/remove membership | Must verify member IDs and actual role mappings |
+| `POST /Groups` | Create a Group | Not all applications allow creating groups via SCIM |
 
-### 8.1. Tạo User
+### 8.1. Creating a User
 
-Ví dụ request rút gọn:
+Abbreviated request example:
 
 ~~~http
 POST /scim/v2/Users HTTP/1.1
@@ -290,9 +290,9 @@ Accept: application/scim+json
 }
 ~~~
 
-Token trong ví dụ là placeholder, **không dùng secret thật trong bài học hoặc log**. Phản hồi thành công có thể có `201 Created` và resource/ID do provider trả về. Client phải lưu `id` đích để cập nhật đúng đối tượng những lần sau.
+The token in the example is a placeholder; **never use real secrets in lessons or logs**. A successful response may return `201 Created` along with the provider-assigned resource/ID. The client must store the target `id` to update the right object in subsequent calls.
 
-### 8.2. Đọc User và kiểm tra ID
+### 8.2. Reading a User and Verifying the ID
 
 ~~~http
 GET /scim/v2/Users/f9ab-12 HTTP/1.1
@@ -301,11 +301,11 @@ Authorization: Bearer <provisioning-access-token>
 Accept: application/scim+json
 ~~~
 
-Nếu provider trả `404 Not Found`, **chưa thể kết luận** user đã bị thu hồi hoàn toàn: có thể đang hỏi sai tenant/ID, người dùng có account khác, hoặc endpoint chưa phản ánh trạng thái thực.
+If the provider returns `404 Not Found`, **you cannot yet conclude** the user has been completely revoked: you might be querying the wrong tenant/ID, the user might have another account, or the endpoint might not reflect actual state yet.
 
-### 8.3. Lọc tài nguyên
+### 8.3. Filtering Resources
 
-SCIM định nghĩa ngôn ngữ filter như `eq`, `co`, `sw`, `pr` và các toán tử kết hợp theo phạm vi hỗ trợ. Một biểu thức minh họa:
+SCIM defines filter operators such as `eq`, `co`, `sw`, `pr`, and logical combinators within supported scope. Illustrative expressions:
 
 ~~~text
 userName eq "an@corp.example"
@@ -313,11 +313,11 @@ active eq true
 department eq "customer-support"
 ~~~
 
-Client phải mã hóa filter khi đưa vào query URL và kiểm tra provider công bố hỗ trợ thuộc tính/điều kiện. Không dùng một query theo email rồi mặc định account trả về là đúng danh tính nếu chưa có đối chiếu ID nguồn/đích.
+The client must URL-encode filters in query strings and verify which attributes/conditions the provider advertises as supported. Do not query by email and assume the returned account belongs to the right identity without source/target ID correlation.
 
-### 8.4. Phân trang
+### 8.4. Pagination
 
-Khi kết quả nhiều tài khoản, SCIM hỗ trợ thông tin `startIndex`, `count`, `totalResults` và kiểu trả về ListResponse. Ví dụ:
+When results span many accounts, SCIM supports `startIndex`, `count`, `totalResults`, and the `ListResponse` return format. Example:
 
 ~~~json
 {
@@ -334,13 +334,13 @@ Khi kết quả nhiều tài khoản, SCIM hỗ trợ thông tin `startIndex`, `
 }
 ~~~
 
-Trong thực tế, **không giả định một lần GET đã trả toàn bộ inventory**. Phân trang đúng là điều kiện để đối soát Leaver, phát hiện account mồ côi và tránh bỏ sót tài khoản.
+In practice, **never assume a single GET returns the full inventory**. Proper pagination is essential for Leaver reconciliation, detecting orphan accounts, and avoiding missed accounts.
 
-## 9. PATCH trong SCIM: cập nhật từng thuộc tính
+## 9. PATCH in SCIM: Updating Individual Attributes
 
-SCIM PATCH dùng schema `urn:ietf:params:scim:api:messages:2.0:PatchOp` với các operation như `add`, `replace`, `remove`.
+SCIM PATCH uses the schema `urn:ietf:params:scim:api:messages:2.0:PatchOp` with operations such as `add`, `replace`, and `remove`.
 
-### 9.1. Vô hiệu hóa User qua PATCH
+### 9.1. Disabling a User via PATCH
 
 ~~~http
 PATCH /scim/v2/Users/f9ab-12 HTTP/1.1
@@ -362,9 +362,9 @@ Content-Type: application/scim+json
 }
 ~~~
 
-Nếu provider hỗ trợ `active`, yêu cầu này biểu thị mong muốn chuyển account sang trạng thái không hoạt động theo ngữ nghĩa đích. **Không kết luận nó đã thu hồi mọi access token, session, local password hoặc API key.** Đây là tác vụ provisioning, chưa phải toàn bộ bằng chứng deprovisioning.
+If the provider supports `active`, this request expresses the intent to transition the account to an inactive state according to target semantics. **Do not conclude it has revoked all access tokens, sessions, local passwords, or API keys.** This is a provisioning action, not complete deprovisioning evidence.
 
-### 9.2. Thêm thành viên vào Group
+### 9.2. Adding a Member to a Group
 
 ~~~http
 PATCH /scim/v2/Groups/g-support-hn HTTP/1.1
@@ -388,17 +388,17 @@ Content-Type: application/scim+json
 }
 ~~~
 
-SCIM PATCH có quy tắc cụ thể về operation path, value path và xóa giá trị; thao tác remove membership phải chọn đúng tài nguyên thành viên. Client cần kiểm thử theo capability provider để không gỡ nhầm cả Group hoặc thành viên khác.
+SCIM PATCH has specific rules for operation paths, value paths, and removing values; removing membership must select the exact member resource. Clients should test against provider capabilities to avoid accidentally removing the entire Group or other members.
 
-### 9.3. Khi nào dùng PUT thay PATCH?
+### 9.3. When to Use PUT Instead of PATCH
 
-`PUT` là thao tác thay thế resource representation theo semantics được định nghĩa. Nếu gửi một body thiếu thuộc tính, provider có thể xử lý việc bỏ thuộc tính theo schema/mutability và hợp đồng của nó. Vì vậy với cập nhật nhỏ như `active`, `department` hoặc membership, **PATCH thường thuận tiện hơn** khi hỗ trợ.
+`PUT` replaces the resource representation according to defined semantics. If a body omits attributes, the provider may handle missing attributes per its schema/mutability rules and contract. Therefore, for small updates like `active`, `department`, or membership, **PATCH is usually more convenient** when supported.
 
-Nếu provider không hỗ trợ PATCH, connector phải xử lý PUT cẩn trọng: đọc trạng thái, xây lại representation hợp lệ, tính concurrency và readback sau thao tác. Không dùng một body thiếu nhiều field rồi mặc định provider sẽ giữ nguyên tất cả field cũ.
+If the provider does not support PATCH, the connector must handle PUT carefully: read the state, rebuild a valid representation, manage concurrency, and perform readback afterward. Never send a body missing multiple fields assuming the provider will preserve all existing fields.
 
-## 10. Joiner: SCIM giúp tạo tài khoản mới thế nào?
+## 10. Joiner: How SCIM Helps Provision New Accounts
 
-**Joiner** là giai đoạn một người được xác minh và gia nhập tổ chức. SCIM giúp điều phối tạo account bên ứng dụng đích, nhưng quyết định **ai được cấp và cấp khi nào** phải đến từ IAM/HRIS/chủ ứng dụng.
+**Joiner** is the phase when an individual is verified and joins the organization. SCIM coordinates creating the account in the target application, but the decision of **who gets provisioned and when** must come from IAM/HRIS/application owners.
 
 ~~~mermaid
 sequenceDiagram
@@ -406,134 +406,134 @@ sequenceDiagram
     participant IAM as IAM / IdP Provisioning
     participant CRM as SCIM Provider CRM
     participant A as Audit / Reconciliation
-    HR->>IAM: Nhân viên mới, identity ID, ngày hiệu lực
-    IAM->>IAM: Xác minh identity, chính sách group/role
-    IAM->>CRM: POST /Users với externalId và dữ liệu cần thiết
-    CRM-->>IAM: Resource ID hoặc lỗi cần xử lý
-    IAM->>CRM: PATCH /Groups khi policy yêu cầu
-    CRM-->>IAM: Kết quả cập nhật
-    IAM->>CRM: GET /Users/{id} và kiểm tra membership
-    CRM-->>IAM: Trạng thái thực tế
-    IAM->>A: Ghi mapping, thời điểm, approval và readback
+    HR->>IAM: New employee, identity ID, effective date
+    IAM->>IAM: Verify identity, group/role policies
+    IAM->>CRM: POST /Users with externalId and required data
+    CRM-->>IAM: Resource ID or error to handle
+    IAM->>CRM: PATCH /Groups when policy requires
+    CRM-->>IAM: Update result
+    IAM->>CRM: GET /Users/{id} and check membership
+    CRM-->>IAM: Actual state
+    IAM->>A: Record mapping, timestamp, approval, and readback
 ~~~
 
-### 10.1. Các bước Joiner cần có
+### 10.1. Required Joiner Steps
 
-1. Nguồn có thẩm quyền xác thực identity, loại nhân sự, ngày bắt đầu và ID ổn định.
-2. IAM quyết định SaaS nào là **ứng dụng cần được cấp**, không tự tạo account ở mọi nơi.
-3. Tính nhóm/role theo công việc và phê duyệt quyền nhạy cảm.
-4. Tìm tài khoản đích theo bảng correlation/ID tin cậy để tránh tạo trùng.
-5. Gửi `POST /Users` hoặc cập nhật resource nếu đã tồn tại theo quy trình đã xác minh.
-6. Lưu `id` đích cùng `externalId`/identity ID và tenant/provider.
-7. Đồng bộ membership, kiểm tra role mapping theo khả năng của SaaS.
-8. Tôn trọng ngày hiệu lực; có thể chuẩn bị account sớm nhưng quyền truy cập phải theo policy.
-9. **Readback:** xác minh account/membership thực tế thay vì chỉ tin lệnh đã gửi.
-10. Ghi event, kết quả và owner; không lưu token quản trị SCIM nguyên dạng.
+1. Authoritative source confirms identity, worker type, start date, and stable ID.
+2. IAM determines which SaaS apps **need to be provisioned**, rather than creating accounts everywhere automatically.
+3. Compute groups/roles by job function and obtain approvals for sensitive permissions.
+4. Search for existing target accounts via the correlation table/trusted ID to prevent duplicates.
+5. Send `POST /Users` or update the resource if it already exists per verified workflow.
+6. Store target `id` alongside `externalId`/identity ID and tenant/provider.
+7. Sync memberships and verify role mappings according to SaaS capabilities.
+8. Respect the effective date; accounts may be staged early, but access must follow policy.
+9. **Readback:** verify actual account/membership state rather than trusting the dispatched command alone.
+10. Log the event, outcome, and owner; never store raw SCIM admin tokens.
 
-### 10.2. JIT provisioning khác SCIM provisioning
+### 10.2. JIT Provisioning Differs from SCIM Provisioning
 
-Một số ứng dụng dùng **Just-In-Time (JIT) provisioning**: tạo user khi người dùng đăng nhập qua SSO lần đầu. Khác với SCIM chủ động, JIT phụ thuộc vào sự kiện đăng nhập.
+Some applications use **Just-In-Time (JIT) provisioning**: creating a user when they first sign in via SSO. Unlike proactive SCIM, JIT depends on a login event.
 
-Doanh nghiệp có thể dùng cả hai, nhưng phải tránh:
+Enterprises can use both, but must avoid:
 
-- SCIM và JIT tạo **hai account** cho cùng người.
-- JIT tự gán quyền admin từ claims không được phê duyệt.
-- Account chỉ được tạo khi đăng nhập, nhưng không có cách **thu hồi đúng hạn khi Leaver** mà người dùng không đăng nhập nữa.
+- SCIM and JIT creating **two accounts** for the same person.
+- JIT automatically assigning admin privileges from unapproved claims.
+- Accounts being created only on login, with **no way to revoke on time during Leaver** when the user stops logging in.
 
-Không mặc định SCIM tự thực hiện JIT hoặc ngược lại.
+Do not assume SCIM automatically performs JIT or vice versa.
 
-## 11. Mover: cập nhật thuộc tính và thu hồi quyền cũ
+## 11. Mover: Updating Attributes and Revoking Old Permissions
 
-**Mover** có thể là chuyển phòng ban, chi nhánh, dự án, role, manager hoặc thời hạn hợp đồng. Đây là nơi dễ phát sinh quyền truy cập tồn dư nếu hệ thống chỉ thêm quyền mới.
+**Mover** can involve changing department, branch, project, role, manager, or contract term. This is where residual access easily accumulates if the system only adds new permissions.
 
-Ví dụ An chuyển từ Hà Nội sang Đà Nẵng:
+Example of An transferring from Hanoi to Da Nang:
 
-| Trạng thái | Group Hà Nội | Group Đà Nẵng | Quyền dữ liệu đúng |
+| State | Hanoi Group | Da Nang Group | Correct Data Access |
 |---|---|---|---|
-| Trước Mover | Có | Không | Chỉ dữ liệu Hà Nội |
-| Trạng thái đích | Không | Có | Chỉ dữ liệu Đà Nẵng |
-| Thực thi sai | Có | Có | Có thể xem cả hai nơi |
+| Before Mover | Yes | No | Hanoi data only |
+| Target state | No | Yes | Da Nang data only |
+| Incorrect execution | Yes | Yes | Could view both locations |
 
-### 11.1. Quy trình Mover
+### 11.1. Mover Workflow
 
-1. Xác nhận sự kiện Mover, ID người dùng, thời điểm hiệu lực và nguồn thuộc tính mới.
-2. Tính trạng thái group/role kỳ vọng theo RBAC/ABAC.
-3. Đọc trạng thái đang có tại đích, kể cả group lồng nhau nếu sản phẩm dùng.
-4. Gỡ membership/quyền cũ không còn hợp lệ; thêm membership cần thiết ở phạm vi mới.
-5. Cập nhật User `department`, `manager`, `active` hoặc các thuộc tính có liên quan nếu provider hỗ trợ.
-6. Kiểm tra SoD: không giữ hai vai trò xung đột mà thiếu phê duyệt/kiểm soát.
-7. Đối soát rằng quyền tại SaaS đã đúng; không chỉ so sánh group nguồn.
-8. Đánh giá token/session/role local có còn quyền cũ hay không.
+1. Confirm the Mover event, user ID, effective time, and source of new attributes.
+2. Compute expected group/role state under RBAC/ABAC.
+3. Read current target state, including nested groups if used by the product.
+4. Remove obsolete memberships/permissions; add required memberships for the new scope.
+5. Update User `department`, `manager`, `active`, or relevant attributes if supported by the provider.
+6. Check SoD: do not retain two conflicting roles without approval/controls.
+7. Reconcile that permissions in the SaaS app are accurate; do not compare source groups alone.
+8. Evaluate whether tokens/sessions/local roles still retain old privileges.
 
-**Quan trọng:** SCIM có thể cập nhật membership thành công, nhưng role được cấp qua local administrator hoặc quyền cấp trực tiếp vẫn còn. Các quyền đó cần được quản trị riêng.
+**Important:** SCIM may update group membership successfully while roles granted by a local administrator or direct grants remain. Those permissions must be governed separately.
 
-### 11.2. Không bỏ qua độ trễ và cache
+### 11.2. Do Not Ignore Latency and Caching
 
-Nếu nhân viên đổi department lúc 09:00 nhưng connector chạy hàng giờ, SaaS có thể còn dữ liệu cũ. Chính sách IAM phải quy định **thời điểm tối đa cho thay đổi quyền** tùy rủi ro. Đối với quyền production hoặc dữ liệu nhạy cảm, có thể cần biện pháp hạn chế ngay thay vì chờ batch provisioning.
+If an employee changes department at 09:00 while the connector runs hourly, the SaaS app may hold stale data. IAM policy must specify **maximum latency for permission changes** based on risk. For production access or sensitive data, immediate restriction measures may be required instead of waiting for batch provisioning.
 
-### 11.3. Chuyển manager không phải đổi identity
+### 11.3. Changing Manager Does Not Change Identity
 
-Thay `manager`, `department`, `userName` hoặc email không nhất thiết yêu cầu xóa User và tạo User khác. Ưu tiên cập nhật cùng một resource ID, nếu phù hợp policy, để tránh mất audit và phát sinh quyền trong account cũ.
+Changing `manager`, `department`, `userName`, or email does not automatically require deleting a User and creating a new one. Prefer updating the same resource ID when policy allows, to preserve audit history and avoid orphaned permissions in an old account.
 
-## 12. Leaver: SCIM tham gia thu hồi nhưng không thay toàn bộ deprovisioning
+## 12. Leaver: SCIM Participates in Revocation Without Replacing Full Deprovisioning
 
-Trong **Leaver**, tổ chức muốn chặn những đường truy cập của người đã kết thúc quan hệ. SCIM thường được dùng để gửi thay đổi `active=false`, gỡ membership hoặc xử lý account theo chính sách ứng dụng.
+During **Leaver**, the organization wants to block all access paths for someone whose relationship has ended. SCIM is commonly used to send `active=false`, remove memberships, or process the account per application policy.
 
 ~~~mermaid
 flowchart TD
-    A[HRIS báo Leaver và thời điểm hiệu lực] --> B[IAM xác minh identity + target]
-    B --> C[IdP chặn xác thực mới]
-    B --> D[SCIM disable User và cập nhật Group]
-    B --> E[Thu hồi role/credential ngoài phạm vi SCIM]
-    C --> F[Đối soát login và phiên/token]
-    D --> G[Đọc lại User / Group tại SaaS]
-    E --> H[Kiểm tra direct grant, local account, API key]
-    F --> I{Tất cả đường truy cập theo policy đã bị chặn?}
+    A[HRIS reports Leaver and effective time] --> B[IAM verifies identity + target]
+    B --> C[IdP blocks new authentication]
+    B --> D[SCIM disables User and updates Groups]
+    B --> E[Revoke roles/credentials outside SCIM scope]
+    C --> F[Reconcile logins and sessions/tokens]
+    D --> G[Read back User / Group at SaaS]
+    E --> H[Check direct grants, local accounts, API keys]
+    F --> I{All access paths per policy blocked?}
     G --> I
     H --> I
-    I -- Chưa / không rõ --> J[PARTIAL, containment và escalation]
-    I -- Đã xác minh --> K[VERIFIED, lưu audit]
+    I -- Not yet / unclear --> J[PARTIAL, containment and escalation]
+    I -- Verified --> K[VERIFIED, record audit]
     J --> G
 ~~~
 
-### 12.1. Disable, delete và remove membership là ba việc khác nhau
+### 12.1. Disable, Delete, and Remove Membership Are Three Different Actions
 
-| Hành động | Có thể đạt | Không tự bảo đảm |
+| Action | Can Achieve | Does Not Guarantee by Itself |
 |---|---|---|
-| `active=false` | Cập nhật trạng thái User ở SCIM provider theo hợp đồng | Session/refresh token/API key đều mất hiệu lực |
-| Gỡ Group membership | Không còn là thành viên group đích đó | Không còn direct grant hoặc role từ group khác |
-| `DELETE /Users/{id}` | Xóa resource theo semantics provider | Dữ liệu/tài khoản liên quan đã được bàn giao đúng |
-| Khóa IdP/SSO | Chặn đăng nhập hoặc cấp token mới qua IdP | SaaS không còn session cũ |
-| Revoke credential/session tại ứng dụng | Chặn đường truy cập tương ứng | Tất cả hệ thống khác cũng đã thu hồi |
+| `active=false` | Updates User status in SCIM provider per contract | That all sessions/refresh tokens/API keys are invalidated |
+| Remove Group membership | User is no longer in that target group | No direct grants or roles from other groups remain |
+| `DELETE /Users/{id}` | Deletes resource per provider semantics | Related data/accounts were properly handed over |
+| Lock IdP/SSO | Blocks new sign-ins or token issuance via IdP | SaaS has no existing old sessions left |
+| Revoke app credentials/sessions | Blocks corresponding access paths | All other systems have also been revoked |
 
-**Không mặc định `DELETE` là lựa chọn tốt nhất cho Leaver.** Có hệ thống cần giữ account ở trạng thái disabled để chuyển giao tài liệu, bảo toàn lịch sử hoặc tuân thủ yêu cầu lưu trữ.
+**Do not assume `DELETE` is always the best choice for Leaver.** Some systems must retain disabled accounts for document handover, history preservation, or retention compliance.
 
-### 12.2. Thu hồi thất bại phải hiển thị rõ
+### 12.2. Failed Revocation Must Be Visibly Tracked
 
-Nếu SCIM endpoint không khả dụng hoặc chưa có bằng chứng trạng thái đích, không ghi `COMPLETED`. Phải giữ `PENDING_VERIFICATION`, `PARTIAL` hoặc `ESCALATED` theo quy trình và kích hoạt kiểm soát bù trừ khi quyền nhạy cảm còn mở.
+If a SCIM endpoint is unavailable or there is no evidence of target state, never mark `COMPLETED`. Keep it `PENDING_VERIFICATION`, `PARTIAL`, or `ESCALATED` per workflow and trigger compensating controls if sensitive access remains open.
 
-### 12.3. Tránh sự kiện cũ tái cấp quyền sau Leaver
+### 12.3. Prevent Stale Events from Re-Granting Access After Leaver
 
-Một job Mover đến trễ có thể gửi `active=true` và thêm group ngay sau khi Leaver đã disable user. Workflow cần đánh giá trạng thái nhân sự **hiện hành**, phiên bản sự kiện và ngày hiệu lực trước khi áp dụng retry. Đừng tin “sự kiện được nhận sau cùng” là trạng thái đúng nếu hàng đợi có thể gửi sai thứ tự.
+A delayed Mover job could send `active=true` and add groups right after Leaver disabled the user. Workflows must evaluate **current** HR status, event version, and effective date before applying retries. Never trust “last event received” as truth if queues can deliver out of order.
 
-## 13. SCIM Group và mô hình RBAC/ABAC
+## 13. SCIM Groups and RBAC/ABAC Models
 
-SCIM cung cấp Group/membership, nhưng **không quy định một ngữ nghĩa RBAC thống nhất cho mọi ứng dụng**.
+SCIM provides Groups/memberships, yet **does not prescribe a single unified RBAC semantics for every application**.
 
-### 13.1. Mapping group sang role
+### 13.1. Mapping Groups to Roles
 
-| Group do IAM quản lý | Tác vụ SCIM | Role/quyền tại SaaS (theo cấu hình đích) |
+| IAM-Managed Group | SCIM Action | SaaS Role/Permission (per Target Config) |
 |---|---|---|
-| `app-crm-users` | Tạo/giữ User trong phạm vi provisioning | Được đăng nhập nếu các điều kiện khác hợp lệ |
-| `crm-support-hn` | Đồng bộ member của Group tương ứng | Xử lý ticket Hà Nội |
-| `crm-report-viewer` | Đồng bộ membership | Xem báo cáo theo policy |
-| `crm-export-approved` | Đồng bộ group sau approval | Quyền xuất dữ liệu trong thời hạn/phạm vi đã duyệt |
+| `app-crm-users` | Create/keep User in provisioning scope | Allowed to sign in if other conditions are valid |
+| `crm-support-hn` | Sync members of corresponding Group | Handle Hanoi tickets |
+| `crm-report-viewer` | Sync membership | View reports per policy |
+| `crm-export-approved` | Sync group after approval | Export data within approved time/scope |
 
-Mapping trên **chỉ là ví dụ nghiệp vụ**. SaaS có thể cần cấu hình riêng hoặc API quản lý role. Không tự động giả định tên group `admins` sẽ cấp admin và cũng không nên tin group do đối tác tự đặt tên là quyền quản trị nội bộ.
+The mapping above is **only a business example**. SaaS apps may require separate configuration or role APIs. Never assume a group named `admins` grants admin, nor trust a partner-named group as internal administrative privilege.
 
-### 13.2. ABAC vẫn kiểm tra tài nguyên cụ thể
+### 13.2. ABAC Still Evaluates Specific Resources
 
-User có role `crm.support-agent` không tự được đọc mọi hồ sơ khách hàng. API phải kiểm tra chi nhánh, tenant, owner, classification và hành động trên từng resource.
+A User with role `crm.support-agent` cannot automatically read every customer record. The API must check branch, tenant, owner, classification, and action per resource.
 
 ~~~text
 function canReadCustomer(user, customer):
@@ -548,44 +548,44 @@ function canReadCustomer(user, customer):
     return ALLOW
 ~~~
 
-Đây là pseudocode. Các thuộc tính phải đến từ nguồn đáng tin; không tin client tự gửi `region=ALL` hoặc `role=admin`.
+This is pseudocode. Attributes must come from trusted sources; never trust a client sending `region=ALL` or `role=admin`.
 
-### 13.3. Tính effective permission quan trọng hơn group nguồn
+### 13.3. Computing Effective Permissions Matters More Than Source Groups
 
-Một User có thể nhận quyền từ:
+A User may receive permissions from:
 
-- Group SCIM đã đồng bộ.
-- Group lồng nhau, nếu ứng dụng triển khai theo mô hình đó.
-- Role cấp trực tiếp bởi admin ứng dụng.
-- Quyền chia sẻ tài nguyên hoặc tài liệu.
-- Role trong cloud, database hoặc local account khác.
-- Token/session được phát hành từ trạng thái cũ.
+- Synced SCIM Groups.
+- Nested groups, if implemented by the application.
+- Roles granted directly by an application admin.
+- Resource or document sharing permissions.
+- Roles in cloud, database, or separate local accounts.
+- Tokens/sessions issued under an older state.
 
-Do đó **gỡ một member khỏi Group không chứng minh mọi quyền hiệu lực đã biến mất**. IAM cần đọc lại entitlement của hệ thống đích hoặc dùng phép kiểm tra phù hợp mức rủi ro.
+Therefore, **removing a member from a Group does not prove all effective permissions are gone**. IAM must read back target entitlements or run checks commensurate with risk.
 
-## 14. Đồng bộ sự kiện và reconciliation
+## 14. Event Sync and Reconciliation
 
-SCIM cung cấp giao thức để client thao tác tài nguyên. **Nó không buộc tất cả nhà cung cấp phải tự phát một sự kiện thay đổi nhân sự, cũng không định nghĩa một hàng đợi đồng bộ thời gian thực bắt buộc**.
+SCIM provides a protocol for clients to manipulate resources. **It does not force every provider to emit HR change events, nor does it mandate a real-time sync queue**.
 
-Một hệ thống vận hành có thể kết hợp:
+An operational system may combine:
 
-- Event từ HRIS/IGA kích hoạt provisioning.
-- Scheduled batch cho những đích không hỗ trợ thông báo sự kiện.
-- Retry khi API bị gián đoạn.
-- Periodic reconciliation để phát hiện drift, account mồ côi và quyền tồn dư.
-- Ticket thủ công cho đích không hỗ trợ đầy đủ SCIM.
+- Events from HRIS/IGA triggering provisioning.
+- Scheduled batches for targets lacking event notifications.
+- Retries when APIs experience transient failures.
+- Periodic reconciliation to detect drift, orphan accounts, and residual access.
+- Manual tickets for targets lacking full SCIM support.
 
-### 14.1. Desired state và observed state
+### 14.1. Desired State vs. Observed State
 
-Nên tách:
+Separate:
 
-- **Desired state:** trạng thái tài khoản/group **được phép** theo nguồn có thẩm quyền và policy JML.
-- **Observed state:** trạng thái tài khoản/group **đang thấy** khi đọc từ SCIM provider.
-- **Effective access:** quyền người dùng/workload **thực sự có thể dùng** theo role, session và resource policy.
+- **Desired state:** account/group state **permitted** by the authoritative source and JML policy.
+- **Observed state:** account/group state **currently seen** when reading from the SCIM provider.
+- **Effective access:** permissions the user/workload **can actually exercise** across roles, sessions, and resource policies.
 
-Một trường `active=false` được đọc từ SCIM provider là bằng chứng của **một trạng thái account**, nhưng có thể chưa đủ để chứng minh **effective access** trên mọi đường truy cập.
+Reading `active=false` from a SCIM provider is evidence of **one account attribute state**, but may not suffice to prove **effective access** across all access paths.
 
-### 14.2. Ví dụ thuật toán đối soát
+### 14.2. Example Reconciliation Algorithm
 
 ~~~text
 function reconcileScimAccount(identity, provider):
@@ -614,117 +614,117 @@ function reconcileScimAccount(identity, provider):
         markTarget("VERIFIED")
 ~~~
 
-Pseudocode này không giải quyết toàn bộ cạnh tranh, eventual consistency hay chính sách thu hồi thực tế. Đặc biệt, xử lý `NOT_FOUND` phải kiểm tra **đúng tenant và đúng ID**, không mặc định “xóa thành công” khi truy vấn sai tài khoản.
+This pseudocode does not solve all race conditions, eventual consistency, or real-world revocation policies. In particular, handling `NOT_FOUND` must verify **the right tenant and ID**, never assuming “deletion succeeded” when querying the wrong account.
 
-## 15. Xử lý lỗi, retry và idempotency
+## 15. Error Handling, Retries, and Idempotency
 
-Một connector SCIM an toàn cần phân biệt **lệnh đã gửi**, **phản hồi kỹ thuật** và **trạng thái đích đã xác minh**.
+A safe SCIM connector must distinguish between **dispatched command**, **technical response**, and **verified target state**.
 
-| Tình huống | Nguy cơ | Hành động phù hợp |
+| Situation | Risk | Appropriate Action |
 |---|---|---|
-| Timeout sau POST tạo User | Provider có thể đã tạo account nhưng phản hồi bị mất | Readback theo ID/correlation; không tạo bản trùng mù quáng |
-| HTTP 401 | Token quản trị SCIM sai hoặc hết hạn | Kiểm tra credential/rotation, không retry mãi token sai |
-| HTTP 403 | Connector thiếu quyền/scope | Điều tra quyền API và owner phê duyệt |
-| HTTP 404 | Sai ID, tenant hoặc resource không có | Đối chiếu mapping; tránh kết luận đã deprovision |
-| HTTP 409 | Xung đột/trùng thuộc tính duy nhất tùy endpoint | Kiểm tra account hiện hữu, tránh nối nhầm theo email |
-| HTTP 412 | Có thể xảy ra khi conditional update không đạt | Đọc version mới, hòa giải trước khi ghi lại |
-| HTTP 429 | Bị giới hạn tốc độ theo chính sách dịch vụ | Backoff, quota, `Retry-After` khi được cung cấp |
-| HTTP 5xx | Lỗi provider hoặc trạng thái thực thi chưa chắc chắn | Retry có giới hạn và readback |
-| HTTP 2xx / 204 | API đã phản hồi theo semantics operation | Readback; không tự suy ra quyền ứng dụng đã biến mất |
-| Event đến sai thứ tự | Mover cũ có thể cấp lại sau Leaver | Dựa trên lifecycle version và nguồn có thẩm quyền |
+| Timeout after POST to create User | Provider may have created the account while response was lost | Readback by ID/correlation; do not blindly create duplicates |
+| HTTP 401 | Invalid or expired SCIM admin token | Check credential/rotation; do not endlessly retry a bad token |
+| HTTP 403 | Connector lacks permissions/scopes | Investigate API permissions and approving owner |
+| HTTP 404 | Wrong ID, tenant, or missing resource | Check mapping; avoid concluding deprovisioning succeeded |
+| HTTP 409 | Uniqueness conflict/collision depending on endpoint | Inspect existing account; avoid mis-linking by email |
+| HTTP 412 | Can occur when conditional update fails | Read latest version and reconcile before writing again |
+| HTTP 429 | Rate-limited per service policy | Backoff, respect quota, `Retry-After` when provided |
+| HTTP 5xx | Provider error or uncertain execution state | Bounded retry and readback |
+| HTTP 2xx / 204 | API responded per operation semantics | Readback; do not assume app permissions disappeared |
+| Out-of-order events | Old Mover could re-grant after Leaver | Rely on lifecycle version and authoritative source |
 
-Các mã trạng thái phải được diễn giải theo **HTTP, SCIM error response và hợp đồng thực tế của provider**, không gán một nguyên nhân duy nhất cho mọi tình huống.
+Status codes must be interpreted according to **HTTP, SCIM error responses, and the provider's actual contract**, rather than assigning one single cause to every situation.
 
-### 15.1. Idempotency để chống cấp trùng
+### 15.1. Idempotency to Prevent Duplicate Provisioning
 
-Một event Joiner có thể được gửi lại. Nếu `POST /Users` chạy lần nào cũng tạo user mới, tổ chức sẽ có account trùng và không biết account nào cần disable khi Leaver.
+A Joiner event may be redelivered. If `POST /Users` creates a new user every time it runs, the organization ends up with duplicate accounts and won't know which one to disable on Leaver.
 
-Biện pháp:
+Measures:
 
-1. Dùng **event ID** và identity ID ổn định để nhận biết sự kiện lặp.
-2. Lưu mapping **source identity → provider resource ID** theo tenant.
-3. Trước khi tạo, tìm tài khoản hiện hữu bằng correlation đáng tin.
-4. Với update, dùng thao tác hướng đến trạng thái đích thay vì “thêm quyền” không kiểm soát.
-5. Khi timeout, đọc lại trước khi quyết định retry.
-6. Không tự cấp lại User đã bị Leaver vì một job Joiner cũ chạy sau.
+1. Use **event ID** and stable identity ID to detect duplicate events.
+2. Persist **source identity → provider resource ID** mappings per tenant.
+3. Before creating, search for existing accounts via reliable correlation.
+4. For updates, use operations targeting desired state rather than unchecked “append permission”.
+5. On timeout, read back before deciding to retry.
+6. Never re-provision a User already marked Leaver because an old Joiner job ran late.
 
-### 15.2. Concurrency và ETag
+### 15.2. Concurrency and ETag
 
-Nếu provider hỗ trợ `meta.version`/ETag theo hợp đồng, client có thể dùng conditional request như `If-Match` để tránh ghi đè một cập nhật mới bằng dữ liệu cũ.
+If the provider supports `meta.version`/ETag per contract, the client can use conditional requests like `If-Match` to avoid overwriting a newer update with stale data.
 
-Đối với lỗi precondition, hãy lấy phiên bản hiện hành và tính lại thao tác, không tắt kiểm soát version chỉ để yêu cầu “thành công” nhanh.
+On precondition failures, fetch the current version and recompute the operation—never disable version checks just to make requests “succeed” quickly.
 
-### 15.3. Hàng đợi lỗi và owner
+### 15.3. Error Queues and Ownership
 
-Khi retry vượt ngưỡng hoặc lỗi cố định, đưa tác vụ vào trạng thái có **người chịu trách nhiệm, mức rủi ro, thời hạn và bằng chứng**. Đừng để job failed biến mất khỏi dashboard; với Leaver, điều đó có thể đồng nghĩa account còn active nhiều ngày.
+When retries exceed thresholds or permanent errors occur, place the task into a state with an **accountable owner, risk level, deadline, and evidence**. Never let failed jobs vanish from dashboards; for Leaver, that can mean an account stays active for days.
 
-## 16. Bảo mật SCIM API và connector
+## 16. Securing SCIM APIs and Connectors
 
-SCIM API thường có quyền quản lý User/Group hàng loạt. Credential bị lộ có thể cho phép kẻ tấn công tạo tài khoản, kích hoạt user đã nghỉ hoặc thêm người vào group quyền cao.
+SCIM APIs often hold bulk User/Group management privileges. Compromised credentials can allow attackers to create accounts, reactivate departed users, or add users to high-privilege groups.
 
-### 16.1. Kiểm soát cơ bản
+### 16.1. Baseline Controls
 
-- Sử dụng **HTTPS/TLS** với endpoint đã xác minh.
-- Bảo vệ API token/OAuth client credential trong secret manager phù hợp.
-- Cấp scope/role quản trị SCIM theo **least privilege**; tách connector giữa môi trường/tenant khi phù hợp.
-- Xác định nguồn IP/network và cơ chế bảo vệ bổ sung nếu provider hỗ trợ.
-- Không ghi access token, secret, password hoặc toàn bộ thông tin nhân sự không cần thiết vào log.
-- Xác minh đúng tenant, issuer/provider và resource ID trước khi cập nhật.
-- Áp dụng approval/change control với group có quyền đặc biệt.
-- Giám sát việc thêm user, bật lại `active` hoặc thay group bất thường.
-- Thu hồi/rotation credential khi connector hoặc nhân viên quản trị thay đổi.
-- Đối soát tất cả thao tác tạo, cập nhật và vô hiệu hóa có ảnh hưởng nhạy cảm.
+- Use **HTTPS/TLS** with verified endpoints.
+- Protect API tokens/OAuth client credentials in an appropriate secret manager.
+- Grant SCIM admin scopes/roles under **least privilege**; separate connectors across environments/tenants where appropriate.
+- Restrict source IP/network paths and apply additional protections if supported by the provider.
+- Never log access tokens, secrets, passwords, or unnecessary raw HR data.
+- Verify the exact tenant, issuer/provider, and resource ID before updating.
+- Apply approval/change control for privileged groups.
+- Monitor for unusual user additions, `active` re-enables, or group changes.
+- Revoke/rotate credentials when connectors or administrators change.
+- Reconcile all sensitive creation, update, and deactivation operations.
 
-### 16.2. SCIM không tự quyết định quyền của connector
+### 16.2. SCIM Does Not Determine Connector Permissions by Itself
 
-RFC SCIM không thay thế hệ thống xác thực/ủy quyền cho chính API SCIM. Provider có thể dùng OAuth 2.0 bearer access token, mTLS hoặc cơ chế được hỗ trợ khác; client phải tuân theo hợp đồng dịch vụ.
+The SCIM RFCs do not replace authentication/authorization for the SCIM API itself. A provider may use OAuth 2.0 bearer access tokens, mTLS, or other supported mechanisms; clients must follow the service contract.
 
-**MFA của người vận hành** có thể cần khi họ vào console thay cấu hình provisioning. Nhưng một connector chạy tự động thường dùng **machine authentication**, không nên yêu cầu nhân viên bấm TOTP để mỗi job hoạt động.
+**Operator MFA** may be required when signing into a console to alter provisioning settings. However, an automated connector typically uses **machine authentication** and should not require an employee to tap TOTP for every job run.
 
-### 16.3. Chống mass assignment và thay đổi thuộc tính trái thẩm quyền
+### 16.3. Preventing Mass Assignment and Unauthorized Attribute Changes
 
-Client/proxy không nên cho người dùng thông thường tự chọn `department`, `active`, `manager` hay các thuộc tính được dùng cấp quyền. Provider cũng phải giới hạn những trường được phép ghi theo schema, mutability và permission của client.
+Clients/proxies must not allow regular users to self-select `department`, `active`, `manager`, or attributes used for authorization. Providers must also restrict writable fields per schema, mutability, and client permissions.
 
-Nếu một form cho phép user tự sửa `department=finance` rồi group dynamic cấp quyền quản trị, **SCIM đồng bộ thành công vẫn dẫn đến lỗ hổng quyền**. Vấn đề là **nguồn và thẩm quyền của thuộc tính**, không phải HTTP PATCH có hợp lệ hay không.
+If a self-service form lets a user change `department=finance` and a dynamic group grants export permissions, **a successful SCIM sync still results in an authorization vulnerability**. The flaw lies in **attribute source and authority**, not whether the HTTP PATCH was valid.
 
-## 17. SCIM với tài khoản dịch vụ và định danh phi con người
+## 17. SCIM for Service Accounts and Non-Human Identities
 
-SCIM được sử dụng nhiều nhất để provisioning tài khoản người dùng và Group. Nó **không phải tiêu chuẩn mặc định quản lý mọi service principal, API key, certificate, workload identity hoặc cloud role**.
+SCIM is most commonly used to provision human user accounts and Groups. It is **not the default standard for managing every service principal, API key, certificate, workload identity, or cloud role**.
 
-Với một bot `invoice-exporter-prod`, tổ chức cần biết:
+For a bot such as `invoice-exporter-prod`, the organization needs to know:
 
-- Principal/workload ID ổn định, owner kỹ thuật và chủ nghiệp vụ.
-- Quyền API/data cần dùng; audience, scope, tenant và môi trường.
-- Cơ chế xác thực workload, ví dụ certificate, workload federation hoặc secret được bảo vệ.
-- Thời hạn secret/trust và kế hoạch rotation.
-- Quyền nào do SCIM/Group quản lý (nếu có), quyền nào do API/cloud IAM khác quản lý.
-- Cách xử lý khi workload đổi đội, môi trường hoặc ngừng vận hành.
+- Stable principal/workload ID, technical owner, and business owner.
+- Required API/data permissions; audience, scope, tenant, and environment.
+- Workload authentication mechanism, such as certificates, workload federation, or protected secrets.
+- Secret/trust lifetime and rotation schedule.
+- Which permissions are managed by SCIM/Groups (if any) and which by other APIs/cloud IAM.
+- How to handle team transfers, environment changes, or decommissioning.
 
-### 17.1. Joiner–Mover–Leaver của workload
+### 17.1. Workload Joiner–Mover–Leaver
 
-- **Joiner:** tạo service principal, cấp quyền tối thiểu, đăng ký owner, scope và trust.
-- **Mover:** thay API, tenant, bộ phận sở hữu, secret hoặc role; thu hồi quyền không còn hợp lệ.
-- **Leaver:** thu hồi credentials, role, trust, API grants và secret, kiểm tra tại mỗi target.
+- **Joiner:** create service principal, grant least privilege, register owner, scope, and trust.
+- **Mover:** change API, tenant, owning team, secret, or role; revoke obsolete permissions.
+- **Leaver:** revoke credentials, roles, trust, API grants, and secrets; verify at every target.
 
-Nếu chủ sở hữu bot là một nhân viên nghỉ việc, **không mặc định phải xóa bot đang phục vụ hoạt động hợp lệ**. Trước tiên xác định cần bàn giao workload cho owner khác hay ngừng, sau đó thu hồi quyền cá nhân của người nghỉ và xử lý credential theo policy.
+If a bot's owner is an employee who leaves, **do not automatically delete a bot serving valid operations**. First determine whether to hand over the workload to another owner or retire it, then revoke the departed individual's personal permissions and rotate/manage credentials per policy.
 
-## 18. Audit, quyền riêng tư và chỉ số vận hành
+## 18. Auditing, Privacy, and Operational Metrics
 
-### 18.1. Bản ghi audit tối thiểu
+### 18.1. Minimum Audit Record
 
-Một event SCIM nên có thể truy vết:
+A SCIM event should be traceable for:
 
-- Identity ID nội bộ và provider/tenant đích.
-- SCIM resource ID, `externalId` hoặc correlation phù hợp; không tiết lộ dữ liệu nhạy cảm dư thừa.
-- Nguồn JML/event ID, policy version và thời điểm hiệu lực.
-- Kiểu thao tác `CREATE`, `UPDATE`, `GROUP_MEMBERSHIP_CHANGE`, `DISABLE`.
-- Người hoặc hệ thống có thẩm quyền yêu cầu/phê duyệt.
-- Thời điểm gửi, phản hồi, lỗi/retry và correlation ID.
-- **Readback:** trạng thái account/group thực tế được quan sát ở đích.
-- Các quyền ngoài SCIM cần xử lý và trạng thái ngoại lệ.
-- Owner của ticket chưa hoàn tất, hạn xử lý và thời điểm đóng.
+- Internal identity ID and target provider/tenant.
+- SCIM resource ID, `externalId`, or appropriate correlation; without exposing excess sensitive data.
+- JML source/event ID, policy version, and effective timestamp.
+- Operation type: `CREATE`, `UPDATE`, `GROUP_MEMBERSHIP_CHANGE`, `DISABLE`.
+- Authoritative person or system requesting/approving.
+- Dispatch time, response, errors/retries, and correlation ID.
+- **Readback:** actual account/group state observed at the target.
+- Non-SCIM permissions requiring handling and exception status.
+- Owner of incomplete tickets, SLA deadline, and closure time.
 
-Ví dụ audit record:
+Example audit record:
 
 ~~~json
 {
@@ -743,147 +743,147 @@ Ví dụ audit record:
 }
 ~~~
 
-Dữ liệu trên **chỉ minh họa**. `executionStatus=SUCCESS` không tự chứng minh `verificationStatus=VERIFIED`. Không log SCIM bearer token, password, private key, session cookie hoặc raw dữ liệu cá nhân khi không cần thiết.
+The data above is **illustrative only**. `executionStatus=SUCCESS` does not prove `verificationStatus=VERIFIED`. Never log SCIM bearer tokens, passwords, private keys, session cookies, or unnecessary raw PII.
 
-### 18.2. Các chỉ số nên theo dõi
+### 18.2. Metrics to Track
 
-| Chỉ số | Ý nghĩa | Điều phải phân biệt |
+| Metric | Meaning | Crucial Distinction |
 |---|---|---|
-| Thời gian từ Joiner đến account sẵn sàng | Hỗ trợ ngày đầu làm việc | Tạo account khác cấp quyền đúng |
-| Thời gian từ Mover đến quyền mới/cũ đúng | Chất lượng đồng bộ thay đổi vai trò | Chỉ cập nhật thuộc tính không đủ |
-| Thời gian từ Leaver đến xác minh thu hồi | Khả năng giảm cửa sổ quyền tồn dư | API response khác effective access |
-| Số account mồ côi hoặc trùng | Chất lượng account correlation | Cần xác minh trước khi xóa |
-| Tỷ lệ lỗi connector và oldest pending | Phát hiện backlog hoặc outage | Không trộn lỗi tạm với lỗi cố định |
-| Tỷ lệ case có readback | Khả năng xác nhận trạng thái đích | Chưa có readback không nên coi VERIFIED |
-| Số group/mapping không có owner | Rủi ro quyền không được quản trị | Không xóa ồ ạt khi có phụ thuộc |
-| Số quyền tồn dư sau Mover/Leaver | Nguy cơ bảo mật thực tế | Có xét direct grants/local role/token không? |
-| Số exception quá hạn | Nợ kiểm soát cần xử lý | Mỗi exception phải có owner/TTL |
+| Time from Joiner to account ready | Supports day-one readiness | Account creation differs from accurate permissions |
+| Time from Mover to new/old permissions accurate | Role-change synchronization quality | Attribute update alone is insufficient |
+| Time from Leaver to verified revocation | Reduces residual access window | API response differs from effective access |
+| Orphan or duplicate account count | Account correlation quality | Verify before deleting |
+| Connector error rate and oldest pending | Detects backlogs or outages | Separate transient errors from permanent failures |
+| Percentage of cases with readback | Ability to confirm target state | Never treat unverified cases as VERIFIED |
+| Unowned groups/mappings count | Ungoverned access risk | Do not bulk-delete when dependencies exist |
+| Residual access count after Mover/Leaver | Real security exposure | Are direct grants/local roles/tokens included? |
+| Overdue exceptions count | Control debt requiring remediation | Every exception needs an owner/TTL |
 
-## 19. Case study: SCIM triển khai cho CRM theo ba giai đoạn JML
+## 19. Case Study: Deploying SCIM for a CRM Across Three JML Phases
 
-Một doanh nghiệp dùng HRIS → IAM/IdP → CRM SaaS. CRM cung cấp SCIM 2.0 User/Group và xác thực người dùng qua OIDC SSO. Hai hệ thống phục vụ **hai luồng khác nhau**.
+An enterprise uses HRIS → IAM/IdP → SaaS CRM. The CRM exposes SCIM 2.0 User/Group and authenticates users via OIDC SSO. Both serve **two distinct flows**.
 
-### 19.1. Joiner — ngày đầu An vào bộ phận hỗ trợ
+### 19.1. Joiner — An's First Day in Support
 
-1. HRIS tạo ID `emp-1042`, trạng thái active từ ngày hiệu lực, department `support`, region `HN`.
-2. IAM xác định An cần CRM, ánh xạ group `crm-support-hn`.
-3. SCIM client tạo User, lưu `id=f9ab-12`, `externalId=emp-1042`.
-4. SCIM client thêm đúng member của Group CRM theo provider ID.
-5. CRM cấu hình role mapping cho quyền xử lý ticket Hà Nội.
-6. IdP hỗ trợ An đăng nhập SSO theo MFA policy, nhưng **CRM API vẫn phải kiểm tra quyền trên ticket cụ thể**.
-7. IAM readback account và group; audit lưu kết quả.
+1. HRIS creates ID `emp-1042`, active from effective date, department `support`, region `HN`.
+2. IAM determines An needs CRM, mapped to group `crm-support-hn`.
+3. SCIM client creates the User, saving `id=f9ab-12`, `externalId=emp-1042`.
+4. SCIM client adds the CRM Group member using the provider ID.
+5. CRM configures role mapping for handling Hanoi tickets.
+6. IdP supports An's SSO login under MFA policy, yet **CRM API must still authorize per specific ticket**.
+7. IAM performs readback on account and group; audit logs the result.
 
-**Kiểm thử phủ định:** An không được đọc ticket Đà Nẵng chỉ vì có tài khoản và đăng nhập SSO thành công.
+**Negative test:** An must not read Da Nang tickets merely because they have an account and succeeded at SSO login.
 
-### 19.2. Mover — chuyển sang Đà Nẵng
+### 19.2. Mover — Transferring to Da Nang
 
-1. HRIS phát sự kiện vùng mới `DN`, có thời điểm hiệu lực.
-2. IAM tính trạng thái đích: không còn group HN, có group DN.
-3. Connector cập nhật thuộc tính hỗ trợ và membership tại CRM.
-4. IAM kiểm tra Group HN đã gỡ An, Group DN đã thêm An.
-5. CRM kiểm tra role/tenant dữ liệu, xử lý local grants và session cũ theo policy.
-6. Nếu role HN còn tồn tại qua một nguồn khác, workflow giữ **PARTIAL** để xử lý quyền tồn dư.
+1. HRIS emits new region `DN` with effective time.
+2. IAM computes target state: remove HN group, add DN group.
+3. Connector updates support attributes and memberships in CRM.
+4. IAM verifies HN Group removed An and DN Group added An.
+5. CRM verifies data role/tenant, handles local grants and old sessions per policy.
+6. If HN role persists via another source, workflow stays **PARTIAL** to remediate residual access.
 
-**Kiểm thử phủ định:** API chặn quyền trên hồ sơ Hà Nội sau thời điểm chuyển quyền theo chính sách.
+**Negative test:** API blocks access to Hanoi records after the effective transfer time per policy.
 
-### 19.3. Leaver — kết thúc hợp đồng
+### 19.3. Leaver — Contract Termination
 
-1. HRIS xác nhận An nghỉ việc.
-2. IdP chặn đăng nhập SSO mới.
-3. SCIM gửi PATCH `active=false` và gỡ membership theo chính sách, hoặc dùng thao tác deprovision được SaaS hỗ trợ.
-4. Ứng dụng xử lý session/token và quyền cấp trực tiếp theo cơ chế riêng.
-5. IAM readback User/group tại đích và kiểm tra quyền hiệu lực phù hợp.
-6. Nếu một target chưa xác nhận, mở ticket với owner thay vì tự đánh dấu hoàn tất.
+1. HRIS confirms An's departure.
+2. IdP blocks new SSO logins.
+3. SCIM sends PATCH `active=false` and removes memberships per policy, or runs the SaaS-supported deprovision action.
+4. Application revokes sessions/tokens and direct grants via its own mechanisms.
+5. IAM performs readback of target User/groups and checks effective access appropriately.
+6. If any target remains unconfirmed, open a ticket with an owner rather than marking complete.
 
-**Điểm rút ra:** SCIM giúp tự động hóa thay đổi dữ liệu User/Group, nhưng **ngăn truy cập thực sự** cần phối hợp IdP, ứng dụng/API, session và rà soát entitlement.
+**Takeaway:** SCIM automates User/Group data changes, but **actually blocking access** requires coordinating IdP, apps/APIs, sessions, and entitlement reviews.
 
-## 20. Những hiểu lầm phổ biến về SCIM
+## 20. Common Misconceptions About SCIM
 
-**“SCIM là giao thức đăng nhập giống OIDC.”** Không. OIDC/SAML hỗ trợ xác thực liên kết; SCIM chủ yếu là provisioning và quản lý tài nguyên danh tính qua HTTP.
+**“SCIM is a sign-in protocol like OIDC.”** No. OIDC/SAML handle federated authentication; SCIM is primarily for identity resource provisioning and management over HTTP.
 
-**“Bật SCIM thì SaaS tự thu hồi mọi session khi Leaver.”** Không mặc định. `active=false` không đồng nghĩa xóa mọi token/cookie, local login, API key và role trực tiếp.
+**“Enabling SCIM means SaaS automatically revokes all sessions on Leaver.”** Not by default. `active=false` does not equate to wiping all tokens/cookies, local logins, API keys, and direct roles.
 
-**“`externalId`, `id` và `sub` luôn giống nhau.”** Không. Chúng thuộc các miền định danh/ownership khác nhau và phải được ánh xạ an toàn.
+**“`externalId`, `id`, and `sub` are always identical.”** No. They belong to different identifier/ownership domains and must be mapped safely.
 
-**“SCIM Group đồng nghĩa với quyền RBAC trong mọi ứng dụng.”** Không. Provider có thể cần mapping role riêng; authorization trên tài nguyên thuộc trách nhiệm hệ thống đích.
+**“A SCIM Group equals an RBAC role in every app.”** No. Providers may require separate role mappings; resource authorization remains the target system's responsibility.
 
-**“Chỉ cần lấy email tìm tài khoản đích là an toàn.”** Không. Email có thể đổi hoặc được tái cấp; phải chống link nhầm và account takeover.
+**“Searching target accounts by email alone is safe.”** No. Emails change or get recycled; prevent mis-linking and account takeover.
 
-**“SCIM bắt buộc mọi provider hỗ trợ PATCH, Bulk và mọi filter.”** Không. Cần xem capability discovery và tài liệu hợp đồng.
+**“SCIM requires every provider to support PATCH, Bulk, and all filters.”** No. Check capability discovery and contract documentation.
 
-**“HTTP 200/204 nghĩa là mọi quyền đã mất.”** Không. Cần đối soát tài nguyên và effective access ở đích.
+**“HTTP 200/204 means all permissions are gone.”** No. Reconcile resources and effective access at the target.
 
-**“Xóa group khỏi IdP thì SaaS chắc chắn không còn quyền.”** Không nếu role local, direct grant, nested membership hoặc token cũ còn hiệu lực.
+**“Deleting a group in the IdP guarantees SaaS permissions are gone.”** Not if local roles, direct grants, nested memberships, or old tokens remain valid.
 
-**“Leaver chỉ cần DELETE User là xong.”** Không. Xóa có thể ảnh hưởng dữ liệu/hồ sơ cần giữ, còn session/token có thể cần xử lý riêng.
+**“For Leaver, just DELETE the User.”** No. Deletion can impact required historical records, and sessions/tokens may still need separate handling.
 
-**“Tài khoản dịch vụ nào cũng dùng SCIM.”** Không. Service principal và workload thường có API/trust/credential lifecycle riêng; phải quản trị như chủ thể kỹ thuật.
+**“Every service account uses SCIM.”** No. Service principals and workloads often have separate APIs/trust/credential lifecycles and must be governed as technical principals.
 
-## 21. Bài tập tự kiểm tra
+## 21. Self-Check Scenarios
 
-### Tình huống A: account trùng sau timeout
+### Scenario A: Duplicate Account After Timeout
 
-IAM gửi `POST /Users`, request timeout. Worker dự định gửi lại ngay mà không đối soát.
+IAM sends `POST /Users`, and the request times out. The worker plans to retry immediately without checking.
 
-**Phân tích:** Provider có thể đã tạo User. Cần tìm resource đúng theo mapping/correlation đáng tin và đọc trạng thái trước khi retry, tránh tạo account trùng.
+**Analysis:** The provider may have created the User. Search for the right resource via trusted mapping/correlation and read state before retrying to avoid creating duplicates.
 
-### Tình huống B: Mover chỉ thêm group mới
+### Scenario B: Mover Only Adds the New Group
 
-An chuyển HN → DN. Connector thêm Group DN nhưng giữ Group HN.
+An transfers HN → DN. The connector adds DN Group but leaves HN Group intact.
 
-**Phân tích:** Quyền cũ còn tồn tại; phải tính desired membership, gỡ HN, kiểm tra role/permission thực tế tại CRM và quản lý cửa sổ chuyển tiếp nếu được phê duyệt.
+**Analysis:** Old permissions persist; compute desired membership, remove HN, inspect actual CRM roles/permissions, and govern any approved transition window.
 
-### Tình huống C: Leaver được đánh dấu completed quá sớm
+### Scenario C: Leaver Marked Completed Too Early
 
-SCIM trả `204 No Content` sau PATCH `active=false`, nhưng SaaS còn session cookie hợp lệ.
+SCIM returns `204 No Content` after PATCH `active=false`, yet the SaaS app still accepts a valid session cookie.
 
-**Phân tích:** Tác vụ SCIM có thể thành công trong phạm vi cập nhật User, nhưng Leaver vẫn cần xử lý session và quyền ứng dụng. Không tuyên bố đã thu hồi toàn bộ.
+**Analysis:** The SCIM task succeeded within the scope of updating the User, but Leaver still requires session and app permission handling. Do not declare full revocation.
 
-### Tình huống D: người dùng tự đổi department
+### Scenario D: User Self-Changes Department
 
-Nhân viên tự đổi `department` thành `finance` trong portal, thuộc tính được đồng bộ qua SCIM và hệ thống đích cấp quyền xuất dữ liệu.
+An employee changes `department` to `finance` in a portal; the attribute syncs via SCIM, and the target grants data export access.
 
-**Phân tích:** Sai nguồn có thẩm quyền và mapping quyền. Thuộc tính quyết định quyền phải được kiểm soát/duyệt; SCIM chỉ vận chuyển dữ liệu, không tự đánh giá tính hợp pháp.
+**Analysis:** Wrong authoritative source and permission mapping. Attributes driving permissions must be controlled/approved; SCIM only transports data and does not judge legitimacy.
 
-### Tình huống E: `externalId` bằng email cũ
+### Scenario E: `externalId` Set to Old Email
 
-Khi user đổi email, connector không tìm thấy account và tạo bản mới, còn bản cũ vẫn active.
+When a user changes email, the connector fails to find the account and creates a new one while the old one stays active.
 
-**Phân tích:** Không dùng email dễ đổi làm identity key duy nhất; duy trì correlation ID ổn định, phát hiện account cũ và deprovision đúng theo policy.
+**Analysis:** Never use mutable email as the sole identity key; maintain a stable correlation ID, detect stale accounts, and deprovision per policy.
 
-### Tình huống F: service account do người nghỉ việc sở hữu
+### Scenario F: Service Account Owned by a Departed Employee
 
-Một bot production vẫn cần vận hành nhưng owner là nhân viên đã Leaver. Nhóm IT định xóa toàn bộ bot cho an toàn.
+A production bot still needs to run, but its owner is a Leaver employee. IT plans to delete the entire bot to be safe.
 
-**Phân tích:** Trước hết xác định nghiệp vụ và bàn giao owner, sau đó thu hồi credential cá nhân và xử lý service principal riêng; không làm ngừng workload hợp lệ một cách không kiểm soát.
+**Analysis:** First confirm business need and hand over ownership, then revoke personal credentials and manage the service principal separately; do not disrupt valid workloads uncontrollably.
 
-## 22. Checklist triển khai SCIM provisioning
+## 22. SCIM Provisioning Implementation Checklist
 
-Khi tích hợp một ứng dụng vào IAM qua SCIM, hãy trả lời:
+When integrating an application into IAM via SCIM, answer:
 
-1. **Nguồn danh tính:** HRIS/IGA/IdP nào có thẩm quyền và ID nguồn nào ổn định?
-2. **Phạm vi:** những User/Group nào cần được provisioning; ai duyệt quyền nhạy cảm?
-3. **SCIM version/capability:** provider triển khai SCIM 2.0, endpoint và discovery nào?
-4. **Schema:** thuộc tính/extension nào bắt buộc, readOnly, mutable hoặc có uniqueness?
-5. **Correlation:** có mapping source identity ↔ provider `id`/`externalId` theo tenant không?
-6. **Chống trùng:** POST/retry có phát hiện account đã tồn tại và chống link nhầm email?
-7. **Authentication connector:** API token/credential có được bảo vệ, giới hạn scope và rotation?
-8. **Joiner:** account được tạo đúng ngày hiệu lực, quyền cơ sở và role có owner?
-9. **Group:** assignment group, group synchronization và role mapping có được phân biệt?
-10. **Mover:** đã vừa thêm quyền mới vừa gỡ quyền cũ, xử lý group lồng nhau và SoD?
-11. **Leaver:** `active=false`, disable/delete, group, role, session/token có được xử lý riêng?
-12. **SSO/OIDC:** đã tách đăng nhập xác thực khỏi provisioning SCIM đúng vai trò?
-13. **RBAC/ABAC:** API đích kiểm tra quyền theo tenant, resource và action chứ không chỉ dựa group?
-14. **Provider limits:** PATCH/filter/bulk/etag có được hỗ trợ; quota/pagination xử lý đúng?
-15. **Retry:** timeout, 409/412, 429 và lỗi cố định có phân loại/idempotency không?
-16. **Sự kiện trễ:** có chặn Mover/Joiner cũ tái kích hoạt quyền sau Leaver?
-17. **Reconciliation:** desired/observed/effective access được đối chiếu định kỳ?
-18. **Non-human identities:** service accounts, certificates và workload trust có owner/lifecycle riêng?
-19. **Audit:** event ID, mapping, policy, approval, lệnh và trạng thái readback có lưu đầy đủ?
-20. **Quyền riêng tư:** dữ liệu chia sẻ qua SCIM là tối thiểu và được bảo vệ?
-21. **Lỗi chưa hoàn tất:** có PENDING/PARTIAL/ESCALATED, owner, hạn và cảnh báo?
-22. **Bằng chứng hoàn thành:** trạng thái thực tế ở SaaS đã được xác minh thay vì chỉ tin response API?
+1. **Identity source:** Which HRIS/IGA/IdP is authoritative and which source ID is stable?
+2. **Scope:** Which Users/Groups require provisioning; who approves sensitive permissions?
+3. **SCIM version/capabilities:** Which SCIM 2.0 endpoints and discovery resources does the provider implement?
+4. **Schema:** Which attributes/extensions are required, readOnly, mutable, or unique?
+5. **Correlation:** Is there a per-tenant mapping between source identity ↔ provider `id`/`externalId`?
+6. **Deduplication:** Do POST/retries detect existing accounts and prevent email mis-linking?
+7. **Connector authentication:** Are API tokens/credentials protected, least-scoped, and rotated?
+8. **Joiner:** Are accounts created on the effective date with baseline permissions and role owners?
+9. **Groups:** Are assignment groups, group sync, and role mappings clearly distinguished?
+10. **Mover:** Are both new additions and old removals handled, including nested groups and SoD?
+11. **Leaver:** Are `active=false`, disable/delete, groups, roles, and sessions/tokens handled separately?
+12. **SSO/OIDC:** Is authentication sign-in properly separated from SCIM provisioning?
+13. **RBAC/ABAC:** Do target APIs enforce permissions by tenant, resource, and action rather than group presence alone?
+14. **Provider limits:** Are PATCH/filter/bulk/etag supported, and are quotas/pagination handled properly?
+15. **Retries:** Are timeouts, 409/412, 429, and permanent errors classified and idempotent?
+16. **Stale events:** Are old Mover/Joiner jobs blocked from reactivating access after Leaver?
+17. **Reconciliation:** Are desired/observed/effective access compared periodically?
+18. **Non-human identities:** Do service accounts, certificates, and workload trusts have separate owners/lifecycles?
+19. **Audit:** Are event IDs, mappings, policies, approvals, commands, and readback states fully logged?
+20. **Privacy:** Is data shared via SCIM minimized and protected?
+21. **Incomplete errors:** Are PENDING/PARTIAL/ESCALATED states, owners, SLAs, and alerts defined?
+22. **Completion evidence:** Is actual state verified at the SaaS app instead of trusting API responses alone?
 
 ---
 
-**Ghi nhớ:** **SCIM là chuẩn trao đổi và quản lý tài nguyên danh tính qua HTTP**, đặc biệt cho **User, Group và membership** giữa hệ thống cấp phát và ứng dụng đích. Nó giúp tự động hóa **Joiner–Mover–Leaver**, nhưng không phải giao thức SSO, không tự thay RBAC/ABAC và không tự thu hồi mọi token/session hoặc quyền ngoài phạm vi connector. Triển khai SCIM hiệu quả cần **định danh ổn định, mapping có thẩm quyền, connector bảo mật, retry/idempotency, đối soát trạng thái và audit** để giảm tài khoản mồ côi và **quyền truy cập tồn dư**.
+**Key Takeaway:** **SCIM is the standard for exchanging and managing identity resources over HTTP**, especially **Users, Groups, and memberships** between provisioning systems and target applications. It automates **Joiner–Mover–Leaver**, but it is not an SSO protocol, does not replace RBAC/ABAC, and does not automatically revoke all tokens/sessions or out-of-band permissions. Effective SCIM deployment requires **stable identifiers, authoritative mappings, secure connectors, idempotent retries, state reconciliation, and auditing** to reduce orphan accounts and **residual access**.

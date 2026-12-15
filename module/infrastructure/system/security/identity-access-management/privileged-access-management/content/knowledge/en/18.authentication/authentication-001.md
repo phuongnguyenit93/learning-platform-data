@@ -1,341 +1,341 @@
 # Directory authentication
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-**Directory authentication** là việc sử dụng một hệ thống thư mục danh tính để xác thực người truy cập PAM. Directory có thể lưu tài khoản, trạng thái, định danh ổn định và quan hệ nhóm; PAM dựa vào những dữ liệu được kiểm chứng đó để nhận diện người dùng, sau đó áp dụng chính sách truy cập đặc quyền riêng.
+**Directory authentication** is the use of an identity directory system to authenticate users accessing PAM. A directory can store accounts, status, stable identifiers, and group relationships; PAM relies on that verified data to identify users and then apply its own privileged access policies.
 
-Trong module Privileged Access Management, tích hợp directory giúp liên kết quyền quản trị với danh tính cá nhân và vòng đời nhân sự. Tuy nhiên, kết nối được tới directory chưa đủ để bảo đảm least privilege, MFA, quyền JIT hoặc thu hồi phiên đang hoạt động.
+In the Privileged Access Management module, directory integration helps link administrative permissions to individual identities and the workforce lifecycle. However, connecting to a directory is not enough on its own to guarantee least privilege, MFA, JIT access, or revocation of active sessions.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt directory, giao thức xác thực và cơ chế đồng bộ danh tính.
-- Mô tả luồng tìm tài khoản và xác thực qua LDAP có bảo vệ đường truyền.
-- Thiết kế định danh ổn định, ánh xạ nhóm và quyền PAM theo phạm vi.
-- Quản lý tài khoản tích hợp với quyền tối thiểu.
-- Xử lý dữ liệu nhóm thiếu, directory lỗi và độ trễ thu hồi.
-- Kiểm chứng tích hợp bằng ca thử thực tế mà không làm lộ credential.
+- Distinguish between a directory, an authentication protocol, and an identity synchronization mechanism.
+- Describe the flow for looking up an account and authenticating over transport-protected LDAP.
+- Design stable identifiers, group mappings, and scoped PAM permissions.
+- Manage integration accounts with least privilege.
+- Handle missing group data, directory failures, and revocation latency.
+- Validate the integration with practical test cases without exposing credentials.
 
-## 1. Directory authentication đứng ở đâu trong PAM?
+## 1. Where does directory authentication sit in PAM?
 
-Một tổ chức có thể có tài khoản cá nhân cho nhân viên trong directory và tài khoản quản trị tại nhiều hệ thống đích. PAM nằm giữa hai lớp đó:
+An organization may have personal employee accounts in a directory and administrative accounts across many target systems. PAM sits between those two layers:
 
-- Người dùng xác thực với danh tính cá nhân.
-- PAM kiểm tra nhóm, điều kiện truy cập và phê duyệt.
-- Broker hoặc vault cung cấp đường truy cập tới tài khoản đích phù hợp.
-- Hệ thống đích thực thi quyền thực tế.
-- PAM và đích lưu bằng chứng để truy nguyên.
+- The user authenticates with their personal identity.
+- PAM checks groups, access conditions, and approvals.
+- A broker or vault provides the access path to the appropriate target account.
+- The target system enforces the actual permissions.
+- PAM and the target store evidence for traceability.
 
-Ví dụ, Lan đăng nhập PAM bằng tài khoản cá nhân trong directory của tổ chức. Nhóm của Lan cho phép yêu cầu vai trò vận hành staging, nhưng chưa tự cấp quyền production. Khi có công việc hợp lệ, PAM cấp quyền theo thời hạn và mở phiên bằng danh tính hoặc tài khoản đích được thiết kế.
+For example, Lan signs in to PAM with her personal account in the organization's directory. Lan's group allows requesting a staging operations role, but does not automatically grant production permissions. When there is valid work, PAM grants time-bound access and opens a session using the designed identity or target account.
 
-Directory authentication trả lời chủ yếu câu hỏi **người này là ai và bằng chứng đăng nhập có hợp lệ không**. Nó không tự trả lời đầy đủ người đó được làm gì trên từng tài sản.
+Directory authentication primarily answers **who this person is and whether the login evidence is valid**. It does not by itself fully answer what that person is allowed to do on each asset.
 
-### Ba việc dễ bị nhầm
+### Three things easily confused
 
-| Hoạt động | Mục đích | Điều không tự có |
+| Activity | Purpose | What does not come automatically |
 |---|---|---|
-| Xác thực qua directory | Kiểm tra bằng chứng đăng nhập cho một danh tính | Quyền quản trị PAM hoặc quyền tại đích |
-| Đồng bộ tài khoản và nhóm | Sao chép dữ liệu phục vụ quản lý vòng đời | Một lần xác thực người dùng đang diễn ra |
-| Ánh xạ nhóm sang vai trò | Áp dụng chính sách quyền dựa trên dữ liệu nhóm | MFA, approval hoặc thực thi quyền tại hệ thống đích |
+| Directory authentication | Verifying login evidence for an identity | PAM administrative permissions or permissions on targets |
+| Account and group synchronization | Copying data to support lifecycle management | An ongoing user authentication event |
+| Mapping groups to roles | Applying permission policies based on group data | MFA, approval, or permission enforcement on the target system |
 
-Một tài khoản xuất hiện trong cơ sở dữ liệu PAM sau đồng bộ không có nghĩa người đang cầm trình duyệt đã xác thực. Ngược lại, đăng nhập thành công không có nghĩa phải tạo một vai trò quản trị mặc định.
+An account appearing in the PAM database after synchronization does not mean the person holding the browser has authenticated. Conversely, a successful login does not mean a default administrative role should be created.
 
-## 2. Directory, LDAP và các cách tích hợp
+## 2. Directory, LDAP, and integration approaches
 
-Directory là dịch vụ quản lý đối tượng danh tính. LDAP là một giao thức có thể dùng để truy vấn và thực hiện những cơ chế xác thực được server hỗ trợ. Các directory khác nhau có schema, hành vi và khả năng tích hợp khác nhau.
+A directory is a service that manages identity objects. LDAP is a protocol that can be used to query and perform authentication mechanisms supported by the server. Different directories have different schemas, behaviors, and integration capabilities.
 
-Không mặc định mọi nền tảng danh tính đều cung cấp LDAP giống nhau. Một dịch vụ danh tính cloud, một directory tại chỗ và một IdP federation có thể có những giao diện khác nhau.
+Do not assume every identity platform provides the same LDAP interface. A cloud identity service, an on-premises directory, and a federation IdP can have different interfaces.
 
-| Cách tích hợp | Luồng chính | Lưu ý cho PAM |
+| Integration approach | Main flow | Notes for PAM |
 |---|---|---|
-| LDAP bind có TLS | PAM kết nối directory và kiểm tra credential qua bind theo cấu hình | PAM có thể phải tiếp nhận mật khẩu người dùng; cần bảo vệ và tránh lưu |
-| Cơ chế dựa trên Kerberos hoặc SASL phù hợp | Dùng cơ chế xác thực được môi trường hỗ trợ | Cần cấu hình trust, tên dịch vụ, thời gian và bảo vệ kết nối đúng thiết kế |
-| Federation qua IdP có nguồn danh tính từ directory | PAM kiểm chứng kết quả xác thực từ IdP | PAM không trực tiếp kiểm tra mật khẩu directory; cần kiểm chứng token/assertion và ánh xạ danh tính |
-| Đồng bộ danh tính riêng | Dịch vụ provisioning đưa người dùng, nhóm vào PAM | Đây là luồng vòng đời, không thay thế bước xác thực |
+| LDAP bind with TLS | PAM connects to the directory and verifies credentials via a configured bind | PAM may have to handle user passwords; they must be protected and not stored |
+| Appropriate Kerberos- or SASL-based mechanism | Uses an authentication mechanism supported by the environment | Requires configuring trust, service names, time, and proper connection protection |
+| Federation via an IdP backed by a directory | PAM verifies authentication results from the IdP | PAM does not directly verify directory passwords; it must verify tokens/assertions and map identities |
+| Separate identity synchronization | A provisioning service brings users and groups into PAM | This is a lifecycle flow and does not replace the authentication step |
 
-Bài này tập trung vào mô hình LDAP bind có TLS để làm rõ các ranh giới tin cậy. Không phải tổ chức nào cũng nên chọn mô hình này. Nếu cần MFA, xác thực chống phishing hoặc chính sách thiết bị tập trung, federation qua IdP có thể phù hợp hơn, tùy khả năng của hệ thống.
+This lesson focuses on the LDAP bind with TLS model to clarify trust boundaries. Not every organization should choose this model. If MFA, phishing-resistant authentication, or centralized device policies are needed, federation via an IdP may be more appropriate, depending on system capabilities.
 
-## 3. Kiến trúc tham chiếu
+## 3. Reference architecture
 
 ```mermaid
 flowchart LR
-    U[Người dùng] -->|HTTPS| P[Cổng PAM]
-    P --> A[Thành phần xác thực]
-    A -->|Kênh TLS được kiểm chứng| D[Directory tin cậy]
-    D -->|Kết quả xác thực và thuộc tính được phép đọc| A
-    A --> M[Ánh xạ danh tính và nhóm]
-    M --> C[Chính sách PAM]
-    C -->|Quyền hẹp và có thời hạn| B[Vault hoặc session broker]
-    B --> T[Hệ thống đích]
-    P --> L[Kho audit]
+    U[User] -->|HTTPS| P[PAM Portal]
+    P --> A[Authentication Component]
+    A -->|Verified TLS channel| D[Trusted Directory]
+    D -->|Authentication result and readable attributes| A
+    A --> M[Identity and Group Mapping]
+    M --> C[PAM Policy]
+    C -->|Narrow, time-bound permissions| B[Vault or session broker]
+    B --> T[Target System]
+    P --> L[Audit Store]
     C --> L
     B --> L
 ```
 
-Một tích hợp có thể dùng tài khoản dịch vụ chỉ đọc để tìm tài khoản và nhóm, còn credential người dùng được kiểm tra bằng một thao tác xác thực riêng.
+An integration may use a read-only service account to look up accounts and groups, while the user's credentials are verified in a separate authentication operation.
 
-Có ba ranh giới cần xem xét:
+There are three boundaries to examine:
 
-1. **Trình duyệt → PAM:** bảo vệ credential và phiên web.
-2. **PAM → directory:** xác thực server, bảo vệ truy vấn và credential.
-3. **PAM → đích:** dùng quyền, tài khoản và credential riêng phù hợp tài sản.
+1. **Browser → PAM:** protecting credentials and the web session.
+2. **PAM → directory:** authenticating the server, protecting queries and credentials.
+3. **PAM → target:** using separate permissions, accounts, and credentials appropriate to the asset.
 
-Không tự chuyển mật khẩu directory của người dùng tới mọi máy đích. Xác thực vào PAM và xác thực vào hệ thống đích là hai mục đích khác nhau, dù một số môi trường có thể có cơ chế liên kết được thiết kế riêng.
+Do not automatically forward the user's directory password to every target machine. Authenticating to PAM and authenticating to a target system serve different purposes, even though some environments may have specifically designed linking mechanisms.
 
-## 4. Luồng tìm tài khoản và xác thực qua LDAP
+## 4. Account lookup and authentication flow over LDAP
 
-Một luồng khái niệm gồm các bước sau.
+A conceptual flow consists of the following steps.
 
-### Bước 1 — Nhận định danh trong đúng realm
+### Step 1 — Accept the identifier within the right realm
 
-PAM nhận tên đăng nhập và xác định directory hoặc realm được phép sử dụng. Nếu có nhiều directory, cần giải quyết rõ những tên trùng như `lan` ở hai tổ chức.
+PAM receives the username and determines the permitted directory or realm to use. If multiple directories exist, conflicts such as `lan` appearing in two organizations must be clearly resolved.
 
-Không tự chọn realm chỉ từ một chuỗi do người dùng cung cấp rồi kết nối tới server tùy ý. Danh sách realm, endpoint và ánh xạ phải nằm trong cấu hình tin cậy.
+Do not select a realm solely from a user-supplied string and connect to an arbitrary server. The list of realms, endpoints, and mappings must reside in trusted configuration.
 
-Định danh nhập vào có thể là tên đăng nhập hoặc một dạng khác mà directory hỗ trợ. Quy tắc chuẩn hóa cần bám theo schema của môi trường; không tự bỏ domain, bỏ dấu hoặc thay đổi ký tự đến mức hai tài khoản thành một.
+The entered identifier may be a username or another format supported by the directory. Normalization rules must follow the environment's schema; do not arbitrarily strip domains, strip diacritics, or alter characters to the point where two accounts merge into one.
 
-### Bước 2 — Từ chối dữ liệu không hợp lệ trước khi bind
+### Step 2 — Reject invalid input before binding
 
-Kiểm tra đầu vào có độ dài và định dạng hợp lý. Với luồng xác thực bằng mật khẩu, từ chối mật khẩu rỗng ngay từ đầu.
+Validate that inputs have reasonable length and format. For password-based authentication flows, reject empty passwords upfront.
 
-Điểm này quan trọng vì một số cơ chế LDAP có thể cho phép bind không xác thực hoặc anonymous với dạng đầu vào nhất định. Một kết quả bind không lỗi không được tự coi là người dùng đã chứng minh danh tính nếu ứng dụng cho phép đầu vào dẫn tới chế độ đó.
+This point is important because some LDAP mechanisms can allow unauthenticated or anonymous binds for certain input forms. A bind result without an error must not automatically be treated as the user having proven their identity if the application allows inputs that lead to that mode.
 
-Không dùng việc “kết nối LDAP thành công” hoặc “search thành công bằng tài khoản dịch vụ” thay cho kiểm tra credential người dùng.
+Do not use "LDAP connection succeeded" or "search succeeded using the service account" as a substitute for verifying the user's credentials.
 
-### Bước 3 — Tìm đúng một đối tượng người dùng
+### Step 3 — Find exactly one user object
 
-Trên kênh được bảo vệ, tài khoản tích hợp có thể tìm tài khoản trong search base đã được giới hạn. Bộ lọc phải có cơ chế escape hoặc xây dựng an toàn cho giá trị do người dùng cung cấp.
+Over a protected channel, the integration account can search for the account within a restricted search base. The filter must have proper escaping or safe construction for user-supplied values.
 
-Kết quả mong đợi là **đúng một đối tượng phù hợp**:
+The expected result is **exactly one matching object**:
 
-- Không có đối tượng: đăng nhập không thành công theo cách không làm lộ thông tin không cần thiết.
-- Nhiều đối tượng: lỗi ánh xạ hoặc đầu vào chưa đủ rõ; không chọn phần tử đầu tiên.
-- Có đối tượng ngoài phạm vi cho phép: không chấp nhận chỉ vì tên giống.
-- Có đối tượng nhưng thiếu định danh bắt buộc: chưa đủ điều kiện tạo danh tính PAM.
+- No object: login fails in a way that does not leak unnecessary information.
+- Multiple objects: mapping error or ambiguous input; do not pick the first element.
+- Object outside the allowed scope: do not accept it merely because the name matches.
+- Object missing a mandatory identifier: insufficient to establish a PAM identity.
 
-Phân biệt cú pháp escape của LDAP filter với cú pháp escape của distinguished name (DN). Chúng phục vụ hai loại dữ liệu khác nhau; không dùng một hàm escape chung cho mọi vị trí.
+Distinguish LDAP filter escaping syntax from distinguished name (DN) escaping syntax. They serve two different data types; do not use a single shared escaping function everywhere.
 
-### Bước 4 — Xác thực bằng cơ chế đã cấu hình
+### Step 4 — Authenticate using the configured mechanism
 
-Với mô hình simple bind, ứng dụng có thể dùng DN đã tra cứu và mật khẩu người dùng để thực hiện bind qua kênh TLS được kiểm chứng. Server directory quyết định credential và chính sách tài khoản có hợp lệ theo cơ chế đó không.
+With a simple bind model, the application can use the resolved DN and the user's password to perform a bind over a verified TLS channel. The directory server decides whether the credentials and account policy are valid under that mechanism.
 
-Các điều kiện bổ sung như loại tài khoản được phép dùng, realm và trạng thái cần kiểm tra phải được xác định rõ theo directory. Không giả định mọi directory có cùng thuộc tính hoặc mọi cơ chế bind đều thực thi cùng một tập chính sách.
+Additional conditions such as allowed account types, realm, and status checks must be clearly defined per directory. Do not assume all directories share the same attributes or that all bind mechanisms enforce the same set of policies.
 
-Không được bind bằng tài khoản dịch vụ rồi coi người dùng đã xác thực vì tìm thấy tên của họ.
+Do not bind using the service account and then consider the user authenticated just because their name was found.
 
-### Bước 5 — Lấy thuộc tính và nhóm theo nguồn tin cậy
+### Step 5 — Retrieve attributes and groups from an authoritative source
 
-Sau xác thực, ứng dụng dùng cơ chế có quyền đọc phù hợp để lấy định danh ổn định và thông tin nhóm cần thiết. Ghi rõ nguồn và thời điểm quan sát, nhất là khi dữ liệu được cache.
+After authentication, the application uses a mechanism with appropriate read permissions to retrieve the stable identifier and required group information. Record the source and observation timestamp, especially when data is cached.
 
-Không nhận danh sách nhóm do trình duyệt gửi để quyết định quyền. Một trường `groups: ["pam-admins"]` từ client không phải bằng chứng directory.
+Do not accept a group list sent by the browser to make permission decisions. A `groups: ["pam-admins"]` field from the client is not directory evidence.
 
-### Bước 6 — Tạo phiên PAM với quyền thích hợp
+### Step 6 — Create a PAM session with appropriate permissions
 
-Ánh xạ danh tính và nhóm vào chính sách PAM. Nếu chưa có mapping, có thể không có quyền truy cập tài sản hoặc chỉ có quyền mặc định rất hạn chế theo thiết kế.
+Map the identity and groups to PAM policies. If no mapping exists, the user may receive no asset access or only a very restricted default permission by design.
 
-Không mặc định người dùng xác thực thành công sẽ trở thành quản trị viên. Mở phiên PAM cũng chưa đồng nghĩa mở phiên quản trị tại đích.
+Do not assume a user who authenticates successfully becomes an administrator. Opening a PAM session also does not equate to opening an administrative session on a target.
 
-## 5. Bảo vệ kênh LDAP
+## 5. Protecting the LDAP channel
 
-### TLS phải có trước khi gửi credential
+### TLS must be established before sending credentials
 
-LDAP trên TLS có thể được triển khai bằng kết nối TLS ngay từ đầu hoặc nâng cấp kết nối bằng StartTLS, tùy cấu hình được hỗ trợ.
+LDAP over TLS can be deployed as TLS from the start of the connection or upgraded via StartTLS, depending on supported configuration.
 
-Với StartTLS, chỉ gửi credential sau khi nâng cấp thành công và kiểm chứng server. Nếu nâng cấp thất bại, không fallback sang bind không được mã hóa.
+With StartTLS, send credentials only after the upgrade succeeds and the server is verified. If the upgrade fails, do not fall back to an unencrypted bind.
 
-Với kết nối TLS trực tiếp, vẫn phải kiểm chứng chứng thư. Mã hóa tới một server giả không bảo vệ credential khỏi server đó.
+With a direct TLS connection, certificate verification is still required. Encrypting to an impostor server does not protect credentials from that server.
 
-Các kiểm tra cần phù hợp với hạ tầng gồm:
+Checks tailored to the infrastructure include:
 
-- Chuỗi chứng thư tới nguồn tin cậy đã cấu hình.
-- Tên server khớp với endpoint được dùng.
-- Thời hạn và các điều kiện chứng thư áp dụng.
-- Cấu hình giao thức và thuật toán theo chính sách của tổ chức.
+- Certificate chain up to a configured trust anchor.
+- Server name matching the endpoint being used.
+- Validity period and applicable certificate constraints.
+- Protocol and cipher configuration per organizational policy.
 
-Nếu directory dùng CA nội bộ, quản lý trust store và việc gia hạn qua quy trình cấu hình. Không xử lý lỗi bằng tùy chọn bỏ kiểm tra chứng thư.
+If the directory uses an internal CA, manage the trust store and renewals through configuration processes. Do not work around errors with an option that disables certificate verification.
 
-### Endpoint dự phòng cũng phải tin cậy
+### Failover endpoints must also be trusted
 
-Từng endpoint failover cần được định danh và kiểm chứng đúng. Không chuyển từ hostname có chứng thư hợp lệ sang một địa chỉ khác rồi tắt hostname verification để “giữ hệ thống chạy”.
+Each failover endpoint must be properly identified and verified. Do not switch from a hostname with a valid certificate to another address and disable hostname verification to "keep the system running."
 
-Các referral hoặc việc chuyển tiếp qua domain/forest khác cũng cần chính sách. Không để connector tự gửi credential tới bất kỳ server nào được tham chiếu mà chưa kiểm tra trust và phạm vi.
+Referrals or forwarding across different domains/forests also require policy. Do not let a connector automatically send credentials to any referenced server without verifying trust and scope.
 
-Giới hạn egress từ PAM tới những directory endpoint cần thiết. Một cấu hình directory bị sửa trái phép có thể trở thành đường lấy credential, vì vậy quyền sửa cấu hình tích hợp là quyền nhạy cảm.
+Restrict egress from PAM to only the required directory endpoints. An unauthorized change to directory configuration can become a credential-harvesting path, so permission to edit integration configuration is sensitive.
 
-## 6. Tài khoản tích hợp phải có quyền tối thiểu
+## 6. The integration account must have least privilege
 
-Nếu cần tài khoản dịch vụ để search, chỉ cấp khả năng đọc những đối tượng và thuộc tính cần thiết. Nó thường không cần:
+If a service account is needed for searches, grant read capability only for the required objects and attributes. It typically does not need:
 
 - Domain administrator.
-- Khả năng thay mật khẩu người dùng.
-- Quyền sửa nhóm đặc quyền.
-- Quyền tạo tài khoản.
-- Quyền thay chính sách xác thực hoặc trust.
+- Ability to change user passwords.
+- Permission to modify privileged groups.
+- Permission to create accounts.
+- Permission to change authentication policies or trust.
 
-Phạm vi cụ thể phụ thuộc directory và cấu trúc tổ chức. Cần kiểm thử quyền đọc thực tế; không đoán rằng đọc toàn directory là điều kiện bắt buộc.
+The specific scope depends on the directory and organizational structure. Actual read permissions must be tested; do not assume reading the entire directory is mandatory.
 
-Credential tài khoản tích hợp nên nằm trong cơ chế quản lý secret được phép, có người chịu trách nhiệm, giám sát và quy trình luân chuyển. Không ghi mật khẩu vào mã nguồn, URL kết nối, log hoặc file cấu hình có quyền đọc rộng.
+Integration account credentials should reside in an approved secret management mechanism with an owner, monitoring, and a rotation process. Do not write passwords in source code, connection URLs, logs, or broadly readable configuration files.
 
-### Tách kết nối service bind và user bind
+### Separate service bind and user bind connections
 
-LDAP bind có thể làm thay đổi danh tính gắn với một kết nối. Dùng cùng một connection pool cho tài khoản dịch vụ và các user bind mà không quản lý trạng thái đúng có thể gây trộn ngữ cảnh hoặc thực thi truy vấn dưới danh tính ngoài dự kiến.
+An LDAP bind can change the identity associated with a connection. Using the same connection pool for the service account and user binds without proper state management can cause context mixing or execute queries under an unintended identity.
 
-Thiết kế nên tách đường kết nối hoặc bảo đảm vòng đời và reset danh tính một cách có kiểm chứng. Không trả một kết nối đã bind thành người dùng vào pool chung rồi giả định nó vẫn là tài khoản search.
+The design should separate connection paths or ensure verifiable lifecycle and identity reset. Do not return a connection that has bound as a user to a shared pool while assuming it is still the search account.
 
-Nếu dùng thư viện hoặc connector, cần hiểu hành vi pooling, reconnect và bind lại. Kết nối TCP/TLS còn sống không đồng nghĩa trạng thái xác thực vẫn đúng.
+When using a library or connector, understand pooling, reconnect, and re-bind behavior. A live TCP/TLS connection does not imply the authentication state is still correct.
 
-### Bảo vệ mật khẩu người dùng trong PAM
+### Protecting user passwords in PAM
 
-Chỉ giữ mật khẩu trong thời gian cần thiết cho bước xác thực và không lưu để dùng lại. Không đặt nó trong session cookie hoặc payload gửi tới frontend.
+Hold the password only for the duration required for the authentication step and do not store it for reuse. Do not place it in session cookies or payloads sent to the frontend.
 
-Hạn chế thu thập request body, memory dump và trace chứa credential. Các cơ chế xóa dữ liệu khỏi bộ nhớ phụ thuộc ngôn ngữ và runtime; không hứa xóa tuyệt đối chỉ vì gán biến thành rỗng.
+Restrict collection of request bodies, memory dumps, and traces containing credentials. Mechanisms for clearing data from memory depend on the language and runtime; do not promise absolute erasure merely because a variable is set to empty.
 
-Khi có phương án federation phù hợp, việc PAM không tiếp nhận mật khẩu directory có thể giảm bề mặt xử lý secret. Nó không bỏ đi nhu cầu kiểm chứng kết quả danh tính.
+When a suitable federation option exists, having PAM not receive directory passwords can reduce the secret-handling surface. It does not remove the need to verify identity results.
 
-## 7. Định danh ổn định và tránh ghép nhầm tài khoản
+## 7. Stable identifiers and avoiding account mis-association
 
-Tên hiển thị, email và DN có thể thay đổi. Người dùng có thể đổi tên hoặc chuyển đơn vị, làm DN thay đổi dù vẫn là cùng một đối tượng.
+Display names, emails, and DNs can change. Users may change their names or move departments, causing their DN to change even though they remain the same object.
 
-PAM nên dùng định danh ổn định mà directory cung cấp, kết hợp namespace nguồn. Ví dụ khái niệm:
+PAM should use the stable identifier provided by the directory, combined with the source namespace. Conceptual example:
 
 ```text
 principal = directory_source_id + stable_object_id
 ```
 
-Cách mã hóa và xử lý định danh phải phù hợp với loại directory; không giả định mọi ID đều là chuỗi có thể chuyển chữ thường tùy ý.
+Encoding and handling of identifiers must match the directory type; do not assume every ID is a string that can be arbitrarily lowercased.
 
-### Vì sao không dùng email làm khóa duy nhất?
+### Why not use email as the unique key?
 
-Email có thể được đổi, gán lại hoặc trùng trong các nguồn khác nhau. Nếu một địa chỉ cũ được cấp cho người mới, PAM không được nối người mới với lịch sử quyền của người cũ chỉ vì email giống nhau.
+Emails can be changed, reassigned, or duplicated across different sources. If an old address is assigned to a new person, PAM must not link the new person to the old person's permission history merely because the email matches.
 
-Tương tự, xóa một tài khoản rồi tạo lại cùng tên phải được xem xét như đối tượng danh tính mới nếu stable ID đã khác. Các approval, grant và quyền gán trực tiếp cũ không được tự truyền sang.
+Similarly, deleting an account and recreating it with the same name must be treated as a new identity object if the stable ID has changed. Old approvals, grants, and direct permission assignments must not automatically carry over.
 
-### Khi thay directory hoặc migration
+### When replacing a directory or migrating
 
-Chuyển nguồn danh tính cần có kế hoạch ánh xạ, kiểm chứng và phê chuẩn. Không tự ghép tài khoản bằng tên hiển thị trên diện rộng.
+Switching identity sources requires a mapping plan, verification, and approval. Do not bulk-match accounts by display name.
 
-Bằng chứng audit nên giữ được nguồn danh tính và định danh tại thời điểm sự kiện, đồng thời cho phép hiển thị thông tin dễ đọc hiện tại mà không sửa lịch sử chủ thể.
+Audit evidence should preserve the identity source and identifier at the time of the event, while allowing current human-readable details to be displayed without altering the historical actor.
 
-## 8. Ánh xạ nhóm sang quyền PAM
+## 8. Mapping groups to PAM permissions
 
-Nhóm directory là một đầu vào cho authorization. Nên ánh xạ vào vai trò PAM có phạm vi rõ, thay vì gán quyền quản trị toàn nền tảng cho một nhóm vận hành quá rộng.
+Directory groups are an input to authorization. They should be mapped to clearly scoped PAM roles rather than granting platform-wide administrative rights to an overly broad operations group.
 
-Ví dụ:
+Example:
 
-| Nhóm nguồn minh họa | Vai trò PAM | Phạm vi |
+| Illustrative source group | PAM role | Scope |
 |---|---|---|
-| Nhóm vận hành staging | Người có thể yêu cầu quyền vận hành | Một tập tài sản staging đã định nghĩa |
-| Nhóm chủ tài sản staging | Approver theo tài sản | Yêu cầu staging trong phạm vi được giao |
-| Nhóm quản trị PAM chuyên trách | Quản trị cấu hình được phân công | Chức năng cụ thể, có kiểm soát riêng |
-| Không có nhóm được ánh xạ | Không có quyền đặc quyền mặc định | Có thể chỉ xem hướng dẫn hoặc bị từ chối |
+| Staging operations group | Eligible to request operations permissions | A defined set of staging assets |
+| Staging asset owners group | Per-asset approver | Staging requests within assigned scope |
+| Dedicated PAM administration group | Assigned configuration administrator | Specific functions, with separate controls |
+| No mapped group | No default privileged access | May only view instructions or be denied |
 
-Việc được yêu cầu một vai trò không đồng nghĩa vai trò đang có hiệu lực. Approval, JIT, JEA và điều kiện xác thực vẫn được áp dụng.
+Being eligible to request a role does not mean the role is currently active. Approvals, JIT, JEA, and authentication conditions still apply.
 
-### Nhóm lồng nhau và dữ liệu không đầy đủ
+### Nested groups and incomplete data
 
-Không mặc định một thuộc tính liệt kê nhóm sẽ bao gồm mọi membership hiệu lực. Directory có thể có nhóm trực tiếp, nhóm lồng nhau, nhóm chính hoặc những cơ chế khác với ngữ nghĩa khác nhau.
+Do not assume a group-listing attribute includes all effective memberships. Directories can have direct groups, nested groups, primary groups, or other mechanisms with different semantics.
 
-Cần xác định:
+It is necessary to determine:
 
-- PAM hỗ trợ những loại membership nào.
-- Có đi qua domain hoặc nguồn khác không.
-- Giới hạn độ sâu và xử lý vòng lặp.
-- Cách xử lý kết quả lớn, phân trang và giới hạn server.
-- Chính sách khi truy vấn chỉ hoàn thành một phần.
-- Quy tắc khi nhiều nhóm ánh xạ tới các quyền xung đột.
+- Which membership types PAM supports.
+- Whether resolution crosses domains or other sources.
+- Depth limits and loop handling.
+- How large results, pagination, and server limits are handled.
+- Policy when a query only partially completes.
+- Rules when multiple groups map to conflicting permissions.
 
-Một truy vấn nhóm bị cắt bớt không được coi là bộ dữ liệu đầy đủ. Nếu dữ liệu nhóm là điều kiện bắt buộc để quyết định quyền, cần xử lý trạng thái thiếu theo chính sách bảo thủ, không đoán ra quyền thuận lợi hơn.
+A truncated group query must not be treated as a complete dataset. If group data is mandatory for permission decisions, handle missing states conservatively rather than guessing a more permissive outcome.
 
-### Không coi nhóm quản trị directory là vai trò PAM mặc định
+### Do not treat directory admin groups as default PAM roles
 
-Một người có nhiệm vụ quản trị directory không mặc nhiên cần quản trị cấu hình PAM hoặc xem mọi credential trong vault. Ngược lại, người quản trị PAM không nhất thiết cần quyền sửa directory.
+Someone tasked with administering the directory does not inherently need to administer PAM configuration or view every secret in the vault. Conversely, a PAM administrator does not necessarily need permissions to modify the directory.
 
-Sự phân tách này giúp giảm tác động khi một vai trò bị chiếm quyền. Những đường quản trị có khả năng thay nhóm và tự cấp quyền PAM cần được đánh giá như đường đặc quyền gián tiếp.
+This separation reduces blast radius if one role is compromised. Administrative paths capable of modifying groups and granting themselves PAM permissions must be evaluated as indirect privileged paths.
 
-## 9. Directory authentication không tự cung cấp MFA
+## 9. Directory authentication does not automatically provide MFA
 
-Một LDAP bind bằng username/password thông thường không tự trở thành MFA chỉ vì máy người dùng đã đăng nhập bằng một phương thức khác.
+A standard username/password LDAP bind does not automatically become MFA simply because the user's machine logged in using another method.
 
-Nếu cần xác thực nhiều yếu tố hoặc step-up, tích hợp phải có cơ chế cung cấp bằng chứng tương ứng và PAM phải kiểm chứng được. Có thể dùng IdP federation hoặc một cơ chế xác thực bổ sung được thiết kế phù hợp.
+If multi-factor or step-up authentication is required, the integration must have a mechanism to provide corresponding evidence and PAM must be able to verify it. IdP federation or an appropriately designed supplementary authentication mechanism can be used.
 
-Không gắn nhãn `MFA=true` chỉ vì người dùng nằm trong nhóm có tên “MFA enabled”. Việc đăng ký phương thức và việc đã sử dụng phương thức trong lần xác thực hiện tại là hai việc khác nhau.
+Do not label `MFA=true` merely because the user belongs to a group named "MFA enabled". Enrolling a method and having used that method in the current authentication are two different things.
 
-Tương tự, thiết bị ở mạng nội bộ không tự chứng minh MFA, trạng thái an toàn của endpoint hoặc người dùng đang thực sự hiện diện.
+Similarly, a device being on the corporate network does not by itself prove MFA, endpoint security posture, or that the user is actually present.
 
-## 10. Vòng đời tài khoản, cache và thu hồi quyền
+## 10. Account lifecycle, caching, and permission revocation
 
 ### Joiner, mover, leaver
 
-Khi có người mới, dữ liệu directory có thể giúp tạo danh tính PAM theo chính sách. Khi chuyển vị trí, membership và quyền cần thay đổi. Khi nghỉ việc hoặc bị đình chỉ, hệ thống phải ngăn truy cập mới và xử lý quyền đang tồn tại.
+When someone joins, directory data can help create a PAM identity according to policy. When someone moves roles, memberships and permissions must change. When someone leaves or is suspended, the system must prevent new access and handle existing permissions.
 
-Các bước này có thể đi qua nhiều luồng:
+These steps may pass through multiple flows:
 
-- Đăng nhập kiểm tra directory trực tiếp.
-- Đồng bộ định kỳ.
-- Sự kiện thay đổi.
-- Cache nhóm trong PAM.
-- Session đang hoạt động.
-- Grant hoặc token tại hệ thống đích.
+- Login checking the directory directly.
+- Periodic synchronization.
+- Change events.
+- Group cache in PAM.
+- Active sessions.
+- Grants or tokens on target systems.
 
-Không có lý do để giả định mọi luồng được cập nhật cùng một thời điểm.
+There is no reason to assume all flows update at the exact same moment.
 
-### Replication và cache tạo độ trễ
+### Replication and caching introduce latency
 
-Một tài khoản vừa bị khóa ở một nơi có thể chưa được mọi replica quan sát ngay. PAM có thể vẫn giữ group cache hoặc session cookie được tạo trước đó.
+An account just locked in one place may not be observed immediately by all replicas. PAM may still hold a group cache or session cookie created earlier.
 
-Cần công bố và kiểm chứng giới hạn độ trễ cho:
+Latency bounds must be documented and verified for:
 
-1. Chặn lần đăng nhập mới.
-2. Ngăn mở phiên hoặc checkout credential mới.
-3. Gỡ role hoặc grant JIT.
-4. Kết thúc phiên đang mở.
-5. Vô hiệu token hoặc phiên tại đích nếu hỗ trợ.
+1. Blocking new logins.
+2. Preventing new session openings or credential checkouts.
+3. Removing roles or JIT grants.
+4. Terminating open sessions.
+5. Invalidating tokens or sessions on targets where supported.
 
-Nếu cần phản ứng nhanh với tài khoản bị chiếm quyền, có thể phải có cơ chế đình chỉ và thu hồi tại PAM độc lập với việc chờ replication hoàn tất.
+If rapid response to a compromised account is needed, a suspension and revocation mechanism in PAM independent of waiting for replication to finish may be required.
 
-### TTL của cache không phải bảo đảm thu hồi
+### Cache TTL does not guarantee revocation
 
-Cache sống 5 phút không chứng minh mọi quyền đã bị gỡ sau 5 phút. Session PAM hoặc token đích có thể sống lâu hơn và không kiểm tra lại cache.
+A 5-minute cache TTL does not prove all permissions have been removed after 5 minutes. PAM sessions or target tokens may live longer and not re-check the cache.
 
-Thiết kế cần nối thay đổi danh tính với điểm thực thi. Khi chưa thu hồi được, lưu trạng thái còn tồn đọng và cảnh báo thay vì ghi “đã hoàn tất” chỉ vì tài khoản directory đã bị disable.
+The design must connect identity changes to enforcement points. When revocation has not yet succeeded, record the pending state and alert rather than logging "completed" merely because the directory account was disabled.
 
-### Không dùng cache mật khẩu như fallback tùy tiện
+### Do not use password caching as an arbitrary fallback
 
-Cache thuộc tính phục vụ quyền khác với lưu credential để xác thực offline. Nếu directory không sẵn sàng, không tự biến một lần đăng nhập thành công trong quá khứ thành bằng chứng cho người dùng hiện tại.
+Caching attributes for authorization differs from storing credentials for offline authentication. If the directory is unavailable, do not turn a past successful login into proof for the current user.
 
-Một chế độ offline, nếu được yêu cầu, cần thiết kế và đánh giá riêng. Không thêm nó như cách xử lý nhanh cho lỗi kết nối directory của PAM.
+An offline mode, if required, must be designed and evaluated separately. Do not add it as a quick workaround for PAM directory connection failures.
 
-## 11. Xử lý lỗi mà không làm lộ danh tính hoặc gây lockout
+## 11. Handling errors without leaking identities or causing lockouts
 
-### Lỗi người dùng và lỗi hệ thống
+### User errors and system errors
 
-Thông báo bên ngoài có thể giữ ở mức chung để giảm dò tài khoản, trong khi audit nội bộ phân biệt:
+External messages can remain generic to reduce account enumeration, while internal audits distinguish:
 
-- Credential không hợp lệ.
-- Tài khoản không đáp ứng chính sách.
-- Kết quả search không duy nhất.
-- Không kiểm chứng được TLS.
-- Directory không phản hồi.
-- Tài khoản tích hợp bị lỗi.
-- Dữ liệu nhóm thiếu hoặc truy vấn thất bại.
-- Không ánh xạ được danh tính.
+- Invalid credentials.
+- Account does not meet policy.
+- Non-unique search result.
+- TLS verification failure.
+- Directory unresponsive.
+- Integration account failure.
+- Missing group data or query failure.
+- Identity mapping failure.
 
-Không ghi password hoặc request body nguyên vẹn để giúp chẩn đoán.
+Do not log passwords or raw request bodies to aid diagnostics.
 
-### Retry và khóa tài khoản
+### Retries and account lockouts
 
-Retry một mật khẩu sai qua nhiều endpoint có thể làm tăng số lần thất bại và gây khóa tài khoản. Phân biệt lỗi mạng với lỗi xác thực; không tự thử lại credential sai vô hạn.
+Retrying a wrong password across multiple endpoints can increment failure counters and trigger account lockouts. Distinguish network errors from authentication errors; do not endlessly retry invalid credentials.
 
-Áp dụng rate limit, thời gian chờ và giới hạn đồng thời phù hợp. Đồng thời tránh biến khóa tài khoản thành công cụ dễ gây từ chối dịch vụ; thiết kế cần phối hợp với chính sách directory.
+Apply appropriate rate limits, timeouts, and concurrency limits. Also avoid turning account lockout into an easy denial-of-service tool; the design must align with directory policy.
 
-Tài khoản dịch vụ bị đổi secret nhưng PAM chưa cập nhật có thể khiến mọi lần search thất bại. Cảnh báo phải giúp phân biệt lỗi tích hợp với việc toàn bộ người dùng nhập sai mật khẩu.
+A service account whose secret was rotated without updating PAM can cause all searches to fail. Alerts must help distinguish an integration failure from all users entering wrong passwords.
 
-### Directory không sẵn sàng
+### Directory unavailable
 
-Đối với truy cập mới không thể xác thực, không cấp quyền dựa trên suy đoán. Với phiên đã tồn tại, áp dụng chính sách đã định nghĩa về thời hạn, đánh giá lại và thu hồi; không tự kéo dài grant.
+For new access that cannot be authenticated, do not grant permissions based on guesswork. For existing sessions, apply defined policies regarding duration, re-evaluation, and revocation; do not automatically extend grants.
 
-Đường break-glass nếu cần phải là quy trình riêng được quản lý, có phạm vi nhỏ, thời hạn và bằng chứng. Không fallback im lặng sang tài khoản local dùng chung không được giám sát.
+A break-glass path, if needed, must be a separately managed procedure with narrow scope, time bounds, and evidence. Do not silently fall back to an unmonitored shared local account.
 
-## 12. Pseudocode luồng xác thực
+## 12. Authentication flow pseudocode
 
 ```text
 function authenticate_with_directory(realm_id, login_name, password):
@@ -374,25 +374,25 @@ function authenticate_with_directory(realm_id, login_name, password):
     return create_pam_session(principal, roles, observed_context)
 ```
 
-Đây là logic khái niệm, không phải mã có thể đưa thẳng vào production. Việc đọc trạng thái, bind, lấy nhóm và kiểm soát concurrency phải dùng ngữ nghĩa đúng của directory và connector.
+This is conceptual logic, not production-ready code. Reading status, binding, retrieving groups, and concurrency control must use the exact semantics of the directory and connector.
 
-Tạo session cần cơ chế bảo vệ cookie, chống session fixation, thời hạn và thu hồi. Kết quả đăng nhập thành công không miễn những kiểm tra đó.
+Session creation requires cookie protection, session fixation prevention, expiration, and revocation. A successful login outcome does not exempt those checks.
 
-Các thao tác đặc quyền sau đăng nhập vẫn phải kiểm tra authorization tại máy chủ. Không để một client tự quyết định vai trò chỉ vì đã nhận danh sách nhóm để hiển thị.
+Post-login privileged operations must still check authorization on the server. Do not let a client decide roles on its own merely because it received a group list for display.
 
-## 13. Bằng chứng audit cho tích hợp directory
+## 13. Audit evidence for directory integration
 
-Nên ghi các sự kiện có thể tương quan:
+Correlatable events should be recorded:
 
-- Nguồn directory hoặc realm.
-- Định danh chủ thể ổn định khi đã xác định hợp lệ.
-- Kết quả xác thực theo nhóm lý do phù hợp.
-- Endpoint hoặc connector tham gia ở mức vận hành cần thiết.
-- Phiên bản cấu hình và ánh xạ quyền.
-- Mốc quan sát dữ liệu nhóm, cache và trạng thái.
-- Session PAM, grant và phiên đích liên quan.
-- Các thay đổi cấu hình endpoint, trust store và tài khoản tích hợp.
-- Lỗi thu hồi hoặc dọn dẹp còn tồn đọng.
+- Directory source or realm.
+- Stable principal identifier once validly determined.
+- Authentication result categorized by an appropriate reason group.
+- Participating endpoint or connector at the necessary operational level.
+- Configuration and permission mapping version.
+- Observation timestamps for group data, cache, and status.
+- Associated PAM session, grants, and target sessions.
+- Changes to endpoint configuration, trust stores, and integration accounts.
+- Revocation errors or pending cleanup.
 
 ```json
 {
@@ -407,84 +407,84 @@ Nên ghi các sự kiện có thể tương quan:
 }
 ```
 
-Đây là schema minh họa. Không ghi mật khẩu, bind secret, token hoặc toàn bộ đối tượng directory theo mặc định. Tên nhóm và thuộc tính nhân sự cũng có thể nhạy cảm; chỉ thu thập phần cần thiết, phân quyền xem và quản lý thời hạn lưu.
+This is an illustrative schema. Do not log passwords, bind secrets, tokens, or entire directory objects by default. Group names and HR attributes can also be sensitive; collect only what is necessary, restrict viewing permissions, and manage retention periods.
 
-Sự kiện xác thực thành công chứng minh một bước đăng nhập đã được chấp nhận theo cấu hình. Nó không chứng minh người dùng đã có approval hoặc thực hiện thao tác quản trị ở đích.
+An authentication-succeeded event proves a login step was accepted per configuration. It does not prove the user had approval or performed administrative actions on a target.
 
-## 14. Bài thực hành có kiểm chứng
+## 14. Verifiable lab exercises
 
-Dùng directory thử nghiệm, tài khoản lab và dữ liệu giả. Không thử password spray hoặc làm khóa tài khoản production để kiểm tra tích hợp.
+Use a test directory, lab accounts, and mock data. Do not perform password spraying or lock out production accounts to test the integration.
 
-### Chuẩn bị
+### Preparation
 
-Tạo:
+Create:
 
-- Người dùng A thuộc nhóm vận hành staging.
-- Người dùng B không thuộc nhóm được ánh xạ.
-- Hai đối tượng có tên hiển thị giống nhau nhưng định danh ổn định khác nhau.
-- Tài khoản search chỉ đọc trong phạm vi cần thiết.
-- Một endpoint chính và endpoint dự phòng có TLS được cấu hình đúng.
-- Một vai trò PAM cho phép yêu cầu quyền hẹp, chưa cấp quyền thường trực.
+- User A belonging to the staging operations group.
+- User B not belonging to any mapped group.
+- Two objects with the same display name but different stable identifiers.
+- A read-only search account scoped as needed.
+- A primary endpoint and a failover endpoint with properly configured TLS.
+- A PAM role that allows requesting narrow permissions, without granting standing access.
 
-Ghi rõ schema, login attribute, stable ID, cách lấy membership và hạn cache của môi trường lab.
+Document the schema, login attribute, stable ID, membership retrieval method, and cache expiration of the lab environment.
 
-### Các ca kiểm tra
+### Test cases
 
-| Ca | Thao tác | Kết quả mong đợi |
+| Case | Action | Expected result |
 |---|---|---|
-| Đăng nhập hợp lệ | A dùng credential đúng | Nhận đúng principal và vai trò được ánh xạ |
-| Sai mật khẩu | A dùng mật khẩu sai | Không có session; không retry credential vô hạn |
-| Mật khẩu rỗng | Gửi username kèm password rỗng | Bị từ chối, không bị nhận nhầm thành bind đã xác thực |
-| Không có mapping | B xác thực đúng | Không được tự cấp quyền quản trị hoặc quyền tài sản ngoài chính sách |
-| Kết quả trùng | Đầu vào dẫn tới nhiều đối tượng phù hợp | Không chọn đối tượng đầu tiên |
-| Input đặc biệt | Tên có ký tự đặc biệt theo schema lab | Không thay đổi cấu trúc LDAP filter hoặc mở rộng search |
-| TLS sai | Dùng endpoint có chứng thư không được tin hoặc sai tên | Không gửi credential bằng cách bỏ kiểm tra TLS |
-| StartTLS lỗi | Mô phỏng nâng cấp thất bại | Không fallback sang bind không mã hóa |
-| Đổi tên | Đổi tên hoặc vị trí đối tượng nhưng giữ stable ID | Không tạo nhầm một người mới chỉ vì DN đổi |
-| Tạo lại cùng tên | Xóa tài khoản thử nghiệm rồi tạo đối tượng mới cùng login | Không kế thừa quyền cũ chỉ dựa vào tên |
-| Nhóm lồng nhau | Thử membership trực tiếp và gián tiếp được hỗ trợ | Kết quả đúng ngữ nghĩa đã công bố |
-| Dữ liệu nhóm thiếu | Mô phỏng lỗi hoặc kết quả bị giới hạn | Không coi dữ liệu một phần là đủ để cấp quyền |
-| Connection pool | Cho A và B đăng nhập đồng thời | Không trộn danh tính bind hoặc kết quả quyền |
-| Disable tài khoản | Đình chỉ A trong lab | Đo được thời gian chặn truy cập mới và xử lý session/grant đang có |
-| Failover | Làm endpoint chính không sẵn sàng | Chỉ dùng endpoint tin cậy, giữ kiểm tra TLS và chính sách lỗi |
-| Audit | Kiểm tra log thành công và thất bại | Có tương quan cần thiết, không chứa credential |
+| Valid login | A uses valid credentials | Receives the right principal and mapped role |
+| Wrong password | A uses an incorrect password | No session; no unbounded credential retries |
+| Empty password | Submit username with empty password | Rejected, not misidentified as an authenticated bind |
+| No mapping | B authenticates validly | Not automatically granted admin or asset permissions outside policy |
+| Duplicate results | Input leads to multiple matching objects | Does not pick the first object |
+| Special input | Name contains special characters per lab schema | Does not alter LDAP filter structure or broaden search |
+| Invalid TLS | Use an endpoint with an untrusted cert or wrong hostname | Does not send credentials by bypassing TLS checks |
+| StartTLS failure | Simulate upgrade failure | Does not fall back to unencrypted bind |
+| Rename | Rename or move object while keeping stable ID | Does not mistakenly create a new person just because DN changed |
+| Recreate same name | Delete test account then create new object with same login | Does not inherit old permissions based solely on name |
+| Nested groups | Test supported direct and indirect memberships | Result matches documented semantics |
+| Missing group data | Simulate error or truncated results | Does not treat partial data as sufficient to grant permissions |
+| Connection pool | Have A and B log in concurrently | Does not mix bind identities or permission results |
+| Disable account | Suspend A in lab | Measure time to block new access and handle active sessions/grants |
+| Failover | Make primary endpoint unavailable | Uses only trusted endpoints, preserving TLS checks and error policies |
+| Audit | Check success and failure logs | Contains necessary correlation, contains no credentials |
 
-### Báo cáo kết quả
+### Reporting results
 
-Với mỗi ca, ghi điều kiện đầu vào, endpoint, phiên bản mapping, kết quả thực tế và bằng chứng tại điểm thực thi. Riêng thu hồi, tách thời gian quan sát tại directory, PAM, broker và đích.
+For each case, record input conditions, endpoint, mapping version, actual result, and evidence at the enforcement point. Specifically for revocation, separate observation times at the directory, PAM, broker, and target.
 
-Nếu chỉ kiểm tra đăng nhập mới, không kết luận đã kiểm tra thu hồi phiên đang hoạt động. Nếu chưa kiểm thử nhóm lồng nhau hoặc cross-domain, ghi rõ giới hạn thay vì coi đó là khả năng mặc định.
+If only new logins were tested, do not conclude that active session revocation was tested. If nested groups or cross-domain resolution were not tested, document the limitation rather than assuming default capability.
 
-## 15. Sai lầm thường gặp
+## 15. Common mistakes
 
-**Dùng tài khoản domain admin cho search.** Phạm vi quyền quá rộng làm tăng tác động khi connector bị chiếm quyền. Cấp quyền đọc đúng nhu cầu và kiểm thử.
+**Using a domain admin account for searches.** Overly broad permissions increase impact if the connector is compromised. Grant read permissions only as needed and test them.
 
-**Tin mọi bind không lỗi là đăng nhập hợp lệ.** Cần từ chối đầu vào rỗng và bảo đảm cơ chế đã thực sự xác thực người dùng mong muốn.
+**Trusting any error-free bind as a valid login.** Empty inputs must be rejected and the mechanism must be ensured to have actually authenticated the intended user.
 
-**Bỏ kiểm tra chứng thư vì đã có mã hóa.** Mã hóa không thay thế xác thực server; credential vẫn có thể đi tới endpoint giả.
+**Skipping certificate verification because encryption is present.** Encryption does not replace server authentication; credentials can still go to an impostor endpoint.
 
-**Dùng email hoặc tên hiển thị làm khóa quyền lâu dài.** Những thuộc tính này có thể đổi hoặc được gán lại. Cần định danh ổn định kèm nguồn.
+**Using email or display name as a long-term permission key.** These attributes can change or be reassigned. A stable identifier combined with the source is required.
 
-**Coi một thuộc tính nhóm là toàn bộ membership.** Nhóm lồng nhau, giới hạn truy vấn và ngữ nghĩa directory cần được xác định và kiểm chứng.
+**Treating a single group attribute as complete membership.** Nested groups, query limits, and directory semantics must be defined and verified.
 
-**Cho rằng disable directory đóng mọi phiên.** Session PAM, grant JIT và token đích có vòng đời riêng. Phải có cơ chế thu hồi và đối soát.
+**Assuming disabling the directory closes all sessions.** PAM sessions, JIT grants, and target tokens have their own lifecycles. Revocation and reconciliation mechanisms are required.
 
-**Coi LDAP password bind là MFA.** Bằng chứng một mật khẩu không tự chứng minh có nhiều yếu tố hoặc điều kiện step-up.
+**Treating LDAP password bind as MFA.** Single-password evidence does not prove multiple factors or step-up conditions.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. Vì sao tìm được tài khoản bằng service bind không chứng minh người dùng đã xác thực?
-2. Nếu StartTLS thất bại, vì sao không được tiếp tục gửi mật khẩu trên kết nối cũ?
-3. Tại sao stable ID phải kết hợp với nguồn directory?
-4. Người dùng vừa bị gỡ khỏi nhóm có thể vẫn truy cập PAM bằng những đường nào?
-5. Vì sao việc được ánh xạ vào vai trò “người xin quyền” không đồng nghĩa đang có quyền quản trị ở đích?
+1. Why does finding an account via a service bind not prove the user has authenticated?
+2. If StartTLS fails, why must the password not be sent over the existing connection?
+3. Why must a stable ID be combined with the directory source?
+4. Through which paths might a user just removed from a group still access PAM?
+5. Why does being mapped to a "requester" role not equate to having administrative permissions on a target?
 
-### Gợi ý đối chiếu
+### Answer key
 
-1. Service bind chỉ chứng minh tài khoản tích hợp có thể đọc dữ liệu; chưa kiểm tra credential của người dùng.
-2. Credential chưa có kênh bảo vệ được xác minh; tiếp tục sẽ phá điều kiện bảo mật của luồng.
-3. Nhiều nguồn có namespace khác nhau; chỉ ID cục bộ hoặc một tên dễ đổi có thể gây ghép nhầm.
-4. Dữ liệu replica, cache nhóm, session PAM, grant và token đích có thể còn hiệu lực nếu không có thu hồi phù hợp.
-5. Quyền yêu cầu là một bước trong workflow; approval, điều kiện xác thực, cấp JIT/JEA và thực thi tại đích vẫn phải hoàn tất.
+1. A service bind only proves the integration account can read data; it has not verified the user's credentials.
+2. Credentials lack a verified protected channel; continuing would break the security condition of the flow.
+3. Multiple sources have different namespaces; a local ID alone or a mutable name can cause mis-association.
+4. Replicas, group caches, PAM sessions, grants, and target tokens may remain valid without proper revocation.
+5. Request eligibility is one step in the workflow; approvals, authentication conditions, JIT/JEA provisioning, and target enforcement still must complete.
 
-Directory authentication chỉ đạt mục tiêu PAM khi danh tính được xác thực đúng, ánh xạ quyền có phạm vi và thay đổi vòng đời được nối tới việc cấp cũng như thu hồi quyền thực tế. Tích hợp cần được kiểm chứng từ kênh TLS và bind tới session, vault, broker và hệ thống đích.
+Directory authentication achieves PAM objectives only when identities are properly authenticated, permission mappings are scoped, and lifecycle changes are connected to actual permission granting and revocation. Integration must be verified end-to-end from the TLS channel and bind through sessions, the vault, the broker, and target systems.

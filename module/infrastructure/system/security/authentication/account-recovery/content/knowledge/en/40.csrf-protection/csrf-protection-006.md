@@ -1,88 +1,88 @@
 # Cross origin recovery calls
 
-## 1. Vì sao recovery có lời gọi khác origin?
+## 1. Why does recovery involve cross-origin calls?
 
-Một hệ thống có thể tách giao diện và API khôi phục:
+A system may separate the recovery UI and API:
 
 ```text
-Giao diện: https://app.example.com
-API:      https://recovery.example.com
+UI:  https://app.example.com
+API: https://recovery.example.com
 ```
 
-JavaScript chạy ở giao diện gọi API trên host khác nên đây là **cross-origin call**. Kiến trúc này có thể hợp lệ, nhưng cần quyết định rõ origin nào được đọc response, credential nào được gửi và cách backend chống request giả mạo.
+JavaScript running in the UI calls the API on a different host, making this a **cross-origin call**. This architecture can be valid, but it requires deciding explicitly which origins may read responses, which credentials are sent, and how the backend prevents forged requests.
 
-Ví dụ, sau khi người dùng xác minh một bước recovery, API có thể cấp cookie phiên giới hạn. Giao diện cần gọi API để lấy bước tiếp theo hoặc hoàn tất việc đặt lại mật khẩu. Nếu cấu hình quá rộng, một trang không tin cậy cũng có thể lợi dụng phiên này.
+For example, after the user verifies a recovery step, the API might issue a restricted session cookie. The UI needs to call the API to fetch the next step or complete the password reset. If configured too broadly, an untrusted page could also exploit this session.
 
-Mục tiêu không phải mở CORS cho request “hết lỗi”. Mục tiêu là cho đúng giao diện thực hiện đúng thao tác, với đúng ngữ cảnh recovery và các lớp kiểm tra tại server.
+The goal is not to open CORS just so requests "stop failing." The goal is to let the right UI execute the right operation, with the right recovery context and server-side validation layers.
 
-Các tên miền, endpoint và giá trị trong bài đều là minh họa.
+All domain names, endpoints, and values in this article are illustrative.
 
-## 2. Phân biệt origin, site và tài khoản
+## 2. Distinguishing origin, site, and account
 
-Origin gồm scheme, host và port. Trong ví dụ trên, hai host khác nhau nên khác origin. Với cùng HTTPS và miền đăng ký example.com, chúng có thể cùng site.
+An origin consists of scheme, host, and port. In the example above, the two hosts differ and therefore have different origins. Sharing HTTPS and the registrable domain `example.com`, they may be same-site.
 
-| Hai URL | Quan hệ minh họa |
+| Two URLs | Illustrative relationship |
 | --- | --- |
-| `https://app.example.com` và `https://recovery.example.com` | Khác origin, cùng site |
-| `https://app.example.net` và `https://recovery.example.com` | Khác origin, khác site |
-| `https://app.example.com` và `https://app.example.com:8443` | Khác origin do port |
+| `https://app.example.com` and `https://recovery.example.com` | Cross-origin, same-site |
+| `https://app.example.net` and `https://recovery.example.com` | Cross-origin, cross-site |
+| `https://app.example.com` and `https://app.example.com:8443` | Cross-origin due to port |
 
-Sự khác biệt này quan trọng vì CORS xét origin, còn SameSite của cookie xét ngữ cảnh site. “Cùng site” không tự cấp quyền đọc response của origin khác.
+This distinction matters because CORS evaluates origin, whereas cookie SameSite evaluates site context. Being "same-site" does not automatically grant permission to read another origin's responses.
 
-Tài khoản lại là một ràng buộc riêng. Một origin nằm trong danh sách cho phép không có nghĩa mọi tài khoản do client gửi đều được phép tác động. API vẫn phải lấy tài khoản và mục đích từ credential hoặc trạng thái recovery đã xác minh.
+Account binding is a separate constraint altogether. An origin being in an allowlist does not mean every account ID submitted by the client may be modified. The API must still resolve the account and purpose from verified credentials or recovery state.
 
-Tương tự, quyền gọi API để đặt lại mật khẩu không tự mở quyền gỡ MFA, đăng ký passkey hoặc thay thiết bị xác thực.
+Likewise, permission to call the password-reset API does not automatically unlock removing MFA, registering a passkey, or replacing an authentication device.
 
-## 3. Ba quyết định không được đánh đồng
+## 3. Three decisions that must not be conflated
 
-Một lời gọi recovery cần phân biệt:
+A recovery call must distinguish:
 
-| Quyết định | Câu hỏi |
+| Decision | Question |
 | --- | --- |
-| Chính sách trình duyệt và CORS | Mã ở origin này được gửi loại request cần preflight và đọc response đến mức nào? |
-| Authentication và authorization | Request có credential hợp lệ, đúng account, purpose và trạng thái không? |
-| Phòng vệ CSRF và nguồn request | Request dùng credential tự gửi có đáp ứng điều kiện chống giả mạo của endpoint không? |
+| Browser policy and CORS | To what extent may code on this origin send preflighted request types and read responses? |
+| Authentication and authorization | Does the request carry valid credentials, matching the right account, purpose, and state? |
+| CSRF defense and request source | Does a request using auto-sent credentials meet the endpoint's anti-forgery requirements? |
 
-CORS chủ yếu là giao thức cho phép chia sẻ response giữa các origin, cùng cơ chế preflight cho những loại request nhất định. Nó không xác minh chủ tài khoản. Xem [Fetch Standard về CORS protocol](https://fetch.spec.whatwg.org/#http-cors-protocol).
+CORS is primarily a protocol governing response sharing across origins, along with a preflight mechanism for certain request types. It does not verify account ownership. See [Fetch Standard on the CORS protocol](https://fetch.spec.whatwg.org/#http-cors-protocol).
 
-Một client ngoài trình duyệt có thể gọi API mà không bị trình duyệt thực thi CORS. Vì vậy, server không thể dùng danh sách origin như cơ chế authorization duy nhất.
+A non-browser client can call the API without browser CORS enforcement. Consequently, the server cannot rely on an origin list as its sole authorization mechanism.
 
-Chiều ngược lại cũng quan trọng: một form cross-origin có thể tạo request không cần preflight. Nếu server đã thực hiện thay đổi, việc script bên ngoài không được đọc response không hoàn tác thay đổi đó.
+The reverse is also critical: a cross-origin form can generate requests without requiring preflight. Once the server applies a change, an external script being unable to read the response does not undo that change.
 
-## 4. Chọn cách mang credential trước khi cấu hình CORS
+## 4. Choosing how credentials are carried before configuring CORS
 
-Có hai mô hình thường gặp:
+There are two common models:
 
-| Mô hình | Đặc điểm cần xem xét |
+| Model | Characteristics to consider |
 | --- | --- |
-| Phiên recovery dùng cookie | Trình duyệt tự gắn cookie khi đủ điều kiện; cần phòng vệ CSRF phù hợp |
-| Token recovery do client chủ động gắn | Phải bảo vệ bí mật, giới hạn audience/purpose và tránh gửi nhầm đích |
+| Cookie-based recovery session | Browser attaches the cookie automatically when conditions match; requires proper CSRF defense |
+| Client-attached recovery token | Secret must be protected, audience/purpose restricted, and misdirected transmission avoided |
 
-Không suy ra rằng JWT luôn không cần chống CSRF. JWT đặt trong cookie tự gửi vẫn cần được đánh giá theo hành vi cookie. Một endpoint nhận bearer token nhưng có đường fallback sang cookie cũng không thể được coi là chỉ dùng bearer token.
+Do not infer that JWT never needs CSRF protection. A JWT stored in an auto-sent cookie still needs evaluation under cookie behavior. An endpoint accepting a bearer token that also falls back to cookies cannot be treated as bearer-only either.
 
-Bài này dùng mô hình cookie recovery cho ví dụ chính. Cookie thuộc host API, không cần mở `Domain=.example.com` để JavaScript ở app đọc được.
+This article uses the cookie-based recovery model for its primary example. The cookie belongs to the API host and does not need `Domain=.example.com` so JavaScript on the app origin can read it.
 
 ```http
 Set-Cookie: recovery_session=DEMO_NOT_VALID; Path=/api/recovery; Secure; HttpOnly; SameSite=Lax
 ```
 
-Cookie này phù hợp với phạm vi URL API được minh họa; các route ngoài phạm vi đó cần được thiết kế riêng. Cookie Path không phải cơ chế phân quyền nghiệp vụ.
+This cookie fits the illustrated API URL scope; routes outside that scope must be designed separately. Cookie Path is not a business-level authorization mechanism.
 
-Với frontend và API khác origin, lời gọi fetch mặc định không gửi cookie như lời gọi cùng origin. Client cần chọn chế độ credential phù hợp. Theo [MDN về credentials trong Fetch](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch#including_credentials), `credentials: "include"` cho phép dùng credential trong lời gọi cross-origin, nhưng không vượt qua hạn chế SameSite hay chính sách cookie khác của trình duyệt.
+When the frontend and API are cross-origin, default fetch calls do not send cookies the way same-origin calls do. The client must choose the appropriate credentials mode. Per [MDN on credentials in Fetch](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch#including_credentials), `credentials: "include"` allows credentials in cross-origin calls, but it does not bypass SameSite restrictions or other browser cookie policies.
 
-Do đó, khi frontend thực sự khác site, cookie Lax hoặc Strict không được gửi trong cross-site fetch chỉ nhờ thêm `include`. Chuyển sang `SameSite=None; Secure` cũng không bảo đảm mọi trình duyệt cho phép cookie bên thứ ba. Đây là quyết định kiến trúc và chính sách cookie, không phải lý do bỏ kiểm tra CSRF.
+Thus, when the frontend is truly cross-site, a Lax or Strict cookie will not be sent in a cross-site fetch merely by adding `include`. Switching to `SameSite=None; Secure` does not guarantee every browser allows third-party cookies either. This is an architectural and cookie-policy decision, not a reason to drop CSRF checks.
 
-## 5. Ví dụ một lời gọi từ frontend tin cậy
+## 5. Example call from a trusted frontend
 
-Giả sử:
+Assume:
 
-- Giao diện chạy ở `https://app.example.com`.
-- API chạy ở `https://recovery.example.com`.
-- Người dùng đã có cookie recovery hợp lệ.
-- Giao diện đã lấy token CSRF gắn với đúng phiên qua API được bảo vệ.
-- Endpoint yêu cầu JSON và header token CSRF.
+- The UI runs at `https://app.example.com`.
+- The API runs at `https://recovery.example.com`.
+- The user already holds a valid recovery cookie.
+- The UI obtained a CSRF token bound to that exact session via a protected API.
+- The endpoint requires JSON and a CSRF token header.
 
-Đoạn mã minh họa:
+Illustrative code:
 
 ```javascript
 async function completePasswordRecovery(csrfToken, newPassword) {
@@ -101,22 +101,22 @@ async function completePasswordRecovery(csrfToken, newPassword) {
   );
 
   if (!response.ok) {
-    throw new Error("Khong the hoan tat khoi phuc.");
+    throw new Error("Unable to complete recovery.");
   }
 
   return response.json();
 }
 ```
 
-Đích API là cấu hình tin cậy, không lấy trực tiếp từ query, fragment hoặc trường do trang ngoài quyết định. Không gắn token CSRF hay bearer token vào mọi URL qua một interceptor toàn cục thiếu giới hạn đích.
+The API target comes from trusted configuration, never directly from query strings, fragments, or fields controlled by external pages. Never attach CSRF tokens or bearer tokens to arbitrary URLs via an unscoped global interceptor.
 
-Token CSRF không phải password-reset token gửi qua email. Nó không thay quyền recovery; cookie và trạng thái server vẫn phải cho phép hành động tương ứng.
+The CSRF token is not the password-reset token sent via email. It does not replace recovery authorization; the cookie and server state must still permit the corresponding action.
 
-Không dùng `mode: "no-cors"` để sửa lỗi cấu hình. Chế độ đó hạn chế request và không cho ứng dụng đọc response theo cách cần thiết; nó không tạo quyền gọi API hay bỏ qua yêu cầu bảo mật.
+Never use `mode: "no-cors"` to fix configuration errors. That mode restricts the request and prevents the app from reading responses properly; it neither grants API permissions nor bypasses security requirements.
 
-## 6. Preflight cho phép kiểu lời gọi, không cấp quyền recovery
+## 6. Preflight permits the call shape, not recovery authority
 
-Với JSON và custom header trong ví dụ, trình duyệt thực hiện preflight khi cần và chưa có kết quả phù hợp trong bộ nhớ preflight:
+With JSON and custom headers in this example, the browser issues a preflight when needed and no matching cached result exists:
 
 ```http
 OPTIONS /api/recovery/password HTTP/1.1
@@ -126,7 +126,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-csrf-token
 ```
 
-Response cho origin và contract được phép có thể là:
+The response for an allowed origin and contract might be:
 
 ```http
 HTTP/1.1 204 No Content
@@ -137,17 +137,17 @@ Access-Control-Allow-Headers: Content-Type, X-CSRF-Token
 Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 ```
 
-Các header được liệt kê rõ cho endpoint này. Server không cần phản chiếu mọi method và header mà client đề nghị.
+Allowed headers are listed explicitly for this endpoint. The server does not need to echo every method and header requested by the client.
 
-Preflight cross-origin không mang cookie phiên của request thực tế theo giao thức Fetch. Vì vậy, không yêu cầu nó phải có cookie recovery hoặc giá trị token CSRF như POST. Cũng không chạy logic recovery trong OPTIONS. Response preflight chỉ trả lời liệu trình duyệt có được tiếp tục kiểu lời gọi đó hay không.
+Cross-origin preflights do not carry the actual request's session cookies under the Fetch specification. Therefore, do not require them to carry the recovery cookie or CSRF token like the POST does. Nor should recovery business logic run inside OPTIONS. The preflight response only answers whether the browser may proceed with that call structure.
 
-POST sau đó vẫn phải kiểm tra nguồn theo policy, credential, CSRF token, tài khoản, purpose, thời hạn và trạng thái hiện hành.
+The subsequent POST must still check source per policy, credentials, CSRF token, account, purpose, expiration, and current state.
 
-Không giả định mỗi POST đều có một OPTIONS mới ngay trước nó: trình duyệt có thể dùng lại quyền preflight đã lưu. Nếu cần rút quyền của một origin, backend vẫn cần thực thi chính sách nguồn trên request thực tế, không chỉ sửa nhánh OPTIONS.
+Do not assume every POST is immediately preceded by a fresh OPTIONS request: browsers can reuse cached preflight permissions. If an origin's access must be revoked, the backend must still enforce source policies on actual requests rather than only modifying the OPTIONS branch.
 
-## 7. Response thực tế cũng cần chính sách đúng
+## 7. Actual responses also need the right policy
 
-Ví dụ response thành công:
+Example success response:
 
 ```http
 HTTP/1.1 200 OK
@@ -162,21 +162,21 @@ Vary: Origin
 }
 ```
 
-Với lời gọi có chế độ credential include, không dùng `Access-Control-Allow-Origin: *`. Response cần một origin cụ thể được cho phép và cấu hình credential tương ứng; xem [MDN về CORS với credential](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS#requests_with_credentials).
+For calls with credentials included, never use `Access-Control-Allow-Origin: *`. The response requires a specific permitted origin and matching credentials configuration; see [MDN on CORS with credentials](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS#requests_with_credentials).
 
-Một response chỉ mang một giá trị origin được chấp nhận, không phải danh sách nhiều URL phân cách bằng dấu phẩy. Khi hỗ trợ nhiều frontend, server chọn origin phù hợp từ allowlist đã xác minh.
+A response carries only one accepted origin value, not a comma-separated list of multiple URLs. When supporting multiple frontends, the server selects the matching origin from a verified allowlist.
 
-Nếu giá trị header phụ thuộc `Origin` của request, dùng `Vary: Origin` và giữ các giá trị Vary cần thiết khác. [MDN về Access-Control-Allow-Origin và cache](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Allow-Origin#cors_and_caching) giải thích vai trò này.
+If header values depend on the request's `Origin`, include `Vary: Origin` alongside any other required `Vary` values. [MDN on Access-Control-Allow-Origin and caching](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Allow-Origin#cors_and_caching) explains this role.
 
-`Vary` không thay chính sách không lưu dữ liệu recovery nhạy cảm. Response cá nhân hóa vẫn cần `no-store` và cấu hình trung gian phù hợp.
+`Vary` does not replace policies prohibiting caching sensitive recovery data. Personalized responses still need `no-store` and appropriate intermediary configurations.
 
-Các lỗi nghiệp vụ từ origin hợp lệ cũng cần được xử lý nhất quán. Nếu frontend được phép đọc kết quả lỗi trung tính, response lỗi có thể mang header CORS tương ứng mà vẫn trả status lỗi. Không biến mọi lỗi thành thành công chỉ để tránh console báo vấn đề.
+Business errors for valid origins must also be handled consistently. If the frontend is allowed to read neutral error outcomes, error responses can carry matching CORS headers while still returning an error status. Never turn errors into successes merely to silence console warnings.
 
-Với origin không được tin cậy, không chia sẻ response nhạy cảm và phải chặn thao tác theo chính sách backend trước khi có thay đổi.
+For untrusted origins, never share sensitive responses and block the operation per backend policy before making changes.
 
-## 8. Thiết kế allowlist hẹp và rõ
+## 8. Designing a narrow and explicit allowlist
 
-Một allowlist minh họa:
+An illustrative allowlist:
 
 ```text
 Recovery browser clients:
@@ -190,9 +190,9 @@ Not automatically allowed:
   null
 ```
 
-Đó là lựa chọn của ví dụ, không phải danh sách áp dụng cho mọi hệ thống. Origin phát triển hoặc môi trường preview cần cấu hình riêng và không được vô tình có quyền đọc dữ liệu production.
+This is the example's choice, not a list applicable to every system. Development origins or preview environments require separate configuration and must never accidentally gain permission to read production data.
 
-Không chọn origin bằng kiểm tra chuỗi như:
+Never select origins using string checks like:
 
 ```text
 Origin contains "example.com"
@@ -200,36 +200,36 @@ Origin ends with an unvalidated suffix
 Reflect any Origin that the client supplies
 ```
 
-Server cần kiểm tra cú pháp serialized origin, loại trường hợp không hợp lệ và so khớp với cấu hình tin cậy. Header Origin không có đường dẫn để phân quyền theo trang con.
+The server must validate serialized origin syntax, reject malformed cases, and match against trusted configuration. The `Origin` header has no path component to authorize sub-pages selectively.
 
-Cho phép một origin đồng nghĩa mã được chạy trong origin đó có thể tham gia những lời gọi được cấu hình. Không thể tin riêng trang `/recovery` trên một origin rồi coi các trang khác của cùng origin là một ranh giới bảo mật độc lập.
+Allowing an origin means code executing within that origin can participate in the configured calls. One cannot trust only `/recovery` on an origin and treat other pages on the same origin as an independent security boundary.
 
-[OWASP về custom header và CORS](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html#custom-headers-and-cors) nhấn mạnh chỉ cho phép các origin thực sự kiểm soát. Một subdomain có nội dung người dùng, cấu hình CNAME không còn quản lý hoặc mã không tin cậy cần được xem xét như một nguồn rủi ro.
+[OWASP on custom headers and CORS](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html#custom-headers-and-cors) emphasizes allowing only origins genuinely under your control. A subdomain hosting user content, dangling CNAME records, or untrusted code must be treated as a risk source.
 
-Không coi `Origin: null` là “không có nguồn nên an toàn”. Nếu cần một client đặc biệt, thiết kế contract xác thực riêng thay vì mở rộng quyền cho mọi ngữ cảnh origin mờ đục.
+Never treat `Origin: null` as "no origin, hence safe." If a special client is needed, design a dedicated authentication contract instead of expanding permissions for opaque origin contexts.
 
-## 9. Cấp token CSRF cho frontend khác origin
+## 9. Issuing CSRF tokens to a cross-origin frontend
 
-Frontend ở app không thể đọc cookie HttpOnly của recovery, và cũng không cần làm vậy. Một mô hình là:
+The app frontend cannot read the recovery `HttpOnly` cookie, and does not need to. One pattern is:
 
-1. API tạo hoặc xác thực phiên recovery theo bằng chứng được chấp nhận.
-2. Frontend gọi endpoint lấy context qua credential include.
-3. API kiểm tra phiên, origin được phép và chỉ trả dữ liệu cần cho bước hiện tại.
-4. Response JSON mang token CSRF gắn với phiên đó.
-5. Frontend gửi token ở custom header khi thay đổi trạng thái.
-6. API xác minh token cùng các điều kiện authorization trước khi thay đổi.
+1. The API creates or validates the recovery session using accepted evidence.
+2. The frontend calls a context-retrieval endpoint with `credentials: "include"`.
+3. The API verifies the session, allowed origin, and returns only data needed for the current step.
+4. The JSON response carries a CSRF token bound to that session.
+5. The frontend sends the token in a custom header on state-changing requests.
+6. The API validates the token alongside authorization checks before applying changes.
 
-Endpoint lấy context không được trả bí mật recovery cho mọi origin. Nếu một origin không tin cậy được phép đọc token CSRF cùng cookie phiên, lớp token chống giả mạo có thể mất tác dụng đối với origin đó.
+The context endpoint must never return recovery secrets to arbitrary origins. If an untrusted origin is allowed to read the CSRF token alongside the session cookie, the anti-forgery token layer can lose effectiveness against that origin.
 
-Trong mô hình này, token được lấy từ response JSON của origin tin cậy, không cần mở cookie phiên cho JavaScript. Cũng không cố dùng `Access-Control-Expose-Headers` để đọc `Set-Cookie`: header này không được cung cấp cho JavaScript theo cơ chế đó.
+In this model, the token is obtained from the JSON response for trusted origins without exposing the session cookie to JavaScript. Nor should one attempt to use `Access-Control-Expose-Headers` to read `Set-Cookie`: that header is not exposed to JavaScript through that mechanism.
 
-Token cần đi theo lifecycle của phiên. Khi phiên được thay hoặc quyền được nâng sau xác minh, ứng dụng phải quản lý lại token và ngữ cảnh theo thiết kế. Không tái sử dụng token của một attempt khác chỉ vì trình duyệt vẫn đang mở cùng trang.
+Tokens must follow the session lifecycle. When a session is rotated or privileges are elevated after verification, the application must manage tokens and context accordingly. Never reuse a token from another attempt simply because the browser still has the same page open.
 
-Frontend chỉ gắn token vào các endpoint tin cậy đã định vị. Một URL đích do người ngoài tác động có thể khiến chính mã hợp lệ gửi bí mật sai nơi.
+The frontend only attaches tokens to known trusted endpoints. A target URL influenced by an external party could cause legitimate code to send secrets to the wrong destination.
 
-## 10. Xử lý phía server theo contract của endpoint
+## 10. Server-side handling according to the endpoint contract
 
-Pseudocode cho endpoint browser dùng cookie recovery:
+Pseudocode for a browser endpoint using a recovery cookie:
 
 ```text
 if request is a CORS preflight:
@@ -246,25 +246,25 @@ else:
     return a minimal response with CORS policy for the allowed origin
 ```
 
-Một client ngoài trình duyệt không trở thành hợp lệ chỉ nhờ tự đặt header Origin đúng. Credential và quyền vẫn phải được xác minh độc lập.
+A non-browser client does not become valid merely by setting a matching `Origin` header. Credentials and permissions must still be verified independently.
 
-Ngược lại, request thiếu Origin cũng không nên mặc nhiên được chấp nhận như một ngoại lệ rộng cho endpoint dùng cookie. Nếu cần hỗ trợ một loại client không gửi header đó, phải có chính sách fallback hoặc contract riêng rõ ràng.
+Conversely, requests missing `Origin` should not automatically be accepted as a broad exception on cookie-based endpoints. If supporting a client type that omits that header, there must be a clear fallback policy or dedicated contract.
 
-Nếu dùng Fetch Metadata bổ sung, nhớ rằng frontend và API khác origin vẫn có thể cùng site. Một giá trị `same-site` không thay thế allowlist origin cụ thể.
+If using Fetch Metadata as an extra signal, remember that a cross-origin frontend and API can still be same-site. A `same-site` value does not replace a specific origin allowlist.
 
-Giữ rule đồng bộ giữa gateway và backend. Proxy không được tự thêm một header cho phép quá rộng sau khi backend đã từ chối. Backend cũng không được tin origin đích bên ngoài từ header forwarding tùy ý do client gửi.
+Keep rules synchronized between gateway and backend. A proxy must not add overly permissive headers after the backend has rejected a request. Nor should the backend trust external target origins from arbitrary client-sent forwarding headers.
 
-## 11. Nhìn đúng các tình huống lỗi
+## 11. Interpreting failure scenarios accurately
 
-| Hiện tượng | Điều có thể đang xảy ra | Cách hiểu đúng |
+| Symptom | What may be happening | Proper interpretation |
 | --- | --- | --- |
-| OPTIONS bị từ chối | Origin, method hoặc header chưa thuộc contract | Không tắt CSRF hay mở mọi origin để sửa |
-| POST không có cookie | Credential mode, phạm vi cookie hoặc SameSite không phù hợp | CORS response header không tự tạo cookie hợp lệ |
-| Frontend báo network/CORS error | Response không được chia sẻ hoặc kết nối lỗi | Không chắc thao tác chưa đến server |
-| POST trả lỗi CSRF | Token thiếu, sai phiên hoặc sai lifecycle | Không bỏ kiểm tra chỉ vì origin được allowlist |
-| Browser đọc được response | CORS contract được đáp ứng | Không chứng minh hành động đã được authorization đúng |
-| Request chạy bằng công cụ ngoài browser nhưng lỗi ở web | Hai client chịu cơ chế khác nhau | Không dùng kết quả ngoài browser làm bằng chứng cấu hình CORS đúng |
+| OPTIONS is rejected | Origin, method, or header not in contract | Do not disable CSRF or open all origins to fix it |
+| POST lacks cookie | Credentials mode, cookie scope, or SameSite mismatch | CORS response headers do not create valid cookies |
+| Frontend reports network/CORS error | Response not shared or connection failed | Cannot assume the operation never reached the server |
+| POST returns CSRF error | Missing token, wrong session, or wrong lifecycle | Do not skip checks merely because the origin is allowlisted |
+| Browser can read response | CORS contract satisfied | Does not prove the action was properly authorized |
+| Request works via non-browser tool but fails on web | The two clients undergo different mechanisms | Do not use non-browser results as proof CORS is configured correctly |
 
-Khi frontend không nhận được kết quả sau một thao tác dùng quyền một lần, không tự gửi lặp vô hạn. Thao tác có thể đã hoàn tất phía server. Có thể cần API tra cứu trạng thái được bảo vệ hoặc cơ chế idempotency được thiết kế riêng; khóa idempotency không thay credential.
+When the frontend does not receive a result after an operation using single-use authority, do not retry endlessly. The operation may already have completed on the server. A protected status-lookup API or dedicated idempotency mechanism may be needed; an idempotency key does not replace credentials.
 
-Tách frontend và API tạo thêm ranh giới cần quản lý. Nếu không cần cross-origin, một kiến trúc cùng origin hoặc lớp backend phục vụ frontend có thể giảm số điều kiện trình duyệt phải phối hợp. Dù chọn kiến trúc nào, quyền recovery vẫn phải hẹp, có thời hạn và được kiểm tra tại server trước mỗi thay đổi nhạy cảm.
+Separating frontend and API introduces extra boundaries to manage. If cross-origin separation is unnecessary, a same-origin architecture or a backend layer serving the frontend can reduce the number of browser conditions that must align. Whichever architecture is chosen, recovery privileges must remain narrow, time-bounded, and verified on the server before every sensitive change.

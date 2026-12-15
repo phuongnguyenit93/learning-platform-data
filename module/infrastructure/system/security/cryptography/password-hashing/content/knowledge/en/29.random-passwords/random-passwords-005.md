@@ -1,130 +1,130 @@
 # Temporary password
 
-Một nhân viên mới được tạo tài khoản. Người quản trị cấp một mật khẩu tạm để họ đăng nhập lần đầu rồi tự đặt mật khẩu mới. Vài ngày sau, người dùng khác quên mật khẩu và được bộ phận hỗ trợ gửi “mật khẩu tạm” qua email. Hai tình huống có vẻ giống nhau, nhưng rủi ro rất khác nhau: **ai nhận được bí mật tạm có thể thử sử dụng nó, kể cả khi người đó không phải chủ tài khoản**. Nếu hệ thống coi mật khẩu tạm như mật khẩu bình thường, không giới hạn thời gian, không kiểm soát quyền truy cập và không thu hồi phiên, một cơ chế hỗ trợ có thể trở thành đường chiếm quyền tài khoản.
+A new employee has an account created for them. An administrator issues a temporary password so they can log in for the first time and set their own new password. A few days later, another user forgets their password and support sends a "temporary password" via email. The two situations look similar, yet their risks differ greatly: **anyone who receives the temporary secret can try using it, even if they are not the account owner**. If a system treats a temporary password like a regular password—with no time limit, no access restriction, and no session revocation—a support mechanism can become an account-takeover path.
 
-**Temporary password (mật khẩu tạm thời)** là một bí mật được cấp cho mục đích đăng nhập hoặc thiết lập lại quyền truy cập trong **một giai đoạn ngắn, có điều kiện**. Nó phải được tạo bằng bộ sinh số ngẫu nhiên mật mã, bảo vệ trên đường chuyển giao và khi lưu, chỉ cho phép phạm vi thao tác thích hợp, rồi được thay thế hoặc vô hiệu hóa một cách kiểm chứng được. **Trong nhiều hệ thống, liên kết kích hoạt hoặc token reset dùng một lần là lựa chọn tốt hơn cấp một mật khẩu tạm.**
+A **temporary password** is a secret issued for logging in or restoring access during **a short, conditional period**. It must be generated with a cryptographic random number generator, protected in transit and in storage, permitted only an appropriate scope of operations, and replaced or invalidated in a verifiable manner. **In many systems, an activation link or a single-use reset token is a better choice than issuing a temporary password.**
 
-Bài **“Temporary password”** thuộc chương **Mật khẩu ngẫu nhiên**, module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. Module tập trung vào lưu và xác minh mật khẩu an toàn trước dò đoán ngoại tuyến; phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt, PBKDF2; thực hành salt, work factor, nâng cấp hash và bảo vệ đăng nhập. Bài này tập trung vào **tạo, cấp phát, xác minh, sử dụng một lần, thay thế và thu hồi mật khẩu tạm**, trong mối liên hệ với mật mã lưu trữ và thiết kế account recovery.
+The **"Temporary password"** lesson belongs to the **Random passwords** chapter, module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. The module focuses on storing and verifying passwords safely against offline guessing; distinguishing password hashing from general encryption; comparing Argon2id, bcrypt, scrypt, and PBKDF2; and practicing salts, work factors, hash upgrades, and login protection. This lesson focuses on **creating, issuing, verifying, single-use consumption, replacing, and revoking temporary passwords**, in connection with cryptographic storage and account recovery design.
 
-## 1. Phân biệt mật khẩu tạm với token reset, OTP và recovery code
+## 1. Distinguishing temporary passwords from reset tokens, OTPs, and recovery codes
 
-Những bí mật dưới đây **không có cùng mục đích hoặc cùng cơ chế lưu trữ**:
+The secrets below **do not share the same purpose or storage mechanism**:
 
-| Loại bí mật | Mục đích điển hình | Cách sử dụng và hết hiệu lực | Cách lưu nên cân nhắc |
+| Secret type | Typical purpose | Usage and expiration | Recommended storage |
 | --- | --- | --- | --- |
-| **Mật khẩu người dùng tự chọn hoặc do password manager tạo** | Xác thực bằng password lâu dài, cho đến khi được thay/thu hồi | Có thể dùng lặp lại, kết hợp MFA và rate limiting | Password KDF chuyên dụng với salt và cost |
-| **Temporary password** | Kích hoạt tài khoản hoặc phục hồi có kiểm soát | Thời hạn ngắn; chỉ dùng để thực hiện bước thiết lập/đổi password theo policy | **Password verifier với KDF**, cộng trạng thái, expiry, version |
-| **Reset/enrollment token ngẫu nhiên dài** | Chứng minh quyền dùng một giao dịch đặt mật khẩu mới | Scope hẹp, TTL, **dùng một lần**, thường không phải yếu tố đăng nhập đầy đủ | Digest hoặc HMAC, gắn account/purpose; không lưu token rõ |
-| **OTP ngắn** | Xác thực một bước hoặc giao dịch ngắn | Thời gian rất ngắn, số lần thử hữu hạn, chống replay | Trạng thái challenge; rate limiting nghiêm ngặt; cơ chế hash/HMAC theo thiết kế |
-| **Recovery code dự phòng** | Khôi phục khi mất factor thông thường | Được cấp từ trước; mỗi mã tiêu thụ một lần | HMAC/digest hoặc cơ chế an toàn phù hợp entropy |
+| **User-chosen or password-manager-generated password** | Long-lived password authentication until changed or revoked | Reusable, paired with MFA and rate limiting | Dedicated password KDF with salt and cost |
+| **Temporary password** | Account activation or controlled recovery | Short-lived; used only to perform the password setup/change step per policy | **Password verifier with KDF**, plus status, expiry, and version |
+| **Long random reset/enrollment token** | Proves authorization for a single password-setting transaction | Narrow scope, TTL, **single-use**, usually not a full login factor | Digest or HMAC bound to account/purpose; never store raw token |
+| **Short OTP** | Verifying a single step or short transaction | Very short lifetime, bounded attempt count, replay protection | Challenge state; strict rate limiting; hash/HMAC mechanism per design |
+| **Backup recovery code** | Recovery when losing a normal authentication factor | Pre-issued; each code consumed once | HMAC/digest or secure mechanism matching entropy |
 
-**Phân biệt quan trọng:** một *token ngẫu nhiên đủ entropy* có thể lưu HMAC/digest nhanh mà vẫn khó đoán nếu bản sao DB bị lộ. Một *mật khẩu con người chọn* thường entropy thấp nên phải lưu bằng Argon2id, scrypt, bcrypt hoặc PBKDF2-HMAC được cấu hình phù hợp. Mật khẩu tạm do CSPRNG sinh có thể có entropy cao, nhưng nếu được sử dụng như **password credential**, việc thống nhất nó với mô hình password verifier, salt và KDF hiện hành giúp tránh đường xác minh đặc biệt yếu hoặc không được kiểm thử.
+**Key distinction:** a *sufficiently high-entropy random token* can store a fast HMAC/digest and still remain hard to guess if a DB copy leaks. A *human-chosen password* usually has low entropy and must be stored using properly configured Argon2id, scrypt, bcrypt, or PBKDF2-HMAC. A CSPRNG-generated temporary password may have high entropy, yet when used as a **password credential**, aligning it with the current password verifier, salt, and KDF model avoids weak or untested special-case verification paths.
 
-Việc ghi một cột tên `temporary_password` không tự khiến bí mật an toàn, ngắn hạn hay một lần. **Các thuộc tính này phải được thực thi ở phía máy chủ**, không chỉ ở giao diện.
+Adding a column named `temporary_password` does not automatically make a secret safe, short-lived, or single-use. **These properties must be enforced server-side**, not solely in the UI.
 
-## 2. Khi nào nên dùng và khi nào nên tránh?
+## 2. When to use and when to avoid?
 
-| Trường hợp | Lựa chọn thường phù hợp hơn | Lý do |
+| Scenario | Usually better alternative | Reason |
 | --- | --- | --- |
-| Tạo tài khoản nhân viên mới, có email công ty đã xác minh | **Invitation/enrollment link** một lần + bước tạo password/passkey | Không cần phát tán password rõ, dễ gắn TTL và purpose |
-| Người dùng quên password của tài khoản hiện có | **Reset token** hoặc quy trình recovery đã phê duyệt | Không thay credential dựa trên yêu cầu nặc danh |
-| Hệ thống cũ chỉ cho phép first-login bằng password | Temporary password đủ ngẫu nhiên, được cấp qua kênh kiểm soát, **bắt thay ngay** | Duy trì tương thích có điều kiện và kế hoạch chuyển đổi |
-| Hỗ trợ tại quầy với thủ tục xác thực danh tính đáng tin | Có thể dùng temporary credential nếu yêu cầu nghiệp vụ rõ | Vẫn phải giới hạn quyền, ghi audit, không để nhân viên biết lâu dài |
-| Quản trị viên muốn “gửi password mới qua email cho tiện” | **Không nên**; dùng reset/enrollment flow | Email, bản sao thư, bộ phận hỗ trợ có thể trở thành nơi lộ password |
-| Mất MFA nhưng vẫn còn password | Luồng **MFA recovery** riêng có proof phù hợp | Biết password không tự đủ quyền tắt/bỏ MFA |
-| Tài khoản passkey-only | Khôi phục passkey/authenticator theo policy | Không tự thêm password credential chỉ vì recovery |
-| Bí mật bootstrap cho service/máy chủ | Secret provisioning chuyên dụng | Không dùng password tạm của người dùng như API secret |
+| Provisioning a new employee with a verified corporate email | Single-use **invitation/enrollment link** + password/passkey setup step | Avoids distributing plaintext passwords; easy to bind TTL and purpose |
+| User forgets password of an existing account | **Reset token** or approved recovery workflow | Never replaces credentials on an anonymous request |
+| Legacy system only supports first-login via password | Sufficiently random temporary password via controlled channel, **forced change immediately** | Maintains conditional compatibility with a migration plan |
+| In-person helpdesk with trusted identity proofing | Temporary credential acceptable if business need is clear | Still must restrict privileges, audit, and keep staff from knowing it long-term |
+| Admin wants to "email a new password for convenience" | **Do not**; use reset/enrollment flow | Email, mail copies, and support teams can leak passwords |
+| Lost MFA while password still works | Dedicated **MFA recovery** flow with adequate proofing | Knowing a password alone does not grant authority to disable/skip MFA |
+| Passkey-only account | Passkey/authenticator recovery per policy | Never silently add a password credential just for recovery |
+| Bootstrap secret for a service/server | Dedicated secret provisioning | Never use a human temporary password as an API secret |
 
-**Không dùng mật khẩu tạm làm “lối tắt” né MFA, bypass kiểm tra quyền sở hữu tài khoản hoặc bỏ qua quy trình reset.** Với một tài khoản đang hoạt động, việc phát một password mới cho người yêu cầu phải được chứng minh là người đó có quyền thay credential; chỉ biết email/username không đủ.
+**Never use a temporary password as a "shortcut" to bypass MFA, skip account ownership verification, or circumvent reset procedures.** For an active account, issuing a new password to a requester requires proving they are authorized to change the credential; knowing an email or username is not enough.
 
-## 3. Mô hình đe dọa đối với mật khẩu tạm
+## 3. Threat model for temporary passwords
 
-Một temporary password có thể bị lấy ở **trước khi cấp**, **trên đường gửi**, **khi lưu**, **trong quá trình đăng nhập**, hoặc **sau khi đáng lẽ phải hết hiệu lực**.
+A temporary password can be captured **before issuance**, **in transit**, **in storage**, **during login**, or **after it should have expired**.
 
-| Nguy cơ | Ví dụ | Phòng vệ chủ chốt |
+| Threat | Example | Key defenses |
 | --- | --- | --- |
-| **RNG yếu hoặc dễ đoán** | Tạo mật khẩu từ thời gian, ID, `random.random()` | CSPRNG, đủ entropy, không dùng quy luật |
-| **Lộ qua kênh giao** | Email/chat/SMS chứa password rõ, chuyển tiếp đến người khác | Ưu tiên token một lần; nếu buộc phát password, kênh bảo mật và xác minh người nhận |
-| **Lộ ở log và hệ thống phụ** | Request body, queue, APM, helpdesk ticket có password | Redact tại nguồn; không persist plaintext ngoài verifier |
-| **Dùng sau khi hết hạn** | Chỉ UI báo “hết hạn” nhưng API vẫn verify | Server kiểm tra expiry và trạng thái trước khi cấp quyền |
-| **Dùng nhiều lần** | Hai request cùng temp password tạo hai phiên | CAS/transaction và grant hạn chế, ràng buộc version |
-| **Tự đổi password bằng bí mật bị lộ** | Ai có email chứa temp password đặt password mới trước chủ tài khoản | Proof độc lập, onboarding/recovery binding và MFA/step-up khi cần |
-| **Account enumeration** | Trả “tài khoản này có password tạm” cho email thật | Phản hồi chung trước xác thực, không lộ trạng thái |
-| **Targeted lockout** | Kẻ xấu spam yêu cầu cấp lại và vô hiệu hóa password hợp lệ | Xác minh quyền trước khi rotate, rate limit và quy trình cấp lại |
-| **CPU/RAM exhaustion** | Bot cố verify hàng loạt Argon2id | Admission trước KDF, queue và worker pool giới hạn |
-| **Session cũ còn quyền** | Phát temp password nhưng phiên bị đánh cắp vẫn dùng được | Chính sách revoke/auth epoch, giám sát phiên |
+| **Weak or predictable RNG** | Generating password from time, ID, or `random.random()` | CSPRNG, sufficient entropy, no predictable rules |
+| **Channel exposure** | Email/chat/SMS containing plaintext password, forwarded elsewhere | Prefer one-time tokens; if forced to issue a password, secure channel and recipient verification |
+| **Leak in logs and side systems** | Request body, queue, APM, helpdesk ticket contains password | Redact at source; never persist plaintext outside verifier |
+| **Use after expiration** | Only UI says "expired" while API still verifies | Server checks expiry and state before granting access |
+| **Multiple uses** | Two requests with the same temp password create two sessions | CAS/transaction and restricted grant, version binding |
+| **Self-takeover with leaked secret** | Anyone holding the email sets a new password before the owner | Independent proof, onboarding/recovery binding, and MFA/step-up as needed |
+| **Account enumeration** | Returning "this account has a temp password" for real emails | Generic pre-auth responses; never expose internal state |
+| **Targeted lockout** | Attacker spams re-issue requests to invalidate valid passwords | Verify authorization before rotating; rate limits and controlled re-issuance |
+| **CPU/RAM exhaustion** | Bots trigger massive concurrent Argon2id verifications | Admission control before KDF, bounded queues and worker pools |
+| **Old sessions retain access** | Temp password issued while a stolen session still works | Revocation/auth-epoch policy, session monitoring |
 
-**Temporary không phải một thuật toán mật mã.** Độ an toàn phụ thuộc vào **toàn bộ vòng đời** và các lớp kiểm soát ngoài việc tạo ra một chuỗi ngẫu nhiên.
+**"Temporary" is not a cryptographic algorithm.** Security depends on the **entire lifecycle** and control layers beyond merely generating a random string.
 
-## 4. Vòng đời đề xuất và bất biến an toàn
+## 4. Proposed lifecycle and security invariants
 
-Một thiết kế có thể sử dụng các trạng thái:
+A design may use the following states:
 
-| Trạng thái | Ý nghĩa | Những thao tác được phép |
+| State | Meaning | Permitted actions |
 | --- | --- | --- |
-| `NOT_ISSUED` | Chưa có temporary credential | Khởi tạo khi đã được phê duyệt |
-| `TEMPORARY_ACTIVE` | Password tạm đã sinh, verifier lưu, TTL chưa hết | Xác minh và chỉ thực hiện luồng thiết lập mật khẩu với proof bổ sung theo policy |
-| `TEMPORARY_CLAIMED` (tùy thiết kế) | Một giao dịch đã giữ quyền thiết lập password | Chỉ giao dịch hạn chế, TTL ngắn; không full session |
-| `PERMANENT_ACTIVE` | Password mới được lưu thành công | Xác thực thông thường theo MFA/chính sách |
-| `TEMPORARY_EXPIRED` | Đã quá hạn | Không xác minh/không cấp grant |
-| `TEMPORARY_REVOKED` | Bị thu hồi do cấp lại, sự cố hoặc hoàn tất | Không dùng lại; xử lý recovery nếu cần |
+| `NOT_ISSUED` | No temporary credential exists | Initialize once approved |
+| `TEMPORARY_ACTIVE` | Temp password generated, verifier stored, TTL valid | Verify and perform password-setup flow only with extra proof per policy |
+| `TEMPORARY_CLAIMED` (design-dependent) | One transaction has claimed password-setup authority | Restricted transaction only, short TTL; no full session |
+| `PERMANENT_ACTIVE` | New password saved successfully | Standard authentication per MFA/policy |
+| `TEMPORARY_EXPIRED` | Past expiration | No verification / no grant issued |
+| `TEMPORARY_REVOKED` | Revoked by re-issue, incident, or completion | Never reuse; handle recovery if needed |
 
 ```mermaid
 flowchart TD
-    A[Đăng ký hoặc recovery đã được phê duyệt] --> B[Sinh bí mật ngẫu nhiên bằng CSPRNG]
-    B --> C[Hash + salt, lưu trạng thái và hạn dùng]
-    C --> D[Chuyển giao qua kênh đã kiểm soát]
-    D --> E{Nhận yêu cầu dùng temporary password}
-    E --> F[Rate limit + kiểm tra TTL/trạng thái]
-    F --> G{Còn hợp lệ?}
-    G -->|Không| X[Từ chối; cấp lại qua quy trình có kiểm chứng]
-    G -->|Có| H[Verify password KDF]
-    H --> I{Khớp và đủ bằng chứng bổ sung?}
-    I -->|Không| X
-    I -->|Có| J[Grant hạn chế hoặc thao tác thay password]
-    J --> K[Kiểm tra password mới + blocklist]
-    K --> L[Hash mới bằng salt mới]
-    L --> M[Atomic commit: thay verifier, tiêu thụ grant, tăng version]
-    M --> N[Thu hồi phiên/token rủi ro, thông báo, audit]
+    A[Approved registration or recovery] --> B[Generate random secret via CSPRNG]
+    B --> C[Hash + salt, store state and expiration]
+    C --> D[Deliver via controlled channel]
+    D --> E{Receive temporary password request}
+    E --> F[Rate limit + check TTL/state]
+    F --> G{Still valid?}
+    G -->|No| X[Reject; re-issue via verified workflow]
+    G -->|Yes| H[Verify password KDF]
+    H --> I{Matches and sufficient extra proof?}
+    I -->|No| X
+    I -->|Yes| J[Restricted grant or password-change action]
+    J --> K[Validate new password + blocklist]
+    K --> L[Hash new password with fresh salt]
+    L --> M[Atomic commit: replace verifier, consume grant, bump version]
+    M --> N[Revoke risky sessions/tokens, notify, audit]
 ```
 
-Các **bất biến** cần kiểm tra bằng code và test:
+**Invariants** to verify in code and tests:
 
-1. **Không có mật khẩu tạm dạng rõ trong cơ sở dữ liệu, log, queue, backup**; nơi duy nhất cần nhận plaintext là luồng chuyển giao an toàn do chính sách cho phép.
-2. **Không xác thực temp password vô thời hạn**. Expiry được kiểm tra **trên server**, bao gồm thời điểm commit.
-3. **Không cấp toàn quyền chỉ từ password tạm**. Bước setup hoặc recovery phải có scope và quyền độc lập phù hợp.
-4. **Không “đổi thành công” nếu password verifier mới chưa commit**; cờ tạm và grant phải thay đổi nhất quán với verifier.
-5. **Không mở lại temp credential cũ khi request retry, node bị lỗi hoặc account đã được đổi password**.
-6. **Không xem password tạm là bằng chứng độc lập về chủ tài khoản**, đặc biệt khi kênh phân phối có khả năng bị chiếm đoạt.
+1. **No plaintext temporary passwords in the database, logs, queues, or backups**; the only place holding plaintext is the policy-approved secure delivery path.
+2. **Never accept a temporary password indefinitely**. Expiration is checked **on the server**, including at commit time.
+3. **Never grant full privileges from a temporary password alone**. Setup or recovery steps must have proper scope and independent proof.
+4. **Never report "change succeeded" unless the new password verifier actually committed**; the temporary flag and grant must change atomically with the verifier.
+5. **Never re-enable an old temporary credential on request retries, node failures, or after the account changed its password**.
+6. **Never treat a temporary password as independent proof of account ownership**, especially when the delivery channel can be compromised.
 
-## 5. Sinh temporary password bằng CSPRNG
+## 5. Generating temporary passwords with a CSPRNG
 
-**CSPRNG** (*cryptographically secure pseudorandom number generator*) là nguồn ngẫu nhiên phù hợp cho bí mật bảo mật. Trong Python, thư viện chuẩn `secrets` được thiết kế để tạo token và mật khẩu, thay vì `random` dùng cho mô phỏng/thống kê.
+A **CSPRNG** (*cryptographically secure pseudorandom number generator*) is an appropriate randomness source for security secrets. In Python, the standard library's `secrets` module is designed for generating tokens and passwords, unlike `random` which is meant for simulation/statistics.
 
-### Tính entropy của mật khẩu ngẫu nhiên đều
+### Calculating entropy of uniformly random passwords
 
-Với bộ chữ cái `A` có `|A|` ký tự và sinh **độc lập, đều xác suất** từng vị trí, một password có `L` ký tự có số khả năng:
+With an alphabet `A` of `|A|` characters and **independent, equiprobable** generation per position, a password of length `L` has:
 
 ```text
-Số khả năng = |A|^L
-Entropy (bit) = L × log2(|A|)
+Number of possibilities = |A|^L
+Entropy (bits) = L × log2(|A|)
 ```
 
-Ví dụ dùng 64 ký tự gồm chữ hoa, chữ thường, số và hai ký tự `-`, `_`:
+For example, using 64 characters comprising uppercase, lowercase, digits, and `-`, `_`:
 
 ```text
-26 chữ hoa + 26 chữ thường + 10 chữ số + 2 ký tự = 64
-L = 20 ký tự
+26 uppercase + 26 lowercase + 10 digits + 2 symbols = 64
+L = 20 characters
 
-Entropy = 20 × log2(64) = 20 × 6 = 120 bit
-Không gian = 64^20 = 2^120 giá trị
+Entropy = 20 × log2(64) = 20 × 6 = 120 bits
+Space = 64^20 = 2^120 values
 ```
 
-**Đây là entropy do thuật toán sinh đều, không phải entropy của một mật khẩu 20 ký tự do con người tự nghĩ.** Mật khẩu kiểu `Summer2026!!...` có quy luật và không nhận được 120 bit chỉ vì dài bằng 20 ký tự.
+**This is the entropy of the uniform generation algorithm, not the entropy of a human-invented 20-character password.** A password like `Summer2026!!...` follows a pattern and does not get 120 bits merely because it is 20 characters long.
 
-Để sinh đều, dùng `secrets.choice(alphabet)` hoặc `secrets.randbelow(n)` thay vì tự lấy byte ngẫu nhiên rồi `byte % n` với bảng ký tự có kích thước không chia hết 256, vì cách chia dư đó có thể tạo *modulo bias*. Với alphabet đúng 64 ký tự, phép chia dư trên byte 8-bit có thể không bị thiên lệch trong trường hợp đơn giản ấy, nhưng **không nên tự triển khai sampling mật mã** khi API chuẩn có sẵn.
+To generate uniformly, use `secrets.choice(alphabet)` or `secrets.randbelow(n)` instead of drawing random bytes and doing `byte % n` with an alphabet size that does not evenly divide 256, as remainder division can introduce *modulo bias*. With an exact 64-character alphabet, 8-bit byte modulo avoids skew in that specific case, yet **never hand-roll cryptographic sampling** when standard APIs exist.
 
-## 6. Python: tạo password tạm đúng cách, không ghi plaintext
+## 6. Python: creating a temporary password properly without logging plaintext
 
 ```python
 import math
@@ -138,7 +138,7 @@ TEMP_LENGTH = 20
 
 
 def generate_temporary_password() -> str:
-    # 64 ký tự x 20 vị trí = 120 bit nếu chọn đều bằng CSPRNG.
+    # 64 chars x 20 positions = 120 bits when drawn uniformly via CSPRNG.
     assert len(TEMP_ALPHABET) == 64
     return "".join(
         secrets.choice(TEMP_ALPHABET) for _ in range(TEMP_LENGTH)
@@ -151,8 +151,8 @@ def theoretical_entropy_bits(alphabet_size: int, length: int) -> float:
 
 @dataclass(frozen=True, repr=False)
 class TemporaryPasswordDelivery:
-    # Dạng rõ chỉ giữ trong bộ nhớ để giao an toàn MỘT LẦN.
-    # Không log, không serialize vào analytics hoặc DB.
+    # Plaintext is kept in memory solely for ONE-TIME secure delivery.
+    # Never log, never serialize to analytics or DB.
     plaintext: str
 
 
@@ -163,23 +163,23 @@ def issue_for_approved_delivery() -> TemporaryPasswordDelivery:
 
 
 assert theoretical_entropy_bits(64, 20) == 120.0
-# Không print(return_value.plaintext) trong production.
-# Lớp cấp phát phải kiểm tra quyền và tránh tạo bản sao không cần thiết.
+# Never print(return_value.plaintext) in production.
+# The issuing layer must verify authorization and avoid unnecessary copies.
 ```
 
-**Lưu ý cho production:**
+**Production notes:**
 
-- Đây là generator minh họa. `TEMP_LENGTH` và alphabet cần đáp ứng UX và yêu cầu nền tảng tiếp nhận; **không có một cấu hình bắt buộc áp cho mọi hệ thống**. Một mật khẩu ngẫu nhiên dài 20 ký tự từ alphabet này thường đủ khó đoán, nhưng chính sách vẫn cần xem thời hạn và kênh phân phối.
-- Không sửa “cho dễ nhớ” thành chuỗi có timestamp, employee ID hoặc những đoạn cố định. Nếu buộc thỏa quy tắc bắt buộc mỗi lớp ký tự, phải thiết kế thuật toán chọn đều từ tập đầu ra được phép hoặc kiểm thử entropy, không nhét một ký tự cố định vào vị trí luôn giống nhau rồi tuyên bố nguyên vẹn 120 bit.
-- `repr=False` chỉ giảm rủi ro in đối tượng; **không ngăn** debugger, crash dump hoặc code khác đọc plaintext. Giữ lifetime ngắn, không truyền qua log/context, không lưu vào queue lâu dài.
-- Python `str` là kiểu bất biến; không thể cam kết xóa ngay mọi bản sao bí mật khỏi bộ nhớ bằng cách đặt biến thành `None`. Tối thiểu hóa bản sao và thời gian tồn tại, kết hợp kiểm soát dump/memory theo môi trường.
-- Kết quả ngẫu nhiên phải được **tạo tại nơi thực thi đáng tin**, không để browser tự sinh một password dùng để bypass chính sách của server hoặc để helpdesk tự chọn password dễ đoán.
+- This is an illustrative generator. `TEMP_LENGTH` and the alphabet must satisfy UX and target-platform constraints; **there is no single mandatory configuration for all systems**. A 20-character random password from this alphabet is generally hard to guess, yet policy must still account for lifetime and delivery channels.
+- Never alter it "to be memorable" into strings containing timestamps, employee IDs, or fixed segments. If forced to satisfy per-class rules, design an algorithm that samples uniformly from the valid output set or analyze entropy—never inject a fixed character into a fixed position and claim 120 bits intact.
+- `repr=False` only reduces accidental object printing; it **does not stop** debuggers, crash dumps, or other code from reading plaintext. Keep lifetime short, avoid passing through logs/contexts, and never persist in long-lived queues.
+- Python `str` is immutable; you cannot guarantee immediate erasure of all secret copies from memory by setting a variable to `None`. Minimize copies and lifetimes, combined with environment dump/memory controls.
+- Random outputs must be **generated in a trusted execution environment**, not generated by a browser to bypass server policy or picked as guessable patterns by helpdesk staff.
 
-Một lựa chọn khác là `secrets.token_urlsafe(24)`, tạo chuỗi base64url từ **24 byte ngẫu nhiên (192 bit)**. Nó phù hợp làm token dài, nhưng nếu là enrollment/reset flow, tốt hơn nên thiết kế **token một lần theo purpose** thay vì tự đưa token đó vào trường password thông thường.
+Another option is `secrets.token_urlsafe(24)`, which produces a Base64url string from **24 random bytes (192 bits)**. It works well as a long token, though for enrollment/reset flows it is better to design a **purpose-bound one-time token** rather than stuffing that token into a regular password field.
 
-## 7. Tạo verifier trước khi lưu: Argon2id và salt mới
+## 7. Creating a verifier before storage: Argon2id and a fresh salt
 
-Dù bí mật ban đầu do CSPRNG tạo ra, khi nó được dùng như password credential, một thiết kế nhất quán sẽ **tạo verifier từ password tạm trước khi ghi DB**. Thư viện `argon2-cffi` cung cấp `PasswordHasher` để tự sinh salt, hash bằng Argon2id và trả về chuỗi verifier PHC.
+Even though the initial secret comes from a CSPRNG, when used as a password credential, a consistent design **creates a verifier from the temporary password before writing to the DB**. `argon2-cffi` provides `PasswordHasher` to automatically generate a salt, hash with Argon2id, and return a PHC verifier string.
 
 ```python
 from argon2 import PasswordHasher
@@ -189,7 +189,7 @@ from argon2.low_level import Type
 password_hasher = PasswordHasher(
     type=Type.ID,
     time_cost=3,
-    memory_cost=65536,   # KiB (64 MiB), chỉ minh họa.
+    memory_cost=65536,   # KiB (64 MiB), illustrative only.
     parallelism=1,
     hash_len=32,
     salt_len=16,
@@ -198,118 +198,118 @@ password_hasher = PasswordHasher(
 
 temporary = generate_temporary_password()
 stored_verifier = password_hasher.hash(temporary)
-# Lưu CHỈ stored_verifier cùng status, expiry, issuance_id, version.
-# Không insert plaintext temporary vào bất kỳ bảng tạm nào.
-# Giao temporary qua kênh được phép; không log hoặc in ra màn hình.
+# Store ONLY stored_verifier along with status, expiry, issuance_id, version.
+# Never insert plaintext temporary into any staging table.
+# Deliver temporary over an approved channel; never log or print to screen.
 ```
 
-Một verifier thường có cấu trúc:
+A verifier typically has the structure:
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=1$<salt-encoded>$<hash-encoded>
 ```
 
-Các thành phần `<...>` là **chỗ giữ chỗ minh họa**, không phải hash thật. `m=65536` là memory cost tính bằng KiB; cần **benchmark trên máy chủ thực**, kiểm soát concurrent KDF và theo hướng dẫn an ninh áp dụng. Không tự thay Argon2id thành SHA-256 một vòng để “login lần đầu nhanh hơn”.
+The `<...>` components are **illustrative placeholders**, not real hashes. `m=65536` is memory cost in KiB; you must **benchmark on real servers**, bound concurrent KDF operations, and follow applicable security guidelines. Never downgrade Argon2id to single-round SHA-256 to make "first login faster."
 
-### Password hashing và mã hóa có gì khác?
+### How do password hashing and encryption differ?
 
-| Cách lưu | Rủi ro |
+| Storage method | Risk |
 | --- | --- |
-| `plaintext_temp_password` | Ai đọc DB/backup có thể đăng nhập trực tiếp |
-| AES-encrypted temporary password | Nếu khóa giải mã hoặc ứng dụng bị chiếm, có thể lấy lại password; thường không cần giải mã để verify |
-| `SHA-256(temp_password)` | Không nhất quán với chính sách password hashing và dễ tạo đường verify yếu |
-| **Argon2id verifier + salt/cost/metadata** | Bảo vệ theo chính sách verifier; vẫn phải kiểm soát TTL, quyền và kênh gửi |
+| `plaintext_temp_password` | Anyone reading the DB/backup can log in directly |
+| AES-encrypted temporary password | If the decryption key or app is compromised, passwords can be recovered; verification does not require decryption |
+| `SHA-256(temp_password)` | Inconsistent with password hashing policy and risks creating a weak verification path |
+| **Argon2id verifier + salt/cost/metadata** | Protected per verifier policy; still requires TTL, authorization, and delivery-channel controls |
 
-Một password CSPRNG 120 bit vốn khó đoán hơn mật khẩu người dùng chọn. Nhưng **không vì thế mà bỏ rate limiting, salt hoặc chính sách xử lý dữ liệu**, đặc biệt khi hệ thống cũng hỗ trợ password bình thường/legacy và có nguy cơ lộ bí mật qua kênh giao.
+A 120-bit CSPRNG password is inherently harder to guess than a human-chosen password. Yet **that is no excuse to skip rate limiting, salts, or data-handling controls**, especially when the system also supports normal/legacy passwords and secrets can leak via delivery channels.
 
-## 8. Metadata đi kèm quan trọng không kém verifier
+## 8. Accompanying metadata matters just as much as the verifier
 
-Chuỗi PHC chỉ cho biết thuật toán/salt/cost/hash. **Nó không biết đây là mật khẩu tạm**, không biết thời gian cấp, ai phê duyệt, account nào và có được sử dụng sau lần đầu hay không.
+A PHC string only records algorithm/salt/cost/hash. **It does not know this is a temporary password**, when it was issued, who approved it, which account it belongs to, or whether it can be used after the first login.
 
-Một cấu trúc logic có thể gồm:
+A logical structure might include:
 
-| Trường | Ví dụ minh họa | Cần làm gì? |
+| Field | Illustrative example | What to do? |
 | --- | --- | --- |
-| `account_id` | ID nội bộ | Chỉ lấy từ tài khoản đã được xác định/ủy quyền |
-| `password_verifier` | Chuỗi PHC | Không trả ra client hoặc ghi log |
-| `credential_kind` | `TEMPORARY` / `PERMANENT` | Server kiểm tra trong mỗi luồng |
-| `issued_at` | Timestamp DB | Phục vụ audit/TTL |
-| `expires_at` | Timestamp DB | Từ chối sau hạn; không phụ thuộc đồng hồ browser |
-| `issuance_id` | Opaque ID | Phân biệt đợt cấp lại và ngăn request cũ ghi đè |
-| `credential_version` | Số tăng đơn điệu | CAS cho rotate/change/login rehash |
-| `auth_epoch` | Số phiên bản | Thu hồi phiên cũ nếu backend thực sự kiểm tra |
-| `last_transition_reason` | Mã sự kiện nội bộ | Kiểm toán không chứa plaintext |
+| `account_id` | Internal ID | Derived solely from an authenticated/authorized account |
+| `password_verifier` | PHC string | Never return to client or log |
+| `credential_kind` | `TEMPORARY` / `PERMANENT` | Checked by the server in every flow |
+| `issued_at` | DB timestamp | For auditing and TTL |
+| `expires_at` | DB timestamp | Reject after expiration; never rely on browser clock |
+| `issuance_id` | Opaque ID | Distinguishes re-issuances and blocks stale requests from overwriting |
+| `credential_version` | Monotonically increasing integer | CAS for rotate/change/login rehash |
+| `auth_epoch` | Version counter | Revokes old sessions if the backend actually verifies it |
+| `last_transition_reason` | Internal event code | Auditing without plaintext |
 
-**Không đưa trạng thái “tạm” vào một chuỗi plaintext có tiền tố** kiểu `TEMP:password123` rồi chỉ bóc prefix khi verify. Đó là metadata của tài khoản và phải được kiểm soát phía server.
+**Never encode "temporary" status inside a prefixed plaintext string** like `TEMP:password123` and strip the prefix during verification. That is account metadata and must be enforced server-side.
 
-Nếu temporary password đã hết hạn, một người nhập đúng nó vẫn **không được cấp quyền**. Nếu `credential_kind=PERMANENT`, không được tiếp tục cho phép fallback sang verifier tạm từ lần cấp trước.
+If a temporary password has expired, someone entering it correctly still **must not receive access**. Once `credential_kind=PERMANENT`, never allow falling back to a temporary verifier from an earlier issuance.
 
-## 9. Chuyển giao password tạm: phần dễ trở thành mắt xích yếu nhất
+## 9. Delivering temporary passwords: the easiest weak link
 
-Một password cực mạnh về entropy vẫn vô dụng nếu nó nằm trong email bị chuyển tiếp, ticket hỗ trợ hoặc log gửi SMS. Vì vậy **ưu tiên không gửi password dạng rõ**: dùng invitation/reset link ngẫu nhiên đủ entropy, scope hẹp, dùng một lần, cho người dùng tự chọn password.
+A password with huge entropy is useless if it sits in a forwarded email, support ticket, or SMS delivery log. Therefore, **prefer not sending plaintext passwords**: use a high-entropy, narrow-scope, single-use random invitation/reset link so the user chooses their own password.
 
-Nếu hệ thống legacy **bắt buộc phát password tạm**:
+If a legacy system **is forced to issue temporary passwords**:
 
-1. **Chỉ cấp sau khi xác minh người nhận/quyền sở hữu** theo onboarding hoặc recovery policy; không cho bất kỳ request nặc danh nào tạo password rồi gửi đi.
-2. **Sử dụng kênh đã được tổ chức đánh giá bảo mật**, có xác minh người nhận; tránh gửi trực tiếp qua email/SMS/chat thông thường khi có lựa chọn an toàn hơn.
-3. **Gắn thời hạn ngắn và trạng thái hạn chế**; người nhận nhập trên ứng dụng/website chính thức qua HTTPS/TLS.
-4. **Không gửi cùng trong một thông điệp tất cả yếu tố cần thiết** để khôi phục tài khoản nhạy cảm; việc dùng hai kênh chỉ có ích nếu thực sự độc lập trước rủi ro chung.
-5. **Không hiển thị password trong URL** hoặc query parameters; trình duyệt, proxy và referrer có thể ghi lại. Không nhúng vào QR code không được bảo vệ.
-6. **Không gửi lại password tạm đã lưu**: server chỉ giữ verifier, không thể và không nên “đọc ngược”. Nếu mất bí mật, thu hồi và **cấp một bí mật mới** sau kiểm tra quyền.
-7. **Không đưa plaintext vào helpdesk ticket, CRM, analytics, email outbox hoặc message queue persistent**. Nếu không thể đảm bảo kênh giao theo yêu cầu bảo mật, **chọn token reset thay vì temporary password**.
+1. **Issue only after verifying the recipient/ownership** per onboarding or recovery policy; never let an anonymous request generate and send a password.
+2. **Use a security-reviewed channel** with recipient verification; avoid standard email/SMS/chat when safer alternatives exist.
+3. **Enforce a short expiration and restricted state**; recipients submit it on the official app/website over HTTPS/TLS.
+4. **Never send all factors required to recover a sensitive account in one message**; splitting across two channels only helps if they are genuinely independent against common compromise.
+5. **Never place passwords in URLs** or query parameters; browsers, proxies, and referrers can record them. Never embed in unmanaged QR codes.
+6. **Never resend a stored temporary password**: the server holds only a verifier and cannot and should not "read it back." If lost, revoke and **issue a new secret** after authorization checks.
+7. **Never put plaintext into helpdesk tickets, CRMs, analytics, email outboxes, or persistent message queues**. If you cannot secure the delivery channel to policy standards, **choose a reset token instead of a temporary password**.
 
-### Tại sao gửi password tạm trong email thường là lựa chọn kém?
+### Why is sending temporary passwords via email usually a poor choice?
 
-Email có thể được lưu lâu dài, chuyển tiếp, đồng bộ trên nhiều thiết bị, xuất hiện trong backup hoặc bị lộ khi mailbox bị chiếm. Một email đã gửi **không thể bảo đảm thu hồi toàn bộ bản sao**. Việc đặt TTL giúp giảm thời gian password có thể được dùng, nhưng **không làm email trở thành kênh bí mật**.
+Emails can be retained long-term, forwarded, synced across devices, included in backups, or exposed if a mailbox is breached. A sent email **cannot guarantee revocation of all copies**. Setting a TTL reduces how long the password works, yet **does not make email a confidential channel**.
 
-Thư “Hệ thống đã cấp lại password thành công, mật khẩu mới của bạn là…” còn dạy người dùng chấp nhận thư chứa credential, làm tăng rủi ro phishing. Cách tốt hơn là hướng dẫn họ **tự mở website/ứng dụng chính thức** để thực hiện quy trình đã được xác minh, không yêu cầu trả lời thư bằng password hoặc mã MFA.
+Messages saying "Your password was reset, your new password is..." also condition users to accept credentials via email, increasing phishing risk. It is better to instruct them to **open the official website/app directly** to complete a verified workflow, never asking them to reply with passwords or MFA codes.
 
-## 10. Lần đầu nhập password tạm không phải một login bình thường
+## 10. First-time temporary password entry is not a normal login
 
-Khi người dùng nhập temporary password, server nên:
+When a user submits a temporary password, the server should:
 
-- **Kiểm tra rate limit trước KDF**, bao gồm nguồn IP/prefix đáng tin, account/attempted identifier và ngân sách toàn dịch vụ.
-- Đọc record credential, kiểm tra `TEMPORARY` và hạn dùng; không chạy hash cho record sai trạng thái hay cost nguy hiểm.
-- Gọi API `verify(stored_verifier, submitted_password)` với salt và cost đã lưu.
-- **Không coi password tạm là đủ quyền độc lập** để thay credential của một account có thể bị chiếm; yêu cầu chứng cứ onboarding/recovery hoặc step-up phù hợp.
-- Chỉ cho phép **đặt password mới** hoặc hoàn tất bước enrollment được phê duyệt, thông qua grant scope hẹp, TTL ngắn.
-- Sau khi thành công, **vô hiệu hóa temp verifier** và các grant tạm; chuyển sang xác thực bình thường theo MFA/chính sách.
+- **Enforce rate limits before the KDF**, across trusted-proxy IP/prefixes, account/attempted identifiers, and service-wide budgets.
+- Read the credential record, verify `TEMPORARY` and expiration; never run hashing for invalid states or dangerous costs.
+- Call `verify(stored_verifier, submitted_password)` with the stored salt and cost.
+- **Do not treat a temporary password as sufficient standalone authority** to change credentials on a potentially compromised account; require onboarding/recovery evidence or appropriate step-up.
+- Permit only **setting a new password** or completing approved enrollment steps via a narrow-scope, short-TTL grant.
+- Upon success, **invalidate the temporary verifier** and temporary grants; transition to standard authentication per MFA/policy.
 
 ```mermaid
 flowchart TD
-    A[POST temporary credential qua TLS] --> B[Rate limit + kiểm tra trạng thái/expiry]
-    B --> C{TEMPORARY và chưa hết hạn?}
-    C -->|Không| X[Từ chối chung và hướng dẫn cấp lại]
-    C -->|Có| D[Verify bằng KDF phù hợp]
-    D --> E{Mật khẩu tạm khớp?}
-    E -->|Không| X
-    E -->|Có| F{Đủ proof onboarding/recovery độc lập?}
-    F -->|Không| G[Step-up/recovery; không cấp full session]
-    F -->|Có| H[Grant chỉ dùng thay password]
-    H --> I[Password mới khác tạm + blocklist + policy]
-    I --> J[Hash password mới, salt mới]
+    A[POST temporary credential over TLS] --> B[Rate limit + check state/expiry]
+    B --> C{TEMPORARY and unexpired?}
+    C -->|No| X[Generic rejection and guide re-issuance]
+    C -->|Yes| D[Verify via appropriate KDF]
+    D --> E{Temporary password matches?}
+    E -->|No| X
+    E -->|Yes| F{Sufficient independent onboarding/recovery proof?}
+    F -->|No| G[Step-up/recovery; do not grant full session]
+    F -->|Yes| H[Grant scoped solely to changing password]
+    H --> I[New password != temp + blocklist + policy]
+    I --> J[Hash new password, fresh salt]
     J --> K[Transaction + CAS: TEMPORARY -> PERMANENT]
-    K --> L[Thu hồi grant/token/phiên rủi ro]
-    L --> M[MFA/đăng nhập lại theo chính sách]
+    K --> L[Revoke risky grants/tokens/sessions]
+    L --> M[MFA/re-login per policy]
 ```
 
-**Quan trọng:** trạng thái “đăng nhập bước một bằng password tạm thành công” không được tạo session full-access. Client không được tự quyết định scope; **backend** phải kiểm tra trạng thái credential và mức xác thực ở từng endpoint có quyền.
+**Important:** the state "first-step login with temporary password succeeded" must not produce a full-access session. The client must never decide scope; the **backend** must check credential state and assurance level on every privileged endpoint.
 
-### Khi nào nên tính là “đã dùng một lần”?
+### When should it count as "used once"?
 
-Có hai mô hình:
+There are two models:
 
-- **Cấp grant khi xác minh lần đầu:** chuyển TEMPORARY_ACTIVE sang CLAIMED **nguyên tử**, cấp grant scope hẹp có TTL. Mật khẩu tạm không thể xin thêm grant; nếu quy trình dang dở, cần cấp lại/khôi phục có kiểm tra quyền.
-- **Tiêu thụ ở thời điểm đổi password commit:** không phát grant rộng; request xác minh temp password và đặt password mới là một giao dịch logic, cập nhật có điều kiện trong DB. Khi một request commit thành công, mọi request dùng bản credential cũ phải bị từ chối.
+- **Grant issued on first verification:** atomically transition `TEMPORARY_ACTIVE` to `CLAIMED` and issue a short-TTL, narrow-scope grant. The temporary password cannot request another grant; if interrupted, require authorized re-issuance/recovery.
+- **Consumed when password change commits:** do not issue a broad grant; verifying the temporary password and setting the new password form a single logical transaction with conditional DB updates. Once one request commits, all requests using the old credential must be rejected.
 
-Cả hai đều cần xử lý **request đồng thời** và retry. Không được kiểm tra `used=false` ở đầu luồng rồi để nhiều request cùng tạo phiên và thay password bất kỳ.
+Both models must handle **concurrent requests** and retries. Never check `used=false` at the start of a handler and let multiple requests create sessions or overwrite passwords arbitrarily.
 
-## 11. SQL: thay password tạm nguyên tử, chống ghi đè
+## 11. SQL: atomic temporary-password replacement against overwrites
 
-Giả sử account được lưu với `credential_kind=TEMPORARY`, `expires_at`, `issuance_id` và `credential_version`. Khi đã có bằng chứng hợp lệ cho việc đổi password và password mới đã được hash, transaction phải **kiểm tra lại trạng thái tại thời điểm commit**.
+Suppose an account is stored with `credential_kind=TEMPORARY`, `expires_at`, `issuance_id`, and `credential_version`. Once valid change proof is established and the new password is hashed, the transaction must **re-check state at commit time**.
 
 ```sql
--- Ví dụ cấu trúc và cú pháp PostgreSQL; chưa đủ để tự chạy sản phẩm.
+-- Example PostgreSQL structure and syntax; not production-ready standalone.
 CREATE TABLE password_credentials (
     account_id BIGINT PRIMARY KEY,
     verifier TEXT NOT NULL,
@@ -322,7 +322,7 @@ CREATE TABLE password_credentials (
     changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Nằm TRONG transaction đã xác minh grant/proof từ server:
+-- Executed INSIDE a transaction after server-side grant/proof verification:
 UPDATE password_credentials
 SET verifier = :fresh_permanent_verifier,
     credential_kind = 'PERMANENT',
@@ -339,31 +339,31 @@ WHERE account_id = :authorized_account_id
 RETURNING credential_version, auth_epoch;
 ```
 
-Đây là **minh họa một UPDATE có điều kiện**, chưa chứa thao tác **tiêu thụ grant một lần**, audit/outbox hoặc kiểm tra trạng thái account khác. Những bước đó phải nằm **trong cùng transaction hoặc cơ chế bảo đảm nhất quán tương đương**. Chỉ khi kết quả có đúng **một dòng được cập nhật** và transaction commit mới được trả “đổi thành công”.
+This **illustrates a conditional UPDATE**, omitting **single-use grant consumption**, audit/outbox writes, or other account-status checks. Those operations must occur **within the same transaction or an equivalent consistency mechanism**. Only when **exactly one row** is updated and the transaction commits may the server report "change succeeded."
 
-### Hai yêu cầu dùng cùng password tạm
+### Two requests using the same temporary password
 
 ```text
 T0: verifier H_temp, kind TEMPORARY, version = 7, issuance = X.
 
-Request A đọc version 7, verify H_temp và có proof hợp lệ.
-Request B cũng đọc version 7, verify H_temp và có proof hợp lệ.
+Request A reads version 7, verifies H_temp, and holds valid proof.
+Request B also reads version 7, verifies H_temp, and holds valid proof.
 
-A hash password mới PA -> HA.
-B hash password mới PB -> HB.
+A hashes new password PA -> HA.
+B hashes new password PB -> HB.
 
-A UPDATE ... WHERE version=7 AND issuance=X -> 1 dòng,
-  kind thành PERMANENT, version=8.
-B UPDATE ... WHERE version=7 AND issuance=X -> 0 dòng.
+A executes UPDATE ... WHERE version=7 AND issuance=X -> 1 row,
+  kind becomes PERMANENT, version=8.
+B executes UPDATE ... WHERE version=7 AND issuance=X -> 0 rows.
 
-Kết quả: chỉ password PA được commit; B không ghi đè HA.
+Outcome: only password PA commits; B does not overwrite HA.
 ```
 
-Nếu một nhân viên vừa **cấp lại** password tạm trong khi người dùng đang hoàn tất đổi, `issuance_id` và `credential_version` phải thay đổi theo cùng cơ chế để grant cũ không dùng được. Không có bước “tạm dùng lại mật khẩu lần trước” sau khi một đợt cấp mới đã có hiệu lực.
+If an operator **re-issues** a temporary password while the user is finishing a change, `issuance_id` and `credential_version` must change under the same mechanism so the stale grant fails. There must be no "temporarily reuse the previous password" fallback once a new issuance takes effect.
 
-## 12. Python: minh họa verify rồi thay temporary credential
+## 12. Python: illustrating verification followed by atomic temporary-credential replacement
 
-Ví dụ sau ghép ba mục tiêu: **phân loại lỗi xác minh đúng**, **không cấp quyền khi thiếu proof độc lập**, và **chỉ báo thành công sau commit có điều kiện**. Các interface `auth`, `repo`, `limiter`, `policy` là thành phần giả định; mã này **không phải endpoint production có thể chạy ngay**.
+The example below combines three goals: **classifying verification errors accurately**, **denying access without independent proof**, and **reporting success only after conditional commit**. The `auth`, `repo`, `limiter`, and `policy` interfaces are hypothetical; this code is **not a runnable production endpoint**.
 
 ```python
 from enum import Enum
@@ -393,13 +393,13 @@ def complete_temporary_password(
     limiter,
     password_policy,
 ) -> CompleteOutcome:
-    # Server phải xác định account từ một onboarding/recovery context
-    # đã được kiểm tra. Không nhận account_id tùy ý làm quyền đổi.
+    # Server must resolve account from a verified onboarding/recovery context.
+    # Never accept an arbitrary client-supplied account_id as change authority.
     account_id = auth.resolved_account_id(onboarding_context)
     if account_id is None:
         return CompleteOutcome.DENIED
 
-    # Giới hạn trước khi tiêu tốn KDF.
+    # Rate limit before spending KDF work.
     if not limiter.allow_temporary_password_attempt(
         onboarding_context, account_id
     ):
@@ -409,11 +409,11 @@ def complete_temporary_password(
     if credential is None or credential.kind != "TEMPORARY":
         return CompleteOutcome.DENIED
 
-    # DB/server time authoritative; repo phải kiểm tra lại ở COMMIT.
+    # DB/server time is authoritative; repo must re-check at COMMIT.
     if not repo.is_current_unexpired_temporary(credential):
         return CompleteOutcome.DENIED
     if not repo.is_approved_argon2id_verifier(credential.verifier):
-        # Kiểm tra format + giới hạn m/t/p trước KDF.
+        # Validate format + m/t/p bounds before KDF.
         return CompleteOutcome.UNAVAILABLE
 
     try:
@@ -423,30 +423,30 @@ def complete_temporary_password(
     except VerifyMismatchError:
         return CompleteOutcome.DENIED
     except (InvalidHashError, VerificationError):
-        # Lỗi verifier/thư viện được log theo mã nội bộ an toàn.
-        # Không coi là sai password và không fallback hash nhanh.
+        # Verifier/library errors are logged via safe internal codes.
+        # Never treat as wrong password or fall back to fast hashes.
         return CompleteOutcome.UNAVAILABLE
 
-    # Mật khẩu tạm đã khớp nhưng chưa đủ quyền gỡ trạng thái tạm.
+    # Temporary password matched, but insufficient alone to clear temporary state.
     if not auth.has_required_independent_proof(
         onboarding_context, account_id, purpose="set_permanent_password"
     ):
         return CompleteOutcome.STEP_UP_REQUIRED
 
-    # Kiểm tra policy trước khi hash mới: độ dài, blocklist, encoding.
+    # Check policy before new hash: length, blocklist, encoding.
     if not password_policy.accepts(new_password):
         return CompleteOutcome.DENIED
     if new_password == submitted_temporary_password:
         return CompleteOutcome.DENIED
 
-    fresh = password_hasher.hash(new_password)  # Salt mới CSPRNG.
+    fresh = password_hasher.hash(new_password)  # Fresh CSPRNG salt.
 
-    # Repo phải commit nguyên tử:
-    # - proof/grant đúng account/purpose, chưa dùng, TTL còn hiệu lực;
-    # - credential vẫn TEMPORARY, đúng version/issuance, chưa hết hạn;
-    # - thay verifier, set PERMANENT, clear expiry/issuance;
-    # - consume grant, tăng credential_version/auth_epoch;
-    # - ghi audit/outbox, rollback nếu bất kỳ bước nào lỗi.
+    # Repo must commit atomically:
+    # - proof/grant matches account/purpose, unused, valid TTL;
+    # - credential still TEMPORARY, expected version/issuance, unexpired;
+    # - replace verifier, set PERMANENT, clear expiry/issuance;
+    # - consume grant, bump credential_version/auth_epoch;
+    # - write audit/outbox, roll back if any step fails.
     changed = repo.atomic_complete_temporary_change(
         account_id=account_id,
         expected_version=credential.credential_version,
@@ -457,294 +457,294 @@ def complete_temporary_password(
     return CompleteOutcome.CHANGED if changed else CompleteOutcome.CONFLICT
 ```
 
-**Những điều cần kiểm tra khi áp dụng:**
+**Checks when applying this pattern:**
 
-- `password_hasher` dùng cấu hình `PasswordHasher` Argon2id đã tạo ở ví dụ trước; đây là **mã minh họa ghép phần**, không tự đầy đủ nếu tách riêng.
-- `VerifyMismatchError` là trường hợp cụ thể của `VerificationError`. Phải bắt mismatch **trước** ngoại lệ tổng quát; không xử lý hash sai định dạng như mật khẩu sai trong telemetry nội bộ.
-- Bộ lọc `repo.is_approved_argon2id_verifier` phải kiểm tra **thuật toán, version, độ dài, salt/hash và giới hạn tài nguyên** trước khi gọi KDF. Với bcrypt/scrypt/PBKDF2 legacy, cần dispatcher và chính sách riêng.
-- `auth.has_required_independent_proof` phải thực sự có **bằng chứng độc lập** mà temp password một mình không cung cấp, ví dụ onboarding invitation chưa bị chiếm hoặc một authenticator đã liên kết phù hợp. Không tự tin `account_id` do client nhập.
-- Nếu password input có Unicode normalization policy, phải dùng **cùng chính sách** lúc tạo và verify. Password mới nên được kiểm tra blocklist theo giá trị thực sự đưa vào KDF.
-- So sánh `new_password == submitted_temporary_password` chỉ kiểm tra hai giá trị người dùng vừa gửi trong request; policy thật có thể cần xử lý input normalization nhất quán. Không so sánh **chuỗi PHC** cũ và mới, vì salt khác.
-- `atomic_complete_temporary_change` phải kiểm tra grant/proof ở thời điểm commit, không chỉ dựa trên kết quả precheck. Các trạng thái ràng buộc, quota và audit không được cập nhật rời rạc.
-- `CHANGED` chỉ chứng minh transaction credential đã commit; thu hồi session/token và thông báo cần được triển khai bằng auth epoch/outbox/retry an toàn.
+- `password_hasher` reuses the Argon2id `PasswordHasher` configured earlier; this is a **partial illustrative snippet**, incomplete on its own.
+- `VerifyMismatchError` is a subclass of `VerificationError`. Catch mismatch **before** the general exception; never log malformed hashes as wrong passwords in internal telemetry.
+- `repo.is_approved_argon2id_verifier` must validate **algorithm, version, length, salt/hash lengths, and resource bounds** before invoking the KDF. For legacy bcrypt/scrypt/PBKDF2, use a dedicated dispatcher and policy.
+- `auth.has_required_independent_proof` must truly require **independent evidence** not supplied by the temporary password alone—such as an uncompromised onboarding invitation or a bound authenticator. Never trust client-supplied `account_id`.
+- If password inputs have a Unicode normalization policy, apply the **same policy** at creation and verification. New passwords should be checked against blocklists using the exact value passed to the KDF.
+- Comparing `new_password == submitted_temporary_password` checks the two values submitted in the request; real policies may need consistent input normalization. Never compare old and new **PHC strings**, because salts differ.
+- `atomic_complete_temporary_change` must verify grant/proof at commit time, not rely solely on prechecks. Constraint checks, quotas, and audits must not update out of sync.
+- `CHANGED` only confirms the credential transaction committed; session/token revocation and notifications must rely on auth epochs/outbox/safe retries.
 
-## 13. Expiry, một lần dùng và sai lầm về “chỉ đăng nhập được một lần”
+## 13. Expiration, single-use, and misconceptions about "one-time login"
 
-Cụm từ “dùng một lần” có thể chỉ hai điều khác nhau:
+The phrase "single-use" can mean two different things:
 
-1. **Một lần nhập đúng temp password để nhận grant setup**: chỉ một lần cấp grant, không tiếp tục nhận grant mới; grant có scope/TTL và không phải full session.
-2. **Một lần chuyển credential sang PERMANENT**: chỉ một transaction được thay verifier thành công; mọi request khác thất bại vì state/version đã đổi.
+1. **One successful temp password entry to receive a setup grant**: only one grant is issued, with no further grants; the grant is scoped, has a TTL, and is not a full session.
+2. **One transition of the credential to PERMANENT**: only one transaction succeeds in replacing the verifier; all other requests fail because state/version changed.
 
-Trong một workflow có nhiều màn hình, người dùng có thể nhấn Back/Refresh, mất mạng hoặc mở nhiều tab. Không nên xây một code chỉ có biến `used = true` trong bộ nhớ của một node. Cần trạng thái DB hoặc store nhất quán, cùng cơ chế:
+In a multi-screen workflow, users might hit Back/Refresh, lose connectivity, or open multiple tabs. Never implement this with just an in-memory `used = true` variable on one node. You need consistent DB/store state plus:
 
-- **Kiểm tra expiry bằng thời gian server** lúc truy cập và tại thời điểm commit. Không cho phép hết hạn rồi “tạm chạy tiếp” vì frontend còn mở form.
-- **Grant ngắn hạn và scope hẹp** nếu tách thành nhiều bước; không dùng cookie chứa temp password để truy cập API chung.
-- **Idempotency có giới hạn** đối với thao tác đã commit: không tái thực thi việc đổi từ temp credential cũ khi response bị mất.
-- **Không đánh dấu permanent password từ trước khi hash/cập nhật thành công**; nếu KDF, DB hoặc policy lỗi, người dùng cần đường cấp lại an toàn.
-- **Quy trình cấp lại không khôi phục nguyên password tạm cũ**; phát bí mật mới và tăng issuance/version sau khi xác minh quyền.
+- **Server-time expiration checks** on access and at commit time. Never let it run past expiration "because the frontend form is still open."
+- **Short-lived, narrow-scope grants** if split across steps; never use a cookie holding the temporary password to access general APIs.
+- **Bounded idempotency** for committed actions: never re-run a password change from an old temporary credential if a response was lost.
+- **Never mark permanent before hashing/updating succeeds**; if the KDF, DB, or policy fails, the user needs a safe re-issuance path.
+- **Re-issuance never restores the old temporary password**; issue a fresh secret and bump issuance/version after verifying authorization.
 
-### Có nên đặt TTL cụ thể bao lâu?
+### How long should the TTL be?
 
-Một TTL giả định như **15 phút, 30 phút hoặc một vài giờ** chỉ là **ví dụ**; không có giá trị áp dụng chung. Chọn theo độ nhạy của account, độ tin cậy kênh phát, rủi ro bị chuyển tiếp, thời gian onboarding thực tế và khả năng cấp lại. Với liên kết reset có entropy cao, TTL và one-time restriction thường dễ quản lý hơn một password tạm có thể được gõ thủ công.
+A hypothetical TTL like **15 minutes, 30 minutes, or a few hours** is only an **example**; no single value fits every organization. Choose based on account sensitivity, delivery-channel reliability, forwarding risk, realistic onboarding duration, and re-issuance capabilities. With high-entropy reset links, TTLs and one-time restrictions are typically easier to manage than typed temporary passwords.
 
-## 14. Tạo lại mật khẩu tạm: không gây targeted lockout
+## 14. Re-issuing temporary passwords: preventing targeted lockouts
 
-**Reissue** là hành động cấp một bí mật mới và vô hiệu hóa bí mật tạm trước đó. Nếu mỗi yêu cầu nặc danh “gửi lại password” đều đổi hash hiện hành, kẻ tấn công chỉ cần biết email của nạn nhân là có thể **liên tục làm vô hiệu hóa mật khẩu họ đang dùng**.
+**Re-issuance** issues a new secret and invalidates the previous temporary secret. If every anonymous "resend password" request replaces the active hash, an attacker knowing a victim's email can **continuously lock out their active password**.
 
-Quy trình cấp lại phải:
+A re-issuance workflow must:
 
-1. **Xác minh quyền sở hữu hoặc điều kiện onboarding/recovery** trước khi thay credential, không chỉ dựa trên email/username.
-2. **Phân biệt tài khoản đã có password PERMANENT** với tài khoản chưa hoàn tất onboarding; không tự thay password bình thường bằng temp password do request nặc danh.
-3. **Kiểm soát tần suất** theo nguồn, account, kênh phân phối và toàn dịch vụ; tránh spam email/SMS và phí nhà cung cấp.
-4. **Tạo bí mật mới từ CSPRNG và verifier mới với salt mới**; tăng `issuance_id` và `credential_version` trong transaction.
-5. **Vô hiệu hóa các temp secret/grant cũ** và cập nhật session/token policy.
-6. **Thông báo qua kênh đã tin cậy**, audit và có đường xử lý khi yêu cầu cấp lại không xuất phát từ chủ tài khoản.
+1. **Verify ownership or onboarding/recovery conditions** before changing credentials—never rely on email/username alone.
+2. **Distinguish accounts with a PERMANENT password** from accounts still completing onboarding; never overwrite a normal password with a temporary password on an anonymous request.
+3. **Rate-limit** by source, account, delivery channel, and globally to prevent email/SMS spam and provider costs.
+4. **Generate a fresh CSPRNG secret and verifier with a new salt**; bump `issuance_id` and `credential_version` inside a transaction.
+5. **Invalidate old temporary secrets/grants** and enforce session/token policies.
+6. **Notify via a trusted channel**, audit, and provide a path to handle unauthorized re-issue requests.
 
-Trường hợp người dùng mất password tạm trước khi nhập lần đầu, helpdesk **không nên đọc lại mật khẩu cũ từ DB**. DB chỉ có verifier; phát lại có kiểm chứng là thiết kế đúng hơn tạo cột reversible password.
+If a user loses a temporary password before first use, helpdesk staff **must not look up the old password from the DB**. The DB holds only a verifier; verified re-issuance is the right design rather than adding a reversible-password column.
 
-## 15. MFA, account recovery và session revocation
+## 15. MFA, account recovery, and session revocation
 
-**Temporary password thường xuất hiện đúng lúc tài khoản đang ở trạng thái nhạy cảm**, nên mối quan hệ với MFA phải được thiết kế:
+**Temporary passwords typically appear when an account is in a sensitive state**, so their interaction with MFA must be explicitly designed:
 
-| Trạng thái | Quy tắc cần cân nhắc |
+| State | Rules to consider |
 | --- | --- |
-| Account mới chưa từng đăng ký MFA | Enrollment flow chỉ cấp quyền đặt password và đăng ký authenticator theo policy; chưa cho truy cập tài sản nhạy cảm |
-| Account cũ có MFA, bị reset password | Không cho temp password một mình tắt MFA; yêu cầu factor dự phòng/recovery đủ assurance |
-| Người dùng mất MFA nhưng password vẫn an toàn | Dùng MFA recovery riêng; không tự cấp temp password để bypass |
-| Account có dấu hiệu bị chiếm | Xem xét thu hồi tất cả phiên/tokens đáng ngờ, tăng `auth_epoch` và thông báo |
-| Account passkey-only | Không tự tạo password credential; dùng quy trình authenticator recovery tương ứng |
-| Admin hoặc account đặc quyền | Có thể cần phê duyệt nhiều người, phương thức độc lập và thời gian kiểm tra theo policy |
+| New account with no MFA enrolled yet | Enrollment flow grants permission only to set password and register an authenticator per policy; no access to sensitive assets yet |
+| Existing account with MFA, password reset | Never let a temporary password alone disable MFA; require backup factor/recovery with sufficient assurance |
+| User lost MFA, password still secure | Use separate MFA recovery; never issue a temporary password to bypass it |
+| Account shows signs of compromise | Consider revoking all suspicious sessions/tokens, bumping `auth_epoch`, and notifying |
+| Passkey-only account | Never create a password credential; use the corresponding authenticator recovery flow |
+| Admin or privileged account | May require multi-party approval, independent proofing, and holding periods per policy |
 
-**Mật khẩu tạm và MFA là những yếu tố khác nhau nhưng không phải lúc nào cũng độc lập**. Nếu cùng một email bị chiếm vừa chứa password tạm vừa chứa link tắt MFA, người có quyền email có thể đã nắm cả hai. Đừng gọi đó là “hai yếu tố” chỉ vì có hai chuỗi.
+**A temporary password and MFA are distinct factors, yet not always independent.** If a single compromised mailbox receives both the temporary password and a link to disable MFA, anyone reading that email holds both. Do not call that "two-factor" merely because there are two strings.
 
-Sau khi hoàn tất thiết lập password mới, hệ thống nên đánh giá:
+After completing new password setup, the system should evaluate:
 
-- Thu hồi phiên/token nào được tạo trước khi reset hoặc trong quá trình onboarding?
-- Có cần đăng nhập lại qua MFA hoặc passkey trước khi cấp full session không?
-- Refresh token hoặc JWT stateless cũ có bị chặn thực sự không? **Đổi password không tự động hủy JWT chưa hết hạn** nếu API không kiểm tra revocation/epoch.
-- Recovery code hoặc kênh liên hệ nào có thể bị lộ và cần thu hồi riêng?
-- Ai được nhận thông báo đổi password, và có cách báo cáo hành động không mong muốn không?
+- Which sessions/tokens created before reset or during onboarding must be revoked?
+- Is re-authentication via MFA or passkey required before issuing a full session?
+- Are old refresh tokens or stateless JWTs genuinely blocked? **Changing a password does not automatically invalidate unexpired JWTs** unless APIs verify revocation/epoch.
+- Could any recovery codes or contact channels be compromised and require separate revocation?
+- Who receives password-change alerts, and is there a way to report unauthorized changes?
 
-Nếu sử dụng `auth_epoch`, các API cần thực sự xác minh epoch tại mỗi điểm chấp nhận phiên hoặc bằng cơ chế trạng thái đáng tin tương đương; chỉ cập nhật DB mà không kiểm tra ở gateway sẽ không thu hồi token cũ.
+If using `auth_epoch`, APIs must actually check the epoch at every session acceptance point or via an equivalent trusted state mechanism; updating the DB without gateway verification will not revoke old tokens.
 
-## 16. Lỗi password tạm không được làm lộ thông tin tài khoản
+## 16. Temporary password errors must not leak account information
 
-Đối tượng tấn công có thể dùng endpoint nhập password tạm để kiểm tra xem tài khoản nào đang onboarding hoặc đã yêu cầu reset.
+Attackers can probe the temporary-password entry endpoint to discover which accounts are onboarding or have requested resets.
 
-Ví dụ về thiết kế sai:
+Example of bad design:
 
 ```text
-Email không tồn tại           -> "Không có tài khoản"
-Email đang onboarding         -> "Temporary password hết hạn"
-Email đã đổi thành công       -> "Mật khẩu tạm đã dùng"
-Email có MFA                  -> "Cần tắt MFA trước"
+Email does not exist            -> "Account not found"
+Email is onboarding             -> "Temporary password expired"
+Email already changed password  -> "Temporary password already used"
+Email has MFA                   -> "Must disable MFA first"
 ```
 
-Các phản hồi trên tiết lộ trạng thái account. Với endpoint **trước xác thực**, nên dùng thông điệp chung về thất bại và kiểm soát thời gian đáp ứng khi hợp lý. Chỉ sau khi có một giao dịch/phiên recovery **đủ tin cậy** mới nên hiển thị chi tiết cần thiết cho người dùng thực.
+These responses reveal account state. On **pre-authentication** endpoints, return generic failure messages and control response timing where reasonable. Only once a **sufficiently trusted** recovery session/transaction is established should user-facing details be shown.
 
-**Phân biệt nội bộ, không tiết lộ ra bên ngoài**:
+**Distinguish internally without exposing externally:**
 
-| Mã nội bộ minh họa | Xử lý |
+| Illustrative internal code | Handling |
 | --- | --- |
-| `TEMP_MISMATCH` | Từ chối, cập nhật risk signal/rate limit |
-| `TEMP_EXPIRED` | Từ chối, hướng dẫn cấp lại qua luồng hợp lệ |
-| `TEMP_REVOKED` | Từ chối, không cho replay hoặc dùng đợt cấp cũ |
-| `TEMP_NOT_PRESENT` | Không tự tạo mới do request đăng nhập |
-| `TEMP_PROOF_INSUFFICIENT` | Yêu cầu proof bổ sung; không cấp full session |
-| `VERIFIER_INVALID` | Fail closed; cảnh báo kỹ thuật, không sửa hash bằng đoán |
-| `TEMP_CONFLICT` | CAS thất bại; không ghi đè password mới |
-| `DEPENDENCY_UNAVAILABLE` | Lỗi DB/HSM/secret manager/limiter; không bypass bảo mật |
+| `TEMP_MISMATCH` | Reject, update risk signals/rate limit |
+| `TEMP_EXPIRED` | Reject, guide re-issuance via valid flow |
+| `TEMP_REVOKED` | Reject, block replay or use of stale issuance |
+| `TEMP_NOT_PRESENT` | Never auto-create on a login request |
+| `TEMP_PROOF_INSUFFICIENT` | Require additional proof; no full session |
+| `VERIFIER_INVALID` | Fail closed; alert engineering, never patch hash by guessing |
+| `TEMP_CONFLICT` | CAS failed; do not overwrite new password |
+| `DEPENDENCY_UNAVAILABLE` | DB/HSM/secret manager/limiter failure; never bypass security |
 
-**Không log** password tạm, password mới, pepper, reset token, toàn bộ verifier hoặc OTP. Ngay cả salt và cost không phải bí mật riêng lẻ, việc log **nguyên verifier** tạo thêm kho dữ liệu có thể dùng để dò đoán offline. Chỉ lưu mã lỗi, thời gian, opaque correlation ID và account ID đã được kiểm soát quyền.
+**Never log** temporary passwords, new passwords, peppers, reset tokens, full verifiers, or OTPs. Even though salt and cost are not secret individually, logging **entire verifiers** creates another target for offline guessing. Log only error codes, timestamps, opaque correlation IDs, and access-controlled account IDs.
 
-## 17. Rate limiting và ngân sách KDF
+## 17. Rate limiting and KDF budget
 
-Temp password do CSPRNG sinh khó đoán nếu không lộ; nhưng endpoint vẫn có thể bị **spam request** để tiêu CPU/RAM. Một lần verify Argon2id hoặc scrypt có thể dùng bộ nhớ lớn; bcrypt/PBKDF2 có thể tốn CPU.
+A CSPRNG temporary password is hard to guess if unexposed, yet the endpoint can still be **flooded with requests** to exhaust CPU/RAM. One Argon2id or scrypt verification can allocate substantial memory; bcrypt/PBKDF2 can consume significant CPU.
 
-Một phép tính minh họa với `memory_cost=65536 KiB` (64 MiB):
+Illustrative calculation with `memory_cost=65536 KiB` (64 MiB):
 
 ```text
-100 lần Argon2id chạy đồng thời × 64 MiB
-    = 6.400 MiB ≈ 6,25 GiB vùng nhớ làm việc
+100 concurrent Argon2id calls × 64 MiB
+    = 6,400 MiB ≈ 6.25 GiB working memory
 ```
 
-Số trên chưa tính application heap, DB connections và overhead thư viện, **không phải benchmark hiệu năng thực tế**. Vì một lần hoàn tất temp password có thể vừa verify password tạm vừa hash password mới, cần đo cả **tổng số phép KDF và số phép chạy đồng thời**.
+This excludes application heap, DB connections, and library overhead, and is **not a real-world performance benchmark**. Because completing a temporary password can involve both verifying the temporary password and hashing the new password, measure both **total KDF operations and peak concurrency**.
 
-Kiểm soát vận hành:
+Operational controls:
 
-1. Giới hạn request theo nguồn IP/prefix **do proxy tin cậy xác định**, attempted identifier, account/issuance và toàn hệ thống.
-2. Áp admission trước KDF; kiểm tra kích thước input, trạng thái và expiry trước khi tiêu RAM.
-3. Giới hạn worker KDF bằng semaphore/queue có hạn; không để hàng đợi chứa plaintext lâu dài hoặc được persist vào job store.
-4. Kiểm tra format, algorithm/version và cost của verifier trước khi chạy thư viện để tránh giá trị gây resource exhaustion.
-5. Benchmark trên môi trường giống production, đo p50/p95/p99, peak RAM, CPU, OOM, timeout, backlog và false positive.
-6. Khi limiter phân tán lỗi, dùng chính sách suy giảm có kiểm soát; không tự mở cho request vô hạn.
-7. Không hạ work factor hoặc dùng SHA-256 nhanh để giảm tải khi bot tấn công; tăng hiệu quả kiểm soát request/hạ tầng thay vì làm yếu password verifier.
+1. Rate-limit by IP/prefix **resolved from trusted proxies**, attempted identifier, account/issuance, and globally.
+2. Enforce admission control before the KDF; validate input size, status, and expiry before allocating RAM.
+3. Bound KDF workers using semaphores/bounded queues; never hold plaintext in queues long-term or persist it in job stores.
+4. Validate verifier format, algorithm/version, and cost before invoking the library to prevent resource-exhaustion values.
+5. Benchmark in production-like environments, measuring p50/p95/p99, peak RAM, CPU, OOM, timeouts, backlogs, and false positives.
+6. When a distributed limiter fails, apply a reviewed degradation policy rather than opening requests indefinitely.
+7. Never lower the work factor or fall back to fast SHA-256 to handle bot traffic; improve request/infrastructure controls instead of weakening password verifiers.
 
-**Rate limiting làm giảm tấn công online; Argon2id/scrypt/bcrypt/PBKDF2 làm tăng chi phí dò đoán offline nếu password DB bị sao chép.** Hai lớp bảo vệ không thay thế nhau.
+**Rate limiting mitigates online attacks; Argon2id/scrypt/bcrypt/PBKDF2 increase offline guessing cost if the password DB is copied.** The two layers do not replace each other.
 
-## 18. Sự cố và các tình huống thực tế
+## 18. Incidents and real-world scenarios
 
-### Tình huống A — Email onboarding chứa password tạm
+### Scenario A — Onboarding email contains temporary password
 
-Nhân viên nhận email có password tạm. Mailbox bị chuyển tiếp sang một địa chỉ khác mà họ không biết.
+An employee receives an email with a temporary password. Their mailbox silently forwards mail to another address unknown to them.
 
-**Phân tích:** password ngẫu nhiên 120 bit không ngăn người nhận bản sao biết chính xác bí mật. Ưu tiên thay thiết kế bằng invitation link một lần có binding/TTL; nếu buộc dùng temporary password, không cho secret đó một mình cấp full access hoặc thay MFA, và kiểm soát kênh giao.
+**Analysis:** a 120-bit random password does not stop someone who receives a copy of the email from knowing the exact secret. Prefer replacing the design with a single-use, bound/TTL invitation link; if forced to use a temporary password, never let that secret alone grant full access or replace MFA, and control the delivery channel.
 
-### Tình huống B — Support chọn password theo mẫu dễ nhớ
+### Scenario B — Support picks a memorable pattern password
 
-Nhân viên hỗ trợ đặt `Welcome2026!` cho mọi tài khoản mới trong một tuần.
+Support staff sets `Welcome2026!` for every new account created during a week.
 
-**Phân tích:** đây không phải password được sinh đều, có nguy cơ nhiều account dùng chung bí mật dễ đoán. Thay bằng CSPRNG riêng cho mỗi lần cấp và verifier với salt riêng; tốt nhất là gửi luồng enrollment để người dùng tự thiết lập.
+**Analysis:** this is not uniformly generated and causes multiple accounts to share a guessable secret. Replace with a unique CSPRNG password per issuance and a uniquely salted verifier—or better yet, an enrollment flow where users set their own passwords.
 
-### Tình huống C — Expiry chỉ nằm trên frontend
+### Scenario C — Expiration enforced only on the frontend
 
-UI báo “password tạm hết hạn sau 30 phút”, nhưng backend vẫn gọi verify và cấp session sau 31 phút.
+The UI displays "temporary password expires after 30 minutes," yet the backend still verifies and issues a session at minute 31.
 
-**Phân tích:** expiry phải được kiểm tra **trên server** trước verify và một lần nữa ở thời điểm commit/claim. Không dựa trên đồng hồ trình duyệt.
+**Analysis:** expiration must be checked **on the server** before verification and again at commit/claim time. Never trust the browser clock.
 
-### Tình huống D — Người dùng mất password tạm
+### Scenario D — User loses temporary password
 
-Một người yêu cầu hỗ trợ “đọc lại mật khẩu tạm đã cấp hôm qua”.
+Someone asks support to "read back yesterday's temporary password."
 
-**Phân tích:** server chỉ có password verifier, không thể lấy ngược bí mật gốc. Thực hiện quy trình xác minh rồi **thu hồi và cấp lại** thay vì lưu encrypted plaintext cho việc gửi lại.
+**Analysis:** the server stores only a password verifier and cannot reverse the original secret. Verify identity, then **revoke and re-issue** instead of storing encrypted plaintext for resending.
 
-### Tình huống E — Hai request cùng thay password
+### Scenario E — Two requests change the password simultaneously
 
-Hai tab nhập đúng password tạm, chọn hai password mới và gửi gần đồng thời.
+Two browser tabs enter the right temporary password, choose different new passwords, and submit nearly simultaneously.
 
-**Phân tích:** dùng `credential_version`/`issuance_id` với CAS/transaction. Chỉ một request commit; request còn lại không ghi đè verifier mới hoặc nhận full session.
+**Analysis:** use `credential_version`/`issuance_id` with CAS/transactions. Only one request commits; the second cannot overwrite the new verifier or obtain a full session.
 
-### Tình huống F — Reset mật khẩu tài khoản có MFA
+### Scenario F — Resetting password on an MFA-protected account
 
-Kẻ tấn công chiếm email, nhận được password tạm rồi yêu cầu tắt MFA.
+An attacker compromises email, obtains a temporary password, and requests disabling MFA.
 
-**Phân tích:** possession của mailbox không đồng nghĩa đầy đủ quyền thay MFA. Kiểm tra factor/recovery độc lập, hoạt động thay đổi email gần đây, thu hồi token/session và thông báo; không cho temp password một mình bỏ MFA.
+**Analysis:** mailbox possession does not confer authority to bypass MFA. Require independent factor/recovery proof, check recent email changes, revoke tokens/sessions, and send alerts; never let a temporary password remove MFA on its own.
 
-### Tình huống G — Cấp lại password tạm làm nạn nhân bị khóa
+### Scenario G — Temporary password re-issuance locks out the victim
 
-Ai đó liên tục gửi “Forgot password” vào email của nạn nhân, mỗi lần server tự thay password hiện hành bằng một temp password khác.
+Someone repeatedly triggers "Forgot password" for a victim's email, and each time the server overwrites the active password with a new temporary password.
 
-**Phân tích:** đây là **targeted denial of service**. Không tự đổi credential của tài khoản bình thường từ một request nặc danh. Gửi **recovery token** qua kênh phù hợp, chỉ thay verifier sau khi đã có chứng cứ reset hợp lệ.
+**Analysis:** this is **targeted denial of service**. Never alter an active account's credential from an anonymous request. Send a **recovery token** over an appropriate channel and update the verifier only after valid reset proof is presented.
 
-### Tình huống H — Sự cố Redis rate limiter
+### Scenario H — Redis rate limiter outage
 
-Rate limiter chia sẻ không hoạt động, dịch vụ quyết định bỏ mọi hạn mức để temp login “không bị gián đoạn”.
+The shared rate limiter goes down, so the service disables all limits so temporary login is "uninterrupted."
 
-**Phân tích:** có thể tạo cơn bão KDF, email reset và thử đoán online. Cần fallback/deny theo policy đã đánh giá, bảo vệ worker KDF và cảnh báo vận hành.
+**Analysis:** this invites KDF storms, reset-email floods, and online guessing. Apply a reviewed fallback/deny policy, protect KDF workers, and trigger operational alerts.
 
-### Tình huống I — Temp password đã đổi, JWT cũ còn sống
+### Scenario I — Temporary password changed, old JWT still works
 
-User đổi sang password mới, nhưng JWT phát trước sự cố vẫn gọi được API nhạy cảm.
+A user sets a new password, yet a JWT issued prior to the incident can still call sensitive APIs.
 
-**Phân tích:** cập nhật verifier không đủ để thu hồi phiên. Backend phải kiểm tra `auth_epoch`/revocation hoặc thiết kế thời hạn token phù hợp; không hứa “mọi phiên đã đăng xuất” nếu chưa kiểm chứng.
+**Analysis:** updating the verifier alone does not revoke active sessions. Backends must check `auth_epoch`/revocation or use appropriate token lifetimes; never claim "all sessions logged out" without verifying enforcement.
 
-### Tình huống J — Account passkey-only bị ép cấp password tạm
+### Scenario J — Passkey-only account forced to get a temporary password
 
-Một công cụ hỗ trợ viết cho hệ thống password truyền thống tự tạo temporary password cho mọi tài khoản, kể cả tài khoản passkey-only.
+A support script written for legacy password accounts generates temporary passwords for every user, including passkey-only accounts.
 
-**Phân tích:** vô tình thêm phương thức đăng nhập mới có thể làm yếu account. Cần phân biệt loại credential và đi theo authenticator recovery phù hợp; không tự thêm password.
+**Analysis:** silently adding a new login method can weaken the account. Distinguish credential types and follow appropriate authenticator recovery; never auto-add passwords.
 
-### Tình huống K — Mật khẩu mới trùng mật khẩu tạm
+### Scenario K — New password equals temporary password
 
-Người dùng nhận password tạm 20 ký tự và định giữ nguyên cho tiện. Ứng dụng tạo salt mới nên chuỗi PHC khác, rồi xem như đã đổi.
+A user receives a 20-character temporary password and keeps it unchanged for convenience. The app generates a fresh salt so the PHC string differs, and treats it as changed.
 
-**Phân tích:** tạo hash mới không đồng nghĩa đổi bí mật. Kiểm tra giá trị ứng viên tương ứng với mật khẩu tạm, blocklist và chính sách password mới. Không dọn cờ bắt đổi nếu password vẫn là bí mật tạm đã đi qua kênh giao.
+**Analysis:** creating a new hash does not mean the secret changed. Check the candidate against the submitted temporary password, blocklists, and new-password policy. Never clear the force-change flag if the password remains the delivered temporary secret.
 
-## 19. Sai lầm phổ biến và cách khắc phục
+## 19. Common mistakes and fixes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `random.choice` hoặc timestamp | Password có thể dự đoán | `secrets.choice` / CSPRNG |
-| Cố định hậu tố hoặc pattern chung | Giảm entropy thực tế | Sinh đều theo policy, không dùng mẫu |
-| Ghi password rõ rồi batch-hash sau | Plaintext lọt DB/WAL/backup | Hash trước mọi lần ghi bền vững |
-| Lưu AES password tạm để gửi lại | Tạo đường giải mã có rủi ro | Chỉ lưu verifier; cấp lại bí mật nếu cần |
-| Gửi password rõ qua email thông thường | Bí mật có thể bị chuyển tiếp/lưu lâu | Ưu tiên link reset/invitation một lần |
-| Không ràng buộc issuance và account | Dùng secret sai phiên/cấp phát | Metadata, version, purpose và state |
-| Chỉ frontend kiểm tra expiry | Bí mật vẫn dùng được sau hạn | Server check lúc verify và commit |
-| Cho password tạm full session ngay | Bypass MFA hoặc chiếm account từ email bị lộ | Restricted context, independent proof |
-| Đánh dấu “used” sau khi tạo full session riêng | Có thể replay hoặc race | Atomic claim/commit |
-| Thay verifier không điều kiện | Request cũ ghi đè password mới | CAS theo version, issuance và event |
-| Reset nặc danh tự đổi password account cũ | Targeted lockout | Token reset có proof, không đổi trước xác minh |
-| Dùng password mới bằng temp password cũ | Không thay bí mật đã bị chuyển giao | Chính sách bắt đổi thực sự |
-| Log password, full PHC verifier, reset token | Tạo bề mặt lộ mới | Redaction tại nguồn, phân quyền audit |
-| Bỏ rate limit vì secret entropy cao | KDF vẫn bị quá tải | Admission, concurrency, rate limit nhiều lớp |
-| Hạ Argon2id sang SHA-256 để “tăng tốc” | Mất bảo vệ offline cho mật khẩu | Điều chỉnh năng lực hệ thống, không hạ KDF tùy tiện |
-| Đổi password xong vẫn cho JWT cũ | Phiên bị chiếm tiếp tục truy cập | Auth epoch/revocation thực sự |
-| Tạo password cho account passkey-only | Thêm đường đăng nhập yếu không mong muốn | Recovery đúng loại authenticator |
+| Using `random.choice` or timestamps | Password is predictable | `secrets.choice` / CSPRNG |
+| Fixed suffixes or common patterns | Reduces real entropy | Generate uniformly per policy, no templates |
+| Writing plaintext then batch-hashing later | Plaintext leaks into DB/WAL/backups | Hash before any persistent write |
+| AES-encrypting temp passwords to resend them | Creates risky decryption path | Store verifier only; re-issue if needed |
+| Emailing plaintext passwords via regular mail | Secrets can be forwarded/retained | Prefer one-time reset/invitation links |
+| Not binding issuance and account | Secrets used across wrong sessions/issuances | Metadata, version, purpose, and state |
+| Checking expiry only in the frontend | Secret stays valid past deadline | Server check at verify and commit |
+| Granting full session immediately on temp password | Bypasses MFA or enables takeover via leaked email | Restricted context, independent proof |
+| Marking "used" after creating a full session separately | Enables replay or races | Atomic claim/commit |
+| Unconditional verifier replacement | Stale request overwrites new password | CAS on version, issuance, and event |
+| Anonymous reset overwrites active account password | Targeted lockout | Proof-backed reset token; never overwrite before verification |
+| Setting new password equal to old temp password | Fails to rotate the delivered secret | Enforce real change policy |
+| Logging passwords, full PHC verifiers, reset tokens | Creates new leak surfaces | Redact at source; restrict audit access |
+| Skipping rate limits due to high secret entropy | KDF can still be overloaded | Admission control, concurrency, layered rate limits |
+| Downgrading Argon2id to SHA-256 "for speed" | Loses offline protection for passwords | Size capacity properly; never weaken KDF casually |
+| Allowing old JWTs after password change | Hijacked sessions retain access | Enforce `auth_epoch`/revocation |
+| Creating passwords for passkey-only accounts | Adds unintended weaker login path | Recover matching authenticator type |
 
-## 20. Bảng kiểm triển khai và kiểm thử
+## 20. Implementation and testing checklist
 
-| Câu hỏi | Điều kiện đạt |
+| Question | Passing condition |
 | --- | --- |
-| Có lý do chính đáng để dùng temp password thay vì reset token không? | Đã đánh giá alternative và threat model |
-| Bí mật được tạo bằng CSPRNG không? | Không dựa ID, thời gian, PRNG thường |
-| Có giải thích entropy từ alphabet và chiều dài không? | Con số đoán dựa trên phân phối đầu ra thật |
-| Có cấp bí mật riêng mỗi lần phát không? | Không dùng chung/default password |
-| Có hash trước khi lưu bằng password hasher không? | Argon2id hoặc KDF phù hợp, salt mới |
-| Có trạng thái, expiry, issuance ID, credential version không? | Có kiểm tra server-side trước KDF và lúc commit |
-| Có kênh chuyển giao an toàn và binding người nhận không? | Không gửi password rõ qua email/ticket khi có lựa chọn tốt hơn |
-| Có ngăn plaintext vào log, queue, APM và backup không? | Redaction và đường dữ liệu được kiểm tra |
-| Có rate limit trước KDF và giới hạn concurrency không? | Không thể ép tính vô hạn phép hash |
-| Có phân loại mismatch, malformed verifier và dependency error không? | Fail closed, telemetry nội bộ an toàn |
-| Có cấp restricted grant thay vì full session không? | Scope/TTL/purpose phía server |
-| Có proof độc lập khi tài khoản có rủi ro không? | Temp password không tự đủ quyền bỏ MFA |
-| Có yêu cầu password mới khác temp và qua blocklist không? | Không chỉ rehash bí mật cũ |
-| Có CAS/transaction khi thay temp -> permanent không? | Chỉ một request/issuance được commit |
-| Có cách xử lý khi response bị mất sau commit không? | Không replay hoặc tự ghi đè |
-| Có cơ chế cấp lại không phải đọc ngược password không? | Thu hồi đợt cũ, sinh bí mật mới sau xác minh |
-| Có tránh targeted lockout từ reset request nặc danh không? | Không đổi verifier khi chưa chứng minh quyền |
-| Có xử lý session/token sau commit không? | Auth epoch/thu hồi thực sự và audit |
-| Có hỗ trợ account passkey-only hoặc không có password không? | Không tạo credential không mong muốn |
-| Có chuẩn bị phương án khi email, KMS, DB, limiter lỗi không? | Không fail-open, không lưu plaintext để retry |
+| Is there a valid reason to use a temp password instead of a reset token? | Alternatives and threat model evaluated |
+| Is the secret generated by a CSPRNG? | No IDs, timestamps, or ordinary PRNGs |
+| Is entropy explained from alphabet and length? | Estimates match actual output distribution |
+| Is a unique secret issued every time? | No shared/default passwords |
+| Is it hashed before storage with a password hasher? | Argon2id or suitable KDF, fresh salt |
+| Are state, expiry, issuance ID, and credential version tracked? | Server-side checks before KDF and at commit |
+| Are delivery channel and recipient binding secure? | No plaintext passwords in email/tickets when better options exist |
+| Is plaintext kept out of logs, queues, APM, and backups? | Redaction and data paths verified |
+| Are rate limits before KDF and concurrency bounds enforced? | Cannot force unbounded hashing work |
+| Are mismatch, malformed verifier, and dependency errors separated? | Fail closed, safe internal telemetry |
+| Is a restricted grant issued instead of a full session? | Server-enforced scope/TTL/purpose |
+| Is independent proof required for risky accounts? | Temp password alone cannot drop MFA |
+| Must the new password differ from temp and pass blocklists? | Not merely rehashing the old secret |
+| Are CAS/transactions used for temp -> permanent transitions? | At most one request/issuance commits |
+| Is lost response after commit handled properly? | No replay or unintended overwrite |
+| Does re-issuance work without reading back old passwords? | Revoke old batch, generate new secret after verification |
+| Are targeted lockouts from anonymous reset requests prevented? | Verifier untouched before proving authorization |
+| Are sessions/tokens handled post-commit? | Actual auth epoch/revocation and audit |
+| Are passkey-only or passwordless accounts supported properly? | No unwanted credentials created |
+| Are failure modes for email, KMS, DB, and limiters handled? | No fail-open, no storing plaintext for retries |
 
-### Bộ kiểm thử gợi ý
+### Suggested test suite
 
 ```text
-01. Generator tạo chuỗi đúng alphabet/length, nguồn CSPRNG -> PASS
-02. Mỗi lần cấp có verifier mới + salt mới              -> PASS
-03. Đảm bảo không lưu plaintext trong DB/log/queue      -> PASS
-04. Temporary password đúng, chưa hết hạn               -> VERIFY_MATCH
-05. Temporary password sai                              -> DENIED
-06. Temporary password hết hạn                          -> DENIED cả khi password đúng
-07. Kind không phải TEMPORARY                           -> không vào luồng temp
-08. PHC/cost/algorithm bị hỏng                          -> FAIL_CLOSED trước KDF
-09. Có password temp nhưng thiếu proof độc lập          -> không cấp full access
-10. Grant sai account/purpose hoặc đã dùng              -> DENIED
-11. Password mới giống password tạm                     -> REJECTED
-12. Password mới thuộc blocklist                        -> REJECTED
-13. Commit hợp lệ                                      -> PERMANENT, version tăng
-14. Hai request cùng issuance/version                   -> chỉ một transaction thành công
-15. Cấp lại thay đổi issuance_id                        -> grant/secret cũ không dùng
-16. DB transaction rollback                             -> không báo changed
-17. Commit thành công nhưng mất response                -> retry không overwrite
-18. Reset request nặc danh nhắm account bình thường      -> không đổi credential
-19. KDF concurrency spike                               -> bounded queue/throttle
-20. Account tồn tại/không tồn tại                        -> không lộ qua pre-auth response
-21. Mất MFA, có temp password đúng                       -> vẫn cần recovery/step-up
-22. Account passkey-only                                -> không tự tạo temp password
-23. Session/token phát trước reset                      -> chính sách revoke hiệu lực
-24. KMS/Redis/email delivery gặp lỗi                     -> không fail-open/bỏ proof
-25. Helpdesk yêu cầu đọc lại temp password              -> không thể đọc ngược; reissue
+01. Generator produces expected alphabet/length via CSPRNG -> PASS
+02. Each issuance gets a fresh verifier + fresh salt        -> PASS
+03. Zero plaintext stored in DB/logs/queues                -> PASS
+04. Valid, unexpired temporary password                    -> VERIFY_MATCH
+05. Wrong temporary password                               -> DENIED
+06. Expired temporary password                             -> DENIED even if password matches
+07. Kind is not TEMPORARY                                  -> blocked from temp flow
+08. Corrupted PHC/cost/algorithm                           -> FAIL_CLOSED before KDF
+09. Valid temp password without independent proof          -> no full access granted
+10. Grant for wrong account/purpose or already used        -> DENIED
+11. New password matches temporary password                -> REJECTED
+12. New password appears on blocklist                      -> REJECTED
+13. Valid commit                                           -> PERMANENT, version incremented
+14. Two requests with same issuance/version                -> only one transaction succeeds
+15. Re-issuance updates issuance_id                        -> stale grant/secret fails
+16. DB transaction rolls back                              -> does not report changed
+17. Commit succeeds but response lost                      -> retry does not overwrite
+18. Anonymous reset targeting normal account               -> credential unchanged
+19. KDF concurrency spike                                  -> bounded queue/throttled
+20. Existing vs. non-existent account                      -> no pre-auth state leakage
+21. Lost MFA with valid temp password                      -> still requires recovery/step-up
+22. Passkey-only account                                   -> does not auto-create temp password
+23. Session/token issued before reset                      -> revocation policy enforced
+24. KMS/Redis/email delivery failure                       -> no fail-open or bypassing proof
+25. Helpdesk asks to read back temp password               -> cannot reverse; re-issue instead
 ```
 
-## 21. Ghi nhớ
+## 21. Key takeaways
 
-- **Temporary password là bí mật có vòng đời ngắn, không phải thuật toán riêng**. Nó cần entropy cao, thời hạn, trạng thái, quyền hạn và cơ chế vô hiệu hóa.
-- **Ưu tiên invitation/reset token một lần** cho onboarding và khôi phục khi có thể; không gửi password rõ qua email/chat/ticket chỉ vì thuận tiện.
-- **Sinh bằng CSPRNG và tính entropy theo không gian thật**. Ví dụ 20 ký tự chọn đều từ alphabet 64 ký tự cho 120 bit; một password do con người tự đặt không tự có entropy ấy.
-- **Khi dùng như password credential, vẫn hash trước khi lưu** bằng Argon2id/scrypt/bcrypt/PBKDF2 phù hợp, salt ngẫu nhiên và work factor được benchmark. KDF không thay expiry hoặc proof.
-- **Mật khẩu tạm đúng không tự đủ quyền truy cập tài khoản hoặc tắt MFA**. Dùng restricted grant, bằng chứng độc lập và password mới không tái sử dụng bí mật tạm.
-- **Kiểm tra expiry/trạng thái tại server và cập nhật nguyên tử với CAS** để chống replay, race, cấp lại hoặc request stale ghi đè password mới.
-- **Sau khi đổi, kiểm soát session/token và thông báo**, không để JWT hoặc refresh token cũ tiếp tục quyền ngoài chính sách.
-- **Chống online abuse và offline guessing ở các lớp khác nhau**: rate limiting/worker budget cho API, password KDF + salt/work factor cho verifier và bảo vệ mọi đường lộ plaintext.
+- **A temporary password is a short-lived secret, not a separate algorithm**. It requires high entropy, expiration, state tracking, scoped authorization, and invalidation.
+- **Prefer single-use invitation/reset tokens** for onboarding and recovery whenever possible; never send plaintext passwords via email/chat/tickets merely for convenience.
+- **Generate with a CSPRNG and calculate entropy over the real space**. For example, 20 characters drawn uniformly from 64 characters yield 120 bits; human-invented passwords do not get that entropy.
+- **When used as a password credential, still hash before storage** using appropriate Argon2id/scrypt/bcrypt/PBKDF2, a random salt, and a benchmarked work factor. KDFs do not replace expiration or proofing.
+- **A valid temporary password alone does not grant full account access or disable MFA**. Use restricted grants, independent proof, and new passwords that do not reuse the temporary secret.
+- **Verify state/expiry on the server and update atomically with CAS** to defeat replays, races, re-issuances, or stale requests overwriting new passwords.
+- **Enforce session/token controls and notifications after changing**, ensuring old JWTs or refresh tokens do not retain unauthorized access.
+- **Defend against online abuse and offline guessing at distinct layers**: rate limiting/worker budgets at the API, password KDF + salt/work factor on verifiers, and protecting every plaintext path.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): token reset, link một lần, xử lý password mới, phản hồi chung và giới hạn số lần thử.
-- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): Argon2id, scrypt, bcrypt, PBKDF2, salt, work factor, migration và bảo vệ verifier.
-- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): reauthentication, MFA, chống brute force và quản lý luồng đăng nhập.
-- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): giới hạn đường khôi phục MFA và kiểm soát thay authenticator.
-- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): yêu cầu password/authenticator, recovery và biện pháp hạn chế thử đoán.
-- [Python — secrets: Generate secure random numbers](https://docs.python.org/3/library/secrets.html): CSPRNG cho token, password và `choice`/`token_urlsafe`.
-- [argon2-cffi — PasswordHasher API](https://argon2-cffi.readthedocs.io/en/stable/api.html): API `hash()`, `verify()`, quản lý salt/cost và kiểm tra rehash.
-- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106): cơ sở thuật toán và tham số memory-hard của Argon2id.
+- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): reset tokens, one-time links, handling new passwords, generic responses, and attempt limits.
+- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): Argon2id, scrypt, bcrypt, PBKDF2, salts, work factors, migration, and verifier protection.
+- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): reauthentication, MFA, brute-force resistance, and login flow management.
+- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): restricting MFA recovery paths and controlling authenticator changes.
+- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): password/authenticator requirements, recovery, and rate-limiting controls.
+- [Python — secrets: Generate secure random numbers](https://docs.python.org/3/library/secrets.html): CSPRNG for tokens, passwords, and `choice`/`token_urlsafe`.
+- [argon2-cffi — PasswordHasher API](https://argon2-cffi.readthedocs.io/en/stable/api.html): `hash()`, `verify()`, salt/cost management, and rehash checks.
+- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106): algorithmic foundations and memory-hard parameters of Argon2id.

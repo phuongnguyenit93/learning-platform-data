@@ -1,66 +1,66 @@
-# JWT là định dạng dữ liệu, không phải giao thức xác thực
+# JWT Is a Data Format, Not an Authentication Protocol
 
-## 1. Vì sao cần phân biệt định dạng token và giao thức xác thực?
+## 1. Why Distinguish a Token Format from an Authentication Protocol?
 
-Khi thấy một hệ thống gửi chuỗi có dạng ba đoạn ngăn bởi dấu chấm, nhiều người lập tức kết luận: “Hệ thống đang dùng JWT để đăng nhập”. Kết luận này thường quá vội. Chuỗi ấy có thể là một **JWT**, nhưng chỉ nhìn định dạng không thể biết người dùng đã đăng nhập bằng cách nào, ai đã xác minh danh tính, token được cấp theo quy trình nào, API nào được phép dùng token, hay phiên sẽ kết thúc ra sao.
+When seeing a system send a string with three dot-separated segments, many people immediately conclude: "The system uses JWT to log in." This conclusion is usually premature. That string may be a **JWT**, yet looking only at the format cannot tell you how the user logged in, who verified their identity, which flow issued the token, which APIs are allowed to use the token, or how the session will end.
 
-Hãy hình dung ứng dụng mua hàng gọi API đơn hàng:
+Imagine a shopping application calling the orders API:
 
-- Người dùng có thể đã đăng nhập qua một quy trình xác thực.
-- Một dịch vụ có thẩm quyền cấp token sau khi đánh giá điều kiện.
-- Ứng dụng nhận token và gửi đến API.
-- API kiểm tra token rồi quyết định có cho phép thao tác hay không.
+- The user may have logged in through an authentication flow.
+- An authoritative service issues a token after evaluating conditions.
+- The application receives the token and sends it to the API.
+- The API validates the token and then decides whether to allow the operation.
 
-Trong luồng đó, JWT có thể là **định dạng biểu diễn dữ liệu của token**. Quy trình đăng nhập, cấp token, chuyển token, xác minh và quản lý phiên được quy định bởi những giao thức, chính sách và thành phần khác.
+In that flow, JWT may serve as the **token's data representation format**. The login process, token issuance, token transfer, verification, and session management are governed by other protocols, policies, and components.
 
-Phân biệt đúng giúp tránh các giả định nguy hiểm:
+Making this distinction helps avoid dangerous assumptions:
 
-- Parse được JWT không có nghĩa người dùng đã được xác thực.
-- Chữ ký JWT hợp lệ không tự chứng minh rằng quy trình đăng nhập ban đầu an toàn.
-- JWT không tự quy định cách trình duyệt chuyển hướng đăng nhập, trao đổi mã cấp quyền, làm mới token hoặc đăng xuất.
-- Có JWT không đồng nghĩa hệ thống đang dùng OAuth 2.0 hay OpenID Connect.
-- Không phải mọi access token đều là JWT; access token cũng có thể là chuỗi opaque.
+- Being able to parse a JWT does not mean the user has been authenticated.
+- A valid JWT signature does not by itself prove that the initial login flow was secure.
+- JWT does not define how a browser redirects for login, exchanges authorization codes, refreshes tokens, or logs out.
+- Having JWT does not mean the system uses OAuth 2.0 or OpenID Connect.
+- Not every access token is a JWT; an access token can also be an opaque string.
 
-**JWT là định dạng token dựa trên JSON và các cơ chế bảo vệ mật mã. JWT không phải giao thức xác thực, không phải quy trình đăng nhập và cũng không phải toàn bộ hệ thống quản lý danh tính.**
+**JWT is a token format based on JSON and cryptographic protection mechanisms. JWT is not an authentication protocol, not a login flow, and not a complete identity management system.**
 
-Đây là bài thuộc phạm vi **Security - JSON Web Token (JWT)** theo hướng bảo mật tổng quát, độc lập với ngôn ngữ lập trình và framework.
+This article falls under the **Security - JSON Web Token (JWT)** domain from a general security perspective, independent of programming languages and frameworks.
 
-## 2. Định dạng dữ liệu là gì?
+## 2. What Is a Data Format?
 
-Một **định dạng dữ liệu (data format)** mô tả cách tổ chức và biểu diễn thông tin để các bên có thể tạo, truyền, đọc và diễn giải dữ liệu theo cùng quy tắc. Nó trả lời các câu hỏi như:
+A **data format** describes how information is organized and represented so that parties can create, transmit, read, and interpret data under the same rules. It answers questions such as:
 
-- Dữ liệu có những thành phần nào?
-- Trường dữ liệu được đặt tên và biểu diễn ra sao?
-- Dữ liệu được mã hóa thành chuỗi byte hoặc ký tự như thế nào?
-- Có cơ chế nào bảo vệ tính toàn vẹn hoặc tính bí mật của dữ liệu không?
+- What components does the data have?
+- How are data fields named and represented?
+- How is data encoded into byte or character strings?
+- Is there any mechanism to protect the integrity or confidentiality of the data?
 
-Ví dụ:
+Examples:
 
-| Định dạng | Mục đích chính |
+| Format | Primary purpose |
 | --- | --- |
-| JSON | Biểu diễn dữ liệu có cấu trúc dưới dạng văn bản |
-| XML | Biểu diễn dữ liệu có cấu trúc bằng phần tử và thuộc tính |
-| CSV | Biểu diễn dữ liệu dạng bảng theo hàng và cột |
-| JWT | Biểu diễn một tập claims JSON dưới dạng token có thể được bảo vệ bằng JWS hoặc JWE |
+| JSON | Represent structured data in text form |
+| XML | Represent structured data using elements and attributes |
+| CSV | Represent tabular data in rows and columns |
+| JWT | Represent a JSON claims set as a token that can be protected by JWS or JWE |
 
-Một định dạng có thể được sử dụng trong nhiều giao thức khác nhau. JSON có thể xuất hiện trong API, cấu hình, thông điệp hàng đợi hoặc tệp dữ liệu; bản thân JSON không quyết định ai gửi trước, ai phải xác thực, hay thông điệp nào được phép gửi tiếp theo.
+A single format can be used across many different protocols. JSON can appear in APIs, configurations, queue messages, or data files; JSON itself does not decide who sends first, who must authenticate, or which message is allowed next.
 
-Tương tự, JWT có thể xuất hiện trong nhiều bối cảnh. JWT không tự định nghĩa:
+Similarly, JWT can appear in many contexts. JWT does not define:
 
-- Ai được phép phát hành token.
-- Bên giữ token lấy token bằng cách nào.
-- Bên nhận phải gọi endpoint nào để xác minh.
-- Người dùng đăng nhập bằng mật khẩu, khóa bảo mật hay phương thức nào.
-- Ứng dụng phải xử lý chuyển hướng, trạng thái phiên và đăng xuất ra sao.
-- Khi quyền thay đổi thì token đang tồn tại bị thu hồi thế nào.
+- Who is permitted to issue tokens.
+- How the holder obtains a token.
+- Which endpoint the recipient must call to verify.
+- Whether the user logs in with a password, security key, or another method.
+- How the application must handle redirects, session state, and logout.
+- How existing tokens are revoked when permissions change.
 
-Những câu hỏi đó thuộc về **giao thức, hồ sơ sử dụng token, chính sách và kiến trúc của hệ thống**.
+Those questions belong to **the system's protocols, token usage profiles, policies, and architecture**.
 
-## 3. JWT thực sự định nghĩa điều gì?
+## 3. What Does JWT Actually Define?
 
-JWT được đặc tả trong [RFC 7519 — JSON Web Token](https://www.rfc-editor.org/rfc/rfc7519). Nó định nghĩa cách biểu diễn một **JWT Claims Set** — tập hợp các khẳng định được tổ chức thành đối tượng JSON — và cách đóng gói tập claims đó trong một cấu trúc được bảo vệ.
+JWT is specified in [RFC 7519 — JSON Web Token](https://www.rfc-editor.org/rfc/rfc7519). It defines how to represent a **JWT Claims Set** — a collection of assertions organized into a JSON object — and how to package that claims set inside a protected structure.
 
-Ví dụ một tập claims:
+Example of a claims set:
 
 ```json
 {
@@ -73,26 +73,26 @@ Ví dụ một tập claims:
 }
 ```
 
-Các trường trong ví dụ:
+Fields in the example:
 
-- `iss`: bên phát hành được khẳng định.
-- `sub`: chủ thể mà token đề cập.
-- `aud`: bên nhận dự kiến.
-- `iat`: thời điểm phát hành.
-- `exp`: thời điểm hết hạn.
-- `scope`: một claim theo quy ước của hồ sơ token hoặc ứng dụng; không phải registered claim bắt buộc của JWT cốt lõi.
+- `iss`: asserted issuer.
+- `sub`: subject referred to by the token.
+- `aud`: intended recipient.
+- `iat`: issuance time.
+- `exp`: expiration time.
+- `scope`: a claim by convention of a token profile or application; not a mandatory core JWT registered claim.
 
-Các thời gian `iat` và `exp` trong JWT dùng kiểu **NumericDate**, thường được biểu diễn bằng số giây tính từ Unix epoch. JWT định nghĩa ý nghĩa chung của một số claims đăng ký, nhưng không bắt buộc mọi JWT phải có toàn bộ chúng. Giao thức hoặc hợp đồng của ứng dụng quyết định claim nào bắt buộc trong một ngữ cảnh cụ thể.
+The `iat` and `exp` times in JWT use the **NumericDate** type, typically represented as seconds since the Unix epoch. JWT defines the general meaning of several registered claims, but does not require every JWT to contain all of them. The protocol or application contract determines which claims are required in a specific context.
 
-### Ba phần của JWT dạng JWS compact
+### The Three Parts of a Compact JWS-Formatted JWT
 
-Một JWT được bảo vệ bằng JWS ở dạng compact thường có cấu trúc:
+A JWT protected by JWS in compact form typically has the structure:
 
 ```text
 BASE64URL(protected-header).BASE64URL(payload).BASE64URL(signature)
 ```
 
-Ví dụ header:
+Example header:
 
 ```json
 {
@@ -102,17 +102,17 @@ Ví dụ header:
 }
 ```
 
-Ba phần có vai trò:
+The roles of the three parts:
 
-1. **Protected Header:** mô tả thông tin xử lý mật mã như thuật toán và metadata cần thiết.
-2. **Payload:** chứa JWT Claims Set.
-3. **Signature:** giá trị chữ ký hoặc mã xác thực thông điệp (MAC) được tạo theo JWS.
+1. **Protected Header:** describes cryptographic processing information such as the algorithm and required metadata.
+2. **Payload:** contains the JWT Claims Set.
+3. **Signature:** the signature or message authentication code (MAC) value generated according to JWS.
 
-Base64url là cách biểu diễn dữ liệu, **không phải mã hóa bí mật**. Người có JWT dạng JWS thường có thể đọc header và payload. JWS bảo vệ tính toàn vẹn và nguồn gốc theo khóa; nó không tự che giấu claims.
+Base64url is a data representation method, **not confidential encryption**. Anyone holding a JWS-formatted JWT can usually read the header and payload. JWS protects integrity and origin by key; it does not hide claims on its own.
 
-### JWT có thể dùng JWE
+### JWT Can Use JWE
 
-JWT cũng có thể được bảo vệ bằng **JSON Web Encryption (JWE)** khi cần tính bí mật của nội dung. JWE compact thường có năm phần:
+A JWT can also be protected with **JSON Web Encryption (JWE)** when content confidentiality is needed. Compact JWE typically has five parts:
 
 ```text
 BASE64URL(protected-header).
@@ -122,187 +122,187 @@ BASE64URL(ciphertext).
 BASE64URL(authentication-tag)
 ```
 
-JWE bảo vệ nội dung theo thuật toán mã hóa được chọn. Nếu hệ thống cần cả xác minh nguồn phát hành lẫn bí mật nội dung, có thể sử dụng cấu trúc JWT lồng nhau theo chuẩn. Dù là JWS hay JWE, JWT vẫn chỉ cung cấp **cách biểu diễn và bảo vệ dữ liệu token**; nó không định nghĩa toàn bộ quy trình xác thực người dùng.
+JWE protects content according to the selected encryption algorithm. If a system requires both origin verification and content confidentiality, a nested JWT structure per the standard can be used. Whether JWS or JWE, JWT still provides only **a way to represent and protect token data**; it does not define the entire user authentication process.
 
-## 4. Giao thức là gì?
+## 4. What Is a Protocol?
 
-Một **giao thức (protocol)** là tập hợp quy tắc quy định cách các bên tương tác và trao đổi thông điệp để đạt một mục đích. Giao thức thường xác định:
+A **protocol** is a set of rules governing how parties interact and exchange messages to achieve a goal. A protocol typically defines:
 
-- Những bên nào tham gia và vai trò của họ.
-- Bên nào được gửi thông điệp nào, trong điều kiện nào.
-- Thứ tự thông điệp và các bước chuyển trạng thái.
-- Cách nhận diện, xác thực hoặc chứng minh quyền của các bên.
-- Cách xử lý phản hồi, lỗi, thời hạn, trạng thái và các trường hợp ngoại lệ.
-- Cách bảo vệ thông điệp và cách các bên kiểm tra kết quả.
+- Which parties participate and their roles.
+- Which party may send which message, under what conditions.
+- Message ordering and state transitions.
+- How parties are identified, authenticated, or prove authority.
+- How responses, errors, timeouts, states, and edge cases are handled.
+- How messages are protected and how parties validate results.
 
-Ví dụ, một giao thức đăng nhập có thể quy định:
+For example, a login protocol might stipulate:
 
-1. Ứng dụng chuyển người dùng đến một dịch vụ danh tính.
-2. Dịch vụ danh tính yêu cầu người dùng chứng minh danh tính.
-3. Dịch vụ kiểm tra bằng chứng và áp dụng chính sách xác thực.
-4. Dịch vụ trả kết quả theo một thông điệp hoặc quy trình được chuẩn hóa.
-5. Ứng dụng xử lý kết quả, tạo phiên hoặc sử dụng token theo giao thức.
+1. The application redirects the user to an identity service.
+2. The identity service asks the user to prove their identity.
+3. The service verifies the evidence and applies authentication policy.
+4. The service returns a result via a standardized message or flow.
+5. The application processes the result, creates a session, or uses tokens per the protocol.
 
-Giao thức xác định **cách tương tác**. Định dạng thông điệp xác định **cách biểu diễn dữ liệu bên trong thông điệp**. Một giao thức có thể sử dụng JWT, JSON thông thường, XML, chuỗi opaque hoặc nhiều định dạng khác.
+A protocol defines **how interaction happens**. A message format defines **how data inside a message is represented**. A protocol can use JWT, plain JSON, XML, opaque strings, or many other formats.
 
-### Bảng phân biệt
+### Comparison Table
 
-| Khía cạnh | Định dạng JWT | Giao thức xác thực / ủy quyền |
+| Aspect | JWT format | Authentication / authorization protocol |
 | --- | --- | --- |
-| Câu hỏi chính | Dữ liệu token được biểu diễn thế nào? | Các bên tương tác và trao đổi bằng chứng/kết quả ra sao? |
-| Thành phần | Header, claims, chữ ký hoặc dữ liệu mã hóa | Vai trò, thông điệp, endpoint, bước xử lý, trạng thái và quy tắc |
-| Thứ tự tương tác | Không định nghĩa luồng đăng nhập | Có thể định nghĩa trình tự thông điệp |
-| Xác minh danh tính người dùng | Không tự thực hiện | Có thể quy định cách xác thực hoặc sử dụng kết quả xác thực |
-| Cấp token | Không định nghĩa quy trình cấp | Có thể quy định cách và điều kiện cấp token |
-| Phiên và đăng xuất | Không tự quản lý | Có thể quy định hoặc phối hợp với cơ chế quản lý phiên |
-| Ví dụ | JWT, JWS, JWE | OpenID Connect, OAuth 2.0 trong phạm vi của chúng, SAML 2.0 |
+| Core question | How is token data represented? | How do parties interact and exchange evidence/results? |
+| Components | Header, claims, signature or encrypted data | Roles, messages, endpoints, processing steps, states, and rules |
+| Interaction order | Does not define a login flow | Can define message sequence |
+| User identity verification | Does not perform on its own | Can specify how to authenticate or consume authentication results |
+| Token issuance | Does not define issuance flow | Can specify how and under what conditions tokens are issued |
+| Sessions and logout | Does not manage on its own | Can specify or coordinate with session management mechanisms |
+| Examples | JWT, JWS, JWE | OpenID Connect, OAuth 2.0 within their scopes, SAML 2.0 |
 
-Lưu ý: OAuth 2.0 chủ yếu là **framework ủy quyền**, không phải giao thức xác thực người dùng. OpenID Connect bổ sung lớp định danh/xác thực trên OAuth 2.0. SAML 2.0 định nghĩa một framework assertion và các giao thức trao đổi liên quan. Các chuẩn có phạm vi khác nhau; không nên gọi tất cả đơn giản là “giao thức đăng nhập”.
+Note: OAuth 2.0 is primarily an **authorization framework**, not a user authentication protocol. OpenID Connect adds an identity/authentication layer on top of OAuth 2.0. SAML 2.0 defines an assertion framework and related exchange protocols. The standards have different scopes; one should not simply call all of them "login protocols."
 
-## 5. JWT không thực hiện đăng nhập
+## 5. JWT Does Not Perform Login
 
-Đăng nhập (*login*) là một quá trình mà hệ thống thu thập và đánh giá bằng chứng để xác định người dùng hoặc chủ thể. Tùy thiết kế, bằng chứng có thể là:
+Login is a process in which a system collects and evaluates evidence to identify a user or subject. Depending on the design, evidence may be:
 
-- Mật khẩu hoặc cụm mật khẩu.
-- Mã dùng một lần.
-- Khóa bảo mật hoặc thông tin xác thực mật mã.
-- Chứng thư số hoặc danh tính của workload.
-- Kết quả xác thực từ một nhà cung cấp danh tính được tin cậy.
+- A password or passphrase.
+- A one-time code.
+- A security key or cryptographic credentials.
+- A digital certificate or workload identity.
+- An authentication result from a trusted identity provider.
 
-JWT không quy định cách thu thập hay xác minh các bằng chứng trên. JWT cũng không cung cấp giao diện đăng nhập, challenge, redirect, cookie phiên hay cơ chế chống giả mạo yêu cầu đăng nhập.
+JWT does not specify how to collect or verify any of the above evidence. Nor does JWT provide a login UI, challenges, redirects, session cookies, or protections against forged login requests.
 
-Một dịch vụ có thể **sau khi xác thực thành công** tạo JWT để ghi lại một số khẳng định và cấp token cho ứng dụng. Trong tình huống này:
+A service may, **after successful authentication**, create a JWT to record certain assertions and issue the token to the application. In this situation:
 
-- Quá trình xác thực xảy ra ở một bước hoặc thành phần khác.
-- Chính sách cấp token quyết định claims nào được đưa vào JWT.
-- JWT mang kết quả/khẳng định được phát hành.
-- Bên nhận xác minh token theo hợp đồng và chính sách của mình.
+- Authentication occurs in another step or component.
+- Token issuance policy determines which claims are placed into the JWT.
+- The JWT carries the issued results/assertions.
+- The recipient validates the token according to its contract and policy.
 
-Sự xuất hiện của JWT sau khi đăng nhập không có nghĩa JWT là giao thức đã thực hiện đăng nhập.
+The appearance of a JWT after login does not mean JWT was the protocol that performed the login.
 
-### Ví dụ minh họa
+### Illustrative Example
 
-Giả sử một ứng dụng dùng dịch vụ danh tính:
+Suppose an application uses an identity service:
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant A as Ứng dụng
-    participant I as Dịch vụ danh tính
-    participant API as API đơn hàng
-    U->>A: Bắt đầu đăng nhập
-    A->>I: Chuyển sang quy trình xác thực
-    I->>U: Yêu cầu bằng chứng danh tính
-    U->>I: Cung cấp bằng chứng
-    I->>I: Xác minh và áp dụng chính sách
-    I-->>A: Kết quả theo giao thức
-    Note over I,A: Dịch vụ có thể cấp token JWT sau bước này
-    A->>API: Yêu cầu dữ liệu + access token
-    API->>API: Xác minh token và kiểm tra quyền
-    API-->>A: Dữ liệu hoặc từ chối
+    actor U as User
+    participant A as Application
+    participant I as Identity Service
+    participant API as Orders API
+    U->>A: Initiate login
+    A->>I: Transition to authentication flow
+    I->>U: Request identity evidence
+    U->>I: Provide evidence
+    I->>I: Verify and apply policy
+    I-->>A: Result per protocol
+    Note over I,A: Service may issue JWT token after this step
+    A->>API: Data request + access token
+    API->>API: Verify token and check permissions
+    API-->>A: Data or rejection
 ```
 
-Sơ đồ chỉ mô tả một kiến trúc điển hình, không phải luồng bắt buộc của JWT. Cách chuyển hướng, loại thông điệp, cách cấp token và cách tạo phiên phụ thuộc giao thức được lựa chọn.
+The diagram depicts only a typical architecture, not a mandatory flow for JWT. Redirection methods, message types, token issuance, and session creation depend on the chosen protocol.
 
-## 6. JWT không tự xác thực người cầm token
+## 6. JWT Does Not Authenticate the Token Holder on Its Own
 
-Đây là một nhầm lẫn quan trọng. Nếu verifier xác minh được chữ ký JWT, verifier có thể kết luận rằng dữ liệu được bảo vệ phù hợp với khóa đã sử dụng và nguồn phát hành được liên kết với khóa đó theo cấu hình tin cậy. Nhưng điều này **không tự chứng minh người đang gửi yêu cầu chính là subject trong token**.
+This is an important misconception. If the verifier verifies the JWT signature, the verifier can conclude that the protected data matches the key used and the origin associated with that key under the trust configuration. However, this **does not by itself prove that the party sending the request is the subject in the token**.
 
-Ví dụ:
+For example:
 
-- JWT có `sub: "account-42"`.
-- Issuer đã ký token hợp lệ.
-- Một kẻ tấn công sao chép được token bearer từ thiết bị của người dùng.
-- Kẻ tấn công gửi token đến API.
+- The JWT has `sub: "account-42"`.
+- The issuer validly signed the token.
+- An attacker copies the bearer token from the user's device.
+- The attacker sends the token to the API.
 
-Nếu API chỉ yêu cầu một bearer token hợp lệ, kẻ tấn công có thể sử dụng token cho đến khi token hết hạn, bị thu hồi hoặc bị từ chối bởi một điều kiện khác. Chữ ký vẫn có thể hợp lệ dù người gửi không phải chủ tài khoản.
+If the API requires only a valid bearer token, the attacker can use the token until it expires, is revoked, or is rejected by another condition. The signature can still be valid even when the sender is not the account owner.
 
-Vì vậy cần phân biệt:
+Therefore, it is necessary to distinguish:
 
-| Khái niệm | Điều được chứng minh / quyết định |
+| Concept | What is proven / decided |
 | --- | --- |
-| **Xác thực danh tính (authentication)** | Một chủ thể đã chứng minh danh tính theo cơ chế được chấp nhận |
-| **Xác minh JWT (token validation)** | Token đáp ứng các quy tắc mật mã và ngữ cảnh mà verifier yêu cầu |
-| **Xác minh người gửi (sender verification)** | Bên trình token chứng minh được quyền kiểm soát khóa hoặc kênh gắn với token, nếu cơ chế yêu cầu |
-| **Ủy quyền (authorization)** | Chủ thể hoặc bên gửi được phép thực hiện thao tác nào trên tài nguyên nào |
+| **Authentication** | A subject has proven identity according to an accepted mechanism |
+| **Token validation** | The token satisfies the cryptographic and context rules required by the verifier |
+| **Sender verification** | The presenting party proves control over a key or channel bound to the token, if the mechanism requires it |
+| **Authorization** | Which operations on which resources the subject or sender is allowed to perform |
 
-Một số cơ chế sender-constrained token có thể ràng buộc token với khóa của bên trình, chẳng hạn DPoP hoặc mutual TLS trong các ngữ cảnh phù hợp. Khi đó verifier kiểm tra cả bằng chứng ràng buộc. Đây là cơ chế giao thức bổ sung; **không phải thuộc tính mặc định của JWT**.
+Some sender-constrained token mechanisms can bind a token to the presenter's key, such as DPoP or mutual TLS in appropriate contexts. The verifier then also checks the binding proof. This is an additional protocol mechanism; **not a default property of JWT**.
 
-## 7. JWT có thể được dùng trong giao thức nào?
+## 7. Which Protocols Can Use JWT?
 
-JWT là một định dạng có thể được sử dụng trong các kiến trúc và giao thức khác nhau. Tuy nhiên, mỗi giao thức quy định mục đích và cách diễn giải token riêng.
+JWT is a format that can be used across different architectures and protocols. However, each protocol specifies its own purpose and token interpretation.
 
-### 7.1. OAuth 2.0 và access token
+### 7.1. OAuth 2.0 and Access Tokens
 
-OAuth 2.0 là framework ủy quyền cho phép một client nhận quyền truy cập tài nguyên thông qua các vai trò và luồng được định nghĩa. Access token là thông tin xác thực đại diện cho quyền truy cập được cấp. **OAuth 2.0 không bắt buộc access token phải là JWT.**
+OAuth 2.0 is an authorization framework that allows a client to obtain access to resources through defined roles and flows. An access token is a credential representing the granted access rights. **OAuth 2.0 does not require an access token to be a JWT.**
 
-Access token có thể là:
+An access token can be:
 
-- **Opaque token:** chuỗi tham chiếu không tự bộc lộ claims; resource server có thể cần tra cứu hoặc introspection để biết trạng thái và quyền.
-- **JWT access token:** token mang claims theo hồ sơ sử dụng được thỏa thuận; resource server có thể xác minh cục bộ nếu có cấu hình và khóa tin cậy.
+- **Opaque token:** a reference string that does not reveal claims on its own; the resource server may need a lookup or introspection to know status and permissions.
+- **JWT access token:** a token carrying claims under an agreed usage profile; the resource server can verify locally if it has trusted configuration and keys.
 
-Nếu access token là JWT, định dạng JWT không thay thế các quy tắc OAuth 2.0 về client, authorization server, resource server, scope, grant, redirect, consent hoặc token endpoint.
+If the access token is a JWT, the JWT format does not replace OAuth 2.0 rules on clients, authorization servers, resource servers, scopes, grants, redirects, consent, or token endpoints.
 
-### 7.2. OpenID Connect và ID token
+### 7.2. OpenID Connect and ID Tokens
 
-OpenID Connect (OIDC) là lớp định danh xây dựng trên OAuth 2.0. OIDC sử dụng **ID token** để truyền các khẳng định về kết quả xác thực và chủ thể đến client theo quy tắc của OIDC. ID token được biểu diễn dưới dạng JWT và có các yêu cầu kiểm tra riêng, chẳng hạn issuer, audience, chữ ký, thời gian và những tham số liên quan đến yêu cầu xác thực.
+OpenID Connect (OIDC) is an identity layer built on top of OAuth 2.0. OIDC uses **ID tokens** to convey assertions about authentication results and the subject to the client under OIDC rules. An ID token is represented as a JWT and has specific verification requirements, such as issuer, audience, signature, time, and parameters tied to the authentication request.
 
-Điều này không có nghĩa mọi JWT đều là ID token. ID token có mục đích dành cho client để diễn giải kết quả xác thực theo OIDC; access token có mục đích cho phép truy cập tài nguyên. Không được lấy một token bất kỳ rồi sử dụng thay cho loại còn lại.
+This does not mean every JWT is an ID token. An ID token is intended for the client to interpret authentication results under OIDC; an access token is intended to grant access to resources. One must not take an arbitrary token and substitute it for the other type.
 
-### 7.3. SAML và các định dạng assertion khác
+### 7.3. SAML and Other Assertion Formats
 
-SAML 2.0 sử dụng assertion thường được biểu diễn bằng XML và định nghĩa các cơ chế trao đổi, xác thực và federation. Điều này minh họa rằng một hệ thống xác thực liên tổ chức **không cần phải dùng JWT**. Có thể dùng định dạng assertion khác nếu giao thức và hệ sinh thái của các bên quy định.
+SAML 2.0 uses assertions typically represented in XML and defines exchange, authentication, and federation mechanisms. This illustrates that a cross-organization authentication system **does not have to use JWT**. Other assertion formats can be used if dictated by the protocol and ecosystem of the participating parties.
 
-### 7.4. Token nội bộ giữa các dịch vụ
+### 7.4. Internal Service-to-Service Tokens
 
-Một hệ thống cũng có thể tự định nghĩa hợp đồng tin cậy giữa các dịch vụ: issuer phát hành JWT cho một audience cụ thể; dịch vụ nhận xác minh chữ ký, claims và quyền. Đây là kiến trúc sử dụng JWT, nhưng không tự động trở thành OAuth 2.0 hoặc OIDC nếu không triển khai các quy tắc của các chuẩn đó.
+A system can also define its own trust contract between services: an issuer issues a JWT for a specific audience; the receiving service verifies signature, claims, and permissions. This is an architecture using JWT, but does not automatically become OAuth 2.0 or OIDC unless it implements the rules of those standards.
 
-## 8. Access token, ID token và JWT: không phải ba từ đồng nghĩa
+## 8. Access Token, ID Token, and JWT: Not Three Synonyms
 
-Các khái niệm này nằm ở những lớp khác nhau:
+These concepts reside at different layers:
 
-| Thuật ngữ | Thuộc lớp nào? | Mô tả |
+| Term | Which layer does it belong to? | Description |
 | --- | --- | --- |
-| **JWT** | Định dạng token | Cách biểu diễn một tập claims được bảo vệ theo JWS/JWE |
-| **Access token** | Vai trò/loại credential trong giao thức ủy quyền | Đại diện cho quyền truy cập tài nguyên được cấp |
-| **ID token** | Loại token trong OpenID Connect | Truyền thông tin xác thực và claims về chủ thể đến client theo OIDC |
-| **Refresh token** | Credential trong quy trình cấp lại token | Được dùng với authorization server để yêu cầu access token mới theo chính sách |
-| **Bearer token** | Cách sử dụng token theo mô hình bearer | Bên có token có thể trình token; cần bảo vệ chống lộ và phát lại |
+| **JWT** | Token format | Way to represent a set of claims protected per JWS/JWE |
+| **Access token** | Role/type of credential in an authorization protocol | Represents granted resource access permissions |
+| **ID token** | Token type in OpenID Connect | Conveys authentication info and claims about the subject to the client per OIDC |
+| **Refresh token** | Credential in a token re-issuance flow | Used with the authorization server to request a new access token per policy |
+| **Bearer token** | Token usage model | Any party possessing the token can present it; requires protection against leakage and replay |
 
-Một access token có thể là JWT hoặc opaque. Một ID token theo OIDC là JWT. Refresh token có thể là chuỗi opaque hoặc dạng khác theo hệ thống; không nên giả định nó là JWT. Bearer mô tả cách sử dụng credential, không mô tả cấu trúc dữ liệu bên trong.
+An access token can be a JWT or opaque. An ID token under OIDC is a JWT. A refresh token can be an opaque string or another form depending on the system; it should not be assumed to be a JWT. Bearer describes how a credential is used, not its internal data structure.
 
-## 9. Những gì JWT không định nghĩa
+## 9. What JWT Does Not Define
 
-Để tránh gán nhầm trách nhiệm cho JWT, hãy xem bảng sau:
+To avoid misassigning responsibilities to JWT, examine the following table:
 
-| Câu hỏi | JWT có tự định nghĩa không? | Thành phần/quy tắc thường đảm nhiệm |
+| Question | Does JWT define this itself? | Component/rules that typically handle it |
 | --- | --- | --- |
-| Người dùng nhập mật khẩu ở đâu? | Không | Ứng dụng và giao thức/quy trình xác thực |
-| Làm sao chứng minh danh tính? | Không | Cơ chế xác thực và chính sách danh tính |
-| Ai được phép cấp token? | Không | Quan hệ tin cậy, giao thức cấp phát và cấu hình issuer |
-| Token được xin bằng endpoint nào? | Không | Giao thức cấp token, ví dụ OAuth 2.0 |
-| Trình duyệt chuyển hướng ra sao? | Không | Giao thức và ứng dụng client |
-| Client gửi token bằng cách nào? | Không | Quy tắc vận chuyển/sử dụng token, ví dụ Bearer Token Usage |
-| API xác minh khóa nào? | Không tự chọn nguồn tin cậy | Cấu hình issuer, phân phối khóa và chính sách xác minh |
-| Người dùng được truy cập dữ liệu nào? | Không | Chính sách ủy quyền và quy tắc nghiệp vụ |
-| Đăng xuất làm gì với phiên? | Không | Quản lý phiên, giao thức đăng xuất và cơ chế thu hồi |
-| Làm mới token bằng cách nào? | Không | Giao thức và chính sách refresh/cấp lại |
-| Thu hồi token trước hạn ra sao? | Không có cơ chế tức thì chung | Danh sách thu hồi, introspection hoặc thiết kế trạng thái |
-| Chống token bị đánh cắp và phát lại thế nào? | Không tự giải quyết | TLS, lưu trữ an toàn, thời hạn ngắn, sender constraint và kiểm soát bổ sung |
+| Where does the user enter a password? | No | Application and authentication protocol/flow |
+| How is identity proven? | No | Authentication mechanism and identity policy |
+| Who is allowed to issue tokens? | No | Trust relationship, issuance protocol, and issuer configuration |
+| Which endpoint is called to request a token? | No | Token issuance protocol, e.g., OAuth 2.0 |
+| How does the browser redirect? | No | Protocol and client application |
+| How does the client send the token? | No | Token transport/usage rules, e.g., Bearer Token Usage |
+| Which key does the API verify against? | Does not choose trust source itself | Issuer configuration, key distribution, and verification policy |
+| Which data can the user access? | No | Authorization policy and business rules |
+| What does logout do to the session? | No | Session management, logout protocol, and revocation mechanisms |
+| How are tokens refreshed? | No | Refresh/re-issuance protocol and policy |
+| How are tokens revoked early? | No universal immediate mechanism | Revocation list, introspection, or stateful design |
+| How are token theft and replay prevented? | Does not solve on its own | TLS, secure storage, short lifetime, sender constraint, and additional controls |
 
-JWT có thể mang claims hữu ích cho những quy trình này, nhưng **mang thông tin về một hoạt động không có nghĩa định nghĩa hoạt động đó**.
+JWT can carry claims useful to these processes, but **carrying information about an activity does not mean defining that activity**.
 
-## 10. Ví dụ so sánh hai thiết kế
+## 10. Example Comparing Two Designs
 
-### Thiết kế A: JWT được dùng như một định dạng token
+### Design A: JWT Used as a Token Format
 
-Một tổ chức đã có dịch vụ danh tính và quy trình cấp quyền. Dịch vụ này phát JWT sau khi các điều kiện được đáp ứng. API nhận token, xác minh issuer, khóa, audience, thời hạn và quyền theo hợp đồng.
+An organization already has an identity service and an authorization flow. This service issues a JWT after conditions are met. The API receives the token, verifies the issuer, key, audience, expiration, and permissions per contract.
 
-Trong thiết kế này, JWT là định dạng biểu diễn claims. Giao thức cấp token, cách client xin token, quản lý phiên và quy tắc truy cập do các thành phần khác đảm nhiệm.
+In this design, JWT is the format representing claims. The token issuance protocol, how the client requests tokens, session management, and access rules are handled by other components.
 
-### Thiết kế B: chỉ tạo JWT rồi coi đó là đăng nhập
+### Design B: Merely Creating a JWT and Treating It as Login
 
-Một ứng dụng tự tạo payload:
+An application constructs a payload on its own:
 
 ```json
 {
@@ -312,50 +312,50 @@ Một ứng dụng tự tạo payload:
 }
 ```
 
-Sau đó ứng dụng Base64url payload và gửi cho API. API chỉ giải mã JSON, thấy `role: "admin"` rồi cho phép truy cập.
+Then the application Base64url-encodes the payload and sends it to the API. The API merely decodes the JSON, sees `role: "admin"`, and grants access.
 
-Thiết kế này **không tạo ra một quy trình xác thực an toàn**. Payload không được bảo vệ bằng cơ chế mật mã được xác minh; bên gửi có thể sửa claims. Ngay cả khi ứng dụng ký token, API vẫn phải biết khóa thuộc về issuer đáng tin cậy, kiểm tra chữ ký, audience, thời gian, loại token và chính sách quyền. Việc tạo một chuỗi trông giống JWT không chứng minh bất cứ danh tính hay quyền nào.
+This design **does not create a secure authentication flow**. The payload is not protected by a verified cryptographic mechanism; the sender can alter claims. Even if the application signs the token, the API still needs to know the key belongs to a trusted issuer, verify the signature, audience, time, token type, and permission policy. Constructing a string that looks like a JWT proves neither identity nor permissions.
 
-### Đặt hai thiết kế cạnh nhau
+### Placing Both Designs Side by Side
 
-| Tiêu chí | Thiết kế A | Thiết kế B |
+| Criterion | Design A | Design B |
 | --- | --- | --- |
-| Nguồn claims | Issuer có thẩm quyền và quy trình cấp rõ ràng | Payload tự tạo hoặc không có nguồn tin cậy |
-| Bảo vệ token | Có cơ chế JWS/JWE và khóa được quản lý | Chỉ giải mã Base64url hoặc ký không được kiểm chứng |
-| Bên nhận | Có chính sách xác minh | Tin nội dung có thể bị sửa |
-| Ngữ cảnh sử dụng | Có issuer, audience, loại token và hợp đồng claims | Không ràng buộc hoặc ràng buộc không được kiểm tra |
-| Xác thực/ủy quyền | Được xử lý bởi giao thức và chính sách riêng | Bị nhầm thành việc đọc một trường JSON |
+| Source of claims | Authoritative issuer and clear issuance flow | Self-constructed payload or untrusted source |
+| Token protection | JWS/JWE mechanism and managed keys | Only Base64url decoding or unverified signing |
+| Recipient | Has verification policy | Trusts content that can be tampered with |
+| Usage context | Has issuer, audience, token type, and claims contract | Unbound or unchecked bindings |
+| Authentication/authorization | Handled by separate protocols and policies | Mistaken for reading a JSON field |
 
-## 11. Cách phân tích một hệ thống có JWT
+## 11. How to Analyze a System That Uses JWT
 
-Khi đọc tài liệu kiến trúc hoặc sơ đồ tích hợp, hãy tách câu hỏi thành bốn lớp:
+When reading architecture documents or integration diagrams, split the questions into four layers:
 
-1. **Định dạng:** Token có phải JWT không? Là JWS hay JWE? Claims nào được mang? Có claim riêng nào cần hợp đồng giải thích?
-2. **Giao thức:** Client xin token bằng quy trình nào? Ai là authorization server hoặc identity provider? Có dùng OAuth 2.0, OIDC hay giao thức khác không?
-3. **Tin cậy và xác minh:** Verifier tin issuer nào, lấy khóa từ đâu, kiểm tra thuật toán, audience, loại token và thời gian ra sao?
-4. **Chính sách và vòng đời:** Token cho phép thao tác nào? Trạng thái quyền thay đổi được phản ánh thế nào? Refresh, thu hồi, đăng xuất và hết hạn được xử lý ra sao?
+1. **Format:** Is the token a JWT? Is it JWS or JWE? Which claims are carried? Are there custom claims needing an interpretation contract?
+2. **Protocol:** By what flow does the client obtain the token? Who is the authorization server or identity provider? Is OAuth 2.0, OIDC, or another protocol used?
+3. **Trust and verification:** Which issuers does the verifier trust, where does it get keys, and how does it verify algorithms, audience, token type, and time?
+4. **Policy and lifecycle:** Which operations does the token permit? How are permission state changes reflected? How are refresh, revocation, logout, and expiration handled?
 
-Một cách diễn đạt chính xác trong tài liệu thiết kế là:
+An accurate phrasing in a design document is:
 
-> “Hệ thống sử dụng JWT làm định dạng access token. Client nhận token qua quy trình cấp quyền đã xác định. Resource server xác minh token theo issuer, khóa, audience và chính sách được cấu hình.”
+> "The system uses JWT as the access token format. The client obtains the token via the defined authorization grant flow. The resource server validates the token against configured issuer, keys, audience, and policy."
 
-Câu này phân tách rõ **định dạng**, **quy trình cấp**, **bên nhận** và **quy tắc xác minh**.
+This sentence clearly separates **format**, **issuance flow**, **recipient**, and **verification rules**.
 
-Tránh diễn đạt mơ hồ như “JWT xử lý đăng nhập”, “JWT là OAuth” hoặc “API đăng nhập bằng JWT” nếu chưa mô tả cụ thể giao thức và thành phần thực hiện các bước đó.
+Avoid vague phrasing such as "JWT handles login," "JWT is OAuth," or "the API logs in with JWT" without specifically describing the protocol and components performing those steps.
 
-## 12. Kết luận
+## 12. Conclusion
 
-JWT là một **định dạng dữ liệu token** được chuẩn hóa để biểu diễn claims và bảo vệ chúng bằng JWS hoặc JWE. Nó không tự xác thực người dùng, không định nghĩa luồng đăng nhập, không quy định quy trình cấp token, không quản lý phiên và không tự quyết định quyền truy cập.
+JWT is a standardized **token data format** for representing claims and protecting them with JWS or JWE. It does not authenticate users on its own, does not define login flows, does not govern token issuance processes, does not manage sessions, and does not decide access rights by itself.
 
-Một hệ thống có thể dùng JWT bên trong OAuth 2.0, OpenID Connect hoặc một kiến trúc dịch vụ riêng. Giao thức xác định cách các bên tương tác; JWT cung cấp một cách biểu diễn dữ liệu token mà giao thức hoặc hợp đồng ứng dụng lựa chọn. Hiểu đúng ranh giới này giúp thiết kế, đánh giá và vận hành hệ thống xác thực/ủy quyền an toàn hơn.
+A system can use JWT inside OAuth 2.0, OpenID Connect, or a custom service architecture. The protocol defines how parties interact; JWT provides a token data representation chosen by the protocol or application contract. Understanding this boundary correctly helps design, evaluate, and operate authentication/authorization systems more securely.
 
-## Tài liệu chuẩn để đọc tiếp
+## Standards for Further Reading
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): định nghĩa định dạng JWT và claims.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): cơ chế bảo vệ tính toàn vẹn/chữ ký và dạng biểu diễn JWS.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): định dạng mã hóa nội dung.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): các thực hành bảo mật khi sử dụng JWT.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): framework ủy quyền và các vai trò/luồng cấp quyền.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): cách sử dụng bearer access token.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): lớp định danh trên OAuth 2.0 và quy tắc ID token.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): cơ chế thu hồi token trong OAuth 2.0.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): definition of the JWT format and claims.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): integrity/signature protection mechanism and JWS representation.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): content encryption format.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): security practices when using JWT.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): authorization framework and grant roles/flows.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): how bearer access tokens are used.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): identity layer on OAuth 2.0 and ID token rules.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): token revocation mechanism in OAuth 2.0.

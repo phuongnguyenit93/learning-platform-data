@@ -1,336 +1,336 @@
 # Authentication error
 
-> **Chương:** Error và privacy  
+> **Chapter:** Error and privacy  
 > **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS  
-> **Trọng tâm:** Thiết kế lỗi xác thực và thông báo bảo mật sao cho người dùng biết bước tiếp theo, trong khi hệ thống không làm lộ sự tồn tại của tài khoản, credential, dữ liệu cá nhân hoặc chi tiết nội bộ có thể hỗ trợ attacker.
+> **Focus:** Designing authentication errors and security notifications so users know the next step, while the system avoids exposing account existence, credentials, personal data, or internal details that could assist an attacker.
 
-## 1. Authentication error là gì?
+## 1. What is an authentication error?
 
-**Authentication error (lỗi xác thực)** là kết quả hoặc sự cố xảy ra khi hệ thống không thể xác minh credential, không thể hoàn tất một bước xác thực hoặc không thể tin cậy trạng thái danh tính của request. Lỗi có thể đến từ người dùng nhập sai password, token hết hạn, MFA thất bại, session bị thu hồi, clock skew, identity provider không khả dụng hoặc một thành phần xác minh gặp lỗi.
+An **authentication error** is the outcome or failure that occurs when the system cannot verify a credential, cannot complete an authentication step, or cannot trust the identity state of a request. Errors may arise from a user entering an incorrect password, an expired token, MFA failure, a revoked session, clock skew, an unavailable identity provider, or a failure in a verification component.
 
-Ví dụ, người dùng nhập sai mật khẩu. Ứng dụng cần thông báo rằng đăng nhập chưa thành công và hướng dẫn thử lại hoặc khôi phục tài khoản. Ứng dụng không nên tiết lộ rằng email đó có tồn tại hay không, không trả về password hash và không hiển thị stack trace của authentication service.
+For example, suppose a user enters an incorrect password. The application needs to report that sign-in was unsuccessful and guide them to retry or recover their account. The application should not disclose whether that email address exists, should not return the password hash, and should not display a stack trace from the authentication service.
 
-Lỗi xác thực cũng có thể là tín hiệu của tấn công: nhiều lần thử password, MFA push bất thường, token replay, credential stuffing hoặc thay đổi recovery method không được phép. Vì vậy, xử lý lỗi cần đồng thời phục vụ trải nghiệm, bảo mật, vận hành và quyền riêng tư.
+Authentication errors can also signal an attack: repeated password attempts, anomalous MFA push requests, token replay, credential stuffing, or unauthorized recovery method changes. Therefore, error handling must simultaneously serve user experience, security, operations, and privacy.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-- Phân loại lỗi authentication và phân biệt với lỗi authorization.
-- Thiết kế thông báo công khai không làm lộ trạng thái tài khoản hoặc credential.
-- Chọn HTTP status và error code phù hợp cho web/API.
-- Xử lý lỗi từ IdP, MFA, session, token và time service an toàn.
-- Ghi log có cấu trúc mà không lưu password, token hoặc secret.
-- Áp dụng data minimization, retention và access control cho dữ liệu xác thực.
-- Kiểm thử account enumeration, timing leak, logging leak và failure mode.
+- Classify authentication errors and distinguish them from authorization errors.
+- Design public error messages that do not expose account state or credentials.
+- Choose appropriate HTTP statuses and error codes for web/API endpoints.
+- Safely handle errors from IdPs, MFA, sessions, tokens, and time services.
+- Write structured logs without storing passwords, tokens, or secrets.
+- Apply data minimization, retention, and access control to authentication data.
+- Test for account enumeration, timing leaks, logging leaks, and failure modes.
 
-## 2. Authentication, authorization và operational error
+## 2. Authentication, authorization, and operational errors
 
-Không nên gom mọi lỗi thành một thông báo kỹ thuật duy nhất. Cần phân biệt bản chất lỗi để hệ thống xử lý đúng, dù nội dung gửi cho người dùng có thể được chuẩn hóa.
+You should not collapse every failure into a single technical message. The underlying nature of the error must be distinguished so the system handles it properly, even if the message returned to the user is normalized.
 
-| Nhóm lỗi | Ý nghĩa | Ví dụ |
+| Error category | Meaning | Examples |
 |---|---|---|
-| Authentication failure | Không xác minh được credential hoặc principal | Password sai, token chữ ký sai |
-| Authentication challenge | Cần thêm bước để hoàn tất xác thực | MFA required, step-up required |
-| Credential state | Credential không còn được chấp nhận | Expired, revoked, disabled |
-| Session state | Session không hợp lệ hoặc đã hết hạn | Session timeout, session revoked |
-| Authorization denial | Principal đã được xác thực nhưng không đủ quyền | User không có permission trên resource |
-| Abuse/rate limit | Request bị giới hạn do tần suất hoặc rủi ro | Quá nhiều lần thử password |
-| Dependency failure | Dịch vụ phụ thuộc không thể xử lý | IdP, directory hoặc key service unavailable |
-| Internal error | Lỗi ngoài dự kiến trong ứng dụng | Database exception, parser bug |
+| Authentication failure | Unable to verify the credential or principal | Incorrect password, invalid token signature |
+| Authentication challenge | An additional step is required to complete authentication | MFA required, step-up required |
+| Credential state | The credential is no longer accepted | Expired, revoked, disabled |
+| Session state | The session is invalid or has expired | Session timeout, session revoked |
+| Authorization denial | The principal is authenticated but lacks sufficient permissions | User lacks permission on the resource |
+| Abuse/rate limit | The request is throttled due to rate or risk | Too many password attempts |
+| Dependency failure | A dependent service cannot process the request | IdP, directory, or key service unavailable |
+| Internal error | An unexpected error in the application | Database exception, parser bug |
 
-Authentication thành công không có nghĩa request được phép. Ví dụ, access token hợp lệ nhưng thiếu quyền đọc hồ sơ phải dẫn tới authorization denial. Ngược lại, lỗi kết nối tới IdP không chứng minh password sai; không nên báo người dùng rằng họ nhập sai credential khi hệ thống không thể xác minh.
+Successful authentication does not mean a request is permitted. For example, a valid access token that lacks permission to read a profile must result in an authorization denial. Conversely, a connection failure to the IdP does not prove the password was wrong; the system should not tell users they entered an invalid credential when it could not verify it.
 
-### Quy tắc phân loại
+### Classification rules
 
-- Xác định lỗi ở tầng nào: browser, gateway, authentication service, IdP, MFA provider, session store hay resource server.
-- Tách nguyên nhân nội bộ khỏi thông điệp công khai.
-- Dùng error code ổn định cho client và reason code chi tiết hơn cho log nội bộ.
-- Không chuyển lỗi dependency thành lỗi credential.
-- Không fail-open để biến lỗi xác thực thành quyền truy cập mặc định.
+- Identify which layer the error occurred at: browser, gateway, authentication service, IdP, MFA provider, session store, or resource server.
+- Separate internal causes from public messages.
+- Use stable error codes for clients and more detailed reason codes for internal logs.
+- Do not turn dependency errors into credential errors.
+- Do not fail-open and turn an authentication error into default access.
 
-## 3. Hai lớp thông tin lỗi: công khai và nội bộ
+## 3. Two layers of error information: public and internal
 
-Một thiết kế tốt thường có hai dạng thông tin:
+A sound design typically separates two forms of information:
 
-1. **Thông báo cho người dùng/client:** ngắn gọn, an toàn, dễ hành động và không tiết lộ dữ liệu nhạy cảm.
-2. **Diagnostic/audit event nội bộ:** đủ thông tin để điều tra, vận hành và phát hiện tấn công; được kiểm soát quyền truy cập và thời hạn lưu giữ.
+1. **User/client message:** concise, safe, actionable, and free of sensitive data.
+2. **Internal diagnostic/audit event:** sufficiently detailed for investigation, operations, and attack detection; protected by access control and retention limits.
 
-Ví dụ:
+Examples:
 
-| Tình huống nội bộ | Thông báo công khai | Reason code nội bộ |
+| Internal situation | Public message | Internal reason code |
 |---|---|---|
-| Không có account với identifier đã nhập | Thông tin đăng nhập không hợp lệ | AUTH_CREDENTIAL_REJECTED |
-| Password hash không khớp | Thông tin đăng nhập không hợp lệ | PASSWORD_VERIFY_FAILED |
-| Tài khoản bị hạn chế | Không thể đăng nhập lúc này; xem hướng dẫn hỗ trợ | ACCOUNT_ACCESS_RESTRICTED |
-| MFA code sai | Không thể xác minh mã; thử lại hoặc dùng phương thức được hỗ trợ | MFA_CODE_INVALID |
-| Token hết hạn | Phiên xác thực đã hết hạn; đăng nhập lại | TOKEN_EXPIRED |
-| IdP timeout | Dịch vụ đăng nhập tạm thời không khả dụng | IDP_TIMEOUT |
-| Session store lỗi | Không thể hoàn tất yêu cầu; thử lại sau | SESSION_STORE_UNAVAILABLE |
-| User đã xác thực nhưng thiếu quyền | Bạn không có quyền thực hiện thao tác này | AUTHZ_PERMISSION_DENIED |
+| No account matches the entered identifier | Invalid sign-in credentials | AUTH_CREDENTIAL_REJECTED |
+| Password hash mismatch | Invalid sign-in credentials | PASSWORD_VERIFY_FAILED |
+| Account is restricted | Unable to sign in right now; see support guidance | ACCOUNT_ACCESS_RESTRICTED |
+| Incorrect MFA code | Unable to verify code; try again or use a supported method | MFA_CODE_INVALID |
+| Token expired | Your authentication session has expired; sign in again | TOKEN_EXPIRED |
+| IdP timeout | Sign-in service is temporarily unavailable | IDP_TIMEOUT |
+| Session store failure | Unable to complete request; try again later | SESSION_STORE_UNAVAILABLE |
+| Authenticated user lacks permission | You do not have permission to perform this action | AUTHZ_PERMISSION_DENIED |
 
-Thông báo công khai không cần hiển thị nguyên nhân nội bộ chính xác. Nhưng cũng không nên nói sai sự thật. Nếu IdP đang ngừng hoạt động, người dùng cần biết dịch vụ tạm thời không khả dụng thay vì liên tục đổi password.
+Public messages do not need to expose the exact internal cause. However, they also should not mislead the user. If the IdP is experiencing an outage, users need to know the service is temporarily unavailable rather than repeatedly resetting their password.
 
-## 4. Chống account enumeration
+## 4. Preventing account enumeration
 
-**Account enumeration** là việc attacker xác định tài khoản nào tồn tại, đang active, bị khóa hoặc đã đăng ký một phương thức xác thực. Thông tin này có thể hỗ trợ phishing, credential stuffing, social engineering và tấn công recovery.
+**Account enumeration** occurs when an attacker determines which accounts exist, are active, are locked, or have a specific authentication method enrolled. This information can assist phishing, credential stuffing, social engineering, and recovery attacks.
 
-### Các kênh rò rỉ phổ biến
+### Common leakage channels
 
-- Thông báo khác nhau giữa “email không tồn tại” và “password sai”.
-- HTTP status hoặc response body khác nhau cho từng trạng thái account.
-- Thời gian phản hồi khác biệt có thể đo lường được.
-- Trang recovery xác nhận địa chỉ email có đăng ký hay không.
-- API gửi OTP trả về thông tin tài khoản cụ thể.
-- Trang đăng ký tiết lộ email đã được sử dụng.
-- MFA enrollment cho biết user có bật TOTP hoặc passkey hay không.
+- Different messages for "email does not exist" vs. "wrong password."
+- Different HTTP statuses or response bodies for different account states.
+- Measurable differences in response times.
+- A recovery page confirming whether an email address is registered.
+- An OTP-sending API returning account-specific details.
+- A registration page revealing that an email is already in use.
+- MFA enrollment indicating whether the user has TOTP or a passkey enabled.
 
-### Cách giảm enumeration
+### How to reduce enumeration
 
-- Dùng thông báo công khai nhất quán cho các trường hợp credential không hợp lệ.
-- Giữ response shape và status ổn định khi phù hợp với API contract.
-- Tránh nhánh xử lý có thời gian chênh lệch lớn; dùng password verify path tương đương khi account không tồn tại nếu phù hợp.
-- Rate limit login, recovery, OTP send và account lookup.
-- Không trả danh sách phương thức MFA hoặc recovery đã đăng ký trước khi user chứng minh quyền kiểm soát account.
-- Không xác nhận account tồn tại trong form reset password; gửi thông báo tới kênh đã đăng ký.
-- Theo dõi pattern enumeration theo IP, device, network và account identifier.
+- Use consistent public messages for invalid credential cases.
+- Keep response shape and status stable where consistent with the API contract.
+- Avoid code paths with large timing disparities; run an equivalent password verification path when an account does not exist if appropriate.
+- Rate limit login, recovery, OTP sending, and account lookup.
+- Do not return the list of enrolled MFA or recovery methods before the user proves control of the account.
+- Do not confirm account existence in password reset forms; send notifications to the registered channel.
+- Monitor enumeration patterns by IP, device, network, and account identifier.
 
-Không cần làm mọi response giống hệt nhau trong mọi ngữ cảnh. Sau khi người dùng đã xác thực hoặc hoàn tất proof-of-control phù hợp, hệ thống có thể cung cấp hướng dẫn cụ thể hơn. Mục tiêu là không cho người chưa được xác thực dùng endpoint công khai để lập danh sách tài khoản.
+Every response does not need to be identical in every context. Once the user has authenticated or completed appropriate proof-of-control, the system can provide more specific guidance. The goal is to prevent unauthenticated callers from using public endpoints to compile a list of accounts.
 
-## 5. Thông báo lỗi password và recovery
+## 5. Password and recovery error messages
 
-Thông báo login nên giúp người dùng biết phải làm gì mà không tiết lộ password có đúng một phần, account có tồn tại hay trạng thái nội bộ.
+Login messages should tell the user what to do next without revealing whether a password is partially correct, whether an account exists, or internal state.
 
-### Mẫu thông báo phù hợp
+### Appropriate message examples
 
-- “Thông tin đăng nhập không hợp lệ. Hãy kiểm tra và thử lại.”
-- “Bạn chưa thể đăng nhập lúc này. Hãy thử lại sau hoặc dùng kênh hỗ trợ chính thức.”
-- “Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.”
-- “Không thể hoàn tất xác minh bổ sung. Hãy thử phương thức khác đã đăng ký.”
-- “Nếu địa chỉ này có tài khoản, hướng dẫn khôi phục sẽ được gửi tới kênh đã đăng ký.”
+- "Invalid sign-in credentials. Please check and try again."
+- "You cannot sign in right now. Please try again later or use official support channels."
+- "Your session has expired. Please sign in again."
+- "Unable to complete additional verification. Try another registered method."
+- "If an account exists for this address, recovery instructions will be sent to the registered channel."
 
-### Tránh thông báo
+### Messages to avoid
 
-- “Email này không tồn tại.”
-- “Tài khoản của bạn là administrator nhưng đã bị khóa.”
-- “Mật khẩu sai ở ký tự thứ sáu.”
-- “OTP của bạn gần đúng.”
-- “Tài khoản có bật SMS MFA nhưng không có passkey.”
-- “User ID 48392 không có trong database.”
+- "This email does not exist."
+- "Your account is an administrator, but it has been locked."
+- "The password is wrong at the sixth character."
+- "Your OTP is close."
+- "The account has SMS MFA enabled but no passkey."
+- "User ID 48392 is not in the database."
 
-### Hỗ trợ người dùng khi bị hạn chế
+### Helping restricted users
 
-Nếu account bị khóa tạm thời hoặc cần hỗ trợ, có thể đưa liên kết tới trang help chính thức và mã tham chiếu sự cố. Mã tham chiếu không được chứa account ID, token hoặc reason code nhạy cảm. Không yêu cầu người dùng gửi password, OTP hoặc recovery code cho helpdesk.
+If an account is temporarily locked or needs assistance, you can include a link to the official help page and an incident reference code. The reference code must not contain an account ID, token, or sensitive reason code. Do not ask users to send passwords, OTPs, or recovery codes to the helpdesk.
 
-## 6. HTTP status và API error contract
+## 6. HTTP status and API error contracts
 
-API cần status code đúng nghĩa để client xử lý nhất quán. Status code không nên tiết lộ nhiều trạng thái nội bộ hơn mức cần thiết.
+APIs need semantically accurate status codes so clients can handle errors consistently. Status codes should not reveal more internal state than necessary.
 
-| HTTP status | Ý nghĩa thường dùng | Ví dụ |
+| HTTP status | Common meaning | Example |
 |---|---|---|
-| 400 Bad Request | Request sai cú pháp hoặc thiếu trường bắt buộc | Body không hợp lệ |
-| 401 Unauthorized | Thiếu hoặc credential không hợp lệ | Bearer token không hợp lệ |
-| 403 Forbidden | Đã xác thực nhưng không được phép | Thiếu permission |
-| 404 Not Found | Resource không tồn tại hoặc được che theo policy | Resource được ẩn để tránh enumeration |
-| 409 Conflict | Trạng thái nghiệp vụ xung đột | Challenge đã được dùng |
-| 429 Too Many Requests | Bị rate limit | Thử OTP quá nhiều |
-| 500 Internal Server Error | Lỗi nội bộ ngoài dự kiến | Bug xử lý |
-| 502/503/504 | Gateway hoặc dependency không thể phục vụ | IdP unavailable, upstream timeout |
+| 400 Bad Request | Malformed request or missing required fields | Invalid request body |
+| 401 Unauthorized | Missing or invalid credentials | Invalid bearer token |
+| 403 Forbidden | Authenticated but not permitted | Missing permission |
+| 404 Not Found | Resource does not exist or is hidden by policy | Resource hidden to prevent enumeration |
+| 409 Conflict | Conflicting business state | Challenge already used |
+| 429 Too Many Requests | Rate limited | Too many OTP attempts |
+| 500 Internal Server Error | Unexpected internal error | Processing bug |
+| 502/503/504 | Gateway or dependency cannot serve request | IdP unavailable, upstream timeout |
 
-### 401 và WWW-Authenticate
+### 401 and WWW-Authenticate
 
-Với HTTP authentication, 401 thường đi kèm WWW-Authenticate challenge theo scheme được hỗ trợ. Với Bearer token, API có thể trả challenge phù hợp và error code chuẩn hóa. Không đưa token, claim nhạy cảm hoặc chi tiết xác minh chữ ký vào response.
+For HTTP authentication, 401 typically includes a `WWW-Authenticate` challenge matching the supported scheme. For bearer tokens, the API can return an appropriate challenge and standardized error code. Do not include tokens, sensitive claims, or signature verification details in the response.
 
-### 403 không phải lỗi password
+### 403 is not a password error
 
-Nếu token hợp lệ nhưng user không có permission, trả authorization denial theo API contract. Không yêu cầu người dùng nhập lại password liên tục để giải quyết quyền thiếu. Với hành động có thể step-up, response có thể hướng client vào một flow xác thực bổ sung đã được thiết kế.
+If a token is valid but the user lacks permission, return an authorization denial per the API contract. Do not repeatedly prompt the user to re-enter their password to resolve missing permissions. For actions that support step-up authentication, the response can direct the client into a designed additional verification flow.
 
-### 429 và Retry-After
+### 429 and Retry-After
 
-Khi rate limit, có thể cung cấp Retry-After hoặc thông tin retry an toàn. Không trả số lần thử còn lại nếu thông tin đó giúp attacker tối ưu brute force. Client nên áp dụng backoff và không tự động retry dồn dập.
+When rate limiting, you may provide `Retry-After` or safe retry guidance. Do not return the remaining number of attempts if that helps an attacker optimize brute-force attacks. Clients should apply backoff rather than aggressively auto-retrying.
 
-## 7. Error response có cấu trúc
+## 7. Structured error responses
 
-Response có cấu trúc giúp client xử lý nhất quán và tránh phải phân tích chuỗi thông báo tự do.
+Structured responses help clients handle errors consistently and avoid parsing free-form error strings.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
   "type": "https://api.example.test/problems/authentication-failed",
   "title": "Authentication failed",
   "status": 401,
-  "detail": "Thông tin xác thực không hợp lệ hoặc đã hết hạn.",
+  "detail": "Invalid or expired credentials.",
   "instance": "/requests/req-7f31",
   "code": "AUTH_CREDENTIAL_REJECTED"
 }
 ~~~
 
-Đây là ví dụ minh họa theo phong cách Problem Details. Các trường public phải được chọn cẩn thận:
+This is an illustrative example following the Problem Details style. Public fields must be chosen carefully:
 
-- type: URI định danh loại lỗi, không phải đường dẫn tới stack trace.
-- title: tiêu đề ngắn, không chứa secret.
-- status: HTTP status tương ứng.
-- detail: thông báo an toàn, không chứa nguyên nhân nhạy cảm.
-- instance: mã tham chiếu request không tiết lộ định danh cá nhân.
-- code: mã ổn định để client xử lý, không mã hóa trạng thái account nhạy cảm.
+- `type`: URI identifying the error type, not a path to a stack trace.
+- `title`: short title containing no secrets.
+- `status`: corresponding HTTP status.
+- `detail`: safe message containing no sensitive root causes.
+- `instance`: request reference ID that does not disclose personal identifiers.
+- `code`: stable code for client handling that does not encode sensitive account state.
 
-Không trả exception message nguyên bản, SQL error, tên bảng, đường dẫn file, hostname nội bộ, key ID bí mật hoặc stack trace. Client không nên phụ thuộc vào detail để điều khiển logic; hãy dùng status và code đã tài liệu hóa.
+Never return raw exception messages, SQL errors, table names, file paths, internal hostnames, secret key IDs, or stack traces. Clients should not depend on `detail` text for control flow; use documented `status` and `code` values.
 
-## 8. Lỗi MFA, passkey và step-up
+## 8. MFA, passkey, and step-up errors
 
-MFA có nhiều trạng thái khác nhau: chưa bắt đầu challenge, challenge hết hạn, code sai, push bị từ chối, authenticator không khả dụng hoặc yếu tố bị thu hồi. Thông báo cần giúp người dùng tiếp tục mà không tiết lộ phương thức đã đăng ký của một account chưa được xác minh.
+MFA involves multiple states: challenge not started, challenge expired, incorrect code, rejected push, unavailable authenticator, or revoked factor. Messages must help the user proceed without revealing the registered methods of an unverified account.
 
 ### TOTP
 
-- Không cho biết mã sai ở vị trí nào.
-- Không tiết lộ seed hoặc secret trong response/log.
-- Giới hạn số lần thử và tốc độ gửi lại challenge.
-- Nếu clock skew có thể là nguyên nhân, hướng dẫn kiểm tra thời gian tự động sau khi user đã chứng minh account.
-- Không mở rộng cửa sổ TOTP vô hạn chỉ để giảm support ticket.
+- Do not indicate which digit of the code was wrong.
+- Do not expose seeds or secrets in responses or logs.
+- Limit attempt counts and challenge resend rates.
+- If clock skew may be the cause, guide the user to check automatic time settings after they have proven account ownership.
+- Do not widen the TOTP acceptance window indefinitely just to reduce support tickets.
 
 ### Push MFA
 
-- Không tiết lộ liệu account khác có push MFA hay không.
-- Prompt không do người dùng khởi tạo phải có thể bị từ chối và báo cáo.
-- Khi bị rate limit, response không được khuyến khích user approve một prompt cũ.
-- Ghi nhận số prompt, kết quả và context cần thiết; không lưu secret.
+- Do not reveal whether another account has push MFA enabled.
+- Prompts not initiated by the user must be rejectable and reportable.
+- When rate limited, responses must not encourage the user to approve an old prompt.
+- Record prompt counts, outcomes, and necessary context; do not store secrets.
 
 ### Passkey/WebAuthn
 
-- Không trả chi tiết credential ID hoặc danh sách passkey của account chưa xác minh.
-- Phân biệt lỗi challenge, origin/RP ID, user verification và credential state trong log nội bộ.
-- Public response nên hướng người dùng thử lại hoặc dùng phương thức recovery đã đăng ký.
-- Không coi mọi lỗi WebAuthn là password failure.
+- Do not return credential IDs or passkey lists for an unverified account.
+- Distinguish challenge, origin/RP ID, user verification, and credential state errors in internal logs.
+- Public responses should guide the user to retry or use a registered recovery method.
+- Do not treat every WebAuthn error as a password failure.
 
 ### Step-up
 
-Nếu action cần step-up, response nên cho biết cần hoàn tất xác minh bổ sung qua flow chính thức. Challenge phải gắn với session, action, resource và thời hạn; không chấp nhận challenge cũ hoặc dùng cho hành động khác.
+If an action requires step-up authentication, the response should state that additional verification must be completed through the official flow. The challenge must be bound to the session, action, resource, and expiration; never accept stale challenges or challenges issued for a different action.
 
-## 9. Lỗi token, session và federation
+## 9. Token, session, and federation errors
 
-Các lỗi credential có thể gồm:
+Credential errors may include:
 
-- Token malformed hoặc chữ ký không hợp lệ.
-- Issuer không được tin cậy.
-- Audience không khớp resource server.
-- Token chưa đến thời điểm nbf hoặc đã qua exp.
-- Token bị revoke hoặc introspection không xác minh được.
-- Session hết idle/absolute timeout.
-- Session bị rotate/revoke sau recovery hoặc risk event.
-- OIDC state/nonce không khớp.
-- Authorization code đã dùng hoặc hết hạn.
-- Federation metadata/JWKS không khả dụng hoặc key rotation đang diễn ra.
+- Malformed token or invalid signature.
+- Untrusted issuer.
+- Audience mismatch with the resource server.
+- Token used before `nbf` or after `exp`.
+- Revoked token or failed introspection verification.
+- Session idle or absolute timeout expired.
+- Session rotated or revoked following recovery or a risk event.
+- OIDC `state`/`nonce` mismatch.
+- Authorization code already consumed or expired.
+- Federation metadata/JWKS unavailable or key rotation in progress.
 
-### Public response và internal reason
+### Public response vs. internal reason
 
-Với request từ người dùng cuối, token không hợp lệ thường có thể được phản hồi bằng yêu cầu đăng nhập lại. Với service-to-service, log cần reason code để phân biệt audience mismatch, issuer mismatch, signature failure hoặc dependency outage. Không cần gửi toàn bộ lý do xác minh cho caller không đáng tin.
+For end-user requests, an invalid token can usually be answered by prompting the user to sign in again. For service-to-service calls, logs need reason codes to distinguish audience mismatch, issuer mismatch, signature failure, or dependency outage. You do not need to send full verification reasons to untrusted callers.
 
 ### Dependency failure
 
-Nếu introspection endpoint, JWKS endpoint hoặc IdP timeout, hệ thống cần quyết định theo policy rõ:
+If the introspection endpoint, JWKS endpoint, or IdP times out, the system must decide according to a clear policy:
 
-- Không mặc định token hợp lệ khi không thể xác minh.
-- Có thể dùng key cache đã xác minh trong giới hạn an toàn nếu protocol và policy cho phép.
-- Cảnh báo khi key cache quá cũ hoặc không thể refresh.
-- Trả 503/504 hoặc lỗi tạm thời phù hợp thay vì báo password sai.
-- Không cho client retry vô hạn; dùng backoff và Retry-After khi thích hợp.
+- Do not assume a token is valid when it cannot be verified.
+- Verified cached keys may be used within safe limits if permitted by protocol and policy.
+- Alert when the key cache becomes stale or cannot refresh.
+- Return 503/504 or an appropriate temporary error instead of reporting an invalid password.
+- Do not let clients retry infinitely; apply backoff and `Retry-After` where appropriate.
 
-## 10. Lỗi và quyền riêng tư trong log
+## 10. Errors and privacy in logs
 
-Log xác thực rất hữu ích để phát hiện brute force, credential stuffing, MFA fatigue và account takeover. Nhưng log cũng có thể trở thành nơi tập trung nhiều dữ liệu nhạy cảm.
+Authentication logs are valuable for detecting brute force, credential stuffing, MFA fatigue, and account takeover. However, logs can also become a central store of sensitive data.
 
-### Tuyệt đối không ghi trực tiếp
+### Never log directly
 
-- Password hoặc password confirmation.
-- OTP, TOTP seed, recovery code và backup code.
-- Access token, refresh token, ID token hoặc authorization code.
-- Session cookie, session ID thô và bearer credential.
-- Private key, API secret, client secret hoặc signing secret.
-- Toàn bộ request body của login/recovery nếu có chứa credential.
-- URL query chứa token hoặc thông tin khôi phục.
+- Passwords or password confirmations.
+- OTPs, TOTP seeds, recovery codes, and backup codes.
+- Access tokens, refresh tokens, ID tokens, or authorization codes.
+- Session cookies, raw session IDs, and bearer credentials.
+- Private keys, API secrets, client secrets, or signing secrets.
+- Full login/recovery request bodies if they contain credentials.
+- URL query strings containing tokens or recovery information.
 
-### Có thể ghi khi có mục đích và kiểm soát
+### May be logged with purpose and controls
 
-- Event type và result.
-- Timestamp UTC và service/node ID.
-- Request/correlation ID ngẫu nhiên.
-- Principal reference đã pseudonymize hoặc internal ID được bảo vệ.
-- Authentication method ở mức cần thiết.
-- Reason code không chứa secret.
-- Risk signal tối thiểu cần cho phát hiện abuse.
-- Source network information khi có cơ sở, thời hạn và kiểm soát phù hợp.
+- Event type and result.
+- UTC timestamp and service/node ID.
+- Random request/correlation ID.
+- Pseudonymized principal reference or protected internal ID.
+- Authentication method at the necessary level of detail.
+- Secret-free reason code.
+- Minimal risk signals needed for abuse detection.
+- Source network information when justified, time-bounded, and properly controlled.
 
-Không phải mọi trường đều cần được ghi trong mọi sự kiện. Hãy dùng allowlist field và purpose limitation thay vì log toàn bộ request rồi cố xóa secret sau.
+Not every field needs to be logged for every event. Use field allowlisting and purpose limitation rather than logging entire requests and trying to scrub secrets afterward.
 
-## 11. Pseudonymization và dữ liệu nhận diện
+## 11. Pseudonymization and identifying data
 
-Địa chỉ IP, email, số điện thoại, device identifier, user agent, geolocation và authentication history có thể là dữ liệu cá nhân hoặc dữ liệu nhạy cảm theo ngữ cảnh.
+IP addresses, emails, phone numbers, device identifiers, user agents, geolocation, and authentication history can constitute personal data or contextually sensitive data.
 
-### Giảm khả năng nhận diện
+### Reducing identifiability
 
-- Dùng internal principal ID thay cho email trong log thông thường.
-- Dùng HMAC với key được bảo vệ để tạo identifier ổn định cho correlation khi cần.
-- Tránh hash email đơn giản vì attacker có thể đoán và tra ngược qua dictionary.
-- Rút gọn hoặc loại bỏ IP khi không cần độ chính xác đầy đủ.
-- Không thu thập browser fingerprint nếu không có mục đích, căn cứ và đánh giá rủi ro phù hợp.
-- Không gắn dữ liệu xác thực với analytics quảng cáo hoặc tracking bên thứ ba.
+- Use an internal principal ID instead of email in routine logs.
+- Use HMAC with a protected key to create a stable identifier for correlation when needed.
+- Avoid plain email hashes because attackers can guess and reverse them via dictionaries.
+- Truncate or omit IP addresses when full precision is unnecessary.
+- Do not collect browser fingerprints without a clear purpose, legal/policy basis, and risk assessment.
+- Do not link authentication data with advertising analytics or third-party tracking.
 
-Pseudonymization không đồng nghĩa anonymization. Nếu tổ chức còn có thể liên kết identifier trở lại một người bằng key hoặc bảng mapping, dữ liệu vẫn cần được bảo vệ như dữ liệu có thể nhận diện.
+Pseudonymization is not anonymization. If the organization can still link an identifier back to a person using a key or mapping table, the data must still be protected as identifiable data.
 
-## 12. Data minimization và purpose limitation
+## 12. Data minimization and purpose limitation
 
-Chỉ thu thập và xử lý dữ liệu cần thiết cho mục đích xác thực, bảo vệ tài khoản, audit hoặc vận hành đã xác định.
+Collect and process only the data necessary for defined authentication, account protection, audit, or operational purposes.
 
-Trước khi thêm một trường vào log hoặc telemetry, hãy trả lời:
+Before adding a field to logs or telemetry, answer:
 
-1. Trường này phục vụ mục đích cụ thể nào?
-2. Có cách ít xâm phạm hơn để đạt mục đích không?
-3. Ai cần truy cập và trong bao lâu?
-4. Có thể pseudonymize, aggregate hoặc giảm độ chi tiết không?
-5. Nếu dữ liệu bị lộ, hậu quả với người dùng là gì?
-6. Có thể xóa dữ liệu khi hết mục đích không?
+1. What specific purpose does this field serve?
+2. Is there a less intrusive way to achieve that purpose?
+3. Who needs access and for how long?
+4. Can it be pseudonymized, aggregated, or reduced in granularity?
+5. If the data is exposed, what is the impact on the user?
+6. Can the data be deleted once its purpose expires?
 
-Ví dụ, để đếm số lần login thất bại, hệ thống có thể dùng counter theo account reference đã bảo vệ và cửa sổ thời gian, thay vì lưu password, full request body và mọi header của browser.
+For example, to count failed login attempts, the system can maintain a counter keyed by a protected account reference and time window rather than storing passwords, full request bodies, and every browser header.
 
-## 13. Retention và kiểm soát truy cập log
+## 13. Retention and log access control
 
-Không có một thời hạn lưu log phù hợp cho mọi tổ chức. Retention cần dựa trên mục đích bảo mật, nghĩa vụ pháp lý, yêu cầu điều tra và nguyên tắc giảm dữ liệu.
+There is no single log retention period suitable for every organization. Retention must be based on security purpose, legal obligations, investigative needs, and data minimization principles.
 
-### Thiết kế retention
+### Designing retention
 
-- Phân loại authentication event, security audit, application diagnostic và analytics.
-- Xác định retention cho từng loại thay vì giữ tất cả vô thời hạn.
-- Xóa hoặc aggregate dữ liệu khi hết mục đích.
-- Giữ legal hold chỉ khi có căn cứ và người chịu trách nhiệm.
-- Kiểm soát bản sao trong backup, data lake, SIEM và hệ thống ticket.
-- Kiểm tra vòng đời dữ liệu khi đổi nhà cung cấp logging.
+- Classify authentication events, security audits, application diagnostics, and analytics.
+- Define retention per category instead of keeping everything indefinitely.
+- Delete or aggregate data once its purpose ends.
+- Maintain legal holds only when justified and with an assigned owner.
+- Control copies in backups, data lakes, SIEMs, and ticketing systems.
+- Audit data lifecycles when switching logging providers.
 
 ### Access control
 
-- Chỉ đội và vai trò cần thiết được xem log xác thực chi tiết.
-- Dùng RBAC/ABAC, MFA và audit cho truy cập log.
-- Tách quyền quản trị hệ thống log khỏi quyền chỉnh sửa ứng dụng phát log.
-- Phát hiện truy vấn hàng loạt hoặc truy cập bất thường.
-- Mask dữ liệu cá nhân trong dashboard mặc định.
-- Có quy trình phê duyệt khi cần mở dữ liệu chi tiết phục vụ điều tra.
+- Only required teams and roles should view detailed authentication logs.
+- Enforce RBAC/ABAC, MFA, and auditing for log access.
+- Separate log system administration privileges from privileges to modify log-emitting applications.
+- Detect bulk queries or anomalous access patterns.
+- Mask personal data in default dashboards.
+- Require an approval workflow when unmasked details must be accessed for an investigation.
 
-Log có thể chứa bằng chứng về hành vi người dùng và hoạt động nội bộ. Không xem log là dữ liệu vô hại chỉ vì nó được tạo tự động.
+Logs can contain evidence of user behavior and internal operations. Never treat logs as harmless simply because they are machine-generated.
 
-## 14. Audit log và diagnostic log
+## 14. Audit logs vs. diagnostic logs
 
-Hai loại log có mục đích khác nhau:
+These two log types serve different purposes:
 
-| Loại | Mục đích | Ví dụ |
+| Type | Purpose | Examples |
 |---|---|---|
-| Security audit | Ghi lại sự kiện quan trọng, nguồn và kết quả | Login success, MFA factor added, recovery completed |
-| Diagnostic log | Hỗ trợ tìm lỗi và vận hành | IdP timeout, session store latency |
-| Metrics | Đếm/tổng hợp trạng thái | Login failure rate, MFA rejection count |
-| Trace | Liên kết request qua nhiều service | Gateway đến authentication service |
+| Security audit | Record significant events, source, and outcome | Login success, MFA factor added, recovery completed |
+| Diagnostic log | Support troubleshooting and operations | IdP timeout, session store latency |
+| Metrics | Count/aggregate states | Login failure rate, MFA rejection count |
+| Trace | Correlate requests across services | Gateway to authentication service |
 
-Audit cần tính toàn vẹn, khả năng truy vết và quyền truy cập nghiêm ngặt. Diagnostic log cần giới hạn dữ liệu và tránh ghi payload nhạy cảm. Metrics nên dùng nhãn có cardinality hợp lý và không đưa email/token vào label. Trace không được mang bearer credential trong baggage hoặc span attributes.
+Audits require integrity, traceability, and strict access control. Diagnostic logs require data limits and must avoid recording sensitive payloads. Metrics should use labels with bounded cardinality and never place emails or tokens into labels. Traces must never carry bearer credentials in baggage or span attributes.
 
-### Ví dụ audit event an toàn
+### Safe audit event example
 
 ~~~json
 {
@@ -346,98 +346,98 @@ Audit cần tính toàn vẹn, khả năng truy vết và quyền truy cập ngh
 }
 ~~~
 
-Ví dụ này không chứa password, token, session cookie, private key hoặc raw authenticator response. Nếu cần điều tra sâu, hệ thống có thể dùng quy trình được phê duyệt để tra principal reference trong kho dữ liệu có kiểm soát.
+This example contains no passwords, tokens, session cookies, private keys, or raw authenticator responses. If deep investigation is required, the system can use an approved workflow to resolve the principal reference in a controlled datastore.
 
-## 15. Error handling không được tạo side channel
+## 15. Error handling must not create side channels
 
-Attacker có thể quan sát nhiều hơn nội dung thông báo:
+An attacker can observe more than just message content:
 
 - HTTP status.
 - Response length.
 - Timing.
 - Redirect destination.
-- Cookie được set hay không.
-- Số lần gửi email/OTP.
-- Khác biệt trong retry behavior.
-- Kích thước và cấu trúc response.
+- Whether a cookie is set.
+- Number of emails/OTPs sent.
+- Differences in retry behavior.
+- Response size and structure.
 
-Các khác biệt này có thể tiết lộ account tồn tại, MFA method, trạng thái khóa hoặc loại credential.
+These differences can disclose account existence, MFA methods, lock state, or credential type.
 
-### Giảm side channel
+### Reducing side channels
 
-- Chuẩn hóa public response cho các trường hợp cần chống enumeration.
-- Dùng redirect và cookie behavior nhất quán.
-- Rate limit và abuse detection ở nhiều lớp.
-- Không cung cấp endpoint tra cứu account/method công khai.
-- Giảm chênh lệch timing có thể đo lường được.
-- Không gửi email/OTP cho mỗi lần request vô hạn; áp dụng cooldown.
-- Không tiết lộ trạng thái account trong URL hoặc referrer.
+- Normalize public responses where anti-enumeration is required.
+- Use consistent redirect and cookie behavior.
+- Apply rate limiting and abuse detection across multiple layers.
+- Do not expose public account/method lookup endpoints.
+- Reduce measurable timing disparities.
+- Do not send emails/OTPs unboundedly on every request; enforce cooldowns.
+- Do not expose account state in URLs or referrers.
 
-Không cần làm hệ thống hoàn toàn không thể phân biệt về thời gian ở mọi trường hợp. Ưu tiên loại bỏ khác biệt rõ, lặp lại được và có thể khai thác; đo kiểm ở môi trường thực tế.
+The system does not need to be completely indistinguishable in timing in every single case. Prioritize eliminating clear, repeatable, and exploitable disparities, and benchmark in realistic environments.
 
-## 16. Lỗi từ hệ thống phụ thuộc và fail-safe
+## 16. Dependency failures and fail-safe design
 
-Authentication thường phụ thuộc IdP, database, directory, MFA provider, HSM/KMS, session store, NTP và dịch vụ gửi thông báo.
+Authentication typically depends on IdPs, databases, directories, MFA providers, HSM/KMS, session stores, NTP, and notification services.
 
-### Khi dependency lỗi
+### When a dependency fails
 
-- **IdP unavailable:** không xác minh danh tính mới; hiển thị lỗi tạm thời.
-- **JWKS refresh failure:** dùng key cache đã xác minh trong giới hạn policy; không tin key mới không xác thực.
-- **Session store unavailable:** không tạo session mặc định hoặc bypass kiểm tra session.
-- **MFA provider unavailable:** không tự bỏ qua MFA; cung cấp phương án dự phòng đã được phê duyệt.
-- **Directory unavailable:** không suy ra membership hoặc role từ dữ liệu thiếu.
-- **KMS/HSM unavailable:** không dùng secret dự phòng không được quản lý.
-- **Time service unhealthy:** không nới leeway tùy tiện hoặc bỏ kiểm tra expiry.
-- **Notification provider unavailable:** ghi nhận và retry có giới hạn; không lộ recovery token trong log.
+- **IdP unavailable:** do not verify new identities; display a temporary error.
+- **JWKS refresh failure:** use verified cached keys within policy limits; do not trust unverified new keys.
+- **Session store unavailable:** do not create default sessions or bypass session checks.
+- **MFA provider unavailable:** do not silently skip MFA; provide an approved fallback option.
+- **Directory unavailable:** do not infer memberships or roles from missing data.
+- **KMS/HSM unavailable:** do not fall back to unmanaged backup secrets.
+- **Time service unhealthy:** do not arbitrarily widen leeway or disable expiry checks.
+- **Notification provider unavailable:** log and retry within limits; do not leak recovery tokens in logs.
 
-### Retry và circuit breaker
+### Retries and circuit breakers
 
-Retry cần có exponential backoff, jitter, deadline và giới hạn số lần. Retry dồn dập có thể làm IdP hoặc MFA provider quá tải hơn. Circuit breaker và bulkhead giúp giới hạn lỗi lan truyền, nhưng không được biến trạng thái dependency lỗi thành xác thực thành công.
+Retries must use exponential backoff, jitter, deadlines, and attempt limits. Aggressive retries can further overload an IdP or MFA provider. Circuit breakers and bulkheads help contain cascading failures, but must never turn a failed dependency state into successful authentication.
 
-Nếu có break-glass, đó phải là quy trình riêng có danh tính cá nhân, phạm vi hẹp, phê duyệt, thời hạn, audit và review sau sử dụng. Không tạo tài khoản dùng chung không kiểm soát để thay thế IdP.
+If a break-glass mechanism exists, it must be a dedicated procedure tied to an individual identity, narrow scope, approval, time limit, audit trail, and post-use review. Never create unmanaged shared accounts to replace an IdP.
 
-## 17. Phát hiện abuse qua authentication error
+## 17. Detecting abuse through authentication errors
 
-Lỗi xác thực có thể là tín hiệu cho các hành vi:
+Authentication errors can serve as signals for:
 
-- Credential stuffing: thử credential bị rò rỉ trên nhiều tài khoản.
-- Password spraying: thử một số password phổ biến trên nhiều account.
-- Brute force: thử nhiều password cho một account.
-- MFA fatigue: tạo nhiều push request để ép người dùng chấp thuận.
-- OTP brute force: thử nhiều mã ngắn trong một cửa sổ.
-- Token replay: dùng lại token hoặc signed request bị đánh cắp.
-- Account recovery abuse: gửi nhiều reset request hoặc chiếm kênh recovery.
-- Enumeration: dò account, email, MFA method hoặc trạng thái khóa.
+- Credential stuffing: testing leaked credentials across many accounts.
+- Password spraying: testing a few common passwords across many accounts.
+- Brute force: trying many passwords against a single account.
+- MFA fatigue: flooding push requests to pressure a user into approving.
+- OTP brute force: guessing many short codes within a window.
+- Token replay: reusing stolen tokens or signed requests.
+- Account recovery abuse: sending repeated reset requests or hijacking recovery channels.
+- Enumeration: probing accounts, emails, MFA methods, or lock states.
 
-### Tín hiệu cần theo dõi
+### Signals to monitor
 
-- Tỷ lệ failure theo account reference, IP/network và device/risk signal.
-- Số account bị thử từ cùng nguồn.
-- Số nguồn thử một account trong thời gian ngắn.
-- MFA prompt được gửi và bị deny.
-- OTP resend và verify failure.
-- Login success bất thường sau chuỗi failure.
-- Thay đổi recovery method hoặc passkey ngay sau login rủi ro.
-- Token validation failure theo issuer/audience/time reason.
+- Failure rate by account reference, IP/network, and device/risk signal.
+- Number of accounts targeted from the same source.
+- Number of sources targeting one account within a short window.
+- MFA prompts sent and denied.
+- OTP resends and verification failures.
+- Unusual login success following a burst of failures.
+- Recovery method or passkey changes immediately after a risky login.
+- Token validation failures broken down by issuer/audience/time reason.
 
-Không dùng một tín hiệu đơn lẻ để tự động khóa tài khoản vĩnh viễn. Kết hợp risk, rate limit, step-up, notification và quy trình review để tránh false positive và denial of service do attacker cố ý gây ra.
+Do not rely on a single signal to permanently auto-lock accounts. Combine risk scoring, rate limiting, step-up verification, notifications, and review workflows to avoid false positives and attacker-induced denial of service.
 
-## 18. Ví dụ xử lý lỗi đăng nhập
+## 18. Login error handling example
 
-**Bối cảnh:** Một người dùng gửi POST login. Password không đúng hoặc tài khoản không tồn tại. Hệ thống có thể xác định nội bộ hai trường hợp khác nhau, nhưng public response phải giảm account enumeration.
+**Context:** A user submits a POST login request. Either the password is wrong or the account does not exist. Internally, the system can distinguish the two cases, but the public response must mitigate account enumeration.
 
-### Luồng xử lý
+### Processing flow
 
-1. Kiểm tra request format, CSRF và rate limit.
-2. Chuẩn hóa identifier theo chính sách.
-3. Tìm account; nếu không có, chạy đường xử lý tương đương phù hợp để giảm timing difference.
-4. Nếu có account, verify password bằng password hashing library.
-5. Nếu credential không hợp lệ, tăng counter/risk signal và trả thông báo chung.
-6. Ghi reason code nội bộ cùng request ID, không ghi password hoặc body.
-7. Nếu vượt ngưỡng, áp dụng delay/challenge hoặc hạn chế tạm thời theo policy.
-8. Nếu user yêu cầu recovery, phản hồi chung và gửi thông tin tới kênh đã đăng ký nếu phù hợp.
+1. Validate request format, CSRF, and rate limits.
+2. Normalize the identifier according to policy.
+3. Look up the account; if missing, execute an appropriate equivalent path to reduce timing differences.
+4. If the account exists, verify the password using the password hashing library.
+5. If credentials are invalid, increment counters/risk signals and return a generic message.
+6. Log the internal reason code along with the request ID, without logging the password or body.
+7. If thresholds are exceeded, apply delay/challenge or temporary restriction per policy.
+8. If the user requests recovery, return a generic response and send instructions to the registered channel if applicable.
 
-### Ví dụ response
+### Example response
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -450,13 +450,13 @@ Cache-Control: no-store
   "type": "https://api.example.test/problems/authentication-failed",
   "title": "Authentication failed",
   "status": 401,
-  "detail": "Thông tin đăng nhập không hợp lệ. Hãy thử lại hoặc dùng quy trình khôi phục chính thức.",
+  "detail": "Invalid sign-in credentials. Please try again or use the official recovery process.",
   "instance": "/requests/req-7f31",
   "code": "AUTH_CREDENTIAL_REJECTED"
 }
 ~~~
 
-### Ví dụ event nội bộ
+### Example internal event
 
 ~~~json
 {
@@ -469,74 +469,74 @@ Cache-Control: no-store
 }
 ~~~
 
-Không ghi identifier thô nếu không cần; nếu vận hành cần tìm account, dùng kho mapping riêng với quyền truy cập và audit. Không ghi password, password hash, OTP, cookie hoặc token.
+Do not log raw identifiers if unnecessary; if operations must look up an account, use a separate mapping store with access control and auditing. Never log passwords, password hashes, OTPs, cookies, or tokens.
 
-## 19. Kiểm thử authentication error và privacy
+## 19. Testing authentication errors and privacy
 
-Kiểm thử trong môi trường được phép với account, token và secret giả lập:
+Test in an authorized environment with synthetic accounts, tokens, and secrets:
 
-| Trường hợp | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Account tồn tại, password sai | Public response không tiết lộ account state |
-| Account không tồn tại | Response tương đương về nội dung và shape |
-| Hai trường hợp login trên | Timing không có chênh lệch rõ, lặp lại được |
-| Account bị khóa | Không tiết lộ trạng thái cho unauthenticated caller |
-| Password đúng nhưng MFA chưa xong | Chỉ trả challenge giới hạn, không cấp full session |
-| MFA code sai | Không tiết lộ vị trí sai hoặc secret |
-| Token hết hạn | Client được yêu cầu xác thực lại theo contract |
-| Token sai audience/signature | Bị từ chối; reason chi tiết chỉ ở log nội bộ |
-| Token hợp lệ nhưng thiếu permission | Authorization denial, không báo password sai |
-| IdP timeout | Lỗi tạm thời, không biến thành invalid credential |
-| Session store lỗi | Không fail-open hoặc tạo session không xác minh |
-| Rate limit bị kích hoạt | 429/Retry-After theo policy, không lộ account threshold |
-| Recovery account không tồn tại | Public response không xác nhận account |
-| OTP send bị lặp | Cooldown/rate limit, không gửi vô hạn |
-| Error response có stack trace | Không xuất hiện thông tin nội bộ |
-| Response có SQL/database detail | Không lộ schema hoặc dữ liệu backend |
-| Authorization header vào log | Redaction loại bỏ giá trị |
-| Password/OTP/recovery code vào log | Secret scanning/test xác nhận không được lưu |
-| Token/session ID trong trace | Không xuất hiện trong baggage/span |
-| Email/IP/device identifier trong metrics label | Không có dữ liệu cá nhân thô |
-| Log viewer không đủ quyền | Truy cập bị từ chối và có audit |
-| Retention hết hạn | Dữ liệu được xóa/aggregate theo policy |
-| Break-glass được sử dụng | Có actor, approval, expiry và review |
-| Authentication dependency outage | Fail-safe và có alert |
+| Existing account, wrong password | Public response does not reveal account state |
+| Non-existent account | Equivalent response in content and shape |
+| Both login cases above | No clear, repeatable timing difference |
+| Locked account | Status not disclosed to unauthenticated callers |
+| Correct password, MFA incomplete | Only limited challenge returned; no full session issued |
+| Wrong MFA code | Does not reveal wrong position or secret |
+| Expired token | Client prompted to re-authenticate per contract |
+| Wrong audience/signature on token | Rejected; detailed reason kept in internal logs only |
+| Valid token, insufficient permission | Authorization denial; does not report wrong password |
+| IdP timeout | Temporary error; not converted to invalid credential |
+| Session store failure | Does not fail-open or create unverified session |
+| Rate limit triggered | 429/Retry-After per policy; does not leak account threshold |
+| Recovery for non-existent account | Public response does not confirm account |
+| Repeated OTP send | Cooldown/rate limit enforced; no unbounded sending |
+| Error response with stack trace | No internal details exposed |
+| Response with SQL/database details | Schema or backend data not exposed |
+| Authorization header in logs | Redaction strips value |
+| Password/OTP/recovery code in logs | Secret scanning/tests confirm none stored |
+| Token/session ID in traces | Absent from baggage/spans |
+| Email/IP/device identifier in metric labels | No raw personal data present |
+| Unauthorized log viewer | Access denied and audited |
+| Retention expired | Data deleted/aggregated per policy |
+| Break-glass used | Actor, approval, expiry, and review recorded |
+| Authentication dependency outage | Fail-safe behavior and alerts triggered |
 
-### Chỉ số vận hành
+### Operational metrics
 
-- Login failure rate theo reason code tổng hợp.
-- Tỷ lệ account enumeration/rate-limit signal.
-- MFA failure, deny và push fatigue signal.
-- Tỷ lệ dependency timeout và authentication availability.
-- Thời gian phát hiện và xử lý credential abuse.
-- Số secret bị phát hiện trong log/trace/analytics.
-- Số log access không đúng vai trò.
-- Tỷ lệ dữ liệu được xóa theo retention policy.
-- Số authentication event thiếu request ID hoặc audit context.
+- Login failure rate by aggregated reason code.
+- Account enumeration / rate-limit signal rate.
+- MFA failure, denial, and push fatigue signals.
+- Dependency timeout rate and authentication availability.
+- Mean time to detect and respond to credential abuse.
+- Count of secrets detected in logs/traces/analytics.
+- Count of unauthorized role log accesses.
+- Percentage of data deleted per retention policy.
+- Count of authentication events missing a request ID or audit context.
 
-## 20. Checklist authentication error và privacy
+## 20. Authentication error and privacy checklist
 
-- [ ] Phân biệt authentication failure, authorization denial, challenge và dependency failure.
-- [ ] Public response không tiết lộ account existence, lock state hoặc MFA enrollment.
-- [ ] Nội dung, status và timing được xem xét để giảm enumeration.
-- [ ] Error code ổn định, không chứa trạng thái nhạy cảm.
-- [ ] Không trả stack trace, SQL error, path hoặc hostname nội bộ.
-- [ ] 401, 403, 429 và 5xx được dùng đúng ngữ nghĩa.
-- [ ] Retry có backoff, deadline và giới hạn.
-- [ ] Dependency failure không biến thành xác thực thành công hoặc báo password sai.
-- [ ] Không ghi password, OTP, recovery code, token, cookie hoặc private key.
-- [ ] Log dùng allowlist field và reason code an toàn.
-- [ ] Pseudonymization có key bảo vệ; không nhầm với anonymization.
-- [ ] Data collection có purpose, owner và retention.
-- [ ] Log access được giới hạn, audit và giám sát.
-- [ ] Metrics/trace không chứa secret hoặc identifier cá nhân thô.
-- [ ] Có phát hiện credential stuffing, spraying, MFA fatigue và recovery abuse.
-- [ ] Có quy trình điều tra và hỗ trợ người dùng khi account bị hạn chế.
-- [ ] Break-glass có scope hẹp, phê duyệt, thời hạn và audit.
-- [ ] Kiểm thử enumeration, timing, response leakage, log leakage và dependency outage.
+- [ ] Distinguish authentication failure, authorization denial, challenge, and dependency failure.
+- [ ] Public responses do not disclose account existence, lock state, or MFA enrollment.
+- [ ] Content, status, and timing are reviewed to minimize enumeration.
+- [ ] Error codes are stable and encode no sensitive state.
+- [ ] Never return stack traces, SQL errors, paths, or internal hostnames.
+- [ ] 401, 403, 429, and 5xx are used with accurate HTTP semantics.
+- [ ] Retries have backoff, deadlines, and attempt limits.
+- [ ] Dependency failures never turn into successful authentication or wrong-password messages.
+- [ ] Never log passwords, OTPs, recovery codes, tokens, cookies, or private keys.
+- [ ] Logs use field allowlists and safe reason codes.
+- [ ] Pseudonymization uses protected keys; do not confuse with anonymization.
+- [ ] Data collection has a defined purpose, owner, and retention period.
+- [ ] Log access is restricted, audited, and monitored.
+- [ ] Metrics and traces contain no secrets or raw personal identifiers.
+- [ ] Detection covers credential stuffing, spraying, MFA fatigue, and recovery abuse.
+- [ ] Investigation and support workflows exist for restricted accounts.
+- [ ] Break-glass access has narrow scope, approval, expiry, and audit.
+- [ ] Test for enumeration, timing, response leakage, log leakage, and dependency outages.
 
-## Ghi nhớ
+## Key takeaways
 
-Authentication error vừa là kết quả xác thực vừa là tín hiệu vận hành và bảo mật. Hãy tách thông báo công khai khỏi diagnostic nội bộ, phân biệt lỗi credential với lỗi dependency và authorization, đồng thời dùng response nhất quán để giảm account enumeration.
+An authentication error is both an authentication outcome and an operational and security signal. Separate public messages from internal diagnostics, distinguish credential errors from dependency and authorization errors, and use consistent responses to reduce account enumeration.
 
-Privacy cần được áp dụng từ lúc tạo log: không lưu password, OTP, recovery code, token, cookie hoặc private key; chỉ thu thập dữ liệu có mục đích; pseudonymize khi phù hợp; giới hạn người xem và thời hạn lưu giữ. Lỗi cần đủ thông tin để người dùng biết bước tiếp theo và đội vận hành điều tra, nhưng không trao cho attacker dữ liệu để chiếm tài khoản.
+Privacy must be built in from the moment logs are emitted: never store passwords, OTPs, recovery codes, tokens, cookies, or private keys; collect data strictly for defined purposes; pseudonymize where appropriate; and enforce viewer access controls and retention limits. Errors should give users enough guidance to take the next step and give operations teams enough context to investigate, without handing attackers data to compromise accounts.

@@ -1,324 +1,324 @@
-# Quyền không chịu quyết định hoàn toàn tự động
+# Right Not to Be Subject to Solely Automated Decisions
 
-> **Chương:** Quyền của chủ thể dữ liệu  
-> **Module:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trên toàn bộ vòng đời dữ liệu cá nhân: xác định mục đích, giảm thu thập, thông báo minh bạch, thực hiện quyền của cá nhân, kiểm soát chia sẻ, lưu giữ, xóa và đánh giá tác động quyền riêng tư.
+> **Chapter:** Data Subject Rights  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the entire personal data lifecycle: purpose specification, collection minimization, transparent notice, exercising individual rights, sharing controls, retention, erasure, and privacy impact assessments.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích khái niệm **quyết định dựa hoàn toàn vào xử lý tự động**, sự khác biệt giữa quyết định tự động, hoạt động lập hồ sơ (profiling) và hệ thống **có sự tham gia thực chất của con người**.
-2. Nhận diện những quyết định có thể tạo **hệ quả pháp lý hoặc tác động đáng kể tương tự đối với cá nhân**, thay vì mặc định mọi gợi ý tự động đều thuộc cùng một quyền.
-3. Hiểu khung tham chiếu về **quyền không chịu một số quyết định hoàn toàn tự động**, các điều kiện và ngoại lệ có thể áp dụng; tránh biến một quy định thuộc một hệ thống pháp luật thành lời khẳng định chung cho mọi quốc gia.
-4. Thiết kế **cơ chế can thiệp của con người, trình bày quan điểm, phản đối/đề nghị xem xét lại** khi quyền và biện pháp bảo vệ liên quan được áp dụng.
-5. Kết nối quy trình thực hiện quyền với nguồn dữ liệu, mô hình, điểm quyết định, thông báo, quyền truy cập, lưu giữ/xóa và nhà cung cấp.
-6. Kiểm thử xem một quy trình “có người duyệt” có thật sự độc lập, có năng lực và khả năng thay đổi kết quả, hay chỉ là **duyệt tự động mang tính hình thức**.
+1. Explain the concept of **decisions based solely on automated processing**, and the difference between automated processing, profiling, and systems **with meaningful human involvement**.
+2. Identify decisions capable of producing **legal effects or similarly significant effects on individuals**, rather than assuming every automated recommendation triggers the same right.
+3. Understand the reference framework on the **right not to be subject to certain solely automated decisions**, potential conditions and exceptions; avoid turning a rule from one legal system into a universal claim across all countries.
+4. Design **mechanisms for human intervention, expressing one's point of view, and contesting/requesting review** when relevant rights and safeguards apply.
+5. Connect rights workflows to data sources, models, decision points, notices, access rights, retention/erasure, and vendors.
+6. Test whether a "human-in-the-loop" process is truly independent, competent, and empowered to alter outcomes, or merely **pro-forma rubber-stamping**.
 
-## 1. Tình huống mở đầu: máy tính từ chối cơ hội học tập
+## 1. Opening Scenario: Computer Denies Learning Opportunity
 
-Một nền tảng đào tạo có số lượng lớn học viên. Hệ thống muốn hỗ trợ xử lý đăng ký học bổng, nên sử dụng mô hình dự đoán khả năng hoàn thành khóa học. Mô hình trả điểm từ 0 đến 100 dựa trên kết quả luyện tập, tiến độ, thời điểm truy cập và một số dữ liệu hành vi.
+A training platform serves a large number of learners. To assist scholarship application processing, the system uses a model predicting course completion likelihood. The model outputs a score from 0 to 100 based on practice results, progress, access timestamps, and certain behavioral data.
 
-Quy trình ban đầu:
+Initial workflow:
 
-1. Học viên nộp hồ sơ và hoàn thành một bài đánh giá trực tuyến.
-2. Phần mềm tính điểm mô hình.
-3. Học viên có điểm dưới ngưỡng được tự động nhận email **“Không đủ điều kiện học bổng”**.
-4. Tài khoản chuyển sang trạng thái không thể tiếp tục đăng ký đợt đó.
-5. Nhân viên phụ trách chỉ xem danh sách kết quả sau khi email được gửi; không có quyền sửa hoặc xem lại từng trường hợp.
+1. Learner submits an application and completes an online assessment.
+2. Software computes the model score.
+3. Learners below threshold automatically receive an email: **"Ineligible for Scholarship"**.
+4. Account transitions to a state blocking further enrollment for that round.
+5. Accountable staff only view a summary list after emails have been sent; they hold no permission to alter or review individual cases.
 
-Người học phản hồi rằng dữ liệu tiến độ bị sai vì họ học ngoại tuyến. Bộ phận hỗ trợ trả lời: “Máy đã quyết định, không ai can thiệp được.”
+A learner reports that progress data was wrong because they studied offline. Support replies: "The machine decided; no one can intervene."
 
-Đây là tình huống đặt ra câu hỏi lớn về **quyền của chủ thể dữ liệu, minh bạch và trách nhiệm của quyết định tự động**. Quyền cụ thể phụ thuộc khung pháp luật áp dụng, nhưng xét về thiết kế, quy trình đã tạo rủi ro: một tín hiệu dự đoán chưa chắc chắn trực tiếp làm mất một cơ hội quan trọng mà cá nhân không có cơ chế được xem xét lại.
+This scenario raises major questions around **data subject rights, transparency, and accountability for automated decisions**. Exact rights depend on the applicable legal framework, yet by design the workflow created risk: an uncertain predictive signal directly eliminated an important opportunity without giving the individual any mechanism for review.
 
-Không phải cứ sử dụng mô hình học máy là sai. Vấn đề nằm ở **mục đích, điều kiện xử lý, hệ quả, mức độ tự động hóa, các biện pháp bảo vệ và khả năng giải trình**.
+Using machine learning models is not inherently wrong. The issue lies in **purposes, processing conditions, consequences, degree of automation, safeguards, and accountability**.
 
-## 2. Ba khái niệm cần phân biệt
+## 2. Three Concepts to Distinguish
 
-### 2.1. Xử lý tự động
+### 2.1. Automated Processing
 
-**Xử lý tự động (automated processing)** là việc dữ liệu được phần mềm xử lý theo quy tắc, thuật toán hoặc mô hình, có thể không cần người thao tác ở từng bước. Ví dụ:
+**Automated processing** means data processed by software according to rules, algorithms, or models, potentially without human action at every step. Examples:
 
-- Tự lưu bài đã hoàn thành để hiển thị tiến độ.
-- Tự lọc thư rác hoặc phát hiện bất thường để tạo cảnh báo.
-- Tự sắp xếp bài học đề xuất.
-- Tự tính điểm theo đáp án trắc nghiệm.
+- Auto-saving completed lessons to display progress.
+- Auto-filtering spam or detecting anomalies to raise alerts.
+- Auto-sorting recommended lessons.
+- Auto-grading multiple-choice answers against answer keys.
 
-Việc xử lý tự động **không tự động đồng nghĩa** với một quyết định thuộc phạm vi quyền không chịu quyết định hoàn toàn tự động. Cần xét **đầu ra được dùng làm gì, ai quyết định cuối cùng và hệ quả đối với cá nhân**.
+Automated processing **does not automatically mean** a decision within scope of the right not to be subject to solely automated decisions. Examine **how outputs are used, who makes the final call, and the impact on the individual**.
 
-### 2.2. Lập hồ sơ (profiling)
+### 2.2. Profiling
 
-**Profiling** là cách xử lý dữ liệu tự động để đánh giá hoặc dự đoán một số khía cạnh liên quan đến cá nhân, chẳng hạn sở thích, hiệu suất, hành vi, độ tin cậy hoặc nhu cầu hỗ trợ.
+**Profiling** is automated processing of data to evaluate or predict personal aspects relating to an individual, such as interests, performance, behavior, reliability, or support needs.
 
-Ví dụ, mô hình suy ra **“người học có nguy cơ bỏ dở khóa”** từ lịch sử hoạt động. Kết quả này có thể là dữ liệu cá nhân khi gắn với tài khoản, và có thể sai hoặc thiếu ngữ cảnh.
+For example, a model infers **"learner at risk of dropping out"** from activity history. This output can be personal data when linked to an account, and may be wrong or lack context.
 
-Không phải hoạt động profiling nào cũng trực tiếp tạo ra một quyết định đáng kể. Nhưng hoạt động profiling vẫn phải được quản trị theo mục đích, cơ sở xử lý, tính cần thiết, quyền riêng tư và những nghĩa vụ khác có liên quan.
+Not every profiling activity directly generates a significant decision. Yet profiling still requires governance under purpose, legal basis, necessity, privacy, and other relevant obligations.
 
-### 2.3. Quyết định dựa hoàn toàn vào xử lý tự động
+### 2.3. Decisions Based Solely on Automated Processing
 
-Trong một quy trình **hoàn toàn tự động (solely automated)**, quyết định có hệ quả đối với cá nhân được đưa ra từ việc xử lý tự động **mà không có sự tham gia quyết định thực chất của con người**.
+In a **solely automated** process, a decision affecting an individual is produced from automated processing **without meaningful human decision-making involvement**.
 
-Ví dụ:
+Examples:
 
-- Hệ thống tự động từ chối hồ sơ và gửi kết quả có hiệu lực ngay.
-- Bộ quy tắc tự động ngăn người dùng tiếp cận một dịch vụ quan trọng.
-- Một điểm mô hình tự động thay đổi mức phí hoặc một quyền lợi có tác động đáng kể.
+- System auto-rejects applications and sends immediately effective results.
+- Rule engine automatically blocks users from accessing an essential service.
+- A model score automatically alters fee tiers or a significantly impactful benefit.
 
-Nếu nhân viên chỉ đóng dấu “Đã duyệt” mà **không có khả năng đánh giá độc lập, xem ngữ cảnh hoặc sửa kết quả**, sự hiện diện của con người không nhất thiết làm quy trình trở thành quyết định có sự can thiệp thực chất.
+If staff merely stamp "Approved" **lacking ability to evaluate independently, inspect context, or alter outcomes**, human presence does not necessarily make the process meaningfully human-reviewed.
 
-### 2.4. Bảng so sánh
+### 2.4. Comparison Table
 
-| Tình huống | Xử lý tự động? | Có profiling? | Quyết định hoàn toàn tự động có tác động đáng kể? |
+| Scenario | Automated processing? | Profiling involved? | Solely automated decision with significant impact? |
 | --- | --- | --- | --- |
-| Hệ thống lưu bài vừa hoàn thành | Có | Thường không | Thường không |
-| Trang học gợi ý một bài ôn nhưng người học tùy chọn bỏ qua | Có | Có thể có | Thường không, nhưng xem bối cảnh |
-| Mô hình dự đoán nhu cầu hỗ trợ, chỉ hiện cho cố vấn để cân nhắc | Có | Có | Phụ thuộc việc cố vấn có đánh giá thực chất và tác động cuối |
-| Hệ thống tự từ chối học bổng dựa trên điểm mô hình, không có người xem lại | Có | Có thể có | Có khả năng thuộc nhóm cần đánh giá rất kỹ |
-| Hệ thống tự tính phí dịch vụ khác nhau theo hồ sơ cá nhân | Có | Có thể có | Tùy mức hệ quả và phạm vi pháp luật |
-| Thuật toán cảnh báo gian lận, người có thẩm quyền điều tra trước khi quyết định | Có | Có thể có | Phải kiểm tra chất lượng đánh giá của con người, không chỉ sơ đồ |
+| System saves completed lesson | Yes | Usually no | Usually no |
+| Learning page suggests a review lesson user can ignore | Yes | Possibly | Usually no, check context |
+| Model predicts support needs, shown only to advisors to weigh | Yes | Yes | Depends on whether advisors meaningfully assess and make final call |
+| System auto-rejects scholarships on model score with no human review | Yes | Possibly | Likely requires close evaluation |
+| System auto-calculates varying service fees per personal profile | Yes | Possibly | Depends on impact severity and legal scope |
+| Fraud alert algorithm; authorized person investigates before deciding | Yes | Possibly | Must inspect quality of human review, not just diagram |
 
-Bảng này là **công cụ phân loại rủi ro để thảo luận**, không phải phán quyết pháp lý cho từng tình huống. Mức tác động và cách áp dụng quyền cần được đối chiếu với luật và sự kiện cụ thể.
+This table is a **risk-triage tool for discussion**, not a legal ruling for individual cases. Impact levels and right applicability must be verified against specific laws and facts.
 
-## 3. Quyền được hiểu thế nào trong một khung pháp lý điển hình?
+## 3. How Is the Right Understood in a Typical Legal Framework?
 
-Một khung tham chiếu được biết đến rộng rãi là **Điều 22 Quy định chung về bảo vệ dữ liệu của Liên minh châu Âu (GDPR)**. Trong phạm vi GDPR áp dụng, điều khoản này đề cập quyền không phải chịu **quyết định chỉ dựa trên xử lý tự động, bao gồm profiling, tạo ra hệ quả pháp lý hoặc ảnh hưởng đáng kể tương tự đến cá nhân**, cùng những ngoại lệ và biện pháp bảo vệ cụ thể.
+A widely known reference framework is **Article 22 of the EU General Data Protection Regulation (GDPR)**. Within GDPR scope, this article addresses the right not to be subject to **a decision based solely on automated processing, including profiling, which produces legal effects or similarly significant effects on the individual**, alongside specific exceptions and safeguards.
 
-Ba điều kiện cần được phân tích **cùng nhau**:
+Three conditions must be analyzed **together**:
 
-1. Có **một quyết định** về cá nhân, chứ không chỉ một phép tính nội bộ không được sử dụng.
-2. Quyết định **chỉ dựa trên xử lý tự động**, xét theo thực chất của toàn bộ quy trình.
-3. Quyết định tạo **hệ quả pháp lý hoặc ảnh hưởng đáng kể tương tự** tới cá nhân.
+1. There is **a decision** about an individual, not merely an unused internal calculation.
+2. The decision is **based solely on automated processing**, judged by the reality of the entire process.
+3. The decision produces **legal effects or similarly significant effects** on the individual.
 
-**Không được suy rộng:** “Ở mọi quốc gia, cá nhân luôn có quyền từ chối mọi thuật toán” hoặc “một chatbot đưa ra gợi ý là hành vi bị cấm”. Những kết luận đó không phản ánh đúng các ngưỡng và điều kiện của khung tham chiếu.
+**Do not overgeneralize:** "In every country, individuals always have the right to reject every algorithm" or "a chatbot making suggestions is prohibited." Such claims misrepresent the thresholds and conditions of the reference framework.
 
-### 3.1. Hệ quả pháp lý là gì?
+### 3.1. What Are Legal Effects?
 
-Hệ quả pháp lý có thể liên quan đến việc làm phát sinh, thay đổi hoặc ảnh hưởng đến vị thế pháp lý hay quyền/nghĩa vụ của cá nhân trong hoàn cảnh cụ thể.
+Legal effects may concern creating, altering, or affecting an individual's legal status or legal rights/obligations in specific circumstances.
 
-Một ví dụ đào tạo là quyết định tự động làm người học mất quyền tham gia một chương trình theo điều kiện có hiệu lực pháp lý phù hợp. Không nên tự gọi mọi thay đổi trên giao diện là hệ quả pháp lý.
+A training example would be an automated decision stripping a learner's right to join a program under valid legal terms. Not every UI change should be called a legal effect.
 
-### 3.2. Ảnh hưởng đáng kể tương tự là gì?
+### 3.2. What Are Similarly Significant Effects?
 
-Ngay cả khi không phải hệ quả pháp lý theo nghĩa hẹp, quyết định vẫn có thể ảnh hưởng mạnh đến hoàn cảnh, hành vi, lựa chọn hoặc cơ hội của một người. Ví dụ cần đánh giá:
+Even without a narrow legal effect, a decision may strongly impact someone's circumstances, behavior, choices, or opportunities. Examples to evaluate:
 
-- Bị từ chối hoặc mất cơ hội tiếp cận việc làm, giáo dục, tài chính hoặc dịch vụ quan trọng.
-- Mức phí hoặc điều kiện tiếp cận thay đổi đáng kể.
-- Quyết định có thể gây tác động sâu sắc hoặc lâu dài tới một cá nhân.
-- Trường hợp người dễ bị tổn thương có thể chịu hậu quả mạnh hơn từ cùng một hình thức xử lý.
+- Being denied or losing access to employment, education, finance, or essential services.
+- Fee levels or access terms changing significantly.
+- Decisions causing profound or lasting impact on an individual.
+- Situations where vulnerable people suffer heavier consequences from identical processing.
 
-**Mức “đáng kể” không thể suy ra chỉ từ loại công nghệ.** Một đề xuất bài ôn thường có tác động khác với tự động loại ứng viên khỏi chương trình học bổng; nhưng ngay cả bộ gợi ý cũng có thể trở nên đáng kể nếu dùng để hạn chế cơ hội mà người dùng không thể bỏ qua.
+**"Significant" cannot be inferred from technology type alone.** A practice-lesson suggestion normally carries different weight than auto-excluding candidates from scholarships; yet even a recommender can become significant if used to restrict opportunities users cannot bypass.
 
-### 3.3. Xét toàn bộ chuỗi quyết định
+### 3.3. Inspecting the Entire Decision Chain
 
-Một mô hình có thể chỉ trả score, trong khi hệ thống khác dùng score đó để quyết định. Phải đánh giá **ai tạo score, ai dựa vào score, có mức phụ thuộc quyết định tới đâu và ai có cơ hội kiểm tra thật**.
+One model may output only a score while another system uses that score to decide. Evaluate **who generates the score, who relies on it, how strongly decisions depend on it, and who has real review opportunities**.
 
-Đặt tên “chỉ là công cụ tư vấn” không đủ nếu kết quả thực tế của score được dùng làm điều kiện quyết định cuối cùng. Tương tự, việc thuê nhà cung cấp tính điểm không tự loại bỏ trách nhiệm xem xét quy trình và quyền của cá nhân.
+Labeling it "only an advisory tool" fails if the score practically dictates final eligibility. Likewise, outsourcing scoring to a vendor does not remove responsibility to examine workflows and individual rights.
 
-## 4. Ngoại lệ và bảo vệ: đừng tuyên bố quyền là tuyệt đối
+## 4. Exceptions and Safeguards: Do Not Claim the Right Is Absolute
 
-Trong **phạm vi GDPR Điều 22** áp dụng, có những trường hợp mà quyết định thuộc phạm vi Điều 22(1) có thể được cho phép theo Điều 22(2), như trường hợp:
+Where **GDPR Article 22** applies, decisions within Article 22(1) may be permitted under Article 22(2), such as when:
 
-1. Cần thiết để giao kết hoặc thực hiện hợp đồng giữa cá nhân và bên kiểm soát dữ liệu.
-2. Được pháp luật Liên minh hoặc quốc gia thành viên có áp dụng cho bên kiểm soát dữ liệu cho phép, kèm các biện pháp thích hợp bảo vệ quyền, tự do và lợi ích hợp pháp.
-3. Dựa trên **sự đồng ý rõ ràng (explicit consent)** của cá nhân theo điều kiện tương ứng.
+1. Necessary for entering into, or performance of, a contract between the individual and data controller.
+2. Authorized by Union or Member State law applicable to the controller, laying down suitable measures to safeguard rights, freedoms, and legitimate interests.
+3. Based on the individual's **explicit consent** under corresponding conditions.
 
-**Đây không phải ba lời miễn trừ tự động.** Điều kiện “cần thiết” phải được chứng minh theo bối cảnh; một điều khoản hợp đồng tự đặt ra không tự làm cho việc tự động hóa trở nên cần thiết. Một ô checkbox cũng không tự bảo đảm sự đồng ý rõ ràng hợp lệ. Ngoại lệ dựa vào pháp luật phải kiểm tra quy phạm cụ thể cùng các biện pháp bảo vệ.
+**These are not three automatic exemptions.** "Necessary" must be demonstrated in context; a self-written contract clause does not make automation necessary. A checkbox does not automatically ensure valid explicit consent. Legal authorization exceptions must check exact statutes and required safeguards.
 
-Theo cấu trúc Điều 22(3) GDPR, trong những trường hợp tại khoản 2 điểm (a) và (c), bên kiểm soát phải thực hiện biện pháp thích hợp, ít nhất gồm **quyền có sự can thiệp của con người, trình bày quan điểm và phản đối/tranh luận về quyết định**. Đối với các trường hợp dựa trên pháp luật tại khoản 2 điểm (b), biện pháp bảo vệ được xác định theo các yêu cầu tương ứng của luật cho phép.
+Under GDPR Article 22(3)'s structure, in cases (a) and (c) of paragraph 2, the controller must implement suitable measures, including at least **the right to obtain human intervention, express one's point of view, and contest the decision**. For law-based cases under (2)(b), safeguards follow requirements of the authorizing law.
 
-Đối với **những nhóm dữ liệu đặc biệt** trong phạm vi Điều 22(4) và các điều kiện liên quan của GDPR, có hạn chế và yêu cầu bổ sung. Không thể tự kết luận rằng sự đồng ý thông thường hoặc một cơ sở xử lý chung luôn đủ.
+For **special categories of personal data** within GDPR Article 22(4) and related provisions, additional limits and conditions apply. Never assume ordinary consent or a general basis always suffices.
 
-### 4.1. Đọc ngoại lệ đúng cách
+### 4.1. Reading Exceptions Properly
 
-| Câu hỏi | Vì sao quan trọng? |
+| Question | Why does it matter? |
 | --- | --- |
-| Luật nào áp dụng cho bên xử lý và cá nhân? | Tránh mang quy định một nơi áp cho mọi hệ thống |
-| Quyết định có thuộc ngưỡng “chỉ tự động + hệ quả đáng kể” không? | Tránh nhầm mọi thuật toán với một quyết định bị hạn chế |
-| Nếu thuộc ngưỡng, trường hợp được phép nào thực sự phù hợp? | Không dùng “chúng tôi kinh doanh hợp pháp” thay cho điều kiện cụ thể |
-| Có nhóm dữ liệu đặc biệt hay hoàn cảnh cần bảo vệ tăng cường không? | Điều kiện có thể nghiêm ngặt hơn |
-| Biện pháp bảo vệ nào phải được thực hiện? | Một cơ sở được phép không có nghĩa được bỏ quyền và biện pháp liên quan |
-| Có dữ liệu, mục đích hoặc bên nhận mới không? | Thay đổi thực tế có thể đòi hỏi đánh giá lại |
+| Which law applies to the processor and individual? | Avoids importing one region's rules onto every system |
+| Does the decision cross the "solely automated + significant impact" threshold? | Avoids mistaking every algorithm for a restricted decision |
+| If threshold crossed, which permitted ground genuinely applies? | Never substitute "legitimate business" for concrete legal conditions |
+| Are special data categories or heightened protections involved? | Conditions may be far stricter |
+| Which safeguards must be implemented? | A valid ground does not waive related rights and protections |
+| Are there new data, purposes, or recipients? | Real-world changes may require reassessment |
 
-**Lưu ý pháp lý:** đây là phần giải thích khung tham chiếu, không phải ý kiến pháp lý. Quy định về quyền, ngoại lệ, thời hạn và thủ tục có thể khác theo hệ thống pháp luật và hoàn cảnh. Với Việt Nam hoặc các nơi khác, cần thẩm định quy định hiện hành, văn bản hướng dẫn và lĩnh vực liên quan trước khi tạo cam kết.
+**Legal note:** this explains a reference framework, not legal advice. Rules on rights, exceptions, deadlines, and procedures vary by legal system, time, and context. For Vietnam or elsewhere, verify current statutes, guidance, and relevant sectors before making commitments.
 
-## 5. Khi nào “có người trong quy trình” là can thiệp thực chất?
+## 5. When Is "Human in the Loop" Meaningful Involvement?
 
-Một con người xuất hiện trên sơ đồ không tự biến quyết định thành quyết định có đánh giá của con người. Cần xác minh **thực chất quyền hạn, thông tin và cách hoạt động**.
+A human box on a flowchart does not automatically turn a decision into human-reviewed. Verify **actual authority, information, and operation**.
 
-### 5.1. Năm dấu hiệu của việc xem xét có ý nghĩa
+### 5.1. Five Signs of Meaningful Review
 
-1. **Được tham gia trước khi quyết định có hiệu lực**, khi cần để quyết định không còn hoàn toàn tự động, hoặc có quy trình can thiệp phù hợp với quyền và biện pháp bảo vệ áp dụng.
-2. **Có khả năng hiểu** dữ liệu đầu vào, ý nghĩa điểm dự đoán, giới hạn mô hình và hoàn cảnh cá nhân.
-3. **Được tiếp cận bằng chứng phù hợp** và có thời gian đánh giá, không bị ép duyệt hàng loạt.
-4. **Có thẩm quyền thực tế** để giữ nguyên, sửa, hủy hoặc chuyển xử lý một quyết định.
-5. **Thực hiện xét đoán độc lập**, giải thích được lý do và không mặc nhiên làm theo đề xuất của máy.
+1. **Involved before the decision takes effect**, where needed so it is not solely automated, or via intervention workflows aligned with applicable rights and safeguards.
+2. **Able to understand** input data, meaning of predictive scores, model limits, and personal context.
+3. **Given appropriate evidence** and sufficient time to evaluate, never pressured into bulk approvals.
+4. **Holds actual authority** to uphold, modify, overturn, or escalate a decision.
+5. **Exercises independent judgment**, able to explain reasoning rather than blindly following machine suggestions.
 
-Hai quy trình cần phân biệt:
+Distinguish two workflows:
 
-- **Con người quyết định thực chất trước khi có quyết định cuối:** có thể làm thay đổi việc đánh giá quy trình “chỉ tự động”, tùy thực tế.
-- **Quyết định đã tự động có hiệu lực rồi người dùng mới được yêu cầu xem xét:** cơ chế này có thể là biện pháp bảo vệ hoặc quyền liên quan, nhưng **không tự chứng minh** quyết định ban đầu không hoàn toàn tự động.
+- **Human decides substantively prior to final decision:** may alter whether the process is "solely automated", depending on reality.
+- **Automated decision already took effect and user requests review afterward:** this mechanism may serve as a safeguard or related right, yet **does not prove** the initial decision wasn't solely automated.
 
-### 5.2. “Rubber-stamping” — phê duyệt hình thức
+### 5.2. "Rubber-Stamping" — Pro-Forma Approval
 
-Ví dụ một dashboard hiển thị hàng nghìn hồ sơ, chỉ có nút **Duyệt tất cả**, người phụ trách không thấy dữ liệu nguồn, không được bác bỏ mô hình và bị đánh giá hiệu suất theo số lượng duyệt. Người đó hiện diện nhưng không thực hiện **đánh giá độc lập**.
+Suppose a dashboard displays thousands of applications with only an **Approve All** button; reviewers cannot see source data, cannot override models, and are KPI-scored on approval throughput. A human is present yet exercises no **independent judgment**.
 
-Các tín hiệu cần kiểm tra:
+Signals to inspect:
 
-| Dấu hiệu | Rủi ro |
+| Signal | Risk |
 | --- | --- |
-| Tỷ lệ chấp thuận đề xuất gần như tuyệt đối | Có thể cần xem xét có đang tự động làm theo model không; không tự kết luận từ metric |
-| Người duyệt không xem được căn cứ | Khó kiểm tra tính chính xác và ngữ cảnh |
-| Không có nút điều chỉnh kết quả | Không có khả năng can thiệp thực tế |
-| Không có thời gian hoặc hướng dẫn đánh giá | Dễ duyệt theo thói quen |
-| Hệ thống gửi email từ chối trước khi người duyệt xem | Quyết định đã phát sinh ở bước tự động |
-| Không ghi nhận lý do sửa/bác bỏ | Khó giải trình và cải tiến |
+| Near-100% agreement with suggestions | May indicate blindly following the model; do not conclude from metric alone |
+| Reviewer cannot view grounds | Difficult to check accuracy and context |
+| No control to alter outcome | Lacks real intervention authority |
+| No evaluation time or guidelines | Encourages habitual approvals |
+| System sends rejection emails before review | Decision already took effect in automated step |
+| No logging of reasons to amend/reject | Hard to audit and improve |
 
-Không nên đặt chỉ tiêu cứng rằng “cứ sửa ít nhất 5% quyết định là có human review”. Một quy trình có ý nghĩa được chứng minh qua **khả năng và thực tế đánh giá từng trường hợp**, không phải tỷ lệ sửa máy móc.
+Do not set rigid quotas like "overturn at least 5% to prove human review". Meaningful review is proven through **capability and practice of case-by-case evaluation**, not mechanical override rates.
 
-### 5.3. Minh bạch cho người được giao duyệt
+### 5.3. Transparency for Assigned Reviewers
 
-Nhân viên xét duyệt cần hiểu:
+Review staff must understand:
 
-- Mục đích cho phép của mô hình và **các cách dùng bị cấm**.
-- Đầu vào nào có thể sai, trễ hoặc thiếu.
-- Ý nghĩa của score, ngưỡng, false positive/negative và độ tin cậy.
-- Cách xác minh bằng chứng khác và tiếp nhận bối cảnh người học.
-- Phạm vi quyền xem dữ liệu, biện pháp bảo vệ quyền riêng tư.
-- Cách ghi nhận kết luận độc lập và trường hợp cần chuyển tuyến.
+- Permitted purposes of the model and **prohibited uses**.
+- Which inputs can be wrong, delayed, or missing.
+- Meaning of scores, thresholds, false positives/negatives, and confidence.
+- How to verify alternative evidence and consider learner context.
+- Data viewing permissions and privacy safeguards.
+- How to log independent conclusions and when to escalate.
 
-Chỉ đào tạo “nếu model trả RED thì từ chối” không phải hướng dẫn kiểm tra độc lập.
+Training only "if model returns RED, reject" is not independent-review training.
 
-## 6. Quy trình thực hiện quyền và xem xét lại quyết định
+## 6. Workflow for Exercising Rights and Reviewing Decisions
 
-Khi một cá nhân cho rằng mình chịu ảnh hưởng bởi quyết định tự động, tổ chức cần có cách **tiếp nhận, phân loại, xác minh, giải quyết và phản hồi** theo phạm vi quyền áp dụng.
+When an individual believes they are impacted by an automated decision, organizations need ways to **intake, triage, verify, resolve, and respond** within applicable rights scope.
 
-### 6.1. Sơ đồ quy trình
+### 6.1. Workflow Diagram
 
 ~~~~mermaid
 flowchart TD
-    A[Cá nhân yêu cầu giải thích / xem xét] --> B[Tiếp nhận qua kênh phù hợp]
-    B --> C[Xác minh người yêu cầu ở mức cần thiết]
-    C --> D[Nhận diện quyết định, phiên bản, tác động]
-    D --> E{Có thuộc phạm vi quyền / yêu cầu không?}
-    E -->|Chưa rõ| F[Đánh giá phạm vi pháp lý và thực tế]
+    A[Individual requests explanation / review] --> B[Intake via suitable channel]
+    B --> C[Verify requester proportionately]
+    C --> D[Identify decision, version, impact]
+    D --> E{Within scope of right / request?}
+    E -->|Unclear| F[Assess legal and factual scope]
     F --> E
-    E -->|Không thuộc| G[Giải thích phạm vi và quyền khác liên quan]
-    E -->|Thuộc / cần thực hiện biện pháp| H[Tạm bảo vệ trạng thái khi phù hợp]
-    H --> I[Đánh giá độc lập bởi người có thẩm quyền]
-    I --> J[Tiếp nhận quan điểm và chứng cứ bổ sung]
-    J --> K[Giữ / sửa / hủy / chuyển quyết định]
-    K --> L[Đồng bộ kết quả tới hệ thống liên quan]
-    L --> M[Phản hồi và ghi nhận ở mức cần thiết]
+    E -->|Outside scope| G[Explain scope and other relevant rights]
+    E -->|Within scope / action needed| H[Temporarily protect state if appropriate]
+    H --> I[Independent assessment by authorized human]
+    I --> J[Receive viewpoint and extra evidence]
+    J --> K[Uphold / amend / overturn / escalate decision]
+    K --> L[Sync outcome to related systems]
+    L --> M[Respond and record minimally]
 ~~~~
 
-Không phải mọi yêu cầu đều phải đi đúng sơ đồ này; thời hạn, trình tự, ngoại lệ và nghĩa vụ phản hồi tùy khung pháp lý. Đây là **quy trình thiết kế tham khảo**, không phải một chuẩn thời gian pháp lý cố định.
+Not every request follows this exact diagram; deadlines, sequence, exceptions, and notice duties vary by legal framework. This is a **reference design workflow**, not a fixed statutory timeline.
 
-### 6.2. Phân loại đúng yêu cầu
+### 6.2. Classifying Requests Accurately
 
-Một thông điệp **“Hệ thống đánh dấu tôi không đủ điều kiện”** có thể liên quan đến nhiều quyền hoặc tác vụ:
+A message **"The system flagged me ineligible"** may touch multiple rights or tasks:
 
-| Nội dung yêu cầu | Luồng cần xem xét |
+| Request content | Flow to inspect |
 | --- | --- |
-| “Tôi muốn biết quyết định dùng dữ liệu gì.” | Minh bạch, tiếp cận thông tin, giải thích phù hợp |
-| “Trạng thái bài học của tôi bị ghi sai.” | Kiểm tra độ chính xác, sửa dữ liệu và tính lại kết quả khi cần |
-| “Tôi muốn người có thẩm quyền xem xét.” | Phân loại quyền/biện pháp bảo vệ liên quan đến quyết định tự động |
-| “Tôi phản đối cách dùng dữ liệu này.” | Xem xét quyền phản đối hoặc hạn chế theo cơ sở và luật áp dụng |
-| “Tôi đã rút đồng ý cho mục đích X.” | Kiểm tra hoạt động dựa vào đồng ý và tác động của rút lại |
-| “Tôi muốn xóa thông tin liên quan.” | Xác định điều kiện, phạm vi, ngoại lệ và nơi dữ liệu tồn tại |
+| "I want to know what data the decision used." | Transparency, access to info, appropriate explanation |
+| "My lesson status was recorded wrong." | Check accuracy, rectify data, recompute results when needed |
+| "I want an authorized person to review." | Classify automated-decision rights/safeguards |
+| "I object to using data this way." | Assess objection or restriction rights per basis and applicable law |
+| "I withdrew consent for purpose X." | Inspect consent-based activities and withdrawal impact |
+| "I want related info deleted." | Check erasure conditions, scope, exceptions, and data locations |
 
-Các yêu cầu có thể được **xử lý phối hợp**, không nên buộc cá nhân phải biết trước tên điều luật hoặc chọn đúng thuật ngữ mới được hỗ trợ.
+Requests may be **handled in coordination**, never forcing individuals to know statutory citations or exact terms first to receive assistance.
 
-### 6.3. Xác minh danh tính nhưng không thu quá mức
+### 6.3. Identity Verification Without Over-Collection
 
-Tổ chức cần tránh tiết lộ kết quả hoặc hồ sơ của người khác cho người yêu cầu không có quyền. Tuy nhiên, cũng không nên yêu cầu giấy tờ nhạy cảm mặc định cho mọi câu hỏi đơn giản.
+Organizations must prevent leaking outcomes or dossiers to unauthorized requesters. However, avoid demanding sensitive ID documents by default for every simple question.
 
-Phương pháp xác minh cần **tương xứng với rủi ro và thông tin đã có**, dùng kênh tài khoản an toàn khi phù hợp, quản trị dữ liệu xác minh và tránh tạo bản sao không cần thiết.
+Verification should be **proportionate to risk and existing info**, using secure account channels where suitable, governing verification data, and avoiding unneeded copies.
 
-### 6.4. Phản hồi có giá trị thực tế
+### 6.4. Substantive Responses
 
-Một phản hồi chỉ nói “hệ thống đã xử lý đúng thuật toán” là không đủ để người học biết điều gì đã xảy ra. Tùy quyền và hoàn cảnh, câu trả lời có thể cần:
+An answer stating only "the system processed accurately per algorithm" fails to tell learners what happened. Depending on rights and context, replies may need to:
 
-- Xác định quyết định và tác động.
-- Mô tả loại dữ liệu và yếu tố liên quan ở mức có ý nghĩa.
-- Cho biết liệu dữ liệu nguồn nào đã được sửa hoặc bổ sung.
-- Nêu kết quả xem xét thực chất và những thay đổi đã thực hiện.
-- Giải thích các giới hạn, ngoại lệ hoặc bước tiếp theo theo quy trình liên quan.
+- Identify the decision and impact.
+- Describe relevant data categories and factors meaningfully.
+- State whether any source data was corrected or supplemented.
+- Present the substantive review outcome and changes made.
+- Explain limits, exceptions, or next steps per relevant workflow.
 
-Không mặc định phải cung cấp toàn bộ mã nguồn, bí mật thương mại hoặc dữ liệu của cá nhân khác. Việc hạn chế thông tin phải đánh giá theo nghĩa vụ và quyền áp dụng, không lấy lý do “mô hình bí mật” để tránh mọi giải thích cần thiết.
+Do not assume full source code, trade secrets, or others' data must be disclosed. Information limits must be weighed against applicable duties and rights, never using "secret model" as an excuse to avoid all needed explanation.
 
-## 7. Privacy by Design: giảm nguy cơ trước khi quyết định được tạo
+## 7. Privacy by Design: Reducing Risk Before Decisions Are Made
 
-Thực hiện quyền không nên chỉ là xử lý khiếu nại sau khi đã gây hậu quả. Thiết kế từ đầu có thể giảm số quyết định đáng kể không cần thiết dựa hoàn toàn vào máy.
+Exercising rights should not merely be handling complaints after harm occurs. Designing upfront reduces unnecessary solely automated consequential decisions.
 
-### 7.1. Đặt câu hỏi trước khi tự động hóa
+### 7.1. Questions Before Automating
 
-1. **Mục đích:** tại sao phải ra quyết định và mục đích nào được phép?
-2. **Tính cần thiết:** có thể sử dụng mô hình để gợi ý hỗ trợ mà không tự từ chối quyền lợi?
-3. **Dữ liệu:** nguồn, trường, độ chính xác, tính nhạy cảm và dữ liệu suy luận?
-4. **Hệ quả:** mất cơ hội, bị hạn chế dịch vụ, tác động dài hạn hoặc đến nhóm dễ bị tổn thương?
-5. **Cơ sở và điều kiện:** hoạt động xử lý và quyết định có được phép theo luật áp dụng không?
-6. **Tham gia của con người:** có cần và có thể thiết kế đánh giá độc lập trước quyết định?
-7. **Minh bạch:** cá nhân biết mô hình tham gia ở mức nào và kết quả ảnh hưởng thế nào?
-8. **Cơ chế phản hồi:** cách kiểm tra dữ liệu sai, trình bày quan điểm và yêu cầu xem xét?
-9. **Lưu giữ:** input, score, log, queue, bản xuất và model artifact được quản trị ra sao?
-10. **Giám sát:** ai đo tác động, sai lệch và trường hợp sử dụng sai?
+1. **Purpose:** why make this decision and which purposes are permitted?
+2. **Necessity:** can the model suggest support without auto-denying benefits?
+3. **Data:** sources, fields, accuracy, sensitivity, and inferred data?
+4. **Consequences:** lost opportunities, service restrictions, lasting effects, or vulnerable groups?
+5. **Basis & conditions:** are processing and decision-making permitted under applicable law?
+6. **Human involvement:** is independent review prior to decision needed and feasible?
+7. **Transparency:** do individuals know the level of automation and how outputs affect them?
+8. **Feedback paths:** how to flag wrong data, state viewpoints, and request review?
+9. **Retention:** how are inputs, scores, logs, queues, exports, and model artifacts governed?
+10. **Monitoring:** who tracks impact, errors, and misuse?
 
-### 7.2. Thay đổi kiến trúc để giảm rủi ro
+### 7.2. Architectural Changes to Reduce Risk
 
-**Thiết kế ban đầu:**
+**Initial design:**
 
 ~~~~mermaid
 flowchart LR
-    A[Hồ sơ học viên] --> B[Mô hình tính score]
-    B --> C{Dưới ngưỡng?}
-    C -->|Có| D[Tự từ chối học bổng]
-    C -->|Không| E[Tự chấp nhận]
-    D --> F[Email / đổi trạng thái tài khoản]
+    A[Learner profile] --> B[Model computes score]
+    B --> C{Below threshold?}
+    C -->|Yes| D[Auto-reject scholarship]
+    C -->|No| E[Auto-accept]
+    D --> F[Email / change account state]
     E --> F
 ~~~~
 
-**Thiết kế có điểm kiểm soát trước quyết định cuối:**
+**Design with control gate before final decision:**
 
 ~~~~mermaid
 flowchart TD
-    A[Hồ sơ học viên] --> B[Kiểm tra dữ liệu và mục đích]
-    B --> C[Mô hình đề xuất / cảnh báo]
-    C --> D[Hồ sơ xem xét có bằng chứng phù hợp]
-    D --> E[Người có thẩm quyền đánh giá độc lập]
-    E --> F{Quyết định có căn cứ}
-    F -->|Chấp nhận| G[Thông báo kết quả]
-    F -->|Yêu cầu bổ sung| H[Thu thập thông tin cần thiết theo quy trình]
+    A[Learner profile] --> B[Validate data and purpose]
+    B --> C[Model suggestion / alert]
+    C --> D[Review dossier with suitable evidence]
+    D --> E[Authorized person assesses independently]
+    E --> F{Grounded decision}
+    F -->|Accept| G[Notify outcome]
+    F -->|Request more info| H[Collect needed info per workflow]
     H --> E
-    F -->|Từ chối| I[Thông báo lý do và kênh xem xét]
-    G --> J[Ghi nhận / kiểm soát vòng đời]
+    F -->|Reject| I[Notify reasons and review channel]
+    G --> J[Log / control lifecycle]
     I --> J
 ~~~~
 
-Sơ đồ thứ hai **chưa tự chứng minh tuân thủ**. Cần xác minh quyền hạn, thời gian đánh giá, chất lượng dữ liệu, điều kiện pháp lý và tác động thực tế; một người duyệt không có khả năng làm khác mô hình vẫn chỉ mang tính hình thức.
+The second diagram **does not by itself prove compliance**. Verify authority, review time, data quality, legal conditions, and real outcomes; a reviewer unable to diverge from the model remains pro-forma.
 
-### 7.3. Giới hạn dữ liệu và quyền truy cập
+### 7.3. Limiting Data and Access Permissions
 
-Để ra quyết định về học bổng, hệ thống không nên mặc định đọc toàn bộ log, vị trí, nội dung tin nhắn và dữ liệu đời sống riêng tư chỉ vì chúng có thể tương quan với kết quả học. Hãy xác định **trường cần thiết và tương xứng**, giới hạn quyền theo mục đích và cân nhắc tác động của đặc trưng gián tiếp (proxy).
+To decide scholarship eligibility, systems must not blindly read all logs, locations, private messages, and personal life details simply because they might correlate with grades. Select **necessary and proportionate fields**, scope access by purpose, and weigh impacts of proxy features.
 
-Việc nhân viên được xem hồ sơ để xét duyệt **không mặc nhiên cấp quyền** tải toàn bộ dữ liệu của nhiều học viên hoặc dùng score cho tiếp thị.
+Staff permission to view applications for review **does not automatically authorize** bulk-downloading learner data or feeding scores to marketing.
 
-## 8. Kiến trúc kỹ thuật: tách dự đoán khỏi quyết định có hiệu lực
+## 8. Technical Architecture: Separating Prediction from Effective Decisions
 
-Một lựa chọn kỹ thuật quan trọng là tách **prediction** (tín hiệu mô hình) khỏi **decision** (hành động cuối có tác động). Việc tách này giúp quản lý mục đích, trách nhiệm, quyền truy cập và cơ chế xem xét.
+A key engineering choice is separating **prediction** (model signal) from **decision** (final impactful action). This separation eases governing purpose, accountability, permissions, and review mechanisms.
 
-### 8.1. Các thành phần tham khảo
+### 8.1. Reference Components
 
-| Thành phần | Trách nhiệm | Kiểm soát nên có |
+| Component | Responsibility | Controls to include |
 | --- | --- | --- |
-| **Nguồn dữ liệu** | Lưu tiến độ/hồ sơ đáng tin cậy | Kiểm tra chất lượng, quyền sửa và lịch sử thay đổi |
-| **Feature pipeline** | Tạo đặc trưng phục vụ mục đích | Giảm dữ liệu, nguồn gốc, phiên bản và độ trễ |
-| **Model service** | Tạo tín hiệu dự đoán | Giới hạn người gọi, giải thích giới hạn, model version |
-| **Decision service** | Xác định việc nào được thực thi | Chính sách riêng về mục đích, ngưỡng, điều kiện và human review |
-| **Human review workspace** | Trình bày dữ liệu phù hợp cho người xét | Quyền độc lập, bằng chứng, khả năng sửa/hủy và audit |
-| **Rights request service** | Tiếp nhận yêu cầu liên quan | Xác minh tương xứng, phân loại, theo dõi, thời hạn theo luật |
-| **Notification service** | Thông tin kết quả và kênh thực hiện quyền | Không gửi quyết định khi chưa qua điểm phê duyệt cần thiết |
-| **Audit/evidence store** | Lưu bằng chứng cần thiết về hoạt động | Giới hạn PII, quyền truy cập và retention |
+| **Data sources** | Store reliable progress/profiles | Quality checks, edit rights, change history |
+| **Feature pipeline** | Build purpose-scoped features | Minimization, provenance, versions, latency |
+| **Model service** | Produce predictive signals | Caller limits, explainability bounds, model version |
+| **Decision service** | Control what executes | Purpose policies, thresholds, conditions, human review |
+| **Human review workspace** | Present suitable evidence to reviewers | Independent access, evidence, override capability, audit |
+| **Rights request service** | Intake related requests | Proportionate verification, triage, tracking, legal deadlines |
+| **Notification service** | Communicate results and rights channels | Never send decisions before required approval gates |
+| **Audit / evidence store** | Store necessary operational evidence | Limit PII, permissions, and retention |
 
-### 8.2. Mẫu chính sách minh họa
+### 8.2. Illustrative Policy Template
 
 ~~~~yaml
 decision_policy:
@@ -346,9 +346,9 @@ decision_policy:
   publication_status: draft_not_approved
 ~~~~
 
-Đây là **mẫu quản trị**, không phải cấu hình của một phần mềm có sẵn, cũng không phải bằng chứng rằng một hệ thống đã đáp ứng pháp luật. Các mục **pending** cần được xác minh trước khi phát hành.
+This is a **governance template**, neither off-the-shelf software config nor proof a system complies with law. Items marked `pending` must be verified before release.
 
-### 8.3. Pseudocode không để model trực tiếp thực thi từ chối
+### 8.3. Pseudocode Preventing Models from Directly Executing Rejections
 
 ~~~~python
 def assess_application(application_ref, actor_context):
@@ -360,7 +360,7 @@ def assess_application(application_ref, actor_context):
 
     prediction = model_service.predict(features)
 
-    # Score được ghi nhận là tín hiệu, không tự làm mất quyền lợi.
+    # Score is recorded as a signal, never auto-revoking benefits.
     case = review_queue.create(
         application_ref=application_ref,
         model_version=prediction.model_version,
@@ -368,7 +368,7 @@ def assess_application(application_ref, actor_context):
         evidence_refs=features.source_refs,
     )
 
-    # Chưa gửi email từ chối, chưa thay đổi trạng thái cuối.
+    # Do not send rejection email or alter final status yet.
     return {"status": "awaiting_meaningful_review",
             "review_case_ref": case.reference}
 
@@ -383,77 +383,77 @@ def finalize_after_review(review_case_ref, reviewer, decision):
     return final
 ~~~~
 
-Đây là **mã giả minh họa ý tưởng**, không dùng trực tiếp trong sản xuất. Một hệ thống thật còn cần đánh giá pháp lý, bảo vệ dữ liệu, xử lý đồng thời, quyền truy cập, kiểm soát lỗi, xác minh vai trò, audit, chống gian lận và cơ chế sửa quyết định.
+This is **conceptual pseudocode**, not production-ready code. Real systems require legal evaluation, data protection, concurrency handling, permissions, error controls, role checks, auditing, anti-fraud, and decision-amendment flows.
 
-## 9. Minh bạch và khả năng giải thích đối với cá nhân
+## 9. Transparency and Explainability to Individuals
 
-Nếu hệ thống có một quy trình tự động hóa ảnh hưởng đến người dùng, thông tin dễ hiểu nên được cung cấp phù hợp với nghĩa vụ và bối cảnh:
+If a system runs automated workflows affecting users, understandable info must be provided per obligations and context:
 
-- Hoạt động xử lý nào có tự động hóa, và **quyết định hoặc tác động** là gì?
-- Các loại dữ liệu hoặc tín hiệu có liên quan đến quyết định?
-- Quy trình có người đánh giá ở đâu, trước hay sau quyết định?
-- Những yếu tố chính của logic và giới hạn mô hình có thể giải thích ở mức có ý nghĩa?
-- Người dùng có thể liên hệ, bổ sung thông tin, sửa dữ liệu hoặc yêu cầu xem xét thế nào?
-- Thông tin được chia sẻ cho ai, giữ trong thời gian/tiêu chí nào?
+- Which processing activities involve automation, and what is the **decision or impact**?
+- Which data categories or signals inform the decision?
+- Where do humans evaluate in the process—before or after the decision?
+- What core logic factors and model limits can be explained meaningfully?
+- How can users contact, add info, correct data, or request review?
+- To whom is info shared, and for what retention period/criteria?
 
-Trong phạm vi GDPR, một số nghĩa vụ thông tin và quyền tiếp cận về hoạt động ra quyết định tự động thuộc các điều khoản liên quan như Điều 13, 14, 15; cần đọc cùng phạm vi, điều kiện và cách diễn giải hiện hành, **không tự suy rằng luôn phải cung cấp mã nguồn thuật toán**.
+Within GDPR scope, certain info and access duties around automated decision-making sit in provisions like Articles 13, 14, and 15; read alongside current scope, conditions, and interpretations, **never assuming algorithm source code must always be released**.
 
-### 9.1. Ví dụ câu chưa đủ minh bạch
+### 9.1. Example of Insufficient Transparency
 
-> “Hồ sơ của bạn bị từ chối do điểm AI thấp. Kết quả là cuối cùng.”
+> "Your application was rejected due to a low AI score. The result is final."
 
-Câu này không nêu mục đích sử dụng, loại dữ liệu, phạm vi tác động hay kênh phản hồi. Tuyên bố “cuối cùng” có thể mâu thuẫn với quyền hoặc biện pháp bảo vệ khi chúng được áp dụng.
+This omits purpose, data categories, impact scope, and feedback channels. Claiming "final" may conflict with applicable rights or safeguards.
 
-### 9.2. Ví dụ cách thông tin để tiếp tục thẩm định
+### 9.2. Example of Transparent Information Supporting Review
 
-> “Hồ sơ của bạn đã được đánh giá trong quy trình xét học bổng. Hệ thống có dùng một tín hiệu dự đoán từ dữ liệu học tập để hỗ trợ việc xem xét; tín hiệu này có thể không phản ánh đầy đủ hoàn cảnh của bạn. Bạn có thể tìm hiểu cách gửi thông tin bổ sung hoặc đề nghị người có thẩm quyền xem xét kết quả qua kênh được công bố.”
+> "Your application was evaluated through a scholarship review workflow. The system uses a predictive signal from learning data to assist review; this signal may not fully reflect your circumstances. You can learn how to submit additional information or request review by an authorized person via our published channel."
 
-Đoạn này **chỉ phù hợp nếu đúng quy trình thật**. Nếu máy tự từ chối mà không có người đánh giá, không thể viết “hỗ trợ việc xem xét” để che tính tự động. Nếu có nghĩa vụ thông báo cụ thể khác, phải cung cấp đầy đủ theo phạm vi áp dụng.
+This text is **appropriate only if it matches the real workflow**. If machines auto-reject without human evaluation, never write "to assist review" to mask automation. Where other specific notice duties apply, provide full details within applicable scope.
 
-### 9.3. Giải thích không phải hợp lý hóa sau kết quả
+### 9.3. Explanation Is Not Post-Hoc Rationalization
 
-Một mô hình học máy có thể dùng hàng chục biến, một số biến tương quan và một ngưỡng phân loại. Câu “bạn bị từ chối vì thiếu nỗ lực” có thể chỉ là suy đoán của người viết, không phải giải thích trung thực.
+A machine learning model may weigh dozens of correlated variables and a cutoff threshold. Saying "you were rejected for lack of effort" may be pure guesswork by the writer rather than a truthful explanation.
 
-Phải phân biệt:
+Distinguish:
 
-- **Dữ liệu quan sát:** một số bài chưa có trạng thái hoàn thành.
-- **Suy luận:** mô hình dự đoán khả năng cần hỗ trợ.
-- **Quyết định:** hồ sơ được chấp nhận, từ chối hay yêu cầu bổ sung.
-- **Lý do con người:** đánh giá độc lập dựa trên tiêu chí được phép.
+- **Observed data:** certain lessons lack completed status.
+- **Inference:** model predicts support likelihood.
+- **Decision:** application accepted, rejected, or asked for info.
+- **Human rationale:** independent assessment against permitted criteria.
 
-Tương quan giữa việc đăng nhập muộn và kết quả không chứng minh hành vi đăng nhập muộn **gây ra** việc học kém. Không dùng thông báo để quy kết phẩm chất hoặc động cơ cho cá nhân.
+Correlation between late-night logins and grades does not prove late-night logins **caused** poor learning. Never use notices to attribute personal traits or motives.
 
-## 10. Quản lý dữ liệu và bản sao khi xem xét lại
+## 10. Managing Data and Copies During Reviews
 
-Quyết định cuối thường không chỉ nằm trong bảng hồ sơ gốc. Một số bản tồn tại ở:
+Final decisions rarely live solely in the primary profile table. Copies exist in:
 
-- Bảng tiến độ, kết quả bài luyện và dữ liệu nhập.
-- Feature store, tập dữ liệu huấn luyện hoặc dữ liệu phân tích.
-- Model output, decision log, bảng trạng thái eligibility.
-- Cache gợi ý, search index hoặc report cho giảng viên.
-- Message queue, retry, dead-letter queue và event history.
-- Email thông báo, bản xuất CSV, BI và kho của nhà cung cấp.
-- Bản sao lưu và snapshot phục hồi.
+- Progress tables, practice results, and imported data.
+- Feature stores, training sets, or analytics datasets.
+- Model outputs, decision logs, eligibility status tables.
+- Recommendation caches, search indices, or instructor reports.
+- Message queues, retries, dead-letter queues, and event histories.
+- Notification emails, CSV exports, BI, and vendor stores.
+- Backups and recovery snapshots.
 
-Khi người học cung cấp dữ liệu sửa sai, phải xem xét **bản nào cần tính lại, hủy hiệu lực, thu hồi hoặc hạn chế dùng**, không chỉ cập nhật một trường trong hồ sơ.
+When a learner submits corrected data, review **which copies need recomputation, invalidation, recall, or usage restriction**, not just updating one profile field.
 
-### 10.1. Tránh tái tạo quyết định cũ (decision resurrection)
+### 10.1. Preventing Decision Resurrection
 
-Giả sử người học đã được người xét duyệt khôi phục quyền tham gia, nhưng một consumer replay sự kiện **“model score thấp”** và tự đặt lại trạng thái **REJECTED**.
+Suppose a reviewer restored a learner's eligibility, yet a consumer replays an old **"low model score"** event and flips the status back to **REJECTED**.
 
-Biện pháp thiết kế có thể bao gồm:
+Design measures may include:
 
-1. Tách event **ModelScoreComputed** khỏi event **FinalDecisionCommitted**.
-2. Chỉ dịch vụ ra quyết định có quyền thay đổi trạng thái có hiệu lực theo chính sách.
-3. Lưu version và tính hợp lệ của quyết định, chặn event cũ ghi đè bản mới.
-4. Xác định cách đồng bộ cache, báo cáo và bên nhận khi kết quả bị đảo ngược.
-5. Thử replay, retry, phục hồi backup và race condition bằng dữ liệu kiểm thử.
+1. Separating **ModelScoreComputed** events from **FinalDecisionCommitted** events.
+2. Allowing only the decision service to modify effective statuses per policy.
+3. Storing decision versions and validity, blocking older events from overwriting newer decisions.
+4. Defining how caches, reports, and recipients sync when outcomes are overturned.
+5. Testing replays, retries, backup restores, and race conditions using test data.
 
-Không cần lưu vĩnh viễn toàn bộ hồ sơ để chống tái tạo. Dữ liệu trạng thái tối thiểu phục vụ tính toàn vẹn cũng phải có mục đích, quyền truy cập và thời hạn phù hợp.
+Full dossiers need not be kept forever to prevent resurrection. Minimal integrity state must also carry appropriate purpose, access permissions, and retention limits.
 
-### 10.2. Audit có ích nhưng không được tạo thêm rủi ro
+### 10.2. Audits Are Useful Yet Must Not Create New Risk
 
-Một bản ghi audit có thể gồm: mã hồ sơ, mã quyết định, actor tham gia, model/policy version, trạng thái, thời điểm và lý do ở mức cần thiết. Tránh mặc định ghi mọi nội dung tự do, dữ liệu nhạy cảm hoặc toàn bộ feature vào log.
+An audit log may include: case ID, decision ID, participating actor, model/policy version, status, timestamp, and high-level reason category. Avoid dumping free-form texts, sensitive data, or full feature vectors into logs by default.
 
 ~~~~json
 {
@@ -469,290 +469,290 @@ Một bản ghi audit có thể gồm: mã hồ sơ, mã quyết định, actor 
 }
 ~~~~
 
-Các mã tham chiếu vẫn có thể liên kết với cá nhân, nên đây **không phải dữ liệu ẩn danh**. Nhật ký phải được bảo vệ, chỉ giữ mức đủ chứng minh và xử lý theo nghĩa vụ áp dụng.
+Reference IDs can still link to individuals, so this is **not anonymous data**. Logs must be protected, kept strictly at needed evidentiary levels, and handled per applicable obligations.
 
-## 11. Đánh giá sai lệch và tác động của quy trình
+## 11. Assessing Bias and Process Impact
 
-Hậu quả không chỉ phát sinh khi mô hình bị xâm nhập. Quyết định tự động có thể gây hại vì **dữ liệu thiếu chính xác, nhãn sai, biến thay thế cho đặc điểm nhạy cảm, ngưỡng tùy tiện hoặc dùng sai mục đích**.
+Harm arises not only from hacked models. Automated decisions can cause harm via **inaccurate data, flawed labels, proxies for sensitive traits, arbitrary thresholds, or purpose misuse**.
 
-### 11.1. Ví dụ accuracy gây hiểu nhầm
+### 11.1. Example of Misleading Accuracy
 
-Giả sử trong 1.000 người học có 50 người cần hỗ trợ theo nhãn đánh giá. Một mô hình luôn dự đoán **không ai cần hỗ trợ** đạt accuracy 95% nhưng bỏ sót cả 50 trường hợp.
+Suppose among 1,000 learners, 50 genuinely need support per ground-truth labels. A model predicting **nobody needs support** hits 95% accuracy yet misses all 50 cases.
 
-Vì thế, việc đánh giá nên cân nhắc:
+Therefore evaluations should consider:
 
-| Thước đo/kiểm tra | Câu hỏi |
+| Metric / check | Question |
 | --- | --- |
-| **Precision** | Trong số bị đánh dấu, bao nhiêu trường hợp phù hợp với nhãn kiểm chứng? |
-| **Recall** | Trong số thực sự thuộc nhóm cần phát hiện, bao nhiêu người được phát hiện? |
-| **False positive** | Ai có thể bị từ chối hoặc gắn nhãn sai? |
-| **False negative** | Ai có thể bị bỏ sót cơ hội hỗ trợ? |
-| **Calibration** | Điểm xác suất đã được hiệu chỉnh và phản ánh đúng tần suất thực tế chưa? |
-| **Hiệu năng theo nhóm** | Kết quả có khác biệt đáng kể trong những nhóm hoặc điều kiện sử dụng không? |
-| **Data drift** | Dữ liệu hiện tại có khác dữ liệu huấn luyện khiến kết quả kém đi không? |
-| **Nhãn chuẩn** | Định nghĩa “thành công”, “rủi ro” có hợp lý và không tự tạo sai lệch không? |
+| **Precision** | Among flagged cases, how many match verified labels? |
+| **Recall** | Among those truly needing detection, how many were caught? |
+| **False positive** | Who might be wrongly rejected or mislabeled? |
+| **False negative** | Who might miss out on support opportunities? |
+| **Calibration** | Are probability scores calibrated to reflect actual frequencies? |
+| **Subgroup performance** | Do results vary significantly across user groups or usage conditions? |
+| **Data drift** | Does live data diverge from training data, degrading performance? |
+| **Ground-truth labels** | Are definitions of "success" and "risk" reasonable without baking in bias? |
 
-Một score **80/100** không tự có nghĩa “80% chắc chắn người học sẽ thất bại”. Ý nghĩa phụ thuộc định nghĩa điểm, cách hiệu chỉnh, dữ liệu và mục đích.
+A score of **80/100** does not automatically mean "80% certain the learner will fail". Meaning depends on score definition, calibration, data, and purpose.
 
-### 11.2. Người bị ảnh hưởng cần được xem xét theo bối cảnh
+### 11.2. Affected Individuals Must Be Seen in Context
 
-Một người học không thường xuyên đăng nhập có thể học ngoại tuyến, làm việc theo ca hoặc gặp vấn đề kết nối. Sử dụng khung giờ truy cập, loại thiết bị hoặc khu vực địa lý có thể tạo proxy cho hoàn cảnh cá nhân.
+A learner logging in infrequently may study offline, work shifts, or face connectivity issues. Using login hours, device types, or geographic regions can act as proxies for personal circumstances.
 
-Những yếu tố đó cần được đánh giá **tính cần thiết, công bằng và độ chính xác** trước khi ảnh hưởng đến quyền lợi. “Không thu trường nhạy cảm” không tự chứng minh mô hình không gây bất lợi cho nhóm người được bảo vệ.
+Assess such features for **necessity, fairness, and accuracy** before letting them impact benefits. "Not collecting sensitive fields" does not by itself prove a model causes no adverse effects on protected groups.
 
-## 12. Bài toán pháp lý và đánh giá tác động
+## 12. Legal Issues and Impact Assessments
 
-Trong một hệ thống có quyết định tự động đáng kể, việc đánh giá tác động quyền riêng tư (PIA/DPIA khi phù hợp) nên xem cả **vòng đời dữ liệu lẫn quyền được xem xét**.
+In systems performing consequential automated decisions, privacy impact assessments (PIA/DPIA where appropriate) should examine both **the data lifecycle and review rights**.
 
-| Khía cạnh | Câu hỏi | Tài liệu/bằng chứng có thể cần |
+| Aspect | Question | Potential docs / evidence |
 | --- | --- | --- |
-| Mục đích | Quyết định phục vụ mục đích gì, có bị sử dụng tiếp không? | Danh mục mục đích, chính sách truy cập |
-| Phạm vi pháp lý | Luật và điều kiện nào áp dụng cho hoạt động và quyết định? | Đánh giá pháp lý được thẩm định |
-| Mức tự động | Con người có can thiệp trước quyết định không, có thực chất không? | Quy trình workflow, quyền reviewer, kiểm thử |
-| Mức tác động | Ảnh hưởng pháp lý/đáng kể đến cơ hội, quyền lợi hay hoàn cảnh không? | Phân tích hệ quả theo đối tượng |
-| Dữ liệu | Nguồn, độ nhạy cảm, các đặc trưng proxy và quyền sửa? | Data map, data card, schema |
-| Mô hình | Nhãn, metric, sai số, hiệu năng theo nhóm và giới hạn? | Model card, báo cáo đánh giá |
-| Minh bạch | Người dùng biết điều gì, khi nào, có thể hỏi ai? | Notice và thử nghiệm khả năng hiểu |
-| Biện pháp bảo vệ | Cách can thiệp, trình bày quan điểm, tranh luận và khôi phục quyền lợi? | Kịch bản kiểm thử, hồ sơ xử lý yêu cầu |
-| Bên nhận | Ai thấy score và quyết định, có nhà cung cấp không? | Phân quyền, hợp đồng, dataflow |
-| Lưu giữ/xóa | Log, input, output và bản sao được giữ/xóa thế nào? | Retention, kiểm tra cache/replay/backup |
-| Rủi ro còn lại | Ai chịu trách nhiệm và khi nào cần đánh giá lại? | Phê duyệt, giám sát, lịch review |
+| Purpose | What purpose does the decision serve; is it reused later? | Purpose catalog, access policies |
+| Legal scope | Which laws and conditions govern the activity and decision? | Vetted legal assessment |
+| Automation level | Do humans intervene pre-decision, and is it substantive? | Workflow specs, reviewer permissions, tests |
+| Impact level | Legal or similarly significant effects on opportunities, rights, or circumstances? | Impact analysis by audience |
+| Data | Sources, sensitivity, proxy features, correction rights? | Data map, data card, schemas |
+| Model | Labels, metrics, error rates, subgroup performance, limits? | Model card, evaluation reports |
+| Transparency | What do users know, when, and whom can they ask? | Notices and comprehension tests |
+| Safeguards | How to intervene, share views, contest, and restore benefits? | Test scenarios, request handling records |
+| Recipients | Who sees scores and decisions; are vendors involved? | Access controls, contracts, dataflows |
+| Retention / deletion | How are logs, inputs, outputs, and copies kept/deleted? | Retention, cache/replay/backup checks |
+| Residual risk | Who owns accountability and when is re-evaluation triggered? | Approvals, monitoring, review schedule |
 
-### 12.1. Không dùng DPIA như tem chứng nhận
+### 12.1. Do Not Use a DPIA as a Rubber Stamp
 
-Có một báo cáo PIA/DPIA chưa tự chứng minh mọi quyết định được phép. Phải kiểm tra **các khuyến nghị đã được triển khai và kiểm thử**, rủi ro còn lại được xử lý theo trách nhiệm, và đánh giá được cập nhật khi mục đích hoặc hệ thống thay đổi.
+Having a PIA/DPIA report does not automatically certify every decision as permitted. Verify **recommendations were implemented and tested**, residual risks are owned responsibly, and assessments update whenever purposes or systems change.
 
-### 12.2. Các thay đổi cần kích hoạt rà soát
+### 12.2. Changes That Should Trigger Review
 
-- Đổi mục đích từ đề xuất nội dung sang quyết định về học bổng hoặc khóa tài khoản.
-- Đổi ngưỡng quyết định tự động.
-- Thêm dữ liệu nhạy cảm, feature hoặc nguồn từ bên ngoài.
-- Đổi nhà cung cấp AI hoặc người nhận score.
-- Bỏ bước phê duyệt của con người để tăng tốc xử lý.
-- Thay quyền, quy trình khiếu nại hoặc thời gian lưu.
-- Đổi luật, hướng dẫn hoặc phạm vi nhóm đối tượng được áp dụng.
+- Shifting purpose from content recommendations to scholarship decisions or account suspension.
+- Changing automated decision thresholds.
+- Adding sensitive data, features, or external sources.
+- Changing AI vendors or score recipients.
+- Removing human approval steps to speed processing.
+- Changing rights, appeal workflows, or retention periods.
+- Changes in laws, guidance, or covered target audiences.
 
-## 13. Case study xuyên suốt: xét học bổng tại nền tảng học trực tuyến
+## 13. End-to-End Case Study: Scholarship Review on an Online Platform
 
-### 13.1. Hệ thống ban đầu
+### 13.1. Initial System
 
-Một chương trình học bổng nhận 3.000 hồ sơ. Nhóm dữ liệu xây mô hình từ các năm trước, sử dụng số bài hoàn thành, kết quả luyện tập, ngày không hoạt động và loại thiết bị để dự đoán khả năng hoàn thành khóa.
+A scholarship program receives 3,000 applications. The data team builds a model from prior years using completed lessons, practice scores, inactive days, and device type to predict course completion likelihood.
 
-Luồng hệ thống:
+System flow:
 
-| Bước | Hiện trạng | Vấn đề |
+| Step | Current state | Issue |
 | --- | --- | --- |
-| Nhận hồ sơ | Thu thông tin đăng ký, bài kiểm tra và telemetry | Phải làm rõ dữ liệu nào cần cho học bổng |
-| Tính score | Mô hình trả số 0–100 | Chưa kiểm tra độ tin cậy, nguồn và proxy |
-| Ra quyết định | Score dưới 60 tự chuyển hồ sơ thành REJECTED | Có khả năng quyết định hoàn toàn tự động có tác động đáng kể |
-| Thông báo | Email nói “không đạt chuẩn AI” | Không giải thích ý nghĩa điểm, quyền và lối phản hồi |
-| Người xét duyệt | Chỉ xem tổng số hồ sơ cuối ngày | Không có can thiệp thực chất |
-| Lưu giữ | Score xuất sang BI và sự kiện trong queue | Nguy cơ phiên bản cũ còn ảnh hưởng quyết định sau sửa |
+| Intake application | Collects registration info, tests, and telemetry | Must clarify which data is actually needed for scholarships |
+| Compute score | Model outputs 0–100 | Unverified reliability, provenance, and proxies |
+| Decide | Score < 60 auto-sets status `REJECTED` | Likely a solely automated decision with significant impact |
+| Notify | Email says "failed AI standards" | Fails to explain score meaning, rights, and feedback paths |
+| Reviewer | Sees only end-of-day total application count | No meaningful intervention |
+| Storage | Scores exported to BI and queued events | Risk stale versions affect decisions post-correction |
 
-### 13.2. Đánh giá câu hỏi cần giải quyết trước phát hành
+### 13.2. Questions to Resolve Before Release
 
-**Câu hỏi pháp lý và nghiệp vụ:**
+**Legal and business questions:**
 
-- Quyền học bổng có hệ quả nào đối với cá nhân, tại phạm vi pháp luật nào?
-- Quyết định thuộc ngưỡng quyền không chịu quyết định hoàn toàn tự động hay có nghĩa vụ tương tự khác không?
-- Cơ sở hoặc điều kiện xử lý, mục đích và các biện pháp bảo vệ tương ứng là gì?
-- Có dữ liệu nhạy cảm hoặc proxy không?
-- Việc sử dụng lịch sử tương tác để xét học bổng có phải mục đích đã được xác định và thông tin đúng không?
+- What consequences does scholarship eligibility have on individuals under which legal jurisdictions?
+- Does the decision meet thresholds for automated-decision rights or similar duties?
+- What are the legal basis/conditions, purpose, and corresponding safeguards?
+- Are sensitive data or proxies present?
+- Was using interaction history for scholarship decisions properly specified and disclosed?
 
-**Câu hỏi kỹ thuật:**
+**Technical questions:**
 
-- Score có phải xác suất được hiệu chỉnh hay chỉ là điểm xếp hạng?
-- Hồ sơ trễ đồng bộ có bị đánh dấu thiếu tiến độ không?
-- Người học có thể sửa thông tin hoặc đưa bằng chứng học ngoại tuyến không?
-- Consumer, cache và bảng báo cáo có tái áp dụng ngưỡng cũ sau khi reviewer sửa kết quả không?
-- Nhà cung cấp có giữ input, output hoặc dùng lại dữ liệu để huấn luyện mô hình không?
+- Is the score a calibrated probability or merely a ranking metric?
+- Could delayed-sync profiles be falsely marked as lacking progress?
+- Can learners fix data or submit offline study evidence?
+- Could consumers, caches, or reporting tables reapply old thresholds after a reviewer amends an outcome?
+- Does any vendor store inputs, outputs, or reuse data for model training?
 
-### 13.3. Thiết kế cải tiến
+### 13.3. Improved Design
 
-**Bước 1 — Giảm phạm vi dữ liệu:** rà soát những đặc trưng cần thiết; không đưa loại thiết bị vào chỉ vì có trong telemetry. Xác định tính chính xác của tiến độ.
+**Step 1 — Reduce data scope:** review necessary features; drop device type rather than keeping it just because telemetry captures it. Verify progress accuracy.
 
-**Bước 2 — Thay mục đích mô hình:** dùng score làm **tín hiệu hỗ trợ xét** thay vì tự động từ chối, khi nghiệp vụ và đánh giá pháp lý lựa chọn phương án này. Mục đích và hậu quả phải được thông báo đúng.
+**Step 2 — Change model purpose:** use scores as **review-assistance signals** rather than auto-rejection, where business and legal assessment choose that approach. Communicate purpose and consequences accurately.
 
-**Bước 3 — Human review thực chất:** người xét thấy bằng chứng phù hợp, có thẩm quyền, thời gian và hướng dẫn đánh giá độc lập; được sửa/hủy khuyến nghị.
+**Step 3 — Meaningful human review:** reviewers view suitable evidence, hold authority, time, and independent-assessment guidelines; can amend/overturn suggestions.
 
-**Bước 4 — Quy trình phản hồi:** người học tìm được nơi cung cấp bằng chứng bổ sung, xem xét quyết định và thực hiện quyền theo điều kiện áp dụng.
+**Step 4 — Feedback workflow:** learners can easily find where to submit extra evidence, request decision review, and exercise rights per applicable conditions.
 
-**Bước 5 — Tách mô hình và quyết định:** chỉ event quyết định cuối do dịch vụ có quyền tạo mới đổi trạng thái hồ sơ.
+**Step 5 — Separate model and decision:** only final decision events emitted by authorized services alter application status.
 
-**Bước 6 — Quản trị vòng đời:** đồng bộ kết quả sau sửa, giới hạn bên nhận, kiểm soát log, queue, cache, data warehouse và lưu giữ phù hợp.
+**Step 6 — Lifecycle governance:** sync outcomes post-rectification, bound recipients, govern logs, queues, caches, data warehouses, and retention properly.
 
-**Bước 7 — Theo dõi và đánh giá lại:** đo sai lệch, độ tin cậy, quyết định bị đảo, khiếu nại, thay đổi feature và tác động cho các nhóm người học.
+**Step 7 — Monitor and re-evaluate:** measure error rates, reliability, overturned decisions, appeals, feature drift, and impacts across learner groups.
 
-### 13.4. Phân biệt ba kết quả có thể xảy ra
+### 13.4. Distinguishing Three Possible Outcomes
 
-| Kết quả xử lý | Có thể làm gì tiếp theo? | Rủi ro cần kiểm tra |
+| Handling outcome | What happens next? | Risk to check |
 | --- | --- | --- |
-| Model cảnh báo, reviewer chưa ra quyết định | Chuyển hồ sơ cho người xét và thu thập thông tin liên quan | Không được coi cảnh báo là từ chối có hiệu lực |
-| Reviewer có đủ căn cứ chấp nhận | Cập nhật trạng thái cuối bằng quyền hợp lệ | Chặn event score cũ ghi đè |
-| Reviewer từ chối sau đánh giá độc lập | Thông tin kết quả và kênh phản hồi theo quy trình | Giải thích có căn cứ, bảo đảm quyền liên quan |
+| Model flags alert, reviewer hasn't decided | Route dossier to reviewer and gather relevant info | Alert must not be treated as effective rejection |
+| Reviewer finds basis to accept | Update final status via valid authority | Block stale score events from overwriting |
+| Reviewer rejects after independent check | Communicate outcome and feedback channel per workflow | Grounded explanation preserving relevant rights |
 
-Thiết kế **có người duyệt** vẫn phải kiểm tra thực chất, không chỉ dựa vào tên chức năng.
+A **human-reviewed** design must still be tested in substance, never assumed from feature names.
 
-### 13.5. Tiêu chí nghiệm thu
+### 13.5. Acceptance Criteria
 
-1. Model không thể trực tiếp thực hiện hành động cuối khi chính sách yêu cầu xem xét độc lập.
-2. Người duyệt thực sự được truy cập bằng chứng cần thiết, có quyền sửa quyết định và có quy trình giải trình.
-3. Hệ thống có thể tiếp nhận yêu cầu về dữ liệu sai, xem xét, phản hồi và cập nhật kết quả theo quyền áp dụng.
-4. Thông báo phân biệt **tín hiệu dự đoán** với **quyết định có hiệu lực**, không nói score là kết luận về phẩm chất.
-5. Dữ liệu dùng cho xét học bổng không mặc nhiên chuyển sang mục đích tiếp thị.
-6. Tất cả các thành phần nhận kết quả được kiểm kê, phân quyền và có retention phù hợp.
-7. Replay, retry, cache và bản khôi phục không làm đảo kết quả đã được đánh giá lại ngoài quy trình cho phép.
-8. Có đánh giá rủi ro và nghĩa vụ pháp lý được xác minh trước phát hành.
+1. Model cannot directly execute final actions where policy mandates independent review.
+2. Reviewers genuinely access needed evidence, hold override authority, and follow accountability trails.
+3. System accepts wrong-data requests, reviews, responds, and updates outcomes per applicable rights.
+4. Notices distinguish **predictive signals** from **effective decisions**, avoiding characterizing scores as personal character judgments.
+5. Data used for scholarships never silently shifts into marketing.
+6. All components receiving outputs are inventoried, access-controlled, and retention-governed.
+7. Replays, retries, caches, and restores cannot revert amended decisions outside permitted workflows.
+8. Risk assessments and legal duties are verified before release.
 
-## 14. Kiểm thử quyền và quy trình xem xét
+## 14. Testing Rights and Review Workflows
 
-Kiểm thử không chỉ xác nhận giao diện có nút “Yêu cầu xem xét”. Phải kiểm tra **người xử lý, quyền hạn, tác động thật và các bản sao**.
+Testing goes beyond checking whether the UI renders a "Request review" button. Verify **handlers, permissions, real effects, and copies**.
 
-| Tình huống | Kết quả mong đợi | Điều chứng minh |
+| Scenario | Expected result | What it proves |
 | --- | --- | --- |
-| Model score thấp nhưng chưa có reviewer | Chưa chuyển sang trạng thái từ chối cuối khi chính sách yêu cầu human review | Tín hiệu không tự biến thành quyết định |
-| Reviewer không có quyền xem căn cứ | Hệ thống không coi bước duyệt là hoàn thành hợp lệ | Đánh giá cần thông tin phù hợp |
-| Reviewer có đủ bằng chứng bác khuyến nghị | Có thể ghi quyết định khác và phát sinh hành động tương ứng | Quyền can thiệp thực chất |
-| Hồ sơ học viên bị ghi sai tiến độ | Cho phép xử lý sửa dữ liệu và xem xét tính lại khi cần | Khả năng sửa sai đầu vào |
-| Người học gửi yêu cầu xem xét | Yêu cầu được nhận, phân loại và xử lý theo quyền/điều kiện áp dụng | Quy trình quyền hoạt động |
-| Khách hàng khác thử xem hồ sơ phản hồi | Từ chối truy cập | Bảo vệ dữ liệu trong quy trình thực hiện quyền |
-| Consumer replay score cũ sau khi đổi quyết định | Không ghi đè quyết định cuối hợp lệ | Chống decision resurrection |
-| Một tài khoản marketing thử xuất danh sách score | Từ chối nếu ngoài mục đích/quyền | Giới hạn sử dụng tiếp |
-| Model thay phiên bản nhưng notice vẫn mô tả dữ liệu cũ | Kích hoạt rà soát trước khi phát hành thay đổi liên quan | Đồng bộ minh bạch và thực tế |
-| Có người bấm duyệt hàng loạt không xem hồ sơ | Bị nhận diện là rủi ro; quy trình được kiểm tra, không chỉ tính có user ID | Chống rubber-stamping |
+| Low model score without reviewer yet | Does not move to final rejected state when policy requires human review | Signals do not auto-become decisions |
+| Reviewer lacks permission to see grounds | System refuses to treat review step as validly completed | Assessment needs suitable info |
+| Reviewer holds evidence to overturn suggestion | Can record different decision and trigger corresponding action | Real intervention authority |
+| Learner profile has wrong progress | Allows data correction flow and recomputation when needed | Ability to fix input errors |
+| Learner submits review request | Request received, classified, and handled per applicable rights/conditions | Rights workflow operates |
+| Another customer tries viewing feedback dossier | Access denied | Data protection inside rights workflows |
+| Consumer replays stale score after outcome change | Does not overwrite valid final decision | Anti-decision-resurrection |
+| Marketing account tries exporting score list | Denied if outside purpose/permissions | Secondary-use bounds |
+| Model updates version while notice describes old data | Triggers review before deploying relevant changes | Syncs transparency and reality |
+| Someone bulk-approves without inspecting dossiers | Flagged as risk; workflow audited beyond mere user ID presence | Anti-rubber-stamping |
 
-### 14.1. Những câu hỏi sau khi thử
+### 14.1. Post-Test Questions
 
-- Quyết định **có hiệu lực ở thời điểm nào**, trước hay sau bước đánh giá của người có quyền?
-- Người học có được thông tin phù hợp và có **kênh gửi quan điểm, bằng chứng** không?
-- Quy trình có làm thay đổi kết quả thật khi reviewer quyết định khác mô hình không?
-- Tỷ lệ sửa quyết định, các trường hợp sai và khiếu nại có được phân tích mà không thu thập dữ liệu quá mức không?
-- Các quyết định đã đảo ngược có còn xuất hiện trong cache/BI/báo cáo khiến người khác dùng nhầm không?
-- Có người sở hữu việc rà soát khi thay model, policy, ngưỡng hoặc nhà cung cấp không?
+- **At what exact point** does a decision take effect—before or after authorized human evaluation?
+- Are learners properly informed and given a **channel to share viewpoints and evidence**?
+- Does the workflow genuinely change real outcomes when reviewers disagree with models?
+- Are override rates, errors, and complaints analyzed without over-collecting data?
+- Do overturned decisions linger in caches/BI/reports causing others to act on stale results?
+- Is an owner assigned to trigger reviews when changing models, policies, thresholds, or vendors?
 
-## 15. Những hiểu lầm thường gặp
+## 15. Common Misconceptions
 
-**“Mọi gợi ý do AI tạo đều vi phạm quyền không chịu quyết định hoàn toàn tự động.”**  
-Không đúng. Phải xem có quyết định, mức độ chỉ tự động và hệ quả theo khung áp dụng. Hoạt động ít tác động vẫn có những nghĩa vụ quyền riêng tư khác.
+**"Every AI suggestion violates the right not to be subject to solely automated decisions."**  
+False. Assess whether there is a decision, degree of sole automation, and effects under the applicable framework. Low-impact activities still carry other privacy duties.
 
-**“Chỉ cần một người bấm Duyệt là không còn hoàn toàn tự động.”**  
-Không chắc. Phải xét người đó có thông tin, năng lực, quyền sửa và xét đoán độc lập hay chỉ làm theo máy.
+**"Just having one human click Approve means it's no longer solely automated."**  
+Not guaranteed. Examine whether that person has information, competence, override power, and independent judgment, or merely follows the machine.
 
-**“Có nhân viên xem danh sách cuối ngày nghĩa là có can thiệp trước quyết định.”**  
-Không. Nếu quyết định đã gửi và có hiệu lực, việc xem hậu kiểm là một bước khác và không đổi bản chất của bước ra quyết định ban đầu.
+**"Staff reviewing an end-of-day list counts as pre-decision involvement."**  
+No. If decisions were already sent and took effect, post-hoc audits are a separate step and do not change the nature of initial decision-making.
 
-**“Score của nhà cung cấp không phải quyết định của chúng tôi.”**  
-Phải xem score được dùng thế nào trong chuỗi quyết định. Thuê ngoài tính score không tự bỏ nghĩa vụ của những bên có trách nhiệm.
+**"Vendor scores are not our decisions."**  
+Assess how scores operate inside the decision chain. Outsourcing scoring does not strip accountable parties of their duties.
 
-**“Người dùng tạo tài khoản là đã đồng ý rõ ràng với mọi quyết định tự động.”**  
-Không. Điều kiện của sự đồng ý và ngoại lệ nếu áp dụng phải được đánh giá riêng; không tự suy từ việc sử dụng dịch vụ.
+**"Creating an account gives explicit consent to all automated decisions."**  
+No. Consent conditions and applicable exceptions must be evaluated separately; never infer from mere service usage.
 
-**“Không dùng dữ liệu nhạy cảm thì mô hình không thể phân biệt đối xử.”**  
-Biến gián tiếp, nhãn sai, nguồn dữ liệu mất cân bằng hoặc cách dùng kết quả vẫn có thể gây tác động bất lợi.
+**"Avoiding sensitive fields guarantees the model cannot discriminate."**  
+Proxy variables, biased labels, imbalanced training data, or output usage can still cause adverse impacts.
 
-**“Độ chính xác 95% đủ để tự động từ chối mọi trường hợp.”**  
-Không. Metric tổng thể không phản ánh đầy đủ lỗi nghiêm trọng, tính cần thiết, cơ sở xử lý hoặc quyền của cá nhân.
+**"95% accuracy is good enough to auto-reject every case."**  
+No. Aggregate metrics miss severe errors, necessity, legal bases, and individual rights.
 
-**“Người học được gửi khiếu nại thì hệ thống được phép tự động hóa bất kỳ quyết định nào.”**  
-Không. Kênh khiếu nại hoặc xem xét không tự thay thế căn cứ được phép và các biện pháp bảo vệ bắt buộc.
+**"Offering an appeals channel lets systems automate any decision freely."**  
+No. Appeal or review channels do not substitute for valid legal grounds and mandatory safeguards.
 
-**“Xóa score khỏi bảng cuối là đã xóa mọi dấu vết.”**  
-Score có thể còn trong feature store, queue, cache, báo cáo, log, bản xuất và các bản sao lưu có vòng đời riêng.
+**"Deleting scores from the final table erases every trace."**  
+Scores may persist in feature stores, queues, caches, reports, logs, exports, and backups with separate lifecycles.
 
-**“Giải thích quyết định nghĩa là phải công bố toàn bộ mã nguồn.”**  
-Nghĩa vụ cung cấp thông tin phải được xác định theo phạm vi luật và quyền; giải thích hữu ích không đồng nghĩa mặc nhiên phải tiết lộ mọi chi tiết kỹ thuật hay dữ liệu người khác.
+**"Explaining a decision means publishing the entire source code."**  
+Disclosure duties follow legal scope and rights; useful explanation does not automatically require exposing every technical detail or others' data.
 
-## 16. Bài tập thực hành
+## 16. Practical Exercise
 
-Một ứng dụng tuyển sinh trực tuyến có các thành phần:
+An online admissions app has these components:
 
-1. Form đăng ký và bảng điểm do người học gửi.
-2. Log hoạt động, dữ liệu thiết bị và thời điểm đăng nhập do hệ thống ghi.
-3. Mô hình dự đoán **“khả năng hoàn thành chương trình”**.
-4. Một API tự đặt hồ sơ thành **REJECTED** nếu điểm dưới ngưỡng.
-5. Người quản lý xem dashboard sau khi kết quả đã gửi; không có quyền thay đổi.
-6. Bên cung cấp dịch vụ AI được gửi một số trường đầu vào để xử lý.
-7. Bảng tổng hợp score được xuất cho đội tiếp thị để quảng cáo chương trình khác.
-8. Người học có thể gửi email khiếu nại nhưng thường được trả lời “không thể can thiệp”.
+1. Registration form and transcripts submitted by applicants.
+2. Activity logs, device data, and login timestamps recorded by the system.
+3. A model predicting **"program completion likelihood"**.
+4. An API automatically setting applications to **REJECTED** if scores fall below threshold.
+5. Managers viewing dashboards after results are sent, with no edit rights.
+6. An external AI service provider sent certain input fields for processing.
+7. Score summary tables exported to the marketing team to promote other programs.
+8. Applicants can email complaints yet typically receive "cannot intervene" replies.
 
-### Nhiệm vụ
+### Tasks
 
-1. Xác định ranh giới giữa **xử lý tự động, profiling, score và quyết định cuối**.
-2. Nêu vì sao việc có người xem dashboard **sau khi quyết định** không tự làm cho quyết định có can thiệp thực chất.
-3. Phân tích yếu tố nào khiến quyết định từ chối có thể tạo hệ quả pháp lý hoặc ảnh hưởng đáng kể, và tại sao cần xác minh luật áp dụng.
-4. Liệt kê **các câu hỏi pháp lý** cần trả lời trước khi viện dẫn một ngoại lệ cho phép quyết định thuộc phạm vi Điều 22 GDPR (nếu có áp dụng).
-5. Đề xuất một quy trình có thể tiếp nhận quan điểm và bằng chứng bổ sung, cho phép người có thẩm quyền xem lại, thay đổi kết quả khi phù hợp.
-6. Chỉ ra những loại dữ liệu có thể là **proxy** và những nơi chứa bản sao cần kiểm kê khi sửa dữ liệu hoặc đảo quyết định.
-7. Đề xuất năm bài kiểm thử chức năng/quyền riêng tư để chứng minh người dùng được bảo vệ thực chất.
-8. Viết lại thông báo **“AI đã đánh giá chính xác nên bạn không có quyền phản hồi”** thành câu dễ hiểu nhưng không tự hứa quyền hoặc thời hạn chưa được xác minh.
+1. Demarcate boundaries between **automated processing, profiling, scoring, and final decisions**.
+2. Explain why managers viewing dashboards **post-decision** does not make decisions meaningfully human-involved.
+3. Analyze which factors can make rejections produce legal or similarly significant effects, and why applicable law must be verified.
+4. List **legal questions** needing answers before invoking an exception permitting decisions within GDPR Article 22 scope (where applicable).
+5. Propose a workflow accepting viewpoints and additional evidence, enabling authorized persons to review and amend outcomes where appropriate.
+6. Point out potential **proxy data** and copy locations needing inventory when fixing data or overturning decisions.
+7. Propose five functional/privacy test cases proving users receive substantive protection.
+8. Rewrite the notice **"AI evaluated accurately so you have no right to feedback"** into clear wording without promising unverified rights or deadlines.
 
 <details>
-<summary>Gợi ý đối chiếu</summary>
+<summary>Reference Hints</summary>
 
-- Mô hình xử lý dữ liệu để tạo score; việc API chuyển thành REJECTED là hành động làm phát sinh quyết định. Nếu không có đánh giá độc lập trước thời điểm này, cần xem xét khả năng quyết định chỉ tự động.
-- Người quản lý xem dashboard sau kết quả không phải can thiệp trước khi quyết định. Nếu chỉ được xem và không sửa, người đó không có quyền xét đoán cuối.
-- Từ chối có thể làm mất cơ hội học tập và ảnh hưởng đáng kể; điều kiện quyền/ngoại lệ phụ thuộc phạm vi pháp luật, tính chất chương trình và hậu quả thực tế.
-- Cần xác định khung pháp lý, ngưỡng Điều 22, cơ sở xử lý, trường hợp được phép nếu có, dữ liệu đặc biệt, biện pháp bảo vệ, minh bạch và quyền liên quan. Không tự khẳng định một checkbox đủ điều kiện explicit consent.
-- Có thể tách model service và decision service; giữ hồ sơ ở trạng thái chờ xét, cấp reviewer quyền xem bằng chứng cần thiết, nghe người học, sửa hoặc hủy đề xuất, ghi nhận quyết định và cập nhật các hệ thống liên quan.
-- Loại thiết bị, giờ đăng nhập và vị trí có thể là proxy cho hoàn cảnh người học. Phải kiểm tra database, feature store, model log, event queue, cache, BI, tệp export, email thông báo, nhà cung cấp và backup.
-- Kiểm thử có thể gồm chặn auto reject, reviewer thực sự sửa được kết quả, tiếp nhận yêu cầu, từ chối truy cập trái quyền, ngăn replay score cũ ghi đè và kiểm tra đổi model/notice.
-- Một dự thảo thận trọng: “Hồ sơ được đánh giá qua quy trình có sử dụng công cụ phân tích dữ liệu. Chúng tôi cung cấp thông tin về cách kết quả được sử dụng và kênh gửi yêu cầu liên quan; khả năng xem xét lại và các quyền cụ thể phụ thuộc vào quy định và điều kiện áp dụng.” Chỉ công bố khi mô tả đúng hệ thống đang chạy.
+- The model processes data to produce scores; the API switching status to REJECTED generates the decision. Without independent pre-decision evaluation, consider whether the decision is solely automated.
+- Managers viewing dashboards post-result is not pre-decision involvement. Lacking view-and-edit authority means lacking final judgment power.
+- Rejection can cost educational opportunities and cause significant effects; right/exception conditions depend on legal scope, program nature, and real impact.
+- Determine legal framework, Article 22 thresholds, legal basis, permitted exceptions if any, special data, safeguards, transparency, and related rights. Never assume one checkbox satisfies explicit consent.
+- Separate model service and decision service; hold applications in pending-review status, grant reviewers access to needed evidence, hear applicants, amend or reject suggestions, log decisions, and update related systems.
+- Device types, login hours, and locations can act as proxies for personal circumstances. Check databases, feature stores, model logs, event queues, caches, BI, export files, notification emails, vendors, and backups.
+- Tests may cover blocking auto-rejects, reviewers actually amending outcomes, intake of requests, denying unauthorized access, preventing stale score replays from overwriting, and checking model/notice alignment.
+- A cautious draft: "Applications are evaluated through a process utilizing data analytics tools. We provide information on how results are used and channels to submit related requests; review availability and specific rights depend on applicable regulations and conditions." Publish only if accurately describing the live system.
 
 </details>
 
-## 17. Checklist cho đội sản phẩm, kỹ thuật và quyền riêng tư
+## 17. Checklist for Product, Engineering, and Privacy Teams
 
-Trước khi phát hành quy trình ra quyết định có sử dụng dữ liệu cá nhân:
+Before launching decision workflows using personal data:
 
-- [ ] **Mục đích** ra quyết định được xác định cụ thể và tách khỏi những mục đích sử dụng tiếp không liên quan.
-- [ ] Đã phân biệt **tính score, profiling, gợi ý và quyết định có hiệu lực**.
-- [ ] Đã đánh giá liệu quyết định có **chỉ dựa trên xử lý tự động** hay có con người tham gia thực chất.
-- [ ] Đã xác định **hệ quả pháp lý hoặc tác động đáng kể** trong hoàn cảnh cụ thể.
-- [ ] Đã thẩm định **khung pháp luật áp dụng**, điều kiện quyền, ngoại lệ và biện pháp bảo vệ tương ứng, không suy rộng cho mọi nơi.
-- [ ] Đã xem xét dữ liệu nhạy cảm và **feature proxy**, chất lượng dữ liệu, sai lệch và tính cần thiết.
-- [ ] Nếu quy trình cần người can thiệp, người đó có **thông tin, thời gian, năng lực và quyền thay đổi quyết định**.
-- [ ] Không gửi **quyết định cuối** trước khi hoàn tất bước duyệt bắt buộc trong thiết kế.
-- [ ] Người có dữ liệu được thông tin **đúng về mức tự động hóa và tác động**, không chỉ câu “có AI”.
-- [ ] Có kênh tiếp nhận và xử lý **quan điểm, dữ liệu sai, phản hồi hoặc yêu cầu xem xét** theo quyền/điều kiện áp dụng.
-- [ ] Kênh thực hiện quyền **có thật**, không chỉ là địa chỉ hoặc nút được ghi trong tài liệu.
-- [ ] Quy trình xác minh người yêu cầu **tương xứng**, không làm lộ hồ sơ người khác hay thu thêm giấy tờ không cần.
-- [ ] Có chính sách tách **model output** và **final decision**, kiểm soát dịch vụ có quyền thay trạng thái.
-- [ ] Model/decision version, dữ liệu nguồn và lý do kết luận được quản trị **đủ để kiểm tra**, với log tối thiểu.
-- [ ] Cache, queue, retry/DLQ, data warehouse, báo cáo, export, backup và bên nhận nằm trong sơ đồ dữ liệu.
-- [ ] Đã thử **sửa dữ liệu, đảo quyết định, đồng bộ và replay**, tránh quyết định cũ tái áp dụng.
-- [ ] Đã đánh giá **precision, recall, lỗi từng nhóm, calibration và drift** theo hệ quả, không chỉ accuracy.
-- [ ] Đã thực hiện đánh giá tác động quyền riêng tư và nghĩa vụ PIA/DPIA khi phù hợp; hồ sơ có owner và rủi ro còn lại.
-- [ ] Người sử dụng score được đào tạo về **giới hạn mô hình, ngưỡng và mục đích được phép**.
-- [ ] Có điểm kích hoạt rà soát khi đổi **mục đích, ngưỡng, dữ liệu, model, vendor, người nhận, quyền hoặc luật**.
+- [ ] Decision **purpose** defined specifically and isolated from unrelated secondary uses.
+- [ ] Distinguished **scoring, profiling, suggestions, and effective decisions**.
+- [ ] Assessed whether decisions are **solely automated** or have meaningful human involvement.
+- [ ] Identified **legal effects or similarly significant impacts** in specific context.
+- [ ] Verified **applicable legal framework**, right conditions, exceptions, and safeguards without overgeneralizing globally.
+- [ ] Reviewed sensitive data and **proxy features**, data quality, bias, and necessity.
+- [ ] Where human involvement is required, reviewers hold **information, time, competence, and authority to alter decisions**.
+- [ ] Never dispatch **final decisions** before required approval steps in design complete.
+- [ ] Data subjects accurately informed about **automation degree and impact**, not just "AI used".
+- [ ] Channels exist to receive and handle **viewpoints, wrong data, feedback, or review requests** per applicable rights/conditions.
+- [ ] Rights channels **actually work**, not merely placeholder addresses or buttons in docs.
+- [ ] Requester verification is **proportionate**, avoiding leaking others' records or collecting excess IDs.
+- [ ] Policy separates **model outputs** and **final decisions**, controlling services permitted to change statuses.
+- [ ] Model/decision versions, source data, and rationale categories governed **sufficiently for auditing** with minimal logs.
+- [ ] Caches, queues, retries/DLQs, data warehouses, reports, exports, backups, and recipients included in data maps.
+- [ ] Tested **data correction, decision reversal, sync, and replays**, preventing stale decisions from reapplying.
+- [ ] Evaluated **precision, recall, subgroup errors, calibration, and drift** against impacts, not accuracy alone.
+- [ ] Conducted privacy impact assessments and PIA/DPIA duties where appropriate; dossiers have owners and residual risk tracking.
+- [ ] Score consumers trained on **model limits, thresholds, and permitted purposes**.
+- [ ] Review triggers defined upon changes to **purposes, thresholds, data, models, vendors, recipients, rights, or laws**.
 
-## 18. Thuật ngữ cần nhớ
+## 18. Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa ngắn |
+| Term | Brief meaning |
 | --- | --- |
-| **Automated processing** | Xử lý dữ liệu bằng phần mềm, quy tắc hoặc mô hình tự động |
-| **Profiling** | Đánh giá hoặc dự đoán khía cạnh liên quan đến cá nhân qua xử lý tự động |
-| **Solely automated decision-making** | Ra quyết định chỉ dựa vào xử lý tự động, không có can thiệp quyết định thực chất của con người |
-| **Legal effect / similarly significant effect** | Hệ quả pháp lý hoặc tác động đáng kể tương tự cần đánh giá theo phạm vi và hoàn cảnh |
-| **Meaningful human involvement** | Sự tham gia có năng lực, thông tin, thẩm quyền và xét đoán độc lập |
-| **Rubber-stamping** | Duyệt hình thức, con người mặc nhiên chấp nhận đầu ra máy |
-| **Explicit consent** | Sự đồng ý rõ ràng theo điều kiện pháp lý có liên quan; không đồng nghĩa checkbox bất kỳ |
-| **Safeguards** | Biện pháp bảo vệ quyền, tự do và lợi ích của cá nhân theo yêu cầu áp dụng |
-| **Right to contest / human intervention** | Các khả năng tranh luận về kết quả và yêu cầu can thiệp của con người khi được pháp luật/điều kiện tương ứng bảo đảm |
-| **Prediction / decision** | Tín hiệu mô hình / hành động quyết định có hiệu lực |
-| **Model card / data card** | Hồ sơ mục đích, nguồn, giới hạn, đánh giá và trách nhiệm mô hình/dữ liệu |
-| **Decision lineage** | Khả năng lần theo dữ liệu, mô hình, chính sách, người duyệt và hành động cuối |
-| **Decision resurrection** | Quyết định cũ bị tái áp dụng từ event, cache hoặc bản sao sau khi đã sửa/hủy |
-| **PIA / DPIA** | Đánh giá tác động và rủi ro quyền riêng tư/bảo vệ dữ liệu trong hoàn cảnh áp dụng |
-| **Privacy by Design** | Đưa kiểm soát quyền, minh bạch và bảo vệ cá nhân vào thiết kế từ đầu |
+| **Automated processing** | Processing data via software, rules, or automated models |
+| **Profiling** | Evaluating or predicting aspects relating to an individual via automated processing |
+| **Solely automated decision-making** | Making decisions solely from automated processing without meaningful human decision involvement |
+| **Legal effect / similarly significant effect** | Legal consequences or comparably significant impact assessed by scope and context |
+| **Meaningful human involvement** | Involvement with competence, information, authority, and independent judgment |
+| **Rubber-stamping** | Pro-forma approval where humans automatically accept machine outputs |
+| **Explicit consent** | Explicit consent meeting relevant legal conditions; not any arbitrary checkbox |
+| **Safeguards** | Measures protecting individual rights, freedoms, and interests per applicable requirements |
+| **Right to contest / human intervention** | Capabilities to dispute results and request human intervention where guaranteed by applicable law/conditions |
+| **Prediction / decision** | Model signal / effective decision action |
+| **Model card / data card** | Documentation of purpose, origin, limits, evaluations, and accountability of models/data |
+| **Decision lineage** | Ability to trace back data, models, policies, reviewers, and final actions |
+| **Decision resurrection** | Old decisions reapplied from events, caches, or copies after being amended/overturned |
+| **PIA / DPIA** | Privacy / data protection impact and risk assessment in applicable contexts |
+| **Privacy by Design** | Embedding rights controls, transparency, and individual protections into design upfront |
 
-**Ghi nhớ:** quyền không chịu một số **quyết định hoàn toàn tự động** không đồng nghĩa cấm mọi thuật toán. Cần xét **quyết định có tác động gì, con người có tham gia thực chất hay không, quy định nào áp dụng và những biện pháp bảo vệ nào phải thực hiện**. Một hệ thống tôn trọng quyền cá nhân phải có khả năng giải thích ở mức phù hợp, tiếp nhận quan điểm, xử lý dữ liệu sai và thay đổi quyết định khi cần — không chỉ gắn nhãn “có người kiểm tra” vào một quy trình thực tế không thể can thiệp.
+**Remember:** the right not to be subject to certain **solely automated decisions** does not ban all algorithms. Examine **what impact the decision creates, whether humans are meaningfully involved, which rules apply, and which safeguards must run**. A system respecting individual rights must explain appropriately, accept viewpoints, fix wrong data, and alter decisions when warranted—never merely slap a "human-checked" label onto a workflow that cannot actually intervene.
 
-### Tài liệu tham khảo định hướng
+### Reference Materials
 
-- [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj) — đặc biệt Điều 22, và các điều khoản có liên quan về minh bạch, tiếp cận thông tin và điều kiện xử lý. Chỉ áp dụng khi đáp ứng phạm vi liên quan.
-- [European Data Protection Board (EDPB)](https://www.edpb.europa.eu/) — các tài liệu hướng dẫn và diễn giải trong lĩnh vực bảo vệ dữ liệu, bao gồm profiling và quyết định tự động; kiểm tra phiên bản và hiệu lực trước khi sử dụng.
-- [NIST AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework) — đánh giá rủi ro, hiệu năng, tác động và trách nhiệm với hệ thống AI.
-- [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — phương pháp quản trị rủi ro quyền riêng tư từ thiết kế đến vận hành.
-- [OECD AI Principles](https://oecd.ai/en/ai-principles) — nguyên tắc AI đáng tin cậy, minh bạch, khả năng giải thích và trách nhiệm.
+- [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj) — especially Article 22, and related provisions on transparency, information access, and processing conditions. Applies only where relevant scope is met.
+- [European Data Protection Board (EDPB)](https://www.edpb.europa.eu/) — guidance and interpretations on data protection, including profiling and automated decisions; verify version and validity before use.
+- [NIST AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework) — evaluating risk, performance, impact, and accountability for AI systems.
+- [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — managing privacy risks from design through operations.
+- [OECD AI Principles](https://oecd.ai/en/ai-principles) — principles for trustworthy AI, transparency, explainability, and accountability.
 
-> **Lưu ý áp dụng:** bài viết là tài liệu kiến thức kỹ thuật và quản trị quyền riêng tư, không phải tư vấn pháp lý cho một trường hợp cụ thể. Khái niệm, ngưỡng, ngoại lệ, quyền can thiệp và thủ tục có thể khác theo luật, thời điểm, lĩnh vực và tác động thực tế. Không đưa ra lời hứa về quyền, thời hạn, cơ sở xử lý hoặc tính hợp lệ của quyết định nếu chưa thẩm định quy định và kiểm tra luồng hệ thống tương ứng.
+> **Application note:** this article provides technical knowledge and privacy governance guidance, not legal advice for specific cases. Concepts, thresholds, exceptions, intervention rights, and procedures may differ by law, time, sector, and real impact. Never make promises regarding rights, deadlines, processing grounds, or decision validity without verifying applicable rules and inspecting corresponding system flows.

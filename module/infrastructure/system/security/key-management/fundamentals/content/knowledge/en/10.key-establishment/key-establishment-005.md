@@ -1,64 +1,64 @@
-# ECDH — Thỏa thuận khóa trên đường cong elliptic
+# ECDH — Elliptic-Curve Key Agreement
 
-## 1. ECDH là gì?
+## 1. What is ECDH?
 
-**ECDH (Elliptic-Curve Diffie–Hellman)** là một cơ chế **thỏa thuận khóa** (*key agreement*) sử dụng mật mã đường cong elliptic. Hai bên có thể cùng tính ra một **bí mật chung (shared secret)**, mặc dù họ chỉ trao đổi các giá trị **public key** trên đường truyền và không phải gửi trực tiếp private key hoặc shared secret cho nhau.
+**ECDH (Elliptic-Curve Diffie–Hellman)** is a **key agreement** mechanism using elliptic-curve cryptography. Two parties can jointly compute a **shared secret** even though they only exchange **public key** values over the wire and never directly send their private keys or the shared secret to one another.
 
-ECDH là một thành phần quan trọng của **key establishment** — quá trình giúp các bên thiết lập vật liệu khóa dùng để bảo vệ liên lạc. Trong hệ thống thực, kết quả ECDH thường đi qua **KDF (Key Derivation Function)** để tạo các khóa đối xứng, ví dụ khóa dùng cho **AES-GCM** hoặc **ChaCha20-Poly1305**.
+ECDH is a core building block of **key establishment** — the process enabling parties to establish keying material to protect communications. In real systems, ECDH output typically passes through a **KDF (Key Derivation Function)** to produce symmetric keys, such as keys for **AES-GCM** or **ChaCha20-Poly1305**.
 
-Ví dụ: một ứng dụng Java cần kết nối đến dịch vụ khác qua HTTPS. Trong một cơ chế TLS có sử dụng ECDHE, client và server đóng góp các cặp khóa thỏa thuận tạm thời để thiết lập bí mật phiên, từ đó giao thức dẫn xuất khóa bảo vệ lưu lượng. Server còn phải **xác thực** với client; chỉ trao đổi khóa ECDH thuần túy **không tự ngăn tấn công man-in-the-middle (MITM)**.
+For example, a Java application needs to connect to another service over HTTPS. In a TLS mechanism using ECDHE, client and server contribute ephemeral agreement key pairs to establish a session secret, from which the protocol derives traffic-protection keys. The server must also **authenticate** to the client; plain ECDH key exchange **does not prevent man-in-the-middle (MITM) attacks on its own**.
 
-Trong mô-đun **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, việc học ECDH không chỉ dừng ở phép toán. Cần kết nối nó với **vòng đời khóa**, mật mã bất đối xứng/đối xứng, chữ ký số, KMS/HSM, envelope encryption, phân quyền sử dụng khóa và kiểm toán.
+In the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, studying ECDH does not stop at the math. It must connect to the **key lifecycle**, asymmetric/symmetric cryptography, digital signatures, KMS/HSM, envelope encryption, key usage authorization, and auditing.
 
-> **Ý chính:** ECDH giúp tạo **shared secret**; nó **không tự xác thực danh tính đối tác**, **không trực tiếp mã hóa dữ liệu ứng dụng** và kết quả thỏa thuận **không nên được dùng thẳng làm khóa AES khi giao thức yêu cầu KDF**.
+> **Key takeaway:** ECDH helps produce a **shared secret**; it **does not authenticate peer identity**, **does not directly encrypt application data**, and agreement output **should not be used straight as an AES key when the protocol requires a KDF**.
 
-### Mục tiêu sau bài học
+### Lesson objectives
 
-Người học có thể:
+Learners will be able to:
 
-1. Diễn giải vì sao hai bên tính được cùng shared secret từ private/public key khác nhau.
-2. Phân biệt **ECDH**, **ECDHE**, **X25519**, **ECDSA**, **key transport** và **session key**.
-3. Dùng **KDF/HKDF** sau ECDH và hiểu yêu cầu xác thực khóa công khai.
-4. Phát hiện các lỗi triển khai phổ biến: MITM, tái sử dụng khóa tạm, public key không hợp lệ, nhầm curve và lộ shared secret.
-5. Thiết kế cách quản lý ECDH key theo vòng đời, quyền tối thiểu và chính sách KMS/HSM.
+1. Explain why two parties compute the same shared secret from different private/public keys.
+2. Distinguish **ECDH**, **ECDHE**, **X25519**, **ECDSA**, **key transport**, and **session keys**.
+3. Apply a **KDF/HKDF** after ECDH and understand public-key authentication requirements.
+4. Spot common implementation pitfalls: MITM, ephemeral key reuse, invalid public keys, curve confusion, and shared secret exposure.
+5. Design ECDH key management following lifecycle, least privilege, and KMS/HSM policies.
 
-## 2. Thuật ngữ và thành phần cần biết
+## 2. Terms and components to know
 
-| Thuật ngữ | Vai trò trong ECDH | Điều cần nhớ |
+| Term | Role in ECDH | Points to remember |
 | --- | --- | --- |
-| **Elliptic curve (EC)** | Cấu trúc toán học dùng làm nền cho nhóm mật mã | Phải chọn curve và tham số chuẩn, không tự tạo |
-| **Base point G** | Điểm sinh công khai trên nhóm được chọn | Cùng curve/nhóm với các khóa |
-| **Private agreement key d** | Giá trị bí mật do một bên giữ | Không truyền qua mạng, không ghi log |
-| **Public agreement key Q** | Điểm công khai được tính từ private key | Dùng để trao đổi; **phải xác thực đúng đối tác** |
-| **ECDH shared secret Z** | Kết quả trung gian hai bên tính được | Không coi là khóa ứng dụng đã hoàn chỉnh |
-| **KDF/HKDF** | Dẫn xuất một hoặc nhiều khóa từ Z và ngữ cảnh | Tách khóa theo hướng truyền, mục đích, phiên |
-| **Key confirmation** | Bằng chứng một bên tính được đúng khóa phiên theo giao thức | Không đồng nhất với xác thực danh tính nếu giao thức thiếu ràng buộc |
-| **Ephemeral key pair** | Cặp khóa thỏa thuận sinh cho phiên/handshake rồi hủy | Hỗ trợ forward secrecy trong giao thức thích hợp |
-| **Static key pair** | Cặp khóa thỏa thuận dùng trong nhiều phiên | Phạm vi ảnh hưởng có thể lớn khi private key bị lộ |
-| **Authenticated key exchange (AKE)** | Giao thức vừa thiết lập khóa vừa xác thực các bên/phiên | TLS 1.3 là ví dụ giao thức chuẩn có cấu trúc đầy đủ |
-| **Cryptoperiod** | Khoảng thời gian key được phép dùng theo chính sách | Khác nhau rõ rệt giữa static và ephemeral keys |
+| **Elliptic curve (EC)** | Underlying mathematical structure for the cryptographic group | Choose standardized curves and parameters; never invent custom ones |
+| **Base point G** | Public generator point on the chosen group | Same curve/group as the keys |
+| **Private agreement key d** | Secret value held by one party | Never transmit over network, never log |
+| **Public agreement key Q** | Public point derived from the private key | Exchanged publicly; **must authenticate to the right peer** |
+| **ECDH shared secret Z** | Intermediate output computed by both parties | Do not treat as a finished application key |
+| **KDF/HKDF** | Derives one or more keys from Z and context | Separate keys by direction, purpose, and session |
+| **Key confirmation** | Proof that one party computed the right session key per protocol | Not identical to identity authentication if protocol lacks binding |
+| **Ephemeral key pair** | Agreement key pair generated for a single session/handshake then destroyed | Supports forward secrecy in an appropriate protocol |
+| **Static key pair** | Agreement key pair used across multiple sessions | Blast radius can be large if private key is compromised |
+| **Authenticated key exchange (AKE)** | Protocol both establishing keys and authenticating parties/session | TLS 1.3 is an example of a complete standard protocol |
+| **Cryptoperiod** | Time span a key is authorized for use per policy | Differs sharply between static and ephemeral keys |
 
-**Public key không phải bí mật**, nhưng việc nó là public **không có nghĩa bất cứ public key nào nhận qua mạng cũng đáng tin**. Chính **ràng buộc giữa public key, danh tính và phiên** quyết định bạn đang thiết lập khóa với đúng bên hay với một kẻ chen giữa.
+**A public key is not secret**, yet being public **does not mean any public key received from the network is trustworthy**. It is the **binding between public key, identity, and session** that determines whether you establish a key with the right party or an adversary in between.
 
-### So sánh với thuật ngữ quản lý khóa khác
+### Comparison with other key management terms
 
-- **ECDH private/public key** là cặp khóa dùng cho **thỏa thuận**.
-- **Shared secret Z** là đầu ra trung gian từ phép thỏa thuận.
-- **Session/traffic key** thường là khóa đối xứng được **dẫn xuất** từ Z qua lịch dẫn xuất khóa của giao thức.
-- **DEK** là khóa dữ liệu, ví dụ AES-GCM để mã hóa bản ghi.
-- **KEK** là khóa bảo vệ các khóa khác qua cơ chế **wrap/unwrap**.
-- **Signing key** dùng cho chữ ký số; nó có thể được dùng để **xác thực** quá trình bắt tay ECDH nhưng không vì thế trở thành agreement key.
+- **ECDH private/public key** is a key pair used for **agreement**.
+- **Shared secret Z** is the intermediate output of the agreement operation.
+- **Session/traffic key** is typically a symmetric key **derived** from Z via the protocol's key schedule.
+- **DEK** is a data key, e.g., AES-GCM to encrypt records.
+- **KEK** is a key protecting other keys via **wrap/unwrap**.
+- **Signing key** is for digital signatures; it can **authenticate** an ECDH handshake without thereby becoming an agreement key.
 
-## 3. Nguyên lý toán học: vì sao hai bên có cùng bí mật?
+## 3. Mathematical principle: why do two parties get the same secret?
 
-ECDH dựa trên phép nhân vô hướng của điểm đường cong elliptic (*elliptic-curve scalar multiplication*). Với một nhóm elliptic-curve được chuẩn hóa và có điểm sinh công khai **G**, mỗi bên chọn một số bí mật hợp lệ:
+ECDH relies on elliptic-curve scalar multiplication. Given a standardized elliptic-curve group with public base point **G**, each side picks a valid secret scalar:
 
-- Bên **Alice** chọn private scalar **d_A**, tính public key **Q_A = d_A · G**.
-- Bên **Bob** chọn private scalar **d_B**, tính public key **Q_B = d_B · G**.
-- Alice nhận Q_B và tính **S_A = d_A · Q_B**.
-- Bob nhận Q_A và tính **S_B = d_B · Q_A**.
+- **Alice** chooses private scalar **d_A**, computes public key **Q_A = d_A · G**.
+- **Bob** chooses private scalar **d_B**, computes public key **Q_B = d_B · G**.
+- Alice receives Q_B and computes **S_A = d_A · Q_B**.
+- Bob receives Q_A and computes **S_B = d_B · Q_A**.
 
-Vì tính kết hợp của phép nhân vô hướng, hai kết quả bằng nhau:
+By associativity of scalar multiplication, both results are equal:
 
 ~~~text
 Q_A = d_A · G
@@ -75,79 +75,79 @@ S_B = d_B · Q_A
 => S_A = S_B
 ~~~
 
-**S_A/S_B** là cùng một điểm trên nhóm đường cong khi các tham số và public key hợp lệ. Các giao thức ECDH dùng quy tắc lấy/biểu diễn vật liệu từ kết quả đó (chẳng hạn tọa độ x theo cơ chế được chuẩn hóa) để tạo **Z**, rồi đưa Z vào KDF.
+**S_A/S_B** is the same point on the curve group when parameters and public keys are valid. ECDH protocols apply standardized extraction/encoding rules (e.g., taking the x-coordinate) to obtain **Z**, then pass Z into a KDF.
 
-Người nghe lén có thể biết **G, Q_A, Q_B**. Để tính shared secret chỉ từ các public key này trong mô hình mật mã cổ điển, kẻ tấn công phải giải bài toán khó tương ứng với nhóm và tham số được chọn, hoặc tìm được lỗi triển khai, khóa bị lộ hay lỗ hổng giao thức.
+An eavesdropper knows **G, Q_A, Q_B**. To compute the shared secret from those public keys alone in classical models, the attacker must solve the corresponding hard problem for the chosen group/parameters, or exploit implementation bugs, leaked keys, or protocol flaws.
 
-### Không nhầm “không gửi Z” với “được xác thực”
+### Do not confuse "never sending Z" with "authenticated"
 
-Nếu Alice nhận public key của kẻ tấn công thay cho Q_B, Alice vẫn tính ra một shared secret. Nhưng đó là bí mật với **kẻ tấn công**, không phải Bob. ECDH chỉ cung cấp một **phép thỏa thuận mật mã**; tính xác thực phải được cung cấp bởi giao thức xung quanh.
+If Alice receives an attacker's public key instead of Q_B, Alice still computes a shared secret. Yet it is a secret shared with **the attacker**, not Bob. ECDH provides only a **cryptographic agreement primitive**; authentication must come from the surrounding protocol.
 
-### Vì sao không tự triển khai phép toán đường cong?
+### Why never roll your own curve arithmetic?
 
-Mật mã EC có nhiều yêu cầu ngoài công thức cơ bản: chọn nhóm an toàn, giới hạn private scalar, kiểm tra public key thuộc đường cong/nhóm phù hợp, xử lý điểm vô cực và các điểm bất thường, tính toán tránh rò rỉ qua timing/side channel, kiểm soát lỗi và cách mã hóa byte. Không dùng code toán học minh họa để tạo khóa production. Hãy dùng **JCA/JCE**, thư viện mật mã được thẩm định hoặc API HSM/KMS hỗ trợ thuật toán.
+EC cryptography carries many requirements beyond the basic formula: choosing safe groups, bounding private scalars, validating public keys lie on the curve/group, handling the point at infinity and anomalous points, timing/side-channel-resistant execution, error checks, and byte encoding. Never use educational math code to generate production keys. Use **JCA/JCE**, vetted cryptographic libraries, or supporting HSM/KMS APIs.
 
-## 4. ECDH, ECDHE, X25519 và ECDSA khác nhau như thế nào?
+## 4. How do ECDH, ECDHE, X25519, and ECDSA differ?
 
-| Tên | Bản chất | Mục đích | Lưu ý |
+| Name | Nature | Purpose | Notes |
 | --- | --- | --- | --- |
-| **ECDH** | Họ cơ chế Diffie–Hellman trên đường cong elliptic | Tính shared secret | Có thể dùng key tĩnh hoặc tạm tùy giao thức |
-| **ECDHE** | ECDH dùng **ephemeral** key pair | Thiết lập secret tạm, hỗ trợ forward secrecy | Vẫn cần xác thực đối tác |
-| **ECDH P-256/P-384** | ECDH trên các curve được chuẩn hóa thuộc họ Weierstrass | Thỏa thuận khóa | Thường dùng trong JCA với `EC` và `ECDH` |
-| **X25519** | Hàm thỏa thuận khóa dựa trên Curve25519, có quy tắc scalar/point riêng | Thỏa thuận khóa | Dùng API `X25519` phù hợp, không hoán đổi bừa với ECDH P-256 |
-| **ECDSA** | Thuật toán chữ ký số trên đường cong elliptic | **Ký và xác minh chữ ký** | Không phải phép key agreement |
-| **Ed25519** | Thuật toán chữ ký EdDSA | **Ký và xác minh chữ ký** | Không phải X25519 dù liên quan họ đường cong |
-| **RSA-OAEP** | Thuật toán mã hóa khóa công khai | Có thể dùng trong **key transport** | Khác mô hình hai bên cùng tính secret bằng DH |
+| **ECDH** | Diffie–Hellman family on elliptic curves | Compute shared secret | Can use static or ephemeral keys depending on protocol |
+| **ECDHE** | ECDH using **ephemeral** key pairs | Establish temporary secrets, supports forward secrecy | Still requires peer authentication |
+| **ECDH P-256/P-384** | ECDH on standardized Weierstrass curves | Key agreement | Commonly used in JCA with `EC` and `ECDH` |
+| **X25519** | Key agreement function based on Curve25519 with specific scalar/point rules | Key agreement | Use appropriate `X25519` API; do not swap casually with ECDH P-256 |
+| **ECDSA** | Elliptic-curve digital signature algorithm | **Sign and verify signatures** | Not a key agreement operation |
+| **Ed25519** | EdDSA signature algorithm | **Sign and verify signatures** | Not X25519 despite sharing the curve family |
+| **RSA-OAEP** | Public-key encryption algorithm | Usable in **key transport** | Different model from two parties computing a secret via DH |
 
-**ECDHE** là cách gọi nổi bật trong nhiều giao thức: chữ “E” cuối nhấn mạnh private agreement key **tạm thời**. Việc dùng ephemeral keys thích hợp và hủy bí mật sau phiên là một thành phần giúp đạt **forward secrecy**, nhưng không tự động tạo ra tính năng này nếu giao thức, xác thực hoặc lưu trữ khóa sai.
+**ECDHE** is prominent across protocols: the trailing "E" stresses **ephemeral** private agreement keys. Proper use of ephemeral keys and post-session erasure is one component enabling **forward secrecy**, yet does not create it automatically if protocol, authentication, or key storage is flawed.
 
-### Có nên dùng cùng cặp khóa EC để ký ECDSA và chạy ECDH?
+### Should the same EC key pair be used for ECDSA signing and ECDH?
 
-Thông thường **không nên**. Một cặp khóa có thể thuộc loại cấu trúc EC tương tự nhưng **key usage, miền tin cậy và mục tiêu bảo mật khác nhau**. Tách khóa ký và khóa thỏa thuận giúp giới hạn phạm vi ảnh hưởng, tránh lỗi cross-protocol và đơn giản hóa kiểm toán. Chứng thư/kho khóa phải quy định đúng mục đích; thư viện/API phải cho phép thuật toán tương ứng.
+Normally **no**. Both key pairs may share EC structural types, yet **key usage, trust domains, and security objectives differ**. Separating signing and agreement keys limits blast radius, prevents cross-protocol flaws, and simplifies auditing. Certificates/keystores must specify proper usage; libraries/APIs must enforce compatible algorithms.
 
-### X25519 có phải là ECDH không?
+### Is X25519 considered ECDH?
 
-X25519 thuộc họ **elliptic-curve Diffie–Hellman key agreement** về mặt mục đích và nguyên lý, nhưng định nghĩa cụ thể của **phép toán X25519** khác API ECDH P-256. Không được đổi tên curve hoặc chuyển private key của thuật toán này sang thuật toán kia tùy tiện. Với X25519, giao thức và thư viện còn phải xử lý đúng các kết quả bất thường, bao gồm **all-zero shared secret** khi đặc tả yêu cầu.
+X25519 belongs to the **elliptic-curve Diffie–Hellman key agreement** family in purpose and principle, yet the exact specification of the **X25519 operation** differs from P-256 ECDH APIs. Never rename curves or convert private keys between algorithms arbitrarily. With X25519, protocols and libraries must also handle anomalous outputs properly, including **all-zero shared secrets** when required by specification.
 
-## 5. Luồng trao đổi khóa ECDH từ góc nhìn giao thức
+## 5. ECDH key exchange flow from a protocol perspective
 
 ~~~mermaid
 sequenceDiagram
     participant A as Alice / Client
     participant B as Bob / Server
-    A->>A: Sinh cặp ephemeral d_A, Q_A
-    B->>B: Sinh cặp ephemeral d_B, Q_B
-    A->>B: Gửi Q_A và tham số đề xuất
-    B->>A: Gửi Q_B và bằng chứng xác thực
-    Note over A,B: Kiểm tra danh tính, thuật toán, phiên và transcript
+    A->>A: Generate ephemeral pair d_A, Q_A
+    B->>B: Generate ephemeral pair d_B, Q_B
+    A->>B: Send Q_A and proposed parameters
+    B->>A: Send Q_B and authentication proof
+    Note over A,B: Verify identity, algorithms, session, and transcript
     A->>A: Z_A = ECDH(d_A, Q_B)
     B->>B: Z_B = ECDH(d_B, Q_A)
-    Note over A,B: Z_A = Z_B nếu dùng đúng cặp khóa
+    Note over A,B: Z_A = Z_B when using matching pairs
     A->>A: KDF(Z_A, transcript, context) -> keys
     B->>B: KDF(Z_B, transcript, context) -> keys
-    A->>B: Finished/key confirmation theo giao thức
-    B->>A: Finished/key confirmation theo giao thức
-    Note over A,B: Bảo vệ dữ liệu bằng AEAD; xóa khóa tạm khi hết cần
+    A->>B: Protocol Finished/key confirmation
+    B->>A: Protocol Finished/key confirmation
+    Note over A,B: Protect data with AEAD; erase ephemeral keys when unneeded
 ~~~
 
-Đây là **sơ đồ khái niệm**, không phải các thông điệp wire-format chính xác của TLS 1.3. Thứ tự xác thực, KDF và thông điệp xác nhận khóa phụ thuộc giao thức cụ thể.
+This is a **conceptual diagram**, not the exact wire-format messages of TLS 1.3. Authentication ordering, KDF, and key confirmation messages depend on the specific protocol.
 
-### Các bước cần có trong thiết kế thực tế
+### Steps needed in a real design
 
-1. **Thống nhất thuật toán và nhóm:** Không để đối thủ can thiệp để hạ cấp curve, phiên bản hoặc suite mật mã mà hai bên không phát hiện.
-2. **Sinh cặp khóa ECDH:** Dùng CSPRNG/DRBG đủ entropy và provider mật mã tin cậy.
-3. **Trao đổi public key:** Gửi trong định dạng giao thức được kiểm soát, kiểm tra group/curve đúng kỳ vọng.
-4. **Xác thực public key và transcript:** Xác minh danh tính bên kia qua chứng thư + chữ ký, PSK hoặc cơ chế AKE chuẩn. Không tin public key chỉ vì nhận được qua TLS chưa được xác thực/qua socket thông thường.
-5. **Tính shared secret Z:** Mỗi bên dùng private key của mình và public key hợp lệ của peer.
-6. **Dẫn xuất khóa:** Dùng KDF với ngữ cảnh phù hợp; tách khóa theo hướng truyền, mục đích và phiên.
-7. **Xác nhận và bảo vệ lưu lượng:** Dùng thông điệp kết thúc bắt tay có kiểm tra toàn vẹn; mã hóa ứng dụng bằng AEAD với nonce/counter đúng.
-8. **Kết thúc vòng đời:** Xóa private key tạm, Z và khóa phiên theo chính sách; không ghi chúng vào log.
+1. **Agree on algorithms and group:** Prevent adversaries from tampering to downgrade curve, version, or cipher suite undetected.
+2. **Generate ECDH key pairs:** Use sufficient-entropy CSPRNG/DRBG and a trusted cryptographic provider.
+3. **Exchange public keys:** Send in controlled protocol format; verify expected group/curve.
+4. **Authenticate public keys and transcript:** Verify peer identity via certificates + signatures, PSK, or standard AKE mechanism. Never trust a public key merely because it arrived over an unauthenticated TLS/plain socket.
+5. **Compute shared secret Z:** Each side uses own private key and valid peer public key.
+6. **Derive keys:** Use a KDF with appropriate context; separate keys by transmission direction, purpose, and session.
+7. **Confirm and protect traffic:** Use integrity-checked handshake completion messages; encrypt application data with AEAD and compliant nonces/counters.
+8. **End lifecycle:** Erase ephemeral private keys, Z, and session keys per policy; never log them.
 
-**Không tự lắp ghép** các thành phần ECDH + AES thành một giao thức production nếu có thể sử dụng TLS 1.3, Noise hoặc một giao thức chuẩn phù hợp đã được phân tích bảo mật.
+**Do not hand-assemble** ECDH + AES components into a production protocol when TLS 1.3, Noise, or an analyzed standard protocol can be used.
 
-## 6. Vì sao ECDH đơn thuần bị tấn công man-in-the-middle?
+## 6. Why is plain ECDH vulnerable to man-in-the-middle attacks?
 
-Giả sử Alice muốn tạo khóa với Bob nhưng không kiểm tra public key được nhận. Kẻ tấn công Mallory thay khóa công khai hai chiều:
+Suppose Alice wants to establish a key with Bob without validating received public keys. Attacker Mallory replaces public keys in both directions:
 
 ~~~text
 Alice                                   Mallory                                  Bob
@@ -159,40 +159,40 @@ Q_A ------------------------------->   Q_A
 Alice <-----------------------------   Q_M2
                                         <------------------------------- Q_B      Bob
 
-Alice tính Z_AM = ECDH(d_A, Q_M2)
-Bob   tính Z_MB = ECDH(d_B, Q_M1)
-Mallory tính được cả Z_AM và Z_MB bằng private keys của mình.
+Alice computes Z_AM = ECDH(d_A, Q_M2)
+Bob   computes Z_MB = ECDH(d_B, Q_M1)
+Mallory computes both Z_AM and Z_MB using her own private keys.
 ~~~
 
-Alice và Bob đều có thể cảm nhận rằng một phiên “đã thiết lập khóa thành công”. Tuy nhiên, thực tế là **hai phiên riêng** giữa Alice–Mallory và Mallory–Bob. Mallory có thể giải mã và tái mã hóa lưu lượng giữa hai phía nếu không có xác thực bổ sung.
+Alice and Bob may both perceive a session as "successfully established." Yet in fact there are **two separate sessions**: Alice–Mallory and Mallory–Bob. Mallory can decrypt and re-encrypt traffic between both sides without additional authentication.
 
-**Mitigation quan trọng nhất** là dùng **authenticated key exchange**:
+The **most important mitigation** is **authenticated key exchange**:
 
-- Xác minh chứng thư máy chủ với trust anchor được chấp nhận, hostname/identity phù hợp và thuật toán/chính sách đúng.
-- Kiểm tra chữ ký của peer trên thông điệp bắt tay hoặc transcript mà giao thức quy định.
-- Dùng PSK đã phân phối an toàn hoặc một cơ chế xác thực chuẩn nếu không dùng PKI.
-- Ràng buộc **danh tính, public keys, thuật toán điều đình, roles và transcript** vào quá trình xác thực/dẫn xuất khóa theo đặc tả.
-- Thực hiện **key confirmation** để phát hiện phiên không cùng khóa, kết hợp bảo vệ bắt tay trước các chỉnh sửa/tráo ngữ cảnh.
+- Verify server certificates against an accepted trust anchor, matching hostname/identity, and proper algorithms/policies.
+- Verify the peer's signature over handshake messages or the protocol-defined transcript.
+- Use a securely distributed PSK or standard authentication mechanism if not using PKI.
+- Bind **identities, public keys, negotiated algorithms, roles, and transcript** into authentication/key derivation per specification.
+- Perform **key confirmation** to detect mismatched session keys, alongside protecting the handshake from context tampering/swapping.
 
-**KDF hoặc AES-GCM không tự khắc phục MITM.** Mallory cũng có thể dùng cùng KDF và AES-GCM để kết thúc hai phiên mã hóa khác nhau. Nguyên nhân nằm ở chỗ **khóa công khai không được xác thực**, không phải do AES hoặc phép ECDH không hoạt động.
+**A KDF or AES-GCM does not fix MITM.** Mallory can also run the exact same KDF and AES-GCM to terminate two separate encrypted sessions. The root cause is **unauthenticated public keys**, not AES or ECDH math failing.
 
-## 7. Từ shared secret Z tới traffic keys: vai trò của KDF
+## 7. From shared secret Z to traffic keys: the role of a KDF
 
-### 7.1. Không dùng raw ECDH secret trực tiếp khi chưa qua quy trình dẫn xuất
+### 7.1. Never use raw ECDH secrets directly without a derivation process
 
-Raw ECDH secret là **vật liệu trung gian** có biểu diễn và phân bố phụ thuộc cơ chế thỏa thuận. Nó chưa thể hiện đầy đủ ý nghĩa của khóa cần dùng: bên nào gửi, bên nào nhận, dùng AES-GCM hay HMAC, phiên nào và phiên bản giao thức nào.
+A raw ECDH secret is **intermediate material** whose representation and distribution depend on the agreement mechanism. It does not yet express key semantics: who sends, who receives, whether AES-GCM or HMAC is used, which session, and which protocol version.
 
-Một **KDF chuẩn** giúp:
+A **standard KDF** enables:
 
-- Trích xuất vật liệu khóa từ Z theo mô hình áp dụng.
-- Sinh khóa có độ dài được yêu cầu, ví dụ **32 byte** cho AES-256.
-- Phân tách khóa dùng cho **client → server** và **server → client**.
-- Phân tách khóa theo **mục đích**: encryption, authentication, exporter, resumption, wrapping nếu giao thức định nghĩa.
-- Ràng buộc kết quả với transcript/bối cảnh như danh tính đã xác thực, phiên bản, curve, thuật toán và vai trò.
+- Extracting keying material from Z under the applicable model.
+- Producing keys of exact required lengths, e.g., **32 bytes** for AES-256.
+- Separating keys for **client → server** and **server → client**.
+- Separating keys by **purpose**: encryption, authentication, exporter, resumption, wrapping if defined by protocol.
+- Binding outputs to transcript/context such as authenticated identities, version, curve, algorithm, and roles.
 
-### 7.2. HKDF theo cách hiểu khái niệm
+### 7.2. HKDF conceptually
 
-Một KDF được sử dụng rộng rãi là **HKDF (HMAC-based Key Derivation Function)**, với hai giai đoạn:
+A widely used KDF is **HKDF (HMAC-based Key Derivation Function)**, with two stages:
 
 ~~~text
 PRK = HKDF-Extract(salt, Z)
@@ -210,21 +210,21 @@ serverWriteKey = HKDF-Expand(
 )
 ~~~
 
-Với HKDF-SHA-256, **Extract** dùng HMAC-SHA-256 tạo PRK; **Expand** sinh key material có độ dài yêu cầu (tối đa theo giới hạn của thuật toán). `salt` và `info` thường **không phải bí mật**, nhưng phải được xác định nhất quán giữa các bên và gắn với **giao thức đã được thiết kế đúng**.
+With HKDF-SHA-256, **Extract** uses HMAC-SHA-256 to form PRK; **Expand** generates keying material of required length (up to algorithm limits). `salt` and `info` are typically **non-secret**, yet must be determined consistently by both sides and bound to a **properly designed protocol**.
 
-Dùng `encode(...)` phải có **cách mã hóa các trường không mơ hồ**. Không nối các chuỗi có độ dài biến đổi mà không delimiter/length-prefix vì hai bộ trường khác nhau có thể tạo cùng chuỗi byte. Nếu giao thức cho phép đàm phán thuật toán, transcript phải bảo vệ tính toàn vẹn và chống downgrade.
+`encode(...)` must use **unambiguous field encoding**. Never concatenate variable-length strings without delimiters/length prefixes, as two distinct field sets can yield identical byte sequences. If the protocol allows algorithm negotiation, the transcript must preserve integrity and prevent downgrades.
 
-### 7.3. KDF khác password hashing
+### 7.3. KDF vs. password hashing
 
-**HKDF** thích hợp dẫn xuất từ vật liệu bí mật như kết quả ECDH có bảo đảm bảo mật phù hợp. Nó **không phải phương pháp làm chậm đoán mật khẩu** từ một password ít entropy. Với password do người dùng đặt, nên dùng **Argon2id, scrypt hoặc PBKDF2** theo chính sách để bảo vệ verifier hoặc dẫn xuất password-based KEK, với salt và cấu hình chi phí phù hợp.
+**HKDF** is suitable for deriving from secret material such as an ECDH result with proper security guarantees. It is **not a method to slow down password guessing** from a low-entropy password. For user-chosen passwords, use **Argon2id, scrypt, or PBKDF2** per policy to protect verifiers or derive password-based KEKs, with appropriate salts and cost parameters.
 
-Không dùng `SHA256(Z)` tùy tiện thay cho toàn bộ lịch dẫn xuất khóa nếu giao thức có yêu cầu HKDF/định danh ngữ cảnh rõ ràng; không tự sáng tạo KDF cho production.
+Never substitute `SHA256(Z)` arbitrarily for a full key schedule if the protocol specifies HKDF/explicit context identifiers; never invent a custom KDF for production.
 
-## 8. Ví dụ Java 11+: ECDH P-256 và HKDF-SHA-256
+## 8. Java 11+ Example: ECDH P-256 and HKDF-SHA-256
 
-Mã dưới đây minh họa **hai bên tạo cặp khóa ECDH P-256 tạm thời, tính ra cùng shared secret, dẫn xuất một khóa AES-256 qua HKDF-SHA-256**, rồi dùng khóa đó để mã hóa/giải mã một thông điệp AES-GCM.
+The code below shows **two parties generating ephemeral ECDH P-256 key pairs, computing the same shared secret, deriving an AES-256 key via HKDF-SHA-256**, and using that key to encrypt/decrypt an AES-GCM message.
 
-Để giảm sự phức tạp, cả hai bên được mô phỏng **trong cùng một JVM**. Đây **không phải một giao thức truyền thông an toàn**: chương trình **không thực hiện xác thực public key**, không có PKI hay signed transcript, chống replay, điều đình thuật toán hoặc bảo đảm forward secrecy hoàn chỉnh của một giao thức mạng.
+To keep complexity low, both parties are simulated **within a single JVM**. This is **not a secure communication protocol**: the program **performs no public-key authentication**, has no PKI or signed transcript, anti-replay, algorithm negotiation, or complete forward-secrecy guarantees of a networked protocol.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -270,7 +270,7 @@ public final class EcdhP256Demo {
         return digest.digest();
     }
 
-    // Bản minh họa HKDF-SHA-256 sinh đúng một block 32 byte:
+    // Illustrative HKDF-SHA-256 producing a single 32-byte block:
     // PRK = HMAC(salt, Z), OKM = HMAC(PRK, info || 0x01).
     static byte[] hkdf32(byte[] z, byte[] salt, byte[] info)
             throws GeneralSecurityException {
@@ -281,7 +281,7 @@ public final class EcdhP256Demo {
             hmac.init(new SecretKeySpec(prk, "HmacSHA256"));
             hmac.update(info);
             hmac.update((byte) 1);
-            return hmac.doFinal(); // 32 byte SHA-256 output
+            return hmac.doFinal(); // 32-byte SHA-256 output
         } finally {
             Arrays.fill(prk, (byte) 0);
         }
@@ -291,8 +291,8 @@ public final class EcdhP256Demo {
         KeyPair alice = generateEphemeralEcKeyPair();
         KeyPair bob = generateEphemeralEcKeyPair();
 
-        // Thực tế: public keys phải được giải mã/kiểm tra
-        // và XÁC THỰC qua một giao thức đúng.
+        // In practice: public keys must be decoded/validated
+        // and AUTHENTICATED via a proper protocol.
         byte[] za = agree(alice.getPrivate(), bob.getPublic());
         byte[] zb = agree(bob.getPrivate(), alice.getPublic());
 
@@ -301,7 +301,7 @@ public final class EcdhP256Demo {
 
         byte[] protocol = "ecdh-p256-demo/v1"
                 .getBytes(StandardCharsets.UTF_8);
-        // Salt công khai minh họa có thứ tự cố định (Alice rồi Bob).
+        // Illustrative public salt with fixed ordering (Alice then Bob).
         byte[] salt = sha256(
                 protocol,
                 alice.getPublic().getEncoded(),
@@ -315,8 +315,8 @@ public final class EcdhP256Demo {
         System.out.println("Same derived AES key: "
                 + MessageDigest.isEqual(ka, kb));
 
-        // Chỉ một chiều truyền; hệ thống thực dẫn xuất
-        // khóa khác cho chiều Bob-to-Alice.
+        // One direction only; real systems derive a
+        // separate key for the Bob-to-Alice direction.
         byte[] iv = new byte[12]; // 96-bit GCM nonce
         RNG.nextBytes(iv);
         byte[] aad = "session-demo|msg-1"
@@ -343,7 +343,7 @@ public final class EcdhP256Demo {
         System.out.println("Restored plaintext: "
                 + new String(restored, StandardCharsets.UTF_8));
 
-        // Xóa các bản sao byte[] do ứng dụng quản lý: best effort.
+        // Clear application-managed byte[] copies: best effort.
         Arrays.fill(za, (byte) 0);
         Arrays.fill(zb, (byte) 0);
         Arrays.fill(ka, (byte) 0);
@@ -352,7 +352,7 @@ public final class EcdhP256Demo {
 }
 ~~~
 
-### Kết quả dự kiến
+### Expected output
 
 ~~~text
 Same ECDH secret: true
@@ -360,215 +360,215 @@ Same derived AES key: true
 Restored plaintext: Xin chao qua ECDH!
 ~~~
 
-### Vì sao từng bước cần thiết?
+### Why is each step necessary?
 
-1. **`ECGenParameterSpec("secp256r1")`:** chọn curve P-256 được hỗ trợ trong nhiều môi trường JCA. Không dùng nhóm EC tự đặt.
-2. **`KeyAgreement("ECDH")`:** tính Z bằng private key của mình và public key bên kia. Trong hệ thống thực, **provider phải bảo đảm kiểm tra hợp lệ public key/curve**, còn giao thức phải **xác thực danh tính bên kia**.
-3. **`salt`:** ví dụ lấy hash của nhãn giao thức và **hai public key theo thứ tự cố định**. Điều này tạo ngữ cảnh chung cho demo, **không thay thế authenticated handshake transcript** hay certificate validation.
-4. **`info`:** tách mục đích và hướng truyền. Trong production, phải lấy context từ **giao thức chuẩn** và xác thực transcript, không tự tạo định dạng chỉ dựa trên vài chuỗi.
-5. **`hkdf32`:** cách cài minh họa HKDF-Extract + một block Expand 32 byte; khi ứng dụng cần nhiều output hoặc thuật toán khác, dùng thư viện KDF chuẩn và kiểm tra giới hạn chiều dài.
-6. **AES-GCM:** được dùng **sau** ECDH/HKDF để mã hóa dữ liệu. IV 12 byte được tạo mới; với **cùng key** tuyệt đối không thực hiện thêm một lần Encrypt độc lập bằng IV đó. Nếu có nhiều thông điệp, cần kế hoạch nonce và giới hạn số bản mã mỗi key.
-7. **AAD và tag:** đảm bảo ngữ cảnh thông điệp được xác thực. Giải mã với AAD sai hoặc ciphertext/tag bị sửa phải thất bại; không bỏ qua `AEADBadTagException`.
-8. **Xóa bộ nhớ:** `Arrays.fill` chỉ là biện pháp *best effort*. `SecretKeySpec`, provider và JVM có thể giữ bản sao vật liệu bí mật không thể xóa tuyệt đối từ đoạn mã này.
+1. **`ECGenParameterSpec("secp256r1")`:** selects the P-256 curve supported across JCA environments. Never use custom EC groups.
+2. **`KeyAgreement("ECDH")`:** computes Z using own private key and peer public key. In real systems, the **provider must ensure public-key/curve validation**, and the protocol must **authenticate the peer's identity**.
+3. **`salt`:** hashes the protocol label and **two public keys in fixed order** as an example. This provides shared demo context, **not replacing an authenticated handshake transcript** or certificate validation.
+4. **`info`:** separates purpose and transmission direction. In production, context must come from a **standard protocol** and authenticated transcript rather than a few ad-hoc strings.
+5. **`hkdf32`:** illustrates HKDF-Extract + one 32-byte Expand block; when applications need larger outputs or different algorithms, use a standard KDF library and enforce length limits.
+6. **AES-GCM:** used **after** ECDH/HKDF to encrypt data. A fresh 12-byte IV is generated; under **the same key**, never perform another independent Encrypt with that IV. For multiple messages, establish a nonce plan and ciphertext limits per key.
+7. **AAD and tag:** ensure message context is authenticated. Decryption with wrong AAD or modified ciphertext/tag must fail; never swallow `AEADBadTagException`.
+8. **Memory clearing:** `Arrays.fill` is *best effort* only. `SecretKeySpec`, providers, and the JVM may retain copies of secret material that cannot be guaranteed erased by this snippet.
 
-**Không áp dụng đoạn mã này trực tiếp cho giao tiếp mạng production.** Mã thiếu phần chống MITM, cấp và xác minh chứng thư, key confirmation/anti-replay, quản lý phiên và kiểm tra thông điệp. Trong ứng dụng Java thực tế, ưu tiên **TLS 1.3** đã được triển khai và duy trì.
+**Never apply this code directly to production network communication.** It lacks MITM protection, certificate issuance/verification, key confirmation/anti-replay, session management, and message checks. In real Java applications, prefer maintained **TLS 1.3**.
 
-## 9. Public key validation và những lỗi triển khai khó thấy
+## 9. Public key validation and subtle implementation bugs
 
-### 9.1. Key agreement key phải đúng curve/nhóm
+### 9.1. Key agreement keys must match the curve/group
 
-Mỗi phép ECDH có các tham số nhóm cụ thể. Public key gửi tới một phiên ECDH P-256 phải phù hợp P-256 và có biểu diễn hợp lệ theo giao thức. Không thể cho peer tùy ý thay curve hoặc gửi điểm thuộc curve khác mà vẫn tin rằng JCA sẽ luôn tự phát hiện mọi lỗi trong mọi provider.
+Each ECDH operation has specific group parameters. A public key sent to an ECDH P-256 session must conform to P-256 and have a valid protocol encoding. Do not let a peer pick arbitrary curves or send points from another curve assuming JCA will always catch every flaw in every provider.
 
-Một hệ thống cần đánh giá các nguy cơ:
+A system must assess these risks:
 
-- **Invalid-curve attack:** Public key không hợp lệ có thể ảnh hưởng tính an toàn nếu thư viện không kiểm tra đúng.
-- **Small-subgroup/low-order issues:** Các giá trị public key nằm trong nhóm nhỏ hoặc điểm đặc biệt có thể dẫn đến shared secret có cấu trúc dễ đoán ở những cơ chế không xử lý đúng.
-- **Point at infinity:** Không được chấp nhận như public key thỏa thuận hợp lệ trong các ngữ cảnh không cho phép.
-- **Curve mismatch:** Cặp khóa hai bên không ở cùng miền tham số được thỏa thuận.
-- **Malformed serialization:** Dữ liệu public key ASN.1/X.509 hoặc encoding khác bị lỗi, cắt ngắn hay gắn thuật toán OID sai.
-- **Side-channel:** Thời gian phản hồi, lỗi và truy cập bộ nhớ có thể tiết lộ thông tin nếu phép toán không được triển khai an toàn.
+- **Invalid-curve attack:** Invalid public keys can compromise security if the library fails to validate properly.
+- **Small-subgroup/low-order issues:** Public key values in small subgroups or special points can yield predictable shared secrets in improperly handled schemes.
+- **Point at infinity:** Must never be accepted as a valid agreement public key in disallowed contexts.
+- **Curve mismatch:** The two parties' key pairs are not on the negotiated parameter domain.
+- **Malformed serialization:** ASN.1/X.509 or other public-key encodings that are malformed, truncated, or carry wrong algorithm OIDs.
+- **Side-channel:** Response timing, errors, and memory access patterns can leak secrets if operations are not implemented safely.
 
-**Không tự viết hàm kiểm tra điểm toán học nếu thư viện chuẩn đã cung cấp đúng cơ chế**. Phải kiểm tra khả năng validation của **provider/phiên bản** và đặc tả giao thức; không đồng nhất **parse được public key** với **đã xác thực danh tính peer**.
+**Do not write custom point-validation math if standard libraries already provide proper mechanisms.** Check validation behavior of your **provider/version** and protocol specification; never equate **parsing a public key** with **authenticating peer identity**.
 
-### 9.2. X25519 có một nhóm yêu cầu riêng
+### 9.2. X25519 has a distinct set of requirements
 
-X25519 định nghĩa thao tác Montgomery-ladder và xử lý scalar/point theo đặc tả riêng. Nhiều thư viện hỗ trợ X25519 để đơn giản hóa những nguy cơ thao tác EC thường gặp, nhưng **không miễn cho ứng dụng khỏi mọi kiểm tra**. Đặc biệt, cần xử lý đúng **kết quả shared secret toàn byte 0** theo yêu cầu thuật toán/giao thức, để tránh sử dụng một secret dễ đoán làm đầu vào KDF.
+X25519 defines Montgomery-ladder operations and scalar/point handling per its own specification. Many libraries support X25519 to simplify common EC pitfalls, yet this **does not exempt the application from all checks**. Notably, properly handle **all-zero shared secret outputs** per algorithm/protocol rules to avoid feeding a predictable secret into a KDF.
 
-Không mặc định P-256 ECDH và X25519 có cùng API, định dạng khóa hoặc cách mã hóa shared secret. Phải dùng thuật toán, tham số, kiểm tra lỗi và KDF đúng với **suite đã đàm phán**.
+Do not assume P-256 ECDH and X25519 share the same APIs, key formats, or shared-secret encodings. Use algorithms, parameters, error checks, and KDFs matching the **negotiated suite**.
 
-### 9.3. Đồng nhất encoding và mục đích
+### 9.3. Consistent encoding and purpose
 
-Nếu hai bên tạo KDF `info` bằng chuỗi ghép mơ hồ, họ có thể không cùng hiểu vai trò/danh tính, hoặc tạo ra khóa bị dùng nhầm mục đích. Dùng **canonical encoding** và phân tách miền sử dụng (*domain separation*). Với certificate-based authentication, danh tính trong chứng thư cần được kiểm tra với **định danh đích mong đợi**, không chỉ kiểm tra một chữ ký khớp public key bất kỳ.
+If two sides build KDF `info` with ambiguous string concatenation, they may disagree on roles/identities or derive keys misused across purposes. Use **canonical encoding** and *domain separation*. With certificate-based authentication, identities in the certificate must be checked against the **expected target identifier**, not just verifying a signature under any arbitrary public key.
 
-## 10. Forward secrecy: lợi ích và các điều kiện bắt buộc
+## 10. Forward secrecy: benefits and mandatory conditions
 
-**Forward secrecy** là thuộc tính bảo vệ các phiên đã hoàn tất trước việc **lộ khóa xác thực dài hạn về sau**, trong những điều kiện giao thức và vận hành phù hợp. ECDHE thường là thành phần quan trọng để có thuộc tính này.
+**Forward secrecy** is the property protecting completed sessions against **later compromise of long-term authentication keys**, under appropriate protocol and operational conditions. ECDHE is often a key component for achieving this property.
 
-| Thiết kế | Đặc điểm | Khả năng forward secrecy |
+| Design | Characteristics | Forward secrecy capability |
 | --- | --- | --- |
-| **Static ECDH cả hai bên** | Cặp agreement key dài hạn được tái sử dụng | Không tự có forward secrecy; lộ private key dài hạn có thể ảnh hưởng nhiều phiên |
-| **Ephemeral ECDH (ECDHE)** | Cặp agreement key tạm theo phiên/handshake | Có thể hỗ trợ forward secrecy nếu xác thực đúng và bí mật tạm được hủy |
-| **ECDHE + ký xác thực transcript** | Khóa ký dài hạn dùng để xác thực public ECDHE tạm | Trong giao thức chuẩn, lộ khóa ký **về sau** không tự động làm lộ Z của phiên cũ |
-| **ECDHE nhưng log private scalar/Z** | Giá trị tạm bị lưu lâu dài | Làm suy yếu hoặc mất lợi ích forward secrecy đối với phiên liên quan |
-| **Static key bị lộ trước/lúc bắt tay** | Đối thủ có thể mạo danh bên bị lộ | Forward secrecy không bảo vệ các phiên bị MITM hoặc compromise trong lúc diễn ra |
+| **Static ECDH on both sides** | Long-term agreement key pairs reused | Does not inherently provide forward secrecy; long-term private key leak can affect many sessions |
+| **Ephemeral ECDH (ECDHE)** | Ephemeral agreement key pairs per session/handshake | Can support forward secrecy if properly authenticated and ephemeral secrets are erased |
+| **ECDHE + transcript signing authentication** | Long-term signing key authenticates ephemeral ECDHE public keys | In standard protocols, **later** signing key compromise does not automatically reveal Z of old sessions |
+| **ECDHE while logging private scalar/Z** | Ephemeral values retained long-term | Weakens or breaks forward secrecy benefits for affected sessions |
+| **Static key leaked before/during handshake** | Adversary can impersonate compromised side | Forward secrecy does not protect sessions MITM'd or compromised while active |
 
-### Lộ khóa nào thì tác động ra sao?
+### Which key compromise causes what impact?
 
-- **Lộ signing key dài hạn sau phiên:** Với giao thức ECDHE đã xác thực đúng và bí mật phiên thực sự bị xóa, không mặc nhiên giải mã được lưu lượng ECDHE cũ chỉ từ signing key.
-- **Lộ private ECDHE tạm của một phiên:** Có thể ảnh hưởng shared secret và khóa phiên **của phiên đó**, đặc biệt nếu kẻ tấn công thu thập được public key/ciphertext liên quan.
-- **Lộ session/traffic key:** Bản thân phiên hoặc dữ liệu dùng khóa đó có thể bị lộ; forward secrecy không “khôi phục” được.
-- **Lộ static agreement key:** Tùy giao thức, có thể gây ảnh hưởng phiên đã ghi lại, bên tham gia hoặc các bản ghi sử dụng khóa; cần phân tích cụ thể.
+- **Long-term signing key compromise after session:** With a properly authenticated ECDHE protocol where session secrets were actually erased, past ECDHE traffic is not automatically decrypted from the signing key alone.
+- **Ephemeral ECDHE private key compromise for one session:** Can expose the shared secret and session keys **of that session**, especially if the attacker captured related public keys/ciphertexts.
+- **Session/traffic key compromise:** That session or data under that key is exposed; forward secrecy cannot "undo" it.
+- **Static agreement key compromise:** Depending on protocol, may affect recorded sessions, participants, or records using the key; analyze specifically.
 
-**Xóa ephemeral key** không chỉ là gọi GC trong Java. Hạn chế ghi vào log, heap dump, bản sao lưu, snapshot container, telemetry và các dữ liệu gỡ lỗi. Thư viện/OS/HSM có những cơ chế và giới hạn khác nhau; cần đánh giá nơi private scalar và Z được xử lý trong thực tế.
+**Erasing ephemeral keys** is not just calling GC in Java. Restrict writing to logs, heap dumps, backups, container snapshots, telemetry, and debug artifacts. Libraries/OS/HSMs have different mechanisms and limits; evaluate where private scalars and Z are processed in practice.
 
-## 11. ECDH trong TLS 1.3 và ứng dụng Java
+## 11. ECDH in TLS 1.3 and Java applications
 
-Trong các kết nối HTTPS hiện đại, **TLS 1.3** có thể sử dụng nhóm ECDHE như P-256 hoặc X25519 trong phần thiết lập bí mật. Hệ thống TLS bổ sung các thành phần mà ECDH nguyên thủy không có:
+In modern HTTPS connections, **TLS 1.3** can use ECDHE groups such as P-256 or X25519 for secret establishment. The TLS stack adds what raw ECDH lacks:
 
-- Đàm phán phiên bản, thuật toán, nhóm thỏa thuận khóa và key share theo các quy tắc chống hạ cấp.
-- **Xác thực đối tác** bằng chứng thư/chữ ký hoặc PSK theo chế độ bắt tay.
-- **Transcript hash và HKDF key schedule** ràng buộc bí mật vào chuỗi thông điệp bắt tay.
-- Thông điệp **Finished** kiểm tra tính nhất quán khóa và toàn vẹn bắt tay.
-- Tách **traffic secrets/keys** theo chiều truyền và giai đoạn phiên.
-- Cơ chế bảo vệ bản ghi AEAD, nonce và cập nhật khóa theo giao thức.
+- Negotiation of version, algorithms, key-agreement groups, and key shares with anti-downgrade rules.
+- **Peer authentication** via certificates/signatures or PSK depending on handshake mode.
+- **Transcript hash and HKDF key schedule** binding secrets to the handshake message sequence.
+- **Finished** messages verifying key consistency and handshake integrity.
+- Separation of **traffic secrets/keys** by direction and session stage.
+- Protocol-specified AEAD record protection, nonces, and key updates.
 
-### Lưu ý: TLS 1.3 không đồng nghĩa “mọi cấu hình đều dùng ECDHE”
+### Note: TLS 1.3 does not mean "every configuration uses ECDHE"
 
-TLS 1.3 có các chế độ **PSK-only** và **PSK kết hợp (EC)DHE**, bên cạnh bắt tay dựa trên chứng thư. Các bảo đảm forward secrecy và xác thực phụ thuộc **chế độ thực tế**. Không nên chỉ xem tên phiên bản TLS rồi kết luận phiên đó luôn dùng một nhóm ECDHE cụ thể hoặc có cùng mô hình xác thực.
+TLS 1.3 has **PSK-only** and **PSK with (EC)DHE** modes alongside certificate-based handshakes. Forward secrecy and authentication guarantees depend on the **actual negotiated mode**. Never infer solely from the TLS version name that a session always used a specific ECDHE group or shares the same authentication model.
 
-### Ứng dụng Java nên làm gì?
+### What should Java applications do?
 
-Ở tầng ứng dụng, dùng **HTTPS client/server thư viện chuẩn**, cấu hình trust store và **hostname verification**, chọn chính sách TLS an toàn và quản lý certificate/private authentication key đúng cách. Với ứng dụng nội bộ có yêu cầu mạnh, cân nhắc **mTLS** với chứng thư client. Không tự đóng gói luồng ECDH thủ công vào HTTP rồi bỏ qua xác thực danh tính, nonce AEAD và bảo vệ transcript.
+At the application layer, use **standard HTTPS client/server libraries**, configure trust stores and **hostname verification**, choose secure TLS policies, and properly manage certificates/private authentication keys. For internal apps with strict needs, consider **mTLS** with client certificates. Never manually wrap ECDH inside HTTP while omitting identity authentication, AEAD nonces, and transcript protection.
 
-Ví dụ một team sử dụng `java.net.http.HttpClient` nên để TLS stack xử lý ECDH, chữ ký xác thực, HKDF và traffic key; ứng dụng vẫn chịu trách nhiệm **kiểm soát chứng thư tin cậy, bí mật cấu hình, kiểm toán và quyền ứng dụng**.
+For example, a team using `java.net.http.HttpClient` should let the TLS stack handle ECDH, authentication signatures, HKDF, and traffic keys; the application remains responsible for **trusted certificate governance, configuration secrets, auditing, and application authorization**.
 
-## 12. Quản lý vòng đời ECDH key: static so với ephemeral
+## 12. ECDH key lifecycle management: static vs. ephemeral
 
-Không phải mọi ECDH private key đều nên được lưu như khóa tài khoản dài hạn. Phân loại theo **đời sống và mục đích**:
+Not every ECDH private key should be stored like a long-term account key. Classify by **lifetime and purpose**:
 
-| Giai đoạn | Ephemeral ECDH key | Static ECDH key | Kiểm soát trọng tâm |
+| Stage | Ephemeral ECDH key | Static ECDH key | Primary controls |
 | --- | --- | --- | --- |
-| **Thiết kế** | Xác định handshake/phiên và yêu cầu xóa | Định danh thiết bị/đối tác, cryptoperiod | Owner, protocol, nhóm, bảo đảm bí mật |
-| **Tạo** | Sinh cho phiên bằng CSPRNG | Sinh tại vùng bảo vệ được phê duyệt | DRBG đủ entropy, nhóm chuẩn |
-| **Cấp phát** | Public key gửi theo bắt tay | Public key/chứng thư phân phối tin cậy | Xác thực đối tác và ràng buộc key usage |
-| **Lưu trữ** | Chủ yếu trong bộ nhớ/handle ngắn hạn | Keystore, HSM/KMS nếu hỗ trợ | Không xuất hoặc lưu private key thừa |
-| **Sử dụng** | Derive Z, sau đó KDF và xác nhận phiên | Thực hiện đúng key agreement protocol | IAM, peer-key validation, transcript |
-| **Xoay vòng** | Sinh key pair tạm mới cho handshake mới | Thay cặp theo cryptoperiod/sự cố | Phân phối public key mới và chuyển đổi |
-| **Thu hồi** | Kết thúc phiên/chặn dùng lại | Thu hồi chứng thư/grant, ngăn thỏa thuận mới | Điều tra phiên liên quan |
-| **Hủy** | Xóa khi hết cần; không backup không có lý do | Hủy sau khi hết phụ thuộc/retention | Nhật ký hủy và xử lý replica/backup |
+| **Design** | Define handshake/session and erasure requirements | Identify device/peer, cryptoperiod | Owner, protocol, group, confidentiality guarantees |
+| **Creation** | Generated per session via CSPRNG | Generated in an approved protected boundary | Sufficient-entropy DRBG, standard curve |
+| **Provisioning** | Public key sent in handshake | Public key/certificate distributed via trusted channel | Peer authentication and key usage binding |
+| **Storage** | Primarily short-lived in memory/handles | Keystore, HSM/KMS if supported | No unnecessary export or persistence of private keys |
+| **Usage** | Derive Z, then KDF and session confirmation | Execute proper key agreement protocol | IAM, peer-key validation, transcript |
+| **Rotation** | Fresh ephemeral key pair for each new handshake | Replace pair per cryptoperiod/incident | Distribute new public key and transition |
+| **Revocation** | Close session/block reuse | Revoke certificate/grant, block new agreements | Investigate related sessions |
+| **Destruction** | Erase when unneeded; no unmotivated backups | Destroy after dependencies/retention end | Destruction logs and replica/backup handling |
 
-### Key state không hoàn toàn trùng trạng thái KMS
+### Key states do not map 1:1 to KMS states
 
-Các khái niệm **Pre-activation, Active, Suspended, Deactivated, Compromised, Destroyed** mô tả vòng đời quản lý khóa. Một KMS có thể sử dụng tên **Enabled, Disabled, Pending deletion** với ngữ nghĩa riêng. Không mặc định việc disable resource trong KMS đã xóa toàn bộ bản sao key material hoặc làm vô hiệu hóa những shared secret đã được dẫn xuất trước đó.
+Concepts like **Pre-activation, Active, Suspended, Deactivated, Compromised, Destroyed** describe the key management lifecycle. A KMS may use names like **Enabled, Disabled, Pending deletion** with its own semantics. Never assume disabling a KMS resource erases all copies of key material or invalidates previously derived shared secrets.
 
-**Thu hồi chứng thư** (nếu sử dụng PKI), **vô hiệu hóa quyền ECDH**, **thay private key**, và **hủy key material** là các hoạt động khác nhau cần phối hợp.
+**Certificate revocation** (if using PKI), **disabling ECDH permissions**, **replacing private keys**, and **destroying key material** are distinct actions that must be coordinated.
 
-## 13. ECDH trong KMS/HSM và envelope encryption
+## 13. ECDH in KMS/HSM and envelope encryption
 
-### 13.1. HSM/KMS có giúp bảo vệ private agreement key không?
+### 13.1. Do HSM/KMS help protect private agreement keys?
 
-Một số **HSM**, token PKCS#11 và dịch vụ quản lý khóa hỗ trợ sinh cặp EC và thực hiện **ECDH/DeriveKey** trong vùng bảo vệ, hạn chế private key rời mô-đun. Tuy nhiên, **không phải mọi cloud KMS đều hỗ trợ ECDH** hoặc X25519; nhiều sản phẩm chỉ cho Encrypt/Decrypt, Sign/Verify hoặc Wrap/Unwrap với các loại khóa nhất định.
+Some **HSMs**, PKCS#11 tokens, and key management services support generating EC pairs and performing **ECDH/DeriveKey** within a protected boundary, limiting private keys leaving the module. However, **not every cloud KMS supports ECDH** or X25519; many products only provide Encrypt/Decrypt, Sign/Verify, or Wrap/Unwrap for specific key types.
 
-Cần kiểm tra:
+Check:
 
-1. **Thuật toán/curve được hỗ trợ:** P-256, P-384, X25519 và các cơ chế derive cụ thể.
-2. **Cách nhập peer public key:** định dạng, curve validation, khả năng từ chối điểm bất thường.
-3. **Đầu ra phép derive:** API trả **raw shared secret**, **derived key** hay **non-exportable key handle**?
-4. **Chính sách IAM:** Ai được phép `DeriveKey`, tạo cặp khóa, sửa policy, export hoặc hủy?
-5. **Crypto boundary:** Private key nằm ở đâu? Shared secret và derived key có đi vào bộ nhớ ứng dụng không?
-6. **Audit/DR:** Có log key ID, caller và operation mà không lộ Z? Có HA/replication và quy trình thay thế khóa không?
+1. **Supported algorithms/curves:** P-256, P-384, X25519, and specific derive mechanisms.
+2. **Peer public key input:** format, curve validation, rejection of anomalous points.
+3. **Derive operation output:** does the API return a **raw shared secret**, a **derived key**, or a **non-exportable key handle**?
+4. **IAM policies:** who is allowed to `DeriveKey`, create pairs, edit policies, export, or destroy?
+5. **Crypto boundary:** where does the private key live? Do shared secrets and derived keys enter application memory?
+6. **Audit/DR:** does it log key ID, caller, and operation without leaking Z? Are there HA/replication and key replacement procedures?
 
-**Private key không xuất được** giảm rủi ro mất vật liệu khóa, nhưng **không thay thế xác thực peer**: HSM thực hiện phép toán với public key được yêu cầu; nếu ứng dụng cung cấp public key của kẻ tấn công, HSM có thể vẫn tạo shared secret với kẻ tấn công.
+**Non-exportable private keys** reduce the risk of losing raw key material, yet **do not replace peer authentication**: an HSM performs the operation with whatever public key is supplied; if the application feeds an attacker's public key, the HSM can still derive a shared secret with the attacker.
 
-### 13.2. ECDH có thay thế KEK/DEK của envelope encryption không?
+### 13.2. Does ECDH replace KEK/DEK in envelope encryption?
 
-**Không tự động.** Envelope encryption thông dụng sử dụng **DEK đối xứng** để mã hóa dữ liệu và **KEK** trong KMS để bọc DEK. ECDH có thể được dùng ở **kênh truyền** để thiết lập khóa phiên khi hai dịch vụ giao tiếp. Trong một giao thức chuyển khóa cụ thể, ECDH + KDF cũng có thể giúp hai bên thiết lập **key-encryption key** dùng bảo vệ một DEK cần truyền, nhưng đó là **giao thức riêng có xác thực và đóng gói khóa rõ ràng**.
+**Not automatically.** Conventional envelope encryption uses a **symmetric DEK** to encrypt data and a **KEK** in KMS to wrap the DEK. ECDH can be used on the **transport channel** to establish session keys when two services communicate. In a specific key-transport protocol, ECDH + KDF can also help two sides establish a **key-encryption key** to protect a DEK being transferred, yet that is a **dedicated protocol with explicit authentication and key wrapping**.
 
 ~~~mermaid
 flowchart TD
-    A[Dịch vụ A] -->|ECDH key agreement theo giao thức đã xác thực| C[Shared secret Z]
-    B[Dịch vụ B] -->|ECDH key agreement theo giao thức đã xác thực| C
+    A[Service A] -->|Authenticated-protocol ECDH key agreement| C[Shared secret Z]
+    B[Service B] -->|Authenticated-protocol ECDH key agreement| C
     C --> K[HKDF / key schedule]
-    K --> T[Traffic keys đối xứng cho kênh truyền]
-    T --> M[Bảo vệ lưu lượng API bằng AEAD]
-    D[DEK cho dữ liệu lưu trữ] --> E[Mã hóa record bằng AES-GCM]
-    F[KEK trong KMS/HSM] --> W[Wrap / Unwrap DEK]
+    K --> T[Symmetric traffic keys for transport channel]
+    T --> M[Protect API traffic with AEAD]
+    D[DEK for stored data] --> E[Encrypt record with AES-GCM]
+    F[KEK in KMS/HSM] --> W[Wrap / Unwrap DEK]
     W --> D
 ~~~
 
-Hai nhánh có **mục đích, lifecycle và IAM khác nhau**. Không coi KMS bảo vệ KEK là bằng chứng rằng private ECDH key/handshake đã an toàn, cũng không coi TLS dùng ECDH là đủ bảo vệ dữ liệu khi lưu ở database.
+The two branches have **different purposes, lifecycles, and IAM**. Do not take KMS protecting a KEK as proof that ECDH private keys/handshakes are secure, nor treat TLS using ECDH as sufficient protection for data stored in a database.
 
-### 13.3. Vai trò và phân quyền
+### 13.3. Roles and separation of duties
 
-| Vai trò | Trách nhiệm | Điều không nên mặc định |
+| Role | Responsibilities | Should not have by default |
 | --- | --- | --- |
-| **Key owner** | Phê duyệt mục đích ECDH, loại static/ephemeral, curve, cryptoperiod và quyền peer | Không mặc nhiên có private key hoặc quyền derive |
-| **Key custodian** | Tạo/cấu hình HSM/KMS/keystore, phân quyền, rotate, revoke/hủy theo chính sách | Không tự dùng `DeriveKey` trái phê duyệt |
-| **Key user / ứng dụng** | Thực hiện agreement và KDF theo giao thức trên key ID được phép | Không sửa key policy, export hoặc tạo khóa tùy ý |
-| **Security reviewer** | Xem xét tính xác thực, curve, forward secrecy, mô hình lộ bí mật | Không cần nhận raw shared secret |
-| **Auditor** | Kiểm tra IAM, thời điểm, key version, phép toán, trạng thái và sự cố | Không cần quyền sử dụng private key |
+| **Key owner** | Approves ECDH purpose, static/ephemeral type, curve, cryptoperiod, and peer permissions | Should not hold raw private keys or derive permissions by default |
+| **Key custodian** | Creates/configures HSM/KMS/keystore, grants permissions, rotates, revokes/destroys per policy | Should not invoke `DeriveKey` without approval |
+| **Key user / application** | Executes agreement and KDF per protocol on authorized key IDs | Must not alter key policies, export, or create arbitrary keys |
+| **Security reviewer** | Reviews authentication, curves, forward secrecy, secret-exposure model | Needs no access to raw shared secrets |
+| **Auditor** | Inspects IAM, timestamps, key versions, operations, states, and incidents | Needs no permission to use private keys |
 
-Ghi log **key ID/version, principal, thuật toán, curve, thời điểm, loại operation, kết quả và correlation ID** theo chính sách. **Không ghi private scalar, Z, PRK/OKM hay traffic keys**. Có thể dùng dấu vết giao thức không chứa bí mật để phục vụ điều tra.
+Log **key ID/version, principal, algorithm, curve, timestamp, operation type, outcome, and correlation ID** per policy. **Never log private scalars, Z, PRK/OKM, or traffic keys**. Protocol traces free of secrets may be retained for investigation.
 
-## 14. Những sai lầm phổ biến và biện pháp phòng ngừa
+## 14. Common mistakes and preventive measures
 
-| Sai lầm | Hậu quả có thể xảy ra | Biện pháp |
+| Mistake | Potential consequence | Mitigation |
 | --- | --- | --- |
-| Trao đổi public ECDH key qua mạng nhưng không xác thực | MITM tạo hai shared secret riêng | Dùng authenticated key exchange như TLS 1.3 với cấu hình xác thực đúng |
-| Tin rằng cùng Z đồng nghĩa đúng danh tính | Bị tráo peer hoặc nhầm phiên | Ràng buộc identity, transcript, roles và kiểm tra chứng thư/chữ ký |
-| Dùng Z trực tiếp làm session key không có KDF/context | Thiếu phân tách mục đích và kiểm soát biểu diễn | KDF chuẩn, tách key theo chiều/mục đích/phiên |
-| Dùng cùng private ECDH key cho mọi phiên khi cần forward secrecy | Lộ key ảnh hưởng rộng, khó có FS | Tạo ephemeral key đúng vòng đời, xóa bí mật sau phiên |
-| Sinh d_A/d_B bằng PRNG yếu hoặc seed dự đoán được | Khóa riêng và shared secret có thể đoán | CSPRNG/DRBG, API mật mã chuẩn, KMS/HSM khi hỗ trợ |
-| Không kiểm tra public key/curve | Invalid-curve, low-order/subgroup, lỗi giải mã | Dùng provider được đánh giá; kiểm tra theo suite và đặc tả |
-| Dùng key X25519 như EC P-256 hoặc ngược lại | Sai thuật toán/định dạng, lỗi bảo mật/tương thích | Chọn suite rõ ràng, API và encoding tương ứng |
-| Không xử lý shared secret bất thường theo X25519 | Có thể dùng giá trị dễ đoán | Từ chối all-zero output theo đặc tả/giao thức |
-| Dùng lại một traffic key và nonce GCM cho nhiều lần Encrypt | Keystream lặp, rủi ro xác thực/bí mật | Nonce không lặp trên cùng key, quản lý counter và giới hạn mã hóa |
-| Tự ghép ECDH + AES rồi gọi là TLS | Thiếu xác thực, chống replay, downgrade và key confirmation | Dùng giao thức AKE chuẩn đã được phân tích |
-| Lưu ephemeral private scalar/Z vào log hoặc backup | Phá kỳ vọng forward secrecy | Giảm lưu bí mật, xóa best effort và bảo vệ runtime |
-| Dùng một cặp EC cho ECDSA và ECDH không có chính sách | Tăng tác động compromise và lỗi key usage | Tách key pairs/mục đích |
-| Tin rằng KMS bất kỳ đều có API ECDH | Thiết kế không chạy được hoặc buộc xuất key | Kiểm tra tính năng KMS/HSM và phương án khi không hỗ trợ |
-| Thu hồi chứng thư nhưng không cập nhật trust store bên nhận | Đối tác còn tin key cũ | Phân phối trạng thái tin cậy, xoay cặp khóa, điều tra |
-| Coi key đã disable là mọi phiên cũ đều bí mật | Shared secret/traffic keys trước đó vẫn có thể tồn tại | Đánh giá phạm vi sự cố và tài liệu lịch sử |
+| Exchanging public ECDH keys over network without auth | MITM creates two separate shared secrets | Use authenticated key exchange like properly configured TLS 1.3 |
+| Believing matching Z means matching identity | Peer substitution or session confusion | Bind identity, transcript, roles, and verify certificates/signatures |
+| Using Z directly as session key without KDF/context | Lacks purpose separation and representation control | Standard KDF, separate keys per direction/purpose/session |
+| Reusing one private ECDH key for all sessions needing FS | Key leak has broad impact; loses FS | Generate ephemeral keys with proper lifecycle; erase post-session |
+| Generating d_A/d_B with weak PRNG or predictable seed | Private keys and shared secrets become guessable | CSPRNG/DRBG, standard crypto APIs, KMS/HSM where supported |
+| Not validating public key/curve | Invalid-curve, low-order/subgroup, decryption errors | Use vetted providers; validate per suite and spec |
+| Treating X25519 keys as EC P-256 or vice versa | Algorithm/format mismatch, security/interop failures | Select explicit suite, matching APIs and encodings |
+| Not handling anomalous X25519 shared secrets | May accept predictable output | Reject all-zero output per spec/protocol |
+| Reusing a GCM traffic key and nonce across Encrypt calls | Keystream reuse, confidentiality/integrity risk | Unique nonces per key, counter management, and encryption limits |
+| Hand-gluing ECDH + AES and calling it TLS | Lacks auth, replay resistance, downgrade protection, key confirmation | Use an analyzed standard AKE protocol |
+| Logging ephemeral private scalars/Z or backing them up | Breaks forward secrecy expectations | Minimize retention, best-effort clearing, runtime protection |
+| Using one EC pair for ECDSA and ECDH without policy | Expands compromise impact and key-usage errors | Separate key pairs/purposes |
+| Assuming any KMS has an ECDH API | Unbuildable design or forced key export | Verify KMS/HSM features and fallback design when unsupported |
+| Revoking certificate without updating verifier trust store | Peers still trust old key | Distribute trust state, rotate key pairs, investigate |
+| Assuming disabled key guarantees all past sessions secret | Prior shared secrets/traffic keys may still exist | Assess incident scope and historical records |
 
-## 15. Sự cố ECDH: phân tích và phản ứng
+## 15. ECDH incident: analysis and response
 
-Giả sử một thiết bị IoT dùng **static ECDH key** để thiết lập bí mật với server. Đội bảo mật phát hiện private key này đã bị xuất ra khỏi thiết bị. Phương án ứng cứu phải xét cả **khả năng mạo danh phiên mới** và **ảnh hưởng tới các phiên đã thu thập**.
+Suppose an IoT device uses a **static ECDH key** to establish secrets with a server. Security discovers the private key was extracted from the device. The response plan must address both **new-session impersonation** and **impact on captured sessions**.
 
-### Các bước xử lý
+### Response steps
 
-1. **Cô lập:** Chặn thiết bị/key ID bị nghi compromise khỏi việc tạo phiên mới, giữ log không chứa bí mật.
-2. **Xác định phạm vi:** Thiết bị nào cùng dùng key pair, peer nào tin public key đó, giao thức là static–static, static–ephemeral hay ECDHE?
-3. **Đánh giá phiên cũ:** Có lưu ciphertext/handshake không? Private key nào bị lộ? Có forward secrecy thực tế và đã xóa ephemeral secrets không?
-4. **Thay key pair:** Sinh private/public key mới bằng nguồn ngẫu nhiên đáng tin, phân phối public key/chứng thư mới qua kênh xác thực.
-5. **Cập nhật trust và quyền:** Thu hồi chứng thư/grant phù hợp, loại public key cũ khỏi trust store hoặc allowlist, sửa policy KMS/HSM.
-6. **Tái thiết lập phiên:** Chặn sử dụng các shared secret cũ theo chính sách; tạo session keys mới và kiểm thử xác thực hai chiều.
-7. **Rà soát dữ liệu:** Nếu phát hiện phiên/bản mã có thể giải mã, đánh giá phạm vi lộ dữ liệu và nghĩa vụ ứng phó.
-8. **Hậu kiểm:** Sửa nguyên nhân rò rỉ, cải thiện key inventory, audit, cryptoperiod, quyền export, bảo vệ thiết bị và quy trình xóa khóa.
+1. **Isolate:** Block the compromised device/key ID from establishing new sessions; preserve non-secret logs.
+2. **Scope:** Which devices shared the key pair, which peers trust that public key, and is the protocol static–static, static–ephemeral, or ECDHE?
+3. **Assess past sessions:** Were ciphertexts/handshakes recorded? Which private key leaked? Was true forward secrecy present and were ephemeral secrets erased?
+4. **Rotate key pair:** Generate new private/public keys using trusted randomness; distribute new public keys/certificates over an authenticated channel.
+5. **Update trust and permissions:** Revoke appropriate certificates/grants, remove old public keys from trust stores or allowlists, update KMS/HSM policies.
+6. **Re-establish sessions:** Block use of old shared secrets per policy; establish new session keys and test mutual authentication.
+7. **Review data:** If past sessions/ciphertexts are potentially decryptable, assess data exposure scope and response obligations.
+8. **Post-incident review:** Fix leak root cause; improve key inventory, auditing, cryptoperiods, export permissions, device protection, and key erasure procedures.
 
-**Không chỉ đổi alias trong KMS rồi tuyên bố đã sửa sự cố.** Một private key đã bị đánh cắp vẫn nằm trong tay đối thủ. Cần thay key material thực tế, cập nhật mọi đối tác còn tin public key cũ và kiểm tra trạng thái những phiên liên quan.
+**Do not merely swap an alias in KMS and declare the incident resolved.** A stolen private key remains in the adversary's hands. You must replace the actual keying material, update every peer trusting the old public key, and verify the status of affected sessions.
 
-### Khi chứng thư xác thực bị lộ nhưng ephemeral ECDH vẫn an toàn
+### When an authentication certificate leaks while ephemeral ECDH remains intact
 
-Nếu private signing key dùng xác thực handshake bị lộ **sau khi một phiên ECDHE hoàn tất**, điều này có thể cho phép giả mạo các phiên mới tới khi trust được cập nhật, nhưng **không mặc nhiên** giúp giải mã các phiên ECDHE cũ nếu giao thức đảm bảo forward secrecy và ephemeral secrets đã được hủy. Phải phân biệt rõ **private authentication key** và **private agreement key**, thay vì dùng một khái niệm chung “khóa TLS bị lộ”.
+If a private signing key used to authenticate handshakes is compromised **after an ECDHE session completes**, this can allow impersonating new sessions until trust is updated, yet **does not automatically** decrypt old ECDHE sessions if the protocol guarantees forward secrecy and ephemeral secrets were erased. Clearly distinguish **private authentication keys** from **private agreement keys**, rather than using a vague umbrella term "TLS key compromised."
 
-## 16. Checklist triển khai ECDH trong production
+## 16. Production ECDH deployment checklist
 
-1. **Mục đích:** Hệ thống dùng ECDH để thiết lập shared secret cho phiên, hay có nhu cầu key transport/wrapping khác? Kết quả Z được dẫn xuất thành loại khóa nào?
-2. **Giao thức:** Có ưu tiên TLS 1.3 hoặc authenticated key exchange đã được đánh giá? Nếu không, dự án có đặc tả, phân tích bảo mật và kiểm thử độc lập?
-3. **Thuật toán/curve:** Curve P-256/P-384/X25519 có được các bên và provider hỗ trợ, đúng độ dài và encoding? Có chống downgrade?
-4. **Randomness:** Private scalar được sinh bằng CSPRNG/DRBG tin cậy, không dùng seed dễ đoán hoặc cặp khóa cố định trá hình?
-5. **Public key:** Có validation theo nhóm và xác thực danh tính peer, không chỉ parse được bytes? Các điểm bất thường bị từ chối đúng quy tắc?
-6. **MITM:** Transcript, public key, vai trò và peer identity có được xác thực/ràng buộc bởi chữ ký/chứng thư/PSK phù hợp?
-7. **KDF:** Shared secret đi qua HKDF/KDF chuẩn; tách khóa theo chiều truyền, mục đích, thuật toán, phiên và ngữ cảnh?
-8. **AEAD:** Traffic key dùng với nonce/IV đúng quy tắc; dữ liệu và AAD/tag được kiểm tra; có giới hạn số lần mã hóa mỗi khóa?
-9. **Forward secrecy:** Nếu yêu cầu FS, ECDHE private key có được sinh theo phiên, không tái sử dụng quá mức và được hủy khi hết cần?
-10. **Vòng đời:** Có owner/custodian, key ID/version, trạng thái, cryptoperiod, rotation, revocation và hủy với static agreement keys?
-11. **KMS/HSM:** Sản phẩm hỗ trợ đúng thuật toán `DeriveKey` và cách bảo vệ đầu ra? Có giới hạn quyền sử dụng, export và policy độc lập?
-12. **Kiểm toán:** Log key ID, thao tác, danh tính, thuật toán, trạng thái, phê duyệt mà không lộ private key/shared secret/traffic key?
-13. **Sự cố:** Có runbook cho MITM, khóa bị lộ, public key sai, lỗi RNG, lỗi nonce hoặc compromise KMS/HSM và phương án thông báo đối tác?
-14. **Tương thích:** Phiên bản giao thức, KDF, encoding, nhóm đường cong, handling lỗi và phương án nâng cấp có được kiểm thử giữa hai bên?
-15. **Dài hạn:** Với dữ liệu cần bí mật trong nhiều năm, có kế hoạch đánh giá rủi ro **harvest-now, decrypt-later** và chuyển đổi/hybrid key establishment theo tiêu chuẩn được chấp nhận không?
+1. **Purpose:** Is ECDH used to establish session shared secrets, or is there another key transport/wrapping need? What keys is Z derived into?
+2. **Protocol:** Is TLS 1.3 or an evaluated authenticated key exchange preferred? If not, does the project have a specification, security analysis, and independent testing?
+3. **Algorithm/curve:** Are curves P-256/P-384/X25519 supported by all sides and providers, with exact lengths and encodings? Is downgrade prevented?
+4. **Randomness:** Are private scalars generated with a trusted CSPRNG/DRBG, free from predictable seeds or disguised fixed pairs?
+5. **Public keys:** Is group validation and peer identity authentication enforced rather than just byte parsing? Are anomalous points rejected per rules?
+6. **MITM:** Are transcript, public keys, roles, and peer identity authenticated/bound via signatures/certificates/PSK?
+7. **KDF:** Does the shared secret pass through standard HKDF/KDF, separating keys by direction, purpose, algorithm, session, and context?
+8. **AEAD:** Are traffic keys used with compliant nonce/IV rules, data and AAD/tags verified, and encryption counts bounded per key?
+9. **Forward secrecy:** When FS is required, are ECDHE private keys generated per session, never over-reused, and destroyed when unneeded?
+10. **Lifecycle:** Are owners/custodians, key ID/versions, states, cryptoperiods, rotation, revocation, and destruction defined for static agreement keys?
+11. **KMS/HSM:** Do products support the exact `DeriveKey` algorithm and output protection? Are usage permissions, exports, and policies isolated?
+12. **Auditing:** Are key IDs, operations, identities, algorithms, states, and approvals logged without exposing private keys/shared secrets/traffic keys?
+13. **Incidents:** Are there runbooks for MITM, key compromise, bad public keys, RNG failures, nonce failures, or KMS/HSM compromise, plus partner notification plans?
+14. **Interoperability:** Are protocol versions, KDFs, encodings, curve groups, error handling, and upgrade paths tested between sides?
+15. **Long-term:** For data requiring multi-year confidentiality, is there a plan to assess **harvest-now, decrypt-later** risks and adopt accepted hybrid key establishment standards?
 
-### Ghi nhớ
+### Remember
 
-**ECDH** dùng private/public key trên đường cong elliptic để hai bên **tính ra một shared secret mà không truyền trực tiếp bí mật đó**. Nhưng ECDH **không tự xác thực danh tính**, **không tự có forward secrecy** nếu dùng static keys, và **không thay thế KDF hay AEAD**. Thiết kế an toàn cần **xác thực peer và transcript**, chọn curve/provider chuẩn, sinh private key bằng CSPRNG, **dẫn xuất khóa theo ngữ cảnh qua HKDF**, quản lý nonce đúng cách và áp dụng vòng đời khóa phù hợp. Với hệ thống thực, **TLS 1.3 hoặc một giao thức AKE được đánh giá** thường là lựa chọn tốt hơn tự viết ECDH handshake. Khi kết hợp cùng **KMS/HSM, chữ ký số, DEK/KEK trong envelope encryption, kiểm soát truy cập, xoay vòng, thu hồi, hủy và kiểm toán**, ECDH trở thành một thành phần hữu ích trong kiến trúc quản lý khóa mật mã an toàn.
+**ECDH** uses elliptic-curve private/public keys so two parties **compute a shared secret without directly transmitting that secret**. Yet ECDH **does not authenticate identity**, **does not provide forward secrecy** with static keys, and **does not replace a KDF or AEAD**. Secure design requires **authenticating the peer and transcript**, choosing standard curves/providers, generating private keys with a CSPRNG, **deriving context-bound keys via HKDF**, managing nonces properly, and enforcing appropriate key lifecycles. In real systems, **TLS 1.3 or an evaluated AKE protocol** is usually a better choice than writing a custom ECDH handshake. Paired with **KMS/HSM, digital signatures, DEKs/KEKs in envelope encryption, access control, rotation, revocation, destruction, and auditing**, ECDH becomes a sound building block within a secure cryptographic key management architecture.

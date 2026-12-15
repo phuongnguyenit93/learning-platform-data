@@ -1,116 +1,116 @@
-# One time password expiration — Thời hạn hiệu lực của OTP khôi phục
+# One Time Password Expiration — Recovery OTP Validity Period
 
-## 1. Thời hạn OTP bảo vệ điều gì?
+## 1. What Does OTP Expiration Protect?
 
-Trong luồng khôi phục tài khoản, **OTP** (one-time password) là mã dùng một lần để chứng minh người yêu cầu đang kiểm soát một phương tiện xác minh đã được hệ thống chấp nhận. Ví dụ, người dùng quên mật khẩu nhận mã qua số điện thoại khôi phục đã đăng ký. Sau khi mã được xác minh, họ mới được đi tiếp đến bước đổi mật khẩu.
+In an account recovery flow, an **OTP** (one-time password) is a single-use code proving that the requester controls a verification method accepted by the system. For example, a user who forgot their password receives a code via a registered recovery phone number. Only after the code is verified may they proceed to the password change step.
 
-**Expiration** là thời điểm hệ thống ngừng chấp nhận mã, kể cả khi người nhập biết chính xác giá trị của nó. Một mã có thể đúng về giá trị nhưng đã hết hạn, đã được dùng, bị thay thế hoặc thuộc một yêu cầu khôi phục khác. Vì vậy, so sánh chuỗi mã chỉ là một phần của quyết định xác minh.
+**Expiration** is the point at which the system stops accepting the code, even if the caller knows its exact value. A code may match in value yet be expired, already consumed, superseded, or bound to a different recovery request. Therefore, comparing the code string is only one part of the verification decision.
 
-Thời hạn ngắn giới hạn khoảng thời gian một mã bị lộ còn có thể bị lợi dụng. Tuy nhiên, kẻ tấn công nhận được OTP vẫn có thể sử dụng ngay trong khoảng đó. Expiration cần đi cùng giới hạn số lần thử, kiểm soát gửi lại, ràng buộc ngữ cảnh và cơ chế tiêu thụ mã một lần. OWASP cũng yêu cầu mã khôi phục có thời hạn phù hợp và bị vô hiệu sau khi sử dụng. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+A short expiration window limits how long a leaked code can be abused. However, an attacker who intercepts the OTP can still use it immediately within that window. Expiration must be combined with attempt limits, resend controls, context binding, and single-consumption enforcement. OWASP also requires recovery codes to have an appropriate expiration time and be invalidated after use. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Bài học này tập trung vào việc thiết kế thời hạn OTP trong dịch vụ khôi phục tài khoản: xác định mốc bắt đầu, kiểm tra ranh giới hết hạn, xử lý độ trễ, gửi lại mã và chuyển sang quyền khôi phục có giới hạn. Khi mất MFA, passkey hoặc thiết bị xác thực, một OTP chỉ là bằng chứng mà chính sách khôi phục đánh giá; việc nhập đúng mã không tự động đủ điều kiện gỡ mọi yếu tố xác thực.
+This lesson focuses on designing OTP expiration in an account recovery service: defining the start timestamp, checking the expiration boundary, handling latency, resending codes, and transitioning to a restricted recovery grant. When MFA, a passkey, or an authenticator device is lost, an OTP is only one piece of evidence evaluated by recovery policy; entering a valid code does not automatically qualify for removing every authentication factor.
 
-Sau bài học, người học có thể giải thích vì sao bộ đếm trên giao diện không quyết định hiệu lực, thiết kế `expiresAt` phía máy chủ và nhận diện các lỗi làm mã sống lâu hơn dự kiến.
+After this lesson, learners can explain why a UI countdown timer does not govern validity, design server-side `expiresAt`, and identify bugs that keep codes alive longer than intended.
 
-## 2. Phân biệt những loại mã có quy tắc thời gian khác nhau
+## 2. Distinguish Code Types with Different Timing Rules
 
-| Loại mã | Cách hình thành | Cách xác định thời hạn |
+| Code type | How it is formed | How expiration is determined |
 |---|---|---|
-| OTP ngẫu nhiên được gửi qua SMS hoặc email | Máy chủ sinh mã cho một thử thách cụ thể | Máy chủ lưu thời điểm phát hành và hạn tuyệt đối của thử thách |
-| TOTP từ ứng dụng xác thực | Thiết bị và máy chủ tính mã từ bí mật chung cùng bước thời gian | Kiểm tra bước thời gian và cửa sổ lệch giờ được cho phép |
-| Mã dự phòng đã lưu từ trước | Được cấp trước để người dùng cất giữ | Tuân theo chính sách riêng về dùng một lần, thay thế và thu hồi; không mặc nhiên mang TTL vài phút |
+| Random OTP sent via SMS or email | Server generates a code for a specific challenge | Server stores issuance time and absolute challenge deadline |
+| TOTP from an authenticator app | Device and server compute code from a shared secret and time step | Verify time step and permitted clock-skew window |
+| Pre-stored backup codes | Pre-issued for the user to store safely | Follow separate policy on single use, replacement, and revocation; do not implicitly carry a few-minute TTL |
 
-**TTL** (time to live) là khoảng thời gian hiệu lực, còn `expiresAt` là mốc hết hạn cụ thể. Bài này chủ yếu xét OTP ngẫu nhiên do máy chủ cấp khi người dùng yêu cầu khôi phục.
+**TTL** (time to live) is the validity duration, whereas `expiresAt` is the concrete expiration timestamp. This lesson mainly examines random OTPs issued by the server when a user requests recovery.
 
-TOTP thường có bước thời gian mặc định 30 giây theo RFC 6238. Cửa sổ chấp nhận lệch giờ có thể làm khoảng chấp nhận thực tế rộng hơn một bước; máy chủ vẫn phải ngăn tái sử dụng mã đã xác minh thành công. Không lấy con số 30 giây làm TTL chung cho mã gửi qua email hoặc SMS. [RFC 6238, mục 5.2 và 6](https://www.rfc-editor.org/rfc/rfc6238.html#section-5.2).
+TOTP commonly uses a default 30-second time step per RFC 6238. An accepted clock-skew window can make the practical acceptance range wider than a single step; the server must still prevent reusing a code once verified successfully. Do not apply 30 seconds as a general TTL for codes sent via email or SMS. [RFC 6238, Sections 5.2 and 6](https://www.rfc-editor.org/rfc/rfc6238.html#section-5.2).
 
-Khi viện dẫn chuẩn, phải xác định đúng loại mã và kênh truyền. Chẳng hạn, NIST SP 800-63B-4 quy định giới hạn tối đa của *issued recovery codes* là 10 phút qua tin nhắn hoặc thoại và 24 giờ qua email. Đây là các giới hạn trong phạm vi chuẩn, không phải yêu cầu mọi sản phẩm đặt TTL email thành 24 giờ. [NIST SP 800-63B-4, Issued Recovery Codes](https://pages.nist.gov/800-63-4/sp800-63b.html#issued-recovery-codes).
+When citing a standard, verify the exact code type and delivery channel. For example, NIST SP 800-63B-4 specifies maximum lifetimes for *issued recovery codes* of 10 minutes over SMS or voice and 24 hours over email. These are upper bounds within the standard's scope, not a requirement that every product set email TTL to 24 hours. [NIST SP 800-63B-4, Issued Recovery Codes](https://pages.nist.gov/800-63-4/sp800-63b.html#issued-recovery-codes).
 
-## 3. Mô hình đe dọa và giới hạn của expiration
+## 3. Threat Model and Limits of Expiration
 
-Xét ba tình huống liên quan trực tiếp đến thời hạn:
+Consider three scenarios directly related to expiration:
 
-1. Người khác nhìn thấy OTP trong thông báo trên màn hình khóa. TTL ngắn giảm thời gian mã còn hữu dụng nhưng không ngăn họ nhập ngay.
-2. Kẻ tấn công thử hàng loạt giá trị trên API xác minh. TTL chỉ giảm số lượt thử nếu số lượt trong khoảng thời gian đó cũng bị giới hạn.
-3. Người dùng liên tục bấm gửi lại, còn máy chủ gia hạn mã cũ mỗi lần. Một mã tưởng chỉ có hiệu lực năm phút có thể tồn tại hàng giờ.
+1. Someone sees the OTP in a lock-screen notification. A short TTL reduces how long the code stays useful, but does not stop them from entering it immediately.
+2. An attacker brute-forces values against the verification API. TTL limits attempt count only if the rate or count within that window is also bounded.
+3. A user repeatedly clicks resend while the server extends the old code each time. A code intended to last five minutes can stay valid for hours.
 
-Với mã gồm `d` chữ số thập phân được sinh đồng đều, có `10^d` khả năng. Nếu chỉ một mã được chấp nhận và kẻ tấn công thử `q` giá trị khác nhau trong thời hạn đó, xác suất trúng là `q / 10^d`, với `q` không vượt quá không gian mã. Nếu các lượt đoán độc lập có thể lặp, xác suất là `1 - (1 - 1 / 10^d)^q`, xấp xỉ `q / 10^d` khi `q` nhỏ.
+With a `d`-digit decimal code generated uniformly, there are `10^d` possibilities. If only one code is accepted and an attacker tries `q` distinct values within its lifetime, the success probability is `q / 10^d`, provided `q` does not exceed the code space. If independent guesses may repeat, the probability is `1 - (1 - 1 / 10^d)^q`, approximately `q / 10^d` when `q` is small.
 
-Ví dụ, mã sáu chữ số cho phép giá trị từ `000000` đến `999999`. Năm lượt đoán khác nhau tương ứng xác suất `5 / 1.000.000 = 0,0005%` cho một thử thách theo các giả định trên. Nếu không giới hạn lượt thử, một API nhận 1.000 lượt mỗi giây trong 300 giây có thể cho phép thử 300.000 giá trị, tương ứng 30% không gian mã khi các lượt đoán không lặp.
+For instance, a six-digit code permits values from `000000` to `999999`. Five distinct guesses yield a probability of `5 / 1,000,000 = 0.0005%` for one challenge under those assumptions. Without attempt limits, an API accepting 1,000 requests per second over 300 seconds could allow testing 300,000 values, covering 30% of the code space when guesses do not repeat.
 
-Những con số này chưa tính mã bị đánh cắp, kênh khôi phục bị chiếm quyền hoặc nhiều mã đồng thời hợp lệ. Chúng cho thấy TTL và ngân sách thử mã phải được thiết kế cùng nhau. Khi mã là chuỗi chữ số, cần giữ nguyên số 0 ở đầu thay vì chuyển thành số nguyên làm mất định dạng.
+These figures omit stolen codes, hijacked recovery channels, or multiple simultaneously valid codes. They show why TTL and attempt budgets must be designed together. When a code is a digit string, preserve leading zeros instead of converting to an integer and losing formatting.
 
-## 4. Xác định mốc bắt đầu và hạn tuyệt đối
+## 4. Defining the Start Timestamp and Absolute Deadline
 
-Một mô hình đơn giản gồm:
+A straightforward model consists of:
 
 ```text
-issuedAt       = thời điểm máy chủ phát hành thử thách
+issuedAt       = timestamp when the server issues the challenge
 codeExpiresAt  = issuedAt + codeTtl
-flowExpiresAt  = thời điểm bắt đầu luồng + flowTtl
+flowExpiresAt  = flow start timestamp + flowTtl
 expiresAt      = min(codeExpiresAt, flowExpiresAt)
 
-Điều kiện thời gian:
+Time condition:
 issuedAt <= authoritativeNow < expiresAt
 ```
 
-`authoritativeNow` là thời gian từ nguồn có thẩm quyền trong hệ thống xác minh. Trình duyệt không được gửi thời gian để quyết định điều kiện này.
+`authoritativeNow` comes from an authoritative time source within the verification system. The browser must never supply a timestamp to govern this check.
 
-Trong ví dụ của bài, hệ thống lưu thử thách cùng tác vụ gửi mã trong một giao dịch, rồi gửi qua hàng đợi. `issuedAt` được chốt lúc phát hành thử thách, trước khi nhà cung cấp chuyển SMS/email tới người dùng. Thời gian chờ trong hàng đợi đã tiêu tốn một phần TTL. Phản hồi “đã nhận yêu cầu gửi” của nhà cung cấp không chứng minh người dùng đã đọc được mã.
+In this lesson's example, the system persists the challenge and the delivery job in one transaction, then dispatches via a queue. `issuedAt` is fixed at challenge issuance, before the provider delivers the SMS or email to the user. Queue wait time already consumes part of the TTL. A provider's "send request accepted" response does not prove the user has read the code.
 
-Có thể xây dựng mô hình kích hoạt mã tại một sự kiện gửi khác, nhưng khi đó phải định nghĩa trạng thái chờ, giới hạn thời gian chờ và tính xác thực của sự kiện. Không được tự suy ra thời điểm người dùng nhận mã để kéo dài TTL từ callback không đáng tin cậy.
+One can design code activation around a different delivery event, but that requires defining a pending state, a pending-timeout bound, and event authenticity. Never infer when a user received a code to extend TTL based on untrusted callbacks.
 
-### Chính sách minh họa xuyên suốt bài
+### Illustrative Policy Used Throughout This Lesson
 
-| Tham số | Giá trị minh họa | Ý nghĩa |
+| Parameter | Illustrative value | Meaning |
 |---|---|---|
-| TTL mỗi OTP | 5 phút | Hạn cố định từ lúc phát hành |
-| Hạn tuyệt đối của luồng | 15 phút | Các lần cấp mới trong cùng luồng không vượt qua hạn này |
-| Khoảng chờ gửi lại | 60 giây | Hạn chế bấm gửi liên tiếp; không phải TTL của mã |
-| Số lần sai mỗi mã | Tối đa 5 | Chạm ngưỡng thì khóa thử thách OTP đó |
-| Số lần sai cả luồng | Tối đa 10 | Đổi mã không xóa ngân sách đã dùng |
-| Quyền đi tiếp sau xác minh | Tối đa 3 phút, không vượt hạn luồng | Chỉ được thực hiện bước khôi phục đã cho phép |
+| Per-OTP TTL | 5 minutes | Fixed deadline from issuance |
+| Absolute flow deadline | 15 minutes | Reissues within the same flow cannot exceed this deadline |
+| Resend cooldown | 60 seconds | Limits consecutive send clicks; not the code's TTL |
+| Wrong attempts per code | Max 5 | Reaching threshold locks that OTP challenge |
+| Wrong attempts across flow | Max 10 | Replacing the code does not clear spent budget |
+| Post-verification grant | Max 3 minutes, bounded by flow deadline | Permits only the authorized recovery step |
 
-Đây là cấu hình dùng để giải thích thiết kế, không phải bộ thông số tối ưu cho mọi hệ thống. Chính sách thực tế cần xét rủi ro tài khoản, độ trễ từng kênh, khả năng tiếp cận của người dùng và yêu cầu chuẩn áp dụng. Ngân sách theo tài khoản trong cửa sổ thời gian vẫn cần tồn tại bên ngoài từng luồng để ngăn việc tạo luồng mới liên tục.
+This configuration illustrates design concepts, not an optimal parameter set for every system. Real policies must weigh account risk, per-channel latency, user accessibility, and applicable standards. An account-level budget across a time window must still exist outside individual flows to prevent continuously spawning new flows.
 
-TTL quá ngắn có thể khiến người dùng không kịp chuyển ứng dụng và nhập mã. TTL quá dài giữ lại nhiều thời gian khai thác mã bị lộ. Khi tỷ lệ mã đến trễ tăng, cần xem xét hàng đợi và kênh gửi trước khi tăng TTL cho tất cả người dùng.
+Too short a TTL may prevent legitimate users from switching apps and entering the code in time. Too long a TTL leaves leaked codes exploitable longer. When late code delivery increases, inspect the queue and delivery channel before raising TTL for all users.
 
-## 5. Ranh giới hết hạn phải được định nghĩa chính xác
+## 5. Expiration Boundaries Must Be Defined Precisely
 
-Giả sử máy chủ phát hành mã lúc `09:00:00Z`, với hạn `09:05:00Z`:
+Suppose the server issues a code at `09:00:00Z` with deadline `09:05:00Z`:
 
-| Thời điểm quyết định xác minh | Kết quả về thời gian |
+| Verification decision time | Time check outcome |
 |---|---|
-| `09:04:59.999Z` | Còn hạn |
-| `09:05:00.000Z` | Hết hạn |
-| `09:05:00.001Z` | Hết hạn |
+| `09:04:59.999Z` | Valid (unexpired) |
+| `09:05:00.000Z` | Expired |
+| `09:05:00.001Z` | Expired |
 
-Quy tắc là **từ chối khi `now >= expiresAt`**. Dùng điều kiện `now > expiresAt` sẽ vô tình chấp nhận tại đúng mốc hết hạn.
+The rule is **reject when `now >= expiresAt`**. Writing `now > expiresAt` accidentally accepts at the exact expiration instant.
 
-Cũng phải quy định thời điểm nào là thời điểm quyết định. Trong thiết kế của bài, máy chủ kiểm tra thời gian tại bước xác minh được tuần tự hóa với thao tác tiêu thụ mã. Một request đến gateway lúc `09:04:59Z` nhưng chờ khóa đến `09:05:02Z` sẽ bị từ chối. Thời điểm người dùng nhấn nút và thời điểm request đến lớp trung gian không bảo lưu hiệu lực mã.
+You must also define which timestamp is the decision timestamp. In this lesson's design, the server checks time at the verification step serialized with code consumption. A request arriving at the gateway at `09:04:59Z` that waits on a lock until `09:05:02Z` will be rejected. The moment the user clicked submit or the moment the request hit an intermediary layer does not freeze code validity.
 
-Lưu thời điểm dưới dạng một instant tuyệt đối, chẳng hạn UTC hoặc epoch với độ chính xác thống nhất. Múi giờ chỉ phục vụ hiển thị. Cần tránh ghi `expiresAt` ở độ chính xác giây nhưng so sánh với thời gian đã làm tròn theo phút tại một lớp khác.
+Store timestamps as absolute instants, such as UTC or epoch values with uniform precision. Time zones are for display only. Avoid storing `expiresAt` at second precision while comparing against minute-rounded time in another layer.
 
-## 6. Dữ liệu tối thiểu để kiểm soát vòng đời
+## 6. Minimum Data Needed to Control the Lifecycle
 
-Một bản ghi thử thách OTP có thể chứa các trường sau:
+An OTP challenge record may contain the following fields:
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| `challengeId` | Định danh ngẫu nhiên, khó đoán của lần cấp mã |
-| `recoveryFlowId` | Luồng khôi phục mà mã thuộc về |
-| `accountId` | Tài khoản đích; được máy chủ suy ra từ luồng |
-| `purpose` | Mục đích cụ thể, ví dụ `PASSWORD_RESET` |
-| `channelBindingVersion` | Phiên bản kênh khôi phục đã được xác lập cho luồng |
-| `codeVerifier`, `keyVersion` | Giá trị kiểm chứng mã cùng phiên bản khóa bảo vệ |
-| `issuedAt`, `expiresAt` | Mốc phát hành và hạn tuyệt đối |
-| `failedAttempts`, `maxAttempts` | Ngân sách thử sai của mã |
-| `state`, `consumedAt` | Trạng thái vòng đời và thời điểm dùng thành công |
-| `version` | Hỗ trợ cập nhật có điều kiện nếu dùng kiểm soát đồng thời lạc quan |
+| `challengeId` | Random, unpredictable identifier for this issuance |
+| `recoveryFlowId` | Recovery flow to which the code belongs |
+| `accountId` | Target account; derived by the server from the flow |
+| `purpose` | Specific purpose, e.g., `PASSWORD_RESET` |
+| `channelBindingVersion` | Version of the recovery channel established for the flow |
+| `codeVerifier`, `keyVersion` | Code verification value and protecting key version |
+| `issuedAt`, `expiresAt` | Issuance timestamp and absolute deadline |
+| `failedAttempts`, `maxAttempts` | Per-code wrong-attempt budget |
+| `state`, `consumedAt` | Lifecycle state and timestamp of successful use |
+| `version` | Supports conditional updates when using optimistic concurrency control |
 
-`recoveryFlowId` không phải bằng chứng danh tính. Nếu dùng cookie hoặc token bí mật để ràng buộc trình duyệt khởi tạo luồng, phải kiểm tra ràng buộc đó ở mỗi thao tác và bảo vệ nó như một bí mật. Không dựa vào riêng IP vì người dùng có thể đổi mạng và nhiều người có thể dùng chung IP.
+`recoveryFlowId` is not proof of identity. If a secret cookie or token is used to bind the initiating browser to the flow, verify that binding on every operation and protect it as a secret. Do not rely on IP alone, since users switch networks and multiple people may share an IP.
 
-Mã sáu chữ số có không gian nhỏ. Nếu chỉ lưu SHA-256 của mã, người lấy được cơ sở dữ liệu có thể thử toàn bộ không gian mã ngoại tuyến. Một lựa chọn thiết kế là lưu bộ kiểm chứng dùng HMAC với khóa máy chủ được quản lý tách khỏi cơ sở dữ liệu:
+A six-digit code has a small space. Storing only SHA-256 of the code allows anyone who obtains the database to brute-force the entire code space offline. One design option is storing an HMAC verifier using a server key managed separately from the database:
 
 ```text
 codeVerifier = HMAC(
@@ -119,126 +119,126 @@ codeVerifier = HMAC(
 )
 ```
 
-`encode` phải có định dạng rõ ràng, chẳng hạn các trường có độ dài đi kèm, để không tạo hai bộ dữ liệu khác nhau nhưng cùng chuỗi đầu vào. Mã được sinh bằng nguồn ngẫu nhiên mật mã; khóa HMAC không nằm trong cùng bản ghi. Khi so sánh bộ kiểm chứng, dùng hàm so sánh phù hợp để hạn chế rò rỉ thời gian. HMAC hỗ trợ bảo vệ dữ liệu lưu trữ, còn giới hạn thử trực tuyến vẫn phải được thực thi riêng.
+`encode` must have an unambiguous format, such as length-prefixed fields, so two distinct sets of inputs cannot produce the same byte sequence. Codes are generated using a cryptographic random source; the HMAC key does not reside in the same record. When comparing verifiers, use a comparison function suited to limiting timing leaks. HMAC protects stored data, while online attempt limits must still be enforced separately.
 
-Nếu hàng đợi gửi cần chứa mã rõ để chuyển cho nhà cung cấp, bảo vệ payload đó, giới hạn người đọc và thời gian lưu, đồng thời che mã khỏi log và công cụ quan sát. Việc có `expiresAt` không làm dữ liệu bí mật trong hàng đợi trở nên an toàn.
+If the delivery queue needs the plaintext code to pass to a provider, encrypt or protect that payload, restrict readers and retention duration, and redact codes from logs and observability tools. Having an `expiresAt` does not make secrets sitting in a queue safe.
 
-## 7. Vòng đời: hết hạn, đã dùng và bị thay thế
+## 7. Lifecycle: Expired, Consumed, and Superseded
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ACTIVE: Phát hành OTP
-    ACTIVE --> CONSUMED: Đúng mã và còn hạn
+    [*] --> ACTIVE: Issue OTP
+    ACTIVE --> CONSUMED: Valid code and unexpired
     ACTIVE --> EXPIRED: now >= expiresAt
-    ACTIVE --> SUPERSEDED: Cấp mã thay thế trong cùng luồng
-    ACTIVE --> LOCKED: Hết ngân sách thử sai
-    ACTIVE --> REVOKED: Hủy luồng hoặc thay đổi điều kiện khôi phục
+    ACTIVE --> SUPERSEDED: Replacement code issued in same flow
+    ACTIVE --> LOCKED: Failed attempt budget exhausted
+    ACTIVE --> REVOKED: Flow cancelled or recovery conditions changed
 ```
 
-Trong mô hình này, các trạng thái kết thúc không chuyển ngược về `ACTIVE`. Người dùng cần một thử thách mới thay vì phục hồi mã cũ.
+In this model, terminal states never transition back to `ACTIVE`. The user needs a new challenge rather than reviving an old code.
 
-`EXPIRED` có thể là trạng thái suy ra từ thời gian, dù cơ sở dữ liệu chưa cập nhật cột `state`. Ví dụ, tác vụ dọn dẹp chưa chạy nên bản ghi vẫn ghi `ACTIVE`; điều kiện `now >= expiresAt` vẫn đủ để từ chối. Job nền chỉ dọn dữ liệu hoặc cập nhật trạng thái để quan sát, không thực thi thay cho kiểm tra thời hạn.
+`EXPIRED` can be a time-derived state even before the database updates the `state` column. For example, if a cleanup job has not run yet and the record still shows `ACTIVE`, checking `now >= expiresAt` is still sufficient to reject. Background jobs only clean up data or update status for observability; they do not enforce expiration in place of verification-time checks.
 
-**Hết hạn** và **dùng một lần** là hai thuộc tính độc lập. Nếu mã đúng được dùng lúc `09:02Z`, request lặp lại lúc `09:03Z` phải bị từ chối vì mã đã tiêu thụ, dù đến `09:05Z` mới hết hạn.
+**Expiration** and **single use** are independent properties. If a valid code is used at `09:02Z`, a repeated request at `09:03Z` must be rejected because the code is already consumed, even though it would not expire until `09:05Z`.
 
-Nếu tài khoản đổi kênh khôi phục hoặc phát hiện thiết bị xác thực bị chiếm quyền, hệ thống có thể thu hồi thử thách còn hạn. Một `expiresAt` ở tương lai không vượt qua quyết định thu hồi.
+If the account changes recovery channels or a compromised authenticator device is detected, the system may revoke an unexpired challenge. A future `expiresAt` never overrides a revocation decision.
 
-## 8. Gửi lại mã có được đặt lại đồng hồ không?
+## 8. Should Resending a Code Reset the Clock?
 
-Có hai mô hình cần phân biệt rõ:
+Two models must be clearly distinguished:
 
-| Mô hình | Giá trị mã | Hạn hiệu lực |
+| Model | Code value | Validity period |
 |---|---|---|
-| Gửi lại cùng thử thách | Giữ nguyên mã | Giữ nguyên `issuedAt` và `expiresAt` |
-| Phát hành thử thách thay thế | Sinh mã mới | Có hạn mới nhưng bị chặn bởi hạn tuyệt đối của luồng |
+| Resend the same challenge | Keeps the same code | Keeps the original `issuedAt` and `expiresAt` |
+| Issue a replacement challenge | Generates a new code | Gets a new deadline capped by the absolute flow deadline |
 
-Nếu gửi lại cùng mã, người nhận có thể chỉ còn một phần nhỏ TTL. Thông báo phải phản ánh hạn gốc; không ghi “có hiệu lực thêm năm phút” sau mỗi lần gửi. Không lưu mã rõ lâu dài chỉ để phục vụ gửi lại.
+When resending the same code, the recipient may have only a fraction of the original TTL left. Messages must reflect the original deadline; never write "valid for another five minutes" on each resend. Do not store plaintext codes long-term merely to support resending.
 
-Ví dụ xuyên suốt bài chọn **phát hành mã mới và thay thế mã trước trong cùng luồng**. Trong một giao dịch, máy chủ khóa luồng, kiểm tra hạn và hạn mức gửi, đánh dấu thử thách hiện tại `SUPERSEDED`, rồi tạo thử thách mới với:
-
-```text
-newExpiresAt = min(newIssuedAt + 5 phút, flowExpiresAt)
-```
-
-Ngân sách thử sai toàn luồng và theo tài khoản không bị đặt lại. Số lượt gửi còn được giới hạn theo tài khoản, đích nhận và nguồn yêu cầu để ngăn spam cũng như phát sinh chi phí.
-
-Một dòng thời gian cụ thể:
+The running example in this lesson chooses **issuing a new code and superseding the previous code in the same flow**. Within a single transaction, the server locks the flow, checks deadlines and send limits, marks the current challenge `SUPERSEDED`, and creates a new challenge with:
 
 ```text
-09:00:00Z  Bắt đầu luồng, hạn luồng 09:15:00Z.
-09:00:00Z  Cấp A, hạn A là 09:05:00Z.
-09:01:00Z  Người dùng yêu cầu mã mới: A bị thay thế.
-09:01:00Z  Cấp B, hạn B là 09:06:00Z.
-09:01:20Z  SMS chứa A mới đến: A vẫn bị từ chối.
-09:02:00Z  Nhập đúng B: B được tiêu thụ một lần.
+newExpiresAt = min(newIssuedAt + 5 minutes, flowExpiresAt)
 ```
 
-Ở một luồng chưa xác minh, nếu cấp mã lúc `09:14:00Z`, mã chỉ còn hiệu lực đến `09:15:00Z`, không được đến `09:19:00Z`. Hạn toàn luồng ngăn gửi lại biến thành cơ chế kéo dài vô hạn.
+Flow-wide and account-wide wrong-attempt budgets are not reset. Send counts are also capped per account, destination, and request source to prevent spam and cost abuse.
 
-Phải phân biệt **retry tác vụ gửi của nhà cung cấp** với **người dùng yêu cầu cấp mã mới**. Retry một tác vụ gửi không được âm thầm tạo mã mới hoặc gia hạn mã cũ. Tác vụ gửi đã quá hạn hoặc thuộc thử thách bị thay thế cần được bỏ qua khi có thể; tin nhắn đã ra khỏi hệ thống vẫn có thể tới muộn và máy chủ phải tiếp tục từ chối mã đó.
-
-API công khai không được cho một người chỉ biết email của nạn nhân tùy ý xoay mã trong luồng đang được nạn nhân sử dụng. Thao tác thay thế phải thuộc đúng luồng có ràng buộc hợp lệ. Nếu sản phẩm cho phép nhiều luồng cùng tài khoản, phải quản lý ngân sách chung và quyết định thu hồi chúng khi khôi phục hoàn tất; giả định “một mã hoạt động trong một luồng” không tự có nghĩa chỉ một mã hoạt động trên toàn tài khoản.
-
-## 9. Xác minh và tiêu thụ mã phải là một quyết định nguyên tử
-
-Một lỗi thường gặp là xử lý thành ba thao tác độc lập:
+A concrete timeline:
 
 ```text
-Đọc mã còn hạn → báo thành công → đánh dấu mã đã dùng
+09:00:00Z  Start flow, flow deadline 09:15:00Z.
+09:00:00Z  Issue A, A deadline 09:05:00Z.
+09:01:00Z  User requests new code: A is superseded.
+09:01:00Z  Issue B, B deadline 09:06:00Z.
+09:01:20Z  SMS containing A finally arrives: A is still rejected.
+09:02:00Z  Enter valid B: B is consumed once.
 ```
 
-Hai request có thể cùng đọc trạng thái còn hạn và đều nhận quyền đi tiếp. Tương tự, nếu gửi lại mã và xác minh mã cũ không dùng chung cơ chế đồng thời, mã cũ có thể được chấp nhận sau khi đã bị thay thế.
+In an unverified flow, if a code is issued at `09:14:00Z`, it remains valid only until `09:15:00Z`, not `09:19:00Z`. The flow-wide deadline stops resends from becoming an indefinite extension mechanism.
 
-Dưới đây là mã giả mô tả giao dịch, không phải một API thư viện có sẵn:
+Distinguish **provider delivery job retries** from **user requests for a new code**. Retrying a delivery job must never silently generate a new code or extend an old one. Delivery jobs that are already expired or belong to a superseded challenge should be skipped when possible; messages that already left the system may still arrive late, and the server must continue rejecting those codes.
+
+Public APIs must not allow someone who knows only a victim's email to arbitrarily rotate codes inside a flow the victim is actively using. Replacement must belong to a properly bound flow. If a product allows multiple flows per account, manage shared budgets and revoke other flows upon recovery completion; assuming "one active code per flow" does not automatically mean only one active code across the entire account.
+
+## 9. Verifying and Consuming the Code Must Be an Atomic Decision
+
+A common bug is splitting verification into three independent operations:
+
+```text
+Read code as unexpired → report success → mark code used
+```
+
+Two requests can concurrently read the unexpired state and both receive permission to proceed. Likewise, if resending a code and verifying the old code do not share concurrency control, the old code may be accepted after being superseded.
+
+Below is pseudocode illustrating the transaction, not a turnkey library API:
 
 ```text
 verifyOtp(flowCredential, challengeId, suppliedCode):
-    kiểm tra định dạng và hạn mức nguồn yêu cầu
-    bắt đầu giao dịch
+    validate format and request-source rate limits
+    begin transaction
 
-    khóa bản ghi ngân sách theo tài khoản trong cửa sổ hiện tại
-    khóa luồng khôi phục theo thứ tự khóa thống nhất
-    xác minh flowCredential thuộc luồng và tài khoản đích
-    khóa thử thách thuộc đúng luồng
+    lock account budget record in the current window
+    lock recovery flow in a consistent lock order
+    verify flowCredential belongs to the flow and target account
+    lock the challenge belonging to the exact flow
 
-    kiểm tra purpose, kênh, trạng thái luồng và thử thách
-    kiểm tra thử thách hiện tại chưa bị thay thế
-    kiểm tra ngân sách thử sai của mã, luồng và tài khoản
+    check purpose, channel, flow state, and challenge state
+    check current challenge has not been superseded
+    check wrong-attempt budgets for code, flow, and account
 
-    now = thời gian có thẩm quyền lấy sau khi đã chờ khóa
-    nếu now < issuedAt hoặc now >= expiresAt hoặc now >= flowExpiresAt:
-        kết thúc với từ chối; không cấp quyền đi tiếp
+    now = authoritative time obtained after waiting for locks
+    if now < issuedAt or now >= expiresAt or now >= flowExpiresAt:
+        finish with rejection; do not grant permission to proceed
 
-    nếu bộ kiểm chứng mã không khớp:
-        tăng các bộ đếm thử sai có liên quan
-        khóa thử thách hoặc luồng nếu chạm ngưỡng
-        commit các bộ đếm trước khi trả lỗi
-        trả từ chối
+    if code verifier does not match:
+        increment relevant failed-attempt counters
+        lock challenge or flow if threshold is reached
+        commit counters before returning error
+        return rejection
 
-    decisionTime = lấy lại thời gian có thẩm quyền
-    kiểm tra lại hạn tại decisionTime
-    nếu hết hạn: kết thúc với từ chối
+    decisionTime = fetch authoritative time again
+    re-check expiration at decisionTime
+    if expired: finish with rejection
 
-    chuyển ACTIVE → CONSUMED, consumedAt = decisionTime
-    tạo duy nhất một quyền khôi phục có phạm vi hẹp
-    lưu quyền khôi phục trong cùng giao dịch
+    transition ACTIVE → CONSUMED, consumedAt = decisionTime
+    create exactly one narrowly scoped recovery grant
+    persist recovery grant in the same transaction
     commit
-    trả quyền đã được commit
+    return committed grant
 ```
 
-Các thao tác gửi lại, thu hồi và xác minh phải dùng quy tắc khóa hoặc cập nhật có điều kiện tương thích. Quyết định tại `decisionTime` là mốc xét hiệu lực của bài; không hứa mã còn hạn cho đến khi phản hồi đi qua mạng đến trình duyệt.
+Resend, revocation, and verification operations must use compatible locking or conditional update rules. The decision at `decisionTime` is the lesson's validity checkpoint; do not promise the code remains valid until the network response reaches the browser.
 
-Nếu dùng optimistic locking, chỉ request cập nhật được đúng phiên bản và trạng thái hiện tại mới thắng. Việc cấp quyền đi tiếp phải cùng giao dịch với chuyển trạng thái; không tạo token trước rồi bỏ qua kết quả cập nhật bằng 0 dòng. Nếu dùng nhiều kho dữ liệu, cần thiết kế cơ chế nhất quán tương đương thay vì giả định hai lần ghi riêng lẻ là nguyên tử.
+When using optimistic locking, only the request that updates the exact current version and state wins. Issuing the grant must share the transaction with the state transition; never mint a token first and ignore a zero-row update. When using multiple data stores, design an equivalent consistency mechanism rather than assuming two separate writes are atomic.
 
-Lỗi nhập mã không nên làm rollback bộ đếm thử sai. Ví dụ, nếu ứng dụng tăng `failedAttempts` rồi ném ngoại lệ khiến toàn giao dịch rollback, kẻ tấn công có thể có số lượt thử gần như vô hạn. Giới hạn đầu vào và rate limit nguồn yêu cầu cũng cần chặn lưu lượng sai định dạng; không để chúng trở thành đường tránh kiểm soát chống lạm dụng.
+Code entry errors must not roll back failed-attempt counters. For instance, if the application increments `failedAttempts` and throws an exception that rolls back the entire transaction, an attacker can get virtually unlimited attempts. Input limits and source rate limits must also block malformed traffic; do not let them become a bypass around abuse controls.
 
-Với hệ quản trị cung cấp thời gian tại đầu giao dịch thay vì thời gian thực lúc gọi, cần chọn đúng hàm cho bước quyết định. Chẳng hạn, trong PostgreSQL, không dùng một timestamp cố định từ đầu giao dịch để bỏ qua thời gian đã chờ khóa; nguồn thời gian dùng cho chính sách phải phản ánh mốc kiểm tra đã chọn.
+For databases that return transaction-start timestamps rather than wall-clock time at call time, choose the right function for the decision step. For example, in PostgreSQL, do not use a fixed transaction-start timestamp that ignores lock wait duration; the time source used by policy must reflect the chosen checkpoint.
 
-Khi giao dịch đã commit nhưng phản hồi bị mất, retry cùng OTP không được tạo thêm quyền khôi phục. Nếu có cơ chế trả lại kết quả theo idempotency key, nó chỉ trả quyền đã tạo cho cùng yêu cầu và cùng ràng buộc luồng, không xác minh thành công một lần nữa hoặc tạo quyền mới.
+When a transaction has committed but the response is lost, retrying the same OTP must not create an extra recovery grant. If returning a stored result via an idempotency key, return only the grant already created for the same request and same flow binding—never re-verify successfully or mint a new grant.
 
-## 10. Minh họa kiểm tra thời hạn bằng Java
+## 10. Illustrating Expiration Checks in Java
 
-Java có `Instant` để biểu diễn mốc thời gian tuyệt đối và `Clock` để lấy thời gian qua một phụ thuộc có thể thay thế. Đoạn mã sau chỉ minh họa điều kiện thời gian; bộ đếm, ràng buộc luồng, kiểm tra mã và chuyển trạng thái vẫn thuộc giao dịch xác minh ở trên.
+Java provides `Instant` to represent absolute points in time and `Clock` to obtain time through a replaceable dependency. The snippet below illustrates only the time condition; counters, flow bindings, code comparison, and state transitions still belong to the verification transaction above.
 
 ```java
 import java.time.Clock;
@@ -274,29 +274,29 @@ public final class OtpTimePolicy {
 }
 ```
 
-Với một `Clock.fixed(...)` tại đúng `expiresAt`, phương thức trả `false` vì `isBefore` là so sánh nghiêm ngặt. Không viết `!now.isAfter(expiresAt)`, vì biểu thức đó chấp nhận trường hợp bằng nhau.
+With a `Clock.fixed(...)` set at exactly `expiresAt`, the method returns `false` because `isBefore` is a strict comparison. Do not write `!now.isAfter(expiresAt)`, as that expression accepts equality.
 
-Trong hệ thống nhiều node, `Clock.systemUTC()` trên từng node chỉ đáp ứng chính sách nếu đồng hồ các node được đồng bộ và sai lệch được quản lý. Đoạn mã Java không tạo ra sự đồng bộ đó. Nếu quyết định tiêu thụ do cơ sở dữ liệu thực hiện, dùng nguồn thời gian thống nhất với thao tác tại cơ sở dữ liệu; đừng để kiểm tra ở Java và cập nhật cuối cùng có hai cách hiểu thời điểm hết hạn.
+In a multi-node system, `Clock.systemUTC()` on each node satisfies policy only if node clocks are synchronized and drift is managed. The Java snippet does not create that synchronization. If the consumption decision is executed by the database, use a time source consistent with the database operation; do not let a Java check and a final update disagree on expiration time.
 
-## 11. TTL trong cache và đồng hồ hệ thống
+## 11. Cache TTLs and System Clocks
 
-### Cache hết TTL chưa đủ để đảm bảo hết hiệu lực
+### Cache TTL Expiry Alone Is Insufficient
 
-Một kho dữ liệu có TTL có thể xóa bản ghi theo cơ chế riêng. Tương tự, một bảng dữ liệu có thể chờ job nền dọn những bản ghi đã hết hạn. Ứng dụng vẫn phải so sánh `expiresAt` trên đường xác minh, kể cả bản ghi còn tồn tại.
+A data store with TTL may evict records on its own schedule. Likewise, a table may wait for a background job to purge expired rows. The application must still compare `expiresAt` on the verification path even when the record still exists.
 
-Nếu lưu OTP trong Redis hoặc kho tương tự, thao tác kiểm tra trạng thái, thời gian, ngân sách và tiêu thụ phải được thực thi nguyên tử bằng cơ chế phù hợp của kho đó. Không coi chuỗi `GET`, kiểm tra ở ứng dụng rồi `DEL` là bảo đảm dùng một lần. Cũng không đặt lại TTL của bản ghi chỉ vì người dùng nhập sai hoặc đọc lại nó.
+If storing OTPs in Redis or a similar store, checking state, time, budget, and consuming must execute atomically using that store's appropriate mechanism. Do not treat `GET`, application-level check, and `DEL` as single-use enforcement. Also do not reset a record's TTL merely because the user entered a wrong code or read it again.
 
-### Sai lệch đồng hồ và sự cố nguồn thời gian
+### Clock Skew and Time Source Failures
 
-Đồng hồ máy chủ chạy chậm có thể làm mã sống lâu hơn dự kiến. Nhiều node lệch nhau có thể khiến cùng một mã bị từ chối trên node này nhưng được chấp nhận trên node khác. Một thiết kế cần chỉ rõ nguồn thời gian có thẩm quyền, theo dõi độ lệch và cách phản ứng khi nguồn đó không đáng tin cậy.
+A slow server clock can keep codes alive longer than intended. Multiple skewed nodes can cause the same code to be rejected on one node yet accepted on another. A design must specify the authoritative time source, monitor drift, and define how to respond when that source is untrusted.
 
-Đối với OTP ngẫu nhiên gửi qua SMS/email, không cần lấy đồng hồ điện thoại làm đầu vào xác minh. Vì vậy, không có lý do tự cộng thêm “khoảng bù lệch giờ của điện thoại” vào `expiresAt`. Cửa sổ lệch giờ của TOTP là cơ chế khác và phải được quản lý riêng.
+For random OTPs sent via SMS or email, the phone's clock is not an input to verification. Thus there is no reason to add a "phone clock-skew buffer" onto `expiresAt`. TOTP skew windows are a separate mechanism and must be managed independently.
 
-Nếu không đọc được trạng thái mã hoặc không thể xác định thời gian đáng tin cậy, không cấp quyền khôi phục dựa trên giả định mã chắc vẫn còn hạn. Có thể cho người dùng thử lại hoặc chuyển sang phương án khôi phục khác theo chính sách. Khi phát hiện đồng hồ lùi bất thường, việc chỉ so sánh `now < expiresAt` chưa đủ để chứng minh khoảng hiệu lực thực tế vẫn đúng.
+If code state cannot be read or reliable time cannot be determined, do not issue recovery grants by assuming the code is probably still valid. You may let the user retry or switch to another recovery path per policy. When an abnormal backward clock jump is detected, merely checking `now < expiresAt` is insufficient to prove the actual validity duration stayed accurate.
 
-## 12. Giao diện đếm ngược và thông báo lỗi
+## 12. Countdown UI and Error Messages
 
-Giao diện đếm ngược giúp người dùng hành động kịp lúc, nhưng máy chủ là nơi quyết định hiệu lực. Sau khi xác lập luồng hợp lệ, API có thể trả:
+A UI countdown helps users act in time, but the server decides validity. After establishing a valid flow, the API might return:
 
 ```json
 {
@@ -307,71 +307,71 @@ Giao diện đếm ngược giúp người dùng hành động kịp lúc, nhưn
 }
 ```
 
-Đây là dữ liệu minh họa cho luồng đã được ràng buộc, không phải lý do để API yêu cầu khôi phục công khai tiết lộ tài khoản nào tồn tại. Phản hồi công khai cần tránh khác biệt cho phép dò tài khoản.
+This is illustrative data for an already bound flow, not a justification for a public recovery-initiation API to disclose which accounts exist. Public responses must avoid differences that enable account enumeration.
 
-Trình duyệt có thể lấy khoảng còn lại từ `expiresAt - serverTime`, rồi giảm theo thời gian trôi qua đo bằng đồng hồ đơn điệu của thiết bị. Khi tab trở lại hoặc kết nối gián đoạn, có thể lấy trạng thái mới từ máy chủ. Cách này giảm tác động khi người dùng chỉnh giờ hệ điều hành, nhưng độ trễ mạng vẫn có thể khiến bộ đếm hiển thị lệch một chút.
+The browser can compute remaining duration from `expiresAt - serverTime` and count down using elapsed time measured by the device's monotonic clock. When the tab regains focus or connectivity drops, it can fetch fresh state from the server. This reduces the impact of users adjusting OS clocks, though network latency can still make the displayed timer slightly off.
 
-Nếu giao diện còn hiển thị hai giây nhưng máy chủ xác minh khi mã đã hết hạn, request vẫn bị từ chối. Tải lại trang, đổi giờ điện thoại hoặc sửa JavaScript không được làm thay đổi `expiresAt` phía máy chủ.
+If the UI still displays two seconds remaining while the server verifies after expiration, the request is still rejected. Reloading the page, changing the phone's clock, or editing JavaScript must never change `expiresAt` on the server.
 
-Thông báo có thể phân biệt hai thời điểm độc lập:
+Messages can separate the two independent timestamps:
 
-- “Mã hết hạn lúc 16:05” là hạn xác minh mã.
-- “Có thể yêu cầu mã mới sau 40 giây” là thời gian chờ gửi lại.
+- "Code expires at 16:05" is the code verification deadline.
+- "You can request a new code in 40 seconds" is the resend cooldown.
 
-Khi OTP không thể sử dụng, thông báo ngắn như “Mã không hợp lệ hoặc đã hết hạn. Hãy dùng mã mới nhất hoặc yêu cầu mã mới” giúp người dùng biết bước tiếp theo. Trong luồng đã ràng buộc phù hợp, có thể hướng dẫn cụ thể hơn về hết hạn hoặc mã bị thay thế. Chi tiết nội bộ như `SUPERSEDED`, `FLOW_EXPIRED` và `ATTEMPT_LIMIT` nên được ghi thành mã sự kiện để vận hành thay vì đưa nguyên trạng cho người dùng.
+When an OTP cannot be used, a concise message such as "The code is invalid or has expired. Use the latest code or request a new one" tells the user what to do next. In a properly bound flow, more specific guidance on expiration or replacement may be shown. Internal details such as `SUPERSEDED`, `FLOW_EXPIRED`, and `ATTEMPT_LIMIT` should be logged as event codes for operations rather than exposed raw to the user.
 
-Không yêu cầu người dùng gửi OTP cho nhân viên hỗ trợ để “gia hạn”. OTP đã hết hạn cần một thử thách mới hoặc phương án khôi phục khác, không có thao tác chỉnh sửa hạn của mã cũ theo lời người gọi.
+Never ask users to send an OTP to support staff to "extend" it. An expired OTP requires a new challenge or another recovery option, never editing an old code's deadline upon a caller's request.
 
-## 13. OTP hết hạn và quyền đi tiếp sau xác minh
+## 13. OTP Expiration and Post-Verification Grants
 
-Khi người dùng xác minh OTP thành công, hệ thống có thể cấp một quyền khôi phục tạm thời, gọi là `recoveryGrant`. Quyền này có định danh ngẫu nhiên đủ mạnh, được bảo vệ khi lưu và truyền, ràng buộc với tài khoản, luồng cùng mục đích cụ thể.
+When a user verifies an OTP successfully, the system can issue a temporary recovery permission called `recoveryGrant`. This grant has a strong random identifier, is protected in storage and transit, and is bound to the account, flow, and specific purpose.
 
-Với cấu hình minh họa:
+With the illustrative configuration:
 
 ```text
-grantExpiresAt = min(verifiedAt + 3 phút, flowExpiresAt)
+grantExpiresAt = min(verifiedAt + 3 minutes, flowExpiresAt)
 grantPurpose   = PASSWORD_RESET
 ```
 
-OTP được dùng lúc `09:04:59Z` và hết hạn gốc lúc `09:05:00Z` không có nghĩa quyền khôi phục cũng nhất thiết phải mất hiệu lực lúc `09:05:00Z`. OTP đã tiêu thụ; `recoveryGrant` có vòng đời riêng mà chính sách phải công bố rõ. Trong ví dụ, quyền đi tiếp có thể tồn tại thêm tối đa ba phút, nhưng không được vượt hạn luồng.
+An OTP used at `09:04:59Z` whose original deadline was `09:05:00Z` does not mean the recovery grant must necessarily expire at `09:05:00Z`. The OTP has been consumed; `recoveryGrant` has its own lifecycle that policy must explicitly state. In this example, the continuation grant can survive up to three additional minutes, without exceeding the flow deadline.
 
-Ngược lại, OTP chưa được xác minh trước hạn thì không thể dùng để tạo `recoveryGrant` sau hạn. Giữ trang đổi mật khẩu mở hoặc có `challengeId` không thay thế quyền hợp lệ.
+Conversely, an OTP not verified before its deadline cannot be used to create a `recoveryGrant` after expiration. Keeping the password-change page open or holding a `challengeId` does not substitute for a valid grant.
 
-`recoveryGrant` chỉ cho phép hành động đã xác định. Quyền đổi mật khẩu không được tự biến thành quyền đổi email khôi phục, gỡ MFA, đăng ký passkey mới hoặc truy cập toàn bộ tài khoản. Nếu mất cả mật khẩu và MFA, chính sách cần đánh giá bằng chứng bổ sung trước khi cho phép khôi phục những yếu tố đó.
+`recoveryGrant` permits only the defined action. Permission to change a password must not automatically turn into permission to change the recovery email, remove MFA, register a new passkey, or access the entire account. If both password and MFA are lost, policy must evaluate additional evidence before allowing recovery of those factors.
 
-Khi hoàn tất bước khôi phục, tiêu thụ quyền đi tiếp một lần và vô hiệu những mã hoặc quyền khôi phục còn tồn tại theo chính sách. Nếu tài khoản có dấu hiệu bị chiếm quyền, phải xử lý cả session đang hoạt động và yếu tố xác thực bị xâm phạm; chỉ chờ OTP cũ hết hạn sẽ không loại bỏ phiên của kẻ tấn công. Thông báo thay đổi bảo mật cho chủ tài khoản giúp họ phát hiện một lần khôi phục trái phép.
+Upon completing the recovery step, consume the continuation grant once and invalidate remaining codes or recovery grants per policy. If there are signs of account compromise, handle active sessions and compromised authentication factors as well; simply waiting for an old OTP to expire does not remove an attacker's session. Notifying the account owner of security changes helps them detect unauthorized recovery.
 
-## 14. Các tình huống cần kiểm chứng trong thiết kế
+## 14. Scenarios to Verify in the Design
 
-Bảng sau là các tiêu chí hành vi để người triển khai kiểm chứng, không phụ thuộc vào việc job dọn dẹp đã chạy hay chưa.
+The table below lists behavioral criteria for implementers to verify, independent of whether cleanup jobs have run.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Đúng mã ngay trước `expiresAt` tại thời điểm quyết định | Chấp nhận nếu mọi điều kiện khác đạt |
-| Đúng mã tại đúng `expiresAt` | Từ chối |
-| Request tới sớm nhưng chờ khóa qua hạn | Từ chối |
-| Người dùng chỉnh lùi giờ điện thoại | Không làm thay đổi quyết định máy chủ |
-| Mã đã hết hạn còn trong bảng hoặc cache | Từ chối |
-| Nhập sai gần hết hạn | Tăng bộ đếm đúng chính sách, không kéo dài TTL |
-| Thử sai lần cuối theo ngân sách | Khóa đúng phạm vi, không cho lượt thử thêm |
-| Đổi mã sau khi đã dùng một phần ngân sách luồng | Ngân sách luồng không đặt lại |
-| Retry tác vụ gửi do timeout nhà cung cấp | Không cấp thêm mã hoặc gia hạn thử thách |
-| Mã cũ đến sau khi đã có mã thay thế | Từ chối mã cũ |
-| Hai request cùng nhập đúng một OTP | Tối đa một giao dịch tiêu thụ và tạo quyền mới |
-| Gửi lại mã và xác minh mã cũ diễn ra đồng thời | Kết quả tuân theo thứ tự nguyên tử; mã cũ không thắng sau thao tác thay thế đã thắng |
-| Phản hồi xác minh thành công bị mất | Retry không tạo quyền khôi phục thứ hai |
-| Luồng đã hết hạn nhưng OTP riêng vẫn có hạn xa hơn do dữ liệu sai | Từ chối theo hạn luồng |
-| Mất kết nối tới kho trạng thái xác minh | Không cấp quyền dựa trên dữ liệu không kiểm chứng được |
-| OTP đúng cho mục đích khác hoặc luồng khác | Từ chối |
+| Valid code just before `expiresAt` at decision time | Accepted if all other conditions pass |
+| Valid code at exactly `expiresAt` | Rejected |
+| Request arrives early but waits on locks past deadline | Rejected |
+| User sets phone clock backward | Does not alter server decision |
+| Expired code still sitting in table or cache | Rejected |
+| Wrong code near expiration | Increments counters per policy; does not extend TTL |
+| Final wrong guess per budget | Locks appropriate scope; allows no further attempts |
+| Replacing code after spending part of flow budget | Flow budget does not reset |
+| Retrying delivery job due to provider timeout | Does not issue an extra code or extend the challenge |
+| Old code arrives after replacement code was issued | Rejects old code |
+| Two requests concurrently submit the same valid OTP | At most one transaction consumes and mints a new grant |
+| Resend and verifying old code occur concurrently | Outcome follows atomic ordering; old code cannot win after replacement won |
+| Successful verification response is lost | Retry does not mint a second recovery grant |
+| Flow expired while individual OTP still has later timestamp due to bad data | Rejected per flow deadline |
+| Connection lost to verification state store | Does not grant permission based on unverifiable data |
+| Valid code for another purpose or another flow | Rejected |
 
-Chỉ khóa thử thách hoặc luồng phù hợp khi thất bại; không mặc nhiên khóa đăng nhập toàn tài khoản vì một người lạ gửi yêu cầu khôi phục hoặc cố tình nhập sai. Nếu cần hạn chế theo tài khoản để chống lạm dụng, phải cân bằng khả năng chống đoán mã và nguy cơ gây từ chối dịch vụ cho chủ tài khoản.
+Lock only the appropriate challenge or flow on failures; do not default to locking full account login because a stranger sent recovery requests or intentionally entered wrong codes. If account-level throttling is needed for abuse prevention, balance guessing resistance against denial-of-service risk to the account owner.
 
-## 15. Theo dõi expiration trong vận hành
+## 15. Monitoring Expiration in Operations
 
-Các tín hiệu có ích gồm tỷ lệ OTP bị từ chối vì hết hạn, thời gian từ phát hành đến xác minh thành công, độ trễ hàng đợi gửi và tần suất yêu cầu mã mới. Độ trễ nhà cung cấp chấp nhận tác vụ gửi chỉ là một chỉ báo; nó không tương đương thời gian người dùng thực nhận mã.
+Useful signals include the rate of OTPs rejected due to expiration, time from issuance to successful verification, delivery queue latency, and new-code request frequency. Provider latency in accepting a send job is only an indicator; it is not equivalent to when the user actually receives the code.
 
-Tách lý do từ chối trong dữ liệu nội bộ: hết hạn mã, hết hạn luồng, mã bị thay thế, mã đã dùng và hết ngân sách. Nếu chỉ ghi chung “OTP sai”, hệ thống khó phát hiện việc SMS thường đến sau khi mã đã hết hiệu lực.
+Separate rejection reasons in internal data: code expired, flow expired, code superseded, code already used, and budget exhausted. Logging only a generic "wrong OTP" makes it hard to spot that SMS messages routinely arrive after codes expire.
 
-Không ghi OTP, giá trị `recoveryGrant` hoặc bí mật ràng buộc luồng vào log. Các định danh dùng để liên kết sự kiện cần được kiểm soát truy cập và thời gian lưu; chỉ số tổng hợp nên dùng nhãn có số lượng giá trị hữu hạn như kênh, kết quả và phiên bản chính sách.
+Do not log OTPs, `recoveryGrant` values, or flow-binding secrets. Identifiers used to correlate events must have access controls and retention limits; aggregate metrics should use low-cardinality labels such as channel, outcome, and policy version.
 
-Một thiết kế expiration đầy đủ có hạn tuyệt đối do máy chủ quyết định, ranh giới so sánh nhất quán, ngân sách thử không bị đặt lại bằng gửi mới và thao tác tiêu thụ nguyên tử. Những điều kiện đó giữ cho lời hứa “mã dùng một lần trong một khoảng thời gian” tiếp tục đúng khi hệ thống có độ trễ, retry và nhiều request đồng thời.
+A complete expiration design has a server-enforced absolute deadline, consistent boundary comparisons, attempt budgets that do not reset on resend, and atomic consumption. Those conditions keep the promise of "a single-use code within a time window" true under latency, retries, and concurrent requests.

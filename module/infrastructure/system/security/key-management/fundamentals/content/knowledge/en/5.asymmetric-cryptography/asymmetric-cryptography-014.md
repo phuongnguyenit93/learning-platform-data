@@ -1,231 +1,231 @@
-# Giới hạn sử dụng private key trong hệ thống mật mã bất đối xứng
+# Restricting Private Key Usage in Asymmetric Cryptography Systems
 
-> **Chương:** Mật mã bất đối xứng  
+> **Chapter:** Asymmetric Cryptography  
 > **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS
 
-Một **private key (khóa riêng)** trong hệ mật mã bất đối xứng là vật liệu bí mật gắn với một public key (khóa công khai) tương ứng. Tùy thuật toán, private key có thể dùng để **tạo chữ ký số**, **giải mã hoặc mở khóa dữ liệu**, hoặc **tham gia thỏa thuận bí mật chung**. Khả năng thực hiện phép toán không có nghĩa hệ thống nên cho phép dùng private key **với mọi thao tác, mọi dữ liệu, mọi thời điểm và mọi chủ thể**.
+A **private key** in asymmetric cryptography is secret material bound to a corresponding public key. Depending on the algorithm, a private key can **create digital signatures**, **decrypt or unwrap data**, or **participate in establishing a shared secret**. Having the capability to perform an operation does not mean a system should allow using the private key **for every operation, every piece of data, at every time, and by every principal**.
 
-**Giới hạn sử dụng private key** là tập hợp các ràng buộc về **mục đích mật mã, quyền truy cập, phạm vi dữ liệu, nơi giữ khóa, thời hạn, tần suất, điều kiện nghiệp vụ và cách thu hồi**. Thiết kế đúng các giới hạn này giúp giảm thiểu việc lộ khóa, lạm dụng quyền ký/giải mã và tác động dây chuyền khi một workload bị xâm phạm. Đây là một quyết định cốt lõi của key management, xuyên suốt vòng đời **tạo → cấp phát → lưu trữ → sử dụng → xoay vòng → thu hồi → hủy**.
+**Restricting private key usage** is the set of constraints on **cryptographic purpose, access permissions, data scope, key custody location, time limits, rate/frequency, business conditions, and revocation methods**. Properly designing these restrictions minimizes key leakage, sign/decrypt permission abuse, and cascading blast radius when a workload is compromised. It is a core key-management decision spanning the lifecycle **generate → provision → store → use → rotate → revoke → destroy**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt private key dùng cho **ký số**, **giải mã/unwrap** và **key agreement**; không gán phép toán sai cho thuật toán.
-- Xác định giới hạn theo **thuật toán**, **key usage**, **IAM/KMS/HSM policy**, **cryptoperiod** và **chính sách nghiệp vụ**.
-- Hiểu tại sao quyền gọi `Sign` hoặc `Decrypt` vẫn nguy hiểm dù khóa **không được export**.
-- Thiết kế phân quyền và kiểm toán cho private key của TLS, JWT, hóa đơn điện tử hoặc khóa unwrap dữ liệu.
-- Lập quy trình rotation, thu hồi quyền và xử lý **private key compromise** mà vẫn giữ khả năng xác minh/giải mã dữ liệu hợp lệ.
+- Distinguish private keys used for **digital signing**, **decryption/unwrapping**, and **key agreement**; avoid assigning wrong operations to algorithms.
+- Define restrictions by **algorithm**, **key usage**, **IAM/KMS/HSM policy**, **cryptoperiod**, and **business policy**.
+- Understand why `Sign` or `Decrypt` permissions remain dangerous even when a key is **non-exportable**.
+- Design access control and auditing for private keys used in TLS, JWTs, electronic invoices, or data-unwrapping keys.
+- Establish workflows for rotation, permission revocation, and handling **private key compromise** while preserving verification/decryption of valid data.
 
-## 1. Private key làm được gì, và không làm được gì?
+## 1. What Can a Private Key Do, and What Can It Not Do?
 
-Không phải mọi thuật toán bất đối xứng đều dùng private key theo cùng một cách. **Tên thuật toán và mục đích tạo khóa** quyết định phép toán hợp lệ; public/private key không phải hai mật khẩu có thể hoán đổi cho nhau.
+Not every asymmetric algorithm uses a private key in the same way. **The algorithm name and creation purpose** dictate valid operations; public/private keys are not two interchangeable passwords.
 
-| Thuật toán / loại khóa | Phép toán điển hình với private key | Vai trò của public key | Giới hạn cần nhớ |
+| Algorithm / Key Type | Typical Private-Key Operation | Role of Public Key | Constraints to Remember |
 |---|---|---|---|
-| **RSA-PSS** | Tạo chữ ký RSA-PSS | Xác minh chữ ký | Sử dụng scheme ký và tham số đúng; không dùng như thuật toán mã hóa |
-| **RSA-OAEP** | Giải mã hoặc unwrap một lượng dữ liệu nhỏ được mã hóa bằng public key | Mã hóa/wrap dữ liệu nhỏ, ví dụ DEK | Không mã hóa dữ liệu lớn trực tiếp bằng RSA; dùng hybrid/envelope encryption |
-| **ECDSA** | Tạo chữ ký ECDSA | Xác minh chữ ký | Không dùng ECDSA để giải mã hoặc ECDH; bảo vệ giá trị ngẫu nhiên/bí mật mỗi chữ ký |
-| **Ed25519 (EdDSA)** | Tạo chữ ký Ed25519 | Xác minh chữ ký | Không phải X25519; không dùng khóa Ed25519 làm khóa thỏa thuận bí mật theo cách tùy tiện |
-| **ECDH/X25519** | Tính shared secret với public key của peer | Tham gia key agreement | Không có phép “ký số” hoặc “giải mã ciphertext” như RSA; phải có KDF và xác thực peer |
-| **Khóa riêng chứng thư TLS** | Thường ký bằng chứng xác thực trong TLS 1.3 | Client xác minh chữ ký/chứng thư | Khóa xác thực khác với khóa phiên (EC)DHE; không tự dùng khóa TLS ký tài liệu nghiệp vụ |
+| **RSA-PSS** | Create RSA-PSS signature | Verify signature | Use proper signing scheme and parameters; never use as an encryption algorithm |
+| **RSA-OAEP** | Decrypt or unwrap small data encrypted with public key | Encrypt/wrap small data, e.g., DEK | Never encrypt large data directly with RSA; use hybrid/envelope encryption |
+| **ECDSA** | Create ECDSA signature | Verify signature | Never use ECDSA to decrypt or do ECDH; protect per-signature randomness/secret |
+| **Ed25519 (EdDSA)** | Create Ed25519 signature | Verify signature | Not X25519; never arbitrarily repurpose Ed25519 keys for key agreement |
+| **ECDH/X25519** | Compute shared secret with peer's public key | Participate in key agreement | Has no "digital signature" or "RSA-like ciphertext decryption"; requires KDF and peer authentication |
+| **TLS certificate private key** | Typically signs authentication proof in TLS 1.3 | Client verifies signature/certificate | Authentication key differs from ephemeral (EC)DHE session keys; never reuse TLS key to sign business documents |
 
-Một private key RSA về mặt cấu trúc có thể tương thích với những loại thao tác khác nhau, nhưng **dùng chung một cặp khóa cho nhiều mục đích thường làm tăng rủi ro**. Chính sách nên buộc mỗi key vào một thuật toán, một purpose và một nhóm workload rõ ràng. Không nhầm việc “dùng private key để giải mã” với “dùng private key để tạo chữ ký”: hai thao tác cần **scheme/padding và quy tắc xác minh khác nhau**. Khái niệm dân gian “mã hóa bằng private key để tạo chữ ký” là mô tả thiếu chính xác, dễ dẫn đến thiết kế sai.
+An RSA private key can structurally fit different operation types, yet **sharing one key pair across multiple purposes increases risk**. Policies should bind each key to one algorithm, one purpose, and one clear set of workloads. Do not confuse "using a private key to decrypt" with "using a private key to create a signature": the two operations require **different schemes/padding and verification rules**. The folk phrasing "encrypting with the private key to sign" is inaccurate and easily leads to broken designs.
 
-### 1.1. Khóa riêng cần bí mật; khóa công khai cần tính xác thực
+### 1.1. Private Keys Require Secrecy; Public Keys Require Authenticity
 
-Public key có thể được công bố rộng rãi nhưng người xác minh cần biết nó thực sự thuộc về **đúng chủ thể**. Việc gắn public key vào danh tính được thực hiện bằng certificate/PKI, JWKS được quản lý đúng, fingerprint được xác thực hoặc một cơ chế tin cậy phù hợp.
+A public key can be published widely, yet verifiers must know it actually belongs to the **right subject**. Binding a public key to an identity is done via certificates/PKI, properly governed JWKS, authenticated fingerprints, or an appropriate trust mechanism.
 
-Nếu private key bị sao chép, attacker có thể **tự thực hiện phép toán bên ngoài KMS/HSM**. Nếu private key không xuất được nhưng quyền dùng khóa bị chiếm, attacker vẫn có thể **gọi dịch vụ ký hoặc giải mã trái phép**. Hai loại sự cố này cần biện pháp ứng phó khác nhau.
+If a private key is copied, an attacker can **run operations themselves outside KMS/HSM**. If the private key is non-exportable yet usage permissions are hijacked, an attacker can still **call unauthorized signing or decryption services**. These two incident types require different responses.
 
-## 2. Bảy chiều giới hạn sử dụng private key
+## 2. Seven Dimensions of Restricting Private Key Usage
 
-| Chiều giới hạn | Câu hỏi thiết kế | Ví dụ quy tắc |
+| Restriction Dimension | Design Question | Example Rule |
 |---|---|---|
-| **Purpose / thuật toán** | Khóa được tạo để ký, unwrap, decrypt hay derive secret? | Khóa ký hóa đơn chỉ hỗ trợ Sign, không có quyền Decrypt |
-| **Chủ thể** | Workload, người dùng, vai trò hoặc service nào được sử dụng? | Chỉ `billing-sign-service` có quyền gọi Sign trên key hóa đơn |
-| **Dữ liệu / ngữ cảnh** | Được ký hoặc giải mã dữ liệu thuộc tenant, loại nghiệp vụ nào? | Chỉ ký chứng từ đã được duyệt của tenant hợp lệ |
-| **Nơi thực thi** | Private key có được xuất/đọc byte gốc không? | Non-exportable key trong KMS/HSM; client chỉ nhận kết quả phép toán |
-| **Thời gian** | Khóa được dùng để tạo chữ ký mới đến khi nào? Khi nào ngừng tin khóa cũ? | Retire khóa ký cũ sau cutover, còn giữ public key để verify lịch sử |
-| **Khối lượng / tần suất** | Có hạn mức và phát hiện bất thường hay không? | Cảnh báo hàng nghìn lần Sign mỗi phút ngoài khối lượng dự kiến |
-| **Quản trị vòng đời** | Ai được tạo, đổi policy, grant, disable, schedule deletion? | Tách quyền quản trị key khỏi quyền ký trong runtime |
+| **Purpose / algorithm** | Was the key created to sign, unwrap, decrypt, or derive secrets? | Invoice signing key only supports Sign, no Decrypt permission |
+| **Subject** | Which workload, user, role, or service may use it? | Only `billing-sign-service` has Sign permission on invoice key |
+| **Data / context** | Which tenant's or business type's data may be signed or decrypted? | Sign only approved documents belonging to valid tenants |
+| **Execution boundary** | Can the private key's raw bytes be exported/read? | Non-exportable key in KMS/HSM; client receives operation output only |
+| **Time** | Until when may the key create new signatures? When does trust in the old key end? | Retire old signing key after cutover; keep public key for historical verify |
+| **Volume / frequency** | Are quotas and anomaly detection enforced? | Alert on thousands of Sign calls per minute outside expected volume |
+| **Lifecycle governance** | Who can create, edit policies, grant, disable, or schedule deletion? | Separate key administration permissions from runtime signing permissions |
 
-**Giới hạn ở nhiều lớp** hiệu quả hơn một lời hứa “ứng dụng sẽ chỉ dùng đúng”. Có thể ràng buộc thuật toán ở dịch vụ KMS, kiểm soát danh tính bằng IAM, kiểm tra nội dung yêu cầu ở ứng dụng nghiệp vụ, và kiểm toán kết quả theo key ID. Các lớp này xử lý những mối đe dọa khác nhau.
+**Multi-layered restrictions** are more effective than a promise that "the app will behave." Algorithms can be locked at the KMS service, identities controlled with IAM, request contents validated by business apps, and outcomes audited by key ID. These layers counter distinct threats.
 
-## 3. Giới hạn ở cấp thuật toán và key usage
+## 3. Restrictions at the Algorithm and Key-Usage Level
 
-### 3.1. Key usage không phải nhãn trang trí
+### 3.1. Key Usage Is Not a Decorative Label
 
-Khi sinh khóa, cần xác định trước:
+When generating a key, specify upfront:
 
-- **SIGN/VERIFY:** dùng private key để tạo chữ ký, public key để xác minh.
-- **ENCRYPT/DECRYPT hoặc WRAP/UNWRAP:** thường public key mã hóa/wrap; private key giải mã/unwrap theo thuật toán hỗ trợ.
-- **KEY_AGREEMENT/DERIVE:** private key tham gia ECDH/X25519 để tính shared secret, sau đó dùng **KDF** tạo key đối xứng.
+- **SIGN/VERIFY:** use private key to sign, public key to verify.
+- **ENCRYPT/DECRYPT or WRAP/UNWRAP:** normally public key encrypts/wraps; private key decrypts/unwraps per supported algorithm.
+- **KEY_AGREEMENT/DERIVE:** private key participates in ECDH/X25519 to compute a shared secret, then a **KDF** produces symmetric keys.
 
-Một số KMS yêu cầu chọn **key spec/usage/algorithm** ngay khi tạo và chỉ cho gọi những phép toán tương ứng. HSM có thể cung cấp những thuộc tính cho đối tượng khóa như quyền ký, giải mã, derive và xuất khóa (ví dụ trong các giao diện chuẩn dạng PKCS#11). **Tên API, khả năng khóa và mức cưỡng chế phụ thuộc nhà cung cấp/loại khóa**; không nên mặc định mọi KMS hỗ trợ đầy đủ RSA, Ed25519, ECDH và mọi mode.
+Some KMS platforms require picking **key spec/usage/algorithm** at creation time and permit only matching operations. HSMs can attach attributes to key objects controlling sign, decrypt, derive, and export capabilities (e.g., via standard interfaces like PKCS#11). **API names, key capabilities, and enforcement depth depend on the vendor/key type**; never assume every KMS supports full RSA, Ed25519, ECDH, and all modes.
 
-### 3.2. X.509 certificate Key Usage và Extended Key Usage
+### 3.2. X.509 Certificate Key Usage and Extended Key Usage
 
-Certificate X.509 có thể chứa extension **Key Usage (KU)** như `digitalSignature`, `keyEncipherment`, `keyAgreement` và **Extended Key Usage (EKU)** như server authentication hoặc client authentication. Đây là tín hiệu/chính sách để **bên xác minh certificate** đánh giá key được phép dùng trong ngữ cảnh nào.
+An X.509 certificate can carry **Key Usage (KU)** extensions like `digitalSignature`, `keyEncipherment`, `keyAgreement`, and **Extended Key Usage (EKU)** such as server authentication or client authentication. These are signals/policies for **certificate verifiers** to assess in which contexts a key is allowed.
 
-Điểm cần phân biệt:
+Points to distinguish:
 
-- **KU/EKU của certificate** quy định ý nghĩa chứng thư và hành vi xác minh theo giao thức/chính sách. Nó **không tự động biến private key thành không thể gọi Sign** trong mọi HSM hoặc thư viện.
-- **KMS/HSM key policy** có thể chặn một phép toán cụ thể ở API, nhưng không tự xác minh rằng chữ ký thực sự dành cho “hóa đơn đã được duyệt” nếu không có lớp nghiệp vụ kiểm tra.
-- **IAM grant/role** xác định danh tính được phép gọi; quyền IAM rộng hơn không làm certificate EKU hợp lệ cho mục đích khác.
+- **Certificate KU/EKU** governs certificate semantics and verifier behavior per protocol/policy. It **does not automatically disable calling `Sign` on the private key** in every HSM or library.
+- **KMS/HSM key policy** can block a specific API operation, yet cannot verify by itself that a signature is truly for an "approved invoice" without business-layer validation.
+- **IAM grants/roles** determine which identity may invoke the API; broader IAM permissions do not make a certificate EKU valid for another purpose.
 
-Một mô hình bảo vệ đúng cần phối hợp **đặc tả thuật toán + ràng buộc key object + xác minh certificate/trust + policy nghiệp vụ**.
+A proper protection model coordinates **algorithm specification + key object constraints + certificate/trust verification + business policy**.
 
-### 3.3. Không dùng sai padding, hash hoặc key agreement
+### 3.3. Avoid Misusing Padding, Hashes, or Key Agreement
 
-RSA dùng cho chữ ký nên theo **scheme ký** được chấp nhận như RSA-PSS khi phù hợp, còn RSA dùng để mã hóa/unwrap nên theo **RSA-OAEP** với cấu hình an toàn. Không dùng “textbook RSA” hay biến đổi toán học thô rồi coi là chữ ký/mã hóa hợp lệ.
+RSA used for signatures should follow an accepted **signing scheme** like RSA-PSS where appropriate, while RSA for encryption/unwrapping should follow **RSA-OAEP** with safe configuration. Never use "textbook RSA" or raw mathematical transformations and treat them as valid signatures/encryptions.
 
-ECDSA cần quản lý giá trị mỗi chữ ký, đôi khi gọi là nonce \(k\): lặp hoặc lộ nonce có thể làm lộ private key. Ed25519 có quy tắc ký riêng; không chuyển đổi hay dùng lại vật liệu Ed25519 như thể nó là X25519 để bỏ qua khác biệt mục đích.
+ECDSA must manage per-signature values, sometimes called nonce \(k\): repeating or exposing the nonce can expose the private key. Ed25519 has its own signing rules; never convert or reuse Ed25519 material as if it were X25519 to bypass purpose differences.
 
-Với **ECDH/X25519**, shared secret cần qua **KDF** được thiết kế theo giao thức và phải xác thực public key/peer. Key agreement không tự cung cấp xác thực hoặc toàn vẹn thông điệp, và không đồng nghĩa với quyền giải mã dữ liệu đã mã hóa bằng RSA.
+With **ECDH/X25519**, the shared secret must pass through a protocol-designed **KDF** and peer public keys must be authenticated. Key agreement does not provide message authentication or integrity by itself, nor does it grant permission to decrypt RSA-encrypted data.
 
-## 4. Giới hạn quyền dùng khóa: có thể ký trái phép dù không đọc được private key
+## 4. Restricting Key Usage Permissions: Unauthorized Signing Is Possible Even Without Reading the Private Key
 
-Giả sử `billing-service` cần ký hóa đơn. Có hai cách thiết kế:
+Suppose `billing-service` needs to sign invoices. There are two design options:
 
-1. Xuất private key vào file PEM và để ứng dụng đọc, sau đó tự ký. Tiến trình nắm vật liệu khóa; nếu máy hoặc artifact bị lộ, key có thể bị sao chép.
-2. Giữ private key trong KMS/HSM hỗ trợ thuật toán ký, chỉ cấp danh tính ứng dụng quyền **Sign** trên **key ID** cụ thể. API trả signature, không trả private key.
+1. Export the private key into a PEM file for the application to read and sign locally. The process holds the key material; if the host or artifact is compromised, the key can be copied.
+2. Keep the private key in a signing-capable KMS/HSM, granting the application identity only **Sign** permission on a specific **key ID**. The API returns the signature without returning the private key.
 
-Cách thứ hai giảm số bản sao private key, nhưng **không vô hiệu hóa rủi ro signing oracle**: attacker chiếm được workload có quyền Sign vẫn có thể gửi dữ liệu tùy ý để yêu cầu ký.
+The second option reduces private-key copies, yet **does not eliminate signing oracle risk**: an attacker compromising a workload with Sign permission can submit arbitrary data to be signed.
 
 ```mermaid
 flowchart LR
-    REQ["Yêu cầu ký hóa đơn"] --> APP["Dịch vụ kiểm tra nghiệp vụ"]
-    APP -->|"Đã duyệt, đúng tenant, đúng định dạng"| SIGN["Signing service"]
-    SIGN -->|"Sign bằng key ID và IAM identity"| KMS["KMS/HSM giữ private key"]
-    KMS -->|"Signature, không xuất private key"| SIGN
-    SIGN --> OUT["Chữ ký + key ID / certificate"]
-    POLICY["IAM, key policy, hạn mức, audit"] --> KMS
-    AUDIT["Kiểm toán phê duyệt và digest"] --> APP
+    REQ["Invoice signing request"] --> APP["Business validation service"]
+    APP -->|"Approved, valid tenant, valid format"| SIGN["Signing service"]
+    SIGN -->|"Sign via key ID and IAM identity"| KMS["KMS/HSM holding private key"]
+    KMS -->|"Signature, private key not exported"| SIGN
+    SIGN --> OUT["Signature + key ID / certificate"]
+    POLICY["IAM, key policy, quotas, audit"] --> KMS
+    AUDIT["Audit approvals and digests"] --> APP
 ```
 
-### 4.1. Vì sao chỉ có IAM là chưa đủ?
+### 4.1. Why Is IAM Alone Insufficient?
 
-IAM có thể giới hạn **ai được gọi Sign với key nào**. Nhưng những điều kiện như “hóa đơn này đã qua phê duyệt”, “số tiền không vượt hạn mức” hay “tenant này thuộc tài khoản hiện tại” cần **authorization ở tầng nghiệp vụ** trước khi gọi Sign. HSM thường không hiểu cấu trúc hóa đơn và không kiểm tra quy trình phê duyệt.
+IAM can restrict **who may call Sign on which key**. However, conditions like "this invoice was approved," "amount is within limits," or "this tenant belongs to the active account" require **business-layer authorization** before calling Sign. HSMs normally do not understand invoice schemas or verify approval workflows.
 
-Một chính sách vững chắc có thể yêu cầu:
+A solid policy may require:
 
-- Dịch vụ ký chuyên biệt nhận **đối tượng nghiệp vụ đã được kiểm tra**, không phải một digest tùy ý do mọi client gửi.
-- Kiểm tra tenant, giao dịch, trạng thái phê duyệt, quyền của người yêu cầu và giới hạn giá trị.
-- Định dạng dữ liệu ký **canonical**; có trường domain/purpose, version, issuer, audience và thông tin chống replay khi cần.
-- Giới hạn role runtime chỉ được **Sign** bằng đúng key, không được export, sửa key policy hay schedule key deletion.
-- Ghi audit cả **business approval ID** và **KMS request ID/key ID** (không ghi private key hoặc dữ liệu nhạy cảm).
+- A dedicated signing service accepting **validated business objects**, not arbitrary digests sent by any client.
+- Checking tenant, transaction, approval status, requester permissions, and value limits.
+- **Canonical** signed data formatting containing domain/purpose, version, issuer, audience, and anti-replay info as needed.
+- Runtime roles restricted strictly to **Sign** with the exact key—never export, edit key policies, or schedule key deletion.
+- Auditing both **business approval ID** and **KMS request ID/key ID** (never logging private keys or sensitive data).
 
-### 4.2. Tấn công lạm dụng quyền decrypt
+### 4.2. Decryption Permission Abuse Attacks
 
-Với private key RSA-OAEP dùng unwrap DEK, một workload có quyền **Decrypt** có thể giải mã các ciphertext/DEK mà nó có quyền tiếp cận. Nếu danh tính workload bị chiếm, attacker có thể lợi dụng API decrypt để lấy plaintext mà không biết byte private key.
+For RSA-OAEP private keys unwrapping DEKs, a workload with **Decrypt** permission can decrypt any accessible ciphertexts/DEKs. If the workload identity is compromised, an attacker can exploit the decrypt API to retrieve plaintext without knowing private key bytes.
 
-Các giới hạn có ích gồm: tách khóa theo tenant/ứng dụng, hạn chế quyền truy cập ciphertext và wrapped DEK, kiểm tra quyền object trước khi decrypt, đặt policy theo principal và giám sát bất thường. KMS decrypt thường chỉ kiểm soát phép toán, **không tự chứng minh người gọi có quyền xem hồ sơ nghiệp vụ cụ thể**.
+Helpful restrictions include: separating keys by tenant/app, restricting access to ciphertexts and wrapped DEKs, checking object permissions prior to decrypting, scoping policies by principal, and monitoring anomalies. KMS decrypt generally only controls the cryptographic operation and **does not prove the caller is authorized to view a specific business record**.
 
-## 5. Giới hạn vị trí lưu trữ, export và sao chép private key
+## 5. Restricting Storage Location, Export, and Copying of Private Keys
 
-**Nguyên tắc thiết kế:** private key càng ít xuất hiện bên ngoài ranh giới tin cậy thì càng ít cơ hội bị sao chép. Với private key giá trị cao, nên ưu tiên **non-exportable** trong KMS/HSM hoặc kho khóa có tính chất phù hợp, nếu nền tảng và yêu cầu nghiệp vụ cho phép.
+**Design principle:** the fewer places a private key appears outside a trust boundary, the fewer chances it can be copied. For high-value private keys, prefer **non-exportable** keys inside a KMS/HSM or equivalent key store when platform and business needs allow.
 
-| Hình thức lưu giữ | Lợi ích | Nguy cơ và giới hạn |
+| Custody Form | Benefits | Risks and Limitations |
 |---|---|---|
-| **KMS/HSM non-exportable key** | API có thể dùng key mà không cấp raw private key cho workload | Quyền Sign/Decrypt vẫn có thể bị lạm dụng; chi phí, độ trễ và thuật toán phụ thuộc dịch vụ |
-| **HSM/key store với quyền export được kiểm soát** | Có thể hỗ trợ một số tích hợp/backup đặc biệt | Quản lý export, wrapping, quyền ủy quyền và bản sao phức tạp hơn |
-| **Keystore/PEM trên filesystem** | Tích hợp dễ với thư viện cần private key cục bộ | File, permission, backup, process memory, CI artifact và host compromise là vùng rủi ro |
-| **Secrets manager chứa private key** | Quản lý phiên bản, quyền đọc, phân phối raw key có kiểm soát | Sau khi được đọc, key nằm trong bộ nhớ client; không ngăn được việc sao chép nếu client bị chiếm |
-| **Private key nhúng trong source/container image** | Không có ưu điểm an ninh đáng kể | Rất khó rotate/thu hồi; key lan qua repository, registry, artifact và máy build |
+| **Non-exportable KMS/HSM key** | APIs use key without giving raw private key to workloads | Sign/Decrypt permissions can still be abused; cost, latency, and algorithms depend on service |
+| **HSM/key store with controlled export** | Can support specialized integrations/backups | Managing export, wrapping, delegation, and copies is more complex |
+| **Keystore/PEM on filesystem** | Easy integration with libraries needing local private keys | File permissions, backups, process memory, CI artifacts, and host compromise pose risks |
+| **Secrets manager holding private key** | Version management, read ACLs, controlled raw key distribution | Once read, key lives in client memory; cannot stop copying if client is compromised |
+| **Private key embedded in source/container image** | No meaningful security benefits | Very hard to rotate/revoke; key spreads across repos, registries, artifacts, and build hosts |
 
-**Non-exportable** nghĩa là hệ thống khóa được thiết kế để ngăn xuất vật liệu riêng dưới dạng raw key theo giao diện và cam kết bảo mật của dịch vụ; không có nghĩa khóa “không thể bị compromise” dưới mọi tình huống. Cần xem xét khả năng import key, backup, snapshot hoặc tùy chọn provider; chính sách và ranh giới bảo vệ thay đổi theo sản phẩm.
+**Non-exportable** means the key system is designed to prevent exporting raw private key material per its interfaces and security guarantees; it does not mean the key is "uncompromisable" under all circumstances. Check key import capabilities, backups, snapshots, or provider options; protections and boundaries vary by product.
 
-Đối với Java, việc lưu private key trong một `PrivateKey` object không tự bảo đảm key không thể xuất, xóa sạch hoặc không từng tồn tại dưới dạng plaintext. Một số provider chỉ lưu **handle tới khóa ở HSM**, số khác nắm key bytes trong bộ nhớ JVM. Phải hiểu đặc tính key provider và API được sử dụng.
+In Java, holding a private key in a `PrivateKey` object does not guarantee it is non-exportable, zeroizable, or never existed in plaintext. Some providers hold only a **handle to an HSM key**, while others hold key bytes in JVM memory. Know the characteristics of your key provider and APIs.
 
-## 6. Giới hạn vòng đời: cryptoperiod, rotation và retire
+## 6. Lifecycle Limits: Cryptoperiod, Rotation, and Retirement
 
-**Cryptoperiod** là khoảng thời gian khóa được phép dùng cho một hoạt động mật mã nhất định. Với private key, cần phân biệt **thời gian tạo kết quả mới** và **thời gian duy trì khả năng xử lý kết quả cũ**.
+**Cryptoperiod** is the timeframe during which a key is authorized for a specific cryptographic operation. For private keys, distinguish **time allowed to generate new outputs** from **time needed to process legacy outputs**.
 
-| Trạng thái / giai đoạn | Private key ký số | Private key giải mã/unwrap |
+| State / Stage | Digital Signing Private Key | Decryption/Unwrapping Private Key |
 |---|---|---|
-| **Pre-active** | Tạo khóa, đăng ký public key/certificate, chuẩn bị trust | Tạo khóa, cấu hình key ID và quyền, kiểm thử khôi phục |
-| **Active** | Cho tạo chữ ký mới trong mục đích đã phê duyệt | Cho decrypt/unwrap những ciphertext thuộc phạm vi |
-| **Rotation/cutover** | Chuyển issuer sang key mới; công bố public key/JWKS/certificate mới | Mã hóa/wrap dữ liệu mới theo kế hoạch; vẫn cần mở dữ liệu cũ |
-| **Retired** | Không cho ký mới; verifier có thể vẫn cần public key cũ để xác minh lịch sử | Có thể giữ quyền decrypt cũ có kiểm soát khi migration/retention chưa xong |
-| **Disabled/revoked** | Chặn quyền Sign và thay đổi cơ chế trust/thu hồi chứng thư khi phù hợp | Chặn quyền decrypt khi an toàn; kiểm tra tác động tới dữ liệu còn lưu |
-| **Destroyed** | Private material bị hủy theo quy trình; public key/chứng cứ xác minh có thể còn cần | Nếu ciphertext chưa chuyển/không còn đường khôi phục, dữ liệu có thể mất vĩnh viễn |
+| **Pre-active** | Generate key, register public key/cert, prepare trust | Generate key, configure key ID and permissions, test recovery |
+| **Active** | Allow creating new signatures within approved purpose | Allow decrypt/unwrap for in-scope ciphertexts |
+| **Rotation/cutover** | Switch issuer to new key; publish new public key/JWKS/cert | Encrypt/wrap new data per plan; still need to open old data |
+| **Retired** | Disallow new signing; verifiers may still need old public key for history | May retain controlled legacy decrypt permissions until migration/retention ends |
+| **Disabled/revoked** | Block Sign permission and update trust/cert revocation as appropriate | Block decrypt permission when safe; verify impact on stored data |
+| **Destroyed** | Private material destroyed per workflow; public keys/evidence may still be needed | If ciphertexts unmigrated/no recovery path, data may be permanently lost |
 
-### 6.1. Hết hạn certificate không tương đương hủy private key
+### 6.1. Certificate Expiration Does Not Equal Private Key Destruction
 
-Certificate hết hạn khiến việc sử dụng nó trong nhiều quy trình xác minh không còn được chấp nhận cho **chữ ký hoặc phiên mới**, nhưng **không tự xóa byte private key**, không ngăn một ứng dụng tiếp tục gọi Sign, và không quyết định toàn bộ cách xác minh tài liệu ký trong quá khứ. Cần chính sách trust, timestamp, trạng thái chứng thư và tiêu chuẩn xác minh lịch sử.
+An expired certificate makes it unacceptable in many verification workflows for **new signatures or sessions**, yet **does not delete private key bytes**, does not prevent an app from continuing to call Sign, and does not dictate all past-signature verification rules. Trust policies, timestamps, certificate status, and historical verification standards are required.
 
-### 6.2. Rotation không tự ngăn chữ ký cũ được tin
+### 6.2. Rotation Does Not Automatically Stop Old Signatures from Being Trusted
 
-Ví dụ JWT ký bằng private key có `kid=old-key`. Nếu issuer đổi sang `new-key` nhưng verifier vẫn tin public key cũ, một token ký bằng private key cũ vẫn có thể được chấp nhận trong giới hạn quy tắc xác minh. Đây có thể là chủ ý để token cũ hết hạn tự nhiên trong rotation bình thường; **khi private key bị compromise**, cần quyết định ngừng tin key cũ và vô hiệu hóa token/session theo mức độ rủi ro.
+Suppose JWTs are signed with a private key having `kid=old-key`. If the issuer switches to `new-key` while verifiers still trust the old public key, tokens signed by the old private key can still be accepted within verification rules. This may be intentional so existing tokens expire gracefully during normal rotation; **when a private key is compromised**, decide to cut trust in the old key and invalidate tokens/sessions per risk level.
 
-Không nên xóa mọi public key cũ ngay sau rotation thông thường nếu còn tài liệu hoặc thông điệp lịch sử hợp lệ cần được xác minh. Ngược lại, không duy trì trust vô thời hạn khi có bằng chứng khóa đã bị xâm phạm.
+Do not delete all old public keys right after routine rotation if valid historical documents or messages still need verification. Conversely, never maintain trust indefinitely when evidence shows a key was compromised.
 
-## 7. Giới hạn liên quan đến TLS, chữ ký số và key agreement
+## 7. Restrictions Related to TLS, Digital Signatures, and Key Agreement
 
-### 7.1. TLS: private key xác thực khác với ephemeral session key
+### 7.1. TLS: Authentication Private Key Differs from Ephemeral Session Keys
 
-Trong **TLS 1.3 với certificate authentication**, private key của certificate thường dùng để tạo chữ ký chứng minh quyền sở hữu danh tính trong handshake. Bí mật phiên được dẫn xuất bằng cơ chế key agreement và key schedule, thường dùng ephemeral (EC)DHE. Server không “giải mã mọi dữ liệu TLS” bằng private key certificate.
+In **TLS 1.3 with certificate authentication**, the certificate's private key is typically used to create a signature proving identity ownership during the handshake. Session secrets are derived through key agreement and the key schedule, commonly using ephemeral (EC)DHE. The server does not "decrypt all TLS data" with the certificate's private key.
 
-Sự phân biệt này có ý nghĩa khi xử lý compromise: lộ private key xác thực dài hạn có thể tạo nguy cơ **mạo danh server**, nhưng không tự cho phép giải mã mọi bản ghi TLS cũ vốn đã được bảo vệ bằng (EC)DHE với forward secrecy và thực thi đúng. Với những giao thức/chế độ bắt tay cũ, đặc biệt kiểu RSA key transport lịch sử, phạm vi ảnh hưởng có thể khác.
+This distinction matters during compromise response: leaking a long-term authentication private key creates **server impersonation** risk, yet does not automatically allow decrypting all past TLS records protected by properly implemented (EC)DHE with forward secrecy. With older handshake protocols/modes—especially legacy RSA key transport—impact scope can differ.
 
-### 7.2. Private key ký JWT: giới hạn đối tượng được tin
+### 7.2. JWT Signing Private Key: Limiting What Is Trusted
 
-Chữ ký JWT chỉ cho biết token được tạo bởi bên nắm private key tương ứng **nếu xác minh đúng**. Verifier còn phải kiểm tra **issuer, audience, expiration, not-before, thuật toán được phép, key ID/trust**, cũng như thông tin nghiệp vụ và trạng thái thu hồi nếu cần.
+A JWT signature only tells you the token was created by whoever controls the corresponding private key **if verified properly**. Verifiers must also check **issuer, audience, expiration, not-before, allowed algorithms, key ID/trust**, as well as business info and revocation status if required.
 
-Private key không tự hạn chế được các claim mà ứng dụng phát hành đưa vào. Vì thế phải quản lý quyền của issuer, bảo vệ signing service, xác minh nội dung trước khi ký và chống lạm dụng quyền ký.
+A private key cannot restrict which claims the issuing application puts inside the payload. Therefore, govern issuer permissions, protect the signing service, validate content prior to signing, and prevent signing abuse.
 
-### 7.3. Private key dùng thỏa thuận bí mật
+### 7.3. Key Agreement Private Key
 
-Khóa ECDH/X25519 dùng để **derive shared secret**; nó không mặc nhiên ký, giải mã hay xác minh chữ ký. Phía nhận public share cần xác thực peer theo giao thức để chống man-in-the-middle. Shared secret phải được đưa qua KDF phù hợp trước khi tạo khóa phiên. Với ephemeral private key, giữ vật liệu lâu hơn cần thiết có thể làm giảm lợi ích forward secrecy.
+An ECDH/X25519 key is used to **derive a shared secret**; it does not sign, decrypt, or verify signatures by default. Receivers of public shares must authenticate peers per protocol to stop man-in-the-middle attacks. Shared secrets must pass through an appropriate KDF before creating session keys. For ephemeral private keys, retaining material longer than necessary weakens forward secrecy.
 
-## 8. Envelope encryption và giới hạn private key dùng unwrap
+## 8. Envelope Encryption and Restrictions on Unwrapping Private Keys
 
-Với mô hình **envelope encryption**, dữ liệu lớn được mã hóa bằng **DEK đối xứng** như AES-GCM; một khóa bảo vệ khác (**KEK**) dùng để wrap DEK. KEK có thể là symmetric key trong KMS hoặc một cặp khóa bất đối xứng khi cơ chế hỗ trợ.
+With **envelope encryption**, large data is encrypted using a **symmetric DEK** such as AES-GCM; another protection key (**KEK**) wraps the DEK. The KEK may be a symmetric key in KMS or an asymmetric key pair when supported.
 
-Nếu dùng **RSA-OAEP** để wrap DEK:
+If using **RSA-OAEP** to wrap DEKs:
 
-1. Bên gửi dùng **public key** được xác thực để mã hóa/wrap một DEK nhỏ.
-2. Hệ thống lưu **wrapped DEK, ciphertext dữ liệu, nonce, tag và metadata**.
-3. Bên nhận được cấp quyền **RSA-OAEP Decrypt/Unwrap bằng private key** để phục hồi DEK.
-4. DEK dùng giải mã dữ liệu đối xứng; plaintext DEK cần được giữ ngắn nhất có thể trong bộ nhớ.
+1. Sender uses the authenticated **public key** to encrypt/wrap a small DEK.
+2. System stores **wrapped DEK, data ciphertext, nonce, tag, and metadata**.
+3. Recipient receives **RSA-OAEP Decrypt/Unwrap permission with the private key** to recover the DEK.
+4. DEK decrypts data symmetrically; plaintext DEKs should stay in memory as briefly as possible.
 
 ```mermaid
 flowchart LR
-    DATA["Plaintext dữ liệu"] --> AES["AEAD với DEK"]
-    DEK["DEK đối xứng"] --> AES
+    DATA["Data plaintext"] --> AES["AEAD with DEK"]
+    DEK["Symmetric DEK"] --> AES
     AES --> C["Ciphertext + nonce + tag"]
-    DEK --> RSA["RSA-OAEP Encrypt bằng public key"]
-    PUB["Public key của bên nhận"] --> RSA
+    DEK --> RSA["RSA-OAEP Encrypt with public key"]
+    PUB["Recipient public key"] --> RSA
     RSA --> W["Wrapped DEK"]
-    W --> KMS["KMS/HSM Unwrap bằng private key và IAM"]
-    KMS --> DEC["DEK để giải mã dữ liệu"]
+    W --> KMS["KMS/HSM Unwrap via private key and IAM"]
+    KMS --> DEC["DEK to decrypt data"]
     C --> DEC
 ```
 
-**Giới hạn quan trọng:** RSA-OAEP không được dùng mã hóa trực tiếp một tệp hoặc dữ liệu lớn; kích thước plaintext tối đa phụ thuộc độ dài modulus và hash/padding. KMS/HSM có thể hỗ trợ một số thuật toán wrap hoặc decrypt nhất định; nhiều nền tảng thay vào đó dùng **KEK đối xứng** và API data key.
+**Critical limit:** RSA-OAEP must not be used to encrypt a large file or bulk data directly; max plaintext size depends on modulus length and hash/padding. KMS/HSMs support specific wrapping or decryption algorithms; many platforms instead use **symmetric KEKs** and data-key APIs.
 
-Với private key unwrap, cần giới hạn chủ thể, môi trường, key ID, loại dữ liệu và quyền đọc ciphertext; không cấp quyền decrypt hàng loạt chỉ vì một service cần đọc một bản ghi. Nếu private key hoặc quyền Decrypt bị lộ, các DEK được bảo vệ bằng key đó có thể chịu ảnh hưởng theo mức độ attacker có ciphertext/wrapped DEK.
+For unwrapping private keys, restrict principals, environments, key IDs, data types, and ciphertext read access; never grant bulk decrypt permission just because one service needs to read one record. If the private key or Decrypt permission is compromised, DEKs protected by that key may be exposed to the extent the attacker holds ciphertexts/wrapped DEKs.
 
-## 9. Phân quyền private key theo vai trò và nguyên tắc tối thiểu
+## 9. Role-Based Private Key Access Control and Least Privilege
 
-**Least privilege** nghĩa là chỉ cấp đúng quyền cần cho công việc và chỉ trong phạm vi cần thiết. Với private key, ràng buộc phải đủ chi tiết ở cả **danh tính**, **key ID** và **phép toán**.
+**Least privilege** means granting only the permissions required for the job and only within the necessary scope. For private keys, constraints must be granular across **identity**, **key ID**, and **operation**.
 
-Một ví dụ hệ thống đặt hàng có các thành phần:
+An ordering system example has these components:
 
-| Thành phần | Quyền cần thiết | Quyền cần tránh |
+| Component | Required Permissions | Permissions to Avoid |
 |---|---|---|
-| `invoice-signer` | Ký chứng từ đã duyệt bằng khóa ký hóa đơn trong KMS | Decrypt, export khóa, sửa policy, xóa khóa |
-| `jwt-issuer` | Ký token bằng khóa ký danh tính được cấp riêng | Ký hóa đơn, dùng khóa TLS, sửa trust store của verifier |
-| `jwt-verifier` | Đọc public key/JWKS đáng tin, xác minh signature | Truy cập private key hoặc quyền Sign |
-| `orders-reader` | Unwrap DEK đúng phạm vi đơn hàng sau kiểm tra quyền | Ký token, decrypt toàn bộ dữ liệu ngoài phạm vi |
-| `key-rotation-operator` | Tạo/chuẩn bị key mới, điều phối cutover theo quy trình | Tự động có quyền ký chứng từ bất kỳ hoặc đọc mọi dữ liệu |
-| `security-auditor` | Xem metadata cấu hình/nhật ký sử dụng và biến động policy | Đọc key material, tạo signature hoặc decrypt plaintext |
-| `key-admin` | Quản lý vòng đời khóa theo chính sách/phê duyệt | Dùng riêng quyền admin để tự ý ký tài liệu nghiệp vụ |
+| `invoice-signer` | Sign approved documents using the KMS invoice signing key | Decrypt, export key, edit policy, delete key |
+| `jwt-issuer` | Sign tokens with dedicated identity signing key | Sign invoices, use TLS key, edit verifier trust stores |
+| `jwt-verifier` | Read trusted public key/JWKS, verify signature | Access private key or Sign permission |
+| `orders-reader` | Unwrap DEK scoped to orders after permission checks | Sign tokens, decrypt out-of-scope bulk data |
+| `key-rotation-operator` | Create/prepare new keys, coordinate cutovers per workflow | Automatically hold arbitrary document signing or bulk data-read permissions |
+| `security-auditor` | View config metadata/usage logs and policy changes | Read key material, mint signatures, or decrypt plaintext |
+| `key-admin` | Manage key lifecycle per policy/approvals | Use admin rights unilaterally to sign business documents |
 
-Chính sách cụ thể có thể khác nhau theo cloud, HSM hoặc thư viện, nhưng **không nên dùng một “admin key” chung cho mọi phép toán và mọi workload**. Danh tính máy nên được cấp theo **workload identity** hoặc cơ chế xác thực ngắn hạn, hạn chế secret tĩnh để gọi KMS.
+Exact policies vary by cloud, HSM, or library, yet **never share one "admin key" across all operations and workloads**. Machine identities should use **workload identity** or short-lived auth mechanisms, avoiding static secrets to invoke KMS.
 
-### 9.1. Ví dụ policy ở dạng mã giả
+### 9.1. Policy Pseudocode Example
 
-Đây là **mô tả chính sách khái niệm**, không phải JSON policy áp dụng trực tiếp lên sản phẩm KMS cụ thể:
+This is a **conceptual policy description**, not JSON policy directly applicable to a specific KMS product:
 
 ```yaml
 key:
@@ -250,13 +250,13 @@ operations:
   requirePrivilegedApprovalFor: ["DisableKey", "ScheduleDeletion"]
 ```
 
-**Lưu ý:** Một số KMS không hỗ trợ Ed25519, trường `exportable` hoặc điều kiện môi trường đúng như mã giả; cách triển khai phải dựa trên tính năng của sản phẩm. `businessAuthorization` là **kiểm tra bắt buộc của signing service**, không phải thuộc tính mà KMS mặc nhiên thực thi.
+**Note:** Some KMS platforms do not support Ed25519, an `exportable` field, or exact environment conditions as shown in this pseudocode; real implementations must follow actual product capabilities. `businessAuthorization` is a **mandatory check inside the signing service**, not an attribute enforced natively by KMS.
 
-### 9.2. Domain separation và ràng buộc nội dung ký
+### 9.2. Domain Separation and Binding Signed Content
 
-Không nên cho một key ký một dãy byte tùy ý từ mọi nơi rồi hy vọng bên xác minh hiểu đúng ý nghĩa. Trước khi ký, dữ liệu nên được chuẩn hóa và ràng buộc với **mục đích**, **phiên bản**, **tenant**, **issuer**, **loại đối tượng** và các trường bảo vệ nghiệp vụ.
+Never let one key sign arbitrary byte arrays from anywhere hoping verifiers interpret the intent accurately. Prior to signing, canonicalize data and bind **purpose**, **version**, **tenant**, **issuer**, **object type**, and business-protection fields.
 
-Ví dụ payload ở tầng ứng dụng:
+Application-layer payload example:
 
 ```text
 purpose       = "invoice-signature"
@@ -274,11 +274,11 @@ bytesToSign = canonicalEncode(purpose, version, issuer,
 signature = signingService.signAuthorized(bytesToSign)
 ```
 
-Hàm `canonicalEncode` phải có một định dạng xác định, tránh chữ ký của cùng nội dung nhưng thứ tự field hoặc encoding khác nhau. **Domain separation** ngăn cùng chữ ký bị hiểu nhầm như một loại thông điệp khác; các trường nghiệp vụ cần được verifier kiểm tra. Việc ký **không tự bảo đảm tính mới**: với giao dịch có nguy cơ replay, cần kết hợp transaction ID, sequence, expiry hoặc trạng thái đã xử lý.
+`canonicalEncode` must follow a deterministic format so identical data never produces signatures over differing field orders or encodings. **Domain separation** prevents the same signature from being misinterpreted as another message type; business fields must be checked by the verifier. Signing **does not guarantee freshness**: for transactions facing replay risk, combine transaction IDs, sequences, expirations, or processed state.
 
-## 10. Ví dụ Java 17: ký bằng private key Ed25519, xác minh bằng public key
+## 10. Java 17 Example: Signing with Ed25519 Private Key, Verifying with Public Key
 
-Ví dụ dưới minh họa cách phân định **private key chỉ tạo chữ ký** và **public key chỉ xác minh**. Java 17 hỗ trợ Ed25519 qua JCA. Code tạo khóa ngay trong tiến trình để học cách dùng API; trong sản phẩm thật, private key giá trị cao có thể được giữ trong KMS/HSM, và ứng dụng gọi API ký nếu dịch vụ hỗ trợ thuật toán.
+The example below shows separating **the private key for signing only** and **the public key for verification only**. Java 17 supports Ed25519 via JCA. The code generates keys in-process to learn API usage; in real products, high-value private keys can reside inside KMS/HSM, with the application invoking the signing API if the service supports the algorithm.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -294,25 +294,25 @@ public final class PrivateKeyUsageDemo {
                     .getBytes(StandardCharsets.UTF_8);
 
     public static void main(String[] args) throws Exception {
-        // Chỉ để demo. KeyPair sinh trong JVM chưa có KMS policy.
+        // Demo only. KeyPair generated in JVM has no KMS policy.
         KeyPairGenerator generator =
                 KeyPairGenerator.getInstance("Ed25519");
         KeyPair pair = generator.generateKeyPair();
 
-        // Chỉ thành phần ký được sở hữu private key.
+        // Only the signing component holds the private key.
         Signature signer = Signature.getInstance("Ed25519");
         signer.initSign(pair.getPrivate());
         signer.update(MESSAGE);
         byte[] signature = signer.sign();
 
-        // Thành phần xác minh chỉ cần public key đáng tin cậy.
+        // The verifying component needs only the trusted public key.
         Signature verifier = Signature.getInstance("Ed25519");
         verifier.initVerify(pair.getPublic());
         verifier.update(MESSAGE);
         boolean valid = verifier.verify(signature);
 
         byte[] changed = Arrays.copyOf(MESSAGE, MESSAGE.length);
-        changed[changed.length - 1] ^= 1; // Thay đổi một byte.
+        changed[changed.length - 1] ^= 1; // Flip one bit.
 
         Signature tamperedVerifier = Signature.getInstance("Ed25519");
         tamperedVerifier.initVerify(pair.getPublic());
@@ -322,181 +322,181 @@ public final class PrivateKeyUsageDemo {
         System.out.println("Signature valid: " + valid);
         System.out.println("Tampered message accepted: " + changedAccepted);
 
-        // Không in private key, không serialize key để ghi log.
-        // Ed25519 dùng để ký/xác minh, không dùng làm khóa AES hay RSA.
+        // Never print private key, never serialize key for logging.
+        // Ed25519 is for signing/verifying, not as an AES or RSA key.
     }
 }
 ```
 
-Kết quả dự kiến: chữ ký của `MESSAGE` hợp lệ khi xác minh bằng public key tương ứng; khi thay một byte của thông điệp, việc xác minh chữ ký cũ phải thất bại.
+Expected output: the signature for `MESSAGE` verifies under the paired public key; flipping a byte in the message causes verification of the old signature to fail.
 
-**Các giới hạn của ví dụ:**
+**Limitations of the example:**
 
-1. Chương trình **không có hệ thống phân quyền hoặc trust distribution**: bất kỳ ai có quyền với tiến trình đều có thể thao tác với đối tượng private key trong phạm vi quyền process. Việc tạo cặp khóa mới mỗi lần chạy cũng không thích hợp cho dịch vụ cần chữ ký có giá trị lâu dài.
-2. Ed25519 là **thuật toán ký**, không phải thuật toán giải mã hay key agreement X25519; tránh suy luận private key Ed25519 có thể dùng cho mọi phép toán bất đối xứng.
-3. String dữ liệu minh họa có cấu trúc cố định. Ứng dụng thật phải có **canonical serialization**, kiểm tra nghiệp vụ, chống replay phù hợp, quản lý key ID/version, xác minh public key từ nguồn tin cậy và chính sách khóa hết hạn/thu hồi.
-4. Với KMS/HSM, nhiều API ký nhận **message hoặc digest** tùy thuật toán/provider. Không tự hash đầu vào trước khi gửi nếu API mong đợi raw message, và không hash lần hai khi API đã làm; phải tuân theo hợp đồng ký/xác minh chính xác của thuật toán.
-5. Khóa có thể được tạo trong JCA provider nhưng **không tự có bảo đảm non-exportable**, zeroization hoặc audit như một HSM. Đoạn code chỉ minh họa phân chia phép toán ký/xác minh và tính toàn vẹn chữ ký.
+1. The program **has no access control or trust distribution**: anyone with process access can manipulate the private key object within process boundaries. Creating a new key pair on every run is also unsuitable for services needing long-lived valid signatures.
+2. Ed25519 is a **signing algorithm**, not a decryption or X25519 key-agreement algorithm; avoid assuming an Ed25519 private key works for all asymmetric operations.
+3. The demo data string has a fixed layout. Real applications need **canonical serialization**, business validation, proper anti-replay, key ID/version management, public-key authentication from trusted sources, and expired/revoked key policies.
+4. With KMS/HSM, many signing APIs take either **a raw message or a digest** depending on algorithm/provider. Never pre-hash input before sending if the API expects a raw message, and never double-hash when the API already hashes; follow the exact sign/verify contract of the algorithm.
+5. Keys created in a JCA provider **do not inherently carry non-exportable guarantees**, zeroization, or auditing like an HSM. The snippet only illustrates separating sign/verify operations and signature integrity.
 
-## 11. Giới hạn số lần sử dụng và hành vi bất thường
+## 11. Usage Quotas and Anomalous Behavior Detection
 
-Một private key được bảo vệ tốt vẫn có thể bị lạm dụng nếu hệ thống cho phép gọi API không giới hạn. Ví dụ, tài khoản `jwt-issuer` chỉ cần phát hành vài nghìn token mỗi giờ; đột nhiên gửi hàng triệu lệnh ký trong thời gian ngắn là tín hiệu cần điều tra.
+A well-protected private key can still be abused if the system allows unlimited API calls. For example, `jwt-issuer` normally mints a few thousand tokens per hour; suddenly receiving millions of signing calls in a short window signals an anomaly requiring investigation.
 
-Các biện pháp thường dùng:
+Common controls:
 
-- **Rate limit/quota** theo workload, key ID, loại phép toán và môi trường; kiểm soát cả luồng retry không mong muốn.
-- **Hạn mức nghiệp vụ** cho đối tượng có giá trị lớn: số tiền, số chứng từ, người phê duyệt và thời gian được phép ký.
-- **Detection baseline** cho số lần `Sign`, `Decrypt`, thay grant hoặc policy, nguồn gọi và kết quả bị từ chối.
-- **Separation of duties:** ứng dụng ký không được đồng thời tự phê duyệt nghiệp vụ nhạy cảm hoặc sửa quyền sử dụng key.
-- **Chặn hoặc yêu cầu đánh giá bổ sung** khi có tín hiệu bất thường, đồng thời bảo đảm không khiến dịch vụ quan trọng bị gián đoạn vì cảnh báo quá nhạy.
+- **Rate limits/quotas** by workload, key ID, operation type, and environment; also guard against runaway retry loops.
+- **Business thresholds** for high-value items: monetary amount, document counts, approvers, and permitted signing hours.
+- **Detection baselines** for `Sign`/`Decrypt` counts, grant or policy edits, calling sources, and denied outcomes.
+- **Separation of duties:** a signing application must never simultaneously self-approve sensitive actions or edit key permissions.
+- **Blocking or step-up review** on anomalous signals, while ensuring overly sensitive alerts do not disrupt critical services.
 
-Hạn mức API của nhà cung cấp nhiều khi chỉ nhằm bảo vệ năng lực hệ thống; **không tự thay thế hạn mức bảo mật/kinh doanh**. Ngoài ra, một chữ ký trái phép đầu tiên có thể đã đủ gây hậu quả, nên chỉ đặt rate limit mà không kiểm tra authorization là chưa đủ.
+Vendor API rate limits often merely protect platform capacity; **they do not replace security/business quotas**. Moreover, even the very first unauthorized signature can cause damage, so rate limits without authorization checks are insufficient.
 
-## 12. Kiểm toán private key: ghi thao tác, không ghi vật liệu khóa
+## 12. Auditing Private Keys: Log Operations, Never Key Material
 
-Mục tiêu của audit là có thể trả lời:
+The goal of auditing is to answer:
 
-1. **Ai** đã gọi phép toán hoặc thay đổi policy?
-2. **Khóa nào** được dùng (key ID, phiên bản, môi trường, owner)?
-3. **Phép toán gì** đã diễn ra (Sign, Decrypt, Derive, UpdatePolicy, ScheduleDeletion)?
-4. **Vào lúc nào**, theo request/transaction/approval nào?
-5. **Kết quả** thành công hay bị từ chối, và lý do từ chối ở mức an toàn?
-6. **Dữ liệu nào có thể đã bị ảnh hưởng**, dựa vào liên kết với log ứng dụng/kho dữ liệu?
+1. **Who** invoked the operation or modified the policy?
+2. **Which key** was used (key ID, version, environment, owner)?
+3. **What operation** occurred (Sign, Decrypt, Derive, UpdatePolicy, ScheduleDeletion)?
+4. **When**, under which request/transaction/approval?
+5. **Outcome**—succeeded or denied, and safe-to-log denial reason?
+6. **Which data** may have been affected, correlated with application/data-store logs?
 
-| Nơi ghi nhật ký | Nên ghi | Tránh ghi |
+| Logging Location | Should Log | Avoid Logging |
 |---|---|---|
-| **KMS/HSM** | Key ID, principal, action, thời gian, trạng thái, request ID, policy/grant changes | Private key, plaintext DEK, plaintext dữ liệu và bản sao vật liệu khóa |
-| **Signing service** | Request ID, transaction ID, business approval ID, key ID, kết quả ký | Dữ liệu khách hàng nhạy cảm hoặc message/digest không cần thiết để điều tra |
-| **Verifier** | Key ID/kid, issuer, thuật toán được phép, kết quả xác minh, lỗi trust/expiry | Token bí mật, private key, thông tin nhạy cảm trong claim không cần thiết |
-| **Quản trị vòng đời** | Lý do rotation, cutover, người phê duyệt, thời gian retire/disable/destroy | Key export ở dạng thô hoặc credential quản trị |
+| **KMS/HSM** | Key ID, principal, action, timestamp, status, request ID, policy/grant changes | Private keys, plaintext DEKs, data plaintext, and copies of key material |
+| **Signing service** | Request ID, transaction ID, business approval ID, key ID, signing outcome | Sensitive customer data or messages/digests unnecessary for investigation |
+| **Verifier** | Key ID/`kid`, issuer, allowed algorithm, verification outcome, trust/expiry errors | Secret tokens, private keys, sensitive claim data not needed |
+| **Lifecycle governance** | Rotation reason, cutover, approvers, retire/disable/destroy timestamps | Raw key exports or administrative credentials |
 
-Audit cần được **bảo vệ khỏi sửa/xóa trái phép**, có retention phù hợp và liên kết được với trace nghiệp vụ. Không ghi raw JWT có bearer token hợp lệ hoặc toàn bộ nội dung cần ký vào log chỉ vì thuận tiện debug. Tùy dữ liệu, ngay cả digest và key ID cũng có thể là metadata nhạy cảm khi kết hợp với thông tin khác.
+Audit logs must be **protected against unauthorized modification/deletion**, have suitable retention, and correlate with business traces. Never log raw JWTs containing valid bearer tokens or full content to be signed just for debugging convenience. Depending on data, even digests and key IDs can become sensitive metadata when correlated with other info.
 
-**Giới hạn quan trọng:** Nếu private key đã được export và dùng tại máy khác, các lần ký/giải mã ngoài KMS **không nhất thiết xuất hiện trong log KMS**. Không thấy lệnh Sign bất thường không chứng minh private key vẫn an toàn.
+**Critical limitation:** If a private key was exported and used on another machine, signing/decryption outside KMS **will not appear in KMS logs**. Seeing no unusual `Sign` calls in KMS does not prove an exportable private key is safe.
 
-## 13. Khi private key hoặc quyền dùng key bị compromise
+## 13. When a Private Key or Usage Permission Is Compromised
 
-**Key compromise** có thể là lộ vật liệu khóa, tài khoản có quyền Sign/Decrypt bị chiếm, policy bị sửa hoặc trust/public key bị tráo. Phải xác định chính xác **sự cố thuộc loại nào**, vì việc thu hồi quyền gọi API không thể lấy lại những byte private key đã bị sao chép.
+**Key compromise** can mean leaked key material, a compromised account holding Sign/Decrypt permissions, tampered policies, or substituted trust/public keys. Identify **which incident type occurred**, because revoking API permissions cannot claw back private key bytes already copied.
 
-### 13.1. Quy trình phản ứng
+### 13.1. Response Workflow
 
 ```mermaid
 flowchart TD
-    DETECT["Phát hiện nghi vấn dùng private key trái phép"] --> EVIDENCE["Bảo toàn audit và xác định key ID/phiên bản"]
-    EVIDENCE --> TYPE{"Key material đã lộ hay chỉ có quyền API bị lạm dụng?"}
-    TYPE -->|"Vật liệu key lộ hoặc chưa loại trừ"| CONTAIN["Thu hồi phiên, rút quyền, ngừng dùng key nghi vấn"]
-    TYPE -->|"Quyền API bị chiếm"| IAM["Thu hồi IAM/grant/credential, điều tra phép toán"]
-    CONTAIN --> REPLACE["Tạo key mới và chuyển signer/decryptor/trust"]
-    IAM --> SCOPE["Đánh giá chữ ký hoặc dữ liệu đã bị tác động"]
+    DETECT["Detect suspected unauthorized private-key usage"] --> EVIDENCE["Preserve audits and identify key ID/version"]
+    EVIDENCE --> TYPE{"Was key material leaked or only API permissions abused?"}
+    TYPE -->|"Material leaked or unruled out"| CONTAIN["Revoke sessions, strip permissions, stop using suspected key"]
+    TYPE -->|"API permissions compromised"| IAM["Revoke IAM/grants/credentials, investigate operations"]
+    CONTAIN --> REPLACE["Create new key and switch signer/decryptor/trust"]
+    IAM --> SCOPE["Assess affected signatures or data"]
     SCOPE --> REPLACE
-    REPLACE --> VERIFY["Kiểm tra verifier, dữ liệu và khả năng khôi phục"]
-    VERIFY --> RETIRE["Retire/hủy key cũ khi đủ điều kiện"]
+    REPLACE --> VERIFY["Verify verifiers, data, and recoverability"]
+    VERIFY --> RETIRE["Retire/destroy old key when conditions are met"]
 ```
 
-**Bước 1 — Ngăn lạm dụng tiếp diễn.** Thu hồi phiên workload hoặc credential bị chiếm, rút grant/policy sai và cô lập host liên quan. Nếu có bằng chứng private key đã lộ, coi tính bí mật của key đó **không thể khôi phục bằng việc đổi mật khẩu KMS**. Chuẩn bị thay key.
+**Step 1 — Stop ongoing abuse.** Revoke compromised workload sessions or credentials, remove rogue grants/policies, and isolate involved hosts. If evidence shows the private key leaked, treat its secrecy as **unrecoverable by changing a KMS password**. Prepare key replacement.
 
-**Bước 2 — Khoanh vùng.** Đối chiếu log KMS/HSM, ứng dụng, dữ liệu và verifier. Xác định có bao nhiêu chữ ký bất thường, token có thể bị phát hành giả, ciphertext/DEK có thể đã được giải mã và những nơi còn tin key cũ. Phân biệt phạm vi **có nguy cơ** với phạm vi **đã có bằng chứng bị khai thác**.
+**Step 2 — Scope impact.** Cross-reference KMS/HSM, application, data, and verifier logs. Determine how many anomalous signatures occurred, tokens potentially forged, ciphertexts/DEKs potentially decrypted, and systems still trusting the old key. Separate **at-risk** scope from **confirmed exploited** scope.
 
-**Bước 3 — Thay key theo đúng mục đích.** Với signing key, tạo key/certificate mới, chuyển signer và cập nhật verifier/JWKS/trust. Với unwrap/decrypt key, tạo key mới rồi tổ chức rewrap hoặc mã hóa lại dữ liệu nếu threat model yêu cầu. Không giả định đổi key sẽ xóa bản plaintext hoặc chữ ký giả đã phát tán.
+**Step 3 — Replace the key by purpose.** For signing keys, create a new key/cert, cut over signers, and update verifiers/JWKS/trust. For unwrap/decrypt keys, create a new key and organize DEK rewrapping or data re-encryption if the threat model demands it. Never assume rotating a key deletes already-exfiltrated plaintext or distributed forged signatures.
 
-**Bước 4 — Ngừng tin key cũ khi cần.** Với JWT, điều chỉnh whitelist/trust của verifier và chính sách token/session; chỉ đổi `kid` ở issuer có thể chưa đủ. Với certificate, sử dụng cơ chế thu hồi theo PKI và kiểm tra hành vi của client, vì không phải client nào cũng cập nhật trust ngay. Chữ ký số lịch sử có thể cần thời gian ký được xác thực hoặc quy trình đánh giá riêng.
+**Step 4 — Stop trusting the old key when needed.** For JWTs, update verifier whitelists/trust and token/session policies; changing `kid` on the issuer alone may not suffice. For certificates, apply PKI revocation mechanisms and check client behavior, since not all clients update trust immediately. Historical signatures may require authenticated signing timestamps or dedicated review workflows.
 
-**Bước 5 — Khôi phục và hủy theo thứ tự.** Kiểm tra rằng dữ liệu cần thiết vẫn giải mã được, signer mới hoạt động, verifier đã cập nhật và quyền cũ bị rút. Không hủy vĩnh viễn khóa giải mã trước khi hoàn thành migration hoặc hết yêu cầu lưu giữ. Sau đó tìm nguyên nhân gốc về quyền rộng, export, CI/CD, logging hoặc việc dùng chung key.
+**Step 5 — Restore and destroy in order.** Confirm needed data still decrypts, the new signer operates, verifiers updated, and old permissions are revoked. Never permanently destroy a decryption key before migration finishes or retention ends. Then fix root causes around broad permissions, exportability, CI/CD, logging, or shared keys.
 
-### 13.2. Hai loại sự cố không được xử lý như nhau
+### 13.2. Two Incident Types Must Not Be Treated Identically
 
-| Tình huống | Cần làm ngay | Điều không thể giả định |
+| Scenario | Immediate Action | What Cannot Be Assumed |
 |---|---|---|
-| **Private key PEM bị đưa lên repository** | Thu hồi/rotate key, xử lý bản sao đã phân phối, đổi trust/key ID và kiểm kê phạm vi | Xóa file khỏi commit hiện tại là đủ lấy lại bí mật; Git history/clone vẫn có thể giữ key |
-| **Workload có quyền KMS Sign bị chiếm nhưng key không export được** | Thu hồi session, IAM và grant; điều tra những lần Sign; thay key/trust nếu mức độ rủi ro đòi hỏi | Không đọc được byte private key nghĩa là không thể tạo chữ ký giả |
-| **Private key unwrap bị xóa nhầm** | Giữ trạng thái sự cố, tìm đường khôi phục được phê duyệt, kiểm kê dữ liệu phụ thuộc | Tạo private key khác sẽ giải mã được ciphertext cũ |
-| **Key policy thay đổi trái phép** | Khóa đường quản trị bị chiếm, bảo toàn lịch sử policy, rà soát grant/alias và action đã xảy ra | Chỉ khôi phục policy hiện tại là đủ kết luận không có dữ liệu/chữ ký bị ảnh hưởng |
+| **PEM private key committed to repository** | Revoke/rotate key, address distributed copies, update trust/key ID, and scope impact | Deleting the file in the latest commit restores secrecy; Git history/clones may still hold the key |
+| **Workload with KMS Sign permission compromised, key non-exportable** | Revoke sessions, IAM, and grants; investigate Sign calls; replace key/trust if risk requires | Not reading private key bytes means no forged signatures could be made |
+| **Unwrap private key accidentally deleted** | Keep incident state, find approved recovery path, inventory dependent data | Generating another private key will decrypt old ciphertexts |
+| **Key policy modified without authorization** | Lock down compromised admin path, preserve policy history, review grants/aliases and actions taken | Simply reverting current policy proves no data/signatures were affected |
 
-## 14. Những anti-pattern khiến giới hạn sử dụng mất hiệu lực
+## 14. Anti-Patterns That Undermine Usage Restrictions
 
-| Anti-pattern | Vì sao nguy hiểm | Biện pháp thay thế |
+| Anti-Pattern | Why Is It Dangerous? | Alternative Control |
 |---|---|---|
-| Dùng chung một private key cho TLS, JWT và hóa đơn | Compromise ở một vai trò lan sang các vai trò khác, audit khó tách | Key riêng theo purpose và môi trường |
-| Đưa PEM private key vào repository, image hoặc biến môi trường dùng chung | Tăng bản sao và nơi có thể bị đọc | KMS/HSM non-exportable hoặc cơ chế phân phối khóa được kiểm soát khi bắt buộc |
-| Mọi service đều có quyền `kms:Sign` trên mọi key | Một workload bị chiếm có thể ký tùy ý | IAM/key policy theo key ID, action, principal |
-| Tin certificate EKU đã tự hạn chế mọi lời gọi `Signature.sign()` | KU/EKU không tự cưỡng chế mọi phép toán trong phần mềm | Kiểm tra usage ở verifier, ràng buộc thuật toán/key object và signing API |
-| Dịch vụ ký nhận digest tùy ý từ người dùng không qua authorization | Biến KMS thành signing oracle | Kiểm tra nghiệp vụ và canonical payload trước khi ký |
-| Dùng public key lấy trực tiếp từ header `kid`/`jku` không kiểm soát nguồn | Attacker có thể điều khiển chọn trust key hoặc thuật toán | Whitelist issuer, thuật toán, JWKS endpoint/key mapping tin cậy |
-| Ngừng dùng key cũ ở issuer nhưng verifier vẫn tin vô thời hạn | Token/chữ ký giả bằng key bị lộ có thể tiếp tục được chấp nhận | Kế hoạch cutover, cập nhật trust và thu hồi khi có compromise |
-| Hủy private key unwrap ngay sau rotation | Mất khả năng mở dữ liệu cũ | Migrate/rewrap và kiểm chứng trước khi hủy |
-| Log private key, raw JWT hoặc plaintext DEK trong môi trường debug | Log trở thành kênh rò rỉ key/credential | Log metadata, request ID, kết quả và phân quyền xem log |
-| Dùng khóa RSA-PSS để “decrypt” hoặc khóa Ed25519 làm X25519 tùy ý | Sai mục đích, không tương thích thuật toán, dễ phá vỡ bảo mật | Chọn key spec/algorithm theo chức năng rõ ràng |
-| Cho một tài khoản được vừa Sign, vừa sửa policy, vừa xóa key | Khó ngăn và điều tra sự cố từ một danh tính bị chiếm | Phân tách role runtime, admin, rotation và audit |
+| Sharing one private key across TLS, JWT, and invoices | Compromise in one role spills into others; audits cannot isolate | Dedicated keys per purpose and environment |
+| Putting PEM private keys into repos, images, or shared env vars | Multiplies copies and read surfaces | Non-exportable KMS/HSM or controlled distribution when unavoidable |
+| Every service having `kms:Sign` on every key | One compromised workload can sign arbitrarily | IAM/key policy scoped by key ID, action, principal |
+| Trusting cert EKU to restrict every `Signature.sign()` call | KU/EKU does not automatically block software/HSM operations | Enforce usage at verifier, key object/algorithm binding, and signing API |
+| Signing service accepting arbitrary user digests without authorization | Turns KMS into a signing oracle | Validate business logic and canonical payload before signing |
+| Using public keys taken straight from `kid`/`jku` headers without source validation | Attacker controls trust key selection or algorithm | Whitelist issuers, algorithms, trusted JWKS endpoints/key mappings |
+| Retiring old key on issuer while verifiers trust it indefinitely | Forged tokens/signatures from leaked key continue passing | Cutover plan, trust updates, and revocation on compromise |
+| Destroying unwrap private key right after rotation | Loses ability to open legacy data | Migrate/rewrap and verify before destruction |
+| Logging private keys, raw JWTs, or plaintext DEKs in debug mode | Logs become key/credential leak channels | Log metadata, request IDs, outcomes, and restrict log read access |
+| Using an RSA-PSS key to "decrypt" or Ed25519 as X25519 arbitrarily | Wrong purpose, algorithm mismatch, easily breaks security | Pick explicit key spec/algorithm per function |
+| Letting one account Sign, edit policies, and delete keys | Hard to prevent or investigate compromise of one identity | Separate runtime, admin, rotation, and audit roles |
 
-## 15. Hai tình huống thiết kế hoàn chỉnh
+## 15. Two Complete Design Scenarios
 
-### 15.1. Dịch vụ ký hóa đơn nhiều tenant
+### 15.1. Multi-Tenant Invoice Signing Service
 
-Một nền tảng có `invoice-api`, `approval-service` và `signing-service`. Mục tiêu là mỗi hóa đơn được ký đúng bên phát hành, đúng phiên bản tài liệu và theo quy trình phê duyệt.
+A platform has `invoice-api`, `approval-service`, and `signing-service`. The goal is ensuring every invoice is signed by the right issuer, exact document version, and following approval workflows.
 
-Thiết kế hợp lý:
+Sensible design:
 
-1. Chọn thuật toán và cặp key phù hợp với định dạng chữ ký và yêu cầu hệ sinh thái; key chỉ dùng cho **purpose ký hóa đơn**.
-2. Private key nằm trong KMS/HSM hoặc signing infrastructure được bảo vệ; chỉ `signing-service` có quyền gọi Sign trên key của tenant/phạm vi tương ứng.
-3. `invoice-api` xác thực người gửi, `approval-service` kiểm tra quy trình, còn `signing-service` xác minh approval trước khi xây dựng nội dung cần ký.
-4. Nội dung ký có định dạng canonical, ràng buộc tenant, invoice ID, số tiền, currency, version và mục đích sử dụng để giảm nguy cơ ký một dữ liệu nhưng bị diễn giải thành dữ liệu khác.
-5. Public key/certificate được phân phối qua cơ chế đáng tin; bên xác minh kiểm tra chữ ký, hiệu lực và chính sách chứng thư, cùng các điều kiện nghiệp vụ.
-6. Khi rotate, hệ thống đổi signing key theo phiên bản, cập nhật trust, giữ cơ chế xác minh chữ ký lịch sử theo yêu cầu pháp lý và chính sách. Nếu xảy ra compromise, phải đánh giá chữ ký nghi vấn và ngừng tin key cũ phù hợp.
+1. Select an algorithm and key pair matching signature formatting and ecosystem needs; dedicate the key strictly to **invoice-signing purpose**.
+2. Keep the private key in a KMS/HSM or protected signing infrastructure; grant only `signing-service` permission to call Sign on the tenant/scope's key.
+3. `invoice-api` authenticates the caller, `approval-service` checks workflow state, and `signing-service` verifies approval before building the bytes to sign.
+4. Signed content uses canonical formatting binding tenant, invoice ID, amount, currency, version, and usage purpose to prevent signing data in one context and reinterpreting it in another.
+5. Public keys/certificates are distributed via trusted mechanisms; verifiers check signature, validity, certificate policies, and business conditions.
+6. During rotation, the system switches versioned signing keys, updates trust, and preserves historical signature verification per legal and policy requirements. If compromise occurs, assess suspicious signatures and cut trust in old keys appropriately.
 
-Điểm cần nhấn mạnh: HSM giúp bảo vệ private key, **signing-service quyết định dữ liệu nào được phép ký**. Cả hai lớp đều cần được kiểm toán.
+Point to emphasize: HSM protects the private key; **`signing-service` decides which data is allowed to be signed**. Both layers require auditing.
 
-### 15.2. Dịch vụ mở DEK cho hồ sơ người dùng
+### 15.2. Service Unwrapping DEKs for User Records
 
-Một hệ thống lưu hồ sơ đã mã hóa AES-GCM bằng DEK. DEK được wrap bằng **RSA-OAEP public key** của dịch vụ giải mã. Private key tương ứng thuộc một KMS/HSM.
+A system stores user records encrypted with AES-GCM using a DEK. The DEK is wrapped with the decryption service's **RSA-OAEP public key**. The matching private key belongs to a KMS/HSM.
 
-Thiết kế hợp lý:
+Sensible design:
 
-1. Mỗi hồ sơ có ciphertext, nonce/tag, wrapped DEK và metadata key ID/version.
-2. API đọc hồ sơ kiểm tra người dùng có quyền truy cập đúng record/tenant trước khi gửi yêu cầu unwrap DEK.
-3. Workload giải mã chỉ được gọi **Decrypt/Unwrap** bằng key ID phù hợp; không được Sign hoặc sửa key policy.
-4. Plaintext DEK và dữ liệu hồ sơ tồn tại trong bộ nhớ càng ngắn càng tốt; không được đưa vào log.
-5. Khi rotate private key unwrap, ứng dụng phải giữ khả năng mở DEK cũ hoặc rewrap/migrate trước khi retire key. Nếu DEK/khóa riêng bị lộ, cần đánh giá cả wrapped DEK và ciphertext attacker có thể lấy.
+1. Each record holds ciphertext, nonce/tag, wrapped DEK, and key ID/version metadata.
+2. The record-reading API verifies the user is authorized to access that exact record/tenant before requesting DEK unwrapping.
+3. The decryption workload is only permitted to call **Decrypt/Unwrap** using the matching key ID; it cannot Sign or edit key policies.
+4. Plaintext DEKs and record data stay in memory as briefly as possible and never enter logs.
+5. When rotating the unwrap private key, the application must preserve unwrapping old DEKs or rewrap/migrate before retiring the key. If DEK/private key leaks, evaluate both wrapped DEKs and ciphertexts an attacker could obtain.
 
-Không nên đánh đồng quyền **dùng private key** với quyền **đọc mọi hồ sơ**. Authorization ở API dữ liệu và policy khóa phải cùng bảo vệ yêu cầu.
+Never equate permission to **use the private key** with permission to **read every record**. Authorization at the data API and key policies must protect requests together.
 
-## 16. Checklist khi triển khai giới hạn sử dụng private key
+## 16. Checklist When Implementing Private Key Usage Restrictions
 
-1. **Đúng thuật toán:** private key được tạo cho Sign, Decrypt/Unwrap hay KeyAgreement? Có vô tình dùng chung key cho nhiều purpose không?
-2. **Đúng chủ thể:** principal/workload nào được phép gọi phép toán? Role có bị chia sẻ giữa môi trường dev/staging/prod không?
-3. **Đúng dữ liệu:** signing/decrypting service có kiểm tra quyền tenant, trạng thái phê duyệt và object authorization trước khi gọi KMS không?
-4. **Đúng ranh giới:** private key có non-exportable được không? Nếu phải export, ai được phép đọc và các bản sao nằm ở đâu?
-5. **Đúng giao thức:** RSA-OAEP/RSA-PSS, ECDSA/Ed25519, ECDH/X25519 được dùng đúng mục đích và tham số chưa? Verifier có kiểm tra thuật toán và trust key không?
-6. **Đúng vòng đời:** có active/retire/disable/destroy, cryptoperiod, lịch rotation và cách duy trì xác minh/giải mã lịch sử không?
-7. **Đúng quyền quản trị:** runtime Sign/Decrypt có bị tách khỏi key policy admin, rotation và quyền hủy khóa không?
-8. **Đúng kiểm toán:** có log key ID, action, principal, request ID, thời gian và business approval mà không rò rỉ key/credential không?
-9. **Đúng mức giám sát:** có giới hạn tần suất và phát hiện Sign/Decrypt bất thường, thay grant và policy không?
-10. **Đúng ứng phó sự cố:** đã có kế hoạch thay key, cập nhật JWKS/certificate/trust, đánh giá dữ liệu/chữ ký bị ảnh hưởng và migration trước khi hủy chưa?
+1. **Right algorithm:** Was the private key created for Sign, Decrypt/Unwrap, or KeyAgreement? Was any key accidentally shared across purposes?
+2. **Right subject:** Which principal/workload can call the operation? Are roles shared across dev/staging/prod?
+3. **Right data:** Does the signing/decrypting service check tenant permissions, approval state, and object authorization before calling KMS?
+4. **Right boundary:** Can the private key be non-exportable? If export is required, who can read it and where do copies reside?
+5. **Right protocol:** Are RSA-OAEP/RSA-PSS, ECDSA/Ed25519, and ECDH/X25519 used for their exact purposes and parameters? Do verifiers check algorithms and key trust?
+6. **Right lifecycle:** Are active/retire/disable/destroy states, cryptoperiods, rotation schedules, and historical verify/decrypt paths in place?
+7. **Right admin separation:** Is runtime Sign/Decrypt separated from key policy admin, rotation, and key destruction permissions?
+8. **Right auditing:** Are key ID, action, principal, request ID, timestamp, and business approval logged without leaking keys/credentials?
+9. **Right monitoring:** Are rate limits and anomaly detection active for Sign/Decrypt spikes, grant changes, and policy edits?
+10. **Right incident response:** Are plans ready to rotate keys, update JWKS/certificates/trust, assess affected data/signatures, and migrate prior to destruction?
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**1. Khi private key ở KMS và được đánh dấu non-exportable, có thể coi là không bao giờ bị lạm dụng không?**  
-Không. Key material có thể được giữ kín, nhưng attacker có danh tính được cấp `Sign` hoặc `Decrypt` vẫn có thể gọi phép toán trái phép. Phải bảo vệ IAM, key policy, workload và kiểm tra nghiệp vụ.
+**1. When a private key is in KMS and marked non-exportable, can we assume it will never be abused?**  
+No. Key material stays hidden, yet an attacker controlling an identity granted `Sign` or `Decrypt` can still invoke unauthorized operations. Protect IAM, key policies, workloads, and business checks.
 
-**2. Tại sao không dùng một private key RSA chung để vừa ký JWT vừa unwrap DEK?**  
-Hai mục đích có scheme và quyền truy cập khác nhau. Dùng chung key làm mở rộng phạm vi compromise, khó tách audit/rotation và tăng nguy cơ dùng sai thuật toán. Nên tách khóa theo purpose và dùng padding/algorithm phù hợp.
+**2. Why not use a single RSA private key to both sign JWTs and unwrap DEKs?**  
+The two purposes have different schemes and access permissions. Sharing a key widens compromise blast radius, complicates audits/rotation, and increases wrong-algorithm risks. Separate keys by purpose and use appropriate padding/algorithms.
 
-**3. Certificate có EKU serverAuth thì đã tự chặn mọi hành vi ký tài liệu bằng private key chưa?**  
-Chưa. EKU được bên xác minh certificate diễn giải theo giao thức/chính sách; API ký trong phần mềm hoặc HSM có thể vẫn cần chính sách riêng để chặn hành vi ký sai mục đích.
+**3. Does a certificate with EKU `serverAuth` automatically block signing documents with its private key?**  
+No. EKU is interpreted by certificate verifiers per protocol/policy; signing APIs in software or HSMs still require separate policies to block off-purpose signing.
 
-**4. Private key Ed25519 có dùng để giải mã dữ liệu mã hóa bằng public key X25519 không?**  
-Không theo mô hình chuẩn. Ed25519 dùng cho chữ ký; X25519 dùng cho key agreement. Không hoán đổi tùy tiện key material giữa hai thuật toán.
+**4. Can an Ed25519 private key be used to decrypt data encrypted with an X25519 public key?**  
+Not under standard models. Ed25519 is for signing; X25519 is for key agreement. Never arbitrarily swap key material between the two algorithms.
 
-**5. Đổi private key ký JWT nhưng giữ public key cũ trong JWKS thì token giả ký bằng khóa cũ có còn được chấp nhận không?**  
-Có thể, nếu verifier vẫn tin public key cũ và token vượt qua các kiểm tra khác. Khi compromise, phải quyết định cắt trust/thu hồi token phù hợp; rotation thông thường có thể có giai đoạn chồng lấn được kiểm soát.
+**5. If a JWT signing private key is rotated while keeping the old public key in JWKS, can forged tokens signed with the old key still be accepted?**  
+Potentially yes, if verifiers still trust the old public key and tokens pass other checks. Upon compromise, decide to cut trust/revoke tokens appropriately; routine rotation can use controlled overlap periods.
 
-**6. Hủy private key unwrap có làm dữ liệu đã mã hóa trở nên an toàn hơn không?**  
-Hủy khóa có thể ngăn sử dụng về sau qua hệ thống, nhưng không thu hồi byte khóa đã lộ hoặc plaintext đã bị lấy. Nếu không còn khóa để unwrap DEK cũ, dữ liệu hợp lệ có thể không thể giải mã; phải lên kế hoạch migration và retention trước.
+**6. Does destroying an unwrap private key make already-encrypted data safer?**  
+Destroying the key prevents future system usage, yet does not revoke already-leaked key bytes or exfiltrated plaintext. If no key remains to unwrap old DEKs, legitimate data can become undecryptable; plan migration and retention first.
 
-**7. Chữ ký số hợp lệ có chứng minh hóa đơn được phê duyệt hay không?**  
-Chữ ký xác nhận thông điệp không thay đổi và được tạo bằng private key tương ứng với public key đáng tin, theo giả định thuật toán an toàn. Việc hóa đơn **đã được phê duyệt** là điều kiện nghiệp vụ phải được kiểm tra, đưa vào nội dung/chứng cứ ký và xác minh theo quy trình.
+**7. Does a valid digital signature prove an invoice was approved?**  
+A signature confirms the message was unaltered and created using the private key matching a trusted public key, under secure algorithm assumptions. Whether the invoice **was approved** is a business condition that must be validated, included in the signed content/evidence, and verified per workflow.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**Giới hạn sử dụng private key là giới hạn năng lực mật mã và quyền truy cập có kiểm soát**, không chỉ là giấu byte khóa. Private key ký số, private key RSA-OAEP giải mã và private key ECDH tham gia key agreement có **vai trò, thuật toán, thời hạn và rủi ro khác nhau**. Key Usage/EKU của certificate, key spec/KMS policy, IAM và authorization nghiệp vụ là các lớp bổ sung cho nhau.
+**Restricting private key usage means enforcing controlled cryptographic capability and access permissions**, not merely hiding key bytes. Digital signing private keys, RSA-OAEP decryption private keys, and ECDH key-agreement private keys have **distinct roles, algorithms, lifetimes, and risks**. Certificate Key Usage/EKU, KMS key specs/policies, IAM, and business authorization are mutually reinforcing layers.
 
-Để bảo vệ khóa trên toàn bộ vòng đời **tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi và hủy**, cần ưu tiên **giảm khả năng xuất private key, chỉ cho đúng chủ thể gọi đúng phép toán, giới hạn dữ liệu/ngữ cảnh, tách role quản trị, kiểm toán và lập kế hoạch thay khóa**. KMS/HSM giúp giữ và thực thi khóa trong ranh giới được kiểm soát; ứng dụng vẫn phải xác định **ai được phép ký hoặc giải mã cái gì**. Cách thiết kế này giảm cả nguy cơ **mất bí mật khóa** lẫn **lạm dụng năng lực của một khóa chưa từng bị xuất ra ngoài**.
+To protect keys across the entire lifecycle of **generation, provisioning, storage, usage, rotation, revocation, and destruction**, prioritize **minimizing private-key exportability, letting only the right principal call the right operation, scoping data/context, separating admin roles, auditing, and planning key replacement**. KMS/HSM keeps and executes keys inside a controlled boundary; the application must still decide **who is permitted to sign or decrypt what**. This design reduces both the risk of **key material compromise** and **abuse of a key that was never exported**.

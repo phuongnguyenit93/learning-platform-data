@@ -1,51 +1,51 @@
-# Dự án thực hành: Thiết lập SSO bằng OpenID Connect
+# Hands-on Project: Setting Up SSO with OpenID Connect
 
-> **Chương:** Dự án thực hành  
-> **Đề bài:** Thiết lập SSO  
+> **Chapter:** Hands-on Project  
+> **Topic:** Setting Up SSO  
 > **Module:** `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`  
-> **Bối cảnh học tập:** Quản lý vòng đời danh tính trong IAM theo Joiner–Mover–Leaver, từ xác minh và tạo danh tính đến cấp quyền, rà soát và thu hồi khi thay đổi vai trò. Bài liên hệ HR, IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và quyền truy cập tồn dư.  
-> **Thời lượng gợi ý:** 120–180 phút | **Mức độ:** Trung cấp | **Môi trường:** Python 3.10+ và SQLite, chạy cục bộ.
+> **Learning Context:** Identity lifecycle management in IAM following Joiner–Mover–Leaver, from verification and identity creation to provisioning, access review, and revocation on role change. Connects HR, IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing, and residual access.  
+> **Suggested Duration:** 120–180 minutes | **Level:** Intermediate | **Environment:** Python 3.10+ and SQLite, running locally.
 
-## 1. Bài toán thực tế
+## 1. Real-World Problem
 
-Một tổ chức có hai ứng dụng: **Work Portal** cho nhân viên và **Finance Console** dành cho người được phân quyền tài chính. Hiện tại mỗi ứng dụng có hệ thống đăng nhập riêng. Khi nhân viên mới gia nhập (Joiner), quản trị viên phải tạo và thu hồi mật khẩu ở nhiều nơi. Khi một nhân viên chuyển bộ phận (Mover) hoặc nghỉ việc (Leaver), các phiên đăng nhập cũ có thể tiếp tục tồn tại. Do đó công ty muốn triển khai **Single Sign-On (SSO)** qua một Identity Provider (IdP).
+An organization operates two applications: **Work Portal** for employees and **Finance Console** for authorized finance staff. Currently each application has its own login system. When a new employee joins (Joiner), administrators must create and revoke passwords in multiple places. When an employee changes departments (Mover) or leaves (Leaver), old login sessions may persist. Therefore, the company wants to deploy **Single Sign-On (SSO)** via an Identity Provider (IdP).
 
-Bạn được giao xây mô hình **OpenID Connect (OIDC) Authorization Code Flow có PKCE S256**, với hai ứng dụng đóng vai **Relying Party (RP)** và một IdP giả lập. Người dùng đăng nhập ở IdP một lần, sau đó truy cập ứng dụng khác bằng phiên IdP còn hợp lệ. Mỗi ứng dụng tự kiểm tra thông tin đăng nhập và quyền trước khi tạo phiên riêng.
+You are tasked with building an **OpenID Connect (OIDC) Authorization Code Flow with PKCE S256**, featuring two applications acting as **Relying Parties (RPs)** and a simulated IdP. Users log in once at the IdP, then access another application using the valid IdP session. Each application independently verifies login claims and permissions before creating its own session.
 
-Bài tập còn phải chứng minh một số điều thường bị bỏ qua khi cấu hình SSO:
+The exercise must also demonstrate several details often overlooked when configuring SSO:
 
-- **SSO không thay thế authorization.** Xác thực hợp lệ ở IdP không có nghĩa người đó được sử dụng Finance Console.
-- **SCIM không thay thế OIDC.** SCIM đồng bộ tài khoản, nhóm và trạng thái; OIDC xử lý đăng nhập và danh tính phiên.
-- **MFA là một điều kiện bảo đảm xác thực.** Ứng dụng nhạy cảm cần chính sách MFA phù hợp; kết quả MFA phải đến từ IdP đã được kiểm chứng.
-- **Phiên phải theo vòng đời identity.** Chuyển vai trò hoặc rời tổ chức phải làm mất hiệu lực các phiên và quyền cũ, kể cả khi token ban đầu chưa hết hạn.
+- **SSO does not replace authorization.** Valid authentication at the IdP does not mean the user is allowed into Finance Console.
+- **SCIM does not replace OIDC.** SCIM synchronizes accounts, groups, and status; OIDC handles login and session identity.
+- **MFA is an authentication assurance condition.** Sensitive applications need appropriate MFA policies; MFA results must come from a verified IdP.
+- **Sessions must follow the identity lifecycle.** Role changes or departures must invalidate old sessions and permissions, even if initial tokens have not expired.
 
-### Mục tiêu đầu ra
+### Expected Outcomes
 
-Sau bài này, bạn có thể:
+After this lab, you will be able to:
 
-1. Xác định **issuer**, **client ID**, **redirect URI**, **scope**, endpoint authorization/token, **ID token**, **nonce**, **state** và **PKCE**.
-2. Giải thích tại sao mỗi RP phải được đăng ký với **redirect URI chính xác** và kiểm tra chặt chẽ `iss`, `aud`, chữ ký, thời hạn và `nonce` của ID token.
-3. Thiết lập mô phỏng hai ứng dụng sử dụng cùng IdP nhưng có **phiên ứng dụng tách biệt** và điều kiện truy cập khác nhau.
-4. Chứng minh người dùng có thể **SSO từ Portal sang Finance**, đồng thời quyền Finance vẫn bị chặn khi role hoặc MFA không đáp ứng.
-5. Mô phỏng các lỗi: `state` không khớp, authorization code bị dùng lại, PKCE sai, ID token có issuer/audience/nonce/chữ ký/thời hạn không hợp lệ.
-6. Giải thích việc thu hồi phiên khi **Mover/Leaver**, tác động của token còn hạn, SCIM provisioning và access review.
-7. Lập kế hoạch chuyển từ mock sang IdP thật với **OIDC Discovery, JWKS, MFA chống phishing và kiểm toán**.
+1. Identify **issuer**, **client ID**, **redirect URI**, **scope**, authorization/token endpoints, **ID token**, **nonce**, **state**, and **PKCE**.
+2. Explain why each RP must be registered with an **exact redirect URI** and strictly validate the ID token's `iss`, `aud`, signature, expiration, and `nonce`.
+3. Configure a simulation where two applications share the same IdP yet maintain **separate application sessions** and distinct access rules.
+4. Demonstrate that a user can **SSO from Portal to Finance**, while Finance access remains blocked if role or MFA conditions are unmet.
+5. Simulate failures: mismatched `state`, replayed authorization code, invalid PKCE, and ID tokens with invalid issuer/audience/nonce/signature/expiration.
+6. Explain session revocation during **Mover/Leaver**, the impact of unexpired tokens, SCIM provisioning, and access reviews.
+7. Plan the migration from mock to a real IdP with **OIDC Discovery, JWKS, phishing-resistant MFA, and auditing**.
 
-**Phạm vi:** Đây là một mô hình **SSO cục bộ**, không chạy máy chủ HTTP, không mở trình duyệt, không phát hành token của IdP thật và không kết nối mạng. Để người học theo dõi các bước, chương trình mô phỏng một ID token được ký bằng **HS256 với khóa chia sẻ chỉ dành cho lab**. Một triển khai OIDC thật phải sử dụng thư viện đã kiểm thử, phương thức ký được IdP công bố (thường là chữ ký bất đối xứng), JWKS phù hợp, HTTPS và các kiểm tra an toàn đã cấu hình; **không dùng đoạn mã JWT của lab làm bộ xác thực production**.
+**Scope:** This is a **local SSO model**—no HTTP server is started, no browser is opened, no real IdP tokens are issued, and no network connections occur. To help learners trace every step, the program simulates an ID token signed with **HS256 using a lab-only shared key**. A real OIDC deployment must use vetted libraries, IdP-published signing methods (typically asymmetric signatures), proper JWKS, HTTPS, and configured security checks; **never use the lab's JWT snippet as a production validator**.
 
-## 2. Kiến trúc và cách phối hợp IAM–IdP–SSO
+## 2. Architecture and Coordination Across IAM–IdP–SSO
 
 ```mermaid
 flowchart TD
     HR["HR: Joiner / Mover / Leaver"] --> IAM["IAM lifecycle + Role policy"]
     IAM -->|"Provision User / Group"| SCIM["SCIM adapter"]
     SCIM --> IDP["Identity Provider"]
-    USER["Người dùng / trình duyệt"] --> PORTAL["Work Portal (RP 1)"]
+    USER["User / Browser"] --> PORTAL["Work Portal (RP 1)"]
     USER --> FIN["Finance Console (RP 2)"]
     PORTAL -->|"OIDC Authorization Code + PKCE"| IDP
     FIN -->|"OIDC Authorization Code + PKCE"| IDP
-    IDP -->|"ID token / claim xác thực"| PORTAL
-    IDP -->|"ID token / claim xác thực"| FIN
+    IDP -->|"ID token / auth claims"| PORTAL
+    IDP -->|"ID token / auth claims"| FIN
     PORTAL --> AUTHZ["Authorization: RBAC + ABAC"]
     FIN --> AUTHZ
     IAM --> AUTHZ
@@ -53,60 +53,60 @@ flowchart TD
     IDP --> AUDIT
 ```
 
-| Thành phần | Trách nhiệm trong bài |
+| Component | Responsibility in This Lab |
 |---|---|
-| **HR / identity lifecycle** | Định danh nhân viên, ngày hiệu lực, trạng thái ACTIVE/DISABLED và role được phê duyệt |
-| **IAM** | Xác định quyền cần cấp/thu hồi, nhóm IdP và chính sách RBAC/ABAC |
-| **SCIM / provisioning** | Tạo, sửa, vô hiệu hóa account và membership trong IdP/ứng dụng đích |
-| **IdP** | Xác thực người dùng, quản lý phiên SSO và MFA, trả authorization code và token |
-| **RP / ứng dụng** | Khởi tạo login, sinh `state`, `nonce`, PKCE; đổi code lấy token; xác thực ID token và lập phiên riêng |
-| **PEP/PDP** | Kiểm tra vai trò, tenant, trạng thái lifecycle, MFA và quyền với từng tài nguyên |
-| **Audit / access review** | Lưu actor, phiên, kết quả xác thực/ủy quyền và bằng chứng thu hồi |
+| **HR / identity lifecycle** | Defines employee identifier, effective date, ACTIVE/DISABLED state, and approved role |
+| **IAM** | Determines permissions to grant/revoke, IdP groups, and RBAC/ABAC policies |
+| **SCIM / provisioning** | Creates, updates, disables accounts and memberships in IdP/target apps |
+| **IdP** | Authenticates users, manages SSO sessions and MFA, issues authorization codes and tokens |
+| **RP / application** | Initiates login, generates `state`, `nonce`, PKCE; exchanges code for token; validates ID token and creates its own session |
+| **PEP/PDP** | Enforces role, tenant, lifecycle state, MFA, and resource-level permissions |
+| **Audit / access review** | Records actor, session, authentication/authorization results, and revocation evidence |
 
-Điểm đáng chú ý: **một IdP session không phải một ứng dụng session**. Người dùng có thể đã SSO ở IdP nhưng RP vẫn phải đổi code, kiểm tra token và tạo phiên của chính mình. Khi người dùng bị Leaver, phải xử lý cả session IdP, session RP, token và quyền tồn dư ở ứng dụng downstream.
+Key point: **an IdP session is not an application session**. A user may already have an SSO session at the IdP, but each RP must still exchange an authorization code, verify the token, and establish its own session. On Leaver, you must address the IdP session, RP sessions, tokens, and residual permissions in downstream applications.
 
-### 2.1. Mô hình Authorization Code + PKCE
+### 2.1. Authorization Code + PKCE Flow
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
+    participant B as Browser
     participant RP as Relying Party
     participant OP as IdP / OpenID Provider
-    B->>RP: Mở /login
-    RP->>RP: Sinh state, nonce, code_verifier
-    RP->>OP: /authorize với code_challenge (S256)
-    OP->>B: Xác thực + MFA nếu cần
-    OP-->>RP: Redirect về URI đã đăng ký, code + state
-    RP->>RP: Kiểm tra state và context của phiên khởi tạo
+    B->>RP: Open /login
+    RP->>RP: Generate state, nonce, code_verifier
+    RP->>OP: /authorize with code_challenge (S256)
+    OP->>B: Authenticate + MFA if required
+    OP-->>RP: Redirect to registered URI, code + state
+    RP->>RP: Validate state and initiating session context
     RP->>OP: /token: code + code_verifier + redirect_uri
-    OP->>OP: Kiểm tra PKCE, code, client, redirect
-    OP-->>RP: ID token và token response
-    RP->>RP: Xác minh chữ ký, iss, aud, exp, nonce
-    RP->>RP: Kiểm tra role / tenant / assurance
-    RP-->>B: Session RP được cấp
+    OP->>OP: Verify PKCE, code, client, redirect
+    OP-->>RP: ID token and token response
+    RP->>RP: Verify signature, iss, aud, exp, nonce
+    RP->>RP: Check role / tenant / assurance
+    RP-->>B: RP Session issued
 ```
 
-**Các kiểm soát phải phân biệt:**
+**Controls to distinguish:**
 
-- `state` gắn response với một yêu cầu login RP đã khởi tạo, chống CSRF/login injection; cần ngẫu nhiên và ràng buộc với session trình duyệt khởi tạo. IdP thường chỉ phản hồi nguyên giá trị này, không cần hiểu nội dung.
-- `nonce` gắn **ID token** với yêu cầu xác thực hiện tại; RP phải đối chiếu sau khi xác thực token.
-- `code_verifier` là bí mật ngẫu nhiên do RP giữ, **không gửi qua front channel**; `code_challenge=BASE64URL(SHA256(code_verifier))` được gửi tới IdP. Token endpoint kiểm tra verifier.
-- `redirect_uri` là URI callback đã đăng ký; RP/IdP phải so khớp **chính xác** với giá trị của flow, tránh open redirect và đánh cắp code.
-- `ID token` thông báo kết quả xác thực; không mặc định coi ID token là **access token** để gọi resource API.
-- `iss`, `aud`, `exp`, `iat`, `sub` và `nonce` phải được xác minh với thuật toán/khóa được tin cậy. Trong SSO production, **issuer và thuật toán ký** phải được cấu hình/pin qua OIDC Discovery và chính sách client.
+- `state` binds the response to an RP-initiated login request, preventing CSRF/login injection; it must be random and bound to the initiating browser session. The IdP typically echoes this exact value without interpreting its contents.
+- `nonce` binds the **ID token** to the current authentication request; the RP must compare it after verifying the token.
+- `code_verifier` is a random secret kept by the RP and **never sent over the front channel**; `code_challenge=BASE64URL(SHA256(code_verifier))` is sent to the IdP. The token endpoint verifies the verifier.
+- `redirect_uri` is the pre-registered callback URI; RP/IdP must match it **exactly** for the flow to prevent open redirects and code theft.
+- `ID token` communicates the authentication result; do not treat an ID token as an **access token** to call resource APIs by default.
+- `iss`, `aud`, `exp`, `iat`, `sub`, and `nonce` must be verified with trusted algorithms/keys. In production SSO, **issuer and signing algorithms** must be configured/pinned via OIDC Discovery and client policy.
 
-## 3. Cấu hình hai ứng dụng minh họa
+## 3. Configuration of the Two Sample Applications
 
-| Ứng dụng | Client ID | Redirect URI được cho phép | Điều kiện truy cập |
+| Application | Client ID | Allowed Redirect URI | Access Conditions |
 |---|---|---|---|
-| Work Portal | `work-portal-client` | `https://portal.example.test/oidc/callback` | Nhân viên ACTIVE, tenant đúng, permission `portal:view` |
-| Finance Console | `finance-console-client` | `https://finance.example.test/oidc/callback` | Role `finance_approver`, MFA đã được IdP xác thực, tenant đúng |
+| Work Portal | `work-portal-client` | `https://portal.example.test/oidc/callback` | ACTIVE employee, matching tenant, permission `portal:view` |
+| Finance Console | `finance-console-client` | `https://finance.example.test/oidc/callback` | Role `finance_approver`, IdP-verified MFA, matching tenant |
 
-IdP giả lập có issuer `https://idp.example.test`. Domain `example.test` là tên miền ví dụ, không phát sinh request thật. Ứng dụng Finance cần cả role tài chính và tín hiệu MFA mới trong chính sách; một người có SSO thành công vào Portal không tự được vào Finance.
+The mock IdP has issuer `https://idp.example.test`. The `example.test` domain is an example name and generates no real requests. Finance requires both a finance role and a fresh MFA signal by policy; a user who successfully signs into Portal via SSO is not automatically admitted to Finance.
 
-### 3.1. Danh tính giả lập
+### 3.1. Mock Identities
 
-| Subject | Tenant | Vai trò | Trạng thái |
+| Subject | Tenant | Role | State |
 |---|---|---|---|
 | `sub-100001` | tenant-a | employee | ACTIVE |
 | `sub-100002` | tenant-a | finance_approver | ACTIVE |
@@ -114,39 +114,39 @@ IdP giả lập có issuer `https://idp.example.test`. Domain `example.test` là
 | `sub-100003` | tenant-a | employee | DISABLED |
 | `sub-100004` | tenant-a | employee | PENDING_START |
 
-Trạng thái ACTIVE và ngày bắt đầu có hiệu lực là điều kiện cơ bản. Chuyển tenant, vai trò hoặc trạng thái phải phát sinh từ quy trình HR/IAM đã được xác minh; các lệnh thay đổi trong lab chỉ để mô phỏng kết quả của Mover/Leaver.
+ACTIVE status and an effective start date are baseline requirements. Changing tenant, role, or state must originate from verified HR/IAM workflows; modification commands in the lab merely simulate Mover/Leaver outcomes.
 
-## 4. Chuẩn bị
+## 4. Preparation
 
-Tạo thư mục làm việc riêng và cài Python 3.10 hoặc mới hơn. Chương trình sử dụng duy nhất thư viện chuẩn: `argparse`, `sqlite3`, `secrets`, `hashlib`, `hmac`, `base64`, `json`, `datetime` và `urllib.parse`.
+Create a dedicated working directory and install Python 3.10 or newer. The program uses standard libraries only: `argparse`, `sqlite3`, `secrets`, `hashlib`, `hmac`, `base64`, `json`, `datetime`, and `urllib.parse`.
 
 ```text
 oidc-sso-lab/
 ├── sso_lab.py
-└── sso-lab.sqlite        # tự tạo sau khi chạy init
+└── sso-lab.sqlite        # auto-created after running init
 ```
 
-Mô hình lưu dữ liệu mock IdP và RP trong **cùng một SQLite** để tiện học, nhưng chia bảng theo ranh giới nghiệp vụ. Hệ thống production cần tách vùng tin cậy, lưu state/verifier an toàn phía RP, truyền code qua HTTPS và dùng token endpoint của IdP được đăng ký.
+The model stores mock IdP and RP data in the **same SQLite database** for convenience, while separating tables along business boundaries. Production systems must isolate trust zones, store state/verifier securely on the RP side, transmit codes over HTTPS, and use the registered IdP token endpoint.
 
-## 5. Triển khai mock OIDC SSO
+## 5. Implementing the Mock OIDC SSO
 
-Tạo file `sso_lab.py`. Các lệnh của chương trình:
+Create `sso_lab.py`. Supported commands:
 
-| Lệnh | Mục đích |
+| Command | Purpose |
 |---|---|
-| `init` | Tạo danh tính giả và khóa ký JWT chỉ dùng trong lab |
-| `start --app ...` | RP tạo yêu cầu login, lưu `state`/`nonce`/PKCE |
-| `provider-login --state ... --subject ... [--mfa]` | Giả lập IdP xác thực lần đầu; phát hành code và phiên IdP |
-| `provider-sso --state ... --idp-session ...` | Dùng lại phiên IdP để xác thực ứng dụng thứ hai |
-| `callback --app ... --state ... --code ...` | RP đổi code, kiểm tra PKCE/ID token, cấp phiên RP |
-| `access --rp-session ... --permission ... --tenant ...` | Kiểm tra authorization ở ứng dụng |
-| `inspect --subject ...` | Xem trạng thái identity và số phiên còn trong DB |
-| `lab-move` / `lab-leaver` | Mô phỏng Mover/Leaver và thu hồi phiên |
-| `audit` | Xem dấu vết sự kiện và kết quả (không in token) |
+| `init` | Create mock identities and lab-only JWT signing key |
+| `start --app ...` | RP creates login request, stores `state`/`nonce`/PKCE |
+| `provider-login --state ... --subject ... [--mfa]` | Simulates initial IdP login; issues code and IdP session |
+| `provider-sso --state ... --idp-session ...` | Reuses IdP session to authenticate the second app |
+| `callback --app ... --state ... --code ...` | RP exchanges code, checks PKCE/ID token, issues RP session |
+| `access --rp-session ... --permission ... --tenant ...` | Checks application authorization |
+| `inspect --subject ...` | Displays identity state and remaining DB sessions |
+| `lab-move` / `lab-leaver` | Simulates Mover/Leaver and revokes sessions |
+| `audit` | Displays event trail and outcomes (without printing tokens) |
 
-**Đặt biến test:** Các giá trị in ra như `STATE`, `CODE`, `IDP_SESSION`, `RP_SESSION` là chuỗi ngẫu nhiên. Trong hướng dẫn sau, tên in hoa chỉ là placeholder. Phải sao chép giá trị thực tế của lần chạy vào lệnh tương ứng, không nhập nguyên chữ placeholder.
+**Setting test variables:** Printed values like `STATE`, `CODE`, `IDP_SESSION`, and `RP_SESSION` are random strings. In the instructions below, uppercase names are placeholders only. Copy the actual values from your run into the corresponding commands—do not enter the literal placeholder text.
 
-### 5.1. Khai báo cấu hình, dữ liệu và tiện ích
+### 5.1. Configuration, Schema, and Utilities
 
 ```python
 import argparse
@@ -321,7 +321,7 @@ def signing_key(conn):
 
 
 def jwt_sign_mock(claims, key):
-    """Chỉ là mô phỏng HS256 cục bộ; không phải thư viện JWT production."""
+    """Local HS256 simulation only; not a production JWT library."""
     header = {"typ": "JWT", "alg": "HS256"}
     h = b64url(json.dumps(header, separators=(",", ":")).encode("utf-8"))
     p = b64url(json.dumps(claims, separators=(",", ":")).encode("utf-8"))
@@ -331,7 +331,7 @@ def jwt_sign_mock(claims, key):
 
 
 def jwt_validate_mock(token, key, expected_client, expected_nonce, now):
-    """Kiểm tra cú pháp, MAC và các claims OIDC cơ bản trong mock."""
+    """Verify syntax, MAC, and basic OIDC claims in mock."""
     parts = token.split(".")
     if len(parts) != 3:
         fail("BAD_TOKEN_FORMAT")
@@ -415,12 +415,12 @@ def start_flow(conn, app):
     }
     print("AUTHORIZE_URL: " + ISSUER + "/authorize?" + urlencode(params))
     print("STATE: " + state)
-    print("Bảo vệ state/verifier trong session RP; không đưa vào audit")
+    print("Protect state/verifier in RP session; do not put in audit logs")
 
 
 
 def issue_authorization_code(conn, flow, person, amr, auth_time):
-    """Provider giả lập phát một code ràng buộc flow, app và PKCE."""
+    """Mock provider issues a code bound to flow, app, and PKCE."""
     if flow["status"] != "STARTED" or epoch() >= flow["expires_at"]:
         fail("FLOW_NOT_STARTABLE")
     code = secrets.token_urlsafe(32)
@@ -443,7 +443,7 @@ def issue_authorization_code(conn, flow, person, amr, auth_time):
 
 
 def provider_login(conn, state, subject, mfa):
-    """IdP login đầu tiên: primary/MFA được GIẢ LẬP bằng CLI."""
+    """Initial IdP login: primary/MFA are SIMULATED via CLI."""
     flow = flow_by_state(conn, state)
     if not flow or epoch() >= flow["expires_at"]:
         fail("INVALID_OR_EXPIRED_STATE")
@@ -451,7 +451,7 @@ def provider_login(conn, state, subject, mfa):
     now = epoch()
     if not eligible(person, now):
         fail("IDENTITY_NOT_ELIGIBLE")
-    # Trong hệ thống thật, IdP phải tự xác minh các yếu tố và ghi amr.
+    # In real systems, the IdP must verify factors itself and set amr.
     amr = ["pwd", "otp"] if mfa else ["pwd"]
     idp_token = secrets.token_urlsafe(32)
     with conn:
@@ -471,7 +471,7 @@ def provider_login(conn, state, subject, mfa):
 
 
 def provider_sso(conn, state, idp_token):
-    """Tái sử dụng phiên IdP cho RP thứ hai, không đăng nhập primary lại."""
+    """Reuse IdP session for a second RP without re-entering primary login."""
     flow = flow_by_state(conn, state)
     now = epoch()
     if not flow or now >= flow["expires_at"]:
@@ -501,7 +501,7 @@ def provider_sso(conn, state, idp_token):
 
 
 def callback(conn, app, state, code, fault):
-    """RP kiểm tra code binding/PKCE/token rồi mới lập app session."""
+    """RP validates code binding/PKCE/token before creating an app session."""
     if app not in CLIENTS:
         fail("UNKNOWN_APP")
     cfg = CLIENTS[app]
@@ -529,7 +529,7 @@ def callback(conn, app, state, code, fault):
         fail("CODE_OR_REDIRECT_BINDING_MISMATCH")
 
     with conn:
-        # Mô phỏng IdP đã nhận code: dùng một lần, ngay cả khi token không đạt.
+        # Simulate IdP consuming the code: single-use even if token validation fails.
         conn.execute(
             "UPDATE auth_codes SET consumed=1 WHERE code_hash=?",
             (authorization["code_hash"],),
@@ -667,7 +667,7 @@ def inspect(conn, subject):
 
 
 def lab_move(conn, subject, role):
-    """Chỉ mô phỏng Mover đã được HR phê duyệt."""
+    """Only simulates an HR-approved Mover."""
     person = identity(conn, subject)
     if not eligible(person, epoch()):
         fail("IDENTITY_NOT_ELIGIBLE")
@@ -686,7 +686,7 @@ def lab_move(conn, subject, role):
 
 
 def lab_leaver(conn, subject):
-    """Chỉ mô phỏng Leaver từ nguồn HR hợp lệ."""
+    """Only simulates a Leaver from a valid HR source."""
     person = identity(conn, subject)
     if person["state"] == "DISABLED":
         print("ALREADY_DISABLED")
@@ -722,7 +722,7 @@ def main():
     p.add_argument("--state", required=True)
     p.add_argument("--subject", required=True)
     p.add_argument("--mfa", action="store_true",
-                   help="Chỉ giả lập IdP đã xác minh yếu tố thứ hai")
+                   help="Simulates IdP having verified the second factor")
 
     p = sub.add_parser("provider-sso")
     p.add_argument("--state", required=True)
@@ -734,7 +734,7 @@ def main():
     p.add_argument("--code", required=True)
     p.add_argument("--fault", choices=[
         "none", "pkce", "issuer", "audience", "nonce", "signature", "expired"
-    ], default="none", help="Chỉ để kiểm thử xác minh callback")
+    ], default="none", help="For callback verification testing only")
 
     p = sub.add_parser("access")
     p.add_argument("--rp-session", required=True)
@@ -762,7 +762,7 @@ def main():
         if args.command == "init":
             init(conn)
         else:
-            signing_key(conn)  # Mọi lệnh khác yêu cầu init đã chạy.
+            signing_key(conn)  # All other commands require init to have run.
             if args.command == "start":
                 start_flow(conn, args.app)
             elif args.command == "provider-login":
@@ -793,22 +793,22 @@ if __name__ == "__main__":
         sys.exit(2)
 ```
 
-### 5.2. Đọc hiểu ba lớp session
+### 5.2. Understanding the Three Session Layers
 
-- **Flow RP:** `auth_flows` giữ state đã hash, nonce và PKCE verifier để ghép callback với yêu cầu login ban đầu. Trong mock, một flow được tiêu thụ đúng một lần. Khi thử callback khác app hoặc state khác, không được cấp phiên.
-- **IdP session:** `idp_sessions` ghi danh tính đã xác thực, `amr`, `auth_time`, phiên bản identity và hạn dùng. Phiên này giúp người dùng thực hiện SSO tới RP thứ hai mà không cần nhập lại primary credential.
-- **RP session:** `rp_sessions` chỉ được tạo sau khi xác thực ID token và áp dụng chính sách của ứng dụng. RP lưu bản sao phiên bản identity và mức bảo đảm xác thực. Khi Mover/Leaver, một phiên RP cũ phải hết hiệu lực.
-- **Authorization code:** `auth_codes` chứa khóa nối với flow, app, redirect URI và PKCE. Code dùng một lần và có TTL 120 giây. Đây là mã chuyển giao ngắn hạn, không phải access token để truy cập API.
-- **Audit:** Chương trình lưu ID, loại thao tác và lý do, không lưu code, state, session token hoặc khóa ký trong audit. Database cục bộ không có bảo đảm chống sửa log; production cần hạ tầng audit riêng.
+- **RP flow:** `auth_flows` stores hashed state, nonce, and PKCE verifier to correlate the callback with the initial login request. In the mock, a flow is consumed exactly once. Calling callback for a different app or with a different state cannot issue a session.
+- **IdP session:** `idp_sessions` records the authenticated identity, `amr`, `auth_time`, identity version, and expiration. This session allows the user to SSO into a second RP without re-entering primary credentials.
+- **RP session:** `rp_sessions` is created only after validating the ID token and applying application policy. The RP stores a snapshot of the identity version and authentication assurance level. During Mover/Leaver, old RP sessions must become invalid.
+- **Authorization code:** `auth_codes` stores bindings to the flow, app, redirect URI, and PKCE. Codes are single-use with a 120-second TTL. This is a short-lived handoff code, not an access token for calling APIs.
+- **Audit:** The program logs IDs, action types, and reasons, without logging codes, states, session tokens, or signing keys in the audit table. A local database offers no tamper resistance; production requires dedicated audit infrastructure.
 
-**Các giá trị dùng trong CLI là mô phỏng:** `--subject` và `--mfa` ở lệnh `provider-login` là cách người học điều khiển phản hồi IdP. Production không được để trình duyệt tự chọn subject đã xác thực hoặc tự báo “đã MFA”. OIDC real flow sử dụng credential, session và challenge xác thực do IdP kiểm soát; token chỉ được tin sau khi RP xác minh toàn bộ.
+**CLI values are simulated:** `--subject` and `--mfa` in `provider-login` allow the learner to drive the mock IdP response. Production must never let a browser choose the authenticated subject or self-assert "MFA done." A real OIDC flow relies on IdP-controlled credentials, sessions, and authentication challenges; tokens are trusted only after full RP validation.
 
 
-## 6. Thực hành thiết lập SSO cho Work Portal
+## 6. Practicing SSO Setup for Work Portal
 
-Tất cả lệnh bên dưới chạy từ thư mục `oidc-sso-lab`, nơi có file `sso_lab.py`. Mỗi bước phải thay `STATE_PORTAL`, `CODE_PORTAL` và các tên token bằng **chuỗi do lệnh trước đó in ra**. Không sử dụng giá trị cố định trong tài liệu.
+All commands below run from `oidc-sso-lab` containing `sso_lab.py`. At every step, replace `STATE_PORTAL`, `CODE_PORTAL`, and token names with the **strings printed by the preceding command**. Do not use fixed values from documentation.
 
-### 6.1. Khởi tạo và đăng ký client
+### 6.1. Initializing and Registering the Client
 
 ```bash
 python sso_lab.py init
@@ -816,62 +816,62 @@ python sso_lab.py inspect --subject sub-100002
 python sso_lab.py start --app portal
 ```
 
-Kết quả `init`: `INITIALIZED: sso-lab.sqlite`. `inspect` cho thấy người dùng Finance `sub-100002` thuộc tenant-a, ACTIVE và chưa có phiên trong database.
+`init` outputs `INITIALIZED: sso-lab.sqlite`. `inspect` shows Finance user `sub-100002` in `tenant-a`, ACTIVE, with no sessions in the database yet.
 
-Lệnh `start` in **AUTHORIZE_URL** có các tham số OIDC:
+`start` prints **AUTHORIZE_URL** containing OIDC parameters:
 
 ```text
 response_type=code
 client_id=work-portal-client
 redirect_uri=https://portal.example.test/oidc/callback
 scope=openid profile
-state=<chuỗi ngẫu nhiên>
-nonce=<chuỗi ngẫu nhiên>
-code_challenge=<SHA256 của verifier, mã hóa Base64URL>
+state=<random string>
+nonce=<random string>
+code_challenge=<SHA256 of verifier, Base64URL encoded>
 code_challenge_method=S256
 ```
 
-Địa chỉ đầy đủ được URL encode. Lệnh cũng in `STATE` để người học chuyển sang bước tiếp theo; giá trị này không được ghi vào log hoặc chia sẻ qua kênh công khai. **code_verifier không xuất hiện trong authorize URL**; nó được lưu trong state của RP (ở đây là bảng `auth_flows`).
+The full address is URL-encoded. The command also prints `STATE` for the next step; do not log this value or share it over public channels. **code_verifier does not appear in the authorize URL**; it stays in RP state (here the `auth_flows` table).
 
-Trong sản phẩm thật, các client cần được đăng ký tại IdP với đúng client ID, loại client, redirect URI và phạm vi OIDC. Không chấp nhận redirect động từ tham số tự do; không dùng wildcard nếu không có cơ chế bảo đảm riêng của provider.
+In production, clients must be registered at the IdP with their exact client ID, client type, redirect URIs, and OIDC scopes. Never accept dynamic redirects from free-form parameters; avoid wildcards unless supported with provider-specific protections.
 
-### 6.2. Người dùng xác thực với IdP
+### 6.2. User Authenticates with the IdP
 
-Sử dụng `STATE` do lệnh `start --app portal` tạo, nhập lệnh:
+Using `STATE` generated by `start --app portal`, run:
 
 ```bash
 python sso_lab.py provider-login --state STATE_PORTAL --subject sub-100002 --mfa
 ```
 
-Chương trình mô phỏng người dùng `sub-100002` đã qua primary auth và TOTP tại IdP. Nó in:
+The program simulates `sub-100002` completing primary auth and TOTP at the IdP. It prints:
 
 ```text
-IDP_SESSION: <token-IdP-ngẫu-nhiên>
-CODE: <authorization-code-ngẫu-nhiên>
+IDP_SESSION: <random-IdP-token>
+CODE: <random-authorization-code>
 CALLBACK_URI: https://portal.example.test/oidc/callback?code=...&state=...
 ```
 
-Lưu tạm `IDP_SESSION` và `CODE` của kết quả thực tế. `IDP_SESSION` đại diện cho trạng thái đăng nhập tại IdP; `CODE` là authorization code ngắn hạn, gắn với Portal client, redirect URI, PKCE challenge và subject. Chúng **không cùng loại token** và không được thay thế cho nhau.
+Temporarily save the actual `IDP_SESSION` and `CODE`. `IDP_SESSION` represents logged-in state at the IdP; `CODE` is a short-lived authorization code bound to the Portal client, redirect URI, PKCE challenge, and subject. They **are not the same type of token** and cannot be substituted for one another.
 
-Khi dùng IdP thật, thao tác xác thực diễn ra trong trình duyệt trên website IdP có HTTPS. Người dùng không được tự xác nhận `--mfa` hoặc chỉ định mình là `sub-100002` từ một CLI.
+With a real IdP, authentication happens in the browser on the IdP's HTTPS site. Users cannot pass `--mfa` or claim to be `sub-100002` from a CLI.
 
-### 6.3. RP nhận callback và tạo phiên ứng dụng
+### 6.3. RP Handles Callback and Creates App Session
 
 ```bash
 python sso_lab.py callback --app portal --state STATE_PORTAL --code CODE_PORTAL
 ```
 
-Kết quả:
+Result:
 
 ```text
 OIDC_ID_TOKEN_VALIDATED_BY_RP
-RP_SESSION: <token-Portal-ngẫu-nhiên>
+RP_SESSION: <random-Portal-token>
 RP_APP: portal
 ```
 
-Tại bước này, mô hình đã kiểm tra code dùng một lần, binding với flow/app/redirect, PKCE, ID token mock và trạng thái identity trước khi cấp phiên Portal. **RP_SESSION** là phiên riêng của Work Portal.
+At this step, the model verified the single-use code, flow/app/redirect binding, PKCE, mock ID token, and identity state before issuing the Portal session. **RP_SESSION** is Work Portal's own session.
 
-Thử API ứng dụng:
+Test the application API:
 
 ```bash
 python sso_lab.py access --rp-session RP_PORTAL --permission portal:view --tenant tenant-a
@@ -879,83 +879,83 @@ python sso_lab.py access --rp-session RP_PORTAL --permission invoice:approve --t
 python sso_lab.py access --rp-session RP_PORTAL --permission portal:view --tenant tenant-b
 ```
 
-Kết quả theo thứ tự:
+Results in order:
 
-| Yêu cầu | Quyết định | Lý do |
+| Request | Decision | Reason |
 |---|---|---|
-| Xem Portal trong tenant-a | `POLICY_ALLOW` | `POLICY_SATISFIED` |
-| Dùng phiên Portal gọi quyền Finance | `POLICY_DENY` | `PERMISSION_NOT_ALLOWED` |
-| Dùng phiên Portal để xem tài nguyên tenant-b | `POLICY_DENY` | `TENANT_MISMATCH` |
+| View Portal in tenant-a | `POLICY_ALLOW` | `POLICY_SATISFIED` |
+| Use Portal session to invoke Finance permission | `POLICY_DENY` | `PERMISSION_NOT_ALLOWED` |
+| Use Portal session to view tenant-b resource | `POLICY_DENY` | `TENANT_MISMATCH` |
 
-Một phiên đăng nhập hợp lệ không cấp quyền truy cập chéo tenant hoặc vượt quá permission của ứng dụng.
+A valid login session does not grant cross-tenant access or exceed the application's allowed permissions.
 
-## 7. SSO sang Finance Console không cần đăng nhập lại
+## 7. SSO to Finance Console Without Logging In Again
 
-Đây là bước phân biệt **SSO** với hai luồng login độc lập. Bạn đang có một phiên IdP còn hạn sau khi đăng nhập Portal bằng `sub-100002`. Mở một flow mới cho ứng dụng Finance:
+This step distinguishes **SSO** from two independent login flows. You hold an unexpired IdP session after logging into Portal as `sub-100002`. Start a new flow for Finance:
 
 ```bash
 python sso_lab.py start --app finance
 ```
 
-Lưu `STATE` mới thành `STATE_FINANCE`. Giữ nguyên token `IDP_SESSION` đã nhận ở mục 6, chạy:
+Save the new `STATE` as `STATE_FINANCE`. Keeping the `IDP_SESSION` from Section 6, run:
 
 ```bash
 python sso_lab.py provider-sso --state STATE_FINANCE --idp-session IDP_SESSION
 ```
 
-Kết quả:
+Output:
 
 ```text
 SSO_REUSED: no_new_primary_login
-CODE: <authorization-code-mới>
+CODE: <new-authorization-code>
 CALLBACK_URI: https://finance.example.test/oidc/callback?code=...&state=...
 ```
 
-Lưu mã mới thành `CODE_FINANCE`. **Không nhập lại yếu tố thứ nhất hoặc MFA** ở bước này vì phiên IdP đang còn hợp lệ và mới đủ mức bảo đảm theo chính sách mock.
+Save the new code as `CODE_FINANCE`. **No re-entry of first factor or MFA** occurs here because the IdP session is still valid and sufficiently fresh per mock policy.
 
 ```bash
 python sso_lab.py callback --app finance --state STATE_FINANCE --code CODE_FINANCE
 ```
 
-Khi role Finance vẫn đúng và MFA còn trong 5 phút, kết quả:
+While the Finance role holds and MFA is within 5 minutes, output is:
 
 ```text
 OIDC_ID_TOKEN_VALIDATED_BY_RP
-RP_SESSION: <token-Finance-ngẫu-nhiên>
+RP_SESSION: <random-Finance-token>
 RP_APP: finance
 ```
 
-Lưu token RP này thành `RP_FINANCE` rồi thử:
+Save this RP token as `RP_FINANCE` and test:
 
 ```bash
 python sso_lab.py access --rp-session RP_FINANCE --permission invoice:read --tenant tenant-a
-python sso_lab.py access --rp-session RP_FINANCE --permission invoice:approve --tenant tenant-a
-python sso_lab.py access --rp-session RP_FINANCE --permission invoice:approve --tenant tenant-b
+python sso_lab.py access --rp-session RP_FINANCE --permission invoice:approve --tenant-a
+python sso_lab.py access --rp-session RP_FINANCE --permission invoice:approve --tenant-b
 ```
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 |---|---|
-| Người có Finance role, phiên MFA mới, cùng tenant, xem hóa đơn | `POLICY_ALLOW: POLICY_SATISFIED` |
-| Người có Finance role, phiên MFA mới, cùng tenant, phê duyệt về mặt permission | `POLICY_ALLOW: POLICY_SATISFIED` |
-| Người tenant-a yêu cầu thao tác trên tài nguyên tenant-b | `POLICY_DENY: TENANT_MISMATCH` |
+| User with Finance role, fresh MFA session, same tenant, view invoice | `POLICY_ALLOW: POLICY_SATISFIED` |
+| User with Finance role, fresh MFA session, same tenant, approve permission check | `POLICY_ALLOW: POLICY_SATISFIED` |
+| `tenant-a` user requests action on `tenant-b` resource | `POLICY_DENY: TENANT_MISMATCH` |
 
-**Quan trọng:** Lệnh `access` kiểm tra permission ở tầng ứng dụng mô phỏng, **không thực sự phê duyệt hóa đơn**. Production còn phải kiểm tra trạng thái hóa đơn, người tạo, hạn mức, phân tách nhiệm vụ (SoD), quyền trên từng bản ghi và phê duyệt giao dịch; MFA hay Finance role đơn lẻ không thay thế những điều kiện đó.
+**Important:** `access` checks permissions at the simulated application layer; **it does not actually approve an invoice**. Production must still verify invoice state, creator, limits, Separation of Duties (SoD), record-level authorization, and transaction approval; MFA or a Finance role alone does not replace those checks.
 
-### 7.1. Những bằng chứng phải quan sát được
+### 7.1. Evidence You Must Observe
 
-- `IDP_SESSION` được cấp **một lần** khi người dùng đăng nhập Portal, rồi được sử dụng lại khi chuyển sang Finance.
-- Mỗi ứng dụng nhận **một authorization code riêng** và tạo **một RP_SESSION riêng**.
-- Portal và Finance có `client_id`, `redirect_uri` và scope permission khác nhau.
-- RP Finance không chấp nhận một nhân viên ACTIVE chưa có Finance role hoặc không thỏa chính sách MFA.
-- Mover/Leaver phải thu hồi các phiên ở cả IdP và RP, không chỉ sửa nhóm trong UI.
+- `IDP_SESSION` is issued **once** when logging into Portal, then reused when moving to Finance.
+- Each application receives **a distinct authorization code** and creates **a distinct RP_SESSION**.
+- Portal and Finance have different `client_id`, `redirect_uri`, and permission scopes.
+- Finance RP rejects an ACTIVE employee who lacks the Finance role or fails MFA policy.
+- Mover/Leaver must revoke sessions at both the IdP and RPs, not just edit groups in a UI.
 
-Một phiên SSO có thể hết hạn trước khi người dùng truy cập RP tiếp theo. Khi phiên không còn hợp lệ, IdP phải yêu cầu xác thực mới thay vì bỏ qua các bước bảo vệ.
+An SSO session may expire before the user accesses the next RP. When invalid, the IdP must require fresh authentication rather than bypassing safeguards.
 
-## 8. Kiểm thử quyền và MFA ở từng ứng dụng
+## 8. Testing Permissions and MFA per Application
 
-### 8.1. Người không có Finance role
+### 8.1. User Without the Finance Role
 
-Dùng `sub-100001` (employee tenant-a), tạo flow Finance hoàn toàn mới:
+Using `sub-100001` (`tenant-a` employee), start a brand-new Finance flow:
 
 ```bash
 python sso_lab.py start --app finance
@@ -963,17 +963,17 @@ python sso_lab.py provider-login --state STATE_NEW --subject sub-100001 --mfa
 python sso_lab.py callback --app finance --state STATE_NEW --code CODE_NEW
 ```
 
-`STATE_NEW` và `CODE_NEW` phải được thay bằng giá trị mới vừa được sinh. Dù IdP giả lập đã báo có MFA, RP Finance phải trả:
+Replace `STATE_NEW` and `CODE_NEW` with the newly generated values. Even though the mock IdP reported MFA, Finance RP must return:
 
 ```text
 OIDC_DENIED: APP_ROLE_REQUIRED
 ```
 
-Không có `RP_SESSION` Finance. Đây là **ủy quyền ứng dụng từ chối**, không phải lỗi đăng nhập IdP.
+No Finance `RP_SESSION` is issued. This is an **application authorization denial**, not an IdP login failure.
 
-### 8.2. Người có Finance role nhưng thiếu MFA
+### 8.2. User with Finance Role but Missing MFA
 
-Tạo flow mới lần nữa, đăng nhập với `sub-100002` **không có** `--mfa`:
+Start a fresh flow again, logging in as `sub-100002` **without** `--mfa`:
 
 ```bash
 python sso_lab.py start --app finance
@@ -981,83 +981,83 @@ python sso_lab.py provider-login --state STATE_NO_MFA --subject sub-100002
 python sso_lab.py callback --app finance --state STATE_NO_MFA --code CODE_NO_MFA
 ```
 
-Kết quả phải là:
+The result must be:
 
 ```text
 OIDC_DENIED: MFA_REQUIRED
 ```
 
-Điều này cho thấy đã có role đúng không đủ khi yêu cầu xác thực mạnh chưa đạt. Trong hệ thống thật, RP có thể yêu cầu IdP **step-up** bằng chính sách OIDC phù hợp và chỉ tiếp tục khi nhận lại kết quả đã xác minh. Mức assurance của `amr`/`acr` phải được hiểu theo hợp đồng IdP; một giá trị chuỗi tùy ý không chứng minh MFA chống phishing.
+This shows that having the right role is insufficient when strong authentication requirements are unmet. In real systems, the RP can ask the IdP for **step-up** via appropriate OIDC policies and proceed only upon receiving verified results. Assurance levels of `amr`/`acr` must follow the IdP contract; an arbitrary string value does not prove phishing-resistant MFA.
 
-### 8.3. MFA đã quá cũ
+### 8.3. Stale MFA
 
-Trong lab, `FRESH_MFA_TTL = 300` giây. Nếu phiên IdP cũ hơn 5 phút và bạn cố sử dụng lại nó để vào Finance, callback trả `OIDC_DENIED: MFA_NOT_FRESH`. Sau khi phiên RP Finance đã được tạo, `access` cũng kiểm tra lại tuổi `auth_time` đối với các quyền Finance. Một ứng dụng production có thể đưa người dùng qua luồng xác thực lại với `max_age`/`acr_values` hoặc cách thức mà IdP hỗ trợ.
+In the lab, `FRESH_MFA_TTL = 300` seconds. If an IdP session is older than 5 minutes and you try reusing it to enter Finance, callback returns `OIDC_DENIED: MFA_NOT_FRESH`. Once a Finance RP session is created, `access` also re-checks `auth_time` age for Finance permissions. Production apps can route users through re-authentication with `max_age`/`acr_values` or IdP-supported mechanisms.
 
-**Không cần ngồi chờ 5 phút để hoàn tất bài:** kiểm thử timeout có thể được mô tả bằng sơ đồ/trình tự; phần bắt buộc là chứng minh được lựa chọn cho phép/từ chối theo role và kết quả MFA của phiên mới. Không sửa đồng hồ hệ thống hoặc database để tạo kết quả giả cho bài nộp.
+**No need to wait 5 minutes to finish the lab:** timeout tests can be described via diagrams/sequences; the required portion is demonstrating allow/deny choices by role and MFA result on fresh sessions. Do not alter system clocks or edit the database to fake submission outputs.
 
-## 9. Kiểm thử bảo vệ OIDC: state, PKCE và ID token
+## 9. Testing OIDC Protections: State, PKCE, and ID Token
 
-Mỗi bài test callback dưới đây cần một **flow mới** và một **authorization code mới**, vì code chỉ dùng một lần. Nếu lấy code đã dùng để test lỗi token, kết quả sẽ là `CODE_REPLAY` trước khi kiểm tra token.
+Each callback test below requires a **new flow** and a **new authorization code**, because codes are single-use. If you reuse a consumed code to test token errors, the result will be `CODE_REPLAY` before reaching token validation.
 
-### 9.1. State không khớp
+### 9.1. State Mismatch
 
-Tạo một flow Portal và một code mới như mục 6, nhưng khi gọi callback thay `state` bằng chuỗi khác:
+Create a Portal flow and new code as in Section 6, then invoke callback replacing `state` with a different string:
 
 ```bash
 python sso_lab.py callback --app portal --state WRONG_STATE --code CODE_VALID
 ```
 
-Mong đợi:
+Expected:
 
 ```text
 LAB_ERROR: INVALID_OR_EXPIRED_STATE
 ```
 
-RP không tìm thấy một flow đã khởi tạo tương ứng với state, nên không được cấp session. Trong trình duyệt thật, `state` còn phải được gắn với **session của chính người đã bắt đầu login**, không thể chỉ dựa vào một record toàn cục tìm theo giá trị state.
+The RP finds no initiated flow matching that state, so no session is issued. In real browsers, `state` must also be bound to **the exact user session that initiated login**, rather than relying solely on a global lookup by state value.
 
-### 9.2. Authorization code dùng lại
+### 9.2. Reused Authorization Code
 
-Sau một callback thành công, gửi lại đúng `CODE` và `STATE` đó:
+After a successful callback, resubmit that exact `CODE` and `STATE`:
 
 ```bash
 python sso_lab.py callback --app portal --state STATE_USED --code CODE_USED
 ```
 
-Kết quả:
+Output:
 
 ```text
 LAB_ERROR: CODE_REPLAY
 ```
 
-Authorization code phải là mã ngắn hạn và **được IdP chấp nhận tối đa một lần**. Session RP được cấp trước đó không biến một code cũ thành hợp lệ cho lần đăng nhập thứ hai.
+Authorization codes must be short-lived and **accepted at most once by the IdP**. A previously issued RP session does not make an old code valid for a second login.
 
-### 9.3. PKCE verifier bị thay đổi
+### 9.3. Tampered PKCE Verifier
 
-Tạo flow Portal + code mới, dùng tùy chọn kiểm thử:
+Create a new Portal flow + code and pass the testing option:
 
 ```bash
 python sso_lab.py callback --app portal --state STATE_NEW --code CODE_NEW --fault pkce
 ```
 
-Mong đợi:
+Expected:
 
 ```text
 OIDC_DENIED: PKCE_MISMATCH
 ```
 
-Đoạn mã `callback` tạo một verifier sai, vì vậy `SHA256(code_verifier)` không khớp challenge đã lưu. Cách kiểm tra này ở production phải nằm tại **token endpoint của IdP**, có kiểm tra client ID, redirect URI và code một lần.
+`callback` injects an invalid verifier so `SHA256(code_verifier)` does not match the stored challenge. In production, this check resides at the **IdP's token endpoint**, along with client ID, redirect URI, and single-use code checks.
 
-### 9.4. Token issuer, audience, nonce, chữ ký và hạn dùng sai
+### 9.4. Invalid Token Issuer, Audience, Nonce, Signature, and Expiration
 
-Với mỗi giá trị `--fault` trong bảng, tạo flow + code mới rồi gọi callback:
+For each `--fault` value in the table, create a new flow + code and invoke callback:
 
 ```bash
 python sso_lab.py callback --app portal --state STATE_NEW --code CODE_NEW --fault issuer
 ```
 
-Thay `issuer` lần lượt bằng `audience`, `nonce`, `signature` và `expired` (mỗi lần dùng state/code của một flow khác).
+Replace `issuer` sequentially with `audience`, `nonce`, `signature`, and `expired` (each time using a fresh flow's state/code).
 
-| Fault mô phỏng | Kết quả bắt buộc |
+| Simulated Fault | Required Result |
 |---|---|
 | `issuer` | `OIDC_DENIED: ISSUER_MISMATCH` |
 | `audience` | `OIDC_DENIED: AUDIENCE_MISMATCH` |
@@ -1065,23 +1065,23 @@ Thay `issuer` lần lượt bằng `audience`, `nonce`, `signature` và `expired
 | `signature` | `OIDC_DENIED: INVALID_ID_TOKEN_SIGNATURE` |
 | `expired` | `OIDC_DENIED: ID_TOKEN_EXPIRED` |
 
-Các lỗi này không được tạo RP_SESSION. Mã fault trong lab **chủ động sửa ID token giả** trước khi verifier đọc. Đó không phải giao diện IdP production. Với token thật, kiểm tra phải dùng thư viện OIDC/JWT đã được kiểm toán, khóa JWKS đúng issuer và thuật toán cho phép; tuyệt đối không chấp nhận `alg=none`, nhầm thuật toán hoặc bỏ qua chữ ký.
+These errors must create no `RP_SESSION`. The lab's fault code **deliberately alters the mock ID token** before the verifier reads it. That is not a production IdP interface. With real tokens, validation must use an audited OIDC/JWT library, JWKS keys matching the issuer, and allowed algorithms; never accept `alg=none`, suffer algorithm confusion, or skip signature checks.
 
-### 9.5. App và redirect URI không khớp
+### 9.5. Mismatched App and Redirect URI
 
-Tạo flow cho Portal nhưng thử:
+Create a flow for Portal, then try:
 
 ```bash
 python sso_lab.py callback --app finance --state STATE_PORTAL_NEW --code CODE_PORTAL_NEW
 ```
 
-Mong đợi `LAB_ERROR: APP_MISMATCH`. Mock còn so sánh redirect URI đã lưu trong flow với cấu hình cho từng ứng dụng và với code. Trên IdP thật, **redirect URI trong authorization request, token request và đăng ký client** phải được đối chiếu nhất quán; không suy client từ một email hay host do người dùng tự khai.
+Expected: `LAB_ERROR: APP_MISMATCH`. The mock also compares the redirect URI stored in the flow against the app's configuration and the code. On a real IdP, **the redirect URI in the authorization request, token request, and client registration** must match consistently; never infer the client from a user-supplied email or host.
 
-## 10. Mover, Leaver và thu hồi phiên SSO
+## 10. Mover, Leaver, and SSO Session Revocation
 
-### 10.1. Mover: thay vai trò ngay sau khi có phiên Finance
+### 10.1. Mover: Changing Roles Right After Obtaining a Finance Session
 
-Khi `sub-100002` còn có một phiên IdP và Finance RP hợp lệ, giả lập HR đã xác minh chuyển người này khỏi vai trò `finance_approver`:
+While `sub-100002` holds valid IdP and Finance RP sessions, simulate HR verifying their transfer out of `finance_approver`:
 
 ```bash
 python sso_lab.py lab-move --subject sub-100002 --role employee
@@ -1090,20 +1090,20 @@ python sso_lab.py access --rp-session RP_FINANCE --permission invoice:approve --
 python sso_lab.py provider-sso --state STATE_OTHER --idp-session IDP_SESSION
 ```
 
-`STATE_OTHER` có thể là state của một flow mới đang chờ. Nếu chưa tạo, kết quả đầu vào không hợp lệ vẫn là từ chối; để kiểm tra cụ thể **IDP_SESSION_UNKNOWN**, hãy tạo `start --app portal` mới rồi dùng state đó.
+`STATE_OTHER` can be the state of a pending new flow. If none is created, invalid input is still rejected; to specifically verify **IDP_SESSION_UNKNOWN**, run a fresh `start --app portal` and pass that state.
 
-Kết quả chính:
+Key results:
 
-- Role của `sub-100002` chuyển thành `employee`, `auth_version` tăng.
-- Các phiên IdP và RP hiện có bị xóa; token RP cũ trả `POLICY_DENY: INVALID_RP_SESSION`.
-- Token IdP cũ không còn dùng cho SSO mới (`LAB_ERROR: IDP_SESSION_UNKNOWN` với state mới hợp lệ).
-- Sau khi đăng nhập lại, người này vào Portal được nhưng **không còn Finance role**; callback Finance từ chối `APP_ROLE_REQUIRED` dù có MFA.
+- `sub-100002`'s role changes to `employee`, and `auth_version` increments.
+- Existing IdP and RP sessions are deleted; the old RP token returns `POLICY_DENY: INVALID_RP_SESSION`.
+- The old IdP token no longer works for new SSO (`LAB_ERROR: IDP_SESSION_UNKNOWN` with a valid new state).
+- After logging in again, they can access Portal but **no longer hold the Finance role**; Finance callback rejects with `APP_ROLE_REQUIRED` even with MFA.
 
-Việc xóa phiên ở mock là tức thời. Production phải phối hợp nguồn HR, version sự kiện, IdP revocation, RP session invalidation, token TTL và đồng bộ nhóm ứng dụng qua SCIM. Không để **quyền Finance tồn dư** do token hoặc cache cũ.
+Session deletion in the mock is instantaneous. Production must coordinate HR source, event versioning, IdP revocation, RP session invalidation, token TTLs, and SCIM application group sync. Never leave **residual Finance permissions** via stale tokens or caches.
 
-### 10.2. Leaver: không tạo phiên mới cho người đã nghỉ
+### 10.2. Leaver: Preventing New Sessions for Departed Employees
 
-Giả lập người này nghỉ việc:
+Simulate this user leaving the company:
 
 ```bash
 python sso_lab.py lab-leaver --subject sub-100002
@@ -1112,145 +1112,145 @@ python sso_lab.py start --app portal
 python sso_lab.py provider-login --state STATE_AFTER_LEAVER --subject sub-100002 --mfa
 ```
 
-Chương trình phải từ chối `LAB_ERROR: IDENTITY_NOT_ELIGIBLE`. Đồng thời các phiên cũ không còn tồn tại.
+The program must reject with `LAB_ERROR: IDENTITY_NOT_ELIGIBLE`. Meanwhile, old sessions no longer exist.
 
-Trên hệ thống thực tế, Leaver yêu cầu nhiều bước: disable người dùng trong IdP, thu hồi phiên SSO/refresh token, session ứng dụng, nhóm và quyền cấp trực tiếp, API token/credential, đồng bộ SCIM tới downstream, đối soát tài khoản mồ côi và log để kiểm toán. **SSO logout không đồng nghĩa toàn bộ phiên ở mọi SaaS đã bị thu hồi.**
+In real systems, Leaver requires multiple steps: disabling the user in the IdP, revoking SSO sessions/refresh tokens, application sessions, groups and direct grants, API tokens/credentials, syncing SCIM downstream, reconciling orphan accounts, and auditing logs. **SSO logout does not mean every session across every SaaS app has been revoked.**
 
-### 10.3. Joiner: đăng nhập chỉ sau ngày hiệu lực
+### 10.3. Joiner: Login Only After Effective Date
 
-Với `sub-100004` ở `PENDING_START` và ngày trong tương lai:
+For `sub-100004` in `PENDING_START` with a future date:
 
 ```bash
 python sso_lab.py start --app portal
 python sso_lab.py provider-login --state STATE_FUTURE --subject sub-100004
 ```
 
-Mong đợi `LAB_ERROR: IDENTITY_NOT_ELIGIBLE`. Trong production, một số tổ chức có quy trình preboarding để đăng ký yếu tố bảo mật trước ngày vào làm, nhưng **quyền truy cập ứng dụng** phải được tách khỏi bước bootstrap và có chính sách riêng. Không cho rằng account đã provision qua SCIM là nhân viên có thể SSO ngay.
+Expected: `LAB_ERROR: IDENTITY_NOT_ELIGIBLE`. In production, some organizations have a pre-boarding workflow to enroll security factors prior to the start date, but **application access** must be separated from bootstrap steps with dedicated policies. Never assume an account provisioned via SCIM allows immediate SSO login.
 
-## 11. Bộ kiểm thử nghiệm thu
+## 11. Acceptance Test Suite
 
-Ghi các lệnh vào báo cáo cùng dữ liệu đầu vào, kết quả dự kiến và thực tế. Che `STATE`, `CODE`, `IDP_SESSION`, `RP_SESSION` nếu chụp màn hình hoặc chia sẻ báo cáo. Tạo flow mới cho mỗi test liên quan đến code/ID token.
+Record commands in your report along with inputs, expected results, and actual results. Redact `STATE`, `CODE`, `IDP_SESSION`, and `RP_SESSION` when taking screenshots or sharing reports. Create a fresh flow for each test involving codes/ID tokens.
 
-| Test | Cách thử | Tiêu chí PASS |
+| Test | Method | PASS Criterion |
 |---|---|---|
-| Portal login bình thường | `start portal → provider-login → callback` | RP Portal có session, `portal:view` được phép đúng tenant |
-| SSO hai ứng dụng | Dùng lại phiên IdP với `provider-sso` cho Finance | Không cần primary login mới; tạo RP Finance session riêng |
-| Portal không có quyền Finance | Gọi `invoice:approve` bằng Portal session | `PERMISSION_NOT_ALLOWED` |
-| Sai tenant | RP tenant-a truy cập tài nguyên tenant-b | `TENANT_MISMATCH` |
-| Không có Finance role | Employee + MFA đăng nhập Finance | `APP_ROLE_REQUIRED` |
-| Thiếu MFA | Finance role nhưng không có `--mfa` | `MFA_REQUIRED` |
-| Người chưa bắt đầu làm | Subject `PENDING_START` đăng nhập | `IDENTITY_NOT_ELIGIBLE` |
-| Người đã nghỉ | Subject `DISABLED` đăng nhập | `IDENTITY_NOT_ELIGIBLE` |
-| State sai | Callback với state khác | `INVALID_OR_EXPIRED_STATE` |
-| Dùng lại code | Callback lần thứ hai bằng code cũ | `CODE_REPLAY` |
-| Callback sang app khác | Flow Portal, callback Finance | `APP_MISMATCH` |
-| PKCE sai | `--fault pkce` | `PKCE_MISMATCH` |
-| Issuer giả | `--fault issuer` | `ISSUER_MISMATCH` |
-| Audience giả | `--fault audience` | `AUDIENCE_MISMATCH` |
-| Nonce sai | `--fault nonce` | `NONCE_MISMATCH` |
-| Chữ ký sai | `--fault signature` | `INVALID_ID_TOKEN_SIGNATURE` |
-| Token hết hạn | `--fault expired` | `ID_TOKEN_EXPIRED` |
-| Mover | `lab-move`, thử token trước thay đổi | Cả phiên IdP/RP cũ bị thu hồi, Finance không còn quyền |
-| Leaver | `lab-leaver`, login và access lại | Không tạo phiên mới, token cũ bị từ chối |
-| Audit | `audit` | Có dấu vết, lý do; không log raw token/code |
+| Normal Portal login | `start portal → provider-login → callback` | Portal RP session issued, `portal:view` allowed for matching tenant |
+| Two-app SSO | Reuse IdP session with `provider-sso` for Finance | No new primary login; separate Finance RP session created |
+| Portal lacks Finance rights | Call `invoice:approve` using Portal session | `PERMISSION_NOT_ALLOWED` |
+| Wrong tenant | `tenant-a` RP accesses `tenant-b` resource | `TENANT_MISMATCH` |
+| Lacks Finance role | Employee + MFA logs into Finance | `APP_ROLE_REQUIRED` |
+| Missing MFA | Finance role without `--mfa` | `MFA_REQUIRED` |
+| Not yet started | `PENDING_START` subject logs in | `IDENTITY_NOT_ELIGIBLE` |
+| Departed user | `DISABLED` subject logs in | `IDENTITY_NOT_ELIGIBLE` |
+| Wrong state | Callback with different state | `INVALID_OR_EXPIRED_STATE` |
+| Reused code | Second callback with old code | `CODE_REPLAY` |
+| Callback to wrong app | Portal flow, Finance callback | `APP_MISMATCH` |
+| Wrong PKCE | `--fault pkce` | `PKCE_MISMATCH` |
+| Spoofed issuer | `--fault issuer` | `ISSUER_MISMATCH` |
+| Spoofed audience | `--fault audience` | `AUDIENCE_MISMATCH` |
+| Wrong nonce | `--fault nonce` | `NONCE_MISMATCH` |
+| Bad signature | `--fault signature` | `INVALID_ID_TOKEN_SIGNATURE` |
+| Expired token | `--fault expired` | `ID_TOKEN_EXPIRED` |
+| Mover | `lab-move`, try pre-change tokens | Old IdP/RP sessions revoked, Finance access gone |
+| Leaver | `lab-leaver`, retry login and access | No new session created, old token denied |
+| Audit | `audit` | Trail and reasons present; no raw tokens/codes logged |
 
-Một test chỉ PASS khi **không tạo phiên hoặc cấp quyền trái chính sách**. Ví dụ ở test `--fault signature`, việc in dòng DENIED là chưa đủ: phải xác minh không xuất hiện `RP_SESSION` và không có access được chấp nhận từ phiên thất bại đó.
+A test passes only when **no unauthorized session or permission is created**. For example, in the `--fault signature` test, printing DENIED is insufficient: you must verify no `RP_SESSION` was created and no access succeeds using that failed flow.
 
-## 12. Từ mô phỏng đến triển khai OIDC thực tế
+## 12. From Simulation to Production OIDC Deployment
 
-### 12.1. Đăng ký IdP và ứng dụng
+### 12.1. Registering the IdP and Applications
 
-Ở một IdP hỗ trợ OIDC, hãy thiết lập cho từng ứng dụng:
+On an OIDC-compliant IdP, configure each application:
 
-| Hạng mục | Thiết kế production |
+| Item | Production Design |
 |---|---|
-| **Issuer** | URL chính xác từ OIDC Discovery, HTTPS; ràng buộc vào ứng dụng tin cậy |
-| **Discovery** | `/.well-known/openid-configuration` để lấy authorization/token/JWKS endpoints theo issuer |
-| **Client ID** | Client ID riêng cho Portal và Finance; phân biệt public/confidential client |
-| **Client authentication** | Confidential client xác thực theo phương thức IdP hỗ trợ; lưu credential trong secret manager |
-| **Response type** | Authorization Code; bật PKCE S256, tránh implicit flow mới |
-| **Redirect URI** | HTTPS chính xác, URI đã đăng ký; không wildcard hoặc user-controlled redirect |
-| **Scopes** | `openid` bắt buộc cho OIDC; thêm profile/email khi thực sự cần |
-| **State và nonce** | Ngẫu nhiên, gắn với phiên RP; kiểm tra một lần và hạn dùng |
-| **PKCE** | Verifier 43–128 ký tự từ nguồn ngẫu nhiên an toàn, challenge S256, kiểm tra ở token endpoint |
-| **ID token** | Kiểm tra chữ ký bằng JWKS đúng issuer, `iss/aud/exp/iat/nonce`, `azp` khi cần và chính sách thuật toán |
-| **MFA** | Dựa trên `amr/acr/auth_time` đáng tin; dùng WebAuthn/FIDO2 hoặc passkey cho quyền nhạy cảm |
-| **Session** | Cookie `Secure`, `HttpOnly`, `SameSite` phù hợp, TTL, CSRF protection và session rotation |
-| **Logout** | RP logout; OIDC RP-Initiated Logout / Front/Back-channel Logout nếu IdP và client hỗ trợ |
-| **Provisioning** | SCIM User/Group lifecycle, RBAC mapping, tenant isolation, reconciliation và revoke |
-| **Audit** | Login, callback denial, session issuance, role/MFA decisions, logout và revocation |
+| **Issuer** | Exact URL from OIDC Discovery, HTTPS; pinned in trusted app config |
+| **Discovery** | `/.well-known/openid-configuration` to retrieve authorization/token/JWKS endpoints per issuer |
+| **Client ID** | Distinct Client IDs for Portal and Finance; distinguish public vs. confidential clients |
+| **Client authentication** | Confidential clients authenticate per IdP-supported method; store credentials in secret manager |
+| **Response type** | Authorization Code; enable PKCE S256, avoid legacy implicit flow |
+| **Redirect URI** | Exact HTTPS registered URI; no wildcards or user-controlled redirects |
+| **Scopes** | `openid` mandatory for OIDC; add profile/email only when truly needed |
+| **State and nonce** | Random, bound to RP session; single-use and expiration-checked |
+| **PKCE** | 43–128 character verifier from CSPRNG, S256 challenge, verified at token endpoint |
+| **ID token** | Verify signature via issuer-matched JWKS, `iss/aud/exp/iat/nonce`, `azp` where needed, and allowed-algorithm policy |
+| **MFA** | Based on trusted `amr/acr/auth_time`; use WebAuthn/FIDO2 or passkeys for sensitive privileges |
+| **Session** | `Secure`, `HttpOnly`, appropriate `SameSite` cookies, TTL, CSRF protection, and session rotation |
+| **Logout** | RP logout; OIDC RP-Initiated Logout / Front/Back-Channel Logout if supported by IdP and clients |
+| **Provisioning** | SCIM User/Group lifecycle, RBAC mapping, tenant isolation, reconciliation, and revocation |
+| **Audit** | Logins, callback denials, session issuance, role/MFA decisions, logouts, and revocations |
 
-Để dựng môi trường thật, bạn cần một tenant thử nghiệm ở IdP, hai ứng dụng được đăng ký, redirect URI dành cho môi trường phát triển, TLS, cơ chế lưu secret đúng chuẩn và bộ SDK OIDC uy tín. Bài thực hành này dùng host `example.test` chỉ như ví dụ kiến trúc; không có bước đăng nhập thực vào các URL đó.
+To stand up a real environment, you need an IdP test tenant, two registered applications, development redirect URIs, TLS, compliant secret storage, and a reputable OIDC SDK. This lab uses `example.test` hosts purely as architectural examples; no actual logins occur against those URLs.
 
-### 12.2. Những giới hạn cần xử lý khi triển khai
+### 12.2. Limitations to Address Before Deployment
 
-**ID token mock dùng HS256 chung một database.** Trong OIDC thực, RP không được tự giả lập nhà phát hành hay tin một khóa chia sẻ tùy ý do ứng dụng điều khiển. Phải dùng metadata và JWKS được tải an toàn, cache/rotation khóa có kiểm soát, kiểm tra thuật toán cho phép và dùng SDK để xử lý các trường hợp phức tạp. Không tự viết parser JWT hoặc handler callback cho production.
+**Mock ID token uses HS256 in a single database.** In real OIDC, RPs must never simulate an issuer or trust an arbitrary app-controlled shared key. Securely fetch metadata and JWKS, implement controlled key caching/rotation, restrict allowed algorithms, and use an SDK for edge cases. Never roll your own JWT parser or callback handler in production.
 
-**State ở lab chỉ được tra theo hash trong SQLite.** Cách này minh họa xác thực giá trị ngẫu nhiên nhưng chưa đầy đủ ràng buộc với browser session/cookie của người khởi tạo. Production cần liên kết flow với cùng user-agent, xử lý nhiều tab, state expiry, callback replay và CSRF đúng chuẩn.
+**State in the lab is looked up solely by hash in SQLite.** This illustrates validating a random value but lacks full binding to the initiating browser session/cookie. Production must tie flows to the same user-agent and properly handle multiple tabs, state expiry, callback replay, and CSRF.
 
-**Provider và RP chạy chung một chương trình.** Mô hình này kiểm tra thứ tự logic nhưng không mô phỏng đầy đủ các ranh giới mạng: CSRF ở trình duyệt, cookie, TLS, reverse proxy, code interception, token substitution, IdP mix-up, back-channel, rate limit và key rotation. Phải kiểm thử các trường hợp đó trong môi trường tích hợp.
+**Provider and RP run inside the same process.** This checks logical ordering but omits full network boundaries: browser CSRF, cookies, TLS, reverse proxies, code interception, token substitution, IdP mix-up, back-channel calls, rate limits, and key rotation. Test all of these in an integration environment.
 
-**MFA được mô phỏng qua flag `--mfa`.** Flag này không hề xác minh thiết bị hoặc người dùng. Production dùng phương pháp IdP được hỗ trợ, ưu tiên chống phishing cho admin và kiểm tra assurance phù hợp trước quyền cao. Không chấp nhận tham số client tự khai `mfa=true`.
+**MFA is simulated via the `--mfa` flag.** That flag verifies neither a device nor a user. Production uses IdP-supported methods, prioritizing phishing resistance for admins and checking appropriate assurance before privileged access. Never accept client-asserted `mfa=true` parameters.
 
-**Role được tra từ DB IAM mock.** Các RP production phải xác định vai trò/quyền từ nguồn đáng tin, không dựa vào email hoặc một nhóm trong token đã cũ. Kết hợp RBAC/ABAC để kiểm tra tenant, trạng thái Joiner–Mover–Leaver, quyền trên tài nguyên, separation of duties và phiên.
+**Roles are read from the mock IAM DB.** Production RPs must determine roles/permissions from authoritative sources rather than relying on emails or stale token groups. Combine RBAC/ABAC to enforce tenant, Joiner–Mover–Leaver state, resource permissions, Separation of Duties, and session validity.
 
-**Logout/revocation chỉ là thao tác xóa dòng DB.** Hệ thống thật cần tính tới phiên IdP và RP độc lập, thời hạn access/refresh token, phiên ở SaaS, back-channel logout nếu được hỗ trợ và đối soát sau Leaver. Khi IdP không khả dụng, hệ thống không nên tự bỏ qua xác thực hoặc MFA để tiếp tục truy cập đặc quyền.
+**Logout/revocation is just deleting DB rows.** Real systems must account for independent IdP and RP sessions, access/refresh token lifetimes, SaaS sessions, back-channel logout if supported, and post-Leaver reconciliation. When the IdP is unavailable, systems must not bypass authentication or MFA to continue privileged access.
 
-### 12.3. Tích hợp vòng đời danh tính và tài khoản dịch vụ
+### 12.3. Integrating Identity Lifecycle and Service Accounts
 
 ```mermaid
 flowchart TD
-    H["HR: JOINER / MOVER / LEAVER"] --> I["IAM: xác minh, version, role policy"]
-    I --> Q["Outbox provisioning"]
-    Q --> SCIM["SCIM IdP và SaaS"]
+    H["HR: JOINER / MOVER / LEAVER"] --> I["IAM: verify, version, role policy"]
+    I --> Q["Provisioning outbox"]
+    Q --> SCIM["SCIM IdP and SaaS"]
     SCIM --> SSO["SSO + MFA"]
     I --> PD["RBAC/ABAC decision"]
-    PD --> APP["Ứng dụng / PEP"]
+    PD --> APP["Application / PEP"]
     SSO --> APP
-    I --> REV["Revoke sessions/token khi role hoặc trạng thái đổi"]
+    I --> REV["Revoke sessions/tokens on role or state change"]
     REV --> SSO
     REV --> APP
     APP --> AUD["Audit + Reconciliation"]
     SCIM --> AUD
 ```
 
-- **Joiner:** Chỉ mở đăng nhập ứng dụng khi identity đã xác minh, được phê duyệt, đến ngày hiệu lực, được provision và đã đáp ứng assurance cần thiết.
-- **Mover:** Tính lại quyền, thu hồi membership/role cũ và phiên không còn hợp lệ; cập nhật app và kiểm tra quyền truy cập tồn dư.
-- **Leaver:** Disable tại IdP, thu hồi phiên/token ở RP và downstream, gỡ quyền trực tiếp, bảo vệ dữ liệu audit, kiểm tra account mồ côi.
-- **Service account:** Không dùng màn hình SSO tương tác của nhân viên để xác thực automation; ưu tiên workload federation, OAuth 2.0 client credentials hoặc cơ chế cấp token phù hợp, owner, scope, rotation và expiry.
-- **Rà soát:** Đối chiếu HR–IAM–IdP–ứng dụng; tìm account chưa thu hồi, group thừa và phiên còn sống sau thay đổi quyền.
+- **Joiner:** Open application login only after identity is verified, approved, effective date reached, provisioned, and required assurance satisfied.
+- **Mover:** Recompute permissions, revoke old memberships/roles and invalidated sessions; update apps and check for residual access.
+- **Leaver:** Disable at IdP, revoke RP and downstream sessions/tokens, remove direct grants, protect audit data, check for orphan accounts.
+- **Service account:** Never use interactive employee SSO screens to authenticate automation; prefer workload federation, OAuth 2.0 client credentials, or suitable token issuance with owner, scope, rotation, and expiration.
+- **Review:** Reconcile HR–IAM–IdP–applications; identify unrevoked accounts, excess groups, and live sessions following permission changes.
 
-## 13. Bài nộp và tiêu chí đánh giá
+## 13. Deliverables and Evaluation Criteria
 
-Bộ bài nộp gồm:
+Submission package includes:
 
-1. File `sso_lab.py`, mô tả cấu hình OIDC client của Portal/Finance và sơ đồ authorization code + PKCE.
-2. Output luồng Portal bình thường và **SSO từ Portal sang Finance** bằng cùng một phiên IdP, đồng thời ghi nhận mỗi RP có phiên riêng.
-3. Bảng kiểm thử mục 11 với **lệnh, đầu vào, kết quả mong đợi, kết quả thực tế, PASS/FAIL**; che toàn bộ state/code/session token trong bản chia sẻ.
-4. Bằng chứng callback từ chối state sai, code replay, PKCE sai, issuer/audience/nonce/signature/expiry sai và không sinh session trái phép.
-5. Bằng chứng ứng dụng Finance chặn người thiếu role/MFA, tenant khác, và Mover/Leaver thu hồi phiên cũ.
-6. Đề xuất triển khai thật: client registration, OIDC Discovery/JWKS, secret management, MFA, logout/revocation, SCIM, access review và việc tách tài khoản dịch vụ.
+1. `sso_lab.py`, descriptions of Portal/Finance OIDC client configurations, and the authorization code + PKCE diagram.
+2. Output of the normal Portal flow and **SSO from Portal to Finance** using the same IdP session, documenting that each RP holds its own session.
+3. Test table from Section 11 with **command, input, expected result, actual result, PASS/FAIL**; redact all state/code/session tokens before sharing.
+4. Evidence that callbacks reject wrong state, code replay, bad PKCE, invalid issuer/audience/nonce/signature/expiry without issuing unauthorized sessions.
+5. Evidence that Finance blocks users lacking role/MFA or from another tenant, and that Mover/Leaver revoke old sessions.
+6. Production deployment proposal: client registration, OIDC Discovery/JWKS, secret management, MFA, logout/revocation, SCIM, access reviews, and separation of service accounts.
 
-| Tiêu chí | Điểm |
+| Criterion | Points |
 |---|---:|
-| Hiểu issuer, client, redirect, flow và các ranh giới SSO | 20 |
+| Understanding of issuer, client, redirect, flow, and SSO boundaries | 20 |
 | Authorization Code + PKCE, state/nonce, token validation | 25 |
-| SSO đa ứng dụng, session riêng, role/tenant/MFA enforcement | 20 |
-| Kiểm thử callback và lỗi bảo mật có chứng cứ | 15 |
-| Joiner–Mover–Leaver, thu hồi phiên, SCIM và audit | 15 |
-| Tài liệu, sơ đồ và tính tái hiện | 5 |
-| **Tổng** | **100** |
+| Multi-app SSO, separate sessions, role/tenant/MFA enforcement | 20 |
+| Callback and security error testing with evidence | 15 |
+| Joiner–Mover–Leaver, session revocation, SCIM, and auditing | 15 |
+| Documentation, diagrams, and reproducibility | 5 |
+| **Total** | **100** |
 
-**Điều kiện đạt:** Một người dùng ACTIVE có thể SSO từ Portal sang Finance qua IdP session còn hợp lệ; mỗi RP chỉ cấp phiên sau khi xác thực flow và token đúng; người thiếu Finance role/MFA bị từ chối; callback sai không cấp phiên; Mover/Leaver làm phiên cũ mất hiệu lực và có kế hoạch thu hồi downstream.
+**Passing criteria:** An ACTIVE user can SSO from Portal to Finance via a valid IdP session; each RP issues a session only after validating the flow and token; users lacking Finance role/MFA are denied; invalid callbacks issue no sessions; Mover/Leaver invalidate old sessions with a downstream revocation plan.
 
-### Câu hỏi thảo luận nâng cao
+### Advanced Discussion Questions
 
-1. Vì sao việc chỉ dùng PKCE mà bỏ kiểm tra `state` hoặc ràng buộc browser session vẫn chưa đủ để chống login CSRF?
-2. Nếu ID token có `aud` là một client ID khác nhưng chữ ký đúng, RP có được chấp nhận không? Vì sao?
-3. Nếu email người dùng đổi khi Mover, trường `sub`, `externalId` và `id` của SCIM nên được quản lý ra sao để không tạo account trùng?
-4. Nếu nhân viên đã SSO tại IdP nhưng quyền Finance vừa bị thu hồi, ứng dụng xử lý session cũ thế nào để giảm độ trễ thu hồi?
-5. Khi IdP hỗ trợ `amr` và `acr`, ứng dụng cần quy ước gì để hiểu một phiên đáp ứng chính sách MFA chống phishing?
-6. Nếu ứng dụng chỉ hỗ trợ SAML thay vì OIDC, những kiểm soát tương đương nào cần áp dụng cho assertion, audience, recipient, destination, InResponseTo và thời hạn?
-7. Khi tài khoản dịch vụ cần truy cập API tự động, vì sao không nên sử dụng SSO browser session và mã OTP của một nhân viên làm credential?
+1. Why is using PKCE alone without validating `state` or binding the browser session insufficient against login CSRF?
+2. If an ID token has `aud` matching a different client ID but a valid signature, may the RP accept it? Why or why not?
+3. If a user's email changes during Mover, how should `sub`, SCIM `externalId`, and SCIM `id` be managed to avoid duplicate accounts?
+4. If an employee already signed in via SSO at the IdP when their Finance permissions are revoked, how should the application handle existing sessions to minimize revocation lag?
+5. When an IdP supports `amr` and `acr`, what conventions must applications establish to verify a session satisfies phishing-resistant MFA policy?
+6. If an application supports only SAML rather than OIDC, what equivalent checks must apply to assertion, audience, recipient, destination, InResponseTo, and validity period?
+7. When a service account needs automated API access, why should an employee's SSO browser session and OTP code never be used as credentials?
 
-Bài thực hành hoàn thành khi bạn giải thích và mô phỏng được **SSO an toàn với Authorization Code + PKCE, phiên IdP/RP tách biệt, xác thực token đúng và kiểm tra quyền theo vòng đời danh tính**.
+This hands-on lab is complete when you can explain and simulate **secure SSO with Authorization Code + PKCE, separated IdP/RP sessions, proper token validation, and identity-lifecycle-driven access checks**.

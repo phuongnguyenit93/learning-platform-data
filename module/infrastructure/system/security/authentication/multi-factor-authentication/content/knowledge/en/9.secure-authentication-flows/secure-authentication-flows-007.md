@@ -1,92 +1,92 @@
-# Gắn thử thách với phương tiện, tài khoản, phiên, mục đích và giao dịch
+# Binding Challenges to Authenticator, Account, Session, Purpose, and Transaction
 
-Một người dùng vừa xác thực bằng passkey để **xem hồ sơ**. Vài giây sau, hệ thống lại chấp nhận kết quả ấy để **thêm khóa bảo mật mới** hoặc **chuyển tiền**. Dù chữ ký xác thực ban đầu hoàn toàn hợp lệ, việc tái sử dụng nó cho một mục đích khác là lỗi nghiêm trọng: hệ thống đã kiểm tra được *bằng chứng xác thực* nhưng không kiểm tra đúng *ngữ cảnh mà bằng chứng được cấp cho*.
+A user just authenticated with a passkey to **view their profile**. Seconds later, the system accepts that same result to **add a new security key** or **transfer money**. Even though the initial authentication signature was completely valid, reusing it for a different purpose is a serious flaw: the system verified the *authentication proof* but failed to verify the *context for which the proof was issued*.
 
-Trong một luồng xác thực an toàn, **thử thách (challenge)** phải gắn với **phương tiện xác thực, tài khoản, phiên/yêu cầu, mục đích và — khi cần phê duyệt thao tác nhạy cảm — giao dịch cụ thể**. Bên xác minh (*verifier*) phải kiểm tra tất cả những ràng buộc đó trước khi ghi nhận xác thực thành công hoặc cho phép thực hiện hành động.
+In a secure authentication flow, a **challenge** must be bound to the **authenticator, account, session/request, purpose, and—when approving sensitive operations—the specific transaction**. The **verifier** must verify all of those bindings before recording successful authentication or permitting the action.
 
-Bài thuộc chương **Thiết kế luồng xác thực an toàn** của kiến thức **bảo mật xác thực đa yếu tố (MFA)** nói chung. Các nguyên tắc độc lập với ngôn ngữ lập trình, framework, giao diện hay nhà cung cấp danh tính.
+This lesson belongs to the **Secure Authentication Flow Design** chapter of general **multi-factor authentication (MFA)** security knowledge. The principles are independent of programming language, framework, UI, or identity provider.
 
-> **Thông điệp chính:** Một bằng chứng mật mã đúng không đương nhiên hợp lệ cho **mọi người, mọi phiên, mọi mục đích và mọi giao dịch**. Hệ thống phải xác nhận **đúng bằng chứng, đúng ngữ cảnh, đúng thời điểm và chưa được sử dụng**.
+> **Key message:** A valid cryptographic proof is not automatically valid for **everyone, every session, every purpose, and every transaction**. The system must confirm **right proof, right context, right time, and not yet used**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **challenge/nonce**, **credential**, **phiên đăng nhập**, **mục đích xác thực** và **giao dịch cần phê duyệt**.
-- Giải thích vì sao thử thách phải có tính ngẫu nhiên, thời hạn hữu hạn và chống dùng lại.
-- Xác định dữ liệu phía verifier cần lưu để ràng buộc thử thách với **account, authenticator, session, action, transaction**.
-- Hiểu cách WebAuthn kiểm tra **challenge, credential, chữ ký, RP ID, origin, UP/UV**.
-- Nhận ra giới hạn của TOTP/HOTP, SMS OTP và push đối với **ràng buộc mật mã theo giao dịch**.
-- Thiết kế **step-up authentication** khác với việc chấp thuận nội dung một giao dịch.
-- Phát hiện lỗi **cross-account, cross-session, cross-purpose, replay, race condition** và **time-of-check/time-of-use (TOCTOU)**.
-- Xây dựng quy trình hủy, hết hạn, thu hồi và thay đổi dữ liệu giao dịch mà không giữ lại phê duyệt cũ.
-- Lập ma trận kiểm thử cùng tiêu chí chấp nhận để đánh giá một luồng xác thực được ủy quyền.
+- Distinguish **challenge/nonce**, **credential**, **login session**, **authentication purpose**, and **transaction to approve**.
+- Explain why a challenge must be random, finite-lived, and protected against reuse.
+- Identify the verifier-side data needed to bind a challenge to **account, authenticator, session, action, transaction**.
+- Understand how WebAuthn checks **challenge, credential, signature, RP ID, origin, UP/UV**.
+- Recognize limitations of TOTP/HOTP, SMS OTP, and push regarding **cryptographic transaction binding**.
+- Design **step-up authentication** separately from approving transaction content.
+- Detect **cross-account, cross-session, cross-purpose, replay, race condition**, and **time-of-check/time-of-use (TOCTOU)** flaws.
+- Build workflows for cancellation, expiration, revocation, and changing transaction data without retaining stale approvals.
+- Construct a test matrix with acceptance criteria to evaluate an authorized authentication flow.
 
-## 2. Năm đối tượng phải phân biệt
+## 2. Five Objects to Distinguish
 
-| Đối tượng | Định nghĩa | Ví dụ |
+| Object | Definition | Example |
 | --- | --- | --- |
-| **Challenge/nonce** | Giá trị mới, khó dự đoán, dùng chứng minh phản hồi thuộc một lượt xác thực | Một chuỗi ngẫu nhiên do verifier phát cho WebAuthn |
-| **Authenticator/credential** | Phương tiện hoặc bí mật/khóa được phép tạo bằng chứng | Passkey, khóa FIDO2, ứng dụng TOTP, thiết bị push đã liên kết |
-| **Tài khoản (account/subject)** | Danh tính mà kết quả xác thực được ghi nhận cho | Một account ID nội bộ ổn định |
-| **Phiên/yêu cầu (session/request)** | Ngữ cảnh cụ thể đang chờ hoàn tất xác thực | Một phiên web đang đăng nhập hoặc một step-up request |
-| **Mục đích và giao dịch (purpose/transaction)** | Vì sao cần xác thực và những dữ liệu/hành động nào được phép | Đăng nhập, thêm passkey, đổi email, duyệt chuyển tiền đến người nhận X |
+| **Challenge/nonce** | Fresh, unpredictable value proving the response belongs to one authentication attempt | A random string issued by the verifier for WebAuthn |
+| **Authenticator/credential** | Means or secret/key permitted to produce proof | Passkey, FIDO2 key, TOTP app, linked push device |
+| **Account/subject** | Identity to which the authentication result is credited | A stable internal account ID |
+| **Session/request** | Specific context waiting to complete authentication | A web session logging in or a step-up request |
+| **Purpose and transaction** | Why authentication is needed and which data/actions are allowed | Login, add passkey, change email, approve transfer to recipient X |
 
-Một **challenge** không phải mật khẩu, không phải session cookie và không nên được sử dụng như token mang quyền truy cập. Nó là **đầu vào của một nghi thức xác minh**.
+A **challenge** is not a password, not a session cookie, and must not be used as an access-granting token. It is an **input to a verification ceremony**.
 
-**Tài khoản** và **phiên** cũng khác nhau: cùng một người có thể mở nhiều tab, nhiều trình duyệt hoặc nhiều thiết bị đồng thời. Một phản hồi hợp lệ cho phiên A không được tự động hoàn tất yêu cầu đang chờ ở phiên B.
+**Account** and **session** also differ: the same person can open multiple tabs, browsers, or devices simultaneously. A valid response for session A must not automatically complete a pending request on session B.
 
-## 3. “Gắn thử thách” nghĩa là gì?
+## 3. What Does "Binding a Challenge" Mean?
 
-Có hai lớp cần tách biệt:
+Two layers must be separated:
 
-**Lớp 1 – Ràng buộc trong giao thức mật mã.** Một giao thức như WebAuthn buộc phản hồi liên quan tới challenge cụ thể và ngữ cảnh RP/origin. Verifier phải kiểm tra chứng cứ đó bằng khóa đã đăng ký.
+**Layer 1 – Cryptographic protocol binding.** A protocol like WebAuthn binds the response to a specific challenge and RP/origin context. The verifier must verify that proof using the registered key.
 
-**Lớp 2 – Ràng buộc nghiệp vụ tại verifier.** Server biết challenge đang thuộc account nào, credential nào được chấp nhận, phiên nào khởi tạo, mục đích gì và — nếu cần — giao dịch nào đang chờ. Server từ chối việc dùng kết quả hợp lệ cho một ngữ cảnh khác.
+**Layer 2 – Business-context binding at the verifier.** The server knows which account owns the challenge, which credentials are accepted, which session initiated it, what purpose it serves, and—when needed—which transaction is pending. The server rejects applying a valid result to another context.
 
-Có đủ lớp 1 nhưng thiếu lớp 2 vẫn có thể xảy ra lỗi. Ví dụ, chữ ký WebAuthn đúng cho một challenge có thể bị ứng dụng gắn nhầm sang tài khoản khác nếu hệ thống chỉ dựa vào trường account do client gửi.
+Having Layer 1 without Layer 2 can still fail. For instance, a valid WebAuthn signature for a challenge can be misattributed to another account if the system relies only on a client-supplied account field.
 
-Ngược lại, chỉ lưu vài trường `account_id`, `purpose` trong trình duyệt rồi tin chúng cũng không đủ. **Các ràng buộc quyết định phải được quản lý hoặc bảo vệ tính toàn vẹn ở phía verifier**, không lấy giá trị do client tùy ý sửa làm nguồn sự thật.
+Conversely, merely storing `account_id` and `purpose` in the browser and trusting them is insufficient. **Decisive bindings must be managed or integrity-protected on the verifier side**, never trusting client-editable values as the source of truth.
 
-### Sơ đồ khái niệm
+### Conceptual Diagram
 
 ```mermaid
 flowchart LR
-    U["Yêu cầu thao tác"] --> V["Verifier tạo challenge"]
-    V --> B["Bản ghi đang chờ:<br/>account, credential, session,<br/>purpose, transaction, expiry"]
+    U["Operation request"] --> V["Verifier creates challenge"]
+    V --> B["Pending record:<br/>account, credential, session,<br/>purpose, transaction, expiry"]
     V --> A["Authenticator"]
-    A --> R["Bằng chứng / phản hồi"]
-    R --> C{"Xác minh mật mã<br/>và mọi ràng buộc"}
+    A --> R["Proof / response"]
+    R --> C{"Verify cryptography<br/>and all bindings"}
     B --> C
-    C -->|"Đạt"| S["Tiêu thụ challenge<br/>và cấp quyền đúng mục đích"]
-    C -->|"Sai / hết hạn"| X["Từ chối + ghi sự kiện"]
+    C -->|"Pass"| S["Consume challenge<br/>and grant scoped access"]
+    C -->|"Invalid / expired"| X["Deny + log event"]
 ```
 
-## 4. Tạo challenge đúng: mới, khó đoán, có hạn
+## 4. Creating Challenges Properly: Fresh, Unpredictable, Bounded
 
-Với **challenge ngẫu nhiên** của giao thức mật mã, nên:
+For **random challenges** in cryptographic protocols:
 
-1. Sinh từ **bộ tạo số ngẫu nhiên mật mã (CSPRNG)** đáng tin cậy.
-2. Sử dụng **entropy đủ mạnh**, ví dụ 128 bit hoặc hơn cho challenge ngẫu nhiên do ứng dụng tạo theo chính sách và yêu cầu giao thức.
-3. Tạo **challenge mới cho từng yêu cầu độc lập**; không dùng một giá trị cố định cho mỗi tài khoản.
-4. Có **thời hạn ngắn, rõ ràng**, nhưng chọn thời gian theo khả năng sử dụng và rủi ro, không lấy một con số bất biến cho mọi cơ chế.
-5. Ràng buộc với bản ghi pending và **tiêu thụ hoặc vô hiệu hóa sau khi hoàn tất**.
-6. Hủy khi tài khoản/phiên/chính sách hoặc nội dung giao dịch liên quan không còn hợp lệ.
+1. Generate from a trustworthy **cryptographic random number generator (CSPRNG)**.
+2. Use **sufficient entropy**, e.g., 128 bits or more for application-generated random challenges per policy and protocol specs.
+3. Generate a **fresh challenge for each independent request**; never use one static value per account.
+4. Set a **short, explicit lifetime**, choosing duration by usability and risk rather than one invariant constant across all mechanisms.
+5. Bind to the pending record and **consume or invalidate upon completion**.
+6. Cancel whenever the account, session, policy, or related transaction content becomes invalid.
 
-**Base64url, chuỗi thập lục phân hay QR chỉ là cách biểu diễn.** Chúng không tự tạo entropy. Giá trị lấy từ timestamp, số thứ tự yêu cầu hoặc email người dùng rồi mã hóa trông phức tạp vẫn có thể dự đoán được.
+**Base64url, hex strings, or QR codes are merely encodings.** They do not create entropy. Values derived from timestamps, sequential request counters, or user emails still look complex when encoded yet remain predictable.
 
-### Phân biệt thời hạn
+### Distinguishing Lifetimes
 
-- **Thời hạn challenge:** khoảng thời gian một thử thách còn có thể nhận phản hồi.
-- **Thời hạn phiên đăng nhập:** khoảng thời gian người dùng đã xác thực được tiếp tục truy cập.
-- **Độ mới của MFA/step-up:** khoảng thời gian kết quả xác thực được chấp nhận cho loại thao tác đã định.
-- **Thời hạn giao dịch chờ phê duyệt:** khoảng thời gian nội dung giao dịch còn được phép thực hiện nếu đã được xác nhận.
+- **Challenge lifetime:** how long a challenge may receive a response.
+- **Login session lifetime:** how long an authenticated user keeps access.
+- **MFA/step-up freshness:** how long an authentication result remains acceptable for a defined operation class.
+- **Pending approval transaction lifetime:** how long transaction content remains executable once confirmed.
 
-Đó là **bốn chính sách khác nhau**. Challenge hết hạn không đồng nghĩa phiên đang đăng nhập phải hết hạn; một phiên còn hiệu lực cũng không bảo đảm step-up cho giao dịch hiện tại còn mới.
+These are **four distinct policies**. Challenge expiration does not mean the active login session must expire; a valid login session likewise does not guarantee step-up freshness for the current transaction.
 
-## 5. Bản ghi thử thách ở phía verifier
+## 5. Verifier-Side Challenge Record
 
-Một mô hình dữ liệu khái niệm:
+A conceptual data model:
 
 ```yaml
 challenge_id: "req-example-123"
@@ -106,127 +106,127 @@ status: "PENDING"
 attempt_count: 0
 ```
 
-**Đây là schema minh họa, không phải cấu hình hay một định dạng chuẩn.** `challenge_digest` chỉ tượng trưng cho cách lưu/tra cứu phù hợp; một triển khai WebAuthn có thể lưu challenge nguyên gốc được bảo vệ trong session store hoặc lưu giá trị băm để so khớp. `session_binding` là tham chiếu an toàn phía server, **không phải session token cần xuất vào log**.
+**This is an illustrative schema, not a configuration or standard format.** `challenge_digest` merely represents an appropriate storage/lookup pattern; a WebAuthn implementation may store the raw challenge protected in the session store or store a hash for matching. `session_binding` is a safe server-side reference, **not a session token to print into logs**.
 
-| Trường | Ràng buộc chống lỗi gì? |
+| Field | What Flaw Does Binding Prevent? |
 | --- | --- |
-| `challenge_id` / giá trị challenge | Định danh đúng yêu cầu và ngăn dùng bằng chứng cũ |
-| `account_id` | Tránh xác nhận nhầm người hoặc chuyển chứng thực sang tài khoản khác |
-| `allowed_authenticator_ids` | Chỉ chấp nhận credential được gắn và còn hiệu lực cho account đó |
-| `session_binding` | Tránh dùng phản hồi từ một tab/thiết bị/phiên khác |
-| `purpose` | Ngăn dùng chứng thực đăng nhập cho thao tác đổi quyền/đổi MFA |
-| `transaction_id/version/digest` | Ràng buộc phê duyệt với nội dung giao dịch bất biến |
-| `required_assurance` | Ngăn hạ yêu cầu MFA, UV hoặc chống phishing giữa các bước |
-| `expires_at` | Giới hạn giá trị của phản hồi bị giữ lại |
-| `status/attempt_count` | Chống replay, giới hạn thử và xử lý cạnh tranh |
+| `challenge_id` / challenge value | Identifies exact request and blocks stale proofs |
+| `account_id` | Prevents authenticating wrong user or cross-account proof transfer |
+| `allowed_authenticator_ids` | Accepts only credentials bound and active for that account |
+| `session_binding` | Blocks submitting responses from another tab/device/session |
+| `purpose` | Prevents using login auth for privilege/MFA changes |
+| `transaction_id/version/digest` | Binds approval to immutable transaction content |
+| `required_assurance` | Prevents downgrading MFA, UV, or phishing resistance mid-flow |
+| `expires_at` | Limits validity of captured responses |
+| `status/attempt_count` | Prevents replay, enforces attempt limits, handles concurrency |
 
-**Lưu giá trị an toàn và hạn chế truy cập.** Không đưa toàn bộ phiên, khóa riêng, OTP, seed hoặc dữ liệu giao dịch nhạy cảm vào log chỉ để tiện gỡ lỗi.
+**Store values securely and restrict access.** Never put full sessions, private keys, OTPs, seeds, or sensitive transaction data into logs merely for debugging convenience.
 
-## 6. Ràng buộc với phương tiện: đúng credential, đúng trạng thái
+## 6. Binding to the Authenticator: Right Credential, Right State
 
-**Đúng chữ ký không đủ nếu dùng sai khóa.** Verifier phải biết credential được chấp nhận thuộc tài khoản nào, đã được đăng ký hợp lệ chưa và còn hoạt động hay không.
+**A valid signature is insufficient if signed by the wrong key.** The verifier must know which account owns the accepted credential, whether it was validly enrolled, and whether it remains active.
 
-Ví dụ với passkey:
+For example, with passkeys:
 
-- Credential ID chỉ là thông tin tra cứu; cần kiểm tra **khóa công khai và sự liên kết với account**.
-- Authenticator đã bị thu hồi/đình chỉ **không được tiếp tục xác thực** dù vẫn có khả năng ký.
-- Khi yêu cầu **User Verification (UV)**, phải kiểm tra UV trong bằng chứng đã xác minh.
-- Nếu chính sách bắt buộc **khóa do tổ chức quản lý/khóa gắn thiết bị**, cần thêm các bằng chứng và thuộc tính phù hợp; không suy ra từ tên thiết bị.
-- Khi có nhiều credential hợp lệ, verifier có thể cho phép một **tập credential** thay vì một ID duy nhất, nhưng phải ghi và kiểm tra tập cho phép **theo account và chính sách**.
+- Credential ID is only a lookup key; verify the **public key and account association**.
+- Revoked/suspended authenticators **must not continue authenticating** even if still capable of signing.
+- When **User Verification (UV)** is required, verify UV in the validated evidence.
+- If policy mandates **organization-managed/device-bound keys**, verify appropriate additional evidence and attributes; never infer from device name.
+- When multiple credentials are valid, the verifier can allow a **credential set** rather than one ID, recording and checking the allowed set **per account and policy**.
 
-### Bẫy “đổi phương thức giữa chừng”
+### The "Mid-Flow Method Switch" Trap
 
-Giả sử giao dịch yêu cầu passkey có UV nhưng client chuyển sang OTP SMS. Nếu verifier chấp nhận kết quả SMS chỉ vì cùng account, đó là **downgrade**. Chính sách mức bảo đảm phải là quyết định phía server, gắn với yêu cầu pending; client chỉ có thể chọn phương thức nằm trong tập được phép.
+Suppose a transaction demands a passkey with UV, yet the client switches to SMS OTP. If the verifier accepts the SMS result just because it belongs to the same account, that is a **downgrade**. Assurance policy is a server-side decision attached to the pending request; the client may choose only among permitted methods.
 
-**Nhiều phương tiện không đồng nghĩa nhiều yếu tố** nếu chúng cùng một loại bằng chứng hoặc cùng bí mật bị sao chép. Phải kiểm tra điều kiện MFA thực tế theo chính sách.
+**Multiple devices do not equal multiple factors** if they share the same proof type or copied secrets. Real MFA conditions must be checked per policy.
 
-## 7. Ràng buộc với tài khoản: tránh xác thực nhầm người
+## 7. Binding to the Account: Avoiding Misattributed Identity
 
-Một challenge có thể được khởi tạo khi người dùng nhập địa chỉ email, nhưng **email hiển thị không nhất thiết là định danh nội bộ ổn định**.
+A challenge may be initiated when the user enters an email address, yet **a display email is not necessarily a stable internal identifier**.
 
-Thiết kế tốt nên:
+Good design should:
 
-- Tạo account reference dựa trên **định danh đã phân giải ở server**, không chỉ trường tên tài khoản do client gửi ở bước cuối.
-- Gắn challenge với đúng account; không chấp nhận client thay account sau khi challenge đã phát.
-- Với đăng nhập không cần khai báo tên tài khoản trước (discoverable passkeys), giải quyết credential → account theo bản ghi tin cậy và kiểm tra đầy đủ, rồi buộc nó khớp với ngữ cảnh kỳ vọng nếu có.
-- Xử lý account bị khóa, bị xóa, đổi trạng thái hoặc mất quyền **trước khi cấp phiên**.
-- Không cho ID của người dùng A đi kèm bằng chứng từ credential thuộc B rồi tạo phiên của A.
+- Establish the account reference from a **server-resolved identifier**, not solely a client-submitted username field at the final step.
+- Bind the challenge to the exact account; reject client-initiated account swaps after challenge issuance.
+- For identifierless login (discoverable passkeys), resolve credential → account from trusted records and verify fully, matching against expected context if present.
+- Check locked, deleted, status-changed, or de-privileged accounts **before issuing a session**.
+- Never pair user A's ID with proof from B's credential to mint A's session.
 
-**Ví dụ lỗi:** trình duyệt gửi `account_id=A` cùng WebAuthn assertion hợp lệ của credential B; hệ thống chỉ xác minh chữ ký của B rồi phát session cho A. Đây là lỗi **cross-account binding** rất nghiêm trọng.
+**Bug example:** browser submits `account_id=A` with a valid WebAuthn assertion from credential B; the system verifies B's signature and creates a session for A. This is a critical **cross-account binding** flaw.
 
-**Kết quả đúng:** chỉ tạo phiên cho account đã được xác minh theo credential và đúng quy trình, hoặc từ chối khi account chưa khớp.
+**Right outcome:** issue a session only for the account verified by the credential and exact workflow, or reject on mismatch.
 
-## 8. Ràng buộc với phiên: hai tab không phải một yêu cầu
+## 8. Binding to the Session: Two Tabs Are Not One Request
 
-Một tài khoản có thể có đồng thời:
+One account can simultaneously have:
 
-- Tab A đang đăng nhập bằng passkey.
-- Tab B đang thay email khôi phục.
-- Điện thoại C đang xác nhận một giao dịch khác.
+- Tab A logging in with a passkey.
+- Tab B changing a recovery email.
+- Phone C confirming a different transaction.
 
-Nếu cùng một challenge hoặc cùng một trạng thái “MFA đã đạt” được chia sẻ vô điều kiện, bằng chứng từ A có thể vô tình làm B/C hoàn tất.
+If one challenge or one "MFA passed" state is shared unconditionally, proof from A can inadvertently complete B or C.
 
-### Quy tắc thiết kế
+### Design Rules
 
-1. Mỗi lượt xác thực/step-up có **request ID riêng** và đối chiếu với challenge riêng.
-2. Ràng buộc request với **phiên đang chờ** hoặc một cơ chế tương đương dành cho luồng đăng nhập chưa có session hoàn chỉnh.
-3. Khi xác thực hoàn tất, cập nhật **đúng yêu cầu**; không đặt một cờ toàn cục `user_mfa_ok=true` để mọi hành động cùng sử dụng.
-4. Nếu session ID được **luân chuyển sau đăng nhập** nhằm chống session fixation, phải chuyển ngữ cảnh pending sang session mới bằng cơ chế tin cậy, không chỉ so cookie đã cũ.
-5. Khi logout, hủy phiên, nghi chiếm phiên hoặc thay đổi trạng thái bảo mật trọng yếu, vô hiệu hóa những yêu cầu liên quan theo chính sách.
+1. Each authentication/step-up attempt gets its **own request ID** correlated to its own challenge.
+2. Bind requests to the **pending session** or equivalent mechanism for pre-session login flows.
+3. Upon completion, update **only that exact request**; never set a global `user_mfa_ok=true` flag usable across all actions.
+4. When rotating session IDs **post-login** to stop session fixation, transfer pending context to the new session via trusted mechanisms rather than matching stale cookies.
+5. On logout, session cancellation, suspected hijack, or critical security changes, invalidate related pending requests per policy.
 
-**Lưu ý:** với luồng xác thực liên thiết bị, phía authenticator có thể ở thiết bị khác; **session binding là liên kết phía verifier của yêu cầu được khởi tạo**, không phải yêu cầu hai thiết bị chia sẻ cùng cookie.
+**Note:** in cross-device flows, the authenticator resides on another device; **session binding links the verifier-side initiated request**, not requiring two devices to share the same cookie.
 
-## 9. Ràng buộc với mục đích: đăng nhập khác đổi khóa
+## 9. Binding to Purpose: Login Differs from Key Changes
 
-Các mục đích cần phân biệt thường gồm:
+Purposes that typically must be distinguished:
 
-| Mục đích | Hành động được phép khi thành công | Điều không được tự suy ra |
+| Purpose | Action Permitted on Success | What Must Not Be Inferred |
 | --- | --- | --- |
-| `LOGIN` | Tạo phiên đăng nhập ở mức bảo đảm được chứng minh | Không đồng nghĩa cho phép mọi thay đổi nhạy cảm |
-| `STEP_UP_PROFILE` | Xác thực lại trước thao tác hồ sơ được định rõ | Không phải quyền thay MFA hay duyệt tiền |
-| `ADD_AUTHENTICATOR` | Tiếp tục quy trình liên kết yếu tố mới | Không được bỏ xác minh enrollment/credential mới |
-| `REMOVE_AUTHENTICATOR` | Xem xét thu hồi yếu tố theo policy | Không tự xóa yếu tố cuối hoặc mở recovery yếu |
-| `CHANGE_RECOVERY` | Đổi kênh khôi phục đúng điều kiện | Không tái sử dụng cho reset mật khẩu khác |
-| `AUTHORIZE_TRANSACTION` | Phê duyệt đúng giao dịch cụ thể | Không chấp thuận toàn bộ giao dịch tương lai |
-| `ACCOUNT_RECOVERY` | Thực hiện các bước phục hồi có kiểm soát | Không mặc nhiên tạo phiên quản trị đầy đủ |
+| `LOGIN` | Create login session at proven assurance level | Does not grant permission for arbitrary sensitive changes |
+| `STEP_UP_PROFILE` | Reauthenticate before defined profile action | Not authority to alter MFA or approve transfers |
+| `ADD_AUTHENTICATOR` | Continue binding a new factor | Must not skip verifying new enrollment/credential |
+| `REMOVE_AUTHENTICATOR` | Evaluate factor revocation per policy | Never remove last factor or open weak recovery |
+| `CHANGE_RECOVERY` | Change recovery channel under conditions | Never reuse for separate password reset |
+| `AUTHORIZE_TRANSACTION` | Approve exact specific transaction | Does not approve future transactions |
+| `ACCOUNT_RECOVERY` | Execute controlled recovery steps | Does not automatically grant full admin sessions |
 
-Đây là **nhãn nghiệp vụ minh họa**, không phải những hằng số bắt buộc của tiêu chuẩn.
+These are **illustrative business labels**, not mandatory standard constants.
 
-### Lỗi “đúng MFA, sai mục đích”
+### The "Right MFA, Wrong Purpose" Bug
 
-Người dùng xác thực để **xem dữ liệu**. Hệ thống lại dùng cùng kết quả như bằng chứng đã xác thực **đổi số điện thoại**. Kể cả challenge và chữ ký đều hợp lệ, việc chuyển mục đích làm thay đổi ý nghĩa của sự chấp thuận.
+A user authenticates to **view data**. The system reuses that same result as proof for **changing a phone number**. Even with valid challenge and signature, shifting the purpose changes what was consented to.
 
-**Nguyên tắc:** khi mục đích thay đổi, phải có **yêu cầu/challenge mới hoặc cơ chế nâng mức đã được định nghĩa rõ**, được verifier kiểm tra; không nhờ một trường `purpose` mà client có thể thay tùy ý.
+**Principle:** when purpose changes, require a **new request/challenge or explicitly defined elevation mechanism** verified by the verifier; never rely on a client-modifiable `purpose` field.
 
-## 10. Ràng buộc với giao dịch: xác thực người khác với phê duyệt nội dung
+## 10. Binding to Transaction: User Authentication Differs from Content Approval
 
-**Authentication** chứng minh người đang thực hiện một bước có quyền kiểm soát danh tính/credential.
+**Authentication** proves the person performing a step controls an identity/credential.
 
-**Transaction authorization** yêu cầu người dùng **kiểm tra và đồng ý với một hành động cụ thể**, chẳng hạn chuyển 20 triệu đồng tới người nhận X, cấp quyền quản trị cho tài khoản Y hoặc xóa một bộ dữ liệu.
+**Transaction authorization** requires the user to **inspect and agree to a specific action**, such as transferring 20 million VND to recipient X, granting admin privileges to account Y, or deleting a dataset.
 
-Một lần WebAuthn đăng nhập thành công **không tự chứng minh** người dùng đã đọc và chấp nhận **số tiền, người nhận hoặc quyền** của một giao dịch phát sinh sau đó.
+A successful WebAuthn login **does not automatically prove** the user read and approved the **amount, recipient, or privileges** of a subsequent transaction.
 
-### Ví dụ giao dịch cần bảo vệ
+### Example Transaction Requiring Protection
 
-Giả sử người dùng tạo yêu cầu:
+Suppose a user initiates:
 
-| Trường | Giá trị minh họa |
+| Field | Illustrative Value |
 | --- | --- |
-| Loại | Chuyển tiền |
-| Tài khoản nguồn | `SOURCE-001` |
-| Người nhận | `BENEFICIARY-778` |
-| Số tiền | `20.000.000 VND` |
-| Ghi chú | “Thanh toán hợp đồng” |
-| Mã giao dịch | `TX-2048` |
+| Type | Funds transfer |
+| Source account | `SOURCE-001` |
+| Recipient | `BENEFICIARY-778` |
+| Amount | `20.000.000 VND` |
+| Note | "Contract payment" |
+| Transaction ID | `TX-2048` |
 
-Người dùng phải xác nhận **những dữ liệu quan trọng** được server dùng khi thực thi. Nếu attacker thay người nhận thành `BENEFICIARY-999` sau khi người dùng xác thực, chứng cứ phê duyệt cũ không được coi là hợp lệ cho nội dung mới.
+The user must confirm the **critical data** the server uses at execution. If an attacker swaps recipient to `BENEFICIARY-999` after authentication, old approval evidence must not validate the new content.
 
-### Bản rút gọn giao dịch phải nhất quán
+### Transaction Summaries Must Be Consistent
 
-Một cách thiết kế là verifier lưu **snapshot bất biến** của dữ liệu giao dịch quan trọng, phiên bản hoặc digest trên một biểu diễn xác định:
+One design stores an **immutable snapshot** of critical transaction data, version, or digest over a deterministic representation:
 
 ```text
-Transaction binding (khái niệm)
+Transaction binding (conceptual)
 
 transaction_id: TX-2048
 transaction_version: 3
@@ -239,453 +239,453 @@ policy_version: 7
 digest: HASH(canonical_transaction_snapshot)
 ```
 
-**Không dùng mã giao dịch đơn lẻ nếu bản ghi dưới mã đó có thể bị sửa mà challenge vẫn còn hợp lệ.** Đảm bảo snapshot/phiên bản/digest bám sát **dữ liệu thực thi cuối cùng**, bao gồm những trường có ý nghĩa bảo mật.
+**Never bind only a bare transaction ID if the underlying record can mutate while the challenge stays valid.** Keep snapshots/versions/digests tied to the **exact final execution data**, covering every security-relevant field.
 
-### Canonicalization quan trọng
+### Canonicalization Matters
 
-Phải thống nhất biểu diễn trước khi băm hoặc so sánh:
+Standardize representations prior to hashing or comparison:
 
-- Số tiền ở **đơn vị nhỏ nhất** với quy tắc tiền tệ rõ; không so chuỗi định dạng theo vùng.
-- **Định danh người nhận thực** đã được server xác minh, không chỉ tên hiển thị.
-- Đồng tiền, tài khoản nguồn, loại hành động, quyền/vai trò và phiên bản giao dịch.
-- Cách xử lý giá trị rỗng, thứ tự trường, Unicode và số học để không có hai diễn giải.
-- Những thay đổi nghiệp vụ quan trọng phải tạo **phiên bản hoặc thử thách mới**.
+- Amounts in **minor units** with explicit currency rules; never compare locale-formatted strings.
+- Server-verified **true recipient identifiers**, not merely display names.
+- Currency, source account, action type, roles/privileges, and transaction version.
+- Handling of empty values, field ordering, Unicode, and arithmetic so two interpretations cannot exist.
+- Material business changes must generate a **new version or challenge**.
 
-Một digest khớp có giá trị **tính toàn vẹn dữ liệu** khi được tính và bảo vệ đúng. Nó **không tự chứng minh người dùng đã nhìn thấy hoặc hiểu nội dung**.
+A matching digest supports **data integrity** when computed and protected properly. It **does not itself prove the user saw or understood the content**.
 
-## 11. Liên kết xác nhận người dùng với nội dung nhìn thấy
+## 11. Linking User Confirmation to Visible Content
 
-Một kiểu tấn công phổ biến: giao diện hiển thị “Chuyển 20 triệu cho A”, nhưng server hoặc mã độc đã chuẩn bị “Chuyển 200 triệu cho B”.
+A common attack: UI shows "Transfer 20M to A," while server or malware prepared "Transfer 200M to B."
 
-Để giảm rủi ro:
+To reduce risk:
 
-1. Dữ liệu xác nhận phải đến từ **nguồn giao dịch tin cậy phía server**, không chỉ một bản ghi tùy ý ở client.
-2. Người dùng thấy **các trường quan trọng**: đối tượng, số tiền, đồng tiền, quyền hoặc hậu quả.
-3. Hành động xác nhận phải liên quan tới **đúng giao dịch đang chờ**, với thời hạn và trạng thái riêng.
-4. Nếu giao dịch bị sửa sau khi hiển thị hoặc xác thực, **hủy phê duyệt và yêu cầu làm lại**.
-5. Nếu mức rủi ro cao, cân nhắc **màn hình/thiết bị xác nhận độc lập hoặc cơ chế ký nội dung giao dịch có bảo đảm**, sau khi đánh giá khả năng thiết bị thật sự hiển thị dữ liệu đáng tin.
+1. Confirmation data must originate from a **trusted server-side transaction source**, not an arbitrary client payload.
+2. Users see **critical fields**: target, amount, currency, privileges, or consequences.
+3. Confirmation action must reference the **exact pending transaction**, with its own expiry and state.
+4. If transaction changes after display or verification, **cancel approval and require repeating**.
+5. For high risk, consider an **independent confirmation display/device or assured transaction-signing mechanism**, after verifying the device truly presents trustworthy data.
 
-**Giới hạn WebAuthn:** WebAuthn tiêu chuẩn ràng buộc chữ ký với challenge, RP ID/origin và dữ liệu giao thức. Việc đưa **digest giao dịch** vào một bản ghi challenge ở server giúp ràng buộc **quy trình nghiệp vụ**, nhưng **không tự biến chữ ký WebAuthn thành chữ ký phê duyệt mọi chi tiết giao dịch đã được hiển thị một cách an toàn trên authenticator**. Muốn bảo đảm “người dùng đã xác nhận chính nội dung này trên thiết bị tin cậy”, cần thêm nghi thức/giao diện đáng tin phù hợp.
+**WebAuthn limitation:** Standard WebAuthn binds signatures to challenge, RP ID/origin, and protocol data. Storing a **transaction digest** inside a server challenge record binds the **business workflow**, yet **does not turn a WebAuthn signature into a signature over transaction details safely displayed on the authenticator**. Proving "the user confirmed this exact content on a trusted device" requires suitable trusted display/ceremony mechanisms.
 
-Tham khảo [OWASP – Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html) về chống thay đổi nội dung và kiểm tra trước khi thực thi.
+See [OWASP – Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html) on preventing content alteration and pre-execution checks.
 
-## 12. WebAuthn: những ràng buộc đã có trong giao thức
+## 12. WebAuthn: Bindings Built Into the Protocol
 
-Khi xác thực bằng FIDO2/WebAuthn:
+When authenticating with FIDO2/WebAuthn:
 
-1. RP phát **challenge mới** và ghi lại ngữ cảnh đang chờ.
-2. Trình duyệt/client yêu cầu authenticator sử dụng credential phù hợp với **RP ID**.
-3. Authenticator tạo **assertion** chứa dữ liệu authenticator và chữ ký.
-4. Verifier kiểm tra **challenge** phản hồi đúng yêu cầu ban đầu.
-5. Verifier kiểm tra **origin**, **RP ID hash** và các điều kiện ngữ cảnh tương ứng.
-6. Verifier xác minh **chữ ký** với khóa công khai đã lưu và credential thuộc đúng account.
-7. Verifier kiểm tra **User Presence (UP)**, **User Verification (UV)** khi chính sách yêu cầu, cùng các thông tin liên quan.
-8. Verifier mới kiểm tra **session, purpose, transaction** trong bản ghi server và quyết định có chấp nhận hay không.
+1. RP issues a **fresh challenge** and records pending context.
+2. Browser/client asks the authenticator for a credential matching the **RP ID**.
+3. Authenticator generates an **assertion** containing authenticator data and signature.
+4. Verifier checks that the response **challenge** matches the original request.
+5. Verifier checks **origin**, **RP ID hash**, and corresponding context constraints.
+6. Verifier validates the **signature** with the stored public key for an account-owned credential.
+7. Verifier checks **User Presence (UP)** and **User Verification (UV)** per policy, plus related metadata.
+8. Verifier then checks **session, purpose, transaction** in the server record before deciding acceptance.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant B as Trình duyệt
+    participant U as User
+    participant B as Browser
     participant RP as Verifier / RP
-    participant K as Passkey / Khóa
-    U->>B: Bắt đầu step-up cho giao dịch T
-    B->>RP: Yêu cầu xác thực giao dịch
-    RP->>RP: Lưu challenge C + account + session + purpose + version(T)
+    participant K as Passkey / Key
+    U->>B: Start step-up for transaction T
+    B->>RP: Request transaction authentication
+    RP->>RP: Store challenge C + account + session + purpose + version(T)
     RP-->>B: Challenge C, RP ID, UV policy
-    B->>K: Yêu cầu ký WebAuthn
-    K->>U: UP / PIN / sinh trắc nếu cần
-    K-->>B: Assertion chứa chữ ký
-    B->>RP: Gửi assertion và request context
-    RP->>RP: Kiểm tra WebAuthn và bản ghi C
-    RP->>RP: So khớp transaction version + quyền
-    RP-->>B: Phê duyệt / từ chối đúng thao tác T
+    B->>K: Request WebAuthn signature
+    K->>U: UP / PIN / biometric if needed
+    K-->>B: Assertion containing signature
+    B->>RP: Submit assertion and request context
+    RP->>RP: Verify WebAuthn and record C
+    RP->>RP: Match transaction version + permissions
+    RP-->>B: Approve / reject exact operation T
 ```
 
-### Không suy diễn quá mức về UV
+### Do Not Over-Infer from UV
 
-UV cho biết authenticator báo đã xác minh người dùng theo cơ chế cục bộ. Nó **không chứng minh người dùng đồng ý với số tiền hoặc quyền được hiển thị**. Vì vậy, giao dịch giá trị cao cần kiểm soát xác nhận **nội dung** bên cạnh UV.
+UV indicates the authenticator reported local user verification. It **does not prove the user agreed to displayed amounts or privileges**. Thus high-value transactions still need **content confirmation** controls alongside UV.
 
-### Tại sao WebAuthn chống phishing hiệu quả?
+### Why Does WebAuthn Resist Phishing Effectively?
 
-Một trang giả ở origin không phù hợp thường không thể lấy được chữ ký hợp lệ cho RP thật do ràng buộc RP ID/origin. Nhưng bảo vệ này **không tự ngăn chiếm session, enrollment sai, mã độc điều khiển giao diện hoặc recovery yếu**.
+A fake site on a non-matching origin generally cannot obtain a valid signature for the real RP due to RP ID/origin binding. Yet this protection **does not prevent session hijacking, flawed enrollment, UI-manipulating malware, or weak recovery**.
 
-Nguồn chuẩn: [W3C WebAuthn Level 3](https://www.w3.org/TR/webauthn-3/).
+Standard reference: [W3C WebAuthn Level 3](https://www.w3.org/TR/webauthn-3/).
 
-## 13. TOTP/HOTP và SMS OTP không giống challenge mật mã WebAuthn
+## 13. TOTP/HOTP and SMS OTP Differ from WebAuthn Cryptographic Challenges
 
-Đây là điểm dễ hiểu sai nhất của bài.
+This is the most commonly misunderstood point of the lesson.
 
-| Cơ chế | Đầu vào để tạo bằng chứng | Ràng buộc vốn có với giao dịch? | Điều verifier cần làm |
+| Mechanism | Proof Generation Inputs | Inherent Transaction Binding? | What Verifier Must Do |
 | --- | --- | --- | --- |
-| **TOTP** | Shared secret và bước thời gian | **Không**; mã không chứa account/session/purpose/transaction | Gắn lượt nhập mã với yêu cầu pending, chống replay, giới hạn thử |
-| **HOTP** | Shared secret và counter | **Không**; mã phụ thuộc counter, không ký nội dung nghiệp vụ | Đồng bộ counter, chống replay, giới hạn thử và gắn luồng |
-| **SMS/email OTP** | Mã ngẫu nhiên do server phát cho một luồng cụ thể | Có thể **ràng buộc tại server** với request; mã không tự là bằng chứng chống phishing | Gắn mã với account/session/purpose, bảo vệ kênh, TTL, one-use, rate limit |
-| **Push/OOB** | Yêu cầu gửi đến authenticator đã đăng ký | Phụ thuộc thiết kế; có thể gắn request/transaction | Xác minh thiết bị/kênh, ý định người dùng, dữ liệu xác nhận và request ID |
-| **WebAuthn** | Khóa riêng ký dữ liệu chứa challenge/RP context | Có ràng buộc mật mã với **challenge/RP**; giao dịch cần thiết kế thêm ở lớp nghiệp vụ | Xác minh chữ ký và các ràng buộc server, giao dịch và mục đích |
+| **TOTP** | Shared secret and time step | **No**; code carries no account/session/purpose/transaction | Bind code entry to pending request, prevent replay, rate-limit |
+| **HOTP** | Shared secret and counter | **No**; code depends on counter, signs no business data | Sync counter, prevent replay, rate-limit, bind flow |
+| **SMS/email OTP** | Server-issued random code for a specific flow | Can be **server-bound** to request; code is not phishing-resistant | Bind code to account/session/purpose, protect channel, TTL, one-use, rate limit |
+| **Push/OOB** | Request sent to registered authenticator | Design-dependent; can bind request/transaction | Verify device/channel, user intent, confirmation data, and request ID |
+| **WebAuthn** | Private key signs data containing challenge/RP context | Cryptographically binds **challenge/RP**; transactions need extra app-layer binding | Verify signature plus server, transaction, and purpose bindings |
 
-**Không thể làm TOTP “ký giao dịch” chỉ bằng cách viết thêm `transaction_id` bên cạnh mã trong request.** Mã TOTP được tính từ seed và thời gian; nó không phụ thuộc transaction ID. Việc ràng buộc account/session/purpose bằng **trạng thái verifier** giúp hạn chế sử dụng sai luồng, nhưng không tạo ra cùng tính chất mật mã hoặc chống phishing như WebAuthn.
+**You cannot make TOTP "sign a transaction" simply by sending `transaction_id` alongside the code in the request.** TOTP derives from seed and time; it does not depend on transaction ID. Binding account/session/purpose in **verifier state** curbs cross-flow misuse, but does not confer WebAuthn's cryptographic or anti-phishing properties.
 
-### OTP theo từng yêu cầu vẫn cần chống đoán
+### Per-Request OTPs Still Need Anti-Guessing Controls
 
-Nếu verifier phát mã riêng qua SMS hoặc phương thức OOB, mã có thể được lưu kèm `challenge_id`, `account_id`, `session_binding`, `purpose` và TTL. Tuy nhiên, một mã ngắn vẫn có thể bị đoán/phishing nếu thiếu **giới hạn thử và bảo vệ kênh**.
+If the verifier sends dedicated codes via SMS or OOB, codes can be stored with `challenge_id`, `account_id`, `session_binding`, `purpose`, and TTL. Still, short codes remain guessable/phishable without **attempt limits and channel protections**.
 
-**Email OTP không được mặc định coi là authenticator OOB đạt NIST SP 800-63B-4**. Việc dùng email cho xác minh địa chỉ hoặc recovery cần được đánh giá riêng theo mục đích.
+**Email OTP must not by default be treated as an OOB authenticator meeting NIST SP 800-63B-4.** Using email for address verification or recovery must be evaluated separately per purpose.
 
-## 14. Push approval và “xác nhận nhầm giao dịch”
+## 14. Push Approval and "Confirming the Wrong Transaction"
 
-Ví dụ nhân viên khởi tạo đăng nhập trên laptop, nhận push trên điện thoại:
+Suppose an employee starts logging in on a laptop and gets a push on their phone:
 
-- **Luồng yếu:** màn hình chỉ ghi “Có yêu cầu đăng nhập, đồng ý không?”; người dùng có thể chấp thuận một yêu cầu của kẻ tấn công.
-- **Luồng tốt hơn:** authenticator đã đăng ký nhận request riêng, giao diện hiển thị ngữ cảnh và có thao tác người dùng phù hợp; kết quả được verifier gắn với request ID đang chờ.
-- **Với giao dịch nhạy cảm:** ứng dụng xác nhận cần hiển thị **nội dung giao dịch đáng tin cậy**, không chỉ tên tài khoản hoặc vị trí gần đúng.
+- **Weak flow:** screen only says "Login request, approve?"; the user could approve an attacker's request.
+- **Better flow:** registered authenticator gets a distinct request, UI shows context with an appropriate user action; verifier binds result to the pending request ID.
+- **For sensitive transactions:** confirmation app must show **trustworthy transaction content**, not just account name or approximate location.
 
-### Nguyên tắc để tránh lạm dụng
+### Principles to Prevent Abuse
 
-- Đừng coi mọi phản hồi **“Approve”** từ cùng một thiết bị là phê duyệt cho **mọi yêu cầu đang chờ**.
-- Mỗi push có **định danh riêng** và chỉ hoàn tất đúng request.
-- Chặn phản hồi cũ, phản hồi sau khi hủy hoặc từ authenticator đã bị thu hồi.
-- Chống **MFA fatigue**: giới hạn số lần gửi, có nút từ chối/báo cáo.
-- Với OOB theo tiêu chuẩn NIST, cần đánh giá **cơ chế chuyển bí mật giữa hai kênh** theo các yêu cầu áp dụng; chỉ hiển thị cùng số rồi bấm “Đồng ý” không tự chứng minh đủ.
-- Hướng dẫn người dùng chỉ xác nhận thao tác **do chính họ khởi tạo** và có thông tin khớp.
+- Never treat any **"Approve"** response from the same device as approving **all pending requests**.
+- Give each push a **unique identifier** completing only that exact request.
+- Reject stale responses, post-cancellation responses, or responses from revoked authenticators.
+- Counter **MFA fatigue**: limit sends, offer Deny/Report controls.
+- For NIST OOB, evaluate **secret transfer between the two channels** per applicable rules; merely showing matching numbers and tapping "Yes" does not automatically suffice.
+- Train users to confirm only operations **they initiated** with matching details.
 
-**Number matching giúp giảm bấm nhầm**, nhưng không tự biến một luồng push thành phương thức chống phishing hoặc phê duyệt nội dung giao dịch mạnh.
+**Number matching reduces accidental taps**, yet does not turn push into phishing-resistant MFA or strong transaction-content signing.
 
-## 15. Luồng step-up: khi nào được dùng lại kết quả MFA?
+## 15. Step-Up Flows: When May MFA Results Be Reused?
 
-Đăng nhập thành công không có nghĩa người dùng phải thực hiện lại MFA cho **mọi cú nhấp**. Hệ thống có thể xây dựng chính sách **độ mới xác thực** và mức bảo đảm theo từng hành động.
+Successful login does not force MFA on **every click**. Systems can define **authentication freshness** and assurance policies per action.
 
-Tuy nhiên phải xác định:
+Still, clarify:
 
-- Một kết quả MFA thuộc **account/phiên nào**?
-- Mức bảo đảm được chứng minh là gì (ví dụ có UV hoặc phishing-resistant)?
-- Nó được thực hiện **khi nào**, còn đủ mới cho hành động này không?
-- Nó có được cấp cho **mục đích sử dụng lại được phép** hay không?
-- Hành động hiện tại là truy cập thường, đổi yếu tố hay phê duyệt một giao dịch **cụ thể**?
+- Which **account/session** owns an MFA result?
+- What assurance level was proven (e.g., UV or phishing-resistant)?
+- **When** was it performed, and is it fresh enough for this action?
+- Was it issued for a **permitted reuse purpose**?
+- Is the current action routine access, changing factors, or approving a **specific transaction**?
 
-**Hai mô hình khác nhau:**
+**Two distinct models:**
 
-1. **Step-up theo phiên:** sau khi hoàn tất MFA, phiên được nâng mức bảo đảm trong khoảng thời gian/điều kiện do chính sách xác định. Chỉ áp dụng cho tập hành động được phép.
-2. **Phê duyệt theo giao dịch:** bằng chứng chỉ hợp lệ cho **một giao dịch cụ thể**, không thể dùng lại để phê duyệt giao dịch tiếp theo.
+1. **Session-scoped step-up:** after MFA, the session is elevated for a policy-defined duration/conditions. Applies only to a permitted action set.
+2. **Transaction-scoped approval:** evidence is valid for **one specific transaction**, never reusable for the next transaction.
 
-Nếu nghiệp vụ yêu cầu xác nhận nội dung giao dịch, **không thay thế bằng một cờ “MFA trong 5 phút gần đây”** mà không có ràng buộc giao dịch.
+Where business policy demands transaction content confirmation, **never replace it with a "recent MFA in last 5 minutes" flag** lacking transaction binding.
 
-## 16. Máy trạng thái của một yêu cầu xác thực/giao dịch
+## 16. State Machine for an Authentication/Transaction Request
 
-Một mô hình an toàn cần trạng thái rõ ràng:
+A secure model needs explicit states:
 
 ```text
 CREATED
    |
-   | Sinh challenge / snapshot / policy
+   | Generate challenge / snapshot / policy
    v
 PENDING
    |    \
-   |     \--- hết hạn / user hủy / trạng thái thay đổi --> INVALIDATED
+   |     \--- expired / user cancels / state changed --> INVALIDATED
    |
-   | Bằng chứng đúng, kiểm tra toàn bộ ràng buộc
+   | Valid proof, all bindings checked
    v
 VERIFIED
    |
-   | Kiểm tra lần cuối transaction snapshot + phân quyền
+   | Final check of transaction snapshot + authorization
    v
 AUTHORIZED
    |
-   | Thực thi đúng một lần
+   | Execute exactly once
    v
 EXECUTED
 
-Bất kỳ trạng thái nào không hợp lệ --> REJECTED / EXPIRED
+Any invalid state --> REJECTED / EXPIRED
 ```
 
-**`VERIFIED` chưa phải `EXECUTED`.** Xác thực danh tính là một bước; quyền thực hiện và nội dung giao dịch phải được xác minh riêng **ngay trước lúc thực thi**.
+**`VERIFIED` is not `EXECUTED`.** Identity authentication is one step; execution permissions and transaction content must be verified separately **right before execution**.
 
-### Khi nào cần hủy challenge?
+### When Must Challenges Be Canceled?
 
-- Người dùng hủy yêu cầu.
-- Phiên/account bị khóa, logout hoặc bị thu hồi.
-- Authenticator được yêu cầu bị xóa hoặc đổi trạng thái.
-- Mục đích, mức bảo đảm hoặc giao dịch thay đổi.
-- Giao dịch hết hạn, bị chỉnh sửa hoặc bị thực hiện ở nơi khác.
-- Verifier phát hiện thử sai quá giới hạn, dấu hiệu replay hoặc vi phạm chính sách.
+- User cancels the request.
+- Session/account is locked, logged out, or revoked.
+- Required authenticator is removed or changes state.
+- Purpose, assurance level, or transaction changes.
+- Transaction expires, is edited, or executes elsewhere.
+- Verifier detects excessive failed attempts, replay signals, or policy violations.
 
-Trạng thái cần được quản lý **ở nguồn tin cậy**, không chỉ dưới một biến trong giao diện.
+State must live in an **authoritative source**, not solely in a UI variable.
 
-## 17. Chống replay và cạnh tranh đồng thời
+## 17. Preventing Replay and Concurrency Races
 
-Một challenge đã được xác minh **không được hoàn tất hai yêu cầu** chỉ vì hai request đến cùng lúc.
+A verified challenge **must never complete two requests** simply because two requests arrive together.
 
-### Ví dụ race condition
+### Race Condition Example
 
-Hai request gần như đồng thời gửi một WebAuthn assertion hoặc cùng mã OTP:
+Two requests nearly simultaneously submit one WebAuthn assertion or the same OTP:
 
-1. Request A đọc trạng thái `PENDING`.
-2. Request B cũng đọc `PENDING`.
-3. Cả hai đều xác minh đầu vào.
-4. A và B đều đánh dấu “thành công” rồi hai giao dịch được thực hiện.
+1. Request A reads `PENDING`.
+2. Request B also reads `PENDING`.
+3. Both validate input.
+4. Both mark "success" and two transactions execute.
 
-**Cách giải quyết:** việc chuyển trạng thái **pending → consumed/authorized** phải có tính **nguyên tử** tại điểm quyết định. Có thể dùng cơ chế kiểm soát cạnh tranh của kho trạng thái phù hợp (transaction, compare-and-swap, optimistic concurrency hoặc tương đương), sau đó bảo đảm thao tác nghiệp vụ **idempotent** hoặc có cơ chế chống thực thi trùng.
+**Fix:** transitioning **pending → consumed/authorized** must be **atomic** at the decision point. Use suitable state-store concurrency control (transactions, compare-and-swap, optimistic concurrency, or equivalent), and ensure business execution is **idempotent** or protected against duplicate runs.
 
-**Không dùng “challenge đủ ngẫu nhiên” để thay thế kiểm tra trạng thái đã dùng.** Giá trị khó đoán vẫn có thể bị ghi lại và gửi lại.
+**Never use "sufficiently random challenge" in place of consumed-state checks.** Unpredictable values can still be captured and replayed.
 
-### Nếu mạng timeout sau khi thực thi
+### If the Network Times Out After Execution
 
-Một phản hồi HTTP bị mất có thể khiến client gửi lại. Hệ thống cần phân biệt:
+A dropped HTTP response can make the client retry. The system must distinguish:
 
-- **Yêu cầu thực thi trùng:** không thực hiện hành động lần hai.
-- **Yêu cầu hỏi kết quả cũ:** có thể trả trạng thái từ giao dịch đã hoàn tất theo chính sách.
-- **Yêu cầu thay nội dung:** phải từ chối hoặc yêu cầu xác thực giao dịch mới.
+- **Duplicate execution request:** do not run the action a second time.
+- **Status query for prior result:** may return state from the completed transaction per policy.
+- **Content-modified request:** must reject or require authenticating a new transaction.
 
-Đây là lý do nên gắn phê duyệt với **transaction ID và phiên bản bất biến**, không chỉ với một mã OTP.
+This is why approvals should bind to **transaction ID and immutable version**, not merely an OTP code.
 
-## 18. TOCTOU: giao dịch bị sửa sau khi đã xác minh
+## 18. TOCTOU: Transaction Altered After Verification
 
-**Time of Check to Time of Use (TOCTOU)** là khoảng hở giữa lúc hệ thống kiểm tra điều kiện và lúc thực hiện hành động.
+**Time of Check to Time of Use (TOCTOU)** is the gap between checking conditions and executing the action.
 
-**Ví dụ:**
+**Example:**
 
-1. Người dùng xem và chấp thuận chuyển tiền tới tài khoản A.
-2. Hệ thống đánh dấu “đã xác thực MFA”.
-3. Dữ liệu người nhận trong bản nháp bị thay thành B.
-4. Hệ thống thực thi giao dịch, chỉ kiểm tra còn cờ MFA.
+1. User reviews and approves transferring funds to account A.
+2. System marks "MFA authenticated."
+3. Draft recipient data mutates to B.
+4. System executes the transaction, checking only that the MFA flag remains set.
 
-**Kết quả:** đúng người có thể đã xác thực nhưng **không phê duyệt giao dịch B**.
+**Outcome:** the right person may have authenticated, yet **never approved transaction B**.
 
-### Biện pháp
+### Controls
 
-- Chốt **snapshot giao dịch** hoặc phiên bản có tính toàn vẹn khi bắt đầu xin phê duyệt.
-- Khi dữ liệu quan trọng đổi, **vô hiệu hóa phê duyệt** và phát challenge mới.
-- Ngay tại cổng thực thi, kiểm tra giao dịch vẫn là phiên bản đã được phê duyệt.
-- Bảo đảm quyền, số dư, giới hạn, trạng thái tài khoản và điều kiện nghiệp vụ vẫn hợp lệ.
-- Kiểm soát xử lý đồng thời để không có giao dịch chen ngang phá điều kiện.
-- Ghi dấu vết **phiên bản được xác minh** và **phiên bản được thực thi**, không lưu bí mật xác thực.
+- Lock an **immutable transaction snapshot** or integrity-protected version when requesting approval.
+- If critical data changes, **invalidate approval** and issue a new challenge.
+- Right at the execution gate, verify the transaction remains the approved version.
+- Ensure permissions, balance, limits, account status, and business conditions still hold.
+- Control concurrency so no interleaved operation breaks preconditions.
+- Audit **verified version** and **executed version** without storing auth secrets.
 
-OWASP nhấn mạnh việc bảo vệ dữ liệu giao dịch trước sửa đổi, ngăn thực thi vượt bước và kiểm tra authorization tại thời điểm thực hiện. Xem [Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+OWASP emphasizes protecting transaction data against modification, preventing step-skipping, and checking authorization at execution time. See [Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-## 19. Tránh confused deputy và chuyển ngữ cảnh giữa dịch vụ
+## 19. Avoiding Confused Deputy and Cross-Service Context Shifting
 
-Một ứng dụng phụ thuộc nhà cung cấp danh tính (**IdP**) có thể nhận thông tin người dùng đã đăng nhập, nhưng **không được tự suy ra một assertion hợp lệ ở dịch vụ A là phê duyệt cho mọi hành động của dịch vụ B**.
+An app relying on an Identity Provider (**IdP**) receives logged-in user info, yet **must never infer that a valid assertion for service A authorizes arbitrary actions on service B**.
 
-Trong môi trường SSO, cần kiểm tra:
+In SSO, verify:
 
-- **Issuer và audience:** token/assertion được phát cho bên nào?
-- **Account/subject mapping:** danh tính ở IdP liên kết đúng account nội bộ nào?
-- **Authentication context:** đã thực hiện phương thức/mức bảo đảm được yêu cầu chưa?
-- **Auth time:** độ mới của xác thực có phù hợp với bước nhạy cảm không?
-- **Request correlation:** phản hồi có khớp yêu cầu đăng nhập/step-up mà ứng dụng khởi tạo không?
-- **Authorization:** người dùng có quyền thực hiện hành động trong ứng dụng không?
-- **Transaction binding:** thông tin xác thực IdP có chứng minh phê duyệt một **giao dịch cụ thể** không, hay chỉ chứng minh phiên?
+- **Issuer and audience:** whom was the token/assertion issued for?
+- **Account/subject mapping:** which internal account corresponds to the IdP identity?
+- **Authentication context:** were the required method/assurance level satisfied?
+- **Auth time:** is authentication fresh enough for the sensitive step?
+- **Request correlation:** does the response match the login/step-up request the app initiated?
+- **Authorization:** does the user have permission inside the app?
+- **Transaction binding:** does IdP auth prove approval of a **specific transaction**, or only a session?
 
-Những tham số trong OpenID Connect/OAuth như `state`, `nonce` hoặc `PKCE` có mục đích riêng (gắn luồng ủy quyền, chống replay/mix-up, bảo vệ authorization code). **Không nhầm chúng với challenge WebAuthn hoặc chứng cứ phê duyệt giao dịch**. Hệ thống vẫn phải đối chiếu ngữ cảnh nghiệp vụ ở phía server.
+OpenID Connect/OAuth parameters like `state`, `nonce`, and `PKCE` have specific purposes (correlating authorization flows, preventing replay/mix-up, protecting authorization codes). **Never confuse them with WebAuthn challenges or transaction-approval proofs.** The server must still validate business context.
 
-## 20. Luồng thực hành: thêm passkey mới khi đã đăng nhập
+## 20. Practical Flow: Adding a New Passkey While Logged In
 
-**Mục tiêu:** ngăn kẻ có session cũ tự thêm credential mới mà không chứng minh quyền kiểm soát tài khoản đủ mạnh.
+**Goal:** prevent someone holding a stale session from adding a new credential without proving strong account control.
 
-### Bước 1 – Yêu cầu
+### Step 1 – Request
 
-Người dùng chọn “Thêm passkey”. Verifier tạo yêu cầu có:
+User selects "Add passkey." Verifier creates a request with:
 
-- Account ID từ session đã xác minh.
+- Account ID from verified session.
 - Purpose = `ADD_AUTHENTICATOR`.
 - Session/request binding.
-- Chính sách step-up cần đáp ứng.
-- Hạn và trạng thái `PENDING`.
+- Required step-up policy.
+- Expiry and `PENDING` status.
 
-### Bước 2 – Xác thực lại
+### Step 2 – Reauthentication
 
-Người dùng xác thực bằng một yếu tố/luồng phù hợp. Verifier không cho kết quả từ purpose `LOGIN` cũ hoàn tất `ADD_AUTHENTICATOR` nếu chính sách đòi step-up mới.
+User authenticates with an eligible factor/flow. Verifier disallows an old `LOGIN` result from completing `ADD_AUTHENTICATOR` if policy requires fresh step-up.
 
-### Bước 3 – Đăng ký credential mới
+### Step 3 – Registering New Credential
 
-Verifier phát **challenge đăng ký WebAuthn riêng**; kiểm tra response về challenge, RP/origin, UV theo chính sách, credential và việc liên kết account.
+Verifier issues a **separate WebAuthn registration challenge**; checks response challenge, RP/origin, UV per policy, credential, and account linkage.
 
-**Challenge step-up và challenge đăng ký là hai nghi thức khác nhau**: bước đầu chứng minh người yêu cầu có quyền, bước sau chứng minh credential mới được tạo/đăng ký đúng. Không sử dụng một cờ “MFA passed” để bỏ qua kiểm tra response đăng ký.
+**Step-up challenge and registration challenge are two distinct ceremonies**: the first proves requester authority, the second proves the new credential was properly created/enrolled. Never use an "MFA passed" flag to skip validating registration responses.
 
-### Bước 4 – Kích hoạt và thông báo
+### Step 4 – Activation and Notification
 
-Credential mới được liên kết đúng tài khoản, event được ghi, người dùng được thông báo qua **kênh đã tin cậy trước thay đổi**, và có phương án thu hồi nếu thao tác không do họ khởi tạo.
+New credential links to the exact account, event is logged, user is notified via a **channel trusted prior to the change**, with a revocation path if uninitiated.
 
-### Điểm kiểm thử
+### Test Point
 
-Một người có cookie từ phiên yếu nhưng không có khả năng step-up **không thể** thêm credential mới. Một response đăng ký của account khác hoặc challenge cũ **không được chấp nhận**.
+Someone holding a weak-session cookie without step-up capability **cannot** add a new credential. A registration response from another account or stale challenge **must be rejected**.
 
-## 21. Luồng thực hành: phê duyệt chuyển tiền
+## 21. Practical Flow: Approving a Funds Transfer
 
-**Giả định:** một giao dịch chuyển tiền được coi là rủi ro cao và yêu cầu xác nhận nội dung.
+**Assumption:** a transfer is high risk and requires content confirmation.
 
-1. Người dùng nhập số tiền, đồng tiền, tài khoản nguồn và người nhận.
-2. Verifier kiểm tra quyền cơ bản, tạo **bản nháp giao dịch có ID/phiên bản**.
-3. Dịch vụ hiển thị thông tin đáng tin cậy để người dùng rà soát.
-4. Verifier tạo yêu cầu xác thực/phê duyệt gắn **account, session, purpose = AUTHORIZE_TRANSACTION, transaction ID/version/digest**.
-5. Người dùng thực hiện cơ chế xác thực được chính sách cho phép.
-6. Verifier xác minh bằng chứng, chống replay và so khớp đúng pending request.
-7. Verifier kiểm tra **nội dung giao dịch hiện tại chưa đổi** so với snapshot được phê duyệt.
-8. Phân quyền, hạn mức và các điều kiện nghiệp vụ được kiểm tra **tại thời điểm thực hiện**.
-9. Giao dịch chỉ được thực thi **một lần**.
-10. Log ghi ID giao dịch, phiên bản, loại xác thực, kết quả và thời gian; không ghi OTP/seed/private key.
+1. User enters amount, currency, source account, and recipient.
+2. Verifier checks basic permissions, creates a **transaction draft with ID/version**.
+3. Service displays trustworthy info for user review.
+4. Verifier creates an auth/approval request bound to **account, session, purpose = AUTHORIZE_TRANSACTION, transaction ID/version/digest**.
+5. User completes the policy-permitted authentication mechanism.
+6. Verifier checks proof, anti-replay, and matches exact pending request.
+7. Verifier verifies **current transaction content is unchanged** vs. approved snapshot.
+8. Authorization, limits, and business preconditions are checked **at execution time**.
+9. Transaction executes **only once**.
+10. Logs record transaction ID, version, auth type, outcome, and timestamps; no OTPs/seeds/private keys logged.
 
-### Nếu người nhận thay đổi?
+### What If the Recipient Changes?
 
-**Hủy trạng thái phê duyệt và tạo yêu cầu mới.** Không cho rằng cùng tài khoản và cùng phiên thì phê duyệt cũ vẫn hợp lệ.
+**Cancel approval state and create a new request.** Never assume same account and same session keeps old approval valid.
 
-### Nếu cần chứng minh người dùng đã duyệt đúng dữ liệu?
+### What If Proving the User Approved Exact Data Is Required?
 
-Phải sử dụng **cơ chế xác nhận nội dung đủ tin cậy** trong thiết kế; WebAuthn assertion thông thường gắn challenge với RP, không mặc định ký một thông điệp chi tiết mà người dùng đã nhìn thấy trên authenticator. Màn hình bị mã độc điều khiển vẫn có thể hiển thị thông tin khác so với dữ liệu phía server.
+Use a **sufficiently trustworthy content confirmation mechanism** in the design; normal WebAuthn assertions bind challenges to the RP, not signing detailed user-read transaction text on the authenticator by default. A malware-controlled screen can still show data different from server records.
 
-## 22. Những lỗi thường gặp và hậu quả
+## 22. Common Design Flaws and Consequences
 
-| Lỗi thiết kế | Tình huống dẫn đến lỗi | Hậu quả |
+| Design Flaw | Scenario Leading to Bug | Consequence |
 | --- | --- | --- |
-| Dùng một challenge cố định cho mọi phiên | Tiện giảm trạng thái | Dễ replay và mất tính mới |
-| Không gắn account | Response từ credential B kèm ID A | Cross-account authentication |
-| Tin account/credential do client gửi | Client đổi ID trước verify | Xác thực nhầm danh tính |
-| Không gắn session/request | Hai tab có yêu cầu cùng lúc | Cross-session approval |
-| Chỉ có cờ `mfa_ok` toàn cục | Đăng nhập xong được đổi MFA | Cross-purpose authorization |
-| Không lưu mức bảo đảm yêu cầu | Client chọn SMS thay FIDO | Downgrade phương thức |
-| Chỉ kiểm tra chữ ký | Không kiểm tra challenge/origin/RP ID | Nhận assertion sai ngữ cảnh |
-| Chấp nhận phản hồi sau khi xóa credential | Không kiểm tra trạng thái hiện hành | Revoke không có tác dụng |
-| Không chống replay atomically | Hai request cùng mã đi đồng thời | Duyệt/thực thi trùng |
-| Giao dịch thay đổi sau phê duyệt | Snapshot có thể sửa | TOCTOU, duyệt nhầm nội dung |
-| Chỉ gắn `transaction_id` | Bản ghi cùng ID bị sửa | Phê duyệt áp sai dữ liệu |
-| Coi UV là đồng ý với giao dịch | Chỉ yêu cầu chạm/PIN | Không chứng minh consent theo nội dung |
-| Mã OTP dùng chung nhiều mục đích | TOTP hiện tại được nhập ở nhiều form | Không có transaction-specific cryptographic binding |
-| Dựa vào xác thực IdP mà bỏ authorization | Tin token là đủ mọi quyền | Lạm quyền ứng dụng |
-| Log OTP và token để “debug” | Dữ liệu nhạy cảm vào log | Chiếm yếu tố/phiên |
+| Static challenge across sessions | Convenience to reduce state | Easy replay and loss of freshness |
+| Missing account binding | Credential B response sent with ID A | Cross-account authentication |
+| Trusting client-sent account/credential | Client swaps ID before verify | Authenticating wrong identity |
+| Missing session/request binding | Two tabs have concurrent requests | Cross-session approval |
+| Global `mfa_ok` flag only | Logged in, then able to alter MFA | Cross-purpose authorization |
+| Not storing required assurance | Client switches from FIDO to SMS | Method downgrade |
+| Checking signature only | Skipping challenge/origin/RP ID checks | Accepting out-of-context assertions |
+| Accepting response after credential deleted | Skipping live state checks | Revocation ineffective |
+| Non-atomic anti-replay | Two concurrent requests use same code | Duplicate approval/execution |
+| Transaction mutated post-approval | Mutable snapshot | TOCTOU, approving wrong content |
+| Binding `transaction_id` alone | Record under ID mutated | Approval applied to wrong data |
+| Treating UV as transaction consent | Requiring touch/PIN only | Does not prove content consent |
+| Shared OTP across purposes | Current TOTP entered on multiple forms | No transaction-specific cryptographic binding |
+| Relying on IdP auth, skipping authorization | Treating token as blanket authority | App privilege abuse |
+| Logging OTPs and tokens for "debugging" | Sensitive secrets enter logs | Factor/session compromise |
 
-## 23. Kiểm thử âm và dương theo từng ràng buộc
+## 23. Positive and Negative Tests per Binding Dimension
 
-Các ca dưới đây chỉ dùng **tài khoản, phương tiện và môi trường được phép**. Không thử lấy bằng chứng đăng nhập của người khác.
+These cases use only **authorized test accounts, devices, and environments**. Never try capturing others' authentication proofs.
 
-| Ca thử | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
-| Challenge mới, đúng credential, đúng account/session/purpose | Được chấp nhận **nếu mọi chính sách khác đạt** |
-| Challenge hết hạn | Từ chối |
-| Challenge cũ đã được dùng | Từ chối |
-| Hai request dùng cùng bằng chứng đồng thời | Chỉ một kết quả được tiêu thụ theo chính sách |
-| Credential thuộc account B, request thuộc A | Từ chối |
-| Client sửa account ID sau khi nhận challenge | Từ chối |
-| Response của phiên/tab A gửi vào phiên/tab B | Từ chối |
-| Challenge `LOGIN` được gửi để hoàn tất `ADD_AUTHENTICATOR` | Từ chối |
-| Challenge step-up cũ sau khi logout/session revoke | Từ chối |
-| Verifier yêu cầu UV, assertion có UV=0 | Từ chối |
-| Chữ ký đúng nhưng RP ID/origin không khớp | Từ chối |
-| Credential bị thu hồi trong lúc request đang chờ | Từ chối |
-| Policy yêu cầu phishing-resistant, client đổi sang SMS | Từ chối hoặc xử lý qua ngoại lệ hợp lệ riêng |
-| TOTP đúng nhưng gửi ngoài pending context | Không tự đánh dấu giao dịch bất kỳ là đã duyệt |
-| Push của request A dùng để duyệt request B | Từ chối |
-| Người nhận/số tiền đổi sau khi challenge phát | Hủy phê duyệt và phát yêu cầu mới |
-| Giao dịch cùng ID nhưng version khác | Từ chối |
-| Gửi lại request thực thi sau timeout mạng | Không thực thi trùng |
-| Thay đổi policy/ràng buộc bảo đảm giữa chừng | Đánh giá lại hoặc hủy yêu cầu cũ |
-| Xóa authenticator cuối khi policy không cho phép | Chặn ngay cả khi xác thực lại thành công |
-| Cảnh báo thay đổi MFA không được gửi tới kênh cũ | Báo lỗi và xử lý theo chính sách vòng đời |
+| Fresh challenge, right credential, right account/session/purpose | Accepted **if all other policies pass** |
+| Expired challenge | Rejected |
+| Already-used old challenge | Rejected |
+| Two requests submit same proof concurrently | Only one consumption succeeds per policy |
+| Credential from account B, request from A | Rejected |
+| Client swaps account ID after receiving challenge | Rejected |
+| Response from session/tab A sent to session/tab B | Rejected |
+| `LOGIN` challenge submitted to complete `ADD_AUTHENTICATOR` | Rejected |
+| Stale step-up challenge reused after logout/session revoke | Rejected |
+| Verifier requires UV, assertion has UV=0 | Rejected |
+| Valid signature yet RP ID/origin mismatch | Rejected |
+| Credential revoked while request pending | Rejected |
+| Policy requires phishing-resistant, client switches to SMS | Rejected or handled via explicit approved exception |
+| Valid TOTP submitted outside pending context | Does not mark arbitrary transaction approved |
+| Push for request A used to approve request B | Rejected |
+| Recipient/amount altered after challenge issued | Cancel approval and issue new request |
+| Same transaction ID yet different version | Rejected |
+| Resend execute request after network timeout | No duplicate execution |
+| Policy/assurance constraints change mid-flight | Re-evaluate or cancel old request |
+| Delete last authenticator when policy forbids | Blocked even after successful reauthentication |
+| MFA change alert fails delivery to old channel | Flag error and handle per lifecycle policy |
 
-**Kết quả “bị từ chối” phải có nguyên nhân an toàn và log tối thiểu**, không tiết lộ dữ liệu bí mật hoặc giúp kẻ tấn công phân biệt tài khoản ở quy mô lớn.
+**Any "rejected" outcome must carry a safe reason and minimal log**, without leaking secrets or aiding mass account enumeration.
 
-## 24. Audit và bảo vệ quyền riêng tư
+## 24. Audit and Privacy Protection
 
-Ghi những gì cần cho điều tra và đối soát:
+Record what is needed for investigation and reconciliation:
 
-- Account ID, credential ID nội bộ (hoặc tham chiếu phù hợp), purpose.
-- Request/challenge ID **không mang quyền** và transaction ID/version.
-- Thời điểm tạo, hết hạn, tiêu thụ, hủy và kết quả.
-- Mức bảo đảm yêu cầu và đã xác minh, ví dụ UV required/met.
-- Thay đổi trạng thái authenticator, phiên và kết quả authorization.
-- Lỗi cross-account/session/purpose/transaction, replay và yêu cầu bị từ chối.
-- Actor và nguồn thay đổi chính sách/duyệt ngoại lệ nếu có.
+- Account ID, internal credential ID (or appropriate reference), purpose.
+- **Non-privileged** request/challenge ID and transaction ID/version.
+- Created, expired, consumed, canceled timestamps and outcome.
+- Required vs. verified assurance levels, e.g., UV required/met.
+- Authenticator state changes, session events, and authorization outcomes.
+- Cross-account/session/purpose/transaction failures, replays, and rejected requests.
+- Actor and source of policy changes/exception approvals if any.
 
-**Không lưu** secret OTP, PIN, recovery code, private key, session token hoặc assertion thô nếu không có lý do và cơ chế bảo vệ được đánh giá đặc biệt. Challenge ngẫu nhiên có thể không phải mật khẩu, nhưng log nguyên văn challenge/request vẫn có thể tăng rủi ro tương quan hoặc tái sử dụng nếu luồng khác bị lỗi.
+**Do not store** OTP secrets, PINs, recovery codes, private keys, session tokens, or raw assertions unless specially justified and protected. Random challenges are not passwords, yet logging verbatim challenges/requests can still raise correlation or reuse risks if other flows err.
 
-Với giao dịch tài chính hoặc dữ liệu nhạy cảm, log có thể ghi **digest/ID/phiên bản** thay cho toàn bộ chi tiết cá nhân; quyền đọc và thời gian lưu phải được kiểm soát theo chính sách.
+For financial or sensitive transactions, logs can store **digests/IDs/versions** instead of full personal details; read access and retention must follow policy.
 
-## 25. Bài tập tự đánh giá
+## 25. Self-Assessment Exercises
 
-**Bài A – Đúng chữ ký, sai tài khoản**
+**Exercise A – Valid signature, wrong account**
 
-Một passkey của user B tạo chữ ký đúng cho challenge của B. Client gửi thêm `account_id=A` và server tạo session cho A.
+User B's passkey signs B's challenge validly. Client also sends `account_id=A` and server creates A's session.
 
-**Đáp án:** Sai ràng buộc account. Phải phân giải credential → account và xác minh đúng ngữ cảnh, không tin account ID tùy ý của client.
+**Answer:** Broken account binding. Must resolve credential → account and verify exact context, never trusting an arbitrary client account ID.
 
-**Bài B – Hai tab cùng đăng nhập**
+**Exercise B – Two tabs logging in simultaneously**
 
-Tab A và B cùng mở một tài khoản; một kết quả WebAuthn ở A làm B hoàn tất.
+Tabs A and B open the same account; a WebAuthn result in A completes B.
 
-**Đáp án:** Thiếu ràng buộc request/session hoặc dùng trạng thái MFA quá rộng. Cần challenge riêng và cập nhật đúng yêu cầu.
+**Answer:** Missing request/session binding or overly broad MFA state. Require separate challenges and update only the exact request.
 
-**Bài C – Mã TOTP dùng để duyệt giao dịch**
+**Exercise C – TOTP used to approve a transaction**
 
-Người dùng nhập TOTP để xem tài khoản. Website dùng cùng mã để chứng nhận họ đã phê duyệt chuyển tiền.
+User enters TOTP to view account. Website uses the same code to certify transfer approval.
 
-**Đáp án:** TOTP không chứa nội dung giao dịch; mục đích và transaction binding phải được kiểm soát ở verifier, và không suy từ OTP đó rằng người dùng đã nhìn thấy/chấp thuận nội dung.
+**Answer:** TOTP contains no transaction content; purpose and transaction binding must be controlled at the verifier, never inferring content visibility/consent from that OTP.
 
-**Bài D – Sửa số tiền sau xác minh**
+**Exercise D – Amount altered post-verification**
 
-Giao dịch đã được xác thực cho 2 triệu đồng, client đổi dữ liệu thành 20 triệu đồng trước khi thực thi.
+Transaction verified for 2 million VND; client mutates payload to 20 million VND before execution.
 
-**Đáp án:** Vi phạm snapshot/transaction binding và TOCTOU. Hủy phê duyệt, kiểm tra version/digest tại cổng thực thi, yêu cầu phê duyệt mới.
+**Answer:** Violates snapshot/transaction binding and TOCTOU. Cancel approval, check version/digest at execution gate, demand fresh approval.
 
-**Bài E – Challenge ngẫu nhiên nhưng dùng hai lần**
+**Exercise E – Random challenge yet used twice**
 
-Hệ thống tạo challenge 256 bit và không lưu trạng thái đã tiêu thụ. Hai request dùng lại cùng assertion đều được chấp nhận.
+System generates 256-bit challenges without recording consumed state. Two requests replaying the same assertion both succeed.
 
-**Đáp án:** Entropy cao không thay thế **one-use/replay protection**. Cần chuyển trạng thái nguyên tử và chống thực thi trùng.
+**Answer:** High entropy does not replace **one-use/replay protection**. Need atomic state transition and duplicate-execution prevention.
 
-**Bài F – UV=1 trên một trang giả**
+**Exercise F – UV=1 on a phishing site**
 
-Người dùng sử dụng passkey có UV tại một website có tên miền khác với RP thật.
+User uses a passkey with UV on a site whose domain differs from the real RP.
 
-**Đáp án:** Client/đối tượng xác thực tuân WebAuthn không nên tạo assertion hợp lệ cho RP ID không được phép; verifier còn phải kiểm tra origin, RP ID và chữ ký. UV=1 tự nó không đủ để vượt kiểm tra RP.
+**Answer:** WebAuthn-compliant clients/authenticators should not produce valid assertions for unauthorized RP IDs; verifier also checks origin, RP ID, and signature. UV=1 alone never bypasses RP checks.
 
-**Bài G – Người dùng vừa xác thực để đăng nhập**
+**Exercise G – User just authenticated to log in**
 
-Dịch vụ lưu `mfa_ok=true` toàn tài khoản trong 24 giờ và dùng nó để bỏ mọi step-up cho đổi email, thêm khóa và chuyển tiền.
+Service stores account-wide `mfa_ok=true` for 24 hours and uses it to skip all step-up for email changes, adding keys, and transfers.
 
-**Đáp án:** Độ mới, mức bảo đảm và mục đích đã bị gộp sai. Thiết kế chính sách theo phiên/hành động, yêu cầu ràng buộc giao dịch khi cần, không dùng cờ toàn cục.
+**Answer:** Freshness, assurance level, and purpose were wrongly collapsed. Design per-session/action policies, bind transactions where needed, never use global flags.
 
-## 26. Checklist thiết kế luồng xác thực an toàn
+## 26. Secure Authentication Flow Design Checklist
 
-- [ ] Mỗi yêu cầu có **challenge mới** từ nguồn ngẫu nhiên đủ mạnh khi giao thức cần.
-- [ ] Challenge có **thời hạn**, trạng thái và được **tiêu thụ đúng một lần**.
-- [ ] Bản ghi phía verifier gắn **account, authenticator, session/request, purpose**.
-- [ ] Giao dịch nhạy cảm có **transaction ID, version và snapshot/digest** dữ liệu trọng yếu.
-- [ ] Client không thể thay account/purpose/policy sau khi phát challenge để đổi quyền.
-- [ ] Credential được kiểm tra thuộc đúng account và chưa bị revoke.
-- [ ] WebAuthn xác minh challenge, signature, RP ID/origin, UP/UV theo policy.
-- [ ] Không dùng UV hoặc chạm khóa làm bằng chứng tự động của việc đồng ý với **nội dung** giao dịch.
-- [ ] Với OTP, phân biệt ràng buộc tại verifier và ràng buộc mật mã theo giao dịch.
-- [ ] Mức bảo đảm được chọn/enforce ở server, tránh downgrade sang phương thức yếu.
-- [ ] Kết quả của phiên/tab A không hoàn tất yêu cầu phiên/tab B.
-- [ ] Không chuyển kết quả `LOGIN` sang `ADD_AUTHENTICATOR` hoặc `AUTHORIZE_TRANSACTION` ngoài chính sách.
-- [ ] Khi dữ liệu giao dịch đổi, challenge/phê duyệt cũ bị hủy.
-- [ ] Có kiểm tra transaction version và authorization **ngay trước thực thi**.
-- [ ] Chuyển trạng thái và chống replay có tính **nguyên tử** ở hệ thống nhiều node.
-- [ ] Thực thi giao dịch có cơ chế chống trùng khi request retry.
-- [ ] Session/logout/revoke authenticator làm hủy các pending requests có liên quan theo policy.
-- [ ] Với SSO, kiểm tra assertion/token, audience, issuer, account mapping, auth time và mức bảo đảm.
-- [ ] Có kiểm soát push fatigue, phishing, malicious endpoint và đường recovery yếu.
-- [ ] Đã kiểm thử âm các trường hợp **cross-account, cross-session, cross-purpose, cross-transaction, replay, TOCTOU**.
-- [ ] Audit có request ID và kết quả nhưng không lộ OTP, khóa riêng hoặc session token.
+- [ ] Every request gets a **fresh challenge** from a sufficiently strong random source when protocol requires.
+- [ ] Challenges have **expiration**, explicit states, and **single-use consumption**.
+- [ ] Verifier records bind **account, authenticator, session/request, purpose**.
+- [ ] Sensitive transactions carry **transaction ID, version, and snapshot/digest** of critical data.
+- [ ] Clients cannot swap account/purpose/policy after challenge issuance to alter privileges.
+- [ ] Credentials are checked against the right account and non-revoked status.
+- [ ] WebAuthn verifies challenge, signature, RP ID/origin, UP/UV per policy.
+- [ ] Never treat UV or key touch as automatic proof of consent to **transaction content**.
+- [ ] For OTP, distinguish verifier-side binding from cryptographic transaction binding.
+- [ ] Assurance level selected/enforced on server, preventing downgrades to weak methods.
+- [ ] Session/tab A's result cannot complete session/tab B's request.
+- [ ] Never carry `LOGIN` results into `ADD_AUTHENTICATOR` or `AUTHORIZE_TRANSACTION` outside policy.
+- [ ] When transaction data changes, prior challenge/approval is canceled.
+- [ ] Transaction version and authorization checked **right before execution**.
+- [ ] State transitions and anti-replay are **atomic** across multi-node systems.
+- [ ] Transaction execution prevents duplicates on request retries.
+- [ ] Session end/logout/authenticator revocation cancels related pending requests per policy.
+- [ ] With SSO, verify assertions/tokens, audience, issuer, account mapping, auth time, and assurance level.
+- [ ] Controls cover push fatigue, phishing, malicious endpoints, and weak recovery paths.
+- [ ] Negative tests cover **cross-account, cross-session, cross-purpose, cross-transaction, replay, TOCTOU**.
+- [ ] Audits include request IDs and outcomes without leaking OTPs, private keys, or session tokens.
 
-## Ghi nhớ
+## Takeaways
 
-- **Challenge chứng minh tính mới**; account/session/purpose/transaction binding chứng minh **bằng chứng được dùng đúng ngữ cảnh**.
-- **Chữ ký đúng không đủ nếu khóa thuộc sai tài khoản hoặc response đến sai yêu cầu.**
-- **WebAuthn gắn mật mã với challenge và RP**, nhưng ràng buộc giao dịch nghiệp vụ và việc người dùng thấy nội dung cần được thiết kế riêng.
-- **TOTP/HOTP không tự ký dữ liệu giao dịch**; verifier chỉ có thể kiểm soát ngữ cảnh sử dụng mã theo quy trình của mình.
-- **Đăng nhập, step-up và phê duyệt giao dịch là các mục đích khác nhau**; không tái dùng kết quả tùy tiện.
-- **Dữ liệu giao dịch đổi → phê duyệt cũ mất hiệu lực**; kiểm tra lại ngay trước khi thực thi.
-- **Chống replay cần trạng thái dùng một lần và xử lý cạnh tranh**, không chỉ challenge ngẫu nhiên.
-- Một hệ thống an toàn phải kết hợp **xác thực, phân quyền, quản lý phiên, bảo vệ giao dịch và vòng đời authenticator**.
+- **Challenges prove freshness**; account/session/purpose/transaction binding proves **evidence is used in the right context**.
+- **A valid signature is not enough if the key belongs to the wrong account or the response arrives for the wrong request.**
+- **WebAuthn cryptographically binds challenge and RP**, yet business transaction binding and user content visibility require dedicated design.
+- **TOTP/HOTP do not sign transaction data**; verifiers can only govern code usage context through their own workflow state.
+- **Login, step-up, and transaction approval are distinct purposes**; never reuse outcomes arbitrarily.
+- **Transaction data changed → prior approval invalidated**; recheck right before execution.
+- **Anti-replay requires single-use state and concurrency handling**, not merely random challenges.
+- A secure system combines **authentication, authorization, session management, transaction protection, and authenticator lifecycle**.
 
-### Tài liệu tham khảo
+### References
 
-- [W3C – Web Authentication (WebAuthn) Level 3](https://www.w3.org/TR/webauthn-3/): challenge, RP ID, origin, xác minh assertion, UP/UV và replay resistance.
-- [NIST SP 800-63B-4 – Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): tính mới, authentication intent, ràng buộc phiên, authenticator và mức bảo đảm.
-- [NIST – Authenticator Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): replay resistance, challenge/nonce và authentication intent.
-- [NIST – Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/): phiên, session secrets, reauthentication và cách mức bảo đảm được kế thừa.
-- [OWASP – Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html): ràng buộc nội dung, chống TOCTOU, kiểm tra trước thực thi và tính duy nhất theo giao dịch.
-- [OWASP – Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): xác thực lại, step-up, giới hạn thử và chính sách.
-- [OWASP – Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session fixation, token lifecycle và bảo vệ phiên.
-- [OWASP – Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): lựa chọn MFA, đăng ký/thay yếu tố và recovery.
+- [W3C – Web Authentication (WebAuthn) Level 3](https://www.w3.org/TR/webauthn-3/): challenge, RP ID, origin, assertion verification, UP/UV, and replay resistance.
+- [NIST SP 800-63B-4 – Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): freshness, authentication intent, session binding, authenticators, and assurance levels.
+- [NIST – Authenticator Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): replay resistance, challenge/nonce, and authentication intent.
+- [NIST – Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/): sessions, session secrets, reauthentication, and how assurance is inherited.
+- [OWASP – Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html): content binding, anti-TOCTOU, pre-execution checks, and per-transaction uniqueness.
+- [OWASP – Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): reauthentication, step-up, attempt limits, and policies.
+- [OWASP – Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session fixation, token lifecycle, and session protection.
+- [OWASP – Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA selection, factor enrollment/changes, and recovery.
 
-**Phạm vi sử dụng:** Các mô hình dữ liệu, tên trạng thái và tình huống trong bài mang tính học tập để thiết kế/đánh giá trong phạm vi được ủy quyền. Khi triển khai thực tế, phải dựa trên chuẩn giao thức đang áp dụng và kiểm tra riêng yêu cầu pháp lý, giao dịch, thiết bị tin cậy và khả năng phục hồi của hệ thống.
+**Scope of use:** Data models, state names, and scenarios in this lesson are educational references for authorized design/evaluation. In real deployments, rely on current protocol standards and separately verify legal, transactional, trusted-device, and resiliency requirements.

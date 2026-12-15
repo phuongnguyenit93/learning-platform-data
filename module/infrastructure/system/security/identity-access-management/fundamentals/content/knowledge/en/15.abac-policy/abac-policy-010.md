@@ -1,61 +1,61 @@
-# Policy versioning
+# Policy Versioning
 
-## 1. Vì sao policy cần được quản lý phiên bản?
+## 1. Why Do Policies Need Version Management?
 
-Trong ABAC (Attribute-Based Access Control), quyết định truy cập phụ thuộc vào thuộc tính của chủ thể, tài nguyên, hành động và môi trường. Một thay đổi nhỏ trong điều kiện của policy có thể làm hàng nghìn người dùng được cấp thêm quyền hoặc mất quyền đang cần cho công việc.
+In ABAC (Attribute-Based Access Control), access decisions depend on attributes of the subject, resource, action, and environment. A small change in a policy's conditions can grant extra permissions to thousands of users or revoke permissions needed for work.
 
-Ví dụ, một hệ thống quản lý hóa đơn đang cho phép nhân viên đọc hóa đơn của cùng bộ phận trong cùng tenant. Đội bảo mật muốn bổ sung yêu cầu: hóa đơn có mức phân loại confidential chỉ được đọc từ thiết bị do tổ chức quản lý. Đó là thay đổi hành vi phân quyền, dù mã policy chỉ thêm một điều kiện.
+For example, an invoicing system currently allows employees to read invoices of the same department within the same tenant. The security team wants to add a requirement: confidential invoices may be read only from organization-managed devices. That is a change in authorization behavior, even if the policy code adds just one condition.
 
-Nếu đội vận hành chỉ sửa trực tiếp file đang chạy, các câu hỏi sau rất khó trả lời:
+If operations only edit the live file directly, the following questions become very hard to answer:
 
-- Request bị từ chối lúc 09:05 đã được đánh giá bằng policy nào?
-- Mọi bộ đánh giá policy đã nhận phiên bản mới hay mới chỉ một phần?
-- Người dùng bị mất quyền do policy thay đổi hay do thuộc tính bộ phận thay đổi?
-- Có thể quay lại phiên bản trước mà không mở lại lỗ hổng vừa được khắc phục không?
-- Ai đã duyệt thay đổi và những trường hợp quyền nào đã được kiểm thử?
+- Which policy evaluated the request denied at 09:05?
+- Have all policy decision points received the new version, or only some of them?
+- Did a user lose permission because the policy changed or because their department attribute changed?
+- Can we roll back to the previous version without reopening the vulnerability just fixed?
+- Who approved the change and which permission cases were tested?
 
-**Policy versioning** là quản lý danh tính, nội dung, quan hệ phụ thuộc và lịch sử triển khai của policy qua từng phiên bản có thể truy vết. Mục tiêu là biết chính xác bộ quy tắc nào tạo ra quyết định nào, đưa thay đổi vào hoạt động có kiểm soát và phục hồi khi cần.
+**Policy versioning** is managing the identity, content, dependencies, and deployment history of policies across traceable versions. The goal is to know exactly which ruleset produced which decision, introduce changes into operation in a controlled manner, and recover when needed.
 
-Trong nền tảng IAM, việc này hỗ trợ nguyên tắc ít quyền nhất: thay đổi quyền phải có chủ đích, có bằng chứng và có khả năng xác định phạm vi ảnh hưởng. Versioning không tự làm policy đúng; nó tạo điều kiện để đánh giá và vận hành policy một cách đáng tin cậy.
+In an IAM platform, this supports the principle of least privilege: permission changes must be intentional, backed by evidence, and scoped for impact analysis. Versioning does not by itself make a policy correct; it enables evaluating and operating policies reliably.
 
-## 2. Phân biệt các loại phiên bản
+## 2. Distinguishing Different Kinds of Versions
 
-Từ “version” dễ gây nhầm lẫn nếu dùng cho nhiều đối tượng khác nhau.
+The word "version" easily causes confusion if applied to different objects.
 
-| Đối tượng | Ví dụ minh họa | Dùng để trả lời |
+| Object | Illustrative example | Used to answer |
 | --- | --- | --- |
-| Danh tính policy | invoice-read | Đây là quy tắc nghiệp vụ nào? |
-| Revision của policy | invoice-read/r19 | Nội dung cụ thể nào của quy tắc? |
-| Commit nguồn | Một Git commit đầy đủ | Nội dung nguồn và lịch sử sửa đổi nằm ở đâu? |
-| Artifact digest | SHA-256 của gói triển khai | Các byte triển khai có đúng gói đã duyệt không? |
-| Release policy | authz-release-105 | Bộ policy và dữ liệu tĩnh nào được phát hành cùng nhau? |
-| Phiên bản hợp đồng input | authorization-input/v3 | Các thuộc tính có tên, kiểu và ý nghĩa gì? |
-| Phiên bản engine | Một bản engine được ghim cụ thể | Thành phần nào diễn giải policy? |
-| Thế hệ kích hoạt | activation-generation 805 | Lần chuyển trạng thái triển khai nào mới hơn? |
+| Policy identity | invoice-read | Which business rule is this? |
+| Policy revision | invoice-read/r19 | Which specific content of the rule? |
+| Source commit | A full Git commit | Where are source content and edit history? |
+| Artifact digest | SHA-256 of the deployment bundle | Are the deployed bytes the exact approved bundle? |
+| Policy release | authz-release-105 | Which policy set and static data were published together? |
+| Input contract version | authorization-input/v3 | What names, types, and meanings do attributes have? |
+| Engine version | A specifically pinned engine build | Which component interprets the policy? |
+| Activation generation | activation-generation 805 | Which deployment state transition is newer? |
 
-Policy ID giữ ổn định khi quy tắc tiếp tục phục vụ cùng một mục đích. Revision thay đổi khi tạo một nội dung mới. Release có thể chứa nhiều policy, thư viện dùng chung và bảng dữ liệu phục vụ quyết định.
+Policy ID stays stable while the rule continues serving the same purpose. Revision changes when creating new content. A release can contain multiple policies, shared libraries, and lookup data tables serving decisions.
 
-Một policy revision có thể xuất hiện trong nhiều release nếu nội dung của nó không đổi. Ngược lại, cùng một nhãn release không nên trỏ đến các nội dung khác nhau theo thời gian.
+One policy revision can appear across multiple releases if its content does not change. Conversely, the same release label should not point to different content over time.
 
-### 2.1. Nhãn dễ đọc và danh tính bất biến
+### 2.1. Human-Readable Labels and Immutable Identities
 
-Nhãn như v2.1.0 giúp con người giao tiếp. Digest giúp xác định nội dung. Hai giá trị phục vụ hai mục đích khác nhau.
+Labels like v2.1.0 help humans communicate. Digests identify content. The two values serve two different purposes.
 
-Nếu nhãn v2.1.0 hôm nay trỏ tới gói A, ngày mai lại trỏ tới gói B, log chỉ ghi nhãn đó sẽ không còn đủ để tái dựng lịch sử. Vì vậy, sau khi công bố, ánh xạ giữa revision và nội dung cần được giữ bất biến. Muốn sửa thì phát hành revision mới.
+If label v2.1.0 points to bundle A today and bundle B tomorrow, logs recording only that label will no longer suffice to reconstruct history. Therefore, once published, the mapping between revision and content must remain immutable. To fix something, publish a new revision.
 
-Git commit cũng chưa đủ để định danh toàn bộ kết quả chạy nếu quá trình build kéo dependency hoặc dữ liệu ngoài mà không ghim phiên bản. Cần ghi lại cả đầu vào build và artifact thực tế được triển khai.
+A Git commit is also insufficient to identify the full runtime artifact if the build pulls unpinned dependencies or external data. Record both build inputs and the actual artifact deployed.
 
-Digest xác nhận tính toàn vẹn khi có digest kỳ vọng đáng tin cậy. Tự tính hash của một file bất kỳ không chứng minh file đó đến từ người có thẩm quyền. Chữ ký và cơ chế phân phối tin cậy giải quyết thêm bài toán nguồn gốc.
+A digest verifies integrity when a trusted expected digest exists. Computing the hash of an arbitrary file by itself does not prove that file came from an authorized party. Signatures and trusted distribution mechanisms additionally solve provenance.
 
-### 2.2. Không nhầm version policy với version ngôn ngữ
+### 2.2. Do Not Confuse Policy Version with Language Version
 
-Policy có thể mang revision r19 nhưng được viết theo một phiên bản ngôn ngữ policy khác. Tương tự, schema input v3 không nói rằng policy đã ở revision thứ ba.
+A policy may carry revision r19 while written in a different policy language version. Similarly, input schema v3 does not imply the policy is at its third revision.
 
-Trong OPA, manifest bundle có trường revision để định danh revision của bundle. Đây là một chuỗi định danh, không phải cam kết rằng hệ thống sẽ hiểu thứ tự số học hoặc ý nghĩa nghiệp vụ của nhãn. [Tài liệu OPA về bundle manifest](https://www.openpolicyagent.org/docs/management-bundles).
+In OPA, a bundle manifest has a revision field to identify the bundle revision. This is an identifier string, not a guarantee that the system understands numeric ordering or business meaning of the label. [OPA documentation on bundle manifests](https://www.openpolicyagent.org/docs/management-bundles).
 
-## 3. Phải version những gì ngoài mã policy?
+## 3. What Must Be Versioned Besides Policy Code?
 
-Một mô hình đơn giản của quyết định ABAC là:
+A simple model of an ABAC decision is:
 
 ~~~text
 decision = evaluate(
@@ -65,54 +65,54 @@ decision = evaluate(
 )
 ~~~
 
-Nếu policy tra thêm dữ liệu ngoài, tập đầu vào thực tế còn bao gồm dữ liệu mà nó đọc trong lần đánh giá. Vì vậy, lưu mã policy là cần thiết nhưng chưa đủ.
+If the policy looks up additional external data, actual inputs also include the data it reads during evaluation. Thus, storing policy code is necessary but insufficient.
 
-### 3.1. Quy tắc và phụ thuộc tĩnh
+### 3.1. Rules and Static Dependencies
 
-Các đối tượng nên được gắn chặt với release khi chúng ảnh hưởng đến quyết định gồm:
+Objects that should be tightly bound to a release when they affect decisions include:
 
-- Policy entry point và những policy được gọi gián tiếp.
-- Thư viện so sánh tenant, phân loại dữ liệu hoặc xử lý thời gian.
-- Danh mục hành động và ánh xạ vai trò sang khả năng.
-- Bảng thứ bậc phân loại tài liệu, nếu hệ thống sử dụng.
-- Cấu hình kết hợp nhiều kết quả policy và cách xử lý lỗi.
-- Schema input, schema output và bộ test tương ứng.
+- Policy entry points and indirectly invoked policies.
+- Shared libraries comparing tenants, data classifications, or handling time.
+- Action catalogs and role-to-capability mappings.
+- Document classification hierarchy tables, if used by the system.
+- Multi-policy combining configuration and error handling.
+- Input schemas, output schemas, and corresponding test suites.
 
-Ví dụ, policy không đổi nhưng bảng ánh xạ “support có thể export” được bổ sung thì tập quyền đã thay đổi. Nếu bảng này nằm trong bundle, thay đổi nó cần tạo release mới.
+For example, if the policy does not change yet the mapping table adding "support may export" is updated, the permission set has changed. If that table lives in the bundle, changing it must produce a new release.
 
-### 3.2. Thuộc tính động
+### 3.2. Dynamic Attributes
 
-Trạng thái nhân viên, tenant đang hoạt động, quyền sở hữu tài nguyên và mức tin cậy của thiết bị thường thay đổi độc lập với policy.
+Employee status, active tenant, resource ownership, and device trust level usually change independently of policies.
 
-Không cần phát hành policy mới mỗi khi một nhân viên chuyển phòng ban. Tuy nhiên, cần biết nguồn thuộc tính, thời điểm đọc và mức độ mới của dữ liệu. Khi cần điều tra, có thể lưu snapshot tối thiểu hoặc mã tham chiếu đến lịch sử thuộc tính, theo chính sách lưu trữ của hệ thống.
+There is no need to publish a new policy every time an employee transfers departments. However, you must know the attribute source, read time, and data freshness. When investigation is needed, minimal snapshots or reference IDs to attribute history can be retained per the system's retention policy.
 
-Versioning policy không thay thế việc thu hồi tài khoản hoặc cập nhật quyền. Một policy hoàn toàn đúng vẫn có thể cho phép truy cập sai nếu nó nhận thuộc tính tenant hoặc trạng thái tài khoản đã lỗi thời.
+Policy versioning does not replace account revocation or permission updates. A completely correct policy can still permit wrong access if it receives stale tenant or account-status attributes.
 
-### 3.3. Hợp đồng giữa các thành phần IAM
+### 3.3. Contracts Between IAM Components
 
-Bốn vai trò thường gặp giúp xác định nơi cần quản lý thay đổi:
+Four common roles help pinpoint where changes must be managed:
 
-- PAP (Policy Administration Point) là nơi soạn, duyệt và quản lý policy.
-- PDP (Policy Decision Point) đánh giá policy để tạo quyết định.
-- PIP (Policy Information Point) cung cấp thuộc tính phục vụ quyết định.
-- PEP (Policy Enforcement Point) chặn hoặc cho phép thao tác theo quyết định.
+- PAP (Policy Administration Point) is where policies are authored, approved, and managed.
+- PDP (Policy Decision Point) evaluates policies to produce decisions.
+- PIP (Policy Information Point) supplies attributes for decisions.
+- PEP (Policy Enforcement Point) blocks or allows operations per decisions.
 
-Các vai trò này có thể được triển khai trong cùng một tiến trình hoặc tách thành dịch vụ. Versioning phải tính đến quan hệ giữa chúng, đặc biệt khi một bên thay đổi tên thuộc tính hoặc ý nghĩa kết quả.
+These roles can run in the same process or be split into services. Versioning must account for relationships among them, especially when one side changes attribute names or outcome meanings.
 
-Nếu PDP trả thêm nghĩa vụ “che số tài khoản” nhưng PEP chưa hiểu nghĩa vụ đó, việc nhận được Permit chưa bảo đảm thao tác được thực thi đúng. Hợp đồng output và khả năng thực thi nghĩa vụ cũng là phụ thuộc của release.
+If the PDP adds an obligation "mask account number" while the PEP does not yet understand that obligation, receiving Permit does not guarantee safe enforcement. Output contracts and obligation enforcement capabilities are also release dependencies.
 
-## 4. Ví dụ xuyên suốt: thay đổi quyền đọc hóa đơn
+## 4. End-to-End Example: Changing Invoice Read Permissions
 
-Xét ứng dụng SaaS có nhiều tenant. Quy tắc chung của cả hai revision là:
+Consider a multi-tenant SaaS application. Common rules across both revisions are:
 
-1. Chủ thể đã được xác thực và tài khoản đang hoạt động.
-2. Chủ thể và hóa đơn thuộc cùng tenant.
-3. Chủ thể thuộc bộ phận sở hữu hóa đơn.
-4. Hành động là invoice:read.
+1. Subject is authenticated and account is active.
+2. Subject and invoice belong to the same tenant.
+3. Subject belongs to the department owning the invoice.
+4. Action is invoice:read.
 
-Phiên bản mới bổ sung điều kiện thiết bị cho hóa đơn confidential. Đây là ví dụ do bài học xây dựng; các trường và mã revision không phải schema mặc định của một sản phẩm.
+The new version adds a device requirement for confidential invoices. This is an example constructed for the lesson; field names and revision IDs are not a default product schema.
 
-### 4.1. Input đã được chuẩn hóa
+### 4.1. Normalized Input
 
 ~~~json
 {
@@ -135,14 +135,14 @@ Phiên bản mới bổ sung điều kiện thiết bị cho hóa đơn confiden
 }
 ~~~
 
-Đây là input PDP nhận sau khi hệ thống lấy và kiểm tra thuộc tính từ các nguồn được tin cậy. Không cho người gọi tự khai tenant, bộ phận hoặc trạng thái thiết bị rồi coi đó là bằng chứng phân quyền.
+This is the input the PDP receives after the system fetches and verifies attributes from trusted sources. Do not let callers self-declare tenant, department, or device state and treat them as authorization evidence.
 
-Hợp đồng input quy định rõ các trường bắt buộc, kiểu boolean thực sự của active và device_managed, cùng tập giá trị classification được hỗ trợ. Không tự chuyển chuỗi "false" thành true hoặc gán một mức phân loại không biết thành public.
+The input contract specifies required fields, true boolean types for active and device_managed, and the supported classification value set. Do not convert the string "false" to true or map an unknown classification level to public.
 
-### 4.2. Hai revision bằng mã giả
+### 4.2. Two Revisions in Pseudocode
 
 ~~~text
-# Mã giả; không phải cú pháp của một engine cụ thể.
+# Pseudocode; not the syntax of a specific engine.
 
 base_allowed(input):
     require subject.tenant_id is a non-empty trusted string
@@ -171,58 +171,58 @@ invoice_read_r19(input):
     return true
 ~~~
 
-Các lệnh require biểu diễn kiểm tra hợp đồng: đầu vào thiếu hoặc sai kiểu dẫn đến lỗi đánh giá hoặc kết quả không cho phép, tùy thiết kế đã công bố. Chúng không được bỏ qua để tiếp tục cấp quyền.
+The require statements represent contract validation: missing or wrongly typed inputs lead to an evaluation error or non-permit result, depending on the published design. They must not be skipped to keep granting permission.
 
-Với input ở trên, r18 cho phép còn r19 từ chối. Nếu thiết bị chuyển thành managed và những điều kiện khác vẫn đúng, cả hai cùng cho phép.
+With the input above, r18 permits while r19 denies. If the device changes to managed and all other conditions remain true, both permit.
 
-Nếu thiếu device_managed đối với tài liệu confidential, r19 không cấp Permit. Khi tích hợp engine thực, cần quy định rõ kết quả đó được biểu diễn là Deny, NotApplicable hay Indeterminate và PEP xử lý thế nào. Không mặc định rằng mọi engine đều có cùng mô hình kết quả.
+If device_managed is missing for a confidential document, r19 does not grant Permit. When integrating a real engine, define clearly whether that outcome is represented as Deny, NotApplicable, or Indeterminate and how the PEP handles it. Do not assume every engine shares the same outcome model.
 
-### 4.3. Thay đổi nào thực sự xảy ra?
+### 4.3. What Change Actually Occurred?
 
-Gọi A18 là tập input được r18 cho phép và A19 là tập input được r19 cho phép.
+Let A18 be the set of inputs permitted by r18 and A19 be the set permitted by r19.
 
 ~~~text
-A19 nằm trong hoặc bằng A18
+A19 is a subset of or equal to A18
 
-Quyền bị thu hẹp:
-    A18 trừ A19
+Permissions narrowed:
+    A18 minus A19
 
-Quyền được mở thêm:
-    A19 trừ A18
+Permissions widened:
+    A19 minus A18
 ~~~
 
-Với đúng mã giả trên và cùng đầu vào hợp lệ, r19 không mở thêm quyền. Nó thu hẹp quyền đối với hóa đơn confidential trên thiết bị không đáp ứng điều kiện.
+For the exact pseudocode above and valid inputs, r19 opens no extra permissions. It narrows permissions for confidential invoices on non-compliant devices.
 
-Điều này không có nghĩa thay đổi chắc chắn an toàn để triển khai ngay. Quy trình tài chính có thể đang dựa vào thiết bị chưa đăng ký. Ngoài ra, một người dùng mất quyền đọc có thể chuyển sang endpoint export nếu endpoint đó được bảo vệ không đồng nhất.
+This does not mean the change is definitely safe to deploy immediately. Finance workflows might currently rely on unregistered devices. Moreover, a user losing read access might switch to an export endpoint if that endpoint is inconsistently protected.
 
-Khi đánh giá thay đổi, phải kiểm tra cả mục tiêu bảo mật và những luồng công việc được cho phép. Không dùng tỷ lệ Deny cao hơn làm bằng chứng duy nhất cho chất lượng policy.
+When assessing a change, examine both security goals and permitted workflows. Do not use a higher Deny rate as the sole proof of policy quality.
 
-## 5. Semantic versioning có đủ không?
+## 5. Is Semantic Versioning Enough?
 
-Có thể dùng MAJOR.MINOR.PATCH nếu đội thống nhất rõ hợp đồng của cách đánh số. Tuy nhiên, policy không có cùng khái niệm tương thích đơn giản như một thư viện lập trình.
+MAJOR.MINOR.PATCH can be used if the team agrees on an explicit numbering contract. However, policies do not share the simple compatibility model of a programming library.
 
-Một thay đổi chỉ sửa một dòng vẫn có thể mở quyền truy cập giữa các tenant. Một thay đổi giữ nguyên tên field nhưng chuyển đơn vị thời gian từ giây sang mili giây có thể phá vỡ ý nghĩa của điều kiện.
+A single-line edit can open cross-tenant access. A change keeping a field name while switching time units from seconds to milliseconds can break condition semantics.
 
-| Loại thay đổi | Tác động cần xem xét |
+| Change type | Impact to examine |
 | --- | --- |
-| Sửa mô tả không tham gia đánh giá | Có thể không đổi quyết định; vẫn cần truy vết nguồn |
-| Bổ sung hành động được phép | Mở rộng tập quyền, cần xem xét phạm vi |
-| Thêm điều kiện MFA hoặc thiết bị | Thu hẹp quyền, có thể làm gián đoạn nghiệp vụ |
-| Đổi tên hoặc ý nghĩa thuộc tính | Có thể phá hợp đồng giữa PIP, PDP và PEP |
-| Đổi cách kết hợp nhiều policy | Có thể thay đổi ưu tiên Allow/Deny trên diện rộng |
-| Nâng engine hoặc thư viện dùng chung | Cần kiểm tra lại hành vi trên tập input mục tiêu |
+| Edit description unused in evaluation | May not change decisions; still needs source traceability |
+| Add permitted action | Widens permission set; needs scope review |
+| Add MFA or device condition | Narrows permissions; can disrupt business flows |
+| Rename or change attribute meaning | Can break contracts among PIP, PDP, and PEP |
+| Change multi-policy combining method | Can shift Allow/Deny precedence broadly |
+| Upgrade engine or shared library | Re-verify behavior on target input sets |
 
-Một quy ước thực tế là giữ revision bất biến cho máy, dùng nhãn dễ đọc cho con người và ghi riêng loại thay đổi: mở quyền, thu hẹp quyền, thay đổi hợp đồng hoặc bảo trì không dự kiến đổi quyết định.
+A practical convention is keeping immutable machine revisions, human-readable labels, and separately recording change classification: widening, narrowing, contract change, or maintenance not expected to alter decisions.
 
-Đừng suy ra “patch nên không cần kiểm tra quyền”. Mức độ kiểm tra phụ thuộc tác động thực tế và tài nguyên được bảo vệ, không phụ thuộc riêng nhãn version.
+Never infer "it's a patch so no permission review is needed." Review depth depends on actual impact and protected resources, not the version label alone.
 
-## 6. Gói phát hành và bằng chứng phê duyệt
+## 6. Release Bundles and Approval Evidence
 
-Một release cần cho phép truy ngược từ artifact đang chạy về nguồn và ý định thay đổi. Có thể dùng một hồ sơ phát hành tách khỏi gói policy.
+A release should enable tracing back from the running artifact to source and change intent. A release record separate from the policy bundle can be used.
 
 ~~~yaml
-# Hồ sơ minh họa do hệ thống phát hành tự định nghĩa.
-# Các giá trị trong dấu <> là chỗ điền, không phải dữ liệu triển khai.
+# Illustrative record defined by the release system.
+# Values in <> are placeholders, not deployment data.
 release_id: authz-release-105
 policy_revisions:
   invoice-read: r19
@@ -239,167 +239,167 @@ approved_test_evidence: "<immutable-test-report-reference>"
 rollback_target: authz-release-104
 ~~~
 
-Digest trong ví dụ là hash của artifact policy, còn hồ sơ phát hành nằm ngoài artifact đó để tránh yêu cầu tự hash chính mình. Nếu cần ký hồ sơ, phải quy định rõ phần nội dung được ký và cách xác thực khóa ký.
+The digest in the example is the hash of the policy artifact, while the release record lives outside that artifact to avoid requiring it to hash itself. If signing records is needed, specify what content is signed and how signing keys are verified.
 
-Hồ sơ cần liên kết đến bằng chứng phê duyệt thực tế. Ghi một trường approved: true mà không kiểm soát ai được ghi và không giữ lịch sử không tạo ra quy trình duyệt đáng tin cậy.
+The record must link to genuine approval evidence. Recording `approved: true` without controlling who may set it and retaining history does not create a trustworthy approval process.
 
-Một artifact đã qua kiểm thử nên được đưa từ môi trường kiểm thử sang production bằng cùng digest. Build lại ở mỗi môi trường có thể đưa vào dependency hoặc dữ liệu khác, khiến bằng chứng kiểm thử không còn áp dụng trực tiếp.
+An artifact that passed testing should be promoted from test environments to production with the exact same digest. Rebuilding in each environment can introduce different dependencies or data, making test evidence no longer directly applicable.
 
-Cấu hình riêng theo môi trường vẫn có thể khác, nhưng những giá trị ảnh hưởng đến quyền phải được quản lý và truy vết. Không để một biến môi trường không được ghi nhận âm thầm biến policy “chỉ cùng tenant” thành “mọi tenant”.
+Environment-specific configuration may still differ, yet values affecting permissions must be governed and traced. Never let an undocumented environment variable silently turn a "same tenant only" policy into "all tenants."
 
-## 7. Quy trình thay đổi từ đề xuất đến kích hoạt
+## 7. Change Workflow from Proposal to Activation
 
 ~~~mermaid
 flowchart TD
-    A["Đề xuất thay đổi quyền"] --> B["Soạn policy và test"]
-    B --> C["Review nghiệp vụ và bảo mật"]
-    C --> D["Build artifact bất biến"]
-    D --> E["Kiểm thử và so sánh quyết định"]
-    E --> F["Shadow trên dữ liệu phù hợp"]
-    F --> G["Canary có thực thi"]
-    G --> H["Mở rộng triển khai"]
-    H --> I["Xác minh revision đang hoạt động"]
-    G --> J["Dừng hoặc rollback theo tiêu chí"]
+    A["Propose permission change"] --> B["Author policy and tests"]
+    B --> C["Business and security review"]
+    C --> D["Build immutable artifact"]
+    D --> E["Test and compare decisions"]
+    E --> F["Shadow on appropriate data"]
+    F --> G["Enforcing canary"]
+    G --> H["Expand rollout"]
+    H --> I["Verify active revision"]
+    G --> J["Halt or rollback per criteria"]
 ~~~
 
-Sơ đồ biểu diễn một quy trình tham khảo. Một hệ thống nhỏ có thể gộp một số công đoạn, nhưng vẫn cần giữ các bằng chứng: nội dung nào thay đổi, ai duyệt, đã kiểm tra gì và môi trường thực tế đang thực thi phiên bản nào.
+The diagram illustrates a reference workflow. A small system may combine several stages, yet must still preserve evidence: what content changed, who approved, what was tested, and which version the actual environment is enforcing.
 
-### 7.1. Mô tả thay đổi bằng hành vi quyền
+### 7.1. Describe Changes by Permission Behavior
 
-Đề xuất cho r19 nên nói rõ:
+The proposal for r19 should state clearly:
 
-“Người dùng cùng bộ phận, cùng tenant chỉ được đọc hóa đơn confidential khi thiết bị do tổ chức quản lý.”
+"Users in the same department and same tenant may read confidential invoices only when the device is organization-managed."
 
-Mô tả “thêm kiểm tra device_managed” chưa đủ. Reviewer cần biết nhóm người dùng nào thay đổi quyền, đầu vào thiếu được xử lý ra sao, endpoint nào bị tác động và các ngoại lệ có được phép tồn tại hay không.
+Saying "add device_managed check" is insufficient. Reviewers need to know which user group's permissions change, how missing inputs are handled, which endpoints are affected, and whether exceptions are allowed.
 
-Nếu cần ngoại lệ, nó phải là thay đổi quyền có điều kiện cụ thể, người chịu trách nhiệm và thời hạn. Không thêm một nhóm bypass rộng chỉ để tránh xử lý những ca bị từ chối trong thử nghiệm.
+If an exception is needed, it must be a permission change with concrete conditions, an accountable owner, and an expiration. Do not add a broad bypass group just to avoid handling cases denied during testing.
 
-### 7.2. Tách người soạn và người duyệt phù hợp
+### 7.2. Separate Authoring and Approval Appropriately
 
-Quy trình IAM thường cần sự tham gia của chủ sở hữu tài nguyên và người chịu trách nhiệm bảo mật. Một bên xác nhận nghiệp vụ được phép; bên còn lại kiểm tra tenant boundary, quyền tối thiểu và tác động bảo mật.
+IAM workflows usually require participation from both resource owners and security owners. One side confirms business allowability; the other checks tenant boundaries, least privilege, and security impact.
 
-Quyền sửa kho mã không nên mặc nhiên đồng nghĩa quyền phát hành policy production. Các quyền tạo, duyệt và kích hoạt release là quyền quản trị IAM cần được kiểm soát và kiểm toán.
+Repository write access should not automatically equate to production policy release permission. Creating, approving, and activating releases are IAM administrative privileges requiring controls and auditing.
 
-## 8. Kiểm thử thay đổi policy
+## 8. Testing Policy Changes
 
-Kiểm thử cần nêu rõ quyết định mong đợi theo yêu cầu nghiệp vụ. Không lấy chính kết quả của policy mới làm đáp án rồi kết luận test đã đúng.
+Tests must state expected decisions per business requirements. Do not take the new policy's own output as ground truth and conclude tests pass.
 
-### 8.1. Ma trận quyết định cho ví dụ hóa đơn
+### 8.1. Decision Matrix for the Invoice Example
 
-Các hàng dưới đây giả định những điều kiện không được nhắc đến đều hợp lệ.
+Rows below assume unmentioned conditions are valid.
 
-| Trường hợp | r18 | r19 | Ý nghĩa |
+| Case | r18 | r19 | Meaning |
 | --- | --- | --- | --- |
-| Cùng tenant, cùng bộ phận, internal | Permit | Permit | Luồng hợp lệ vẫn hoạt động |
-| Confidential, thiết bị managed | Permit | Permit | Luồng đáp ứng yêu cầu mới |
-| Confidential, thiết bị unmanaged | Permit | Không Permit | Thu hẹp quyền có chủ đích |
-| Confidential, thiếu thuộc tính thiết bị | Permit | Không Permit | Không có bằng chứng đáp ứng điều kiện |
-| Confidential, device_managed là chuỗi "true" | Permit | Không Permit | Không chấp nhận sai kiểu thay cho bằng chứng |
-| Khác tenant, thiết bị managed | Không Permit | Không Permit | Ranh giới tenant được giữ |
-| Khác bộ phận | Không Permit | Không Permit | Không mở quyền ngoài phạm vi |
-| Tài khoản không hoạt động | Không Permit | Không Permit | Thu hồi tài khoản vẫn có hiệu lực |
-| Hành động invoice:export | Không Permit | Không Permit | Policy đọc không tự cấp quyền export |
-| Classification không được hỗ trợ | Không Permit | Không Permit | Input ngoài hợp đồng không được coi là public |
+| Same tenant, same department, internal | Permit | Permit | Valid flow continues working |
+| Confidential, managed device | Permit | Permit | Flow meets new requirement |
+| Confidential, unmanaged device | Permit | Non-Permit | Intentional permission narrowing |
+| Confidential, missing device attribute | Permit | Non-Permit | Lacks evidence meeting condition |
+| Confidential, device_managed is string "true" | Permit | Non-Permit | Wrong type not accepted as evidence |
+| Different tenant, managed device | Non-Permit | Non-Permit | Tenant boundary preserved |
+| Different department | Non-Permit | Non-Permit | No out-of-scope opening |
+| Inactive account | Non-Permit | Non-Permit | Account revocation remains effective |
+| Action invoice:export | Non-Permit | Non-Permit | Read policy does not grant export |
+| Unsupported classification | Non-Permit | Non-Permit | Out-of-contract input not treated as public |
 
-“Không Permit” ở đây mô tả yêu cầu thực thi: PEP không thực hiện thao tác được bảo vệ. Bộ test tích hợp cần kiểm tra thêm mã quyết định hoặc lỗi cụ thể theo contract đã chọn.
+"Non-Permit" here describes enforcement requirements: the PEP does not execute the protected operation. Integration tests must also verify specific decision or error codes per the chosen contract.
 
-### 8.2. Các lớp kiểm thử
+### 8.2. Testing Layers
 
-Unit test kiểm tra policy với những input cụ thể, bao gồm cả Allow và Deny. Integration test xác nhận thuộc tính thực sự đi từ PIP qua PDP tới PEP đúng tên, kiểu và nguồn tin cậy. Kiểm thử đầu cuối xác nhận endpoint thực sự chặn thao tác, kể cả đường truy cập thay thế.
+Unit tests verify policies against specific inputs, covering both Allow and Deny. Integration tests confirm attributes genuinely flow from PIP through PDP to PEP with exact names, types, and trusted sources. End-to-end tests verify endpoints actually block operations, including alternate access paths.
 
-Có thể kiểm tra các bất biến quan trọng trên nhiều input:
+Key invariants can be tested across many inputs:
 
-- Không có Permit khi subject.tenant_id khác resource.tenant_id.
-- Tài khoản không hoạt động không được đọc hóa đơn.
-- Policy đọc không cấp quyền cho hành động export.
-- Với r19, hóa đơn confidential không được đọc nếu device_managed không phải boolean true.
+- No Permit when subject.tenant_id differs from resource.tenant_id.
+- Inactive accounts cannot read invoices.
+- Read policy grants no permission for export actions.
+- Under r19, confidential invoices cannot be read unless device_managed is boolean true.
 
-Đây là thuộc tính mong đợi của ví dụ, không phải kết luận tự động cho mọi thiết kế ABAC. Khi hệ thống cho phép truy cập liên tenant có ủy quyền rõ ràng, bất biến phải được viết lại để phản ánh chính xác phạm vi cho phép.
+These are expected properties of the example, not automatic conclusions for every ABAC design. When a system allows explicitly delegated cross-tenant access, invariants must be rewritten to reflect the exact permitted scope.
 
-OPA cung cấp cơ chế viết và chạy test cho policy bằng Rego. Việc engine hỗ trợ test giúp xây dựng kiểm tra tự động, nhưng đội triển khai vẫn phải xác định tình huống và đáp án nghiệp vụ. [Tài liệu OPA về kiểm thử policy](https://www.openpolicyagent.org/docs/policy-testing).
+OPA provides mechanisms to write and run Rego policy tests. Engine test support helps build automated checks, though the implementation team still must define scenarios and business answers. [OPA documentation on policy testing](https://www.openpolicyagent.org/docs/policy-testing).
 
-### 8.3. So sánh hai phiên bản trên cùng tập input
+### 8.3. Comparing Two Versions on the Same Input Set
 
-Với cùng input x, tính quyết định của bản cũ và bản mới rồi phân loại:
-
-~~~text
-Permit  -> Permit       Giữ quyền
-Permit  -> Không Permit Thu hẹp quyền
-Không Permit -> Permit  Mở quyền
-Không Permit -> Không Permit  Chưa thấy thay đổi quyền
-~~~
-
-Nếu output còn chứa bộ lọc dữ liệu, trường được phép trả về hoặc nghĩa vụ thực thi, cần so sánh các phần đó. Hai kết quả cùng Permit vẫn có thể cho phép nhìn thấy dữ liệu khác nhau.
-
-Một tập replay không xuất hiện chênh lệch không chứng minh hai policy tương đương trên mọi input. Nó chỉ cung cấp bằng chứng trong phạm vi các trường hợp đã được đánh giá. Những ca hiếm như truy cập liên tenant phải có test chủ động, không chỉ chờ xuất hiện trong log.
-
-## 9. Shadow evaluation và canary
-
-### 9.1. Shadow: quan sát mà chưa đổi quyền thực thi
-
-Trong shadow mode, quyết định đang có hiệu lực vẫn đến từ release hiện hành. Release ứng viên nhận cùng một bản input được chuẩn hóa và tạo kết quả để so sánh, nhưng kết quả đó chưa dùng để cấp hoặc từ chối quyền thực tế.
+For the same input x, compute decisions of old and new versions and classify:
 
 ~~~text
-Một bản input đã chụp tại thời điểm đánh giá
-    -> PDP hiện hành -> PEP thực thi
-    -> PDP ứng viên -> ghi chênh lệch để phân tích
+Permit     -> Permit        Permission preserved
+Permit     -> Non-Permit    Permission narrowed
+Non-Permit -> Permit        Permission widened
+Non-Permit -> Non-Permit    No observed permission change
 ~~~
 
-Nếu hai lần đánh giá tự lấy thuộc tính ở hai thời điểm khác nhau, chênh lệch có thể do dữ liệu thay đổi chứ không phải policy. Các lời gọi thời gian hiện tại hoặc nguồn dữ liệu ngoài cũng phải được kiểm soát khi cần so sánh có ý nghĩa.
+If output also contains data filters, allowed return fields, or enforcement obligations, compare those parts as well. Two Permit outcomes can still expose different data.
 
-Shadow nên tránh thực hiện tác dụng phụ. Việc gửi thông báo hoặc thay đổi dữ liệu theo output ứng viên sẽ làm phép thử ảnh hưởng hệ thống dù quyết định chưa được thực thi.
+A replay set showing zero diffs does not prove two policies are equivalent across all inputs. It provides evidence only within evaluated cases. Rare cases like cross-tenant access must have proactive tests rather than waiting for them to appear in logs.
 
-Đối với r19, cần đo những trường hợp confidential sẽ bị từ chối và kiểm tra đó có đúng nhóm thiết bị không đáp ứng yêu cầu hay do hệ thống chưa thu thập được thuộc tính.
+## 9. Shadow Evaluation and Canary
 
-### 9.2. Canary: áp dụng thật cho một phạm vi nhỏ
+### 9.1. Shadow: Observing Without Changing Enforced Permissions
 
-Canary sử dụng release mới để thực thi trên một cohort có kiểm soát, chẳng hạn một nhóm tenant nội bộ đã sẵn sàng.
-
-Phạm vi canary nên được chọn ổn định và phù hợp với luồng nghiệp vụ. Nếu mỗi request ngẫu nhiên chạy một revision khác nhau, người dùng có thể lúc đọc được, lúc không đọc được cùng một tài nguyên.
-
-Những chỉ số hữu ích gồm tỷ lệ Deny theo hành động, số lần thiếu thuộc tính, lỗi đánh giá, độ trễ PDP và phân bố revision đang hoạt động. Cần tách theo tenant hoặc nhóm tài nguyên phù hợp để một tỷ lệ trung bình không che mất sự cố của một nhóm nhỏ.
-
-Ngưỡng dừng cần được thỏa thuận trước khi triển khai. Ví dụ, mọi chênh lệch mở quyền ngoài phạm vi đã duyệt phải được điều tra; nhóm r19 không nên xuất hiện trường hợp mới cho phép truy cập khác tenant.
-
-## 10. Triển khai trong hệ thống phân tán
-
-### 10.1. Phân biệt trạng thái mong muốn với trạng thái thực tế
-
-Kho cấu hình có thể đã trỏ tới release-105 nhưng một số PDP vẫn chạy release-104. Các nguyên nhân có thể là lỗi tải gói, lỗi xác thực, bundle không tương thích hoặc mất kết nối.
-
-Một mô hình trạng thái đơn giản là:
+In shadow mode, effective decisions still come from the current release. The candidate release receives the exact same normalized input and produces results for comparison, without yet granting or denying live permissions.
 
 ~~~text
-desired_release  = release mà control plane yêu cầu
-downloaded_release = release đã tải về
-active_release   = release đang dùng để quyết định
+One input snapshot captured at evaluation time
+    -> Current PDP   -> PEP enforces
+    -> Candidate PDP -> log diffs for analysis
 ~~~
 
-Chỉ thông báo “đã phát hành” từ pipeline chưa chứng minh các request đã dùng phiên bản mới. Cần nhận trạng thái kích hoạt từ những PDP phục vụ đúng phạm vi rollout và đối chiếu với log quyết định.
+If the two evaluations fetch attributes at two different times, differences could stem from changed data rather than policy. Current-time calls or external data sources must also be controlled for meaningful comparison.
 
-OPA có Status API báo revision bundle đã kích hoạt thành công và lỗi kích hoạt. Đây là một ví dụ cụ thể cho việc quan sát trạng thái thực thi, thay vì chỉ dựa vào trạng thái của kho artifact. [Tài liệu OPA Status](https://www.openpolicyagent.org/docs/management-status).
+Shadow mode should avoid producing side effects. Sending notifications or mutating data from candidate output causes trial evaluations to affect the system even before decisions are enforced.
 
-### 10.2. Kích hoạt một bộ policy nhất quán
+For r19, measure which confidential cases would be denied and verify whether they belong to genuinely non-compliant devices or to missing attribute collection.
 
-Giả sử policy invoice-read/r19 cần thư viện tenant-check/r7 và bảng classification-42. Không nên cập nhật từng thành phần bằng cách ghi đè trực tiếp trong khi request vẫn đọc chúng.
+### 9.2. Canary: Real Enforcement on a Small Scope
 
-Một cách triển khai là chuẩn bị toàn bộ release mới, kiểm tra đủ phụ thuộc, rồi chuyển tham chiếu đang hoạt động sang snapshot mới một cách nguyên tử trong phạm vi một PDP. Request đang xử lý cần có quy ước rõ ràng về snapshot được dùng.
+Canary uses the new release to enforce on a controlled cohort, such as a ready internal tenant group.
 
-Tính nguyên tử bên trong một PDP không đồng nghĩa toàn bộ cụm chuyển phiên bản cùng lúc. Muốn bảo đảm theo tenant, giao dịch hoặc mức rủi ro, hệ thống cần thêm điều phối, routing hoặc cơ chế từ chối phục vụ khi không đáp ứng yêu cầu.
+Canary scope should be selected stably to match business flows. If each request randomly hits a different revision, users may alternate between reading and being denied the exact same resource.
 
-Không giả định mọi engine hỗ trợ transaction nhiều bundle. Nếu các policy phụ thuộc chặt chẽ, đóng gói và kiểm tra cơ chế kích hoạt của engine trước khi chọn cách tách bundle.
+Useful metrics include Deny rate by action, missing-attribute counts, evaluation errors, PDP latency, and distribution of active revisions. Slice by tenant or appropriate resource group so averages do not mask incidents affecting a small group.
 
-### 10.3. Client không được tùy chọn policy dễ hơn
+Stop criteria should be agreed before rollout. For example, any unauthorized widening diff must be investigated; the r19 cohort should show zero new cross-tenant access allowances.
 
-Trường revision trong request có thể hữu ích cho thử nghiệm nội bộ, nhưng không được để một người dùng không tin cậy chọn revision cũ nhằm bỏ qua điều kiện mới.
+## 10. Deployment in Distributed Systems
 
-Việc chọn release có hiệu lực cần do hệ thống kiểm soát theo tenant, môi trường hoặc giai đoạn triển khai. Dữ liệu do client gửi có thể là đầu vào cần xác minh; nó không tự trở thành quyền chọn cơ chế phân quyền.
+### 10.1. Distinguishing Desired State from Actual State
 
-## 11. Versioning và cache quyết định
+The configuration store might already point to release-105 while some PDPs still run release-104. Causes can include bundle download failures, auth failures, incompatible bundles, or lost connectivity.
 
-Cache có thể giữ Permit được tạo bởi r18 sau khi hệ thống chuyển sang r19. Khi đó, PDP đã cập nhật đúng nhưng PEP vẫn cho đọc hóa đơn confidential trên thiết bị unmanaged.
+A simple state model is:
 
-Khóa cache cần phản ánh những yếu tố làm thay đổi quyết định. Một ví dụ khái niệm là:
+~~~text
+desired_release    = release requested by control plane
+downloaded_release = fetched release
+active_release     = release currently used for decisions
+~~~
+
+A "deployed" notification from a pipeline does not prove requests are using the new version. Collect activation status from PDPs serving the rollout scope and cross-check against decision logs.
+
+OPA provides a Status API reporting successfully activated bundle revisions and activation errors. This is a concrete example of observing runtime state rather than relying solely on the artifact store state. [OPA Status documentation](https://www.openpolicyagent.org/docs/management-status).
+
+### 10.2. Activating a Consistent Policy Set
+
+Suppose policy invoice-read/r19 needs library tenant-check/r7 and table classification-42. Do not update components one by one by overwriting files in place while requests read them.
+
+One deployment approach prepares the entire new release, verifies all dependencies, and atomically switches the active pointer to the new snapshot within a PDP. In-flight requests need a clear convention on which snapshot they use.
+
+Atomicity inside one PDP does not mean the entire cluster switches versions simultaneously. To guarantee consistency per tenant, transaction, or risk level, the system needs additional coordination, routing, or refusal-to-serve mechanisms when requirements are unmet.
+
+Do not assume every engine supports multi-bundle transactions. When policies are tightly coupled, package and test the engine's activation mechanics before choosing to split bundles.
+
+### 10.3. Clients Must Not Pick Easier Policies
+
+A revision field in requests can be useful for internal testing, yet untrusted users must never select an old revision to bypass new conditions.
+
+Selecting the effective release must be system-controlled per tenant, environment, or rollout stage. Client-sent data may be an input needing verification; it must not become a choice of authorization mechanism.
+
+## 11. Versioning and Decision Caching
+
+Caches can retain Permits produced by r18 after the system moves to r19. When that happens, the PDP updated properly while the PEP still lets confidential invoices be read on unmanaged devices.
+
+Cache keys must reflect factors that change decisions. A conceptual example is:
 
 ~~~text
 cache_key = hash(
@@ -411,76 +411,76 @@ cache_key = hash(
 )
 ~~~
 
-Đây không phải hướng dẫn lưu nguyên dữ liệu nhạy cảm vào khóa cache. Hệ thống có thể sử dụng ID, phiên bản trạng thái và fingerprint được thiết kế phù hợp.
+This is not guidance to put raw sensitive data into cache keys. Systems can use IDs, state versions, and appropriately designed fingerprints.
 
-Chỉ thêm revision vào cache key cũng chưa đủ. Nếu tài khoản bị khóa hoặc tài nguyên đổi tenant mà release không đổi, kết quả cũ vẫn có thể sai. Cần kết hợp TTL, cập nhật phiên bản thuộc tính hoặc cơ chế vô hiệu hóa cache theo yêu cầu thu hồi quyền.
+Putting only revision into the cache key is also insufficient. If an account is locked or a resource changes tenant while release stays unchanged, old outcomes can still be wrong. Combine TTLs, attribute version updates, or cache invalidation matching permission revocation requirements.
 
-Khi rollback cũng phải xử lý cache theo release thực sự được kích hoạt. Không giữ kết quả tính từ policy mới rồi gắn nhãn là kết quả của policy cũ.
+During rollback, handle caches according to the release actually activated. Do not keep results computed by the new policy and label them as results of the old policy.
 
-Với thao tác có tác động lớn, còn cần xem xét khoảng thời gian giữa kiểm tra quyền và sử dụng tài nguyên. Nếu tài nguyên hoặc thuộc tính bảo mật thay đổi trong khoảng đó, versioning policy không tự giải quyết vấn đề time-of-check/time-of-use.
+For high-impact operations, also consider the gap between permission check and resource use. If resources or security attributes change in that window, policy versioning alone does not solve time-of-check/time-of-use issues.
 
-## 12. Rollback và kiểm soát phát lại phiên bản cũ
+## 12. Rollback and Controlling Replay of Old Versions
 
-Rollback là đưa một release đã biết trở lại làm phiên bản có hiệu lực. Nó cần một target cụ thể, tương thích với môi trường hiện tại và còn được phép sử dụng.
+Rollback restores a known release as the effective version. It requires an explicit target that is compatible with the current environment and still permissible to use.
 
-### 12.1. Trình tự rollback tham khảo
+### 12.1. Reference Rollback Sequence
 
-1. Xác định release gây lỗi, phạm vi bị ảnh hưởng và artifact đang thực sự hoạt động.
-2. Kiểm tra target rollback còn đáp ứng yêu cầu bảo mật và hợp đồng dữ liệu hiện hành.
-3. Tạo thao tác kích hoạt mới trỏ tới artifact target đã xác minh.
-4. Theo dõi từng PDP trong phạm vi rollback và xử lý cache tương ứng.
-5. Chạy những kiểm tra quyền trọng yếu, xác nhận trạng thái thực thi và lưu bằng chứng.
+1. Identify the faulty release, affected scope, and artifacts actually running.
+2. Verify the rollback target still meets current security requirements and data contracts.
+3. Issue a new activation command pointing to the verified target artifact.
+4. Monitor every PDP in rollback scope and handle caches accordingly.
+5. Run critical permission checks, confirm enforcement state, and save evidence.
 
-Không sửa lại byte của release cũ cho “đúng với hiện tại”. Nếu cần thay nội dung, đó là một release mới.
+Do not edit bytes of an old release to "fit the present." If content must change, that is a new release.
 
-### 12.2. Khi nào rollback mở lại quyền không được phép?
+### 12.2. When Does Rollback Reopen Prohibited Permissions?
 
-Trong ví dụ, r19 chặn thiết bị unmanaged. Quay lại r18 sẽ mở lại chính nhóm quyền đó. Nếu yêu cầu thiết bị managed là biện pháp cần thiết để chặn một sự cố đang diễn ra, rollback toàn bộ có thể không phù hợp.
+In the example, r19 blocks unmanaged devices. Reverting to r18 reopens that exact permission group. If requiring managed devices is necessary to contain an ongoing incident, a full rollback may be inappropriate.
 
-Một lựa chọn có thể là phát hành r20 sửa lỗi thu thập thuộc tính, triển khai biện pháp chặn ở lớp thực thi trong phạm vi đã duyệt hoặc tạm dừng thao tác bị ảnh hưởng. Lựa chọn cụ thể phải dựa vào nguyên nhân sự cố và quyền vận hành đã được cấp.
+Options include publishing r20 fixing attribute collection, deploying enforcement blocks within approved scope, or pausing affected operations. The specific choice must depend on incident root cause and granted operational authority.
 
-“Bản trước từng chạy tốt” không đồng nghĩa nó vẫn phù hợp với trạng thái bảo mật hiện tại.
+"The previous version ran fine" does not mean it still fits the current security posture.
 
-### 12.3. Phân biệt nội dung cũ và lệnh kích hoạt mới
+### 12.3. Separating Old Content from New Activation Commands
 
-Nếu cơ chế chống phát lại chỉ chấp nhận số revision tăng dần, rollback về nội dung cũ có thể bị chặn. Nếu bỏ hoàn toàn kiểm tra thứ tự, một lệnh triển khai cũ đến muộn có thể ghi đè release mới.
+If anti-replay mechanisms accept only monotonically increasing revision numbers, rolling back to old content may be blocked. If sequence checks are dropped completely, a late old deployment command can overwrite a new release.
 
-Có thể tách hai danh tính:
+Two identities can be separated:
 
 ~~~text
-Generation 804 -> artifact của release-105
-Generation 805 -> artifact của release-104  # rollback đã được duyệt
-Generation 803 -> bị từ chối vì là lệnh kích hoạt cũ
+Generation 804 -> artifact of release-105
+Generation 805 -> artifact of release-104  # approved rollback
+Generation 803 -> rejected as stale activation command
 ~~~
 
-Generation biểu diễn thứ tự lệnh triển khai được tin cậy; artifact biểu diễn nội dung policy. Một lần kích hoạt mới có thể trỏ tới nội dung cũ khi được phép.
+Generation represents trusted deployment command ordering; artifact represents policy content. A new activation can point to old content when permitted.
 
-Đây là thiết kế điều phối tham khảo, không phải chức năng mặc định của mọi engine. Chống phát lại cũng cần xác thực nguồn lệnh; một con số tăng dần do client tùy ý cung cấp không tạo ra bảo đảm.
+This is a reference orchestration design, not a default feature of every engine. Anti-replay also requires authenticating the command source; an arbitrary client-supplied increasing number provides no guarantee.
 
-## 13. Tương thích schema và migration thuộc tính
+## 13. Schema Compatibility and Attribute Migration
 
-Giả sử r19 sử dụng device_managed nhưng PIP cũ chưa cung cấp field này. Nếu phát hành r19 trước khi cập nhật nguồn thuộc tính, nhiều request hợp lệ sẽ không được cấp quyền.
+Suppose r19 uses device_managed while the old PIP does not yet provide this field. Deploying r19 before updating the attribute source causes many valid requests to lose permission.
 
-Một kế hoạch migration có thể gồm:
+A migration plan might include:
 
-1. Công bố hợp đồng input mới và định nghĩa nguồn tin cậy của thuộc tính.
-2. Cập nhật PIP và lớp chuẩn hóa input để cung cấp dữ liệu, đồng thời đo tỷ lệ thiếu.
-3. Chạy release ứng viên ở shadow, kiểm tra cả dữ liệu và chênh lệch quyền.
-4. Chỉ bắt đầu canary khi cohort mục tiêu có khả năng cung cấp thuộc tính đúng.
-5. Giữ khả năng đọc hợp đồng cũ trong thời gian rollback nếu cần.
-6. Loại bỏ hợp đồng cũ sau khi hết cửa sổ tương thích đã xác định.
+1. Publish the new input contract and define the attribute's trusted source.
+2. Update PIP and input normalization to supply data while measuring missing rates.
+3. Run candidate release in shadow mode, checking both data and permission diffs.
+4. Start canary only when the target cohort can supply accurate attributes.
+5. Keep ability to read old contracts during rollback windows if needed.
+6. Remove old contracts after the defined compatibility window expires.
 
-Việc thêm field vào JSON có thể không phá cú pháp của consumer cũ, nhưng việc policy bắt buộc field đó có thể phá hành vi cấp quyền. Cần kiểm tra tương thích ở mức ý nghĩa.
+Adding a field to JSON might not break syntax for old consumers, yet a policy requiring that field can break authorization behavior. Check compatibility at the semantic level.
 
-Không dùng giá trị mặc định rộng quyền chỉ để che thiếu dữ liệu trong migration. Với device_managed, thiếu bằng chứng không nên bị diễn giải thành thiết bị đã được quản lý.
+Do not use permissive defaults just to mask missing data during migration. For device_managed, lacking evidence should not be interpreted as a managed device.
 
-Tương tự, đổi từ department sang departments không chỉ là đổi tên. Phải quy định rõ phép so sánh mới là “thuộc ít nhất một bộ phận”, “thuộc tất cả” hay “bộ phận hiện hành”, rồi kiểm tra tác động quyền.
+Similarly, changing department to departments is not just a rename. Define explicitly whether the new comparison means "belongs to at least one department," "belongs to all," or "current active department," then verify permission impact.
 
-## 14. Audit: gắn quyết định với phiên bản thực thi
+## 14. Auditing: Binding Decisions to Executed Versions
 
-Khi điều tra một quyết định, log nên giúp trả lời ai yêu cầu gì, vào lúc nào, bằng release nào và kết quả nào đã được PEP thực thi.
+When investigating a decision, logs should help answer who requested what, when, under which release, and which outcome the PEP enforced.
 
-Một bản ghi minh họa, không phải schema log chuẩn của OPA:
+An illustrative record, not OPA's standard log schema:
 
 ~~~json
 {
@@ -499,66 +499,66 @@ Một bản ghi minh họa, không phải schema log chuẩn của OPA:
 }
 ~~~
 
-Timestamp chỉ là dữ liệu minh họa. Mã lý do do hệ thống thiết kế và cần phù hợp với những thông tin được phép tiết lộ cho từng đối tượng.
+Timestamp is illustrative data only. Reason codes are system-designed and must align with information permitted for disclosure to each audience.
 
-effective_release phải lấy từ snapshot PDP thực sự sử dụng, không lấy nhãn mới nhất của control plane sau khi quyết định đã xảy ra.
+effective_release must come from the snapshot the PDP actually used, not the control plane's latest label retrieved after the decision occurred.
 
-Không nhất thiết ghi toàn bộ input, token hoặc thông tin cá nhân vào log. Có thể che dữ liệu, giữ các trường cần thiết và tham chiếu tới bằng chứng được kiểm soát truy cập. Việc tái hiện quyết định cần cân bằng nhu cầu điều tra với chính sách lưu trữ và bảo vệ dữ liệu.
+Full inputs, tokens, or personal information do not necessarily belong in logs. Data can be masked, essential fields kept, and references pointed to access-controlled evidence. Decision reproducibility must balance investigation needs with retention and data protection policies.
 
-OPA hỗ trợ decision log chứa thông tin truy vấn cùng metadata bundle, giúp liên kết quyết định với nội dung policy. Phạm vi dữ liệu được lưu vẫn cần được cấu hình phù hợp với hệ thống cụ thể. [Tài liệu OPA Decision Logs](https://www.openpolicyagent.org/docs/management-decision-logs).
+OPA supports decision logs containing query info alongside bundle metadata, linking decisions to policy content. Stored data scope must still be configured appropriately for the specific system. [OPA Decision Logs documentation](https://www.openpolicyagent.org/docs/management-decision-logs).
 
-### 14.1. Replay phục vụ điều tra khác với quyết định hiện tại
+### 14.1. Investigative Replay Differs from Current Decisions
 
-Nếu replay để trả lời “vì sao lúc đó được phép”, phải dùng policy, dữ liệu và ngữ cảnh tương ứng với thời điểm đó trong phạm vi bằng chứng còn lưu.
+When replaying to answer "why was it allowed back then," use the policy, data, and context corresponding to that time within retained evidence limits.
 
-Nếu đánh giá xem “bây giờ có được phép không”, phải dùng trạng thái hiện tại. Không lấy Permit lịch sử để cho phép một thao tác hiện tại sau khi tài khoản hoặc quyền đã bị thu hồi.
+When evaluating "is it allowed now," use current state. Never use a historical Permit to allow a current operation after an account or permission has been revoked.
 
-Khi không có đủ snapshot thuộc tính hoặc phụ thuộc ngoài, cần ghi nhận giới hạn tái hiện thay vì kết luận chắc chắn rằng policy là nguyên nhân duy nhất.
+When full attribute snapshots or external dependencies are unavailable, document replay limits rather than concluding with certainty that policy was the sole cause.
 
-## 15. Các lỗi thường gặp
+## 15. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Ghi đè nội dung dưới cùng revision | Log không xác định được byte thực tế | Tạo revision mới và giữ ánh xạ bất biến |
-| Chỉ version mã, bỏ quên bảng dữ liệu | Không giải thích được thay đổi quyền | Gắn phụ thuộc tĩnh với release |
-| Cho client chọn revision | Có thể quay về điều kiện dễ hơn | Hệ thống tin cậy quyết định release |
-| Chỉ test trường hợp được phép | Bỏ sót mở quyền ngoài phạm vi | Thêm ca Deny, sai tenant, thiếu và sai kiểu thuộc tính |
-| Thấy pipeline thành công là kết thúc | Một số PDP có thể còn chạy bản cũ | Xác minh active release trong phạm vi rollout |
-| Giữ cache Permit qua thay đổi policy | Thực thi quyền của bản trước | Gắn cache với release và quản lý freshness thuộc tính |
-| Rollback không kiểm tra schema | Bản cũ không hiểu dữ liệu hiện tại | Giữ ma trận tương thích và kiểm tra target |
-| Suy ra an toàn từ nhãn PATCH | Bỏ qua thay đổi ngữ nghĩa quyền | Review tập quyền thay đổi thực tế |
-| Gắn latest vào mọi log | Mất dấu revision đã quyết định | Ghi revision thực tế tại thời điểm đánh giá |
+| Overwriting content under the same revision | Logs cannot identify actual bytes | Create new revisions and keep mappings immutable |
+| Versioning only code, forgetting lookup tables | Cannot explain permission changes | Bind static dependencies to the release |
+| Letting clients choose revisions | Allows reverting to laxer conditions | Trusted system determines release |
+| Testing only permitted cases | Misses out-of-scope openings | Add Deny, cross-tenant, missing, and wrong-type cases |
+| Stopping when pipeline succeeds | Some PDPs may still run old builds | Verify active release across rollout scope |
+| Keeping Permit cache across policy changes | Enforces prior version's permissions | Bind caches to releases and manage attribute freshness |
+| Rolling back without checking schemas | Old version misreads current data | Maintain compatibility matrix and verify target |
+| Inferring safety from PATCH label | Misses permission semantic changes | Review actual changed permission set |
+| Stamping latest on all logs | Loses trace of deciding revision | Record actual revision at evaluation time |
 
-Một lỗi nữa là phân loại mọi Deny phát sinh sau deploy thành lỗi policy. Trước tiên cần xác định revision thực thi, nguồn input, kết quả đánh giá và hành vi PEP. Policy, dữ liệu thuộc tính, hợp đồng tích hợp và cache là các nguyên nhân khác nhau nhưng có thể cùng biểu hiện thành “người dùng không truy cập được”.
+Another mistake is classifying every Deny after deployment as a policy bug. First verify active revision, input sources, evaluation outcome, and PEP behavior. Policies, attribute data, integration contracts, and caches are distinct causes that can all manifest as "users cannot access."
 
-## 16. Bài tập vận dụng
+## 16. Practical Exercises
 
-### Tình huống 1: r19 không đổi nhưng người dùng mất quyền
+### Scenario 1: r19 Unchanged Yet User Loses Access
 
-Một nhân viên từng đọc được hóa đơn confidential, sau đó bị từ chối dù policy revision vẫn là r19.
+An employee who used to read confidential invoices is later denied even though the policy revision remains r19.
 
-Hãy kiểm tra trạng thái tài khoản, bộ phận, tenant, phân loại hóa đơn, độ mới của bằng chứng thiết bị và cache. Cùng revision không có nghĩa cùng input, nên quyết định khác nhau chưa chứng minh policy bị thay đổi ngoài kiểm soát.
+Check account status, department, tenant, invoice classification, device evidence freshness, and caches. Same revision does not mean same inputs, so a different outcome does not prove unauthorized policy modification.
 
-### Tình huống 2: rollback vẫn còn một nhóm bị từ chối
+### Scenario 2: Rollback Still Leaves One Group Denied
 
-Control plane trỏ lại release-104 nhưng một số request vẫn bị từ chối vì MANAGED_DEVICE_REQUIRED.
+The control plane points back to release-104 yet some requests remain denied with MANAGED_DEVICE_REQUIRED.
 
-Cần đối chiếu active release của PDP phục vụ request, kiểm tra routing và cache, rồi xem có lớp PEP nào vẫn thực thi điều kiện mới hay không. Nhãn mong muốn của control plane không đủ để kết luận rollback đã có hiệu lực toàn bộ.
+Cross-check the active release of the PDPs serving requests, inspect routing and caches, and check whether any PEP layer still enforces the new condition. The control plane's desired label is insufficient to conclude rollback took effect everywhere.
 
-### Tình huống 3: thay đổi tưởng là thu hẹp nhưng lại mở quyền
+### Scenario 3: Change Thought to Narrow Actually Widens Permissions
 
-Đội phát triển thêm điều kiện thiết bị, đồng thời sửa thư viện kiểm tra tenant. So sánh hai phiên bản xuất hiện một trường hợp khác tenant chuyển từ Không Permit sang Permit.
+The development team adds a device condition while simultaneously modifying the tenant-checking library. Comparing two versions surfaces a cross-tenant case shifting from Non-Permit to Permit.
 
-Không kết luận release chỉ thu hẹp quyền dựa vào điều kiện mới. Phải xem toàn bộ diff và phụ thuộc của release, giữ test tái hiện trường hợp mở quyền, rồi sửa và phát hành một artifact mới qua quy trình kiểm tra.
+Never conclude a release only narrows permissions based on one new condition. Inspect the full diff and release dependencies, keep a regression test reproducing the widening case, then fix and release a new artifact through the verification workflow.
 
-### Tình huống 4: thiết kế bằng chứng phát hành
+### Scenario 4: Designing Release Evidence
 
-Với yêu cầu thêm điều kiện MFA cho hành động invoice:export, hãy xác định:
+For a requirement adding an MFA condition to invoice:export, determine:
 
-- Những policy, schema và nguồn thuộc tính nào cần thay đổi?
-- Các trường hợp nào phải tiếp tục Permit, phải chuyển sang Deny hoặc phải bị chặn do thiếu bằng chứng?
-- Cohort nào phù hợp để canary và theo dõi chỉ số gì?
-- Release nào có thể rollback, và rollback có mở lại quyền vừa bị hạn chế không?
-- Log nào giúp phân biệt thiếu MFA, sai tenant và PDP chạy sai revision?
+- Which policies, schemas, and attribute sources need changes?
+- Which cases must continue receiving Permit, shift to Deny, or be blocked due to missing evidence?
+- Which cohort fits canary rollout and which metrics should be monitored?
+- Which release can be rolled back to, and does rollback reopen newly restricted permissions?
+- Which logs distinguish missing MFA, tenant mismatch, and PDPs running the wrong revision?
 
-Một phương án tốt phải gắn được yêu cầu nghiệp vụ với test, artifact được duyệt và trạng thái đang thực thi. Đó là giá trị cốt lõi của policy versioning trong vận hành IAM.
+A solid plan links business requirements to tests, approved artifacts, and active runtime state. That is the core value of policy versioning in IAM operations.

@@ -1,177 +1,177 @@
-# Tăng cường quyền truy cập và audit đối với dữ liệu trẻ em và dữ liệu nhạy cảm
+# Strengthening Access Control and Auditing for Children's and Sensitive Data
 
-Trong một hệ thống giáo dục, y tế, dịch vụ số hoặc chăm sóc khách hàng, dữ liệu của trẻ em có thể được sử dụng bởi nhiều người: chính trẻ, cha mẹ hoặc người đại diện hợp pháp, giáo viên, nhân viên chuyên môn, người quản trị và bên cung cấp dịch vụ. Một tài khoản đăng nhập hợp lệ **không đồng nghĩa** với quyền xem mọi thông tin về mọi trẻ em. Đặc biệt, dữ liệu sức khỏe, vị trí, hoàn cảnh gia đình, thông tin hỗ trợ tâm lý hoặc hồ sơ bảo vệ trẻ em có thể gây tác hại lớn nếu bị xem hoặc chia sẻ sai ngữ cảnh.
+In an educational, healthcare, digital service, or customer support system, children's data may be accessed by many people: the child themselves, parents or legal representatives, teachers, specialists, administrators, and service providers. A valid login **does not equal** permission to view all information about all children. In particular, health data, location, family circumstances, psychological support details, or child-protection records can cause severe harm if viewed or shared out of context.
 
-**Tăng cường quyền truy cập và audit** là thiết kế hai khả năng phối hợp: (1) **chỉ cho phép thao tác có căn cứ, đúng phạm vi, đúng mục đích, đúng thời điểm**; và (2) **ghi nhận bằng chứng đủ để phát hiện, giải thích, điều tra và xử lý việc truy cập** mà không biến nhật ký thành một bản sao dữ liệu nhạy cảm. Đây là một phần của chương **Trẻ em và dữ liệu nhạy cảm** trong mô-đun **SECURITY_DATA_PROTECTION_PRIVACY**, gắn với Privacy by Design, tối thiểu hóa thu thập, chia sẻ có kiểm soát, minh bạch, lưu giữ, xóa và bảo vệ quyền của chủ thể dữ liệu xuyên suốt vòng đời.
+**Strengthening access control and auditing** means designing two coordinated capabilities: (1) **permitting only actions that are grounded, properly scoped, purpose-aligned, and timely**; and (2) **recording sufficient evidence to detect, explain, investigate, and remediate access** without turning logs into a duplicate store of sensitive data. This is part of the **Children and Sensitive Data** chapter in the **SECURITY_DATA_PROTECTION_PRIVACY** module, tied to Privacy by Design, collection minimization, controlled sharing, transparency, retention, deletion, and safeguarding data subject rights across the lifecycle.
 
-> **Phạm vi pháp lý:** Quyền của trẻ, quyền và trách nhiệm của người đại diện, ngoại lệ bảo vệ trẻ, điều kiện xử lý dữ liệu nhạy cảm và thời hạn lưu giữ phụ thuộc pháp luật áp dụng, bối cảnh và quan hệ thực tế. Không tự suy ra mọi người được gắn nhãn “phụ huynh” đều có quyền xem mọi loại hồ sơ, hoặc mọi yêu cầu xóa đều phải được thực hiện ngay lập tức.
+> **Legal scope:** Children's rights, representative rights and duties, child-protection exceptions, sensitive-data processing conditions, and retention periods depend on applicable law, context, and actual relationships. Do not assume everyone labeled "parent" can view every record type, or that every deletion request must execute instantaneously.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **xác thực danh tính**, **cấp quyền**, **điều kiện xử lý hợp pháp** và **audit**.
-2. Thiết kế quyền theo vai trò (RBAC), thuộc tính (ABAC) và quan hệ (ReBAC) cho hồ sơ trẻ em và thuộc tính nhạy cảm.
-3. Áp dụng nguyên tắc **least privilege**, **need-to-know**, **default deny**, kiểm tra quyền cấp đối tượng/trường và xác thực tăng cường cho thao tác rủi ro cao.
-4. Thiết kế truy cập khẩn cấp (*break-glass*) có thời hạn, giới hạn phạm vi và kiểm tra độc lập.
-5. Thiết kế audit event tối thiểu, nguyên vẹn, truy vấn được theo quyền và có thời hạn lưu giữ.
-6. Kiểm thử truy cập chéo trẻ em, chéo cơ sở/tenant, quyền đại diện đã hết hạn, chia sẻ cho bên thứ ba và hành vi lạm dụng quyền.
+1. Distinguish **authentication**, **authorization**, **lawful/appropriate processing conditions**, and **auditing**.
+2. Design role-based (RBAC), attribute-based (ABAC), and relationship-based (ReBAC) access controls for children's records and sensitive attributes.
+3. Apply **least privilege**, **need-to-know**, **default deny**, object/field-level checks, and step-up authentication for high-risk actions.
+4. Design emergency access (*break-glass*) with time bounds, scoped privileges, and independent review.
+5. Design audit events that are minimal, tamper-evident, access-controlled for queries, and retention-bounded.
+6. Test cross-child access, cross-site/tenant access, expired representative authority, third-party sharing, and privilege abuse.
 
-## 2. Vì sao cần kiểm soát mạnh hơn?
+## 2. Why Are Stronger Controls Needed?
 
-Nguy cơ của dữ liệu trẻ em và dữ liệu nhạy cảm thường đến từ **khả năng ghép nhiều mảnh thông tin** và **bất cân xứng quyền lực giữa người truy cập và chủ thể dữ liệu**.
+Risks surrounding children's and sensitive data frequently stem from **the ability to join multiple pieces of info** and **power asymmetry between accessors and data subjects**.
 
-| Ví dụ dữ liệu | Rủi ro nếu truy cập sai | Cần xem xét bổ sung |
+| Data Example | Risk If Accessed Improperly | Additional Considerations |
 |---|---|---|
-| Họ tên, ngày sinh, mã học sinh | Nhận diện hoặc liên kết nhiều hồ sơ. | Giảm số định danh xuất hiện trên từng màn hình và log. |
-| Thời khóa biểu, lịch đón trả, vị trí | Suy đoán nơi trẻ hiện diện vào thời điểm cụ thể. | Kiểm soát truy cập theo thời gian và vai trò được giao. |
-| Hồ sơ sức khỏe hoặc hỗ trợ tâm lý | Lộ thông tin nhạy cảm, kỳ thị, tác động lâu dài. | Cấp quyền theo mục đích chăm sóc và trường dữ liệu. |
-| Thông tin gia đình, tranh chấp quyền chăm sóc | Chia sẻ sai người có thể gây nguy hiểm cho trẻ. | Xác minh **quyền đại diện hiện hành** và ngoại lệ bảo vệ an toàn. |
-| Ảnh, video, giọng nói và tài liệu | Sao chép, phát tán, nhận dạng ngoài mục đích. | Giới hạn tải xuống, chia sẻ và retention. |
-| Hồ sơ kỷ luật, đánh giá hoặc ghi chú nhạy cảm | Tiết lộ thông tin bất lợi, gán nhãn không công bằng. | Phân loại độ nhạy, rà soát người có quyền xem. |
-| ID pseudonym và lịch sử truy cập | Nối hành vi để suy luận danh tính. | Giới hạn phạm vi ID, audit và quyền tra cứu ngược. |
+| Full name, DOB, student ID | Identifies or links multiple records. | Reduce identifiers shown on each screen and in logs. |
+| Timetable, pickup schedule, location | Infers where the child is at specific times. | Enforce time-bounded and role-assigned access controls. |
+| Health or psychological support records | Exposes sensitive conditions, stigma, long-term harm. | Authorize by care purpose and specific data fields. |
+| Family details, custody disputes | Sharing with the wrong party can endanger the child. | Verify **active representative authority** and safety exceptions. |
+| Photos, videos, voice, documents | Copying, redistribution, off-purpose recognition. | Limit downloads, sharing, and retention. |
+| Disciplinary records, evaluations, sensitive notes | Exposes adverse details, unfair labeling. | Classify sensitivity and review who may view. |
+| Pseudonymous IDs and access histories | Links behavior to infer identity. | Scope IDs, audits, and reverse-lookup permissions. |
 
-**Một API chỉ kiểm tra “đã đăng nhập” có thể để lộ dữ liệu** qua việc đổi `child_id` trong URL. Một người quản trị kỹ thuật có quyền quản lý hệ thống cũng không đương nhiên cần nội dung hồ sơ tâm lý. Một nhân viên được phân công chăm sóc một trẻ trong tháng này có thể không còn quyền truy cập sau khi nhiệm vụ kết thúc.
+**An API checking only "logged in" can leak data** simply by changing `child_id` in the URL. A technical admin managing infrastructure does not inherently need psychological counseling notes. A staff member assigned to care for a child this month may lose access rights once that assignment ends.
 
-### 2.1. Bốn lớp câu hỏi phải tách biệt
+### 2.1. Four Distinct Layers of Questions
 
-- **Authentication — xác thực:** Người thực hiện có đúng là chủ thể tài khoản đã đăng nhập? Cần MFA hoặc xác thực lại không?
-- **Authorization — cấp quyền:** Người này có được thực hiện hành động *cụ thể* trên bản ghi/trường dữ liệu *cụ thể* trong ngữ cảnh hiện tại không?
-- **Lawful/appropriate processing — điều kiện xử lý:** Mục đích, căn cứ pháp lý, thông báo, sự đồng ý hoặc điều kiện đại diện cần thiết đã được xem xét chưa?
-- **Auditability — truy vết:** Có thể biết ai/ứng dụng nào đã yêu cầu, hệ thống đã cho phép hay từ chối, dữ liệu thuộc phạm vi nào, và kiểm soát có hoạt động không?
+- **Authentication:** Is the caller truly the logged-in account subject? Is MFA or re-authentication required?
+- **Authorization:** Is this caller permitted to perform this *specific* action on this *specific* record/field in the current context?
+- **Lawful / appropriate processing:** Have purpose, legal basis, notice, consent, or representative conditions been satisfied?
+- **Auditability:** Can we tell who/which app made the request, whether it was allowed or denied, what scope of data was involved, and whether controls worked?
 
-Một dấu tích “đã đồng ý” không tự cấp quyền cho mọi thao tác. Ngược lại, một tài khoản được gán role hợp lệ chưa chứng minh được việc sử dụng dữ liệu cho mục đích mới là phù hợp pháp luật.
+A "consented" checkmark does not automatically authorize every operation. Conversely, an account holding a valid role does not prove using data for a new purpose is lawful.
 
-## 3. Mô hình tác nhân, tài nguyên, hành động và ngữ cảnh
+## 3. Modeling Actors, Resources, Actions, and Context
 
-Thiết kế quyền bắt đầu từ **mô hình rõ ràng**, thay vì rải các câu lệnh `if (role === "admin")` vào nhiều endpoint.
+Authorization design begins with a **clear model**, rather than scattering `if (role === "admin")` checks across endpoints.
 
-| Thành phần | Ví dụ | Lưu ý |
+| Component | Examples | Notes |
 |---|---|---|
-| **Actor (người/ứng dụng truy cập)** | Trẻ, người đại diện, giáo viên, bác sĩ, nhân viên hỗ trợ, service account. | Danh tính phải được xác thực; phân biệt người dùng và quy trình tự động. |
-| **Resource (đối tượng)** | Hồ sơ học sinh, bản tư vấn, đơn thuốc, ảnh, lịch trình, báo cáo. | Gắn chủ thể dữ liệu, tenant/cơ sở, mức nhạy cảm và chủ sở hữu. |
-| **Action (thao tác)** | `view_summary`, `read_sensitive`, `update`, `export`, `share`, `delete`, `grant_access`. | Quyền đọc không bao hàm quyền export/chia sẻ/sửa/xóa. |
-| **Relation (quan hệ)** | Người đại diện đã xác minh, giáo viên đang phụ trách, nhân viên thuộc nhóm chăm sóc. | Phải có nguồn xác minh, hiệu lực và khả năng thu hồi; không tin nhãn do client tự gửi. |
-| **Purpose (mục đích)** | Chăm sóc, giảng dạy, bảo vệ an toàn, hỗ trợ tài khoản, tuân thủ. | Mục đích phải có căn cứ và được xác định trước; không dùng `other` vô hạn. |
-| **Context (ngữ cảnh)** | Thời điểm, ca trực, MFA, thiết bị quản lý, mức rủi ro, trạng thái khẩn cấp. | Chỉ dùng tín hiệu đáng tin cậy đã được xác minh. |
-| **Decision (quyết định)** | Allow, deny, yêu cầu xác thực lại hoặc phê duyệt bổ sung. | **Mặc định từ chối** khi thiếu bằng chứng cần thiết. |
+| **Actor (accessing user / app)** | Child, representative, teacher, clinician, support staff, service account. | Identity must be authenticated; distinguish human users from automated workflows. |
+| **Resource (object)** | Student profile, counseling note, prescription, photo, schedule, report. | Tag data subject, tenant/site, sensitivity tier, and owner. |
+| **Action** | `view_summary`, `read_sensitive`, `update`, `export`, `share`, `delete`, `grant_access`. | Read permission does not imply export, share, edit, or delete rights. |
+| **Relation** | Verified representative, currently assigned teacher, care-team member. | Requires verified source, validity window, and revocation; never trust client-sent labels. |
+| **Purpose** | Care, teaching, safety protection, account support, compliance. | Purpose must be grounded and predefined; avoid unbounded `other` values. |
+| **Context** | Timestamp, shift, MFA status, managed device, risk level, emergency flag. | Use only trustworthy, verified signals. |
+| **Decision** | Allow, deny, require step-up auth, or additional approval. | **Default deny** whenever required evidence is missing. |
 
-### 3.1. Phân loại tài nguyên tới cấp trường
+### 3.1. Classify Resources Down to Field Level
 
-Một hồ sơ có thể được phân tầng thay vì để tất cả dữ liệu sau một quyền `read_profile`:
+A profile can be tiered instead of placing all data behind one `read_profile` permission:
 
-| Tầng thông tin | Ví dụ | Cách tổ chức quyền |
+| Info Tier | Examples | How to Structure Permissions |
 |---|---|---|
-| **Thông tin điều phối** | Mã hồ sơ, nhóm lớp, trạng thái học vụ chung. | Chỉ những người cần điều phối được xem mức tối thiểu. |
-| **Thông tin liên hệ** | Người liên hệ hợp lệ, kênh thông báo. | Chỉ người cần liên lạc cho công việc được phê duyệt. |
-| **Thông tin sức khỏe** | Dị ứng, thuốc, chẩn đoán. | Phạm vi chuyên môn; một số thông tin an toàn thiết yếu có thể cần cung cấp giới hạn cho người phụ trách. |
-| **Thông tin hỗ trợ chuyên sâu** | Ghi chú tham vấn, hoàn cảnh nhạy cảm. | Nhóm được chỉ định, mục đích cụ thể, có thể yêu cầu phê duyệt hoặc xác thực tăng cường. |
-| **Tài liệu được bảo vệ đặc biệt** | Hồ sơ rủi ro an toàn, thông tin bảo vệ trẻ. | Cơ chế kiểm soát chặt và ngoại lệ tiết lộ phụ thuộc trách nhiệm bảo vệ, quy định áp dụng. |
+| **Coordination info** | Profile ID, class group, general academic status. | Visible minimally to those needing coordination. |
+| **Contact info** | Valid contacts, notification channels. | Strictly staff needing contact for approved workflows. |
+| **Health info** | Allergies, medications, diagnoses. | Clinical scope; essential safety info may be shared limitedly with assigned caregivers. |
+| **Intensive support info** | Counseling notes, sensitive family circumstances. | Designated team, specific purpose, potentially requiring approval or step-up auth. |
+| **Specially protected records** | Safety-risk files, child-protection info. | Tight controls and disclosure exceptions governed by safeguarding duties and applicable rules. |
 
-**Ví dụ:** Nhân viên đưa đón chỉ cần danh sách người được phép đón trẻ và xác nhận giao nhận; không cần truy cập toàn bộ hồ sơ sức khỏe hoặc tư vấn tâm lý.
+**Example:** Shuttle staff only need the authorized-pickup list and handoff confirmation; they never need full health records or psychological notes.
 
-## 4. RBAC, ABAC và ReBAC phối hợp thế nào?
+## 4. How Do RBAC, ABAC, and ReBAC Work Together?
 
-### 4.1. RBAC — kiểm soát theo vai trò
+### 4.1. RBAC — Role-Based Access Control
 
-**RBAC** gán quyền cơ bản theo vai trò: giáo viên, nhân viên y tế, quản lý cơ sở, nhân viên bảo mật.
+**RBAC** assigns baseline capabilities by role: teacher, clinician, site manager, security staff.
 
-Ưu điểm: dễ giải thích, dễ quản trị nhóm. Giới hạn: role `teacher` không trả lời **giáo viên của lớp nào** hay **có được đọc hồ sơ chuyên sâu hay không**.
+Strength: easy to explain and manage groups. Limitation: role `teacher` does not answer **teacher of which class** or **allowed to read intensive support files**.
 
-### 4.2. ABAC — kiểm soát theo thuộc tính
+### 4.2. ABAC — Attribute-Based Access Control
 
-**ABAC** bổ sung điều kiện như cơ sở, phân loại dữ liệu, mục đích xử lý, ca trực, thời gian, MFA và trạng thái hợp đồng.
+**ABAC** adds conditions like site, data classification, processing purpose, active shift, time, MFA status, and contract status.
 
-Ví dụ: nhân viên y tế `assigned_to_case = true` được xem mục liên quan chăm sóc khi đang làm nhiệm vụ và đã xác thực phù hợp.
+Example: a clinician with `assigned_to_case = true` can view care-relevant items while on duty and properly authenticated.
 
-### 4.3. ReBAC — kiểm soát theo quan hệ
+### 4.3. ReBAC — Relationship-Based Access Control
 
-**ReBAC** xác định quyền dựa trên quan hệ có hiệu lực giữa người và chủ thể/tài nguyên, ví dụ:
+**ReBAC** determines access from active relationships between actors and subjects/resources, such as:
 
-- Giáo viên **được phân công** lớp cụ thể.
-- Nhân viên chuyên môn **thuộc nhóm điều trị** của một trẻ.
-- Người đại diện **đã được xác minh** có quyền phù hợp đối với thông tin được yêu cầu.
-- Người giám sát **được phân công đánh giá** sự kiện audit, nhưng không được đọc nội dung gốc ngoài phạm vi nhiệm vụ.
+- Teacher **assigned** to a specific class.
+- Specialist **on the care team** of a specific child.
+- **Verified representative** holding appropriate rights over the requested information.
+- Auditor **assigned to review** audit events, without reading raw content outside duty scope.
 
-Thông tin quan hệ phải được quản trị như dữ liệu bảo mật: có nguồn chứng minh, ngày bắt đầu/kết thúc, người phê duyệt, log thay đổi và cơ chế thu hồi. Quan hệ gia đình ngoài đời thực có thể phức tạp; việc một người có thông tin đăng nhập của phụ huynh khác **không chứng minh họ có quyền đại diện**.
+Relationship data must be governed as security data: verified provenance, start/end dates, approvers, change logs, and revocation mechanisms. Real-world family relationships can be complex; holding another parent's login credentials **does not prove representative authority**.
 
-### 4.4. Quy tắc kết hợp
+### 4.4. Combined Decision Rules
 
-Một quyết định cấp quyền có thể được mô tả:
+An authorization decision can be expressed as:
 
 ```text
-ALLOW khi và chỉ khi:
-  danh tính đã xác thực
-  AND thuộc đúng tenant/cơ sở (hoặc được ủy quyền hợp lệ)
-  AND vai trò cho phép loại hành động
-  AND quan hệ với chủ thể/tài nguyên còn hiệu lực
-  AND mục đích xử lý phù hợp
-  AND phạm vi trường được yêu cầu là cần thiết
-  AND điều kiện ngữ cảnh đủ an toàn
-  AND không có hạn chế/thu hồi/quy tắc bảo vệ ưu tiên
-Nếu thiếu điều kiện cần thiết: DENY hoặc yêu cầu bước xác minh/phê duyệt phù hợp.
+ALLOW if and only if:
+  identity is authenticated
+  AND belongs to the right tenant/site (or validly delegated)
+  AND role permits the action type
+  AND relationship to subject/resource is active
+  AND processing purpose is valid
+  AND requested field scope is necessary
+  AND contextual conditions are sufficiently secure
+  AND no overriding restriction / revocation / protection rule applies
+If any required condition is missing: DENY or require appropriate verification/approval.
 ```
 
-**Không để UI quyết định quyền cuối cùng.** Ẩn nút “Xem hồ sơ” không ngăn người dùng gọi API trực tiếp. Backend phải xác minh quyền tại mọi điểm truy cập dữ liệu và thao tác có tác động.
+**Never let the UI make the final access decision.** Hiding a "View Profile" button does not prevent direct API calls. Backends must verify authorization at every data access point and impactful operation.
 
-## 5. Kiến trúc cấp quyền tập trung và bảo vệ theo từng ranh giới
+## 5. Centralized Authorization Architecture and Per-Boundary Protection
 
 ```mermaid
 flowchart TD
-    A["Người dùng / service account"] --> B["Xác thực danh tính và phiên"]
+    A["User / service account"] --> B["Authenticate identity and session"]
     B --> C["API / Policy Enforcement Point (PEP)"]
     C --> D["Policy Decision Point (PDP)"]
-    D --> E["Nguồn role, quan hệ, phân loại, mục đích"]
+    D --> E["Sources: roles, relations, classification, purpose"]
     E --> D
     D -->|"ALLOW + scope"| C
     D -->|"DENY / step-up"| C
-    C -->|"Chỉ khi ALLOW"| F["Kho dữ liệu / dịch vụ nghiệp vụ"]
-    C --> G["Audit collector: sự kiện tối thiểu"]
+    C -->|"Only when ALLOW"| F["Data store / business service"]
+    C --> G["Audit collector: minimal event"]
     F --> G
-    G --> H["Kho audit hạn chế truy cập, retention và phát hiện bất thường"]
+    G --> H["Access-controlled, retention-bounded audit store with anomaly detection"]
 ```
 
-- **PEP** thực thi quyết định ở API, query hoặc luồng xuất dữ liệu.
-- **PDP** xử lý chính sách từ vai trò, quan hệ, phân loại và ngữ cảnh đã xác minh.
-- **Nguồn quan hệ** cần cập nhật kịp khi thay giáo viên, kết thúc ca, thay đổi trách nhiệm chăm sóc hoặc thu hồi quyền đại diện.
-- **Audit collector** ghi các lần yêu cầu/cho phép/từ chối quan trọng theo schema, tách khỏi nội dung tài liệu được đọc.
+- **PEP** enforces decisions at APIs, queries, or export flows.
+- **PDP** evaluates policies from verified roles, relationships, classifications, and context.
+- **Relationship sources** must update promptly when teachers rotate, shifts end, care duties shift, or representative rights are revoked.
+- **Audit collector** logs key request/allow/deny events per schema, isolated from the read record's contents.
 
-Các dịch vụ phải tránh tái sử dụng kết quả **ALLOW** mãi mãi: quyền có thể thay đổi trong lúc token còn hạn. Với dữ liệu nhạy cảm, cần thời gian sống cache quyết định hợp lý, làm mất hiệu lực khi có thu hồi và kiểm tra lại ở hành động quan trọng.
+Services must avoid caching **ALLOW** results indefinitely: permissions can change while a token remains valid. For sensitive data, keep decision cache TTLs short, invalidate on revocation, and re-verify before critical actions.
 
-### 5.1. Quyền ở cấp tài nguyên và cấp trường
+### 5.1. Resource-Level and Field-Level Authorization
 
-Khi truy vấn danh sách, phải lọc theo quyền **trước khi** trả kết quả hoặc tính tổng số bản ghi. Nếu lọc sau khi tải toàn bộ dữ liệu về client, dữ liệu đã bị lộ qua network hoặc bộ nhớ ứng dụng.
+When querying lists, filter by authorization **before** returning results or computing total counts. Filtering after loading all rows to the client leaks data over the network or into app memory.
 
-Ví dụ những điều phải bảo vệ đồng thời:
+Examples requiring simultaneous protection:
 
-- `GET /children/{childId}`: có quyền xem chính đối tượng này không?
-- `GET /children?classId=...`: danh sách chỉ chứa trẻ thuộc phạm vi phân công?
-- `GET /children/{childId}/support-notes`: người xem có quyền với **phân loại đặc biệt** của ghi chú?
-- `POST /children/{childId}/export`: có quyền xuất dữ liệu sang bên nhận xác định, đúng mục đích?
-- `PATCH /children/{childId}/guardian-relations`: người thay đổi quan hệ có được ủy quyền và có kiểm tra độc lập không?
+- `GET /children/{childId}`: authorized to view this exact subject?
+- `GET /children?classId=...`: list contains only children within assigned scope?
+- `GET /children/{childId}/support-notes`: caller authorized for the note's **special classification**?
+- `POST /children/{childId}/export`: authorized to export to a specified recipient for a valid purpose?
+- `PATCH /children/{childId}/guardian-relations`: actor modifying relationships is authorized and subject to independent checks?
 
-Một người có quyền xem **thông tin tóm tắt** không tự có quyền tải **toàn bộ hồ sơ thô**. Trả về `403` hay `404` cho truy cập không được phép cần thiết kế nhất quán để không vô tình làm lộ sự tồn tại của một trẻ cụ thể; response không chứa tên, ngày sinh hoặc nội dung hồ sơ khi bị từ chối.
+Someone allowed to view **summary info** does not automatically get rights to download **raw full records**. Returning `403` vs `404` for unauthorized access should be designed consistently to avoid leaking a specific child's existence; denied responses must omit names, birthdates, or record contents.
 
-## 6. Xác thực tăng cường và quản lý phiên
+## 6. Step-Up Authentication and Session Management
 
-Rủi ro cao thường đòi hỏi biện pháp bổ sung bên cạnh mật khẩu:
+High-risk operations typically require safeguards beyond passwords:
 
-1. **MFA phù hợp** cho nhân viên chuyên môn, quản trị quyền, người xuất dữ liệu và người xử lý audit.
-2. **Step-up authentication** khi xem tập hồ sơ nhạy cảm, xuất hàng loạt, đổi quyền đại diện hoặc thực hiện thao tác có tác động cao.
-3. **Phiên giới hạn thời gian:** timeout khi không hoạt động, thời hạn tuyệt đối và thu hồi khi chuyển vai trò/kết thúc công việc; tránh dùng token lâu dài với quyền rộng.
-4. **Môi trường thiết bị:** chính sách cho thiết bị được quản lý, tình trạng thiết bị và truy cập từ mạng lạ tùy mức rủi ro; không coi một tín hiệu đơn lẻ là bằng chứng tuyệt đối.
-5. **Quyền đặc quyền có thời hạn:** cấp theo nhiệm vụ, tự hết hiệu lực, cần phê duyệt và audit khi nâng quyền.
-6. **Tách nhiệm vụ:** người tạo quyền hoặc thay đổi policy không đương nhiên là người được tự phê duyệt, tự xóa dấu vết audit.
+1. **Appropriate MFA** for specialists, permission admins, data exporters, and audit handlers.
+2. **Step-up authentication** when viewing sensitive record sets, running bulk exports, changing representative rights, or taking high-impact actions.
+3. **Time-bounded sessions:** idle timeouts, absolute lifetimes, and revocation upon role change or offboarding; avoid long-lived, broad-scope tokens.
+4. **Device posture:** policies for managed devices, device health, and unfamiliar networks based on risk; never rely on a single signal as absolute proof.
+5. **Time-limited privileges:** granted per task, auto-expiring, requiring approval and audit upon elevation.
+6. **Segregation of duties:** someone creating permissions or editing policies should not automatically self-approve or delete their own audit trails.
 
-Đối với trẻ em, **trải nghiệm xác thực phải phù hợp khả năng và bối cảnh sử dụng**; không yêu cầu trẻ cung cấp thêm dữ liệu nhạy cảm chỉ để chứng minh một bước xác thực khi có cách ít xâm lấn hơn.
+For children, **authentication UX must suit their capabilities and usage context**; avoid demanding extra sensitive data from children just for an auth step when less intrusive options work.
 
-## 7. Quyền của trẻ, người đại diện và người phụ trách
+## 7. Rights of Children, Representatives, and Assigned Staff
 
-Quản lý quyền liên quan trẻ em không thể giản lược thành một checkbox `is_parent: true`.
+Managing permissions around children cannot be reduced to an `is_parent: true` boolean.
 
-### 7.1. Quyền đại diện phải gắn với phạm vi cụ thể
+### 7.1. Representative Authority Must Bind to Specific Scope
 
-Một bản ghi quan hệ có thể chứa:
+A relationship record might contain:
 
 ```json
 {
@@ -186,25 +186,25 @@ Một bản ghi quan hệ có thể chứa:
 }
 ```
 
-Đây là **dữ liệu hoàn toàn giả lập** để mô tả contract. Danh sách hành động phải được cấp theo nhiệm vụ và căn cứ thực tế; không dùng quan hệ này để tự động cấp quyền với hồ sơ tâm lý hoặc những dữ liệu chịu hạn chế tiết lộ đặc biệt.
+This is **purely synthetic data** illustrating the contract. Action lists must reflect actual duty and valid basis; never use this relationship to auto-grant access to psychological files or records carrying special disclosure restrictions.
 
-Nếu quy định và bối cảnh đòi hỏi quyền quyết định độc lập của trẻ trong một số hoạt động, cần đưa điều đó vào chính sách và luồng xử lý. Hệ thống có thể phải hạn chế tiết lộ đối với một người đại diện trong tình huống có nguy cơ gây hại cho trẻ hoặc có quyết định pháp lý liên quan; những tình huống này phải được xử lý bởi quy trình chuyên môn, không suy luận tự động từ một nhãn tài khoản.
+Where regulations and context require independent child decision rights for certain activities, encode that in policies and flows. Systems may need to restrict disclosure to a representative where child harm risk or legal orders apply; such situations require specialist handling, never automated inference from an account flag.
 
-### 7.2. Thu hồi quyền phải có hiệu lực thực tế
+### 7.2. Revocation Must Take Real Effect
 
-Khi quan hệ đại diện hoặc phân công thay đổi:
+When representative relationships or assignments change:
 
-- Tắt quyền xem/tra cứu tại backend, vô hiệu hóa cache quyết định quyền.
-- Thu hồi link chia sẻ hoặc quyền truy cập được cấp từ quan hệ cũ.
-- Đánh giá token, phiên, bản dữ liệu offline và khả năng đồng bộ.
-- Ghi sự kiện thay đổi quyền kèm người/phương thức phê duyệt.
-- Thông báo cho các bên phù hợp trong phạm vi an toàn và quy định áp dụng.
+- Disable view/lookup rights server-side and invalidate authorization decision caches.
+- Revoke share links or permissions granted through the prior relationship.
+- Review tokens, sessions, offline cached data, and sync behavior.
+- Log the permission change event with approver/method metadata.
+- Notify appropriate parties within safety bounds and applicable rules.
 
-Tài liệu đã tải xuống hoặc chia sẻ ra ngoài có thể không thu hồi được hoàn toàn. Vì vậy cần giới hạn khả năng export, watermark hoặc kiểm soát người nhận khi phù hợp và tránh chia sẻ quá rộng từ đầu.
+Files already downloaded or shared externally may be impossible to fully recall. Therefore limit exports, apply watermarks or recipient controls when appropriate, and avoid overbroad sharing from the start.
 
-## 8. Mẫu quyết định cấp quyền bằng TypeScript
+## 8. TypeScript Pattern for Authorization Decisions
 
-Đoạn mã sau minh họa **logic chính sách**, dùng actor/context/relationship đã xác minh ở **phía máy chủ**. Nó không phải hệ thống pháp lý hoặc phân quyền đầy đủ và không tự chạy truy vấn dữ liệu.
+The snippet illustrates **policy logic** using **server-verified** actor/context/relationship inputs. It is neither a legal engine nor a full IAM system and does not execute data queries itself.
 
 ```typescript
 type Action = "view_summary" | "read_sensitive" | "export";
@@ -253,7 +253,7 @@ function decide(
   relation: VerifiedRelation | null,
   req: AccessRequest
 ): Decision {
-  // ctx, relation và resource phải được xác minh/lấy từ nguồn tin cậy.
+  // ctx, relation, and resource must be verified/fetched from trusted sources.
   if (ctx.tenantId !== req.resource.tenantId) return deny("TENANT_SCOPE");
   if (!relation || !relation.active) return deny("NO_ACTIVE_RELATION");
   if (relation.actorId !== ctx.actorId ||
@@ -261,7 +261,7 @@ function decide(
     return deny("RELATION_MISMATCH");
   }
 
-  // Ví dụ chỉ cấp quyền rất hẹp. Không có "admin bypass".
+  // Example grants very narrow permissions. No "admin bypass".
   if (req.action === "view_summary" &&
       req.resource.classification === "general" &&
       ctx.role === "teacher" &&
@@ -292,44 +292,44 @@ function decide(
 }
 ```
 
-**Những giới hạn phải xử lý trong triển khai thật:**
+**Limitations to address in real deployments:**
 
-- Không nhận `role`, `tenantId`, `relation.active`, `mfaRecent` hoặc `disclosurePermitted` từ body do client gửi. Tất cả phải được xác thực hoặc lấy qua nguồn đáng tin tại thời điểm quyết định.
-- Không dùng mỗi `childRef` client cung cấp để kết luận quyền; phải kiểm tra cả quan hệ và phân loại tài nguyên từ backend.
-- Ví dụ cố ý **không cấp quyền export**, không hỗ trợ mọi vai trò, ngoại lệ hay tình huống pháp lý; những chính sách đó cần xét riêng và kiểm thử.
-- Một policy trả `allow` chưa đủ nếu query hoặc serializer vẫn đưa ra nhiều trường hơn phạm vi cho phép. Cần thực thi lọc đối tượng/trường ở đường dữ liệu.
-- Nên sử dụng một điểm xử lý policy nhất quán, có version, kiểm thử và cơ chế thu hồi cập nhật.
+- Never accept `role`, `tenantId`, `relation.active`, `mfaRecent`, or `disclosurePermitted` from client request bodies. All must be authenticated or retrieved from trusted sources at decision time.
+- Never determine permission solely from a client-supplied `childRef`; verify both relationship and resource classification server-side.
+- The example deliberately **does not grant export**, nor cover all roles, exceptions, or legal cases; those policies require dedicated design and testing.
+- Returning `allow` from a policy is insufficient if queries or serializers expose more fields than allowed. Enforce object/field filtering along the data path.
+- Centralize policy evaluation with versioning, testing, and live update propagation.
 
-### 8.1. Khi cần cấp quyền theo nhiều mức nhạy cảm
+### 8.1. Serving Multiple Sensitivity Tiers
 
-Một dịch vụ có thể tách thành các projection:
+A service can split endpoints into projections:
 
 ```text
-GET /children/{id}/summary           -> các trường điều phối đã được duyệt
-GET /children/{id}/health-alerts     -> cảnh báo an toàn thiết yếu theo vai trò
-GET /children/{id}/care-records      -> nhóm chăm sóc có mục đích hợp lệ
-POST /children/{id}/export           -> quy trình export được phê duyệt riêng
+GET /children/{id}/summary           -> approved coordination fields
+GET /children/{id}/health-alerts     -> essential safety alerts by role
+GET /children/{id}/care-records      -> care team with valid purpose
+POST /children/{id}/export           -> separately approved export workflow
 ```
 
-Chỉ thêm projection khi có nhu cầu sử dụng hợp lệ, nhưng tránh một endpoint `GET /children/{id}` mặc định trả toàn bộ hồ sơ rồi ẩn từng tab ở giao diện.
+Add projections only for valid use cases, avoiding a single `GET /children/{id}` returning the whole record and hiding tabs in the UI.
 
-## 9. Audit cần chứng minh được điều gì?
+## 9. What Must Auditing Prove?
 
-**Audit trail** là tập bằng chứng cho biết hệ thống đã xử lý thao tác liên quan dữ liệu ra sao. Nó phục vụ điều tra truy cập trái phép, rà soát thay đổi quyền, xác định phạm vi sự cố và giải trình về kiểm soát.
+An **audit trail** is evidence showing how the system handled data-related operations. It supports investigating unauthorized access, reviewing permission changes, scoping incidents, and demonstrating accountability for controls.
 
-Đối với dữ liệu trẻ em và dữ liệu nhạy cảm, audit cần trả lời được:
+For children's and sensitive data, audits must answer:
 
-- **Ai hoặc service nào** yêu cầu truy cập, theo cơ chế xác thực nào?
-- **Hành động gì** trên **loại tài nguyên nào**, ở phạm vi đối tượng nào?
-- **Khi nào**, qua service/endpoint nào, kết quả **allow/deny/error** ra sao?
-- **Mục đích và căn cứ nghiệp vụ được chỉ định** là gì? Có quan hệ hoặc quyền nào được kiểm tra?
-- **Policy version** nào đưa ra quyết định; người được phê duyệt nâng quyền có được ghi nhận không?
-- **Có xuất hoặc chia sẻ dữ liệu** ra bên ngoài không? Bên nhận thuộc loại nào?
-- **Ai đã đọc hoặc xuất audit log**, đã có phê duyệt hay chưa?
+- **Who or which service** requested access, under which authentication mechanism?
+- **What action** on **what resource type**, and for which object scope?
+- **When**, via which service/endpoint, and with what **allow/deny/error** result?
+- What **purpose and specified operational basis** applied? Which relationships or permissions were checked?
+- Which **policy version** made the decision; were privilege-escalation approvers recorded?
+- Was data **exported or shared** externally? What category of recipient?
+- **Who read or exported audit logs**, and was approval obtained?
 
-Audit **không cần chứa nội dung hồ sơ mà người dùng vừa đọc**. Nó thường chỉ cần mã sự kiện, loại thao tác, mã tham chiếu được bảo vệ và phạm vi.
+Audits **do not need to contain the contents of the record the user just read**. Usually only event codes, action types, protected reference IDs, and scope are needed.
 
-### 9.1. Ví dụ schema audit tối thiểu
+### 9.1. Example Minimal Audit Schema
 
 ```json
 {
@@ -353,202 +353,202 @@ Audit **không cần chứa nội dung hồ sơ mà người dùng vừa đọc*
 }
 ```
 
-Các mã là **giả lập**, không chứa ID trẻ thật, thông tin bệnh hoặc tên nhân viên. Trong hệ thống thực, `actor_ref` và `subject_ref` có thể vẫn là dữ liệu cá nhân **có thể liên kết**. Phải hạn chế khả năng tra ngược, bảo vệ bảng ánh xạ/khóa và đặt thời hạn lưu phù hợp.
+IDs here are **synthetic**, containing no real child IDs, clinical details, or staff names. In production, `actor_ref` and `subject_ref` can still be **linkable** personal data. Restrict reverse lookups, protect mapping tables/keys, and set retention limits.
 
-### 9.2. Nên và không nên ghi gì?
+### 9.2. What Should and Should Not Be Logged?
 
-| Nên ghi khi cần cho audit | Không ghi trong audit thông thường |
+| Log When Needed for Audit | Never Log in Routine Audits |
 |---|---|
-| Mã sự kiện, thời điểm, trạng thái, hành động. | Nội dung bài tư vấn, kết quả xét nghiệm, đoạn chat, thông tin sức khỏe nguyên văn. |
-| Actor ref/subject ref có kiểm soát, loại tài nguyên. | Họ tên, địa chỉ, số giấy tờ, ảnh, tọa độ chính xác nếu không cần. |
-| Mục đích theo mã, role/quan hệ được kiểm tra, policy version. | Token truy cập, refresh token, cookie, mật khẩu, OTP, khóa bí mật. |
-| Phạm vi truy cập hoặc export, nhóm bên nhận được duyệt. | Toàn bộ request/response body, URL/query string chứa dữ liệu cá nhân. |
-| Mã lỗi/deny hữu hạn. | Exception message có thể mang nội dung tài liệu và dữ liệu nhạy cảm. |
-| Dấu vết người cấp quyền và người duyệt ngoại lệ. | Ghi chú tự do không kiểm soát chứa dữ liệu đời tư của trẻ. |
+| Event code, timestamp, status, action. | Counseling text, lab results, chat transcripts, verbatim health info. |
+| Controlled actor ref / subject ref, resource type. | Full names, addresses, ID numbers, photos, precise coordinates unless needed. |
+| Coded purpose, checked role/relation, policy version. | Access tokens, refresh tokens, cookies, passwords, OTPs, secret keys. |
+| Access or export scope, approved recipient category. | Full request/response bodies, URLs/query strings containing personal data. |
+| Bounded error/deny codes. | Exception messages that might carry document content or sensitive data. |
+| Trace of permission granters and exception approvers. | Uncontrolled free-text notes containing details of a child's private life. |
 
-**Đánh đổi:** để kiểm tra lạm dụng một người cụ thể, có thể cần tham chiếu đủ ổn định để nối các lần truy cập. Nhưng một ID ổn định trong log có thể tạo hồ sơ hành vi; phải giới hạn mục đích, thời gian liên kết và người được tra cứu.
+**Trade-off:** investigating abuse by a specific person requires references stable enough to correlate accesses. Yet stable IDs in logs can build behavioral profiles; restrict purpose, linkage windows, and who may query them.
 
-## 10. Từ request đến audit event: không bỏ qua các điểm thất bại
+## 10. From Request to Audit Event: Do Not Skip Failure Paths
 
 ```mermaid
 sequenceDiagram
-    participant U as Người yêu cầu
+    participant U as Requester
     participant API as API/PEP
     participant POL as Policy service
     participant DB as Data store
     participant AUD as Audit sink
-    U->>API: Yêu cầu đọc tài nguyên
-    API->>POL: Actor + resource + action + context đã kiểm tra
+    U->>API: Request to read resource
+    API->>POL: Verified actor + resource + action + context
     POL-->>API: ALLOW/DENY + reason/policy version
-    API->>AUD: Access decision event (tối thiểu)
+    API->>AUD: Access decision event (minimal)
     alt ALLOW
-        API->>DB: Truy vấn tài nguyên theo scope
-        DB-->>API: Trường đã được duyệt
-        API->>AUD: Kết quả truy xuất / phạm vi
-        API-->>U: Dữ liệu được phép
+        API->>DB: Query resource within scope
+        DB-->>API: Approved fields
+        API->>AUD: Retrieval result / scope
+        API-->>U: Authorized data
     else DENY
-        API-->>U: Lỗi chung phù hợp
+        API-->>U: Suitable generic error
     end
 ```
 
-Phải có chiến lược rõ khi **audit sink không sẵn sàng**. Với thao tác cực kỳ nhạy cảm, có thể yêu cầu ghi bằng chứng đủ bền vững trước khi hoàn tất hoặc tạm từ chối thao tác; với một số kênh vận hành khác, có thể dùng hàng đợi an toàn với giới hạn mất dữ liệu và cơ chế phát lại. Không ghi log chứa PII vào kênh dự phòng không kiểm soát chỉ để “không mất audit”.
+Have a clear strategy when **the audit sink is unavailable**. For extremely sensitive actions, you may require durable audit recording before completing or temporarily reject the action; for other paths, use secure buffering queues with bounded loss limits and replay. Never dump PII-laden logs to uncontrolled fallback channels just to "avoid losing audits."
 
-Để xử lý sự cố và truy vết, cần đồng bộ thời gian đáng tin cậy, event ID duy nhất, correlation ID an toàn, cơ chế phát hiện thiếu sự kiện và chống lặp khi retry. Sự kiện audit trên một request không chứng minh rằng mọi bản sao nội dung đều đã được bảo vệ: vẫn phải kiểm tra cache, log ứng dụng, trace, export và downstream.
+For incident handling and tracing, maintain reliable clock synchronization, unique event IDs, safe correlation IDs, missing-event detection, and retry deduplication. An audit event on a request does not prove all content copies are safe: still audit caches, app logs, traces, exports, and downstream systems.
 
-## 11. Truy cập khẩn cấp (break-glass) có kiểm soát
+## 11. Controlled Emergency Access (Break-Glass)
 
-Trong chăm sóc sức khỏe hoặc tình huống cần bảo vệ an toàn của trẻ, có thể phát sinh nhu cầu truy cập vượt quyền thông thường. **Break-glass không phải quyền admin không giới hạn**, mà là một quy trình ngoại lệ có giám sát.
+In healthcare or child-safety emergencies, urgent access beyond normal permissions may arise. **Break-glass is not unlimited admin access**; it is a tightly monitored exception workflow.
 
-Một luồng tham khảo:
+Reference flow:
 
-1. Xác nhận người dùng đã định danh và có điều kiện đủ để yêu cầu ngoại lệ theo chính sách.
-2. Người yêu cầu nêu **mã lý do khẩn cấp** và phạm vi tài nguyên cần thiết. Tránh ghi mô tả y tế/hoàn cảnh nhạy cảm vào trường lý do tự do.
-3. Xác thực tăng cường hoặc phê duyệt trước theo mức rủi ro và khả năng thực tế; với tình huống cần hành động tức thì, quy trình có thể cho phép truy cập trước nhưng bắt buộc kiểm tra sau.
-4. Cấp quyền **ngắn hạn, giới hạn trường/tài nguyên**, không mặc định quyền export hàng loạt.
-5. Ghi đầy đủ việc bật ngoại lệ, sử dụng, đóng ngoại lệ và các thao tác có tác động.
-6. Tạo cảnh báo tới nhóm có trách nhiệm và thực hiện **review độc lập** theo thời hạn được quy định trong chính sách.
-7. Thực hiện thông báo phù hợp cho người liên quan khi an toàn, nghĩa vụ pháp lý và quy trình chuyên môn cho phép; không tự thông báo cho đối tượng có thể gây nguy hiểm cho trẻ.
+1. Confirm the user is identified and eligible to request an exception under policy.
+2. Requester provides an **emergency reason code** and narrow resource scope. Avoid entering sensitive clinical/family narratives in free-text reason fields.
+3. Require step-up auth or pre-approval based on risk and feasibility; where immediate action is vital, workflows may allow access upfront with mandatory post-hoc review.
+4. Grant **short-lived, field/resource-bounded** access—never bulk export rights by default.
+5. Thoroughly log exception activation, usage, closure, and impactful operations.
+6. Alert responsible teams and perform **independent review** within policy-defined timelines.
+7. Notify appropriate parties when safety, legal obligations, and specialist workflows allow; never auto-notify someone who could endanger the child.
 
 ```text
 Normal access:
-  role + relation + purpose + context -> ALLOW hoặc DENY
+  role + relation + purpose + context -> ALLOW or DENY
 
 Emergency exception:
-  xác thực + điều kiện khẩn cấp + phạm vi tối thiểu + TTL
-  -> truy cập tạm thời + audit + giám sát + review sau sự kiện
+  auth + emergency condition + minimal scope + TTL
+  -> temporary access + audit + monitoring + post-event review
 ```
 
-**Không dùng đường khẩn cấp** để xem hồ sơ vì tò mò, vượt tranh chấp quyền truy cập hoặc tránh quy trình phê duyệt thông thường. Cần theo dõi tần suất sử dụng ngoại lệ và người có tỷ lệ bất thường.
+**Never use break-glass** to browse records out of curiosity, bypass access disputes, or skip routine approvals. Monitor exception usage frequency and outliers.
 
-## 12. Bảo vệ chính kho audit
+## 12. Protecting the Audit Store Itself
 
-Audit log chứa lịch sử ai đọc hồ sơ của trẻ nào và vào lúc nào; đây cũng là dữ liệu cá nhân có độ nhạy cao. Bảo vệ audit cần ngang với mục đích mà nó phục vụ.
+Audit logs record who read which child's file and when; this too is highly sensitive personal data. Audit protection must match the sensitivity of the purposes it serves.
 
-| Kiểm soát | Cách triển khai |
+| Control | Implementation |
 |---|---|
-| **Phân quyền theo vai trò và nhu cầu** | Chỉ điều tra viên/nhóm kiểm soát được phân công truy vấn raw audit; dashboard thường chỉ hiển thị tổng hợp. |
-| **Tách nhiệm vụ** | Người quản trị hệ thống nghiệp vụ không có quyền tùy ý sửa hoặc xóa lịch sử audit của chính mình. |
-| **Tính toàn vẹn** | Kho append-only/immutable theo chính sách, chữ ký hoặc chain integrity phù hợp; giám sát thay đổi cấu hình. |
-| **Bảo mật truyền và lưu** | TLS, mã hóa lưu trữ, quản trị khóa riêng, giới hạn tích hợp bên thứ ba. |
-| **Tối thiểu nội dung** | Schema cho phép, chặn body/secret, pseudonym ref có kiểm soát; không ghi nội dung nhạy cảm. |
-| **Retention** | Thời hạn theo loại audit, nghĩa vụ, nguy cơ, khả năng điều tra; có chính sách dọn index, archive, backup. |
-| **Audit của audit** | Ghi ai tìm, xem, xuất, thay đổi retention hoặc thay đổi quyền audit. |
-| **Khả năng khôi phục/kiểm tra** | Kiểm tra thiếu sự kiện, thời gian, toàn vẹn, backup và quy trình truy vấn khi điều tra. |
+| **Role- and need-based access** | Only assigned investigators/compliance teams query raw audits; dashboards normally show aggregates only. |
+| **Segregation of duties** | Operational system admins cannot arbitrarily edit or delete their own audit history. |
+| **Integrity** | Append-only/immutable storage per policy, cryptographic signing or hash chaining; monitor config changes. |
+| **Transit and storage security** | TLS, encryption at rest, separate key management, limit third-party integrations. |
+| **Content minimization** | Allowlisted schemas, block bodies/secrets, controlled pseudonymous refs; never log sensitive content. |
+| **Retention** | Duration per audit type, obligations, risk, investigative need; policies to purge indexes, archives, backups. |
+| **Auditing the audit** | Log who searches, views, exports, edits retention, or changes audit permissions. |
+| **Recoverability / verification** | Test missing events, clock sync, integrity, backups, and investigative query workflows. |
 
-**Không có quy tắc cố định “giữ audit càng lâu càng tốt”.** Lưu quá dài có thể tăng nguy cơ xây dựng hồ sơ hành vi. Thời hạn nên xuất phát từ yêu cầu pháp luật áp dụng, nhu cầu điều tra có căn cứ và mục đích cụ thể; việc lưu bất biến cũng phải được thiết kế đi kèm chính sách hết hạn.
+**There is no rule saying "keep audits forever."** Over-retention increases behavioral profiling risks. Retention should derive from applicable laws, grounded investigative needs, and specific purposes; even immutable logs must be architected with expiration policies.
 
-### 12.1. Hạn chế việc xuất audit
+### 12.1. Restricting Audit Exports
 
-Khi cần cung cấp bằng chứng cho quản lý, thanh tra hoặc điều tra viên:
+When furnishing evidence to regulators, inspectors, or investigators:
 
-- Chỉ xuất sự kiện liên quan và trường cần thiết.
-- Xác nhận người nhận, căn cứ, mục đích và phạm vi.
-- Che/giảm định danh của các trẻ hoặc nhân viên ngoài phạm vi vụ việc.
-- Ghi log về việc export, thời điểm, số lượng và bên nhận ở mức cần thiết.
-- Đặt thời hạn tồn tại file xuất, quyền truy cập và phương pháp chuyển an toàn.
+- Export only relevant events and required fields.
+- Verify recipient, basis, purpose, and scope.
+- Mask/reduce identifiability of uninvolved children or staff outside the incident.
+- Log the export, timestamp, count, and recipient at an appropriate level.
+- Set file lifespan, access permissions, and secure transfer channels.
 
-Một CSV audit được gửi qua chat hoặc email có thể tạo ra thêm bản sao dữ liệu nhạy cảm ngoài hệ thống kiểm soát.
+An audit CSV emailed or sent in chat creates an uncontrolled duplicate of sensitive data.
 
-## 13. Giám sát dấu hiệu lạm dụng mà không giám sát trẻ quá mức
+## 13. Monitoring Abuse Without Over-Surveilling Children
 
-Monitoring giúp phát hiện bất thường về cách **nhân viên/hệ thống** truy cập dữ liệu. Tránh biến cơ chế này thành công cụ thu thập quá mức hành vi của trẻ.
+Monitoring detects anomalies in how **staff/systems** access data. Avoid turning monitoring into excessive surveillance of children's behavior.
 
-| Tín hiệu | Ví dụ điều kiện cảnh báo | Cách giảm nhầm lẫn |
+| Signal | Example Alert Condition | Reducing False Positives |
 |---|---|---|
-| Nhiều lần `DENY` theo tài nguyên | Một actor thử nhiều `child_ref` khác nhau trong thời gian ngắn. | So với nhiệm vụ được giao, khả năng lỗi UI hoặc tích hợp. |
-| Truy cập ngoài phạm vi phân công | Nhân viên thường xuyên xem hồ sơ không thuộc nhóm trách nhiệm. | Kiểm tra quan hệ và lịch phân công cập nhật. |
-| Export lớn | Xuất nhiều hồ sơ trong thời gian ngắn. | Xem lý do hợp lệ, phê duyệt và vai trò. |
-| Đăng nhập/đọc từ bối cảnh lạ | Thiết bị/khung giờ khác thói quen, kết hợp thao tác nhạy cảm. | Tránh kết luận chỉ từ vị trí/IP; xem rủi ro tổng hợp. |
-| Break-glass bất thường | Lặp nhiều lần hoặc không có review đúng hạn. | Phân biệt tình huống khẩn cấp thực với lạm dụng. |
-| Thay đổi quyền diện rộng | Một tài khoản cấp quyền cho nhiều actor hoặc đổi nhiều quan hệ đại diện. | Yêu cầu phê duyệt độc lập, soát hoạt động nghiệp vụ. |
-| Đọc audit bất thường | Một người xuất truy vấn audit vượt phạm vi được giao. | Có lý do điều tra/ticket, đối chiếu thời gian cấp quyền. |
+| Repeated `DENY` across resources | One actor probes many different `child_ref` IDs in a short span. | Compare against assigned duties, potential UI or integration bugs. |
+| Out-of-scope access | Staff frequently views records outside assigned cohort. | Verify updated assignments and rosters. |
+| Large exports | Exporting many records in a short span. | Check valid justification, approvals, and role. |
+| Anomalous login/read context | Unusual device/hours paired with sensitive actions. | Avoid concluding from IP/location alone; evaluate aggregate risk. |
+| Anomalous break-glass | Repeated invocations or overdue reviews. | Distinguish genuine emergencies from misuse. |
+| Broad permission changes | One account grants access to many actors or alters many representative links. | Require independent approval; correlate with business activity. |
+| Anomalous audit reads | Someone runs audit queries outside assigned scope. | Tie to investigation/ticket justification and grant window. |
 
-**Cảnh báo nên tối thiểu:** nội dung như “Actor thuộc nhóm X có 75 lần truy cập bị từ chối trong 10 phút” thường đủ để bắt đầu điều tra; không gửi tên trẻ, thông tin sức khỏe hoặc nội dung hồ sơ ra kênh thông báo phổ thông.
+**Alerts should be minimal:** e.g., "Actor in group X triggered 75 denied accesses in 10 minutes" suffices to start an investigation; never broadcast child names, health info, or record contents into general alert channels.
 
-Khi một cảnh báo có thể dẫn đến biện pháp kỷ luật hoặc xử lý con người, cần có **kiểm tra bối cảnh và review của người có trách nhiệm**, tránh tự động kết luận vi phạm chỉ từ tín hiệu thống kê.
+Whenever an alert could trigger disciplinary or human action, ensure **contextual checks and human review**, never automatically concluding misconduct from raw statistical flags alone.
 
-## 14. Thay đổi quyền, xóa dữ liệu và đáp ứng quyền chủ thể
+## 14. Permission Changes, Deletion, and Fulfilling Subject Rights
 
-### 14.1. Vòng đời quyền truy cập
+### 14.1. Access Permission Lifecycle
 
 ```mermaid
 flowchart LR
-    A["Yêu cầu quyền và mục đích"] --> B["Xác minh vai trò/quan hệ"]
-    B --> C["Phê duyệt theo mức rủi ro"]
-    C --> D["Cấp quyền có scope + expiry"]
-    D --> E["Giám sát truy cập và audit"]
-    E --> F["Rà soát định kỳ hoặc khi thay đổi"]
-    F --> G["Gia hạn có căn cứ / thu hồi"]
-    G --> H["Thu hồi token, cache, link, quyền export khi cần"]
+    A["Permission and purpose request"] --> B["Verify role / relationship"]
+    B --> C["Risk-based approval"]
+    C --> D["Grant scoped + expiring permission"]
+    D --> E["Monitor access and audit"]
+    E --> F["Periodic review or trigger on change"]
+    F --> G["Justified renewal / revocation"]
+    G --> H["Revoke tokens, caches, links, export rights when needed"]
 ```
 
-Các sự kiện nên kích hoạt thu hồi hoặc rà soát ngay: thay đổi phân công, kết thúc hợp đồng, đổi cơ sở, hết hiệu lực ủy quyền, thay đổi người đại diện, phát hiện truy cập bất thường và thay đổi điều kiện an toàn của trẻ.
+Events that should immediately trigger revocation or review: assignment changes, contract termination, site transfer, delegation expiration, representative changes, anomalous access detection, and changes in a child's safety conditions.
 
-### 14.2. Tiếp nhận yêu cầu của trẻ hoặc người đại diện
+### 14.2. Handling Requests from Children or Representatives
 
-Khi nhận yêu cầu truy cập, chỉnh sửa hoặc xóa:
+Upon receiving an access, correction, or deletion request:
 
-1. Xác minh **danh tính và thẩm quyền** của người yêu cầu, xét khả năng thực hiện quyền của chính trẻ theo độ tuổi, hoàn cảnh và quy định áp dụng.
-2. Xác định dữ liệu liên quan và quyền của các chủ thể khác có thể bị ảnh hưởng.
-3. Kiểm tra các hạn chế công bố liên quan an toàn trẻ, nghĩa vụ chuyên môn, lưu giữ bắt buộc hoặc tranh chấp thẩm quyền; chuyển tình huống phức tạp tới quy trình được phân công.
-4. Trả dữ liệu **đúng phạm vi**, tránh tiết lộ hồ sơ của trẻ khác hoặc người báo tin cần bảo vệ.
-5. Thực hiện chỉnh sửa/xóa/giới hạn xử lý theo kết quả đánh giá áp dụng, bao gồm hệ thống phụ, log, dữ liệu xuất và đối tác khi phù hợp.
-6. Ghi lại **bằng chứng xử lý yêu cầu** với thông tin tối thiểu; không sao chép toàn bộ hồ sơ nhạy cảm vào hệ thống ticket.
+1. Verify the requester's **identity and authority**, considering the child's capacity to exercise rights by age, context, and applicable law.
+2. Identify relevant data and rights of other subjects who could be affected.
+3. Check disclosure limits tied to child safety, professional duties, mandatory retention, or authority disputes; route complex cases to designated workflows.
+4. Return data **within proper scope**, avoiding disclosing other children's records or protected reporters.
+5. Execute edits/deletions/restrictions per assessment outcomes, including subsystems, logs, exports, and partners where appropriate.
+6. Record **request-handling evidence** with minimal details; never copy whole sensitive records into ticketing systems.
 
-**Audit event và bản ghi dữ liệu gốc có vòng đời khác nhau.** Xóa một hồ sơ có thể không đồng nghĩa mọi bằng chứng về thao tác kiểm soát đều phải biến mất. Trường hợp cần giữ audit có căn cứ phải được xác định rõ và bảo vệ chặt, đồng thời xử lý những quyền và nghĩa vụ liên quan theo pháp luật áp dụng.
+**Audit events and raw data records have distinct lifecycles.** Deleting a profile does not mean all evidence of security controls must vanish. Grounds for retaining audits must be clearly documented and tightly protected, while addressing related rights and duties under applicable law.
 
-## 15. Chia sẻ dữ liệu cho đối tác, dịch vụ và hệ thống nội bộ
+## 15. Sharing Data with Partners, Services, and Internal Systems
 
-Một API nội bộ vẫn có thể là điểm chia sẻ dữ liệu giữa các mục đích; service account không phải “người dùng vô danh”. Cần đánh giá:
+Internal APIs can still act as data-sharing boundaries across purposes; service accounts are not "anonymous users." Evaluate:
 
-- **Scope cho từng dịch vụ:** service gửi thông báo chỉ cần thông tin liên hệ phù hợp, hệ thống analytics có thể chỉ cần chỉ số tổng hợp.
-- **Quyền theo tenant/trẻ:** token có `audience` và `scope` phù hợp, không trao quyền rộng cho mọi hồ sơ chỉ vì dịch vụ “đáng tin”.
-- **Nội dung response:** chỉ gửi trường dữ liệu cần thiết; không gửi cả hồ sơ rồi để bên nhận tự lọc.
-- **Export/share:** giới hạn cỡ lô, bên nhận được phép, thời hạn link và mức giám sát.
-- **Nhà cung cấp:** xác định mục đích, nghĩa vụ bảo vệ, dữ liệu thu thập thêm, thời hạn, kiểm soát sự cố và xóa sau kết thúc.
-- **Đồng bộ/backup:** không phát tán bản sao đã thu hồi quyền tới cache, thiết bị ngoại tuyến hoặc dữ liệu phân tích ngoài mục đích.
-- **Minh bạch:** thông báo về các nhóm xử lý dữ liệu theo phạm vi áp dụng, tránh nói “chỉ nội bộ” khi dữ liệu đã gửi cho nhà cung cấp.
+- **Per-service scopes:** notification services need only suitable contact info; analytics systems may need only aggregated metrics.
+- **Per-tenant/child authority:** tokens hold narrow `audience` and `scope`; never grant blanket access to all records just because a service is "trusted."
+- **Response payloads:** send strictly needed fields; never ship entire records expecting consumers to filter.
+- **Exports / shares:** cap batch sizes, approved recipients, link lifetimes, and monitoring levels.
+- **Vendors:** specify purpose, protection duties, secondary collection, retention, incident controls, and post-contract deletion.
+- **Sync / backups:** avoid propagating revoked permissions to caches, offline devices, or off-purpose analytics stores.
+- **Transparency:** disclose processor categories within applicable scope; avoid claiming "internal only" if data reaches external vendors.
 
-Nếu một tính năng thực sự cần chia sẻ dữ liệu nhạy cảm để chăm sóc hoặc bảo vệ trẻ, cần ghi rõ lý do và cơ chế kiểm soát; nguyên tắc minimization giúp xác định **phạm vi đủ dùng**, không thay thế đánh giá chuyên môn.
+When a feature genuinely needs to share sensitive data to care for or protect a child, document the rationale and controls; minimization establishes **sufficient scope**, rather than replacing professional judgment.
 
-## 16. Kiểm thử phân quyền và audit
+## 16. Testing Authorization and Auditing
 
-### 16.1. Ma trận kiểm thử chức năng
+### 16.1. Functional Test Matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Giáo viên được phân công xem hồ sơ chung của học sinh mình phụ trách. | Chỉ xem trường tổng quan đã cho phép; ghi audit allow. |
-| Giáo viên sửa `child_id` sang trẻ thuộc lớp khác. | Deny tại backend, không trả data hoặc metadata nhạy cảm; ghi audit deny. |
-| Nhân viên y tế được giao ca xem dữ liệu nhạy cảm đúng mục đích. | Cho phép trong scope sau các bước xác thực cần thiết; có audit. |
-| Nhân viên y tế không còn trong nhóm chăm sóc. | Deny dù token cũ còn hiệu lực; cache quyết định quyền được vô hiệu. |
-| Người đại diện đã hết hiệu lực xem lịch trình. | Deny; ghi lý do theo mã không lộ tình trạng gia đình. |
-| Tài khoản thuộc cơ sở A truy vấn bản ghi cơ sở B. | Deny theo tenant và đối tượng, kể cả với API danh sách/export. |
-| Người có quyền xem summary gửi `export=true`. | Không tự cấp quyền export; backend yêu cầu policy/approval riêng. |
-| Người dùng đổi role trong client payload hoặc header tùy ý. | Không có tác dụng; server xác minh context từ nguồn tin cậy. |
-| Truy cập khẩn cấp có lý do hợp lệ. | Chỉ mở scope tối thiểu với TTL, audit và review theo quy trình. |
-| Truy cập khẩn cấp không có cơ sở hoặc quá hạn. | Deny, cảnh báo theo điều kiện kiểm soát. |
-| Nhân viên hỗ trợ/điều tra truy vấn audit. | Chỉ đọc đúng phạm vi đã phê duyệt; hành động truy vấn audit cũng được ghi nhận. |
-| Audit sink không sẵn sàng. | Hệ thống xử lý theo chính sách đã thiết kế, không âm thầm bỏ bằng chứng quan trọng. |
+| Assigned teacher views general profile of their student. | Sees only approved overview fields; allow audit logged. |
+| Teacher swaps `child_id` to a student in another class. | Backend denies; no sensitive data or metadata returned; deny audit logged. |
+| On-shift clinician views sensitive data for valid purpose. | Allowed within scope after required auth steps; audited. |
+| Clinician removed from care team. | Denied even if old token hasn't expired; permission cache invalidated. |
+| Expired representative attempts viewing schedule. | Denied; coded reason does not leak family details. |
+| Account from Site A queries Site B record. | Denied by tenant and object, including list/export APIs. |
+| User allowed summary view passes `export=true`. | Cannot self-elevate to export; backend requires separate policy/approval. |
+| User tampers with role in client payload or headers. | Has no effect; server verifies context from trusted sources. |
+| Valid emergency break-glass access. | Grants minimal scope with TTL, audit, alert, and post-event review. |
+| Unjustified or expired emergency access. | Denied; alerts per control rules. |
+| Support / investigator queries audits. | Reads strictly approved scope; audit query itself is logged. |
+| Audit sink unavailable. | System follows designed policy, never silently dropping critical evidence. |
 
-### 16.2. Kiểm tra độ phủ quyền truy cập
+### 16.2. Testing Authorization Coverage
 
-Một số lỗi cần thử có chủ đích:
+Deliberately test these vulnerabilities:
 
-1. **IDOR/BOLA:** đổi ID trẻ/giáo viên/tenant trong path, query, JSON body và ID trong event.
-2. **Field-level leakage:** API danh sách hoặc GraphQL cho phép chọn field mà giao diện bình thường không hiển thị.
-3. **Mass export:** truy cập batch endpoint, CSV/report và tính năng in; kiểm tra quyền export độc lập với quyền read.
-4. **Async job:** báo cáo đã được đưa vào queue trước khi quyền bị thu hồi nhưng hoàn tất sau đó; phải xử lý quyết định quyền tại điểm phù hợp.
-5. **Cache/offline:** người dùng A đăng xuất, B đăng nhập cùng thiết bị, dữ liệu của A có bị lộ không?
-6. **Delegation:** thay đổi người đại diện, người phụ trách, ca làm; có duy trì quyền cũ qua session/token không?
-7. **Policy lỗi/thông tin thiếu:** quan hệ không xác định, tài nguyên không phân loại, PDP timeout; mặc định deny hoặc xử lý fail-closed theo thiết kế an toàn.
-8. **Audit integrity:** thử chỉnh sửa hoặc xóa bản ghi bằng vai trò nghiệp vụ, mất một sự kiện, retry tạo duplicate, clock skew; có phát hiện và xử lý không?
+1. **IDOR / BOLA:** swap child/teacher/tenant IDs in paths, queries, JSON bodies, and event IDs.
+2. **Field-level leakage:** list APIs or GraphQL letting callers request fields hidden in normal UIs.
+3. **Mass export:** batch endpoints, CSV/reports, and print features; verify export rights separately from read rights.
+4. **Async jobs:** report queued before permission revocation completes afterward; verify authorization at execution/delivery.
+5. **Cache / offline:** User A logs out, User B logs in on the same device—does A's data leak?
+6. **Delegation:** changing representatives, assignees, or shifts—do stale permissions linger in sessions/tokens?
+7. **Policy errors / missing data:** unknown relations, unclassified resources, PDP timeouts—default deny or fail closed safely.
+8. **Audit integrity:** attempt editing/deleting logs with operational roles, dropping events, duplicate retries, clock skew—detected and handled?
 
-Trong kiểm thử, nên dùng **dữ liệu tổng hợp, tài khoản và trẻ giả lập**, không dùng hồ sơ thực để cố tình thử vượt quyền. Cần có người sở hữu kịch bản, môi trường được phép và cách thu thập bằng chứng không chứa dữ liệu nhạy cảm.
+In tests, use **synthetic data, test accounts, and fictitious children**, never real records to test privilege escalation. Assign scenario owners, authorized environments, and sensitive-free evidence capture.
 
-### 16.3. Ví dụ bộ test chính sách
+### 16.3. Sample Policy Test Suite
 
 ```typescript
-// Dùng hàm decide của phần 8 với dữ liệu giả lập.
+// Using the decide function from Section 8 with synthetic data.
 const context: VerifiedContext = {
   actorId: "teacher_demo",
   tenantId: "school_demo",
@@ -600,97 +600,97 @@ const expired = decide(context, { ...assigned, active: false }, {
 if (expired.effect !== "deny") throw new Error("Revoked relation allowed");
 ```
 
-Đây là các phép thử minh họa logic policy. Để nghiệm thu thực tế, cần kiểm tra **HTTP API, database query, cache, export, trace và audit event** theo từng trường hợp; một unit test có kết quả đúng chưa chứng minh toàn bộ đường dữ liệu đã an toàn.
+These tests illustrate policy logic. For production sign-off, verify **HTTP APIs, database queries, caches, exports, traces, and audit events** per scenario; a passing unit test alone does not prove the entire data path is safe.
 
-## 17. Chỉ số quản trị và review định kỳ
+## 17. Governance Metrics and Periodic Reviews
 
-| Chỉ số | Ý nghĩa | Cần tránh |
+| Metric | Meaning | Pitfall to Avoid |
 |---|---|---|
-| Tỷ lệ quyền có owner, mục đích, expiry và người phê duyệt | Đo chất lượng cấp quyền. | Đếm quyền hợp lệ trên giấy nhưng không kiểm tra thực thi. |
-| Số quyền quá hạn hoặc không còn quan hệ | Giúp ưu tiên thu hồi. | Tự kết luận vi phạm khi dữ liệu quan hệ chưa cập nhật. |
-| Tỷ lệ truy cập bị deny theo loại chính sách | Phát hiện lỗi tích hợp hoặc dò quyền. | Tự gắn nhãn hành vi sai trái nếu chưa điều tra. |
-| Số lần break-glass và thời gian chờ review | Đo kiểm soát ngoại lệ. | Chỉ đếm số lần mà không xem bối cảnh chuyên môn. |
-| Tỷ lệ audit event đủ trường và không chứa dữ liệu cấm | Kiểm tra chất lượng bằng chứng. | Ghi thêm toàn bộ payload để “dễ kiểm tra”. |
-| Tỷ lệ export có lý do và phạm vi được phê duyệt | Giảm chia sẻ diện rộng. | Để việc export nội bộ mặc nhiên không cần kiểm tra. |
-| Thời gian xử lý thu hồi quyền | Đo khoảng rủi ro sau đổi phân công/quan hệ. | Bỏ qua cache, thiết bị offline và link được chia sẻ. |
+| Share of permissions with owner, purpose, expiry, and approver | Measures provisioning quality. | Counting paper approvals without checking runtime enforcement. |
+| Expired permissions or stale relationships | Prioritizes cleanup. | Automatically assuming misconduct when relation sync lagged. |
+| Access denial rate by policy type | Spots integration bugs or probing. | Labeling behavior malicious without investigation. |
+| Break-glass count and review latency | Measures exception control. | Counting invocations without assessing clinical/safety context. |
+| Share of audit events with complete fields and zero forbidden data | Checks evidence quality. | Logging full payloads "for easier debugging." |
+| Share of exports with approved justification and scope | Limits broad sharing. | Leaving internal exports unchecked by default. |
+| Time to complete permission revocation | Measures exposure window after assignment/relation changes. | Overlooking caches, offline devices, and shared links. |
 
-Review nên có người chịu trách nhiệm rõ ràng: quản lý nghiệp vụ xác nhận quan hệ và nhu cầu, nhóm bảo mật kiểm soát kỹ thuật, nhóm riêng tư/pháp chế đánh giá căn cứ và nghĩa vụ áp dụng, kiểm toán/giám sát xác nhận bằng chứng độc lập. Chu kỳ rà soát theo rủi ro; các thay đổi quan hệ nhạy cảm cần được xử lý theo sự kiện thay vì chỉ chờ kỳ kiểm tra.
+Reviews need clear owners: business managers confirm relationships and need, security checks technical controls, privacy/legal assesses bases and obligations, and audit/oversight independently verifies evidence. Review cadence should follow risk; sensitive relationship changes require event-driven handling rather than waiting for scheduled audits.
 
-## 18. Các sai lầm thường gặp
+## 18. Common Mistakes
 
-| Khẳng định sai | Vì sao không đủ | Cách sửa |
+| False Claim | Why Insufficient | Fix |
 |---|---|---|
-| “Đã đăng nhập là có quyền đọc hồ sơ.” | Xác thực không xác minh đối tượng, mục đích hoặc quan hệ. | Policy theo actor–resource–action–context, default deny. |
-| “Giáo viên được xem tất cả trẻ trong trường.” | Vai trò không phản ánh phân công và mức nhạy cảm. | Kết hợp RBAC, ReBAC, ABAC và quyền cấp trường. |
-| “Có nhãn phụ huynh là được xem mọi thông tin.” | Quan hệ, thẩm quyền và hạn chế công bố có thể thay đổi. | Xác minh hiệu lực, scope và các quy định bảo vệ liên quan. |
-| “Chỉ cần ẩn nút tải dữ liệu.” | API vẫn có thể gọi trực tiếp. | Kiểm tra quyền ở server và export riêng. |
-| “Audit càng chi tiết càng tốt.” | Ghi nguyên nội dung hồ sơ có thể gây rò rỉ lần hai. | Log metadata tối thiểu, tách kho dữ liệu gốc. |
-| “Quản trị viên được bỏ qua mọi kiểm tra.” | Quyền vận hành khác quyền đọc hồ sơ nhạy cảm. | Tách nhiệm vụ, quyền có thời hạn, break-glass kiểm soát. |
-| “Đã mã hóa log nên ai cần cũng xem được.” | Mã hóa lưu/truyền không thay việc phân quyền và mục đích. | Phân quyền raw audit, audit truy vấn audit và export. |
-| “Bỏ quyền trên UI là đã thu hồi.” | Token/cached decision/link và bản offline có thể còn hợp lệ. | Thu hồi toàn bộ đường truy cập, kiểm thử end-to-end. |
-| “Audit log không phải dữ liệu cá nhân.” | Các ID và hành vi truy cập có thể liên kết về người/trẻ. | Bảo vệ và giới hạn vòng đời chính audit log. |
-| “Một lần audit policy đạt là đủ.” | Quyền thay đổi theo phân công, độ tuổi, quan hệ, mục đích. | Review theo sự kiện và định kỳ, theo dõi sai lệch. |
+| "Logged in means allowed to read records." | Authentication checks neither object, purpose, nor relation. | Actor–resource–action–context policies, default deny. |
+| "Teachers can view every child in the school." | Role ignores class assignment and sensitivity tier. | Combine RBAC, ReBAC, ABAC, and field-level controls. |
+| "Parent label grants access to all info." | Relationships, authority, and disclosure limits change. | Verify active status, scope, and safeguarding rules. |
+| "Just hide the download button." | APIs remain directly callable. | Enforce permissions server-side and govern exports separately. |
+| "More detailed audit logs are always better." | Logging verbatim records causes secondary exposure. | Log minimal metadata; isolate raw data stores. |
+| "Admins bypass all checks." | Operational rights differ from reading sensitive records. | Segregation of duties, time-bounded privileges, controlled break-glass. |
+| "Logs are encrypted so anyone needing them can read them." | Storage/transit encryption does not replace access and purpose controls. | Restrict raw audit access; audit audit queries and exports. |
+| "Removing permission in UI revokes access." | Tokens/cached decisions/links and offline copies may stay valid. | Revoke across all access paths; run end-to-end tests. |
+| "Audit logs are not personal data." | IDs and access trails link back to people/children. | Protect and lifecycle-manage audit logs themselves. |
+| "One passing policy audit suffices." | Permissions shift with assignments, age, relations, and purposes. | Event-driven and periodic reviews; monitor drift. |
 
-## 19. Tình huống vận dụng
+## 19. Applied Scenarios
 
-### Tình huống A — Giáo viên chuyển lớp
+### Scenario A — Teacher Switches Classes
 
-Một giáo viên từng phụ trách lớp A và có quyền xem danh sách học sinh. Sau khi chuyển sang lớp B, token vẫn còn hạn và API vẫn trả thông tin của lớp A.
+A teacher previously assigned to Class A had access to its student roster. After transferring to Class B, their token remains valid and the API still returns Class A details.
 
-**Phân tích:** Quyền phụ thuộc quan hệ phân công đã thay đổi. Role giáo viên không đủ. **Cách xử lý:** cập nhật và thu hồi quan hệ cũ, vô hiệu cache phân quyền, kiểm tra lại từng query/danh sách và ghi audit thời điểm thu hồi. Nếu thiết bị có dữ liệu offline, xử lý theo chính sách khi đồng bộ lại.
+**Analysis:** Access depends on the active assignment relationship, which changed. Teacher role alone is insufficient. **Remediation:** update and revoke old relationships, invalidate authorization caches, re-verify list/query filters, and log revocation timestamps. If offline data sits on devices, handle per policy on next sync.
 
-### Tình huống B — Người đại diện yêu cầu xem hồ sơ tham vấn
+### Scenario B — Representative Requests Counseling Records
 
-Một người có tài khoản “người giám hộ” yêu cầu toàn bộ ghi chú tham vấn tâm lý của trẻ. Hệ thống đã xác minh danh tính nhưng không kiểm tra phạm vi quyền tiết lộ.
+A "guardian" account requests all psychological counseling notes for a child. The system verified identity yet skipped checking disclosure scope.
 
-**Phân tích:** Xác thực người yêu cầu không đồng nghĩa mọi nội dung có thể công bố. **Cách xử lý:** chuyển qua quy trình kiểm tra thẩm quyền, điều kiện pháp lý và an toàn của trẻ, phân loại tài liệu, chỉ chia sẻ phần được phép, có audit và bảo vệ thông tin về các bên liên quan.
+**Analysis:** Authenticating the requester does not mean every record can be disclosed. **Remediation:** route through authority, statutory-condition, and child-safety verification; classify records; share only authorized portions; audit and protect third-party details.
 
-### Tình huống C — Nhân viên y tế khẩn cấp
+### Scenario C — Emergency Clinician Access
 
-Một nhân viên y tế chưa thuộc nhóm chăm sóc hiện tại cần xem thông tin dị ứng thiết yếu của trẻ để xử lý tình huống khẩn cấp.
+A clinician not currently on the care team needs essential allergy info during an urgent medical situation.
 
-**Phân tích:** Từ chối tuyệt đối có thể cản trở an toàn, nhưng cấp quyền thường trực lại quá rộng. **Cách xử lý:** luồng break-glass được xác thực, giới hạn vào thông tin thiết yếu, thời hạn ngắn, ghi mã lý do, tạo cảnh báo và review độc lập sau sự kiện theo chính sách.
+**Analysis:** Absolute denial could impair safety, yet standing broad access is excessive. **Remediation:** authenticated break-glass flow, limited to essential safety info, short TTL, coded reason, alerting, and independent post-event review per policy.
 
-### Tình huống D — Dashboard audit lộ thông tin
+### Scenario D — Audit Dashboard Exposes Info
 
-Nhóm quản trị đưa vào dashboard tên trẻ, tên hồ sơ sức khỏe, người đã xem và lý do tự do. Dashboard mở cho tất cả quản lý chi nhánh.
+An admin team adds child names, health record titles, viewer names, and free-text reasons to a dashboard open to all branch managers.
 
-**Phân tích:** Audit đang trở thành bản tóm tắt dữ liệu nhạy cảm và mở rộng chia sẻ không cần thiết. **Cách xử lý:** chuyển sang mã tham chiếu, lý do dạng mã, thống kê tổng hợp ở dashboard; raw audit chỉ cho nhóm được giao điều tra, có audit truy vấn và thời hạn lưu riêng.
+**Analysis:** Audits became a summary of sensitive data with unnecessary broad sharing. **Remediation:** use reference codes, coded reasons, and aggregated stats on dashboards; restrict raw audits to assigned investigators with query auditing and dedicated retention.
 
-### Tình huống E — API báo cáo của đối tác
+### Scenario E — Partner Reporting API
 
-Một nhà cung cấp phân tích cần thống kê số lượt tham gia hoạt động theo nhóm tuổi, nhưng API hiện gửi đầy đủ tên, mã trẻ, lịch trình và ghi chú chuyên môn.
+An analytics vendor needs activity participation counts by age bracket, yet the API currently sends full names, child IDs, schedules, and specialist notes.
 
-**Phân tích:** Mục đích thống kê không chứng minh cần hồ sơ cấp cá nhân. **Cách xử lý:** cung cấp số liệu tổng hợp có kiểm tra nhóm nhỏ, giới hạn trường, người nhận và hạn lưu, đánh giá rủi ro tái nhận dạng; ghi nhận việc xuất và điều kiện chia sẻ.
+**Analysis:** Statistical goals do not justify record-level profiles. **Remediation:** supply aggregated figures checked for small groups, restrict fields, recipients, and retention, evaluate re-identification risk, and log exports and sharing terms.
 
-## 20. Checklist trước khi đưa vào sử dụng
+## 20. Pre-Production Checklist
 
-- [ ] Tài nguyên và trường dữ liệu đã được phân loại theo độ nhạy, mục đích và tác hại nếu bị lộ.
-- [ ] Danh sách actor, role, relation, action, tenant, purpose và context được định nghĩa rõ.
-- [ ] Tất cả API, query, list, search, export và async job thực thi **default deny** cùng kiểm tra cấp đối tượng/trường.
-- [ ] Quan hệ người đại diện, nhóm chăm sóc và phân công có nguồn xác minh, hiệu lực, thu hồi và ngoại lệ an toàn được quản trị.
-- [ ] Quyền read, export, share, delete, change-policy và audit-access được tách rõ.
-- [ ] Có MFA/step-up và quyền đặc quyền theo thời hạn, mức rủi ro của thao tác.
-- [ ] Break-glass có lý do, scope tối thiểu, TTL, audit, cảnh báo và review độc lập.
-- [ ] Audit event có schema đã kiểm soát; không chứa nội dung hồ sơ, mật khẩu, token, request body hoặc thông tin nhạy cảm nguyên văn.
-- [ ] Kho audit có tính toàn vẹn, hạn lưu, phân quyền, ghi log người xem/export và khả năng xử lý khi collector lỗi.
-- [ ] Giám sát lạm dụng dựa trên metadata cần thiết, có review của người có trách nhiệm.
-- [ ] Các luồng chia sẻ cho service/đối tác được tối thiểu hóa và gắn với mục đích, retention, điều kiện pháp lý thích hợp.
-- [ ] Có quy trình xem xét quyền của trẻ, người đại diện và các bên liên quan theo hoàn cảnh thực tế và quy định áp dụng.
-- [ ] Đã kiểm thử truy cập chéo trẻ, chéo tenant, quyền hết hạn, export, cache/offline, async và không có payload nhạy cảm trong audit.
-- [ ] Có người sở hữu policy, quy trình review định kỳ, cảnh báo thay đổi quyền và hồ sơ giải trình phù hợp.
+- [ ] Resources and fields classified by sensitivity, purpose, and impact of exposure.
+- [ ] Actors, roles, relations, actions, tenants, purposes, and contexts explicitly defined.
+- [ ] All APIs, queries, lists, searches, exports, and async jobs enforce **default deny** with object/field checks.
+- [ ] Representative, care-team, and assignment relations have verified provenance, validity windows, revocation, and safety exceptions.
+- [ ] Read, export, share, delete, policy-change, and audit-access permissions cleanly separated.
+- [ ] MFA/step-up and time-bounded privileges aligned with action risk.
+- [ ] Break-glass enforces reason codes, minimal scope, TTL, auditing, alerts, and independent review.
+- [ ] Audit events follow controlled schemas; no record contents, passwords, tokens, request bodies, or verbatim sensitive details.
+- [ ] Audit store maintains integrity, retention limits, access control, viewer/export logging, and collector-failure handling.
+- [ ] Abuse monitoring relies on necessary metadata with accountable human review.
+- [ ] Service/partner sharing flows minimized and tied to purpose, retention, and appropriate legal conditions.
+- [ ] Workflows assess rights of children, representatives, and involved parties per real context and applicable rules.
+- [ ] Tested cross-child, cross-tenant, expired-authority, export, cache/offline, async, and zero-sensitive-payload auditing.
+- [ ] Policy owners, periodic review workflows, permission-change alerts, and accountability records established.
 
-## 21. Ghi nhớ cốt lõi
+## 21. Core Takeaways
 
-**Bảo vệ dữ liệu trẻ em và dữ liệu nhạy cảm cần kiểm soát cả quyền làm việc với dữ liệu lẫn quyền kiểm tra lịch sử sử dụng dữ liệu.** Chỉ đăng nhập hợp lệ là chưa đủ; phải xác minh **đúng người – đúng quan hệ – đúng tài nguyên – đúng hành động – đúng mục đích – đúng thời điểm**. Mỗi lần truy cập quan trọng cần có bằng chứng phù hợp, nhưng log phải được tối thiểu hóa và bảo vệ như một nguồn dữ liệu nhạy cảm.
+**Protecting children's and sensitive data requires governing both access to the data and access to its usage history.** Valid login is never enough; verify **the right person – right relationship – right resource – right action – right purpose – right time**. Every significant access needs appropriate evidence, yet logs themselves must be minimized and protected like sensitive data.
 
-Khi thiết kế quyền và audit, hãy tự hỏi: **“Nếu người này đổi nhiệm vụ, nếu quan hệ đại diện hết hiệu lực, hoặc nếu một bản log bị xuất nhầm, hệ thống có còn bảo vệ được trẻ hay không?”** Câu trả lời phải thể hiện được trong chính sách, mã kiểm tra quyền, vận hành và kiểm thử thực tế.
+When designing authorization and auditing, ask: **"If this person changes duties, if representative authority expires, or if a log is accidentally exported, does the system still protect the child?"** The answer must hold across policies, authorization code, operations, and real-world tests.
 
-### Tài liệu định hướng tìm hiểu thêm
+### Further Reading Guidance
 
-- **NIST SP 800-53 — Access Control (AC) và Audit and Accountability (AU):** các họ kiểm soát hữu ích cho phân quyền, ghi nhận và giám sát sự kiện.
-- **OWASP Application Security Verification Standard (ASVS):** cách kiểm tra xác thực, quản lý phiên, phân quyền và nhật ký bảo mật trong ứng dụng.
-- **OWASP API Security Top 10:** những rủi ro như kiểm soát quyền cấp đối tượng không đầy đủ, xác thực không phù hợp và lộ dữ liệu qua API.
-- **NIST Privacy Framework:** quản trị quyền riêng tư theo mục đích xử lý, rủi ro và trách nhiệm giải trình.
+- **NIST SP 800-53 — Access Control (AC) and Audit and Accountability (AU):** control families useful for authorization, logging, and event monitoring.
+- **OWASP Application Security Verification Standard (ASVS):** verifying authentication, session management, authorization, and security logging in applications.
+- **OWASP API Security Top 10:** risks such as broken object-level authorization, broken authentication, and excessive API data exposure.
+- **NIST Privacy Framework:** managing privacy by processing purpose, risk, and accountability.
 
-Các hướng dẫn kỹ thuật là nguồn tham khảo phương pháp. Quyền của trẻ em, người đại diện và trách nhiệm bảo vệ dữ liệu cần được đối chiếu với **quy định pháp luật áp dụng, đánh giá tác động quyền riêng tư khi cần và quy trình chuyên môn của tổ chức**.
+Technical guides provide methodological reference. Children's rights, representative authority, and data protection duties must be aligned with **applicable law, privacy impact assessments when required, and organizational specialist procedures**.

@@ -1,44 +1,44 @@
 # Credential broker integration
 
-## 1. Credential broker giải quyết vấn đề gì trong PAM?
+## 1. What problem does a credential broker solve in PAM?
 
-Một ứng dụng cần truy cập cơ sở dữ liệu, pipeline cần triển khai lên hạ tầng, hoặc công cụ vận hành cần mở phiên quản trị. Nếu mỗi bên tự giữ một tài khoản đặc quyền lâu dài, tổ chức phải giải quyết đồng thời nhiều vấn đề: secret bị sao chép, quyền tồn tại ngoài thời gian cần thiết, khó xác định người dùng thực tế và khó thu hồi khi xảy ra sự cố.
+An application needs to access a database, a pipeline needs to deploy to infrastructure, or an operations tool needs to open an administrative session. If each party holds its own long-lived privileged account, the organization faces multiple simultaneous problems: copied secrets, privileges persisting longer than needed, difficulty identifying actual users, and difficulty revoking access during incidents.
 
-**Credential broker** là thành phần trung gian tiếp nhận yêu cầu truy cập, kiểm tra danh tính và chính sách, rồi phối hợp với hệ thống quản lý bí mật hoặc hệ thống đích để cung cấp cách truy cập phù hợp. Trong PAM, broker phải gắn việc sử dụng credential với một chủ thể, một mục đích, một phạm vi quyền và một vòng đời có thể theo dõi.
+A **credential broker** is an intermediary component that accepts access requests, verifies identity and policy, and coordinates with a secrets management system or target system to provide appropriate access. In PAM, a broker must bind credential usage to a principal, a purpose, a privilege scope, and a traceable lifecycle.
 
-Ví dụ: pipeline `payment-migration` cần cập nhật schema `payment_app` trong hai phút. Thay vì đọc mật khẩu DBA dùng chung từ biến môi trường, pipeline chứng minh danh tính workload và yêu cầu hồ sơ quyền `payment-schema-migrator`. Broker chỉ cấp tài khoản hoặc phiên có quyền phù hợp với schema này, trong thời gian chính sách cho phép.
+For example, the `payment-migration` pipeline needs to update the `payment_app` schema for two minutes. Instead of reading a shared DBA password from an environment variable, the pipeline proves its workload identity and requests the `payment-schema-migrator` access profile. The broker issues an account or session scoped only to that schema, for the duration permitted by policy.
 
-Broker không tự làm cho một quyền rộng trở thành an toàn. Nếu role ở cơ sở dữ liệu vẫn là toàn quyền quản trị, việc cấp role đó qua API vẫn giữ nguyên mức độ rủi ro. Cần kết hợp kiểm kê tài khoản, least privilege, JIT, giới hạn thao tác khi hệ thống đích hỗ trợ, giám sát và bằng chứng kiểm toán.
+A broker does not automatically make broad privileges safe. If the database role still has full administrative rights, issuing that role via an API retains the same level of risk. It must be combined with account inventory, least privilege, JIT, operation scoping where the target supports it, monitoring, and audit evidence.
 
-### 1.1. Phân biệt các thành phần
+### 1.1. Distinguishing components
 
-| Thành phần | Trách nhiệm chính | Điều không nên mặc định |
+| Component | Primary responsibility | What not to assume |
 | --- | --- | --- |
-| Vault hoặc secret store | Lưu, bảo vệ và cung cấp secret theo cơ chế được cấu hình | Đọc secret từ vault không đồng nghĩa đã có phê duyệt nghiệp vụ hoặc quyền ngắn hạn |
-| Credential broker | Kiểm tra yêu cầu, ánh xạ danh tính sang hồ sơ quyền, điều phối việc cấp và thu hồi | Không phải broker nào cũng sinh tài khoản động hoặc chặn được phiên đã mở |
-| Hệ thống đích | Thực thi quyền thật trên tài khoản, token hoặc phiên | Broker ghi nhận hết hạn chưa đủ chứng minh quyền ở đích đã bị vô hiệu hóa |
-| Session proxy | Trung chuyển kết nối, có thể giữ credential ngoài ứng dụng và kiểm soát phiên | Proxy vẫn cần chính sách, quản lý credential và xác minh danh tính |
-| Approval hoặc workflow service | Ghi nhận quyết định phê duyệt theo người, công việc và phạm vi | Một mã ticket do client gửi lên chưa phải bằng chứng được phê duyệt |
+| Vault or secret store | Stores, protects, and dispenses secrets per configured mechanisms | Reading a secret from a vault does not equate to business approval or short-lived privilege |
+| Credential broker | Validates requests, maps identities to access profiles, orchestrates issuance and revocation | Not every broker creates dynamic accounts or terminates already-open sessions |
+| Target system | Enforces real permissions on accounts, tokens, or sessions | The broker marking expiration does not prove target permissions are disabled |
+| Session proxy | Mediates connections, can keep credentials out of apps and control sessions | The proxy still needs policies, credential management, and identity verification |
+| Approval or workflow service | Records approval decisions by person, task, and scope | A ticket ID submitted by a client is not proof of approval |
 
-Các trách nhiệm này có thể nằm trong một sản phẩm hoặc nhiều dịch vụ. Khi tích hợp, hãy xác định ai chịu trách nhiệm cho từng bước thay vì dựa vào tên gọi sản phẩm.
+These responsibilities may reside in one product or multiple services. When integrating, determine who owns each step rather than relying on product names.
 
-## 2. Chọn mô hình cung cấp quyền truy cập
+## 2. Choosing an access provisioning model
 
-Broker có thể tích hợp theo nhiều cách. Lựa chọn phụ thuộc vào khả năng của hệ thống đích và mức độ ứng dụng có thể thay đổi.
+A broker can integrate in several ways. The choice depends on target system capabilities and how much the application can change.
 
-| Mô hình | Cách hoạt động | Lợi ích | Điểm cần kiểm soát |
+| Model | How it works | Benefits | Controls needed |
 | --- | --- | --- | --- |
-| Cấp credential động | Tạo tài khoản, token hoặc credential riêng cho yêu cầu | Dễ gắn quyền với workload và vòng đời cụ thể | Tạo, hết hạn, thu hồi và dọn tài khoản ở hệ thống đích phải hoạt động thật |
-| Phân phối credential tĩnh có quản lý | Broker lấy một credential hiện có từ vault để cung cấp cho client được phép | Phù hợp với hệ thống cũ chưa hỗ trợ danh tính tạm thời | Secret vẫn có thể bị sao chép; thời hạn phân phối không tự làm secret hết hiệu lực |
-| Truy cập qua proxy | Client kết nối tới proxy; proxy dùng credential để kết nối đích | Giảm việc ứng dụng trực tiếp giữ credential đích | Cần kiểm soát đường kết nối, quyền proxy và cơ chế kết thúc phiên |
+| Dynamic credential issuance | Creates a dedicated account, token, or credential for the request | Easy to bind permissions to specific workloads and lifecycles | Creation, expiration, revocation, and cleanup on target must genuinely work |
+| Managed static credential distribution | Broker fetches an existing credential from vault to provide to authorized clients | Fits legacy systems lacking ephemeral identity support | Secrets can still be copied; distribution duration does not expire the secret itself |
+| Proxied access | Client connects to proxy; proxy uses credential to connect to target | Reduces direct holding of target credentials by applications | Must control connection paths, proxy permissions, and session termination mechanisms |
 
-Với credential tĩnh dùng chung, không nên hứa rằng thu hồi một lease sẽ chỉ chặn đúng một client. Nếu các client cùng biết một mật khẩu, muốn vô hiệu hóa bản sao mật khẩu thường cần đổi mật khẩu ở đích và xử lý các bên phụ thuộc. Với credential động riêng, tác động có thể được khoanh vùng tốt hơn, nhưng vẫn phải kiểm tra khả năng vô hiệu hóa tài khoản và phiên.
+With shared static credentials, do not promise that revoking one lease will block only one client. If multiple clients know the same password, invalidating copies usually requires changing the password at the target and handling dependent consumers. With dedicated dynamic credentials, impact is better isolated, yet account and session disabling capabilities must still be verified.
 
-Với truy cập qua proxy, cần ngăn đường đi vòng nếu mục tiêu là buộc mọi truy cập đặc quyền đi qua proxy. Chỉ đưa proxy vào sơ đồ mà vẫn cho phép cùng tài khoản đăng nhập trực tiếp sẽ tạo khoảng trống kiểm soát.
+With proxied access, prevent bypass paths if the goal is forcing all privileged access through the proxy. Putting a proxy on a diagram while still allowing the same account to log in directly leaves a control gap.
 
-## 3. Kiến trúc và các ranh giới tin cậy
+## 3. Architecture and trust boundaries
 
-Một thiết kế cơ bản gồm workload, broker, bộ quyết định chính sách, vault hoặc bộ cấp credential, hệ thống đích và nơi lưu audit.
+A baseline design consists of workload, broker, policy decision point, vault or credential issuer, target system, and audit store.
 
 ```mermaid
 sequenceDiagram
@@ -46,66 +46,66 @@ sequenceDiagram
     participant B as Credential broker
     participant P as Policy / Approval
     participant V as Vault / Credential issuer
-    participant T as Hệ thống đích
+    participant T as Target system
     participant A as Audit
-    W->>B: Chứng minh danh tính + yêu cầu hồ sơ quyền
-    B->>B: Xác minh danh tính, audience, thời hạn
-    B->>P: Kiểm tra chủ thể, tài nguyên, tác vụ, thời gian
-    P-->>B: Cho phép hoặc từ chối + giới hạn
-    alt Được phép
-        B->>V: Yêu cầu cấp theo phạm vi đã duyệt
-        V->>T: Tạo / cấu hình credential nếu cần
-        T-->>V: Kết quả ở đích
-        V-->>B: Credential hoặc thông tin phiên + vòng đời
-        B->>A: Sự kiện cấp quyền, không chứa secret
-        B-->>W: Kênh truy cập + lease / hạn sử dụng
-        W->>T: Sử dụng theo mô hình đã chọn
-        W->>B: Trả lease khi kết thúc
-        B->>V: Thu hồi theo khả năng tích hợp
-        V->>T: Vô hiệu hóa quyền / credential
-        B->>A: Kết quả thu hồi đã xác minh hoặc đang chờ
-    else Bị từ chối
-        B->>A: Lý do từ chối đã chuẩn hóa
-        B-->>W: Không cấp credential
+    W->>B: Prove identity + request access profile
+    B->>B: Verify identity, audience, validity
+    B->>P: Check principal, resource, action, duration
+    P-->>B: Allow or deny + constraints
+    alt Allowed
+        B->>V: Request issuance within approved scope
+        V->>T: Create / configure credential if needed
+        T-->>V: Target outcome
+        V-->>B: Credential or session info + lifecycle
+        B->>A: Grant event, without secrets
+        B-->>W: Access channel + lease / expiry
+        W->>T: Use per chosen model
+        W->>B: Return lease upon completion
+        B->>V: Revoke per integration capability
+        V->>T: Disable privilege / credential
+        B->>A: Verified or pending revocation outcome
+    else Denied
+        B->>A: Standardized denial reason
+        B-->>W: No credential issued
     end
 ```
 
-Sơ đồ dùng mô hình cấp credential trực tiếp để minh họa. Với proxy, workload kết nối qua proxy thay vì tự nhận credential đích; các bước xác thực, quyết định chính sách và quản lý vòng đời vẫn cần được làm rõ.
+The diagram uses direct credential issuance for illustration. With a proxy, the workload connects through the proxy instead of receiving target credentials itself; authentication, policy decisions, and lifecycle management steps still must be defined clearly.
 
-### 3.1. Danh tính của workload
+### 3.1. Workload identity
 
-Broker phải xác minh bằng chứng từ cơ chế danh tính đáng tin cậy, chẳng hạn chứng thư workload hoặc token được ký bởi hệ thống danh tính đã đăng ký. Các kiểm tra cụ thể phụ thuộc cơ chế, nhưng thường phải xác định được bên phát hành, chủ thể, bên nhận dự kiến và thời hạn sử dụng.
+The broker must verify evidence from a trusted identity mechanism, such as workload certificates or tokens signed by a registered identity provider. Exact checks depend on the mechanism, but usually must validate issuer, subject, intended audience, and validity window.
 
-Không coi những dữ liệu sau là bằng chứng danh tính độc lập:
+Do not treat the following data as independent proof of identity:
 
-- Header `X-Workload-Name` do ứng dụng tự đặt.
-- Tên repository hoặc tên pipeline nằm trong phần thân yêu cầu.
-- Địa chỉ IP nội bộ mà không có cơ chế xác thực bổ sung phù hợp.
-- Mã ticket chưa được xác minh với nguồn phê duyệt.
+- Self-set `X-Workload-Name` headers from the application.
+- Repository names or pipeline names inside the request body.
+- Internal IP addresses without appropriate supplementary authentication.
+- Unverified ticket IDs unchecked against the approval source.
 
-Các thuộc tính do client gửi có thể giúp mô tả yêu cầu, nhưng không được thay thế danh tính đã xác minh. Với pipeline, cần phân biệt môi trường được tin cậy với job chạy từ mã hoặc nhánh không được phép nhận quyền production.
+Client-sent attributes can help describe a request, but must never replace verified identity. For pipelines, distinguish trusted environments from jobs running off unauthorized code or branches ineligible for production rights.
 
-### 3.2. Danh tính của broker
+### 3.2. Broker identity
 
-Client cũng phải xác minh broker qua kênh bảo mật phù hợp, bao gồm xác minh chứng thư và tên dịch vụ khi dùng TLS. Nếu ứng dụng chấp nhận broker giả, bằng chứng workload hoặc credential trả về có thể bị đánh cắp hay thay thế.
+Clients must also verify the broker over a suitably secured channel, including certificate and service-name verification when using TLS. If an application accepts an imposter broker, workload proofs or returned credentials can be stolen or swapped.
 
-Danh tính kỹ thuật của broker hoặc connector ở đích cũng phải có phạm vi tối thiểu. Nếu nhiệm vụ chỉ là cấp role cho một schema, không mặc định cấp quyền quản trị toàn hệ thống. Tách quyền cấp credential, quyền đọc secret, quyền thay chính sách và quyền đọc audit khi cần để giảm tác động của một thành phần bị xâm nhập.
+The technical identity of the broker or connector on the target must also have minimal scope. If its job is only granting roles for one schema, do not default to system-wide administrative rights. Separate credential issuance, secret reading, policy modification, and audit reading permissions where needed to limit the impact of a single compromised component.
 
-### 3.3. Tránh biến broker thành đại diện có quyền bị lợi dụng
+### 3.3. Avoiding turning the broker into a confused deputy
 
-Broker thường có quyền cao hơn workload. Rủi ro xuất hiện khi workload có thể khiến broker dùng quyền đó để lấy bất kỳ secret nào hoặc cấp quyền cho tài nguyên ngoài phạm vi được phép.
+A broker typically holds higher privileges than workloads. Risk arises when a workload can induce the broker to use those privileges to fetch arbitrary secrets or grant access to out-of-scope resources.
 
-Vì vậy, client nên yêu cầu một hồ sơ quyền đã được đăng ký, không được tùy ý truyền đường dẫn vault, câu lệnh tạo user, chuỗi SQL cấp quyền hoặc địa chỉ đích bất kỳ. Broker ánh xạ hồ sơ quyền sang cấu hình nội bộ và kiểm tra nó đối với danh tính đã xác minh.
+Therefore, clients should request a pre-registered access profile rather than passing arbitrary vault paths, user-creation statements, SQL grant strings, or arbitrary target addresses. The broker maps the access profile to internal configuration and validates it against the verified identity.
 
-Ví dụ, workload `payment-migration` có thể yêu cầu `payment-schema-migrator`, nhưng không thể đổi trường `database` thành một cơ sở dữ liệu khác rồi nhận cùng quyền. Mỗi tổ hợp workload, môi trường, tài nguyên và hồ sơ quyền cần được đánh giá rõ ràng.
+For example, workload `payment-migration` may request `payment-schema-migrator`, but cannot alter a `database` field to another database and receive the same access. Every combination of workload, environment, resource, and access profile must be explicitly evaluated.
 
-## 4. Thiết kế hợp đồng tích hợp
+## 4. Designing the integration contract
 
-Hợp đồng phải cho client biết nó đang yêu cầu điều gì, nhận được quyền gì, quyền còn hiệu lực đến khi nào và phải xử lý lỗi ra sao. Không để client suy đoán từ tên trường hoặc từ mã HTTP thành công.
+The contract must tell the client what it is requesting, what permissions it received, until when they remain valid, and how to handle errors. Never leave the client guessing from field names or HTTP success codes.
 
-### 4.1. Yêu cầu cấp quyền
+### 4.1. Access grant request
 
-Ví dụ dưới đây là hợp đồng minh họa, không phải API của một sản phẩm cụ thể. Bằng chứng xác thực được truyền theo cơ chế đã chọn, không nằm trong JSON nghiệp vụ và không được ghi vào log.
+The example below is an illustrative contract, not a specific product API. Authentication proof travels via the chosen mechanism, outside the business JSON, and is never logged.
 
 ```json
 {
@@ -118,20 +118,20 @@ Ví dụ dưới đây là hợp đồng minh họa, không phải API của m�
 }
 ```
 
-Ý nghĩa của các trường:
+Field meanings:
 
-- `resourceRef`: định danh logic được ánh xạ sang đích đã đăng ký, không phải chuỗi kết nối tùy ý.
-- `accessProfile`: phạm vi quyền có sẵn; broker kiểm tra workload có được yêu cầu hồ sơ này hay không.
-- `requestedTtlSeconds`: mong muốn của client, chịu giới hạn chính sách và khả năng hệ thống đích.
-- `purpose`: ngữ cảnh phục vụ vận hành; không tự tạo ra quyền.
-- `changeRef`: tham chiếu để broker xác minh quyết định phê duyệt khi chính sách yêu cầu.
-- `requestId`: hỗ trợ liên kết và xử lý yêu cầu lặp; phải được ràng buộc với chủ thể và nội dung yêu cầu.
+- `resourceRef`: logical identifier mapped to a registered target, not an arbitrary connection string.
+- `accessProfile`: pre-defined privilege scope; the broker checks whether the workload may request this profile.
+- `requestedTtlSeconds`: client preference, subject to policy limits and target system capabilities.
+- `purpose`: operational context; does not grant privileges on its own.
+- `changeRef`: reference for the broker to verify approval decisions when policy requires it.
+- `requestId`: aids correlation and duplicate request handling; must be bound to the principal and request contents.
 
-Broker không nên âm thầm thay một hồ sơ bị từ chối bằng hồ sơ có quyền rộng hơn. Nếu phải chuẩn hóa TTL hoặc chọn một phương thức cấp khác trong phạm vi được phép, phản hồi cần thể hiện kết quả thực tế.
+The broker must not silently substitute a denied profile with a broader profile. If it must normalize TTL or select another permitted delivery mode, the response must reflect the actual outcome.
 
-### 4.2. Phản hồi và thông tin vòng đời
+### 4.2. Response and lifecycle metadata
 
-Metadata phản hồi có thể gồm:
+Response metadata might include:
 
 ```json
 {
@@ -147,22 +147,22 @@ Metadata phản hồi có thể gồm:
 }
 ```
 
-Phần secret hoặc thông tin thiết lập phiên phải được chuyển qua kênh phân phối đã định nghĩa; không đưa vào metadata audit, URL, telemetry hay thông báo lỗi. Ví dụ chỉ thể hiện metadata, không phải toàn bộ phản hồi sử dụng credential.
+Secret material or session-setup details must travel over the defined delivery channel; never put them into audit metadata, URLs, telemetry, or error messages. The example shows metadata only, not the complete credential-delivery response.
 
-Hợp đồng cần phân biệt ít nhất ba mốc:
+The contract must distinguish at least three milestones:
 
-1. **Thời hạn của bằng chứng danh tính workload**: dùng để xác thực yêu cầu tới broker.
-2. **Thời hạn lease do broker quản lý**: dùng để theo dõi và điều phối vòng đời cấp quyền.
-3. **Hiệu lực credential hoặc quyền ở hệ thống đích**: quyết định khả năng truy cập thật.
+1. **Lifetime of workload identity evidence:** used to authenticate requests to the broker.
+2. **Broker-managed lease duration:** used to track and coordinate the grant lifecycle.
+3. **Credential or privilege validity at the target system:** determines actual access capability.
 
-Ba mốc này không nhất thiết bằng nhau. Broker đánh dấu lease hết hạn không thể tự làm một mật khẩu tĩnh hết hiệu lực. Token hoặc credential mới hết hạn cũng có thể không chấm dứt phiên đã được xác thực trước đó; phải kiểm tra cơ chế phiên của đích.
+These three durations are not necessarily equal. The broker marking a lease expired cannot by itself expire a static password. An expiring new token or credential may also fail to end an already-authenticated session; check the target's session mechanics.
 
-`leaseId` là định danh điều khiển vòng đời, không nên mặc định là secret cho phép mọi người thu hồi hoặc gia hạn. Mọi thao tác trên lease vẫn phải kiểm tra danh tính và quyền đối với lease đó. Các giao diện tự thiết kế không nên dùng lease ID như một bearer credential.
+`leaseId` is a lifecycle control identifier and should not implicitly act as a secret allowing anyone to revoke or renew. Every lease operation must still verify identity and permissions against that lease. Custom interfaces should not treat a lease ID like a bearer credential.
 
-### 4.3. Chính sách minh họa
+### 4.3. Illustrative policy
 
 ```yaml
-# Cấu hình khái niệm, không phải schema của một sản phẩm.
+# Conceptual configuration, not a product schema.
 binding:
   verifiedWorkload: payment-migration
   environment: production
@@ -176,106 +176,106 @@ binding:
   onDependencyUnavailable: DENY_NEW_GRANTS
 ```
 
-Role thực tế tại cơ sở dữ liệu phải được cấu hình riêng và kiểm chứng. Một tên role có chữ `migrator` không bảo đảm nó chỉ có quyền trong schema cần thiết. Hồ sơ cũng cần ghi rõ chủ sở hữu, người phê duyệt, điều kiện sử dụng và cách thu hồi.
+The actual role in the database must be configured and verified separately. A role named with `migrator` does not guarantee it has rights solely inside the required schema. The profile must also record owner, approvers, usage conditions, and revocation procedure.
 
-## 5. Tích hợp vào vòng đời ứng dụng hoặc job
+## 5. Integrating into application or job lifecycles
 
-Ứng dụng nên xin quyền gần thời điểm sử dụng, giữ credential trong thời gian ngắn và trả lease sau khi hoàn tất. Không xin từ lúc build image rồi nhúng vào artifact để dùng khi deploy.
+Applications should request access near the time of use, retain credentials briefly, and return leases upon completion. Do not request them at image build time and bake them into artifacts for deployment use.
 
-### 5.1. Luồng thực thi
+### 5.1. Execution flow
 
 ```text
-1. Lấy bằng chứng danh tính workload từ cơ chế bootstrap đã đăng ký.
-2. Gửi yêu cầu hồ sơ quyền tới broker qua kênh đã xác minh.
-3. Kiểm tra kết quả cấp: đích, hồ sơ quyền, cách phân phối, thời hạn thực tế.
-4. Mở kết nối hoặc phiên bằng quyền vừa được cấp.
-5. Thực hiện đúng công việc đã được cho phép.
-6. Đóng kết nối / phiên theo cơ chế ứng dụng.
-7. Yêu cầu trả lease trong khối dọn dẹp.
-8. Nếu trả lease thất bại, gửi sự kiện không chứa secret để cơ chế đối soát xử lý.
+1. Obtain workload identity proof from registered bootstrap mechanism.
+2. Send access profile request to broker over verified channel.
+3. Validate grant response: target, profile, delivery mode, actual duration.
+4. Open connection or session using newly granted privilege.
+5. Perform only authorized work.
+6. Close connection / session per application mechanism.
+7. Request lease return in cleanup block.
+8. If lease return fails, emit secret-free event for reconciliation handling.
 ```
 
-Khối dọn dẹp của ứng dụng chỉ là một lớp bảo vệ. Process có thể bị kill hoặc máy có thể mất mạng trước bước 7, nên broker cần cơ chế hết hạn và đối soát độc lập với việc client chủ động trả lease.
+The application's cleanup block is only one layer of defense. Processes can be killed or machines can lose connectivity before step 7, so the broker needs expiration and reconciliation mechanisms independent of active client lease returns.
 
-### 5.2. Không chuyển secret sang nơi tồn tại lâu hơn
+### 5.2. Do not copy secrets into longer-lived locations
 
-Client không nên đưa credential vào command line, log build, file cấu hình được commit, image, artifact, crash report hoặc trace. Nếu tích hợp đòi hỏi file tạm, cần giới hạn quyền đọc, vị trí lưu, thời gian tồn tại và cách dọn dẹp theo môi trường. Dùng bộ nhớ cũng không đồng nghĩa loại bỏ mọi khả năng rò rỉ; debug dump và thư viện telemetry vẫn phải được kiểm soát.
+Clients must not place credentials into command lines, build logs, committed config files, images, artifacts, crash reports, or traces. If integration demands temp files, restrict read permissions, storage paths, retention, and environment-appropriate cleanup. Using memory also does not eliminate all leak vectors; debug dumps and telemetry libraries must still be controlled.
 
-Biến môi trường có thể thuận tiện với một số công cụ cũ nhưng không phải nơi phân phối mặc định cho mọi workload. Cần đánh giá khả năng lộ qua công cụ debug, tiến trình con, cấu hình orchestrator và báo cáo lỗi. Chọn cơ chế tích hợp dựa trên hành vi thật của ứng dụng nhận secret.
+Environment variables may suit some legacy tools yet should not be the default delivery location for all workloads. Evaluate exposure via debug tools, child processes, orchestrator configs, and error reports. Choose integration mechanisms based on the real behavior of the secret-receiving application.
 
-### 5.3. Connection pool và credential ngắn hạn
+### 5.3. Connection pools and short-lived credentials
 
-Connection pool tạo ra hai tình huống khác nhau:
+Connection pools create two distinct situations:
 
-- Kết nối mới có thể không mở được sau khi credential hết hiệu lực.
-- Kết nối cũ có thể tiếp tục tồn tại nếu hệ thống đích không tái xác thực hoặc không kết thúc phiên khi credential bị thu hồi.
+- New connections may fail to open after credential validity ends.
+- Old connections may keep persisting if the target system does not re-authenticate or terminate sessions upon credential revocation.
 
-Ứng dụng cần biết khi nào phải ngừng tạo kết nối mới, khi nào thay credential và khi nào làm cạn hoặc đóng pool cũ. Không tái sử dụng một pool lâu dài với credential đã đổi mà chưa biết driver xử lý ra sao.
+Applications must know when to stop opening new connections, when to swap credentials, and when to drain or close old pools. Do not reuse a long-lived pool with changed credentials without knowing how the driver behaves.
 
-Với job ngắn như migration, việc cấp một lần và đóng toàn bộ kết nối sau job thường dễ kiểm soát hơn cơ chế gia hạn kéo dài. Với dịch vụ chạy liên tục, cần thiết kế chuyển giao credential, xử lý kết nối đang chạy và khả năng quay lại trạng thái ổn định khi thay credential thất bại.
+For short jobs like migrations, issuing once and closing all connections afterward is typically easier to govern than prolonged renewals. For continuous services, design credential handoff, in-flight connection handling, and safe fallback to steady state if credential replacement fails.
 
-## 6. Lease, gia hạn, thu hồi và xoay vòng
+## 6. Leases, renewal, revocation, and rotation
 
-### 6.1. Gia hạn là quyết định cấp quyền mới về mặt chính sách
+### 6.1. Renewal is a new policy authorization decision
 
-Gia hạn không nên là cách giữ một quyền tồn tại vô thời hạn. Broker cần xác minh lại danh tính hoặc phiên xác thực theo thiết kế, kiểm tra quyền còn được phép và áp dụng giới hạn thời gian tích lũy khi phù hợp.
+Renewal must not be a way to keep a privilege alive indefinitely. The broker must re-verify identity or authenticated session per design, verify the privilege remains allowed, and enforce cumulative duration caps when appropriate.
 
-Nếu yêu cầu ban đầu được phê duyệt cho một cửa sổ bảo trì, gia hạn không được tự kéo quyền vượt cửa sổ đó. Client phải xử lý trường hợp gia hạn bị từ chối bằng cách ngừng bắt đầu công việc mới và kết thúc có kiểm soát, thay vì xin một tài khoản dự phòng rộng quyền hơn.
+If the original request was approved for a maintenance window, renewal must not extend privileges past that window. Clients must handle denied renewals by ceasing new work and exiting cleanly, rather than requesting a broader backup account.
 
-### 6.2. Thu hồi phải được theo dõi đến hệ thống đích
+### 6.2. Revocation must be tracked through to the target system
 
-Một luồng thu hồi có thể gồm các trạng thái:
+A revocation flow may include these states:
 
 ```text
 ACTIVE → REVOCATION_REQUESTED → TARGET_CONFIRMED → CLOSED
                               ↘ RETRY_PENDING
 ```
 
-`REVOCATION_REQUESTED` nghĩa là đã tiếp nhận yêu cầu, chưa phải đã chặn quyền. Nếu connector không liên lạc được với cơ sở dữ liệu, broker phải giữ bằng chứng lỗi và tiếp tục xử lý theo chính sách. Cần có cảnh báo cho lease quá hạn thu hồi và người chịu trách nhiệm xử lý.
+`REVOCATION_REQUESTED` means the request was accepted, not yet that access was blocked. If the connector cannot reach the database, the broker must retain failure evidence and continue processing per policy. Alerts for overdue revocations and accountable handlers are required.
 
-Trạng thái `TARGET_CONFIRMED` cũng cần có định nghĩa cụ thể: tài khoản đã bị khóa, token đã bị vô hiệu hóa, quyền đã bị gỡ hay phiên đã bị chấm dứt? Những kết quả này không tương đương. Khi ứng phó sự cố, có thể phải kết hợp vô hiệu hóa credential với kết thúc phiên đang hoạt động.
+`TARGET_CONFIRMED` also requires concrete definition: was the account locked, token invalidated, privilege removed, or session terminated? These outcomes are not equivalent. During incident response, disabling credentials may need to be paired with terminating active sessions.
 
-### 6.3. Xoay vòng credential tĩnh
+### 6.3. Static credential rotation
 
-Xoay vòng là thay credential; thu hồi là làm mất khả năng sử dụng quyền đã cấp. Hai việc liên quan nhưng không thay thế nhau.
+Rotation is replacing a credential; revocation is removing the ability to use granted privileges. The two are related yet do not substitute for one another.
 
-Với secret tĩnh dùng chung, cần kiểm kê bên phụ thuộc trước khi đổi, phối hợp cập nhật giá trị ở đích và nơi phân phối, rồi xác minh ứng dụng sử dụng phiên bản mới. Không đánh dấu xoay vòng thành công chỉ vì vault đã lưu một chuỗi mới trong khi đích vẫn nhận chuỗi cũ.
+With shared static secrets, inventory dependent consumers before rotating, coordinate updates at the target and distribution points, and verify applications adopt the new version. Never mark rotation successful merely because the vault stored a new string while the target still accepts the old string.
 
-Nếu hệ thống hỗ trợ thời gian chuyển tiếp hai credential, phải giới hạn khoảng chồng lấp và xác minh credential cũ thực sự hết hiệu lực sau chuyển giao. Nếu chỉ có một mật khẩu, phải thiết kế thứ tự cập nhật và phương án phục hồi phù hợp với khả năng của đích, tránh tự tạo gián đoạn ngoài kế hoạch.
+If the system supports a two-credential transition window, bound the overlap window and verify the old credential truly loses validity after cutover. If only a single password exists, design the update sequence and recovery plan matching target capabilities, avoiding unplanned outages.
 
-## 7. Xử lý lỗi mà không mở rộng quyền
+## 7. Handling errors without privilege escalation
 
-| Tình huống | Hành vi tích hợp mong đợi | Bằng chứng cần giữ |
+| Scenario | Expected integration behavior | Evidence to retain |
 | --- | --- | --- |
-| Danh tính không hợp lệ | Từ chối trước khi lấy hoặc cấp credential | Mã lý do, correlation ID; không lưu token gốc |
-| Hồ sơ quyền không được phép | Từ chối, không thử role rộng hơn | Chủ thể đã xác minh, tài nguyên, policy version |
-| Nguồn phê duyệt không truy cập được | Xử lý theo chính sách đã định; không giả định đã duyệt | Lỗi phụ thuộc và trạng thái quyết định |
-| Đích đã tạo tài khoản nhưng phản hồi tới client bị mất | Tra cứu kết quả hoặc retry theo cơ chế chống cấp trùng | Request ID, lease ID và kết quả provisioning |
-| Broker hoặc vault không sẵn sàng | Hạn chế retry; không tự lấy mật khẩu cũ ngoài luồng | Tỉ lệ lỗi, độ trễ, phạm vi workload bị ảnh hưởng |
-| Thu hồi thất bại | Giữ trạng thái chưa hoàn tất, retry có kiểm soát và cảnh báo | Thời điểm, số lần thử, kết quả ở đích |
-| Client chết trước khi trả lease | Cơ chế hết hạn và đối soát xử lý độc lập | Lease còn mở, thời hạn thực tế, kết quả dọn dẹp |
+| Invalid identity | Reject before fetching or issuing credential | Reason code, correlation ID; do not log raw token |
+| Unauthorized access profile | Reject; do not try a broader role | Verified principal, resource, policy version |
+| Approval source unreachable | Handle per defined policy; do not assume approved | Dependency error and decision state |
+| Target created account but client response lost | Query outcome or retry via anti-duplication mechanism | Request ID, lease ID, and provisioning outcome |
+| Broker or vault unavailable | Bound retries; do not fall back to out-of-band old passwords | Error rate, latency, affected workload scope |
+| Revocation failed | Keep incomplete state, controlled retries, and alerts | Timestamp, retry count, target outcome |
+| Client died before returning lease | Expiration and reconciliation handle independently | Open lease, actual duration, cleanup outcome |
 
-### 7.1. Retry và yêu cầu lặp
+### 7.1. Retries and duplicate requests
 
-Timeout không chứng minh thao tác chưa xảy ra. Nếu broker đã tạo tài khoản nhưng client chưa nhận phản hồi, retry thiếu kiểm soát có thể tạo nhiều tài khoản và nhiều lease cho cùng một job.
+A timeout does not prove the operation never happened. If the broker already created an account yet the client received no response, uncontrolled retries can create multiple accounts and leases for the same job.
 
-Cơ chế idempotency cần quy định thời gian lưu, cách ràng buộc khóa với chủ thể, nội dung yêu cầu và hành vi khi một khóa được dùng cho nội dung khác. Không cho phép client khác dùng lại `requestId` để lấy credential của yêu cầu trước. Cũng không lưu nguyên phản hồi chứa secret trong log để phục vụ retry.
+Idempotency mechanisms must define retention windows, how keys bind to principals and request contents, and behavior when a key is reused with different contents. Never let a different client reuse `requestId` to retrieve an earlier request's credential. Nor should raw responses containing secrets be logged to serve retries.
 
-Client nên dùng giới hạn số lần thử và khoảng lùi phù hợp; tránh hàng nghìn workload đồng loạt xin lại credential khi broker vừa phục hồi. Nếu việc cấp quyền đã thất bại một phần, hệ thống cần nhận diện và dọn tài nguyên mồ côi thay vì chỉ xóa dấu vết phía broker.
+Clients should use retry caps and appropriate backoff; avoid thousands of workloads requesting credentials simultaneously the instant a broker recovers. If provisioning failed partially, the system must detect and clean up orphaned resources rather than merely deleting broker-side records.
 
-### 7.2. Cache và tình huống broker ngừng hoạt động
+### 7.2. Caching and broker outage scenarios
 
-Cache secret ở client làm tăng thời gian tồn tại và số nơi cần bảo vệ. Nếu có cache, phải ràng buộc với chủ thể, tài nguyên, hồ sơ quyền và hiệu lực thực tế; không trả credential của workload này cho workload khác. Không kéo dài TTL cục bộ để che lỗi phụ thuộc.
+Client-side secret caching increases lifetime and the number of places needing protection. If cached, bind entries to principal, resource, access profile, and actual validity; never serve one workload's credential to another workload. Never extend local TTLs to mask dependency failures.
 
-Việc một quyền đã cấp có tiếp tục dùng được khi broker ngừng hoạt động hay không phụ thuộc credential, hệ thống đích và chính sách. Cần mô tả rõ điều này, không gọi chung là “fail-closed” rồi mặc định mọi phiên đang mở đều đã bị ngắt.
+Whether an already-granted privilege remains usable during a broker outage depends on the credential, target system, and policy. Explicitly document this behavior rather than calling everything "fail-closed" and assuming all open sessions were cut.
 
-Truy cập khẩn cấp, nếu được cho phép, phải có quy trình break-glass riêng, có thẩm quyền và audit. Một nhánh mã tự động đọc mật khẩu admin dự phòng khi broker lỗi không phải cơ chế phục hồi có kiểm soát.
+Emergency access, if allowed, needs a separate, authorized, audited break-glass workflow. An automatic code branch reading a fallback admin password when the broker errors is not a controlled recovery mechanism.
 
-## 8. Audit, giám sát và ứng phó sự cố
+## 8. Audit, monitoring, and incident response
 
-Một bản ghi cấp quyền hữu ích cần trả lời được: ai yêu cầu, truy cập gì, theo chính sách nào, trong thời gian nào, kết quả ra sao và quyền đã được thu hồi thế nào.
+A useful grant record should answer: who requested, what was accessed, under which policy, for how long, with what outcome, and how access was revoked.
 
-Các trường nên được thiết kế nhất quán giữa broker, issuer và đích:
+Fields should align consistently across broker, issuer, and target:
 
 ```text
 eventType
@@ -287,69 +287,69 @@ accessProfile
 requestId / correlationId
 leaseReference
 policyVersion
-approvalReference (nếu có)
+approvalReference (if any)
 decision / resultCode
 grantedExpiry
 revocationState
 ```
 
-Không ghi password, private key, bearer token, chuỗi kết nối chứa secret hoặc toàn bộ request header. Định danh lease, tài khoản đích và tham chiếu phê duyệt cũng cần phân loại và bảo vệ theo mức nhạy cảm; nếu định danh nào có khả năng điều khiển truy cập thì không được đối xử như metadata vô hại.
+Do not log passwords, private keys, bearer tokens, connection strings containing secrets, or full request headers. Lease identifiers, target accounts, and approval references must also be classified and protected by sensitivity; if an identifier grants control over access, do not treat it as harmless metadata.
 
-Giám sát nên bao gồm số yêu cầu bị từ chối, lỗi cấp quyền theo connector, lease quá hạn xử lý, độ trễ thu hồi, tài khoản mồ côi và thay đổi chính sách. Số lần API trả thành công không đủ chứng minh kiểm soát PAM hoạt động.
+Monitoring should cover denied requests, provisioning errors per connector, overdue leases, revocation latency, orphaned accounts, and policy changes. API success counts alone do not prove PAM controls are working.
 
-Khi một workload bị xâm nhập, cần xác định các lease của chủ thể đó, chặn việc cấp hoặc gia hạn tiếp, thu hồi quyền đã cấp và xử lý phiên ở đích theo khả năng tích hợp. Nếu workload đã nhận credential tĩnh dùng chung, phải đánh giá việc xoay vòng và ảnh hưởng tới các bên dùng chung, không chỉ đóng một lease trong cơ sở dữ liệu của broker.
+When a workload is compromised, identify that principal's leases, block further issuance or renewal, revoke granted access, and handle target-side sessions per integration capabilities. If the workload received shared static credentials, assess rotation and impacts on co-consumers rather than merely closing one lease in the broker's database.
 
-Thiết kế cũng cần quy định việc lưu audit bền vững. Với thao tác có yêu cầu kiểm toán nghiêm ngặt, lỗi ghi nhận sự kiện phải có hành vi được định trước, chẳng hạn từ chối cấp mới hoặc dùng hàng đợi bền vững đã được phê duyệt. Không âm thầm bỏ audit để báo thành công.
+The design must also stipulate durable audit persistence. For operations with strict audit requirements, event-logging failures must trigger predefined behavior, such as denying new grants or using an approved durable queue. Never silently drop audits to report success.
 
-## 9. Ví dụ tích hợp: pipeline migration cơ sở dữ liệu
+## 9. Integration example: database migration pipeline
 
-### 9.1. Phạm vi
+### 9.1. Scope
 
-Một pipeline production chỉ được phép chạy migration trong schema `payment_app`. Job thông thường mất hai phút; chính sách minh họa cho phép tối đa năm phút và không gia hạn. Broker dùng danh tính workload của pipeline, không dùng một mật khẩu admin nhúng trong repository.
+A production pipeline is permitted to run migrations only in the `payment_app` schema. Typical jobs take two minutes; the illustrative policy allows up to five minutes with no renewal. The broker uses the pipeline's workload identity, not an admin password embedded in the repository.
 
-Các trách nhiệm được phân chia như sau:
+Responsibilities are divided as follows:
 
-- Nhóm ứng dụng xác định thao tác migration cần thiết và đóng kết nối khi job kết thúc.
-- Chủ sở hữu cơ sở dữ liệu cấu hình, kiểm chứng role giới hạn và cơ chế vô hiệu hóa ở đích.
-- Nhóm PAM quản lý broker, ánh xạ hồ sơ quyền, vòng đời lease và audit.
-- Bên phê duyệt xác nhận đúng thay đổi, môi trường và cửa sổ thời gian theo chính sách.
+- The application team defines required migration operations and closes connections when the job completes.
+- The database owner configures and verifies the restricted role and target-side invalidation mechanism.
+- The PAM team manages the broker, access profile mappings, lease lifecycles, and auditing.
+- Approvers validate the exact change, environment, and time window per policy.
 
-### 9.2. Luồng bình thường
+### 9.2. Normal flow
 
-1. Pipeline nhận bằng chứng danh tính từ nền tảng chạy job; bằng chứng phải phù hợp với broker nhận nó.
-2. Broker xác minh danh tính, môi trường và quyền yêu cầu hồ sơ `payment-schema-migrator`.
-3. Broker kiểm tra tham chiếu phê duyệt từ nguồn có thẩm quyền, bao gồm phạm vi và thời gian cho phép.
-4. Issuer tạo credential riêng, áp dụng role giới hạn ở cơ sở dữ liệu và trả kết quả cấp.
-5. Pipeline mở kết nối, chạy migration, đóng kết nối và yêu cầu trả lease.
-6. Broker theo dõi việc vô hiệu hóa ở đích, lưu kết quả và cảnh báo nếu chưa hoàn tất.
+1. The pipeline obtains identity evidence from the job runner platform; evidence must match the receiving broker.
+2. The broker verifies identity, environment, and eligibility to request `payment-schema-migrator`.
+3. The broker checks the approval reference from the authoritative source, including permitted scope and time window.
+4. The issuer creates a dedicated credential, applies the restricted database role, and returns the grant result.
+5. The pipeline opens a connection, runs the migration, closes the connection, and requests lease return.
+6. The broker tracks target-side invalidation, saves outcomes, and alerts if incomplete.
 
-TTL năm phút chỉ là giá trị ví dụ. Cần chọn theo thời gian công việc, khả năng hết hạn và thu hồi ở đích, cùng yêu cầu vận hành. Nếu migration có thể vượt cửa sổ đó, phải xử lý trong thiết kế quy trình trước khi chạy; không dựa vào việc tự ý gia hạn quyền giữa chừng.
+The five-minute TTL is an example value only. Choose based on job duration, target expiration/revocation capabilities, and operational requirements. If a migration may exceed that window, address it in workflow design before running; do not rely on ad-hoc privilege extensions mid-flight.
 
-### 9.3. Những điểm phải kiểm chứng khi triển khai tích hợp
+### 9.3. Verification checklist during integration deployment
 
-| Kịch bản | Kết quả cần quan sát |
+| Scenario | Outcome to observe |
 | --- | --- |
-| Workload đúng xin đúng hồ sơ | Nhận đúng phạm vi quyền và thời hạn đã cho phép |
-| Workload khác xin cùng hồ sơ | Bị từ chối; không có tài khoản hoặc lease mới ngoài ý muốn |
-| Pipeline đổi `resourceRef` sang đích ngoài phạm vi | Bị từ chối trước khi cấp quyền ở đích |
-| Bằng chứng sai bên nhận hoặc hết hạn | Không cấp credential |
-| Ticket không đúng môi trường hoặc quá cửa sổ | Không được dùng để cấp quyền production |
-| Credential được dùng với schema ngoài phạm vi | Hệ thống đích từ chối thao tác ngoài quyền |
-| Job chết ngay sau khi nhận credential | Lease được xử lý theo thời hạn; tài khoản không tồn tại vô hạn |
-| Credential hết hạn trong khi còn phiên | Hành vi phiên được ghi nhận đúng với cơ chế ở đích; xử lý nếu cần kết thúc phiên |
-| Đích mất kết nối khi thu hồi | Trạng thái còn chờ và cảnh báo được giữ; không báo đã thu hồi |
-| Phản hồi cấp quyền bị mất rồi client retry | Không cấp trùng ngoài quy tắc; không lộ secret qua cơ chế tra cứu |
-| Broker ngừng hoạt động | Không tự chuyển sang tài khoản admin dự phòng |
-| Log và trace được thu thập | Có thể liên kết sự kiện mà không chứa credential |
+| Valid workload requests valid profile | Receives exact permitted privilege scope and duration |
+| Different workload requests same profile | Denied; no unintended accounts or leases created |
+| Pipeline swaps `resourceRef` to out-of-scope target | Denied before target-side provisioning |
+| Evidence has wrong audience or expired | No credential issued |
+| Ticket is for wrong environment or expired window | Cannot be used to grant production access |
+| Credential used against out-of-scope schema | Target system rejects out-of-scope actions |
+| Job dies right after receiving credential | Lease handled upon expiration; account does not persist indefinitely |
+| Credential expires while session remains open | Session behavior documented per target mechanics; handled if termination is required |
+| Target unreachable during revocation | Pending status and alerts retained; not reported as revoked |
+| Grant response lost and client retries | No out-of-policy duplicate grants; no secret leaked via lookup mechanism |
+| Broker unavailable | Does not fall back to backup admin account |
+| Logs and traces collected | Events correlate without containing credentials |
 
-Các kiểm chứng này thuộc việc triển khai hệ thống tích hợp, không phải một lần gọi API thử thành công. Chúng giúp xác định nơi chính sách của broker và quyền thực tế ở đích có thể lệch nhau.
+These verifications belong to integration deployment, not a single successful API test call. They pinpoint where broker policies and actual target permissions may diverge.
 
-## 10. Lộ trình áp dụng cho hệ thống hiện hữu
+## 10. Adoption roadmap for existing systems
 
-Không cần chuyển toàn bộ tài khoản đặc quyền sang broker trong một lần. Có thể bắt đầu từ một workload có chủ sở hữu rõ ràng và tác vụ dễ khoanh vùng.
+You do not need to migrate all privileged accounts to a broker at once. Start with one workload that has a clear owner and a well-bounded task.
 
-Trước tiên, kiểm kê credential đang dùng, nơi lưu, tài nguyên đích, các bên phụ thuộc và quyền thực tế. Sau đó định nghĩa hồ sơ quyền tối thiểu, danh tính bootstrap và cách cấp phù hợp với đích. Chọn một luồng nhỏ để tích hợp, bao gồm cả audit, thu hồi và xử lý lỗi ngay từ đầu.
+First, inventory active credentials, storage locations, target resources, dependent parties, and actual permissions. Then define minimal access profiles, bootstrap identities, and target-appropriate delivery methods. Select one small flow to integrate, including auditing, revocation, and error handling from the beginning.
 
-Trong giai đoạn chuyển đổi, tránh giữ đường truy cập cũ vô thời hạn. Khi đã kiểm chứng luồng mới, xử lý credential cũ và các bản sao đã biết theo kế hoạch, xác minh các workload liên quan hoạt động ổn định và xác định người chịu trách nhiệm với tài khoản còn lại. Nếu phải rollback, kế hoạch cần ghi rõ quyền nào được khôi phục, thời hạn và bằng chứng sử dụng; không tự động khôi phục tài khoản quản trị dùng chung mà không có kiểm soát.
+During migration, avoid keeping old access paths open indefinitely. Once the new flow is verified, handle old credentials and known copies per plan, confirm dependent workloads remain healthy, and assign accountability for remaining accounts. If rollback is needed, the plan must specify which privileges are restored, duration, and usage evidence; never automatically restore shared administrative accounts without controls.
 
-Một tích hợp credential broker hoàn chỉnh phải nối được danh tính workload, quyết định cấp quyền, quyền ở hệ thống đích và bằng chứng thu hồi. Chính chuỗi liên kết này giúp PAM giảm quyền tồn tại thường trực và làm rõ trách nhiệm khi truy cập tài nguyên nhạy cảm.
+A complete credential broker integration must connect workload identity, authorization decisions, target system permissions, and revocation evidence. It is this linked chain that enables PAM to eliminate standing privilege and clarify accountability when accessing sensitive resources.

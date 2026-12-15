@@ -1,59 +1,59 @@
-# Consent là quyết định cấp quyền
+# Consent Is an Authorization Decision
 
-Một người dùng đăng nhập vào ứng dụng quản lý đơn hàng và nhìn thấy màn hình:
+A user logs in to an order management application and sees the screen:
 
-> **“Ứng dụng Báo cáo bán hàng muốn xem danh sách đơn hàng của bạn. Cho phép hay Từ chối?”**
+> **"The Sales Report application wants to view your list of orders. Allow or Deny?"**
 
-Người dùng đã đăng nhập thành công, nhưng đó **chưa phải** lý do để ứng dụng Báo cáo bán hàng tự động được đọc mọi đơn hàng. Việc xác thực trả lời câu hỏi **“Ai đang đăng nhập?”**; còn **consent** trong một luồng OAuth 2.0 thường thể hiện quyết định **“Có đồng ý cho OAuth client này được thực hiện những quyền được mô tả, trong những điều kiện cụ thể, hay không?”**.
+The user has logged in successfully, but that is **not yet** a reason for the Sales Report application to automatically be allowed to read every order. Authentication answers the question **"Who is logging in?"**; whereas **consent** in an OAuth 2.0 flow typically expresses the decision **"Do you agree to allow this OAuth client to exercise the described permissions, under specific conditions, or not?"**.
 
-**Consent là một quyết định cấp quyền có ngữ cảnh, không phải thao tác nhập mật khẩu, không phải access token, không phải bảo đảm client được phép làm mọi việc và cũng không thay thế việc phân quyền tại Resource Server.** Authorization Server (AS) phải kết hợp quyết định của chủ thể có quyền, các grant/policy và giới hạn của client trước khi phát hành token. Khi API nhận access token, nó vẫn phải xác minh issuer, audience, scope, thời hạn và quyền trên đối tượng cụ thể.
+**Consent is a contextual authorization decision, not a password entry operation, not an access token, not a guarantee that the client is allowed to do everything, and not a replacement for authorization at the Resource Server.** The Authorization Server (AS) must combine the decision of the authorized principal, grants/policies, and client limits before issuing a token. When an API receives an access token, it still must verify the issuer, audience, scope, expiration, and permissions on the specific object.
 
-Bài học thuộc chương **Consent** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Nội dung liên kết consent với mô hình tin cậy và vòng đời **JWT, opaque token, access token, refresh token**, OAuth 2.0/OpenID Connect (OIDC), claims, scope, audience, lưu trữ, thu hồi và phòng chống token/ủy quyền bị đánh cắp hoặc lạm dụng.
+This lesson belongs to the **Consent** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. Its content links consent with the trust model and lifecycle of **JWTs, opaque tokens, access tokens, refresh tokens**, OAuth 2.0/OpenID Connect (OIDC), claims, scope, audience, storage, revocation, and preventing stolen or abused tokens/authorizations.
 
-Sau bài học, bạn sẽ giải thích được consent quyết định điều gì, phân biệt **authentication – user approval – authorization grant – token issuance – API authorization**, thiết kế consent screen và consent record đúng ranh giới, xử lý cho phép/từ chối, tránh OAuth consent phishing và xây dựng kiểm thử bảo mật.
+After this lesson, you will be able to explain what consent decides, distinguish **authentication – user approval – authorization grant – token issuance – API authorization**, design consent screens and consent records with proper boundaries, handle allow/deny outcomes, prevent OAuth consent phishing, and build security tests.
 
-## 1. Consent không đồng nghĩa đăng nhập
+## 1. Consent Does Not Equal Login
 
-Hãy tách bốn bước có thể xuất hiện trong một OAuth flow:
+Let us separate four steps that may appear in an OAuth flow:
 
-| Câu hỏi | Khái niệm | Bên chịu trách nhiệm chính |
+| Question | Concept | Primarily Responsible Party |
 |---|---|---|
-| **Người này là ai?** | Authentication (xác thực người dùng) | Identity Provider / Authorization Server theo kiến trúc |
-| **Người/cơ chế có quyền có chấp thuận client xin quyền này không?** | Consent / approval (quyết định chấp thuận) | Chủ thể được quyền quyết định, qua AS và chính sách liên quan |
-| **AS có được cấp credential thể hiện quyền đã được phép không?** | Authorization grant evaluation và token issuance | Authorization Server |
-| **Request này có được đọc/sửa tài nguyên cụ thể không?** | Resource authorization | Resource Server và policy nghiệp vụ |
+| **Who is this person?** | Authentication (user authentication) | Identity Provider / Authorization Server depending on architecture |
+| **Does the authorized person/mechanism approve the client requesting this permission?** | Consent / approval (approval decision) | Subject authorized to decide, via the AS and relevant policies |
+| **May the AS issue a credential representing the permitted rights?** | Authorization grant evaluation and token issuance | Authorization Server |
+| **Is this request allowed to read/modify a specific resource?** | Resource authorization | Resource Server and business policy |
 
-Một phiên đăng nhập hợp lệ chỉ chứng minh danh tính theo độ bảo đảm nhất định. Người dùng có thể đăng nhập để xem tài khoản, nhưng **từ chối** cho ứng dụng của bên thứ ba đọc lịch sử đơn hàng. Khi đó AS không được xem đăng nhập thành công là đồng ý cho mọi scope.
+A valid login session only proves identity at a certain level of assurance. A user may log in to view their account, yet **deny** a third-party application from reading their order history. In that case, the AS must not treat a successful login as consenting to every scope.
 
-Ngược lại, việc người dùng bấm **“Cho phép”** cũng không thể cấp quyền mà họ **không sở hữu** hoặc không được tổ chức/chính sách cho phép ủy quyền. AS phải giới hạn quyền theo cả **user, client, resource, policy**; Resource Server phải tiếp tục đánh giá quyền khi thực sự truy cập.
+Conversely, clicking **"Allow"** by the user cannot grant permissions they **do not own** or are not permitted by their organization/policy to delegate. The AS must constrain permissions by **user, client, resource, and policy**; the Resource Server must continue evaluating permissions when access actually occurs.
 
-**Một mô hình dễ nhớ:**
+**An easy-to-remember model:**
 
 ~~~text
-Authentication   = xác minh danh tính
-Consent          = quyết định chấp thuận quyền được yêu cầu
-Authorization grant = cơ sở/ủy quyền mà AS chấp nhận để cấp token
-Access token     = credential truy cập API trong phạm vi được cấp
-Resource policy  = quyết định có cho thao tác với tài nguyên cụ thể không
+Authentication      = verifying identity
+Consent             = decision to approve requested permissions
+Authorization grant = basis/authorization accepted by the AS to issue tokens
+Access token        = credential to access an API within the granted scope
+Resource policy     = decision on whether to allow an operation on a specific resource
 ~~~
 
-Không phải flow OAuth nào cũng hiện màn hình consent; phần này sẽ được phân biệt rõ ở mục sau.
+Not every OAuth flow displays a consent screen; this will be clearly distinguished in a later section.
 
-## 2. Consent nằm ở đâu trong bốn vai trò OAuth 2.0?
+## 2. Where Does Consent Sit Among the Four OAuth 2.0 Roles?
 
-OAuth 2.0 mô tả **Resource Owner**, **Client**, **Authorization Server** và **Resource Server**.
+OAuth 2.0 defines **Resource Owner**, **Client**, **Authorization Server**, and **Resource Server**.
 
-| Vai trò | Liên hệ với consent |
+| Role | Relation to Consent |
 |---|---|
-| **Resource Owner** | Chủ thể có quyền cấp quyền truy cập tài nguyên; thường là người dùng, nhưng có thể là tổ chức/chủ thể khác theo mô hình |
-| **Client** | Ứng dụng xin được truy cập tài nguyên bằng một tập quyền; không tự quyết định mình đã được chấp thuận |
-| **Authorization Server** | Xác thực, xác định điều kiện ủy quyền, thu thập hoặc áp dụng quyết định cấp quyền theo chính sách và phát hành token |
-| **Resource Server** | Chấp nhận access token phù hợp, kiểm tra và đánh giá quyền đối với request/tài nguyên |
+| **Resource Owner** | Subject with authority to grant access to a resource; usually the user, though it can be an organization/another principal depending on the model |
+| **Client** | Application requesting access to resources with a set of permissions; it does not decide on its own that it has been approved |
+| **Authorization Server** | Authenticates, determines authorization conditions, collects or applies authorization decisions per policy, and issues tokens |
+| **Resource Server** | Accepts appropriate access tokens, validates them, and evaluates permissions for the request/resource |
 
-Ví dụ:
+Example:
 
 ~~~text
-Người dùng:         user-42
+User:               user-42
 OAuth client:       sales-report-app
 Authorization AS:   https://auth.example.org
 Resource Server:    orders-api
@@ -61,13 +61,13 @@ Requested scope:    orders:read
 Requested resource: Orders API
 ~~~
 
-Ứng dụng **sales-report-app** muốn đọc đơn hàng. AS kiểm xem client có đăng ký hợp lệ, user đang xác thực là ai, quyền nào có thể ủy quyền, có cần consent mới hay grant trước đó còn phù hợp không. Nếu được chấp thuận và không vi phạm policy, AS có thể phát authorization code, sau đó cấp access token khi code được đổi hợp lệ.
+The **sales-report-app** application wants to read orders. The AS checks whether the client is validly registered, who the authenticated user is, which permissions can be delegated, and whether fresh consent is needed or a prior grant remains valid. If approved and compliant with policy, the AS may issue an authorization code, and subsequently issue an access token when the code is validly exchanged.
 
-Resource Server nhận access token **không cần nhận chính màn hình consent**, nhưng phải có đủ thông tin tin cậy từ token/AS để kiểm audience, scope và chủ thể theo hợp đồng.
+A Resource Server receiving an access token **does not need to receive the consent screen itself**, but must have sufficient trusted information from the token/AS to verify the audience, scope, and subject under the contract.
 
-## 3. Consent là quyết định, không phải token hay scope
+## 3. Consent Is a Decision, Not a Token or Scope
 
-Một request OAuth có thể mang:
+An OAuth request may carry:
 
 ~~~text
 client_id = sales-report-app
@@ -75,192 +75,192 @@ scope     = orders:read
 resource  = https://api.example.org/orders
 ~~~
 
-Những giá trị này biểu diễn **điều client muốn**, không phải điều đã được cấp.
+These values represent **what the client wants**, not what has been granted.
 
-Phân biệt các lớp:
+Distinguish the layers:
 
-1. **Requested scope:** các quyền client yêu cầu.
-2. **Eligible scope:** quyền tối đa AS/policy cho phép client và chủ thể có thể được cấp.
-3. **Approved/consented scope:** phạm vi đã được chủ thể có thẩm quyền chấp thuận khi consent được yêu cầu.
-4. **Granted scope:** quyền AS thực tế chấp nhận trong grant/token response.
-5. **Effective permissions:** những thao tác Resource Server cuối cùng cho phép với tài nguyên cụ thể.
+1. **Requested scope:** the permissions the client requests.
+2. **Eligible scope:** the maximum permissions the AS/policy permits the client and principal to be granted.
+3. **Approved/consented scope:** the scope approved by the authorized principal when consent is required.
+4. **Granted scope:** the permissions the AS actually accepts in the grant/token response.
+5. **Effective permissions:** the operations the Resource Server ultimately allows on a specific resource.
 
-Ví dụ:
+Example:
 
-| Trường hợp | Kết quả hợp lý |
+| Case | Sound Outcome |
 |---|---|
-| Client yêu cầu **orders:read**, user có quyền đọc đơn và chấp thuận | AS có thể cấp **orders:read**, tùy các điều kiện còn lại |
-| Client yêu cầu **orders:write** nhưng người dùng chỉ có quyền xem | Consent không thể tạo quyền viết; AS/RS phải từ chối hoặc không cấp quyền đó |
-| User chấp thuận **orders:read**, client lén xin **payments:charge** tại token endpoint | AS không được cấp scope vượt grant đã được cho phép |
-| Token có scope **orders:read** nhưng đang truy cập đơn hàng của tenant khác | RS phải từ chối nếu user/client không có quyền với đơn hàng ấy |
+| Client requests **orders:read**, user has permission to read orders and approves | The AS may grant **orders:read**, subject to remaining conditions |
+| Client requests **orders:write** but user only has view permission | Consent cannot create write permission; AS/RS must deny or withhold that permission |
+| User approves **orders:read**, client covertly requests **payments:charge** at token endpoint | The AS must not issue scopes exceeding the approved grant |
+| Token has scope **orders:read** but accesses an order belonging to another tenant | The RS must deny if the user/client lacks permission for that order |
 
-**Scope mô tả quyền tương đối thô, còn consent là quyết định về quyền được xin trong một ngữ cảnh cụ thể.** Hai thứ liên quan nhưng không đồng nghĩa. Một token có claim `scope` không chứng minh màn hình consent đã được hiển thị theo đúng UI; AS phải quản lý quá trình ra quyết định phù hợp.
+**Scope describes relatively coarse-grained permissions, whereas consent is a decision about requested permissions in a specific context.** The two are related but not synonymous. A token containing a `scope` claim does not prove that a consent screen was displayed properly in the UI; the AS must manage the decision process appropriately.
 
-## 4. Luồng Authorization Code + PKCE có consent
+## 4. Authorization Code + PKCE Flow with Consent
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant C as sales-report-app
     participant A as Authorization Server
     participant T as Token endpoint
     participant R as Orders API
-    U->>C: Chọn kết nối tài khoản
-    C->>C: Tạo state, code_verifier và S256 challenge
+    U->>C: Choose to connect account
+    C->>C: Generate state, code_verifier, and S256 challenge
     C->>A: Authorization request: client, scope, resource, redirect, PKCE
-    A->>U: Xác thực người dùng nếu cần
-    A->>A: Kiểm client và policy được phép cấp quyền
-    A->>U: Hiển thị consent: ai xin, xin quyền gì, dùng ở đâu
-    alt Chấp thuận hợp lệ
+    A->>U: Authenticate user if needed
+    A->>A: Verify client and policy permit authorization
+    A->>U: Display consent: who asks, what permissions, where used
+    alt Valid approval
         U->>A: Approve
-        A->>A: Ghi nhận grant/consent phù hợp
+        A->>A: Record appropriate grant/consent
         A-->>C: Redirect code + state
-        C->>T: Đổi code + PKCE verifier + client proof
-        T->>T: Kiểm code, redirect, client, grant, PKCE, TTL
-        T-->>C: Access token và token khác nếu được cấp
+        C->>T: Exchange code + PKCE verifier + client proof
+        T->>T: Verify code, redirect, client, grant, PKCE, TTL
+        T-->>C: Access token and other tokens if granted
         C->>R: Bearer access token
-        R->>R: Kiểm issuer, audience, scope, policy tài nguyên
-        R-->>C: Kết quả được phép
-    else Từ chối
+        R->>R: Verify issuer, audience, scope, resource policy
+        R-->>C: Permitted result
+    else Denied
         U->>A: Deny
-        A-->>C: Authorization error, ví dụ access_denied
-        Note over C,R: Không cấp access token cho quyền bị từ chối
+        A-->>C: Authorization error, e.g. access_denied
+        Note over C,R: Do not issue access token for denied permissions
     end
 ~~~
 
-Trong thực tế, AS có thể không hỏi consent lại nếu có **grant hợp lệ đã được ghi nhận**, chính sách tổ chức có thẩm quyền cho phép, hoặc flow không áp dụng consent màn hình. **Không nên hiểu diagram là OAuth bắt buộc phải hiện nút Approve ở mọi lần gọi.**
+In practice, the AS might not prompt for consent again if there is a **valid recorded grant**, an authorized organizational policy permits it, or the flow does not use screen-based consent. **Do not interpret the diagram as meaning OAuth requires an Approve button on every call.**
 
-### Hai ranh giới quan trọng
+### Two Critical Boundaries
 
-**Ranh giới 1 — Authorization endpoint:** kiểm **client, redirect URI đã đăng ký, state/flow, scope/resource và quyết định ủy quyền**. AS chỉ gửi code tới redirect URI tin cậy.
+**Boundary 1 — Authorization endpoint:** checks **client, registered redirect URI, state/flow, scope/resource, and authorization decision**. The AS only sends the code to a trusted redirect URI.
 
-**Ranh giới 2 — Token endpoint:** client mang code tới AS, AS kiểm **code một lần, đúng client, redirect URI và PKCE**, trạng thái grant và policy trước khi cấp token. **Bấm Approve không cho phép bỏ qua PKCE hoặc xác thực confidential client.**
+**Boundary 2 — Token endpoint:** the client brings the code to the AS, and the AS checks **single-use code, matching client, redirect URI and PKCE**, grant status, and policy before issuing tokens. **Clicking Approve does not allow bypassing PKCE or confidential client authentication.**
 
-Sau đó, **Resource Server** vẫn có ranh giới thứ ba là xác minh token và phân quyền trên từng request.
+Afterwards, the **Resource Server** remains a third boundary that verifies tokens and authorizes every request.
 
-## 5. Một consent screen có ý nghĩa phải trả lời được những câu hỏi nào?
+## 5. What Questions Must a Meaningful Consent Screen Answer?
 
-Người dùng cần hiểu **ai đang xin quyền gì, với dữ liệu nào và điều gì xảy ra nếu cho phép**.
+Users need to understand **who is requesting what permissions, on which data, and what happens if they allow it**.
 
-Một màn hình minh họa:
+An illustrative screen:
 
 ~~~text
-CHO PHÉP ỨNG DỤNG KẾT NỐI?
+ALLOW APPLICATION TO CONNECT?
 
-Ứng dụng: Sales Report (được xác định từ client đăng ký)
-Tài khoản: user-42@example.org
-Hệ thống dữ liệu: Orders API
+Application: Sales Report (identified from registered client)
+Account: user-42@example.org
+Data system: Orders API
 
-Ứng dụng yêu cầu:
-  ✓ Xem danh sách và chi tiết đơn hàng
+Application requests:
+  ✓ View order list and details
 
-Ứng dụng KHÔNG được yêu cầu:
-  - Sửa hoặc xóa đơn hàng
-  - Thực hiện thanh toán
+Application is NOT requesting:
+  - Edit or delete orders
+  - Process payments
 
-Bạn có thể xem lại và thu hồi kết nối trong phần Quản lý ứng dụng.
+You can review and revoke connections in Connected Applications.
 
-[Từ chối]                    [Cho phép]
+[Deny]                       [Allow]
 ~~~
 
-Ví dụ này **không tự áp đặt một mẫu giao diện chuẩn**. Các yêu cầu thực tế tùy độ nhạy cảm dữ liệu, UI của AS, client và chính sách tổ chức.
+This example **does not impose a single standard UI template**. Real requirements depend on data sensitivity, the AS UI, the client, and organizational policy.
 
-### Những thông tin nên có
+### Information That Should Be Included
 
-| Thông tin | Vì sao quan trọng? |
+| Information | Why It Matters |
 |---|---|
-| **Tên và danh tính ứng dụng/client** | Người dùng phải biết bên nào nhận quyền; tên hiển thị cần dựa trên đăng ký đáng tin |
-| **Tài khoản đang dùng** | Ngăn chấp thuận trên nhầm tài khoản hoặc tenant |
-| **Quyền được yêu cầu, diễn giải dễ hiểu** | Scope như `orders:read` nên được mô tả bằng hành động gần với người dùng |
-| **Resource/dữ liệu mà quyền áp dụng** | Tránh hiểu “xem đơn hàng” thành quyền với mọi ứng dụng/API |
-| **Phạm vi ảnh hưởng/điều kiện duy trì** | Ví dụ có thể dùng lại kết nối, làm mới token hoặc thu hồi ở đâu |
-| **Hành động Từ chối rõ ràng** | Người dùng có thể không cấp quyền mà không cần đánh lừa giao diện |
-| **Cách quản lý hoặc thu hồi sau này** | Consent không phải quyết định bất biến |
+| **Application/client name and identity** | Users must know which party receives permissions; display names must come from trusted registration |
+| **Account in use** | Prevents approving on the wrong account or tenant |
+| **Requested permissions, explained clearly** | Scopes like `orders:read` should be described in user-friendly actions |
+| **Resource/data the permissions apply to** | Prevents interpreting "view orders" as access to every app/API |
+| **Scope of impact/persistence conditions** | E.g., whether the connection can be reused, tokens refreshed, or where to revoke |
+| **Clear Deny action** | Users can decline permissions without deceptive UI tricks |
+| **How to manage or revoke later** | Consent is not an immutable decision |
 
-Không dùng **tên ứng dụng tự khai trong query parameter** để tạo cảm giác tin cậy. AS cần lấy tên và trạng thái client từ **client registration đã xác minh**; với ứng dụng bên thứ ba, có thể bổ sung thông tin publisher/verification khi hệ thống hỗ trợ.
+Do not use a **self-declared application name in query parameters** to create an illusion of trust. The AS needs to retrieve the client's name and status from a **verified client registration**; for third-party apps, publisher/verification details can be added where supported.
 
-## 6. Ai được phép cho consent và khi nào có thể không cần hỏi lại?
+## 6. Who May Grant Consent and When Is Re-Prompting Unnecessary?
 
-OAuth 2.0 nói về **Resource Owner** và authorization grants; trong nhiều ứng dụng, resource owner chính là người dùng. Nhưng có trường hợp **tổ chức, quản trị viên hoặc chính sách hệ thống** có quyền đưa ra quyết định cấp quyền thay vì mỗi người dùng đều bấm một nút.
+OAuth 2.0 speaks of the **Resource Owner** and authorization grants; in many applications, the resource owner is the user. However, there are cases where an **organization, administrator, or system policy** has the authority to make authorization decisions rather than having every user click a button.
 
-| Tình huống | Quyết định cấp quyền có thể đến từ đâu? | Lưu ý |
+| Scenario | Where Can the Authorization Decision Come From? | Notes |
 |---|---|---|
-| Ứng dụng bên thứ ba đọc dữ liệu cá nhân của user | Người dùng có quyền và policy của AS | Cần thông tin đủ hiểu và scope giới hạn |
-| Ứng dụng nội bộ đã được tổ chức phê duyệt | Chính sách tổ chức/grant có trước | Không tự suy rằng mọi ứng dụng nội bộ đều được đọc mọi dữ liệu |
-| Doanh nghiệp cho phép admin phê duyệt một tập quyền | Admin có đúng quyền phê duyệt theo mô hình tổ chức | Admin consent không mặc nhiên cấp quyền ngoài tổ chức/tenant |
-| Client Credentials grant cho service | Policy và quyền của chính client/service | Thường **không có end user consent screen** |
-| User đã chấp thuận cùng client, scope và resource trước đó | Grant còn hiệu lực theo policy | Có thể dùng lại; không được ngầm nâng scope hoặc chuyển tenant |
+| Third-party app reading a user's personal data | Authorized user and AS policy | Requires intelligible disclosure and bounded scopes |
+| Internal app pre-approved by the organization | Pre-existing organizational policy/grant | Do not assume every internal app may read all data |
+| Enterprise allowing admins to approve a set of permissions | Admin with proper approval authority under org model | Admin consent does not implicitly grant cross-org/cross-tenant access |
+| Client Credentials grant for a service | Policy and permissions of the client/service itself | Typically **no end-user consent screen** |
+| User previously approved the same client, scope, and resource | Grant still valid under policy | May be reused; must not silently escalate scopes or switch tenants |
 
-**Consent UI không phải điều kiện bắt buộc của mọi OAuth grant.** RFC 6749 để nhiều chi tiết tương tác phê duyệt theo cách triển khai; điều cốt lõi là AS phải có **cơ sở ủy quyền hợp lệ** cho quyền nó cấp.
+**Consent UI is not a mandatory condition of every OAuth grant.** RFC 6749 leaves many approval interaction details implementation-defined; the core requirement is that the AS must have a **valid authorization basis** for the permissions it grants.
 
-Một AS có thể dùng **existing grant** để không hỏi lại nếu yêu cầu mới nằm trong chính xác phạm vi được cho phép và còn hợp lệ. Nhưng nếu client thay đổi quyền, resource, tenant hoặc điều kiện rủi ro, AS phải áp dụng policy quyết định có cần **consent mới** hay không. Không mặc định “đã đồng ý một lần” thành cấp phép vĩnh viễn cho mọi quyền tương lai.
+An AS may rely on an **existing grant** to avoid re-prompting if the new request falls within the exact approved scope and remains valid. However, if the client changes permissions, resources, tenants, or risk conditions, the AS must apply policy to decide whether **fresh consent** is required. Never treat "consented once" as permanent authorization for all future permissions.
 
-### Consent OAuth khác consent theo pháp luật dữ liệu cá nhân
+### OAuth Consent Differs from Consent Under Personal Data Laws
 
-**OAuth consent** trong bài này là cơ chế/quyết định **ủy quyền truy cập** theo giao thức và policy. Nó **không tự động đồng nghĩa** sự đồng ý hợp lệ theo pháp luật bảo vệ dữ liệu cá nhân, hợp đồng, marketing hoặc mục đích xử lý dữ liệu khác. Một hệ thống cần đánh giá nghĩa vụ riêng theo bối cảnh pháp lý; không coi việc có `scope` và nút Allow là đã đáp ứng mọi yêu cầu pháp luật.
+**OAuth consent** in this lesson is a **delegated access authorization mechanism/decision** under protocol and policy. It **does not automatically equate** to valid consent under personal data protection laws, contracts, marketing rules, or other data processing purposes. A system must evaluate separate obligations in its legal context; do not assume having a `scope` and an Allow button satisfies all legal requirements.
 
-## 7. Scope, resource, audience và least privilege
+## 7. Scope, Resource, Audience, and Least Privilege
 
-Người dùng không thể đưa ra quyết định có ý nghĩa nếu ứng dụng xin quyền quá rộng hoặc diễn đạt mơ hồ.
+Users cannot make meaningful decisions if an app asks for overly broad or vaguely worded permissions.
 
-Ví dụ AS quản lý ba loại tài nguyên:
+Suppose an AS manages three types of resources:
 
-| Tài nguyên | Audience token minh họa | Scope có thể cấp |
+| Resource | Illustrative Token Audience | Grantable Scopes |
 |---|---|---|
 | **Orders API** | `orders-api` | `orders:read`, `orders:write` |
 | **Payments API** | `payments-api` | `payments:read`, `payments:charge` |
 | **Profile API** | `profile-api` | `profile:read` |
 
-Giả sử client chỉ cần hiển thị biểu đồ đơn hàng. Quyền phù hợp là **orders:read**, không phải **orders:write + payments:charge**. Áp dụng **least privilege** từ ba phía:
+Suppose a client only needs to display an order chart. The appropriate permission is **orders:read**, not **orders:write + payments:charge**. Apply **least privilege** from three sides:
 
-1. **Client** chỉ yêu cầu quyền cần cho tính năng.
-2. **Authorization Server** chỉ cho phép những quyền client/user/policy và consent chấp thuận.
-3. **Resource Server** chỉ thực thi quyền cụ thể thuộc token và policy tài nguyên.
+1. **Client** requests only the permissions needed for the feature.
+2. **Authorization Server** grants only the permissions allowed by client/user/policy and consent.
+3. **Resource Server** enforces only the specific permissions belonging to the token and resource policy.
 
-**Audience không phải scope.** Access token có scope `orders:read` nhưng **aud=payments-api** không được dùng ở Orders API. Tương tự, đúng audience không cho phép mọi thao tác nếu thiếu scope hoặc quyền với đối tượng cụ thể.
+**Audience is not scope.** An access token with scope `orders:read` but **`aud=payments-api`** must not be accepted at the Orders API. Likewise, having the right audience does not authorize every action if the required scope or object-level permission is missing.
 
-Khi AS hỗ trợ **OAuth 2.0 Resource Indicators (RFC 8707)**, client có thể yêu cầu tài nguyên cụ thể qua tham số `resource`. AS quyết định tài nguyên nào được phép và cách phát hành audience; **không mặc định `aud` luôn là nguyên văn tham số `resource`**. Mọi yêu cầu resource mới cần được đánh giá theo grant/policy thay vì mặc nhiên mở rộng quyền.
+When an AS supports **OAuth 2.0 Resource Indicators (RFC 8707)**, a client can request a specific resource via the `resource` parameter. The AS decides which resources are permitted and how to issue the audience; **do not assume `aud` is always the verbatim `resource` parameter**. Any new resource request must be evaluated against grant/policy rather than implicitly expanding permissions.
 
-### Consent không biến quyền bị cấm thành quyền hợp lệ
+### Consent Does Not Turn Forbidden Rights into Valid Rights
 
-Ví dụ user chỉ có quyền đọc đơn của tenant A. Dù user chấp thuận ứng dụng xem đơn hàng, Orders API vẫn phải từ chối truy cập đơn thuộc tenant B. Chính sách tổ chức, quyền đối tượng và trạng thái tài khoản có thể thay đổi sau khi consent được ghi nhận.
+For example, a user only has permission to read orders in tenant A. Even if the user approves an app to view orders, the Orders API must still deny access to orders belonging to tenant B. Organizational policies, object permissions, and account status can change after consent is recorded.
 
-## 8. Consent trong OIDC: đăng nhập khác cho phép API truy cập
+## 8. Consent in OIDC: Login Differs from API Access Authorization
 
-**OpenID Connect (OIDC)** bổ sung lớp xác thực danh tính trên OAuth 2.0. Client có thể xin scope `openid` và nhận **ID token** để xác minh phiên đăng nhập. Điều này khác với consent cho ứng dụng truy cập resource APIs.
+**OpenID Connect (OIDC)** adds an identity authentication layer on top of OAuth 2.0. A client can request the `openid` scope and receive an **ID token** to verify a login session. This differs from consenting to an app accessing resource APIs.
 
-| Dữ liệu/khái niệm | Mục đích |
+| Data/Concept | Purpose |
 |---|---|
-| **OIDC ID token** | Client xác minh kết quả authentication theo issuer, audience là client, thời hạn và điều kiện flow |
-| **OAuth access token** | Client gọi Resource Server đúng audience/scope |
-| **Refresh token** | Xin access token mới qua token endpoint theo grant/client policy |
-| **Consent** | Quyết định cho phép những quyền/claims/resource được yêu cầu theo policy |
-| **Login session** | Trạng thái xác thực của người dùng tại AS hoặc ứng dụng |
+| **OIDC ID token** | Client verifies authentication outcome by issuer, client audience, expiration, and flow conditions |
+| **OAuth access token** | Client calls Resource Server with the right audience/scope |
+| **Refresh token** | Requests a new access token at the token endpoint per grant/client policy |
+| **Consent** | Decision to approve requested permissions/claims/resources under policy |
+| **Login session** | User's authentication state at the AS or application |
 
-### `prompt=consent` có nghĩa gì?
+### What Does `prompt=consent` Mean?
 
-Trong OIDC, tham số **`prompt=consent`** cho OpenID Provider biết client **muốn hiển thị giao diện consent cho người dùng**, kể cả khi đã có đồng ý trước đó, theo các quy tắc của profile. Điều này **không có nghĩa** client được phép ép AS cấp thêm quyền hoặc bỏ qua bất kỳ policy nào.
+In OIDC, the **`prompt=consent`** parameter tells the OpenID Provider that the client **wants the consent UI displayed to the user**, even if prior consent exists, per profile rules. This **does not mean** the client may force the AS to grant additional permissions or bypass any policy.
 
-Một authorization request OIDC minh họa:
+An illustrative OIDC authorization request:
 
 ~~~http
 GET /authorize?response_type=code&client_id=shop-web&redirect_uri=https%3A%2F%2Fapp.example.org%2Fcallback&scope=openid%20profile%20orders%3Aread&state=<random-state>&code_challenge=<S256-challenge>&code_challenge_method=S256&prompt=consent HTTP/1.1
 Host: auth.example.org
 ~~~
 
-Đây là request minh họa có tham số PKCE. Các giá trị được **URL encode** và chỉ được dùng với issuer/redirect URI đã đăng ký đáng tin. AS cần kiểm client, scope, prompt và chính sách thực tế; `prompt=consent` không tự xác thực người dùng.
+This is an illustrative request with PKCE parameters. Values are **URL-encoded** and only used with a trusted registered issuer/redirect URI. The AS must verify the client, scope, prompt, and actual policy; `prompt=consent` does not authenticate the user by itself.
 
-### `offline_access` không đồng nghĩa refresh token vô hạn
+### `offline_access` Does Not Equal an Unlimited Refresh Token
 
-Trong OIDC, scope **`offline_access`** là yêu cầu liên quan đến khả năng truy cập khi người dùng không trực tiếp hiện diện; OpenID Provider áp dụng điều kiện về flow, consent và policy trước khi cấp quyền. **Yêu cầu `offline_access` không bảo đảm có refresh token**, và refresh token nếu được cấp vẫn chịu expiration, rotation, client binding, revocation hoặc sender-constraining theo kiến trúc.
+In OIDC, the **`offline_access`** scope is a request related to access when the user is not directly present; the OpenID Provider applies flow, consent, and policy conditions before granting permission. **Requesting `offline_access` does not guarantee a refresh token**, and any refresh token issued remains subject to expiration, rotation, client binding, revocation, or sender-constraining depending on architecture.
 
-**Không dùng ID token thay access token** khi gọi API; **không dùng refresh token để gọi Resource Server**. Consent có thể dẫn đến grant được cấp, nhưng token nào được phát vẫn phụ thuộc loại flow và chính sách AS.
+**Do not use an ID token in place of an access token** when calling APIs; **do not use a refresh token to call a Resource Server**. Consent may lead to a granted authorization, yet which tokens are issued still depends on the flow type and AS policy.
 
-## 9. Grant được ghi nhận như thế nào?
+## 9. How Are Grants Recorded?
 
-Trong hệ thống có consent tồn tại lâu hơn một HTTP request, AS có thể lưu một **authorization grant/consent record** để quyết định liệu yêu cầu mới có nằm trong phạm vi đã chấp thuận hay không.
+In a system where consent persists beyond a single HTTP request, the AS can store an **authorization grant/consent record** to decide whether a new request falls within the previously approved scope.
 
-Ví dụ mô hình dữ liệu logic:
+Example logical data model:
 
 ~~~json
 {
@@ -280,32 +280,32 @@ Ví dụ mô hình dữ liệu logic:
 }
 ~~~
 
-Đây là **ví dụ nội bộ**, không phải response OAuth hay schema tiêu chuẩn bắt buộc. Những giá trị về thời gian chỉ để minh họa. Một grant có thể có quy tắc hết hạn khác, dữ liệu khác hoặc được quản lý mà không lưu thành JSON.
+This is an **internal example**, not an OAuth response or mandatory standard schema. Timestamps are illustrative only. A grant may have different expiration rules, other fields, or be managed without JSON storage.
 
-**Các thuộc tính quan trọng khi thiết kế:**
+**Key design attributes:**
 
-- **Client identity:** client nào được phép hưởng quyết định, không chuyển consent sang client khác.
-- **Subject/resource owner:** chủ thể nào đã phê duyệt, trong đúng account/tenant.
-- **Scope/resource:** chính xác quyền nào và tài nguyên nào được phép; tránh một flag `consented=true` cho mọi API.
-- **Decision source:** người dùng, admin hoặc policy có thẩm quyền, được ghi nhận đúng ngữ cảnh.
-- **Time và status:** khi nào được cấp, có hết hạn hoặc bị thu hồi chưa.
-- **Policy version:** giúp đánh giá quyết định cũ còn phù hợp khi quy tắc thay đổi hay không.
-- **Auditability:** ghi metadata đủ điều tra nhưng không tạo bản sao access/refresh token.
+- **Client identity:** which client is allowed to benefit from the decision; do not transfer consent to another client.
+- **Subject/resource owner:** which principal approved, within the exact account/tenant.
+- **Scope/resource:** exactly which permissions and resources are allowed; avoid a single `consented=true` flag for all APIs.
+- **Decision source:** user, admin, or authorized policy, accurately recorded with context.
+- **Time and status:** when it was granted, and whether it has expired or been revoked.
+- **Policy version:** helps evaluate whether a prior decision remains valid when rules change.
+- **Auditability:** record sufficient metadata for investigation without creating copies of access/refresh tokens.
 
-**Grant record không phải bearer credential**. Client không được dùng `grant_ref` như token để gọi API. Nếu hệ thống dùng một **approval reference** trong luồng bất đồng bộ, nơi nhận phải xác minh record thuộc client, subject, scope, resource, tenant và trạng thái hiện hành.
+**A grant record is not a bearer credential.** A client must not use `grant_ref` as a token to call an API. If a system uses an **approval reference** in an asynchronous flow, the receiver must verify that the record belongs to the client, subject, scope, resource, tenant, and current state.
 
-## 10. Một quyết định phải gắn với đúng OAuth transaction
+## 10. A Decision Must Be Bound to the Exact OAuth Transaction
 
-Một yêu cầu consent có thể bị tấn công bằng cách **trộn phiên**: hiển thị quyền của giao dịch A nhưng ghi nhận phê duyệt cho giao dịch B, hoặc chuyển kết quả cho client khác.
+A consent request can be attacked through **session mix-up**: displaying permissions for transaction A while recording approval for transaction B, or transferring the result to another client.
 
-Ràng buộc cần thiết ở AS:
+Necessary binding at the AS:
 
 ~~~text
 authorization_transaction:
   transaction_id  -> tx-401
   client_id       -> sales-report-app
   redirect_uri    -> https://app.example.org/oauth/callback
-  subject_ref     -> user-42 (sau xác thực)
+  subject_ref     -> user-42 (after authentication)
   tenant_ref      -> tenant-A
   requested_scope -> orders:read
   requested_aud   -> orders-api
@@ -313,100 +313,100 @@ authorization_transaction:
   current_state   -> WAITING_FOR_DECISION
 ~~~
 
-Khi người dùng bấm Approve, AS phải **chấp thuận chính giao dịch đã được hiển thị và kiểm tra**, không chấp nhận việc browser tùy ý sửa `client_id`, `scope` hoặc `resource` qua hidden inputs rồi AS ghi nhận quyền mới.
+When the user clicks Approve, the AS must **approve the exact transaction that was displayed and verified**, without allowing the browser to arbitrarily modify `client_id`, `scope`, or `resource` via hidden inputs and have the AS record new permissions.
 
-### Luồng phê duyệt an toàn
+### Secure Approval Flow
 
 ~~~mermaid
 flowchart TD
-    A["AS nhận authorization request"] --> B{"Client, redirect, flow hợp lệ?"}
-    B -->|Không| X["Reject, không chuyển tới URI chưa tin"]
-    B -->|Có| C["Xác thực/chọn account theo policy"]
-    C --> D["Tính scope/resource tối đa được cấp"]
-    D --> E{"Grant còn phù hợp hoặc cần hỏi consent?"}
-    E -->|Có thể dùng grant hợp lệ| J["Ghi nhận quyền được phép theo grant"]
-    E -->|Cần quyết định mới| F["Hiển thị client, account, scope, resource"]
-    F --> G{"Approve hay Deny?"}
-    G -->|Deny| Y["access_denied; không cấp grant mới"]
-    G -->|Approve| H{"Session, transaction và policy còn hợp lệ?"}
-    H -->|Không| X
-    H -->|Có| I["Commit decision/grant nguyên tử"]
+    A["AS receives authorization request"] --> B{"Valid client, redirect, flow?"}
+    B -->|No| X["Reject, do not redirect to untrusted URI"]
+    B -->|Yes| C["Authenticate/select account per policy"]
+    C --> D["Compute max grantable scope/resource"]
+    D --> E{"Existing grant still valid or consent needed?"}
+    E -->|Can use valid grant| J["Record permitted rights per grant"]
+    E -->|New decision needed| F["Display client, account, scope, resource"]
+    F --> G{"Approve or Deny?"}
+    G -->|Deny| Y["access_denied; do not issue new grant"]
+    G -->|Approve| H{"Session, transaction, and policy still valid?"}
+    H -->|No| X
+    H -->|Yes| I["Atomically commit decision/grant"]
     I --> J
-    J --> K["Phát code có PKCE/client/redirect binding"]
-    K --> L["Token endpoint kiểm code/grant rồi cấp token"]
+    J --> K["Issue code with PKCE/client/redirect binding"]
+    K --> L["Token endpoint verifies code/grant then issues token"]
 ~~~
 
-Các trạng thái minh họa; triển khai thực tế có thể sắp xếp kiểm policy và tương tác theo flow khác nhau. Nhưng **việc bấm Approve không được tạo ra quyền vượt eligible scope**, cũng không được áp dụng cho giao dịch đã hết hạn hoặc đã bị thay đổi.
+States are illustrative; real implementations may order policy checks and interactions differently per flow. However, **clicking Approve must not produce permissions exceeding eligible scope**, nor apply to an expired or modified transaction.
 
-### Chống CSRF, clickjacking và double submit
+### Defending Against CSRF, Clickjacking, and Double Submit
 
-- Bảo vệ session và **anti-CSRF** cho thao tác consent theo cơ chế AS; không xem `state` của OAuth client là đủ cho mọi form của AS.
-- Cấu hình **Content Security Policy** và các biện pháp ngăn clickjacking trên trang consent, đặc biệt với quyền nhạy cảm.
-- Không cho browser sửa quyền/identifiers quan trọng mà AS không đối chiếu lại với transaction tin cậy.
-- Nếu hai tab cùng thao tác cùng transaction, chỉ ghi nhận **một kết quả nhất quán**; không tạo grant trái chiều hoặc cấp token nhiều nhánh trái policy.
-- Chống approval replay: quyết định của transaction đã hoàn tất không được áp dụng cho một giao dịch mới.
+- Protect sessions and enforce **anti-CSRF** on consent actions using AS mechanisms; do not treat the OAuth client's `state` as sufficient for every AS form.
+- Configure **Content Security Policy** and anti-clickjacking measures on the consent page, especially for sensitive permissions.
+- Do not let the browser modify critical permissions/identifiers without the AS reconciling against the trusted transaction.
+- If two tabs act on the same transaction simultaneously, record only **one consistent outcome**; do not create conflicting grants or issue multiple token branches violating policy.
+- Prevent approval replay: a decision for a completed transaction must not apply to a new transaction.
 
-## 11. Quyết định Từ chối phải được tôn trọng từ đầu tới cuối
+## 11. A Deny Decision Must Be Respected End-to-End
 
-**Deny** là kết quả hợp lệ của một quy trình consent; không phải lỗi client nên lén retry để né quyết định của người dùng.
+**Deny** is a valid outcome of a consent process; it is not an error that the client should covertly retry to bypass the user's decision.
 
-Khi Resource Owner từ chối một authorization request hợp lệ, Authorization Server có thể trả lỗi **`access_denied`** tới **redirect URI đã được xác minh**, theo quy tắc của authorization endpoint:
+When the Resource Owner denies a valid authorization request, the Authorization Server may return an **`access_denied`** error to the **verified redirect URI**, per authorization endpoint rules:
 
 ~~~http
 HTTP/1.1 302 Found
 Location: https://app.example.org/oauth/callback?error=access_denied&state=<original-state>
 ~~~
 
-Đây là ví dụ, không phải mọi flow đều chuyển hướng theo đúng URL/cấu trúc này. **Nếu client_id hoặc redirect URI không hợp lệ, AS không được tự redirect tới URI không tin cậy**, kể cả để trả lỗi.
+This is an example; not every flow redirects with this exact URL/structure. **If client_id or redirect URI is invalid, the AS must not redirect to an untrusted URI**, even to return an error.
 
-Client nên:
+The client should:
 
-1. Phân biệt **user denied** với lỗi mạng hoặc token endpoint.
-2. Không hiển thị thông báo “đăng nhập thất bại” nếu thực tế người dùng đã xác thực nhưng từ chối quyền.
-3. Không tự đổi flow sang scope rộng hơn hoặc thử lại âm thầm nhiều lần.
-4. Cho phép tiếp tục trải nghiệm không cần quyền đó khi có thể.
-5. Chỉ bắt đầu lại yêu cầu consent khi có **hành động mới rõ ràng** từ người dùng hoặc một chính sách hợp lệ.
+1. Distinguish **user denied** from network or token endpoint errors.
+2. Not display a "login failed" message if the user actually authenticated but declined permissions.
+3. Not silently switch flows to broader scopes or retry repeatedly in the background.
+4. Allow continuing the experience without those permissions when possible.
+5. Re-initiate a consent request only upon an **explicit new action** by the user or a valid policy trigger.
 
-AS phải đảm bảo quyết định Deny **không phát authorization code mới có thể đổi lấy quyền vừa bị từ chối** và **không cấp access token** cho request ấy. Nếu đã có grant cũ, cách Deny ảnh hưởng đến grant cũ cần được **quy định riêng**: từ chối một authorization request mới **không nhất thiết tự thu hồi toàn bộ access token đã cấp trước đó**.
+The AS must ensure a Deny decision **issues no new authorization code exchangeable for the denied permissions** and **issues no access token** for that request. If an older grant already exists, how Deny affects the prior grant must be **explicitly specified**: denying a new authorization request **does not necessarily revoke all previously issued access tokens**.
 
-## 12. Consent bị thay đổi, hết hạn hoặc bị thu hồi thì sao?
+## 12. What Happens When Consent Changes, Expires, or Is Revoked?
 
-Consent không nên được hiểu là một cờ vĩnh viễn. Tùy chính sách, người dùng hoặc admin có thể:
+Consent should not be treated as a permanent flag. Depending on policy, a user or admin may:
 
-- **Thu hồi kết nối** với một client.
-- **Giảm quyền** từ `orders:read orders:write` xuống `orders:read`.
-- **Ngừng cho phép offline access** hoặc vô hiệu hóa refresh token.
-- **Đổi tenant/account** mà app được phép truy cập.
-- **Hết hạn một grant** theo thời gian hoặc policy.
-- **Bị thu hồi quyền nền tảng** do tài khoản/role/membership thay đổi.
+- **Revoke connection** with a client.
+- **Reduce permissions** from `orders:read orders:write` down to `orders:read`.
+- **Stop allowing offline access** or invalidate refresh tokens.
+- **Change the tenant/account** the app may access.
+- **Expire a grant** based on time or policy.
+- **Have underlying permissions revoked** due to account/role/membership changes.
 
-Sự thay đổi cần đi qua các lớp:
+Changes need to propagate across layers:
 
-| Lớp | Khi thu hồi/quyền giảm |
+| Layer | Upon Revocation/Permission Reduction |
 |---|---|
-| **Grant/consent record tại AS** | Đánh dấu revoked/expired, cập nhật quyền được phép |
-| **Authorization endpoint** | Không tự cấp lại quyền đã bị thu hồi từ grant cũ |
-| **Token endpoint** | Từ chối refresh hoặc chỉ cấp quyền còn được phép theo policy |
-| **Refresh token** | Có thể cần thu hồi token hoặc token family để ngăn tiếp tục xin access token |
-| **Access token đang còn hạn** | Cần chính sách thu hồi sớm hoặc chấp nhận cửa sổ hiệu lực còn lại |
-| **Resource Server** | Kiểm token và quyền hiện hành; không cho phép chỉ vì consent record từng APPROVED |
+| **Grant/consent record at AS** | Mark revoked/expired, update permitted rights |
+| **Authorization endpoint** | Do not automatically re-issue revoked permissions from the old grant |
+| **Token endpoint** | Reject refresh or issue only still-permitted rights per policy |
+| **Refresh token** | May require revoking the token or token family to prevent further access token requests |
+| **Active unexpired access tokens** | Requires an early revocation policy or accepting the remaining validity window |
+| **Resource Server** | Check token and current permissions; do not allow simply because the consent record was once APPROVED |
 
-**Thu hồi consent không đồng nghĩa tất cả JWT access token đã phát trước đó lập tức vô hiệu**. Một Resource Server chỉ kiểm chữ ký và `exp` có thể vẫn nhận access token cho tới khi hết hạn, nếu không có denylist/token epoch/kiểm tra trạng thái hoặc biện pháp tương đương.
+**Revoking consent does not immediately invalidate all previously issued JWT access tokens.** A Resource Server that only checks signature and `exp` may still accept an access token until expiration unless there is a denylist/token epoch/status check or equivalent mechanism.
 
-Với **opaque access token**, introspection có thể phản ánh trạng thái bị vô hiệu hóa, nhưng **cache introspection** có thể tạo độ trễ. Với **refresh token rotation**, AS còn cần xử lý các token cũ và phát hiện reuse theo chính sách.
+With **opaque access tokens**, introspection can reflect the invalidated status, though **introspection caching** can introduce delay. With **refresh token rotation**, the AS must also handle old tokens and detect reuse per policy.
 
-### Phân biệt revoke với logout
+### Distinguishing Revoke from Logout
 
-**Đăng xuất** khỏi ứng dụng hoặc AS session và **thu hồi quyền truy cập OAuth** là hai thao tác khác nhau. Logout ở một browser không bảo đảm app bên thứ ba mất mọi access/refresh token đã lưu. Nếu người dùng muốn ngừng cấp quyền, cần cơ chế **disconnect/revoke grant/token** phù hợp; token revocation theo **RFC 7009** là một công cụ ở tầng OAuth, không phải bản thân định nghĩa consent.
+**Logging out** of an application or AS session and **revoking OAuth access permissions** are two distinct operations. Logging out in a browser does not guarantee a third-party app loses all stored access/refresh tokens. If a user wants to stop granting access, an appropriate **disconnect/revoke grant/token** mechanism is needed; token revocation under **RFC 7009** is an OAuth-layer tool, not the definition of consent itself.
 
-## 13. Consent không thay được Resource Server authorization
+## 13. Consent Cannot Replace Resource Server Authorization
 
-Một người dùng có thể chấp thuận cho **sales-report-app** đọc đơn hàng, nhưng điều đó **không chứng minh** ứng dụng được đọc mọi đơn hàng trên hệ thống.
+A user may approve **sales-report-app** to read orders, but that **does not prove** the app may read every order in the system.
 
-Ví dụ:
+Example:
 
 ~~~text
-Access token đã được AS cấp:
+Access token issued by AS:
   iss        = https://auth.example.org
   sub        = user-42
   client_id  = sales-report-app
@@ -416,11 +416,11 @@ Access token đã được AS cấp:
 Request:
   GET /tenants/tenant-B/orders/order-99
 
-Thực tế:
-  user-42 chỉ có quyền đọc đơn của tenant-A
+Reality:
+  user-42 only has permission to read orders for tenant-A
 ~~~
 
-**Resource Server phải từ chối** nếu request truy cập ngoài tenant hoặc quyền đối tượng, dù chữ ký JWT đúng và `scope=orders:read`.
+**The Resource Server must deny** if the request accesses outside the permitted tenant or object permissions, even with a valid JWT signature and `scope=orders:read`.
 
 ~~~text
 authorizeReadOrder(request):
@@ -447,96 +447,96 @@ authorizeReadOrder(request):
     return 200, allowedOrderFields(order)
 ~~~
 
-Pseudocode này minh họa trách nhiệm, **không phải validator có thể dùng trực tiếp**. JWT access token cần kiểm chữ ký, issuer, audience, time claims và profile; opaque token cần xác minh qua introspection/nguồn trạng thái đáng tin. Các điều kiện quyền tài nguyên phải được thực thi sau khi biết principal đáng tin.
+This pseudocode illustrates responsibilities and **is not a production-ready validator**. JWT access tokens need signature, issuer, audience, time claims, and profile checks; opaque tokens need verification via introspection/trusted state source. Resource permission checks must execute after identifying a trusted principal.
 
-**Một claim tự ghi `consent=true` trong token chưa xác minh không có giá trị tin cậy.** Kể cả claim đã ký, nó chỉ có ý nghĩa theo hợp đồng AS–RS và không thay kiểm policy hiện hành.
+**A self-asserted `consent=true` claim inside an unverified token has no trust value.** Even when signed, claims only carry meaning under the AS–RS contract and do not replace checking current policy.
 
-## 14. Consent phishing: khi người dùng bị dụ cấp quyền cho ứng dụng lạ
+## 14. Consent Phishing: When Users Are Tricked into Granting Access to Untrusted Apps
 
-Một kiểu tấn công không cần đánh cắp mật khẩu là **OAuth consent phishing**:
+An attack that does not require stealing passwords is **OAuth consent phishing**:
 
-1. Kẻ tấn công tạo hoặc kiểm soát một OAuth client có tên/biểu tượng dễ gây nhầm.
-2. Họ gửi cho nạn nhân liên kết “xem tài liệu”, “đồng bộ dữ liệu”, “xác minh bảo mật”.
-3. Nạn nhân được đưa đến **Authorization Server thật** và đăng nhập.
-4. Trang consent yêu cầu scope có giá trị cao, chẳng hạn quyền đọc dữ liệu.
-5. Nếu nạn nhân chấp thuận, AS có thể cấp token cho **client của attacker** trong phạm vi được cấp.
+1. The attacker creates or controls an OAuth client with a misleading name/icon.
+2. They send the victim a link to "view document", "sync data", or "verify security".
+3. The victim is taken to the **real Authorization Server** and logs in.
+4. The consent page requests high-value scopes, such as data read access.
+5. If the victim approves, the AS may issue tokens to **the attacker's client** within the granted scope.
 
 ~~~mermaid
 sequenceDiagram
-    participant X as Client do attacker kiểm soát
-    actor U as Người dùng
-    participant AS as Authorization Server thật
+    participant X as Attacker-controlled Client
+    actor U as User
+    participant AS as Real Authorization Server
     participant API as Resource Server
-    X-->>U: Link dụ kết nối ứng dụng
-    U->>AS: Đăng nhập tại AS thật
-    AS->>U: Consent của client attacker, scope yêu cầu
-    U->>AS: Chấp thuận do hiểu nhầm
-    AS-->>X: Authorization code qua redirect hợp lệ của client attacker
-    X->>AS: Đổi code theo grant/client binding
-    AS-->>X: Access token nếu grant hợp lệ
-    X->>API: Gọi API bằng token đã được cấp
+    X-->>U: Phishing link to connect app
+    U->>AS: Log in at real AS
+    AS->>U: Consent for attacker client, requested scopes
+    U->>AS: Approves due to deception
+    AS-->>X: Authorization code via attacker client's valid redirect
+    X->>AS: Exchange code per grant/client binding
+    AS-->>X: Access token if grant is valid
+    X->>API: Call API with issued token
 ~~~
 
-**Trang đăng nhập thật và chữ ký token hợp lệ không tự chứng minh quyết định cấp quyền là khôn ngoan.** AS có thể phát token đúng giao thức cho một client không đáng tin mà người dùng vừa bị dụ phê duyệt.
+**A real login page and valid token signature do not by themselves prove an authorization decision was wise.** The AS can issue protocol-compliant tokens to an untrusted client that the user was just tricked into approving.
 
-### Giảm nguy cơ consent phishing
+### Mitigating Consent Phishing Risk
 
-- **Xác minh publisher/client** khi có khả năng; không để tên ứng dụng tự khai tạo cảm giác được chứng nhận.
-- **Least privilege:** hạn chế scope nhạy cảm, đặc biệt quyền ghi/xóa hoặc truy cập lâu dài.
-- **Consent screen rõ ràng:** ai xin, loại dữ liệu, phạm vi, tài khoản và cách thu hồi.
-- **Admin/client governance:** với tenant doanh nghiệp, quản lý app cho phép, scope nhạy cảm và quyền phê duyệt admin theo chính sách.
-- **Step-up/risk-based controls:** tăng kiểm tra cho quyền tác động lớn, nhưng không xem MFA là bảo đảm người dùng đã hiểu scope.
-- **Monitoring:** phát hiện số lượng phê duyệt bất thường, client mới xin quyền rộng, grant/token usage bất thường.
-- **User awareness:** không chấp thuận ứng dụng từ link không mong muốn; kiểm chính tên ứng dụng và quyền, không chỉ domain login.
+- **Verify publishers/clients** where possible; do not let self-declared app names create an impression of certification.
+- **Least privilege:** restrict sensitive scopes, especially write/delete or long-lived access.
+- **Clear consent screen:** who asks, data types, scope, account, and how to revoke.
+- **Admin/client governance:** for enterprise tenants, manage allowed apps, sensitive scopes, and admin approval policies.
+- **Step-up/risk-based controls:** increase scrutiny for high-impact permissions, though do not treat MFA as proof the user understood the scopes.
+- **Monitoring:** detect unusual approval spikes, new clients requesting broad scopes, and anomalous grant/token usage.
+- **User awareness:** do not approve apps from unexpected links; inspect the exact app name and permissions, not just the login domain.
 
-Trong **Device Authorization Grant**, attacker còn có thể dụ nạn nhân nhập **user_code của thiết bị do attacker khởi tạo** trên trang AS thật. Nguyên tắc chung vẫn là **chỉ phê duyệt giao dịch bạn chủ động khởi tạo, với client và quyền đúng dự kiến**.
+In the **Device Authorization Grant**, attackers can also trick victims into entering an **attacker-initiated device's `user_code`** on the real AS page. The general rule remains: **only approve transactions you actively initiated, for the expected client and permissions**.
 
-## 15. Other threats: CSRF, clickjacking, scope tampering và mix-up
+## 15. Other Threats: CSRF, Clickjacking, Scope Tampering, and Mix-Up
 
-| Tấn công / lỗi | Cách xảy ra | Kiểm soát |
+| Attack / Flaw | How It Occurs | Control |
 |---|---|---|
-| **Consent CSRF** | Browser bị dụ gửi thao tác Approve cho transaction không mong muốn | CSRF protection và session/transaction binding tại AS |
-| **Clickjacking** | Trang consent bị lồng/che khiến người dùng bấm nhầm | CSP `frame-ancestors` và bảo vệ UI theo chính sách |
-| **Scope tampering** | Browser sửa hidden input từ read thành write | AS đối chiếu với transaction server-side, không tin form body |
-| **Client impersonation trong UI** | Client khai tên/logo gây nhầm | Hiển thị metadata đăng ký đáng tin, kiểm publisher khi cần |
-| **Authorization response injection** | Client nhận callback không thuộc phiên của mình | `state`, PKCE, issuer/AS binding, redirect URI chuẩn |
-| **AS mix-up** | Code được đưa sang token endpoint issuer khác | Client gắn issuer với từng flow và kiểm theo profile |
-| **Overbroad consent** | Ứng dụng xin nhiều scope không cần | Scope review, least privilege, consent rõ từng nhóm quyền |
-| **Silent permission expansion** | App dùng grant cũ để xin tài nguyên mới | AS so approved scope/resource, yêu cầu ủy quyền mới khi cần |
-| **Replayed approval** | Cùng thao tác Approve tác động hai transaction | Atomic state transition, one-time transaction |
-| **Stale membership** | Quyền bị thu hồi nhưng token JWT vẫn chứa claims cũ | RS kiểm policy hiện hành hoặc cơ chế revocation/epoch |
+| **Consent CSRF** | Browser is tricked into submitting Approve for an unwanted transaction | CSRF protection and session/transaction binding at the AS |
+| **Clickjacking** | Consent page is framed/overlaid causing accidental clicks | CSP `frame-ancestors` and policy-driven UI protections |
+| **Scope tampering** | Browser alters a hidden input from read to write | AS reconciles against server-side transaction, distrusting form body |
+| **Client impersonation in UI** | Client declares misleading name/logo | Display trusted registration metadata, verify publishers where needed |
+| **Authorization response injection** | Client accepts a callback not belonging to its session | `state`, PKCE, issuer/AS binding, exact redirect URI |
+| **AS mix-up** | Code is sent to a different issuer's token endpoint | Client binds issuer per flow and validates per profile |
+| **Overbroad consent** | App requests many unnecessary scopes | Scope review, least privilege, clear per-group consent |
+| **Silent permission expansion** | App uses an old grant to request new resources | AS compares approved scope/resource, requires fresh authorization when needed |
+| **Replayed approval** | One Approve action affects two transactions | Atomic state transition, one-time transaction |
+| **Stale membership** | Permissions were revoked yet JWT still holds old claims | RS checks current policy or uses revocation/epoch mechanism |
 
-**Không có một lớp duy nhất đủ thay các lớp khác.** Ví dụ PKCE giúp chống authorization code interception nhưng không giải thích cho người dùng vì sao app xin `payments:charge`; consent UI giúp người dùng quyết định nhưng không bảo vệ Resource Server khi audience sai.
+**No single layer suffices to replace the others.** For example, PKCE helps prevent authorization code interception but does not explain to the user why an app asks for `payments:charge`; consent UI helps the user decide but does not protect the Resource Server if the audience is wrong.
 
-## 16. Incremental authorization: xin thêm quyền khi thật sự cần
+## 16. Incremental Authorization: Requesting More Permissions Only When Truly Needed
 
-Một ứng dụng nên bắt đầu với quyền tối thiểu và chỉ xin thêm khi người dùng chủ động dùng chức năng cần quyền đó.
+An application should start with minimal permissions and only request more when the user actively uses a feature requiring those permissions.
 
-Ví dụ:
+Example:
 
-| Thời điểm | Nhu cầu thực | Quyền hợp lý |
+| Moment | Actual Need | Reasonable Permission |
 |---|---|---|
-| Lần đầu liên kết | Xem danh sách đơn hàng | `orders:read` |
-| Khi user muốn cập nhật trạng thái đơn | Sửa đơn hàng theo quyền của user | Xin thêm `orders:write` nếu được phép |
-| Khi user muốn thanh toán | Tác vụ payment riêng | Một grant/quyền phù hợp cho Payments API, kiểm rủi ro và xác nhận |
+| Initial link | View order list | `orders:read` |
+| When user wants to update order status | Edit orders per user permissions | Request additional `orders:write` if allowed |
+| When user wants to make a payment | Separate payment task | Appropriate grant/permission for Payments API, risk check, and confirmation |
 
-**Incremental authorization** là mô hình giảm phạm vi quyền được cấp sớm; cách AS hỗ trợ yêu cầu scope thêm và diễn giải consent có thể khác nhau giữa providers. Không mặc định mọi AS tự gộp grant mới vào grant cũ, hoặc tự động cấp toàn bộ tập scope từng được yêu cầu.
+**Incremental authorization** is a model for minimizing early granted scope; how an AS supports additional scope requests and interprets consent varies across providers. Do not assume every AS automatically merges a new grant into an old grant, or automatically issues the union of all previously requested scopes.
 
-Đối với quyền có cấu trúc phức tạp (ví dụ chỉ xem giao dịch trong một tài khoản cụ thể), **OAuth 2.0 Rich Authorization Requests (RFC 9396)** định nghĩa cách mang `authorization_details` trong những hệ thống hỗ trợ. Nhưng **authorization_details không tự sinh ra quyền**: AS vẫn cần kiểm policy/approval, và API vẫn cần thực thi ràng buộc được cấp.
+For complex structured permissions (e.g., viewing transactions only in a specific account), **OAuth 2.0 Rich Authorization Requests (RFC 9396)** defines how to carry `authorization_details` in supporting systems. However, **`authorization_details` does not generate permissions on its own**: the AS still checks policy/approval, and the API still enforces the granted constraints.
 
-### Không dùng dark patterns ở consent
+### Avoid Dark Patterns in Consent
 
-Một UI có nút “Đồng ý” thật lớn và “Không đồng ý” gần như vô hình có thể làm người dùng cấp quyền ngoài ý muốn. Ngoài yêu cầu giao thức, chất lượng quyết định phụ thuộc vào giao diện:
+A UI with a huge "Agree" button and a nearly invisible "Disagree" option can push users into unintended grants. Beyond protocol requirements, decision quality depends on interface design:
 
-- Dùng ngôn ngữ dễ hiểu, tách rõ quyền đọc và quyền sửa.
-- Không gom quyền không liên quan thành một lựa chọn mơ hồ nếu có thể phân quyền hẹp.
-- Không gọi consent là “xác minh bảo mật bắt buộc” khi thực tế đang xin quyền truy cập mới.
-- Không tự chuyển sang màn hình cấp quyền rộng hơn sau khi user vừa từ chối.
-- Cung cấp đường xem lại/thu hồi các ứng dụng đã kết nối.
+- Use plain language, clearly separating read and write permissions.
+- Do not bundle unrelated permissions into one vague choice when narrow scoping is possible.
+- Do not label consent as "mandatory security verification" when actually requesting new access permissions.
+- Do not redirect to a broader permission screen right after the user denies.
+- Provide a path to review/revoke connected apps.
 
-## 17. Multi-tenant và admin consent: quyết định phải đúng phạm vi
+## 17. Multi-Tenant and Admin Consent: Decisions Must Match the Exact Scope
 
-Một user có thể thuộc **tenant-A** và **tenant-B**, nhưng chỉ có quyền admin ở tenant-A. Khi người này chấp thuận app cho tổ chức:
+A user may belong to **tenant-A** and **tenant-B**, yet hold admin rights only in tenant-A. When they approve an app for the organization:
 
 ~~~text
 subject:      user-42
@@ -546,44 +546,44 @@ approved:     orders:read
 decision:     tenant-admin-consent
 ~~~
 
-Không được suy quyết định ấy áp dụng cho tenant-B. Mỗi grant/consent record cần được gắn với **tenant, người có thẩm quyền, quyền và resource** theo chính sách.
+This decision must not be inferred to apply to tenant-B. Every grant/consent record must be bound to **tenant, authorized principal, permissions, and resource** per policy.
 
-**Admin consent không phải quyền truy cập vô điều kiện vào mọi tài nguyên.** Ví dụ tổ chức có thể chấp thuận cho app khả năng gọi Orders API, nhưng Resource Server vẫn kiểm client/service principal, tenant boundary, user delegation (nếu cần) và giới hạn dữ liệu.
+**Admin consent is not unconditional access to all resources.** For example, an organization may approve an app to call the Orders API, but the Resource Server still checks client/service principal, tenant boundaries, user delegation (if required), and data limits.
 
-Những kiểm tra tối thiểu:
+Minimum checks:
 
-1. Người bấm Approve có đúng **vai trò được phép chấp thuận thay tổ chức** không?
-2. Quyền đó thuộc **đúng tenant** và không vượt khỏi chính sách của tổ chức?
-3. App có được đăng ký/phê duyệt cho những **scopes và resources** đang xin không?
-4. Nếu app cần thao tác thay mặt end user, **sự chấp thuận của admin** có đủ theo policy hay vẫn cần kiểm quyền của user từng request?
-5. Khi admin mất quyền hoặc app bị cấm, grant/token có được đánh giá lại/thu hồi phù hợp?
+1. Does the person clicking Approve hold the **appropriate role to approve on behalf of the organization**?
+2. Do those permissions belong to the **exact tenant** and stay within organizational policy?
+3. Is the app registered/approved for the requested **scopes and resources**?
+4. If the app acts on behalf of an end user, is **admin approval** sufficient under policy or must each request still verify the user's permissions?
+5. When the admin loses privileges or the app is banned, are grants/tokens re-evaluated/revoked appropriately?
 
-Đừng trộn **user delegation** và **application permission**. Client Credentials grant thường biểu diễn **quyền của service/client**, không tự đại diện cho user. Những quyền application-level có thể cần quy trình cấp phép quản trị, không phải consent của một người dùng bình thường.
+Do not mix **user delegation** and **application permission**. Client Credentials grants typically represent **service/client permissions**, not an end user. Application-level permissions may require administrative authorization workflows rather than an ordinary user's consent.
 
-## 18. Ví dụ triển khai: state machine và policy evaluation
+## 18. Implementation Example: State Machine and Policy Evaluation
 
-Một AS có thể biểu diễn authorization transaction như sau:
+An AS can represent an authorization transaction as follows:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> REQUESTED: Client khởi tạo
-    REQUESTED --> WAITING_FOR_USER: AS kiểm client/policy
-    REQUESTED --> REJECTED: Request không hợp lệ
-    WAITING_FOR_USER --> APPROVED: Quyết định chấp thuận hợp lệ
-    WAITING_FOR_USER --> DENIED: Từ chối
-    WAITING_FOR_USER --> EXPIRED: Quá thời hạn giao dịch
-    APPROVED --> CODE_ISSUED: Phát code gắn grant/PKCE
-    CODE_ISSUED --> TOKEN_ISSUED: Đổi code hợp lệ, một lần
-    CODE_ISSUED --> EXPIRED: Code hết hạn
+    [*] --> REQUESTED: Client initiates
+    REQUESTED --> WAITING_FOR_USER: AS checks client/policy
+    REQUESTED --> REJECTED: Invalid request
+    WAITING_FOR_USER --> APPROVED: Valid approval decision
+    WAITING_FOR_USER --> DENIED: Denied
+    WAITING_FOR_USER --> EXPIRED: Transaction timed out
+    APPROVED --> CODE_ISSUED: Issue code bound to grant/PKCE
+    CODE_ISSUED --> TOKEN_ISSUED: Valid single-use code exchange
+    CODE_ISSUED --> EXPIRED: Code expired
     DENIED --> [*]
     REJECTED --> [*]
     EXPIRED --> [*]
     TOKEN_ISSUED --> [*]
 ~~~
 
-Đây là **mô hình khái niệm**, không phải tập trạng thái bắt buộc của OAuth 2.0. Grant có thể tiếp tục tồn tại sau khi code đã dùng, và access/refresh token có vòng đời riêng.
+This is a **conceptual model**, not a mandatory OAuth 2.0 state set. A grant may continue to exist after the code is consumed, and access/refresh tokens have separate lifecycles.
 
-### Pseudocode tại Authorization Server
+### Pseudocode at the Authorization Server
 
 ~~~text
 handleConsentDecision(httpRequest, authenticatedSession):
@@ -622,15 +622,15 @@ handleConsentDecision(httpRequest, authenticatedSession):
     )
 ~~~
 
-**Pseudocode thiết kế**, không phải thư viện OAuth hoàn chỉnh. Trong một hệ thống thật, cần kiểm đúng **authorization request**, CSRF, session binding, code single-use, PKCE, redirect URI, issuer, persistence, concurrency và error semantics. Không thể chỉ cho client gửi `approved=true` rồi ký token.
+**Design pseudocode**, not a complete OAuth library. In a real system, you must properly verify the **authorization request**, CSRF, session binding, single-use code, PKCE, redirect URI, issuer, persistence, concurrency, and error semantics. You cannot simply let a client send `approved=true` and sign a token.
 
-### Tính nguyên tử khi người dùng bấm hai lần
+### Atomicity When the User Clicks Twice
 
-Nếu cùng transaction được gửi **Approve** và **Deny** từ hai tab khác nhau gần như đồng thời, AS cần có **state transition nhất quán**, không phát token từ một nhánh sau khi nhánh kia đã hoàn tất. Nếu giao dịch đang bị thay đổi scope/resource, phải yêu cầu quyết định mới hoặc từ chối, không dùng phê duyệt cũ cho dữ liệu mới.
+If **Approve** and **Deny** are submitted for the same transaction from two different tabs nearly simultaneously, the AS needs a **consistent state transition**, issuing no token from one branch after the other has completed. If the transaction is undergoing scope/resource changes, a new decision or rejection must be required rather than applying old approval to new data.
 
-## 19. Consent và audit: cần ghi gì, không ghi gì?
+## 19. Consent and Audit: What to Log and What Not to Log?
 
-Để giải quyết khiếu nại “Tôi chưa cấp quyền cho ứng dụng này”, AS có thể cần audit có kiểm soát:
+To resolve disputes like "I never granted permission to this app", the AS may need controlled auditing:
 
 ~~~json
 {
@@ -647,9 +647,9 @@ Nếu cùng transaction được gửi **Approve** và **Deny** từ hai tab kh�
 }
 ~~~
 
-Các giá trị chỉ minh họa. **subject_ref, tenant_ref và grant_ref** là dữ liệu có khả năng liên kết hoạt động với người dùng; lưu theo mục đích, phân quyền, retention và yêu cầu riêng tư phù hợp. Trường `requested_scope_set` có thể là **nhãn chuẩn hóa** do AS kiểm soát để tránh đưa raw input tùy ý hoặc dữ liệu có độ phân biệt cao vào metrics.
+Values are illustrative only. **`subject_ref`, `tenant_ref`, and `grant_ref`** are data capable of linking activity to a user; store them according to purpose, access control, retention, and privacy requirements. The `requested_scope_set` field can be an AS-controlled **normalized label** to avoid putting arbitrary raw input or high-cardinality data into metrics.
 
-**Không log**:
+**Do not log**:
 
 ~~~text
 Authorization: Bearer <access-token>
@@ -661,148 +661,148 @@ client_secret=<secret>
 raw-consent-page-with-session-cookies
 ~~~
 
-Mã lỗi, request ID và grant reference đáng tin thường đủ để tra cứu. Với **JWT access token**, payload JWS có thể đọc được dù chữ ký hợp lệ; không lưu toàn bộ token hoặc claims không cần. **Refresh token có thể duy trì truy cập lâu hơn access token** và cần tránh xuất hiện trong analytics, APM hoặc log.
+Error codes, request IDs, and trusted grant references are usually sufficient for tracing. With **JWT access tokens**, JWS payloads are readable even when signatures are valid; do not store entire tokens or unnecessary claims. **Refresh tokens can maintain access longer than access tokens** and must be kept out of analytics, APM, or logs.
 
-Không thu thập mọi dữ liệu vì “để sau này audit”; hãy xác định trường cần, ai được xem và xóa khi nào. Một consent record được lưu để chứng minh quyết định **không đồng nghĩa bản sao của access token phải được lưu cùng record**.
+Do not collect all data "just for future auditing"; define required fields, who may view them, and when they are deleted. Storing a consent record to prove a decision **does not mean copies of access tokens should be stored alongside the record**.
 
-## 20. Ba tình huống xuyên suốt
+## 20. Three End-to-End Scenarios
 
-### Tình huống A — Cho ứng dụng đọc báo cáo
+### Scenario A — Allowing a Reporting App to Read
 
-User-42 chọn kết nối Sales Report với Orders API.
+User-42 chooses to connect Sales Report to the Orders API.
 
-1. Client xin `orders:read` qua Authorization Code + PKCE.
-2. AS kiểm client, redirect URI và quyền tối đa; hiển thị thông tin cho user.
-3. User chấp thuận quyền đọc, không chấp thuận quyền sửa.
-4. AS ghi nhận grant phù hợp và phát code.
-5. Client đổi code tại token endpoint, nhận access token dành cho **orders-api**.
-6. Orders API kiểm token và quyền với từng đơn hàng.
+1. Client requests `orders:read` via Authorization Code + PKCE.
+2. AS validates client, redirect URI, and max permissions; displays information to the user.
+3. User approves read permission, not edit permission.
+4. AS records the appropriate grant and issues a code.
+5. Client exchanges the code at the token endpoint, receiving an access token for **orders-api**.
+6. Orders API verifies the token and permissions for each order.
 
-**Điểm cần nhớ:** consent quyết định phạm vi được phép cấp, không biến app thành chủ sở hữu mọi đơn hàng.
+**Key takeaway:** consent determines the grantable scope; it does not make the app the owner of every order.
 
-### Tình huống B — Từ chối quyền quá rộng
+### Scenario B — Denying Overbroad Permissions
 
-Ứng dụng bất ngờ yêu cầu `orders:read payments:charge`. Người dùng chỉ muốn xem báo cáo, nên bấm Từ chối.
+The app unexpectedly requests `orders:read payments:charge`. The user only wants to view reports, so they click Deny.
 
-- AS không cấp token cho request vừa bị từ chối.
-- Client hiển thị tình trạng “Chưa kết nối” thay vì âm thầm xin lại quyền.
-- Nếu client muốn cung cấp tính năng chỉ đọc, nó có thể khởi tạo **một request mới với phạm vi hẹp** theo hành động rõ ràng của người dùng.
-- Nếu tồn tại grant cũ, việc grant ấy còn hiệu lực hay không theo **quy trình thu hồi/đổi quyền** riêng; Deny request mới không tự xóa mọi token cũ.
+- The AS does not issue a token for the denied request.
+- The client displays "Not connected" instead of covertly re-requesting permissions.
+- If the client wants to offer read-only functionality, it may initiate **a new request with narrow scope** upon explicit user action.
+- If an old grant exists, whether that grant remains valid follows separate **revocation/permission-change procedures**; denying a new request does not automatically erase all prior tokens.
 
-### Tình huống C — Người dùng thu hồi consent
+### Scenario C — User Revokes Consent
 
-Sau một tháng, user-42 vào trang **Ứng dụng đã kết nối** và thu hồi Sales Report.
+A month later, user-42 visits **Connected Applications** and revokes Sales Report.
 
-- AS đánh dấu grant revoked, chặn refresh token hoặc lần cấp token mới liên quan theo policy.
-- Ứng dụng bị từ chối khi xin token tiếp theo.
-- Access token đang còn hạn cần được xử lý theo thiết kế thu hồi: JWT có thể tiếp tục được chấp nhận tới `exp` nếu RS không có kiểm tra trạng thái bổ sung.
-- Nếu ứng dụng đã tải dữ liệu và lưu bên ngoài, **thu hồi OAuth token không tự xóa dữ liệu đã sao chép**; đây là một vấn đề quản trị dữ liệu riêng.
+- The AS marks the grant revoked, blocking related refresh tokens or new token issuance per policy.
+- The application is denied when requesting subsequent tokens.
+- Unexpired access tokens must be handled according to revocation design: JWTs may remain accepted until `exp` if the RS lacks additional status checks.
+- If the app already downloaded and stored data externally, **revoking OAuth tokens does not automatically delete copied data**; that is a separate data governance issue.
 
-## 21. Ma trận kiểm thử Consent là quyết định cấp quyền
+## 21. Test Matrix: Consent Is an Authorization Decision
 
-| ID | Trường hợp | Kết quả mong đợi |
+| ID | Case | Expected Result |
 |---|---|---|
-| **S01** | Client hợp lệ, user có quyền, chấp thuận scope tối thiểu | AS cấp grant/code/token đúng phạm vi nếu các điều kiện khác đạt |
-| **S02** | User đã có grant cùng client/scope/resource còn hiệu lực | AS chỉ dùng lại trong giới hạn policy; không tăng quyền |
-| **S03** | User từ chối một request hợp lệ | Trả `access_denied` theo flow, không cấp quyền của request đó |
-| **S04** | Người dùng xem danh sách app đã cấp quyền và revoke | AS cập nhật grant/trạng thái token theo policy |
-| **F01** | User chưa xác thực mà request cần xác thực | Không tự cấp quyền |
-| **F02** | Browser gửi `approved=true` nhưng AS chưa có consent transaction hợp lệ | Từ chối |
-| **F03** | User bấm Approve với một transaction đã hết hạn | Từ chối, không cấp code/token |
-| **F04** | Consent của user A bị áp dụng vào phiên user B | Từ chối |
-| **F05** | Consent tenant-A bị áp dụng vào tenant-B | Từ chối |
-| **F06** | Client A cố dùng grant/consent của client B | Từ chối |
-| **F07** | Client yêu cầu scope ngoài quyền user hoặc ngoài policy | Không cấp scope vượt quyền |
-| **F08** | User duyệt `orders:read`, client đổi code để đòi thêm `orders:write` | Không cấp thêm quyền |
-| **F09** | Client xin resource/audience chưa được consent/cho phép | Từ chối hoặc yêu cầu flow mới theo policy |
-| **F10** | Authorization request có redirect URI chưa đăng ký | Không redirect code/error đến URI không tin cậy |
-| **F11** | Code/PKCE verifier sai sau consent thành công | Token endpoint từ chối |
-| **F12** | Authorization code đã dùng bị replay | Từ chối; không cấp thêm token |
-| **F13** | User chọn Deny nhưng client vẫn nhận access token từ request đó | Test phải phát hiện lỗi nghiêm trọng |
-| **F14** | Consent form bị CSRF hoặc clickjacking | Biện pháp CSRF/frame restriction phải chặn đường thao túng |
-| **F15** | Hidden input scope được sửa trên trang consent | AS dùng transaction/policy server-side, không cấp quyền bị sửa |
-| **F16** | Approve và Deny đồng thời cùng transaction | Một quyết định nhất quán, không tạo grant mâu thuẫn |
-| **F17** | Quyền tenant/role của user bị gỡ trước khi cấp token hoặc truy cập API | AS/RS áp dụng policy hiện hành theo yêu cầu |
-| **F18** | Access token đúng scope nhưng truy cập order của người khác | Resource Server từ chối |
-| **F19** | Token `aud=orders-api` được gửi đến Payments API | Resource Server từ chối sai audience |
-| **F20** | Client dùng OIDC ID token như access token | Resource Server từ chối sai loại |
-| **F21** | Client dùng refresh token như Bearer ở API | Resource Server từ chối sai loại |
-| **F22** | Refresh token bị dùng sau khi grant revoked | Authorization Server từ chối theo revoke policy |
-| **F23** | JWT access token cũ sau khi revoke consent | RS hành xử đúng chính sách thu hồi/TTL, không giả định token hết hiệu lực tức thì |
-| **F24** | Ứng dụng lạ xin scope rộng và người dùng mở trang consent | Hiển thị tên client, quyền/account/resource đúng, có thể Deny |
-| **F25** | OIDC `prompt=consent` hoặc `offline_access` được yêu cầu | Áp dụng quy tắc OIDC/policy, không tự cấp refresh token vô hạn |
-| **F26** | Gateway/AS/APM bật debug trong flow consent | Không ghi access/refresh token, code, verifier, session cookie |
-| **F27** | Đổi policy version hoặc client registration sau khi consent cũ | Re-evaluate grant theo quy tắc, không tự mở rộng quyền |
+| **S01** | Valid client, authorized user, approves minimal scope | AS issues grant/code/token within scope if other conditions pass |
+| **S02** | User already has valid grant for same client/scope/resource | AS reuses only within policy limits; does not escalate permissions |
+| **S03** | User denies a valid request | Returns `access_denied` per flow, grants no permissions for that request |
+| **S04** | User views list of authorized apps and revokes | AS updates grant/token state per policy |
+| **F01** | User unauthenticated when request requires authentication | Does not auto-grant permissions |
+| **F02** | Browser sends `approved=true` without a valid AS consent transaction | Rejects |
+| **F03** | User clicks Approve on an expired transaction | Rejects, issues no code/token |
+| **F04** | User A's consent applied to user B's session | Rejects |
+| **F05** | Tenant-A consent applied to tenant-B | Rejects |
+| **F06** | Client A attempts to use client B's grant/consent | Rejects |
+| **F07** | Client requests scope outside user permissions or policy | Does not issue over-privileged scope |
+| **F08** | User approves `orders:read`, client exchanges code requesting `orders:write` | Does not issue extra permissions |
+| **F09** | Client requests unconsented/disallowed resource/audience | Rejects or requires new flow per policy |
+| **F10** | Authorization request has unregistered redirect URI | Does not redirect code/error to untrusted URI |
+| **F11** | Wrong code/PKCE verifier after successful consent | Token endpoint rejects |
+| **F12** | Used authorization code is replayed | Rejects; issues no additional token |
+| **F13** | User selects Deny yet client still receives access token from that request | Test must catch critical failure |
+| **F14** | Consent form targeted by CSRF or clickjacking | CSRF/frame restrictions must block tampering |
+| **F15** | Hidden scope input modified on consent page | AS uses server-side transaction/policy, does not issue tampered permission |
+| **F16** | Simultaneous Approve and Deny on same transaction | One consistent decision, no conflicting grants |
+| **F17** | User's tenant/role permissions removed before token issuance or API access | AS/RS enforces current policy as required |
+| **F18** | Access token has right scope yet accesses another user's order | Resource Server denies |
+| **F19** | Token with `aud=orders-api` sent to Payments API | Resource Server rejects wrong audience |
+| **F20** | Client uses OIDC ID token as access token | Resource Server rejects wrong token type |
+| **F21** | Client uses refresh token as Bearer at API | Resource Server rejects wrong token type |
+| **F22** | Refresh token used after grant is revoked | Authorization Server rejects per revocation policy |
+| **F23** | Old JWT access token after consent revocation | RS behaves per revocation/TTL policy, without assuming instant invalidation |
+| **F24** | Unknown app requests broad scopes and user opens consent page | Displays accurate client name, permissions/account/resource, allows Deny |
+| **F25** | OIDC `prompt=consent` or `offline_access` requested | Applies OIDC/policy rules, does not auto-issue unlimited refresh tokens |
+| **F26** | Gateway/AS/APM debug enabled during consent flow | Does not log access/refresh tokens, codes, verifiers, or session cookies |
+| **F27** | Policy version or client registration changes after old consent | Re-evaluates grant per rules, does not auto-expand permissions |
 
-**Đánh giá kết quả không chỉ bằng HTTP 200/400.** Với một negative test, cần kiểm **authorization grant không bị mở rộng, không phát token mới hợp lệ và Resource Server không thực hiện hành động bị cấm**. Một HTTP response lỗi vẫn có thể che một side effect ghi grant/token trái phép nếu transaction không được thiết kế nhất quán.
+**Evaluate outcomes beyond HTTP 200/400.** For a negative test, verify that **the authorization grant was not expanded, no new valid token was issued, and the Resource Server performed no forbidden action**. An error HTTP response can still mask an unauthorized grant/token write side effect if the transaction is not designed consistently.
 
-### Kiểm thử một quyết định Deny
+### Testing a Deny Decision
 
 ~~~text
 Given:
   client = sales-report-app
-  user = user-42, đã xác thực
+  user = user-42, authenticated
   requested scope = orders:read
-  authorization transaction còn hạn
+  authorization transaction unexpired
 
 When:
-  user bấm Deny
+  user clicks Deny
 
 Then:
-  AS ghi nhận kết quả từ chối đúng transaction
-  authorization response có error=access_denied nếu redirect hợp lệ
-  không có authorization code/token mới cho request bị từ chối
-  không lưu refresh token cho request bị từ chối
-  audit ghi decision an toàn, không ghi session/token thô
+  AS records denial outcome for exact transaction
+  authorization response has error=access_denied if redirect is valid
+  no new authorization code/token for denied request
+  no refresh token stored for denied request
+  audit safely records decision without raw session/token
 ~~~
 
-## 22. Checklist trước khi triển khai màn hình Consent
+## 22. Pre-Deployment Checklist for Consent Screens
 
-1. **Tách trách nhiệm:** Có phân biệt user authentication, consent, grant, token issuance và API authorization?
-2. **Thẩm quyền:** Người hoặc cơ chế đưa ra quyết định có thực sự được quyền consent cho client/resource/tenant đó?
-3. **Trusted client:** Tên, publisher, client_id và redirect URI đến từ registration đáng tin, không từ query tùy ý?
-4. **Hiển thị rõ:** User biết chính app, tài khoản, resource, scope/quyền và rủi ro chính được xin?
-5. **Từ chối:** Có nút Deny rõ, không ép dùng dark patterns hay tự retry sau khi bị từ chối?
-6. **Least privilege:** Client xin quyền tối thiểu, AS kiểm giới hạn, token được cấp scope/audience phù hợp?
-7. **Consent reuse:** Grant cũ chỉ được dùng lại trong phạm vi đã phê duyệt, còn hiệu lực và đúng policy?
-8. **Scope expansion:** Client xin quyền/resource mới có cần quyết định lại theo policy, không mở rộng ngầm?
-9. **Session binding:** Approve/Deny được gắn đúng user/account/tenant và authorization transaction?
-10. **CSRF/clickjacking:** Form consent có CSRF protection, CSP/frame restrictions và chống double submit?
-11. **OAuth flow:** Authorization Code + PKCE có exact redirect matching, state, issuer binding và code single-use?
-12. **OIDC:** Có phân biệt ID token, `prompt=consent`, `offline_access` và access token của API?
-13. **Token issuance:** Token endpoint kiểm grant/client/PKCE, scope/resource, refresh policy trước khi cấp?
-14. **RS authorization:** API xác minh issuer, audience, token type, thời hạn, scope và quyền tài nguyên hiện hành?
-15. **Revoke:** Có khả năng disconnect/revoke grant, refresh token và xử lý access token còn hạn?
-16. **Multi-tenant:** User/admin consent chỉ áp dụng trong tenant và quyền được phép?
-17. **Anti-phishing:** Có nhận diện client rõ, cảnh báo app lạ và quyền nhạy cảm, giám sát consent bất thường?
-18. **Audit:** Ghi đúng decision, client, scope/resource, subject/tenant, version và thời điểm với bảo vệ quyền riêng tư?
-19. **Secret hygiene:** Không log authorization code, PKCE verifier, access/refresh/ID tokens, session cookie hoặc raw JWT?
-20. **Negative tests:** Đã kiểm Deny, CSRF, replay, stale grant, sai tenant/audience, scope escalation, revoked consent và token leak?
+1. **Separation of concerns:** Are user authentication, consent, grant, token issuance, and API authorization separated?
+2. **Authority:** Is the deciding person or mechanism actually authorized to consent for that client/resource/tenant?
+3. **Trusted client:** Do the name, publisher, client_id, and redirect URI come from trusted registration, not arbitrary query params?
+4. **Clear disclosure:** Does the user know the exact app, account, resource, scopes/permissions, and key risks requested?
+5. **Denial:** Is there a clear Deny button, free of dark patterns or silent retries after denial?
+6. **Least privilege:** Does the client request minimal permissions, the AS enforce limits, and issued tokens carry proper scope/audience?
+7. **Consent reuse:** Are prior grants reused only within approved bounds, still valid, and policy-compliant?
+8. **Scope expansion:** When a client requests new permissions/resources, is a fresh decision required per policy rather than silent expansion?
+9. **Session binding:** Are Approve/Deny bound to the exact user/account/tenant and authorization transaction?
+10. **CSRF/clickjacking:** Does the consent form have CSRF protection, CSP/frame restrictions, and double-submit protection?
+11. **OAuth flow:** Does Authorization Code + PKCE have exact redirect matching, state, issuer binding, and single-use codes?
+12. **OIDC:** Are ID tokens, `prompt=consent`, `offline_access`, and API access tokens properly distinguished?
+13. **Token issuance:** Does the token endpoint verify grant/client/PKCE, scope/resource, and refresh policy before issuing?
+14. **RS authorization:** Does the API verify issuer, audience, token type, expiration, scope, and current resource permissions?
+15. **Revocation:** Is there a way to disconnect/revoke grants, refresh tokens, and handle active access tokens?
+16. **Multi-tenant:** Does user/admin consent apply only within the authorized tenant and permissions?
+17. **Anti-phishing:** Is there clear client identification, warnings for unknown apps and sensitive permissions, and anomalous consent monitoring?
+18. **Audit:** Are decisions, clients, scopes/resources, subjects/tenants, versions, and timestamps logged with privacy protections?
+19. **Secret hygiene:** Are authorization codes, PKCE verifiers, access/refresh/ID tokens, session cookies, and raw JWTs excluded from logs?
+20. **Negative tests:** Have Deny, CSRF, replay, stale grants, wrong tenant/audience, scope escalation, revoked consent, and token leaks been tested?
 
-## 23. Câu hỏi tự đánh giá
+## 23. Self-Assessment Questions
 
-**1. Consent trong OAuth có phải là đăng nhập không?** Không. Authentication xác minh danh tính; consent thể hiện quyết định cấp quyền trong một ngữ cảnh, khi flow/policy yêu cầu.
+**1. Is OAuth consent the same as logging in?** No. Authentication verifies identity; consent expresses a contextual authorization decision when required by flow/policy.
 
-**2. User bấm Allow thì ứng dụng có được đọc mọi tài nguyên không?** Không. Quyền vẫn bị giới hạn bởi user, client, scope, audience, tenant và policy của Resource Server.
+**2. If a user clicks Allow, can the app read every resource?** No. Permissions remain constrained by user, client, scope, audience, tenant, and Resource Server policy.
 
-**3. OAuth 2.0 có bắt buộc mọi lần cấp token phải hiện màn hình consent không?** Không. AS có thể áp dụng grant đã có, policy được ủy quyền hoặc những flow không có end user consent screen như Client Credentials.
+**3. Does OAuth 2.0 require showing a consent screen on every token issuance?** No. The AS can apply existing grants, delegated policies, or flows without an end-user consent screen such as Client Credentials.
 
-**4. Requested scope có tự trở thành granted scope không?** Không. AS phải kiểm quyền tối đa và quyết định phê duyệt; có thể từ chối hoặc giới hạn theo hợp đồng.
+**4. Do requested scopes automatically become granted scopes?** No. The AS must verify maximum permissions and approval decisions; it can deny or limit them per contract.
 
-**5. Khi user bấm Deny, AS có được phát access token cho quyền vừa bị từ chối không?** Không. Request bị từ chối không được cấp quyền đó; không mặc định việc Deny thu hồi mọi token/grant cũ.
+**5. When a user clicks Deny, may the AS issue an access token for the denied permissions?** No. A denied request must not be granted those permissions; do not assume Deny revokes all prior tokens/grants.
 
-**6. Consent OAuth có tự đáp ứng mọi nghĩa vụ đồng ý xử lý dữ liệu theo luật không?** Không. Đó là hai phạm vi cần đánh giá riêng theo bối cảnh.
+**6. Does OAuth consent automatically satisfy all data-processing consent obligations under privacy laws?** No. Those are two separate domains requiring independent contextual assessment.
 
-**7. OIDC ID token có thể dùng để gọi Resource Server sau khi user consent không?** Không. ID token dành cho client xác minh đăng nhập; API cần access token đúng audience.
+**7. Can an OIDC ID token be used to call a Resource Server after user consent?** No. ID tokens are for the client to verify login; APIs require access tokens with the right audience.
 
-**8. Vì sao trang đăng nhập thuộc domain AS thật vẫn có thể là consent phishing?** Attacker có thể đăng ký client của mình và dụ user cấp quyền cho chính client đó trên trang AS thật.
+**8. Why can a login page on a real AS domain still be consent phishing?** Attackers can register their own client and trick users into granting permissions to that client on the genuine AS page.
 
-**9. Thu hồi consent có làm JWT access token cũ hết hiệu lực tức thì không?** Không mặc định. Cần cơ chế thu hồi sớm hoặc chấp nhận thời gian còn hiệu lực theo policy, trong khi refresh token/grant được xử lý riêng.
+**9. Does revoking consent immediately invalidate old JWT access tokens?** Not by default. Early revocation mechanisms or accepting the remaining lifetime per policy are required, while refresh tokens/grants are handled separately.
 
-**10. Một admin consent cho tenant A có thể cấp quyền cho tenant B không?** Không, nếu admin không có thẩm quyền đối với tenant B. Quyết định phải ràng buộc đúng tenant/client/scope/resource.
+**10. Can an admin consent for tenant A grant permissions for tenant B?** No, unless the admin holds authority over tenant B. Decisions must bind to the exact tenant/client/scope/resource.
 
-**11. `prompt=consent` hoặc `offline_access` có tự cho phép client nhận refresh token lâu dài không?** Không. OIDC/AS vẫn áp dụng flow, consent và chính sách phát hành/thu hồi riêng.
+**11. Do `prompt=consent` or `offline_access` automatically allow a client to receive long-lived refresh tokens?** No. OIDC/AS still applies separate flows, consent, and issuance/revocation policies.
 
-**12. Một test Deny thành công chỉ cần nhận `access_denied` là đủ chưa?** Chưa. Cần kiểm không có grant hay token mới được cấp trái phép và không có API side effect.
+**12. Is receiving `access_denied` enough for a successful Deny test?** No. You must verify no unauthorized grant or new token was issued and no API side effects occurred.
 
-**Ghi nhớ:** **Consent là quyết định cấp quyền trong một ngữ cảnh tin cậy**, không phải bằng chứng đã đăng nhập và cũng không phải token. AS phải kết hợp **đúng chủ thể có thẩm quyền, client, scope, resource, tenant, trạng thái grant và policy** trước khi phát hành credential; người dùng phải hiểu mình đang cho ứng dụng nào quyền gì và có đường **từ chối/thu hồi**. Khi token được cấp, Resource Server vẫn phải xác minh **issuer, audience, thời hạn, scope và quyền đối với tài nguyên cụ thể**. Bảo vệ consent chính là bảo vệ **cả quyết định ủy quyền lẫn việc thực thi quyền sau quyết định ấy**.
+**Takeaway:** **Consent is an authorization decision in a trusted context**, neither proof of login nor a token. The AS must combine **the proper authorized principal, client, scope, resource, tenant, grant status, and policy** before issuing credentials; users must understand which app they are granting what permissions to and have a path to **deny/revoke**. Once tokens are issued, the Resource Server still must verify **issuer, audience, expiration, scope, and permissions on specific resources**. Protecting consent means protecting **both the authorization decision and the enforcement that follows it**.

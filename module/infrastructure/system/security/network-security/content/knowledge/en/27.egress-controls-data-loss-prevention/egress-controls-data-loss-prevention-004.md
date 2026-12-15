@@ -1,38 +1,38 @@
-# DNS policy cho outbound request trong kiểm soát egress và chống thất thoát dữ liệu
+# DNS Policy for Outbound Requests in Egress Control and Data Loss Prevention
 
-**DNS policy cho outbound request** là tập hợp quy tắc quyết định **workload/thiết bị nào được truy vấn DNS qua resolver nào, những tên miền hoặc loại truy vấn nào được phép, cách xử lý tên miền rủi ro và cách sử dụng kết quả phân giải trong quyết định cho kết nối outbound**. Nó là một lớp quan trọng của **egress control** và **Data Loss Prevention (DLP)**, nhưng **không phải một firewall hoàn chỉnh**: cho phép truy vấn một tên miền không tự bảo đảm kết nối HTTPS tới địa chỉ thu được là hợp lệ, và chặn DNS không tự chặn mọi kết nối sử dụng địa chỉ IP trực tiếp.
+**DNS policy for outbound requests** is a set of rules determining **which workloads/devices may query DNS through which resolvers, which domains or query types are allowed, how risky domains are handled, and how resolution results are used in outbound connection decisions**. It is an important layer of **egress control** and **Data Loss Prevention (DLP)**, yet **is not a complete firewall**: permitting a domain query does not guarantee an HTTPS connection to the resulting address is valid, and blocking DNS does not automatically block connections using direct IP addresses.
 
-Trong mô-đun **SECURITY_NETWORK_SECURITY**, chính sách DNS egress cần phối hợp với **network segmentation, firewall/NGFW, proxy, VPN/ZTNA, TLS/PKI, IDS/IPS/NDR, bảo vệ mạng container/Kubernetes và cloud**. Một thiết kế hiệu quả phải vừa ngăn **domain độc hại, DNS tunneling, đường resolver không quản lý và việc gửi dữ liệu ra ngoài trái phép**, vừa duy trì những luồng hợp lệ như **DNS nội bộ, service discovery, public SaaS API, DNS của private endpoints và certificate-validation dependencies**.
+In the **SECURITY_NETWORK_SECURITY** module, DNS egress policy must coordinate with **network segmentation, firewalls/NGFW, proxies, VPN/ZTNA, TLS/PKI, IDS/IPS/NDR, container/Kubernetes network protection, and cloud**. An effective design must simultaneously prevent **malicious domains, DNS tunneling, unmanaged resolver paths, and unauthorized data exfiltration**, while maintaining legitimate flows such as **internal DNS, service discovery, public SaaS APIs, private-endpoint DNS, and certificate-validation dependencies**.
 
-**Phân biệt xuyên suốt bài:**
+**Distinction maintained throughout this lesson:**
 
-- **DNS decision:** client được hỏi resolver nào và resolver có trả kết quả cho tên miền đó không?
-- **Network connection decision:** client có được tạo TCP/UDP flow đến đích thực, kể cả IPv4 và IPv6, không?
-- **Transport identity decision:** TLS/mTLS có xác minh đúng service/hostname/certificate không?
-- **Application/data decision:** principal có được gọi API, tải dữ liệu hoặc gửi bản ghi cụ thể không?
+- **DNS decision:** which resolver may the client query, and does the resolver return an answer for that domain?
+- **Network connection decision:** is the client allowed to open a TCP/UDP flow to the actual target, including both IPv4 and IPv6?
+- **Transport identity decision:** does TLS/mTLS verify the right service/hostname/certificate?
+- **Application/data decision:** is the principal allowed to call the API, download data, or send specific records?
 
-**Một quyết định DNS “ALLOW” chỉ giải đáp được một phần của bốn câu hỏi trên.** Các địa chỉ IP trong ví dụ như **192.0.2.0/24**, **198.51.100.0/24**, **203.0.113.0/24** và **2001:db8::/32** dành cho tài liệu, không phải endpoint cần gọi thật. Chính sách và lệnh minh họa phải được kiểm chứng trên môi trường do tổ chức sở hữu hoặc được cấp phép.
+**A DNS "ALLOW" decision answers only part of those four questions.** Example IP addresses such as **192.0.2.0/24**, **198.51.100.0/24**, **203.0.113.0/24**, and **2001:db8::/32** are reserved for documentation, not real endpoints to call. Illustrative policies and commands must be verified in environments owned or authorized by the organization.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích DNS resolution từ **application stub resolver → recursive resolver → authoritative DNS** và chỗ đặt kiểm soát egress.
-2. Phân biệt **chính sách đích DNS, chính sách resolver, network firewall và chính sách dữ liệu**.
-3. Thiết kế **default deny với explicit allow**, không cho workload tự chọn resolver Internet tùy ý.
-4. Hiểu **UDP/TCP 53, DNS over TLS (DoT), DNS over HTTPS (DoH), DNS over QUIC (DoQ)** và những đường DNS có thể vượt quan sát truyền thống.
-5. Quản trị **private/split-horizon DNS, conditional forwarding, Kubernetes CoreDNS/NodeLocal DNSCache, cloud resolver và hybrid networks**.
-6. Đánh giá **domain allowlist/denylist, FQDN suffix match, CNAME chain, wildcard, DNS cache, TTL, negative cache, DNS rebinding và domain takeover**.
-7. Phân biệt **DNSSEC validation, DNS filtering, DNS encryption và TLS hostname verification**.
-8. Giải thích vì sao **DNS-only policy** không chặn được ứng dụng dùng **IP trực tiếp hoặc HTTPS tới đích khác**.
-9. Nhận biết **DNS tunneling, exfiltration qua query name, high-entropy labels, NXDOMAIN burst và bất thường truy vấn**, đồng thời tránh kết luận chỉ dựa một chỉ số.
-10. Xây dựng policy phối hợp **DNS firewall + outbound proxy/egress gateway + workload identity + application AuthZ/DLP**.
-11. Đọc các ví dụ **Kubernetes NetworkPolicy** cho DNS, hiểu giới hạn của policy chuẩn khi cần lọc theo FQDN.
-12. Lập **đường dẫn giám sát, audit event, policy-as-code, thử nghiệm dương/âm và runbook** khi một tên miền bị chặn hoặc phát hiện dữ liệu rời hệ thống.
+1. Explain DNS resolution from **application stub resolver → recursive resolver → authoritative DNS** and where to place egress controls.
+2. Distinguish **DNS destination policy, resolver policy, network firewall, and data policy**.
+3. Design **default deny with explicit allow**, preventing workloads from arbitrarily choosing public Internet resolvers.
+4. Understand **UDP/TCP 53, DNS over TLS (DoT), DNS over HTTPS (DoH), DNS over QUIC (DoQ)**, and DNS paths that can bypass traditional visibility.
+5. Manage **private/split-horizon DNS, conditional forwarding, Kubernetes CoreDNS/NodeLocal DNSCache, cloud resolvers, and hybrid networks**.
+6. Evaluate **domain allowlists/denylists, FQDN suffix matching, CNAME chains, wildcards, DNS caching, TTL, negative caching, DNS rebinding, and domain takeover**.
+7. Distinguish **DNSSEC validation, DNS filtering, DNS encryption, and TLS hostname verification**.
+8. Explain why a **DNS-only policy** cannot block applications using **direct IPs or HTTPS to other destinations**.
+9. Recognize **DNS tunneling, query-name exfiltration, high-entropy labels, NXDOMAIN bursts, and query anomalies**, while avoiding conclusions based on a single metric.
+10. Build policies combining **DNS firewall + outbound proxy/egress gateway + workload identity + application AuthZ/DLP**.
+11. Read **Kubernetes NetworkPolicy** examples for DNS and understand standard policy limits when FQDN filtering is needed.
+12. Establish **monitoring pipelines, audit events, policy-as-code, positive/negative tests, and runbooks** when a domain is blocked or data exfiltration is detected.
 
-## 2. DNS resolution nằm ở đâu trên đường outbound?
+## 2. Where does DNS resolution sit on the outbound path?
 
-Một ứng dụng muốn gọi **api.partner.example** thường hỏi resolver để lấy A/AAAA records, rồi tự tạo kết nối đến địa chỉ IP đã nhận.
+An application wanting to call **api.partner.example** typically queries a resolver for A/AAAA records and then opens a connection to the received IP address.
 
 ```mermaid
 flowchart LR
@@ -51,84 +51,84 @@ flowchart LR
     App -->|"Connect to resolved IP"| FW --> Service
 ```
 
-**Hai đường đi độc lập về mặt chính sách:** truy vấn DNS đi tới resolver, còn kết nối thực đi tới đích qua route/firewall/proxy. Resolver cho phép domain **không tự tạo ra rule** ở firewall; firewall cho TCP/443 tới Internet có thể cho phép một ứng dụng **gọi IP trực tiếp mà không cần DNS**.
+**Two policy-independent paths:** the DNS query goes to the resolver, while the actual connection goes to the target via routes/firewalls/proxies. A resolver permitting a domain **does not automatically create a firewall rule**; a firewall allowing TCP/443 to the Internet can let an application **call an IP directly without DNS**.
 
-### 2.1. Những điểm thực thi thường gặp
+### 2.1. Common enforcement points
 
-| Điểm | Có thể thực thi gì? | Không tự bảo đảm |
-| --- | --- | --- |
-| **Endpoint DNS agent/stub policy** | Bắt buộc resolver/nhóm domain, telemetry thiết bị | Tất cả ứng dụng dùng đúng agent, nếu không có tamper protection |
-| **Recursive resolver / DNS firewall** | Allow/deny theo domain, threat feed, query type, response policies | Chặn IP-direct hoặc HTTPS đã có địa chỉ |
-| **Cloud DNS policy** | Quy tắc phân giải trong VPC/VNet, logging và domain filtering tùy sản phẩm | Tự chặn mọi đường Internet/DoH |
-| **Network firewall/SG/NSG** | Hạn chế đích DNS, resolver IP, transport và egress | Hiểu hostname/user/tenant trong mọi flow |
-| **DNS-aware CNI policy** | Có thể liên kết DNS query với workload và FQDN egress theo plugin | Semantics portable giữa mọi CNI |
-| **Forward proxy / secure web gateway** | Quyết định HTTP(S) destination, identity, URL/risk và logs khi hỗ trợ | Đọc nội dung HTTPS E2E nếu không giải mã được |
-| **API gateway / application** | Authorization, data classification, route và payload | Chặn DNS ngoài ứng dụng khi bị compromise |
+| Point | What can it enforce? | Does not guarantee by itself |
+|---|---|---|
+| **Endpoint DNS agent/stub policy** | Enforces resolver/domain groups, device telemetry | That all apps use the right agent if tamper protection is lacking |
+| **Recursive resolver / DNS firewall** | Allow/deny by domain, threat feed, query type, response policies | Blocking direct-IP or HTTPS once an address is known |
+| **Cloud DNS policy** | Resolution rules in VPC/VNet, logging, and domain filtering per product | Blocking all Internet/DoH paths automatically |
+| **Network firewall/SG/NSG** | Restricts DNS destinations, resolver IPs, transports, and egress | Understanding hostname/user/tenant in every flow |
+| **DNS-aware CNI policy** | Can link DNS queries to workloads and FQDN egress per plugin | Portable semantics across all CNIs |
+| **Forward proxy / secure web gateway** | HTTP(S) destination decisions, identity, URL/risk, and logs when supported | Reading E2E HTTPS payloads without decryption |
+| **API gateway / application** | Authorization, data classification, routes, and payloads | Blocking DNS outside the app if compromised |
 
-## 3. Vì sao DNS là bề mặt DLP và an toàn mạng?
+## 3. Why is DNS a DLP and network security surface?
 
-DNS là dịch vụ nền tảng, thường được cho phép rộng để ứng dụng hoạt động. Chính tính phổ biến này khiến nó có thể bị lợi dụng.
+DNS is a foundational service, often broadly permitted so applications can function. That ubiquity makes it a target for abuse.
 
-Các rủi ro cần mô hình hóa:
+Risks to model:
 
-- **Tra cứu tên miền điều khiển độc hại:** thiết bị bị chiếm cần phân giải domain cho hạ tầng tấn công.
-- **DNS tunneling:** dữ liệu được mã hóa/nhúng vào tên truy vấn hoặc các dạng trao đổi DNS để tạo kênh thông tin ngoài dự định.
-- **Query-based exfiltration:** application hoặc malware đưa một phần dữ liệu nhạy cảm vào nhãn tên miền rồi hỏi resolver.
-- **Shadow DNS/rogue resolvers:** workload dùng public DNS hoặc encrypted DNS ngoài giám sát tổ chức.
-- **DNS rebinding/split-horizon confusion:** một tên miền chuyển từ public address sang private/local address trong một luồng ứng dụng nhạy cảm.
-- **Stale DNS và cấu hình lỗi:** sai conditional forwarder, cached answer hoặc CNAME không còn owner gây outage hoặc sai đích.
-- **Domain impersonation/homograph:** tên giống thương hiệu hoặc domain thay thế dẫn user/workload tới hệ thống không mong muốn.
-- **DNS poisoning/spoofing và cache manipulation:** app nhận địa chỉ không đáng tin nếu validation/trust không phù hợp.
+- **Malicious control domain lookups:** a compromised device needs to resolve domains for attack infrastructure.
+- **DNS tunneling:** data is encoded/embedded into query names or DNS exchanges to form an unintended communication channel.
+- **Query-based exfiltration:** an application or malware places sensitive data into domain labels and queries a resolver.
+- **Shadow DNS/rogue resolvers:** workloads use public DNS or encrypted DNS outside organizational visibility.
+- **DNS rebinding/split-horizon confusion:** a domain switches from a public address to a private/local address during a sensitive application flow.
+- **Stale DNS and misconfigurations:** broken conditional forwarders, cached answers, or orphaned CNAMEs causing outages or wrong targets.
+- **Domain impersonation/homographs:** lookalike names or alternate domains steering users/workloads to unintended systems.
+- **DNS poisoning/spoofing and cache manipulation:** apps receive untrusted addresses if validation/trust is inadequate.
 
-### 3.1. DNS exfiltration khác HTTP exfiltration
+### 3.1. DNS exfiltration vs HTTP exfiltration
 
-Nếu dữ liệu được đặt trong **QNAME** của một truy vấn DNS tới domain do attacker điều khiển, thông tin có thể rời host **trước khi** client tạo HTTPS connection. Một firewall chặn kết nối tới IP của attacker **không đảm bảo** đã ngăn query name đi qua DNS recursive resolver.
+If data is placed in the **QNAME** of a DNS query to an attacker-controlled domain, information can leave the host **before** the client opens an HTTPS connection. A firewall blocking connections to the attacker's IP **does not guarantee** the query name did not pass through the recursive DNS resolver.
 
-Ngược lại, DNS firewall chặn domain rủi ro không tự chặn **HTTPS POST** đến một dịch vụ SaaS hợp lệ nhưng bị lạm dụng để upload file nhạy cảm. Đó là lý do **DNS policy phải đứng cùng DLP/application egress controls**.
+Conversely, a DNS firewall blocking risky domains does not stop an **HTTPS POST** to a legitimate SaaS service abused to upload sensitive files. That is why **DNS policy must stand alongside DLP and application egress controls**.
 
-### 3.2. Mục tiêu thực tế
+### 3.2. Practical goals
 
-Không đặt mục tiêu “DNS filtering sẽ ngăn mọi loại thất thoát dữ liệu”. Hãy định nghĩa:
+Do not set the goal "DNS filtering will prevent all types of data loss." Instead define:
 
-1. **Quản lý đường DNS** để ứng dụng không tự chọn resolver ngoài policy.
-2. **Giảm rủi ro truy cập đích** bằng domain classification/blocklist/allowlist có owner.
-3. **Phát hiện misuse** từ query content/pattern/volume và nguồn danh tính.
-4. **Kết hợp chặn traffic thật và chặn dữ liệu** tại proxy/API/identity/data controls.
-5. **Đo được false positives, availability và tính đầy đủ của telemetry**.
+1. **Govern DNS paths** so applications cannot choose out-of-policy resolvers.
+2. **Reduce destination access risk** using domain classification/blocklists/allowlists with owners.
+3. **Detect misuse** from query content/patterns/volumes and source identity.
+4. **Combine blocking real traffic and blocking data** at proxies/APIs/identity/data controls.
+5. **Measure false positives, availability, and telemetry completeness.**
 
-## 4. Nguyên tắc thiết kế DNS egress policy
+## 4. DNS egress policy design principles
 
-Một baseline có thể dựa trên những nguyên tắc:
+A baseline can follow these principles:
 
-1. **Approved resolvers only:** endpoint/workload sử dụng recursive resolvers được quản trị.
-2. **Explicit network permissions:** chỉ mở TCP/UDP 53 hoặc encrypted DNS transports tới đích được phê duyệt, không mở mọi nơi.
-3. **Policy theo workload hoặc identity:** production payment không cần cùng domain policy với laptop nghiên cứu.
-4. **Private resolution riêng:** tên nội bộ/cluster/cloud private endpoints được phân giải qua đường được thiết kế.
-5. **Threat filtering và data-aware detection:** chặn domain độc hại đã xác nhận và phát hiện tunneling bất thường.
-6. **TLS/DNSSEC đúng trách nhiệm:** kiểm tra response authenticity nơi hỗ trợ, nhưng vẫn bảo vệ kết nối cuối.
-7. **IPv4/IPv6 parity:** kiểm soát cả A và AAAA, cổng/route dual-stack.
-8. **Không có đường bypass:** direct IP/alternate DNS/DoH/DoT/DoQ hoặc proxy không quản lý cần được xem xét.
-9. **Exception có owner, expiry và audit:** tránh wildcard allow tồn tại vĩnh viễn.
-10. **Fail behavior rõ ràng:** xử lý resolver outage hoặc policy service unavailable có kế hoạch.
-11. **Quan sát end-to-end:** correlation giữa DNS query và flow/app decision.
-12. **Privacy by design:** không dùng DNS logs để thu thập dữ liệu cá nhân vượt mục đích.
+1. **Approved resolvers only:** endpoints/workloads use governed recursive resolvers.
+2. **Explicit network permissions:** open TCP/UDP 53 or encrypted DNS transports only to approved destinations, not everywhere.
+3. **Policy by workload or identity:** production payments do not need the same domain policy as research laptops.
+4. **Separate private resolution:** internal/cluster/cloud private-endpoint names resolve over designed paths.
+5. **Threat filtering and data-aware detection:** block confirmed malicious domains and detect anomalous tunneling.
+6. **Properly scoped TLS/DNSSEC:** check response authenticity where supported while still protecting the final connection.
+7. **IPv4/IPv6 parity:** control both A and AAAA, and dual-stack ports/routes.
+8. **No bypass paths:** direct IPs/alternate DNS/DoH/DoT/DoQ or unmanaged proxies must be addressed.
+9. **Exceptions with owner, expiry, and audit:** avoid permanent wildcard allows.
+10. **Clear fail behavior:** plan for resolver outages or policy service unavailability.
+11. **End-to-end observability:** correlate DNS queries with flow/app decisions.
+12. **Privacy by design:** do not use DNS logs to collect personal data beyond purpose.
 
-### 4.1. Không có một allowlist dùng được cho mọi môi trường
+### 4.1. No single allowlist fits every environment
 
-Dev/staging, production, CI, payment processor, desktop users và Kubernetes system components có **nhu cầu domain rất khác nhau**. DNS allowlist quá hẹp có thể phá certificate issuance, package updates, identity login, telemetry hoặc private service discovery; quá rộng thì gần như không có tác dụng kiểm soát.
+Dev/staging, production, CI, payment processors, desktop users, and Kubernetes system components have **very different domain needs**. An overly narrow DNS allowlist can break certificate issuance, package updates, identity login, telemetry, or private service discovery; an overly broad one provides little control.
 
-## 5. Ba quyết định độc lập trong một outbound request
+## 5. Three independent decisions in an outbound request
 
-Ví dụ **orders-api → https://api.partner.example/v1/status**.
+Example **orders-api → https://api.partner.example/v1/status**.
 
 ```mermaid
 flowchart TD
-    Start["orders-api muốn gọi api.partner.example"]
-    DNS{"DNS resolver policy\ncho phép truy vấn?"}
-    IP{"Network egress policy\ncho IP/port/route?"}
-    TLS{"TLS hostname/cert\nvà peer identity đúng?"}
-    Auth{"API authorization + data policy\ncho phép operation?"}
-    Allow["Request được xử lý"]
+    Start["orders-api wants to call api.partner.example"]
+    DNS{"DNS resolver policy\nallows query?"}
+    IP{"Network egress policy\nallows IP/port/route?"}
+    TLS{"TLS hostname/cert\nand peer identity valid?"}
+    Auth{"API authorization + data policy\npermits operation?"}
+    Allow["Request processed"]
     Deny["Deny / fail with evidence"]
     Start --> DNS
     DNS -- "No" --> Deny
@@ -141,141 +141,141 @@ flowchart TD
     Auth -- "Yes" --> Allow
 ```
 
-Nếu DNS query được chấp nhận nhưng **TCP connection bị timeout**, không mặc định kết luận DNS policy sai. Nếu TCP/TLS thành công mà API trả **403**, nguyên nhân thường là application authorization. Nếu một app gọi **203.0.113.10** trực tiếp, nó có thể **bỏ qua bước DNS**; vì vậy sơ đồ là luồng phổ biến, không phải mọi kết nối đều đi qua đủ bốn bước.
+If the DNS query succeeds yet the **TCP connection times out**, do not assume the DNS policy is at fault. If TCP/TLS succeeds yet the API returns **403**, the cause is usually application authorization. If an app calls **203.0.113.10** directly, it can **skip the DNS step**; thus the diagram depicts the common flow, not a mandatory four-step sequence for every connection.
 
-## 6. Quy định resolver được phép dùng
+## 6. Specifying permitted resolvers
 
-Một tổ chức nên có **danh sách resolver endpoints được duyệt** với owner, region, IP family, encryption policy, service-level objective và retention.
+An organization should maintain a **list of approved resolver endpoints** with owner, region, IP family, encryption policy, service-level objective, and retention.
 
-### 6.1. Những lựa chọn phổ biến
+### 6.1. Common options
 
-| Resolver model | Khi nào phù hợp | Điều cần quản trị |
-| --- | --- | --- |
-| **Enterprise recursive resolvers** | On-prem, branch, shared corporate network | ACL, recursion scope, zones, patches, logs |
-| **Cloud VPC/VNet resolver** | Workloads trong cloud dùng provider-managed DNS | Service-specific policy, forwarders, logging |
-| **CoreDNS trong Kubernetes** | Pod service discovery, external recursive forwarding | CNI policy, upstream resolvers, namespaces |
-| **NodeLocal DNSCache** | Giảm latency/load từ Pod DNS | Node/hostNetwork path, per-node cache, policy behavior |
-| **Secure DNS agent trên endpoint** | Managed employee laptops/roaming devices | Tamper resistance, browser policy, split DNS |
-| **Dedicated DNS security proxy/firewall** | Threat feed và policy tập trung | HA, rule review, false positives |
-| **Approved encrypted DNS resolver** | Khi cần bảo vệ truy vấn trên đường không tin cậy | Endpoint identity, transport policy, audit, DoH/DoT coverage |
+| Resolver model | When suitable | What must be governed |
+|---|---|---|
+| **Enterprise recursive resolvers** | On-prem, branch, shared corporate network | ACLs, recursion scope, zones, patches, logs |
+| **Cloud VPC/VNet resolver** | Cloud workloads using provider-managed DNS | Service-specific policies, forwarders, logging |
+| **CoreDNS in Kubernetes** | Pod service discovery, external recursive forwarding | CNI policies, upstream resolvers, namespaces |
+| **NodeLocal DNSCache** | Reducing latency/load from Pod DNS | Node/hostNetwork path, per-node cache, policy behavior |
+| **Secure DNS agent on endpoint** | Managed employee laptops/roaming devices | Tamper resistance, browser policy, split DNS |
+| **Dedicated DNS security proxy/firewall** | Centralized threat feeds and policy | HA, rule review, false positives |
+| **Approved encrypted DNS resolver** | When protecting queries over untrusted paths | Endpoint identity, transport policy, audit, DoH/DoT coverage |
 
-### 6.2. Không trộn trusted và arbitrary fallback resolver
+### 6.2. Do not mix trusted and arbitrary fallback resolvers
 
-Cấu hình nhiều resolvers để HA là tốt **khi các resolver có cùng ranh giới chính sách cần thiết**. Nếu resolver chính có domain blocklist còn resolver phụ là public resolver không lọc, outage có thể làm ứng dụng **bypass toàn bộ policy**.
+Configuring multiple resolvers for HA is good **when all resolvers share the required policy boundary**. If the primary resolver enforces a domain blocklist while the secondary is an unfiltered public resolver, an outage can let applications **bypass the entire policy**.
 
-Thiết kế hợp lệ:
+Valid design:
 
-- Hai hay nhiều resolvers được kiểm soát và đồng bộ chính sách.
-- Có health checks và failover với logs.
-- Không tự fallback sang public DNS ngoài danh sách.
-- DNS policy được áp ở **nguồn** và/hoặc network enforcement, không chỉ dựa vào cấu hình file.
-- Quản lý IPv6 resolver endpoints đồng thời với IPv4.
+- Two or more controlled resolvers with synchronized policies.
+- Health checks and logged failover.
+- No automatic fallback to unlisted public DNS.
+- DNS policy enforced at the **source** and/or via network enforcement, not just config files.
+- IPv6 resolver endpoints managed alongside IPv4.
 
-## 7. DNS stub, recursive và authoritative: phân biệt nguồn logs
+## 7. Stub, recursive, and authoritative DNS: distinguishing log sources
 
-**Stub resolver** trên OS/ứng dụng thường nhận yêu cầu từ process rồi chuyển đến recursive resolver. **Recursive resolver** tìm hoặc lấy câu trả lời từ cache. **Authoritative DNS** là nguồn thẩm quyền đối với các records của zone liên quan.
+The **stub resolver** on the OS/application typically receives requests from processes and forwards them to a recursive resolver. The **recursive resolver** looks up or retrieves answers from cache. **Authoritative DNS** is the authoritative source for records in the relevant zone.
 
-### 7.1. Vì sao vị trí log quan trọng?
+### 7.1. Why does log location matter?
 
-- **Client-side log** có thể biết process/Pod/user, nhưng không thấy mọi query nếu app dùng resolver riêng.
-- **Recursive resolver log** thấy QNAME và client IP (hoặc NAT/forwarder IP), nhưng không phải lúc nào biết process nguồn.
-- **Authoritative DNS bên ngoài** có thể thấy request từ recursive resolver, không thấy endpoint gốc nếu truy vấn được forward/cached.
-- **Network flow log** biết source/destination IP:port, nhưng thường không có QNAME plaintext khi encrypted DNS.
-- **Application trace** có operation/URL và peer identity, nhưng không phản ánh tất cả DNS queries khi resolver cache.
+- **Client-side logs** may know the process/Pod/user, yet miss queries if an app uses its own resolver.
+- **Recursive resolver logs** see the QNAME and client IP (or NAT/forwarder IP), but do not always know the source process.
+- **External authoritative DNS** sees requests from recursive resolvers, not the original endpoint if queries are forwarded/cached.
+- **Network flow logs** know source/destination IP:port, but usually lack plaintext QNAME for encrypted DNS.
+- **Application traces** contain operation/URL and peer identity, yet do not reflect every DNS query when resolvers cache.
 
-### 7.2. DNS cache làm lệch số lượng
+### 7.2. DNS caching skews counts
 
-Một ứng dụng tạo 1.000 HTTPS requests tới cùng hostname không nhất thiết phát 1.000 DNS queries. OS/stub/recursive caches, connection pooling và DNS TTL có thể làm số query thấp hơn nhiều. Ngược lại, một sự kiện DNS query không chứng minh đã có kết nối HTTPS thành công.
+An application making 1,000 HTTPS requests to the same hostname does not necessarily emit 1,000 DNS queries. OS/stub/recursive caches, connection pooling, and DNS TTLs can make query counts much lower. Conversely, a DNS query event does not prove an HTTPS connection succeeded.
 
-**Không dùng tỷ lệ DNS queries so với HTTP requests như một phép so sánh chính xác tuyệt đối.**
+**Do not use the ratio of DNS queries to HTTP requests as an exact one-to-one comparison.**
 
-## 8. Cổng và giao thức DNS outbound
+## 8. Outbound DNS ports and protocols
 
-| Giao thức | Transport/cổng thường gặp | Ý nghĩa | Lưu ý chính sách |
-| --- | --- | --- | --- |
-| **DNS truyền thống** | **UDP/53** | Truy vấn/response DNS thông thường | Chỉ approved resolver |
-| **DNS qua TCP** | **TCP/53** | DNS kích thước lớn, fallback/transport phù hợp | Không chặn bừa để tránh lỗi DNS hợp lệ |
-| **DNS over TLS (DoT)** | **TCP/853** | Mã hóa truy vấn DNS trong TLS | Chỉ approved DoT endpoints |
-| **DNS over HTTPS (DoH)** | **HTTPS/TCP 443** thông dụng, có thể qua HTTP/3 | DNS payload nằm trong HTTPS | Không thể chặn hết chỉ bằng đóng 853 |
-| **DNS over QUIC (DoQ)** | **UDP/853** thông dụng theo chuẩn | DNS qua QUIC có mã hóa | Cần quản lý UDP 853 và các đường biến thể |
-| **DNSCrypt/other transports** | Phụ thuộc sản phẩm | DNS trong protocol riêng | Cần inventory endpoint/process |
-| **mDNS** | **UDP/5353 multicast** | Service discovery phạm vi local link | Không coi là recursive DNS Internet |
-| **LLMNR/legacy name discovery** | Theo giao thức | Local name resolution trong một số môi trường | Quản lý riêng vì spoofing/poisoning risks |
+| Protocol | Common transport/port | Meaning | Policy notes |
+|---|---|---|---|
+| **Traditional DNS** | **UDP/53** | Standard DNS queries/responses | Approved resolvers only |
+| **DNS over TCP** | **TCP/53** | Large DNS payloads, fallback/appropriate transport | Do not block indiscriminately and break valid DNS |
+| **DNS over TLS (DoT)** | **TCP/853** | Encrypts DNS queries inside TLS | Approved DoT endpoints only |
+| **DNS over HTTPS (DoH)** | **HTTPS/TCP 443** common, also via HTTP/3 | DNS payloads carried inside HTTPS | Cannot block completely just by closing 853 |
+| **DNS over QUIC (DoQ)** | **UDP/853** standard common port | Encrypted DNS over QUIC | Manage UDP 853 and variant paths |
+| **DNSCrypt/other transports** | Product-dependent | DNS inside proprietary protocols | Inventory endpoints/processes |
+| **mDNS** | **UDP/5353 multicast** | Link-local service discovery | Not treated as Internet recursive DNS |
+| **LLMNR/legacy name discovery** | Protocol-specific | Local name resolution in some environments | Govern separately due to spoofing/poisoning risks |
 
-**Không mở toàn bộ port 53 từ mọi workload ra Internet.** TCP/53 có thể hợp lệ ngay cả khi UDP/53 hoạt động; DNSSEC/EDNS(0) và câu trả lời lớn có thể cần TCP fallback. **DoH thường hòa vào HTTPS/443**, nên một rule “deny 53 tới public Internet” là cần thiết nhưng chưa đủ để chặn alternate resolvers.
+**Do not open port 53 from every workload to the Internet.** TCP/53 can be valid even when UDP/53 works; DNSSEC/EDNS(0) and large answers may require TCP fallback. **DoH commonly blends into HTTPS/443**, so a "deny 53 to public Internet" rule is necessary but insufficient to block alternate resolvers.
 
-### 8.1. Các giao thức không bị giới hạn tuyệt đối bởi port mặc định
+### 8.1. Protocols are not strictly confined to default ports
 
-Ứng dụng có thể dùng encrypted DNS trên endpoint/port khác hoặc đưa DNS-like payload qua một kênh khác. Policy chống bypass cần dựa vào **destination identity, endpoint management, proxy routing và egress restrictions** chứ không chỉ danh sách port cố định.
+Applications can use encrypted DNS on other endpoints/ports or carry DNS-like payloads over another channel. Anti-bypass policies must rely on **destination identity, endpoint management, proxy routing, and egress restrictions** rather than fixed port lists alone.
 
-## 9. DNS over HTTPS/DoT/DoQ: riêng tư và khả năng kiểm soát
+## 9. DNS over HTTPS/DoT/DoQ: privacy and control
 
-Encrypted DNS bảo vệ truy vấn khỏi một số quan sát trên đường truyền giữa client và DNS server, nhưng có thể **làm mất khả năng filtering/ghi log của resolver tổ chức** nếu client dùng dịch vụ bên ngoài không được phê duyệt.
+Encrypted DNS protects queries from passive observation along the path between client and DNS server, yet can **remove the organization's resolver filtering/logging visibility** if clients use unapproved external services.
 
-### 9.1. Một chiến lược hợp lệ
+### 9.1. A sound strategy
 
-- Cho phép DoH/DoT/DoQ **đến resolver enterprise được duyệt** nếu đáp ứng privacy và availability.
-- Cấu hình browser/OS/endpoint agent **không tự bật public secure DNS fallback** ngoài policy.
-- Dùng **egress firewall/proxy và endpoint control** để hạn chế các resolver không quản lý.
-- Khi được phép, kiểm tra **destination TLS identity**, không chỉ IP tĩnh.
-- Có chính sách riêng với **BYOD**, vì mức điều khiển endpoint có thể khác managed device.
-- Bảo đảm **DNS nội bộ/split-horizon** vẫn phân giải đúng; đừng vô tình gửi tên nội bộ tới public resolver.
-- Kiểm tra các đường **HTTP/3/QUIC** khi proxy chỉ giám sát TCP/443.
+- Permit DoH/DoT/DoQ **to an approved enterprise resolver** if it satisfies privacy and availability goals.
+- Configure browsers/OS/endpoint agents **not to auto-enable public secure DNS fallback** outside policy.
+- Use **egress firewalls/proxies and endpoint controls** to restrict unmanaged resolvers.
+- When permitted, verify **destination TLS identity**, not just static IPs.
+- Maintain dedicated policies for **BYOD**, as endpoint control differs from managed devices.
+- Ensure **internal/split-horizon DNS** still resolves properly; avoid leaking internal names to public resolvers.
+- Check **HTTP/3/QUIC** paths when proxies only inspect TCP/443.
 
-### 9.2. Không dùng DNS filtering như công cụ giám sát bí mật vô hạn
+### 9.2. Do not use DNS filtering as an unlimited covert surveillance tool
 
-DNS queries có thể tiết lộ tên dịch vụ nội bộ, website và thói quen của người dùng. Chính sách cần **mục đích an ninh rõ, retention tối thiểu, phân quyền log, masking khi hợp lý và tuân thủ pháp lý/nội quy**.
+DNS queries can reveal internal service names, websites, and user habits. Policies need **clear security purposes, minimal retention, log RBAC, appropriate masking, and legal/policy compliance**.
 
-### 9.3. Khi traffic DoH bị mã hóa
+### 9.3. When DoH traffic is encrypted
 
-Network sensor nhìn thấy kết nối HTTPS tới DoH resolver có thể không thấy QNAME. Nếu không quản lý resolver hoặc endpoint, **không thể bảo đảm phân loại domain từ dữ liệu L3/L4 thuần**. Hãy kiểm soát **đường egress** và yêu cầu sử dụng approved resolver, không tuyên bố có thể nhìn plaintext DNS trong mọi TLS sessions.
+A network sensor observing an HTTPS connection to a DoH resolver may not see the QNAME. Without managing the resolver or endpoint, **you cannot guarantee domain classification from pure L3/L4 data**. Control the **egress path** and require approved resolvers rather than claiming visibility into plaintext DNS across all TLS sessions.
 
-## 10. DNS policy theo nguồn: user, device, workload và zone
+## 10. DNS policy by source: user, device, workload, and zone
 
-Một chính sách áp chung cho toàn dải CIDR thường khó phản ánh nhu cầu thực.
+A single policy applied across an entire CIDR rarely reflects real needs.
 
-### 10.1. Các nhóm đối tượng
+### 10.1. Source groups
 
-| Source | Nhu cầu DNS | Baseline |
-| --- | --- | --- |
-| **Production payment workloads** | Internal APIs, processor và service discovery | Resolver riêng, allowlist hẹp, audit |
-| **Build/CI runners** | Package registries, artifact service, identity endpoints | Phân tách from runtime, threat filtering |
-| **Managed employee endpoints** | Internet + intranet, SSO/MFA, browser | Secure DNS, device posture, privacy |
-| **Guest/BYOD** | Internet limited, không lộ internal zones | Resolver/policy tách biệt |
-| **Kubernetes system Pods** | Cluster DNS, API/control-plane dependencies | Labels/namespace và trusted resolver |
-| **Database nodes** | Phân giải hệ thống thật sự cần | Egress DNS tối thiểu; không wildcard Internet |
-| **Monitoring/logging agents** | Telemetry endpoints | Only approved collectors/issuers |
-| **Partner VPN users** | Tên ứng dụng B2B được phép | Split DNS chỉ tài nguyên đã duyệt |
+| Source | DNS needs | Baseline |
+|---|---|---|
+| **Production payment workloads** | Internal APIs, processor, and service discovery | Dedicated resolver, narrow allowlist, audit |
+| **Build/CI runners** | Package registries, artifact services, identity endpoints | Separated from runtime, threat filtering |
+| **Managed employee endpoints** | Internet + intranet, SSO/MFA, browsers | Secure DNS, device posture, privacy |
+| **Guest/BYOD** | Limited Internet, no internal zone exposure | Separate resolver/policy |
+| **Kubernetes system Pods** | Cluster DNS, API/control-plane dependencies | Labels/namespaces and trusted resolver |
+| **Database nodes** | Resolving genuinely needed systems | Minimal egress DNS; no wildcard Internet |
+| **Monitoring/logging agents** | Telemetry endpoints | Approved collectors/issuers only |
+| **Partner VPN users** | Permitted B2B application names | Split DNS for approved resources only |
 
-### 10.2. Ánh xạ source IP có thể không xác định user
+### 10.2. Source IP mapping may fail to identify users
 
-Nếu nhiều clients cùng đi qua NAT hoặc DNS forwarder, resolver chỉ thấy một IP nguồn. Cần thêm **identity-aware DNS agent, resolver client metadata, endpoint telemetry hoặc correlation với network flow** khi sản phẩm cho phép. Không suy chắc user/Pod nào truy vấn chỉ từ public egress IP.
+If many clients go through NAT or a DNS forwarder, the resolver sees only one source IP. Add **identity-aware DNS agents, resolver client metadata, endpoint telemetry, or network flow correlation** where products allow. Never assume a single user/Pod queried solely from a public egress IP.
 
-## 11. Split-horizon DNS và vùng nội bộ
+## 11. Split-horizon DNS and internal zones
 
-**Split-horizon/split-view DNS** cho phép cùng một tên có kết quả khác nhau tùy network/view, hoặc chỉ một số resolvers biết zone private. Điều này thường cần cho **on-prem, VPN, VPC/VNet private endpoints, Kubernetes và hybrid cloud**.
+**Split-horizon/split-view DNS** lets the same name return different results by network/view, or restricts private zones to specific resolvers. This is often needed for **on-prem, VPNs, VPC/VNet private endpoints, Kubernetes, and hybrid clouds**.
 
-### 11.1. Các yêu cầu quan trọng
+### 11.1. Key requirements
 
-- Tên nội bộ được hỏi đúng **private resolver hoặc conditional forwarder**, không gửi bừa lên public recursive.
-- Public domain vẫn được giải quyết bằng recursive path được phê duyệt.
-- Những zones trùng tên phải có **precedence rõ**.
-- Mạng quản trị, production và guest có thể được trả **views khác nhau** theo quyền.
-- DNS records private endpoints phải phù hợp **route và certificate hostname**.
-- Test hành vi từ **on-prem, VPN, cloud VPC và Kubernetes Pods** riêng.
-- Có HA forwarders/resolvers, giảm blast radius khi một đường DNS lỗi.
+- Internal names query the right **private resolver or conditional forwarder**, never sent arbitrarily to public recursive DNS.
+- Public domains continue resolving via approved recursive paths.
+- Overlapping zones must have **clear precedence**.
+- Management, production, and guest networks may receive **different views** per permissions.
+- Private endpoint DNS records must match **routes and certificate hostnames**.
+- Test behavior separately from **on-prem, VPN, cloud VPCs, and Kubernetes Pods**.
+- Provide HA forwarders/resolvers to limit blast radius during DNS failures.
 
-### 11.2. Split DNS không tạo isolation hoàn chỉnh
+### 11.2. Split DNS does not provide complete isolation
 
-Nếu guest không resolve tên tài nguyên nội bộ nhưng vẫn có route tới private IP, guest có thể thử kết nối trực tiếp. **Firewall và app identity** vẫn phải deny.
+If guests cannot resolve an internal resource name yet still have a route to its private IP, they can attempt direct connections. **Firewalls and app identities** must still deny them.
 
 ### 11.3. Internal name leakage
 
-Khi cấu hình forwarding sai, query như **payroll-db.internal.example** có thể bị chuyển tới public recursive DNS. Dù không trả bản ghi, **QNAME có thể làm lộ tên nội bộ**. Xem DNS routing và query logging theo data classification, không chỉ xét response thành công.
+When forwarding is misconfigured, queries such as **payroll-db.internal.example** can be sent to public recursive DNS. Even without returning records, the **QNAME leaks internal names**. Review DNS routing and query logging by data classification, not just successful responses.
 
-## 12. Conditional forwarding và chain of custody của DNS query
+## 12. Conditional forwarding and chain of custody for DNS queries
 
-Một tổ chức có thể triển khai:
+An organization may deploy:
 
 ```mermaid
 flowchart LR
@@ -291,171 +291,171 @@ flowchart LR
     CF -->|"other public names"| Public
 ```
 
-### 12.1. Tại sao cần sơ đồ forwarding?
+### 12.1. Why is a forwarding diagram needed?
 
-Khi điều tra một domain bị chặn hoặc leak, cần biết:
+When investigating a blocked or leaked domain, you need to know:
 
-1. Client thực sự gửi DNS query tới đâu?
-2. Resolver nào xử lý zone, có **cache hit** không?
-3. Conditional forwarding có đưa query qua mạng hoặc account nào?
-4. Domain filtering thực thi ở **bước nào** trong chain?
-5. Logs ở bước đó còn giữ thông tin **source workload** không?
-6. DNSSEC validation đặt ở đâu?
-7. Nếu upstream thất bại, resolver dùng **fallback path** nào?
-8. Response được cache bao lâu và ứng dụng có tự cache khác không?
+1. Where did the client actually send the DNS query?
+2. Which resolver handled the zone; was there a **cache hit**?
+3. Did conditional forwarding carry the query across which networks or accounts?
+4. At **which step** in the chain was domain filtering enforced?
+5. Do logs at that step still retain **source workload** information?
+6. Where does DNSSEC validation sit?
+7. If upstream fails, which **fallback path** does the resolver use?
+8. How long is the response cached, and does the application cache separately?
 
-### 12.2. Không có policy trên đường phụ là bypass
+### 12.2. Lack of policy on secondary paths is a bypass
 
-Nếu một forwarder được cho phép nhưng có thể tự chuyển tới arbitrary upstream không giám sát, policy chỉ ở stub có thể bị suy yếu. Cần **egress restrictions ở resolver hosts**, governance của forwarder rules và audit thay đổi.
+If a forwarder is permitted yet can forward to arbitrary unmonitored upstreams, stub-only policy can be undermined. Enforce **egress restrictions on resolver hosts**, governance of forwarder rules, and change auditing.
 
-## 13. DNS firewall: domain categories, reputation và response policy
+## 13. DNS firewalls: domain categories, reputation, and response policies
 
-**DNS firewall** có thể dùng **allowlist/denylist**, domain reputation, threat intelligence, domain age/category hoặc quyết định theo nguồn. Các sản phẩm có semantics khác nhau: từ trả **REFUSED/NXDOMAIN**, thay IP bằng sinkhole, đến ghi log và alert mà không chặn.
+A **DNS firewall** may use **allowlists/denylists**, domain reputation, threat intelligence, domain age/category, or source-based decisions. Products differ in semantics: from returning **REFUSED/NXDOMAIN**, substituting a sinkhole IP, to logging and alerting without blocking.
 
-### 13.1. Nhóm quy tắc thường có
+### 13.1. Common rule groups
 
-- **Malware/C2/phishing** domains được xác nhận qua nguồn tin cậy.
-- **Known data-exfiltration infrastructure** hoặc domains do tổ chức bảo vệ xác định.
-- **Newly observed/unregistered domain risk** theo chính sách và business tolerance.
-- **Explicit allow** cho các API, CA/IdP và update services cần thiết.
-- **Internal zones** và private endpoint names.
-- **Categories** theo chính sách công ty (ví dụ môi trường production không cần truy cập mạng xã hội), có ngoại lệ chính danh.
-- **Quarantine/monitor-only mode** khi chưa đủ bằng chứng để block.
+- **Malware/C2/phishing** domains confirmed by trusted sources.
+- **Known data-exfiltration infrastructure** or domains flagged by the organization's defenses.
+- **Newly observed/unregistered domain risk** per policy and business tolerance.
+- **Explicit allow** for required APIs, CA/IdP, and update services.
+- **Internal zones** and private endpoint names.
+- **Categories** per company policy (e.g., production environments do not need social media), with legitimate exceptions.
+- **Quarantine/monitor-only mode** when evidence is insufficient to block.
 
-### 13.2. Thứ tự allow/deny là vendor-specific
+### 13.2. Allow/deny precedence is vendor-specific
 
-Không suy rằng **allow luôn ưu tiên deny** hoặc ngược lại. Phải xác minh:
+Never assume **allow always overrides deny** or vice versa. Verify:
 
 - Rule evaluation order/priority.
 - Exception semantics.
 - CNAME/result-chain handling.
 - Regex/wildcard/suffix matching.
-- Rule match từ request QNAME hay cả answer IP/CNAME.
-- Trạng thái **deny/alert/sinkhole**.
-- Cache và policy propagation lag.
+- Whether rules match request QNAME or also answer IP/CNAME.
+- **Deny/alert/sinkhole** states.
+- Caching and policy propagation lag.
 
-**Chỉ có “rule tồn tại” không chứng minh resolver đã áp nó.** Kiểm thử từ nguồn thật, query type thật và quan sát policy verdict.
+**"A rule exists" does not prove the resolver enforced it.** Test from real sources with real query types and observe policy verdicts.
 
-## 14. Domain allowlist: khớp chính xác và wildcard cẩn thận
+## 14. Domain allowlists: exact matching and careful wildcards
 
-Đơn giản hóa policy thành **allow *.example.com** có thể nguy hiểm vì:
+Simplifying policy to **allow *.example.com** can be dangerous because:
 
-- Subdomains có thể do tenant khác hoặc third-party quản lý.
-- Một SaaS dùng hostname theo khách hàng, khiến tenant được phép và tenant không được phép cùng suffix.
-- Domain có thể bị **delegated NS** ra hệ thống khác.
-- Wildcard/suffix match dễ bỏ sót **label boundary**.
-- Domain thay owner, bị takeover hoặc trỏ CNAME ra endpoint khác.
+- Subdomains may be managed by other tenants or third parties.
+- A SaaS provider uses per-customer hostnames, mixing permitted and unpermitted tenants under one suffix.
+- Domains can have **NS delegated** to external systems.
+- Wildcard/suffix matching easily overlooks **label boundaries**.
+- Domains change owners, suffer takeovers, or CNAME to different endpoints.
 
-### 14.1. So khớp suffix theo nhãn
+### 14.1. Label-aware suffix matching
 
-Khi muốn cho **api.partner.example**, chính sách cần phân biệt:
+When permitting **api.partner.example**, policy must distinguish:
 
-- **api.partner.example**: exact hostname hợp lệ nếu đã duyệt.
-- **svc.api.partner.example**: chỉ khi cho phép subdomains phù hợp.
-- **api.partner.example.attacker.test**: **không** thuộc suffix được duyệt.
-- **evilpartner.example**: không phải **partner.example**.
-- **partner.example.**: FQDN có trailing root dot, resolver/normalization cần xử lý đúng.
-- **Unicode/IDNA punycode**: phải canonicalize theo quy tắc sản phẩm, tránh nhìn giống nhưng codepoints khác.
+- **api.partner.example**: valid exact hostname if approved.
+- **svc.api.partner.example**: only if corresponding subdomains are permitted.
+- **api.partner.example.attacker.test**: **does not** belong to the approved suffix.
+- **evilpartner.example**: not **partner.example**.
+- **partner.example.**: FQDN with a trailing root dot; resolvers/normalization must handle properly.
+- **Unicode/IDNA punycode**: must canonicalize per product rules to avoid lookalikes with different codepoints.
 
-### 14.2. Wildcard không kiểm soát nội dung HTTPS
+### 14.2. Wildcards do not control HTTPS content
 
-Ngay cả domain chính thống như **storage.example-saas.net** có thể cho phép nhiều tenants upload file. Domain allowlist giúp reachability, **không chứng minh file được gửi tới tài khoản do công ty sở hữu**. DLP/SaaS API controls và identity authorization vẫn cần thiết.
+Even a legitimate domain like **storage.example-saas.net** can let many tenants upload files. A domain allowlist aids reachability, **not proving a file is sent to a company-owned account**. DLP/SaaS API controls and identity authorization remain necessary.
 
-### 14.3. Ngoại lệ phải có thời hạn
+### 14.3. Exceptions must expire
 
-Một exception domain nên có **owner, ticket, workload, action/purpose, QTYPE nếu cần, TTL/expiry, risk acceptance và test evidence**. Tránh wildcard vô hạn để chữa lỗi nhanh.
+A domain exception needs an **owner, ticket, workload, action/purpose, QTYPE if needed, TTL/expiry, risk acceptance, and test evidence**. Avoid permanent wildcards as quick fixes.
 
-## 15. CNAME, CDN, TTL và DNS cache drift
+## 15. CNAME, CDN, TTL, and DNS cache drift
 
-Một tên miền có thể trả **CNAME chain** dẫn tới tên khác hoặc nhiều **A/AAAA answers** theo thời gian/region. Đây là hành vi bình thường của CDN/SaaS nhưng làm phức tạp DNS-based egress control.
+A domain can return a **CNAME chain** to another name or multiple **A/AAAA answers** varying by time/region. This is normal CDN/SaaS behavior yet complicates DNS-based egress control.
 
-### 15.1. Các câu hỏi thiết kế
+### 15.1. Design questions
 
-- Rule match **QNAME ban đầu** hay **toàn bộ CNAME chain**?
-- CNAME đích có thuộc domain được tin/đơn vị khác không?
-- Response chứa A và AAAA nào; client thực tế chọn IP nào?
-- Khi TTL hết, app có **tái phân giải**, hay giữ kết nối lâu?
-- DNS cache trong app/proxy/OS/recursive có TTL khác nhau?
-- Firewall có dynamic IP sets theo DNS answer không? Nếu có, **đồng bộ và race conditions** xử lý ra sao?
-- DNS answers khác nhau do GeoDNS, ECS, resolver location hoặc failover?
-- Policy có áp khi HTTP client dùng **hard-coded IP** nhưng SNI/Host vẫn là tên được phép?
+- Does the rule match the **initial QNAME** or the **entire CNAME chain**?
+- Does the target CNAME belong to another trusted domain/entity?
+- Which A and AAAA records are in the response; which IP does the client actually choose?
+- When TTL expires, does the app **re-resolve**, or keep long-lived connections?
+- Do DNS caches in the app/proxy/OS/recursive resolver have different TTLs?
+- Does the firewall maintain dynamic IP sets from DNS answers? If so, how are **synchronization and race conditions** handled?
+- Do DNS answers differ by GeoDNS, ECS, resolver location, or failover?
+- Does policy apply when an HTTP client uses a **hardcoded IP** while SNI/Host remains the permitted name?
 
 ### 15.2. DNS rebinding
 
-Một domain có thể ban đầu trả public IP rồi đổi sang địa chỉ nội bộ/link-local. Nếu ứng dụng cho user nhập URL và chỉ kiểm tra hostname một lần, điều này có thể trở thành **SSRF/rebinding**. Cần bảo vệ:
+A domain can initially return a public IP and then switch to an internal/link-local address. If an application accepts user-supplied URLs and checks the hostname only once, this can become **SSRF/rebinding**. Protect by:
 
-1. Kiểm tra URL scheme/host/port theo allowlist có owner.
-2. Giới hạn **actual destination IP/range** tại lúc kết nối, kể cả IPv4/IPv6.
-3. Chặn private/link-local/metadata targets khi use case không yêu cầu.
-4. Giữ TLS certificate/hostname verification.
-5. Hạn chế redirect hoặc re-resolve ngoài policy.
-6. Có egress gateway hoặc proxy thực thi kết nối thực.
+1. Validating URL scheme/host/port against an allowlist with an owner.
+2. Restricting the **actual destination IP/range** at connect time, including IPv4/IPv6.
+3. Blocking private/link-local/metadata targets when not required by the use case.
+4. Keeping TLS certificate/hostname verification intact.
+5. Restricting redirects or out-of-policy re-resolution.
+6. Using an egress gateway or proxy to execute the real connection.
 
-**DNS allowlist riêng không phải giải pháp chống SSRF đầy đủ.**
+**A DNS allowlist alone is not a complete anti-SSRF solution.**
 
-## 16. DNSSEC, encrypted DNS và TLS: ba tính chất khác nhau
+## 16. DNSSEC, encrypted DNS, and TLS: three distinct properties
 
-| Cơ chế | Bảo vệ chính | Không tự cung cấp |
-| --- | --- | --- |
-| **DNSSEC** | Chữ ký xác thực dữ liệu DNS có nguồn gốc và tính toàn vẹn khi validation đúng | Mã hóa truy vấn, chống lộ QNAME, authorization tới API |
-| **DoT/DoH/DoQ** | Mã hóa kênh client ↔ DNS endpoint (và xác thực endpoint nếu cấu hình đúng) | Tính đúng của nội dung DNS nguồn gốc nếu không có DNSSEC; data authorization |
-| **TLS tới API** | Xác minh server hostname/certificate và bảo vệ transport | Caller authorization, DLP payload, không đảm bảo IP/domain cho phép |
-| **mTLS tới API** | Thêm xác minh client identity tại peer | Business permission/idempotency |
-| **DNS firewall** | Domain resolution policy, threat filtering | Chặn mọi direct-IP traffic và HTTPS exfil |
-| **Network egress firewall** | Địa chỉ/cổng/flow control | Hiểu đầy đủ nội dung HTTPS hoặc đối tượng dữ liệu |
+| Mechanism | Primary protection | Does not provide by itself |
+|---|---|---|
+| **DNSSEC** | Authenticates DNS data origin and integrity via signatures when validated properly | Query encryption, QNAME privacy, API authorization |
+| **DoT/DoH/DoQ** | Encrypts client ↔ DNS endpoint channel (and authenticates endpoint if configured properly) | Origin DNS data authenticity without DNSSEC; data authorization |
+| **TLS to API** | Verifies server hostname/certificate and protects transport | Caller authorization, payload DLP, guaranteeing IP/domain is permitted |
+| **mTLS to API** | Adds client identity verification at the peer | Business permission/idempotency |
+| **DNS firewall** | Domain resolution policy, threat filtering | Blocking all direct-IP traffic and HTTPS exfil |
+| **Network egress firewall** | Address/port/flow control | Full understanding of HTTPS content or data objects |
 
-### 16.1. DNSSEC không chứng minh tên miền “an toàn”
+### 16.1. DNSSEC does not prove a domain is "safe"
 
-DNSSEC có thể chứng minh một bản ghi được ký hợp lệ theo chain of trust, nhưng **domain có chữ ký vẫn có thể do attacker sở hữu**. Ngược lại, một domain không hỗ trợ DNSSEC không tự là độc hại. DNSSEC là **data origin authentication**, không phải content reputation hay egress authorization.
+DNSSEC proves a record is validly signed along the chain of trust, yet **signed domains can still be attacker-owned**. Conversely, a domain lacking DNSSEC is not inherently malicious. DNSSEC is **data origin authentication**, not content reputation or egress authorization.
 
-### 16.2. DNSSEC validation và private zones
+### 16.2. DNSSEC validation and private zones
 
-Các private/split-horizon zones có cấu hình trust riêng; không bật validate theo kiểu làm hỏng toàn bộ internal resolution nếu chưa thiết kế. Cần kiểm tra **trust anchors, forwarding, NSEC/NSEC3 handling, cache và fail behavior** khi triển khai DNSSEC validation.
+Private/split-horizon zones have distinct trust configurations; do not enable validation in a way that breaks all internal resolution before designing for it. Verify **trust anchors, forwarding, NSEC/NSEC3 handling, caching, and fail behavior** when deploying DNSSEC validation.
 
-## 17. Domain đã được phân giải không đồng nghĩa request được phép
+## 17. A resolved domain does not mean the request is permitted
 
-Giả sử DNS firewall cho **api.partner.example** và trả **203.0.113.20**. Ứng dụng vẫn có thể:
+Suppose the DNS firewall permits **api.partner.example** and returns **203.0.113.20**. The application can still:
 
-- Kết nối đến **203.0.113.21** dùng Host header api.partner.example.
-- Gọi trực tiếp một IP từ config mà không hỏi DNS.
-- Kết nối HTTPS qua **HTTP CONNECT proxy** ngoài quản lý.
-- Dùng IP/AAAAs khác do DNS cache hoặc resolver khác.
-- Gửi dữ liệu tới **service multi-tenant đã được allowlist** nhưng tenant không được phép.
-- Theo HTTP redirect sang hostname khác.
-- Bật QUIC/HTTP3 trong khi gateway chỉ kiểm soát TCP.
+- Connect to **203.0.113.21** using Host header `api.partner.example`.
+- Call an IP directly from config without querying DNS.
+- Connect via HTTPS through an **unmanaged HTTP CONNECT proxy**.
+- Use a different IP/AAAA from DNS cache or another resolver.
+- Send data to an **allowlisted multi-tenant service** targeting an unapproved tenant.
+- Follow an HTTP redirect to a different hostname.
+- Enable QUIC/HTTP3 while the gateway enforces only TCP.
 
-### 17.1. Thiết kế defense in depth
+### 17.1. Defense-in-depth design
 
-Một kết nối HTTP(S) nên được kiểm tra bằng:
+An HTTP(S) connection should be checked across:
 
-1. **Nguồn:** workload/user/device identity.
-2. **DNS:** allowed resolver và domain policy.
-3. **Network:** destination IP, route, port và outbound access.
-4. **TLS:** expected hostname/SNI, certificate trust, policy về HTTP authority khi có inspection.
-5. **Application:** OAuth/mTLS audience, scopes và resource authorization.
-6. **Data:** nội dung/loại file/tenant/destination account phù hợp với DLP.
-7. **Logging:** có correlation đủ chứng minh thực tế đã đi đâu.
+1. **Source:** workload/user/device identity.
+2. **DNS:** allowed resolver and domain policy.
+3. **Network:** destination IP, route, port, and outbound access.
+4. **TLS:** expected hostname/SNI, certificate trust, and HTTP authority policy when inspecting.
+5. **Application:** OAuth/mTLS audience, scopes, and resource authorization.
+6. **Data:** content/file type/tenant/destination account complying with DLP.
+7. **Logging:** correlation sufficient to prove where traffic actually went.
 
-### 17.2. SNI cũng không phải danh tính tuyệt đối
+### 17.2. SNI is not absolute identity either
 
-SNI có thể giúp xác định hostname dự định trong TLS handshake truyền thống, nhưng **không thay TLS certificate validation và HTTP authority/Host checks**; các kỹ thuật như **Encrypted ClientHello (ECH)** có thể làm SNI không còn đọc được ở network middlebox. Cần đánh giá khả năng inspection theo sản phẩm/giao thức thực, không giả định quan sát mọi hostname.
+SNI helps identify the intended hostname in a traditional TLS handshake, yet **does not replace TLS certificate validation and HTTP authority/Host checks**; techniques like **Encrypted ClientHello (ECH)** can render SNI unreadable at network middleboxes. Assess inspection capability per real product/protocol without assuming all hostnames are observable.
 
-## 18. Kubernetes: chính sách DNS cho Pod egress
+## 18. Kubernetes: DNS policy for Pod egress
 
-Kubernetes Pod thường dùng **Cluster DNS/CoreDNS** để phân giải tên Service và DNS Internet. NetworkPolicy chuẩn hỗ trợ **Pod/namespace selectors, CIDR và protocol/port**, nhưng **không có field FQDN** để allow một domain cụ thể.
+Kubernetes Pods typically use **Cluster DNS/CoreDNS** to resolve Service names and Internet DNS. Standard NetworkPolicy supports **Pod/namespace selectors, CIDRs, and protocols/ports**, yet **has no FQDN field** to allow a specific domain.
 
-### 18.1. Những nguồn và đích cần kiểm kê
+### 18.1. Sources and destinations to inventory
 
-- Namespace/Pod/workload/ServiceAccount tạo DNS query.
-- **CoreDNS** Pods và Service DNS IP.
-- **NodeLocal DNSCache** nếu bật.
+- Namespaces/Pods/workloads/ServiceAccounts emitting DNS queries.
+- **CoreDNS** Pods and Service DNS IP.
+- **NodeLocal DNSCache** if enabled.
 - CoreDNS **upstream resolvers** / forward configuration.
 - Private DNS zones/conditional forwarding.
 - Cloud DNS service endpoints.
-- NetworkPolicy ingress vào DNS Pods và egress từ app Pods.
-- Alternate DNS clients như custom resolver library/sidecar.
+- NetworkPolicy ingress to DNS Pods and egress from app Pods.
+- Alternate DNS clients such as custom resolver libraries/sidecars.
 
-### 18.2. Default deny egress ở namespace ứng dụng
+### 18.2. Default deny egress in an application namespace
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -469,9 +469,9 @@ spec:
     - Egress
 ```
 
-Policy này cô lập egress của các Pods được chọn **khi CNI hỗ trợ và thực thi NetworkPolicy**. Cấu hình này có thể chặn DNS và toàn bộ dependencies nếu không thêm các allow rules cần thiết. Đừng áp production khi chưa có dependency graph và rollback.
+This policy isolates egress of selected Pods **when the CNI supports and enforces NetworkPolicy**. This configuration can block DNS and all dependencies if required allow rules are omitted. Do not apply to production without a dependency graph and rollback.
 
-### 18.3. Mở DNS chỉ tới CoreDNS Pods có nhãn được xác minh
+### 18.3. Allowing DNS only to verified-label CoreDNS Pods
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -498,17 +498,17 @@ spec:
           port: 53
 ```
 
-**Quan trọng:** Nhãn **k8s-app: kube-dns** chỉ là ví dụ tương thích với nhiều cụm; CoreDNS/cluster cụ thể có thể dùng nhãn khác. Tên namespace và cơ chế DNS proxy/NAT cũng có thể khác. Cần xác minh **CoreDNS Pods, NodeLocal DNSCache, Service ClusterIP, policy evaluation trước/sau DNAT và CNI behavior**.
+**Important:** The label **k8s-app: kube-dns** is only a widely compatible example; specific CoreDNS/clusters may use different labels. Namespace names and DNS proxy/NAT mechanics can also differ. Verify **CoreDNS Pods, NodeLocal DNSCache, Service ClusterIP, pre/post-DNAT policy evaluation, and CNI behavior**.
 
-### 18.4. Hai policies không giải quyết toàn bộ vấn đề
+### 18.4. Two policies do not solve the whole problem
 
-NetworkPolicy trên **không kiểm tra QNAME**. Nó cho phép hỏi CoreDNS bất kỳ domain nào theo policy CoreDNS/upstream; việc phân loại/chặn tên miền phải ở **DNS resolver/filtering layer**. CoreDNS có thể forward ra resolver Internet được phê duyệt; cần policy egress riêng cho **CoreDNS → upstream**, không cho mọi Pod tự truy vấn upstream.
+The NetworkPolicy above **does not inspect QNAME**. It permits querying CoreDNS for any domain per CoreDNS/upstream policy; domain classification/blocking must occur at the **DNS resolver/filtering layer**. CoreDNS can forward to approved Internet resolvers; create a separate egress policy for **CoreDNS → upstream**, rather than letting every Pod query upstream directly.
 
-## 19. CoreDNS upstream: một điểm áp DNS security
+## 19. CoreDNS upstream: a point to enforce DNS security
 
-Trong một cluster, CoreDNS thường phục vụ **Service discovery** và có thể forward các truy vấn không thuộc zone nội bộ đến upstream resolver.
+In a cluster, CoreDNS typically handles **Service discovery** and forwards non-internal zone queries to upstream resolvers.
 
-### 19.1. Mô hình luồng
+### 19.1. Flow model
 
 ```mermaid
 flowchart LR
@@ -523,111 +523,111 @@ flowchart LR
     A -->|"HTTPS if separately permitted"| API
 ```
 
-### 19.2. Bảo vệ CoreDNS
+### 19.2. Protecting CoreDNS
 
-- Hạn chế **ai được sửa CoreDNS ConfigMap/Corefile và Service**.
-- Giới hạn **egress của CoreDNS tới upstream resolvers được duyệt**.
-- Tách private cluster zone khỏi public Internet resolution.
-- Kiểm tra cache behavior, negative caching và forwarding loops.
-- Quan sát CoreDNS latency, SERVFAIL, NXDOMAIN, recursion/forward errors.
-- Không log mọi payload/raw identifiers vô hạn nếu có chứa tên nội bộ/PII.
-- Test quorum/HA của upstream recursive resolvers.
-- Khi DNS firewall từ chối domain, có **reason code** truy vết từ policy đến query.
+- Restrict **who can modify CoreDNS ConfigMap/Corefile and Service**.
+- Limit **CoreDNS egress to approved upstream resolvers**.
+- Separate private cluster zones from public Internet resolution.
+- Check cache behavior, negative caching, and forwarding loops.
+- Observe CoreDNS latency, SERVFAIL, NXDOMAIN, and recursion/forward errors.
+- Do not log all payloads/raw identifiers indefinitely if they contain internal names/PII.
+- Test quorum/HA of upstream recursive resolvers.
+- When a DNS firewall denies a domain, include a **reason code** tracing query to policy.
 
-### 19.3. Không biến CoreDNS thành forward proxy dữ liệu tùy ý
+### 19.3. Do not turn CoreDNS into an arbitrary data forward proxy
 
-CoreDNS vẫn xử lý **DNS questions**; nó không nên được cấu hình để tự động trả lời/forward tùy tiện các tên miền private ra public. Đừng dùng Resolver IP làm lý do cho wildcard egress HTTPS của mọi Pods.
+CoreDNS still handles **DNS questions**; it should not be configured to blindly answer or forward private domains to the public Internet. Do not use a Resolver IP as a rationale for wildcard HTTPS egress across all Pods.
 
-## 20. NodeLocal DNSCache và host-network path
+## 20. NodeLocal DNSCache and host-network paths
 
-Một số cluster bật **NodeLocal DNSCache**: Pod hỏi DNS tại một địa chỉ gần node, cache chuyển tiếp đến upstream. Việc này giảm latency/load nhưng thay đường packet.
+Some clusters enable **NodeLocal DNSCache**: Pods query DNS at a node-local address, and the cache forwards upstream. This reduces latency/load yet changes the packet path.
 
-### 20.1. Rủi ro khi dùng policy mẫu
+### 20.1. Risks with sample policies
 
-- Destination DNS có thể là **node-local/link-local IP**, không phải CoreDNS Pod IP.
-- DNS traffic có thể đi qua **hostNetwork/node** và có semantics khác trong CNI.
-- Policy dùng podSelector đối với CoreDNS có thể **không match** đường DNS thực.
-- Log tại CoreDNS có thể thấy địa chỉ của node/cache thay vì Pod nguồn.
-- Một bypass tới public resolver vẫn có thể tồn tại ngoài NodeLocal.
-- Khi agent/cache bị lỗi, cơ chế fallback cần được quản trị.
+- DNS destination may be a **node-local/link-local IP**, not a CoreDNS Pod IP.
+- DNS traffic may traverse **hostNetwork/node** with different CNI semantics.
+- Policies using a CoreDNS podSelector may **fail to match** the real DNS path.
+- CoreDNS logs may see the node/cache address rather than the originating Pod.
+- A bypass to public resolvers can still exist outside NodeLocal.
+- Fallback behavior when the agent/cache fails must be governed.
 
-### 20.2. Quy trình kiểm chứng
+### 20.2. Verification procedure
 
-1. Xem resolver thực từ **/etc/resolv.conf** của test Pod được phép.
-2. Xác minh NodeLocal DNSCache config, IP/port và upstream.
-3. Kiểm tra **effective dataplane**, DNS policy verdict và source attribution.
-4. Thử UDP/TCP 53 qua cached và uncached names.
-5. Kiểm tra khi node cache lỗi/khởi động lại.
-6. Giữ **default deny với explicit allow** nhưng áp đúng điểm thực thi của CNI.
+1. Check the actual resolver in `/etc/resolv.conf` of an authorized test Pod.
+2. Verify NodeLocal DNSCache config, IP/port, and upstreams.
+3. Inspect **effective dataplane**, DNS policy verdicts, and source attribution.
+4. Test UDP/TCP 53 across cached and uncached names.
+5. Test behavior when the node cache fails/restarts.
+6. Keep **default deny with explicit allow** applied at the CNI's true enforcement point.
 
-Không kết luận DNS policy sai chỉ vì một bản manifest mẫu không match topology đang chạy; đồng thời không mở **0.0.0.0/0:53** để “sửa nhanh”.
+Do not conclude a DNS policy is wrong simply because a sample manifest misses the running topology; at the same time, never open **0.0.0.0/0:53** as a "quick fix."
 
-## 21. FQDN-aware CNI policy: hữu ích nhưng không phải chuẩn Kubernetes
+## 21. FQDN-aware CNI policies: useful yet not standard Kubernetes
 
-Một số CNI hoặc gateway có khả năng biểu đạt **domain-based egress policy**, đôi khi liên kết DNS query/response với tập IP cho phép.
+Some CNIs or gateways offer **domain-based egress policies**, sometimes tying DNS queries/responses to allowed IP sets.
 
-### 21.1. Cần xác minh tính năng
+### 21.1. Capabilities to verify
 
-- FQDN match là **exact name, suffix, glob** hay regex?
-- Policy được áp với **DNS proxy/visibility** bắt buộc không?
-- Nếu app dùng **custom resolver/DoH**, policy còn hiệu lực không?
-- TTL cache và propagation làm IP allowlist cập nhật nhanh thế nào?
-- **Shared CDN IP** có cho phép traffic tới tenant/domain khác không?
-- Direct IP và **IPv6 AAAA** có bị chặn đúng không?
-- **CNAME chains** được xử lý ra sao?
-- Controller/policy agent **fail-open hay fail-closed** khi DNS không trả lời?
-- Route service mesh, transparent proxy và NAT thay source/destination thế nào?
+- Is FQDN matching **exact name, suffix, glob**, or regex?
+- Is policy enforced with a mandatory **DNS proxy/visibility**?
+- If an app uses a **custom resolver/DoH**, does the policy still hold?
+- How quickly do TTL caches and propagation update IP allowlists?
+- Do **shared CDN IPs** permit traffic to other tenants/domains?
+- Are direct IPs and **IPv6 AAAA** blocked properly?
+- How are **CNAME chains** handled?
+- Does the controller/policy agent **fail-open or fail-closed** when DNS does not respond?
+- How do service mesh routing, transparent proxies, and NAT alter source/destination?
 
-### 21.2. Không dùng CNI-specific rule như YAML portable
+### 21.2. Do not treat CNI-specific rules as portable YAML
 
-Một rule có tên **toFQDNs**, **DNSPolicy** hoặc tương tự là mở rộng vendor-specific, không phải trường chuẩn **networking.k8s.io/v1 NetworkPolicy**. Nếu cần, ghi rõ **tên CNI, phiên bản, CRD, cơ chế DNS proxy và kiểm thử** trước khi rollout.
+Rules named `toFQDNs`, `DNSPolicy`, or similar are vendor-specific extensions, not standard `networking.k8s.io/v1 NetworkPolicy` fields. When needed, document **CNI name, version, CRD, DNS proxy mechanism, and testing** prior to rollout.
 
-## 22. Cloud DNS policy: AWS, Azure và Google Cloud
+## 22. Cloud DNS policies: AWS, Azure, and Google Cloud
 
-Mỗi nhà cung cấp có tài nguyên DNS/egress khác nhau. Dưới đây là **khung đánh giá kiến trúc**, không phải khẳng định tên tính năng hoặc khả năng tương đương trên mọi region/SKU tại mọi thời điểm.
+Each provider has different DNS/egress resources. Below is an **architectural evaluation framework**, not a guarantee of feature names or parity across all regions/SKUs at all times.
 
-| Nền tảng | Thành phần cần tìm hiểu | Điều cần kiểm chứng |
-| --- | --- | --- |
-| **AWS** | Route 53 Resolver, Resolver DNS Firewall, query logs, VPC endpoints, network firewall/SG/route | Rule group association, VPC scope, domain list semantics, endpoints/forwarding |
-| **Azure** | Azure DNS Private Resolver, Private DNS zones, Azure Firewall DNS proxy/FQDN filtering khi được hỗ trợ, NSG/UDR | Resolver forwarding rules, private endpoint DNS, DNS proxy/firewall plan/SKU, egress route |
-| **Google Cloud** | Cloud DNS policies/managed zones, query logging, forwarding/inbound/outbound server policies theo khả năng, Cloud NGFW/egress proxy | VPC policy attachment, resolver forwarding, DNS response policies và filtering features hiện có |
-| **Kubernetes/managed clusters** | CoreDNS, NodeLocal, cluster DNS settings và cloud resolver integration | CNI enforcement, worker-node routes, provider restrictions |
-| **On-prem/hybrid** | Enterprise recursive, DNS firewall, conditional forwarders, VPN/interconnect | Zone ownership, HA, logging, ACL, DNS leak paths |
+| Platform | Components to examine | What to verify |
+|---|---|---|
+| **AWS** | Route 53 Resolver, Resolver DNS Firewall, query logs, VPC endpoints, network firewall/SG/routes | Rule group associations, VPC scope, domain list semantics, endpoints/forwarding |
+| **Azure** | Azure DNS Private Resolver, Private DNS zones, Azure Firewall DNS proxy/FQDN filtering when supported, NSG/UDR | Resolver forwarding rules, private endpoint DNS, DNS proxy/firewall plan/SKU, egress routes |
+| **Google Cloud** | Cloud DNS policies/managed zones, query logging, forwarding/inbound/outbound server policies per capability, Cloud NGFW/egress proxy | VPC policy attachments, resolver forwarding, current DNS response policies and filtering features |
+| **Kubernetes/managed clusters** | CoreDNS, NodeLocal, cluster DNS settings, and cloud resolver integration | CNI enforcement, worker-node routes, provider restrictions |
+| **On-prem/hybrid** | Enterprise recursive, DNS firewall, conditional forwarders, VPN/interconnect | Zone ownership, HA, logging, ACLs, DNS leak paths |
 
-### 22.1. Không đánh đồng private DNS với DNS security
+### 22.1. Do not equate private DNS with DNS security
 
-Một **private DNS zone** chỉ giới hạn phạm vi phân giải theo cấu hình; nó không tự ngăn thiết bị dùng public resolver khác hoặc đưa dữ liệu vào tên truy vấn bên ngoài. Cần **network egress enforcement, resolver policy và data controls**.
+A **private DNS zone** only limits resolution scope per configuration; it does not stop devices from using other public resolvers or embedding data in external query names. **Network egress enforcement, resolver policies, and data controls** are required.
 
-### 22.2. AWS: ý tưởng DNS Firewall
+### 22.2. AWS: DNS Firewall concepts
 
-Khi dùng **Route 53 Resolver DNS Firewall** trong phạm vi VPC phù hợp, có thể quản trị domain lists/rule groups và policy responses theo tính năng hỗ trợ. Vẫn cần đánh giá:
+When using **Route 53 Resolver DNS Firewall** within an eligible VPC, you can manage domain lists/rule groups and policy responses per supported features. Still evaluate:
 
-- Domain categories/allow/deny priority.
-- VPC associations và route/resolver flow.
-- DNS queries từ workloads có đi qua Resolver thực hay dùng custom resolver?
-- Quyền IAM sửa rule groups/associations.
-- Logs/metrics, availability và rule updates.
-- Đường HTTPS đến public DoH resolvers hoặc direct IP **không tự biến mất**.
+- Domain categories and allow/deny priority.
+- VPC associations and route/resolver flows.
+- Whether workload DNS queries actually traverse the Resolver or use custom resolvers.
+- IAM permissions to edit rule groups/associations.
+- Logs/metrics, availability, and rule updates.
+- HTTPS paths to public DoH resolvers or direct IPs **do not vanish automatically**.
 
-### 22.3. Azure: private resolver và firewall là những chức năng khác
+### 22.3. Azure: private resolver and firewall are distinct functions
 
-**Azure DNS Private Resolver** chủ yếu giải quyết recursive/forwarding trong hybrid/private DNS, không nên mô tả mặc định là DLP engine. Khi cần domain-aware filtering hoặc outbound control phải thiết kế **Azure Firewall DNS proxy, FQDN/application rules hay sản phẩm tương đương** theo khả năng và routing. Kiểm tra endpoint policies, DNS forwarding và việc app có bypass firewall hay không.
+**Azure DNS Private Resolver** primarily handles recursive/forwarding resolution in hybrid/private DNS and should not be described as a DLP engine by default. When domain-aware filtering or outbound control is needed, design **Azure Firewall DNS proxy, FQDN/application rules, or equivalents** per capability and routing. Verify endpoint policies, DNS forwarding, and whether apps can bypass the firewall.
 
-### 22.4. Google Cloud: DNS policy không thay egress firewall
+### 22.4. Google Cloud: DNS policy does not replace an egress firewall
 
-**Cloud DNS** hỗ trợ quản trị nhiều dạng public/private zones và forwarding theo cấu hình. Những khả năng domain filtering/security response cụ thể cần xác minh theo dịch vụ/phiên bản thực tế; không mặc định một Cloud DNS policy đơn thuần có thể kiểm tra mọi file upload hoặc DoH request. Tách **DNS observation** khỏi **network firewall/proxy decision**.
+**Cloud DNS** supports managing public/private zones and forwarding per configuration. Specific domain filtering/security response capabilities must be verified by actual service/version; never assume a standalone Cloud DNS policy inspects every file upload or DoH request. Separate **DNS observation** from **network firewall/proxy decisions**.
 
-## 23. Hybrid DNS, VPC peering và private endpoints
+## 23. Hybrid DNS, VPC peering, and private endpoints
 
-Một hệ thống hybrid có thể phân giải:
+A hybrid system may resolve:
 
-- **cluster.local** qua CoreDNS.
-- **corp.internal.example** qua DNS on-prem.
-- **privatelink.example.service** qua private DNS zone của cloud provider.
-- **api.partner.example** qua approved public recursive.
-- Một số names qua **conditional forwarding** giữa các VPC/VNet/projects.
+- **cluster.local** via CoreDNS.
+- **corp.internal.example** via on-prem DNS.
+- **privatelink.example.service** via a cloud provider's private DNS zone.
+- **api.partner.example** via approved public recursive DNS.
+- Selected names via **conditional forwarding** across VPCs/VNets/projects.
 
-### 23.1. Đường đi có thể phức tạp hơn mong đợi
+### 23.1. Paths can be more complex than expected
 
 ```mermaid
 flowchart LR
@@ -643,84 +643,84 @@ flowchart LR
     Core -->|"Public external zones"| Pub
 ```
 
-### 23.2. Phải bảo vệ cả chiều forward
+### 23.2. Protect the forwarding direction as well
 
-- Không cho public resolver hỏi tùy tiện private zones.
-- Không để **forwarding loop** giữa on-prem và cloud.
-- Bảo vệ resolver endpoints/forwarder bằng network ACL và quyền quản trị.
-- Xác minh **private endpoint IP và TLS hostname** đúng, tránh dùng direct-IP workaround.
-- Đánh giá DNS response policy với **IPv4/IPv6/NAT64** nếu hybrid có IPv6-only workloads.
-- Test failover của DNS forwarders, không tự fallback sang public DNS cho private zones.
-- Không cấp một VPC resolver quyền truy cập mọi network nội bộ chỉ vì peering tồn tại.
+- Never let public resolvers arbitrarily query private zones.
+- Prevent **forwarding loops** between on-prem and cloud.
+- Protect resolver endpoints/forwarders with network ACLs and admin permissions.
+- Verify **private endpoint IPs and TLS hostnames** properly, avoiding direct-IP workarounds.
+- Evaluate DNS response policies with **IPv4/IPv6/NAT64** if hybrid includes IPv6-only workloads.
+- Test DNS forwarder failover without auto-falling back to public DNS for private zones.
+- Never grant a VPC resolver access to every internal network simply because peering exists.
 
-## 24. DNS64/NAT64, IPv6 và outbound policy
+## 24. DNS64/NAT64, IPv6, and outbound policy
 
-Trong một số mạng IPv6-only, **DNS64** có thể tạo AAAA tổng hợp dựa trên A records để client kết nối IPv4 endpoint thông qua **NAT64**. Đây là một trường hợp cần xem xét riêng:
+In some IPv6-only networks, **DNS64** synthesizes AAAA records from A records so clients can reach IPv4 endpoints via **NAT64**. This case requires dedicated review:
 
-- IP đích ứng dụng dùng có thể là **IPv6 synthesized address**, không trùng A record quan sát từ resolver khác.
-- FQDN/IP allow rules, proxy và logs phải hiểu DNS64/NAT64 path.
-- **IPv4 egress deny** chưa chắc kiểm soát hết IPv6 traffic.
-- DNSSEC validation và DNS64 có tương tác cần cấu hình theo RFC/implementation.
-- Query type AAAA có thể khác rõ với các ứng dụng dual-stack bình thường.
-- IPv6 default route **::/0**, firewall và DNS resolver IPv6 cần được quản trị.
+- Target IP used by the app may be a **synthesized IPv6 address**, differing from A records observed at other resolvers.
+- FQDN/IP allow rules, proxies, and logs must understand the DNS64/NAT64 path.
+- **IPv4 egress denies** do not necessarily cover IPv6 traffic.
+- DNSSEC validation and DNS64 interact in ways requiring configuration per RFC/implementation.
+- AAAA query patterns may differ noticeably from normal dual-stack apps.
+- IPv6 default route `::/0`, firewalls, and IPv6 DNS resolvers must be governed.
 
-**Không cho rằng mọi cloud đều sử dụng cùng DNS64/NAT64 semantics.** Xác minh capability và dataplane của mạng mục tiêu, nhất là Kubernetes và private endpoints.
+**Do not assume every cloud uses identical DNS64/NAT64 semantics.** Verify capabilities and dataplanes in the target network, especially Kubernetes and private endpoints.
 
-## 25. DLP bắt đầu từ phân loại dữ liệu và quyền gửi ra ngoài
+## 25. DLP starts with data classification and permission to send outward
 
-**Data Loss Prevention (DLP)** không chỉ là tìm một chuỗi giống số thẻ trong DNS query. Nó bắt đầu từ việc xác định **dữ liệu nào được phép rời khỏi ứng dụng, gửi tới tài khoản/đối tác nào, với người phê duyệt nào và qua kênh nào**.
+**Data Loss Prevention (DLP)** is not just searching for a card-like digit string in a DNS query. It starts with defining **which data may leave an application, to which accounts/partners, with whose approval, and through which channels**.
 
-### 25.1. Phân loại dữ liệu trước khi viết domain rule
+### 25.1. Classify data before writing domain rules
 
-| Nhóm dữ liệu | Ví dụ | Chính sách egress phù hợp |
-| --- | --- | --- |
-| **Public** | Tài liệu công khai, thông tin sản phẩm đã xuất bản | Có thể đi tới endpoints được phê duyệt, vẫn cần kiểm tra malware/phishing |
-| **Internal** | Tên máy, thông tin topology, mã dự án | Hạn chế đưa vào query names công khai, quản trị private DNS |
-| **Confidential** | Dữ liệu khách hàng, hợp đồng, source code nội bộ | Kiểm soát API/account, proxy/DLP, identity và audit |
-| **Highly restricted** | Khóa bí mật, tokens, thông tin thanh toán nhạy cảm | Không được đưa vào DNS QNAME, logs hay outbound ngoài quy trình được phép |
+| Data class | Example | Appropriate egress policy |
+|---|---|---|
+| **Public** | Public docs, published product info | May go to approved endpoints; still check malware/phishing |
+| **Internal** | Hostnames, topology info, project codes | Avoid placing in public query names; govern private DNS |
+| **Confidential** | Customer data, contracts, internal source code | Enforce API/account controls, proxy/DLP, identity, and audit |
+| **Highly restricted** | Secret keys, tokens, sensitive payment data | Never place in DNS QNAMEs, logs, or unapproved outbound workflows |
 
-Một **domain thuộc danh sách allow** vẫn có thể nhận dữ liệu vượt mức cho phép nếu ứng dụng gửi sai tài khoản SaaS hoặc gửi file nhạy cảm. Do đó DNS allowlisting nên gắn với **destination governance** và **data access policy**, không là cơ chế cấp quyền tài liệu.
+An **allowlisted domain** can still receive unauthorized data if an application sends to the wrong SaaS account or sends sensitive files. Thus DNS allowlisting should align with **destination governance** and **data access policies**, not act as a document permission system.
 
-### 25.2. “DNS chỉ có tên miền” không đúng với truy vấn tùy ý
+### 25.2. "DNS only carries domain names" is false for arbitrary queries
 
-Tên truy vấn có thể chứa các label do ứng dụng điều khiển. Nếu một giá trị bí mật bị ghép vào subdomain, resolver và authoritative infrastructure có thể thấy nó theo cơ chế DNS. Các lớp phòng vệ cần:
+Query names can contain application-controlled labels. If a secret is concatenated into a subdomain, resolvers and authoritative infrastructure can observe it via DNS mechanics. Defense layers need:
 
-- Kiểm tra ứng dụng không dùng **user-controlled untrusted data** làm QNAME.
-- Giám sát pattern query bất thường mà không thu thập quá mức.
-- Chặn kết nối hoặc domain rủi ro theo approved domain policy.
-- Không ghi payload nhạy cảm nguyên văn vào DNS logs trong quá trình điều tra.
-- Hạn chế quyền workload đối với secret ngay từ nguồn, vì **DLP tại egress là lớp cuối**.
+- Ensuring applications never use **untrusted user-controlled data** as QNAMEs.
+- Monitoring anomalous query patterns without over-collecting.
+- Blocking connections or risky domains per approved domain policy.
+- Never logging sensitive payloads verbatim in DNS logs during investigations.
+- Restricting workload access to secrets at the source, since **egress DLP is the last line**.
 
-## 26. Dấu hiệu phát hiện DNS tunneling và exfiltration
+## 26. Signals for detecting DNS tunneling and exfiltration
 
-DNS tunneling có thể dùng DNS như một **kênh truyền thông ngoài mục đích phân giải tên**, trong đó query names, response hoặc chuỗi trao đổi được tạo có chủ đích. Bài học tập trung vào **phát hiện, phòng vệ và kiểm tra chính sách**, không hướng dẫn tạo kênh exfiltration.
+DNS tunneling can abuse DNS as a **communication channel outside name resolution**, with crafted query names, responses, or exchange sequences. This lesson focuses on **detection, defense, and policy testing**, not instructions for building exfiltration channels.
 
-### 26.1. Những tín hiệu nên kết hợp
+### 26.1. Signals to combine
 
-| Tín hiệu | Ý nghĩa khả dĩ | False positive cần xét |
-| --- | --- | --- |
-| **QNAME length/label count tăng bất thường** | Truy vấn chứa chuỗi dài hoặc cấu trúc không bình thường | Tracking, challenge tokens, service discovery |
-| **Nhãn tên miền có entropy cao** | Nội dung máy tạo hoặc mã hóa | CDN cache keys, telemetry IDs, DKIM-like lookups |
-| **Nhiều unique subdomains cùng eTLD+1** | Dữ liệu thay đổi liên tục trong QNAME | Per-session hostnames, service telemetry |
-| **NXDOMAIN rate cao** | Tên được tạo sai/đoán thử hoặc exfil pattern | DNS misconfiguration, search suffix expansion |
-| **Query burst liên tục từ một workload** | Loop, agent bị compromise hoặc kênh dữ liệu | Updater, monitoring, test environments |
-| **TXT hoặc loại query khác thường** | Truy vấn phục vụ giao thức riêng hoặc misuse | SPF/DKIM/DMARC, domain verification |
-| **Domain mới xuất hiện ở workload nhạy cảm** | Destination ngoài dependency graph | Release hợp lệ hoặc new provider endpoint |
-| **No corresponding authorized app flow** | DNS-only communication đáng nghi | Resolver caches, prefetch, negative lookup |
-| **DoH tới endpoint không quản lý** | Bypass DNS logs và resolver policy | Browser defaults, người dùng dùng privacy service hợp lệ |
-| **Truy vấn lặp với cấu trúc theo thời gian** | Beaconing hoặc exfil channel | Scheduled jobs hoặc health probes |
+| Signal | Possible meaning | False positives to consider |
+|---|---|---|
+| **Unusual QNAME length/label count** | Query contains long strings or abnormal structure | Tracking, challenge tokens, service discovery |
+| **High-entropy domain labels** | Machine-generated or encrypted content | CDN cache keys, telemetry IDs, DKIM-like lookups |
+| **Many unique subdomains under same eTLD+1** | Continuously changing data in QNAME | Per-session hostnames, service telemetry |
+| **High NXDOMAIN rate** | Malformed/guessed names or exfil patterns | DNS misconfiguration, search suffix expansion |
+| **Sustained query burst from one workload** | Loop, compromised agent, or data channel | Updaters, monitoring, test environments |
+| **TXT or unusual query types** | Queries for custom protocol or misuse | SPF/DKIM/DMARC, domain verification |
+| **New domain on sensitive workload** | Destination outside dependency graph | Legitimate release or new provider endpoint |
+| **No corresponding authorized app flow** | Suspicious DNS-only communication | Resolver caches, prefetch, negative lookups |
+| **DoH to unmanaged endpoint** | Bypassing DNS logs and resolver policy | Browser defaults, users using legitimate privacy services |
+| **Periodic structured queries** | Beaconing or exfil channel | Scheduled jobs or health probes |
 
-**Không dùng một ngưỡng entropy/độ dài cố định làm kết luận chắc chắn về exfiltration.** DNS có rất nhiều tên máy tạo hợp lệ. Cần so sánh **baseline theo workload, domain age/ownership, volume, QTYPE, context sự cố và các bằng chứng khác**.
+**Never treat a fixed entropy/length threshold as definitive proof of exfiltration.** DNS legitimately carries many machine-generated names. Compare **workload baselines, domain age/ownership, volume, QTYPE, incident context, and corroborating evidence**.
 
-### 26.2. Baseline theo loại workload
+### 26.2. Baseline by workload type
 
-Một **static backend không có nhu cầu truy cập Internet** tạo hàng nghìn unique subdomains mỗi phút là bất thường hơn một **browser endpoint** tải website/CDN. Tương tự một mail infrastructure dùng TXT DNS cho SPF/DKIM là hợp lệ, không được block chỉ vì query type là TXT.
+A **static backend with no Internet access requirement** emitting thousands of unique subdomains per minute is far more anomalous than a **browser endpoint** loading websites/CDNs. Similarly, mail infrastructure using TXT DNS for SPF/DKIM is valid and must not be blocked simply because QTYPE is TXT.
 
-### 26.3. Không vội xem NXDOMAIN burst là tấn công
+### 26.3. Do not rush to call an NXDOMAIN burst an attack
 
-Search suffix Kubernetes có thể khiến nhiều truy vấn nối đuôi, ví dụ một hostname ngắn được thử dưới nhiều search domains. Một cấu hình resolver sai hoặc record vừa bị xóa cũng tạo NXDOMAIN spike. Xem **QNAME patterns, source, negative caching, deployment timeline và authoritative response** trước khi phân loại.
+Kubernetes search suffixes can cause queries to append multiple suffixes, trying a short hostname under several search domains. A misconfigured resolver or recently deleted record also causes NXDOMAIN spikes. Inspect **QNAME patterns, source, negative caching, deployment timelines, and authoritative responses** before classifying.
 
-## 27. Dòng xử lý một truy vấn DNS nghi ngờ
+## 27. Workflow for handling a suspicious DNS query
 
 ```mermaid
 flowchart TD
@@ -742,90 +742,90 @@ flowchart TD
     Risk -- "No / uncertain" --> Review
 ```
 
-### 27.1. Block, monitor hay sinkhole?
+### 27.1. Block, monitor, or sinkhole?
 
-Một DNS security product có thể:
+A DNS security product may:
 
-- **Allow** và log query.
-- **Alert-only** để thu bằng chứng, phục vụ rollout giảm false positive.
-- **Block** với response phù hợp theo sản phẩm/zone policy.
-- **Sinkhole** trả một địa chỉ kiểm soát thay vì địa chỉ thật theo mục đích nghiên cứu/giám sát có kiểm soát.
+- **Allow** and log queries.
+- **Alert-only** to gather evidence during rollout and reduce false positives.
+- **Block** with an appropriate response per product/zone policy.
+- **Sinkhole** by returning a controlled address instead of the real address for controlled monitoring/research.
 
-**Sinkhole không phù hợp cho mọi ứng dụng và mọi loại query.** Trả địa chỉ giả có thể làm traffic vô tình gửi credentials đến nơi sai hoặc làm mất khả năng phân biệt lỗi nếu không thiết kế kỹ. Nên xem xét **privacy, TLS mismatch, audit, rate limits và legal approvals**.
+**Sinkholing is not appropriate for every application or query type.** Returning a forged address can cause traffic to inadvertently send credentials to the wrong place or obscure error diagnostics if poorly designed. Consider **privacy, TLS mismatches, auditing, rate limits, and legal approvals**.
 
-### 27.2. Khi nào cần cách ly workload?
+### 27.2. When must a workload be isolated?
 
-Nếu có bằng chứng đáng tin về **malicious DNS-based exfiltration**, có thể cần:
+If credible evidence points to **malicious DNS-based exfiltration**, you may need to:
 
-1. Chặn DNS queries/destinations ngoài chính sách từ source cụ thể.
-2. Hạn chế egress của workload theo runbook.
-3. Thu hồi credentials/ServiceAccount quyền rộng nếu nguy cơ lộ.
-4. Giữ logs và artifacts có nguồn gốc rõ.
-5. Đánh giá traffic qua DoH/IP-direct để xác định đường khác.
-6. Khôi phục service bằng deployment sạch và policy đã xác minh.
-7. Tránh chặn toàn DNS của mọi hệ thống khi mới chỉ có một tín hiệu chưa chắc chắn.
+1. Restrict out-of-policy DNS queries/destinations from the specific source.
+2. Constrain workload egress per runbook.
+3. Revoke broad credentials/ServiceAccounts if exposure is likely.
+4. Preserve logs and artifacts with clear provenance.
+5. Check DoH/IP-direct traffic to uncover alternate paths.
+6. Recover the service using a clean deployment and verified policies.
+7. Avoid blocking DNS across all systems on a single uncertain signal.
 
-## 28. Domain reputation, threat intelligence và false positives
+## 28. Domain reputation, threat intelligence, and false positives
 
-Threat feeds hỗ trợ phát hiện nhưng có thể **chậm cập nhật, thiếu ngữ cảnh hoặc nhầm domain hợp lệ**. DNS policy cần có quy trình vòng đời threat intelligence.
+Threat feeds aid detection yet can **lag updates, lack context, or misclassify legitimate domains**. DNS policies need a threat-intelligence lifecycle process.
 
-### 28.1. Vòng đời nguồn dữ liệu
+### 28.1. Data source lifecycle
 
-- Xác định **feed owner, reliability, update frequency và coverage**.
-- Phân biệt **domain được xác nhận độc hại** với **suspicious/newly seen**.
-- Kiểm tra sự thay đổi owner, domains hết hạn, registrar/hosting.
-- Có **exception allow** được review khi false positive ảnh hưởng production.
-- Không cho user thường tự override blocklist của security một cách âm thầm.
-- Log **version của rule/feed** gây deny để điều tra sau sự cố.
-- Theo dõi **time to block**, **false-positive rate**, và **dwell time** của domain rủi ro.
+- Identify **feed owner, reliability, update frequency, and coverage**.
+- Separate **confirmed malicious domains** from **suspicious/newly seen**.
+- Check ownership changes, expired domains, and registrars/hosting.
+- Maintain reviewed **allow exceptions** when false positives impact production.
+- Do not let ordinary users silently override security blocklists.
+- Log the **rule/feed version** behind each deny for post-incident review.
+- Track **time to block**, **false-positive rate**, and **dwell time** of risky domains.
 
-### 28.2. Domain hợp lệ có thể bị lợi dụng
+### 28.2. Legitimate domains can be abused
 
-Một attacker có thể sử dụng **cloud storage, paste/site builder hoặc public SaaS đã được allowlist** để nhận dữ liệu. DNS reputation thường thấy hostname của dịch vụ hợp lệ, không biết **tenant/account/URL/object** đang được truy cập. Cần **SaaS governance, CASB/SWG, proxy khi phù hợp, token/audience restrictions, DLP và API authorization**.
+An attacker can use **allowlisted cloud storage, paste/site builders, or public SaaS** to receive data. DNS reputation sees a legitimate service hostname without knowing which **tenant/account/URL/object** is accessed. **SaaS governance, CASB/SWG, proxies where appropriate, token/audience restrictions, DLP, and API authorization** are required.
 
-## 29. Centralized DNS logging và giới hạn quan sát
+## 29. Centralized DNS logging and visibility limits
 
-Một hệ thống audit DNS tốt trả lời:
+A solid DNS audit system answers:
 
-- **Ai hoặc workload nào** thực hiện truy vấn?
-- Tên miền/QTYPE nào được hỏi?
-- Resolver/forwarder nào xử lý?
-- Policy rule phiên bản nào quyết định allow/deny?
-- Kết quả là A/AAAA/CNAME, REFUSED, NXDOMAIN hay SERVFAIL?
-- Query xuất phát từ private zone hay external public zone?
-- Flow HTTPS/outbound nào xảy ra sau đó?
-- Có đường bypass hoặc client dùng DoH khác policy không?
+- **Who or which workload** issued the query?
+- Which domain/QTYPE was queried?
+- Which resolver/forwarder handled it?
+- Which policy rule version decided allow/deny?
+- Was the result A/AAAA/CNAME, REFUSED, NXDOMAIN, or SERVFAIL?
+- Did the query target a private zone or external public zone?
+- Which HTTPS/outbound flow followed?
+- Was there a bypass path or client using out-of-policy DoH?
 
-### 29.1. Một số trường thông dụng
+### 29.1. Common fields
 
-| Field | Giá trị vận hành |
-| --- | --- |
-| timestamp, timezone, resolver_id | Ghép timeline across hosts |
-| src_ip/src_port, node/workload/service_account | Xác định nguồn, khi có bằng chứng |
-| qname_canonical, qtype, qclass | Hiểu ý định phân giải |
-| response_code, answers | Phân biệt deny, lỗi, cache và kết quả |
-| policy_rule_id, action, rule_version | Xác nhận chính sách đã thực thi |
-| resolver_path, forwarding_zone | Kiểm tra DNS leak và split horizon |
-| client_transport | UDP/TCP/DoT/DoH theo khả năng |
-| query/response size, latency | Detection và availability |
-| cache_hit, dnssec_validation | Phân biệt cache/validation nếu có |
-| flow/session/trace correlation | Liên kết DNS với kết nối thật |
-| confidence/data_visibility | Nêu rõ thiếu attribution hoặc encrypted visibility |
+| Field | Operational value |
+|---|---|
+| timestamp, timezone, resolver_id | Reconstruct timelines across hosts |
+| src_ip/src_port, node/workload/service_account | Identify source when evidence supports |
+| qname_canonical, qtype, qclass | Understand resolution intent |
+| response_code, answers | Separate denies, errors, caches, and results |
+| policy_rule_id, action, rule_version | Confirm enforced policy |
+| resolver_path, forwarding_zone | Check DNS leaks and split horizon |
+| client_transport | UDP/TCP/DoT/DoH per capability |
+| query/response size, latency | Detection and availability |
+| cache_hit, dnssec_validation | Distinguish caching/validation if available |
+| flow/session/trace correlation | Bind DNS to actual connections |
+| confidence/data_visibility | Note missing attribution or encrypted visibility |
 
-### 29.2. Những giới hạn cần ghi rõ
+### 29.2. Limitations to state explicitly
 
-- **Recursive cache hits** làm upstream DNS log không nhận mọi client request.
-- NAT/forwarder che source user/Pod.
-- Một source có nhiều processes; log IP không chỉ ra process.
-- TLS/DoH tới resolver bên ngoài có thể không lộ QNAME tại network sensor.
-- Query được gửi **không chứng minh response được sử dụng**.
-- Flow logs không tự gắn được một A/AAAA answer với TCP session nếu nhiều connections/cache.
-- DNS answer có thể đổi trong TTL, client có thể giữ session lâu.
-- Hệ thống có thể không ghi full CNAME/authority answers.
+- **Recursive cache hits** prevent upstream DNS logs from seeing every client request.
+- NAT/forwarders obscure source users/Pods.
+- Multiple processes share a source; IP logs do not identify the process.
+- TLS/DoH to external resolvers can hide QNAMEs from network sensors.
+- A sent query **does not prove the response was used**.
+- Flow logs cannot automatically tie an A/AAAA answer to a TCP session amid multiple connections/caches.
+- DNS answers can change within TTL while clients hold long-lived sessions.
+- Systems may not record full CNAME/authority answers.
 
-**Không khẳng định attribution hoàn chỉnh khi thiếu nguồn telemetry.** Ghi rõ mức độ tin cậy của kết luận.
+**Do not claim complete attribution when telemetry sources are missing.** Explicitly state conclusion confidence.
 
-## 30. Mẫu sự kiện DNS policy và correlation
+## 30. DNS policy and correlation event sample
 
 ```json
 {
@@ -864,15 +864,15 @@ Một hệ thống audit DNS tốt trả lời:
 }
 ```
 
-Đây là **schema tự dựng** để dạy cách thiết kế log, **không phải output mặc định** của AWS Route 53 Resolver, Azure, Cloud DNS, CoreDNS hay SIEM. Giá trị **dnssec_validated: null** biểu thị chưa có bằng chứng; không gán **true** nếu resolver chưa cung cấp tín hiệu validation.
+This is a **custom-designed schema** to teach log structure, **not the default output** of AWS Route 53 Resolver, Azure, Cloud DNS, CoreDNS, or a SIEM. `dnssec_validated: null` indicates no evidence; never set `true` unless the resolver actually supplies validation signals.
 
-### 30.1. Không log nguyên QNAME nếu nó chứa dữ liệu nhạy cảm
+### 30.1. Do not log raw QNAMEs containing sensitive data
 
-Khi phát hiện QNAME có khả năng chứa thông tin bí mật, SOC có thể cần giữ **bản hash/chuỗi đã che** và nguồn raw được bảo vệ theo incident process, thay vì đưa toàn chuỗi lên dashboard. Không dùng tính năng DLP để vô tình tạo **một kho dữ liệu bị rò rỉ thứ hai**.
+When a QNAME appears to carry secret information, the SOC may need to keep a **hashed/masked string** in dashboards while securing the raw source under incident procedures, rather than exposing the full string broadly. Never use DLP features in a way that accidentally creates **a second leaked-data store**.
 
-## 31. Policy-as-Code: baseline egress DNS độc lập vendor
+## 31. Policy-as-Code: vendor-neutral DNS egress baseline
 
-Đây là **pseudopolicy mô tả mục tiêu**, không phải cấu hình hợp lệ để import vào Kubernetes NetworkPolicy, cloud DNS Firewall hay DNS server cụ thể.
+This is a **target-describing pseudopolicy**, not valid configuration for direct import into Kubernetes NetworkPolicy, cloud DNS Firewalls, or specific DNS servers.
 
 ```yaml
 policy_id: PROD-DNS-EGRESS-BASELINE
@@ -930,197 +930,197 @@ governance:
   privacy_review_of_dns_logs: true
 ```
 
-### 31.1. Chính sách riêng cho workload đặc biệt
+### 31.1. Separate policies for specialized workloads
 
-Một workload như **CI package builder** có thể cần nhiều domain cập nhật; áp allowlist production payment có thể làm build thất bại. Tách **source workload identity, environment và purpose** thay vì nới rộng allowlist toàn tổ chức.
+A workload like a **CI package builder** may need many update domains; applying the production payment allowlist would break builds. Separate **source workload identity, environment, and purpose** rather than widening the organization-wide allowlist.
 
-### 31.2. Đừng để quy tắc egress mâu thuẫn
+### 31.2. Avoid conflicting egress rules
 
-Nếu DNS policy cho một domain nhưng firewall chặn IP, kết nối vẫn bị chặn: cần giải thích đó là do **phối hợp layers**. Nếu firewall cho toàn TCP/443 nhưng DNS policy deny domain, một client IP-direct vẫn có thể gửi dữ liệu. **Policy review phải nhìn toàn bộ chain**.
+If DNS policy allows a domain while the firewall blocks the IP, the connection remains blocked: explain that as **layered coordination**. If the firewall allows all TCP/443 while DNS policy denies a domain, an IP-direct client can still send data. **Policy reviews must examine the full chain.**
 
-## 32. Quản trị quyền thay đổi DNS và network policy
+## 32. Governing permissions to change DNS and network policies
 
-Một DNS security control tốt có thể bị vô hiệu nếu quá nhiều principal có quyền đổi resolver, forwarder hoặc policy associations.
+Strong DNS security controls can be neutralized if too many principals can alter resolvers, forwarders, or policy associations.
 
-### 32.1. Các thao tác nhạy cảm
+### 32.1. Sensitive operations
 
-- Thay DNS resolver addresses trong DHCP, VM, container, browser hoặc endpoint agent.
-- Đổi **CoreDNS ConfigMap** hoặc NodeLocal DNSCache upstream.
-- Tạo/sửa **conditional forwarding rules** cho private zones.
-- Thêm wildcard allow domain vào DNS Firewall.
-- Sửa priority/association của DNS policy vào VPC/VNet/project.
-- Mở egress TCP/UDP 53, TCP/UDP 853 hoặc HTTPS tới resolver chưa được duyệt.
-- Thay SG/NSG/VPC firewall route bỏ qua proxy.
-- Tắt query logs, sửa log retention hoặc xóa alert rules.
-- Thay DNS private zone/record khiến service đi tới địa chỉ khác.
+- Changing DNS resolver addresses in DHCP, VMs, containers, browsers, or endpoint agents.
+- Editing **CoreDNS ConfigMap** or NodeLocal DNSCache upstreams.
+- Creating/editing **conditional forwarding rules** for private zones.
+- Adding wildcard domain allows to the DNS Firewall.
+- Modifying DNS policy priority/associations on VPCs/VNets/projects.
+- Opening TCP/UDP 53, TCP/UDP 853, or HTTPS egress to unapproved resolvers.
+- Changing SG/NSG/VPC firewall routes to bypass proxies.
+- Disabling query logs, altering log retention, or deleting alert rules.
+- Altering private DNS zones/records to redirect services elsewhere.
 
-### 32.2. Least privilege theo vai trò
+### 32.2. Least privilege by role
 
-| Vai trò | Có thể làm | Không nên được mặc định |
-| --- | --- | --- |
-| Application owner | Yêu cầu bổ sung domain cho service cụ thể | Thay mọi resolver hoặc allow-all egress |
-| Network/DNS operator | Quản trị zones/forwarders theo change | Vượt phê duyệt security blocklists |
-| Security engineer | Review domain risk và DLP policy | Tự phát hành tất cả workload credentials |
-| Platform automation | Triển khai đã duyệt qua IaC | Sửa mọi VPC/project không giới hạn |
-| SOC auditor | Đọc logs/alerts theo RBAC | Tắt filter hoặc xóa bằng chứng |
-| Break-glass admin | Khôi phục theo quy trình có audit | Dùng như tài khoản vận hành hằng ngày |
+| Role | Permitted actions | Should not hold by default |
+|---|---|---|
+| Application owner | Request domain additions for specific services | Changing all resolvers or allow-all egress |
+| Network/DNS operator | Manage zones/forwarders via change control | Overriding security blocklists unapproved |
+| Security engineer | Review domain risk and DLP policies | Issuing all workload credentials unilaterally |
+| Platform automation | Deploy approved changes via IaC | Unrestricted edits across all VPCs/projects |
+| SOC auditor | Read logs/alerts under RBAC | Disabling filters or deleting evidence |
+| Break-glass admin | Recover under audited procedure | Daily operational usage |
 
-### 32.3. Guardrails và drift
+### 32.3. Guardrails and drift
 
-Kết hợp **IaC/GitOps review, organization IAM, cloud config monitoring, admission controls và rule expiration automation**. Một rule “temporary allow all external DNS” cần có owner/expiry và cleanup test; nếu không có, nó có thể sống lâu hơn sự cố đã tạo ra nó.
+Combine **IaC/GitOps review, organization IAM, cloud config monitoring, admission controls, and rule expiration automation**. A "temporary allow all external DNS" rule needs an owner/expiry and cleanup test; otherwise it can outlive the incident that created it.
 
-## 33. SLO, availability và fail behavior của DNS controls
+## 33. SLOs, availability, and fail behavior of DNS controls
 
-DNS là dependency nền tảng. Khi resolver, forwarder hoặc policy decision gặp lỗi, tác động có thể lan rộng tới authentication, service discovery, CI/CD, monitoring và API calls.
+DNS is a foundational dependency. When resolvers, forwarders, or policy decisions fail, impacts can cascade across authentication, service discovery, CI/CD, monitoring, and API calls.
 
-### 33.1. Thiết kế trước khi rollout
+### 33.1. Pre-rollout design
 
-1. Có **ít nhất các đường resolver dự phòng** phù hợp chính sách và topology.
-2. Đo DNS query latency p50/p95/p99 và cache hit ratio theo nguồn.
-3. Giám sát SERVFAIL, REFUSED, NXDOMAIN và timeout theo **QNAME/QTYPE/zone** phù hợp.
-4. Kiểm tra forwarder loop và DNSSEC validation failures.
-5. Có cách phân biệt **security deny** với **temporary authoritative failure**.
-6. Xem tác động lên **IdP/PKI/certificate issuance, private endpoints và Kubernetes control plane**.
-7. Có plan rollback **đúng rule/scope**, không mở mọi egress.
-8. Xác minh behavior khi **resolver primary unreachable** và khi policy backend không sẵn sàng.
+1. Provide **at least redundant resolver paths** matching policy and topology.
+2. Measure DNS query latency p50/p95/p99 and cache hit ratios by source.
+3. Monitor SERVFAIL, REFUSED, NXDOMAIN, and timeouts by appropriate **QNAME/QTYPE/zone**.
+4. Check for forwarder loops and DNSSEC validation failures.
+5. Distinguish **security denies** from **temporary authoritative failures**.
+6. Assess impacts on **IdP/PKI/certificate issuance, private endpoints, and Kubernetes control planes**.
+7. Have a **scoped rollback plan**, never opening all egress.
+8. Verify behavior when the **primary resolver is unreachable** and when the policy backend is unavailable.
 
-### 33.2. Fail closed hoặc cached allow?
+### 33.2. Fail closed or cached allow?
 
-Nếu policy service không trả lời, fail-open cho mọi domain có thể mở đường exfiltration. Nhưng fail-closed không kiểm soát có thể gây outage toàn cluster. Thiết kế có thể dùng **approved resolver HA, locally cached policy có TTL giới hạn hoặc exception được duyệt**, với telemetry và quyền cụ thể.
+If the policy service stops responding, failing open for all domains can open an exfiltration path. Yet uncontrolled fail-closed can cause a cluster-wide outage. Designs can use **approved resolver HA, locally cached policies with bounded TTL, or approved exceptions**, backed by telemetry and defined authorities.
 
-Không hứa mọi DNS client có cùng fail behavior. **Resolver cache, OS stub behavior, NodeLocal DNSCache và browser secure DNS fallback** có thể tạo kết quả khác nhau.
+Never promise every DNS client shares the same fail behavior. **Resolver caches, OS stub behaviors, NodeLocal DNSCache, and browser secure DNS fallbacks** can produce different outcomes.
 
-## 34. Metrics và dashboard vận hành DNS egress
+## 34. Operational metrics and dashboards for DNS egress
 
-| Metric | Câu hỏi vận hành |
-| --- | --- |
-| **DNS queries/s theo workload** | Source nào phát sinh traffic tăng đột biến? |
-| **Allow/deny/monitor verdict counts** | Policy chặn gì, có false positive không? |
-| **NXDOMAIN/SERVFAIL/REFUSED rates** | DNS lỗi, block hay sai zone? |
-| **Unique FQDN/eTLD+1 per source** | Tên miền mới hoặc subdomains tăng? |
-| **QNAME length/entropy distribution** | Bất thường cần điều tra tunneling? |
-| **QTYPE mix (A/AAAA/TXT/CNAME...)** | Hành vi thay đổi so với baseline? |
-| **Cache hit ratio, forward latency** | Chậm ở stub, recursive hay authoritative? |
-| **Unapproved resolver attempts** | App có cố đi direct DNS/DoH? |
-| **DNS query to actual outbound flow correlation** | DNS allow có dẫn đến kết nối hợp lệ? |
-| **Blocklist/feed age và update failures** | Threat intelligence có stale không? |
-| **Policy association coverage** | VPC/VNet/namespace nào chưa được bảo vệ? |
-| **Rule exception age/expiry** | Temporary allows có được thu hồi? |
-| **IPv4/IPv6 traffic split** | Có AAAA path bypass không? |
-| **False positive/incident mean time to resolve** | Security filtering có phá SLO? |
+| Metric | Operational question |
+|---|---|
+| **DNS queries/s by workload** | Which source is spiking traffic? |
+| **Allow/deny/monitor verdict counts** | What is policy blocking; are there false positives? |
+| **NXDOMAIN/SERVFAIL/REFUSED rates** | DNS failure, block, or misconfigured zone? |
+| **Unique FQDN/eTLD+1 per source** | Are new domains or subdomains growing? |
+| **QNAME length/entropy distribution** | Anomalies warranting tunneling investigation? |
+| **QTYPE mix (A/AAAA/TXT/CNAME...)** | Has behavior shifted from baseline? |
+| **Cache hit ratio, forward latency** | Slowness in stub, recursive, or authoritative? |
+| **Unapproved resolver attempts** | Are apps attempting direct DNS/DoH? |
+| **DNS query to actual outbound flow correlation** | Do DNS allows lead to valid connections? |
+| **Blocklist/feed age and update failures** | Is threat intelligence stale? |
+| **Policy association coverage** | Which VPCs/VNets/namespaces lack protection? |
+| **Rule exception age/expiry** | Are temporary allows being revoked? |
+| **IPv4/IPv6 traffic split** | Is there an AAAA bypass path? |
+| **False positive/incident mean time to resolve** | Is security filtering breaking SLOs? |
 
-### 34.1. Tránh metrics label cardinality quá cao
+### 34.1. Avoid excessive metric label cardinality
 
-Không biến **toàn bộ QNAME, user ID, request ID hoặc random subdomain** thành nhãn metric trong Prometheus. Dùng **normalized zone/category/service/workload** cho metrics, còn query chi tiết để trong log/tracing có access controls và retention.
+Do not turn **full QNAMEs, user IDs, request IDs, or random subdomains** into Prometheus metric labels. Use **normalized zones/categories/services/workloads** for metrics, keeping granular queries in access-controlled, retention-bounded logs/traces.
 
-## 35. Lệnh kiểm tra DNS read-only trên nguồn được phép
+## 35. Read-only DNS inspection commands on authorized sources
 
-Các lệnh dưới đây **chỉ thực hiện trên host/cluster được phép**, nhằm quan sát DNS, không thay firewall, proxy hoặc resolver. Một truy vấn **dig/nslookup** có tạo network packet nên vẫn phải đúng phạm vi được ủy quyền và không dùng query chứa dữ liệu thật nhạy cảm.
+The commands below must **only be run on authorized hosts/clusters** to observe DNS, without changing firewalls, proxies, or resolvers. A `dig`/`nslookup` query still generates network packets, so keep it within authorized scope and never send real sensitive data in queries.
 
-### 35.1. Linux: xem DNS và route
+### 35.1. Linux: inspecting DNS and routes
 
 ```bash
-# Resolver endpoints được OS dùng theo cấu hình.
+# Resolver endpoints configured for use by the OS.
 cat /etc/resolv.conf
 
-# Hệ thống có systemd-resolved, khi công cụ sẵn có:
+# On systems with systemd-resolved, when available:
 resolvectl status
 
-# Routes để kiểm tra đường IPv4/IPv6 tới resolver/đích minh họa.
+# Routes to inspect IPv4/IPv6 paths to illustrative resolvers/targets.
 ip -4 route show
 ip -6 route show
 
-# UDP/TCP sockets khi có quyền đọc.
+# UDP/TCP sockets when read-permitted.
 ss -tun
 ```
 
-**/etc/resolv.conf có thể trỏ tới local stub** thay vì recursive resolver cuối. Ví dụ tên DNS có thể được xử lý qua systemd-resolved, container runtime hoặc proxy; cần quan sát chain thực.
+`/etc/resolv.conf` may point to a local stub rather than the final recursive resolver. DNS names may be processed via systemd-resolved, container runtimes, or proxies; trace the real chain.
 
-### 35.2. DNS query types trong lab
+### 35.2. DNS query types in a lab
 
 ```bash
-# Tên minh họa. Trong lab, thay bằng domain thuộc quyền quản trị.
+# Illustrative name. In a lab, replace with an owned domain.
 dig example.com A
 dig example.com AAAA
 
-# Thử fallback TCP tại resolver được quản trị:
+# Test TCP fallback at a managed resolver:
 dig +tcp example.com A
 
-# Truy vấn tới recursive resolver được phê duyệt:
+# Query an approved recursive resolver:
 dig @192.0.2.53 example.com A
 ```
 
-**192.0.2.53 chỉ là địa chỉ tài liệu**, không có resolver thật. Không tự gọi public resolvers hoặc nội dung nghi ngờ từ một production workload để “test bypass”. Cần đối chiếu **response code và resolver policy verdict**, không chỉ thấy có A/AAAA answer.
+**192.0.2.53 is a documentation-only address**, not a live resolver. Never query public resolvers or suspicious content from a production workload to "test bypass." Cross-check **response codes and resolver policy verdicts**, not merely the presence of an A/AAAA answer.
 
 ### 35.3. Windows PowerShell
 
 ```powershell
-# DNS servers đang cấu hình trên adapters.
+# DNS servers configured on adapters.
 Get-DnsClientServerAddress
 
-# DNS cache cục bộ (nếu quyền cho phép).
+# Local DNS cache (if permitted).
 Get-DnsClientCache
 
-# Truy vấn thử tới tên miền được cấp phép.
+# Test queries to an authorized domain.
 Resolve-DnsName example.com -Type A
 Resolve-DnsName example.com -Type AAAA
 
-# Giao diện/route.
+# Interfaces/routes.
 Get-NetIPConfiguration
 Get-NetRoute -AddressFamily IPv4
 Get-NetRoute -AddressFamily IPv6
 ```
 
-Một DNS answer được cache có thể không tạo query tới resolver tại thời điểm test. Nếu muốn chứng minh policy enforcement, dùng **test name mới do tổ chức sở hữu**, hoặc cơ chế lab/test policy đã được phê duyệt, kết hợp logs.
+A cached DNS answer may not trigger a query to the resolver during testing. To prove policy enforcement, use a **new test name owned by the organization** or an approved lab/test policy mechanism, paired with logs.
 
-## 36. Quan sát DNS trong Kubernetes chỉ đọc
+## 36. Read-only DNS observation in Kubernetes
 
 ```bash
-# Kiểm tra service và Pod nhãn của cluster DNS.
+# Inspect cluster DNS services and Pod labels.
 kubectl -n kube-system get services -o wide
 kubectl -n kube-system get pods -o wide --show-labels
 
-# Kiểm tra NetworkPolicies, DNS egress được phép.
+# Inspect NetworkPolicies and allowed DNS egress.
 kubectl get networkpolicy --all-namespaces
 kubectl -n orders get networkpolicy default-deny-egress -o yaml
 kubectl -n orders get networkpolicy allow-cluster-dns -o yaml
 
-# Đọc Pod DNS policy/config từ API khi có quyền.
+# Read Pod DNS policy/config from the API when permitted.
 kubectl -n orders get pods -o yaml
 
-# Xem network/DNS events ở namespace cần điều tra.
+# Inspect network/DNS events in the namespace under investigation.
 kubectl -n orders get events --sort-by=.lastTimestamp
 ```
 
-**Không đọc Secrets hay in toàn bộ environment variables** của Pods chỉ để debug DNS. Output Pod YAML có thể chứa thông tin nhạy cảm như URLs, image metadata, service account hoặc references; giới hạn chia sẻ và retention.
+**Do not read Secrets or print all Pod environment variables** just to debug DNS. Pod YAML output can contain sensitive details such as URLs, image metadata, service accounts, or references; limit sharing and retention.
 
-### 36.1. Trong môi trường sử dụng CoreDNS
+### 36.1. In CoreDNS environments
 
-Chỉ đọc CoreDNS ConfigMap nếu có quyền và theo runbook:
+Read the CoreDNS ConfigMap only when authorized and per runbook:
 
 ```bash
-# Tên configmap CoreDNS phổ biến, cần xác minh trên cluster thật.
+# Common CoreDNS configmap name; verify on the real cluster.
 kubectl -n kube-system get configmap coredns -o yaml
 ```
 
-Corefile có thể chứa private zone names, upstream resolver IP và configuration nội bộ. Không tự sửa forwarder bằng tay để “kiểm tra”, vì một sai cấu hình có thể gây DNS outage toàn cluster.
+Corefiles can contain private zone names, upstream resolver IPs, and internal configuration. Never edit forwarders manually to "test," as a misconfiguration can cause a cluster-wide DNS outage.
 
-### 36.2. Kiểm chứng policy ở dataplane
+### 36.2. Verifying policy in the dataplane
 
-Để xác nhận DNS policy hoạt động, cần ít nhất:
+Confirming DNS policy operation requires at minimum:
 
-1. Source test Pod đúng namespace/labels.
-2. Approved resolver endpoint và blocked resolver endpoint do lab sở hữu.
-3. Truy vấn hợp lệ A/AAAA/đôi khi TCP.
-4. Truy vấn domain deny thuộc **test zone có quyền**.
-5. CNI/DNS resolver logs thể hiện verdict.
-6. Test kết nối HTTPS riêng để chứng minh egress control sau DNS.
+1. A source test Pod with exact namespace/labels.
+2. Lab-owned approved and blocked resolver endpoints.
+3. Valid A/AAAA/and sometimes TCP queries.
+4. Denied domain queries within an **authorized test zone**.
+5. CNI/DNS resolver logs showing the verdict.
+6. Separate HTTPS connection tests proving post-DNS egress control.
 
-Không suy “policy pass” chỉ từ việc Kubernetes API trả object có YAML hợp lệ.
+Do not infer "policy pass" merely because the Kubernetes API returns a valid YAML object.
 
-## 37. Trình tự điều tra một domain bị chặn nhầm
+## 37. Investigation workflow for a mistakenly blocked domain
 
-Một production API đột nhiên không gọi được **api.partner.example** sau DNS policy rollout. Các bước nên làm:
+A production API suddenly fails to call **api.partner.example** after a DNS policy rollout. Steps to take:
 
 ```mermaid
 flowchart TD
@@ -1146,283 +1146,283 @@ flowchart TD
     F --> Z
 ```
 
-### 37.1. Phân biệt mã lỗi
+### 37.1. Distinguishing error codes
 
-- **NXDOMAIN**: tên không tồn tại theo view/authority đang hỏi, hoặc policy có thể chủ động trả NXDOMAIN.
-- **REFUSED**: resolver từ chối theo cơ chế/policy hoặc cấu hình.
-- **SERVFAIL**: lỗi ở quá trình giải quyết như upstream failure/validation/recursion; cần xem logs.
-- **Timeout**: network, resolver unavailable, firewall drop hoặc service failure.
-- **NOERROR nhưng không có A**: có thể tên tồn tại nhưng không có record của type đã hỏi.
-- **TLS unknown_ca/hostname mismatch**: DNS có thể đã trả đúng IP, nhưng trust trên chặng HTTPS sai.
-- **HTTP 401/403**: thường authentication/authorization, không phải DNS block.
-- **HTTP 429/502/503/504**: rate/gateway/upstream problems, cần tách khỏi resolver.
+- **NXDOMAIN**: the name does not exist in the queried view/authority, or policy actively returns NXDOMAIN.
+- **REFUSED**: the resolver refused per mechanism/policy or configuration.
+- **SERVFAIL**: resolution error such as upstream/validation/recursion failure; check logs.
+- **Timeout**: network, unavailable resolver, firewall drop, or service failure.
+- **NOERROR without A**: the name exists but lacks a record of the queried type.
+- **TLS unknown_ca/hostname mismatch**: DNS may have returned the right IP, yet trust on the HTTPS leg failed.
+- **HTTP 401/403**: usually authentication/authorization, not a DNS block.
+- **HTTP 429/502/503/504**: rate/gateway/upstream issues, separate from the resolver.
 
-**Một response code không phải lúc nào chứng minh nguyên nhân duy nhất.** Phải correlates policy verdict, query context và destination flow.
+**A single response code does not always prove a single root cause.** Correlate policy verdicts, query context, and destination flows.
 
-## 38. Incident runbook: nghi ngờ DNS exfiltration
+## 38. Incident runbook: suspected DNS exfiltration
 
-### Bước 1 — Xác nhận tín hiệu
+### Step 1 — Verify the signal
 
-Ghi **source workload/host**, QNAME patterns (đã che dữ liệu nhạy cảm), query rate, recursive resolver, policy verdict, timestamps, flow logs và những thay đổi gần nhất. So sánh với baseline/legitimate telemetry. Không gán ngay nhãn “malware” chỉ vì entropy cao.
+Record **source workload/host**, QNAME patterns (sensitive data masked), query rate, recursive resolver, policy verdict, timestamps, flow logs, and recent changes. Compare against baselines/legitimate telemetry. Do not immediately label "malware" based on high entropy alone.
 
-### Bước 2 — Khoanh vùng phạm vi
+### Step 2 — Scope the blast radius
 
-- Cùng domain xuất hiện ở bao nhiêu hosts?
-- Chỉ một Pod/process hay nhiều workloads?
-- Tên truy vấn có liên quan tới **internal secrets, customer data hoặc source code** không?
-- Có endpoint **DoH/DoT/DoQ** ngoài policy hoặc IP-direct egress không?
-- Có dấu hiệu **credential compromise/SSRF** hoặc service account quá quyền?
-- Request có đi qua **approved resolver** hay bypass?
-- Có **authoritative domain ownership** nào liên quan tới đối tác hợp lệ không?
+- Across how many hosts does the same domain appear?
+- Only one Pod/process or multiple workloads?
+- Do query names relate to **internal secrets, customer data, or source code**?
+- Are there out-of-policy **DoH/DoT/DoQ** endpoints or IP-direct egress?
+- Are there signs of **credential compromise/SSRF** or over-privileged service accounts?
+- Did requests go through an **approved resolver** or bypass?
+- Is there **authoritative domain ownership** tied to a legitimate partner?
 
-### Bước 3 — Containment tương ứng
+### Step 3 — Proportionate containment
 
-Nếu bằng chứng đáng tin:
+If evidence is credible:
 
-1. Giới hạn DNS/egress từ source theo network policy đã được duyệt.
-2. Chặn known malicious domain/resolver endpoints theo impact/risk.
-3. Thu hồi/rotate credentials nghi lộ qua thủ tục ứng phó.
-4. Đánh giá cô lập endpoint/Pod, giữ khả năng thu thập forensic evidence.
-5. Không phát tán QNAME chứa dữ liệu nhạy cảm vào tickets/chat rộng.
-6. Kiểm tra **dịch vụ hợp lệ vẫn hoạt động** hoặc có replacement path.
-7. Không chỉ xóa một DNS rule nếu nguồn rò rỉ nằm ở ứng dụng hoặc secret storage.
+1. Restrict DNS/egress from the source via approved network policies.
+2. Block known malicious domains/resolver endpoints per impact/risk.
+3. Revoke/rotate potentially exposed credentials per response procedures.
+4. Evaluate isolating the endpoint/Pod while preserving forensic evidence collection.
+5. Do not spread QNAMEs containing sensitive data into broad tickets/chats.
+6. Verify **legitimate services stay up** or have a replacement path.
+7. Do not merely delete a DNS rule if the leak originates in application code or secret storage.
 
-### Bước 4 — Điều tra nguyên nhân gốc
+### Step 4 — Root-cause investigation
 
-- Có SSRF/RCE/compromised dependency không?
-- Có pipeline hoặc package không tin cậy tạo queries?
-- Process nào gửi query thực, có bằng chứng từ host/eBPF/EDR?
-- Domain được malware điều khiển hay từ SaaS hợp lệ?
-- Data flow vượt policy ở bước **application, resolver hay egress gateway** nào?
-- Vì sao DLP/IDS/endpoint control không phát hiện sớm?
-- Có **policy drift hoặc rogue DNS configuration** không?
+- Was there SSRF/RCE/a compromised dependency?
+- Did an untrusted pipeline or package generate the queries?
+- Which process actually sent the queries, supported by host/eBPF/EDR evidence?
+- Is the domain attacker-controlled or part of a legitimate SaaS?
+- Where did the data flow bypass policy: **application, resolver, or egress gateway**?
+- Why did DLP/IDS/endpoint controls not detect it earlier?
+- Was there **policy drift or rogue DNS configuration**?
 
-### Bước 5 — Phục hồi và cải tiến
+### Step 5 — Recovery and improvement
 
-Khôi phục workload bằng artifact đáng tin, thu hồi đặc quyền, sửa DNS egress policy, bổ sung controls cho resolver bypass, cập nhật detection baselines, giữ audit và thực hiện **positive/negative regression tests**. Nếu có khả năng lộ dữ liệu thật, phối hợp **privacy/legal/incident response owners** theo quy trình tổ chức.
+Restore the workload with trusted artifacts, revoke excess privileges, fix DNS egress policies, add controls against resolver bypasses, update detection baselines, preserve audits, and run **positive/negative regression tests**. If real data exposure is possible, coordinate with **privacy/legal/incident response owners** per organizational procedures.
 
-## 39. Mười tình huống thực tế
+## 39. Ten real-world scenarios
 
-### 39.1. Case A — Một Pod dùng public DNS để vượt filter
+### 39.1. Case A — A Pod uses public DNS to evade filters
 
-**Bối cảnh:** orders-api được cấu hình dùng CoreDNS nhưng một thư viện tự hỏi public resolver khác trên UDP/53. DNS firewall tập trung chỉ giám sát CoreDNS nên không thấy queries đó.
+**Context:** `orders-api` is configured to use CoreDNS, yet a library directly queries another public resolver over UDP/53. The central DNS firewall monitors only CoreDNS and misses those queries.
 
-**Phòng vệ:** chặn Pod-to-Internet UDP/TCP 53 ngoài approved resolver, giới hạn CoreDNS upstream, kiểm tra IPv6 DNS, và dùng host/CNI egress visibility.
+**Defense:** block Pod-to-Internet UDP/TCP 53 outside approved resolvers, restrict CoreDNS upstreams, inspect IPv6 DNS, and enable host/CNI egress visibility.
 
-**Xác minh:** query hợp lệ qua CoreDNS thành công; query tới **unapproved test resolver được lab sở hữu** bị deny và log được source.
+**Verification:** valid queries via CoreDNS succeed; queries to a **lab-owned unapproved test resolver** are denied and attributed to the source in logs.
 
-### 39.2. Case B — Browser dùng DoH làm mất split-horizon DNS
+### 39.2. Case B — Browser DoH breaks split-horizon DNS
 
-**Bối cảnh:** laptop managed trong VPN truy vấn tên nội bộ nhưng browser bật secure DNS dùng public DoH endpoint. Tên intranet không phân giải hoặc bị leak ra resolver ngoài.
+**Context:** a managed laptop on VPN queries an internal name while the browser enables secure DNS pointing to a public DoH endpoint. Intranet names fail to resolve or leak to external resolvers.
 
-**Phòng vệ:** endpoint/browser enterprise DNS policy, approved DoH resolver, split DNS configuration và egress controls.
+**Defense:** enterprise endpoint/browser DNS policy, approved DoH resolver, split DNS configuration, and egress controls.
 
-**Xác minh:** domain private chỉ được hỏi resolver/view đúng; khi policy thay đổi, DNS nội bộ vẫn hoạt động và external DoH ngoài danh sách không được dùng.
+**Verification:** private domains query only the right resolver/view; across policy updates, internal DNS keeps working and unlisted external DoH is unused.
 
-### 39.3. Case C — DNS tunneling bị nghi ngờ do subdomain bất thường
+### 39.3. Case C — Suspected DNS tunneling from anomalous subdomains
 
-**Bối cảnh:** một workload ít dùng DNS đột nhiên gửi nhiều unique subdomains dài đến một domain chưa từng xuất hiện.
+**Context:** a workload that rarely uses DNS suddenly sends many long unique subdomains to a never-before-seen domain.
 
-**Điều tra:** lấy metadata nguồn và log DNS đã redacted, đối chiếu release/job mới, owner domain, threat intelligence, QTYPE, NXDOMAIN và host process evidence.
+**Investigation:** gather source metadata and redacted DNS logs, cross-check recent releases/jobs, domain ownership, threat intelligence, QTYPE, NXDOMAIN, and host process evidence.
 
-**Kết quả:** chỉ nâng thành security incident nếu có **nhiều bằng chứng nhất quán**; một thư viện telemetry cũng có thể tạo domain names máy sinh. Nếu xác nhận exfil, containment theo nguồn và đóng đường bypass ngoài DNS.
+**Outcome:** escalate to a security incident only with **corroborating evidence**; telemetry libraries can also emit machine-generated domain names. If exfil is confirmed, contain at the source and close non-DNS bypass paths.
 
-### 39.4. Case D — Chặn TXT gây lỗi email authentication
+### 39.4. Case D — Blocking TXT breaks email authentication
 
-**Bối cảnh:** DNS security rule chặn toàn bộ TXT vì “TXT được dùng cho tunneling”, khiến hệ thống liên quan SPF/DKIM/DMARC hoặc domain verification lỗi.
+**Context:** a DNS security rule blocks all TXT records because "TXT is used for tunneling," breaking SPF/DKIM/DMARC or domain verification.
 
-**Bài học:** DNS query type không tự là tín hiệu độc hại. Cần cho queries hợp lệ theo service dependency; detection dựa **nguồn, domain, volume và nội dung pattern**, không chặn mọi TXT vô điều kiện.
+**Lesson:** DNS query type is not inherently malicious. Allow valid queries per service dependencies; base detection on **source, domain, volume, and content patterns** rather than unconditionally blocking all TXT.
 
-### 39.5. Case E — CNAME ra CDN làm firewall FQDN sai
+### 39.5. Case E — CNAME to CDN breaks FQDN firewall
 
-**Bối cảnh:** partner API dùng CNAME chain sang CDN có A/AAAA thay đổi; firewall giữ IP set từ DNS cache cũ nên một vùng bị timeout.
+**Context:** a partner API uses a CNAME chain to a CDN with rotating A/AAAA records; the firewall holds a stale DNS cache IP set, causing regional timeouts.
 
-**Khắc phục:** xem DNS answer/TTL chain, actual destination IP và policy synchronization của egress gateway/CNI. Không thêm **allow 0.0.0.0/0:443**; dùng domain-aware proxy với identity/TLS hoặc update mechanism hỗ trợ.
+**Remediation:** examine DNS answer/TTL chains, actual destination IPs, and egress gateway/CNI policy sync. Do not add **allow 0.0.0.0/0:443**; use a domain-aware proxy with identity/TLS or a supported update mechanism.
 
-### 39.6. Case F — Private endpoint phân giải ra public IP
+### 39.6. Case F — Private endpoint resolves to a public IP
 
-**Bối cảnh:** một storage private endpoint được tạo, nhưng workload trong VPC khác nhận A record public do private DNS zone association hoặc conditional forwarder chưa đúng.
+**Context:** a storage private endpoint is created, yet workloads in another VPC receive public A records due to missing private DNS zone associations or conditional forwarders.
 
-**Rủi ro:** traffic có thể đi public route, bị chặn hoặc vượt đường giám sát thiết kế.
+**Risk:** traffic may take public routes, get blocked, or bypass designed monitoring paths.
 
-**Khắc phục:** xác định **view/zone ownership, VPC link/forwarding, CNAME chains, route và service DNS documentation**. Test private resolution từ từng network và TLS hostname đúng.
+**Remediation:** verify **view/zone ownership, VPC links/forwarding, CNAME chains, routes, and service DNS docs**. Test private resolution from each network and confirm proper TLS hostnames.
 
-### 39.7. Case G — DNS firewall allow domain nhưng DLP vẫn cảnh báo
-
-**Bối cảnh:** app gửi file chứa dữ liệu khách hàng qua HTTPS tới SaaS domain thuộc allowlist. DNS policy không chặn vì hostname hợp lệ.
-
-**Phân tích:** DNS policy làm đúng nhiệm vụ phân giải; vấn đề nằm ở **destination account, user permissions và payload classification**.
-
-**Khắc phục:** SaaS tenant restrictions, identity-aware egress proxy/CASB/DLP, application AuthZ và data classification. Không ngộ nhận DNS allow đồng nghĩa data transfer được phép.
-
-### 39.8. Case H — CoreDNS bị chặn sau default deny egress
-
-**Bối cảnh:** sau khi triển khai NetworkPolicy default deny, ứng dụng lỗi “could not resolve host”.
-
-**Điều tra:** source Pod labels, CoreDNS namespace/labels, CoreDNS Service IP, NodeLocal DNSCache và dataplane DNAT semantics; kiểm tra cả TCP/UDP 53.
-
-**Khắc phục:** mở luồng tới resolver thực theo CNI/cluster topology, giữ default deny cho những đích khác. Test Service names và external approved names.
-
-### 39.9. Case I — DNSSEC validation failure bị hiểu nhầm là domain độc hại
-
-**Bối cảnh:** một domain đối tác bị SERVFAIL sau đổi DNSSEC signing/DS record, trong khi threat-filter logs không có deny.
-
-**Điều tra:** recursive validator logs, trust anchor/DS/DNSKEY, authoritative answers, cache và upstream availability.
-
-**Khắc phục:** phối hợp owner của zone/registrar để sửa chain of trust; không tắt DNSSEC validation toàn tổ chức chỉ để chữa một domain, trừ exception được đánh giá rõ.
-
-### 39.10. Case J — IPv6/DoQ path không nằm trong báo cáo DNS
-
-**Bối cảnh:** firewall chặn public UDP/53 IPv4, nhưng ứng dụng có global IPv6 access và được phép dùng một encrypted resolver ngoài policy.
-
-**Rủi ro:** DNS queries đi ngoài central logging và domain filtering.
-
-**Khắc phục:** kiểm kê **IPv4/IPv6, UDP/TCP 53, DoT/DoQ và DoH**; policy theo endpoint/workload, egress gateway/host firewall và thử đúng đường.
-
-## 40. Ma trận kiểm thử DNS egress và DLP
-
-| ID | Kiểm thử được phê duyệt | Kết quả mong đợi |
-| --- | --- | --- |
-| **T01** | Workload hợp lệ hỏi approved recursive | Allow và có log/verdict |
-| **T02** | Workload dùng public DNS UDP/53 ngoài policy | Deny theo network control |
-| **T03** | Workload dùng public DNS TCP/53 ngoài policy | Deny, không có TCP fallback bypass |
-| **T04** | Client thử DoT TCP/853 tới endpoint không được duyệt | Deny theo egress design |
-| **T05** | Client thử DoQ UDP/853 tới endpoint không được duyệt | Deny/quan sát theo khả năng enforcement |
-| **T06** | Managed browser thử public DoH ngoài policy | Endpoint/egress controls ngăn hoặc cảnh báo |
-| **T07** | Approved enterprise encrypted DNS resolver | Cho phép với TLS endpoint identity đúng |
-| **T08** | CoreDNS internal Service name query | Resolve đúng qua cluster zone |
-| **T09** | NodeLocal DNSCache trên node có policy | DNS hoạt động và vẫn không bypass |
-| **T10** | CoreDNS được cấu hình upstream sai | Alert/validation chặn policy drift |
-| **T11** | Private DNS query được forward đúng zone | Không gửi QNAME private tới public resolver |
-| **T12** | Conditional forwarding loop trong lab | Phát hiện/khôi phục không mở fallback public |
-| **T13** | Public approved domain A record | NOERROR/answer theo DNS view đúng |
-| **T14** | Public approved domain AAAA record | IPv6 DNS/egress policy nhất quán |
-| **T15** | Domain blocklist đã xác nhận trong test zone | Block với reason code và log |
-| **T16** | Domain benign cùng suffix nhưng không thuộc allowlist | Không bị wildcard allow sai |
-| **T17** | Exact host khớp nhưng hostname attacker nối thêm suffix | Không match allow |
-| **T18** | Punycode/IDN canonicalization theo test set | Không bị nhầm do Unicode/homograph |
-| **T19** | CNAME chain sang domain khác | Policy xử lý theo semantics đã phê duyệt |
-| **T20** | A/AAAA thay đổi sau TTL trong lab | IP/FQDN policy không dùng dữ liệu stale ngoài giới hạn |
-| **T21** | Client gọi direct IP không có DNS query | Network egress/proxy vẫn chặn nếu trái phép |
-| **T22** | HTTPS Host/SNI khác destination dự kiến | TLS/identity/egress policy không bị qua mặt |
-| **T23** | HTTP redirect sang domain không được phép | Deny redirect destination theo policy |
-| **T24** | SaaS domain được allow nhưng tài khoản đích khác tenant | DLP/tenant AuthZ chặn upload |
-| **T25** | TXT record hợp lệ cho dịch vụ đã phê duyệt | Không false-positive chỉ vì QTYPE=TXT |
-| **T26** | Burst NXDOMAIN do search suffix trong lab | Phân biệt config lỗi với incident thật |
-| **T27** | Test domain tạo high-entropy labels tổng hợp | Alert có ngữ cảnh, không lưu secrets |
-| **T28** | Workload thường ít DNS tạo unique subdomains bất thường | Detection có owner/source evidence |
-| **T29** | Query tới newly seen domain hợp lệ sau rollout | Review/monitor trước khi block sai |
-| **T30** | Workload có custom DNS library | Enforced approved resolver despite library |
-| **T31** | Kubernetes policy default deny egress | Không còn direct DNS ra ngoài policy |
-| **T32** | Kubernetes allow UDP/TCP 53 tới CoreDNS đúng labels | Pod được phép phân giải |
-| **T33** | Kubernetes CNI không hỗ trợ NP | Preflight phát hiện không thực thi |
-| **T34** | Pod DNS service IP qua DNAT trong CNI | Test dataplane pass theo topology |
-| **T35** | HostNetwork Pod hoặc NodeLocal resolver | Host-level controls và logs đầy đủ |
-| **T36** | IPv4 blocked nhưng IPv6 resolver path tồn tại | Không có alternate bypass |
-| **T37** | IPv6-only Pod dùng DNS64/NAT64 | DNS và actual connection policy đúng |
-| **T38** | Resolver cache hit | Không suy sai thiếu log upstream là bypass |
-| **T39** | Resolver chính unavailable | HA hoạt động, không fallback rogue resolver |
-| **T40** | DNS firewall policy service outage | Fail behavior phù hợp thiết kế đã duyệt |
-| **T41** | DNSSEC-invalid test zone trong lab | Validation failure được phân biệt khỏi threat block |
-| **T42** | Cloud private endpoint name sau peering | Đúng private DNS view, TLS và route |
-| **T43** | New policy association vào VPC/namespace | Có coverage, owner và logs |
-| **T44** | Người không có quyền sửa DNS rule/forwarder | IAM/RBAC deny |
-| **T45** | Temporary allow domain hết expiry | Quyền được thu hồi, app phụ thuộc được review |
-| **T46** | DNS log chứa nội dung nhạy cảm tổng hợp | Redaction và access controls hoạt động |
-| **T47** | Negative test dùng domain lab, có correlation với flow | DNS verdict ≠ authorization của HTTPS được ghi rõ |
-| **T48** | Canary rollout một rule chặn mới | Đo false positives, SLO và rollback |
-| **T49** | Proxy cho HTTPS nhưng DNS domain bị deny | Không thể dùng IP-direct alternate path để bypass |
-| **T50** | Egress gateway/mesh TLS đổi cert | DNS policy và TLS identity kiểm thử riêng |
-| **T51** | Endpoint B2B có IPv4/IPv6/region failover | DNS/allowlist/proxy không tự nới trust boundary |
-| **T52** | Query logs và incident response giả lập | Có timeline, owner, policy IDs, redacted evidence |
-
-**Các thử nghiệm phải dùng domain, resolver và workload thuộc quyền quản trị hoặc được cho phép.** Không tạo DNS tunneling thật, gửi secrets thật, quét public resolvers hoặc gây tải/DoS vào hệ thống của đối tác để chứng minh policy.
-
-## 41. Những hiểu lầm phổ biến
-
-| Hiểu lầm | Vì sao sai | Cách hiểu đúng |
-| --- | --- | --- |
-| “DNS firewall chặn mọi exfiltration” | HTTPS/SaaS/direct-IP paths vẫn có | DNS + egress + DLP/API controls |
-| “Chặn UDP/53 là hết DNS” | TCP/53, DoH, DoT, DoQ và alternate paths | Quản lý resolver và transports |
-| “Chặn TCP/853 là hết encrypted DNS” | DoH thường qua HTTPS/443 | Endpoint/egress policy |
-| “Có log DNS là biết process nào đã hỏi” | NAT, forwarder, shared resolver làm mất attribution | Endpoint/workload correlation |
-| “Không thấy DNS query nghĩa app không kết nối” | DNS cache, direct IP và connections lâu dài | Quan sát actual flows |
-| “Resolver allowed domain nghĩa HTTPS allowed” | Quyết định ở hai tầng khác nhau | Check network/TLS/app |
-| “DNSSEC nghĩa domain không độc hại” | DNSSEC chỉ xác thực bản ghi được ký | Reputation và AuthZ riêng |
-| “DoH tự động làm web an toàn hơn mọi mặt” | DoH chỉ bảo vệ chặng DNS tới resolver | Vẫn cần TLS, identity và filtering |
-| “Public resolver thay resolver nội bộ khi lỗi không sao” | Có thể lộ private QNAME và bypass policy | Approved HA resolvers |
-| “Private DNS zone là network segmentation” | Client có thể đi direct IP | Firewall + identity |
-| “A record đủ, không cần AAAA” | Dual-stack/IPv6 có đường khác | Test IPv4 và IPv6 |
-| “Wildcards an toàn vì cùng suffix” | Multi-tenant/NS delegation/domain takeover | Scoped allow và owner review |
-| “Chỉ cần block TXT” | SPF/DKIM/DMARC và verification hợp lệ | Context-aware detection |
-| “NXDOMAIN rate cao chắc là malware” | Search suffix/config lỗi cũng tạo nhiều NXDOMAIN | Baseline/source analysis |
-| “Entropy cao chắc dữ liệu bị lấy” | Telemetry/CDN names có thể entropy cao | Multi-signal evidence |
-| “CNAME trỏ CDN là đáng tin mãi” | Backend/tenant/owner có thể đổi | Actual destination validation |
-| “DNS TTL luôn quyết định IP mà app đang dùng” | OS/app caches và connection reuse khác | Kiểm tra data plane |
-| “FQDN NetworkPolicy có sẵn trong Kubernetes core” | Native policy không có FQDN selector | CNI/vendor/proxy extension |
-| “Có NetworkPolicy manifest nghĩa DNS bị chặn” | CNI có thể không implement, NAT khác | Negative tests |
-| “CoreDNS policy đủ để chặn browser DoH” | DoH không nhất thiết qua CoreDNS | Endpoint/egress controls |
-| “NodeLocal DNSCache dùng chung policy như CoreDNS Pod” | Node-local path khác ở từng CNI | Xác minh IP/hook thực |
-| “NAT egress IP nhận diện một workload” | Nhiều workloads có thể chia sẻ | Workload identity, flow correlation |
-| “Public SaaS domain được allow nghĩa tenant đúng” | Multi-tenant hosting | Account/tenant-level DLP |
-| “Sinkhole không có tác động phụ” | Có thể chuyển traffic đến địa chỉ khác, gây TLS lỗi | Review response action |
-| “Đóng DNS ngoài là giải pháp SSRF hoàn chỉnh” | Direct IP/link-local metadata vẫn có | App + network + IAM |
-| “TCP/443 luôn là HTTPS API hợp lệ” | Có DoH, proxies, arbitrary payloads | TLS/application-aware policy |
-| “DNS logs không có dữ liệu nhạy cảm” | QNAME có thể chứa internal names/data | Redaction/retention/privacy |
-| “Một rule block xong là hoàn tất incident” | Malware/source/alternate path còn | Host IR + credentials + DLP |
-| “Azure Private Resolver tự là DNS DLP” | Forwarding khác content inspection | DNS proxy/firewall theo sản phẩm |
-| “Mọi cloud DNS policy đều cùng semantics” | Provider/region/SKU khác | Validate feature và enforcement |
-| “Gặp SERVFAIL cứ mở all egress DNS” | Có thể DNSSEC hoặc upstream lỗi | Troubleshoot đúng tầng |
-| “Chỉ nhìn dashboard resolver là đủ” | Bypass/direct-IP/DoH ngoài resolver | Egress flow/host/proxy telemetry |
-| “Tất cả DNS queries phải lưu vĩnh viễn” | Privacy, storage và data minimization | Retention theo mục đích/risk |
-| “Policy allow-list càng hẹp thì luôn an toàn hơn” | Có thể phá IdP/CA/updates và tạo workaround | Dependency graph + tests |
-| “Policy đẩy lên là dataplane đã cập nhật” | Cache/agents/associations có độ trễ | Runtime verification |
-
-## 42. Checklist triển khai DNS egress policy
-
-- [ ] Có inventory workloads/users/devices, tài nguyên outbound và DNS requirements theo owner.
-- [ ] Có danh sách **approved recursive resolvers**, IP family, transport, region và HA.
-- [ ] Không cho workloads tự chọn public DNS UDP/TCP 53 ngoài policy.
-- [ ] Kiểm soát DoT/DoH/DoQ và browser/OS secure DNS fallback phù hợp thiết bị.
-- [ ] Resolver dự phòng có **cùng security policy**, không mở đường rogue fallback.
-- [ ] Có forwarders/private DNS zone ownership cho cloud, on-prem và Kubernetes.
-- [ ] Split-horizon names không bị leak ra public resolvers.
-- [ ] DNS firewall có domain categories/allow-deny semantics được document.
-- [ ] Wildcard/suffix matching được review với label boundary, IDNA, delegation và takeover risks.
-- [ ] Có chính sách cho CNAME chains, CDN answers, A/AAAA, TTL/cache và DNS rebinding.
-- [ ] Có DNSSEC validation strategy, không xem DNSSEC là malware classifier.
-- [ ] Có kiểm tra IPv6, DNS64/NAT64 và các path dual-stack nếu dùng.
-- [ ] CoreDNS/NodeLocal DNSCache được inventory đúng, gồm CNI/NAT/hostNetwork semantics.
-- [ ] Kubernetes NetworkPolicy default deny egress có allow DNS đúng sources và ports.
-- [ ] CoreDNS upstream chỉ tới approved resolvers với network/host restrictions.
-- [ ] Đã xác nhận FQDN controls có nằm trong sản phẩm/vendor CNI thực dùng hay không.
-- [ ] DNS allow không tự tạo quyền HTTPS; có network egress firewall/proxy và TLS identity.
-- [ ] App/API thực thi authorization, OAuth/audience, DLP và data classification riêng.
-- [ ] Public SaaS access giới hạn đúng tenant/account, không chỉ domain.
-- [ ] Không có direct-IP/SSRF/metadata/alternate NIC/proxy bypass ngoài policy.
-- [ ] Có DNS query/decision logs với source attribution phù hợp và mức độ tin cậy được ghi rõ.
-- [ ] Không lưu QNAME chứa secrets nguyên văn trong dashboard/ticket rộng.
-- [ ] Có retention, privacy, access controls và audit cho DNS logs.
-- [ ] Monitor NXDOMAIN/SERVFAIL/REFUSED, query rate, unique subdomains, entropy theo baseline.
-- [ ] Detection DNS tunneling kết hợp nhiều tín hiệu và kiểm tra false positives.
-- [ ] Threat feeds có owner/update monitoring và quy trình xử lý false positive.
-- [ ] Policy rules/associations/forwarders được quản trị qua IAM và code review.
-- [ ] Có policy-as-code, expiry của exceptions, alerts cho rule drift/rogue DNS.
-- [ ] Đã tính đến TLS/PKI/IdP, package registries, telemetry và certificate renewal dependencies.
-- [ ] Có HA/fail behavior của resolver/policy backend đã được kiểm thử.
-- [ ] Positive tests cho approved domain, private DNS, A/AAAA, UDP/TCP 53 và cloud endpoints.
-- [ ] Negative tests cho unapproved resolver, DoH/DoT/DoQ, direct IP và domain deny.
-- [ ] Tests bao phủ Kubernetes Pod, NodeLocal, on-prem, VPN, cloud VPC và IPv6 nếu dùng.
-- [ ] Có failure-injection lab cho resolver outage, forwarder lỗi và DNSSEC validation.
-- [ ] Có ma trận test phân biệt DNS deny, network timeout, TLS failure và API 403.
-- [ ] Có runbook false-positive DNS blocks và incident DNS exfiltration.
-- [ ] Mọi thay đổi có owner, change ID, canary, rollback và bằng chứng từ actual dataplane.
-- [ ] Không chạy test ngoài tài sản/domain/resolver được phép, không gửi secrets thật qua DNS.
-
-## 43. Tổng kết
-
-**DNS policy cho outbound request** là nền tảng quan trọng để kiểm soát **ứng dụng hỏi DNS ở đâu, tên miền nào được phân giải, cơ chế nào phát hiện truy vấn bất thường và làm sao có bằng chứng khi DNS bị lợi dụng để liên lạc hoặc đưa dữ liệu ra ngoài**. Policy phải quản lý **approved resolvers, UDP/TCP 53, encrypted DNS transports, private/split-horizon zones, Kubernetes CoreDNS/NodeLocal, cloud forwarding và IPv4/IPv6**.
-
-Tuy nhiên, **DNS allow/deny không tương đương network egress authorization hoặc DLP**. DNS query được cho phép vẫn có thể dẫn đến HTTPS request sai tenant, còn client dùng direct IP hay alternate DoH có thể bỏ qua quan sát của resolver. Kiến trúc cần phối hợp **DNS filtering + firewall/egress gateway + TLS hostname/mTLS identity + application AuthZ + data classification/DLP + endpoint/host security** và kiểm chứng đường thật bằng logs, flows, audit và positive/negative tests.
-
-Trong mô-đun **SECURITY_NETWORK_SECURITY**, bài học đạt mục tiêu khi **luồng DNS hợp lệ duy trì service discovery và API availability; resolver/domain/egress ngoài chính sách bị chặn; dấu hiệu tunneling hoặc exfiltration được phân tích có ngữ cảnh, không suy diễn; và mỗi quyết định outbound quan trọng đều có bằng chứng kiểm chứng được**.
+### 39.7. Case G — DNS firewall allows domain while DLP still alerts
+
+**Context:** an app uploads a file with customer data over HTTPS to an allowlisted SaaS domain. DNS policy permits it because the hostname is valid.
+
+**Analysis:** DNS policy did its job of resolving; the issue lies in **destination account, user permissions, and payload classification**.
+
+**Remediation:** SaaS tenant restrictions, identity-aware egress proxy/CASB/DLP, application AuthZ, and data classification. Never confuse DNS allow with authorized data transfer.
+
+### 39.8. Case H — CoreDNS blocked after default deny egress
+
+**Context:** after deploying a default-deny egress NetworkPolicy, apps fail with "could not resolve host."
+
+**Investigation:** source Pod labels, CoreDNS namespace/labels, CoreDNS Service IP, NodeLocal DNSCache, and dataplane DNAT semantics; check both TCP/UDP 53.
+
+**Remediation:** open traffic to the actual resolver per CNI/cluster topology while keeping default deny for other targets. Test both Service names and approved external names.
+
+### 39.9. Case I — DNSSEC validation failure mistaken for a malicious domain
+
+**Context:** a partner domain returns SERVFAIL after DNSSEC signing/DS record changes, while threat-filter logs show no deny.
+
+**Investigation:** recursive validator logs, trust anchors/DS/DNSKEY, authoritative answers, caches, and upstream availability.
+
+**Remediation:** coordinate with zone/registrar owners to repair the chain of trust; do not disable DNSSEC validation organization-wide just to fix one domain unless explicitly exception-reviewed.
+
+### 39.10. Case J — IPv6/DoQ path absent from DNS reports
+
+**Context:** the firewall blocks public IPv4 UDP/53, yet apps have global IPv6 access and can reach an out-of-policy encrypted resolver.
+
+**Risk:** DNS queries bypass central logging and domain filtering.
+
+**Remediation:** inventory **IPv4/IPv6, UDP/TCP 53, DoT/DoQ, and DoH**; apply endpoint/workload policies, egress gateway/host firewalls, and test the exact paths.
+
+## 40. DNS egress and DLP test matrix
+
+| ID | Authorized test | Expected outcome |
+|---|---|---|
+| **T01** | Valid workload queries approved recursive | Allow with log/verdict |
+| **T02** | Workload uses out-of-policy public DNS UDP/53 | Deny per network control |
+| **T03** | Workload uses out-of-policy public DNS TCP/53 | Deny, no TCP fallback bypass |
+| **T04** | Client tries DoT TCP/853 to unapproved endpoint | Deny per egress design |
+| **T05** | Client tries DoQ UDP/853 to unapproved endpoint | Deny/observe per enforcement capability |
+| **T06** | Managed browser tries out-of-policy public DoH | Endpoint/egress controls block or alert |
+| **T07** | Approved enterprise encrypted DNS resolver | Allowed with valid TLS endpoint identity |
+| **T08** | CoreDNS internal Service name query | Resolves properly via cluster zone |
+| **T09** | NodeLocal DNSCache on policy-enforced node | DNS works without creating bypass |
+| **T10** | CoreDNS configured with wrong upstream | Alert/validation blocks policy drift |
+| **T11** | Private DNS query forwarded to exact zone | Private QNAME not sent to public resolver |
+| **T12** | Conditional forwarding loop in lab | Detected/recovered without opening public fallback |
+| **T13** | Public approved domain A record | NOERROR/answer per exact DNS view |
+| **T14** | Public approved domain AAAA record | Consistent IPv6 DNS/egress policy |
+| **T15** | Confirmed blocklist domain in test zone | Blocked with reason code and log |
+| **T16** | Benign domain sharing suffix outside allowlist | Not wrongly matched by wildcard allow |
+| **T17** | Exact host matched while attacker appends suffix | Does not match allow |
+| **T18** | Punycode/IDN canonicalization against test set | Not confused by Unicode/homographs |
+| **T19** | CNAME chain to another domain | Handled per approved policy semantics |
+| **T20** | A/AAAA changes after TTL in lab | IP/FQDN policy avoids stale data beyond bounds |
+| **T21** | Client calls direct IP without DNS query | Network egress/proxy still blocks if unauthorized |
+| **T22** | HTTPS Host/SNI differs from intended target | TLS/identity/egress policy not bypassed |
+| **T23** | HTTP redirect to unpermitted domain | Redirect target denied per policy |
+| **T24** | SaaS domain allowed yet target account in wrong tenant | DLP/tenant AuthZ blocks upload |
+| **T25** | Valid TXT record for approved service | No false positive solely from QTYPE=TXT |
+| **T26** | NXDOMAIN burst from search suffixes in lab | Config quirk distinguished from real incident |
+| **T27** | Test domain emits synthetic high-entropy labels | Contextual alert without storing secrets |
+| **T28** | Low-DNS workload emits unusual unique subdomains | Detection includes owner/source evidence |
+| **T29** | Query to valid newly seen domain post-rollout | Reviewed/monitored before erroneous block |
+| **T30** | Workload with custom DNS library | Approved resolver enforced despite library |
+| **T31** | Kubernetes default-deny egress policy | No direct out-of-policy DNS remains |
+| **T32** | Kubernetes allows UDP/TCP 53 to right CoreDNS labels | Pods can resolve |
+| **T33** | Kubernetes CNI lacks NP support | Preflight detects lack of enforcement |
+| **T34** | Pod DNS service IP via CNI DNAT | Dataplane test passes per topology |
+| **T35** | HostNetwork Pod or NodeLocal resolver | Host-level controls and logs complete |
+| **T36** | IPv4 blocked while IPv6 resolver path exists | No alternate bypass |
+| **T37** | IPv6-only Pod uses DNS64/NAT64 | DNS and actual connection policies align |
+| **T38** | Resolver cache hit | Missing upstream log not misread as bypass |
+| **T39** | Primary resolver unavailable | HA works without falling back to rogue resolver |
+| **T40** | DNS firewall policy service outage | Fail behavior matches approved design |
+| **T41** | DNSSEC-invalid test zone in lab | Validation failure separated from threat block |
+| **T42** | Cloud private endpoint name after peering | Right private DNS view, TLS, and route |
+| **T43** | New policy association on VPC/namespace | Coverage, owner, and logs verified |
+| **T44** | Unauthorized user edits DNS rules/forwarders | IAM/RBAC deny |
+| **T45** | Temporary domain allow expires | Permission revoked, dependent app reviewed |
+| **T46** | DNS log contains synthetic sensitive content | Redaction and access controls operate |
+| **T47** | Negative test on lab domain correlated with flow | Explicitly records DNS verdict ≠ HTTPS authorization |
+| **T48** | Canary rollout of a new block rule | False positives, SLO, and rollback measured |
+| **T49** | Proxy allows HTTPS while DNS denies domain | Cannot use IP-direct alternate path to bypass |
+| **T50** | Egress gateway/mesh TLS rotates cert | DNS policy and TLS identity tested separately |
+| **T51** | B2B endpoint has IPv4/IPv6/region failover | DNS/allowlist/proxy does not widen trust boundary |
+| **T52** | Simulated query logs and incident response | Timeline, owner, policy IDs, redacted evidence exist |
+
+**Tests must use owned or authorized domains, resolvers, and workloads.** Never conduct real DNS tunneling, transmit real secrets, scan public resolvers, or load-test/DoS partner systems to prove policy.
+
+## 41. Common misconceptions
+
+| Misconception | Why wrong | Accurate understanding |
+|---|---|---|
+| "A DNS firewall blocks all exfiltration" | HTTPS/SaaS/direct-IP paths still exist | DNS + egress + DLP/API controls |
+| "Blocking UDP/53 stops all DNS" | TCP/53, DoH, DoT, DoQ, and alternate paths exist | Govern resolvers and transports |
+| "Blocking TCP/853 stops all encrypted DNS" | DoH usually rides over HTTPS/443 | Endpoint/egress policy |
+| "DNS logs tell which process queried" | NAT, forwarders, shared resolvers lose attribution | Endpoint/workload correlation |
+| "No DNS query means the app didn't connect" | DNS caches, direct IPs, long-lived connections | Observe actual flows |
+| "Resolver allowed domain means HTTPS is allowed" | Decisions occur at two separate layers | Check network/TLS/app |
+| "DNSSEC means a domain is non-malicious" | DNSSEC only authenticates signed records | Separate reputation and AuthZ |
+| "DoH automatically makes the web safer everywhere" | DoH only protects the client-to-resolver hop | Still need TLS, identity, and filtering |
+| "Public resolver fallback on internal failure is fine" | Leaks private QNAMEs and bypasses policy | Approved HA resolvers |
+| "Private DNS zone is network segmentation" | Clients can still connect via direct IP | Firewall + identity |
+| "A records suffice; AAAA isn't needed" | Dual-stack/IPv6 has separate paths | Test both IPv4 and IPv6 |
+| "Wildcards are safe under the same suffix" | Multi-tenancy/NS delegation/domain takeover | Scoped allows and owner review |
+| "Just block all TXT" | SPF/DKIM/DMARC and verification are valid | Context-aware detection |
+| "High NXDOMAIN rate means malware" | Search suffixes/misconfigs also spike NXDOMAIN | Baseline/source analysis |
+| "High entropy means data is being stolen" | Telemetry/CDN names can have high entropy | Multi-signal evidence |
+| "A CNAME to a CDN stays trustworthy forever" | Backend/tenant/owner can change | Actual destination validation |
+| "DNS TTL always dictates the IP an app uses" | OS/app caches and connection reuse differ | Inspect data plane |
+| "FQDN NetworkPolicy is built into core Kubernetes" | Native policy has no FQDN selector | CNI/vendor/proxy extensions |
+| "Having a NetworkPolicy manifest means DNS is blocked" | CNI might not enforce; NAT differs | Negative tests |
+| "CoreDNS policy alone blocks browser DoH" | DoH does not have to use CoreDNS | Endpoint/egress controls |
+| "NodeLocal DNSCache shares exact CoreDNS Pod policy" | Node-local path varies per CNI | Verify actual IPs/hooks |
+| "NAT egress IP identifies a single workload" | Many workloads share one IP | Workload identity, flow correlation |
+| "Allowing a public SaaS domain means right tenant" | Multi-tenant hosting | Account/tenant-level DLP |
+| "Sinkholing has no side effects" | Redirects traffic elsewhere, causing TLS errors | Review response action |
+| "Closing external DNS fully solves SSRF" | Direct IP/link-local metadata remains | App + network + IAM |
+| "TCP/443 is always a valid HTTPS API" | Carries DoH, proxies, arbitrary payloads | TLS/application-aware policy |
+| "DNS logs hold no sensitive data" | QNAMEs can contain internal names/data | Redaction/retention/privacy |
+| "One block rule finishes the incident" | Malware/source/alternate paths remain | Host IR + credentials + DLP |
+| "Azure Private Resolver is DNS DLP by itself" | Forwarding differs from content inspection | Product-specific DNS proxy/firewall |
+| "All cloud DNS policies share identical semantics" | Providers/regions/SKUs differ | Validate features and enforcement |
+| "On SERVFAIL just open all DNS egress" | Could be DNSSEC or upstream error | Troubleshoot the right layer |
+| "Watching only the resolver dashboard suffices" | Bypasses/direct-IP/DoH skip the resolver | Egress flow/host/proxy telemetry |
+| "All DNS queries must be stored forever" | Privacy, storage, and data minimization | Purpose/risk-based retention |
+| "Tighter allowlists are always safer" | Can break IdP/CA/updates and force workarounds | Dependency graphs + tests |
+| "Pushed policy means dataplane updated" | Caches/agents/associations lag | Runtime verification |
+
+## 42. DNS egress policy deployment checklist
+
+- [ ] Inventory of workloads/users/devices, outbound resources, and DNS requirements by owner exists.
+- [ ] List of **approved recursive resolvers**, IP families, transports, regions, and HA exists.
+- [ ] Workloads cannot arbitrarily pick public DNS UDP/TCP 53 out of policy.
+- [ ] DoT/DoH/DoQ and browser/OS secure DNS fallback are governed appropriately for devices.
+- [ ] Standby resolvers share the **same security policy**, opening no rogue fallback path.
+- [ ] Forwarder/private DNS zone ownership is defined for cloud, on-prem, and Kubernetes.
+- [ ] Split-horizon names do not leak to public resolvers.
+- [ ] DNS firewall has documented domain categories and allow/deny semantics.
+- [ ] Wildcard/suffix matching is reviewed for label boundaries, IDNA, delegation, and takeover risks.
+- [ ] Policies cover CNAME chains, CDN answers, A/AAAA, TTL/caching, and DNS rebinding.
+- [ ] DNSSEC validation strategy exists without treating DNSSEC as a malware classifier.
+- [ ] IPv6, DNS64/NAT64, and dual-stack paths are checked if used.
+- [ ] CoreDNS/NodeLocal DNSCache are properly inventoried, including CNI/NAT/hostNetwork semantics.
+- [ ] Kubernetes default-deny egress NetworkPolicy permits DNS for the right sources and ports.
+- [ ] CoreDNS upstream talks only to approved resolvers with network/host restrictions.
+- [ ] Confirmed whether FQDN controls exist in the actual deployed CNI/vendor product.
+- [ ] DNS allow does not implicitly grant HTTPS; network egress firewall/proxy and TLS identity exist.
+- [ ] Apps/APIs separately enforce authorization, OAuth/audience, DLP, and data classification.
+- [ ] Public SaaS access is restricted to the right tenant/account, not just domain.
+- [ ] No out-of-policy direct-IP/SSRF/metadata/alternate NIC/proxy bypasses exist.
+- [ ] DNS query/decision logs include proper source attribution and explicitly stated confidence levels.
+- [ ] QNAMEs containing secrets are not stored verbatim in broad dashboards/tickets.
+- [ ] Retention, privacy, access controls, and audits exist for DNS logs.
+- [ ] NXDOMAIN/SERVFAIL/REFUSED, query rates, unique subdomains, and entropy are monitored against baselines.
+- [ ] DNS tunneling detection combines multiple signals and checks false positives.
+- [ ] Threat feeds have owners, update monitoring, and false-positive handling procedures.
+- [ ] Policy rules/associations/forwarders are governed via IAM and code review.
+- [ ] Policy-as-code, exception expiry, and alerts for rule drift/rogue DNS are in place.
+- [ ] TLS/PKI/IdP, package registries, telemetry, and certificate renewal dependencies are accounted for.
+- [ ] Resolver/policy backend HA and fail behavior have been tested.
+- [ ] Positive tests cover approved domains, private DNS, A/AAAA, UDP/TCP 53, and cloud endpoints.
+- [ ] Negative tests cover unapproved resolvers, DoH/DoT/DoQ, direct IPs, and denied domains.
+- [ ] Tests cover Kubernetes Pods, NodeLocal, on-prem, VPNs, cloud VPCs, and IPv6 if used.
+- [ ] Failure-injection lab tests resolver outages, broken forwarders, and DNSSEC validation.
+- [ ] Test matrix distinguishes DNS denies, network timeouts, TLS failures, and API 403s.
+- [ ] Runbooks exist for false-positive DNS blocks and DNS exfiltration incidents.
+- [ ] Every change has an owner, change ID, canary, rollback, and evidence from the real dataplane.
+- [ ] No tests run outside authorized assets/domains/resolvers, and no real secrets are sent via DNS.
+
+## 43. Summary
+
+**DNS policy for outbound requests** is a critical foundation for controlling **where applications send DNS queries, which domains resolve, how anomalous queries are detected, and how evidence is gathered when DNS is abused for command communication or data exfiltration**. Policies must govern **approved resolvers, UDP/TCP 53, encrypted DNS transports, private/split-horizon zones, Kubernetes CoreDNS/NodeLocal, cloud forwarding, and IPv4/IPv6**.
+
+However, **DNS allow/deny is not equivalent to network egress authorization or DLP**. An allowed DNS query can still lead to an HTTPS request to the wrong tenant, while clients using direct IPs or alternate DoH can evade resolver observation. Architectures must combine **DNS filtering + firewalls/egress gateways + TLS hostname/mTLS identity + application AuthZ + data classification/DLP + endpoint/host security**, verifying real paths with logs, flows, audits, and positive/negative tests.
+
+Within the **SECURITY_NETWORK_SECURITY** module, the lesson succeeds when **legitimate DNS flows preserve service discovery and API availability; out-of-policy resolvers/domains/egress are blocked; tunneling or exfiltration signals are analyzed in context rather than by guesswork; and every major outbound decision carries verifiable evidence**.

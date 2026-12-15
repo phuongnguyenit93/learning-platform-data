@@ -1,365 +1,365 @@
-# Đo lường chất lượng lựa chọn của người dùng
+# Measuring the Quality of User Choices
 
-## 1. Vì sao tỷ lệ đồng ý chưa nói lên chất lượng lựa chọn?
+## 1. Why Consent Rates Alone Do Not Reflect Choice Quality
 
-Một hệ thống có thể ghi nhận nhiều người bật cá nhân hóa, chia sẻ dữ liệu hoặc nhận thông báo, trong khi họ không hiểu dữ liệu nào được dùng, không nhận ra nút từ chối hoặc không tìm được cách đổi ý. Vì vậy, tỷ lệ chấp nhận cao chỉ mô tả một hành vi trên giao diện; nó không đủ chứng minh rằng lựa chọn có hiểu biết, tự nguyện và được hệ thống tôn trọng.
+A system may record many users enabling personalization, data sharing, or notifications while they fail to understand which data is used, miss the decline button, or cannot find how to change their minds. High acceptance rates describe only UI behavior; they do not prove choices were informed, voluntary, and respected by the system.
 
-Trong bảo vệ quyền riêng tư, **chất lượng lựa chọn** là mức độ người dùng có thể hiểu các phương án có ý nghĩa đối với họ, quyết định theo mong muốn của mình và làm cho quyết định đó có hiệu lực trong thực tế. Cần đánh giá cả trải nghiệm ra quyết định lẫn cách dữ liệu được xử lý sau quyết định, từ thu thập, sử dụng, chia sẻ, lưu giữ đến xóa khi thích hợp.
+In privacy protection, **choice quality** is the degree to which users can understand options meaningful to them, decide according to their preferences, and have that decision enforced in practice. Evaluate both the decision experience and how data is actually processed afterward—across collection, use, sharing, retention, and deletion where appropriate.
 
-Ví dụ, một nền tảng học tập có thể cung cấp ba hoạt động riêng biệt:
+For instance, a learning platform might offer three distinct activities:
 
-- Dùng lịch sử học để gợi ý bài phù hợp.
-- Dùng bài làm để cải thiện một tính năng tùy chọn.
-- Chia sẻ thông tin liên hệ với đối tác tổ chức sự kiện.
+- Using learning history to recommend suitable lessons.
+- Using submissions to improve an optional feature.
+- Sharing contact details with an event-organizing partner.
 
-Chỉ số “80% người dùng bấm tiếp tục” không cho biết họ đã chọn hoạt động nào, có biết về đối tác hay không hoặc có thể tiếp tục học khi từ chối chia sẻ hay không. Đo lường tốt phải làm rõ các câu hỏi đó.
+A metric stating "80% of users clicked Continue" reveals neither which activities they chose, whether they knew about the partner, nor whether they could keep learning after declining sharing. Sound measurement answers those questions.
 
-Không phải mọi hoạt động xử lý dữ liệu đều được triển khai bằng sự đồng ý. Bài học này tập trung vào chất lượng những lựa chọn mà sản phẩm thực sự cung cấp, như bật tính năng tùy chọn, chọn phạm vi chia sẻ hoặc đổi thiết lập. Tính hợp lệ của cơ sở xử lý và yêu cầu pháp lý cần được xem xét riêng theo bối cảnh áp dụng; một điểm trải nghiệm tốt không tự chứng minh tính hợp lệ pháp lý.
+Not every processing activity relies on consent. This lesson focuses on the quality of choices a product actually presents, such as enabling optional features, picking sharing scope, or changing settings. Lawful basis validity and legal requirements must be assessed separately per context; a high UX score does not by itself prove legal validity.
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Phân biệt kết quả lựa chọn với chất lượng quá trình lựa chọn.
-2. Thiết kế bộ chỉ số về khả năng hiểu, tính tự nguyện, khả năng thao tác và hiệu lực thực thi.
-3. Thu thập bằng chứng với lượng dữ liệu tối thiểu.
-4. Đánh giá thay đổi giao diện mà không tối ưu theo hướng gây sức ép.
-5. Chuyển kết quả đo thành hành động cải tiến có thể kiểm chứng.
+1. Distinguish choice outcomes from choice-process quality.
+2. Design metrics for comprehension, voluntariness, usability, and enforcement effectiveness.
+3. Gather evidence using minimal data.
+4. Evaluate UI changes without optimizing toward coercive pressure.
+5. Turn measurements into verifiable improvement actions.
 
-## 2. Xác định lựa chọn đang được đo
+## 2. Defining the Choice Being Measured
 
-Trước khi chọn chỉ số, cần mô tả một **đơn vị lựa chọn** cụ thể. Không đo toàn bộ “quyền riêng tư của sản phẩm” bằng một câu hỏi chung chung.
+Before choosing metrics, specify a concrete **choice unit**. Never measure overall "product privacy" with one vague question.
 
-Một đơn vị lựa chọn cần xác định:
+A choice unit specifies:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ trên nền tảng học tập |
-|---|---|---|
-| Mục đích | Dữ liệu được dùng để làm gì? | Gợi ý bài học theo lịch sử học |
-| Phạm vi dữ liệu | Những loại dữ liệu nào tham gia? | Bài đã xem và kết quả luyện tập |
-| Đối tượng chịu tác động | Ai ra quyết định, ai có thể bị ảnh hưởng? | Người học đang sử dụng tài khoản |
-| Phương án | Người dùng thực sự được chọn gì? | Bật hoặc tắt gợi ý dựa trên lịch sử |
-| Hệ quả | Mỗi phương án làm thay đổi trải nghiệm thế nào? | Khi tắt, hiển thị danh mục chung |
-| Thời điểm | Khi nào lựa chọn xuất hiện và có thể thay đổi? | Khi giới thiệu tính năng và trong phần cài đặt |
-| Đích thực thi | Thành phần nào phải nhận quyết định? | Dịch vụ gợi ý, bộ xử lý sự kiện và hệ thống phân tích liên quan |
+| Component | Question to Answer | Learning Platform Example |
+| --- | --- | --- |
+| Purpose | What is the data used for? | Recommend lessons based on learning history |
+| Data scope | Which data categories are involved? | Viewed lessons and practice results |
+| Affected subject | Who decides, and who may be affected? | Learner using the account |
+| Options | What can the user actually choose? | Turn history-based recommendations on or off |
+| Consequences | How does each option affect the experience? | When off, shows a general catalog |
+| Timing | When does the choice appear and when can it change? | At feature onboarding and in settings |
+| Enforcement targets | Which components must honor the decision? | Recommendation service, event processor, and related analytics |
 
-Nếu nút có nhãn “Cải thiện trải nghiệm”, nhưng phía sau gộp nhiều mục đích không rõ ràng, vấn đề đầu tiên là thiết kế lựa chọn. Đo tốc độ bấm hoặc mức hài lòng không sửa được sự mơ hồ đó.
+If a button reads "Improve experience" while bundling multiple unclear purposes behind it, the first defect is choice design. Measuring click speed or satisfaction cannot fix that ambiguity.
 
-Cũng cần phân biệt quyền quyết định của từng vai trò. Trong sản phẩm trường học hoặc doanh nghiệp, một thiết lập do quản trị viên cấu hình không đồng nghĩa người học trực tiếp có quyền chọn. Nghiên cứu phải nói rõ ai có thể thay đổi điều gì; không tính một lựa chọn không khả dụng là người dùng “không muốn dùng quyền”.
+Also distinguish decision authority by role. In school or enterprise products, an admin-configured setting does not mean learners have direct choice. Research must clarify who can change what; never count an unavailable option as users "declining to use their rights."
 
-## 3. Sáu chiều của chất lượng lựa chọn
+## 3. Six Dimensions of Choice Quality
 
-### 3.1. Nhận biết
+### 3.1. Awareness
 
-Người dùng có nhận ra đang có quyết định liên quan đến dữ liệu cá nhân không? Họ có thấy các phương án và biết có thể tìm lại chúng không?
+Do users notice a personal data decision is occurring? Can they see their options and know where to find them later?
 
-Dấu hiệu cần quan sát:
+Signals to observe:
 
-- Có tìm được phương án từ chối hoặc cài đặt chi tiết không?
-- Có phân biệt thông báo mang tính thông tin với yêu cầu ra quyết định không?
-- Có biết lựa chọn đã được lưu hay chưa?
+- Can users locate decline options or granular settings?
+- Can they tell informational notices apart from decision prompts?
+- Do they know whether their choice was saved?
 
-Một thông báo đã được tải lên màn hình chưa chắc đã được nhìn thấy, đọc hoặc hiểu. Dữ liệu sự kiện chỉ xác nhận điều kỹ thuật thực sự quan sát được.
+A notice rendered on screen was not necessarily seen, read, or understood. Event logs confirm only what is technically observable.
 
-### 3.2. Hiểu biết
+### 3.2. Comprehension
 
-Người dùng có thể diễn giải đúng mục đích, dữ liệu, bên nhận và hệ quả của quyết định hay không?
+Can users accurately explain the purpose, data, recipients, and consequences of the decision?
 
-Cách kiểm tra hữu ích là yêu cầu diễn đạt lại bằng lời của họ:
+A useful check asks them to paraphrase in their own words:
 
-> “Nếu bạn bật tùy chọn này, nền tảng sẽ dùng những thông tin nào và để làm gì?”
+> "If you turn this option on, what information will the platform use and for what purpose?"
 
-Cần đánh giá nội dung hiểu, không đánh giá khả năng nhắc lại thuật ngữ. Câu “Tôi đã đọc và hiểu” tự khai báo yếu hơn bằng chứng người dùng giải thích đúng một tình huống cụ thể.
+Evaluate substantive understanding, not terminology recall. Self-reported "I read and understood" is weaker evidence than a user accurately explaining a concrete scenario.
 
-### 3.3. Tự nguyện và cân bằng
+### 3.3. Voluntariness and Balance
 
-Người dùng có thể chọn phương án phù hợp mà không gặp sức ép hoặc trở ngại không hợp lý không?
+Can users choose their preferred option without pressure or unreasonable friction?
 
-Cần xem xét cả nội dung và thao tác: nút nào nổi bật hơn, số bước khác nhau thế nào, có câu chữ gây tội lỗi hay không, có hỏi lại liên tục sau khi từ chối không, và việc tiếp tục chức năng chính có bị gắn với một hoạt động tùy chọn không cần thiết không.
+Inspect both copy and interactions: which button stands out more, how step counts differ, whether guilt-inducing wording appears, whether prompts nag repeatedly after refusal, and whether continuing core functions is tied to an unnecessary optional activity.
 
-Sự khác biệt về số bước là một tín hiệu để điều tra, không phải một ngưỡng tự động kết luận mọi thiết kế. Một lựa chọn chi tiết có thể cần thêm thao tác hợp lý, nhưng lý do đó phải được giải thích và kiểm tra bằng nghiên cứu.
+Step-count differences are an investigation signal, not an automatic pass/fail threshold for all designs. A granular choice may legitimately require extra steps, yet that rationale must be explained and tested via research.
 
-### 3.4. Phù hợp với mong muốn
+### 3.4. Alignment with Intent
 
-Kết quả được lưu có khớp với điều người dùng muốn thực hiện tại thời điểm đó không? Có người muốn từ chối nhưng bấm nhầm đồng ý không? Có người muốn bật một mục đích nhưng vô tình bật tất cả không?
+Does the stored state match what the user intended at that moment? Did someone wanting to decline click accept by mistake? Did someone wanting one purpose accidentally turn on all of them?
 
-Phải phân biệt **mong muốn tự bộc lộ** với “đáp án đúng” do đội sản phẩm áp đặt. Người dùng chọn chia sẻ hoặc không chia sẻ đều có thể là một lựa chọn chất lượng nếu họ hiểu và tự nguyện.
+Distinguish **self-determined preference** from a "right answer" imposed by product teams. Choosing to share or not to share can both be high-quality choices if informed and voluntary.
 
-Mong muốn có thể thay đổi khi hoàn cảnh thay đổi. Việc đổi ý sau một tháng không chứng minh lựa chọn ban đầu có chất lượng thấp.
+Preferences can shift as circumstances change. Changing one's mind a month later does not prove the initial choice lacked quality.
 
-### 3.5. Khả năng thay đổi
+### 3.5. Changeability
 
-Người dùng có thể tìm, thay đổi hoặc rút lại lựa chọn mà không gặp trở ngại không cần thiết không? Họ có hiểu thay đổi tác động đến việc xử lý trong tương lai và những dữ liệu đã tồn tại như thế nào không?
+Can users find, modify, or withdraw a choice without unnecessary obstacles? Do they understand how changes affect future processing vs. existing data?
 
-“Tắt sử dụng cho gợi ý” và “yêu cầu xóa dữ liệu” có thể là hai tác vụ khác nhau. Sản phẩm cần trình bày hệ quả thực tế, tránh khiến người dùng hiểu rằng tắt một tùy chọn luôn đồng nghĩa xóa mọi bản dữ liệu liên quan.
+"Turn off recommendations" and "request data deletion" may be separate actions. Products should communicate actual effects clearly, avoiding implying that toggling off an option automatically wipes all historical records.
 
-### 3.6. Hiệu lực thực tế
+### 3.6. Real-World Enforcement
 
-Một quyết định chỉ có ý nghĩa nếu được thực thi. Giao diện hiện “đã tắt” nhưng tác vụ nền vẫn xuất lịch sử học sang bộ phận cá nhân hóa là lỗi về chất lượng lựa chọn và thực thi quyền riêng tư.
+A decision matters only if enforced. Showing "Off" in the UI while a background job keeps exporting learning history to personalization is a failure of choice quality and privacy enforcement.
 
-Cần kiểm tra việc truyền thay đổi đến các hệ thống liên quan, hành vi khi đồng bộ lỗi, các xử lý đã xếp hàng và cách xử lý tại bên nhận dữ liệu. Phạm vi kiểm tra phải theo đúng mục đích và hệ thống chịu tác động, không suy ra rằng một thiết lập chi phối mọi hoạt động xử lý.
+Verify change propagation across relevant systems, sync-failure behavior, queued jobs, and handling at data recipients. Test scope must align with the exact affected purposes and systems rather than assuming one toggle governs all processing.
 
-## 4. Thiết kế bộ chỉ số có mẫu số rõ ràng
+## 4. Designing Metrics with Clear Denominators
 
-Không nên gộp sáu chiều thành một điểm duy nhất rồi dùng điểm cao để bù cho một lỗi nghiêm trọng. Chẳng hạn, người dùng hiểu thông báo rất tốt vẫn không bù được việc hệ thống phớt lờ yêu cầu tắt chia sẻ.
+Do not collapse the six dimensions into one composite score where high marks offset a critical flaw. Strong notice comprehension cannot offset a system ignoring requests to stop sharing.
 
-Mỗi chỉ số cần có: định nghĩa, quần thể, khoảng thời gian, nguồn bằng chứng, điều kiện loại trừ, chủ sở hữu và hành động khi kết quả xấu đi.
+Each metric needs: definition, population, timeframe, evidence source, exclusion rules, owner, and action when metrics degrade.
 
-### 4.1. Chỉ số từ nghiên cứu người dùng
+### 4.1. Metrics from User Research
 
-| Chỉ số | Cách tính hoặc ghi nhận | Cách diễn giải đúng |
-|---|---|---|
-| Hiểu đúng mục đích trọng yếu | Số người giải thích đúng theo tiêu chí định trước / số người được hỏi | Cho biết mức hiểu trong mẫu nghiên cứu, không đại diện mặc định cho mọi người dùng |
-| Hiểu đúng hệ quả từ chối | Số người mô tả đúng điều sẽ xảy ra khi từ chối / số người được hỏi | Phát hiện suy nghĩ sai như “không đồng ý sẽ mất khóa học” |
-| Khớp ý định và trạng thái lưu | Số tác vụ có trạng thái lưu khớp ý định đã xác định / số tác vụ đo được | Cần cách ghi nhận ý định không dẫn dắt và không làm thay đổi quá mức hành vi |
-| Tìm được cách thay đổi | Số người hoàn thành tác vụ đổi lựa chọn / số người thử tác vụ | Phải báo cả người bỏ cuộc, thất bại và cần trợ giúp |
-| Cảm giác bị thúc ép | Phân bố câu trả lời tự khai báo cùng lý do | Là tín hiệu chủ quan cần đối chiếu với quan sát và thiết kế |
+| Metric | Calculation or Recording Method | Accurate Interpretation |
+| --- | --- | --- |
+| Core purpose comprehension | Participants answering accurately per rubric / total asked | Reflects comprehension in study sample; not automatically representative of all users |
+| Refusal consequence comprehension | Participants accurately describing refusal outcomes / total asked | Surfaces misconceptions like "declining loses course access" |
+| Intent-to-stored-state match | Tasks where saved state matches stated intent / measured tasks | Requires non-leading intent capture that avoids distorting behavior |
+| Ability to locate and change | Participants completing choice-change task / participants attempting | Must report dropouts, failures, and assisted completions |
+| Perceived pressure | Distribution of self-reported responses and reasons | Subjective signal to triangulate with observation and UI design |
 
-Với bài kiểm tra hiểu biết, nên lập tiêu chí trước khi xem kết quả. Ví dụ, câu trả lời về chia sẻ với đối tác chỉ đạt nếu nhận ra có bên ngoài nền tảng nhận thông tin liên hệ. Không cho điểm đạt chỉ vì người tham gia nói chung chung “để cải thiện dịch vụ”.
+For comprehension checks, lock scoring rubrics before viewing results. For instance, an answer on partner sharing passes only if it recognizes an external party receives contact details—never award credit for generic "to improve service."
 
-Nếu người tham gia không trả lời hoặc câu trả lời không đánh giá được, ghi riêng số lượng. Không âm thầm bỏ các trường hợp đó khỏi mẫu số để làm đẹp tỷ lệ. Có thể báo “đúng 15/24; sai 6/24; không đủ bằng chứng 3/24” để giữ nguyên bức tranh.
+If participants skip or give unscorable answers, report counts separately. Never drop them quietly from the denominator to inflate rates. Report "correct 15/24; incorrect 6/24; insufficient evidence 3/24" to keep the full picture intact.
 
-### 4.2. Chỉ số hành vi trong sản phẩm
+### 4.2. In-Product Behavioral Metrics
 
-| Chỉ số | Định nghĩa gợi ý | Giới hạn cần nhớ |
-|---|---|---|
-| Hoàn tất quyết định | Số lần có trạng thái lựa chọn cuối cùng được lưu / số lần hiển thị hợp lệ trong phạm vi đo | Không chứng minh người dùng hiểu; một người có thể được hiển thị nhiều lần |
-| Lỗi lưu lựa chọn | Số lần lưu thất bại / số lần yêu cầu lưu | Cần phân biệt thao tác thất bại với lỗi ghi nhận telemetry |
-| Bỏ dở theo bước | Số phiên thoát ở mỗi bước / số phiên vào bước đó | Có thể do lỗi, gián đoạn hoặc chủ động chưa quyết định |
-| Thời gian hoàn thành | Phân bố thời gian từ bắt đầu đến kết quả của một tác vụ xác định | Nhanh hơn không mặc định tốt hơn; người dùng có thể bấm để đóng nhanh |
-| Số bước theo phương án | Số thao tác cần để chấp nhận, từ chối hoặc cấu hình trong cùng kịch bản | Chỉ ra bất cân xứng cần giải thích và kiểm tra |
-| Tần suất hỏi lại | Số lần hiện lại yêu cầu sau một quyết định trong khoảng thời gian đã định | Hữu ích để phát hiện sự quấy rầy hoặc lỗi đồng bộ |
+| Metric | Suggested Definition | Limits to Remember |
+| --- | --- | --- |
+| Decision completion | Final choice states saved / valid prompt impressions in scope | Does not prove comprehension; one person may see multiple impressions |
+| Save failure rate | Failed save calls / total save requests | Distinguish failed actions from telemetry logging errors |
+| Step drop-off | Sessions exiting at step / sessions entering step | May reflect bugs, interruptions, or deliberate deferral |
+| Time to complete | Duration distribution from prompt start to defined outcome | Faster is not always better; users may click quickly just to dismiss |
+| Steps per option | Interactions needed to accept, decline, or configure in same flow | Surfaces asymmetry needing explanation and testing |
+| Re-prompt frequency | Re-appearances after a decision within a defined window | Useful for catching nagging or sync failures |
 
-“Không thao tác” phải có trạng thái riêng như chưa quyết định hoặc không đủ dữ liệu quan sát, tùy thiết kế. Không tự biến sự im lặng thành đồng ý. Đồng thời cần xác định hệ thống thực sự làm gì khi chưa có lựa chọn, thay vì chỉ đặt tên cho trạng thái trong báo cáo.
+"No action" must carry an explicit state such as undecided or insufficient observation, depending on design. Never convert silence into consent. Also define what the system actually does before a choice exists rather than merely naming a reporting state.
 
-### 4.3. Chỉ số về thực thi
+### 4.3. Enforcement Metrics
 
-**Tỷ lệ thực thi đúng trong kiểm tra**:
+**Test pass rate for real-world enforcement**:
 
 ```text
-Số trường hợp kiểm tra mà xử lý thực tế tuân theo lựa chọn đã có hiệu lực
-──────────────────────────────────────────────────────────────────────────
-Tổng số trường hợp kiểm tra có kết luận được trong cùng phạm vi
+Test cases where actual processing honors active choice
+──────────────────────────────────────────────────────────
+Total conclusive test cases within the same scope
 ```
 
-Phải công bố riêng các trường hợp chưa kiểm tra được hoặc thiếu bằng chứng. Không xem chúng là đạt. Phạm vi kiểm tra có thể gồm luồng thu thập, việc dùng dữ liệu cho một mục đích, chia sẻ với bên nhận và thay đổi lựa chọn ở các điểm giao tiếp liên quan.
+Disclose untested or evidence-lacking cases separately; never count them as passing. Scope may cover collection flows, purpose-bound use, recipient sharing, and preference changes across relevant touchpoints.
 
-**Thời gian áp dụng thay đổi** là khoảng từ lúc hệ thống xác nhận nhận thay đổi đến lúc thay đổi có hiệu lực tại đích kiểm tra đã xác định. Nên báo phân vị, tỷ lệ vượt cam kết và số trường hợp chưa hoàn tất tại thời điểm chốt số. Chỉ tính trung bình các trường hợp đã xong sẽ che khuất những thay đổi bị treo.
+**Propagation latency** is the time from when the system confirms receipt of a change until it takes effect at defined test targets. Report quantiles, SLA breach rates, and incomplete cases at cutoff. Averaging only completed changes masks stalled updates.
 
-Ví dụ, đội sản phẩm có thể đặt mục tiêu nội bộ rằng việc tắt cá nhân hóa có hiệu lực tại dịch vụ gợi ý trong một khoảng thời gian cụ thể. Mục tiêu đó phải dựa trên thiết kế và nghĩa vụ áp dụng; không được trình bày một con số tùy ý thành thời hạn pháp lý chung.
+For example, a product team might set an internal target that turning off personalization takes effect in the recommendation service within a defined interval. That target must align with design and applicable obligations; never present an arbitrary number as a universal legal deadline.
 
-### 4.4. Chỉ số kết quả quyết định
+### 4.4. Decision Outcome Metrics
 
-Tỷ lệ bật, tắt, từ chối toàn bộ, chọn từng mục đích và thay đổi lựa chọn vẫn hữu ích để hiểu phân bố quyết định. Tuy nhiên, chúng là **kết quả cần giải thích**, không phải thước đo thành công độc lập.
+Opt-in, opt-out, reject-all, granular selection, and preference-change rates remain helpful to understand choice distributions. Still, they are **outcomes needing explanation**, not standalone success metrics.
 
-Các tình huống sau đều cần nhiều nguồn bằng chứng:
+Each scenario below requires multiple evidence sources:
 
-- Tỷ lệ từ chối tăng: có thể người dùng hiểu rõ hơn, có thể họ lo ngại một tính năng mới.
-- Tỷ lệ đổi ý tăng: có thể đường dẫn cài đặt dễ tìm hơn, có thể thông báo ban đầu gây hiểu nhầm.
-- Số yêu cầu hỗ trợ giảm: có thể trải nghiệm tốt hơn, có thể kênh hỗ trợ trở nên khó tiếp cận.
-- Thời gian đọc tăng: có thể người dùng cân nhắc kỹ hơn, có thể nội dung quá khó hiểu.
+- Opt-out rate rises: users may understand better, or worry about a new feature.
+- Change-of-mind rate rises: settings path may be easier to find, or the initial notice misled users.
+- Support ticket volume drops: UX may be better, or the support channel became harder to reach.
+- Reading time increases: users may weigh choices carefully, or copy is hard to read.
 
-Không chọn một diễn giải thuận lợi chỉ vì nó phù hợp với mục tiêu kinh doanh.
+Never pick a flattering interpretation merely because it fits business goals.
 
-## 5. Đo lường mà không tạo thêm gánh nặng quyền riêng tư
+## 5. Measuring Without Adding Privacy Burden
 
-Chương trình đo lựa chọn cũng xử lý dữ liệu. Nó cần tuân thủ các nguyên tắc về mục đích, tối thiểu hóa, minh bạch, kiểm soát truy cập và lưu giữ phù hợp.
+A choice measurement program also processes data. It must follow purpose limitation, minimization, transparency, access controls, and appropriate retention.
 
-### 5.1. Tách ba loại dữ liệu
+### 5.1. Separate Three Data Types
 
-1. **Trạng thái lựa chọn có hiệu lực:** dữ liệu nghiệp vụ để hệ thống biết phải xử lý thế nào.
-2. **Bằng chứng cần thiết cho việc quản lý lựa chọn:** chẳng hạn phiên bản nội dung và thời điểm ghi nhận, theo nhu cầu đã xác định.
-3. **Telemetry nghiên cứu và cải tiến:** dữ liệu dùng để đánh giá giao diện và quy trình.
+1. **Active choice state:** operational data telling the system how to process.
+2. **Choice management evidence:** e.g., copy version and capture timestamp, per defined need.
+3. **Research and improvement telemetry:** data used to evaluate UI and workflows.
 
-Ba loại có thể có mục đích, quyền truy cập và thời hạn lưu khác nhau. Không mặc định giữ toàn bộ lịch sử nhấp chuột lâu bằng bằng chứng quản lý lựa chọn. Cũng không xóa trạng thái cần thiết khiến hệ thống quên rằng một người đã từ chối rồi tiếp tục hỏi lại họ.
+These three can carry distinct purposes, access rights, and retention periods. Do not keep full clickstreams as long as choice-management evidence by default. Nor delete necessary refusal states, causing the system to forget a user declined and prompt them again.
 
-Việc đo lường phải có cơ sở xử lý thích hợp và được mô tả minh bạch theo bối cảnh. Không gắn một cơ chế theo dõi tùy chọn vào thao tác từ chối chính cơ chế đó.
+Measurement must have an appropriate processing basis and transparent context-appropriate explanation. Never attach an optional tracking mechanism to the action of declining that very mechanism.
 
-### 5.2. Chỉ ghi sự kiện cần thiết
+### 5.2. Log Only Necessary Events
 
-Một lược đồ tối giản cho báo cáo tổng hợp có thể gồm:
+A minimal aggregate reporting schema might contain:
 
 ```text
 choice_flow_event
-  flow_version          # Phiên bản luồng lựa chọn
-  purpose_code          # Mục đích cụ thể đang được chọn
+  flow_version          # Choice flow version
+  purpose_code          # Specific purpose being chosen
   event_kind            # shown, submitted, save_failed, effect_checked
-  outcome_code          # enabled, disabled, granular, undecided nếu phù hợp
-  ui_language           # Chỉ thu thập nếu cần đánh giá khả năng hiểu theo ngôn ngữ
-  device_class          # Nhóm thiết bị đủ rộng, nếu cần kiểm tra khả năng thao tác
-  event_time_bucket     # Khoảng thời gian có độ chi tiết vừa đủ
+  outcome_code          # enabled, disabled, granular, undecided where appropriate
+  ui_language           # Collect only if evaluating language comprehension
+  device_class          # Broad device class if testing interaction capability
+  event_time_bucket     # Time bucket with just enough granularity
 ```
 
-Đây là minh họa, không phải danh sách bắt buộc phải thu thập. Từng trường phải trả lời được: “Không có trường này, câu hỏi đo lường nào không trả lời được?”
+This is illustrative, not a mandatory collection list. Each field must answer: "Without this field, which measurement question becomes unanswerable?"
 
-Nếu cần liên kết các bước trong một luồng để tính tỷ lệ bỏ dở, có thể dùng mã luồng có thời hạn ngắn và phạm vi hạn chế. Mã đó vẫn có thể liên kết hành vi; không được gọi là dữ liệu vô danh chỉ vì không chứa tên hoặc email. Cần xem xét rủi ro liên kết và kiểm soát tương ứng.
+If linking steps in a flow to measure drop-off, use a short-lived, narrowly scoped flow ID. That ID can still link behavior; never call it anonymous solely for omitting names or emails. Assess linkability risk and apply matching controls.
 
-Không cần đưa nội dung bài làm, câu trả lời học tập, email hoặc hồ sơ đầy đủ vào bảng đo chất lượng lựa chọn. Không ghi toàn bộ nội dung màn hình hay phím gõ chỉ để biết nút từ chối có dễ tìm không. Khi nghiên cứu thực sự cần ghi hình, phải đánh giá riêng mức cần thiết, thông báo, cách bảo vệ và thời hạn lưu.
+Never put assignment contents, quiz answers, emails, or full profiles into choice-quality tables. Never record full screens or keystrokes just to learn whether the decline button is discoverable. Where research genuinely needs recordings, separately assess necessity, notice, safeguards, and retention.
 
-### 5.3. Hạn chế suy luận và chia nhỏ quá mức
+### 5.3. Limit Inference and Over-Segmentation
 
-Phân tích theo thiết bị, ngôn ngữ hoặc công nghệ hỗ trợ có thể giúp phát hiện rào cản. Nhưng kết hợp nhiều chiều có thể tạo nhóm rất nhỏ, làm tăng nguy cơ nhận diện và tạo kết luận thiếu ổn định.
+Slicing by device, language, or assistive technology can uncover barriers. Yet intersecting many dimensions creates tiny cells, raising identification risk and producing unstable conclusions.
 
-Chỉ chọn các phân nhóm gắn với giả thuyết rõ ràng. Hạn chế quyền truy cập dữ liệu chi tiết, áp dụng quy tắc công bố nhóm nhỏ phù hợp và không cố suy ra các đặc điểm nhạy cảm từ hành vi chỉ để hoàn thiện dashboard.
+Select only segments tied to clear hypotheses. Restrict granular data access, enforce small-group disclosure thresholds, and avoid inferring sensitive traits from behavior merely to fill out dashboards.
 
-## 6. Kết hợp nghiên cứu định tính với dữ liệu vận hành
+## 6. Combining Qualitative Research with Operational Data
 
-Không có một nguồn dữ liệu nào quan sát được toàn bộ chất lượng lựa chọn.
+No single data source observes every facet of choice quality.
 
-| Phương pháp | Trả lời tốt câu hỏi nào? | Điểm mù chính |
-|---|---|---|
-| Kiểm thử khả dụng theo tác vụ | Người dùng có tìm và thực hiện được lựa chọn không? | Bối cảnh nghiên cứu có thể khác hành vi sử dụng thật |
-| Phỏng vấn hoặc diễn đạt lại | Người dùng hiểu mục đích và hệ quả ra sao? | Câu hỏi có thể dẫn dắt hoặc khiến họ đọc kỹ hơn bình thường |
-| Khảo sát ngắn sau quyết định | Họ cảm nhận mức rõ ràng và sức ép thế nào? | Tự khai báo, người phản hồi có thể khác người không phản hồi |
-| Telemetry tối thiểu | Lỗi và hành vi xuất hiện với tần suất nào? | Không trực tiếp quan sát hiểu biết và động cơ |
-| Kiểm tra thực thi | Hệ thống có làm theo trạng thái lựa chọn không? | Chỉ phản ánh những luồng, đích và tình huống đã kiểm tra |
-| Phản hồi hỗ trợ | Những sự cố có tác động thực tế nào đã được báo? | Nhiều người gặp vấn đề nhưng không báo |
+| Method | Best Questions Answered | Main Blind Spot |
+| --- | --- | --- |
+| Task-based usability testing | Can users locate and execute choices? | Study setting may differ from natural usage |
+| Interviews or paraphrasing | How do users understand purposes and consequences? | Questions may lead or prompt atypically careful reading |
+| Brief post-decision surveys | How do they perceive clarity and pressure? | Self-reported; respondents may differ from non-respondents |
+| Minimal telemetry | How often do errors and behaviors occur? | Cannot directly observe comprehension or intent |
+| Enforcement testing | Does the system follow stored choice states? | Reflects only tested flows, targets, and scenarios |
+| Support feedback | What real-impact issues were reported? | Many affected users never report issues |
 
-Một quy trình nghiên cứu nhỏ có thể như sau:
+A lightweight study protocol might look like:
 
-1. Chọn vài tác vụ thực tế: từ chối chia sẻ với đối tác, bật riêng gợi ý học tập, rồi tắt lại tính năng.
-2. Tuyển người phản ánh các nhóm sử dụng có liên quan, gồm người mới và người ít quen công nghệ nếu thuộc đối tượng của sản phẩm.
-3. Dùng lời dẫn trung tính: “Hãy cấu hình theo điều bạn thấy phù hợp” thay cho “Hãy bật tính năng này”.
-4. Ghi nhận kết quả và mức trợ giúp. Khi phải gợi ý để người tham gia hoàn thành, đánh dấu là cần trợ giúp.
-5. Hỏi lại bằng tình huống cụ thể và tránh đưa đáp án ngay trong câu hỏi.
-6. Tổng hợp nguyên nhân nhầm lẫn, đối chiếu với dữ liệu lỗi và kiểm tra thực thi.
+1. Pick realistic tasks: decline partner sharing, enable learning recommendations separately, then toggle the feature off again.
+2. Recruit participants reflecting relevant user groups, including newcomers and less tech-fluent users where part of the audience.
+3. Use neutral prompts: "Configure this according to what feels right for you" rather than "Turn this feature on."
+4. Record outcomes and assistance needed. When hints are required to finish, mark as assisted.
+5. Probe with concrete scenarios without embedding answers in the question.
+6. Synthesize confusion causes; triangulate against error logs and enforcement tests.
 
-Một tác vụ kiểm tra khả năng từ chối có thể yêu cầu rõ “Hãy từ chối chia sẻ”. Kết quả tác vụ đó đo khả năng thao tác, không đo sở thích tự nhiên của người dùng. Hai loại nghiên cứu cần có nhãn và cách diễn giải riêng.
+A refusal-capability test may explicitly instruct "Please decline sharing." That task measures usability, not natural user preference. Label and interpret the two study types separately.
 
-Cần bảo vệ người tham gia nghiên cứu: chỉ lấy dữ liệu cần thiết, cho phép dừng tham gia, kiểm soát quyền truy cập bản ghi và tránh để việc thử nghiệm làm thay đổi ngoài ý muốn trạng thái dữ liệu thật. Khi có thể, dùng tài khoản hoặc môi trường kiểm thử được chuẩn bị cho tác vụ.
+Protect research participants: collect only needed data, allow withdrawal, restrict recording access, and prevent tests from unintentionally altering real data states. Use dedicated test accounts or environments wherever feasible.
 
-## 7. Ví dụ: cải tiến lựa chọn chia sẻ trên nền tảng học tập
+## 7. Example: Improving a Sharing Choice on a Learning Platform
 
-### 7.1. Vấn đề và giả thuyết
+### 7.1. Problem and Hypothesis
 
-Phiên bản A đặt một nút “Đồng ý và tiếp tục” lớn trên màn hình. Phương án không chia sẻ nằm sau liên kết “Tùy chỉnh”. Người học vẫn có thể tiếp tục khóa học nếu không chia sẻ, nhưng thông báo không nói rõ điều này.
+Version A displays a large "Agree and Continue" button. The non-sharing option sits behind a "Customize" link. Learners can still take courses without sharing, yet the notice never makes that clear.
 
-Đội sản phẩm nhận thấy tỷ lệ đồng ý là 86%. Họ không kết luận chất lượng tốt từ con số đó mà đặt giả thuyết:
+The product team observes an 86% acceptance rate. Instead of concluding high quality from that number, they hypothesize:
 
-> Một phần người học đồng ý vì nghĩ rằng đây là điều kiện để tiếp tục học, và vì chưa nhận ra phương án từ chối.
+> Some learners agree believing it is required to continue studying, and miss the refusal option.
 
-Phiên bản B tách mục đích gợi ý học tập và chia sẻ thông tin với đối tác, dùng lời giải thích ngắn, nêu rõ hệ quả đối với khóa học và cho các phương án chính mức độ dễ tìm tương xứng.
+Version B separates learning recommendations from partner contact sharing, uses concise explanations, clarifies course impact, and gives primary options commensurate discoverability.
 
-### 7.2. Kết quả minh họa
+### 7.2. Illustrative Results
 
-Bảng dưới là số liệu giả định từ hai đợt kiểm thử khả dụng, mỗi đợt 24 người. Mẫu này dùng để phát hiện vấn đề và xem hướng cải thiện, chưa đủ để tự khẳng định hiệu quả trên toàn bộ người dùng.
+The table below shows synthetic data from two usability rounds of 24 participants each. This sample identifies issues and directional improvements rather than proving population-wide effect by itself.
 
-| Quan sát | Phiên bản A | Phiên bản B |
-|---|---:|---:|
-| Hiểu đúng rằng từ chối chia sẻ vẫn tiếp tục học | 11/24 | 21/24 |
-| Tìm và hoàn thành tác vụ từ chối mà không cần trợ giúp | 10/24 | 22/24 |
-| Trạng thái lưu khớp ý định trong tác vụ tự chọn | 16/24 | 22/24 |
-| Báo cảm giác phải đồng ý mới đi tiếp | 13/24 | 3/24 |
+| Observation | Version A | Version B |
+| --- | ---: | ---: |
+| Understood declining sharing still allows continuing course | 11/24 | 21/24 |
+| Located and completed decline task unassisted | 10/24 | 22/24 |
+| Saved state matched intent in free-choice task | 16/24 | 22/24 |
+| Reported feeling pressured to agree to proceed | 13/24 | 3/24 |
 
-Tỷ lệ đồng ý trong vận hành sau đó giảm. Điều đó không tự chứng minh B tốt hơn hoặc kém hơn. Bằng chứng về chất lượng nằm ở việc hiểu đúng, thực hiện được phương án mong muốn và giảm nhầm lẫn; cần tiếp tục đối chiếu với dữ liệu vận hành và độ đa dạng của người sử dụng.
+Production opt-in rates later declined. That neither proves B better nor worse on its own. Quality evidence lies in accurate comprehension, executing intended choices, and lower confusion—paired with ongoing monitoring across operational data and user diversity.
 
-### 7.3. Phát hiện ở lớp thực thi
+### 7.3. Enforcement Layer Finding
 
-Kiểm tra tích hợp cho thấy một tác vụ xuất dữ liệu đã xếp hàng vẫn chạy sau khi người dùng tắt chia sẻ. Đội phải xác định tác động theo chính sách và nghĩa vụ áp dụng, sửa cách kiểm tra trạng thái tại điểm thực thi, xử lý phạm vi dữ liệu bị ảnh hưởng và kiểm tra lại các tác vụ đã xếp hàng.
+Integration tests revealed a queued export job still ran after users disabled sharing. The team must assess impact under policy and applicable duties, fix state checks at execution time, handle affected data scope, and inspect already-queued jobs.
 
-Không nên tuyên bố luồng đạt chất lượng chỉ vì các chỉ số giao diện tăng. Lỗi không thực thi lựa chọn cần được xử lý như một phát hiện riêng có mức ưu tiên tương xứng với tác động.
+Never declare a flow high quality just because UI metrics improved. Failure to enforce choices must be handled as a separate finding prioritized by impact.
 
-## 8. Đánh giá thay đổi và thí nghiệm một cách có trách nhiệm
+## 8. Evaluating Changes and Experiments Responsibly
 
-### 8.1. Định nghĩa thành công trước khi xem số liệu
+### 8.1. Define Success Before Viewing Metrics
 
-Ví dụ một giả thuyết có thể kiểm chứng:
+Example testable hypothesis:
 
-> Khi tách hai mục đích và diễn đạt rõ hệ quả từ chối, nhiều người sẽ hiểu đúng hơn và lưu được trạng thái phù hợp với ý định, trong khi tỷ lệ lỗi lưu và lỗi thực thi không tăng.
+> Separating the two purposes and clarifying refusal effects will help more users understand accurately and save states matching intent, without increasing save errors or enforcement failures.
 
-Chọn một số ít chỉ số chính, chỉ số hỗ trợ và điều kiện phải dừng. Không lấy “tăng tỷ lệ đồng ý” làm mục tiêu duy nhất. Những điều kiện như không thực thi lựa chọn, làm mất khả năng từ chối hoặc gây hiểu sai nghiêm trọng phải được điều tra và khắc phục, kể cả khi một chỉ số kinh doanh cải thiện.
+Pick a small set of primary metrics, guardrail metrics, and stop conditions. Never make "increase acceptance rate" the sole objective. Conditions like failed choice enforcement, broken refusal paths, or severe misunderstanding must trigger investigation and fixes even if a business metric rises.
 
-### 8.2. Chỉ so sánh những phương án chấp nhận được
+### 8.2. Compare Only Acceptable Designs
 
-Thử nghiệm không phải lý do để cố ý triển khai một giao diện gây hiểu nhầm, che giấu lựa chọn hoặc làm suy yếu quyền của một nhóm người dùng. Nếu thiết kế hiện tại đã được xác định có vấn đề nghiêm trọng, cần khắc phục; không duy trì nó chỉ để có nhóm đối chứng.
+Experimentation is not an excuse to knowingly ship misleading UIs, bury choices, or weaken rights for a user segment. Once a current design is identified as seriously flawed, fix it—never keep it live merely as a control group.
 
-Có thể so sánh những cách diễn đạt rõ ràng, bố cục có khả năng tiếp cận hoặc vị trí giải thích khác nhau sau khi đã đáp ứng các yêu cầu nền tảng. Khi thay đổi tác động lớn đến dữ liệu hoặc quyền riêng tư, cần đưa kết quả nghiên cứu và đánh giá rủi ro vào quy trình xem xét thiết kế, kể cả đánh giá tác động quyền riêng tư khi thích hợp.
+Compare clear phrasing variations, accessible layouts, or explanation placements after meeting baseline requirements. When changes significantly impact data or privacy, feed research findings and risk reviews into design reviews, including privacy impact assessments where appropriate.
 
-### 8.3. Bảo vệ khả năng diễn giải
+### 8.3. Protecting Interpretability
 
-Cần lưu ý các yếu tố sau:
+Watch for:
 
-- **Đúng đơn vị so sánh:** nếu phân nhóm theo người dùng nhưng tính từng lần hiển thị là các quan sát độc lập, kết quả có thể quá tự tin.
-- **Ảnh hưởng lặp lại:** một người đã đọc phiên bản trước có thể hiểu phiên bản mới nhanh hơn; điều đó khác với trải nghiệm người mới.
-- **Khác biệt bối cảnh:** học viên trên điện thoại, người dùng công nghệ hỗ trợ và quản trị viên có các tác vụ khác nhau.
-- **Sai lệch phản hồi:** người chấp nhận trả lời khảo sát có thể quan tâm quyền riêng tư hơn nhóm còn lại.
-- **Thiếu dữ liệu:** không quan sát được vì một cơ chế phân tích bị tắt không đồng nghĩa người dùng không hoàn thành.
-- **Nhiều chỉ số:** xem rất nhiều chỉ số rồi chỉ chọn chỉ số tăng có thể tạo kết luận sai.
-- **Thay đổi đồng thời:** nếu cùng lúc thay nội dung, bố cục và cơ chế lưu, khó quy kết hiệu quả cho một yếu tố cụ thể.
+- **Right comparison unit:** randomizing by user while analyzing impressions as independent observations overstates confidence.
+- **Repeat-exposure effects:** someone who read an earlier version understands a new one faster than a first-time user.
+- **Context differences:** mobile learners, assistive-tech users, and admins perform different tasks.
+- **Response bias:** survey respondents may care more about privacy than non-respondents.
+- **Missing data:** unrecorded events due to disabled analytics do not mean users failed to finish.
+- **Multiple testing:** checking many metrics and highlighting only rising ones invites false conclusions.
+- **Bundled changes:** altering copy, layout, and persistence simultaneously obscures which factor drove results.
 
-Báo cả số lượng quan sát, mức thiếu dữ liệu và độ bất định phù hợp. Khi sử dụng thử nghiệm định lượng để kết luận tác động, cần thiết kế và phân tích thống kê tương xứng; không khẳng định quan hệ nhân quả từ hai con số trước và sau đơn thuần.
+Report observation counts, missingness, and appropriate uncertainty. When running quantitative experiments to infer impact, apply commensurate statistical design and analysis; never assert causality from raw before-and-after numbers alone.
 
-## 9. Biến bằng chứng thành chu kỳ cải tiến
+## 9. Turning Evidence into an Improvement Cycle
 
-Đo lường có ích khi dẫn đến một thay đổi cụ thể và kiểm tra lại kết quả. Mỗi phát hiện nên có một bản ghi ngắn:
+Measurement helps when it drives specific changes and re-verification. Keep a brief record per finding:
 
-| Nội dung | Ví dụ |
-|---|---|
-| Vấn đề quan sát được | Người học nghĩ chia sẻ với đối tác là điều kiện để tiếp tục học |
-| Bằng chứng | 13/24 người trong nghiên cứu nêu hiểu nhầm; trích ý kiến đã loại thông tin nhận diện |
-| Phạm vi | Luồng tiếng Việt trên điện thoại, người học mới |
-| Tác động | Lựa chọn có thể khác mong muốn; cần đánh giá hoạt động xử lý liên quan |
-| Thay đổi | Tách mục đích, làm rõ hệ quả và hiển thị phương án từ chối dễ tìm |
-| Người phụ trách | Chủ sản phẩm phối hợp thiết kế, kỹ thuật và phụ trách quyền riêng tư |
-| Cách xác minh | Lặp lại tác vụ hiểu biết, kiểm tra trạng thái lưu và kiểm tra thực thi |
-| Điều chưa biết | Chưa có bằng chứng đủ về người sử dụng trình đọc màn hình |
+| Element | Example |
+| --- | --- |
+| Observed issue | Learners thought partner sharing was mandatory to continue studying |
+| Evidence | 13/24 study participants expressed misconception; de-identified quote excerpts |
+| Scope | Vietnamese mobile onboarding flow, new learners |
+| Impact | Choices may diverge from intent; evaluate related processing activities |
+| Change | Separate purposes, clarify consequences, surface decline option clearly |
+| Owner | Product owner coordinating with design, engineering, and privacy leads |
+| Verification method | Repeat comprehension tasks, check saved state, test enforcement |
+| Unknowns | Insufficient evidence on screen-reader users |
 
-Nên tổ chức trách nhiệm theo kết quả cần đạt:
+Organize accountability around desired outcomes:
 
-- Nhóm nghiên cứu và thiết kế kiểm tra cách người dùng hiểu và thao tác.
-- Nhóm kỹ thuật kiểm tra lưu trạng thái, đồng bộ và thực thi tại các hệ thống liên quan.
-- Nhóm phụ trách quyền riêng tư xem xét mục đích, rủi ro, thông báo và quan hệ với các quyền, nghĩa vụ áp dụng.
-- Chủ sản phẩm quyết định ưu tiên và nguồn lực, đồng thời tránh đặt chỉ tiêu thưởng phạt chỉ dựa vào tỷ lệ đồng ý.
+- Research and design test comprehension and usability.
+- Engineering verifies state persistence, sync, and enforcement across related systems.
+- Privacy leads review purposes, risks, notices, and alignment with applicable rights and duties.
+- Product owners set priorities and resources, avoiding incentive targets tied purely to opt-in rates.
 
-Cần đo lại sau các thay đổi quan trọng: thêm mục đích, thêm bên nhận, đổi luồng cài đặt, đổi cách lưu lựa chọn hoặc xuất hiện sự cố. Tần suất xem xét định kỳ còn lại phụ thuộc mức rủi ro và tốc độ thay đổi của sản phẩm; không có một lịch duy nhất phù hợp mọi hệ thống.
+Re-measure after major changes: adding purposes, adding recipients, altering settings flows, changing preference storage, or post-incident. Routine review frequency depends on risk level and product velocity; no single schedule fits all systems.
 
-## 10. Các sai lầm thường gặp
+## 10. Common Pitfalls
 
-### Chỉ đo tỷ lệ đồng ý
+### Measuring Only Opt-In Rate
 
-**Vấn đề:** khuyến khích che giấu phương án từ chối và coi sở thích của người dùng là trở ngại.
+**Issue:** incentivizes hiding refusal options and treating user preferences as obstacles.
 
-**Cải tiến:** báo phân bố quyết định cùng bằng chứng về hiểu biết, tự nguyện và thực thi.
+**Improvement:** report decision distributions alongside comprehension, voluntariness, and enforcement evidence.
 
-### Dùng thời gian đọc để kết luận đã hiểu
+### Using Reading Time as Proof of Comprehension
 
-**Vấn đề:** màn hình có thể mở trong khi người dùng làm việc khác; thời gian dài cũng có thể do nội dung khó đọc.
+**Issue:** screens may sit open while users multitask; long times may also reflect unreadable copy.
 
-**Cải tiến:** dùng thời gian như chỉ báo hỗ trợ và kiểm tra hiểu bằng câu hỏi tình huống.
+**Improvement:** treat time as a supporting signal and test comprehension via scenario questions.
 
-### Xem mọi lần đổi ý là thất bại
+### Treating Every Choice Change as Failure
 
-**Vấn đề:** mục tiêu này có thể khiến đội sản phẩm làm đường dẫn thay đổi khó tìm hơn.
+**Issue:** pushes product teams to bury preference-change paths.
 
-**Cải tiến:** nghiên cứu lý do đổi ý và khả năng thực hiện tác vụ. Phân biệt nhầm lẫn ban đầu với thay đổi sở thích hợp lý.
+**Improvement:** study why users change choices and whether tasks work smoothly. Separate initial confusion from reasonable preference shifts.
 
-### Bỏ những người không hoàn thành khỏi mẫu số
+### Dropping Dropouts from Denominators
 
-**Vấn đề:** tạo tỷ lệ hoàn thành hoặc hiểu đúng cao giả tạo.
+**Issue:** artificially inflates completion or comprehension rates.
 
-**Cải tiến:** công bố người thất bại, bỏ dở, cần trợ giúp và thiếu dữ liệu theo định nghĩa thống nhất.
+**Improvement:** disclose failures, dropouts, assisted completions, and missing data under consistent definitions.
 
-### Coi giao diện lưu thành công là hệ thống đã tuân thủ
+### Treating Saved UI State as System Compliance
 
-**Vấn đề:** không phát hiện tác vụ nền, hệ thống hạ nguồn hoặc bên nhận chưa cập nhật.
+**Issue:** misses background jobs, downstream systems, or un-updated recipients.
 
-**Cải tiến:** kiểm tra từ quyết định đến đích thực thi và theo dõi các trường hợp chưa hoàn tất.
+**Improvement:** test end-to-end from decision to execution targets and track incomplete cases.
 
-### Thu thập quá nhiều dữ liệu để đo quyền riêng tư
+### Collecting Too Much Data to Measure Privacy
 
-**Vấn đề:** chương trình cải tiến tự tạo thêm khả năng theo dõi và liên kết hành vi.
+**Issue:** the improvement program creates new tracking and behavioral linkage capability.
 
-**Cải tiến:** bắt đầu từ câu hỏi cần trả lời, tối thiểu hóa trường dữ liệu, giới hạn liên kết và đặt thời hạn lưu theo mục đích.
+**Improvement:** start from questions needing answers, minimize fields, limit linkage, and set purpose-bound retention.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercise
 
-Giả sử một nền tảng học tập muốn thêm tùy chọn dùng lịch sử luyện tập để gợi ý kế hoạch học. Người học có thể tắt tùy chọn này trong phần cài đặt và tiếp tục dùng các chức năng học tập chính.
+Suppose a learning platform wants to add an option using practice history to recommend study plans. Learners can disable this option in settings while continuing core learning features.
 
-Hãy xây dựng một kế hoạch đo lường ngắn với các nội dung sau:
+Draft a brief measurement plan covering:
 
-1. Mô tả một đơn vị lựa chọn: mục đích, dữ liệu, phương án và hệ quả.
-2. Viết hai câu hỏi kiểm tra hiểu biết, tránh câu hỏi chỉ cần trả lời “có”.
-3. Chọn một tác vụ kiểm tra khả năng tìm và thay đổi lựa chọn.
-4. Định nghĩa ba chỉ số chính, ghi rõ tử số, mẫu số hoặc cách ghi nhận, phạm vi và nguồn dữ liệu.
-5. Xác định cách kiểm tra dịch vụ gợi ý thực sự dừng dùng lịch sử sau khi lựa chọn tắt có hiệu lực.
-6. Liệt kê những trường telemetry cần thu thập và giải thích vì sao cần từng trường.
-7. Nêu một kết quả có thể bị hiểu nhầm và bằng chứng bổ sung để giải thích nó.
+1. Describe one choice unit: purpose, data, options, and consequences.
+2. Write two comprehension questions avoiding simple yes/no answers.
+3. Select one usability task testing ability to find and change the choice.
+4. Define three core metrics specifying numerator, denominator or recording method, scope, and data source.
+5. Specify how to verify the recommendation service truly stops using history once disabled.
+6. List needed telemetry fields and justify why each is required.
+7. Identify one potentially misleading result and complementary evidence to explain it.
 
-Một phương án tốt không cần nhiều chỉ số. Nó cần trả lời rõ: người học có hiểu điều đang chọn, có thực hiện được điều họ muốn và hệ thống có làm đúng theo lựa chọn đó hay không. Các kết quả đo chỉ có giá trị khi phạm vi, giới hạn và hành động cải tiến được trình bày cùng nhau.
+A strong plan needs few metrics. It must clearly answer: do learners understand what they are choosing, can they execute what they intend, and does the system obey that choice? Measurements carry value only when scope, limits, and improvement actions appear together.

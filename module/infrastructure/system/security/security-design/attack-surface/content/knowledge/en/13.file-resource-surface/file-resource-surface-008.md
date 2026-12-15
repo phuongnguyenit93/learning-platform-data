@@ -1,373 +1,373 @@
 # Public object storage
 
-Public object storage (kho lưu trữ đối tượng công khai) là dịch vụ lưu trữ file và dữ liệu dưới dạng object, trong đó một phần hoặc toàn bộ object có thể được truy cập từ Internet mà không cần danh tính nội bộ. Các nền tảng cloud thường tổ chức dữ liệu theo bucket hoặc container; mỗi object có nội dung, key, metadata và các thuộc tính truy cập. Ví dụ phổ biến gồm object storage dùng cho ảnh, tài liệu tải xuống, bản build frontend, log xuất bản, bản sao lưu hoặc nội dung website tĩnh.
+Public object storage is a service for storing files and data as objects where part or all of the objects can be accessed from the Internet without internal identity. Cloud platforms typically organize data into buckets or containers; each object has content, a key, metadata, and access attributes. Common examples include object storage used for images, downloadable documents, frontend build artifacts, published logs, backups, or static website content.
 
-Trong file và resource attack surface, public object storage là một điểm phơi lộ dữ liệu đáng chú ý vì chỉ một thay đổi policy, ACL, cấu hình website hoặc quyền CDN cũng có thể khiến dữ liệu nội bộ trở thành tài nguyên công khai. Tác động không chỉ là đọc file. Nếu cho phép ghi hoặc xóa công khai, attacker có thể thay nội dung, lưu file độc hại, phá hoại dữ liệu hoặc sử dụng dung lượng của tổ chức.
+Within the file and resource attack surface, public object storage is a prominent exposure point because a single policy change, ACL, website configuration, or CDN permission can turn internal data into public resources. The impact is not limited to reading files. If public writes or deletes are allowed, attackers can alter content, host malicious files, destroy data, or consume organizational storage capacity.
 
-Không phải mọi object storage đều cần private. Một số tài nguyên được thiết kế để công khai như ảnh sản phẩm, tài liệu hướng dẫn hoặc asset của website. Điều quan trọng là xác định rõ object nào được công khai, vì mục đích nào, ai phê duyệt, đường truy cập nào được dùng và cách thu hồi khi không còn cần thiết.
+Not all object storage needs to be private. Certain resources are intended to be public, such as product images, user guides, or website assets. What matters is identifying clearly which objects are public, for what purpose, who approved them, which access paths are used, and how to revoke access when no longer needed.
 
-## 1. Mô hình object storage và các thành phần
+## 1. Object storage model and components
 
-Object storage lưu dữ liệu theo object thay vì cung cấp filesystem truyền thống. Một object thường gồm nội dung, key định danh, metadata và các thuộc tính liên quan tới phiên bản hoặc quyền truy cập.
+Object storage stores data as objects rather than providing a traditional filesystem. An object typically includes content, an identifying key, metadata, and attributes related to versioning or access permissions.
 
-Các thành phần thường gặp:
+Common components:
 
-| Thành phần | Vai trò | Câu hỏi bảo mật |
+| Component | Role | Security Question |
 |---|---|---|
-| Account hoặc project | Ranh giới quản trị cloud | Ai có quyền quản lý tài nguyên và billing? |
-| Bucket hoặc container | Vùng chứa object | Có được cấu hình public access không? |
-| Object hoặc blob | Đơn vị dữ liệu được lưu | Nội dung có nhạy cảm hoặc có owner không? |
-| Object key | Tên định danh trong bucket | Có để lộ thông tin cá nhân, ID nội bộ hoặc cấu trúc hệ thống không? |
-| Bucket/container policy | Quy tắc truy cập ở cấp vùng chứa | Principal nào được đọc, ghi, liệt kê hoặc xóa? |
-| ACL | Quyền gắn với bucket hoặc object tùy nền tảng | Có quyền cũ hoặc quyền riêng lẻ vượt policy không? |
-| Identity và role | Danh tính ứng dụng hoặc người vận hành | Quyền có đúng phạm vi và thời hạn không? |
-| Access point hoặc endpoint | Đường truy cập object | Endpoint nào public, private hoặc chỉ nội bộ? |
-| CDN hoặc website hosting | Phân phối nội dung tới người dùng | Origin có bị truy cập vòng qua CDN không? |
-| Encryption key | Khóa bảo vệ dữ liệu lưu trữ | Ai có thể dùng, xoay vòng hoặc thu hồi khóa? |
-| Audit và access log | Ghi nhận hoạt động | Có thể xác định ai đã truy cập hoặc thay đổi policy không? |
+| Account or project | Cloud administrative boundary | Who can manage resources and billing? |
+| Bucket or container | Object container | Is public access configured? |
+| Object or blob | Stored unit of data | Is content sensitive or owned by someone? |
+| Object key | Identifying name within the bucket | Does it expose personal data, internal IDs, or system structure? |
+| Bucket/container policy | Container-level access rules | Which principals can read, write, list, or delete? |
+| ACL | Permissions attached to buckets or objects depending on platform | Are there legacy or individual permissions overriding policy? |
+| Identity and role | Application or operator identity | Are permissions properly scoped and time-bounded? |
+| Access point or endpoint | Object access path | Which endpoints are public, private, or internal-only? |
+| CDN or website hosting | Delivering content to users | Can the origin be reached directly bypassing the CDN? |
+| Encryption key | Key protecting stored data | Who can use, rotate, or revoke the key? |
+| Audit and access logs | Activity tracking | Can you tell who accessed or changed policies? |
 
-Tên bucket hoặc container không phải ranh giới bảo mật duy nhất. Một object có thể được công khai qua policy cấp bucket, ACL riêng, access point, website endpoint, CDN origin hoặc một ứng dụng proxy. Inventory cần mô tả toàn bộ đường truy cập.
+A bucket or container name is not the sole security boundary. An object can be exposed publicly via bucket policies, individual ACLs, access points, website endpoints, CDN origins, or proxy applications. The inventory must describe all access paths.
 
-## 2. Public access có nghĩa là gì?
+## 2. What does public access mean?
 
-Một object được xem là public khi người dùng không có danh tính được tổ chức cấp vẫn có thể truy cập nó qua một endpoint công khai. Cần phân biệt các mức quyền:
+An object is considered public when users lacking organization-issued identities can still access it through a public endpoint. Distinguish between permission levels:
 
-- **Public read:** người dùng Internet có thể đọc object.
-- **Public list:** người dùng có thể liệt kê object hoặc key trong bucket/container.
-- **Public write hoặc upload:** người dùng có thể tạo hoặc ghi object.
-- **Public overwrite:** người dùng có thể thay thế nội dung object hiện có.
-- **Public delete:** người dùng có thể xóa object.
-- **Public configuration change:** người dùng có thể thay đổi policy, ACL hoặc cấu hình liên quan.
+- **Public read:** Internet users can read objects.
+- **Public list:** users can list objects or keys in a bucket/container.
+- **Public write or upload:** users can create or write objects.
+- **Public overwrite:** users can replace existing object contents.
+- **Public delete:** users can delete objects.
+- **Public configuration change:** users can modify policies, ACLs, or related configurations.
 
-Public read không đồng nghĩa public list. Một object có thể đọc được khi biết URL nhưng bucket không cho phép liệt kê nội dung. Ngược lại, nếu cho phép list, tên object và cấu trúc key có thể tiết lộ thông tin về hệ thống, khách hàng, dự án hoặc dữ liệu chưa được dự định công khai.
+Public read does not equate to public list. An object may be readable when the URL is known while the bucket disallows listing contents. Conversely, if listing is allowed, object names and key structures can disclose information about systems, customers, projects, or unpublished data.
 
-Public write và delete thường có rủi ro cao hơn nhiều so với public read. Cần đánh giá riêng quyền đọc, liệt kê, ghi, ghi đè, xóa và thay đổi cấu hình thay vì dùng một nhãn chung là public.
+Public write and delete generally carry far higher risk than public read. Assess read, list, write, overwrite, delete, and configuration-change permissions individually rather than applying a single generic `public` label.
 
-Một tài nguyên có thể không public ở bucket policy nhưng vẫn được chia sẻ qua signed URL, CDN hoặc ứng dụng trung gian. Vì vậy, đánh giá public exposure cần nhìn từ góc độ đường truy cập cuối cùng, không chỉ đọc một cấu hình riêng lẻ.
+A resource may not be public in bucket policy yet still be shared via signed URLs, CDNs, or intermediary applications. Evaluate public exposure from the end-access-path perspective, not by reading a single isolated config.
 
-## 3. Khi nào public object storage là hợp lệ?
+## 3. When is public object storage legitimate?
 
-Public object storage có thể là lựa chọn phù hợp khi nội dung được thiết kế để phát hành rộng rãi và không chứa dữ liệu nhạy cảm. Ví dụ:
+Public object storage can be an appropriate choice when content is intended for wide distribution and contains no sensitive data. Examples:
 
-- Ảnh, biểu tượng và file tĩnh của website công khai.
-- Tài liệu hướng dẫn hoặc báo cáo đã được phê duyệt phát hành.
-- Tệp cài đặt hoặc artifact được phân phối công khai.
-- Nội dung media công khai được phục vụ qua CDN.
-- Dữ liệu mở đã được kiểm tra và cấp phép công bố.
+- Images, icons, and static files of public websites.
+- User guides or reports approved for publication.
+- Publicly distributed installers or artifacts.
+- Public media content served via CDN.
+- Open data vetted and cleared for release.
 
-Trước khi công khai, cần xác định:
+Before making content public, identify:
 
-- Owner nội dung và người phê duyệt phát hành.
-- Phân loại dữ liệu và quyền sở hữu trí tuệ.
-- Tập object chính xác được công khai.
-- Có metadata, version, tên file hoặc nội dung nhúng nào cần loại bỏ không.
-- Có yêu cầu về thời gian phát hành, cache, gỡ bỏ hoặc retention không.
-- Có cơ chế xác minh rằng chỉ object đã duyệt mới được đưa vào vùng public không.
+- Content owner and release approver.
+- Data classification and intellectual property rights.
+- Exact set of objects made public.
+- Any metadata, versions, filenames, or embedded content requiring removal.
+- Requirements around release duration, caching, takedown, or retention.
+- Mechanisms verifying only approved objects enter the public zone.
 
-Không nên công khai toàn bộ bucket chỉ vì một vài object cần truy cập công khai. Tách bucket hoặc container public khỏi vùng private thường giúp giảm nguy cơ một file nội bộ vô tình thừa hưởng quyền đọc công khai.
+Do not make an entire bucket public just because a few objects need public access. Separating public buckets or containers from private zones helps reduce the risk of an internal file accidentally inheriting public read rights.
 
-## 4. Các nguyên nhân làm lộ object storage
+## 4. Causes of object storage exposure
 
-Public exposure thường xuất hiện do kết hợp giữa quyền truy cập, cấu hình hạ tầng và quy trình phát hành.
+Public exposure typically results from a combination of access rights, infrastructure configuration, and release processes.
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Policy cấp quyền đọc cho mọi principal hoặc anonymous user.
-- ACL của bucket hoặc object còn quyền public từ cấu hình cũ.
-- Tính năng chặn public access bị tắt hoặc không được áp dụng ở cấp account/project.
-- Container anonymous access được bật để phục vụ một ứng dụng.
-- Website hosting công khai cả prefix chứa file không dự định phát hành.
-- CDN origin được cấu hình rộng và cho phép truy cập trực tiếp ngoài CDN.
-- Signed URL có thời hạn quá dài hoặc được chia sẻ ngoài đối tượng dự kiến.
-- Pipeline triển khai đồng bộ nhầm file cấu hình, backup hoặc source map.
-- Vai trò CI/CD có quyền thay đổi policy và bị cấp quá rộng.
-- Dữ liệu nhạy cảm được tải lên bucket public do nhầm môi trường.
-- Quy trình dọn dẹp không thu hồi quyền hoặc URL sau khi chiến dịch kết thúc.
+- Policies granting read access to all principals or anonymous users.
+- Bucket or object ACLs retaining public rights from legacy configs.
+- Public access block features disabled or unapplied at account/project level.
+- Container anonymous access enabled to serve a single application.
+- Website hosting exposing an entire prefix containing unintended files.
+- Broadly configured CDN origins allowing direct access bypassing the CDN.
+- Signed URLs with overly long lifetimes or shared beyond intended recipients.
+- Deployment pipelines accidentally syncing config files, backups, or source maps.
+- Overly broad CI/CD roles holding policy-modification privileges.
+- Sensitive data uploaded to public buckets due to environment mix-ups.
+- Cleanup workflows failing to revoke rights or URLs after campaigns end.
 
-Cần rà soát cả cấu hình hiện tại lẫn lịch sử thay đổi. Một bucket có thể đã public trong thời gian ngắn rồi được khóa lại; việc không còn public hiện tại không chứng minh dữ liệu chưa từng bị truy cập.
+Review both current configurations and change histories. A bucket may have been temporarily public and later locked down; not being public today does not prove data was never accessed.
 
-## 5. Bucket policy, container policy và ACL
+## 5. Bucket policies, container policies, and ACLs
 
-Các nền tảng object storage thường hỗ trợ policy ở nhiều cấp. Policy có thể gắn với bucket/container, identity, access point hoặc object. ACL là cơ chế quyền riêng lẻ tồn tại trên một số nền tảng hoặc cấu hình tương thích cũ.
+Object storage platforms typically support policies at multiple levels. Policies can attach to buckets/containers, identities, access points, or objects. ACLs are legacy or fine-grained permission mechanisms present on certain platforms or compatibility configurations.
 
-Khi rà soát, cần xác định:
+During review, determine:
 
-- Principal nào được phép truy cập.
-- Action nào được cho phép: read, list, write, delete, tag hoặc thay đổi policy.
-- Resource nào chịu ảnh hưởng: toàn bucket, một prefix hay một object.
-- Điều kiện truy cập có giới hạn theo TLS, network, organization, identity hoặc thời gian không.
-- Có policy khác ghi đè, bổ sung hoặc tạo quyền rộng hơn không.
-- ACL có còn hiệu lực và có tương tác với policy hiện đại ra sao.
-- Có quyền cross-account hoặc cross-project ngoài dự kiến không.
+- Which principals are allowed access?
+- Which actions are allowed: read, list, write, delete, tag, or policy modification?
+- Which resources are affected: whole bucket, a prefix, or an object?
+- Are access conditions bounded by TLS, network, organization, identity, or time?
+- Do other policies override, supplement, or broaden permissions?
+- Are ACLs still active and how do they interact with modern policies?
+- Are there unexpected cross-account or cross-project grants?
 
-Nên ưu tiên một mô hình policy thống nhất, dễ audit và ít phụ thuộc ACL riêng lẻ. Nếu nền tảng hỗ trợ chặn public access ở cấp account hoặc project, hãy cân nhắc bật làm lớp bảo vệ mặc định, sau đó chỉ mở public cho các trường hợp đã được phê duyệt qua cơ chế riêng.
+Prefer a unified policy model that is easy to audit and minimizes reliance on individual ACLs. If the platform supports account- or project-level public access blocks, consider enabling them as a baseline guard and opening public access only for approved cases via dedicated mechanisms.
 
-Không nên chỉ tìm chuỗi ký tự public trong policy rồi kết luận. Cần đánh giá ngữ nghĩa policy, principal, action, resource, condition, quyền kế thừa và cách nền tảng giải quyết xung đột allow/deny.
+Do not simply grep for the string `public` in policies and draw conclusions. Evaluate policy semantics, principals, actions, resources, conditions, inherited permissions, and how the platform resolves allow/deny conflicts.
 
-## 6. Nguyên tắc least privilege cho object storage
+## 6. Principle of least privilege for object storage
 
-Quyền truy cập cần giới hạn theo tác vụ và phạm vi dữ liệu. Một ứng dụng chỉ cần tải ảnh lên một prefix không nên có quyền đọc, xóa hoặc thay đổi policy toàn bucket.
+Access rights must be bounded by task and data scope. An application that only uploads images to one prefix should not have read, delete, or bucket-policy-modification rights across the entire bucket.
 
-Các nguyên tắc:
+Principles:
 
-- Tách quyền đọc, ghi, xóa, liệt kê và quản trị.
-- Giới hạn resource theo bucket và prefix cần thiết.
-- Dùng role hoặc workload identity thay vì credential tĩnh khi nền tảng hỗ trợ.
-- Tách quyền của ứng dụng runtime khỏi quyền triển khai và quản trị.
-- Không cấp quyền sửa bucket policy cho tài khoản chỉ cần upload object.
-- Dùng điều kiện theo môi trường, network hoặc encryption khi phù hợp.
-- Rà soát quyền cross-account và quyền của nhà cung cấp.
-- Thu hồi identity và credential không còn sử dụng.
-- Kiểm tra quyền thực tế bằng policy analyzer hoặc công cụ tương đương của nền tảng.
+- Separate read, write, delete, list, and administrative permissions.
+- Scope resources strictly to required buckets and prefixes.
+- Use roles or workload identities instead of static credentials where supported.
+- Separate runtime application permissions from deployment and administrative permissions.
+- Never grant bucket policy modification rights to accounts that only upload objects.
+- Apply conditions for environment, network, or encryption where appropriate.
+- Audit cross-account grants and provider permissions.
+- Revoke unused identities and credentials.
+- Verify effective permissions using platform policy analyzers or equivalents.
 
-Prefix giống thư mục về mặt hiển thị nhưng thường chỉ là phần của object key. Không giả định prefix tự tạo ranh giới bảo mật nếu policy không giới hạn đúng resource ARN hoặc phạm vi tương ứng.
+Prefixes look like directories visually, yet are typically just parts of the object key. Never assume prefixes form a security boundary unless policies explicitly enforce permissions on the corresponding resource ARNs or scopes.
 
-## 7. Signed URL và chia sẻ có thời hạn
+## 7. Signed URLs and time-limited sharing
 
-Signed URL (URL ký số) là đường dẫn chứa chữ ký hoặc thông tin xác thực tạm thời, cho phép người có URL thực hiện một thao tác cụ thể trên object mà không cần đăng nhập vào hệ thống chính. Nó thường được dùng để tải file hoặc upload trực tiếp.
+A signed URL is a URL carrying a signature or temporary authentication material allowing anyone possessing it to perform a specific object operation without logging into the main system. It is commonly used for downloads or direct uploads.
 
-Signed URL là bearer capability: ai có URL còn hiệu lực có thể sử dụng nó trong phạm vi được cấp. Vì vậy, URL cần được bảo vệ như credential.
+A signed URL is a bearer capability: anyone holding a valid URL can exercise the granted permissions. Therefore, protect URLs like credentials.
 
-Thiết kế an toàn:
+Safe design:
 
-- Thời hạn ngắn, phù hợp với nhu cầu thực tế.
-- Chỉ cho phép một object hoặc phạm vi tối thiểu.
-- Giới hạn method, chẳng hạn chỉ GET để tải hoặc PUT để upload.
-- Ràng buộc content type, kích thước hoặc checksum khi nền tảng hỗ trợ.
-- Không ghi URL đầy đủ vào log, analytics, ticket hoặc chat.
-- Không đặt signed URL trong trang công khai hoặc referrer có thể bị chuyển tiếp.
-- Có quy trình thu hồi hoặc vô hiệu hóa quyền khi nghi ngờ bị lộ.
-- Tránh tạo URL có thời hạn dài cho dữ liệu nhạy cảm.
-- Không dùng URL upload để cho phép ghi đè object quan trọng nếu không cần.
+- Short lifetimes aligned with real operational needs.
+- Restricted to one object or minimal scope.
+- Restrict HTTP method, such as `GET` only for downloads or `PUT` only for uploads.
+- Constrain content type, size, or checksum where supported by the platform.
+- Never log full URLs into logs, analytics, tickets, or chats.
+- Avoid placing signed URLs on public pages or where referrers might forward them.
+- Have procedures to revoke or invalidate permissions upon suspected exposure.
+- Avoid creating long-lived URLs for sensitive data.
+- Do not use upload URLs in ways that allow overwriting critical objects unnecessarily.
 
-Signed URL không làm object trở thành public vĩnh viễn, nhưng việc chia sẻ URL ra ngoài có thể mở quyền truy cập trong thời hạn của nó. Cần kiểm kê số lượng URL đang hoạt động nếu nền tảng hỗ trợ, và quản lý việc cấp phát như một hoạt động cấp quyền.
+Signed URLs do not make objects permanently public, but sharing URLs externally opens access for their validity window. Inventory active URLs if the platform supports it, and treat URL issuance as a privilege-granting operation.
 
-## 8. Public website, CDN và origin access
+## 8. Public websites, CDNs, and origin access
 
-Object storage thường được dùng làm origin cho website tĩnh hoặc CDN. Trong kiến trúc này, cần xác định liệu object được public trực tiếp hay chỉ được CDN truy cập bằng một identity hoặc cơ chế origin access.
+Object storage often serves as an origin for static websites or CDNs. In this architecture, clarify whether objects are directly public or accessible only by the CDN using an identity or origin access mechanism.
 
-Một mô hình thường an toàn hơn là:
+A generally safer pattern is:
 
-1. Bucket/container giữ nội dung private.
-2. CDN dùng origin access identity hoặc cơ chế service-to-service tương đương.
-3. Chỉ CDN được phép đọc object cần phân phối.
-4. Người dùng Internet truy cập qua domain CDN.
-5. Origin không cho phép truy cập trực tiếp từ Internet ngoài thiết kế.
-6. Cache policy và invalidation được quản lý theo quy trình phát hành.
+1. Bucket/container keeps content private.
+2. CDN uses an origin access identity or equivalent service-to-service mechanism.
+3. Only the CDN is permitted to read objects intended for distribution.
+4. Internet users access content through the CDN domain.
+5. The origin blocks direct Internet access outside design.
+6. Cache policies and invalidation are managed via release workflows.
 
-Nếu nội dung thực sự công khai và truy cập trực tiếp là một yêu cầu, có thể cho phép public read ở phạm vi object hoặc prefix đã duyệt. Dù vậy, không nên mở public list hoặc write nếu không có nhu cầu rõ ràng.
+If content is truly public and direct access is required, public read may be enabled for approved objects or prefixes. Even then, do not enable public list or write without explicit business need.
 
-Cần rà soát cả hostname CDN, origin endpoint, alternate domain, website endpoint và cấu hình redirect. Chỉ khóa đường CDN mà để origin truy cập công khai vẫn có thể bỏ qua WAF, rate limit hoặc các kiểm soát tại edge.
+Review CDN hostnames, origin endpoints, alternate domains, website endpoints, and redirect configs. Locking down the CDN path while leaving the origin publicly accessible can bypass WAFs, rate limits, or edge controls.
 
-## 9. Dữ liệu nhạy cảm và metadata của object
+## 9. Sensitive data and object metadata
 
-Không chỉ nội dung file mới có thể làm lộ thông tin. Object key và metadata có thể tiết lộ tên khách hàng, mã dự án, cấu trúc tổ chức, loại dữ liệu hoặc trạng thái nghiệp vụ.
+File contents are not the only source of information disclosure. Object keys and metadata can reveal customer names, project codes, organizational structure, data types, or business status.
 
-Các loại dữ liệu cần chú ý:
+Data classes requiring attention:
 
-- Thông tin cá nhân, hồ sơ khách hàng và tài liệu nhân sự.
-- Hợp đồng, báo cáo tài chính và tài liệu nội bộ.
-- Backup database, snapshot, dump và file export.
-- Log chứa token, địa chỉ email, session ID hoặc thông tin định danh.
-- Source code, source map, cấu hình và file build.
-- Private key, certificate private material, secret hoặc file credential.
-- Tệp tạm, bản nháp và tài liệu chưa được phê duyệt.
-- Metadata như tag, custom header, object key và version label.
+- Personal data, customer records, and HR documents.
+- Contracts, financial reports, and internal documents.
+- Database backups, snapshots, dumps, and exports.
+- Logs containing tokens, email addresses, session IDs, or identifiers.
+- Source code, source maps, configurations, and build files.
+- Private keys, certificate private material, secrets, or credential files.
+- Temporary files, drafts, and unapproved documents.
+- Metadata such as tags, custom headers, object keys, and version labels.
 
-Trước khi phát hành, cần phân loại dữ liệu, quét secret và dữ liệu nhạy cảm, loại bỏ metadata không cần thiết và xác nhận owner. Không coi việc đổi tên file hoặc dùng object key khó đoán là biện pháp kiểm soát truy cập.
+Before publishing, classify data, scan for secrets and sensitive information, strip unneeded metadata, and confirm the owner. Never treat renaming files or using unguessable object keys as access control.
 
-## 10. Upload vào vùng public và kiểm soát nội dung
+## 10. Uploads to public zones and content control
 
-Cho phép upload trực tiếp vào bucket public có thể tạo rủi ro lưu trữ nội dung độc hại, giả mạo hoặc vi phạm chính sách. Nếu nội dung được phục vụ từ cùng origin với ứng dụng, rủi ro có thể tăng do browser diễn giải file theo MIME type hoặc nội dung.
+Allowing direct uploads into public buckets risks hosting malicious, forged, or policy-violating content. If content is served from the same origin as the application, risk increases because browsers interpret files by MIME type or content.
 
-Một luồng upload an toàn nên:
+A safe upload flow should:
 
-- Nhận file vào vùng quarantine/private trước.
-- Xác minh danh tính và quyền upload.
-- Kiểm tra kích thước, loại file, magic bytes và nội dung theo nhu cầu.
-- Quét malware hoặc nội dung độc hại theo chính sách.
-- Tạo tên object do server kiểm soát, tránh ghi đè object khác.
-- Chuẩn hóa Content-Type và Content-Disposition.
-- Không thực thi hoặc render nội dung chưa được xác minh trong origin tin cậy.
-- Chỉ chuyển object sang vùng public sau khi được duyệt.
-- Lưu audit event và owner cho nội dung được phát hành.
+- Receive files into a quarantine/private zone first.
+- Verify identity and upload permissions.
+- Check size, file type, magic bytes, and content as needed.
+- Scan for malware or malicious content per policy.
+- Generate server-controlled object names to prevent overwriting other objects.
+- Normalize `Content-Type` and `Content-Disposition`.
+- Never execute or render unverified content inside a trusted origin.
+- Move objects to the public zone only after approval.
+- Record audit events and owners for published content.
 
-Nếu cần phục vụ file do người dùng tải lên, cân nhắc domain riêng biệt cho nội dung không tin cậy, download attachment và header bảo vệ phù hợp. Không dựa vào phần mở rộng file hoặc Content-Type do client khai báo.
+If user-uploaded files must be served, consider a dedicated domain for untrusted content, `attachment` downloads, and protective response headers. Never rely on file extensions or client-declared `Content-Type`.
 
-## 11. Encryption và quản lý khóa
+## 11. Encryption and key management
 
-Encryption at rest giúp bảo vệ dữ liệu khi lưu trữ, nhưng không ngăn người dùng được cấp quyền hoặc anonymous principal đọc object qua endpoint công khai. Nếu object được public read, mã hóa phía server thường được dịch vụ giải mã trước khi trả nội dung cho caller.
+Encryption at rest protects data on storage media, yet does not stop authorized or anonymous principals from reading objects through public endpoints. If an object allows public read, server-side encryption is typically decrypted by the service before returning content to the caller.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Encryption at rest:** bảo vệ dữ liệu trên hạ tầng lưu trữ.
-- **Encryption in transit:** bảo vệ kết nối giữa client, CDN, service và object storage bằng TLS.
-- **Client-side encryption:** dữ liệu được mã hóa trước khi upload; chỉ bên có khóa phù hợp mới giải mã được.
+- **Encryption at rest:** protects data on storage infrastructure.
+- **Encryption in transit:** protects connections between clients, CDNs, services, and object storage using TLS.
+- **Client-side encryption:** data encrypted prior to upload; only parties holding the appropriate key can decrypt.
 
-Quản lý khóa cần có owner, quyền sử dụng, rotation, backup, audit và quy trình thu hồi. Với dữ liệu nhạy cảm, cần đánh giá liệu encryption phía client hoặc mô hình envelope encryption có phù hợp không.
+Key management requires owners, usage permissions, rotation, backups, auditing, and revocation workflows. For sensitive data, evaluate whether client-side encryption or envelope encryption fits the model.
 
-Không dùng encryption at rest như lý do để cho phép public access. Kiểm soát truy cập và mã hóa giải quyết các rủi ro khác nhau, cần được triển khai đồng thời.
+Never use encryption at rest as a justification for enabling public access. Access control and encryption mitigate distinct risks and must be deployed together.
 
-## 12. Versioning, delete protection và lifecycle
+## 12. Versioning, delete protection, and lifecycle
 
-Versioning có thể giữ nhiều phiên bản của object và hỗ trợ phục hồi khi bị ghi đè hoặc xóa. Tuy nhiên, versioning không ngăn public access; một object version cũ có thể chứa dữ liệu đã bị xóa khỏi phiên bản hiện tại nhưng vẫn có thể truy cập nếu quyền cho phép.
+Versioning preserves multiple object versions and aids recovery after overwrites or deletions. However, versioning does not prevent public access; an older object version may hold data removed from the current version yet remain accessible if permissions allow.
 
-Cần xem xét:
+Review:
 
-- Versioning có bật cho bucket quan trọng không?
-- Ai được đọc hoặc xóa phiên bản cũ?
-- Có MFA delete, retention lock hoặc object lock phù hợp không?
-- Lifecycle rule có xóa phiên bản cũ theo đúng chính sách không?
-- Replication có sao chép cả policy hoặc metadata không?
-- Object đã bị gỡ public có còn được phân phối từ CDN cache không?
-- Backup và archive có cùng mức bảo vệ như dữ liệu gốc không?
+- Is versioning enabled on critical buckets?
+- Who can read or delete older versions?
+- Are MFA delete, retention locks, or object locks configured appropriately?
+- Do lifecycle rules delete old versions according to policy?
+- Does replication copy policies or metadata too?
+- Are objects removed from public access still served from CDN caches?
+- Do backups and archives carry the same protection level as primary data?
 
-Delete protection và immutable retention có thể giúp chống phá hoại hoặc ransomware, nhưng cần thiết kế theo nghĩa vụ lưu trữ và quyền xóa dữ liệu. Một bản sao lưu cũng có thể chứa dữ liệu nhạy cảm và không nên được công khai.
+Delete protection and immutable retention help defend against sabotage or ransomware, though they must align with retention obligations and data erasure rights. Backups can also contain sensitive data and must never be left public.
 
-## 13. Phát hiện public exposure và kiểm kê định kỳ
+## 13. Detecting public exposure and periodic inventory
 
-Phát hiện cần kết hợp cấu hình control plane với kiểm tra khả năng truy cập từ góc nhìn bên ngoài. Chỉ nhìn policy có thể bỏ sót signed URL, CDN, website endpoint hoặc quyền được cấp qua một access point khác.
+Detection must combine control-plane configuration with external reachability checks. Inspecting only policies can miss signed URLs, CDNs, website endpoints, or rights granted via alternative access points.
 
-Nguồn dữ liệu nên kết hợp:
+Data sources to combine:
 
-- Cloud asset inventory và resource graph.
-- Bucket/container policy và ACL export.
-- Public access block hoặc anonymous access settings.
-- IAM role, service account và cross-account grant.
-- Access log, audit log và data event.
-- CDN distribution, origin configuration và website hosting.
-- Signed URL hoặc cơ chế share link nếu có inventory.
-- Data classification, DLP và secret scanning.
-- Service catalog và owner registry.
+- Cloud asset inventories and resource graphs.
+- Bucket/container policy and ACL exports.
+- Public access block or anonymous access settings.
+- IAM roles, service accounts, and cross-account grants.
+- Access logs, audit logs, and data events.
+- CDN distributions, origin configurations, and website hosting.
+- Signed URL or share link inventories where available.
+- Data classification, DLP, and secret scanning.
+- Service catalogs and owner registries.
 
-Một hồ sơ inventory nên có:
+An inventory record should include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Resource ID | Định danh bucket/container và account/project |
-| Owner | Nhóm chịu trách nhiệm và người phê duyệt |
-| Environment | Production, staging, development hoặc archive |
-| Data classification | Public, internal, confidential hoặc restricted |
-| Public access mode | Private, object public, prefix public, bucket public hoặc signed access |
-| Permissions | Read, list, write, overwrite, delete và policy admin |
-| Access paths | Direct endpoint, website, CDN, access point hoặc signed URL |
-| Policy evidence | Policy, ACL, block setting và thời điểm thu thập |
-| Last reviewed | Thời điểm xác minh gần nhất |
-| Exposure status | Expected, unexpected, unknown hoặc remediating |
-| Remediation owner | Người hoặc nhóm chịu trách nhiệm xử lý |
+| Resource ID | Bucket/container and account/project identifier |
+| Owner | Accountable team and approver |
+| Environment | `production`, `staging`, `development`, or `archive` |
+| Data classification | `public`, `internal`, `confidential`, or `restricted` |
+| Public access mode | `private`, `object public`, `prefix public`, `bucket public`, or `signed access` |
+| Permissions | Read, list, write, overwrite, delete, and policy admin |
+| Access paths | Direct endpoint, website, CDN, access point, or signed URL |
+| Policy evidence | Policy, ACL, block settings, and collection timestamp |
+| Last reviewed | Most recent verification time |
+| Exposure status | `expected`, `unexpected`, `unknown`, or `remediating` |
+| Remediation owner | Person or team accountable for resolution |
 
-Nên phát hiện cả tài nguyên mới, policy drift và quyền public xuất hiện ngoài quy trình. Mỗi lần thay đổi policy nên có change record, người phê duyệt và lý do.
+Detect new resources, policy drift, and out-of-process public permissions. Every policy change should carry a change record, approver, and justification.
 
-## 14. Phản ứng khi phát hiện bucket hoặc object bị lộ
+## 14. Responding when an exposed bucket or object is detected
 
-Khi phát hiện dữ liệu có thể bị public ngoài dự kiến, cần xử lý nhanh nhưng vẫn giữ bằng chứng và xác định phạm vi ảnh hưởng.
+When data may be unexpectedly public, respond quickly while preserving evidence and scoping impact.
 
-Một quy trình tham khảo:
+Reference workflow:
 
-1. **Xác nhận:** xác định resource ID, account, endpoint, object/prefix và quyền đang mở.
-2. **Đánh giá dữ liệu:** xác định loại dữ liệu, độ nhạy cảm, owner và thời gian có thể bị phơi lộ.
-3. **Khoanh vùng:** chặn public access hoặc thu hẹp policy theo quy trình ứng phó đã phê duyệt.
-4. **Bảo toàn bằng chứng:** lưu policy, ACL, audit log, access log và thời điểm thay đổi.
-5. **Kiểm tra truy cập:** tìm request anonymous hoặc bất thường, download volume và nguồn truy cập nếu log có sẵn.
-6. **Rà soát đường phụ:** CDN cache, website endpoint, signed URL, replica và bản sao.
-7. **Xoay vòng credential:** nếu file chứa secret, token hoặc key, thu hồi và thay thế credential liên quan.
-8. **Khôi phục dịch vụ:** xác nhận người dùng hợp lệ vẫn truy cập được qua đường đã duyệt.
-9. **Thông báo và xử lý dữ liệu:** thực hiện theo quy trình incident, privacy và nghĩa vụ liên quan.
-10. **Phòng ngừa tái diễn:** sửa pipeline, policy baseline, guardrail và cảnh báo drift.
+1. **Confirm:** identify resource ID, account, endpoint, object/prefix, and active permissions.
+2. **Assess data:** determine data type, sensitivity, owner, and potential exposure window.
+3. **Contain:** block public access or narrow policies per approved response procedures.
+4. **Preserve evidence:** save policies, ACLs, audit logs, access logs, and modification timestamps.
+5. **Inspect access:** search for anonymous or anomalous requests, download volumes, and access sources if logs exist.
+6. **Check secondary paths:** CDN caches, website endpoints, signed URLs, replicas, and copies.
+7. **Rotate credentials:** if files held secrets, tokens, or keys, revoke and replace affected credentials.
+8. **Restore service:** confirm legitimate users retain access via approved paths.
+9. **Notify and remediate data:** execute incident, privacy, and compliance obligations.
+10. **Prevent recurrence:** fix pipelines, policy baselines, guardrails, and drift alerts.
 
-Không nên chỉ xóa object bị lộ mà bỏ qua bản sao, version cũ, CDN cache hoặc signed URL đang còn hiệu lực. Cũng không nên xóa log trước khi hoàn tất việc bảo toàn bằng chứng.
+Do not merely delete exposed objects while ignoring copies, old versions, CDN caches, or active signed URLs. Also never delete logs before evidence preservation is complete.
 
-## 15. Logging, giám sát và cảnh báo
+## 15. Logging, monitoring, and alerting
 
-Audit log cần ghi thay đổi policy, ACL, public access setting, lifecycle, encryption, replication và quyền identity. Data access log giúp xác định object nào đã được đọc hoặc ghi, nhưng có thể phát sinh chi phí và khối lượng dữ liệu lớn.
+Audit logs must record changes to policies, ACLs, public access settings, lifecycles, encryption, replication, and identity permissions. Data access logs identify which objects were read or written, though they can incur significant cost and data volume.
 
-Các sự kiện cần theo dõi:
+Events to monitor:
 
-- Bucket/container chuyển từ private sang public.
-- Public access block bị tắt hoặc thay đổi.
-- ACL hoặc policy cấp quyền anonymous.
-- Quyền list, write, overwrite hoặc delete được mở.
-- Thay đổi origin hoặc CDN distribution.
-- Tạo signed URL với thời hạn hoặc phạm vi bất thường.
-- Upload file vào prefix public từ identity không thường lệ.
-- Download volume tăng đột biến hoặc truy cập hàng loạt object.
-- Tạo bucket mới không có owner hoặc data classification.
-- Thay đổi encryption key, versioning hoặc retention lock.
+- Buckets/containers switching from private to public.
+- Public access blocks disabled or altered.
+- ACLs or policies granting anonymous access.
+- List, write, overwrite, or delete rights opened up.
+- Origin or CDN distribution changes.
+- Signed URLs generated with unusual lifetimes or scopes.
+- Files uploaded into public prefixes from unusual identities.
+- Sudden spikes in download volume or bulk object access.
+- New buckets created without owners or data classifications.
+- Changes to encryption keys, versioning, or retention locks.
 
-Log không nên chứa signed URL đầy đủ, secret, nội dung object hoặc credential. Dùng resource ID, principal, action, source, timestamp và request ID để điều tra. Đặt cảnh báo cho thay đổi cấu hình có tác động cao và xác định nhóm tiếp nhận.
+Logs must not store full signed URLs, secrets, object contents, or credentials. Use resource ID, principal, action, source, timestamp, and request ID for investigations. Configure alerts on high-impact configuration changes and define receiving teams.
 
-## 16. Ví dụ: website cần công khai ảnh sản phẩm
+## 16. Example: website requiring public product images
 
-Một website cần công khai ảnh sản phẩm từ object storage. Bucket ban đầu chứa cả ảnh đã duyệt, bản nháp, hợp đồng nhà cung cấp và file export nội bộ. Nhóm phát triển mở public read toàn bucket để frontend tải ảnh.
+A website needs to publish product images from object storage. Initially, the bucket holds approved images, drafts, vendor contracts, and internal exports. The development team enables public read on the entire bucket so the frontend can fetch images.
 
-Cách thiết kế lại:
+Redesigned approach:
 
-1. Tách nội dung đã duyệt sang bucket hoặc prefix public riêng.
-2. Giữ bucket nguồn và file làm việc ở chế độ private.
-3. Pipeline chỉ sao chép object đã qua review và scan vào vùng public.
-4. Public access chỉ áp dụng cho object hoặc prefix cần phân phối; không mở public list nếu không cần.
-5. Dùng CDN với origin access nếu cần cache và bảo vệ origin.
-6. Không cho frontend ghi trực tiếp vào vùng public.
-7. Dùng signed upload tới vùng quarantine nếu có chức năng người dùng tải file.
-8. Gắn owner, data classification và release metadata cho mỗi lần publish.
-9. Kiểm thử anonymous access và xác nhận object nội bộ không đọc được.
-10. Thiết lập cảnh báo khi policy hoặc ACL thay đổi.
+1. Separate approved content into a dedicated public bucket or prefix.
+2. Keep the source bucket and working files private.
+3. Have the pipeline copy only reviewed and scanned objects into the public zone.
+4. Apply public access strictly to objects or prefixes requiring distribution; omit public listing if unneeded.
+5. Use a CDN with origin access when caching and origin protection are needed.
+6. Prevent the frontend from writing directly into the public zone.
+7. Use signed uploads to a quarantine zone if user-upload functionality exists.
+8. Attach owner, data classification, and release metadata to every publish.
+9. Test anonymous access and confirm internal objects cannot be read.
+10. Set alerts whenever policies or ACLs change.
 
-Cách tổ chức này giúp nội dung công khai được phân phối mà không buộc toàn bộ dữ liệu làm việc phải chịu cùng một mức exposure.
+This organization allows public content distribution without exposing all working data to the same risk level.
 
-## 17. Chỉ số theo dõi public object storage
+## 17. Metrics for tracking public object storage
 
-Có thể sử dụng các chỉ số sau:
+Use the following metrics:
 
-- **Số bucket/container public:** phân loại theo mục đích và data classification.
-- **Tỷ lệ public resource có owner:** phản ánh khả năng chịu trách nhiệm.
-- **Tỷ lệ public resource được phê duyệt:** phân biệt exposure dự kiến và ngoài dự kiến.
-- **Số resource cho phép public list/write/delete:** theo dõi quyền có tác động cao.
-- **Tỷ lệ bật public access block mặc định:** theo account/project phù hợp.
-- **Số policy drift:** thay đổi public access ngoài baseline.
-- **Thời gian phát hiện và khoanh vùng exposure:** từ thay đổi tới cảnh báo và xử lý.
-- **Tỷ lệ object public đã được phân loại dữ liệu:** giúp tránh phát hành nhầm.
-- **Số signed URL quá hạn policy:** thời hạn hoặc scope không phù hợp.
-- **Tỷ lệ origin chỉ truy cập qua CDN:** nếu kiến trúc yêu cầu CDN là đường duy nhất.
-- **Tỷ lệ finding tái diễn:** đo hiệu quả của guardrail và pipeline.
+- **Count of public buckets/containers:** categorized by purpose and data classification.
+- **Percentage of public resources with owners:** reflects accountability.
+- **Percentage of approved public resources:** separates intentional from unintended exposure.
+- **Count of resources allowing public list/write/delete:** tracks high-impact permissions.
+- **Percentage of accounts/projects with default public access block enabled:** baseline coverage.
+- **Policy drift count:** public access changes outside baseline.
+- **Time to detect and contain exposure:** from change to alert and mitigation.
+- **Percentage of public objects data-classified:** helps prevent accidental releases.
+- **Count of policy-exceeding signed URLs:** inappropriate lifetimes or scopes.
+- **Percentage of origins reachable only via CDN:** where architecture mandates CDN-only paths.
+- **Recurrence rate of findings:** measures guardrail and pipeline effectiveness.
 
-Không nên đặt mục tiêu bằng không cho mọi public object nếu tổ chức có website hoặc dữ liệu mở hợp lệ. Mục tiêu nên là mọi public access đều có mục đích, owner, phạm vi tối thiểu và bằng chứng phê duyệt.
+Do not set a zero target for all public objects if the organization operates legitimate websites or open data. Target ensuring every public access has a purpose, owner, minimal scope, and approval evidence.
 
-## 18. Sai lầm thường gặp
+## 18. Common mistakes
 
-- **Mở public toàn bucket để phục vụ vài file:** tăng phạm vi dữ liệu có thể bị lộ.
-- **Nhầm public read với public list:** bỏ qua khả năng lộ tên object và cấu trúc key.
-- **Chỉ kiểm tra bucket policy:** bỏ sót ACL, signed URL, CDN hoặc access point.
-- **Tin tên object khó đoán:** URL khó đoán không phải kiểm soát truy cập.
-- **Coi signed URL là private tuyệt đối:** ai có URL còn hiệu lực có thể dùng quyền được cấp.
-- **Dùng encryption at rest thay cho access control:** dữ liệu public vẫn có thể được dịch vụ trả ra.
-- **Cho upload trực tiếp vào vùng public:** có thể phát hành file độc hại hoặc dữ liệu chưa duyệt.
-- **Quên CDN cache và object version:** dữ liệu có thể tiếp tục được phân phối sau khi đổi policy.
-- **Cấp quyền quản trị bucket cho ứng dụng runtime:** làm tăng tác động khi credential bị lộ.
-- **Không kiểm tra cross-account access:** tài nguyên có thể được chia sẻ ngoài tổ chức.
-- **Không lưu audit log:** khó xác định thời gian và phạm vi exposure.
-- **Không có owner hoặc quy trình sunset:** object public tồn tại lâu hơn mục đích ban đầu.
+- **Making an entire bucket public to serve a few files:** expands the scope of potentially leaked data.
+- **Confusing public read with public list:** overlooks exposure of object names and key structures.
+- **Checking only bucket policies:** misses ACLs, signed URLs, CDNs, or access points.
+- **Trusting unguessable object names:** hard-to-guess URLs are not access control.
+- **Treating signed URLs as strictly private:** anyone holding a valid URL can use its granted rights.
+- **Using encryption at rest instead of access control:** public data can still be served decrypted by the service.
+- **Allowing direct uploads to public zones:** risks publishing malicious files or unapproved data.
+- **Forgetting CDN caches and object versions:** data may keep serving after policy updates.
+- **Granting runtime applications bucket-admin privileges:** amplifies impact if credentials leak.
+- **Ignoring cross-account access:** resources may be shared outside the organization.
+- **Omitting audit logs:** hinders determining exposure window and scope.
+- **Lacking owners or sunset workflows:** public objects outlive their original purpose.
 
-## 19. Checklist thực hành
+## 19. Practical checklist
 
-Khi thiết kế hoặc rà soát public object storage, hãy kiểm tra:
+When designing or reviewing public object storage, check:
 
-- [ ] Mọi bucket/container có owner, account/project, environment và data classification chưa?
-- [ ] Mục đích public access và danh sách object/prefix được phê duyệt đã rõ chưa?
-- [ ] Public read, list, write, overwrite, delete và policy admin được đánh giá riêng chưa?
-- [ ] Bucket/container policy, ACL, access point và quyền cross-account đã được rà soát chưa?
-- [ ] Public access block hoặc anonymous access guardrail có được bật mặc định không?
-- [ ] Identity runtime, CI/CD và quản trị có quyền tối thiểu không?
-- [ ] Signed URL có thời hạn, object, method và phạm vi phù hợp không?
-- [ ] CDN origin có bị truy cập vòng qua CDN ngoài thiết kế không?
-- [ ] Object key, metadata và nội dung có chứa thông tin nhạy cảm hoặc secret không?
-- [ ] Upload có đi qua quarantine, validation và scan trước khi public không?
-- [ ] Content-Type, Content-Disposition và domain phân phối file có phù hợp không?
-- [ ] Encryption, key management, versioning, retention và delete protection đáp ứng yêu cầu không?
-- [ ] Có log cho policy change và data access quan trọng không?
-- [ ] Có cảnh báo cho public access drift, anonymous write và download bất thường không?
-- [ ] Khi xử lý exposure đã kiểm tra CDN cache, signed URL, replica và version cũ chưa?
-- [ ] Có test anonymous access từ bên ngoài cho cả object được phép và object phải private không?
-- [ ] Quy trình gỡ public, thu hồi link và cập nhật inventory có owner rõ ràng không?
+- [ ] Does every bucket/container have an owner, account/project, environment, and data classification?
+- [ ] Are the public access purpose and approved object/prefix list clearly defined?
+- [ ] Are public read, list, write, overwrite, delete, and policy-admin permissions evaluated separately?
+- [ ] Have bucket/container policies, ACLs, access points, and cross-account grants been reviewed?
+- [ ] Are public access blocks or anonymous access guardrails enabled by default?
+- [ ] Do runtime, CI/CD, and admin identities follow least privilege?
+- [ ] Do signed URLs enforce appropriate lifetimes, objects, methods, and scopes?
+- [ ] Can CDN origins be reached directly bypassing the CDN against design?
+- [ ] Are object keys, metadata, and contents free of sensitive information or secrets?
+- [ ] Do uploads go through quarantine, validation, and scanning prior to becoming public?
+- [ ] Are `Content-Type`, `Content-Disposition`, and file-serving domains appropriate?
+- [ ] Do encryption, key management, versioning, retention, and delete protection meet requirements?
+- [ ] Are logs enabled for policy changes and critical data accesses?
+- [ ] Are alerts configured for public access drift, anonymous writes, and abnormal downloads?
+- [ ] When handling exposures, have CDN caches, signed URLs, replicas, and old versions been checked?
+- [ ] Is external anonymous access tested for both permitted objects and objects that must stay private?
+- [ ] Do workflows for revoking public access, invalidating links, and updating inventories have clear owners?
 
-Public object storage là một phần quan trọng của file và resource attack surface vì cấu hình quyền có thể làm dữ liệu sẵn sàng cho toàn Internet hoặc cho phép thay đổi nội dung được phân phối. Khi tách vùng public và private, giới hạn policy theo object/prefix, quản lý signed URL, bảo vệ origin/CDN, phân loại dữ liệu và giám sát thay đổi, tổ chức có thể công khai đúng nội dung cần thiết mà vẫn kiểm soát được phạm vi và tác động của exposure.
+Public object storage is a critical part of the file and resource attack surface because permission settings can expose data to the entire Internet or permit altering distributed content. By separating public and private zones, scoping policies to objects/prefixes, managing signed URLs, protecting origins/CDNs, classifying data, and monitoring changes, organizations can publish required content while controlling exposure scope and impact.

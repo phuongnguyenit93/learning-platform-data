@@ -1,180 +1,180 @@
-# PII trong telemetry
+# PII in telemetry
 
-## 1. Telemetry cũng là một luồng xử lý dữ liệu
+## 1. Telemetry Is Also a Data Processing Flow
 
-Telemetry là dữ liệu được phát sinh hoặc thu thập để quan sát hành vi của phần mềm và hạ tầng: log, trace, metric, báo lỗi và các dạng chẩn đoán liên quan. Dữ liệu này có thể đi qua SDK, agent, bộ đệm, collector, kho tìm kiếm, dashboard và dịch vụ bên ngoài trước khi người vận hành nhìn thấy.
+Telemetry is data generated or collected to observe software and infrastructure behavior: logs, traces, metrics, error reports, and related diagnostics. This data can traverse SDKs, agents, buffers, collectors, search stores, dashboards, and external services before operators view it.
 
-PII, viết tắt của Personally Identifiable Information, trong bài được dùng theo nghĩa thực hành: thông tin có thể nhận diện hoặc hỗ trợ liên kết hoạt động với một cá nhân trong bối cảnh cụ thể. Phạm vi dữ liệu cá nhân theo chế độ áp dụng cần được xác định riêng; không dùng một danh sách trường cố định để thay mọi đánh giá.
+PII, short for Personally Identifiable Information, is used practically in this lesson: information capable of identifying or helping link activities to an individual within a specific context. Personal data scope under applicable legal regimes must be determined separately; never substitute a fixed field list for full assessment.
 
-Trong chương **Privacy requirement**, mục tiêu không phải chỉ thêm một bộ lọc email ở cuối pipeline. Cần chuyển nhu cầu quan sát và bảo vệ dữ liệu thành yêu cầu cụ thể:
+In the **Privacy requirement** chapter, the goal goes beyond appending an email regex filter at the end of a pipeline. Translate observability and data-protection needs into concrete requirements:
 
-- Sự kiện nào cần để vận hành hoặc phát hiện sự cố?
-- Trường nào được phép thu thập và vì mục đích gì?
-- Biến đổi ở đâu để bản gốc không đi qua một ranh giới không được phép?
-- Ai được truy vấn, xuất, chia sẻ và giữ dữ liệu trong bao lâu?
-- Khi bộ lọc, exporter hoặc collector lỗi, hệ thống phải xử lý thế nào?
-- Kiểm thử nào chứng minh vừa hạn chế dữ liệu vừa giữ được tín hiệu cần thiết?
+- Which events are required for operations or incident detection?
+- Which fields are permitted to be collected and for what purpose?
+- Where do transformations occur so raw originals never cross unauthorized boundaries?
+- Who may query, export, share, and retain telemetry for how long?
+- When filters, exporters, or collectors fail, how must the system behave?
+- Which tests prove both data restriction and preservation of needed signals?
 
-Bài học dùng nền tảng học trực tuyến nhiều tenant làm ví dụ. Các mã sự kiện, vai trò, thời hạn và ngưỡng là quyết định minh họa cho thiết kế yêu cầu bảo mật, không phải cấu hình mặc định hoặc chuẩn pháp lý chung.
+This lesson uses a multi-tenant online learning platform as an example. Event IDs, roles, retention windows, and thresholds are illustrative choices for security requirements design, not default configs or universal legal standards.
 
-## 2. Nhận diện PII và dữ liệu nhạy cảm trong từng loại tín hiệu
+## 2. Identifying PII and Sensitive Data Across Signal Types
 
-### 2.1. Không chỉ có tên, email và số điện thoại
+### 2.1. More Than Names, Emails, and Phone Numbers
 
-| Nhóm dữ liệu | Ví dụ | Câu hỏi đánh giá |
-|---|---|---|
-| Định danh trực tiếp | Họ tên, email, số điện thoại, số giấy tờ | Có thật sự cần giá trị gốc để giải quyết mục tiêu quan sát không? |
-| Định danh gián tiếp | User ID, IP, mã thiết bị, cookie ổn định | Ai có thể nối dữ liệu này về người thật hoặc liên kết nhiều hoạt động? |
-| Nội dung người dùng | Ô tìm kiếm, ghi chú, tin nhắn, tên tệp | Người dùng có thể nhập thông tin cá nhân hoặc bí mật ngoài dự kiến không? |
-| Dữ liệu ngữ cảnh | Đường dẫn, thời điểm, vị trí, khóa học, nhóm nhỏ | Kết hợp thuộc tính có làm lộ cá nhân hoặc hoạt động nhạy cảm không? |
-| Bí mật xác thực | Access token, cookie phiên, mật khẩu, khóa API | Có thể dùng để chiếm quyền hoặc gọi dịch vụ không? |
-| Thông tin hạ tầng | Hostname, resource label, đường dẫn máy người dùng | Có chứa tên cá nhân hoặc làm lộ cấu trúc nội bộ không? |
+| Data Category | Examples | Assessment Question |
+| --- | --- | --- |
+| Direct identifiers | Full name, email, phone, government ID | Are raw values truly required to fulfill observability goals? |
+| Indirect identifiers | User ID, IP, device ID, stable cookies | Who can link this back to real people or correlate across sessions? |
+| User content | Search boxes, notes, messages, filenames | Might users type unexpected personal details or secrets? |
+| Contextual data | URLs, timestamps, location, courses, small cohorts | Could attribute combinations expose individuals or sensitive actions? |
+| Auth secrets | Access tokens, session cookies, passwords, API keys | Could they hijack sessions or call services? |
+| Infrastructure info | Hostnames, resource labels, user machine paths | Do they embed personal names or leak internal layouts? |
 
-Bí mật xác thực không chỉ là vấn đề PII. Nó cần quy tắc cấm thu thập hoặc xử lý riêng ngay cả khi không chỉ rõ một người. Không giữ token trong log chỉ vì đã thay email bằng dấu sao.
+Auth secrets are not merely a PII issue. They demand strict prohibition from collection regardless of whether they name a person. Never keep tokens in logs merely because emails were masked.
 
-User ID hoặc trace ID không mặc nhiên là dữ liệu vô danh. Nếu một kho khác liên kết được chúng với tài khoản, dữ liệu vẫn có rủi ro nhận diện hoặc theo dõi. Tính ngẫu nhiên của ID và việc không chứa tên là những thuộc tính hữu ích nhưng chưa đủ để kết luận ẩn danh.
+User IDs or trace IDs are not automatically anonymous. If another store links them to accounts, identification or tracking risks persist. Randomness and omitting names are helpful properties yet insufficient to claim anonymity.
 
-### 2.2. Các vị trí dễ bị bỏ sót
+### 2.2. Frequently Missed Locations
 
-| Tín hiệu hoặc thành phần | Nơi dữ liệu có thể xuất hiện | Quy tắc cần đặc tả |
-|---|---|---|
-| Log ứng dụng | Message tự do, object serialize, MDC hoặc context của logger | Schema trường được phép; không ghi toàn bộ request hoặc entity |
-| Distributed trace | Tên span, attribute, event, exception, span link | Chọn dữ liệu và chuẩn hóa tên trước khi export |
-| Metric | Tên metric, label, thuộc tính tài nguyên, exemplar | Không đưa định danh cá nhân hoặc giá trị không giới hạn vào nhãn chung |
-| Baggage | Header và context truyền qua nhiều dịch vụ | Danh sách trường cho phép và ranh giới truyền riêng |
-| Proxy, gateway, CDN | URL, query string, header và access log | Không giả định bộ lọc trong ứng dụng đã bảo vệ lớp phía trước |
-| RUM và session replay | URL trang, DOM, ô nhập, sự kiện trình duyệt | Quy tắc thu nhận trước khi SDK gửi; kiểm tra cả nội dung hiển thị |
-| Báo lỗi và profiling | Stack trace, local variable, dump, đường dẫn | Cấu hình tối thiểu và vùng chẩn đoán được bảo vệ |
-| Collector và exporter | Queue, tệp đệm, dead-letter, log tự chẩn đoán | Chỉ lưu dữ liệu đã được phép ở vùng tương ứng; bảo vệ mọi bản sao |
+| Signal or Component | Where Data Can Surface | Rules to Specify |
+| --- | --- | --- |
+| Application logs | Free-text messages, serialized objects, MDC/logger context | Approved field schema; never dump whole requests or entities |
+| Distributed traces | Span names, attributes, events, exceptions, span links | Select fields and normalize names prior to export |
+| Metrics | Metric names, labels, resource attributes, exemplars | Never place personal IDs or unbounded values into general labels |
+| Baggage | Headers and context propagated across services | Allowlisted fields and explicit propagation boundaries |
+| Proxies, gateways, CDNs | URLs, query strings, headers, access logs | Never assume app-level filters protect upstream layers |
+| RUM and session replay | Page URLs, DOM, inputs, browser events | Pre-send capture rules in SDK; inspect rendered content too |
+| Error reports and profiling | Stack traces, local variables, dumps, file paths | Minimal config and protected diagnostic zones |
+| Collectors and exporters | Queues, buffer files, dead-letter stores, self-diagnostics | Store only permitted data in matching zones; protect all copies |
 
-Một hệ thống chỉ kiểm tra log văn bản có thể vẫn lộ email trong tên span hoặc IP trong nhãn metric. Phải kiểm kê cả dữ liệu và metadata của từng tín hiệu.
+A system checking only text logs may still leak emails in span names or IPs in metric labels. Inventory both payloads and metadata of every signal.
 
-### 2.3. Công cụ không tự biết dữ liệu nào nhạy cảm
+### 2.3. Tools Do Not Automatically Know What Is Sensitive
 
-OpenTelemetry nêu rõ công cụ không thể tự xác định đầy đủ độ nhạy cảm theo bối cảnh của người triển khai; cần hiểu và rà soát cả dữ liệu do thư viện instrumentation phát ra. Đây là lý do yêu cầu phải bao phủ auto-instrumentation và cấu hình của SDK, không chỉ các câu lệnh log do nhóm tự viết. [OpenTelemetry: Handling sensitive data](https://opentelemetry.io/docs/security/handling-sensitive-data/)
+OpenTelemetry explicitly notes that tooling cannot automatically know context-specific sensitivity for operators; auto-instrumentation outputs and SDK settings require review alongside custom logs. [OpenTelemetry: Handling sensitive data](https://opentelemetry.io/docs/security/handling-sensitive-data/)
 
-Bật một bộ quy tắc có sẵn không thay thế danh mục dữ liệu của ứng dụng. Trường `note`, `url`, `resource.name` hoặc `error.detail` có thể chứa dữ liệu mà bộ lọc dựa trên tên `email` không nhận ra.
+Enabling a built-in sanitizer does not replace an application data inventory. Fields named `note`, `url`, `resource.name`, or `error.detail` often carry data missed by rules matching only `email`.
 
-## 3. Từ mô hình đe dọa đến phạm vi yêu cầu
+## 3. From Threat Model to Requirement Scope
 
-### 3.1. Những kịch bản cần kiểm soát
+### 3.1. Scenarios Requiring Control
 
-| Mã rủi ro | Kịch bản | Yêu cầu phát sinh |
-|---|---|---|
-| R-TEL-01 | Request body hoặc exception đưa hồ sơ người học vào log | Không thu body mặc định; lỗi có cấu trúc và tập trường được duyệt |
-| R-TEL-02 | URL chứa email, token hoặc định danh được ghi ở gateway, trace và RUM | Dùng route template, loại query không cần và kiểm tra từng lớp phát sinh |
-| R-TEL-03 | Baggage mang định danh tới API bên ngoài | Chặn trường nhạy cảm và kiểm soát propagation qua ranh giới |
-| R-TEL-04 | Metric gắn user ID tạo chuỗi thời gian theo từng người | Danh mục nhãn hữu hạn; cấm định danh cá nhân ở metric vận hành chung |
-| R-TEL-05 | Người xem dashboard hoặc exporter đọc dữ liệu nhiều tenant | Phân quyền phía truy vấn và API, không chỉ bộ lọc giao diện |
-| R-TEL-06 | Collector lỗi rồi ghi payload thô xuống tệp hoặc debug log | Hành vi lỗi không fallback sang bản gốc; queue và tệp đệm được kiểm soát |
-| R-TEL-07 | SDK hoặc cấu hình mới tự bật thu thập thuộc tính | Quản lý phiên bản schema, kiểm tra thay đổi và chặn trường chưa được duyệt |
-| R-TEL-08 | Alert, ticket hoặc tệp xuất sao chép PII ra nơi quyền rộng | Quy tắc nội dung cho đường chia sẻ và vòng đời bản dẫn xuất |
-| R-TEL-09 | Sampling hoặc hash bị coi là đã ẩn danh | Nêu thuộc tính thật, rủi ro liên kết và quyền giữ dữ liệu sau biến đổi |
+| Risk ID | Scenario | Resulting Requirement |
+| --- | --- | --- |
+| R-TEL-01 | Request bodies or exceptions dump learner profiles into logs | Never collect bodies by default; structured errors with approved fields |
+| R-TEL-02 | URLs containing emails, tokens, or IDs logged at gateways, traces, and RUM | Enforce route templates, strip unneeded queries, verify every layer |
+| R-TEL-03 | Baggage carries identifiers out to external APIs | Block sensitive keys and govern cross-boundary propagation |
+| R-TEL-04 | Metrics labeled with user ID create per-person time series | Bounded label catalogs; forbid personal IDs in general ops metrics |
+| R-TEL-05 | Dashboard viewers or exporters read multi-tenant data | Enforce authorization at queries and APIs, not UI filters alone |
+| R-TEL-06 | Collector fails and dumps raw payloads to files or debug logs | Error behavior never falls back to raw data; govern queues and buffers |
+| R-TEL-07 | New SDKs or configs auto-enable extra attribute capture | Version schemas, verify changes, block unapproved fields |
+| R-TEL-08 | Alerts, tickets, or exports copy PII to wide-access spaces | Content contracts for sharing channels and derivative lifecycles |
+| R-TEL-09 | Sampling or hashing treated as anonymization | State real properties, linkability risks, and retention limits |
 
-### 3.2. Xác định ranh giới trước khi chọn processor
+### 3.2. Defining Boundaries Before Selecting Processors
 
 ```mermaid
 flowchart LR
-    R[Request và dữ liệu nghiệp vụ] --> S[Tạo sự kiện tối thiểu tại nguồn]
-    S --> L[Log cục bộ đã giới hạn dữ liệu]
-    S --> A[SDK và agent đã kiểm soát]
-    A --> G[Collector: kiểm tra schema và chính sách đích]
-    G --> Q[Bộ đệm được bảo vệ]
-    Q --> O[(Kho quan sát vận hành)]
-    G --> X[(Vùng an ninh được cấp quyền riêng)]
-    O --> D[Dashboard và cảnh báo đã giới hạn nội dung]
+    R[Requests and business data] --> S[Emit minimal events at source]
+    S --> L[Data-restricted local logs]
+    S --> A[Controlled SDKs and agents]
+    A --> G[Collector: check schema and destination policy]
+    G --> Q[Protected buffers]
+    Q --> O[(Operational observability store)]
+    G --> X[(Dedicated-access security zone)]
+    O --> D[Content-restricted dashboards and alerts]
 ```
 
-Nếu ứng dụng đã ghi payload gốc vào stdout, việc xóa trường tại collector chỉ bảo vệ phần sau collector. Bản gốc vẫn có thể nằm trong runtime log, log của nền tảng container hoặc tệp quay vòng.
+If an app writes raw payloads to stdout, stripping fields at the collector protects only downstream of the collector. Raw originals remain in runtime logs, container platform logs, or rotated files.
 
-Ngược lại, chỉ kiểm soát một hàm log của ứng dụng chưa bao phủ proxy và auto-instrumentation. Mỗi đường phát sinh cần đi qua kiểm soát phù hợp trước lần tiết lộ không được phép của đường đó.
+Conversely, governing one logger function misses proxies and auto-instrumentation. Each emission path needs controls before its own first unauthorized disclosure.
 
-Bộ đệm trong sơ đồ nhận dữ liệu đã qua chính sách của vùng đích. Những buffer tồn tại sớm hơn ở SDK hoặc agent cũng phải có danh mục và mức bảo vệ riêng; không được bỏ qua chỉ vì không xuất hiện trên dashboard.
+Buffers in the diagram hold data already filtered for target zones. Earlier buffers inside SDKs or agents also need inventory tracking and protection—never ignore them merely because they sit off dashboards.
 
-## 4. Lập hợp đồng dữ liệu và chia vùng theo mục đích
+## 4. Establishing Data Contracts and Zoning by Purpose
 
-### 4.1. Một trường được phép cần có lý do
+### 4.1. Every Permitted Field Needs a Justification
 
-Với mỗi loại sự kiện, cần ghi tên trường, kiểu, nguồn, độ nhạy cảm, mục đích, phép biến đổi, đích được phép, thời hạn và kiểm thử. Nên quy định cả giá trị hợp lệ, không chỉ tên trường.
+For each event type, document field name, type, source, sensitivity, purpose, transformation, permitted destinations, retention, and tests. Constrain allowed values too, not just field names.
 
-Ví dụ, `outcome` là enum hữu hạn; nó không được nhận một thông báo lỗi tùy ý chứa email. `route_template` phải đến từ router đã xác định, không phải raw URL đổi tên thành một trường có vẻ an toàn.
+For example, `outcome` is a bounded enum; it must never accept arbitrary error text containing emails. `route_template` comes from the resolved router, not a raw URL renamed to look safe.
 
-| Trường trong telemetry vận hành mẫu | Chính sách ví dụ |
-|---|---|
-| `event_type` | Mã sự kiện từ danh mục, không ghép tên hoặc nội dung người dùng |
-| `service_name` | Tên dịch vụ đã duyệt, không lấy từ header client tùy ý |
-| `route_template` | Mẫu như `/learners/{learnerId}/enrollments`, không chứa giá trị tham số |
-| `outcome` | Một trong các kết quả hữu hạn đã định nghĩa |
-| `duration_ms` | Giá trị số có đơn vị rõ ràng, không chứa payload |
-| `correlation_id` | Tham chiếu ngẫu nhiên cho tương quan trong phạm vi được duyệt |
-| `user_email`, `request_body`, `access_token` | Không được có trong luồng vận hành chung của ví dụ |
-| `subject_ref` hoặc `source_ip` | Chỉ xem xét ở sự kiện và vùng có mục đích an ninh cụ thể, không tự sao chép sang mọi tín hiệu |
+| Sample Operational Telemetry Field | Illustrative Policy |
+| --- | --- |
+| `event_type` | Cataloged event code; never concatenate names or user text |
+| `service_name` | Approved service identifier; never read arbitrary client headers |
+| `route_template` | Pattern like `/learners/{learnerId}/enrollments`, omitting parameter values |
+| `outcome` | One of finite defined results |
+| `duration_ms` | Numeric value with clear unit; zero payloads |
+| `correlation_id` | Random correlation reference within approved scope |
+| `user_email`, `request_body`, `access_token` | Excluded from general operational flows in example |
+| `subject_ref` or `source_ip` | Considered only in specific security zones/events; never auto-copied across signals |
 
-Không chấp nhận object lồng hoặc chuỗi JSON tự do chỉ vì trường cha nằm trong danh sách cho phép. Schema cần kiểm tra đệ quy, kiểu và giới hạn, hoặc chỉ nhận các trường có cấu trúc đã biết.
+Never accept arbitrary nested objects or JSON strings simply because a parent key is allowlisted. Schemas must validate recursively with types and bounds, or accept strictly known flat structures.
 
-### 4.2. Tách nhu cầu vận hành, an ninh và chẩn đoán đặc biệt
+### 4.2. Separating Operational, Security, and Special Diagnostic Zones
 
-| Vùng ví dụ | Nhu cầu | Cách giới hạn |
-|---|---|---|
-| Quan sát vận hành chung | Tỷ lệ lỗi, độ trễ, tài nguyên, tương quan request | Không định danh trực tiếp; nhóm giá trị hữu hạn; quyền đọc theo trách nhiệm |
-| Sự kiện an ninh hoặc audit | Phát hiện lạm dụng, điều tra và truy vết thao tác | Chỉ giữ định danh cần thiết; quyền chặt hơn, mục đích và retention riêng |
-| Chẩn đoán đặc biệt | Điều tra một lỗi không giải quyết được bằng tín hiệu thường | Phạm vi, người truy cập, thời hạn, đích lưu và tự hết hiệu lực |
+| Example Zone | Need | Restriction Approach |
+| --- | --- | --- |
+| General operational observability | Error rates, latency, resources, request correlation | Zero direct identifiers; bounded values; role-scoped read ACLs |
+| Security or audit events | Abuse detection, investigation, action trails | Keep only needed identifiers; stricter ACLs, separate purpose and retention |
+| Special diagnostics | Investigate bugs unsolvable via normal signals | Explicit scope, viewers, TTL, target store, automatic expiration |
 
-Tách vùng phải có cơ chế thực thi ở kho, API và exporter. Hai dashboard trên cùng một API có quyền đọc toàn bộ không tạo ra cách ly dữ liệu.
+Zone separation requires enforcement at storage, APIs, and exporters. Two dashboards querying one unrestricted API provide zero data isolation.
 
-Không loại bỏ sự kiện đăng nhập thất bại chỉ để tránh PII. Có thể giữ mã sự kiện, thời điểm, kết quả và những thông tin tối thiểu được duyệt ở vùng thích hợp, đồng thời loại payload không cần thiết. Tối thiểu dữ liệu phải được thiết kế cùng yêu cầu phát hiện và điều tra.
+Never drop failed-login events merely to avoid PII. Retain approved minimal event codes, timestamps, outcomes, and needed details in the appropriate security zone while stripping unneeded payloads. Design minimization alongside detection and investigation requirements.
 
-### 4.3. Đánh giá mục đích và điều kiện thu nhận
+### 4.3. Evaluating Purposes and Collection Conditions
 
-Gắn nhãn `observability` không tự tạo điều kiện hợp lệ cho mọi thu thập. Cần xác định mục đích và các điều kiện áp dụng cho telemetry vận hành, an ninh, phân tích sản phẩm hoặc replay.
+Tagging something `observability` does not authorize arbitrary collection. Define purposes and applicable conditions for ops telemetry, security, product analytics, or session replay.
 
-Không mặc định mọi telemetry phải xin consent, cũng không dùng một consent phân tích để bật toàn bộ capture trên mọi màn hình. Nếu một hoạt động cụ thể phụ thuộc consent hoặc lựa chọn của người dùng, điểm thu nhận phải thực thi điều kiện trước khi gửi dữ liệu tương ứng.
+Do not assume all telemetry needs consent, nor use one analytics consent to turn on full-screen capture everywhere. Where specific activities depend on consent or user choice, enforcement points must block transmission prior to permitting conditions.
 
-## 5. Chọn phép biến đổi theo thuộc tính cần bảo vệ
+## 5. Choosing Transformations Based on Properties to Protect
 
-### 5.1. Thứ tự ưu tiên thiết kế
+### 5.1. Design Priority Order
 
-1. Không thu trường không cần thiết.
-2. Thay nội dung tự do bằng mã hoặc nhóm hữu hạn nếu đủ mục đích.
-3. Giảm chi tiết, che hoặc dùng định danh thay thế trong phạm vi có nhu cầu.
-4. Bảo vệ quyền, đường truyền, kho và vòng đời của dữ liệu còn lại.
+1. Do not collect unnecessary fields.
+2. Replace free text with bounded codes or enums where sufficient.
+3. Coarsen, mask, or use scoped pseudonyms where genuinely needed.
+4. Protect access, transit, storage, and lifecycle of remaining data.
 
-Mã hóa hoặc giới hạn quyền không thay thế việc giảm dữ liệu thu thập. Ngược lại, dữ liệu đã che vẫn cần được bảo vệ nếu còn khả năng liên kết.
+Encryption or access controls never replace data minimization. Conversely, masked data still requires protection if it remains linkable.
 
-### 5.2. Giới hạn của từng biện pháp
+### 5.2. Limits of Each Technique
 
-| Biện pháp | Có thể giúp gì? | Không chứng minh điều gì? |
-|---|---|---|
-| Che hoặc bỏ trường | Giảm tiết lộ trực tiếp tại vị trí được xử lý | Không bao phủ bản sao đã ghi trước đó hoặc nội dung cùng giá trị ở trường khác |
-| Tổng quát hóa | Giảm độ chi tiết như nhóm thời gian hoặc nhóm địa bàn | Nhóm hiếm hoặc kết hợp thuộc tính vẫn có thể nhận diện |
-| Hash không khóa | Tạo giá trị ổn định để đối chiếu | Không bảo vệ tốt dữ liệu dễ đoán trước phép thử từ điển |
-| Định danh thay thế có phạm vi | Hỗ trợ tương quan trong phạm vi cần thiết | Không tự làm dữ liệu vô danh hoặc cho phép chia sẻ công khai |
-| Sampling | Giảm số sự kiện được giữ | Một sự kiện được chọn vẫn có thể chứa nguyên PII |
-| Mã hóa | Hạn chế đọc khi thiếu quyền hoặc khóa | Không hạn chế người đã có quyền truy vấn hợp lệ dùng quá mục đích |
+| Technique | What It Helps With | What It Does Not Prove |
+| --- | --- | --- |
+| Masking or dropping fields | Reduces direct exposure at processing point | Covers prior copies or identical values appearing in other fields |
+| Generalization | Lowers granularity (e.g., time buckets or regions) | Rare groups or attribute combos can still identify |
+| Unkeyed hashing | Yields deterministic values for matching | Fails to protect low-entropy inputs against dictionary attacks |
+| Scoped pseudonyms | Supports correlation within bounded scope | Does not render data anonymous or safe for public release |
+| Sampling | Reduces retained event volume | Selected events can still carry raw PII |
+| Encryption | Blocks unauthorized reading without keys | Does not stop legitimately authorized readers from overusing data |
 
-Nếu cần định danh thay thế ổn định, phải xác định miền liên kết, thời hạn, ai được ánh xạ ngược và cơ chế quản lý khóa hoặc bảng ánh xạ. Có thể dùng cơ chế mật mã đã được chấp nhận cho mục đích thích hợp; không tự thiết kế thuật toán và không gọi một chuỗi hash là “ẩn danh” theo mặc định.
+If stable pseudonyms are required, define linking domains, lifetimes, who holds reverse-mapping rights, and key/table governance. Use approved cryptographic mechanisms where suitable; never roll custom schemes and never label raw hashes "anonymous" by default.
 
-Trace ID ngẫu nhiên theo giao dịch có thể hỗ trợ tương quan lỗi mà không cần email. Tuy nhiên, nếu trace đi kèm dữ liệu khác cho phép nhận diện, quyền truy cập và retention vẫn phải phù hợp.
+Random per-transaction trace IDs correlate errors without emails. Still, if accompanying fields enable identification, ACLs and retention must match sensitivity.
 
-## 6. Kiểm soát dữ liệu ngay tại điểm phát sinh
+## 6. Controlling Data Right at the Point of Generation
 
-### 6.1. Tạo sự kiện có cấu trúc thay vì ghi object nghiệp vụ
+### 6.1. Emitting Structured Events Instead of Serializing Business Objects
 
-Ví dụ dưới đây dùng dữ liệu tổng hợp để minh họa một bản ghi không phù hợp cho luồng vận hành chung:
+The synthetic example below illustrates a record unsuitable for general operational streams:
 
 ```json
 {
   "event": "enrollment_failed",
   "url": "/learners/learner-test-17/enroll?email=lan.test@example.invalid",
   "requestBody": {
-    "fullName": "Nguyễn Lan Mẫu",
-    "note": "Nội dung tự do do người dùng nhập"
+    "fullName": "Sample Learner Name",
+    "note": "User-entered free text content"
   },
-  "error": "Không thể xử lý hồ sơ lan.test@example.invalid"
+  "error": "Unable to process profile lan.test@example.invalid"
 }
 ```
 
-Che trường email trong body vẫn để lại giá trị ở URL và error. Với nhu cầu biết tỷ lệ lỗi và điều tra luồng xử lý, sự kiện có thể được đặc tả lại như sau:
+Masking `email` inside `requestBody` leaves the value exposed in `url` and `error`. For error-rate tracking and flow debugging, re-specify the event as:
 
 ```json
 {
@@ -189,11 +189,11 @@ Che trường email trong body vẫn để lại giá trị ở URL và error. V
 }
 ```
 
-`correlation_id` phải được sinh hoặc xác minh theo quy tắc đáng tin cậy, không sao chép nguyên một header tùy ý chứa dữ liệu người dùng. Mã lý do và tên sự kiện cũng phải đến từ danh mục, không phải thông báo lỗi tự do được đổi tên.
+`correlation_id` must be generated or validated reliably—never copy arbitrary client headers containing user data. Reason codes and event names must come from catalogs, not renamed free-text errors.
 
-Sự kiện an ninh cần định danh chủ thể sẽ có hợp đồng và đích riêng. Không thêm `user_email` vào mọi sự kiện để xử lý một vài ca điều tra cần đối chiếu danh tính.
+Security events needing subject IDs use separate contracts and destinations. Never put `user_email` into every operational event just to aid occasional identity lookups.
 
-### 6.2. Pseudocode cho điểm phát sự kiện
+### 6.2. Pseudocode for Event Emission Points
 
 ```text
 function emitEnrollmentFailure(trustedContext, failureCode, duration):
@@ -215,253 +215,253 @@ function emitEnrollmentFailure(trustedContext, failureCode, duration):
     publishToApprovedTelemetryPath(safeEvent)
 ```
 
-Hàm không nhận một entity để serialize và không ghép đầu vào gốc vào thông báo khi validation lỗi. Bộ đếm từ chối chỉ dùng mã hữu hạn, tránh tạo nhãn mới từ tên trường hoặc nội dung không tin cậy.
+This function takes no business entity to serialize and interpolates no raw inputs into validation errors. Rejection counters use bounded reason codes to avoid minting labels from untrusted inputs.
 
-Pseudocode minh họa sự kiện vận hành thông thường. Với sự kiện audit bắt buộc, cần quy trình bảo đảm ghi nhận riêng: giữ được sự kiện tối thiểu hợp lệ hoặc áp dụng hành vi nghiệp vụ đã đặc tả khi không ghi được. Không dùng lỗi schema như một cách làm biến mất mọi dấu vết của thao tác quan trọng.
+This pseudocode illustrates routine operational events. Mandatory audit events need dedicated persistence guarantees: keep valid minimal events or enforce contracted business behavior on write failures—never let schema errors erase critical operation trails.
 
-### 6.3. Xử lý exception, URL và nội dung tự do
+### 6.3. Handling Exceptions, URLs, and Free Text
 
-Thông báo exception có thể chứa tham số SQL, nội dung phản hồi từ dịch vụ khác, tên tệp hoặc giá trị người dùng. Stack trace có thể hữu ích, nhưng không mặc định mọi trường kèm theo đều an toàn.
+Exception messages can embed SQL parameters, upstream responses, filenames, or user inputs. Stack traces help yet never guarantee all attached metadata is safe.
 
-Có thể đặc tả một profile lỗi gồm loại lỗi đã ánh xạ, mã lỗi, stack frame được chấp nhận và correlation ID. Nếu cần thông tin chi tiết hơn, chuyển sang quy trình chẩn đoán được cấp quyền, không bật capture toàn bộ cho mọi request.
+Specify an error profile containing mapped error types, codes, approved stack frames, and correlation IDs. When deeper details are needed, escalate to authorized diagnostic workflows instead of turning full payload capture on for everyone.
 
-Với URL, dùng route template nếu đủ mục tiêu; loại query không cần và kiểm soát cả path có tham số. Không chỉ xóa query rồi giữ `/users/lan.test@example.invalid` trong path. Nếu router không nhận diện được tuyến, dùng nhóm cố định như `unmatched` thay vì raw path.
+For URLs, use route templates where sufficient; drop unneeded query params and govern path parameters too. Never strip query strings while keeping `/users/lan.test@example.invalid` in the path. For unmatched routes, log a fixed bucket like `unmatched` instead of raw paths.
 
-Với nội dung tự do, lựa chọn an toàn thường là không thu ở luồng vận hành chung. Regex là lớp hỗ trợ phát hiện hoặc giảm rủi ro còn sót, không phải bằng chứng đã bao phủ mọi ngôn ngữ, kiểu mã hóa, cấu trúc lồng và dữ liệu bất thường.
+For free text, the safest option is omitting it from general operational streams. Regexes help detect residual leaks yet never guarantee coverage across all languages, encodings, nested structures, and edge inputs.
 
-## 7. Yêu cầu riêng cho metric, trace và baggage
+## 7. Specific Requirements for Metrics, Traces, and Baggage
 
-### 7.1. Không dùng định danh cá nhân làm nhãn metric chung
+### 7.1. Never Use Personal Identifiers as General Metric Labels
 
-Mỗi tập giá trị nhãn có thể tạo chuỗi thời gian riêng. Prometheus cảnh báo tránh dùng các chiều có cardinality cao như user ID, email hoặc tập giá trị không giới hạn. Trong thiết kế quyền riêng tư, điều này còn tránh biến kho metric thành lịch sử hoạt động theo từng người. [Prometheus: Metric and label naming](https://prometheus.io/docs/practices/naming/)
+Each unique label combination creates a new time series. Prometheus warns against high-cardinality dimensions like user IDs, emails, or unbounded sets. In privacy design, this also prevents turning metric stores into per-person activity timelines. [Prometheus: Metric and label naming](https://prometheus.io/docs/practices/naming/)
 
-Ví dụ nhãn không phù hợp cho metric vận hành chung:
+Unsuitable labels for general operational metrics:
 
 ```text
 learning_requests_total{email="lan.test@example.invalid",path="/learners/learner-test-17"}
 ```
 
-Một thiết kế có thể dùng tập nhãn hữu hạn theo hợp đồng:
+A design using contracted bounded labels:
 
 ```text
 learning_requests_total{route="enrollment",method="POST",outcome="rejected"}
 ```
 
-Ngay cả các nhóm hữu hạn cũng cần xét độ chi tiết. Một nhóm chỉ có một người hoặc một tenant rất nhỏ vẫn có thể tiết lộ hoạt động khi kết hợp với thời gian. Không kết luận “đã tổng hợp nên vô danh” chỉ từ việc không có email.
+Even bounded buckets need granularity checks. A bucket holding one user or a tiny tenant can still leak activity over time. Never declare data "aggregated and anonymous" solely because emails are absent.
 
-Cần kiểm tra exemplar và liên kết từ metric sang trace. Nhãn metric an toàn chưa chứng minh trace được dẫn tới cũng có quyền và nội dung phù hợp.
+Inspect exemplars and metric-to-trace links too. Safe metric labels do not prove linked traces enforce proper content and permissions.
 
-### 7.2. Trace không chỉ có attribute
+### 7.2. Traces Are More Than Attributes
 
-Tên span như `GET /learners/learner-test-17` có thể tạo cùng rủi ro với URL trong log. Yêu cầu phải bao phủ span name, attribute, event, exception, resource metadata và dữ liệu bổ sung do instrumentation tự ghi.
+Span names like `GET /learners/learner-test-17` pose the exact same risk as raw URLs in logs. Requirements must cover span names, attributes, events, exceptions, resource metadata, and auto-instrumented extras.
 
-Sampling giảm khối lượng nhưng không làm sạch phần được giữ. Tail sampling còn có thể đệm trace trước khi quyết định giữ, nên cần biết dữ liệu đã đi qua bộ nhớ, queue hoặc tệp nào trước bước đó.
+Sampling cuts volume without sanitizing kept traces. Tail sampling also buffers full traces in memory, queues, or disk prior to sampling decisions—map where un-sampled data lives beforehand.
 
-Khi thêm liên kết log–trace, không nhân bản định danh người dùng sang mọi tín hiệu chỉ để dễ tìm kiếm. Dùng tham chiếu tương quan phù hợp và cơ chế đối chiếu có kiểm soát khi thật sự cần.
+When linking logs and traces, never duplicate user IDs across all signals merely for search convenience. Use correlation IDs and controlled reconciliation when genuinely required.
 
-### 7.3. Baggage là đường truyền dữ liệu qua ranh giới
+### 7.3. Baggage Is a Cross-Boundary Data Channel
 
-OpenTelemetry lưu ý baggage nhạy cảm có thể theo header tới tài nguyên ngoài dự kiến, kể cả API bên thứ ba; baggage cũng không có kiểm tra toàn vẹn tích hợp để chứng minh các giá trị thuộc về hệ thống của mình. Do đó, không coi baggage đầu vào là nguồn đáng tin cậy cho tenant, quyền hoặc danh tính. [OpenTelemetry: Baggage security considerations](https://opentelemetry.io/docs/concepts/signals/baggage/#baggage-security-considerations)
+OpenTelemetry warns that sensitive baggage can travel in headers to unintended external destinations, including third-party APIs; baggage also lacks built-in integrity protection proving origin. Never trust inbound baggage for tenants, permissions, or identities. [OpenTelemetry: Baggage security considerations](https://opentelemetry.io/docs/concepts/signals/baggage/#baggage-security-considerations)
 
-Trong hệ thống mẫu:
+In the sample system:
 
-- Không đưa email, thông tin liên hệ, cookie, token hoặc payload người dùng vào baggage.
-- Chỉ cho phép một tập khóa và giá trị phục vụ mục đích đã xác định; giới hạn kích thước.
-- Kiểm tra context nhận từ client hoặc dịch vụ ngoài trước khi dùng cho tương quan.
-- Có chính sách propagation theo đích; không tự chuyển toàn bộ context nội bộ sang mọi endpoint.
-- Kiểm tra cả các client HTTP, RPC, message và cơ chế retry có thể tự truyền context.
+- Never place emails, contact info, cookies, tokens, or user payloads in baggage.
+- Allow only defined purpose-bound keys and values; cap sizes.
+- Validate contexts received from clients or external services before correlating.
+- Enforce per-destination propagation policies; never auto-forward internal context to every endpoint.
+- Check all HTTP, RPC, and messaging clients plus retries that auto-propagate context.
 
-Baggage không tự trở thành attribute trong mọi tín hiệu; instrumentation hoặc mã bổ sung có thể sao chép nó. Vì thế cần kiểm tra cả bước truyền lẫn bước biến đổi thành attribute, không chỉ nhìn trace của dịch vụ đầu tiên.
+Baggage does not automatically become attributes everywhere, though instrumentation or custom code may copy it. Verify both propagation and attribute-mapping steps rather than checking only the first service's trace.
 
-## 8. Pipeline, lưu trữ và hành vi khi lỗi
+## 8. Pipelines, Storage, and Failure Behavior
 
-### 8.1. Nhiều lớp bảo vệ với trách nhiệm rõ ràng
+### 8.1. Defense in Depth with Clear Responsibilities
 
-Kiểm soát ở nguồn giảm việc thu thập không cần thiết. Agent hoặc collector kiểm tra chính sách là lớp bổ sung cho dữ liệu từ nhiều nguồn, routing và ranh giới xuất. Kho đích thực thi quyền, retention và giới hạn chia sẻ.
+Source-side controls prevent unneeded collection. Agents or policy-enforcing collectors add multi-source checking, routing, and egress boundaries. Target stores enforce ACLs, retention, and sharing limits.
 
-Thứ tự processor có ý nghĩa. Nếu một exporter debug hoặc queue thô nhận dữ liệu trước bộ lọc, dữ liệu có thể đã bị tiết lộ dù exporter chính chỉ nhận bản đã xử lý. Cần mô tả cả fan-out, pipeline phụ, đường replay và log nội bộ của collector.
+Processor ordering matters. If a debug exporter or raw queue taps data before filters, leaks occur even when the primary exporter receives clean data. Document fan-outs, side pipelines, replay paths, and collector internal logs.
 
-Không dùng tên trường đã được duyệt như bảo đảm duy nhất. Collector có thể kiểm tra schema, kiểu và giá trị theo profile, nhưng không tự hiểu mọi ngữ nghĩa nghiệp vụ. Yêu cầu ở nguồn và kiểm thử dữ liệu thực tế vẫn cần thiết.
+Approved field names alone are insufficient assurance. Collectors validate schemas, types, and formats per profile yet cannot grasp all business semantics. Source-side rules and real-data tests remain essential.
 
-### 8.2. Không fallback sang dữ liệu thô
+### 8.2. Never Fall Back to Raw Data
 
-Ví dụ hành vi lỗi cần đặc tả:
+Illustrative failure contracts:
 
-| Điều kiện | Hành vi trong thiết kế mẫu |
-|---|---|
-| Trường không được phép hoặc sai kiểu ở sự kiện vận hành | Bỏ trường hoặc từ chối payload theo profile; tạo tín hiệu tối thiểu với mã lỗi hữu hạn |
-| Chính sách mới không hợp lệ | Không kích hoạt cấu hình có thể bỏ kiểm soát; giữ hoặc dừng theo phương án đã duyệt |
-| Không biến đổi được giá trị | Không trả nguyên đầu vào như một cách khắc phục |
-| Exporter hoặc collector mất kết nối | Dùng buffer dữ liệu đã được phép, có giới hạn và bảo vệ; vượt giới hạn xử lý theo mức quan trọng |
-| Buffer đầy | Không ghi payload thô sang tệp không quản lý; có cảnh báo và số liệu mất tín hiệu phù hợp |
-| Audit bắt buộc không thể ghi bền vững | Áp dụng quy tắc của thao tác liên quan, có thể từ chối thao tác nếu yêu cầu đã quy định |
+| Condition | Behavior in Sample Design |
+| --- | --- |
+| Disallowed field or wrong type in ops event | Drop field or reject payload per profile; emit minimal signal with bounded error code |
+| Invalid new policy config | Refuse activating config that could drop guards; keep last valid or halt per approved plan |
+| Value transformation fails | Never pass raw input through as a fallback |
+| Exporter or collector unreachable | Buffer only approved-profile data with capacity limits and protection; apply criticality rules on overflow |
+| Buffer full | Never dump raw payloads to unmanaged files; alert and count dropped signals |
+| Mandatory audit fails durable write | Enforce linked operation rules, potentially blocking the operation per policy |
 
-Không mặc định dừng toàn bộ nghiệp vụ chỉ vì mất metric vận hành. Cũng không mặc định tiếp tục mọi thao tác nhạy cảm khi mất audit bắt buộc. Đây là hai quyết định cần được thiết kế theo loại tín hiệu và rủi ro.
+Never halt all business operations for lost operational metrics. Nor proceed with sensitive actions when mandatory audits fail. Design both behaviors separately by signal class and risk.
 
-Quarantine không phải ngoại lệ để giữ payload nhạy cảm vô thời hạn. Nếu có vùng cách ly dữ liệu lỗi, phải xác định rõ loại dữ liệu được nhận, quyền, bảo vệ, hạn dùng và quy trình xử lý; không tự động sao chép mọi bản bị từ chối vào đó.
+Quarantines are not excuses to keep sensitive payloads indefinitely. If bad-data quarantine exists, define accepted contents, ACLs, protections, TTLs, and cleanup—never auto-dump all rejected inputs there.
 
-### 8.3. Quyền, mã hóa và vòng đời
+### 8.3. Permissions, Encryption, and Lifecycle
 
-Cần bảo vệ đường truyền, xác thực nguồn gửi và đích nhận, mã hóa lưu trữ, quyền truy vấn, quyền export và thông tin xác thực của pipeline. Collector có thể giữ token truy cập nhà cung cấp nên cấu hình và secret của nó cũng là tài sản cần bảo vệ.
+Protect transit, authenticate senders and receivers, encrypt at rest, and govern query ACLs, export ACLs, and pipeline credentials. Collectors holding vendor API keys make collector configs and secrets sensitive assets too.
 
-Giới hạn theo tenant hoặc môi trường phải được thực thi ở API và kho, không chỉ qua một filter trên dashboard. Người có quyền sửa truy vấn hoặc dùng API trực tiếp không được vượt phạm vi đã cấp.
+Enforce tenant or environment isolation at APIs and stores, not merely dashboard UI filters. Users with raw query or direct API access must stay strictly within granted scope.
 
-Retention phải bao phủ index, object thô, cache, alert, ticket, tệp tải, buffer, replay và backup liên quan. Dữ liệu biến mất khỏi kết quả tìm kiếm không tự chứng minh mọi bản sao đã được loại bỏ.
+Retention must cover indices, raw object dumps, caches, alerts, tickets, downloads, buffers, replays, and backups. Disappearing from search results does not prove every copy cleared.
 
-## 9. Bộ yêu cầu bảo mật có thể nghiệm thu
+## 9. Acceptable Security Requirement Set
 
-| ID | Phát biểu yêu cầu mẫu | Tiêu chí chấp nhận và bằng chứng |
-|---|---|---|
-| REQ-TEL-01 | Mỗi luồng telemetry phải có chủ sở hữu, mục đích, schema, đích và retention được xác định trước khi mở. | Đối chiếu danh mục với các SDK, agent, proxy và exporter đang hoạt động; không có đường phát sinh không được quản lý. |
-| REQ-TEL-02 | Luồng vận hành chung chỉ nhận trường và giá trị theo profile; không nhận body, bí mật xác thực hoặc định danh trực tiếp trong ví dụ. | Fixture có dữ liệu nhận biết không xuất hiện ở nội dung, metadata hoặc bản sao thuộc phạm vi cấm. |
-| REQ-TEL-03 | URL và tên span phải dùng biểu diễn đã duyệt, không giữ tham số định danh hoặc query không cần. | Thử route có ID, email trong path, tuyến không khớp và query có token; kiểm tra từng lớp phát sinh. |
-| REQ-TEL-04 | Nhãn metric vận hành phải thuộc tập hữu hạn đã duyệt, không dùng email, user ID hoặc raw URL. | Thu fixture nhiều chủ thể; các định danh không thành nhãn, tên metric hay resource attribute ngoài profile. |
-| REQ-TEL-05 | Baggage và context truyền tới đích ngoài phải tuân chính sách riêng; dữ liệu đầu vào không được dùng thay xác minh quyền. | Bơm baggage chứa định danh và giá trị giả; kiểm tra header ra và quyết định tenant, phân quyền không bị thay đổi. |
-| REQ-TEL-06 | Mọi đường xuất, queue và log nội bộ phải áp dụng mức bảo vệ phù hợp; lỗi không được fallback sang payload thô. | Tiêm lỗi lọc, exporter, cấu hình và buffer; kiểm tra stdout, disk, retry và exporter phụ. |
-| REQ-TEL-07 | Quyền đọc và export phải giới hạn theo vùng dữ liệu, vai trò và tenant đã xác định. | Thử truy vấn trực tiếp, dashboard, API tải và liên kết chia sẻ bằng danh tính ngoài quyền. |
-| REQ-TEL-08 | Chẩn đoán đặc biệt phải có phạm vi và thời hạn, tự hết hiệu lực; không tắt bộ quy tắc cấm bí mật xác thực. | Kích hoạt profile thử, chờ mốc hết hạn và thử rollback; không duy trì capture ngoài cửa sổ đã duyệt. |
-| REQ-TEL-09 | Nội dung alert, ticket và export phải theo hợp đồng riêng, không sao chép payload hoặc URL có token. | Gây lỗi bằng fixture; kiểm tra thông báo và hệ thống nhận, không chỉ kho telemetry chính. |
-| REQ-TEL-10 | Schema, SDK, agent hoặc cấu hình thay đổi phải chạy kiểm chứng liên quan trước khi phụ thuộc vào bản mới. | Thêm trường, đổi instrumentation hoặc bật tính năng; đường phát sinh mới không tự được chấp nhận. |
-| REQ-TEL-11 | Vòng đời và xử lý sau restore phải ngăn dữ liệu hoặc cấu hình thu nhận đã hết hạn trở lại trạng thái hoạt động. | Kiểm tra dọn theo các lớp, restore snapshot và đối soát chính sách trước mở luồng. |
-| REQ-TEL-12 | Tín hiệu vận hành và an ninh cần thiết phải vẫn hữu ích sau biến đổi theo tiêu chí đã định. | Diễn tập phát hiện lỗi hoặc lạm dụng bằng dữ liệu tổng hợp; đánh giá cả chất lượng điều tra và phạm vi dữ liệu. |
+| ID | Sample Requirement Statement | Acceptance Criteria and Evidence |
+| --- | --- | --- |
+| REQ-TEL-01 | Every telemetry flow defines owner, purpose, schema, destination, and retention prior to activation. | Reconcile catalog against active SDKs, agents, proxies, and exporters; zero unmanaged paths. |
+| REQ-TEL-02 | General ops flows accept only profile fields and values; exclude bodies, auth secrets, and direct IDs in example. | Synthetic fixtures with identifiable data never appear in disallowed content, metadata, or copies. |
+| REQ-TEL-03 | URLs and span names use approved representations, omitting ID parameters and unneeded queries. | Test routes with IDs, emails in paths, unmatched routes, and tokenized queries across every emission layer. |
+| REQ-TEL-04 | Ops metric labels belong to approved finite sets, excluding emails, user IDs, and raw URLs. | Run multi-subject fixtures; identifiers never enter labels, metric names, or out-of-profile resource attributes. |
+| REQ-TEL-05 | Baggage and external context propagation obey destination policies; inbound values never replace authorization checks. | Inject spoofed baggage with identifiers; verify egress headers and unchanged tenant/permission decisions. |
+| REQ-TEL-06 | All exports, queues, and internal logs enforce commensurate protections; failures never fall back to raw payloads. | Inject filter, exporter, config, and buffer faults; inspect stdout, disk, retries, and side exporters. |
+| REQ-TEL-07 | Read and export permissions isolate strictly by zone, role, and tenant. | Test direct queries, dashboards, download APIs, and share links using unauthorized identities. |
+| REQ-TEL-08 | Special diagnostics carry scope and TTL, auto-expiring; never disable auth-secret exclusions. | Activate test profile, wait past expiry, test rollbacks; capture never persists beyond approved window. |
+| REQ-TEL-09 | Alerts, tickets, and exports obey separate contracts, omitting raw payloads or tokenized URLs. | Trigger faults with fixtures; inspect notifications and downstream receivers, not solely primary stores. |
+| REQ-TEL-10 | Schema, SDK, agent, or config changes run verification before relying on new versions. | Add fields, alter instrumentation, or toggle features; unapproved new paths never auto-accept. |
+| REQ-TEL-11 | Lifecycle and post-restore handling block expired data or stale capture configs from reopening active. | Verify layered cleanup, snapshot restores, and policy reconciliation prior to opening flows. |
+| REQ-TEL-12 | Required operational and security signals remain actionable post-minimization per defined criteria. | Drill error detection and abuse investigation with synthetic data; assess both investigation quality and data scope. |
 
-Không dùng việc bật một processor làm bằng chứng duy nhất cho các yêu cầu. Bằng chứng cần thể hiện cấu hình hiệu lực, đường dữ liệu thực tế, trường hợp lỗi và những bản sao đã được quan sát.
+Never cite enabling a processor as sole proof for requirements. Evidence must demonstrate effective configs, actual data flows, failure branches, and observed copies.
 
-## 10. Kiểm thử cả rò rỉ dữ liệu và giá trị quan sát
+## 10. Testing Both Data Leakage and Observability Value
 
-### 10.1. Tạo corpus dữ liệu tổng hợp
+### 10.1. Building a Synthetic Corpus
 
-Bộ fixture nên có email thử nghiệm, định danh chủ thể và tenant, chuỗi giả làm bí mật xác thực, nội dung tiếng Việt, ký tự đặc biệt, URL có tham số và object lồng nhau. Mỗi nhóm dữ liệu có dấu hiệu nhận biết để đối chiếu đường đi.
+Fixtures should include test emails, subject/tenant IDs, fake secret strings, Vietnamese text, special characters, parameterized URLs, and nested objects. Each group carries identifiable markers to trace paths.
 
-Không dùng thông tin thật của nhân viên hoặc khách hàng làm canary. Các đích nhận và exporter thử phải được kiểm soát để chính phép thử không phát tán dữ liệu nhạy cảm ra ngoài.
+Never use real employee or customer details as canaries. Control test destinations and exporters so testing itself never leaks sensitive data externally.
 
-Cần tạo cả nhánh thành công, từ chối quyền, sai định dạng, timeout và lỗi không xử lý thông thường. PII thường đi qua nhánh exception hoặc debug mà ca chạy thành công không chạm tới.
+Exercise success, permission-denied, malformed-input, timeout, and unhandled-exception branches. PII routinely escapes through exception or debug paths untouched by happy-path tests.
 
-### 10.2. Ma trận ca thử
+### 10.2. Test Matrix
 
-| Ca thử | Thiết lập hoặc thao tác | Kết quả mong đợi |
-|---|---|---|
-| TC-TEL-01 | Request fixture có email, ghi chú và chuỗi bí mật | Luồng vận hành không có trường cấm ở log, trace, metadata hoặc thông báo |
-| TC-TEL-02 | Email và ID nằm trong path, query, route không khớp | Chỉ biểu diễn tuyến đã duyệt được xuất; không fallback sang raw URL |
-| TC-TEL-03 | Exception chứa object lồng, tham số dữ liệu và nội dung dịch vụ ngoài | Lỗi vận hành giữ mã cần thiết, không serialize payload bị cấm |
-| TC-TEL-04 | Dữ liệu ở JSON lồng, mảng, tên tệp và chuỗi serialize | Quy tắc schema và đường phát sinh không chỉ kiểm tra trường cấp đầu |
-| TC-TEL-05 | Nhiều người dùng tạo cùng loại request | Không sinh nhãn hoặc tên metric theo từng người; số liệu vẫn đếm đúng |
-| TC-TEL-06 | Gắn baggage giả hoặc header correlation chứa email | Không thay tenant hoặc quyền; context đầu ra không mang trường bị cấm |
-| TC-TEL-07 | Gọi đích ngoài qua nhiều HTTP client, RPC hoặc message | Propagation đúng chính sách cho từng đích, kể cả retry |
-| TC-TEL-08 | Bật auto-instrumentation và tính năng thu exception | Không phát sinh trường ngoài profile mà chưa được phát hiện |
-| TC-TEL-09 | Collector mất kết nối, exporter lỗi hoặc buffer đầy | Không ghi payload thô sang stdout, tệp dự phòng hoặc pipeline phụ |
-| TC-TEL-10 | Bộ lọc lỗi hoặc cấu hình chính sách không hợp lệ | Không bỏ qua bảo vệ; có tín hiệu tối thiểu và trạng thái vận hành đúng |
-| TC-TEL-11 | Người dùng tenant A truy vấn dữ liệu tenant B qua API trực tiếp | Không vượt quyền bằng cách bỏ filter của dashboard |
-| TC-TEL-12 | Alert, ticket và export được tạo từ sự kiện fixture | Không mang payload hoặc URL có token ra kênh quyền rộng hơn |
-| TC-TEL-13 | Profile chẩn đoán hết hạn hoặc bị rollback cấu hình | Capture không tự duy trì hoặc bật lại ngoài cửa sổ |
-| TC-TEL-14 | Dữ liệu hết retention hoặc được restore từ snapshot cũ | Áp dụng chính sách vòng đời và thu nhận hiện hành trước mở truy cập |
-| TC-TEL-15 | Diễn tập một chuỗi lỗi và một kịch bản lạm dụng | Tín hiệu đủ để phát hiện, tương quan và điều tra theo tiêu chí đã định |
-| TC-TEL-16 | Trường hoặc label mới được thêm cùng bản SDK mới | Bước kiểm chứng nhận ra thay đổi; không tự chấp nhận dữ liệu chưa phân loại |
+| Test Case | Setup or Action | Expected Outcome |
+| --- | --- | --- |
+| TC-TEL-01 | Fixture request carrying email, note, and secret string | Ops flow omits forbidden fields across logs, traces, metadata, and alerts |
+| TC-TEL-02 | Email and ID in path, query, and unmatched route | Only approved route patterns emitted; zero raw-URL fallbacks |
+| TC-TEL-03 | Exception wrapping nested objects, query params, and external responses | Ops error logs keep needed codes without serializing forbidden payloads |
+| TC-TEL-04 | Data inside nested JSON, arrays, filenames, and serialized strings | Schema rules and paths inspect beyond top-level keys |
+| TC-TEL-05 | Multiple users trigger identical request types | Zero per-user metric labels or names; counts stay accurate |
+| TC-TEL-06 | Inject fake baggage or correlation headers with emails | Tenant and permissions unchanged; outbound headers drop forbidden keys |
+| TC-TEL-07 | Call external targets via HTTP clients, RPC, and messaging | Propagation matches per-destination policy, including retries |
+| TC-TEL-08 | Enable auto-instrumentation and exception capture | Zero undetected out-of-profile fields emitted |
+| TC-TEL-09 | Collector disconnects, exporter fails, or buffer fills | Zero raw payloads written to stdout, fallback files, or side pipelines |
+| TC-TEL-10 | Filter error or invalid policy configuration | Protections never bypassed; minimal signal and accurate ops status emitted |
+| TC-TEL-11 | Tenant A user queries tenant B data via direct API | Cannot bypass via omitting dashboard UI filters |
+| TC-TEL-12 | Alerts, tickets, and exports generated from fixture events | Zero payloads or tokenized URLs sent to broader-access channels |
+| TC-TEL-13 | Diagnostic profile expires or config rolls back | Capture neither persists nor re-enables outside window |
+| TC-TEL-14 | Data hits retention expiry or restores from old snapshot | Lifecycle and current capture policies applied before reopening access |
+| TC-TEL-15 | Drill a failure chain and an abuse scenario | Signals suffice to detect, correlate, and investigate per defined criteria |
+| TC-TEL-16 | New field or label introduced via SDK upgrade | Verification catches the change; unclassified data never auto-accepted |
 
-Kiểm tra cần quan sát tại nhiều ranh giới: đầu ra ứng dụng, agent, buffer, collector, kho đích và kênh chia sẻ. Chỉ tìm trong giao diện đã che dữ liệu có thể bỏ qua payload vẫn còn trong API hoặc index thô.
+Inspect across boundaries: app output, agents, buffers, collectors, destination stores, and sharing channels. Searching only a masked UI misses raw payloads lingering in APIs or raw indices.
 
-### 10.3. Sampling và kiểm tra vắng mặt
+### 10.3. Sampling and Absence Checks
 
-Trong môi trường thử, có thể chọn chế độ giữ toàn bộ tín hiệu cho tập fixture để kiểm tra đường dữ liệu xác định, rồi thử riêng cấu hình sampling vận hành. Nếu một marker không xuất hiện vì sự kiện bị sampling loại bỏ, chưa thể kết luận bộ lọc đã làm đúng.
+In test environments, temporarily retain 100% of signals for fixture sets to verify deterministic paths, then test production sampling configs separately. If a marker is absent simply because sampling dropped the event, that proves nothing about filtering.
 
-Tìm marker là kỹ thuật hỗ trợ, không phải chứng minh tổng quát. Chuỗi có thể bị mã hóa, tách nhỏ hoặc biến đổi; ngược lại, một marker nằm ở đúng vùng an ninh được cấp phép không nhất thiết là vi phạm. Kết quả phải được đánh giá theo vị trí, mục đích và profile áp dụng.
+Marker searches are supporting checks, not general proofs. Strings can be encoded, chunked, or transformed; conversely, a marker inside an authorized security zone may be valid. Judge findings by location, purpose, and applicable profile.
 
-Báo cáo nên nêu nguồn, phiên bản SDK, cấu hình, đích, nhánh lỗi và những lớp bản sao đã kiểm tra. Không dùng câu “không tìm thấy PII” mà không nói phạm vi quan sát.
+Reports must list sources, SDK versions, configs, destinations, error branches, and inspected copy layers. Never write "zero PII found" without specifying observation scope.
 
-### 10.4. Tiêu chí Given–When–Then
+### 10.4. Given–When–Then Criteria
 
 ```gherkin
-Scenario: Exporter lỗi không làm xuất hiện request body trong log dự phòng
-  Given sự kiện vận hành được tạo theo ops-event-v2
-    And request fixture có email và chuỗi bí mật giả
-    And exporter không kết nối được tới đích thử
-  When ứng dụng phát sinh lỗi và thực hiện cơ chế retry
-  Then buffer chỉ chứa dữ liệu được phép của profile
-    And stdout và log tự chẩn đoán không chứa request body hoặc chuỗi bí mật
-    And tín hiệu lỗi exporter dùng mã hữu hạn, không sao chép payload
-    And hành vi mất hoặc giữ tín hiệu phù hợp chính sách đã định
+Scenario: Exporter failure never leaks request bodies into fallback logs
+  Given operational events follow ops-event-v2
+    And a fixture request contains email and a fake secret string
+    And the exporter cannot connect to the test destination
+  When the app throws an error and runs retry logic
+  Then the buffer holds solely profile-permitted data
+    And stdout and self-diagnostic logs contain zero request bodies or fake secrets
+    And exporter failure signals use bounded codes without copying payloads
+    And signal drop or retention behavior obeys defined policy
 ```
 
-Ca thử cần kiểm tra đúng cơ chế buffer và fallback của phiên bản đang triển khai. Một mock chỉ xác nhận đã gọi hàm `redact()` không chứng minh các đường dữ liệu khác không làm lộ bản gốc.
+Tests must exercise the exact buffering and fallback mechanisms of the deployed version. A unit mock verifying `redact()` ran does not prove other paths avoid leaking originals.
 
-### 10.5. Kiểm chứng tính hữu ích sau tối thiểu hóa
+### 10.5. Verifying Utility Post-Minimization
 
-Từ dữ liệu tổng hợp, đội vận hành phải vẫn trả lời được những câu hỏi đã chọn: lỗi thuộc route và phiên bản nào, tỷ lệ tăng bao nhiêu, mất bao lâu và các thành phần nào cùng tham gia một request.
+From synthetic telemetry, operations must still answer chosen questions: which route and version errored, failure rate spikes, latency, and participating request components.
 
-Với vùng an ninh, cần diễn tập khả năng phát hiện hoặc điều tra theo mục tiêu riêng. Nếu thiếu một trường thật sự cần thiết, phải đánh giá và bổ sung có phạm vi, thay vì bật thu toàn bộ dữ liệu cho mọi tín hiệu.
+For security zones, drill detection and investigation against explicit goals. If a genuinely needed field is missing, evaluate and add it narrowly rather than enabling full payload capture everywhere.
 
-Có thể đặt ngân sách hiệu năng minh họa cho điểm kiểm tra: ở tải 1.000 sự kiện mỗi giây, tối đa 20 trường thuộc schema và cấu hình tham chiếu, p95 phần dựng và kiểm tra sự kiện không quá 5 ms trong bài đo 15 phút sau làm nóng. Nếu không đạt, tối ưu hoặc điều chỉnh kiến trúc; không bỏ kiểm soát để đạt chỉ số.
+An illustrative checkpoint performance budget: at 1,000 events/sec, max 20 schema fields on reference hardware, p95 event construction and validation stays under 5 ms across a 15-minute steady run post-warmup. If missed, optimize or adjust architecture—never drop controls to hit latency numbers.
 
-## 11. Vòng đời, chẩn đoán và xử lý sự cố
+## 11. Lifecycle, Diagnostics, and Incident Response
 
-### 11.1. Chọn thời hạn theo loại dữ liệu
+### 11.1. Choosing Retention by Data Category
 
-| Phạm vi ví dụ | Chính sách minh họa | Điều cần phân biệt |
-|---|---|---|
-| Log vận hành chung | Giữ 14 ngày | Thời gian truy vấn và thời gian loại bỏ các bản sao không nhất thiết cùng mốc |
-| Trace chẩn đoán thường | Giữ 7 ngày | Sampling không thay retention cho trace được giữ |
-| Sự kiện an ninh có định danh | Theo mục đích và hạn được phê duyệt riêng | Không tự dùng thời hạn log chung hoặc giữ vô hạn |
-| Chế độ chẩn đoán đặc biệt | Tự tắt sau 30 phút trong ví dụ | Hết thời gian thu nhận không tự chứng minh dữ liệu đã lưu được xóa |
-| Dữ liệu chẩn đoán đã thu | Có hạn lưu, quyền và quy trình loại bỏ riêng | Phải quản lý cả export, ticket và snapshot liên quan |
+| Example Scope | Illustrative Policy | Distinctions to Maintain |
+| --- | --- | --- |
+| General ops logs | Retain 14 days | Query availability and physical copy disposal may use separate clocks |
+| Routine diagnostic traces | Retain 7 days | Sampling does not alter retention for kept traces |
+| Identifiable security events | Per approved purpose and duration | Never default to general log limits or infinite retention |
+| Special diagnostic mode | Auto-disable after 30 minutes in example | Capture timeout does not prove collected data was deleted |
+| Collected diagnostic data | Separate retention, ACLs, disposal workflow | Must govern related exports, tickets, and snapshots too |
 
-Những con số là lựa chọn minh họa. Dự án phải xác định thời hạn phù hợp hoạt động và nghĩa vụ áp dụng, có người chịu trách nhiệm cùng bằng chứng thực thi.
+Numbers are illustrative choices. Projects determine durations suited to operations and applicable duties, assigning owners and enforcement evidence.
 
-Hết hạn phải tác động tới dữ liệu và đường truy cập liên quan. Nếu backup chưa thể loại bỏ ngay, cần chính sách bảo vệ, giới hạn sử dụng và xử lý khi phục hồi; không gọi việc xóa index là xóa sạch mọi bản sao.
+Expiry must act on data and access paths. If backups cannot selectively purge immediately, enforce access limits, usage bans, and restore handling; never call index deletion full disposal across all copies.
 
-### 11.2. Chẩn đoán tăng cường cần điều kiện kết thúc
+### 11.2. Enhanced Diagnostics Require End Conditions
 
-Một profile chẩn đoán cần nêu sự cố, dịch vụ, tập request hoặc phạm vi được phép, dữ liệu bổ sung, người đọc, đích và thời hạn. Thời hạn phải được thực thi ở cấu hình hiệu lực, không chỉ trong mô tả ticket.
+A diagnostic profile must state the incident, service, target requests/scope, extra fields, viewers, destination, and expiry. Enforce expiry in active configuration, not solely in ticket text.
 
-Không cho một cờ `debug=true` từ client tự bật capture payload. Quyền thay mức thu nhận thuộc hệ thống quản trị được kiểm soát, có audit và cơ chế trở lại trạng thái thường.
+Never let a client-sent `debug=true` flag trigger payload capture. Adjusting capture levels belongs to governed admin systems with auditing and automatic reversion.
 
-Ngay cả khi được phê duyệt chẩn đoán, bí mật xác thực vẫn không được tự động ghi vào kho. Heap dump hoặc session replay có thể vượt profile telemetry thường và phải được đánh giá như loại dữ liệu chẩn đoán riêng, với biện pháp tương ứng.
+Even under approved diagnostics, auth secrets must never log automatically. Heap dumps or session replays exceed routine telemetry profiles and require separate classification and safeguards.
 
-### 11.3. Khi phát hiện PII đã vào telemetry
+### 11.3. When PII Enters Telemetry Unexpectedly
 
-Quy trình cần xác định phạm vi bằng chứng, điểm phát sinh, thời gian, dữ liệu, bên nhận và người có thể truy cập. Chặn đường thu hoặc chia sẻ gây lỗi trước khi chỉ sửa bộ lọc hiển thị.
+Response workflows must scope evidence, emission points, timeframe, data, recipients, and potential viewers. Stop the faulty collection or sharing path before merely patching viewer masks.
 
-Các bước xử lý có thể gồm hạn chế truy cập, khắc phục instrumentation, xử lý bản sao và phối hợp quy trình sự cố dữ liệu của tổ chức. Nếu token hoặc khóa bị lộ, cần xử lý nguy cơ chiếm quyền theo loại bí mật; xóa một log không làm bí mật đó an toàn trở lại.
+Steps can include locking down access, fixing instrumentation, purging copies, and coordinating with organizational data-incident workflows. If tokens or keys leaked, address session-hijack risks per secret type; deleting a log never renders a leaked secret safe again.
 
-Không sao chép payload nhạy cảm vào ticket công khai để chứng minh sự cố. Dùng tham chiếu tới bằng chứng được bảo vệ và chỉ đưa thông tin tối thiểu cần cho người xử lý.
+Never paste sensitive payloads into public tickets as incident proof. Reference protected evidence and give handlers only minimum necessary info.
 
-Khi loại bỏ hoặc giữ bằng chứng, cần phối hợp yêu cầu điều tra và vòng đời áp dụng. Không tự xóa mọi dấu vết rồi mất khả năng xác định phạm vi sự cố, cũng không giữ toàn bộ dữ liệu vô thời hạn với lý do điều tra chung chung.
+When purging or preserving evidence, balance investigative needs against lifecycle rules. Never wipe every trace prematurely and lose incident scope, nor retain whole dumps indefinitely under generic investigation excuses.
 
-### 11.4. Khôi phục và thay đổi cấu hình
+### 11.4. Recovery and Configuration Changes
 
-Snapshot có thể chứa dữ liệu đã hết hạn hoặc cấu hình từng bật capture quá mức. Trước mở lại luồng, áp dụng chính sách hiện hành, đối soát dữ liệu và kiểm tra các đường export. Không để rollback ứng dụng âm thầm quay về mức thu nhận không còn được chấp nhận.
+Snapshots can contain expired data or configs that enabled excessive capture. Prior to reopening flows, apply current policies, reconcile data, and verify export paths. Never let app rollbacks silently revert to disallowed capture levels.
 
-Thay SDK, agent, semantic convention, tính năng replay, nhà cung cấp, tuyến endpoint hoặc pipeline alert đều là tác nhân cần đánh giá lại. Theo dõi schema và cấu hình hiệu lực giúp phát hiện sai lệch giữa tài liệu với triển khai.
+Changing SDKs, agents, semantic conventions, replay features, vendors, endpoints, or alert pipelines all trigger re-evaluation. Tracking schemas and active configs catches drift between documentation and runtime.
 
-## 12. Truy vết yêu cầu trong vòng đời phát triển
+## 12. Requirement Traceability in the Development Lifecycle
 
-| Rủi ro | Yêu cầu liên quan | Quyết định kiến trúc | Bằng chứng chính | Chủ sở hữu ví dụ |
-|---|---|---|---|---|
-| R-TEL-01, R-TEL-02 | REQ-TEL-01 đến REQ-TEL-03 | Dựng sự kiện tại nguồn, schema giá trị và route template | TC-TEL-01 đến TC-TEL-04 | Nhóm ứng dụng, chủ sở hữu dữ liệu |
-| R-TEL-03 | REQ-TEL-05 | Propagation theo đích, không tin baggage để phân quyền | TC-TEL-06, TC-TEL-07 | Nhóm nền tảng, danh tính |
-| R-TEL-04 | REQ-TEL-04 | Danh mục nhãn hữu hạn và kiểm tra exemplar | TC-TEL-05 | Nhóm quan sát hệ thống |
-| R-TEL-05 | REQ-TEL-07 | Cách ly truy vấn và export theo vùng, vai trò, tenant | TC-TEL-11 | Nhóm nền tảng, an toàn thông tin |
-| R-TEL-06 | REQ-TEL-06 | Buffer đã giới hạn dữ liệu, không fallback thô | TC-TEL-09, TC-TEL-10 | Nhóm nền tảng |
-| R-TEL-07 | REQ-TEL-08, REQ-TEL-10 | Quản lý profile và kiểm tra thay đổi instrumentation | TC-TEL-08, TC-TEL-13, TC-TEL-16 | Nhóm ứng dụng, vận hành |
-| R-TEL-08 | REQ-TEL-09, REQ-TEL-11 | Hợp đồng chia sẻ và vòng đời các bản dẫn xuất | TC-TEL-12, TC-TEL-14 | Nhóm vận hành, chủ sở hữu dữ liệu |
-| R-TEL-09 | REQ-TEL-12 | Đánh giá thuộc tính bảo vệ và chất lượng tín hiệu riêng | TC-TEL-15, báo cáo phạm vi kiểm thử | Chủ sở hữu quyền riêng tư, nhóm an ninh |
+| Risk | Related Requirements | Architectural Decision | Key Evidence | Example Owner |
+| --- | --- | --- | --- | --- |
+| R-TEL-01, R-TEL-02 | REQ-TEL-01 to REQ-TEL-03 | Construct events at source, value schemas, route templates | TC-TEL-01 to TC-TEL-04 | App team, data owner |
+| R-TEL-03 | REQ-TEL-05 | Per-destination propagation; never trust baggage for auth | TC-TEL-06, TC-TEL-07 | Platform, identity team |
+| R-TEL-04 | REQ-TEL-04 | Bounded label catalogs and exemplar checks | TC-TEL-05 | Observability team |
+| R-TEL-05 | REQ-TEL-07 | Query and export isolation by zone, role, tenant | TC-TEL-11 | Platform, InfoSec |
+| R-TEL-06 | REQ-TEL-06 | Data-bounded buffers, zero raw fallbacks | TC-TEL-09, TC-TEL-10 | Platform team |
+| R-TEL-07 | REQ-TEL-08, REQ-TEL-10 | Profile governance and instrumentation change checks | TC-TEL-08, TC-TEL-13, TC-TEL-16 | App team, operations |
+| R-TEL-08 | REQ-TEL-09, REQ-TEL-11 | Sharing contracts and derivative lifecycles | TC-TEL-12, TC-TEL-14 | Operations, data owner |
+| R-TEL-09 | REQ-TEL-12 | Independent evaluation of safeguards and signal utility | TC-TEL-15, test scope report | Privacy owner, security team |
 
-Các chỉ số kiểm soát có thể gồm số sự kiện bị từ chối theo mã hữu hạn, đường xuất chưa đúng profile, lần bật chẩn đoán quá hạn, lỗi dọn dữ liệu và thay đổi schema chưa được duyệt. Bản thân các chỉ số đó không được chứa giá trị PII bị phát hiện như một nhãn hoặc một thông báo tự do.
+Control metrics can track rejected events by bounded code, non-compliant egress paths, overdue diagnostic modes, cleanup errors, and unapproved schema shifts. Those metrics themselves must never embed detected PII values as labels or free-text messages.
 
-Bằng chứng kiểm thử và vận hành cần gắn với phiên bản. Một lần không tìm thấy marker trước khi nâng cấp agent không chứng minh cấu hình mới vẫn đúng. Khi giả định đổi, cập nhật yêu cầu, quyết định và ca kiểm thử liên quan thay vì chỉ chỉnh dashboard.
+Test and operational evidence must bind to versions. Passing marker checks prior to an agent upgrade proves nothing about the new config. When assumptions shift, update requirements, decisions, and test cases rather than merely tweaking dashboards.
 
-## 13. Bài tập áp dụng
+## 13. Practice Exercise
 
-Một nền tảng học đang ghi toàn bộ request khi có lỗi. Agent tự thu raw URL và exception. Metric gắn `userId`, baggage chứa email và được truyền tới nhà cung cấp thanh toán. Collector có bộ lọc ở exporter chính nhưng exporter debug cùng tệp queue nhận dữ liệu trước bộ lọc. Alert gửi nguyên message tới một nhóm có quyền rộng. Không ai biết khi bật debug thì dữ liệu được giữ bao lâu.
+A learning platform logs full request bodies on errors. An agent captures raw URLs and exceptions automatically. Metrics carry `userId`, baggage holds email and propagates to a payment vendor. The collector filters at the main exporter while a debug exporter and queue file tap data before filtering. Alerts send raw messages to a broad-access channel. Nobody knows how long debug captures stay stored.
 
-Hãy lập đặc tả cải tiến:
+Draft an improved specification:
 
-1. Kiểm kê các tín hiệu, trường, bản sao và ranh giới nhận dữ liệu; chỉ ra ít nhất sáu rủi ro.
-2. Xác định mục đích, schema và vùng dữ liệu cho vận hành, an ninh và chẩn đoán.
-3. Thiết kế biểu diễn URL, lỗi, correlation ID và nhãn metric mà không cần định danh trực tiếp ở luồng chung.
-4. Viết ít nhất sáu yêu cầu có mã, hành vi khi lỗi, chủ sở hữu và tiêu chí chấp nhận.
-5. Thiết kế chính sách baggage và propagation cho cả dịch vụ nội bộ lẫn bên ngoài.
-6. Lập ma trận kiểm thử tại nguồn, buffer, collector, kho đích, alert và lúc mất kết nối.
-7. Đề xuất vòng đời cho profile chẩn đoán, dữ liệu đã thu và bản sao sau restore.
-8. Nêu cách kiểm chứng vẫn phát hiện và điều tra được sự cố sau tối thiểu hóa, cùng các rủi ro còn lại.
+1. Inventory signals, fields, copies, and egress boundaries; identify at least six risks.
+2. Define purposes, schemas, and data zones for operations, security, and diagnostics.
+3. Design URL, error, correlation ID, and metric label representations needing no direct identifiers in general flows.
+4. Write at least six tagged requirements with error behaviors, owners, and acceptance criteria.
+5. Design baggage and propagation policies covering both internal and external services.
+6. Build a test matrix spanning sources, buffers, collectors, target stores, alerts, and disconnect states.
+7. Propose lifecycles for diagnostic profiles, collected data, and post-restore copies.
+8. Explain how to verify incident detection and investigation remain effective post-minimization, plus residual risks.
 
-Một đặc tả tốt phải cho biết dữ liệu nào được thu, vì sao cần, qua đâu, ai được dùng và tồn tại bao lâu. Khi các giới hạn đó đi cùng hành vi lỗi và bằng chứng kiểm thử, yêu cầu bảo vệ PII trong telemetry mới có thể được triển khai, đo lường và duy trì xuyên vòng đời hệ thống.
+A strong specification states what data is collected, why it is needed, where it travels, who may use it, and how long it survives. Pairing those limits with error behaviors and test evidence makes PII protection in telemetry implementable, measurable, and maintainable across the system lifecycle.

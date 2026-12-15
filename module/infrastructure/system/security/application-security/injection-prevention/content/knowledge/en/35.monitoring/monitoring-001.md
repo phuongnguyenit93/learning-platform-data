@@ -1,74 +1,74 @@
-# Injection attempt alert: thiết kế cảnh báo phát hiện nỗ lực injection có thể hành động được
+# Injection attempt alert: designing actionable alerts for injection attempt detection
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **injection attempt**, **tín hiệu đáng ngờ**, **request bị chặn**, **lỗ hổng có thể khai thác**, **khai thác thành công** và **sự cố đã được xác nhận**.
-2. Xác định telemetry nên thu ở **trust boundary** nào: edge/WAF, API gateway, application validation, template engine, query/command builder, database, worker và các hệ thống AI có tool access.
-3. Thiết kế event cấu trúc với trường **signal type, rule, confidence, severity, outcome, route, principal, tenant, correlation ID** mà không ghi lại secrets hoặc payload nhạy cảm.
-4. Xây dựng quy tắc cảnh báo theo **độ tin cậy, tần suất, hành vi theo chuỗi, mục tiêu nhạy cảm, quyền và mức độ ảnh hưởng**; cân bằng độ nhạy, false positives và alert fatigue.
-5. Phân biệt nhu cầu giám sát SQLi, NoSQL/operator injection, OS command, LDAP/XPath, SSTI, XSS, XXE, header/CRLF, path traversal và prompt injection.
-6. Kết hợp tín hiệu **WAF, application, DB, egress và identity** để nâng chất lượng phát hiện, nhưng không biến phát hiện thành biện pháp phòng ngừa duy nhất.
-7. Viết detection rules/queries có kiểm soát cardinality, chi phí xử lý, rate và cửa sổ thời gian; biết giới hạn của threshold so với baseline.
-8. Vận hành quy trình **triage → xác minh → containment → remediation → hồi phục → retrospective**, có định nghĩa thời điểm escalation và ownership.
-9. Kiểm thử pipeline cảnh báo bằng traffic tổng hợp, attack simulations được phép và kiểm tra end-to-end từ event tới notification.
-10. Đo coverage, false-positive rate, missed events, detection latency, notification delivery và hiệu quả remediation bằng dữ liệu có thể kiểm toán.
+1. Distinguish **injection attempt**, **suspicious signal**, **blocked request**, **exploitable vulnerability**, **confirmed exploitation**, and **confirmed security incident**.
+2. Identify which **trust boundaries** to collect telemetry from: edge/WAF, API gateway, application validation, template engine, query/command builder, database, worker, and AI systems with tool access.
+3. Design structured events with **signal type, rule, confidence, severity, outcome, route, principal, tenant, and correlation ID** fields without logging secrets or sensitive payloads.
+4. Build alerting rules based on **confidence, frequency, sequence behavior, sensitive targets, privileges, and impact level**; balance sensitivity, false positives, and alert fatigue.
+5. Differentiate monitoring needs across SQLi, NoSQL/operator injection, OS command, LDAP/XPath, SSTI, XSS, XXE, header/CRLF, path traversal, and prompt injection.
+6. Combine **WAF, application, DB, egress, and identity** signals to improve detection quality without turning detection into the sole preventive measure.
+7. Write detection rules/queries with controlled cardinality, processing cost, rate, and time windows; understand the limitations of static thresholds compared to baselines.
+8. Operate the workflow **triage → verification → containment → remediation → recovery → retrospective**, defining escalation criteria and ownership.
+9. Test the alerting pipeline using synthetic traffic, authorized attack simulations, and end-to-end checks from event to notification.
+10. Measure coverage, false-positive rate, missed events, detection latency, notification delivery, and remediation effectiveness with auditable data.
 
-Bài **Injection attempt alert** thuộc chương **Monitoring** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module tập trung vào injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hay cú pháp thực thi; các trường hợp gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng phương pháp tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Ở đây, trọng tâm không phải viết thêm một cơ chế escape mà là **phát hiện, đánh giá, cảnh báo và phản ứng** khi có dấu hiệu ranh giới dữ liệu/cú pháp bị tấn công.
+The **Injection attempt alert** lesson belongs to the **Monitoring** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module focuses on injection where untrusted data is interpreted as commands, queries, or executable syntax; covered cases include SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection, along with parameterization, output encoding, testing, and context-aware defense. Here, the focus is not on writing another escaping mechanism, but on **detecting, evaluating, alerting, and responding** when there are signs that a data/syntax boundary is under attack.
 
-## 1. Cảnh báo injection attempt là gì?
+## 1. What is an injection attempt alert?
 
-Một **injection attempt alert** là thông báo có thể hành động được, được tạo từ **một hoặc nhiều tín hiệu** cho thấy ai đó hoặc một luồng tự động có thể đang cố đưa dữ liệu vào vị trí được diễn giải như cú pháp, lệnh hoặc chỉ thị có tác dụng ngoài quyền.
+An **injection attempt alert** is an actionable notification generated from **one or more signals** indicating that someone or an automated flow may be trying to pass data into a position interpreted as syntax, commands, or directives with unauthorized effects.
 
-Ví dụ ứng dụng có endpoint tìm kiếm:
+For example, an application has a search endpoint:
 
 ~~~text
 GET /api/products?search=...
 ~~~
 
-Một request có giá trị tìm kiếm bất thường không tự chứng minh SQL injection. Có thể là tên sản phẩm hợp lệ, lỗi client, fuzz test được phép hoặc một hành vi probing. Nếu WAF gắn cờ, ứng dụng từ chối vì schema, và DB ghi lỗi parser tương quan cùng request, **độ tin cậy tăng**, nhưng vẫn phải xác minh trước khi tuyên bố hệ thống bị khai thác.
+A request with an unusual search value does not by itself prove SQL injection. It could be a valid product name, a client bug, an authorized fuzz test, or probing behavior. If the WAF flags it, the application rejects it due to schema validation, and the DB logs a correlated parser error for the same request, **confidence increases**, but verification is still required before declaring the system exploited.
 
-### Phân biệt các khái niệm
+### Distinguishing key concepts
 
-| Khái niệm | Ý nghĩa | Có được kết luận “đã bị compromise”? |
+| Concept | Meaning | Can we conclude “compromised”? |
 |---|---|---|
-| **Suspicious input** | Giá trị có đặc tính bất thường | Không |
-| **Injection attempt signal** | Rule/sensor phát hiện một mẫu có thể liên quan injection | Không |
-| **Blocked request** | Một lớp kiểm soát từ chối request hoặc hành động | Không, kể cả khi action được ghi “blocked” |
-| **Injection attempt alert** | Tín hiệu/correlation vượt điều kiện thông báo | Không tự động |
-| **Confirmed vulnerability** | Đã có bằng chứng dữ liệu vượt ranh giới cú pháp nguy hiểm | Không nhất thiết đã có compromise |
-| **Confirmed exploitation** | Có bằng chứng exploit gây hiệu ứng trái phép | Có thể là sự cố, đánh giá theo tác động |
-| **Security incident** | Sự kiện được quy trình ứng cứu phân loại là sự cố | Dựa bằng chứng, phạm vi và policy tổ chức |
+| **Suspicious input** | A value with unusual characteristics | No |
+| **Injection attempt signal** | A rule/sensor detects a pattern potentially related to injection | No |
+| **Blocked request** | A control layer rejects a request or action | No, even when the action is logged as “blocked” |
+| **Injection attempt alert** | Signals/correlations exceed notification criteria | Not automatically |
+| **Confirmed vulnerability** | Evidence exists that data crosses a dangerous syntax boundary | Not necessarily compromised |
+| **Confirmed exploitation** | Evidence exists that an exploit caused unauthorized effects | Potentially an incident; assess based on impact |
+| **Security incident** | An event classified as an incident by the response process | Based on evidence, scope, and organizational policy |
 
-**Nguyên tắc cốt lõi:** alert là **dữ kiện hỗ trợ điều tra**, không phải bản án. Việc một mẫu giống payload injection có mặt trong logs không chứng minh nó được thực thi; ngược lại, không có alert không chứng minh mọi ranh giới an toàn.
+**Core principle:** an alert is **investigative evidence**, not a verdict. The presence of an injection-like payload pattern in logs does not prove it was executed; conversely, the absence of alerts does not prove all boundaries are safe.
 
-## 2. Vì sao cần monitoring nếu đã parameterize và output-encode?
+## 2. Why monitor if we already parameterize and output-encode?
 
-Kiểm soát phòng ngừa vẫn là tuyến chính: SQL bind parameters, command arguments có cấu trúc, schema validation, output encoding, safe DOM sinks, policy authorization. Monitoring đóng vai trò bổ sung:
+Preventive controls remain the primary line of defense: SQL bind parameters, structured command arguments, schema validation, output encoding, safe DOM sinks, and authorization policies. Monitoring serves a complementary role:
 
-- Phát hiện **thăm dò** vào endpoint nhạy cảm trước khi có sự cố.
-- Phát hiện **kiểm soát bảo vệ bị bypass** hoặc regression sau deploy.
-- Phát hiện **biểu hiện phía sau** như lỗi query parser, truy cập bất thường, egress hoặc workload tăng.
-- Ghi nhận **attempt bị chặn** để đội ứng cứu thấy mức độ bị nhắm mục tiêu.
-- Hỗ trợ đánh giá **đường đi request, scope tenant, principal, rule version** khi điều tra.
-- Đo tính hiệu quả của WAF/rules/sanitizer và giảm nhiễu qua feedback.
+- Detecting **probing** against sensitive endpoints before an incident occurs.
+- Detecting **bypassed protective controls** or post-deployment regressions.
+- Detecting **downstream symptoms** such as query parser errors, anomalous access, egress, or workload spikes.
+- Recording **blocked attempts** so responders see targeting volume.
+- Supporting evaluation of **request paths, tenant scope, principal, and rule version** during investigation.
+- Measuring the effectiveness of WAF/rules/sanitizers and reducing noise through feedback.
 
-Monitoring **không** sửa được lỗi nối dữ liệu vào SQL string, `innerHTML`, shell command hay prompt điều khiển tool. Nếu ứng dụng phụ thuộc cảnh báo để ngăn exploit, một request thành công trước khi nhân viên xem alert vẫn có thể gây hậu quả.
+Monitoring **cannot** fix concatenating data into a SQL string, `innerHTML`, shell command, or tool-controlling prompt. If an application relies on alerts to prevent exploits, a successful request before staff view the alert can still cause damage.
 
-## 3. Cảnh báo phải gắn với mục tiêu vận hành
+## 3. Alerts must align with operational goals
 
-Một đội nhỏ không thể xử lý mọi request có dấu nháy hoặc từ khóa giống SQL. Trước khi viết rule, xác định:
+A small team cannot handle every request containing a single quote or SQL-like keyword. Before writing rules, determine:
 
-1. **Asset nào cần bảo vệ?** Billing, login, admin, PII search, file export, AI tool executor, secrets?
-2. **Threat boundary nào?** HTTP → SQL, JSON → NoSQL, input → OS command, template → HTML/JS, untrusted document → LLM tool instructions?
-3. **Tín hiệu khả dụng?** WAF actions, application rejection reasons, DB exception codes, query builder guard failures, egress events?
-4. **Khả năng hành động?** Chặn IP/session, bảo vệ principal, rollback release, isolate worker, kiểm truy vấn cụ thể, tăng rate limit?
-5. **Mức độ phản ứng mong muốn?** Event lưu để phân tích, ticket vào giờ hành chính, cảnh báo trực on-call, hay incident escalation?
+1. **Which assets need protection?** Billing, login, admin, PII search, file export, AI tool executor, secrets?
+2. **Which threat boundaries?** HTTP → SQL, JSON → NoSQL, input → OS command, template → HTML/JS, untrusted document → LLM tool instructions?
+3. **Which signals are available?** WAF actions, application rejection reasons, DB exception codes, query builder guard failures, egress events?
+4. **What actions are possible?** Block IP/session, protect principal, roll back a release, isolate a worker, inspect a specific query, tighten rate limits?
+5. **What level of response is expected?** Store events for analytics, business-hours ticket, on-call page, or incident escalation?
 
-Một alert tốt trả lời được: **điều gì đáng lo, xảy ra ở đâu, tại sao được gắn cờ, ảnh hưởng có thể là gì, ai cần làm gì tiếp và bằng chứng dẫn tới kết luận**.
+A good alert answers: **what is concerning, where did it happen, why was it flagged, what is the potential impact, who needs to do what next, and what evidence led to the conclusion**.
 
-## 4. Kiến trúc detection pipeline
+## 4. Detection pipeline architecture
 
 ~~~mermaid
 flowchart TD
@@ -89,83 +89,83 @@ flowchart TD
     N --> H
 ~~~
 
-Các telemetry sources không nhất thiết phải gửi raw payload. Một sensor tại application boundary có thể gửi `rule_id`, `sink_kind`, `validation_reason` và **metadata đã giới hạn** để correlation hoạt động mà ít xâm phạm riêng tư hơn.
+Telemetry sources do not need to send raw payloads. A sensor at an application boundary can send `rule_id`, `sink_kind`, `validation_reason`, and **bounded metadata** so correlation works in a less privacy-intrusive way.
 
-## 5. Trust boundary và vị trí đặt sensor
+## 5. Trust boundaries and sensor placement
 
-| Lớp | Điều có thể quan sát | Hạn chế |
+| Layer | Observable signals | Limitations |
 |---|---|---|
-| CDN/WAF | Request path, HTTP metadata, rule match, action | Không thấy đầy đủ body sau các transforms/app semantics |
-| API gateway | Route, authentication state, rate/size rejects | Không biết parser đích nếu không có context |
-| Application validator | Schema/type failures, rejected field, policy | Input lỗi có thể là bug client hoặc fuzz test |
-| SQL/ORM boundary | Bind usage telemetry, query exception class, duration | Raw SQL/error logs có thể lộ schema và dữ liệu |
-| NoSQL/search backend | Operator/query parse errors, denial, scan/load | Không có đủ user context nếu thiếu trace |
-| Template/HTML renderer | Unsafe sink guard, sanitizer rejects | Không phải mọi XSS đều tạo error |
-| Worker/OS execution | Rejected args, process spawn policy, exit/timeout | Một lỗi process không nhất thiết là injection |
-| Network egress/DNS | Kết nối tới destination ngoài expected policy | Cần phân biệt legitimate integration |
-| LLM/tool gateway | Prompt-policy conflict, tool proposal denied, tool authorization | Prompt injection có tín hiệu không chắc chắn; không coi model classifier là bằng chứng |
+| CDN/WAF | Request path, HTTP metadata, rule match, action | Does not see full body after transforms/app semantics |
+| API gateway | Route, authentication state, rate/size rejects | Does not know target parser without context |
+| Application validator | Schema/type failures, rejected field, policy | Invalid input may be a client bug or fuzz test |
+| SQL/ORM boundary | Bind usage telemetry, query exception class, duration | Raw SQL/error logs may expose schema and data |
+| NoSQL/search backend | Operator/query parse errors, denial, scan/load | Lacks full user context without trace |
+| Template/HTML renderer | Unsafe sink guard, sanitizer rejects | Not all XSS generates an error |
+| Worker/OS execution | Rejected args, process spawn policy, exit/timeout | A process error is not necessarily injection |
+| Network egress/DNS | Connections to destinations outside expected policy | Must distinguish legitimate integrations |
+| LLM/tool gateway | Prompt-policy conflict, tool proposal denied, tool authorization | Prompt injection has uncertain signals; do not treat model classifiers as proof |
 
-**Đặt sensor ở nhiều chỗ nhưng không thu mọi thứ.** Mỗi lớp cần mục đích, schema và retention rõ. Một số boundary (ví dụ SQL parameterization) nên dùng **design-time tests và instrumentation có cấu trúc**, không phải log raw statements chứa customer data.
+**Place sensors at multiple points, but do not collect everything.** Each layer needs a clear purpose, schema, and retention policy. Certain boundaries (such as SQL parameterization) should use **design-time tests and structured instrumentation**, not raw statement logs containing customer data.
 
-## 6. Tín hiệu không đồng nghĩa attack
+## 6. A signal does not equal an attack
 
-Ví dụ các text hợp lệ có thể chứa:
+For example, valid text may contain:
 
 ~~~text
 O'Neil
-SELECT * FROM projects (ghi chú kỹ thuật)
-<script> trong tài liệu đào tạo
-{{ customer.name }} trong tài liệu template
-../../ trong một hướng dẫn về file paths
+SELECT * FROM projects (technical note)
+<script> in training material
+{{ customer.name }} in template documentation
+../../ in a guide about file paths
 ~~~
 
-Một WAF regex thô có thể gắn cờ các giá trị đó. Nếu một ứng dụng tài liệu kỹ thuật, editor, search hay learning platform thường xuyên chứa code snippets, việc gắn cờ mọi chữ `SELECT`, `<script>` hoặc dấu `'` sẽ có **false-positive rate rất cao**.
+A coarse WAF regex might flag those values. If a technical documentation app, editor, search tool, or learning platform frequently handles code snippets, flagging every occurrence of `SELECT`, `<script>`, or `'` will result in a **very high false-positive rate**.
 
-### Bằng chứng mạnh hơn đơn thuần là payload pattern
+### Stronger evidence than payload patterns alone
 
-- Input bất thường xuất hiện tại **endpoint có nguy cơ** và trường dữ liệu mà syntax injection có thể xảy ra.
-- Application phát hiện **attempt vượt một allowlist đã xác định** hoặc trộn raw data vào cấu trúc query bị cấm.
-- Cùng `trace_id` có **SQL/NoSQL/parser error** liên quan, đặc biệt sau thay đổi input hoặc deploy.
-- Nhiều biến thể gửi liên tiếp tới cùng route, host hoặc tenant cùng pattern response.
-- Có **hành động trái quyền** hoặc downstream side effect phù hợp với hypothesis.
+- Anomalous input appears at an **at-risk endpoint** and in a data field where syntax injection is plausible.
+- The application detects an **attempt to bypass a defined allowlist** or mix raw data into prohibited query structures.
+- The same `trace_id` has a related **SQL/NoSQL/parser error**, especially following input changes or deployments.
+- Multiple variants are sent consecutively to the same route, host, or tenant with matching response patterns.
+- There is an **unauthorized action** or downstream side effect consistent with the hypothesis.
 
-Thực hiện **correlation và scoping** trước khi tạo alert ưu tiên cao; đừng chỉ nhìn một chuỗi ký tự.
+Perform **correlation and scoping** before generating high-priority alerts; do not rely solely on a character string.
 
-## 7. Khung phân loại tín hiệu theo injection family
+## 7. Signal classification framework by injection family
 
-| Family | Signals có ích | Điều không nên suy ra |
+| Family | Useful signals | What must not be inferred |
 |---|---|---|
-| SQL injection | DB syntax errors tăng theo route, prohibited dynamic SQL builder, WAF match + DB anomaly | Chỉ có quote không phải SQLi |
-| NoSQL injection | Typed filter rejects, operators ngoài schema, query shape anomaly | Một JSON object bất kỳ không phải NoSQLi |
-| OS command / argument injection | Command policy reject, shell usage ở code path nhạy cảm, CLI exit/usage anomaly | CLI exit code không chứng minh command injection |
-| LDAP/XPath | Filter/query parse failures, validation mismatch, authorization anomaly | Regex trúng dấu ngoặc chưa đủ |
-| SSTI/expression | Template parse/evaluate failures theo user-controlled content, dynamic template source use | Tên biến `{{...}}` trong tài liệu có thể hợp lệ |
-| XSS/HTML injection | WAF matches, unsafe DOM sink telemetry, sanitizer reject, CSP violation | Payload bị lưu không chứng minh đã thực thi |
-| XXE/XML | DOCTYPE/entity policy reject, external entity resolution attempted/blocked, unusual egress | XML parse error có thể là dữ liệu lỗi |
-| CRLF/header | Header builder reject, response header anomaly, newline validation failure | Newline trong bình luận có thể hợp lệ |
-| Path/file | Path/asset ID validation, suspicious normalization, unauthorized lookup | `..` trong docs chưa phải exploit |
-| GraphQL/JSON | Parser/validation/complexity rejects, operator/field anomalies | Một query phức tạp chưa chắc injection |
-| Prompt injection | Untrusted-content instruction attempts, tool policy denial, unexpected tool-action proposals | “Ignore previous” trong quote không chứng minh LLM đã nghe theo |
+| SQL injection | DB syntax errors spiking by route, prohibited dynamic SQL builder, WAF match + DB anomaly | A quote alone is not SQLi |
+| NoSQL injection | Typed filter rejects, out-of-schema operators, query shape anomaly | Any arbitrary JSON object is not NoSQLi |
+| OS command / argument injection | Command policy reject, shell usage on sensitive code paths, CLI exit/usage anomaly | CLI exit code does not prove command injection |
+| LDAP/XPath | Filter/query parse failures, validation mismatch, authorization anomaly | Regex matching parentheses is insufficient |
+| SSTI/expression | Template parse/evaluate failures on user-controlled content, dynamic template source use | Variable names `{{...}}` in docs may be valid |
+| XSS/HTML injection | WAF matches, unsafe DOM sink telemetry, sanitizer reject, CSP violation | Stored payload does not prove execution |
+| XXE/XML | DOCTYPE/entity policy reject, external entity resolution attempted/blocked, unusual egress | XML parse error may be malformed data |
+| CRLF/header | Header builder reject, response header anomaly, newline validation failure | Newlines in comments may be valid |
+| Path/file | Path/asset ID validation, suspicious normalization, unauthorized lookup | `..` in docs is not an exploit |
+| GraphQL/JSON | Parser/validation/complexity rejects, operator/field anomalies | A complex query is not necessarily injection |
+| Prompt injection | Untrusted-content instruction attempts, tool policy denial, unexpected tool-action proposals | “Ignore previous” in a quote does not prove the LLM obeyed it |
 
-Bảng là **khung detection**, không phải hướng dẫn xác định chắc chắn tấn công. Sensor cần được hiệu chỉnh cho endpoint, schema, parser và loại dữ liệu thực tế.
+This table is a **detection framework**, not a definitive guide to confirming attacks. Sensors must be calibrated to the actual endpoint, schema, parser, and data types.
 
-## 8. Phân biệt các kết quả của một attempt
+## 8. Distinguishing outcomes of an attempt
 
-Một request có thể:
+A request may:
 
-1. Bị WAF từ chối **trước ứng dụng**.
-2. Đi qua WAF nhưng bị application schema từ chối.
-3. Qua validation, đến query builder, nhưng bị **guard** chặn.
-4. Đến DB như một **bound value** và không thay đổi query grammar.
-5. Đến DB qua raw string concatenation và tạo parser error.
-6. Trở thành cú pháp có tác dụng, nhưng vẫn bị authorization/data constraints chặn.
-7. Thành công gây đọc/ghi/execute ngoài quyền.
+1. Be rejected by the WAF **before reaching the application**.
+2. Pass the WAF but be rejected by the application schema.
+3. Pass validation, reach the query builder, and be blocked by a **guard**.
+4. Reach the DB as a **bound value** without altering query grammar.
+5. Reach the DB via raw string concatenation and trigger a parser error.
+6. Become active syntax, yet still be blocked by authorization/data constraints.
+7. Succeed in causing unauthorized read/write/execution.
 
-Alert nên mô tả **observed outcome** như `blocked_at_waf`, `rejected_by_schema`, `parser_error`, `allowed`, `unknown`, kèm mức độ tin cậy. Không gộp toàn bộ thành một nhãn `compromised`. Nếu một sensor báo `blocked`, điều đó chỉ nói về **hành động của sensor ấy**; phải xem các đường khác hoặc retry events để biết rộng hơn.
+Alerts should describe the **observed outcome** such as `blocked_at_waf`, `rejected_by_schema`, `parser_error`, `allowed`, or `unknown`, along with confidence level. Do not collapse everything into a single `compromised` label. If a sensor reports `blocked`, that only describes **that sensor's action**; other paths or retry events must be checked for a broader picture.
 
-## 9. Sự kiện cấu trúc tối thiểu
+## 9. Minimal structured event
 
-Ví dụ một event JSON cho một signal, **không chứa raw payload**:
+Example JSON event for a signal, **without raw payloads**:
 
 ~~~json
 {
@@ -193,50 +193,50 @@ Ví dụ một event JSON cho một signal, **không chứa raw payload**:
 }
 ~~~
 
-Đây là **schema tham khảo**, không phải một sự kiện có thật. `principal_pseudonym` phải được tạo từ phương án pseudonymization có quyền quản trị khóa/thời hạn retention phù hợp; đừng coi chuỗi hash thông thường là vô danh tuyệt đối.
+This is a **reference schema**, not a real event. `principal_pseudonym` must be generated using a pseudonymization scheme with proper key governance and retention limits; do not treat plain hash strings as absolute anonymity.
 
-### Vì sao chọn route template?
+### Why choose route templates?
 
-Ghi `/api/customers/{id}/search` thay vì nguyên raw URL gồm tên khách, token, email hoặc ID giúp:
+Logging `/api/customers/{id}/search` instead of the raw URL containing customer names, tokens, emails, or IDs helps:
 
-- Giảm PII trong logs/metrics.
-- Giảm cardinality.
-- Aggregation ổn định qua nhiều IDs.
-- Phân tích được endpoint nào bị nhắm mục tiêu.
+- Reduce PII in logs/metrics.
+- Reduce cardinality.
+- Ensure stable aggregation across multiple IDs.
+- Analyze which endpoints are being targeted.
 
-Nếu cần raw request để điều tra được phép, phải có **quy trình forensic collection riêng, có quyền truy cập/retention/redaction nghiêm ngặt**, chứ không để tất cả debug logs tự sao chép bodies vào SIEM.
+If raw requests are genuinely needed for an authorized investigation, there must be a **separate forensic collection process with strict access control, retention, and redaction**, rather than having all debug logs automatically copy bodies into the SIEM.
 
-## 10. Trường bắt buộc, tùy chọn và tính nhất quán của event
+## 10. Required fields, optional fields, and event consistency
 
-| Nhóm | Trường gợi ý | Chú ý |
+| Group | Suggested fields | Notes |
 |---|---|---|
-| Identity | event ID, timestamp, producer/service, environment | Timestamp UTC và clock sync |
-| Request context | request ID, trace ID, route template, method | Không dùng raw path làm metric label |
-| Actor | principal/tenant pseudonym, auth state, source class | Cấm giả định X-Forwarded-For không đáng tin |
-| Detection | signal type, rule ID/version, policy ID/version | Machine-readable và bounded values |
-| Location | sink kind, operation name, field category | Không ghi raw field contents |
-| Outcome | blocked/rejected/observed/allowed/unknown | Tránh “prevented” nếu không chắc |
-| Severity inputs | confidence, asset criticality, endpoint sensitivity | Severity của incident có thể khác severity event |
-| Runtime | release, deployment region, status, error category | Không lấy stacktrace làm dimension |
-| Privacy | redaction profile, sampling/retention class | Payload và secrets phải được loại |
-| Correlation | trace/span IDs, dedup key, correlation window | Đảm bảo format/version ổn định |
+| Identity | event ID, timestamp, producer/service, environment | UTC timestamp and clock sync |
+| Request context | request ID, trace ID, route template, method | Do not use raw path as metric label |
+| Actor | principal/tenant pseudonym, auth state, source class | Never assume untrusted X-Forwarded-For |
+| Detection | signal type, rule ID/version, policy ID/version | Machine-readable and bounded values |
+| Location | sink kind, operation name, field category | Do not log raw field contents |
+| Outcome | blocked/rejected/observed/allowed/unknown | Avoid “prevented” if uncertain |
+| Severity inputs | confidence, asset criticality, endpoint sensitivity | Incident severity may differ from event severity |
+| Runtime | release, deployment region, status, error category | Do not use stacktrace as a dimension |
+| Privacy | redaction profile, sampling/retention class | Payloads and secrets must be excluded |
+| Correlation | trace/span IDs, dedup key, correlation window | Ensure stable format/version |
 
-Chỉ các trường hữu ích mới được thu; schema càng lớn không tự tốt hơn. Với các nhóm optional, xác định rõ `null`, missing và `unknown` khác nhau thế nào để không khiến rule diễn giải sai.
+Only collect useful fields; a larger schema is not automatically better. For optional groups, clearly define how `null`, missing, and `unknown` differ so rules do not misinterpret them.
 
-## 11. Event là dữ liệu không tin cậy: log injection và an toàn của monitoring
+## 11. Events are untrusted data: log injection and monitoring safety
 
-Hệ thống theo dõi cũng có **input và output sinks**. Một attacker có thể cố gửi nội dung làm:
+Monitoring systems also have **input and output sinks**. An attacker might try sending content that:
 
-- Vỡ record logs qua ký tự xuống dòng nếu logs được nối thủ công.
-- Tạo chuỗi giống lệnh, HTML hoặc JSON khiến dashboard SOC diễn giải sai.
-- Gây rất nhiều log entries, labels hoặc tags làm **tăng chi phí** storage/index.
-- Đẩy secrets/tokens vào một event rồi chờ chúng bị copy qua chat, ticket hoặc alert email.
-- Làm quy tắc alert chạy regex rất tốn CPU trên dữ liệu dài nếu detector không giới hạn input.
+- Breaks log records via newline characters if logs are manually concatenated.
+- Creates command-like, HTML, or JSON strings that cause the SOC dashboard to misinterpret them.
+- Generates massive numbers of log entries, labels, or tags, **driving up storage/index costs**.
+- Pushes secrets/tokens into an event hoping they get copied to chat, tickets, or alert emails.
+- Causes alert rules to run CPU-intensive regexes on long data if the detector does not bound input.
 
-### Logger đúng nguyên tắc
+### Principled logger
 
 ~~~javascript
-// Logger được giả định hỗ trợ structured fields.
+// Logger is assumed to support structured fields.
 securityLogger.warn({
   event_type: "security.injection_signal",
   rule_id: "INJ-VAL-001",
@@ -247,43 +247,43 @@ securityLogger.warn({
 });
 ~~~
 
-Không nên:
+Avoid:
 
 ~~~javascript
-// SAI: raw payload và chuỗi gắn trực tiếp vào log.
+// WRONG: raw payload and string concatenated directly into log.
 console.warn(
   "Attack from " + req.ip + ": " + req.body.search
 );
 ~~~
 
-Structured logging **không mặc nhiên xóa PII**. Trước khi log, phải chọn fields, giới hạn length, tránh raw request body, dùng trusted JSON serialization và đảm bảo UI hiển thị log bằng safe text sinks. Event bus và SIEM ingestion phải áp dụng size quotas để log flooding không trở thành DoS thứ cấp.
+Structured logging **does not automatically remove PII**. Before logging, select fields, cap lengths, avoid raw request bodies, use trusted JSON serialization, and ensure UIs render logs via safe text sinks. Event buses and SIEM ingestion must enforce size quotas so log flooding does not become a secondary DoS.
 
-## 12. Định danh nguồn: principal, IP, session, tenant và proxy trust
+## 12. Source identification: principal, IP, session, tenant, and proxy trust
 
-Một cảnh báo có thể tổng hợp theo:
+An alert can aggregate by:
 
-- `principal_pseudonym`: user hoặc API key đã xác thực.
-- `tenant_pseudonym`: scope của tài khoản tổ chức.
-- `session_pseudonym`: phiên đã xác thực nếu hợp lệ.
-- `source_ip` hoặc network bucket nếu chính sách privacy cho phép.
-- `route_template`, `service`, `rule_id` và `sink_kind`.
+- `principal_pseudonym`: authenticated user or API key.
+- `tenant_pseudonym`: organizational account scope.
+- `session_pseudonym`: authenticated session if applicable.
+- `source_ip` or network bucket if privacy policy permits.
+- `route_template`, `service`, `rule_id`, and `sink_kind`.
 
-**Không một định danh nào hoàn hảo.** NAT/proxy/VPN có nhiều users chung IP; attacker có thể chuyển IP hoặc tạo account mới; tenant hợp lệ có thể có load testing được phép.
+**No single identifier is perfect.** NAT/proxies/VPNs share IPs across many users; attackers can rotate IPs or create new accounts; legitimate tenants may run authorized load testing.
 
-### Cảnh giác header do client kiểm soát
+### Beware client-controlled headers
 
-Một API không nên tự lấy:
+An API should not blindly read:
 
 ~~~javascript
-// SAI nếu không có trusted proxy configuration.
+// WRONG without trusted proxy configuration.
 const source = req.headers["x-forwarded-for"];
 ~~~
 
-rồi xem đó là IP đã xác minh. Header có thể do client tự gửi. Ingress phải cấu hình **trusted proxies** và chính sách parsing proxy chain. Không hiển thị raw IP trong alert hàng loạt nếu không cần; với điều tra chính thức, lưu trong hệ thống giới hạn quyền và retention thích hợp.
+and treat it as a verified IP. Headers can be spoofed by clients. Ingress must configure **trusted proxies** and proxy chain parsing policies. Do not expose raw IPs in bulk alerts unnecessarily; for formal investigations, store them in access-restricted systems with appropriate retention.
 
-## 13. Trace/request correlation giữa WAF, ứng dụng và database
+## 13. Trace/request correlation across WAF, application, and database
 
-Để phân biệt cùng một request bị WAF chặn với request đã tới DB, cần liên kết sự kiện:
+To distinguish a request blocked by the WAF from one that reached the DB, link the events:
 
 ~~~mermaid
 sequenceDiagram
@@ -294,7 +294,7 @@ sequenceDiagram
     participant S as Security pipeline
     C->>E: POST /api/search
     E->>S: WAF rule signal + edge request ID
-    E->>A: Request được cho qua
+    E->>A: Request passed through
     A->>S: Validation result + request/trace ID
     A->>D: Parameterized query
     D-->>A: Query result/error category
@@ -302,74 +302,74 @@ sequenceDiagram
     S->>S: Correlate events in time window
 ~~~
 
-Nếu WAF **chặn** request thì bình thường sẽ không có event từ application cho cùng request; điều này không phải lỗi logging. Nếu WAF cho qua thì có thể có nhiều events cùng trace. Cần xác định `edge_request_id` và `app_request_id` được ánh xạ như thế nào.
+If the WAF **blocks** a request, normally there will be no application event for that same request; this is not a logging error. If the WAF passes it through, multiple events may share the trace. Define how `edge_request_id` and `app_request_id` are mapped.
 
-### Bảo đảm ID không thành nguồn injection
+### Ensure IDs do not become an injection source
 
-Request ID từ upstream/client phải được kiểm **format/length** hoặc được server tạo lại; không tin `X-Request-ID` tùy ý để làm path, query, metric label hoặc command argument.
+Request IDs from upstream/clients must be checked for **format/length** or regenerated by the server; never trust arbitrary `X-Request-ID` values as paths, queries, metric labels, or command arguments.
 
-### Khi DB không có trace ID
+### When the DB lacks a trace ID
 
-Nhiều DB drivers không gắn sẵn request ID vào error. Application có thể ghi một event **được rút gọn** khi bắt DB exception, gắn `trace_id` đang hoạt động và phân loại bằng **mã lỗi/class**, không nhét raw query hoặc customer text vào log.
+Many DB drivers do not natively attach request IDs to errors. The application can emit a **minimized** event when catching a DB exception, attaching the active `trace_id` and classifying by **error code/class**, without putting raw queries or customer text into logs.
 
-## 14. Data minimization và bảo vệ bằng chứng
+## 14. Data minimization and evidence protection
 
-Một attempt có thể chứa passwords, emails, access tokens, cookie values, số tài khoản hoặc dữ liệu nhạy cảm trong body. Nếu log toàn bộ để “dễ điều tra”, security monitoring trở thành **kho dữ liệu rủi ro cao**.
+An attempt may contain passwords, emails, access tokens, cookie values, account numbers, or sensitive body data. Logging everything for “easy investigation” turns security monitoring into a **high-risk data store**.
 
-### Mặc định nên log
+### What to log by default
 
-| Nên giữ | Tránh mặc định |
+| Keep | Avoid by default |
 |---|---|
 | Rule/signal ID/version | Raw HTTP body, raw passwords |
-| Route template, method, service | Full URL có query secrets |
+| Route template, method, service | Full URL with query secrets |
 | Auth state, pseudonymous IDs | Session tokens, API keys, cookies |
 | Field category/schema error | Raw field content |
-| Size bucket/length bucket | Original payload liên tục |
+| Size bucket/length bucket | Continuous original payload |
 | HTTP status class, error category | Full stack trace/query text |
-| Block/allow decision | Raw HTML, prompt hoặc model context nhạy cảm |
+| Block/allow decision | Raw HTML, sensitive prompts, or model context |
 | Trace ID, bounded correlation key | Infinite-cardinality labels |
 
-### Khi thật sự cần forensic payload
+### When forensic payloads are truly needed
 
-Có thể thiết kế một **controlled escalation workflow**: chỉ các nhân sự được phân quyền mới thu đúng request/slice dữ liệu cần thiết theo quy định; dữ liệu được mã hóa, giới hạn retention, audit access và có redaction. Không cho rule tự động đăng payload thô lên các kênh chat/ticket rộng.
+Design a **controlled escalation workflow**: only authorized personnel collect the specific request/data slice required under policy; data is encrypted, retention-limited, access-audited, and redacted. Never allow rules to automatically post raw payloads to broad chat/ticket channels.
 
-**Hash không đồng nghĩa ẩn danh.** Hash một payload ít entropy có thể bị đoán bằng dictionary; nếu dùng fingerprint để correlation, cân nhắc HMAC với khóa được bảo vệ và retention/rotation rõ, đồng thời không dùng HMAC fingerprint làm nguồn kết luận khai thác.
+**Hashing does not equal anonymization.** Hashing a low-entropy payload can be guessed via dictionary attacks; if using fingerprints for correlation, consider HMAC with a protected key and clear retention/rotation policies, and never use an HMAC fingerprint as proof of exploitation.
 
-## 15. Quyền truy cập vào SIEM, dashboards và notification channels
+## 15. Access control for SIEM, dashboards, and notification channels
 
-Alert metadata có thể tiết lộ endpoint nội bộ, route nhạy cảm, IP, user/tenant associations hoặc tình trạng hệ thống. Áp dụng:
+Alert metadata can reveal internal endpoints, sensitive routes, IPs, user/tenant associations, or system health. Apply:
 
-1. **RBAC/ABAC** cho SIEM, log index và saved searches.
-2. Tách quyền analyst, on-call, incident commander và audit.
-3. Không gửi đầy đủ event vào email/chat công khai; notification chỉ gồm summary + liên kết đến công cụ có auth.
-4. Có retention policy và deletion/hold process theo quy định.
-5. Mã hóa khi truyền và khi lưu; audit truy cập log nhạy cảm.
-6. Không đẩy event payload vào LLM tóm tắt tự động mà thiếu policy dữ liệu.
-7. Bảo vệ secret của SIEM collector, webhook receivers và paging integration.
+1. **RBAC/ABAC** for SIEM, log indices, and saved searches.
+2. Separation of duties across analyst, on-call, incident commander, and audit roles.
+3. Never send full events to email/public chat; notifications should only include a summary + link to an authenticated tool.
+4. Enforced retention policies and deletion/legal hold processes.
+5. Encryption in transit and at rest; audit access to sensitive logs.
+6. Never feed event payloads into an automated LLM summarizer without a data policy.
+7. Protect credentials for SIEM collectors, webhook receivers, and paging integrations.
 
-Một quy tắc detection tốt nhưng notification bị lộ secrets sẽ gây một vấn đề an toàn mới, độc lập với injection ban đầu.
+A good detection rule whose notifications leak secrets creates a new security issue independent of the original injection.
 
-## 16. Mức tin cậy, mức nghiêm trọng và mức ưu tiên không phải một
+## 16. Confidence, severity, and priority are not the same
 
-Ba khái niệm:
+Three distinct concepts:
 
-- **Confidence:** tín hiệu có khả năng đại diện một attempt thật đến đâu? Regex trên dấu nháy thường thấp; một guard chặn raw query structure change có thể cao hơn.
-- **Severity/impact potential:** nếu thành công, asset có thể bị ảnh hưởng nặng tới đâu? Export PII khác một trang giới thiệu công khai.
-- **Priority:** đội vận hành nên phản ứng khi nào, có xét blast radius, số lượng, tình trạng bảo vệ và khả năng escalation.
+- **Confidence:** how likely does the signal represent a real attempt? Regex on quotes is usually low; a guard blocking a raw query structure change can be higher.
+- **Severity/impact potential:** if successful, how severely could the asset be affected? PII export differs from a public brochure page.
+- **Priority:** when should operations respond, considering blast radius, volume, protective posture, and escalation criteria?
 
-| Tình huống | Confidence | Potential impact | Hướng xử lý |
+| Scenario | Confidence | Potential impact | Handling approach |
 |---|---|---|---|
-| Một WAF signature match trong blog post kỹ thuật | Thấp | Thấp | Lưu thống kê |
-| Nhiều schema rejects trên admin export từ cùng account | Trung bình | Cao | Ticket ưu tiên, triage actor |
-| Unsafe query-builder guard chặn raw structure change | Cao | Cao | Báo security owner |
-| DB permission anomaly trùng request đáng ngờ và data volume bất thường | Cao hơn sau correlation | Rất cao | Điều tra khẩn cấp/incident process |
-| Prompt detector cảnh báo câu được trích dẫn trong tài liệu | Thấp | Tùy tool exposure | Chưa kết luận, review context |
+| Single WAF signature match in a technical blog post | Low | Low | Store for statistics |
+| Repeated schema rejects on admin export from same account | Medium | High | Priority ticket, triage actor |
+| Unsafe query-builder guard blocks raw structure change | High | High | Notify security owner |
+| DB permission anomaly matches suspicious request and abnormal data volume | Higher after correlation | Very high | Urgent investigation / incident process |
+| Prompt detector flags quoted sentence in a document | Low | Depends on tool exposure | Do not conclude; review context |
 
-Đây là **ví dụ định tính**. Không biến mọi trường hợp cùng điểm số thành kết luận khai thác tự động. Event và alert phải ghi **lý do/đường dẫn bằng chứng quan sát được**.
+These are **qualitative examples**. Do not turn every case with the same score into an automatic exploitation conclusion. Events and alerts must record the **observed evidence path/rationale**.
 
-## 17. Một mô hình scoring có thể giải thích
+## 17. An explainable scoring model
 
-Có thể bắt đầu với scoring tuyến tính **minh họa**:
+You can start with an **illustrative** linear scoring formula:
 
 ~~~text
 priority_score =
@@ -380,55 +380,55 @@ priority_score =
   - known_benign_context_adjustment
 ~~~
 
-| Thành phần | Điểm minh họa |
+| Component | Illustrative score |
 |---|---:|
-| Một WAF signature match đơn độc | +1 |
-| Schema reject ở endpoint nhạy cảm | +2 |
-| Nhiều biến thể lặp trong 5 phút | +2 |
-| Endpoint xử lý PII hoặc privileged tool | +3 |
-| Downstream parser anomaly trùng trace | +4 |
-| Traffic từ test environment đã được xác minh | -3 |
+| Single isolated WAF signature match | +1 |
+| Schema reject on sensitive endpoint | +2 |
+| Multiple repeated variants within 5 minutes | +2 |
+| Endpoint handling PII or privileged tool | +3 |
+| Downstream parser anomaly matching trace | +4 |
+| Traffic from verified test environment | -3 |
 
-Ngưỡng minh họa:
+Illustrative thresholds:
 
 ~~~text
-0–2: lưu để phân tích
-3–5: hàng đợi analyst
+0–2: store for analytics
+3–5: analyst queue
 6–8: security investigation
->=9: cân nhắc on-call escalation
+>=9: consider on-call escalation
 ~~~
 
-Điểm số chỉ giúp **triage**, không chứng minh compromise. Thử với dữ liệu có nhãn benign/suspicious/confirmed của chính hệ thống. Một tín hiệu thực sự critical có thể cần escalation bất kể tổng điểm; ngược lại scanner nội bộ được ủy quyền cần suppression có kiểm toán.
+Scores only assist **triage**; they do not prove compromise. Test against your own system's labeled benign/suspicious/confirmed data. A truly critical signal may need escalation regardless of total score; conversely, authorized internal scanners require audited suppression.
 
-## 18. Rule một event và rule theo chuỗi
+## 18. Single-event rules vs sequence rules
 
-**Single-event rule** thích hợp khi tín hiệu mạnh và tác động tiềm năng cao:
+**Single-event rules** fit when signal strength and potential impact are high:
 
-- Query-builder guard phát hiện user input đi vào dynamic SQL structure không cho phép.
-- Tool-action authorization layer chặn yêu cầu truy xuất secret ngoài quyền.
-- OS process policy phát hiện executable ngoài allowlist ở một service nhạy cảm.
+- Query-builder guard detects user input entering disallowed dynamic SQL structure.
+- Tool-action authorization layer blocks an unauthorized secret retrieval request.
+- OS process policy detects an out-of-allowlist executable on a sensitive service.
 
-**Sequence/aggregation rule** phù hợp khi từng event riêng lẻ rất nhiễu:
+**Sequence/aggregation rules** fit when individual events are noisy:
 
-- Nhiều input schema rejects ở cùng endpoint.
-- Nhiều WAF signatures/field variations liên tục từ một actor.
-- Parse/validation errors tăng đột biến sau deployment.
-- Một chuỗi probing, sau đó xuất hiện DB error, abnormal rows hoặc egress.
+- Multiple input schema rejects on the same endpoint.
+- Multiple WAF signatures/field variations consecutively from one actor.
+- Spike in parse/validation errors after a deployment.
+- A probing sequence followed by DB errors, abnormal rows, or egress.
 
-### Cảnh giác với traffic hợp lệ
+### Watch out for legitimate traffic
 
-Một release frontend có bug có thể tạo hàng nghìn JSON requests sai kiểu: đây là **reliability issue**, không nhất thiết attack. Correlation nên xét:
+A buggy frontend release can generate thousands of mistyped JSON requests: this is a **reliability issue**, not necessarily an attack. Correlation should check:
 
-- Lỗi xuất hiện ngay sau deploy trên mọi clients hay tập trung vào vài accounts?
-- Có cùng `client_version`, route hoặc user agent?
-- Có bất thường authz, endpoint nhạy cảm, resource load, egress hoặc data access không?
-- Có dấu hiệu input variability/search across paths điển hình của probing không?
+- Did errors appear immediately after deploy across all clients or concentrate on a few accounts?
+- Do they share the same `client_version`, route, or user agent?
+- Are there anomalies in authz, sensitive endpoints, resource load, egress, or data access?
+- Are there input variability / cross-path search signs typical of probing?
 
-Tách **security signal** khỏi **application health signal** khi bằng chứng chưa đủ.
+Separate **security signals** from **application health signals** when evidence is insufficient.
 
-## 19. Ngưỡng cố định, baseline và tỷ lệ bất thường
+## 19. Static thresholds, baselines, and anomaly ratios
 
-Một rule đơn giản:
+A simple rule:
 
 ~~~text
 20+ security.injection_signal events
@@ -437,24 +437,24 @@ within 5 minutes
 => create an investigation alert.
 ~~~
 
-Ngưỡng trên chỉ là **ví dụ**, không phải industry standard. Threshold dễ hiểu nhưng có thể bỏ qua nguồn gửi chậm (*low-and-slow*) hoặc tạo nhiều false positives trên service rất lớn.
+The threshold above is an **example**, not an industry standard. Static thresholds are easy to understand but can miss *low-and-slow* sources or create false positives on very large services.
 
-Theo dõi:
+Track:
 
-- Signal count/rate trên tổng requests.
-- Schema reject rate theo route/client version, trước và sau deploy.
-- Proportion `blocked`, `allowed`, `unknown`.
-- DB/parser error rates gắn release và route.
-- Phân bố theo principal/tenant tier khi bảo đảm privacy.
-- Tỷ lệ events trùng sensor/trace để tránh đếm quá mức.
+- Signal count/rate over total requests.
+- Schema reject rate by route/client version, before and after deploy.
+- Proportion of `blocked`, `allowed`, and `unknown`.
+- DB/parser error rates tied to release and route.
+- Distribution by principal/tenant tier while preserving privacy.
+- Rate of duplicate sensor/trace events to avoid overcounting.
 
-**Tỷ lệ với mẫu số quá nhỏ dễ gây nhầm:** 1 lỗi/2 requests là 50%, không tương đương 5.000 lỗi/10.000 requests. Dùng minimum-volume guard, rolling windows, so sánh cùng giờ/ngày và kiến thức nghiệp vụ.
+**Ratios with tiny denominators are misleading:** 1 error / 2 requests is 50%, which is not equivalent to 5,000 errors / 10,000 requests. Use minimum-volume guards, rolling windows, same-hour/same-day comparisons, and business context.
 
-Để phát hiện *low-and-slow*, dùng cửa sổ dài hơn hoặc aggregated state; không giữ payload thô không thời hạn chỉ để làm baseline.
+To detect *low-and-slow*, use longer windows or aggregated state; do not retain raw payloads indefinitely just for baselines.
 
-## 20. Deduplication, grouping và tránh alert storms
+## 20. Deduplication, grouping, and avoiding alert storms
 
-Một request có thể tạo nhiều events:
+One request can generate multiple events:
 
 ~~~text
 Request
@@ -464,27 +464,27 @@ Request
  -> structured error event
 ~~~
 
-Để tránh bốn notifications cho cùng attempt:
+To avoid four notifications for the same attempt:
 
-1. **Event-level idempotency:** event ID và loại bỏ duplicate delivery từ bus.
-2. **Request-level correlation:** gom nhiều sensor signals theo trusted request/trace IDs.
-3. **Alert-level grouping:** gộp theo service, route, rule family, actor và time window.
-4. **Suppression có TTL:** tránh notification storm nhưng vẫn đếm số occurrences và mức độ tăng.
-5. **Re-escalation:** nếu hậu quả chuyển từ blocked sang possible impact, không để suppression cũ che giấu.
-6. **Backpressure:** bounded ingestion queues, rate limits và dropped-events metrics.
+1. **Event-level idempotency:** event IDs and deduplicating redeliveries from the bus.
+2. **Request-level correlation:** grouping multiple sensor signals by trusted request/trace IDs.
+3. **Alert-level grouping:** grouping by service, route, rule family, actor, and time window.
+4. **TTL-based suppression:** preventing notification storms while still counting occurrences and escalation growth.
+5. **Re-escalation:** if outcomes shift from blocked to possible impact, do not let old suppression hide it.
+6. **Backpressure:** bounded ingestion queues, rate limits, and dropped-events metrics.
 
-Ví dụ dedup key:
+Example dedup key:
 
 ~~~text
 environment | service | rule_family | route_template
             | actor_bucket | window_start
 ~~~
 
-Không dùng raw query string, raw payload hoặc user-declared IP làm key đáng tin. Không gộp những incidents khác nhau chỉ vì cùng endpoint: cần giới hạn window và giữ khả năng tách theo actor/threat scenario.
+Do not use raw query strings, raw payloads, or client-declared IPs as trusted keys. Do not merge distinct incidents merely because they hit the same endpoint: bound the window and preserve separation by actor/threat scenario.
 
-## 21. Event contract: enum, schema version và độ dài trường
+## 21. Event contract: enums, schema versions, and field lengths
 
-Nếu mọi service tự viết một string `"SQL injection detected"`, hệ thống khó tổng hợp, dịch nghĩa và đánh giá rule. Hãy có một event contract machine-readable với:
+If every service writes a free-form string `"SQL injection detected"`, the system becomes hard to aggregate, translate, and evaluate in rules. Maintain a machine-readable event contract with:
 
 ~~~yaml
 event_type: security.injection_signal
@@ -517,15 +517,15 @@ allowed_outcomes:
   - unknown
 ~~~
 
-Đây là **phác thảo contract YAML**, không phải JSON Schema hoặc cấu hình mặc định của SIEM. Một schema thực cần quy định các trường, kiểu dữ liệu, maximum length, strict enums, version compatibility, timestamps và chính sách loại bỏ fields thừa.
+This is a **YAML contract sketch**, not a JSON Schema or default SIEM configuration. A real schema must define fields, data types, maximum lengths, strict enums, version compatibility, timestamps, and policies for dropping extra fields.
 
-### Cấm high-cardinality labels
+### Prohibit high-cardinality labels
 
-`route_template` phải đến từ **router metadata được biết trước**, không lấy `req.originalUrl` nếu URL chứa IDs/query. Rule names, sink categories và outcomes nên là **enum/bounded dimensions**. Không sử dụng raw stack traces, session IDs hay input strings làm Prometheus labels.
+`route_template` must come from **predefined router metadata**, never from `req.originalUrl` if the URL contains IDs/queries. Rule names, sink categories, and outcomes should be **enums/bounded dimensions**. Do not use raw stack traces, session IDs, or input strings as Prometheus labels.
 
-## 22. Node.js: helper phát security event có giới hạn và pseudonym
+## 22. Node.js: bounded security event emitter with pseudonyms
 
-Ví dụ service có `securityLogger` với structured logs, và principal đã được xác thực. Có thể tạo một helper chỉ nhận **trusted metadata**, không nhận payload:
+Suppose a service has a `securityLogger` supporting structured logs, and the principal is already authenticated. You can build a helper that accepts only **trusted metadata**, never payloads:
 
 ~~~javascript
 import crypto from "node:crypto";
@@ -542,7 +542,7 @@ const CONFIDENCE = new Set(["low", "medium", "high"]);
 
 function pseudonymize(value, key) {
   if (value === undefined || value === null) return null;
-  // key được quản lý bởi secret manager, KHÔNG hard-code.
+  // key is managed by a secret manager, NOT hard-coded.
   return crypto
     .createHmac("sha256", key)
     .update(String(value), "utf8")
@@ -558,7 +558,7 @@ function securitySignal(ctx, signal) {
     throw new TypeError("Invalid security event metadata");
   }
 
-  // routeTemplate do server router xác định, không từ req.originalUrl.
+  // routeTemplate is determined by the server router, not req.originalUrl.
   if (typeof ctx.routeTemplate !== "string" ||
       ctx.routeTemplate.length > 128) {
     throw new TypeError("Missing trusted route template");
@@ -591,12 +591,12 @@ function recordSecuritySignal(ctx, signal, securityLogger) {
 }
 ~~~
 
-**Giới hạn của ví dụ:** đây là **helper minh họa**, chưa phải thư viện production-complete. `ctx.service`, `ctx.environment`, `requestId`, `traceId` và `signalType` phải được **type/length/allowlist validate ở event ingestion**, hoặc validate bổ sung trong helper nếu nhận từ lớp không đáng tin. `ctx.hmacKey` phải là bytes đủ entropy từ secret manager; khóa trống/undefined phải bị cấm tại bootstrap. Không dùng pseudonym như security principal để cấp quyền, vì nó chỉ phục vụ correlation.
+**Limitations of the example:** this is an **illustrative helper**, not a production-complete library. `ctx.service`, `ctx.environment`, `requestId`, `traceId`, and `signalType` must undergo **type/length/allowlist validation at event ingestion**, or additional validation inside the helper if received from an untrusted layer. `ctx.hmacKey` must be sufficient-entropy bytes from a secret manager; empty/undefined keys must fail at bootstrap. Never use a pseudonym as a security principal to grant permissions, as it is strictly for correlation.
 
-### Gọi ở boundary có lý do rõ
+### Calling at a boundary with clear rationale
 
 ~~~javascript
-// Một schema validator đã xác định số token vượt giới hạn.
+// A schema validator detected token count exceeding limits.
 recordSecuritySignal({
   service: "customer-api",
   environment: "production",
@@ -615,19 +615,19 @@ recordSecuritySignal({
 }, securityLogger);
 ~~~
 
-Giá trị sai kiểu không đồng nghĩa injection; vì thế `confidence: "low"` là phù hợp cho event đơn lẻ. Chỉ phát event theo **policy có chủ đích** (ví dụ field đặc biệt, repeated anomaly hoặc suspicious structure), không phát security alert cho mọi lỗi validation thông thường.
+A mistyped value does not equal injection; therefore `confidence: "low"` is appropriate for a single event. Emit events only according to **intentional policy** (e.g., special fields, repeated anomalies, or suspicious structures); do not fire security alerts for every routine validation error.
 
-## 23. SQL injection: tín hiệu tại application và database
+## 23. SQL injection: signals at the application and database
 
-### Đâu là dấu hiệu có giá trị?
+### What are valuable indicators?
 
-- Một code path vốn dùng parameter binding nhưng đột nhiên tạo **dynamic SQL source** từ input.
-- SQL syntax errors tăng đột biến ở route mà không có thay đổi migration rõ ràng.
-- DB query shape hoặc permission usage đổi bất thường sau input về sort/filter.
-- Query failures/traces tương quan với nhiều requests có input variations.
-- Bất thường **rows returned, error rates, latency, scan volume** trong những operations quan trọng.
+- A code path that normally uses parameter binding suddenly builds **dynamic SQL source** from input.
+- SQL syntax errors spike on a route without any clear migration change.
+- DB query shape or permission usage shifts abnormally after sort/filter input.
+- Query failures/traces correlate with multiple requests carrying input variations.
+- Anomalies in **rows returned, error rates, latency, or scan volume** in critical operations.
 
-### Không log raw SQL chứa dữ liệu bí mật
+### Do not log raw SQL containing sensitive data
 
 ~~~javascript
 try {
@@ -637,67 +637,67 @@ try {
     [ctx.auth.tenantId, input.invoiceNumber]
   );
 } catch (error) {
-  const category = classifyDbError(error); // Mã lỗi allowlisted.
+  const category = classifyDbError(error); // Allowlisted error code.
   metrics.dbErrors.inc({
     service: "billing-api",
     operation: "lookup-invoice",
     category
   });
-  // Log category + trace ID, KHÔNG log SQL params.
+  // Log category + trace ID, DO NOT log SQL params.
   throw new Error("Database operation failed");
 }
 ~~~
 
-`classifyDbError` và `metrics.dbErrors.inc` là **interfaces giả định**. Dữ liệu `error.message` có thể chứa SQL fragments/values/paths; không truyền nguyên vào event hoặc response. Error classifier phải có category `unknown` fallback và được kiểm với driver/version.
+`classifyDbError` and `metrics.dbErrors.inc` are **hypothetical interfaces**. `error.message` data may contain SQL fragments/values/paths; do not pass it verbatim into events or responses. The error classifier must have an `unknown` fallback category and be tested against the driver/version.
 
-**Đặc biệt:** DB syntax error là **tín hiệu hỗ trợ**, không phải bằng chứng SQLi. Một ứng dụng parameterized vẫn có thể gặp lỗi syntax do query code hoặc deploy. Ngược lại, SQL injection thành công có thể không sinh bất kỳ syntax error nào.
+**Specifically:** a DB syntax error is a **supporting signal**, not proof of SQLi. A parameterized application can still hit syntax errors from query code or deployments. Conversely, successful SQL injection may generate no syntax errors at all.
 
-## 24. SQLi rule: correlation giữa lỗi parser và request context
+## 24. SQLi rule: correlation between parser errors and request context
 
-Một detection hypothesis:
+A detection hypothesis:
 
 ~~~text
-Tăng mạnh DB parser error category trong operation "customer-search",
-cùng route/app release, kèm các WAF/schema signals từ một actor,
-trong một cửa sổ thời gian ngắn.
+Sharp increase in DB parser error category in operation "customer-search",
+same route/app release, accompanied by WAF/schema signals from one actor,
+within a short time window.
 ~~~
 
-Các bước xác minh:
+Verification steps:
 
-1. Kiểm lỗi xuất hiện với **một actor** hay mọi clients của release mới.
-2. Kiểm query builder và prepared statement usage ở operation đó.
-3. Correlate `trace_id`, error category và WAF rule IDs.
-4. Kiểm data-access scope: tenant/role có bị ảnh hưởng không?
-5. Xem metrics DB rows/latency/CPU/egress trong thời gian tương ứng.
-6. Nếu có dấu hiệu impact, nâng severity và thực hiện incident process.
+1. Check whether errors occur for **one actor** or all clients on a new release.
+2. Inspect the query builder and prepared statement usage in that operation.
+3. Correlate `trace_id`, error category, and WAF rule IDs.
+4. Check data-access scope: are tenant/role boundaries affected?
+5. Review DB rows/latency/CPU/egress metrics during the corresponding window.
+6. If impact signs appear, raise severity and follow the incident process.
 
-**Không suy diễn từ regex:** một chuỗi `SELECT` trong field mô tả của learning platform có thể hoàn toàn hợp lệ. Từ khóa này chỉ có giá trị khi xác định nó có cơ hội **đi vào SQL grammar** thay vì bind value.
+**Do not infer from regex:** a `SELECT` string in a learning platform description field can be completely valid. The keyword is only significant when it has an opportunity to **enter SQL grammar** rather than a bound value.
 
-## 25. XSS/HTML injection: theo dõi unsafe sinks và CSP
+## 25. XSS/HTML injection: monitoring unsafe sinks and CSP
 
-### Tín hiệu gần boundary
+### Signals near the boundary
 
-- Template engine hoặc HTML sanitizer từ chối một **HTML fragment** ngoài allowlist.
-- Client instrumentation phát hiện một legacy path gọi `innerHTML` với data đáng lẽ là plain text (instrumentation có giới hạn để tránh thu data).
-- CSP báo một script/resource violation khi policy được áp dụng đúng.
-- Stored content ở một view có markup structure bất ngờ sau thay đổi renderer.
-- Các request lặp lại chứa markup-like values tới field vốn chỉ là enum/ID.
+- Template engine or HTML sanitizer rejects an **HTML fragment** outside the allowlist.
+- Client instrumentation detects a legacy path calling `innerHTML` with data meant to be plain text (instrumentation bounded to avoid collecting user data).
+- CSP reports a script/resource violation when the policy is properly applied.
+- Stored content in a view exhibits unexpected markup structure after a renderer change.
+- Repeated requests contain markup-like values targeting fields that should only be enums/IDs.
 
-### CSP violation reports không đồng nghĩa exploit
+### CSP violation reports do not equal exploits
 
-CSP reports có thể đến từ browser extensions, blocked third-party scripts, policy misconfiguration hoặc hành vi hợp lệ của client/browser. Khi triển khai CSP reporting:
+CSP reports can originate from browser extensions, blocked third-party scripts, policy misconfigurations, or legitimate client/browser behavior. When deploying CSP reporting:
 
-1. Chỉ thu **metadata phù hợp**, không mặc định thu toàn URL, referrer và script sample chứa PII.
-2. Áp dụng endpoint rate/size limits, vì reports cũng là input không tin cậy.
-3. Group theo `effective-directive`, policy version, route template, browser family khi cần.
-4. Xác minh behavior trên browser hỗ trợ; đừng chỉ dựa vào raw report count.
-5. Không copy `script-sample` vào alert/chat công khai.
+1. Collect only **appropriate metadata**; do not collect full URLs, referrers, and script samples containing PII by default.
+2. Apply endpoint rate/size limits, since reports are also untrusted input.
+3. Group by `effective-directive`, policy version, route template, and browser family as needed.
+4. Verify behavior on supported browsers; do not rely solely on raw report counts.
+5. Never copy `script-sample` into public alerts/chat.
 
-Một report có thể là bằng chứng một hành động **bị chính sách chặn**, nhưng không chứng minh nguyên nhân là user injection và không đảm bảo mọi XSS đã bị ngăn.
+A report can be evidence that an action was **blocked by policy**, but it does not prove the cause was user injection and does not guarantee all XSS is prevented.
 
-## 26. NoSQL, GraphQL và JSON: phát hiện khác biệt giữa data và query structure
+## 26. NoSQL, GraphQL, and JSON: detecting data vs query structure differences
 
-Một endpoint nhận typed JSON filters có thể bị thử bằng một object không đúng schema:
+An endpoint expecting typed JSON filters might be probed with an out-of-schema object:
 
 ~~~json
 {
@@ -709,9 +709,9 @@ Một endpoint nhận typed JSON filters có thể bị thử bằng một objec
 }
 ~~~
 
-Đây là **fixture phòng vệ** cho một API mà `status` phải là enum string. Không phải mọi object có key bắt đầu `$` đều là một cuộc tấn công: trong một tài liệu NoSQL hoặc DSL hợp lệ, chúng có thể chỉ là văn bản. Nhưng tại API field được định nghĩa là **string enum**, object mang operator nên bị từ chối.
+This is a **defensive fixture** for an API where `status` must be a string enum. Not every object with a `$`-prefixed key is an attack: in a valid NoSQL document or DSL, it may simply be text. However, at an API field defined as a **string enum**, an object carrying operators should be rejected.
 
-### Đặt sensor đúng nơi
+### Place sensors in the right spot
 
 ~~~javascript
 const ALLOWED_STATUSES = new Set([
@@ -726,24 +726,24 @@ function parseStatusFilter(raw) {
   return raw;
 }
 
-// Trong request handler đã có authentication:
+// Inside an already-authenticated request handler:
 try {
   status = parseStatusFilter(req.body?.filter?.status);
 } catch {
-  // Normal validation reject; event security tùy policy/correlation.
+  // Normal validation reject; emit security event per policy/correlation.
   return res.status(400).json({ error: "INVALID_FILTER" });
 }
 ~~~
 
-Với GraphQL, các signals có thể gồm **unknown fields**, rejected operations, query complexity/alias limits, unauthorized object/field access hoặc persisted-operation registry misses. Chúng phản ánh **query abuse hoặc policy violations**, không phải tất cả đều là injection. Hãy gắn `signal_type` chính xác thay vì gom tất cả vào `nosql_injection`.
+For GraphQL, signals can include **unknown fields**, rejected operations, query complexity/alias limits, unauthorized object/field access, or persisted-operation registry misses. These reflect **query abuse or policy violations**, not all of which are injection. Assign accurate `signal_type` values rather than lumping everything into `nosql_injection`.
 
-### Khi cần correlation
+### When correlation is needed
 
-Một client bình thường có thể gửi field sai sau khi API đổi schema. Nếu cùng account liên tục thử nhiều variants của JSON operators rồi gọi một endpoint nhạy cảm, cần review. Rule nên kết hợp **typed-schema rejects + actor repetition + sensitivity**, không chỉ kiểm chuỗi ký tự `"$ne"`.
+A normal client might send an invalid field after an API schema change. If the same account repeatedly tries multiple variants of JSON operators and then calls a sensitive endpoint, review is warranted. Rules should combine **typed-schema rejects + actor repetition + sensitivity**, not just check for the literal string `"$ne"`.
 
-## 27. OS command/argument injection: giám sát policy trước process spawn
+## 27. OS command/argument injection: monitoring policy before process spawn
 
-Một process runner có thể được thiết kế chỉ chạy binary cố định với bounded argv. Khi một request cố chọn executable, flag hoặc path không nằm trong allowlist, application có thể ghi:
+A process runner can be designed to execute only a fixed binary with bounded argv. When a request tries to choose an executable, flag, or path outside the allowlist, the application can emit:
 
 ~~~json
 {
@@ -758,64 +758,64 @@ Một process runner có thể được thiết kế chỉ chạy binary cố đ
 }
 ~~~
 
-Đây là event minh họa. Tín hiệu có độ tin cậy về **policy violation**; chưa chứng minh attacker đã thực thi command. Nếu runner dùng `spawn(..., {shell:false})`, vẫn phải phân tích **argument injection vào CLI riêng** (một path string bắt đầu bằng `-` có thể được tool hiểu là option nếu không có argument boundary/semantic controls).
+This is an illustrative event. The signal has high confidence regarding a **policy violation**; it does not prove the attacker executed a command. If the runner uses `spawn(..., {shell:false})`, **argument injection into the CLI must still be analyzed separately** (a path string starting with `-` may be interpreted as an option by the tool without argument boundaries/semantic controls).
 
-### Downstream telemetry hữu ích
+### Useful downstream telemetry
 
-- Process spawn policy rejects theo executable/operation class.
-- CLI parser/usage errors tăng sau requests ở route liên quan.
-- Bất thường process count/duration/CPU/output bytes.
-- Network egress ngoài policy từ worker.
-- Filesystem access denials, sandbox violation.
+- Process spawn policy rejects by executable/operation class.
+- CLI parser/usage errors spiking after requests on related routes.
+- Anomalies in process count/duration/CPU/output bytes.
+- Out-of-policy network egress from workers.
+- Filesystem access denials and sandbox violations.
 
-Không log **nguyên argument values hoặc file paths chứa customer data**. Không lấy nội dung stdout/stderr của tool chạy với dữ liệu untrusted làm alert text trực tiếp; output đó cũng là một source chưa tin cậy.
+Do not log **raw argument values or file paths containing customer data**. Do not use stdout/stderr content from a tool processing untrusted data directly as alert text; that output is also an untrusted source.
 
-## 28. LDAP, XPath, template và expression injections
+## 28. LDAP, XPath, template, and expression injections
 
-Các họ injection này có những parser riêng:
+These injection families have distinct parsers:
 
-| Boundary | Tín hiệu theo context | Nơi phòng ngừa chính |
+| Boundary | Context-specific signals | Primary prevention |
 |---|---|---|
-| LDAP filter | Rejected filter-structure change, parser error, auth lookup anomaly | Filter parameter/escaping đúng thư viện và fixed query structure |
-| XPath/XQuery | Invalid query errors hoặc dynamic syntax construction violation | Variables/binding và allowlist |
-| Template engine | Raw user template compiled/rejected, expression parse exception | Không compile user content như template nếu không chủ đích |
-| Expression language | Forbidden property/method access, sandbox policy reject | Allowlist expression language và capability restriction |
+| LDAP filter | Rejected filter-structure change, parser error, auth lookup anomaly | Library-appropriate filter parameter/escaping and fixed query structure |
+| XPath/XQuery | Invalid query errors or dynamic syntax construction violation | Variables/binding and allowlists |
+| Template engine | Raw user template compiled/rejected, expression parse exception | Do not compile user content as templates unless intentional |
+| Expression language | Forbidden property/method access, sandbox policy reject | Expression language allowlist and capability restrictions |
 
-Ví dụ một trường `customerName` vô tình được nối vào XPath expression có thể tạo errors, nhưng chỉ nhìn error code không cho biết có injection hay không. Để detection đáng tin, **gắn telemetry từ điểm query/template được tạo**, nơi biết input đã được truyền làm **value** hay **source syntax**.
+For instance, a `customerName` field accidentally concatenated into an XPath expression may cause errors, but looking at error codes alone does not tell whether injection occurred. For reliable detection, **attach telemetry where the query/template is constructed**, where it is known whether input was passed as a **value** or **source syntax**.
 
-### Cảnh giác nội dung đào tạo/code
+### Beware training/code content
 
-Một learning platform có thể chứa nhiều ví dụ `{{ customer.name }}`, `$ne`, `//user` hoặc câu lệnh SQL ngay trong tài liệu. Không chạy signature rule toàn cục trên nội dung này rồi tự động chặn người học. Endpoint chỉ lưu/plain-render tài liệu cần detection khác endpoint cho phép **thực thi template expressions**.
+A learning platform may contain many examples of `{{ customer.name }}`, `$ne`, `//user`, or SQL statements directly in documentation. Do not run global signature rules on this content and automatically block learners. Endpoints that only store/plain-render documentation need different detection from endpoints that **evaluate template expressions**.
 
-## 29. XML/XXE và external resource signals
+## 29. XML/XXE and external resource signals
 
-Ở XML parser boundary, chính sách phòng ngừa thường phải kiểm soát DTD/external entity resolution và giới hạn tài nguyên. Monitoring có thể thu:
+At the XML parser boundary, preventive policies typically control DTD/external entity resolution and enforce resource limits. Monitoring can collect:
 
-- Parser policy từ chối `DOCTYPE` hoặc external entity khi endpoint không cho phép.
-- Lỗi entity expansion/size limit.
-- Attempt outbound fetch từ XML processing service đến destination không thuộc policy.
-- Filesystem/network access denied trong sandbox parser.
+- Parser policy rejecting `DOCTYPE` or external entities when the endpoint disallows them.
+- Entity expansion/size limit errors.
+- Outbound fetch attempts from an XML processing service to out-of-policy destinations.
+- Filesystem/network access denied inside the parser sandbox.
 - Parser CPU/memory/time budget violations.
 
-Một XML document có `DOCTYPE` không tự khẳng định XXE exploit; một số workflows XML hợp pháp có DTD. Alert severity phụ thuộc **endpoint contract**, quyền, parser config và downstream effects.
+An XML document containing `DOCTYPE` does not by itself confirm an XXE exploit; some legitimate XML workflows use DTDs. Alert severity depends on the **endpoint contract**, permissions, parser config, and downstream effects.
 
-**Không dùng outbound URL raw trong alert**, vì URL có thể chứa query secrets. Nếu cần xác định destination, dùng đã phê duyệt network class/domain category và forensic link có quyền.
+**Do not put raw outbound URLs in alerts**, as URLs can contain query secrets. If destination identification is needed, use approved network class/domain categories and restricted forensic links.
 
-## 30. Prompt injection: monitoring tại untrusted-content → tool boundary
+## 30. Prompt injection: monitoring at the untrusted-content → tool boundary
 
-Prompt injection khác SQLi ở chỗ một đoạn **ngôn ngữ tự nhiên** từ user, web page, file, email, search result hoặc tool output có thể cố thao túng model để bỏ qua chỉ thị đáng tin, truy xuất thông tin riêng tư hoặc sử dụng tools ngoài mục đích. Dấu hiệu ngôn ngữ không tạo thành một grammar deterministic như SQL parser.
+Prompt injection differs from SQLi in that **natural language** from a user, web page, file, email, search result, or tool output can attempt to manipulate a model into ignoring trusted instructions, retrieving private information, or misusing tools. Linguistic signals do not form a deterministic grammar like a SQL parser.
 
-### Tín hiệu có ý nghĩa
+### Meaningful signals
 
-1. Untrusted document/tool output có nội dung mang yêu cầu **thay đổi vai trò/quyền** hoặc gửi dữ liệu tới nơi không được phép.
-2. Tool gateway ghi nhận **đề xuất action** không nằm trong user authorization hoặc agent task scope.
-3. LLM được cấp tool nhưng cố truy xuất resource khác tenant/project mà không có capability.
-4. Output bị đưa vào một executor khác (shell/SQL/HTTP) nhưng policy chặn thao tác không được duyệt.
-5. Chuỗi events: model tiếp nhận untrusted text → đề xuất tool action bất thường → tool-denied event.
+1. Untrusted document/tool output contains requests to **change roles/permissions** or send data to unauthorized destinations.
+2. Tool gateway records a **proposed action** outside user authorization or agent task scope.
+3. An LLM with tool access attempts to retrieve resources from another tenant/project without capability.
+4. Output is passed to another executor (shell/SQL/HTTP), and policy blocks the unapproved operation.
+5. Event sequence: model ingests untrusted text → proposes anomalous tool action → tool-denied event.
 
-### Chỗ nên phát alert
+### Where to fire alerts
 
-**Tool/action authorization boundary** thường cung cấp tín hiệu có thể kiểm chứng hơn một **prompt classifier** đơn lẻ:
+The **tool/action authorization boundary** typically provides more verifiable signals than a standalone **prompt classifier**:
 
 ~~~json
 {
@@ -831,19 +831,19 @@ Prompt injection khác SQLi ở chỗ một đoạn **ngôn ngữ tự nhiên** 
 }
 ~~~
 
-Event này chứng minh **policy chặn một action vượt quyền**; nó không tự chứng minh untrusted document là nguyên nhân. Cần xem trace/provenance theo quyền và policy dữ liệu để xác định có prompt injection hay chỉ là model/tool workflow error.
+This event proves **policy blocked an unauthorized action**; it does not prove an untrusted document was the cause. Check traces/provenance alongside permissions and data policies to determine whether prompt injection occurred or simply a model/tool workflow error.
 
-### Không log toàn bộ prompts, conversations hoặc documents
+### Do not log full prompts, conversations, or documents
 
-Prompt/tool contexts có thể chứa thông tin cá nhân, secrets, code hoặc tài liệu khách hàng. Ưu tiên ghi `document_origin_type`, `tool_category`, `policy_id`, `decision`, `principal/tenant pseudonym`, `trace_id`, giới hạn retention. Nếu cần review nội dung cho forensics, dùng quy trình có phân quyền thay vì copy raw prompt vào SOC chat.
+Prompt/tool contexts can contain PII, secrets, code, or customer documents. Prefer logging `document_origin_type`, `tool_category`, `policy_id`, `decision`, `principal/tenant pseudonym`, and `trace_id` with bounded retention. If content review is needed for forensics, use an access-controlled process rather than pasting raw prompts into SOC chat.
 
-### Lưu ý về false positives
+### Note on false positives
 
-Một tài liệu dạy về prompt injection có thể chứa câu chỉ thị đáng ngờ **như một trích dẫn**. Detector dựa vào keywords không thể phân biệt đáng tin từ nguồn/semantics đầy đủ. Không tự khóa account chỉ dựa trên score của prompt classifier; kết hợp tool-authority decision và human review theo mức rủi ro.
+A document teaching about prompt injection may contain suspicious directive sentences **as quotes**. Keyword-based detectors cannot reliably distinguish source/full semantics. Never auto-lock accounts solely based on a prompt classifier score; combine tool-authority decisions and risk-appropriate human review.
 
-## 31. SQL/SIEM detection query theo actor, route và cửa sổ
+## 31. SQL/SIEM detection query by actor, route, and window
 
-Giả sử sự kiện đã được chuẩn hóa vào bảng `security_injection_events` gồm:
+Assume normalized events are stored in a table `security_injection_events`:
 
 ~~~sql
 CREATE TABLE security_injection_events (
@@ -860,9 +860,9 @@ CREATE TABLE security_injection_events (
 );
 ~~~
 
-Bảng **minh họa data model của event store**, không gợi ý dùng relational DB làm hệ thống SIEM production nếu throughput/retention không phù hợp. `actor_bucket` là pseudonymous correlation dimension đã được xử lý tại ingestion, không phải ID user thô.
+This table **illustrates an event store data model**, not a recommendation to use a relational DB as a production SIEM if throughput/retention do not fit. `actor_bucket` is a pseudonymous correlation dimension processed at ingestion, not a raw user ID.
 
-Một truy vấn phát hiện nhiều requests khác nhau bị gắn tín hiệu trong 5 phút:
+A query detecting multiple distinct flagged requests within 5 minutes:
 
 ~~~sql
 SELECT
@@ -878,20 +878,20 @@ GROUP BY service, route_template, actor_bucket
 HAVING COUNT(DISTINCT request_id) >= 20;
 ~~~
 
-**Ý nghĩa:**
+**Meaning:**
 
-- Đếm **distinct request IDs**, tránh một request có nhiều sensor events bị đếm nhiều lần.
-- Group theo route template và actor, tránh trộn endpoints/users.
-- Threshold 20/5 phút là **ví dụ**; cần tuning bằng baseline và traffic thật.
-- Chưa kết luận compromise; output chỉ là **candidates** để enrichment/triage.
+- Counts **distinct request IDs**, preventing one request with multiple sensor events from being counted multiple times.
+- Groups by route template and actor, avoiding mixing endpoints/users.
+- The 20/5-minute threshold is an **example**; tune with baselines and real traffic.
+- Does not conclude compromise; output is only **candidates** for enrichment/triage.
 
-### Giới hạn quan trọng
+### Key limitations
 
-Nếu nhiều requests không có `request_id` đáng tin, `COUNT(DISTINCT request_id)` có thể bỏ sót. Phải định nghĩa fallback ID được collector tạo; không im lặng coi `null` là một request. Nếu nhiều services dùng request ID không unique toàn cục, cần key bao gồm producer/trace scope. Nếu events đến muộn, dùng **event time + allowed lateness** hoặc ingestion-time policy rõ và test window behavior.
+If many requests lack a trusted `request_id`, `COUNT(DISTINCT request_id)` may undercount. Define a collector-generated fallback ID; never silently treat `null` as a single request. If multiple services use non-globally-unique request IDs, key by producer/trace scope as well. If events arrive late, use **event time + allowed lateness** or an explicit ingestion-time policy and test window behavior.
 
-## 32. Dùng Prometheus metric cho detection rates, không làm nơi chứa payload
+## 32. Using Prometheus metrics for detection rates, not payload storage
 
-Ví dụ application tăng một **counter**:
+Example application incrementing a **counter**:
 
 ~~~text
 security_injection_signals_total{
@@ -903,7 +903,7 @@ security_injection_signals_total{
 } 238
 ~~~
 
-Trong Prometheus, **counter không nên ghi payload, user ID, trace ID hay raw URL vào labels**. Mỗi dimension mới tăng số series theo phép nhân của các cardinalities; nếu route bị gắn raw IDs, memory/storage có thể tăng không kiểm soát.
+In Prometheus, **counters must never record payloads, user IDs, trace IDs, or raw URLs in labels**. Each new dimension multiplies series count by cardinality; if routes carry raw IDs, memory/storage can grow uncontrollably.
 
 ### PromQL alert candidate
 
@@ -918,9 +918,9 @@ sum by (service, route_template) (
 ) >= 20
 ~~~
 
-Quy tắc phát hiện tăng 20 signals trong cửa sổ 5 phút theo service/route. **Nó không nhóm actor** vì actor pseudonyms không nên xuất hiện như metric labels vô hạn; dùng event store/SIEM để correlation theo actor.
+This rule detects an increase of 20 signals in a 5-minute window per service/route. **It does not group by actor** because actor pseudonyms should not become unbounded metric labels; use the event store/SIEM for actor-level correlation.
 
-### Dùng minimum volume guard cho tỷ lệ
+### Using a minimum volume guard for ratios
 
 ~~~promql
 (
@@ -948,11 +948,11 @@ sum by (service, route_template) (
 ) >= 100
 ~~~
 
-Đây là **PromQL ví dụ** giả định metric names và labels như mô tả. Tỉ lệ 10% và ít nhất 100 requests chỉ mang tính minh họa. Cần xác minh labels trên hai metrics **thực sự cùng scope và cardinality**; nếu rule chỉ tính subset requests (như POST), mẫu số phải khớp subset đó. Cần cẩn thận với **counter resets, scrape gaps, stale series** và traffic có ít events.
+This is an **example PromQL query** assuming metric names and labels as described. The 10% ratio and 100-request floor are illustrative. Verify that labels on both metrics **truly share scope and cardinality**; if the rule counts only a request subset (such as POST), the denominator must match that subset. Watch out for **counter resets, scrape gaps, stale series**, and low-volume traffic.
 
-## 33. Rule alert dạng cấu hình (vendor-neutral)
+## 33. Declarative alert rule (vendor-neutral)
 
-Không phải mọi SIEM dùng YAML giống nhau. Một cấu hình logic có thể biểu diễn:
+Not all SIEMs use identical YAML. A logical configuration can be expressed as:
 
 ~~~yaml
 id: INJ-AGG-001
@@ -981,29 +981,29 @@ actions:
   include_raw_payload: false
 ~~~
 
-**Đây là pseudoconfig, không phải Sigma, Elasticsearch, Splunk hay Alertmanager syntax.** Khi triển khai phải chuyển sang rule language của provider và test semantics thật (window closures, missing fields, duplicate events, late-arriving data).
+**This is pseudoconfig, not Sigma, Elasticsearch, Splunk, or Alertmanager syntax.** When implementing, translate it into the provider's rule language and test real semantics (window closures, missing fields, duplicate events, late-arriving data).
 
-### Rule cần metadata quản trị
+### Rules need governance metadata
 
-- Owner/team, runbook link, môi trường, asset scope.
-- Rule ID/version, ngày bắt đầu, reviewer, lý do threshold.
-- Mẫu positive/negative test, expected alert volume.
-- Expected data sources và health checks cho source.
-- Suppression policy và trường hợp phải override.
-- Quy trình rollback nếu rule gây flood hoặc chặn nhầm.
+- Owner/team, runbook link, environment, asset scope.
+- Rule ID/version, start date, reviewer, threshold rationale.
+- Positive/negative test cases, expected alert volume.
+- Expected data sources and source health checks.
+- Suppression policy and override conditions.
+- Rollback procedure if the rule causes floods or false blocks.
 
-Đừng deploy một detection rule không có người chịu trách nhiệm triage; alert không ai xử lý sẽ nhanh chóng thành nhiễu.
+Never deploy a detection rule without an assigned triage owner; unowned alerts quickly become noise.
 
-## 34. Ví dụ aggregation streaming: rule có ngữ nghĩa rõ
+## 34. Streaming aggregation example: clear rule semantics
 
-Nếu phải tự triển khai một detector nhỏ, cần tách **event → alert candidate** và **candidate → notification**. Một ví dụ thuật toán trong Python:
+If implementing a small detector yourself, separate **event → alert candidate** and **candidate → notification**. An example algorithm in Python:
 
 ~~~python
 from collections import defaultdict
 from datetime import datetime, timezone, timedelta
 
 WINDOW = timedelta(minutes=5)
-MIN_DISTINCT = 5  # Chỉ là threshold minh họa.
+MIN_DISTINCT = 5  # Illustrative threshold only.
 
 
 def detect_recent_burst(events, now=None):
@@ -1053,43 +1053,43 @@ def detect_recent_burst(events, now=None):
     ]
 ~~~
 
-Đoạn này cố ý **không lưu payload**, đếm unique request IDs và chỉ tạo alert candidates. Nó không phân biệt rule families/severity; bản production cần filter theo trust boundaries, source health, privacy, memory bounds và event lateness. Trong streaming implementation thật có thể dùng bounded queue/window state, nhưng phải bảo đảm cleanup và giới hạn bộ nhớ.
+This snippet intentionally **does not store payloads**, counts unique request IDs, and outputs only alert candidates. It does not distinguish rule families/severity; production needs filtering by trust boundaries, source health, privacy, memory bounds, and event lateness. A real streaming implementation may use bounded queues/window state, ensuring cleanup and memory caps.
 
-### Những thứ production stream processor cần thêm
+### What a production stream processor adds
 
-1. **Event ID idempotency:** không double count sau retry.
-2. **Clock skew/late events:** event time, ingestion time và watermark rõ.
-3. **Bounded memory:** TTL state, max actors/groups, cardinality quotas.
-4. **Ordering:** xử lý events đến sai thứ tự trong cửa sổ.
-5. **Horizontal scaling:** actor group partitioning và consistent checkpoint.
-6. **Alert dedup:** không phát lại notification mỗi lần batch được đánh giá.
-7. **Backpressure/failure modes:** đo dropped events, retry queues.
-8. **Data privacy:** lưu pseudonyms và rule metadata, không raw bodies.
+1. **Event ID idempotency:** no double-counting after retries.
+2. **Clock skew/late events:** explicit event time, ingestion time, and watermarks.
+3. **Bounded memory:** state TTL, max actors/groups, cardinality quotas.
+4. **Ordering:** handling out-of-order events within the window.
+5. **Horizontal scaling:** actor group partitioning and consistent checkpoints.
+6. **Alert dedup:** not re-sending notifications on every batch evaluation.
+7. **Backpressure/failure modes:** measuring dropped events, retry queues.
+8. **Data privacy:** storing pseudonyms and rule metadata, not raw bodies.
 
-Một tự viết detector không có những kiểm soát này dễ tự trở thành nguồn **DoS và false alerts** khi traffic bất thường tăng mạnh.
+A custom detector lacking these controls can itself become a source of **DoS and false alerts** when anomalous traffic spikes.
 
-## 35. Chiến lược suppression: giảm nhiễu mà không che mất sự cố
+## 35. Suppression strategy: reducing noise without hiding incidents
 
-Ví dụ suppression hợp lệ:
+Valid suppression examples:
 
-- Một rule mới đang chạy **shadow mode** và tạo hàng nghìn notifications từ traffic test được xác minh.
-- Một QA scanner được phép trong time window và environment đã khai báo.
-- Một release có bug làm schema rejects tăng trên mọi clients nhưng chưa có evidence of injection.
+- A new rule running in **shadow mode** generating thousands of notifications from verified test traffic.
+- An authorized QA scanner during a declared time window and environment.
+- A buggy release spiking schema rejects across all clients without evidence of injection.
 
-Nhưng suppression phải có:
+However, suppression must have:
 
-1. **Chủ sở hữu và lý do rõ ràng**.
-2. **Thời hạn/TTL**, không tắt vô hạn.
-3. **Scope hẹp** theo environment, source/route, rule, principal group khi phù hợp.
-4. **Audit** ai bật/tắt và các event nào vẫn được ghi.
-5. **Escalation override** nếu có tín hiệu hậu quả mạnh như privilege abuse/egress.
-6. **Review sau hết hạn** và đo noise reduction.
+1. **A clear owner and rationale.**
+2. **An expiration/TTL**, never disabled indefinitely.
+3. **Narrow scope** by environment, source/route, rule, and principal group where appropriate.
+4. **Auditing** of who enabled/disabled it and which events are still recorded.
+5. **Escalation override** if high-impact signals such as privilege abuse/egress appear.
+6. **Post-expiration review** and noise-reduction measurement.
 
-Không nên cấu hình “bỏ qua mọi payload giống SQL” cho một ứng dụng tài liệu kỹ thuật rồi tắt luôn cảnh báo từ DB query builder. Điều nên làm là tune **WAF keyword heuristic ở endpoint lưu tài liệu**, trong khi vẫn giữ **application/DB boundary rules** có bằng chứng mạnh.
+Do not configure “ignore all SQL-like payloads” for a technical documentation app and thereby silence alerts from the DB query builder. Instead, tune the **WAF keyword heuristic on the documentation storage endpoint**, while keeping **application/DB boundary rules** with strong evidence active.
 
-## 36. Alert notification: đủ để hành động nhưng không lộ payload
+## 36. Alert notification: actionable without leaking payloads
 
-Một notification không cần chứa nguyên request body, SQL statement hoặc prompt. Mẫu:
+A notification does not need to include the raw request body, SQL statement, or prompt. Sample:
 
 ~~~text
 [P2][Potential injection probing]
@@ -1105,165 +1105,165 @@ Next step: Open triage runbook and correlated trace dashboard
 Evidence: https://security.example.test/alerts/ALERT-ID
 ~~~
 
-Liên kết chỉ là ví dụ; một URL production cần có **access control** và không nhúng bearer token vào query. Nội dung thông báo có thể thêm **dấu hiệu ảnh hưởng**, trạng thái triage và mức độ khẩn nếu có chứng cứ.
+The link is an example; a production URL requires **access control** and must not embed bearer tokens in the query string. Notification content can add **impact indicators**, triage state, and urgency if evidence supports it.
 
-### Những điều không đưa trực tiếp vào notification
+### What not to put directly into notifications
 
-- Raw HTTP bodies, cookies, API keys hoặc Authorization headers.
+- Raw HTTP bodies, cookies, API keys, or Authorization headers.
 - Full database queries/parameters, customer addresses, file contents.
-- Raw LLM prompts/documents hoặc tool results chứa secrets.
+- Raw LLM prompts/documents or tool results containing secrets.
 - Unbounded stack traces/response error bodies.
-- Raw user input làm title hoặc Markdown/HTML fragment chưa escape.
+- Raw user input as the title or unescaped Markdown/HTML fragments.
 
-Kênh chat/email/page cũng là một **output sink**; dùng bộ serializer và access policy tương ứng để tránh log/Markdown/HTML injection thứ cấp.
+Chat/email/paging channels are also an **output sink**; use appropriate serializers and access policies to prevent secondary log/Markdown/HTML injection.
 
-## 37. Severity matrix và mô hình escalation
+## 37. Severity matrix and escalation model
 
-Một mô hình **tham khảo**, không phải cam kết SLA:
+A **reference** model, not an SLA commitment:
 
-| Mức | Đặc điểm | Gợi ý tuyến xử lý |
+| Level | Characteristics | Suggested handling path |
 |---|---|---|
-| Informational | Heuristic đơn lẻ, thường benign, không có impact | Dashboard/trend, không page |
-| Low | Repeated validation/WAF signals nhưng route ít nhạy cảm | Analyst queue theo lịch |
-| Medium | Tập trung vào asset nhạy cảm hoặc correlation có ý nghĩa | Security owner review |
-| High | Guard ở execution boundary bị chạm, có downstream anomaly hoặc risk impact rõ | On-call investigation sớm |
-| Critical | Bằng chứng exploit thành công, dữ liệu trái quyền, command execution hoặc exfiltration | Incident response ngay theo policy |
+| Informational | Isolated heuristic, typically benign, no impact | Dashboard/trends, do not page |
+| Low | Repeated validation/WAF signals on low-sensitivity route | Scheduled analyst queue |
+| Medium | Focused on sensitive asset or meaningful correlation | Security owner review |
+| High | Execution boundary guard triggered, downstream anomaly or clear risk impact | Early on-call investigation |
+| Critical | Evidence of successful exploit, unauthorized data access, command execution, or exfiltration | Immediate incident response per policy |
 
-Đây là **khung ví dụ**. Mức High/Critical phải theo định nghĩa của tổ chức, không dựa đơn thuần số lần match. Một notification “Critical: SQLi succeeded” cần có **bằng chứng xác nhận**, không được tự nâng chỉ từ 100 WAF signatures.
+This is an **example framework**. High/Critical definitions must follow organizational policy, not raw match counts alone. A “Critical: SQLi succeeded” notification requires **confirmed evidence**, never auto-escalated merely from 100 WAF signatures.
 
-### Điều kiện escalation nổi bật
+### Prominent escalation conditions
 
-- Input liên quan với **unauthorized data access** hoặc thay đổi quyền.
-- Query/command thực thi ngoài approved structure.
-- Egress tới destination ngoài policy hoặc data volume bất thường.
-- Privileged endpoint/credential bị ảnh hưởng.
-- Detection rules/bảo vệ bị tắt hoặc regression sau deploy.
-- Ảnh hưởng nhiều tenants hoặc làm gián đoạn dịch vụ.
+- Input linked to **unauthorized data access** or privilege changes.
+- Query/command executing outside approved structure.
+- Out-of-policy egress destination or abnormal data volume.
+- Privileged endpoint/credential affected.
+- Detection rules/protections disabled or regressed post-deploy.
+- Multi-tenant impact or service disruption.
 
-Nếu chứng cứ còn yếu nhưng asset cực kỳ nhạy cảm, có thể nâng **ưu tiên điều tra** mà vẫn giữ nhãn `confidence=low/medium` và tránh tuyên bố exploit đã xảy ra.
+If evidence is still weak but the asset is extremely sensitive, raise **investigation priority** while keeping `confidence=low/medium` and avoiding premature exploitation claims.
 
-## 38. Runbook triage cho analyst
+## 38. Analyst triage runbook
 
-Một alert có ích phải có runbook. Quy trình đề xuất:
+A useful alert requires a runbook. Recommended workflow:
 
-1. **Xác minh event:** rule, source health, schema, timestamp, environment, route và confidence; có phải test được phép hoặc traffic sau deploy?
-2. **Tạo timeline:** request IDs/traces, edge WAF action, app validation outcome, DB/worker/egress correlated events.
-3. **Xác định trust boundary:** input thực sự có cơ hội trở thành SQL/OS/HTML/LLM tool instruction không, hay chỉ là văn bản hợp lệ?
-4. **Phạm vi actor:** một principal/session/tenant, một network bucket hay nhiều nguồn; đừng tin raw forwarded IP.
-5. **Đánh giá tác động:** có data read/write bất thường, access denial, permission change, process spawn, egress, CPU/memory spike?
-6. **Kiểm source/release:** query builder có parameterization? renderer có `innerHTML`? recent deploy có thay parser/policy?
-7. **Phân loại:** benign, false positive, suspicious attempt blocked, possible vulnerability, confirmed exploitation, hoặc insufficient evidence.
-8. **Hành động phù hợp:** điều chỉnh rule, escalation, containment được phép, tạo engineering issue và theo dõi remediation.
-9. **Ghi bằng chứng và hạn chế:** event IDs, trace links có quyền, khung thời gian, giả thuyết, confidence, người xác minh.
-10. **Đóng vòng phản hồi:** cập nhật rule tuning, threat model và regression tests.
+1. **Verify the event:** rule, source health, schema, timestamp, environment, route, and confidence; is it authorized testing or post-deploy traffic?
+2. **Build a timeline:** request IDs/traces, edge WAF action, app validation outcome, correlated DB/worker/egress events.
+3. **Identify trust boundaries:** could the input genuinely become SQL/OS/HTML/LLM tool instructions, or is it just valid text?
+4. **Scope the actor:** single principal/session/tenant, network bucket, or multiple sources; do not trust raw forwarded IPs.
+5. **Assess impact:** any abnormal data read/write, access denials, permission changes, process spawns, egress, or CPU/memory spikes?
+6. **Check source/release:** does the query builder use parameterization? Does the renderer use `innerHTML`? Did a recent deploy alter parsers/policies?
+7. **Classify:** benign, false positive, suspicious attempt blocked, possible vulnerability, confirmed exploitation, or insufficient evidence.
+8. **Take appropriate action:** tune rules, escalate, apply authorized containment, file engineering issues, and track remediation.
+9. **Document evidence and limitations:** event IDs, authorized trace links, time range, hypothesis, confidence, verifier.
+10. **Close the feedback loop:** update rule tuning, threat models, and regression tests.
 
-### Không chạy lại payload không rõ nguồn trên production
+### Do not replay unknown payloads in production
 
-Việc thử gửi lại request đáng ngờ có thể làm tái diễn side effects hoặc gây quá tải. Nếu cần tái hiện, dùng **môi trường cô lập và dữ liệu thử**, có permission phù hợp, không copy raw secrets từ logs sang ticket. Khi chưa đủ chứng cứ, giữ nhãn `unconfirmed`.
+Resending suspicious requests can repeat side effects or cause overload. If reproduction is needed, use an **isolated environment and synthetic test data** with proper authorization, and never copy raw secrets from logs into tickets. When evidence is insufficient, keep the label `unconfirmed`.
 
-## 39. Containment và giảm thiểu rủi ro khi có dấu hiệu mạnh
+## 39. Containment and risk reduction on strong indicators
 
-Tùy quyền vận hành và quy trình change management, các biện pháp có thể gồm:
+Depending on operational authority and change management processes, measures may include:
 
-- Tăng rate limits/cost budgets cho endpoint đang bị lạm dụng.
-- Tạm vô hiệu hóa một **tính năng cụ thể** có query builder nguy hiểm, không tắt cả hệ thống nếu không cần.
-- Chặn một API key/session đã được xác minh, theo scope/thời hạn rõ ràng.
-- Rollback một release vừa làm bypass validation/sanitizer.
-- Tắt tool capability hoặc egress path bị lợi dụng trong AI/worker.
-- Chuyển parser sang safe mode/config có external entity disabled theo contract.
-- Rà soát credential exposure/rotation nếu có bằng chứng secret bị lộ.
+- Tightening rate limits/cost budgets on the targeted endpoint.
+- Temporarily disabling a **specific feature** with a risky query builder, rather than shutting down the entire system unnecessarily.
+- Blocking a verified API key/session with explicit scope and TTL.
+- Rolling back a release that introduced a validation/sanitizer bypass.
+- Disabling an abused tool capability or egress path in AI/workers.
+- Switching parsers to safe mode/config with external entities disabled per contract.
+- Reviewing credential exposure/rotation if secret leakage is evidenced.
 
-**Cảnh báo không đồng nghĩa quyền tự động chặn tài khoản.** Những hành động gây gián đoạn hoặc ảnh hưởng khách hàng cần policy, approver, audit log, TTL và rollback. Với risk rất cao có thể có runbook cho auto-containment đã được duyệt từ trước, nhưng nó phải sử dụng evidence đáng tin, không chỉ keyword regex.
+**An alert does not grant automatic authority to lock accounts.** Disruptive or customer-impacting actions require policy, approver, audit logs, TTL, and rollback. Very high-risk scenarios may have pre-approved auto-containment runbooks, but they must rely on high-trust evidence, not keyword regexes.
 
-### Không làm giảm độ phủ khi khắc phục
+### Do not reduce coverage during mitigation
 
-Nếu bật một WAF rule mới, hãy vẫn giữ telemetry tại application/DB để phát hiện bypass. Nếu tạm giảm false positives bằng suppression, đảm bảo signals quan trọng như unauthorized tool execution hoặc data exfiltration **vẫn được cảnh báo**.
+If enabling a new WAF rule, keep application/DB telemetry active to detect bypasses. If temporarily suppressing false positives, ensure critical signals like unauthorized tool execution or data exfiltration **still trigger alerts**.
 
-## 40. Engineering remediation và regression tests
+## 40. Engineering remediation and regression tests
 
-Sau triage, remediation phải hướng vào **trust boundary**, không chỉ “thêm chữ vào WAF blacklist”:
+After triage, remediation must target the **trust boundary**, not just “add words to a WAF blacklist”:
 
-| Nguy cơ | Sửa gốc | Telemetry sau sửa |
+| Risk | Root fix | Post-fix telemetry |
 |---|---|---|
-| SQLi | Prepared queries, allowlist dynamic identifiers | Guard rejects/DB error trends, query tests |
-| NoSQL operator | Typed DTO + server-owned filters | Filter validation category |
+| SQLi | Prepared queries, dynamic identifier allowlists | Guard rejects/DB error trends, query tests |
+| NoSQL operator | Typed DTOs + server-owned filters | Filter validation category |
 | OS injection | Fixed executable, argv, option and path policy | Command guard rejects |
-| SSTI | Không compile user text thành template | Template compile source policy |
+| SSTI | Do not compile user text as templates | Template compile source policy |
 | XSS | Text sinks, contextual encoding, rich HTML sanitizer | CSP/sanitizer/DOM instrumentation |
-| XXE | Disable external entities/DTD theo contract, resource limits | XML parser rejects/egress controls |
+| XXE | Disable external entities/DTD per contract, resource limits | XML parser rejects/egress controls |
 | Prompt injection tool abuse | Tool authorization, provenance, sandbox, scoped capabilities | Tool action denies/approved actions |
 
-Một lần sửa nên đi kèm:
+Every fix should include:
 
-1. **Unit test** chứng minh input là value, không thay query/HTML/command structure.
-2. **Integration test** để đảm bảo side effects ngoài quyền không xảy ra.
-3. **Security event test** xác minh signal/alert đúng nhưng không lộ payload.
-4. **Canary/staging** để phát hiện compatibility và false positive impact.
-5. **Baseline monitoring** sau deployment.
+1. **Unit tests** proving input remains a value and cannot alter query/HTML/command structure.
+2. **Integration tests** ensuring unauthorized side effects do not occur.
+3. **Security event tests** verifying accurate signals/alerts without leaking payloads.
+4. **Canary/staging** to catch compatibility and false-positive impacts.
+5. **Post-deployment baseline monitoring**.
 
-Nếu chỉ tắt logging để “hết alarm”, hệ thống sẽ mất khả năng quan sát mà chưa chắc giảm nguy cơ thật.
+Simply turning off logging to “stop the alarms” removes visibility without necessarily reducing real risk.
 
-## 41. Health monitoring cho chính detection pipeline
+## 41. Health monitoring for the detection pipeline itself
 
-Một detector không gửi alert có thể là:
+A detector sending zero alerts could mean:
 
-- Traffic thực sự không có attempt.
-- Events đã bị drop vì collector lỗi, queue full hoặc schema mismatch.
-- Rule bị vô hiệu hóa hoặc thay đổi filter sai.
-- Index/time partition không còn nhận dữ liệu.
-- Pager/webhook notification bị lỗi xác thực.
-- Timestamps lệch khiến events nằm ngoài detection window.
-- Kênh on-call không có người trực hoặc thông báo bị mute quá rộng.
+- Traffic genuinely has no attempts.
+- Events were dropped due to collector failure, full queues, or schema mismatch.
+- Rules were disabled or filters misconfigured.
+- Indices/time partitions stopped receiving data.
+- Pager/webhook notifications failed authentication.
+- Timestamp skew placed events outside the detection window.
+- On-call channels lack responders or notifications were overly muted.
 
-**Không có cảnh báo không phải bằng chứng pipeline khỏe.** Cần giám sát chính hệ thống giám sát:
+**Zero alerts is not proof of a healthy pipeline.** Monitor the monitoring system itself:
 
-| Health metric | Ý nghĩa |
+| Health metric | Meaning |
 |---|---|
-| `security_events_received_total` | Collector nhận bao nhiêu events |
-| `security_events_valid_total` | Bao nhiêu events đạt schema |
-| `security_events_rejected_total` | Event bị loại vì schema/size |
+| `security_events_received_total` | How many events the collector receives |
+| `security_events_valid_total` | How many events pass schema validation |
+| `security_events_rejected_total` | Events rejected for schema/size |
 | `security_events_dropped_total` | Backpressure/quota drops |
-| `security_event_ingest_delay_seconds` | Độ trễ producer tới collector |
-| `security_rule_evaluations_total` | Rules có được chạy không |
+| `security_event_ingest_delay_seconds` | Latency from producer to collector |
+| `security_rule_evaluations_total` | Whether rules are executing |
 | `security_rule_evaluation_errors_total` | Rule parser/execution failures |
-| `security_alert_candidates_total` | Tạo bao nhiêu alert candidates |
-| `security_notifications_attempted_total` | Số notification được thử gửi |
-| `security_notifications_failed_total` | Số gửi thất bại |
-| `security_notifications_delivered_total` | Số được provider xác nhận delivery theo semantics có sẵn |
-| `security_suppression_active` | Có suppression đang bật và scope nào |
+| `security_alert_candidates_total` | How many alert candidates are generated |
+| `security_notifications_attempted_total` | Notification delivery attempts |
+| `security_notifications_failed_total` | Failed deliveries |
+| `security_notifications_delivered_total` | Deliveries confirmed by provider semantics |
+| `security_suppression_active` | Active suppressions and their scopes |
 
-Số liệu `delivered` không chứng minh con người đã **đọc hoặc xử lý**. Dùng ticket state/acknowledgement metrics riêng khi có.
+`delivered` metrics do not prove a human **read or acted on** the alert. Track ticket state/acknowledgement metrics separately where available.
 
 ### Canary/heartbeat
 
-Một event canary định kỳ có thể đi từ producer test → ingestion → rule → notification **trong môi trường/namespace riêng** để chứng minh đường truyền. Cần tránh canary tự tạo incident thật hoặc làm nhiễu metrics production; dùng account/service canary đã được cấp phép, và test được người trực biết trước.
+A periodic canary event can travel from test producer → ingestion → rule → notification **in a dedicated environment/namespace** to prove the pipeline works. Avoid letting canaries create real incidents or pollute production metrics; use authorized canary accounts/services known to on-call responders.
 
-## 42. Đo chất lượng detection: precision, recall và latency
+## 42. Measuring detection quality: precision, recall, and latency
 
-Không thể đánh giá một rule chỉ bằng “phát được nhiều alerts”. Cần tập hợp những sự kiện có **ground truth** hoặc nhãn review đáng tin.
+Rules cannot be evaluated solely by “how many alerts fired”. Gather events with **ground truth** or trusted review labels.
 
-| Chỉ số | Diễn giải | Lưu ý |
+| Metric | Interpretation | Notes |
 |---|---|---|
-| **Precision** | Alerts đúng / tổng alerts được đánh giá | Cần định nghĩa “đúng”: attempt vs exploitation |
-| **Recall** | Attempts/sự cố được phát hiện / tổng attempts/sự cố đã biết | Không thấy toàn bộ tấn công trong thực tế |
-| **False-positive rate** | Benign events bị gắn cờ / tổng benign events được đánh giá | Khác tỷ lệ false alerts trong analyst queue |
-| **Missed detection** | Cases bị bỏ qua trong test/retrospective | Không thể suy ra chỉ từ zero alerts |
-| **Time to detect** | Từ một mốc sự kiện đến khi rule nhận diện | Phải nêu mốc bắt đầu |
-| **Time to notify** | Từ detect đến notification delivery | Không đồng nghĩa analyst acknowledged |
-| **Time to triage** | Từ notification đến có phân loại ban đầu | Đo năng lực vận hành |
-| **Time to contain** | Từ incident được xác định đến containment | Có thể là bước sau nhiều xác minh |
-| **Alert volume** | Số alerts/đơn vị thời gian | Theo team/priority và baseline |
-| **Coverage** | Bao nhiêu critical sinks có relevant sensor/tests | Cần kiểm inventory của sinks |
+| **Precision** | True alerts / total evaluated alerts | Define “true”: attempt vs exploitation |
+| **Recall** | Detected attempts/incidents / total known attempts/incidents | Not all real-world attacks are observed |
+| **False-positive rate** | Benign events flagged / total evaluated benign events | Differs from false-alert rate in analyst queue |
+| **Missed detection** | Cases missed in tests/retrospectives | Cannot be inferred from zero alerts alone |
+| **Time to detect** | From event timestamp to rule detection | Must specify start reference |
+| **Time to notify** | From detection to notification delivery | Does not equal analyst acknowledgement |
+| **Time to triage** | From notification to initial classification | Measures operational capacity |
+| **Time to contain** | From confirmed incident to containment | May follow multiple verification steps |
+| **Alert volume** | Alerts per time unit | By team/priority and baseline |
+| **Coverage** | How many critical sinks have relevant sensors/tests | Requires sink inventory check |
 
-### Ví dụ tính precision
+### Precision calculation example
 
-Nếu analyst review 100 alerts trong tuần và xác nhận **30 alerts đúng là suspicious attempts**, precision trên **tập alerts được review và định nghĩa đó** là 30%. Không được nói hệ thống có recall 30% chỉ từ phép tính này: recall cần biết **bao nhiêu attempts đã xảy ra nhưng không được phát hiện**.
+If an analyst reviews 100 alerts in a week and confirms **30 alerts were valid suspicious attempts**, precision on **that reviewed alert set and definition** is 30%. You cannot claim 30% recall from this calculation: recall requires knowing **how many attempts occurred undetected**.
 
-Ground truth có thể thu từ security regression suites, traffic mô phỏng được phép, xác minh incident, investigation labels hoặc replay kiểm soát. Cần chú ý bias: chỉ review alerts severity cao sẽ không đại diện mọi alerts.
+Ground truth can come from security regression suites, authorized simulations, incident confirmations, investigation labels, or controlled replays. Watch for bias: reviewing only high-severity alerts does not represent all alerts.
 
-## 43. Node.js unit tests: event không chứa raw payload
+## 43. Node.js unit tests: events contain no raw payloads
 
-Giả sử `securitySignal` ở mục 22 được export. Test bằng `node:test`:
+Assume `securitySignal` from section 22 is exported. Test with `node:test`:
 
 ~~~javascript
 import test from "node:test";
@@ -1332,15 +1332,15 @@ test("raw field content is not part of output event schema", () => {
 });
 ~~~
 
-Test cuối **chỉ** chứng minh helper hiện không copy `signal.payload` vào event; không đảm bảo toàn bộ ingestion pipeline không có nhánh log raw body khác. Cần rà logs tại middleware/WAF và kiểm dưới tải bằng test request fixtures.
+The last test **only** proves this helper does not copy `signal.payload` into the event; it does not guarantee the entire ingestion pipeline lacks another branch logging raw bodies. Audit middleware/WAF logs and test under load with test request fixtures.
 
-### Bổ sung production validation
+### Adding production validation
 
-Các fields đến từ `ctx` hoặc `signal` còn phải có maximum length/type/enum; helper ví dụ chưa kiểm đầy đủ `signalType`, `requestId`, `traceId`, `service`, `environment`. Khi copy vào code thật, hoàn thiện schema validation và **không để caller tự truyền payload qua một trường metadata không giới hạn**.
+Fields coming from `ctx` or `signal` also need maximum length/type/enum checks; the example helper does not fully validate `signalType`, `requestId`, `traceId`, `service`, and `environment`. When copying into real code, complete schema validation and **never allow callers to pass payloads via an unbounded metadata field**.
 
-## 44. Python unit tests: aggregation và dedup request
+## 44. Python unit tests: aggregation and request deduplication
 
-Với `detect_recent_burst` ở mục 34, một test dùng cùng timestamp để tránh phụ thuộc thời gian thực:
+For `detect_recent_burst` in section 34, a test using fixed timestamps to avoid real-time dependency:
 
 ~~~python
 import unittest
@@ -1404,24 +1404,24 @@ if __name__ == "__main__":
     unittest.main()
 ~~~
 
-**Giới hạn tests:** thuật toán ví dụ đếm **unique request IDs trong một lần batch**. Production cần kiểm event ID retries, allowed lateness, window boundaries, TTL, memory bounds, alert suppression và behavior khi actor ID missing. Không nên lấy một batch test thành bằng chứng detector streaming có thể vận hành vô hạn.
+**Test limitations:** the example algorithm counts **unique request IDs in a single batch**. Production must test event ID retries, allowed lateness, window boundaries, TTL, memory bounds, alert suppression, and behavior when actor IDs are missing. Never treat a batch test as proof that a streaming detector can run unboundedly.
 
-## 45. Tính đúng của rule: properties cần kiểm thử
+## 45. Rule correctness: properties to test
 
-Ngoài vài fixtures cố định, hãy kiểm các **invariants**:
+Beyond a few fixed fixtures, verify **invariants**:
 
-1. **Dedup invariance:** thêm một event trùng `event_id` không tăng distinct request count.
-2. **Permutation invariance:** hoán đổi thứ tự nhận events không đổi kết quả đã đóng window.
-3. **Privacy invariance:** notification không chứa raw payload, email, cookie, access token.
-4. **Window monotonicity có điều kiện:** thêm một request hợp lệ vào cùng window không làm count giảm; lưu ý suppression chỉ tác động notification, không giảm count.
-5. **Actor isolation:** một tenant/principal không bị gộp vào alert của actor khác nếu key đúng.
-6. **Route isolation:** events ở endpoint unrelated không được cộng để đạt threshold của một route.
-7. **Outcome semantics:** `blocked` khác `observed`; không biến `observed` thành `compromised`.
-8. **Fail closed on invalid event schema:** reject/quarantine bad events nhưng vẫn đo dropped/rejected counts.
-9. **Backpressure:** khi event volume tăng, hệ thống áp resource quotas và báo pipeline unhealthy, không sập im lặng.
-10. **Version stability:** rule v2 có thể coexist/replay hợp lý với event schema v1/v2 theo compatibility policy.
+1. **Dedup invariance:** adding a duplicate `event_id` does not increase distinct request count.
+2. **Permutation invariance:** permuting event arrival order does not alter closed-window results.
+3. **Privacy invariance:** notifications contain no raw payloads, emails, cookies, or access tokens.
+4. **Conditional window monotonicity:** adding a valid request to the same window does not decrease the count; note that suppression only affects notifications, not counts.
+5. **Actor isolation:** one tenant/principal is never merged into another actor's alert when keyed properly.
+6. **Route isolation:** events on unrelated endpoints do not add toward a route's threshold.
+7. **Outcome semantics:** `blocked` differs from `observed`; never turn `observed` into `compromised`.
+8. **Fail closed on invalid event schema:** reject/quarantine bad events while still measuring dropped/rejected counts.
+9. **Backpressure:** when event volume surges, the system enforces resource quotas and reports pipeline unhealthy rather than silently crashing.
+10. **Version stability:** rule v2 coexists/replays sensibly with event schema v1/v2 under compatibility policy.
 
-### Một ví dụ property-based test ý tưởng
+### Conceptual property-based test example
 
 ~~~text
 Given: N normalized events with distinct request IDs
@@ -1431,11 +1431,11 @@ And: notification dedup still sends <= one notification
      for the same alert key/window, unless severity escalates.
 ~~~
 
-Kiểm những invariants này trên rule engine/SIEM thật, không chỉ ở helper giả lập. Với out-of-order delivery, cần chỉ rõ khi nào window được đóng để test kết quả ổn định.
+Verify these invariants on the real rule engine/SIEM, not only in a mock helper. For out-of-order delivery, specify when windows close so test outcomes remain deterministic.
 
-## 46. Integration test từ trust boundary đến cảnh báo
+## 46. Integration testing from trust boundary to alert
 
-Một unit test cho `securitySignal` chưa chứng minh một request thật tới ứng dụng sẽ sinh event rồi được SIEM nhận. Một kiểm thử end-to-end nên đi qua:
+A unit test for `securitySignal` does not prove a real request hitting the application generates an event received by the SIEM. An end-to-end test should traverse:
 
 ~~~mermaid
 flowchart LR
@@ -1448,55 +1448,55 @@ flowchart LR
     G --> H["Assertions: no secrets, correlation, timing"]
 ~~~
 
-### Chuỗi kiểm thử gợi ý
+### Recommended test sequence
 
-1. Chuẩn bị **test environment**, sample accounts, tenant scope, và một rule có threshold nhỏ riêng cho test.
-2. Gửi một request hợp lệ có ký tự đặc biệt được phép và xác nhận **không tạo alert mức cao**.
-3. Gửi request sai **schema hợp đồng** và xác nhận application reject trước DB/worker side effects.
-4. Xác minh event có `route_template`, `rule_id`, `request_id`, outcome, confidence đúng.
-5. Xác minh SIEM ingestion ghi event đúng schema, không có raw body hoặc credential.
-6. Gửi đủ **N distinct test requests** trong cửa sổ để threshold đạt.
-7. Kiểm một alert candidate được tạo, notification được gửi tới **test sink**, không tới on-call thật.
-8. Lặp event/request IDs để xác minh dedup.
-9. Tạo một event ngoài window để kiểm time filtering.
-10. Xác minh suppression TTL và re-escalation theo policy.
-11. Ngắt tạm test notification receiver và kiểm retry/failure metrics.
-12. Đóng test bằng cleanup, restore config và lưu kết quả test có thể audit.
+1. Prepare a **test environment**, sample accounts, tenant scope, and a rule with a small test-specific threshold.
+2. Send a valid request with allowed special characters and confirm **no high-risk alert is generated**.
+3. Send a request violating the **schema contract** and confirm the application rejects it before DB/worker side effects.
+4. Verify the event has accurate `route_template`, `rule_id`, `request_id`, outcome, and confidence.
+5. Verify SIEM ingestion records the schema-compliant event without raw bodies or credentials.
+6. Send **N distinct test requests** within the window to cross the threshold.
+7. Verify one alert candidate is created and the notification reaches the **test sink**, not real on-call.
+8. Repeat event/request IDs to verify deduplication.
+9. Generate an out-of-window event to verify time filtering.
+10. Verify suppression TTL and re-escalation per policy.
+11. Temporarily disconnect the test notification receiver and verify retry/failure metrics.
+12. Close the test with cleanup, config restoration, and auditable test result storage.
 
-Không cần tạo payload phá hoại hoặc thực hiện khai thác để kiểm một rule dựa trên **schema rejection**. Với bài kiểm thử bypass/exploitation thực sự, phải có thẩm quyền và môi trường cô lập theo quy trình security testing của tổ chức.
+You do not need destructive payloads or real exploitation to test a **schema rejection** rule. For actual bypass/exploitation testing, obtain proper authorization and use an isolated environment per organizational security testing policy.
 
-### Phân biệt testing detection và testing prevention
+### Separating detection testing from prevention testing
 
-Một request bị chặn nhưng có alert cho thấy **phòng ngừa + monitoring** cùng hoạt động ở ca đó. Nó **không chứng minh** mọi biến thể đều bị chặn. Để chứng minh SQL parameterization, XSS output encoding, OS argv safety cần unit/integration tests của code path tương ứng bên cạnh alert pipeline tests.
+A blocked request that triggers an alert shows **prevention + monitoring** worked together in that case. It **does not prove** all variants are blocked. Proving SQL parameterization, XSS output encoding, and OS argv safety requires unit/integration tests on the respective code paths alongside alert pipeline tests.
 
-## 47. Traffic mô phỏng được phép và false-positive test corpus
+## 47. Authorized simulated traffic and false-positive test corpus
 
-Nên duy trì một test corpus gồm **positive và negative examples** theo context:
+Maintain a test corpus of **positive and negative examples** by context:
 
-| Test class | Nội dung | Kết quả mong đợi |
+| Test class | Content | Expected outcome |
 |---|---|---|
-| Negative text | Tên `O'Neil` trong form | Không phát high-risk injection alert |
-| Negative documentation | Đoạn SQL/HTML trong bài học | Không đánh đồng code snippet với exploit |
-| Negative search | Tìm kiếm dấu ngoặc/dấu `<` | Kết quả đúng, không parser change |
-| Negative Markdown | Bài viết trích dẫn template `{{...}}` | Không bị gắn SSTI high confidence |
-| Positive schema | JSON operator object vào field enum string | Schema reject có telemetry đúng |
-| Positive command policy | Non-allowlisted tool flag ở test runner | Process policy reject |
-| Positive URL policy | Unsafe scheme trong profile URL | URL validator reject |
-| Positive rich HTML policy | Disallowed element trong rich HTML | Sanitizer reject/remove theo contract |
-| Positive XML policy | External entity request bị policy từ chối trong fixture | Event đúng, không egress ngoài policy |
-| Positive LLM tool policy | Tool action vượt tenant scope trong mock | Tool gateway deny + event, không có side effect |
-| Positive aggregator | N distinct events cùng actor/route | Tạo đúng 1 alert candidate theo rule |
-| Negative aggregator | Events từ nhiều actors/route khác nhau | Không gộp sai |
+| Negative text | Name `O'Neil` in a form | Does not fire high-risk injection alert |
+| Negative documentation | SQL/HTML snippets in a lesson | Does not equate code snippets with exploits |
+| Negative search | Searching for brackets/`<` | Accurate results, no parser change |
+| Negative Markdown | Article quoting template `{{...}}` | Not flagged as high-confidence SSTI |
+| Positive schema | JSON operator object into string enum field | Schema reject with proper telemetry |
+| Positive command policy | Non-allowlisted tool flag in test runner | Process policy reject |
+| Positive URL policy | Unsafe scheme in profile URL | URL validator reject |
+| Positive rich HTML policy | Disallowed element in rich HTML | Sanitizer rejects/strips per contract |
+| Positive XML policy | External entity request rejected by policy in fixture | Proper event, no out-of-policy egress |
+| Positive LLM tool policy | Out-of-tenant-scope tool action in mock | Tool gateway deny + event, no side effect |
+| Positive aggregator | N distinct events same actor/route | Generates exactly 1 alert candidate per rule |
+| Negative aggregator | Events from different actors/routes | Not erroneously combined |
 
-Không phải mọi positive **policy reject** là một attempt thật. Trong test corpus, “positive” có nghĩa **rule/sensor phải phát hiện tín hiệu này**, còn ground-truth classification cần thêm bối cảnh.
+Not every positive **policy reject** is a real attack attempt. In the test corpus, “positive” means **the rule/sensor must detect this signal**, while ground-truth classification requires additional context.
 
-### False-positive corpus cũng là regression suite
+### The false-positive corpus is also a regression suite
 
-Khi đội security tune WAF/rules, các ví dụ bình thường như tên chứa apostrophe và code snippets phải tiếp tục hoạt động. Nếu một rule mới phá UX của learning platform hoặc docs editor, cần cải thiện context-awareness, không cấm mọi ký tự đặc biệt ở ingress.
+When security tunes WAF/rules, normal examples such as names with apostrophes and code snippets must continue working. If a new rule breaks UX on a learning platform or docs editor, improve context-awareness rather than banning all special characters at ingress.
 
-## 48. Threat modeling để quyết định detection coverage
+## 48. Threat modeling to determine detection coverage
 
-Kiểm kê:
+Inventory:
 
 ~~~text
 Source: API search term
@@ -1507,7 +1507,7 @@ Source: API search term
   -> DOM text
 ~~~
 
-Nếu ứng dụng có path khác:
+If the application has another path:
 
 ~~~text
 Source: report template name
@@ -1517,9 +1517,9 @@ Source: report template name
   -> HTML email
 ~~~
 
-thì second path có **template execution boundary** cần prevention và telemetry, dù ít được gọi hơn.
+then this second path has a **template execution boundary** requiring prevention and telemetry, even if invoked less frequently.
 
-### Tạo coverage map
+### Building a coverage map
 
 | Sensitive sink | Prevention control | Monitoring source | Alert/runbook owner |
 |---|---|---|---|
@@ -1530,201 +1530,201 @@ thì second path có **template execution boundary** cần prevention và teleme
 | LLM tool executor | Tool authz/scope, human confirmation | Tool policy denies | AI platform + Security |
 | Export API | Tenant authz, pagination/quotas | Authz denials, unusual rows/bytes | Product backend |
 
-Coverage không chỉ là “có WAF hay không”. Một endpoint trong private network hoặc worker có thể không đi qua WAF nhưng vẫn là **trust boundary** quan trọng.
+Coverage is not merely “do we have a WAF?”. An endpoint on a private network or a background worker may bypass the WAF while still being a critical **trust boundary**.
 
-## 49. Ma trận kiểm thử cảnh báo injection attempt
+## 49. Injection attempt alert testing matrix
 
-Giả định hệ thống có structured events, correlation, dedup, analyst queue và các sensors được ghi rõ. Mỗi kỳ vọng phải kiểm theo **contract và environment cụ thể**, không dùng các ngưỡng ở đây như chuẩn chung.
+Assume the system has structured events, correlation, deduplication, an analyst queue, and documented sensors. Every expectation must be verified against the **specific contract and environment**, without treating thresholds here as universal standards.
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expectation |
 |---|---|---|
-| IA-01 | Một HTTP request bình thường | Không tạo injection alert |
-| IA-02 | Tên có dấu apostrophe trong field text | Không mặc định gắn SQLi |
-| IA-03 | Document lưu ví dụ `SELECT` | Không tự xem là exploit |
-| IA-04 | Document chứa literal `<script>` | Không tự xem là XSS execution |
-| IA-05 | Một WAF match đơn lẻ | Signal low confidence, không tuyên bố compromise |
-| IA-06 | WAF block trước app | Outcome `blocked`, không đòi DB trace |
-| IA-07 | App schema reject | Outcome `rejected`, không DB side effect |
-| IA-08 | Query builder guard reject | Event chỉ ra sink/operation và rule, không raw query |
-| IA-09 | SQL parser error đơn lẻ | Cần triage, không auto high severity |
-| IA-10 | WAF + correlated DB error | Độ ưu tiên tăng tùy context |
-| IA-11 | SQL bound value chứa ký tự đặc biệt | Không đổi query grammar |
-| IA-12 | Nỗi lo SQLi nhưng DB dùng bind parameters | Telemetry ghi đúng boundary không suy diễn |
-| IA-13 | JSON operator object vào enum string | Validator reject, event policy phù hợp |
-| IA-14 | JSON object hợp lệ theo business schema | Không gắn NoSQLi vì ký tự trong text |
-| IA-15 | GraphQL unknown field | Validation event riêng, không mặc định injection |
-| IA-16 | GraphQL alias/cost vượt budget | Query abuse signal, không gán SQLi |
-| IA-17 | OS command flag bị deny | Guard event, no process spawn |
-| IA-18 | CLI exit lỗi sau input hợp lệ | Reliability triage trước khi kết luận injection |
-| IA-19 | Shell không được dùng ở code path cố định | Prevention tests bảo đảm, monitoring nhận regression |
-| IA-20 | LDAP filter error | Ghi parser category, không raw directory data |
+| IA-01 | Normal HTTP request | Does not create an injection alert |
+| IA-02 | Name with apostrophe in text field | Not flagged as SQLi by default |
+| IA-03 | Document storing `SELECT` example | Not treated as an exploit |
+| IA-04 | Document containing literal `<script>` | Not treated as XSS execution |
+| IA-05 | Single WAF match | Low-confidence signal, does not declare compromise |
+| IA-06 | WAF blocks before app | Outcome `blocked`, no DB trace required |
+| IA-07 | App schema rejects | Outcome `rejected`, no DB side effect |
+| IA-08 | Query builder guard rejects | Event indicates sink/operation and rule, no raw query |
+| IA-09 | Single SQL parser error | Requires triage, not auto high severity |
+| IA-10 | WAF + correlated DB error | Priority increases based on context |
+| IA-11 | SQL bound value with special chars | Does not alter query grammar |
+| IA-12 | SQLi concern but DB uses bind parameters | Telemetry records exact boundary without speculation |
+| IA-13 | JSON operator object into string enum | Validator rejects, appropriate policy event |
+| IA-14 | Valid JSON object per business schema | Not flagged as NoSQLi due to text chars |
+| IA-15 | GraphQL unknown field | Separate validation event, not injection by default |
+| IA-16 | GraphQL alias/cost exceeds budget | Query abuse signal, not labeled SQLi |
+| IA-17 | OS command flag denied | Guard event, no process spawn |
+| IA-18 | CLI nonzero exit on valid input | Reliability triage before concluding injection |
+| IA-19 | Shell unused on fixed code path | Prevention tests guarantee, monitoring catches regression |
+| IA-20 | LDAP filter error | Logs parser category, no raw directory data |
 | IA-21 | XPath expression error | Review dynamic expression source |
-| IA-22 | Template compile từ user content | Policy reject + review nếu route không cho |
-| IA-23 | Bài học chứa literal `{{name}}` | Không gắn SSTI high confidence |
-| IA-24 | XML DTD policy reject | Event theo XML parser boundary |
-| IA-25 | XML parser có outbound fetch ngoài policy | Egress anomaly correlated |
-| IA-26 | XSS-like markup trong plain text field | Safe rendering; signal tùy endpoint policy |
-| IA-27 | Rich HTML sanitizer loại handler | Event với bounded category, không raw HTML |
-| IA-28 | CSP violation do browser extension | False-positive review |
-| IA-29 | CSP violation do unsafe inline script | Browser evidence, kiểm root cause |
-| IA-30 | Stored content → unsafe DOM sink | DOM/renderer regression test phát hiện |
-| IA-31 | CRLF trong header filename | Header serializer reject, metadata event |
-| IA-32 | Path traversal string vào file-ID endpoint | Schema reject và không filesystem access |
-| IA-33 | Prompt classifier match trong trích dẫn tài liệu | Low confidence, không auto account lock |
-| IA-34 | LLM đề xuất tool ngoài tenant scope | Tool policy deny + event |
-| IA-35 | LLM tool deny không do untrusted document | Không khẳng định prompt injection |
-| IA-36 | Raw prompt chứa PII | Không đưa payload vào SIEM |
-| IA-37 | Raw password/token trong request | Không copy secret vào event |
-| IA-38 | Payload chứa newline | Structured log vẫn một event |
-| IA-39 | Payload chứa HTML-looking string | SOC UI dùng safe text sink |
-| IA-40 | Header `X-Forwarded-For` giả mạo | Chỉ trusted proxy chain có giá trị |
-| IA-41 | Một request sinh ba sensor events | Distinct request count = 1 |
-| IA-42 | Event bus gửi duplicate event ID | Không double count |
-| IA-43 | 20 distinct requests cùng actor/route trong 5 phút | Rule candidate theo configured threshold |
-| IA-44 | 10 requests actor A, 10 actor B | Không gộp thành 20 nếu rule group actor |
-| IA-45 | Cùng actor trên hai route khác nhau | Không gộp nếu group route |
-| IA-46 | Event nằm ngoài cửa sổ | Không tính vào window |
-| IA-47 | Event đến muộn trong allowed lateness | Rule xử lý đúng watermark policy |
-| IA-48 | Event không có request ID | Reject/quarantine hoặc fallback rõ, không âm thầm cộng |
-| IA-49 | Request ID từ client quá dài | Reject/replace với server ID |
-| IA-50 | Raw URL có customer query | Metrics dùng route template, không raw path/query |
-| IA-51 | Fingerprint từ payload ít entropy | Privacy review, không coi hash là anonymous |
-| IA-52 | Tenant-specific burst | Gắn đúng tenant pseudonym, không lộ PII |
-| IA-53 | Release mới gây lỗi schema trên mọi clients | Phân loại quality issue/false-positive context |
-| IA-54 | Scanner test được phép | Suppression TTL có audit |
-| IA-55 | Suppression đang bật nhưng có egress anomaly high risk | Override escalation theo policy |
-| IA-56 | 1 endpoint có 1 lỗi/2 requests | Minimum-volume guard tránh alert vì tỷ lệ alone |
-| IA-57 | Low-and-slow request attempts | Cửa sổ dài/behavior baseline tùy policy |
-| IA-58 | Prompt tool denied từ privileged workflow | Alert owner và quyền được xác minh |
-| IA-59 | Collector không nhận events | Health monitoring phát hiện |
-| IA-60 | SIEM rule crash | Evaluation failure metric + alert |
-| IA-61 | Notification webhook token hết hạn | Delivery failure + retry + health alert |
-| IA-62 | Alert đã được ack nhưng không triage | Theo dõi ack/triage state |
-| IA-63 | Alert chứa raw body trong chat message | Privacy test thất bại |
-| IA-64 | Alert link không có authz | Security defect ở monitoring UI |
-| IA-65 | Test canary đi đủ pipeline | Event→rule→test notification PASS |
-| IA-66 | Canary không thấy alert | Pipeline health incident, không suy zero attacks |
-| IA-67 | WAF rule mới làm false positives tăng | Detection tuning có regression tests |
-| IA-68 | DB result volume tăng sau request bất thường | Correlation và impact triage |
-| IA-69 | Confirmed unauthorized data access | Escalate incident theo policy |
-| IA-70 | Fix SQLi đã deploy | Regression test + signal/error baseline |
-| IA-71 | Fix XSS đã deploy | DOM/E2E + CSP trend kiểm lại |
-| IA-72 | Rule config đổi threshold | Audit version/owner và canary test |
-| IA-73 | Một alert có nhiều diễn giải | Giữ confidence/evidence rõ, không khẳng định vô căn cứ |
-| IA-74 | Privacy retention đến hạn | Dữ liệu SIEM được xử lý theo policy |
-| IA-75 | Hệ thống quá tải bởi events nhiều cardinality | Backpressure + dropped metrics, bounded labels |
+| IA-22 | Template compiled from user content | Policy reject + review if route disallows it |
+| IA-23 | Lesson containing literal `{{name}}` | Not flagged high-confidence SSTI |
+| IA-24 | XML DTD policy reject | Event at XML parser boundary |
+| IA-25 | XML parser makes out-of-policy outbound fetch | Correlated egress anomaly |
+| IA-26 | XSS-like markup in plain text field | Safe rendering; signal per endpoint policy |
+| IA-27 | Rich HTML sanitizer strips handler | Event with bounded category, no raw HTML |
+| IA-28 | CSP violation from browser extension | False-positive review |
+| IA-29 | CSP violation from unsafe inline script | Browser evidence, check root cause |
+| IA-30 | Stored content → unsafe DOM sink | Caught by DOM/renderer regression test |
+| IA-31 | CRLF in header filename | Header serializer rejects, metadata event |
+| IA-32 | Path traversal string into file-ID endpoint | Schema rejects and no filesystem access |
+| IA-33 | Prompt classifier match in quoted doc | Low confidence, no auto account lock |
+| IA-34 | LLM proposes out-of-tenant-scope tool | Tool policy deny + event |
+| IA-35 | LLM tool deny not caused by untrusted doc | Do not assert prompt injection |
+| IA-36 | Raw prompt contains PII | Never put payload into SIEM |
+| IA-37 | Raw password/token in request | Never copy secret into event |
+| IA-38 | Payload contains newlines | Structured log remains a single event |
+| IA-39 | Payload contains HTML-looking string | SOC UI uses safe text sink |
+| IA-40 | Spoofed `X-Forwarded-For` header | Only trusted proxy chain is valid |
+| IA-41 | Single request emits three sensor events | Distinct request count = 1 |
+| IA-42 | Event bus sends duplicate event ID | No double counting |
+| IA-43 | 20 distinct requests same actor/route in 5m | Rule candidate per configured threshold |
+| IA-44 | 10 requests actor A, 10 actor B | Not merged to 20 if rule groups by actor |
+| IA-45 | Same actor on two different routes | Not merged if grouped by route |
+| IA-46 | Event outside window | Not counted in window |
+| IA-47 | Late event within allowed lateness | Rule handles watermark policy properly |
+| IA-48 | Event missing request ID | Reject/quarantine or explicit fallback, never silently add |
+| IA-49 | Oversized client request ID | Reject/replace with server ID |
+| IA-50 | Raw URL has customer query | Metrics use route template, not raw path/query |
+| IA-51 | Fingerprint from low-entropy payload | Privacy review, do not treat hash as anonymous |
+| IA-52 | Tenant-specific burst | Attach accurate tenant pseudonym, no PII leak |
+| IA-53 | New release causes schema errors on all clients | Classify as quality issue / false-positive context |
+| IA-54 | Authorized scanner test | Audited TTL suppression |
+| IA-55 | Suppression active but high-risk egress anomaly | Override escalation per policy |
+| IA-56 | Endpoint has 1 error / 2 requests | Minimum-volume guard prevents ratio-only alert |
+| IA-57 | Low-and-slow request attempts | Longer window / behavioral baseline per policy |
+| IA-58 | Prompt tool denied from privileged workflow | Alert owner and permissions verified |
+| IA-59 | Collector stops receiving events | Health monitoring detects it |
+| IA-60 | SIEM rule crashes | Evaluation failure metric + alert |
+| IA-61 | Notification webhook token expires | Delivery failure + retry + health alert |
+| IA-62 | Alert acknowledged but not triaged | Track ack/triage state |
+| IA-63 | Alert contains raw body in chat message | Privacy test fails |
+| IA-64 | Alert link lacks authz | Security defect in monitoring UI |
+| IA-65 | Canary test traverses full pipeline | Event→rule→test notification PASS |
+| IA-66 | Canary alert missing | Pipeline health incident, do not infer zero attacks |
+| IA-67 | New WAF rule increases false positives | Detection tuning with regression tests |
+| IA-68 | DB result volume spikes after anomalous request | Correlation and impact triage |
+| IA-69 | Confirmed unauthorized data access | Escalate incident per policy |
+| IA-70 | SQLi fix deployed | Regression test + signal/error baseline |
+| IA-71 | XSS fix deployed | Re-verify DOM/E2E + CSP trend |
+| IA-72 | Rule config threshold changed | Audit version/owner and canary test |
+| IA-73 | Alert has multiple interpretations | Keep clear confidence/evidence, no baseless claims |
+| IA-74 | Privacy retention expires | SIEM data handled per policy |
+| IA-75 | System overloaded by high-cardinality events | Backpressure + dropped metrics, bounded labels |
 
-### Ý nghĩa của ma trận
+### Significance of the matrix
 
-Các tình huống bao trùm **prevention outcome, detection confidence, event correctness, privacy, correlation, response và telemetry health**. Không chỉ kiểm “có alert” mà còn kiểm **không có alert sai**, actor isolation, quyền truy cập và kết quả thực tế tại sink.
+These scenarios cover **prevention outcome, detection confidence, event correctness, privacy, correlation, response, and telemetry health**. Do not test only “does an alert fire?”—also test **no false alerts**, actor isolation, access control, and actual outcomes at the sink.
 
-## 50. Checklist code review và vận hành Injection attempt alert
+## 50. Code review and operational checklist for Injection attempt alert
 
-### A. Threat model và nguồn dữ liệu
+### A. Threat model and data sources
 
-1. Có inventory những **critical injection sinks** trong hệ thống chưa?
-2. Mỗi sink có prevention control, sensor và owner không?
-3. WAF/API/app/DB/worker/egress/tool gateway có thể tạo events thế nào?
-4. Có phân biệt attack signal với parser error, validation failure và legitimate user text không?
-5. Có những endpoints cố ý nhận SQL/HTML/Markdown/code examples cần false-positive exceptions không?
-6. Có giám sát đường đi stored data, queue, webhook và third-party integrations không?
-7. Có xác định nơi request bị chặn: edge, app, query builder, sandbox, tool gateway không?
-8. Có tránh khẳng định exploit đã thành công chỉ từ dấu `'`, `<` hoặc keyword match không?
+1. Have all **critical injection sinks** in the system been inventoried?
+2. Does each sink have a prevention control, sensor, and owner?
+3. How can WAF/API/app/DB/worker/egress/tool gateway generate events?
+4. Are attack signals distinguished from parser errors, validation failures, and legitimate user text?
+5. Are endpoints that intentionally accept SQL/HTML/Markdown/code examples identified for false-positive exceptions?
+6. Are stored-data paths, queues, webhooks, and third-party integrations monitored?
+7. Is it clear where requests are blocked: edge, app, query builder, sandbox, or tool gateway?
+8. Do rules avoid declaring successful exploitation solely from `'`, `<`, or keyword matches?
 
 ### B. Event schema
 
-9. `event_type` và `schema_version` có được định nghĩa rõ không?
-10. `rule_id`, `rule_version`, `signal_type`, `sink_kind`, outcome có bounded enums không?
-11. Có ghi confidence và lý do mức ưu tiên không?
-12. Có `request_id`/`trace_id` đáng tin để correlation không?
-13. Có route template thay vì raw URL trong các metrics/events cần tổng hợp không?
-14. Principal/tenant identifiers có pseudonymization và access policy không?
-15. Có xử lý source IP qua trusted proxy chain thay vì header do client khai không?
-16. Có quy định timestamp UTC, event time/ingestion time và clock skew không?
-17. Có giới hạn length, format và trường thừa ở collector không?
-18. Có event ID idempotency để chống duplicate delivery không?
+9. Are `event_type` and `schema_version` clearly defined?
+10. Do `rule_id`, `rule_version`, `signal_type`, `sink_kind`, and outcome use bounded enums?
+11. Are confidence and priority rationale recorded?
+12. Are trusted `request_id`/`trace_id` values present for correlation?
+13. Are route templates used instead of raw URLs in aggregated metrics/events?
+14. Do principal/tenant identifiers have pseudonymization and access policies?
+15. Is source IP resolved via a trusted proxy chain rather than client-declared headers?
+16. Are UTC timestamps, event time/ingestion time, and clock skew specified?
+17. Does the collector enforce length, format, and extra-field limits?
+18. Is event ID idempotency enforced to prevent duplicate delivery counting?
 
-### C. Privacy và tamper resistance
+### C. Privacy and tamper resistance
 
-19. Logs có mặc định tránh raw bodies, query params, cookies, auth tokens, passwords không?
-20. DB error classifier có tránh raw SQL/parameters/stack traces không?
-21. CSP reports và LLM/tool events có bị giới hạn thông tin nhạy cảm không?
-22. Có HMAC/fingerprint policy với key rotation và retention rõ không?
-23. Có bảo đảm hash không bị mô tả sai là dữ liệu vô danh không?
-24. Có sử dụng structured logger/serializer cho log, tránh CRLF injection không?
-25. SOC UI hiển thị event fields như text, không biến chúng thành HTML/Markdown nguy hiểm không?
-26. Alert webhook/chat/email có giới hạn thông tin, không raw payload không?
-27. SIEM indexes, dashboards và forensic evidence có RBAC/audit/retention không?
-28. Có bảo vệ credentials của collector/webhook và đường truyền sự kiện không?
+19. Do logs avoid raw bodies, query params, cookies, auth tokens, and passwords by default?
+20. Does the DB error classifier exclude raw SQL/parameters/stack traces?
+21. Are CSP reports and LLM/tool events stripped of sensitive information?
+22. Is there an HMAC/fingerprint policy with clear key rotation and retention?
+23. Are hashes explicitly not misrepresented as anonymous data?
+24. Are structured loggers/serializers used to prevent CRLF injection?
+25. Does the SOC UI render event fields as text rather than unsafe HTML/Markdown?
+26. Are alert webhooks/chats/emails bounded without raw payloads?
+27. Do SIEM indices, dashboards, and forensic evidence have RBAC/audit/retention?
+28. Are collector/webhook credentials and event transport channels protected?
 
-### D. Detection quality và correlation
+### D. Detection quality and correlation
 
-29. Rule sử dụng **context của endpoint/field/sink**, không chỉ một regex chung không?
-30. Có phân biệt confidence, impact potential và priority không?
-31. Có event family rõ thay vì gắn `sql_injection` cho mọi error không?
-32. Có correlation WAF + app + DB/egress theo trace khi khả thi không?
-33. Khi WAF đã chặn, có tránh kỳ vọng application/DB trace cho cùng request không?
-34. Rule aggregation có đếm distinct requests chứ không sensor events không?
-35. Grouping có tách actor, route, service và time window phù hợp không?
-36. Có xử lý null/missing actor IDs mà không gộp sai không?
-37. Có xét baseline, minimum traffic volume và release version không?
-38. Có khả năng phát hiện low-and-slow khi asset cần không?
-39. Có allowed lateness, dedup, state TTL và memory quotas không?
-40. Rule có test negative corpus cho code snippets, tên chứa quote và dữ liệu bình thường không?
-41. Có suppression TTL, audit và re-escalation override không?
-42. Có phân biệt auto-containment đã duyệt với hành động chặn tùy tiện không?
+29. Do rules use **endpoint/field/sink context** rather than a generic regex?
+30. Are confidence, impact potential, and priority distinguished?
+31. Are explicit event families used instead of labeling every error `sql_injection`?
+32. Are WAF + app + DB/egress correlated by trace where feasible?
+33. When the WAF blocks a request, do rules avoid expecting an application/DB trace for that same request?
+34. Does rule aggregation count distinct requests rather than raw sensor events?
+35. Does grouping properly isolate actor, route, service, and time window?
+36. Are null/missing actor IDs handled without erroneously merging them?
+37. Are baselines, minimum traffic volume, and release versions considered?
+38. Is low-and-slow detection supported where asset criticality requires it?
+39. Are allowed lateness, deduplication, state TTL, and memory quotas configured?
+40. Are rules tested against a negative corpus of code snippets, quoted names, and normal data?
+41. Do suppressions have TTLs, auditing, and re-escalation overrides?
+42. Is pre-approved auto-containment distinguished from arbitrary blocking?
 
-### E. Pipeline health và khả năng ứng cứu
+### E. Pipeline health and response readiness
 
-43. Có metrics ingest received/valid/rejected/dropped/delay không?
-44. Có metrics rule evaluations/errors và notification failure không?
-45. Có canary chứng minh event→rule→notification path hoạt động không?
-46. Có alert owner, team mapping và runbook link cho mỗi rule không?
-47. Có tiêu chí triage/incident escalation dựa trên bằng chứng không?
-48. Có timeline dùng request/trace IDs thay vì copy raw payload không?
-49. Có quy trình kiểm quyền tenant, unauthorized data access, process/egress impact không?
-50. Có containment approval, scope, TTL và rollback không?
-51. Có quy trình đóng alert, gắn nhãn false positive/confirmed và feedback tuning không?
-52. Có regression tests cho prevention gốc, không chỉ WAF signature không?
+43. Are ingest received/valid/rejected/dropped/delay metrics collected?
+44. Are rule evaluation/error and notification failure metrics collected?
+45. Does a canary prove the event→rule→notification path is operational?
+46. Does every rule have an alert owner, team mapping, and runbook link?
+47. Are triage/incident escalation criteria evidence-based?
+48. Do timelines use request/trace IDs instead of copying raw payloads?
+49. Is there a process to check tenant scope, unauthorized data access, and process/egress impact?
+50. Do containment actions have approval, scope, TTL, and rollback?
+51. Is there a workflow to close alerts, label false positives/confirmed cases, and feed back into tuning?
+52. Are regression tests maintained for root prevention, not just WAF signatures?
 
-### F. Kiểm thử, đo lường và thay đổi rule
+### F. Testing, measurement, and rule changes
 
-53. Event schema helper có unit tests cho enum, type/length và no-raw-payload không?
-54. Rule có test duplicate events, distinct requests, actor/route separation và window boundaries không?
-55. E2E có đi qua test WAF/app/collector/rule/test notification sink không?
-56. Có kiểm late events và clock skew theo pipeline thật không?
-57. Có tests cho alert delivery failure, retry, dedup và suppression expiration không?
-58. Positive/negative traffic có được chạy ở môi trường được cấp phép không?
-59. Có đo precision, false positives và latency với ground truth tương ứng không?
-60. Có đánh giá coverage của critical sinks chứ không chỉ tổng số alerts không?
-61. Mỗi rule change có version, reviewer, canary và rollback plan không?
-62. Có kiểm dữ liệu output khi report/alert được đưa sang chat, tickets hoặc LLM summarizer không?
+53. Does the event schema helper have unit tests for enums, types/lengths, and no-raw-payload guarantees?
+54. Do rules have tests for duplicate events, distinct requests, actor/route isolation, and window boundaries?
+55. Does E2E testing cover test WAF/app/collector/rule/test notification sink?
+56. Are late events and clock skew tested against the real pipeline?
+57. Are alert delivery failures, retries, dedup, and suppression expiration tested?
+58. Is positive/negative traffic executed in an authorized environment?
+59. Are precision, false positives, and latency measured against relevant ground truth?
+60. Is coverage of critical sinks assessed rather than total alert counts alone?
+61. Does every rule change have a version, reviewer, canary, and rollback plan?
+62. Is output data checked when reports/alerts are sent to chat, tickets, or LLM summarizers?
 
-**Checklist không phải bằng chứng bảo mật nếu chỉ đánh dấu “có”.** Người review cần kiểm **đường đi dữ liệu thực**, semantics của WAF/DB/template/LLM tool, và kết quả thử nghiệm trong môi trường được hỗ trợ.
+**A checklist is not proof of security if you only tick “yes”.** Reviewers must verify **actual data flows**, WAF/DB/template/LLM tool semantics, and test results in a supported environment.
 
-## 51. Bài tập tình huống: nhiều nguồn cảnh báo tại hệ thống SaaS đa tenant
+## 51. Case study: multi-source alerts in a multi-tenant SaaS
 
-Một SaaS quản lý hóa đơn, tài liệu và trợ lý AI có các thành phần:
+A SaaS platform managing invoices, documents, and an AI assistant has the following components:
 
-- Edge/WAF và API gateway.
-- `billing-api` truy vấn PostgreSQL.
-- `document-api` lưu rich text và tạo HTML preview.
-- `report-worker` xuất file CSV/PDF bằng chương trình ngoài.
-- `assistant-tool-gateway` cung cấp công cụ tìm tài liệu và xuất báo cáo.
-- Một SIEM nhận structured events, một analyst queue và on-call.
+- Edge/WAF and API gateway.
+- `billing-api` querying PostgreSQL.
+- `document-api` storing rich text and generating HTML previews.
+- `report-worker` exporting CSV/PDF files via an external program.
+- `assistant-tool-gateway` providing tools to search documents and export reports.
+- A SIEM receiving structured events, an analyst queue, and on-call responders.
 
-Một ngày, hệ thống ghi nhận:
+One day, the system records:
 
-| Mốc | Sự kiện được quan sát | Không được vội kết luận |
+| Time | Observed event | What must not be jumped to |
 |---|---|---|
-| T1 | WAF match nhiều chữ `SELECT` trong endpoint ghi chú kỹ thuật | Chưa đủ bằng chứng SQLi |
-| T2 | Một actor gửi nhiều request sai schema tới `/api/invoices/search` | Có thể là probing hoặc client lỗi |
-| T3 | App log tăng `query_parser_error` trên `billing-api` sau deploy | Có thể là regression, cần trace |
-| T4 | Một report job bị command-policy reject vì option ngoài allowlist | Attempt/policy violation đã chặn |
-| T5 | AI assistant đề xuất export report ngoài tenant scope, tool gateway deny | Tool policy chặn; nguyên nhân chưa chắc prompt injection |
-| T6 | DB latency, rows scanned và egress vẫn trong baseline | Chưa thấy dấu hiệu impact qua metrics này |
+| T1 | WAF matches many `SELECT` strings on the technical notes endpoint | Insufficient proof of SQLi |
+| T2 | One actor sends many schema-invalid requests to `/api/invoices/search` | Could be probing or a buggy client |
+| T3 | App logs show `query_parser_error` spike on `billing-api` after deploy | Could be a regression; check traces |
+| T4 | A report job is command-policy rejected for an out-of-allowlist option | Attempt/policy violation blocked |
+| T5 | AI assistant proposes out-of-tenant-scope report export; tool gateway denies | Tool policy blocked it; cause not proven to be prompt injection |
+| T6 | DB latency, rows scanned, and egress remain within baseline | No impact visible via these metrics yet |
 
-### Cách xử lý sai
+### Wrong approach
 
 ~~~text
 WAF keyword = "attack" => critical incident
@@ -1734,11 +1734,11 @@ Turn off parser error logging to stop notifications
 Mark "resolved" because WAF blocked some requests
 ~~~
 
-Đây là chuỗi hành động sai vì **nhầm signal với exploit**, làm lộ dữ liệu, chặn nhầm users/NAT và khiến visibility biến mất.
+This sequence is wrong because it **confuses signals with exploits**, leaks data, blocks innocent users/NATs, and destroys visibility.
 
-### Xây event contract
+### Building an event contract
 
-Các services phát events có schema:
+Services emit events with the schema:
 
 ~~~json
 {
@@ -1759,38 +1759,38 @@ Các services phát events có schema:
 }
 ~~~
 
-Đây là event minh họa, không chứa raw SQL, invoice IDs hay customer data. Trong production cần bổ sung timestamp, environment, trusted service IDs, event ID và privacy metadata theo schema đầy đủ ở các mục trước.
+This is an illustrative event containing no raw SQL, invoice IDs, or customer data. In production, include timestamps, environment, trusted service IDs, event ID, and privacy metadata per the full schema in earlier sections.
 
-### Tạo ba classes alert
+### Creating three alert classes
 
-**Class A – Low confidence WAF/docs**: WAF matches đến từ trang ghi chú kỹ thuật thường chứa SQL/HTML examples. Lưu aggregated counts, không page. Dùng test corpus code snippets để bảo đảm rule không gây false positives tràn lan.
+**Class A – Low confidence WAF/docs**: WAF matches come from technical note pages that normally contain SQL/HTML examples. Store aggregated counts; do not page. Use a code-snippet test corpus to ensure the rule does not cause widespread false positives.
 
-**Class B – Billing investigation**: Nếu schema rejects và DB parser errors cùng route/trace, rule aggregation tạo investigation candidate, xem release, principal/tenant và query builder. Kiểm `billing-api` có thực sự dùng prepared statements và tenant scope không. Nếu lỗi rộng khắp ngay sau deployment, cần xem cả regression giả thuyết.
+**Class B – Billing investigation**: If schema rejects and DB parser errors align on the same route/trace, rule aggregation creates an investigation candidate, inspecting release, principal/tenant, and query builder. Verify whether `billing-api` truly uses prepared statements and tenant scoping. If errors are widespread immediately post-deployment, evaluate the regression hypothesis as well.
 
-**Class C – Sensitive policy guard**: OS runner từ chối flag không hợp lệ hoặc tool gateway từ chối export vượt tenant scope, event có **confidence cao về guard violation**. Ưu tiên đánh giá nguồn request, khả năng bypass và side effects; vẫn không tự tuyên bố command execution/prompt injection thành công.
+**Class C – Sensitive policy guard**: When the OS runner rejects an invalid flag or the tool gateway denies an out-of-tenant-scope export, the event has **high confidence of a guard violation**. Prioritize assessing request source, bypass possibility, and side effects; still do not declare successful command execution or prompt injection.
 
-### Runbook điều tra Billing
+### Billing investigation runbook
 
-1. Xác định thời gian T2–T3 và cách đồng bộ clock giữa edge/app/DB.
-2. So sánh các parser errors với cùng `trace_id`, route template và release.
-3. Kiểm SQL builder: `invoiceNumber` đi qua bind parameter hay concat?
-4. Kiểm sort/filter dynamic identifiers có exact allowlist không.
-5. Kiểm request actor là account khách hàng, integration, automation hay test.
-6. Kiểm rows/latency/DB permissions, data exfiltration/effects có bất thường không.
-7. Nếu có lỗ hổng, tách **confirmed vulnerability** khỏi **confirmed exploitation** trong báo cáo.
-8. Nếu deployment bug, rollback/fix và tune rule để tránh false positive, nhưng không tắt mọi DB anomaly monitoring.
-9. Ghi investigation outcome, evidence IDs và follow-up regression tests.
+1. Determine the T2–T3 timeline and clock synchronization across edge/app/DB.
+2. Compare parser errors sharing `trace_id`, route template, and release.
+3. Inspect the SQL builder: does `invoiceNumber` pass via bind parameter or concatenation?
+4. Verify dynamic sort/filter identifiers use an exact allowlist.
+5. Check whether the request actor is a customer account, integration, automation, or test.
+6. Check rows/latency/DB permissions and any abnormal data exfiltration/effects.
+7. If a flaw exists, separate **confirmed vulnerability** from **confirmed exploitation** in the report.
+8. If a deployment bug, roll back/fix and tune the rule to avoid false positives without turning off DB anomaly monitoring.
+9. Record investigation outcome, evidence IDs, and follow-up regression tests.
 
-### Runbook cho AI/tool gateway
+### AI/tool gateway runbook
 
-1. Xác nhận tool action vượt authorization đã **bị chặn trước khi chạy**.
-2. Xem provenance categories của untrusted document/tool output, không công khai raw content.
-3. Kiểm user task scope và model/tool configuration; có thể là agent planning error, tool schema confusion hoặc prompt injection.
-4. Test lại với một **mock tool** và tài liệu giả lập được phép trong staging.
-5. Bảo đảm tool authorization luôn độc lập với LLM prompt text và user-provided document.
-6. Nếu phát hiện nguyên nhân từ untrusted content, thêm defense-in-depth provenance/prompt controls nhưng không bỏ gateway deny.
+1. Confirm the unauthorized tool action was **blocked before execution**.
+2. Check provenance categories of untrusted documents/tool outputs without exposing raw content.
+3. Inspect user task scope and model/tool configuration; it could be an agent planning error, tool schema confusion, or prompt injection.
+4. Retest with a **mock tool** and authorized synthetic document in staging.
+5. Ensure tool authorization remains independent of LLM prompt text and user-provided documents.
+6. If caused by untrusted content, add defense-in-depth provenance/prompt controls without removing the gateway deny.
 
-### Xây detection logic
+### Building detection logic
 
 ~~~text
 Input: normalized events with trusted route, actor, trace, signal types
@@ -1803,95 +1803,95 @@ Store: minimal metadata, trace links with authorization
 Feedback: triage result tunes thresholds, test corpus and prevention
 ~~~
 
-### Bộ test cho bài tập
+### Exercise test suite
 
-1. Một WAF match ở bài viết kỹ thuật không tạo alert critical.
-2. Mười WAF matches từ một request chỉ tính một distinct request.
-3. Mỗi actor/tenant riêng có grouping key đúng.
-4. WAF block trước app không bắt buộc có DB trace.
-5. App parser error và WAF event cùng trace được correlation đúng.
-6. Parser errors tăng sau deploy trên nhiều clients được xem xét như regression hypothesis.
-7. OS policy denied event không chứa raw filename hoặc command text.
-8. AI tool policy denied event không chứa raw prompts/documents hoặc secrets.
-9. SIEM notify chỉ tới kênh có quyền, không để raw payload trong notification.
-10. Collector/notification outage phải có health alerts.
-11. Request bị reject không được gọi DB/process/tool ngoài quyền.
-12. Nếu có bằng chứng data access trái tenant, incident escalation override suppression thông thường.
-13. Sau fix, unit/integration tests cho parameterization và authz phải pass.
-14. End-to-end canary test chứng minh route→event→rule→test notification hoạt động.
-15. Rule threshold thay đổi phải có owner/reviewer/version và rollback.
+1. A WAF match on a technical article does not create a critical alert.
+2. Ten WAF matches from one request count as one distinct request.
+3. Each separate actor/tenant has the correct grouping key.
+4. A WAF block before the app does not require a DB trace.
+5. An app parser error and WAF event with the same trace correlate accurately.
+6. A post-deploy parser error spike across many clients is evaluated as a regression hypothesis.
+7. OS policy denied events contain no raw filenames or command text.
+8. AI tool policy denied events contain no raw prompts/documents or secrets.
+9. SIEM notifications go only to authorized channels with no raw payloads inside notifications.
+10. Collector/notification outages trigger health alerts.
+11. Rejected requests never invoke DB/process/tool outside permissions.
+12. If cross-tenant data access is evidenced, incident escalation overrides normal suppression.
+13. After a fix, unit/integration tests for parameterization and authz pass.
+14. End-to-end canary tests prove route→event→rule→test notification works.
+15. Rule threshold changes require an owner/reviewer/version and rollback plan.
 
-### Tiêu chí đánh giá
+### Evaluation criteria
 
-Một lời giải **đạt** khi nêu đúng **tín hiệu nào đã quan sát, điều gì chỉ là giả thuyết, mức tin cậy ra sao, route/tenant/actor nào liên quan, bằng chứng impact có hay không**, đồng thời có kế hoạch triage/privacy/correlation và remediation ở trust boundary. Không đạt nếu chỉ tìm ký tự giống SQL rồi page Critical, hoặc chỉ tắt rules cho hết ồn mà không sửa root cause.
+A solution **passes** when it accurately states **which signals were observed, what is only a hypothesis, the confidence level, which route/tenant/actor is involved, and whether impact evidence exists**, along with a triage/privacy/correlation plan and remediation at the trust boundary. It fails if it merely matches SQL-like characters and pages Critical, or disables rules to silence noise without fixing the root cause.
 
-## 52. Câu hỏi tự kiểm tra
+## 52. Self-check questions
 
-1. Injection attempt signal khác confirmed exploitation và confirmed incident ở đâu?
-2. Vì sao một WAF signature match không phải bằng chứng SQLi thành công?
-3. Một request có thể bị chặn ở những ranh giới nào?
-4. Vì sao `blocked` của một sensor không chứng minh mọi hậu quả đã được ngăn?
-5. Monitoring có thay SQL parameterization, safe DOM sinks hay tool authorization không?
-6. Những thông tin nào cần có để một alert có thể hành động được?
-7. Vì sao route template tốt hơn raw URL trong metric labels?
-8. `request_id` và `trace_id` hỗ trợ correlation như thế nào?
-9. Khi WAF chặn request trước application, có cần mong thấy DB event không?
-10. Vì sao `X-Forwarded-For` có thể bị giả mạo nếu proxy chưa được cấu hình tin cậy?
-11. Một event tối thiểu cần ghi các trường nào để bảo đảm schema bền vững?
-12. `confidence`, `impact severity` và `operational priority` khác nhau ra sao?
-13. Vì sao không nên coi `NaN`/SQL quote/`<script>` trong một tài liệu kỹ thuật là attack chắc chắn?
-14. Những trường nào không nên log từ request body hoặc database error?
-15. Hash một payload có tự khiến nó trở thành anonymous data không?
-16. HMAC-based pseudonym cần quản lý khóa và retention thế nào?
-17. Vì sao một security notification chứa raw HTML/Markdown từ user cũng có thể nguy hiểm?
-18. Những loại sensor nào giúp phát hiện SQL injection ở gần query-builder boundary?
-19. Vì sao DB syntax error có thể là bug deploy chứ không phải injection?
-20. Query parameter binding có tự tạo một injection alert khi input chứa dấu quote không?
-21. Đối với NoSQL operators, vì sao typed schema reject có thể là tín hiệu hơn việc thấy một JSON object?
-22. GraphQL complexity/alias rejects có tự là SQL injection signals không?
-23. Process policy deny khác bằng chứng OS command execution ở điểm nào?
-24. Một command runner dùng argv có thể còn gặp argument injection ra sao?
-25. XML `DOCTYPE` xuất hiện có đủ để kết luận XXE exploit không?
-26. Sanitizer reject trong rich HTML có chứng minh XSS đã chạy không?
-27. CSP violation report có thể có false positives từ đâu?
-28. Prompt injection detector dựa trên keyword có giới hạn gì?
-29. Vì sao tool-action authorization denials thường là tín hiệu mạnh hơn raw prompt classifier score?
-30. Tool gateway deny có đủ chứng minh một tài liệu đã gây prompt injection không?
-31. Khi nào dùng single-event high-confidence rule và khi nào dùng aggregation?
-32. Vì sao phải đếm **distinct request IDs** thay vì tổng sensor events?
-33. Tại sao một burst từ hai actors không nhất thiết được gộp thành một actor alert?
-34. Ngưỡng cố định có những false-positive/false-negative nào?
-35. Minimum-volume guard giúp gì khi tính error rate?
-36. “Low-and-slow” probes yêu cầu detector bổ sung những gì?
-37. Một rule suppression có cần TTL, owner, audit và re-escalation không?
-38. Vì sao high-impact anomaly phải có thể override suppression thông thường?
-39. Event schema version và rule version phục vụ những thay đổi nào?
-40. Tại sao event time/ingestion time và allowed lateness có thể làm đổi alert count?
-41. Cách xử lý một event thiếu `request_id` đáng tin?
-42. Vì sao metric labels không nên chứa actor IDs, payload hoặc raw URL?
-43. PromQL rule theo 5 phút có tự cho biết actor liên quan không?
-44. SIEM SQL rule có thể bị ảnh hưởng gì bởi dữ liệu đến muộn?
-45. Một detector streaming cần những giới hạn bộ nhớ/state nào?
-46. Khi notification đã gửi thành công, có được suy nhân viên đã đọc alert không?
-47. Những metrics nào phản ánh pipeline ingestion và notification đang khỏe?
-48. Zero alerts có thể phản ánh vấn đề gì ngoài việc không có tấn công?
-49. Canary end-to-end khác unit test của một helper như thế nào?
-50. Precision và recall khác nhau; tại sao không suy recall từ số alert đúng?
-51. Vì sao ground truth detection phải có cả benign cases và authorized simulations?
-52. Những bước quan trọng trong triage runbook là gì?
-53. Khi chưa có impact evidence, có nên gọi một incident `confirmed exploitation` không?
-54. Khi nào cần containment, và vì sao không nên tự chặn mọi IP theo một signature?
-55. Nếu xác nhận một SQL injection flaw, remediation nên thay đổi ở đâu?
-56. Tại sao tắt logging không phải cách khắc phục false positives bền vững?
-57. Sau khi deploy fix, cần kiểm những tests nào ngoài alert volume?
-58. Có thể bảo vệ thông tin khách hàng trong SIEM bằng những lớp nào?
-59. Nếu một service đã có WAF, có cần giám sát worker/process/AI tool boundaries không?
-60. Làm thế nào một bài postmortem giúp nâng chất lượng rule, privacy và prevention cùng lúc?
+1. How do an injection attempt signal, confirmed exploitation, and confirmed incident differ?
+2. Why is a WAF signature match not proof of successful SQLi?
+3. At which boundaries can a request be blocked?
+4. Why does `blocked` from one sensor not prove all consequences were prevented?
+5. Does monitoring replace SQL parameterization, safe DOM sinks, or tool authorization?
+6. What information does an alert need to be actionable?
+7. Why is a route template better than a raw URL in metric labels?
+8. How do `request_id` and `trace_id` support correlation?
+9. When the WAF blocks a request before the application, should you expect a DB event?
+10. Why can `X-Forwarded-For` be spoofed if proxies are not configured as trusted?
+11. Which fields must a minimal event record to maintain a durable schema?
+12. How do `confidence`, `impact severity`, and `operational priority` differ?
+13. Why should `NaN`, SQL quotes, or `<script>` in a technical document not be treated as a definite attack?
+14. Which fields must not be logged from request bodies or database errors?
+15. Does hashing a payload automatically make it anonymous data?
+16. How must HMAC-based pseudonyms manage keys and retention?
+17. Why can a security notification containing raw HTML/Markdown from a user also be dangerous?
+18. What types of sensors help detect SQL injection near the query-builder boundary?
+19. Why can a DB syntax error be a deployment bug rather than injection?
+20. Does query parameter binding automatically emit an injection alert when input contains quotes?
+21. For NoSQL operators, why is a typed schema reject a stronger signal than seeing a JSON object?
+22. Are GraphQL complexity/alias rejects inherently SQL injection signals?
+23. How does a process policy deny differ from evidence of OS command execution?
+24. How can a command runner using argv still face argument injection?
+25. Is the presence of an XML `DOCTYPE` sufficient to conclude an XXE exploit?
+26. Does a rich HTML sanitizer reject prove XSS executed?
+27. Where can false positives in CSP violation reports come from?
+28. What are the limitations of keyword-based prompt injection detectors?
+29. Why are tool-action authorization denials usually a stronger signal than raw prompt classifier scores?
+30. Is a tool gateway deny sufficient to prove a document caused prompt injection?
+31. When should you use a single-event high-confidence rule versus aggregation?
+32. Why must you count **distinct request IDs** instead of total sensor events?
+33. Why should a burst from two actors not necessarily be merged into one actor alert?
+34. What false-positive and false-negative issues do static thresholds have?
+35. How does a minimum-volume guard help when computing error rates?
+36. What must detectors add to catch “low-and-slow” probes?
+37. Does a rule suppression require a TTL, owner, audit, and re-escalation?
+38. Why must high-impact anomalies be able to override routine suppression?
+39. What changes do event schema versions and rule versions serve?
+40. Why can event time, ingestion time, and allowed lateness change alert counts?
+41. How should an event lacking a trusted `request_id` be handled?
+42. Why should metric labels avoid actor IDs, payloads, or raw URLs?
+43. Does a 5-minute PromQL rule inherently identify the involved actor?
+44. How can late-arriving data affect a SIEM SQL rule?
+45. What memory/state bounds does a streaming detector require?
+46. When a notification is delivered successfully, can you assume staff read the alert?
+47. Which metrics reflect the health of pipeline ingestion and notification?
+48. What problems can zero alerts indicate besides no attacks?
+49. How does an end-to-end canary differ from a helper unit test?
+50. How do precision and recall differ; why can recall not be inferred from valid alert counts?
+51. Why must detection ground truth include both benign cases and authorized simulations?
+52. What are the key steps in a triage runbook?
+53. Without impact evidence, should an incident be called `confirmed exploitation`?
+54. When is containment needed, and why should you not auto-block every IP matching a signature?
+55. If a SQL injection flaw is confirmed, where should remediation make changes?
+56. Why is disabling logging not a sustainable way to fix false positives?
+57. After deploying a fix, which tests should be checked besides alert volume?
+58. Which layers protect customer information inside a SIEM?
+59. If a service already has a WAF, do worker/process/AI tool boundaries still need monitoring?
+60. How does a postmortem simultaneously improve rule quality, privacy, and prevention?
 
-## Kết luận
+## Conclusion
 
-**Injection attempt alert** không phải cơ chế đoán rằng một chuỗi “giống payload” chắc chắn đã khai thác thành công. Đây là hệ thống **quan sát và phản ứng dựa trên bằng chứng**: thu những tín hiệu phù hợp ở edge, application, parser/query builder, database, worker và tool-action boundaries; chuẩn hóa event thành schema có version; giữ **outcome, confidence, context, actor/tenant scope, request/trace IDs**; phân tích tần suất, chuỗi hành vi và tác động; sau đó mới tạo thông báo có người nhận và runbook rõ.
+An **Injection attempt alert** is not a mechanism for guessing that a “payload-like” string definitely succeeded in exploiting the system. It is an **evidence-based observation and response** system: collecting appropriate signals at edge, application, parser/query builder, database, worker, and tool-action boundaries; normalizing events into a versioned schema; preserving **outcome, confidence, context, actor/tenant scope, and request/trace IDs**; analyzing frequency, behavioral sequences, and impact; and only then generating notifications with clear owners and runbooks.
 
-Một pipeline đáng tin phải coi **log/event cũng là dữ liệu không tin cậy**: không thu raw payload/secrets khi không cần, giới hạn kích thước và cardinality, dùng structured logging, pseudonymization có quản trị, RBAC/retention, notification không lộ PII và kiểm health của collector/rule/delivery. Các rules cần cả **positive và negative tests**, kiểm dedup, actor isolation, time windows, late events, false positives, suppression/TTL, canary và end-to-end delivery. Với SQLi, XSS, XML, OS command hoặc prompt injection, **tín hiệu policy reject** không tự là bằng chứng exploit; hãy truy vết tới trust boundary và side effects trước khi phân loại sự cố.
+A reliable pipeline treats **logs/events as untrusted data**: avoiding raw payloads/secrets unless necessary, bounding sizes and cardinality, using structured logging, governed pseudonymization, RBAC/retention, PII-free notifications, and health checks on collectors/rules/delivery. Rules require both **positive and negative tests**, validating dedup, actor isolation, time windows, late events, false positives, suppression/TTL, canaries, and end-to-end delivery. Across SQLi, XSS, XML, OS command, and prompt injection, a **policy reject signal** is not proof of an exploit; trace back to the trust boundary and side effects before classifying an incident.
 
-Sau cùng, **monitoring bổ sung nhưng không thay phòng ngừa**. Dùng SQL parameterization, query structure allowlists, argument separation, output encoding/sanitization, disabled dangerous XML features và scoped tool authorization để bảo vệ trực tiếp; dùng cảnh báo để phát hiện regression, probing và dấu hiệu bypass rồi cải thiện ứng dụng. Chất lượng một hệ thống Injection attempt alert được đo bằng **khả năng tìm đúng điều quan trọng, phản ứng an toàn, không làm lộ dữ liệu và liên tục cải thiện những ranh giới đang được bảo vệ**, chứ không phải số lượng notification gửi đi.
+Ultimately, **monitoring complements but never replaces prevention**. Use SQL parameterization, query structure allowlists, argument separation, output encoding/sanitization, disabled dangerous XML features, and scoped tool authorization for direct protection; use alerts to catch regressions, probing, and bypass indicators and continuously improve the application. The quality of an Injection attempt alert system is measured by its **ability to surface what truly matters, respond safely, protect data from exposure, and continuously harden the guarded boundaries**—not by the sheer number of notifications sent.

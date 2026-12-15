@@ -1,87 +1,87 @@
-# Recovery test trong IAM: Kiểm thử phục hồi và chứng minh quyền truy cập vẫn đúng
+# Recovery Testing in IAM: Testing Restoration and Proving Access Control Remains Accurate
 
-## 1. Recovery test là gì?
+## 1. What Is Recovery Testing?
 
-Trong **Identity and Access Management (IAM)**, **recovery test** là hoạt động kiểm tra có kế hoạch nhằm chứng minh hệ thống có thể phục hồi sau sự cố **và** tiếp tục thực thi đúng các quy tắc danh tính, xác thực, phân quyền, thu hồi quyền. Bài kiểm thử có thể mô phỏng lỗi một nút directory, mất IdP, hỏng database, chậm replication, mất cả region, sai signing key hoặc khôi phục từ bản backup cũ.
+In **Identity and Access Management (IAM)**, **recovery testing** is a planned verification activity proving that the system can recover after an incident **and** continue accurately enforcing identity, authentication, authorization, and revocation rules. Tests may simulate directory node failures, IdP loss, database corruption, replication lag, entire region loss, wrong signing keys, or restoring from an older backup.
 
-Recovery test là một phần thiết yếu của **IAM resilience**. Việc có hai máy chủ, backup mỗi ngày, cấu hình failover hoặc một tài khoản break-glass **chưa phải bằng chứng** có thể phục hồi. Bằng chứng chỉ xuất hiện khi chạy thử các luồng thật, đo thời gian, đối soát trạng thái và ghi nhận kết quả đạt/không đạt theo tiêu chí đã xác định trước.
+Recovery testing is an essential part of **IAM resilience**. Having two servers, daily backups, failover configuration, or a break-glass account **is not proof** of recoverability. Proof appears only when running real flows, measuring timings, reconciling state, and recording pass/fail outcomes against pre-defined criteria.
 
-Trong mô hình **Joiner–Mover–Leaver (JML)**, recovery test phải trả lời những câu hỏi khó hơn “đăng nhập được chưa?”:
+Within the **Joiner–Mover–Leaver (JML)** model, recovery tests must answer harder questions than "can someone log in yet?":
 
-- **Joiner:** một người mới được tạo trước/trong sự cố có đúng một account và các quyền khởi tạo được phép hay không?
-- **Mover:** những nhóm và quyền đã bị thu hồi khi chuyển vai trò có tái xuất hiện sau failover hoặc restore không?
-- **Leaver:** tài khoản đã nghỉ việc có bị chặn trên IdP, directory, ứng dụng, session, SCIM target và các điểm thực thi quyền trong hạn cam kết không?
-- **Service account:** workload có lấy được token hợp lệ sau khôi phục mà không phải dùng shared secret quyền rộng không?
-- **Kiểm toán:** có thể chứng minh ai kích hoạt recovery, tác động nào đã xảy ra và thời điểm hệ thống đủ an toàn để mở traffic không?
+- **Joiner:** does a new hire created before/during the incident end up with exactly one account and permitted initial rights?
+- **Mover:** do groups and roles revoked during role transfer reappear after failover or restore?
+- **Leaver:** are departed accounts blocked across IdP, directory, apps, sessions, SCIM targets, and enforcement points within committed deadlines?
+- **Service account:** can workloads fetch valid tokens post-recovery without falling back to broad shared secrets?
+- **Auditing:** can you prove who triggered recovery, what changes occurred, and when the system became safe enough to reopen traffic?
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Hoàn thành bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt recovery test, backup verification, HA test, DR game day, chaos experiment và security validation.
-2. Xây dựng kế hoạch kiểm thử có phạm vi, điều kiện tiên quyết, **RTO/RPO**, tiêu chí an toàn và phương án dừng.
-3. Thiết kế bộ kiểm thử cả **positive** và **negative** cho IdP/SSO, LDAP/AD, OIDC/SAML, SCIM, RBAC/ABAC, tài khoản dịch vụ và break-glass.
-4. Đo khả năng phục hồi thực tế, độ trễ JML, quyền truy cập tồn dư và trạng thái hội tụ sau restore/failback.
-5. Đưa kết quả kiểm thử vào runbook, quyết định triển khai và kế hoạch khắc phục.
+1. Distinguish recovery testing, backup verification, HA testing, DR game days, chaos experiments, and security validation.
+2. Build a test plan with scope, prerequisites, **RTO/RPO**, safety criteria, and stop conditions.
+3. Design both **positive** and **negative** test suites covering IdP/SSO, LDAP/AD, OIDC/SAML, SCIM, RBAC/ABAC, service accounts, and break-glass.
+4. Measure actual recoverability, JML lag, residual access, and post-restore/failback convergence.
+5. Feed test findings into runbooks, deployment gates, and remediation plans.
 
-## 2. Recovery test khác các loại kiểm thử liên quan thế nào?
+## 2. How Does Recovery Testing Differ from Related Testing?
 
-| Hoạt động | Phạm vi kiểm chứng | Ví dụ | Giới hạn nếu chỉ thực hiện riêng |
+| Activity | Verification Scope | Example | Limitation if Performed Alone |
 |---|---|---|---|
-| **Backup integrity check** | Bản sao đọc được, checksum/manifest hợp lệ | Xác minh checksum của backup IdP | Không biết dữ liệu có restore thành công không |
-| **Component restore test** | Phục hồi một thành phần trong môi trường thử | Restore directory vào lab | Chưa kiểm luồng SSO và provisioning cuối cùng |
-| **HA / failover test** | Chuyển sang replica/node còn khỏe | Tắt một IdP node | Không kiểm được mất toàn vùng hoặc lỗi dữ liệu chung |
-| **DR recovery test** | Phục hồi chuỗi phụ thuộc end-to-end | Mất region chứa IdP, directory và KMS | Tốn công thiết lập; cần xác định rõ tiêu chí bảo mật |
-| **Failback test** | Trở lại primary sau khi DR phục vụ | Tái đồng bộ vùng A sau 1 giờ chạy vùng B | Chuyển về dễ gây split brain hoặc ghi đè trạng thái mới |
-| **Security recovery test** | Phục hồi từ trạng thái nghi bị xâm nhập | Chọn snapshot sạch, rotate khóa bị lộ | Không thể chỉ dựa trên health/status của dịch vụ |
-| **Chaos / fault-injection experiment** | Kiểm các giả thuyết về lỗi chưa được bảo đảm | Cắt kết nối LDAP hoặc tăng latency có kiểm soát | Không nhất thiết bao quát toàn bộ quy trình DR |
-| **Game day / tabletop exercise** | Kiểm quy trình và phối hợp con người | Diễn tập ai phê duyệt break-glass | Diễn tập bằng lời không chứng minh technical recovery |
+| **Backup integrity check** | Copy is readable; checksum/manifest valid | Verifying IdP backup checksums | Does not prove data restores successfully |
+| **Component restore test** | Restore one component in a test environment | Restoring directory into lab | Does not verify final SSO and provisioning flows |
+| **HA / failover test** | Fail over to healthy replica/node | Shutting down one IdP node | Does not test regional loss or shared data corruption |
+| **DR recovery test** | Recover end-to-end dependency chain | Losing region hosting IdP, directory, and KMS | Expensive setup; requires explicit security criteria |
+| **Failback test** | Return to primary after DR served traffic | Resyncing region A after 1 hour on region B | Returning easily triggers split-brain or overwrites newer state |
+| **Security recovery test** | Recover from suspected compromise | Selecting clean snapshot, rotating exposed keys | Cannot rely solely on service health/status |
+| **Chaos / fault-injection experiment** | Test unverified failure hypotheses | Cutting LDAP connectivity or adding controlled latency | Does not necessarily cover full DR procedures |
+| **Game day / tabletop exercise** | Test human procedures and coordination | Drilling who approves break-glass | Verbal walkthroughs do not prove technical recovery |
 
-**Recovery test đầy đủ phải bao gồm cả tính khả dụng lẫn tính đúng đắn của quyền.** Một kết quả `HTTP 200` từ IdP health endpoint chưa cho biết user đã bị disable có còn được login không.
+**Complete recovery testing must cover both availability and permission correctness.** An `HTTP 200` from the IdP health endpoint does not tell you whether a disabled user can still log in.
 
-### 2.1 Mối liên hệ với vận hành hằng ngày
+### 2.1 Relationship to Daily Operations
 
-- Monitoring phát hiện triệu chứng và kích hoạt incident.
-- Backup/replication cung cấp phương tiện phục hồi.
-- Runbook mô tả trình tự và quyền thao tác.
-- Break-glass cung cấp đường quản trị khẩn cấp khi SSO/PAM không khả dụng.
-- Recovery test chứng minh **các thành phần này phối hợp được** trong điều kiện thực tế.
-- Post-test review đưa điểm yếu vào backlog và tổ chức kiểm thử lại sau sửa chữa.
+- Monitoring detects symptoms and triggers incidents.
+- Backups/replication supply recovery mechanisms.
+- Runbooks specify steps and operational authority.
+- Break-glass provides emergency admin access when SSO/PAM fails.
+- Recovery testing proves **these pieces work together** under realistic conditions.
+- Post-test reviews feed gaps into backlogs and schedule re-testing after fixes.
 
-## 3. Ba nhóm mục tiêu phải đạt đồng thời
+## 3. Three Goal Groups That Must Pass Simultaneously
 
-### 3.1 Khả năng phục vụ (availability)
+### 3.1 Service Availability
 
-Kiểm tra đăng nhập mới, refresh token, API access, directory read/write, cấp tài khoản, thay đổi nhóm, thu hồi quyền, các dịch vụ máy và khả năng quản trị. Mỗi luồng có thể phục hồi ở thời điểm khác nhau.
+Verify new logins, token refreshes, API access, directory read/write, account provisioning, group updates, permission revocations, machine services, and admin paths. Each flow may recover at a different timestamp.
 
-### 3.2 Tính đúng đắn về bảo mật (security correctness)
+### 3.2 Security Correctness
 
-Kiểm tra các tình huống bắt buộc bị từ chối:
+Verify cases that must be rejected:
 
-- Token sai chữ ký, sai `iss`, sai `aud`, hết hạn hoặc chưa đến `nbf`.
-- User `DISABLED` hoặc `TERMINATED` không được tạo **phiên mới**.
-- Role đã bị thu hồi không được phép thực hiện action tương ứng.
-- Cross-tenant subject/role không được dùng để truy cập tenant khác.
-- Phiên hoặc credential đã được **thu hồi theo hợp đồng của hệ thống** không được dùng sau deadline đã cam kết.
-- Admin break-glass ngoài phạm vi hoặc ngoài thời hạn không được truy cập.
+- Tokens with bad signatures, wrong `iss`, wrong `aud`, expired, or before `nbf`.
+- `DISABLED` or `TERMINATED` users cannot establish **new sessions**.
+- Revoked roles cannot execute corresponding actions.
+- Cross-tenant subjects/roles cannot access another tenant.
+- Sessions or credentials **revoked per system contract** cannot be used past committed deadlines.
+- Break-glass admins outside scope or time limits cannot access systems.
 
-**Lưu ý quan trọng:** Một access token JWT đã phát hành có thể còn được chấp nhận đến `exp` nếu API chỉ kiểm chữ ký offline và không có cơ chế revocation tức thời. Khi kiểm thử, phải dùng **deadline thu hồi thực tế** của hệ thống, không tự giả định disable trong directory ngay lập tức làm vô hiệu mọi token.
+**Important note:** an already-issued JWT access token may remain accepted until `exp` if APIs validate signatures offline without immediate revocation. When testing, use the system's **actual revocation deadline** rather than assuming directory disablement instantaneously voids every token.
 
-### 3.3 Tính toàn vẹn và hội tụ dữ liệu (data correctness)
+### 3.3 Data Integrity and Convergence (Data Correctness)
 
-Các kho HR, IAM, directory, IdP, policy engine, cache và SaaS có thể đồng bộ bất đồng bộ. Recovery test cần kiểm tra **desired state** đối chiếu **actual state**:
+HR stores, IAM, directories, IdPs, policy engines, caches, and SaaS apps may sync asynchronously. Recovery tests must check **desired state** against **actual state**:
 
-1. Nguồn có thẩm quyền đã quyết định trạng thái nào?
-2. Bản restore/failover chứa đến version nào?
-3. Sự kiện nào xuất hiện sau recovery point?
-4. Những target nào đã ACK thao tác? ACK có chứng minh trạng thái đích đã đúng hay chỉ xác nhận nhận message?
-5. Sau replay, có duplicate account hoặc role cũ nào xuất hiện lại không?
+1. Which state did the authoritative source decide?
+2. Which version does the restored/failed-over copy contain?
+3. Which events occurred after the recovery point?
+4. Which targets ACKed operations? Does ACK prove target state is accurate or merely that a message arrived?
+5. After replay, did duplicate accounts or old roles reappear?
 
-Không thể coi recovery thành công nếu người dùng đăng nhập được nhưng trạng thái Leaver/role vẫn sai.
+Recovery cannot be deemed successful if users can log in while Leaver/role states remain wrong.
 
-## 4. Xác định phạm vi kiểm thử từ dependency map
+## 4. Scoping Tests from the Dependency Map
 
-Một kế hoạch recovery test phải bắt đầu từ **đường đi thực tế của giao dịch**, không bắt đầu từ danh sách máy chủ.
+A recovery test plan must start from **actual transaction paths**, not a server list.
 
 ```mermaid
 flowchart TB
@@ -90,13 +90,13 @@ flowchart TB
     IAM --> IDP["IdP / SSO / Authorization Server"]
     IAM --> SCIM["SCIM queue + provisioning connectors"]
     DIR --> IDP
-    IDP --> APP["Ứng dụng / session"]
+    IDP --> APP["Application / session"]
     IDP --> KEY["JWKS / signing key publication"]
     KEY --> API["API / Resource Server"]
     APP --> API
     DIR --> PDP["PDP: RBAC / ABAC"]
     PDP --> API
-    SCIM --> SAAS["SaaS / ứng dụng đích"]
+    SCIM --> SAAS["SaaS / target apps"]
     IAM --> AUDIT["Audit / incident ledger"]
     IDP --> AUDIT
     API --> AUDIT
@@ -106,318 +106,318 @@ flowchart TB
     REC -. "verify" .-> SAAS
 ```
 
-Đây là sơ đồ tham khảo: IdP có thể dùng identity store nội bộ, API có thể truy vấn PDP trực tiếp, SaaS có session riêng và một số hệ thống không dùng LDAP. Vì vậy, cần xác nhận mỗi dependency bằng cấu hình và telemetry của môi trường đang kiểm thử.
+This is a reference diagram: an IdP might use an internal identity store, APIs might query the PDP directly, SaaS apps maintain separate sessions, and some systems do not use LDAP. Confirm every dependency from configurations and telemetry in the environment under test.
 
-### Ma trận coverage theo thành phần
+### Component Coverage Matrix
 
-| Thành phần | Lỗi giả lập | Positive test | Negative/security test |
+| Component | Simulated Fault | Positive Test | Negative/Security Test |
 |---|---|---|---|
-| IdP / OIDC | Token endpoint hoặc region outage | User hợp lệ đăng nhập lại sau cutover | Disabled user, issuer giả, token sai signature bị từ chối |
-| SAML federation | Metadata/certificate lỗi | SP chấp nhận assertion hợp lệ sau recovery | Assertion sai signature/audience/replay bị từ chối |
-| Directory / AD | LDAP node, KDC hoặc write path down | Search/bind/modify hoạt động trên nguồn đủ mới | Group cũ/disabled state không mở lại quyền |
-| MFA | Một provider/phương thức outage | Method dự phòng đã đăng ký hoạt động theo policy | Không bypass MFA hoặc dùng recovery không xác minh |
-| JWT/JWKS | JWKS endpoint down, key rotation | Token ký bằng khóa tin cậy còn hợp lệ | Unknown `kid` không được tự cho qua |
-| RBAC/ABAC | PDP/cache stale | Role/attribute hợp lệ được áp dụng | Role revoked hoặc context sai bị từ chối |
-| SCIM | Target lỗi hoặc retry backlog | Provisioning hội tụ về trạng thái đích | Không duplicate user, không “hoàn tất” Leaver giả |
-| Session / token | Store lỗi, restore snapshot cũ | Session mới đúng TTL và policy | Phiên đã revoke không sống lại ngoài hợp đồng |
-| Service account | Issuer/KMS down | Workload lấy credential/token hợp lệ | Credential bị revoke hoặc scope sai không dùng được |
-| Management plane | SSO/PAM down | Break-glass hoạt động trong phạm vi | Tài khoản cũ hoặc người Leaver không mở được đường khẩn cấp |
-| Audit | SIEM/network outage | Log được lưu bền vững và replay | Không có khoảng thiếu log bị che giấu |
+| IdP / OIDC | Token endpoint or region outage | Valid user logs in again after cutover | Disabled user, fake issuer, bad-signature token rejected |
+| SAML federation | Broken metadata/certificate | SP accepts valid assertion post-recovery | Assertion with bad signature/audience/replay rejected |
+| Directory / AD | LDAP node, KDC, or write path down | Search/bind/modify work on sufficiently fresh source | Old groups/disabled state do not reopen access |
+| MFA | One provider/method outage | Pre-enrolled backup factor works per policy | No MFA bypass or unverified recovery |
+| JWT/JWKS | JWKS endpoint down, key rotation | Tokens signed by trusted cached keys remain valid | Unknown `kid` never auto-accepted |
+| RBAC/ABAC | Stale PDP/cache | Valid roles/attributes enforced | Revoked roles or wrong context rejected |
+| SCIM | Target failure or retry backlog | Provisioning converges to target state | No duplicate users, no fake Leaver "completion" |
+| Sessions / tokens | Store failure, old snapshot restore | New sessions have accurate TTL and policy | Revoked sessions never resurrect outside contract |
+| Service accounts | Issuer/KMS down | Workloads obtain valid credentials/tokens | Revoked credentials or wrong scopes fail |
+| Management plane | SSO/PAM down | Break-glass operates within scope | Old accounts or Leavers cannot open emergency access |
+| Auditing | SIEM/network outage | Logs stored durably and replayed | No hidden log gaps |
 
-## 5. Định nghĩa RTO, RPO và các cửa sổ rủi ro
+## 5. Defining RTO, RPO, and Risk Windows
 
-### 5.1 Cách đo RTO có thể kiểm chứng
+### 5.1 Verifiably Measuring RTO
 
-**RTO (Recovery Time Objective)** là thời gian mục tiêu để khôi phục một chức năng được định nghĩa. Nên lưu những mốc độc lập:
+**RTO (Recovery Time Objective)** is the target time to restore a defined function. Record independent milestones:
 
-- `T_failure`: thời điểm bắt đầu lỗi theo bài thử.
-- `T_detected`: thời điểm hệ thống hoặc đội vận hành phát hiện.
-- `T_declared`: thời điểm incident được công bố.
-- `T_cutover`: thời điểm traffic chuyển tới môi trường phục hồi.
-- `T_functional`: thời điểm giao dịch thiết yếu thành công end-to-end.
-- `T_secure`: thời điểm các điều kiện security correctness cần thiết đã đạt.
-- `T_closed`: thời điểm đối soát, audit và kết thúc chế độ khẩn cấp hoàn tất.
+- `T_failure`: time the fault begins in the test.
+- `T_detected`: time the system or ops team detects it.
+- `T_declared`: time the incident is declared.
+- `T_cutover`: time traffic shifts to the recovery environment.
+- `T_functional`: time essential transactions succeed end-to-end.
+- `T_secure`: time required security-correctness checks pass.
+- `T_closed`: time reconciliation, audits, and emergency mode closure finish.
 
-Ví dụ, nếu lỗi bắt đầu 10:00 và login qua DR thành công lúc 10:18 thì recovery login thực tế là **18 phút**. Nếu phải đến 10:27 mới chứng minh được Leaver không đăng nhập qua DR, không nên báo “IAM đã phục hồi hoàn toàn trong 18 phút”. Có thể báo riêng `functional recovery=18m`, `security-validated recovery=27m`.
+For example, if the fault starts at 10:00 and DR logins succeed at 10:18, actual login recovery is **18 minutes**. If it takes until 10:27 to prove Leavers cannot log in via DR, do not report "IAM fully recovered in 18 minutes." Report `functional recovery=18m` and `security-validated recovery=27m` separately.
 
-### 5.2 Đo RPO
+### 5.2 Measuring RPO
 
-**RPO (Recovery Point Objective)** mô tả lượng dữ liệu thay đổi có thể mất theo thời gian. Khi restore snapshot T0 tại sự cố T1:
+**RPO (Recovery Point Objective)** describes acceptable data-change loss over time. When restoring snapshot T0 during an incident at T1:
 
 \[
 \text{Recovery point age}=T_1-T_0
 \]
 
-Nhưng **tuổi snapshot không đồng nghĩa mất dữ liệu thực tế**: nếu có transaction log hoặc durable JML journal còn nguyên, các sự kiện sau T0 vẫn có thể replay. Ngược lại, nếu event tồn tại ở primary nhưng chưa đồng bộ, có thể cần đối soát từ HR hoặc nguồn khác.
+However, **snapshot age does not equal actual data loss**: if transaction logs or a durable JML journal survive, post-T0 events can still replay. Conversely, if events existed only on the primary without syncing, HR or alternate sources may require reconciliation.
 
-Một phép đo đúng phải xác định:
+Accurate measurement must identify:
 
-- Mốc commit/recovery point đã được xác minh của từng kho.
-- Những transaction/event đã commit trước sự cố nhưng thiếu trong bản phục hồi.
-- Sự kiện nào có thể replay đáng tin cậy và đã xác nhận ở target.
-- Những dữ liệu nào không thể khôi phục, owner xử lý và ảnh hưởng.
+- Verified commit/recovery-point timestamp of each store.
+- Transactions/events committed pre-incident yet missing in the restored copy.
+- Which events can reliably replay and were confirmed at targets.
+- Which data is unrecoverable, the owner, and impact.
 
-### 5.3 Deadline thu hồi quyền
+### 5.3 Permission Revocation Deadlines
 
-Với Leaver, một chỉ số riêng cần đo là:
+For Leavers, a dedicated metric to measure is:
 
 \[
 \text{Residual access window}
 =T_{\text{last unauthorized-eligible access}}-T_{\text{effective revocation}}
 \]
 
-Trong thực tế không nên khẳng định có thể quan sát chính xác “lần cuối” ở mọi dịch vụ. Cần dùng **negative probes**, log và deadline của từng enforcement point để biết quyền đã được chặn muộn nhất khi nào, cùng khoảng bất định còn lại.
+In practice, you cannot claim exact observation of the "very last" access on every service. Use **negative probes**, logs, and per-enforcement-point deadlines to bound the latest point access was blocked, along with any remaining uncertainty interval.
 
-Đừng đánh đồng `T_event_published`, `T_queue_ack`, `T_directory_disabled` với `T_enforced`. Một ứng dụng có thể vẫn chấp nhận session riêng sau khi directory disable.
+Never equate `T_event_published`, `T_queue_ack`, or `T_directory_disabled` with `T_enforced`. An application may keep accepting its own session after directory disablement.
 
-## 6. Thiết lập acceptance criteria trước khi chạy
+## 6. Setting Acceptance Criteria Before Execution
 
-Recovery test phải có **điều kiện PASS/FAIL rõ ràng**. Nếu đặt tiêu chí sau khi xem kết quả, tổ chức dễ gọi một cuộc thử nghiệm không an toàn là thành công.
+Recovery tests must have **explicit PASS/FAIL conditions**. Defining criteria after viewing results tempts teams to call unsafe tests successful.
 
-### Ví dụ bảng nghiệm thu
+### Sample Acceptance Table
 
-| Nhóm | Tiêu chí minh họa | Khi nào FAIL |
+| Category | Illustrative Criterion | When It FAILS |
 |---|---|---|
-| SSO availability | Synthetic login hợp lệ hoàn tất trước RTO đã phê duyệt | Không hoàn tất hoặc vượt RTO |
-| Token correctness | Mọi JWT được kiểm signature/`iss`/`aud`/`exp` | Token sai vẫn được chấp nhận |
-| Directory | Search và write được xác minh ở path DR | Chỉ đọc được nhưng disable vẫn lỗi mà không được phát hiện |
-| Leaver | Không truy cập được sau deadline của từng target | Có đường còn cho Leaver vào sau deadline |
-| Mover | Role đã revoke không còn dùng cho action nhạy cảm | Role cũ tái xuất sau restore/failover |
-| Joiner | Không tạo tài khoản trùng, mapping stable | SCIM replay tạo duplicate hoặc orphan account |
-| SCIM | Backlog được xử lý, trạng thái target có readback | Chỉ queue ACK mà vẫn báo completed |
-| Break-glass | Có auth độc lập, time box và audit | Dùng credential chung, không truy vết, không thu hồi |
-| Audit | Event test có thể truy hồi với correlation ID | Bằng chứng thiếu nhưng không được khai báo |
-| Failback | Trạng thái JML hội tụ, không split brain | Bản primary cũ ghi đè trạng thái DR mới |
+| SSO availability | Valid synthetic login finishes before approved RTO | Incomplete or exceeds RTO |
+| Token correctness | Every JWT checked for signature/`iss`/`aud`/`exp` | Invalid token accepted |
+| Directory | Search and write verified on DR path | Read works while disable silently fails undetected |
+| Leaver | No access past per-target deadline | Any path lets Leaver in past deadline |
+| Mover | Revoked roles unusable for sensitive actions | Old role reappears post-restore/failover |
+| Joiner | No duplicate accounts, stable mapping | SCIM replay creates duplicate or orphan accounts |
+| SCIM | Backlog drained, target state read back | Marked completed solely from queue ACK |
+| Break-glass | Independent auth, time box, and audit | Shared credentials, untraceable, unrevoked |
+| Auditing | Test events traceable by correlation ID | Missing evidence goes unreported |
+| Failback | JML state converges, no split-brain | Older primary overwrites newer DR state |
 
-Các số phút cụ thể chỉ nên đặt sau khi phân tích nghiệp vụ, kiến trúc và tiêu chuẩn bảo mật của tổ chức. Đối với security negative test cốt lõi, có thể đặt **zero tolerance** cho trường hợp token giả hoặc user đã bị disable vượt deadline vẫn truy cập được.
+Exact minute thresholds should follow business, architecture, and security standard analysis. For core security negative tests, enforce **zero tolerance** for forged tokens or disabled users retaining access past deadlines.
 
-## 7. An toàn khi chạy recovery test
+## 7. Safety When Running Recovery Tests
 
-### 7.1 Chọn môi trường theo mức tác động
+### 7.1 Choosing Environments by Impact Tier
 
-Có ba cấp điển hình:
+Three typical tiers:
 
-1. **Sandbox/lab:** phục hồi bản sao đã làm sạch dữ liệu, kiểm tool, schema, key recovery và runbook.
-2. **Pre-production gần thực tế:** mô phỏng topology, federation, replication và các tích hợp với test identities/targets.
-3. **Controlled production exercise:** chỉ khi được phép, có blast radius được phê duyệt, đường rollback, giám sát, thông báo và cơ chế dừng khẩn cấp.
+1. **Sandbox/lab:** restore scrubbed copies; verify tooling, schemas, key recovery, and runbooks.
+2. **Production-like pre-production:** simulate topology, federation, replication, and integrations with test identities/targets.
+3. **Controlled production exercise:** only when authorized, with approved blast radius, rollback paths, monitoring, communications, and emergency kill switches.
 
-Test lab cho kết quả tốt không chứng minh mọi cấu hình production giống hệt. Ngược lại, không nên gây outage production chỉ để đạt độ chân thực khi chưa bảo vệ được dữ liệu và người dùng.
+Passing in lab does not prove production configs match identically. Conversely, never cause a production outage merely for realism before data and users are protected.
 
-### 7.2 Giới hạn phạm vi và điều kiện dừng
+### 7.2 Limiting Scope and Stop Conditions
 
-Trước khi thử cần ghi:
+Document prior to execution:
 
-- Người phê duyệt, test owner, incident commander, Security reviewer và operator.
-- Hệ thống/tenant, vùng, nhóm identity, API và SaaS targets được phép tác động.
-- Thời điểm chạy, quy trình thông báo, thời gian tối đa và điều kiện kết thúc.
-- Baseline load/latency, dữ liệu sao lưu, health checks và nơi lưu bằng chứng.
-- Lối thoát khi lỗi lan rộng: stop injection, rollback route, phục hồi cấu hình và liên lạc độc lập.
-- Điều kiện **dừng ngay** nếu có quyền trái phép, rò dữ liệu, failover đến hệ thống không được phép hoặc mất audit bắt buộc.
+- Approver, test owner, incident commander, Security reviewer, and operator.
+- Permitted systems/tenants, regions, identity cohorts, APIs, and SaaS targets.
+- Execution window, notification process, maximum duration, and termination criteria.
+- Baseline load/latency, backups, health checks, and evidence repository.
+- Abort paths if faults spread: stop injection, roll back routing, restore config, and independent communications.
+- **Immediate stop** triggers if unauthorized permissions, data leakage, unapproved system failover, or loss of mandatory auditing occur.
 
-### 7.3 Dùng danh tính và dữ liệu thử có kiểm soát
+### 7.3 Using Controlled Test Identities and Data
 
-Không nên thực hiện Leaver test bằng tài khoản của nhân viên thật hoặc dùng tài khoản admin production ngoài quy trình. Có thể tạo fixtures:
+Never run Leaver tests against real employee accounts or ad-hoc production admin accounts. Create fixtures:
 
-| Fixture | Trạng thái trước lỗi | Thao tác trong bài thử | Kỳ vọng sau recovery |
+| Fixture | Pre-Fault State | Action During Test | Post-Recovery Expectation |
 |---|---|---|---|
-| `test-joiner` | Chưa có account | Gửi event Joiner | Được tạo đúng một account, quyền tối thiểu |
-| `test-mover` | Có role `expense-approver` | Chuyển sang Support, remove role | Không thể approve sau deadline |
-| `test-leaver` | Có account và session | Gửi Leaver disable | Login mới bị chặn; phiên/target bị xử lý theo contract |
-| `test-active` | ACTIVE, role thông thường | Không đổi | Login và action được phép vẫn thành công |
-| `test-privileged` | Có role admin thử nghiệm | Thu hồi admin hoặc thay context | Action đặc quyền bị từ chối |
-| `test-m2m` | Có credential/token hợp lệ | Rotate/revoke một credential | Chỉ token/credential còn tin cậy hoạt động |
+| `test-joiner` | No account yet | Emit Joiner event | Exactly one account created, least privilege |
+| `test-mover` | Holds `expense-approver` | Transfer to Support, remove role | Cannot approve past deadline |
+| `test-leaver` | Holds account and session | Emit Leaver disable | New login blocked; sessions/targets handled per contract |
+| `test-active` | ACTIVE, standard roles | Unchanged | Login and permitted actions still succeed |
+| `test-privileged` | Holds test admin role | Revoke admin or change context | Privileged actions denied |
+| `test-m2m` | Holds valid credential/token | Rotate/revoke one credential | Only still-trusted tokens/credentials work |
 
-Fixture cần có **tenant ID, stable subject ID, event version, expected state** và cleanup plan. Test accounts phải có nhãn, owner, expiry và chính sách xóa để không trở thành tài khoản tồn dư.
+Fixtures require **tenant ID, stable subject ID, event version, expected state**, and a cleanup plan. Test accounts must carry labels, owners, expiration dates, and deletion policies so they do not become lingering accounts.
 
-## 8. Các bước của một Recovery test end-to-end
+## 8. Steps of an End-to-End Recovery Test
 
 ```mermaid
 flowchart TD
-    A["Scope + tiêu chí PASS/FAIL"] --> B["Baseline + backup + test identities"]
-    B --> C["Inject failure có kiểm soát"]
-    C --> D["Detect + declare + đo T_detected"]
+    A["Scope + PASS/FAIL criteria"] --> B["Baseline + backup + test identities"]
+    B --> C["Controlled failure injection"]
+    C --> D["Detect + declare + measure T_detected"]
     D --> E["Runbook / break-glass / failover / restore"]
     E --> F["Positive tests: login, token, API, JML"]
     F --> G["Negative tests: disable, revoked role, bad token"]
-    G --> H{"Tính đúng đắn bảo mật đạt?"}
-    H -- "Không" --> I["Giữ hạn chế / rollback / incident"]
-    H -- "Có" --> J["Reconcile SCIM + sessions + audit"]
-    J --> K["Failback, cleanup và đo RTO/RPO"]
+    G --> H{"Security correctness achieved?"}
+    H -- "No" --> I["Keep restricted / rollback / incident"]
+    H -- "Yes" --> J["Reconcile SCIM + sessions + audits"]
+    J --> K["Failback, cleanup, and measure RTO/RPO"]
     K --> L["Evidence + review + remediation + retest"]
 ```
 
-### Giai đoạn A — Chuẩn bị baseline
+### Phase A — Preparing the Baseline
 
-1. Ghi topology và dependency version: IdP, directory, MFA, DNS, KMS, SAML trust, SCIM connectors và PDP.
-2. Chụp baseline user/group/state từ nguồn có thẩm quyền và test target.
-3. Đảm bảo recovery point có thể truy xuất; lưu manifest/checksum và cách giải mã được phép.
-4. Lấy trạng thái hiện hành của test fixtures, token expiry, phiên và quyền.
-5. Chuẩn bị dashboard synthetic login, token issuance, directory read/write, JML backlog và audit.
-6. Kiểm đường break-glass trước khi cắt dependency chính.
+1. Record topology and dependency versions: IdP, directory, MFA, DNS, KMS, SAML trust, SCIM connectors, and PDP.
+2. Snapshot baseline users/groups/state from authoritative sources and test targets.
+3. Ensure recovery points are reachable; verify manifests/checksums and authorized decryption paths.
+4. Capture current fixture states, token expiries, sessions, and permissions.
+5. Ready dashboards for synthetic logins, token issuance, directory read/write, JML backlogs, and auditing.
+6. Verify break-glass access before cutting primary dependencies.
 
-### Giai đoạn B — Inject lỗi
+### Phase B — Injecting Faults
 
-Chỉ dùng phương thức đã được phê duyệt, ví dụ cô lập một LDAP replica thử nghiệm, chặn network path của một IdP node, làm gián đoạn SCIM target giả lập, khiến JWKS endpoint test trả timeout hoặc mô phỏng một recovery point cũ.
+Use only approved methods—such as isolating a test LDAP replica, blocking network paths to an IdP node, disrupting a mock SCIM target, timing out a test JWKS endpoint, or simulating an older recovery point.
 
-Ghi **thời điểm bắt đầu lỗi**, điều kiện thực hiện, mức tác động và người thao tác. Không trộn nhiều lỗi không có kế hoạch trong một bài thử đầu tiên vì sẽ khó biết nguyên nhân và đo tác động.
+Record **fault start time**, execution conditions, blast radius, and operator. Never mix multiple unplanned faults in a first drill, as it obscures root causes and impact measurements.
 
-### Giai đoạn C — Phát hiện và ra quyết định
+### Phase C — Detection and Decision Making
 
-Kiểm xem telemetry có phân biệt:
+Check whether telemetry distinguishes:
 
-- Lỗi đăng nhập thật với tài khoản sai mật khẩu.
-- Lỗi directory search với lỗi directory write.
-- IdP unavailable với MFA provider unavailable.
-- JWT signature failure với token endpoint downtime.
-- SCIM target failed với queue chỉ đang chậm.
+- Genuine login outages from wrong-password attempts.
+- Directory search failures from directory write failures.
+- IdP unavailability from MFA provider unavailability.
+- JWT signature failures from token endpoint downtime.
+- Failed SCIM targets from merely slow queues.
 
-Đội trực sự cố phải đưa ra quyết định failover, restore hay degraded mode dựa trên runbook và tình trạng bảo mật, không chỉ dựa trên một ping/health endpoint.
+Responders must choose failover, restore, or degraded mode using runbooks and security state, not just a ping/health endpoint.
 
-### Giai đoạn D — Phục hồi
+### Phase D — Recovery
 
-Thực hiện theo kiến trúc hỗ trợ:
+Execute according to architectural support:
 
-1. Mở quyền quản trị khẩn cấp nếu đường chuẩn mất.
-2. Khôi phục dependency cần trước: network/DNS/TLS, key service, storage, directory, IdP và policy theo hệ thống thực.
-3. Kiểm trust của issuer/signing keys, SAML metadata và MFA flows.
-4. Reconcile **desired JML state** từ journal/HR với trạng thái restore.
-5. Xử lý backlog bằng retry idempotent có rate limit; không gây thundering herd.
-6. Xác nhận từng cổng trước khi mở traffic rộng.
+1. Unlock emergency administrative access if normal paths are down.
+2. Restore prerequisite dependencies: network/DNS/TLS, key services, storage, directory, IdP, and policies per real system order.
+3. Verify issuer/signing key trust, SAML metadata, and MFA flows.
+4. Reconcile **desired JML state** from journals/HR against restored state.
+5. Drain backlogs with rate-limited idempotent retries; avoid thundering herds.
+6. Validate each gate before opening traffic broadly.
 
-### Giai đoạn E — Verify và failback
+### Phase E — Verification and Failback
 
-Chạy bộ giao dịch xác thực/ủy quyền, đọc lại trạng thái từng target; nếu primary đã phục hồi, thử failback có fencing và đồng bộ sự kiện phát sinh khi DR đang phục vụ. Thu hồi quyền break-glass, secret tạm, session thử nghiệm; giữ bản ghi kết quả và sai lệch.
+Run authentication/authorization transaction suites and read back per-target state; once primary recovers, test failback with fencing and sync events generated while DR served traffic. Revoke break-glass privileges, temporary secrets, and test sessions; retain records of results and deviations.
 
-## 9. Kiểm thử SSO/OIDC trong sự cố và sau recovery
+## 9. Testing SSO/OIDC During Incidents and Post-Recovery
 
-### 9.1 Các luồng tích cực
+### 9.1 Positive Flows
 
-- Một người ACTIVE dùng đúng MFA đăng nhập bằng **Authorization Code + PKCE** nếu ứng dụng được cấu hình sử dụng luồng đó.
-- IdP trả token có `iss`, `aud`, `exp`, `scope` và chữ ký đúng; resource server xác minh được bằng JWKS đáng tin cậy.
-- Token mới được phát hành qua region/issuer dự phòng **chỉ khi** ứng dụng đã tin cậy và liên kết đúng subject.
-- Refresh token hoạt động theo policy nếu phục hồi cần tiếp tục phiên; các phiên không được phép thì buộc đăng nhập lại.
-- Logout và session invalidation hoạt động theo phạm vi sản phẩm đã cam kết.
+- An ACTIVE user with valid MFA signs in using **Authorization Code + PKCE** where configured for the application.
+- IdP returns tokens with accurate `iss`, `aud`, `exp`, `scope`, and signature; resource servers verify via trusted JWKS.
+- New tokens issued by a backup region/issuer are accepted **only when** the app trusts it and binds subjects accurately.
+- Refresh tokens work per policy if recovery requires session continuity; disallowed sessions force re-login.
+- Logout and session invalidation operate within committed product boundaries.
 
-### 9.2 Các luồng tiêu cực
+### 9.2 Negative Flows
 
-- Token ký bằng khóa không tin cậy, `kid` chưa biết, sai `iss`/`aud`, sai chữ ký, hết hạn hoặc bị sửa payload phải bị từ chối.
-- OIDC callback sai `state`, `nonce` trong luồng áp dụng, redirect URI không đăng ký hoặc PKCE verifier không phù hợp phải bị từ chối.
-- Account Leaver không được tạo phiên mới tại primary lẫn DR issuer.
-- Liên kết chủ thể giữa hai issuer không được dựa duy nhất trên email do client khai; phải dùng identity binding được xác minh.
+- Tokens signed by untrusted keys, unknown `kid`, wrong `iss`/`aud`, bad signatures, expired, or tampered payloads must be rejected.
+- OIDC callbacks with mismatched `state`, `nonce` where applicable, unregistered redirect URIs, or invalid PKCE verifiers must be rejected.
+- Leaver accounts cannot start new sessions on either primary or DR issuers.
+- Subject linking across two issuers must never rely solely on client-supplied email; require verified identity binding.
 
-### 9.3 JWKS endpoint outage và key rotation
+### 9.3 JWKS Endpoint Outages and Key Rotation
 
-Một resource server cache JWKS có thể kiểm những JWT đã ký bằng khóa còn được tin cậy trong cache. Nhưng khi token mới mang `kid` chưa có, verifier phải xử lý theo chính sách **không chấp nhận token chưa xác minh**, không tắt kiểm chữ ký để đạt availability.
+A resource server caching JWKS can validate JWTs signed with still-trusted cached keys. When a new token carries an uncached `kid`, the verifier must follow policy and **reject unverified tokens**, never turning off signature checks for availability.
 
-Thử riêng hai tình huống:
+Test two scenarios separately:
 
-1. **JWKS endpoint unavailable, key cũ còn dùng được:** request hợp lệ có thể thành công trong giới hạn TTL/trust.
-2. **Key rotation trong khi verifier chưa refresh:** token mới cần key mới; phải quan sát xử lý đúng và khả năng phục hồi key publication.
+1. **JWKS endpoint unavailable while old key stays valid:** valid requests succeed within TTL/trust bounds.
+2. **Key rotation before verifier refreshes:** new tokens need the new key; observe proper rejection/handling and recovery of key publication.
 
-Không coi việc mọi API trả 401 vì thiếu key là một thành công về availability. Nhưng cũng không coi việc chấp nhận token không xác minh là recovery thành công.
+Do not count every API returning 401 for missing keys as an availability pass. Nor count accepting unverified tokens as a recovery pass.
 
-## 10. Kiểm thử SAML và session continuity
+## 10. Testing SAML and Session Continuity
 
-### 10.1 SAML federation
+### 10.1 SAML Federation
 
-Sau restore/failover, Service Provider cần kiểm:
+After restore/failover, Service Providers must verify:
 
-- Assertion được ký bởi IdP/certificate được tin cậy và phù hợp metadata.
-- Audience/recipient/destination, validity window, điều kiện chống replay được thực thi.
-- NameID/subject linking ánh xạ đúng tài khoản nội bộ và tenant.
-- User disabled hoặc role revoked không được cấp quyền do assertion/group claim cũ ngoài policy.
+- Assertions are signed by the trusted IdP/certificate matching metadata.
+- Audience/recipient/destination, validity windows, and replay protections are enforced.
+- `NameID`/subject linking maps to the right internal account and tenant.
+- Disabled users or revoked roles do not gain access from stale assertion/group claims outside policy.
 
-Nên thử assertion giả với **chữ ký sai** và replay trong môi trường được phép. Một SP vô tình tắt kiểm signature sau DR là lỗi nghiêm trọng.
+Test forged assertions with **bad signatures** and replays in authorized environments. An SP accidentally disabling signature checks after DR is a critical defect.
 
-### 10.2 Session và cache
+### 10.2 Sessions and Caching
 
-Recovery test phải phân biệt:
+Recovery tests must distinguish:
 
-1. **Login mới:** cần tương tác IdP/SSO?
-2. **Session đang tồn tại:** ứng dụng có tiếp tục phục vụ theo TTL chính sách không?
-3. **Token refresh:** có cần authorization server đang lỗi không?
-4. **Authorization mỗi request:** cần gọi PDP/introspection/directory hay kiểm JWT cục bộ?
-5. **Revocation:** khi Leaver/Mover, mất bao lâu để session và quyền cũ bị chặn?
+1. **New logins:** require IdP/SSO interaction?
+2. **Existing sessions:** do apps keep serving within policy TTL?
+3. **Token refreshes:** require the broken authorization server?
+4. **Per-request authorization:** call PDP/introspection/directory or validate JWTs locally?
+5. **Revocation:** on Leaver/Mover, how long until old sessions and permissions are blocked?
 
-Nếu kiến trúc chủ động chọn **không restore session**, phải kiểm người dùng được yêu cầu đăng nhập lại một cách an toàn sau recovery. Nếu restore session snapshot, phải chứng minh phiên đã logout/revoked không tự sống lại.
+If the architecture intentionally chooses **not to restore sessions**, verify users are cleanly prompted to re-authenticate post-recovery. If restoring session snapshots, prove logged-out/revoked sessions do not resurrect.
 
-## 11. Kiểm thử directory, LDAP và Kerberos
+## 11. Testing Directory, LDAP, and Kerberos
 
-### 11.1 Tách read, bind, write và replication
+### 11.1 Separating Read, Bind, Write, and Replication
 
-Một directory trả kết quả search thành công vẫn có thể không cho ghi disable tài khoản. Vì thế, cần các probe riêng:
+A directory answering searches can still fail account-disable writes. Use dedicated probes:
 
-| Probe | Ví dụ kiểm tra | Ý nghĩa |
+| Probe | Example Check | Meaning |
 |---|---|---|
-| DNS/discovery | Domain controller/LDAP SRV được phân giải đúng | Client tìm được endpoint |
-| TLS connection | LDAPS/StartTLS và certificate hợp lệ | Không bỏ xác minh TLS khi failover |
-| Search/read | Query test identity theo stable ID | Lookup hoạt động và đúng scope |
-| Bind/auth | Xác thực test identity có cấu hình hợp lệ | Authentication path hoạt động |
-| Write/modify | Cập nhật thuộc tính test hoặc disable fixture | JML có thể thay đổi account state |
-| Replication | So sánh trạng thái giữa các replica | Phát hiện dữ liệu stale và convergence |
-| Kerberos/KDC (nếu dùng) | Xin ticket mới trong môi trường test | Không nhầm cached logon với KDC healthy |
-| Group membership | Đọc role sau Mover/Leaver | Tránh stale authorization |
+| DNS/discovery | Domain controller/LDAP SRV resolves properly | Clients locate endpoints |
+| TLS connection | LDAPS/StartTLS and valid certificates | No TLS verification bypass on failover |
+| Search/read | Query test identity by stable ID | Lookups work within scope |
+| Bind/auth | Authenticate validly configured test identity | Auth path works |
+| Write/modify | Update test attribute or disable fixture | JML can modify account state |
+| Replication | Compare state across replicas | Detects stale data and convergence |
+| Kerberos/KDC (if used) | Obtain fresh ticket in test environment | Avoids mistaking cached logon for healthy KDC |
+| Group membership | Read roles post-Mover/Leaver | Prevents stale authorization |
 
-### 11.2 Bài thử mất một DC
+### 11.2 Single-DC Loss Test
 
-Giả lập một domain controller không đáp ứng. Kiểm client discovery/load balancing chuyển sang DC còn khỏe, xác minh certificate và service bind account. Sau failover, không chỉ thử tìm user; hãy thử **cập nhật quyền hoặc disable test user** trên đường write được phép.
+Simulate an unresponsive domain controller. Verify client discovery/load balancing shifts to healthy DCs while preserving certificates and service bind accounts. Post-failover, do not merely search for users; test **modifying permissions or disabling a test user** on an authorized write path.
 
-### 11.3 Bài thử replication lag
+### 11.3 Replication Lag Test
 
-1. Ghi `U.DISABLED` vào nguồn ghi hợp lệ và nhận bằng chứng commit/version theo sản phẩm.
-2. Cố tình giữ một replica trong trạng thái chưa hội tụ.
-3. Chuyển đường đọc của IdP/policy sang replica stale trong môi trường thử.
-4. Gửi login và request action nhạy cảm; kiểm hành vi phù hợp chính sách freshness/fail-closed.
-5. Khôi phục replication và kiểm mọi replica hội tụ.
+1. Write `U.DISABLED` to an authoritative writer and record vendor-specific commit/version proof.
+2. Intentionally hold one replica unconverged.
+3. Point IdP/policy reads in the test environment to that stale replica.
+4. Send login and sensitive-action requests; verify freshness/fail-closed policy compliance.
+5. Restore replication and verify all replicas converge.
 
-Lưu ý: AD DS và LDAP directory khác nhau về topology, semantics và công cụ restore. Không mặc định một cách kiểm version hay single-writer áp dụng được cho mọi sản phẩm.
+Note: AD DS and LDAP directories differ in topology, semantics, and restore tooling. Do not assume one version check or single-writer pattern fits every product.
 
-## 12. Kiểm thử Joiner – Mover – Leaver
+## 12. Testing Joiner – Mover – Leaver
 
-### 12.1 Joiner: không tạo trùng sau timeout và replay
+### 12.1 Joiner: No Duplicates After Timeouts and Replay
 
-Fixture Joiner có `internalSubjectId` ổn định. Khi primary không khả dụng:
+A Joiner fixture holds a stable `internalSubjectId`. While primary is unavailable:
 
-1. Gửi event Joiner, ghi `eventId`, desired state và thời điểm hiệu lực.
-2. Quan sát trạng thái `PENDING` nếu chưa thể provision.
-3. Khôi phục hoặc failover rồi replay event **idempotent**.
-4. Tìm và kiểm account bằng external ID/subject mapping tại directory, IdP và SCIM target.
-5. Chứng minh mỗi hệ thống có đúng đối tượng dự kiến, role tối thiểu, không tạo duplicate account.
+1. Emit Joiner event, recording `eventId`, desired state, and effective time.
+2. Observe `PENDING` state while provisioning cannot run.
+3. Recover or fail over, then replay the event **idempotently**.
+4. Query and inspect accounts via external ID/subject mapping in directory, IdP, and SCIM targets.
+5. Prove each system holds exactly one intended object with minimal roles and zero duplicates.
 
-Nếu thao tác `POST Create` timeout nhưng target thực tế đã tạo user, connector cần **readback trước khi retry** theo khả năng API, không mù quáng tạo lại.
+If `POST Create` times out after the target actually created the user, the connector should **read back before retrying** where API supports it, rather than blindly re-creating.
 
-### 12.2 Mover: role cũ không sống lại
+### 12.2 Mover: Old Roles Must Not Resurface
 
-Giả sử test user chuyển từ Finance sang Support:
+Suppose a test user transfers from Finance to Support:
 
-- Trước lỗi: có `finance-approver`.
-- Trong lỗi: HR/IAM ghi `remove finance-approver`, `add support-agent`.
-- Sau restore: directory/IdP/PDP/SCIM target phải hội tụ theo trạng thái mới.
-- Negative test: user không thể approve giao dịch Finance sau deadline thu hồi.
-- Positive test: user có thể thực hiện quyền Support hợp lệ sau khi provisioning hoàn tất.
+- Pre-fault: holds `finance-approver`.
+- During fault: HR/IAM records `remove finance-approver`, `add support-agent`.
+- Post-restore: directory/IdP/PDP/SCIM targets must converge to the new state.
+- Negative test: user cannot approve Finance transactions past the revocation deadline.
+- Positive test: user can execute valid Support actions once provisioning finishes.
 
-Chú ý thứ tự cấp/thu hồi tùy policy. Với role đặc quyền, tổ chức có thể ưu tiên **remove trước add** để giảm cửa sổ quyền dư.
+Note grant/revoke ordering per policy. For privileged roles, organizations may prioritize **remove before add** to shrink excess-privilege windows.
 
-### 12.3 Leaver: xác minh tại mọi enforcement point
+### 12.3 Leaver: Verify at Every Enforcement Point
 
-Một test Leaver cần kiểm nhiều lớp:
+A Leaver test must inspect multiple layers:
 
-| Lớp | Điều phải quan sát | Điều không đủ để kết luận |
+| Layer | What to Observe | Insufficient Evidence |
 |---|---|---|
-| HR/IAM | Desired state = DISABLED/TERMINATED, event persisted | Event chỉ xuất hiện trong UI |
-| Directory | Disable/group removal được xác nhận | Một replica trả ACTIVE/disabled mà không kiểm replication |
-| IdP | Chặn login mới và issuance/refresh theo policy | Health endpoint trả 200 |
-| App session | Phiên bị kết thúc theo hợp đồng hoặc hết hạn đúng giới hạn | Account ở IdP đã disabled |
-| API token | Token sau revoke/deadline không còn dùng trái policy | Chỉ có JWT `exp` nhưng không kiểm quyền |
-| SaaS / SCIM | Target đọc lại cho trạng thái `active=false`/role removal | Queue báo đã gửi PATCH |
-| Break-glass | Operator Leaver không còn quyền lấy emergency credential | SSO chính bị disable |
-| Audit | Có bằng chứng theo correlation/event ID | Chỉ có câu “đã xử lý” trong ticket |
+| HR/IAM | Desired state = DISABLED/TERMINATED, event persisted | Event visible only in UI |
+| Directory | Disable/group removal confirmed | One replica shows disabled without checking replication |
+| IdP | New logins and issuance/refresh blocked per policy | Health endpoint returns 200 |
+| App session | Sessions terminated per contract or bounded expiry | Account disabled in IdP alone |
+| API token | Tokens past revoke/deadline unusable outside policy | Checking JWT `exp` without permission checks |
+| SaaS / SCIM | Target readback confirms `active=false`/role removal | Queue reports PATCH sent |
+| Break-glass | Leaver operator stripped of emergency credential access | Primary SSO disabled |
+| Auditing | Evidence linked by correlation/event ID | Ticket comment saying "done" |
 
-Không gắn trạng thái `COMPLETED` nếu một target quan trọng vẫn `PENDING`, đặc biệt khi deadline thu hồi đã vượt. Có thể báo kết quả `PARTIAL RECOVERY` với rủi ro và owner rõ ràng.
+Never mark `COMPLETED` while a critical target remains `PENDING`, especially past revocation deadlines. Report `PARTIAL RECOVERY` with explicit risk and owners.
 
-### 12.4 Sự kiện sai thứ tự
+### 12.4 Out-of-Order Events
 
-Test sự kiện:
+Test event sequence:
 
 ```text
 v71: U.ACTIVE
@@ -425,144 +425,144 @@ v72: U.ROLE_REMOVED(finance-approver)
 v73: U.DISABLED
 ```
 
-Sau khi nhận `v73`, giả lập một consumer nhận lại `v71` do retry. Nếu hệ thống áp dụng “message nhận sau cùng thắng”, có nguy cơ hồi sinh user. Recovery test cần kiểm có **version/fencing/tombstone hoặc cơ chế reconciler đáng tin cậy** ngăn bản cũ ghi đè state mới.
+After processing `v73`, simulate a consumer redelivering `v71` on retry. If the system uses "last message wins," the user risks resurrection. Recovery tests must verify **versioning/fencing/tombstones or reliable reconcilers** prevent stale events from overwriting newer state.
 
-## 13. Kiểm thử SCIM, connector backlog và authorization policy
+## 13. Testing SCIM, Connector Backlogs, and Authorization Policies
 
 ### 13.1 SCIM
 
-Khi SaaS target không khả dụng trong bài thử:
+When a SaaS target is unavailable during the test:
 
-1. IAM ghi desired state và event ID bền vững.
-2. Connector retry có backoff/jitter, không retry vô hạn gây overload.
-3. Dead-letter/failed state được cảnh báo và có owner.
-4. Sau target recovery, worker xử lý idempotent và kiểm **actual target account/group**.
-5. Update `active=false` hoặc group removal không bị bỏ qua chỉ vì một bước tạo user trước đó lỗi.
-6. Audit lưu confirmation, retry history và độ trễ propagation.
+1. IAM durably persists desired state and event ID.
+2. Connector retries with backoff/jitter without infinite loops causing overload.
+3. Dead-letter/failed states trigger alerts with assigned owners.
+4. Once the target recovers, workers process idempotently and check **actual target accounts/groups**.
+5. `active=false` updates or group removals are never skipped just because an earlier user-create step failed.
+6. Audits record confirmations, retry histories, and propagation latency.
 
-SCIM có thể không điều khiển trực tiếp mọi session trong SaaS; kiểm thử phải đánh giá khả năng logout/revocation riêng theo hệ thống đích.
+SCIM may not directly control every in-app SaaS session; tests must evaluate target-specific logout/revocation capabilities.
 
-### 13.2 RBAC/ABAC và stale policy
+### 13.2 RBAC/ABAC and Stale Policies
 
-Sau failover, policy engine có thể khôi phục một policy cũ, trong khi attribute/role mới chưa được nhân bản. Test cần:
+After failover, a policy engine might restore an older policy while newer attributes/roles have not replicated. Tests must cover:
 
-- Positive: nhóm đúng được cấp đúng action trên tài nguyên hợp lệ.
-- Negative: group role bị thu hồi, khác tenant, khác resource/action hoặc sai device posture bị từ chối.
-- Version: kiểm đúng policy version và attribute freshness.
-- Cache: invalidation đã tới các PEP và không còn stale `allow` ngoài giới hạn.
-- High risk: nếu không có nguồn đủ mới, action nhạy cảm **fail closed** theo runbook.
+- Positive: valid groups receive proper actions on authorized resources.
+- Negative: revoked roles, wrong tenants, wrong resources/actions, or bad device posture are denied.
+- Versioning: verify exact policy versions and attribute freshness.
+- Caching: invalidations reached PEPs with no stale `allow` beyond limits.
+- High risk: lacking sufficiently fresh sources, sensitive actions **fail closed** per runbook.
 
-Nếu có cache quyết định `allow`, cache key phải chứa đủ tenant, subject, resource, action, policy version và context cần thiết. Một quyết định cho `read:profile` không thể tự được dùng cho `manage:users`.
+If `allow` decisions are cached, cache keys must include tenant, subject, resource, action, policy version, and required context. A cached decision for `read:profile` must never apply to `manage:users`.
 
-## 14. Kiểm thử tài khoản dịch vụ, khóa và break-glass
+## 14. Testing Service Accounts, Keys, and Break-Glass
 
-### 14.1 Workload identity và client credentials
+### 14.1 Workload Identities and Client Credentials
 
-Thử tối thiểu:
+Test at minimum:
 
-- Service còn access token hợp lệ có thể tiếp tục trong TTL theo policy khi issuer lỗi.
-- Token endpoint DR có thể cấp **token mới** với đúng issuer/audience/scope.
-- Khóa ký hoặc client certificate đã xoay được phân phối tới resource server.
-- Credential đã revoke hoặc không đủ scope bị từ chối.
-- Không có secret tạm/shared admin key bị giữ lại sau bài thử.
+- Services holding valid access tokens continue within policy TTL when the issuer fails.
+- The DR token endpoint issues **new tokens** with accurate issuer/audience/scopes.
+- Rotated signing keys or client certificates propagate to resource servers.
+- Revoked or under-scoped credentials are denied.
+- Zero temporary secrets or shared admin keys remain post-test.
 
-Một lỗi thường chỉ xuất hiện **sau khi token cũ hết hạn**. Nếu diễn tập dừng sau 2 phút trong khi access token sống 15 phút, có thể bỏ lỡ outage của đường phát hành token mới.
+A frequent blind spot appears **only after old tokens expire**. Stopping a drill after 2 minutes when access tokens live 15 minutes can miss a broken token-issuance path.
 
-### 14.2 KMS/HSM và signing keys
+### 14.2 KMS/HSM and Signing Keys
 
-Với IdP dùng KMS/HSM, test rằng đường recovery có thể sử dụng khóa theo phương thức sản phẩm hỗ trợ; nếu khóa không export được, phải có quy trình re-key/rotation được phê duyệt. Không cố sao chép private key ra tệp không được bảo vệ.
+For IdPs backed by KMS/HSM, test that recovery uses keys via vendor-supported paths; if non-exportable, follow an approved re-key/rotation procedure. Never copy private keys into unprotected files.
 
-Negative cases bắt buộc: token ký bằng key không được phép, `kid` lạ hoặc issuer không tin cậy không được xác thực thành công sau failover.
+Mandatory negative cases: tokens signed by unauthorized keys, unknown `kid`, or untrusted issuers must never verify after failover.
 
-### 14.3 Break-glass end-to-end
+### 14.3 End-to-End Break-Glass
 
-Một bài thử break-glass có giá trị khi:
+A break-glass test has value when:
 
-1. Đường SSO/PAM chính được giả lập không khả dụng.
-2. Người được chỉ định có thể xác minh danh tính và mở emergency console qua đường độc lập.
-3. Việc kích hoạt gắn incident/test ID, owner, approver, scope và time box.
-4. Operator thực hiện một thao tác khôi phục **vô hại, được phép**.
-5. Có session log/audit hoặc phương án lưu bằng chứng độc lập.
-6. Sau diễn tập, toàn bộ session, credential tạm và quyền khẩn cấp được thu hồi/đánh giá.
-7. Negative test chứng minh người không còn được chỉ định hoặc operator Leaver không truy cập được.
+1. Primary SSO/PAM is simulated unavailable.
+2. Designated personnel verify identity and open the emergency console via an independent path.
+3. Activation links incident/test ID, owner, approver, scope, and time box.
+4. Operator runs a **harmless, authorized** recovery action.
+5. Session logs/audits or independent evidence collection capture activity.
+6. Post-drill, all sessions, temp credentials, and emergency rights are revoked/reviewed.
+7. Negative tests confirm undesignated staff or Leaver operators cannot enter.
 
-Một tài khoản emergency vẫn cần cùng IdP lỗi **không đạt bài thử** dù mật khẩu và recovery code còn được lưu trong vault.
+An emergency account still needing the broken IdP **fails the test**, even if passwords and recovery codes sit safely in a vault.
 
-## 15. Kiểm thử backup/restore và tính nhất quán đa hệ thống
+## 15. Testing Backup/Restore and Multi-System Consistency
 
-### 15.1 Các mức kiểm thử
+### 15.1 Test Tiers
 
-| Mức | Nội dung | Bằng chứng |
+| Tier | Content | Evidence |
 |---|---|---|
-| Kiểm backup | Backup set còn truy cập, checksum và manifest đúng | Digest, timestamp, retention, access test |
-| Restore component | Khôi phục database, IdP hoặc directory vào môi trường cô lập | Restore logs, schema/version, service health |
-| Restore cryptographic dependencies | Khôi phục/re-key theo KMS/HSM, certificate/trust | Key validation, JWKS/SAML test |
-| JML replay | Áp lại các quyết định sau snapshot | Event IDs, versions, target readback |
-| Integration | Login, token, policy, SCIM, service account, audit | Synthetic transactions |
-| Security | Không khôi phục quyền, session hoặc key đã revoke | Negative test outcomes |
-| Failback | Trở lại primary không ghi đè trạng thái DR mới | Version/consistency proof, rollback test |
+| Backup check | Backup set accessible, checksums and manifest valid | Digests, timestamps, retention, access tests |
+| Component restore | Restore database, IdP, or directory into isolated environment | Restore logs, schemas/versions, service health |
+| Cryptographic restore | Recover/re-key per KMS/HSM, certificates/trusts | Key validation, JWKS/SAML tests |
+| JML replay | Reapply post-snapshot decisions | Event IDs, versions, target readbacks |
+| Integration | Logins, tokens, policies, SCIM, service accounts, audits | Synthetic transactions |
+| Security | Revoked rights, sessions, or keys never restored | Negative test outcomes |
+| Failback | Return to primary without overwriting newer DR state | Version/consistency proof, rollback tests |
 
-### 15.2 Bài thử restore snapshot trước Leaver
+### 15.2 Pre-Leaver Snapshot Restore Test
 
 ```mermaid
 sequenceDiagram
     participant HR as HR / JML journal
     participant BK as Backup T0
     participant IAM as IAM recovery
-    participant IDP as IdP / Directory restored
+    participant IDP as Restored IdP / Directory
     participant APP as API / SaaS target
     BK->>IDP: Restore snapshot T0: U ACTIVE
     HR->>IAM: Event v42: U DISABLED (T1 > T0)
-    IAM->>IAM: Xác thực desired version v42
+    IAM->>IAM: Validate desired version v42
     IAM->>IDP: Reconcile disable v42
     IDP-->>IAM: Readback U DISABLED
     IAM->>APP: Revoke / reconcile target
     APP-->>IAM: Readback / enforcement confirmation
     IAM->>APP: Negative login/access probe
-    APP-->>IAM: Denied theo policy
-    Note over IAM,APP: Chỉ thông qua cổng security khi có bằng chứng
+    APP-->>IAM: Denied per policy
+    Note over IAM,APP: Pass security gate only with evidence
 ```
 
-**Quan trọng:** không mở traffic nhạy cảm từ bản restore T0 trước khi áp dụng lại revocation mới hơn. Nếu nguồn HR/IAM journal không truy cập được, cần chiến lược hạn chế chức năng hoặc xác minh theo đường khác; không suy đoán mọi account trong snapshot vẫn được phép.
+**Critical:** never open sensitive traffic from restored snapshot T0 before reapplying newer revocations. If HR/IAM journals are unreachable, use a restricted-functionality strategy or alternate verification; never assume every account in the snapshot remains valid.
 
-### 15.3 Kiểm restore an toàn khi nghi compromise
+### 15.3 Safe Restore Testing Under Suspected Compromise
 
-Recovery point gần nhất có thể đã chứa tài khoản admin giả, role quá rộng hoặc signing key bị lộ. Test cần chứng minh có thể:
+The newest recovery point may already contain rogue admin accounts, overly broad roles, or exposed signing keys. Tests must prove the team can:
 
-- Xác định thời điểm dữ liệu bắt đầu không tin cậy qua audit/incident evidence.
-- Chọn recovery point sạch, cách ly môi trường phục hồi và kiểm tính toàn vẹn.
-- Kiểm nguồn danh tính, group, policy, enrollment MFA và admin accounts.
-- Revoke/rotate credentials hoặc key nghi compromise.
-- Đối soát các sự kiện JML hợp lệ phát sinh sau recovery point sạch.
+- Identify when data lost trust from audit/incident evidence.
+- Select a clean recovery point, isolate the recovery environment, and check integrity.
+- Audit identity sources, groups, policies, MFA enrollments, and admin accounts.
+- Revoke/rotate suspect credentials or keys.
+- Reconcile valid JML events occurring after the clean recovery point.
 
-Việc restore thành công và API trả 200 là **không đủ** nếu vẫn giữ một backdoor hoặc quyền admin trái phép.
+Successful restore and API 200 responses are **insufficient** if a backdoor or unauthorized admin privilege survives.
 
-## 16. Bộ kịch bản fault injection có kiểm soát
+## 16. Controlled Fault-Injection Scenario Suite
 
-Các kịch bản dưới đây nên chạy trong môi trường được phép, có owner, stop conditions và rollback. “Inject” là mô phỏng lỗi trên một **test scope**, không phải chỉ dẫn tự ý phá hạ tầng production.
+Run these scenarios in authorized environments with owners, stop conditions, and rollbacks. "Inject" refers to simulating faults within a **test scope**, never recklessly disrupting production infrastructure.
 
-| Kịch bản | Giả thuyết cần kiểm chứng | Điều kiện FAIL điển hình |
+| Scenario | Hypothesis to Verify | Typical FAIL Condition |
 |---|---|---|
-| Tắt một node IdP test | Load balancer chuyển sang node khỏe | Login mới lỗi kéo dài, client pin node cũ |
-| Cô lập region IdP test | DR cutover đủ nhanh, issuer/trust đúng | Chuyển DNS xong nhưng OIDC/SAML không xác minh |
-| Chặn LDAP read | IdP/app phân loại đúng unavailable | Timeout bị ghi thành NOT_FOUND và cache âm dài |
-| Chặn directory write | Leaver event không bị mất | Health search xanh nhưng không phát hiện disable thất bại |
-| Giữ replication lag | Policy chặn dùng stale role quá giới hạn | Leaver/privileged user được allow |
-| Làm JWKS endpoint unavailable | Cache public keys hợp lệ hoạt động theo TTL | Bỏ signature verification để duy trì traffic |
-| Xoay signing key test | Verifier refresh key/trust đúng | Accept unknown `kid` hoặc không phục hồi được |
-| Chặn SCIM target | Backlog bền vững, idempotent, target readback | Queue ACK bị gắn completed |
-| Restart cache PDP | Hạn chế stampede và stale `allow` | Directory bị quá tải; role revoked sống lại |
-| Phục hồi session snapshot | Không hồi sinh session đã revoke | Leaver vẫn dùng được session ngoài deadline |
-| Mất KMS/secret store | Đường recovery keys hoạt động như thiết kế | Có backup nhưng không giải mã được |
-| Mất PAM/SSO admin | Break-glass độc lập, audit được | Cần login vào hệ thống đang hỏng để cứu nó |
-| Failback về primary cũ | Fencing và reconciliation tránh split brain | Account ACTIVE cũ ghi đè DISABLED mới |
-| Audit sink down | Có lưu bền vững/replay hoặc khai báo gap | Không ghi lại hoạt động khẩn cấp |
+| Stop one test IdP node | Load balancer shifts to healthy nodes | Prolonged login errors, clients pinned to dead node |
+| Isolate test IdP region | DR cutover fast enough, accurate issuer/trust | DNS switched yet OIDC/SAML verification fails |
+| Block LDAP reads | IdP/app classifies unavailable properly | Timeouts saved as NOT_FOUND in long negative cache |
+| Block directory writes | Leaver events are not lost | Search health stays green while disable silently fails |
+| Induce replication lag | Policies block stale roles past bounds | Leavers/privileged users allowed |
+| Make JWKS endpoint unavailable | Valid cached public keys work within TTL | Signature verification disabled to preserve traffic |
+| Rotate test signing keys | Verifiers refresh keys/trust properly | Unknown `kid` accepted or recovery stalls |
+| Block SCIM target | Durable backlog, idempotent, target readback | Queue ACK marked completed |
+| Restart PDP cache | Limit stampede and stale `allow` | Directory overloaded; revoked roles resurrect |
+| Restore session snapshot | Revoked sessions stay dead | Leaver reuses session past deadline |
+| Lose KMS/secret store | Recovery-key path works as designed | Backups exist but cannot be decrypted |
+| Lose PAM/SSO admin | Break-glass independent and audited | Must log into broken system to repair it |
+| Fail back to old primary | Fencing and reconciliation prevent split-brain | Stale ACTIVE overwrites newer DISABLED |
+| Audit sink down | Durable storage/replay or declared gap | Emergency actions go unrecorded |
 
-Mỗi kịch bản cần **giá trị baseline, bước tái hiện, expected results, evidence và cleanup**. Tập hợp nhiều lỗi sẽ được nâng dần độ khó khi các bài thử đơn lẻ đã ổn định.
+Every scenario requires **baseline values, reproduction steps, expected results, evidence, and cleanup**. Combine multiple faults gradually only after single-fault tests stabilize.
 
-## 17. Mẫu kế hoạch kiểm thử dưới dạng YAML
+## 17. Sample Test Plan in YAML
 
-Tệp sau là **ví dụ tài liệu thiết kế**, không phải cấu hình của một sản phẩm test runner cụ thể; không chứa mật khẩu hoặc token:
+The following is a **design documentation example**, not configuration for a specific test runner; it contains no passwords or tokens:
 
 ```yaml
 recoveryTest:
@@ -604,27 +604,27 @@ recoveryTest:
     signedReview: false
 ```
 
-Trong thực tế, các field như `backupVerified` phải trỏ đến bằng chứng chứ không dựa trên một boolean do người chạy tự nhập. Giá trị `loginRtoMinutes: 20` chỉ minh họa; mỗi đội cần RTO được phê duyệt riêng.
+In practice, fields like `backupVerified` should link to actual evidence rather than relying on a self-typed boolean. `loginRtoMinutes: 20` is illustrative only; each team needs an individually approved RTO.
 
-## 18. Tự động hóa kiểm thử bằng API và Java
+## 18. Automating Tests via APIs and Java
 
-Trong một nền tảng Java, có thể tách **recovery orchestration** khỏi **assertions về tính đúng đắn**. Test automation dùng tài khoản/tenant thử nghiệm, thực hiện request hợp lệ và không hợp lệ theo lịch hoặc sau khi hoàn tất failover.
+In a Java platform, separate **recovery orchestration** from **correctness assertions**. Test automation uses test accounts/tenants to execute valid and invalid requests on a schedule or after failover completes.
 
-### 18.1 Bộ assertion tối thiểu
+### 18.1 Minimum Assertion Set
 
-Đừng chỉ kiểm `status == 200`. Hãy kiểm:
+Do not check `status == 200` alone. Assert:
 
-- Subject nội bộ và tenant sau login chính xác.
-- Token issuer, audience, signature, expiration và scope được xác minh.
-- API `read` hợp lệ thành công.
-- API action vừa bị revoke trả quyết định từ chối.
-- Leaver không tạo session mới.
-- SCIM target phản ánh trạng thái cuối chính xác.
-- Correlation ID xuất hiện trong audit.
+- Internal subject and tenant match post-login.
+- Token issuer, audience, signature, expiration, and scopes verify.
+- Valid `read` API calls succeed.
+- Recently revoked API actions return deny decisions.
+- Leavers cannot establish new sessions.
+- SCIM targets reflect the exact final state.
+- Correlation IDs appear in audits.
 
-### 18.2 Ví dụ JUnit 5 ở mức hợp đồng
+### 18.2 Contract-Level JUnit 5 Example
 
-Đoạn mã dưới đây minh họa **structure** của test. `RecoveryProbe` là interface tự định nghĩa; triển khai thật cần client test được phê duyệt và không gửi credential ra log. Không chạy fault injection bên trong unit test:
+The snippet below illustrates test **structure**. `RecoveryProbe` is a custom interface; real implementations need authorized test clients and must never log credentials. Do not run fault injection inside unit tests:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -674,190 +674,190 @@ final class IamRecoveryContractTest {
 }
 ```
 
-`TestRecoveryEnvironment` là placeholder, không phải thư viện có sẵn. Trong triển khai thực tế, tách config test khỏi production, chạy probes theo deadline và kiểm `revocationIsConfirmedAtTargets()` bằng **readback từng target**, không chỉ kiểm event queue rỗng.
+`TestRecoveryEnvironment` is a placeholder, not an existing library. In real deployments, separate test config from production, run probes against deadlines, and implement `revocationIsConfirmedAtTargets()` via **per-target readback**, not merely checking an empty queue.
 
-### 18.3 Tránh các test không ổn định
+### 18.3 Avoiding Flaky Tests
 
-Hệ thống IAM có eventual consistency. Thay vì `sleep(10000)` rồi hy vọng account đã đồng bộ, test có thể **poll có giới hạn thời gian**, điều kiện dừng và correlation ID. Kết quả phải phân biệt:
+IAM systems exhibit eventual consistency. Instead of `sleep(10000)` hoping accounts synced, tests should **poll with bounded timeouts**, stop conditions, and correlation IDs. Outcomes must distinguish:
 
-- `PASS`: trạng thái đạt trước deadline.
-- `FAIL`: trạng thái sai hoặc quá deadline.
-- `BLOCKED`: không thể chạy vì thiếu quyền hoặc dependency của bài thử không sẵn.
-- `INCONCLUSIVE`: thiếu bằng chứng để xác nhận, không được tự nâng thành PASS.
+- `PASS`: desired state reached before deadline.
+- `FAIL`: wrong state or deadline exceeded.
+- `BLOCKED`: unable to run due to missing permissions or test-dependency outage.
+- `INCONCLUSIVE`: insufficient evidence to confirm; never auto-promote to PASS.
 
-Poll có backoff, hạn chế tải; tránh query directory/SCIM quá dày sau recovery.
+Poll with backoff and concurrency limits to avoid hammering directories/SCIM immediately after recovery.
 
-## 19. Thu thập bằng chứng và báo cáo sau bài thử
+## 19. Collecting Evidence and Reporting Post-Test
 
-### 19.1 Tối thiểu cần có
+### 19.1 Minimum Contents
 
-1. Kế hoạch và phạm vi đã duyệt: môi trường, thời gian, người chạy, giả thuyết.
-2. Baseline và expected state của fixtures, policy/version và recovery point.
-3. Thời điểm injection, detection, activation, cutover, security validation, failback và closure.
-4. Kết quả positive/negative assertions, bao gồm trường hợp phải từ chối.
-5. Directory/IdP/SCIM target readbacks và JML event IDs/versions.
-6. RTO/RPO actual, replication lag, backlog, residual access và khoảng chưa quan sát được.
-7. Audit/correlation IDs, log gap nếu có, chứng cứ break-glass cleanup.
-8. Những điểm FAIL/BLOCKED/INCONCLUSIVE, owner và deadline sửa.
-9. Kết quả chạy lại sau remediation và quyết định đóng rủi ro.
+1. Approved plan and scope: environment, window, runners, hypotheses.
+2. Baselines and expected states for fixtures, policy/versions, and recovery points.
+3. Timestamps for injection, detection, activation, cutover, security validation, failback, and closure.
+4. Positive/negative assertion outcomes, including cases required to deny.
+5. Directory/IdP/SCIM target readbacks and JML event IDs/versions.
+6. Actual RTO/RPO, replication lag, backlogs, residual access, and unobserved intervals.
+7. Audit/correlation IDs, any log gaps, and break-glass cleanup proof.
+8. FAIL/BLOCKED/INCONCLUSIVE items, owners, and remediation deadlines.
+9. Post-remediation re-run results and risk closure sign-off.
 
-Không đưa password, refresh token, recovery code, private key hay bản ghi nhân sự không cần thiết vào report. Chỉ giữ reference/ID và dữ liệu đã giảm thiểu phù hợp chính sách.
+Never include passwords, refresh tokens, recovery codes, private keys, or unnecessary HR records in reports. Keep only references/IDs and policy-minimized data.
 
-### 19.2 Mẫu tóm tắt kết quả
+### 19.2 Sample Result Summary
 
-| Hạng mục | Kết quả minh họa | Đánh giá |
+| Item | Illustrative Result | Assessment |
 |---|---|---|
-| Login DR | Thành công sau 17 phút, mục tiêu 20 phút | PASS |
-| Directory write | Phục hồi sau 23 phút, mục tiêu 20 phút | FAIL |
-| Leaver | Một SaaS target còn ACTIVE sau deadline | FAIL nghiêm trọng |
-| Mover role removal | API từ chối role đã revoke | PASS |
-| Token validation | Unknown `kid` bị từ chối; issuer đúng hoạt động | PASS |
-| SCIM Joiner | Không có duplicate account | PASS |
-| Audit | Thiếu 4 phút log, có gap xác định nhưng chưa replay | INCONCLUSIVE/PENDING |
-| Break-glass cleanup | Session đóng, credential được đánh giá/rotate | PASS |
+| DR Login | Succeeded in 17 min, target 20 min | PASS |
+| Directory write | Recovered in 23 min, target 20 min | FAIL |
+| Leaver | One SaaS target stayed ACTIVE past deadline | Critical FAIL |
+| Mover role removal | API denied revoked role | PASS |
+| Token validation | Unknown `kid` rejected; valid issuer works | PASS |
+| SCIM Joiner | Zero duplicate accounts | PASS |
+| Auditing | Missing 4 min of logs; gap identified, replay pending | INCONCLUSIVE/PENDING |
+| Break-glass cleanup | Sessions closed, credentials reviewed/rotated | PASS |
 
-Tất cả giá trị trong bảng chỉ minh họa cách báo cáo. Một bài test với lỗi Leaver quá hạn **không thể được tuyên bố toàn bộ PASS** vì đa số bước khác đã thành công.
+All table values illustrate reporting structure only. A test with an overdue Leaver failure **cannot be declared an overall PASS** simply because most other steps passed.
 
-### 19.3 Biến phát hiện thành thay đổi thực tế
+### 19.3 Turning Findings into Real Changes
 
-Khi fail một criterion:
+When a criterion fails:
 
-1. Tạo issue với mô tả tái hiện và tác động rõ ràng.
-2. Gắn owner đúng nhóm: IAM, directory, IdP, SRE, Security, SaaS integration.
-3. Xác định biện pháp giảm thiểu tạm thời nếu chưa sửa được.
-4. Sửa kiến trúc/runbook/alert hoặc policy.
-5. Chạy lại **đúng negative case đã fail** và kiểm không gây hồi quy.
-6. Lưu evidence mới, cập nhật risk acceptance và ngày diễn tập tiếp theo.
+1. File an issue with clear reproduction steps and impact.
+2. Assign owner to the right team: IAM, directory, IdP, SRE, Security, or SaaS integration.
+3. Define interim mitigations if an immediate fix is not possible.
+4. Fix architecture, runbooks, alerts, or policies.
+5. Re-run **the exact failing negative case** and verify zero regressions.
+6. Archive new evidence, update risk acceptances, and schedule the next drill.
 
-## 20. Cadence và chương trình kiểm thử phục hồi
+## 20. Cadence and Recovery Testing Program
 
-Không cần mỗi lần thử đều mất cả region. Chương trình trưởng thành thường dùng nhiều tầng:
+Not every test requires dropping an entire region. Mature programs layer multiple cadences:
 
-| Nhịp kiểm thử | Nội dung | Lợi ích |
+| Test Cadence | Content | Benefit |
 |---|---|---|
-| Liên tục / theo deployment | Synthetic login, token verification, revoked-role tests, SCIM canary | Phát hiện regression sớm |
-| Theo chu kỳ ngắn | Component failover và write/read/replication probes | Kiểm reliability của từng thành phần |
-| Theo lịch game day | Full DR cutover trong lab/pre-prod, JML reconciliation | Đánh giá phối hợp end-to-end |
-| Theo thay đổi quan trọng | Signing key rotation, IdP upgrade, directory topology, MFA provider migration | Kiểm dependency mới |
-| Sau sự cố nghiêm trọng | Reproduce root cause và chạy regression drills | Chứng minh hành động khắc phục |
-| Theo yêu cầu quản trị rủi ro | DR với backup sạch, break-glass, failback, audit continuity | Kiểm tình huống ít gặp nhưng tác động lớn |
+| Continuous / per deployment | Synthetic logins, token validation, revoked-role checks, SCIM canaries | Catch regressions early |
+| Short periodic intervals | Component failover and write/read/replication probes | Verify per-component reliability |
+| Scheduled game days | Full DR cutover in lab/pre-prod, JML reconciliation | Evaluate end-to-end coordination |
+| Major changes | Signing key rotations, IdP upgrades, directory topology changes, MFA migrations | Validate new dependencies |
+| Post-major incident | Reproduce root cause and run regression drills | Prove corrective actions work |
+| Risk-governance driven | Clean-backup DR, break-glass, failback, audit continuity | Test rare, high-impact scenarios |
 
-Tần suất thực tế dựa trên mức quan trọng, change rate, khả năng mô phỏng an toàn và yêu cầu tuân thủ. Một lịch “hằng quý” không có bằng chứng kỹ thuật không thay thế được các assertions.
+Actual cadence follows criticality, change velocity, safe simulation feasibility, and compliance needs. A "quarterly" calendar entry lacking technical assertions does not replace automated/verified checks.
 
-### Cấp độ trưởng thành
+### Maturity Levels
 
-- **Cơ bản:** có backup, kiểm checksum và restore một thành phần theo hướng dẫn.
-- **Trung gian:** có runbook, synthetic flows, test JML/negative access và báo RTO/RPO.
-- **Nâng cao:** diễn tập failover/failback đa vùng, bảo vệ split brain, kiểm key recovery, audit và đo residual access.
-- **Liên tục:** recovery assertions tích hợp vào thay đổi quan trọng, theo dõi SLO/consistency tự động và security regression.
+- **Basic:** backups exist, checksums checked, single-component restore follows docs.
+- **Intermediate:** runbooks, synthetic flows, JML/negative access tests, and RTO/RPO reporting exist.
+- **Advanced:** multi-region failover/failback drills, split-brain defenses, key recovery, auditing, and residual access measurement.
+- **Continuous:** recovery assertions integrated into major changes, automated SLO/consistency tracking, and security regression gates.
 
-## 21. Các anti-pattern cần tránh
+## 21. Anti-Patterns to Avoid
 
-**“Đăng nhập được là PASS.”** Login thành công không bảo đảm Leaver bị khóa hoặc policy cũ không được áp dụng. Phải có negative tests.
+**"If login works, it's a PASS."** Successful login does not prove Leavers are locked out or old policies were purged. Negative tests are mandatory.
 
-**“Backup job báo SUCCESS nên không cần restore thử.”** Checksum và job status không chứng minh database, signing key, federation và JML replay chạy được.
+**"Backup job reports SUCCESS, so no restore test needed."** Checksums and job statuses do not prove databases, signing keys, federation, and JML replay work together.
 
-**“Chỉ tắt một node là đã thử DR.”** Mất cả region/tenant, DNS và KMS có failure modes khác nhau. Cần coverage theo dependency.
+**"Shutting down one node tests DR."** Whole-region/tenant loss, DNS, and KMS carry distinct failure modes. Cover every dependency.
 
-**“Chỉ test lúc phiên hiện hữu còn sống.”** Có thể bỏ lỡ token endpoint outage khi access token sắp hết hạn. Test cả login và issuance mới.
+**"Test only while existing sessions remain alive."** Misses token endpoint outages when access tokens expire. Test both login and fresh issuance.
 
-**“Đổi vùng rồi mở toàn bộ traffic ngay.”** Dữ liệu Leaver/role ở vùng phụ có thể stale. Security correctness là cổng mở traffic.
+**"Switch regions and immediately open full traffic."** Leaver/role data in the secondary region may be stale. Security correctness gates traffic release.
 
-**“Khôi phục bản snapshot cũ và coi quyền trong đó là đúng.”** Phải đối soát với JML journal/nguồn có thẩm quyền và target.
+**"Restore an old snapshot and trust its permissions."** Reconcile against JML journals/authoritative sources and targets.
 
-**“Gửi SCIM PATCH thành công là đã offboard.”** Kết quả nhận request không nhất thiết chứng minh session/account/role trên SaaS đã được chặn. Cần readback và enforcement probes.
+**"SCIM PATCH succeeded means offboarding is done."** Request acceptance does not guarantee SaaS sessions/accounts/roles were blocked. Run readbacks and enforcement probes.
 
-**“Các event replay theo thứ tự đến.”** Out-of-order/retry có thể hồi sinh trạng thái ACTIVE cũ. Dùng version/idempotency theo thiết kế.
+**"Replay events in arrival order."** Out-of-order/retries can resurrect stale ACTIVE state. Enforce designed versioning/idempotency.
 
-**“Khi IdP down, cho phép token sai để tăng uptime.”** Đây là lỗ hổng xác thực, không phải recovery.
+**"When the IdP is down, accept invalid tokens to boost uptime."** That is an authentication vulnerability, not recovery.
 
-**“Break-glass không cần audit vì đang cứu dịch vụ.”** Đường khẩn cấp phải có owner, scope, time box và evidence.
+**"Break-glass needs no audit while rescuing services."** Emergency paths require owners, scopes, time boxes, and evidence.
 
-**“Dùng nhân viên thật để thử Leaver cho sát thực tế.”** Gây rủi ro mất truy cập và dữ liệu cá nhân. Dùng fixtures được phê duyệt.
+**"Use real employees for Leaver tests for realism."** Risks accidental lockouts and personal data exposure. Use approved fixtures.
 
-**“Một lần thử thành công là đủ mãi mãi.”** Thay đổi key, IdP, directory, policy, tenant hoặc ứng dụng có thể phá lại đường recovery. Cần kiểm thử khi thay đổi và theo lịch.
+**"One successful test lasts forever."** Changes to keys, IdPs, directories, policies, tenants, or apps can break recovery paths. Re-test on changes and schedules.
 
-## 22. Checklist thực hiện Recovery test
+## 22. Recovery Test Execution Checklist
 
-### Trước khi chạy
+### Before Running
 
-- [ ] Đã xác định chức năng và failure domains thật của IAM?
-- [ ] Có owner, approval, phạm vi, điều kiện dừng và rollback được phê duyệt?
-- [ ] Có test identities cho ACTIVE, Joiner, Mover, Leaver, privileged và workload?
-- [ ] Đã ghi expected state, source version, event IDs và baseline quyền?
-- [ ] Đã xác minh backup/recovery point, KMS/keys và break-glass có đường truy cập?
-- [ ] Đã đặt RTO/RPO và deadline thu hồi cụ thể theo luồng?
-- [ ] Có synthetic positive + security negative tests và audit correlation IDs?
+- [ ] Real IAM functions and failure domains identified?
+- [ ] Approved owners, authorization, scope, stop conditions, and rollbacks documented?
+- [ ] Test identities prepared for ACTIVE, Joiner, Mover, Leaver, privileged, and workloads?
+- [ ] Expected states, source versions, event IDs, and permission baselines captured?
+- [ ] Backup/recovery points, KMS/keys, and break-glass accessibility verified?
+- [ ] Specific per-flow RTO/RPO and revocation deadlines defined?
+- [ ] Synthetic positive + security negative tests and audit correlation IDs ready?
 
-### Trong khi chạy
+### During Execution
 
-- [ ] Ghi đúng các mốc inject/detect/declare/cutover/functional/security/failback?
-- [ ] Theo dõi directory read/write/replication tách biệt?
-- [ ] Không bỏ chữ ký, MFA, issuer/audience và tenant isolation khi degraded?
-- [ ] Có bảo toàn Leaver events, privileged role removal và target confirmations?
-- [ ] Có giới hạn retry/stampede và đóng cơ chế inject khi xuất hiện rủi ro?
-- [ ] Mọi exception/timebox/break-glass được ghi rõ?
+- [ ] Accurate timestamps recorded for inject/detect/declare/cutover/functional/security/failback?
+- [ ] Directory read/write/replication tracked separately?
+- [ ] Signatures, MFA, issuer/audience, and tenant isolation preserved under degradation?
+- [ ] Leaver events, privileged role removals, and target confirmations preserved?
+- [ ] Retries/stampedes bounded and fault injection aborted if unexpected risk arises?
+- [ ] Every exception/timebox/break-glass action explicitly logged?
 
-### Sau khi chạy
+### After Running
 
-- [ ] Trạng thái JML đã hội tụ trên IdP/directory/PDP/SCIM targets?
-- [ ] User Leaver, role đã revoke, token giả và account khác tenant đều bị từ chối?
-- [ ] Không có duplicate Joiner, orphan account hoặc quyền admin tạm tồn dư?
-- [ ] Failback có fencing và không ghi đè bằng state cũ?
-- [ ] Các temporary sessions/credentials được đóng hoặc thu hồi?
-- [ ] RTO/RPO actual, residual access, audit gap và kết quả PASS/FAIL có bằng chứng?
-- [ ] Các lỗi đã có owner, remediation, deadline và lịch retest?
+- [ ] JML state converged across IdP/directory/PDP/SCIM targets?
+- [ ] Leaver users, revoked roles, forged tokens, and cross-tenant requests denied?
+- [ ] Zero duplicate Joiners, orphan accounts, or leftover temp admin rights?
+- [ ] Failback fenced and prevented from overwriting with stale state?
+- [ ] Temporary sessions/credentials closed or revoked?
+- [ ] Actual RTO/RPO, residual access, audit gaps, and PASS/FAIL backed by evidence?
+- [ ] Failures assigned owners, remediations, deadlines, and retest dates?
 
-## 23. Bài tập tình huống
+## 23. Case Studies
 
-### Tình huống A — DR login thành công nhưng Leaver vẫn active
+### Case A — DR Login Works, Yet Leaver Remains Active
 
-Region A outage lúc 09:00. Region B được mở traffic lúc 09:12 và mọi synthetic login ACTIVE đều thành công. Tuy nhiên, B chưa nhận sự kiện Leaver từ 08:58; tài khoản đã nghỉ việc tiếp tục tạo session tại B đến 09:20.
+Region A goes down at 09:00. Region B opens traffic at 09:12 and all ACTIVE synthetic logins succeed. However, B had not received a 08:58 Leaver event; the departed account continues starting sessions on B until 09:20.
 
-**Yêu cầu:** đánh giá kết quả recovery test, xác định tiêu chí security fail, thiết kế cách ngăn mở traffic quá sớm và cách đo residual access.
+**Task:** Evaluate the recovery test result, identify the security fail criteria, design controls preventing premature traffic opening, and explain how to measure residual access.
 
-*Gợi ý:* Functional recovery khác security-validated recovery, JML journal, replication freshness, negative probe và target readback.
+*Hint:* Functional recovery differs from security-validated recovery; JML journal, replication freshness, negative probes, and target readbacks.
 
-### Tình huống B — Restore tốt nhưng không phát hành JWT được
+### Case B — Clean Restore Yet Unable to Issue JWTs
 
-Database IdP được khôi phục, health endpoint trả 200, nhưng KMS không cấp được signing key và resource servers từ chối token mới vì không xác minh được chữ ký.
+The IdP database restores and the health endpoint returns 200, but KMS cannot provide signing keys and resource servers reject new tokens due to unverifiable signatures.
 
-**Yêu cầu:** bổ sung dependency và kiểm thử gì trước khi tuyên bố DR PASS?
+**Task:** Add the missing dependencies and tests required before declaring DR PASS.
 
-*Gợi ý:* Key recovery, JWKS rotation, end-to-end OIDC token issuance, JWT signature/`iss`/`aud`, IAM operator access.
+*Hint:* Key recovery, JWKS rotation, end-to-end OIDC token issuance, JWT signature/`iss`/`aud`, and IAM operator access.
 
-### Tình huống C — SCIM replay tạo hai tài khoản
+### Case C — SCIM Replay Creates Duplicate Accounts
 
-Trong outage, một Joiner đã được tạo thành công ở SaaS nhưng ACK tới IAM bị mất. Khi target phục hồi, connector replay `POST Create` và tạo user thứ hai.
+During an outage, a Joiner succeeds at SaaS, yet the ACK back to IAM is lost. When the target recovers, the connector replays `POST Create` and creates a second user.
 
-**Yêu cầu:** thiết kế idempotent retry, cách tìm lại target ID và assertion để không bỏ sót duplicate identity.
+**Task:** Design idempotent retries, target ID recovery, and assertions so duplicate identities never slip through.
 
-*Gợi ý:* Stable internal ID, externalId, lookup/readback, target consistency và event ID.
+*Hint:* Stable internal IDs, `externalId`, lookup/readback, target consistency, and event IDs.
 
-### Tình huống D — Role admin cũ tái xuất hiện sau failback
+### Case D — Old Admin Role Resurfaces After Failback
 
-Trong DR, một Mover bị thu hồi quyền quản trị tại B. Khi A phục hồi, replication theo thứ tự sai khiến membership admin cũ ở A ghi lại vào B. API bắt đầu cho phép action đặc quyền.
+During DR, a Mover loses admin rights on B. When A recovers, misordered replication pushes A's stale admin membership back to B. APIs start permitting privileged actions.
 
-**Yêu cầu:** nêu guard conditions cho failback, negative test, cách áp version/fencing và điều kiện dừng diễn tập.
+**Task:** Define failback guard conditions, negative tests, versioning/fencing mechanisms, and drill stop conditions.
 
-*Gợi ý:* Desired state theo nguồn có thẩm quyền, policy freshness, split brain, revoked role test và audit.
+*Hint:* Authoritative desired state, policy freshness, split-brain, revoked-role tests, and auditing.
 
-### Tình huống E — Diễn tập break-glass không vào được console
+### Case E — Break-Glass Drill Fails to Reach Console
 
-Đội on-call có tài khoản emergency, nhưng vault lưu secret và MFA recovery đều phụ thuộc IdP đang outage trong bài thử. Bài test buộc phải dừng.
+On-call engineers hold emergency accounts, yet both the secret vault and MFA recovery depend on the IdP simulated down in the drill. The test must be aborted.
 
-**Yêu cầu:** giải thích vì sao kết quả là FAIL, đề xuất đường quản trị và secret custody độc lập nhưng vẫn kiểm soát được ai dùng quyền.
+**Task:** Explain why the outcome is FAIL, and propose independent admin paths and secret custody that still audit who used privileges.
 
-*Gợi ý:* Failure domain, escrow, MFA phù hợp, dual control, session logging và cleanup.
+*Hint:* Failure domains, escrow, appropriate MFA, dual control, session logging, and cleanup.
 
-### Tình huống F — Tranh luận về thời gian recovery
+### Case F — Debating Recovery Time
 
-Sự cố bắt đầu 10:00. IdP phục hồi 10:15, API sử dụng được lúc 10:18, Leaver revocation được xác minh lúc 10:28 và SCIM SaaS target cuối cùng hội tụ lúc 10:42. Đội vận hành muốn báo “RTO IAM = 15 phút”.
+The incident starts at 10:00. IdP recovers at 10:15, APIs work at 10:18, Leaver revocation is verified at 10:28, and the final SCIM SaaS target converges at 10:42. Operations wants to report "IAM RTO = 15 minutes."
 
-**Yêu cầu:** tách các mốc functional recovery, security validation và target reconciliation. Đề xuất bộ SLO/RTO khác nhau cho login, revocation và provisioning.
+**Task:** Separate functional recovery, security validation, and target reconciliation milestones. Propose distinct SLO/RTO metrics for login, revocation, and provisioning.
 
-*Gợi ý:* Không có một con số duy nhất đại diện toàn bộ IAM; report phải nêu rõ phạm vi và các điểm chưa hoàn tất.
+*Hint:* No single number represents all of IAM; reports must clarify scope and incomplete items.
 
-## 24. Điều cần ghi nhớ
+## 24. Key Takeaways
 
-**Recovery test** không phải một thao tác khởi động lại server hay kiểm backup tồn tại. Đây là cách **chứng minh bằng giao dịch, bằng chứng và mốc thời gian** rằng IAM có thể phục hồi sau lỗi và tiếp tục xác thực, cấp quyền, thu hồi quyền theo chính sách. Một chương trình recovery test tốt đo **RTO/RPO thực tế**, bao gồm negative security tests, xác minh trạng thái ở **IdP, directory, API/PDP và SCIM target**, bảo vệ các sự kiện **Joiner–Mover–Leaver**, kiểm đường break-glass và diễn tập cả failback. Chỉ coi phục hồi thành công khi **dịch vụ cần thiết hoạt động và không có quyền truy cập tồn dư vượt phạm vi cam kết**.
+**Recovery testing** is not restarting a server or checking that a backup file exists. It is **proving through transactions, evidence, and timestamps** that IAM can recover from failure and keep authenticating, authorizing, and revoking permissions per policy. A strong recovery testing program measures **actual RTO/RPO**, includes security negative tests, verifies state across **IdP, directory, API/PDP, and SCIM targets**, protects **Joiner–Mover–Leaver** events, tests break-glass paths, and drills failback. Declare recovery successful only when **essential services work and zero residual access exceeds committed bounds**.

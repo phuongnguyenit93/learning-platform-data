@@ -1,87 +1,87 @@
-# Kiểm soát tiết lộ thông tin khi khôi phục tên đăng nhập
+# Information disclosure control in username recovery
 
-## Mục tiêu và phạm vi
+## Objectives and scope
 
-Trong chương **Username Recovery** của module **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, khôi phục tên đăng nhập giúp người dùng nhớ lại định danh cần nhập khi đăng nhập. Thao tác này có vẻ ít nhạy cảm hơn đặt lại mật khẩu, nhưng có thể làm lộ sự tồn tại của tài khoản, quan hệ với tổ chức và cách liên kết một người với nhiều hồ sơ.
+In the **Username Recovery** chapter of the **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY** module, username recovery helps users recall the identifier needed to sign in. This operation may look less sensitive than password reset, but it can expose account existence, organizational affiliation, and how a person is linked across multiple profiles.
 
-Bài học tập trung vào **username recovery disclosure**: quyết định thông tin nào được tiết lộ, cho ai, qua kênh nào và sau bằng chứng nào.
+This lesson focuses on **username recovery disclosure**: deciding what information is disclosed, to whom, over which channel, and after what evidence.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Nhận diện rò rỉ trực tiếp và gián tiếp ở luồng tìm lại tên đăng nhập.
-- Thiết kế phản hồi công khai không xác nhận tài khoản tồn tại.
-- Xác định mức tiết lộ phù hợp sau khi kiểm tra quyền kiểm soát kênh liên hệ.
-- Xử lý nhiều tài khoản, nhiều tenant, hộp thư dùng chung và kênh từng bị thay đổi.
-- Giữ quyền tiết lộ tên đăng nhập tách khỏi quyền đặt lại mật khẩu, khôi phục MFA hoặc thêm passkey.
-- Kiểm soát token dùng một lần, trạng thái xem kết quả, lạm dụng và dữ liệu vận hành.
+- Identify direct and indirect leaks in the username recovery flow.
+- Design public responses that do not confirm account existence.
+- Determine appropriate disclosure levels after verifying control over a contact channel.
+- Handle multiple accounts, multiple tenants, shared mailboxes, and recently changed channels.
+- Keep username disclosure permissions separate from password reset, MFA recovery, or adding passkeys.
+- Control single-use tokens, result viewing state, abuse, and operational data.
 
-Các tài khoản, tình huống, đường dẫn và chính sách trong bài là ví dụ thiết kế. Không có phần nào là kết quả kiểm thử một hệ thống thực tế.
+The accounts, scenarios, paths, and policies in this lesson are design examples. None of them are test results from a real system.
 
-## 1. Tên đăng nhập không phải mật khẩu nhưng vẫn cần chính sách tiết lộ
+## 1. Usernames are not passwords, yet still require a disclosure policy
 
-Tên đăng nhập thường không được thiết kế như một bí mật xác thực. Tuy nhiên, biết một tên đăng nhập và biết **tên đó thuộc về ai, dùng ở dịch vụ nào** là hai mức thông tin khác nhau.
+Usernames are usually not designed as authentication secrets. However, knowing a username and knowing **who that name belongs to and which service it is used on** are two different levels of information.
 
-Một username có thể công khai trên trang hồ sơ nhưng mối liên hệ giữa username đó với email riêng tư vẫn chưa được phép công khai.
+A username might be public on a profile page while the link between that username and a private email is still not permitted to be public.
 
-| Thông tin được tiết lộ | Điều người quan sát có thể suy ra |
+| Disclosed information | What an observer can infer |
 | --- | --- |
-| Tên đăng nhập đầy đủ | Một định danh có thể dùng để thử đăng nhập |
-| “Email này có tài khoản” | Một người có quan hệ với dịch vụ |
-| “Có ba tài khoản khớp” | Một kênh liên hệ gắn với nhiều hồ sơ |
-| Tên workspace hoặc tenant | Người đó liên quan đến tổ chức hoặc nhóm nào |
-| Vai trò quản trị | Tài khoản có thể là mục tiêu có giá trị |
-| Trạng thái bị khóa hoặc vô hiệu | Thông tin vận hành hoặc lịch sử tài khoản |
-| Kênh khôi phục đã che một phần | Một phần số điện thoại hoặc địa chỉ chưa chắc đã được biết |
-| Tên đăng nhập cũ | Liên kết giữa các danh tính trước và sau khi đổi tên |
+| Full username | An identifier that can be used to attempt sign-in |
+| "This email has an account" | A person has a relationship with the service |
+| "Three matching accounts found" | One contact channel is linked to multiple profiles |
+| Workspace or tenant name | Which organization or group the person belongs to |
+| Administrative role | The account may be a high-value target |
+| Locked or disabled status | Operational or account history information |
+| Partially masked recovery channel | Part of a phone number or address that might not have been known |
+| Old username | Linkage between identities before and after a rename |
 
-Rủi ro không chỉ là hỗ trợ đoán mật khẩu. Việc tiết lộ còn có thể giúp xây danh sách mục tiêu, liên kết danh tính hoặc suy ra sự tham gia vào một dịch vụ nhạy cảm.
+The risk is not limited to assisting password guessing. Disclosure can also help build target lists, correlate identities, or infer participation in a sensitive service.
 
-Vì vậy, thiết kế không nên dựa vào lập luận “username không phải bí mật nên trả về cho bất kỳ ai cũng được”. Cần đánh giá cả giá trị được trả và mối liên hệ vừa được xác nhận.
+Therefore, designs should not rely on the argument "usernames aren't secret so they can be returned to anyone." Both the returned value and the newly confirmed association must be evaluated.
 
-## 2. Mô hình đe dọa và ranh giới tin cậy
+## 2. Threat model and trust boundaries
 
-Những tác nhân cần xét gồm:
+Actors to consider include:
 
-| Tác nhân | Khả năng hoặc dữ liệu có thể có | Mục tiêu tiết lộ |
+| Actor | Capabilities or data they may hold | Disclosure goal |
 | --- | --- | --- |
-| Người ngoài biết email của nạn nhân | Danh sách email công khai hoặc bị rò rỉ | Xác nhận ai có tài khoản |
-| Người kiểm soát nhiều nguồn gửi | Nhiều IP hoặc phiên trình duyệt | Dò hàng loạt với ít yêu cầu từ mỗi nguồn |
-| Người có quyền vào hộp thư dùng chung | Email bộ phận hoặc gia đình | Xem username của người khác cùng dùng địa chỉ |
-| Chủ mới của địa chỉ liên hệ | Hộp thư hoặc số điện thoại được cấp lại | Tìm tài khoản của chủ cũ |
-| Người đã chiếm hộp thư | Đọc được email khôi phục | Liên kết và mở rộng phạm vi tấn công |
-| Nhân viên hỗ trợ | Có công cụ tìm tài khoản nội bộ | Đọc hoặc xuất thông tin vượt nhu cầu xử lý |
-| Người xem log hoặc analytics | Dữ liệu request, URL hoặc response | Thu thập liên kết email, username và tenant |
+| Outsider knowing the victim's email | Public or leaked email lists | Confirm who has an account |
+| Actor controlling multiple request sources | Multiple IPs or browser sessions | Probe in bulk with few requests per source |
+| Person with access to a shared mailbox | Department or family email | View usernames of others sharing the address |
+| New owner of a contact address | Reassigned mailbox or phone number | Discover accounts of the previous owner |
+| Actor who compromised a mailbox | Reads recovery emails | Link identities and expand attack surface |
+| Support staff | Has internal account lookup tools | Read or export information beyond case needs |
+| Log or analytics viewer | Request, URL, or response data | Harvest links between emails, usernames, and tenants |
 
-Cần tách ít nhất ba ranh giới:
+At least three boundaries must be separated:
 
-1. **Người gọi endpoint công khai:** chưa chứng minh kiểm soát tài khoản hoặc kênh liên hệ.
-2. **Người đã chứng minh kiểm soát một kênh:** có một bằng chứng hẹp, chưa tự chứng minh quyền với mọi hồ sơ từng liên quan.
-3. **Người được chính sách cho xem một tập dữ liệu cụ thể:** chỉ được nhận các trường và tài khoản đã được cấp quyền.
+1. **Public endpoint caller:** has not proven control of the account or contact channel.
+2. **Actor who proved control of a channel:** holds narrow proof, which does not automatically prove rights to every profile ever linked.
+3. **Actor permitted by policy to view a specific dataset:** receives only the authorized fields and accounts.
 
-Một thiết kế rõ ràng không nhảy thẳng từ ranh giới thứ nhất sang danh sách tất cả username.
+A clear design does not jump straight from the first boundary to a list of all usernames.
 
-## 3. Mức tiết lộ nên được xác định trước khi xây API
+## 3. Disclosure levels should be defined before building APIs
 
-Một chính sách minh họa:
+An illustrative policy:
 
-| Bối cảnh | Có thể cung cấp gì? | Không tự động cung cấp gì? |
+| Context | What can be provided? | What is not automatically provided? |
 | --- | --- | --- |
-| Chưa xác minh, vừa nhập email | Hướng dẫn chung về bước tiếp theo | Username, sự tồn tại, số tài khoản, tenant liên quan |
-| Đã mở thử thách qua kênh hợp lệ | Tiếp tục bước kiểm tra chính sách | Mọi tài khoản có cùng email trong lịch sử |
-| Đủ điều kiện xem định danh của một tài khoản | Username hiện tại cần để đăng nhập | Vai trò, dữ liệu hồ sơ hoặc bí mật xác thực |
-| Đủ điều kiện xem một tập tài khoản đã xác định | Danh sách tối thiểu trong đúng phạm vi đó | Tài khoản ngoài phạm vi, tenant khác chưa được cấp quyền |
-| Đã đăng nhập và xác thực phù hợp | Thông tin theo quyền của session hiện tại | Quyền truy cập tài khoản khác chỉ vì cùng email |
-| Mất quyền kiểm soát kênh | Hướng dẫn hỗ trợ hoặc phương án đã đăng ký khác | Gợi ý định danh dựa vào tiểu sử dễ tìm |
+| Unverified, just entered email | Generic guidance on next steps | Username, existence, account count, associated tenants |
+| Opened challenge via valid channel | Proceed to policy check step | All accounts sharing that email historically |
+| Eligible to view one account's identifier | Current username needed to sign in | Roles, profile data, or authentication secrets |
+| Eligible to view a defined set of accounts | Minimal list within that exact scope | Out-of-scope accounts, unauthorized other tenants |
+| Signed in and appropriately authenticated | Information per current session permissions | Access to other accounts merely for sharing an email |
+| Lost channel control | Support guidance or other registered options | Identifier hints based on easily found biographical info |
 
-“Đã xác minh” phải chỉ rõ **đã xác minh điều gì**. Ví dụ, mở một liên kết gửi đến hộp thư cho biết người yêu cầu tiếp cận được liên kết đó; điều này không tự chứng minh họ là người duy nhất đọc hộp thư hoặc là chủ tài khoản từ thời điểm đăng ký.
+"Verified" must specify **what was verified**. For instance, opening a link sent to a mailbox shows the requester reached that link; it does not by itself prove they are the sole reader of the mailbox or the account owner since registration.
 
-Có thể áp dụng yêu cầu bằng chứng cao hơn khi tên đăng nhập hoặc quan hệ với dịch vụ có mức nhạy cảm cao. Ngược lại, một dịch vụ có định danh công khai vẫn cần kiểm soát việc liên kết định danh đó với email riêng tư.
+Higher proof requirements may apply when the username or service affiliation is highly sensitive. Conversely, a service with public identifiers still needs to control linking those identifiers to private emails.
 
-## 4. Rò rỉ có thể nằm ngoài thông báo hiển thị
+## 4. Leaks can exist outside the displayed message
 
-### 4.1. Trả username trực tiếp
+### 4.1. Returning the username directly
 
-Thiết kế yếu:
+Weak design:
 
 ~~~http
 POST /account/username-recovery
@@ -100,46 +100,46 @@ POST /account/username-recovery
 }
 ~~~
 
-Người gọi chỉ biết email đã nhận được cả định danh đăng nhập và thông tin quyền hạn.
+A caller who only knows the email has received both the sign-in identifier and privilege information.
 
-Sửa giao diện để chỉ hiện “Đã tiếp nhận” không giải quyết được nếu JSON vẫn chứa những trường trên. Người quan sát có thể đọc response mà không dùng giao diện.
+Changing the UI to display only "Request received" does not fix this if the JSON still contains those fields. An observer can read the response without using the UI.
 
-### 4.2. Username đã che vẫn có thể tiết lộ
+### 4.2. Masked usernames can still disclose information
 
-Các giá trị như “li***dy” hoặc “Có tài khoản l***” vẫn xác nhận rằng một kết quả khớp đã được tìm thấy. Với một tập ứng viên nhỏ, phần còn lại có thể đủ để suy ra tên đầy đủ.
+Values such as "li***dy" or "Account l*** exists" still confirm that a match was found. With a small candidate set, the remaining characters may suffice to deduce the full name.
 
-Che thông tin là biện pháp giảm dữ liệu sau một quyết định tiết lộ; nó không thay thế quyết định người nhận có quyền biết tài khoản đó tồn tại hay không.
+Masking is a data-minimization measure after a disclosure decision; it does not replace deciding whether the recipient has the right to know the account exists.
 
-Không nên gửi danh sách đầy đủ xuống client rồi chỉ che bằng CSS. Dữ liệu trong DOM, thuộc tính HTML, state của ứng dụng hoặc response vẫn có thể bị đọc.
+Do not send the full list to the client and mask it only with CSS. Data in the DOM, HTML attributes, application state, or response can still be read.
 
-### 4.3. Tín hiệu qua HTTP, điều hướng và giao diện
+### 4.3. Signals via HTTP, navigation, and UI
 
-| Khác biệt | Ví dụ rò rỉ |
+| Discrepancy | Leak example |
 | --- | --- |
-| Mã trạng thái | Email có tài khoản nhận 202, email không có nhận 404 |
-| Cấu trúc response | Có tài khoản mới có trường deliveryStatus |
-| Số lượng phần tử | Danh sách trống khác danh sách chứa một phần tử đã che |
-| Redirect | Chỉ tài khoản hợp lệ được chuyển tới trang nhập mã |
-| Cookie | Chỉ kết quả khớp mới nhận cookie đặc biệt |
-| Nút gửi lại | Chỉ hiện đếm ngược khi thực sự tìm thấy kênh |
-| Lỗi nhà cung cấp | Chỉ tài khoản có thật mới trả lỗi gửi email |
-| URL kết quả | Đường dẫn chứa username, tenant hoặc mã người dùng |
+| Status code | Email with account gets 202, email without gets 404 |
+| Response structure | `deliveryStatus` field appears only when an account exists |
+| Element count | Empty list differs from a list containing one masked item |
+| Redirect | Only valid accounts redirect to the code-entry page |
+| Cookie | Only matches receive a special cookie |
+| Resend button | Countdown appears only when a channel was actually found |
+| Provider error | Mail delivery error returned only for real accounts |
+| Result URL | Path contains username, tenant, or user ID |
 
-OWASP khuyến nghị phản hồi chung trong các luồng xác thực và khôi phục, đồng thời cảnh báo khác biệt về mã HTTP hoặc thời gian có thể hỗ trợ dò tài khoản. Xem [OWASP Authentication: Authentication and Error Messages](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages).
+OWASP recommends generic responses in authentication and recovery flows and warns that differences in HTTP codes or timing can aid account enumeration. See [OWASP Authentication: Authentication and Error Messages](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages).
 
-Đây là một trường hợp áp dụng nguyên tắc tránh **observable discrepancy**: thông tin bí mật bị suy ra từ khác biệt có thể quan sát. Xem [CWE-203](https://cwe.mitre.org/data/definitions/203.html).
+This is an application of avoiding **observable discrepancy**: secret information inferred from observable differences. See [CWE-203](https://cwe.mitre.org/data/definitions/203.html).
 
-## 5. Thiết kế phần tiếp nhận công khai
+## 5. Designing the public intake
 
-### 5.1. Phản hồi có điều kiện, không khẳng định đã gửi
+### 5.1. Conditional response, without asserting delivery occurred
 
-Một thông báo phù hợp:
+An appropriate message:
 
-> Nếu thông tin bạn cung cấp khớp với tài khoản đủ điều kiện, hướng dẫn sẽ được gửi qua kênh đã đăng ký. Hãy kiểm tra hộp thư và thư mục thư rác.
+> If the information you provided matches an eligible account, instructions will be sent through the registered channel. Check your inbox and spam folder.
 
-Không dùng “Chúng tôi đã gửi username của bạn” nếu có thể không tồn tại tài khoản hoặc không đủ điều kiện tiết lộ.
+Do not say "We have sent your username" when no account may exist or disclosure conditions may not be met.
 
-Response minh họa:
+Illustrative response:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -150,26 +150,26 @@ Content-Type: application/json
 ~~~json
 {
   "code": "USERNAME_RECOVERY_ACCEPTED",
-  "message": "Nếu thông tin khớp với tài khoản đủ điều kiện, hướng dẫn sẽ được gửi qua kênh đã đăng ký.",
+  "message": "If the information matches an eligible account, instructions will be sent through the registered channel.",
   "requestId": "opaque-request-reference"
 }
 ~~~
 
-RequestId phải được tạo theo cùng cách cho mọi yêu cầu được tiếp nhận, không chứa username, accountId hoặc kết quả tra cứu được mã hóa.
+`requestId` must be generated in the same way for all accepted requests and must not contain an encoded username, `accountId`, or lookup result.
 
-HTTP 202 biểu thị đã tiếp nhận xử lý, không bảo đảm tác vụ đã hoàn tất hoặc sẽ thành công. Việc dùng mã này không tự ngăn dò tài khoản; nội dung và hành vi vẫn cần thiết kế đúng. Xem [RFC 9110, mục 15.3.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.3).
+HTTP 202 indicates acceptance for processing, not a guarantee that the task finished or will succeed. Using this status code does not by itself prevent enumeration; content and behavior still need proper design. See [RFC 9110, Section 15.3.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.3).
 
-### 5.2. Lỗi đầu vào không phải kết quả tra cứu
+### 5.2. Input errors are not lookup results
 
-Có thể báo định dạng đầu vào không được hỗ trợ hoặc request quá lớn nếu quyết định đó không cần biết tài khoản có tồn tại hay không.
+You can report an unsupported input format or an oversized request if that decision does not require knowing whether an account exists.
 
-Ví dụ, từ chối một email sai cú pháp khác với trả lỗi “email hợp lệ nhưng chưa đăng ký”.
+For example, rejecting a malformed email differs from returning "valid email but not registered."
 
-Tương tự, lỗi hệ thống tiếp nhận có thể được thông báo khi hàng đợi không hoạt động. Không được chỉ để lỗi gửi email của nhánh có tài khoản lọt ra response công khai.
+Similarly, intake system errors can be reported when the queue is down. Never allow mail-sending errors from the account-matched branch to leak into the public response.
 
-### 5.3. Không cung cấp trạng thái gửi qua một cửa khác
+### 5.3. Do not expose delivery status through a side door
 
-Một API tiếp nhận có response chung vẫn có thể rò rỉ nếu endpoint tra cứu requestId trả về:
+An intake API with a generic response can still leak if a `requestId` lookup endpoint returns:
 
 ~~~json
 {
@@ -179,29 +179,29 @@ Một API tiếp nhận có response chung vẫn có thể rò rỉ nếu endpoi
 }
 ~~~
 
-Nếu cần cho người dùng theo dõi việc tiếp nhận, chỉ cung cấp trạng thái phù hợp với quyền hiện tại, không biến requestId thành quyền xem kết quả tra cứu hoặc trạng thái tài khoản.
+If users need to track intake, provide only status appropriate to their current permission; do not turn `requestId` into authorization to inspect lookup outcomes or account state.
 
-Trong ví dụ của bài, phần công khai không có API cho biết tìm thấy bao nhiêu tài khoản hoặc email đã được gửi cho tài khoản nào.
+In this lesson's example, the public surface has no API reporting how many accounts matched or which account received an email.
 
-## 6. Thời gian phản hồi: tách tra cứu và gửi khỏi đường công khai
+## 6. Response timing: decoupling lookup and delivery from the public path
 
-Thiết kế đồng bộ dễ tạo khác biệt:
+Synchronous designs easily create discrepancies:
 
 ~~~text
-Không có tài khoản:
-    tra cứu -> trả response
+No account:
+    lookup -> return response
 
-Có tài khoản:
-    tra cứu -> tạo thử thách -> gọi dịch vụ email -> trả response
+Account exists:
+    lookup -> create challenge -> call email service -> return response
 ~~~
 
-Ngay cả khi thông báo giống nhau, hai nhánh vẫn có thể khác đáng kể về độ trễ. CWE mô tả lớp rủi ro này trong [CWE-208: Observable Timing Discrepancy](https://cwe.mitre.org/data/definitions/208.html).
+Even when messages are identical, the two branches can differ substantially in latency. CWE describes this risk class in [CWE-208: Observable Timing Discrepancy](https://cwe.mitre.org/data/definitions/208.html).
 
-Một phương án là đưa cả yêu cầu hợp lệ về định dạng vào cùng đường tiếp nhận và xử lý nền. Việc tìm kết quả khớp, quyết định gửi và gọi nhà cung cấp diễn ra sau khi response công khai đã được quyết định.
+One approach is to route all format-valid requests through the same intake and background-processing path. Finding matches, deciding to send, and calling the provider occur after the public response has been determined.
 
-### Mã giả Java cho phần tiếp nhận
+### Java pseudocode for intake
 
-Các API dưới đây chỉ minh họa trách nhiệm; không phải lớp thư viện có sẵn.
+The APIs below illustrate responsibilities; they are not pre-built library classes.
 
 ~~~java
 RecoveryAck requestUsername(
@@ -211,12 +211,12 @@ RecoveryAck requestUsername(
     PublicScope scope = scopes.fromPublicRequest(request.workspaceKey());
     SubmittedContact contact = contacts.parseSubmitted(request.contact());
 
-    // Áp dụng cả khi định danh không khớp tài khoản nào.
+    // Applied even when the identifier matches no account.
     intakeLimits.requireAllowed(scope, contact, source);
 
     RequestId requestId = ids.newOpaqueRequestId();
 
-    // Hàng đợi bảo vệ dữ liệu và giới hạn thời gian lưu.
+    // Queue protects data and enforces retention bounds.
     intakeQueue.enqueueProtected(
             new UsernameLookupRequested(requestId, scope, contact));
 
@@ -224,152 +224,152 @@ RecoveryAck requestUsername(
 }
 ~~~
 
-Các bước trước response không tra cứu để quyết định có tạo requestId, có ghi hàng đợi hay có trả cấu trúc khác hay không.
+Steps prior to the response do not perform lookups to decide whether to generate `requestId`, enqueue the job, or return a different structure.
 
-Scope ở đây phải là phạm vi được phép đưa vào yêu cầu công khai. Nếu tên tenant là thông tin riêng tư, không dùng chức năng này để trả danh sách tenant mà người dùng thuộc về.
+`scope` here must be a scope allowed in public requests. If tenant names are private information, do not use this feature to return a list of tenants to which a user belongs.
 
-OWASP đề cập xử lý bất đồng bộ như một cách giảm khác biệt thời gian ở luồng khôi phục mật khẩu. Bài học áp dụng cùng mục tiêu chống dò cho phần tiếp nhận khôi phục username. Xem [OWASP Forgot Password: Forgot Password Request](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request).
+OWASP mentions asynchronous processing as a way to reduce timing differences in password recovery flows. This lesson applies the same anti-enumeration goal to username recovery intake. See [OWASP Forgot Password: Forgot Password Request](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request).
 
-### Chờ ngẫu nhiên không xóa được khác biệt có hệ thống
+### Random delays do not erase systematic differences
 
-Giả sử độ trễ của hai nhánh có trung bình khác nhau. Thêm nhiễu ngẫu nhiên không tự làm hai trung bình bằng nhau.
+Suppose the latencies of two branches have different means. Adding random noise does not automatically make those means equal.
 
-Trong mô hình đơn giản có nhiễu độc lập, sai số của trung bình mẫu giảm theo quy mô xấp xỉ 1/sqrt(N). Vì vậy, một người quan sát nhiều lần vẫn có thể phân biệt một khác biệt ổn định.
+In a simple model with independent noise, the standard error of the sample mean shrinks roughly as `1/sqrt(N)`. Therefore, an observer making repeated measurements can still distinguish a consistent difference.
 
-Không cần hứa rằng mọi request có thời gian tuyệt đối giống nhau. Mục tiêu thực tế là loại bỏ khác biệt do trạng thái tài khoản khỏi đường phản hồi công khai và đo lại hành vi của cả hệ thống khi có tải.
+There is no need to promise that every request takes the exact same wall-clock time. The practical goal is to remove differences caused by account state from the public response path and re-measure system behavior under load.
 
-## 7. Xác minh kênh và quyết định tiết lộ là hai bước riêng
+## 7. Channel verification and disclosure decisions are two separate steps
 
-### 7.1. Chỉ dùng quan hệ liên hệ đã được thiết lập
+### 7.1. Use only established contact bindings
 
-Khi xử lý nền, cần tìm các quan hệ liên hệ đang hoạt động và đủ điều kiện trong đúng phạm vi. Không gửi username tới một địa chỉ mới chỉ vì người gọi điền địa chỉ đó ở trường nhận kết quả.
+During background processing, find active and eligible contact bindings within the right scope. Do not send the username to a new address merely because the caller filled that address into a destination field.
 
-Ví dụ yếu:
+Weak example:
 
 ~~~text
-Tìm tài khoản bằng email cũ.
-Gửi username tới newEmail do người gọi cung cấp.
+Look up account by old email.
+Send username to newEmail provided by the caller.
 ~~~
 
-Người gọi chưa chứng minh quyền chuyển kết quả sang newEmail. Thay địa chỉ khôi phục cần quy trình riêng.
+The caller has not proven authority to redirect results to `newEmail`. Changing a recovery address requires a separate workflow.
 
-Ngay cả địa chỉ có trong cơ sở dữ liệu cũng cần xét trạng thái: đã xác minh chưa, đã bị thay thế chưa, có bị thu hồi không và tài khoản có đang trong tình huống rủi ro hay không.
+Even an address present in the database must have its state checked: is it verified, has it been replaced, has it been revoked, and is the account in a risky state?
 
-Chuẩn hóa địa chỉ phải theo hợp đồng định danh của hệ thống. Không tự bỏ dấu chấm, bỏ phần sau dấu cộng hoặc gộp địa chỉ bằng quy tắc của một nhà cung cấp nếu hệ thống chưa thiết lập quan hệ tương đương đó.
+Address normalization must follow the system's identifier contract. Do not strip dots, strip `+` suffixes, or merge addresses using one provider's rules if the system has not established that equivalence.
 
-### 7.2. Quyền đọc email hiện tại có giới hạn
+### 7.2. Current email read access has limits
 
-Các tình huống sau không tương đương nhau:
+The following situations are not equivalent:
 
-| Tình huống | Điều chưa thể kết luận chỉ từ việc mở được email |
+| Situation | What cannot be concluded solely from opening the email |
 | --- | --- |
-| Hộp thư dùng chung của bộ phận | Người mở là chủ của từng tài khoản gắn vào hộp thư |
-| Email của phụ huynh dùng cho nhiều người | Mọi hồ sơ đều được phép tiết lộ cùng nhau |
-| Email công ty đã cấp lại cho nhân viên mới | Người hiện tại là người đã đăng ký tài khoản cũ |
-| Hộp thư bị chiếm | Người mở liên kết là chủ tài khoản hợp pháp |
-| Địa chỉ đã đổi gần đây | Quan hệ mới đủ tin cậy cho thao tác nhạy cảm |
+| Shared department mailbox | The opener owns every account linked to the mailbox |
+| Parent's email used for multiple people | All profiles are permitted to be disclosed together |
+| Company email reassigned to a new employee | The current holder is who registered the old account |
+| Compromised mailbox | The link opener is the legitimate account owner |
+| Recently changed address | The new binding is trusted enough for sensitive operations |
 
-Chính sách có thể yêu cầu thêm bằng chứng đã thiết lập trước, dùng phương thức xác thực còn giữ hoặc chuyển sang hỗ trợ có kiểm soát.
+Policy may require pre-established additional proof, using an available authenticator, or routing to controlled support.
 
-Không dùng việc người yêu cầu biết username khác, ngày sinh hoặc địa chỉ cũ để tự bù cho bằng chứng còn thiếu.
+Do not let the requester's knowledge of another username, date of birth, or old address automatically substitute for missing proof.
 
-### 7.3. Hai cách phân phối kết quả cần được lựa chọn rõ ràng
+### 7.3. Two result delivery methods must be deliberately chosen
 
-**Gửi username trực tiếp qua kênh đã đăng ký:** đơn giản nhưng nội dung có thể xuất hiện trong thông báo màn hình khóa, hộp thư chia sẻ và lịch sử email. Nếu được chọn, đó là một quyết định tiết lộ có chủ ý.
+**Sending the username directly over the registered channel:** simple, but the content can appear in lock-screen notifications, shared mailboxes, and email history. If chosen, it is an intentional disclosure decision.
 
-**Gửi liên kết tới trang tiết lộ có giới hạn:** email không chứa username; trang đích áp dụng thời hạn, phạm vi và kiểm tra chính sách trước khi hiển thị. Cách này giảm một số bản sao nhưng liên kết trở thành bí mật mang quyền, vẫn cần bảo vệ.
+**Sending a link to a scoped disclosure page:** the email does not contain the username; the landing page enforces expiration, scope, and policy checks before display. This reduces some copies, but the link becomes a capability secret that still requires protection.
 
-Không có phương án nào bảo đảm người nhận không sao chép hoặc chuyển tiếp dữ liệu sau khi đã được xem. Cần đánh giá đối tượng nhận và độ nhạy cảm, không chỉ phương tiện truyền tải.
+Neither option guarantees the recipient will not copy or forward the data once viewed. Evaluate the audience and sensitivity, not just the transport medium.
 
-## 8. Nhiều tài khoản và nhiều tenant
+## 8. Multiple accounts and multiple tenants
 
-Một địa chỉ liên hệ có thể gắn với nhiều tài khoản. Điều đó không tự tạo quyền tra cứu toàn cục.
+A contact address can be linked to multiple accounts. That does not automatically grant global lookup rights.
 
-### Trước khi đủ điều kiện tiết lộ
+### Before disclosure eligibility is met
 
-Không trả:
+Do not return:
 
-- “Bạn có ba tài khoản.”
-- Danh sách tên tenant để người yêu cầu chọn.
-- Username đã che của từng hồ sơ.
-- Gợi ý rằng tài khoản quản trị đang dùng một kênh khác.
-- Trạng thái “tài khoản tồn tại nhưng bị khóa”.
+- "You have three accounts."
+- A list of tenant names for the requester to pick from.
+- Masked usernames for each profile.
+- A hint that an administrator account uses a different channel.
+- Status "account exists but is disabled."
 
-Những dữ liệu này đã là kết quả tiết lộ, dù chưa có username đầy đủ.
+These pieces of data are already disclosures, even without a full username.
 
-### Sau khi đủ điều kiện
+### After eligibility is met
 
-Chỉ trả tập tài khoản mà chính sách đã cho phép. Nếu có nhiều kết quả được phép, danh sách tối thiểu có thể gồm username hiện tại và nhãn phân biệt không nhạy cảm.
+Return only the account set permitted by policy. If multiple results are permitted, a minimal list can contain the current username and a non-sensitive distinguishing label.
 
-Không mặc nhiên thêm vai trò, ngày đăng ký, hoạt động cuối hoặc dữ liệu cá nhân để người dùng “nhận ra tài khoản”.
+Do not automatically add roles, registration dates, last activity, or personal data to help users "recognize the account."
 
-Truy vấn phải giữ tenant và phạm vi được cấp quyền. Không chỉ tìm theo email rồi ghép mọi kết quả từ tất cả tenant.
+Queries must preserve the authorized tenant and scope. Do not look up by email alone and merge results across all tenants.
 
-Nếu tài khoản dùng cùng email trong hai tổ chức nhưng quyền mới chỉ cho phép xem một tổ chức, danh sách của tổ chức còn lại không được xuất hiện trong response, mã lỗi hoặc trường totalCount.
+If an account uses the same email across two organizations, yet current authorization only permits viewing one organization, the other organization's entry must not appear in the response, error codes, or `totalCount`.
 
-Nguyên tắc quyền tối thiểu và kiểm tra quyền trên từng request được trình bày trong [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html). Ở đây, đối tượng cần phân quyền chính là dữ liệu định danh sắp được tiết lộ.
+Least privilege and per-request authorization checks are described in [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html). Here, the resource requiring authorization is the identifier data about to be disclosed.
 
-### Khi username đã thay đổi
+### When a username has changed
 
-Grant nên liên kết với định danh nội bộ ổn định và phạm vi, thay vì coi username cũ là căn cứ xác định chủ thể.
+The grant should bind to a stable internal identifier and scope, rather than treating an old username as the anchor identifying the subject.
 
-Khi hiển thị, đọc username hiện tại theo quyền còn hiệu lực. Không tự trả thêm lịch sử username hoặc bí danh cũ vì dữ liệu đó có thể tạo liên kết danh tính mà người dùng đã chủ ý thay đổi.
+At display time, read the current username under still-valid permissions. Do not automatically include rename history or old aliases, because that data can link identities the user intentionally changed.
 
-## 9. Luồng tiết lộ bằng token có quyền hạn hẹp
+## 9. Disclosure flow using a narrow-scoped token
 
-Ví dụ sau chọn gửi liên kết rồi hiển thị username trên một trang ngắn hạn.
+The following example sends a link and then displays the username on a short-lived page.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người yêu cầu
-    participant P as Endpoint công khai
-    participant W as Xử lý nền
-    participant C as Kênh đã đăng ký
-    participant D as Dịch vụ tiết lộ
+    participant U as Requester
+    participant P as Public endpoint
+    participant W as Background processor
+    participant C as Registered channel
+    participant D as Disclosure service
 
-    U->>P: Gửi thông tin liên hệ và phạm vi được phép
-    P-->>U: Phản hồi tiếp nhận chung
-    P->>W: Đưa yêu cầu vào hàng đợi bảo vệ dữ liệu
-    W->>W: Kiểm tra quan hệ liên hệ và chính sách
-    W->>C: Gửi liên kết nếu đủ điều kiện
-    U->>D: Mở liên kết
-    D-->>U: Trang xác nhận trung tính, chưa hiện username
-    U->>D: Xác nhận xem kết quả bằng POST
-    D->>D: Kiểm tra lại, tiêu thụ grant và tạo quyền xem hẹp
-    D-->>U: Hiển thị dữ liệu tối thiểu được phép
+    U->>P: Submit contact and permitted scope
+    P-->>U: Generic intake response
+    P->>W: Enqueue request into data-protected queue
+    W->>W: Check contact binding and policy
+    W->>C: Send link if eligible
+    U->>D: Open link
+    D-->>U: Neutral confirmation page, username not yet shown
+    U->>D: Confirm viewing result via POST
+    D->>D: Re-verify, consume grant, create narrow view permission
+    D-->>U: Display minimal permitted data
 ~~~
 
-### Thuộc tính của grant
+### Grant properties
 
-| Thuộc tính | Mục đích |
+| Property | Purpose |
 | --- | --- |
-| Purpose USERNAME_DISCLOSURE | Không dùng để đặt lại mật khẩu hoặc thay MFA |
-| Danh sách tham chiếu tài khoản được phép | Không tự mở rộng kết quả khi có tài khoản mới |
-| Tenant hoặc phạm vi được phép | Giới hạn quan hệ tổ chức được tiết lộ |
-| Mã quan hệ liên hệ và phiên bản | Phát hiện kênh bị đổi, thu hồi hoặc thay thế |
-| Danh sách trường được phép | Chỉ trả thông tin cần thiết |
-| Thời điểm cấp, hết hạn và trạng thái | Giới hạn vòng đời |
-| Liên kết với context phía máy chủ | Tách bước mở liên kết khỏi bước tiêu thụ |
+| Purpose `USERNAME_DISCLOSURE` | Not usable for password reset or MFA changes |
+| List of permitted account references | Prevents expanding results if a new account appears |
+| Permitted tenant or scope | Restricts which organizational associations are disclosed |
+| Contact binding ID and version | Detects changed, revoked, or replaced channels |
+| List of permitted fields | Returns only necessary information |
+| Issued at, expires at, and status | Bounds lifecycle |
+| Binding to server-side context | Separates opening the link from consuming it |
 
-Token có thể là chuỗi ngẫu nhiên khó đoán, chỉ tham chiếu dữ liệu phía máy chủ. Ví dụ dùng 32 byte ngẫu nhiên từ bộ sinh an toàn là một lựa chọn thiết kế, không phải thông số bắt buộc cho mọi giao thức.
+The token can be an unguessable random string referencing only server-side data. For example, 32 random bytes from a secure generator is a design choice, not a mandatory parameter for every protocol.
 
-Không đưa username hoặc danh sách tenant vào payload chỉ được ký rồi cho rằng chúng đã bí mật. Chữ ký bảo vệ tính toàn vẹn, không tự che nội dung.
+Do not put the username or tenant list into a merely signed payload and assume they are confidential. A signature protects integrity, not confidentiality.
 
-Với token ngẫu nhiên có độ bất định cao, có thể lưu bộ kiểm tra dạng hash theo thiết kế thay vì lưu nguyên token. Không suy rộng cách này thành việc dùng hash nhanh để lưu mật khẩu hoặc câu trả lời dễ đoán.
+For high-entropy random tokens, a hashed verifier can be stored per design instead of the raw token. Do not generalize this approach to using fast hashes for passwords or guessable answers.
 
-### Không tiêu thụ hoặc tiết lộ chỉ vì GET
+### Do not consume or disclose on GET alone
 
-Hệ thống quét email có thể mở liên kết trước người dùng. Trong thiết kế này, GET chỉ kiểm tra sơ bộ và chuẩn bị trang xác nhận trung tính; không trả username trong HTML và không tiêu thụ grant thành công.
+Email scanners may open links before the user does. In this design, `GET` only performs preliminary checks and renders a neutral confirmation page; it does not return the username in HTML and does not consume the grant.
 
-POST xác nhận kiểm tra lại quyền và thực hiện chuyển trạng thái. Khi dùng cookie cho context, request này cần cơ chế CSRF phù hợp.
+A confirmation `POST` re-checks authorization and performs the state transition. When using cookies for context, this request needs appropriate CSRF protection.
 
-Điều khiển xác nhận không chứng minh người bấm là người thật hoặc là chủ tài khoản. Nó giúp tách việc tải tài nguyên khỏi thao tác tiết lộ; bằng chứng và chính sách vẫn quyết định quyền.
+A confirmation control does not prove the clicker is human or the account owner. It separates resource prefetching from the disclosure action; proof and policy still govern access.
 
-Sau khi tiêu thụ, có thể cấp context chỉ đọc ngắn hạn để xem kết quả. **Token được dùng một lần không có nghĩa username chỉ có thể bị nhìn thấy một lần.** Context xem, thời hạn và chính sách đọc lại phải được xác định riêng.
+After consumption, a short-lived read-only context can be issued to view the result. **A single-use token does not mean the username can only be viewed once.** The view context, lifetime, and re-read policy must be defined separately.
 
-## 10. Mã giả xử lý nền và bước tiết lộ
+## 10. Pseudocode for background processing and disclosure
 
-### 10.1. Chỉ gửi qua quan hệ liên hệ được chính sách chấp nhận
+### 10.1. Send only via policy-accepted contact bindings
 
 ~~~java
 void process(UsernameLookupRequested event) {
@@ -378,7 +378,7 @@ void process(UsernameLookupRequested event) {
             event.contact());
 
     if (!plan.isEligible()) {
-        // Trạng thái nội bộ không được công khai qua requestId.
+        // Internal status must not be exposed via requestId.
         processing.finishWithoutPublicDetails(event.requestId());
         return;
     }
@@ -396,21 +396,21 @@ void process(UsernameLookupRequested event) {
             plan.bindingVersion(),
             plan.expiresAt());
 
-    // Kiểm tra lại trạng thái binding trước khi gửi.
-    // Dùng khóa chống gửi trùng cho cùng tác vụ.
+    // Re-check binding status before sending.
+    // Use an idempotency key to prevent duplicate sends for the same job.
     delivery.sendNeutralLinkToRegisteredBinding(
             grant,
             event.requestId());
 }
 ~~~
 
-DisclosurePlan phải là kết quả của chính sách phía máy chủ, không phải danh sách accountId hoặc allowedFields do người gọi gửi lên.
+`DisclosurePlan` must be produced by server-side policy, not from an `accountId` list or `allowedFields` submitted by the caller.
 
-Email trong ví dụ không chứa username. Subject và phần xem trước cũng không thêm vai trò, số tài khoản hoặc tenant riêng tư.
+The email in the example contains no username. Subject and preview text also omit roles, account counts, or private tenants.
 
-Nhà cung cấp gửi email, hàng đợi và cơ chế retry phải được kiểm soát dữ liệu. Việc gửi lại do lỗi tạm thời không được làm phát sinh vô hạn liên kết hoặc làm mới thời hạn grant.
+The mail provider, queue, and retry mechanism must be data-controlled. Retries due to transient errors must not generate unlimited links or extend the grant's expiration.
 
-### 10.2. Kiểm tra lại khi người nhận yêu cầu xem
+### 10.2. Re-check when the recipient requests to view
 
 ~~~java
 DisclosureResult disclose(
@@ -458,105 +458,105 @@ DisclosureResult disclose(
 }
 ~~~
 
-Đây là mã giả; ví dụ giả định các bước chuyển trạng thái có thể phối hợp trong cùng transaction. Một triển khai phân tán phải có cơ chế nhất quán tương ứng, không chỉ sao chép thứ tự gọi hàm.
+This is pseudocode; the example assumes state transitions can be coordinated in one transaction. A distributed implementation must have corresponding consistency mechanisms, not merely copy the call sequence.
 
-Việc kiểm tra lại cần xét:
+Re-validation needs to check:
 
-- Grant chưa dùng, chưa hết hạn, chưa bị thu hồi và đúng mục đích.
-- Context thuộc đúng grant, không bị ghép với yêu cầu khác.
-- Quan hệ liên hệ và phiên bản vẫn hợp lệ.
-- Danh sách tài khoản vẫn nằm trong phạm vi đã cấp.
-- Chính sách hiện tại còn cho phép tiết lộ.
-- Thời hạn view không vượt các giới hạn mà chính sách cho phép.
+- The grant is unused, unexpired, unrevoked, and matches the purpose.
+- The context belongs to the exact grant, not mixed with another request.
+- The contact binding and its version remain valid.
+- The account list remains within the issued scope.
+- Current policy still permits disclosure.
+- The view lifetime does not exceed policy limits.
 
-Trang đọc kết quả tiếp tục kiểm tra context và quyền, chỉ đọc các trường được phép của tài khoản trong phạm vi. Không dùng một opaqueReference như quyền xem mọi hồ sơ hoặc dựa vào việc mã khó đoán để bỏ kiểm tra.
+The result-reading page continues checking the context and permissions, reading only permitted fields for accounts within scope. Do not treat an `opaqueReference` as authorization to view any profile, or rely on its unguessability to skip authorization checks.
 
-Nếu liên hệ bị thu hồi sau khi view được tạo, chính sách đọc phải xử lý được việc đó. Không để một snapshot chứa username sống vô hạn chỉ vì token ban đầu từng hợp lệ.
+If the contact is revoked after the view is created, the read policy must handle that. Do not let a snapshot containing usernames live indefinitely just because the initial token was once valid.
 
-## 11. Hiển thị và phân phối dữ liệu tối thiểu
+## 11. Minimal display and distribution
 
-Khi đã đủ quyền, kết quả nên rõ ràng về việc người dùng nhận được gì:
+Once authorized, the result should be clear about what the user received:
 
 ~~~text
-Tên đăng nhập của tài khoản trong phạm vi đã xác minh:
+Username for the account in the verified scope:
 
 linh.study
 
-Bạn có thể dùng tên này tại trang đăng nhập.
-Nếu quên mật khẩu hoặc mất phương thức MFA,
-hãy sử dụng quy trình khôi phục tương ứng.
+You can use this name on the sign-in page.
+If you forgot your password or lost your MFA method,
+please use the corresponding recovery process.
 
-[Đến trang đăng nhập]
+[Go to sign-in page]
 ~~~
 
-Không hiển thị mật khẩu, mã khôi phục, danh sách thiết bị hoặc vai trò chỉ để làm kết quả trông đầy đủ hơn.
+Do not display passwords, recovery codes, device lists, or roles just to make the result look more complete.
 
-### Không để dữ liệu rò qua đường phụ
+### Prevent data leakage via side channels
 
-- Render username như văn bản bằng cơ chế mã hóa đầu ra phù hợp, không ghép thành HTML tin cậy.
-- Không đưa username hoặc token vào URL trang kết quả.
-- Không tự gửi username cho analytics, công cụ ghi lại phiên hoặc script bên thứ ba.
-- Không tự sao chép vào clipboard; chỉ hỗ trợ sao chép khi người dùng chủ động chọn.
-- Không dùng kết quả trong thông báo đẩy hoặc tiêu đề email nếu chính sách chưa cho phép.
-- Nếu chuyển tới đăng nhập, dùng đường dẫn tin cậy; không truyền định danh trong query chỉ để tự điền.
-- Nếu cần giữ lựa chọn trong cùng hệ thống, dùng cơ chế hẹp phía máy chủ, không tạo session đăng nhập.
+- Render the username as text using proper context-aware output encoding; do not concatenate it as trusted HTML.
+- Do not put the username or token in the result page URL.
+- Do not automatically send the username to analytics, session replay tools, or third-party scripts.
+- Do not auto-copy to clipboard; provide copy functionality only when the user explicitly triggers it.
+- Do not include the result in push notifications or email subjects unless policy permits.
+- If redirecting to sign-in, use a trusted path; do not pass the identifier in query parameters solely to prefill.
+- If preserving a selection within the same system, use a narrow server-side mechanism without creating a sign-in session.
 
-Các trang nhận token và hiển thị kết quả cần chính sách cache và referrer phù hợp, chẳng hạn:
+Pages receiving tokens and displaying results need appropriate cache and referrer policies, such as:
 
 ~~~http
 Cache-Control: no-store
 Referrer-Policy: no-referrer
 ~~~
 
-Những header này không xóa dữ liệu đã đi vào email, log hoặc bản sao do người nhận tạo. Cần giảm dữ liệu ở cả khâu thu thập, phân phối và lưu giữ.
+These headers do not erase data that already entered emails, logs, or copies made by the recipient. Data minimization is needed across collection, distribution, and retention.
 
-Việc đánh giá quyền riêng tư nên xét cả mối liên hệ giữa các dữ kiện, không chỉ từng trường riêng lẻ. Xem [OWASP User Privacy Protection](https://cheatsheetseries.owasp.org/cheatsheets/User_Privacy_Protection_Cheat_Sheet.html).
+Privacy evaluations should examine relationships across facts, not only isolated fields. See [OWASP User Privacy Protection](https://cheatsheetseries.owasp.org/cheatsheets/User_Privacy_Protection_Cheat_Sheet.html).
 
-### Giới hạn bảo mật cần nói rõ
+### Security limits that must be stated clearly
 
-Một khi username đã hiện cho người nhận, dịch vụ không thể bảo đảm họ không ghi lại hoặc chuyển tiếp. View hết hạn chỉ ngăn các lần truy cập sau theo cơ chế của hệ thống; nó không thu hồi được trí nhớ hoặc bản sao đã có.
+Once a username is shown to the recipient, the service cannot guarantee they will not record or forward it. View expiration only blocks subsequent accesses via the system's mechanism; it cannot revoke memory or existing copies.
 
-Đó là lý do cần quyết định đúng trước khi tiết lộ, thay vì dựa hoàn toàn vào thời gian hiển thị ngắn.
+That is why the right decision must be made before disclosure, rather than relying solely on a short display window.
 
-## 12. Chống lạm dụng mà không tạo tín hiệu mới
+## 12. Abuse prevention without creating new signals
 
-Luồng này có thể bị dùng để dò tài khoản, gửi email hàng loạt, gây phiền nhiễu hoặc tiêu tốn tài nguyên.
+This flow can be abused to enumerate accounts, send bulk emails, harass users, or exhaust resources.
 
-### Ngân sách tiếp nhận và ngân sách gửi
+### Intake budgets and delivery budgets
 
-Cần phân biệt:
+Distinguish between:
 
-| Ngân sách | Cách áp dụng |
+| Budget | How it applies |
 | --- | --- |
-| Tiếp nhận theo nguồn gửi | Hạn chế một nguồn tạo quá nhiều yêu cầu |
-| Tiếp nhận theo định danh được cung cấp | Áp dụng cả khi định danh không có tài khoản |
-| Theo phạm vi hoặc toàn dịch vụ | Bảo vệ hệ thống trước nguồn phân tán |
-| Gửi tới kênh đã đăng ký | Giới hạn số email thực sự gửi trong xử lý nền |
-| Đổi token lấy quyền xem | Giới hạn thử token và tạo context |
+| Intake per request source | Limit a single source from generating excessive requests |
+| Intake per submitted identifier | Apply even when the identifier has no account |
+| Per scope or service-wide | Protect the system against distributed sources |
+| Delivery to registered channel | Limit emails actually sent in background processing |
+| Token-to-view exchange | Limit token guessing and context creation |
 
-Nếu chỉ định danh có tài khoản mới gặp cooldown công khai, cooldown lại trở thành tín hiệu tồn tại. Giới hạn gửi thực tế có thể được xử lý nền mà không trả “đã tìm thấy nhưng gửi quá nhiều lần” cho người chưa được xác minh.
+If only identifiers with accounts hit a public cooldown, the cooldown itself becomes an existence signal. Actual delivery limits can be enforced in the background without returning "found, but sent too many times" to unverified callers.
 
-Không chỉ giới hạn theo IP. Đồng thời, không để một người ngoài gửi nhiều yêu cầu làm khóa mọi cách đăng nhập hợp lệ của nạn nhân.
+Do not limit by IP alone. At the same time, do not let an outsider sending many requests lock out all legitimate sign-in paths for the victim.
 
-### Bảo vệ khóa dùng để tương quan
+### Protecting correlation keys
 
-Có thể cần tương quan các lần gửi theo định danh chuẩn hóa. Không mặc định hash nhanh của email làm dữ liệu trở nên ẩn danh: miền giá trị có thể được đoán và kiểm tra lại.
+Correlating deliveries by normalized identifier may be necessary. Do not assume a fast hash of an email renders data anonymous: the input domain can be guessed and re-tested.
 
-Một khóa giả danh bằng HMAC với bí mật máy chủ là một lựa chọn cho mục đích hẹp, nhưng vẫn cần quản lý khóa, thời hạn lưu và quyền truy cập. Dữ liệu có thể liên kết các lần yêu cầu vẫn là dữ liệu cần bảo vệ.
+A pseudonymous key using HMAC with a server secret is an option for narrow purposes, yet it still requires key management, retention bounds, and access control. Data capable of linking requests remains protected data.
 
-### Không gửi nội dung cho mọi địa chỉ để giả lập hoạt động
+### Do not send messages to every address to simulate activity
 
-Gửi email tới cả địa chỉ không khớp có thể tạo thêm thư rác, chi phí và cách lạm dụng dịch vụ gửi. Không cần xem đây là biện pháp mặc định để làm hai nhánh giống nhau.
+Sending email even to unmatched addresses can generate spam, costs, and mail-service abuse. Do not treat this as a default way to make both branches look identical.
 
-Trong thiết kế minh họa, người gọi công khai không được biết kết quả gửi. Người đọc được kênh nhận có thể quan sát việc có thư hoặc nội dung tiếp theo; mức thông tin cho nhóm đó phải được đánh giá riêng theo chính sách.
+In the illustrative design, the public caller learns nothing about the delivery outcome. Someone with read access to the receiving channel can observe whether a message arrives and its follow-up content; the information level exposed to that group must be assessed separately under policy.
 
-Phản hồi công khai chống dò không có nghĩa hệ thống bảo đảm che được mọi quan hệ với dịch vụ khỏi một người đã chiếm kênh liên hệ.
+Anti-enumeration public responses do not mean the system guarantees hiding every service relationship from someone who has already compromised the contact channel.
 
-## 13. Log, công cụ hỗ trợ và các kênh truy cập khác
+## 13. Logs, support tools, and other access channels
 
-### 13.1. Log không được trở thành danh bạ tài khoản
+### 13.1. Logs must not become an account directory
 
-Có thể ghi sự kiện theo loại:
+Events can be recorded by type:
 
 ~~~text
 USERNAME_RECOVERY_REQUEST_ACCEPTED
@@ -566,44 +566,44 @@ USERNAME_DISCLOSURE_DENIED
 USERNAME_DISCLOSURE_EXPIRED
 ~~~
 
-Dữ liệu đi kèm chỉ nên đủ cho điều tra và vận hành trong hệ thống được phân quyền. Nếu cần tham chiếu nội bộ, không dùng trường đó như dữ liệu public trong response.
+Accompanying data should only be sufficient for investigation and operations inside an access-controlled system. If an internal reference is needed, do not expose that field as public response data.
 
-Không ghi nguyên:
+Never log verbatim:
 
-- Token, cookie hoặc CSRF token.
-- URL đầy đủ có tham số mang quyền.
-- Response chứa danh sách username.
-- Toàn bộ địa chỉ liên hệ nếu mục đích log không cần.
-- Quan hệ email, username và tenant vào nhãn metric hoặc analytics.
+- Tokens, cookies, or CSRF tokens.
+- Full URLs with capability parameters.
+- Responses containing username lists.
+- Full contact addresses when the log purpose does not require them.
+- Email, username, and tenant relationships inside metric labels or analytics.
 
-OWASP phân biệt dữ liệu cần ghi với dữ liệu phải loại bỏ hoặc bảo vệ đặc biệt, bao gồm token và dữ liệu cá nhân. Xem [OWASP Logging: Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
+OWASP distinguishes data that should be logged from data that must be excluded or specially protected, including tokens and personal data. See [OWASP Logging: Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
 
-Hàng đợi và dead-letter queue cũng có thể chứa đầu vào liên hệ. Cần hạn chế quyền đọc, bảo vệ nội dung và có vòng đời lưu giữ, không chỉ che log của ứng dụng web.
+Queues and dead-letter queues can also contain contact inputs. Read access must be restricted, contents protected, and retention enforced—not just web-app logs masked.
 
-### 13.2. Nhân viên hỗ trợ cũng cần ranh giới tiết lộ
+### 13.2. Support staff also need disclosure boundaries
 
-Nếu API công khai không tiết lộ username nhưng nhân viên đọc tên đó chỉ sau khi người gọi nói đúng email hoặc ngày sinh, đường tiết lộ vẫn còn.
+If the public API does not disclose usernames, yet a staff member reads the name aloud as soon as a caller recites the right email or date of birth, the disclosure leak still exists.
 
-Công cụ hỗ trợ cần tách:
+Support tools need to separate:
 
-- Quyền tìm hồ sơ để xử lý sự cố.
-- Quyền xem những trường nào.
-- Quyền tiết lộ cho người đang liên hệ.
-- Quyền thay đổi phương thức khôi phục.
+- Permission to locate profiles to handle incidents.
+- Permission regarding which fields can be viewed.
+- Permission regarding what can be disclosed to the caller.
+- Permission to modify recovery methods.
 
-Một nhân viên nhìn được hồ sơ không có nghĩa mọi người gọi đều được nghe nội dung hồ sơ đó. Những lần truy cập và tiết lộ nhạy cảm cần được ghi nhận theo chính sách.
+Staff being able to see a profile does not mean every caller is entitled to hear that profile's contents. Sensitive accesses and disclosures must be logged per policy.
 
-### 13.3. Không chỉ sửa một endpoint
+### 13.3. Do not fix only one endpoint
 
-Cần xem cùng một loại rò rỉ ở đăng nhập, đăng ký, yêu cầu mật khẩu mới, API di động, công cụ tìm thành viên và giao diện quản trị.
+Check for the same leak across sign-in, registration, password reset requests, mobile APIs, member lookup tools, and admin interfaces.
 
-Việc khóa một đường tiết lộ không hiệu quả nếu đường khác vẫn trả “email đã tồn tại” hoặc danh sách tài khoản cho cùng người gọi mà không có căn cứ phù hợp. Mức công khai của từng chức năng cần được quyết định có chủ ý.
+Closing one disclosure path is ineffective if another path still returns "email already exists" or account lists to the same caller without proper basis. The public exposure of every feature must be a deliberate decision.
 
-## 14. Ví dụ xuyên suốt: một email liên quan đến hai phạm vi
+## 14. End-to-end example: one email across two scopes
 
-Linh quên username ở một hệ thống học tập. Địa chỉ linh@example.test cũng từng được dùng cho một tài khoản trong một nhóm riêng tư. Mọi dữ liệu trong ví dụ đều giả định.
+Linh forgot her username on a learning system. The address `linh@example.test` was also used for an account in a private group. All data in this example is hypothetical.
 
-Thiết kế yếu trả:
+Weak design returns:
 
 ~~~json
 {
@@ -620,51 +620,51 @@ Thiết kế yếu trả:
 }
 ~~~
 
-Người chỉ biết email đã được xác nhận cả hai quan hệ.
+Someone knowing only the email has both relationships confirmed.
 
-Thiết kế thay thế:
+Alternative design:
 
-1. Endpoint tiếp nhận trả thông báo chung, không nói có hai tài khoản.
-2. Phạm vi yêu cầu được giữ trong khuôn khổ mà giao diện đó cho phép, không tra cứu để quảng bá các nhóm riêng tư.
-3. Xử lý nền đánh giá quan hệ liên hệ hiện tại và chính sách của phạm vi học tập.
-4. Nếu đủ điều kiện, hệ thống gửi liên kết trung tính qua kênh đã đăng ký.
-5. Khi Linh yêu cầu xem, máy chủ kiểm tra lại grant và quan hệ liên hệ.
-6. Kết quả chỉ cho biết linh.study nếu đó là tập được cấp quyền; không kèm totalCount của các phạm vi khác.
-7. Linh dùng username tại trang đăng nhập và vẫn phải thực hiện mật khẩu, MFA hoặc passkey theo luồng bình thường.
+1. The intake endpoint returns a generic message without stating there are two accounts.
+2. The request scope stays within the boundaries permitted by that interface, without querying to advertise private groups.
+3. Background processing evaluates current contact bindings and the learning scope's policy.
+4. If eligible, the system sends a neutral link over the registered channel.
+5. When Linh requests to view, the server re-checks the grant and contact binding.
+6. The result reveals only `linh.study` if that is the authorized set; it does not include `totalCount` across other scopes.
+7. Linh uses the username on the sign-in page and still has to complete password, MFA, or passkey as normal.
 
-Nếu hộp thư này là địa chỉ dùng chung hoặc đang có dấu hiệu bị chiếm, chính sách có thể yêu cầu thêm bằng chứng trước bước 6. Hệ thống không coi việc email từng được xác minh nhiều năm trước là bảo đảm vĩnh viễn về người hiện tại.
+If this mailbox is a shared address or shows signs of compromise, policy may require extra proof before step 6. The system does not treat an email verified years ago as a permanent guarantee of the current user.
 
-Nếu Linh đồng thời mất mật khẩu và thiết bị MFA, chức năng xem username chỉ giải quyết việc nhớ định danh. Không dùng grant tiết lộ để tự chuyển sang đặt lại mật khẩu, tắt MFA hoặc đăng ký khóa mới.
+If Linh also lost her password and MFA device, viewing the username only solves recalling the identifier. Do not use the disclosure grant to pivot automatically into resetting the password, disabling MFA, or registering a new key.
 
-## 15. Các tình huống cần kiểm chứng khi triển khai
+## 15. Scenarios to verify during implementation
 
-Bảng dưới mô tả kết quả mong muốn để xây dựng kiểm tra, không phải kết quả kiểm thử đã chạy.
+The table below describes expected outcomes for building tests, not test results already run.
 
-| Tình huống | Kết quả mong muốn |
+| Scenario | Expected outcome |
 | --- | --- |
-| Email hợp lệ có tài khoản so với không có tài khoản | Phản hồi công khai không xác nhận kết quả tra cứu |
-| Tài khoản hoạt động so với bị vô hiệu | Không công khai trạng thái qua nội dung hoặc mã HTTP |
-| Kênh chưa xác minh hoặc đã bị thay thế | Không tự gửi username qua quan hệ không còn đủ điều kiện |
-| Người gọi yêu cầu gửi kết quả tới địa chỉ mới | Không chuyển dữ liệu sang kênh đó chỉ theo request |
-| Có một, nhiều hoặc không có tài khoản khớp | Không lộ số lượng trước khi được cấp quyền |
-| Cùng email ở nhiều tenant | Không mở rộng kết quả ra ngoài phạm vi được phép |
-| Response chung nhưng client có state chứa username | Bị coi là rò rỉ và phải loại bỏ dữ liệu khỏi response |
-| Chỉ nhánh có tài khoản gọi dịch vụ email chậm | Độ trễ đó không được đi vào response công khai |
-| Chỉ tài khoản có thật bị chặn gửi | Không trả trạng thái gửi hoặc cooldown làm lộ kết quả |
-| Thử theo nhiều IP | Có kiểm soát theo định danh và phạm vi ngoài IP |
-| Nhập nhiều biến thể của cùng địa chỉ | Dùng hợp đồng định danh nhất quán, không tự gộp sai |
-| Hệ thống quét email mở GET | Chưa nhận username và chưa tiêu thụ grant thành công |
-| Token bị dùng sai mục đích | Không cho đặt mật khẩu, thay MFA hoặc thêm passkey |
-| Hai request đồng thời tiêu thụ một grant | Chỉ một lần chuyển sang quyền xem được tạo hợp lệ |
-| Kênh bị đổi sau khi phát token | Bước tiết lộ phát hiện thay đổi theo chính sách |
-| Username đổi trước khi xem kết quả | Không trả lịch sử tên cũ ngoài quyền đã cấp |
-| Sửa accountId, tenant hoặc trường cần trả | Không vượt danh sách và phạm vi do máy chủ cấp |
-| View hết hạn hoặc quan hệ liên hệ bị thu hồi | Không tiếp tục đọc nhờ context cũ |
-| Người yêu cầu biết tiểu sử của nạn nhân | Không được tiết lộ qua hỗ trợ chỉ bằng những dữ kiện đó |
-| Kiểm tra proxy log, APM, hàng đợi và analytics | Không có bản sao không cần thiết của token hoặc liên kết định danh |
-| Nhìn thấy username rồi gọi endpoint khôi phục khác | Vẫn phải đáp ứng chính sách bằng chứng riêng |
-| Gửi nhiều yêu cầu chưa xác minh nhắm vào nạn nhân | Không tự khóa tài khoản hoặc thu hồi session hợp lệ |
+| Valid email with an account vs. without an account | Public response does not confirm the lookup outcome |
+| Active account vs. disabled account | Status is not exposed via body or HTTP status code |
+| Unverified or replaced channel | Username is not sent via an ineligible binding |
+| Caller asks to send results to a new address | Data is not routed to that channel based solely on the request |
+| One, many, or zero matching accounts | Count is not exposed before authorization |
+| Same email across multiple tenants | Results do not expand beyond the permitted scope |
+| Generic response, yet client state contains username | Considered a leak; data must be removed from the response |
+| Only the matched branch calls a slow email service | That latency must not enter the public response |
+| Only real accounts hit delivery throttling | Do not return delivery status or cooldown revealing the outcome |
+| Probing across multiple IPs | Controls exist per identifier and scope in addition to IP |
+| Submitting multiple variants of the same address | Use consistent identifier contract; do not merge wrongly |
+| Email scanner opens GET | Does not receive username and does not consume the grant |
+| Token misused for another purpose | Disallowed from setting password, changing MFA, or adding passkeys |
+| Two concurrent requests consume one grant | At most one transitions validly to view permission |
+| Channel changes after token issuance | Disclosure step detects the change per policy |
+| Username changes before viewing result | Does not return old rename history outside granted permission |
+| Tampering with `accountId`, `tenant`, or requested fields | Cannot exceed the server-issued list and scope |
+| Expired view or revoked contact binding | Cannot continue reading via old context |
+| Requester knows victim's biographical info | Not disclosed via support based solely on those facts |
+| Inspecting proxy logs, APM, queues, and analytics | No unnecessary copies of tokens or identity links |
+| Seeing username then calling another recovery endpoint | Must still satisfy separate proof policy |
+| Sending many unverified requests targeting a victim | Does not lock the account or revoke valid sessions |
 
-Khi đánh giá hiệu quả chống dò, cần so sánh cả nội dung, mã HTTP, redirect, cookie, kích thước phản hồi và phân bố độ trễ trong môi trường được phép kiểm tra. Một response đơn lẻ trông giống nhau chưa đủ để kết luận không có rò rỉ.
+When evaluating anti-enumeration effectiveness, compare body, HTTP status, redirects, cookies, response size, and latency distributions in an authorized test environment. A single response looking identical is not enough to conclude there is no leak.
 
-Khôi phục tên đăng nhập cần giúp người được phép nhận đúng định danh, đồng thời giữ kín những quan hệ chưa được cấp quyền biết. Ranh giới quan trọng là từ yêu cầu công khai sang bằng chứng kiểm soát kênh, rồi từ bằng chứng đó sang tập dữ liệu được phép tiết lộ; không bước nào tự cấp quyền đăng nhập hoặc thay phương thức xác thực.
+Username recovery must help authorized users obtain the right identifier while keeping unauthorized relationships confidential. The critical boundaries run from public request to channel-control proof, and from that proof to the permitted disclosure dataset; no step automatically grants sign-in access or changes authentication methods.

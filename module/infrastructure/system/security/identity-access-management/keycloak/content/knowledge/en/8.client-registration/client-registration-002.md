@@ -1,151 +1,151 @@
-# Public client, confidential client và khả năng giữ bí mật
+# Public Clients, Confidential Clients, and Secret-Keeping Capability
 
-Khi đăng ký một client với Keycloak, quyết định đầu tiên không nên là ứng dụng viết bằng công nghệ gì, mà là **thành phần nào thực hiện giao thức và thành phần đó có thể giữ thông tin xác thực khỏi người dùng cuối hay không**.
+When registering a client with Keycloak, the first decision should not be what technology the application is written in, but **which component executes the protocol and whether that component can keep credentials away from the end user**.
 
-Một ứng dụng chạy hoàn toàn trong trình duyệt hoặc được phân phối tới thiết bị người dùng thường không thể giữ một client secret dùng chung. Một backend được tổ chức kiểm soát có thể giữ secret hoặc private key trong môi trường máy chủ và dùng chúng để xác thực với Keycloak. Sự khác biệt này là cơ sở để phân loại public client và confidential client.
+An application running entirely in a browser or distributed to user devices usually cannot keep a shared client secret. A backend controlled by the organization can keep a secret or private key in a server environment and use it to authenticate with Keycloak. This difference is the basis for classifying public clients and confidential clients.
 
-Bài học thuộc chương **Đăng ký client**, áp dụng cho Keycloak như nền tảng danh tính tập trung. Nội dung tập trung vào OAuth 2.0 và OpenID Connect, không phụ thuộc ngôn ngữ lập trình hay framework bảo mật của ứng dụng.
+This lesson belongs to the **Client Registration** chapter and applies to Keycloak as a centralized identity platform. The content focuses on OAuth 2.0 and OpenID Connect, independent of the application's programming language or security framework.
 
-## 1. Client là thành phần tham gia giao thức
+## 1. A Client Is a Protocol-Participating Component
 
-Trong OAuth và OIDC, client là thành phần yêu cầu hoặc sử dụng quá trình cấp token theo cấu hình đã đăng ký. Client có thể là:
+In OAuth and OIDC, a client is the component that requests or uses the token issuance process according to a registered configuration. A client can be:
 
-- Ứng dụng web chạy trong trình duyệt.
-- Ứng dụng di động hoặc desktop.
-- Backend của ứng dụng web.
-- Backend phục vụ riêng cho frontend, thường gọi là BFF.
-- Dịch vụ chạy nền gọi API bằng danh tính máy.
+- A web application running in a browser.
+- A mobile or desktop application.
+- A web application's backend.
+- A dedicated backend serving a frontend, commonly called a BFF.
+- A background service calling APIs using a machine identity.
 
-Một sản phẩm có thể chứa nhiều thành phần với khả năng bảo vệ thông tin xác thực khác nhau. Không nhất thiết dùng một đăng ký client duy nhất cho toàn bộ sản phẩm.
+A product may contain multiple components with different credential protection capabilities. It is not necessary to use a single client registration for the entire product.
 
-Ví dụ:
+For example:
 
 ```text
-Nền tảng học trực tuyến
-├── SPA trong trình duyệt
-├── Ứng dụng di động
-├── Backend quản lý phiên
-└── Tác vụ đồng bộ dữ liệu ban đêm
+Online learning platform
+├── SPA in browser
+├── Mobile application
+├── Session-managing backend
+└── Nightly data sync job
 ```
 
-SPA và ứng dụng di động thường là public client khi chúng trực tiếp thực hiện luồng OAuth. Backend và tác vụ nền có thể là confidential client nếu được vận hành trong môi trường giữ được thông tin xác thực.
+The SPA and mobile app are usually public clients when they directly execute OAuth flows. The backend and background job can be confidential clients if operated in an environment capable of keeping credentials.
 
-## 2. Public và confidential có nghĩa gì?
+## 2. What Do Public and Confidential Mean?
 
-| Tiêu chí | Public client | Confidential client |
+| Criterion | Public Client | Confidential Client |
 |---|---|---|
-| Giữ thông tin xác thực dùng chung khỏi người dùng cuối | Không thể dựa vào khả năng này | Có thể trong kiến trúc và môi trường vận hành phù hợp |
-| Xác thực client bằng secret hoặc private key với Keycloak | Không dựa vào một bí mật dùng chung được nhúng trong bản phân phối | Có cơ chế xác thực client được cấu hình |
-| Ví dụ thường gặp | SPA, ứng dụng mobile hoặc desktop trực tiếp làm OAuth | Backend web, BFF, dịch vụ máy–máy |
-| Luồng tương tác thường dùng | Authorization Code với PKCE | Authorization Code, thường kết hợp PKCE, hoặc client credentials nếu đúng mục đích |
-| Có thể nhận token? | Có | Có |
-| Có nghĩa được truy cập ẩn danh? | Không | Không |
+| Keep shared credentials away from end users | Cannot rely on this capability | Possible within an appropriate architecture and operating environment |
+| Authenticate client with secret or private key to Keycloak | Does not rely on a shared secret embedded in the distribution | Has a configured client authentication mechanism |
+| Common examples | SPA, mobile, or desktop app performing OAuth directly | Web backend, BFF, machine-to-machine service |
+| Common interactive flow | Authorization Code with PKCE | Authorization Code, often combined with PKCE, or client credentials if appropriate for purpose |
+| Can it receive tokens? | Yes | Yes |
+| Does it mean anonymous access? | No | No |
 
-Từ `public` nói về giới hạn bảo vệ thông tin xác thực của client. Nó không có nghĩa người dùng không cần đăng nhập, token không được kiểm tra hoặc API phải mở công khai.
+The word `public` refers to the client's limitation in protecting credentials. It does not mean users do not need to log in, tokens are not validated, or APIs must be open publicly.
 
-Từ `confidential` cũng không nói rằng token đã được mã hóa hay ứng dụng tự có mọi quyền. Nó chỉ là cơ sở cho việc dùng cơ chế xác thực client phù hợp với khả năng bảo vệ thông tin xác thực.
+The word `confidential` also does not mean tokens are encrypted or the application inherently has all permissions. It is simply the basis for using a client authentication mechanism consistent with the capability to protect credentials.
 
-## 3. Client ID là định danh, không phải bí mật
+## 3. Client ID Is an Identifier, Not a Secret
 
-`client_id` giúp Keycloak xác định đăng ký client và cấu hình cần áp dụng. Giá trị này thường xuất hiện trong yêu cầu điều hướng của trình duyệt, nên không được dùng làm bằng chứng duy nhất rằng người gọi là client đáng tin cậy.
+`client_id` helps Keycloak identify the client registration and configuration to apply. This value typically appears in browser redirect requests, so it must not be used as the sole proof that the caller is a trusted client.
 
-Ví dụ:
+For example:
 
 ```text
 client_id=learning-spa
 ```
 
-Người khác biết giá trị đó không đồng nghĩa họ biết client secret hay có quyền của một người dùng. Tuy nhiên, Keycloak vẫn phải kiểm tra redirect URI, luồng được phép, PKCE và các điều kiện giao thức tương ứng.
+Someone else knowing that value does not mean they know the client secret or have a user's permissions. However, Keycloak must still validate the redirect URI, allowed flows, PKCE, and corresponding protocol conditions.
 
-Ngược lại, `client_secret` hoặc private key dùng để xác thực client là dữ liệu cần được bảo vệ. Gửi cả `client_id` và một chuỗi mang tên `secret` từ JavaScript không làm ứng dụng trở thành confidential nếu mọi người đều có thể đọc được chuỗi đó.
+Conversely, a `client_secret` or private key used to authenticate a client is data that must be protected. Sending both `client_id` and a string named `secret` from JavaScript does not make the application confidential if anyone can read that string.
 
-## 4. Vì sao SPA và ứng dụng phân phối không giữ được secret dùng chung?
+## 4. Why Cannot SPAs and Distributed Apps Keep a Shared Secret?
 
-### 4.1. Mã chạy trong trình duyệt nằm trong phạm vi người dùng quan sát
+### 4.1. Code Running in the Browser Is Observable by the User
 
-Nếu một secret xuất hiện trong bundle JavaScript, mã nguồn trang, file cấu hình tải về hoặc request do trình duyệt gửi, người dùng có thể lấy được nó.
+If a secret appears in a JavaScript bundle, page source, downloaded configuration file, or browser-sent request, users can extract it.
 
-Các cách sau không tạo ra khả năng giữ bí mật:
+The following approaches do not create secret-keeping capability:
 
-- Minify hoặc làm rối mã JavaScript.
-- Đổi tên biến chứa secret.
-- Mã hóa secret nhưng đặt luôn khóa giải mã trong ứng dụng.
-- Đưa secret vào biến môi trường của quá trình build frontend rồi đóng gói vào bundle.
-- Chỉ ẩn giá trị khỏi giao diện người dùng.
+- Minifying or obfuscating JavaScript code.
+- Renaming the variable holding the secret.
+- Encrypting the secret while placing the decryption key inside the application.
+- Putting the secret into a frontend build-time environment variable and bundling it.
+- Simply hiding the value from the user interface.
 
-Biến môi trường ở thời điểm build không đồng nghĩa biến đó chỉ tồn tại trên máy chủ. Nếu kết quả được đưa vào mã gửi xuống trình duyệt, giá trị đã trở thành dữ liệu của bản phân phối.
+A build-time environment variable does not mean that variable exists only on the server. If the result is included in code sent to the browser, the value has become part of the distribution data.
 
-### 4.2. Bản cài mobile và desktop cũng được phân phối ra ngoài
+### 4.2. Mobile and Desktop Installers Are Also Distributed Externally
 
-Một secret cố định được nhúng vào mọi bản cài có thể bị trích xuất bằng phân tích ứng dụng, bộ nhớ hoặc hành vi chạy. Kho lưu trữ an toàn trên thiết bị hữu ích để bảo vệ dữ liệu riêng của một bản cài, nhưng không biến một secret chung đã phân phối cho mọi người thành bí mật chỉ nhà phát triển biết.
+A static secret embedded into every installer can be extracted by analyzing the application, memory, or runtime behavior. On-device secure storage is useful for protecting data specific to one installation, but it does not turn a shared secret distributed to everyone into a secret known only to the developer.
 
-Một số kiến trúc nâng cao có thể dùng khóa riêng theo từng thiết bị hoặc cơ chế xác thực khác. Chúng cần thiết kế, cấp phát và quản lý khóa riêng; không phải lý do để nhúng cùng một client secret vào mọi bản cài rồi coi đó là confidential client.
+Some advanced architectures may use per-device private keys or other authentication mechanisms. These require dedicated key design, provisioning, and management; they are not a reason to embed the same client secret into every installation and call it a confidential client.
 
-### 4.3. Backend là một ranh giới khác
+### 4.3. A Backend Is a Different Boundary
 
-Nếu trình duyệt chỉ nói chuyện với một backend, còn backend giữ thông tin xác thực và thực hiện trao đổi token với Keycloak, backend có thể là confidential client. Secret phải ở backend; không được trả về trình duyệt qua một endpoint cấu hình.
+If the browser only talks to a backend, and the backend holds the credentials and performs the token exchange with Keycloak, the backend can be a confidential client. The secret must stay on the backend; it must not be returned to the browser via a configuration endpoint.
 
-Việc sản phẩm có backend chưa đủ để gọi mọi thành phần là confidential. Cần xác định chính xác ai nhận authorization code, ai gọi token endpoint và thông tin xác thực đi qua đâu.
+Merely having a backend in the product is not enough to call every component confidential. You must determine exactly who receives the authorization code, who calls the token endpoint, and where credentials pass through.
 
-## 5. Cấu hình tương ứng trong Keycloak
+## 5. Corresponding Configuration in Keycloak
 
-Đối với client OIDC, giao diện Keycloak hiện nay thường dùng lựa chọn **Client authentication**:
+For OIDC clients, the current Keycloak UI typically uses the **Client authentication** option:
 
-- Tắt: phù hợp với public client không xác thực bằng thông tin bí mật của client.
-- Bật: client cần phương thức xác thực phù hợp, thường được dùng cho confidential client.
+- Off: suitable for a public client that does not authenticate using client secrets.
+- On: the client requires an appropriate authentication method, typically used for a confidential client.
 
-Ở các phiên bản hoặc tài liệu cũ, cách trình bày có thể dùng lựa chọn access type như `public` hoặc `confidential`. Cần đọc theo ý nghĩa khả năng xác thực của client, không chỉ theo vị trí một nút trong giao diện.
+In older versions or documentation, the presentation may use an access type option such as `public` or `confidential`. Read it according to the meaning of the client's authentication capability, not merely by the position of a toggle in the UI.
 
-### 5.1. Không nhầm các công tắc khác nhau
+### 5.1. Do Not Confuse Different Toggles
 
-| Thiết lập hoặc khả năng | Ý nghĩa chính |
+| Setting or Capability | Primary Meaning |
 |---|---|
-| Client authentication | Client có xác thực với Keycloak bằng phương thức cấu hình hay không |
-| Standard flow | Cho phép luồng Authorization Code tương ứng |
-| Service account hoặc khả năng client credentials | Cho phép client dùng danh tính máy theo cấu hình |
-| Direct access grants | Liên quan đến luồng gửi thông tin đăng nhập người dùng trực tiếp, không biến client thành confidential |
-| Authorization Services | Khả năng quản lý resource, scope và policy cho resource server khi được cấu hình |
+| Client authentication | Whether the client authenticates with Keycloak using a configured method |
+| Standard flow | Enables the corresponding Authorization Code flow |
+| Service account or client credentials capability | Allows the client to use a machine identity per configuration |
+| Direct access grants | Relates to sending user login credentials directly; does not make a client confidential |
+| Authorization Services | Capability to manage resources, scopes, and policies for a resource server when configured |
 
-Bật `Authorization` không có nghĩa đã bật xác thực client. Bật client authentication cũng không tự cấp quyền quản trị realm.
+Enabling `Authorization` does not mean client authentication is enabled. Enabling client authentication also does not automatically grant realm administration permissions.
 
-### 5.2. Confidential không bắt buộc chỉ dùng shared secret
+### 5.2. Confidential Does Not Require Using Only a Shared Secret
 
-Tùy cấu hình và khả năng được hỗ trợ, client có thể xác thực bằng secret hoặc cơ chế dựa trên chữ ký, chẳng hạn JWT được ký bằng private key. Cần chọn phương thức theo yêu cầu vận hành và quản lý khóa.
+Depending on configuration and supported capabilities, a client can authenticate using a secret or a signature-based mechanism, such as a JWT signed with a private key. Choose the method based on operational and key management requirements.
 
-Không phải confidential client nào cũng nên lấy một chuỗi secret rồi sao chép vào nhiều dịch vụ. Một hệ thống có nhiều workload nên cân nhắc danh tính riêng, phạm vi riêng và cách xoay vòng phù hợp.
+Not every confidential client should take one secret string and copy it across multiple services. A system with multiple workloads should consider separate identities, separate scopes, and appropriate rotation methods.
 
-## 6. Authorization Code với PKCE cho public client
+## 6. Authorization Code with PKCE for Public Clients
 
-### 6.1. Mục đích của PKCE
+### 6.1. Purpose of PKCE
 
-Public client không có secret dùng chung đáng tin cậy để xác thực ở token endpoint. PKCE ràng buộc authorization code với một giá trị ngẫu nhiên do client tạo riêng cho lần yêu cầu đó.
+A public client has no reliable shared secret to authenticate at the token endpoint. PKCE binds the authorization code to a random value generated by the client specifically for that request.
 
-Quá trình khái quát:
+Overview of the process:
 
-1. Client tạo `code_verifier` có entropy cao.
-2. Client tính `code_challenge` từ verifier bằng phương thức `S256`.
-3. Client gửi challenge trong yêu cầu cấp authorization code.
-4. Sau khi nhận code, client gửi code cùng verifier đến token endpoint.
-5. Keycloak kiểm tra verifier khớp challenge trước khi cấp token.
+1. The client generates a high-entropy `code_verifier`.
+2. The client computes `code_challenge` from the verifier using the `S256` method.
+3. The client sends the challenge in the authorization code request.
+4. After receiving the code, the client sends the code along with the verifier to the token endpoint.
+5. Keycloak verifies that the verifier matches the challenge before issuing tokens.
 
 ```text
 code_challenge = BASE64URL(SHA256(code_verifier))
 ```
 
-Cách mã hóa, tập ký tự và độ dài phải tuân theo thư viện/giao thức được sử dụng. Không dùng một verifier cố định cho mọi người dùng hoặc mọi phiên.
+The encoding, character set, and length must follow the library/protocol used. Do not reuse a fixed verifier across all users or all sessions.
 
-### 6.2. Ví dụ yêu cầu điều hướng
+### 6.2. Example Redirect Request
 
-Các giá trị dưới đây là placeholder minh họa, không phải một yêu cầu có thể chạy nguyên trạng:
+The values below are illustrative placeholders, not a request runnable as-is:
 
 ```http
 GET /realms/learning/protocol/openid-connect/auth?response_type=code&client_id=learning-spa&redirect_uri=https%3A%2F%2Flearn.example.com%2Fcallback&scope=openid%20profile&state=<random-state>&nonce=<random-nonce>&code_challenge=<challenge>&code_challenge_method=S256 HTTP/1.1
 Host: sso.example.com
 ```
 
-Client phải quản lý và kiểm tra các giá trị tương quan theo thư viện và luồng OIDC. PKCE, `state` và `nonce` có trách nhiệm khác nhau; không bỏ kiểm tra của thư viện chỉ vì đã bật PKCE.
+The client must manage and verify correlation values according to the library and OIDC flow. PKCE, `state`, and `nonce` have different responsibilities; do not skip the library's checks just because PKCE is enabled.
 
-### 6.3. Đổi code lấy token
+### 6.3. Exchanging the Code for Tokens
 
 ```http
 POST /realms/learning/protocol/openid-connect/token HTTP/1.1
@@ -155,46 +155,46 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=authorization_code&client_id=learning-spa&code=<authorization-code>&redirect_uri=https%3A%2F%2Flearn.example.com%2Fcallback&code_verifier=<original-verifier>
 ```
 
-Không có client secret trong yêu cầu của public client này. Keycloak vẫn kiểm tra code, client, redirect URI, PKCE và các điều kiện khác của luồng.
+There is no client secret in this public client's request. Keycloak still checks the code, client, redirect URI, PKCE, and other flow conditions.
 
-### 6.4. PKCE không thay thế mọi cơ chế bảo vệ
+### 6.4. PKCE Does Not Replace Every Protection Mechanism
 
-PKCE bảo vệ mối ràng buộc của code với yêu cầu gốc. Nó không tự xử lý:
+PKCE protects the binding of the code to the original request. It does not handle:
 
-- Mã độc hoặc XSS chạy trong chính ứng dụng.
-- Token đã bị lộ sau khi cấp.
-- Redirect URI quá rộng.
-- API không xác minh audience hoặc role.
-- Phiên ứng dụng được thiết kế không an toàn.
+- Malicious code or XSS running inside the application itself.
+- Tokens exposed after issuance.
+- Overly broad redirect URIs.
+- APIs not verifying audience or roles.
+- Insecurely designed application sessions.
 
-Public client cần PKCE cùng cấu hình redirect chặt chẽ, thư viện OIDC phù hợp và cách quản lý token tương xứng với môi trường chạy.
+Public clients need PKCE together with strict redirect configuration, an appropriate OIDC library, and token management suited to the runtime environment.
 
-## 7. Confidential client trong ứng dụng web có backend
+## 7. Confidential Clients in Backend Web Applications
 
-### 7.1. Code được đổi tại máy chủ
+### 7.1. Code Is Exchanged on the Server
 
-Trong mô hình backend web, trình duyệt được chuyển tới Keycloak để xác thực, sau đó code quay về callback của backend. Backend dùng thông tin xác thực của mình để đổi code lấy token.
+In the web backend model, the browser is redirected to Keycloak to authenticate, and then the code returns to the backend's callback. The backend uses its credentials to exchange the code for tokens.
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
-    participant W as Backend web
+    participant B as Browser
+    participant W as Web Backend
     participant K as Keycloak
-    B->>W: Bắt đầu đăng nhập
-    W-->>B: Điều hướng tới Keycloak
-    B->>K: Yêu cầu xác thực
-    K-->>B: Chuyển về callback với code
-    B->>W: Gửi code tới callback
-    W->>K: Code, PKCE verifier và xác thực client
-    K-->>W: Token
-    W-->>B: Phiên ứng dụng theo thiết kế
+    B->>W: Start login
+    W-->>B: Redirect to Keycloak
+    B->>K: Authentication request
+    K-->>B: Redirect to callback with code
+    B->>W: Send code to callback
+    W->>K: Code, PKCE verifier, and client authentication
+    K-->>W: Tokens
+    W-->>B: Application session per design
 ```
 
-Thông tin xác thực client và token có thể được giữ ở backend. Trình duyệt có thể chỉ giữ cookie phiên ứng dụng theo kiến trúc đã chọn.
+Client credentials and tokens can be kept on the backend. The browser may only hold an application session cookie according to the chosen architecture.
 
-### 7.2. Ví dụ dùng client secret
+### 7.2. Example Using Client Secret
 
-Với phương thức `client_secret_basic` đã được cấu hình, hình dạng yêu cầu có thể là:
+With the `client_secret_basic` method configured, the request shape may look like:
 
 ```http
 POST /realms/learning/protocol/openid-connect/token HTTP/1.1
@@ -205,195 +205,195 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=authorization_code&code=<authorization-code>&redirect_uri=https%3A%2F%2Fapp.example.com%2Foidc%2Fcallback&code_verifier=<original-verifier>
 ```
 
-Thư viện OAuth/OIDC cần tạo thông tin xác thực đúng định dạng của phương thức đã chọn. Base64 trong HTTP Basic không phải mã hóa bảo mật; HTTPS vẫn là yêu cầu nền tảng.
+The OAuth/OIDC library must format the credentials according to the selected method. Base64 in HTTP Basic is not security encryption; HTTPS remains a foundational requirement.
 
-Nếu client dùng phương thức khác, chẳng hạn JWT được ký bằng private key, yêu cầu sẽ có cách xác thực tương ứng. Không thêm secret vào request một cách tùy ý khi client đã được cấu hình dùng phương thức khác.
+If the client uses a different method, such as a JWT signed with a private key, the request will carry the corresponding authentication. Do not arbitrarily add a secret to the request when the client is configured to use another method.
 
-### 7.3. Confidential client vẫn có lợi từ PKCE
+### 7.3. Confidential Clients Still Benefit from PKCE
 
-Client authentication và PKCE giải quyết những phần khác nhau:
+Client authentication and PKCE solve different parts of the problem:
 
-- Client authentication chứng minh bên gọi token endpoint nắm thông tin xác thực phù hợp của client.
-- PKCE gắn code với giao dịch ủy quyền mà client đã khởi tạo.
+- Client authentication proves that the caller to the token endpoint holds the client's valid credentials.
+- PKCE binds the code to the authorization transaction initiated by the client.
 
-Vì vậy, có secret không phải lý do mặc định để bỏ PKCE. Cần cấu hình thư viện và Keycloak để áp dụng phương thức phù hợp, thường là `S256` cho luồng code.
+Therefore, having a secret is not a default reason to drop PKCE. Configure the library and Keycloak to enforce an appropriate method, typically `S256` for the code flow.
 
-## 8. SPA trực tiếp và mô hình BFF
+## 8. Direct SPA vs. the BFF Pattern
 
-Hai kiến trúc đều có thể phục vụ giao diện chạy trong trình duyệt, nhưng OAuth client nằm ở vị trí khác nhau.
+Both architectures can serve a browser-based interface, but the OAuth client sits in different places.
 
-| Tiêu chí | SPA trực tiếp thực hiện OAuth | Frontend dùng BFF |
+| Criterion | SPA Directly Performing OAuth | Frontend Using BFF |
 |---|---|---|
-| Thành phần là OAuth client | Mã chạy trong trình duyệt | Backend BFF |
-| Phân loại thường dùng | Public | Confidential nếu backend giữ được thông tin xác thực |
-| Nơi đổi code | Trình duyệt | BFF |
-| Nơi giữ client secret/private key | Không có shared secret đáng tin cậy ở frontend | Backend |
-| Token truy cập có thể ở trình duyệt? | Có, theo kiến trúc | Có thể được giữ hoàn toàn ở BFF |
-| Bảo vệ bổ sung cần chú ý | XSS, vòng đời token, redirect, CORS | Cookie phiên, CSRF, XSS, vòng đời phiên và quyền của BFF |
+| Component acting as OAuth client | Code running in the browser | BFF backend |
+| Typical classification | Public | Confidential if the backend can keep credentials |
+| Where code is exchanged | Browser | BFF |
+| Where client secret/private key is kept | No reliable shared secret on frontend | Backend |
+| Can access tokens reside in the browser? | Yes, per architecture | Can be kept entirely in the BFF |
+| Additional protections to watch | XSS, token lifecycle, redirects, CORS | Session cookies, CSRF, XSS, session lifecycle, and BFF permissions |
 
-BFF không tự làm hệ thống an toàn chỉ bằng việc chuyển secret ra khỏi frontend. Backend vẫn cần xác minh phiên, giới hạn thao tác được proxy, bảo vệ CSRF khi dùng cookie và ngăn lộ token qua log hoặc response.
+A BFF does not automatically make a system secure merely by moving the secret off the frontend. The backend still needs to verify sessions, restrict proxied operations, protect against CSRF when using cookies, and prevent leaking tokens in logs or responses.
 
-Nếu frontend vẫn trực tiếp gọi token endpoint với secret lấy từ BFF, secret đã bị đưa trở lại môi trường public và ranh giới thiết kế không còn đúng.
+If the frontend still calls the token endpoint directly with a secret fetched from the BFF, the secret has been moved back into a public environment and the design boundary is broken.
 
-## 9. Ứng dụng native: chọn public theo mô hình phân phối
+## 9. Native Apps: Choosing Public Based on the Distribution Model
 
-Ứng dụng mobile hoặc desktop trực tiếp thực hiện đăng nhập thường nên dùng Authorization Code với PKCE theo cấu hình dành cho native client.
+Mobile or desktop apps performing login directly should generally use Authorization Code with PKCE configured for native clients.
 
-Các điểm cần xét:
+Points to consider:
 
-- Dùng cơ chế trình duyệt hệ thống hoặc tác nhân xác thực phù hợp thay vì tự thu thập mật khẩu người dùng trong ứng dụng.
-- Chọn redirect URI phù hợp với nền tảng và kiểm soát việc ứng dụng nào có thể nhận callback.
-- Với cơ chế loopback hoặc URI scheme, áp dụng đúng quy tắc của nền tảng và máy chủ xác thực.
-- Tạo verifier riêng cho mỗi lần đăng nhập.
-- Bảo vệ token được lưu trên thiết bị theo khả năng của hệ điều hành.
+- Use the system browser mechanism or an appropriate authentication agent instead of collecting user passwords inside the app itself.
+- Choose platform-appropriate redirect URIs and control which app can receive the callback.
+- For loopback or URI scheme mechanisms, apply the rules of the platform and authorization server.
+- Generate a separate verifier for each login attempt.
+- Protect tokens stored on the device according to OS capabilities.
 
-Không sao chép cấu hình redirect của SPA sang native client mà không xem xét khác biệt về callback. Cũng không kết luận ứng dụng là confidential chỉ vì nó được phát hành trên một kho ứng dụng có kiểm duyệt.
+Do not copy an SPA's redirect configuration to a native client without considering callback differences. Also, do not conclude an app is confidential just because it is published on a moderated app store.
 
-Nếu ứng dụng native gọi một backend riêng và backend mới là bên thực hiện OAuth, cần mô tả rõ ranh giới đó. Backend có thể là confidential client, nhưng thông tin xác thực của backend phải tiếp tục nằm ở backend.
+If a native app calls a dedicated backend and the backend performs OAuth, document that boundary clearly. The backend can be a confidential client, but the backend's credentials must remain on the backend.
 
-## 10. Machine-to-machine và client credentials
+## 10. Machine-to-Machine and Client Credentials
 
-Một tác vụ nền không có người dùng tương tác có thể dùng client credentials để nhận token theo danh tính của client/service account, khi khả năng này được bật và cấp quyền phù hợp.
+A background job with no interactive user can use client credentials to obtain a token under the client/service account identity, when this capability is enabled and granted appropriate permissions.
 
-Client credentials yêu cầu xác thực client. Không thiết kế public client dùng một secret nhúng sẵn trong bản phân phối để giả làm dịch vụ đáng tin cậy.
+Client credentials require client authentication. Do not design a public client using an embedded secret in the distribution to pretend to be a trusted service.
 
-Ví dụ ngữ cảnh:
+Context example:
 
 ```text
 Client: nightly-course-sync
-Môi trường chạy: worker do tổ chức vận hành
-Phương thức xác thực: secret hoặc chữ ký theo cấu hình
-Quyền cần dùng: đồng bộ danh mục khóa học
-Người dùng cuối: không có trong giao dịch này
+Runtime environment: organization-operated worker
+Authentication method: secret or signature per configuration
+Required permission: sync course catalog
+End user: none in this transaction
 ```
 
-Cần giới hạn:
+You must restrict:
 
-- Role của service account.
-- Phạm vi role được đưa vào token.
-- Audience của API đích.
-- Các luồng cấp token thực sự cần thiết.
-- Người hoặc hệ thống được quyền đọc và xoay vòng thông tin xác thực.
+- Service account roles.
+- The scope of roles included in the token.
+- Target API audience.
+- Token issuance flows actually needed.
+- People or systems authorized to read and rotate credentials.
 
-Token máy không chứng minh một học viên hay quản trị viên cụ thể đã phê duyệt hành động. Nếu cần hành động nhân danh người dùng, phải chọn thiết kế giao thức phù hợp thay vì gán tên người dùng vào một thuộc tính tùy ý của client credentials.
+A machine token does not prove that a specific student or administrator approved an action. If actions must be taken on behalf of a user, choose an appropriate protocol design rather than putting a username into an arbitrary attribute of client credentials.
 
-## 11. Redirect URI, origin và quyền truy cập là các lớp riêng
+## 11. Redirect URI, Origin, and Access Permissions Are Separate Layers
 
-### 11.1. Redirect URI vẫn phải chặt với cả hai loại client
+### 11.1. Redirect URIs Must Still Be Strict for Both Client Types
 
-Một confidential client có secret không nên vì thế dùng redirect URI rộng tùy ý. Authorization response vẫn đi qua trình duyệt và phải quay về địa chỉ đã được kiểm soát.
+A confidential client with a secret should not use an arbitrarily broad redirect URI for that reason. The authorization response still passes through the browser and must return to a controlled address.
 
-Ưu tiên đăng ký callback cụ thể cho từng môi trường. Tránh cho phép wildcard rộng hoặc nhận địa chỉ callback tùy ý từ request người dùng rồi sử dụng mà không kiểm tra.
+Prefer registering specific callbacks per environment. Avoid allowing broad wildcards or accepting arbitrary callback addresses from user requests and using them without validation.
 
-### 11.2. CORS không phải xác thực client
+### 11.2. CORS Is Not Client Authentication
 
-Web origin và CORS điều khiển hành vi truy cập từ trình duyệt theo cơ chế trình duyệt. Chúng không làm cho một SPA giữ được secret và không phải hàng rào xác thực cho mọi chương trình HTTP ngoài trình duyệt.
+Web origins and CORS control browser access behavior under browser rules. They do not enable an SPA to keep a secret and are not an authentication barrier for non-browser HTTP clients.
 
-Một origin được phép không tự nhận mọi role. Ngược lại, cấu hình CORS sai có thể làm luồng trình duyệt thất bại dù token và quyền được cấu hình đúng.
+An allowed origin does not automatically grant any roles. Conversely, misconfigured CORS can cause browser flows to fail even when tokens and permissions are configured correctly.
 
-### 11.3. Public không có nghĩa API bỏ xác minh token
+### 11.3. Public Does Not Mean APIs Skip Token Verification
 
-API nhận token từ public client vẫn phải xác minh chữ ký, issuer, audience, thời hạn và quyền đối với tài nguyên.
+APIs receiving tokens from a public client must still verify signature, issuer, audience, expiration, and permissions on the resource.
 
-Khả năng xác minh JWT bằng khóa công khai của Keycloak không đòi hỏi phải chia sẻ client secret với mọi API. Client secret dùng cho xác thực client không phải khóa ký JWT của realm và không phải mặc định là khóa để giải mã access token.
+The ability to verify a JWT using Keycloak's public key does not require sharing the client secret with every API. The client secret used for client authentication is not the realm's JWT signing key and is not by default a key to decrypt access tokens.
 
-### 11.4. Confidential không đồng nghĩa có quyền nghiệp vụ
+### 11.4. Confidential Does Not Mean Having Business Permissions
 
-Xác thực client thành công chỉ giải quyết một điều kiện của việc cấp token hoặc gọi endpoint tương ứng. Role của người dùng/service account, scope, mapper và chính sách API vẫn quyết định quyền thực tế.
+Successful client authentication only satisfies one condition for issuing a token or calling the corresponding endpoint. User/service account roles, scopes, mappers, and API policies still determine actual permissions.
 
-Tương tự, client authentication không phải MFA của người dùng. Hai cơ chế bảo vệ hai chủ thể khác nhau.
+Similarly, client authentication is not user MFA. The two mechanisms protect different subjects.
 
-## 12. Quản lý secret và private key cho confidential client
+## 12. Managing Secrets and Private Keys for Confidential Clients
 
-Confidential client chỉ đúng với giả định thiết kế khi môi trường vận hành thực sự bảo vệ thông tin xác thực.
+A confidential client only holds true to its design assumptions when the operating environment actually protects credentials.
 
-Các thực hành cần có:
+Required practices:
 
-- Lưu secret hoặc private key trong cơ chế quản lý bí mật phù hợp với hạ tầng.
-- Cấp quyền đọc cho đúng workload và người vận hành cần thiết.
-- Không đưa thông tin xác thực vào repository, frontend, ảnh container công khai hoặc log.
-- Có quy trình xoay vòng và phối hợp cập nhật các instance.
-- Tách client giữa môi trường và các workload có quyền khác nhau.
-- Theo dõi lỗi xác thực và cách xử lý khi thông tin xác thực bị lộ.
+- Store secrets or private keys in a secrets management mechanism suited to the infrastructure.
+- Grant read access only to the necessary workloads and operators.
+- Do not put credentials into repositories, frontends, public container images, or logs.
+- Have a rotation process and coordinate updates across instances.
+- Separate clients between environments and workloads with different permissions.
+- Monitor authentication failures and handle credential exposure incidents.
 
-Một secret dùng chung cho nhiều dịch vụ làm khó truy vết và tăng phạm vi ảnh hưởng khi lộ. Tách client theo danh tính vận hành thường giúp cấp quyền và xoay vòng chính xác hơn.
+A secret shared across multiple services makes auditing difficult and increases blast radius upon exposure. Separating clients by operational identity typically enables more precise permissioning and rotation.
 
-Khi dùng private key để ký client assertion, cần bảo vệ khóa riêng, quản lý khóa công khai mà Keycloak tin cậy và tạo assertion với thời hạn, audience cùng các ràng buộc chống sử dụng lại phù hợp. Khóa công khai có thể được công bố theo cơ chế đã chọn; private key phải ở phạm vi client kiểm soát.
+When using a private key to sign client assertions, protect the private key, manage the public key trusted by Keycloak, and construct assertions with appropriate expiration, audience, and replay-prevention constraints. The public key can be published per the chosen mechanism; the private key must stay within the client's control.
 
-## 13. Khi phát hiện secret bị nhúng vào frontend
+## 13. When a Secret Is Found Embedded in the Frontend
 
-Không coi việc đổi tên biến hoặc làm rối bundle là khắc phục. Cần xử lý cả thông tin đã lộ và thiết kế client.
+Do not treat variable renaming or bundle obfuscation as a fix. Both the exposed credential and the client design must be addressed.
 
-Quy trình tham khảo:
+Reference procedure:
 
-1. Xác định client, môi trường và các luồng đang bật.
-2. Đánh giá quyền có thể sử dụng bằng thông tin xác thực đã lộ, đặc biệt service account nếu client credentials được bật.
-3. Xoay vòng hoặc thu hồi thông tin xác thực theo khả năng của triển khai.
-4. Xóa secret khỏi bản phân phối và đường trả cấu hình.
-5. Chuyển frontend trực tiếp sang public client với PKCE, hoặc chuyển việc thực hiện giao thức sang backend confidential đúng nghĩa.
-6. Kiểm tra lại redirect, scope, audience và các quyền được gán.
-7. Rà soát log, token và phiên cần xử lý theo tác động đã xác định.
+1. Identify the client, environment, and enabled flows.
+2. Assess the permissions usable with the exposed credentials, especially the service account if client credentials are enabled.
+3. Rotate or revoke the credentials according to deployment capabilities.
+4. Remove the secret from the distribution and configuration response paths.
+5. Switch the direct frontend to a public client with PKCE, or move protocol execution to a proper confidential backend.
+6. Re-verify redirects, scopes, audiences, and assigned permissions.
+7. Review logs, tokens, and sessions requiring action based on the identified impact.
 
-Lộ client secret không đồng nghĩa tự động biết mật khẩu mọi người dùng hoặc có mọi token của họ. Tác động phụ thuộc luồng được bật và quyền của client. Tuy nhiên, một secret đã được phân phối công khai không thể tiếp tục được coi là bằng chứng chỉ client hợp lệ biết.
+Exposing a client secret does not automatically mean knowing every user's password or possessing all their tokens. Impact depends on enabled flows and client permissions. However, a publicly distributed secret can no longer be treated as proof known only to the legitimate client.
 
-Nếu secret cũ bị đưa vào lịch sử repository hoặc artifact build, chỉ xóa khỏi phiên bản hiện tại chưa làm bí mật trở lại. Cần thay thông tin xác thực và xử lý các bản phân phối theo quy trình của hệ thống.
+If the old secret was committed to repository history or build artifacts, simply removing it from the current version does not make it secret again. Replace the credentials and handle existing distributions according to system procedures.
 
-## 14. Chọn loại client bằng câu hỏi cụ thể
+## 14. Choosing a Client Type Using Specific Questions
 
-Có thể dùng chuỗi câu hỏi sau trước khi đăng ký:
+Use the following decision tree before registering:
 
 ```text
-Ai gọi token endpoint?
-├── Mã chạy trên thiết bị người dùng
-│   └── Không dựa vào shared secret nhúng sẵn → public + code/PKCE phù hợp
-└── Backend/workload do tổ chức vận hành
-    ├── Có bảo vệ được secret/private key → cân nhắc confidential
-    └── Chưa bảo vệ được → sửa ranh giới và quản lý bí mật trước
+Who calls the token endpoint?
+├── Code running on the user's device
+│   └── Do not rely on an embedded shared secret → public + code/PKCE is appropriate
+└── Backend/workload operated by the organization
+    ├── Can protect secret/private key → consider confidential
+    └── Cannot protect yet → fix boundaries and secrets management first
 ```
 
-Sau đó xác định tiếp:
+Then determine further:
 
-1. Có người dùng tương tác hay là danh tính máy?
-2. Callback được nhận bởi frontend, native app hay backend?
-3. Cần những luồng nào và có thể tắt những luồng nào?
-4. Thông tin xác thực được lưu, cấp phát và xoay vòng ở đâu?
-5. Token được giữ và gửi tới tài nguyên nào?
-6. API xác minh và giới hạn quyền như thế nào?
+1. Is there an interactive user or is it a machine identity?
+2. Is the callback received by a frontend, native app, or backend?
+3. Which flows are required and which can be disabled?
+4. Where are credentials stored, provisioned, and rotated?
+5. Where are tokens kept and sent to which resources?
+6. How do APIs verify and restrict permissions?
 
-Không chọn confidential chỉ vì nghe có vẻ an toàn hơn. Nếu môi trường không giữ được thông tin xác thực, cấu hình đó dựa trên một giả định sai. Public client được thiết kế đúng với PKCE và các ràng buộc phù hợp phản ánh trung thực ranh giới của ứng dụng.
+Do not choose confidential just because it sounds more secure. If the environment cannot hold credentials, that configuration rests on a false assumption. A properly designed public client with PKCE and appropriate constraints accurately reflects the application's boundaries.
 
-## 15. Ví dụ cho một nền tảng đào tạo
+## 15. Example for a Training Platform
 
-| Thành phần | Đăng ký client tham khảo | Lý do |
+| Component | Reference Client Registration | Reason |
 |---|---|---|
-| SPA trực tiếp làm OIDC | Public, Authorization Code + PKCE | Mã chạy trong trình duyệt không giữ shared secret |
-| Ứng dụng mobile trực tiếp làm OIDC | Public, Authorization Code + PKCE | Bản cài được phân phối tới người dùng |
-| Backend web quản lý phiên | Confidential, code flow và xác thực client phù hợp | Code được đổi và thông tin xác thực được giữ tại máy chủ |
-| BFF cho cổng quản trị | Confidential nếu giữ được khóa/secret | Trình duyệt có thể chỉ sử dụng phiên ứng dụng |
-| Worker đồng bộ danh mục | Confidential, client credentials nếu phù hợp | Danh tính máy và thông tin xác thực thuộc workload |
-| API kiểm tra JWT được gửi tới | Cấu hình resource server theo kiến trúc | Việc kiểm tra token khác với việc khởi tạo đăng nhập hoặc giữ client secret |
+| SPA directly doing OIDC | Public, Authorization Code + PKCE | Code running in the browser cannot keep a shared secret |
+| Mobile app directly doing OIDC | Public, Authorization Code + PKCE | Installer is distributed to users |
+| Web backend managing sessions | Confidential, code flow and appropriate client auth | Code is exchanged and credentials are held on the server |
+| BFF for admin portal | Confidential if keys/secrets can be kept | Browser can just use an application session |
+| Catalog sync worker | Confidential, client credentials if appropriate | Machine identity and credentials belong to the workload |
+| API verifying incoming JWTs | Resource server configuration per architecture | Verifying tokens is different from initiating login or holding a client secret |
 
-Đăng ký API có thể tham gia mô hình role, audience hoặc Authorization Services tùy thiết kế. Không suy ra rằng mọi API phải đổi code hoặc chia sẻ secret với frontend.
+The API registration may participate in role, audience, or Authorization Services models depending on design. Do not infer that every API must exchange codes or share a secret with the frontend.
 
-Nếu cùng sản phẩm có nhiều thành phần, tách client giúp dùng redirect riêng, luồng riêng và quyền riêng. Không dùng secret của worker để làm frontend có vẻ được xác thực.
+If the same product has multiple components, separating clients allows distinct redirects, flows, and permissions. Do not use a worker's secret to make a frontend look authenticated.
 
-## 16. Kiểm tra trước khi đưa vào sử dụng
+## 16. Pre-Production Verification
 
-| Tình huống kiểm tra | Kết quả cần xác nhận |
+| Test Scenario | Result to Confirm |
 |---|---|
-| Tìm trong bundle frontend và response cấu hình | Không có client secret hoặc private key của confidential client |
-| Public client đổi code với verifier đúng | Thành công theo luồng đã cấu hình |
-| Public client dùng verifier sai hoặc thiếu khi bắt buộc PKCE | Bị từ chối |
-| Code được đổi lại lần nữa | Không được coi như một giao dịch cấp token mới hợp lệ |
-| Callback ngoài danh sách được phép | Bị từ chối theo cấu hình redirect |
-| Confidential client thiếu hoặc sai thông tin xác thực | Không được cấp token chỉ vì biết client ID |
-| Client dùng phương thức xác thực khác cấu hình | Bị từ chối hoặc xử lý theo chính sách đã xác nhận |
-| Public client yêu cầu client credentials | Không được dùng như danh tính máy đã xác thực |
-| Service account có ít role | Token không tự có quyền ngoài mapping và scope được cấp |
-| API nhận token sai audience | Bị từ chối |
-| Xoay vòng secret/key | Workload cập nhật được và thông tin cũ bị xử lý đúng chính sách |
-| BFF dùng cookie phiên | Có kiểm soát phiên và CSRF phù hợp |
+| Search frontend bundle and configuration responses | No client secret or private key of a confidential client |
+| Public client exchanges code with valid verifier | Succeeds per configured flow |
+| Public client uses wrong or missing verifier when PKCE is required | Rejected |
+| Code is exchanged a second time | Not treated as a new valid token issuance transaction |
+| Callback outside allowed list | Rejected per redirect configuration |
+| Confidential client missing or using wrong credentials | Not issued tokens merely for knowing the client ID |
+| Client uses an authentication method different from configuration | Rejected or handled per confirmed policy |
+| Public client requests client credentials | Not usable as an authenticated machine identity |
+| Service account has minimal roles | Token does not inherently gain permissions beyond granted mappings and scopes |
+| API receives token with wrong audience | Rejected |
+| Secret/key rotation | Workload updates cleanly and old credential is handled per policy |
+| BFF uses session cookies | Has appropriate session controls and CSRF protection |
 
-Các bài kiểm tra nên dùng tài khoản và client thử nghiệm, không đưa token hay thông tin xác thực production vào công cụ bên ngoài.
+Tests should use test accounts and test clients; do not submit production tokens or credentials to external tools.
 
-Điều cần nắm vững là phân loại theo **khả năng bảo vệ thông tin xác thực tại nơi thực hiện giao thức**. Từ đó mới chọn cấu hình Keycloak, luồng cấp token và cách bảo vệ phù hợp. Client authentication, PKCE, xác thực người dùng và kiểm tra quyền tại API bổ sung cho nhau; mỗi cơ chế phải được đặt đúng vị trí trong kiến trúc.
+The key takeaway is to classify based on **the ability to protect credentials at the component executing the protocol**. From there, select the Keycloak configuration, token issuance flow, and appropriate protections. Client authentication, PKCE, user authentication, and API permission checks complement one another; each mechanism must be placed in the right position in the architecture.

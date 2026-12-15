@@ -1,518 +1,518 @@
 # Cloud console session
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích các lớp phiên khi một người truy cập cloud console qua SSO hoặc federation.
-- Phân biệt đăng nhập thành công với quyền hiệu lực trên tài nguyên.
-- Thiết kế cấp quyền tạm thời, thời hạn phiên và kiểm tra thao tác trong phạm vi được duyệt.
-- Đánh giá giới hạn của logout, thu hồi quyền, ghi hình và nhật ký cloud.
-- Xây dựng quy trình đóng phiên và xử lý truy cập tồn dư có bằng chứng.
+- Explain session layers when someone accesses a cloud console via SSO or federation.
+- Distinguish successful sign-in from effective permissions on resources.
+- Design temporary privilege grants, session durations, and operation checks within approved scope.
+- Evaluate limits of logout, permission revocation, session recording, and cloud logs.
+- Build an evidence-backed process for closing sessions and handling residual access.
 
-## 1. Cloud console session là gì?
+## 1. What Is a Cloud Console Session?
 
-**Cloud console session** là phiên làm việc cho phép người dùng tương tác với giao diện quản trị cloud sau khi hoàn thành một luồng xác thực phù hợp. Giao diện có thể dùng cookie phiên, credential tạm thời hoặc các thành phần khác tùy nền tảng và cách đăng nhập.
+A **cloud console session** is a working session allowing a user to interact with a cloud management web interface after completing an appropriate authentication flow. The interface may use session cookies, temporary credentials, or other components depending on the platform and sign-in method.
 
-Trong PAM, đối tượng cần quản lý không chỉ là trang web đang mở. Cần hiểu ai khởi tạo phiên, danh tính nào được dùng tại cloud, quyền nào đang có hiệu lực, phiên có thể tạo thêm đường truy cập nào và làm sao kết thúc quyền sử dụng thực tế.
+In PAM, what needs management is not merely the open web page. You must understand who initiated the session, which identity is used in the cloud, which permissions are effective, which additional access paths the session can spawn, and how to terminate actual usage rights.
 
-Ví dụ, một kỹ sư được duyệt sửa cấu hình dịch vụ trong môi trường thử nghiệm. Họ đăng nhập SSO, chọn account, nhận một vai trò rồi mở console. Sau đó, họ chuyển account hoặc kích hoạt quyền cao hơn. Những bước này có thể tạo các ngữ cảnh quyền khác nhau, dù người dùng vẫn thấy cùng một trình duyệt.
+For example, an engineer is approved to modify a service setting in a test environment. They sign into SSO, choose an account, assume a role, and open the console. Later, they switch accounts or activate higher permissions. These steps can create distinct privilege contexts even though the user sees the same browser.
 
-### 1.1. Phiên không đồng nghĩa với mật khẩu
+### 1.1. A Session Is Not Synonymous with a Password
 
-Mật khẩu có thể chỉ tham gia lúc xác thực ban đầu. Sau đó, phiên có thể tiếp tục nhờ một bí mật phiên hoặc credential được cấp.
+The password may participate only during initial authentication. Afterward, the session can continue using an issued session secret or credential.
 
-Vì vậy:
+Therefore:
 
-- Không còn biết mật khẩu không có nghĩa không còn sử dụng được phiên đã có.
-- Đổi mật khẩu không tự chứng minh mọi phiên phụ thuộc đã bị kết thúc.
-- Bật MFA không tự ngăn mọi trường hợp sử dụng lại bí mật phiên bị lấy cắp.
-- Đóng một tab không phải bằng chứng thu hồi quyền tại cloud.
+- No longer knowing the password does not mean an existing session cannot still be used.
+- Changing the password does not automatically prove dependent sessions have terminated.
+- Enabling MFA does not automatically prevent all reuse of stolen session secrets.
+- Closing a tab is not proof of permission revocation in the cloud.
 
-### 1.2. Phiên console không phải phiên SSH
+### 1.2. A Console Session Is Not an SSH Session
 
-Phiên SSH thường có một kênh tương tác tới máy đích. Cloud console là giao diện web có thể gọi nhiều dịch vụ, mở nhiều tab và tạo tác vụ nền.
+An SSH session typically has one interactive channel to a target machine. A cloud console is a web interface capable of calling multiple services, opening multiple tabs, and spawning background tasks.
 
-Một công cụ PAM ghi nhận SSH không tự động có khả năng kiểm soát mọi cloud console. Tương tự, ghi hình trình duyệt không đồng nghĩa đã ghi mọi yêu cầu API, phiên terminal trên cloud hoặc hoạt động ngoài cửa sổ được ghi.
+A PAM tool recording SSH does not automatically control every cloud console. Similarly, browser recording does not mean every API request, cloud-hosted terminal session, or activity outside the recorded window is captured.
 
-## 2. Các lớp phiên cần tách biệt
+## 2. Session Layers to Separate
 
-Một mô hình thường gặp:
+A common model:
 
 ~~~text
-Người dùng trên thiết bị
+User on device
         │
         ▼
-Phiên tại nhà cung cấp danh tính (IdP)
+Identity provider (IdP) session
         │  federation / SSO
         ▼
-Phiên cổng truy cập hoặc hệ thống cấp quyền
-        │  chọn account và vai trò
+Access portal or privilege-granting system session
+        │  select account and role
         ▼
-Phiên cloud console / credential cloud
+Cloud console session / cloud credentials
         │
-        ├── Yêu cầu tới dịch vụ quản lý
-        ├── Phiên dịch vụ chuyên biệt
-        └── Tác vụ nền được khởi tạo
+        ├── Requests to management services
+        ├── Specialized service sessions
+        └── Initiated background tasks
 ~~~
 
-Đây là mô hình phân tích; không phải mọi nền tảng đều có đủ các lớp hoặc ghép chúng theo cùng cách.
+This is an analytical model; not every platform has all these layers or wires them identically.
 
-| Lớp | Trạng thái cần biết | Câu hỏi khi kết thúc truy cập |
+| Layer | State to Know | Question When Closing Access |
 |---|---|---|
-| Thiết bị và trình duyệt | Profile, cookie, tab, tệp tải về | Còn bí mật phiên hoặc dữ liệu cục bộ không? |
-| IdP | Lần xác thực, MFA, phiên SSO | Có thể tạo một assertion hoặc token mới không? |
-| Cổng truy cập/PAM | Yêu cầu, phê duyệt, khả năng cấp quyền | Còn được mở phiên hoặc kích hoạt quyền không? |
-| Cloud console | Danh tính, account, vai trò và thời hạn | Phiên hiện tại còn được cloud chấp nhận không? |
-| Credential hoặc phiên dẫn xuất | Token, vai trò tiếp theo, terminal hoặc kết nối dịch vụ | Có đường sử dụng nào còn hiệu lực không? |
-| Tác vụ và kết quả | Job, tài nguyên tạo mới, tệp xuất | Có hậu quả hoặc công việc còn tiếp diễn không? |
+| Device and browser | Profiles, cookies, tabs, downloaded files | Do session secrets or local data remain? |
+| IdP | Authentication event, MFA, SSO session | Can a new assertion or token still be minted? |
+| Access portal / PAM | Request, approval, grant capability | Can a new session or permission still be activated? |
+| Cloud console | Identity, account, role, and duration | Does the cloud still accept the current session? |
+| Derived credentials or sessions | Tokens, switched roles, terminals, or service connections | Are any usage paths still valid? |
+| Tasks and outputs | Jobs, newly created resources, exported files | Are consequences or jobs still ongoing? |
 
-Trong federation, phiên tại IdP và phiên tại dịch vụ đích được quản lý riêng; kết thúc một bên không mặc nhiên kết thúc bên kia. NIST cũng phân biệt việc quản lý phiên với token truy cập có thể tiếp tục tồn tại sau phiên xác thực. [NIST SP 800-63B-4 về session management](https://pages.nist.gov/800-63-4/sp800-63b/session/).
+In federation, the IdP session and target service session are managed separately; ending one does not inherently end the other. NIST also distinguishes session management from access tokens that can outlive the authentication session. [NIST SP 800-63B-4 on session management](https://pages.nist.gov/800-63-4/sp800-63b/session/).
 
-Phần còn lại của bài trình bày mô hình kiểm soát PAM đề xuất. Mỗi cơ chế cần được đối chiếu với khả năng thực tế của cloud, IdP và sản phẩm PAM đang dùng.
+The remainder of the lesson presents recommended PAM control models. Each mechanism must be checked against actual capabilities of the cloud, IdP, and PAM product in use.
 
-## 3. Xác thực thành công chưa xác định đủ quyền
+## 3. Successful Authentication Does Not Fully Define Permissions
 
-### 3.1. Danh tính con người và danh tính thực thi
+### 3.1. Human Identity and Execution Identity
 
-Cần liên kết ít nhất hai loại thông tin:
+Link at least two types of information:
 
-- Danh tính cá nhân được tổ chức xác thực.
-- Principal mà cloud dùng khi đánh giá yêu cầu: người dùng, vai trò, phiên federation hoặc loại danh tính tương ứng.
+- The individual identity authenticated by the organization.
+- The principal the cloud uses when evaluating requests: user, role, federated session, or equivalent identity type.
 
-Không dùng tên hiển thị hoặc tên phiên do người dùng tùy ý nhập làm bằng chứng duy nhất. Nếu thông tin liên kết danh tính có thể bị sửa, audit có thể quy nhầm người thực hiện.
+Never rely solely on a display name or user-typed session name as proof. If identity-linking metadata can be altered, audits can misattribute the actor.
 
-### 3.2. Quyền phụ thuộc vào ngữ cảnh
+### 3.2. Permissions Depend on Context
 
-Một phiên có thể bị giới hạn bởi:
+A session may be constrained by:
 
-- Vai trò và các chính sách quyền.
-- Account, tenant, project hoặc subscription.
-- Tài nguyên và điều kiện trên tài nguyên.
-- Cơ chế giới hạn ở cấp tổ chức.
-- Các điều kiện theo thiết bị, vị trí hoặc rủi ro nếu nền tảng hỗ trợ.
-- Thời điểm và trạng thái cấp quyền tạm thời.
+- Roles and permission policies.
+- Account, tenant, project, or subscription.
+- Resources and resource conditions.
+- Organization-level limiting mechanisms.
+- Device, location, or risk conditions if supported by the platform.
+- Timing and temporary grant status.
 
-Không nên suy ra quyền chỉ từ nhãn “admin” hoặc “read-only”. Cần kiểm tra chính sách và hành động hiệu lực. Một danh tính có vẻ chỉ đọc vẫn có thể xem dữ liệu nhạy cảm hoặc tạo bản xuất nếu quyền được cấp quá rộng.
+Do not infer permissions solely from labels like "admin" or "read-only." Inspect actual policies and effective actions. An apparently read-only identity may still view sensitive data or create exports if granted too broadly.
 
-### 3.3. Giao diện không phải nơi thực thi duy nhất
+### 3.3. The UI Is Not the Sole Enforcement Point
 
-Ẩn một nút hoặc chỉ dẫn người dùng không chuyển vai trò là biện pháp giao diện. Quyền thực tế phải được thực thi ở backend và hệ thống đích.
+Hiding a button or instructing users not to switch roles is a UI measure. Real permissions must be enforced on the backend and target systems.
 
-Nếu người dùng có thể dùng cùng credential ở một đường API khác, việc chặn thao tác trên giao diện không đủ. Cần xác định các đường gọi nào được cho phép, bị hạn chế hoặc được giám sát.
+If users can use the same credentials via another API path, blocking UI actions is insufficient. Identify which invocation paths are allowed, restricted, or monitored.
 
-## 4. Những thời hạn thường bị nhầm với nhau
+## 4. Durations Commonly Confused with One Another
 
-Một yêu cầu truy cập có thể liên quan nhiều mốc:
+An access request can involve several timelines:
 
-| Thời hạn | Ý nghĩa | Không tự bảo đảm |
+| Duration | Meaning | Does Not Guarantee |
 |---|---|---|
-| Hiệu lực yêu cầu | Khoảng được dùng một phê duyệt | Phiên đã cấp sẽ tự kết thúc đúng lúc |
-| Thời hạn quyền JIT | Khoảng được kích hoạt quyền đặc biệt | Credential cũ mất mọi quyền ngay lập tức |
-| Phiên IdP | Thời gian SSO có thể còn dùng | Phiên cloud có cùng thời hạn |
-| Phiên console | Thời hạn làm việc tại cloud | Mọi phiên dẫn xuất đều hết cùng lúc |
-| Credential cloud | Khoảng credential còn hiệu lực theo cơ chế cấp | Mọi tác vụ đã tạo sẽ dừng khi hết hạn |
-| Inactivity timeout | Giới hạn khi không có tương tác được hệ thống tính | Có giới hạn tổng thời gian phiên phù hợp |
-| Thời hạn tổng | Giới hạn tối đa trước điều kiện xác thực lại hoặc kết thúc | Tự khớp với thời hạn phê duyệt nghiệp vụ |
+| Request validity | Window an approval may be used | Issued sessions auto-close on time |
+| JIT permission duration | Window elevated access is activated | Old credentials lose all rights immediately |
+| IdP session | How long SSO remains usable | Cloud session has the same lifetime |
+| Console session | Working duration in the cloud console | All derived sessions end simultaneously |
+| Cloud credentials | Window credentials stay valid per issuance mechanism | All created tasks stop at expiry |
+| Inactivity timeout | Idle period calculated by the system | Appropriate total session duration cap |
+| Maximum total duration | Upper limit before re-auth or termination | Automatic match with business approval duration |
 
-### 4.1. Ví dụ cửa sổ JIT và credential lệch nhau
+### 4.1. Example of Mismatched JIT and Credential Windows
 
-Giả sử kế hoạch nội bộ cho phép quyền sửa cấu hình từ 09:00 đến 09:30. Lúc 09:25, người dùng nhận credential có thời hạn đến 10:25.
+Suppose an internal plan permits config-edit access from 09:00 to 09:30. At 09:25, the user receives credentials valid until 10:25.
 
-Các mốc này chỉ là ví dụ. Nếu hệ thống chỉ chặn việc cấp credential mới từ 09:30, credential được cấp lúc 09:25 có thể cần cơ chế bổ sung để giới hạn quyền sau 09:30.
+These timestamps are only examples. If the system only blocks new credential issuance starting at 09:30, credentials issued at 09:25 may need extra mechanisms to bound access after 09:30.
 
-Không thể kết luận hiệu lực thực tế chỉ bằng cách lấy thời hạn ngắn nhất trên bảng. Phải chứng minh lớp thực thi có nhận và áp dụng giới hạn đó.
+Do not determine effective validity simply by taking the shortest duration on a chart. Prove that the enforcement layer recognizes and applies that limit.
 
-### 4.2. Gia hạn phải gắn với quyết định mới
+### 4.2. Extensions Must Bind to a Fresh Decision
 
-Refresh, đăng nhập lại hoặc mở tab mới có thể tạo phiên hoặc credential mới tùy triển khai. Quy trình cần xác định khi nào được gia hạn, khi nào phải phê duyệt lại và khi nào cần xác thực tương tác mới.
+Refreshing, signing in again, or opening a new tab may create a new session or credential depending on implementation. Procedures must define when renewal is allowed, when re-approval is needed, and when fresh interactive authentication is required.
 
-Một phiên SSO còn tồn tại có thể khiến người dùng không thấy màn hình nhập mật khẩu lần nữa. Nếu hành động yêu cầu xác thực mới, cần kiểm tra tín hiệu và cơ chế thực tế thay vì chỉ chuyển người dùng qua một URL đăng nhập.
+An existing SSO session can prevent the user from seeing a password prompt again. If an action requires fresh authentication, verify actual signals and mechanisms rather than merely bouncing the user through a login URL.
 
-### 4.3. Giảm thời hạn cấu hình không đồng nghĩa thu hồi
+### 4.3. Shortening Config Limits Does Not Mean Revocation
 
-Khi thay đổi thời hạn mặc định hoặc tối đa, cần kiểm tra tác động lên phiên đã cấp. Không mặc định phiên cũ bị rút ngắn chỉ vì cấu hình dành cho phiên mới đã thay đổi.
+When changing default or maximum durations, check the effect on already-issued sessions. Do not assume old sessions are shortened just because settings for future sessions changed.
 
-## 5. Luồng truy cập console qua PAM
+## 5. Console Access Flow Through PAM
 
-### Bước 1: Yêu cầu quyền cho một nhiệm vụ
+### Step 1: Request Access for a Task
 
-Yêu cầu nên nêu:
+Requests should state:
 
-- Người dùng và đơn vị chịu trách nhiệm.
-- Account, tenant hoặc môi trường đích.
-- Vai trò và tập hành động cần thiết.
-- Tài nguyên hoặc phạm vi công việc.
-- Thời hạn và lý do.
-- Mã thay đổi hoặc sự cố liên quan.
-- Điều kiện xác minh và đóng quyền.
+- User and accountable unit.
+- Target account, tenant, or environment.
+- Role and needed action set.
+- Target resources or work scope.
+- Duration and justification.
+- Related change or incident ID.
+- Verification and closure criteria.
 
-Không yêu cầu quyền quản trị toàn bộ chỉ vì một thao tác thiếu quyền. Cần chẩn đoán quyền thiếu và cấp phạm vi phù hợp.
+Do not request full admin rights simply because one operation lacked a permission. Diagnose the missing permission and grant appropriate scope.
 
-### Bước 2: Phê duyệt đúng phạm vi
+### Step 2: Approve the Right Scope
 
-Người duyệt cần biết hậu quả của quyền, không chỉ biết tên vai trò. Với hành động nhạy cảm, có thể cần phê duyệt độc lập hoặc kế hoạch thao tác cụ thể.
+Approvers must understand the permission's consequences, not just a role name. Sensitive actions may require independent approval or a specific operational plan.
 
-Phê duyệt quyền đăng nhập console không tự cho phép mọi dangerous operation. Các thao tác như xuất dữ liệu lớn, xóa tài nguyên hoặc thay chính sách bảo mật có thể cần kiểm soát riêng.
+Approving console login does not authorize every dangerous operation. Actions like bulk data export, resource deletion, or security policy changes may need separate controls.
 
-### Bước 3: Xác thực và đánh giá điều kiện
+### Step 3: Authenticate and Evaluate Conditions
 
-Xác thực danh tính cá nhân, kiểm tra MFA và điều kiện truy cập cần thiết theo thiết kế. Đánh giá thiết bị hoặc mức rủi ro nếu hệ thống hỗ trợ.
+Authenticate the individual identity, check MFA, and verify required access conditions per design. Evaluate device or risk level if supported.
 
-MFA và phê duyệt giải quyết các câu hỏi khác nhau. Một bên tăng độ tin cậy về người xác thực; bên kia xác định công việc được cho phép.
+MFA and approval answer different questions. One increases confidence in who authenticated; the other establishes which work is authorized.
 
-### Bước 4: Cấp quyền hoặc phiên có giới hạn
+### Step 4: Grant Scoped Access or Session
 
-Ưu tiên danh tính cá nhân và credential có thời hạn thay vì phân phối một mật khẩu quản trị chung. Gắn mã liên kết không chứa secret với lần cấp nếu nền tảng cho phép.
+Prefer individual identities and time-bound credentials over handing out a shared admin password. Attach a secret-free correlation ID to the grant if the platform permits.
 
-Giới hạn vai trò, môi trường và cửa sổ truy cập. Kiểm tra cấu hình cấp thực tế thay vì chỉ ghi thời hạn mong muốn trong ticket.
+Restrict role, environment, and access window. Verify actual provisioning settings rather than merely noting desired duration in a ticket.
 
-### Bước 5: Kiểm tra ngữ cảnh trước thao tác
+### Step 5: Verify Context Before Acting
 
-Người dùng cần nhận biết rõ account, vai trò và môi trường hiện tại. Có thể dùng profile, nhãn, màu cảnh báo hoặc quy ước đặt tên để giảm nhầm lẫn.
+Operators must clearly recognize the current account, role, and environment. Profiles, labels, warning colors, or naming conventions can help reduce mix-ups.
 
-Những dấu hiệu đó hỗ trợ người dùng; chúng không thay thế kiểm tra quyền. Account đích phải được đối chiếu bằng định danh ổn định, đặc biệt khi tên tương tự nhau.
+Those cues assist humans; they do not replace authorization checks. Verify target accounts via stable identifiers, especially when names look similar.
 
-### Bước 6: Theo dõi hành động và sai lệch
+### Step 6: Monitor Actions and Deviations
 
-Đối chiếu hoạt động với nhiệm vụ. Các sự kiện ngoài phạm vi, thay đổi quyền hoặc tạo đường truy cập mới cần được đánh giá.
+Reconcile activity against the task. Out-of-scope events, permission edits, or new access-path creation must be reviewed.
 
-Không coi một phiên được duyệt là vùng tin cậy trong suốt thời gian tồn tại. Thiết bị có thể bị chiếm hoặc người dùng có thể thao tác sai sau khi đăng nhập.
+Never treat an approved session as a trusted zone for its entire lifetime. Devices can be compromised or users can make mistakes after signing in.
 
-### Bước 7: Kết thúc và xác minh
+### Step 7: Close and Verify
 
-Kết thúc khả năng cấp quyền mới, xử lý phiên và credential đang có theo cơ chế tương ứng. Kiểm tra các phiên dẫn xuất và tác vụ quan trọng đã tạo.
+End ability to grant new access, and handle active sessions and credentials via corresponding mechanisms. Inspect derived sessions and significant tasks created.
 
-Chỉ đóng hồ sơ khi có đủ bằng chứng cho trạng thái cuối hoặc có ngoại lệ rõ ràng với người chịu trách nhiệm.
+Close the record only when sufficient evidence confirms the final state, or a clear exception has an accountable owner.
 
-## 6. Điều gì được kiểm soát bởi từng kiến trúc?
+## 6. What Each Architecture Controls
 
-### 6.1. Truy cập trực tiếp bằng federation và quyền tạm thời
+### 6.1. Direct Access via Federation and Temporary Grants
 
-Người dùng được cấp quyền rồi truy cập console trực tiếp. Mô hình này có thể cung cấp liên kết danh tính tốt và giảm credential dài hạn.
+Users receive grants and open the console directly. This model can provide strong identity linkage and reduce long-lived credentials.
 
-Tuy nhiên, mức quan sát phụ thuộc nhật ký IdP, cơ chế cấp quyền và audit cloud. Không tự có video màn hình hoặc khả năng chặn từng cú nhấp.
+However, visibility depends on IdP logs, grant mechanisms, and cloud audits. It does not inherently provide screen video or click-by-click blocking.
 
-Cần đảm bảo việc mở phiên qua đường trực tiếp vẫn chịu các giới hạn quyền dự kiến.
+Ensure sessions opened directly still obey intended permission bounds.
 
-### 6.2. Trình duyệt từ xa hoặc môi trường phiên được quản lý
+### 6.2. Remote Browser or Managed Session Environment
 
-Người dùng làm việc qua một môi trường trình duyệt do tổ chức kiểm soát. Tùy sản phẩm và cấu hình, có thể hạn chế tải tệp, clipboard, chuyển hướng hoặc lưu trữ profile.
+Users work through an organization-controlled browser environment. Depending on product and config, file downloads, clipboard, redirects, or profile persistence may be restricted.
 
-Các giới hạn phải được kiểm thử. Không giả định chúng chặn được mọi cách đưa dữ liệu ra ngoài hoặc mọi đường API.
+Limits must be tested. Never assume they block every data exfiltration route or every API path.
 
-Đóng trình duyệt từ xa có thể chấm dứt kênh tương tác đó, nhưng không tự thu hồi credential hoặc phiên đã được cấp ở bên ngoài phạm vi môi trường này.
+Closing the remote browser may end that interactive channel, yet does not automatically revoke credentials or sessions issued outside that environment's scope.
 
-### 6.3. Proxy hoặc broker mở phiên
+### 6.3. Session-Launching Proxy or Broker
 
-Một broker có thể kiểm tra phê duyệt, cấp liên kết vào console và ghi nhận lần khởi tạo. Giá trị chính là kiểm soát đường vào và liên kết danh tính.
+A broker can check approvals, issue console sign-in links, and record launches. Its main value is controlling entry and linking identity.
 
-Nhưng nếu quyền vẫn cho phép mở một phiên khác mà không qua broker, việc chỉ theo dõi nút “Launch console” không bao phủ toàn bộ truy cập. Cần kiểm tra các đường thay thế và ngoại lệ.
+Yet if permissions allow opening another session without going through the broker, tracking only the "Launch console" button misses overall access. Check alternative paths and exceptions.
 
-### 6.4. So sánh theo năng lực thực tế
+### 6.4. Comparing by Real Capabilities
 
-| Năng lực | Cần xác minh |
+| Capability | Must Verify |
 |---|---|
-| Kiểm soát mở phiên | Các đường đăng nhập khác có bị bao phủ không? |
-| Giới hạn quyền | Hệ thống đích có thực thi theo tài nguyên và hành động không? |
-| Ghi hình | Những cửa sổ, tab hoặc terminal nào được ghi? |
-| Ngăn tải dữ liệu | Có áp dụng với download, xuất dữ liệu và đường truy cập khác không? |
-| Dừng phiên | Chỉ đóng kênh trình duyệt hay có thu hồi tại cloud? |
-| Liên kết audit | Có nối được người, yêu cầu, vai trò và hành động không? |
+| Session launch control | Are other sign-in paths covered? |
+| Permission bounds | Does the target system enforce by resource and action? |
+| Recording | Which windows, tabs, or terminals are recorded? |
+| Data exfiltration prevention | Does it apply to downloads, exports, and other access paths? |
+| Session termination | Does it close only the browser channel or revoke in the cloud? |
+| Audit correlation | Can human, request, role, and actions be linked? |
 
-Tên tính năng trên giao diện sản phẩm chưa đủ để trả lời những câu hỏi này.
+Feature names on a product UI are insufficient to answer these questions.
 
-## 7. Bảo vệ thiết bị và bí mật phiên
+## 7. Protecting Devices and Session Secrets
 
-### 7.1. Bí mật phiên cần được bảo vệ như credential
+### 7.1. Session Secrets Must Be Protected Like Credentials
 
-Không sao chép cookie, token hoặc liên kết đăng nhập dùng một lần vào chat, ticket, bản ghi màn hình hay kho mã nguồn.
+Never copy cookies, tokens, or one-time sign-in URLs into chats, tickets, screen recordings, or source repositories.
 
-Tệp chẩn đoán trình duyệt có thể chứa header, tham số URL hoặc nội dung phản hồi nhạy cảm. Nếu cần thu thập, giới hạn quyền truy cập và làm sạch theo quy trình trước khi chia sẻ.
+Browser diagnostic files can contain headers, URL parameters, or sensitive response payloads. If needed, restrict access and sanitize per procedure before sharing.
 
-Không dùng thao tác xuất token thật làm bài kiểm thử thông thường.
+Never export real tokens as routine test exercises.
 
-### 7.2. Tách profile làm việc theo mục đích
+### 7.2. Separate Work Profiles by Purpose
 
-Profile riêng cho quản trị giúp giảm nhầm account và hạn chế trộn dữ liệu với hoạt động cá nhân. Thiết bị quản trị nên được tổ chức kiểm soát, cập nhật và hạn chế phần mở rộng không cần thiết.
+Dedicated administrative profiles reduce account mix-ups and separate personal browsing. Admin devices should be organization-managed, patched, and free of unneeded extensions.
 
-Một profile riêng không bảo vệ được trước mọi mã độc trên cùng thiết bị. Nếu hệ điều hành bị xâm nhập, dữ liệu hiển thị và khả năng điều khiển phiên vẫn có thể bị ảnh hưởng.
+A separate profile does not protect against malware on the same device. If the OS is compromised, displayed data and session control remain at risk.
 
-### 7.3. Trình duyệt ẩn danh có giới hạn
+### 7.3. Incognito Browsers Have Limits
 
-Cửa sổ riêng tư có thể giảm một số dữ liệu lưu lại theo cơ chế của trình duyệt, nhưng không tạo ra quyền hẹp hơn tại cloud và không thay thế thiết bị đáng tin cậy.
+Private windows may reduce certain browser-persisted state per browser behavior, yet confer no narrower cloud permissions and do not replace trustworthy devices.
 
-Đóng cửa sổ riêng tư cũng không chứng minh mọi token, tác vụ hoặc dữ liệu được tải về đã bị thu hồi.
+Closing a private window also does not prove tokens, tasks, or downloaded data were revoked.
 
-### 7.4. Không dùng dấu hiệu mạng làm danh tính duy nhất
+### 7.4. Do Not Use Network Signals as Sole Identity
 
-IP, vị trí và user agent là tín hiệu hỗ trợ. Nhiều người có thể dùng chung địa chỉ ra mạng; một người có thể đổi mạng trong phiên.
+IP addresses, locations, and user agents are supporting signals. Multiple people can share egress IPs; one user can switch networks mid-session.
 
-Khi điều tra, cần kết hợp định danh phiên, nguồn cấp quyền, thiết bị và audit hành động. Tránh quy kết chỉ dựa vào địa chỉ IP.
+During investigations, combine session identifiers, grant sources, device info, and action audits. Avoid attributing actions based solely on IP addresses.
 
-## 8. Logout, thu hồi quyền và chặn cấp mới
+## 8. Logout, Permission Revocation, and Blocking New Issuance
 
-Ba việc sau có thể cần các cơ chế khác nhau:
+Three actions can require distinct mechanisms:
 
-1. Chấm dứt một phiên tương tác.
-2. Ngăn cấp phiên hoặc credential mới.
-3. Làm credential hiện tại không còn thực hiện được hành động.
+1. Ending an interactive session.
+2. Blocking new sessions or credentials.
+3. Preventing existing credentials from executing further actions.
 
-| Thao tác | Tác dụng dự kiến | Điều vẫn phải xác minh |
+| Action | Intended Effect | Still Must Verify |
 |---|---|---|
-| Đóng tab | Dừng tương tác ở tab đó | Phiên phía máy chủ và tab khác |
-| Logout console | Kết thúc theo cơ chế logout của console | Phiên IdP, credential và phiên liên quan |
-| Logout IdP | Kết thúc hoặc xử lý phiên tại IdP | Phiên dịch vụ đích đã được tạo |
-| Xóa khả năng kích hoạt JIT | Ngăn cấp quyền theo đường đó | Quyền hoặc credential đã cấp trước |
-| Chặn trust hoặc cấp quyền mới | Hạn chế tạo phiên tiếp theo theo cơ chế tương ứng | Phiên đang tồn tại |
-| Thu hồi theo cơ chế cloud | Từ chối quyền của tập phiên mục tiêu | Phạm vi, độ trễ, phiên khác và tác động |
-| Cô lập thiết bị | Giảm khả năng tiếp tục dùng thiết bị | Credential đã bị sao chép sang nơi khác |
+| Closing a tab | Stops interaction in that tab | Server-side session and other tabs |
+| Console logout | Ends session per console mechanism | IdP session, credentials, and related sessions |
+| IdP logout | Ends or handles session at IdP | Target service sessions already created |
+| Removing JIT eligibility | Blocks granting along that path | Previously granted rights or credentials |
+| Blocking trust or new grants | Limits subsequent session creation per mechanism | Already-existing sessions |
+| Cloud-native revocation | Denies permissions for target session set | Scope, latency, other sessions, and impact |
+| Device isolation | Reduces continued use from device | Credentials already copied elsewhere |
 
-Bảng là mô hình kiểm tra, không phải bảo đảm hành vi của một sản phẩm cụ thể.
+This table is a verification checklist, not a guarantee of any specific product's behavior.
 
-### 8.1. Ví dụ AWS IAM role
+### 8.1. AWS IAM Role Example
 
-Với IAM role phù hợp, AWS có cơ chế thu hồi quyền của các phiên được cấp trước một mốc bằng chính sách từ chối. Tác động có thể bao gồm nhiều người cùng dùng role, và không mặc nhiên ngăn việc nhận phiên mới sau mốc đó. Các role do IAM Identity Center quản lý có đường xử lý tương ứng riêng. [Tài liệu AWS về thu hồi phiên IAM role](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_revoke-sessions.html).
+For applicable IAM roles, AWS provides a mechanism to revoke permissions of sessions issued prior to a timestamp via a deny policy. Impact can span multiple users sharing the role, and does not inherently stop obtaining fresh sessions afterward. Roles managed by IAM Identity Center have separate corresponding handling paths. [AWS documentation on revoking IAM role sessions](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_revoke-sessions.html).
 
-Điều cần rút ra cho runbook là phải xác định loại phiên trước khi chọn thao tác. Không áp dụng cùng một nút “revoke” cho mọi danh tính và không bỏ qua ảnh hưởng tới người dùng hoặc workload khác.
+The runbook takeaway is identifying session type before picking an action. Never press one generic "revoke" button across all identities while ignoring effects on other users or workloads.
 
-### 8.2. Kiểm tra sau thu hồi
+### 8.2. Post-Revocation Checks
 
-Một phép kiểm tra phù hợp cần chứng minh yêu cầu mới với ngữ cảnh phiên mục tiêu không còn thực hiện được hành động cần chặn, bằng cách an toàn và được phép.
+A proper check proves that fresh requests with the target session context can no longer perform actions intended to be blocked, using safe and authorized methods.
 
-Không kết luận thất bại chỉ vì trang vẫn hiển thị dữ liệu đã tải trước đó. Ngược lại, một lỗi giao diện không đủ chứng minh mọi API liên quan đều bị từ chối.
+Do not conclude failure solely because a page still displays previously loaded data. Conversely, a UI error alone does not prove all related APIs are denied.
 
-Cần xác định phạm vi kiểm tra: quản lý tài nguyên, đọc dữ liệu, chuyển vai trò, terminal trên cloud hoặc phiên dịch vụ liên quan tùy rủi ro.
+Scope checks appropriately: resource management, data reading, role switching, cloud terminals, or related service sessions depending on risk.
 
-### 8.3. Quyền phát sinh không tự biến mất
+### 8.3. Spawned Permissions Do Not Disappear on Their Own
 
-Trong thời gian có quyền, người dùng có thể đã tạo danh tính mới, thay trust, tạo credential, thay cấu hình mạng hoặc khởi tạo công việc.
+While holding permissions, a user may have created new identities, changed trusts, created credentials, altered network configs, or started jobs.
 
-Thu hồi phiên ban đầu không tự xóa những thay đổi này. Một quy trình ứng phó phải kiểm tra cả truy cập phát sinh và hậu quả đã được tạo.
+Revoking the initial session does not erase those changes. Incident response must check both spawned access and created effects.
 
-## 9. Nhiều tab, nhiều account và phiên dẫn xuất
+## 9. Multiple Tabs, Multiple Accounts, and Derived Sessions
 
-### 9.1. Nhiều tab có thể dùng chung hoặc khác ngữ cảnh
+### 9.1. Multiple Tabs Can Share or Differ in Context
 
-Một số tab có thể chia sẻ trạng thái đăng nhập; tab khác có thể mở phiên riêng hoặc giữ nội dung cũ. Hành vi phụ thuộc console và trình duyệt.
+Some tabs share sign-in state; others may open separate sessions or retain stale content. Behavior depends on the console and browser.
 
-Người vận hành cần kiểm tra danh tính và account tại nơi thực hiện hành động, không suy ra từ tab đầu tiên đã mở.
+Operators must verify identity and account right where actions occur rather than assuming from the first opened tab.
 
-### 9.2. Chuyển vai trò cần được kiểm soát
+### 9.2. Role Switching Must Be Controlled
 
-Quyền mở console ở một account không nên tự dẫn tới quyền quản trị account khác ngoài phạm vi. Rà soát khả năng chuyển vai trò hoặc thiết lập quan hệ tin cậy liên quan.
+Console access in one account should not automatically lead to out-of-scope admin access in another account. Review role-switching capabilities and related trust relationships.
 
-Audit cần liên kết được chuỗi chuyển quyền khi nền tảng cung cấp dữ liệu phù hợp. Không chỉ ghi vai trò đầu tiên rồi bỏ qua những vai trò tiếp theo.
+Audits should correlate role-switching chains where the platform supplies relevant data. Never record only the first role and ignore subsequent switches.
 
-### 9.3. Cloud shell, terminal và kết nối dịch vụ
+### 9.3. Cloud Shell, Terminals, and Service Connections
 
-Một console có thể mở terminal hoặc môi trường phát triển được quản lý. Môi trường đó có thể có phiên, credential, tệp hoặc tiến trình riêng.
+A console can launch managed terminals or development environments. Those environments may have their own sessions, credentials, files, or processes.
 
-Khi đánh giá đóng truy cập, cần xác định:
+When assessing access closure, check:
 
-- Terminal có còn hoạt động không?
-- Credential được cấp hoặc cache ở đâu?
-- Có tiến trình nền nào đang chạy không?
-- Có tệp nhạy cảm đã tạo hoặc tải xuống không?
-- Cơ chế kết thúc terminal có khác logout console không?
+- Is the terminal still active?
+- Where were credentials issued or cached?
+- Are background processes running?
+- Were sensitive files created or downloaded?
+- Does terminal termination differ from console logout?
 
-Không coi mọi cloud shell đều có cùng thiết kế credential. Phải kiểm tra dịch vụ cụ thể.
+Do not assume all cloud shells share identical credential designs. Inspect the specific service.
 
-### 9.4. Tác vụ nền có vòng đời riêng
+### 9.4. Background Tasks Have Separate Lifecycles
 
-Một lệnh tạo bản sao, xuất dữ liệu hoặc triển khai có thể tiếp tục sau khi người dùng đăng xuất. Việc dừng hay cho chạy tiếp phải theo mục đích nghiệp vụ và mức rủi ro.
+A command to snapshot, export data, or deploy can continue after the user signs out. Whether to stop or let it run depends on business purpose and risk.
 
-Dừng phiên không thay thế quyết định xử lý tác vụ, và dừng tác vụ cũng không tự thu hồi dữ liệu đã xuất.
+Ending a session does not replace deciding how to handle the task, and stopping a task does not retrieve already-exported data.
 
-## 10. Nhật ký cloud và ghi hình bổ sung cho nhau
+## 10. Cloud Logs and Recordings Complement Each Other
 
-### 10.1. Nhật ký đăng nhập trả lời một phần câu hỏi
+### 10.1. Sign-In Logs Answer Part of the Question
 
-Trong AWS, CloudTrail có sự kiện đăng nhập console, với cấu trúc và vị trí ghi nhận phụ thuộc luồng đăng nhập. Không nên giả định mọi sự kiện ConsoleLogin đều xuất hiện ở một Region cố định. [Tài liệu AWS về console sign-in events](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-event-reference-aws-console-sign-in-events.html).
+In AWS, CloudTrail records console sign-in events, with structure and recording Region depending on the sign-in flow. Do not assume all `ConsoleLogin` events appear in one fixed Region. [AWS documentation on console sign-in events](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-event-reference-aws-console-sign-in-events.html).
 
-Về thiết kế giám sát, cần kiểm thử những đường đăng nhập thực sự dùng trong tổ chức. Một rule đúng với tài khoản thử nghiệm chưa chắc bao phủ root, federation và mọi luồng SSO khác.
+For monitoring design, test every sign-in path actually used in the organization. A rule working for test accounts may miss root, federation, and various SSO flows.
 
-### 10.2. Đăng nhập thành công không phải bằng chứng hoàn tất công việc
+### 10.2. Successful Sign-In Is Not Proof of Completed Work
 
-Cần kết hợp sự kiện đăng nhập với hành động cloud, thay đổi quyền và kết quả thực tế. Những câu hỏi khác nhau cần nguồn bằng chứng khác nhau:
+Combine sign-in events with cloud actions, permission changes, and actual outcomes. Different questions require different evidence sources:
 
-| Câu hỏi | Nguồn bằng chứng phù hợp |
+| Question | Appropriate Evidence Source |
 |---|---|
-| Ai được phê duyệt? | Hệ thống yêu cầu và phê duyệt |
-| Ai xác thực và bằng cách nào? | IdP hoặc nguồn xác thực tương ứng |
-| Phiên nào được cấp? | Nguồn cấp quyền, federation hoặc audit cloud |
-| Hành động nào được chấp nhận? | Nhật ký dịch vụ và sự kiện quyền |
-| Người dùng đã thấy gì trên màn hình? | Ghi hình trong phạm vi được ghi |
-| Trạng thái tài nguyên cuối cùng? | Truy vấn hoặc kiểm tra kết quả |
-| Đã đóng mọi quyền liên quan chưa? | Bằng chứng thu hồi và kiểm tra sau thu hồi |
+| Who was approved? | Request and approval system |
+| Who authenticated and how? | IdP or corresponding authentication source |
+| Which session was issued? | Provisioning source, federation, or cloud audit |
+| Which actions were accepted? | Service logs and authorization events |
+| What did the user see on screen? | Session recording within recorded scope |
+| Final resource state? | State query or verification check |
+| Were all related rights closed? | Revocation evidence and post-revocation tests |
 
-### 10.3. Ghi hình không thay audit hành động
+### 10.3. Recording Does Not Replace Action Audits
 
-Video giúp hiểu trình tự tương tác nhưng có thể bỏ sót request nền, tab khác hoặc thao tác qua API. Nó cũng có thể ghi dữ liệu nhạy cảm mà nhật ký metadata không cần lưu.
+Video helps explain interaction sequences yet can miss background requests, other tabs, or API calls. It can also capture sensitive data that metadata logs need not store.
 
-Cần bảo vệ quyền xem, thời hạn lưu và khả năng xuất video. Không làm lộ secret để đạt mục tiêu “ghi đủ”.
+Protect viewing permissions, retention, and video export capabilities. Never expose secrets to achieve "full recording."
 
-### 10.4. Audit cần đủ độ bao phủ
+### 10.4. Audits Need Sufficient Coverage
 
-Không mặc định một loại nhật ký ghi mọi hành động dữ liệu và quản trị. Cần xác định dịch vụ, loại sự kiện và cấu hình ghi nhận thực tế.
+Never assume one log type records all data and management actions. Identify services, event types, and actual collection settings.
 
-Kiểm tra cả độ trễ đến nơi nhận, mất sự kiện, quyền sửa cấu hình log và đồng bộ thời gian. Nếu không thể liên kết được mốc phê duyệt với hành động, hồ sơ kiểm toán sẽ khó kết luận.
+Check delivery latency, dropped events, permissions to edit log config, and time synchronization. If approval timestamps cannot correlate with actions, audit records become hard to interpret.
 
-## 11. Tình huống: hết quyền JIT nhưng phiên vẫn cần xử lý
+## 11. Scenario: JIT Expires While Sessions Still Need Handling
 
-Một kỹ sư được duyệt sửa cấu hình trong 30 phút. Hệ thống dùng SSO và vai trò tạm thời. Trong cửa sổ đó, kỹ sư mở console, mở terminal trên cloud và tạo một tác vụ cập nhật.
+An engineer is approved to modify configs for 30 minutes. The system uses SSO and a temporary role. During that window, the engineer opens the console, launches a cloud terminal, and starts an update task.
 
-### 11.1. Báo cáo ban đầu chưa đủ
+### 11.1. An Insufficient Initial Report
 
-> Quyền JIT đã hết hạn. Cổng PAM đã đóng yêu cầu. Không còn quyền quản trị.
+> JIT access expired. PAM portal closed the request. No admin access remains.
 
-Báo cáo bỏ qua:
+The report overlooks:
 
-- Phiên console đã được tạo trước lúc hết hạn.
-- Credential đang dùng và khả năng nhận credential mới.
-- Phiên terminal có thể có vòng đời riêng.
-- Tác vụ cập nhật vẫn đang chạy.
-- Thay đổi quyền hoặc credential có thể được tạo trong thời gian làm việc.
+- The console session created prior to expiry.
+- Credentials in use and ability to obtain new ones.
+- The terminal session, which may have a separate lifecycle.
+- The update task still running.
+- Permission or credential changes potentially made during work.
 
-### 11.2. Runbook phù hợp hơn
+### 11.2. A Better Runbook
 
-1. Ngăn cấp hoặc gia hạn quyền ngoài cửa sổ được phép.
-2. Xác định phiên console, vai trò và các credential liên quan.
-3. Áp dụng cơ chế kết thúc hoặc thu hồi đúng loại phiên.
-4. Xác minh yêu cầu mới bị từ chối trong phạm vi cần chặn.
-5. Xử lý terminal và tiến trình liên quan theo thiết kế.
-6. Kiểm tra trạng thái tác vụ cập nhật, không dừng mù quáng nếu có thể gây hỏng trạng thái.
-7. Đối chiếu thay đổi quyền, credential và tài nguyên với kế hoạch.
-8. Ghi kết quả và ngoại lệ còn tồn tại.
+1. Block granting or extending access outside the allowed window.
+2. Identify console sessions, roles, and related credentials.
+3. Apply termination or revocation matching each session type.
+4. Verify fresh requests are denied within the scope to block.
+5. Handle terminals and associated processes per design.
+6. Check update task status without blindly killing it if that risks corrupting state.
+7. Reconcile permission, credential, and resource changes against the plan.
+8. Record results and remaining exceptions.
 
-Không cần và không nên lấy giá trị token thật làm bằng chứng. Dùng metadata, mã liên kết và kết quả kiểm tra được phép.
+Do not collect real token values as evidence. Use metadata, correlation IDs, and authorized verification checks.
 
-### 11.3. Báo cáo phản ánh đúng kết quả
+### 11.3. A Report Accurately Reflecting Results
 
-> Đã ngăn cấp quyền mới cho yêu cầu. Quyền của các phiên cloud trong phạm vi đã được xử lý và kiểm tra từ chối yêu cầu mới. Terminal đã kết thúc. Tác vụ cập nhật tiếp tục theo quyết định thay đổi và có owner theo dõi. Chưa đóng hồ sơ cho tới khi xác minh trạng thái tài nguyên cuối cùng.
+> Blocked new grants for the request. Permissions for in-scope cloud sessions were handled and verified to deny fresh requests. The terminal was terminated. The update task continues per change decision with an assigned owner monitoring. Record remains open until final resource state is verified.
 
-Nếu một lớp chưa kiểm tra được, báo cáo cần nêu rõ lớp đó, phạm vi rủi ro và thời hạn xử lý.
+If any layer could not be checked, the report must identify that layer, risk scope, and resolution deadline.
 
-## 12. Ứng phó khi nghi phiên bị chiếm
+## 12. Responding to Suspected Session Hijacking
 
-### 12.1. Xác định phạm vi nghi ngờ
+### 12.1. Scope the Suspicion
 
-Thu thập metadata cần thiết:
+Gather necessary metadata:
 
-- Người dùng, account, vai trò và mã phiên.
-- Thời điểm bắt đầu và tín hiệu nghi ngờ.
-- Thiết bị, địa chỉ mạng và luồng đăng nhập.
-- Những quyền đã kích hoạt.
-- Các phiên hoặc tác vụ dẫn xuất.
-- Những hành động hậu quả cao đã được ghi nhận.
+- User, account, role, and session ID.
+- Start time and suspicious signals.
+- Device, network address, and sign-in flow.
+- Activated permissions.
+- Derived sessions or tasks.
+- Recorded high-consequence actions.
 
-Không sao chép token vào hồ sơ điều tra thông thường.
+Never paste tokens into routine investigation records.
 
-### 12.2. Chặn cả tái cấp và truy cập hiện tại
+### 12.2. Block Both Re-Issuance and Current Access
 
-Tùy tình huống, cần xử lý nguồn xác thực, khả năng cấp phiên mới, credential đã cấp và thiết bị bị nghi xâm nhập.
+Depending on the scenario, address the authentication source, new session issuance, issued credentials, and suspected compromised device.
 
-Nếu chỉ thu hồi phiên cloud nhưng IdP hoặc thiết bị vẫn cho phép tạo phiên mới, kẻ tấn công có thể quay lại qua cùng đường. Nếu chỉ khóa IdP, phiên cloud đã tồn tại có thể vẫn cần xử lý riêng.
+Revoking only the cloud session while the IdP or device still allows creating new sessions lets the attacker return via the same route. Locking only the IdP may leave existing cloud sessions active until separately handled.
 
-### 12.3. Đánh giá tác động của biện pháp thu hồi
+### 12.3. Evaluate Impact of Revocation Measures
 
-Thu hồi toàn bộ phiên của một vai trò có thể ảnh hưởng người dùng và workload khác. Cần chọn phạm vi phù hợp với khả năng nền tảng và mức khẩn cấp.
+Revoking all sessions of a role can affect other users and workloads. Choose scope aligned with platform capability and urgency.
 
-Không trì hoãn xử lý chỉ vì chưa có biện pháp hoàn hảo, nhưng phải ghi rõ quyết định, phạm vi ảnh hưởng và phần chưa xác minh.
+Do not delay action awaiting a perfect measure, yet document decisions, blast radius, and unverified areas clearly.
 
-### 12.4. Tìm đường duy trì quyền và hậu quả
+### 12.4. Search for Persistence and Impact
 
-Rà soát danh tính mới, credential mới, quan hệ tin cậy, thay đổi chính sách, cấu hình audit và dữ liệu đã xuất.
+Review new identities, new credentials, trust changes, policy modifications, audit configs, and exported data.
 
-Khôi phục phiên sạch không đồng nghĩa môi trường đã sạch. Cần đối soát kết quả theo kế hoạch ứng phó sự cố.
+Restoring a clean session does not mean the environment is clean. Reconcile outcomes per the incident response plan.
 
-## 13. Tiêu chí kiểm thử một triển khai
+## 13. Testing Criteria for a Deployment
 
-Các kiểm thử nên dùng môi trường và danh tính được phép, tránh gây hậu quả lên dữ liệu sản xuất.
+Tests should use authorized environments and identities, avoiding harm to production data.
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Observable Result Needed |
 |---|---|
-| Mở console trước khi được duyệt | Không có quyền ngoài chính sách |
-| Mở console sau khi được duyệt | Đúng người, account, vai trò và thời hạn |
-| Đổi account hoặc vai trò | Chỉ thành công trong phạm vi cho phép |
-| Quyền hết hạn khi phiên còn mở | Hành vi thực tế khớp thiết kế |
-| Logout IdP nhưng console còn mở | Ghi nhận được trạng thái từng lớp |
-| Thu hồi phiên | Yêu cầu mới bị xử lý đúng phạm vi |
-| Mở nhiều tab hoặc profile | Không nhầm danh tính và account |
-| Mở terminal hoặc phiên dịch vụ | Có kiểm kê vòng đời và cách kết thúc |
-| Tạo tác vụ nền rồi logout | Có owner và trạng thái tác vụ rõ ràng |
-| Dùng đường truy cập ngoài broker | Được kiểm soát hoặc ghi nhận là ngoại lệ |
-| Mất nguồn audit | Có hành vi và cảnh báo theo chính sách |
-| Thiết bị thay đổi mức tin cậy | Phản ứng phù hợp với năng lực triển khai |
+| Open console before approval | No permissions outside policy |
+| Open console after approval | Right human, account, role, and duration |
+| Switch account or role | Succeeds only within permitted scope |
+| Access expires while session open | Actual behavior matches design |
+| IdP logout while console open | Per-layer state accurately recorded |
+| Session revocation | Fresh requests handled within intended scope |
+| Multiple tabs or profiles open | No mix-up of identities and accounts |
+| Open terminal or service session | Lifecycle and closure method inventoried |
+| Start background task then logout | Clear owner and task status |
+| Use access path bypassing broker | Controlled or logged as exception |
+| Audit source fails | Behavior and alert follow policy |
+| Device trust level changes | Response matches deployment capability |
 
-Một kiểm thử không chỉ hỏi màn hình có đóng không. Nó cần xác định còn hành động nào có thể được chấp nhận, qua đường nào và trong bao lâu.
+A test does not merely ask whether a screen closed. It determines which actions can still succeed, via which paths, and for how long.
 
-## 14. Chỉ số vận hành có ý nghĩa
+## 14. Meaningful Operational Metrics
 
-Có thể theo dõi:
+Track:
 
-- Số phiên đặc quyền gắn được với yêu cầu và danh tính cá nhân.
-- Số phiên hoặc quyền được cấp vượt thời hạn mong muốn.
-- Thời gian từ quyết định thu hồi đến lúc kiểm tra quyền bị từ chối.
-- Số phiên dẫn xuất chưa được kiểm kê.
-- Số yêu cầu đóng nhưng còn tác vụ hoặc ngoại lệ mở.
-- Tỷ lệ kiểm thử thành công của từng luồng đăng nhập.
-- Số hành động ngoài phạm vi trong phiên được duyệt.
-- Tỷ lệ sự kiện đến nơi nhận trong độ trễ yêu cầu.
+- Count of privileged sessions tied to requests and individual identities.
+- Count of sessions or grants exceeding intended duration.
+- Time from revocation decision until permission-denied check passes.
+- Count of uninventoried derived sessions.
+- Count of closed requests with open tasks or exceptions.
+- Test pass rate across each sign-in flow.
+- Count of out-of-scope actions within approved sessions.
+- Percentage of events reaching destination within latency targets.
 
-Không nên dùng riêng số phiên “đã logout” để kết luận hiệu quả PAM. Chỉ số cần phản ánh quyền thực tế và khả năng chứng minh kết thúc truy cập.
+Do not rely solely on "logged out sessions" count to evaluate PAM effectiveness. Metrics must reflect real permissions and provable access termination.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-| Lỗi | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Dùng tài khoản console chung | Khó quy trách nhiệm | Dùng danh tính cá nhân và liên kết phiên |
-| Coi SSO logout là logout mọi nơi | Bỏ sót phiên dịch vụ đích | Kiểm tra vòng đời từng lớp |
-| Coi MFA bảo vệ mọi thời điểm của phiên | Bỏ sót rủi ro token bị lấy cắp | Bảo vệ thiết bị và bí mật phiên |
-| Chỉ giới hạn nút mở console | Đường API hoặc đăng nhập khác vẫn tồn tại | Kiểm kê đường truy cập thay thế |
-| Cấp vai trò rộng cho nhiệm vụ hẹp | Tăng tác động của sai sót | Giới hạn hành động và tài nguyên |
-| Hết JIT nhưng không kiểm tra phiên đã cấp | Quyền có thể còn tồn dư | Đồng bộ hoặc xử lý bằng cơ chế thực thi |
-| Chỉ ghi video | Bỏ sót request và tác vụ ngoài màn hình | Kết hợp audit cloud và xác minh trạng thái |
-| Chỉ xem sự kiện đăng nhập | Không biết hành động và hậu quả | Liên kết sự kiện thực thi |
-| Thu hồi cả vai trò mà không xét người khác | Gián đoạn ngoài phạm vi | Đánh giá phạm vi và runbook ứng phó |
-| Log cookie hoặc token | Tạo nguồn lộ credential | Lưu metadata thay giá trị bí mật |
-| Đóng phiên rồi quên terminal và job | Còn hoạt động ngoài cửa sổ | Kiểm kê phiên dẫn xuất và công việc nền |
-| Tưởng thu hồi phiên xóa được dữ liệu đã xuất | Đánh giá thiếu hậu quả | Xử lý dữ liệu và quyền phát sinh riêng |
+| Shared console accounts | Weak accountability | Use individual identities and session linking |
+| Treating SSO logout as universal logout | Misses target service sessions | Inspect per-layer lifecycle |
+| Treating MFA as protecting the whole session | Misses stolen-token risk | Protect devices and session secrets |
+| Constraining only the console launch button | API or alternate login paths remain | Inventory alternate access paths |
+| Granting broad roles for narrow tasks | Expands impact of mistakes | Restrict actions and resources |
+| Expiring JIT without checking issued sessions | Residual access may persist | Synchronize or enforce at execution layer |
+| Video recording only | Misses API requests and off-screen tasks | Combine cloud audit and state verification |
+| Reviewing sign-in events only | Unknown actions and impacts | Correlate execution events |
+| Revoking entire role without checking others | Out-of-scope outage | Assess scope and response runbooks |
+| Logging cookies or tokens | Creates credential leak source | Log metadata instead of secrets |
+| Closing session and forgetting terminals/jobs | Activity continues past window | Inventory derived sessions and background jobs |
+| Thinking session revocation deletes exported data | Underestimates impact | Handle exported data and spawned rights separately |
 
-## 16. Thực hành
+## 16. Practice
 
-### Bài tập 1: Vẽ vòng đời phiên
+### Exercise 1: Map Session Lifecycles
 
-Một nhân viên đăng nhập IdP, mở cổng truy cập, vào hai account cloud rồi mở một terminal.
+An employee signs into the IdP, opens the access portal, enters two cloud accounts, and launches a terminal.
 
-Hãy vẽ các lớp phiên có thể tồn tại. Với mỗi lớp, ghi nguồn cấp, thời hạn, cách ngăn cấp mới, cách xử lý phiên cũ và bằng chứng kết thúc.
+Diagram all session layers that may exist. For each layer, note issuer, duration, how new issuance is stopped, how old sessions are handled, and termination evidence.
 
-### Bài tập 2: Sửa thiết kế JIT
+### Exercise 2: Fix a JIT Design
 
-Một quyền JIT có hiệu lực 20 phút nhưng credential cloud được cấp gần cuối cửa sổ có thời hạn dài hơn.
+A JIT grant is valid for 20 minutes, yet cloud credentials issued near the end of the window last longer.
 
-Hãy đề xuất cách ràng buộc cửa sổ nghiệp vụ với quyền thực tế. Nêu rõ cơ chế nào được thực thi tại đích, cơ chế nào chỉ là quy trình và trường hợp cần ngoại lệ.
+Propose how to bind the business window to actual permissions. Distinguish mechanisms enforced at the target from purely procedural ones, and specify exception cases.
 
-### Bài tập 3: Phân tích giới hạn ghi hình
+### Exercise 3: Analyze Recording Limits
 
-Nhà cung cấp PAM cho phép ghi hình trình duyệt từ xa. Người dùng vẫn có quyền mở terminal và xuất dữ liệu ra một nơi lưu trữ cloud.
+A PAM vendor provides remote browser recording. Users still have permissions to open a terminal and export data to cloud storage.
 
-Hãy xác định những hoạt động có thể nằm ngoài video, những nguồn audit cần bổ sung và cách kiểm thử khả năng dừng truy cập.
+Identify activities that could occur outside video coverage, which audit sources must be added, and how to test stopping access.
 
-### Bài tập 4: Xác minh sau thu hồi
+### Exercise 4: Post-Revocation Verification
 
-Sau khi xử lý một phiên nghi bị chiếm, trang console vẫn hiển thị tài nguyên nhưng thao tác làm mới bị từ chối.
+After handling a suspected hijacked session, the console page still shows resources, while a refresh action is denied.
 
-Hãy giải thích vì sao nội dung cũ chưa chứng minh phiên còn quyền. Thiết kế thêm những kiểm tra an toàn để đánh giá API, phiên dẫn xuất, khả năng cấp mới và thay đổi quyền đã phát sinh.
+Explain why stale UI content does not prove the session retains rights. Design additional safe checks to evaluate APIs, derived sessions, re-issuance capability, and spawned permission edits.
 
-### Bài tập 5: Viết báo cáo đóng phiên
+### Exercise 5: Write a Session Closure Report
 
-Báo cáo ban đầu chỉ ghi “đã logout và đóng ticket”.
+An initial report says only "logged out and closed ticket."
 
-Hãy bổ sung trạng thái IdP, khả năng nhận quyền mới, phiên cloud, credential, terminal, tác vụ nền và bằng chứng đối chiếu. Nếu một lớp chưa xác minh được, chỉ rõ owner và hạn xử lý.
+Add IdP state, ability to get new access, cloud sessions, credentials, terminals, background tasks, and reconciled evidence. If any layer could not be verified, name an owner and resolution deadline.
 
-## 17. Điểm cần ghi nhớ
+## 17. Key Takeaways
 
-Cloud console session là một phần của chuỗi xác thực, cấp quyền và thực thi trên nhiều lớp. Một phiên được duyệt phải gắn với người cụ thể, phạm vi quyền cụ thể và cách kết thúc có thể kiểm chứng.
+A cloud console session spans an authentication, authorization, and execution chain across multiple layers. Approved sessions must bind to a specific person, specific permission scope, and verifiable closure.
 
-Logout, hết hạn JIT và thu hồi credential không phải cùng một thao tác. PAM cần kiểm soát cả đường cấp mới lẫn truy cập đã tồn tại, kết hợp audit với bằng chứng phiên và xác minh hậu quả còn tiếp diễn sau khi người dùng rời console.
+Logout, JIT expiration, and credential revocation are not the same operation. PAM must control both new issuance and existing access, pair audits with session evidence, and verify ongoing effects after users leave the console.

@@ -1,227 +1,227 @@
 # Account provisioning
 
-## Mục tiêu bài học
+## Lesson objectives
 
-**Account provisioning** là quá trình tạo và cấu hình tài khoản tại một hệ thống đích để đúng chủ thể có thể sử dụng dịch vụ theo chính sách. Quá trình này thường bao gồm liên kết tài khoản với danh tính nguồn, đặt thuộc tính được quản lý, thiết lập trạng thái và áp dụng quyền ban đầu đã được phép.
+**Account provisioning** is the process of creating and configuring an account on a target system so that the right principal can use the service according to policy. This process typically includes linking the account with a source identity, setting managed attributes, establishing status, and applying initial authorized permissions.
 
-Trong IAM, tạo thành công một dòng trong bảng người dùng mới chỉ là một phần của cấp phát. Tài khoản còn phải thuộc đúng người hoặc workload, nằm đúng tổ chức, có quyền phù hợp và chỉ được sử dụng khi đáp ứng điều kiện kích hoạt.
+In IAM, successfully creating a row in a user table is only part of provisioning. The account must also belong to the right person or workload, reside in the right organization, have appropriate permissions, and only be usable when activation conditions are met.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt cấp phát tài khoản với ghi danh danh tính, xác thực, cấp quyền và đăng nhập SSO.
-- Mô tả luồng từ nguồn danh tính đến tài khoản tại ứng dụng đích.
-- So sánh cấp phát thủ công, tự động theo sự kiện và cấp phát khi đăng nhập lần đầu.
-- Thiết kế liên kết tài khoản, quyền ban đầu và điều kiện kích hoạt theo nguyên tắc ít quyền nhất.
-- Xử lý yêu cầu lặp, lỗi từng phần, sự kiện cũ và sai lệch giữa trạng thái mong muốn với trạng thái thực tế.
+- Distinguish account provisioning from identity enrollment, authentication, authorization, and SSO login.
+- Describe the flow from an identity source to an account in a target application.
+- Compare manual provisioning, event-driven automated provisioning, and just-in-time (first-login) provisioning.
+- Design account linking, initial permissions, and activation conditions according to the principle of least privilege.
+- Handle duplicate requests, partial failures, stale events, and drift between desired state and actual state.
 
-## 1. Cấp phát tài khoản tạo ra điều gì?
+## 1. What does account provisioning create?
 
-Một tài khoản là đối tượng mà hệ thống đích dùng để nhận diện chủ thể trong phạm vi của nó. Tài khoản có thể có định danh nội bộ, thuộc tính hồ sơ, liên kết đăng nhập, trạng thái và quan hệ với các quyền truy cập.
+An account is an object that a target system uses to identify a principal within its scope. An account may have an internal identifier, profile attributes, login links, status, and relationships with access permissions.
 
-Ví dụ, công ty tuyển Lan và duy trì hồ sơ của Lan trong hệ thống nhân sự. Để Lan sử dụng cổng tài liệu, hệ thống cần tạo tài khoản cục bộ hoặc thiết lập liên kết tài khoản mà cổng đó hiểu được. Nếu Lan còn cần hệ thống chấm công và công cụ hỗ trợ khách hàng, mỗi hệ thống có thể có một tài khoản tương ứng.
+For example, a company hires Lan and maintains Lan's profile in the HR system. For Lan to use the documentation portal, the system needs to create a local account or establish an account link that the portal understands. If Lan also needs the timekeeping system and the customer support tool, each system may have a corresponding account.
 
-Quan hệ thường gặp là:
+A common relationship is:
 
 ```text
-Danh tính nguồn của Lan
-    ├── tài khoản tại cổng tài liệu
-    ├── tài khoản tại hệ thống chấm công
-    └── tài khoản tại công cụ hỗ trợ khách hàng
+Lan's source identity
+    ├── account at the documentation portal
+    ├── account at the timekeeping system
+    └── account at the customer support tool
 ```
 
-Không phải một người luôn chỉ có một tài khoản trong toàn tổ chức. Một chủ thể có thể có tài khoản thông thường và tài khoản quản trị riêng theo chính sách. Ngược lại, việc có nhiều tài khoản không được làm mất khả năng xác định chủ sở hữu và mục đích của từng tài khoản.
+A person does not always have only one account across the entire organization. A principal may have a regular account and a separate administrative account according to policy. Conversely, having multiple accounts must not eliminate the ability to identify the owner and purpose of each account.
 
-### Những đối tượng cần phân biệt
+### Objects to distinguish
 
-| Đối tượng | Vai trò | Ví dụ |
+| Object | Role | Example |
 |---|---|---|
-| Hồ sơ danh tính nguồn | Cơ sở nhận diện và quản lý chủ thể trong phạm vi tổ chức | Hồ sơ nhân viên đang có quan hệ lao động |
-| Tài khoản đích | Biểu diễn chủ thể tại một hệ thống cụ thể | Tài khoản của Lan tại cổng tài liệu |
-| Authenticator | Phương tiện chứng minh quyền kiểm soát tài khoản hoặc danh tính đăng nhập | Passkey đã được đăng ký |
-| Quyền truy cập | Hành động được phép trên tài nguyên trong phạm vi cụ thể | Đọc chính sách dành cho nhân viên |
-| Giấy phép sử dụng dịch vụ | Điều kiện sử dụng tính năng theo mô hình sản phẩm | Giấy phép cho công cụ cộng tác |
+| Source identity record | Basis for identifying and managing a principal within the organization | Employee record with an active employment relationship |
+| Target account | Representation of a principal in a specific system | Lan's account on the documentation portal |
+| Authenticator | Means of proving control of an account or login identity | Registered passkey |
+| Access permission | Allowed action on a resource within a specific scope | Reading employee policies |
+| Service license | Condition for using features under a product model | License for a collaboration tool |
 
-Cấp giấy phép không tự chứng minh danh tính, cũng không thay thế kiểm tra quyền đối với dữ liệu. Tương tự, tài khoản có thể đã được tạo nhưng chưa có authenticator cục bộ vì việc đăng nhập được giao cho một nhà cung cấp danh tính.
+Assigning a license does not by itself prove identity, nor does it replace permission checks on data. Similarly, an account may have already been created without a local authenticator because sign-in is delegated to an identity provider.
 
-## 2. Vị trí của provisioning trong IAM
+## 2. Where provisioning fits in IAM
 
-### 2.1. Khác với identity proofing và ghi danh
+### 2.1. Different from identity proofing and enrollment
 
-Identity proofing đánh giá chủ thể có đúng là người họ khai nhận trong phạm vi yêu cầu hay không. Ghi danh thiết lập quan hệ danh tính và các cơ chế cần thiết theo chính sách. Provisioning đưa tài khoản và cấu hình cần thiết tới hệ thống đích.
+Identity proofing evaluates whether a principal is who they claim to be within the required scope. Enrollment establishes the identity relationship and necessary mechanisms according to policy. Provisioning delivers the account and required configuration to the target system.
 
-Một sự kiện tạo hồ sơ nhân sự có thể là đầu vào cấp phát, nhưng không tự chứng minh mọi yêu cầu xác minh hoặc kích hoạt đã hoàn tất. Với dịch vụ cho phép thông tin tự khai, hệ thống vẫn cần thể hiện đúng giới hạn đó thay vì xem mọi tài khoản được tạo là danh tính đã được xác minh ở mức cao.
+An HR profile creation event can be an input to provisioning, but it does not by itself prove that all verification or activation requirements are complete. For services that allow self-asserted information, the system still needs to accurately represent that limitation rather than treating every created account as a high-assurance verified identity.
 
-### 2.2. Khác với authentication
+### 2.2. Different from authentication
 
-Authentication kiểm tra người hoặc workload đang truy cập có kiểm soát phương tiện xác thực phù hợp không. Provisioning chuẩn bị đối tượng tài khoản và cấu hình để chủ thể có thể được hệ thống đích nhận diện.
+Authentication verifies whether the accessing user or workload controls an appropriate authentication factor. Provisioning prepares the account object and configuration so the principal can be recognized by the target system.
 
-Một tài khoản tồn tại không có nghĩa chủ thể đã đăng nhập. Một lần xác thực thành công cũng không tự có nghĩa mọi ứng dụng đã có tài khoản hoặc đã cấp quyền cho chủ thể đó.
+An account existing does not mean the principal has signed in. A successful authentication also does not automatically mean every application has an account or has granted permissions to that principal.
 
-### 2.3. Khác với authorization
+### 2.3. Different from authorization
 
-Provisioning có thể thực thi quyết định gán nhóm hoặc vai trò, nhưng quyết định đó cần đến từ chính sách và thẩm quyền phù hợp. Không nên để trình kết nối tự suy ra quyền quản trị chỉ vì một tài khoản mới được tạo.
+Provisioning can enforce decisions to assign groups or roles, but those decisions must come from appropriate policy and authority. A connector should not infer administrative privileges simply because a new account was created.
 
-Khi chủ thể sử dụng dịch vụ, hệ thống vẫn phải kiểm tra quyền đối với hành động và tài nguyên hiện tại. Trạng thái `ACTIVE` không có nghĩa tài khoản được truy cập mọi dữ liệu.
+When a principal uses a service, the system must still check permissions for the current action and resource. An `ACTIVE` status does not mean the account can access all data.
 
-### 2.4. Khác với SSO và liên kết danh tính
+### 2.4. Different from SSO and identity federation
 
-SSO giúp người dùng sử dụng quan hệ đăng nhập qua nhà cung cấp danh tính. Ứng dụng có thể vẫn cần tài khoản cục bộ để lưu cấu hình, quyền, giấy phép hoặc dữ liệu nghiệp vụ.
+SSO enables users to use a login relationship through an identity provider. An application may still need a local account to store configuration, permissions, licenses, or business data.
 
-OAuth/OIDC và cơ chế đăng nhập liên kết không tự là quy trình quản lý đầy đủ vòng đời tài khoản. Một hệ thống có thể sử dụng SSO để đăng nhập và một kênh provisioning riêng để tạo, cập nhật hoặc vô hiệu hóa tài khoản.
+OAuth/OIDC and federated login mechanisms are not by themselves a complete account lifecycle management process. A system may use SSO for sign-in and a separate provisioning channel to create, update, or disable accounts.
 
-## 3. Các thành phần trong kiến trúc cấp phát
+## 3. Components in a provisioning architecture
 
 ```mermaid
 flowchart LR
-    A[Nguồn danh tính có thẩm quyền] --> B[Hệ thống quản lý vòng đời IAM]
-    B --> C[Chính sách và phê duyệt khi cần]
-    C --> D[Trạng thái tài khoản mong muốn]
-    D --> E[Trình kết nối cấp phát]
-    E --> F[Ứng dụng hoặc thư mục đích]
-    F --> G[Đọc lại và đối soát trạng thái]
+    A[Authoritative identity source] --> B[IAM lifecycle management system]
+    B --> C[Policy and approvals when needed]
+    C --> D[Desired account state]
+    D --> E[Provisioning connector]
+    E --> F[Target application or directory]
+    F --> G[Read back and reconcile state]
     G --> B
-    B --> H[Kiểm toán và theo dõi xử lý]
+    B --> H[Auditing and processing monitoring]
 ```
 
-### 3.1. Nguồn danh tính có thẩm quyền
+### 3.1. Authoritative identity source
 
-Nguồn có thẩm quyền cung cấp dữ liệu được tổ chức cho phép sử dụng để quản lý một loại chủ thể hoặc thuộc tính cụ thể.
+An authoritative source provides data that the organization authorizes for managing a specific type of principal or attribute.
 
-| Loại chủ thể | Nguồn hoặc quy trình có thể được sử dụng | Nội dung cần làm rõ |
+| Principal type | Source or process that may be used | Details to clarify |
 |---|---|---|
-| Nhân viên | Hệ thống nhân sự | Quan hệ lao động, thời điểm hiệu lực và đơn vị công tác |
-| Nhà thầu hoặc đối tác | Quy trình quản lý hợp đồng, người bảo trợ được phân công | Chủ sở hữu quan hệ, phạm vi và ngày hết hạn |
-| Khách hàng | Luồng đăng ký và quản lý khách hàng của dịch vụ | Điều kiện ghi danh và mức bảo đảm theo dịch vụ |
-| Workload | Nền tảng cấp phát hoặc hệ thống quản lý môi trường chạy | Chủ sở hữu, dự án, môi trường và mục đích sử dụng |
+| Employee | HR system | Employment relationship, effective date, and organizational unit |
+| Contractor or partner | Contract management process, assigned sponsor | Relationship owner, scope, and expiration date |
+| Customer | Service registration and customer management flow | Enrollment conditions and assurance level per service |
+| Workload | Provisioning platform or runtime environment management system | Owner, project, environment, and intended purpose |
 
-Một nguồn có thể có thẩm quyền đối với thuộc tính này nhưng không có thẩm quyền đối với mọi quyền truy cập. Ví dụ, hệ thống nhân sự có thể xác nhận phòng ban, nhưng việc cấp quyền quản trị cơ sở dữ liệu vẫn cần chính sách và người có thẩm quyền riêng.
+A source may be authoritative for one attribute but not authoritative for all access permissions. For example, the HR system can confirm department membership, but granting database administrator privileges still requires separate policy and an authorized approver.
 
-### 3.2. Hệ thống điều phối vòng đời
+### 3.2. Lifecycle orchestration system
 
-Thành phần này nhận sự kiện hoặc đọc dữ liệu nguồn, xác định tài khoản cần có, áp dụng chính sách và theo dõi việc thực hiện. Nó cần biết mỗi trường dữ liệu và mỗi nhóm quyền do bên nào quản lý.
+This component receives events or reads source data, determines required accounts, applies policy, and tracks execution. It needs to know which party manages each data field and each permission group.
 
-Nếu có nhiều nguồn, cần quy định nguồn ưu tiên theo từng thuộc tính hoặc quyết định. Không nên để bản ghi cập nhật gần nhất tùy ý ghi đè mọi dữ liệu, bất kể nguồn đó có thẩm quyền hay không.
+If there are multiple sources, precedence rules must be defined per attribute or decision. The most recently updated record should not arbitrarily overwrite all data regardless of whether that source has authority.
 
-### 3.3. Trình kết nối và hệ thống đích
+### 3.3. Connectors and target systems
 
-Trình kết nối chuyển trạng thái mong muốn thành thao tác mà hệ thống đích hỗ trợ, chẳng hạn gọi API, cập nhật thư mục hoặc sử dụng giao thức cấp phát tài khoản.
+A connector translates the desired state into operations supported by the target system, such as calling an API, updating a directory, or using an account provisioning protocol.
 
-Trình kết nối cần xử lý khác biệt về tên trường, nhóm quyền, trạng thái và giới hạn kỹ thuật. Trạng thái `DISABLED` ở một hệ thống không nhất thiết có cùng mọi tác động với một trường trạng thái có tên tương tự ở hệ thống khác.
+Connectors must handle differences in field names, permission groups, statuses, and technical limits. A `DISABLED` status in one system does not necessarily have all the same effects as a similarly named status field in another system.
 
-## 4. Các mô hình provisioning thường gặp
+## 4. Common provisioning models
 
-| Mô hình | Cách thực hiện | Điểm mạnh | Điểm cần kiểm soát |
+| Model | Implementation | Strengths | Aspects requiring control |
 |---|---|---|---|
-| Thủ công | Người vận hành tạo tài khoản theo yêu cầu được phép | Dùng được khi hệ thống chưa có tích hợp | Sai sót thao tác, thiếu dấu vết và cấu hình không nhất quán |
-| Theo lịch hoặc xử lý lô | Định kỳ đọc nguồn rồi tạo/cập nhật tài khoản | Phù hợp tích hợp không có sự kiện tức thời | Độ trễ và cách phát hiện thay đổi giữa hai lần chạy |
-| Theo sự kiện | Sự kiện vòng đời kích hoạt quá trình cấp phát | Rút ngắn thời gian từ thay đổi nguồn tới hệ thống đích | Yêu cầu lặp, sai thứ tự, sự kiện cũ và lỗi từng phần |
-| JIT, just-in-time | Tạo tài khoản khi chủ thể đăng nhập lần đầu theo chính sách | Không phải tạo trước mọi tài khoản có thể không dùng | Liên kết sai chủ thể, quyền mặc định và khả năng quản lý sau đăng nhập |
-| Qua API hoặc giao thức chuyên dụng | Sử dụng kênh được hệ thống đích hỗ trợ để quản lý tài khoản | Tự động hóa và đối soát có cấu trúc | Quyền của connector, ngữ nghĩa API và mức hỗ trợ thực tế |
+| Manual | Operators create accounts based on approved requests | Usable when a system lacks integration | Operational errors, lack of audit trail, and inconsistent configuration |
+| Scheduled or batch | Periodically reads source and creates/updates accounts | Suitable for integrations without real-time events | Latency and how changes between runs are detected |
+| Event-driven | Lifecycle events trigger the provisioning process | Shortens time from source change to target system | Duplicate requests, out-of-order events, stale events, and partial failures |
+| JIT, just-in-time | Creates the account when the principal first signs in per policy | Avoids pre-creating accounts that may never be used | Mislinking principals, default permissions, and post-login management |
+| Via API or dedicated protocol | Uses a channel supported by the target system to manage accounts | Automation and structured reconciliation | Connector permissions, API semantics, and actual level of support |
 
-SCIM là một ví dụ về giao thức dùng để trao đổi và quản lý đối tượng danh tính giữa các hệ thống. Việc một sản phẩm hỗ trợ SCIM không tự bảo đảm nó hỗ trợ mọi thao tác, mọi thuộc tính hoặc mọi ngữ nghĩa trạng thái mà tổ chức cần.
+SCIM is an example of a protocol used to exchange and manage identity objects between systems. A product supporting SCIM does not automatically guarantee it supports every operation, every attribute, or every status semantic that an organization needs.
 
-### JIT không loại bỏ trách nhiệm quản lý vòng đời
+### JIT does not eliminate lifecycle management responsibility
 
-Với JIT, ứng dụng phải kiểm tra kết quả đăng nhập theo giao thức và cấu hình tin cậy trước khi tạo hoặc liên kết tài khoản. Nhà phát hành, mã chủ thể và phạm vi tổ chức cần được kiểm soát.
+With JIT, the application must validate the sign-in result according to the protocol and trust configuration before creating or linking an account. The issuer, subject identifier, and organization scope must be controlled.
 
-Không nên tự nhận tài khoản hiện hữu chỉ vì email trong một kết quả đăng nhập trùng với email đã lưu. Các nhà cung cấp danh tính và các tổ chức khác nhau có thể có phạm vi định danh khác nhau.
+An existing account should not be automatically claimed simply because the email in a login result matches a stored email. Different identity providers and different organizations may have different identifier scopes.
 
-JIT cũng không tự thu hồi quyền khi người dùng không đăng nhập lại. Tổ chức vẫn cần cơ chế xử lý thay đổi quan hệ, đóng tài khoản và đối soát tài khoản đã tồn tại.
+JIT also does not automatically revoke permissions when a user stops signing in again. Organizations still need mechanisms to handle relationship changes, close accounts, and reconcile existing accounts.
 
-## 5. Luồng cấp phát từ đầu đến cuối
+## 5. End-to-end provisioning flow
 
-### Bước 1: Xác nhận nhu cầu và thời điểm hiệu lực
+### Step 1: Confirm need and effective time
 
-Hệ thống cần biết vì sao tài khoản được tạo: một nhân viên mới, một yêu cầu sử dụng ứng dụng, một đối tác được bảo trợ hay một workload được triển khai.
+The system needs to know why the account is being created: a new employee, an application access request, a sponsored partner, or a deployed workload.
 
-Đầu vào phải đến từ nguồn hoặc quy trình được phép. Việc người dùng tự nhập tên bộ phận hoặc gửi `createAdmin=true` từ trình duyệt không đủ để phát sinh quyền tương ứng.
+Inputs must come from an authorized source or process. A user self-entering a department name or sending `createAdmin=true` from the browser is not sufficient to generate corresponding privileges.
 
-Nếu có ngày bắt đầu và ngày kết thúc, cần đưa chúng vào quyết định. Một hồ sơ tuyển dụng đã tồn tại không tự cho phép sử dụng toàn bộ dịch vụ trước ngày có hiệu lực.
+If there are start and end dates, they must be factored into the decision. An existing hiring record does not automatically authorize full service usage before the effective date.
 
-### Bước 2: Phân giải và liên kết đúng chủ thể
+### Step 2: Resolve and link the right principal
 
-Hệ thống cần định danh nguồn ổn định và quan hệ ánh xạ tới tài khoản đích. Tên hiển thị, email hoặc tên đăng nhập có thể đổi hoặc được sử dụng lại theo chính sách của từng hệ thống.
+The system needs a stable source identifier and a mapping relationship to the target account. Display names, emails, or usernames can change or be reused according to each system's policy.
 
-Ví dụ về một quan hệ ánh xạ:
+Example of a mapping relationship:
 
 ```text
-Tổ chức: org_demo_4
-Danh tính nguồn: person_demo_52
-Hệ thống đích: knowledge-portal
-Mục đích tài khoản: STANDARD
-Tài khoản đích: account_demo_73
+Organization: org_demo_4
+Source identity: person_demo_52
+Target system: knowledge-portal
+Account purpose: STANDARD
+Target account: account_demo_73
 ```
 
-Tổ hợp khóa tương quan cần phù hợp mô hình dữ liệu thực tế. Nếu tổ chức cho phép tài khoản quản trị riêng, mục đích tài khoản có thể là một phần cần thiết để không gộp nhầm hai tài khoản hợp lệ.
+The correlation key combination must fit the actual data model. If the organization allows separate administrative accounts, account purpose may be a necessary component so two valid accounts are not mistakenly merged.
 
-Khi gặp một tài khoản có cùng email, hệ thống cần xác minh quan hệ ánh xạ theo quy trình. Không tự gắn quyền của người mới vào tài khoản cũ chỉ để tránh lỗi trùng.
+When encountering an account with the same email, the system must verify the mapping relationship through a proper process. Do not automatically attach the new person's permissions to the old account just to avoid a duplicate error.
 
-### Bước 3: Tính cấu hình và quyền được phép
+### Step 3: Compute configuration and authorized permissions
 
-Hệ thống xác định trạng thái mong muốn: thuộc tính được quản lý, nhóm cơ bản, giấy phép cần thiết và các quyền đã được phép cấp.
+The system determines the desired state: managed attributes, baseline groups, required licenses, and authorized permissions.
 
-Một số quyền có thể được cấp tự động theo chính sách; quyền nhạy cảm có thể cần phê duyệt hoặc điều kiện bổ sung. Việc cấp quyền cơ bản nên giới hạn vào nhu cầu đã xác định, tránh dùng một vai trò quá rộng để giảm công cấu hình.
+Some permissions may be granted automatically by policy; sensitive permissions may require approval or additional conditions. Baseline permission grants should be limited to identified needs, avoiding overly broad roles used merely to reduce configuration effort.
 
-RBAC có thể ánh xạ hồ sơ truy cập sang nhóm hoặc vai trò. ABAC có thể sử dụng thuộc tính như tổ chức, quan hệ lao động và phạm vi tài nguyên. Dù dùng mô hình nào, thuộc tính ảnh hưởng quyền phải có nguồn cập nhật và thẩm quyền rõ ràng.
+RBAC can map access profiles to groups or roles. ABAC can use attributes such as organization, employment relationship, and resource scope. Regardless of the model used, attributes affecting permissions must have clear update sources and authority.
 
-### Bước 4: Tạo hoặc cập nhật tài khoản đích
+### Step 4: Create or update the target account
 
-Trình kết nối thực hiện thao tác được phép. Với hệ thống hỗ trợ, có thể tạo tài khoản ở trạng thái chờ kích hoạt để chuẩn bị thuộc tính và quyền trước khi cho truy cập bình thường.
+The connector performs authorized operations. On systems that support it, the account can be created in a pending-activation state to prepare attributes and permissions before allowing normal access.
 
-Nếu hệ thống đích tạo tài khoản hoạt động ngay theo mặc định, luồng phải có kiểm soát tương đương để không làm lộ tài nguyên hoặc tạo quyền tạm quá rộng trong lúc cấu hình dở.
+If the target system creates active accounts immediately by default, the flow must have equivalent controls so resources are not exposed or overly broad temporary permissions created while configuration is incomplete.
 
-Khi tài khoản đã có ánh xạ hợp lệ, một sự kiện lặp thường cần cập nhật hoặc xác nhận trạng thái thay vì tạo thêm tài khoản. Các thay đổi chỉ nên chạm vào những trường và quyền nằm trong phạm vi mà luồng quản lý.
+When an account already has a valid mapping, a duplicate event typically needs to update or confirm state rather than creating an additional account. Changes should only touch fields and permissions within the scope managed by the flow.
 
-### Bước 5: Chuẩn bị cơ chế đăng nhập
+### Step 5: Prepare the sign-in mechanism
 
-Tùy kiến trúc, tài khoản có thể dùng xác thực cục bộ hoặc đăng nhập liên kết. Với tài khoản cục bộ, cần quy trình thiết lập authenticator an toàn. Với SSO, cần thiết lập liên kết đúng danh tính được nhà cung cấp xác nhận.
+Depending on the architecture, the account may use local authentication or federated login. For local accounts, a secure authenticator setup process is needed. For SSO, a link to the exact identity verified by the provider must be established.
 
-Không nên gửi mật khẩu dùng lâu dài dưới dạng văn bản rõ qua email. Một lời mời kích hoạt cần có phạm vi, thời hạn và cách sử dụng được kiểm soát; mở lời mời không tự cấp mọi quyền trước khi hoàn tất các điều kiện cần thiết.
+Long-lived passwords should not be sent in plaintext via email. An activation invitation must have controlled scope, expiration, and usage; opening an invitation does not automatically grant all permissions before required conditions are completed.
 
-Việc đăng ký MFA cần phù hợp yêu cầu của tài khoản. Provisioning không nên tự đánh dấu “đã bật MFA” chỉ vì tài khoản đã tồn tại tại IdP.
+MFA enrollment must match the account's requirements. Provisioning should not automatically mark "MFA enabled" simply because the account exists at the IdP.
 
-### Bước 6: Kích hoạt theo điều kiện
+### Step 6: Conditional activation
 
-Tài khoản chỉ nên được sử dụng bình thường khi đáp ứng điều kiện liên quan, chẳng hạn quan hệ nguồn đang hiệu lực, kiểm tra ghi danh đã hoàn tất, cơ chế đăng nhập phù hợp và không có quyết định chặn kích hoạt.
+An account should only be allowed for normal use when relevant conditions are met, such as an active source relationship, completed enrollment checks, an appropriate sign-in mechanism, and no activation-blocking decision.
 
-Một công việc được lên lịch từ trước phải kiểm tra lại trạng thái tại thời điểm chạy. Nếu nhân viên hủy nhận việc hoặc hợp đồng đã kết thúc, công việc kích hoạt cũ không được làm tài khoản hoạt động trở lại.
+A pre-scheduled job must re-check status at execution time. If the employee cancels onboarding or the contract has ended, an old activation job must not make the account active again.
 
-### Bước 7: Đọc lại, ghi kết quả và đối soát
+### Step 7: Read back, record results, and reconcile
 
-Gửi lệnh thành công chưa chắc hệ thống đích đã áp dụng xong. Với thao tác xử lý bất đồng bộ, cần theo dõi kết quả hoặc đọc lại trạng thái theo cơ chế được hỗ trợ.
+Sending a command successfully does not guarantee the target system has finished applying it. For asynchronous operations, the result must be tracked or state read back using supported mechanisms.
 
-Kết quả cần ghi rõ tài khoản nào đã được tạo, quyền nào được áp dụng và bước nào còn chờ. Sau đó, đối soát định kỳ hoặc theo sự kiện giúp phát hiện tài khoản thiếu, dư hoặc có cấu hình lệch khỏi chính sách.
+Results should clearly record which account was created, which permissions were applied, and which steps are still pending. Afterward, periodic or event-driven reconciliation helps detect missing accounts, extra accounts, or configurations that have drifted from policy.
 
-## 6. Trạng thái mong muốn và trạng thái thực tế
+## 6. Desired state vs. actual state
 
-### 6.1. Vì sao cần cả hai?
+### 6.1. Why are both needed?
 
-**Trạng thái mong muốn** mô tả tài khoản nên có gì theo nguồn và chính sách. **Trạng thái thực tế** mô tả hệ thống đích đang có gì tại lần quan sát liên quan.
+**Desired state** describes what the account should have according to the source and policy. **Actual state** describes what the target system actually has at the relevant observation.
 
-Ví dụ:
+Example:
 
-| Thành phần | Mong muốn | Thực tế | Cách hiểu |
+| Component | Desired | Actual | Interpretation |
 |---|---|---|---|
-| Tài khoản cổng tài liệu | Tồn tại | Đã tồn tại | Điều kiện tạo tài khoản đã đáp ứng |
-| Nhóm đọc chính sách nhân viên | Có | Chưa có | Còn bước gán quyền hoặc có lỗi |
-| Trạng thái tài khoản | Chờ kích hoạt | Chờ kích hoạt | Đúng điều kiện trước ngày bắt đầu |
-| Tài khoản công cụ hỗ trợ | Chưa được phép tạo | Đã tồn tại | Có sai lệch cần kiểm tra nguồn gốc |
+| Documentation portal account | Exists | Exists | Account creation condition met |
+| Employee policy reader group | Present | Absent | Permission assignment step pending or failed |
+| Account status | Pending activation | Pending activation | Correct condition before start date |
+| Support tool account | Not yet authorized | Exists | Drift present requiring source investigation |
 
-Không nên coi một yêu cầu đã hoàn tất chỉ vì đã đặt `provisioned=true` ở hệ thống điều phối. Cờ đó cần có ý nghĩa và phạm vi rõ: đã gửi lệnh, đã tạo tài khoản hay đã đạt toàn bộ cấu hình yêu cầu.
+A request should not be considered complete simply because `provisioned=true` was set in the orchestration system. That flag must have clear meaning and scope: whether the command was sent, the account was created, or all required configuration was achieved.
 
-### 6.2. Tách trạng thái xử lý khỏi trạng thái tài khoản
+### 6.2. Separate processing status from account status
 
-| Loại trạng thái | Ví dụ minh họa | Ý nghĩa |
+| Status type | Illustrative examples | Meaning |
 |---|---|---|
-| Tiến độ cấp phát | `PENDING`, `RUNNING`, `PARTIAL`, `FAILED`, `SUCCEEDED` | Quá trình thực hiện đang ở đâu |
-| Trạng thái tài khoản đích | `PENDING_ACTIVATION`, `ACTIVE`, `DISABLED` | Tài khoản có được sử dụng theo ngữ nghĩa của hệ thống đích không |
-| Tình trạng đồng bộ | `IN_SYNC`, `DRIFT_DETECTED`, `UNKNOWN` | Mức phù hợp giữa mong muốn và kết quả đã quan sát |
+| Provisioning progress | `PENDING`, `RUNNING`, `PARTIAL`, `FAILED`, `SUCCEEDED` | Where the execution process stands |
+| Target account status | `PENDING_ACTIVATION`, `ACTIVE`, `DISABLED` | Whether the account is usable under the target system's semantics |
+| Sync status | `IN_SYNC`, `DRIFT_DETECTED`, `UNKNOWN` | Degree of alignment between desired and observed results |
 
-Các tên này chỉ là ví dụ thiết kế. Một tài khoản có thể đã được tạo đúng ở trạng thái chờ kích hoạt và bước cấp phát tương ứng được xem là thành công. Ngược lại, tài khoản đang hoạt động nhưng dư quyền có thể là sai lệch cần xử lý.
+These names are design examples only. An account may have been correctly created in a pending-activation state and the corresponding provisioning step considered successful. Conversely, an active account with excess permissions may represent drift that needs remediation.
 
-### 6.3. Ví dụ bản ghi mong muốn
+### 6.3. Example desired-state record
 
-Dữ liệu dưới đây dùng định danh và thời điểm giả, không phải định dạng giao thức bắt buộc.
+The data below uses synthetic identifiers and timestamps, not a mandatory protocol format.
 
 ```json
 {
@@ -242,178 +242,178 @@ Dữ liệu dưới đây dùng định danh và thời điểm giả, không ph
 }
 ```
 
-`sourceRevision` minh họa phiên bản dữ liệu trong phạm vi một nguồn, không phải số thứ tự có thể so sánh tùy ý giữa mọi nguồn. `managedEntitlements` nêu những quyền mà luồng chịu trách nhiệm quản lý; không tự đại diện cho mọi quyền đang tồn tại trong hệ thống đích.
+`sourceRevision` illustrates a data version within the scope of a single source, not a sequence number that can be arbitrarily compared across all sources. `managedEntitlements` lists the permissions the flow is responsible for managing; it does not automatically represent every permission existing in the target system.
 
-Bản ghi không chứa mật khẩu hoặc bí mật kết nối. Những bí mật cần cho connector phải được quản lý qua cơ chế phù hợp, không đưa vào sự kiện hoặc log cấp phát.
+The record contains no passwords or connection secrets. Secrets required by the connector must be managed through an appropriate mechanism and not placed in provisioning events or logs.
 
-## 7. Xử lý lỗi trong hệ thống phân tán
+## 7. Error handling in distributed systems
 
-### 7.1. Yêu cầu lặp và tính lũy đẳng
+### 7.1. Duplicate requests and idempotency
 
-Sự kiện có thể được gửi lại, kết nối có thể mất ngay sau khi hệ thống đích đã tạo tài khoản, hoặc người vận hành có thể thử lại một bước chưa rõ kết quả.
+Events may be redelivered, connections may drop right after the target system creates the account, or an operator may retry a step with an uncertain outcome.
 
-**Tính lũy đẳng** ở đây nghĩa là xử lý lại cùng một yêu cầu không tạo thêm tác động ngoài trạng thái được phép, chẳng hạn không tạo hai tài khoản hoặc gán quyền ngoài ý muốn.
+**Idempotency** here means that reprocessing the same request produces no additional effects beyond the authorized state, such as not creating two accounts or granting unintended permissions.
 
-Cần có mã yêu cầu, ánh xạ chủ thể ổn định và ràng buộc dữ liệu phù hợp. Chỉ kiểm tra “chưa thấy tài khoản” rồi tạo bằng hai thao tác không được bảo vệ có thể gặp xung đột khi hai tiến trình cùng chạy.
+A request ID, stable principal mapping, and appropriate data constraints are required. Simply checking "account not found yet" and then creating it in two unprotected operations can hit race conditions when two processes run concurrently.
 
-### 7.2. Kết quả không rõ do lỗi kết nối
+### 7.2. Uncertain outcome due to connection failure
 
-Khi API tạo tài khoản hết thời gian chờ, không nên mặc định thao tác đã thất bại và gọi tạo mới vô điều kiện. Tài khoản có thể đã tồn tại tại hệ thống đích.
+When an account creation API times out, do not assume the operation failed and unconditionally invoke create again. The account may already exist on the target system.
 
-Luồng cần dùng cơ chế lũy đẳng của API nếu có, hoặc tra cứu bằng quan hệ tương quan đáng tin cậy để xác định kết quả. Một bản ghi trùng email chưa đủ để kết luận đó là tài khoản mà yêu cầu này vừa tạo.
+The flow should use the API's idempotency mechanism if available, or look up via a reliable correlation relationship to determine the outcome. A record with a matching email is not enough to conclude it is the account this request just created.
 
-### 7.3. Lỗi từng phần
+### 7.3. Partial failure
 
-Ví dụ tài khoản đã tạo, nhóm cơ bản đã gán nhưng bước cấp giấy phép thất bại. Kết quả là `PARTIAL`, không phải mọi thứ đều chưa làm và cũng chưa chắc đã hoàn tất.
+For example, the account was created and baseline groups were assigned, but the license assignment step failed. The result is `PARTIAL`, meaning not everything is undone and not everything is complete.
 
-Hệ thống cần lưu tiến độ, xác định có được phép kích hoạt trong tình huống đó không và thử lại bước phù hợp. Không nên xóa mọi tài khoản đã tạo chỉ để làm lại nếu hành động đó có thể mất dữ liệu hoặc tạo thêm tác động.
+The system must save progress, determine whether activation is allowed in that situation, and retry the appropriate step. Do not delete every created account just to start over if that action could lose data or cause additional side effects.
 
-### 7.4. Sự kiện đến sai thứ tự
+### 7.4. Out-of-order events
 
-Một sự kiện tuyển mới cũ có thể đến sau sự kiện hủy tuyển hoặc chấm dứt quan hệ. Nếu áp dụng theo thứ tự nhận mà không kiểm tra, hệ thống có thể tạo hoặc kích hoạt lại tài khoản không còn được phép.
+An older new-hire event may arrive after a hire-cancellation or termination event. If applied in arrival order without checks, the system could recreate or reactivate an account that is no longer authorized.
 
-Luồng cần xét phiên bản nguồn, trạng thái hiệu lực và quy tắc ưu tiên của loại quyết định. Tại bước thực hiện, nên kiểm tra lại trạng thái mong muốn hiện tại thay vì mù quáng phát lại mọi hành động cũ.
+The flow must consider source version, effective status, and precedence rules for decision types. At execution time, it should re-check the current desired state instead of blindly replaying all old actions.
 
-Một lần thử lại gán quyền từ tuần trước không được làm quyền đã bị thu hồi hôm nay xuất hiện trở lại.
+A retry of a permission assignment from last week must not cause a permission revoked today to reappear.
 
-### 7.5. Giới hạn tốc độ và nguồn không khả dụng
+### 7.5. Rate limits and unavailable sources
 
-Khi hệ thống đích giới hạn tốc độ hoặc ngừng hoạt động, cần có hàng đợi, khoảng chờ thử lại và cảnh báo phù hợp. Không nên tăng số lần gọi không giới hạn hoặc bỏ kiểm tra để hoàn tất cho nhanh.
+When a target system rate-limits or goes down, appropriate queues, retry backoff intervals, and alerts are needed. Do not increase call counts indefinitely or skip checks just to finish faster.
 
-Đặc biệt, khi không biết trạng thái hiện tại, cần thể hiện `UNKNOWN` hoặc trạng thái chờ tương đương. Không tự coi tài khoản đã sẵn sàng chỉ vì không nhận được lỗi mới.
+In particular, when current state is unknown, represent `UNKNOWN` or an equivalent pending status. Do not assume an account is ready simply because no new errors were received.
 
-## 8. Đối soát và quyền sở hữu cấu hình
+## 8. Reconciliation and configuration ownership
 
-Đối soát, hay reconciliation, là so sánh dữ liệu nguồn và trạng thái mong muốn với những gì hệ thống đích thực sự có.
+Reconciliation means comparing source data and desired state against what the target system actually has.
 
-Các sai lệch thường gặp gồm:
+Common drifts include:
 
-- Nguồn yêu cầu có tài khoản nhưng hệ thống đích chưa có.
-- Tài khoản tồn tại nhưng không tìm được chủ sở hữu hoặc căn cứ duy trì phù hợp.
-- Thuộc tính được quản lý khác nguồn.
-- Tài khoản còn quyền đã hết hiệu lực hoặc chưa nhận quyền được phép.
-- Tài khoản bị vô hiệu hóa nhưng một lần đồng bộ khác đang cố kích hoạt lại.
+- The source requires an account, but the target system does not have one yet.
+- An account exists, but no owner or valid basis for retention can be found.
+- Managed attributes differ from the source.
+- An account still holds expired permissions or has not received authorized permissions.
+- An account was disabled, but another sync run is trying to re-enable it.
 
-### Không tự sửa mọi khác biệt theo cùng một cách
+### Do not auto-remediate every discrepancy the same way
 
-Một tài khoản có thể bị đội an ninh đình chỉ thủ công vì sự cố. Nguồn nhân sự vẫn ghi nhân viên đang làm việc không có nghĩa connector được phép tự đảo quyết định đình chỉ.
+An account may be manually suspended by the security team due to an incident. The HR source still listing the employee as active does not mean the connector is allowed to override the suspension decision.
 
-Tương tự, có những thuộc tính do ứng dụng quản lý riêng và những quyền do quy trình phê duyệt khác quản lý. Luồng cấp phát cần biết phạm vi của mình để tránh ghi đè cấu hình hợp lệ ngoài phạm vi đó.
+Similarly, there are attributes managed separately by the application and permissions managed by other approval workflows. The provisioning flow must know its scope to avoid overwriting valid configurations outside that scope.
 
-Đối với quyền dư hoặc không rõ nguồn gốc, tổ chức cần chính sách phát hiện, xem xét và xử lý. “Không thuộc luồng quản lý” không có nghĩa được phép bỏ qua một quyền quản trị bất thường.
+For excess or unknown-origin permissions, the organization needs a policy to detect, review, and remediate them. "Outside the managed flow" does not mean an anomalous administrative privilege may be ignored.
 
-### Đọc lại cũng có giới hạn thời gian
+### Read-back also has time limits
 
-Kết quả quan sát có thể là bản chụp tại một thời điểm hoặc chịu độ trễ đồng bộ của hệ thống đích. Cần lưu thời điểm quan sát và biết khi nào có thể kết luận hội tụ.
+Observed results may be a point-in-time snapshot or subject to target-system sync lag. The observation timestamp should be recorded, and the system should know when convergence can be concluded.
 
-Mục tiêu là đưa trạng thái về đúng chính sách và biết rõ những gì còn chưa xác nhận, thay vì chỉ tạo thêm cờ báo thành công trong hệ thống điều phối.
+The goal is to bring state into compliance with policy and clearly know what remains unconfirmed, rather than merely adding more success flags in the orchestration system.
 
-## 9. Ví dụ xuyên suốt: cấp phát tài khoản nhân viên mới
+## 9. End-to-end example: provisioning a new employee account
 
-### 9.1. Trước ngày bắt đầu
+### 9.1. Before the start date
 
-Hệ thống nhân sự tạo hồ sơ của Lan với ngày bắt đầu trong tương lai. Chính sách cho phép chuẩn bị trước tài khoản cổng tài liệu và hệ thống chấm công, nhưng chưa mở quyền sử dụng bình thường.
+The HR system creates Lan's profile with a future start date. Policy allows preparing the documentation portal and timekeeping system accounts in advance, but without enabling normal usage permissions yet.
 
-Hệ thống IAM liên kết hồ sơ nguồn với các tài khoản đích, tạo trạng thái chờ và áp dụng cấu hình được phép. Quyền quản trị hoặc quyền xử lý dữ liệu khách hàng không nằm trong gói cơ bản nên không được cấp.
+The IAM system links the source profile with the target accounts, creates a pending state, and applies authorized configuration. Administrative privileges or customer-data access are not part of the baseline package, so they are not granted.
 
-### 9.2. Hoàn tất cơ chế đăng nhập
+### 9.2. Completing the sign-in mechanism
 
-Lan thực hiện các bước ghi danh và thiết lập authenticator theo chính sách. Với SSO, ứng dụng đích sử dụng liên kết tới đúng chủ thể tại nhà cung cấp danh tính.
+Lan completes enrollment steps and sets up an authenticator per policy. With SSO, the target application uses a link to the right principal at the identity provider.
 
-Nếu một ứng dụng đã có tài khoản cùng email, hệ thống không tự lấy tài khoản đó cho Lan. Trường hợp cần được xác định bằng quan hệ chủ thể và quy trình liên kết phù hợp.
+If an application already has an account with the same email, the system does not automatically assign that account to Lan. The case must be resolved using principal correlation and an appropriate linking process.
 
-### 9.3. Tới thời điểm hiệu lực
+### 9.3. At the effective time
 
-Công việc kích hoạt kiểm tra lại quan hệ nhân sự, điều kiện ghi danh và những quyết định hạn chế đang có. Chỉ khi đáp ứng yêu cầu, các tài khoản liên quan mới được phép sử dụng theo phạm vi chính sách.
+The activation job re-checks the HR relationship, enrollment conditions, and any existing restriction decisions. Only when requirements are met are the relevant accounts allowed to be used within policy scope.
 
-Hệ thống đọc lại kết quả. Nếu cổng tài liệu đã sẵn sàng nhưng hệ thống chấm công còn lỗi connector, báo cáo cần chỉ rõ trạng thái của từng đích thay vì thông báo chung rằng mọi tài khoản đều sẵn sàng.
+The system reads back results. If the documentation portal is ready but the timekeeping system still has a connector error, the report must clearly indicate each target's status instead of a generic notice claiming all accounts are ready.
 
-### 9.4. Sau khi Lan chuyển bộ phận
+### 9.4. After Lan transfers departments
 
-Một thay đổi bộ phận có thể làm thay đổi hồ sơ truy cập. Luồng cần tính lại quyền hiện tại, xử lý những quyền không còn căn cứ và cấp quyền mới khi đáp ứng điều kiện.
+A department change may alter the access profile. The flow needs to recompute current permissions, handle permissions that no longer have a basis, and grant new permissions when conditions are met.
 
-Đừng chỉ cộng thêm quyền theo mỗi lần thay đổi. Cách làm đó dễ tạo tích lũy đặc quyền. Chi tiết xử lý thay đổi thuộc vòng đời tài khoản, nhưng ngay từ thiết kế provisioning cần lưu nguồn gốc quyền để hỗ trợ bước này.
+Do not merely append permissions on every change. That approach easily leads to privilege accumulation. Details of handling changes belong to the account lifecycle, but provisioning design must record permission provenance from the start to support this step.
 
-### 9.5. Nếu Lan hủy nhận việc
+### 9.5. If Lan cancels onboarding
 
-Nguồn cập nhật quan hệ không còn hiệu lực. Một công việc kích hoạt cũ hoặc một yêu cầu thử lại không được tạo lại trạng thái hoạt động.
+The source updates the relationship to no longer active. An old activation job or retry request must not recreate an active state.
 
-Các tài khoản đã chuẩn bị phải được xử lý theo quy trình kết thúc tương ứng. Việc tài khoản chưa từng đăng nhập không phải lý do để bỏ qua quản lý vòng đời.
+Prepared accounts must be handled according to the corresponding termination process. That an account was never logged into is not a reason to skip lifecycle management.
 
-## 10. Provisioning cho workload và tài khoản đặc quyền
+## 10. Provisioning for workloads and privileged accounts
 
-### 10.1. Workload cần chủ sở hữu và mục đích rõ ràng
+### 10.1. Workloads need a clear owner and purpose
 
-Workload có thể là dịch vụ, tác vụ tự động hoặc thành phần ứng dụng. Tài khoản hoặc danh tính được cấp cần gắn với chủ sở hữu vận hành, dự án, môi trường và quyền tối thiểu cho nhiệm vụ.
+A workload can be a service, an automated job, or an application component. Provisioned accounts or identities must be tied to an operational owner, project, environment, and minimum permissions for the task.
 
-Không nên mặc định cho workload đăng nhập tương tác như người dùng hoặc dùng chung tài khoản cá nhân của một nhân viên. Nếu nền tảng hỗ trợ danh tính và thông tin xác thực được quản lý, thiết kế cần xem xét cách sử dụng phù hợp thay vì sao chép bí mật dùng lâu dài vào nhiều nơi.
+Workloads should not default to interactive user sign-in or share an employee's personal account. If the platform supports managed identities and credentials, the design should consider using them appropriately rather than copying long-lived secrets across multiple locations.
 
-Khi workload bị xóa hoặc chuyển chủ sở hữu, các liên kết và quyền liên quan cũng cần được quản lý. Một tài khoản dịch vụ không có chủ sở hữu là khó khăn lớn cho việc rà soát và thu hồi quyền sau này.
+When a workload is deleted or changes owners, related links and permissions must also be managed. An ownerless service account poses a major challenge for later review and privilege revocation.
 
-### 10.2. Tài khoản đặc quyền không nằm trong mặc định rộng
+### 10.2. Privileged accounts are not in broad defaults
 
-Một tài khoản nhân viên hoạt động không tự dẫn đến tài khoản quản trị hoạt động. Quyền đặc quyền cần nhu cầu công việc, phạm vi, phê duyệt khi áp dụng và cơ chế xác thực phù hợp.
+An active employee account does not automatically lead to an active administrative account. Privileged access requires business justification, scope, approval where applicable, and an appropriate authentication mechanism.
 
-Tách tài khoản hoặc phiên đặc quyền là một lựa chọn theo chính sách. Trong mọi trường hợp, hệ thống phải liên kết được tài khoản với chủ thể chịu trách nhiệm và theo dõi được việc cấp quyền.
+Separating regular and privileged accounts or sessions is a policy-driven option. In all cases, the system must be able to link the account to an accountable principal and track permission grants.
 
-## 11. Bảo vệ kênh cấp phát
+## 11. Protecting the provisioning channel
 
-### 11.1. Connector là thành phần có quyền nhạy cảm
+### 11.1. Connectors are sensitive-privilege components
 
-Connector có thể tạo tài khoản và gán nhóm, nên thông tin xác thực của nó cần được quản lý cẩn thận. Quyền nên giới hạn vào hệ thống đích, tổ chức, thuộc tính và thao tác mà nhiệm vụ yêu cầu.
+Connectors can create accounts and assign groups, so their credentials must be carefully managed. Permissions should be scoped to the target systems, organizations, attributes, and operations required by the task.
 
-Không dùng một thông tin xác thực quản trị toàn bộ nếu có thể cấp phạm vi hẹp hơn phù hợp. Không đặt bí mật connector trong sự kiện, log hoặc cấu hình được công khai cho người dùng ứng dụng.
+Do not use a single global administrative credential if a narrower appropriate scope can be granted. Do not place connector secrets in events, logs, or configurations exposed to application users.
 
-### 11.2. Bảo vệ nguồn sự kiện và phạm vi tổ chức
+### 11.2. Protecting event sources and organizational scope
 
-Máy chủ cần kiểm tra nguồn sự kiện, cấu trúc và mối liên hệ với chủ thể nguồn. Một yêu cầu từ tổ chức A không được phép tạo hoặc cập nhật tài khoản trong tổ chức B chỉ vì bên gửi sửa trường `organizationId`.
+The server must validate the event source, structure, and relationship to the source principal. A request from organization A must not be allowed to create or update an account in organization B simply because the sender modified the `organizationId` field.
 
-Ánh xạ vai trò cần được kiểm soát ở phía máy chủ. Các giá trị tự khai như `department`, `role` hoặc `accountPurpose` không tự trở thành quyết định cấp đặc quyền.
+Role mapping must be controlled on the server side. Self-asserted values such as `department`, `role`, or `accountPurpose` do not automatically become privilege-granting decisions.
 
-### 11.3. Bảo vệ kích hoạt và liên kết đăng nhập
+### 11.3. Protecting activation and sign-in links
 
-Lời mời và liên kết kích hoạt cần tránh bị lộ qua log hoặc các kênh không cần thiết. Việc dùng lại hoặc chuyển tiếp không được tạo quyền ngoài phạm vi mà chính sách cho phép.
+Invitations and activation links must avoid exposure through logs or unnecessary channels. Reuse or forwarding must not grant permissions beyond what policy allows.
 
-Nếu luồng yêu cầu bằng chứng người nhận hoặc xác thực bổ sung, cần kiểm tra các điều kiện đó trước khi hoàn tất. Không coi việc có đường link là đủ cho mọi mức rủi ro.
+If the flow requires recipient proof or additional authentication, those conditions must be verified before completion. Do not treat possessing a URL as sufficient for all risk levels.
 
-## 12. Kiểm toán và đánh giá vận hành
+## 12. Auditing and operational evaluation
 
-Mỗi thao tác nên có dấu vết đủ để trả lời:
+Each operation should have an audit trail sufficient to answer:
 
-- Tài khoản được tạo hoặc cập nhật cho chủ thể nào và trong tổ chức nào?
-- Nguồn hoặc yêu cầu nào làm phát sinh thao tác?
-- Chính sách và phê duyệt nào cho phép các quyền ban đầu?
-- Tài khoản đích, thuộc tính và quyền nào đã được áp dụng?
-- Kết quả đã được xác nhận ở đích hay mới chỉ được gửi đi?
-- Có lỗi từng phần, ngoại lệ hoặc xử lý thủ công nào không?
+- For which principal and in which organization was the account created or updated?
+- Which source or request triggered the operation?
+- Which policy and approvals authorized the initial permissions?
+- Which target account, attributes, and permissions were applied?
+- Was the outcome confirmed on the target or only dispatched?
+- Were there partial failures, exceptions, or manual interventions?
 
-Mã tương quan giúp theo dõi một yêu cầu qua nhiều thành phần. Nhật ký không cần chứa mật khẩu, token truy cập hoặc toàn bộ dữ liệu cá nhân để đáp ứng mục tiêu này.
+Correlation IDs help track a request across multiple components. Logs do not need to contain passwords, access tokens, or full personal data to meet this goal.
 
-Các chỉ số hữu ích gồm thời gian từ sự kiện có hiệu lực tới khi tài khoản sẵn sàng, số yêu cầu thất bại hoặc xử lý dở, độ trễ đối soát, tài khoản không có chủ sở hữu và số trường hợp dư quyền. Một tỷ lệ gọi API thành công cao không tự chứng minh mọi tài khoản đã đúng chính sách.
+Useful metrics include time from effective event to account readiness, number of failed or partial requests, reconciliation lag, ownerless accounts, and instances of excess privilege. A high API call success rate does not by itself prove every account complies with policy.
 
-Phạm vi báo cáo cần rõ. “Đã tạo tài khoản”, “đã cấu hình quyền cơ bản” và “đã sẵn sàng cho người dùng” có thể là ba mốc khác nhau.
+Reporting scope must be clear. "Account created", "baseline permissions configured", and "ready for user" may be three distinct milestones.
 
-## 13. Những lỗi thường gặp
+## 13. Common mistakes
 
-| Lỗi | Hậu quả | Hướng thiết kế phù hợp |
+| Mistake | Consequence | Appropriate design direction |
 |---|---|---|
-| Coi một dòng `users` là hoàn tất provisioning | Tài khoản có thể thiếu quyền, đăng nhập hoặc trạng thái đúng | Định nghĩa điều kiện hoàn tất cho từng hệ thống đích |
-| Dùng email làm căn cứ duy nhất để liên kết | Có thể gắn nhầm tài khoản và quyền | Dùng định danh ổn định, phạm vi tổ chức và quan hệ ánh xạ được kiểm soát |
-| Cấp vai trò rộng để người dùng khỏi thiếu quyền | Vi phạm ít quyền nhất và khó thu hồi về sau | Hồ sơ truy cập tối thiểu cùng quy trình quyền bổ sung |
-| Tự bật tài khoản ngay khi nguồn có hồ sơ | Truy cập sớm hoặc bỏ qua điều kiện ghi danh | Kiểm tra thời điểm hiệu lực và điều kiện kích hoạt |
-| Thử lại thao tác tạo mà không kiểm tra kết quả cũ | Tạo trùng tài khoản hoặc cấu hình ngoài ý muốn | Xử lý lũy đẳng và xác định kết quả bằng tương quan đáng tin cậy |
-| Phát lại sự kiện cũ theo thứ tự nhận | Kích hoạt lại tài khoản hoặc quyền đã bị thu hồi | Kiểm tra phiên bản, trạng thái hiện tại và quy tắc ưu tiên |
-| Chỉ cộng thêm quyền qua các lần thay đổi | Tích lũy đặc quyền | Tính trạng thái mong muốn và quản lý nguồn gốc quyền |
-| Đồng bộ ghi đè mọi trạng thái thủ công | Có thể đảo quyết định đình chỉ an ninh | Quy định quyền sở hữu trường và ưu tiên quyết định |
-| Xem JIT hoặc SSO là quản lý đầy đủ vòng đời | Bỏ sót tài khoản và quyền khi quan hệ thay đổi | Có cơ chế cập nhật, kết thúc và đối soát riêng |
-| Báo thành công ngay khi gửi lệnh | Không nhận ra lỗi xử lý dở ở hệ thống đích | Theo dõi kết quả và đọc lại theo cơ chế hỗ trợ |
+| Treating a `users` row as complete provisioning | Account may lack permissions, sign-in, or proper status | Define completion criteria per target system |
+| Using email as the sole basis for linking | May mislink accounts and permissions | Use stable identifiers, org scope, and controlled mapping relationships |
+| Granting broad roles so users do not lack access | Violates least privilege and is hard to revoke later | Minimal access profile plus a process for additional permissions |
+| Auto-enabling accounts as soon as source has a record | Early access or bypassing enrollment conditions | Check effective time and activation conditions |
+| Retrying create operations without checking prior outcome | Duplicate accounts or unintended configuration | Handle idempotency and determine outcome via reliable correlation |
+| Replaying old events in arrival order | Reactivates revoked accounts or permissions | Check version, current state, and precedence rules |
+| Only adding permissions across changes | Privilege accumulation | Compute desired state and track permission provenance |
+| Sync overwriting all manual states | May reverse security suspension decisions | Define field ownership and decision precedence |
+| Treating JIT or SSO as full lifecycle management | Missed accounts and permissions when relationships change | Have separate update, termination, and reconciliation mechanisms |
+| Reporting success immediately upon sending command | Misses partial failures on the target system | Track results and read back via supported mechanisms |
 
-## 14. Những điểm cần ghi nhớ
+## 14. Key takeaways
 
-- Account provisioning đưa tài khoản và cấu hình được phép tới đúng hệ thống đích; tạo bản ghi người dùng chỉ là một phần của quá trình.
-- Danh tính nguồn, tài khoản, authenticator, giấy phép và quyền truy cập có vai trò khác nhau.
-- Liên kết tài khoản cần định danh ổn định và phạm vi rõ; tên hoặc email trùng nhau chưa đủ để tự hợp nhất.
-- Quyền ban đầu phải có căn cứ, giới hạn theo nhu cầu và không bỏ qua điều kiện kích hoạt.
-- Tự động hóa cần xử lý yêu cầu lặp, sự kiện cũ, lỗi từng phần và khác biệt ngữ nghĩa giữa các hệ thống.
-- Trạng thái mong muốn, trạng thái thực tế và đối soát giúp biết tài khoản có thật sự đúng chính sách hay không.
-- Provisioning là khởi đầu của quản lý tài khoản; thiết kế phải hỗ trợ thay đổi, thu hồi quyền, kiểm toán và nguyên tắc ít quyền nhất trong toàn bộ vòng đời.
+- Account provisioning delivers authorized accounts and configurations to the right target systems; creating a user record is only part of the process.
+- Source identity, account, authenticator, license, and access permissions serve distinct roles.
+- Account linking requires stable identifiers and clear scope; matching names or emails are not enough to auto-merge.
+- Initial permissions must be justified, scoped to need, and must not bypass activation conditions.
+- Automation must handle duplicate requests, stale events, partial failures, and semantic differences across systems.
+- Desired state, actual state, and reconciliation show whether accounts truly comply with policy.
+- Provisioning is the beginning of account management; the design must support changes, permission revocation, auditing, and least privilege throughout the entire lifecycle.

@@ -1,24 +1,24 @@
-# Hop-by-hop header trong gateway/proxy và ảnh hưởng đến xác thực HMAC
+# Hop-by-Hop Headers in Gateways/Proxies and Their Impact on HMAC Authentication
 
-## 1. Bối cảnh và mục tiêu bài học
+## 1. Lesson Context and Objectives
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, client gửi HTTP request được ký bằng **HMAC** với shared secret. Server xác minh chữ ký dựa trên **canonical request** theo hợp đồng ký, có thể bao gồm HTTP method, URI, header được chọn và hash của body. Server còn phải chống replay bằng timestamp/nonce, quản lý vòng đời key và chỉ cấp quyền khi biết chính xác client đã xác thực là ai.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, a client sends an HTTP request signed using **HMAC** with a shared secret. The server verifies the signature against a **canonical request** defined by the signing contract, which may include the HTTP method, URI, selected headers, and a hash of the body. The server must also prevent replays via timestamp/nonce, manage key lifecycles, and grant access only after knowing the exact authenticated client identity.
 
-Một request thường không đến thẳng ứng dụng: nó có thể qua CDN, load balancer, API gateway, reverse proxy rồi mới tới Spring MVC hoặc Spring WebFlux. Mỗi điểm trung gian có thể kết thúc kết nối HTTP hiện tại và tạo **một kết nối HTTP mới** tới hop tiếp theo. Tại đây, một số HTTP header chỉ có ý nghĩa trên kết nối cục bộ và **không được chuyển tiếp nguyên trạng**. Chúng được gọi là **hop-by-hop header**.
+Requests rarely reach the application directly: they may traverse a CDN, load balancer, API gateway, and reverse proxy before arriving at Spring MVC or Spring WebFlux. Each intermediary may terminate the current HTTP connection and establish **a new HTTP connection** to the next hop. At this boundary, certain HTTP headers apply only to the local connection and **are not forwarded verbatim**. These are known as **hop-by-hop headers**.
 
-Chủ đề của chương **Gateway và proxy** này là **Hop-by-hop header**: chúng là gì, tại sao ảnh hưởng đến canonical request HMAC, cách đặt trust boundary khi gateway xác thực hoặc chuyển tiếp request, và cách kiểm thử một chuỗi proxy thật.
+This topic in the **Gateways and Proxies** chapter covers **Hop-by-Hop Headers**: what they are, why they affect HMAC canonical requests, how to place trust boundaries when gateways authenticate or forward requests, and how to test a real proxy chain.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt hop-by-hop header với end-to-end header và giải thích quy tắc `Connection` trong HTTP/1.1.
-- Nhận biết các thay đổi khi gateway chuyển từ HTTP/1.1 sang HTTP/2 hoặc HTTP/3.
-- Chọn các trường ổn định để ký HMAC, tránh phụ thuộc framing hoặc header do proxy xóa/thêm.
-- Xử lý an toàn trường hợp `Connection` yêu cầu loại bỏ header chứa bằng chứng xác thực.
-- Thiết kế test xác minh chữ ký, chống replay và phân quyền qua gateway, thay vì chỉ kiểm thử controller.
+- Distinguish hop-by-hop headers from end-to-end headers and explain the `Connection` rule in HTTP/1.1.
+- Recognize changes when a gateway translates from HTTP/1.1 to HTTP/2 or HTTP/3.
+- Select stable fields for HMAC signing, avoiding dependence on framing or headers stripped/added by proxies.
+- Safely handle cases where `Connection` requests stripping headers carrying authentication proof.
+- Design tests verifying signatures, anti-replay, and authorization through a gateway rather than testing only the controller.
 
-## 2. Một HTTP request có thể gồm nhiều hop
+## 2. An HTTP Request May Traverse Multiple Hops
 
-Giả sử đường đi:
+Suppose the path is:
 
 ```mermaid
 flowchart LR
@@ -26,31 +26,31 @@ flowchart LR
     G["API Gateway<br/>TLS termination"]
     P["Reverse Proxy<br/>HTTP/1.1"]
     A["Spring API<br/>HMAC verifier"]
-    C -->|"Hop 1: kết nối A"| G
-    G -->|"Hop 2: kết nối B"| P
-    P -->|"Hop 3: kết nối C"| A
+    C -->|"Hop 1: connection A"| G
+    G -->|"Hop 2: connection B"| P
+    P -->|"Hop 3: connection C"| A
 ```
 
-Mỗi mũi tên là một kết nối riêng, có thể dùng giao thức hoặc thuộc tính truyền tải khác nhau. Gateway có thể quản lý keep-alive ở phía client khác với keep-alive tới backend; proxy có thể chuyển body theo chunked ở một hop nhưng dùng `Content-Length` ở hop sau.
+Each arrow is a distinct connection that may use a different protocol or transport properties. The gateway can manage keep-alive on the client side differently from keep-alive toward the backend; a proxy may transfer the body as chunked on one hop while using `Content-Length` on the next.
 
-**Hop-by-hop header** điều khiển hoặc mô tả một kết nối/hop cụ thể. **End-to-end header** mang thông tin về message cho bên gửi và bên nhận cuối cùng, thường có thể được chuyển tiếp qua proxy, trừ khi hệ thống có hợp đồng chuyển đổi rõ ràng.
+**Hop-by-hop headers** control or describe a specific connection/hop. **End-to-end headers** carry message information intended for the ultimate sender and recipient, and are generally forwarded across proxies unless the system has an explicit transformation contract.
 
-| Ví dụ | Phạm vi ý nghĩa | Hệ quả với HMAC |
+| Example | Scope of meaning | Consequence for HMAC |
 | --- | --- | --- |
-| `Connection: close` | Kết nối HTTP/1.1 hiện tại | Không đưa vào chữ ký xuyên gateway |
-| `Transfer-Encoding: chunked` | Cơ chế framing/chuyển tải ở HTTP/1.1 | Không ký nguyên giá trị transfer framing |
-| `Content-Type: application/json` | Loại representation của message | Có thể ký nếu hợp đồng bảo đảm ổn định |
-| `X-Key-Id`, `X-Timestamp`, `X-Nonce` | Header ứng dụng dùng cho xác thực | Phải được bảo vệ bằng chữ ký và được chuyển tiếp đúng |
-| `X-Signature` | Bằng chứng HMAC do client gửi | Phải đến đúng thành phần verifier, không được tự động tin |
-| Hash của raw body | Tính toàn vẹn nội dung được ký | Phải khớp chính xác bytes mà backend xác minh/xử lý |
+| `Connection: close` | Current HTTP/1.1 connection | Do not include in signatures spanning gateways |
+| `Transfer-Encoding: chunked` | HTTP/1.1 transfer framing mechanism | Do not sign literal transfer framing values |
+| `Content-Type: application/json` | Representation type of the message | May be signed if the contract ensures stability |
+| `X-Key-Id`, `X-Timestamp`, `X-Nonce` | Application headers used for authentication | Must be protected by the signature and properly forwarded |
+| `X-Signature` | Client-generated HMAC proof | Must reach the verifier intact; never implicitly trusted |
+| Hash of raw body | Integrity of signed content | Must match exact bytes verified/processed by the backend |
 
-**Không đồng nhất “không được proxy chuyển tiếp” với “không quan trọng về bảo mật”.** Thông tin hop-by-hop ảnh hưởng tới parsing, framing, routing và việc header ứng dụng có đến được verifier hay không.
+**Do not equate "not forwarded by proxies" with "security-irrelevant."** Hop-by-hop information affects parsing, framing, routing, and whether application headers actually reach the verifier.
 
-## 3. Quy tắc `Connection` trong HTTP/1.1
+## 3. The `Connection` Rule in HTTP/1.1
 
-Với HTTP/1.1, `Connection` có thể liệt kê các **connection option**. Một intermediary chuyển tiếp message phải xử lý các option được nêu: loại bỏ những header mà `Connection` chỉ định là dành riêng cho hop hiện tại, đồng thời không chuyển tiếp chính header `Connection` sang hop kế tiếp.
+In HTTP/1.1, `Connection` can list **connection options**. An intermediary forwarding a message must process the listed options: remove headers that `Connection` designates as specific to the current hop, and refrain from forwarding the `Connection` header itself to the next hop.
 
-Ví dụ request vào gateway:
+Example request entering the gateway:
 
 ```http
 GET /integrations/orders/O-17 HTTP/1.1
@@ -63,9 +63,9 @@ X-Nonce: n-001
 X-Signature: <base64-hmac>
 ```
 
-`X-Hop-Debug` được nêu trong `Connection` nên không được forward như một header end-to-end. Proxy cũng không forward nguyên giá trị `Connection: keep-alive, X-Hop-Debug`; nó quyết định chính sách kết nối **mới** với backend của nó.
+Because `X-Hop-Debug` is listed in `Connection`, it must not be forwarded as an end-to-end header. The proxy also does not forward `Connection: keep-alive, X-Hop-Debug` verbatim; it establishes a **new** connection policy with its backend.
 
-Nếu backend được cung cấp một message HTTP/1.1 mới, nó có thể trông như sau:
+If the backend receives a new HTTP/1.1 message, it may look like:
 
 ```http
 GET /integrations/orders/O-17 HTTP/1.1
@@ -76,13 +76,13 @@ X-Nonce: n-001
 X-Signature: <base64-hmac>
 ```
 
-Đó là ví dụ minh họa: proxy thực tế có thể thêm header, thay `Host`, định tuyến lại path và quyết định framing theo cấu hình. Bản thân việc mất `X-Hop-Debug` là đúng; nhưng nếu client ký cả `Connection` hoặc `X-Hop-Debug` thì phép xác minh chữ ký ở backend rất dễ thất bại.
+This is illustrative: a real proxy may add headers, change `Host`, rewrite paths, and choose framing per configuration. Dropping `X-Hop-Debug` itself is compliant; however, if the client had signed `Connection` or `X-Hop-Debug`, backend signature verification would likely fail.
 
-Quy tắc xử lý phải bao gồm **mọi giá trị** của `Connection` trong message, không chỉ token đầu tiên. Tên header HTTP so khớp **không phân biệt chữ hoa/thường**. Proxy cần xử lý token hợp lệ và loại bỏ các field được chỉ định trước khi forward; không dựa vào cùng một chuỗi nguyên văn ở tất cả các hop.
+Processing rules must cover **all values** of `Connection` in the message, not just the first token. HTTP header name matching is **case-insensitive**. Proxies must process valid tokens and strip designated fields before forwarding; never rely on the exact same literal string surviving across all hops.
 
-### 3.1. Trường hợp liên quan trực tiếp đến bảo mật: nêu header chữ ký trong `Connection`
+### 3.1. Direct Security Impact: Naming Signature Headers in `Connection`
 
-Client có thể gửi:
+A client might send:
 
 ```http
 POST /integrations/orders HTTP/1.1
@@ -98,57 +98,57 @@ Content-Length: 18
 {"orderId":"O-17"}
 ```
 
-Ở hop tiếp theo, proxy tuân thủ `Connection` sẽ **loại bỏ `X-Signature`**. Backend không nhận đủ bằng chứng xác thực. Đối với API **bắt buộc HMAC**, backend phải **từ chối `401 Unauthorized`**, không chuyển sang xử lý request anonymous hay bypass kiểm tra chữ ký.
+On the next hop, a compliant proxy processing `Connection` will **strip `X-Signature`**. The backend will receive incomplete authentication proof. For an **HMAC-mandatory** API, the backend must **reject with `401 Unauthorized`**, never falling back to anonymous processing or bypassing signature verification.
 
-Tương tự, nếu `Connection` nêu `X-Key-Id`, `X-Timestamp` hoặc `X-Nonce`, request phải thất bại khi thiếu trường bắt buộc ở verifier. Chỉ dựa vào kiểm tra `Connection` ở backend là chưa đủ vì gateway có thể đã xóa cả `Connection` lẫn header được nêu; cần có **quy tắc ở gateway** cho security-critical headers khi kiểm soát được gateway.
+Likewise, if `Connection` names `X-Key-Id`, `X-Timestamp`, or `X-Nonce`, the request must fail at the verifier due to missing required fields. Relying only on `Connection` checks at the backend is insufficient because the gateway may already have removed both `Connection` and the named header; enforce **gateway rules** for security-critical headers whenever you control the gateway.
 
-## 4. Các header thường gặp và mức độ ổn định qua proxy
+## 4. Common Headers and Their Stability Across Proxies
 
-| Header | Ý nghĩa | Cách xử lý đối với chữ ký HMAC |
+| Header | Meaning | Handling for HMAC signatures |
 | --- | --- | --- |
-| `Connection` | Liệt kê connection options của HTTP/1.1, bao gồm header cần xử lý trên hop hiện tại | Không đưa vào canonical request end-to-end |
-| `Keep-Alive` | Tham số keep-alive kiểu cũ trên kết nối HTTP/1.x | Không ký |
-| `Proxy-Connection` | Biến thể phi chuẩn từng được dùng với proxy | Không tin/không ký; lọc ở ranh giới |
-| `Transfer-Encoding` | Transfer coding/framing của HTTP/1.1, ví dụ `chunked` | Không ký như một header end-to-end |
-| `TE` | Khả năng nhận transfer codings/trailers của kết nối; HTTP/2/3 chỉ cho ngoại lệ giới hạn về `trailers` | Không chọn làm signed header ứng dụng |
-| `Upgrade` | Đề nghị đổi giao thức trên kết nối hiện tại | Không ký xuyên proxy |
-| `Trailer` | Khai báo thông tin có thể xuất hiện ở trailer section | Không coi là dữ liệu application ổn định để ký nếu chưa có hợp đồng trailer riêng |
-| `Proxy-Authorization` | Credentials gửi cho proxy, thường không dành cho origin server | Không sử dụng làm danh tính client HMAC; xử lý theo chính sách proxy |
-| `Proxy-Authenticate` | Challenge từ proxy | Không sử dụng làm quyền/chứng thực của origin |
-| `Content-Length` | Độ dài content/message framing; có thể thay đổi khi chuyển framing hoặc protocol | Không nên ký nguyên text header; dùng digest bytes nội dung được bảo vệ |
-| `Content-Encoding` | Mã hóa representation như `gzip`, không phải `Transfer-Encoding` | Nếu ký phải quy định bytes trước/sau giải nén |
-| `Content-Type` | Kiểu media của nội dung | Có thể ký nếu client và verifier thống nhất canonicalization |
-| `Host` / `:authority` | Authority của request-target; proxy có thể viết lại | Cần định nghĩa authority bên ngoài hay bên trong ở hợp đồng ký |
-| `X-Key-Id`, `X-Timestamp`, `X-Nonce` | Trường giao thức HMAC của ứng dụng | Nên là trường bắt buộc, giữ nguyên semantics và được đưa vào phạm vi ký |
-| `X-Signature` | Chữ ký client tạo | Bằng chứng cần xác minh, không tự động cấp quyền |
+| `Connection` | Lists HTTP/1.1 connection options, including headers scoped to the current hop | Do not include in end-to-end canonical requests |
+| `Keep-Alive` | Legacy HTTP/1.x connection keep-alive parameters | Do not sign |
+| `Proxy-Connection` | Non-standard variant historically used with proxies | Do not trust or sign; filter at boundary |
+| `Transfer-Encoding` | HTTP/1.1 transfer coding/framing, e.g., `chunked` | Do not sign as an end-to-end header |
+| `TE` | Willingness to accept transfer codings/trailers on the connection; HTTP/2/3 permit only limited `trailers` exception | Do not pick as an application signed header |
+| `Upgrade` | Request to switch protocols on the current connection | Do not sign across proxies |
+| `Trailer` | Declares fields that may appear in the trailer section | Do not treat as stable application data to sign without a dedicated trailer contract |
+| `Proxy-Authorization` | Credentials sent to a proxy, typically not meant for the origin server | Never use as HMAC client identity; handle per proxy policy |
+| `Proxy-Authenticate` | Challenge issued by a proxy | Never use for origin permissions or authentication |
+| `Content-Length` | Content/message framing length; can change across framing or protocol shifts | Avoid signing the literal text header; use a digest of protected content bytes |
+| `Content-Encoding` | Representation encoding such as `gzip`, distinct from `Transfer-Encoding` | If signed, specify pre- vs. post-decompression bytes |
+| `Content-Type` | Media type of the payload | May be signed if client and verifier agree on canonicalization |
+| `Host` / `:authority` | Authority of the request-target; proxies may rewrite it | Contract must specify external vs. internal authority |
+| `X-Key-Id`, `X-Timestamp`, `X-Nonce` | Application HMAC protocol fields | Should be mandatory, preserve semantics, and fall within signing scope |
+| `X-Signature` | Client-generated signature | Proof to be verified; never implicitly grants access |
 
-Danh sách này vừa chứa **header điều khiển kết nối**, vừa có **header liên quan framing/proxy** được nêu để thiết kế policy ký. Không phải mọi header trong bảng đều có cùng địa vị chuẩn tắc là “hop-by-hop” trong mọi phiên bản HTTP: chẳng hạn `Trailer` mô tả trường của trailer section, còn `Proxy-Authorization` có các quy tắc dùng trong chuỗi proxy. Kết luận thực hành là **không đặt bằng chứng HMAC dựa trên các trường phụ thuộc hop/framing** nếu giao thức ký hướng tới origin qua nhiều intermediary.
+This list mixes **connection-control headers** with **framing/proxy-related headers** relevant to designing signing policies. Not every entry has identical normative status as "hop-by-hop" in every HTTP version: for instance, `Trailer` describes trailer-section fields, and `Proxy-Authorization` follows proxy-chain rules. The practical conclusion is **not to base HMAC proof on hop- or framing-dependent fields** when a signing protocol targets an origin across intermediaries.
 
-Không nhầm `Content-Encoding: gzip` (thuộc representation) với `Transfer-Encoding: chunked` (cách chuyển tải). Cả hai có thể làm việc đọc byte khác nhau nếu proxy chuyển đổi payload; hợp đồng phải nêu byte stream nào là đối tượng được ký.
+Do not confuse `Content-Encoding: gzip` (part of the representation) with `Transfer-Encoding: chunked` (transport framing). Both can alter how bytes are read if a proxy transforms payloads; the contract must identify which byte stream is signed.
 
-## 5. Khi chuyển HTTP/1.1 sang HTTP/2 hoặc HTTP/3
+## 5. Translating HTTP/1.1 to HTTP/2 or HTTP/3
 
-HTTP/2 và HTTP/3 không cho phép dùng cơ chế connection-specific fields như HTTP/1.1. Các trường như `Connection`, `Keep-Alive`, `Proxy-Connection`, `Transfer-Encoding` và `Upgrade` không được xuất hiện như các header thông thường trong message HTTP/2/3; `TE` có ngoại lệ hạn chế cho giá trị `trailers` theo quy tắc giao thức.
+HTTP/2 and HTTP/3 forbid HTTP/1.1 connection-specific header mechanisms. Fields such as `Connection`, `Keep-Alive`, `Proxy-Connection`, `Transfer-Encoding`, and `Upgrade` must not appear as ordinary headers in HTTP/2/3 messages; `TE` has a narrow protocol exception only for the value `trailers`.
 
-Ví dụ:
+Example:
 
 ```text
 Client --HTTP/1.1--> Gateway --HTTP/2--> Backend
-      Connection: keep-alive             (không có Connection)
+      Connection: keep-alive             (no Connection)
       Transfer-Encoding: chunked         (DATA frames)
-      Host: api.example.test             :authority (theo định tuyến)
+      Host: api.example.test             :authority (per routing)
       Body data = {"a":1}                Body data = {"a":1}
 ```
 
-Với dữ liệu nội dung **không bị biến đổi**, HMAC ký digest của **raw content bytes được thống nhất** có thể vẫn kiểm tra đúng bất kể content được chở bằng chunked encoding hay HTTP/2 DATA frames. Ngược lại, ký literal `Transfer-Encoding: chunked` chắc chắn gây bất tương thích khi gateway đổi sang HTTP/2.
+When payload content is **unmodified**, an HMAC signing the digest of **agreed raw content bytes** can still verify correctly whether transported via chunked encoding or HTTP/2 DATA frames. Conversely, signing literal `Transfer-Encoding: chunked` guarantees breakage when the gateway upgrades to HTTP/2.
 
-Một gateway xử lý HTTP/1.1 sang HTTP/2/3 cần bỏ các trường connection-specific theo quy tắc protocol đích; đừng cố tạo request HTTP/2 với `Connection` còn sót. Kiểm thử cũng phải xác nhận gateway không vô tình forward các trường bị cấm, không ghép hoặc tách header theo cách làm thay đổi **các trường ứng dụng đã ký**.
+A gateway translating HTTP/1.1 to HTTP/2/3 must drop connection-specific fields per target protocol rules; never emit HTTP/2 requests with leftover `Connection` headers. Tests must also confirm the gateway neither forwards forbidden fields nor merges/splits headers in a way that alters **signed application fields**.
 
-Hợp đồng HMAC cần ghi rõ chữ ký được tạo trên **HTTP request semantics** (method, request-target đã xác định, signed headers ổn định, digest nội dung) thay vì bytes thô của một lần framing trên mạng. Đồng thời phải quy định case, whitespace, URI encoding và thứ tự query để hai đầu tạo canonical bytes giống nhau.
+The HMAC contract must make clear that signatures cover **HTTP request semantics** (method, defined request-target, stable signed headers, content digest) rather than raw wire bytes of a single network framing. It must also define casing, whitespace, URI encoding, and query ordering so both ends produce identical canonical bytes.
 
-## 6. Chọn signed headers thế nào khi API nằm sau gateway?
+## 6. Choosing Signed Headers When an API Sits Behind a Gateway
 
-Một hợp đồng HMAC đơn giản, chỉ là **ví dụ của ứng dụng**, có thể quy định canonical request gồm sáu dòng ngăn cách bằng LF, UTF-8, không có newline cuối:
+A simple HMAC contract—serving purely as an **application example**—might specify a six-line LF-delimited UTF-8 canonical request with no trailing newline:
 
 ```text
 UPPERCASE_HTTP_METHOD
@@ -159,7 +159,7 @@ NONCE
 LOWERCASE_HEX_SHA256_OF_CANONICAL_BODY_BYTES
 ```
 
-Ví dụ:
+Example:
 
 ```text
 POST
@@ -170,7 +170,7 @@ n-1024
 7d80b6a6a8f73d80a7d1885b3cfed04d011be252c4a54f5606ba9ff3bbdeead7
 ```
 
-Dòng digest trên chỉ có tính minh họa về format; khi triển khai phải tính SHA-256 thật từ bytes mà hợp đồng quy định và dùng test vector có kết quả xác nhận. Sau đó chữ ký được tính như sau:
+The digest line above illustrates format only; implementations must compute the real SHA-256 over contract-defined bytes and verify against confirmed test vectors. The signature is then computed as:
 
 ```text
 signature = Base64(
@@ -178,58 +178,58 @@ signature = Base64(
 )
 ```
 
-Trong hợp đồng này không có `Connection`, `Transfer-Encoding`, `Keep-Alive` hay `Content-Length`. Chúng là dữ liệu phụ thuộc hop/framing hoặc có thể bị intermediary thay đổi. Timestamp, nonce và key ID được đưa vào chuỗi ký, tránh tình trạng có thể sửa chúng độc lập với MAC.
+This contract omits `Connection`, `Transfer-Encoding`, `Keep-Alive`, and `Content-Length`. Those are hop/framing-dependent or subject to intermediary modification. Timestamp, nonce, and key ID are included in the signed string so they cannot be tampered with independently of the MAC.
 
-Nếu nghiệp vụ cần bảo vệ `Content-Type`, tenant routing, một custom application header hoặc authority, hãy thêm **chỉ những trường có ngữ nghĩa và canonicalization ổn định**. Quy định đầy đủ:
+If business logic needs to protect `Content-Type`, tenant routing, a custom application header, or authority, add **only fields with stable semantics and canonicalization**. Specify completely:
 
-1. **Tên header** được canonical thành lowercase; thứ tự trường cố định; tên và dấu cách được xác định chính xác.
-2. **Giá trị header** dùng quy tắc chuẩn hóa được hai bên đồng ý; với nhiều giá trị trùng tên phải có luật rõ ràng hoặc từ chối request mơ hồ.
-3. **Raw path/query** được lấy tại trust boundary nào; percent-encoding, dấu `+`, query trùng khóa và dấu `/` cuối được xử lý ra sao.
-4. **Body bytes** là payload trước hay sau content decompression/transform, có ký trailer hoặc multipart không.
-5. **Key ID/timestamp/nonce** được đưa vào chữ ký và không bị proxy cắt mất; client không được tự chọn bộ signed headers làm suy yếu policy.
-6. Nếu có `Host`/authority hoặc forwarded header được ký, chỉ tin giá trị **được thiết lập tại gateway đáng tin** và được định nghĩa trong hợp đồng.
+1. **Header names** canonicalized to lowercase; fixed field order; exact delimiters and spacing.
+2. **Header values** following mutually agreed normalization rules; clear rules for duplicate-named values or rejection of ambiguous requests.
+3. **Raw path/query** captured at a defined trust boundary; exact handling of percent-encoding, `+`, duplicate query keys, and trailing `/`.
+4. **Body bytes** defined as pre- or post-decompression/transformation payload, and whether trailers or multipart are signed.
+5. **Key ID/timestamp/nonce** covered by the signature and preserved by proxies; clients must not choose a weaker subset of signed headers.
+6. If `Host`/authority or forwarded headers are signed, trust only values **set by a trusted gateway** and defined in the contract.
 
-**Không cho client quyết định tùy ý những header nào là đủ để xác thực.** Nếu API dùng `X-Signed-Headers`, verifier phải so với allowlist/tập bắt buộc phía server; không được cho phép client bỏ `X-Timestamp`, `X-Nonce` hoặc body digest khỏi chữ ký để “cho tiện”.
+**Never let the client arbitrarily decide which headers suffice for authentication.** If the API uses `X-Signed-Headers`, the verifier must enforce a server-side allowlist/mandatory set; never allow a client to omit `X-Timestamp`, `X-Nonce`, or the body digest for "convenience."
 
-## 7. Vị trí xác minh HMAC thay đổi điều kiện tin cậy
+## 7. Verification Placement Changes Trust Requirements
 
-Có hai mô hình triển khai phổ biến.
+There are two common deployment models.
 
-### 7.1. Xác minh ngay tại gateway
-
-```mermaid
-flowchart LR
-    C["Client ký request"] --> G["Gateway xác minh HMAC\n+ nonce + key lifecycle"]
-    G -->|"Identity đã kiểm chứng\ntrên kênh nội bộ tin cậy"| A["Backend kiểm tra authority\n+ tenant/ownership"]
-```
-
-Gateway có thể nhìn thấy request-target bên ngoài trước rewrite, đồng thời quyết định signature theo đúng canonical representation đã thỏa thuận. Sau khi xác minh, nó có thể chuyển thông tin `clientId`, `tenantId` và kết quả xác thực cho backend **chỉ thông qua một cơ chế đã được bảo vệ**: mTLS giữa các hop, signed internal assertion hoặc tích hợp danh tính tương đương; backend phải tin đúng gateway chứ không tin header tùy ý do Internet gửi.
-
-Ví dụ, nếu dùng `X-Verified-Client` nội bộ, gateway phải **xóa mọi giá trị do client tự gửi**, rồi tạo giá trị mới sau xác thực. Backend phải chỉ cho phép nhận trường đó từ kênh/gateway tin cậy hoặc xác minh chứng cứ nội bộ, nếu không client có thể tự khai danh tính.
-
-Backend vẫn phải kiểm tra **authorization** và tenant/ownership theo policy. Xác thực HMAC ở gateway không tự cấp `ROLE_ADMIN` hoặc quyền truy cập tất cả dữ liệu. Phải quy định rõ bên nào chịu trách nhiệm kiểm tra replay và key revocation.
-
-### 7.2. Xác minh tại backend sau khi qua gateway
+### 7.1. Verifying Directly at the Gateway
 
 ```mermaid
 flowchart LR
-    C["Client ký request-target ngoài"] --> G["Gateway lọc hop headers\n+ rewrite path/host"]
-    G --> B["Backend dựng canonical request\nvà xác minh HMAC"]
+    C["Client signs request"] --> G["Gateway verifies HMAC\n+ nonce + key lifecycle"]
+    G -->|"Verified identity\non trusted internal channel"| A["Backend checks authorities\n+ tenant/ownership"]
 ```
 
-Đây là cách thường gặp trong ứng dụng Spring MVC hoặc WebFlux có custom authentication filter. Cần giải quyết **mismatch canonical request** nếu gateway đổi `/public-api/orders` thành `/integrations/orders` hoặc thay `Host`.
+The gateway sees the external request-target before rewriting and evaluates the signature against the agreed canonical representation. After verification, it passes `clientId`, `tenantId`, and authentication outcome to the backend **only through a protected mechanism**: mTLS between hops, a signed internal assertion, or equivalent identity integration; the backend must authenticate the gateway rather than trusting arbitrary Internet-supplied headers.
 
-Hợp đồng phải chọn một trong các hướng rõ ràng:
+For example, if using an internal `X-Verified-Client` header, the gateway must **strip any client-supplied value**, then generate a fresh value after authentication. The backend must accept that header exclusively from the trusted channel/gateway or verify internal cryptographic proof; otherwise, clients can self-assert identities.
 
-- Ký request-target **mà backend thực sự nhận**, chỉ khi client có thể biết và gateway cam kết giữ semantics đó.
-- Ký request-target **bên ngoài**, và gateway chuyển giá trị đã xác lập qua cơ chế tin cậy để backend dựng lại canonical request; không tự tin `X-Original-URI` hoặc `X-Forwarded-*` do client gửi.
-- Chuyển bước xác minh chữ ký về gateway **trước** rewrite, sau đó chuyển danh tính nội bộ đã xác minh theo đường tin cậy.
+The backend must still check **authorization** and tenant/ownership per policy. HMAC authentication at the gateway does not grant `ROLE_ADMIN` or access to all data. Explicitly assign responsibility for replay protection and key revocation.
 
-Không được thử nhiều canonical variants rồi chấp nhận phiên bản nào khớp mà không có contract rõ; cách đó làm mở rộng bề mặt chấp nhận request và gây khó kiểm toán. Nếu contract yêu cầu dữ liệu không tồn tại sau rewrite, request phải thất bại an toàn thay vì bỏ trường đó khỏi chữ ký.
+### 7.2. Verifying at the Backend After Traversing the Gateway
 
-## 8. Kiểm soát header bị nêu trong `Connection`
+```mermaid
+flowchart LR
+    C["Client signs external request-target"] --> G["Gateway filters hop headers\n+ rewrites path/host"]
+    G --> B["Backend builds canonical request\nand verifies HMAC"]
+```
 
-Xét một request có:
+This is common in Spring MVC or WebFlux applications using a custom authentication filter. It requires resolving **canonical request mismatches** when the gateway changes `/public-api/orders` to `/integrations/orders` or alters `Host`.
+
+The contract must choose one clear direction:
+
+- Sign the request-target **actually received by the backend**, only when the client can know it and the gateway commits to preserving those semantics.
+- Sign the **external** request-target, with the gateway forwarding the captured value through a trusted mechanism so the backend reconstructs the canonical request; never trust client-supplied `X-Original-URI` or `X-Forwarded-*`.
+- Move signature verification to the gateway **before** rewriting, then forward the verified internal identity over a trusted channel.
+
+Never try multiple canonical variants and accept whichever matches without an explicit contract; doing so widens the accepted request surface and complicates auditing. If the contract requires data lost during rewriting, fail closed rather than dropping that field from the signature.
+
+## 8. Controlling Headers Named in `Connection`
+
+Consider a request containing:
 
 ```http
 Connection: X-Timestamp, X-Signature
@@ -237,20 +237,20 @@ X-Timestamp: 2026-11-28T03:15:00Z
 X-Signature: <signature>
 ```
 
-Khi gateway loại bỏ các field nêu trong `Connection`, backend có thể chỉ nhìn thấy `X-Key-Id` và `X-Nonce`. Một verifier an toàn phải kiểm tra **đủ toàn bộ trường bắt buộc** và từ chối request; nó không được tiếp tục với timestamp mặc định hoặc chữ ký trống.
+Once the gateway strips fields named in `Connection`, the backend may observe only `X-Key-Id` and `X-Nonce`. A secure verifier must check that **all required fields are present** and reject the request; it must never proceed with a default timestamp or empty signature.
 
-Để giảm ambiguity ở ranh giới tin cậy, gateway kiểm soát bởi tổ chức nên có policy:
+To reduce trust-boundary ambiguity, organization-controlled gateways should enforce policies to:
 
-- Reject hoặc xử lý nghiêm ngặt request HTTP/1.1 mà `Connection` nêu tên header bảo mật end-to-end như `Authorization`, `X-Key-Id`, `X-Timestamp`, `X-Nonce`, `X-Signature`, tenant routing header.
-- Loại bỏ chính `Connection` và các header do connection options chỉ định trước khi chuyển tiếp; không forward các giá trị bị cấm sang HTTP/2/3.
-- Từ chối tên header không hợp lệ, giá trị trùng/mơ hồ hoặc cú pháp `Connection` không đúng chuẩn; không cố đoán rồi tiếp tục.
-- Chặn request bị thiếu bất kỳ security-critical field nào sau khi chuẩn hóa. Không xem “gateway xóa header” là lý do để bypass authentication.
+- Reject or strictly sanitize HTTP/1.1 requests whose `Connection` header names end-to-end security headers such as `Authorization`, `X-Key-Id`, `X-Timestamp`, `X-Nonce`, `X-Signature`, or tenant routing headers.
+- Strip `Connection` itself and any headers named by connection options before forwarding; never forward forbidden values into HTTP/2/3.
+- Reject invalid header names, duplicate/ambiguous values, or malformed `Connection` syntax; never guess and continue.
+- Block requests missing any security-critical field after normalization. Never treat "the gateway stripped the header" as a reason to bypass authentication.
 
-**Đừng chỉ làm bước này tại backend:** sau khi proxy xử lý, backend thường không còn thấy `Connection` gốc để biết header nào đã bị nêu. Quy tắc kiểm soát request đầu vào cần được đặt tại **hop nhận HTTP/1.1 đầu tiên mà bạn kiểm soát**; verifier backend vẫn phải kiểm tra đủ credentials của bản request cuối cùng.
+**Do not enforce this only at the backend:** once the proxy processes the request, the backend typically no longer sees the original `Connection` header to know which fields were named. Input-control rules must sit at the **first HTTP/1.1 hop you control**; the backend verifier still validates completeness of credentials on the final request.
 
-### 8.1. Ví dụ mã Java cho lớp kiểm soát header ký
+### 8.1. Java Example for Controlling Signed Headers
 
-Giả sử policy yêu cầu chính xác một tập header HMAC cố định. Đoạn Java sau minh họa cách từ chối việc signer cố gắn transport header vào danh sách header được ký; đây là **validation của hợp đồng ứng dụng**, không thay thế HTTP parser hoặc security policy của gateway.
+Suppose policy mandates a fixed set of HMAC headers. The Java snippet below illustrates rejecting a signer's attempt to put transport headers in the signed-header list; this is **application-contract validation**, not a replacement for an HTTP parser or gateway security policy.
 
 ```java
 import java.util.Locale;
@@ -293,19 +293,19 @@ public final class HmacSignedHeaderPolicy {
 }
 ```
 
-Trong ví dụ, `Content-Type` được yêu cầu ký vì API dùng JSON body; có thể thay đổi tập `REQUIRED` cho endpoint hoặc phiên bản contract khác, nhưng **do server quyết định**. Nếu nhận danh sách header từ client, cần kiểm tra thêm giá trị thiếu, trùng, tên không hợp lệ và so với hợp đồng được cấu hình. `Set` trong ví dụ có mục đích validate configuration, không đủ để parse và kiểm chứng raw HTTP headers.
+In this example, `Content-Type` is required in the signature because the API uses a JSON body; the `REQUIRED` set can vary by endpoint or contract version, as **determined by the server**. When receiving a header list from a client, also check for missing values, duplicates, invalid names, and compliance with the configured contract. The `Set` here validates configuration and is insufficient on its own to parse and validate raw HTTP headers.
 
-Việc đánh dấu `Trailer` và các proxy header là “không phù hợp để ký end-to-end” là **policy an toàn của ví dụ HMAC**, không phải tuyên bố tất cả đều bị protocol cấm trong mọi phiên bản HTTP. Các thiết kế ký trailer thật phải có hợp đồng riêng về trailer framing, thời điểm nhận và cách kiểm tra tính toàn vẹn.
+Marking `Trailer` and proxy headers as "unsuitable for end-to-end signing" is a **safety policy of this HMAC example**, not a claim that all of them are protocol-forbidden across every HTTP version. Designs that genuinely sign trailers require a dedicated contract covering trailer framing, receipt timing, and integrity verification.
 
-## 9. Phân biệt message integrity với transfer framing
+## 9. Distinguishing Message Integrity From Transfer Framing
 
-Giả sử client gửi `POST` với JSON:
+Suppose a client sends a `POST` with JSON:
 
 ```json
 {"orderId":"O-17","amount":125000}
 ```
 
-Ở một hop HTTP/1.1, proxy có thể dùng:
+On an HTTP/1.1 hop, a proxy may use:
 
 ```http
 Transfer-Encoding: chunked
@@ -315,87 +315,87 @@ Transfer-Encoding: chunked
 0
 ```
 
-Đoạn chunked ở trên minh họa một chunk chứa 34 byte ASCII (`22` ở hệ thập lục phân). Trong HTTP/2, cùng content bytes được truyền bằng DATA frames mà không có `Transfer-Encoding: chunked`. Nếu HMAC ký raw **content bytes sau khi giải mã transfer framing**, chữ ký vẫn có thể hợp lệ khi representation không đổi.
+The chunked snippet above illustrates one chunk containing 34 ASCII bytes (`22` in hexadecimal). In HTTP/2, the same content bytes travel in DATA frames with no `Transfer-Encoding: chunked`. If HMAC signs the raw **content bytes after decoding transfer framing**, the signature can remain valid as long as the representation is unchanged.
 
-Nếu reverse proxy **giải nén** `Content-Encoding: gzip`, chuẩn hóa JSON hoặc thay đổi encoding của body, digest có thể thay đổi. Khi đó cần quyết định bên nào kiểm tra chữ ký trên bytes trước transform hoặc thiết kế hợp đồng ký trên representation được chuẩn hóa thật chặt chẽ; không âm thầm chấp nhận body hash bị lệch.
+If a reverse proxy **decompresses** `Content-Encoding: gzip`, normalizes JSON, or changes body encoding, the digest will change. You must decide which side verifies the signature over pre-transform bytes or design a strictly specified normalized signing contract; never silently accept a mismatched body hash.
 
-Không ký raw chunk sizes hay boundary của transfer framing như là nội dung ứng dụng. Cũng không dùng `Content-Length` làm bằng chứng toàn vẹn thay vì digest: độ dài giống nhau không chứng minh bytes giống nhau.
+Never sign raw chunk sizes or transfer-framing boundaries as application content. Nor should you use `Content-Length` as integrity proof instead of a digest: identical length does not prove identical bytes.
 
-### 9.1. Request smuggling và khác biệt framing
+### 9.1. Request Smuggling and Framing Differentials
 
-Một hệ thống nhiều proxy có thể gặp lỗi khi các hop diễn giải khác nhau các trường framing như `Content-Length` và `Transfer-Encoding`, đặc biệt khi chuyển đổi HTTP/1.1 ↔ HTTP/2. Rủi ro này liên quan HTTP request smuggling/desynchronization.
+A multi-proxy system can fail when hops interpret framing fields such as `Content-Length` and `Transfer-Encoding` differently, particularly across HTTP/1.1 ↔ HTTP/2 translations. This risk is tied to HTTP request smuggling/desynchronization.
 
-Biện pháp phòng vệ cấp hệ thống:
+System-level mitigations:
 
-1. Dùng HTTP parser/gateway được cập nhật và chuẩn hóa các tình huống framing không hợp lệ ngay tại edge.
-2. Từ chối message có cấu trúc `Content-Length`/`Transfer-Encoding` mâu thuẫn hoặc không thể diễn giải nhất quán.
-3. Đảm bảo gateway và backend thống nhất ranh giới message trước khi tính body digest hoặc quyết định authorization.
-4. Kiểm thử những ca chuyển đổi protocol và malformed framing qua **đường mạng thật**; không suy luận an toàn từ một unit test HMAC thuần.
+1. Use up-to-date HTTP parsers/gateways that normalize or reject invalid framing immediately at the edge.
+2. Reject messages with conflicting or ambiguously interpretable `Content-Length`/`Transfer-Encoding` structures.
+3. Ensure gateway and backend agree on message boundaries before computing body digests or making authorization decisions.
+4. Test protocol translations and malformed framing over **real network paths**; never infer safety from a pure HMAC unit test.
 
-HMAC không tự sửa được lỗi lệch ranh giới request giữa các proxy. Xác minh chữ ký đúng trên **message mà một component nhìn thấy** chỉ có ý nghĩa khi toàn bộ pipeline nhất quán message nào đang được xử lý.
+HMAC cannot fix message-boundary desynchronization across proxies. Verifying a valid signature over **the message one component sees** is meaningful only when the entire pipeline agrees on which message is being processed.
 
-## 10. Timestamp, nonce và key rotation vẫn phải được giữ nguyên
+## 10. Timestamp, Nonce, and Key Rotation Must Still Be Preserved
 
-### 10.1. Header bị loại bỏ có thể phá cơ chế chống replay
+### 10.1. Stripped Headers Can Break Replay Protection
 
-Nếu `Connection` làm biến mất `X-Timestamp` hoặc `X-Nonce`, server không còn đủ dữ liệu để kiểm tra replay. **Không thay giá trị mất bằng thời gian server hiện tại hoặc nonce mới.** Một verifier an toàn phải fail closed trước khi thực hiện nghiệp vụ.
+If `Connection` causes `X-Timestamp` or `X-Nonce` to disappear, the server lacks the data needed to check replays. **Never substitute missing values with current server time or a fresh nonce.** A secure verifier must fail closed before executing business logic.
 
-Timestamp và nonce cần được **đưa vào HMAC canonical request** để kẻ tấn công không thể tự sửa giá trị mà vẫn giữ chữ ký hợp lệ. Server giới hạn clock skew và lưu nonce bằng thao tác nguyên tử có TTL trên kho chia sẻ nếu có nhiều instance.
+Timestamp and nonce must be **included in the HMAC canonical request** so an attacker cannot modify them while keeping a valid signature. The server bounds clock skew and records nonces atomically with a TTL in a shared store when multiple instances exist.
 
-### 10.2. Key rotation không phụ thuộc vào hop transport
+### 10.2. Key Rotation Is Independent of Hop Transport
 
-`X-Key-Id` giúp verifier tra đúng version của secret. Trong thời kỳ rotation, có thể chấp nhận nhiều key có hiệu lực theo policy; khi thu hồi, key cũ phải bị từ chối sau khi trạng thái thu hồi có hiệu lực, kể cả khi MAC trước đó tính đúng.
+`X-Key-Id` enables the verifier to look up the right secret version. During rotation, multiple valid keys may be accepted per policy; upon revocation, old keys must be rejected once revocation takes effect, even when the MAC itself computes cleanly.
 
-Một gateway không được tự nâng quyền dựa vào việc request dùng key mới. Key phải ánh xạ tới client/tenant và authorities do server kiểm soát. Nếu gateway xác thực hộ backend, cần truyền kết quả đáng tin và có cơ chế làm mới/revoke policy; nếu backend tự xác thực, cần bảo đảm `X-Key-Id` không bị loại bỏ hoặc tự thay đổi trên đường đi.
+A gateway must never elevate privileges simply because a request uses a newer key. Keys must map to server-controlled client/tenant identities and authorities. If the gateway authenticates on the backend's behalf, forward a trusted result and maintain policy refresh/revocation; if the backend authenticates directly, ensure `X-Key-Id` cannot be stripped or altered in transit.
 
-### 10.3. Authentication khác authorization
+### 10.3. Authentication Is Not Authorization
 
-Sau khi HMAC hợp lệ:
+After HMAC succeeds:
 
-| Client | Quyền từ policy server | Thao tác | Kỳ vọng |
+| Client | Server-policy authorities | Action | Expectation |
 | --- | --- | --- | --- |
-| `reporting-client` | `ORDER_READ` | GET đơn hàng cùng tenant | Được phép nếu tài nguyên tồn tại |
-| `reporting-client` | `ORDER_READ` | POST tạo đơn hàng | `403 Forbidden` |
-| `fulfillment-client` | `ORDER_READ`, `ORDER_CREATE` | POST đúng tenant | Có thể qua authorization |
-| Client bị sửa/mất `X-Signature` | Không có authentication hợp lệ | Bất kỳ request được bảo vệ | `401 Unauthorized` |
-| Client có `ORDER_READ` nhưng tìm đơn tenant khác | `ORDER_READ` | GET khác tenant | `403` hoặc `404` theo policy |
+| `reporting-client` | `ORDER_READ` | GET order in same tenant | Allowed if resource exists |
+| `reporting-client` | `ORDER_READ` | POST create order | `403 Forbidden` |
+| `fulfillment-client` | `ORDER_READ`, `ORDER_CREATE` | POST in correct tenant | May pass authorization |
+| Client with altered/missing `X-Signature` | No valid authentication | Any protected request | `401 Unauthorized` |
+| Client with `ORDER_READ` fetching another tenant's order | `ORDER_READ` | GET across tenants | `403` or `404` per policy |
 
-Đừng biến yêu cầu HMAC sai thành một principal “anonymous có quyền đọc” nếu endpoint đang yêu cầu HMAC. Trong Spring MVC và WebFlux, tầng phân quyền chỉ nên nhận các authority đã được xác thực từ policy server.
+Never turn an invalid HMAC request into an "anonymous read-only principal" when the endpoint requires HMAC. In Spring MVC and WebFlux, the authorization layer must receive only authorities verified from server-side policy.
 
-## 11. Kiểm thử hop-by-hop header qua gateway/proxy
+## 11. Testing Hop-by-Hop Headers Through Gateways/Proxies
 
-### 11.1. MockMvc / WebTestClient kiểm được phần nào?
+### 11.1. What Can MockMvc / WebTestClient Verify?
 
-`MockMvc` có thể kiểm tra Spring MVC/Security filter rằng thiếu `X-Signature` trả `401`, hoặc một `Connection` do test tự đưa vào được app xử lý như thế nào. `WebTestClient` có thể kiểm tra pipeline WebFlux. Nhưng nếu không có một proxy thật ở trước, chúng **không chứng minh** proxy sẽ strip header hay chuyển HTTP/1.1 sang HTTP/2 đúng cách.
+`MockMvc` can verify that the Spring MVC/Security filter returns `401` when `X-Signature` is missing, or how the application handles a test-supplied `Connection` header. `WebTestClient` can exercise the WebFlux pipeline. Without a real proxy in front, however, they **do not prove** that the proxy strips headers or translates HTTP/1.1 to HTTP/2 properly.
 
-Vì vậy cần ít nhất hai tầng kiểm thử:
+Therefore, at least two test layers are needed:
 
-- **Integration test trong ứng dụng:** gửi request ký hợp lệ/sai, thiếu header, nonce trùng, key hết hạn, thiếu authority; xác nhận `401/403` và không có side effect.
-- **End-to-end test trên cùng đường đi gateway/proxy:** gửi request qua protocol và routing thực, quan sát backend nhận được semantic fields nào, so sánh canonical request và kết quả xác thực sau transform.
+- **Application integration tests:** send validly/invalidly signed requests, missing headers, duplicate nonces, expired keys, and missing authorities; assert `401/403` and zero side effects.
+- **End-to-end tests along the real gateway/proxy path:** send requests through actual protocols and routing, inspect which semantic fields reach the backend, and compare canonical requests and authentication outcomes post-transformation.
 
-### 11.2. Ma trận kiểm thử trọng tâm
+### 11.2. Core Test Matrix
 
-| Ca thử | Kỳ vọng |
+| Test case | Expectation |
 | --- | --- |
-| HTTP/1.1 có `Connection: keep-alive` | Gateway điều khiển keep-alive từng hop; chữ ký ứng dụng vẫn hợp lệ |
-| `Connection: X-Hop-Debug` và có `X-Hop-Debug` | Header được nêu không còn ở hop sau; HMAC không phụ thuộc vào nó |
-| `Connection: X-Signature` trên endpoint yêu cầu HMAC | Gateway reject hoặc backend thấy thiếu signature và trả `401`; không tới nghiệp vụ |
-| `Connection: X-Timestamp, X-Nonce` | Không mặc định lại giá trị; xác thực thất bại an toàn |
-| `Connection` có nhiều token, tên khác chữ hoa/thường | Gateway xử lý đúng token, không forward các trường được chỉ định |
-| HTTP/1.1 → HTTP/2/HTTP/3 | Không forward connection-specific fields bị cấm; signed application fields còn đúng |
-| Chunked HTTP/1.1 → HTTP/2 DATA | Digest body vẫn khớp nếu bytes nội dung không đổi |
-| Gateway thay `Host` hoặc rewrite path | HMAC xác minh theo trust-boundary contract hoặc trả `401` |
-| Gateway thay `Content-Type` thuộc phạm vi ký | Signature không khớp nếu không có canonical transform được thỏa thuận |
-| Header HMAC trùng tên với giá trị mâu thuẫn | Từ chối request mơ hồ; không tùy chọn một giá trị ngẫu nhiên |
-| Framing không hợp lệ/mâu thuẫn | Edge reject trước khi xử lý nghiệp vụ |
-| Nonce giống nhau trên hai request HTTP độc lập | Request thứ hai bị chặn theo replay policy |
-| Key đang trong giai đoạn rotation | Key hợp lệ được chấp nhận đúng chính sách, key đã revoke bị từ chối |
-| HMAC đúng nhưng thiếu quyền | `403`; không có side effect |
-| Client tự gửi `X-Verified-Client` tới gateway | Gateway xóa giá trị tự khai; backend không tin dữ liệu chưa bảo vệ |
+| HTTP/1.1 with `Connection: keep-alive` | Gateway manages per-hop keep-alive; application signature remains valid |
+| `Connection: X-Hop-Debug` with `X-Hop-Debug` | Named header absent on next hop; HMAC does not depend on it |
+| `Connection: X-Signature` on HMAC-required endpoint | Gateway rejects or backend sees missing signature and returns `401`; never reaches business logic |
+| `Connection: X-Timestamp, X-Nonce` | No default value fallback; authentication fails safely |
+| `Connection` with multiple tokens, mixed casing | Gateway processes all tokens and strips named fields |
+| HTTP/1.1 → HTTP/2/HTTP/3 | Forbidden connection-specific fields not forwarded; signed application fields intact |
+| Chunked HTTP/1.1 → HTTP/2 DATA | Body digest still matches if content bytes unchanged |
+| Gateway changes `Host` or rewrites path | HMAC verifies per trust-boundary contract or returns `401` |
+| Gateway alters signed `Content-Type` | Signature mismatches unless canonical transformation is agreed |
+| Duplicate HMAC header names with conflicting values | Ambiguous request rejected; never pick arbitrarily |
+| Conflicting/invalid framing | Edge rejects before business processing |
+| Identical nonce on two independent HTTP requests | Second request blocked by replay policy |
+| Keys during rotation window | Valid keys accepted per policy; revoked keys rejected |
+| Valid HMAC but insufficient permissions | `403`; zero side effects |
+| Client sends `X-Verified-Client` to gateway | Gateway strips self-declared value; backend rejects unprotected data |
 
-### 11.3. Một ví dụ test bảo đảm không bypass khi thiếu signature
+### 11.3. Sample Test Ensuring Missing Signatures Cannot Bypass
 
-Ví dụ trong ứng dụng Spring MVC với `MockMvc` đã gắn security filters:
+Spring MVC example using `MockMvc` with security filters active:
 
 ```java
 @SpringBootTest
@@ -416,41 +416,41 @@ class HmacGatewayBoundaryTest {
 }
 ```
 
-Test này chỉ chứng minh **ứng dụng không chấp nhận request thiếu chữ ký**, chưa mô phỏng gateway strip `X-Signature`. Với môi trường thực, gửi thêm trường `Connection: X-Signature` tới **điểm vào HTTP/1.1** và xác nhận request không được phép gây side effect tại backend.
+This test proves only that **the application rejects requests missing a signature**; it does not simulate the gateway stripping `X-Signature`. In a real environment, also send `Connection: X-Signature` to the **HTTP/1.1 entry point** and confirm the request cannot trigger backend side effects.
 
-Khi debug, chỉ log metadata đã được làm sạch như request ID, tên trường ký, byte length, hash từng thành phần canonical nếu được phép; không log shared secret, raw signature, body nhạy cảm hoặc toàn bộ header chứa credentials.
+When debugging, log only sanitized metadata such as request ID, signed field names, byte lengths, and per-component hashes where permitted; never log shared secrets, raw signatures, sensitive bodies, or full credential-bearing headers.
 
-## 12. Checklist thiết kế để tự áp dụng
+## 12. Design Checklist for Self-Application
 
-1. **Chọn điểm xác minh:** gateway trước rewrite hay backend sau rewrite; có bằng chứng về request-target và representation nào được ký.
-2. **Định nghĩa canonical request:** method, path/query, signed headers đã allowlist, digest body, timestamp/nonce, encoding, thứ tự và newline chính xác.
-3. **Loại trường phụ thuộc hop:** không ký `Connection`, `Keep-Alive`, `Transfer-Encoding`, `TE` hay giá trị framing; nếu có trailer riêng thì cần protocol ký trailer riêng.
-4. **Quản lý header bảo mật:** gateway xử lý connection options, không cho client tự loại bỏ security-critical header rồi bypass; backend bắt buộc đủ evidence trước khi xác thực.
-5. **Ràng buộc nguồn tin:** forwarded/original URI và verified identity chỉ đến từ gateway tin cậy hoặc có chứng cứ mật mã độc lập.
-6. **HMAC verifier fail closed:** signature sai, key bị thu hồi, timestamp ngoài cửa sổ hoặc nonce đã dùng không tới controller.
-7. **Phân quyền:** sau xác thực mới tra authorities và tenant; request HMAC hợp lệ vẫn có thể bị `403`.
-8. **Kiểm thử thực tế:** kiểm thử H1↔H2/H3, path rewrite, body/framing, duplicate/malformed headers, key rotation và replay bằng cả integration test lẫn E2E.
+1. **Choose verification point:** gateway before rewrite or backend after rewrite, with proof of which request-target and representation are signed.
+2. **Define canonical request:** method, path/query, allowlisted signed headers, body digest, timestamp/nonce, encoding, exact ordering, and newlines.
+3. **Exclude hop-dependent fields:** never sign `Connection`, `Keep-Alive`, `Transfer-Encoding`, `TE`, or framing values; dedicated trailers require a dedicated trailer-signing protocol.
+4. **Control security headers:** gateway handles connection options without letting clients strip security-critical headers to bypass checks; backend mandates full evidence before authenticating.
+5. **Bind metadata provenance:** forwarded/original URI and verified identity come only from trusted gateways or independent cryptographic proof.
+6. **Fail-closed HMAC verifier:** invalid signature, revoked key, out-of-window timestamp, or used nonce never reaches controllers.
+7. **Authorize separately:** resolve authorities and tenant only after authentication; valid HMAC requests can still receive `403`.
+8. **Test realistically:** verify H1↔H2/H3, path rewrites, body/framing, duplicate/malformed headers, key rotation, and replays via both integration and E2E tests.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**1. Hop-by-hop header có được chuyển nguyên từ client đến backend không?** Không thể giả định như vậy. Mỗi intermediary quản lý kết nối riêng; HTTP/1.1 `Connection` chỉ định các option/field cho hop hiện tại và không được forward nguyên.
+**1. Are hop-by-hop headers forwarded unchanged from client to backend?** You cannot assume so. Each intermediary manages its own connection; HTTP/1.1 `Connection` specifies options/fields for the current hop and is not forwarded verbatim.
 
-**2. `Connection: X-Signature` gây ra tình huống gì?** Gateway có thể loại bỏ `X-Signature` trước khi request tới backend. Endpoint bắt buộc HMAC phải từ chối request khi thiếu bằng chứng, không bỏ qua xác thực.
+**2. What scenario does `Connection: X-Signature` trigger?** The gateway may strip `X-Signature` before the request reaches the backend. An HMAC-mandatory endpoint must reject the request for missing proof rather than skipping authentication.
 
-**3. Vì sao không nên ký `Transfer-Encoding: chunked`?** Đó là transfer framing của HTTP/1.1. Gateway có thể thay framing hoặc dùng HTTP/2 DATA mà content bytes không đổi; chữ ký sẽ không còn bền vững.
+**3. Why shouldn't `Transfer-Encoding: chunked` be signed?** It is HTTP/1.1 transfer framing. Gateways can change framing or use HTTP/2 DATA frames while content bytes stay identical; the signature would be brittle.
 
-**4. `Content-Length` và SHA-256 body digest khác nhau thế nào?** Độ dài không chứng minh nội dung không đổi; digest được dùng để bảo vệ bytes nội dung theo hợp đồng ký. `Content-Length` còn có thể thay đổi khi chuyển protocol/framing.
+**4. How do `Content-Length` and a SHA-256 body digest differ?** Length does not prove content is unchanged; a digest protects content bytes per the signing contract. `Content-Length` can also change across protocol or framing translations.
 
-**5. Có thể tin `X-Forwarded-Uri` từ client để dựng request-target gốc không?** Không. Chỉ dùng giá trị forwarding được một gateway tin cậy thiết lập sau khi đã làm sạch các header do client tự gửi, hoặc cơ chế có bảo vệ tương đương.
+**5. Can a client-supplied `X-Forwarded-Uri` be trusted to reconstruct the original request-target?** No. Use only forwarding values set by a trusted gateway after sanitizing client-supplied headers, or an equivalently protected mechanism.
 
-**6. HTTP/2 có được dùng `Connection: keep-alive` không?** Không. HTTP/2 không cho phép các connection-specific header fields như HTTP/1.1; `TE` chỉ có ngoại lệ hạn chế cho `trailers`.
+**6. Can HTTP/2 use `Connection: keep-alive`?** No. HTTP/2 forbids HTTP/1.1 connection-specific header fields; `TE` has only a narrow exception for `trailers`.
 
-**7. HMAC hợp lệ sau gateway có đồng nghĩa đã được quyền tạo đơn hàng không?** Không. Authentication xác minh danh tính và tính toàn vẹn theo hợp đồng, còn authorization kiểm tra authority và phạm vi tài nguyên.
+**7. Does a valid HMAC behind a gateway mean the caller is authorized to create orders?** No. Authentication verifies identity and contract integrity, whereas authorization checks authorities and resource scope.
 
-**8. `MockMvc` có chứng minh gateway loại bỏ `X-Signature` theo `Connection` không?** Không nếu không có proxy thật. Phải có kiểm thử end-to-end đi qua gateway để xác minh stripping và protocol translation.
+**8. Does `MockMvc` prove a gateway strips `X-Signature` via `Connection`?** Not without a real proxy. End-to-end tests traversing the gateway are required to verify stripping and protocol translation.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**Hop-by-hop header là thông tin gắn với từng kết nối HTTP**, nên gateway/proxy có thể xử lý và loại bỏ chúng trước khi tạo request ở hop kế tiếp. HTTP/1.1 cho phép `Connection` nêu những header chỉ dành cho hop đó; HTTP/2/3 hạn chế các trường connection-specific. Vì vậy HMAC cho API qua gateway phải dựa trên **canonical request ổn định**, tránh ký transfer framing, và phải quy định rõ điểm xác minh trước/sau rewrite.
+**Hop-by-hop headers carry information scoped to a single HTTP connection**, so gateways/proxies may process and strip them before issuing the next-hop request. HTTP/1.1 allows `Connection` to designate hop-scoped headers; HTTP/2/3 forbid connection-specific fields. Therefore, HMAC for APIs behind gateways must rely on a **stable canonical request**, avoid signing transfer framing, and explicitly set the verification point relative to rewrites.
 
-Quan trọng hơn, việc gateway loại bỏ một header chứa bằng chứng HMAC **không bao giờ được trở thành đường bypass**: thiếu signature, timestamp hoặc nonce bắt buộc phải dẫn đến lỗi xác thực. Kết hợp policy header tại edge, verifier fail closed, chống replay, key rotation và phân quyền server-side, rồi kiểm thử qua đường proxy thực tế, mới tạo được ranh giới tin cậy rõ ràng cho hệ thống.
+More importantly, a gateway stripping an HMAC-evidence header **must never become a bypass path**: missing signature, timestamp, or nonce must trigger authentication failure. Combining edge header policies, a fail-closed verifier, replay protection, key rotation, server-side authorization, and testing through real proxies establishes clear trust boundaries for the system.

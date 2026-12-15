@@ -1,132 +1,132 @@
-# Key generation (Sinh API key)
+# Key generation (Generating API keys)
 
-> **Chương:** API key  
-> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Người học biết mô hình hóa ranh giới tin cậy, phòng chống phishing, replay, lạm dụng đăng nhập và thiết kế luồng xác thực an toàn.
+> **Chapter:** API key  
+> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — exploring identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity federation, and account recovery. Learners know how to model trust boundaries, prevent phishing, replay, and login abuse, and design secure authentication flows.
 >
-> **Trọng tâm:** Sinh API key như một credential bí mật có entropy cao, không thể đoán thực tế; gắn khóa với đúng chủ thể và phạm vi sử dụng; bảo vệ bí mật trong lúc tạo, hiển thị, lưu trữ và phân phối để tránh biến API key thành đường truy cập trái phép.
+> **Focus:** Generating API keys as high-entropy secret credentials that are practically unguessable; binding keys to the right principal and usage scope; protecting secrets during creation, display, storage, and distribution to avoid turning API keys into unauthorized access paths.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích API key là gì, nó chứng minh điều gì và vì sao thường hoạt động như **bearer credential**.
-2. Phân biệt phần định danh/selector của key với phần secret ngẫu nhiên; phân biệt key với user ID, API endpoint, token có claim và quyền truy cập.
-3. Chọn nguồn ngẫu nhiên mật mã an toàn (CSPRNG), độ dài entropy và cách mã hóa biểu diễn key phù hợp.
-4. Thiết kế định dạng API key dễ nhận diện, tra cứu, phân biệt môi trường và hỗ trợ thu hồi mà không làm lộ secret.
-5. Viết ví dụ Java dùng **SecureRandom** để sinh secret; hiểu vì sao **Random**, timestamp, UUID tự chế hoặc chuỗi dễ đoán không phù hợp.
-6. Thiết kế cách lưu trữ và xác minh key, bao gồm hash/HMAC, constant-time comparison, hiển thị một lần và quản lý secret.
-7. Xác định các yêu cầu về scope, expiry, rotation, revocation, audit, rate limit và kiểm thử cho vòng đời API key.
+1. Explain what an API key is, what it proves, and why it typically acts as a **bearer credential**.
+2. Distinguish a key's identifier/selector portion from its random secret portion; distinguish keys from user IDs, API endpoints, claim-bearing tokens, and access permissions.
+3. Choose a cryptographically secure random number generator (CSPRNG), entropy length, and key representation encoding.
+4. Design an API key format that is easy to recognize, look up, distinguish by environment, and revoke without exposing the secret.
+5. Write a Java example using **SecureRandom** to generate secrets; understand why **Random**, timestamps, homemade UUIDs, or predictable strings are unsuitable.
+6. Design key storage and verification, including hash/HMAC, constant-time comparison, show-once display, and secret management.
+7. Identify requirements for scope, expiry, rotation, revocation, audit, rate limiting, and testing across the API key lifecycle.
 
-## 1. API key là gì?
+## 1. What is an API key?
 
-**API key** là một credential mà client trình cho một API để hệ thống nhận diện một ứng dụng, tích hợp, workload hoặc một chủ thể được cấp khóa. Trong nhiều thiết kế, ai nắm được key có thể sử dụng nó trong phạm vi được cấp; vì vậy API key thường là **bearer secret**.
+An **API key** is a credential a client presents to an API so the system can identify an application, integration, workload, or key-issued principal. In many designs, whoever possesses the key can use it within the granted scope; therefore, an API key is typically a **bearer secret**.
 
-Ví dụ, một dịch vụ báo cáo được cấp key để gọi endpoint đọc dữ liệu báo cáo. Khi request gửi key hợp lệ, API có thể tra ra bản ghi key, xác định chủ thể sở hữu và kiểm tra các quyền tương ứng.
+For example, a reporting service is issued a key to call an endpoint that reads report data. When a request sends a valid key, the API can look up the key record, identify the owning principal, and check the corresponding permissions.
 
-API key thường hữu ích cho:
+API keys are typically useful for:
 
-- Tích hợp server-to-server đơn giản.
-- Xác định client ứng dụng hoặc workload trong một API.
-- Quản lý hạn mức, quota và audit theo từng tích hợp.
-- Cấp/thu hồi credential riêng cho từng môi trường hoặc ứng dụng.
-- Tránh dùng chung một mật khẩu quản trị cho nhiều dịch vụ.
+- Simple server-to-server integrations.
+- Identifying an application client or workload in an API.
+- Managing rate limits, quotas, and auditing per integration.
+- Issuing/revoking separate credentials per environment or application.
+- Avoiding sharing a single administrative password across multiple services.
 
-API key **không tự chứng minh danh tính con người** đang ngồi trước ứng dụng. Nó cũng không tự xác định người dùng cuối thay mặt request, không tự tạo MFA và không nên mặc nhiên cấp quyền rộng. Nếu API cần xác thực người dùng, có thể cần cơ chế riêng như OAuth/OIDC hoặc một mô hình ủy quyền phù hợp.
+An API key **does not prove the human identity** sitting in front of an application. Nor does it automatically identify the end user on whose behalf the request is made, provide MFA on its own, or implicitly grant broad privileges. If an API needs to authenticate users, a separate mechanism such as OAuth/OIDC or an appropriate authorization model may be required.
 
-### API key khác những giá trị nào?
+### How is an API key different from other values?
 
-| Giá trị | Mục đích | Có phải bí mật xác thực không? |
+| Value | Purpose | Is it an authentication secret? |
 | --- | --- | --- |
-| **User ID / client ID** | Tham chiếu tài khoản hoặc client. | Thường không; có thể công khai nếu không trao quyền. |
-| **API endpoint** | Địa chỉ gọi dịch vụ. | Không. |
-| **API key secret** | Bằng chứng bearer mà client trình để được nhận diện/kiểm tra quyền. | Có; phải bảo vệ như mật khẩu hoặc token bí mật. |
-| **Access token** | Credential có thể mang audience, scope, thời hạn và ngữ cảnh ủy quyền. | Có; cần kiểm chứng theo giao thức và chính sách. |
-| **Private key của chứng chỉ** | Khóa mật mã dùng ký hoặc chứng minh sở hữu trong giao thức. | Có; không gửi lên server. |
-| **Request signature** | Bằng chứng mật mã gắn request với khóa và có thể với thời gian/body. | Là bằng chứng được tạo từ secret/private key; khác với gửi bearer key trực tiếp. |
+| **User ID / client ID** | References an account or client. | Usually no; can be public if it grants no privileges. |
+| **API endpoint** | Address to call the service. | No. |
+| **API key secret** | Bearer proof that a client presents to be identified/authorized. | Yes; must be protected like a password or secret token. |
+| **Access token** | Credential that can carry audience, scope, expiration, and authorization context. | Yes; must be verified according to protocol and policy. |
+| **Certificate private key** | Cryptographic key used for signing or proving possession in a protocol. | Yes; never sent to the server. |
+| **Request signature** | Cryptographic proof binding a request to a key and potentially to time/body. | Is a proof generated from a secret/private key; differs from sending a bearer key directly. |
 
-Một chuỗi có tên **apiKey** trong JSON không tự nhiên trở thành API key an toàn. Hệ thống cần có quy trình sinh, lưu, tra cứu, xác minh, phân quyền, hết hạn và thu hồi.
+A string named **apiKey** in JSON does not automatically become a secure API key. The system needs processes for generation, storage, lookup, verification, authorization, expiration, and revocation.
 
-## 2. Nguyên tắc cốt lõi khi sinh key
+## 2. Core principles when generating keys
 
-Một API key dùng làm secret cần đáp ứng bốn yêu cầu:
+An API key used as a secret must meet four requirements:
 
-1. **Không thể đoán thực tế:** giá trị secret được tạo từ nguồn ngẫu nhiên mật mã với đủ entropy.
-2. **Không trùng lặp thực tế:** không sinh key bằng bộ đếm, thời gian, ID tuần tự hoặc dữ liệu có thể dự đoán.
-3. **Không tiết lộ trong quá trình tạo và sử dụng:** chỉ hiển thị khi cần, không ghi log, không đưa vào URL hoặc thông báo.
-4. **Có thể quản lý vòng đời:** có chủ sở hữu, mục đích, môi trường, scope, thời hạn, trạng thái, lịch sử xoay và khả năng thu hồi.
+1. **Practically unguessable:** the secret value is generated from a cryptographic randomness source with sufficient entropy.
+2. **Practically unique:** never generate keys using counters, timestamps, sequential IDs, or predictable data.
+3. **Undisclosed during creation and use:** display only when necessary, never log, never place in URLs or messages.
+4. **Lifecycle-manageable:** has an owner, purpose, environment, scope, expiration, status, rotation history, and revocation capability.
 
-### Định danh và secret nên tách biệt
+### Identifiers and secrets should be separated
 
-Một key có thể được biểu diễn bằng hai phần:
+A key can be represented in two parts:
 
-- **Selector / public identifier:** giúp hệ thống tìm bản ghi key. Phần này không trao quyền nếu đứng riêng.
-- **Secret:** chuỗi ngẫu nhiên mà client phải bảo vệ và trình khi gọi API.
+- **Selector / public identifier:** helps the system locate the key record. This part grants no permissions on its own.
+- **Secret:** a random string that the client must protect and present when calling the API.
 
-Ví dụ về cấu trúc hiển thị:
+Example display structure:
 
 ~~~text
 ak_live_<selector>_<secret>
 ~~~
 
-Trong đó:
+Where:
 
-- **ak** cho biết loại credential.
-- **live** gợi ý môi trường sản xuất.
-- **selector** giúp tìm bản ghi hoặc phiên bản key.
-- **secret** là phần bí mật ngẫu nhiên.
+- **ak** indicates the credential type.
+- **live** suggests the production environment.
+- **selector** helps locate the key record or version.
+- **secret** is the random secret part.
 
-Đây là định dạng minh họa, không phải chuẩn chung. Prefix giúp phát hiện key trong log hoặc repository và hỗ trợ phân biệt môi trường; prefix **không phải** cơ chế bảo mật và không thay thế kiểm tra secret.
+This is an illustrative format, not a universal standard. Prefixes help detect keys in logs or repositories and help distinguish environments; prefixes are **not** a security mechanism and do not replace secret verification.
 
-Nếu key chỉ là một chuỗi ngẫu nhiên duy nhất, server vẫn có thể tra bằng hash, nhưng tách selector và secret thường giúp tra cứu nhanh hơn và tránh lưu secret rõ. Selector nên đủ duy nhất trong phạm vi hệ thống, không chứa thông tin cá nhân hoặc quyền nhạy cảm.
+If a key is just a single random string, the server can still look it up by hash, but separating selector and secret usually speeds up lookup and avoids storing plaintext secrets. The selector should be sufficiently unique within the system scope and contain no personal data or sensitive permissions.
 
-## 3. Entropy và độ dài secret
+## 3. Entropy and secret length
 
-**Entropy** biểu thị mức không thể đoán của secret. Nếu secret có \(n\) bit entropy và được sinh đều, không có cấu trúc dễ đoán, thì không gian có \(2^n\) khả năng.
+**Entropy** expresses how unpredictable a secret is. If a secret has \(n\) bits of entropy and is uniformly generated without predictable structure, the space has \(2^n\) possibilities.
 
-Ví dụ:
+For example:
 
-| Entropy | Số giá trị có thể | Nhận xét |
+| Entropy | Possible Values | Notes |
 | --- | ---: | --- |
-| 32 bit | \(2^{32}\) | Quá nhỏ cho bearer credential có giá trị. |
-| 64 bit | \(2^{64}\) | Không nên dùng làm mục tiêu cho API key có quyền truy cập quan trọng. |
-| 128 bit | \(2^{128}\) | Không gian rất lớn nếu sinh đúng bằng CSPRNG. |
-| 256 bit | \(2^{256}\) | Lựa chọn phổ biến, dư dả cho secret API key mới. |
+| 32 bits | \(2^{32}\) | Too small for a valuable bearer credential. |
+| 64 bits | \(2^{64}\) | Should not be used as a target for API keys with important access privileges. |
+| 128 bits | \(2^{128}\) | Very large space if properly generated using a CSPRNG. |
+| 256 bits | \(2^{256}\) | Common choice with ample margin for new API key secrets. |
 
-Một thiết kế thực tế có thể dùng **32 byte ngẫu nhiên = 256 bit** cho phần secret. Khi mã hóa Base64 URL-safe không padding, 32 byte tạo chuỗi khoảng 43 ký tự. Nếu dùng hex, 32 byte sẽ thành 64 ký tự. Chọn cách biểu diễn sao cho dễ truyền và ít lỗi cắt/escape.
+A practical design can use **32 random bytes = 256 bits** for the secret portion. When encoded in URL-safe Base64 without padding, 32 bytes produce a string of about 43 characters. If using hex, 32 bytes become 64 characters. Choose an encoding that is easy to transmit and less prone to truncation/escaping errors.
 
-**Độ dài ký tự không đồng nghĩa entropy.** Một chuỗi 40 ký tự ghép từ timestamp, tên ứng dụng và số thứ tự có thể dễ đoán hơn một chuỗi ngắn hơn được sinh đều từ CSPRNG.
+**Character length does not equal entropy.** A 40-character string concatenated from a timestamp, application name, and sequence number can be more predictable than a shorter string uniformly generated from a CSPRNG.
 
-### Xác suất trùng lặp
+### Collision probability
 
-Khi sinh ngẫu nhiên độc lập trong không gian \(N=2^n\), xác suất có ít nhất một va chạm sau \(k\) lần sinh gần đúng theo birthday bound:
+When generating independently and randomly in a space \(N=2^n\), the probability of at least one collision after \(k\) generations is approximated by the birthday bound:
 
 \[
 P(\text{collision}) \approx \frac{k(k-1)}{2N}
 \]
 
-Với secret 256 bit, số lần sinh key thực tế rất nhỏ so với không gian, nên xác suất va chạm cực thấp. Dù vậy, cơ sở dữ liệu vẫn nên có ràng buộc duy nhất cho selector hoặc fingerprint phù hợp để xử lý lỗi, cấu hình sai hoặc tình huống bất thường.
+With a 256-bit secret, the practical number of keys generated is tiny relative to the space, so collision probability is extremely low. Even so, the database should have a uniqueness constraint on the selector or appropriate fingerprint to handle errors, misconfigurations, or anomalous situations.
 
-## 4. Phải dùng CSPRNG
+## 4. Must use a CSPRNG
 
-**Cryptographically Secure Pseudo-Random Number Generator (CSPRNG)** là bộ sinh số giả ngẫu nhiên được thiết kế để đầu ra khó dự đoán ngay cả khi attacker biết một phần đầu ra hoặc trạng thái liên quan trong các giới hạn của mô hình bảo mật.
+A **Cryptographically Secure Pseudo-Random Number Generator (CSPRNG)** is a pseudo-random generator designed so outputs are difficult to predict even if an attacker knows part of the output or related state within the bounds of the security model.
 
-Khi sinh API key, dùng CSPRNG của hệ điều hành hoặc runtime được tin cậy:
+When generating API keys, use the trusted CSPRNG of the operating system or runtime:
 
 - Java: **java.security.SecureRandom**.
-- Các runtime khác: API crypto ngẫu nhiên được nền tảng khuyến nghị.
-- Dịch vụ sinh secret chuyên dụng hoặc HSM có thể phù hợp với yêu cầu quản trị đặc biệt.
+- Other runtimes: the platform-recommended cryptographic random API.
+- Dedicated secret generation services or HSMs may suit special governance requirements.
 
-Không dùng:
+Do not use:
 
-- **java.util.Random** hoặc **ThreadLocalRandom**.
-- Timestamp, số thứ tự, tên người dùng, email hoặc hash từ dữ liệu công khai.
-- UUID tự chế bằng cách ghép chuỗi, cắt timestamp hoặc lấy ID tuần tự.
-- Hash của một chuỗi dễ đoán để giả làm secret.
-- Bộ sinh tự viết hoặc thuật toán mã hóa không rõ nguồn.
+- **java.util.Random** or **ThreadLocalRandom**.
+- Timestamps, sequence numbers, usernames, emails, or hashes of public data.
+- Homemade UUIDs built by concatenating strings, truncating timestamps, or taking sequential IDs.
+- A hash of a predictable string disguised as a secret.
+- Custom-written generators or encryption algorithms of unclear origin.
 
-**Hash không tạo thêm entropy.** Nếu đầu vào là thời gian hiện tại, SHA-256(timestamp) vẫn có thể bị dò bằng cách thử các thời điểm hợp lý.
+**Hashing does not add entropy.** If the input is the current time, `SHA-256(timestamp)` can still be guessed by trying plausible timestamps.
 
-### Ví dụ Java: sinh 32 byte secret
+### Java example: generating a 32-byte secret
 
 ~~~java
 import java.security.SecureRandom;
@@ -154,15 +154,15 @@ public final class ApiKeyGenerator {
 }
 ~~~
 
-Đây là ví dụ minh họa việc sinh và mã hóa secret. Trong ứng dụng thực tế:
+This is an example illustrating secret generation and encoding. In real applications:
 
-- Không in secret ra console hoặc log như ví dụ demo nếu môi trường có thu thập log.
-- Chỉ đưa secret tới kênh trả kết quả đã được bảo vệ để người quản trị lưu lại.
-- Không tái sử dụng cùng một secret cho nhiều client hoặc môi trường.
-- Không tự seed **SecureRandom** bằng timestamp hay dữ liệu người dùng; để runtime khởi tạo và quản lý nguồn entropy.
-- Không giữ bản sao secret không cần thiết trong bộ nhớ lâu hơn yêu cầu.
+- Do not print secrets to the console or logs as in the demo example if the environment collects logs.
+- Only deliver the secret to a protected response channel for the administrator to save.
+- Never reuse the same secret across multiple clients or environments.
+- Do not manually seed **SecureRandom** with timestamps or user data; let the runtime initialize and manage entropy sources.
+- Do not retain unnecessary copies of the secret in memory longer than required.
 
-### Ví dụ tạo định dạng đầy đủ
+### Example generating the full format
 
 ~~~java
 String selector = createRandomSelector();
@@ -170,50 +170,50 @@ String secret = ApiKeyGenerator.generateSecret();
 
 String presentedKey = "ak_live_" + selector + "_" + secret;
 
-// Chỉ selector và fingerprint/hash được lưu trong bản ghi.
-// presentedKey chỉ được trả cho người tạo một lần.
+// Only the selector and fingerprint/hash are stored in the record.
+// presentedKey is returned to the creator once.
 ~~~
 
-**createRandomSelector()** cũng nên dùng nguồn ngẫu nhiên phù hợp hoặc ID ngẫu nhiên có không gian đủ lớn. Không sử dụng selector tuần tự nếu nó làm lộ quy mô, thứ tự cấp key hoặc thông tin nội bộ; nếu dùng ID tuần tự để tra cứu, phải bảo đảm ID không tự trao quyền và secret độc lập vẫn có entropy cao.
+**createRandomSelector()** should also use an appropriate randomness source or a random ID with a sufficiently large space. Do not use sequential selectors if they expose scale, key issuance order, or internal information; if sequential IDs are used for lookup, ensure the ID grants no permissions on its own and the independent secret still has high entropy.
 
-## 5. Mã hóa biểu diễn secret
+## 5. Encoding secret representations
 
-CSPRNG sinh byte. Ứng dụng cần chuyển byte thành dạng có thể hiển thị và truyền qua giao thức.
+A CSPRNG outputs bytes. Applications need to convert bytes into a form that can be displayed and transmitted over protocols.
 
-| Biểu diễn | Đặc điểm | Lưu ý |
+| Representation | Characteristics | Notes |
 | --- | --- | --- |
-| **Base64 URL-safe** | Gọn hơn hex, tránh các ký tự cộng và gạch chéo khi dùng alphabet URL-safe. | Cần thống nhất padding/no-padding và xử lý chính xác khi parse. |
-| **Hex** | Dễ đọc và debug, chỉ dùng 0-9 và a-f. | Dài gấp đôi số byte. |
-| **Base32** | Có thể thuận tiện cho một số kênh nhập tay. | Dài hơn; cần xử lý chữ hoa/thường và ký tự dễ nhầm. |
-| **Chuỗi custom** | Có thể tối ưu cho trải nghiệm người dùng. | Không tự tạo entropy; phải mã hóa byte ngẫu nhiên và tránh làm giảm không gian. |
+| **Base64 URL-safe** | More compact than hex; avoids plus and slash characters when using the URL-safe alphabet. | Must standardize padding/no-padding and handle parsing accurately. |
+| **Hex** | Easy to read and debug, using only 0-9 and a-f. | Twice the byte length. |
+| **Base32** | Can be convenient for some manual-entry channels. | Longer; must handle case sensitivity and ambiguous characters. |
+| **Custom strings** | Can be optimized for user experience. | Does not create entropy itself; must encode random bytes and avoid shrinking the space. |
 
-Không dùng mã hóa để thay thế bảo vệ secret. Base64, hex và Base32 chỉ là **encoding**, không phải encryption. Ai nhìn thấy chuỗi đã mã hóa vẫn có thể sử dụng nó nếu chuỗi đó là bearer key.
+Do not use encoding as a substitute for protecting secrets. Base64, hex, and Base32 are only **encoding**, not encryption. Anyone who sees the encoded string can still use it if that string is a bearer key.
 
-### Cắt ngắn secret để hiển thị có được không?
+### Can the secret be truncated for display?
 
-Có thể hiển thị một phần đã che như **ak_live_ab12••••••••** trong giao diện quản lý sau khi tạo. Tuy nhiên, phần bị che không phải giá trị dùng để xác thực. Server cần lưu selector/fingerprint để tìm bản ghi, và chỉ hiển thị toàn bộ secret một lần khi cấp key. Không thể khôi phục secret đầy đủ từ vài ký tự cuối.
+A masked portion such as **ak_live_ab12••••••••** can be displayed in the management UI after creation. However, the masked part is not the value used for authentication. The server needs to store a selector/fingerprint to locate the record, and only display the full secret once upon issuance. The full secret cannot be recovered from the last few characters.
 
-## 6. Lưu trữ an toàn: không lưu secret rõ
+## 6. Secure storage: never store plaintext secrets
 
-Nếu server lưu API key ở dạng rõ, bất kỳ ai đọc được database backup, replica, log hoặc bảng quản trị có thể lấy key và sử dụng nó. Với secret được sinh ngẫu nhiên có entropy cao, server thường không cần giữ bản rõ sau khi cấp.
+If a server stores API keys in plaintext, anyone who reads database backups, replicas, logs, or admin tables can take the key and use it. With high-entropy randomly generated secrets, the server usually does not need to keep plaintext after issuance.
 
-### Mô hình lưu trữ
+### Storage model
 
-Một bản ghi có thể gồm:
+A record can include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| **keyId / selector** | Tra cứu bản ghi key. |
-| **secretHash hoặc secretHmac** | Giá trị xác minh thay cho secret rõ. |
-| **ownerSubjectId** | Chủ thể hoặc tài khoản sở hữu key. |
-| **environment** | test, staging, production hoặc môi trường được định nghĩa. |
-| **scopes** | Quyền/hành động mà key được phép thực hiện. |
-| **createdAt, expiresAt** | Thời điểm cấp và hết hạn nếu có. |
-| **lastUsedAt** | Theo dõi hoạt động, nếu cần và có kiểm soát quyền riêng tư. |
+| **keyId / selector** | Look up the key record. |
+| **secretHash or secretHmac** | Verification value instead of the plaintext secret. |
+| **ownerSubjectId** | Principal or account that owns the key. |
+| **environment** | `test`, `staging`, `production`, or a defined environment. |
+| **scopes** | Permissions/actions the key is allowed to perform. |
+| **createdAt, expiresAt** | Issuance and expiration timestamps if applicable. |
+| **lastUsedAt** | Activity tracking, if needed and with privacy controls. |
 | **status** | Active, revoked, expired, suspended. |
-| **description** | Mục đích do người tạo ghi, không chứa secret. |
+| **description** | Purpose recorded by the creator, containing no secrets. |
 
-Ví dụ:
+Example:
 
 ~~~text
 ApiKeyRecord
@@ -227,83 +227,83 @@ ApiKeyRecord
   status: "active"
 ~~~
 
-### Hash hay HMAC?
+### Hash or HMAC?
 
-Với mật khẩu do người dùng chọn, cần thuật toán băm chậm chuyên dụng vì mật khẩu thường có entropy thấp. API key được sinh ngẫu nhiên đủ entropy khác ở điểm này:
+For user-chosen passwords, dedicated slow hashing algorithms are needed because passwords typically have low entropy. Randomly generated API keys with sufficient entropy differ here:
 
-- Có thể dùng **SHA-256** để lưu fingerprint/hash của phần secret vì secret có không gian tìm kiếm rất lớn nếu CSPRNG và độ dài được chọn đúng.
-- Có thể dùng **HMAC-SHA-256 với server-side pepper/key** được lưu trong secret manager hoặc HSM để tăng bảo vệ khi database bị lộ riêng lẻ.
-- Không dùng hash nhanh cho mật khẩu yếu; không đánh đồng yêu cầu lưu password hash với hash của random API key.
+- **SHA-256** can be used to store the fingerprint/hash of the secret portion because the secret has a very large search space if the CSPRNG and length are chosen properly.
+- **HMAC-SHA-256 with a server-side pepper/key** stored in a secret manager or HSM can be used to increase protection when the database alone is leaked.
+- Do not use fast hashes for weak passwords; do not equate password hash storage requirements with hashing random API keys.
 
-Nếu dùng HMAC, cần quản lý phiên bản khóa HMAC, kế hoạch xoay khóa và khả năng xác minh các key cũ trong thời gian chuyển đổi. Không đặt pepper cạnh bảng database chứa fingerprint.
+If using HMAC, manage HMAC key versions, a key rotation plan, and the ability to verify older keys during transition periods. Do not place the pepper next to the database table containing fingerprints.
 
-### Xác minh key
+### Key verification
 
-Một luồng kiểm tra có thể là:
+A verification flow can be:
 
-1. Parse prefix/selector và secret theo định dạng được hỗ trợ.
-2. Tra bản ghi bằng selector; nếu không tồn tại, từ chối an toàn.
-3. Kiểm tra trạng thái, môi trường, thời hạn và các ràng buộc.
-4. Tính hash/HMAC của secret nhận được bằng cấu hình đúng.
-5. So sánh bằng hàm **constant-time comparison** phù hợp, tránh tự viết so sánh dừng ở byte đầu tiên khác nhau.
-6. Nếu secret đúng, xác định chủ thể sở hữu key và kiểm tra scope/quyền trên request.
-7. Ghi sự kiện cần thiết nhưng không log key hoặc secret.
+1. Parse prefix/selector and secret per supported format.
+2. Look up the record by selector; if absent, reject safely.
+3. Check status, environment, expiration, and constraints.
+4. Compute the hash/HMAC of the received secret using the right configuration.
+5. Compare using an appropriate **constant-time comparison** function, avoiding custom comparisons that stop at the first differing byte.
+6. If the secret matches, identify the key owner and check scopes/permissions on the request.
+7. Log necessary events without logging the key or secret.
 
-Không nên trả response khác biệt quá rõ để tiết lộ selector hợp lệ hay trạng thái key cho người không được phép. Nếu API cần thông tin chẩn đoán, cung cấp mã lỗi tổng quát và audit nội bộ.
+Avoid returning overly distinct responses that reveal valid selectors or key states to unauthorized callers. If the API needs diagnostics, provide generic error codes and internal auditing.
 
-## 7. Hiển thị và phân phối key an toàn
+## 7. Secure key display and distribution
 
-Một API key mới thường chỉ nên hiển thị đầy đủ **một lần** ngay sau khi tạo.
+A new API key should usually only be displayed in full **once** immediately after creation.
 
-Quy trình gợi ý:
+Recommended workflow:
 
-1. Người có quyền quản lý tích hợp yêu cầu tạo key cho đúng owner và môi trường.
-2. Server kiểm tra quyền tạo credential, scope được phép và giới hạn số key.
-3. Server sinh secret bằng CSPRNG, tạo selector, lưu hash/HMAC cùng metadata.
-4. Server trả key đầy đủ qua response bảo vệ, chỉ trong luồng tạo key.
-5. Giao diện cảnh báo người dùng lưu key vào secret manager hoặc kho bí mật được chấp nhận.
-6. Khi quay lại trang quản lý, chỉ hiển thị prefix, selector và một phần che; không cung cấp lại secret đầy đủ.
-7. Nếu mất key, người quản trị tạo key mới và thu hồi key cũ sau khi chuyển đổi.
+1. A person authorized to manage integrations requests key creation for the appropriate owner and environment.
+2. The server checks credential creation permissions, allowed scopes, and key count limits.
+3. The server generates the secret via CSPRNG, creates a selector, and stores the hash/HMAC along with metadata.
+4. The server returns the full key over a protected response, only within the key creation flow.
+5. The UI warns the user to save the key in a secret manager or approved secret store.
+6. When returning to the management page, display only the prefix, selector, and a masked portion; never re-provide the full secret.
+7. If a key is lost, the administrator creates a new key and revokes the old key after transitioning.
 
-Không gửi key qua email, chat, issue tracker, ticket, ảnh chụp màn hình hoặc tài liệu công khai. Nếu phải truyền giữa người quản trị và workload, sử dụng kênh phân phối secret được kiểm soát và giới hạn quyền đọc.
+Do not send keys via email, chat, issue trackers, tickets, screenshots, or public documents. If transmission between an administrator and a workload is necessary, use a controlled secret distribution channel with restricted read permissions.
 
-**“Chỉ hiển thị một lần” không có nghĩa key chỉ dùng một lần.** Nó có nghĩa server không lưu secret rõ để hiển thị lại; key vẫn có thể hoạt động cho tới khi hết hạn hoặc bị thu hồi theo chính sách.
+**“Show once” does not mean the key is single-use.** It means the server does not store the plaintext secret to show again; the key can still operate until it expires or is revoked per policy.
 
-## 8. Gắn key với chủ thể, môi trường và quyền
+## 8. Binding keys to principal, environment, and permissions
 
-Sinh một secret ngẫu nhiên chỉ giải quyết câu hỏi **key khó đoán không**. Nó chưa trả lời:
+Generating a random secret only answers whether **the key is hard to guess**. It does not yet answer:
 
-- Ai sở hữu key?
-- Key được dùng ở môi trường nào?
-- Key được phép gọi API nào?
-- Key có thể thực hiện thao tác đọc hay ghi?
-- Key có được dùng thay mặt người dùng cuối không?
+- Who owns the key?
+- Which environment is the key used in?
+- Which APIs is the key allowed to call?
+- Can the key perform read or write operations?
+- Is the key allowed to be used on behalf of end users?
 
-Các thông tin này cần được quản lý bằng metadata và chính sách ở server.
+This information must be managed via server-side metadata and policies.
 
-### Phân tách theo môi trường
+### Environment separation
 
-Không dùng cùng một key cho development, staging và production. Nếu secret ở môi trường thử nghiệm bị lộ, attacker không nên có đường dùng nó truy cập dữ liệu production.
+Do not share the same key across development, staging, and production. If a secret in a test environment is leaked, an attacker should have no path to use it to access production data.
 
-### Scope tối thiểu
+### Least-privilege scopes
 
-| Scope ví dụ | Hành động |
+| Example Scope | Action |
 | --- | --- |
-| reports:read | Đọc báo cáo. |
-| reports:export | Xuất dữ liệu báo cáo. |
-| billing:read | Xem thông tin thanh toán được phép. |
-| billing:write | Thay đổi nghiệp vụ thanh toán theo quyền. |
-| users:admin | Quản trị người dùng; cần kiểm soát đặc biệt. |
+| `reports:read` | Read reports. |
+| `reports:export` | Export report data. |
+| `billing:read` | View permitted billing information. |
+| `billing:write` | Modify billing operations as permitted. |
+| `users:admin` | User administration; requires special controls. |
 
-Không cấp **admin:\*** chỉ vì tích hợp cần gọi một endpoint. Kiểm tra scope phải được thực hiện ở resource server/API, kết hợp owner, resource, action và context.
+Do not grant **`admin:*`** simply because an integration needs to call a single endpoint. Scope checks must be enforced at the resource server/API, combining owner, resource, action, and context.
 
-### API key và người dùng cuối
+### API keys and end users
 
-Nếu một backend dùng API key để gọi API thay mặt người dùng, key xác định **backend/client**. Hệ thống vẫn cần một cơ chế riêng để mang danh tính và quyền của người dùng cuối, chẳng hạn access token có audience/scope phù hợp hoặc thông tin ủy quyền được ký và kiểm chứng. Không nhúng **userId** do client tự khai vào request rồi coi đó là danh tính đã xác thực.
+If a backend uses an API key to call an API on behalf of a user, the key identifies the **backend/client**. The system still needs a separate mechanism to carry the end user's identity and permissions, such as an access token with an appropriate audience/scope or signed and verified authorization claims. Never embed a self-declared client `userId` in a request and treat it as an authenticated identity.
 
-## 9. Truyền key trong request
+## 9. Transmitting keys in requests
 
-Một cách phổ biến là gửi API key trong header chuyên dụng:
+A common approach is sending the API key in a dedicated header:
 
 ~~~http
 GET /v1/reports HTTP/1.1
@@ -312,69 +312,69 @@ X-API-Key: ak_live_<selector>_<secret>
 Accept: application/json
 ~~~
 
-Đây là ví dụ minh họa định dạng header; tên header thực tế phụ thuộc API contract.
+This is an example illustrating header format; the actual header name depends on the API contract.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ truyền qua HTTPS/TLS.
-- Tránh đưa key vào URL query string vì URL có thể xuất hiện trong access log, browser history, proxy log, analytics và referrer.
-- Không đặt key trong cookie trừ khi kiến trúc đã xem xét rõ các rủi ro cookie/CSRF và có lý do cụ thể.
-- Không đưa key vào mã nguồn frontend/mobile công khai nếu không thể giữ bí mật; bất kỳ secret nhúng trong client phân phối cho người dùng đều có thể bị trích xuất.
-- Không gửi key tới domain không được phép hoặc redirect tùy ý.
-- Loại key khỏi log, trace, error report, crash dump và telemetry.
-- Hạn chế scope, TTL, audience, quota và tốc độ request theo key.
+- Transmit only over HTTPS/TLS.
+- Avoid putting keys in URL query strings because URLs can appear in access logs, browser history, proxy logs, analytics, and referrers.
+- Do not store keys in cookies unless the architecture explicitly accounts for cookie/CSRF risks and has a specific reason.
+- Do not place keys in public frontend/mobile source code if confidentiality cannot be kept; any secret embedded in a user-distributed client can be extracted.
+- Do not send keys to unauthorized domains or arbitrary redirects.
+- Strip keys from logs, traces, error reports, crash dumps, and telemetry.
+- Restrict scope, TTL, audience, quota, and request rate per key.
 
-Nếu một ứng dụng chạy trong browser cần gọi API, không nên nhúng server API key có quyền vào JavaScript. Thay vào đó, dùng backend trung gian/BFF hoặc cơ chế cấp quyền client phù hợp; coi mọi bí mật được phân phối trong ứng dụng công khai là có thể bị người dùng lấy ra.
+If a browser-based application needs to call an API, do not embed a privileged server API key into JavaScript. Instead, use an intermediary backend/BFF or an appropriate client authorization mechanism; treat any secret distributed in a public application as extractable by users.
 
-## 10. Vòng đời API key: tạo, xoay và thu hồi
+## 10. API key lifecycle: creation, rotation, and revocation
 
-Một key an toàn cần được quản lý từ lúc cấp đến khi hết hiệu lực.
+A secure key must be managed from issuance until expiration or invalidation.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Requested
-    Requested --> Active: Kiểm tra quyền và sinh key
-    Active --> RotationPending: Chuẩn bị key thay thế
-    RotationPending --> ActiveNew: Client chuyển sang key mới
-    ActiveNew --> RevokedOld: Thu hồi key cũ
-    Active --> Suspended: Phát hiện rủi ro / tạm dừng
-    Suspended --> Active: Xác minh và khôi phục theo policy
-    Suspended --> Revoked: Xác nhận bị lộ
-    Active --> Expired: Hết hạn
-    Active --> Revoked: Thu hồi chủ động
+    Requested --> Active: Check permissions and generate key
+    Active --> RotationPending: Prepare replacement key
+    RotationPending --> ActiveNew: Client switches to new key
+    ActiveNew --> RevokedOld: Revoke old key
+    Active --> Suspended: Risk detected / pause
+    Suspended --> Active: Verify and restore per policy
+    Suspended --> Revoked: Confirmed leak
+    Active --> Expired: Expired
+    Active --> Revoked: Proactive revocation
     Expired --> [*]
     Revoked --> [*]
 ~~~
 
-### 10.1 Rotation không gây gián đoạn
+### 10.1 Zero-downtime rotation
 
-Một cách xoay key có kiểm soát:
+A controlled way to rotate keys:
 
-1. Tạo key mới cho cùng workload/owner với scope được rà soát.
-2. Phân phối key mới qua secret manager hoặc kênh được phê duyệt.
-3. Cập nhật workload và xác nhận request mới dùng key mới.
-4. Theo dõi việc sử dụng key cũ trong khoảng chuyển đổi có giới hạn.
-5. Thu hồi key cũ sau khi client đã chuyển.
-6. Kiểm tra log và xác nhận không còn request hợp lệ dùng key cũ.
+1. Create a new key for the same workload/owner with reviewed scopes.
+2. Distribute the new key via a secret manager or approved channel.
+3. Update the workload and verify new requests use the new key.
+4. Monitor usage of the old key during a bounded transition period.
+5. Revoke the old key once clients have migrated.
+6. Check logs and confirm no legitimate requests still use the old key.
 
-Không nên duy trì vô thời hạn nhiều key cũ “phòng khi cần”. Mỗi key còn hiệu lực là một đường truy cập cần bảo vệ.
+Do not keep multiple old keys active indefinitely “just in case.” Every active key is an access path that must be protected.
 
 ### 10.2 Revocation
 
-Khi key bị lộ hoặc không còn cần thiết:
+When a key is leaked or no longer needed:
 
-- Đánh dấu key revoked ở nguồn có thẩm quyền.
-- Đảm bảo API/gateway kiểm tra trạng thái đủ kịp thời theo yêu cầu rủi ro.
-- Xem xét các request đang chạy, cache xác thực và replica.
-- Thu hồi hoặc thay credential ở secret manager/workload liên quan.
-- Tìm kiếm log để xác định thời điểm, nguồn và phạm vi sử dụng đáng ngờ.
-- Nếu key có quyền rộng, kiểm tra dữ liệu và hành động mà nó có thể đã truy cập.
+- Mark the key revoked at the authoritative source.
+- Ensure APIs/gateways check status promptly enough according to risk requirements.
+- Account for in-flight requests, authentication caches, and replicas.
+- Revoke or replace credentials in the relevant secret manager/workload.
+- Search logs to determine timing, source, and scope of suspicious usage.
+- If the key had broad permissions, audit the data and actions it may have accessed.
 
-Nếu hệ thống cache kết quả xác minh lâu, trạng thái revoked có thể không có hiệu lực ngay. TTL cache, cơ chế invalidation hoặc introspection cần phù hợp với thời gian phản ứng mong muốn.
+If the system caches verification results for a long time, revoked status may not take effect immediately. Cache TTL, invalidation mechanisms, or introspection must match the desired response time.
 
-## 11. Ví dụ Java: tạo, fingerprint và xác minh
+## 11. Java example: generation, fingerprinting, and verification
 
-Ví dụ dưới đây minh họa cách sinh 32 byte secret, tạo chuỗi Base64 URL-safe và tính SHA-256 fingerprint để lưu. Trong hệ thống thật, cần thêm quản lý selector, metadata, quyền, lỗi, transaction và secret management.
+The example below illustrates generating a 32-byte secret, creating a URL-safe Base64 string, and computing a SHA-256 fingerprint for storage. In a real system, add selector management, metadata, authorization, error handling, transactions, and secret management.
 
 ~~~java
 import java.security.MessageDigest;
@@ -416,158 +416,158 @@ public final class ApiKeySupport {
 }
 ~~~
 
-Một số điểm cần hiểu:
+Points to understand:
 
-- **SecureRandom** tạo byte secret; không dùng **Random**.
-- 32 byte tương ứng 256 bit trước khi encoding.
-- Base64 URL-safe chỉ biểu diễn byte, không mã hóa bí mật.
-- SHA-256 fingerprint phù hợp với random secret có entropy cao; nếu dùng HMAC, khóa HMAC phải được quản lý riêng.
-- **MessageDigest.isEqual** được dùng để so sánh byte array theo cách giảm rò rỉ thời gian so sánh; cần dùng API phù hợp của runtime và không tự viết vòng lặp dừng sớm.
-- **byte[]** chứa secret vẫn có thể tồn tại trong bộ nhớ; Java không bảo đảm xóa tuyệt đối mọi bản sao. Giảm thời gian tồn tại, tránh log và giới hạn việc sao chép.
-- Ví dụ không thay thế việc bảo vệ database, backup, secret manager, TLS, scope và revocation.
+- **SecureRandom** generates secret bytes; do not use **Random**.
+- 32 bytes correspond to 256 bits before encoding.
+- URL-safe Base64 only represents bytes; it does not encrypt the secret.
+- A SHA-256 fingerprint suits high-entropy random secrets; if using HMAC, the HMAC key must be managed separately.
+- **MessageDigest.isEqual** is used to compare byte arrays in a way that reduces comparison timing leaks; use the runtime's appropriate API and do not write your own early-exit loop.
+- A **byte[]** containing a secret can still linger in memory; Java does not guarantee absolute erasure of all copies. Minimize lifetime, avoid logging, and limit copying.
+- This example does not replace protecting databases, backups, secret managers, TLS, scopes, and revocation.
 
-### Lưu ý khi lưu secret theo dạng chuỗi
+### Note on storing string-encoded secrets
 
-Nếu server nhận key ở dạng chuỗi, cần parse/validate định dạng nhất quán, giải mã đúng alphabet và padding policy, giới hạn độ dài trước khi cấp tài nguyên, rồi tính fingerprint trên **byte secret chuẩn hóa**. Tránh nhiều cách biểu diễn tương đương dẫn tới một key có nhiều fingerprint hoặc kiểm tra không nhất quán.
+If the server receives keys as strings, parse/validate the format consistently, decode with the exact alphabet and padding policy, bound length before allocating resources, and compute the fingerprint on the **canonicalized secret bytes**. Avoid multiple equivalent representations causing one key to have multiple fingerprints or inconsistent checks.
 
-## 12. Những lỗi sinh key thường gặp
+## 12. Common key generation mistakes
 
-| Lỗi | Vì sao nguy hiểm | Cách khắc phục |
+| Mistake | Why it is dangerous | Remediation |
 | --- | --- | --- |
-| Sinh key từ timestamp hoặc ID tăng dần | Attacker có thể đoán khoảng giá trị. | Dùng CSPRNG cho secret. |
-| Dùng **java.util.Random** | Không được thiết kế cho secret mật mã. | Dùng **SecureRandom**. |
-| Hash dữ liệu công khai để tạo key | Hash không bổ sung entropy cho đầu vào dễ đoán. | Sinh byte ngẫu nhiên trực tiếp. |
-| Secret quá ngắn | Không gian đoán nhỏ, brute force có thể khả thi hơn. | Chọn độ dài/entropy cao, ví dụ 32 byte ngẫu nhiên. |
-| Lưu key rõ trong database | Database leak làm lộ credential dùng được ngay. | Lưu hash/HMAC và metadata. |
-| Log request header chứa key | Log trở thành kho bearer secret. | Redact header, filter trace và error reporting. |
-| Nhúng key trong frontend | Người dùng có thể trích xuất từ bundle hoặc runtime. | Đưa secret về backend; dùng cơ chế client phù hợp. |
-| Dùng chung một key cho mọi môi trường | Sự cố test có thể mở đường vào production. | Key riêng theo môi trường và workload. |
-| Cấp scope quá rộng | Key bị lộ có phạm vi thiệt hại lớn. | Least privilege và quyền theo endpoint/action. |
-| Không có expiry/rotation/revocation | Key cũ tồn tại lâu và khó kiểm soát. | Quản lý vòng đời, rà soát và thu hồi. |
-| Hiển thị lại secret sau khi tạo | Buộc hệ thống lưu secret rõ hoặc có thể làm lộ qua UI. | Chỉ hiển thị một lần; tạo key mới nếu mất. |
-| Dùng API key để đại diện người dùng cuối | Không phân biệt client và người dùng, dễ nhầm quyền. | Dùng mô hình ủy quyền/identity riêng. |
+| Generating keys from timestamps or incrementing IDs | Attackers can guess the value range. | Use a CSPRNG for secrets. |
+| Using **java.util.Random** | Not designed for cryptographic secrets. | Use **SecureRandom**. |
+| Hashing public data to create keys | Hashing adds no entropy to predictable inputs. | Generate random bytes directly. |
+| Secret too short | Small guessing space; brute force becomes more feasible. | Choose high length/entropy, e.g., 32 random bytes. |
+| Storing plaintext keys in the database | Database leaks immediately expose usable credentials. | Store hash/HMAC and metadata. |
+| Logging request headers containing keys | Logs become a repository of bearer secrets. | Redact headers, filter traces and error reports. |
+| Embedding keys in frontend | Users can extract them from bundles or runtime. | Move secrets to backend; use appropriate client mechanisms. |
+| Sharing one key across all environments | Test incidents can open paths into production. | Separate keys per environment and workload. |
+| Granting overly broad scopes | A leaked key has a large blast radius. | Least privilege and permissions per endpoint/action. |
+| Lacking expiry/rotation/revocation | Old keys persist long and are hard to control. | Manage lifecycle, reviews, and revocation. |
+| Redisplaying the secret after creation | Forces storing plaintext secrets or risks UI exposure. | Display once; create a new key if lost. |
+| Using an API key to represent end users | Fails to distinguish client and user, causing permission confusion. | Use a separate authorization/identity model. |
 
-## 13. Kiểm thử chất lượng bộ sinh và hệ thống key
+## 13. Testing generator quality and key systems
 
-Không nên chỉ kiểm tra “chuỗi có đủ 43 ký tự”. Một bộ sinh đúng cần kiểm tra cả thuộc tính ngẫu nhiên và quy trình lưu trữ/vận hành.
+Do not merely check whether “the string has 43 characters.” A proper generator needs checks on both randomness properties and storage/operational processes.
 
-### 13.1 Kiểm tra thiết kế
+### 13.1 Design checks
 
-- [ ] Secret được sinh từ CSPRNG do runtime/hệ điều hành cung cấp.
-- [ ] Độ dài byte và entropy được xác định rõ; encoding không làm mất entropy.
-- [ ] Không dùng timestamp, ID tuần tự, dữ liệu cá nhân hoặc PRNG không mật mã.
-- [ ] Selector và secret được tách rõ; selector không trao quyền khi đứng riêng.
-- [ ] Format có thể nhận diện loại key và môi trường nhưng không tiết lộ thông tin nhạy cảm.
-- [ ] Key mới không trùng key đã cấp trong phạm vi hệ thống; có ràng buộc uniqueness phù hợp.
-- [ ] Server lưu fingerprint/hash/HMAC thay vì secret rõ sau khi cấp.
-- [ ] Secret chỉ hiển thị một lần và không xuất hiện trong log/trace/URL.
-- [ ] Owner, environment, scope, expiry, status và metadata được lưu.
-- [ ] Có rotation, revocation, audit và cách xử lý cache.
-- [ ] API kiểm tra key hợp lệ trước khi kiểm tra quyền và thực thi hành động.
-- [ ] Frontend công khai không chứa server secret.
+- [ ] Secrets are generated from a CSPRNG provided by the runtime/OS.
+- [ ] Byte length and entropy are explicitly defined; encoding does not lose entropy.
+- [ ] No timestamps, sequential IDs, personal data, or non-cryptographic PRNGs are used.
+- [ ] Selector and secret are clearly separated; the selector grants no privileges on its own.
+- [ ] Format identifies key type and environment without disclosing sensitive details.
+- [ ] New keys do not collide with issued keys within system scope; appropriate uniqueness constraints exist.
+- [ ] The server stores a fingerprint/hash/HMAC instead of the plaintext secret after issuance.
+- [ ] Secrets are displayed only once and do not appear in logs/traces/URLs.
+- [ ] Owner, environment, scope, expiry, status, and metadata are stored.
+- [ ] Rotation, revocation, auditing, and cache handling exist.
+- [ ] APIs verify key validity before checking permissions and executing actions.
+- [ ] Public frontends contain no server secrets.
 
-### 13.2 Kịch bản kiểm thử
+### 13.2 Test scenarios
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| Sinh số lượng key thử nghiệm lớn | Không có duplicate trong tập thử; không dùng kết quả thống kê đơn lẻ để chứng minh CSPRNG an toàn. |
-| Secret ngẫu nhiên được mã hóa Base64 URL-safe | Decode trả đúng số byte dự kiến; không lỗi do padding/alphabet. |
-| Selector hợp lệ nhưng secret sai | Request bị từ chối. |
-| Secret đúng nhưng key revoked/expired | Request bị từ chối theo trạng thái hiện tại. |
-| Key thuộc staging được dùng ở production | Từ chối do môi trường/owner policy không khớp. |
-| Key hợp lệ nhưng scope không đủ | Từ chối quyền, không chỉ xác minh key rồi cho qua. |
-| Key bị thu hồi trong lúc cache còn dữ liệu cũ | Hành vi thu hồi phù hợp SLA và chính sách cache đã công bố. |
-| Key xuất hiện trong log thử nghiệm | Kiểm tra redaction; không có secret rõ. |
-| Người dùng quay lại trang quản lý sau khi tạo | Chỉ thấy metadata/prefix đã che, không lấy lại secret đầy đủ. |
-| Mất key đã cấp | Có thể tạo key mới, chuyển workload và thu hồi key cũ. |
-| Client frontend cố dùng server key | Kiến trúc không phân phối secret có quyền vào bundle công khai. |
-| Payload tự khai owner hoặc role khác | Server bỏ qua dữ liệu không đáng tin và lấy owner/scope từ bản ghi key. |
+| Generate a large batch of test keys | No duplicates in the test set; do not rely on statistical results alone to prove CSPRNG security. |
+| Random secret encoded in URL-safe Base64 | Decoding returns the exact expected byte count; no padding/alphabet errors. |
+| Valid selector but wrong secret | Request is rejected. |
+| Valid secret but key revoked/expired | Request is rejected according to current status. |
+| Staging key used in production | Rejected due to environment/owner policy mismatch. |
+| Valid key but insufficient scope | Permission denied, not merely verifying the key and letting it pass. |
+| Key revoked while cache still holds stale data | Revocation behavior meets published SLA and cache policy. |
+| Key appears in test logs | Check redaction; no plaintext secrets present. |
+| User returns to management page after creation | Sees only metadata/masked prefix, cannot retrieve full secret. |
+| Issued key lost | Able to create new key, migrate workload, and revoke old key. |
+| Frontend client attempts to use server key | Architecture does not distribute privileged secrets into public bundles. |
+| Payload self-declares another owner or role | Server ignores untrusted data and takes owner/scope from the key record. |
 
-Các test thống kê có thể giúp phát hiện lỗi triển khai hiển nhiên như key rỗng hoặc trùng lặp, nhưng **không chứng minh** một CSPRNG đạt chuẩn mật mã. Chất lượng nguồn ngẫu nhiên cần dựa trên API runtime/nền tảng được tin cậy và review cách sử dụng.
+Statistical tests can help catch obvious implementation bugs like empty or duplicate keys, but **do not prove** a CSPRNG is cryptographically sound. Randomness source quality must rely on trusted runtime/platform APIs and usage reviews.
 
-## 14. Threat model ngắn cho việc sinh API key
+## 14. Brief threat model for API key generation
 
-### Tài sản
+### Assets
 
-- Secret key đang hoạt động.
-- Bản ghi selector/fingerprint và metadata owner/scope.
-- Quyền truy cập API được key đại diện.
-- Secret manager, database, backup, log và pipeline triển khai.
+- Active key secrets.
+- Selector/fingerprint records and owner/scope metadata.
+- API access rights represented by keys.
+- Secret managers, databases, backups, logs, and deployment pipelines.
 
-### Tác nhân và mối đe dọa
+### Threat actors and threats
 
-| Tác nhân | Đường tấn công | Biện pháp |
+| Actor | Attack Path | Countermeasures |
 | --- | --- | --- |
-| Người ngoài | Đoán/brute force secret, dò selector, khai thác endpoint cấp key. | Entropy cao, rate limit, response an toàn, authorization cho create/revoke. |
-| Kẻ đọc được log | Lấy key từ header, trace hoặc error report. | Redaction, không log secret, kiểm soát quyền và thời gian lưu log. |
-| Người có quyền database chỉ đọc | Trích key nếu lưu plaintext. | Lưu hash/HMAC; tách pepper khỏi database. |
-| Nội bộ có quyền tạo key | Cấp key scope rộng hoặc cho sai owner. | Least privilege, phê duyệt, audit, policy scope. |
-| Kẻ chiếm workload | Đọc secret từ biến môi trường/file/config. | Secret manager, quyền workload tối thiểu, rotation và phát hiện truy cập. |
-| Kẻ chiếm pipeline | Chèn key vào artifact hoặc log build. | Secret scanning, CI/CD permissions, masked variables và kiểm soát release. |
+| Outsider | Guessing/brute-forcing secrets, probing selectors, exploiting key issuance endpoints. | High entropy, rate limiting, safe responses, authorization for create/revoke. |
+| Log reader | Extracting keys from headers, traces, or error reports. | Redaction, no secret logging, access controls and log retention limits. |
+| Read-only database user | Extracting keys if stored in plaintext. | Store hash/HMAC; keep pepper separate from the database. |
+| Insider with key creation access | Issuing overly broad scopes or to the wrong owner. | Least privilege, approvals, auditing, scope policies. |
+| Workload compromise | Reading secrets from environment variables/files/configs. | Secret manager, least-privilege workload permissions, rotation, access detection. |
+| Pipeline compromise | Injecting keys into build artifacts or logs. | Secret scanning, CI/CD permissions, masked variables, release controls. |
 
-### Sơ đồ điểm bảo vệ
+### Protection points diagram
 
 ~~~mermaid
 flowchart TD
-    A["Quản trị viên / API cấp key"] --> B["Kiểm tra quyền và policy"]
-    B --> C["CSPRNG sinh secret"]
-    C --> D["Tạo selector + fingerprint"]
-    D --> E[("Lưu hash/HMAC + metadata")]
-    C --> F["Trả secret một lần qua kênh bảo vệ"]
-    F --> G["Secret manager của workload"]
-    G --> H["Client gửi key qua TLS"]
-    H --> I["API tra selector và xác minh secret"]
-    I --> J["Kiểm tra trạng thái, environment, scope"]
-    J --> K["Cho phép hành động đúng quyền"]
+    A["Admin / key issuance API"] --> B["Check permissions and policy"]
+    B --> C["CSPRNG generates secret"]
+    C --> D["Create selector + fingerprint"]
+    D --> E[("Store hash/HMAC + metadata")]
+    C --> F["Return secret once over protected channel"]
+    F --> G["Workload's secret manager"]
+    G --> H["Client sends key over TLS"]
+    H --> I["API looks up selector and verifies secret"]
+    I --> J["Check status, environment, scope"]
+    J --> K["Allow authorized action"]
     E --> I
 ~~~
 
-Mỗi mũi tên có rủi ro riêng. Secret có thể lộ ở response tạo key, clipboard, secret manager, biến môi trường, process dump, request header, proxy hoặc log. Vì vậy review không nên dừng ở hàm **SecureRandom**.
+Every arrow carries its own risk. Secrets can leak in the key creation response, clipboard, secret manager, environment variables, process dumps, request headers, proxies, or logs. Therefore, reviews should not stop at the **SecureRandom** call.
 
-## 15. Tự kiểm tra
+## 15. Self-check
 
-**Câu 1.** Vì sao API key cần được sinh bằng **SecureRandom** thay vì **java.util.Random**?
+**Q1.** Why must API keys be generated using **SecureRandom** instead of **java.util.Random**?
 
-**Đáp án:** API key là secret trao quyền truy cập. SecureRandom được thiết kế cho mục đích mật mã và tạo đầu ra khó dự đoán; Random không có bảo đảm đó, nên có thể bị suy đoán khi attacker biết trạng thái hoặc đầu ra liên quan.
+**A:** An API key is a secret granting access. `SecureRandom` is designed for cryptographic purposes and produces unpredictable output; `Random` lacks that guarantee and can be deduced if an attacker knows related state or outputs.
 
-**Câu 2.** Một chuỗi có 50 ký tự được ghép từ tên ứng dụng, ngày tạo và số thứ tự. Nó có chắc an toàn hơn key 43 ký tự Base64 ngẫu nhiên không?
+**Q2.** A 50-character string is concatenated from application name, creation date, and sequence number. Is it guaranteed to be more secure than a 43-character random Base64 key?
 
-**Đáp án:** Không. Độ dài ký tự không bằng entropy. Chuỗi 43 ký tự Base64 từ 32 byte CSPRNG có 256 bit entropy; chuỗi dài có cấu trúc dễ đoán có thể có entropy thấp hơn nhiều.
+**A:** No. Character length does not equal entropy. A 43-character Base64 string from 32 CSPRNG bytes has 256 bits of entropy; a long string with predictable structure can have far lower entropy.
 
-**Câu 3.** Vì sao nên tách selector và secret?
+**Q3.** Why separate selector and secret?
 
-**Đáp án:** Selector giúp tìm bản ghi mà không cần lưu secret rõ. Secret vẫn là phần bí mật cần kiểm chứng. Nếu selector bị lộ riêng, nó không được trao quyền truy cập.
+**A:** The selector helps locate the record without storing plaintext secrets. The secret remains the confidential part that must be verified. If the selector is exposed alone, it cannot grant access.
 
-**Câu 4.** Có thể lưu SHA-256 của API key thay vì secret rõ không?
+**Q4.** Can the SHA-256 hash of an API key be stored instead of the plaintext secret?
 
-**Đáp án:** Có thể khi secret được sinh ngẫu nhiên với entropy cao, vì không gian brute force rất lớn. Có thể dùng HMAC với khóa server-side được quản lý riêng để tăng bảo vệ database; đây khác với password hash cho mật khẩu người dùng có entropy thấp.
+**A:** Yes, when the secret is randomly generated with high entropy, because the brute-force space is enormous. HMAC with a separately managed server-side key can be used for extra database protection; this differs from password hashing for low-entropy user passwords.
 
-**Câu 5.** Vì sao Base64 không bảo vệ bí mật?
+**Q5.** Why doesn't Base64 protect confidentiality?
 
-**Đáp án:** Base64 là encoding, có thể decode trực tiếp về byte gốc. Ai có chuỗi Base64 vẫn có secret và có thể dùng key.
+**A:** Base64 is an encoding and can be decoded directly back to the original bytes. Anyone holding the Base64 string still has the secret and can use the key.
 
-**Câu 6.** Một API key hợp lệ có scope reports:read gửi request ghi dữ liệu. API nên xử lý thế nào?
+**Q6.** A valid API key with scope `reports:read` sends a data write request. How should the API handle it?
 
-**Đáp án:** Xác minh key thành công nhưng từ chối request vì scope không đủ. Xác thực client và phân quyền hành động là hai bước riêng.
+**A:** Key verification succeeds, but the request is rejected due to insufficient scope. Client authentication and action authorization are two separate steps.
 
-**Câu 7.** Tại sao không nên gửi API key trong query string?
+**Q7.** Why shouldn't API keys be sent in query strings?
 
-**Đáp án:** URL có thể bị ghi vào access log, lịch sử trình duyệt, proxy, analytics và referrer; key dễ bị sao chép ngoài ý muốn. Dùng header qua TLS và redaction phù hợp.
+**A:** URLs can be recorded in access logs, browser history, proxies, analytics, and referrers; keys are easily copied unintentionally. Use headers over TLS and proper redaction.
 
-**Câu 8.** Khi người dùng làm mất key đã hiển thị một lần, hệ thống có nên lấy lại secret từ database không?
+**Q8.** When a user loses a key that was displayed once, should the system retrieve the secret from the database?
 
-**Đáp án:** Không. Hệ thống nên cấp key mới, phân phối qua kênh bảo vệ, chuyển client và thu hồi key cũ. Việc không lưu secret rõ giúp giảm tác động khi database bị đọc.
+**A:** No. The system should issue a new key, distribute it via a protected channel, migrate clients, and revoke the old key. Not storing plaintext secrets reduces impact if the database is read.
 
-**Câu 9.** Nếu một key production bị lộ, đổi key trong database có đủ không?
+**Q9.** If a production key is leaked, is changing the key in the database enough?
 
-**Đáp án:** Cần xem cache, workload, secret manager, replica và các request đang chạy; thu hồi key cũ ở nơi có thẩm quyền, cấp key mới, cập nhật client, rà soát log và kiểm tra hành động đã thực hiện.
+**A:** Consider caches, workloads, secret managers, replicas, and in-flight requests; revoke the old key at the authoritative source, issue a new key, update clients, review logs, and audit performed actions.
 
-**Câu 10.** Một backend dùng API key để gọi dịch vụ thay mặt người dùng cuối. API key chứng minh danh tính nào?
+**Q10.** A backend uses an API key to call a service on behalf of an end user. Whose identity does the API key prove?
 
-**Đáp án:** Thông thường nó chứng minh client/workload được cấp key. Muốn xác định người dùng cuối cần ngữ cảnh xác thực/ủy quyền riêng, không lấy userId do client tự khai.
+**A:** Typically it proves the client/workload issued the key. Identifying the end user requires separate authentication/authorization context, not a self-declared `userId` from the client.
 
-## Ghi nhớ
+## Takeaways
 
-**Key generation** là bước tạo ra một bearer credential có secret đủ khó đoán để không thể tìm bằng brute force trong thực tế. Dùng CSPRNG của nền tảng, chọn entropy rõ ràng (ví dụ 32 byte/256 bit), mã hóa byte bằng Base64 URL-safe hoặc hex, tách selector khỏi secret và không tạo secret từ timestamp, ID hay dữ liệu công khai.
+**Key generation** is the step of creating a bearer credential whose secret is hard enough to guess that brute force is practically infeasible. Use the platform's CSPRNG, choose explicit entropy (e.g., 32 bytes / 256 bits), encode bytes with URL-safe Base64 or hex, separate selector from secret, and never derive secrets from timestamps, IDs, or public data.
 
-Một API key an toàn còn cần được gắn với đúng owner, environment và scope; server chỉ lưu fingerprint/hash hoặc HMAC phù hợp, hiển thị secret một lần, truyền qua TLS, không log và có expiry, rotation, revocation, audit cùng rate limit. **Sinh một chuỗi ngẫu nhiên tốt là điều kiện cần; quản lý và kiểm chứng key trong toàn bộ vòng đời mới quyết định nó có được dùng an toàn hay không.**
+A secure API key must also be bound to the right owner, environment, and scope; the server stores only an appropriate fingerprint/hash or HMAC, displays the secret once, transmits over TLS, avoids logging, and maintains expiry, rotation, revocation, auditing, and rate limiting. **Generating a good random string is a necessary condition; managing and verifying the key across its entire lifecycle determines whether it is used securely.**

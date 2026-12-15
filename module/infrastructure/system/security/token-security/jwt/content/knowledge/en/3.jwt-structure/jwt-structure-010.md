@@ -1,78 +1,78 @@
-# JWT không bảo vệ bí mật của payload chỉ bằng Base64url
+# JWT Does Not Protect Payload Confidentiality with Base64url Alone
 
-Một JSON Web Token (JWT) thường có thể được nhìn thấy dưới dạng ba chuỗi ngăn cách bởi dấu chấm. Phần payload trông như dữ liệu đã được biến đổi, nhưng với JWT dạng JWS thông thường, nội dung chỉ được **mã hóa biểu diễn bằng Base64url**. Bất kỳ ai có token đều có thể giải mã phần này và đọc claims mà không cần khóa bí mật. Base64url giúp dữ liệu phù hợp với môi trường truyền tải dạng văn bản; nó **không phải mã hóa mật mã và không cung cấp tính bí mật**.
+A JSON Web Token (JWT) can often be seen as three strings separated by dots. The payload looks like transformed data, but in a typical JWS-based JWT, the content is only **representation-encoded using Base64url**. Anyone holding the token can decode this part and read the claims without a secret key. Base64url makes data suitable for text-based transport environments; it **is not cryptographic encryption and does not provide confidentiality**.
 
-Bài học thuộc chương **Cấu trúc JWT** của module **Security – JSON Web Token (JWT)**. Nội dung giải thích cách Base64url xuất hiện trong cấu trúc JWT, phân biệt encoding với encryption, chỉ ra dữ liệu nào có thể đọc được trong JWS/JWE và cách thiết kế payload an toàn cho ứng dụng, API và hệ thống phân tán trên mọi nền tảng.
+This lesson belongs to the **JWT Structure** chapter of the **Security – JSON Web Token (JWT)** module. It explains how Base64url appears in JWT structure, distinguishes encoding from encryption, points out which data is readable in JWS/JWE, and shows how to design safe payloads for applications, APIs, and distributed systems across any platform.
 
-## 1. Vì sao payload JWT trông như đã được mã hóa?
+## 1. Why Does a JWT Payload Look Encrypted?
 
-Một JWS Compact Serialization thường có dạng:
+A JWS Compact Serialization typically takes the form:
 
 ~~~text
 BASE64URL(protected-header).BASE64URL(payload).BASE64URL(signature)
 ~~~
 
-Ví dụ một token có thể trông như một chuỗi dài gồm các ký tự chữ, số, dấu gạch ngang, gạch dưới và dấu chấm. Khi nhìn bằng mắt, phần header và payload không còn giống JSON ban đầu. Điều đó dễ khiến người mới hiểu nhầm rằng dữ liệu đã được mã hóa để giữ bí mật.
+For example, a token may look like a long string of letters, digits, hyphens, underscores, and dots. Visually, the header and payload no longer resemble the original JSON. That easily leads newcomers to mistakenly think the data has been encrypted to remain secret.
 
-Thực tế, Base64url là **mã hóa biểu diễn (encoding)**. Nó chuyển các byte thành một tập ký tự an toàn để đặt trong URL hoặc header. Người nhận chỉ cần thực hiện phép biến đổi ngược, không cần khóa:
+In reality, Base64url is **encoding**. It translates bytes into a character set safe for URLs or headers. A recipient only needs to apply the reverse transformation, with no key required:
 
 ~~~text
-JSON / dữ liệu UTF-8
+JSON / UTF-8 data
         |
         v
    Base64url encode
         |
         v
-Chuỗi ký tự có thể truyền tải
+Transmittable character string
         |
         v
    Base64url decode
         |
         v
-JSON / dữ liệu UTF-8 ban đầu
+Original JSON / UTF-8 data
 ~~~
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~text
 Base64url("JWT") = "SldU"
 Base64url decode("SldU") = "JWT"
 ~~~
 
-Đây là phép biến đổi thuận nghịch công khai. Bất kỳ người nào có chuỗi SldU đều có thể giải mã lại thành JWT. Không có bí mật nào được bảo vệ trong ví dụ này.
+This is a public reversible transformation. Anyone holding the string `SldU` can decode it back into `JWT`. No secret is protected in this example.
 
-## 2. Base64url thực hiện điều gì?
+## 2. What Does Base64url Do?
 
-Base64 là cách biểu diễn dữ liệu nhị phân thành ký tự văn bản. Base64url là biến thể phù hợp với URL và một số giao thức:
+Base64 is a way to represent binary data as text characters. Base64url is a variant suited for URLs and certain protocols:
 
-- Dùng dấu gạch ngang thay cho ký tự cộng.
-- Dùng dấu gạch dưới thay cho dấu gạch chéo.
-- Thông thường bỏ các ký tự đệm ở cuối chuỗi trong biểu diễn Base64url của JOSE.
+- Uses a hyphen in place of the plus sign.
+- Uses an underscore in place of the forward slash.
+- Typically omits trailing padding characters in the JOSE Base64url representation.
 
-Các thay đổi này giúp chuỗi thuận tiện hơn khi đặt trong URL, cookie hoặc HTTP header. Chúng **không làm thay đổi bản chất bảo mật** của Base64: người nhận vẫn có thể khôi phục dữ liệu ban đầu mà không cần khóa.
+These adjustments make the string more convenient inside URLs, cookies, or HTTP headers. They **do not change the security nature** of Base64: any recipient can still recover the original data without a key.
 
-### 2.1. Encoding không phải encryption
+### 2.1. Encoding Is Not Encryption
 
-| Đặc điểm | Base64url encoding | Encryption |
+| Characteristic | Base64url encoding | Encryption |
 | --- | --- | --- |
-| Mục đích | Biểu diễn byte thành chuỗi ký tự phù hợp truyền tải | Giữ nội dung bí mật với bên không có khóa |
-| Có cần khóa bí mật? | Không | Có khóa hoặc cơ chế mật mã tương ứng |
-| Có thể khôi phục dữ liệu? | Có, bất kỳ ai cũng có thể decode | Chỉ bên có khóa giải mã phù hợp mới khôi phục được plaintext |
-| Chống người khác đọc nội dung? | Không | Có, nếu thuật toán và quản lý khóa an toàn |
-| Ví dụ | Base64url của header/payload JWS | AES-GCM trong JWE |
+| Purpose | Represent bytes as transport-friendly character strings | Keep content confidential from parties without the key |
+| Requires a secret key? | No | Requires a key or corresponding cryptographic mechanism |
+| Can data be recovered? | Yes, anyone can decode | Only a party with the matching decryption key can recover plaintext |
+| Prevents others from reading content? | No | Yes, when algorithm and key management are secure |
+| Example | Base64url of JWS header/payload | AES-GCM in JWE |
 
-Một số khái niệm khác cũng không nên nhầm:
+Several other concepts must also not be confused:
 
-- **Encoding:** thay đổi cách biểu diễn dữ liệu; có thể đảo ngược công khai.
-- **Hashing:** tạo giá trị băm; không dùng để khôi phục dữ liệu và không tự xác thực nguồn nếu không có khóa.
-- **Signing/MAC:** bảo vệ toàn vẹn và xác thực nguồn trong mô hình khóa tương ứng; không tự che giấu nội dung.
-- **Encryption:** biến plaintext thành ciphertext bằng cơ chế có khóa để bảo vệ bí mật.
+- **Encoding:** changes data representation; publicly reversible.
+- **Hashing:** produces a digest; not used to recover data and does not inherently authenticate source without a key.
+- **Signing/MAC:** protects integrity and authenticates source under the corresponding key model; does not inherently hide content.
+- **Encryption:** transforms plaintext into ciphertext using a keyed mechanism to protect confidentiality.
 
-## 3. Đọc payload của JWS không cần khóa
+## 3. Reading a JWS Payload Without a Key
 
-### 3.1. Ví dụ một JWS Compact
+### 3.1. Example of a JWS Compact
 
-Giả sử issuer phát hành JWT có header và payload sau ở dạng JSON ban đầu.
+Suppose an issuer issues a JWT with the following initial JSON header and payload.
 
 Header:
 
@@ -96,24 +96,24 @@ Payload:
 }
 ~~~
 
-Trong JWS Compact thông thường, header được serialize thành JSON UTF-8 rồi Base64url; payload cũng được serialize và Base64url. Ba phần được ghép bằng hai dấu chấm:
+In a typical JWS Compact, the header is serialized as UTF-8 JSON and Base64url-encoded; the payload is likewise serialized and Base64url-encoded. Three parts are joined by two dots:
 
 ~~~text
 encoded_header.encoded_payload.signature
 ~~~
 
-Người có token có thể:
+Anyone holding the token can:
 
-1. Tách chuỗi theo dấu chấm.
-2. Lấy phần thứ nhất và decode Base64url để đọc protected header.
-3. Lấy phần thứ hai và decode Base64url để đọc payload claims.
-4. Đọc được các giá trị iss, sub, aud, scope, exp mà không cần private key hoặc public key.
+1. Split the string by dots.
+2. Take the first part and Base64url-decode it to read the protected header.
+3. Take the second part and Base64url-decode it to read the payload claims.
+4. Read `iss`, `sub`, `aud`, `scope`, and `exp` without needing a private key or public key.
 
-Phần thứ ba là chữ ký. Người nhận cần khóa công khai phù hợp để **xác minh chữ ký**, nhưng không cần khóa đó để đọc payload.
+The third part is the signature. The recipient needs the appropriate public key to **verify the signature**, but does not need that key to read the payload.
 
-### 3.2. Chữ ký nằm ở đâu trong quá trình bảo vệ?
+### 3.2. Where Does the Signature Sit in Protection?
 
-Với JWS Compact thông thường, chữ ký được tính trên signing input theo quy tắc JWS, về cơ bản là:
+In a typical JWS Compact, the signature is computed over the signing input per JWS rules, essentially:
 
 ~~~text
 ASCII(
@@ -123,80 +123,80 @@ ASCII(
 )
 ~~~
 
-Issuer dùng khóa ký để tạo chữ ký; resource server xác minh bằng khóa phù hợp. Nếu ai đó thay đổi payload từ invoice:read thành invoice:write nhưng không tạo được chữ ký hợp lệ mới, xác minh phải thất bại.
+The issuer uses the signing key to create the signature; the resource server verifies using the appropriate key. If someone modifies the payload from `invoice:read` to `invoice:write` without being able to create a new valid signature, verification must fail.
 
-Điều này bảo vệ **tính toàn vẹn của dữ liệu được ký**. Nó không che giấu dữ liệu vì chính phần payload đã được biểu diễn thành chuỗi Base64url công khai.
+This protects **the integrity of the signed data**. It does not hide the data because the payload itself is represented as a public Base64url string.
 
-### 3.3. Decode thành công không có nghĩa token hợp lệ
+### 3.3. Successful Decoding Does Not Mean the Token Is Valid
 
-Việc decode payload chỉ giúp đọc dữ liệu. Nó không chứng minh:
+Decoding the payload only reads the data. It does not prove:
 
-- Token được phát hành bởi issuer đáng tin.
-- Chữ ký hoặc MAC hợp lệ.
-- Token dành cho API đang nhận request.
-- Token chưa hết hạn hoặc chưa bị thu hồi.
-- Chủ thể có quyền truy cập tài nguyên.
-- Người đang cầm bearer token chính là chủ thể được ghi trong sub.
+- The token was issued by a trusted issuer.
+- The signature or MAC is valid.
+- The token is intended for the API receiving the request.
+- The token is not expired or revoked.
+- The subject is authorized to access the resource.
+- The bearer presenting the token is actually the subject recorded in `sub`.
 
-Không được dùng claims đọc từ payload chưa xác minh để cấp quyền, xác định danh tính hoặc thực hiện hành động nhạy cảm. Hãy xác minh token theo đúng profile trước, rồi mới sử dụng claims.
+Do not use claims read from an unverified payload to grant permissions, identify users, or execute sensitive actions. Verify the token per the proper profile first, and only then use claims.
 
-## 4. Vì sao việc để lộ payload có thể nguy hiểm?
+## 4. Why Can Exposing the Payload Be Dangerous?
 
-Nếu JWS được gửi tới browser, ứng dụng di động, gateway hoặc một dịch vụ trung gian, bên có được token có thể đọc các claims. Kể cả chữ ký rất mạnh và khóa riêng được giữ trong HSM, payload JWS vẫn không được che giấu.
+If a JWS is sent to a browser, mobile app, gateway, or intermediate service, any party obtaining the token can read its claims. Even with a very strong signature and a private key stored in an HSM, a JWS payload is still not hidden.
 
-### 4.1. Các loại dữ liệu dễ bị đưa nhầm vào payload
+### 4.1. Types of Data Commonly Placed in Payloads by Mistake
 
-| Dữ liệu | Vì sao cần thận trọng? | Hướng xử lý |
+| Data | Why caution is needed? | Recommended handling |
 | --- | --- | --- |
-| Email, số điện thoại, tên thật | Có thể tiết lộ thông tin cá nhân và hỗ trợ liên kết danh tính | Chỉ đưa khi API thực sự cần; cân nhắc định danh nội bộ hoặc tra cứu có kiểm soát |
-| Địa chỉ, thông tin vị trí | Có thể tiết lộ thói quen hoặc vị trí nhạy cảm | Không đưa vào token nếu không cần cho quyết định truy cập |
-| Thông tin sức khỏe hoặc tài chính | Hậu quả lộ dữ liệu cao | Giữ tại resource server; chỉ trả qua API có phân quyền |
-| Dữ liệu hồ sơ/đơn hàng | Có thể bị đọc bởi mọi bên cầm token | Dùng ID tham chiếu và kiểm tra quyền trên tài nguyên |
-| Quyền, role, tenant | Có thể tiết lộ cấu trúc tổ chức và chính sách | Chỉ đưa quyền cần thiết; nhớ rằng token có thể bị lộ và claims có thể cũ |
-| API key, password, refresh token | Là credential hoặc bí mật có thể bị lạm dụng trực tiếp | Tuyệt đối không nhúng vào payload JWT |
-| Private key, HMAC secret, encryption key | Là vật liệu mật mã có thể làm sụp đổ ranh giới tin cậy | Không đưa vào token, log, frontend hay payload |
+| Email, phone number, real name | Can leak personal information and facilitate identity correlation | Include only if the API truly needs it; consider internal IDs or controlled lookups |
+| Address, location information | Can expose habits or sensitive locations | Do not put in token if unnecessary for access decisions |
+| Health or financial data | High data-breach impact | Keep at resource server; return only via authorized APIs |
+| Profile/order records | Readable by anyone holding the token | Use reference IDs and check permissions on the resource |
+| Permissions, roles, tenant | Can reveal organizational structure and policies | Include only necessary permissions; remember tokens can leak and claims can go stale |
+| API key, password, refresh token | Credentials or secrets directly abusable | Never embed in JWT payloads |
+| Private key, HMAC secret, encryption key | Cryptographic material whose leak collapses trust boundaries | Never put in tokens, logs, frontend, or payloads |
 
-Một claim không nhạy cảm khi đứng riêng có thể trở nên nhạy cảm khi kết hợp. Ví dụ subject ổn định, tenant, role và thời điểm phát hành có thể giúp bên thứ ba liên kết hoạt động giữa nhiều dịch vụ.
+A claim that seems non-sensitive in isolation can become sensitive when combined. For example, a stable subject, tenant, role, and issuance timestamp can help third parties correlate activity across multiple services.
 
-### 4.2. Token thường đi qua nhiều nơi
+### 4.2. Tokens Often Traverse Many Places
 
 ~~~mermaid
 flowchart LR
-    I["Issuer"] -->|"Phát hành JWS"| B["Browser / Mobile"]
+    I["Issuer"] -->|"Issues JWS"| B["Browser / Mobile"]
     B -->|"Authorization header"| G["Gateway"]
     G --> A["Resource API"]
-    A --> L["Log / tracing / telemetry"]
-    B --> X["Extension / mã chạy phía client"]
+    A --> L["Logs / tracing / telemetry"]
+    B --> X["Extensions / client-side code"]
 ~~~
 
-Mỗi thành phần có thể nhìn thấy toàn bộ chuỗi token và decode payload nếu có quyền truy cập. Các điểm rò rỉ thường gặp:
+Each component can see the entire token string and decode the payload if it has access. Common leakage points:
 
-- JavaScript chạy trong browser, extension hoặc công cụ debug.
-- Log của reverse proxy, API gateway, backend và APM.
-- Request/response capture, trace, error report hoặc ticket hỗ trợ.
-- Clipboard, ảnh chụp màn hình, URL, lịch sử trình duyệt hoặc tài liệu chia sẻ.
-- Repository, file cấu hình, artifact build và bản sao dữ liệu.
+- JavaScript running in browsers, extensions, or debugging tools.
+- Reverse proxy, API gateway, backend, and APM logs.
+- Request/response captures, traces, error reports, or support tickets.
+- Clipboards, screenshots, URLs, browser history, or shared documents.
+- Repositories, configuration files, build artifacts, and data backups.
 
-TLS bảo vệ đường truyền giữa các endpoint nhưng không ngăn endpoint ghi token vào log hoặc mã độc đọc token sau khi ứng dụng nhận được.
+TLS protects transport between endpoints but does not stop endpoints from logging tokens or malicious code from reading tokens once received by the application.
 
-### 4.3. Không đặt token trong URL
+### 4.3. Do Not Put Tokens in URLs
 
-Không truyền access token trong query string hoặc path. URL có thể xuất hiện trong:
+Do not pass access tokens in query strings or paths. URLs can appear in:
 
-- Browser history và bookmark.
-- Log của proxy, web server và analytics.
-- Header Referer trong một số luồng điều hướng tùy chính sách.
-- Liên kết được sao chép hoặc chia sẻ.
+- Browser history and bookmarks.
+- Proxy, web server, and analytics logs.
+- The `Referer` header in certain navigation flows depending on policy.
+- Copied or shared links.
 
-Dùng header Authorization: Bearer ... theo giao thức hoặc session cookie được thiết kế đúng. Header cũng phải được che khỏi log và hệ thống quan sát.
+Use the `Authorization: Bearer ...` header per protocol or a properly designed session cookie. Headers must also be redacted from logs and observability systems.
 
-## 5. JWE mới là cơ chế JOSE dùng để mã hóa nội dung
+## 5. JWE Is the JOSE Mechanism Used to Encrypt Content
 
-Nếu yêu cầu là người không có khóa giải mã không được đọc claims, JWS không đáp ứng yêu cầu đó. Trong họ JOSE, **JWE (JSON Web Encryption)** cung cấp cơ chế mã hóa nội dung.
+If the requirement is that parties without the decryption key must not read claims, JWS does not meet that requirement. In the JOSE family, **JWE (JSON Web Encryption)** provides content encryption.
 
-### 5.1. Cấu trúc JWE Compact
+### 5.1. JWE Compact Structure
 
-JWE Compact Serialization thường có năm phần:
+JWE Compact Serialization typically has five parts:
 
 ~~~text
 BASE64URL(protected-header)
@@ -210,24 +210,24 @@ BASE64URL(ciphertext)
 BASE64URL(authentication-tag)
 ~~~
 
-Các thành phần có ý nghĩa:
+Components and their meanings:
 
-| Thành phần | Vai trò | Có đọc được không? |
+| Component | Role | Readable? |
 | --- | --- | --- |
-| Protected header | Chứa thuật toán quản lý khóa, thuật toán mã hóa và metadata được bảo vệ | Có thể decode và đọc |
-| Encrypted key | Khóa nội dung đã được bọc/mã hóa theo thuật toán alg | Không khôi phục khóa nội dung nếu thiếu khóa/cơ chế phù hợp |
-| IV / nonce | Tham số khởi tạo cho thuật toán mã hóa | Thường được công khai để giải mã |
-| Ciphertext | Nội dung JWT đã mã hóa | Không đọc được plaintext nếu không có khóa |
-| Authentication tag | Giá trị xác thực của chế độ mã hóa có xác thực | Được dùng để kiểm tra tính toàn vẹn |
+| Protected header | Contains key management algorithm, encryption algorithm, and protected metadata | Can be decoded and read |
+| Encrypted key | Content key wrapped/encrypted per `alg` | Cannot recover content key without appropriate key/mechanism |
+| IV / nonce | Initialization parameter for encryption algorithm | Typically public for decryption |
+| Ciphertext | Encrypted JWT content | Cannot read plaintext without the key |
+| Authentication tag | Authentication value of authenticated encryption mode | Used to verify integrity |
 
-**Protected header vẫn không phải bí mật.** Ví dụ, bên quan sát có thể biết token dùng thuật toán RSA-OAEP-256 để quản lý khóa và A256GCM để mã hóa nội dung. Không đặt thông tin bí mật vào header.
+**The protected header is still not secret.** For instance, an observer can see the token uses `RSA-OAEP-256` for key management and `A256GCM` for content encryption. Do not place secrets into the header.
 
-### 5.2. alg và enc có vai trò khác nhau
+### 5.2. `alg` and `enc` Serve Different Roles
 
-- **alg** chỉ định thuật toán quản lý khóa hoặc thỏa thuận khóa cho content-encryption key (CEK).
-- **enc** chỉ định thuật toán mã hóa nội dung bằng CEK.
+- **alg** specifies the key management or key agreement algorithm for the content-encryption key (CEK).
+- **enc** specifies the content encryption algorithm using the CEK.
 
-Ví dụ header:
+Example header:
 
 ~~~json
 {
@@ -237,54 +237,54 @@ Ví dụ header:
 }
 ~~~
 
-Đây là ví dụ minh họa một cấu hình JWE lồng nhau; thuật toán và header phải tuân theo profile mà các bên hỗ trợ. RSA-OAEP-256 liên quan tới việc bảo vệ khóa nội dung; A256GCM mã hóa payload và xác thực ciphertext/AAD.
+This illustrates a nested JWE configuration; algorithms and headers must follow the profile supported by the parties. `RSA-OAEP-256` relates to protecting the content key; `A256GCM` encrypts the payload and authenticates ciphertext/AAD.
 
-### 5.3. JWE có che giấu toàn bộ thông tin không?
+### 5.3. Does JWE Hide All Information?
 
-JWE bảo vệ plaintext trong ciphertext, nhưng không che mọi metadata:
+JWE protects plaintext inside ciphertext, but does not hide all metadata:
 
-- Protected header và một số tham số cần cho giải mã có thể được nhìn thấy.
-- Kích thước token có thể gợi ý kích thước dữ liệu.
-- Thời điểm token được gửi, địa chỉ nguồn/đích và tần suất sử dụng vẫn có thể quan sát ở các lớp khác.
-- Người nhận được cấp khóa giải mã có thể đọc nội dung.
-- Nếu token được giải mã rồi ghi log hoặc chuyển tiếp dưới dạng rõ, dữ liệu vẫn có thể bị lộ.
+- The protected header and certain parameters needed for decryption remain visible.
+- Token size can hint at data size.
+- Timing of token transmission, source/destination addresses, and usage frequency remain observable at other layers.
+- Recipients granted the decryption key can read the content.
+- If a token is decrypted and then logged or forwarded in plaintext, data can still be exposed.
 
-Do đó, JWE là một lớp bảo vệ dữ liệu ở tầng token, không thay thế phân quyền, TLS, bảo vệ endpoint hoặc chính sách log.
+Therefore, JWE is a token-layer data protection mechanism; it does not replace authorization, TLS, endpoint protection, or logging hygiene policies.
 
-## 6. Khi cần cả bí mật và xác thực issuer
+## 6. When Both Confidentiality and Issuer Authentication Are Needed
 
-JWE với AEAD có thể bảo vệ bí mật và tính toàn vẹn của ciphertext, nhưng khả năng xác thực nguồn phát hành phụ thuộc vào cách thiết lập khóa và giao thức. Nếu bất kỳ ai cũng có thể tạo JWE hợp lệ tới người nhận, giải mã thành công không chứng minh nội dung do issuer cụ thể gửi.
+JWE with AEAD can protect confidentiality and ciphertext integrity, yet issuer authentication capability depends on key setup and protocol design. If anyone can create a valid JWE addressed to the recipient, successful decryption does not prove the content came from a specific issuer.
 
-Một cấu trúc có thể dùng là **Nested JWT**: ký JWT trước bằng JWS, sau đó mã hóa JWS thành JWE.
+A usable structure is a **Nested JWT**: sign the JWT first with JWS, then encrypt the JWS into a JWE.
 
 ~~~mermaid
 flowchart TD
-    A["Claims"] --> B["Tạo JWS bằng khóa ký của issuer"]
-    B --> C["Mã hóa JWS thành JWE cho người nhận"]
-    C --> D["Truyền JWE"]
-    D --> E["Người nhận giải mã và xác thực JWE"]
-    E --> F["Lấy JWS bên trong"]
-    F --> G["Xác minh chữ ký JWS bằng khóa issuer tin cậy"]
-    G --> H["Kiểm tra issuer, audience, thời hạn và quyền"]
+    A["Claims"] --> B["Create JWS with issuer signing key"]
+    B --> C["Encrypt JWS into JWE for recipient"]
+    C --> D["Transmit JWE"]
+    D --> E["Recipient decrypts and authenticates JWE"]
+    E --> F["Extract inner JWS"]
+    F --> G["Verify JWS signature with trusted issuer key"]
+    G --> H["Check issuer, audience, expiration, and permissions"]
 ~~~
 
-Với nested JWT ký trước rồi mã hóa:
+With a signed-then-encrypted nested JWT:
 
-1. Issuer tạo JWS chứa claims và ký bằng khóa riêng.
-2. Issuer mã hóa toàn bộ JWS thành JWE dành cho người nhận.
-3. Người nhận xác minh/giải mã JWE theo đúng thuật toán và khóa được cấu hình.
-4. Người nhận xác minh chữ ký JWS bên trong bằng khóa gắn với issuer tin cậy.
-5. Chỉ sau đó mới kiểm tra claims như iss, aud, exp, loại token và quyền.
+1. The issuer creates a JWS containing claims and signs it with its private key.
+2. The issuer encrypts the entire JWS into a JWE addressed to the recipient.
+3. The recipient verifies/decrypts the JWE per configured algorithms and keys.
+4. The recipient verifies the inner JWS signature using a key bound to a trusted issuer.
+5. Only then does it check claims like `iss`, `aud`, `exp`, token type, and permissions.
 
-Header JWE có thể dùng cty: JWT để chỉ ra nội dung là một JWT lồng nhau theo quy tắc JOSE. Không được bỏ qua xác minh JWS bên trong chỉ vì JWE bên ngoài giải mã thành công.
+The JWE header can use `cty: JWT` to indicate the content is a nested JWT per JOSE rules. Never skip inner JWS verification merely because outer JWE decryption succeeded.
 
-Nếu chỉ cần xác minh issuer và không cần giấu claims, JWS có thể đủ. Nếu cần bí mật nhưng không yêu cầu xác minh issuer độc lập, JWE có thể phù hợp theo mô hình tin cậy. Nếu cần cả hai, hãy dùng cấu trúc được chuẩn hóa và xác minh từng lớp đúng cách.
+If only issuer authentication is needed without hiding claims, JWS may suffice. If confidentiality is needed without independent issuer authentication, JWE may fit the trust model. If both are needed, use a standardized structure and verify each layer properly.
 
-## 7. Nguyên tắc thiết kế payload JWT an toàn
+## 7. Principles for Designing Safe JWT Payloads
 
-### 7.1. Chỉ đưa claims phục vụ quyết định truy cập
+### 7.1. Include Only Claims Needed for Access Decisions
 
-Payload nên nhỏ và chỉ chứa dữ liệu cần thiết để resource server đưa ra quyết định trong khoảng thời gian token có hiệu lực. Ví dụ:
+Payloads should be small and contain only data required by the resource server to make decisions during the token's validity window. Example:
 
 ~~~json
 {
@@ -296,11 +296,11 @@ Payload nên nhỏ và chỉ chứa dữ liệu cần thiết để resource ser
 }
 ~~~
 
-Token không cần mang toàn bộ hồ sơ người dùng, địa chỉ, thông tin thanh toán hoặc nội dung hóa đơn. API có thể dùng subject/ID để tra cứu dữ liệu sau khi xác minh quyền.
+The token does not need to carry the full user profile, address, payment details, or invoice contents. The API can use subject/ID to look up data after verifying permissions.
 
-### 7.2. Dùng định danh tham chiếu thay cho dữ liệu đầy đủ
+### 7.2. Use Reference Identifiers Instead of Full Data
 
-Thay vì nhúng:
+Instead of embedding:
 
 ~~~json
 {
@@ -313,7 +313,7 @@ Thay vì nhúng:
 }
 ~~~
 
-có thể chỉ mang một định danh chủ thể hoặc tham chiếu:
+carry only a subject or reference identifier:
 
 ~~~json
 {
@@ -323,47 +323,47 @@ có thể chỉ mang một định danh chủ thể hoặc tham chiếu:
 }
 ~~~
 
-Resource server tra cứu hồ sơ và áp dụng quyền hiện hành. Cách này giảm dữ liệu lộ khi token bị sao chép, đồng thời tránh claims cũ sau khi hồ sơ thay đổi.
+The resource server looks up the profile and enforces current permissions. This reduces exposed data if the token is copied, while avoiding stale claims after profiles change.
 
-### 7.3. Không coi claim đã ký là dữ liệu luôn đúng ở hiện tại
+### 7.3. Do Not Assume Signed Claims Are Always Current
 
-Claims phản ánh thông tin tại thời điểm phát hành. Ví dụ:
+Claims reflect information at issuance time. For example:
 
-- role=admin có thể không còn đúng sau khi quyền bị thu hồi.
-- tenant_id có thể không còn được phép truy cập.
-- email có thể đã thay đổi.
-- scope có thể rộng hơn chính sách hiện hành.
+- `role=admin` may no longer hold after privileges are revoked.
+- `tenant_id` may no longer be accessible.
+- `email` may have changed.
+- `scope` may be broader than current policy.
 
-Chữ ký bảo vệ tính toàn vẹn, không làm claims tự cập nhật. Với quyền nhạy cảm hoặc thay đổi thường xuyên, cần tra cứu trạng thái/policy hiện tại hoặc dùng token TTL ngắn và cơ chế thu hồi phù hợp.
+A signature protects integrity; it does not auto-update claims. For sensitive or frequently changing permissions, look up current state/policy or use short token TTLs and appropriate revocation mechanisms.
 
-### 7.4. Không đưa bí mật vào protected header
+### 7.4. Do Not Put Secrets in the Protected Header
 
-Header của JWS/JWE cũng có thể được decode. Các trường như alg, enc, kid, typ, cty là metadata phục vụ xử lý. Không đặt password, API key, secret, thông tin cá nhân hoặc khóa riêng trong header.
+JWS/JWE headers can also be decoded. Fields like `alg`, `enc`, `kid`, `typ`, and `cty` are processing metadata. Never put passwords, API keys, secrets, personal data, or private keys in headers.
 
-### 7.5. Giới hạn khả năng quan sát và lưu trữ token
+### 7.5. Limit Token Visibility and Storage
 
-- Che Authorization, cookie và trường token trong access log, error log, trace và telemetry.
-- Không ghi token nguyên vẹn vào ticket, chat, ảnh chụp hoặc báo cáo.
-- Không đưa token vào URL hoặc tham số điều hướng.
-- Hạn chế quyền đọc log và đặt thời hạn lưu phù hợp.
-- Không gửi token sang bên thứ ba qua analytics hoặc script không cần thiết.
-- Xem xét token có bị lưu trong browser storage, clipboard, crash dump hoặc backup hay không.
+- Redact `Authorization`, cookies, and token fields in access logs, error logs, traces, and telemetry.
+- Do not paste raw tokens into tickets, chats, screenshots, or reports.
+- Do not put tokens in URLs or navigation parameters.
+- Restrict log read access and set appropriate retention periods.
+- Do not send tokens to third parties via analytics or unnecessary scripts.
+- Audit whether tokens are saved in browser storage, clipboards, crash dumps, or backups.
 
-## 8. Cách kiểm tra một token có để lộ dữ liệu không
+## 8. How to Audit Whether a Token Leaks Data
 
-Khi đánh giá thiết kế, không cần khóa riêng để xem payload JWS. Có thể thực hiện quy trình kiểm tra trên một token thử nghiệm không chứa dữ liệu production:
+During design review, no private key is needed to inspect a JWS payload. You can perform an audit on a test token containing no production data:
 
-1. Xác định định dạng token và số phần được ngăn bằng dấu chấm.
-2. Nếu là JWS Compact thông thường, decode Base64url của protected header và payload.
-3. Liệt kê mọi claim và metadata có thể nhận diện người dùng, tenant, quyền hoặc dữ liệu nghiệp vụ.
-4. Kiểm tra xem có credential, secret hoặc dữ liệu không cần thiết hay không.
-5. Xem xét các log, trace và công cụ quan sát có lưu nguyên token hay không.
-6. Nếu là JWE, xác minh người nhận và hệ thống trung gian nào có quyền giải mã; không giả định protected header được giữ bí mật.
-7. Đối chiếu với yêu cầu phân quyền và chính sách lưu trữ dữ liệu.
+1. Identify the token format and dot-separated part count.
+2. If it is a typical JWS Compact, Base64url-decode the protected header and payload.
+3. List all claims and metadata capable of identifying users, tenants, permissions, or business data.
+4. Check for credentials, secrets, or unnecessary data.
+5. Inspect whether logs, traces, and observability tools store raw tokens.
+6. If it is JWE, verify which recipients and intermediaries hold decryption rights; do not assume the protected header is secret.
+7. Cross-check against authorization requirements and data retention policies.
 
-Không sử dụng token production của người khác để thử decode hoặc chia sẻ. Việc decode không cần khóa nhưng token vẫn là credential có thể bị sử dụng để gọi API.
+Do not use someone else's production token to test decoding or share it. Decoding requires no key, yet the token remains a usable credential for calling APIs.
 
-### 8.1. Pseudocode minh họa decode JWS
+### 8.1. Pseudocode Illustrating JWS Inspection
 
 ~~~text
 function inspect_jws_compact(token):
@@ -384,112 +384,112 @@ function inspect_jws_compact(token):
     }
 ~~~
 
-Hàm trên chỉ **inspect nội dung** của JWS Compact theo cấu trúc thông thường. Nó không xác minh chữ ký, không kiểm tra issuer/audience/expiration và không được dùng để cấp quyền. Một token có ba phần vẫn có thể là token giả hoặc không được hệ thống chấp nhận.
+This function only **inspects the contents** of a typical JWS Compact structure. It does not verify the signature, does not check issuer/audience/expiration, and must never be used to grant access. A three-part token can still be forged or rejected by the system.
 
-## 9. Các tình huống thường gặp
+## 9. Common Scenarios
 
-### Tình huống A — Nghĩ Base64url là mã hóa
+### Scenario A — Thinking Base64url Is Encryption
 
-Nhóm phát triển đưa email, tenant và quyền người dùng vào payload rồi cho rằng không ai đọc được vì token trông như chuỗi ngẫu nhiên. Người dùng sao chép token và decode payload bằng một công cụ Base64url.
+A development team puts emails, tenants, and user permissions in the payload and assumes nobody can read them because the token looks like a random string. A user copies the token and decodes the payload with a Base64url tool.
 
-**Bài học:** Base64url là encoding công khai. Mọi người có token đều có thể đọc payload JWS.
+**Lesson:** Base64url is public encoding. Anyone holding the token can read a JWS payload.
 
-### Tình huống B — Chữ ký mạnh nhưng dữ liệu vẫn bị lộ
+### Scenario B — Strong Signature, Yet Data Still Leaked
 
-Issuer ký JWT bằng RS256, private key được bảo vệ tốt. Token được gửi tới browser và lưu trong localStorage. XSS đọc token và giải mã payload.
+An issuer signs a JWT with RS256 and protects the private key well. The token is sent to the browser and stored in `localStorage`. XSS reads the token and decodes the payload.
 
-**Bài học:** bảo vệ khóa ký không tạo ra confidentiality. Cần giảm claims, bảo vệ nơi lưu token và dùng JWE khi thật sự cần mã hóa.
+**Lesson:** protecting the signing key does not create confidentiality. Minimize claims, protect token storage, and use JWE when encryption is genuinely needed.
 
-### Tình huống C — Đưa API key vào claim
+### Scenario C — Putting an API Key in a Claim
 
-Một service nhúng API key của nhà cung cấp bên thứ ba vào payload để các service phía sau tiện sử dụng. Bất kỳ thành phần nào nhận token đều có thể decode và lấy API key.
+A service embeds a third-party provider's API key in the payload for downstream services to use conveniently. Any component receiving the token can decode it and extract the API key.
 
-**Bài học:** không đưa secret vào JWT. Dùng secret manager/KMS và cấp quyền truy cập bí mật trực tiếp cho workload cần dùng.
+**Lesson:** never put secrets in JWTs. Use a secret manager/KMS and grant secret access directly to workloads that need it.
 
-### Tình huống D — Dùng JWE nhưng lộ header
+### Scenario D — Using JWE While Exposing the Header
 
-Hệ thống mã hóa payload bằng JWE và giả định toàn bộ token không tiết lộ thông tin. Người quan sát vẫn đọc protected header, thuật toán, key ID, kích thước ciphertext và metadata ngoài token.
+A system encrypts payloads with JWE and assumes the entire token reveals nothing. An observer still reads the protected header, algorithm, key ID, ciphertext size, and external metadata.
 
-**Bài học:** JWE che plaintext, không che toàn bộ metadata. Không đưa bí mật vào header và đánh giá khả năng suy luận từ kích thước/thời điểm.
+**Lesson:** JWE hides plaintext, not all metadata. Never put secrets in headers and assess inference risks from size/timing.
 
-### Tình huống E — Giải mã JWE rồi bỏ qua chữ ký bên trong
+### Scenario E — Decrypting JWE and Skipping the Inner Signature
 
-API nhận nested JWT, giải mã JWE thành công rồi sử dụng claims ngay mà không xác minh JWS bên trong. Một bên có thể tạo JWE hợp lệ tới người nhận nhưng không phải issuer được tin cậy.
+An API receives a nested JWT, decrypts the JWE successfully, and uses claims immediately without verifying the inner JWS. An arbitrary party could construct a valid JWE for the recipient without being a trusted issuer.
 
-**Bài học:** giải mã không thay thế xác thực nguồn phát hành. Phải xác minh JWS bên trong theo khóa issuer khi cấu trúc yêu cầu.
+**Lesson:** decryption does not replace issuer authentication. Verify the inner JWS against the issuer's key when required by structure.
 
-### Tình huống F — Token bị lộ qua log
+### Scenario F — Token Leaked via Logs
 
-API gateway ghi toàn bộ request header. Người có quyền đọc log sao chép bearer token, decode payload và gọi API trong thời gian token còn hiệu lực.
+An API gateway logs full request headers. Someone with log read access copies a bearer token, decodes the payload, and calls the API while the token remains valid.
 
-**Bài học:** payload có thể đọc và token còn là credential. Redact header, hạn chế quyền log, thu hồi token bị lộ và xử lý nguồn rò rỉ.
+**Lesson:** payloads are readable and the token is still a credential. Redact headers, restrict log access, revoke leaked tokens, and fix the leak source.
 
-## 10. Bảng quyết định: JWS, JWE hay tra cứu dữ liệu?
+## 10. Decision Table: JWS, JWE, or Data Lookup?
 
-| Nhu cầu | Cách tiếp cận phù hợp | Lưu ý |
+| Need | Suitable approach | Notes |
 | --- | --- | --- |
-| API cần xác minh issuer và claims, payload không có bí mật | JWS có chữ ký phù hợp | Payload vẫn đọc được; kiểm tra issuer, audience, thời hạn và quyền |
-| Nhiều API cần xác minh độc lập | JWS chữ ký bất đối xứng và JWKS tin cậy | Quản lý private key, public key, cache và rotation |
-| Chỉ cần xác thực toàn vẹn giữa nhóm chia sẻ bí mật | JWS dùng MAC theo mô hình tin cậy phù hợp | Mọi bên giữ secret đều có thể tạo MAC |
-| Chỉ người nhận được phép mới đọc payload | JWE với thuật toán và khóa người nhận phù hợp | Protected header và metadata khác vẫn có thể lộ |
-| Cần vừa xác thực issuer vừa giữ bí mật | JWS lồng trong JWE theo profile phù hợp | Xác minh cả lớp JWE và JWS bên trong |
-| Payload chứa dữ liệu hồ sơ thay đổi thường xuyên | Chỉ mang ID/tham chiếu rồi tra cứu qua API | API phải kiểm tra quyền trên dữ liệu được tra cứu |
-| Không cần claims tự chứa | Opaque token hoặc session | Có thể giảm việc lộ claims và hỗ trợ thu hồi tập trung |
+| API needs to verify issuer and claims, payload has no secrets | Appropriately signed JWS | Payload remains readable; check issuer, audience, expiration, and permissions |
+| Multiple APIs need independent verification | Asymmetric-signature JWS and trusted JWKS | Manage private keys, public keys, caching, and rotation |
+| Only need integrity authentication among secret-sharing group | MAC-based JWS under appropriate trust model | Every party holding the secret can generate MACs |
+| Only authorized recipient may read payload | JWE with appropriate algorithm and recipient key | Protected header and other metadata may still be visible |
+| Need both issuer authentication and confidentiality | JWS nested inside JWE per suitable profile | Verify both outer JWE and inner JWS layers |
+| Payload contains frequently changing profile data | Carry only ID/reference and look up via API | API must enforce permissions on looked-up data |
+| Self-contained claims not required | Opaque token or session | Reduces claim exposure and supports centralized revocation |
 
-Đừng dùng JWE chỉ vì payload có thể decode. Trước hết hãy hỏi dữ liệu đó có cần nằm trong token không. Loại bỏ claims không cần thiết thường đơn giản hơn việc thêm lớp mã hóa và quản lý khóa giải mã cho nhiều thành phần.
+Do not adopt JWE merely because payloads can be decoded. First ask whether that data needs to be in the token at all. Removing unnecessary claims is often simpler than adding an encryption layer and managing decryption keys across multiple components.
 
-## 11. Checklist trước khi phát hành JWT
+## 11. Checklist Before Issuing JWTs
 
-### Nội dung payload
+### Payload Content
 
-- [ ] Payload chỉ chứa claims cần thiết cho quyết định truy cập.
-- [ ] Không có password, API key, private key, HMAC secret hoặc encryption key.
-- [ ] Không có dữ liệu cá nhân/tài chính/sức khỏe không cần thiết.
-- [ ] Đã đánh giá khả năng liên kết người dùng qua subject, tenant và metadata.
-- [ ] Không giả định JWS payload được giữ bí mật.
+- [ ] Payload contains only claims needed for access decisions.
+- [ ] No passwords, API keys, private keys, HMAC secrets, or encryption keys.
+- [ ] No unnecessary personal/financial/health data.
+- [ ] User linkability risks across subject, tenant, and metadata assessed.
+- [ ] Do not assume JWS payloads are confidential.
 
-### Cơ chế bảo vệ
+### Protection Mechanisms
 
-- [ ] Phân biệt rõ Base64url encoding, chữ ký/MAC và encryption.
-- [ ] JWS được xác minh bằng khóa tin cậy và thuật toán được cho phép.
-- [ ] JWE chỉ dùng khi có yêu cầu confidentiality và người nhận được xác định rõ.
-- [ ] Nếu dùng nested JWT, xác minh đầy đủ từng lớp theo đúng thứ tự.
-- [ ] Không đặt bí mật trong protected header.
+- [ ] Clearly distinguish Base64url encoding, signatures/MACs, and encryption.
+- [ ] JWS is verified with trusted keys and allowed algorithms.
+- [ ] JWE is used only when confidentiality is required and recipients are well-defined.
+- [ ] If using nested JWT, fully verify each layer in the proper order.
+- [ ] Do not place secrets in protected headers.
 
-### Nơi lưu, truyền và quan sát
+### Storage, Transport, and Observability
 
-- [ ] Dùng TLS cho các kết nối.
-- [ ] Không truyền token trong URL.
-- [ ] Redact Authorization header, cookie và token khỏi log/trace.
-- [ ] Hạn chế quyền đọc log, ticket và hệ thống telemetry.
-- [ ] Đánh giá XSS, browser storage, extension, clipboard và thiết bị.
-- [ ] Có quy trình xử lý khi token hoặc khóa bị lộ.
+- [ ] Use TLS for connections.
+- [ ] Do not transmit tokens in URLs.
+- [ ] Redact `Authorization` headers, cookies, and tokens from logs/traces.
+- [ ] Restrict read permissions for logs, tickets, and telemetry systems.
+- [ ] Assess XSS, browser storage, extensions, clipboards, and devices.
+- [ ] Have incident procedures when tokens or keys are exposed.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-| Câu hỏi | Đáp án |
+| Question | Answer |
 | --- | --- |
-| Có thể decode payload JWS mà không có khóa không? | **Có.** Base64url là encoding công khai. |
-| Base64url có bảo vệ bí mật của claims không? | **Không.** Nó chỉ thay đổi cách biểu diễn dữ liệu. |
-| Chữ ký RS256 có che giấu payload không? | **Không.** Nó bảo vệ tính toàn vẹn và nguồn ký, không cung cấp confidentiality. |
-| Người cầm JWS có thể đọc sub, aud và scope không? | **Có.** Nếu các claims nằm trong payload JWS thông thường. |
-| Protected header của JWE có được giữ bí mật không? | **Không mặc định.** Header được bảo vệ về toàn vẹn nhưng vẫn có thể đọc. |
-| JWE giải mã thành công có chứng minh issuer cụ thể đã phát hành token không? | **Không trong mọi mô hình.** Có thể cần xác minh chữ ký JWS bên trong hoặc cơ chế nguồn gốc khác. |
-| TLS có ngăn browser hoặc log đọc payload JWS không? | **Không.** Các endpoint và hệ thống quan sát vẫn có thể nhìn thấy token. |
-| Có nên đặt API key vào claim để service phía sau sử dụng không? | **Không.** Secret phải được quản lý riêng và chỉ cấp cho workload cần dùng. |
-| Nếu payload không cần bí mật, có nhất thiết dùng JWE không? | **Không.** JWS có thể đủ nếu yêu cầu là toàn vẹn/xác thực nguồn và claims không nhạy cảm. |
+| Can a JWS payload be decoded without a key? | **Yes.** Base64url is public encoding. |
+| Does Base64url protect the confidentiality of claims? | **No.** It only changes data representation. |
+| Does an RS256 signature hide the payload? | **No.** It protects integrity and signing source, not confidentiality. |
+| Can someone holding a JWS read `sub`, `aud`, and `scope`? | **Yes.** If those claims are in a typical JWS payload. |
+| Is a JWE Protected Header kept secret? | **Not by default.** The header is integrity-protected but still readable. |
+| Does successful JWE decryption prove a specific issuer issued the token? | **Not in every model.** Inner JWS signature verification or another source mechanism may be needed. |
+| Does TLS stop browsers or logs from reading JWS payloads? | **No.** Endpoints and observability systems can still see the token. |
+| Should API keys be placed in claims for downstream services to use? | **No.** Secrets must be managed separately and provisioned only to workloads needing them. |
+| If the payload needs no confidentiality, is JWE mandatory? | **No.** JWS may suffice if the requirement is integrity/source authentication and claims are non-sensitive. |
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-- Base64url là **encoding**, không phải encryption. Bất kỳ ai có JWS thông thường đều có thể decode header và payload.
-- Chữ ký JWS bảo vệ tính toàn vẹn và xác thực nguồn theo khóa, nhưng không che giấu claims.
-- Không đưa bí mật hoặc dữ liệu nhạy cảm không cần thiết vào payload hay protected header.
-- JWE mã hóa payload cho người nhận phù hợp; protected header và một số metadata vẫn có thể đọc.
-- Khi cần vừa giữ bí mật vừa xác thực issuer, cân nhắc nested JWS trong JWE và xác minh từng lớp đúng cách.
-- TLS bảo vệ đường truyền; storage, endpoint, log, trace và thiết bị vẫn cần được bảo vệ riêng.
-- Ưu tiên payload tối thiểu và tra cứu dữ liệu nhạy cảm qua API có phân quyền.
+- Base64url is **encoding**, not encryption. Anyone holding a typical JWS can decode the header and payload.
+- A JWS signature protects integrity and key-based source authenticity, but does not conceal claims.
+- Do not put secrets or unnecessary sensitive data into payloads or protected headers.
+- JWE encrypts payloads for appropriate recipients; the protected header and some metadata remain readable.
+- When both confidentiality and issuer authentication are needed, consider nesting JWS inside JWE and verifying each layer properly.
+- TLS protects transit; storage, endpoints, logs, traces, and devices still need separate protection.
+- Prefer minimal payloads and look up sensitive data via authorized APIs.
 
-### Tiêu chuẩn và tài liệu tham khảo
+### Standards and References
 
 - [RFC 7519 – JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519)
 - [RFC 7515 – JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515)

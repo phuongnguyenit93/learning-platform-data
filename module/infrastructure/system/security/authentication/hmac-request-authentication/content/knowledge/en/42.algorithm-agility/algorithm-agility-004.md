@@ -1,46 +1,46 @@
-# Client capability trong Algorithm agility cho xác thực HTTP request bằng HMAC
+# Client capability in Algorithm agility for HMAC HTTP request authentication
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and objectives
 
-Trong chương **Algorithm agility**, bài **Client capability** giải thích cách client và server nhận biết những bộ thuật toán/chế độ ký mà mỗi phía **có thể triển khai**, lựa chọn một bộ phù hợp theo **chính sách của server**, rồi thay đổi bộ ký an toàn qua nhiều phiên bản mà không làm gián đoạn các client còn được hỗ trợ.
+In the **Algorithm agility** chapter, the **Client capability** lesson explains how clients and servers recognize which signing algorithm suites/modes each side **can implement**, select one that complies with **server policy**, and safely transition signing suites across versions without breaking supported clients.
 
-Đây là nội dung của mô-đun `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`: xác thực HTTP request bằng **HMAC với shared secret**; xây dựng **canonical request** từ method, URI, header và/hoặc body; kiểm chữ ký, chống replay qua timestamp/nonce, quản lý key rotation, thử qua proxy/gateway và phân biệt **authentication** với **authorization**.
+This belongs to the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module: authenticating HTTP requests via **HMAC with a shared secret**; building a **canonical request** from method, URI, headers, and/or body; verifying signatures, preventing replay via timestamps/nonces, managing key rotation, testing through proxies/gateways, and separating **authentication** from **authorization**.
 
-Một nhu cầu thường gặp: API ban đầu sử dụng HMAC-SHA256; sau đó nhóm phát triển muốn hỗ trợ thêm HMAC-SHA512, thay đổi quy tắc canonicalization, hoặc dừng một phiên bản cũ. Client Java, mobile SDK, đối tác và các máy chạy lâu có thể không nâng cấp cùng lúc. Nếu server chỉ đổi thuật toán mà không có hợp đồng tương thích, request hợp lệ bắt đầu nhận 401. Ngược lại, nếu server “thử mọi thuật toán/khóa đến khi khớp”, hệ thống có thể tạo **downgrade path**, parser ambiguity và chi phí xác minh không kiểm soát.
+A common requirement: an API initially uses HMAC-SHA256; later the engineering team wants to add HMAC-SHA512, revise canonicalization rules, or retire an older version. Java clients, mobile SDKs, partners, and long-running machines may not upgrade at the same time. If the server simply switches algorithms without a compatibility contract, valid requests start receiving 401. Conversely, if the server "tries every algorithm/key until one matches", the system can introduce **downgrade paths**, parser ambiguity, and unbounded verification cost.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-- Phân biệt **capability** (client thực hiện được gì), **preference** (client muốn gì), **server policy** (server cho phép gì) và **negotiated/selected suite** (request cụ thể thực tế dùng gì).
-- Thiết kế một tập **suite ID có phiên bản**, ràng buộc thuật toán, định dạng tag, canonical request, secret/key scope và chính sách chấp nhận.
-- Tìm cách công bố khả năng hỗ trợ qua tài liệu SDK, cấu hình/provisioning hoặc capability discovery mà không trao quyền lựa chọn bảo mật cho header chưa xác thực.
-- Ngăn thuật toán `none`, SHA-1 yếu theo policy, “thử tất cả”, fallback âm thầm và signature confusion.
-- Hiểu khi nào thay thuật toán cần **key rotation** riêng, khi nào cần version mới của canonical contract và cách chuyển dần theo từng client.
-- Triển khai ví dụ Java/JCA kiểm suite theo allowlist, kiểm MAC theo byte, xử lý timestamp/nonce và tích hợp Spring Security.
-- Viết contract tests, compatibility matrix, gateway tests, rollback/runbook và metrics không lộ shared secret.
+- Distinguish **capability** (what the client can execute), **preference** (what the client prefers), **server policy** (what the server permits), and **negotiated/selected suite** (what a given request actually uses).
+- Design a set of **versioned suite IDs** binding the algorithm, tag format, canonical request, secret/key scope, and acceptance policy.
+- Understand how to advertise support via SDK documentation, provisioning/configuration, or capability discovery without handing security choices to unauthenticated headers.
+- Prevent `none`, policy-disallowed SHA-1, "try all", silent fallback, and signature confusion.
+- Understand when an algorithm change requires a separate **key rotation**, when it requires a new canonical contract version, and how to migrate client by client.
+- Implement Java/JCA examples checking suites against an allowlist, comparing MACs byte-by-byte, handling timestamps/nonces, and integrating with Spring Security.
+- Write contract tests, compatibility matrices, gateway tests, rollback/runbooks, and metrics that never leak shared secrets.
 
-Trong bài, **capability không đồng nghĩa bằng chứng danh tính**: header client tự khai “tôi hỗ trợ HMAC-SHA512” chưa chứng minh client biết key. Chỉ một chữ ký được xác minh với **đúng suite, đúng key, đúng thông điệp** mới cung cấp bằng chứng mật mã cho request.
+In this lesson, **capability is not proof of identity**: a client header self-declaring "I support HMAC-SHA512" does not prove the client knows the key. Only a verified signature using the **right suite, right key, and right message** provides cryptographic proof for a request.
 
-## 2. Thuật ngữ: capability khác chính sách chấp nhận
+## 2. Terminology: capability vs. acceptance policy
 
-Giả sử hệ thống có hai phiên bản:
+Suppose the system defines two versions:
 
-- `HMAC-V1`: canonical contract V1 + HMAC-SHA256, tag đầy đủ 32 byte.
-- `HMAC-V2`: canonical contract V2 + HMAC-SHA512, tag đầy đủ 64 byte.
+- `HMAC-V1`: canonical contract V1 + HMAC-SHA256, full 32-byte tag.
+- `HMAC-V2`: canonical contract V2 + HMAC-SHA512, full 64-byte tag.
 
-Tên này chỉ là **quy ước minh họa của API**, không phải suite ID chuẩn do Java/Spring Security tự công bố. HMAC-SHA512 không tự động làm toàn bộ hệ thống an toàn hơn nếu secret yếu, ký thiếu trường hoặc nonce guard bị bỏ. Việc thay thuật toán phải dựa trên threat model và yêu cầu tương thích.
+These names are **illustrative API conventions**, not standard suite IDs automatically published by Java or Spring Security. HMAC-SHA512 does not automatically make an entire system more secure if the secret is weak, fields are omitted from signing, or the nonce guard is skipped. Changing algorithms must be driven by the threat model and compatibility requirements.
 
-| Khái niệm | Do ai quyết định? | Ví dụ | Ý nghĩa bảo mật |
+| Concept | Decided by whom? | Example | Security meaning |
 | --- | --- | --- | --- |
-| Client capability | SDK/runtime và cấu hình client | `supports=["HMAC-V1","HMAC-V2"]` | Chỉ nói client **có thể** thực hiện, chưa nói request hiện tại dùng gì. |
-| Client preference | Client trong phạm vi được phép | `preferred="HMAC-V2"` | Có thể giúp chọn phương án, nhưng không vượt server policy. |
-| Server-supported suites | Server implementation và deployment | `implemented={"HMAC-V1","HMAC-V2"}` | Tập mã verifier có khả năng xử lý. |
-| Server-allowed suites | Security policy theo API/client/key/time | `allowed={"HMAC-V2"}` sau mốc sunset | **Giới hạn bắt buộc**, không để client tự mở rộng. |
-| Credential binding | Credential store tin cậy | Key `k-22` chỉ dùng `HMAC-V2` | Ngăn một key bị diễn giải dưới suite không hợp lệ. |
-| Selected suite | Chỉ định rõ trên từng request | `X-Hmac-Version: HMAC-V2` | Phải được kiểm với policy và **được đưa vào dữ liệu ký**. |
-| Deployment readiness | Trạng thái các backend/gateway/node | 100% verifier hỗ trợ V2 | Bảo đảm rollout không gây 401 ngẫu nhiên. |
-| Authorization | Policy quyền sau authentication | `orders:write` | Không thể suy ra từ capability hay thuật toán mạnh hơn. |
+| Client capability | Client SDK/runtime and configuration | `supports=["HMAC-V1","HMAC-V2"]` | Only states what the client **can** execute, not what the current request uses. |
+| Client preference | Client within permitted bounds | `preferred="HMAC-V2"` | Helps pick an option, but cannot override server policy. |
+| Server-supported suites | Server implementation and deployment | `implemented={"HMAC-V1","HMAC-V2"}` | The set of suites verifier code is capable of handling. |
+| Server-allowed suites | Security policy per API/client/key/time | `allowed={"HMAC-V2"}` after sunset | **Mandatory restriction**; clients cannot expand it themselves. |
+| Credential binding | Trusted credential store | Key `k-22` only uses `HMAC-V2` | Prevents a key from being interpreted under a disallowed suite. |
+| Selected suite | Explicitly declared per request | `X-Hmac-Version: HMAC-V2` | Must be checked against policy and **included in signed data**. |
+| Deployment readiness | State of backends/gateways/nodes | 100% of verifiers support V2 | Ensures rollout does not cause sporadic 401s. |
+| Authorization | Permission policy after authentication | `orders:write` | Cannot be inferred from capability or a stronger algorithm. |
 
-Một bộ lựa chọn có thể được mô hình hóa:
+Selection can be modeled as:
 
 ```text
 clientImplemented = {HMAC-V1, HMAC-V2}
@@ -50,66 +50,66 @@ usable = intersection(clientImplemented,
                       serverAllowedForCredential,
                       endpointAllowed)
 
-selected = HMAC-V2   # nếu nằm trong usable
+selected = HMAC-V2   # if in usable
 ```
 
-Giao của các tập là phép tính cấu hình, **không phải một thủ tục thương lượng mật mã tự động an toàn**. Bất kỳ tập server-allowed nào cũng phải xuất phát từ cấu hình/credential state tin cậy, không từ một `X-Client-Capabilities` do bên chưa xác thực tự gửi.
+Set intersection is a configuration computation, **not an automatically secure cryptographic negotiation protocol**. Every server-allowed set must originate from trusted configuration/credential state, never from an `X-Client-Capabilities` header sent by an unauthenticated caller.
 
-## 3. Client capability bao gồm nhiều thứ hơn tên hash
+## 3. Client capability covers more than a hash name
 
-Một client “hỗ trợ HMAC-SHA512” chưa chắc tương tác được với server V2. Capability phải phản ánh toàn bộ bộ quy tắc cần tương thích:
+A client claiming to "support HMAC-SHA512" is not guaranteed to interoperate with a V2 server. Capability must reflect the entire set of compatibility rules:
 
-| Chiều capability | Câu hỏi cần trả lời | Hậu quả nếu bỏ qua |
+| Capability dimension | Question to answer | Consequence if overlooked |
 | --- | --- | --- |
-| HMAC algorithm | Java `HmacSHA256` hay `HmacSHA512`; crypto provider nào? | Client không tạo được MAC hoặc chọn sai thuật toán. |
-| Secret/key representation | Key được cấp dưới dạng byte, UTF-8, Base64-decoded hay hex-decoded? | Cùng text cấu hình nhưng key bytes khác nhau. |
-| Signature encoding | Tag 32/64 byte, Base64 chuẩn có padding hay hex? | Verifier reject hoặc giải mã nhập nhằng. |
-| Canonical request version | Thứ tự dòng, LF cuối, URI percent encoding, signed header grammar? | MAC khác dù thuật toán đúng. |
-| Body support | Raw body, `SHA-256(body)`, content-encoding identity, streaming/chunk signing? | Lỗi trên upload, JSON serializer, gzip. |
-| Timestamp | UTC giây nguyên, milliseconds, độ lệch clock cho phép? | Request bị expired/future, replay window sai. |
-| Nonce | Format, uniqueness, header vị trí, replay namespace? | Cửa sổ phát lại hoặc 401 do nonce collision. |
-| TLS/gateway | Public URI/authority, header forwarding, điểm verify trước/sau rewrite? | Chữ ký chỉ đúng khi bỏ gateway. |
-| Key lifecycle | Active/verify-only/revoked, key ID và thời gian hiệu lực? | Client chọn key hết hạn hoặc sai scope. |
-| Platform support | JDK/provider, thiết bị cũ, firmware và rollout constraint? | Một nhóm client không thể lên V2 đúng hạn. |
+| HMAC algorithm | Java `HmacSHA256` or `HmacSHA512`; which crypto provider? | Client cannot compute MAC or picks the wrong algorithm. |
+| Secret/key representation | Is the key provisioned as raw bytes, UTF-8, Base64-decoded, or hex-decoded? | Identical config text yields different key bytes. |
+| Signature encoding | 32/64-byte tag, padded standard Base64 or hex? | Verifier rejects or decodes ambiguously. |
+| Canonical request version | Line order, trailing LF, URI percent-encoding, signed header grammar? | Different MAC despite matching algorithm. |
+| Body support | Raw body, `SHA-256(body)`, identity content-encoding, streaming/chunk signing? | Failures on uploads, JSON serializers, gzip. |
+| Timestamp | Integer UTC seconds, milliseconds, allowed clock skew? | Requests rejected as expired/future, broken replay window. |
+| Nonce | Format, uniqueness, header placement, replay namespace? | Replay window gaps or 401s from nonce collisions. |
+| TLS/gateway | Public URI/authority, header forwarding, verify before/after rewrite? | Signatures only pass when bypassing the gateway. |
+| Key lifecycle | Active/verify-only/revoked, key ID, and validity period? | Client selects an expired or out-of-scope key. |
+| Platform support | JDK/provider, legacy devices, firmware, and rollout constraints? | A cohort of clients cannot upgrade to V2 on time. |
 
-Vì thế nên dùng **suite ID gắn với một contract có phiên bản** thay vì truyền một chuỗi thuật toán trần rồi hy vọng mọi thành phần hiểu giống nhau.
+Therefore, use a **suite ID tied to a versioned contract** instead of passing a bare algorithm string and hoping all components interpret it identically.
 
-Ví dụ `HMAC-V2` có thể định nghĩa duy nhất: `HmacSHA512`, tag 64 byte Base64 chuẩn, canonical format 10 dòng không có LF cuối, timestamp UTC giây nguyên, nonce bắt buộc và body digest SHA-256 của byte body. Dùng SHA-256 để hash body trong một suite có HMAC-SHA512 **không phải lỗi kỹ thuật**, nhưng phải được định nghĩa và review riêng; không tùy tiện suy từ tên HMAC để chọn thuật toán hash body.
+For example, `HMAC-V2` can uniquely specify: `HmacSHA512`, 64-byte tag in standard Base64, 10-line canonical format without trailing LF, integer UTC seconds timestamp, mandatory nonce, and SHA-256 body digest of body bytes. Using SHA-256 to hash the body in a suite with HMAC-SHA512 is **not a technical defect**, but it must be defined and reviewed explicitly; never infer the body hash algorithm merely from the HMAC name.
 
-## 4. Từ capability đến selected suite mà không bị downgrade
+## 4. From capability to selected suite without downgrade
 
-### 4.1. Một quy trình chọn suite an toàn
+### 4.1. A safe suite selection flow
 
-Trong thiết kế minh họa:
+In the illustrative design:
 
-1. SDK có danh sách capability **đã được build/test**, ví dụ hỗ trợ V1 và V2.
-2. Client biết **chính sách tối thiểu** từ provisioning/cấu hình tin cậy: đối tác này tối thiểu V2 từ ngày cutover, không dùng V1 sau đó.
-3. Server công bố hoặc provision các suite đang được phép dùng, có version/thời gian hiệu lực. Client kiểm **nguồn đáng tin và thời hạn** của metadata.
-4. Client chọn suite mạnh nhất **trong giao của tập client-implemented và server-allowed**, theo quy tắc ưu tiên đã công bố.
-5. Client lấy đúng key ID/secret dành cho suite, dựng canonical request đúng phiên bản, ký **version và suite identity** cùng các trường còn lại.
-6. Server đọc suite ID như dữ liệu *chưa tin cậy*, kiểm allowlist theo endpoint/client/key và kiểm tag, timestamp, nonce. Chỉ khi toàn bộ PASS mới tạo authenticated principal.
-7. Nếu không có suite giao nhau, client **fail closed / báo không tương thích**, không tự hạ xuống phiên bản cũ chưa được policy cho phép.
+1. The SDK ships with a **built/tested** capability list, e.g., supporting V1 and V2.
+2. The client learns its **minimum policy** from trusted provisioning/config: this partner requires at least V2 from the cutover date and must not use V1 afterward.
+3. The server publishes or provisions currently allowed suites with versions/validity windows. The client verifies the **trusted source and expiration** of that metadata.
+4. The client picks the preferred suite **within the intersection of client-implemented and server-allowed**, following the published priority order.
+5. The client retrieves the exact key ID/secret dedicated to that suite, builds the version-specific canonical request, and signs **version and suite identity** along with the remaining fields.
+6. The server reads the suite ID as *untrusted* data, checks the allowlist per endpoint/client/key, and verifies tag, timestamp, and nonce. Only when all pass does it establish an authenticated principal.
+7. If the intersection is empty, the client **fails closed / reports incompatibility**, rather than dropping to an older version prohibited by policy.
 
 ```mermaid
 flowchart TD
-    A["SDK capability đã test"] --> C["Tính giao theo server/client policy tin cậy"]
+    A["Tested SDK capabilities"] --> C["Intersect per trusted server/client policy"]
     B["Server allowed suites + key policy"] --> C
-    C --> D{"Có suite được phép?"}
-    D -->|Không| X["Fail closed; upgrade client hoặc provision key"]
-    D -->|Có| E["Chọn suite theo thứ tự ưu tiên đã định"]
-    E --> F["Ký version, suite, method, URI, headers/body, timestamp, nonce"]
-    F --> G["HTTP request qua TLS/gateway"]
-    G --> H["Verifier kiểm suite và key binding theo policy"]
+    C --> D{"Permitted suite exists?"}
+    D -->|No| X["Fail closed; upgrade client or provision key"]
+    D -->|Yes| E["Select suite by defined priority order"]
+    E --> F["Sign version, suite, method, URI, headers/body, timestamp, nonce"]
+    F --> G["HTTP request over TLS/gateway"]
+    G --> H["Verifier checks suite and key binding per policy"]
     H --> I["Canonical bytes + HMAC verify"]
     I --> J["Timestamp/nonce replay guard"]
     J --> K["Authenticated principal -> authorization"]
 ```
 
-Thứ tự ưu tiên là phần của policy, không phải một phép so sánh chung “tag dài hơn luôn tốt hơn”. HMAC-SHA256 với key đủ entropy vẫn có thể đáp ứng policy hiện tại; HMAC-SHA512 có output dài hơn nhưng tăng kích thước tag và có thể ảnh hưởng performance/interoperability. Điều quan trọng là **lựa chọn có chủ đích và được cố định ở từng request**.
+Priority order is part of policy, not a generic rule that "a longer tag is always better". HMAC-SHA256 with a high-entropy key can still satisfy current policy; HMAC-SHA512 has a longer output that increases tag size and can affect performance/interoperability. What matters is an **intentional choice pinned per request**.
 
-### 4.2. Client không được hạ cấp vì gặp 401
+### 4.2. Clients must not downgrade on 401
 
-Một anti-pattern:
+An anti-pattern:
 
 ```text
 Client sends HMAC-V2
@@ -118,35 +118,35 @@ Client retries HMAC-V1
 Server accepts V1
 ```
 
-Vấn đề: 401 có thể do MAC sai, timestamp, key revoked, nonce replay hoặc proxy; timeout có thể là hạ tầng. Nếu tự downgrade theo bất kỳ lỗi nào, client có thể bị dẫn dắt sang legacy suite khi server vẫn có thể xử lý V2.
+The problem: 401 can stem from a bad MAC, timestamp, revoked key, nonce replay, or proxy; a timeout can be an infrastructure issue. Automatically downgrading on any error lets clients be steered into a legacy suite even when the server can handle V2.
 
-**Quy tắc:** không đổi suite chỉ vì 401, 403, 429 hay 5xx. Khi có migration chính thức, client chỉ thay suite sau khi lấy được metadata chính sách từ nguồn đã được tin cậy, kiểm hạn sử dụng, version policy và mức bảo mật tối thiểu. Nếu một proxy hoặc bên thứ ba chỉnh giá trị `X-Hmac-Version`, MAC phải thất bại vì suite/version được ký.
+**Rule:** never change suites simply because of 401, 403, 429, or 5xx. During an official migration, a client only switches suites after obtaining policy metadata from a trusted source and verifying its expiration, version policy, and minimum security level. If a proxy or third party alters `X-Hmac-Version`, the MAC must fail because suite/version are signed.
 
-### 4.3. Downgrade có thể xảy ra ngay cả khi version được ký
+### 4.3. Downgrade can happen even when version is signed
 
-Việc ký suite ID ngăn sửa phiên bản của **một request đã ký** mà vẫn giữ tag hợp lệ. Nhưng nó **không tự cấm** client đang nắm shared secret tạo một request V1 mới nếu server vẫn cho phép V1. Do đó không thể ngăn downgrade chỉ bằng cách “đưa algorithm vào MAC”.
+Signing the suite ID prevents tampering with the version of an **already-signed request** while keeping the tag valid. However, it **does not prevent** a client holding the shared secret from creating a brand-new V1 request if the server still accepts V1. Thus, downgrade cannot be stopped merely by "putting the algorithm in the MAC".
 
-Cần cả ba lớp:
+All three layers are needed:
 
-- **Integrity:** version/suite được ràng buộc trong canonical request.
-- **Authorization of suite:** server policy theo credential/endpoint/client/time quy định suite nào còn được phép.
-- **Client minimum policy:** client không tự dùng suite dưới mức cấu hình/provisioning tin cậy cho phép, ngay cả khi server hỗ trợ legacy cho client khác.
+- **Integrity:** version/suite is bound into the canonical request.
+- **Authorization of suite:** server policy per credential/endpoint/client/time dictates which suites remain permitted.
+- **Client minimum policy:** clients do not use a suite below the minimum allowed by trusted provisioning/config, even when the server still supports legacy for other clients.
 
-Một capability header chưa ký và chưa xác thực chỉ là input để chẩn đoán, **không** là lý do để server nới allowlist.
+An unsigned, unauthenticated capability header is only diagnostic input, **never** a reason for the server to relax its allowlist.
 
-## 5. Nơi lưu và cách công bố capability
+## 5. Where to store and how to publish capabilities
 
-Không có một cơ chế chung bắt buộc cho mọi HMAC API. Tùy môi trường, có thể kết hợp:
+There is no single mandatory mechanism across all HMAC APIs. Depending on the environment, you can combine:
 
-### 5.1. Capability được build vào SDK
+### 5.1. Capabilities built into the SDK
 
-Một thư viện Java công bố danh sách suite nó đã kiểm thử (ví dụ `HMAC-V1` và `HMAC-V2`), kèm contract version và điều kiện tương thích JDK/crypto provider.
+A Java library declares the suites it has tested (e.g., `HMAC-V1` and `HMAC-V2`), along with contract versions and JDK/crypto provider compatibility notes.
 
-**Ưu điểm:** không cần network discovery tại mỗi request; dễ phân phối golden vectors và tối thiểu hóa parser ambiguity. **Giới hạn:** khả năng chạy thuật toán không đồng nghĩa client đã có key V2 hoặc server đang cho phép; cần phối hợp vòng đời credential.
+**Pros:** no per-request network discovery; straightforward distribution of golden vectors and minimized parser ambiguity. **Limitations:** being able to run an algorithm does not mean the client already holds a V2 key or that the server allows it; coordination with credential lifecycle is required.
 
-### 5.2. Provisioning theo client/tenant
+### 5.2. Per-client/tenant provisioning
 
-Khi tạo credential, server có thể cấp metadata:
+When creating a credential, the server can provide metadata:
 
 ```json
 {
@@ -159,13 +159,13 @@ Khi tạo credential, server có thể cấp metadata:
 }
 ```
 
-Đây là **metadata minh họa**; **không** đặt secret vào response/log công khai. Secret phải được provision qua kênh bảo mật riêng, có kiểm soát truy cập và quy trình rotation. Các mốc thời gian chỉ làm ví dụ, không phản ánh môi trường thật.
+This is **illustrative metadata**; **never** place secrets in public responses or logs. Secrets must be provisioned over a separate secure channel with access control and rotation procedures. Timestamps are examples only and do not reflect a real environment.
 
-Key binding theo suite làm cho verifier có thể từ chối request dùng sai algorithm **ngay cả khi client gửi một header chứa suite ID hợp lệ**. Nếu một key được phép dùng cả hai suite trong giai đoạn chuyển tiếp, khoảng cho phép đó phải nằm trong policy, có hạn và được giám sát.
+Suite-level key binding enables the verifier to reject requests using the wrong algorithm **even if the client sends a header with an otherwise valid suite ID**. If a key is permitted to use both suites during a transition window, that permission must live in policy, be time-bounded, and be monitored.
 
-### 5.3. Discovery endpoint được bảo vệ
+### 5.3. Protected discovery endpoint
 
-Server có thể công bố một tài liệu chính sách không chứa secret:
+The server may publish a non-secret policy document:
 
 ```json
 {
@@ -180,34 +180,34 @@ Server có thể công bố một tài liệu chính sách không chứa secret:
 }
 ```
 
-Response này phải được lấy qua **TLS với kiểm chứng chứng chỉ/hostname**, đúng endpoint tin cậy. Khi metadata cần sử dụng offline, đi qua nhiều bên trung gian hoặc tồn tại lâu trong cache, có thể cần **chữ ký của server trên metadata** và chính sách chống rollback/replay riêng. Client không nên tin một response bị thay đổi từ một host tùy ý hoặc DNS/URL chưa xác thực.
+This response must be fetched over **TLS with certificate/hostname verification** from the right trusted endpoint. When metadata is used offline, traverses intermediaries, or stays cached for long periods, a **server signature on the metadata** and separate rollback/replay protections may be necessary. Clients must never trust a response modified by an arbitrary host or unverified DNS/URL.
 
-**Thời điểm quan trọng:** discovery không nên nằm trên critical path của mỗi HTTP request; dùng cache có thời hạn và một kế hoạch refresh/expiry. Nhưng cache policy hết hạn cũng không được biến thành lý do dùng V1 không còn được phép. Khi không lấy được policy mới và policy cũ hết hiệu lực, **fail closed** hoặc dùng cấu hình tối thiểu tin cậy theo thiết kế rõ ràng; không lặng lẽ chuyển sang suite yếu hơn.
+**Critical timing:** discovery must not sit on the critical path of every HTTP request; use time-bounded caching and a refresh/expiry plan. However, an expired policy cache must never become an excuse to use a disallowed V1 suite. When new policy cannot be fetched and old policy has expired, **fail closed** or fall back only to a well-defined trusted minimum configuration; never quietly switch to a weaker suite.
 
-### 5.4. Không để client tự bổ nhiệm chính sách server
+### 5.4. Do not let clients appoint server policy
 
-Một request có thể có header `X-Client-Capabilities: HMAC-V1,HMAC-V2`, nhưng nó **không phải** một bằng chứng xác thực. Nếu phải dùng để phục vụ telemetry/negotiation, hãy xem nó là dữ liệu không tin cậy, giới hạn chiều dài, grammar và số giá trị; không lấy nó làm nguồn cho `allowedSuites`. Tránh tạo các metric label từ nguyên chuỗi client tự gửi.
+A request may carry `X-Client-Capabilities: HMAC-V1,HMAC-V2`, which is **not** authentication evidence. If used for telemetry/negotiation, treat it as untrusted data, bound its length, grammar, and element count; never source `allowedSuites` from it. Avoid building metric labels directly from raw client-supplied strings.
 
-## 6. Thiết kế một signature contract có agility
+## 6. Designing an agile signature contract
 
-Bài dùng **hai suite minh họa**:
+This lesson uses **two illustrative suites**:
 
-| Thuộc tính | HMAC-V1 | HMAC-V2 |
+| Attribute | HMAC-V1 | HMAC-V2 |
 | --- | --- | --- |
 | JCA algorithm | `HmacSHA256` | `HmacSHA512` |
 | Wire algorithm ID | `HMAC-SHA-256` | `HMAC-SHA-512` |
-| Tag | 32 byte, Base64 chuẩn | 64 byte, Base64 chuẩn |
+| Tag | 32 bytes, standard Base64 | 64 bytes, standard Base64 |
 | Canonical version line | `HMAC-V1` | `HMAC-V2` |
-| Content to sign | Method, raw target, authority, signed headers, body digest, timestamp/nonce | Cùng phạm vi dữ liệu trong demo, nhưng **version ID khác** để domain-separate. |
+| Content to sign | Method, raw target, authority, signed headers, body digest, timestamp/nonce | Same data scope in this demo, but **different version ID** for domain separation. |
 | Body digest | SHA-256(raw body bytes) lowercase hex | SHA-256(raw body bytes) lowercase hex |
-| Timestamp | UTC giây nguyên | UTC giây nguyên |
-| Nonce | Bắt buộc, ký cùng request | Bắt buộc, ký cùng request |
-| Key | Scope tenant/client/key ID và policy riêng | Scope tenant/client/key ID và policy riêng |
-| Server policy | Legacy trong thời hạn đã công bố | Preferred khi client/key đã sẵn sàng |
+| Timestamp | Integer UTC seconds | Integer UTC seconds |
+| Nonce | Mandatory, signed with request | Mandatory, signed with request |
+| Key | Separate tenant/client/key ID scope and policy | Separate tenant/client/key ID scope and policy |
+| Server policy | Legacy during published window | Preferred once client/key are ready |
 
-**Đây chỉ là cách minh họa sự thay đổi thuật toán.** Khi một V2 thật sự đổi thêm cách canonicalize, spec phải ghi đầy đủ và có golden vectors khác. Việc V1/V2 cùng cấu trúc dòng nhưng khác version/algorithm không biến chúng thành cùng một hợp đồng.
+**This only illustrates an algorithm change.** When a real V2 also changes canonicalization rules, the specification must document them completely and provide separate golden vectors. Having V1 and V2 share line structure while differing in version/algorithm does not make them the same contract.
 
-### 6.1. HTTP request ví dụ
+### 6.1. Example HTTP request
 
 ```http
 POST /api/v1/orders?source=partner HTTP/1.1
@@ -219,16 +219,16 @@ X-Client-Id: partner-a
 X-Key-Id: key-v2-2026-12
 X-Timestamp: 2026-12-02T03:00:00Z
 X-Nonce: d53291e2-804c-4f68-a0d8-a2f5a40914bc
-X-Signature: <Base64 tag 64 byte>
+X-Signature: <64-byte Base64 tag>
 
 {"orderId":"O-100","amount":1000}
 ```
 
-Đoạn này là request fixture; nội dung `<Base64 ...>` là placeholder, không phải chữ ký đã được tính. Trong production phải cấp signature có thể kiểm, dùng secret test khi tạo golden vector.
+This is a request fixture; `<64-byte Base64 tag>` is a placeholder, not a computed signature. In production, provide verifiable signatures using test secrets when generating golden vectors.
 
-### 6.2. Canonical bytes minh họa
+### 6.2. Illustrative canonical bytes
 
-V2 có **11 dòng**, nối bằng LF `0x0A`, **không có LF cuối**:
+V2 has **11 lines**, joined by LF `0x0A`, **with no trailing LF**:
 
 ```text
 HMAC-V2
@@ -244,33 +244,33 @@ x-nonce:d53291e2-804c-4f68-a0d8-a2f5a40914bc
 body-sha256:<lowercase 64-char hex SHA-256 of exact body bytes>
 ```
 
-V1 có cùng số dòng và thứ tự trong ví dụ demo nhưng dùng `HMAC-V1` và `algorithm:HMAC-SHA-256`, cùng tag 32 byte.
+V1 has the same number and order of lines in the demo, except using `HMAC-V1` and `algorithm:HMAC-SHA-256` with a 32-byte tag.
 
-- `X-Hmac-Version` phải **khớp** dòng version và được server map thành suite allowlist.
-- `X-Hmac-Algorithm` phải **khớp** ID thuật toán thuộc suite. Client không được yêu cầu `HMAC-V2` nhưng gửi `HMAC-SHA-256`.
-- Method là ASCII uppercase và request-target lấy theo **public target đã được hợp đồng xác định**. Không tự sort query hoặc decode/encode ngoài contract.
-- `authority` dùng public authority từ điểm tin cậy; khi proxy rewrite Host hoặc prefix, cần rõ verifier làm việc tại gateway trước rewrite hay backend dùng metadata đã được bảo vệ.
-- Signed header names là lowercase ASCII cố định và giá trị đúng grammar. Reject header trùng/CRLF/sai format; không chấp nhận parser khác nhau ở mỗi hop.
-- Body digest là SHA-256 của **byte HTTP entity sẽ được gửi**, không phải hash của object JSON được serialize lần khác. Nếu content-encoding có thể thay byte, hợp đồng phải quy định rõ; demo dùng identity encoding.
-- Base64 là định dạng wire **duy nhất**; decode phải từ chối variant/whitespace và kiểm tag length đúng suite.
-- Client ID, key ID, timestamp, nonce và version đều nằm trong MAC; signature header **không** ký chính nó.
+- `X-Hmac-Version` must **match** the version line and map on the server to the allowlisted suite.
+- `X-Hmac-Algorithm` must **match** the suite's algorithm ID. Clients cannot claim `HMAC-V2` while sending `HMAC-SHA-256`.
+- Method is ASCII uppercase and request-target follows the **contract-defined public target**. Never arbitrarily sort query parameters or decode/encode outside the contract.
+- `authority` uses the public authority from a trusted point; when a proxy rewrites Host or prefixes, specify clearly whether the verifier runs at the gateway before rewrites or at the backend using protected metadata.
+- Signed header names are fixed lowercase ASCII with grammar-validated values. Reject duplicate headers, CRLF, or malformed formats; do not allow different parsers at each hop.
+- Body digest is SHA-256 of the **exact HTTP entity bytes transmitted**, not a re-serialized JSON object. If content-encoding can alter bytes, the contract must specify it; the demo uses identity encoding.
+- Base64 is the **only** wire format; decoding must reject variants/whitespace and verify tag length matches the suite.
+- Client ID, key ID, timestamp, nonce, and version are all covered by the MAC; the signature header **never** signs itself.
 
-**Vì sao ký cả version lẫn algorithm ID?** Để ràng buộc ý nghĩa các byte được xác minh với đúng suite. Tuy nhiên, đó chỉ là bảo vệ tính toàn vẹn của **request đã ký**, không thay thế server policy cấm V1 sau sunset.
+**Why sign both version and algorithm ID?** To bind the meaning of the verified bytes to the exact suite. However, that only protects the integrity of the **signed request**; it does not replace server policy disabling V1 after sunset.
 
-### 6.3. Chọn key theo suite
+### 6.3. Selecting the key by suite
 
-Việc tra credential thường cần `X-Client-Id` và `X-Key-Id` trước khi MAC được chứng minh. Khi đó chúng là **lookup hints chưa đáng tin**, không tạo principal hay authority. Server phải:
+Looking up credentials often requires `X-Client-Id` and `X-Key-Id` before the MAC is proven. At that stage they are **untrusted lookup hints**, granting neither principal nor authority. The server must:
 
-1. Giới hạn format/length, từ chối key ID/header trùng hoặc giá trị có CR/LF.
-2. Tra trong phạm vi client/tenant được cấu hình, không dùng key ID toàn cục để lấy secret của tenant khác.
-3. Kiểm trạng thái credential và allowed suites **từ server-side record**.
-4. Dựng canonical bytes trên đúng version/algorithm yêu cầu và dữ liệu HTTP theo contract.
-5. So sánh MAC bằng primitive thích hợp, kiểm timestamp và reserve nonce nguyên tử.
-6. Chỉ sau đó thiết lập authenticated principal để authorization.
+1. Constrain format/length, rejecting duplicate key IDs/headers or values containing CR/LF.
+2. Look up within the configured client/tenant scope, never using a global key ID to fetch another tenant's secret.
+3. Check credential status and allowed suites **from the server-side record**.
+4. Construct canonical bytes using the exact requested version/algorithm and HTTP data per contract.
+5. Compare the MAC with an appropriate primitive, validate the timestamp, and atomically reserve the nonce.
+6. Only afterward establish the authenticated principal for authorization.
 
-Nếu key bị revoke, dù client dùng suite được hỗ trợ và tính MAC đúng, request vẫn phải bị từ chối. Key rotation và algorithm migration là **hai lifecycle độc lập** nhưng cần phối hợp.
+If a key is revoked, even if the client uses a supported suite and computes the right MAC, the request must be rejected. Key rotation and algorithm migration are **two independent lifecycles** that must be coordinated.
 
-## 7. Vị trí client capability trong luồng xác thực
+## 7. Where client capability fits in the authentication flow
 
 ```mermaid
 sequenceDiagram
@@ -309,11 +309,11 @@ sequenceDiagram
     end
 ```
 
-Đây là sơ đồ về **quyền quyết định chính sách**: client biết capability, nhưng server không tin capability chưa được chứng minh để cấp quyền. Nếu proxy/gateway xác minh HMAC ở edge, các bước key/replay có thể nằm ở gateway; backend chỉ tin assertion danh tính khi gateway được xác thực riêng và đường direct-backend bypass bị chặn.
+This diagram illustrates **policy authority**: the client knows its capability, while the server never trusts unproven capabilities to grant permissions. If a proxy/gateway verifies HMAC at the edge, the key/replay steps may reside at the gateway; the backend only trusts identity assertions when the gateway itself is authenticated and direct-backend bypass is blocked.
 
-## 8. Java: biểu diễn suite bằng kiểu dữ liệu cố định
+## 8. Java: representing suites with a fixed data type
 
-Java JCA dùng tên thuật toán như `HmacSHA256`/`HmacSHA512`. Trên wire, API có thể chọn ID khác cho phù hợp hợp đồng; phải có **mapping một-một rõ ràng**.
+Java JCA uses algorithm names such as `HmacSHA256`/`HmacSHA512`. On the wire, the API may choose different IDs suited to its contract; there must be an **explicit one-to-one mapping**.
 
 ```java
 import java.util.Arrays;
@@ -348,15 +348,15 @@ enum HmacSuite {
 }
 ```
 
-**Điểm cần chú ý:**
+**Points to watch:**
 
-- Không dùng `Mac.getInstance(headerValue)` với chuỗi thuật toán bất kỳ đến từ HTTP. Chỉ dùng tên JCA **hard-coded** từ enum allowlist.
-- Không có phần tử `NONE`, `NULL`, raw `SHA-1` hoặc chấp nhận đồng nghĩa không được công bố. Mọi thay đổi suite cần review security policy và golden vectors.
-- `tagLength` phải được kiểm theo suite. Không thử Base64 URL-safe/hex nếu protocol chỉ cho phép Base64 chuẩn.
-- `HMAC-V1` và `HMAC-V2` được map từ **cả version và algorithm**; không cho gửi version V2 nhưng thuật toán V1.
-- Không quyết định `allowedSuites` chỉ từ enum này: đây là tập được implementation hỗ trợ, còn permission của credential/endpoint được lấy từ server policy.
+- Never call `Mac.getInstance(headerValue)` with an arbitrary algorithm string from HTTP. Only use **hard-coded** JCA names from the enum allowlist.
+- Never include `NONE`, `NULL`, raw `SHA-1`, or accept undocumented synonyms. Every suite change requires security policy review and golden vectors.
+- `tagLength` must be checked against the suite. Do not try URL-safe Base64 or hex if the protocol specifies standard Base64.
+- `HMAC-V1` and `HMAC-V2` map from **both version and algorithm**; reject sending version V2 with V1's algorithm.
+- Do not determine `allowedSuites` from this enum alone: this is what the implementation supports, whereas credential/endpoint permissions come from server policy.
 
-Một client SDK có thể khai báo khả năng hỗ trợ tĩnh:
+A client SDK can statically declare its supported capabilities:
 
 ```java
 import java.util.EnumSet;
@@ -370,11 +370,11 @@ final class ClientCapabilities {
 }
 ```
 
-Đối với platform cũ hoặc môi trường bị hạn chế crypto provider, **phải kiểm thật** khả năng khởi tạo `Mac` và chạy known-answer vectors khi build/release SDK; enum có V2 không đảm bảo runtime thật hỗ trợ nó. Nếu không hỗ trợ, loại suite khỏi capability thay vì chờ request production thất bại.
+On older platforms or environments with restricted crypto providers, **genuinely test** `Mac` initialization and run known-answer vectors during SDK build/release; having V2 in an enum does not guarantee the actual runtime supports it. If unsupported, exclude the suite from capability rather than waiting for production requests to fail.
 
-## 9. Java: chọn suite theo chính sách đáng tin cậy
+## 9. Java: selecting a suite from trusted policy
 
-Ví dụ chỉ mô tả bước **client chọn suite** trước khi ký. `ServerPolicy` ở đây là dữ liệu đã được lấy qua nguồn tin cậy, kiểm hạn, và được gắn với đúng API/client, **không phải** `X-Client-Capabilities` từ một request lạ.
+This example covers only the **client suite selection** step before signing. `ServerPolicy` here is data obtained from a trusted source, checked for expiration, and bound to the right API/client—**not** `X-Client-Capabilities` from an arbitrary request.
 
 ```java
 import java.util.List;
@@ -403,26 +403,26 @@ final class SuiteSelector {
             return policy.preferred();
         }
 
-        // Không tự chọn legacy suite khi preferred không có.
-        // Nếu phép chuyển đổi được policy cho phép, cần một
-        // rule rõ ràng khác và minimum suite đã provision.
+        // Do not automatically pick a legacy suite when preferred is unavailable.
+        // If transition fallback is permitted by policy, it needs an explicit
+        // separate rule and a provisioned minimum suite.
         throw new IllegalStateException(
             "No approved compatible HMAC suite");
     }
 }
 ```
 
-Mẫu cố ý **không fallback** sang phần tử đầu tiên trong `allowedForClient`. Với môi trường cần hỗ trợ client V1 trong cửa sổ chuyển tiếp, provisioning có thể quy định **preferredPerClient=V1** cho client đó, hoặc có một ordered allowlist cùng mức bảo mật tối thiểu rõ ràng. Không cài đặt “nếu V2 401 thì cứ thử V1” vào SDK.
+The sample intentionally **does not fall back** to the first element in `allowedForClient`. Where V1 clients must be supported during a transition window, provisioning can set **preferredPerClient=V1** for that client, or maintain an ordered allowlist paired with a clear minimum security level. Never build "if V2 gets 401, just try V1" into the SDK.
 
-### 9.1. Capability mismatch không phải lỗi chữ ký
+### 9.1. Capability mismatch is not a signature error
 
-Nếu client chỉ có `HMAC-V1` nhưng policy bắt buộc V2, việc không thể tạo request là một **lỗi tương thích/cấu hình client-side**. Không nên phát một request V1 “cho server quyết định” nếu client minimum policy đã cấm nó.
+If a client only has `HMAC-V1` while policy mandates V2, the inability to construct a request is a **client-side compatibility/configuration error**. Never emit a V1 request "to let the server decide" if the client minimum policy already forbids it.
 
-Nếu client đã gửi V2 và server trả 401, đó là **authentication failure**, có thể do timestamp, key, MAC hoặc nonce; không được tự coi là “server không hỗ trợ V2” rồi downgrade.
+If the client sent V2 and the server returned 401, that is an **authentication failure**, possibly from timestamp, key, MAC, or nonce; never assume "the server doesn't support V2" and downgrade.
 
-## 10. Java: xác minh chữ ký theo suite và key binding
+## 10. Java: verifying signatures by suite and key binding
 
-Code sau tập trung vào phần **chọn thuật toán từ allowlist, kiểm key binding và so sánh MAC**. Nó là lõi minh họa, không phải một HMAC filter hoàn chỉnh: validation format HTTP, canonicalization, key lookup, timestamp, nonce, exception mapping và authorization còn cần thực hiện ở các thành phần tương ứng.
+The following code focuses on **selecting an algorithm from the allowlist, checking key binding, and comparing the MAC**. It is an illustrative core, not a complete HMAC filter: HTTP format validation, canonicalization, key lookup, timestamps, nonces, exception mapping, and authorization still belong in their respective components.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -451,17 +451,16 @@ final class HmacSuiteVerifier {
         HmacSuite suite = HmacSuite.parseExact(
             declaredVersion, declaredAlgorithm);
 
-        // Policy do server giữ, không từ HTTP capability header.
+        // Policy is server-held, not from an HTTP capability header.
         if (!key.activeOrVerifyOnly()
                 || !key.allowedSuites().contains(suite)) {
             return false;
         }
 
-        // Trong implementation hoàn chỉnh, canonicalBytes
-        // phải được xây từ chính version, algorithm, method,
-        // URI, signed headers/body, timestamp và nonce,
-        // theo đúng grammar của suite (không phải byte
-        // do client gửi sẵn làm dữ liệu tin cậy).
+        // In a complete implementation, canonicalBytes must be built
+        // from the actual version, algorithm, method, URI, signed
+        // headers/body, timestamp, and nonce per suite grammar (never
+        // trusting pre-built bytes sent by the client).
         byte[] receivedTag;
         try {
             receivedTag = Base64.getDecoder()
@@ -486,19 +485,19 @@ final class HmacSuiteVerifier {
 }
 ```
 
-**Các ràng buộc khi tích hợp:**
+**Integration constraints:**
 
-- Hàm `matches` không tự xác nhận `canonicalBytes` đúng hợp đồng. **Caller tin cậy** phải tạo canonical bytes từ HTTP request đã kiểm grammar và đưa **suite/version đã khai** vào bytes đó; test positive/negative bắt buộc xác minh điều này.
-- `VerificationKey` không chứa principal/authority cho tới khi tag đã được xác minh. Nếu record secret là byte array mutable, production nên dùng secret container/lifecycle thích hợp; không tự in record bằng `toString()` hoặc log `secretBytes`.
-- Khóa phải được tra theo client/tenant/key ID server-side. Header clientId/keyId chưa kiểm MAC chỉ là lookup hint, không cấp authority.
-- Sau MAC match vẫn cần freshness, nonce atomic reserve trên shared store, key state/time policy và authorization. Việc check `activeOrVerifyOnly` trong mẫu **không thay thế** các cửa sổ hiệu lực và revoke metadata thật.
-- Parser strict phải giới hạn độ dài header/tag và đảm bảo Base64 **đúng wire grammar** (ví dụ padding bắt buộc nếu đã quy định). `Base64.getDecoder()` không tự thực thi toàn bộ yêu cầu padding/canonical representation do API đặt ra; kiểm regex/round-trip chuẩn hóa hoặc parser phù hợp trước decode.
-- Dùng `Mac` riêng cho mỗi phép tính hoặc lifecycle concurrency-safe; không dùng một `static Mac` chung nhiều request. Secret rotation không được để một cache `Mac` giữ khóa cũ vô hạn.
-- `MessageDigest.isEqual` thích hợp để so sánh byte tag nhưng không tự bảo đảm toàn bộ đường xử lý có thời gian tuyệt đối giống nhau. Tránh rò rỉ qua response riêng biệt cho key tồn tại/không tồn tại, giới hạn input và rate limit.
+- `matches` does not verify that `canonicalBytes` conform to the contract. A **trusted caller** must construct canonical bytes from the grammar-validated HTTP request and include the **declared suite/version** in those bytes; positive and negative tests must verify this.
+- `VerificationKey` carries neither principal nor authority until the tag is verified. If secrets are stored in mutable byte arrays, production code should use a proper secret container/lifecycle; never print records via `toString()` or log `secretBytes`.
+- Keys must be looked up server-side by client/tenant/key ID. Unverified `clientId`/`keyId` headers are lookup hints only, granting no authority.
+- After a MAC match, freshness, atomic nonce reservation in a shared store, key state/time policy, and authorization are still required. The `activeOrVerifyOnly` check in the sample **does not replace** real validity windows and revocation metadata.
+- A strict parser must bound header/tag lengths and ensure Base64 matches the **exact wire grammar** (e.g., mandatory padding if specified). `Base64.getDecoder()` does not automatically enforce all API-specific padding or canonical representation rules; run regex/round-trip normalization or a strict parser before decoding.
+- Use a separate `Mac` per calculation or a concurrency-safe lifecycle; never share a `static Mac` across concurrent requests. Secret rotation must not leave a cached `Mac` holding an old key indefinitely.
+- `MessageDigest.isEqual` is appropriate for comparing tag bytes, but does not make the entire execution path strictly constant-time. Prevent leaks via distinct responses for key existence/nonexistence, bound inputs, and apply rate limiting.
 
-### 10.1. Ràng buộc thuật toán trong canonical bytes
+### 10.1. Binding the algorithm into canonical bytes
 
-Một cách dựng canonical bytes V2 ở lớp tin cậy:
+One way to construct V2 canonical bytes in a trusted layer:
 
 ```java
 String canonical = String.join("\n",
@@ -518,13 +517,13 @@ byte[] canonicalBytes =
     canonical.getBytes(StandardCharsets.UTF_8);
 ```
 
-`bodySha256Hex` cần được tính từ **exact raw HTTP body bytes** theo hợp đồng và phải là 64 ký tự hex lowercase. Đây là demo với giá trị cố định; production **không** hard-code method, URI, header hay timestamp của request thật. `String.join` không thêm LF cuối nên kết quả đúng quy tắc V2 trong bài.
+`bodySha256Hex` must be computed over the **exact raw HTTP body bytes** per contract and be 64 lowercase hex characters. This is a demo with fixed values; production **must not** hard-code the method, URI, headers, or timestamp of a real request. `String.join` adds no trailing LF, matching the lesson's V2 rule.
 
-Test nên so **toàn bộ canonical bytes** ở dạng hex và HMAC tag với golden vectors được tạo **độc lập**, không chỉ kiểm status 200 khi signer và verifier cùng gọi một phương thức canonicalization.
+Tests should compare the **entire canonical bytes** in hex and the HMAC tag against **independently** generated golden vectors, rather than only asserting status 200 when signer and verifier call the exact same canonicalization method.
 
-## 11. Spring Security: capability không được cấp principal
+## 11. Spring Security: capabilities do not grant a principal
 
-Trong Spring Security MVC, custom filter/provider có thể xử lý flow:
+In Spring Security MVC, a custom filter/provider can execute the flow:
 
 ```text
 Header/size/format validation
@@ -538,100 +537,100 @@ Header/size/format validation
   -> controller
 ```
 
-Một header `X-Hmac-Algorithm: HMAC-SHA-512` **không phải authority** như `ROLE_ADMIN`. Sau khi MAC hợp lệ, hệ thống lấy quyền từ credential/principal store phía server; không gán quyền cao hơn chỉ vì client dùng suite mới.
+An `X-Hmac-Algorithm: HMAC-SHA-512` header is **not an authority** like `ROLE_ADMIN`. Once the MAC is valid, the system fetches permissions from the server-side credential/principal store; never grant elevated privileges simply because a client uses a newer suite.
 
-Với Spring MVC/Servlet, vị trí `OncePerRequestFilter` và `ExceptionTranslationFilter` ảnh hưởng cách xử lý `AuthenticationException`. Nếu custom filter ném lỗi bên ngoài vùng filter được `ExceptionTranslationFilter` bao quanh, cần failure handler/`AuthenticationEntryPoint` thích hợp. Tránh đăng ký cùng HMAC filter cả ở Servlet container và `SecurityFilterChain` làm verify hai lần, gây lỗi nonce replay.
+In Spring MVC/Servlet, the relative order of `OncePerRequestFilter` and `ExceptionTranslationFilter` affects how `AuthenticationException` is handled. If a custom filter throws outside the region wrapped by `ExceptionTranslationFilter`, configure an appropriate failure handler/`AuthenticationEntryPoint`. Avoid registering the same HMAC filter in both the Servlet container and `SecurityFilterChain`, which would verify twice and trigger false nonce replay failures.
 
-Với Spring WebFlux, dùng `AuthenticationWebFilter`/`ReactiveAuthenticationManager` hoặc `WebFilter` có thiết kế phù hợp, gắn danh tính vào `ReactiveSecurityContextHolder`/Reactor Context; không dùng ThreadLocal Servlet `SecurityContextHolder` làm nguồn danh tính trong pipeline reactive. Nếu canonical request ký body, xử lý `Flux<DataBuffer>` có giới hạn, replay/decorate cho handler, không `block()` trên event loop và quản lý pooled buffers khi cancel/error.
+In Spring WebFlux, use `AuthenticationWebFilter`/`ReactiveAuthenticationManager` or a properly designed `WebFilter`, attaching the identity to `ReactiveSecurityContextHolder`/Reactor Context; never use the Servlet ThreadLocal `SecurityContextHolder` as an identity source in a reactive pipeline. If the canonical request signs the body, handle `Flux<DataBuffer>` with size limits, replay/decorate it for the handler, avoid `block()` on the event loop, and release pooled buffers on cancel/error.
 
-### Lỗi HTTP khi client không tương thích
+### HTTP errors when the client is incompatible
 
-| Tình huống | Tầng xử lý | Response mẫu |
+| Scenario | Layer | Sample response |
 | --- | --- | --- |
-| Version/algorithm không được triển khai hoặc không được policy chấp nhận | Authentication verifier | 401 theo scheme HMAC minh họa; có thể 400 nếu API đặc tả malformed version như request syntax error. |
-| Key không được phép dùng suite đã khai | Authentication | 401, không tiết lộ key existence/allowed-suite state chi tiết. |
-| MAC mismatch hoặc malformed tag | Authentication | 401 (hoặc syntax response đã định) và không cấp principal. |
-| Timestamp expired/future, nonce replay | Authentication | 401 và handler không chạy. |
-| Replay/credential store không sẵn sàng | Security infrastructure | Fail closed; có thể 503 theo API contract. |
-| HMAC hợp lệ, principal thiếu quyền endpoint | Authorization | 403 Forbidden. |
-| Client chỉ hỗ trợ V1 nhưng cấu hình đòi V2 | Trước khi gửi request | Fail local/config error; không tự downgrade. |
+| Version/algorithm unimplemented or rejected by policy | Authentication verifier | 401 under illustrative HMAC scheme; may be 400 if API defines malformed version as a request syntax error. |
+| Key not permitted to use declared suite | Authentication | 401, without disclosing detailed key existence/allowed-suite state. |
+| MAC mismatch or malformed tag | Authentication | 401 (or defined syntax error) and issue no principal. |
+| Timestamp expired/future, nonce replay | Authentication | 401 and handler does not run. |
+| Replay/credential store unavailable | Security infrastructure | Fail closed; may return 503 per API contract. |
+| Valid HMAC, principal lacks endpoint permission | Authorization | 403 Forbidden. |
+| Client only supports V1 while config requires V2 | Before sending request | Fail locally/config error; do not downgrade automatically. |
 
-HTTP 401 có semantics về challenge (`WWW-Authenticate`) theo HTTP authentication. Nếu API chỉ dùng các header `X-*` custom, cần công bố cơ chế authentication/challenge phù hợp và không tùy ý tuyên bố một scheme chuẩn chưa được định nghĩa. **Không phân biệt key ID tồn tại và không tồn tại trong public error** chỉ để giúp client chọn suite.
+HTTP 401 carries challenge semantics (`WWW-Authenticate`) under HTTP authentication. If an API relies solely on custom `X-*` headers, publish an appropriate authentication/challenge mechanism rather than arbitrarily advertising an undefined standard scheme. **Never distinguish existing vs. nonexistent key IDs in public errors** just to help clients pick a suite.
 
-## 12. Migration từ V1 sang V2 theo hai giai đoạn policy
+## 12. Two-phase policy migration from V1 to V2
 
-Một cách rollout an toàn có thể dùng **suite pinning** và **credential versioning** để tránh ảnh hưởng mọi client cùng lúc.
+A safe rollout can use **suite pinning** and **credential versioning** to avoid impacting all clients simultaneously.
 
-### Pha A — Chuẩn bị tương thích
+### Phase A — Prepare compatibility
 
-- Định nghĩa V2 chính xác: canonical bytes, tag length, JCA algorithm, encoding, timestamp/nonce, credential binding.
-- Tạo golden vectors V1 và V2 từ hai implementation độc lập.
-- Triển khai verifier hỗ trợ V2 ở **tất cả** gateway/backend được phép verify, nhưng **chưa** yêu cầu client chuyển ngay.
-- Provision key/credential V2 và chính sách preferred theo từng client; không cấp secret sản xuất qua log hoặc tài liệu công khai.
-- Kiểm Spring MVC/WebFlux/security chain, proxy TLS/Host/URI rewrite, multi-node nonce store và error semantics.
-- Công bố timeline cho SDK/đối tác: thời gian hỗ trợ V1, thời điểm chuyển preferred, thời điểm dừng nhận V1.
+- Specify V2 accurately: canonical bytes, tag length, JCA algorithm, encoding, timestamp/nonce, credential binding.
+- Generate V1 and V2 golden vectors from two independent implementations.
+- Deploy verifiers supporting V2 across **all** gateways/backends authorized to verify, without requiring clients to switch immediately.
+- Provision V2 keys/credentials and per-client preferred policies; never leak production secrets through logs or public docs.
+- Verify Spring MVC/WebFlux/security chains, proxy TLS/Host/URI rewrites, multi-node nonce stores, and error semantics.
+- Publish the timeline to SDKs/partners: V1 support window, preferred switchover date, and V1 retirement date.
 
-### Pha B — Chuyển dần và chốt chính sách
+### Phase B — Gradual switch and policy enforcement
 
-- Chuyển một nhóm client có V2 capability, với key binding và client minimum policy phù hợp.
-- Theo dõi tỷ lệ V1/V2, lỗi key/suite/timestamp, signature mismatch, replay, 401/403 và latency; không dùng raw client ID hoặc key ID làm metric labels có cardinality lớn.
-- Nếu lỗi V2 tăng, phân tích signer/canonicalization/proxy/key state bằng test vectors. **Không** tự hạ cấp request về V1 sau 401.
-- Khi đủ bằng chứng tương thích, nâng `minimum suite` của nhóm khách hàng đó lên V2 trong server policy, khóa V1 cho đúng client/credential.
-- Sau thời hạn chuyển tiếp đã công bố, ngừng chấp nhận V1 ở phạm vi liên quan và thu hồi key V1 theo credential lifecycle.
-- Giữ khả năng rollback **trong ranh giới an toàn**: rollback software không được vô tình mở lại một suite/key đã cấm vì sự cố bảo mật.
+- Migrate a cohort of V2-capable clients with appropriate key binding and client minimum policy.
+- Monitor V1/V2 ratios, key/suite/timestamp errors, signature mismatches, replays, 401/403s, and latency; avoid using raw client IDs or key IDs as high-cardinality metric labels.
+- If V2 errors spike, debug signer/canonicalization/proxy/key state using test vectors. **Never** automatically downgrade requests to V1 after 401.
+- With sufficient compatibility evidence, raise that cohort's `minimum suite` to V2 in server policy and lock out V1 for those specific clients/credentials.
+- After the published transition deadline, stop accepting V1 in the relevant scope and revoke V1 keys per credential lifecycle.
+- Maintain rollback capability **within security bounds**: software rollback must never silently reopen a suite/key banned due to a security incident.
 
-Một kế hoạch migration không chỉ ghi “server hỗ trợ cả V1/V2”. Nó phải mô tả **ai được dùng suite nào, đến khi nào, qua đường xác minh nào**, và khi nào policy thay đổi.
+A migration plan cannot simply state "server supports both V1/V2". It must specify **who may use which suite, until when, through which verification path**, and when policy changes.
 
-### 12.1. Version của thuật toán khác version của key
+### 12.1. Algorithm version vs. key version
 
-| Sự kiện | Thay gì? | Có bắt buộc đổi canonical contract? |
+| Event | What changes? | Must canonical contract change? |
 | --- | --- | --- |
-| Rotate shared secret HMAC-SHA256 | Secret bytes, key ID, key state | Không, nếu signature protocol vẫn là V1. |
-| Chuyển `HmacSHA256` sang `HmacSHA512` | Thuật toán/tag length/suite | Cần suite ID và contract/version được mô tả rõ; demo dùng V2. |
-| Thay thứ tự signed headers | Canonical bytes | Có, thường phải version hóa contract. |
-| Thay cách hash body từ raw bytes sang normalized JSON | Input ký | Có, cần threat model và vectors mới. |
-| Thay thời hạn timestamp/replay TTL | Freshness/security policy | Cần review và contract tests; không nhất thiết đổi thuật toán. |
-| Thu hồi key do lộ trong log | Credential state | Không cần đổi thuật toán, nhưng phải revoke nhanh và kiểm cache. |
+| Rotate HMAC-SHA256 shared secret | Secret bytes, key ID, key state | No, if the signature protocol remains V1. |
+| Switch `HmacSHA256` to `HmacSHA512` | Algorithm/tag length/suite | Requires a documented suite ID and contract/version; demo uses V2. |
+| Change order of signed headers | Canonical bytes | Yes, usually requires versioning the contract. |
+| Change body hashing from raw bytes to normalized JSON | Signed input | Yes, requires a new threat model and vectors. |
+| Change timestamp window/replay TTL | Freshness/security policy | Requires review and contract tests; does not necessarily change algorithm. |
+| Revoke key due to log exposure | Credential state | No algorithm change required, but must revoke promptly and check caches. |
 
-Nếu bắt buộc vừa rotate key vừa đổi suite, cần thiết kế matrix test cho cả hai biến. Nếu mọi thứ thay cùng một lần, rất khó biết request 401 do secret sai, chưa hỗ trợ suite, hay canonical mismatch.
+If both key rotation and suite migration must occur, design a test matrix covering both variables. Changing everything at once makes it hard to tell whether a 401 comes from a wrong secret, an unsupported suite, or a canonical mismatch.
 
-## 13. Chống downgrade trong nhiều điểm kiểm HMAC
+## 13. Preventing downgrade across multiple HMAC verification points
 
-Một hệ thống có thể xác minh HMAC ở gateway, backend hoặc cả hai. Rủi ro:
+A system may verify HMAC at the gateway, backend, or both. Risks:
 
-- Gateway mới yêu cầu V2 nhưng backend cũ vẫn chấp nhận V1 qua **đường direct-backend** không bị chặn.
-- Backend A đã từ chối V1 nhưng backend B trong rolling deployment vẫn chấp nhận, dẫn đến policy không nhất quán.
-- Gateway strip `X-Hmac-Version` rồi backend mặc định “nếu thiếu version thì V1”; attacker lợi dụng fallback.
-- Proxy sửa `Host`/URI hoặc signed headers khiến V2 thất bại; nhóm vận hành bật lại V1 vĩnh viễn để giảm 401.
-- Client tự gửi `X-Authenticated-Client` và backend tin nó như assertion do gateway đã verify.
+- The new gateway requires V2, while an old backend still accepts V1 via an unblocked **direct-backend path**.
+- Backend A rejects V1, while Backend B in a rolling deployment still accepts it, leading to inconsistent policy.
+- The gateway strips `X-Hmac-Version` and the backend defaults "missing version to V1"; attackers exploit the fallback.
+- A proxy alters `Host`/URI or signed headers causing V2 to fail; ops permanently re-enables V1 to silence 401s.
+- A client self-injects `X-Authenticated-Client` and the backend trusts it as a gateway-verified assertion.
 
-Giải pháp:
+Remediation:
 
-1. **Một policy authoritative** theo endpoint/client/key, được triển khai đồng nhất tới mọi điểm verify.
-2. **Không có mặc định legacy** khi thiếu version/algorithm; malformed hoặc unsupported suite bị từ chối theo contract.
-3. Nếu gateway verify trước rewrite, backend chỉ tin assertion được bảo vệ qua mTLS/service authentication; từ chối direct bypass hoặc vẫn kiểm một cơ chế độc lập.
-4. Version/suite được ký. Forwarding metadata do proxy tạo phải được strip/overwrite ở edge và xác thực nguồn.
-5. Chạy integration test qua gateway thực, theo từng suite và đường routing, không chỉ `MockMvc` trực tiếp backend.
-6. Xác nhận nonce shared store và key state được áp dụng nhất quán cả khi V1/V2 đồng tồn tại.
+1. **One authoritative policy** per endpoint/client/key, deployed uniformly to every verification point.
+2. **No legacy default** on missing version/algorithm; malformed or unsupported suites are rejected per contract.
+3. If the gateway verifies before rewriting, the backend only trusts assertions protected via mTLS/service authentication; block direct bypass or enforce an independent check.
+4. Version/suite are signed. Proxy-generated forwarding metadata must be stripped/overwritten at the edge and source-authenticated.
+5. Run integration tests through the real gateway per suite and routing path, not only `MockMvc` directly against the backend.
+6. Verify the shared nonce store and key state apply consistently while V1 and V2 coexist.
 
-**TLS termination không thay HMAC:** HTTPS mã hóa đường truyền, nhưng không quyết định suite, phạm vi canonical bytes hoặc cấp authority. Proxy sau TLS termination có thể thấy plaintext HTTP, nên logging/tracing cũng phải che signature, secret, nonce và body.
+**TLS termination does not replace HMAC:** HTTPS encrypts transit, but does not govern suite selection, canonical byte scope, or authorization. Proxies after TLS termination see plaintext HTTP, so logging/tracing must redact signatures, secrets, nonces, and bodies.
 
-## 14. Test khả năng hỗ trợ của client: đừng chỉ kiểm Java enum
+## 14. Testing client support: don't just check a Java enum
 
-Để tuyên bố SDK hỗ trợ `HMAC-V2`, cần **chứng minh bằng test** ở runtime mục tiêu:
+To declare an SDK supports `HMAC-V2`, **prove it by testing** on the target runtime:
 
-- `Mac.getInstance("HmacSHA512")` có provider khả dụng.
-- HMAC primitive trả expected tag trong known-answer test độc lập.
-- Signer V2 tạo đúng canonical bytes và tag Base64 theo golden vectors.
-- Ký body UTF-8, body rỗng và signed header/URI với percent encoding đúng.
-- Tag dài đúng 64 byte sau decode; V1 tag 32 byte; không chấp nhận ký thiếu/mở rộng tag ngoài contract.
-- Timestamp/nonce generation đúng grammar, uniqueness khi đa luồng và nhiều device instance.
-- Key provenance/encoding được xử lý đúng theo provisioning, không lấy key V1 để mặc định ký V2 khi policy không cho phép.
-- Không tự fallback về V1 do timeout/401/5xx.
-- Nếu capability discovery có cache, phải kiểm policy expiry, trusted origin và hành vi khi mất mạng.
-- Khi SDK nâng cấp, các client còn giữ V1 trong thời hạn hỗ trợ vẫn tạo request V1 đúng.
+- `Mac.getInstance("HmacSHA512")` has an available provider.
+- The HMAC primitive returns expected tags in independent known-answer tests.
+- The V2 signer produces exact canonical bytes and Base64 tags matching golden vectors.
+- UTF-8 bodies, empty bodies, and signed headers/URIs with percent-encoding are signed accurately.
+- Tags decode to exactly 64 bytes; V1 tags decode to 32 bytes; reject truncated or extended tags outside contract.
+- Timestamp/nonce generation follows grammar and uniqueness across threads and device instances.
+- Key provenance/encoding matches provisioning, without reusing V1 keys by default to sign V2 when policy forbids it.
+- No automatic fallback to V1 on timeout/401/5xx.
+- If capability discovery uses caching, test policy expiry, trusted origin, and offline behavior.
+- When upgrading the SDK, clients still permitted V1 during the support window continue producing valid V1 requests.
 
-Một ví dụ test primitive trong Java:
+A Java primitive test example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -662,90 +661,90 @@ class HmacClientCapabilityTest {
 }
 ```
 
-Vector này kiểm **primitive HMAC-SHA256**, không phải V2; để chứng minh V2 cần thêm vector HMAC-SHA512 đã đối chiếu độc lập và test đầy đủ request canonical V2. Một suite chỉ “có Mac provider” mà không pass full integration không nên được công bố là supported.
+This vector tests the **HMAC-SHA256 primitive**, not V2; proving V2 requires adding an independently verified HMAC-SHA512 vector plus full V2 canonical request tests. A suite that merely "has a Mac provider" without passing full integration must not be advertised as supported.
 
-### 14.1. Ma trận client/server contract tests
+### 14.1. Client/server contract test matrix
 
 | Client capability | Client selected suite | Server policy/key | Expected |
 | --- | --- | --- | --- |
-| Chỉ V1 | V1 | V1 còn được cho phép, key V1 active | Pass nếu MAC/time/nonce/quyền hợp lệ. |
-| V1 + V2 | V2 | V2 allowed, key V2 active | Pass. |
-| V1 + V2 | V1 | Minimum suite của client đã là V2 | Reject dù MAC V1 hợp lệ. |
-| Chỉ V1 | Không chọn được | V2-only | Fail local theo policy tin cậy; không gửi request legacy. |
-| V1 + V2 | V2 | Key chỉ bind V1 | Reject, không tính MAC bằng key tùy tiện. |
-| V1 + V2 | V2 | Version V2 + algorithm header SHA256 | Reject vì suite mismatch. |
-| V1 + V2 | V2 | Signature Base64 giải mã 32 byte | Reject sai tag length V2. |
-| V1 + V2 | V2 | Key bị revoke | Reject dù tag tính đúng. |
-| V1 + V2 | V2 | Key scope tenant khác | Reject; không cấp principal từ header. |
-| V1 + V2 | V2 | Timestamp quá hạn nhưng MAC đúng | Reject do freshness. |
-| V1 + V2 | V2 | Nonce đã được dùng | Reject replay; không có side effect. |
-| V1 + V2 | V2 | Replay store lỗi | Fail closed; infrastructure error. |
-| V1 + V2 | V2 | MAC đúng, thiếu quyền `orders:write` | 403 authorization, không phải signature failure. |
-| V1 + V2 | V2 | Proxy rewrite signed URI/body | Theo verify point/contract; không tự bỏ trường ký. |
-| V1 + V2 | V2 | Unsupported algorithm `none` hoặc `HMAC-SHA-1` | Reject; không fallback/downgrade. |
-| V1 + V2 | V2 | Server A có V2, server B chỉ V1 | Release blocker cho V2 rollout; phải đồng nhất readiness. |
+| V1 only | V1 | V1 still permitted, V1 key active | Pass if MAC/time/nonce/permissions are valid. |
+| V1 + V2 | V2 | V2 allowed, V2 key active | Pass. |
+| V1 + V2 | V1 | Client's minimum suite is already V2 | Reject even if V1 MAC is valid. |
+| V1 only | None selectable | V2-only | Fail locally per trusted policy; do not send legacy request. |
+| V1 + V2 | V2 | Key bound only to V1 | Reject; do not compute MAC with an arbitrary key. |
+| V1 + V2 | V2 | V2 version + SHA256 algorithm header | Reject due to suite mismatch. |
+| V1 + V2 | V2 | Base64 signature decodes to 32 bytes | Reject wrong V2 tag length. |
+| V1 + V2 | V2 | Key is revoked | Reject even if tag computes validly. |
+| V1 + V2 | V2 | Key scoped to another tenant | Reject; do not take principal from header. |
+| V1 + V2 | V2 | Expired timestamp with valid MAC | Reject for freshness. |
+| V1 + V2 | V2 | Reused nonce | Reject replay; zero side effects. |
+| V1 + V2 | V2 | Replay store error | Fail closed; infrastructure error. |
+| V1 + V2 | V2 | Valid MAC, missing `orders:write` | 403 authorization, not signature failure. |
+| V1 + V2 | V2 | Proxy rewrites signed URI/body | Follows verify point/contract; never silently drop signed fields. |
+| V1 + V2 | V2 | Unsupported algorithm `none` or `HMAC-SHA-1` | Reject; no fallback/downgrade. |
+| V1 + V2 | V2 | Server A has V2, Server B only V1 | Release blocker for V2 rollout; must align readiness. |
 
-Khi test authenticated success trên hai node có replay store chung, cần dùng **nonce mới riêng cho từng positive request**; nếu gửi lại cùng signed request qua node B, 401 có thể là replay protection **đúng**, không phải failure của capability.
+When testing authenticated success across two nodes sharing a replay store, use a **separate fresh nonce per positive request**; replaying the exact same signed request against node B rightly produces 401 due to **correct** replay protection, not a capability failure.
 
-## 15. Negative tests chống thuật toán bị nhầm lẫn
+## 15. Negative tests against algorithm confusion
 
-Không chỉ thử happy path. Những test dưới đây khóa các đường bypass nguy hiểm:
+Do not test only the happy path. The tests below lock down dangerous bypass paths:
 
-1. **Missing algorithm:** bỏ `X-Hmac-Algorithm`; không mặc định V1, không tự đoán theo tag length.
-2. **Unknown algorithm:** `HMAC-SHA-999`, `none`, giá trị chứa CR/LF hoặc quá dài; từ chối ở parser allowlist.
-3. **Mismatch version/algorithm:** `HMAC-V2` cùng `HMAC-SHA-256`; từ chối trước khi cấp principal.
-4. **Header mutation:** ký V2, đổi `X-Hmac-Version` thành V1 nhưng giữ tag; phải từ chối.
-5. **Duplicate algorithm header:** hai `X-Hmac-Algorithm` khác nhau; không chọn “giá trị đầu” hay “giá trị cuối”.
-6. **Truncated MAC:** V2 tag chỉ còn 16/32 byte; không chấp nhận như một suite mới không được công bố.
-7. **Key confusion:** cùng key ID text ở hai tenant; không lấy secret tenant B khi request claim tenant A.
-8. **Key bound to V2 only:** gửi V1 MAC tính với cùng key bytes; policy vẫn từ chối.
-9. **Removed signed body:** ký body A rồi gửi body B; request không được pass chỉ vì có suite V2.
-10. **Legacy policy sunset:** V1 request có MAC đúng nhưng ở ngoài giai đoạn hỗ trợ phải bị từ chối.
-11. **Discovery rollback:** client đã pin tối thiểu V2, nhận metadata cũ đề xuất V1; không downgrade.
-12. **Retry after 401:** client không tự gửi lại bằng suite cũ; nếu retry cùng nghiệp vụ cần ký lại trên timestamp/nonce mới theo đúng suite và idempotency policy.
-13. **Gateway rewrite:** public URI/authority thay đổi; test V1/V2 qua edge, không dùng untrusted forwarding header.
-14. **Concurrent replay:** hai request y hệt qua hai verifier; nhiều nhất một nonce reservation hợp lệ.
-15. **Untrusted identity header:** client tự thêm `X-Authenticated-Client`, backend không bypass HMAC.
-16. **Authorization:** MAC hợp lệ nhưng thiếu authority trả 403, không lẫn với algorithm unsupported.
+1. **Missing algorithm:** omit `X-Hmac-Algorithm`; do not default to V1, do not infer from tag length.
+2. **Unknown algorithm:** `HMAC-SHA-999`, `none`, values with CR/LF or excessive length; reject in allowlist parser.
+3. **Version/algorithm mismatch:** `HMAC-V2` paired with `HMAC-SHA-256`; reject before granting a principal.
+4. **Header mutation:** sign V2, change `X-Hmac-Version` to V1 while keeping the tag; must reject.
+5. **Duplicate algorithm header:** two differing `X-Hmac-Algorithm` values; never pick "first" or "last".
+6. **Truncated MAC:** V2 tag shortened to 16/32 bytes; never accept as an undocumented suite.
+7. **Key confusion:** identical text key ID across two tenants; never fetch Tenant B's secret when claiming Tenant A.
+8. **Key bound to V2 only:** send a V1 MAC computed with the exact same key bytes; policy still rejects.
+9. **Removed signed body:** sign body A then send body B; request must not pass merely because V2 suite is used.
+10. **Legacy policy sunset:** V1 request with valid MAC outside the support window must be rejected.
+11. **Discovery rollback:** client pinned to minimum V2 receives stale metadata suggesting V1; must not downgrade.
+12. **Retry after 401:** client never automatically retries with an old suite; retrying the same operation requires re-signing with fresh timestamp/nonce under the proper suite and idempotency policy.
+13. **Gateway rewrite:** public URI/authority changes; test V1/V2 through edge without trusting untrusted forwarding headers.
+14. **Concurrent replay:** two identical requests hit two verifiers; at most one valid nonce reservation succeeds.
+15. **Untrusted identity header:** client injects `X-Authenticated-Client`; backend does not bypass HMAC.
+16. **Authorization:** valid MAC lacking authority returns 403, distinct from unsupported algorithm.
 
-### 15.1. Test gateway phải có signer độc lập
+### 15.1. Gateway tests need an independent signer
 
-Nếu signer test và backend đều dùng chung một canonicalizer lỗi, test trả 200 vẫn có thể “xanh giả”. Nên dùng golden vectors đã được review/đối chiếu bởi triển khai độc lập, gửi request với **exact raw body bytes** qua TLS gateway thực, kiểm cả target/public authority, percent-encoding, duplicate signed headers và biến đổi body.
+If the test signer and backend share a buggy canonicalizer, a 200 test can yield a "false green". Use golden vectors reviewed/cross-checked by an independent implementation, send requests with **exact raw body bytes** through a real TLS gateway, and test public target/authority, percent-encoding, duplicate signed headers, and body mutations.
 
-### 15.2. Không lạm dụng HTTP 401 làm oracle
+### 15.2. Do not abuse HTTP 401 as an oracle
 
-Một request bị từ chối 401 không chứng minh nguyên nhân là algorithm policy; nó có thể do signature lỗi, timestamp expired, key revoked hoặc nonce đã dùng. Khi kiểm thử internal contract, dùng **reason enum/test probe** bên trong để xác định đúng bước fail; response công khai vẫn nên tránh tiết lộ trạng thái key/suite nhạy cảm.
+A 401 rejection alone does not prove algorithm policy was the cause; it could result from a bad signature, expired timestamp, revoked key, or used nonce. When verifying internal contracts, use an internal **reason enum/test probe** to confirm the exact failing step; public responses should still avoid leaking sensitive key/suite state.
 
-## 16. Performance và chi phí algorithm agility
+## 16. Performance and the cost of algorithm agility
 
-Mở nhiều bộ thuật toán có thể ảnh hưởng hiệu năng:
+Supporting multiple algorithm suites can affect performance:
 
-| Nguồn chi phí | Rủi ro | Cách quản lý |
+| Cost source | Risk | Management approach |
 | --- | --- | --- |
-| Tag HMAC-SHA512 dài hơn HMAC-SHA256 | Tăng kích thước header, decode và truyền mạng một lượng nhỏ. | Đo với workload thật; không tự cắt tag để giảm byte. |
-| Thử nhiều algorithm trên mỗi request | CPU tăng tuyến tính theo số suite, dễ bị abuse. | Chọn **một** suite từ allowlist rồi verify đúng một lần. |
-| Version-dependent canonicalization | Nhiều nhánh parsing, nguy cơ divergence và allocation. | Spec/version rõ, golden vectors, giữ số suite được hỗ trợ hữu hạn. |
-| Credential lookup theo client/key/suite | Cache miss, DB/KMS latency, nguy cơ enumeration. | Bounded cache theo scope, revocation consistency, rate limits. |
-| Body hash/buffering | CPU, heap/direct memory, GC với body lớn. | Body-size limits, streaming/spool theo contract và đo allocation. |
-| Nonce store theo key/suite | Network RTT, số key Redis tăng trong migration. | Shared atomic store, TTL đủ thời gian, capacity planning. |
-| Capability discovery | Network/refresh/cache TTL. | Không discovery trên mỗi request; dùng trusted cache và expiry. |
-| Multi-version observability | Nhiều label/timeseries nếu gắn client ID. | Version/algorithm là tập hữu hạn; không dùng key/nonce/signature. |
+| HMAC-SHA512 tag longer than HMAC-SHA256 | Slight increase in header size, decoding, and network bytes. | Measure under realistic workloads; never truncate tags to save bytes. |
+| Trying multiple algorithms per request | CPU scales linearly with suites; easy abuse vector. | Select **one** suite from allowlist and verify exactly once. |
+| Version-dependent canonicalization | Multiple parsing branches, divergence risk, allocations. | Clear per-version spec, golden vectors, keep supported suites finite. |
+| Credential lookup by client/key/suite | Cache misses, DB/KMS latency, enumeration risk. | Scoped bounded caches, revocation consistency, rate limits. |
+| Body hashing/buffering | CPU, heap/direct memory, GC pressure on large bodies. | Body-size limits, streaming/spooling per contract, measure allocations. |
+| Nonce store per key/suite | Network RTT, increased Redis keys during migration. | Shared atomic store, adequate TTL, capacity planning. |
+| Capability discovery | Network/refresh/cache TTL overhead. | Never discover per request; use trusted cache with expiry. |
+| Multi-version observability | Time-series explosion if labeled by client ID. | Version/algorithm are finite sets; exclude keys/nonces/signatures. |
 
-HMAC-SHA512 không bảo đảm nhanh hoặc chậm hơn HMAC-SHA256 trên mọi CPU/JDK/provider. Nếu cần lựa chọn vì performance, dùng JMH cho primitive và HTTP load test qua gateway, key cache, body hash và nonce store. Không so chỉ `Mac.doFinal()` rồi suy ra toàn API.
+HMAC-SHA512 is not guaranteed to be faster or slower than HMAC-SHA256 across all CPUs/JDKs/providers. If performance drives selection, benchmark primitives with JMH and run HTTP load tests across the gateway, key cache, body hash, and nonce store. Never benchmark `Mac.doFinal()` alone and extrapolate to the full API.
 
-Thay suite cũng không phải lý do bỏ nonce. Nếu shared replay store timeout, API cần chống replay phải **fail closed**; tăng throughput bằng cách tắt replay làm sai điều kiện an toàn.
+Switching suites is also no excuse to drop nonces. If the shared replay store times out, an API requiring replay protection must **fail closed**; trading away replay safety for throughput invalidates the security model.
 
-## 17. Quan sát migration mà không ghi secret
+## 17. Observing migration without logging secrets
 
-Metric và log an toàn nên giúp trả lời:
+Safe metrics and logs should answer:
 
-- Những suite/version nào đang được sử dụng và tỷ lệ còn lại của V1 trước sunset?
-- Bao nhiêu request từ chối vì `UNSUPPORTED_SUITE` hoặc `KEY_SUITE_MISMATCH`, phân biệt với `SIGNATURE_INVALID`?
-- Tỷ lệ `TIMESTAMP_INVALID`, `NONCE_REPLAY`, `REPLAY_STORE_UNAVAILABLE`, 401/403 có tăng sau cutover không?
-- Mismatch có tập trung ở một route hoặc điểm verify (gateway/backend) không?
-- Độ trễ authentication theo suite có khác biệt sau nâng cấp không?
+- Which suites/versions are in use and what share of V1 remains before sunset?
+- How many rejections stem from `UNSUPPORTED_SUITE` or `KEY_SUITE_MISMATCH` versus `SIGNATURE_INVALID`?
+- Do `TIMESTAMP_INVALID`, `NONCE_REPLAY`, `REPLAY_STORE_UNAVAILABLE`, or 401/403 rates spike after cutover?
+- Are mismatches concentrated on a specific route or verification point (gateway/backend)?
+- Does authentication latency differ noticeably by suite after upgrade?
 
-Ví dụ counters minh họa:
+Illustrative counters:
 
 ```text
 hmac_auth_requests_total{suite="HMAC-V2",route="orders_create",outcome="accepted"} 3500
@@ -754,96 +753,96 @@ hmac_auth_requests_total{suite="HMAC-V2",route="orders_create",outcome="rejected
 hmac_auth_requests_total{suite="unsupported",route="orders_create",outcome="rejected",reason="unsupported_suite"} 8
 ```
 
-Các giá trị chỉ là **dữ liệu giả**. `suite` phải được map qua allowlist enum do server định nghĩa, không copy raw header do client gửi. Tên `unsupported` là nhóm chung cho giá trị lạ. `route` lấy từ route ID/template của server, không từ raw URI/query.
+All values are **dummy data**. `suite` must be mapped through the server-defined allowlist enum, never copied from raw client headers. `unsupported` groups unknown values. `route` comes from server route IDs/templates, not raw URIs/queries.
 
-Không log shared secret, full signature, expected tag, raw nonce, full canonical request, raw body hoặc header credentials. Muốn debug, dùng test vectors với khóa giả; nếu secret đã lọt log cần xử lý như sự cố lộ credential, rotation/revoke và kiểm tra bản sao ở sinks/backups.
+Never log shared secrets, full signatures, expected tags, raw nonces, full canonical requests, raw bodies, or credential headers. For debugging, use test vectors with dummy keys; if a secret leaks into logs, treat it as a credential compromise incident: rotate/revoke and check copies in log sinks/backups.
 
-## 18. Case study: nâng V2 nhưng một gateway còn V1
+## 18. Case study: upgrading to V2 while one gateway remains on V1
 
-### Tình huống
+### Scenario
 
-Hệ thống có hai edge gateways. Gateway A hỗ trợ V2; gateway B chưa nâng cấp. Client đã được provision key V2 và bắt đầu ký `HMAC-V2 / HMAC-SHA-512`. Qua A request thành công, qua B trả 401. Một đề xuất vận hành là “client cứ fallback xuống V1 cho ổn”.
+The system has two edge gateways. Gateway A supports V2; Gateway B has not been upgraded yet. A client has been provisioned a V2 key and starts signing `HMAC-V2 / HMAC-SHA-512`. Requests via A succeed; via B they return 401. An operational suggestion proposes "just let the client fall back to V1 for stability".
 
-**Vì sao đề xuất này nguy hiểm?** Nó làm mất mục tiêu migration, che lỗi readiness và có thể yêu cầu dùng lại credential/key V1 khi policy đã dự định ngừng. Nếu V1 đang được server cho phép cho một số client khác, đó vẫn **không có nghĩa** client này được phép downgrade.
+**Why is this proposal dangerous?** It defeats the migration goal, hides readiness failures, and may force reusing V1 credentials/keys scheduled for retirement. Even if V1 is permitted for some other clients, that **does not** grant this client permission to downgrade.
 
-### Hướng xử lý
+### Resolution
 
-1. Đánh dấu client V2 migration là **chưa sẵn sàng** cho tới khi tất cả điểm verify hỗ trợ V2.
-2. Duy trì traffic theo policy đã được cấp phép; nếu chưa chuyển thì tiếp tục V1 trong giai đoạn chuyển tiếp chính thức. Không có fallback ad hoc theo HTTP status.
-3. Deploy V2 verifier trước ở mọi gateway/backend; chạy test suite V1 và V2, signed URI/body, timestamp/nonce và key scope.
-4. Xác nhận key provision, nonce shared store, log/metrics và cache policy được triển khai đồng nhất.
-5. Chuyển client sang V2 theo cohort, giám sát 401/403, signature mismatch và replay.
-6. Sau khi ổn định, pin minimum suite V2 cho cohort và dần ngừng V1 theo lịch đã công bố.
+1. Mark the client V2 migration as **not ready** until every verification point supports V2.
+2. Maintain traffic under the currently authorized policy; if not yet cut over, continue V1 within the formal transition phase. No ad-hoc fallback based on HTTP status codes.
+3. Deploy the V2 verifier across all gateways/backends first; test V1 and V2 suites, signed URI/body, timestamp/nonce, and key scoping.
+4. Confirm key provisioning, shared nonce store, logging/metrics, and policy caches are deployed uniformly.
+5. Migrate clients to V2 by cohort, monitoring 401/403s, signature mismatches, and replays.
+6. Once stable, pin minimum suite V2 for the cohort and retire V1 on the published schedule.
 
-### Bài học
+### Lesson learned
 
-Capability deployment là một **tính chất của cả đường xác minh**, không chỉ của thư viện Java chạy ở một node. Một đơn vị client có thể hỗ trợ V2, một backend có thể hỗ trợ V2, nhưng request vẫn thất bại nếu một hop quan trọng chưa hiểu hoặc rewrite sai V2.
+Capability deployment is a **property of the entire verification path**, not just a Java library running on one node. A client can support V2 and a backend can support V2, yet requests still fail if a critical hop neither understands V2 nor preserves it intact.
 
-## 19. Case study: header capability bị sửa bởi proxy
+## 19. Case study: capability header altered by a proxy
 
-### Tình huống
+### Scenario
 
-Client gửi header:
+Client sends headers:
 
 ```http
 X-Hmac-Version: HMAC-V2
 X-Hmac-Algorithm: HMAC-SHA-512
 ```
 
-Proxy ngoài ý muốn đổi `X-Hmac-Algorithm` thành `HMAC-SHA-256`. Verifier nhận version V2 nhưng algorithm header V1.
+A proxy inadvertently rewrites `X-Hmac-Algorithm` to `HMAC-SHA-256`. The verifier receives version V2 with a V1 algorithm header.
 
-**Kết quả đúng:** request bị từ chối bởi grammar suite mapping và/hoặc MAC binding. Server không được tự giải thích tag theo thuật toán còn lại hoặc thử V1 “cho tiện”.
+**Correct outcome:** the request is rejected by suite mapping grammar and/or MAC binding. The server must never reinterpret the tag under the remaining algorithm or try V1 "for convenience".
 
-**Kiểm thử:** gửi request V2 có chữ ký hợp lệ qua gateway, assert pass; mutation chỉ đổi algorithm header sau khi ký, assert reject và handler không chạy. Nếu 401 tăng sau gateway deploy, kiểm cấu hình forwarding bằng request giả và golden vector; không bật log full signature/canonical text của request khách hàng.
+**Testing:** send a validly signed V2 request through the gateway and assert pass; mutate only the algorithm header post-signing and assert rejection with zero handler execution. If 401s spike after a gateway deployment, inspect forwarding configuration using synthetic requests and golden vectors; never turn on logging of real customer full signatures or canonical texts.
 
-### Mở rộng sang header danh tính
+### Extending to identity headers
 
-Nếu gateway còn truyền `X-Authenticated-Client` về backend, backend phải biết header đó do **gateway đã xác thực** đưa vào qua kênh có bảo vệ, không phải giá trị client tự đặt. Thuật toán V2 không thể sửa lỗi trust boundary khi backend tin header giả.
+If the gateway passes `X-Authenticated-Client` to the backend, the backend must verify that the header was inserted by an **authenticated gateway** over a protected channel, not injected by the client. A V2 algorithm cannot fix a broken trust boundary where the backend trusts forged headers.
 
-## 20. Checklist thiết kế và phát hành Client capability
+## 20. Client capability design and release checklist
 
-- [ ] Tập suite được mô tả bằng ID có phiên bản, gồm thuật toán JCA, wire ID, tag length, Base64 grammar và canonical bytes.
-- [ ] Client capability phản ánh code/runtime đã được test, không chỉ tên algorithm trong tài liệu.
-- [ ] Có server policy theo endpoint/client/credential/time và **không** lấy allowed suites từ header client chưa xác thực.
-- [ ] Key ID và secret được ràng buộc đúng tenant/client, key state và allowed suites; revoked key không được dùng.
-- [ ] Client minimum suite được provision từ nguồn tin cậy; không downgrade tự động khi 401/timeout.
-- [ ] Suite/version/algorithm cùng clientId/keyId/timestamp/nonce nằm trong dữ liệu ký; body/method/URI/header có đúng phạm vi signed fields.
-- [ ] Verifier dùng hard-coded allowlist mapping, không chuyển trực tiếp raw algorithm header vào `Mac.getInstance`.
-- [ ] Không chấp nhận `none`, tag bị cắt hoặc fallback thử nhiều suite/key một cách không giới hạn.
-- [ ] Capability discovery qua TLS có certificate validation, cache expiry và chống rollback phù hợp threat model.
-- [ ] Client/gateway/backend compatibility matrix rõ, kể cả rolling deployment nhiều node và direct-backend bypass.
-- [ ] HMAC đúng mới kiểm/ghi nonce nguyên tử; timestamp freshness, replay TTL, key rotation và fail-closed không bị bỏ qua.
-- [ ] Authentication và authorization tách riêng; suite mạnh không tự cấp quyền cao.
-- [ ] Có golden vectors độc lập V1/V2, JCA known-answer tests và mutation tests algorithm/version/body/URI/header.
-- [ ] Có test HTTP qua proxy TLS, Host/authority, query encoding, forwarded headers và body transform.
-- [ ] Có rollout cohort, ngày sunset, kế hoạch key provisioning, rollback không mở lại suite đã cấm, runbook 401.
-- [ ] Log/metrics chỉ dùng route, version/suite enum, reason/outcome hữu hạn; không ghi secret, nonce, signature hoặc canonical bytes chứa dữ liệu thật.
+- [ ] Suites are specified by versioned IDs covering JCA algorithm, wire ID, tag length, Base64 grammar, and canonical bytes.
+- [ ] Client capability reflects tested code/runtime, not just an algorithm name in docs.
+- [ ] Server policy exists per endpoint/client/credential/time and **never** pulls allowed suites from unauthenticated client headers.
+- [ ] Key IDs and secrets are bound to tenant/client, key state, and allowed suites; revoked keys cannot be used.
+- [ ] Client minimum suite is provisioned from a trusted source; no automatic downgrade on 401/timeout.
+- [ ] Suite/version/algorithm along with clientId/keyId/timestamp/nonce are in signed data; body/method/URI/headers match the signed field scope.
+- [ ] Verifier uses a hard-coded allowlist mapping, never passing raw algorithm headers directly to `Mac.getInstance`.
+- [ ] `none`, truncated tags, or unbounded multi-suite/multi-key trial fallbacks are rejected.
+- [ ] Capability discovery uses TLS with certificate validation, cache expiry, and rollback protection fitting the threat model.
+- [ ] Client/gateway/backend compatibility matrix is explicit, covering multi-node rolling deployments and direct-backend bypass.
+- [ ] Only after a valid HMAC is the nonce atomically checked/claimed; timestamp freshness, replay TTL, key rotation, and fail-closed behavior are enforced.
+- [ ] Authentication and authorization remain separate; stronger suites never confer higher privileges.
+- [ ] Independent V1/V2 golden vectors, JCA known-answer tests, and mutation tests for algorithm/version/body/URI/headers exist.
+- [ ] HTTP tests run through TLS proxy covering Host/authority, query encoding, forwarded headers, and body transforms.
+- [ ] Cohort rollout, sunset dates, key provisioning plans, rollbacks that never reopen banned suites, and 401 runbooks are prepared.
+- [ ] Logs/metrics use only bounded route, version/suite enum, and reason/outcome values; never log secrets, nonces, signatures, or live canonical bytes.
 
-## 21. Câu hỏi tự đánh giá
+## 21. Self-assessment questions
 
-1. Sự khác nhau giữa “client có thể dùng HMAC-V2” và “server cho client đó dùng HMAC-V2” là gì?
-2. Vì sao header `X-Client-Capabilities` không thể tự chứng minh danh tính hoặc quyền chọn suite?
-3. Một suite ID có cần cố định cả canonical request, signature encoding và tag length hay chỉ tên hash?
-4. Tại sao dùng `Mac.getInstance(request.getHeader("X-Hmac-Algorithm"))` trực tiếp là thiết kế rủi ro?
-5. Ký `X-Hmac-Version` có tự ngăn một client còn biết khóa cũ tạo request V1 khi server vẫn cho phép V1 không?
-6. Trong migration, vì sao 401 của V2 không phải tín hiệu để thử V1 tự động?
-7. Nếu client chỉ hỗ trợ V1 còn minimum policy đã là V2, client nên làm gì?
-8. Vì sao secret `aabbcc` dưới dạng UTF-8 khác với byte secret giải mã từ hex `AA BB CC`?
-9. HMAC-V2 dùng `HmacSHA512` có bắt buộc đổi body digest sang SHA-512 không?
-10. Hai version cùng được triển khai, nhưng key V2-only bị dùng để ký V1: server nên xử lý thế nào?
-11. Vì sao không nên thử mọi secret của mọi tenant để tìm một MAC khớp?
-12. Khi gateway rewrite Host/path, vị trí nào có thể verify canonical public target đúng?
-13. Một hệ thống có gateway A hỗ trợ V2 nhưng gateway B chỉ V1 nên làm gì trước khi chuyển cohort client?
-14. Tag của HMAC-SHA512 đầy đủ dài bao nhiêu byte, và điều gì xảy ra nếu API chỉ nhận tag 32 byte ở V2?
-15. MAC đúng nhưng nonce đã dùng hoặc timestamp expired có đủ để tạo authenticated principal không?
-16. Vì sao suite algorithm mới không thể thay việc kiểm authorization `orders:write`?
-17. Capability discovery có thể chịu downgrade hoặc replay metadata như thế nào nếu không kiểm nguồn/thời hạn?
-18. Cần test những input nào để phát hiện header duplicate, algorithm mismatch và body tampering?
-19. Vì sao cần có golden vectors độc lập chứ không chỉ test signer và verifier dùng chung một canonicalizer?
-20. Sự khác nhau giữa rotation shared secret và migration canonical/algorithm suite là gì?
-21. Sau sunset V1, rollback phần mềm có nên tự động mở lại V1 không?
-22. Metric nào giúp phân biệt lỗi unsupported suite, key/suite mismatch, signature invalid và replay store unavailable?
-23. Khi client retry request có side effect, vì sao nonce mới không thay thế idempotency key nghiệp vụ?
-24. Điều kiện nào chứng minh một client SDK thực sự hỗ trợ HMAC-V2 trên mọi runtime mục tiêu?
+1. What is the difference between "a client can use HMAC-V2" and "the server permits that client to use HMAC-V2"?
+2. Why can an `X-Client-Capabilities` header never prove identity or grant the right to pick a suite?
+3. Must a suite ID fix canonical request, signature encoding, and tag length, or just the hash name?
+4. Why is passing `Mac.getInstance(request.getHeader("X-Hmac-Algorithm"))` directly a risky design?
+5. Does signing `X-Hmac-Version` alone stop a client holding an old key from crafting a V1 request while the server still permits V1?
+6. During migration, why is a V2 401 not a signal to retry V1 automatically?
+7. If a client only supports V1 while minimum policy is already V2, what should the client do?
+8. Why is a secret `"aabbcc"` in UTF-8 different from secret bytes decoded from hex `AA BB CC`?
+9. Does `HMAC-V2` using `HmacSHA512` require changing the body digest to SHA-512?
+10. Both versions are deployed, but a V2-only key is used to sign V1: how should the server respond?
+11. Why must the server not try every tenant's secrets until a MAC matches?
+12. When a gateway rewrites Host/path, where can the canonical public target be verified accurately?
+13. If Gateway A supports V2 while Gateway B only supports V1, what must happen before migrating a client cohort?
+14. How many bytes long is a full HMAC-SHA512 tag, and what happens if the API accepts a 32-byte tag in V2?
+15. Is a valid MAC with a reused nonce or expired timestamp enough to create an authenticated principal?
+16. Why can a stronger algorithm suite never replace the `orders:write` authorization check?
+17. How can capability discovery suffer downgrade or metadata replay if source/expiry are unchecked?
+18. Which test inputs catch duplicate headers, algorithm mismatch, and body tampering?
+19. Why are independent golden vectors necessary instead of testing only with a signer and verifier sharing one canonicalizer?
+20. What is the difference between shared secret rotation and canonical/algorithm suite migration?
+21. After V1 sunset, should a software rollback automatically re-enable V1?
+22. Which metrics distinguish unsupported suite, key/suite mismatch, invalid signature, and replay store unavailable?
+23. When a client retries a side-effecting request, why does a new nonce not replace a business idempotency key?
+24. What proves a client SDK genuinely supports HMAC-V2 on every target runtime?
 
-**Ghi nhớ:** **Client capability** là khả năng kỹ thuật của client, **không phải quyền tự quyết thuật toán xác thực**. Algorithm agility an toàn đòi hỏi **suite/version rõ ràng, policy server-side theo credential, lựa chọn từ nguồn tin cậy, ràng buộc suite vào canonical bytes, không fallback âm thầm**, và kiểm thử tương thích xuyên client/gateway/server. Dù dùng HMAC-SHA256 hay HMAC-SHA512, request chỉ được xác thực khi MAC đúng, key còn hiệu lực, timestamp/nonce chống replay đạt yêu cầu; quyền nghiệp vụ vẫn phải được kiểm riêng.
+**Takeaway:** **Client capability** is a technical ability of the client, **not authority to choose the authentication algorithm**. Safe algorithm agility requires **explicit suites/versions, server-side per-credential policies, selection from trusted sources, binding the suite into canonical bytes, zero silent fallback**, and end-to-end compatibility testing across client, gateway, and server. Whether using HMAC-SHA256 or HMAC-SHA512, a request is authenticated only when the MAC is valid, the key is active, and timestamp/nonce anti-replay passes; business permissions must still be checked independently.

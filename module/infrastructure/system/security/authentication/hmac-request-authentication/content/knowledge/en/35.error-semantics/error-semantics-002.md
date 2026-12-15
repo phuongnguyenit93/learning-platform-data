@@ -1,47 +1,47 @@
-# 403 Forbidden trong xác thực HMAC: chữ ký hợp lệ nhưng không đủ quyền
+# 403 Forbidden in HMAC Authentication: Valid Signature, Insufficient Permissions
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` hướng dẫn thiết kế xác thực HTTP request bằng **HMAC với shared secret**. Client và server thống nhất một **canonical request** gồm phương thức, URI/query, những header được ký và/hoặc body digest; server xác minh chữ ký, kiểm tra timestamp/nonce chống replay, xử lý key rotation và kiểm thử request đi qua proxy/gateway. Sau xác thực, hệ thống còn phải quyết định client có quyền thực hiện thao tác được yêu cầu hay không.
+The `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module teaches how to design HTTP request authentication using **HMAC with a shared secret**. Client and server agree on a **canonical request** consisting of the method, URI/query, signed headers, and/or body digest; the server verifies the signature, checks timestamp/nonce against replay, handles key rotation, and tests requests traversing a proxy/gateway. After authentication, the system must still decide whether the client is permitted to perform the requested operation.
 
-Đó là lý do HTTP **403 Forbidden** có ý nghĩa quan trọng. Trong một API HMAC, 403 thường biểu thị:
+That is why HTTP **403 Forbidden** matters. In an HMAC API, 403 typically indicates:
 
-> Server đã nhận diện được client thông qua một request có chữ ký hợp lệ, nhưng chính sách **authorization** không cho client thực hiện hành động hoặc truy cập tài nguyên này.
+> The server has identified the client via a request with a valid signature, but the **authorization** policy does not allow the client to perform this action or access this resource.
 
-Ví dụ: service `report-worker` ký chính xác request `POST /internal/payments`, nhưng key/client chỉ được cấp quyền đọc `PAYMENT_READ`. Server đã biết client là ai; từ chối bằng **403 Forbidden** vì không có `PAYMENT_CREATE`.
+For example: service `report-worker` properly signs a `POST /internal/payments` request, but its key/client is only granted read permission `PAYMENT_READ`. The server knows who the client is; it denies the request with **403 Forbidden** because it lacks `PAYMENT_CREATE`.
 
-Bài thuộc chương **Error semantics**, tập trung vào **403 Forbidden**. Sau bài học, người học có thể:
+This lesson belongs to the **Error semantics** chapter and focuses on **403 Forbidden**. After completing this lesson, learners will be able to:
 
-1. Phân biệt chắc chắn lỗi **authentication** (thường 401) với lỗi **authorization** (thường 403) trong giao thức HMAC.
-2. Nêu điều kiện tối thiểu trước khi trả 403: chữ ký HMAC hợp lệ, timestamp/nonce hợp lệ, key được chấp nhận, principal đã xác thực và quy tắc quyền từ chối.
-3. Dùng `GrantedAuthority`, `SecurityContext` và `AccessDeniedHandler` của Spring Security để xử lý 403 có chủ đích.
-4. Tránh rò rỉ thông tin key, tenant và tài nguyên qua response 403, đồng thời vẫn cung cấp đủ mã lỗi ổn định cho client.
-5. Kiểm thử 403 qua MVC/WebFlux, proxy/gateway và khi áp chính sách phân quyền ở tầng service.
+1. Confidently distinguish **authentication** failures (typically 401) from **authorization** failures (typically 403) in an HMAC protocol.
+2. State the minimum conditions before returning 403: valid HMAC signature, valid timestamp/nonce, accepted key, authenticated principal, and a denying permission rule.
+3. Use Spring Security's `GrantedAuthority`, `SecurityContext`, and `AccessDeniedHandler` to handle 403 intentionally.
+4. Avoid leaking key, tenant, and resource details through 403 responses while still providing stable error codes for clients.
+5. Test 403 across MVC/WebFlux, proxies/gateways, and service-layer authorization policies.
 
-> **Phạm vi:** Ví dụ dùng Spring Security 6.x, Spring Boot 3.x; mã Java phần lớn là Servlet/Spring MVC, kèm phần tích hợp WebFlux. Đây là bài về **ngữ nghĩa lỗi và phân quyền**, không phải một đặc tả triển khai HMAC đầy đủ.
+> **Scope:** Examples use Spring Security 6.x and Spring Boot 3.x; Java code is mostly Servlet/Spring MVC, accompanied by WebFlux integration. This is a lesson on **error semantics and authorization**, not a complete HMAC implementation specification.
 
-## 2. Quy tắc cốt lõi: chữ ký HMAC hợp lệ không đồng nghĩa được phép truy cập
+## 2. Core Rule: A Valid HMAC Signature Does Not Equal Permission to Access
 
-HMAC chứng minh bên gửi sở hữu shared secret tương ứng và những phần **được ký** của request không bị sửa đổi theo hợp đồng. Nó không tự chứng minh client được phép:
+HMAC proves that the sender possesses the corresponding shared secret and that the **signed** parts of the request have not been altered per the contract. It does not by itself prove the client is allowed to:
 
-- Tạo hoặc xóa một payment.
-- Đọc toàn bộ đơn hàng của một tenant khác.
-- Gọi API quản trị hệ thống.
-- Sử dụng một key ngoài phạm vi dịch vụ mà key đó được cấp.
+- Create or delete a payment.
+- Read all orders belonging to another tenant.
+- Call system administration APIs.
+- Use a key outside the service scope granted to that key.
 
-Để hiểu 403, phải tách ba lớp:
+To understand 403, three layers must be separated:
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ | Kết quả |
+| Layer | Question to Answer | Example | Outcome |
 | --- | --- | --- | --- |
-| **Request integrity** | Canonical request, chữ ký, timestamp và nonce có hợp lệ không? | HMAC signature khớp raw body và method/URI | Đi tiếp; nếu không thì xác thực thất bại |
-| **Authentication** | Key hợp lệ này thuộc client/service nào? | `keyId=report-key-2` thuộc `report-worker` | Xây `Authentication` đã xác thực |
-| **Authorization** | Client có quyền thực hiện hành động trên resource/tenant này không? | `report-worker` chỉ có `PAYMENT_READ` nhưng gọi POST | **403 Forbidden** |
+| **Request integrity** | Are the canonical request, signature, timestamp, and nonce valid? | HMAC signature matches raw body and method/URI | Proceed; otherwise authentication fails |
+| **Authentication** | Which client/service owns this valid key? | `keyId=report-key-2` belongs to `report-worker` | Build an authenticated `Authentication` |
+| **Authorization** | Does the client have permission to perform this action on this resource/tenant? | `report-worker` only has `PAYMENT_READ` but calls POST | **403 Forbidden** |
 
-Không bao giờ tạo authorities bằng cách tin `X-Role: ADMIN` hoặc một trường quyền do client tự khai báo chỉ vì HMAC hợp lệ. Quyền nên được lấy từ registry/policy **phía server**, ràng buộc với principal đã được xác minh; quyền trên tài nguyên cụ thể có thể cần kiểm tiếp ở service/domain layer.
+Never construct authorities by trusting `X-Role: ADMIN` or any client-declared permission field simply because the HMAC is valid. Permissions must come from a **server-side** registry/policy bound to the verified principal; permissions on specific resources may require further checks at the service/domain layer.
 
-### 2.1. Tình huống minh họa
+### 2.1. Illustrative Scenario
 
-Giả sử client A được cấp:
+Suppose client A is provisioned with:
 
 ```text
 clientId = reconciliation-worker
@@ -51,7 +51,7 @@ keyId = reconciliation-2026-b
 keyStatus = ACTIVE
 ```
 
-Client gửi:
+The client sends:
 
 ```http
 POST /internal/payments HTTP/1.1
@@ -65,74 +65,74 @@ X-Hmac-Signature: <signature>
 {"tenantId":"tenant-a","amount":100000}
 ```
 
-Nếu chữ ký, timestamp và nonce hợp lệ, server có thể tạo `Authentication` cho `reconciliation-worker` với authority `PAYMENT_READ`. `AuthorizationFilter` phát hiện route POST đòi `PAYMENT_CREATE` và từ chối bằng **403**. Không nên dùng 401 ở đây vì client đã xác thực thành công.
+If the signature, timestamp, and nonce are valid, the server can create an `Authentication` for `reconciliation-worker` with authority `PAYMENT_READ`. `AuthorizationFilter` detects that the POST route requires `PAYMENT_CREATE` and denies it with **403**. Do not use 401 here because the client authenticated successfully.
 
-Nếu cùng request có chữ ký sai hoặc key đã bị thu hồi thì đó lại là **authentication failure**, thường được trả 401. Một client hợp lệ không có quyền ghi cũng không được “nâng quyền” chỉ bằng cách ký đúng một request ghi.
+If the same request had an invalid signature or a revoked key, that would be an **authentication failure**, typically returning 401. A valid client lacking write permission cannot “escalate” privileges merely by signing a write request properly.
 
-## 3. Phân biệt 403 với các HTTP status dễ nhầm
+## 3. Distinguishing 403 from Easily Confused HTTP Status Codes
 
-| Trường hợp | Mã thường dùng | Lý do |
+| Scenario | Typically Used Code | Reason |
 | --- | --- | --- |
-| Thiếu/sai HMAC signature, key ID không hợp lệ, key bị thu hồi/hết hiệu lực | **401 Unauthorized** | Chưa có danh tính được xác thực chấp nhận cho request |
-| Timestamp ngoài cửa sổ, nonce đã sử dụng, chữ ký không khớp body | **401 Unauthorized** | Request không vượt qua xác thực HMAC/freshness/replay |
-| HMAC và principal hợp lệ nhưng thiếu `PAYMENT_CREATE` | **403 Forbidden** | Xác thực thành công, bị chính sách quyền từ chối |
-| Principal được xác thực nhưng không thuộc tenant của payment | **403**, hoặc **404** nếu chủ đích che giấu tài nguyên | Quyền trên resource/tenant bị từ chối |
-| JSON sai cú pháp hoặc thiếu field bắt buộc sau khi HMAC hợp lệ | **400 Bad Request** | Lỗi định dạng/validation của input |
-| Request body vượt giới hạn đã thiết lập | **413 Content Too Large** | Giới hạn payload, không phải quyền truy cập |
-| Không tồn tại route/tài nguyên, khi chính sách cho phép tiết lộ | **404 Not Found** | Resource/route không tồn tại hoặc được che giấu |
-| Client vượt rate limit | **429 Too Many Requests** | Cơ chế giới hạn lưu lượng |
-| Replay store/key registry tạm thời không sẵn sàng | **503 Service Unavailable** hoặc lỗi 5xx theo chính sách | Lỗi hạ tầng, phải **fail closed**; không tự chấp nhận request |
-| Phương thức không được hỗ trợ trên endpoint công khai | **405 Method Not Allowed** nếu chính sách routing cho phép | Sai method; security policy vẫn có thể từ chối trước MVC |
+| Missing/wrong HMAC signature, invalid key ID, revoked/expired key | **401 Unauthorized** | No accepted authenticated identity for the request |
+| Timestamp outside window, used nonce, signature mismatches body | **401 Unauthorized** | Request failed HMAC/freshness/replay verification |
+| Valid HMAC and principal, but missing `PAYMENT_CREATE` | **403 Forbidden** | Authentication succeeded; denied by permission policy |
+| Authenticated principal does not belong to the payment's tenant | **403**, or **404** if intentionally hiding resources | Access to resource/tenant denied |
+| Malformed JSON or missing required field after valid HMAC | **400 Bad Request** | Input formatting/validation error |
+| Request body exceeds configured limit | **413 Content Too Large** | Payload limit, not access permission |
+| Route/resource does not exist, when policy allows revealing | **404 Not Found** | Resource/route non-existent or hidden |
+| Client exceeds rate limit | **429 Too Many Requests** | Traffic throttling mechanism |
+| Replay store/key registry temporarily unavailable | **503 Service Unavailable** or 5xx per policy | Infrastructure error; must **fail closed**, never auto-accept |
+| Unsupported HTTP method on a public endpoint | **405 Method Not Allowed** if routing policy permits | Wrong method; security policy may still reject before MVC |
 
-Các mã trên là **chính sách thiết kế điển hình** cho một API HMAC. Trong HTTP, 403 có nghĩa server hiểu request nhưng từ chối thực hiện; chuẩn không bắt buộc chỉ xuất hiện sau khi xác thực. Tuy nhiên, để client HMAC phân biệt rõ nguyên nhân và để hệ thống dễ kiểm toán, thông lệ của bài này là: **401 cho xác thực thất bại; 403 cho danh tính đã xác thực nhưng thiếu quyền**.
+The codes above represent a **typical design policy** for an HMAC API. In HTTP, 403 means the server understood the request but refuses to authorize it; the specification does not mandate it only appears after authentication. However, so HMAC clients can clearly distinguish causes and systems remain auditable, this lesson's convention is: **401 for failed authentication; 403 for an authenticated identity lacking permissions**.
 
-### 3.1. Cách hiểu chính xác về HTTP 401
+### 3.1. Understanding HTTP 401 Properly
 
-Tên `401 Unauthorized` trong HTTP dễ gây nhầm: ý nghĩa chủ yếu là thiếu **authentication credentials** hợp lệ. Theo HTTP authentication framework, response 401 gắn với `WWW-Authenticate` challenge phù hợp với cơ chế xác thực được hỗ trợ. Nếu thiết kế dùng một HMAC scheme riêng qua các header `X-Hmac-*`, cần đặc tả rõ challenge và hành vi client; **không trả `WWW-Authenticate: Bearer` hay `Basic` một cách máy móc** nếu API không dùng các scheme đó.
+The name `401 Unauthorized` in HTTP is misleading: its primary meaning is the lack of valid **authentication credentials**. Under the HTTP authentication framework, a 401 response carries a `WWW-Authenticate` challenge matching the supported authentication scheme. If a design uses a custom HMAC scheme via `X-Hmac-*` headers, the challenge and client behavior must be explicitly specified; **do not mechanically return `WWW-Authenticate: Bearer` or `Basic`** if the API does not use those schemes.
 
-Response **403** không phải lời nhắc ký lại bằng cùng key. Client có thể cần được admin cấp quyền, dùng identity khác được phép hoặc thay đổi hành động. Tự động đổi nonce/timestamp rồi retry ngay một request 403 thường không giải quyết được việc thiếu authority.
+A **403** response is not a prompt to re-sign with the same key. The client may need an administrator to grant permissions, use another authorized identity, or change the action. Automatically swapping nonce/timestamp and retrying a 403 request immediately will normally not resolve missing authority.
 
-### 3.2. 403 và 404 khi cần che giấu tài nguyên
+### 3.2. 403 and 404 When Resources Must Be Hidden
 
-Với tài nguyên nhạy cảm, backend có thể chủ động trả **404** thay vì **403** để không tiết lộ sự tồn tại của resource với principal không có quyền. Đây phải là policy nhất quán cho từng nhóm API, không phải behavior tình cờ của exception mapper.
+For sensitive resources, the backend may intentionally return **404** instead of **403** to avoid revealing the existence of a resource to an unauthorized principal. This must be a consistent policy per API group, not accidental behavior from an exception mapper.
 
-Ví dụ, `GET /tenants/tenant-b/payments/P-1001` do client chỉ thuộc `tenant-a` gọi có thể được xử lý như “không tìm thấy” theo chính sách chống enumeration. Nhưng đổi mã status không thay thế kiểm phân quyền; response time, error detail và query behavior cũng phải được thiết kế để tránh lộ thông tin.
+For example, `GET /tenants/tenant-b/payments/P-1001` called by a client belonging only to `tenant-a` can be handled as “not found” under an anti-enumeration policy. Yet changing the status code does not replace authorization checks; response time, error detail, and query behavior must also be designed to prevent information leaks.
 
-## 4. Trình tự tạo ra 403 trong Spring Security
+## 4. Sequence Producing 403 in Spring Security
 
 ```mermaid
 flowchart TD
-    A["HTTP request đến HMAC security chain"] --> B{"Key, signature, timestamp, nonce hợp lệ?"}
-    B -- "Không" --> C["AuthenticationEntryPoint / 401"]
-    B -- "Có" --> D["Authentication đã xác thực trong SecurityContext"]
-    D --> E{"Authority và quyền resource/tenant?"}
-    E -- "Đủ quyền" --> F["Controller / service"]
-    E -- "Thiếu quyền" --> G["AccessDeniedException"]
-    G --> H{"Principal được xem là anonymous/chưa xác thực?"}
-    H -- "Có" --> C
-    H -- "Không" --> I["AccessDeniedHandler / 403"]
+    A["HTTP request reaches HMAC security chain"] --> B{"Key, signature, timestamp, nonce valid?"}
+    B -- "No" --> C["AuthenticationEntryPoint / 401"]
+    B -- "Yes" --> D["Authenticated Authentication in SecurityContext"]
+    D --> E{"Sufficient authority and resource/tenant permission?"}
+    E -- "Permitted" --> F["Controller / service"]
+    E -- "Insufficient permission" --> G["AccessDeniedException"]
+    G --> H{"Principal considered anonymous/unauthenticated?"}
+    H -- "Yes" --> C
+    H -- "No" --> I["AccessDeniedHandler / 403"]
 ```
 
-Một số thành phần quan trọng:
+Key components:
 
-| Thành phần | Nhiệm vụ |
+| Component | Responsibility |
 | --- | --- |
-| `Authentication` | Chứa principal, trạng thái authenticated, authorities |
-| `SecurityContextHolder` | Giữ SecurityContext trong xử lý Servlet hiện tại |
-| `AuthorizationFilter` | Áp các quy tắc `authorizeHttpRequests` cho request |
-| `AuthorizationManager` | Quyết định cấp hay từ chối quyền theo chính sách |
-| `AccessDeniedException` | Biểu diễn thất bại trong authorization |
-| `ExceptionTranslationFilter` | Chuyển một số `AuthenticationException`/`AccessDeniedException` downstream sang xử lý HTTP tương ứng |
-| `AuthenticationEntryPoint` | Bắt đầu xử lý request chưa xác thực, thường trả 401 |
-| `AccessDeniedHandler` | Xử lý request đã xác thực nhưng bị từ chối quyền, thường trả 403 |
+| `Authentication` | Holds principal, authenticated state, authorities |
+| `SecurityContextHolder` | Holds SecurityContext during current Servlet processing |
+| `AuthorizationFilter` | Applies `authorizeHttpRequests` rules to the request |
+| `AuthorizationManager` | Decides whether to grant or deny access per policy |
+| `AccessDeniedException` | Represents an authorization failure |
+| `ExceptionTranslationFilter` | Translates downstream `AuthenticationException`/`AccessDeniedException` into corresponding HTTP responses |
+| `AuthenticationEntryPoint` | Commences handling for unauthenticated requests, typically returning 401 |
+| `AccessDeniedHandler` | Handles authenticated requests denied permission, typically returning 403 |
 
-**Điểm dễ sai:** `ExceptionTranslationFilter` không đảm bảo bắt được `AuthenticationException` do một custom filter **nằm trước nó** ném ra. HMAC filter nên gọi `AuthenticationEntryPoint` hoặc xử lý 401 phù hợp ngay tại filter khi signature không hợp lệ. Ngược lại, lỗi quyền từ `AuthorizationFilter` được chuyển cho `AccessDeniedHandler` khi principal đã xác thực.
+**Common pitfall:** `ExceptionTranslationFilter` is not guaranteed to catch an `AuthenticationException` thrown by a custom filter **placed before it**. The HMAC filter should invoke `AuthenticationEntryPoint` or handle 401 directly inside the filter when a signature is invalid. Conversely, permission failures from `AuthorizationFilter` are routed to `AccessDeniedHandler` when the principal is authenticated.
 
-`@ControllerAdvice` thường không xử lý những lỗi 401/403 đã được security filter chain phản hồi **trước** `DispatcherServlet`. Với lỗi authorization ở method-level, luồng xử lý còn phụ thuộc MVC exception resolver và cách exception được truyền trở lại filter; cần kiểm thử cả tầng web và service, không chỉ dựa vào một handler duy nhất.
+`@ControllerAdvice` generally does not handle 401/403 errors already responded to by the security filter chain **before** `DispatcherServlet`. For method-level authorization errors, the flow depends on the MVC exception resolver and how exceptions propagate back to filters; test both web and service layers rather than relying on a single handler.
 
-## 5. Xây Authentication và quyền theo nguồn tin cậy
+## 5. Building Authentication and Permissions from a Trusted Source
 
-Sau khi verifier đã xác minh key, signature, freshness và nonce, ứng dụng có thể tạo:
+Once the verifier has validated the key, signature, freshness, and nonce, the application can construct:
 
 ```java
 import java.util.List;
@@ -142,8 +142,9 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
 record HmacClientPrincipal(String clientId, String tenantId) {}
 
-// Các giá trị minh họa bên dưới phải được lấy từ registry/policy phía server
-// sau khi xác minh HMAC thành công; không lấy role trực tiếp từ HTTP header.
+// The illustrative values below must be retrieved from a server-side
+// registry/policy after successful HMAC verification; never take roles
+// directly from an HTTP header.
 HmacClientPrincipal principal =
     new HmacClientPrincipal("reconciliation-worker", "tenant-a");
 
@@ -155,27 +156,27 @@ Authentication authentication =
     );
 ```
 
-Nếu route `POST /internal/payments` yêu cầu `PAYMENT_CREATE`, principal có chữ ký hợp lệ trên vẫn nhận **403** vì authorities không đáp ứng điều kiện. Lưu ý:
+If route `POST /internal/payments` requires `PAYMENT_CREATE`, the validly signed principal above still receives **403** because its authorities do not satisfy the condition. Notes:
 
-- `hasAuthority("PAYMENT_CREATE")` so khớp chính xác chuỗi authority; không tự thêm prefix.
-- `hasRole("ADMIN")` thường kiểm `ROLE_ADMIN` theo prefix role mặc định của Spring Security. Chọn một quy ước và áp thống nhất.
-- `isAuthenticated() == true` biểu thị kết quả xác thực, không đồng nghĩa đủ quyền với mọi route.
-- Với multi-tenant, cả authority route và quyền trên `tenantId`/tài nguyên phải được kiểm tra. Chữ ký hợp lệ từ client tenant A không được dùng để tạo giao dịch cho tenant B chỉ nhờ thay body.
+- `hasAuthority("PAYMENT_CREATE")` matches the exact authority string without adding a prefix.
+- `hasRole("ADMIN")` typically checks `ROLE_ADMIN` per Spring Security's default role prefix. Choose one convention and apply it consistently.
+- `isAuthenticated() == true` indicates the authentication result, not sufficient permission for every route.
+- In multi-tenant systems, both route authority and permissions on `tenantId`/resources must be checked. A valid signature from a tenant A client must never create transactions for tenant B merely by changing the body.
 
-**Phân biệt key status và permission:** Key `REVOKED`/`EXPIRED` không còn là credential được chấp nhận nên verifier thất bại (401 theo chính sách bài này). Key còn `ACTIVE`, HMAC hợp lệ, nhưng principal thiếu quyền nghiệp vụ thì 403. Trong giai đoạn rotation, key cũ còn trong cửa sổ chấp nhận vẫn có thể được xác thực; quyền của client vẫn phải được kiểm tra độc lập.
+**Distinguishing key status and permissions:** A `REVOKED`/`EXPIRED` key is no longer an accepted credential, so the verifier fails (401 under this lesson's policy). An `ACTIVE` key with a valid HMAC where the principal lacks business permission yields 403. During key rotation, an old key still inside its acceptance window can authenticate; the client's permissions must still be checked independently.
 
-## 6. Ví dụ Spring MVC: cấu hình 403 bằng AccessDeniedHandler
+## 6. Spring MVC Example: Configuring 403 with AccessDeniedHandler
 
-Ví dụ ứng dụng công bố:
+Suppose the application exposes:
 
-| Route | Yêu cầu | Khi HMAC hợp lệ nhưng thiếu authority |
+| Route | Requirement | When HMAC Is Valid but Authority Is Missing |
 | --- | --- | --- |
 | `POST /internal/payments` | `PAYMENT_CREATE` | 403 |
 | `GET /internal/payments/{id}` | `PAYMENT_READ` | 403 |
 
-Ta giả định đã có thành phần `HmacVerifier` xác minh đầy đủ canonical request, body digest, key lifecycle, timestamp và nonce, rồi trả về `Authentication` đã xác thực. Nếu verifier đọc raw request body từ stream, cần wrapper/replay có giới hạn để controller vẫn đọc được `@RequestBody`; xử lý đó thuộc tầng verifier/filter và phải được kiểm thử riêng.
+Assume an `HmacVerifier` component exists that fully verifies the canonical request, body digest, key lifecycle, timestamp, and nonce, returning an authenticated `Authentication`. If the verifier reads the raw request body from the stream, a bounded wrapper/replay mechanism is needed so controllers can still read `@RequestBody`; that handling belongs to the verifier/filter layer and must be tested separately.
 
-### 6.1. Định nghĩa giao diện và custom authentication filter
+### 6.1. Defining the Interface and Custom Authentication Filter
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -188,7 +189,7 @@ public interface HmacVerifier {
 }
 ```
 
-Filter chuyển kết quả xác thực vào `SecurityContext` rồi để authorization quyết định quyền:
+The filter places the authentication result into `SecurityContext` and lets authorization make the permission decision:
 
 ```java
 import jakarta.servlet.FilterChain;
@@ -253,13 +254,13 @@ public final class HmacAuthenticationFilter extends OncePerRequestFilter {
 }
 ```
 
-Filter **không kiểm `PAYMENT_CREATE`**; nó chỉ nhận diện client. Không map thiếu authority sang `BadCredentialsException`, vì như vậy sẽ trả 401 cho một client đã có chữ ký hợp lệ. Khi `AuthorizationFilter` phía sau từ chối, Spring Security sử dụng cơ chế access denied.
+The filter **does not check `PAYMENT_CREATE`**; it only identifies the client. Do not map a missing authority to `BadCredentialsException`, as that would return 401 to a client with a valid signature. When the downstream `AuthorizationFilter` denies access, Spring Security invokes the access-denied mechanism.
 
-Nếu tầng xác thực có một lỗi hạ tầng (ví dụ nonce store không khả dụng), verifier phải **fail closed** nhưng không nên biến mọi `RuntimeException` thành “invalid signature”. Mã HTTP cho outage và nội dung trả client cần chính sách riêng; tuyệt đối không cho đi tiếp vì kho nonce đang lỗi.
+If the authentication layer encounters an infrastructure error (e.g., nonce store unavailable), the verifier must **fail closed** without turning every `RuntimeException` into “invalid signature”. The HTTP status for outages and client-facing content require a dedicated policy; never let the request proceed simply because the nonce store is failing.
 
-### 6.2. Response 403 theo Problem Details
+### 6.2. 403 Response Using Problem Details
 
-Có thể dùng JSON theo dạng *Problem Details* để client phân biệt lỗi ổn định:
+JSON formatted per *Problem Details* can provide stable client error differentiation:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -274,9 +275,9 @@ Cache-Control: no-store
 }
 ```
 
-Không nên trả `"missingAuthority":"SUPER_ADMIN"`, danh sách roles, trạng thái key, secret, canonical string, chữ ký kỳ vọng hay nội dung giao dịch nhạy cảm. Có thể thêm một `requestId` sinh bởi hạ tầng tin cậy để đội vận hành tra log.
+Do not return `"missingAuthority":"SUPER_ADMIN"`, lists of roles, key status, secrets, canonical strings, expected signatures, or sensitive transaction payloads. A `requestId` generated by trusted infrastructure may be added for operations log correlation.
 
-Ví dụ helper gửi JSON tĩnh, không nội suy dữ liệu client:
+Example helper sending static JSON without interpolating client data:
 
 ```java
 import jakarta.servlet.http.HttpServletResponse;
@@ -300,9 +301,9 @@ final class SecurityProblemResponses {
 }
 ```
 
-Helper trên chỉ được gọi với `title` do server định nghĩa sẵn như `"Forbidden"` hoặc `"Unauthorized"`; nếu cần detail động, hãy dùng JSON serializer với chính sách redaction. Nó chỉ minh họa format; production có thể dùng `ProblemDetail`/serializer để đồng nhất response.
+The helper above must only be called with server-defined `title` constants such as `"Forbidden"` or `"Unauthorized"`; if dynamic details are needed, use a JSON serializer with a redaction policy. It only illustrates the format; production code can use `ProblemDetail`/a serializer for uniform responses.
 
-### 6.3. AuthenticationEntryPoint và AccessDeniedHandler
+### 6.3. AuthenticationEntryPoint and AccessDeniedHandler
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -316,8 +317,8 @@ class HmacErrorHandlers {
     @Bean
     AuthenticationEntryPoint hmacEntryPoint() {
         return (request, response, exception) -> {
-            // Đây là challenge minh họa cho HMAC scheme do API tự đặc tả;
-            // không mặc nhiên áp dụng cho mọi HMAC protocol.
+            // Illustrative challenge for a custom API-specified HMAC scheme;
+            // does not apply by default to every HMAC protocol.
             response.setHeader(
                 "WWW-Authenticate",
                 "HMAC realm=\"internal-api\""
@@ -338,11 +339,11 @@ class HmacErrorHandlers {
 }
 ```
 
-`AuthenticationEntryPoint` chịu trách nhiệm cho lỗi chưa xác thực, trong đó có chữ ký HMAC sai. Nếu API không dùng scheme `HMAC` theo cách ví dụ định nghĩa, hãy thiết kế `WWW-Authenticate` và hướng dẫn client theo giao thức thực tế; không coi tên `HMAC` trong snippet là một scheme liên thông mặc định.
+`AuthenticationEntryPoint` handles unauthenticated failures, including invalid HMAC signatures. If the API does not use the `HMAC` scheme as defined in the example, design `WWW-Authenticate` and client documentation per the actual protocol; do not treat the `HMAC` name in the snippet as a universal interoperable scheme.
 
-`AccessDeniedHandler` chỉ chạy cho các lỗi từ chối quyền được Spring Security chuyển đến nó; nó không phải một bộ bắt mọi HTTP 403 do proxy, Spring MVC, CORS hoặc code nghiệp vụ phát sinh.
+`AccessDeniedHandler` only runs for authorization denials routed to it by Spring Security; it does not catch every HTTP 403 emitted by proxies, Spring MVC, CORS, or business code.
 
-### 6.4. SecurityFilterChain phân quyền theo từng endpoint
+### 6.4. Endpoint-Level Authorization in SecurityFilterChain
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -412,24 +413,24 @@ class HmacPaymentSecurityConfig {
 }
 ```
 
-Ví dụ thể hiện các điểm sau:
+This example demonstrates the following points:
 
-- Chain HMAC được chọn theo **method/path**, không theo sự tồn tại của `X-Hmac-Signature`. Thiếu chữ ký vẫn vào chain HMAC và nhận 401.
-- HMAC filter chạy trước authorization. Khi verifier trả `Authentication` đã xác thực, `AuthorizationFilter` kiểm authorities và dùng `AccessDeniedHandler` trả 403 nếu thiếu.
-- Chain dự phòng từ chối những route không thuộc hợp đồng; **mã status cuối cùng của fallback** còn phụ thuộc cấu hình entry point và request có được xác thực hay không, nên không mặc định mọi `denyAll()` sẽ trả 403.
-- Cấu hình `STATELESS` giúp request tiếp theo phải được ký lại; không biến xác thực HMAC của một request thành session.
-- `csrf.disable()` ở đây chỉ dành cho API machine-to-machine stateless không dựa vào browser cookie. Không tắt CSRF trên những phần dùng session/cookie mà chưa có thiết kế riêng.
-- Ví dụ khởi tạo filter trực tiếp trong SecurityFilterChain nhằm tránh Spring Boot tự đăng ký một filter bean như servlet filter chạy ngoài chuỗi bảo mật. Nếu dùng filter bean, cần kiểm soát registration để không chạy trùng.
+- The HMAC chain is selected by **method/path**, not by the presence of `X-Hmac-Signature`. Missing signatures still enter the HMAC chain and receive 401.
+- The HMAC filter runs before authorization. When the verifier returns an authenticated `Authentication`, `AuthorizationFilter` checks authorities and uses `AccessDeniedHandler` to return 403 if insufficient.
+- The fallback chain denies unpublished routes; the **final status code of the fallback** also depends on entry point configuration and whether the request is authenticated, so do not assume every `denyAll()` always returns 403.
+- `STATELESS` ensures subsequent requests must be re-signed; it prevents turning one request's HMAC authentication into a session.
+- `csrf.disable()` here applies only to stateless machine-to-machine APIs not relying on browser cookies. Do not disable CSRF on session/cookie-backed endpoints without dedicated design.
+- Instantiating the filter directly inside `SecurityFilterChain` prevents Spring Boot from auto-registering a filter bean as a standalone servlet filter outside the security chain. If using a filter bean, control registration so it does not run twice.
 
-## 7. 403 do quyền route và 403 do quyền tài nguyên
+## 7. 403 from Route Permissions vs. 403 from Resource Permissions
 
-Một hệ thống thực có thể cần hai lớp authorization:
+A real system often needs two authorization layers:
 
-**Lớp HTTP route:** `hasAuthority("PAYMENT_READ")` quyết định client có thể gọi loại endpoint đọc payment hay không.
+**HTTP route layer:** `hasAuthority("PAYMENT_READ")` decides whether the client may call the payment-reading endpoint category at all.
 
-**Lớp domain/resource:** Client có được đọc payment cụ thể thuộc tenant đó không? Key của `tenant-a` không mặc nhiên được phép đọc payment của `tenant-b`, dù cả hai client đều có quyền đọc chung.
+**Domain/resource layer:** Is the client allowed to read a specific payment belonging to that tenant? A key for `tenant-a` must not automatically read `tenant-b`'s payments, even if both clients hold general read authority.
 
-Ví dụ policy theo method security:
+Method-security policy example:
 
 ```java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -443,27 +444,27 @@ class PaymentQueryService {
         "@paymentAccess.canRead(authentication, #paymentId)"
     )
     public PaymentDto getPayment(String paymentId) {
-        // Lookup và trả dữ liệu nghiệp vụ.
+        // Look up and return business data.
         throw new UnsupportedOperationException("Example");
     }
 }
 ```
 
-Đây là ví dụ policy expression, cần bật `@EnableMethodSecurity`, cung cấp bean `paymentAccess` và triển khai `PaymentDto`/service thực tế. `paymentAccess` phải dùng dữ liệu tenant/resource đáng tin, không chỉ so sánh một header mà caller tự cung cấp. Với hệ thống reactive, dùng cơ chế reactive method security tương ứng.
+This is an example policy expression; it requires enabling `@EnableMethodSecurity`, providing the `paymentAccess` bean, and implementing the actual `PaymentDto`/service. `paymentAccess` must use trusted tenant/resource data rather than comparing a caller-supplied header. In reactive systems, use the corresponding reactive method security mechanism.
 
-Nếu phương thức từ chối, request có thể nhận 403 thông qua cơ chế method security và exception handling phù hợp. Một số ứng dụng chọn 404 để che giấu resource. Điều đó cần được xác định trong API contract, tránh response khác nhau giữa “không tồn tại” và “tồn tại nhưng không có quyền” làm lộ dữ liệu.
+If the method denies access, the request can receive 403 via method security and appropriate exception handling. Some applications choose 404 to conceal resource existence. That must be defined in the API contract so differences between “does not exist” and “exists without permission” do not leak data.
 
-### 7.1. Quyền có thể thay đổi trong khi key vẫn hợp lệ
+### 7.1. Permissions Can Change While a Key Remains Valid
 
-Key HMAC có thể tồn tại hàng tháng, nhưng authorities của client có thể bị thu hồi ngay lập tức. Đừng gắn quyền vào chữ ký rồi coi chúng có hiệu lực vô thời hạn. Quyền phải được tra từ nguồn cập nhật hoặc cơ chế cache có chính sách invalidation rõ ràng.
+An HMAC key may live for months, whereas a client's authorities can be revoked immediately. Do not bake permissions into the signature and treat them as valid indefinitely. Permissions must be queried from an up-to-date source or a cache with a clear invalidation policy.
 
-Trường hợp client ký đúng sau khi bị thu hồi `PAYMENT_CREATE` là **403** nếu key vẫn active và danh tính xác thực hợp lệ; trường hợp key bị revoke là **401** theo chính sách xác thực. Logging vận hành nên phân biệt hai nguyên nhân trong nội bộ nhưng không tiết lộ chi tiết kiểm tra key cho client ngoài.
+A client signing properly after losing `PAYMENT_CREATE` receives **403** if its key remains active and its authenticated identity is valid; a revoked key yields **401** under the authentication policy. Operational logging should distinguish the two causes internally without disclosing key verification details to external clients.
 
-## 8. WebFlux: 403 từ reactive AuthorizationWebFilter
+## 8. WebFlux: 403 from Reactive AuthorizationWebFilter
 
-Với Spring WebFlux, danh tính được truyền qua **Reactor Context** bằng `ReactiveSecurityContextHolder`, không đặt vào `SecurityContextHolder` kiểu ThreadLocal và mong các reactive operator nhìn thấy.
+In Spring WebFlux, identity propagates through the **Reactor Context** via `ReactiveSecurityContextHolder`—do not place it in a ThreadLocal `SecurityContextHolder` expecting reactive operators to see it.
 
-Một `WebFilter` HMAC hoặc `AuthenticationWebFilter` xác minh request, tạo `Authentication` đã xác thực và gắn nó cho pipeline:
+An HMAC `WebFilter` or `AuthenticationWebFilter` verifies the request, constructs an authenticated `Authentication`, and attaches it to the pipeline:
 
 ```java
 return chain.filter(exchange)
@@ -472,9 +473,9 @@ return chain.filter(exchange)
     );
 ```
 
-Đây là **đoạn trích**, chỉ được chạy sau khi verifier reactive đã xác thực signature, key, timestamp và nonce. `chain.filter(exchange)` phải được compose trong cùng publisher, tránh gọi `subscribe()` thủ công hoặc `block()` trên Netty event loop.
+This is a **snippet** that must only execute after the reactive verifier validates signature, key, timestamp, and nonce. `chain.filter(exchange)` must be composed in the same publisher; avoid manual `subscribe()` or `block()` calls on the Netty event loop.
 
-Nếu controller/service sau đó thiếu authority, cơ chế reactive authorization có thể trả 403. Có thể cấu hình handler:
+If the controller/service subsequently lacks an authority, reactive authorization can return 403. Handlers can be configured as follows:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -516,117 +517,117 @@ SecurityWebFilterChain reactiveHmacSecurity(
 }
 ```
 
-Ví dụ chỉ mô tả **authorization và response handlers**: phải thêm HMAC authentication `WebFilter`/`AuthenticationWebFilter` vào đúng `SecurityWebFilterChain`, cấu hình stateless `NoOpServerSecurityContextRepository`, matcher cụ thể và các chain khác theo thực tế trước khi dùng như một API hoàn chỉnh. Trong WebFlux, request không đi qua servlet filters hoặc `HttpServletRequest`.
+This example only shows **authorization and response handlers**: an HMAC authentication `WebFilter`/`AuthenticationWebFilter` must be added to the proper `SecurityWebFilterChain`, along with stateless `NoOpServerSecurityContextRepository`, specific matchers, and other chains before using it as a complete API. In WebFlux, requests do not traverse servlet filters or `HttpServletRequest`.
 
-Nếu cần trả body theo Problem Details trong reactive response, có thể serialize DTO theo JSON bằng `ServerHttpResponse.writeWith(...)` và dùng `DataBufferFactory` đúng cách; tránh gọi blocking response writer. Đừng để một `onErrorResume(...)` bắt tất cả exception từ controller rồi trả 401/403, vì sẽ che các lỗi nghiệp vụ và hạ tầng.
+If returning a Problem Details body in a reactive response, serialize the DTO to JSON using `ServerHttpResponse.writeWith(...)` and `DataBufferFactory` properly; avoid calling blocking response writers. Never use a blanket `onErrorResume(...)` catching all controller exceptions and returning 401/403, as that masks business and infrastructure errors.
 
-## 9. Nội dung response 403: nhất quán, đủ dùng và không tiết lộ thông tin
+## 9. 403 Response Content: Consistent, Useful, and Non-Disclosing
 
-Client cần biết request bị từ chối và có thể cần mã lỗi để hướng dẫn xử lý. Server cần giữ ranh giới bảo mật.
+Clients need to know the request was denied and may need an error code to guide handling. The server must preserve security boundaries.
 
-### 9.1. Trường nào nên/không nên trả?
+### 9.1. Which Fields Should or Should Not Be Returned?
 
-| Trường | Khuyến nghị | Lý do |
+| Field | Recommendation | Reason |
 | --- | --- | --- |
-| HTTP status `403` | Bắt buộc với ca này | Phân loại lỗi quyền |
-| `Content-Type: application/problem+json` | Nên dùng nếu toàn API đã chuẩn hóa Problem Details | Cho client parse ổn định |
-| `type`, `title`, `status` | Giá trị tĩnh theo contract | Không lộ chi tiết quyền |
-| `errorCode: ACCESS_DENIED` | Có thể bổ sung | Mã máy đọc ổn định nếu thống nhất với API |
-| `requestId` | Có thể bổ sung | Liên kết với log/trace; phải sanitize giá trị |
-| `Cache-Control: no-store` | Nên xem xét cho error response nhạy cảm | Tránh lưu thông tin không cần thiết |
-| Tên secret/key material và HMAC expected signature | **Không** | Tránh lộ dữ liệu xác thực |
-| Danh sách roles, scope nội bộ, tenant tồn tại/không tồn tại | **Tránh** | Hạn chế resource/permission enumeration |
-| Raw body hoặc canonical request có dữ liệu nhạy cảm | **Không** | Tránh rò thông tin nghiệp vụ |
-| Stack trace, tên class/filter hay query đến database | **Không** | Lộ chi tiết triển khai |
+| HTTP status `403` | Mandatory for this case | Classifies permission failure |
+| `Content-Type: application/problem+json` | Recommended if the API standardizes on Problem Details | Enables consistent client parsing |
+| `type`, `title`, `status` | Static values per contract | Does not disclose permission details |
+| `errorCode: ACCESS_DENIED` | Optional addition | Stable machine-readable code if agreed in API |
+| `requestId` | Optional addition | Correlates with logs/traces; must sanitize value |
+| `Cache-Control: no-store` | Worth considering for sensitive error responses | Avoids unnecessary caching of sensitive context |
+| Secret/key material names and expected HMAC signature | **No** | Prevents leaking authentication data |
+| Role lists, internal scopes, tenant existence/non-existence | **Avoid** | Limits resource/permission enumeration |
+| Raw body or canonical request containing sensitive data | **No** | Prevents leaking business data |
+| Stack traces, class/filter names, or database queries | **No** | Exposes implementation details |
 
-Khi client thiếu quyền, một thông báo tổng quát như `"Access denied"` hoặc `"You do not have permission to perform this operation"` thường đủ. Thông báo cấp quyền chi tiết có thể đưa vào tài liệu dành cho admin hoặc kênh hỗ trợ có kiểm soát, thay vì cho mọi caller.
+When a client lacks permission, a generic message like `"Access denied"` or `"You do not have permission to perform this operation"` is usually sufficient. Detailed permission documentation can belong in admin docs or controlled support channels rather than responses to every caller.
 
-### 9.2. 403 không có nghĩa “thử lại sau vài giây”
+### 9.2. 403 Does Not Mean “Retry in a Few Seconds”
 
-Với cùng danh tính và quyền không thay đổi, retry chỉ thay timestamp/nonce vẫn dẫn đến 403. Client nên:
+With the same identity and unchanged permissions, retrying by only changing the timestamp/nonce will still result in 403. Clients should:
 
-1. Kiểm tra action có phù hợp chức năng và quyền đã cấp không.
-2. Yêu cầu cấp quyền qua quy trình quản trị nếu cần.
-3. Đổi sang identity/key **đã được cấp quyền hợp lệ**, nếu ứng dụng có nhiều identity và policy cho phép.
-4. Không tự động spam retry hoặc gửi thêm nhiều phiên bản chữ ký để “vượt” 403.
+1. Check whether the action aligns with their granted functions and permissions.
+2. Request permission provisioning through administrative workflows if needed.
+3. Switch to another **validly authorized** identity/key if the application holds multiple identities and policy permits.
+4. Never automatically spam retries or send multiple signature variants to “get past” a 403.
 
-Nếu server từ chối tạm thời do rate limit, nên dùng `429` và chính sách retry thích hợp; nếu dependency quyền/nonce store đang outage, phân loại 5xx theo policy và fail closed. Như vậy client có hành vi retry đúng với từng loại lỗi.
+If the server temporarily rejects requests due to rate limits, use `429` with an appropriate retry policy; if the permission/nonce store dependency is in an outage, classify 5xx per policy and fail closed. That way clients follow the right retry behavior for each failure type.
 
-## 10. Các lỗi thường khiến hệ thống trả 403 sai
+## 10. Common Mistakes That Cause Incorrect 403 Responses
 
-### 10.1. Bắt mọi AuthenticationException rồi trả 403
+### 10.1. Catching Every AuthenticationException and Returning 403
 
-`AuthenticationException` biểu diễn lỗi xác thực. Nếu HMAC signature sai, timestamp quá hạn hoặc key bị revoke, response thường là 401 theo contract. Chuyển thành 403 làm client không biết request cần được ký lại/đổi credential và làm khó phân tích hệ thống.
+`AuthenticationException` represents an authentication failure. If the HMAC signature is wrong, timestamp is expired, or key is revoked, the response is normally 401 per contract. Turning it into 403 prevents the client from realizing it needs to re-sign/change credentials and complicates troubleshooting.
 
-**Cách xử lý:** HMAC filter xử lý authentication bằng `AuthenticationEntryPoint`; `AccessDeniedHandler` dành cho authorization denial với principal đã xác thực.
+**Fix:** Have the HMAC filter handle authentication via `AuthenticationEntryPoint`; reserve `AccessDeniedHandler` for authorization denials on authenticated principals.
 
-### 10.2. Bắt mọi AccessDeniedException rồi trả 401
+### 10.2. Catching Every AccessDeniedException and Returning 401
 
-Nếu chữ ký đã hợp lệ mà client thiếu `PAYMENT_CREATE`, trả 401 gây nhầm rằng key/timestamp/signature sai. Client có thể retry hàng loạt bằng nonce mới và vẫn bị chặn.
+If the signature is valid but the client lacks `PAYMENT_CREATE`, returning 401 misleads the client into thinking its key/timestamp/signature is wrong. The client may flood retries with fresh nonces and continue getting blocked.
 
-**Cách xử lý:** Không xóa `Authentication` hoặc đánh dấu principal là unauthenticated chỉ để điều chỉnh HTTP status; giữ rõ kết quả verifier, rồi cho authorization xử lý thiếu quyền.
+**Fix:** Do not clear `Authentication` or mark the principal unauthenticated merely to alter the HTTP status; preserve the verifier's outcome and let authorization handle missing permissions.
 
-### 10.3. Dùng permitAll để tránh 403
+### 10.3. Using permitAll to Avoid 403
 
-`permitAll()` có thể khiến một endpoint bỏ qua authorization check, trong khi filter HMAC vẫn chạy tùy cấu hình. Dùng `permitAll()` để làm “request đi được vào controller” là cách dễ tạo bypass nếu controller thiếu kiểm quyền.
+`permitAll()` may allow an endpoint to bypass authorization checks, while the HMAC filter still runs depending on configuration. Using `permitAll()` just to “let the request reach the controller” easily creates a bypass if the controller lacks permission checks.
 
-**Cách xử lý:** Cấu hình matcher, authentication filter và `authorizeHttpRequests` theo hợp đồng endpoint; route cần HMAC phải được bảo vệ kể cả khi client bỏ signature header.
+**Fix:** Configure matchers, the authentication filter, and `authorizeHttpRequests` per the endpoint contract; routes requiring HMAC must remain protected even when a client omits the signature header.
 
-### 10.4. Mặc định 403 từ CSRF là HMAC thiếu quyền
+### 10.4. Assuming a 403 from CSRF Means Missing HMAC Permission
 
-Trong ứng dụng có CSRF protection, một request POST có thể nhận 403 do thiếu/sai CSRF token **trước khi** tới authorization nghiệp vụ. Đây không chứng minh HMAC hợp lệ và thiếu authority.
+In an app with CSRF protection, a POST request may receive 403 due to a missing/invalid CSRF token **before** reaching business authorization. This does not prove the HMAC was valid and authority was missing.
 
-**Cách xử lý:** Đối với chain machine-to-machine stateless không dùng cookie, cấu hình CSRF phù hợp; với browser/cookie endpoints, giữ cơ chế CSRF. Quan sát mã nguyên nhân bên trong thay vì chỉ nhìn status.
+**Fix:** For stateless machine-to-machine chains not using cookies, configure CSRF appropriately; for browser/cookie endpoints, keep CSRF enabled. Inspect internal cause codes rather than looking only at the status code.
 
-### 10.5. Gateway trả 403 trước khi backend xác minh HMAC
+### 10.5. Gateway Returning 403 Before Backend Verifies HMAC
 
-WAF, gateway ACL, IP allowlist hoặc CORS policy có thể trả 403 trước khi request vào ứng dụng. Backend sẽ không có log verifier tương ứng; client nhìn thấy cùng status nhưng nguyên nhân khác.
+A WAF, gateway ACL, IP allowlist, or CORS policy may return 403 before the request ever reaches the application. The backend will have no corresponding verifier logs; the client sees the same status code, but the root cause is different.
 
-**Cách xử lý:** Correlate request ID giữa gateway và backend, phân biệt các mã lỗi nội bộ và kiểm policy tại từng hop. Không giải thích mọi response 403 là thiếu `GrantedAuthority`.
+**Fix:** Correlate request IDs between gateway and backend, distinguish internal error codes, and verify policies at each hop. Never explain every 403 response as a missing `GrantedAuthority`.
 
-### 10.6. Quên kiểm tenant/resource
+### 10.6. Forgetting Tenant/Resource Checks
 
-Chữ ký đúng và authority route đủ có thể vẫn cho phép thao tác sai tenant nếu chỉ kiểm `hasAuthority("PAYMENT_READ")`. Đây là thiếu **object-level authorization**, không phải thiếu HMAC.
+A valid signature and sufficient route authority can still permit operations on the wrong tenant if you only check `hasAuthority("PAYMENT_READ")`. That is a lack of **object-level authorization**, not a lack of HMAC.
 
-**Cách xử lý:** Service kiểm resource ownership/tenant scope theo dữ liệu tin cậy và thiết kế 403/404 phù hợp. Viết test riêng cho truy cập chéo tenant.
+**Fix:** Have services enforce resource ownership/tenant scope from trusted data and design 403/404 responses appropriately. Write dedicated tests for cross-tenant access.
 
-### 10.7. Dùng header role hoặc quyền do client gửi làm authority
+### 10.7. Using Client-Sent Role or Permission Headers as Authorities
 
-Ví dụ `X-Role: PAYMENT_CREATE` có thể được ký, nhưng vẫn do caller **tự chọn**. Nếu server dùng thẳng giá trị đó làm `GrantedAuthority`, một client có secret hợp lệ có thể tự nâng quyền.
+For example, `X-Role: PAYMENT_CREATE` might be signed, yet it is still **chosen by the caller**. If the server directly uses that value as a `GrantedAuthority`, any client holding a valid secret could self-escalate privileges.
 
-**Cách xử lý:** Authorities phải xuất phát từ registry/policy phía server và được gắn với key/client đã xác minh; trường được ký chỉ chống sửa đổi, không chứng minh tính hợp lệ của quyết định cấp quyền.
+**Fix:** Authorities must originate from a server-side registry/policy bound to the verified key/client; signing a field only prevents tampering in transit—it does not prove the legitimacy of an authorization grant.
 
-### 10.8. Xử lý sai quyền sau key rotation
+### 10.8. Mishandling Permissions After Key Rotation
 
-Key cũ đang trong cửa sổ chấp nhận có thể xác thực thành công nhưng quyền của client đã thay đổi. Nếu ứng dụng cache authorities quá lâu, 403 có thể đến muộn hoặc không xuất hiện.
+An old key within its acceptance window may authenticate successfully even though the client's permissions have changed. If the application caches authorities too long, 403 may arrive late or fail to trigger.
 
-**Cách xử lý:** Tách chính sách key lifecycle khỏi permission lifecycle; kiểm trạng thái key và quyền từ nguồn dữ liệu được quản lý với cache invalidation/TTL hợp lý.
+**Fix:** Decouple key lifecycle policy from permission lifecycle; retrieve key status and permissions from managed data sources with appropriate cache invalidation/TTLs.
 
-## 11. Kiểm thử hành vi 403 từ verifier đến controller
+## 11. Testing 403 Behavior from Verifier to Controller
 
-### 11.1. Thiết kế ma trận kiểm thử theo ba lớp
+### 11.1. Designing a Three-Layer Test Matrix
 
-| Request / trạng thái client | Authentication | Authorization | HTTP mong đợi |
+| Request / Client State | Authentication | Authorization | Expected HTTP |
 | --- | --- | --- | --- |
-| HMAC đúng, client có `PAYMENT_CREATE`, cùng tenant | PASS | PASS | 2xx/201 theo nghiệp vụ |
-| HMAC đúng, client chỉ có `PAYMENT_READ`, gọi POST | PASS | FAIL | **403** |
-| HMAC đúng, có `PAYMENT_CREATE` nhưng resource tenant khác | PASS | FAIL | **403** hoặc **404** theo policy |
-| HMAC đúng, client có `PAYMENT_READ`, gọi GET được phép | PASS | PASS | 2xx theo nghiệp vụ |
-| HMAC sai một byte | FAIL | Không đến bước xét quyền | **401** |
-| Thiếu signature/key ID | FAIL | Không xét quyền | **401** |
-| Key bị revoke hoặc ngoài cửa sổ rotation | FAIL | Không xét quyền | **401** |
-| Timestamp quá hạn/đi trước clock quá xa | FAIL | Không xét quyền | **401** |
-| Nonce gửi lại đã được chấp nhận | FAIL | Không xét quyền | **401** theo contract |
-| HMAC đúng nhưng JSON sai cú pháp | PASS | PASS nếu đủ quyền | **400** khi MVC parse lỗi |
-| Body quá giới hạn | Không cần xác minh hết | Không xét quyền | **413** |
-| Vượt quota/rate limit | Tùy vị trí limiter | Tùy pipeline | **429** |
-| Gateway/WAF chặn trước khi vào app | Không chạy verifier backend | Không chạy backend authz | Mã gateway quy định, có thể 403 |
-| Proxy thay path, header ký hoặc body khiến HMAC mismatch | FAIL | Không xét quyền | **401** hoặc lỗi gateway theo hợp đồng |
-| Quyền client vừa bị thu hồi, key vẫn active | PASS | FAIL | **403** |
+| Valid HMAC, client has `PAYMENT_CREATE`, same tenant | PASS | PASS | 2xx/201 per business logic |
+| Valid HMAC, client only has `PAYMENT_READ`, calls POST | PASS | FAIL | **403** |
+| Valid HMAC, has `PAYMENT_CREATE`, but resource belongs to another tenant | PASS | FAIL | **403** or **404** per policy |
+| Valid HMAC, client has `PAYMENT_READ`, allowed GET call | PASS | PASS | 2xx per business logic |
+| HMAC wrong by one byte | FAIL | Does not reach permission check | **401** |
+| Missing signature/key ID | FAIL | Permission not checked | **401** |
+| Revoked key or outside rotation window | FAIL | Permission not checked | **401** |
+| Expired timestamp / clock skew too far ahead | FAIL | Permission not checked | **401** |
+| Replayed nonce already accepted | FAIL | Permission not checked | **401** per contract |
+| Valid HMAC, but malformed JSON syntax | PASS | PASS if permitted | **400** when MVC fails to parse |
+| Body exceeds limit | Does not need full verify | Permission not checked | **413** |
+| Exceeds quota/rate limit | Depends on limiter position | Depends on pipeline | **429** |
+| Gateway/WAF blocks before entering app | Backend verifier does not run | Backend authz does not run | Gateway-defined code, possibly 403 |
+| Proxy alters path, signed headers, or body causing HMAC mismatch | FAIL | Permission not checked | **401** or gateway error per contract |
+| Client permission just revoked, key still active | PASS | FAIL | **403** |
 
-### 11.2. Unit test: đã xác thực nhưng thiếu authority
+### 11.2. Unit Test: Authenticated but Lacking Authority
 
-Để kiểm riêng logic trả 403 của security chain, có thể dùng một fake HMAC verifier trả Authentication đã xác thực. Test này không kiểm thuật toán HMAC; nhiệm vụ là chứng minh authorization không bị bỏ qua.
+To specifically test the security chain's 403 logic, you can use a fake HMAC verifier returning an authenticated `Authentication`. This test does not test the HMAC algorithm; its job is to prove authorization is not bypassed.
 
 ```java
 import java.util.List;
@@ -655,27 +656,27 @@ void validIdentityWithoutCreateAuthorityGets403() throws Exception {
 }
 ```
 
-Đây là đoạn **bên trong một JUnit test class** đã cấu hình `MockMvc`, fake/mock `verifier` và Spring Security filter chain thật. Nó kiểm đúng nghĩa 403, không đủ để chứng minh chữ ký đã được xác minh. Test HMAC tích hợp phải sử dụng chữ ký được fixture tạo theo canonical request và key giả an toàn.
+This is a snippet **inside a JUnit test class** already configured with `MockMvc`, a fake/mock `verifier`, and the real Spring Security filter chain. It verifies the meaning of 403, though it is insufficient to prove signatures are verified. Integration HMAC tests must use signatures generated from fixtures over the canonical request and safe test keys.
 
-### 11.3. Integration test: giữ phân biệt 401/403
+### 11.3. Integration Test: Preserving the 401/403 Distinction
 
-Với `MockMvc` hoặc `WebTestClient` chạy cùng Security filter chain thực, cần ít nhất:
+With `MockMvc` or `WebTestClient` running alongside the real Security filter chain, include at least:
 
-1. Gửi **cùng method/path/body** với signature hợp lệ nhưng hai client có bộ authorities khác nhau. Client có quyền được 2xx; client thiếu quyền được 403.
-2. Giữ nguyên client/key có quyền nhưng cố ý sửa chữ ký, body hoặc canonical query. Kết quả là 401 theo chính sách HMAC, không phải 403.
-3. Gửi lại nonce với cùng key ở nhiều backend instance. Lần replay phải bị chặn bởi nonce store chung; không tạo Authentication để rồi trả 403.
-4. Kiểm trạng thái key trong rotation: key cũ còn hiệu lực được xác thực nhưng vẫn chịu quyền; key hết hiệu lực bị từ chối từ lớp xác thực.
-5. Kiểm request đi qua gateway có rewrite URI/header, CORS và WAF: xác định lớp nào thực sự phát response. Header bị mất có thể dẫn đến 401 từ backend; gateway chủ động từ chối có thể dẫn đến status khác.
-6. Kiểm response không chứa expected signature, secret, raw request body, trạng thái resource nhạy cảm hoặc danh sách authorities nội bộ.
-7. Kiểm log/tracing gắn đúng request ID và mã lỗi nội bộ; không để log lộ dữ liệu HMAC hoặc bị thay bởi header correlation giả mạo.
+1. Send the **same method/path/body** with valid signatures from two clients having different authority sets. The authorized client gets 2xx; the unauthorized client gets 403.
+2. Keep the authorized client/key, but intentionally modify the signature, body, or canonical query. The result must be 401 per HMAC policy, not 403.
+3. Replay a nonce with the same key across multiple backend instances. The replay must be blocked by the shared nonce store; do not create an `Authentication` only to return 403.
+4. Test key state during rotation: a valid old key authenticates while still subject to authorization checks; an expired key is rejected at the authentication layer.
+5. Test requests traversing a gateway performing URI/header rewrites, CORS, and WAF: identify which layer actually emits the response. Dropped headers may yield 401 from the backend; proactive gateway denials may yield other status codes.
+6. Verify responses never contain expected signatures, secrets, raw request bodies, sensitive resource state, or internal authority lists.
+7. Verify logs/traces attach the right request ID and internal error code; ensure logs do not leak HMAC data or get overwritten by forged correlation headers.
 
-Không nên dùng duy nhất `@WithMockUser` để khẳng định HMAC hoạt động: annotation đó có thể dựng Authentication mà không chạy HMAC verifier. Có thể dùng nó để kiểm riêng authorization trong một test scope rõ ràng, nhưng test tích hợp vẫn cần ký HTTP request thật.
+Do not rely solely on `@WithMockUser` to claim HMAC works: that annotation builds an `Authentication` without executing the HMAC verifier. It may be used to test authorization in a clearly scoped unit/slice test, yet integration tests still need real signed HTTP requests.
 
-## 12. Vận hành và giám sát lỗi 403
+## 12. Operating and Monitoring 403 Errors
 
-### 12.1. Tách error code nội bộ khỏi thông tin công khai
+### 12.1. Separating Internal Error Codes from Public Details
 
-Ở phía backend có thể ghi mã nguyên nhân có cấu trúc:
+On the backend, structured cause codes can be recorded:
 
 ```text
 AUTHN_SIGNATURE_INVALID
@@ -688,41 +689,41 @@ AUTHZ_RESOURCE_DENIED
 EDGE_POLICY_DENIED
 ```
 
-Những mã này giúp phân biệt sự cố HMAC và phân quyền; chúng không bắt buộc được công bố đầy đủ cho client. Một response 403 có thể chỉ trả `ACCESS_DENIED`, trong khi log nội bộ đã che định danh và request ID ghi `AUTHZ_MISSING_AUTHORITY`.
+These codes help distinguish HMAC incidents from permission issues; they do not have to be exposed in full to clients. A 403 response may return only `ACCESS_DENIED`, while internal logs with redacted identifiers and the request ID record `AUTHZ_MISSING_AUTHORITY`.
 
-### 12.2. Metric nào hữu ích?
+### 12.2. Which Metrics Are Useful?
 
-- Tỷ lệ 401/403 theo route template và nhóm client đã được ẩn danh/giảm độ chi tiết phù hợp.
-- Số lần bị từ chối do authority, tenant, resource và key revocation (metrics nội bộ).
-- Tương quan giữa deploy policy mới, key rotation và đột biến 403.
-- Tỷ lệ response 403 do gateway so với backend.
-- Độ trễ kiểm quyền, trạng thái cache quyền và việc thay đổi permission policy.
+- 401/403 rates by route template and suitably anonymized/low-cardinality client group.
+- Denials broken down by authority, tenant, resource, and key revocation (internal metrics).
+- Correlation between new policy deployments, key rotations, and 403 spikes.
+- Ratio of 403 responses from the gateway vs. the backend.
+- Permission check latency, permission cache state, and permission policy updates.
 
-Không đưa key ID đầy đủ hoặc request body vào metric labels vì vừa có nguy cơ tiết lộ vừa tạo cardinality lớn. Chỉ dùng thông tin cần thiết để phát hiện sai cấu hình, quyền bị thu hồi hoặc hành vi gọi API bất thường.
+Never put full key IDs or request bodies into metric labels, as doing so both poses a disclosure risk and creates high cardinality. Use only the data needed to detect misconfigurations, revoked permissions, or abnormal API calling patterns.
 
-### 12.3. Retry và trải nghiệm client
+### 12.3. Retries and Client Experience
 
-SDK HMAC nên phân nhánh hành vi theo status:
+An HMAC SDK should branch behavior by status code:
 
-| Status | Hành vi client thường phù hợp |
+| Status | Typically Appropriate Client Behavior |
 | --- | --- |
-| 401 | Kiểm lại key/signature, timestamp, nonce và hợp đồng canonical request; không retry vô hạn |
-| **403** | Dừng retry tự động, kiểm quyền và phạm vi client hoặc yêu cầu cấp quyền qua quy trình quản trị |
-| 404 | Xử lý theo chính sách không tồn tại/che giấu tài nguyên |
-| 429 | Backoff theo contract và `Retry-After` nếu có |
-| 503 | Retry có giới hạn/backoff nếu nghiệp vụ cho phép, không bỏ qua xác thực |
+| 401 | Re-check key/signature, timestamp, nonce, and canonical request contract; do not retry infinitely |
+| **403** | Stop automatic retries; verify permissions and client scope or request permissions through administrative workflow |
+| 404 | Handle per non-existent/hidden resource policy |
+| 429 | Back off per contract and `Retry-After` if provided |
+| 503 | Bounded/backoff retries if business logic allows; never bypass authentication |
 
-Với request ghi dữ liệu, mọi retry cần cân nhắc **idempotency**, trạng thái xử lý phía server và nonce mới. Đừng đánh đồng idempotency key với nonce chống replay. 403 do thiếu quyền không phải tình huống dùng retry để vượt kiểm soát truy cập.
+For write requests, every retry must account for **idempotency**, server-side processing status, and a fresh nonce. Do not equate an idempotency key with an anti-replay nonce. A 403 due to missing permissions is not a scenario where retries can bypass access control.
 
-## 13. Quy trình thiết kế 403 cho HMAC API
+## 13. Workflow for Designing 403 in an HMAC API
 
-1. **Xác định từng endpoint cần HMAC** và authority tương ứng theo method/path. Có fallback rõ cho route không được công bố.
-2. **Xác minh HMAC độc lập:** canonical request, body digest, key status/rotation, timestamp và nonce với thao tác nguyên tử. Thất bại ở đây đi theo nhánh authentication.
-3. **Tạo Authentication từ registry tin cậy:** principal, tenant và authorities do server quyết định; bỏ credentials nhạy cảm khỏi SecurityContext.
-4. **Dùng authorization của Spring Security** như `hasAuthority(...)`, method security và kiểm quyền tài nguyên/tenant tại service.
-5. **Ánh xạ lỗi chuẩn:** `AuthenticationEntryPoint` cho 401, `AccessDeniedHandler` cho 403; định nghĩa riêng trường hợp 404 che giấu resource, 429 rate limit và 5xx hạ tầng.
-6. **Chuẩn hóa response:** HTTP status đúng, JSON error ổn định, `Cache-Control` phù hợp, không lộ secret hay chi tiết quyền nhạy cảm.
-7. **Kiểm thử end-to-end:** chữ ký hợp lệ nhưng thiếu quyền phải được 403; signature sai/replay phải bị từ chối ở authentication; kiểm cả gateway và backend.
-8. **Quan sát và vận hành:** log mã nguyên nhân đã giảm nhạy cảm, dùng request ID đáng tin, theo dõi thay đổi quyền/key rotation và không retry tự động các request 403.
+1. **Identify every endpoint requiring HMAC** and its required authority by method/path. Define a clear fallback for unpublished routes.
+2. **Verify HMAC independently:** canonical request, body digest, key status/rotation, timestamp, and atomic nonce check. Failures here follow the authentication branch.
+3. **Construct `Authentication` from a trusted registry:** principal, tenant, and authorities are server-determined; strip sensitive credentials from `SecurityContext`.
+4. **Apply Spring Security authorization** such as `hasAuthority(...)`, method security, and service-layer tenant/resource checks.
+5. **Standardize error mapping:** `AuthenticationEntryPoint` for 401, `AccessDeniedHandler` for 403; separately define 404 resource hiding, 429 rate limiting, and 5xx infrastructure failures.
+6. **Standardize responses:** proper HTTP status, stable JSON error body, appropriate `Cache-Control`, and no leaked secrets or sensitive permission details.
+7. **Test end-to-end:** valid signature lacking permissions must yield 403; invalid signature/replay must be rejected during authentication; test both gateway and backend.
+8. **Observe and operate:** log redacted cause codes, use trusted request IDs, monitor permission changes/key rotation, and do not auto-retry 403 requests.
 
-**Điểm cần nhớ:** **403 Forbidden** trong một API HMAC thường là kết quả của **authorization bị từ chối sau khi authentication đã thành công**. Chữ ký đúng chỉ giúp server xác minh client và các thành phần request được ký; nó không cấp quyền thực hiện thao tác. Hãy để HMAC verifier kết luận *ai đang gọi*, Spring Security và domain policy kết luận *người gọi được làm gì*, rồi trả status nhất quán, an toàn và có thể kiểm thử.
+**Key takeaway:** **403 Forbidden** in an HMAC API is typically the result of **authorization denial after authentication has succeeded**. A valid signature only allows the server to verify the client and signed request components; it grants no permission to execute operations. Let the HMAC verifier determine *who is calling*, let Spring Security and domain policies determine *what the caller is allowed to do*, and return consistent, safe, and testable status codes.

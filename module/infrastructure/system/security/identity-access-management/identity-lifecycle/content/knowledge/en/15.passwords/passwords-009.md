@@ -1,135 +1,135 @@
-# Password spraying: nhận diện và phòng vệ trước tấn công mật khẩu trên nhiều tài khoản
+# Password Spraying: Detecting and Defending Against Multi-Account Password Attacks
 
-Trong hệ thống quản lý danh tính và truy cập (**Identity and Access Management – IAM**), mỗi tài khoản đăng nhập là một điểm mà tổ chức cần bảo vệ. Một kiểu tấn công phổ biến là **password spraying**: kẻ tấn công thử một số ít mật khẩu có khả năng được nhiều người sử dụng trên nhiều tài khoản khác nhau, thay vì tập trung thử rất nhiều mật khẩu với một tài khoản. Cách phân tán này có thể khiến những cơ chế chỉ theo dõi số lần thất bại của từng tài khoản không phát hiện được toàn bộ chiến dịch.
+In an **Identity and Access Management (IAM)** system, every login account is a point the organization must protect. One common attack pattern is **password spraying**: an attacker tries a small number of likely passwords across many different accounts, rather than concentrating many password guesses against a single account. This distributed approach can evade mechanisms that monitor only per-account failure counts.
 
-Bài học thuộc chương **Mật khẩu** của mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Mô-đun tập trung quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**, từ xác minh người dùng, tạo tài khoản và cấp quyền đến rà soát và thu hồi khi thay đổi vai trò. Vì vậy, bên cạnh nhận diện password spraying, nội dung sẽ kết nối **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** và việc giảm những tài khoản/quyền truy cập tồn dư.
+This lesson belongs to the **Passwords** chapter of the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module. The module focuses on identity lifecycle management across **Joiner–Mover–Leaver (JML)**, from user proofing, account creation, and provisioning to review and revocation on role changes. Alongside detecting password spraying, this content connects **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing**, and reducing lingering accounts and residual access.
 
-Mục tiêu của bài học là hiểu **cơ chế rủi ro và biện pháp phòng vệ**, không thực hành đoán mật khẩu hoặc thử đăng nhập trên tài khoản không được phép.
+The objective of this lesson is understanding **risk mechanisms and defensive controls**, not practicing password guessing or testing logins on unauthorized accounts.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích password spraying và phân biệt với brute-force password guessing, credential stuffing và một lần đăng nhập sai thông thường.
-- Đọc nhật ký xác thực của IdP/SSO và phát hiện tín hiệu **nhiều danh tính bị nhắm tới**, kể cả khi nguồn yêu cầu thay đổi.
-- Thiết kế bảo vệ nhiều lớp bằng MFA chống phishing, passwordless, chính sách mật khẩu, điều tiết yêu cầu, quản lý rủi ro và kiểm soát tài khoản cũ.
-- Xây dựng luồng cảnh báo, phân loại mức độ, điều tra, xử lý phiên/token và phục hồi tài khoản an toàn.
-- Đánh giá tác động của password spraying tới Joiner, Mover, Leaver, tài khoản đặc quyền và tài khoản dịch vụ.
+- Explain password spraying and distinguish it from brute-force password guessing, credential stuffing, and ordinary mistyped logins.
+- Read IdP/SSO authentication logs and spot signals of **multiple identities targeted**, even when request sources rotate.
+- Design defense-in-depth using phishing-resistant MFA, passwordless methods, password policy, request throttling, risk management, and stale-account controls.
+- Build workflows for alerting, severity triage, investigation, session/token handling, and safe account recovery.
+- Assess how password spraying affects Joiner, Mover, Leaver, privileged accounts, and service accounts.
 
-## 1. Password spraying là gì?
+## 1. What Is Password Spraying?
 
-**Password spraying** là một hình thức thử xác thực trái phép: đối tượng tấn công sử dụng **một hoặc một vài mật khẩu dự đoán** đối với **nhiều tên tài khoản** để tìm tài khoản có mật khẩu yếu hoặc được dùng chung. Đặc trưng nhận diện là **mô hình thất bại trải rộng trên nhiều danh tính**, không chỉ số lần thất bại lớn của một tài khoản.
+**Password spraying** is a form of unauthorized authentication probing where an attacker tests **one or a few predictable passwords** across **many account names** to find accounts with weak or commonly shared passwords. Its defining signature is a **pattern of failures spread broadly across many identities**, rather than a high failure count on a single account.
 
-Ví dụ mang tính phân tích: hệ thống IAM quan sát được các sự kiện nhập sai mật khẩu ở nhiều tài khoản nhân viên trong một khoảng thời gian; sau đó một tài khoản có đăng nhập thành công bất thường và bị yêu cầu xác thực yếu tố bổ sung. Dấu hiệu này **có thể** liên quan password spraying, nhưng cũng có thể do ứng dụng dùng cấu hình sai, nguồn NAT chung hoặc thay đổi mật khẩu đồng loạt. Cần điều tra thay vì suy kết luận chỉ từ một thống kê.
+Analytical example: an IAM system observes wrong-password events across many employee accounts over a period; later, one account logs an anomalous success and is prompted for an additional authentication factor. This signal **could** indicate password spraying, or it could result from a misconfigured app, a shared NAT source, or a coordinated password change. Investigation is required rather than jumping to conclusions from a single statistic.
 
-### 1.1. So sánh các dạng tấn công và sự cố
+### 1.1. Comparing Attack Types and Incidents
 
-| Hiện tượng | Cách thất bại thường xuất hiện | Điểm khác biệt khi phòng vệ |
-| --- | --- | --- |
-| **Password spraying** | Nhiều tài khoản xuất hiện lỗi mật khẩu, mỗi tài khoản có thể chỉ có ít lần thử. | Phát hiện theo **chiều rộng danh tính**, chiến dịch và nguồn/ứng dụng liên quan. |
-| **Brute-force password guessing** | Một hoặc một số tài khoản nhận nhiều lần thử liên tiếp. | Điều tiết theo tài khoản, phiên và nguồn; theo dõi số lần thử và hành vi tự động. |
-| **Credential stuffing** | Các cặp tên đăng nhập/mật khẩu bị lộ được thử lại trên dịch vụ khác. | Ngăn tái sử dụng mật khẩu, phát hiện thông tin lộ và yêu cầu MFA. |
-| **Đăng nhập thất bại hợp lệ** | Người dùng gõ sai, đổi mật khẩu hoặc ứng dụng giữ thông tin cũ. | Phân biệt bằng ngữ cảnh thiết bị, nguồn, số danh tính, lịch thay đổi và ứng dụng. |
-| **Lỗi tích hợp** | Nhiều tài khoản lỗi từ cùng một ứng dụng hoặc connector bị cấu hình sai. | Đối chiếu sự kiện triển khai, tài khoản dịch vụ và trạng thái IdP. |
+| Phenomenon | How Failures Typically Appear | Defensive Distinction |
+|---|---|---|
+| **Password spraying** | Many accounts log wrong-password errors, each with perhaps only a few attempts. | Detect by **breadth of identities**, campaign patterns, and involved sources/apps. |
+| **Brute-force password guessing** | One or a few accounts receive many consecutive attempts. | Throttle by account, session, and source; track attempt counts and automation behavior. |
+| **Credential stuffing** | Leaked username/password pairs are replayed on another service. | Prevent password reuse, detect leaked credentials, and require MFA. |
+| **Legitimate login failure** | Users mistype, changed passwords, or an app caches old credentials. | Distinguish using device context, source, identity count, change history, and app. |
+| **Integration error** | Many accounts fail from one misconfigured app or connector. | Correlate with deployment events, service accounts, and IdP status. |
 
-Các nhóm không hoàn toàn loại trừ nhau. Một sự cố có thể bắt đầu bằng việc thử mật khẩu trên nhiều tài khoản, sau đó chuyển thành truy cập trái phép vào một tài khoản cụ thể. Phân loại dùng để chọn kiểm soát và cách điều tra, không phải để gán nhãn cứng cho mọi log.
+These categories are not mutually exclusive. An incident may begin by testing passwords across many accounts and then shift into unauthorized access on a specific account. Classification guides control selection and investigation, not rigid labeling of every log entry.
 
-### 1.2. Vì sao cách tấn công này đáng chú ý?
+### 1.2. Why Does This Attack Matter?
 
-Một chính sách chỉ khóa tài khoản sau nhiều lần nhập sai có thể không phát hiện được **rất nhiều tài khoản mỗi tài khoản chỉ lỗi một vài lần**. Hơn nữa, đăng nhập có thể trải qua IdP, VPN, ứng dụng cũ, cổng email và các giao thức khác. Nếu mỗi nơi tự quan sát riêng mà không hợp nhất tín hiệu, bức tranh rủi ro của cả tổ chức bị chia nhỏ.
+A policy that locks an account only after many wrong attempts may miss **many accounts each failing only a couple of times**. Furthermore, logins may flow through the IdP, VPN, legacy apps, email portals, and other protocols. If each system observes independently without aggregating signals, the organization's risk visibility fragments.
 
-Password spraying cũng có thể gây hậu quả ngoài việc chiếm tài khoản: khóa hàng loạt người dùng do chính sách lockout cứng, tăng tải helpdesk, tạo cảnh báo giả và cản trở công việc. Vì vậy, phản ứng cần cân bằng **an ninh** và **khả năng sẵn sàng của dịch vụ**.
+Password spraying can also cause harm beyond account takeover: mass employee lockouts under rigid lockout policies, helpdesk overload, false alerts, and work disruption. Responses must therefore balance **security** and **service availability**.
 
-## 2. Từ định danh tới quyền truy cập: tấn công chạm vào lớp nào?
+## 2. From Identity to Access: Which Layer Does the Attack Touch?
 
-Để hiểu tác động, cần phân biệt:
+To understand the impact, distinguish:
 
-1. **Identity/Subject:** người hoặc workload mà IAM quản lý, thường có mã chủ thể ổn định.
-2. **Account:** đối tượng đăng nhập tại IdP hoặc ứng dụng.
-3. **Credential:** bằng chứng dùng cho xác thực như mật khẩu, passkey, certificate hoặc API key.
-4. **Authentication:** quá trình chứng minh quyền kiểm soát danh tính.
-5. **Session/Token:** trạng thái hoặc vật mang quyền được phát hành sau một luồng xác thực/cấp phép.
-6. **Authorization:** quyết định người dùng được làm gì theo **RBAC**, **ABAC**, nhóm hoặc quyền trực tiếp.
+1. **Identity/Subject:** the person or workload IAM manages, typically with a stable subject ID.
+2. **Account:** the sign-in object at an IdP or application.
+3. **Credential:** authentication proof such as password, passkey, certificate, or API key.
+4. **Authentication:** the process of proving control over an identity.
+5. **Session/Token:** state or bearer artifact issued after an authentication/authorization flow.
+6. **Authorization:** deciding what a user may do under **RBAC**, **ABAC**, groups, or direct grants.
 
-Password spraying nhắm vào **khâu kiểm tra credential mật khẩu**. Nếu một mật khẩu phù hợp và không có bảo vệ khác, đối tượng có thể vượt qua bước xác thực. Tuy nhiên, tác động cuối cùng còn phụ thuộc trạng thái tài khoản, MFA, điều kiện truy cập, token đã phát hành và các quyền ứng dụng.
+Password spraying targets **password credential verification**. If a password matches and no other barrier exists, the adversary may clear the authentication step. Ultimately, however, impact depends on account status, MFA, conditional access, issued tokens, and application permissions.
 
-**Một lần xác thực mật khẩu thành công chưa chắc là đăng nhập hoàn tất:** IdP có thể tiếp tục yêu cầu MFA hoặc từ chối do chính sách thiết bị/rủi ro. Ngược lại, nếu một ứng dụng cũ cho phép chỉ dùng mật khẩu mà không áp dụng MFA của IdP, bảo vệ ở SSO hiện đại có thể không bao phủ đường đó.
+**One successful password check does not necessarily mean a completed login:** the IdP may still prompt for MFA or deny due to device/risk policies. Conversely, if a legacy app allows password-only access without IdP MFA, modern SSO protections may not cover that path.
 
-### 2.1. Đường đăng nhập cần kiểm kê
+### 2.1. Login Paths to Inventory
 
-| Đường truy cập | Nguồn nhật ký/kiểm soát | Rủi ro đặc trưng |
-| --- | --- | --- |
-| **Ứng dụng qua IdP/SSO** | Sign-in logs, MFA và Conditional Access tại IdP; log ứng dụng. | Thiết bị, phiên và chính sách có thể ảnh hưởng kết quả cuối. |
-| **VPN / remote access** | Cổng VPN/RADIUS, IdP nếu được tích hợp. | Đường xác thực khác với ứng dụng web; phải kiểm tra MFA riêng. |
-| **Ứng dụng có local password** | Log của chính ứng dụng, API quản trị tài khoản. | Có thể không chịu chính sách MFA hay lockout trung tâm. |
-| **Directory/on-premises** | Nhật ký xác thực directory, federation, gateway. | Giao thức cũ hoặc hệ thống liên kết thiếu khả năng quan sát tập trung. |
-| **Email và dịch vụ đồng bộ cũ** | Log giao thức và ứng dụng liên quan. | Một số đường truy cập có cơ chế xác thực khác luồng đăng nhập tương tác. |
-| **API dùng mật khẩu hoặc basic authentication** | API gateway, resource server. | Cần đánh giá thay bằng cơ chế xác thực ứng dụng phù hợp. |
+| Access Path | Log/Control Source | Characteristic Risk |
+|---|---|---|
+| **Apps via IdP/SSO** | Sign-in logs, MFA, and Conditional Access at IdP; app logs. | Device, session, and policies can affect final outcome. |
+| **VPN / remote access** | VPN/RADIUS gateways; IdP if integrated. | Different authentication path from web apps; verify MFA separately. |
+| **Apps with local passwords** | Application's own logs, account admin APIs. | May bypass central MFA or lockout policies. |
+| **Directory / on-premises** | Directory authentication, federation, and gateway logs. | Older protocols or linked systems lacking centralized visibility. |
+| **Email and legacy sync services** | Protocol logs and associated app logs. | Some paths use authentication mechanisms distinct from interactive sign-in. |
+| **APIs using passwords or basic authentication** | API gateway, resource server. | Evaluate replacing with appropriate application authentication. |
 
-Không nên khẳng định tất cả password spraying đều đi qua IdP. Một số hệ thống đích vẫn có tài khoản riêng, và việc **chặn tại SSO** không tự chứng minh đã loại bỏ mọi đường thử mật khẩu.
+Never assume all password spraying flows through the IdP. Target systems may retain separate accounts, and **blocking at SSO** does not prove all password-probing paths are closed.
 
-## 3. Dấu hiệu nhận diện trong nhật ký xác thực
+## 3. Detection Signals in Authentication Logs
 
-Password spraying không có một bản ghi log duy nhất mang tên “attack”. Nó thường được phát hiện từ **tổ hợp sự kiện, quan hệ giữa các tài khoản và bối cảnh vận hành**.
+Password spraying does not emit a single log line labeled "attack." It is normally detected via **event combinations, cross-account relationships, and operational context**.
 
-### 3.1. Những trường dữ liệu nên thu thập
+### 3.1. Log Fields to Collect
 
-| Trường log | Cách sử dụng phòng thủ |
-| --- | --- |
-| **eventId**, **correlationId**, **requestId** | Truy vết một phiên xác thực hoặc kết nối tới log ứng dụng. |
-| **occurredAt**, **ingestedAt** | Biết lúc xác thực xảy ra và lúc SIEM nhận sự kiện; phát hiện log đến trễ. |
-| **subjectId/accountId** | Đếm đúng số tài khoản bị nhắm tới; tránh phụ thuộc vào email có thể đổi. |
-| **result / reasonCode** | Phân biệt sai mật khẩu, không tồn tại tài khoản, MFA thất bại, bị khóa hoặc chính sách từ chối. |
-| **authenticationProtocol / applicationId** | Xem đường xác thực và ứng dụng nào nhận nhiều yêu cầu. |
-| **sourceIp**, thông tin mạng/ASN khi được phép | Tìm tương quan theo nguồn nhưng lưu ý NAT, proxy và VPN. |
-| **deviceId / clientApp / userAgent** | Bổ sung bối cảnh thiết bị, ứng dụng và dấu hiệu tự động hóa; không coi user agent là bằng chứng chắc chắn. |
-| **MFA / conditional access outcome** | Biết mật khẩu đã đạt bước nào, có bảo vệ bổ sung hay không. |
-| **sessionId / token issuance metadata** | Truy tiếp các phiên được tạo và hành động sau xác thực nếu có. |
-| **accountLifecycleState** | Phân biệt Employee đang hoạt động, tài khoản chờ kích hoạt, Leaver hoặc tài khoản mồ côi. |
+| Log Field | Defensive Use |
+|---|---|
+| **eventId**, **correlationId**, **requestId** | Trace an authentication session or tie back to application logs. |
+| **occurredAt**, **ingestedAt** | Know when authentication occurred and when SIEM ingested it; spot delayed logs. |
+| **subjectId/accountId** | Count targeted accounts accurately; avoid relying on mutable emails. |
+| **result / reasonCode** | Distinguish wrong password, non-existent account, MFA failure, lockout, or policy denial. |
+| **authenticationProtocol / applicationId** | See which auth paths and apps receive high request volume. |
+| **sourceIp**, network/ASN info where permitted | Correlate by source while accounting for NAT, proxies, and VPNs. |
+| **deviceId / clientApp / userAgent** | Add device, client app, and automation context; never treat user agent as hard proof. |
+| **MFA / conditional access outcome** | Know how far the password progressed and whether extra protections held. |
+| **sessionId / token issuance metadata** | Trace created sessions and post-auth actions if any. |
+| **accountLifecycleState** | Distinguish active Employee, pending-activation, Leaver, or orphaned accounts. |
 
-**Không ghi mật khẩu được thử**, giá trị token, cookie hoặc mã MFA vào log. Phòng vệ không cần thu thập raw credential; chỉ cần kết quả và metadata đủ để đối chiếu.
+**Never log tried passwords**, token values, cookies, or MFA codes. Defense does not require collecting raw credentials; outcomes and metadata suffice for correlation.
 
-### 3.2. Các tín hiệu nổi bật
+### 3.2. Prominent Signals
 
-- **Nhiều tài khoản có lỗi sai mật khẩu** trong cùng một giai đoạn, có quan hệ về nguồn, giao thức, client hoặc các đặc điểm chiến dịch.
-- **Một nguồn tương tác với nhiều danh tính**, khác với mẫu sử dụng bình thường của một thiết bị/người dùng.
-- **Tài khoản không tồn tại hoặc đã nghỉ việc** cũng bị thử xác thực, gợi ý danh sách danh tính cũ hoặc bị thu thập từ nguồn bên ngoài.
-- **Đăng nhập thành công hoặc hoàn tất MFA sau chuỗi lỗi trên nhiều tài khoản**, cần ưu tiên xác minh người dùng và phiên.
-- **Cùng chiến dịch xuất hiện ở nhiều ứng dụng** hoặc giao thức, nhất là đường không áp dụng chính sách xác thực hiện đại.
-- **Mẫu xảy ra ngoài thông lệ** của tổ chức, không khớp hoạt động onboarding, đồng bộ hay bảo trì.
+- **Many accounts experience wrong-password errors** within the same timeframe, sharing source, protocol, client, or campaign traits.
+- **One source interacts with many identities**, departing from a normal device/user baseline.
+- **Non-existent or departed accounts** are also probed, suggesting stale or externally harvested identity lists.
+- **Successful sign-in or MFA completion following failures across many accounts**, warranting priority user and session verification.
+- **Same campaign appearing across multiple apps** or protocols, particularly paths lacking modern auth controls.
+- **Timing outside organizational norms**, unmatched by onboarding, sync, or maintenance activity.
 
-Một tín hiệu riêng lẻ là **dấu hiệu nghi vấn**, không phải kết luận đã có chiếm đoạt. Để xác định, cần kết hợp thêm trạng thái thiết bị, sự kiện MFA, lịch sử IP, tài khoản sử dụng thực tế và thay đổi cấu hình gần đó.
+Any single signal is a **suspicious indicator**, not proof of takeover. Confirmation requires combining device status, MFA events, IP history, actual account usage, and recent configuration changes.
 
-### 3.3. Đầu ra mong muốn của cảnh báo
+### 3.3. Desired Alert Output
 
-Thay vì chỉ hiển thị “20 lần đăng nhập lỗi”, một cảnh báo hữu ích nên nói:
+Rather than merely stating "20 failed logins," a useful alert should state:
 
-> Trong một cửa sổ quan sát, nhiều tài khoản thuộc cùng phạm vi IdP có lỗi sai mật khẩu có liên hệ về nguồn hoặc dấu hiệu client. Cần kiểm tra các phiên thành công theo sau, đường xác thực không có MFA và những tài khoản đã rời tổ chức.
+> Within an observation window, multiple accounts in the same IdP scope logged wrong-password failures linked by source or client traits. Inspect subsequent successful sessions, non-MFA authentication paths, and departed accounts.
 
-Thông tin nên kèm danh sách account ID, thời điểm, kết quả, nguồn và mức độ tin cậy, với quyền truy cập phù hợp. Nêu rõ **vì sao mô hình này khác baseline**, không chỉ một con số độc lập.
+Output should list account IDs, timestamps, outcomes, sources, and confidence levels under proper access controls. Explain **why this pattern deviates from baseline**, not just a standalone number.
 
-## 4. Phát hiện theo chiều rộng thay vì chỉ theo số lần nhập sai
+## 4. Detecting by Breadth Rather Than Per-Account Failure Counts
 
-### 4.1. Một ví dụ nhật ký tổng hợp
+### 4.1. A Consolidated Log Example
 
-Bảng dưới đây mô tả **dữ liệu đã được lược giản để huấn luyện phòng thủ**:
+The table below shows **simplified data for defensive training**:
 
-| Thời điểm | Account ID | Nguồn | Kết quả | Ghi chú |
-| --- | --- | --- | --- | --- |
-| 08:10 | user-A | source-X | Sai mật khẩu | Luồng xác thực của ứng dụng chung. |
-| 08:11 | user-B | source-X | Sai mật khẩu | Tài khoản khác, cùng ngữ cảnh nguồn. |
-| 08:12 | user-C | source-X | Sai mật khẩu | Chưa đủ kết luận độc lập. |
-| 08:15 | user-D | source-X | Sai mật khẩu | Nhiều danh tính bị ảnh hưởng. |
-| 08:17 | user-E | source-X | Sai mật khẩu | Cần đối chiếu sự kiện hệ thống. |
-| 08:20 | user-C | source-X | Yêu cầu MFA | Cần xác minh kết quả xác thực cuối cùng. |
+| Time | Account ID | Source | Outcome | Notes |
+|---|---|---|---|---|
+| 08:10 | user-A | source-X | Wrong password | Shared app auth flow. |
+| 08:11 | user-B | source-X | Wrong password | Different account, same source context. |
+| 08:12 | user-C | source-X | Wrong password | Insufficient on its own. |
+| 08:15 | user-D | source-X | Wrong password | Multiple identities impacted. |
+| 08:17 | user-E | source-X | Wrong password | Needs correlation with system events. |
+| 08:20 | user-C | source-X | MFA prompted | Must verify final authentication result. |
 
-Mục đích của ví dụ không phải cung cấp nhịp độ thử mật khẩu; các mốc và tài khoản là giả định để minh họa **cách đọc log theo nhiều chủ thể**. Điều tra viên phải kiểm tra liệu source-X có phải mạng NAT của văn phòng hoặc ứng dụng được cấp phép hay không.
+The example is not meant to prescribe probing cadences; timestamps and accounts are hypothetical to illustrate **reading logs across multiple subjects**. Analysts must check whether `source-X` is an office NAT or an authorized application.
 
-### 4.2. Mẫu truy vấn phân tích phòng thủ
+### 4.2. Defensive Analytical Query Pattern
 
-Một phép phân tích thường nhóm sự kiện **sai mật khẩu** theo nguồn và cửa sổ thời gian rồi đếm **số danh tính duy nhất**. Giả mã SQL sau không phụ thuộc một sản phẩm SIEM cụ thể:
+An analysis typically groups **wrong-password** events by source and time window, then counts **distinct identities**. The SQL pseudocode below is vendor-neutral across SIEM products:
 
 ~~~sql
--- Minh họa truy vấn phòng thủ trên dữ liệu xác thực đã chuẩn hóa.
--- window_start và window_end do pipeline phát hiện cung cấp.
+-- Illustrative defensive query on normalized authentication events.
+-- window_start and window_end are supplied by the detection pipeline.
 SELECT
     source_group,
     application_id,
@@ -145,313 +145,313 @@ GROUP BY source_group, application_id
 HAVING COUNT(DISTINCT subject_id) >= configured_unique_subject_threshold;
 ~~~
 
-Đây là **logic phân tích phòng thủ**, không phải truy vấn chạy ngay trên mọi SIEM. Trên thực tế:
+This is **defensive analytical logic**, not a copy-paste query for every SIEM. In practice:
 
-- **source_group** phải được định nghĩa cẩn thận: IP đơn có thể đại diện cho cả văn phòng qua NAT; nhiều IP cũng có thể thuộc một chiến dịch.
-- **configured_unique_subject_threshold** cần được điều chỉnh theo baseline, quy mô tenant, mạng và mức độ nhạy cảm; không có ngưỡng chung cho mọi hệ thống.
-- Phải bảo đảm **result_code** thực sự biểu thị mật khẩu sai. Nhiều IdP dùng mã riêng, và “authentication failed” có thể là lỗi MFA, policy hoặc mạng.
-- Cần ghép log theo **subject ID ổn định**, phiên bản ánh xạ tài khoản và khoảng thời gian có ngữ nghĩa chính xác.
-- Quy trình phải tiếp tục truy tìm **thành công bất thường và phiên đã phát hành**, không dừng ở thống kê thất bại.
+- **source_group** must be carefully defined: a single IP may represent an entire office behind NAT; multiple IPs may belong to one campaign.
+- **configured_unique_subject_threshold** must be tuned to baseline, tenant size, network, and sensitivity; no universal threshold fits every system.
+- Ensure **result_code** genuinely means wrong password. IdPs use distinct codes, and "authentication failed" might mean MFA, policy, or network errors.
+- Join logs on **stable subject IDs**, account mapping versions, and accurate time semantics.
+- Workflows must continue tracing **anomalous successes and issued sessions**, never stopping at failure counts.
 
-### 4.3. Giới hạn của việc nhóm theo một IP
+### 4.3. Limits of Grouping by a Single IP
 
-IP không phải danh tính con người. Một IP có thể đại diện cho:
+An IP is not a human identity. One IP can represent:
 
-- Nhiều nhân viên đi qua NAT hoặc VPN doanh nghiệp.
-- Proxy/gateway hợp lệ của một ứng dụng tập trung.
-- Một nguồn truy cập Internet thay đổi địa chỉ theo thời gian.
+- Many employees behind corporate NAT or VPN.
+- A legitimate proxy/gateway for a centralized app.
+- An Internet access source whose address changes over time.
 
-Vì vậy, **số tài khoản lỗi theo một IP cao** chưa chắc là tấn công. Ngược lại, chỉ theo dõi một IP có thể bỏ sót sự kiện liên quan nhưng phân tán trên nhiều nguồn. Cần kết hợp **thời gian, tenant, ứng dụng, giao thức, thiết bị, độ nhất quán hành vi và lịch sử truy cập**.
+Thus, **high failed accounts from one IP** is not automatically an attack. Conversely, tracking only one IP can miss related events distributed across many sources. Combine **timing, tenant, application, protocol, device, behavioral consistency, and access history**.
 
-### 4.4. Hoạt động phân tán và kéo dài
+### 4.4. Distributed and Slow-Moving Activity
 
-Một phần hoạt động nghi vấn có thể trải rộng trên nhiều nguồn hoặc xuất hiện thưa trong thời gian dài. Các bộ phát hiện nên có **nhiều cửa sổ quan sát**, duy trì tương quan chiến dịch, so sánh baseline của tổ chức và đặt trọng số cao hơn cho dấu hiệu thành công sau bất thường.
+Some suspicious activity spreads across many sources or occurs sparsely over long periods. Detectors should use **multiple observation windows**, maintain campaign correlation, compare against organizational baselines, and weight post-anomaly successes more heavily.
 
-Tránh dựa vào một ngưỡng cứng hoặc mô tả duy nhất về nhịp độ tấn công. Việc liên kết sự kiện cần được kiểm chứng để không gộp nhầm nhiều người dùng hợp lệ thành một cảnh báo hoặc làm lộ thông tin cá nhân quá mức.
+Avoid relying on a single rigid threshold or one fixed cadence description. Event correlation must be validated so legitimate users aren't falsely merged into one alert or personal data overexposed.
 
-## 5. Những nguồn gây cảnh báo giả thường gặp
+## 5. Common Sources of False Alarms
 
-| Hiện tượng hợp lệ | Dấu hiệu giống password spraying | Cách phân biệt |
-| --- | --- | --- |
-| **Thay đổi mật khẩu hàng loạt** | Nhiều người dùng nhập mật khẩu cũ. | Đối chiếu đợt thay đổi đã thông báo, thiết bị và các lần đăng nhập thành công. |
-| **Ứng dụng lưu credential cũ** | Nhiều tài khoản bị thử lại từ một connector hoặc ứng dụng. | Kiểm tra owner, danh sách tài khoản phục vụ tích hợp, lịch triển khai và log connector. |
-| **Văn phòng dùng NAT/VPN** | Một IP phát sinh lỗi từ nhiều người. | So sánh hành vi thiết bị/người dùng, mạng nội bộ, hoạt động làm việc bình thường. |
-| **Sự cố IdP hoặc chính sách MFA** | Lỗi xác thực tăng đột ngột trên diện rộng. | Phân loại đúng error code và kiểm tra tình trạng dịch vụ. |
-| **Đồng bộ directory bị trễ** | Người dùng mới hoặc đã đổi tên không đăng nhập được. | Đối chiếu Joiner/Mover và trạng thái tài khoản tại IdP, SCIM. |
-| **Bài kiểm tra bảo mật được phép** | Nhiều tài khoản có sự kiện xác thực khác thường. | Xác nhận phạm vi/đơn vị được ủy quyền; không tự bỏ qua nếu có dấu hiệu lạm dụng. |
+| Legitimate Phenomenon | Resemblance to Password Spraying | How to Distinguish |
+|---|---|---|
+| **Bulk password changes** | Many users type their old password. | Cross-check announced rollouts, devices, and subsequent successes. |
+| **App caching stale credentials** | Many accounts retried from one connector or app. | Check owner, integration service accounts, deploy logs, and connector logs. |
+| **Office behind NAT/VPN** | One IP emits failures from many users. | Compare device/user behavior, internal networks, and normal work patterns. |
+| **IdP or MFA policy outage** | Auth errors spike broadly. | Classify exact error codes and check service health. |
+| **Delayed directory sync** | New or renamed users fail to sign in. | Correlate with Joiner/Mover and account states in IdP/SCIM. |
+| **Authorized security testing** | Multiple accounts show unusual auth events. | Confirm authorized scope/team; never ignore blindly if abuse signs appear. |
 
-Điều tra cần sử dụng **bằng chứng xác minh** thay vì tự động loại bỏ mọi sự kiện xuất phát từ IP nội bộ hoặc mọi giao thức mang tên ứng dụng quen thuộc. Tài khoản hợp lệ vẫn có thể bị chiếm và được sử dụng từ môi trường tin cậy.
+Investigations must use **verifiable evidence** rather than automatically whitelisting all internal IPs or familiar app names. Legitimate accounts can still be compromised and abused from trusted environments.
 
-## 6. Phòng vệ lớp thứ nhất: giảm giá trị của mật khẩu dễ đoán
+## 6. Layer-One Defense: Reducing the Value of Predictable Passwords
 
-### 6.1. Chính sách mật khẩu an toàn, khả dụng
+### 6.1. Secure, Usable Password Policy
 
-Chính sách nên hướng tới **mật khẩu đủ dài, khó đoán và không bị lộ**, thay vì chỉ áp đặt thay đổi hình thức như bắt buộc xen kẽ một chữ hoa, một ký hiệu hoặc đổi định kỳ bất kể rủi ro.
+Policies should aim for **sufficiently long, unpredictable, uncompromised passwords**, rather than enforcing superficial patterns like alternating uppercase, symbols, or arbitrary periodic rotation regardless of risk.
 
-Các biện pháp phòng vệ thường có giá trị:
+Valuable controls typically include:
 
-1. Khuyến khích **mật khẩu dài và duy nhất cho từng dịch vụ**, hỗ trợ password manager để tránh dùng lại.
-2. Kiểm tra mật khẩu mới với danh sách **phổ biến, dễ đoán hoặc đã bị lộ** bằng phương pháp được phép và bảo vệ dữ liệu.
-3. Không dùng **mật khẩu mặc định chung** cho hàng loạt tài khoản Joiner.
-4. Không để trợ giúp người dùng qua helpdesk tiết lộ mật khẩu gốc hoặc dùng câu hỏi bảo mật dễ suy đoán.
-5. Bảo vệ password verifier bằng thuật toán băm mật khẩu có salt và thông số chi phí phù hợp, ví dụ Argon2id nếu kiến trúc hỗ trợ.
-6. Có cơ chế đổi/đặt lại mật khẩu khi có dấu hiệu bị lộ hoặc bị chiếm, cùng quy trình xác minh an toàn.
+1. Encourage **long, unique passwords per service**, supporting password managers to prevent reuse.
+2. Check new passwords against **common, predictable, or breached** lists using approved, data-protecting methods.
+3. Never use **shared default passwords** for batches of Joiner accounts.
+4. Never let helpdesk reveal original passwords or rely on easily guessed security questions.
+5. Protect password verifiers with a salted password hashing algorithm and appropriate cost parameters, such as Argon2id if supported.
+6. Provide change/reset mechanisms upon signs of exposure or takeover, with verified recovery workflows.
 
-**Băm mật khẩu đúng cách bảo vệ cơ sở dữ liệu xác thực**, nhưng không trực tiếp ngăn password spraying qua màn hình đăng nhập. Đó là hai lớp kiểm soát khác nhau: một lớp giảm hậu quả khi database bị lộ, lớp kia giới hạn khả năng đoán mật khẩu qua dịch vụ trực tuyến.
+**Proper password hashing protects the credential database**, yet does not directly stop password spraying at the login screen. They are two separate layers: one limits database-breach fallout, the other curbs online password guessing.
 
-### 6.2. Chặn mật khẩu đã biết yếu trong quá trình đặt và reset
+### 6.2. Blocking Known-Weak Passwords at Setup and Reset
 
-Password spraying tận dụng khả năng nhiều người dùng chọn cùng những mật khẩu dễ đoán. Bước đặt/khôi phục mật khẩu nên từ chối các lựa chọn nằm trong tập mật khẩu phổ biến hoặc đã được ghi nhận lộ, theo chính sách và giải pháp kiểm tra an toàn.
+Password spraying exploits the likelihood that multiple users choose the same predictable passwords. Setup/recovery steps should reject candidates in common or breached sets per policy and safe lookup mechanisms.
 
-Không ghi mật khẩu bị từ chối vào log để “phân tích xu hướng” vì có thể tạo thêm kho bí mật dễ bị lộ. Có thể lưu **mã lý do từ chối** và thống kê tổng hợp mà không giữ giá trị mật khẩu.
+Never log rejected passwords to "analyze trends," as that creates another exposable secret store. Store **rejection reason codes** and aggregate counts without keeping password values.
 
-## 7. Phòng vệ lớp thứ hai: MFA, passkey và xác thực chống phishing
+## 7. Layer-Two Defense: MFA, Passkeys, and Phishing-Resistant Authentication
 
-**MFA** có thể ngăn người đã đoán đúng mật khẩu sử dụng tài khoản nếu họ không chứng minh được yếu tố còn lại. Tuy nhiên, mức bảo vệ khác nhau theo phương thức:
+**MFA** stops someone who guessed a password from using the account unless they can prove the remaining factor. However, protection levels differ by method:
 
-| Phương thức | Tác dụng trước password spraying | Điểm cần lưu ý |
-| --- | --- | --- |
-| **Mật khẩu đơn yếu tố** | Phụ thuộc hoàn toàn vào độ mạnh và bảo vệ xác thực mật khẩu. | Rủi ro cao khi có mật khẩu đoán được. |
-| **Mật khẩu + SMS/TOTP OTP** | Bổ sung yếu tố nếu mật khẩu bị đoán. | Mã có thể bị phishing theo thời gian thực; bảo vệ recovery và kênh OTP. |
-| **Mật khẩu + push** | Có thể chặn bước hoàn tất nếu người dùng không chấp thuận. | Nguy cơ MFA fatigue; cần ngữ cảnh, number matching hoặc biện pháp phù hợp. |
-| **Passkey/WebAuthn** | Xác thực bằng khóa công khai được ràng buộc với relying party/origin; không dựa vào đoán mật khẩu. | Kiểm soát đăng ký, khôi phục, thiết bị, chính sách user verification. |
-| **Security key phần cứng** | Có thể cung cấp xác thực chống phishing mạnh cho trường hợp nhạy cảm. | Cần quản lý khóa dự phòng, mất thiết bị và thủ tục recovery. |
+| Method | Effect Against Password Spraying | Caveats |
+|---|---|---|
+| **Password-only (single factor)** | Relies entirely on password strength and auth protection. | High risk if a password is guessable. |
+| **Password + SMS/TOTP OTP** | Adds a factor if the password is guessed. | Codes can be phished in real time; protect recovery and OTP channels. |
+| **Password + push** | Can stop completion if the user denies it. | Risk of MFA fatigue; use context, number matching, or appropriate mitigations. |
+| **Passkey/WebAuthn** | Public-key authentication bound to relying party/origin; does not rely on guessable passwords. | Control enrollment, recovery, devices, and user-verification policies. |
+| **Hardware security key** | Provides strong phishing-resistant auth for sensitive cases. | Manage backup keys, lost devices, and recovery procedures. |
 
-**Passwordless**, nhất là phương thức chống phishing được triển khai đúng, giảm đáng kể bề mặt password spraying đối với những đường không còn chấp nhận mật khẩu. Tuy vậy, cần bảo đảm **đường đăng nhập cũ, giao thức legacy và quy trình recovery** không vô tình cho phép quay về mật khẩu yếu.
+**Passwordless**, especially properly deployed phishing-resistant methods, drastically shrinks the password-spraying surface on paths that no longer accept passwords. Ensure **older login paths, legacy protocols, and recovery flows** do not inadvertently allow fallback to weak passwords.
 
-### Step-up authentication cho tác vụ rủi ro cao
+### Step-Up Authentication for High-Risk Actions
 
-Khi người dùng đăng nhập từ môi trường rủi ro hoặc yêu cầu thao tác đặc quyền, ứng dụng có thể yêu cầu **xác thực tăng cường** bằng phương thức phù hợp. Chính sách cần xét tín hiệu thiết bị, mức rủi ro, vai trò, quyền và nguồn truy cập. Đây là biện pháp bổ sung, không thay thế việc sửa lỗ hổng ở một đường xác thực chỉ dùng mật khẩu.
+When users sign in from risky contexts or request privileged operations, applications can require **step-up authentication** via an appropriate method. Policies should weigh device signals, risk level, roles, permissions, and access origin. This is supplementary, not a substitute for fixing a vulnerable password-only authentication path.
 
-## 8. Phòng vệ lớp thứ ba: giới hạn yêu cầu và phản ứng thích ứng
+## 8. Layer-Three Defense: Request Throttling and Adaptive Response
 
-Hệ thống nên giới hạn những lần thử mật khẩu không hợp lệ nhưng **không được chỉ nghĩ đến việc khóa cứng từng tài khoản**. Một đối tượng gây nhiều lần lỗi có thể khiến người dùng hợp lệ bị từ chối dịch vụ nếu cơ chế lockout quá nhạy.
+Systems should limit invalid password attempts, yet **must not think solely in terms of hard-locking individual accounts**. An adversary generating failures can cause denial of service to legitimate users if lockouts trigger too easily.
 
-Các kiểm soát kết hợp:
+Combined controls:
 
-- **Rate limiting/throttling:** điều tiết có kiểm soát theo tài khoản, nguồn, phiên, ứng dụng và tín hiệu rủi ro khác.
-- **Smart lockout/adaptive protection:** xem xét lịch sử và ngữ cảnh để giảm nguy cơ khóa nhầm người dùng hợp lệ; tùy khả năng IdP.
-- **Risk-based access:** yêu cầu xác thực bổ sung hoặc hạn chế phiên khi có tín hiệu rủi ro được kiểm chứng.
-- **Tập trung hóa chính sách:** ưu tiên đường đăng nhập qua IdP và MFA; ngừng các phương thức cũ không có bảo vệ tương xứng khi khả thi.
-- **Giám sát theo chiến dịch:** phát hiện nhiều tài khoản bị nhắm tới, kể cả khi mỗi tài khoản có ít lỗi.
-- **Bảo vệ tài khoản nhạy cảm:** admin, break-glass và dịch vụ có quyền cao cần kiểm soát đặc biệt, tránh phụ thuộc mật khẩu đơn yếu tố.
+- **Rate limiting/throttling:** controlled throttling by account, source, session, application, and other risk signals.
+- **Smart lockout/adaptive protection:** consider history and context to reduce false lockouts of legitimate users, per IdP capability.
+- **Risk-based access:** require extra verification or restrict sessions on corroborated risk signals.
+- **Policy centralization:** favor IdP and MFA paths; retire legacy methods lacking commensurate protection when feasible.
+- **Campaign-based monitoring:** detect many accounts targeted even when each account sees few failures.
+- **Protecting sensitive accounts:** admins, break-glass, and high-privilege services need special controls, avoiding single-factor password reliance.
 
-### Tránh biến chính sách khóa thành sự cố gián đoạn
+### Avoid Turning Lockout Policies into Outages
 
-Một chính sách khóa tự động mọi tài khoản xuất hiện trong cùng một cảnh báo có thể làm hàng loạt nhân viên mất khả năng làm việc. Cần:
+A policy that auto-locks every account appearing in an alert can lock out swathes of employees. Steps:
 
-1. Xác định mức tin cậy và hệ thống bị ảnh hưởng.
-2. Ưu tiên **ngăn nguồn/hành vi đáng ngờ** hoặc tăng xác thực theo kiến trúc được phép trước khi khóa hàng loạt.
-3. Chỉ khóa tài khoản khi có căn cứ và quy trình phù hợp, đặc biệt với tài khoản đặc quyền, điều hành và tài khoản dịch vụ.
-4. Có luồng hỗ trợ khôi phục mà không hạ thấp tiêu chuẩn xác minh danh tính.
-5. Theo dõi tác động vận hành và tình trạng false positive sau khi áp dụng kiểm soát.
+1. Assess confidence and affected systems.
+2. Prioritize **blocking suspicious sources/behaviors** or stepping up authentication per permitted architecture before mass lockouts.
+3. Lock accounts only with solid grounds and procedures, especially for privileged, executive, and service accounts.
+4. Maintain recovery support without lowering identity-proofing standards.
+5. Monitor operational impact and false positives after applying controls.
 
-Không có một ngưỡng lockout/rate limit dùng chung cho mọi tổ chức. Cấu hình cần thử nghiệm theo baseline, sản phẩm IdP, loại tài khoản và mục tiêu sẵn sàng của dịch vụ.
+No single lockout/rate-limit threshold fits every organization. Settings must be tested against baselines, IdP capabilities, account types, and service availability goals.
 
-## 9. Phòng vệ lớp thứ tư: hợp nhất IdP, SSO và ứng dụng cũ
+## 9. Layer-Four Defense: Consolidating IdP, SSO, and Legacy Apps
 
-Một tổ chức có thể đã yêu cầu MFA tại SSO nhưng vẫn tồn tại ứng dụng cục bộ dùng mật khẩu hoặc một gateway với chính sách yếu hơn. Để giảm bề mặt password spraying cần:
+An organization might require MFA on SSO while still leaving a local-password app or gateway with weaker policies. To shrink the password-spraying surface:
 
-1. **Kiểm kê tất cả đường xác thực**: IdP, VPN, email, ứng dụng nội bộ, SaaS, directory, API và giao thức cũ.
-2. **Hợp nhất chính sách vào IdP khi phù hợp**, ưu tiên SSO và phương thức xác thực chống phishing.
-3. **Tắt hoặc thay thế xác thực legacy** thiếu khả năng áp dụng MFA và kiểm soát rủi ro, theo kế hoạch bảo đảm ứng dụng còn vận hành.
-4. **Thu thập log từ hệ thống không tích hợp SSO** và đưa vào cùng cơ chế phát hiện/correlation.
-5. **Đối soát tài khoản và trạng thái từ SCIM/API**, không giả định vô hiệu hóa ở IdP đồng nghĩa mọi tài khoản cục bộ đều khóa.
-6. **Kiểm tra chính sách tại resource server** để phiên/token cũ không còn quyền sau thay đổi tài khoản hoặc entitlement.
+1. **Inventory all authentication paths**: IdP, VPN, email, internal apps, SaaS, directories, APIs, and legacy protocols.
+2. **Consolidate policies at the IdP where suitable**, favoring SSO and phishing-resistant methods.
+3. **Disable or replace legacy authentication** incapable of MFA and risk controls, on a schedule keeping operations running.
+4. **Collect logs from non-SSO systems** and feed them into the same detection/correlation engine.
+5. **Reconcile accounts and status from SCIM/APIs**, never assuming disabling at the IdP locks all local accounts.
+6. **Verify policies at resource servers** so stale sessions/tokens retain no access after account or entitlement changes.
 
-**SCIM** chủ yếu phục vụ quản lý User và Group giữa các hệ thống; nó **không tự mang lại MFA** và cũng không phải giải pháp phát hiện password spraying. SCIM có thể giúp hạn chế tài khoản mồ côi bằng cách truyền trạng thái vô hiệu hóa, nhưng việc xác thực và kiểm soát đăng nhập phải được đánh giá riêng.
+**SCIM** primarily manages Users and Groups between systems; it **does not inherently provide MFA** and is not a password-spraying detector. SCIM helps curb orphaned accounts by propagating disabled states, yet authentication and login controls must be assessed separately.
 
-## 10. Password spraying trong Joiner–Mover–Leaver
+## 10. Password Spraying in Joiner–Mover–Leaver
 
-### 10.1. Joiner: tránh tài khoản mới trở thành mục tiêu dễ đoán
+### 10.1. Joiner: Avoid Making New Accounts Predictable Targets
 
-Tài khoản mới có thể được tạo trước ngày bắt đầu, và tên đăng nhập/email đôi khi đã có thể suy đoán từ quy tắc đặt tên. Nếu dùng mật khẩu tạm chung hoặc quy trình kích hoạt yếu, tài khoản có thể gặp rủi ro ngay trước khi nhân viên bắt đầu làm việc.
+New accounts may be provisioned before the start date, and usernames/emails can often be guessed from naming conventions. Using shared temporary passwords or weak activation flows exposes accounts even before employees start work.
 
-Luồng Joiner nên:
+Joiner flows should:
 
-- Lấy danh tính từ HRIS hoặc nguồn có thẩm quyền, xác minh đúng người và ngày có hiệu lực.
-- Tạo tài khoản ở trạng thái phù hợp; không bật quyền nghiệp vụ sớm chỉ vì tài khoản đã được pre-provision.
-- Tránh mật khẩu mặc định dùng chung; cho phép người dùng đăng ký credential qua kênh được xác minh.
-- Áp dụng MFA/phương thức chống phishing theo chính sách ngay từ lần kích hoạt hợp lệ.
-- Giám sát đăng nhập bất thường vào tài khoản chưa tới ngày bắt đầu.
-- Đối soát IdP và ứng dụng đích để phát hiện tài khoản đã hoạt động ngoài ý muốn.
+- Pull identities from HRIS or authoritative sources, verifying the right person and effective date.
+- Create accounts in an appropriate state; never enable business permissions early simply because an account was pre-provisioned.
+- Avoid shared default passwords; let users enroll credentials through verified channels.
+- Enforce MFA/phishing-resistant methods per policy from the first valid activation.
+- Monitor unusual login attempts on accounts before their start date.
+- Reconcile IdP and target apps to detect accounts activated prematurely.
 
-### 10.2. Mover: thay đổi vai trò có thể đổi mức độ rủi ro
+### 10.2. Mover: Role Changes Can Shift Risk Levels
 
-Khi nhân viên chuyển bộ phận, thay manager hoặc nhận nhiệm vụ đặc quyền, tài khoản cũ có thể tiếp tục dùng credential hợp lệ. Tuy nhiên, chính sách cần:
+When employees switch departments, change managers, or take privileged duties, existing accounts may keep valid credentials. Still, policy must:
 
-- Rà soát MFA hoặc step-up cho nhiệm vụ mới.
-- Thu hồi entitlement không còn cần theo RBAC/ABAC, đặc biệt quyền admin và dữ liệu nhạy cảm.
-- Kiểm tra tài khoản phụ, credential lưu trong công cụ tự động và ứng dụng có local password.
-- Xem xét phiên/token đã được cấp mang quyền cũ; đừng chỉ thay nhóm trong directory rồi coi mọi quyền đã mất.
-- Giám sát đăng nhập bất thường trong thời điểm chuyển vai trò, nhưng tránh mặc định mọi thay đổi manager đều phải reset password.
+- Review MFA or step-up requirements for new duties.
+- Revoke unnecessary entitlements per RBAC/ABAC, especially admin rights and sensitive data.
+- Check secondary accounts, credentials saved in automation tools, and apps with local passwords.
+- Review already issued sessions/tokens carrying old permissions; never swap directory groups and assume all rights disappeared.
+- Monitor anomalous logins around role transitions without forcing password resets on every manager change.
 
-**Mật khẩu hợp lệ không hợp thức hóa quyền cũ.** Sau Mover, người dùng có thể xác thực bình thường nhưng bị từ chối tài nguyên không còn thuộc phạm vi công việc.
+**A valid password does not legitimize obsolete permissions.** Post-Mover, users may authenticate normally yet be denied resources outside their current scope.
 
-### 10.3. Leaver: ngăn tài khoản cũ bị khai thác
+### 10.3. Leaver: Prevent Stale Accounts from Being Exploited
 
-Tài khoản của người đã nghỉ có thể vẫn xuất hiện trong danh sách đăng nhập tại ứng dụng cục bộ, nhóm quyền hoặc dịch vụ ít được quản lý. Những danh tính này dễ bị bỏ quên trong inventory, đặc biệt khi đồng bộ SCIM/API thất bại.
+Departed employees' accounts may remain in login lists at local apps, permission groups, or poorly governed services. Such identities are easily missed in inventories, especially when SCIM/API sync fails.
 
-Leaver cần:
+Leaver requires:
 
-1. Nhận sự kiện kết thúc từ HRIS/hợp đồng kèm ID ổn định và thời điểm hiệu lực.
-2. Khóa tài khoản IdP và các tài khoản ứng dụng theo chính sách.
-3. Thu hồi/kiểm soát mật khẩu ứng dụng cục bộ, phiên, refresh token, API key, PAT và credential phù hợp.
-4. Thu hồi nhóm, role, quyền trực tiếp, ủy quyền và quyền đặc quyền tồn dư.
-5. Kiểm tra kết quả từng ứng dụng; ghi rõ lệnh đã gửi, phản hồi và trạng thái thực tế đã xác minh.
-6. Theo dõi mọi nỗ lực đăng nhập vào tài khoản đã terminated như tín hiệu an ninh, nhưng không kết luận chỉ từ số lần lỗi.
+1. Receiving termination events from HRIS/contracts with stable IDs and effective timestamps.
+2. Locking IdP accounts and application accounts per policy.
+3. Revoking/controlling local app passwords, sessions, refresh tokens, API keys, PATs, and relevant credentials.
+4. Revoking groups, roles, direct grants, delegations, and residual privileged rights.
+5. Checking outcomes per app; recording commands sent, responses, and verified actual states.
+6. Monitoring login attempts on terminated accounts as security signals, without drawing conclusions solely from failure counts.
 
-**Vô hiệu hóa một danh tính cần được xác minh trên đường truy cập thực tế**, không chỉ ở trạng thái hồ sơ HRIS.
+**Identity deactivation must be verified on actual access paths**, not merely in HRIS record states.
 
-### 10.4. Rehire và chuyển loại quan hệ
+### 10.4. Rehire and Relationship Conversions
 
-Khi người lao động trở lại hoặc Contractor chuyển thành Employee, tổ chức có thể liên kết lịch sử với cùng Person sau khi xác minh. Tuy nhiên, **không tự khôi phục mật khẩu, credential, phiên hay quyền đã bị thu hồi** từ quan hệ cũ. Cần đánh giá lại nguồn, thời điểm hiệu lực, MFA, ứng dụng và quyền theo quan hệ hiện tại.
+When workers return or Contractors convert to Employees, organizations may link history to the same Person after verification. However, **never auto-restore passwords, credentials, sessions, or permissions revoked** from the prior relationship. Re-evaluate source, effective date, MFA, applications, and permissions for the current relationship.
 
-## 11. Tài khoản đặc quyền và tài khoản dịch vụ
+## 11. Privileged Accounts and Service Accounts
 
-### 11.1. Tài khoản quản trị
+### 11.1. Administrative Accounts
 
-Một tài khoản quản trị bị chiếm có thể có tác động lớn hơn tài khoản thông thường. Nên:
+A compromised admin account can cause far greater impact than an ordinary account. Measures:
 
-- Sử dụng xác thực chống phishing, step-up hoặc kiểm soát PAM theo mức rủi ro.
-- Tách tài khoản và phiên quản trị khỏi hoạt động thông thường khi chính sách yêu cầu.
-- Giới hạn quyền, thời gian sử dụng và giám sát thao tác đặc quyền.
-- Cảnh báo ưu tiên khi có nhiều đăng nhập lỗi hoặc bất thường nhắm tới danh tính có quyền cao.
-- Bảo vệ quy trình khôi phục và tài khoản khẩn cấp bằng biện pháp được phê duyệt; không dùng cấu hình yếu hơn chỉ vì tài khoản hiếm khi đăng nhập.
+- Enforce phishing-resistant authentication, step-up, or PAM controls based on risk.
+- Separate admin accounts and sessions from regular daily activity where policy demands.
+- Scope permissions, usage windows, and audit privileged actions.
+- Alert with high priority on repeated failed or anomalous logins targeting high-privilege identities.
+- Protect recovery workflows and break-glass accounts with approved controls; never weaken settings just because an account rarely signs in.
 
-### 11.2. Service account và workload identity
+### 11.2. Service Accounts and Workload Identities
 
-Tài khoản dịch vụ là **danh tính phi con người**, có thể tồn tại ngoài vòng đời Employee. Một số hệ thống cũ vẫn dùng mật khẩu dài hạn cho job hoặc tác vụ. Nếu dùng chung mật khẩu yếu hoặc không xoay bí mật khi owner rời tổ chức, tài khoản dịch vụ cũng có thể tạo bề mặt rủi ro.
+Service accounts are **non-human identities** that may persist outside Employee lifecycles. Some legacy systems still use long-lived passwords for jobs or tasks. Sharing weak passwords or failing to rotate secrets when owners leave also exposes attack surfaces.
 
-Phương án tốt:
+Sound practices:
 
-1. Gắn **principal ID**, **owner team**, **workload**, **environment** và mục đích sử dụng rõ ràng.
-2. Ưu tiên workload identity, chứng chỉ hoặc credential ngắn hạn khi nền tảng hỗ trợ; tránh mật khẩu dùng chung dài hạn.
-3. Lưu bí mật trong secrets manager; không đặt trong source code, log hoặc ticket.
-4. Giới hạn ứng dụng, nguồn được phép, phạm vi quyền và các điều kiện xác thực.
-5. Phát hiện xác thực bất thường so với hành vi job thông thường.
-6. Khi owner rời tổ chức, chuyển ownership và rà soát secret/quyền; không vô hiệu hóa tùy tiện workload sản xuất còn hợp lệ.
+1. Attach clear **principal ID**, **owner team**, **workload**, **environment**, and purpose.
+2. Prefer workload identities, certificates, or short-lived credentials where supported; avoid long-lived shared passwords.
+3. Store secrets in a secrets manager; never place them in source code, logs, or tickets.
+4. Restrict allowed applications, permitted sources, permission scopes, and authentication conditions.
+5. Detect anomalous authentications deviating from normal job behavior.
+6. When an owner leaves, transfer ownership and review secrets/permissions; never arbitrarily disable valid production workloads.
 
-**Không nên miễn trừ tài khoản dịch vụ khỏi giám sát chỉ vì chúng không phải con người.** Đồng thời, cách điều tiết và kiểm soát của workload phải được thiết kế riêng để tránh làm gián đoạn dịch vụ hợp lệ.
+**Do not exempt service accounts from monitoring merely because they are non-human.** At the same time, throttling and controls for workloads must be tailored to avoid disrupting legitimate services.
 
-## 12. Điều tra và ứng phó khi nghi ngờ password spraying
+## 12. Investigating and Responding to Suspected Password Spraying
 
-Một quy trình ứng phó có thể chia thành sáu bước:
+A response workflow can be structured in six steps:
 
-### Bước 1. Xác thực tín hiệu và xác định phạm vi
+### Step 1. Validate the Signal and Scope
 
-Nhận cảnh báo từ SIEM/IdP, kiểm tra loại thất bại, số tài khoản duy nhất, ứng dụng, cửa sổ quan sát và sự kiện vận hành gần đó. Xem log có đầy đủ không và liệu IP/nguồn có đại diện cho nhiều người dùng hợp lệ.
+Receive alerts from SIEM/IdP, inspect failure types, unique account count, apps, observation window, and nearby operational events. Check log completeness and whether IPs/sources represent many legitimate users.
 
-### Bước 2. Ưu tiên tài khoản có nguy cơ cao
+### Step 2. Prioritize High-Risk Accounts
 
-Xác định danh tính đặc quyền, tài khoản chưa có MFA mạnh, ứng dụng legacy, người đang nghỉ việc hoặc tài khoản có dấu hiệu xác thực mật khẩu thành công. Kết hợp với mức nhạy cảm dữ liệu và quyền thực tế thay vì chỉ sắp xếp theo số lần thất bại.
+Identify privileged identities, accounts lacking strong MFA, legacy apps, departing personnel, or accounts showing successful password checks. Factor in data sensitivity and effective permissions rather than sorting solely by failure counts.
 
-### Bước 3. Xác định có truy cập trái phép thành công hay không
+### Step 3. Determine Whether Unauthorized Access Succeeded
 
-Kiểm tra **kết quả xác thực cuối**, MFA outcome, phiên được phát hành, thiết bị, ứng dụng đích và hành động sau đăng nhập. Một sự kiện “password accepted” chưa chắc là phiên hoàn tất; nhưng một phiên hợp lệ có hoạt động bất thường cần xử lý theo quy trình sự cố.
+Check **final authentication outcomes**, MFA outcomes, issued sessions, devices, target apps, and post-login actions. A "password accepted" event does not automatically mean a completed session; yet a valid session with anomalous activity requires incident response.
 
-### Bước 4. Kiểm soát và cô lập rủi ro
+### Step 4. Contain and Isolate Risk
 
-Áp dụng chính sách rủi ro: điều tiết/chặn hành vi đáng ngờ, yêu cầu xác thực tăng cường, thu hồi phiên/token, reset credential khi có dấu hiệu bị lộ hoặc khóa tài khoản phù hợp mức độ. Không xóa log và không khóa hàng loạt vô điều kiện khi có nguy cơ gây gián đoạn.
+Apply risk policies: throttle/block suspicious behavior, enforce step-up authentication, revoke sessions/tokens, reset credentials if compromise indicators exist, or lock accounts proportionately. Do not delete logs and avoid unconditional mass lockouts that risk outages.
 
-### Bước 5. Khôi phục và loại bỏ nguyên nhân
+### Step 5. Recover and Eliminate Root Causes
 
-Sửa mật khẩu yếu hoặc tái sử dụng, chuyển sang MFA/phương thức chống phishing, đóng đường xác thực legacy, xử lý tài khoản mồ côi, rà soát role/entitlement và credential ngoài IdP. Với tài khoản đã bị chiếm, xem xét thay đổi liên quan như thiết bị MFA mới, phương thức recovery, OAuth grants hoặc quy tắc chuyển tiếp email bất thường nếu hệ thống tương ứng có chức năng đó.
+Fix weak or reused passwords, migrate to MFA/phishing-resistant methods, close legacy auth paths, clean up orphaned accounts, and review roles/entitlements and non-IdP credentials. For compromised accounts, inspect related changes like new MFA devices, recovery methods, OAuth grants, or unusual email forwarding rules where applicable.
 
-### Bước 6. Kiểm chứng, lưu bằng chứng và cải thiện phát hiện
+### Step 6. Verify, Preserve Evidence, and Improve Detection
 
-Đối chiếu IdP/SSO, ứng dụng và API đích, xác nhận phiên trái phép đã bị chặn trong phạm vi kỹ thuật. Lưu chuỗi thời gian, các quyết định và giới hạn quan sát; cập nhật bài học rút ra, tuning rule và kiểm soát tạo tài khoản.
+Reconcile IdP/SSO, target apps, and APIs, confirming unauthorized sessions were blocked within technical reach. Record timelines, decisions, and visibility limits; capture lessons learned, tune rules, and tighten account creation controls.
 
-### Luồng xử lý minh họa
+### Illustrative Response Flow
 
 ~~~mermaid
 flowchart TD
-    A["SIEM / IdP phát hiện đăng nhập lỗi<br/>trên nhiều danh tính"] --> B["Kiểm tra chất lượng log và baseline"]
-    B --> C{"Có bằng chứng<br/>bất thường đáng tin?"}
-    C -->|Chưa| D["Theo dõi / điều chỉnh rule<br/>đối chiếu sự kiện vận hành"]
-    C -->|Có| E["Xác định phạm vi tài khoản,<br/>ứng dụng, MFA, quyền đặc quyền"]
-    E --> F{"Có phiên thành công<br/>hoặc dấu hiệu chiếm tài khoản?"}
-    F -->|Có| G["Ứng phó sự cố<br/>thu hồi phiên/token, xác minh và khôi phục"]
-    F -->|Chưa rõ| H["Giảm thiểu phù hợp<br/>điều tiết, MFA, giám sát"]
-    G --> I["Đối soát trạng thái đích<br/>và lưu bằng chứng"]
+    A["SIEM / IdP detects failed logins<br/>across many identities"] --> B["Check log quality and baseline"]
+    B --> C{"Credible evidence<br/>of anomaly?"}
+    C -->|Not yet| D["Monitor / tune rules<br/>correlate operational events"]
+    C -->|Yes| E["Scope accounts,<br/>apps, MFA, privileged rights"]
+    E --> F{"Successful sessions<br/>or takeover signs?"}
+    F -->|Yes| G["Incident response<br/>revoke sessions/tokens, verify & recover"]
+    F -->|Unclear| H["Proportionate mitigation<br/>throttling, MFA, monitoring"]
+    G --> I["Reconcile target states<br/>and preserve evidence"]
     H --> I
     D --> I
-    I --> J["Tối ưu phát hiện và vòng đời IAM"]
+    I --> J["Refine detections and IAM lifecycle"]
 ~~~
 
-## 13. Một tình huống phòng thủ tổng hợp
+## 13. Consolidated Defense Scenario
 
-**Bối cảnh:** tổ chức có SSO qua IdP cho phần lớn ứng dụng nhưng vẫn giữ một ứng dụng nội bộ dùng mật khẩu cục bộ. Trong cùng một ngày, SIEM ghi nhận nhiều lỗi sai mật khẩu trên các tài khoản ở ứng dụng nội bộ; một vài danh tính bị lỗi tại IdP, và một tài khoản của nhân viên đã nghỉ vẫn xuất hiện trong log ứng dụng.
+**Context:** An organization uses SSO via an IdP for most apps yet keeps an internal app with local passwords. On the same day, SIEM logs numerous wrong-password errors across accounts on the internal app; a few identities fail at the IdP, and a terminated employee's account still appears in the app's logs.
 
-| Phát hiện | Diễn giải cần kiểm chứng | Hành động phòng vệ |
-| --- | --- | --- |
-| Nhiều tài khoản có lỗi tại ứng dụng nội bộ. | Có thể là password spraying hoặc lỗi cấu hình tập trung. | Kiểm tra số danh tính, nguồn/client, lịch triển khai và kết quả đăng nhập. |
-| Một tài khoản có sự kiện mật khẩu đúng nhưng MFA bị từ chối ở IdP. | Mật khẩu có thể đã bị lộ hoặc đoán đúng, nhưng chưa chắc có phiên hợp lệ. | Xác minh người dùng, đánh giá thiết bị, đổi credential và xử lý MFA theo chính sách. |
-| Một tài khoản đã terminated vẫn có lỗi ở ứng dụng nội bộ. | Có thể là tài khoản cục bộ chưa deprovision hoặc chỉ còn bản ghi lịch sử. | Kiểm tra trạng thái thật tại ứng dụng; disable và thu hồi quyền nếu còn hoạt động. |
-| Một nhóm người dùng cùng IP nội bộ xuất hiện lỗi. | Có thể do NAT, VPN hoặc một ứng dụng quản lý mật khẩu cấu hình sai. | Không kết luận từ IP duy nhất; đối chiếu thiết bị, ứng dụng và sự kiện vận hành. |
-| Một phiên sau đăng nhập có hoạt động khác thường tại dữ liệu nhạy cảm. | Có nguy cơ chiếm tài khoản và khai thác entitlement. | Kích hoạt ứng phó sự cố, đối soát quyền, phiên và hành động nghiệp vụ. |
+| Finding | Interpretation to Verify | Defensive Action |
+|---|---|---|
+| Multiple accounts failing on the internal app. | Could be password spraying or a central configuration bug. | Check unique identity count, source/client, deploy schedule, and login outcomes. |
+| One account logs a valid password check but MFA denied at IdP. | Password may have leaked or been guessed, though a valid session wasn't necessarily issued. | Verify user, inspect device, replace credential, and handle MFA per policy. |
+| A terminated account still logs errors on the internal app. | Could be an undeprovisioned local account or historical log artifact. | Check actual state in the app; disable and revoke permissions if active. |
+| A group of users fails from the same internal IP. | Could be NAT, VPN, or a misconfigured password manager/app. | Never conclude from IP alone; correlate devices, apps, and operational events. |
+| A post-login session shows unusual activity on sensitive data. | Risk of account takeover and entitlement abuse. | Trigger incident response, reconcile permissions, sessions, and business actions. |
 
-**Kết quả mong muốn:** đội IAM và SOC không chỉ dừng chiến dịch thử mật khẩu mà còn tìm ra **đường xác thực chưa được kiểm soát**, tài khoản Leaver chưa bị khóa và quyền/phiên còn tồn dư. Việc phát hiện thành công phải đi kèm kiểm chứng ở cả IdP và ứng dụng cục bộ.
+**Desired outcome:** IAM and SOC teams not only halt the password probing campaign but also uncover **ungoverned authentication paths**, unlocked Leaver accounts, and residual permissions/sessions. Successful detection must pair with verification at both the IdP and local applications.
 
-## 14. Kiểm toán và bảo vệ dữ liệu xác thực
+## 14. Auditing and Protecting Authentication Data
 
-### 14.1. Chuỗi bằng chứng nên có
+### 14.1. Evidence Chain to Maintain
 
-Một sự kiện an ninh cần có khả năng truy vết:
+A security event needs traceability:
 
-| Bằng chứng | Ý nghĩa |
-| --- | --- |
-| **Nguồn sự kiện** | IdP, ứng dụng, directory hoặc API gateway nào tạo log. |
-| **Danh tính** | Subject/account ID, trạng thái JML, độ nhạy của tài khoản. |
-| **Thời gian** | Thời điểm xảy ra, thời điểm SIEM nhận và thời điểm phản ứng. |
-| **Kết quả xác thực** | Mật khẩu sai/đúng, MFA được yêu cầu/thành công/thất bại, policy từ chối. |
-| **Ngữ cảnh** | Ứng dụng, giao thức, IP/thiết bị theo chính sách thu thập. |
-| **Phân tích** | Rule/baseline, lý do alert, false-positive assessment. |
-| **Quyết định và thực thi** | Ai phê duyệt, biện pháp điều tiết/khóa/reset, trạng thái phiên và token. |
-| **Kết quả tại đích** | Tài khoản/quyền bị hạn chế hay thu hồi thực tế, ứng dụng nào còn lỗi. |
-| **Ngoại lệ** | Hệ thống không có log, quyền chưa xác minh, owner và hạn xử lý. |
+| Evidence | Meaning |
+|---|---|
+| **Event source** | Which IdP, app, directory, or API gateway emitted the log. |
+| **Identity** | Subject/account ID, JML state, account sensitivity. |
+| **Timing** | Occurrence time, SIEM ingestion time, and response time. |
+| **Authentication outcome** | Wrong/valid password, MFA prompted/passed/failed, policy denial. |
+| **Context** | Application, protocol, IP/device per collection policy. |
+| **Analysis** | Rule/baseline, alert rationale, false-positive assessment. |
+| **Decision and execution** | Who approved, throttling/lock/reset actions, session and token status. |
+| **Target outcome** | Accounts/permissions actually restricted or revoked, which apps still have errors. |
+| **Exceptions** | Systems lacking logs, unverified permissions, owner, and remediation deadline. |
 
-### 14.2. Giữ log mà không tạo kho bí mật
+### 14.2. Keeping Logs Without Creating a Secret Store
 
-Nhật ký phục vụ phòng vệ có thể chứa thông tin nhạy cảm về tài khoản, IP, vị trí và hành vi sử dụng dịch vụ. Cần áp dụng **phân quyền đọc**, thời hạn lưu theo căn cứ, mã hóa, ghi vết truy xuất và tối thiểu hóa trường dữ liệu.
+Defensive logs can contain sensitive account, IP, location, and service-usage details. Apply **read access controls**, justified retention limits, encryption, access auditing, and field minimization.
 
-Không thu thập mật khẩu được nhập, mật khẩu “nghi ngờ đã thử”, mã OTP, passkey private key, access token, refresh token hoặc cookie phiên để điều tra password spraying. Thông tin **đăng nhập bị từ chối vì sai mật khẩu** là đủ để phát hiện lỗi; giá trị mật khẩu không nên xuất hiện trong SIEM.
+Never collect submitted passwords, "suspected tried" passwords, OTP codes, passkey private keys, access tokens, refresh tokens, or session cookies to investigate password spraying. Knowing **login rejected due to wrong password** suffices to detect failures; password values must never enter SIEM.
 
-Không thấy log **không chứng minh không có hoạt động** nếu connector đã ngừng gửi dữ liệu hoặc ứng dụng không ghi đủ sự kiện. Cần giám sát độ trễ thu thập, bao phủ nguồn log và tính đúng đắn của kết quả phân loại.
+Absence of logs **does not prove absence of activity** if a connector stopped forwarding or an app fails to log adequately. Monitor ingestion latency, log-source coverage, and classification accuracy.
 
-## 15. Chỉ số đo hiệu quả phòng vệ
+## 15. Metrics Measuring Defensive Effectiveness
 
-| Chỉ số | Cách đo gợi ý | Câu hỏi quản trị |
-| --- | --- | --- |
-| **Bao phủ MFA chống phishing** | Tài khoản theo chính sách đã đăng ký và sử dụng phương thức phù hợp / tổng tài khoản thuộc phạm vi. | Đường truy cập nhạy cảm đã giảm phụ thuộc mật khẩu chưa? |
-| **Bao phủ các đường xác thực** | Ứng dụng/gateway quan trọng có log xác thực và kiểm soát tương xứng / tổng đích phải quản lý. | Có đường local/legacy ngoài IdP không? |
-| **Tỷ lệ sự kiện đăng nhập được phân loại chính xác** | Sự kiện có kết quả và error code chuẩn hóa / tổng sự kiện. | Rule có nhầm sai mật khẩu với lỗi MFA/policy không? |
-| **Số tài khoản duy nhất chịu ảnh hưởng bởi chiến dịch xác thực nghi vấn** | Đếm distinct subject ID theo sự kiện đã tương quan. | Quy mô nguy cơ là bao nhiêu? |
-| **Tỷ lệ cảnh báo được xác minh** | Alert được điều tra và phân loại / tổng alert theo phạm vi. | Chất lượng điều tra và false positive ra sao? |
-| **Thời gian phát hiện và kiểm soát** | Từ sự kiện đầu tiên có thể xác định đến alert và hành động có hiệu lực. | Có kịp giảm rủi ro không? |
-| **Đăng nhập hoàn tất bất thường sau chuỗi lỗi** | Số sự kiện xác thực thành công cần điều tra và kết quả xử lý. | Có dấu hiệu chiếm tài khoản không? |
-| **Tài khoản Leaver còn đường xác thực hoạt động** | Account/app còn xác thực được sau thời điểm phải khóa, đã xác minh. | Quy trình deprovision có bỏ sót hệ thống không? |
-| **Tỷ lệ tài khoản dùng mật khẩu yếu hoặc bị lộ** | Tài khoản bị xác định vi phạm chính sách đặt/đổi mật khẩu / tổng tài khoản được đánh giá. | Chính sách mật khẩu có hiệu quả không? |
-| **Số trường hợp lockout gây gián đoạn hợp lệ** | Incident/ticket do khóa nhầm hoặc cơ chế tự động gây ra. | Kiểm soát có làm ảnh hưởng người dùng không? |
-| **Bao phủ tài khoản dịch vụ** | Service account có owner, phương thức xác thực và chính sách hiện hành / tổng account kiểm kê. | Có tài khoản máy bị bỏ quên không? |
+| Metric | Suggested Measurement | Governance Question |
+|---|---|---|
+| **Phishing-resistant MFA coverage** | In-policy accounts enrolled and using suitable methods / total accounts in scope. | Have sensitive paths reduced password reliance? |
+| **Authentication path coverage** | Critical apps/gateways with auth logs and commensurate controls / total managed targets. | Are there local/legacy paths outside the IdP? |
+| **Login event classification accuracy** | Events with standardized outcome and error codes / total events. | Do rules confuse wrong passwords with MFA/policy errors? |
+| **Unique accounts impacted by suspicious campaigns** | Count distinct subject IDs across correlated events. | What is the scale of exposure? |
+| **Alert triage rate** | Alerts investigated and classified / total alerts in scope. | What are investigation quality and false-positive rates? |
+| **Mean time to detect and contain** | From first identifiable event to alert and effective containment. | Are we reducing risk quickly enough? |
+| **Anomalous completed logins after failure bursts** | Count of successful auth events needing investigation and their outcomes. | Are there signs of account takeover? |
+| **Leaver accounts retaining active auth paths** | Accounts/apps verified still able to authenticate past cutoff time. | Did deprovisioning miss any systems? |
+| **Weak or compromised password rate** | Accounts violating setup/change password policies / total evaluated accounts. | Is the password policy effective? |
+| **Disruptive false-lockout incidents** | Incidents/tickets caused by mistaken lockouts or automated rules. | Are controls hurting legitimate users? |
+| **Service account coverage** | Service accounts with owners, auth methods, and current policy / total inventoried accounts. | Are machine accounts left unmonitored? |
 
-Không nên đặt một ngưỡng ngầm định như “số lần sai đủ ít nên an toàn”. Sự phù hợp phụ thuộc rủi ro, quy mô tenant, sản phẩm IdP, mẫu làm việc và mức độ đầy đủ của telemetry. Cần công bố phạm vi đo và các hệ thống chưa được bao phủ.
+Never set an implicit threshold like "few enough errors means safe." Suitability depends on risk, tenant scale, IdP product, work patterns, and telemetry completeness. Publish measurement scopes and uncovered systems.
 
-## 16. Checklist tự đánh giá
+## 16. Self-Assessment Checklist
 
-1. Đã phân biệt **password spraying**, brute-force, credential stuffing và lỗi cấu hình tích hợp chưa?
-2. SIEM có đếm **số tài khoản duy nhất** trong một chiến dịch, không chỉ số lỗi của từng account không?
-3. Đã chuẩn hóa error code để phân biệt **mật khẩu sai**, lỗi MFA, policy từ chối và tài khoản không tồn tại chưa?
-4. Có quan sát các đường **IdP/SSO, VPN, ứng dụng cục bộ, directory và legacy authentication** không?
-5. Có xử lý được dữ liệu từ NAT/VPN, proxy, nguồn phân tán và cửa sổ thời gian khác nhau để giảm cảnh báo sai không?
-6. Có giám sát việc **mật khẩu được chấp nhận nhưng đăng nhập chưa hoàn tất MFA**, cùng phiên thật sự được phát hành không?
-7. Chính sách mật khẩu có chặn các giá trị phổ biến/đã lộ, hỗ trợ mật khẩu duy nhất và password manager không?
-8. Đường đăng nhập quan trọng có **MFA chống phishing/passkey** và không còn đường fallback yếu ngoài kiểm soát không?
-9. Có rate limiting/risk-based controls mà không tự động khóa hàng loạt người dùng hợp lệ không?
-10. **Joiner** có kích hoạt credential đúng người, đúng ngày; **Mover** có rà soát quyền/credential cũ; **Leaver** có khóa các tài khoản đích không?
-11. Các tài khoản admin, break-glass và service account có biện pháp bảo vệ, owner và log riêng phù hợp rủi ro không?
-12. Khi nghi chiếm tài khoản, có thu hồi phiên/token, kiểm tra MFA/recovery, quyền ứng dụng và kết quả thực tế tại đích không?
-13. Nhật ký có đầy đủ chuỗi từ phát hiện đến kiểm chứng mà **không lưu raw password/token/OTP** không?
-14. Có đo bao phủ, false positive, thời gian xử lý, tài khoản tồn dư và tác động lockout để cải thiện liên tục không?
+1. Have **password spraying**, brute-force, credential stuffing, and integration misconfigurations been distinguished?
+2. Does SIEM count **unique accounts** in a campaign rather than only per-account failure counts?
+3. Are error codes standardized to distinguish **wrong password**, MFA error, policy denial, and non-existent account?
+4. Do you monitor **IdP/SSO, VPN, local apps, directories, and legacy authentication** paths?
+5. Can detections account for NAT/VPNs, proxies, distributed sources, and varied windows to curb false alarms?
+6. Do you monitor **password accepted but MFA incomplete**, alongside actually issued sessions?
+7. Does password policy block common/breached values and support unique passwords and password managers?
+8. Do critical login paths enforce **phishing-resistant MFA/passkeys** without unmanaged weak fallback paths?
+9. Do rate limits/risk-based controls avoid automatically locking out large numbers of legitimate users?
+10. Do **Joiners** activate credentials for the right person on the right date; **Movers** review old permissions/credentials; and **Leavers** lock target accounts?
+11. Do admin, break-glass, and service accounts have risk-appropriate protections, owners, and separate logs?
+12. Upon suspected takeover, are sessions/tokens revoked, MFA/recovery checked, and app permissions and target states verified?
+13. Do logs cover the full chain from detection to verification **without storing raw passwords/tokens/OTPs**?
+14. Are coverage, false positives, response times, residual accounts, and lockout impacts measured for continuous improvement?
 
-**Ghi nhớ:** **Password spraying** nhắm vào **nhiều tài khoản với số lần thử mật khẩu ít trên từng tài khoản**, nên phòng vệ không thể chỉ dựa vào đếm lỗi và khóa một tài khoản đơn lẻ. Cần quan sát đa hệ thống, phát hiện theo **chiều rộng danh tính**, kiểm chứng tín hiệu thành công, áp dụng mật khẩu mạnh và duy nhất, **MFA chống phishing/passkey**, hạn chế đường xác thực cũ và xử lý sự cố có kiểm chứng. Gắn các biện pháp với **Joiner–Mover–Leaver** giúp tài khoản được tạo đúng, quyền thay đổi đúng và đường xác thực của người đã rời tổ chức được thu hồi, giảm rủi ro truy cập tồn dư.
+**Key takeaway:** **Password spraying** targets **many accounts with few password attempts per account**, so defense cannot rely solely on counting failures and locking individual accounts. Multi-system visibility, **identity-breadth** detection, verifying successful-login signals, strong unique passwords, **phishing-resistant MFA/passkeys**, restricting legacy authentication paths, and verified incident handling are required. Tying these controls to **Joiner–Mover–Leaver** ensures accounts are created safely, permissions transition cleanly, and departed users' auth paths are revoked, reducing residual access risk.

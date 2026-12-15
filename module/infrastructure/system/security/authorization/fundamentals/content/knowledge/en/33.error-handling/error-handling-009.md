@@ -1,34 +1,34 @@
-# User message an toàn — Thông báo lỗi an toàn cho người dùng trong hệ thống phân quyền
+# Safe User Messages — Secure Error Messages for Users in Authorization Systems
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Mô-đun **SECURITY_AUTHORIZATION_FUNDAMENTALS** nhấn mạnh: phải nhận diện **principal, action, resource, context**, phân biệt **authentication** với **authorization**, kiểm soát RBAC/ABAC, quyền trên object và tenant **ở server**, quản lý chính sách, audit và kiểm thử lỗ hổng truy cập.
+The **SECURITY_AUTHORIZATION_FUNDAMENTALS** module emphasizes: identifying **principal, action, resource, and context**, distinguishing **authentication** from **authorization**, enforcing RBAC/ABAC, object-level and tenant-level permissions **on the server**, managing policies, auditing, and testing access vulnerabilities.
 
-Trong chương **Error handling**, chủ đề **User message an toàn** tập trung vào câu hỏi: **Khi một thao tác bị từ chối hoặc hệ thống không thể đưa ra quyết định phân quyền đáng tin, thông điệp gửi đến người dùng phải nói gì — và tuyệt đối không nên tiết lộ điều gì?**
+In the **Error handling** chapter, the **Safe User Messages** topic centers on this question: **When an operation is denied or the system cannot make a reliable authorization decision, what should the message sent to the user say—and what must it strictly never disclose?**
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **public user message**, **HTTP/API error contract**, **internal authorization reason**, **audit event** và **support diagnostics**.
-2. Chọn phù hợp giữa **401, 403, 404, 409, 429, 500/503** theo trạng thái xác thực, quyền, tính tồn tại có thể công bố và lỗi phụ thuộc.
-3. Giữ kín thông tin về **object/tenant không được phép biết**, role/grant cụ thể, policy expressions, account state, raw tokens và kiến trúc nội bộ.
-4. Viết thông báo **ngắn, chính xác, có hành động tiếp theo, dễ bản địa hóa và hỗ trợ accessibility**, nhưng không gợi ý cách vượt policy.
-5. Áp dụng **deny by default/fail closed** khi thiếu kết quả PDP/PIP hoặc session không đáng tin; không trả thành công chỉ vì cần một UX đẹp.
-6. Thiết kế **error envelope an toàn** cho REST, GraphQL, gRPC, batch, background jobs, UI và CLI; quản lý request/correlation ID không bị giả.
-7. Thực hành TypeScript xử lý lỗi phân quyền, giới hạn disclosure, audit/telemetry và ma trận kiểm thử BOLA/IDOR, enumeration, cache, timing, tenant isolation.
-8. Đánh giá tình huống thực tế và dùng checklist trước khi đưa error handling vào production.
+1. Distinguish **public user messages**, **HTTP/API error contracts**, **internal authorization reasons**, **audit events**, and **support diagnostics**.
+2. Choose appropriately among **401, 403, 404, 409, 429, and 500/503** based on authentication state, permissions, disclosable existence, and dependency failures.
+3. Keep confidential **unauthorized objects/tenants**, specific roles/grants, policy expressions, account states, raw tokens, and internal architecture.
+4. Write messages that are **concise, accurate, actionable, easy to localize, and accessible**, without hinting at ways to bypass policy.
+5. Apply **deny by default / fail closed** when PDP/PIP results are missing or sessions are untrusted; never return success just for nicer UX.
+6. Design **safe error envelopes** across REST, GraphQL, gRPC, batch, background jobs, UI, and CLI; manage unforgeable request/correlation IDs.
+7. Practice TypeScript authorization error handling, disclosure limits, auditing/telemetry, and test matrices for BOLA/IDOR, enumeration, caches, timing, and tenant isolation.
+8. Evaluate real-world scenarios and use a pre-production checklist for error handling.
 
-> **Nguyên tắc cốt lõi:** Một thông báo lỗi tốt cần đủ thông tin để người dùng thực hiện bước hợp lệ tiếp theo, nhưng không biến cơ chế từ chối quyền thành một API tra cứu bí mật, dữ liệu hoặc cấu trúc phân quyền.
+> **Core Principle:** A good error message gives users enough information to take the next legitimate step, without turning permission denial into a lookup API for secrets, data, or authorization structures.
 
-## 1. Tại sao thông báo lỗi cũng là một ranh giới bảo mật?
+## 1. Why Are Error Messages Also a Security Boundary?
 
-Một API cần bảo vệ dữ liệu hóa đơn theo tenant:
+An API must protect invoice data by tenant:
 
 ~~~http
 GET /api/invoices/invoice-81
 Authorization: Bearer <token>
 ~~~
 
-Nếu user An ở tenant **north** yêu cầu một hóa đơn **thuộc south**, một implementation thiếu cẩn trọng có thể trả:
+If user An in tenant **north** requests an invoice **belonging to south**, a careless implementation might return:
 
 ~~~json
 {
@@ -37,17 +37,17 @@ Nếu user An ở tenant **north** yêu cầu một hóa đơn **thuộc south**
 }
 ~~~
 
-Dù server **đã chặn** việc trả dữ liệu hóa đơn, error này vẫn tiết lộ:
+Even though the server **blocked** returning the invoice payload, this error discloses:
 
-- Hóa đơn **invoice-81 có tồn tại**.
-- Nó thuộc tenant **south**.
-- Người sở hữu hoặc người liên quan.
-- Tên role cụ thể và mô hình quyền nội bộ.
-- Một đường gợi ý để attacker tìm cách chiếm quyền.
+- Invoice **invoice-81 exists**.
+- It belongs to tenant **south**.
+- Its owner or associated contact.
+- Specific role names and the internal permission model.
+- Hints for an attacker to target privilege escalation.
 
-Vì vậy, **response body, status code, headers, thời gian phản hồi và khác biệt hành vi** đều có thể trở thành kênh lộ thông tin.
+Thus, **response bodies, status codes, headers, response timing, and behavioral differences** can all become information-leak channels.
 
-Một response thận trọng trong tình huống cần **che existence** có thể là:
+A cautious response when **concealing existence** is required might be:
 
 ~~~http
 HTTP/1.1 404 Not Found
@@ -56,17 +56,17 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.test/problems/resource-unavailable",
-  "title": "Không tìm thấy tài nguyên",
+  "title": "Resource not found",
   "status": 404,
   "code": "RESOURCE_UNAVAILABLE",
-  "detail": "Tài nguyên không tồn tại hoặc bạn không thể truy cập.",
+  "detail": "The resource was not found or is unavailable to you.",
   "requestId": "req-opaque-81"
 }
 ~~~
 
-Tên domain, error codes và requestId đều chỉ là ví dụ. Một hệ thống có thể chọn text khác, nhưng khi policy đòi che tài nguyên, **không được xác nhận resource thuộc tenant khác hoặc có role nào mở khóa được nó**.
+Domain names, error codes, and requestId are all illustrative. Systems may choose different wording, yet when policy demands concealing resources, **never confirm that the resource belongs to another tenant or name a role that unlocks it**.
 
-### 1.1. Chặn truy cập không đồng nghĩa chặn rò rỉ
+### 1.1. Blocking Access Does Not Equal Blocking Leaks
 
 ~~~text
 Access enforcement:
@@ -79,43 +79,43 @@ Error confidentiality:
 Both are required.
 ~~~
 
-Một PEP có thể DENY đúng nhưng error mapper ở API lại tiết lộ PIP/PDP reason, object owner hay policy grants. Lỗi này khác với BOLA cho phép đọc toàn object, nhưng vẫn là một lỗi **information disclosure** có thể hỗ trợ enumeration và tấn công tiếp theo.
+A PEP can properly DENY while the API's error mapper leaks PIP/PDP reasons, object owners, or policy grants. This differs from BOLA allowing full object reads, yet remains an **information disclosure** flaw enabling enumeration and follow-on attacks.
 
-### 1.2. Các nguồn rò rỉ từ error handling
+### 1.2. Leak Sources in Error Handling
 
-| Kênh | Ví dụ thông tin bị lộ | Cách hạn chế |
+| Channel | Example of Leaked Info | Mitigation |
 | --- | --- | --- |
-| **Response body** | Owner, email, tenant, amount, private resource name | Dùng safe public copy |
-| **HTTP status** | 403 cho existing, 404 cho missing | Đồng nhất khi conceal-existence |
+| **Response body** | Owner, email, tenant, amount, private resource name | Use safe public copy |
+| **HTTP status** | 403 for existing, 404 for missing | Unify when concealing existence |
 | **Headers** | Debug policy ID, internal host, upstream trace | Allowlist headers |
-| **Timing** | Existing object cần truy vấn PDP, missing trả ngay | Review side channels theo threat model |
-| **Response length** | Different payload fields cho existing/hidden | Cùng response contract khi conceal |
-| **Redirect** | Đến URL admin hoặc tenant private | Kiểm redirect target và quyền |
-| **Frontend notifications** | Toast chứa raw exception/message | Hiển thị message catalog, không dump errors |
-| **Logs hiển thị cho user** | Stack trace, SQL, role expressions | Tách support audit khỏi public UI |
-| **GraphQL extensions** | Internal resolver/SQL error | Sanitize error object |
-| **gRPC status details** | Internal resource ownership metadata | Limit public status details |
-| **Batch item errors** | Items của tenant khác tồn tại | Per-item disclosure policy |
-| **Email/push/webhook** | Private payment/project metadata | Nội dung tối thiểu và đúng người nhận |
-| **Caching/CDN** | User B nhận response chứa details của A | Private/no-store, đúng cache key |
-| **Localization** | Translation chứa placeholder nội bộ | Bản dịch an toàn, không render context tùy ý |
+| **Timing** | Existing object queries PDP, missing returns immediately | Review side channels per threat model |
+| **Response length** | Different payload fields for existing/hidden | Identical response contract when concealing |
+| **Redirects** | To admin URLs or private tenant paths | Validate redirect targets and permissions |
+| **Frontend notifications** | Toasts showing raw exceptions/messages | Render message catalog, never dump errors |
+| **User-visible logs** | Stack traces, SQL, role expressions | Separate support audits from public UI |
+| **GraphQL extensions** | Internal resolver/SQL errors | Sanitize error objects |
+| **gRPC status details** | Internal resource ownership metadata | Restrict public status details |
+| **Batch item errors** | Items in other tenants exist | Per-item disclosure policy |
+| **Emails/push/webhooks** | Private payment/project metadata | Minimal content to authorized recipients |
+| **Caching/CDN** | User B gets response containing A's details | Private/no-store, proper cache keys |
+| **Localization** | Translations containing internal placeholders | Safe translations, no arbitrary context rendering |
 
-### 1.3. Cân bằng minh bạch và bảo mật
+### 1.3. Balancing Transparency and Security
 
-**Không phải mọi 403 đều phải biến thành 404.** Nếu user đã được phép biết một tài nguyên tồn tại và hiểu vì sao mình bị chặn, 403 có thể phù hợp và UX tốt hơn. Mục tiêu không phải giấu tất cả thông tin trong mọi hoàn cảnh; mục tiêu là **chỉ công bố thông tin mà caller có quyền biết**.
+**Not every 403 needs to become a 404.** When users are already permitted to know a resource exists and why they are blocked, 403 can be appropriate and provide better UX. The goal is not hiding everything everywhere; the goal is **disclosing only what the caller has permission to know**.
 
-Ví dụ:
+For example:
 
-- User được quyền xem **payment-81** nhưng không được **approve** nó: có thể trả **403** cùng thông báo an toàn như “Bạn không có quyền phê duyệt giao dịch này.”
-- User không được biết một tài liệu bí mật có tồn tại: có thể trả **404** như tài liệu thật sự không tồn tại.
-- User chưa đăng nhập: **401** cùng hướng dẫn đăng nhập nếu đó là một protected API dùng HTTP authentication.
-- User đã đăng nhập nhưng xác thực bổ sung chưa đủ: response cần diễn tả **step-up required** theo API contract, không tự cấp quyền.
+- User can view **payment-81** yet cannot **approve** it: returning **403** with a safe message like "You do not have permission to approve this transaction" works well.
+- User is not allowed to know a confidential document exists: returning **404** as if it genuinely did not exist is appropriate.
+- User is not logged in: **401** with sign-in guidance if it is a protected API using HTTP authentication.
+- User is logged in yet lacks additional verification: responses should indicate **step-up required** per API contract without granting access.
 
-**Disclosure policy là một phần của authorization**, không chỉ là lựa chọn câu chữ sau khi PDP ra quyết định.
+**Disclosure policy is part of authorization**, not merely copywriting after the PDP decides.
 
-## 2. Phân biệt thông điệp công khai và lý do nội bộ
+## 2. Separating Public Messages from Internal Reasons
 
-Một phép kiểm có thể có nhiều kết quả:
+A check can yield rich internal context:
 
 ~~~text
 authenticated actor: user:an
@@ -129,14 +129,14 @@ public disclosure: CONCEAL_EXISTENCE
 execution: BLOCKED
 ~~~
 
-Kết quả này cần được biểu diễn ở **hai lớp khác nhau**:
+This result must be represented across **two distinct layers**:
 
-1. **Public response:** thông tin tối thiểu theo policy và UI contract; không xuất actual tenant, owner hoặc internal reasons.
-2. **Internal audit/diagnostics:** thông tin đủ để bảo mật/vận hành điều tra, có quyền xem và bảo vệ riêng.
+1. **Public response:** minimal information per policy and UI contract; never emit actual tenant, owner, or internal reasons.
+2. **Internal audit/diagnostics:** sufficient detail for security/operations investigation, separately access-controlled and protected.
 
-### 2.1. Không trả nguyên PDP/PIP reason cho client
+### 2.1. Never Return Raw PDP/PIP Reasons to Clients
 
-Một policy engine có thể có internal reasons như:
+A policy engine may produce internal reasons such as:
 
 ~~~text
 ROLE_MISSING: finance.read.all_tenants
@@ -147,47 +147,47 @@ POLICY_RULE_ID: prod-finance-allow-17
 PIP_TIMEOUT: authz-graph-db-shard-3
 ~~~
 
-Thông tin này **có ích trong audit bảo vệ** nhưng không phải public message. Tùy tình huống, public response nên rút gọn thành:
+This information is **valuable in protected audits**, not as public messages. Depending on context, the public response should collapse into:
 
 ~~~json
 {
   "code": "ACCESS_DENIED",
-  "message": "Bạn không có quyền thực hiện thao tác này.",
+  "message": "You do not have permission to perform this action.",
   "requestId": "req-opaque-82"
 }
 ~~~
 
-hoặc conceal-existence:
+or conceal-existence:
 
 ~~~json
 {
   "code": "RESOURCE_UNAVAILABLE",
-  "message": "Không tìm thấy tài nguyên hoặc tài nguyên không thể truy cập.",
+  "message": "The resource was not found or is unavailable to you.",
   "requestId": "req-opaque-83"
 }
 ~~~
 
-Không gửi **policy trace** hoặc danh sách roles cần có như một hình thức hỗ trợ debug cho caller không được phép biết chúng.
+Never return a **policy trace** or list of required roles as "debugging help" for callers unauthorized to see them.
 
-### 2.2. Public message, error code và support request ID
+### 2.2. Public Messages, Error Codes, and Support Request IDs
 
-| Trường | Mục đích | Public được không? |
+| Field | Purpose | Safe to Make Public? |
 | --- | --- | --- |
-| code | Mã ổn định để client quyết định UX hợp lệ | Có, nếu không leak trạng thái riêng |
-| message/detail | Câu ngắn giải thích điều người dùng có thể làm | Có, qua catalog |
-| status | HTTP status hoặc protocol status | Có, theo contract |
-| requestId | Tham chiếu tra cứu hỗ trợ | Có nếu opaque, server-issued |
-| retryAfter | Hướng dẫn thử lại khi policy phù hợp | Có nếu không leak secret/queue state |
-| internalReason | Lý do chi tiết từ PDP | Thường không |
-| policyId/policyExpression | Nội dung chính sách | Không mặc định |
-| resourceTenantId/ownerEmail | Metadata có thể nhạy cảm | Chỉ nếu caller có quyền biết |
-| accessToken/OTP | Secret | Tuyệt đối không |
-| stackTrace/SQL/hostnames | Chi tiết implementation | Không |
-| executionOutcome | Trạng thái commit/provider | Có thể công bố nếu được authorize đọc |
+| code | Stable code for valid client UX decisions | Yes, if it does not leak private state |
+| message/detail | Short sentence explaining what the user can do | Yes, via catalog |
+| status | HTTP or protocol status | Yes, per contract |
+| requestId | Reference for support lookup | Yes, if opaque and server-issued |
+| retryAfter | Retry guidance when policy fits | Yes, if it leaks no secrets/queue state |
+| internalReason | Detailed reason from PDP | Generally no |
+| policyId/policyExpression | Policy content | No by default |
+| resourceTenantId/ownerEmail | Potentially sensitive metadata | Only if caller is authorized to know |
+| accessToken/OTP | Secret | Strictly never |
+| stackTrace/SQL/hostnames | Implementation details | No |
+| executionOutcome | Commit/provider state | Disclosable only if authorized to read |
 
-### 2.3. Mã lỗi ổn định không có nghĩa mã lỗi siêu chi tiết
+### 2.3. Stable Error Codes Do Not Mean Hyper-Specific Codes
 
-Một client có thể cần các code:
+A client may need codes like:
 
 ~~~text
 AUTHENTICATION_REQUIRED
@@ -199,43 +199,43 @@ TOO_MANY_REQUESTS
 SERVICE_UNAVAILABLE
 ~~~
 
-Nhưng **ROLE_FINANCE_ADMIN_MISSING_ON_TENANT_SOUTH** là ví dụ một code quá chi tiết cho public API. Mã lỗi cũng là dữ liệu quan sát được và có thể bị dùng làm công cụ enumeration.
+By contrast, **ROLE_FINANCE_ADMIN_MISSING_ON_TENANT_SOUTH** is far too specific for a public API. Error codes are observable data and can be exploited for enumeration.
 
-### 2.4. Hướng dẫn hành động tiếp theo nhưng không dạy bypass
+### 2.4. Guiding Next Steps Without Teaching Bypasses
 
-Thông điệp an toàn nên:
+Safe messages should:
 
-- Giải thích kết quả ở mức user có quyền biết.
-- Hướng dẫn đăng nhập lại, dùng tài khoản thích hợp, kiểm tra đường dẫn hoặc liên hệ hỗ trợ bằng requestId.
-- Không hiện mã nội bộ, role hierarchy, policy conditions, tên reviewer bảo mật hoặc thông tin nhạy cảm của người khác.
-- Không khuyến khích người dùng “thử các ID khác” hay “chuyển tenant cho khớp”.
-- Không yêu cầu gửi password/token/OTP cho support.
+- Explain the outcome at the level the user is authorized to know.
+- Direct users to log in again, switch to an appropriate account, check the path, or contact support with `requestId`.
+- Never expose internal codes, role hierarchies, policy conditions, security reviewers' names, or others' sensitive details.
+- Never encourage users to "try other IDs" or "switch tenants until it matches."
+- Never ask users to send passwords/tokens/OTPs to support.
 
-## 3. Chọn 401, 403, 404 và các status liên quan
+## 3. Choosing 401, 403, 404, and Related Statuses
 
-HTTP status là một phần của public security contract. Không cần dùng một mã cho mọi lỗi, nhưng phải có logic nhất quán với authentication, resource disclosure và failure modes.
+HTTP status codes form part of the public security contract. You do not need one code for all errors, yet selection must stay consistent with authentication, resource disclosure, and failure modes.
 
-### 3.1. Bảng ánh xạ nền tảng
+### 3.1. Baseline Mapping Table
 
-| Tình huống | Status thường phù hợp | Public message gợi ý |
+| Scenario | Typically Appropriate Status | Suggested Public Message |
 | --- | --- | --- |
-| Chưa xác thực khi cần xác thực | **401 Unauthorized** | “Bạn cần đăng nhập để tiếp tục.” |
-| Credential sai/hết hạn | **401** | “Phiên đăng nhập không hợp lệ hoặc đã hết hạn.” |
-| Đã xác thực nhưng thiếu quyền action | **403 Forbidden** | “Bạn không có quyền thực hiện thao tác này.” |
-| Resource không tồn tại | **404 Not Found** | “Không tìm thấy tài nguyên.” |
-| Resource tồn tại nhưng caller không được biết | **404** nếu conceal policy | “Không tìm thấy tài nguyên hoặc không thể truy cập.” |
-| Có quyền xem object nhưng workflow state không cho action | **409 Conflict** hoặc 403 tùy contract | “Thao tác chưa thể thực hiện ở trạng thái hiện tại.” |
-| Có ETag/version precondition sai | **412 Precondition Failed** khi dùng điều kiện HTTP phù hợp | “Dữ liệu đã thay đổi. Hãy tải lại và thử lại.” |
-| Payload không hợp schema | **400/422** tùy contract | “Dữ liệu gửi lên không hợp lệ.” |
-| Quá nhiều requests | **429 Too Many Requests** | “Bạn đang thao tác quá thường xuyên. Vui lòng thử lại sau.” |
-| PDP/PIP hoặc dependency không khả dụng | **503 Service Unavailable** khi outage tạm thời | “Hiện chưa thể xử lý yêu cầu. Vui lòng thử lại sau.” |
-| Exception nội bộ không mong đợi | **500 Internal Server Error** | “Đã xảy ra lỗi. Vui lòng thử lại hoặc liên hệ hỗ trợ.” |
+| Unauthenticated when authentication required | **401 Unauthorized** | "Please sign in to continue." |
+| Invalid/expired credentials | **401** | "Your session is invalid or has expired." |
+| Authenticated, lacks action permission | **403 Forbidden** | "You do not have permission to perform this action." |
+| Resource does not exist | **404 Not Found** | "Resource not found." |
+| Resource exists, caller not allowed to know | **404** under conceal policy | "The resource was not found or is unavailable to you." |
+| Allowed to view object, workflow state forbids action | **409 Conflict** or 403 per contract | "This action cannot be performed in the current state." |
+| Invalid ETag/version precondition | **412 Precondition Failed** when using HTTP preconditions | "This information has changed. Reload and try again." |
+| Payload fails schema validation | **400/422** per contract | "The submitted data is invalid." |
+| Too many requests | **429 Too Many Requests** | "You are performing actions too frequently. Please try again later." |
+| PDP/PIP or dependency unavailable | **503 Service Unavailable** during transient outage | "We cannot process your request right now. Try again later." |
+| Unexpected internal exception | **500 Internal Server Error** | "An error occurred. Please try again or contact support." |
 
-**Status cụ thể là lựa chọn API contract theo ngữ nghĩa**, không phải checklist máy móc. Một workflow bị business policy từ chối có thể dùng 403, 409 hoặc error domain code khác tùy tiêu chuẩn; điều quan trọng là không đổi DENY thành PERMIT và không leak metadata.
+**Specific status codes are semantic API contract choices**, not a mechanical checklist. A workflow rejected by business policy might use 403, 409, or another domain error code depending on conventions; what matters is never flipping DENY into PERMIT and never leaking metadata.
 
-### 3.2. 401 là chưa xác thực, không phải “thiếu role”
+### 3.2. 401 Means Unauthenticated, Not "Missing Role"
 
-Trong HTTP authentication, 401 thường đi kèm **WWW-Authenticate challenge** phù hợp với scheme dùng, ví dụ Bearer.
+In HTTP authentication, 401 typically includes a **WWW-Authenticate challenge** matching the scheme, such as Bearer.
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -245,15 +245,15 @@ Content-Type: application/json
 
 {
   "code": "AUTHENTICATION_REQUIRED",
-  "message": "Bạn cần đăng nhập để tiếp tục."
+  "message": "Please sign in to continue."
 }
 ~~~
 
-Không trả nguyên token, claims, token validation stack hoặc user email trong 401. Nếu một API dùng bearer token theo chuẩn riêng, các challenge parameters cần tuân ngữ nghĩa giao thức và không làm lộ token hoặc nội bộ không cần thiết.
+Never return raw tokens, claims, token-validation stacks, or user emails in a 401. If an API uses bearer tokens under a specific standard, challenge parameters must follow protocol semantics without leaking tokens or unnecessary internals.
 
-### 3.3. 403 khi caller đã xác thực nhưng thiếu quyền
+### 3.3. 403 When Caller Is Authenticated but Lacks Permission
 
-Một ví dụ hợp lý nếu caller được phép biết payment-81:
+A reasonable example when the caller is allowed to know about `payment-81`:
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -262,16 +262,16 @@ Content-Type: application/json
 
 {
   "code": "ACCESS_DENIED",
-  "message": "Bạn không có quyền phê duyệt giao dịch này.",
+  "message": "You do not have permission to approve this transaction.",
   "requestId": "req-opaque-84"
 }
 ~~~
 
-**Không nên trả:** “Role của bạn là STAFF_LEVEL_1 nhưng cần FINANCE_SUPER_ADMIN và approver của payment-81 là chi@example.test.” Trừ khi hệ thống có chức năng chính thức cho phép xem policy/approval metadata, đây là thông tin không nên đặt vào một lỗi thông thường.
+**Never return:** "Your role is STAFF_LEVEL_1 but FINANCE_SUPER_ADMIN is required and payment-81's approver is chi@example.test." Unless the system includes an official feature authorized to show policy/approval metadata, such details do not belong in ordinary errors.
 
-### 3.4. 404 để che tồn tại theo disclosure policy
+### 3.4. 404 to Conceal Existence per Disclosure Policy
 
-Nếu user ở tenant north không có quyền **discover** tài nguyên tenant south, cả hai request sau nên có kết quả public tương đương:
+If a user in tenant north lacks permission to **discover** tenant south's resources, both requests below should yield equivalent public outcomes:
 
 ~~~text
 GET /api/invoices/actually-missing-id
@@ -281,11 +281,11 @@ GET /api/invoices/real-id-owned-by-south
   -> 404 RESOURCE_UNAVAILABLE
 ~~~
 
-Khi conceal-existence là yêu cầu, phải review **status, response body, error type, headers, cache behavior và khác biệt timing đáng kể**. Chỉ đổi thông điệp nhưng vẫn trả 403 cho existing và 404 cho missing sẽ tiết lộ sự tồn tại.
+When existence concealment is required, inspect **status, response body, error type, headers, cache behavior, and significant timing differences**. Changing only the message while still returning 403 for existing and 404 for missing leaks existence.
 
-### 3.5. 404 không được thay server enforcement
+### 3.5. 404 Must Not Replace Server Enforcement
 
-Một hệ thống có thể luôn trả 404 cho object ngoài quyền, nhưng nếu trước đó đã đọc toàn bộ object, ghi log public có PII hoặc thực hiện side effect thì 404 không sửa được lỗ hổng.
+A system might always return 404 for out-of-scope objects, yet if it previously read the whole object, logged PII publicly, or triggered side effects, 404 does not fix the vulnerability.
 
 ~~~text
 Authenticate -> resolve canonical resource scope
@@ -294,75 +294,75 @@ Authenticate -> resolve canonical resource scope
 -> execute only when explicitly authorized
 ~~~
 
-Không trả 404 để che việc ứng dụng đang **fail-open** hoặc sử dụng object dữ liệu trái quyền.
+Never return 404 to mask an application **failing open** or acting on unauthorized object data.
 
-### 3.6. 429 và 503 không tự là authorization DENY
+### 3.6. 429 and 503 Are Not Authorization DENY by Themselves
 
-**429** là kiểm soát tốc độ; nó không thay action/resource authorization. Một attacker gửi chậm vẫn có thể khai thác BOLA nếu guard object thiếu.
+**429** is rate control; it does not replace action/resource authorization. A slow attacker can still exploit BOLA if object guards are missing.
 
-**503** phù hợp khi PDP/PIP/identity source không thể bảo đảm quyết định. **Fail closed** nghĩa là không thực thi protected operation; message có thể hướng dẫn thử lại, nhưng không cho frontend tự giả định request đã thành công.
+**503** fits when PDP/PIP/identity sources cannot guarantee a decision. **Fail closed** means executing zero protected operations; messages can guide retries without letting the frontend assume success.
 
-### 3.7. Thông điệp khi trạng thái không chắc chắn
+### 3.7. Messages When State Is Uncertain
 
-Đôi khi backend đã gửi lệnh payment, bị timeout và không rõ outcome. Không trả “Giao dịch thất bại” nếu có thể tiền đã chuyển, cũng không trả “Thành công” khi chưa xác nhận.
+Sometimes the backend dispatched a payment command, timed out, and the outcome is unknown. Do not reply "Transaction failed" if funds might have moved, nor "Succeeded" without confirmation.
 
-Ví dụ với caller **đã có quyền xem** payment:
+Example for a caller **authorized to view** the payment:
 
 ~~~json
 {
   "code": "OPERATION_PENDING_VERIFICATION",
-  "message": "Hệ thống đang xác minh kết quả. Vui lòng kiểm tra trạng thái trước khi gửi lại.",
+  "message": "The system is verifying the result. Please check the status before retrying.",
   "requestId": "req-opaque-85"
 }
 ~~~
 
-Cần idempotency/reconciliation và status API được authorize; một thông điệp an toàn không thể thay tính đúng đắn của transaction.
+You need idempotency/reconciliation and an authorized status API; a safe message alone cannot substitute for transactional correctness.
 
-## 4. Viết user message an toàn nhưng vẫn hữu ích
+## 4. Writing User Messages That Are Safe Yet Helpful
 
-Một thông điệp bảo mật quá mơ hồ có thể khiến người dùng liên tục thử lại; quá chi tiết có thể tiết lộ tài nguyên, role, tenant hoặc luồng nội bộ. Cần có **message catalog** được review để cân bằng.
+A security message that is too vague pushes users into repeated retries; one that is too detailed leaks resources, roles, tenants, or internal flows. Maintain a reviewed **message catalog** to strike the right balance.
 
-### 4.1. Mẫu diễn đạt nên dùng
+### 4.1. Recommended Phrasing Patterns
 
-| Tình huống | Thông điệp tiếng Việt gợi ý | Hành động hợp lệ |
+| Scenario | Suggested Message | Legitimate Action |
 | --- | --- | --- |
-| Chưa đăng nhập | “Bạn cần đăng nhập để tiếp tục.” | Mở luồng đăng nhập chính thức |
-| Session hết hạn | “Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.” | Reauthenticate |
-| Thiếu permission nhưng object đã được discover | “Bạn không có quyền thực hiện thao tác này.” | Quay lại hoặc dùng quy trình yêu cầu quyền chính thức |
-| Object bí mật không được discover | “Không tìm thấy tài nguyên hoặc tài nguyên không thể truy cập.” | Kiểm tra đường dẫn hoặc liên hệ hỗ trợ với requestId |
-| Step-up cần thiết | “Cần xác minh bổ sung để tiếp tục thao tác.” | Mở challenge do server cấp |
-| Approval chưa đạt | “Thao tác chưa đáp ứng điều kiện phê duyệt.” | Quay lại quy trình review hợp lệ |
-| Resource thay đổi | “Dữ liệu đã thay đổi. Vui lòng tải lại rồi thử lại.” | Refresh resource; không tự retry mutation |
-| Quá nhiều yêu cầu | “Bạn đã thao tác quá thường xuyên. Vui lòng thử lại sau.” | Chờ theo contract |
-| Policy dependency lỗi | “Hiện chưa thể xử lý yêu cầu. Vui lòng thử lại sau.” | Retry theo hướng dẫn, tránh duplicate mutation |
-| Internal server error | “Đã xảy ra lỗi. Vui lòng thử lại hoặc liên hệ hỗ trợ.” | Gửi requestId, không gửi token |
-| Pending provider outcome | “Hệ thống đang xác minh kết quả giao dịch.” | Xem trạng thái qua endpoint được cấp quyền |
+| Not logged in | "Please sign in to continue." | Open official sign-in flow |
+| Session expired | "Your session has expired. Please sign in again." | Reauthenticate |
+| Missing permission on discovered object | "You do not have permission to perform this action." | Go back or use official access-request flow |
+| Undiscoverable secret object | "The resource was not found or is unavailable to you." | Check path or contact support with requestId |
+| Step-up required | "Additional verification is required to continue." | Launch server-issued challenge |
+| Approval unmet | "This action has not met approval requirements." | Return to valid review workflow |
+| Resource changed | "This information has changed. Reload and try again." | Refresh resource; do not auto-retry mutation |
+| Too many requests | "You have made too many requests. Please try again later." | Wait per contract |
+| Policy dependency error | "We cannot process your request right now. Try again later." | Retry per guidance, avoid duplicate mutations |
+| Internal server error | "An error occurred. Please try again or contact support." | Share requestId, never send tokens |
+| Pending provider outcome | "The system is verifying the transaction outcome." | Check status via authorized endpoint |
 
-Những thông điệp trên là **ví dụ**, cần điều chỉnh voice/tone, ngữ cảnh, accessibility và loại action, đồng thời bảo đảm không lộ chính sách ngoài disclosure được phép.
+These messages are **examples**; adapt voice/tone, context, accessibility, and action type while ensuring no policy leaks beyond allowed disclosure.
 
-### 4.2. Mẫu thông điệp không nên dùng
+### 4.2. Anti-Pattern Messages to Avoid
 
-| Không nên trả | Vì sao nguy hiểm | Thay bằng |
+| Do Not Return | Why Dangerous | Replace With |
 | --- | --- | --- |
-| “Invoice-81 thuộc tenant south.” | Tenant disclosure | “Không tìm thấy hoặc không thể truy cập.” |
-| “Bạn cần role RootFinanceAdmin.” | Lộ role/permission model | “Bạn không có quyền thực hiện thao tác này.” |
-| “Tài liệu này thuộc CEO và đang bảo mật.” | Lộ owner/classification | “Không tìm thấy tài nguyên.” |
-| “API rolePolicyV13 là DENY do ABAC deviceTrust<2.” | Lộ policy internals | “Không thể thực hiện thao tác.” |
-| “Database shard payments-db-3 timeout.” | Lộ infrastructure | “Hiện chưa thể xử lý yêu cầu.” |
-| “Bearer token eyJ... hết hạn lúc ...” | Lộ token | “Phiên đăng nhập không hợp lệ hoặc đã hết hạn.” |
-| “OTP 123456 không khớp.” | Có thể lộ factor | “Mã xác minh không hợp lệ hoặc đã hết hạn.” |
-| “Account chi@example.test không tồn tại.” trong recovery | Account enumeration | Thông điệp trung lập theo recovery flow |
-| “Hóa đơn này là 90.000.000 VND nên bạn bị chặn.” | Lộ amount của object ngoài quyền | Không nói amount nếu caller chưa được xem |
-| “Bạn đã thử đọc 19 invoice của south.” | Lộ phạm vi giám sát hoặc tenant | Thông báo an toàn theo tài khoản/session hiện tại |
-| “Permission missing on /admin/roles/finance-superuser.” | Gợi ý attack surface | Chỉ trả action-level denial khi được phép |
-| “Gửi ảnh chụp token và toàn bộ response để hỗ trợ.” | Khuyến khích lộ bí mật | “Cung cấp mã yêu cầu, không gửi mật khẩu/mã xác minh.” |
+| "Invoice-81 belongs to tenant south." | Tenant disclosure | "Resource not found or unavailable." |
+| "You need role RootFinanceAdmin." | Leaks role/permission model | "You do not have permission to perform this action." |
+| "This document belongs to the CEO and is confidential." | Leaks owner/classification | "Resource not found." |
+| "API rolePolicyV13 denied due to ABAC deviceTrust<2." | Leaks policy internals | "Unable to perform this action." |
+| "Database shard payments-db-3 timed out." | Leaks infrastructure | "We cannot process your request right now." |
+| "Bearer token eyJ... expired at ..." | Leaks token | "Your session is invalid or has expired." |
+| "OTP 123456 does not match." | Can leak factor | "Verification code is invalid or expired." |
+| "Account chi@example.test does not exist." in recovery | Account enumeration | Neutral message per recovery flow |
+| "This invoice is 90,000,000 VND so you are blocked." | Leaks out-of-scope amount | Omit amounts caller cannot view |
+| "You tried reading 19 invoices from south." | Leaks monitoring scope or tenant | Safe notice scoped to current account/session |
+| "Permission missing on /admin/roles/finance-superuser." | Hints at attack surface | Return action-level denial only if allowed |
+| "Send a screenshot of your token and full response to support." | Encourages secret exposure | "Provide the request ID; never send passwords or codes." |
 
-### 4.3. Không suy thông điệp từ raw exception string
+### 4.3. Never Derive Messages from Raw Exception Strings
 
-Một anti-pattern ở UI:
+A UI anti-pattern:
 
 ~~~typescript
-// SAI: backend/DB/debug text có thể lộ trực tiếp.
+// WRONG: backend/DB/debug text can leak directly.
 try {
   await api.deleteDocument(docId);
 } catch (err) {
@@ -370,10 +370,10 @@ try {
 }
 ~~~
 
-Tương tự, backend không nên:
+Likewise, the backend must never do:
 
 ~~~typescript
-// SAI: public response được dựng từ debug detail.
+// WRONG: public response built from debug details.
 res.status(403).json({
   error: err.message,
   stack: err.stack,
@@ -381,74 +381,74 @@ res.status(403).json({
 });
 ~~~
 
-Thay vì vậy, dùng **public code được allowlist** để chọn bản dịch/message; giữ internal details trong audit có kiểm soát.
+Instead, use an **allowlisted public code** to look up localized messages, keeping internal details in access-controlled audits.
 
-### 4.4. Một thông điệp cần trả lời đúng câu hỏi UX
+### 4.4. Messages Should Answer the Right UX Question
 
-Một lỗi “Không có quyền” có thể là:
+A "Permission denied" error could stem from:
 
-- User thiếu quyền đọc object.
-- User có quyền đọc nhưng thiếu quyền sửa.
-- User đã được mời vào tenant nhưng chưa được kích hoạt.
-- User bị chặn do giới hạn workflow.
-- User đã rời khỏi dự án.
-- Policy engine không xác định được quyền vì outage.
+- User lacks read permission on the object.
+- User can read, yet lacks edit permission.
+- User was invited to the tenant, yet not yet activated.
+- User is blocked by a workflow constraint.
+- User left the project.
+- Policy engine could not evaluate due to an outage.
 
-Không nên ép chúng thành cùng một thông điệp nếu người dùng có thể được cung cấp **hướng xử lý hợp lệ** mà không rò thông tin. Ví dụ: nếu đã rõ user được phép xem trạng thái hồ sơ của mình, có thể nói “Hồ sơ đang chờ phê duyệt” thay vì generic 403.
+Do not force all of them into a single message if users can be given **valid next-step guidance** without leaking information. For instance, if the user is verified as authorized to view their own record's status, you can say "Record is pending approval" rather than a generic 403.
 
-**Điều kiện:** Mọi hướng dẫn chi tiết phải dựa vào **authorization cho việc xem chính chi tiết ấy**, không chỉ vì frontend đã có tên resource.
+**Condition:** Any specific guidance must rely on **authorization to view that exact detail**, not merely because the frontend already had a resource name.
 
-### 4.5. Không tiết lộ tên người phê duyệt khi không cần
+### 4.5. Do Not Disclose Approver Names Unnecessarily
 
-Với hành động high-risk cần two-person approval, thông báo có thể là:
+For high-risk actions requiring two-person approval, the message can state:
 
-> “Thao tác chưa đủ xác nhận cần thiết để tiếp tục.”
+> "This action does not yet have the required confirmations to proceed."
 
-Không mặc định trả:
+Do not return by default:
 
-> “Bạn phải nhờ giám đốc tài chính tại tenant south, chi@example.test, cấp quyền TIER_3.”
+> "You must ask the finance director in tenant south, chi@example.test, to grant TIER_3."
 
-Nếu màn hình review chính thức cho phép thấy danh sách approvers thuộc dự án của user, đó là **một action/resource riêng**, phải được server authorize và chỉ trả fields cần thiết.
+If an official review screen permits seeing approvers within the user's project, that is a **separate action/resource** that must be server-authorized and return only required fields.
 
-### 4.6. Không dùng từ ngữ gây hiểu nhầm về bảo mật
+### 4.6. Avoid Security-Misleading Wording
 
-- Không nói “Không tồn tại” như một xác nhận chắc chắn khi thực chất policy cố tình **che existence**, trừ khi contract dùng generic 404 mà người dùng không suy khác.
-- Không nói “Tài khoản của bạn đã bị khóa” nếu API chưa được phép tiết lộ account state.
-- Không nói “Thao tác đã hủy thành công” chỉ vì authorization DENY; không có side effect cần được xác nhận.
-- Không nói “Giao dịch thất bại” khi provider outcome vẫn UNKNOWN.
-- Không gợi ý “Thử lại bằng tài khoản admin” như cách vượt chặn; hướng dẫn quy trình được phê duyệt nếu có.
+- Do not state "Does not exist" as a definitive confirmation when policy intentionally **conceals existence**, unless the contract uses a generic 404 users cannot distinguish.
+- Do not say "Your account is locked" if the API is not authorized to disclose account state.
+- Do not say "Operation canceled successfully" merely because authorization DENIED; no side effect occurred to cancel.
+- Do not say "Transaction failed" while the provider outcome remains UNKNOWN.
+- Do not suggest "Retry with an admin account" as a way around a block; guide users to approved workflows if available.
 
-### 4.7. Cách trình bày yêu cầu quyền hợp lệ
+### 4.7. Presenting Legitimate Access Requests
 
-Nếu ứng dụng có **access request workflow** và user được quyền xem resource metadata tối thiểu, CTA có thể dẫn tới yêu cầu quyền:
+If the app provides an **access request workflow** and the user is permitted to view minimal resource metadata, a CTA can link to requesting access:
 
 ~~~text
-Bạn không có quyền chỉnh sửa mục này.
-Bạn có thể gửi yêu cầu truy cập theo quy trình của tổ chức.
+You do not have permission to edit this item.
+You may submit an access request through your organization's workflow.
 ~~~
 
-Không đưa tên role, owner hoặc grant path trừ khi việc công bố các dữ kiện đó cũng có authorization. Một **request access** không nên tự chấp thuận hoặc trực tiếp cấp role cho người gửi.
+Omit role names, owners, or grant paths unless disclosing those facts is also authorized. An **access request** must never auto-approve or directly grant roles to the requester.
 
-## 5. Conceal-existence: tránh biến API thành công cụ dò tài nguyên
+## 5. Conceal-Existence: Avoiding Turning APIs into Enumeration Tools
 
-Một lỗi thường gặp:
+A common mistake:
 
 ~~~text
 GET /documents/real-hidden-id -> 403
 GET /documents/missing-id     -> 404
 ~~~
 
-Attacker có thể thử nhiều IDs và đo status để biết resource nào tồn tại, dù không đọc được nội dung.
+Attackers can probe IDs and inspect statuses to learn which resources exist, even without reading contents.
 
-### 5.1. Phân biệt discover/read/action permissions
+### 5.1. Separating Discover, Read, and Action Permissions
 
-Một mô hình hữu ích:
+A useful model:
 
-- **discover:** caller được biết object tồn tại, tên cơ bản hoặc đường dẫn không?
-- **read:** caller được nhận nội dung hay metadata nhạy cảm không?
-- **write/execute:** caller được sửa/xóa/thực thi action không?
+- **discover:** may the caller know the object exists, its basic name, or path?
+- **read:** may the caller receive contents or sensitive metadata?
+- **write/execute:** may the caller edit/delete/execute the action?
 
-Ví dụ:
+Example:
 
 ~~~text
 document: doc-81
@@ -458,9 +458,9 @@ read(doc-81)     = DENY
 edit(doc-81)     = DENY
 ~~~
 
-Nếu caller có discover, 403 cho read có thể hợp lệ và dễ hiểu.
+If the caller holds discover permission, 403 on read can be valid and understandable.
 
-Ngược lại:
+Conversely:
 
 ~~~text
 document: secret-doc-S91
@@ -469,39 +469,39 @@ discover(secret-doc-S91) = DENY
 read(secret-doc-S91)     = DENY
 ~~~
 
-Server nên xử lý request theo một **conceal policy**: không xác nhận object tồn tại trong public response.
+The server should handle the request under a **conceal policy**: do not confirm the object exists in public responses.
 
-### 5.2. Một bảng quyết định disclosure
+### 5.2. A Disclosure Decision Table
 
-| Authenticated? | Resource tồn tại? | Discover permission | Action permission | Public outcome thường hợp lý |
+| Authenticated? | Resource Exists? | Discover Permission | Action Permission | Typically Sound Public Outcome |
 | --- | --- | --- | --- | --- |
-| Không | Chưa cần tra cứu | Không áp dụng | Không áp dụng | 401 |
-| Có | Không | Không áp dụng | Không áp dụng | 404 |
-| Có | Có | DENY | DENY | 404 conceal |
-| Có | Có | PERMIT | DENY | 403, thông điệp theo action |
-| Có | Có | PERMIT | PERMIT | Thực thi/thông tin đúng quyền |
-| Có | Có | INDETERMINATE | Unknown | Fail closed theo error/disclosure policy |
-| Có | Không đủ dữ kiện để biết | Unknown | Unknown | Không PERMIT; tránh công bố tình trạng object |
+| No | No lookup needed | N/A | N/A | 401 |
+| Yes | No | N/A | N/A | 404 |
+| Yes | Yes | DENY | DENY | 404 conceal |
+| Yes | Yes | PERMIT | DENY | 403, message per action |
+| Yes | Yes | PERMIT | PERMIT | Execute/return authorized info |
+| Yes | Yes | INDETERMINATE | Unknown | Fail closed per error/disclosure policy |
+| Yes | Insufficient facts to know | Unknown | Unknown | No PERMIT; avoid confirming object status |
 
-**Không bắt buộc luôn kiểm discover trước read:** implementation có thể kết hợp policy để tránh nhiều round trips, nhưng **kết quả disclosure phải đúng** và không trả resource metadata trước khi PERMIT.
+**You do not strictly have to evaluate discover separately before read:** implementations may combine policies to save round trips, provided the **disclosure outcome is right** and no resource metadata is returned prior to PERMIT.
 
-### 5.3. Cẩn trọng với 404 cho collection và search
+### 5.3. Beware of 404 on Collections and Search
 
-Một user không được quyền xem item trong collection không nên nhận:
+A user lacking permission to view items in a collection must not receive:
 
 ~~~json
 {
   "totalCount": 100,
   "items": [],
-  "message": "Bạn chỉ được xem 4 trong số 100 documents"
+  "message": "You may only view 4 of 100 documents"
 }
 ~~~
 
-nếu totalCount bao gồm tài liệu hidden. Search/list/count/filter/export đều phải thực thi authorization ở **query/data access layer**; thông điệp “Không tìm thấy kết quả phù hợp” chỉ an toàn nếu chính result set không lộ hidden items.
+if `totalCount` includes hidden documents. Search/list/count/filter/export must all enforce authorization at the **query/data access layer**; a "No matching results found" message is safe only when the result set itself leaks no hidden items.
 
-### 5.4. Không trả existence qua related-resource errors
+### 5.4. Never Leak Existence via Related-Resource Errors
 
-Một error trên invoice có thể vô tình tiết lộ vendor/customer:
+An error on an invoice can inadvertently disclose a vendor/customer:
 
 ~~~json
 {
@@ -509,14 +509,14 @@ Một error trên invoice có thể vô tình tiết lộ vendor/customer:
 }
 ~~~
 
-Ngay cả khi invoice được phép discover, **vendor** có thể là resource khác với permission khác. Thông báo không được tiết lộ dữ liệu của related objects chưa được grant.
+Even if the invoice is discoverable, the **vendor** may be a distinct resource with distinct permissions. Messages must not disclose data about ungranted related objects.
 
-### 5.5. BOLA/IDOR vẫn phải kiểm ở server
+### 5.5. BOLA/IDOR Must Still Be Checked on the Server
 
-Không có message nào sửa được code:
+No message can fix code like:
 
 ~~~typescript
-// SAI: load object và trả thông tin trước authorization.
+// WRONG: loads object and returns info before authorization.
 const invoice = await db.invoices.findUnique({
   where: { id: req.params.id }
 });
@@ -527,68 +527,68 @@ res.json({
 });
 ~~~
 
-Nếu caller không có read grant, response đã lộ dữ liệu trước khi tính canEdit. Cần **query-scoped authorization hoặc object check trước serialization**, cùng field-level policy.
+If the caller lacks a read grant, the response already leaked data before evaluating `canEdit`. You need **query-scoped authorization or object checks prior to serialization**, plus field-level policies.
 
-### 5.6. Timing và kích thước response
+### 5.6. Timing and Response Size
 
-Nếu nonexistent ID trả 404 sau 2 ms, còn hidden existing object trả cùng 404 sau 400 ms và có header khác, một attacker có thể thống kê để suy existence.
+If nonexistent IDs return 404 in 2 ms while hidden existing objects return the same 404 in 400 ms with different headers, an attacker can measure statistically to infer existence.
 
-Các biện pháp có thể xem xét:
+Consider:
 
-- Tối ưu luồng kiểm giống nhau và giảm khác biệt hệ thống khi conceal.
-- Không thêm fields/debug headers theo nhánh hidden existing.
-- Kiểm cache status, CDN, ETag và content length; dùng no-store cho response nhạy cảm.
-- Rate limit/monitor enumeration, đồng thời không coi rate limit là permission.
-- Test thống kê timing trong threat model thực tế, tránh hứa **constant-time** cho DB/HTTP chung khi không thể bảo đảm.
-- Không tiết lộ existence qua response khác như “permission request sent to owner” nếu caller chưa có discover grant.
+- Aligning check paths and minimizing systematic differences when concealing.
+- Never adding extra fields/debug headers along hidden-existing branches.
+- Checking cache statuses, CDNs, ETags, and content lengths; using `no-store` for sensitive responses.
+- Rate-limiting/monitoring enumeration, without treating rate limits as authorization.
+- Running statistical timing tests in a realistic threat model, avoiding promises of **constant-time** over general DB/HTTP when unattainable.
+- Never leaking existence via side messages like "permission request sent to owner" when the caller lacks discover grants.
 
-Không nên cố sửa timing bằng một sleep cố định rồi kết luận đã an toàn: latency mạng/DB và các side channels khác vẫn có thể khác.
+Do not attempt to patch timing with a fixed `sleep` and declare it secure: network/DB latencies and other side channels may still diverge.
 
-### 5.7. Khả năng dò ID không thay authorization
+### 5.7. Unpredictable IDs Do Not Replace Authorization
 
-Dù IDs là UUID khó đoán, attacker có thể lấy chúng từ logs, URLs, referer, email, backups hoặc link bị chia sẻ. **ID chỉ là locator, không phải quyền**. Error handling phải đúng cả khi attacker biết một ID có thật ở tenant khác.
+Even if IDs are unguessable UUIDs, attackers obtain them from logs, URLs, referrers, emails, backups, or shared links. **An ID is merely a locator, not a permission.** Error handling must behave properly even when an attacker knows a real ID from another tenant.
 
-## 6. Các lỗi đăng nhập, khôi phục tài khoản và thay đổi quyền
+## 6. Login, Account Recovery, and Permission-Change Errors
 
-### 6.1. Account enumeration qua login/recovery
+### 6.1. Account Enumeration via Login/Recovery
 
-Một giao diện login sai:
-
-~~~text
-Email Alice exists -> "Sai mật khẩu"
-Email Bob missing  -> "Không có tài khoản này"
-~~~
-
-Attacker có thể thu thập danh sách accounts. Với các flow nơi policy yêu cầu tránh enumeration, dùng thông điệp trung lập:
+A flawed login interface:
 
 ~~~text
-Thông tin đăng nhập không hợp lệ.
+Email Alice exists -> "Wrong password"
+Email Bob missing  -> "No such account"
 ~~~
 
-hoặc recovery:
+Attackers can harvest account lists. In flows where policy requires preventing enumeration, use neutral messages:
 
 ~~~text
-Nếu thông tin khớp tài khoản có thể khôi phục,
-hướng dẫn sẽ được gửi qua kênh đã đăng ký.
+Invalid login credentials.
 ~~~
 
-**Không hứa email đã gửi** nếu hệ thống chưa phát hành yêu cầu; cần diễn đạt trung lập chính xác và triển khai rate limits, abuse detection, timing review, MFA và account recovery security.
+or for recovery:
 
-### 6.2. Lỗi MFA/OTP
+~~~text
+If the information matches a recoverable account,
+instructions will be sent to the registered channel.
+~~~
 
-Tránh trả chi tiết quá mức về OTP state, số lần thử còn lại, phương thức MFA của người khác hoặc thông tin device. Nhưng với một user đã xác thực đủ quyền quản lý phiên của mình, có thể cung cấp hướng dẫn recovery chính thức.
+**Do not promise an email was sent** if the system did not issue a request; use accurate neutral phrasing alongside rate limits, abuse detection, timing reviews, MFA, and account recovery security.
 
-Không log OTP, passkeys private material, recovery codes hoặc signed challenge tokens trong public error hay audit.
+### 6.2. MFA/OTP Errors
 
-### 6.3. Lỗi khi role hoặc tenant membership bị thay đổi
+Avoid over-sharing OTP state, remaining attempts, others' MFA methods, or device info. However, for an authenticated user authorized to manage their own session, provide official recovery guidance.
 
-Một user vừa bị thu hồi quyền có thể gặp 403. Message công khai không nên dump toàn bộ **role history, người thu hồi quyền, security rule và hiệu lực revocation** nếu những dữ kiện đó không được grant.
+Never log OTPs, private passkey material, recovery codes, or signed challenge tokens in public errors or audits.
 
-Một tài khoản có quyền xem trang thành viên/permission audit của chính tenant có thể có UI riêng để hiểu thay đổi; đó là một **authorized read action**, không phải default response cho mọi 403.
+### 6.3. Errors When Roles or Tenant Memberships Change
 
-### 6.4. Session hết hạn và không thể kiểm tra session
+A user whose access was just revoked may encounter 403. Public messages should not dump full **role history, who revoked access, security rules, or revocation timestamps** unless those facts are granted.
 
-Khác nhau:
+An account authorized to view its own tenant's member/permission audit page can have a dedicated UI to understand changes; that is a separate **authorized read action**, not the default response for every 403.
+
+### 6.4. Expired Sessions vs. Inability to Verify Sessions
+
+Notice the difference:
 
 ~~~text
 Session verified expired:
@@ -601,19 +601,19 @@ Session verified active but role missing:
   403 or conceal 404 according to disclosure policy.
 ~~~
 
-Không chuyển mọi lỗi identity provider thành “Sai mật khẩu” hoặc “Bạn bị khóa” nếu thực tế chỉ là outage. Dù public message được đơn giản hóa, audit vẫn phải phân biệt nguyên nhân.
+Do not turn every identity-provider outage into "Wrong password" or "You are locked out" when it is simply an outage. Even when public messages are simplified, audits must distinguish root causes.
 
-### 6.5. Các luồng invitation và tenant switching
+### 6.5. Invitation and Tenant-Switching Flows
 
-Một invitation ID có thể là token nhạy cảm. Error message không nên xác nhận tenant private, inviter email hoặc danh sách users khi invitation không hợp lệ và caller chưa được phép xem thông tin.
+An invitation ID can act as a sensitive token. Error messages must not confirm private tenants, inviter emails, or user lists when an invitation is invalid and the caller is unauthorized to view that information.
 
-Khi tenant switch thất bại, không tiết lộ tenant IDs khác user có thể thử, cũng không tự làm lại request dưới tenant mặc định có quyền rộng hơn.
+When a tenant switch fails, never disclose other tenant IDs the user could try, and never automatically replay the request under a broader default tenant.
 
-## 7. Audit và support diagnostics phải có ranh giới riêng
+## 7. Audits and Support Diagnostics Need Their Own Boundary
 
-Một hệ thống chỉ ghi public message vào log thường không đủ chẩn đoán. Ngược lại, một hệ thống trả full debug log cho client là quá nguy hiểm.
+Systems logging only public messages lack diagnostic visibility. Conversely, returning full debug logs to clients is far too dangerous.
 
-### 7.1. Mẫu sự kiện nội bộ khi access bị từ chối
+### 7.1. Sample Internal Event on Denied Access
 
 ~~~json
 {
@@ -638,32 +638,32 @@ Một hệ thống chỉ ghi public message vào log thường không đủ ch�
 }
 ~~~
 
-Ví dụ **audit nội bộ** này có dữ liệu mà user không được xem. Phải có permission riêng cho **audit.read**, data retention, encryption và access logging. Không cho support staff tùy ý đọc raw events của mọi tenant.
+This **internal audit** example holds data the user is not allowed to see. Enforce separate `audit.read` permissions, data retention, encryption, and access logging. Never let support staff freely read raw events across all tenants.
 
-### 7.2. Không gửi nguyên audit record cho frontend
+### 7.2. Never Send Raw Audit Records to the Frontend
 
-Frontend chỉ cần:
+The frontend only needs:
 
 ~~~json
 {
   "code": "RESOURCE_UNAVAILABLE",
-  "message": "Không tìm thấy tài nguyên hoặc tài nguyên không thể truy cập.",
+  "message": "The resource was not found or is unavailable to you.",
   "requestId": "req-opaque-83"
 }
 ~~~
 
-Dựa vào requestId, một support agent được phân quyền có thể tra audit an toàn. **RequestId không nên là password hoặc bearer capability cấp quyền truy cập audit**.
+Using `requestId`, an authorized support agent can safely look up audits. **RequestId must not act as a password or bearer capability granting access to audits.**
 
-### 7.3. Request ID phải không tạo kênh lộ
+### 7.3. Request IDs Must Not Create Leak Channels
 
-- Ưu tiên ID do server sinh hoặc validate và normalize ID từ gateway tin cậy.
-- Không để caller gửi **X-Request-ID** chứa newline, markup, shell commands, SQL fragments rồi chèn nguyên vào log.
-- Không đưa tên tenant, user email, internal hostname hoặc resource classification vào ID.
-- Giới hạn length/character set để chống log injection và payload amplification.
-- Log/requestId được truy cập bởi support workflow có quyền, không cho người có requestId tra toàn bộ record.
-- Đối với tracing, phân biệt correlation ID (để liên kết) với authentication/authorization proof; correlation không phải permission.
+- Prefer server-generated IDs or validated, normalized IDs from trusted gateways.
+- Never let callers send **X-Request-ID** with newlines, markup, shell commands, or SQL fragments inserted verbatim into logs.
+- Never embed tenant names, user emails, internal hostnames, or resource classifications inside IDs.
+- Bound length/character sets to prevent log injection and payload amplification.
+- Logs/requestIds are accessed via authorized support workflows, never letting anyone holding a requestId query full records.
+- In tracing, distinguish correlation IDs (for linking) from authentication/authorization proofs; correlation is not permission.
 
-### 7.4. Audit phải phân biệt quyết định và kết quả thực thi
+### 7.4. Audits Must Separate Decisions from Execution Outcomes
 
 ~~~text
 PDP decision = DENY
@@ -681,84 +681,84 @@ PEP outcome = blocked
 Public response = 503 sanitized
 ~~~
 
-Nếu audit cho thấy **DENY nhưng database vẫn commit hoặc protected data đã trả**, đó là **enforcement mismatch**, không phải chỉ lỗi câu chữ. Cần điều tra và vá đường bypass.
+If audits show **DENY yet the database committed or protected data was returned**, that is an **enforcement mismatch**, not merely a wording bug. Investigate and patch the bypass path.
 
-### 7.5. Bảo vệ dữ liệu nhạy cảm trong log
+### 7.5. Protecting Sensitive Data in Logs
 
-Không log raw:
+Never log raw:
 
 - Access/refresh tokens, Authorization headers, cookies, API keys, OTP/MFA secrets.
-- Full password, recovery code, private key, KMS material.
-- Sensitive object bodies, payment account numbers, patient/employee records ngoài mục đích.
-- Arbitrary exception strings từ SQL/HTTP/PDP không có filter.
-- Raw user-supplied error description có thể chèn newline hoặc ký tự điều khiển.
+- Full passwords, recovery codes, private keys, KMS material.
+- Sensitive object bodies, payment account numbers, patient/employee records outside purpose.
+- Unfiltered arbitrary exception strings from SQL/HTTP/PDP.
+- Raw user-supplied error descriptions that may inject newlines or control characters.
 
-Nên log structured fields có allowlist, internal reason code, policy version, trusted principal/resource references và execution outcome, với data minimization. **Audit không phải nơi được phép lưu mọi thứ chỉ vì user không nhìn thấy nó.**
+Log allowlisted structured fields, internal reason codes, policy versions, trusted principal/resource references, and execution outcomes with data minimization. **Audits are not a free pass to store everything just because users cannot see them.**
 
-## 8. Thiết kế error contract có kiểm soát
+## 8. Designing Controlled Error Contracts
 
-Một API nên có **hợp đồng phản hồi ổn định** để web/mobile/CLI xử lý đúng mà không dựa vào raw exception text. Có thể sử dụng JSON envelope riêng hoặc cấu trúc **Problem Details** theo quy ước HTTP được áp dụng trong hệ thống.
+APIs need a **stable response contract** so web/mobile/CLI clients handle errors cleanly without relying on raw exception text. You may use a custom JSON envelope or **Problem Details** per your system's HTTP conventions.
 
-### 8.1. Cấu trúc phản hồi public gợi ý
+### 8.1. Suggested Public Response Structure
 
 ~~~json
 {
   "type": "https://api.example.test/problems/access-denied",
-  "title": "Không thể thực hiện thao tác",
+  "title": "Unable to perform action",
   "status": 403,
-  "detail": "Bạn không có quyền thực hiện thao tác này.",
+  "detail": "You do not have permission to perform this action.",
   "code": "ACCESS_DENIED",
   "requestId": "req-opaque-87"
 }
 ~~~
 
-Khi chọn Problem Details, phải tuân theo contract của service. Các fields **type/title/status/detail** có ý nghĩa cụ thể, còn **code/requestId** là extension được hệ thống định nghĩa; client không nên parse câu tiếng Việt để suy ra reason.
+When choosing Problem Details, adhere to the service's contract. `type/title/status/detail` carry specific semantics, while `code/requestId` are system-defined extensions; clients should not parse localized human prose to deduce reasons.
 
-### 8.2. Error code để máy xử lý; message dành cho con người
+### 8.2. Error Codes Are for Machines; Messages Are for Humans
 
-Client có thể dựa vào:
+Clients can switch on:
 
 ~~~text
-AUTHENTICATION_REQUIRED -> mở luồng sign-in
-STEP_UP_REQUIRED -> mở challenge do server cấp
-ACCESS_DENIED -> thông báo quyền hạn + action hợp lệ
-RESOURCE_UNAVAILABLE -> hiển thị empty/not-found state
-REQUEST_CONFLICT -> reload và tránh duplicate mutation
-TOO_MANY_REQUESTS -> retry theo chính sách
-SERVICE_UNAVAILABLE -> retry an toàn sau khi kiểm outcome
+AUTHENTICATION_REQUIRED -> open sign-in flow
+STEP_UP_REQUIRED -> open server-issued challenge
+ACCESS_DENIED -> show permission message + valid actions
+RESOURCE_UNAVAILABLE -> show empty/not-found state
+REQUEST_CONFLICT -> reload and avoid duplicate mutation
+TOO_MANY_REQUESTS -> retry per policy
+SERVICE_UNAVAILABLE -> retry safely after checking outcome
 ~~~
 
-Không nên dựa vào:
+Do not rely on:
 
 ~~~typescript
-// SAI: locale thay đổi khiến logic app lỗi,
-// đồng thời câu chữ chi tiết có thể lộ policy.
+// WRONG: locale changes break app logic,
+// and detailed wording can leak policy.
 if (error.message.includes("FINANCE_ADMIN")) {
   navigate("/admin-roles");
 }
 ~~~
 
-**Public code không được encode secret existence**. Nếu API đã chọn conceal 404, code/error type phải đồng nhất giữa resource hidden và resource nonexistent, không dùng **HIDDEN_OBJECT** khác **UNKNOWN_ID**.
+**Public codes must not encode secret existence.** If the API chooses 404 concealment, codes/error types must match between hidden and nonexistent resources—never emit `HIDDEN_OBJECT` distinct from `UNKNOWN_ID`.
 
-### 8.3. Versioning và backward compatibility
+### 8.3. Versioning and Backward Compatibility
 
-Một thay đổi message từ:
-
-~~~text
-"Bạn không có quyền truy cập."
-~~~
-
-sang:
+Changing a message from:
 
 ~~~text
-"Không thể thực hiện thao tác này."
+"You do not have access permission."
 ~~~
 
-không nên làm hỏng client logic. Dùng **stable code + versioned API contract**, coi message là presentation field. Nếu thay đổi quyết định 403→404 để che existence, đó là thay đổi **observable security behavior**, cần review, kiểm thử clients, caching/CDN, monitoring và docs.
+to:
 
-### 8.4. URL trong error response cũng phải an toàn
+~~~text
+"Unable to perform this action."
+~~~
 
-Không tự đưa đường dẫn role-admin hoặc tenant private vào response:
+should not break client logic. Use **stable codes + versioned API contracts**, treating messages as presentation fields. Changing a decision from 403→404 to conceal existence is a change in **observable security behavior**, requiring review, testing of clients, caching/CDN, monitoring, and docs.
+
+### 8.4. URLs Inside Error Responses Must Also Be Safe
+
+Never inject role-admin paths or private tenant URLs into responses:
 
 ~~~json
 {
@@ -766,11 +766,11 @@ Không tự đưa đường dẫn role-admin hoặc tenant private vào response
 }
 ~~~
 
-Nếu cung cấp **helpUrl**, **loginUrl** hoặc **actionUrl**, chúng phải đến từ allowlist đáng tin, đúng environment/domain, không nhận open redirect từ query parameter, không chứa token/PIN/PII trong URL và không tiết lộ resource ngoài quyền.
+If providing **helpUrl**, **loginUrl**, or **actionUrl**, pull them from a trusted allowlist matching environment/domain, never accepting open redirects from query parameters, never embedding tokens/PINs/PII in URLs, and never exposing out-of-scope resources.
 
-### 8.5. Không để code lỗi trở thành một oracle
+### 8.5. Never Let Error Codes Become an Oracle
 
-Một response có thể che message nhưng trả nhiều codes:
+A response might hide its message yet return overly granular codes:
 
 ~~~text
 AUTHZ_OWNER_DENY
@@ -779,17 +779,17 @@ AUTHZ_GROUP_FINANCE_DENY
 AUTHZ_RESOURCE_DELETED_AFTER_APPROVAL
 ~~~
 
-Attacker vẫn học được cấu trúc và trạng thái. **Mã lỗi cũng cần kiểm disclosure** như body text. Mã chi tiết dành cho server audit và support đã phân quyền, không mặc định dành cho mọi client.
+Attackers still learn internal structure and state. **Error codes require disclosure review** just like body text. Detailed codes belong in server audits and authorized support tools, not every client response by default.
 
-### 8.6. Một contract không cần hiển thị mọi chi tiết
+### 8.6. A Contract Need Not Expose Every Detail
 
-Đừng nhầm **transparency** với **dump toàn bộ policy**. Một user không được xem object chỉ cần thông báo an toàn. Nếu user được phép xem lịch sử access/approval của chính mình, đó là một **endpoint riêng được authorize**, không phải thông tin mặc định của 403.
+Do not confuse **transparency** with **dumping the entire policy**. A user unauthorized to view an object needs only a safe notice. If users are permitted to view their own access/approval history, serve that via a **separate authorized endpoint**, not as default 403 error metadata.
 
-## 9. TypeScript: mô hình hóa kết quả phân quyền trước khi dựng thông báo
+## 9. TypeScript: Modeling Authorization Results Before Rendering Messages
 
-Một thiết kế an toàn tách **authorization result**, **disclosure decision** và **public error rendering**. Ví dụ dưới đây dùng TypeScript giả định có trusted identity adapter, policy evaluator và data store.
+A safe design separates **authorization results**, **disclosure decisions**, and **public error rendering**. The TypeScript example below assumes a trusted identity adapter, policy evaluator, and data store.
 
-### 9.1. Kiểu dữ liệu phân quyền và disclosure
+### 9.1. Authorization and Disclosure Types
 
 ~~~typescript
 type Decision =
@@ -835,8 +835,8 @@ interface TrustedIdentity {
 }
 
 interface TrustedInvoices {
-  // Truy xuất metadata chỉ trong trust boundary ở server.
-  // Không tự serialize kết quả này cho caller.
+  // Retrieve metadata strictly inside server trust boundary.
+  // Never serialize this result directly to callers.
   findMetadataById(id: string): Promise<InvoiceResource | null>;
 }
 
@@ -878,41 +878,41 @@ type SafePublicProblem = {
 };
 ~~~
 
-Điểm quan trọng: **internalReasonCode** và **policyVersion** có trong trusted decision/audit nhưng không thuộc **SafePublicProblem**. Không dùng spread operator để copy toàn bộ internal result sang response.
+Key point: **internalReasonCode** and **policyVersion** belong in trusted decisions/audits, never in **SafePublicProblem**. Never use the spread operator to copy an entire internal result into a response.
 
-### 9.2. Một catalog thông báo được review
+### 9.2. A Reviewed Message Catalog
 
 ~~~typescript
 const safeProblems = {
   AUTHENTICATION_REQUIRED: {
     status: 401,
     type: "https://api.example.test/problems/authentication-required",
-    title: "Cần đăng nhập",
-    detail: "Bạn cần đăng nhập để tiếp tục."
+    title: "Sign in required",
+    detail: "Please sign in to continue."
   },
   ACCESS_DENIED: {
     status: 403,
     type: "https://api.example.test/problems/access-denied",
-    title: "Không thể thực hiện thao tác",
-    detail: "Bạn không có quyền thực hiện thao tác này."
+    title: "Unable to perform action",
+    detail: "You do not have permission to perform this action."
   },
   RESOURCE_UNAVAILABLE: {
     status: 404,
     type: "https://api.example.test/problems/resource-unavailable",
-    title: "Không tìm thấy tài nguyên",
-    detail: "Không tìm thấy tài nguyên hoặc tài nguyên không thể truy cập."
+    title: "Resource not found",
+    detail: "The resource was not found or is unavailable to you."
   },
   SERVICE_UNAVAILABLE: {
     status: 503,
     type: "https://api.example.test/problems/service-unavailable",
-    title: "Tạm thời không thể xử lý",
-    detail: "Hiện chưa thể xử lý yêu cầu. Vui lòng thử lại sau."
+    title: "Temporarily unavailable",
+    detail: "We cannot process your request right now. Try again later."
   },
   INTERNAL_ERROR: {
     status: 500,
     type: "https://api.example.test/problems/internal-error",
-    title: "Đã xảy ra lỗi",
-    detail: "Đã xảy ra lỗi. Vui lòng thử lại hoặc liên hệ hỗ trợ."
+    title: "An error occurred",
+    detail: "An error occurred. Please try again or contact support."
   }
 } as const satisfies Record<
   PublicCode,
@@ -935,9 +935,9 @@ function makeSafeProblem(
 }
 ~~~
 
-**Catalog chỉ chứa strings được review**, không nội suy tenantId, resourceId, roles hay thông báo lỗi database. Type URL ở đây là ví dụ định dạng, không yêu cầu một website đã được triển khai. Trong hệ thật, dùng domain thuộc quyền quản lý và link tài liệu công khai không lộ metadata.
+**The catalog contains only reviewed strings**, never interpolating tenantId, resourceId, roles, or database error messages. Type URLs here are format examples and do not require live hosted pages. In production, use owned domains and link public documentation that leaks no metadata.
 
-### 9.3. Ánh xạ decision sang public code
+### 9.3. Mapping Decisions to Public Codes
 
 ~~~typescript
 function codeForAuthorization(
@@ -957,9 +957,9 @@ function codeForAuthorization(
 }
 ~~~
 
-**Không dùng DEFAULT return ACCESS_DENIED cho mọi exception không biết nguyên nhân**, vì một dependency failure có thể được hiểu sai là user thiếu quyền. Trong execution layer, mọi trạng thái không có explicit PERMIT vẫn **không chạy protected action**. Internal monitoring cần biết khác biệt DENY/INDETERMINATE.
+**Never use a DEFAULT returning ACCESS_DENIED for unknown exceptions**, because a dependency failure could be misread as the user lacking permissions. In the execution layer, any state lacking explicit PERMIT still **does not run protected actions**. Internal monitoring needs the DENY vs. INDETERMINATE distinction.
 
-### 9.4. PEP đọc resource nội bộ nhưng chỉ trả dữ liệu sau PERMIT
+### 9.4. PEP Reads Resources Internally Yet Returns Data Only After PERMIT
 
 ~~~typescript
 type ReadInvoiceResult =
@@ -990,7 +990,7 @@ async function readInvoiceWithAuthorization(
   }
 
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(invoiceId)) {
-    // Trả response không tiết lộ id có khớp thật hay không.
+    // Return response without leaking whether ID matches real syntax.
     return { kind: "error", publicCode: "RESOURCE_UNAVAILABLE" };
   }
 
@@ -1039,7 +1039,7 @@ async function readInvoiceWithAuthorization(
     policyVersion: authz.policyVersion
   });
 
-  // Chỉ public projection sau khi đã PERMIT.
+  // Return public projection only after PERMIT.
   return {
     kind: "ok",
     invoice: { id: invoice.id, version: invoice.version, status: invoice.status }
@@ -1047,9 +1047,9 @@ async function readInvoiceWithAuthorization(
 }
 ~~~
 
-**Lưu ý:** Nhánh PERMIT không có public error code. Trong mẫu đơn giản, **publicCode là optional** ở audit adapter; production nên dùng discriminated union để bắt buộc publicCode khi DENY và không có ở PERMIT. Success chỉ xuất **projection** của invoice đã được phép đọc, không serialize toàn bộ metadata nội bộ.
+**Note:** The PERMIT branch has no public error code. In this simplified sample, `publicCode` is optional on the audit adapter; production should use a discriminated union requiring `publicCode` on DENY and forbidding it on PERMIT. Success returns only an authorized **projection** of the invoice, never serializing all internal metadata.
 
-### 9.5. Tách audit PERMIT với audit DENY
+### 9.5. Separating PERMIT Audits from DENY Audits
 
 ~~~typescript
 type AuditOutcome =
@@ -1074,9 +1074,9 @@ type AuditOutcome =
     };
 ~~~
 
-Trong implementation thực, **dùng union này thay interface audit đơn giản ở 9.1** để chặt chẽ hơn: cấm public error code ở PERMIT và bắt buộc khi DENY/unknown. Để phản hồi user, vẫn chỉ dùng **SafePublicProblem**, không đưa **AuditOutcome** vào JSON.
+In real implementations, **use this union instead of the simplified audit interface in 9.1** for stricter guarantees: forbidding public error codes on PERMIT and requiring them on DENY/unknown. For user responses, still use only **SafePublicProblem**, never putting **AuditOutcome** in JSON.
 
-### 9.6. HTTP adapter chỉ render safe public code
+### 9.6. HTTP Adapter Renders Only Safe Public Codes
 
 ~~~typescript
 interface MinimalResponse {
@@ -1104,9 +1104,9 @@ function sendSafeError(
 }
 ~~~
 
-**response.status() và Content-Type** cần tùy framework; mẫu ở trên giả định response adapter hỗ trợ chaining. RequestId phải **do trusted server/gateway tạo hoặc normalize**, không dùng raw client header không được validate. Header allowlist, proxy/CDN và CORS config cũng phải được kiểm.
+**response.status() and Content-Type** depend on your framework; the sample assumes chaining support. RequestIds must be **generated or normalized by a trusted server/gateway**, never raw unvalidated client headers. Header allowlists, proxy/CDN rules, and CORS configs must also be verified.
 
-### 9.7. Exception boundary: không copy raw errors
+### 9.7. Exception Boundary: Never Copy Raw Errors
 
 ~~~typescript
 async function handleUnexpectedFailure(
@@ -1115,18 +1115,18 @@ async function handleUnexpectedFailure(
   logInternalError: (err: unknown) => void,
   err: unknown
 ): Promise<void> {
-  // Logger phải redaction/filter trước khi ghi.
+  // Logger must redact/filter before writing.
   logInternalError(err);
 
-  // Mọi exception bất ngờ đều không tự cấp permission.
+  // Unexpected exceptions never grant permission.
   sendSafeError(response, "INTERNAL_ERROR", trustedRequestId);
 }
 ~~~
 
-Không dùng:
+Never write:
 
 ~~~typescript
-// SAI: lỗi hệ thống và thông tin PIP/DB bị xuất ra user.
+// WRONG: system errors and PIP/DB details exposed to user.
 response.status(500).json({
   message: err.message,
   cause: err.cause,
@@ -1134,28 +1134,28 @@ response.status(500).json({
 });
 ~~~
 
-Một PIP/PDP exception có thể được phân loại thành **SERVICE_UNAVAILABLE** khi có bằng chứng là dependency error; không tự đoán mọi exception là do user bị từ chối. Dù công bố mã gì, **fail closed và không side effect** vẫn là yêu cầu.
+A PIP/PDP exception can be classified as **SERVICE_UNAVAILABLE** when proven to be a dependency failure; do not blindly assume every exception means the user was denied. Regardless of public code, **fail closed and zero side effects** remain mandatory.
 
-### 9.8. Ghi chú quan trọng về mẫu code
+### 9.8. Important Notes on the Code Samples
 
-- Đây là **code minh họa**, chưa phải ứng dụng hoàn chỉnh, chưa có typed exceptions, localization service hay actual DB transaction.
-- PEP phải load resource metadata vào trust boundary nhưng chỉ serialize **projection đã qua quyền**.
-- Khi policy trả **NOT_APPLICABLE**, không được chuyển thành PERMIT.
-- **Disclosure** cần được quyết định từ policy tin cậy; nếu caller không được discover object, response phải giống not found.
-- Nếu policy evaluator trả INDETERMINATE vì không đủ PIP data, không thực thi action.
-- Response không được chèn raw **internalReasonCode**, tenant owner, role names hoặc stack trace.
-- Audit write failure cần failure policy rõ (khi audit là bắt buộc cho high-risk action, có thể phải chặn trước commit); không vì audit exception mà chuyển DENY thành ALLOW.
-- Query/schema ở backend cần lọc object/tenant để giảm khả năng đọc trái quyền ngay từ data access layer.
-- Một route lỗi khác (batch/GraphQL/admin) không được bypass safe mapper và business PEP.
+- This is **illustrative code**, not a full production app, lacking typed exceptions, localization services, or real DB transactions.
+- The PEP loads resource metadata into the trust boundary yet serializes only an **authorized projection**.
+- When policy returns **NOT_APPLICABLE**, never convert it into PERMIT.
+- **Disclosure** must come from trusted policy; if the caller cannot discover the object, responses must look like not found.
+- If the policy evaluator returns INDETERMINATE due to insufficient PIP data, never execute the action.
+- Responses must not insert raw **internalReasonCode**, tenant owners, role names, or stack traces.
+- Audit write failures need an explicit failure policy (blocking before commit when audit is mandatory for high-risk actions); never turn DENY into ALLOW due to an audit exception.
+- Backend queries/schemas should filter by object/tenant to curb unauthorized reads right at the data-access layer.
+- Secondary routes (batch/GraphQL/admin) must never bypass safe mappers and business PEPs.
 
-## 10. Message catalog, bản địa hóa và accessibility
+## 10. Message Catalogs, Localization, and Accessibility
 
-Một public code có thể có nhiều bản dịch, nhưng **semantic disclosure không đổi theo locale**. Người dùng chọn tiếng Việt/Anh không được khiến API trả role/tenant details ở một bản dịch.
+One public code can have multiple translations, yet **disclosure semantics must never vary by locale**. Selecting Vietnamese vs. English must never make the API leak role/tenant details in one language.
 
-### 10.1. Catalog minh họa
+### 10.1. Illustrative Catalog
 
 ~~~yaml
-# Ví dụ message catalog, không phải file cấu hình được tạo trong nhiệm vụ.
+# Example message catalog, not a config file created in this task.
 AUTHENTICATION_REQUIRED:
   vi: "Bạn cần đăng nhập để tiếp tục."
   en: "Please sign in to continue."
@@ -1176,9 +1176,9 @@ SERVICE_UNAVAILABLE:
   en: "We cannot process your request right now. Try again later."
 ~~~
 
-### 10.2. Không cho placeholder tự ý đưa dữ liệu vào
+### 10.2. Never Let Placeholders Inject Arbitrary Data
 
-Một catalog nguy hiểm:
+A dangerous catalog:
 
 ~~~text
 "No permission for {resourceOwnerEmail}
@@ -1186,58 +1186,58 @@ Một catalog nguy hiểm:
  Needed rule: {policyExpression}."
 ~~~
 
-Dù không có raw debug string, placeholders này vẫn tiết lộ thông tin. Nếu cần chèn tên object, phải xác minh **caller có quyền xem đúng field** đó. Không dựa vào client-supplied owner/title để tạo message và tránh HTML injection.
+Even without raw debug strings, these placeholders still leak information. If inserting an object name, verify **the caller is authorized to read that exact field**. Never build messages from client-supplied owners/titles, and prevent HTML injection.
 
-### 10.3. Localization fallback an toàn
+### 10.3. Safe Localization Fallbacks
 
-Khi thiếu bản dịch tiếng Việt, dùng **fallback message đã review** và giữ nguyên public code/disclosure. Không fallback sang raw exception, internal English message hoặc template có debug fields.
+When a Vietnamese translation is missing, use a **reviewed fallback message** preserving the same public code and disclosure level. Never fall back to raw exceptions, internal English strings, or templates containing debug fields.
 
-Locale input từ header hoặc query cần được chuẩn hóa/allowlist để tránh path traversal khi hệ thống load resource translation files.
+Locale inputs from headers or queries must be canonicalized/allowlisted to prevent path traversal when loading translation resource files.
 
-### 10.4. Accessibility cho web/mobile
+### 10.4. Accessibility for Web and Mobile
 
-Một UI tốt cần:
+A well-designed UI should:
 
-- Thông báo đặt gần thao tác thất bại và có mức ưu tiên phù hợp.
-- Với error blocking, dùng semantics accessible như **role=alert** hoặc vùng live announcement phù hợp (trong frontend framework), không spam người đọc màn hình.
-- Không chỉ dùng màu đỏ; có text và icon/label dễ hiểu.
-- Nút “Đăng nhập lại”, “Tải lại” hoặc “Liên hệ hỗ trợ” chỉ hiện khi hành động đúng.
-- Không tự focus vào vùng chứa thông tin nhạy cảm của tenant khác.
-- Hướng dẫn retry/idempotency rõ với hành động có hậu quả như thanh toán/xóa.
-- Giữ text ngắn, không dùng internal jargon như PIP/PDP hoặc “ABAC policy conflict” trong message cho end user nếu họ không cần biết.
+- Place notices near the failed action with appropriate prominence.
+- For blocking errors, use accessible semantics like `role=alert` or live announcements (in your frontend framework) without spamming screen readers.
+- Never rely solely on red color; include clear text and icons/labels.
+- Show "Sign in again," "Reload," or "Contact support" buttons only when those actions make sense.
+- Never move focus into areas displaying another tenant's sensitive data.
+- Provide clear retry/idempotency guidance for consequential actions like payments or deletions.
+- Keep text brief; avoid internal jargon like PIP/PDP or "ABAC policy conflict" in end-user messages when unnecessary.
 
-### 10.5. Không tạo sai lầm trong error modal/toast
+### 10.5. Avoid Mistakes in Error Modals and Toasts
 
-Một toast có thể được chụp màn hình, lưu telemetry, gửi support hoặc hiển thị trên máy dùng chung. Tránh render private object title, số tiền, số tài khoản hoặc tên reviewer nếu UI chưa xác minh quyền xem những fields ấy.
+A toast can be screenshotted, captured in telemetry, sent to support, or viewed on a shared screen. Avoid rendering private object titles, amounts, account numbers, or reviewer names unless the UI verified permission to view those exact fields.
 
-**UX bảo mật không chỉ là status code**: push notification, modal, email, analytics event và downloadable error report cũng cần cùng disclosure policy.
+**Security UX goes beyond status codes**: push notifications, modals, emails, analytics events, and downloadable error reports all follow the same disclosure policy.
 
-## 11. Thông báo lỗi trong REST, GraphQL, gRPC, WebSocket và batch
+## 11. Error Messages in REST, GraphQL, gRPC, WebSockets, and Batches
 
-Một sản phẩm thường có nhiều đường vào cùng action: REST, GraphQL, gRPC, webhook, WebSocket, background worker và CLI. **Đổi giao thức không được làm đổi permission** hoặc cho phép trả dữ liệu nội bộ do lỗi serialization.
+Products often expose multiple entry points for the same action: REST, GraphQL, gRPC, webhooks, WebSockets, background workers, and CLIs. **Switching protocols must never alter permissions** or permit leaking internals via serialization bugs.
 
-### 11.1. REST và Problem Details
+### 11.1. REST and Problem Details
 
-REST nên sử dụng **HTTP status** phản ánh ý nghĩa response và **public code** được tài liệu hóa. Nếu dùng Problem Details:
+REST should use **HTTP status codes** matching response semantics and documented **public codes**. Using Problem Details:
 
 ~~~json
 {
   "type": "https://api.example.test/problems/resource-unavailable",
-  "title": "Không tìm thấy tài nguyên",
+  "title": "Resource not found",
   "status": 404,
-  "detail": "Không tìm thấy tài nguyên hoặc tài nguyên không thể truy cập.",
+  "detail": "The resource was not found or is unavailable to you.",
   "code": "RESOURCE_UNAVAILABLE",
   "requestId": "req-opaque-91"
 }
 ~~~
 
-Nếu hidden existing và missing cần không phân biệt được, cả hai dùng cùng type, code, status và công thức tạo public detail. Đừng thêm **isHidden=true**, **actualTenantId** hoặc **policyDecision=DENY** chỉ trong trường hợp hidden.
+When hidden-existing and missing must be indistinguishable, both use identical type, code, status, and public-detail formula. Never add `isHidden=true`, `actualTenantId`, or `policyDecision=DENY` only on the hidden case.
 
-**Cần kiểm cả headers:** CORS, Cache-Control, ETag, Server-Timing, WWW-Authenticate, Location, Set-Cookie, Retry-After và bất kỳ debug/trace header nào. Một field bị xóa khỏi JSON nhưng còn trong header vẫn là disclosure.
+**Also check headers:** CORS, Cache-Control, ETag, Server-Timing, WWW-Authenticate, Location, Set-Cookie, Retry-After, and any debug/trace headers. A field stripped from JSON yet left in a header is still disclosure.
 
-### 11.2. GraphQL: HTTP 200 không có nghĩa request thành công
+### 11.2. GraphQL: HTTP 200 Does Not Mean Request Succeeded
 
-GraphQL có thể trả lỗi trong **errors** ngay cả khi HTTP transport trả 200, tùy protocol và server configuration. Một response an toàn:
+GraphQL can return errors inside **errors** even when HTTP transport returns 200, depending on protocol and server setup. A safe response:
 
 ~~~json
 {
@@ -1246,7 +1246,7 @@ GraphQL có thể trả lỗi trong **errors** ngay cả khi HTTP transport tr�
   },
   "errors": [
     {
-      "message": "Không tìm thấy tài nguyên hoặc tài nguyên không thể truy cập.",
+      "message": "The resource was not found or is unavailable to you.",
       "extensions": {
         "code": "RESOURCE_UNAVAILABLE",
         "requestId": "req-opaque-92"
@@ -1256,45 +1256,45 @@ GraphQL có thể trả lỗi trong **errors** ngay cả khi HTTP transport tr�
 }
 ~~~
 
-Những cảnh báo:
+Watch out for:
 
-- **Không copy raw resolver exception** sang message hoặc extensions.debug.
-- Không cho extensions chứa SQL, tenant, owner, authorization rule hay stack.
-- **Field-level authorization:** trường nhạy cảm phải null/omitted theo GraphQL schema/authorization contract, không để dữ liệu ở các sibling fields.
-- **Aliases/batching:** attacker có thể đo hidden IDs qua nhiều aliases; áp quyền per object và giới hạn query complexity.
-- **Introspection:** schema metadata cần chính sách riêng nếu trong schema có internal-only capabilities.
-- **Error paths:** GraphQL path có thể chứa field/index/alias do caller yêu cầu; không đưa internal object IDs hoặc root private type names ngoài contract.
-- **Partial data:** response có một số fields hợp lệ không có nghĩa có thể trả fields đã bị DENY.
+- **Never copy raw resolver exceptions** into `message` or `extensions.debug`.
+- Never let extensions expose SQL, tenants, owners, authorization rules, or stacks.
+- **Field-level authorization:** sensitive fields must be null/omitted per GraphQL schema/authz contract, never leaked via sibling fields.
+- **Aliases/batching:** attackers can probe hundreds of hidden IDs via aliases; enforce per-object authorization and query complexity limits.
+- **Introspection:** schema metadata needs its own policy if internal-only capabilities exist in the schema.
+- **Error paths:** GraphQL paths may reflect caller-requested fields/indices/aliases; never insert internal object IDs or private root type names outside contract.
+- **Partial data:** having some valid fields never permits returning DENIED fields.
 
-### 11.3. gRPC: status codes và details
+### 11.3. gRPC: Status Codes and Details
 
-Một ánh xạ gợi ý:
+Suggested mapping:
 
-| Tình huống | gRPC status thường dùng |
+| Scenario | Typical gRPC Status |
 | --- | --- |
-| Chưa xác thực hoặc credential không hợp lệ | UNAUTHENTICATED |
-| Đã xác thực nhưng thiếu action | PERMISSION_DENIED |
-| Resource absent/hidden theo disclosure policy | NOT_FOUND |
-| Conflict về state/version | ABORTED hoặc FAILED_PRECONDITION theo contract |
-| Rate/quota hạn chế | RESOURCE_EXHAUSTED |
+| Unauthenticated or invalid credentials | UNAUTHENTICATED |
+| Authenticated, lacks action permission | PERMISSION_DENIED |
+| Resource absent/hidden per disclosure policy | NOT_FOUND |
+| State/version conflict | ABORTED or FAILED_PRECONDITION per contract |
+| Rate/quota limited | RESOURCE_EXHAUSTED |
 | Dependency/PDP unavailable | UNAVAILABLE |
 | Internal unexpected failure | INTERNAL |
 
-Nếu gửi **google.rpc.Status details** hoặc error metadata, vẫn cần allowlist thông tin công khai; không tự trả toàn bộ rich error từ exception/PDP. Một caller có thể không được phép biết resource ID nằm trong error details.
+When sending **google.rpc.Status details** or error metadata, still allowlist public info rather than forwarding rich errors from exceptions/PDPs. Callers may lack permission to know a resource ID embedded inside error details.
 
-Với **gRPC streaming**, permission mở stream không tự cho phép đọc mọi business message. Nếu ứng dụng phát dữ liệu trước khi kiểm quyền, status PERMISSION_DENIED gửi sau đó **không thu hồi được bytes đã phát**.
+With **gRPC streaming**, permission to open the stream does not authorize every business message. If the application streams data before checking permissions, a `PERMISSION_DENIED` status sent afterward **cannot recall bytes already transmitted**.
 
-### 11.4. WebSocket và Server-Sent Events (SSE)
+### 11.4. WebSockets and Server-Sent Events (SSE)
 
-Một kết nối WebSocket/SSE có thể cần:
+A WebSocket/SSE connection may require:
 
-- Xác thực lúc mở kết nối.
-- Authorization theo topic/channel/subscription.
-- Authorization theo tenant/object cho từng event hoặc stream partition.
-- Token expiry/revocation/reauthorization policy cho long-lived connection.
-- Thông báo đóng kết nối an toàn, không rò tên channel hoặc object khác tenant.
+- Authentication at connection establishment.
+- Authorization per topic/channel/subscription.
+- Authorization by tenant/object for individual events or stream partitions.
+- Token expiry/revocation/reauthorization policies for long-lived connections.
+- Safe connection-close notices leaking no private channel names or cross-tenant objects.
 
-Không nên gửi:
+Never send:
 
 ~~~json
 {
@@ -1305,13 +1305,13 @@ Không nên gửi:
 }
 ~~~
 
-khi caller không được phép discover channel.
+when the caller lacks permission to discover the channel.
 
-Một message phù hợp hơn là **subscription unavailable** cùng client-safe code; internal logs nắm lý do thật.
+A better message is **subscription unavailable** with a client-safe code; internal logs hold the true reason.
 
-### 11.5. Batch APIs và per-item disclosure
+### 11.5. Batch APIs and Per-Item Disclosure
 
-Một batch request:
+A batch request:
 
 ~~~json
 {
@@ -1319,7 +1319,7 @@ Một batch request:
 }
 ~~~
 
-Nếu doc-N81 thuộc north, doc-S91 thuộc south và caller chỉ có grant north, response không nên xác nhận doc-S91 tồn tại:
+If `doc-N81` belongs to north, `doc-S91` to south, and the caller holds grants only in north, the response must not confirm `doc-S91` exists:
 
 ~~~json
 {
@@ -1337,13 +1337,13 @@ Nếu doc-N81 thuộc north, doc-S91 thuộc south và caller chỉ có grant no
 }
 ~~~
 
-**requestedId do caller đã gửi** có thể được echo nếu API contract và privacy policy cho phép, nhưng không bổ sung owner/tenant/status của hidden object. Batch phải kiểm **từng item**, kể cả khi user có quyền trên item đầu tiên.
+The **caller-submitted requestedId** may be echoed if allowed by API contract and privacy policy, without adding owner/tenant/status of hidden objects. Batches must check **every item**, even when the user holds permission on the first item.
 
-Nếu requestId hay requestedId có nội dung không an toàn, validate/escape trước khi hiển thị để ngăn HTML/log injection.
+If `requestId` or `requestedId` contains unsafe characters, validate/escape before display to prevent HTML/log injection.
 
-### 11.6. Async jobs và background worker
+### 11.6. Async Jobs and Background Workers
 
-Một API có thể trả 202 Accepted khi job được tạo, sau đó worker xử lý. Cần phân biệt:
+An API may return 202 Accepted when creating a job, processed later by a worker. Distinguish:
 
 ~~~text
 request accepted for processing
@@ -1353,39 +1353,39 @@ job execution committed/failed/pending
 public job status visible only to authorized caller
 ~~~
 
-Nếu worker từ chối một job do thiếu grant, job-status API hoặc push notification **không được tiết lộ hidden resource metadata**. Không trả public “Thành công” khi worker thực tế DENY; cũng không phát raw worker stack trace vào notification.
+If a worker denies a job for missing grants, job-status APIs or push notifications **must not leak hidden resource metadata**. Never report public "Succeeded" when the worker actually DENIED; never push raw worker stack traces into notifications.
 
-Một job có thể được enqueue khi user còn quyền nhưng quyền bị revoke trước lúc chạy. Policy phải xác định **reauthorize at execution** hoặc một delegation có expiry/scope rõ; thông báo “Đã nhận yêu cầu” không phải authorization vĩnh viễn.
+A job may be enqueued while the user held permission, yet revoked before execution. Policy must define **reauthorize at execution** or an explicit scoped/expiring delegation; a "Request received" message is not permanent authorization.
 
-### 11.7. CLI, admin script và internal API
+### 11.7. CLI, Admin Scripts, and Internal APIs
 
-CLI có thể hữu ích hơn web trong việc hiển thị error code và requestId, nhưng **không được xem mọi CLI caller là trusted admin**. Một script dùng service account chỉ được xem reasons chi tiết nếu chính service identity có quyền trên diagnostics.
+CLIs can show error codes and requestIds more visibly than web UIs, yet **not every CLI caller is a trusted admin**. A script using a service account may view detailed diagnostic reasons only if that service identity holds permissions on diagnostics.
 
-Ví dụ output:
+Example output:
 
 ~~~text
 Error: ACCESS_DENIED
-Bạn không có quyền thực hiện thao tác này.
+You do not have permission to perform this action.
 Request ID: req-opaque-93
 ~~~
 
-Đừng in toàn bộ Authorization header, cloud secret, private resource payload hoặc debug policy stack vào stdout/stderr mặc định — các log này dễ được lưu vào CI/CD artifacts.
+Never print full Authorization headers, cloud secrets, private resource payloads, or debug policy stacks to stdout/stderr by default—those logs easily end up in CI/CD artifacts.
 
-### 11.8. Webhooks và callback từ bên ngoài
+### 11.8. External Webhooks and Callbacks
 
-Khi webhook sender không có quyền hoặc signature không hợp lệ:
+When a webhook sender is unauthorized or has an invalid signature:
 
-- Phản hồi gọn, không tiết lộ webhook secret/version, merchant account, private resource, signature expected value.
-- Chỉ tin sender authentication và message provenance sau verify.
-- Không tạo business side effect khi error, kể cả khi provider retry.
-- Rate limit/record attempts theo privacy policy; không trả chi tiết có thể giúp đoán signing secret.
-- Những lỗi asynchronous cần được tra qua kênh support an toàn, không dump internal logs vào response.
+- Reply concisely without exposing webhook secrets/versions, merchant accounts, private resources, or expected signature values.
+- Trust sender authentication and message provenance only after verification.
+- Create zero business side effects on errors, even across provider retries.
+- Rate-limit/record attempts per privacy policy; return nothing helping guess signing secrets.
+- Investigate async failures via secure support channels rather than dumping internal logs in responses.
 
-## 12. Frontend: hiển thị lỗi an toàn không thay server enforcement
+## 12. Frontend: Safe Error Display Does Not Replace Server Enforcement
 
-Frontend có thể giúp UX nhưng **không phải ranh giới authorization**. Ẩn button Delete hoặc hiển thị toast ACCESS_DENIED không ngăn một caller gửi request trực tiếp tới API.
+The frontend aids UX, yet **is never the authorization boundary**. Hiding a Delete button or showing an ACCESS_DENIED toast never stops a caller from hitting the API directly.
 
-### 12.1. Một mapping frontend tối thiểu
+### 12.1. A Minimal Frontend Mapping
 
 ~~~typescript
 type SafeErrorCode =
@@ -1398,112 +1398,112 @@ type SafeErrorCode =
   | "SERVICE_UNAVAILABLE"
   | "INTERNAL_ERROR";
 
-const viMessages: Record<SafeErrorCode, string> = {
-  AUTHENTICATION_REQUIRED: "Bạn cần đăng nhập để tiếp tục.",
-  ACCESS_DENIED: "Bạn không có quyền thực hiện thao tác này.",
+const enMessages: Record<SafeErrorCode, string> = {
+  AUTHENTICATION_REQUIRED: "Please sign in to continue.",
+  ACCESS_DENIED: "You do not have permission to perform this action.",
   RESOURCE_UNAVAILABLE:
-    "Không tìm thấy tài nguyên hoặc tài nguyên không thể truy cập.",
-  STEP_UP_REQUIRED: "Cần xác minh bổ sung để tiếp tục thao tác.",
-  REQUEST_CONFLICT: "Dữ liệu đã thay đổi. Vui lòng tải lại.",
-  TOO_MANY_REQUESTS: "Bạn đang thao tác quá thường xuyên.",
-  SERVICE_UNAVAILABLE: "Hiện chưa thể xử lý yêu cầu.",
-  INTERNAL_ERROR: "Đã xảy ra lỗi. Vui lòng thử lại."
+    "The resource was not found or is unavailable to you.",
+  STEP_UP_REQUIRED: "Additional verification is required to continue.",
+  REQUEST_CONFLICT: "This information has changed. Please reload.",
+  TOO_MANY_REQUESTS: "You are performing actions too frequently.",
+  SERVICE_UNAVAILABLE: "We cannot process your request right now.",
+  INTERNAL_ERROR: "An error occurred. Please try again."
 };
 
 function safeMessageForCode(rawCode: unknown): string {
   if (typeof rawCode !== "string") {
-    return viMessages.INTERNAL_ERROR;
+    return enMessages.INTERNAL_ERROR;
   }
-  if (Object.prototype.hasOwnProperty.call(viMessages, rawCode)) {
-    return viMessages[rawCode as SafeErrorCode];
+  if (Object.prototype.hasOwnProperty.call(enMessages, rawCode)) {
+    return enMessages[rawCode as SafeErrorCode];
   }
-  return viMessages.INTERNAL_ERROR;
+  return enMessages.INTERNAL_ERROR;
 }
 ~~~
 
-Chỉ lấy code từ **hợp đồng API**. Không dùng raw error.detail nếu backend có thể trả ngẫu nhiên thông tin, đặc biệt khi migration service còn chưa dùng safe mapper.
+Take codes strictly from the **API contract**. Never render raw `error.detail` if the backend might emit arbitrary text, especially during service migrations before safe mappers are in place.
 
-### 12.2. Không dùng raw HTML
+### 12.2. Never Use Raw HTML
 
-Sai:
+Wrong:
 
 ~~~typescript
-// SAI: err.message có thể chứa untrusted content.
+// WRONG: err.message may contain untrusted content.
 errorContainer.innerHTML = serverError.message;
 ~~~
 
-Dùng text rendering/escaping của framework, hoặc textContent khi thao tác DOM; tốt hơn là render **localized message catalog** và chỉ chèn placeholders được phép sau khi validate/disclosure check.
+Use your framework's safe text rendering/escaping, or `textContent` on DOM nodes; better still, render from a **localized message catalog**, interpolating only validated placeholders after authorization/disclosure checks.
 
-Một chuỗi từ server có thể chứa HTML/JavaScript, điều khiển Unicode hoặc JSON escape khiến UI/telemetry bị injection, kể cả khi lỗi xuất phát từ PIP hoặc upstream service.
+Server-originated strings can still carry HTML/JavaScript, Unicode controls, or JSON escapes causing UI/telemetry injection, even when sourced from a PIP or upstream service.
 
-### 12.3. Frontend không được tự kết luận “bị khóa” từ 403
+### 12.3. Frontend Must Not Infer "Locked Out" from 403
 
-403 có thể do thiếu role, workflow denial, tenant mismatch hoặc action không phù hợp. Frontend không nên tự xóa account/session hoặc chuyển tenant khác chỉ vì gặp 403.
+403 can stem from missing roles, workflow denials, tenant mismatches, or invalid actions. The frontend must not automatically log out/clear accounts or switch tenants merely upon receiving 403.
 
-401 có thể dẫn đến sign-in, nhưng cần kiểm **đúng endpoint, token type, session contract và redirect an toàn**; không tạo login redirect loop khi identity provider đang lỗi.
+401 can lead to sign-in, yet verify the **right endpoint, token type, session contract, and safe redirects**; avoid login redirect loops when the identity provider is failing.
 
-### 12.4. Step-up UX cần chống phishing và lộ secret
+### 12.4. Step-Up UX Must Resist Phishing and Secret Leaks
 
-Nếu code STEP_UP_REQUIRED:
+When receiving `STEP_UP_REQUIRED`:
 
-- Challenge phải đến từ **server và identity flow đáng tin**, không lấy URL tùy ý trong response body.
-- Hiển thị rõ hành động người dùng đang xác nhận ở mức đã có quyền biết.
-- Không yêu cầu gửi OTP/token cho support.
-- Không coi step-up completion là PERMIT cho object; backend phải reauthorize.
-- Sau khi challenge hết hạn, có message trung lập; không tiết lộ thiết bị/nguồn MFA của người khác.
+- Challenges must originate from **trusted servers and identity flows**, never from arbitrary URLs in response bodies.
+- Clearly display the action the user is confirming within what they are authorized to know.
+- Never ask users to send OTPs/tokens to support.
+- Never treat step-up completion as object PERMIT; the backend must re-authorize.
+- Once a challenge expires, show a neutral notice without revealing others' MFA devices/sources.
 
-### 12.5. Retry UX cho high-risk action
+### 12.5. Retry UX for High-Risk Actions
 
-Một nút “Thử lại” có thể nguy hiểm với payment/delete/role changes:
+A "Retry" button can be dangerous for payments, deletions, or role changes:
 
-- Nếu request chưa rõ outcome, frontend phải dùng **idempotency key** hoặc status/reconciliation endpoint.
-- Không tự gửi payment mới vì thấy **SERVICE_UNAVAILABLE**.
-- Với 409/412, yêu cầu tải lại và đánh giá transaction mới trước khi retry.
-- Không thay amount, beneficiary, actor/tenant hoặc token audience để “thử cách khác”.
-- Chỉ báo “Đã hoàn tất” khi backend có execution outcome xác thực, không phải khi UI toast đã hiển thị.
+- If outcome is unknown, the frontend must use an **idempotency key** or status/reconciliation endpoint.
+- Never automatically submit a fresh payment upon seeing **SERVICE_UNAVAILABLE**.
+- On 409/412, require reloading and reviewing the updated transaction before retrying.
+- Never alter amount, beneficiary, actor/tenant, or token audience to "try another way."
+- Show "Completed" only when the backend returns a verified execution outcome, not merely when a UI toast fires.
 
-### 12.6. Xử lý loading/empty state an toàn
+### 12.6. Safe Loading/Empty State Handling
 
-Không để giao diện sau 404 hidden resource hiển thị:
+Avoid letting the UI show after a 404 hidden-resource error:
 
 ~~~text
-Invoice đã tồn tại nhưng hiện bạn không có quyền.
+Invoice exists, but you currently lack permission.
 Owner: Finance South.
 ~~~
 
-có thể do client cache từ trước. Khi user chuyển tenant/session hoặc role revoked, clear/invalidate cache được thiết kế đúng; không gửi stale object details trong snackbar/modal do một request mới bị DENY.
+due to stale client caches. When users switch tenants/sessions or roles are revoked, clear/invalidate caches cleanly; never display stale object details inside a snackbar/modal after a fresh request returns DENY.
 
-### 12.7. Analytics/telemetry là một kênh xuất dữ liệu
+### 12.7. Analytics/Telemetry Is a Data-Egress Channel
 
-Một frontend có thể gửi error event đến analytics SDK. Không đưa vào tracking payload:
+Frontends often ship error events to analytics SDKs. Keep out of tracking payloads:
 
-- URL đầy đủ chứa invite token, reset token hoặc private object reference.
-- Raw Authorization header hay message body.
-- User email hoặc tenant name nhạy cảm trong debug reason.
-- Full stack trace/server exception.
-- Request body với tài liệu, payment, medical/employee data.
+- Full URLs containing invite tokens, reset tokens, or private object references.
+- Raw Authorization headers or message bodies.
+- User emails or sensitive tenant names inside debug reasons.
+- Full stack traces/server exceptions.
+- Request bodies with documents, payments, or medical/employee data.
 
-Gửi **safe error code, service/route class, opaque requestId** nếu được phép và tuân privacy policies.
+Send **safe error codes, service/route classes, and opaque requestIds** only when permitted and compliant with privacy policies.
 
-## 13. Các đường lộ lỗi qua infrastructure và caching
+## 13. Error Leaks Through Infrastructure and Caching
 
-### 13.1. CDN và proxy cache
+### 13.1. CDN and Proxy Caching
 
-Một error 404/403 chứa thông tin user-specific không được cache công khai để user khác nhận. Với protected API, **Cache-Control: no-store** thường là lựa chọn an toàn cho lỗi authentication/authorization nhạy cảm.
+User-specific 404/403 errors must never be publicly cached and served to other users. For protected APIs, **`Cache-Control: no-store`** is typically the safe choice for sensitive authentication/authorization errors.
 
-Tùy kiến trúc, proxy/CDN vẫn cần kiểm:
+Depending on architecture, still check proxies/CDNs for:
 
-- Cache key có phân biệt Authorization/session/tenant đúng không?
-- Status 404 có bị negative-cache lâu trong khi quyền user vừa thay đổi không?
-- Caching layer có tự thay text/headers hoặc redirect sang trang công khai không?
-- Có leak response qua shared cache khi user switch account?
-- ETag/Last-Modified/Content-Range có suy ra hidden object state không?
+- Do cache keys properly differentiate Authorization/session/tenant?
+- Are 404s negative-cached too long after a user's permissions change?
+- Does the caching layer rewrite text/headers or redirect to a public page?
+- Can shared caches leak responses when users switch accounts?
+- Do ETag/Last-Modified/Content-Range reveal hidden object state?
 
-**No-store là một phần, không phải toàn bộ giải pháp**. Ở edge còn phải cấu hình cache bypass, auth headers và invalidation đúng.
+**No-store is one layer, not the complete fix.** Edge layers still require proper cache bypass, auth headers, and invalidation rules.
 
-### 13.2. Response headers và debug flags
+### 13.2. Response Headers and Debug Flags
 
-Các headers có thể lộ:
+Headers that can leak:
 
 ~~~text
 X-Debug-Policy-Id: finance-private-allow-17
@@ -1513,29 +1513,29 @@ X-Backend-Host: authz-db-prod-03
 X-SQL-Error: permission denied for table...
 ~~~
 
-Một allowlist headers nên giữ các fields cần thiết: Content-Type, Cache-Control, request ID đã sanitize, WWW-Authenticate đúng contract và các security headers liên quan. Không để debug mode của staging tự bật ở production.
+A header allowlist keeps only necessary fields: Content-Type, Cache-Control, sanitized request ID, contract-compliant WWW-Authenticate, and relevant security headers. Never let staging debug modes remain active in production.
 
-### 13.3. Redirect, URL và Referer
+### 13.3. Redirects, URLs, and Referers
 
-Không đặt token recovery, invoice private name hoặc role/path nội bộ vào URL hỗ trợ. Một redirect đến external domain có thể truyền query/path qua browser history, referrer hoặc analytics.
+Never embed recovery tokens, private invoice names, or internal roles/paths in support URLs. Redirects to external domains leak query/path values via browser history, referrers, or analytics.
 
-Nếu trả loginUrl/helpUrl trong error, lấy từ trusted configuration/allowlist, không dùng untrusted returnUrl gây open redirect.
+When returning `loginUrl`/`helpUrl` in errors, pull from trusted config/allowlists, never untrusted `returnUrl` parameters causing open redirects.
 
-### 13.4. CORS và cross-origin data exposure
+### 13.4. CORS and Cross-Origin Data Exposure
 
-CORS không thay authentication/authorization. Một cấu hình CORS quá rộng kèm credential có thể để website khác đọc error bodies hoặc protected responses trong browser, tùy request context và cookies.
+CORS does not replace authentication/authorization. Overly permissive CORS with credentials can let third-party websites read error bodies or protected responses in browsers, depending on request context and cookies.
 
-Vì vậy:
+Therefore:
 
-- Chỉ cho trusted origins theo policy.
-- Kiểm credentialed requests, preflight và Vary: Origin khi cần.
-- Không dựa vào “browser không cho đọc” để bảo vệ API trước server-side callers.
-- Error responses phải áp đúng CORS/security headers, không mở rộng thành * với credentials.
-- Cross-site request forgery và token/session controls vẫn cần độc lập.
+- Allow only trusted origins per policy.
+- Check credentialed requests, preflights, and `Vary: Origin` as needed.
+- Never rely on "browsers block reading" to protect APIs from server-side callers.
+- Error responses must apply proper CORS/security headers, never expanding to `*` with credentials.
+- Cross-site request forgery and token/session controls remain independently necessary.
 
-### 13.5. Service mesh và gateway lỗi có thể khác app
+### 13.5. Service Mesh and Gateway Errors May Differ from App Errors
 
-Một proxy có thể tạo 401/403/404 trước khi request đến application, với body/headers khác thông điệp chuẩn. Một access denial có thể đến từ:
+Proxies can emit 401/403/404 before requests reach your app, with bodies/headers differing from standard messages. Access denials can originate at:
 
 ~~~text
 WAF / CDN
@@ -1545,40 +1545,40 @@ WAF / CDN
   -> database/RLS
 ~~~
 
-Cần định nghĩa contract cho **các lớp có thể trực tiếp trả response**; tránh upstream proxy tự xuất stack, policy rules, internal principal hoặc metadata mà app không kiểm.
+Define contracts for **every layer capable of responding directly**; prevent upstream proxies from emitting stacks, policy rules, internal principals, or metadata unchecked by the app.
 
-Không thể chỉ sửa exception handler ở application rồi giả định mọi 403 đều an toàn.
+Fixing only the application exception handler does not guarantee every 403 is safe.
 
-### 13.6. Error response và content negotiation
+### 13.6. Error Responses and Content Negotiation
 
-Nếu API hỗ trợ JSON, HTML, XML hoặc text/plain, mọi format phải có safe error mapping. Một developer có thể sanitize JSON nhưng HTML error page vẫn in stack trace hoặc framework debug screen.
+If an API supports JSON, HTML, XML, or text/plain, every format needs safe error mapping. A developer might sanitize JSON while HTML error pages still print stack traces or framework debug screens.
 
-Test tất cả media types/Accept headers quan trọng; không bật development exception page trên production.
+Test all significant media types/Accept headers; never enable development exception pages in production.
 
-### 13.7. HTTP HEAD và metadata
+### 13.7. HTTP HEAD and Metadata
 
-Một HEAD request không có response body nhưng status, Content-Length, ETag, Last-Modified và cache headers vẫn có thể tiết lộ resource existence/size. Conceal policy phải áp cho HEAD và metadata methods, không chỉ GET.
+A HEAD request has no body, yet status, Content-Length, ETag, Last-Modified, and cache headers can still disclose resource existence/size. Conceal policies must cover HEAD and metadata methods, not solely GET.
 
-## 14. Fail closed: lỗi phân quyền không trở thành thao tác thành công
+## 14. Fail Closed: Authorization Failures Never Become Successful Operations
 
-### 14.1. Các loại lỗi từ hệ thống quyết định quyền
+### 14.1. Failure Modes in Permission Decision Systems
 
-| Trạng thái | Ý nghĩa | Hành vi an toàn |
+| State | Meaning | Safe Behavior |
 | --- | --- | --- |
-| PERMIT | Đã xác định đủ điều kiện quyền | Có thể tiếp tục, vẫn kiểm business/transaction |
-| DENY | Có rule từ chối | Chặn |
-| NOT_APPLICABLE | Không có allow rule phù hợp | Default deny |
-| INDETERMINATE | PIP/PDP không thể xác minh đầy đủ | Không thực thi protected action |
-| Authentication unavailable | Không xác minh identity | Không chấp nhận request như authenticated |
-| Resource lookup unavailable | Không biết tenant/owner/status | Không cho action dựa vào guess |
-| Policy snapshot stale quá SLA | Không đủ freshness | Revalidate hoặc fail closed |
-| Audit required nhưng audit unavailable | Không bảo đảm obligation | Với action yêu cầu audit bền vững, chặn hoặc dùng cơ chế durable phù hợp |
-| Side effect outcome unknown | Có thể đã commit | Reconcile/idempotency; không tự báo failure |
+| PERMIT | Confirmed all permission conditions | Proceed, still checking business/transaction constraints |
+| DENY | Matching deny rule | Block |
+| NOT_APPLICABLE | No matching allow rule | Default deny |
+| INDETERMINATE | PIP/PDP could not fully verify | Execute zero protected actions |
+| Authentication unavailable | Cannot verify identity | Never accept request as authenticated |
+| Resource lookup unavailable | Unknown tenant/owner/status | Never allow action based on guesswork |
+| Policy snapshot stale past SLA | Insufficient freshness | Revalidate or fail closed |
+| Audit required yet audit unavailable | Cannot satisfy obligation | For mandatory-audit actions, block or use proper durable mechanism |
+| Side-effect outcome unknown | May have committed | Reconcile/idempotency; never falsely report failure |
 
-### 14.2. Anti-pattern: “Cho qua để người dùng không thấy lỗi”
+### 14.2. Anti-Pattern: "Let It Through So Users Don't See Errors"
 
 ~~~typescript
-// SAI: PDP timeout không được biến thành cấp quyền.
+// WRONG: PDP timeout must never turn into access grant.
 let allowed = true;
 try {
   allowed = await pdp.canDeleteDocument(actor, documentId);
@@ -1590,7 +1590,7 @@ if (allowed) {
 }
 ~~~
 
-Cách đúng:
+Proper approach:
 
 ~~~typescript
 const decision = await pdp.check({
@@ -1600,36 +1600,36 @@ const decision = await pdp.check({
 });
 
 if (decision !== "PERMIT") {
-  // Chọn safe code theo denial/disclosure/error classification.
-  // Không thực hiện delete.
+  // Choose safe code per denial/disclosure/error classification.
+  // Never execute delete.
   return deniedResult;
 }
 
 await deleteWithTrustedObjectAndVersionChecks();
 ~~~
 
-Trường hợp PDP throw phải được catch bởi **error boundary fail closed**. Không có một response body đẹp nào bù được việc xóa nhầm tài liệu.
+If the PDP throws, catch it in a **fail-closed error boundary**. No friendly response body makes up for accidentally deleting a document.
 
-### 14.3. Không che lỗi hệ thống bằng message sai ngữ nghĩa
+### 14.3. Do Not Mask System Failures with Semantically Wrong Messages
 
-Nếu PIP bị timeout, “Bạn không có quyền” có thể khiến người dùng đi xin role không cần thiết. Khi policy cho phép công bố outage, nên dùng **SERVICE_UNAVAILABLE** cùng retry guidance, nhưng không tiết lộ tên PIP cluster/instance.
+If the PIP times out, "You do not have permission" may send users requesting unnecessary roles. When policy permits disclosing outages, use **SERVICE_UNAVAILABLE** with retry guidance, without naming PIP clusters/instances.
 
-Tuy nhiên nếu error classification chính xác sẽ tiết lộ resource existence trong một endpoint nhạy cảm, có thể cần ưu tiên **conceal-disclosure contract**. Tính đúng đắn của response và confidentiality phải được xem xét cùng nhau.
+However, if exact error classification would reveal resource existence on a sensitive endpoint, prioritize the **conceal-disclosure contract**. Response accuracy and confidentiality must be evaluated together.
 
-### 14.4. Không lạm dụng 404 để che mọi lỗi
+### 14.4. Do Not Abuse 404 to Hide Every Error
 
-Trả 404 cho mọi thứ gồm service outage có thể gây:
+Returning 404 for everything including service outages causes:
 
-- Client xóa local bookmark/cache vì tin resource đã mất.
-- CDN negative caching làm user mất quyền xem sau khi hệ thống hồi phục.
-- Người vận hành không phân biệt outage với unauthorized access.
-- Retry logic không xử lý sự cố tạm thời.
+- Clients deleting local bookmarks/caches believing resources vanished.
+- CDN negative caching locking users out even after systems recover.
+- Operations failing to distinguish outages from unauthorized access.
+- Retry logic failing to handle transient faults.
 
-Nếu conceal policy yêu cầu 404 cho hidden object, chỉ áp tại những trường hợp được xác định; lỗi unknown cần một contract fail-closed được review, không tự trả thành công hoặc xác nhận existence.
+When conceal policy mandates 404 for hidden objects, apply it strictly to those defined cases; unknown errors need a reviewed fail-closed contract that never claims success or confirms existence.
 
-### 14.5. Error handling trong giao dịch rủi ro cao
+### 14.5. Error Handling in High-Risk Transactions
 
-Một giao dịch thanh toán/phân quyền role có thể có:
+A payment or role-grant transaction might exhibit:
 
 ~~~text
 Authorization PERMIT
@@ -1638,155 +1638,155 @@ Provider request times out
 Outcome UNKNOWN
 ~~~
 
-Thông điệp “Thất bại, hãy thử lại” có thể khiến gửi lại tiền. Cần **pending verification, stable idempotency reference, status endpoint được authorize** và reconciliation. Thông điệp an toàn phải phản ánh **execution outcome thực** ở mức caller có quyền biết.
+A message saying "Failed, please try again" could trigger duplicate money transfers. You need **pending verification, stable idempotency references, an authorized status endpoint**, and reconciliation. Safe messages must reflect the **true execution outcome** at the level the caller is allowed to see.
 
-## 15. Ma trận negative tests cho User message an toàn
+## 15. Negative Test Matrix for Safe User Messages
 
-Đừng chỉ assert **status=403**. Cần kiểm tra **response body, public code, headers, cache, timing đáng kể, side effects và internal audit**. Một DENY đúng không được làm lộ thông tin về tài nguyên hoặc tenant khác.
+Do not assert only **status=403**. Verify **response bodies, public codes, headers, caches, significant timing differences, side effects, and internal audits**. A valid DENY must never leak information about other resources or tenants.
 
 **Fixture:**
 
-- User **An** thuộc tenant **north**, có thể đọc doc-N81 và xem invoice inv-N81 nhưng không có quyền approve.
-- User **Chi** thuộc tenant **south**, sở hữu doc-S91, inv-S91 và pay-S91.
-- An không có permission discover/read với tài nguyên south.
-- API cung cấp REST, GraphQL, gRPC, batch, export worker, WebSocket, CLI và audit support; có API gateway/CDN, PIP/PDP, frontend và telemetry.
+- User **An** belongs to tenant **north**, can read `doc-N81` and view invoice `inv-N81`, yet lacks approve permission.
+- User **Chi** belongs to tenant **south**, owning `doc-S91`, `inv-S91`, and `pay-S91`.
+- An has no discover/read permission on south resources.
+- API serves REST, GraphQL, gRPC, batch, export worker, WebSockets, CLI, and audit support; backed by API gateway/CDN, PIP/PDP, frontend, and telemetry.
 
-### 15.1. Authentication và 401
+### 15.1. Authentication and 401
 
-| Test | Kết quả mong đợi |
+| Test | Expected Outcome |
 | --- | --- |
-| Không token gọi protected invoice API | 401, hướng dẫn sign-in trung lập |
-| Token sai signature/issuer | Không PERMIT, không in verification details |
-| Token hết hạn | 401 theo auth contract, không có private resource metadata |
-| Token sai audience | Không PERMIT, không leak token claims |
-| Client gửi X-User-Id=admin nhưng không credentials | Không thành authenticated principal |
-| Identity provider outage | Fail closed, không dùng fallback admin |
-| WWW-Authenticate challenge | Đúng scheme, không raw token/secret |
-| 401 body in email hoặc ID account thật | Phát hiện information disclosure |
-| Session revoked nhưng JWT chưa hết hạn | Không PERMIT ngoài freshness SLA |
-| Open redirect trong login flow | Không chuyển hướng sang untrusted domain |
-| Locale ngoài allowlist | Safe fallback, không raw exception |
-| ID token dùng như API access token | Reject theo token-type policy |
+| Call protected invoice API without token | 401, neutral sign-in guidance |
+| Token with invalid signature/issuer | No PERMIT, verification details not printed |
+| Expired token | 401 per auth contract, no private resource metadata |
+| Token with wrong audience | No PERMIT, no token claims leaked |
+| Client sends X-User-Id=admin without credentials | Never becomes authenticated principal |
+| Identity provider outage | Fail closed, no admin fallback |
+| WWW-Authenticate challenge | Correct scheme, no raw tokens/secrets |
+| 401 body prints real account email or ID | Catches information disclosure |
+| Revoked session with unexpired JWT | No PERMIT past freshness SLA |
+| Open redirect in login flow | Never redirects to untrusted domain |
+| Out-of-allowlist locale | Safe fallback, no raw exceptions |
+| ID token presented as API access token | Rejected per token-type policy |
 
-### 15.2. 403/404 và tài nguyên không được discover
+### 15.2. 403/404 and Undiscoverable Resources
 
-| Test | Kết quả mong đợi |
+| Test | Expected Outcome |
 | --- | --- |
-| An sửa doc-N81 nhưng chỉ có read | 403 an toàn nếu được discover |
-| An đọc doc-S91 có thật | 404 RESOURCE_UNAVAILABLE nếu conceal policy |
-| An đọc một ID không tồn tại | Public status/code/detail giống hidden |
-| 404 hidden trả code HIDDEN, 404 missing trả NOT_FOUND | Negative test phát hiện oracle |
-| 403 trả required role ADMIN_FINANCE | Phát hiện policy disclosure |
-| 403 trả actual tenant south | Phát hiện tenant leak |
-| 403 trả owner email/beneficiary | Phát hiện resource metadata leak |
-| 404 hidden có debug header riêng | Phát hiện header oracle |
-| HEAD hidden trả ETag/size nhưng GET 404 | Phát hiện metadata leak |
-| Search/count gồm cả hidden results | Không công bố số lượng ngoài quyền |
-| Batch chứa doc-N81, doc-S91, missing | Hidden và missing item cùng public result |
-| Error related-resource lộ vendor/owner bí mật | Không công bố related metadata |
-| Known UUID thật ở tenant khác | Vẫn DENY/conceal |
-| Hidden existing khác missing về timing đáng kể | Threat-model timing review |
-| User được discover nhưng không read | Không xuất object nội dung; 403 theo contract |
-| An gọi DELETE lên hidden doc-S91 | Không side effect và không lộ existence |
-| Resource vừa đổi tenant | Không dùng metadata stale để xuất thông tin |
-| Public response chứa policy ID/ABAC expression | Test fail |
+| An edits doc-N81 while holding only read | Safe 403 if discoverable |
+| An reads existing doc-S91 | 404 RESOURCE_UNAVAILABLE under conceal policy |
+| An reads nonexistent ID | Identical public status/code/detail as hidden |
+| Hidden 404 returns HIDDEN, missing 404 returns NOT_FOUND | Negative test catches oracle |
+| 403 returns required role ADMIN_FINANCE | Catches policy disclosure |
+| 403 returns actual tenant south | Catches tenant leak |
+| 403 returns owner email/beneficiary | Catches resource metadata leak |
+| Hidden 404 has extra debug header | Catches header oracle |
+| HEAD hidden returns ETag/size while GET returns 404 | Catches metadata leak |
+| Search/count includes hidden results | Never discloses out-of-scope counts |
+| Batch contains doc-N81, doc-S91, missing | Hidden and missing items return identical public result |
+| Related-resource error leaks secret vendor/owner | Never discloses related metadata |
+| Known real UUID from another tenant | Still DENY/conceal |
+| Hidden existing differs significantly in timing from missing | Threat-model timing review |
+| User can discover yet not read | No object content leaked; 403 per contract |
+| An calls DELETE on hidden doc-S91 | Zero side effects and existence not revealed |
+| Resource just switched tenants | Stale metadata never leaks info |
+| Public response includes policy ID/ABAC expression | Test fails |
 
-### 15.3. PIP/PDP và fail closed
+### 15.3. PIP/PDP and Fail Closed
 
-| Test | Kết quả mong đợi |
+| Test | Expected Outcome |
 | --- | --- |
-| PDP trả DENY | Không protected data/side effects |
-| PDP trả NOT_APPLICABLE | Default deny |
-| PDP trả INDETERMINATE | Fail closed, lỗi sanitized |
-| PIP thiếu tenant metadata | Không suy tenant từ body |
-| PDP/PIP timeout | Không PERMIT, không in internal host/stack |
-| Global catch biến exception thành true | Test phát hiện fail-open |
-| Policy cache quá stale sau revoke | Không PERMIT ngoài SLA |
-| Audit bắt buộc nhưng audit sink outage | Xử lý theo durability obligation, không silent bypass |
-| DB commit failed sau PERMIT | Không báo thành công |
-| Provider timeout sau khi nhận lệnh | UNKNOWN/reconcile, không gửi mới vô điều kiện |
-| Caller sửa action=read khi request delete | Backend vẫn check delete |
-| Proxy mặc định trả framework stack | Sanitized ở đúng layer |
-| Log có access token hoặc OTP | Secret/privacy test fail |
-| Public reason PIP_TIMEOUT_HOSTNAME_SHARD_3 | Không xuất internal reason |
-| Worker nhận role=admin trong event | Không tin metadata không xác thực |
+| PDP returns DENY | No protected data/side effects |
+| PDP returns NOT_APPLICABLE | Default deny |
+| PDP returns INDETERMINATE | Fail closed, sanitized error |
+| PIP lacks tenant metadata | Never infer tenant from body |
+| PDP/PIP timeout | No PERMIT, internal host/stack not printed |
+| Global catch turns exceptions into true | Test catches fail-open |
+| Policy cache too stale after revocation | No PERMIT past SLA |
+| Audit mandatory yet audit sink outage | Handled per durability obligation, no silent bypass |
+| DB commit failed after PERMIT | Never report success |
+| Provider timeout after receiving command | UNKNOWN/reconcile, never blindly re-issue |
+| Caller sets action=read during delete request | Backend still checks delete |
+| Proxy returns default framework stack | Sanitized at right layer |
+| Logs contain access token or OTP | Secret/privacy test fails |
+| Public reason PIP_TIMEOUT_HOSTNAME_SHARD_3 | Never emit internal reason |
+| Worker receives role=admin in event | Never trust unauthenticated metadata |
 
-### 15.4. GraphQL, gRPC, streams và background jobs
+### 15.4. GraphQL, gRPC, Streams, and Background Jobs
 
-| Test | Kết quả mong đợi |
+| Test | Expected Outcome |
 | --- | --- |
-| GraphQL HTTP 200 chứa raw resolver exception | Sanitized errors/extensions |
-| GraphQL extensions có SQL query/stack | Không leak |
-| GraphQL aliases probe 100 hidden IDs | Per-object conceal và query controls |
-| GraphQL partial data chứa sibling private field | Field-level authorization bảo vệ |
-| gRPC PERMISSION_DENIED chứa tenant name trong rich status | Sanitized |
-| gRPC hidden/missing đều có NOT_FOUND theo policy | Public contract đồng nhất |
-| gRPC stream gửi data trước khi check | Test phát hiện irreversible leak |
-| WebSocket join private channel | Không lộ tên/owner channel |
-| SSE stream sau role revoke | Tuân revocation/reauthorization SLA |
-| Async job có user bị revoke trước execution | Không side effect trái quyền |
-| Job-status endpoint nhận ID của tenant khác | Không tiết lộ status/existence |
-| Webhook invalid signature | Không tiết lộ expected signature |
-| Email export failure chứa private file title | Không gửi metadata ngoài quyền |
-| CLI in cloud token, SQL or policy trace | Sanitized stdout/stderr |
-| Legacy admin endpoint bypass mapper | Negative test phát hiện |
+| GraphQL HTTP 200 contains raw resolver exception | Sanitized errors/extensions |
+| GraphQL extensions contain SQL query/stack | No leak |
+| GraphQL aliases probe 100 hidden IDs | Per-object concealment and query controls |
+| GraphQL partial data contains private sibling field | Protected by field-level authorization |
+| gRPC PERMISSION_DENIED embeds tenant name in rich status | Sanitized |
+| gRPC hidden/missing both return NOT_FOUND per policy | Uniform public contract |
+| gRPC stream sends data before check | Test catches irreversible leak |
+| WebSocket joins private channel | Channel name/owner not leaked |
+| SSE stream after role revocation | Complies with revocation/reauthorization SLA |
+| Async job where user was revoked before execution | Zero unauthorized side effects |
+| Job-status endpoint receives another tenant's ID | Status/existence not disclosed |
+| Webhook invalid signature | Expected signature not revealed |
+| Email export failure includes private file title | Unauthorized metadata not sent |
+| CLI prints cloud token, SQL, or policy trace | Sanitized stdout/stderr |
+| Legacy admin endpoint bypasses mapper | Negative test catches it |
 
-### 15.5. Frontend, locale, accessibility và telemetry
+### 15.5. Frontend, Locale, Accessibility, and Telemetry
 
-| Test | Kết quả mong đợi |
+| Test | Expected Outcome |
 | --- | --- |
-| Frontend hiển thị err.message raw | Chỉ dùng safe catalog |
-| Locale thiếu bản dịch | Fallback đã review, không raw stack |
-| Locale có path traversal string | Không load file ngoài allowlist |
-| Error HTML/script trong server field | Không render bằng innerHTML |
-| Toast chứa private object title sau 403 | Chỉ hiển thị fields caller được xem |
-| Screen reader không đọc blocking error | A11y test phát hiện |
-| Error chỉ báo bằng màu | Bổ sung text/semantics |
-| 403 làm frontend tự logout | Không nhầm authz với authn |
-| 401 và identity provider outage gây redirect loop | UX contract xử lý đúng |
-| Step-up URL từ untrusted error param | Chặn open redirect/phishing |
-| Step-up success nhưng thiếu object grant | Backend vẫn DENY |
-| Message yêu cầu user gửi OTP cho support | Security content test fail |
-| Unknown error code hiển thị raw exception | Safe fallback |
-| Analytics SDK gửi raw Authorization header | Không gửi secrets |
-| Cached details tenant cũ còn trên UI sau 404 | Cache/session isolation xử lý |
+| Frontend renders raw err.message | Uses safe catalog only |
+| Locale missing translation | Reviewed fallback, no raw stack |
+| Locale carries path traversal string | Never loads files outside allowlist |
+| Error HTML/script in server field | Never rendered via innerHTML |
+| Toast shows private object title after 403 | Displays only fields caller may view |
+| Screen reader misses blocking error | A11y test catches it |
+| Error signaled solely by color | Supplement with text/semantics |
+| 403 triggers automatic frontend logout | Never confuse authz with authn |
+| 401 + identity provider outage causes redirect loop | Handled cleanly by UX contract |
+| Step-up URL from untrusted error param | Blocks open redirect/phishing |
+| Step-up succeeds yet lacks object grant | Backend still DENIES |
+| Message asks user to send OTP to support | Security content test fails |
+| Unknown error code displays raw exception | Safe fallback |
+| Analytics SDK sends raw Authorization header | Never transmits secrets |
+| Old tenant's cached details remain in UI after 404 | Cache/session isolation handles it |
 
-### 15.6. Headers, caching và requestId
+### 15.6. Headers, Caching, and requestId
 
-| Test | Kết quả mong đợi |
+| Test | Expected Outcome |
 | --- | --- |
-| CDN cache user-specific 403/404 dùng chung | Cache isolation/no-store phù hợp |
-| Hidden 404 bị negative-cache lâu sau grant update | Review invalidation policy |
-| Header X-Resource-Tenant chứa south | Loại bỏ |
-| Header X-Policy-Debug chứa internal role path | Loại bỏ |
-| Header Server-Timing tiết lộ resource branch | Side-channel review |
-| RequestId từ client có newline/control chars | Validate/regenerate |
-| RequestId chứa user email hoặc tenant | Opaque identifier |
-| User có requestId của người khác tra audit | Vẫn phải authorize audit.read |
-| CORS quá rộng với credentials | Security config review |
-| HelpUrl/loginUrl redirect đến untrusted host | Allowlist |
-| text/html error page bật debug traceback | Sanitized |
-| HEAD/Range trả metadata trong khi GET hidden | Không leak |
-| Retry-After lộ state hạn mức nhạy cảm của user khác | Kiểm disclosure |
-| Error có ETag riêng cho existing hidden object | Không public metadata |
+| CDN shared-caches user-specific 403/404 | Appropriate cache isolation/no-store |
+| Hidden 404 negative-cached too long after grant update | Review invalidation policy |
+| Header X-Resource-Tenant contains south | Removed |
+| Header X-Policy-Debug contains internal role path | Removed |
+| Header Server-Timing reveals resource branch | Side-channel review |
+| Client-sent RequestId contains newlines/control chars | Validated/regenerated |
+| RequestId contains user email or tenant | Opaque identifier |
+| User holds someone else's requestId to query audit | Must still authorize audit.read |
+| Overly permissive CORS with credentials | Security config review |
+| HelpUrl/loginUrl redirects to untrusted host | Allowlist enforced |
+| text/html error page shows debug traceback | Sanitized |
+| HEAD/Range leaks metadata while GET is hidden | No leak |
+| Retry-After leaks sensitive quota state of other users | Check disclosure |
+| Error carries distinct ETag for existing hidden object | No public metadata |
 
-### 15.7. User-facing message và side effects
+### 15.7. User-Facing Messages and Side Effects
 
-| Test | Kết quả mong đợi |
+| Test | Expected Outcome |
 | --- | --- |
-| Error says “Số tiền 50m của Chi bị chặn” | Không lộ payment ngoài quyền |
-| Error says “Bạn phải trở thành FinanceSuperAdmin” | Không lộ grant path |
-| Access request flow tự cấp quyền sau lỗi | Không tự approve |
-| 403 nhưng DB row đã cập nhật | Critical enforcement mismatch |
-| 404 hidden nhưng content đã streaming một phần | Critical data leak |
-| 409 do resource version conflict | Không commit stale transaction |
-| 503 do PDP outage | Không chạy protected operation |
-| 429 rate limiting nhưng caller có object ID trái quyền | Rate limit không thay BOLA check |
-| Payment UNKNOWN nhưng UI báo Failed, khuyến khích retry | Test phát hiện duplicate risk |
-| Error message theo tiếng Việt khác disclosure tiếng Anh | I18n security review |
-| Support UI với requestId hiển thị toàn audit cross-tenant | Permission review |
+| Error says "Chi's 50m payment was blocked" | No out-of-scope payment leaked |
+| Error says "You must become FinanceSuperAdmin" | Grant path not leaked |
+| Access request flow self-grants after error | No auto-approval |
+| 403 yet DB row updated | Critical enforcement mismatch |
+| Hidden 404 yet content partially streamed | Critical data leak |
+| 409 from resource version conflict | Stale transaction not committed |
+| 503 from PDP outage | Protected operation not executed |
+| 429 rate-limited yet caller holds unauthorized object ID | Rate limits do not replace BOLA checks |
+| Payment UNKNOWN yet UI says Failed, prompting retry | Test catches duplicate risk |
+| Vietnamese error differs in disclosure from English | I18n security review |
+| Support UI with requestId displays full cross-tenant audit | Permission review |
 
-### 15.8. Bất biến quan trọng cho test tự động
+### 15.8. Key Invariants for Automated Tests
 
 ~~~text
 For each protected operation:
@@ -1809,11 +1809,11 @@ For a high-risk mutation:
   idempotency/reconciliation protects retries.
 ~~~
 
-Một negative test cần dùng **ID có thật nhưng ngoài quyền**, không chỉ ID không tồn tại. Kiểm thêm database state, event broker, downstream provider sandbox và logs khi request bị chặn.
+Negative tests must use **real out-of-scope IDs**, not merely nonexistent IDs. Also inspect database state, event brokers, downstream provider sandboxes, and logs when requests are blocked.
 
-## 16. Kiểm thử differential và tránh kết luận sai
+## 16. Differential Testing and Avoiding False Conclusions
 
-### 16.1. So sánh public error shape
+### 16.1. Comparing Public Error Shapes
 
 ~~~typescript
 type PublicErrorShape = {
@@ -1859,21 +1859,21 @@ async function assertHiddenEqualsMissing(
 }
 ~~~
 
-Đây chỉ là **test helper minh họa**. RequestIds thường khác nhau giữa requests, nên phải kiểm riêng format/không lộ PII, không yêu cầu equality. Còn phải kiểm **content length, ETag, Location, timing quan sát được, redirect, cache/CDN** và mọi response fields khác.
+This is merely an **illustrative test helper**. RequestIds normally differ across requests, so verify their format/absence of PII separately rather than asserting strict equality. Also check **content length, ETag, Location, observable timing, redirects, caches/CDNs**, and all other response fields.
 
-### 16.2. Timing tests phải có threat model
+### 16.2. Timing Tests Need a Threat Model
 
-Latency HTTP/DB có jitter do cache/network. Nếu timing side channel là rủi ro đáng kể, cần nhiều samples, so sánh distributions và kiểm confounders. Thêm một sleep cố định không bảo đảm constant-time cho toàn hệ thống.
+HTTP/DB latencies exhibit cache/network jitter. If timing side channels represent a meaningful risk, collect many samples, compare distributions, and control confounders. Adding a fixed sleep does not guarantee constant time across the entire system.
 
-### 16.3. Test chính trạng thái thực
+### 16.3. Verify True Underlying State
 
-Một 403 không đủ chứng minh DELETE chưa chạy; test cần kiểm object vẫn nguyên trong trusted fixture. Một 404 không chứng minh dữ liệu chưa bị gửi qua streaming trước lỗi. Khi PDP PERMIT nhưng DB conflict, frontend không được báo committed.
+A 403 alone does not prove DELETE did not run; verify the object remains intact in the trusted fixture. A 404 alone does not prove data was not streamed before the error. When the PDP returns PERMIT yet the DB conflicts, the frontend must never report committed.
 
-### 16.4. Test đa personas/locale
+### 16.4. Test Across Personas and Locales
 
-Test anonymous, user cùng tenant thiếu action, user khác tenant, support impersonation read-only, tenant admin, service worker, suspended user và người có discover nhưng không read. Locale vi/en phải giữ **cùng disclosure**, dù byte strings khác nhau.
+Test anonymous users, same-tenant users lacking the action, cross-tenant users, read-only support impersonation, tenant admins, service workers, suspended users, and users with discover-without-read. Locales vi/en must preserve **identical disclosure** despite differing byte strings.
 
-### 16.5. Test mọi đường trả lỗi
+### 16.5. Test Every Error-Producing Path
 
 ~~~text
 API Gateway / WAF / CDN
@@ -1885,89 +1885,89 @@ API Gateway / WAF / CDN
 -> audit/observability pipeline
 ~~~
 
-Global exception handler tốt không sửa được một route đã serialize private data trước khi authorization. Mọi đường cần kiểm server-side PEP, data projection và safe error envelope.
+A solid global exception handler cannot fix a route that already serialized private data prior to authorization. Verify server-side PEPs, data projections, and safe error envelopes on every path.
 
-## 17. Bài tập tình huống: API đã DENY nhưng error vẫn tiết lộ dữ liệu tenant khác
+## 17. Case Study Exercise: API DENIED Yet Error Still Leaked Cross-Tenant Data
 
-**Bối cảnh:** Một ứng dụng SaaS quản lý hóa đơn và tài liệu cho hai tenants **north** và **south**.
+**Context:** A SaaS application manages invoices and documents for two tenants, **north** and **south**.
 
-- **An** thuộc north, được đọc/sửa hóa đơn của north nhưng không được biết tài liệu confidential của south có tồn tại.
-- **Chi** thuộc south, sở hữu invoice **inv-S91**, số tiền **90.000.000 VND**, liên kết document **doc-S92** và một beneficiary riêng.
-- **Bình** là support operator được phép xem một số audit metadata khi có support case, nhưng không có quyền truy cập mọi invoice.
-- API có REST endpoint **GET /api/invoices/:id**, **POST /api/invoices/:id/approve**, GraphQL **invoice(id)** và gRPC **InvoiceService.Get**.
-- Backend đã có PDP kiểm principal/action/resource/tenant và thường trả DENY cho An khi An gửi **inv-S91**.
-- Tuy nhiên error mapper trả **403** cho object có thật và **404** cho object không tồn tại.
-- Response 403 có text: “Invoice inv-S91 thuộc tenant south; cần role FinanceManagerSouth, owner Chi.”
-- Một custom error header **X-Policy-Rule: allow-finance-south-v12** cũng được trả trong 403.
-- GraphQL resolver throw nguyên exception, khiến **extensions.exception.stacktrace** chứa database query.
-- Mobile app hiển thị raw serverError.message và gửi nguyên response body tới analytics SDK.
-- Một CDN cache một số 404 theo URI trong 10 phút, không xét Authorization và tenant/session.
-- Resource **doc-S92** có thể được dò qua HEAD; HEAD trả **ETag** khi ID thật, GET bị 404.
-- PIP đôi khi timeout; một middleware catch lỗi rồi trả **403 ROLE_MISSING** thay vì 503.
-- Support audit API chỉ cần requestId để trả internal event, không kiểm **audit.read** permission.
-- Người dùng có thể tự gửi **X-Request-ID** chứa email, dấu xuống dòng hoặc ký tự điều khiển.
-- Một email export worker báo “Export thất bại: tài liệu mật của Chi không được phép tải”, gửi cho An.
-- Một payment operation có provider timeout sau khi execution intent được commit; frontend báo “Giao dịch thất bại. Hãy thử lại” và tạo idempotency key mới.
-- Team chỉ kiểm **HTTP status** trong tests và cho rằng authorization đã an toàn vì không trả full invoice JSON.
+- **An** belongs to north, can read/edit north invoices, yet must not know confidential south documents exist.
+- **Chi** belongs to south, owns invoice **inv-S91** (amount **90,000,000 VND**), linked document **doc-S92**, and a private beneficiary.
+- **Binh** is a support operator authorized to view certain audit metadata when handling support cases, without access to all invoices.
+- The API provides REST **GET /api/invoices/:id**, **POST /api/invoices/:id/approve**, GraphQL **invoice(id)**, and gRPC **InvoiceService.Get**.
+- The backend runs a PDP checking principal/action/resource/tenant and typically returns DENY to An for **inv-S91**.
+- However, the error mapper returns **403** for real objects and **404** for nonexistent objects.
+- The 403 text reads: "Invoice inv-S91 belongs to tenant south; requires role FinanceManagerSouth, owner Chi."
+- A custom header **X-Policy-Rule: allow-finance-south-v12** is also returned on 403.
+- The GraphQL resolver throws raw exceptions, putting database queries inside **extensions.exception.stacktrace**.
+- The mobile app displays raw `serverError.message` and forwards raw response bodies to an analytics SDK.
+- A CDN caches certain 404s by URI for 10 minutes without varying by Authorization or tenant/session.
+- **doc-S92** can be probed via HEAD; HEAD returns an **ETag** for real IDs while GET returns 404.
+- PIP occasionally times out; middleware catches it and returns **403 ROLE_MISSING** instead of 503.
+- Support audit API accepts just `requestId` to return internal events without checking `audit.read` permissions.
+- Users can pass **X-Request-ID** containing emails, newlines, or control characters.
+- An export worker email says "Export failed: Chi's confidential document is not permitted to download," sent to An.
+- A payment operation times out at the provider after execution intent commits; the frontend says "Transaction failed. Please retry" and generates a new idempotency key.
+- The team checks only **HTTP status** in tests and assumes authorization is safe because the full invoice JSON is not returned.
 
-### 17.1. Câu hỏi tình huống
+### 17.1. Scenario Questions
 
-1. Backend DENY đúng action đọc invoice đã đủ bảo vệ confidentiality chưa?
-2. Vì sao 403 cho inv-S91 và 404 cho unknown invoice ID là một kênh dò existence?
-3. Nếu An không có discover grant với inv-S91, response thích hợp nên là gì?
-4. Có phải mọi 403 đều phải biến thành 404 không? Cho ví dụ ngoại lệ hợp lệ.
-5. Response 403 nêu tên owner, tenant và role vi phạm nguyên tắc nào?
-6. Bỏ fields owner/tenant trong JSON nhưng giữ X-Policy-Rule có đủ không?
-7. GraphQL HTTP 200 với errors chứa stack trace nguy hiểm thế nào?
-8. Mobile app hiển thị raw exception và gửi analytics tạo thêm đường rò gì?
-9. CDN cache 404 chung theo URI có thể gây vấn đề gì khi permission thay đổi?
-10. HEAD trả ETag cho doc-S92 nhưng GET 404 có tiết lộ existence không?
-11. PIP timeout có phải là user thiếu role không?
-12. Trong trường hợp PIP timeout, protected action phải xử lý thế nào?
-13. Có nên trả internal policy rule, database shard hoặc error stack cho user để họ tự debug không?
-14. Chỉ cần requestId là có thể xem audit không? Vì sao?
-15. RequestId nên được sinh và validate ra sao?
-16. Email worker có nên nhắc tên tài liệu mật của Chi trong lỗi gửi An không?
-17. Ở GraphQL batch/aliases, An có thể thử nhiều resource IDs trong một request; phải kiểm quyền thế nào?
-18. Nếu user thuộc north được quyền xem invoice của north nhưng không được approve, thông báo 403 nào hữu ích mà vẫn an toàn?
-19. Provider timeout sau khi payment intent đã commit có chứng minh money movement thất bại không?
-20. Vì sao frontend tạo idempotency key mới ngay khi thấy timeout có nguy cơ nhân đôi payment?
-21. Nên phân biệt public code và internal reason trong audit thế nào?
-22. Negative tests nào chứng minh sau khi sửa không chỉ body JSON mà mọi kênh disclosure đều được bảo vệ?
+1. Did the backend properly DENYING the invoice read suffice to protect confidentiality?
+2. Why are 403 for `inv-S91` and 404 for an unknown invoice ID an existence-probing channel?
+3. Since An lacks a discover grant for `inv-S91`, what is the right response?
+4. Must every 403 be turned into 404? Give a valid exception.
+5. Which principles did the 403 revealing owner, tenant, and role violate?
+6. Is stripping owner/tenant from JSON while keeping `X-Policy-Rule` enough?
+7. How is GraphQL HTTP 200 with errors containing stack traces dangerous?
+8. What extra leak paths does the mobile app's raw exception display and analytics shipping create?
+9. What problems can shared URI-based 404 CDN caching cause when permissions change?
+10. Does HEAD returning an ETag for `doc-S92` while GET returns 404 disclose existence?
+11. Does a PIP timeout mean the user lacks a role?
+12. During a PIP timeout, how must the protected action be handled?
+13. Should internal policy rules, database shards, or error stacks be returned so users can self-debug?
+14. Should knowing `requestId` alone allow viewing audits? Why or why not?
+15. How should `requestId` be generated and validated?
+16. Should the email worker mention Chi's confidential document name in an error sent to An?
+17. In GraphQL batching/aliases, An can probe many resource IDs in one request; how must permissions be checked?
+18. If a north user is allowed to view north invoices yet cannot approve them, what 403 message is helpful yet safe?
+19. Does a provider timeout after payment intent commits prove money movement failed?
+20. Why does generating a new idempotency key right after a timeout risk double payment?
+21. How should public codes and internal audit reasons be separated?
+22. Which negative tests prove that after fixes, not only the JSON body but all disclosure channels are protected?
 
-### 17.2. Gợi ý lời giải
+### 17.2. Suggested Answers
 
-1. **Chưa.** Error body/status/headers, GraphQL extensions, timing, cache và email vẫn có thể tiết lộ resource metadata, dù main handler không trả full object.
-2. Existing bị 403 còn missing bị 404 giúp attacker thử IDs và biết ID nào tồn tại.
-3. Khi policy yêu cầu conceal, trả **404 RESOURCE_UNAVAILABLE** với public contract không phân biệt hidden-existing và nonexistent; không nêu tên tenant hoặc owner.
-4. **Không.** Nếu caller đã có discover grant với invoice thuộc tenant của mình nhưng thiếu quyền approve, **403** an toàn và hữu ích hơn.
-5. Vi phạm **data minimization, least disclosure và object/tenant authorization** đối với metadata; error không được dùng như read endpoint.
-6. **Không.** Header cũng là kênh public disclosure; phải lọc toàn bộ response, không chỉ body.
-7. GraphQL lỗi có thể lộ SQL, tên bảng, query parameters, internal service names, policy logic; **errors/extensions** cần sanitize.
-8. Mobile hiển thị private detail cho người dùng và analytics SDK có thể nhận dữ liệu sang hệ thống ngoài phạm vi cho phép; phải dùng safe catalog và telemetry tối thiểu.
-9. Shared 404 negative cache có thể trộn user sessions/tenants hoặc giữ trạng thái không truy cập được sau khi grant thay đổi; dùng cache isolation/no-store và policy invalidation phù hợp.
-10. **Có.** ETag của HEAD có thể chứng minh object tồn tại hay thay đổi dù GET 404; disclosure policy phải áp với HEAD và metadata.
-11. **Không.** PIP timeout là không đủ dữ kiện phân quyền, thường là **INDETERMINATE**; không được ghi nhầm thành missing role.
-12. **Fail closed:** không thực hiện protected action, trả lỗi tạm thời đã sanitize khi phù hợp; audit vẫn ghi dependency failure.
-13. **Không mặc định.** Những thông tin này thuộc internal audit/support đã được phân quyền.
-14. **Không.** RequestId là correlation reference, không phải bearer capability; cần authenticate/authorize **audit.read** và tenant scope.
-15. Dùng opaque server-issued ID hoặc validate input trusted gateway, giới hạn charset/length, không lộ email/tenant và tránh newline/log injection.
-16. **Không.** Error notification cũng là user message; chỉ dùng safe code và context An được xem.
-17. Phải authorize **từng item/field**, cùng conceal semantics, không tự cấp quyền cho toàn bộ batch vì item đầu hợp lệ.
-18. Có thể báo “Bạn không có quyền phê duyệt giao dịch này”, nếu quyền discover invoice đã xác minh; không nêu required role hoặc private reviewer.
-19. **Không.** Timeout có thể xảy ra sau khi provider đã nhận lệnh; outcome UNKNOWN cần reconciliation.
-20. Idempotency key mới có thể tạo **payment execution intent thứ hai**; cần giữ reference ổn định và kiểm provider status trước khi retry.
-21. Public code như **RESOURCE_UNAVAILABLE** chỉ cho user; internal audit có thể ghi **TENANT_SCOPE_MISMATCH, policyVersion, principal, resourceRef** trong kho có quyền bảo vệ.
-22. Test status/code/body/headers cho hidden vs nonexistent; HEAD/ETag, GraphQL stack, gRPC details, frontend toast, analytics, email, CDN caching, audit access, PDP outage, requestId injection, worker và side effects.
+1. **No.** Error bodies/statuses/headers, GraphQL extensions, timing, caches, and emails can still leak resource metadata even when the main handler withholds the full object.
+2. Existing getting 403 and missing getting 404 lets attackers probe IDs and learn which ones exist.
+3. When policy requires concealment, return **404 RESOURCE_UNAVAILABLE** with a public contract indistinguishable between hidden-existing and nonexistent; omit tenant and owner names.
+4. **No.** If the caller holds a discover grant for an invoice in their own tenant yet lacks approve permission, **403** is safer and more helpful.
+5. Violates **data minimization, least disclosure, and object/tenant authorization** for metadata; errors must never act as a read endpoint.
+6. **No.** Headers are also a public disclosure channel; filter the entire response, not just the body.
+7. GraphQL errors can leak SQL, table names, query parameters, internal service names, and policy logic; **errors/extensions** must be sanitized.
+8. Mobile exposes private details to users and the analytics SDK sends data to out-of-scope systems; use a safe catalog and minimal telemetry.
+9. Shared 404 negative caches can mix user sessions/tenants or lock out access after grants change; enforce cache isolation/`no-store` and proper policy invalidation.
+10. **Yes.** An ETag on HEAD proves the object exists or changed despite GET returning 404; disclosure policies must apply to HEAD and metadata.
+11. **No.** A PIP timeout means insufficient authorization facts, typically **INDETERMINATE**; never misrecord it as missing a role.
+12. **Fail closed:** do not execute protected actions; return a sanitized temporary error when appropriate while still auditing the dependency failure.
+13. **Not by default.** Those details belong in access-controlled internal audits/support tools.
+14. **No.** `requestId` is a correlation reference, not a bearer capability; require authentication/authorization for **audit.read** and tenant scope.
+15. Use opaque server-issued IDs or validate inputs from trusted gateways, bounding charset/length, omitting emails/tenants, and preventing newlines/log injection.
+16. **No.** Error notifications are user messages too; include only safe codes and context An is permitted to view.
+17. Authorize **each item/field** with the same conceal semantics; never authorize an entire batch based on the first valid item.
+18. You may say "You do not have permission to approve this transaction," once invoice discovery is verified; omit required roles or private reviewers.
+19. **No.** Timeouts can occur after the provider received the command; UNKNOWN outcomes require reconciliation.
+20. A new idempotency key can create a **second payment execution intent**; keep the reference stable and check provider status before retrying.
+21. Public codes like **RESOURCE_UNAVAILABLE** go only to users; internal audits record **TENANT_SCOPE_MISMATCH, policyVersion, principal, resourceRef** in an access-protected store.
+22. Test status/code/body/headers for hidden vs. nonexistent; HEAD/ETag, GraphQL stacks, gRPC details, frontend toasts, analytics, emails, CDN caching, audit access, PDP outages, requestId injection, workers, and side effects.
 
-### 17.3. Một phương án sửa đúng nguyên tắc
+### 17.3. A Principled Remediation Architecture
 
 ~~~mermaid
 flowchart TD
     A["Client request with actor credential"] --> B["Authenticate actor"]
     B --> C{"Authenticated?"}
-    C -->|"Không"| U["401 + safe message"]
-    C -->|"Có"| D["Resolve canonical action and resource metadata"]
+    C -->|"No"| U["401 + safe message"]
+    C -->|"Yes"| D["Resolve canonical action and resource metadata"]
     D --> E["Business PEP/PDP + discover policy"]
     E --> F{"Decision"}
     F -->|"PERMIT"| G["Read scoped projection / execute safe transaction"]
@@ -1982,114 +1982,104 @@ flowchart TD
     K --> L["Response uses safe catalog; diagnostics protected separately"]
 ~~~
 
-Các thay đổi quan trọng:
+Key changes:
 
-1. **Trusted identity/authorization** ở backend, không dựa frontend hoặc token raw.
-2. **Conceal-existence** nhất quán trong public status, code, text, headers và các media types.
-3. **Không serialize PDP/PIP exceptions**, owner, tenant, role names hoặc stack trong lỗi.
-4. **Safe message catalog**, localization fallback đã review và frontend không render raw error.
-5. **No-store/cache isolation**, kiểm HEAD, GraphQL, gRPC, webhooks, worker và notifications.
-6. **Support audit** có quyền riêng, requestId chỉ dùng correlation.
-7. **INDETERMINATE fail closed**, không gán nhầm user thiếu role.
-8. **Provider unknown outcome** dùng reconciliation và idempotency, không báo failure sai.
-9. **Negative tests** dùng invoice thật ngoài tenant và kiểm database/event/payment side effects.
-10. **Governance:** review error contract như một bề mặt bảo mật, không chỉ chỉnh copy UX.
+1. **Trusted identity/authorization** on the backend, never relying on the frontend or raw tokens.
+2. **Consistent conceal-existence** across public status, codes, text, headers, and media types.
+3. **Never serialize PDP/PIP exceptions**, owners, tenants, role names, or stacks in errors.
+4. **Safe message catalog**, reviewed localization fallbacks, and frontend avoiding raw error rendering.
+5. **No-store/cache isolation**, verifying HEAD, GraphQL, gRPC, webhooks, workers, and notifications.
+6. **Separately authorized support audits**, using `requestId` solely for correlation.
+7. **INDETERMINATE fails closed**, never misattributed as a missing role.
+8. **Unknown provider outcomes** use reconciliation and idempotency, never false failure notices.
+9. **Negative tests** using real out-of-tenant invoices and verifying DB/event/payment side effects.
+10. **Governance:** review error contracts as a security surface, not merely UX copywriting.
 
-## 18. Checklist xây dựng User message an toàn
+## 18. Checklist for Building Safe User Messages
 
-### 18.1. Phân loại lỗi và quyết định công bố
+### 18.1. Error Classification and Disclosure Decisions
 
-- [ ] Có phân biệt authentication, authorization, resource absence, conflict, rate limit và dependency outage.
-- [ ] Authorization xét principal, action, resource, context **ở server**, không dựa UI.
-- [ ] Không có explicit PERMIT thì không thực hiện protected action.
-- [ ] Có disclosure policy: khi nào được công bố object tồn tại, khi nào che.
-- [ ] 401 dùng đúng cho unauthenticated HTTP request, với challenge phù hợp.
-- [ ] 403 cho authenticated caller thiếu action khi resource discovery được phép.
-- [ ] 404 cho hidden-existing theo policy với public shape giống nonexistent.
-- [ ] 409/412 dùng theo business state/version contract và không tiết lộ object khác tenant.
-- [ ] 429 không thay RBAC/ABAC/object authorization.
-- [ ] 500/503 sanitized khi hệ thống không đưa ra quyết định đáng tin; fail closed.
-- [ ] High-risk async outcome UNKNOWN không được mô tả sai thành success/failure.
-- [ ] Không có public code khác nhau làm oracle cho hidden vs nonexistent.
+- [ ] Separate authentication, authorization, resource absence, conflicts, rate limits, and dependency outages.
+- [ ] Authorization evaluates principal, action, resource, and context **on the server**, not via UI.
+- [ ] Without explicit PERMIT, never execute protected actions.
+- [ ] Explicit disclosure policy: when object existence may be revealed vs. concealed.
+- [ ] 401 used properly for unauthenticated HTTP requests, with appropriate challenges.
+- [ ] 403 for authenticated callers lacking actions when resource discovery is permitted.
+- [ ] 404 for hidden-existing per policy, with public shape matching nonexistent.
+- [ ] 409/412 used per business state/version contracts without disclosing cross-tenant objects.
+- [ ] 429 never substitutes for RBAC/ABAC/object authorization.
+- [ ] Sanitized 500/503 when reliable decisions cannot be made; fail closed.
+- [ ] High-risk async UNKNOWN outcomes never misreported as success/failure.
+- [ ] No differing public codes serving as hidden vs. nonexistent oracles.
 
-### 18.2. Thông điệp cho người dùng
+### 18.2. User-Facing Messages
 
-- [ ] Public messages đến từ catalog được review, không copy exception/PDP reason.
-- [ ] Lời giải thích đủ hữu ích nhưng không nêu role graph, policy ID/expressions ngoài quyền.
-- [ ] Không nêu tenant/owner/resource/beneficiary/amount mà caller không được xem.
-- [ ] Không tiết lộ stack trace, SQL, internal hostname, token, OTP hoặc secret.
-- [ ] Khi user có discover permission, thông điệp có thể cụ thể hơn theo action hợp lệ.
-- [ ] Hướng dẫn bước tiếp theo là đăng nhập, step-up, refresh hoặc support hợp pháp.
-- [ ] Không khuyên “thử ID khác”, “dùng admin” hoặc “gửi OTP/token cho support”.
-- [ ] Error code ổn định cho client, message có thể thay theo locale.
-- [ ] I18n vi/en và fallback đều giữ nguyên disclosure semantics.
-- [ ] Placeholders được kiểm quyền field và escaped trước khi render.
-- [ ] UI không render raw server exceptions bằng innerHTML.
-- [ ] Accessibility hỗ trợ screen reader, text và focus phù hợp.
-- [ ] Status page/notification/email/push không làm lộ hidden object metadata.
+- [ ] Public messages come from a reviewed catalog, never copied from exceptions/PDP reasons.
+- [ ] Explanations are helpful without revealing out-of-scope role graphs or policy IDs/expressions.
+- [ ] Never mention unauthorized tenants, owners, resources, beneficiaries, or amounts.
+- [ ] Never leak stack traces, SQL, internal hostnames, tokens, OTPs, or secrets.
+- [ ] When users hold discover permission, messages may be more specific to the valid action.
+- [ ] Next-step guidance covers legitimate sign-in, step-up, refresh, or support workflows.
+- [ ] Never advise "try another ID," "use admin," or "send OTP/token to support."
+- [ ] Stable error codes for clients; messages vary safely by locale.
+- [ ] I18n vi/en and fallbacks preserve identical disclosure semantics.
+- [ ] Placeholders pass field-permission checks and escaping before rendering.
+- [ ] UI never renders raw server exceptions via `innerHTML`.
+- [ ] Accessibility supports screen readers, descriptive text, and proper focus management.
+- [ ] Status pages/notifications/emails/push messages never leak hidden object metadata.
 
-### 18.3. API contract và các giao thức
+### 18.3. API Contracts and Protocols
 
-- [ ] REST có status/code/detail nhất quán với privacy policy.
-- [ ] Nếu dùng Problem Details, không đưa internal extensions hoặc debug stack vào response.
-- [ ] GraphQL errors/extensions được sanitize, field-level authorization bảo vệ partial data.
-- [ ] gRPC status/details không lộ resource metadata hoặc policy internals.
-- [ ] WebSocket/SSE chỉ stream dữ liệu sau authorization, có policy reauthorization/revocation.
-- [ ] Batch check từng item và không xác nhận hidden items qua item codes/count.
-- [ ] Export/search/list/count/error reports không chứa hidden resource metadata.
-- [ ] Async worker và job-status endpoint kiểm actor/delegation/tenant.
-- [ ] CLI và admin tools không mặc định xem được debug chỉ vì chúng là CLI.
-- [ ] Gateway, WAF, mesh và proxy-generated errors cũng phải sanitize.
-- [ ] HTTP HEAD/OPTIONS/Range/content negotiation không tạo đường existence leak.
-- [ ] Headers ETag/Last-Modified/Server-Timing/Location không lộ hidden object.
-- [ ] CORS, cache/CDN và 404 negative caching được cấu hình phù hợp.
+- [ ] REST status/code/detail align consistently with privacy policy.
+- [ ] If using Problem Details, never include internal extensions or debug stacks in responses.
+- [ ] GraphQL errors/extensions are sanitized; field-level authorization protects partial data.
+- [ ] gRPC status/details leak no resource metadata or policy internals.
+- [ ] WebSockets/SSE stream data only after authorization, with reauthorization/revocation policies.
+- [ ] Batches check each item and never confirm hidden items via per-item codes/counts.
+- [ ] Exports/search/lists/counts/error reports contain no hidden resource metadata.
+- [ ] Async workers and job-status endpoints check actor/delegation/tenant.
+- [ ] CLIs and admin tools are not treated as debug-authorized merely because they are CLIs.
+- [ ] Gateway-, WAF-, mesh-, and proxy-generated errors are also sanitized.
+- [ ] HTTP HEAD/OPTIONS/Range/content negotiation create no existence-leak paths.
+- [ ] ETag/Last-Modified/Server-Timing/Location headers leak no hidden objects.
+- [ ] CORS, caches/CDNs, and 404 negative caching are configured properly.
 
-### 18.4. Audit, support và vận hành
+### 18.4. Auditing, Support, and Operations
 
-- [ ] Internal reason/audit tách khỏi public message.
-- [ ] Audit ghi principal, action, protected resource reference, decision và enforcement outcome.
-- [ ] Audit phân biệt DENY, NOT_APPLICABLE, INDETERMINATE và dependency failure.
-- [ ] Audit/read access có permission riêng; requestId không tự cấp quyền xem.
-- [ ] RequestId opaque và trusted, giới hạn charset/length, không log injection.
-- [ ] Logs/metrics/telemetry không chứa raw credentials, OTP hay private payload.
-- [ ] PolicyVersion/internal reason chỉ ở kênh được phân quyền.
-- [ ] Monitoring có thể phát hiện DENY nhưng protected data/DB mutation vẫn xảy ra.
-- [ ] 401/403/404 metrics được aggregate với privacy/cardinality controls.
-- [ ] Support hướng dẫn người dùng chỉ chia sẻ requestId và thông tin không nhạy cảm cần thiết.
-- [ ] Khi audit là obligation bắt buộc, outage không tự dẫn đến fail-open.
-- [ ] Thay đổi error contract có review bảo mật, rollout và test clients/CDN.
+- [ ] Internal reasons/audits separated from public messages.
+- [ ] Audits log principal, action, protected resource reference, decision, and enforcement outcome.
+- [ ] Audits distinguish DENY, NOT_APPLICABLE, INDETERMINATE, and dependency failures.
+- [ ] Audit read access has its own permission; `requestId` never grants read rights.
+- [ ] `requestId` is opaque and trusted, bounded in charset/length, preventing log injection.
+- [ ] Logs/metrics/telemetry contain no raw credentials, OTPs, or private payloads.
+- [ ] `policyVersion` and internal reasons reside only in authorized channels.
+- [ ] Monitoring detects DENY cases where protected data/DB mutations still occurred.
+- [ ] 401/403/404 metrics are aggregated with privacy/cardinality controls.
+- [ ] Support guides users to share only `requestId` and necessary non-sensitive info.
+- [ ] When audit is a mandatory obligation, outages never lead to fail-open.
+- [ ] Error-contract changes undergo security review, rollout, and client/CDN testing.
 
-### 18.5. Negative tests trước production
+### 18.5. Pre-Production Negative Tests
 
-- [ ] Test authenticated user cùng tenant thiếu action với object thật.
-- [ ] Test user khác tenant dùng **ID thật** của hidden resource.
-- [ ] Test hidden-existing và nonexistent có cùng public error contract.
-- [ ] So body, code, status, headers, response length/cache và timing theo threat model.
-- [ ] Test role/permission leak và raw policy trace trong mọi error paths.
-- [ ] Test PIP/PDP timeout, absent policy, stale grants và fail-closed behavior.
-- [ ] Test REST/GraphQL/gRPC/WebSocket/SSE/batch/worker/CLI tương ứng.
-- [ ] Test frontend locale fallback, untrusted HTML, requestId và analytics telemetry.
-- [ ] Test CDN cache isolation, token switch và permission revoke.
+- [ ] Test authenticated same-tenant user lacking action against a real object.
+- [ ] Test cross-tenant user using a **real ID** of a hidden resource.
+- [ ] Test hidden-existing and nonexistent yield identical public error contracts.
+- [ ] Compare body, code, status, headers, response length/cache, and timing per threat model.
+- [ ] Test role/permission leaks and raw policy traces across all error paths.
+- [ ] Test PIP/PDP timeouts, absent policies, stale grants, and fail-closed behavior.
+- [ ] Test REST/GraphQL/gRPC/WebSocket/SSE/batch/worker/CLI accordingly.
+- [ ] Test frontend locale fallbacks, untrusted HTML, requestId, and analytics telemetry.
+- [ ] Test CDN cache isolation, token switching, and permission revocation.
 - [ ] Test HEAD/ETag/Range, related-resource errors, search/count/export.
-- [ ] Test error responses không chứa secrets hoặc tên cluster/SQL/stack.
-- [ ] Test DENY không tạo database mutation, audit breach hay external side effect.
-- [ ] Test high-risk UNKNOWN outcome không tạo duplicate retry.
-- [ ] Test support audit chỉ truy cập được qua actor có grant.
-- [ ] Test impersonation chỉ hiển thị user context được phép, không nâng quyền.
+- [ ] Test error responses contain no secrets or cluster names/SQL/stacks.
+- [ ] Test DENY causes zero database mutations, audit breaches, or external side effects.
+- [ ] Test high-risk UNKNOWN outcomes trigger no duplicate retries.
+- [ ] Test support audits are accessible only to actors holding grants.
+- [ ] Test impersonation shows only permitted user context without escalating privileges.
 - [ ] Test every translation preserves data disclosure policy.
 
-## Ghi nhớ
+## Key Takeaway
 
-**Một thông báo lỗi phân quyền an toàn không chỉ “đẹp” hay “dễ hiểu”.** Nó là một phần của ranh giới bảo mật, vì response status, JSON body, headers, timing, cache, GraphQL/gRPC details, notifications và logs đều có thể tiết lộ sự tồn tại của object, tenant, vai trò, quy tắc nội bộ hoặc thông tin nhạy cảm.
+**A secure authorization error message is not just "pretty" or "easy to understand."** It forms part of the security boundary, because response statuses, JSON bodies, headers, timing, caches, GraphQL/gRPC details, notifications, and logs can all expose the existence of objects, tenants, roles, internal rules, or sensitive data.
 
-Hãy **tách public user message khỏi internal authorization reason**, chỉ trả **mã lỗi và lời hướng dẫn được review** theo quyền công bố của caller; dùng **401 khi chưa xác thực, 403 khi đã xác thực nhưng không có quyền, 404 khi cần che sự tồn tại**, cùng các status khác theo contract. **PDP/PIP lỗi hoặc decision không xác định phải fail closed, không chuyển thành PERMIT.** Cuối cùng, kiểm thử bằng **ID tài nguyên có thật ngoài tenant**, so sánh hidden/missing trên mọi kênh và xác minh **không có protected data hoặc side effect** trước khi coi error handling là an toàn.
-
-
-
-
-
-
-
-
-
-
+**Separate public user messages from internal authorization reasons**, returning only **reviewed error codes and guidance** within what the caller is authorized to know: **401 when unauthenticated, 403 when authenticated without permission, 404 when existence must be concealed**, alongside other statuses per contract. **PDP/PIP failures or indeterminate decisions must fail closed, never turning into PERMIT.** Finally, test with **real out-of-tenant resource IDs**, compare hidden vs. missing across every channel, and verify **zero protected data or side effects** before considering error handling secure.

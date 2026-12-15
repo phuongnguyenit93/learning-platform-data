@@ -1,117 +1,117 @@
-# Kiểm thử stale permission trong hệ thống phân quyền có cache
+# Testing Stale Permissions in Cached Authorization Systems
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **stale permission** là gì, tại sao cache có thể khiến hệ thống tiếp tục cấp quyền sau khi quyền đã bị thu hồi.
-2. Phân biệt cache quyền, cache kết quả quyết định, snapshot quyền trong token và cache dữ liệu để xác định nơi phát sinh lỗi.
-3. Xây dựng kịch bản kiểm thử quyền theo **subject, action, resource, context**, áp dụng cho RBAC, ABAC, ACL theo đối tượng và ranh giới tenant.
-4. Kiểm thử tình huống thu hồi quyền, thay đổi role, chuyển tenant, thay đổi thuộc tính, phiên bản policy, đồng bộ cache đa instance và lỗi hạ tầng.
-5. Đo thời gian hiệu lực của thay đổi quyền, ghi bằng chứng và thiết kế các kiểm thử tự động đủ sức phát hiện một quyết định **ALLOW cũ**.
+1. Explain what **stale permission** is and why caching can cause a system to keep granting access after permissions have been revoked.
+2. Distinguish permission caches, decision result caches, permission snapshots in tokens, and data caches to pinpoint where bugs originate.
+3. Build permission test scenarios by **subject, action, resource, context**, applied to RBAC, ABAC, object-level ACLs, and tenant boundaries.
+4. Test permission revocation, role changes, tenant switches, attribute changes, policy versions, multi-instance cache synchronization, and infrastructure failures.
+5. Measure effective time of permission changes, record evidence, and design automated tests capable of catching a **stale ALLOW** decision.
 
-## 1. Stale permission là gì?
+## 1. What is stale permission?
 
-Trong module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, hệ thống phân quyền phải đánh giá một yêu cầu dựa trên **chủ thể (subject)**, **hành động (action)**, **tài nguyên (resource)** và **ngữ cảnh (context)** hiện hành. Authentication trả lời “ai đang gửi yêu cầu?”, còn authorization trả lời “chủ thể đó có được làm việc này với đối tượng này, trong bối cảnh này không?”. Đăng nhập hợp lệ không đảm bảo một quyền vẫn còn hiệu lực.
+In module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, an authorization system must evaluate a request based on current **subject**, **action**, **resource**, and **context**. Authentication answers "who is sending this request?", whereas authorization answers "is that subject permitted to perform this action on this object, in this context?". A valid login does not guarantee a permission remains active.
 
-**Stale permission** (quyền cũ) xảy ra khi một thành phần vẫn sử dụng thông tin về quyền đã **lỗi thời** so với nguồn có thẩm quyền. Tình huống nguy hiểm nhất: quyền đã bị thu hồi nhưng server vẫn cho phép truy cập vì còn lưu kết quả `ALLOW` hoặc thông tin role/ACL cũ. Tình huống ngược lại là người dùng đã được cấp quyền nhưng tiếp tục bị `DENY`: thường ảnh hưởng trải nghiệm và vận hành.
+**Stale permission** occurs when a component keeps using permission information that is **outdated** relative to the authoritative source. The most dangerous scenario: permission was revoked, yet the server still grants access because it cached an `ALLOW` result or stale role/ACL information. The opposite scenario is a newly authorized user continuing to get `DENY`: primarily harming user experience and operations.
 
-Ví dụ: nhân viên `u42` từng thuộc role `finance` của tenant A nên được `invoice.export`. Lúc 10:00, quản trị viên gỡ role. Cache quyết định còn hạn đến 10:05. Nếu yêu cầu xuất hóa đơn lúc 10:01 vẫn thành công do tái sử dụng `ALLOW`, hệ thống có **stale allow**.
+Example: employee `u42` previously held the `finance` role in tenant A and was allowed `invoice.export`. At 10:00, an administrator removes the role. The decision cache expires at 10:05. If an invoice export request at 10:01 still succeeds by reusing `ALLOW`, the system suffers from **stale allow**.
 
-| Hiện tượng | Trạng thái nguồn có thẩm quyền | Kết quả quan sát | Tác động |
+| Phenomenon | Authoritative source state | Observed result | Impact |
 |---|---|---|---|
-Stale allow | Quyền đã bị thu hồi/điều kiện không còn thỏa | `ALLOW` | Có thể làm lộ, sửa hoặc xuất dữ liệu trái phép |
-| Stale deny | Quyền mới đã cấp/điều kiện đã thỏa | `DENY` | Người dùng hợp lệ không làm được việc |
-| Stale scope | Role còn hiệu lực nhưng tenant/object đã thay đổi | `ALLOW` với phạm vi cũ | Có thể truy cập chéo tenant hoặc đối tượng không thuộc quyền |
-| Stale policy | Policy mới hạn chế hơn nhưng instance dùng policy cũ | `ALLOW` | Vi phạm quy tắc đang có hiệu lực |
+| Stale allow | Permission revoked / conditions no longer satisfied | `ALLOW` | May expose, modify, or export data unauthorizedly |
+| Stale deny | New permission granted / conditions satisfied | `DENY` | Authorized users cannot perform work |
+| Stale scope | Role still valid yet tenant/object changed | `ALLOW` with old scope | May allow cross-tenant or unauthorized object access |
+| Stale policy | Newer policy is stricter yet instance uses old policy | `ALLOW` | Violates currently active rules |
 
-Kết quả chỉ có thể gọi là stale nếu **biết chính xác mốc hiệu lực**, trạng thái chính sách kỳ vọng và nơi quyết định được thực thi. Thấy `ALLOW` sau một yêu cầu thu hồi vừa được gửi chưa đủ kết luận khi hệ thống đã công bố rõ một khoảng thời gian đồng bộ cho phép.
+A result can only be called stale when **the exact effective milestone**, expected policy state, and enforcement location are known. Observing `ALLOW` immediately after a revoke request was sent is inconclusive if the system explicitly publishes an allowed synchronization window.
 
-## 2. Quyền có thể bị cache ở đâu?
+## 2. Where can permissions be cached?
 
 ```mermaid
 flowchart LR
   A["Client / token"] --> B["API / PEP"]
   B --> C["Decision cache"]
-  C --> D["PDP: kiểm tra policy"]
+  C --> D["PDP: evaluate policy"]
   D --> E["Role / ACL / ABAC cache"]
-  E --> F["Nguồn quyền có thẩm quyền"]
-  G["Admin thay đổi grant/policy"] --> F
-  G --> H["Sự kiện invalidation"]
+  E --> F["Authoritative permission source"]
+  G["Admin modifies grant/policy"] --> F
+  G --> H["Invalidation event"]
   H --> C
   H --> E
 ```
 
-- **Token chứa claim quyền/role:** JWT đã ký có thể còn đúng chữ ký nhưng chứa role từ thời điểm phát hành. Không thể giả định `exp` ngắn đồng nghĩa thu hồi có hiệu lực ngay.
-- **Cache role, membership, ACL và thuộc tính ABAC:** có thể là cache ở tiến trình API, PDP, Redis hoặc thư viện IAM; role hay owner thay đổi nhưng bản sao chưa cập nhật.
-- **Cache quyết định `ALLOW/DENY`:** nếu key chỉ dùng `actor_id` và `action`, kết quả của tài nguyên A có thể bị dùng sai cho tài nguyên B hoặc tenant khác.
-- **Cache policy:** một instance còn chạy version cũ, nhất là sau triển khai theo từng đợt hoặc khi sự kiện invalidation bị mất.
-- **Cache dữ liệu / HTTP / CDN:** thậm chí khi API đã `DENY`, dữ liệu trước đó có thể được trả về từ một cache nội dung không xét danh tính/tenant. Phải kiểm thử phản hồi cuối cùng.
-- **Job nền, worker và kết nối dài:** một job có thể kiểm tra quyền lúc xếp hàng rồi thực thi muộn, hoặc một kết nối đã mở vẫn làm nhiều hành động bằng quyền đã bị thu hồi.
+- **Tokens carrying permission/role claims:** signed JWTs may retain valid signatures while carrying roles from issuance time. Never assume a short `exp` implies immediate revocation.
+- **Role, membership, ACL, and ABAC attribute caches:** may reside in API process memory, PDP, Redis, or IAM libraries; roles or owners changed yet copies haven't updated.
+- **`ALLOW/DENY` decision caches:** if keys use only `actor_id` and `action`, resource A's result can be misused for resource B or another tenant.
+- **Policy caches:** an instance stays on an old version, especially during rolling deployments or when invalidation events are lost.
+- **Data / HTTP / CDN caches:** even when the API returns `DENY`, prior data may be served from a content cache ignoring identity/tenant. Final responses must be tested.
+- **Background jobs, workers, and long-lived connections:** a job may check permissions at enqueue time and execute later, or an open connection keeps performing actions under revoked permissions.
 
-Không phải mọi cache đều sai. Mục tiêu kiểm thử là xác nhận cache **không làm vi phạm hợp đồng hiệu lực quyền** đã định nghĩa, bao gồm thời điểm áp dụng, cơ chế đồng bộ và các ngoại lệ đã được phê duyệt.
+Not every cache is wrong. The goal of testing is verifying that caching **does not violate the defined permission effectiveness contract**, including activation timing, sync mechanisms, and approved exceptions.
 
-## 3. Định nghĩa hợp đồng hiệu lực trước khi viết test
+## 3. Defining the effectiveness contract before writing tests
 
-Kiểm thử sẽ mơ hồ nếu không biết quyền phải có hiệu lực **kể từ lúc nào**. Đặc tả nên phân biệt:
+Testing becomes ambiguous without knowing **as of when** permissions must take effect. Specifications should distinguish:
 
-- `t_request`: lúc quản trị viên gửi lệnh thu hồi.
-- `t_commit`: lúc nguồn quyền xác nhận thay đổi đã được lưu thành công.
-- `t_effective`: mốc mà hợp đồng bảo đảm thay đổi có hiệu lực đối với authorization.
-- `t_last_allow`: lần cấp phép cuối cùng quan sát được sau thay đổi.
+- `t_request`: when the administrator submits the revoke command.
+- `t_commit`: when the permission authority confirms the change persisted successfully.
+- `t_effective`: the point at which the contract guarantees the change takes effect for authorization.
+- `t_last_allow`: the last observed grant after the change.
 
-Giả sử hệ thống cam kết **thu hồi tức thời sau khi API thu hồi phản hồi thành công**. Khi đó, mọi quyết định mới ở điểm thực thi server bắt đầu **sau phản hồi thu hồi** phải từ chối quyền đã gỡ; test không được chấp nhận khoảng stale chỉ vì cache còn TTL.
+Suppose the system commits to **immediate revocation after the revoke API responds successfully**. Then every new decision at server enforcement points starting **after the revocation response** must deny the removed permission; tests must never accept a stale window merely because cache TTL hasn't expired.
 
-Nếu hệ thống có **giới hạn trễ đồng bộ** `W`, cần viết rõ `t_effective = t_commit + W` (hoặc mốc khác mà hợp đồng quy định) và kiểm thử rằng:
+If the system has a **synchronization lag bound** `W`, explicitly state `t_effective = t_commit + W` (or whichever anchor the contract specifies) and test that:
 
-1. Trước mốc này có thể quan sát kết quả cũ nếu đặc tả cho phép.
-2. Từ mốc này trở đi, **không còn** `ALLOW` theo quyền đã bị thu hồi.
-3. Việc mất message, lỗi Redis, restart hoặc đổi instance không làm hệ thống cấp phép vô hạn.
+1. Before this mark, old results may be observed if the spec permits.
+2. From this mark onward, there is **no more** `ALLOW` under the revoked permission.
+3. Lost messages, Redis errors, restarts, or switching instances do not let the system grant permissions indefinitely.
 
-Ví dụ: nếu `W = 2 giây`, kiểm thử một lần duy nhất lúc giây thứ 3 là chưa đủ cho lỗi không ổn định. Nên gửi các yêu cầu có kiểm soát qua **tất cả replica** sau ranh giới, xác nhận từng kết quả; đo thêm độ trễ thực tế để theo dõi.
+For instance, if `W = 2 seconds`, testing a single request at second 3 is insufficient for flaky issues. Send controlled requests across **all replicas** past the boundary and verify every outcome; also measure actual latency for monitoring.
 
-**Phân loại mức rủi ro:** quyền quản trị, thay đổi quyền, xuất dữ liệu lớn, truy cập bí mật hoặc dữ liệu tenant khác thường cần cơ chế kiểm tra quyền đủ mới (ví dụ lookup online, phiên bản quyền, thu hồi token/session). Với quyền ít nhạy cảm có thể chấp nhận trễ có giới hạn khi đã ghi thành hợp đồng. TTL chỉ là một lựa chọn kỹ thuật; không tự xác định yêu cầu an toàn.
+**Risk tiering:** admin privileges, permission changes, bulk data exports, secret access, or cross-tenant data usually require sufficiently fresh permission checks (e.g., online lookup, permission versioning, token/session revocation). Low-sensitivity permissions may tolerate bounded lag when codified in a contract. TTL is just one engineering choice; it does not by itself define security requirements.
 
-### Điều kiện tiên quyết cho kiểm thử
+### Prerequisites for testing
 
-- Dùng **user/tenant/resource riêng** cho mỗi ca; chuẩn bị role, grant, ACL, thuộc tính và policy ở nguồn có thẩm quyền.
-- Có cách **làm nóng cache** bằng một yêu cầu đầu tiên, và cách chứng minh đã đi qua cache (metric `cache_hit`, trace hoặc debug counter trong môi trường test).
-- Có cách xác định **lệnh sửa quyền đã commit**; đọc trạng thái trực tiếp từ nguồn hoặc nhận ACK đã định nghĩa. Không suy từ việc UI hiển thị “thành công”.
-- Kiểm tra ở **server/PEP** qua API thực và xác minh dữ liệu không được trả về; đừng chỉ kiểm tra nút trên giao diện.
-- Tách mô phỏng thời gian/đồng bộ trong unit, integration test khỏi bài test end-to-end trên môi trường triển khai thật.
-- Giữ các test độc lập, đóng mọi session/job và xóa dữ liệu thử nghiệm theo quy trình fixture sau chạy.
+- Use **separate users/tenants/resources** per case; set up roles, grants, ACLs, attributes, and policies in the authoritative store.
+- Have a way to **warm the cache** with an initial request, and a way to prove the cache was hit (`cache_hit` metrics, traces, or test debug counters).
+- Have a way to confirm **permission edits committed**; read state directly from source or receive defined ACKs. Never infer from UI showing "success."
+- Test at the **server/PEP** through real APIs and verify data is not returned; never test merely by checking UI buttons.
+- Separate time/sync simulations in unit and integration tests from end-to-end tests on real deployed environments.
+- Keep tests independent, closing all sessions/jobs and cleaning up test fixtures after runs.
 
-## 4. Ma trận kiểm thử stale permission
+## 4. Stale permission testing matrix
 
-Mỗi dòng cần tạo trạng thái ban đầu, gọi API để đưa quyền hoặc quyết định **vào cache**, thay đổi nguồn có thẩm quyền, rồi gọi lại **cùng đường thực thi và đường thực thi khác**.
+Each row requires creating initial state, calling the API to put permissions or decisions **into cache**, mutating the authoritative source, then calling **the same execution path and alternate execution paths** again.
 
-| Tình huống | Trước thay đổi (làm nóng cache) | Thay đổi trạng thái | Kỳ vọng sau mốc hiệu lực |
+| Scenario | Before change (warm cache) | State change | Expectation after effective mark |
 |---|---|---|---|
-Thu hồi grant trực tiếp | `u1` đọc `doc-1` → ALLOW | Revoke `doc.read` | `doc.read` → DENY |
-| Gỡ role RBAC | `u1` với role `editor` sửa `doc-1` → ALLOW | Gỡ role `editor` | `doc.update` → DENY |
-| Thay membership nhóm | Thành viên `team-finance` → ALLOW | Gỡ `u1` khỏi nhóm | Quyền kế thừa → DENY |
-| Đổi ACL của object | `u1` được share `doc-1` → ALLOW | Bỏ share hoặc đổi owner | `doc-1` → DENY, tài liệu khác theo quyền riêng |
-| ABAC thay đổi ngữ cảnh | `department=finance` → ALLOW | Chuyển sang `department=sales` | DENY với thao tác chỉ dành cho finance |
-| Chuyển tenant | `u1` được truy cập tenant A | Chuyển membership ra khỏi A | Không được dùng ALLOW cũ để đọc tài nguyên A |
-| Cập nhật policy | Policy v1 cho phép export | v2 không còn cho phép role đó | Quyết định mới theo v2 → DENY |
-| Hết hạn quyền tạm thời | Grant còn trong `valid_until` → ALLOW | Đồng hồ vượt `valid_until` | DENY dù không có sự kiện invalidation |
-| Thu hồi session/token | Token hợp lệ và request → ALLOW | Session bị vô hiệu hóa theo hợp đồng | Token cũ không thể tiếp tục thao tác đã cấm |
-| Thu hồi quyền service account | Worker được quyền chạy export | Revoke trước khi job chạy | Job kiểm tra lại tại điểm phù hợp và không xuất dữ liệu trái phép |
-| Cache `DENY` sau khi grant | `u2` không có quyền → DENY | Cấp quyền hợp lệ | ALLOW chậm nhất theo hợp đồng cập nhật |
+| Revoke direct grant | `u1` reads `doc-1` → ALLOW | Revoke `doc.read` | `doc.read` → DENY |
+| Remove RBAC role | `u1` with role `editor` updates `doc-1` → ALLOW | Remove `editor` role | `doc.update` → DENY |
+| Change group membership | Member of `team-finance` → ALLOW | Remove `u1` from group | Inherited permissions → DENY |
+| Change object ACL | `u1` shared on `doc-1` → ALLOW | Unshare or change owner | `doc-1` → DENY, other docs per own permissions |
+| ABAC context change | `department=finance` → ALLOW | Move to `department=sales` | DENY on finance-only operations |
+| Tenant switch | `u1` accesses tenant A | Remove membership from A | Cannot use stale ALLOW to read tenant A resources |
+| Policy update | Policy v1 allows export | v2 no longer allows that role | New evaluation under v2 → DENY |
+| Temporary grant expiration | Grant within `valid_until` → ALLOW | Clock passes `valid_until` | DENY even without invalidation event |
+| Session/token revocation | Valid token and request → ALLOW | Session invalidated per contract | Old token cannot keep performing forbidden actions |
+| Service account permission revocation | Worker allowed to run export | Revoke before job runs | Job re-checks at right point and exports no unauthorized data |
+| Cached `DENY` after grant | `u2` unauthorized → DENY | Grant valid permission | ALLOW no later than update contract |
 
-Trong mọi bài test có tenant, thêm **đối chứng**: người dùng vẫn được đọc tài nguyên hợp lệ của chính tenant mình, còn tài nguyên tenant khác phải bị chặn. Nếu cả hai đều bị `DENY`, có thể hệ thống vừa được “sửa” bằng cách chặn tất cả, không chứng minh đúng chính sách.
+In every tenant test, add a **control case**: the user can still read valid resources in their own tenant, while another tenant's resources are blocked. If both return `DENY`, the system may have just been "fixed" by blocking everything rather than enforcing the right policy.
 
-## 5. Kỹ thuật viết test để bắt stale allow
+## 5. Test-writing techniques to catch stale allow
 
-### 5.1. Kịch bản tối thiểu: warm → revoke → assert DENY
+### 5.1. Minimal scenario: warm → revoke → assert DENY
 
-Ví dụ sau là mã **minh họa dạng Vitest/TypeScript**. Các hàm `fixture` và `request` là adapter cần nối với API, IAM và database của dự án; chúng không phải tên API chuẩn có sẵn.
+The example below is **illustrative Vitest/TypeScript code**. `fixture` and `request` are adapters wired to your project's API, IAM, and database; they are not built-in standard library APIs.
 
 ```ts
 import { describe, it, expect } from "vitest";
 
 describe("authorization cache after revoke", () => {
-  it("từ chối quyền export đã thu hồi", async () => {
+  it("denies revoked export permission", async () => {
     const tenant = await fixture.createTenant();
     const user = await fixture.createUser({ tenantId: tenant.id });
     const invoice = await fixture.createInvoice({ tenantId: tenant.id });
@@ -122,16 +122,16 @@ describe("authorization cache after revoke", () => {
       resourceId: invoice.id,
     });
 
-    // Đưa kết quả ALLOW qua cùng tuyến API cần kiểm thử.
+    // Populate ALLOW through the exact API route under test.
     const first = await request.exportInvoice(user, invoice.id);
     expect(first.status).toBe(200);
     await fixture.assertAuthorizationCacheWasHitOrWarmed(user, invoice);
 
-    // Chỉ đi tiếp sau khi việc thu hồi đã commit.
+    // Proceed only after revocation has committed.
     await fixture.revoke(grant.id);
     await fixture.waitForRevocationCommit(grant.id);
 
-    // Ví dụ này giả định hợp đồng thu hồi có hiệu lực ngay sau commit.
+    // This example assumes the revocation contract takes effect right after commit.
     const after = await request.exportInvoice(user, invoice.id);
     expect([403, 404]).toContain(after.status);
     expect(after.body).not.toContain(invoice.secretData);
@@ -140,33 +140,33 @@ describe("authorization cache after revoke", () => {
 });
 ```
 
-Lỗi mà test cần bắt: endpoint trả `200` hoặc tạo file export do còn dùng `ALLOW` trước khi revoke. Mã `404` chỉ hợp lệ nếu API chủ động che sự tồn tại tài nguyên; `401` dành cho trường hợp không có xác thực hợp lệ, không thay cho một ca từ chối quyền của user đã xác thực.
+Bug this test catches: endpoint returns `200` or creates an export file because it reused the pre-revoke `ALLOW`. `404` is valid only if the API intentionally hides resource existence; `401` is for missing valid authentication, not for denying an authenticated user.
 
-Trong môi trường có đồng bộ chậm, thay bước “assert ngay” bằng **chờ đến ranh giới hợp đồng bằng đồng hồ kiểm soát hoặc barrier sự kiện**, rồi thử nhiều lần trên các instance; tuyệt đối không chỉnh kỳ vọng thành “ALLOW cũng được” vô thời hạn.
+In environments with slow synchronization, replace "assert immediately" with **waiting up to the contract boundary using a controlled clock or event barrier**, then retrying across instances; never loosen expectations to "ALLOW is okay too" indefinitely.
 
-### 5.2. Kiểm thử thời gian mà không dùng sleep tùy tiện
+### 5.2. Testing time without arbitrary sleeps
 
-Unit test nên inject **clock** vào cache và policy evaluator. Nếu TTL là 60 giây, cố định `now`, làm nóng cache, thu hồi quyền trong kho giả lập, tiến đồng hồ đến các ranh giới `59.999s`, `60s`, `60.001s`, kiểm tra kết quả theo hợp đồng. Nhớ rằng:
+Unit tests should inject a **clock** into caches and policy evaluators. If TTL is 60 seconds, pin `now`, warm the cache, revoke permission in the mock store, advance the clock to boundaries `59.999s`, `60s`, `60.001s`, and verify outcomes per contract. Remember:
 
-- Nếu chỉ có TTL mà không invalidation, `ALLOW` trước thời điểm hết TTL có thể còn tồn tại; đó là lỗi nếu hợp đồng yêu cầu thu hồi tức thời.
-- Cache quyền có thời hạn phải xét cả `valid_until` của grant; một grant hết hạn ở giây thứ 10 không thể được cache `ALLOW` đến giây thứ 60.
-- Dùng clock điều khiển cho unit/integration test, nhưng vẫn chạy test trên service thực để bắt đồng hồ lệch, event propagation và cache phân tán.
+- If only TTL exists without invalidation, `ALLOW` before TTL expiration may persist; that is a bug if the contract requires immediate revocation.
+- Caching time-bounded permissions must account for the grant's `valid_until`; a grant expiring at second 10 must never be cached `ALLOW` until second 60.
+- Use controlled clocks for unit/integration tests, while still running tests on real services to catch clock skew, event propagation, and distributed caches.
 
-Mã giả kiểm tra ranh giới của một grant tạm thời:
+Pseudocode checking boundaries of a temporary grant:
 
 ```text
-Given: grant hiệu lực trong [10:00:00, 10:00:30)
-When:  10:00:10 -> authorize -> ALLOW và làm nóng cache
+Given: grant valid during [10:00:00, 10:00:30)
+When:  10:00:10 -> authorize -> ALLOW and warm cache
 Then:  10:00:29 -> ALLOW
-Then:  10:00:30 -> DENY (không dùng ALLOW còn TTL)
+Then:  10:00:30 -> DENY (do not use ALLOW with remaining TTL)
 Then:  10:00:31 -> DENY
 ```
 
-Với cửa sổ dạng **nửa mở** `[valid_from, valid_until)`, tại đúng `valid_until` grant đã hết hiệu lực. Định nghĩa này cần nhất quán giữa code, policy và test.
+With a **half-open** window `[valid_from, valid_until)`, at exactly `valid_until` the grant has expired. This definition must be consistent across code, policies, and tests.
 
-### 5.3. Kiểm thử key và phạm vi cache
+### 5.3. Testing cache keys and scope
 
-Đối với quyết định phụ thuộc object và tenant, thử lần lượt các yêu cầu có **cùng user/action nhưng khác resource/tenant/context**:
+For object- and tenant-dependent decisions, sequentially test requests sharing **user/action but differing in resource/tenant/context**:
 
 ```text
 u1 + invoice.read + inv-A + tenant-A + owner=true  => ALLOW
@@ -174,131 +174,131 @@ u1 + invoice.read + inv-B + tenant-B + owner=false => DENY
 u1 + invoice.export + inv-A + tenant-A             => DENY
 ```
 
-Nếu hệ thống dùng `cacheKey = userId + action`, yêu cầu thứ hai có thể tái sử dụng `ALLOW` của yêu cầu đầu. Test không cần biết cách ghép key nội bộ: chỉ cần làm nóng một quyết định rồi thử một **cặp tài nguyên/thuộc tính khác nhau** và xác minh kết quả. Ngoài user/action, một key hoặc cơ chế validation đúng còn phải phân biệt những yếu tố quyết định như resource, tenant, trạng thái/phiên bản ACL, policy version, scope và các thuộc tính ngữ cảnh; không nhất thiết nhét mọi trường thô vào key nếu đã có phiên bản hóa và xác minh nguồn đáng tin cậy.
+If the system uses `cacheKey = userId + action`, the second request can wrongly reuse the first request's `ALLOW`. Tests do not need to know internal key concatenation: simply warm one decision, then test a **differing resource/attribute pair** and assert the result. Beyond user/action, proper keys or validation must distinguish decision factors like resource, tenant, ACL status/version, policy version, scope, and context attributes; raw fields need not all go in the key if versioning and trusted-source verification are in place.
 
-Thử thêm đổi thứ tự hai yêu cầu (DENY trước, ALLOW sau) để phát hiện cả **stale deny** và sai key.
+Also test reversing the order of requests (`DENY` first, `ALLOW` second) to catch both **stale deny** and key errors.
 
-## 6. Kiểm thử invalidation, phiên bản và race condition
+## 6. Testing invalidation, versioning, and race conditions
 
-### 6.1. Đa replica và cache phân tán
+### 6.1. Multi-replica and distributed caches
 
-Một hệ thống có API instance A và B thường có cache cục bộ độc lập:
+A system with API instances A and B typically has independent local caches:
 
-1. Gửi yêu cầu `ALLOW` qua A và B để cả hai có giá trị cũ.
-2. Thu hồi grant và xác nhận thay đổi đã commit.
-3. Kích hoạt hoặc quan sát message invalidation, nếu hệ thống dùng cơ chế này.
-4. Sau mốc hiệu lực, buộc request đi qua **A, B và instance vừa restart**; tất cả phải `DENY`.
-5. Lặp khi một instance bị mất kết nối message broker, nhận message muộn hoặc không theo thứ tự.
+1. Send `ALLOW` requests through both A and B so both hold old values.
+2. Revoke the grant and confirm the change committed.
+3. Trigger or observe invalidation messages, if the system uses them.
+4. Past the effective mark, force requests through **A, B, and a newly restarted instance**; all must `DENY`.
+5. Repeat when an instance is disconnected from the message broker, receives messages late, or receives them out of order.
 
-Một key đã bị xóa ở Redis không đồng nghĩa cache trong tiến trình API cũng đã bị xóa. Cần quan sát quyết định cuối tại mỗi replica; metric hit/miss chỉ bổ trợ cho bằng chứng.
+Deleting a key in Redis does not mean caches inside API processes were deleted. Observe final decisions at each replica; hit/miss metrics only supplement the evidence.
 
-### 6.2. Race giữa lấy quyết định và ghi cache
+### 6.2. Race between reading decision and writing cache
 
-Trường hợp thường bị bỏ sót:
+Often-missed scenario:
 
 ```mermaid
 sequenceDiagram
   participant A as API A
   participant P as PDP
-  participant S as Kho quyền
+  participant S as Permission store
   participant C as Cache
-  A->>P: authorize (đọc quyền v7)
+  A->>P: authorize (read permission v7)
   P->>S: read grant v7
-  Note over P,S: PDP bị trễ trước khi ghi cache
+  Note over P,S: PDP pauses before writing cache
   S-->>C: revoke v8, invalidate
-  P->>C: set ALLOW(v7) sau invalidate
-  A->>C: authorize request mới
-  C-->>A: ALLOW cũ (lỗi)
+  P->>C: set ALLOW(v7) after invalidate
+  A->>C: authorize new request
+  C-->>A: stale ALLOW (bug)
 ```
 
-Đây là lỗi **invalidation đến trước cache write**: dù đã phát sự kiện thu hồi, một kết quả cũ vẫn được ghi lại sau đó. Test cần chủ động chặn tại điểm “read v7”, commit revoke v8, cho phép write v7 rồi gửi request mới. Cơ chế khắc phục có thể là so phiên bản grant/policy trước khi ghi và trước khi dùng cache, dùng epoch/monotonic version, hoặc bảo đảm invalidation và ghi cache có thứ tự đúng. Chỉ xóa key một lần thường không đủ để xử lý race này.
+This is an **invalidation arrives before cache write** bug: even though a revoke event was emitted, an old result gets written back afterward. Tests must actively pause at "read v7", commit revoke v8, allow write v7, and send a new request. Fixes include comparing grant/policy versions before writing and before using cache, using epochs/monotonic versions, or ensuring invalidation and cache writes are properly ordered. Simply deleting a key once is rarely enough for this race.
 
-### 6.3. Message mất, duplicate, reorder và khởi động lại
+### 6.3. Lost, duplicate, reordered messages and restarts
 
-Lập kịch bản:
+Script scenarios:
 
-- Event invalidation bị mất hoặc delay: hệ thống còn bảo đảm bound `W` nhờ TTL ngắn, kiểm tra phiên bản hoặc đường đồng bộ lại không?
-- Event đến trùng hai lần: xử lý có **idempotent** và không làm sống lại quyền cũ?
-- Event phiên bản `v9` đến trước `v8`: cache có tránh áp dụng sự kiện cũ đè lên trạng thái mới?
-- Restart instance hoặc khôi phục Redis snapshot: dữ liệu `ALLOW` cũ có được dùng lại trước khi xác minh version?
-- Kho quyền, cache hoặc broker gặp sự cố: với hành động nhạy cảm, hệ thống có **từ chối an toàn** theo chính sách thay vì mặc nhiên tin ALLOW stale?
+- Invalidation event lost or delayed: does the system still guarantee bound `W` via short TTL, version checks, or resync paths?
+- Duplicate event delivered twice: is handling **idempotent** without resurrecting old permissions?
+- Event version `v9` arrives before `v8`: does the cache avoid applying the stale event over newer state?
+- Instance restart or Redis snapshot restore: is old `ALLOW` data reused before verifying versions?
+- Permission store, cache, or broker fails: for sensitive actions, does the system **safely deny** per policy rather than blindly trusting stale ALLOW?
 
-Đối với thao tác nhạy cảm, cơ chế `stale-while-revalidate` thích hợp với cache nội dung thường **không mặc nhiên phù hợp** với cache quyết định `ALLOW`: cho phép ngay từ giá trị cũ trong lúc kiểm tra nền có thể gây lộ dữ liệu không thể thu hồi.
+For sensitive operations, `stale-while-revalidate` (suitable for content caches) is typically **not inherently suitable** for `ALLOW` decision caches: allowing immediately from old values during background checks can cause irrevocable data leaks.
 
-## 7. Token, session và công việc bất đồng bộ
+## 7. Tokens, sessions, and asynchronous jobs
 
-### Token mang quyền cũ
+### Tokens carrying stale permissions
 
-Kiểm thử bằng chính **access token được cấp trước khi revoke**, không chỉ token mới:
+Test using the exact **access token issued before revocation**, not only a fresh token:
 
-1. Đăng nhập lấy token T có claim `role=finance`, xác minh request export thành công.
-2. Gỡ role trong kho quyền và chờ mốc hiệu lực.
-3. Gửi lại token T vào API export; kỳ vọng `DENY` theo hợp đồng.
-4. Đăng nhập/refresh token T2 và kiểm tra claim/quyết định sau khi cập nhật.
+1. Log in to obtain token T with claim `role=finance`, verify export request succeeds.
+2. Remove role in permission store and wait for effective mark.
+3. Re-send token T to the export API; expect `DENY` per contract.
+4. Log in/refresh token T2 and check updated claims/decisions.
 
-Token còn hạn sử dụng `exp` **không bắt buộc còn quyền** nếu hệ thống quy định revoke phải hiệu lực sớm hơn. Có thể cần tra trạng thái quyền online, so `authz_version`, thu hồi session, introspection hoặc token ngắn hạn kết hợp giới hạn trễ đã cam kết. Việc đổi token ở client không tự xử lý API vẫn chấp nhận T.
+An unexpired token `exp` **does not necessarily remain authorized** if the system mandates earlier revocation effect. Online permission lookups, comparing `authz_version`, session revocation, introspection, or short-lived tokens paired with committed lag bounds may be required. Rotating tokens on the client does not fix an API that still accepts T.
 
-### Job và hoạt động kéo dài
+### Long-running jobs and background work
 
-Ví dụ: API cho phép user lên lịch export, nhưng việc xuất thực tế diễn ra 10 phút sau trong worker. Nếu chỉ authorize lúc xếp hàng, quyền có thể đã bị thu hồi trước khi worker đọc dữ liệu. Thiết kế phải quy định **thời điểm kiểm tra quyền** cho hành động lâu dài; kiểm thử bao gồm thu hồi sau enqueue nhưng trước khi worker chạy, và thu hồi giữa các bước của một batch nhạy cảm nếu policy yêu cầu kiểm tra lại.
+Example: an API lets a user schedule an export, yet actual exporting runs 10 minutes later in a worker. Authorizing only at enqueue time risks permissions being revoked before the worker reads data. Designs must specify **when permissions are checked** for long-running actions; tests include revoking after enqueue before worker runs, and revoking mid-batch for sensitive batches if policy requires re-checks.
 
-Không nhất thiết hủy mọi tác vụ đang chạy ở mọi hệ thống; phải kiểm chứng đúng hợp đồng an ninh áp dụng cho loại thao tác, mức nhạy cảm dữ liệu và quyền của người khởi tạo hoặc service thực thi.
+Canceling every running task is not required in all systems; verify against the exact security contract for the operation type, data sensitivity, and initiator or executing service permissions.
 
-## 8. Tổ chức bộ kiểm thử theo tầng
+## 8. Organizing test suites by layer
 
-| Tầng | Mục đích | Kỹ thuật phù hợp |
+| Layer | Purpose | Appropriate techniques |
 |---|---|---|
-Unit | Phát hiện lỗi TTL, key, grant hết hạn, so version | Fake clock, fake repository, table-driven tests |
-Integration | Đánh giá cache + policy engine + storage + invalidation | Redis/broker test instance, barrier đồng bộ, fault injection |
-API/E2E | Khẳng định PEP thực thi quyết định và không trả dữ liệu | API thật, token cũ, nhiều replica, DB kiểm chứng side effect |
-Chaos/resilience | Tái hiện lỗi network, event mất, restart, rollback | Chặn event, pause consumer, đổi thứ tự event, restart cache |
-Regression | Ngăn lỗi quay lại khi sửa role/policy/caching | Bộ kịch bản revoke/tenant/ABAC chạy theo CI |
+| Unit | Catch TTL, key, expired grant, version comparison bugs | Fake clock, fake repository, table-driven tests |
+| Integration | Evaluate cache + policy engine + storage + invalidation | Test Redis/broker instances, sync barriers, fault injection |
+| API/E2E | Confirm PEP enforces decisions and returns no data | Real APIs, old tokens, multiple replicas, DB side-effect assertions |
+| Chaos/resilience | Reproduce network errors, lost events, restarts, rollbacks | Drop events, pause consumers, reorder events, restart caches |
+| Regression | Prevent bugs returning when editing roles/policies/caching | CI suite covering revoke/tenant/ABAC scenarios |
 
-Nên dùng **barrier** hoặc hook kiểm soát sự kiện để tạo race có thể lặp lại. `sleep(1000)` cố định vừa chậm vừa dễ flaky trên CI; nếu cần polling trong E2E, polling phải có timeout, mốc hiệu lực và ghi nhận từng quyết định. Đừng tự flush toàn bộ cache trước mỗi assert sau revoke: thao tác đó có thể vô tình che giấu lỗi invalidation cần kiểm tra.
+Use **barriers** or event-control hooks to create reproducible races. Fixed `sleep(1000)` is both slow and flaky in CI; if polling is needed in E2E, polling must have a timeout, effective deadline, and record every decision. Never flush the entire cache before every post-revoke assertion: doing so can accidentally mask invalidation bugs you need to test.
 
-Với thao tác tạo tác dụng phụ (export, update, delete, cấp quyền), assert **cả HTTP status và tác dụng thực tế**: không có file được tạo, không có record bị sửa, không có job được chạy. Một API trả 403 sau khi đã thực hiện side effect vẫn là sai.
+For operations with side effects (export, update, delete, granting permissions), assert **both HTTP status and real side effects**: no file created, no record modified, no job launched. An API returning 403 after already executing the side effect is still broken.
 
-## 9. Quan sát, bằng chứng và tiêu chí đạt
+## 9. Observability, evidence, and pass criteria
 
-Mỗi ca test nên ghi:
+Each test case should record:
 
-- `test_case_id`, scenario, user/role, action, resource, tenant và policy version đã ẩn danh hoặc dùng ID thử nghiệm.
-- Thời điểm thay đổi được commit, mốc hiệu lực theo hợp đồng, request IDs và instance đã xử lý.
-- Quyết định kỳ vọng và thực tế (`ALLOW/DENY`), HTTP status, side effect quan sát được.
-- Cache hit/miss, version của grant/policy, sự kiện invalidation hoặc dấu hiệu mất đồng bộ (nếu đo được).
-- Kết quả từng lần thử sau mốc hiệu lực, độ trễ truyền thay đổi và tình trạng khắc phục.
+- `test_case_id`, scenario, anonymized or test IDs for user/role, action, resource, tenant, and policy version.
+- Commit timestamp, contract effective mark, request IDs, and handling instances.
+- Expected vs actual decision (`ALLOW/DENY`), HTTP status, observed side effects.
+- Cache hit/miss, grant/policy versions, invalidation events, or desync signs (if measurable).
+- Results of each attempt past the effective mark, change propagation latency, and remediation status.
 
-Ví dụ bảng báo cáo:
+Example report table:
 
-| Case | Mốc hiệu lực | Quan sát sau mốc | Kết quả |
+| Case | Effective mark | Observed after mark | Result |
 |---|---|---|---|
-SP-01 Revoke direct grant | 10:00:00.000 | API A và B đều `DENY`; không có export artifact | PASS |
-| SP-02 Remove role | 10:01:00.000 | API B vẫn `ALLOW` lúc 10:01:00.180 | **FAIL: stale allow** |
-| SP-03 Update ABAC | 10:02:02.000 | `DENY` với ngữ cảnh mới; `ALLOW` cho case đối chứng | PASS |
-| SP-04 Lost invalidation | 10:03:02.000 | Không có log của một replica; chưa xác minh được phản hồi | **INCONCLUSIVE** |
+| SP-01 Revoke direct grant | 10:00:00.000 | Both API A and B return `DENY`; no export artifact | PASS |
+| SP-02 Remove role | 10:01:00.000 | API B still returns `ALLOW` at 10:01:00.180 | **FAIL: stale allow** |
+| SP-03 Update ABAC | 10:02:02.000 | `DENY` under new context; `ALLOW` for control case | PASS |
+| SP-04 Lost invalidation | 10:03:02.000 | Missing log from one replica; response unverified | **INCONCLUSIVE** |
 
-Nếu bằng chứng thiếu, ghi `INCONCLUSIVE` và điều tra độ phủ log; **không đánh dấu PASS từ việc không phát hiện ALLOW**. Không ghi token thật, mật khẩu, nội dung hóa đơn hoặc dữ liệu cá nhân vào báo cáo test. Bảo vệ trace và audit log bằng phân quyền.
+If evidence is missing, mark `INCONCLUSIVE` and investigate log coverage; **never mark PASS merely from not observing ALLOW**. Never write real tokens, passwords, invoice contents, or personal data into test reports. Protect traces and audit logs with access controls.
 
-Các chỉ số hữu ích trong vận hành gồm `revocation_effective_lag` (theo percentile và cực trị), số lần `ALLOW` sau thời điểm bắt buộc từ chối, số instance chưa cập nhật version, tỷ lệ event invalidation lỗi và tỷ lệ endpoint/job có kiểm thử revoke. Khi một stale allow xảy ra trên dữ liệu nhạy cảm, cần coi đó là dấu hiệu sự cố bảo mật để khoanh vùng và đánh giá tác động, không chỉ là lỗi cache hiệu năng.
+Useful operational metrics include `revocation_effective_lag` (percentiles and max), counts of `ALLOW` past mandatory denial time, instances behind on versions, failed invalidation event rates, and ratio of endpoints/jobs with revoke tests. When a stale allow occurs on sensitive data, treat it as a security incident signal to contain and assess impact, not merely a cache performance bug.
 
-## 10. Thực hành tổng hợp: phát hiện lỗi xuất dữ liệu xuyên tenant
+## 10. Capstone practice: detecting cross-tenant data export flaw
 
-Hệ thống SaaS có tenant `alpha` và `beta`. Ban đầu nhân viên hỗ trợ `agent-7` được cấp quyền tạm thời xuất một báo cáo của `beta` đến 11:00, đồng thời có quyền đọc dữ liệu `alpha` theo vai trò thông thường. PDP cache `ALLOW` trong 5 phút; mỗi API instance cũng lưu quyết định tại chỗ. Lúc 10:59, cả instance A và B được làm nóng bằng request hợp lệ.
+A SaaS system has tenants `alpha` and `beta`. Initially, support agent `agent-7` is granted temporary permission to export a `beta` report until 11:00, while also holding standard role permission to read `alpha` data. The PDP caches `ALLOW` for 5 minutes; each API instance also caches decisions locally. At 10:59, both instances A and B are warmed with valid requests.
 
-Đến 11:00 quyền hỗ trợ hết hạn; không có thao tác revoke thủ công, nên có thể **không phát ra event invalidation**. Đội kiểm thử quan sát A từ chối export lúc 11:00:01 nhưng B vẫn cấp export `beta` lúc 11:02.
+At 11:00 the support grant expires; no manual revoke occurs, so **no invalidation event may be emitted**. The test team observes A denying export at 11:00:01 while B still permits `beta` export at 11:02.
 
-**Câu hỏi thực hành:**
+**Practice questions:**
 
-1. Đây là stale allow do điều kiện nào? Vì sao không thể kết luận “TTL còn hạn” là lý do hợp lệ?
-2. Ít nhất bốn điểm nào cần đối soát để tìm nguyên nhân khác nhau giữa A và B?
-3. Hãy nêu ba assertion kiểm thử cần có, trong đó một assertion xác nhận trường hợp hợp lệ.
-4. Nêu một cách sửa về thiết kế và cách test hồi quy.
+1. Which condition caused this stale allow? Why can "TTL hasn't expired" never be accepted as a valid excuse?
+2. List at least four things to cross-check to find why A and B behaved differently.
+3. State three required test assertions, including one verifying the valid control case.
+4. Propose a design fix and a regression test approach.
 
-**Gợi ý trả lời:**
+**Suggested answers:**
 
-- Grant hết `valid_until=11:00`; cache quyết định của B chưa giới hạn thời hạn `ALLOW` theo thời điểm hết hiệu lực. B không được tiếp tục dùng `ALLOW` dù TTL kỹ thuật chưa hết.
-- Kiểm tra phiên bản và thời điểm của grant, policy hiện hành, code tính TTL/quy tắc cache key, đồng hồ của mỗi instance, event invalidation và trace PDP/PEP; xác minh phản hồi API có tạo file thật không.
-- Assertion (1): sau 11:00, request export `beta` qua A/B đều `DENY`; (2): không có file export hoặc job mới được tạo; (3): `agent-7` vẫn đọc tài nguyên `alpha` mà role hiện hành cho phép.
-- Cache `ALLOW` cần `expires_at = min(cacheTTL deadline, grant.valid_until, các ranh giới điều kiện khác)`, hoặc kiểm tra trực tiếp `valid_until` và version tại thời điểm quyết định; bổ sung test qua từng replica với fake clock ở `10:59:59`, `11:00:00`, `11:00:01` và kiểm tra end-to-end.
+- Grant expired at `valid_until=11:00`; B's decision cache failed to cap `ALLOW` lifetime by the expiration timestamp. B must not keep using `ALLOW` even though technical TTL remains.
+- Check grant version and timestamps, current policy, TTL calculation/cache key code, clock on each instance, invalidation events, and PDP/PEP traces; verify whether the API response actually generated a file.
+- Assertion (1): after 11:00, export `beta` requests through A/B both return `DENY`; (2): no export file or new job is created; (3): `agent-7` can still read `alpha` resources allowed by current role.
+- `ALLOW` caches need `expires_at = min(cacheTTL deadline, grant.valid_until, other condition boundaries)`, or direct checks of `valid_until` and versions at decision time; add per-replica tests with a fake clock at `10:59:59`, `11:00:00`, `11:00:01` and end-to-end checks.
 
-**Điểm cần nhớ:** Một hệ thống phân quyền chỉ an toàn khi **quyết định cấp quyền được áp dụng theo trạng thái và ngữ cảnh còn hiệu lực**. Kiểm thử stale permission phải chủ động làm nóng cache, thay đổi quyền, tạo trường hợp đồng bộ chậm và chứng minh server từ chối đúng hạn; việc “cache có TTL” hoặc “giao diện đã ẩn nút” không đủ để kết luận.
+**Key takeaways:** An authorization system is secure only when **access decisions are enforced according to still-valid state and context**. Testing stale permissions must proactively warm caches, mutate permissions, create slow-sync scenarios, and prove the server denies on time; "the cache has a TTL" or "the UI hid the button" is never enough to conclude safety.

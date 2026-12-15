@@ -1,129 +1,129 @@
-# PDF và office file: phân loại, tối thiểu hóa và bảo vệ dữ liệu trong tài liệu
+# PDF and office files: classification, minimization, and data protection in documents
 
-**PDF và office file** là các tài liệu như `.pdf`, `.docx`, `.xlsx`, `.pptx` và những định dạng tương tự, chứa thông tin dưới dạng văn bản, bảng, ảnh, biểu đồ, biểu mẫu, ghi chú hoặc đối tượng nhúng. Chúng thường được xếp vào **dữ liệu phi cấu trúc (unstructured data)** trong quản trị dữ liệu, dù bên trong file có thể tồn tại các cấu trúc rất rõ ràng như XML, bảng tính, lớp văn bản PDF và metadata.
+**PDF and office files** are documents such as `.pdf`, `.docx`, `.xlsx`, `.pptx`, and similar formats containing information as text, tables, images, charts, forms, notes, or embedded objects. They are typically categorized as **unstructured data** in data governance, even though well-defined structures such as XML, spreadsheets, PDF text layers, and metadata may exist inside the file.
 
-Bài thuộc chương **Dữ liệu phi cấu trúc** của module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`. Trong phạm vi này, người học không chỉ nhận diện nội dung nhạy cảm trên trang tài liệu mà còn phải **kiểm kê nơi lưu, gắn nhãn phân loại, xác định mục đích và phạm vi chia sẻ, tối thiểu hóa dữ liệu trước khi phát hành, kiểm soát masking/redaction, retention và xóa**, kể cả đối với các bản sao trong log, cache, preview, backup và môi trường kiểm thử.
+This lesson belongs to the **Unstructured Data** chapter of the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module. Within this scope, learners must not only identify sensitive content on a document page, but also **inventory storage locations, assign classification labels, define purpose and sharing scope, minimize data before release, govern masking/redaction, retention, and deletion**, including copies in logs, caches, previews, backups, and testing environments.
 
-> **Điểm quan trọng:** Thứ nhìn thấy khi mở file không nhất thiết là tất cả dữ liệu mà file chứa. Che một dòng bằng hình chữ nhật đen, ẩn một worksheet hoặc xóa nội dung trên màn hình chưa chắc đã loại thông tin khỏi file thực tế.
+> **Key point:** What is visible when opening a file is not necessarily all the data the file contains. Covering a line with a black rectangle, hiding a worksheet, or clearing content on screen does not reliably remove information from the actual file.
 
-## 1. Tài liệu phi cấu trúc khác gì bản ghi database?
+## 1. How do unstructured documents differ from database records?
 
-Với bảng dữ liệu có schema, ứng dụng thường biết `customer_id`, `phone` và `address` nằm ở cột nào. Trong tài liệu, cùng một thông tin có thể xuất hiện trong **đoạn văn, ảnh chụp, bảng, chú thích, footnote, comment, thuộc tính file hoặc bản nhúng**. Một tệp hợp đồng có thể chứa nhiều người ký, số tài khoản, con dấu, phiên bản cũ và phụ lục.
+With schema-bound data tables, applications typically know which columns hold `customer_id`, `phone`, and `address`. In documents, that same information can appear inside **paragraphs, screenshots, tables, annotations, footnotes, comments, file properties, or embedded files**. A contract file may contain multiple signers, account numbers, stamps, old versions, and appendices.
 
-| Đặc điểm | Dữ liệu theo schema | PDF/Office file |
+| Characteristic | Schema-bound data | PDF/Office file |
 | --- | --- | --- |
-| Ranh giới trường dữ liệu | Thường do schema định nghĩa rõ. | Có thể nằm ở nhiều đoạn, trang, đối tượng hoặc file nhúng. |
-| Tìm thông tin nhạy cảm | Kiểm tra theo cột, schema, quy tắc giá trị. | Kết hợp phân tích văn bản, metadata, ảnh/OCR, cấu trúc file và review. |
-| Giảm dữ liệu trước chia sẻ | Projection, lọc cột/hàng, tổng hợp. | Tạo bản xuất chỉ chứa nội dung cần, redaction thật, xóa metadata và đối tượng thừa. |
-| Bản sao | Replica, ETL, event, export. | Bản gốc, bản sửa, preview, thumbnail, bản OCR, bản PDF xuất, bản đính kèm, file tải xuống. |
-| Xóa và hết hạn | Theo key/record và hệ thống liên quan. | Theo file, phiên bản, đường dẫn, bản dẫn xuất, nơi người nhận lưu và backup. |
+| Data field boundaries | Usually clearly defined by schema. | Can span multiple paragraphs, pages, objects, or embedded files. |
+| Finding sensitive info | Inspect by column, schema, value rules. | Combine text analysis, metadata, image/OCR, file structure, and review. |
+| Reducing data before sharing | Projection, column/row filtering, aggregation. | Create an export with only needed content, true redaction, strip metadata and extra objects. |
+| Copies | Replicas, ETL, events, exports. | Originals, edited versions, previews, thumbnails, OCR copies, exported PDFs, attachments, downloads. |
+| Deletion and expiration | By key/record and related systems. | By file, version, path, derived copies, recipient storage, and backups. |
 
-**Không phải “phi cấu trúc” nghĩa là không thể phân loại bằng máy.** Hệ thống vẫn có thể trích xuất văn bản, quét nhãn DLP, đọc cấu trúc Office và gắn metadata. Tuy nhiên, khả năng nhận diện tự động thường không hoàn chỉnh, nhất là với ảnh quét, file mã hóa, bố cục phức tạp và dữ liệu suy luận từ nhiều phần.
+**"Unstructured" does not mean unclassifiable by machines.** Systems can still extract text, run DLP label scans, read Office structures, and attach metadata. However, automated detection is rarely complete, especially with scanned images, encrypted files, complex layouts, and data inferred from multiple parts.
 
-## 2. Các nơi thông tin có thể bị bỏ sót trong PDF
+## 2. Where information can be overlooked in PDFs
 
-PDF có thể chứa **nhiều lớp thông tin** ngoài bề mặt trang in:
+A PDF can contain **multiple information layers** beyond the printed page surface:
 
-| Vị trí/thành phần | Có thể chứa gì? | Rủi ro khi chia sẻ |
+| Location/component | What can it contain? | Risk when sharing |
 | --- | --- | --- |
-| **Text layer** | Văn bản có thể chọn, tìm kiếm và trích xuất. | Nội dung bị “che” bằng hình vẫn có thể copy hoặc search. |
-| **Ảnh raster** | Ảnh chụp chứng từ, chữ ký, địa chỉ, mã QR. | Quét text layer không thấy chữ trong ảnh nếu không xử lý OCR. |
-| **Annotations/comments** | Ghi chú review, tên người duyệt, trao đổi nội bộ. | Gửi bản nháp có bình luận mà người nhận không cần. |
-| **Form fields** | Giá trị trường biểu mẫu, thông tin cá nhân, dữ liệu chưa được làm phẳng. | Nội dung có thể còn ở các field dù giao diện hiển thị khác. |
-| **Metadata / XMP** | Tác giả, ứng dụng tạo, ngày chỉnh sửa, tên dự án. | Lộ danh tính, nội dung nội bộ hoặc lịch sử tạo file. |
-| **Embedded files** | Bảng tính, ảnh, XML, phụ lục hoặc file nguồn nhúng. | Bản PDF “công khai” thực tế chứa tài liệu nhạy cảm khác. |
-| **Layers/optional content** | Nội dung có thể bật/tắt theo lớp hoặc cấu hình xem. | Thông tin ít hiển thị vẫn có thể được truy xuất. |
-| **Incremental revisions** | Các cập nhật được thêm vào PDF theo cơ chế của định dạng. | Một số dữ liệu cũ có thể còn trong phiên bản file nếu không được loại bỏ đúng cách. |
-| **Chữ ký số/cấu trúc tài liệu** | Thông tin xác minh, chứng thư, tên người ký và phạm vi đã ký. | Biến đổi file có thể phá giá trị xác minh chữ ký; dữ liệu định danh có thể được công khai ngoài ý muốn. |
+| **Text layer** | Selectable, searchable, extractable text. | Content "covered" by shapes can still be copied or searched. |
+| **Raster images** | Photos of documents, signatures, addresses, QR codes. | Scanning only the text layer misses text inside images without OCR. |
+| **Annotations/comments** | Review notes, reviewer names, internal exchanges. | Sending drafts with comments that recipients do not need. |
+| **Form fields** | Form field values, personal info, unflattened data. | Content may remain in fields even if rendered UI differs. |
+| **Metadata / XMP** | Author, creating app, modification dates, project name. | Exposes identities, internal context, or file creation history. |
+| **Embedded files** | Spreadsheets, images, XML, appendices, or embedded source files. | A "public" PDF may actually carry another sensitive document inside. |
+| **Layers/optional content** | Content toggleable by layer or viewer configuration. | Less visible information can still be extracted. |
+| **Incremental revisions** | Updates appended to the PDF per format mechanics. | Old data may remain in the file version unless properly removed. |
+| **Digital signatures/document structure** | Verification info, certificates, signer names, signed scope. | Modifying the file can break signature verification; identifier data may be unintentionally exposed. |
 
-### Scan PDF không tự động an toàn
+### Scanned PDFs are not automatically safe
 
-Một PDF gồm ảnh chụp thường **không có text layer tìm kiếm được**, nhưng vẫn chứa hình ảnh đầy đủ của số tài khoản, số định danh, hồ sơ bệnh án hoặc chữ ký. Nếu chạy OCR, một **bản text dẫn xuất** có thể xuất hiện ở bộ nhớ, database tìm kiếm, công cụ phân loại hoặc cache.
+A PDF consisting of scanned photos typically **has no searchable text layer**, yet still carries full images of account numbers, ID numbers, medical records, or signatures. If OCR runs, a **derived text copy** can appear in memory, search databases, classification tools, or caches.
 
-Ngược lại, PDF có text layer sau OCR có thể chứa văn bản ẩn phía sau ảnh quét. Quá trình công bố cần kiểm tra **cả hình hiển thị và lớp văn bản**, không chỉ một trong hai.
+Conversely, an OCR-processed PDF with a text layer can retain hidden text behind scanned images. Release workflows must inspect **both the visual rendering and the text layer**, not just one of the two.
 
-### Vì sao vẽ ô đen không phải redaction?
+### Why drawing a black box is not redaction
 
-Nếu đặt một hình chữ nhật màu đen **đè lên** số tài khoản trong PDF, văn bản gốc có thể vẫn tồn tại bên dưới. Công cụ chọn chữ, copy, trích xuất text hoặc thao tác khác có thể lấy lại giá trị. **Redaction thực** phải loại bỏ nội dung bị che khỏi dữ liệu của file đầu ra bằng công cụ/chế độ phù hợp, không chỉ thay đổi cách hiển thị.
+If a black rectangle is placed **over** an account number in a PDF, the underlying text can still remain intact beneath it. Text selection tools, copy-paste, text extraction, or other operations can retrieve the value. **True redaction** must strip the covered content from the output file's data using an appropriate tool/mode, not merely change visual presentation.
 
-Sau redaction cần kiểm tra lại **text layer, vùng ảnh, annotations, attachments, metadata và khả năng khôi phục phiên bản cũ**. Không tuyên bố “đã xóa chắc chắn” chỉ từ việc bản xem trước trông sạch.
+After redaction, recheck **text layers, image regions, annotations, attachments, metadata, and recovery of old versions**. Never declare "definitely deleted" merely because a preview looks clean.
 
-## 3. Dữ liệu ẩn và dư thừa trong Microsoft Office
+## 3. Hidden and redundant data in Microsoft Office
 
-Các file `.docx`, `.xlsx` và `.pptx` thuộc họ định dạng tài liệu có thể chứa nhiều phần và metadata. Việc xóa nội dung ở một trang hoặc một sheet chưa chắc đã xử lý các cấu trúc khác.
+`.docx`, `.xlsx`, and `.pptx` files belong to document formats capable of holding multiple parts and metadata. Deleting content on one page or sheet does not necessarily sanitize other structures.
 
-| Loại tài liệu | Nơi thường bị bỏ sót | Ví dụ rủi ro |
+| Document type | Commonly overlooked places | Risk example |
 | --- | --- | --- |
-| **Word / DOCX** | Track Changes, comments, header/footer, footnote/endnote, hidden text, document properties, custom XML, embedded objects. | Hợp đồng gửi khách có cả đoạn đàm phán đã bị sửa hoặc nhận xét của pháp chế. |
-| **Excel / XLSX** | Hidden/very hidden sheets, hidden rows/columns, named ranges, formulas, cached values, pivot cache, data connections, external links, notes/comments. | File báo cáo chỉ thấy tổng doanh thu nhưng sheet ẩn chứa lương theo người. |
-| **PowerPoint / PPTX** | Speaker notes, hidden slides, comments, alt text, file nhúng, đồ thị liên kết dữ liệu, metadata. | Bản trình chiếu công khai kèm speaker notes nói về kế hoạch chưa công bố. |
-| **PDF** | Text layer, comment, form fields, annotations, embedded files, metadata, revisions. | Báo cáo đã che số tài khoản bằng hình nhưng vẫn copy được text. |
-| **File có macro** (`.docm`, `.xlsm`, `.pptm`) | Mã macro và hành vi tự động tùy định dạng/cấu hình. | Tài liệu không đáng tin có thể là nguy cơ an toàn môi trường mở file. |
-| **Định dạng cũ/khác** | Cấu trúc nhúng và tính năng thay đổi theo định dạng/công cụ. | Bộ phân tích hiện hành không đọc đủ hoặc bỏ qua nội dung. |
+| **Word / DOCX** | Track Changes, comments, headers/footers, footnotes/endnotes, hidden text, document properties, custom XML, embedded objects. | A contract sent to a customer includes edited negotiation clauses or legal comments. |
+| **Excel / XLSX** | Hidden/very hidden sheets, hidden rows/columns, named ranges, formulas, cached values, pivot caches, data connections, external links, notes/comments. | A report showing only total revenue has a hidden sheet containing per-employee salaries. |
+| **PowerPoint / PPTX** | Speaker notes, hidden slides, comments, alt text, embedded files, data-linked charts, metadata. | A public slide deck includes speaker notes discussing unpublished plans. |
+| **PDF** | Text layers, comments, form fields, annotations, embedded files, metadata, revisions. | A report covering account numbers with shapes still allows copying the text. |
+| **Macro-enabled files** (`.docm`, `.xlsm`, `.pptm`) | Macro code and automated behavior depending on format/config. | Untrusted documents pose safety risks to environments opening them. |
+| **Legacy/other formats** | Embedded structures and features vary by format/tool. | Current analyzers may read incompletely or skip content. |
 
-**Ghi chú:** “Hidden” trong Excel hoặc PowerPoint là một trạng thái hiển thị, **không phải cơ chế bảo mật**. Người có file và công cụ thích hợp thường có thể khám phá thông tin bên trong.
+**Note:** "Hidden" in Excel or PowerPoint is a visibility state, **not a security mechanism**. Anyone possessing the file and suitable tools can typically inspect the contents inside.
 
-### Những nơi nằm ngoài phần người soạn đang nhìn thấy
+### Places outside what the author currently sees
 
-- **Metadata:** tên tác giả, công ty, đường dẫn, tên mẫu, thời gian tạo/chỉnh sửa.
-- **Lịch sử chỉnh sửa trong file:** các thay đổi chưa được chấp nhận/từ chối hoặc comment chưa xử lý.
-- **Đối tượng nhúng:** bảng tính trong slide, tài liệu trong Word, dữ liệu biểu đồ, tệp phụ.
-- **Đường liên kết ngoài:** có thể lộ đường dẫn nội bộ, tên máy hoặc cấu hình kết nối; một số liên kết còn tạo truy vấn khi mở.
-- **Văn bản thay thế và phụ đề:** cần cho tiếp cận nội dung nhưng có thể chứa dữ liệu không dự kiến công bố.
-- **Công thức và bộ nhớ đệm tính toán:** file chỉ hiển thị giá trị làm tròn nhưng công thức/nguồn dữ liệu vẫn có thể tiết lộ chi tiết.
-- **Thumbnail/preview:** có thể phản ánh trang hoặc slide cũ, tạo một bản dẫn xuất phải được kiểm tra theo cách file được tạo.
+- **Metadata:** author name, company, paths, template names, creation/modification timestamps.
+- **In-file edit history:** unaccepted/unrejected tracked changes or unresolved comments.
+- **Embedded objects:** spreadsheets inside slides, documents inside Word, chart source data, auxiliary files.
+- **External links:** can expose internal paths, machine names, or connection configs; some links also trigger requests when opened.
+- **Alt text and captions:** needed for accessibility yet may hold data not intended for publication.
+- **Formulas and calculation caches:** a file displaying rounded numbers can still reveal underlying details via formulas/data sources.
+- **Thumbnails/previews:** may reflect old pages or slides, creating a derived copy that must be checked per how the file was generated.
 
-Không phải tất cả cấu trúc này luôn tồn tại ở mọi file. Bài toán kiểm kê là **xác định cấu trúc nào thực sự có mặt và có khả năng chứa dữ liệu cần bảo vệ**.
+Not all of these structures exist in every file. The inventory task is to **identify which structures are actually present and potentially hold data needing protection**.
 
-## 4. Gắn data category và classification level cho tài liệu
+## 4. Assigning data categories and classification levels to documents
 
-Một tài liệu có thể đồng thời chứa **personal data**, **financial data**, **dữ liệu hợp đồng**, **bí mật kinh doanh**, **dữ liệu xác thực** và **nội dung đã được công bố**. Nhãn phân loại của file đầu ra phải dựa trên **nội dung thực tế và tác động nếu lộ, bị sửa hoặc không sẵn sàng**, không chỉ dựa vào đuôi file hay tên thư mục.
+A single document can simultaneously contain **personal data**, **financial data**, **contractual data**, **trade secrets**, **authentication data**, and **published content**. The output file's classification label must be based on **actual content and impact if disclosed, altered, or unavailable**, not merely on the file extension or folder name.
 
-Ví dụ chính sách phân loại **minh họa**:
+Example **illustrative** classification policy:
 
-| Tài liệu | Data categories | Nhãn ví dụ | Lập luận |
+| Document | Data categories | Example label | Rationale |
 | --- | --- | --- | --- |
-| Tờ rơi sản phẩm đã xuất bản | Commercial/Public content | Public cho bản đã duyệt. | Nội dung được phép đọc công khai; bản nháp và dữ liệu nguồn vẫn có thể khác nhãn. |
-| Hợp đồng khách hàng đã ký | Personal + contractual + financial (nếu có) | Confidential. | Có tên, địa chỉ, điều khoản giao dịch và chữ ký. |
-| Bảng lương có tài khoản nhận | Financial + personal + HR | Restricted hoặc nhãn cao tương ứng. | Lộ thông tin tài chính và quyền riêng tư của nhân viên. |
-| Báo cáo tổng doanh thu nội bộ | Financial + business | Internal hoặc Confidential tùy bối cảnh. | Có thể tiết lộ số liệu kinh doanh chưa công bố. |
-| Báo cáo thống kê đã công khai | Aggregate data | Public **sau review**. | Cần kiểm tra nhóm nhỏ, metadata và quyền công bố. |
-| File scan giấy tờ xác minh | Identity + personal, có thể rất nhạy cảm | Nhãn cao theo chính sách. | Chứa dữ liệu nhận dạng và hình ảnh cần kiểm soát nghiêm. |
+| Published product brochure | Commercial/Public content | Public for the approved version. | Content is cleared for public reading; drafts and source data may still carry different labels. |
+| Signed customer contract | Personal + contractual + financial (if present) | Confidential. | Contains names, addresses, transaction terms, and signatures. |
+| Payroll sheet with bank accounts | Financial + personal + HR | Restricted or equivalent high label. | Exposes financial information and employee privacy. |
+| Internal total revenue report | Financial + business | Internal or Confidential depending on context. | Could reveal unpublished business figures. |
+| Published statistical report | Aggregate data | Public **after review**. | Must check small groups, metadata, and publication authority. |
+| Scanned verification ID file | Identity + personal, potentially highly sensitive | High label per policy. | Contains identification data and images needing strict control. |
 
-### Không gắn Public chỉ vì đã chuyển sang PDF
+### Do not label Public simply because it was converted to PDF
 
-Chuyển một bảng lương từ `.xlsx` sang `.pdf` không làm giảm độ nhạy cảm. Tương tự, việc bỏ tên khỏi một PDF vẫn có thể không đủ nếu mã hồ sơ, số tiền, địa chỉ, ngày tháng và ngữ cảnh cho phép suy ra người liên quan.
+Converting a payroll table from `.xlsx` to `.pdf` does not lower its sensitivity. Similarly, removing names from a PDF may still be insufficient if case codes, amounts, addresses, dates, and context allow inferring the individuals involved.
 
-Nếu file chứa nhiều phần với độ nhạy cảm khác nhau, có hai hướng:
+If a file contains parts with different sensitivity levels, there are two paths:
 
-1. **Giữ file gốc trong phạm vi hạn chế** phù hợp với nội dung nhạy cảm nhất theo chính sách.
-2. **Tạo bản dẫn xuất đã được kiểm soát** chỉ có phần cần chia sẻ, đánh giá lại mức nhạy cảm sau khi trích xuất/redact và phê duyệt.
+1. **Keep the original file within a restricted scope** matching the most sensitive content per policy.
+2. **Create a controlled derived copy** containing only the portion needed for sharing, reassess sensitivity after extraction/redaction, and approve it.
 
-Đánh giá nhãn file phải xét cả **nội dung ẩn và các đối tượng nhúng**, không chỉ trang đầu tiên.
+File label evaluation must account for **hidden content and embedded objects**, not just the first page.
 
-## 5. Data inventory nên ghi gì cho một PDF/Office file?
+## 5. What should the data inventory record for a PDF/Office file?
 
-Một **document register** có thể là một phần của data inventory. Không cần đưa nội dung gốc vào bảng kiểm kê; cần metadata đủ để tìm file, phân loại và quản lý mục đích.
+A **document register** can be part of the data inventory. Raw content does not need to be copied into the inventory table; sufficient metadata is needed to locate files, classify them, and manage purpose.
 
-| Trường metadata | Ý nghĩa | Ví dụ |
+| Metadata field | Meaning | Example |
 | --- | --- | --- |
-| `asset_id` | ID ổn định của tài liệu/tập tài liệu. | `contract_2026_042` |
-| `document_type` | PDF scan, PDF text, DOCX, XLSX, PPTX... | `pdf_scanned` |
-| `source` | Người/hệ thống tạo hoặc kênh upload. | Portal ký hợp đồng |
-| `business_owner` | Ai quyết định mục đích và quyền chia sẻ? | Contract Operations |
-| `technical_owner` | Ai quản lý kho lưu và xử lý? | Document Platform |
-| `purpose` | Vì sao có file và phải xử lý? | Thực hiện/tham chiếu hợp đồng |
-| `data_categories` | Dữ liệu hiện diện hoặc có khả năng hiện diện. | Personal + Contractual |
-| `classification` | Nhãn hiện hành và trạng thái review. | Confidential / approved |
-| `embedded_content` | Có ảnh, form, file nhúng, comments, revision? | `attachments_review_required` |
-| `locations` | Nơi lưu gốc và bản sao/preview/index/backup. | Object store, search index, backup |
-| `recipients` | Vai trò/nơi nhận được phép. | Nhân viên hợp đồng được cấp quyền |
-| `retention` | Căn cứ, mốc bắt đầu, thời hạn/hành động hết hạn. | Theo chính sách và nghĩa vụ áp dụng |
-| `deletion_process` | Xóa/gỡ ở kho, bản dẫn xuất và sau restore ra sao? | Workflow theo ID tài sản và lineage |
-| `version` / `lineage` | Từ bản nào sinh ra, biến đổi gì? | `contract_2026_042_redacted_v1` |
-| `evidence_ref` | Dấu vết quét, phê duyệt và xác minh. | ID kết quả scan và review |
+| `asset_id` | Stable ID of the document/document set. | `contract_2026_042` |
+| `document_type` | Scanned PDF, text PDF, DOCX, XLSX, PPTX... | `pdf_scanned` |
+| `source` | Creator/system or upload channel. | Contract signing portal |
+| `business_owner` | Who decides purpose and sharing permissions? | Contract Operations |
+| `technical_owner` | Who manages the storage and processing platform? | Document Platform |
+| `purpose` | Why does the file exist and require processing? | Contract execution/reference |
+| `data_categories` | Present or potentially present data types. | Personal + Contractual |
+| `classification` | Current label and review status. | Confidential / approved |
+| `embedded_content` | Are there images, forms, embedded files, comments, revisions? | `attachments_review_required` |
+| `locations` | Primary store and copies/previews/indexes/backups. | Object store, search index, backup |
+| `recipients` | Authorized roles/recipients. | Authorized contract staff |
+| `retention` | Basis, start trigger, duration/expiry action. | Per policy and applicable obligations |
+| `deletion_process` | How removal works across stores, derivatives, and post-restore? | Workflow by asset ID and lineage |
+| `version` / `lineage` | Which source spawned it, what transformations occurred? | `contract_2026_042_redacted_v1` |
+| `evidence_ref` | Traces of scans, approvals, and verification. | Scan result and review IDs |
 
-Ví dụ YAML quản trị tài liệu (giá trị minh họa):
+Sample document governance YAML (illustrative values):
 
 ```yaml
 asset_id: contract_2026_042
@@ -136,7 +136,7 @@ data_categories: [personal, contractual, financial]
 classification:
   level: CONFIDENTIAL
   review_state: approved
-purpose: "Lưu hồ sơ giao dịch và hỗ trợ thực hiện hợp đồng"
+purpose: "Store transaction records and support contract execution"
 locations:
   primary: protected_document_store
   derivatives:
@@ -146,9 +146,9 @@ locations:
 allowed_recipients:
   - authorized_contract_staff
 retention:
-  basis: "Chính sách và nghĩa vụ thực tế áp dụng"
-  event_start: "Sự kiện được quy định trong hồ sơ"
-  disposition: "Xóa/hạn chế/lưu tiếp có căn cứ"
+  basis: "Applicable policy and actual obligations"
+  event_start: "Event defined in the record"
+  disposition: "Delete/restrict/retain with justification"
 lineage:
   parent_asset: null
   output_variants:
@@ -160,268 +160,268 @@ review_triggers:
   - retention_change
 ```
 
-**Không lưu số căn cước, thông tin tài khoản, chữ ký hoặc payload tài liệu trong entry inventory** chỉ để có ví dụ. Những giá trị đó nằm trong kho có quyền phù hợp; inventory chỉ cần mô tả và tham chiếu.
+**Never store national ID numbers, account details, signatures, or document payloads inside inventory entries** just for examples. Those values belong in appropriately permissioned stores; the inventory needs only descriptions and references.
 
-## 6. Lập data map cho các bản gốc và dẫn xuất
+## 6. Building a data map for originals and derivatives
 
-Một file upload thường không dừng ở object storage. Pipeline có thể tạo **nhiều bản dẫn xuất** phục vụ hiển thị, tìm kiếm, kiểm tra hoặc chia sẻ.
+An uploaded file rarely stops at object storage. Pipelines often create **multiple derived copies** for viewing, searching, inspection, or sharing.
 
 ```mermaid
 flowchart LR
-    U["Người dùng / hệ thống nhập"] --> IN["Cổng upload"]
-    IN --> Q["Quarantine / kiểm tra định dạng và an toàn"]
-    Q --> ORG[("Kho bản gốc có phân quyền")]
-    ORG --> T["Trích xuất text / OCR có kiểm soát"]
+    U["User / ingesting system"] --> IN["Upload gateway"]
+    IN --> Q["Quarantine / format & safety checks"]
+    Q --> ORG[("Permissioned original store")]
+    ORG --> T["Controlled text extraction / OCR"]
     T --> IDX[("Search index / metadata")]
     ORG --> V["Render preview / thumbnail"]
     V --> CACHE[("Preview cache")]
-    ORG --> R["Review và tạo bản rút gọn/redact"]
-    R --> OUT[("Bản xuất đã phê duyệt")]
-    OUT --> EXT["Người nhận / đối tác"]
-    ORG --> BK[("Backup theo chính sách")]
-    IDX --> E["Xóa/hết hạn theo lineage"]
+    ORG --> R["Review and create minimized/redacted copy"]
+    R --> OUT[("Approved export")]
+    OUT --> EXT["Recipient / partner"]
+    ORG --> BK[("Policy-governed backup")]
+    IDX --> E["Delete/expire by lineage"]
     CACHE --> E
     OUT --> E
     BK --> E
 ```
 
-Các đường trong sơ đồ là **những nơi có thể có dữ liệu** tùy kiến trúc. Không mặc nhiên toàn bộ pipeline phải tạo OCR hoặc thumbnail cho mọi file.
+Paths in the diagram indicate **places where data can exist** depending on architecture. Not every pipeline needs to generate OCR or thumbnails for every file by default.
 
-Đối với mỗi edge, cần ghi:
+For each edge, record:
 
-- **Nội dung nào:** toàn bộ file, văn bản OCR, trang preview, metadata hay bản đã rút gọn?
-- **Ai nhận:** dịch vụ, đội, đối tác hoặc công cụ xử lý nào?
-- **Vì sao:** xem trước, phân loại, tìm kiếm, ký, kế toán, chia sẻ hoặc điều tra?
-- **Độ nhạy cảm:** có kế thừa nhãn bản gốc không; có thay đổi sau biến đổi không?
-- **Bản sao tồn tại bao lâu:** cache, index, log, temporary storage và backup có retention gì?
-- **Chấm dứt thế nào:** khi bản gốc bị xóa hoặc quyền thay đổi, bản dẫn xuất có được vô hiệu hóa/xóa theo không?
+- **What content:** full file, OCR text, preview pages, metadata, or minimized copy?
+- **Who receives it:** which service, team, partner, or processing tool?
+- **Why:** previewing, classifying, searching, signing, accounting, sharing, or investigating?
+- **Sensitivity:** does it inherit the original's label; does sensitivity change after transformation?
+- **How long copies persist:** what retention applies to caches, indexes, logs, temporary storage, and backups?
+- **How it terminates:** when the original is deleted or permissions change, are derivatives invalidated/deleted accordingly?
 
-**Lineage quan trọng hơn tên file.** `hop-dong-final-v3-clean.pdf` không chứng minh file đã được làm sạch. Hệ thống nên dùng ID/version có kiểm soát và lưu bằng chứng chuyển đổi/phê duyệt.
+**Lineage matters more than filenames.** `contract-final-v3-clean.pdf` does not prove the file was sanitized. Systems should use controlled IDs/versions and store transformation/approval evidence.
 
-## 7. Quy trình tiếp nhận file an toàn và tối thiểu
+## 7. Safe and minimal file ingestion workflow
 
-PDF/Office từ bên ngoài là **đầu vào không đáng tin cậy**, cả về nội dung và cấu trúc kỹ thuật. Trước khi cho vào kho phục vụ người dùng, thiết kế một pipeline kiểm soát:
+PDF/Office files from external sources are **untrusted inputs**, both in content and technical structure. Before admitting them into user-facing stores, design a controlled pipeline:
 
-### Bước 1 — Giới hạn ngay tại cửa nhận
+### Step 1 — Constrain right at the intake gate
 
-Xác định loại file thực sự cần cho mục đích, giới hạn kích thước/số trang/số file và quyền upload. Không cho phép mọi định dạng chỉ vì tiện. Kiểm tra phần mở rộng, MIME và dấu hiệu cấu trúc thực tế; **không dựa vào tên file do client gửi**.
+Identify file types genuinely required for the purpose, and enforce limits on size, page count, file count, and upload permissions. Do not permit every format merely for convenience. Verify extension, MIME type, and actual structural signatures; **do not trust client-supplied filenames**.
 
-Nếu chỉ cần bằng chứng giao dịch, cân nhắc API dữ liệu có schema hoặc mẫu xác nhận thay cho việc buộc người dùng tải **toàn bộ sao kê**.
+If only transaction proof is needed, consider a schema-bound data API or confirmation form instead of forcing users to upload **an entire bank statement**.
 
-### Bước 2 — Tạm giữ file chưa đáng tin
+### Step 2 — Quarantine untrusted files
 
-Đặt file ở vùng **quarantine** có quyền hạn chế, không công khai qua URL trực tiếp. Kiểm tra cấu trúc, giới hạn tài nguyên khi giải nén/parse, xử lý lỗi và ghi nhận ID upload. Hạn chế chạy macro, active content hoặc mở bằng ứng dụng desktop với quyền rộng.
+Place files in a restricted **quarantine** zone without public direct URLs. Validate structure, bound decompression/parsing resources, handle errors, and record an upload ID. Restrict executing macros, active content, or opening in desktop apps with broad privileges.
 
-Kiểm tra phần mềm độc hại có ích nhưng **không bảo đảm file an toàn tuyệt đối**; file mã hóa/password-protected hoặc định dạng không đọc được phải có trạng thái xử lý riêng, không mặc định “quét không thấy gì tức là an toàn”.
+Malware scanning helps yet **does not guarantee a file is completely safe**; encrypted/password-protected files or unreadable formats require a dedicated handling status rather than assuming "scan found nothing means safe."
 
-### Bước 3 — Trích xuất và nhận diện dữ liệu
+### Step 3 — Extract and detect data
 
-Phân tích metadata, text layer, trang, bảng, notes/comments/embedded objects, kết nối ngoài và nội dung ẩn theo định dạng hỗ trợ. Chỉ chạy OCR khi có mục đích rõ, vì nó tạo thêm một bản text có thể chứa thông tin nhạy cảm.
+Analyze metadata, text layers, pages, tables, notes/comments/embedded objects, external links, and hidden content per supported format. Run OCR only with a clear purpose, as it creates an additional text copy that may hold sensitive information.
 
-Các công cụ DLP và pattern matching có thể gợi ý email, mã định danh, số tài khoản hoặc thông tin có dấu hiệu tài chính; cần đánh giá **false positive và false negative**, nhất là trong ảnh hoặc văn bản nhiều ngữ cảnh.
+DLP tools and pattern matching can flag emails, ID numbers, account numbers, or financial indicators; evaluate **false positives and false negatives**, especially in images or context-heavy text.
 
-### Bước 4 — Quyết định nhãn và quyền
+### Step 4 — Decide labels and permissions
 
-Xác định data category, classification, chủ sở hữu, mục đích, người nhận, thời hạn và biện pháp bảo vệ. Khi chưa xem được nội dung hoặc thiếu thông tin, **không hạ nhãn** chỉ vì scan thất bại. Có thể giữ ở trạng thái chờ review hoặc từ chối nhập tùy chính sách.
+Determine data categories, classification, owner, purpose, recipients, retention period, and safeguards. When content cannot be inspected or information is lacking, **do not downgrade the label** just because scanning failed. Hold in a review queue or reject ingestion depending on policy.
 
-### Bước 5 — Tạo bản cần dùng, không phát tán nguyên bản
+### Step 5 — Generate the needed copy, not raw redistribution
 
-Nếu consumer chỉ cần hai số liệu trong hóa đơn, trích xuất và kiểm tra **hai trường đó** thay vì cho cả nhóm tải PDF. Nếu cần bản chia sẻ, tạo tài liệu mới đã loại dữ liệu không phục vụ mục đích. Nên dùng **mẫu xuất allowlist** khi khả thi, thay vì cố “che cho hết” trên bản gốc.
+If a consumer needs only two figures from an invoice, extract and verify **those two fields** instead of letting the whole team download the PDF. When a shareable document is needed, generate a new document excluding out-of-purpose data. Prefer an **allowlist export template** when feasible rather than trying to "black out everything" on the original.
 
-### Bước 6 — Xác minh và đưa vào kho được cấp quyền
+### Step 6 — Verify and admit into permissioned storage
 
-Kiểm thử nội dung đầu ra (bao gồm metadata, cấu trúc ẩn, text layer, ảnh và file nhúng), phân loại lại nếu phù hợp, phê duyệt đúng phiên bản rồi mới chia sẻ. Ghi lineage và giới hạn bản sao preview/OCR/temp theo chính sách.
+Test the output content (including metadata, hidden structures, text layer, images, and embedded files), reclassify if appropriate, approve the exact version, and only then share. Record lineage and restrict preview/OCR/temp copies per policy.
 
 ```mermaid
 flowchart TD
-    A["Nhận PDF/Office file"] --> B["Kiểm tra quyền, loại file, kích thước"]
-    B --> C{"Có thể xử lý an toàn trong giới hạn?"}
-    C -- "Không" --> Z["Từ chối / cách ly / review thủ công"]
-    C -- "Có" --> D["Quarantine, scan và trích xuất metadata"]
-    D --> E["Phân tích nội dung + dữ liệu ẩn + OCR khi cần"]
-    E --> F{"Đủ bằng chứng để phân loại?"}
-    F -- "Không" --> Z
-    F -- "Có" --> G["Gắn category, classification, owner, purpose"]
-    G --> H["Loại bỏ/giảm dữ liệu hoặc tạo bản xuất"]
-    H --> I["Kiểm tra độc lập đầu ra và phê duyệt"]
-    I --> J["Lưu và chia sẻ đúng phạm vi, theo dõi vòng đời"]
+    A["Receive PDF/Office file"] --> B["Check permissions, file type, size"]
+    B --> C{"Can process safely within limits?"}
+    C -- "No" --> Z["Reject / quarantine / manual review"]
+    C -- "Yes" --> D["Quarantine, scan, and extract metadata"]
+    D --> E["Analyze content + hidden data + OCR if needed"]
+    E --> F{"Sufficient evidence to classify?"}
+    F -- "No" --> Z
+    F -- "Yes" --> G["Assign category, classification, owner, purpose"]
+    G --> H["Remove/minimize data or generate export"]
+    H --> I["Independently verify output and approve"]
+    I --> J["Store and share within scope; track lifecycle"]
 ```
 
-## 8. Minimization theo mục đích: một file không nên phục vụ mọi người nhận
+## 8. Purpose-based minimization: one file should not serve every recipient
 
-Ví dụ một doanh nghiệp nhận **hóa đơn PDF** có tên, địa chỉ, mã số thuế, số tài khoản, thông tin sản phẩm, giá và chữ ký. Các bên cần dữ liệu khác nhau:
+For example, a business receives a **PDF invoice** containing name, address, tax ID, bank account number, product items, prices, and signatures. Different parties need different data:
 
-| Người nhận/mục đích | Thông tin thật sự có thể cần | Phương án giảm dữ liệu |
+| Recipient/purpose | Data genuinely needed | Minimization approach |
 | --- | --- | --- |
-| Hạch toán giao dịch | Số chứng từ, ngày, khoản tiền, loại thuế và thông tin theo nghĩa vụ áp dụng. | Trích xuất trường cần và lưu chứng từ gốc trong kho có quyền. |
-| Nhân viên đối soát | Mã giao dịch, số tiền, tiền tệ, tham chiếu đơn. | Bảng đối soát có schema; không chia sẻ bản PDF đầy đủ. |
-| Chăm sóc khách | Mã đơn, trạng thái xử lý, số tiền nếu liên quan yêu cầu. | Giao diện theo quyền, không cung cấp thông tin ngân hàng nếu không cần. |
-| Bộ phận phân tích doanh thu | Ngày/kỳ, nhóm hàng, số tiền tổng hợp. | Dataset tổng hợp, đánh giá nhóm nhỏ. |
-| Nhà cung cấp dịch vụ lưu trữ | Dữ liệu cần lưu theo hợp đồng xử lý. | Mã hóa, quyền, giới hạn truy cập, khu vực lưu và retention. |
-| Đối tác nhận bản trích yếu | Những dòng và trường trong phạm vi hợp đồng. | Xuất bản rút gọn/redact được kiểm tra và phê duyệt. |
+| Transaction accounting | Voucher number, date, amount, tax type, and info required by applicable obligations. | Extract needed fields and store original voucher in a permissioned vault. |
+| Reconciliation staff | Transaction ID, amount, currency, order reference. | Schema-bound reconciliation table; do not share full PDFs. |
+| Customer care | Order code, processing status, amount if relevant to the inquiry. | Permissioned UI; withhold bank details if unnecessary. |
+| Revenue analytics team | Date/period, product group, aggregated amounts. | Aggregated dataset; evaluate small groups. |
+| Archival service provider | Data required to store per processing agreement. | Encryption, permissions, access limits, storage region, and retention. |
+| Partner receiving summary | Specific lines and fields within contract scope. | Verified and approved minimized/redacted export. |
 
-**Không giả định** mọi hóa đơn đều có cùng yêu cầu lưu trữ pháp lý hoặc luôn được phép xóa ngay. Phải phân biệt nghĩa vụ giữ bản gốc với việc **không cần nhân bản bản gốc cho tất cả consumer**.
+**Do not assume** all invoices share identical statutory retention rules or may always be deleted immediately. Distinguish the obligation to keep an original record from **avoiding duplicating that original for every consumer**.
 
-### Ưu tiên thu dữ liệu có schema nếu đã biết mục tiêu
+### Prefer collecting schema-bound data when the goal is known
 
-Nếu cần duy nhất `invoice_number`, `date` và `total_amount`, cân nhắc giao diện nhập ba trường hoặc trích xuất với review. Việc giữ file gốc chỉ nên thực hiện khi có mục đích/bằng chứng hợp lệ; không phải cứ tải lên là phải nhân bản file vào data warehouse.
+If only `invoice_number`, `date`, and `total_amount` are needed, consider a three-field input UI or extraction with review. Retaining raw files should occur only with valid purpose/evidence; uploading a file does not mean replicating it into the data warehouse.
 
-## 9. Masking, redaction, anonymization và chuyển đổi định dạng
+## 9. Masking, redaction, anonymization, and format conversion
 
-Các kỹ thuật này **không thể thay thế tùy ý cho nhau**.
+These techniques **cannot be substituted arbitrarily for one another**.
 
-| Kỹ thuật | Ý nghĩa chính | Có xóa dữ liệu gốc khỏi mọi nơi không? |
+| Technique | Core meaning | Removes original data everywhere? |
 | --- | --- | --- |
-| **Masking hiển thị** | Chỉ hiện một phần giá trị cho người xem. | Không; bản gốc thường vẫn còn trong hệ thống. |
-| **Redaction thực** | Loại nội dung được chọn ra khỏi bản tài liệu **đầu ra** bằng cách phù hợp với định dạng. | Chỉ cho bản đã xử lý và đã xác minh; không tự xóa bản nguồn, cache hoặc backup. |
-| **Pseudonymization/tokenization** | Thay định danh bằng giá trị tham chiếu; thường còn khả năng liên kết. | Không; thường vẫn là dữ liệu cần bảo vệ theo bối cảnh. |
-| **Anonymization** | Biến đổi để không còn nhận diện được cá nhân theo đánh giá áp dụng. | Phải đánh giá nguy cơ tái nhận diện; không mặc nhiên đạt chỉ vì bỏ tên. |
-| **Trích xuất có chọn lọc** | Chỉ lấy trường/đoạn cần và tạo bản mới. | Có thể giảm rõ rệt phạm vi chia sẻ; file nguồn vẫn phải quản lý. |
-| **Chuyển DOCX/XLSX sang PDF** | Chuyển hình thức trình bày, có thể làm mất một số tính năng biên tập. | Không bảo đảm loại mọi nội dung nhạy cảm, metadata, ghi chú hoặc file nhúng. |
+| **Display masking** | Shows only part of a value to the viewer. | No; the original usually remains in the system. |
+| **True redaction** | Strips selected content from the **output** document using format-appropriate methods. | Only for the processed and verified output; does not delete sources, caches, or backups. |
+| **Pseudonymization/tokenization** | Replaces identifiers with reference values; typically remains linkable. | No; usually still data needing protection per context. |
+| **Anonymization** | Transforms data so individuals are no longer identifiable under applicable assessment. | Must assess re-identification risk; not achieved simply by dropping names. |
+| **Selective extraction** | Pulls only needed fields/sections to build a new copy. | Significantly narrows sharing scope; source file still requires governance. |
+| **Converting DOCX/XLSX to PDF** | Changes presentation format; may strip some editing features. | Does not guarantee removing all sensitive content, metadata, notes, or embedded files. |
 
-### Một quy trình redaction có thể kiểm chứng
+### A verifiable redaction workflow
 
-1. Xác định **chính xác loại thông tin phải loại**, phạm vi và đối tượng nhận.
-2. Giữ file nguồn ở nơi có quyền, tạo **bản làm việc** hoặc bản xuất mới.
-3. Dùng thao tác redaction **thực sự loại nội dung**, không dùng shape/đổi màu/ẩn chữ.
-4. Loại comments, thay đổi chưa xử lý, metadata hoặc file nhúng **không còn cần trong bản nhận**.
-5. Kiểm tra **bề mặt hiển thị và dữ liệu có thể trích xuất**; với PDF cần lưu ý text layer, ảnh, annotation và các phiên bản nội bộ.
-6. Kiểm tra lại độc lập nếu nội dung nhạy cảm cao; ghi kết quả/ID, không lưu bản nhạy cảm trong báo cáo review.
-7. Phê duyệt **đúng file/phiên bản** trước khi gửi, xác nhận kênh và thời hạn chia sẻ.
+1. Identify **exactly which data types must be removed**, the scope, and the target audience.
+2. Keep the source file in a permissioned location; create a **working copy** or new export.
+3. Apply redaction that **truly removes content**, never using shapes, color-matching, or hidden text.
+4. Remove comments, unresolved tracked changes, metadata, or embedded files **no longer needed by the recipient**.
+5. Inspect **visible surfaces and extractable data**; for PDFs, check text layers, images, annotations, and internal revisions.
+6. Perform independent verification if sensitivity is high; record results/IDs without storing sensitive excerpts in review reports.
+7. Approve **the exact file/version** before sending; confirm channel and sharing duration.
 
-**Không nên khẳng định mọi công cụ “Save as PDF” đều sanitization an toàn**. Cấu hình xuất, phiên bản ứng dụng, các đối tượng được hỗ trợ và nội dung nguồn có thể ảnh hưởng kết quả. Khi có chữ ký số, việc chỉnh sửa/chuyển đổi có thể làm mất hiệu lực kiểm tra chữ ký; cần quyết định nghiệp vụ và phương án lưu bản đã ký riêng.
+**Do not claim every "Save as PDF" tool safely sanitizes documents.** Export settings, application versions, supported objects, and source content all affect the output. When digital signatures exist, editing/converting can invalidate signature verification; establish a business decision and store signed originals separately.
 
-## 10. Kiểm tra file Office trước khi chia sẻ
+## 10. Checking Office files before sharing
 
-### 10.1. Word: loại bản nháp và dấu vết nội bộ
+### 10.1. Word: removing drafts and internal traces
 
-Với hợp đồng `.docx`, review tối thiểu:
+For a `.docx` contract, review at minimum:
 
-- Bản hiển thị và **Track Changes** đã được xử lý theo quy trình chưa?
-- Comments, tên reviewer, ghi chú và phần văn bản ẩn có cần ở bản chia sẻ không?
-- Header/footer, phụ lục, footnote/endnote, field và custom properties có chứa thông tin chưa được công bố không?
-- Có đối tượng nhúng, liên kết ngoài, ảnh hoặc tài liệu gốc khác không?
-- Nội dung sau khi xuất PDF có còn lớp văn bản hoặc metadata nhạy cảm không?
+- Have displayed content and **Track Changes** been finalized per workflow?
+- Are comments, reviewer names, notes, and hidden text needed in the shared copy?
+- Do headers/footers, appendices, footnotes/endnotes, fields, and custom properties contain unpublished info?
+- Are there embedded objects, external links, images, or other source files?
+- After exporting to PDF, do sensitive text layers or metadata remain?
 
-Nếu cần đưa cho đối tác **bản ký cuối**, tạo đúng phiên bản được phê duyệt; đừng gửi file chỉnh sửa mở với toàn bộ nhận xét và lịch sử đàm phán vì tiện.
+If a partner needs **the final signed version**, produce the exact approved version; do not send an open editable file full of legal comments and negotiation history out of convenience.
 
-### 10.2. Excel: kiểm tra cả dữ liệu không hiện trên worksheet đang mở
+### 10.2. Excel: checking data not visible on the active worksheet
 
-Với bảng tính `.xlsx`:
+For `.xlsx` spreadsheets:
 
-- Hidden/very hidden sheet, dòng/cột ẩn, named range, notes/comments, data validation và bảng được nhúng.
-- Công thức, dữ liệu nguồn của biểu đồ, cache của pivot, external links, query và kết nối dữ liệu.
-- Sheet có thông tin cá nhân, tài chính, nhân sự hoặc dữ liệu nguồn chi tiết dù màn hình chỉ hiển thị tổng hợp.
-- Quyền sửa công thức hoặc các cell ảnh hưởng tới số liệu phải công bố.
-- Những trường nào có thể chuyển thành **báo cáo tổng hợp riêng** thay vì chia sẻ workbook hoạt động.
+- Hidden/very hidden sheets, hidden rows/columns, named ranges, notes/comments, data validations, and embedded tables.
+- Formulas, chart source data, pivot caches, external links, queries, and data connections.
+- Sheets holding personal, financial, HR, or detailed source data even when the screen shows only summaries.
+- Permissions to edit formulas or cells affecting published figures.
+- Which fields can become a **separate summary report** instead of sharing a live workbook.
 
-Nếu người nhận chỉ cần tổng doanh thu theo quý, hãy tạo **bản xuất chỉ gồm kết quả cần thiết**. Hành động `Hide Sheet` hoặc `Protect Sheet` không phải cách xóa dữ liệu khỏi file phân phối.
+If recipients only need quarterly total revenue, generate **an export containing only the required results**. `Hide Sheet` or `Protect Sheet` does not remove data from distributed files.
 
-### 10.3. PowerPoint: notes và đối tượng nhúng
+### 10.3. PowerPoint: notes and embedded objects
 
-Với slide `.pptx`:
+For `.pptx` slides:
 
-- Speaker notes có chứa kế hoạch nội bộ, dữ liệu khách hàng hoặc bình luận dành riêng cho người thuyết trình?
-- Hidden slides và file nhúng có nội dung vượt phạm vi chia sẻ?
-- Alt text, comments, metadata, đường dẫn liên kết ngoài và ảnh nguồn có lộ thông tin?
-- Bản xuất PDF có bao gồm notes hoặc các phần không mong muốn theo tùy chọn xuất?
-- Các số liệu được đưa lên slide có vượt mức cho phép công bố không?
+- Do speaker notes contain internal plans, customer data, or presenter-only comments?
+- Do hidden slides and embedded files hold out-of-scope content?
+- Could alt text, comments, metadata, external link paths, and original uncropped images leak info?
+- Do PDF exports include notes or unintended parts depending on export options?
+- Do figures placed on slides exceed authorized publication scope?
 
-Tạo **bản trình chiếu công bố** từ nội dung đã duyệt; không coi thao tác “ẩn slide” là ngăn người nhận đọc.
+Create a **publication slide deck** from approved content; do not treat "hide slide" as preventing recipients from reading it.
 
-## 11. Văn bản OCR và công cụ tìm kiếm tạo thêm phạm vi dữ liệu
+## 11. OCR text and search engines expand data footprint
 
-OCR, full-text search, semantic search hoặc hệ thống hỗ trợ AI có thể giúp tìm nội dung trong tài liệu; đồng thời có thể **nhân bản dữ liệu nhạy cảm** vào những nơi mà người dùng không trực tiếp nhìn thấy.
+OCR, full-text search, semantic search, or AI assistants help locate content inside documents; at the same time, they can **replicate sensitive data** into places users do not directly see.
 
-Một pipeline có thể tạo:
+A pipeline can produce:
 
-1. **Bản gốc** PDF hoặc DOCX.
-2. **Bản trích xuất text** có cả dữ liệu trong ảnh hoặc form.
-3. **Index** gồm token, đoạn trích, metadata, tọa độ trang, quyền truy cập.
-4. **Preview** hoặc thumbnail.
-5. **Bản chia đoạn** (chunks) hoặc các dạng dữ liệu dẫn xuất dùng cho tìm kiếm.
-6. **Log** về lỗi parser, kết quả tìm kiếm hoặc request.
-7. **Backup** của các tập trên.
+1. **Original** PDF or DOCX.
+2. **Extracted text** including text inside images or forms.
+3. **Index** holding tokens, snippets, metadata, page coordinates, and access permissions.
+4. **Previews** or thumbnails.
+5. **Chunks** or derived representations used for search.
+6. **Logs** of parser errors, search results, or requests.
+7. **Backups** of all the above.
 
-### Phân loại phải đi theo bản dẫn xuất
+### Classification must follow derived copies
 
-Nếu OCR trích số tài khoản từ bản scan Confidential, text OCR **không tự thành Public**. Nếu index tìm kiếm chứa toàn bộ văn bản nhưng endpoint chỉ giới hạn quyền ở kho file gốc, có nguy cơ người dùng tìm được đoạn nhạy cảm trong index.
+If OCR extracts an account number from a Confidential scan, the OCR text **does not automatically become Public**. If a search index holds full text while only the original file store enforces endpoint permissions, users risk discovering sensitive snippets via search.
 
-Các kiểm soát cần thiết:
+Required controls:
 
-- **Kế thừa/đánh giá lại nhãn** ở bản text, index, chunk và preview theo nội dung thực tế.
-- Áp dụng **quyền truy cập nhất quán** giữa file gốc, kết quả tìm kiếm và bản preview.
-- Chỉ lập chỉ mục tập trường/đoạn thực sự phục vụ mục đích.
-- Giới hạn việc gửi nội dung sang dịch vụ OCR/AI bên thứ ba; xác định nơi nhận, hợp đồng và retention.
-- Khi file hết hạn hoặc bị đổi quyền, **gỡ hoặc cập nhật các dẫn xuất tương ứng**, kể cả cache.
-- Kiểm tra khả năng rò dữ liệu qua snippet, autocomplete, bản tóm tắt và log.
+- **Inherit/reassess labels** on extracted text, indexes, chunks, and previews based on actual content.
+- Enforce **consistent access permissions** across original files, search results, and previews.
+- Index only the subset of fields/sections genuinely serving the purpose.
+- Restrict sending content to third-party OCR/AI services; verify recipients, contracts, and retention.
+- When a file expires or its permissions change, **remove or update corresponding derivatives**, including caches.
+- Check for leakage via snippets, autocomplete, summaries, and logs.
 
-**Giới hạn kỹ thuật:** OCR có thể đọc sai ký tự, nhầm dòng hoặc bỏ sót phần khó thấy. DLP tự động có thể bỏ qua chữ trong ảnh chất lượng thấp hoặc trong file được mã hóa. Không dùng kết quả “không phát hiện thông tin nhạy cảm” như bằng chứng chắc chắn để công bố dữ liệu.
+**Technical limitation:** OCR can misread characters, scramble lines, or miss faint regions. Automated DLP can miss text in low-quality images or encrypted files. Never treat "no sensitive info detected" as definitive proof to publish data.
 
-## 12. Metadata, quyền truy cập, liên kết chia sẻ và phiên bản
+## 12. Metadata, access permissions, sharing links, and versions
 
-### Quyền đọc và quyền chia sẻ là hai hành động khác nhau
+### Read permission and sharing permission are distinct actions
 
-Một người có quyền xem file theo nhiệm vụ không nhất thiết có quyền **tải bản gốc, xuất PDF, sao chép link công khai hoặc gửi cho bên thứ ba**. Nên thiết kế phân quyền theo vai trò, tài sản, mục đích và thao tác.
+Someone authorized to view a file for a task is not automatically authorized to **download originals, export PDFs, copy public links, or send to third parties**. Design permissions by role, asset, purpose, and action.
 
-| Thao tác | Cần kiểm soát | Ghi chú |
+| Action | Required controls | Notes |
 | --- | --- | --- |
-| Xem nội dung | Xác thực, quyền theo tài sản, phạm vi hiển thị. | Preview cũng phải tuân thủ quyền của file. |
-| Tải bản gốc | Quyền tải riêng nếu phù hợp, ghi audit. | Tải file tạo bản sao trên thiết bị người nhận. |
-| Tạo bản rút gọn | Người được phép chọn trường/phần và công cụ xử lý. | Không tự gắn nhãn thấp hơn khi chưa xác minh. |
-| Xuất bản/chia sẻ ngoài | Phê duyệt, kênh, danh sách người nhận, thời hạn. | URL “không đoán được” không thay thế xác thực khi nội dung cần hạn chế. |
-| Sửa/ghi đè file | Kiểm soát version, kiểm tra tài liệu đã ký. | Không để sửa thầm lặng tài liệu chứng cứ quan trọng. |
-| Gỡ/xóa | Quyền, căn cứ và xử lý toàn bộ dẫn xuất có thể kiểm soát. | Cần tính đến backup, index và các bản đã tải. |
+| View content | Authentication, asset-level permissions, display scope. | Previews must also obey file permissions. |
+| Download original | Separate download right if appropriate, audit logging. | Downloading creates a copy on the recipient's device. |
+| Create minimized copy | Authorized selector of fields/sections and processing tools. | Never auto-assign a lower label without verification. |
+| Publish/share externally | Approval, channel, recipient list, expiration. | "Unguessable" URLs do not replace authentication when restriction is required. |
+| Edit/overwrite file | Version control, check signed documents. | Avoid silent edits to important evidentiary records. |
+| Remove/delete | Authorization, valid basis, handling all controllable derivatives. | Must account for backups, indexes, and downloaded copies. |
 
-**Liên kết có thời hạn** có thể giúp giới hạn truy cập, nhưng không tự xóa file đã được tải về và không thay cho việc thu hồi quyền khi cần. Token trong URL/log hoặc liên kết gửi nhầm người có thể tạo rủi ro; kênh cung cấp và giám sát phải được bảo vệ.
+**Expiring links** help bound access duration, yet do not delete already-downloaded files and do not replace revoking permissions when needed. Tokens in URLs/logs or misdirected links create risk; delivery channels and monitoring must be protected.
 
 ### Versioning
 
-Một tài liệu có thể có `draft_v1`, `review_v2`, `signed_v3`, `shared_redacted_v3`. Mỗi phiên bản có thể có **nội dung, quyền, nhãn, chữ ký và thời hạn khác nhau**. Một bản đã gỡ khỏi giao diện vẫn có thể tồn tại trong lịch sử phiên bản.
+A document may have `draft_v1`, `review_v2`, `signed_v3`, `shared_redacted_v3`. Each version can have **different content, permissions, labels, signatures, and retention**. A version removed from the UI may still reside in version history.
 
-Không nên chỉ ghi `filename: final.pdf`; cần ID, hash/checksum theo mục đích kỹ thuật nếu dùng, phiên bản, owner, thời điểm hiệu lực và nguồn dẫn xuất. Hash giúp đối chiếu file nhưng **không chứng minh nội dung đã được sanitization hoặc được phép chia sẻ**.
+Do not record only `filename: final.pdf`; track IDs, hashes/checksums for technical integrity if used, version, owner, effective date, and derivation source. Hashes help verify file identity yet **do not prove content was sanitized or cleared for sharing**.
 
-## 13. Vòng đời, retention và xóa bản gốc/bản dẫn xuất
+## 13. Lifecycle, retention, and deletion of originals/derivatives
 
-Một file chứa dữ liệu cá nhân có thể cần lưu vì hợp đồng, chứng từ hoặc yêu cầu nghiệp vụ; các bản preview, OCR, export hoặc bản tạm lại **không nhất thiết cần lưu cùng thời hạn**.
+A file containing personal data may need retention for contracts, vouchers, or business obligations; previews, OCR copies, exports, or temporary files **do not necessarily share the same retention**.
 
-| Loại bản sao | Mục đích | Câu hỏi vòng đời |
+| Copy type | Purpose | Lifecycle questions |
 | --- | --- | --- |
-| Bản gốc được duyệt lưu | Hồ sơ giao dịch, chứng cứ hoặc nghiệp vụ. | Căn cứ giữ và mốc bắt đầu tính retention là gì? |
-| Bản nháp/revision | Cộng tác và review. | Còn cần sau khi hoàn tất bản chính thức không? |
-| Text OCR/index | Tìm kiếm nội dung. | Nếu file bị xóa/đổi quyền, index được xóa hoặc lọc ra sao? |
-| Preview/thumbnail | Xem nhanh. | TTL và cơ chế invalidate có phù hợp không? |
-| File tạm khi convert | Xử lý kỹ thuật. | Có được dọn khi lỗi, timeout hoặc job bị hủy không? |
-| File export/chia sẻ | Gửi người nhận đã được phê duyệt. | Link hết hạn, bản xuất còn trên server và bên nhận giữ ra sao? |
-| Log/quét DLP | Chẩn đoán và bằng chứng kiểm soát. | Log có lưu tên trường/ID đủ dùng thay vì raw content không? |
-| Backup/snapshot | Phục hồi khi có sự cố. | Thời hạn, quyền, cách xử lý dữ liệu đã xóa sau restore? |
-| Dev/test fixture | Kiểm thử. | Có thể dùng file tổng hợp/giả và hết hạn ngay sau thử nghiệm không? |
+| Approved stored original | Transaction record, evidence, or operations. | What is the retention basis and clock start trigger? |
+| Drafts/revisions | Collaboration and review. | Still needed after the official version is finalized? |
+| OCR text/index | Content search. | When the file is deleted/permissions change, how is the index purged or filtered? |
+| Previews/thumbnails | Quick viewing. | Are TTLs and invalidation mechanisms appropriate? |
+| Temp conversion files | Technical processing. | Cleaned up on error, timeout, or cancelled jobs? |
+| Exported/shared files | Delivery to approved recipients. | Link expiry, server-side export cleanup, recipient retention? |
+| DLP scan/logs | Diagnostics and control evidence. | Do logs store sufficient field/ID names instead of raw content? |
+| Backups/snapshots | Incident recovery. | Duration, permissions, handling deleted data post-restore? |
+| Dev/test fixtures | Testing. | Can synthetic files be used and expired right after tests? |
 
-### Xóa phải có lineage
+### Deletion requires lineage
 
-Một yêu cầu xóa/hết hạn nên xác định **asset ID** rồi truy ra:
+A deletion/expiration request should start from **asset ID** and trace:
 
 ```text
 Original document
   ├── OCR text
   ├── Search index entries
-  ├── Preview / thumbnails
+  ├── Previews / thumbnails
   ├── Review copies
   ├── Export files and download links
   ├── Temporary conversion outputs
-  ├── Authorized recipient copies (theo khả năng/thỏa thuận)
-  └── Backups / snapshots (theo chính sách lưu giữ)
+  ├── Authorized recipient copies (per feasibility/agreement)
+  └── Backups / snapshots (per retention policy)
 ```
 
-Không tuyên bố “đã xóa hoàn toàn ở mọi nơi ngay lập tức” khi bản sao của bên nhận hoặc backup bất biến còn tồn tại. Cần mô tả **điểm đã xóa, điểm chưa thể xóa ngay, căn cứ giữ, mốc hết hạn và cách kiểm tra**, đặc biệt khi phục hồi bản sao cũ có thể làm tài liệu đã gỡ xuất hiện trở lại.
+Do not claim "completely deleted everywhere immediately" while recipient copies or immutable backups persist. Document **cleared targets, targets not immediately deletable, retention basis, expiry dates, and verification methods**, especially since restoring old backups could resurface removed documents.
 
-Khi phải lưu chứng từ vì nghĩa vụ hợp lệ, có thể cần hạn chế mục đích/quyền thay vì xóa mọi bản ngay. Điều này không biện minh cho việc giữ vô hạn các file OCR, preview, log hoặc bản export không còn cần.
+When vouchers must be retained under valid obligations, restrict purpose/access rather than deleting everything immediately. That does not justify keeping unnecessary OCR files, previews, logs, or exports indefinitely.
 
-## 14. Kiểm soát log, backup và môi trường kiểm thử
+## 14. Controlling logs, backups, and testing environments
 
-### Log an toàn hơn: metadata có chủ đích
+### Safer logging: intentional metadata
 
-Không ghi nội dung file vào log lỗi parser hoặc trace. Với yêu cầu chẩn đoán upload/conversion, thường chỉ cần metadata vừa đủ:
+Never write file content into parser error logs or traces. For upload/conversion diagnostics, minimal metadata usually suffices:
 
 ```json
 {
@@ -436,39 +436,39 @@ Không ghi nội dung file vào log lỗi parser hoặc trace. Với yêu cầu 
 }
 ```
 
-Ngay cả `document_ref` cũng có thể liên kết đến thông tin cá nhân; log cần giới hạn quyền và thời hạn. Tránh ghi raw extracted text, đoạn OCR bị lỗi, file đính kèm hoặc toàn bộ payload request vào log mặc định.
+Even `document_ref` can link back to individuals; logs need restricted access and retention. Avoid recording raw extracted text, failed OCR fragments, attachments, or full request payloads in default logs.
 
-### Backup và restore
+### Backup and restore
 
-Backup có thể giữ cả file gốc lẫn bản nháp trước khi redaction. Khi khôi phục:
+Backups can retain both originals and pre-redaction drafts. When restoring:
 
-1. Kiểm tra quyền và cấu hình kho tài liệu sau restore.
-2. Áp dụng lại trạng thái đã xóa/hết hạn, thay đổi phân loại và quyền từ thời điểm backup.
-3. Xác minh index và cache không phục vụ nội dung cũ trái chính sách.
-4. Đối chiếu file quan trọng và chữ ký số khi có; không tùy tiện chỉnh sửa bản chứng từ cần bảo toàn.
-5. Ghi bằng chứng hoàn tất kiểm tra trước khi đưa dịch vụ phục hồi trở lại hoạt động.
+1. Verify repository permissions and configurations after restore.
+2. Reapply deletions/expirations, classification changes, and permission updates since the backup timestamp.
+3. Verify indexes and caches do not serve stale content against policy.
+4. Reconcile critical files and digital signatures where present; do not arbitrarily alter preserved evidentiary files.
+5. Record verification completion evidence before returning the restored service to operation.
 
 ### Testing
 
-Ưu tiên **synthetic PDF, DOCX, XLSX, PPTX** với dữ liệu giả nhưng đủ cấu trúc để kiểm thử:
+Prefer **synthetic PDF, DOCX, XLSX, PPTX** with fake data preserving realistic structural test cases:
 
-- PDF có text layer, scan ảnh và trường form giả.
-- DOCX có comment/tracked changes và dữ liệu giả trong header/footer.
-- XLSX có hidden sheet, công thức, pivot/linked data giả.
-- PPTX có speaker notes, slide ẩn và file nhúng giả.
-- File bị lỗi, quá lớn, được mã hóa hoặc chứa đặc tính không được bộ parser hỗ trợ.
+- PDFs with text layers, scanned images, and synthetic form fields.
+- DOCX with comments/tracked changes and synthetic data in headers/footers.
+- XLSX with hidden sheets, formulas, and synthetic pivot/linked data.
+- PPTX with speaker notes, hidden slides, and synthetic embedded files.
+- Corrupted, oversized, encrypted files, or features unsupported by parsers.
 
-Không sao chép hợp đồng, bảng lương, hồ sơ khách hàng thật vào môi trường test chỉ để có ví dụ. Nếu có ngoại lệ bắt buộc theo quy trình được duyệt, cần minimization, kiểm soát môi trường, thời hạn và ghi inventory của bản sao.
+Do not copy real contracts, payroll tables, or customer records into test environments simply for examples. If an unavoidable exception follows an approved workflow, apply minimization, environment safeguards, expiration, and inventory tracking for the copy.
 
-## 15. Thiết kế kỹ thuật: tạo bản export PDF an toàn theo mục đích
+## 15. Technical design: generating purpose-safe PDF exports
 
-Một mẫu xử lý tốt là **tạo tài liệu công bố từ dữ liệu cần thiết** thay vì xuất nguyên file hoạt động rồi xóa dần nội dung.
+A strong pattern is **generating publishable documents from required data** rather than exporting live operational files and trying to strip content piecemeal.
 
-### Ví dụ nghiệp vụ
+### Business example
 
-Bộ phận hỗ trợ cần gửi cho khách **xác nhận hoàn tiền**. Dữ liệu giao dịch nguồn có thể chứa thông tin thẻ/token, ghi chú đối soát, mã lỗi nội bộ và thông tin người xử lý. Tài liệu gửi khách chỉ cần **mã đơn, số tiền hoàn, tiền tệ, ngày và trạng thái được xác minh**.
+Support needs to send a customer a **refund confirmation**. Source transaction data may hold card/token details, reconciliation notes, internal error codes, and handler details. The customer document needs only **order code, refund amount, currency, date, and verified status**.
 
-Một hợp đồng dữ liệu đầu ra:
+An output data contract:
 
 ```json
 {
@@ -482,9 +482,9 @@ Một hợp đồng dữ liệu đầu ra:
 }
 ```
 
-Dữ liệu trong ví dụ hoàn toàn là dữ liệu giả. Trường `amount_minor` cần quy ước rõ đơn vị theo currency và giá trị đã xác minh từ nguồn tin cậy.
+Data in the example is entirely synthetic. `amount_minor` requires an explicit minor-unit convention per currency and verified values from a trusted source.
 
-### Pseudocode pipeline
+### Pipeline pseudocode
 
 ```text
 function generateCustomerRefundPdf(orderId, caller):
@@ -516,96 +516,95 @@ function generateCustomerRefundPdf(orderId, caller):
     return protectedDownload(assetId, caller)
 ```
 
-Đây là **pseudocode định hướng**, không phải đoạn mã bảo đảm PDF an toàn. Hàm `validateOutput` cần được triển khai bằng kiểm tra thực, thích hợp với thư viện render và định dạng đầu ra. Việc bảo đảm đúng tài khoản người tải, tránh xử lý giá trị không tin cậy và chống ghi nhầm metadata cũng là trách nhiệm của hệ thống.
+This is **illustrative pseudocode**, not code guaranteeing a secure PDF. `validateOutput` must be implemented with real checks suited to the rendering library and output format. Ensuring accurate downloader identity, avoiding untrusted value injection, and preventing accidental metadata insertion remain system responsibilities.
 
-**Ưu điểm của tạo từ mẫu allowlist:** giảm khả năng comments, hidden sheets, tracked changes hoặc đối tượng nhúng từ file nguồn đi vào tài liệu đầu ra. Tuy nhiên, vẫn cần review template và cả metadata/artifact được sinh.
+**Advantage of allowlist template generation:** reduces the chance of comments, hidden sheets, tracked changes, or embedded objects from source files leaking into outputs. Still, templates and generated metadata/artifacts must be reviewed.
 
-## 16. Test plan và tiêu chí nghiệm thu cho PDF/Office
+## 16. Test plan and acceptance criteria for PDF/Office
 
-Một kế hoạch kiểm thử nên kết hợp **positive case** (đúng dữ liệu được chia sẻ) và **negative case** (không rò nội dung ngoài mục đích).
+A test plan should combine **positive cases** (expected shared data present) and **negative cases** (no out-of-purpose content leaked).
 
-| Trường hợp | Điều cần kiểm tra | Kết quả mong đợi |
+| Case | What to test | Expected outcome |
 | --- | --- | --- |
-| PDF bị che thông tin bằng shape | Trích xuất text và kiểm tra nội dung bị che. | Phát hiện bản che không đạt, không cho công bố. |
-| PDF scan có số định danh trong ảnh | Kết hợp quét ảnh/OCR và review khi cần. | Không coi “text extraction rỗng” là an toàn. |
-| PDF có file nhúng | Kiểm kê và đánh giá embedded attachment. | Không phát hành nếu attachment ngoài phạm vi chia sẻ. |
-| DOCX có Track Changes/comments | Kiểm tra các revision và comment. | Bản chia sẻ không chứa lịch sử nội bộ ngoài mục đích. |
-| XLSX có very hidden sheet | Phân tích workbook structure. | Không gửi nguyên file nếu sheet chứa dữ liệu nhạy cảm. |
-| PPTX có speaker notes | Kiểm tra notes và hidden slides. | Bản công bố không vô ý kèm ghi chú nội bộ. |
-| Export DOCX/XLSX thành PDF | Kiểm tra text, hình, metadata và bố cục đầu ra. | Không suy rằng convert tự xóa dữ liệu cần bảo vệ. |
-| File password-protected | Xử lý khả năng scan bị hạn chế. | Chuyển review/từ chối theo chính sách, không “auto approved”. |
-| Thay đổi quyền hoặc xóa nguồn | Kiểm tra preview, index, cache, link. | Các bản dẫn xuất được cập nhật/xóa theo quy trình. |
-| Restore backup cũ | Kiểm tra trạng thái xóa và bản công bố. | Không phục vụ bản cũ trái chính sách khi khôi phục. |
-| Người không đủ quyền tải bản gốc | Thử kiểm soát authorization, không chỉ UI. | Từ chối truy cập ngay tại server. |
-| Log lỗi parser/convert | Kiểm tra trường log và nội dung exception. | Không lộ raw file content hoặc dữ liệu bí mật. |
+| PDF covered with shapes | Extract text and inspect covered content. | Detects failed redaction; blocks publication. |
+| Scanned PDF with ID numbers in image | Combine image/OCR scanning and review as needed. | Does not treat "empty text extraction" as safe. |
+| PDF with embedded files | Inventory and evaluate embedded attachments. | Does not release if attachment exceeds sharing scope. |
+| DOCX with Track Changes/comments | Inspect revisions and comments. | Shared copy contains no internal history beyond purpose. |
+| XLSX with very hidden sheet | Parse workbook structure. | Does not send raw file if sheet holds sensitive data. |
+| PPTX with speaker notes | Inspect notes and hidden slides. | Published copy does not inadvertently include internal notes. |
+| Export DOCX/XLSX to PDF | Inspect text, images, metadata, and output layout. | Does not assume conversion strips protected data. |
+| Password-protected file | Handle restricted scan capability. | Routes to review/reject per policy; never "auto approved." |
+| Source permissions changed or deleted | Check previews, indexes, caches, links. | Derivatives updated/deleted per workflow. |
+| Old backup restored | Verify deletion status and published copies. | Does not serve stale copies violating policy upon restore. |
+| Unauthorized user downloads original | Test server-side authorization, not just UI. | Access denied directly at the server. |
+| Parser/converter error logs | Inspect log fields and exception content. | No raw file content or secrets exposed. |
 
-**Không có một bộ regex hoặc công cụ OCR đơn lẻ đủ chứng minh mọi file đã sạch.** Với dữ liệu có hậu quả cao, cần review con người, công cụ/format phù hợp và xác minh **bản đầu ra thực sự gửi đi**. Đầu ra phải được kiểm tra sau mỗi thay đổi bộ chuyển đổi hoặc phiên bản mẫu.
+**No single regex or OCR tool suffices to prove every file is clean.** For high-impact data, combine human review, appropriate tooling/formats, and verification of **the actual outgoing output copy**. Outputs must be retested after every converter or template update.
 
-## 17. Các anti-pattern dễ gây lộ dữ liệu
+## 17. Anti-patterns that commonly cause data leaks
 
-**“File PDF chỉ có những gì mắt nhìn thấy.”** Sai: còn text layer, annotations, form data, attachments và metadata. Bản che bằng hình màu đen vẫn có thể để lộ chữ.
+**"A PDF contains only what the eye can see."** False: text layers, annotations, form data, attachments, and metadata exist. Black-box overlays can still expose text.
 
-**“Chuyển DOCX sang PDF là loại hết lịch sử sửa.”** Không thể khẳng định nếu chưa kiểm tra nội dung, cách xuất, comment/metadata và các đối tượng đi kèm.
+**"Converting DOCX to PDF removes all edit history."** Cannot be assumed without verifying content, export settings, comments/metadata, and accompanying objects.
 
-**“Ẩn sheet hoặc slide là đã phân quyền.”** Hidden sheet/slide không bảo vệ được dữ liệu khi người nhận đã sở hữu file.
+**"Hiding a sheet or slide equals access control."** Hidden sheets/slides do not protect data once a recipient possesses the file.
 
-**“Dữ liệu đã OCR chỉ là metadata.”** Text OCR có thể chứa toàn bộ dữ liệu cá nhân và bí mật của ảnh nguồn; cần phân loại và giới hạn như một bản sao dữ liệu.
+**"OCR'd data is just metadata."** OCR text can contain all personal data and secrets from the source image; it must be classified and restricted like a data copy.
 
-**“Quét DLP không tìm thấy gì thì Public.”** File scan, mã hóa hoặc định dạng chưa hỗ trợ có thể làm công cụ bỏ sót nội dung. Quyết định Public cần mục đích, quyền công bố và bằng chứng review.
+**"DLP scan found nothing, so it's Public."** Scans, encryption, or unsupported formats can cause tools to miss content. Public decisions require purpose, publication authority, and review evidence.
 
-**“Có link bí mật là đủ an toàn.”** Link có thể bị chuyển tiếp, ghi log, đoán hoặc lộ. Tài liệu cần giới hạn phải kiểm soát quyền theo yêu cầu và quản lý hiệu lực liên kết.
+**"A secret link is secure enough."** Links can be forwarded, logged, guessed, or leaked. Restricted documents require proper authorization and link lifecycle governance.
 
-**“Đã xóa file ở object storage nên xong.”** Index, preview, OCR, export, phiên bản cũ, đối tác và backup có thể còn dữ liệu. Cần data map và lineage để xử lý.
+**"Deleted from object storage means we're done."** Indexes, previews, OCR, exports, old versions, partners, and backups may still retain data. Data maps and lineage are required.
 
-**“Lưu bản gốc ở mọi môi trường cho dễ debug.”** Bản sao production trong staging và máy cá nhân thường tăng phạm vi rủi ro. Ưu tiên fixture tổng hợp và dữ liệu tối thiểu.
+**"Keep originals in every environment for easier debugging."** Production copies in staging and personal machines expand risk. Prefer synthetic fixtures and minimal data.
 
-**“Cứ xóa mọi PDF ngay sẽ tối thiểu nhất.”** Có tài liệu cần giữ theo nghĩa vụ/hợp đồng. Tối thiểu hóa phải phân biệt **bản gốc cần giữ** với **bản tạm hoặc bản sao dư thừa**, bảo toàn chứng cứ đúng cách.
+**"Deleting all PDFs immediately is maximum minimization."** Some records must be kept for obligations/contracts. Minimization must distinguish **originals required to retain** from **temporary or redundant copies**, preserving evidence properly.
 
-## 18. Case study: chia sẻ bảng lương và hợp đồng với đối tác
+## 18. Case study: sharing payroll and contracts with partners
 
-**Bối cảnh giả định:** một doanh nghiệp có hai file:
+**Hypothetical scenario:** an enterprise has two files:
 
-- `payroll-2026.xlsx` gồm lương từng nhân viên, tài khoản nhận lương, bảng tính chi phí tổng, sheet ẩn chứa dữ liệu nhân sự, và một kết nối ngoài để cập nhật dữ liệu.
-- `vendor-contract.docx` gồm điều khoản đã duyệt, nhưng còn Track Changes, comments đàm phán và một phụ lục PDF nhúng có thông tin liên hệ cá nhân.
+- `payroll-2026.xlsx` containing per-employee salaries, payout bank accounts, total cost formulas, a hidden sheet with HR records, and an external connection updating data.
+- `vendor-contract.docx` containing approved terms, plus Track Changes, negotiation comments, and an embedded PDF appendix with personal contact details.
 
-Nhóm nghiệp vụ cần **gửi tổng chi phí lương theo bộ phận** cho một đơn vị tư vấn, và **gửi hợp đồng đã duyệt** cho nhà cung cấp. Một người đề xuất chỉ ẩn sheet chứa tài khoản, chuyển DOCX sang PDF rồi gửi cả hai file bằng link chia sẻ không xác thực.
+The business team needs to **send total salary cost by department** to a consulting firm, and **send the approved contract** to the vendor. Someone suggests simply hiding the bank-account sheet, converting the DOCX to PDF, and sending both via unauthenticated sharing links.
 
-### Nhiệm vụ của người học
+### Learner tasks
 
-1. Xác định data categories và nhãn phân loại **của nguồn**. Có nên coi cả hai file là Public không? Vì sao?
-2. Kiểm kê ít nhất năm nơi dữ liệu có thể tồn tại: file gốc, phiên bản, bản xuất, preview, cache, log, backup, đối tác...
-3. Đề xuất phương án **tối thiểu hóa** đúng mục đích cho file lương; nếu chỉ cần tổng theo bộ phận, có cần tên hoặc số tài khoản không?
-4. Đề xuất quy trình làm sạch/kiểm tra bản hợp đồng chia sẻ, gồm Track Changes, comments, metadata, tệp nhúng và nội dung bản PDF sau xuất.
-5. Mô tả cơ chế phân quyền, người phê duyệt, link hết hạn, retention và xử lý khi phát hiện gửi nhầm.
-6. Đề xuất ít nhất bốn kiểm thử phát hiện dữ liệu ẩn hoặc rò rỉ từ các bản dẫn xuất.
+1. Identify data categories and classification labels **of the sources**. Should either file be treated as Public? Why?
+2. Inventory at least five places where data can exist: original file, versions, exports, previews, caches, logs, backups, partners...
+3. Propose a purpose-aligned **minimization** plan for the payroll file; if only department totals are needed, are names or bank accounts needed?
+4. Propose a sanitization/verification workflow for the shared contract, covering Track Changes, comments, metadata, embedded files, and post-export PDF content.
+5. Describe access controls, approvers, link expiration, retention, and incident response if mis-sending is detected.
+6. Propose at least four tests to detect hidden data or leaks from derived copies.
 
-### Gợi ý lời giải
+### Suggested solution guide
 
-- Bảng lương nguồn có thể chứa **Financial + HR + Personal data**, cần nhãn bảo vệ cao theo chính sách. Hợp đồng có thể chứa thông tin contractual, commercial và personal; chưa thể gắn Public chỉ vì cần chia sẻ với một đối tác.
-- Với mục đích tư vấn tổng chi phí, **tạo dataset/báo cáo mới** chỉ có tên bộ phận và tổng tiền nếu đã duyệt; xem xét bộ phận quá nhỏ có thể suy ra lương cá nhân, áp dụng gộp nhóm nếu cần. Không gửi workbook nguồn.
-- Bản hợp đồng chia sẻ phải được chốt phiên bản, xử lý lịch sử chỉnh sửa và comments, loại hoặc review phụ lục nhúng, kiểm tra metadata và xuất bản PDF được phê duyệt. Sau xuất, xác minh cả text/ảnh và cấu trúc file, không chỉ trang render.
-- Quyền chia sẻ được cấp cho đúng đối tác/nhân sự theo mục đích và thời hạn; lưu bản gốc trong kho bảo vệ, theo dõi bản export và cơ chế thu hồi trong phạm vi có thể.
-- Kiểm tra ẩn sheet/đường liên kết, comment/tracked changes, embedded PDF, text extraction sau che hoặc convert, metadata và đường link truy cập không đủ quyền.
-- Nếu phát hiện rò rỉ, ngừng chia sẻ trong phạm vi kiểm soát, đánh giá dữ liệu đã gửi/đã tải, thông báo đến người phụ trách và kích hoạt quy trình ứng phó phù hợp. Không tuyên bố gỡ link là thu hồi được mọi bản tải xuống.
+- Source payroll may contain **Financial + HR + Personal data**, requiring a high protection label per policy. The contract may contain contractual, commercial, and personal info; it cannot be marked Public simply because it is shared with one partner.
+- For total-cost consulting, **create a new dataset/report** with only department names and totals if approved; check if small departments could reveal individual salaries, grouping if needed. Never send the source workbook.
+- The shared contract must have its version locked, edit history and comments resolved, embedded appendix stripped or reviewed, metadata checked, and an approved PDF exported. After export, verify text/images and file structure, not just rendered pages.
+- Sharing rights are granted to the specific partner/personnel by purpose and duration; store originals in a protected vault, track exports, and maintain revocation procedures within feasible bounds.
+- Test for hidden sheets/connections, comments/tracked changes, embedded PDFs, text extraction after masking or conversion, metadata, and unauthenticated link access.
+- If a leak is detected, halt sharing within controllable bounds, assess sent/downloaded data, notify accountable owners, and trigger appropriate incident response. Never claim removing a link revokes downloaded copies.
 
-**Điểm tự đánh giá:** Bài làm tốt phải nêu được **đúng phiên bản/đúng người nhận/đúng dữ liệu cần dùng**, đồng thời chỉ ra các bản sao phát sinh ngoài file gốc và cách hạn chế/xử lý chúng.
+**Self-assessment point:** A strong answer identifies **exact version/exact recipient/exact needed data**, while highlighting copies generated beyond the original file and how to restrict/handle them.
 
-## 19. Checklist review trước khi xuất bản hoặc chia sẻ
+## 19. Pre-publication or pre-sharing review checklist
 
-- [ ] Đã xác định **mục đích** cụ thể của việc nhận, lưu, chuyển đổi và chia sẻ tài liệu.
-- [ ] File có **owner, data categories, mức phân loại và người nhận** được duyệt.
-- [ ] Đã kiểm tra **nội dung hiển thị và nội dung ẩn** theo định dạng: metadata, comments, revisions, embedded objects, sheets/slides ẩn.
-- [ ] PDF scan đã được xử lý theo nhu cầu; không xem text extraction rỗng là bằng chứng an toàn.
-- [ ] Nếu cần redaction, đã dùng cơ chế **loại nội dung thực** và kiểm chứng bản đầu ra, không che hình.
-- [ ] Có thể **tạo bản trích xuất/allowlist** thay cho gửi file gốc khi mục đích chỉ cần một phần nội dung.
-- [ ] Có ranh giới an toàn khi tiếp nhận file không tin cậy, kể cả file lỗi, định dạng lạ hoặc mã hóa.
-- [ ] Preview, OCR, index, temp file, log, export, bản đã tải và backup có trong data inventory/data map phù hợp.
-- [ ] Quyền truy cập, tải bản gốc, phát hành, sửa và xóa được tách theo nhu cầu.
-- [ ] Đã đánh giá rủi ro **tái nhận diện** của dữ liệu tổng hợp hoặc bản đã rút gọn.
-- [ ] Đã xác định retention/hết hạn theo mục đích và nghĩa vụ; không đặt một thời hạn vô hạn cho tất cả dẫn xuất.
-- [ ] Có quy trình cập nhật quyền/xóa các bản dẫn xuất khi bản gốc bị thay đổi hoặc không còn được phép chia sẻ.
-- [ ] Không dùng dữ liệu cá nhân/tài chính thật trong file test nếu dữ liệu tổng hợp có thể đáp ứng mục đích.
-- [ ] Có kiểm thử và bằng chứng cho **chính phiên bản file cuối cùng được gửi**, không chỉ kiểm tra nguồn trước khi chuyển đổi.
+- [ ] Defined the specific **purpose** for receiving, storing, converting, and sharing the document.
+- [ ] File has an approved **owner, data categories, classification level, and recipients**.
+- [ ] Inspected **visible and hidden content** per format: metadata, comments, revisions, embedded objects, hidden sheets/slides.
+- [ ] Scanned PDFs processed as needed; empty text extraction is not treated as safety proof.
+- [ ] If redaction is needed, used **true content removal** and verified the output rather than shape overlays.
+- [ ] Considered **creating an extracted/allowlist copy** instead of sending the original when only part of the content is needed.
+- [ ] Safe boundaries enforced when ingesting untrusted files, including malformed, unusual, or encrypted files.
+- [ ] Previews, OCR, indexes, temp files, logs, exports, downloads, and backups tracked in the appropriate data inventory/data map.
+- [ ] Access, original download, publishing, edit, and deletion permissions separated by need.
+- [ ] Assessed **re-identification** risk of aggregated or minimized copies.
+- [ ] Defined retention/expiry by purpose and obligation; no indefinite retention across all derivatives.
+- [ ] Workflow exists to update permissions/delete derivatives when the original changes or is no longer cleared for sharing.
+- [ ] Real personal/financial data excluded from test files when synthetic data meets the goal.
+- [ ] Tests and evidence cover **the exact final file version sent**, not just the source prior to conversion.
 
-**Kết luận:** PDF và office file có thể chứa nhiều dữ liệu hơn phần được hiển thị, và quá trình OCR, chuyển đổi, xem trước, tìm kiếm hoặc chia sẻ có thể tạo thêm bản sao ngoài dự kiến. Muốn bảo vệ dữ liệu phi cấu trúc hiệu quả, cần **kiểm kê cả nội dung ẩn và bản dẫn xuất, phân loại theo nội dung thực, hạn chế dữ liệu theo mục đích, xác minh redaction, kiểm soát quyền và quản lý retention/xóa xuyên suốt vòng đời tài liệu**.
-
+**Conclusion:** PDF and office files can contain far more data than what is rendered visually, and OCR, conversion, previewing, searching, or sharing can spawn unexpected copies. Effectively protecting unstructured data requires **inventorying hidden content and derivatives, classifying by actual content, limiting data by purpose, verifying redaction, enforcing permissions, and managing retention/deletion across the entire document lifecycle**.

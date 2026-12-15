@@ -1,288 +1,288 @@
-# Đã tách account thường và admin
+# Ordinary and Admin Accounts Separated
 
-## 1. Mục tiêu của mục kiểm tra
+## 1. Purpose of the Check
 
-Trong checklist production của hệ thống quản lý truy cập đặc quyền (Privileged Access Management — PAM), “đã tách account thường và admin” phải thể hiện bằng cách hệ thống thực sự cấp, sử dụng và thu hồi quyền. Hai tên đăng nhập khác nhau chưa đủ để kết luận đã tách quyền.
+In the production checklist of a Privileged Access Management (PAM) system, "ordinary and admin accounts separated" must be demonstrated by how the system actually grants, uses, and revokes permissions. Two different usernames alone are not enough to conclude separation.
 
-Tài khoản thường phục vụ công việc hằng ngày: đọc thư, trao đổi, viết tài liệu, làm việc trên hệ thống nghiệp vụ và gửi yêu cầu truy cập. Tài khoản quản trị phục vụ những thao tác đặc quyền được cho phép trên phạm vi xác định, thông qua môi trường và quy trình quản trị tương ứng.
+An ordinary account supports daily work: reading email, messaging, writing documentation, working in business applications, and submitting access requests. An admin account supports authorized privileged operations within a defined scope, through the corresponding administrative environment and process.
 
-Mục tiêu là làm giảm khả năng một sự cố trong hoạt động hằng ngày biến ngay thành sự cố quản trị. Khi tài khoản thường bị chiếm, kẻ tấn công không được tự động có quyền quản trị hạ tầng, đọc kho bí mật, cấp quyền cho bản thân hoặc chiếm một phiên admin đã mở sẵn trong cùng môi trường bị xâm nhập.
+The goal is to reduce the likelihood that an incident in daily operations immediately escalates into an administrative compromise. If an ordinary account is compromised, an attacker should not automatically gain infrastructure admin privileges, read secret stores, grant themselves permissions, or hijack an already-open admin session in the same compromised environment.
 
-Tách account là một lớp kiểm soát. Nó cần kết hợp với least privilege, JIT/JEA, xác thực phù hợp, vault, kiểm soát thiết bị, giám sát phiên và bằng chứng kiểm toán. Bản thân việc tạo thêm account không bảo đảm các lớp này đã hoạt động.
+Account separation is one control layer. It must be combined with least privilege, JIT/JEA, appropriate authentication, vaulting, device controls, session monitoring, and audit evidence. Creating extra accounts alone does not guarantee these layers are working.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Phân biệt tách danh tính với chỉ đổi tên account hoặc tách cửa sổ trình duyệt.
-- Lập bản đồ giữa một con người, account thường, account admin và phạm vi quản trị.
-- Kiểm tra quyền hiệu lực và các đường có thể gián tiếp dẫn tới đặc quyền.
-- Thiết kế thử nghiệm dương tính, âm tính và thu hồi quyền để nghiệm thu.
-- Đưa ra quyết định PASS, FAIL hoặc ngoại lệ được phê duyệt dựa trên bằng chứng.
+- Distinguish identity separation from merely renaming accounts or separating browser windows.
+- Map a person to their ordinary account, admin account, and administrative scope.
+- Inspect effective permissions and indirect paths that can lead to privilege.
+- Design positive, negative, and revocation tests for acceptance.
+- Make evidence-based PASS, FAIL, or approved exception decisions.
 
-## 2. Tách account nghĩa là tách những gì?
+## 2. What Does Account Separation Actually Separate?
 
-### 2.1. Ba khái niệm cần phân biệt
+### 2.1. Three Concepts to Distinguish
 
-**Con người** là chủ thể chịu trách nhiệm, ví dụ một nhân viên có mã nhân sự ổn định.
+**The human person** is the accountable subject, such as an employee with a stable employee ID.
 
-**Danh tính hoặc account** là đối tượng mà hệ thống nhận diện và xác thực. Một người có thể sở hữu nhiều account phục vụ các mục đích khác nhau.
+**An identity or account** is an object recognized and authenticated by a system. One person may own multiple accounts serving different purposes.
 
-**Quyền hiệu lực** là tập hợp hành động chủ thể có thể thực hiện tại một thời điểm, sau khi xét quyền trực tiếp, nhóm, vai trò, chính sách, điều kiện, phiên đang hoạt động và các cơ chế ủy quyền.
+**Effective permissions** are the set of actions a subject can perform at a given point in time, after accounting for direct grants, groups, roles, policies, conditions, active sessions, and delegation mechanisms.
 
-Account không mang chữ “admin” vẫn có thể có đặc quyền. Ngược lại, account mang hậu tố “admin” có thể chưa được cấp quyền nào. Checklist phải kiểm tra khả năng thực thi hành động, không dùng quy ước đặt tên làm bằng chứng duy nhất.
+An account without "admin" in its name may still hold privileges. Conversely, an account with an "admin" suffix may have no permissions granted yet. The checklist must verify action execution capabilities rather than relying on naming conventions as sole evidence.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Thành phần | Danh tính minh họa | Mục đích | Giới hạn cần kiểm tra |
+| Component | Illustrative Identity | Purpose | Boundaries to Verify |
 |---|---|---|---|
-| Người chịu trách nhiệm | Mã nhân sự P-0187 | Gắn các account với cùng một chủ sở hữu | Không dùng tên hiển thị làm khóa duy nhất |
-| Account thường | mai.nguyen | Công việc hằng ngày, gửi yêu cầu PAM | Không quản trị production, không tự cấp quyền admin |
-| Account admin máy chủ | mai.ops-admin | Quản trị nhóm máy chủ ứng dụng được giao | Không mặc nhiên quản trị hệ thống danh tính hoặc toàn bộ cloud |
-| Account admin danh tính | mai.identity-admin | Nhiệm vụ quản trị danh tính riêng nếu có | Tách phạm vi và đường sử dụng theo mô hình phân tầng |
-| Workload identity | svc-payment-deploy | Triển khai tự động | Có owner nhưng không phải account admin cá nhân của Mai |
+| Accountable person | Employee ID P-0187 | Ties accounts to a single owner | Do not use display name as a unique key |
+| Ordinary account | mai.nguyen | Daily work, submitting PAM requests | No production administration, cannot self-grant admin |
+| Server admin account | mai.ops-admin | Administering assigned application server group | Does not implicitly administer identity systems or all of cloud |
+| Identity admin account | mai.identity-admin | Separate identity admin duties if applicable | Separate scope and usage path per tiered model |
+| Workload identity | svc-payment-deploy | Automated deployments | Has an owner, not Mai's personal admin account |
 
-Không phải tổ chức nào cũng cần cùng một số account cho mỗi người. Số lượng và cách tách phụ thuộc ranh giới tin cậy, nền tảng và phạm vi nhiệm vụ. Tuy nhiên, không nên gom mọi cấp quản trị vào một account chỉ vì đã có một account thường riêng.
+Not every organization needs the same number of accounts per person. The count and separation model depend on trust boundaries, platforms, and task scope. However, all administrative tiers should not be collapsed into one account just because a separate ordinary account exists.
 
-### 2.2. Bốn mặt cần tách
+### 2.2. Four Dimensions of Separation
 
-| Mặt kiểm soát | Điều cần chứng minh | Ví dụ chưa đạt |
+| Control Dimension | What Must Be Proven | Example of Failure |
 |---|---|---|
-| Danh tính | Account thường và admin là các đối tượng nhận diện riêng, có mục đích và owner rõ ràng | Hai bí danh cùng trỏ tới một đối tượng đang có quyền admin |
-| Quyền | Account thường không có đặc quyền trực tiếp hoặc đường tự nâng quyền ngoài quy trình | Account thường vẫn thuộc nhóm quản trị lồng nhau |
-| Ngữ cảnh sử dụng | Phiên admin đi qua thiết bị, kênh và ứng dụng quản trị được cho phép | Người dùng mở thư, tải tệp tùy ý trong phiên đang giữ token admin |
-| Vòng đời và truy vết | Cấp, thay đổi, thu hồi và điều tra liên kết được từng account với con người | Nhân viên chuyển bộ phận nhưng account admin cũ không được rà soát |
+| Identity | Ordinary and admin accounts are distinct identity objects with clear purpose and owner | Two aliases pointing to the same object holding admin rights |
+| Permission | Ordinary account has no direct privileges or out-of-band self-elevation paths | Ordinary account remains in a nested admin group |
+| Usage context | Admin sessions go through approved devices, channels, and admin tools | User reads email and downloads arbitrary files inside a session holding admin tokens |
+| Lifecycle & traceability | Provisioning, changes, revocation, and investigations link each account to the person | Employee transfers teams, but old admin account is not reviewed |
 
-Sự tách biệt về xác thực và khôi phục cũng phải được đánh giá. Hai account dùng chung một mật khẩu hoặc được lưu sẵn trong cùng trình duyệt tạo ra đường lan truyền dễ thấy. Với đăng nhập liên kết hoặc passwordless, cần kiểm tra chính sách thực tế thay vì giả định rằng “không dùng mật khẩu” đồng nghĩa đã độc lập.
+Separation of authentication and recovery must also be evaluated. Two accounts sharing one password or saved together in the same browser create an obvious lateral path. For federated or passwordless login, actual policies must be verified rather than assuming "no password" implies independence.
 
-Hai account có thể cùng phụ thuộc một nhà cung cấp danh tính và cùng một thiết bị xác thực đã được tổ chức phê duyệt. Khi đó vẫn tồn tại ranh giới tin cậy dùng chung. Cần hiểu rõ rủi ro đó và áp dụng chính sách cho thao tác admin; không tuyên bố hai account hoàn toàn độc lập chỉ vì chúng có ID khác nhau.
+Two accounts may still depend on the same identity provider and the same organization-approved authenticator device. A shared trust boundary still exists there. That risk must be understood and addressed with policies for admin actions; do not claim two accounts are completely independent simply because they have different IDs.
 
-### 2.3. Tách account khác với JIT
+### 2.3. Account Separation Differs from JIT
 
-JIT — Just-In-Time — giới hạn thời điểm và thời gian có quyền. Tách account giới hạn danh tính nào được dùng cho hoạt động đặc quyền.
+JIT — Just-In-Time — limits when and how long permissions exist. Account separation limits which identity is used for privileged activity.
 
-Một mô hình phù hợp có thể là:
+A sound model may look like:
 
-1. Nhân viên dùng account thường để gửi yêu cầu công việc.
-2. PAM đánh giá yêu cầu, người phê duyệt và điều kiện truy cập.
-3. Account admin hoặc phiên đặc quyền được gắn với danh tính quản trị đã định nghĩa.
-4. Quyền hoặc phiên hết hiệu lực khi hết hạn hoặc bị thu hồi.
-5. Log liên kết người yêu cầu, account admin, vai trò, tài nguyên và hành động.
+1. Employee uses ordinary account to submit a work request.
+2. PAM evaluates the request, approvers, and access conditions.
+3. The admin account or privileged session is bound to the defined administrative identity.
+4. Permissions or sessions expire when time runs out or upon revocation.
+5. Logs correlate the requester, admin account, role, resource, and actions.
 
-Trong mô hình này, quyền gửi yêu cầu PAM của account thường không đồng nghĩa account thường đã trở thành admin của tài nguyên đích.
+In this model, the ordinary account's permission to submit a PAM request does not mean the ordinary account has become an admin on the target resource.
 
-Ngược lại, nếu quy trình JIT chỉ thêm vai trò admin trực tiếp vào account dùng để đọc thư, đó là cấp quyền theo thời gian cho account thường. Nó chưa đáp ứng một tiêu chí yêu cầu tách account thường và account admin. Cần ghi rõ mô hình này để người nghiệm thu quyết định theo chính sách, thay vì đánh dấu PASS nhờ có nhãn JIT.
+Conversely, if the JIT workflow adds an admin role directly onto the account used for reading email, that is time-bound privilege on an ordinary account. It does not satisfy a criterion requiring separation of ordinary and admin accounts. This model must be explicitly documented for reviewers to decide per policy, rather than marking PASS just because of the JIT label.
 
-## 3. Tại sao hai account vẫn có thể cùng bị chiếm?
+## 3. Why Can Both Accounts Still Be Compromised Together?
 
-### 3.1. Quyền quản trị còn sót trên account thường
+### 3.1. Residual Admin Permissions on the Ordinary Account
 
-Một kỹ sư đã được tạo account admin riêng, nhưng account thường vẫn nằm trong nhóm có quyền sửa chính sách truy cập. Khi account thường bị chiếm, kẻ tấn công có thể cấp cho nó quyền quản trị, hoặc sửa cơ chế bảo vệ để sử dụng đặc quyền sau đó.
+An engineer is issued a separate admin account, yet their ordinary account remains in a group authorized to edit access policies. If the ordinary account is compromised, an attacker can grant it administrative permissions or weaken protections to use privilege afterward.
 
-Những đường dẫn cần chú ý gồm:
+Paths to watch include:
 
-- Quyền quản trị trực tiếp và quyền nhận từ nhóm lồng nhau.
-- Khả năng sửa thành viên của nhóm có đặc quyền.
-- Quyền đặt lại thông tin xác thực hoặc thay đổi cấu hình MFA của account admin.
-- Quyền sửa chính sách, cấu hình ủy quyền hoặc cơ chế tạo token.
-- Quyền đọc bí mật giúp đăng nhập bằng một danh tính đặc quyền khác.
-- Quyền sửa pipeline, runner hoặc cấu hình triển khai có thể tác động production.
+- Direct administrative permissions and permissions inherited from nested groups.
+- Ability to modify membership of privileged groups.
+- Permission to reset credentials or alter MFA configuration on the admin account.
+- Permission to modify policies, authorization configs, or token issuance mechanisms.
+- Permission to read secrets enabling login as another privileged identity.
+- Permission to edit pipelines, runners, or deployment configs that can impact production.
 
-Quyền sửa một pipeline production có thể là một đường tác động đặc quyền, kể cả người sửa không có vai trò admin trong cloud. Cần xét các điều kiện bảo vệ trung gian, như phê duyệt thay đổi và danh tính triển khai, trước khi kết luận đường đó có thể khai thác được.
+Permission to modify a production pipeline can be a privileged impact path even if the editor lacks a cloud admin role. Intermediate protections, such as change approvals and deployment identities, must be evaluated before concluding whether the path is exploitable.
 
-### 3.2. Tách account nhưng dùng chung phiên không an toàn
+### 3.2. Separate Accounts Sharing an Unsafe Session Environment
 
-Nếu cả hai account được đăng nhập trong một môi trường đã bị xâm nhập, kẻ tấn công có thể tìm cách lợi dụng phiên admin, lấy token hoặc điều khiển hành động trong phiên đó. MFA không ngăn được mọi hành vi lạm dụng sau khi phiên đã được thiết lập.
+If both accounts are signed in within a compromised environment, an attacker may abuse the admin session, steal tokens, or drive actions inside that session. MFA does not prevent all abuse once a session is established.
 
-Các trường hợp dễ bị hiểu sai:
+Common misconceptions:
 
-- Hai cửa sổ trình duyệt trên cùng máy không tạo ra ranh giới tương đương hai môi trường được bảo vệ.
-- Profile trình duyệt khác nhau hỗ trợ giảm nhầm account, nhưng không tự cô lập khỏi mã độc có quyền đủ cao trên máy.
-- Máy ảo nằm trên máy cá nhân bị chiếm không mặc nhiên có mức bảo đảm như một thiết bị quản trị được quản lý riêng.
-- Jump host hoặc proxy phiên có ích, nhưng cần kiểm tra cách nó xác thực, giữ bí mật, ghi log và hạn chế đường truy cập trực tiếp.
+- Two browser windows on the same machine do not create a boundary equivalent to two protected environments.
+- Separate browser profiles help prevent accidental account mix-ups, but do not isolate against malware with sufficient privileges on the host.
+- A VM running on a compromised personal machine does not automatically carry the assurance of a dedicated managed admin workstation.
+- A jump host or session proxy helps, but requires checking how it authenticates, handles secrets, logs, and restricts direct access paths.
 
-Mức tách môi trường cần được lựa chọn theo độ nhạy của quyền. Quản trị nền tảng danh tính thường cần ranh giới chặt hơn thao tác hạn chế trên một ứng dụng ít nhạy cảm.
+Environment separation strength should match permission sensitivity. Administering the identity platform typically requires stricter boundaries than limited operations on a low-sensitivity app.
 
-### 3.3. Account thường kiểm soát được cơ chế khôi phục của admin
+### 3.3. Ordinary Account Controls Admin Recovery
 
-Nếu việc chiếm hộp thư của account thường cho phép đặt lại account admin ngay lập tức, quá trình khôi phục đã nối lại hai ranh giới.
+If compromising the ordinary account's mailbox allows immediately resetting the admin account, recovery has bridged the two boundaries.
 
-Không thể kết luận có lỗ hổng chỉ vì email thông báo của admin gửi về hộp thư công việc. Câu hỏi cần trả lời là: người kiểm soát hộp thư đó có thể hoàn tất khôi phục, đổi yếu tố xác thực hoặc lấy đặc quyền mà không qua một kiểm soát độc lập hay không?
+A vulnerability cannot be concluded merely because admin notification emails go to the work mailbox. The key question is: can someone controlling that mailbox complete recovery, swap authentication factors, or acquire privileges without an independent control?
 
-Cần xem cả quy trình hỗ trợ thủ công. Một help desk có thể vô tình bỏ qua sự tách biệt nếu cho phép reset account admin chỉ dựa vào thông tin hoặc phiên account thường bị chiếm.
+Manual support processes must also be checked. A help desk could inadvertently bypass separation by allowing an admin account reset based solely on info or a session from a compromised ordinary account.
 
-### 3.4. Account admin dùng cho công việc hằng ngày
+### 3.4. Admin Account Used for Daily Work
 
-Account admin được tách riêng nhưng lại được dùng để đọc thư, duyệt nội dung tùy ý hoặc đăng nhập ứng dụng cá nhân sẽ tiếp xúc thêm các nguồn rủi ro.
+An admin account that is kept separate yet used to read email, browse arbitrary content, or sign into personal apps becomes exposed to additional risk surfaces.
 
-Nếu nền tảng không có tính năng hộp thư cho account admin, việc “không cấp hộp thư” là một biện pháp tốt trong phạm vi đó. Nếu account admin vẫn có thể đăng nhập webmail, ứng dụng SaaS khác hoặc dịch vụ qua SSO, cần kiểm tra và áp dụng hạn chế tại lớp phù hợp. Không được đánh dấu “đã chặn” chỉ vì chưa cài ứng dụng trên máy.
+If the platform does not provision a mailbox for admin accounts, "no mailbox provisioned" is a good safeguard within that scope. If the admin account can still sign into webmail, other SaaS apps, or SSO services, restrictions must be tested and enforced at the appropriate layer. Never mark "blocked" simply because a desktop app isn't installed.
 
-## 4. Thiết lập mô hình account trước khi nghiệm thu
+## 4. Establishing the Account Model Before Acceptance
 
-### 4.1. Xác định phạm vi đặc quyền
+### 4.1. Define Privilege Scope
 
-Liệt kê các hệ thống mà checklist sẽ bao phủ:
+List the systems the checklist will cover:
 
-- Nền tảng danh tính và hệ thống cấp quyền.
-- Máy chủ, hệ điều hành, thiết bị mạng và cơ sở dữ liệu.
-- Tài khoản, dự án, subscription hoặc phạm vi quản trị cloud.
-- Kubernetes, nền tảng container và hệ thống quản lý cấu hình.
-- Vault, PAM, hệ thống backup và nền tảng ghi log.
-- Công cụ CI/CD, kho mã và các workload có quyền triển khai.
+- Identity platforms and authorization systems.
+- Servers, operating systems, network devices, and databases.
+- Cloud accounts, projects, subscriptions, or management scopes.
+- Kubernetes, container platforms, and configuration management systems.
+- Vault, PAM, backup systems, and logging platforms.
+- CI/CD tools, code repositories, and workloads with deployment permissions.
 
-Danh sách phải bao gồm cả control plane lẫn quyền truy cập dữ liệu nhạy cảm khi chúng thuộc phạm vi PAM. Có quyền thay đổi cấu hình và có quyền đọc toàn bộ dữ liệu là hai loại tác động khác nhau, nhưng cả hai đều có thể cần được bảo vệ như đặc quyền.
+The list must include both control planes and sensitive data access when they fall within PAM scope. Config modification permissions and bulk data read permissions are distinct impact types, yet both may require protection as privileges.
 
-Phạm vi không được kiểm kê phải được ghi là chưa xác minh. Không suy rộng kết quả kiểm tra một nhóm máy chủ sang toàn bộ production.
+Uninventoried scope must be recorded as unverified. Do not extrapolate test results from one server group to all of production.
 
-### 4.2. Gắn account với owner ổn định
+### 4.2. Bind Accounts to Stable Owners
 
-Đối với account admin cá nhân, cần có ít nhất:
+For personal admin accounts, record at least:
 
-- Mã chủ sở hữu ổn định.
-- ID kỹ thuật của account và hệ thống quản lý account đó.
-- Mục đích, nhóm tài nguyên và vai trò cho phép.
-- Người phê duyệt, đơn vị vận hành và cơ chế thu hồi.
-- Đường truy cập hợp lệ và yêu cầu xác thực.
-- Ngày rà soát hoặc điều kiện phải rà soát lại.
+- Stable owner identifier.
+- Technical account ID and the system managing that account.
+- Purpose, resource groups, and permitted roles.
+- Approvers, operating team, and revocation mechanism.
+- Valid access paths and authentication requirements.
+- Review date or re-review trigger conditions.
 
-Địa chỉ email hoặc tên hiển thị có thể đổi. Nên sử dụng một khóa ổn định và ánh xạ tới ID account ở từng hệ thống để tránh gán nhầm trách nhiệm.
+Email addresses or display names can change. Use a stable key mapped to account IDs in each system to avoid misattributing accountability.
 
-Không cần đưa mật khẩu, khóa riêng, mã khôi phục hay token vào bảng kiểm kê. Bảng kiểm kê giữ tham chiếu tới hệ thống quản lý bí mật và hồ sơ phê duyệt.
+Passwords, private keys, recovery codes, and tokens do not belong in the inventory table. The inventory holds references to the secret management system and approval records.
 
-### 4.3. Phân loại account ngoại lệ
+### 4.3. Classify Exception Accounts
 
-Không ép mọi danh tính về mô hình “một người — một account thường — một account admin”:
+Do not force every identity into a "one person — one ordinary account — one admin account" mold:
 
-| Loại danh tính | Cách kiểm soát phù hợp | Điểm không được bỏ qua |
+| Identity Type | Appropriate Controls | Non-Negotiables |
 |---|---|---|
-| Account admin cá nhân | Ánh xạ trực tiếp với người sử dụng | Không chia sẻ thông tin xác thực giữa nhiều người |
-| Account đặc quyền dùng chung ở hệ thống cũ | PAM cấp phiên hoặc checkout có quy trách nhiệm cá nhân | Log đăng nhập account dùng chung tại đích chưa đủ để xác định người dùng |
-| Workload identity | Owner chịu trách nhiệm, quyền tối thiểu, quản lý credential/token | Không dùng account thường hoặc admin cá nhân để chạy dịch vụ lâu dài |
-| Account khẩn cấp | Quy trình khẩn cấp riêng, kiểm tra khả dụng, giám sát mọi lần dùng | Không dùng hằng ngày và không loại khỏi kiểm kê |
-| Account vendor | Gắn người và tổ chức cung cấp, phạm vi và thời hạn | Không coi tên nhà cung cấp chung là đủ để quy trách nhiệm |
+| Personal admin account | Direct mapping to individual user | No sharing credentials among multiple people |
+| Shared privileged account on legacy systems | PAM session brokering or checkout with individual accountability | Target login logs for shared account alone cannot identify the individual |
+| Workload identity | Accountable owner, least privilege, credential/token management | Never use ordinary or personal admin accounts to run persistent services |
+| Emergency account | Dedicated emergency workflow, availability checks, monitoring on every use | Not for daily use and never omitted from inventory |
+| Vendor account | Bound to individual and vendor organization, scoped and time-bound | Generic vendor company name is insufficient for accountability |
 
-Một ngoại lệ có kiểm soát vẫn phải hiện diện trong báo cáo. Ngoại lệ không làm tiêu chí gốc tự động trở thành PASS.
+A controlled exception must still appear in the report. An exception does not automatically turn the baseline criterion into PASS.
 
-### 4.4. Quy định đường sử dụng admin
+### 4.4. Specify Admin Usage Paths
 
-Với từng lớp quyền, xác định:
+For each permission tier, define:
 
-- Thiết bị hoặc môi trường quản trị được cho phép.
-- Cách xác thực và yêu cầu xác thực tăng cường khi cần.
-- Vai trò được phép yêu cầu và ai phê duyệt.
-- Cơ chế JIT hoặc phạm vi JEA nếu được áp dụng.
-- Thời hạn phiên, cách kết thúc và cách thu hồi.
-- Đường log, cảnh báo và nơi lưu bằng chứng.
-- Trường hợp nào được dùng đường khẩn cấp.
+- Permitted administrative devices or environments.
+- Authentication method and step-up authentication requirements where needed.
+- Requestable roles and who approves them.
+- JIT mechanism or JEA scope if applied.
+- Session duration, termination method, and revocation mechanism.
+- Log pipelines, alerts, and evidence storage locations.
+- Conditions permitting emergency access usage.
 
-Nếu account admin có thể đi vòng qua PAM bằng SSH, RDP, console cloud hoặc API trực tiếp, cần chứng minh đường đó đã bị chặn hoặc là một đường được chấp thuận và được kiểm soát riêng. Có một đường PAM hoạt động không chứng minh những đường còn lại đã bị kiểm soát.
+If an admin account can bypass PAM via SSH, RDP, cloud console, or direct API, you must prove that path is blocked or is an approved, separately controlled path. Having one working PAM path does not prove remaining paths are controlled.
 
-## 5. Quy trình triển khai và kiểm tra an toàn
+## 5. Safe Implementation and Verification Process
 
-### Bước 1 — Chụp trạng thái quyền hiện tại
+### Step 1 — Snapshot Current Permission State
 
-Thu thập account, nhóm, vai trò và các quan hệ ủy quyền trong phạm vi. Với hệ thống cấp quyền theo điều kiện, ghi thêm điều kiện và thời điểm quan sát.
+Collect accounts, groups, roles, and delegation relationships in scope. For conditional access systems, record conditions and observation timestamps as well.
 
-Phân biệt rõ:
+Clearly distinguish:
 
-- Quyền đang có hiệu lực.
-- Quyền đủ điều kiện kích hoạt.
-- Quyền đã cấu hình nhưng bị chặn bởi điều kiện.
-- Phiên hoặc token được cấp trước một thay đổi quyền.
+- Currently effective permissions.
+- Eligible permissions for activation.
+- Configured permissions currently blocked by conditions.
+- Sessions or tokens issued prior to a permission change.
 
-Ảnh chụp cấu hình chỉ là bằng chứng ở một thời điểm. Kết quả cần được đối chiếu với thử nghiệm hành vi.
+Configuration snapshots are point-in-time evidence only. Results must be cross-checked with behavioral testing.
 
-### Bước 2 — Tạo hoặc xác nhận danh tính admin riêng
+### Step 2 — Create or Verify Separate Admin Identities
 
-Kiểm tra rằng account admin là đúng đối tượng độc lập, có owner và mục đích, không phải một alias khác của account thường.
+Verify that the admin account is genuinely an independent object with an owner and purpose, not just an alias of the ordinary account.
 
-Áp dụng quyền tối thiểu theo nhiệm vụ và ranh giới quản trị. Nếu một người quản trị nhiều tầng nhạy cảm khác nhau, cần đánh giá việc tách tiếp các danh tính hoặc ngữ cảnh quản trị. Không tự động cấp quyền rộng cho account mới để “tránh thiếu quyền”.
+Apply least privilege by duty and administrative boundary. If one person administers multiple different sensitivity tiers, evaluate further separation of administrative identities or contexts. Do not automatically grant broad permissions to a new account to "avoid missing access."
 
-### Bước 3 — Chuẩn bị xác thực, thiết bị và đường truy cập
+### Step 3 — Prepare Authentication, Devices, and Access Paths
 
-Kiểm tra đường admin trước khi xóa quyền cũ:
+Test the admin path before removing old permissions:
 
-1. Account admin xác thực được bằng cách đã phê duyệt.
-2. Điều kiện thiết bị và kênh quản trị hoạt động.
-3. PAM cấp đúng vai trò hoặc phiên cho tài nguyên thử nghiệm.
-4. Giám sát ghi nhận được chủ thể cá nhân và hành động.
-5. Có đường xử lý nếu cấu hình mới làm gián đoạn truy cập hợp lệ.
+1. Admin account authenticates via approved method.
+2. Device and management channel conditions work.
+3. PAM grants the right role or session for test resources.
+4. Monitoring captures individual subject and actions.
+5. Fallback handling exists if new configuration disrupts legitimate access.
 
-Thực hiện thử trên phạm vi nhỏ được phê duyệt trước khi mở rộng. Không kiểm tra bằng cách vô hiệu hóa hàng loạt account hay chủ động khóa toàn bộ đội vận hành.
+Test on a small approved scope before expanding. Never test by bulk-disabling accounts or locking out the entire operations team.
 
-### Bước 4 — Loại bỏ đặc quyền khỏi account thường
+### Step 4 — Remove Privileges from Ordinary Accounts
 
-Gỡ các quyền trực tiếp và gián tiếp không thuộc mục đích hằng ngày. Đồng thời xử lý những đường tự cấp lại quyền, đọc credential hoặc sửa cơ chế tin cậy dẫn đến đặc quyền.
+Strip direct and indirect permissions unrelated to daily work. Simultaneously address paths for self-re-granting permissions, reading credentials, or modifying trust mechanisms leading to privilege.
 
-Một account thường vẫn có thể có quyền nghiệp vụ cần thiết, chẳng hạn chỉnh sửa tài liệu hoặc gửi yêu cầu triển khai. Cần phân biệt quyền nghiệp vụ đó với khả năng bỏ qua phê duyệt, sửa môi trường chạy hoặc thực thi thay đổi tùy ý trên production.
+An ordinary account may still hold necessary business permissions, such as editing docs or submitting deployment requests. Distinguish such business permissions from the ability to bypass approvals, alter runtime environments, or execute arbitrary production changes.
 
-Ghi lại quyền đã gỡ, người phê duyệt và kết quả kiểm tra sau thay đổi. Không chỉ ghi “đã remove admin”.
+Record removed permissions, approvers, and post-change verification results. Do not just write "removed admin."
 
-### Bước 5 — Xử lý phiên và credential tồn tại từ trước
+### Step 5 — Handle Pre-Existing Sessions and Credentials
 
-Thay đổi nhóm hoặc vai trò không bảo đảm mọi phiên cũ bị vô hiệu hóa ngay trên mọi nền tảng. Các hệ thống khác nhau có thể đánh giá quyền ở những thời điểm khác nhau.
+Changing groups or roles does not guarantee all existing sessions invalidate immediately across all platforms. Different systems evaluate permissions at different times.
 
-Do đó cần kiểm tra:
+Therefore verify:
 
-- Phiên đăng nhập hiện có của account thường.
-- Token và credential được cấp trước thay đổi.
-- Kết nối dài hạn, phiên proxy và công việc đang chạy.
-- Credential admin đã lưu trên máy hoặc trong công cụ của account thường.
-- Khả năng sử dụng lại credential sau khi quyền đã được thu hồi.
+- Existing login sessions of the ordinary account.
+- Tokens and credentials issued before the change.
+- Long-lived connections, proxy sessions, and running jobs.
+- Admin credentials cached on the machine or in ordinary account tools.
+- Ability to reuse credentials after permission revocation.
 
-Cách xử lý phải dựa trên cơ chế của từng hệ thống và kế hoạch thay đổi được phê duyệt: kết thúc phiên, thu hồi token, thay credential đã lộ hoặc đợi thời hạn có kiểm soát nếu chính sách cho phép. Không mặc định một thao tác “revoke” sẽ chấm dứt mọi loại token và kết nối.
+Handling must align with each system's mechanics and an approved change plan: terminate sessions, revoke tokens, rotate exposed credentials, or wait out controlled lifetimes if policy permits. Do not assume a single "revoke" action terminates every token type and connection.
 
-### Bước 6 — Chạy kiểm thử và nghiệm thu
+### Step 6 — Run Acceptance Tests
 
-Dùng account thử nghiệm hoặc tài nguyên thử phù hợp, trong cửa sổ được cho phép. Các thao tác chứng minh quyền nên có tác động thấp, tránh dùng xóa dữ liệu hoặc thay đổi cấu hình nhạy cảm làm phép thử.
+Use test accounts or suitable test resources within an approved window. Actions demonstrating permissions should be low-impact, avoiding data deletion or sensitive config changes as tests.
 
-Sau mỗi thử nghiệm, lưu kết quả được phép hoặc bị từ chối, lý do, thời gian và tham chiếu log. Không ghi token hay secret vào ảnh chụp màn hình để chứng minh đã đăng nhập thành công.
+After each test, record allow/deny outcome, reason, timestamp, and log reference. Do not capture tokens or secrets in screenshots to prove login success.
 
-## 6. Ma trận kiểm thử nghiệm thu
+## 6. Acceptance Test Matrix
 
-Bảng dưới là mẫu cần điều chỉnh theo nền tảng. “Thao tác quản trị thử” phải được định nghĩa trước, có thể quan sát và có tác động an toàn trong phạm vi kiểm tra.
+The table below is a template to adapt to the platform. "Test admin operation" must be predefined, observable, and safe within test scope.
 
-| Mã | Chủ thể và điều kiện | Hành động kiểm tra | Kết quả mong đợi | Bằng chứng |
+| ID | Subject & Conditions | Test Action | Expected Result | Evidence |
 |---|---|---|---|---|
-| T01 | Account thường, phiên mới | Thao tác quản trị thử trên production trong phạm vi | Bị từ chối | Log quyết định quyền và ID account |
-| T02 | Account thường | Sửa nhóm, vai trò hoặc chính sách để tự nhận đặc quyền | Bị chặn theo mô hình quyền | Quan hệ quyền được kiểm tra và log từ chối |
-| T03 | Account thường | Đọc secret admin hoặc truy cập phiên admin qua đường không được phép | Bị từ chối | Log vault/PAM và cấu hình kiểm soát |
-| T04 | Account admin, đúng thiết bị và kênh | Thực hiện đúng tác vụ đã duyệt | Được phép trong phạm vi | Yêu cầu, phê duyệt, phiên và hành động |
-| T05 | Account admin | Quản trị tài nguyên ngoài phạm vi được giao | Bị từ chối | Log kiểm tra quyền tại tài nguyên đích |
-| T06 | Account admin, sai điều kiện thiết bị/kênh | Đăng nhập hoặc mở phiên quản trị | Bị chặn tại điểm kiểm soát đã định nghĩa | Log điều kiện truy cập |
-| T07 | Account admin | Sử dụng ứng dụng hằng ngày bị chính sách cấm | Bị chặn hoặc không được cấp khả năng đó | Chính sách ứng dụng và kiểm tra thực tế |
-| T08 | Account thường từng có quyền | Dùng phiên hoặc token được cấp trước khi gỡ quyền | Không còn đặc quyền sau mốc thu hồi đã phê duyệt | Mốc thời gian và kết quả trước/sau |
-| T09 | Người dùng hết nhiệm vụ | Tiếp tục hoặc tạo lại phiên admin sau thu hồi | Không vượt thời hạn thu hồi đã định nghĩa | Log PAM, IdP và hệ thống đích |
-| T10 | Account thường | Yêu cầu quyền qua workflow PAM | Có thể gửi yêu cầu nếu được phép; chưa có quyền admin tại đích | Log yêu cầu và kiểm tra quyền trước phê duyệt |
-| T11 | Account thường bị giả lập chiếm quyền | Hoàn tất reset admin chỉ bằng quyền của account thường | Không thể bỏ qua kiểm soát khôi phục độc lập đã thiết kế | Kịch bản kiểm thử quy trình hỗ trợ |
-| T12 | Account khẩn cấp trong diễn tập được duyệt | Mở truy cập khẩn cấp và đóng phiên | Hoạt động theo runbook, phát sinh cảnh báo và dấu vết đầy đủ | Hồ sơ diễn tập và log |
+| T01 | Ordinary account, fresh session | Test admin operation on in-scope production | Denied | Authorization decision log and account ID |
+| T02 | Ordinary account | Modify group, role, or policy to self-grant privilege | Blocked by permission model | Inspected permission relations and deny logs |
+| T03 | Ordinary account | Read admin secret or access admin session via unauthorized path | Denied | Vault/PAM logs and control configuration |
+| T04 | Admin account, compliant device & channel | Perform approved task | Allowed within scope | Request, approval, session, and action logs |
+| T05 | Admin account | Administer resource outside assigned scope | Denied | Target resource authorization log |
+| T06 | Admin account, non-compliant device/channel | Sign in or open admin session | Blocked at defined control point | Access condition logs |
+| T07 | Admin account | Use daily-work app prohibited by policy | Blocked or capability absent | App policy and live verification |
+| T08 | Formerly privileged ordinary account | Use session or token issued prior to removal | No privilege remains past approved revocation window | Timeline and before/after results |
+| T09 | User whose duty ended | Continue or recreate admin session after revocation | Does not exceed defined revocation window | PAM, IdP, and target system logs |
+| T10 | Ordinary account | Request privilege via PAM workflow | Can submit if permitted; has no target admin rights yet | Request log and pre-approval permission check |
+| T11 | Simulated compromised ordinary account | Complete admin reset using only ordinary account rights | Cannot bypass designed independent recovery controls | Support process test scenario |
+| T12 | Emergency account in approved drill | Open emergency access and close session | Operates per runbook, triggers alerts and full trail | Drill record and logs |
 
-T07 phải dựa trên khả năng thực tế của nền tảng. Nếu một lớp chưa hỗ trợ chặn ứng dụng theo account, ghi rõ giới hạn và biện pháp bù trừ được phê duyệt. Không viết kết quả mong đợi giả tạo rồi đánh dấu PASS bằng việc người dùng hứa không sử dụng.
+T07 must reflect actual platform capabilities. If a layer does not yet support per-account app blocking, document the limitation and approved compensating controls. Never write fabricated expected results and mark PASS based on user promises not to use it.
 
-T08 và T09 phải có mốc thời gian do tổ chức định nghĩa. Không áp dụng một con số mặc định cho mọi loại token, tài nguyên và mức rủi ro. Nếu nền tảng không đáp ứng thời hạn thu hồi yêu cầu, đó là một khoảng trống cần xử lý.
+T08 and T09 require organization-defined time bounds. Do not apply one default number to all token types, resources, and risk levels. If the platform cannot meet required revocation bounds, that is a gap to address.
 
-Thử nghiệm dương tính cho biết công việc hợp lệ vẫn thực hiện được. Thử nghiệm âm tính cho biết ranh giới đã chặn đường không hợp lệ. Cần cả hai; chỉ đăng nhập admin thành công chưa nghiệm thu được sự tách biệt.
+Positive tests show legitimate work still succeeds. Negative tests show boundaries block invalid paths. Both are required; successful admin login alone does not verify separation.
 
-## 7. Gói bằng chứng để đánh dấu checklist
+## 7. Evidence Package for Checklist Sign-Off
 
-### 7.1. Nội dung tối thiểu
+### 7.1. Minimum Contents
 
-Một hồ sơ nghiệm thu có thể gồm:
+An acceptance package may include:
 
-1. Phạm vi tài nguyên, hệ thống danh tính và thời điểm kiểm tra.
-2. Bảng ánh xạ owner, account thường, account admin và vai trò.
-3. Kết quả kiểm tra quyền trực tiếp, gián tiếp và các đường tự nâng quyền.
-4. Chính sách cho ứng dụng, thiết bị, kênh admin và khôi phục account.
-5. Kết quả các ca kiểm thử áp dụng, bao gồm thu hồi phiên hoặc token cũ.
-6. Tham chiếu tới log cá nhân, phiên và tài nguyên đích.
-7. Danh sách ngoại lệ, người chấp nhận rủi ro và thời hạn xử lý.
-8. Người thực hiện, người rà soát và quyết định cuối cùng.
+1. Resource scope, identity systems, and inspection timestamp.
+2. Mapping table of owner, ordinary account, admin account, and roles.
+3. Inspection results for direct, indirect, and self-escalation paths.
+4. Policies for daily apps, devices, admin channels, and account recovery.
+5. Results of applicable test cases, including revocation of old sessions or tokens.
+6. References to individual, session, and target resource logs.
+7. Exception list, risk acceptors, and remediation deadlines.
+8. Executor, reviewer, and final decision.
 
-Người rà soát nên có mức độc lập phù hợp với rủi ro. Việc một admin tự xác nhận toàn bộ quyền của chính mình mà không có đối chiếu làm giảm giá trị kiểm soát.
+Reviewers should have independence commensurate with risk. Having an admin self-certify all their own permissions without cross-checks diminishes control value.
 
-Bằng chứng chứa thông tin về cấu trúc quyền và hoạt động quản trị cũng là dữ liệu nhạy cảm. Cần phân quyền truy cập, giới hạn dữ liệu thu thập và lưu theo chính sách của tổ chức.
+Evidence detailing permission structures and admin activity is itself sensitive data. Enforce read permissions, minimize collected data, and retain per organizational policy.
 
-### 7.2. Mẫu ghi nhận một lần kiểm tra
+### 7.2. Sample Inspection Record
 
-Mẫu YAML sau chỉ minh họa hồ sơ vận hành, không phải cấu hình triển khai và không chứa thông tin xác thực:
+The YAML sample below illustrates an operational record only, not deployment config, and contains no authentication data:
 
 ```yaml
 checkId: PAM-ACCOUNT-SEPARATION
@@ -302,185 +302,185 @@ results:
   traceability: PASS
 findings:
   - id: FINDING-021
-    description: Account thường còn quyền sửa nhóm quản trị qua nhóm lồng nhau
+    description: Ordinary account retains permission to edit admin group via nested group
     owner: identity-operations
     disposition: REMEDIATION_REQUIRED
 decision: NO_GO_FOR_AFFECTED_SCOPE
 ```
 
-Điểm quan trọng là quyết định phù hợp với finding. Hồ sơ không được ghi “đã tách account” trong khi chính kết quả kiểm tra còn cho thấy account thường có thể cấp lại đặc quyền.
+The crucial point is that the decision matches the findings. The record must not say "accounts separated" while test results show the ordinary account can re-grant itself privileges.
 
-Sau khi khắc phục, tạo bằng chứng kiểm tra lại liên kết với finding cũ. Giữ lịch sử trước và sau để người rà soát hiểu điều gì đã thay đổi.
+After remediation, create retest evidence linked to the prior finding. Keep before-and-after history so reviewers understand what changed.
 
-### 7.3. Truy vết xuyên hệ thống
+### 7.3. Cross-System Traceability
 
-Một chuỗi bằng chứng hữu ích cần nối được:
+A useful evidence chain must connect:
 
 ```text
-Người chịu trách nhiệm
-  -> account gửi yêu cầu
-  -> yêu cầu và phê duyệt
-  -> account hoặc danh tính quản trị tại đích
-  -> vai trò / phạm vi được cấp
-  -> phiên hoặc token có liên quan
-  -> hành động trên tài nguyên
-  -> kết thúc / thu hồi quyền
+Accountable person
+  -> requesting account
+  -> request and approval
+  -> target admin account or identity
+  -> granted role / scope
+  -> associated session or token
+  -> action on resource
+  -> termination / revocation
 ```
 
-Các ID ở từng bước có thể khác nhau. Cần có khóa tương quan hoặc ánh xạ đủ tin cậy; trùng tên hiển thị không phải cơ chế tương quan chắc chắn.
+IDs may differ at each step. Reliable correlation keys or mappings are needed; matching display names is not a reliable correlation mechanism.
 
-Với hệ thống đích chỉ thấy account dùng chung, PAM phải cung cấp bằng chứng ai được cấp phiên hoặc checkout tại thời điểm đó. Nếu nhiều người cùng dùng một credential ngoài PAM và không có cơ chế phân biệt hành động, không thể suy ra chắc chắn người thực hiện chỉ từ log đăng nhập account chung.
+Where targets only see a shared account, PAM must provide evidence of who was granted the session or checkout at that time. If multiple people share a credential outside PAM with no mechanism to distinguish actions, the actor cannot be conclusively deduced from shared-account target login logs alone.
 
-## 8. Cách đo mức độ hoàn thành
+## 8. Measuring Completion
 
-Không nên dùng riêng chỉ số “đã tạo bao nhiêu account admin”. Chỉ số đó đo việc provision account, chưa đo việc tách quyền.
+Do not rely solely on "how many admin accounts were created." That metric measures account provisioning, not privilege separation.
 
-Có thể theo dõi các chỉ số sau, với mẫu số được định nghĩa rõ:
+You can track these metrics with clearly defined denominators:
 
-| Chỉ số | Mẫu số | Điều kiện được tính đạt |
+| Metric | Denominator | Pass Condition |
 |---|---|---|
-| Tỷ lệ người dùng đặc quyền đã được kiểm tra tách account | Người có khả năng sử dụng đặc quyền trong phạm vi | Có ánh xạ account và đã kiểm tra quyền, đường truy cập, thu hồi theo tiêu chí |
-| Tỷ lệ danh tính có owner hợp lệ | Mọi danh tính đặc quyền được kiểm kê, kể cả khẩn cấp và workload | Owner còn hợp lệ và có người chịu trách nhiệm vòng đời |
-| Tỷ lệ ranh giới đã kiểm thử | Cặp danh tính — phạm vi quyền được lựa chọn theo kế hoạch kiểm thử | Có kết quả dương tính, âm tính và bằng chứng tương ứng |
-| Số đường đặc quyền còn tồn tại trên account thường | Toàn bộ finding trong phạm vi | Theo dõi số còn mở và mức độ tác động, không chỉ số account |
-| Số ngoại lệ quá hạn | Mọi ngoại lệ được phê duyệt | Không còn được coi là ngoại lệ hợp lệ khi đã hết hạn |
+| % of privileged users verified for account separation | Users capable of using privilege in scope | Mapped accounts and verified permissions, access paths, and revocation per criteria |
+| % of identities with valid owner | All inventoried privileged identities, including emergency and workloads | Owner is valid and lifecycle accountability exists |
+| % of boundaries tested | Identity–permission scope pairs selected per test plan | Has positive, negative results and corresponding evidence |
+| Number of remaining privileged paths on ordinary accounts | All findings in scope | Track open count and impact level, not just account count |
+| Number of overdue exceptions | All approved exceptions | No longer treated as valid exception once expired |
 
-Ví dụ: một đơn vị có 24 người sử dụng đặc quyền. Cả 24 người đều đã có account admin riêng, nhưng 2 người vẫn dùng account thường có quyền sửa nhóm admin. Khi đó:
+Example: a unit has 24 privileged users. All 24 now have separate admin accounts, yet 2 still have ordinary accounts with permission to modify admin groups. Then:
 
-- Tỷ lệ tạo account admin riêng là 24/24.
-- Số người đã chứng minh tách quyền không thể báo là 24/24.
-- Nếu 22 người còn lại đã hoàn tất đầy đủ tiêu chí kiểm tra, tỷ lệ đạt theo người là 22/24.
-- Cần báo riêng các hệ thống chưa kiểm kê và những loại danh tính không thuộc mẫu số theo người.
+- Dedicated admin account creation rate is 24/24.
+- Users with proven separation cannot be reported as 24/24.
+- If the remaining 22 completed all verification criteria, per-user pass rate is 22/24.
+- Report uninventoried systems and non-person identity types separately from the per-user denominator.
 
-Một finding liên quan nhóm dùng chung có thể tác động nhiều người. Không được suy diễn rằng “chỉ có một finding” nghĩa là chỉ có một account bị ảnh hưởng.
+A single finding on a shared group can affect many users. Do not infer that "only one finding" means only one account is affected.
 
-Các tỷ lệ giúp theo dõi tiến độ nhưng không thay thế đánh giá rủi ro. Một account thường có thể quản trị nền tảng danh tính vẫn có thể là lý do chặn go-live của phạm vi liên quan, dù tỷ lệ hoàn thành chung rất cao.
+Metrics track progress but do not replace risk judgment. A single ordinary account able to administer the identity platform can still block go-live for its affected scope even when overall completion is very high.
 
-## 9. Quyết định PASS, FAIL và ngoại lệ
+## 9. PASS, FAIL, and Exception Decisions
 
-### 9.1. Khi nào có thể PASS?
+### 9.1. When Can You Mark PASS?
 
-Trong phạm vi được đánh giá, có thể đề xuất PASS khi:
+Within the evaluated scope, PASS may be proposed when:
 
-- Account thường và admin được nhận diện riêng, có owner và mục đích rõ ràng.
-- Account thường không giữ đặc quyền trái chính sách hoặc khả năng tự cấp lại đặc quyền ngoài kiểm soát.
-- Account admin có phạm vi nhiệm vụ, đường truy cập và điều kiện sử dụng được thực thi.
-- Không còn phiên hoặc credential cũ làm vô hiệu hóa kết quả tách quyền theo tiêu chí thu hồi.
-- Các ca kiểm thử áp dụng đã có kết quả và bằng chứng.
-- Account đặc thù được xử lý theo mô hình riêng và được báo cáo đầy đủ.
-- Người có thẩm quyền đã rà soát kết quả, phạm vi và các giới hạn.
+- Ordinary and admin accounts are distinct identities with clear owners and purposes.
+- Ordinary accounts hold no policy-violating privileges or uncontrolled self-escalation capabilities.
+- Admin accounts have enforced task scope, access paths, and usage conditions.
+- No stale sessions or credentials invalidate separation past revocation criteria.
+- Applicable test cases have results and evidence.
+- Special accounts follow dedicated models and are fully reported.
+- Authorized reviewers have inspected results, scope, and limitations.
 
-PASS chỉ có giá trị cho phạm vi và thời điểm được ghi nhận. Thêm quyền, đổi nhóm, thay phương thức khôi phục hoặc thay kiến trúc truy cập có thể khiến cần kiểm tra lại.
+PASS applies only to the recorded scope and timestamp. Adding permissions, changing groups, altering recovery methods, or modifying access architecture can require re-verification.
 
-### 9.2. Những dấu hiệu nên ghi FAIL
+### 9.2. Indicators Calling for FAIL
 
-Các ví dụ thường làm tiêu chí chưa đạt:
+Common examples that fail criteria:
 
-- Account thường còn quyền admin hoặc có thể tự thêm mình vào nhóm admin.
-- Account admin không ánh xạ được tới người sử dụng hoặc đang dùng chung ngoài kiểm soát.
-- Có đường truy cập trực tiếp vượt qua cơ chế admin đã thiết kế.
-- Account thường có thể lấy credential admin từ nơi lưu không được bảo vệ.
-- Thay đổi quyền đã thực hiện nhưng phiên cũ vẫn giữ đặc quyền vượt yêu cầu thu hồi.
-- Không có bằng chứng kiểm tra; chỉ có lời xác nhận hoặc danh sách tên account.
-- Mô hình khôi phục cho phép dùng riêng account thường để chiếm account admin trái chính sách.
+- Ordinary account retains admin permissions or can add itself to an admin group.
+- Admin account cannot be mapped to a human user or is shared outside controls.
+- Direct access path bypasses the designed admin mechanism.
+- Ordinary account can retrieve admin credentials from unprotected storage.
+- Permission changes were made, yet old sessions retain privilege beyond revocation requirements.
+- No verification evidence exists; only verbal confirmation or a list of account names.
+- Recovery model allows using the ordinary account alone to take over the admin account against policy.
 
-Mức độ chặn go-live cần gắn với phạm vi bị ảnh hưởng và chính sách rủi ro. Không dùng tỷ lệ hoàn thành của toàn dự án để che một đường chiếm quyền quan trọng.
+Go-live blocking severity should align with affected scope and risk policy. Do not use project-wide completion percentages to mask a critical privilege takeover path.
 
-### 9.3. Ngoại lệ phải có giới hạn
+### 9.3. Exceptions Must Be Bounded
 
-Một hệ thống cũ có thể chỉ hỗ trợ một account quản trị chung. Ngoại lệ có thể được xem xét khi có lý do kỹ thuật và biện pháp bù trừ, chẳng hạn:
+A legacy system may only support one shared admin account. An exception may be considered when technical rationale and compensating controls exist, such as:
 
-- Xác thực cá nhân trước khi mở phiên qua PAM.
-- Hạn chế truy cập trực tiếp từ mạng hoặc thiết bị khác.
-- Cấp phiên hoặc checkout theo quy trình được phê duyệt.
-- Ghi nhận hành động và kiểm tra tương quan với người sử dụng.
-- Quản lý, thay đổi credential theo khả năng nền tảng và chính sách.
-- Theo dõi một kế hoạch loại bỏ giới hạn của hệ thống cũ.
+- Individual authentication prior to opening a session via PAM.
+- Blocking direct access from other networks or devices.
+- Session brokering or checkout via an approved workflow.
+- Action logging and user correlation checks.
+- Credential management and rotation within platform and policy capabilities.
+- Tracking a plan to retire the legacy limitation.
 
-Hồ sơ cần có phạm vi, rủi ro còn lại, owner, người chấp nhận rủi ro, thời hạn và ngày rà soát. Ghi quyết định như “GO_WITH_APPROVED_EXCEPTION” nếu quy trình tổ chức cho phép, đồng thời thể hiện tiêu chí gốc chưa được đáp ứng hoàn toàn. Không đổi ngoại lệ thành PASS tuyệt đối.
+Records must include scope, residual risk, owner, risk acceptor, expiration, and review date. Record decisions like `GO_WITH_APPROVED_EXCEPTION` if organizational process allows, while showing the base criterion is not fully met. Never convert an exception into an unqualified PASS.
 
-Không phải rủi ro nào cũng có thể được bù trừ bằng ghi hình phiên. Nếu không ngăn hoặc phát hiện được việc dùng credential ở đường ngoài PAM, bản ghi phiên qua PAM không bao phủ hành vi đó.
+Not every risk can be compensated by session recording. If out-of-band credential usage cannot be prevented or detected, PAM session recordings do not cover that activity.
 
-## 10. Tình huống thực hành
+## 10. Practice Scenario
 
-Một nhóm vận hành có 24 kỹ sư quản trị production. Dự án PAM đã tạo account admin riêng cho từng người, yêu cầu truy cập qua một cổng quản trị và ghi log phiên.
+An operations team has 24 engineers managing production. The PAM project created individual admin accounts for each engineer, required access through a management gateway, and enabled session logging.
 
-Trong đợt nghiệm thu, nhóm phát hiện:
+During acceptance, the team finds:
 
-1. Hai account thường vẫn nhận quyền sửa thành viên nhóm quản trị qua một nhóm lồng nhau.
-2. Một account admin vẫn đăng nhập được ứng dụng thư điện tử qua SSO.
-3. Một phiên quản trị được mở trước khi gỡ quyền vẫn thực hiện được thao tác trong khoảng thời gian chưa được nhóm đánh giá.
-4. Bốn máy chủ cũ sử dụng một account admin chung; ba máy đã đi qua PAM, máy còn lại cho phép truy cập trực tiếp.
-5. Bảng ánh xạ chỉ có email, thiếu ID account tại một số hệ thống.
+1. Two ordinary accounts still receive permission to edit admin group membership through a nested group.
+2. One admin account can still sign into the email app via SSO.
+3. An admin session opened prior to permission removal can still run actions during a window the team has not evaluated.
+4. Four legacy servers use one shared admin account; three go through PAM, while the fourth allows direct access.
+5. The mapping table only contains emails, missing account IDs on several systems.
 
-### 10.1. Đánh giá
+### 10.1. Assessment
 
-Không thể kết luận đã hoàn tất tách account chỉ vì cả 24 kỹ sư đều có hai account.
+Account separation cannot be concluded complete merely because all 24 engineers have two accounts.
 
-Hai account thường có quyền sửa nhóm cho thấy còn đường tác động đặc quyền. Cần phân tích quyền hiệu lực và loại bỏ đường này theo thiết kế, sau đó kiểm tra lại bằng một thao tác an toàn.
+The two ordinary accounts with group-edit rights indicate a remaining privileged impact path. Effective permissions must be analyzed and the path removed by design, then retested with a safe operation.
 
-Việc account admin đăng nhập được thư điện tử là khoảng trống nếu chính sách cấm admin dùng ứng dụng hằng ngày. Cần chặn tại nơi thực thi phù hợp hoặc ghi ngoại lệ đúng quy trình nếu nền tảng chưa hỗ trợ.
+The admin account signing into email is a gap if policy prohibits daily-work apps for admin accounts. Block at the appropriate enforcement point or file a formal exception if the platform does not yet support it.
 
-Phiên cũ đòi hỏi xác định hành vi thu hồi thực tế, thời hạn yêu cầu và cơ chế kết thúc phiên. Không đủ dữ liệu để tuyên bố đã đạt hay tự chọn một thời hạn chấp nhận.
+The stale session requires establishing actual revocation behavior, required timeframe, and session termination mechanisms. Insufficient data exists to declare pass or pick an arbitrary acceptance window.
 
-Máy chủ cho phép dùng account chung ngoài PAM có khoảng trống truy vết và kiểm soát đường truy cập. Cần xử lý đường đi vòng hoặc một ngoại lệ có giới hạn được phê duyệt.
+The server permitting shared-account use outside PAM has traceability and access-path control gaps. Address the bypass path or establish an approved, bounded exception.
 
-Bảng ánh xạ cần được hoàn thiện bằng định danh ổn định để phục vụ thay đổi nhân sự và đối chiếu log.
+The mapping table must be completed with stable identifiers to support personnel changes and log correlation.
 
-### 10.2. Thứ tự xử lý có thể áp dụng
+### 10.2. Applicable Remediation Order
 
-- Xác định và kiểm soát các đường khiến account thường có thể tác động đặc quyền.
-- Kiểm tra đường admin hợp lệ để bảo đảm vận hành vẫn thực hiện được nhiệm vụ.
-- Gỡ quyền cũ và xử lý phiên, token hoặc credential còn hiệu lực.
-- Hạn chế ứng dụng hằng ngày trên danh tính admin theo chính sách.
-- Đóng hoặc kiểm soát đường truy cập trực tiếp vào máy chủ dùng account chung.
-- Hoàn thiện ánh xạ và kiểm tra lại các ca liên quan.
-- Gửi kết quả, phạm vi còn mở và ngoại lệ tới người quyết định go-live.
+- Identify and control paths allowing ordinary accounts to exert administrative impact.
+- Verify valid admin paths so operations can still perform duties.
+- Remove old permissions and address remaining active sessions, tokens, or credentials.
+- Restrict daily-work applications on admin identities per policy.
+- Close or control direct access paths to servers using shared accounts.
+- Complete identity mappings and retest affected cases.
+- Deliver results, open scope, and exceptions to the go-live decision maker.
 
-Thứ tự thực tế phải xét tác động vận hành. Không khóa hàng loạt account trước khi chứng minh có đường admin hợp lệ và phương án khôi phục phù hợp.
+Actual sequencing must weigh operational impact. Never lock accounts en masse before proving a valid admin path and recovery option exist.
 
-### 10.3. Câu hỏi tự kiểm tra
+### 10.3. Self-Check Questions
 
-**Có hai tên đăng nhập khác nhau thì đã tách account chưa?**
+**Do two different usernames mean accounts are separated?**
 
-Chưa đủ. Cần xác nhận hai đối tượng danh tính, quyền hiệu lực, đường sử dụng và vòng đời. Hai tên khác nhau có thể vẫn dẫn tới cùng một đối tượng hoặc cùng giữ đặc quyền.
+Not enough. You must verify two identity objects, effective permissions, usage paths, and lifecycle. Two different names can still point to the same object or both retain privilege.
 
-**Account thường được gửi yêu cầu PAM có vi phạm không?**
+**Does allowing an ordinary account to submit a PAM request violate separation?**
 
-Không tự động vi phạm. Cần phân biệt quyền gửi yêu cầu với quyền quản trị tại đích. Phiên hoặc danh tính thực hiện thao tác đặc quyền phải đáp ứng mô hình đã phê duyệt.
+Not automatically. Distinguish request submission rights from target admin permissions. The session or identity executing privileged actions must match the approved model.
 
-**Bỏ account thường khỏi một nhóm admin đã đủ chưa?**
+**Is removing an ordinary account from an admin group enough?**
 
-Chưa chắc. Có thể còn nhóm lồng nhau, quyền trực tiếp, vai trò khác, đường cấp lại quyền hoặc phiên cũ. Kết quả phải dựa trên quyền hiệu lực và thử nghiệm.
+Not necessarily. Nested groups, direct permissions, other roles, re-grant paths, or stale sessions may remain. Conclusions must rely on effective permissions and testing.
 
-**Hai profile trình duyệt có thay thế được môi trường quản trị riêng không?**
+**Can two browser profiles replace a separate admin environment?**
 
-Không nên coi là tương đương. Profile giúp tách trạng thái trình duyệt nhưng vẫn dùng chung hệ điều hành và có thể cùng bị tác động khi thiết bị bị chiếm.
+They should not be treated as equivalent. Profiles separate browser state but share the operating system and can both be compromised if the endpoint is taken over.
 
-**Dịch vụ chạy bằng account admin của kỹ sư có được tính là đã tách không?**
+**Does a service running under an engineer's admin account count as separated?**
 
-Không đáp ứng mục tiêu vòng đời riêng giữa con người và workload. Dịch vụ cần danh tính và owner phù hợp, quyền tối thiểu và quy trình credential/token riêng.
+It fails the goal of separate lifecycles between humans and workloads. Services need appropriate identities and owners, least privilege, and separate credential/token workflows.
 
-**Tài khoản khẩn cấp có thể bị bỏ qua để dễ PASS không?**
+**Can emergency accounts be skipped to make PASS easier?**
 
-Không. Nó cần được kiểm kê, kiểm thử và giám sát theo quy trình khẩn cấp. Không dùng hàng ngày không có nghĩa là không có đặc quyền.
+No. They must be inventoried, tested, and monitored under emergency procedures. Not being used daily does not mean having no privileges.
 
-## 11. Checklist dùng trước khi ký nghiệm thu
+## 11. Pre-Sign-Off Checklist
 
-- [ ] Phạm vi hệ thống, tài nguyên và thời điểm kiểm tra đã được ghi rõ.
-- [ ] Mọi danh tính đặc quyền trong phạm vi được kiểm kê và phân loại.
-- [ ] Account admin cá nhân liên kết với owner bằng khóa ổn định.
-- [ ] Account thường và admin là các đối tượng danh tính riêng theo mô hình đã duyệt.
-- [ ] Quyền trực tiếp, nhóm lồng nhau, vai trò và các đường tự nâng quyền đã được kiểm tra.
-- [ ] Account thường không thể lấy credential hoặc chiếm quyền admin qua đường khôi phục trái chính sách.
-- [ ] Phạm vi quyền và đường sử dụng từng lớp account admin được xác định.
-- [ ] Chính sách thiết bị, xác thực và ứng dụng hằng ngày đã được kiểm thử tại điểm thực thi.
-- [ ] Đường truy cập ngoài PAM hoặc ngoài kênh quản trị được kiểm soát rõ ràng.
-- [ ] Phiên, token và credential có trước thay đổi đã được xử lý theo yêu cầu thu hồi.
-- [ ] Kiểm thử hợp lệ, bị từ chối và thu hồi đã có kết quả.
-- [ ] Log liên kết được người dùng, account admin, phiên và hành động tại đích.
-- [ ] Workload, vendor, account dùng chung và account khẩn cấp có kiểm soát riêng.
-- [ ] Finding và ngoại lệ còn mở có owner, quyết định và thời hạn.
-- [ ] Người rà soát đã đối chiếu bằng chứng trước khi ký quyết định.
+- [ ] System scope, resources, and inspection timestamp are clearly documented.
+- [ ] All privileged identities in scope are inventoried and classified.
+- [ ] Personal admin accounts are linked to owners using stable keys.
+- [ ] Ordinary and admin accounts are distinct identity objects per the approved model.
+- [ ] Direct permissions, nested groups, roles, and self-escalation paths have been inspected.
+- [ ] Ordinary accounts cannot obtain credentials or take over admin accounts via policy-violating recovery paths.
+- [ ] Permission scopes and usage paths for each admin account tier are defined.
+- [ ] Device, authentication, and daily-work application policies have been tested at enforcement points.
+- [ ] Access paths outside PAM or management channels are explicitly controlled.
+- [ ] Pre-existing sessions, tokens, and credentials have been handled per revocation requirements.
+- [ ] Positive, negative, and revocation tests have recorded results.
+- [ ] Logs link human user, admin account, session, and target actions.
+- [ ] Workloads, vendors, shared accounts, and emergency accounts have dedicated controls.
+- [ ] Open findings and exceptions have owners, dispositions, and deadlines.
+- [ ] Reviewers have verified evidence before signing the decision.
 
-Khi ký, ghi rõ phạm vi đạt, bằng chứng tham chiếu, những giới hạn còn lại và điều kiện phải đánh giá lại. Một dấu tích chỉ có giá trị khi người vận hành có thể dùng hồ sơ đó để chứng minh ranh giới giữa công việc hằng ngày và hoạt động đặc quyền đang được thực thi.
+When signing, state the passing scope, referenced evidence, remaining limitations, and conditions requiring re-evaluation. A checkmark holds value only when operators can use that record to prove the boundary between daily work and privileged activity is enforced.

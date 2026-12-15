@@ -1,108 +1,108 @@
 # Data copy growth
 
-## 1. Tình huống mở đầu: cùng một hồ sơ nhưng xuất hiện ở nhiều nơi
+## 1. Opening Scenario: One Record Appearing Everywhere
 
-Một nền tảng học tập vận hành trên Spring Boot, PostgreSQL, Kafka, Redis, object storage và một hệ thống analytics. Khi phát hành tính năng báo cáo tiến độ, nhóm backend sao chép bảng `learner_profile` sang data warehouse để tổng hợp. Một nhóm khác bật HTTP request logging để điều tra lỗi; CI lưu database snapshot phục vụ integration tests; hệ thống tìm kiếm tạo index riêng; backups giữ nhiều generations; công cụ AI tạo vector embeddings từ ghi chú hỗ trợ.
+An educational platform runs on Spring Boot, PostgreSQL, Kafka, Redis, object storage, and an analytics stack. While releasing a progress-reporting feature, the backend team copies the `learner_profile` table into a data warehouse for aggregation. Another team enables HTTP request logging to debug errors; CI archives database snapshots for integration tests; search maintains its own index; backups retain multiple generations; an AI tool generates vector embeddings from support notes.
 
-Sau ba tháng, database chính chỉ tăng 8%, nhưng tổng dung lượng ở các hệ thống thứ cấp tăng mạnh. Không có ai chủ động đăng ký các bản sao mới vào data inventory. Khi một học viên yêu cầu xóa dữ liệu không còn cần thiết, nhóm vận hành chỉ xóa record trong PostgreSQL, còn bản sao ở warehouse, cache, logs, backups, vector index và bộ test vẫn còn.
+Three months later, the primary database grew by just 8%, yet total storage across secondary systems ballooned. Nobody registered the new copies in the data inventory. When a learner requests deletion of unneeded data, operations deletes only the PostgreSQL row—leaving copies lingering in the warehouse, caches, logs, backups, vector indexes, and test suites.
 
-Các biểu hiện có thể quan sát:
+Observable symptoms include:
 
-- Object storage chứa nhiều exports `learners-*.csv` và snapshots cũ.
-- Một Kafka topic và DLQ giữ nhiều phiên bản event có email/điểm hơn dự kiến.
-- Redis cache ghi duplicate entries do thay đổi key scheme.
-- Data warehouse tạo bản materialized view cho mỗi báo cáo mới.
-- Application logs tăng số lượng raw request/response payload khi DEBUG được bật.
-- CI upload failed-test artifacts có SQL dumps chứa synthetic hoặc production-derived data.
-- AI indexing lưu chunks, embeddings, metadata và batch artifacts ngoài source documents.
+- Object storage accumulating old `learners-*.csv` exports and stale snapshots.
+- A Kafka topic and DLQ retaining older event versions carrying emails and scores beyond expectation.
+- Redis caches holding duplicate entries after key-scheme changes.
+- Data warehouse creating new materialized views for every new report.
+- Application logs spiking with raw request/response payloads left in DEBUG mode.
+- CI uploading failed-test artifacts containing SQL dumps built from synthetic or production-derived data.
+- AI indexing storing chunks, embeddings, metadata, and batch artifacts outside source documents.
 
-**Data copy growth** là việc **số lượng, kích thước, phạm vi, thời gian tồn tại hoặc mức phân tán của các bản sao dữ liệu** tăng lên theo thời gian. Trong bảo vệ dữ liệu, vấn đề không chỉ là tăng chi phí lưu trữ: mỗi bản sao bổ sung có thể có **mục đích sử dụng, quyền truy cập, retention, region, khả năng tái định danh, khả năng xóa và sự phụ thuộc khôi phục** khác nhau.
+**Data copy growth** is the expansion of the **count, byte volume, scope, lifespan, or dispersion of data copies** over time. In data protection, the issue extends far beyond storage bills: every additional copy introduces distinct **usage purposes, access privileges, retention rules, regions, re-identification risks, deletion mechanics, and restore dependencies**.
 
-Bài thuộc chương **Monitoring** của module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`. Module hướng đến thiết kế chính sách phân loại/tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm, xác định mục đích và phạm vi chia sẻ đến masking, hạn chế thu thập, retention, xóa, bảo vệ log, bản sao và dữ liệu kiểm thử trong toàn vòng đời. Vì vậy, monitoring phải giúp phát hiện **data copies không được quản trị** và tạo evidence cho các quyết định cần thiết, chứ không tự tạo thêm kho PII khổng lồ để giám sát.
+This lesson sits in the **Monitoring** chapter of the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module. The module guides learners from policy design, inventorying, sensitivity labeling, purpose definition, and sharing boundaries through masking, collection limits, retention, deletion, and safeguarding logs, copies, and test data across the lifecycle. Monitoring therefore focuses on detecting **ungoverned data copies** and collecting evidence for remediation—without spawning a giant monitoring PII store of its own.
 
-### Mục tiêu học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt bản sao **logical**, **physical**, **derived**, **temporary**, **replicated** và **historical**.
-2. Thiết kế mô hình đo `copy count`, `logical bytes`, `physical bytes`, `copy surface`, `sensitive-data footprint` và độ tuổi/retention của bản sao mà không đếm sai.
-3. Lập lineage từ nguồn đến DB replicas, materialized views, Kafka, cache, backups, log, exports, test/CI và AI/vector stores.
-4. Thiết kế metrics/counters/labels an toàn với Prometheus/OpenTelemetry, SQL inventories và catalog.
-5. Phát hiện baseline drift, growth spikes, orphan copies, missing TTL, unapproved recipients và retention overdue.
-6. Tính tỷ lệ growth, duplication/amplification và đánh giá sai số khi nguồn telemetry chưa đủ coverage.
-7. Thiết kế alert theo risk, classification, purpose và expected growth, tránh alert fatigue.
-8. Tổ chức điều tra root cause, containment, retention/disposition, deletion reconciliation và kiểm chứng hậu điều kiện.
-9. Áp dụng các ví dụ SQL, Java/Spring Boot, YAML, PromQL, Mermaid và test scenarios cho learning platform.
+1. Distinguish **logical**, **physical**, **derived**, **temporary**, **replicated**, and **historical** copies.
+2. Design measurements for `copy count`, `logical bytes`, `physical bytes`, `copy surface`, `sensitive-data footprint`, and copy age/retention without miscounting.
+3. Map lineage from sources across DB replicas, materialized views, Kafka, caches, backups, logs, exports, CI/tests, and AI/vector stores.
+4. Emit safe metrics, counters, and labels using Prometheus/OpenTelemetry, SQL inventories, and catalogs.
+5. Detect baseline drift, growth spikes, orphan copies, missing TTLs, unapproved recipients, and overdue retention.
+6. Compute growth rates, duplication/amplification ratios, and uncertainty bounds where telemetry coverage is incomplete.
+7. Design risk-aligned alerts calibrated to classification, purpose, and expected growth without causing alert fatigue.
+8. Lead root-cause triage, containment, retention/disposition, deletion reconciliation, and postcondition verification.
+9. Apply SQL, Java/Spring Boot, YAML, PromQL, Mermaid, and synthetic test suites to a learning platform.
 
-## 2. Khái niệm bản sao: phải biết mình đang đếm điều gì
+## 2. Copy Concepts: Know Exactly What You Are Counting
 
-### 2.1. Physical copy
+### 2.1. Physical Copy
 
-Một bản sao vật lý là dữ liệu được lưu trong một thực thể storage khác: backup object, disk replica, blob version, local export, filesystem snapshot hoặc vendor storage. Physical replication có thể được hệ thống tự quản lý bên dưới; không phải mọi disk block replication đều hiển thị như một file trong data catalog.
+A physical copy is data persisted on a separate storage artifact: backup objects, disk replicas, blob versions, local exports, filesystem snapshots, or vendor storage. Storage layers often manage replication invisibly beneath the surface; not every disk-block replica registers as a file in a data catalog.
 
-### 2.2. Logical copy
+### 2.2. Logical Copy
 
-Một bản sao logic là dataset/representation được tạo riêng cho mục đích truy cập hoặc xử lý: reporting table, read model, search index, transformed CSV, analytic event stream. Nó có thể dùng cùng physical storage underlying, hoặc có nhiều physical replicas.
+A logical copy is a distinct dataset or representation tailored for access or processing: reporting tables, read models, search indexes, transformed CSVs, or analytical streams. It may share underlying physical storage or span multiple physical replicas.
 
-### 2.3. Derived copy
+### 2.3. Derived Copy
 
-Một biểu diễn được suy ra từ dữ liệu nguồn: aggregate report, materialized view, feature vector, embedding, risk score, redacted excerpt. Derived **không đồng nghĩa anonymous**: stable identifiers, small cohorts hoặc semantic vectors vẫn có thể linkable/infer personal information.
+A derived representation computed from source records: aggregate reports, materialized views, feature vectors, embeddings, risk scores, or redacted excerpts. **Derived does not mean anonymous**: stable identifiers, tiny cohorts, and semantic vectors frequently permit linkage or personal attribute inference.
 
-### 2.4. Temporary copy
+### 2.4. Temporary Copy
 
-File trong `/tmp`, intermediate data warehouse tables, Kafka retry queue, CI artifact, staging export, browser cache. “Temporary” là tên workflow chứ không phải bảo đảm đã có TTL/cleanup.
+Files under `/tmp`, intermediate warehouse tables, Kafka retry queues, CI artifacts, staging exports, and browser caches. "Temporary" describes workflow intent—never a guarantee that TTLs or cleanup jobs actually ran.
 
-### 2.5. Replicated copy
+### 2.5. Replicated Copy
 
-DB read replica, Redis replica, Kafka partition replicas, object storage cross-region copy hoặc mirrored search index. Replication có thể cần cho availability, nhưng vẫn là copy cần retention, access và restore/deletion semantics.
+DB read replicas, Redis replicas, Kafka partition replicas, cross-region cloud object mirrors, or replicated search shards. Replication supports availability yet creates real copies requiring retention, access, and restore/deletion alignment.
 
-### 2.6. Historical copy
+### 2.6. Historical Copy
 
-Snapshots, object versions, transaction logs, audit histories, database PITR backups, archived partitions, prior prompt/versioned training datasets. Chúng có thể tồn tại sau khi dữ liệu live đã thay đổi hoặc bị xóa.
+Snapshots, object versions, transaction WAL/logs, audit histories, PITR backups, archived partitions, and older prompt/training snapshots. All can outlive changes or erasures at live primary stores.
 
-### 2.7. Một bản sao có nhiều chiều đo
+### 2.7. A Copy Has Multiple Measurement Dimensions
 
-| Thuộc tính | Ví dụ | Rủi ro nếu thiếu |
+| Attribute | Example | Risk When Missing |
 | --- | --- | --- |
-| `assetRef` | REPORT-STORE-017 | Không liên kết được copy |
-| `sourceRef` | learner_profile | Không trace source |
-| `copyType` | WAREHOUSE_MATERIALIZED | Đếm sai với backup |
-| `purposeRef` | COURSE_REPORTING | Không biết necessity |
-| `classification` | CONFIDENTIAL | Không ưu tiên risk |
-| `tenantScope` | TENANT-A | Cross-tenant exposure |
-| `ownerRef` | data-reporting-team | Không có người xử lý |
-| `createdAt` | UTC timestamp | Không đo age |
-| `expiresAt` | UTC timestamp | Không biết retention |
-| `bytesEstimate` | 400 MiB | Không đo footprint |
-| `recipientRef` | analytics-vendor | Không biết sharing |
-| `lineageVersion` | dataflow-v4 | Không xác định schema changes |
-| `verificationState` | PARTIAL | Dễ false-pass |
+| `assetRef` | `REPORT-STORE-017` | Cannot identify copy cleanly |
+| `sourceRef` | `learner_profile` | Breaks source traceability |
+| `copyType` | `WAREHOUSE_MATERIALIZED` | Mixes views with backups |
+| `purposeRef` | `COURSE_REPORTING` | Cannot evaluate necessity |
+| `classification` | `CONFIDENTIAL` | Cannot prioritize risk |
+| `tenantScope` | `TENANT-A` | Cross-tenant exposure |
+| `ownerRef` | `data-reporting-team` | Lacks accountable owner |
+| `createdAt` | UTC timestamp | Cannot measure age |
+| `expiresAt` | UTC timestamp | Unknown retention deadline |
+| `bytesEstimate` | 400 MiB | Blind to footprint |
+| `recipientRef` | `analytics-vendor` | Blind to sharing scope |
+| `lineageVersion` | `dataflow-v4` | Misses schema shifts |
+| `verificationState` | `PARTIAL` | Encourages false-pass closure |
 
-### 2.8. Chú ý khi nói “một copy”
+### 2.8. Precision When Saying "One Copy"
 
-Một materialized view có thể được tính là **một logical dataset** nhưng underlying storage có 3 replicas và 5 snapshots. Nếu dashboard cộng tất cả vào một con số `copies=9` mà không định nghĩa đơn vị, sẽ khó so sánh. Bắt đầu bằng taxonomy và báo riêng logical copies/physical instances/versions/recipients.
+A single materialized view counts as **one logical dataset** yet may span 3 physical replicas and 5 snapshots. Summing them blindly into `copies=9` prevents meaningful comparisons. Establish clear taxonomy and track logical copies, physical instances, versions, and recipients independently.
 
-## 3. Phân biệt data growth, copy growth và duplication
+## 3. Distinguishing Data Growth, Copy Growth, and Duplication
 
-### 3.1. Data growth bình thường
+### 3.1. Normal Data Growth
 
-Lớp học mới, bài nộp mới, certificate mới có thể làm source data tăng hợp lệ. Tăng source records không tự là duplicate; phải phân biệt business volume với replication/retention và data product growth.
+New cohorts, submissions, and certificates grow source records naturally. Source business growth is not duplication—separate organic volume from extra replication, retention, and proliferating data products.
 
-### 3.2. Copy growth
+### 3.2. Copy Growth
 
-Một dataset tạo thêm search index, read replica, report export, CDN preview và vendor sync. Các bản có thể không chứa toàn bộ fields nhưng tăng **số nơi cần bảo vệ**.
+A dataset spawns a search index, read replica, report export, CDN cache, and vendor sync. Individual copies may hold fewer fields yet multiply the **surfaces demanding protection**.
 
-### 3.3. Byte growth
+### 3.3. Byte Growth
 
-Backup retention kéo dài, compression ratio thay đổi, WAL/log tăng hoặc object versions được giữ lâu có thể làm physical bytes tăng mà logical dataset count không đổi.
+Extended backup retention, altered compression ratios, growing WAL logs, or lingering object versions inflate physical bytes while logical dataset counts stay flat.
 
-### 3.4. Sensitive footprint growth
+### 3.4. Sensitive Footprint Growth
 
-Một record ban đầu chỉ có email/score trong source DB; sau khi thêm trace raw request, email xuất hiện ở logs, analytics và support ticket. Tổng GB tăng nhỏ nhưng số recipients/quyền truy cập tăng lớn. Đây có thể là rủi ro cao hơn việc 100 GiB dữ liệu PUBLIC tăng do bài giảng mới.
+A record holding email and grade in the primary DB spreads to request logs, analytics, and support tickets once verbose tracing flips on. Storage rises modestly in GB while recipient counts and access exposure surge—posing far higher risk than 100 GiB of new PUBLIC course videos.
 
-### 3.5. Duplication/amplification
+### 3.5. Duplication and Amplification
 
-Với một tập source và các copies **đã định nghĩa cùng phạm vi**, có thể đo:
+For a clearly scoped source and its corresponding copies, measure:
 
 \[
 \text{amplification ratio} =
@@ -110,11 +110,11 @@ Với một tập source và các copies **đã định nghĩa cùng phạm vi**
 {\text{corresponding source logical bytes}}
 \]
 
-Đây là chỉ số vận hành, **không phải hằng số phổ quát**. Không cộng logical dataset bytes với provider-reported physical replica bytes hoặc compressed billed storage vì sẽ đếm chồng. Không so sánh raw source bytes với vector index bytes rồi kết luận số bản ghi bằng ratio.
+Treat this as an operational metric, **not a universal law**. Never mix logical dataset bytes with provider-billed compressed or physical replica bytes in one sum, and never divide vector index bytes by raw text bytes expecting a record-count ratio.
 
-### 3.6. Ví dụ số liệu minh họa
+### 3.6. Illustrative Calculation
 
-Giả sử source dataset 100 GiB logic. Có analytics export 60 GiB, search index 25 GiB, CDC-derived copy 80 GiB và temporary reports 15 GiB cùng phạm vi, không chồng đếm:
+Suppose a source holds 100 GiB logically, alongside a 60 GiB analytics export, 25 GiB search index, 80 GiB CDC-derived store, and 15 GiB temporary reports across identical scope without overlap:
 
 ```text
 Source logical bytes              100 GiB
@@ -126,19 +126,19 @@ Total modeled logical bytes      280 GiB
 Amplification ratio               2.8x
 ```
 
-Con số giả lập. 2.8x không đồng nghĩa 2.8 copies: các representation có cấu trúc và fields khác nhau. Chưa bao gồm physical backups/replicas nếu chưa đo cùng denominator.
+These synthetic figures show a 2.8x footprint ratio—not 2.8 identical copies, since formats and schemas vary, and physical backups/replicas remain excluded unless tracked in matching units.
 
-### 3.7. Khi denominator bằng zero hoặc unknown
+### 3.7. Handling Zero or Unknown Denominators
 
-Không tính ratio nếu source size chưa đo, không đồng nhất unit hoặc mapping ambiguous. Ghi `NOT_COMPUTABLE/UNKNOWN_COVERAGE` thay chia 0, suy copy count từ bytes hoặc tự cho 0%.
+Refuse ratios when source sizes are missing, units clash, or mappings stay ambiguous. Report `NOT_COMPUTABLE` / `UNKNOWN_COVERAGE` rather than dividing by zero, guessing copy counts from bytes, or reporting 0%.
 
-### 3.8. Rủi ro quan trọng hơn GB
+### 3.8. Risk Outweighs Raw Gigabytes
 
-Xếp ưu tiên theo `classification × reachability × purpose mismatch × retention overdue × number of recipients × deletion difficulty` theo risk model của tổ chức; không tự đặt phép nhân số học cho mọi trường hợp. Một PII file 10 KiB ở public bucket cần xử lý khẩn hơn 10 TiB backup được bảo vệ, còn hạn và cần cho DR.
+Prioritize across `classification × reachability × purpose mismatch × retention overdue × recipient count × deletion difficulty` per organizational risk models rather than arbitrary arithmetic formulas. One 10 KiB PII export sitting in a public bucket demands far faster response than a protected 10 TiB DR backup inside policy.
 
-## 4. Nguồn sinh bản sao trong hệ thống hiện đại
+## 4. Sources That Spawn Copies in Modern Systems
 
-### 4.1. Dòng dữ liệu minh họa
+### 4.1. Illustrative Dataflow
 
 ```mermaid
 flowchart TD
@@ -167,43 +167,43 @@ flowchart TD
     AI --> VENDOR
 ```
 
-Sơ đồ là một kiến trúc học tập, không tự khẳng định mọi nhánh đang tồn tại. Trên thực tế, logs/SDK/sidecars có thể tạo copies không có code thay đổi trực tiếp.
+This diagram illustrates an educational topology, not a mandatory baseline on every system. In practice, logs, SDKs, and sidecars often generate extra copies without explicit app code changes.
 
-### 4.2. Data warehouse
+### 4.2. Data Warehouses
 
-Ingestion tables, staging tables, materialized views, semantic models, temporary query results, report extracts, historical partitions và caches. Một báo cáo mới có thể tạo view mới nhưng không nhất thiết copy vật lý full data; inventory theo engine behavior và actual bytes.
+Ingestion tables, staging areas, materialized views, semantic layers, temp query caches, report exports, and old partitions all multiply copies. Because logical views need not always store full physical duplicates, track actual engine semantics and storage usage.
 
-### 4.3. Message brokers
+### 4.3. Message Brokers
 
-Topic retention, mirrored clusters, replication factor, changelog topics, DLQs, retry queues, consumer offsets/state stores. `Kafka key` hoặc headers có email vẫn là sensitive data; không chỉ JSON payload. **Replication factor** là thiết lập độ bền, không thể nhân trực tiếp dung lượng topic với factor trong mọi billing/storage setup nếu compression, tiering, logs khác nhau.
+Topic retention, mirrored clusters, replication factors, changelog topics, DLQs, retry topics, and consumer state stores persist streams. Message keys or headers carrying emails remain sensitive outside JSON payloads. Remember **replication factor** drives durability—never multiply raw topic bytes mechanically by factor across compressed or tiered cloud storage.
 
-### 4.4. Logs và telemetry
+### 4.4. Logs and Telemetry
 
-Request/response bodies, exception traces, SQL bindings, APM span attributes, browser session replay, failed diagnostics và index copies. Một thay đổi logger level có thể nhân volume nhanh mà không tăng business transactions.
+Request/response bodies, exception stack traces, SQL bind logs, APM attributes, browser session replays, crash dumps, and SIEM indexes multiply rapidly. Switching one log level from `INFO` to `DEBUG` explodes telemetry footprint without extra business transactions.
 
-### 4.5. Database backups
+### 4.5. Database Backups
 
-Full/incremental snapshots, WAL/archive logs, read replicas, PITR, object versions, restored test environments. Các artifacts phục vụ DR có lý do giữ hợp lệ; monitoring nhằm kiểm đúng số generations/TTL và access, không chỉ xóa hết.
+Full/incremental snapshots, WAL archives, replicas, PITR logs, object versions, and restored dev DBs serve recovery lawfully. Monitoring verifies valid generation counts, TTLs, and access limits rather than wiping recovery chains blindly.
 
-### 4.6. Cache và search
+### 4.6. Caches and Search
 
-Redis keys theo người/tenant, old key formats, CDN caches, search indexes, near-cache, client browser caches. Key prefix change hoặc cache invalidation bug dễ làm stale copies tồn tại lâu; đo keyspace TTL và provenance khi công cụ hỗ trợ.
+Per-user/tenant Redis keys, legacy key prefixes, CDN edges, search indexes, near-caches, and browser caches accumulate stale data whenever key formats shift or invalidation misfires. Measure keyspace TTLs and provenance safely.
 
-### 4.7. AI và thử nghiệm
+### 4.7. AI and Testing
 
-Prompt histories, retrieved chunks, embeddings, vector indexes, training/evaluation samples, feature store online/offline, notebooks và CI snapshot artifacts. Derived vectors/summaries có thể nhạy/linkable; số copies có thể tăng theo mỗi pipeline run hoặc model version.
+Prompt logs, retrieved chunks, embeddings, vector indexes, training/eval snapshots, feature stores, notebooks, and CI test dumps create linkable copies growing with every pipeline or model retrain.
 
-### 4.8. Third parties và offline exports
+### 4.8. Third Parties and Offline Exports
 
-Webhook endpoints, vendor SaaS, consultants, support portals, downloaded CSV/XLSX, email attachments và shared drives. Có thể không quan sát được dung lượng vật lý vendor; cần contract/assurance/inventory và trạng thái UNKNOWN thay giả “0 copies”.
+Webhooks, vendor SaaS platforms, consultants, support portals, downloaded CSVs, email attachments, and shared drives hide vendor-side physical bytes—requiring contract tracking, supplier assurance, and explicit `UNKNOWN` visibility states rather than pretending zero copies exist.
 
-## 5. Thiết kế data copy inventory và lineage
+## 5. Designing Data Copy Inventories and Lineage
 
-### 5.1. Phải có bản ghi cho mỗi managed copy
+### 5.1. Track Every Managed Copy
 
-Một inventory tối thiểu nên có `copyRef`, sourceRef, transformationRef, data class, purpose, owner, location, tenant/subject scope, recipient, firstSeen/lastSeen, expected retention/expiry, size/counter, access controls và observation method.
+Minimum catalog fields: `copyRef`, `sourceRef`, `transformationRef`, data class, purpose, owner, storage location, tenant/subject scope, recipient, `firstSeen`/`lastSeen`, expected retention/expiry, size/counts, access controls, and observation method.
 
-### 5.2. Metadata ví dụ
+### 5.2. Illustrative Inventory Metadata
 
 ```yaml
 data_copy_inventory_item:
@@ -225,117 +225,117 @@ data_copy_inventory_item:
   observation_status: PARTIAL
 ```
 
-Tất cả refs/values giả. Không ghi raw email, phone, filename chứa PII hoặc token vào inventory. Một `tenant_scope_ref` có thể linkable; catalog cần access control.
+All refs/values above are synthetic. Exclude raw emails, phones, identifying filenames, or tokens—and protect the catalog itself since even `tenant_scope_ref` remains linkable.
 
-### 5.3. Source-of-truth cho inventory
+### 5.3. Inventory Sources of Truth
 
-Kết hợp approved data catalog, storage provider inventory, schemas, deployment manifests, vendor inventory, DB metadata, broker topic metadata, CI artifact catalog và controlled scans. Không phụ thuộc chỉ vào manually edited spreadsheet hoặc chỉ một scanner.
+Correlate data catalogs, cloud storage inventories, schema registries, deploy manifests, vendor registers, DB system views, broker metadata, CI artifact catalogs, and controlled scans—never rely solely on manual spreadsheets or a single scanner.
 
-### 5.4. Lineage theo field
+### 5.4. Field-Level Lineage
 
-Một field `learner_profile.email` có thể tới `notification.recipient`, `gateway.requestLog`, `analytics.userKey`. Rename/transform không xóa sensitivity. Field lineage giúp nhận ra copy từ cùng source mà tên khác nhau, đặc biệt với hashed identifiers hoặc embeddings.
+`learner_profile.email` may map into `notification.recipient`, `gateway.requestLog`, and `analytics.userKey`. Renaming or hashing does not erase sensitivity; semantic field lineage traces sensitivity across transforms, pseudonyms, and embeddings.
 
-### 5.5. Snapshot thời điểm
+### 5.5. Point-in-Time Snapshots
 
-Theo dõi `first_seen_at`, `last_seen_at`, `expected_expiry_at`, `last_verified_at` và policy version. Nếu một copy biến mất khỏi source list do monitoring outage, không vội kết luận đã xóa; cần check provider/inventory lag.
+Log `first_seen_at`, `last_seen_at`, `expected_expiry_at`, `last_verified_at`, and policy version. If a copy disappears during a scanner outage, check scanner/lag health before assuming deletion.
 
-### 5.6. Orphan copy
+### 5.6. Orphan Copies
 
-Một copy không có declared source/purpose/owner/retention hoặc không còn liên kết với active system cần review. “Orphan” là **governance state**, không phải lệnh delete tự động: có thể chứa evidence đang hold hoặc phục vụ DR.
+Copies missing declared sources, purposes, owners, or retention need governance triage. "Orphan" is a **governance state**, not a blanket license to run `rm`—it might hold legally preserved evidence or vital DR chains.
 
-### 5.7. Historical lineage
+### 5.7. Historical Lineage
 
-Khi đổi schema/policy, dữ liệu cũ vẫn nằm trong topics/backups/exports. Inventory phải giữ historical dataflow versions và old recipients; không chỉ hiện “current architecture”.
+Old records retain legacy schemas inside historical backups, topics, and exports. Catalogs must store versioned historical dataflow graphs alongside current architecture.
 
-### 5.8. Coverage status
+### 5.8. Coverage Statuses
 
-Phân biệt `OBSERVED`, `INFERRED`, `ATTESTED`, `UNOBSERVED` và `STALE`. Một vendor chỉ báo tháng trước rằng backup đã hết hạn không tương đương thực đo bytes hôm nay. Dashboard cần denominator các nơi đã kiểm và unresolved gaps.
+Separate `OBSERVED`, `INFERRED`, `ATTESTED`, `UNOBSERVED`, and `STALE`. A month-old vendor PDF confirming backup policy never equals observing live bytes today—report scanned vs. unresolved gaps cleanly.
 
-## 6. Mô hình đo lường: counter, gauge và inventory snapshots
+## 6. Measurement Model: Counters, Gauges, and Inventory Snapshots
 
-### 6.1. Gauge cho trạng thái tại thời điểm đo
+### 6.1. Gauges for Point-in-Time State
 
-`data_copy_active_objects`, `data_copy_observed_bytes`, `data_copy_overdue_objects` và `data_copy_unowned_objects` có thể là gauges. Giá trị thay đổi lên/xuống theo create/delete/compaction. Một gauge giảm không chứng minh xóa do scanner mất quyền.
+Metrics like `data_copy_active_objects`, `data_copy_observed_bytes`, `data_copy_overdue_objects`, and `data_copy_unowned_objects` rise and fall across creations, deletions, and compaction. Never treat a falling gauge as verified deletion when a scanner lost read permissions.
 
-### 6.2. Counter cho sự kiện cộng dồn
+### 6.2. Counters for Cumulative Events
 
-`data_copy_created_total`, `data_copy_disposition_requested_total`, `data_copy_disposition_verified_total`, `data_copy_scan_errors_total` và `data_copy_unapproved_transfer_findings_total` là counters, nên tăng theo event được ghi tin cậy (có thể reset khi process restart). Không dùng counter tích lũy như current copy count.
+`data_copy_created_total`, `data_copy_disposition_requested_total`, `data_copy_disposition_verified_total`, `data_copy_scan_errors_total`, and `data_copy_unapproved_transfer_findings_total` track cumulative events across restarts—never read creation counters as active copy totals.
 
-### 6.3. Histogram cho latency và kích thước
+### 6.3. Histograms for Age and Size
 
-`data_copy_age_seconds`, `data_copy_cleanup_duration_seconds`, `copy_object_size_bytes` histogram có thể giúp hiểu phân phối thay vì chỉ average. Nhưng metric labels không chứa per-subject IDs/path có PII; có thể cần bucket hóa size/risk theo nhóm.
+`data_copy_age_seconds`, `data_copy_cleanup_duration_seconds`, and `copy_object_size_bytes` reveal tail behavior hidden by averages, provided labels stay bucketed and free of PII/paths.
 
-### 6.4. Ba đại lượng cần tách
+### 6.4. Separate Three Core Quantities
 
-| Dimension | Chỉ số | Tránh hiểu nhầm |
+| Dimension | Metric | Misinterpretation to Prevent |
 | --- | --- | --- |
-| Logical asset count | Số datasets/representations được quản lý | Không bằng số physical replicas |
-| Physical storage footprint | Bytes provider báo trong phạm vi nhất định | Compression/tiering/replication làm khác logical bytes |
-| Sensitive exposure footprint | Số nơi/roles/recipients có sensitive copies | Không nhất thiết tỷ lệ với GB |
+| Logical asset count | Managed datasets / representations | Not equal to physical replica count |
+| Physical storage footprint | Provider-reported bytes in exact scope | Compression, tiering, and replication skew logical bytes |
+| Sensitive exposure footprint | Places, roles, and recipients holding sensitive copies | Rarely scales linearly with GB |
 
-Đo cả ba thay vì tối ưu một chỉ số GB có thể làm mất chức năng backup hợp lệ.
+Measure all three cleanly instead of chasing GB cuts that accidentally purge valid DR backups.
 
-### 6.5. Normalization theo business traffic
+### 6.5. Business-Volume Normalization
 
-Một ngày có 10 lần học viên mới khiến 100 events; ngày sau có 100 lần khiến 1.000 events. Copy growth đi cùng business volume có thể dự kiến. Có thể theo dõi `copies per 1,000 source events` hoặc `secondary bytes per eligible source byte` **khi scope đồng nhất**. Tránh diễn giải một ratio xấu từ mẫu số rất nhỏ.
+A 10x wave of new learners naturally grows events 10x. Track `copies per 1,000 source events` or `secondary bytes per eligible source byte` across consistent scopes while guarding against tiny denominators.
 
-### 6.6. Growth rate
+### 6.6. Growth Rates
 
 \[
 \text{absolute growth} = B_{t_2}-B_{t_1},\qquad
 \text{relative growth} = \frac{B_{t_2}-B_{t_1}}{B_{t_1}}
 \]
 
-Khi `B_{t_1}=0`, ratio không xác định; report new appearance/growth category riêng. Nếu inventory snapshots có missing scans, không tính chênh lệch như genuine deletion/growth mà không đánh dấu coverage.
+Where `B_{t_1}=0`, report newly appeared copies separately rather than dividing by zero. Missing intermediate scans invalidate naive differences—mark coverage gaps openly.
 
-### 6.7. Unique copies vs object versions
+### 6.7. Unique Keys vs. Object Versions
 
-Object storage có 10 versions của một logical key: count `currentKeys=1`, `objectVersions=10`. Reporting hai số riêng giúp phát hiện versioning costs/retention. Kafka 3 replicas của topic partition không tự là 3 independent data recipients; physical copies vẫn có operational risk nhưng audience khác.
+An object key retaining 10 versions yields `currentKeys=1` and `objectVersions=10`. Track both separately to expose versioning bloat, and keep Kafka's 3 partition replicas distinct from 3 independent external recipients.
 
-### 6.8. Measurement error
+### 6.8. Measurement Error and Accounting Discrepancies
 
-Provider-reported bytes có thể delayed, compressed, estimated hoặc tính cả metadata; DB table size có indexes/TOAST, WAL và replicas tách; Kafka metrics phụ thuộc active/tiered/log segments. Luôn ghi `sourceOfMetric`, unit/aggregation, timestamp, accuracy/coverage.
+Cloud sizes lag, compress, or include metadata; PostgreSQL sizes fold in indexes and TOAST; Kafka sizes shift across tiered segments. Document `sourceOfMetric`, unit/aggregation scope, timestamp, and coverage alongside every figure.
 
-## 7. Dashboard thiết kế theo rủi ro và vòng đời
+## 7. Risk- and Lifecycle-Aligned Dashboards
 
-### 7.1. Câu hỏi dashboard cần trả lời
+### 7.1. Core Questions Dashboards Answer
 
-1. Bản sao dữ liệu nhạy nào đang tăng?
-2. Tăng vì số học viên mới hay do replication/export/logging không được duyệt?
-3. Copy mới có owner, purpose, classification và retention không?
-4. Có copies đã quá hạn hoặc không thể xác minh delete?
-5. Copy nào có external recipient/public reachability?
-6. Data subject deletion có bị stale/recreated bởi replay hay restore không?
-7. Metrics scan được bao nhiêu phần của toàn bộ dataflow?
+1. Which sensitive data copies are expanding?
+2. Is growth driven by learners or unapproved exports/logs/replication?
+3. Do new copies carry verified owners, purposes, classifications, and retention?
+4. Are copies overdue or unverified for deletion?
+5. Which copies expose external recipients or public reachability?
+6. Are replays or restores resurrecting deleted subjects?
+7. How much of the real copy surface do sensors actually see?
 
-### 7.2. Các khung thông tin
+### 7.2. Core Panels
 
-| Panel | Nội dung |
+| Panel | Contents |
 | --- | --- |
-| **Footprint trend** | Logical/physical bytes theo source và class |
-| **Copy creation rate** | Copies mới theo type/pipeline |
-| **Sensitive copies by destination** | Vendor, DB, logs, backup, CI, cache, AI |
-| **Owner/purpose gaps** | Số copies orphan/unclassified |
-| **Retention posture** | Due, overdue, hold, delete requested, verified |
-| **Recipient expansion** | New external processors/regions/access scopes |
-| **Restore/replay anomalies** | Deleted subjects reappearing (safe counts) |
-| **Coverage/quality** | Scan success, stale inventories, unknown sinks |
+| **Footprint trend** | Logical/physical bytes by source and classification |
+| **Copy creation rate** | New copies by type and pipeline |
+| **Sensitive copies by sink** | Vendors, DBs, logs, backups, CI, caches, AI |
+| **Owner / purpose gaps** | Orphan and unclassified copy counts |
+| **Retention posture** | Due, overdue, held, delete requested, verified |
+| **Recipient expansion** | New external processors, regions, and grants |
+| **Restore / replay alerts** | Resurrected subject counts (metadata-only) |
+| **Coverage / quality** | Scan health, stale inventories, unknown sinks |
 
-### 7.3. Access-controlled dashboard
+### 7.3. Access-Controlled Dashboards
 
-Một dashboard có per-tenant/subject refs hoặc storage location names có thể tiết lộ internal architecture/PII. Xuất counts/aggregates theo role, owner, purpose; không đưa raw learner IDs, emails, object paths hoặc signed URLs vào labels/tooltips. Drill-down tới protected catalog có audit.
+Even asset names and tenant refs expose architecture or PII. Serve aggregated counts by role, keeping raw learner IDs, emails, paths, and signed URLs out of labels and tooltips, gating protected catalog drill-downs behind audits.
 
-### 7.4. Slice by data classification
+### 7.4. Slice by Data Classification
 
-Đối chiếu `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` và `UNKNOWN`. Một unclassified new copy không tự thuộc PUBLIC; nếu scanner không đọc được binary, ghi UNKNOWN, ưu tiên review theo risk.
+Segment across `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED`, and `UNKNOWN`. Unlabeled new copies default away from `PUBLIC`; unreadable binaries stay `UNKNOWN` prioritized for review.
 
-### 7.5. Retention state panel
+### 7.5. Retention Posture States
 
-`ACTIVE_REQUIRED`, `ACTIVE_UNUSED`, `EXPIRY_DUE`, `OVERDUE`, `HOLD_RETAINED`, `DISPOSITION_REQUESTED`, `VERIFIED_IN_SCOPE`, `UNKNOWN_BACKUP` là các trạng thái hữu ích. Không cộng `DISPOSITION_REQUESTED` vào số “already deleted”.
+Track `ACTIVE_REQUIRED`, `ACTIVE_UNUSED`, `EXPIRY_DUE`, `OVERDUE`, `HOLD_RETAINED`, `DISPOSITION_REQUESTED`, `VERIFIED_IN_SCOPE`, and `UNKNOWN_BACKUP` distinctly—never count `DISPOSITION_REQUESTED` inside "already erased."
 
-### 7.6. Denominator/observability
+### 7.6. Honest Coverage Denominators
 
-Ví dụ synthetic:
+Synthetic coverage view:
 
 ```text
 Known data-copy surfaces: 22
@@ -345,23 +345,23 @@ Unobserved/legacy surfaces: 2
 Scope coverage: PARTIAL
 ```
 
-Kết quả “0 unknown copies” trong 17 nơi đã scan không chứng minh 5 nơi còn lại sạch. Report denominators, last scan times và expected freshness.
+Zero anomalies across 17 scanned surfaces never clears the remaining 5; display denominators, scan timestamps, and freshness targets prominently.
 
-### 7.7. Baseline by purpose
+### 7.7. Purpose-Driven Baselines
 
-Backup có growth do new daily snapshots hợp lệ; caches tăng khi lớp học khai giảng; exam submissions tăng theo lịch thi. Alert nên có expected seasonal patterns và retention-specific upper bounds, không chỉ hardcode “tăng >10%” cho mọi workload.
+Daily snapshots, semester-start caches, and exam-window events fluctuate predictably. Pair seasonal envelopes with retention caps rather than hardcoding universal "+10% alerts."
 
-### 7.8. Board vs operator view
+### 7.8. Role-Tailored Views
 
-Management view: risk-tier totals, overdue cases, unknown coverage, trend. Operator view: assetRef, jobRef, target, bytes estimate, lineage and safe evidence. User-facing privacy response: chỉ scope thông tin hợp lệ, không lộ cấu hình nội bộ hoặc subject khác.
+Executives see risk totals, overdue backlogs, unknowns, and trends; operators drill into `assetRef`, `jobRef`, bytes, lineage, and protected evidence; privacy DSAR responses scope strictly to verified subject records without leaking internals.
 
-## 8. Instrumentation mà không tạo thêm dữ liệu nhạy
+## 8. Instrumenting Growth Safely Without Creating Extra Sensitive Data
 
-### 8.1. Observability phải tối thiểu hóa chính nó
+### 8.1. Observability Must Minimize Itself
 
-Một DLP detector có thể phát hiện email trong warehouse exports, nhưng không nên gửi **email gốc** vào metric labels hoặc incident alert. Một scanner lưu toàn raw file để đếm duplicates có thể tạo thêm bản sao khổng lồ. Ưu tiên metadata-only inventory, safe hashes/references khi hợp lệ, controlled scan và protected evidence.
+DLP catching leaked emails in warehouse exports must never copy the **raw email** into Prometheus labels or Slack alerts; duplicate scanners must not store full file clones to hash duplicates. Favor metadata-only inventories, safe refs, controlled scans, and isolated evidence vaults.
 
-### 8.2. Metric names minh họa
+### 8.2. Illustrative Metric Names
 
 ```text
 data_copy_managed_assets{copy_type,classification,environment}
@@ -374,17 +374,17 @@ data_copy_deletion_verified_total{copy_type,verification_method}
 data_copy_restored_deleted_records_total{copy_type}
 ```
 
-Không gắn `email`, `phone`, `learner_ref`, `artifact_path` hay raw query string làm labels. Ngay cả `tenant_id` hoặc `request_id` high cardinality và có thể linkable; phân quyền/aggregation theo threat model.
+Keep `email`, `phone`, `learner_ref`, `artifact_path`, and raw query strings out of metric tags; evaluate `tenant_id` or `request_id` cardinality and linkage risks carefully.
 
-### 8.3. Low-cardinality labels
+### 8.3. Low-Cardinality Labels
 
-`copy_type=BACKUP|CACHE|EXPORT|EVENT|LOG|AI_DERIVED` và `classification=CONFIDENTIAL` thường có số giá trị giới hạn. `copyRef` với hàng triệu values không thích hợp metric time series; lưu trong protected inventory DB, dùng safe drill-down qua caseRef.
+Enums like `copy_type=BACKUP|CACHE|EXPORT|EVENT|LOG|AI_DERIVED` and `classification=CONFIDENTIAL` bound time series cleanly. Millions of `copyRef` values belong in an access-controlled inventory DB, not Prometheus TSDB labels.
 
-### 8.4. Sampling
+### 8.4. Sampling Limits
 
-Sampling giúp giảm overhead nhưng có thể bỏ sót rare sensitive copies. Với **governance inventory** nên ưu tiên deterministic metadata scans và event-based discovery; nếu sampling, ghi detection limits và uncertainty. Một sample 0 findings không bằng toàn bộ inventory safe.
+Sampling lowers compute yet risks missing rare sensitive copies. Drive governance inventories via deterministic metadata scans and lifecycle events; wherever sampling runs, surface bounds explicitly instead of reporting clean audits.
 
-### 8.5. Payload-safe audit
+### 8.5. Payload-Safe Audit Events
 
 ```json
 {
@@ -401,35 +401,35 @@ Sampling giúp giảm overhead nhưng có thể bỏ sót rare sensitive copies.
 }
 ```
 
-Event này chưa chứng minh copy đã có ACL/TTL đúng; audit phải ghi thêm verification events. `rawDataLogged=false` chỉ là field mô tả, cần kiểm actual emitted logs.
+Creating this record does not confirm proper ACLs or TTLs; log subsequent verification checks separately and audit actual log sinks rather than trusting `rawDataLogged=false` blindly.
 
-### 8.6. Error paths
+### 8.6. Guarding Error Paths
 
-Scanner failed-to-read có thể ghi raw object path chứa email hoặc dump first 100 bytes vào stack trace. Ghi safe `copyRef,providerRef,errorClass`; nếu raw forensic sample cần, restricted vault có TTL/case access. Monitoring không được biến thành data leak thứ hai.
+Scanner failures must emit safe `copyRef`, `providerRef`, and `errorClass` rather than dumping full file paths holding emails or raw byte excerpts into stack traces.
 
-### 8.7. Data classification propagation
+### 8.7. Propagating Reclassifications
 
-Khi source field được reclassified thành RESTRICTED, analytics materializations/search/cache copies phải review classification/recipient/retention theo lineage. Không coi bản sao đã được mask trước đó tự safe mà không xem inference/linkage.
+When a source field escalates to `RESTRICTED`, downstream analytics views, search indexes, and caches must re-evaluate classification, recipients, and retention along lineage rather than assuming prior masking eliminates linkage.
 
-### 8.8. Change capture vs periodic scans
+### 8.8. Pairing Real-Time Events with Periodic Scans
 
-Producer/outbox events giúp phát hiện copy mới gần realtime; object inventory/DB metadata/CI vendor reconciliation giúp bắt event bị mất, copied-by-hand hoặc historical artifacts. Kết hợp hai đường và đánh dấu lastSeen/version/coverage.
+Lifecycle events catch newly spawned copies rapidly; periodic storage, DB, and CI reconciliations catch missed events, manual dumps, and legacy drift. Track `lastSeen`, version, and coverage across both.
 
-## 9. Prometheus/PromQL: nhận biết growth mà không lộ dữ liệu
+## 9. Prometheus / PromQL: Spotting Growth Without Leaking Data
 
-### 9.1. Metrics giả định
+### 9.1. Custom Metric Disclaimer
 
-Các expressions sau minh họa cách suy luận từ metric đã được ứng dụng export. **`data_copy_*` không phải metrics Prometheus/Spring Boot mặc định**; muốn dùng phải implement đúng gauge/counter và label policy.
+The expressions below demonstrate PromQL logic over **hypothetical custom metrics**—`data_copy_*` are not built-in Prometheus or Spring Boot Actuator metrics and require explicit instrumentation.
 
-### 9.2. Total observed logical bytes
+### 9.2. Total Observed Logical Bytes
 
 ```promql
 sum(data_copy_observed_bytes{measurement_kind="logical"})
 ```
 
-Chỉ hợp lệ nếu collector bảo đảm series không chồng đếm và dùng bytes với scope ổn định. Nếu một asset được hai scanners cùng đo, cần dedup trước export hoặc group theo copyRef ở protected backend, không ngây thơ cộng tổng.
+Valid only if collectors prevent duplicate series across overlapping scanners; deduplicate or resolve per `copyRef` in the backend rather than blindly summing across multiple tools.
 
-### 9.3. Tăng dung lượng trong một ngày
+### 9.3. Daily Byte Growth
 
 ```promql
 sum(
@@ -440,9 +440,9 @@ sum(
 )
 ```
 
-`delta` tính chênh lệch cho gauge theo cửa sổ có samples; khi series xuất hiện/biến mất, mất metrics hoặc relabeling, không phản ánh toàn bộ growth. Không xem negative delta là deletion verified.
+`delta()` tracks gauge change over sampled points—missing scrapes, churned series, or relabels skew totals. Never interpret negative `delta()` as confirmed data deletion.
 
-### 9.4. Tốc độ tạo copy
+### 9.4. Copy Creation Rate
 
 ```promql
 sum by (copy_type) (
@@ -450,9 +450,9 @@ sum by (copy_type) (
 )
 ```
 
-`rate` dành cho counter; kết quả là số events/giây trung bình trong cửa sổ, không phải active copy count. Nếu đếm duplicates do retry, instrument idempotent create events hoặc có compensation/dedup logic.
+`rate()` computes events/sec on counters—not live copy counts. Protect against retry inflation using idempotent event recording.
 
-### 9.5. Overdue count
+### 9.5. Overdue Copy Count
 
 ```promql
 sum by (classification,copy_type) (
@@ -460,9 +460,9 @@ sum by (classification,copy_type) (
 )
 ```
 
-Giả sử collector đã so dueAt và hold state theo đúng policy; không tính mọi copy đang legal hold là “overdue phải xóa” mà không có phân loại exception.
+Assumes collectors already reconciled `dueAt` and active holds—never treat lawfully held copies as overdue purge targets.
 
-### 9.6. Inventory scan failures
+### 9.6. Inventory Scan Failures
 
 ```promql
 sum by (surface) (
@@ -470,9 +470,9 @@ sum by (surface) (
 )
 ```
 
-Alert scan failure vì **mất visibility** có thể quan trọng như finding tăng. Không reset unknown assets về 0 khi collector down.
+Alerting on **visibility loss** protects integrity as much as copy spikes; never reset failing counts to zero.
 
-### 9.7. Growth ratio cần bảo vệ denominator
+### 9.7. Ratio Denominator Guards
 
 ```promql
 sum(data_copy_observed_bytes{measurement_kind="logical",layer="all"})
@@ -486,9 +486,9 @@ clamp_min(
 )
 ```
 
-`clamp_min` ngăn chia 0 về mặt kỹ thuật **không làm số liệu có ý nghĩa khi source missing/zero**. Dashboard phải mask/mark `NOT_COMPUTABLE` trong trường hợp đó; query chỉ là ví dụ syntax. Đừng dùng hai metrics đồng thời tính source vào tổng nhiều lần.
+`clamp_min` prevents divide-by-zero syntax errors yet yields meaningless ratios when `source` metrics go missing—dashboards must mask `NOT_COMPUTABLE` and avoid counting `source` twice.
 
-### 9.8. Alert rule minh họa
+### 9.8. Illustrative Alert Rule
 
 ```yaml
 groups:
@@ -504,61 +504,61 @@ groups:
           description: "Review scanner coverage and source status; do not assume zero copies."
 ```
 
-Prometheus rule syntax minh họa; values/thresholds không phải chuẩn chung. Thực tế phải test metric availability, reset behavior, missing series, rule ownership và incident routing.
+Treat syntax/thresholds strictly as illustrative; validate scrape availability, resets, missing series, ownership, and alert routing before production use.
 
-## 10. Baseline, anomaly detection và alert budgets
+## 10. Baselines, Anomaly Detection, and Alert Budgets
 
-### 10.1. Expected growth model
+### 10.1. Expected Growth Models
 
-Không thể nhận diện abnormal growth nếu không biết **điều gì dự kiến xảy ra**. Ví dụ mỗi ngày có một approved snapshot, một weekly full backup, cache TTL 30 phút theo policy, data warehouse refresh mỗi giờ. Một spike đúng ngày audit export được phê duyệt có thể không phải violation, nhưng vẫn cần TTL.
+Distinguish abnormal proliferation from **scheduled routines**: daily snapshots, weekly full backups, 30-minute cache expiries, hourly warehouse refreshes, and approved seasonal audits (still bound by TTLs).
 
-### 10.2. Baseline dimensions
+### 10.2. Baseline Dimensions
 
-| Dimension | Cách nhóm | Lưu ý |
+| Dimension | Grouping | Caution |
 | --- | --- | --- |
-| Data class | Public/Internal/Confidential/Restricted | Unknown không tính như Public |
-| Source/pipeline | service hoặc data product | Không đưa person IDs vào labels |
-| Environment | prod/staging/test | Prod-derived test vẫn sensitive |
-| Time | hour/day/week | Exam-seasonality ảnh hưởng |
-| Destination | database/log/backup/vendor/cache | Hidden copies unknown |
-| Copy stage | active/temporary/archive/expired/hold | States phải thống nhất |
-| Access exposure | restricted/shared/public | Reachability có trọng số |
+| Data class | Public / Internal / Confidential / Restricted | Unknown never collapses into Public |
+| Source / pipeline | Service or data product | Exclude person IDs from labels |
+| Environment | prod / staging / test | Prod-derived nonprod remains sensitive |
+| Time | hour / day / week | Account for academic/exam seasonality |
+| Destination | DB / log / backup / vendor / cache | Track hidden copies as unknown |
+| Copy stage | active / temporary / archive / expired / hold | Keep state definitions consistent |
+| Access exposure | restricted / shared / public | Weight heavily by reachability |
 
-### 10.3. Static quotas và dynamic baselines
+### 10.3. Static Quotas vs. Dynamic Baselines
 
-Một quota `≤N approved daily exports` tốt cho pipeline định kỳ; threshold dựa percent increase thích hợp khi traffic biến thiên. Có thể dùng combined rule: sudden growth + unusual class/recipient + no approved job. Không dùng ML anomaly detector mà không quản false positives/false negatives và retraining.
+Cap predictable pipelines with static quotas (`<= N` exports/day); track variable traffic with percentage/quantile envelopes backed by context (unexpected growth + sensitive class + missing job ref). Govern ML anomaly models carefully across false positives/negatives and retraining.
 
-### 10.4. Alert theo mục đích
+### 10.4. Purpose-Driven Alerting
 
-Một exam event stream tăng trong kỳ thi có thể hợp lệ nhưng still within retention; một support-note export mới đến unknown vendor, dù chỉ một file, cần alert ngay. “Alert only if bytes > 1 GiB” sẽ bỏ rò dữ liệu nhỏ nhưng cực nhạy.
+Legitimate exam surges justify higher event volumes within retention bounds; a single unapproved support-note export to an unknown vendor demands immediate escalation. Byte-only thresholds (`> 1 GiB`) miss tiny catastrophic leaks.
 
-### 10.5. Risk budget
+### 10.5. Risk Budgets
 
-Định nghĩa budgets cho copies/data products theo context: maximum temporary export age, number of unowned confidential copies, unknown third-party recipients, retention overdue grace, and storage cap. Đây là **policy thresholds**, không phải giới hạn pháp lý chung.
+Set internal **policy thresholds**—not universal legal mandates—capping temp-export ages, unowned confidential copies, unapproved recipients, retention grace lags, and storage footprints per product.
 
-### 10.6. Alert suppression an toàn
+### 10.6. Guarded Alert Suppression
 
-Không mute mọi alert trong ngày migration khi có unapproved public bucket. Suppress có scope/time/owner/justification và vẫn giữ critical exposure findings. Exemptions phải được theo dõi/auto-expire.
+Never blanket-mute alerts during migrations—an exposed public bucket still demands immediate paging. Enforce scoped, expiring, owner-approved suppressions keeping critical exposures active.
 
-### 10.7. Correlate release changes
+### 10.7. Correlating with Releases
 
-Đối chiếu growth với deployment changes, logger levels, new cache key format, schema migrations, reporting batch schedules, CI pipeline config hoặc retention job failures. Correlation giúp ưu tiên điều tra, không tự chứng minh nguyên nhân.
+Overlay deploys, log-level shifts, cache key changes, migrations, batch schedules, CI configs, and retention worker health to prioritize triage without treating correlation as proof of cause.
 
-### 10.8. Khi không có baseline
+### 10.8. Handling Missing Baselines
 
-Khởi tạo inventory snapshot và “first-seen assets”, sau đó establish expected behavior qua nhiều chu kỳ hợp lệ. Trước khi đủ dữ liệu, dùng rule-based guardrails (unapproved external recipient, no TTL, public restricted copy), ghi `BASELINE_INSUFFICIENT` thay tạo confidence giả.
+While onboarding new assets lacking multi-cycle history, enforce deterministic policy guardrails (ban unapproved external shares, missing TTLs, public restricted assets) and tag `BASELINE_INSUFFICIENT` honestly.
 
-## 11. PostgreSQL: inventory và đo bản sao trong database
+## 11. PostgreSQL: Inventorying and Measuring Database Copies
 
-### 11.1. PostgreSQL có những loại footprint nào?
+### 11.1. Understanding PostgreSQL Footprints
 
-Primary tables, indexes, TOAST storage, materialized views, partitions, read replicas, WAL segments, backups và restored DBs có scope khác nhau. Một query metadata trên primary không cho biết toàn bộ storage ở cloud snapshot/replica/CI/vender.
+Primary tables, indexes, TOAST, materialized views, partitions, read replicas, WAL archives, and restored clones cover distinct scopes—metadata queries on primary nodes never see off-host backups, snapshots, CI dumps, or vendor copies.
 
-### 11.2. Liệt kê size của relations
+### 11.2. Listing Relation Sizes
 
 ```sql
 -- Metadata-only example for an authorized PostgreSQL role.
--- Không đọc row-level PII và không tự kết luận mọi replica/backup.
+-- Reads zero row-level PII and does not inspect off-host replicas/backups.
 SELECT
     n.nspname AS schema_name,
     c.relname AS relation_name,
@@ -572,9 +572,9 @@ WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
 ORDER BY pg_total_relation_size(c.oid) DESC;
 ```
 
-`pg_total_relation_size` có thể tính indexes/TOAST cho relation phù hợp; với partitioned parent, child partitions và statistics engine-specific cần cách tổng hợp cẩn thận. Query không báo size physical read replicas, WAL archive ngoài DB, snapshots hay files xuất ra.
+`pg_total_relation_size` covers indexes/TOAST per relation yet requires careful aggregation across partitioned parents vs. leaf partitions—and reveals zero about external replicas, WAL archives, cloud snapshots, or CSV exports.
 
-### 11.3. Table vs index bytes
+### 11.3. Table vs. Index Footprint
 
 ```sql
 SELECT
@@ -587,9 +587,9 @@ FROM pg_stat_user_tables
 ORDER BY pg_total_relation_size(relid) DESC;
 ```
 
-Một index mới làm bytes tăng nhưng chưa chắc có new logical copy dataset; vẫn cần classification/retention/permission review nếu index chứa searchable PII. `pg_stat_user_tables` phản ánh các relations người dùng trong scope và không phải toàn storage inventory.
+Adding indexes inflates byte usage without spawning new logical datasets, yet still duplicates indexed PII columns requiring retention/ACL alignment.
 
-### 11.4. Materialized views
+### 11.4. Materialized Views
 
 ```sql
 SELECT
@@ -600,31 +600,31 @@ FROM pg_matviews
 ORDER BY schemaname, matviewname;
 ```
 
-`is populated` không đo bytes; join metadata với `pg_class` hoặc dùng `pg_total_relation_size` trong authorized query nếu cần. Một materialized view giữ data values dù source đã được sửa cho tới khi refresh/rebuild, nên monitoring cần stale/deletion propagation policy.
+Pair with `pg_total_relation_size` to track bytes. Because materialized views freeze stale records even after source erasure until refreshed, verify deletion propagation across refresh workflows.
 
-### 11.5. Replication slots và WAL retention
+### 11.5. Replication Slots and WAL Retention
 
-Logical replication slot hoặc downstream CDC consumer bị lag có thể giữ WAL lâu hơn dự kiến; rủi ro vừa về disk growth vừa về availability. Kiểm các views/metrics tương ứng phiên bản, slot active/restart LSN/lag và WAL capacity trong phạm vi permission. Không tự drop replication slot production để giảm bytes nếu chưa hiểu CDC/recovery impact.
+Stalled logical replication slots or lagging CDC consumers retain WAL segments indefinitely, growing disk usage and risking availability outages. Inspect version-appropriate slot lag views/metrics—never drop production slots blindly to free space without evaluating CDC and recovery consequences.
 
-### 11.6. Database metadata không là toàn bộ privacy inventory
+### 11.6. DB Size Does Not Equal Privacy Inventory
 
-Một table 300 GiB có thể có data mostly synthetic hoặc PUBLIC; một table 50 KiB chứa credentials/identity doc references có risk cao. Kết hợp catalog classification, purpose, access, retention và row-level dataflow — không phải chỉ top tables by size.
+A 300 GiB synthetic or PUBLIC log table holds lower sensitivity than a 50 KiB table storing tokens or identity refs. Pair relation metrics with catalog classification, purpose, access, and retention.
 
-### 11.7. Changes between scans
+### 11.7. Fluctuations Between Scans
 
-`VACUUM`, autovacuum, partition rollover, index rebuild, compression và DB internal page reuse có thể làm reported bytes biến động mà logical records không giảm tương ứng. Đừng diễn giải một decrease là verified deletion của user data.
+`VACUUM`, autovacuum, partition rotation, index rebuilds, and compression alter reported relation bytes without deleting logical records—never interpret smaller disk sizes as verified data subject erasure.
 
-### 11.8. Không quét toàn PII để “đếm bản sao”
+### 11.8. Never Dump All PII Just to "Count Copies"
 
-Tránh `SELECT * FROM learner_profile` rồi gửi rows sang monitoring system. Dùng metadata/query plans/aggregates khi đủ, restricted catalog lookup cho lineage và DLP scan có kiểm, không tạo “monitoring raw extract” ngoài scope.
+Avoid shipping `SELECT * FROM learner_profile` into monitoring tools; rely on metadata, catalogs, aggregates, and controlled DLP checks inside restricted trust boundaries.
 
-## 12. SQL schema cho data-copy inventory và observations
+## 12. SQL Schema for Data-Copy Inventory and Observations
 
-### 12.1. Asset và observation khác nhau
+### 12.1. Separating Assets from Point-in-Time Observations
 
-Một `copy_asset` mô tả bản sao có owner/purpose/source; `copy_observation` mô tả kết quả scan tại một thời điểm. Không overwrite discovery history khiến mất dấu thời điểm mới/expired/missing scan.
+`copy_asset` models governance attributes (owner, purpose, source), while `copy_observation` logs time-stamped scans cleanly without overwriting discovery or outage history.
 
-### 12.2. SQL DDL minh họa
+### 12.2. Illustrative SQL DDL
 
 ```sql
 CREATE TABLE data_copy_asset (
@@ -661,13 +661,13 @@ CREATE INDEX idx_copy_observed_at
     ON data_copy_observation(copy_ref, observed_at DESC);
 ```
 
-Đây là schema minh họa, không phải migration production sẵn dùng. Cần unique constraints phù hợp cho idempotent scan events, approved enums, tenant isolation, policy/version tables, safe foreign keys, permission and retention cho inventory itself.
+This illustrative sketch omits production constraints for idempotent scan keys, enums, tenant isolation, versioned policies, and catalog RBAC/retention.
 
-### 12.3. Tách logical/physical trong observation
+### 12.3. Keep Logical and Physical Measures Separate
 
-Nếu chỉ đo được logical bytes, đặt `physical_bytes=NULL` (unknown), không điền cùng giá trị hoặc 0. `measurement_scope_ref` chỉ rõ “primary relation including indexes” hay “compressed billed object” để tránh cộng sai.
+Where only logical bytes are observed, keep `physical_bytes = NULL` rather than forging 0 or duplicating logical size. Tag `measurement_scope_ref` ("primary relation + indexes" vs. "compressed billed object") so sums never mix apples and oranges.
 
-### 12.4. Tìm copies không có owner/retention
+### 12.4. Finding Copies Lacking Owners or Retention
 
 ```sql
 SELECT copy_ref, source_ref, copy_type,
@@ -679,9 +679,9 @@ WHERE owner_ref IS NULL
 ORDER BY first_seen_at;
 ```
 
-Đây là **candidate review list**, không tự cho xóa. Một artifact có legal hold nhưng catalog incomplete cần bổ sung owner/hold metadata trước destructive action.
+Treat results strictly as a **review queue**—never auto-delete unowned artifacts before checking legal holds and DR purposes.
 
-### 12.5. Tìm copies đến hạn
+### 12.5. Finding Due Copies
 
 ```sql
 SELECT copy_ref, source_ref, destination_ref,
@@ -691,11 +691,11 @@ WHERE expected_expiry_at < NOW()
   AND copy_state IN ('ACTIVE', 'TEMPORARY', 'EXPIRE_REVIEW_DUE');
 ```
 
-Query này không tự re-evaluate hold, preservation requirements hay policy effective version. Chỉ đưa vào retention reviewer/disposition workflow.
+Route candidates through live hold, preservation, and policy-version checks before disposition.
 
-### 12.6. Đo growth không lấy khoảng thời gian sai
+### 12.6. Comparing Growth Within Matching Scope
 
-So hai scans có cùng `measurement_scope_ref`, loại bỏ missing/failed observations, và phải xử lý copies mới/sau xóa; một `JOIN` giữa observations không có version/scope filter sẽ so apples/oranges.
+Compare scans sharing `measurement_scope_ref`, excluding failed scans, and pair inner joins with full outer reconciliation to capture newly spawned and deleted copies:
 
 ```sql
 -- Illustrative comparison between two verified scan IDs.
@@ -716,23 +716,21 @@ WHERE a.scan_run_ref = :verified_scan_before
   AND b.logical_bytes IS NOT NULL;
 ```
 
-Chỉ so copies tồn tại ở cả hai scans, không tính newly created/deleted assets; cần thêm full outer comparison/reconciliation để có tổng growth có nghĩa.
+### 12.7. Access Control and Integrity
 
-### 12.7. Access và integrity
+Opaque refs still reveal topology or tenants; lock down edits with RBAC and auditing, never letting a single missed scan flip an asset to `verified_deleted`.
 
-`copy_ref/source_ref/destination_ref` có thể tiết lộ internal topology, tenant relationships hoặc personal identifiers nếu dùng tên không an toàn. Dùng opaque refs, separate protected mapping, read-only dashboards và audit update/delete quyền. Không cho scanner tự set `verified_deleted` khi chỉ không thấy object một lần.
+### 12.8. Inventory Lifecycle
 
-### 12.8. Lifecycle của inventory
+Keep minimal audit metadata for deletion/retention proofs while expiring stale observation details rather than letting inventory tables swell indefinitely.
 
-Giữ minimal metadata về deletion/retention outcomes theo nghĩa vụ, xóa/expire raw observation details không cần. Một inventory log không phải nơi giữ toàn source PII vô hạn.
+## 13. Java / Spring Boot: Emitting Safe Metrics
 
-## 13. Java/Spring Boot: phát metrics an toàn
+### 13.1. From Audit Events to Counters
 
-### 13.1. Từ audit events tới counters
+Emit immutable lifecycle events and increment counters strictly *after* operations succeed—never count failed attempts as created copies.
 
-Một service có thể biết khi tạo report/export/cache copy; ghi immutable safe event và increment counter chỉ sau khi actual operation thành công. Không đếm attempts fail như copies đã tồn tại.
-
-### 13.2. Record event minh họa
+### 13.2. Illustrative Event Record
 
 ```java
 package com.example.learning.monitoring;
@@ -751,9 +749,9 @@ public record CopyLifecycleEvent(
 ) {}
 ```
 
-Đây là domain record, không có runtime validation. Fields phải lấy từ catalog/trusted context, không tự gán `classification=PUBLIC` do client input; `copyRef` vẫn linkable trong protected backend.
+Bind classifications and fields from trusted server catalogs—never client inputs—protecting `copyRef` in restricted backends.
 
-### 13.3. Counter dùng Micrometer
+### 13.3. Micrometer Counter with Bounded Allowlists
 
 ```java
 package com.example.learning.monitoring;
@@ -796,9 +794,9 @@ public final class CopyCreationMetrics {
 }
 ```
 
-Spring/Micrometer registry/exporter convention có thể đặt tên Prometheus khác (ví dụ dot-separated metrics thành underscores với `_total`); kiểm **actual exporter name**. Code minh họa, cần DI/config, controlled event semantics, idempotent creation and retry handling. Một counter không tự cập nhật asset inventory.
+Check actual exported Prometheus names (e.g., dot-to-underscore plus `_total`), wire idempotent emission/retries, and update asset inventories independently.
 
-### 13.4. Tránh per-user labels
+### 13.4. Avoid Per-User and Per-Copy Labels
 
 Anti-pattern:
 
@@ -810,9 +808,9 @@ Counter.builder("data.copy.created")
     .increment();
 ```
 
-Ngoài rò PII, high-cardinality labels làm metrics cardinality tăng theo copies/users. Lưu exact copyRef trong protected inventory/event ledger; metric chỉ dùng dimensions có cardinality giới hạn.
+High-cardinality tags leak PII and overload TSDBs. Keep `copyRef` inside protected inventories and aggregate strictly across low-cardinality labels.
 
-### 13.5. Gauge inventory count
+### 13.5. Inventory Count Gauge
 
 ```java
 package com.example.learning.monitoring;
@@ -840,27 +838,27 @@ public final class CopyInventoryGauge {
 }
 ```
 
-Nếu inventory scan failed, **không set 0**; giữ last-known observation với `stale`/scan health metric riêng, hoặc thiết kế missing semantics. Tránh export stale gauge như fresh truth; dashboard phải chỉ rõ freshness.
+On failed scans, **never zero out** the gauge—preserve last observation paired with explicit `stale` / scan-failure health flags.
 
-### 13.6. Event stage đúng
+### 13.6. Track Exact Lifecycle Stages
 
-`COPY_REQUESTED` khác `COPY_CREATED`, `COPY_UPLOADED`, `COPY_VERIFIED_IN_VAULT` và `COPY_DELETED_VERIFIED`. Metrics từ các stages riêng, không tính “job scheduled” là bytes đã tạo hoặc “DELETE accepted” là purge.
+Keep `COPY_REQUESTED`, `COPY_CREATED`, `COPY_UPLOADED`, `COPY_VERIFIED_IN_VAULT`, and `COPY_DELETED_VERIFIED` distinct rather than counting scheduled jobs as bytes created or `DELETE` ACKs as purged.
 
-### 13.7. Error paths
+### 13.7. Guard Error Logs
 
-Không log raw file path có email hoặc object signed URL khi instrumentation fail. Ghi safe reason codes (SCANNER_TIMEOUT, INVENTORY_SCOPE_DENIED) và protected jobRef; không in toàn exception nếu nó chứa raw request.
+Emit safe reason codes (`SCANNER_TIMEOUT`, `INVENTORY_SCOPE_DENIED`) and protected `jobRef`s rather than logging raw exception messages carrying file paths, emails, or signed URLs.
 
-### 13.8. Tách metrics khỏi inventory
+### 13.8. Separate Metrics from Catalog Ledgers
 
-Micrometer/Prometheus phù hợp aggregate trends; catalog/relational ledger phù hợp exact copyRef/version/hold/evidence. Không cố nhét hàng triệu file IDs vào Prometheus labels.
+Use Micrometer/Prometheus for aggregate trends and relational inventories for exact `copyRef`, versions, holds, and evidence.
 
-## 14. Collector và reconciliation workflow
+## 14. Collectors and Reconciliation Workflows
 
-### 14.1. Hai đường phát hiện
+### 14.1. Dual Discovery Paths
 
-**Event-driven:** producer/report job khai báo copy created/updated/deleted. **Scan-driven:** kiểm tra actual storage metadata hoặc vendor inventory định kỳ. Event giúp nhanh; scan phát hiện missed events/manual exports/legacy copies.
+Combine **event-driven** copy declarations (rapid detection) with **periodic metadata scans** (catching missed events, manual dumps, and legacy drift).
 
-### 14.2. Pipeline minh họa
+### 14.2. Pipeline Diagram
 
 ```mermaid
 flowchart LR
@@ -878,310 +876,310 @@ flowchart LR
     EVAL --> CASE --> AUD
 ```
 
-Không chuyển raw objects sang central collector chỉ để tìm sizes. Nếu content classification scan cần bytes, xử lý trong controlled trust zone, chỉ xuất safe findings/evidence references.
+Avoid shipping raw objects centrally just to read sizes; run any required content classification inside controlled boundaries emitting safe refs only.
 
-### 14.3. Reconcile discovered vs declared
+### 14.3. Reconciling Discovered vs. Declared Artifacts
 
-Một scanner thấy `export-2026-11-30.csv` trong bucket nhưng không có manifest từ job. Gắn `ORPHAN_CANDIDATE`, find owner/purpose/retention/source bằng controlled metadata, không tự xóa do missing manifest. Nếu file public chứa PII có evidence, contain exposure sớm trong khi điều tra.
+An unmanifested `export-2026-11-30.csv` becomes an `ORPHAN_CANDIDATE` routed for owner/purpose/retention lookup—not blind deletion—while any confirmed public PII exposure gets contained immediately.
 
-### 14.4. Scan consistency
+### 14.4. Scan Consistency and Outages
 
-Object inventory/listing có thể lag; permissions/region filters có thể làm missing objects. Khi `listObjects` trả 0 do invalid credential, đó là scan failure, không phải “all data purged”. Ghi scan run status, coverage, cursor/pagination và retry context.
+If `listObjects` returns zero from expired credentials, record a scan failure rather than claiming "zero copies." Persist run statuses, coverage, pagination cursors, and retry metadata.
 
-### 14.5. Idempotent ingestion
+### 14.5. Idempotent Ingestion
 
-Event scanner chạy lại hoặc Kafka redeliver có thể tạo duplicate inventory items. Dùng stable copyRef/storage object version/scanRunRef và uniqueness rules, không đếm mỗi observe là new copy. Nếu copyRef collisions across tenant/region, scope key phải chính xác.
+Deduplicate scanner reruns and redelivered events using stable `copyRef`, storage versions, `scanRunRef`, and tenant/region compound keys.
 
-### 14.6. Source-of-truth cho disposition
+### 14.6. Ledger Source-of-Truth Separation
 
-Copy ledger có thể ghi `DELETION_REQUESTED`; scan xác minh absent; retention evaluator kiểm hold và policy. Đừng cho scanner tùy ý xoá source hoặc đánh `VERIFIED` nếu không có authority/evidence.
+Separate `DELETION_REQUESTED`, scanner-observed absence, hold checks, and `VERIFIED` outcomes—never grant scanners direct source-delete authority.
 
-### 14.7. Soft-fail scan
+### 14.7. Graceful Degradation on Partial Outages
 
-Một vendor API unavailable chỉ làm coverage `UNKNOWN/STALE` và alert, không ngừng toàn monitoring cũng không trả 0. Critical restricted copy findings không được silently suppressed vì collector gặp nhiều errors.
+One failing vendor API marks only that vendor `UNKNOWN` / `STALE`, alerting owners while letting remaining pipelines report cleanly and keeping critical exposure alerts active.
 
-### 14.8. Permission scope
+### 14.8. Least-Privilege Collector Scopes
 
-Collectors cần quyền đọc **metadata cần thiết**, không quyền bulk download mọi PII; deletion executor là role riêng. Tránh trao API keys với quyền delete vào dashboard process chỉ để read sizes.
+Read metadata without bulk-downloading PII; keep deletion permissions strictly inside dedicated remediation actors.
 
-## 15. Object storage, snapshots và file exports
+## 15. Object Storage, Snapshots, and File Exports
 
-### 15.1. Một object key có thể nhiều versions
+### 15.1. Versioning Multiplies Physical Artifacts per Key
 
-Cloud object versioning giữ prior versions; current object count không bằng total physical versions. Inventory nên phân biệt `current objects`, `noncurrent versions`, `delete markers`, multipart incomplete uploads, lifecycle transitions, replicas và vendor-managed internal copies khi có visibility.
+Separate `current objects`, `noncurrent versions`, `delete markers`, incomplete multipart uploads, lifecycle tiers, cross-region replicas, and vendor copies rather than counting active keys alone.
 
-### 15.2. Prefix không là classification
+### 15.2. Folder Prefixes Never Define Classification or TTL
 
-`tmp/` hoặc `reports/` có thể chứa full gradebook; không suy `PUBLIC` từ filename. Một object metadata tag `classification=RESTRICTED` vẫn cần IAM/bucket policy/retention. Verify actual effective permissions.
+`tmp/` or `reports/` can hold sensitive gradebooks; verify actual bucket policies, IAM, encryption, and lifecycle rules instead of trusting prefixes.
 
-### 15.3. Upload retries
+### 15.3. Upload Retries and Orphan Parts
 
-Một job lỗi sau khi upload nhưng trước khi update DB có thể tạo duplicate version/file hoặc orphan object. Correlate jobRef/objectVersion, cleanup incomplete multipart uploads và retry idempotency; không chỉ xóa latest listed object bằng prefix mà không xem holds.
+Failed uploads create stray object versions or dangling multipart parts; tie jobs to `objectVersion`, clean up aborted uploads safely, and verify holds before cleanup.
 
-### 15.4. Storage-class transitions
+### 15.4. Cold Storage Remains a Data Copy
 
-Chuyển object sang cold/archive tier giảm cost nhưng không giảm số copies hoặc sensitivity. Một 100 GiB archive giữ lâu hơn purpose vẫn là retention risk dù billing thấp.
+Archiving 100 GiB to Glacier cuts billing yet leaves sensitivity, copies, and over-retention intact.
 
-### 15.5. Pre-signed URLs
+### 15.5. Pre-Signed URLs
 
-Signed download links là capabilities; không lưu full query signature trong metrics/logs/alerts. Link expiry ngăn một số future accesses nhưng không xóa object/offline files.
+Never log raw signed links into metrics or alerts; expiration halts new fetches via that link without clearing the bucket or local downloads.
 
-### 15.6. Export ownership
+### 15.6. Export Ownership
 
-Một CSV report nên có `exportRef`, requestedBy, purpose, data classification, approved fields, recipient, createdAt/expiresAt, exact object version và deletion workflow. Tránh exports dùng filenames chứa email hoặc raw SQL filter.
+Require `exportRef`, requester, purpose, classification, allowed fields, recipient, creation/expiry timestamps, exact version, and cleanup workflow—avoiding PII or raw filters in filenames.
 
-### 15.7. Backup retention
+### 15.7. Backup Retention and Dependency Chains
 
-Snapshot count tăng có thể do retention failure, but DR policy có justified generations. Monitor expected schedule, retention expiry, PITR chain dependencies, restore ability và legal hold; xóa snapshot trái thứ tự có thể làm gián đoạn recovery.
+Separate invalid snapshot sprawl from valid DR generations; verify incremental/PITR chains, restore tests, and legal holds before expiring snapshots.
 
-### 15.8. Physical vs logical accounting
+### 15.8. Physical vs. Logical Byte Accounting
 
-Provider size metadata có thể là compressed stored bytes hoặc object payload size; cross-region replicas có billing riêng. Khi báo `total_bytes`, cần rõ include/exclude metadata, replication, dedup và backed-up source, không gộp inconsistent units.
+Keep compressed billed bytes, replica totals, metadata overhead, and logical payload sizes explicitly segmented.
 
-## 16. Kafka/CDC: message amplification, retention và DLQ
+## 16. Kafka / CDC: Message Amplification, Retention, and DLQs
 
-### 16.1. CDC có thể copy nhiều hơn business event
+### 16.1. CDC Captures More Than Business Events
 
-Change Data Capture có thể phát before/after row images, metadata và keys. Khi nguồn có email, grade hoặc support notes, các trường đó có thể xuất sang broker ngay cả khi consumer chỉ cần status. Producer-side field projection và internal CDC segregation thường quan trọng hơn việc mong consumer tự bỏ fields.
+CDC emits full before/after row images, exposing emails or notes even when consumers want status changes. Enforce producer-side projections and isolate raw CDC topics.
 
-### 16.2. Những nơi data lưu trong messaging
+### 16.2. Where Messaging Stores Persist Copies
 
-- Primary topics/partitions.
+- Primary topics and partitions.
 - Replicated log segments.
 - Mirrored or cross-region clusters.
-- Retry topics và DLQ.
-- Connect sink/export stores.
-- Consumer state stores, changelog, checkpoints.
-- Local files/snapshots phục vụ replay.
-- Schema registry examples hoặc support diagnostics (nếu lỡ dùng real payload).
+- Retry topics and DLQs.
+- Connect sink/export targets.
+- Consumer state stores, changelogs, and checkpoints.
+- Local replay snapshots/files.
+- Schema registry sample payloads if real examples leaked.
 
-Một topic có replication factor 3 có thể tồn tại nhiều physical log replicas; message key/header/payload cần xem đồng bộ, không nhân thẳng 3 vào một logical copy count.
+Account for keys, headers, and payloads uniformly without equating `replication_factor=3` to 3 external recipients.
 
-### 16.3. Lag và retention không tương đương
+### 16.3. Lag vs. Retention
 
-Consumer lag tăng có thể khiến hệ thống giữ thêm historical segments hoặc khiến consumer read/replay rất nhiều; log retention về thời gian/dung lượng tùy cấu hình và connector. Một topic bytes spike có thể do traffic business, retention misconfig, compaction lag hoặc DLQ retries. Root cause phải dựa actual logs/metrics/retention settings.
+Consumer lag forces longer segment retention and heavy replays; pinpoint whether topic growth stems from traffic, misconfigured TTLs, stalled compaction, or DLQ retries before tuning.
 
-### 16.4. Retry duplication
+### 16.4. Retry Amplification
 
-Một message fail 10 lần có thể được copy sang retry/DLQ nhiều lần nếu policy/tool tạo copies; hoặc chỉ update attempt metadata tùy kiến trúc. Monitor `retryEventCopies`, `DLQ age`, `rawPayloadLoggingFindings` và idempotency; không mặc định mọi retry đồng nghĩa 1 file vật lý mới.
+Track `retryEventCopies`, `DLQ age`, `rawPayloadLoggingFindings`, and idempotency explicitly instead of assuming every retry duplicates whole storage blocks.
 
-### 16.5. Keys và headers
+### 16.5. Keys and Headers
 
-Kafka key có thể là hashed email, stable learnerRef, routing token; headers chứa trace ID, signed links, raw JWT nếu thiết kế sai. Metrics chỉ ghi safe eventType/topicClassification, không ghi raw keys/headers. Nếu content scan phát hiện PII, bảo vệ original evidence trong restricted vault.
+Kafka keys (hashed emails, `learnerRef`) and headers (trace IDs, tokens) remain sensitive; emit safe category/topic metrics only and vault raw samples during investigations.
 
-### 16.6. Schema evolution
+### 16.6. Additive Schema Evolution
 
-Một additive field `guardianPhone` có thể không phá consumer parsing nhưng tăng sensitive footprint trên mọi topic replica, replay và DLQ. CI nên diff event schema/classification và audit recipients before rollout. Schema compatibility không đồng nghĩa privacy compatibility.
+Adding optional `guardianPhone` passes backward compatibility yet expands PII across replicas, mirrors, and DLQs. Gate schema diffs with privacy reviews prior to deploy.
 
-### 16.7. Tombstones/deletion
+### 16.7. Tombstones and Deletion Replays
 
-Compaction/tombstones có semantics riêng và độ trễ; một delete marker không chứng minh mọi segment/mirror/backup đã purge. Consumer rebuild read model từ old events có thể tái tạo deleted records; need deletion ledger/epoch and post-restore reconciliation.
+Compaction lags across segments, mirrors, and backups; rebuilding read models from historical logs must enforce deletion epochs/ledgers so deleted subjects never resurrect.
 
-### 16.8. Tăng copy sau release
+### 16.8. Release-Induced Amplification
 
-Nếu một code change thay `LearnerStatusChanged` minimal event bằng full entity serialization, bytes/event và PII footprint tăng. Điều tra gồm schema version, payload size distribution, new fields, log/trace paths, event rate, vendor subscriptions và old retention history.
+Replacing minimal `LearnerStatusChanged` events with full entities balloons payload size and PII footprint; triage schemas, byte distributions, log paths, and downstream consumers immediately.
 
-## 17. Logging/telemetry: nguồn phình dữ liệu dễ bị che khuất
+## 17. Logging and Telemetry: Silent Copy Bloat
 
-### 17.1. Logging volume không bằng log necessity
+### 17.1. Volume vs. Necessity
 
-Application log increase có thể do traffic tăng, error loop, DEBUG/TRACE enabled, full request body capture hoặc exception rethrow. Phân biệt event count, average event size, field set, retention, sink copies và user/tenant mix.
+Separate traffic growth from error loops, leftover `DEBUG`/`TRACE`, raw body filters, and duplicate sinks by tracking counts, average event sizes, field sets, retention, and destinations.
 
-### 17.2. Chỉ số tham khảo
+### 17.2. Reference Metrics
 
-| Metric | Hỗ trợ phát hiện | Hạn chế |
+| Metric | Detection Value | Limitation |
 | --- | --- | --- |
-| `log_ingested_bytes` | Pipeline log volume | Không chứng minh PII |
-| `log_events_total` | Event rate spike | Chưa xét message size |
-| `mean_log_event_bytes` | Full payload logging | Large safe stack cũng tăng size |
-| `sensitive_log_field_findings` | PII/secrets in output | Scanner false negatives |
-| `debug_logger_levels_active` | TRACE/DEBUG in prod | Some levels may be justified |
-| `log_retention_overdue` | Out-of-policy sinks | Need legal holds |
-| `apm_span_payload_findings` | Unsafe tracing attributes | Detection coverage matters |
-| `ci_log_export_bytes` | Logs copied to CI/vendor | Not all exports observed |
+| `log_ingested_bytes` | Pipeline log growth | Does not confirm PII |
+| `log_events_total` | Event rate spikes | Blind to payload size |
+| `mean_log_event_bytes` | Raw body capture signal | Large safe stack traces also grow average |
+| `sensitive_log_field_findings` | PII/secrets in logs | Scanner false negatives |
+| `debug_logger_levels_active` | Production `TRACE`/`DEBUG` flags | Some flags may have temporary approvals |
+| `log_retention_overdue` | Expired sinks lingering | Must exclude valid legal holds |
+| `apm_span_payload_findings` | Unsafe trace attributes | Bound to collector coverage |
+| `ci_log_export_bytes` | Logs exported to CI/vendors | Unobserved manual exports remain |
 
-### 17.3. Request/response bodies
+### 17.3. HTTP Request / Response Bodies
 
-Không bật raw HTTP body capture để đếm growth. Khi cần chẩn đoán, dùng route template, status, latency, reason code, safe requestRef; debug data có bản sao riêng trong restricted vault nếu thật cần và được duyệt.
+Never enable raw HTTP capture merely to measure growth; log route templates, codes, latencies, reason codes, and safe `requestRef`s, vaulting any authorized diagnostic dumps separately.
 
-### 17.4. SQL bind logs
+### 17.4. SQL Bind Logging
 
-Logging SQL statement text khác logging bind values; Hibernate/driver TRACE categories/versions có thể ghi parameters. Nếu analytics/log bytes tăng sau bật SQL TRACE, điều tra effective runtime settings, not only source code config. Cấm log raw emails/grade/support fields vào shared sink.
+Hibernate/driver `TRACE` settings log bind parameters quietly. Inspect effective runtime logger states rather than trusting source configs, keeping raw emails and grades out of shared logs.
 
-### 17.5. Stack traces và exception messages
+### 17.5. Stack Traces and Exception Loops
 
-`exception.getMessage()` có thể chứa raw URL, SQL literal, input. Khi exception xảy ra liên tục, cùng PII nhân nhiều lần trong centralized logs, alert payload và error tracking vendor. Chuẩn hóa safe error code/refs; giữ forensic details ở protected channel có retention nếu cần.
+`exception.getMessage()` frequently echoes raw URLs, SQL literals, or inputs—multiplying PII across error loops into SIEMs and error trackers. Emit sanitized error codes and safe refs.
 
-### 17.6. Tracing baggage/metrics labels
+### 17.6. Tracing Baggage and Metric Labels
 
-Một trace span mang `learnerEmail` được fan-out sang các services/APM, làm copy count tăng theo call graph. Không đưa person-level IDs/capability tokens vào baggage/labels. Dùng opaque correlation refs với protected lookup, giới hạn propagation và TTL.
+Putting `learnerEmail` into trace baggage fans it out to every downstream service and APM. Stick strictly to opaque correlation refs with short TTLs.
 
-### 17.7. Log archive và replicas
+### 17.7. Log Archives and Replicas
 
-Một log record có thể nằm trong local buffer, shipper, SIEM indexes, cold archive, vendor APM và incident ticket. Monitor copy lineage/endpoints thay vì chỉ Logstash/collector storage bytes; retention phải theo sink.
+Track node buffers, shippers, SIEM indices, cold buckets, vendor APMs, and tickets—applying retention independently per sink.
 
-### 17.8. Alert khi verbose logging bật quá hạn
+### 17.8. Alert on Expired Verbose Logging
 
-Một privileged logging change cần owner, reason, approval, expiry, auto-rollback và audit. Monitor settings drift; đừng dùng user-controlled HTTP header để bật debug globally.
+Require owners, reasons, approvals, expiries, and auto-rollbacks on debug toggles, banning client HTTP headers that enable global debug logging.
 
-## 18. Cache, search index và CDN: stale copies phát triển âm thầm
+## 18. Caches, Search Indexes, and CDNs: Silent Stale Copies
 
-### 18.1. Cache key explosion
+### 18.1. Cache Key Explosion
 
-Thay đổi key từ `learner:{id}` sang `learner:{id}:{locale}:{course}:{view}` có thể nhân số entries. Một bug gắn timestamp vào key sẽ tạo entry mới mỗi request, không còn hit rate hợp lý, kéo dài PII footprint nếu TTL không đúng.
+Adding dimensions (`locale`, `course`, `view`) or accidental timestamps to cache keys prevents evictions and multiplies PII copies if TTLs stay loose.
 
-### 18.2. Cache TTL monitoring
+### 18.2. Monitoring Cache TTLs
 
-Nên quan sát key counts, estimated bytes, memory pressure, TTL distributions, expired-vs-evicted counts, namespace ownership và policy mismatches. Redis TTL semantics có thể khác theo command; không kết luận “có expire config” nghĩa mọi keys đã có TTL.
+Track key counts, estimated memory, eviction ratios, TTL distributions, namespace owners, and un-expiring keys rather than trusting a generic config setting.
 
-### 18.3. Redis snapshots
+### 18.3. Redis Snapshots
 
-RDB/AOF/replication có thể giữ các bản sao recovery của cached PII. Một cache entry hết TTL trong live Redis không chứng minh snapshot/backup đã purge tức thời. Xem backup lifecycle/restore procedure.
+Live key eviction does not instantly scrub RDB/AOF files or replicas; verify snapshot lifecycles and restore hygiene.
 
-### 18.4. Read model duplication
+### 18.4. Search Read-Model Duplication
 
-Một search index có document copy đầy đủ hồ sơ ngoài purpose; index may include hidden stored fields, analyzer tokens, history và replicas. Không dựa vào UI chỉ hiển thị displayName để kết luận search engine không lưu email/phone.
+Search documents often store full source records (hidden fields, analyzer tokens, replicas) even when UIs render only `displayName`.
 
-### 18.5. Materialized view và stale access
+### 18.5. Stale Search Hits Post-Deletion
 
-DB source xóa learner, search index chưa nhận tombstone, nên API tìm kiếm vẫn trả record. Monitor deletion propagation lag và stale-hit checks trong scoped synthetic tests, không query real IDs hàng loạt qua public endpoint.
+Missing deletion events leave deleted learners searchable; monitor propagation lag and verify with synthetic negative queries rather than scraping live IDs.
 
-### 18.6. CDN/browser caches
+### 18.6. CDN and Browser Caches
 
-Một signed certificate link có thể bị cache ở CDN hoặc browser; HTTP cache headers, auth scope, invalidation và TTL cần review. Revoke source object access không chứng minh mọi offline downloads/browser copies biến mất.
+Shorten TTLs, apply strict `Cache-Control` and auth checks on signed links, and remember source revocation leaves browser/offline copies untouched.
 
-### 18.7. Cache amplification metric
+### 18.7. Cache Amplification Ratio
 
-`cacheBytes/sourceEligibleBytes` có thể hữu ích nếu source scope và cache object set đồng nhất. Khi bytes source rất nhỏ nhưng cache serialized entries dài, ratio cao có thể bình thường; kết hợp TTL, misses, uniqueness và classification.
+Pair `cacheBytes / sourceEligibleBytes` with TTLs, hit rates, uniqueness, and classification before flagging bloat.
 
-### 18.8. Remediation an toàn
+### 18.8. Safe Cache Remediation
 
-Không xóa toàn Redis namespace production khi chỉ có một key prefix bug nếu cache chứa locks/session/state quan trọng. Xác định affected keys, owners, functional consequences, backup requirements, plan rollback và verify no stale response; test đúng tenant/source.
+Never wipe entire shared Redis namespaces over one buggy key prefix if session/lock state shares the cluster—isolate keys, owners, dependencies, and verify post-cleanup responses.
 
-## 19. CI/CD, staging/test copies và local developer artifacts
+## 19. CI / CD, Staging / Test Copies, and Developer Artifacts
 
-### 19.1. “Test” không bảo đảm dữ liệu giả
+### 19.1. "Test" Never Implies Synthetic
 
-Một CI pipeline có thể restore production snapshot để reproduce lỗi, tạo DB data copy ngoài chính sách; nếu staging/dev có quyền rộng hơn, risk tăng. Dùng synthetic/test datasets hoặc approved production-derived transformation với access/TTL.
+Prod clones restored into staging/CI proliferate sensitive data across weaker permissions; enforce synthetic fixtures or vetted transforms with short TTLs.
 
-### 19.2. Test artifact growth
+### 19.2. Test Artifact Proliferation
 
-JUnit reports, screenshots, Cypress/browser videos, heap dumps, SQL snapshots, failed assertion diffs, coverage results, profiler captures và build caches có thể được upload per run. Khi workflow fail loop, artifacts nhân lên nhanh.
+Reports, screenshots, videos, heap dumps, SQL snapshots, coverage files, and build caches multiply fast across retry loops.
 
-### 19.3. Snapshot tests
+### 19.3. Snapshot Testing Risks
 
-Test snapshot được tạo từ real API response có thể chứa names/emails/scores. Commit vào Git và CI retention biến nó thành copy lịch sử trong repository. Dùng synthetic fixtures và verify artifact fields before commit/upload.
+Snapshots generated from live API payloads commit real PII into Git history and CI artifacts permanently; sanitize before commit.
 
-### 19.4. Orphan developer copies
+### 19.4. Orphan Local Developer Copies
 
-Local `dump.sql`, `users.csv` hoặc notebook cache không xuất hiện trong object storage inventory. DLP, endpoint governance, developer education và approved sandbox controls cần phối hợp; không nghĩ centralized scanner thấy mọi laptop.
+Local `dump.sql`, `users.csv`, and notebook caches evade cloud scans—requiring endpoint governance, DLP, education, and safe sandboxes.
 
-### 19.5. CI artifact retention
+### 19.5. CI Artifact Retention
 
-Job logs/artifacts có thể khác TTL, public visibility, fork permissions và provider export. Kiểm GitHub/GitLab/Jenkins/other runtime đúng product/version; không giả định mặc định. Với protected test outputs, short TTL và least privilege, xóa theo policy.
+Inspect exact platform defaults across GitHub/GitLab/Jenkins (TTLs, public repo forks, permissions), keeping protected artifacts tightly scoped and short-lived.
 
-### 19.6. Secrets và debug
+### 19.6. Secrets and Debug Output in CI Logs
 
-`set -x`, printing environment và failed commands có thể đẩy credentials vào build logs; security scanners/alert phải ghi redacted findings. Một log dưới 10 KiB vẫn critical nếu chứa API token.
+`set -x` and env dumps leak active tokens inside tiny `< 10 KiB` build logs; scan logs and redact alerts automatically.
 
-### 19.7. Growth drivers
+### 19.7. Typical CI Growth Drivers
 
-- Build caches không có eviction policy.
-- Each PR uploads screenshots/video dù test pass.
-- Re-run pipeline creates unique artifact name.
-- Test DB container volumes không cleanup khi failure.
-- Backup export job dùng timestamped folders nhưng không TTL.
-- Legacy branch pipeline giữ artifacts không owner.
+- Unbounded build caches without eviction.
+- Every PR uploading screenshots/videos even on passes.
+- Retries stamping unique artifact filenames.
+- Test DB Docker volumes surviving failed runs.
+- Timestamped backup jobs lacking cleanup rules.
+- Orphaned branch pipelines keeping legacy dumps.
 
-### 19.8. Reconciliation
+### 19.8. CI Copy Inventories
 
-CI inventory/copy ledger nên có repo/pipeline/jobRef, environment, artifactType, classification, owner, purpose, TTL, lastSeen. Không đưa commit author email/test personal data vào metric label. Hidden self-hosted runner disks cần coverage riêng.
+Register repo, pipeline, `jobRef`, environment, artifact type, classification, owner, purpose, TTL, and `lastSeen` without leaking author emails into metric tags, including dedicated checks on self-hosted runner disks.
 
-## 20. Analytics/AI: growth của derived copies và khó khăn xóa
+## 20. Analytics / AI: Proliferating Derived Copies and Deletion Complexity
 
-### 20.1. Derived stores đa tầng
+### 20.1. Multi-Layer AI / RAG Stores
 
-AI/RAG pipeline có thể tạo source document copy, OCR text, chunks, embeddings, metadata, vector index replicas, cache, prompt transcripts, outputs, evaluation samples và model training artifacts. Số copies không thể suy từ số documents ban đầu.
+Pipelines span source docs, OCR extracts, chunks, embeddings, vector index replicas, retrieval caches, prompt transcripts, model outputs, eval sets, and training artifacts—multiplying copies unpredictably.
 
-### 20.2. Chunk amplification
+### 20.2. Chunk Amplification
 
-Một PDF chia thành 300 chunks có thể tạo 300 vector entries, nhiều metadata entries và index replicas. Đếm `chunks` là logical entries, không phải 300 independent whole-document copies; nhưng mỗi chunk có thể chứa PII, nên subject-level deletion cần source-to-chunk lineage.
+Splitting one PDF into 300 chunks produces 300 vectors plus replicas; count logical chunks accurately while tracing `source → chunk` lineage so subject deletion purges every chunk.
 
-### 20.3. Model versioning
+### 20.3. Model and Embedding Versioning
 
-Mỗi lần re-embedding theo model version, old vectors có thể vẫn tồn tại để rollback. Monitor index version, number of active/inactive cohorts, sourceRef mapping, size, creation/expiry/policy; không xóa old index trước khi xác minh cần cho production rollout/recovery.
+Keeping old indexes alongside new embeddings for rollback doubles footprints temporarily; govern active/inactive versions with owner, mapping, size, and scheduled retirement.
 
-### 20.4. Prompt/log histories
+### 20.4. Prompt and Log Histories
 
-Prompt hoặc tool output chứa support notes/grade info có thể được gửi tới provider và logging systems theo product terms. Không khẳng định mọi provider train/retains giống nhau; verify exact service configuration/contract, purpose/retention/secondary use.
+Verify exact vendor settings, enterprise contracts, training opt-outs, and retention across prompts/tool outputs rather than assuming uniform provider guarantees.
 
-### 20.5. Training artifacts
+### 20.5. Training Artifacts and Weights
 
-Model weights không thể xem như record rows; nếu một subject data từng tham gia training, unlearning/retraining capabilities và bằng chứng có giới hạn. Monitor training dataset copies, snapshots, evaluation logs và contracts; không hứa xóa embeddings là model đã “quên hết”.
+Model weights do not operate like relational rows; track dataset snapshots, eval logs, and unlearning/retraining bounds honestly without claiming erasing vector tables wiped trained weights.
 
-### 20.6. Feature store
+### 20.6. Feature Stores
 
-Online features/offline training tables chứa risk scores, completion probabilities và stable IDs có thể linkable. Field lineage và retention theo purpose phải theo cả derived attributes, không chỉ raw PII.
+Online/offline stores housing derived scores, probabilities, and stable IDs stay linkable and require source-aligned retention.
 
-### 20.7. Reindex/refresh jobs
+### 20.7. Reindex Dual-Runs
 
-Một full reindex có thể tạo bản index mới và giữ old index song song, tốt cho zero-downtime migration nhưng có temporary duplication. Có owner/time-bound dual-run, capacity/TTL và read/write access; monitor cleanup after cutover.
+Blue-green index rebuilds require time-bounded dual-runs with explicit owners, TTLs, and cleanup verification post-cutover.
 
-### 20.8. Monitor source deletion propagation
+### 20.8. Verifying Deletion Propagation
 
-Delete learner support note phải tìm chunks, vector entries, cache, generated summaries và vendor input/output stores trong phạm vi được kiểm soát. Dùng synthetic test canaries, vendor assurances và documented unknowns; một `DELETE FROM vector_table` chưa chứng minh model/provider logs/backups đã xử lý.
+Trace learner deletion across chunks, vectors, caches, summaries, and vendor stores using synthetic canaries and supplier assurances—documenting remaining unverified vendor logs/backups cleanly.
 
-## 21. Third-party copy growth và giới hạn quan sát
+## 21. Third-Party Copy Growth and Observability Limits
 
-### 21.1. Recipient được phép không đồng nghĩa retention được kiểm
+### 21.1. Authorized Recipients Still Multiply Copies
 
-Một analytics SaaS nhận dữ liệu đúng hợp đồng có thể tạo logs, support archives, backups, product exports và subprocessors. Vendor catalog phải có purpose/role/contract version, data categories, allowed fields, data location, retention và evidence; dashboard nội bộ không trực tiếp thấy mọi physical byte.
+Contracted SaaS vendors create logs, support archives, backups, exports, and subprocessor chains hidden from internal byte counters; catalog contractual terms, locations, retention, and assurance status explicitly.
 
-### 21.2. Các nguồn amplification ngoài tổ chức
+### 21.2. External Amplification Surfaces
 
-| Recipient | Copy types có thể gặp | Cần kiểm |
+| Recipient | Potential Copies | Governance Check |
 | --- | --- | --- |
-| Email delivery provider | Contact list, delivery logs, retries, suppression records | Purpose-specific retention và list cleanup |
-| Assessment vendor | Answer scripts, score reports, export archives | Academic obligation/appeal windows |
-| Analytics SaaS | Raw events, views, dashboards, exports | Raw vs aggregate retention |
-| AI service | Prompts, outputs, traces, vector/index derived data | Training/secondary use terms, deletion capability |
-| Object storage vendor | Versions, replicas, backups | Lifecycle/version/region/restore |
-| Support contractor | Ticket attachments, local extracts | Access/TTL/offboarding |
-| Subprocessor | Logs, backups, monitoring, hosted databases | Downstream contract/assurance |
+| Email delivery provider | Recipient lists, delivery logs, retries, suppression lists | Purpose-aligned retention and list hygiene |
+| Assessment vendor | Exam scripts, score exports, archives | Academic obligations and appeal windows |
+| Analytics SaaS | Raw events, views, dashboards, exports | Separate raw vs. aggregate retention |
+| AI service | Prompts, outputs, traces, vector/index stores | Training terms, secondary use, erasure limits |
+| Object storage vendor | Versions, replicas, cloud backups | Lifecycle, versioning, regions, restores |
+| Support contractor | Ticket attachments, local downloads | Access bounds, TTLs, offboarding |
+| Subprocessor | Logs, backups, monitoring, hosted DBs | Downstream flow-down terms and assurance |
 
-Không khẳng định mỗi vendor có tất cả loại copies; kiểm sản phẩm/config/hợp đồng cụ thể.
+Verify exact features and contracts per vendor rather than guessing defaults.
 
-### 21.3. Data transfer ledger
+### 21.3. Outbound Transfer Ledger
 
-Tạo safe event cho mỗi approved egress: `transferRef,recipientRef,fieldContractRef,purposeRef,classification,bytesEstimate,timestamp,policyVersionRef`. Không log raw body/email; content để ở source/vendor theo quyền. Transfer size chỉ phản ánh bytes qua boundary, **không chứng minh vendor stored bytes**.
+Log safe egress records (`transferRef`, `recipientRef`, `fieldContractRef`, `purposeRef`, `classification`, `bytesEstimate`, timestamp, `policyVersionRef`) omitting raw bodies—remembering boundary bytes do not measure vendor-retained storage.
 
-### 21.4. Growth theo recipients
+### 21.4. Growth by Recipient Count
 
-Một event 2 KiB gửi tới 12 đối tác tạo 12 phạm vi truy cập/retention khác nhau dù network egress 24 KiB. Audience count và data classifications hữu ích hơn mỗi aggregate GB. Ngược lại, multiple retries đến cùng vendor không nhất thiết tạo new independent stored copy.
+Sending 2 KiB to 12 vendors creates 12 distinct retention and security domains despite small bandwidth; track recipient fan-out alongside bytes.
 
-### 21.5. Vendor attestation
+### 21.5. Attestations vs. Observations
 
-Nếu vendor chỉ có annual audit/retention attestation, dashboard có thể ghi `ASSURED_BY_VENDOR_DOCUMENTATION` và date; không đặt `OBSERVED_BYTES=0`. Claim per-record purge cần phù hợp bằng chứng, không suy từ SLA hay HTTP ACK.
+Record annual vendor retention reviews as `ASSURED_BY_VENDOR_DOCUMENTATION` with dates—never `OBSERVED_BYTES=0`—and match erasure claims strictly to verified proof.
 
-### 21.6. Contract version drift
+### 21.6. Contract and SDK Drift
 
-Vendor thay retention settings, terms, subprocessor list hoặc SDK auto-capture fields có thể tăng footprint mà code của tổ chức không đổi. Monitoring cần re-review triggers theo version và release/contract change notifications.
+Vendor retention edits, new subprocessors, or SDK autocapture defaults grow external copies without internal deploys; bind reviews to release and contract change feeds.
 
-### 21.7. Offboarding
+### 21.7. Vendor Offboarding
 
-Đóng vendor account/revoke API key không xóa historical logs/exports/backups. Inventory giữ offboarded vendor obligations, pending disposition và verified/unknown statuses; không loại vendor khỏi denominator ngay khi ngừng gửi.
+Revoking API keys never deletes historical vendor logs, exports, or backups; track pending dispositions until verified or explicitly bounded as unknown.
 
-### 21.8. Shadow sharing
+### 21.8. Shadow Sharing
 
-Một nhân viên gửi raw gradebook qua email, external drive hoặc AI app có thể tạo copy không được API ledger ghi. Kết hợp DLP, procurement approvals, user training và incident response; không tuyên bố catalog complete chỉ từ observed technical integrations.
+Combine DLP, procurement gates, training, and incident triage to catch ad-hoc CSV emails or personal AI uploads missing from API ledgers.
 
-## 22. Retention monitoring và quản lý tuổi của bản sao
+## 22. Retention Monitoring and Managing Copy Age
 
-### 22.1. Phân biệt expiry và deletion
+### 22.1. Separate Policy Milestones from Verified Erasure
 
-`expected_expiry_at` là mốc chính sách; `disposition_requested_at` là lúc phát lệnh; `source_deleted_at` có thể chỉ source; `target_verified_at` xác minh postcondition ở một target. Không thay một cột Boolean `deleted` cho mọi trạng thái.
+Track `expected_expiry_at`, `disposition_requested_at`, `source_deleted_at`, and `target_verified_at` separately instead of collapsing them into a misleading boolean `deleted`.
 
-### 22.2. Retention policy model
+### 22.2. Retention Policy Model
 
 ```yaml
 data_copy_retention_rule:
@@ -1198,39 +1196,39 @@ data_copy_retention_rule:
   policy_owner_ref: reporting-data-steward
 ```
 
-Đây là minh họa. `OWNER_APPROVED_EXPIRY_RULE` không tự là thời hạn pháp luật; policy phải chứa actual duration/trigger logic đã được phê duyệt và test. Nếu trigger chưa xuất hiện, không đoán expiry từ một `updated_at` bất kỳ.
+`OWNER_APPROVED_EXPIRY_RULE` illustrates policy-linked schedules; never infer expiries from `updated_at` before qualifying trigger events occur.
 
-### 22.3. Tuổi hiện tại vs overdue
+### 22.3. Age vs. Overdue
 
-`age = observationTime - createdAt`, còn `overdue = observationTime > dueAt` khi policy/hold evaluation cho thấy disposition phải chạy. Một legal/preservation hold có thể cho giữ dữ liệu trong restricted state nhưng không cho tiếp tục secondary use. Đừng coi mọi held copy là “pass” mà không kiểm scope/review cadence.
+Separate `age = observationTime - createdAt` from `overdue = observationTime > dueAt` (accounting for holds and obligations). Keep held copies restricted from ordinary secondary reuse under periodic review.
 
-### 22.4. Age distributions
+### 22.4. Age Distributions
 
-Median age có thể thấp dù một số restricted copies tồn tại 5 năm; monitor oldest N theo safe refs, P95/P99 (nếu mẫu đủ và aggregation có nghĩa), overdue count/bytes và high-risk exceptions. Một object nhỏ rất cũ có thể nhạy hơn hàng nghìn recent cache entries.
+A low median age hides 5-year-old restricted exports; watch oldest artifacts by safe ref, P95/P99 tails, overdue counts/bytes, and exception ages.
 
-### 22.5. Retention policy changes
+### 22.5. Retention Rule Revisions
 
-Policy v2 đổi retention so với v1: cần effective date và cách áp cho historical copies theo luật/hợp đồng. Không tự refresh `createdAt` hoặc reset TTL mỗi lần migrate metadata.
+Version policy shifts with explicit effective dates and historical migration logic—never overwrite `createdAt` or reset TTLs on metadata migrations.
 
-### 22.6. Grace windows
+### 22.6. Operational Grace Windows
 
-Retention job có thể có operational window hoặc eventual consistency. `OVERDUE` threshold và grace phải được data owner/contract quy định; không thêm “30 ngày dự phòng” vì người vận hành muốn ít alert.
+Owner/contract-approved grace lags handle eventual consistency; never pad thresholds silently by 30 days just to clear dashboards.
 
-### 22.7. Retention vs recovery
+### 22.7. Balancing Retention and Recovery
 
-Backup copies phục vụ DR có timeline khác report exports. Khi hết hạn, xóa theo dependency chain hợp lệ; không purge snapshots cần để khôi phục incremental backups. Cần test restore để không hy sinh availability.
+Align snapshot cleanups with incremental/PITR chains and restore drills so privacy purges never destroy disaster recovery capability.
 
-### 22.8. SLO theo từng class
+### 22.8. Class-Specific SLOs
 
-Định nghĩa objective như `100% restricted temporary exports có owner, purpose và TTL ngay khi tạo` trong scope đã chọn, hoặc `no unapproved recipients`. Thresholds dùng ở đây chỉ là minh họa; mỗi tổ chức phải set theo risk/contract. Báo chính xác denominator/cases chưa quan sát.
+Define risk-tailored goals (e.g., all restricted temporary exports tagged with owner, purpose, and TTL at creation; zero unapproved recipients) while reporting unobserved denominators openly.
 
-## 23. Deletion/restore reconciliation: copy đã xóa có sống lại không?
+## 23. Deletion and Restore Reconciliation: Preventing Data Resurrection
 
-### 23.1. Retention monitoring không kết thúc ở delete request
+### 23.1. Erasure Governance Continues Past Delete Requests
 
-Một pipeline xóa source, nhưng warehouse snapshot/CDC replay/cache restore có thể tái tạo dữ liệu. Cần authoritative disposition ledger chứa subject/source/copy scope, policy/hold version, expected state và verification evidence.
+Maintain an authoritative disposition ledger tracking subject/source/copy scopes, policy/hold versions, expected states, and verification proof against replay and restore regressions.
 
-### 23.2. Lifecycle nhiều target
+### 23.2. Multi-Target Lifecycle
 
 ```mermaid
 flowchart TD
@@ -1245,35 +1243,35 @@ flowchart TD
     CASE --> POLICY --> PLAN --> DIS --> ACK --> VERIFY --> RECON --> EVI
 ```
 
-Một ACK có thể chỉ nói API nhận instruction; nếu target không hỗ trợ readback/physical proof, giữ evidence category phù hợp, không claim zero recoverable bytes.
+Keep API ACKs distinct from verified readbacks, and record honest evidence tiers wherever targets forbid byte-level proof.
 
-### 23.3. Status taxonomy
+### 23.3. Status Taxonomy
 
-`NOT_DUE`, `DUE`, `HOLD_ACTIVE`, `DISPOSITION_PENDING`, `TARGET_ACKNOWLEDGED`, `VERIFIED_NON_RETRIEVABLE_IN_SCOPE`, `BACKUP_EXPIRY_ASSURED`, `PARTIAL`, `UNKNOWN` và `FAILED`. Copy ledger phải cập nhật stages, không tự xóa history khi target biến mất.
+Track `NOT_DUE`, `DUE`, `HOLD_ACTIVE`, `DISPOSITION_PENDING`, `TARGET_ACKNOWLEDGED`, `VERIFIED_NON_RETRIEVABLE_IN_SCOPE`, `BACKUP_EXPIRY_ASSURED`, `PARTIAL`, `UNKNOWN`, and `FAILED` without wiping history prematurely.
 
-### 23.4. Restore anti-resurrection
+### 23.4. Restore Anti-Resurrection
 
-Sau restore old backup, trước khi phục vụ requests/analytics, reconcile deletion/tombstone epochs và current access/retention policy. Mọi recovered data có thể cần quarantine cho tới khi kiểm; không dùng backup cũ để rehydrate deleted subject vô điều kiện.
+Quarantine restored backups and replay deletion/tombstone epochs plus current ACLs and retention policies before re-enabling traffic or analytics.
 
-### 23.5. Kafka replay
+### 23.5. Kafka Replays
 
-Old event có `learnerRef` và data payload có thể tới consumer mới. Rebuild read model phải xét source deletion ledger và event schema/retention; không đủ nếu chỉ apply last event by timestamp mà thiếu subject deletion epoch.
+Consumer rebuilds from historical logs must filter against authoritative deletion ledgers rather than blindly re-materializing expired records.
 
-### 23.6. Immutable backups
+### 23.6. Immutable Backups
 
-Không phải mọi hệ thống cho phép xóa từng record khỏi snapshot bất biến. Monitor expiry theo policy, hạn access/active use, restore guard, vendor assurance và exceptions. Không tuyên bố “deleted physically” từ logical unlink.
+Track schedule-based expiry, restore filters, access limits, vendor assurances, and exceptions instead of pretending logical unlinks erase immutable snapshots.
 
-### 23.7. Offline recipients
+### 23.7. Offline Recipient Copies
 
-Downloaded CSV, external partner copies và emails không luôn revoke được. Monitoring có thể biết transfer/recipient/contract evidence nhưng không biết tất cả offline copies; báo `UNKNOWN_OUTSIDE_COPY`, owner và required follow-up. Không điền 0.
+Flag unrecoverable downloaded CSVs and emails honestly as `UNKNOWN_OUTSIDE_COPY` with owners and follow-up actions rather than zeroing them out.
 
-### 23.8. Deletion verification metrics
+### 23.8. Deletion Verification Metrics
 
-Các metrics nên tách `requests_total`, `target_ack_total`, `verified_in_scope_total`, `unknown_copy_count`, `overdue_target_count` và `restore_resurrection_findings_total`. Nếu tổng requested = verified giả do code “HTTP 202 => success”, metric phản ánh bug chứ không chứng minh deletion.
+Separate `requests_total`, `target_ack_total`, `verified_in_scope_total`, `unknown_copy_count`, `overdue_target_count`, and `restore_resurrection_findings_total` so HTTP 202s never inflate verified counts.
 
-## 24. Incident triage khi data copy growth bất thường
+## 24. Incident Triage for Abnormal Copy Growth
 
-### 24.1. Các bước xử lý
+### 24.1. Response Workflow
 
 ```mermaid
 flowchart TD
@@ -1292,50 +1290,50 @@ flowchart TD
     ATTR --> INVENT --> FIX --> CHECK --> REPORT
 ```
 
-Nếu public exposure/token leak có dấu hiệu rõ, containment nhanh có thể cần tiến hành song song với telemetry validation, theo incident process.
+Run containment immediately alongside validation when live public leaks or token exposures appear clear.
 
-### 24.2. Verify signal
+### 24.2. Validate the Telemetry Signal
 
-Kiểm missing scans, label changes, metric reset, unit mismatch, new region, duplicate instruments và expected seasonality. Không bỏ qua alert chỉ vì dashboard visual “giống trục đổi”, nhưng không gửi delete khi bytes tăng do hợp lệ backup rotation.
+Rule out missing scans, label resets, unit shifts, new regions, duplicate collectors, or expected DR rotations before jumping to conclusions.
 
-### 24.3. Attribute to change
+### 24.3. Attribute to Configuration or Code Changes
 
-So thời điểm spike với deployment releases, Kafka retention/replication configs, new index/materialized view, debug logger settings, ETL batch, object versioning/replication, CI artifacts và vendor SDK changes. Correlation không đủ kết luận root cause; cần actual artifacts/manifest.
+Correlate against deployments, log flags, topic configs, batch jobs, materialized views, cache keys, AI reindexes, and vendor updates—validating via artifacts rather than timing guesses.
 
-### 24.4. Scope sensitive data
+### 24.4. Scope Sensitive Fields
 
-Kiểm classification và field sets: raw PII, credential, QIs, derived info, attachment refs. Không copy full files sang incident ticket; dùng protected assetRef/evidenceRefs và scoped content checks khi cần.
+Inspect categories and field lists safely using protected `assetRef`s and `evidenceRef`s without copying raw dumps into tickets.
 
-### 24.5. Containment options
+### 24.5. Containment Actions
 
-- Stop new unapproved exports/transfers.
-- Disable broad DEBUG/body logging.
-- Restrict public bucket/old signed URLs.
-- Quarantine unknown copies.
-- Pause/restrict risky CDC integration.
-- Review vendor subscriptions and access.
+- Halt unapproved exports and transfers.
+- Roll back verbose body/bind logging.
+- Lock public buckets and revoke exposed signed URLs.
+- Quarantine unowned copies.
+- Pause leaking CDC connectors safely.
+- Audit vendor subscriptions and access.
 
-Không drop replication slots, terminate backups hoặc truncate Kafka topic production khi chưa hiểu data recovery/consumer integrity implications.
+Never drop production replication slots, delete DR backups, or truncate Kafka topics blindly without clearing recovery impact.
 
-### 24.6. Remediation sequence
+### 24.6. Ordered Remediation Sequence
 
-Identify policy/hold → stop amplification → isolate/owner → plan disposal/retention → execute idempotently → verify object versions/caches/consumer stores → document unknown vendor backups. Một cleanup tool chạy xong không tự đồng nghĩa all copies gone.
+Check holds/policies → stop new copies → isolate/assign owners → execute idempotent scoped disposition → verify versions, caches, and consumer stores → document unknown vendor backups.
 
-### 24.7. Incident evidence
+### 24.7. Incident Evidence
 
-Ghi onset, affected service/version/data class, assetRefs, growth units, observed vs inferred copies, immediate controls, dispositions, remaining exposure, scan coverage và next owner. Không lưu raw matched PII hoặc credentials trong alert/incident description rộng.
+Record onset, versions, data classes, `assetRef`s, growth units, observed vs. inferred copies, containment steps, disposition progress, residual risks, scan coverage, and next owners without raw PII or secrets.
 
-### 24.8. Postmortem controls
+### 24.8. Postmortem Safeguards
 
-Thêm CI schema/copy manifest gates, TTL guardrails, lifecycle tests, protected sampling, capture budgets, alerts theo classification, cleanup ownership và restore reconciliation. Mục tiêu là tránh tái tạo vấn đề, không chỉ dọn một lần.
+Add CI schema/manifest gates, TTL guardrails, lifecycle tests, capture budgets, classification-aware alerts, cleanup ownership, and restore checks to eliminate repeat regressions.
 
-## 25. Guardrails ngăn copy growth trước khi xuất hiện
+## 25. Guardrails Preventing Ungoverned Copy Growth Ahead of Time
 
-### 25.1. Copy creation authorization
+### 25.1. Pre-Creation Copy Authorization
 
-Một new export, materialization, vendor sync hoặc AI index nên có purpose, fields, classification, owner, expected retention, recipients và permission trước khi được tạo. Không dùng data catalog label như thay thế technical enforcement.
+Require purpose, fields, classification, owner, retention, recipients, and permissions before spinning up exports, materializations, vendor syncs, or AI indexes—enforced via controls, not catalog labels alone.
 
-### 25.2. Policy-as-code minh họa
+### 25.2. Illustrative Policy-as-Code
 
 ```yaml
 data_copy_creation_policy:
@@ -1363,77 +1361,77 @@ data_copy_creation_policy:
   drift_action: ALERT_AND_QUARANTINE_WHEN_RISKY
 ```
 
-YAML là biểu diễn policy học tập, không phải cú pháp native OPA/S3/Kafka/Spring. Enforcement cần trusted source of classification, decision precedence, safe fail behavior, authorization và tests.
+This educational policy spec requires runtime enforcement bindings to trusted classification sources, precedence, fail-safe defaults, authz, and tests.
 
-### 25.3. Automatic TTL
+### 25.3. Automatic TTLs
 
-Temporary export creator cần gắn expiry và lifecycle policy; nếu job retry phải preserve purpose trigger, không đặt “thêm 30 ngày” trên mỗi upload. Với backup, TTL phụ thuộc recovery dependencies và legal holds, không dùng một TTL chung.
+Attach expiry tags at creation while keeping retries bound to original triggers instead of adding +30 days per upload; govern backups separately by recovery chains and holds.
 
-### 25.4. Field-level projection
+### 25.4. Source Field Projection
 
-Đừng để entire JPA entity đi vào Kafka/event/CSV chỉ vì serializer hỗ trợ. Explicit DTO/schema và SELECT columns cần dùng, tests với synthetic forbidden fields; giảm copies ngay trước transfer tốt hơn xóa downstream.
+Use explicit DTOs, narrow `SELECT` projections, and synthetic forbidden-field tests instead of dumping JPA entities directly into Kafka, CSVs, or logs.
 
-### 25.5. Object storage policies
+### 25.5. Object Storage Guardrails
 
-Separate high-risk buckets, block public access, require encryption and retention tags, monitor versioning/unapproved replication; IAM least privilege per job. Không cho một pipeline có wildcard delete over all learning records chỉ để cleanup temp files.
+Isolate sensitive buckets, enforce public-access blocks, encryption, retention tags, versioning monitoring, and least-privileged job roles without granting broad wildcard deletes.
 
-### 25.6. CI/CD release gates
+### 25.6. CI / CD Release Gates
 
-New table/index/materialized view/CDC topic/report exporter/AI vector index phải có change review: data class, copied fields, owner, retention, access, expected capacity and cleanup. Migration rollback cần xử lý old/new copies trong dual-run.
+Require privacy and lifecycle reviews on new tables, indexes, materialized views, CDC topics, exporters, and vector stores, plus dual-run cleanup plans.
 
-### 25.7. Kill switches và quotas
+### 25.7. Kill Switches and Quotas
 
-Một runaway export/log process nên có rate/bytes/age quotas và kill switch theo pipeline, kết hợp safeguards để không ảnh hưởng operations critical. Quota không thay purpose approval; một tiny restricted leak vẫn là finding.
+Apply rate, byte, and age caps with safe pipeline kill switches alongside independent purpose checks for small sensitive leaks.
 
-### 25.8. Compensating controls
+### 25.8. Compensating Controls for Vendors
 
-Nếu vendor không cung cấp per-subject deletion, có thể hạn dữ liệu gửi, dùng aggregate/pseudonymization đánh giá được, chọn alternative vendor hoặc block transfer. Không tạo “monitoring-only” policy rồi chấp nhận raw records không có lifecycle.
+Where vendors cannot perform per-subject erasure, narrow shared fields, apply evaluated pseudonymization/aggregation, switch providers, or block unapproved exports rather than relying on passive monitoring.
 
-## 26. Case study A: DEBUG logging làm PII footprint tăng đột ngột
+## 26. Case Study A: `DEBUG` Logging Causes Sudden PII Footprint Surge
 
-### 26.1. Bối cảnh
+### 26.1. Background
 
-Ứng dụng Spring Boot xử lý nộp bài thi gặp lỗi HTTP 500. Để điều tra, nhóm backend bật logging mức DEBUG cho HTTP client và TRACE cho một số lớp ORM; thêm filter ghi request/response body để tái hiện. Trong 48 giờ, lượng log từ 2 GiB/ngày lên 90 GiB/ngày (giả định), trong khi traffic chỉ tăng nhẹ.
+While diagnosing HTTP 500s in a Spring Boot assessment service, engineers enabled `DEBUG` HTTP logging, `TRACE` ORM logging, and a body-capture filter. Within 48 hours, daily log volume jumped from 2 GiB to 90 GiB (illustrative) despite flat traffic.
 
-### 26.2. Điều thật sự đã được nhân bản
+### 26.2. What Actually Got Copied
 
-- `learner_ref`, email và điểm có trong HTTP request/response bodies.
-- JWT/Authorization hoặc signed links có thể xuất hiện trong headers nếu logger ghi raw.
-- SQL bind parameters có thể chứa user identifiers/notes tùy logger/version.
-- APM exporter copy exception messages và large spans.
-- Log shipper, primary index, cold archive và vendor telemetry nhận các bytes khác nhau.
+- `learner_ref`, emails, and grades inside request/response bodies.
+- JWTs, `Authorization` headers, or signed URLs depending on logger filters.
+- SQL bind identifiers/notes depending on ORM logger configs.
+- Exception spans shipped to third-party APMs.
+- Duplicated copies across node shippers, SIEM indices, cold archives, and vendor telemetry.
 
-Không khẳng định tất cả fields đã lộ trong production thực tế nếu chưa kiểm actual emitted data; bài giả định synthetic findings để học.
+*(Illustrative findings only; always check emitted runtime logs directly.)*
 
 ### 26.3. Signals
 
-| Metric | Trước | Sau | Diễn giải |
+| Metric | Before | After | Interpretation |
 | --- | ---: | ---: | --- |
-| Source business requests/day | 100.000 | 106.000 | +6% |
-| Logs ingested/day | 2 GiB | 90 GiB | 45 lần |
-| Average bytes/log event | 450 B | 15 KiB | Có thể raw body |
-| Confidential-field findings | 0 observed | 120 synthetic canaries | Có policy regression |
-| Logger TRACE enabled | No | Yes | Correlated config change |
+| Source business requests/day | 100,000 | 106,000 | +6% |
+| Logs ingested/day | 2 GiB | 90 GiB | 45x jump |
+| Average bytes/log event | 450 B | 15 KiB | Likely raw body capture |
+| Confidential-field findings | 0 observed | 120 synthetic canaries | Policy regression |
+| `TRACE` logger enabled | No | Yes | Correlated config shift |
 
-Các số liệu minh họa không phải nguồn thực. Để kết luận, check metric units, scan coverage, logger changes và actual synthetic/authorized samples.
+Validate units, scan coverage, config diffs, and safe samples before concluding.
 
-### 26.4. Root cause
+### 26.4. Root Cause
 
-Một `logging.level` override tồn tại sau incident, cùng filter serialize entire DTOs. Chỉ “log retention 7 ngày” không đủ nếu dữ liệu nhạy xuất vào third-party APM và backup archive với policies khác.
+A forgotten `logging.level` override paired with full-DTO serialization persisted post-incident—and a "7-day log retention" policy failed to contain copies shipped to external APMs and archives.
 
 ### 26.5. Containment
 
-1. Tắt raw body/bind/header logging và rollback verbosity theo authority.
-2. Không in token/email vào error ticket khi xác minh.
-3. Xác định sinks/replicas/vendor recipients của affected logs.
-4. Restrict access, assess affected fields and credentials.
-5. Nếu tokens có thể bị lộ trái quyền, assess revoke/rotate theo incident process.
-6. Apply retention/hold rules từng log sink, không blanket purge forensic evidence.
-7. Test với synthetic canaries và runtime config.
+1. Disable body/bind/header capture and revert verbosity safely.
+2. Keep raw tokens/emails out of incident tickets.
+3. Map affected log sinks, replicas, and vendor APM destinations.
+4. Restrict log access and inventory captured fields/credentials.
+5. Rotate/revoke potentially exposed tokens per incident process.
+6. Enforce sink-specific retention/holds without wiping needed forensic logs blindly.
+7. Verify fixes via synthetic canaries and runtime inspections.
 
-### 26.6. Cải thiện metrics
+### 26.6. Telemetry Improvements
 
-Đặt baseline log bytes/request, enabled verbose logger count, PII finding counts và copy age distribution, cùng alert khi logs tăng bất tương xứng traffic hoặc debug flag quá hạn.
+Baseline log bytes/request, active verbose loggers, PII finding counts, and copy ages, alerting whenever log volume diverges sharply from traffic or temporary debug flags outlive approvals.
 
 ### 26.7. Verification
 
@@ -1446,17 +1444,17 @@ Credential status: risk-based decision recorded
 Coverage: PARTIAL if any sink/backup unobserved
 ```
 
-### 26.8. Bài học
+### 26.8. Lesson
 
-**Log bytes spike có thể biểu thị data copy growth nhạy cảm hơn source DB growth.** Monitoring cần kết hợp volume, classification, metadata/schema drift và sinks; tắt logger không tự xóa lịch sử.
+**Log byte spikes often expand sensitive exposure faster than database growth.** Tying volume to classification, schema/config drift, and sink lineage prevents old raw logs from lingering unseen.
 
-## 27. Case study B: Backups/exports tăng nhưng không rõ bản nào được phép giữ
+## 27. Case Study B: Backups and Exports Multiply Without Clear Ownership
 
-### 27.1. Bối cảnh
+### 27.1. Background
 
-Data engineering tạo daily full backup, PITR archive, export dữ liệu hoàn thành khóa học sang CSV mỗi đêm, và thêm hourly snapshots để hỗ trợ một migration tạm thời. Sau hai tháng, object storage usage tăng gấp nhiều lần; một số reports chứa `learner_ref` và grade records.
+Data engineering ran nightly backups, PITR archives, course-completion CSV exports, and added hourly snapshots for a migration. Storage surged over two months, with exports carrying `learner_ref` and grades.
 
-### 27.2. Inventory ban đầu
+### 27.2. Initial Inventory
 
 ```text
 daily backup generations          30
@@ -1469,52 +1467,52 @@ migration snapshot owner           ?
 object version historical copies  UNKNOWN
 ```
 
-Các con số synthetic. Không cộng 30+14+240+90+17 thành total physical copies của cùng dataset: backup generations, archive windows, files và unknown versions có đơn vị khác.
+Never sum incompatible artifacts (`30 + 14 + 240 + 90 + 17`) into one misleading copy total.
 
-### 27.3. Signal và nguyên nhân
+### 27.3. Signals and Causes
 
-Expected backup growth có thể bình thường, nhưng migration snapshots vẫn chạy sau cutover và temporary report exports không TTL. Một DR operator cần bản sao recovery, còn export user có thể chỉ cần một báo cáo theo kỳ. Hai dòng có purposes và retention khác.
+Routine DR backups operated within policy, while hourly migration snapshots stayed active post-cutover and temp report exports lacked TTLs—requiring separate treatment by purpose and retention.
 
-### 27.4. Phân tích policy
+### 27.4. Policy Analysis
 
-| Copy class | Purpose | Decision |
+| Copy Class | Purpose | Decision |
 | --- | --- | --- |
-| Approved daily backup | Disaster recovery | Maintain within DR policy |
-| PITR archive | Recovery continuity | Evaluate chain dependencies |
-| Migration snapshots | Time-bound migration | Stop after cutover, review expiry |
-| Report CSV exports | Approved reporting | Short scoped lifecycle |
-| Orphan temp files | Unknown | Restrict/review; not automatic purge |
-| Old object versions | Historical copies | Inventory/retention/hold |
+| Approved daily backups | Disaster recovery | Keep within DR policy |
+| PITR archive | Recovery continuity | Preserve incremental chain dependencies |
+| Migration snapshots | Time-bound migration | Halt post-cutover; review expiry |
+| Report CSV exports | Approved reporting | Enforce short scoped lifecycle |
+| Orphan temp files | Unknown | Quarantine/review—no blind purge |
+| Old object versions | Historical copies | Inventory, retention, and holds |
 
 ### 27.5. Remediation
 
-1. Freeze new unexpected migration snapshots.
-2. Map each backup/export to owner, purpose, policy and version.
-3. Verify DR recoverability and applicable holds.
-4. Set lifecycle rules for temporary exports; avoid affecting required DR chain.
-5. Quarantine orphan exports pending review.
-6. Track physical storage vs logical datasets separately.
-7. Verify cleanup on object versions/replicas and post-restore behavior.
+1. Freeze stale migration snapshots.
+2. Map owners, purposes, policies, and versions across artifacts.
+3. Confirm DR integrity and legal holds.
+4. Apply temp-export lifecycles without breaking DR dependency chains.
+5. Quarantine orphan files pending review.
+6. Report physical storage separately from logical datasets.
+7. Verify version/replica cleanup and run DR restore drills.
 
-### 27.6. SQL/metadata check
+### 27.6. Safe Metadata Checks
 
-Use PostgreSQL relation sizes and job metadata to understand source changes, while object storage metadata reports copies and versions. Không `SELECT *` source learner table để đo size. Nếu scanning flags missing, dashboard phải mark unknown.
+Use PostgreSQL relation metrics and object storage metadata—never run `SELECT *` on learner tables—keeping missing scanner outputs flagged unknown.
 
-### 27.7. Positive/negative tests
+### 27.7. Positive / Negative Tests
 
-Approved DR restore vẫn hoạt động sau cleanup; temporary exports expired are actually removed per scope; migration pipeline không tạo snapshots mới; re-run job idempotent; old signed URL không trở thành route public; hold không bị bypass.
+Verify DR restores succeed cleanly post-cleanup, expired temp exports disappear within scope, halted migration jobs stay idle, retries remain idempotent, old signed URLs fail, and holds block premature deletion.
 
-### 27.8. Bài học
+### 27.8. Lesson
 
-**Không phải bản sao lớn là bản sao thừa; bản sao không có purpose, owner và thời hạn mới là tín hiệu quản trị quan trọng.** Cleanup phải bảo vệ DR, audit và legal obligations.
+**Large valid backups are not the problem; unowned copies lacking purpose and expiry are.** Cleanup must respect DR, audit, and preservation duties.
 
-## 28. Case study C: AI reindex và Kafka replay làm dữ liệu người học sống lại
+## 28. Case Study C: AI Reindexing and Kafka Replays Resurrect Learner Records
 
-### 28.1. Bối cảnh
+### 28.1. Background
 
-Một dịch vụ hỗ trợ học tập dùng RAG để tìm hướng dẫn. Hằng tuần pipeline reindex support tickets thành chunks/embeddings; mỗi model upgrade giữ song song old/new vector indexes. Đồng thời, một Kafka consumer rebuild search index từ retained events sau deployment lỗi. Một số support tickets đã hết hạn ở nguồn nhưng xuất hiện trở lại trong search result nội bộ.
+A RAG support search tool reindexed tickets weekly into chunks/embeddings, retaining old vector indexes across model upgrades. Simultaneously, a Kafka consumer replayed historical events after a buggy deploy—causing expired tickets to reappear in internal search results.
 
-### 28.2. Dòng nhân bản
+### 28.2. Replication Flow
 
 ```mermaid
 flowchart TD
@@ -1538,32 +1536,32 @@ flowchart TD
 
 ### 28.3. Signals
 
-- Vector entry count tăng gấp đôi sau index v2 nhưng old index chưa retired.
-- Temporary index age vượt migration cutover.
-- Source document count giảm mà chunk count vẫn tăng.
-- Search records appear for synthetic deleted sourceRef.
-- Broker consumer replays old events mà không kiểm deletion epoch.
-- Optional AI prompt logs nhận thêm free-text snippets.
+- Vector entries doubled post-v2 rollout because v1 stayed active.
+- Dual-run index age exceeded cutover window.
+- Chunks climbed even while source ticket counts fell.
+- Search returned hits for synthetic erased `sourceRef`s.
+- Consumer replays ignored authoritative deletion epochs.
+- AI prompt logs captured raw free-text excerpts.
 
-### 28.4. Phân tích nhạy cảm
+### 28.4. Sensitivity Analysis
 
-Support notes có thể chứa thông tin cá nhân, học tập và giao tiếp với người hỗ trợ. Embeddings không tự anonymous; index/chunk metadata có thể chứa `learner_ref`, tenant và exact text. Monitoring chỉ đếm versions/copies và synthetic canary findings, không dump toàn notes ra dashboard.
+Support notes contain linkable personal and academic data; embeddings and chunk metadata carry `learner_ref`, tenant, and raw snippets. Surface versions, counts, and canary flags only—never raw notes on dashboards.
 
-### 28.5. Khắc phục
+### 28.5. Remediation
 
-1. Stop inappropriate reindex/replay amplification theo authority.
-2. Map source documents → chunks → vector index versions → retrieval cache.
-3. Verify current deletion/hold ledger and policy; prevent reinsertion from old events.
-4. Retire old index sau khi new index correctness/rollback window được duyệt.
-5. Delete expired chunks/index entries/caches theo scoped workflow.
-6. Review AI provider prompt/log/training/backup capabilities.
-7. Rebuild with deletion reconciliation; verify synthetic deleted source not retrievable.
+1. Pause unguarded reindex/replay loops.
+2. Map `source docs → chunks → vector versions → caches`.
+3. Reconcile against deletion/hold ledgers to block stale re-insertion.
+4. Retire old v1 indexes cleanly post-approval window.
+5. Purge expired chunks, index records, and caches scoped per policy.
+6. Audit AI provider prompt/log/training/backup lifecycles.
+7. Rebuild and run synthetic canary probes proving erased sources stay non-retrievable.
 
-### 28.6. Limits
+### 28.6. Inherent Limits
 
-Một delete ở vector DB không tự xóa LLM provider logs hoặc model weights. Nếu training từng dùng dữ liệu, unlearning/retraining có hạn; không claim model “quên” hoàn toàn. Vendor assurance phải có scope/version.
+Deleting entries from a vector DB neither scrubs AI provider logs automatically nor erases trained model weights—report unlearning limits and supplier assurance scopes candidly.
 
-### 28.7. Acceptance tests
+### 28.7. Acceptance Criteria
 
 ```text
 When:
@@ -1577,121 +1575,121 @@ Then:
   provider-backup/model limitations are documented
 ```
 
-### 28.8. Bài học
+### 28.8. Lesson
 
-**Derived copy growth vừa là bài toán storage, vừa là rủi ro stale/deleted data.** Không thể giám sát chỉ bằng “số GB vector index”; cần source lineage, retention, reindex epochs và kiểm chứng truy xuất sau deletion.
+**Derived copy growth combines storage sprawl with data resurrection risk.** Monitor source lineage, index epochs, retention, and post-deletion retrievability rather than vector GB alone.
 
-## 29. Ma trận kiểm thử chấp nhận Data copy growth monitoring
+## 29. Acceptance Test Matrix for Data Copy Growth Monitoring
 
-### 29.1. Inventory/lineage/classification
+### 29.1. Inventory, Lineage, and Classification
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expected Result |
 | --- | --- | --- |
-| Source known | Approved copy created | Source/purpose/owner recorded |
-| Unknown source | Object discovered without lineage | ORPHAN_CANDIDATE, not silently allowed |
-| Classification unknown | New artifact has no label | UNKNOWN/REVIEW_REQUIRED |
-| Reclassified PII | Source label escalates | Downstream copies re-reviewed |
-| Missing owner | Report export exists | Owner gap alert |
-| Missing retention | Temporary file has no TTL | Policy finding |
-| Unapproved recipient | New vendor sink | Egress review/containment |
-| Multi-tenant source | Shared index | Tenant scope/access tested |
-| Old schema version | Legacy events remain | Historical lineage retained |
-| Renamed field | Email → contactKey | Semantic classification preserved |
-| Hashed ID | Stable learner digest | Linkability considered |
-| Free text | Support note in JSON | Restricted risk assessed |
+| Known source | Approved copy generated | Source, purpose, and owner recorded |
+| Unknown source | Unlinked object discovered | `ORPHAN_CANDIDATE`, never silently permitted |
+| Unknown classification | New unlabeled artifact | `UNKNOWN` / `REVIEW_REQUIRED` |
+| Escalated PII | Source label upgraded | Downstream copies triggered for review |
+| Missing owner | Export lacks owner | Owner-gap alert fires |
+| Missing retention | Temp artifact lacks TTL | Policy finding created |
+| Unapproved recipient | New vendor sink appears | Egress review / containment |
+| Multi-tenant index | Shared storage | Tenant boundary and access tested |
+| Legacy schema | Historical events persist | Historical lineage preserved |
+| Renamed field | `email` → `contactKey` | Semantic sensitivity preserved |
+| Hashed ID | Stable learner hash | Linkability evaluated |
+| Free text | Support note inside JSON | Restricted risk assessed |
 
-### 29.2. Measurement correctness
+### 29.2. Measurement Accuracy
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expected Result |
 | --- | --- | --- |
-| Logical vs physical | Same source with replicas | Report separate dimensions |
-| Compressed storage | Physical bytes lower than source | No false deletion claim |
-| Missing scan | Collector permission denied | UNKNOWN, not zero |
-| Scanner restart | Counter resets | Rate handled correctly |
-| Duplicate scanner events | Same object seen twice | No duplicate asset |
-| Object versioning | One key, 5 versions | Key/version counts distinct |
-| Kafka replication | RF 3 | Do not report 3 unique recipients |
-| DB materialized view | Query lists metadata | Recognize relation vs copies |
-| Zero source bytes | Growth ratio denominator zero | NOT_COMPUTABLE |
-| New asset | Not present before | Growth includes new copy |
-| Deleted asset | Missing on next scan | Verify absence vs scan failure |
-| Unit mismatch | MiB vs MB, logical vs billed | Detect/reject invalid comparison |
-| Sampling | Only subset measured | Coverage explicitly PARTIAL |
-| Scan staleness | Last success > freshness policy | Stale/alert |
-| Provider lag | Inventory delayed | Don't falsely mark purge |
+| Logical vs. physical | Source with replicas | Dimensions kept strictly separate |
+| Compressed bytes | Stored bytes < source bytes | No false erasure claim |
+| Missing scan | Collector receives 403 | `UNKNOWN`, never zero |
+| Counter reset | Collector restarts | `rate()` handles resets cleanly |
+| Duplicate scan events | Object scanned twice | Idempotent deduplication; no double asset |
+| Object versioning | One key with 5 versions | Distinct key vs. version counts |
+| Kafka replication | RF 3 | Never reports 3 distinct recipients |
+| Materialized view | Metadata queried | Distinguishes view from independent copies |
+| Zero denominator | Zero source bytes | `NOT_COMPUTABLE` |
+| New asset | Appeared mid-interval | Full outer comparison captures addition |
+| Deleted asset | Disappears between scans | Verifies erasure vs. outage |
+| Unit mismatch | MiB vs. MB or logical vs. billed | Rejects or flags invalid math |
+| Sampling | Subset inspected | Coverage clearly `PARTIAL` |
+| Scan staleness | Exceeds freshness SLA | Fires stale coverage alert |
+| Provider inventory lag | Delayed storage report | Prevents false deletion states |
 
-### 29.3. PostgreSQL/object storage
+### 29.3. PostgreSQL and Object Storage
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expected Result |
 | --- | --- | --- |
-| PostgreSQL relation size | Index growth | Separate relation/index observations |
-| Partitioned parent | Child partitions present | Avoid misleading size sums |
-| WAL retention spike | CDC consumer stalled | Investigate slot, no blind drop |
-| Materialized view | Old grade retained | Deletion propagation review |
-| PITR/backup | New generation | Expected schedule vs overdue |
-| Immutable snapshot | Expired data present | Restricted lifecycle/restore guard |
-| Object versions | Current key deleted | Historical versions tracked |
-| Cross-region copy | New replication enabled | Recipient/location review |
-| Multipart orphan | Upload failed | Orphan detect and cleanup |
-| Signed URL | Link still active | Access control/TTL review |
-| Public bucket | Restricted learner export | High-severity containment |
-| Retention hold | Backup due but legal hold active | No unauthorized purge |
+| PostgreSQL relation size | Index expands | Separates table vs. index growth |
+| Partitioned parent | Multiple child partitions | Prevents misleading size double-counts |
+| WAL lag spike | CDC consumer stalls | Investigates slot safely; no blind drop |
+| Materialized view | Retains stale grades | Flags deletion propagation lag |
+| PITR / backups | New generation written | Separates valid schedule from overdue bloat |
+| Immutable snapshot | Expired rows linger | Enforces restricted lifecycle/restore guard |
+| Object versions | Current key removed | Tracks noncurrent versions |
+| Cross-region mirror | Replication enabled | Triggers residency/recipient review |
+| Abandoned multipart | Failed upload parts linger | Detects and purges orphans |
+| Signed URL | Active bearer link | Tracks TTL and access bounds |
+| Public bucket | Restricted learner export | High-severity immediate containment |
+| Active hold | Backup due under legal hold | Blocks unauthorized purge |
 
-### 29.4. Kafka, logs, cache, CI/AI
+### 29.4. Kafka, Logs, Caches, CI, and AI
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expected Result |
 | --- | --- | --- |
-| Kafka topic bytes | Business event rate spike | Normalize with traffic |
-| DLQ retries | Same event many times | Duplicate/size attribution |
-| Message header | Raw email in header | Sensitive finding |
-| Schema evolution | New optional PII field | Privacy review required |
-| Kafka mirror | New region | Copy inventory updated |
-| Replay deleted record | Consumer rebuild | Tombstone/reconciliation blocks |
-| TRACE enabled | HTTP body into logs | Alert and safe rollback |
-| APM baggage | Learner email label | Test fail |
-| Redis TTL missing | Session/contact key | TTL finding |
-| Redis key format | Timestamp in key | Cardinality/copy growth |
-| Search index | Stale deleted document | Deletion consistency issue |
-| CI snapshot | Raw prod-derived JSON | Block/quarantine |
-| CI failure | Artifacts per retry | Retention/volume controls |
-| AI reindex | Old+new vectors coexist | Approved dual-run bound |
-| AI embeddings | Support note derived copy | Classification/lineage |
-| Provider logs | AI prompt retention unknown | UNKNOWN assurance |
+| Topic growth | Business traffic spikes | Normalized cleanly against traffic |
+| DLQ retries | Repeated failed message | Tracks duplicate/size attribution |
+| Message header | Raw email in header | Sensitive telemetry alert |
+| Schema evolution | Optional PII field added | Mandates privacy review |
+| Kafka mirror | Cross-region mirror launched | Copy inventory updated |
+| Deletion replay | Consumer rebuilds state | Tombstones/deletion epoch block resurrection |
+| `TRACE` active | HTTP body enters logs | Alerts and triggers safe rollback |
+| APM baggage | Email added to span tags | Negative test fails build |
+| Redis missing TTL | Contact key lacks expiry | TTL finding fired |
+| Redis key explosion | Timestamp in cache key | Cardinality/copy bloat alert |
+| Search index | Stale deleted document | Propagation consistency alert |
+| CI snapshot | Production-derived JSON committed | Blocked / quarantined |
+| CI failures | Retries stockpile artifacts | Enforces retention and volume caps |
+| AI reindex | v1 + v2 vectors coexist | Time-bounded dual-run tracked |
+| AI embeddings | Derived from support notes | Classifies and links lineage |
+| AI provider logs | Unknown prompt retention | Marked `UNKNOWN` assurance |
 
-### 29.5. Retention/disposition
+### 29.5. Retention and Disposition
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expected Result |
 | --- | --- | --- |
-| Expiry due | Owner/hold valid | Scheduled disposition |
-| Hold active | Legal preservation | Restricted retention, not ordinary use |
-| Hold released | No other obligation | Policy re-evaluated |
-| Delete request sent | Target not responded | PENDING not VERIFIED |
-| Vendor 202 | Async accepted | Follow-up required |
-| Wrong-identity 404 | Verifier lacks access | UNKNOWN not PASS |
-| Backup restore | Deleted subject reappears | Anti-resurrection control |
-| Offline CSV | Partner downloaded | Document copy limitations |
-| Delete source only | Kafka/index copies remain | Case PARTIAL |
-| Retention job outage | Many overdue copies | Escalation, no timeout success |
-| Temp export expires | Object and versions handled | Verified per scope |
-| Audit retention | Metadata retained | No raw source content |
+| Expiry due | Valid owner/no hold | Enters scheduled disposition |
+| Active hold | Legal preservation | Preserved restricted; ordinary reuse blocked |
+| Hold released | No remaining mandate | Policy re-evaluated cleanly |
+| Delete requested | Target stays silent | Stays `PENDING`, never `VERIFIED` |
+| Vendor HTTP 202 | Async request accepted | Tracked for follow-up |
+| Wrong-scope 404 | Verifier lacked access | Marked `UNKNOWN`, never `PASS` |
+| Backup restore | Erased subject returns | Anti-resurrection gate triggers |
+| Offline CSV | Partner downloaded copy | Copy limits documented |
+| Source erased only | Kafka/index copies persist | Case remains `PARTIAL` |
+| Retention worker down | Overdue backlog climbs | Escalates without timeout success |
+| Temp export expired | Object and versions cleared | Verified per scope |
+| Audit retention | Safe metadata retained | Zero raw business content kept |
 
-### 29.6. Monitoring security và positive tests
+### 29.6. Monitoring Security and Positive Cases
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expected Result |
 | --- | --- | --- |
-| Metric label | Synthetic email present | Reject/no PII |
-| Alert | Raw matched PII in finding | Safe ref only |
-| Inventory API | Ordinary viewer requests restricted asset | Access denied |
-| Scanner credentials | Metadata-only permission | No bulk raw download |
-| Deletion executor | Different workload role | Separate authority |
-| PromQL growth | Gauge used with delta | Expected interpretation |
-| Counter rate | Restart/reset | Does not inflate totals |
-| Valid daily backup | Authorized DR snapshots | No destructive false alert |
-| Approved report growth | More learners | Normalized expected behavior |
-| Incident evidence | Minimal scoped metadata | No PII amplification |
-| Vendor assurance | Only contract documentation | Correct evidence type |
+| Metric labels | Synthetic email injected | Rejected cleanly; zero PII |
+| Alerts | PII matched | Emits safe refs only |
+| Inventory API | Ordinary user queries restricted asset | Access denied |
+| Scanner creds | Metadata-only scope | Blocked from bulk downloads |
+| Purge executor | Dedicated role | Separated from collector identity |
+| PromQL growth | Gauge `delta()` evaluated | Interpreted within sampling bounds |
+| Counter restarts | Process restarts mid-window | `rate()` stays accurate |
+| Valid daily backup | Authorized DR snapshot | Zero destructive false alarms |
+| Legitimate growth | Rising learner count | Normalized cleanly as expected |
+| Incident evidence | Minimal metadata stored | No secondary PII growth |
+| Vendor assurance | Contract doc only | Tagged attested, not observed bytes |
 
-### 29.7. Synthetic test dataset
+### 29.7. Synthetic Test Dataset
 
 ```yaml
 copy_growth_acceptance_fixture:
@@ -1719,51 +1717,51 @@ copy_growth_acceptance_fixture:
     - unobservable-vendor-backup
 ```
 
-Không dùng production PII trong fixtures để thử leak detection. Chỉ chạy mô phỏng với quyền phù hợp, kiểm test logs không in raw canaries.
+Never place real PII in test fixtures; verify raw synthetic canaries stay out of telemetry logs.
 
-### 29.8. Verdict theo bằng chứng
+### 29.8. Evidence-Driven Verdicts
 
 ```text
-PASS           Observed expected postcondition in tested scope
-FAIL           Violating growth/retention/access behavior confirmed
-UNKNOWN        Scan/coverage/vendor semantics cannot be established
+PASS             Observed expected postcondition in tested scope
+FAIL             Violating growth/retention/access behavior confirmed
+UNKNOWN          Scan/coverage/vendor semantics cannot be established
 REVIEW_REQUIRED  Owner/purpose/hold/policy decision pending
-NOT_APPLICABLE  Excluded with justified scope
+NOT_APPLICABLE   Excluded with justified scope
 ```
 
-Không biến `UNKNOWN` thành `PASS` vì cần số liệu đẹp; không tự kết luận breach từ một spike chưa được xác minh.
+Never rewrite `UNKNOWN` to `PASS` for clean dashboards, nor declare breaches from unverified spikes.
 
-## 30. Operational runbook: từ alert đến quyết định có thể kiểm chứng
+## 30. Operational Runbook: From Alert to Verifiable Decisions
 
-### 30.1. Nhận alert
+### 30.1. Alert Intake
 
-Input gồm safe `alertRef,detectorRef,copyType,dataClass,timeWindow,sourceRef,observedDelta,unit,scanCoverage`. Không đính kèm raw matched PII/object credentials. Ưu tiên on-call và data owner theo risk.
+Alerts pass safe `alertRef`, `detectorRef`, `copyType`, `dataClass`, `timeWindow`, `sourceRef`, `observedDelta`, `unit`, and `scanCoverage`—zero raw PII or credentials—routed by risk to on-call and data owners.
 
-### 30.2. Kiểm chất lượng telemetry
+### 30.2. Verify Telemetry Quality
 
-Xem scanner success, event counters resets, sampling, missing datasets, object versioning, compression/unit changes và labels. Nếu data unavailable, incident có thể là visibility regression, không phải real growth; nonetheless high-risk blind spots require action.
+Check scan health, counter resets, sampling, missing feeds, object versions, unit shifts, and labels; triage visibility failures alongside high-risk blind spots.
 
-### 30.3. Xác minh policy
+### 30.3. Verify Policy Scope
 
-Liên kết assetRefs với declared purpose, retention policy, approved release/migration/backup plan, recipient and classification. Nếu copy mới không có owner/expiry, create governance finding; nếu có public restricted exposure, contain regardless size.
+Cross-check `assetRef`s against declared purposes, retention schedules, approved migrations/backups, recipients, and classifications; surface missing owners/TTLs cleanly and contain any public restricted exposure immediately regardless of bytes.
 
-### 30.4. Điều tra nguyên nhân
+### 30.4. Investigate Root Causes
 
-Look at deployment diff, logger flags, topic settings, export batch scheduler, CI artifacts, query/matview refresh changes, cache key formats, AI reindex versions and vendor sync. Không load toàn raw dataset vào analyst laptop để đếm.
+Inspect deploy diffs, logger configs, broker settings, batch schedulers, materialized views, cache keys, AI reindexes, and vendor syncs—never dump raw datasets onto analyst laptops to count rows.
 
-### 30.5. Lập change plan
+### 30.5. Build Scoped Change Plans
 
-Mỗi proposed cleanup cần affected assets/scope, authority, hold/retention, DR/availability dependencies, rollback strategy, expected postcondition, evidence method và stop-new-copies action.
+Document target scopes, authority, holds/retention, DR dependencies, rollbacks, expected postconditions, verification methods, and copy-halting controls ahead of execution.
 
-### 30.6. Thực thi có kiểm
+### 30.6. Controlled Execution
 
-Không một nút “delete all duplicates” cho mọi hệ thống. Dùng orchestrated scoped deletions, retry/idempotency, locks where needed, rate limits and destination credentials. Nếu data integrity/backup chain unknown, mark REVIEW_REQUIRED.
+Replace any global "delete all duplicates" script with orchestrated, idempotent, version-fenced scoped deletions honoring rate limits and recovery chains (`REVIEW_REQUIRED` whenever chains look uncertain).
 
-### 30.7. Kiểm hậu điều kiện
+### 30.7. Verify Postconditions
 
-Verify no new runaway copies, target object/version state, cache/search invalidation, retained exceptions and restore/replay behavior. Phân biệt logical non-retrievability với physical backup purge.
+Confirm new bloat stopped, inspect object versions/caches/search indexes, preserve exceptions, and verify restore/replay hygiene—distinguishing logical absence from physical backup erasure.
 
-### 30.8. Báo cáo case
+### 30.8. Honest Case Closure
 
 ```yaml
 data_copy_growth_case:
@@ -1779,314 +1777,314 @@ data_copy_growth_case:
   overall_state: OPEN_WITH_RESIDUAL_COPY_UNCERTAINTY
 ```
 
-Ví dụ phản ánh limited evidence; không claim no external access nếu logs sampled hoặc provider copy chưa xác minh.
+Reflect bounded evidence transparently instead of claiming zero external reads under sampled or partial telemetry.
 
-## 31. Incident response khi copy growth đồng nghĩa data exposure
+## 31. Incident Response When Copy Growth Equals Exposure
 
-### 31.1. Phát hiện nào cần xử lý như security incident?
+### 31.1. Escalating to Security Incidents
 
-Public object chứa academic records, credentials trong logs, unapproved vendor transfer, copy of production DB vào shared test environment, wrong-tenant cache, unexpected session replay hoặc archived data quá hạn với broad access có thể cần incident triage, không chỉ capacity alert.
+Public academic dumps, credentials in logs, unapproved vendor transfers, prod DBs in shared test envs, cross-tenant cache leaks, unintended session replays, and broad access to expired archives trigger full security triage beyond capacity alerting.
 
-### 31.2. Containment first khi rò đang diễn ra
+### 31.2. Contain Active Leaks First
 
-Ngăn new transfers, revoke unsafe bucket/link access, tắt raw debug captures, quarantine affected objects, scope keys/credentials và support vendor contacts. Preservation of evidence và deletion phải phối hợp; không xóa bừa logs cần forensic/legal hold.
+Block transfers, revoke public buckets/links, kill debug body capture, quarantine objects, scope keys, and alert vendors—coordinating preservation with cleanup so holds remain intact.
 
-### 31.3. Scope theo lineage
+### 31.3. Map Lineage Blast Radius
 
-Một raw object có thể được replicated vào indexes, mirrors, backups, download caches, CI, vendor APM và support tickets. Tạo map known/unknown copies; không tuyên bố exposure chỉ theo source bucket.
+Trace replication across indexes, mirrors, backups, caches, CI, APMs, and tickets rather than stopping at the source bucket.
 
-### 31.4. Phân biệt evidence
+### 31.4. Evidence Boundaries
 
-| Evidence | Kết luận được | Không kết luận được |
+| Evidence | Valid Conclusion | Invalid Conclusion |
 | --- | --- | --- |
-| Public bucket policy | Có route exposure | Có hay không downloads thực |
-| Storage access logs | Access theo log coverage | Không có logs = không có access |
-| Scanner finds email | Data value xuất hiện trong tested artifact | Toàn dataset chứa bao nhiêu PII |
-| API DELETE accepted | Lệnh được nhận | Target purge xong |
-| Vendor attestation | Vendor cam kết theo scope | Physical bytes mà khách hàng chưa thấy |
-| Restore test | Deletes reconciled trong test path | Mọi backups/venders đều safe |
+| Public bucket policy | Reachable route exposed | Confirmed external downloads |
+| Storage access logs | Reads within log coverage | Zero logs = zero access |
+| Scanner spots email | Value exists in scanned artifact | Exact PII total across whole store |
+| `DELETE` API accepted | Request received | Physical purge completed |
+| Vendor attestation | Vendor attested within scope | Direct visibility of vendor disks |
+| Restore drill | Deletes replayed in test path | Every backup/vendor copy safe |
 
-### 31.5. Secret/capability compromise
+### 31.5. Secret and Capability Exposures
 
-Nếu dump/log có tokens/signed URLs, evaluate revoke/rotate theo incident authority và likely exposure. Không paste secrets vào case records; thông báo khi phù hợp phải dựa actual evidence và policy.
+Evaluate revoking/rotating exposed tokens and signed URLs per policy without pasting secrets into tickets.
 
-### 31.6. Pháp lý và hợp đồng
+### 31.6. Legal and Contractual Obligations
 
-Data subject notifications, preservation, regional requirements, vendor commitments và deadline tùy luật/contract/role; không tự đặt SLA phổ quát. Security/privacy/legal owner xử lý applicability với documentation.
+Security, Privacy, and Legal determine notices, preservation, residency, and deadlines per jurisdiction and contract—never invent arbitrary universal timelines.
 
-### 31.7. Residual uncertainty
+### 31.7. Document Residual Uncertainty
 
-Backups không quan sát được, offline recipients, vendor logs và model artifacts có thể còn. Báo `UNKNOWN_OUTSIDE_COPY` hoặc `ASSURANCE_ONLY`, owner/due date; không ngụy tạo số lượng bằng 0.
+Keep unobservable backups, offline copies, vendor logs, and model artifacts visible via `UNKNOWN_OUTSIDE_COPY` or `ASSURANCE_ONLY` with owners and deadlines rather than reporting zero.
 
-### 31.8. Prevent recurrence
+### 31.8. Prevent Recurrence
 
-Kiểm policy-as-code, classification source, CI schema/release review, ingestion gates, metrics/coverage, ephemeral copy TTL, deletion/restore integration tests và vendor contract changes. Đưa findings trở lại catalog và alert thresholds.
+Feed findings into policy-as-code, classification registries, CI gates, ingestion filters, TTL automation, restore tests, and vendor contracts.
 
-## 32. Các anti-pattern và suy luận sai thường gặp
+## 32. Common Anti-Patterns and Flawed Inferences
 
-| Nhầm lẫn | Vì sao sai | Cách kiểm soát |
+| Misconception | Why It Fails | Proper Control |
 | --- | --- | --- |
-| “Bytes tăng nghĩa copies tăng.” | Có thể source traffic/record size tăng | Đo logical assets, physical bytes riêng |
-| “Copies tăng luôn là lỗi.” | DR/replication/migration hợp lệ | Review purpose, TTL, access |
-| “Storage GB giảm nghĩa PII đã được xóa.” | Compression/compaction/tiering | Verify target deletion |
-| “Logical bytes = cloud billing bytes.” | Replicas, indexes, compression, dedup | Ghi scope/units |
-| “One Kafka replica = one independent recipient.” | Replica phục vụ durability, audience khác | Tách copy instance/recipient |
-| “Một object key = một physical copy.” | Versioning/mirrors/backups | Track versions |
-| “COUNT(*) rows là số dataset copies.” | Đơn vị khác nhau | Taxonomy rõ |
-| “Một derived vector không còn nhạy.” | Linkability/inference risk | Classify derived outputs |
-| “Hash user ID là anonymous.” | Dictionary/linkage | Purpose-scoped pseudonym controls |
-| “Metrics không thể lộ PII.” | Labels/trace baggage/alerts | Strict allowlist |
-| “Đưa mỗi copyRef vào Prometheus label.” | High-cardinality, topology exposure | Use protected inventory |
-| “Scanner không trả record nghĩa data gone.” | Credential/permission/pagination lỗi | Scan health + verification |
-| “0 findings = toàn hệ thống sạch.” | Unscanned sinks, false negatives | Coverage denominator |
-| “No access logs = no download.” | Sampling/retention/logging gaps | Report uncertainty |
-| “Missing gauge = zero copies.” | Metric series absent | UNKNOWN/STALE |
-| “Counter là số copies hiện tại.” | Cumulative events có resets | Gauge/inventory separately |
-| “delta() âm nghĩa xóa thành công.” | Label reset/compaction/scan gap | Deletion ledger |
-| “rate() áp cho mọi gauge.” | Rate for counters | Choose metric semantics |
-| “Tăng >10% luôn bất thường.” | Seasonality, denominator nhỏ | Purpose-aware baseline |
-| “Bytes nhỏ không đáng xử lý.” | Secret/PII 1 KB có thể critical | Risk weighted |
-| “Mọi old backup đều nên xóa.” | DR/hold dependencies | Retention/restore review |
-| “Cold storage không là copy.” | Chỉ đổi storage tier | Track full lifecycle |
-| “/tmp là tự động xóa.” | Orphan/volumes/backups | Explicit TTL/cleanup |
-| “Mọi CI data là synthetic.” | Prod-derived clones | Source evidence |
-| “Snapshot test vô hại.” | Có thể commit real API payload | Synthetic fixtures |
-| “JPA @JsonIgnore ngăn raw logs.” | Other serializer/exception paths | DTO + safe logging |
-| “UI không hiện email nghĩa warehouse không lưu.” | Backend raw store khác view | Data flow inspection |
-| “Kafka consumer bỏ field nên broker không có.” | Producer đã serialize full message | Publisher-side projection |
-| “DLQ chỉ lưu reason code.” | Có thể chứa raw payload/key/header | Restricted quarantine |
-| “Redis TTL có nghĩa mọi key có expire.” | Key-specific TTL semantics | TTL distribution checks |
-| “Search index tự delete khi source delete.” | Async lag/replay | Verify propagation |
-| “AI reindex xong tự xóa index cũ.” | Dual-run artifacts có thể còn | Owner/expiry gates |
-| “Xóa vector nghĩa model weights đã quên.” | Training artifacts khác DB rows | Capability review |
-| “Vendor retention đã cam kết nên observed bytes=0.” | Attestation khác measurement | Evidence type |
-| “DPA bảo đảm không có shadow copies.” | Employee exports ngoài contract | DLP/procurement governance |
-| “Delete API 202 là mọi bytes xong.” | Async accepted only | Verify stage |
-| “404 chứng minh physical purge.” | Wrong role/tenant/read scope | Scoped observation |
-| “Restore backup không ảnh hưởng deletion.” | Deleted data có thể hồi sinh | Reconciliation before serving |
-| “Xóa source là hết lineage.” | Derived/legacy copies còn | Per-target inventory |
-| “RLS đủ để che field ở export.” | Row authz khác field minimization | Explicit projection |
-| “Archive log không chứa personal data.” | Exception/body/IDs có thể xuất | Log field checks |
-| “Bật TRACE một lần không cần review.” | Continuous raw data collection | Time-bound approval |
-| “Alert nên chứa matched email cho dễ debug.” | Alert là copy sink mới | Safe refs/evidence vault |
-| “Inventory cần full data dump để chắc chắn.” | Tạo bản sao nhạy mới | Metadata-first controlled checks |
-| “Source size tăng ít thì không có leak.” | Log/exports có thể tăng nhiều | Observe secondary stores |
-| “Không có object owner thì cứ xóa.” | Hold/DR purpose unknown | Review before destructive action |
-| “Current architecture đủ để tìm mọi copy.” | Historical vendors/schema vẫn lưu | Versioned lineage |
-| “No backup backup copy = safe restore.” | Scope có thể chưa được kiểm | Restore tests |
-| “Report growth = data breach.” | Need exposure/use evidence | Risk/incident triage |
-| “Mọi thứ monitored là governed.” | Metrics không enforce TTL/ACL | Policy + actions + verification |
+| "Higher bytes = more copies." | Source traffic/row sizes also grow | Track logical assets vs. physical bytes |
+| "More copies is always bad." | DR, replication, and migrations are valid | Check purpose, TTL, and access |
+| "Lower GB = PII deleted." | Compression/compaction/tiering shrink bytes | Run target-specific readbacks |
+| "Logical bytes = cloud billing bytes." | Replicas, indexes, and compression differ | Document exact scopes and units |
+| "One Kafka replica = one recipient." | Durability replicas share audience | Separate instances from recipients |
+| "One object key = one physical copy." | Versioning/mirrors/backups multiply objects | Track versions cleanly |
+| "`COUNT(*)` rows = copy count." | Inconsistent units | Enforce strict taxonomy |
+| "Derived vectors aren't sensitive." | Embeddings remain linkable/inferable | Classify all derived outputs |
+| "Hashed IDs are anonymous." | Vulnerable to dictionary/linkage attacks | Purpose-scoped pseudonym controls |
+| "Metrics cannot leak PII." | Labels, baggage, and alerts leak freely | Enforce tight label allowlists |
+| "Tag Prometheus with every `copyRef`." | Cardinality explosion + topology exposure | Keep IDs inside protected inventories |
+| "Empty scanner output = data gone." | Cred/permission/pagination failures | Monitor scan health + verify |
+| "0 findings = whole system clean." | Unscanned sinks and blind spots | Track coverage denominators |
+| "Missing access logs = zero downloads." | Sampling/retention/log gaps | Surface uncertainty honestly |
+| "Missing gauge = zero copies." | Series dropped or offline | Mark `UNKNOWN`/`STALE` |
+| "Creation counter = active copies." | Counters grow cumulatively with resets | Maintain inventories/gauges separately |
+| "Negative `delta()` = deletion verified." | Relabels/compaction/gaps skew deltas | Consult deletion ledgers |
+| "Run `rate()` on gauges." | `rate()` belongs strictly to counters | Match PromQL functions to metric types |
+| ">10% growth is always abnormal." | Seasonality and tiny denominators | Use purpose-aware baselines |
+| "Small byte counts aren't urgent." | 1 KB of secrets/PII can be critical | Risk-weight classification + exposure |
+| "Wipe all old backups." | Breaks DR and legal holds | Review recovery chains and retention |
+| "Cold storage isn't a copy." | Only changed storage class | Track full lifecycle |
+| "`/tmp` auto-cleans itself." | Orphans, volumes, and backups linger | Enforce explicit TTLs and cleanups |
+| "All CI data is synthetic." | Prod clones leak into tests | Verify data provenance |
+| "Snapshot tests are harmless." | Often commit real API payloads | Enforce synthetic fixtures |
+| "JPA `@JsonIgnore` stops raw logs." | Alternate serializers and exceptions leak | Narrow DTOs + safe logging |
+| "UI hides email so warehouse is clean." | Backends still ingest raw fields | Inspect full dataflows |
+| "Kafka consumer drops field so broker is clean." | Producer serialized full message already | Project fields at producers |
+| "DLQs keep reason codes only." | Usually hold raw payloads, keys, headers | Restrict, classify, and expire DLQs |
+| "Redis TTL config means every key expires." | Per-command TTL bugs happen | Audit keyspace TTL distributions |
+| "Search auto-deletes when DB deletes." | Async syncs lag or miss tombstones | Verify deletion propagation |
+| "AI reindex auto-deletes old indexes." | Dual-runs leave old indexes behind | Time-bound owner/expiry gates |
+| "Deleting vectors erases model weights." | Weights differ from DB rows | Review vendor unlearning limits |
+| "Vendor SLA means observed bytes=0." | Attestation ≠ byte visibility | Distinguish evidence types |
+| "DPA prevents shadow copies." | Staff export ad-hoc outside apps | Enforce DLP + procurement governance |
+| "HTTP 202 from delete API = done." | Async request accepted only | Verify post-execution state |
+| "HTTP 404 proves physical wipe." | Wrong scope/role/tenant queries return 404 | Scoped readback checks |
+| "Backup restores don't affect deletions." | Restores resurrect erased records | Reconcile ledgers pre-serving |
+| "Deleting primary source clears lineage." | Derived and legacy copies linger | Track per-target inventory |
+| "RLS masks fields in exports." | Row authz differs from field projection | Enforce explicit field allowlists |
+| "Archive logs contain zero personal data." | Exceptions/bodies/IDs accumulate | Inspect log fields |
+| "Enabling `TRACE` once needs no review." | Spawns continuous raw capture | Time-bound debug approvals |
+| "Include matched emails in alerts to speed debug." | Turns alerts into new copy sinks | Use safe refs and evidence vaults |
+| "Inventories need raw dumps to be sure." | Creates massive new PII clones | Metadata-first controlled inspection |
+| "Low source growth means no leakage." | Logs/exports multiply independently | Watch all secondary stores |
+| "Unowned copy means instant delete." | Risk wiping holds or DR backups | Review before destructive runs |
+| "Current architecture maps every copy." | Historical vendors/schemas persist | Maintain versioned lineage |
+| "Zero observed backup anomalies = safe restore." | Unchecked restore scopes fail silently | Drill restores regularly |
+| "Copy growth = confirmed breach." | Needs exposure/use verification | Run structured incident triage |
+| "Monitored = governed." | Telemetry does not enforce TTLs or ACLs | Pair policy, execution, and readback |
 
-## 33. Câu hỏi thường gặp
+## 33. Frequently Asked Questions
 
-**Q1. Data copy growth là gì?** Là tăng số bản sao, biểu diễn, dung lượng, nơi nhận, thời gian tồn tại hoặc phạm vi dữ liệu được nhân rộng; không chỉ tăng storage bytes.
+**Q1. What is data copy growth?** Expansion in the count, representations, byte size, recipients, lifespan, or scope of duplicated/derived data—far broader than disk billing alone.
 
-**Q2. Source data growth có phải duplication?** Không nhất thiết. Nhiều learner mới tạo records hợp lệ; cần tách growth do business volume với extra copies.
+**Q2. Is source data growth duplication?** Not necessarily. Organic new learners add valid primary records; separate business volume growth from unapproved replication.
 
-**Q3. Logical copy khác physical copy?** Logical là representation/dataset; physical là nơi/instance lưu bytes. Một logical dataset có nhiều physical replicas/versions.
+**Q3. Logical copy vs. physical copy?** Logical denotes a dataset/representation; physical denotes underlying storage instances, replicas, or versions.
 
-**Q4. Bản sao derived có thể nhạy?** Có. Embeddings, risk scores, masked/hashed IDs hoặc aggregate nhỏ vẫn có thể linkable hay tiết lộ thông tin.
+**Q4. Can derived copies still be sensitive?** Yes—embeddings, risk scores, hashes, and small cohorts frequently remain linkable or inferable.
 
-**Q5. Có phải mọi backup đều là bản sao dư?** Không. Backup có purpose recovery/availability; cần đúng policy, generations, access, retention và restore tests.
+**Q5. Are all backups wasteful copies?** No; DR recovery backups stay valid when governed by schedules, generation caps, ACLs, retention, and restore drills.
 
-**Q6. Nên theo dõi metric gì đầu tiên?** Managed copy count, logical/physical footprint, sensitive copies, unknown owner/TTL, overdue/hold, new recipients và scan coverage.
+**Q6. Which metrics should come first?** Managed copy counts, logical/physical footprints, sensitive copy counts, missing owners/TTLs, overdue/holds, new recipients, and scan coverage.
 
-**Q7. Số bytes từ PostgreSQL có gồm cloud snapshots?** Không. Query relation sizes không nhìn thấy mọi read replica, WAL backup và object storage copies.
+**Q7. Do PostgreSQL size queries capture cloud snapshots?** No—relation sizes miss external replicas, WAL archives, cloud snapshots, and exports.
 
-**Q8. Kafka replication factor 3 có là 3 logical data products?** Không. Có thể có nhiều physical replicas nhưng logical topic/data audience là khái niệm khác.
+**Q8. Does Kafka `replication_factor=3` mean 3 logical data products?** No; durability replicas do not multiply independent external recipients, though physical risk grows.
 
-**Q9. Object versioning ảnh hưởng copy count?** Một key có nhiều versions. Cần report keys/versions/cold copies riêng.
+**Q9. How does object versioning affect counts?** One logical key holds many versions; track current keys, noncurrent versions, and cold copies separately.
 
-**Q10. Cache TTL có bảo đảm không còn dữ liệu ở backups?** Không. Live eviction khác RDB/AOF/replica/backup lifecycle.
+**Q10. Does cache TTL guarantee backups hold zero cached data?** No; live Redis evictions leave RDB/AOF snapshots and replicas untouched.
 
-**Q11. Vì sao chỉ đếm GB không đủ?** Một file 10 KiB có token/public PII có rủi ro cao hơn một backup lớn restricted, còn mục đích hợp lệ.
+**Q11. Why aren't GB thresholds enough?** A 10 KiB public PII/token leak carries vastly higher urgency than a lawful 10 TiB encrypted DR snapshot.
 
-**Q12. Copy amplification ratio tính như thế nào?** Theo tổng logical bytes trong cùng scope chia source logical bytes, chỉ khi có denominator đúng và không double count.
+**Q12. How is amplification calculated?** Divide total in-scope logical bytes by corresponding source logical bytes strictly across consistent scopes without double counting.
 
-**Q13. Có phải amplification 3x nghĩa ba bản sao hoàn chỉnh?** Không; các derived stores có cấu trúc/size khác và có thể overlap.
+**Q13. Does 3x amplification mean 3 full clones?** No—derived stores hold different schemas/indexes and formats.
 
-**Q14. Counter và gauge khác gì?** Counter tích lũy events (có reset); gauge biểu diễn state hiện thời. Không dùng counter created như active copies.
+**Q14. Counter vs. gauge?** Counters track cumulative events (resetting on restart); gauges track point-in-time totals—never mistake creation counters for active copy counts.
 
-**Q15. PromQL rate dùng cho gì?** Thường dùng cho counters, tính tốc độ sự kiện; delta thường áp gauges để lấy chênh lệch nhưng phải xét missing samples/coverage.
+**Q15. When to use PromQL `rate()` vs. `delta()`?** `rate()` suits counters (event velocity); `delta()` tracks gauge differences cautiously against missing scrapes and coverage gaps.
 
-**Q16. Nếu nguồn metrics không báo gì thì count là 0?** Không; đánh dấu UNKNOWN/STALE hoặc scanner failure, không coi data đã xóa.
+**Q16. If metrics go silent, is count zero?** Never—surface `UNKNOWN`/`STALE` or scan errors instead of implying erasure.
 
-**Q17. Prometheus labels có thể chứa learnerRef?** Không nên mặc định vì high cardinality/linkability; exact refs đặt trong protected inventory.
+**Q17. Can Prometheus labels carry `learnerRef`?** Avoid by default due to cardinality and linkage; hold exact refs inside protected catalogs.
 
-**Q18. Cần quét nội dung toàn DB để biết copies?** Không. Metadata/catalog/aggregates ưu tiên; restricted content checks chỉ khi cần.
+**Q18. Must we scan entire DB contents to inventory copies?** No; start with metadata, catalogs, and aggregates, scoping content inspection to high-risk controlled checks.
 
-**Q19. Một object không có owner có nên xóa?** Chưa; review purpose/hold/DR và quyền trước destructive action.
+**Q19. Should unowned copies be deleted immediately?** Hold off until checking purpose, legal holds, DR chains, and permissions.
 
-**Q20. Unknown classification có mặc định PUBLIC?** Không. Dùng UNKNOWN/REVIEW_REQUIRED và conservative controls.
+**Q20. Should unknown classification default to `PUBLIC`?** Never—mark `UNKNOWN`/`REVIEW_REQUIRED` under conservative controls.
 
-**Q21. Source field đổi tên có mất sensitivity không?** Không. Semantic lineage phải theo field semantics/transform chứ không chỉ literal name.
+**Q21. Does renaming a source field clear sensitivity?** No; track semantic field lineage across transforms.
 
-**Q22. Có thể đo third-party physical storage không?** Tùy vendor. Khi không có visibility, dùng documented assurance và ghi UNKNOWN, không bịa bytes.
+**Q22. Can we always measure third-party physical storage?** Depends on the vendor—record documented assurances and `UNKNOWN` cleanly rather than inventing bytes.
 
-**Q23. DPA có chứng minh vendor xóa từng record?** Không; DPA là governance, cần execution/verification evidence trong scope phù hợp.
+**Q23. Does a DPA prove per-record vendor deletion?** No; DPAs anchor governance while verification demands target-specific proof within scope.
 
-**Q24. HTTP 202 của deletion API có đủ?** Không. Thường chỉ accepted, cần follow-up job/verification.
+**Q24. Does deletion API `HTTP 202` suffice?** No—usually async acceptance requiring job follow-up and post-action verification.
 
-**Q25. 404 có chứng minh không còn bản sao?** Chỉ có thể chứng minh non-retrievability theo exact identity/scope/permission, không physical backup purge.
+**Q25. Does `HTTP 404` prove physical erasure everywhere?** It verifies non-retrievability strictly for that identity/scope/path, not underlying backups.
 
-**Q26. Legal hold có nghĩa copy được dùng marketing?** Không. Hold có authority/scoped preservation riêng, không cho phép mọi secondary use.
+**Q26. Can held data still feed marketing?** Never; legal holds enforce restricted preservation, barring unauthorized secondary processing.
 
-**Q27. Retention có bắt đầu từ updated_at?** Chỉ khi policy định nghĩa rõ; thường trigger theo event/purpose/contract khác nhau.
+**Q27. Does retention always start at `updated_at`?** Only if explicitly defined—most schedules anchor to specific lifecycle events, contracts, or closures.
 
-**Q28. DLQ có thể tăng sensitive footprint?** Có, nếu giữ raw original messages, headers/keys và retries. Cần classification/TTL/ACL.
+**Q28. Do DLQs expand sensitive footprints?** Yes when retaining raw payloads, keys, and headers—requiring classification, TTLs, and tight ACLs.
 
-**Q29. SQL bind logs có luôn lộ PII?** Không luôn; tùy logger/driver/version/config. Khi bật TRACE phải kiểm actual output và không log raw values không cần.
+**Q29. Do SQL bind logs always expose PII?** Depends on driver/logger configs—always verify effective runtime output under `TRACE` toggles.
 
-**Q30. Vì sao logs tăng mà business traffic không tăng?** Full body logging, exception loops, verbose levels hoặc multi-sink duplication có thể làm bytes/event tăng.
+**Q30. Why do logs bloat while business traffic stays steady?** Body capture, exception loops, verbose flags, and multi-sink duplication inflate bytes/event.
 
-**Q31. CI artifacts có thể chứa real PII?** Có, nếu dùng production-derived snapshots/test data hoặc assertions in raw values; cần synthetic fixtures/retention/access.
+**Q31. Can CI artifacts hold live PII?** Yes via prod clones or real payload assertions—mandate synthetic fixtures, short TTLs, and tight RBAC.
 
-**Q32. Có nên dùng production DB clone để reproduce bug?** Không mặc định. Dùng synthetic first hoặc authorized minimal isolated copy với policy.
+**Q32. Should teams restore prod DB clones locally to reproduce bugs?** Not by default—use synthetic sets first or tightly authorized isolated minimal transforms.
 
-**Q33. Search index cần deletion riêng?** Thường cần xử lý async sync/index/cache và verify, không chỉ source DB deletion.
+**Q33. Do search indexes need independent deletion handling?** Yes—verify async propagation and tombstones instead of assuming source `DELETE` cleans search instantly.
 
-**Q34. Vector index có phải bản sao dữ liệu?** Có thể chứa chunks/embeddings/metadata của nguồn, có risk/retention riêng.
+**Q34. Is a vector index a data copy?** Yes when holding source chunks, embeddings, and metadata, carrying its own risk and retention rules.
 
-**Q35. Xóa embeddings có xóa prompt hoặc model weights?** Không tự động; từng store/provider và model training capability khác nhau.
+**Q35. Does erasing embeddings scrub prompts or model weights?** Not automatically—provider logs and model training weights behave independently.
 
-**Q36. Một reindex tăng gấp đôi bytes luôn lỗi?** Có thể là approved dual-run để rollout; cần time-bound cleanup/owner và kiểm sensitive copies.
+**Q36. Is a 2x index rebuild always an incident?** Valid blue-green dual-runs require time bounds, owners, and cleanup post-cutover.
 
-**Q37. Sampling đủ phát hiện mọi copy?** Không. Có thể bỏ hiếm hoặc unobserved stores; phải công bố coverage, kết hợp deterministic discovery khi cần.
+**Q37. Can sampling uncover every data copy?** No—pair deterministic metadata discovery with explicitly disclosed sampling bounds.
 
-**Q38. Phát hiện DLP có cần ghi giá trị PII gốc vào alert?** Không. Ghi field path/category/assetRef và protected evidence.
+**Q38. Should DLP alerts print the raw PII matched?** Never—log field paths, categories, `assetRef`s, and protected evidence refs only.
 
-**Q39. Bytes storage giảm có nghĩa đã xóa đúng record?** Không; compression, compaction, reindex hoặc tiering làm thay đổi bytes.
+**Q39. Does shrinking storage prove records were deleted?** No—compression, compaction, reindexing, and tiering shift bytes silently.
 
-**Q40. Deletion request accepted có được tính verified không?** Không. Cần hậu điều kiện đúng target và evidence type.
+**Q40. Does an accepted deletion request equal verified erasure?** Never—verify target postconditions per evidence tier.
 
-**Q41. Nếu restored backup chứa record đã xóa thì sao?** Quarantine/reconcile authoritative deletion ledger trước khi dữ liệu được phục vụ.
+**Q41. What if restored backups revive erased subjects?** Quarantine restores and reconcile authoritative deletion ledgers before opening traffic.
 
-**Q42. Có nên tự động delete mọi orphan copy?** Không khi chưa xem hold/DR/legal/owner; có thể containment và review.
+**Q42. Should all orphan copies be wiped automatically?** No—assess holds, DR dependencies, and legal mandates before destructive action.
 
-**Q43. Alert threshold universal có hợp lý không?** Không; risk/business seasonality/data class/expected pipelines khác nhau.
+**Q43. Do universal alert thresholds work?** No—risk tiers, seasonality, classifications, and pipeline behaviors diverge.
 
-**Q44. Public leak nhỏ có cần alert dù dưới storage quota?** Có, rủi ro phụ thuộc exposure/classification chứ không chỉ bytes.
+**Q44. Should tiny public leaks alert below storage quotas?** Yes—exposure and sensitivity drive priority, not GB alone.
 
-**Q45. Mất scanner có cần alert?** Có; mất visibility làm không thể tin kết quả zero findings.
+**Q45. Should silent scanner failures trigger alerts?** Yes—blind collectors invalidate zero-finding dashboards.
 
-**Q46. Cần theo dõi copy age hay overdue?** Cả hai. Age là thời gian sống; overdue phải xét trigger/policy/hold.
+**Q46. Monitor copy age or overdue status?** Both: age tracks lifespan while overdue reflects triggers, rules, and active holds.
 
-**Q47. Offboard vendor có xóa mọi copies không?** Revoke integration/credential khác disposition; cần old copies/subprocessors/backups/evidence.
+**Q47. Does vendor offboarding clear copies automatically?** Revoking keys stops new syncs without touching existing logs, backups, or subprocessors.
 
-**Q48. Monitoring itself có thể tạo bản sao mới?** Có nếu scanner tải raw files, labels có PII hoặc gửi matches tới alert; ưu tiên metadata-only/secure analysis.
+**Q48. Can monitoring itself spawn excess copies?** Yes when pulling full files, putting PII in labels, or pasting matches into tickets.
 
-**Q49. Nên báo cáo UNKNOWN thế nào?** Ghi nguồn/scope, nguyên nhân không quan sát, mức risk, owner, next action và không cộng vào verified.
+**Q49. How should `UNKNOWN` paths be reported?** State source/scope, visibility blocker, risk tier, owner, and follow-up plan—never fold into verified counts.
 
-**Q50. Bước triển khai đầu tiên?** Inventory known source/copies, classification/purpose/owner/TTL, phát metrics an toàn và xác minh scanner coverage trước đặt risk-based alerts.
+**Q50. What is step one?** Inventory known sources and copies, map classifications/purposes/owners/TTLs, emit safe metrics, and verify scanner coverage before tuning alerts.
 
-## 34. Bài tập thực hành
+## 34. Hands-On Exercises
 
-Giả định một learning platform có PostgreSQL, Spring Boot, Kafka, Redis, cloud object storage, CI/CD, analytics warehouse, AI vector index và vài external vendors. Chỉ dùng **dữ liệu synthetic**, test/sandbox được phép; không tạo raw production dumps hoặc xóa dữ liệu thực để luyện tập.
+Assume an educational platform spanning PostgreSQL, Spring Boot, Kafka, Redis, cloud object storage, CI/CD, an analytics warehouse, an AI vector index, and external vendors. Use **synthetic fixtures exclusively** in authorized sandboxes—never dump live prod data or alter live records.
 
-### 34.1. Khái niệm và dữ liệu
+### 34.1. Concepts and Data Modeling
 
-1. Phân biệt logical dataset copy, physical replica, derived copy và historical version.
-2. Lập bảng data assets của `learner_profile`, `assessment_result`, `support_ticket` và `course_completion`.
-3. Vẽ dataflow từ Spring Boot đến Kafka, warehouse, cache, index và backups.
-4. Gắn classification cho raw email, grade, support note, learner hash và embedding.
-5. Xác định vì sao một index 1 GiB có thể rủi ro hơn backup 100 GiB.
-6. Tạo copy inventory record cho report export có purpose/owner/expiry.
-7. Đề xuất cách đếm physical vs logical copies không double count.
-8. Giải thích khi nào ratio `total logical/source logical` không có ý nghĩa.
-9. Định nghĩa các trạng thái OBSERVED, STALE, INFERRED, ATTESTED, UNKNOWN.
-10. Tạo lineage khi `email` thành `contactRef` rồi thành `hashedKey`.
-11. Chỉ ra đường tạo copy từ HTTP body logger, APM, DLQ và support ticket.
-12. Phân biệt new source business records và unapproved replication.
-13. Tạo business volume normalized growth metric cho exam season.
-14. Phân tích risk của derived cohort count khi nhóm chỉ có một người.
-15. Thiết kế retention rule cho temporary grade export.
+1. Contrast logical dataset copies, physical replicas, derived copies, and historical versions.
+2. Inventory assets across `learner_profile`, `assessment_result`, `support_ticket`, and `course_completion`.
+3. Diagram dataflows from Spring Boot into Kafka, warehouse, cache, indexes, and backups.
+4. Classify raw emails, grades, support notes, learner hashes, and embeddings.
+5. Explain why a 1 GiB public search index can outrank a 100 GiB DR backup in urgency.
+6. Draft an inventory item for a report export carrying purpose, owner, and expiry.
+7. Design separate physical vs. logical counters avoiding double counts.
+8. Identify scenarios where `total logical / source logical` ratios mislead.
+9. Define `OBSERVED`, `STALE`, `INFERRED`, `ATTESTED`, and `UNKNOWN`.
+10. Trace field lineage as `email` transforms into `contactRef` and `hashedKey`.
+11. Map copy pathways inside HTTP body loggers, APMs, DLQs, and support tickets.
+12. Separate legitimate learner growth from unauthorized replication.
+13. Normalize copy growth against exam-season traffic.
+14. Assess re-identification risk on a derived 1-learner cohort summary.
+15. Specify a retention rule governing temporary grade exports.
 
-### 34.2. SQL, PromQL và Micrometer
+### 34.2. SQL, PromQL, and Micrometer
 
-16. Viết PostgreSQL metadata query liệt kê relation/index sizes.
-17. Giải thích hạn chế của `pg_total_relation_size` với replicas/backups.
-18. Thiết kế SQL inventory tables asset/observation/scan_run.
-19. Viết query tìm copies không owner/purpose/TTL.
-20. Viết query tìm expired candidates, có hold re-evaluation ở service.
-21. Viết SQL so observations cùng measurement scope.
-22. Bổ sung detection cho new/deleted assets giữa hai scan runs.
-23. Thiết kế uniqueness/idempotency cho scanned object versions.
-24. Viết counter `data.copy.created` với low-cardinality labels.
-25. Viết gauge observed copy count và stale scan health riêng.
-26. Viết PromQL rate cho created events theo copy_type.
-27. Viết PromQL delta cho observed logical bytes và giải thích series gaps.
-28. Viết PromQL alert khi scanner high-risk thất bại.
-29. Kiểm thử label chứa synthetic learner email bị từ chối.
-30. Thiết kế dashboard tách logical/physical/sensitive exposure.
+16. Write a PostgreSQL metadata query listing relation and index sizes.
+17. Explain why `pg_total_relation_size` omits replicas and cloud backups.
+18. Design SQL inventory tables tracking assets, observations, and `scan_run`s.
+19. Query copies lacking owner, purpose, or TTL.
+20. Query overdue candidates requiring hold re-evaluation.
+21. Compare two scan runs strictly within matching `measurement_scope`.
+22. Extend reconciliation to catch newly created and vanished assets between scans.
+23. Enforce uniqueness/idempotency across scanned object versions.
+24. Implement `data.copy.created` counters with low-cardinality tags.
+25. Implement inventory gauges paired with explicit stale-scan health telemetry.
+26. Write PromQL `rate()` tracking creation velocity per `copy_type`.
+27. Write PromQL `delta()` tracking logical bytes while noting series-gap caveats.
+28. Write a PromQL alert firing on high-risk scanner errors.
+29. Write a negative test rejecting synthetic learner emails from metric tags.
+30. Sketch dashboards separating logical, physical, and sensitive exposure dimensions.
 
-### 34.3. Storage, broker, cache, logs và test
+### 34.3. Storage, Brokers, Caches, Logs, and CI/Test
 
-31. Lập inventory object versions, noncurrent objects và cross-region replicas.
-32. Thiết kế temporary export lifecycle và cleanup after upload failure.
-33. Xác định vì sao một object key count không đủ cho versioned store.
-34. Thiết kế backup schedule monitor không ảnh hưởng DR ability.
-35. Giải thích vì sao không tự drop PostgreSQL replication slot khi WAL tăng.
-36. Viết test Kafka retry/DLQ không nhân raw contact khi fail.
-37. Lập schema diff test ngăn event mới thêm `guardianPhone` vô tình.
-38. Thiết kế Kafka topic/mirror data copy inventory và retention scope.
-39. Đo Redis key counts/TTLs khi cache key format thay đổi.
-40. Thiết kế synthetic deletion propagation test cho search index.
-41. Thử bật SQL TRACE trên synthetic test instance và kiểm log không lộ canary.
-42. Lập runbook disable verbose HTTP body logging khi growth spike.
-43. Tạo CI artifact manifest có owner, purpose, TTL, classification.
-44. Thiết kế cleanup test cho failed CI job và Testcontainers volumes.
-45. Phân biệt code coverage files với raw UI test screenshots chứa learner data.
+31. Inventory object versions, noncurrent objects, and cross-region replicas.
+32. Design temporary export lifecycles cleaning failed uploads safely.
+33. Explain why counting current object keys hides version sprawl.
+34. Design backup schedule monitoring preserving DR recoverability.
+35. Explain why dropping PostgreSQL replication slots blindly risks CDC/DR breakage.
+36. Test Kafka retry/DLQs avoiding duplicating raw contacts on failure.
+37. Build CI schema-diff checks catching accidental `guardianPhone` additions.
+38. Model a Kafka topic/mirror copy inventory and retention policy.
+39. Measure Redis key counts and TTL distributions across key-format shifts.
+40. Design synthetic deletion-propagation tests targeting search indexes.
+41. Toggle SQL `TRACE` in a sandbox verifying zero canary leakage into shared logs.
+42. Draft a runbook reverting verbose body logging during footprint spikes.
+43. Build a CI artifact manifest tracking owner, purpose, TTL, and classification.
+44. Add cleanup checks covering failed CI runs and Testcontainers volumes.
+45. Distinguish benign coverage reports from UI screenshots holding learner PII.
 
-### 34.4. AI, vendors và incident
+### 34.4. AI, Vendors, and Incidents
 
-46. Tạo source-to-chunk-to-vector lineage cho synthetic support tickets.
-47. Giả lập dual-run index v1/v2 và xác định mốc retire old version.
-48. Test Kafka replay không đưa synthetic deleted ticket trở lại.
-49. Liệt kê prompt/output/feature/evaluation copies trong AI workflow.
-50. Giải thích vì sao xóa embedding không chứng minh unlearning model weights.
-51. Thiết kế vendor copy inventory với only attested backup status.
-52. Phân biệt vendor egress bytes với vendor retained bytes.
-53. Thiết kế finding cho unapproved new recipient dù payload chỉ 10 KiB.
-54. Thiết kế incident containment cho public gradebook CSV.
-55. Viết case evidence với OBSERVED/INFERRED/UNKNOWN fields.
-56. Đánh giá việc cleanup khi một legal hold vừa được bật.
-57. Thiết kế anti-resurrection checks sau backup restore.
-58. Lập SLO gồm overdue restricted temporary copies và scan coverage.
-59. Đặt risk-tier alerts cho PII public exposure vs normal DR growth.
-60. Báo cáo một case có live object gone nhưng backup/vendor copies unknown.
+46. Map `source → chunk → vector` lineage for synthetic support tickets.
+47. Simulate a dual-run v1/v2 vector index rollout with clear v1 retirement triggers.
+48. Verify Kafka replays cannot resurrect synthetic erased tickets.
+49. Enumerate prompt, completion, feature, and eval copies across an AI pipeline.
+50. Explain why deleting embeddings fails to guarantee unlearning model weights.
+51. Record a vendor copy entry holding `ATTESTED` backup status cleanly.
+52. Contrast outbound vendor transfer bytes with vendor-retained bytes.
+53. Flag a 10 KiB unapproved recipient transfer as high priority.
+54. Draft containment steps for an exposed public gradebook CSV.
+55. Author case evidence separating `OBSERVED`, `INFERRED`, and `UNKNOWN` claims.
+56. Plan safe cleanup pauses when a fresh legal hold arrives.
+57. Design pre-serving anti-resurrection gates after DR backup restores.
+58. Define SLOs covering overdue restricted temp copies and scanner coverage.
+59. Calibrate distinct alerts separating public PII leaks from lawful DR growth.
+60. Report honestly when live objects are purged yet backup/vendor copies stay unknown.
 
-### 34.5. Tình huống tư duy phản biện
+### 34.5. Critical-Thinking Scenarios
 
-**Tình huống A:** Tổng bytes warehouse giảm 25% sau compression nhưng hidden materialized views vẫn giữ learner records. Hãy nêu metric nào không đủ, evidence nào cần và vì sao deletion chưa verified.
+**Scenario A:** Warehouse bytes drop 25% post-compression while hidden materialized views retain learner rows. Identify misleading metrics, required verification evidence, and why erasure remains unverified.
 
-**Tình huống B:** Một Kafka topic có RF 3, 10 retained event schema versions và 2 mirrors. Hãy định nghĩa ít nhất ba cách đếm “copies” khác nhau; xác định số recipient access scopes và tránh double count.
+**Scenario B:** A Kafka topic holds `RF=3`, 10 retained schema versions, and 2 cross-region mirrors. Define three distinct copy metrics, count true recipient access boundaries, and avoid double-counting.
 
-**Tình huống C:** Scanner object storage bị 403 sau rotation. Dashboard báo zero sensitive copies. Hãy thiết kế safe handling của stale gauge/scan error và cách báo uncertainty.
+**Scenario C:** An object storage scanner hits `HTTP 403` post-key rotation and dashboards show zero sensitive copies. Design safe gauge staleness, error alerting, and uncertainty reporting.
 
-**Tình huống D:** Một report export 200 KiB chứa điểm của một học viên, được gửi qua public shared link. Dù storage growth nhỏ hơn threshold, hãy xác định phân loại sự cố và biện pháp containment.
+**Scenario D:** A 200 KiB single-learner grade export sits behind a public link—well under storage quotas. Classify the incident and outline containment.
 
-**Tình huống E:** CI snapshot có email giả nhưng được generate từ production-derived score distribution cực hiếm. Hãy đánh giá linkability, nên dùng synthetic fixture nào, và retention/recipient scope.
+**Scenario E:** A CI snapshot swaps fake emails onto rare production-derived grade distributions. Assess linkability risk, choose safer synthetic fixtures, and define retention/access bounds.
 
-### 34.6. Tiêu chí đánh giá
+### 34.6. Grading Criteria
 
-Một bài làm đạt khi:
+Solutions succeed when they:
 
-- Phân biệt đúng các đơn vị đếm và ghi measurement scope/units.
-- Có copy lineage, owner, purpose, classification, retention và evidence.
-- Không đẩy raw PII vào metrics, labels, scanners hay alerts.
-- Chấp nhận UNKNOWN khi không quan sát được, không giả zero.
-- Phân biệt copy growth hợp lệ (DR/migration) với leakage/over-retention.
-- Cảnh báo đúng mức risk, kiểm hậu điều kiện deletion/restore.
-- Tái hiện bằng synthetic fixtures, không dùng real records tùy tiện.
-- Báo chính xác kết quả theo target/coverage, không suy physical purge từ HTTP ACK.
+- Separate measurement units and explicitly bound measurement scopes.
+- Maintain copy lineage, owners, purposes, classifications, retention, and evidence.
+- Keep raw PII out of metrics, labels, scanners, and alerts.
+- Report `UNKNOWN` honestly rather than fabricating zeros.
+- Distinguish lawful growth (DR/migrations) from leakage and over-retention.
+- Calibrate alerts by risk and verify deletion/restore postconditions.
+- Reproduce safely using synthetic fixtures rather than live customer data.
+- Report per-target/coverage facts accurately without conflating HTTP ACKs with physical erasure.
 
-## 35. Mini-lab: phát hiện pipeline tạo bản sao vượt mục đích
+## 35. Mini-Lab: Detecting Out-of-Purpose Copy Sprawl
 
-### 35.1. Mục tiêu
+### 35.1. Objective
 
-Mô phỏng 1.000 synthetic learning events, một primary database, Kafka topic, Redis cache, analytics report exporter, object storage có versioning, mock AI index và một monitoring catalog. Không cần truy cập production hay tài khoản vendor thật. Đo **logical copies, physical/versioned objects, sensitive destinations và retention**, sau đó cố ý gây lỗi.
+Simulate 1,000 synthetic learning events flowing through a primary DB, Kafka, Redis, report exporter, versioned object store, mock AI index, and monitoring catalog—completely offline from prod or live vendors. Measure **logical copies, physical/versioned objects, sensitive sinks, and retention**, then inject realistic regressions.
 
-### 35.2. Synthetic data
+### 35.2. Synthetic Input Fixture
 
 ```json
 {
@@ -2100,9 +2098,9 @@ Mô phỏng 1.000 synthetic learning events, một primary database, Kafka topic
 }
 ```
 
-Không dùng production-like real identities. Nếu kiểm redaction, thêm fake canary `SYNTH-PII-CANARY-017` và assert không xuất vào metrics/alerts.
+Exclude prod-like real IDs; inject `SYNTH-PII-CANARY-017` when testing redaction and assert absence from telemetry/alerts.
 
-### 35.3. Tạo inventory mẫu
+### 35.3. Seed Catalog Inventory
 
 ```yaml
 mini_lab_assets:
@@ -2128,7 +2126,7 @@ mini_lab_assets:
     owner: support-ai
 ```
 
-### 35.4. Cấu hình expected behavior
+### 35.4. Expected Baseline Behavior
 
 ```text
 Kafka: approved minimal event, no raw email/grade in status message
@@ -2139,30 +2137,30 @@ AI index: sourceRef/chunk/version linkage and retirement plan
 Monitoring: safe metrics + protected copy inventory
 ```
 
-### 35.5. Lộ trình thực hiện
+### 35.5. Execution Steps
 
-1. Seed synthetic learners/events vào test data source.
-2. Chạy approved event→cache→report/vector pipelines.
-3. Ghi first-seen copy inventory và initial scan snapshots.
-4. Xuất gauges/counters nhưng không use per-learner labels.
-5. Chạy report exporter theo lịch giả lập và ghi bytes/copies.
-6. Tạo một expected backup generation có retention hợp lệ.
-7. Cố ý bật test-only raw body logging và đo log bytes spike.
-8. Cố ý thay Redis key để tăng keys theo timestamp.
-9. Tạo 3 failed CI artifact exports rồi bỏ TTL ở một file.
-10. Tạo object version mới nhưng không delete old versions.
-11. Mock AI index v2 và quên retire v1.
-12. Mock Kafka DLQ retry duplicate event.
-13. Quan sát dashboard copy count, bytes, risk, owner/TTL gaps.
-14. Test scanner permission denied; ensure no false zero.
-15. Test event redelivery không tạo duplicate inventory asset.
-16. Thêm fake subject deletion epoch, rồi simulate Kafka replay.
-17. Verify deleted subject không reappears trong cache/search/vector.
-18. Thiết kế remediation theo owner, DR/hold/purpose policy.
-19. Verify affected artifact versions/TTL and no new copies.
-20. Report residual UNKNOWN vendor/backup scope thay false PASS.
+1. Seed synthetic learners/events into the test DB.
+2. Run approved `event → cache → report/vector` flows.
+3. Capture first-seen inventory records and baseline scan snapshots.
+4. Emit counters/gauges omitting per-learner tags.
+5. Run scheduled report exports and log bytes/copies.
+6. Generate an expected DR backup within policy.
+7. Toggle test-only raw body logging and measure the log spike.
+8. Inject timestamped Redis cache keys inflating keyspace counts.
+9. Generate 3 failed CI artifacts, dropping TTL on one file.
+10. Upload new object versions while keeping old versions intact.
+11. Stand up AI index v2 while leaving v1 unretired.
+12. Replay duplicate DLQ retry events.
+13. Inspect dashboards for copy counts, bytes, risk tiers, and owner/TTL gaps.
+14. Simulate scanner `403`; verify no false zeros appear.
+15. Replay ingestion events proving inventory deduplication holds.
+16. Register a synthetic erasure epoch and replay historical Kafka logs.
+17. Confirm erased records stay absent from caches, search, and vectors.
+18. Apply owner-approved remediation honoring DR/holds/purposes.
+19. Verify target versions, TTLs, and zero new copy sprawl.
+20. Publish an honest final status disclosing `UNKNOWN` vendor/backup bounds.
 
-### 35.6. Kết quả mong đợi
+### 35.6. Expected Outcome Output
 
 ```yaml
 mini_lab_result:
@@ -2184,123 +2182,123 @@ mini_lab_result:
   overall_state: PARTIAL_VERIFICATION
 ```
 
-Mọi output synthetic. Mini-lab không tự chứng minh hệ thống thực tế đủ compliance; kỹ năng cần đạt là biết phản ứng với missing evidence và kiểm đúng hậu điều kiện.
+Synthetic labs build investigative fluency in handling missing proof and validating postconditions rather than certifying production systems.
 
-### 35.7. Kết nối kết quả với acceptance matrix
+### 35.7. Map Results Back to the Acceptance Matrix
 
-Điền PASS/FAIL/UNKNOWN cho scanner coverage, metrics label policy, retention, object versions, cache TTL, replay, AI index và unauthorized recipients. Lưu safe refs, không dump raw fixtures thành public test reports.
+Score `PASS`/`FAIL`/`UNKNOWN` per row (coverage, label hygiene, retention, object versions, cache TTLs, replays, AI indexes, unapproved recipients) using opaque refs rather than dumping raw fixtures into reports.
 
-### 35.8. Bài học thực hành
+### 35.8. Lab Takeaway
 
-**Monitoring có giá trị khi biến phát hiện thành owner/action/evidence**, không chỉ đồ thị bytes. Nếu chỉ quan sát spike rồi tắt alert, nguồn tạo bản sao vẫn còn; nếu dọn bừa, có thể phá DR/hold/business correctness.
+**Monitoring earns value only when tied to owners, actions, and postcondition proof**—turning off noisy alerts leaves copy leaks wide open, while reckless wiping breaks DR and holds.
 
-## 36. Checklist triển khai Data copy growth monitoring
+## 36. Data Copy Growth Monitoring Implementation Checklist
 
-### A. Phạm vi và phân loại
+### A. Scope and Classification
 
-- [ ] Đã liệt kê source databases, replicas, backups, topics, caches, logs, exports, CI/test, AI/vector stores và vendors.
-- [ ] Đã phân biệt logical assets, physical instances, versions và external recipients.
-- [ ] Đã có classification ở nguồn: PII direct/quasi, academic records, secrets, derived data và UNKNOWN.
-- [ ] Đã gắn purpose/owner/allowed audience với mỗi managed copy.
-- [ ] Đã xác định data lineage từ source đến transforms, copies và historical versions.
-- [ ] Đã ghi tenant/resource scope bằng safe refs, không dùng raw email/phone trong catalog.
-- [ ] Đã inventory historical/offboarded vendors và legacy/dev artifacts còn tồn tại.
-- [ ] Đã xác định unobserved/missing sources thay vì giả định không có.
-- [ ] Có lifecycle/retention policy ref và expected expiry cho copies phù hợp.
-- [ ] Không tự coi hash, masking, aggregation hoặc embedding là PUBLIC.
+- [ ] Catalog primary DBs, replicas, backups, topics, caches, logs, exports, CI/tests, AI/vectors, and vendors.
+- [ ] Separate logical assets, physical instances, object versions, and external recipients.
+- [ ] Classify sources across direct/quasi PII, academic records, secrets, derived outputs, and `UNKNOWN`.
+- [ ] Bind purpose, owner, and allowed audience to every managed copy.
+- [ ] Trace full lineage across transforms, copies, and historical versions.
+- [ ] Store tenant/resource scopes as opaque refs—zero raw emails/phones in catalogs.
+- [ ] Inventory offboarded vendors and lingering dev/legacy artifacts.
+- [ ] Surface unobserved/missing feeds instead of assuming zero.
+- [ ] Attach retention policies and expected expiries to scoped copies.
+- [ ] Prevent hashes, masks, aggregates, or embeddings from defaulting to `PUBLIC`.
 
-### B. Mô hình số đo
+### B. Measurement Model
 
-- [ ] Có định nghĩa copy count và unit of observation nhất quán.
-- [ ] Đo logical bytes khác physical/billed/compressed bytes.
-- [ ] Không double count physical replicas với logical datasets hoặc provider views.
-- [ ] Có đo current keys vs object versions/noncurrent copies.
-- [ ] Có baseline/normalized growth theo business traffic khi thích hợp.
-- [ ] Có phân biệt growth do source events và growth do extra copies.
-- [ ] Xử lý denominator zero/unknown bằng NOT_COMPUTABLE.
-- [ ] Có metrics theo classification, copyType, destination, purpose và stage phù hợp.
-- [ ] Không gắn per-person IDs/paths/raw values vào metrics labels.
-- [ ] Counter/gauge/histogram được chọn đúng event/state semantics.
-- [ ] Metrics có freshness timestamp, scan run outcome và coverage.
+- [ ] Standardize consistent copy-count and observation units.
+- [ ] Keep logical bytes separate from physical, billed, and compressed bytes.
+- [ ] Prevent double-counting replicas alongside logical datasets.
+- [ ] Track current keys separately from noncurrent object versions.
+- [ ] Normalize growth against business volume where aligned.
+- [ ] Distinguish organic source growth from extra copy duplication.
+- [ ] Return `NOT_COMPUTABLE` on zero or unknown denominators.
+- [ ] Segment metrics by classification, `copyType`, destination, purpose, and stage.
+- [ ] Ban per-person IDs, sensitive paths, and raw values from metric tags.
+- [ ] Match counters, gauges, and histograms to exact event/state semantics.
+- [ ] Pair every metric with freshness timestamps, run statuses, and coverage.
 
-### C. Collector/catalog và bảo mật telemetry
+### C. Collectors, Catalogs, and Telemetry Security
 
-- [ ] Collectors ưu tiên metadata-only và least privilege.
-- [ ] Content scans nếu cần được thực hiện trong protected trust boundary.
-- [ ] Audit/alert chỉ chứa assetRef/category/reasonCode/evidenceRef an toàn.
-- [ ] Không copy raw matched PII/secret sang logs, tickets hoặc Prometheus.
-- [ ] Có dedup event scanner/retries theo stable IDs và version/scope.
-- [ ] Có reconciliation event-driven và periodic storage inventory.
-- [ ] Scanner 403/timeouts không tạo “zero copies” false finding.
-- [ ] Có status OBSERVED/STALE/INFERRED/ATTESTED/UNKNOWN.
-- [ ] Collector không sở hữu quyền xóa production data chỉ để xem storage size.
-- [ ] Access tới catalog/asset details được bảo vệ và audit.
-- [ ] Inventory/observation history có TTL/purpose riêng, không thành kho PII mới.
+- [ ] Run collectors under metadata-only least privilege.
+- [ ] Isolate any content scanning inside protected trust boundaries.
+- [ ] Emit safe metadata only (`assetRef`, category, reason code, `evidenceRef`) in alerts/audits.
+- [ ] Keep matched PII and secrets strictly out of logs, tickets, and Prometheus.
+- [ ] Deduplicate scan reruns and retries using stable IDs, versions, and scopes.
+- [ ] Pair event-driven hooks with periodic storage reconciliation.
+- [ ] Map `403`/timeouts to `UNKNOWN`/`STALE`, never zero copies.
+- [ ] Support `OBSERVED`/`STALE`/`INFERRED`/`ATTESTED`/`UNKNOWN` cleanly.
+- [ ] Strip prod-delete rights from size-reading collector accounts.
+- [ ] Protect and audit catalog and inventory access.
+- [ ] Enforce TTLs and purposes on inventory histories themselves.
 
-### D. PostgreSQL và object storage
+### D. PostgreSQL and Object Storage
 
-- [ ] DB relation/index/partition/matview sizes được hiểu đúng ngữ nghĩa.
-- [ ] WAL/replication slot lag tăng được triage, không blind drop.
-- [ ] Backup/PITR/snapshot generations có owner/recovery policy và test restore.
-- [ ] Object current/noncurrent versions, multipart uploads và replicas được tính.
-- [ ] Có cleanup cho temporary report exports, failed uploads và orphan files.
-- [ ] Không dùng prefix `tmp`/`debug` làm bằng chứng TTL/classification.
-- [ ] Bucket permissions không public với restricted data, cross-region copies được review.
-- [ ] Signed URLs không được log, share rộng hoặc coi link expiry là physical deletion.
-- [ ] Compression/tiering/compaction không bị báo nhầm là data subject deletion.
-- [ ] Khi cleanup đã xem legal hold/DR chain/availability impact.
+- [ ] Interpret DB relation, index, partition, and materialized view metrics accurately.
+- [ ] Triage stalled WAL/replication slots safely rather than dropping slots blindly.
+- [ ] Track owners, policies, and restore drills on backups/PITR/snapshots.
+- [ ] Account for current/noncurrent versions, multipart parts, and replicas.
+- [ ] Enforce cleanup on temporary report exports, aborted uploads, and orphans.
+- [ ] Never trust `tmp/` or `debug/` prefixes as proof of TTL or classification.
+- [ ] Block public access on restricted buckets; audit cross-region mirrors.
+- [ ] Keep signed URLs out of logs and never equate URL expiry with deletion.
+- [ ] Never report compression, tiering, or compaction as user erasure.
+- [ ] Clear legal holds, DR chains, and availability impacts ahead of cleanups.
 
-### E. Kafka/logs/cache/CI/AI
+### E. Kafka, Logs, Caches, CI, and AI
 
-- [ ] Kafka topics, keys, headers, replicas, mirrors, retry/DLQ và state stores nằm trong inventory.
-- [ ] Event schema changes có field privacy review, không serialize full entity mặc định.
-- [ ] Có track DLQ/retained event history và replay/deletion epochs.
-- [ ] HTTP/ORM/request body/exception/trace logs không phát raw PII theo mặc định.
-- [ ] Verbose DEBUG/TRACE config có expiry/rollback và monitoring.
-- [ ] Cache namespaces/TTL/key formats được kiểm tăng trưởng/staleness.
-- [ ] Search indexes và caches có deletion propagation/invalidation testing.
-- [ ] CI/test artifacts dùng synthetic data và retention/ACL phù hợp.
-- [ ] Local development dumps/prod-derived test data có governance.
-- [ ] AI chunks/embeddings/model versions/feature stores được map đến source.
-- [ ] Old AI vector index có time-bound retirement, AI provider logs/terms được review.
+- [ ] Cover topics, keys, headers, replicas, mirrors, retries/DLQs, and state stores.
+- [ ] Gate event schema changes with privacy reviews; ban default entity serialization.
+- [ ] Align DLQs, topic histories, and replays with deletion epochs.
+- [ ] Block raw HTTP bodies, ORM binds, exception bodies, and PII spans from shared logs.
+- [ ] Bind `DEBUG`/`TRACE` toggles to approvals, expiries, auto-rollbacks, and alerts.
+- [ ] Audit cache namespaces, TTL distributions, and key-format cardinality.
+- [ ] Verify deletion propagation across search indexes and caches.
+- [ ] Mandate synthetic data, tight ACLs, and short TTLs on CI artifacts.
+- [ ] Govern local developer dumps and prod-derived test clones.
+- [ ] Map AI chunks, embeddings, model versions, and feature stores to sources.
+- [ ] Enforce time-bounded retirement on legacy AI indexes and review vendor log terms.
 
-### F. Retention/deletion/third-party
+### F. Retention, Deletion, and Third Parties
 
-- [ ] Retention rule có trigger, duration/clock semantics, policy version và exceptions.
-- [ ] Có trạng thái due, overdue, hold, deletion requested, acknowledged, verified và unknown.
-- [ ] Không tính DELETE_REQUESTED/API 202 thành verified purge.
-- [ ] Postconditions được kiểm theo đúng target/tenant/recipient/version.
-- [ ] Backup restore và Kafka replay không hồi sinh deleted subject trong tested scope.
-- [ ] Offline exports và vendor subprocessors được đánh giá theo evidence thực.
-- [ ] External DPA/retention attestation không bị đổi thành observed physical bytes.
-- [ ] Offboarded vendors có disposition/assurance items đến khi hoàn tất đúng scope.
-- [ ] Khi policy/hold thay đổi, jobs re-evaluate trước destructive action.
-- [ ] Evidence ledger không lưu raw sensitive values không cần.
+- [ ] Specify anchors, clock semantics, versions, and exceptions in retention rules.
+- [ ] Separate due, overdue, held, requested, acknowledged, verified, and unknown states.
+- [ ] Refuse to mark `DELETE_REQUESTED` or `HTTP 202` as verified erasure.
+- [ ] Verify target postconditions per target, tenant, recipient, and version.
+- [ ] Verify restores and replays cannot resurrect erased records in tested scopes.
+- [ ] Document evidence limits for offline exports and vendor subprocessors.
+- [ ] Separate vendor attestations from observed physical bytes.
+- [ ] Keep offboarded vendor copy items open until verified or explicitly bounded.
+- [ ] Re-check policies and holds right before destructive purges execute.
+- [ ] Keep evidence ledgers free of unnecessary raw sensitive payloads.
 
-### G. Alerts, tests và incident
+### G. Alerts, Testing, and Incidents
 
-- [ ] Alert thresholds dựa risk/classification/expected growth, không một con số chung.
-- [ ] Có critical alert cho public restricted copy hoặc new unapproved recipient dù bytes nhỏ.
-- [ ] Có scan-health alerts để phát hiện mất visibility.
-- [ ] Các exceptions/suppressions có owner, scope, expiry.
-- [ ] Có case triage theo source, metric units, release changes và actual dataflow.
-- [ ] Có positive tests cho backup, report growth và migration copies hợp lệ.
-- [ ] Có negative tests cho orphan, no TTL, DLP finding, stale cache, scanner 403.
-- [ ] Có synthetic test canary không lộ trong metrics/alerts/logs.
-- [ ] Có restore/replay test và per-target deletion evidence.
-- [ ] Có runbook incident containment/preservation/legal/vendor communication.
-- [ ] Báo cáo cuối nêu **phạm vi, measurement method, last observed time, known copies, unknown copies, owner và next action**.
+- [ ] Anchor thresholds to risk, classification, and expected growth rather than single byte caps.
+- [ ] Fire immediate high alerts on public restricted leaks or unapproved recipients regardless of size.
+- [ ] Monitor scanner health to catch telemetry blindness immediately.
+- [ ] Constrain suppressions/exceptions by owner, scope, and expiration.
+- [ ] Correlate triage against source diffs, units, deployments, and real dataflows.
+- [ ] Test positive cases covering valid backups, organic growth, and dual-run migrations.
+- [ ] Test negative cases covering orphans, missing TTLs, DLP hits, stale caches, and scanner 403s.
+- [ ] Confirm synthetic canaries stay completely absent from metrics, alerts, and logs.
+- [ ] Test restore/replay anti-resurrection and per-target erasure evidence.
+- [ ] Maintain clear incident runbooks spanning containment, holds, legal, and vendor comms.
+- [ ] Disclose **scope, methods, timestamps, known/unknown copies, owners, and next actions** in every report.
 
-## 37. Ghi nhớ
+## 37. Key Takeaways
 
-**Data copy growth không chỉ là bài toán tăng dung lượng lưu trữ; đó là chỉ báo cho sự mở rộng số nơi giữ hoặc truy cập dữ liệu trong toàn bộ vòng đời.** Một hệ thống có thể có source database nhỏ nhưng nhiều bản ở logs, Kafka, materialized views, object versions, backups, Redis, CI artifacts, AI indexes và third parties. Chính các bản sao không có owner, purpose, expiry, quyền hoặc deletion evidence tạo ra rủi ro tích lũy.
+**Data copy growth is not merely rising disk consumption; it signals the expanding surface storing and accessing sensitive data across its lifecycle.** A system with a modest primary DB routinely spreads copies across logs, Kafka, materialized views, object versions, backups, Redis, CI artifacts, AI indexes, and external vendors. Unowned copies lacking purpose, expiry, tight access, or verified erasure accumulate hidden risk.
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, quy trình thực hành là **kiểm kê nguồn và data classification → lập lineage của logical/physical/derived/historical copies → đặt purpose/owner/recipient/retention → thu metadata và safe metrics với units/coverage rõ → phân biệt tăng trưởng business hợp lệ với nhân bản không được duyệt → phát hiện drift/overdue/public exposure → triage, containment, stop new copies → disposition theo policy/holds và DR dependencies → verify hậu điều kiện ở source, mirrors, caches, backups và vendors → cập nhật catalog/evidence/alert rules**.
+Under **`SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`**, operational practice flows from **inventorying sources and classifications → tracing logical, physical, derived, and historical lineage → assigning purposes, owners, recipients, and retention → collecting safe metadata and unit-clear metrics → separating valid business growth from unauthorized replication → spotting drift, overdue artifacts, and public leaks → triaging, containing, halting sprawl → executing hold- and DR-aware disposition → verifying postconditions across sources, mirrors, caches, backups, and vendors → updating catalogs, evidence, and alert rules**.
 
-Ba nguyên tắc quan trọng:
+Three core rules tie everything together:
 
-1. **Đừng đánh đồng bytes, copies và exposure.** Đo logical vs physical riêng, hiểu replication/versions và đánh giá sensitive-data reachability.
-2. **Đừng biến monitoring thành một bản sao nhạy mới.** Metrics labels, scanner logs, alert tickets và incident evidence phải tối thiểu hóa; raw PII trong telemetry làm mất ý nghĩa kiểm soát.
-3. **Một số đo biến mất không chứng minh dữ liệu đã xóa.** Scanner failures, compression, compaction, TTL, backup restores và vendor blind spots có thể làm dashboard hiểu sai. Chỉ kết luận theo hậu điều kiện và evidence đã kiểm, giữ UNKNOWN/STALE khi chưa quan sát đủ.
+1. **Never conflate bytes, copy counts, and exposure.** Measure logical vs. physical stores cleanly, model replication/versions accurately, and prioritize sensitive reachability.
+2. **Never turn monitoring into a fresh sensitive copy store.** Keep metric tags, scanner logs, incident tickets, and evidence vaults minimal—raw PII in telemetry breaks data protection.
+3. **A missing measurement never proves deletion.** Outages, compression, compaction, TTLs, restores, and vendor blind spots mislead dashboards. Claim only what verified postconditions support, leaving unverified paths transparently marked `UNKNOWN` / `STALE`.
 
-**Tài liệu tham khảo định hướng:** PostgreSQL system catalogs/statistics và tài liệu backup/replication, Spring Boot/Micrometer/Prometheus/OpenTelemetry documentation, Kafka/CDC/Redis/object storage lifecycle/backup guidance, OWASP Logging/Authorization/Data Protection Cheat Sheets, NIST Privacy Framework, data minimization/retention and incident response practices, tài liệu vendor-specific export/retention/AI-data policies. Tất cả SQL, PromQL, Java, YAML, JSON, Mermaid, sample thresholds, metrics, IDs và tình huống trong bài **chỉ phục vụ học tập**; các metric `data_copy_*` là custom illustrative metrics, không tự có trong framework. Trước khi áp dụng production cần kiểm schema/runtime/version, phép đo thực tế, source-of-truth, quyền, hợp đồng và quy định đang áp dụng.
+**Reference Guidance:** PostgreSQL system catalogs/statistics and backup/replication docs; Spring Boot, Micrometer, Prometheus, and OpenTelemetry docs; Kafka, CDC, Redis, and cloud object lifecycle guides; OWASP Logging, Authorization, and Data Protection Cheat Sheets; NIST Privacy Framework; data minimization, retention, and incident response standards; vendor-specific export, retention, and AI data-use policies. All SQL, PromQL, Java, YAML, JSON, Mermaid diagrams, thresholds, metrics, IDs, and scenarios herein are **instructional illustrations**—`data_copy_*` metrics are custom concepts requiring dedicated implementation, validation against live schemas/runtimes, trusted sources of truth, contracts, and applicable laws ahead of production rollout.

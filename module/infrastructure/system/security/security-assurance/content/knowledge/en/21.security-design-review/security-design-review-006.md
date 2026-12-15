@@ -1,142 +1,142 @@
-# Review error handling: rà soát thiết kế xử lý lỗi dưới góc độ bảo mật
+# Error Handling Review: Examining Error Handling Design from a Security Perspective
 
-## 1. Xử lý lỗi cũng là một phần của kiến trúc bảo mật
+## 1. Error Handling Is Also Part of Security Architecture
 
-Một nền tảng học tập sử dụng Java/Spring Boot để cung cấp API xem kết quả thi, quản lý lớp học và xuất báo cáo. Trong điều kiện bình thường, API kiểm tra JWT, xác định tenant, truy vấn cơ sở dữ liệu và trả dữ liệu hợp lệ. Nhưng khi có vấn đề xảy ra thì sao?
+A learning platform uses Java/Spring Boot to provide APIs for viewing exam results, managing classes, and exporting reports. Under normal conditions, the API checks the JWT, resolves the tenant, queries the database, and returns valid data. But what happens when something goes wrong?
 
-- Một người dùng cố tình gửi `resultId` thuộc tenant khác.
-- Token của giảng viên hết hạn khi đang tải báo cáo.
-- Cơ sở dữ liệu lỗi kết nối ngay sau khi ứng dụng đã nhận một lệnh ghi.
-- Dịch vụ cấp quyền mất kết nối đúng lúc hệ thống cần xác minh quyền quản trị.
-- Worker xuất báo cáo chạy lại sau timeout và gửi cùng dữ liệu cho người dùng hai lần.
-- API trả nguyên thông báo lỗi SQL, đường dẫn máy chủ hoặc stack trace ra trình duyệt.
+- A user intentionally sends a `resultId` belonging to another tenant.
+- An instructor's token expires mid-report download.
+- The database loses connectivity right after the application accepts a write command.
+- The authorization service drops offline right when the system needs to verify admin privileges.
+- The report export worker retries after a timeout and sends the same data to the user twice.
+- The API returns raw SQL errors, server file paths, or stack traces directly to the browser.
 
-Mỗi trường hợp đều liên quan đến **error handling (xử lý lỗi)**, nhưng không phải lỗi nào cũng chỉ là vấn đề trải nghiệm người dùng. Một quyết định xử lý lỗi thiếu an toàn có thể làm lộ dữ liệu, bỏ qua kiểm soát truy cập, ghi sai trạng thái, tạo hành động trùng lặp, khiến dịch vụ mất khả dụng hoặc làm mất dấu vết phục vụ điều tra.
+Every scenario involves **error handling**, yet none of these errors is merely a user-experience issue. An unsafe error-handling decision can expose data, bypass access controls, persist corrupted state, trigger duplicate actions, cause denial of service, or erase forensic trails.
 
-**Review error handling** là hoạt động rà soát cách một kiến trúc phát hiện, phân loại, lan truyền, xử lý, ghi nhận và phục hồi khi có lỗi. Trong **security design review**, trọng tâm không chỉ là “đã có `try/catch` chưa”, mà là **hệ thống có giữ đúng các yêu cầu bảo mật khi điều kiện bất thường xảy ra hay không**.
+**Error handling review** examines how an architecture detects, classifies, propagates, handles, logs, and recovers from errors. In **security design review**, the focus is not just "is there a `try/catch` block?", but **whether the system preserves security requirements when abnormal conditions occur**.
 
-Trong chương **Security design review** của module **SECURITY_SECURITY_ASSURANCE**, review error handling liên kết thiết kế với chương trình security assurance liên tục: từ nhận diện rủi ro, xác định yêu cầu và security controls đến lập kế hoạch kiểm thử, thu thập bằng chứng, đánh giá finding, audit và khắc phục trong phát triển cũng như vận hành.
+Within the **Security design review** chapter of the **SECURITY_SECURITY_ASSURANCE** module, error handling review links design to a continuous security assurance program: from risk identification, requirements, and security controls to test planning, evidence collection, finding evaluation, auditing, and remediation across both development and operations.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao luồng thất bại phải được xem như một phần của security architecture.
-2. Nhận diện các kịch bản xử lý lỗi dẫn đến information disclosure, authorization bypass, enumeration, inconsistency và denial of service.
-3. Đánh giá error contract, cơ chế xử lý ngoại lệ và hành vi fail-safe ở từng lớp hệ thống.
-4. Phân tích lỗi trong giao dịch, retry, queue, background job và hệ thống phân tán.
-5. Đề xuất thiết kế xử lý lỗi, logging và giám sát phù hợp cho API Java/Spring Boot.
-6. Xây dựng assurance claims, negative test cases và evidence để kiểm chứng thiết kế.
+1. Explain why failure paths must be treated as part of security architecture.
+2. Recognize error-handling scenarios leading to information disclosure, authorization bypass, enumeration, inconsistency, and denial of service.
+3. Evaluate error contracts, exception-handling mechanisms, and fail-safe behaviors at every system layer.
+4. Analyze failures across transactions, retries, queues, background jobs, and distributed systems.
+5. Propose error-handling, logging, and monitoring designs appropriate for Java/Spring Boot APIs.
+6. Construct assurance claims, negative test cases, and evidence to verify the design.
 
-## 2. Mục tiêu bảo mật của error handling
+## 2. Security Objectives of Error Handling
 
-Error handling tốt phải cân bằng **thông báo đủ để bên gọi hành động**, **không tiết lộ thông tin không cần thiết**, **duy trì tính đúng đắn của trạng thái** và **hỗ trợ vận hành/điều tra**.
+Effective error handling balances **giving callers enough information to act**, **avoiding unnecessary disclosure**, **maintaining state correctness**, and **supporting operations/investigations**.
 
-| Mục tiêu | Câu hỏi security review | Ví dụ |
+| Objective | Security Review Question | Example |
 |---|---|---|
-| **Confidentiality** | Thông báo lỗi có tiết lộ dữ liệu, schema, path, secret hoặc sự tồn tại của tài nguyên? | Không trả stack trace hoặc chi tiết tenant khác |
-| **Integrity** | Lỗi có tạo cập nhật một phần, ghi trùng hoặc bỏ qua ràng buộc quyền? | Lệnh sửa điểm thất bại không để lại trạng thái sai |
-| **Availability** | Retry hoặc xử lý lỗi có làm hệ thống quá tải, kẹt tài nguyên, tự lặp vô hạn? | Retry có giới hạn, timeout và backoff |
-| **Authorization safety** | Khi không xác minh được quyền, hệ thống có cấp quyền mặc định không? | Không cho phép export nhạy cảm khi policy engine không khả dụng |
-| **Accountability** | Có thể xác định lỗi thuộc request, actor, policy và thành phần nào? | Correlation ID và security event có cấu trúc |
-| **Recoverability** | Người dùng và hệ thống có biết hành động nào đã hoàn tất, cần retry hay bù trừ? | Job export có trạng thái rõ và idempotency key |
-| **Privacy** | Log lỗi có chứa token, thông tin cá nhân, nội dung bài thi hoặc dữ liệu vượt nhu cầu? | Log dùng mã lỗi, resource ID tối thiểu, redaction |
-| **Auditability** | Có bằng chứng giải thích thiết kế, hành vi thử nghiệm và quyết định risk? | ADR, threat model, failure tests, incident runbook |
+| **Confidentiality** | Do error messages reveal data, schemas, paths, secrets, or resource existence? | Never return stack traces or other tenants' details |
+| **Integrity** | Can errors cause partial updates, duplicate writes, or skipped privilege checks? | Failed grade update leaves no corrupted state |
+| **Availability** | Can retries or error handling overload the system, exhaust resources, or loop infinitely? | Bounded retries, timeouts, and backoff |
+| **Authorization safety** | When permissions cannot be verified, does the system grant access by default? | Deny sensitive exports when policy engine is unavailable |
+| **Accountability** | Can failures be traced to request, actor, policy, and component? | Correlation IDs and structured security events |
+| **Recoverability** | Do users and systems know which actions completed, need retrying, or need compensation? | Export jobs have clear states and idempotency keys |
+| **Privacy** | Do error logs contain tokens, personal data, exam content, or excessive data? | Logs use error codes, minimal resource IDs, redaction |
+| **Auditability** | Is there evidence explaining the design, tested behavior, and risk decisions? | ADRs, threat models, failure tests, incident runbooks |
 
-Không phải cứ trả về lỗi chung `500` là an toàn. Nếu API trả thông báo chung nhưng vẫn ghi dữ liệu trái phép, làm lộ thông tin qua thời gian phản hồi hoặc log toàn bộ token, mục tiêu bảo mật vẫn chưa đạt.
+Simply returning a generic `500` error is not automatically safe. If the API returns a generic message yet still writes unauthorized data, leaks information via response timing, or logs full tokens, security objectives remain unmet.
 
-### Ba nguyên tắc cần nhớ
+### Three Principles to Remember
 
-1. **Fail safely:** lỗi xảy ra không được làm hệ thống chuyển sang trạng thái ít an toàn hơn mức chính sách cho phép.
-2. **Separate public errors from internal diagnostics:** thông tin công khai đủ dùng nhưng không phơi bày nội bộ; chi tiết điều tra đi qua kênh vận hành được bảo vệ.
-3. **Make failures observable and testable:** các kịch bản lỗi phải có tiêu chí mong đợi, cơ chế phát hiện và bằng chứng kiểm chứng.
+1. **Fail safely:** errors must never transition the system into a less secure state than policy allows.
+2. **Separate public errors from internal diagnostics:** public details suffice for callers without exposing internals; diagnostic details travel through protected operational channels.
+3. **Make failures observable and testable:** failure scenarios must have expected criteria, detection mechanisms, and verification evidence.
 
-## 3. Phân loại lỗi trước khi chọn cách xử lý
+## 3. Classifying Errors Before Choosing How to Handle Them
 
-Một sai lầm kiến trúc là đưa mọi ngoại lệ vào cùng một nhánh “có gì đó sai” rồi trả thành công giả hoặc `500`. Cần phân biệt **nguyên nhân, mức tin cậy của đầu vào, ảnh hưởng đến trạng thái và khả năng phục hồi**.
+An architectural mistake is routing every exception into one "something went wrong" branch and returning fake success or `500`. Distinguish **root cause, input trustworthiness, state impact, and recoverability**.
 
-| Loại lỗi | Ví dụ | Trách nhiệm xử lý và yêu cầu bảo mật |
+| Error Type | Examples | Handling Responsibility & Security Requirement |
 |---|---|---|
-| **Syntax/validation** | JSON sai cú pháp, trường bắt buộc thiếu, giá trị vượt giới hạn | Từ chối yêu cầu; trả mã lỗi ổn định, không echo dữ liệu nhạy cảm |
-| **Authentication** | Không có token, token hết hạn, chữ ký sai | Không cấp quyền; phản hồi theo cơ chế xác thực, không lộ thông tin nội bộ |
-| **Authorization** | Vai trò hoặc phạm vi tenant không hợp lệ | Từ chối trước khi truy cập dữ liệu; thống nhất cách che giấu sự tồn tại tài nguyên |
-| **Business-rule conflict** | Đăng ký lớp đã khóa, yêu cầu trùng | Không ghi sai trạng thái; trả lỗi nghiệp vụ được định nghĩa |
-| **Resource absent** | Không tìm thấy ID trong phạm vi được phép | Phản hồi không làm lộ tài nguyên ngoài phạm vi |
-| **Rate limit/quota** | Client gửi quá nhiều request | Hạn chế tải; thông tin retry chỉ khi có cơ sở, không lộ ngân sách bảo mật |
-| **Dependency unavailable** | Database, IdP, KMS hoặc service khác timeout | Thời hạn chờ, circuit breaker, policy fail-mode và trạng thái rõ |
-| **Internal defect** | Null pointer, sai invariant, bug serialization | Không trả thông tin kỹ thuật; log/alert và tìm nguyên nhân |
-| **Asynchronous/partial failure** | Queue giao lại message, worker ghi file rồi crash | Idempotency, transaction boundary, retry/DLQ và bù trừ |
-| **Security event** | Credential bị thu hồi, nghi ngờ brute force, policy violation | Deny theo policy, audit sự kiện và kích hoạt xử lý nếu cần |
+| **Syntax/validation** | Malformed JSON, missing required fields, out-of-range values | Reject request; return stable error code without echoing sensitive data |
+| **Authentication** | Missing token, expired token, invalid signature | Grant no privileges; respond per auth mechanism without leaking internals |
+| **Authorization** | Invalid role or tenant scope | Deny before accessing data; keep resource-hiding behavior consistent |
+| **Business-rule conflict** | Locked class enrollment, duplicate request | Do not write invalid state; return defined business error |
+| **Resource absent** | ID not found within permitted scope | Response must not disclose out-of-scope resources |
+| **Rate limit/quota** | Client sends excessive requests | Throttle load; retry hints only when grounded, without revealing security budgets |
+| **Dependency unavailable** | Database, IdP, KMS, or downstream service timeout | Timeouts, circuit breakers, fail-mode policy, and clear state |
+| **Internal defect** | Null pointer, broken invariant, serialization bug | Return no technical details; log/alert and investigate root cause |
+| **Asynchronous/partial failure** | Queue redelivers message, worker crashes after writing file | Idempotency, transaction boundaries, retry/DLQ, and compensation |
+| **Security event** | Revoked credential, suspected brute force, policy violation | Deny per policy, audit event, and trigger response if needed |
 
-**Một mã HTTP không đủ mô tả rủi ro.** Hai lỗi cùng trả `503` có thể có hệ quả khác nhau: dịch vụ thống kê công khai tạm thời không sẵn sàng và dịch vụ cấp quyền không sẵn sàng khi kiểm tra giao dịch quản trị đều là lỗi dependency, nhưng cách fail-safe phải dựa trên độ nhạy cảm tài nguyên.
+**An HTTP status code alone cannot describe risk.** Two errors both returning `503` have different consequences: a public statistics service being temporarily unavailable versus an authorization service being unavailable during an administrative transaction are both dependency errors, yet safe-failure behavior must reflect resource sensitivity.
 
-## 4. Threat model của xử lý lỗi
+## 4. Threat Model of Error Handling
 
-Để review đúng trọng tâm, hãy xem lỗi là một **đường tương tác mà kẻ tấn công có thể chủ động kích hoạt**.
+To review effectively, view errors as an **interaction channel that attackers can deliberately trigger**.
 
-### 4.1. Information disclosure
+### 4.1. Information Disclosure
 
-Lỗi có thể tiết lộ:
+Errors can expose:
 
-- Stack trace, tên package Java, lớp nội bộ và cấu trúc source.
-- Tên bảng, cột, câu SQL, connection string, tên database hoặc đường dẫn filesystem.
-- Phiên bản framework, thư viện, hostname và địa chỉ nội bộ.
-- Token, API key, session cookie, credential hoặc nội dung header `Authorization`.
-- Dữ liệu cá nhân, nội dung bài thi, email và ID thuộc người dùng/tenant khác.
-- Rule bảo mật chi tiết giúp kẻ tấn công né tránh phát hiện.
+- Stack traces, Java package names, internal classes, and source structures.
+- Table names, columns, SQL statements, connection strings, database names, or filesystem paths.
+- Framework/library versions, hostnames, and internal addresses.
+- Tokens, API keys, session cookies, credentials, or `Authorization` header contents.
+- Personal data, exam contents, emails, and IDs belonging to other users/tenants.
+- Detailed security rules enabling attackers to evade detection.
 
-**Yêu cầu review:** xác định nơi exception gốc được chuyển thành public response, log, telemetry và thông báo phía client. Không chỉ kiểm tra response JSON; còn phải xét header, proxy, gateway, trang lỗi HTML, gRPC status, error event và các luồng export/batch.
+**Review requirement:** identify where original exceptions are mapped into public responses, logs, telemetry, and client-facing messages. Inspect not only JSON responses, but also headers, proxies, gateways, HTML error pages, gRPC statuses, error events, and export/batch paths.
 
-### 4.2. User/resource enumeration
+### 4.2. User/Resource Enumeration
 
-Nếu một API trả “Email chưa đăng ký” cho tài khoản không tồn tại nhưng trả “Sai mật khẩu” cho tài khoản có thật, người gọi có thể suy ra danh sách người dùng. Tương tự, API đọc điểm thi trả `403` cho result ID của tenant khác nhưng `404` cho ID không tồn tại có thể trở thành oracle nhận biết tài nguyên.
+If an API returns "Email not registered" for nonexistent accounts and "Wrong password" for valid ones, callers can enumerate user lists. Similarly, an exam score API returning `403` for another tenant's result ID and `404` for nonexistent IDs becomes an existence oracle.
 
-Các cách giảm rủi ro tùy hệ thống:
+Mitigations depending on system context:
 
-- Chuẩn hóa phản hồi cho những trường hợp cần che giấu sự tồn tại tài nguyên.
-- Tránh đưa chi tiết ownership, role hoặc tenant vào public error.
-- Kiểm soát thời gian và hành vi phụ có thể tạo khác biệt quá lớn.
-- Có rate limit và giám sát thử nghiệm nhiều ID nếu phù hợp.
+- Standardize responses where resource existence must be concealed.
+- Omit ownership, role, or tenant details from public errors.
+- Control response timings and side behaviors that create stark differences.
+- Enforce rate limits and monitor repeated ID probing where appropriate.
 
-**Không có một quy tắc “luôn trả 404” cho mọi lỗi phân quyền.** `403` vẫn phù hợp trong nhiều trường hợp; khi cần tránh lộ sự tồn tại, có thể dùng `404` thống nhất theo chính sách. Quan trọng là quyết định được ghi trong API contract và kiểm thử hành vi thực tế.
+**There is no universal "always return 404" rule for all authorization errors.** `403` remains appropriate in many scenarios; where concealing existence is required, a uniform `404` may be chosen per policy. What matters is recording the decision in the API contract and testing actual behavior.
 
-### 4.3. Fail-open authorization
+### 4.3. Fail-Open Authorization
 
-Ví dụ thiết kế nguy hiểm:
+Dangerous design example:
 
 ```text
 try:
     allowed = authorizationService.check(user, action, resource)
 catch TimeoutException:
-    allowed = true  # nguy hiểm: lỗi hạ tầng thành cấp quyền mặc định
+    allowed = true  # dangerous: infrastructure error becomes default permit
 
 if allowed:
     exportSensitiveData()
 ```
 
-Trong trường hợp này, kẻ tấn công có thể tìm cách làm dịch vụ xác minh quyền timeout để được truy cập. Với tài nguyên nhạy cảm, khi không thể xác minh điều kiện bắt buộc, hệ thống thường cần **deny hoặc giới hạn thao tác theo policy** và ghi nhận sự cố; phương án degraded mode cần được thiết kế và phê duyệt trước.
+Here, an attacker can attempt to force authorization service timeouts to gain access. For sensitive resources, when mandatory conditions cannot be verified, the system typically needs to **deny or restrict the action per policy** and log the event; any degraded mode must be designed and pre-approved.
 
-### 4.4. Inconsistent state và duplicate side effects
+### 4.4. Inconsistent State and Duplicate Side Effects
 
-Nếu API ghi điểm mới vào database, gửi sự kiện cập nhật và sau đó timeout, client có thể retry toàn bộ yêu cầu. Thiếu idempotency hoặc transaction design có thể khiến:
+If an API writes a new grade to the database, emits an update event, and then times out, the client may retry the whole request. Missing idempotency or transaction design can cause:
 
-- Điểm bị cập nhật hai lần không mong muốn.
-- Gửi email kết quả hoặc thanh toán trùng.
-- File export được tạo nhiều lần với ACL khác nhau.
-- Audit record nói “thất bại” trong khi dữ liệu đã thay đổi.
-- Worker xử lý lại job cũ bằng quyền đã bị thu hồi.
+- Unintended duplicate grade updates.
+- Duplicate result emails or payments.
+- Export files created multiple times with differing ACLs.
+- Audit records claiming "failed" while data actually mutated.
+- Workers reprocessing stale jobs under revoked privileges.
 
-Review phải phân biệt **client không nhận được phản hồi** với **thao tác chắc chắn chưa được thực hiện**.
+Reviews must distinguish **the client did not receive a response** from **the operation definitely did not execute**.
 
-### 4.5. Error amplification và denial of service
+### 4.5. Error Amplification and Denial of Service
 
-Một lỗi nhỏ có thể gây phản ứng dây chuyền nếu hệ thống retry vô hạn, không có timeout, giữ transaction mở hoặc tạo quá nhiều log/alert. Ví dụ một downstream chậm khiến hàng nghìn thread chờ; từng request bị retry đồng thời dẫn tới quá tải lớn hơn.
+A minor error can trigger a cascade if systems retry indefinitely, lack timeouts, hold transactions open, or emit excessive logs/alerts. For example, a slow downstream stalls thousands of threads; concurrent retries escalate into a broader outage.
 
-Kiểm soát thường gồm timeout hợp lý, bounded retries, exponential backoff có jitter, circuit breaker, concurrency limits, rate limits, queue backpressure và giám sát tài nguyên.
+Controls typically include appropriate timeouts, bounded retries, exponential backoff with jitter, circuit breakers, concurrency limits, rate limits, queue backpressure, and resource monitoring.
 
-## 5. Điểm cần review trong kiến trúc và luồng truyền lỗi
+## 5. Review Points in Architecture and Error Propagation Flows
 
-Reviewer nên vẽ đường đi của một lỗi từ **nguồn phát sinh → lớp chuyển đổi → external response → trạng thái dữ liệu → audit/monitoring → recovery**.
+Reviewers should map an error's path from **origin → translation layer → external response → data state → audit/monitoring → recovery**.
 
 ```mermaid
 flowchart TD
@@ -157,40 +157,40 @@ flowchart TD
     MAP --> OBS
 ```
 
-Các câu hỏi theo lớp:
+Layer-by-layer review questions:
 
-| Lớp | Câu hỏi kiểm tra |
+| Layer | Inspection Questions |
 |---|---|
-| **Gateway/WAF** | Có trả lỗi do proxy chứa thông tin nội bộ? Có chuẩn hóa auth error? Rate limit áp dụng đúng nguồn? |
-| **Identity/security filters** | `401`/`403` do ai xử lý? Token lỗi có bị log nguyên vẹn hoặc bỏ qua khi IdP lỗi? |
-| **Controller/API** | Validation và mapping lỗi có theo contract? Có trả stack trace hoặc echo dữ liệu đầu vào? |
-| **Domain/service** | Failure có bảo vệ invariant và quyền? Exception nào được phép đi qua boundary? |
-| **Persistence** | Lỗi transaction có rollback? Các thao tác ngoài database có được phối hợp riêng? |
-| **Message broker/worker** | Message lỗi bị retry bao nhiêu lần, dead-letter ở đâu, có idempotency không? |
-| **External service** | Timeout, circuit breaker, dữ liệu nhạy cảm và lỗi từ nhà cung cấp được xử lý ra sao? |
-| **Client/UI** | Có hiển thị thông tin kỹ thuật hoặc khuyến khích retry thao tác không an toàn? |
-| **Logging/telemetry** | Có correlation ID đáng tin, redaction và phân quyền log? Có missing audit events? |
-| **Operations** | Có runbook, alert, owner và cách khôi phục sau lỗi không? |
+| **Gateway/WAF** | Do proxy-generated errors expose internal info? Are auth errors standardized? Are rate limits keyed on trusted sources? |
+| **Identity/security filters** | Who handles `401`/`403`? Are invalid tokens logged raw or bypassed on IdP failure? |
+| **Controller/API** | Do validation and error mapping match contract? Are stack traces or echoed inputs returned? |
+| **Domain/service** | Do failures preserve invariants and permissions? Which exceptions may cross boundaries? |
+| **Persistence** | Do transaction errors roll back? How are non-database side effects coordinated? |
+| **Message broker/worker** | How many times do failed messages retry, where do dead letters go, is idempotency present? |
+| **External service** | How are timeouts, circuit breakers, sensitive data, and provider errors handled? |
+| **Client/UI** | Does it display technical internals or encourage unsafe retries? |
+| **Logging/telemetry** | Are there trusted correlation IDs, redaction, and log access controls? Are audit events ever lost? |
+| **Operations** | Are runbooks, alerts, owners, and post-failure recovery procedures defined? |
 
-### Câu hỏi về ranh giới tin cậy
+### Trust Boundary Question
 
-Lỗi sinh từ external API, JSON, HTTP header, database hoặc plugin không nên tự động được coi là thông tin an toàn để phản hồi cho người dùng. Ví dụ, `ex.getMessage()` có thể chứa chuỗi đến từ input không tin cậy, query, dữ liệu cá nhân hoặc thông điệp nhà cung cấp. Thiết kế nên **phân loại lỗi nội bộ thành mã lỗi do ứng dụng kiểm soát**, thay vì copy nguyên thông báo gốc ra response.
+Errors originating from external APIs, JSON, HTTP headers, databases, or plugins must never be automatically assumed safe to return to users. For example, `ex.getMessage()` can contain untrusted input strings, SQL queries, personal data, or vendor messages. Designs should **map internal errors into application-controlled error codes** instead of copying raw messages into responses.
 
-## 6. Thiết kế error contract cho API
+## 6. Designing API Error Contracts
 
-Một API cần có hợp đồng lỗi nhất quán, cho phép client biết loại vấn đề và hành động phù hợp mà không làm lộ cấu trúc nội bộ. Với HTTP API, có thể dùng định dạng **Problem Details (RFC 9457)** hoặc một schema nội bộ được quản lý có version.
+An API needs a consistent error contract enabling callers to recognize issue types and take valid actions without exposing internal structures. For HTTP APIs, **Problem Details (RFC 9457)** or a versioned internal schema can be used.
 
-### 6.1. Các thành phần hữu ích
+### 6.1. Useful Components
 
-- **HTTP status:** nhóm lỗi và ý nghĩa ở lớp giao thức.
-- **Type/code ổn định:** định danh loại lỗi để client xử lý và theo dõi.
-- **Title/detail an toàn:** mô tả đủ hiểu, không chứa stack trace hay dữ liệu nhạy cảm.
-- **Correlation ID:** liên kết public response với log nội bộ, do hệ thống tạo hoặc xác minh tin cậy.
-- **Timestamp (nếu cần):** hỗ trợ điều tra nhưng không thay thế trace ID; tránh lộ cấu trúc ngoài nhu cầu.
-- **Retry guidance:** chỉ đưa ra khi thao tác và hệ thống hỗ trợ retry an toàn.
-- **Documentation link (nếu có):** tài liệu API công khai, không phải đường dẫn nội bộ.
+- **HTTP status:** protocol-level error class and semantics.
+- **Stable type/code:** error category identifier for client handling and tracking.
+- **Safe title/detail:** clear description excluding stack traces or sensitive data.
+- **Correlation ID:** links public response to internal logs, generated or reliably verified server-side.
+- **Timestamp (if needed):** assists investigation without replacing trace IDs; avoid exposing unneeded structure.
+- **Retry guidance:** provided only when the operation and system safely support retries.
+- **Documentation link (if any):** public API docs, never internal paths.
 
-Ví dụ phản hồi lỗi an toàn cho client:
+Example safe error response for clients:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -200,106 +200,106 @@ Retry-After: 30
 
 {
   "type": "https://api.example.org/problems/service-temporarily-unavailable",
-  "title": "Dịch vụ tạm thời không khả dụng",
+  "title": "Service temporarily unavailable",
   "status": 503,
-  "detail": "Không thể hoàn tất yêu cầu vào lúc này.",
+  "detail": "Unable to complete the request at this time.",
   "code": "DEPENDENCY_UNAVAILABLE",
   "correlationId": "req-demo-8f3c"
 }
 ```
 
-Tên miền, correlation ID, giá trị Retry-After và nội dung ở trên là **ví dụ minh họa**. Không nên tự động phát `Retry-After` khi chưa xác định được thời gian retry phù hợp. Nếu server không biết trạng thái thao tác trước đó, client không được tự suy ra rằng retry một yêu cầu ghi là an toàn.
+The domain, correlation ID, Retry-After value, and text above are **illustrative examples**. Never emit `Retry-After` automatically unless an appropriate retry window is established. If the server does not know the previous operation's state, clients must never assume retrying a write request is safe.
 
-### 6.2. Mã HTTP và ý nghĩa bảo mật
+### 6.2. HTTP Status Codes and Security Implications
 
-| HTTP status | Tình huống thường gặp | Điểm cần review |
+| HTTP Status | Common Situation | Review Point |
 |---|---|---|
-| `400 Bad Request` | JSON sai cú pháp, dữ liệu không hợp lệ | Không lộ parser internals; validation an toàn |
-| `401 Unauthorized` | Thiếu hoặc không có thông tin xác thực hợp lệ | Xử lý `WWW-Authenticate` khi áp dụng; không tiết lộ thông tin credential |
-| `403 Forbidden` | Danh tính hợp lệ nhưng thiếu quyền | Không cho đi tiếp tới thao tác hoặc dữ liệu |
-| `404 Not Found` | Không có tài nguyên trong phạm vi nhìn thấy hoặc dùng để che giấu tồn tại theo policy | Giữ nhất quán, tránh resource enumeration |
-| `409 Conflict` | Xung đột phiên bản hoặc quy tắc trạng thái | Không để ghi một phần; phản hồi retry có điều kiện |
-| `413 Content Too Large` | Payload vượt giới hạn | Giới hạn tại gateway và server, tránh tiêu tốn tài nguyên |
-| `415 Unsupported Media Type` | Loại dữ liệu không hỗ trợ | Không parse loại nội dung không được phép |
-| `429 Too Many Requests` | Rate limit | Rate limit hiệu quả, không lộ cấu hình bảo vệ không cần thiết |
-| `500 Internal Server Error` | Lỗi ngoài dự kiến | Phản hồi chung; log/alert nội bộ bảo vệ |
-| `502 Bad Gateway` | Gateway nhận phản hồi không hợp lệ từ upstream | Không copy nguyên thông tin lỗi nội bộ |
-| `503 Service Unavailable` | Tạm thời không đáp ứng | Fail-mode đã thiết kế; không phát success giả |
-| `504 Gateway Timeout` | Gateway timeout upstream | Không khẳng định thao tác chưa xảy ra nếu thiếu xác minh |
+| `400 Bad Request` | Malformed JSON, invalid data | Do not expose parser internals; safe validation |
+| `401 Unauthorized` | Missing or invalid authentication credentials | Handle `WWW-Authenticate` where applicable; leak no credential info |
+| `403 Forbidden` | Valid identity but insufficient permissions | Proceed no further toward operation or data |
+| `404 Not Found` | Resource absent in visible scope or hidden per policy | Keep consistent; avoid resource enumeration |
+| `409 Conflict` | Version or state-rule conflict | Avoid partial writes; conditional retry guidance |
+| `413 Content Too Large` | Payload exceeds limit | Enforce at gateway and server; avoid resource exhaustion |
+| `415 Unsupported Media Type` | Unsupported content type | Do not parse disallowed content types |
+| `429 Too Many Requests` | Rate limit | Effective throttling; avoid leaking unneeded defense configs |
+| `500 Internal Server Error` | Unexpected error | Generic response; protected internal logs/alerts |
+| `502 Bad Gateway` | Gateway received invalid upstream response | Do not copy raw internal errors |
+| `503 Service Unavailable` | Temporarily unresponsive | Designed fail-mode; never emit fake success |
+| `504 Gateway Timeout` | Upstream gateway timeout | Never assert operation did not run without verification |
 
-HTTP status không thể thay thế business error code. Chẳng hạn nhiều loại validation có thể cùng là `400` nhưng client có thể cần biết trường nào được sửa; thông tin đó vẫn phải tuân thủ giới hạn về dữ liệu và việc che giấu tài nguyên.
+HTTP statuses cannot replace business error codes. Multiple validation failures may share `400` while clients need to know which field to correct; that feedback must still respect data limits and resource concealment.
 
-### 6.3. Không dùng thành công giả
+### 6.3. Avoid Fake Successes
 
-Phản hồi `200 OK` với body `{"success": false}` cho mọi lỗi có thể khiến client, proxy, monitoring và retry logic hiểu sai trạng thái. Ngược lại, trả `500` cho lỗi input của client có thể gây retry sai và báo động giả.
+Returning `200 OK` with body `{"success": false}` for every error causes clients, proxies, monitoring, and retry logic to misinterpret state. Conversely, returning `500` for client input errors triggers bad retries and false alarms.
 
-Thiết kế nên giữ ý nghĩa giao thức, phân biệt lỗi nghiệp vụ có kiểm soát và lỗi hạ tầng, đồng thời ghi rõ khi nào một thao tác đã hoàn thành, thất bại hoặc chưa rõ kết quả.
+Designs should preserve protocol semantics, distinguish controlled business errors from infrastructure failures, and state clearly when an operation succeeded, failed, or remains indeterminate.
 
-## 7. Review lỗi xác thực và phân quyền
+## 7. Reviewing Authentication and Authorization Errors
 
-Lỗi liên quan danh tính và quyền là trọng tâm của security design review vì quyết định sai có thể dẫn đến **security bypass**.
+Identity and privilege errors sit at the heart of security design review because flawed decisions can cause **security bypasses**.
 
-### 7.1. Authentication failure
+### 7.1. Authentication Failures
 
-Reviewer cần kiểm tra:
+Reviewers must verify:
 
-1. Request không có hoặc có token không hợp lệ bị từ chối trước khi xử lý tài nguyên?
-2. Có xác minh issuer, audience, signature, expiry và những điều kiện token cần thiết?
-3. Token bị thu hồi, tài khoản bị khóa hoặc phiên hết hạn có được áp dụng theo chính sách?
-4. Khi identity provider không sẵn sàng, có bỏ qua kiểm tra hoặc tin vào dữ liệu client gửi không?
-5. Public response có làm lộ tài khoản tồn tại, lý do token bị từ chối chi tiết hoặc thông tin nội bộ không?
-6. Lỗi ở filter chain có được xử lý độc lập với controller exception hay không?
+1. Are requests missing tokens or carrying invalid tokens rejected before touching resources?
+2. Are issuer, audience, signature, expiry, and mandatory token claims validated?
+3. Are revoked tokens, locked accounts, or expired sessions enforced per policy?
+4. When the identity provider is unavailable, are checks skipped or client-sent data trusted?
+5. Do public responses leak account existence, granular token rejection reasons, or internal info?
+6. Are filter-chain errors handled independently from controller exceptions?
 
-### 7.2. Authorization failure
+### 7.2. Authorization Failures
 
-- Kiểm tra quyền với **hành động, đối tượng, tenant và ngữ cảnh**, không chỉ vai trò chung.
-- Từ chối phải xảy ra **trước side effect**.
-- Một request bị từ chối không được đưa dữ liệu trái phép vào response, cache hoặc log không được bảo vệ.
-- Luồng batch/export/download phải giữ quy tắc quyền tương đương với API tạo yêu cầu.
-- Nếu cần che giấu sự tồn tại của tài nguyên, phải có quyết định nhất quán về `403`/`404` và test tương ứng.
-- Khi policy engine hoặc nguồn quyền lỗi, không mặc nhiên coi đó là cho phép.
+- Check permissions against **action, object, tenant, and context**, not broad roles alone.
+- Denial must happen **before side effects**.
+- Denied requests must never place unauthorized data into responses, caches, or unprotected logs.
+- Batch/export/download flows must enforce equivalent permission rules as creation APIs.
+- Where resource existence must be concealed, establish consistent `403`/`404` decisions and test them.
+- When policy engines or authority sources fail, never default to permitting.
 
-### 7.3. Tránh tiết lộ qua lỗi đăng nhập
+### 7.3. Preventing Disclosure via Login Errors
 
-Trong những hệ thống có nguy cơ liệt kê tài khoản, thông báo bên ngoài có thể thống nhất “Thông tin đăng nhập không hợp lệ” thay vì phân biệt “Không có tài khoản” và “Sai mật khẩu”. Nội bộ vẫn cần ghi nhận mã nguyên nhân phù hợp để vận hành. Cũng nên xem xét chênh lệch thời gian phản hồi, giới hạn thử đăng nhập, recovery flow và các tác động phụ (gửi email/SMS) có thể làm lộ trạng thái tài khoản.
+In systems facing account enumeration risks, external messages can standardize on "Invalid credentials" instead of distinguishing "Account not found" from "Incorrect password." Internally, log appropriate reason codes for operations. Also review response timing differences, login attempt limits, recovery flows, and side effects (sending email/SMS) that could reveal account status.
 
-Không nên dùng biện pháp che giấu lỗi để giảm khả năng hỗ trợ người dùng một cách không cần thiết; chính sách cụ thể phải dựa trên threat model, yêu cầu UX và rủi ro thực tế.
+Never weaponize error hiding to degrade legitimate user support unnecessarily; base exact policies on threat models, UX needs, and real risks.
 
-## 8. Review validation, parsing và lỗi nghiệp vụ
+## 8. Reviewing Validation, Parsing, and Business Errors
 
-Các thông báo lỗi do input không tin cậy cần được xử lý khác lỗi hệ thống:
+Errors triggered by untrusted inputs must be handled differently from system errors:
 
-| Tình huống | Hành vi cần có | Nguy cơ nếu thiết kế sai |
+| Scenario | Required Behavior | Risk If Misdesigned |
 |---|---|---|
-| JSON không hợp lệ hoặc dữ liệu quá dài | Từ chối sớm, giới hạn kích thước và thời gian xử lý | Parser abuse, resource exhaustion |
-| ID không đúng định dạng | Trả lỗi hợp đồng an toàn, không truy vấn trái phép | Enumeration hoặc log chứa input độc hại |
-| ID thuộc tenant khác | Không trả dữ liệu hoặc thông tin tồn tại trái quyền | Broken object-level authorization |
-| Validation nhiều trường | Chỉ nêu trường và lỗi được phép tiết lộ | Echo PII/secret hoặc dữ liệu hệ thống |
-| Race condition khi cập nhật | Xử lý optimistic lock/transaction phù hợp | Lost update hoặc trạng thái nghiệp vụ sai |
-| Gửi trùng lệnh quan trọng | Idempotency hoặc cơ chế chống trùng | Tạo hai giao dịch, xuất hai báo cáo hoặc sửa hai lần |
-| Resource không còn tồn tại | Phản hồi ổn định theo policy | Truy cập dữ liệu đã thu hồi hoặc rò rỉ thông tin |
+| Invalid JSON or oversized input | Reject early; bound size and processing time | Parser abuse, resource exhaustion |
+| Malformed ID | Return safe contract error; do not query unauthorized data | Enumeration or malicious input in logs |
+| ID owned by another tenant | Return no data or unauthorized existence info | Broken object-level authorization |
+| Multi-field validation | Expose only permitted fields and errors | Echoing PII/secrets or system details |
+| Update race condition | Handle optimistic locks/transactions properly | Lost updates or corrupted business state |
+| Duplicate critical command | Idempotency or deduplication mechanisms | Double transactions, duplicate exports, double edits |
+| Deleted/missing resource | Consistent response per policy | Accessing revoked data or information leakage |
 
-### Error message không được trở thành kênh XSS hoặc injection
+### Error Messages Must Not Become XSS or Injection Channels
 
-Nếu API echo một trường dữ liệu đầu vào vào error message, giao diện có thể hiển thị nội dung không an toàn. Client cần render văn bản theo cơ chế an toàn (ví dụ text, không phải HTML tùy ý), và server cần giới hạn các trường được phản hồi. Lỗi cũng có thể mang ký tự xuống dòng hoặc payload khiến log bị giả mạo (*log injection*); structured logging và escaping giúp giảm rủi ro.
+If an API echoes an input field into an error message, UIs may render unsafe content. Clients must render text safely (e.g., plain text, not arbitrary HTML), and servers must restrict reflected fields. Errors can also contain newlines or payloads causing log forging (*log injection*); structured logging and escaping mitigate this risk.
 
-**Thông điệp không đáng tin** có thể đi qua nhiều hệ thống. Không chỉ cần xử lý khi response cho trình duyệt mà cả khi gửi sang email, logging pipeline, webhook hoặc dashboard vận hành.
+**Untrusted messages** can traverse multiple systems—handle them safely not only in browser responses, but also when sent to email, logging pipelines, webhooks, or operational dashboards.
 
-## 9. Review xử lý ngoại lệ trong Java/Spring Boot
+## 9. Reviewing Exception Handling in Java/Spring Boot
 
-Spring Boot thường có nhiều lớp sinh lỗi:
+Spring Boot typically produces errors across multiple layers:
 
-- **Servlet filter và Spring Security filter chain** xử lý xác thực/phân quyền ở ranh giới HTTP.
-- **Spring MVC/controller** xử lý mapping request, validation và lỗi từ handler.
-- **Service/domain** xử lý quy tắc nghiệp vụ, authorization trên đối tượng và giao dịch.
-- **Repository/transaction layer** xử lý database exceptions và trạng thái dữ liệu.
-- **Async worker, scheduler, message listener** thường không đi qua cơ chế lỗi HTTP.
+- **Servlet filters and Spring Security filter chain** handle authentication/authorization at the HTTP boundary.
+- **Spring MVC/controllers** handle request mapping, validation, and handler errors.
+- **Service/domain** enforces business rules, object authorization, and transactions.
+- **Repository/transaction layer** handles database exceptions and data state.
+- **Async workers, schedulers, message listeners** typically bypass HTTP error mechanisms.
 
-Mỗi lớp cần xác định **loại lỗi có thể chuyển thành response bên ngoài, sự kiện nào phải ghi audit và ai chịu trách nhiệm rollback/retry**.
+Each layer must define **which errors convert into external responses, which events require auditing, and who handles rollbacks/retries**.
 
-### 9.1. Global exception handler là một control, không phải toàn bộ giải pháp
+### 9.1. Global Exception Handlers Are One Control, Not the Whole Solution
 
-Ví dụ minh họa cho Spring Boot 3 / Spring Framework 6, dùng `ProblemDetail` để trả thông điệp có kiểm soát. Các import và cấu hình liên quan được lược bỏ để tập trung vào ý tưởng:
+Illustrative example for Spring Boot 3 / Spring Framework 6 using `ProblemDetail` to return controlled messages. Related imports and configurations are omitted to highlight the core idea:
 
 ```java
 @RestControllerAdvice
@@ -314,7 +314,7 @@ public class SafeApiErrorHandler {
             HttpServletRequest request) {
         return problem(HttpStatus.BAD_REQUEST,
             "INVALID_REQUEST",
-            "Dữ liệu yêu cầu không hợp lệ.",
+            "Request data is invalid.",
             request);
     }
 
@@ -323,12 +323,12 @@ public class SafeApiErrorHandler {
             Exception ex,
             HttpServletRequest request) {
         String correlationId = serverCorrelationId(request);
-        // Không đưa ex.getMessage() hay thông tin nhạy cảm vào public response.
+        // Never include ex.getMessage() or sensitive info in public responses.
         log.error("api_unhandled_error correlationId={} exceptionType={}",
             correlationId, ex.getClass().getSimpleName());
         return problem(HttpStatus.INTERNAL_SERVER_ERROR,
             "INTERNAL_ERROR",
-            "Không thể xử lý yêu cầu.",
+            "Unable to process the request.",
             request);
     }
 
@@ -350,24 +350,24 @@ public class SafeApiErrorHandler {
     }
 
     private String serverCorrelationId(HttpServletRequest request) {
-        // Được tạo/xác minh trước đó bởi filter do server quản lý.
+        // Generated/verified earlier by a server-managed filter.
         return (String) request.getAttribute("serverCorrelationId");
     }
 }
 ```
 
-**Giới hạn quan trọng của ví dụ:**
+**Important limitations of this example:**
 
-- Đây là mã rút gọn, không phải thư viện error handling hoàn chỉnh để copy thẳng vào production.
-- Exception từ **Spring Security filter chain** thường được xử lý bởi `AuthenticationEntryPoint` hoặc `AccessDeniedHandler`, không mặc nhiên đi qua `@RestControllerAdvice`.
-- Phải có mapping riêng cho các lỗi domain có ý nghĩa (ví dụ xung đột trạng thái), tránh biến mọi lỗi nghiệp vụ thành `500`.
-- Log trong ví dụ chỉ ghi loại exception và correlation ID để giảm nguy cơ lộ dữ liệu. Nếu cần stack trace phục vụ điều tra, phải đưa vào kênh logging bảo vệ có lọc dữ liệu nhạy cảm.
-- Correlation ID phải được tạo hoặc xác minh bởi thành phần tin cậy, không ghi nhận mọi giá trị header từ client như dữ liệu đáng tin.
-- Những lỗi có side effect trước khi throw cần được xử lý ở transaction/domain boundary; handler chỉ biến lỗi thành response, không sửa được trạng thái đã ghi sai.
+- This is abbreviated code, not a production-ready error-handling library to copy directly.
+- Exceptions from the **Spring Security filter chain** are normally handled by `AuthenticationEntryPoint` or `AccessDeniedHandler`, not automatically routed through `@RestControllerAdvice`.
+- Meaningful domain errors (e.g., state conflicts) need dedicated mappings instead of turning every business error into `500`.
+- Logging in this example records only exception class and correlation ID to minimize disclosure risk. If stack traces are required for investigation, route them to protected logging channels with sensitive-data filtering.
+- Correlation IDs must be created or verified by a trusted component; never blindly trust arbitrary client header values.
+- Errors preceded by side effects must be handled at transaction/domain boundaries; handlers only format responses and cannot undo already-committed bad state.
 
-### 9.2. Phân biệt lỗi filter và lỗi trong controller
+### 9.2. Distinguishing Filter Errors from Controller Errors
 
-Một thiết kế nên có sơ đồ trách nhiệm:
+A design should include a responsibility map:
 
 ```text
 HTTP request
@@ -381,206 +381,206 @@ HTTP request
       -> Retry / DLQ / alert / state transition
 ```
 
-Nếu chỉ viết `@ExceptionHandler(Exception.class)`, hệ thống vẫn có thể trả error page khác nhau từ gateway, container, security filters hoặc worker. Review cần kiểm tra **mọi boundary thật sự có thể đưa lỗi ra ngoài**.
+Implementing only `@ExceptionHandler(Exception.class)` still leaves different error pages coming from gateways, containers, security filters, or workers. Reviews must check **every boundary capable of emitting errors externally**.
 
-### 9.3. Tránh catch rồi nuốt lỗi
+### 9.3. Avoid Catch-and-Swallow
 
-Mẫu nguy hiểm:
+Dangerous pattern:
 
 ```java
 try {
     auditService.recordGradeChange(actor, resultId);
     gradeRepository.updateGrade(resultId, newGrade);
 } catch (Exception ignored) {
-    return "OK"; // lỗi bị ẩn; client tưởng cập nhật đã thành công
+    return "OK"; // error swallowed; client assumes update succeeded
 }
 ```
 
-Lỗi không nên bị nuốt chỉ để pipeline hoặc UX “xanh”. Cần xác định trạng thái thực tế, rollback hoặc bù trừ phù hợp, ghi nhận finding khi có sai lệch, và phản hồi đúng cho caller. Với sự kiện audit quan trọng, cần thiết kế thứ tự ghi, mức độ bắt buộc, transaction boundary hoặc cơ chế outbox sao cho một lỗi logging không dẫn đến hành vi mơ hồ hoặc mất khả năng truy vết.
+Never swallow errors just to keep pipelines or UX "green." Determine actual state, roll back or compensate properly, log findings on divergence, and respond accurately to callers. For critical audit events, design write order, mandatoriness, transaction boundaries, or outbox patterns so logging failures never leave ambiguous behavior or lost traceability.
 
-## 10. Transaction, partial failure và tính nhất quán
+## 10. Transactions, Partial Failures, and Consistency
 
-Khi xử lý dữ liệu nhạy cảm, error handling phải bảo vệ **business invariants** — những điều luôn phải đúng ngay cả khi một bước thất bại.
+When handling sensitive data, error handling must uphold **business invariants**—properties that must remain true even when a step fails.
 
-Ví dụ invariant:
+Example invariants:
 
-- Một lần cập nhật điểm chỉ được thực hiện bởi chủ thể có quyền.
-- Không có kết quả nào được xuất ra tenant khác.
-- Mỗi yêu cầu export có một trạng thái rõ và không tạo quyền download vượt hạn.
-- Nếu thay đổi điểm thành công thì phải có dấu vết phục vụ truy vết theo chính sách.
+- Grade updates execute only by authorized subjects.
+- No results are exported to another tenant.
+- Each export request has a clear status and never grants out-of-bounds download privileges.
+- Any successful grade change leaves an audit trail per policy.
 
-### 10.1. Transaction cục bộ
+### 10.1. Local Transactions
 
-Database transaction giúp nhóm thao tác trong cùng một hệ quản trị dữ liệu được commit hoặc rollback theo ranh giới thiết kế. Nhưng **transaction database không tự bao phủ email, object storage, HTTP call hoặc queue**.
+Database transactions group operations within one database engine to commit or roll back atomically. Yet **database transactions do not automatically cover emails, object storage, HTTP calls, or queues**.
 
-Ví dụ:
+Example:
 
 ```text
-1. Lưu kết quả thi vào database.
-2. Gửi sự kiện "ResultPublished" tới message broker.
-3. Trả 200 OK.
+1. Save exam result to database.
+2. Send "ResultPublished" event to message broker.
+3. Return 200 OK.
 ```
 
-Nếu bước 1 commit nhưng bước 2 thất bại, dữ liệu có thể đã công bố mà downstream chưa nhận sự kiện. Nếu trả lỗi và client retry, lần gửi sau có thể làm lặp nghiệp vụ. Review cần xác định transaction boundary và cách đồng bộ side effects.
+If step 1 commits while step 2 fails, data is published without downstream receiving the event. Returning an error may prompt client retries that repeat business actions. Reviews must define transaction boundaries and side-effect synchronization.
 
-Một cách tiếp cận phổ biến là **transactional outbox**: ghi thay đổi nghiệp vụ và outbox event trong cùng transaction database, sau đó publisher gửi event từ outbox. Consumer vẫn cần xử lý lặp có kiểm soát. Mô hình này không tự đem lại “exactly once” cho toàn bộ hệ thống; cần xác minh semantics của broker, producer và consumer.
+A common approach is the **transactional outbox**: persist business mutations and outbox events inside the same database transaction, then let a publisher dispatch events from the outbox. Consumers still require controlled duplicate handling. This pattern does not yield end-to-end "exactly once" automatically; verify broker, producer, and consumer semantics.
 
-### 10.2. Idempotency và retry
+### 10.2. Idempotency and Retries
 
-**Idempotency** có nghĩa thực hiện cùng thao tác một hoặc nhiều lần tạo hiệu ứng nghiệp vụ phù hợp với semantics đã định. Với lệnh tạo tài nguyên hoặc xuất dữ liệu, có thể dùng idempotency key:
+**Idempotency** means executing the same operation one or more times yields business effects consistent with defined semantics. For resource creation or data exports, idempotency keys can be used:
 
-- Gắn với đúng subject/tenant, loại hành động và fingerprint của request.
-- Kiểm tra key có thuộc cùng phạm vi quyền không.
-- Lưu kết quả hoặc trạng thái xử lý theo thời hạn hợp lý.
-- Không để client dùng lại key để thay đổi payload mà không bị phát hiện.
-- Bảo vệ idempotency store trước race condition và truy cập xuyên tenant.
+- Bound to the exact subject/tenant, action type, and request fingerprint.
+- Verified to ensure the key stays within the same privilege scope.
+- Storing outcomes or processing statuses for an appropriate duration.
+- Preventing clients from reusing keys to alter payloads undetected.
+- Protecting the idempotency store against race conditions and cross-tenant access.
 
-Ví dụ client gửi lại một yêu cầu export sau timeout. Nếu worker đã nhận yêu cầu lần đầu, lần gửi thứ hai nên trả về trạng thái của cùng job (khi policy cho phép), thay vì tạo thêm một export không kiểm soát.
+For example, a client resends an export request after a timeout. If the worker accepted the first attempt, the second should return the existing job's status (where policy allows) rather than spawning an uncontrolled duplicate export.
 
-**Không retry mù quáng một thao tác ghi chỉ vì client thấy `504`.** Timeout cho biết phản hồi không đến đúng hạn; server hoặc downstream vẫn có thể đã thực hiện thao tác.
+**Never blindly retry a write operation merely because the client saw `504`.** Timeouts indicate the response did not arrive on time; the server or downstream may still have executed the action.
 
-### 10.3. Retry có giới hạn
+### 10.3. Bounded Retries
 
-| Yếu tố | Câu hỏi review |
+| Factor | Review Question |
 |---|---|
-| Timeout | Có timeout tại từng hop và thời hạn tổng thể, hay request chờ vô hạn? |
-| Retry budget | Có giới hạn số lần và thời gian retry không? |
-| Backoff/jitter | Có tránh retry đồng loạt gây khuếch đại tải? |
-| Idempotency | Hành động có an toàn khi chạy lại không? |
-| Circuit breaker | Khi dependency lỗi kéo dài, có giảm lượng yêu cầu tới nguồn lỗi? |
-| State visibility | Client/worker có biết request đang pending, completed, failed hay unknown? |
-| Alerting | Lỗi kéo dài có được phát hiện, giao owner và xử lý? |
+| Timeout | Are there per-hop timeouts and an overall deadline, or can requests hang indefinitely? |
+| Retry budget | Are retry counts and total durations bounded? |
+| Backoff/jitter | Do retries avoid synchronized thundering herds? |
+| Idempotency | Is the action safe to re-run? |
+| Circuit breaker | During sustained dependency failures, does traffic shed to failing sources? |
+| State visibility | Do clients/workers know if a request is pending, completed, failed, or unknown? |
+| Alerting | Are sustained failures detected, assigned owners, and acted upon? |
 
-Retry chỉ là một biện pháp phục hồi. Với lỗi xác thực/phân quyền, input sai hoặc invariant bị vi phạm, retry tự động thường không giải quyết nguyên nhân và có thể tạo nhiễu hoặc hành vi nguy hiểm.
+Retries are only one recovery tool. For authentication/authorization failures, bad inputs, or violated invariants, auto-retries rarely solve root causes and can create noise or hazardous behavior.
 
-## 11. Worker, message queue và lỗi bất đồng bộ
+## 11. Workers, Message Queues, and Asynchronous Failures
 
-Kiến trúc phân tán không nên giả định message được xử lý đúng một lần. Worker có thể nhận lại message sau timeout, crash sau khi tạo file hoặc nhận dữ liệu thay đổi quyền khi job đang chờ.
+Distributed architectures must never assume messages execute once. Workers may receive redelivered messages after timeouts, crash after creating files, or encounter permission changes while jobs sit queued.
 
-### Vòng đời job nên được thiết kế rõ
+### Job Lifecycles Must Be Explicitly Designed
 
 ```mermaid
 flowchart TD
-    A["API tạo export request"] --> B{"Authorization hợp lệ?"}
-    B -->|Không| DENY["Deny, audit; không tạo job"]
-    B -->|Có| C["Tạo job có owner, tenant, trạng thái PENDING"]
-    C --> D["Worker nhận job"]
-    D --> E{"Còn đủ điều kiện xử lý?"}
-    E -->|Không| F["CANCELLED / REJECTED + audit"]
-    E -->|Có| G["RUNNING, đọc dữ liệu theo tenant scope"]
-    G --> H{"Thành công?"}
-    H -->|Có| I["COMPLETED, file/ACL/TTL được kiểm tra"]
-    H -->|Có lỗi tạm thời| J["FAILED_RETRYABLE / bounded retry"]
-    H -->|Lỗi cố định| K["FAILED_FINAL / alert hoặc DLQ"]
+    A["API creates export request"] --> B{"Authorization valid?"}
+    B -->|No| DENY["Deny, audit; create no job"]
+    B -->|Yes| C["Create job with owner, tenant, status PENDING"]
+    C --> D["Worker picks up job"]
+    D --> E{"Still eligible to process?"}
+    E -->|No| F["CANCELLED / REJECTED + audit"]
+    E -->|Yes| G["RUNNING, read data within tenant scope"]
+    G --> H{"Succeeded?"}
+    H -->|Yes| I["COMPLETED, file/ACL/TTL verified"]
+    H -->|Transient error| J["FAILED_RETRYABLE / bounded retry"]
+    H -->|Permanent error| K["FAILED_FINAL / alert or DLQ"]
     J --> D
-    I --> L["Tải file phải kiểm tra quyền theo policy"]
+    I --> L["Download must check permissions per policy"]
 ```
 
-### Các câu hỏi review bắt buộc
+### Mandatory Review Questions
 
-1. Job nhận những thông tin nào từ client? Trường nào phải xác minh lại từ nguồn server?
-2. Worker xác minh nguồn message và quyền xử lý như thế nào?
-3. Nếu người dùng đổi vai trò hoặc bị khóa sau khi tạo job, chính sách xử lý là gì?
-4. Khi worker ghi file thành công nhưng cập nhật database thất bại, hệ thống dọn dẹp và đối soát thế nào?
-5. Một message lỗi được retry bao nhiêu lần; khi vào **dead-letter queue (DLQ)**, ai xử lý?
-6. DLQ có chứa dữ liệu nhạy cảm, token hoặc payload cần mã hóa/giới hạn quyền không?
-7. Có cơ chế chống xử lý trùng, kiểm soát số job đồng thời và chặn retry storm?
-8. Trạng thái API phản ánh đúng job đang chạy, thất bại hay chưa rõ kết quả không?
+1. What information does the job take from the client? Which fields must be re-verified from server sources?
+2. How does the worker authenticate message origin and processing authority?
+3. If user roles change or accounts lock after job creation, what is the handling policy?
+4. When the worker writes the file successfully yet fails updating the database, how does cleanup and reconciliation work?
+5. How many times are failed messages retried; when routed to a **dead-letter queue (DLQ)**, who handles them?
+6. Does the DLQ contain sensitive data, tokens, or payloads needing encryption/access limits?
+7. Are duplicate processing, concurrent job limits, and retry-storm prevention in place?
+8. Do API statuses accurately reflect running, failed, or unknown job states?
 
-Không nên hiển thị “export thất bại” cho người dùng khi file vẫn còn trên object storage với URL có thể truy cập. Error handling phải bao gồm cả **dọn trạng thái, vô hiệu quyền và đối chiếu side effects**.
+Never display "export failed" to users while an accessible file remains sitting in object storage with a valid URL. Error handling must cover **state cleanup, privilege revocation, and side-effect reconciliation**.
 
-## 12. Fail-safe, fail-closed, fail-open và degraded mode
+## 12. Fail-Safe, Fail-Closed, Fail-Open, and Degraded Modes
 
-Các thuật ngữ này thường bị dùng như khẩu hiệu, nhưng thiết kế cần xác định **điều kiện, ranh giới và hệ quả**.
+These terms are often tossed around as slogans, yet designs must specify **conditions, boundaries, and consequences**.
 
-- **Fail-safe / fail securely:** khi có lỗi, hệ thống không vi phạm mục tiêu bảo mật và an toàn đã xác định. Hành vi cụ thể phụ thuộc nghiệp vụ.
-- **Fail-closed:** không cho thực hiện hành động khi không xác minh được điều kiện bắt buộc.
-- **Fail-open:** tiếp tục cho phép một hành động dù một thành phần kiểm soát không khả dụng; có thể tăng tính sẵn sàng nhưng tăng rủi ro.
-- **Degraded mode:** chỉ cung cấp một tập chức năng giới hạn, dùng bằng chứng còn hiệu lực hoặc yêu cầu xác minh bổ sung.
+- **Fail-safe / fail securely:** when errors occur, the system does not violate defined security and safety objectives. Exact behavior depends on the domain.
+- **Fail-closed:** disallows executing an action when mandatory conditions cannot be verified.
+- **Fail-open:** continues permitting actions despite an unavailable control; can increase availability at the cost of higher risk.
+- **Degraded mode:** provides only a limited subset of functions, relying on still-valid evidence or requiring extra verification.
 
-| Tình huống | Cách thiết kế thường cần cân nhắc |
+| Situation | Typical Design Consideration |
 |---|---|
-| Policy engine không khả dụng khi xuất dữ liệu cá nhân | Từ chối hoặc trì hoãn; không cấp quyền mặc định |
-| Service public catalog không truy cập được cache | Có thể dùng dữ liệu cache trong giới hạn freshness nếu không ảnh hưởng quyền riêng tư |
-| KMS không khả dụng khi cần giải mã secret | Không bỏ qua mã hóa hoặc dùng secret hardcoded; báo lỗi theo policy |
-| Audit sink tạm mất kết nối khi thay đổi quyền quản trị | Quy định xem control này có bắt buộc đồng bộ; cân nhắc hàng đợi bền vững hoặc từ chối nếu không bảo đảm audit |
-| Quota/rate-limit service lỗi | Chính sách riêng cho từng loại API; tránh mặc định bỏ qua bảo vệ của endpoint nhạy cảm |
-| Database read replica không cập nhật quyền mới | Đặt giới hạn độ trễ, cache invalidation và nguồn kiểm tra quyền phù hợp |
+| Policy engine unavailable during personal data export | Deny or defer; never grant default access |
+| Public catalog service cannot reach cache | May serve cached data within freshness bounds if privacy unaffected |
+| KMS unavailable when decrypting secrets | Never skip encryption or use hardcoded secrets; fail per policy |
+| Audit sink briefly unreachable during admin privilege change | Determine if synchronous audit is mandatory; consider durable queuing or deny if un-auditable |
+| Quota/rate-limit service fails | Per-API-tier policies; avoid skipping protections on sensitive endpoints |
+| Database read replica lags on permission updates | Bound lag windows, cache invalidation, and authoritative permission checks |
 
-Thiết kế cần giải thích **tại sao** lựa chọn phù hợp với risk appetite và các nghĩa vụ dịch vụ. Không phải mọi tài nguyên đều bắt buộc fail-closed theo cùng cách; chặn hoàn toàn một hệ thống có yêu cầu sẵn sàng cao cũng có thể gây hậu quả nghiêm trọng.
+Designs must explain **why** choices match risk appetite and service obligations. Not every resource demands identical fail-closed behavior; halting a high-availability critical system entirely can also cause severe harm.
 
-## 13. Logging, audit và correlation ID
+## 13. Logging, Auditing, and Correlation IDs
 
-Xử lý lỗi an toàn cần đủ thông tin điều tra, nhưng **log không phải nơi chứa mọi thứ**.
+Safe error handling requires enough forensic data, yet **logs must not dump everything**.
 
-### 13.1. Phân biệt public response và internal event
+### 13.1. Distinguishing Public Responses from Internal Events
 
-| Đối tượng | Nên cung cấp | Không nên cung cấp |
+| Audience | What to Provide | What Not to Provide |
 |---|---|---|
-| Người dùng/API client | Mã lỗi ổn định, thông điệp an toàn, correlation ID, hướng dẫn retry nếu phù hợp | Stack trace, SQL, token, topology nội bộ, dữ liệu tenant khác |
-| Application log | Error code, event type, request/trace ID, component, thời điểm, trạng thái, scope tối thiểu | Secret, session cookie, password, payload nhạy cảm nguyên vẹn |
-| Security audit event | Actor, action, resource reference tối thiểu, decision, policy, result, correlation | Nội dung không cần thiết của bài thi, PII không liên quan |
-| Alert/incident record | Severity, phạm vi, tác động, owner, nguồn evidence và cách xử lý | Trích xuất secret hoặc dữ liệu nhạy cảm không kiểm soát |
+| User / API client | Stable error code, safe message, correlation ID, retry guidance if safe | Stack traces, SQL, tokens, internal topology, other tenants' data |
+| Application log | Error code, event type, request/trace ID, component, timestamp, status, minimal scope | Secrets, session cookies, passwords, raw sensitive payloads |
+| Security audit event | Actor, action, minimal resource reference, decision, policy, outcome, correlation | Unnecessary exam content, unrelated PII |
+| Alert / incident record | Severity, scope, impact, owner, evidence source, and remediation steps | Uncontrolled extracts of secrets or sensitive data |
 
-### 13.2. Correlation ID không phải bằng chứng xác thực
+### 13.2. Correlation IDs Are Not Authentication Proof
 
-Mã tương quan giúp ghép nhiều bản ghi của một request xuyên gateway, service và worker. Nên:
+Correlation IDs stitch together records of one request across gateways, services, and workers. Best practices:
 
-- Tạo hoặc kiểm tra chặt ID tại trust boundary.
-- Chuẩn hóa định dạng và độ dài, tránh log injection hoặc ID quá lớn.
-- Truyền trong internal trace context theo chính sách.
-- Không cho client chọn ID dùng để định danh chủ thể hay trao quyền.
-- Duy trì phân quyền truy cập log, retention và khả năng đối soát thời gian.
+- Generate or strictly validate IDs at trust boundaries.
+- Normalize format and length to prevent log injection or oversized IDs.
+- Propagate through internal trace contexts per policy.
+- Never allow client-chosen IDs to identify subjects or grant permissions.
+- Maintain log access controls, retention, and clock synchronization.
 
-Một correlation ID trong response chỉ hữu ích nếu có thể tra được record tương ứng và record đó liên kết đúng sự kiện.
+A correlation ID in a response is useful only if corresponding records can be queried and accurately link to the real event.
 
-### 13.3. Cần log lỗi nào?
+### 13.3. Which Errors Must Be Logged?
 
-- Authorization denied hoặc policy violation có ý nghĩa bảo mật.
-- Credential bị từ chối theo mức chi tiết và quy tắc giảm thông tin phù hợp.
-- Tác vụ nhạy cảm thất bại, bị rollback, bị retry hoặc bị bù trừ.
-- Kết nối dependency trọng yếu gián đoạn, cache quá hạn hoặc khả năng thu hồi quyền bị ảnh hưởng.
-- Bất thường lặp lại như enumeration, brute force, retry storm hoặc upload lỗi có chủ đích.
-- Thay đổi cấu hình error mapping, fail-mode, policy hoặc tắt logging.
+- Security-relevant authorization denials or policy violations.
+- Rejected credentials with appropriate granularity and minimization.
+- Failed, rolled-back, retried, or compensated sensitive operations.
+- Critical dependency outages, expired caches, or impaired revocation paths.
+- Repeated anomalies such as enumeration, brute force, retry storms, or malicious uploads.
+- Configuration changes to error mappings, fail-modes, policies, or disabled logging.
 
-Không nên coi tất cả `404` là security incident hoặc log đầy đủ từng request gây tốn tài nguyên và rò rỉ dữ liệu. Cần tiêu chí phân cấp, tổng hợp, sampling phù hợp với yêu cầu audit và giữ sự kiện quan trọng.
+Avoid treating every `404` as a security incident or logging full requests exhaustively in ways that waste storage and leak data. Apply classification, aggregation, and sampling aligned with audit requirements while preserving critical events.
 
-## 14. Ví dụ xuyên suốt: API và worker xuất báo cáo của nền tảng đa tenant
+## 14. End-to-End Example: Multi-Tenant Report Export API and Worker
 
-### 14.1. Bối cảnh thiết kế
+### 14.1. Design Context
 
-Hệ thống Java/Spring Boot phục vụ nhiều trường học. Giảng viên có quyền export kết quả của các lớp được phân công. Luồng xử lý:
+A Java/Spring Boot system serves multiple schools. Instructors have permissions to export results for assigned classes. Flow:
 
-1. Người dùng gửi yêu cầu qua API gateway.
-2. Spring Security xác thực danh tính.
-3. `report-service` kiểm tra quyền xuất dữ liệu cho `classId`.
-4. Job được đưa vào queue.
-5. Worker đọc dữ liệu, tạo file trong object storage.
-6. Người dùng tải file bằng endpoint/download link hợp lệ.
+1. User sends request via API gateway.
+2. Spring Security authenticates identity.
+3. `report-service` verifies export permissions for `classId`.
+4. Job is enqueued.
+5. Worker reads data and creates file in object storage.
+6. User downloads file via authorized endpoint/download link.
 
-Mục tiêu: **không ai có thể xuất hoặc tải dữ liệu ngoài quyền, và khi lỗi xảy ra không để tồn tại file/job/record trái chính sách**.
+Objective: **no one can export or download unauthorized data, and errors never leave behind policy-violating files, jobs, or records**.
 
-### 14.2. Kịch bản lỗi cần review
+### 14.2. Error Scenarios to Review
 
-| ID | Kịch bản lỗi | Rủi ro | Hành vi mong đợi |
+| ID | Error Scenario | Risk | Expected Behavior |
 |---|---|---|---|
-| ERR-01 | Token của giảng viên hết hạn trước khi tạo job | Bypass xác thực | Từ chối trước khi tạo job; không lộ token trong log |
-| ERR-02 | `classId` thuộc tenant B nhưng user ở tenant A | BOLA/IDOR và enumeration | Từ chối hoặc trả not found theo policy; không tiết lộ lớp B |
-| ERR-03 | Policy engine timeout khi kiểm tra quyền export | Fail-open, lộ dữ liệu | Không tạo job cho đến khi đủ điều kiện, hoặc theo degraded policy đã duyệt |
-| ERR-04 | Database commit tạo job thành công nhưng response timeout | Duplicate job khi client retry | Idempotency, trả trạng thái job nhất quán |
-| ERR-05 | Worker tạo file nhưng crash trước khi ghi COMPLETED | File mồ côi hoặc lộ link | Reconciliation/cleanup, ACL/TTL chặt, retry an toàn |
-| ERR-06 | Quyền giảng viên bị thu hồi khi job đang chờ | Quyền cũ bị dùng sau thu hồi | Tái kiểm tra theo policy, hủy hoặc giới hạn job |
-| ERR-07 | Object storage trả lỗi chứa bucket path nội bộ | Information disclosure | Map lỗi nội bộ thành thông điệp an toàn |
-| ERR-08 | Client tải link đã hết hạn | Lộ trạng thái tài nguyên hoặc mở lại quyền | Từ chối thống nhất, audit theo mức rủi ro |
-| ERR-09 | Cùng message được giao cho worker hai lần | Duplicate side effects | Idempotent processing, không tạo file trái trạng thái |
-| ERR-10 | DLQ đầy hoặc monitoring mất kết nối | Mất giám sát, lỗi treo kéo dài | Backpressure, cảnh báo, runbook và cơ chế xử lý phù hợp |
+| ERR-01 | Instructor token expires before job creation | Authentication bypass | Reject before job creation; no token in logs |
+| ERR-02 | `classId` belongs to Tenant B while user is in Tenant A | BOLA/IDOR and enumeration | Deny or return not found per policy; conceal Class B |
+| ERR-03 | Policy engine times out during export check | Fail-open, data disclosure | Create no job until verified, or follow approved degraded policy |
+| ERR-04 | DB commits job creation yet response times out | Duplicate job on client retry | Idempotency, return consistent job status |
+| ERR-05 | Worker creates file yet crashes before marking COMPLETED | Orphaned file or leaked link | Reconciliation/cleanup, tight ACLs/TTL, safe retries |
+| ERR-06 | Instructor permission revoked while job queued | Stale privilege used after revocation | Recheck per policy, cancel or restrict job |
+| ERR-07 | Object storage returns error containing internal bucket path | Information disclosure | Map internal error to safe message |
+| ERR-08 | Client accesses expired download link | Reveals resource state or reopens access | Consistent denial, audit proportional to risk |
+| ERR-09 | Same message delivered to worker twice | Duplicate side effects | Idempotent processing, no invalid file creation |
+| ERR-10 | DLQ fills or monitoring disconnects | Blindness, lingering stalled errors | Backpressure, alerting, runbook, and handling mechanism |
 
-### 14.3. Thiết kế bất an toàn cần bị phát hiện
+### 14.3. Unsafe Design That Must Be Caught
 
 ```text
 POST /api/export
   if authService.check(actor, classId) throws Timeout:
-      continue  // lỗi trở thành cấp quyền
+      continue  // error turns into authorization permit
 
   queue.publish({ tenantId: request.tenantId, classId: request.classId })
   return { status: "success" }
@@ -592,85 +592,85 @@ Worker:
   markCompleted(job.id)
 ```
 
-Các vấn đề:
+Issues:
 
-- Authorization timeout bị biến thành allow.
-- Worker tin `tenantId` do client khai báo.
-- API trả thành công mà không xác định trạng thái job.
-- Worker có thể đánh dấu completed dù upload thất bại.
-- Log có thể chứa thông tin nhạy cảm từ exception của provider.
-- Không có idempotency, retry policy, cleanup hoặc kiểm tra quyền tải file.
+- Authorization timeout turns into allow.
+- Worker trusts client-asserted `tenantId`.
+- API returns success without establishing job status.
+- Worker marks completed despite upload failure.
+- Logs may capture sensitive vendor exception messages.
+- No idempotency, retry policy, cleanup, or download authorization.
 
-### 14.4. Thiết kế cải thiện
+### 14.4. Improved Design
 
-1. **Validate request:** kiểm tra định dạng và giới hạn; lấy danh tính từ security context, không tin role/tenant do client khai báo.
-2. **Authorize before side effects:** xác minh quyền với class và tenant xác định từ server.
-3. **Handle auth dependency failure:** nếu không xác minh được quyền, không tạo export nhạy cảm; ghi event và trả lỗi an toàn.
-4. **Persist job transactionally:** tạo job ở trạng thái `PENDING`, owner, tenant, policy context và idempotency key được ràng buộc.
-5. **Publish reliably:** có outbox hoặc mô hình tương đương để tránh mất message giữa commit và publish.
-6. **Verify in worker:** kiểm tra nguồn message, tình trạng job và điều kiện quyền theo policy khi chạy.
-7. **Process idempotently:** chống xử lý trùng; upload file bằng đường tạm có ACL, TTL và cơ chế cleanup.
-8. **Finalize atomically where possible:** chỉ đưa job sang `COMPLETED` sau khi đủ điều kiện; có reconciliation cho side effects không thể transaction chung.
-9. **Secure download:** kiểm tra quyền hoặc cơ chế truy cập có thời hạn theo thiết kế trước khi trả file.
-10. **Observe and recover:** record state transition, correlation ID, error code, retry count, alert và điều kiện đưa vào DLQ.
+1. **Validate request:** check format and bounds; derive identity from security context, never trust client-asserted roles/tenants.
+2. **Authorize before side effects:** verify permissions for the server-resolved class and tenant.
+3. **Handle auth dependency failure:** if unable to verify permissions, do not create sensitive exports; log event and return safe error.
+4. **Persist job transactionally:** create job in `PENDING` state with bound owner, tenant, policy context, and idempotency key.
+5. **Publish reliably:** use an outbox or equivalent pattern to avoid losing messages between commit and publish.
+6. **Verify in worker:** check message origin, job state, and policy conditions at execution time.
+7. **Process idempotently:** prevent duplicate execution; upload via temp path with ACLs, TTL, and cleanup.
+8. **Finalize atomically where possible:** move job to `COMPLETED` only when all conditions succeed; reconcile side effects spanning non-transactional stores.
+9. **Secure download:** enforce authorization or time-bounded access mechanisms per design before serving files.
+10. **Observe and recover:** record state transitions, correlation IDs, error codes, retry counts, alerts, and DLQ routing criteria.
 
-Thiết kế trên là khuyến nghị kiến trúc cần tùy chỉnh theo công nghệ, threat model và yêu cầu dịch vụ. **Không thể kết luận an toàn chỉ từ sơ đồ**; phải kiểm chứng implementation và cách triển khai thực tế.
+This design is an architectural recommendation requiring tailoring to technology, threat models, and service needs. **Security cannot be concluded from diagrams alone**; verify implementation and actual deployment.
 
-### 14.5. Error contract minh họa
+### 14.5. Illustrative Error Contract
 
-| Trường hợp | HTTP API tạo job | Trạng thái job | Điều kiện audit/monitoring |
+| Case | Job Creation HTTP API | Job State | Audit / Monitoring Conditions |
 |---|---|---|---|
-| Không xác thực | `401` | Không tạo | Ghi auth failure theo policy |
-| Không có quyền export | `403` hoặc `404` theo policy | Không tạo | Ghi deny; không leak class/tenant |
-| Payload không hợp lệ | `400` | Không tạo | Ghi lỗi validation có giới hạn |
-| Yêu cầu tạo job thành công | `202 Accepted` | `PENDING` | Ghi owner, ID và correlation |
-| Cùng idempotency key và payload hợp lệ | Phản hồi hiện trạng job theo contract | Không tạo trùng | Có dấu vết deduplication |
-| Dependency tạm không sẵn sàng trước khi tạo job | `503` hoặc mã phù hợp | Không tạo nếu chưa commit; nếu mơ hồ phải có tra cứu trạng thái | Alert và truy vết |
-| Worker thất bại sau khi nhận job | API tra cứu trạng thái theo contract | `FAILED_RETRYABLE` / `FAILED_FINAL` | Retry count, DLQ, owner |
-| Quyền tải file bị thu hồi | `403` hoặc `404` theo policy | Có thể `CANCELLED` / `EXPIRED` | Ghi từ chối và cleanup |
+| Unauthenticated | `401` | Not created | Log auth failure per policy |
+| No export permission | `403` or `404` per policy | Not created | Log denial; leak no class/tenant |
+| Invalid payload | `400` | Not created | Log bounded validation error |
+| Job created successfully | `202 Accepted` | `PENDING` | Log owner, ID, and correlation |
+| Valid matching idempotency key | Return current job status per contract | No duplicate created | Deduplication trace present |
+| Transient dependency down pre-creation | `503` or appropriate code | Not created if uncommitted; if ambiguous, provide status lookup | Alert and traceability |
+| Worker fails after accepting job | Status query API per contract | `FAILED_RETRYABLE` / `FAILED_FINAL` | Retry count, DLQ, owner |
+| Download permission revoked | `403` or `404` per policy | May become `CANCELLED` / `EXPIRED` | Log denial and cleanup |
 
-Mã `202` chỉ có ý nghĩa yêu cầu đã được **chấp nhận để xử lý**, không phải job đã hoàn tất. Thiết kế cần cung cấp cách tra cứu trạng thái đáng tin và ngăn caller truy cập job của tenant khác.
+`202` only means the request was **accepted for processing**, not that the job finished. Designs must provide trustworthy status lookups and block callers from inspecting other tenants' jobs.
 
-## 15. Kế hoạch verification và assurance evidence
+## 15. Verification Plan and Assurance Evidence
 
-Review error handling chỉ hoàn thành tốt khi biết **sẽ chứng minh từng kiểm soát bằng cách nào**.
+Error handling review is complete only when you know **how each control will be proven**.
 
-### 15.1. Ma trận claim → criteria → evidence
+### 15.1. Claim → Criteria → Evidence Matrix
 
-| Assurance claim | Tiêu chí cần chứng minh | Evidence cần thu thập |
+| Assurance Claim | Criteria to Prove | Evidence to Collect |
 |---|---|---|
-| **CLM-ERR-01: Public errors không tiết lộ bí mật** | Response không có stack trace, SQL, secret, dữ liệu tenant khác | Contract review, negative API tests, response samples |
-| **CLM-ERR-02: Auth failure không tạo side effect** | Token sai/hết hạn hoặc deny không tạo job/file/ghi dữ liệu | Security filter tests, DB/job assertions, audit event |
-| **CLM-ERR-03: Policy timeout không mở quyền** | Khi nguồn quyền lỗi, export nhạy cảm không được thực hiện ngoài policy | Failure injection test, policy trace, service logs |
-| **CLM-ERR-04: Retry không gây trùng** | Cùng request hợp lệ được xử lý theo idempotency contract | Concurrency/integration tests, DB state, worker logs |
-| **CLM-ERR-05: Partial failure giữ trạng thái an toàn** | Upload lỗi, worker crash và retry không làm lộ file hoặc đánh dấu completed sai | Chaos/failure tests, storage ACL review, reconciliation logs |
-| **CLM-ERR-06: Lỗi được truy vết đúng** | Correlation ID liên kết response, gateway, service, worker và audit | Log sampling, distributed trace, event schema |
-| **CLM-ERR-07: Error contract nhất quán** | Các lớp trả status/code/message theo quy định | API contract tests ở gateway/MVC/security |
-| **CLM-ERR-08: Kênh log không làm lộ dữ liệu nhạy cảm** | Log, alert và error telemetry được lọc, phân quyền, retention đúng | Log review, redaction tests, access audit |
-| **CLM-ERR-09: Hệ thống phục hồi trong giới hạn** | Timeout, backoff, DLQ, circuit breaker không gây retry storm | Load/fault-injection tests, metrics và runbook |
+| **CLM-ERR-01: Public errors disclose no secrets** | Responses omit stack traces, SQL, secrets, cross-tenant data | Contract review, negative API tests, response samples |
+| **CLM-ERR-02: Auth failures create no side effects** | Bad/expired tokens or denials create no jobs/files/DB writes | Security filter tests, DB/job assertions, audit events |
+| **CLM-ERR-03: Policy timeouts never open access** | When auth source fails, sensitive exports do not run outside policy | Failure injection tests, policy traces, service logs |
+| **CLM-ERR-04: Retries never duplicate effects** | Identical valid requests behave per idempotency contract | Concurrency/integration tests, DB state, worker logs |
+| **CLM-ERR-05: Partial failures preserve safe state** | Failed uploads, worker crashes, retries never leak files or falsely mark completed | Chaos/failure tests, storage ACL review, reconciliation logs |
+| **CLM-ERR-06: Errors trace cleanly** | Correlation IDs link responses, gateway, service, worker, and audits | Log sampling, distributed traces, event schemas |
+| **CLM-ERR-07: Error contract is consistent** | All layers emit status/code/message per specification | API contract tests across gateway/MVC/security |
+| **CLM-ERR-08: Log channels never leak sensitive data** | Logs, alerts, and error telemetry filtered, access-controlled, retained properly | Log reviews, redaction tests, access audits |
+| **CLM-ERR-09: System recovers within bounds** | Timeouts, backoff, DLQ, circuit breakers prevent retry storms | Load/fault-injection tests, metrics, and runbooks |
 
-### 15.2. Test cases tiêu biểu
+### 15.2. Representative Test Cases
 
-| Test | Thao tác | Kết quả mong đợi |
+| Test | Operation | Expected Result |
 |---|---|---|
-| Invalid JWT | Gửi JWT sai chữ ký hoặc audience | Từ chối; không chạm nghiệp vụ; response không chứa token |
-| Cross-tenant request | Dùng người dùng tenant A yêu cầu dữ liệu tenant B | Bị từ chối; không có side effect; không lộ tồn tại ngoài policy |
-| Policy service timeout | Mô phỏng timeout khi kiểm tra quyền | Hành vi fail-mode đúng policy; không xuất dữ liệu trái phép |
-| Malformed JSON | Gửi dữ liệu quá lớn, sai format, ký tự bất thường | Status phù hợp; không echo dữ liệu nguy hiểm/nhạy cảm |
-| Unhandled exception | Kích hoạt exception trong môi trường test | Generic error, correlation ID; log được bảo vệ |
-| Duplicate request | Gửi cùng lệnh đồng thời hoặc retry sau timeout | Một hiệu ứng nghiệp vụ theo idempotency contract |
-| Database transaction failure | Làm lỗi giữa hai bước cập nhật | Rollback hoặc trạng thái đã định; không sai invariant |
-| Queue redelivery | Giao lại cùng message | Không duplicate file/record/truy cập |
-| Worker crash after upload | Crash sau tạo file nhưng trước cập nhật job | Cleanup/reconciliation; file không lộ trái quyền |
-| Credential/role revocation | Thu hồi quyền trong khi job đang xử lý | Áp dụng policy thu hồi, giới hạn job/file đúng thời hạn |
-| Downstream returns sensitive error | Giả lập lỗi chứa hostname/SQL/token giả | Public error không lộ chuỗi nhạy cảm |
-| Retry storm | Cho downstream lỗi kéo dài và tăng tải | Retry bounded, backpressure, metrics, không làm cạn tài nguyên vượt ngưỡng |
+| Invalid JWT | Send JWT with bad signature or audience | Rejected; business logic untouched; response omits token |
+| Cross-tenant request | Tenant A user requests Tenant B data | Denied; no side effects; existence hidden per policy |
+| Policy service timeout | Simulate timeout during permission check | Fail-mode matches policy; no unauthorized export |
+| Malformed JSON | Send oversized, malformed, control-char payloads | Proper status; dangerous/sensitive data not echoed |
+| Unhandled exception | Trigger exception in test environment | Generic error, correlation ID; protected logs |
+| Duplicate request | Send identical command concurrently or retry after timeout | Single business effect per idempotency contract |
+| Database transaction failure | Inject failure between two update steps | Rollback or defined state; no broken invariants |
+| Queue redelivery | Redeliver identical message | No duplicate files/records/access |
+| Worker crash after upload | Crash after creating file yet before updating job | Cleanup/reconciliation; file inaccessible unlawfully |
+| Credential/role revocation | Revoke permissions while job is processing | Revocation policy applied, job/file bounded in time |
+| Downstream returns sensitive error | Simulate error with fake hostname/SQL/token | Public error omits sensitive strings |
+| Retry storm | Keep downstream failing under rising load | Bounded retries, backpressure, metrics, resource limits preserved |
 
-**Cần kiểm tra cả response và trạng thái hệ thống.** Test `403` chỉ xác nhận HTTP status mà không kiểm tra database, queue, file hoặc audit có thể bỏ sót một side effect trái phép đã xảy ra trước khi lỗi được trả về.
+**Inspect both responses and system state.** A `403` test checking only HTTP status while ignoring databases, queues, files, or audits can miss unauthorized side effects committed before the error returned.
 
-### 15.3. Ví dụ test âm tính trong Spring Boot
+### 15.3. Negative Test Example in Spring Boot
 
-Ví dụ pseudo-integration test sử dụng `MockMvc`; giả định test fixtures có sẵn, chính sách dùng `404` để tránh lộ tài nguyên xuyên tenant:
+Pseudo-integration test using `MockMvc`; assumes prebuilt test fixtures and a `404` policy to conceal cross-tenant resource existence:
 
 ```java
 @Test
@@ -691,203 +691,203 @@ void crossTenantExportMustNotCreateJob() throws Exception {
 }
 ```
 
-Đây là minh họa ý tưởng kiểm chứng, không phải code đầy đủ để chạy trực tiếp: `tokens`, `fixtures`, `jobRepository` và `storageProbe` là test helpers giả định. Khi triển khai thật, cần kiểm tra toàn bộ lớp có thể tạo side effect, bảo đảm state được reset giữa tests và xác minh không có luồng khác bypass chính sách.
+This illustrates verification intent, not runnable standalone code: `tokens`, `fixtures`, `jobRepository`, and `storageProbe` are hypothetical test helpers. In practice, check all side-effect-capable layers, reset state between tests, and verify no alternate path bypasses the policy.
 
-### 15.4. Evidence cần gắn với phiên bản thực tế
+### 15.4. Tie Evidence to Real Versions
 
-Một kết quả pass có giá trị khi xác định:
+A pass result is valid only when specifying:
 
-- Risk ID, requirement, control, claim và acceptance criteria.
-- Thiết kế, ADR, phiên bản API error contract và policy.
-- Commit, build ID, artifact digest, môi trường và cấu hình test.
-- Công cụ, version, dữ liệu mô phỏng, fault injection và thời điểm thực hiện.
-- Kết quả expected/actual, logs/traces được giảm nhạy cảm, DB/job/storage assertions.
-- Mức coverage, những trường hợp chưa thử, giả định và giới hạn.
-- Reviewer, finding status, remediation commit và retest result nếu có.
+- Risk ID, requirement, control, claim, and acceptance criteria.
+- Design, ADR, API error contract version, and policy.
+- Commit, build ID, artifact digest, environment, and test configuration.
+- Tools, versions, simulated data, fault injections, and timestamps.
+- Expected/actual outcomes, sanitized logs/traces, DB/job/storage assertions.
+- Coverage level, untested cases, assumptions, and limitations.
+- Reviewer, finding status, remediation commit, and retest result if applicable.
 
-Chỉ khi evidence gắn với build và môi trường liên quan mới nên kết luận claim đạt trong phạm vi tương ứng. Việc review code hoặc chụp dashboard không thay thế negative tests cho luồng xử lý lỗi.
+Only when evidence matches the relevant build and environment should claims pass within scope. Code review or dashboard screenshots never replace negative tests on error-handling paths.
 
-## 16. Hồ sơ finding và quyết định design review
+## 16. Finding Records and Design Review Decisions
 
-Khi phát hiện kiến trúc xử lý lỗi nguy hiểm, ghi finding đủ cụ thể để nhóm kỹ thuật sửa và reviewer xác nhận:
+When unsafe error-handling architecture is discovered, write findings specific enough for engineering fixes and reviewer verification:
 
 ```yaml
 review_id: "SDR-ERROR-DEMO-01"
-scope: "Export report API, worker và object storage"
+scope: "Export report API, worker, and object storage"
 design_version: "proposal-v3"
 finding:
   id: "F-ERR-01"
-  title: "Policy service timeout dẫn đến cho phép export"
-  risk_scenario: "Người dùng lợi dụng timeout để vượt kiểm tra quyền"
-  affected_asset: "Kết quả và dữ liệu học tập đa tenant"
-  severity: "HIGH (minh họa, cần đánh giá theo tiêu chí tổ chức)"
+  title: "Policy service timeout leads to permitting export"
+  risk_scenario: "User exploits timeout to bypass permission checks"
+  affected_asset: "Multi-tenant academic results and data"
+  severity: "HIGH (illustrative, must be assessed per organizational criteria)"
   current_status: "OPEN"
   owner: "report-service engineering lead"
   recommended_action:
-    - "Không coi timeout là allow"
-    - "Thiết kế fail-mode cho export dữ liệu nhạy cảm"
-    - "Ghi log với correlation ID, không lộ dữ liệu"
+    - "Never treat timeout as allow"
+    - "Design fail-mode for sensitive data exports"
+    - "Log with correlation ID without exposing data"
   verification_criteria:
-    - "Fault-injection test: policy timeout không tạo job"
-    - "Negative test: không sinh file hoặc database record trái quyền"
-    - "Review error response và audit event"
-  residual_risk: "Chưa kết luận cho đến khi remediation được kiểm chứng"
+    - "Fault-injection test: policy timeout creates no job"
+    - "Negative test: no unauthorized file or database record created"
+    - "Review error response and audit event"
+  residual_risk: "Inconclusive until remediation is verified"
   approval: "Required from authorized risk owner if exception requested"
 ```
 
-Đây là **record minh họa**, không phải finding thực tế. Một vấn đề cần **review và retest** trước khi coi là đã xử lý; nếu chấp nhận tạm thời, hồ sơ phải ghi risk owner, người phê duyệt đúng thẩm quyền, biện pháp bù đắp, thời hạn và điều kiện đánh giá lại.
+This is an **illustrative record**, not a real finding. Issues require **review and retest** before closure; if temporarily accepted, the record must identify the risk owner, authorized approver, compensating controls, expiration, and re-evaluation conditions.
 
-### Trạng thái review phù hợp
+### Appropriate Review Statuses
 
-| Trạng thái | Khi nào sử dụng? |
+| Status | When to Use |
 |---|---|
-| **Accepted within scope** | Thiết kế đã có cơ sở phù hợp với tiêu chí và những giả định được ghi |
-| **Accepted with conditions** | Có hành động bắt buộc và kiểm soát được, điều kiện được phê duyệt |
-| **Changes required** | Thiết kế có rủi ro không phù hợp hoặc fail-mode nguy hiểm |
-| **Insufficient information** | Không rõ side effects, transaction, retry hoặc quyền khi gặp lỗi |
-| **Escalated** | Vấn đề vượt thẩm quyền review hoặc ngưỡng risk của nhóm |
+| **Accepted within scope** | Design adequately meets criteria and documented assumptions |
+| **Accepted with conditions** | Mandatory controllable actions exist; conditions approved |
+| **Changes required** | Design carries unacceptable risks or dangerous fail-modes |
+| **Insufficient information** | Side effects, transactions, retries, or error permissions are unclear |
+| **Escalated** | Issue exceeds review group authority or risk threshold |
 
-**Approval thiết kế không đồng nghĩa phần mềm đã triển khai đáp ứng claim.** Kết quả design review cần liên kết với verification plan của development, CI/CD và vận hành.
+**Design approval does not mean deployed software satisfies claims.** Design review outcomes must link to development, CI/CD, and operational verification plans.
 
-## 17. Khi nào cần review lại error handling?
+## 17. When Must Error Handling Be Re-Reviewed?
 
-Luồng lỗi thay đổi khi:
+Error flows change when:
 
-- Chuyển từ synchronous API sang queue/worker.
-- Thêm service mới hoặc đổi nhà cung cấp identity, storage, payment, email.
-- Thay đổi cơ chế token, policy, role, tenant hoặc revocation.
-- Đổi transaction boundary, cache strategy, retry/circuit breaker.
-- Chuyển database, message broker, cloud hoặc thay đổi network gateway.
-- Mở thêm endpoint quản trị, export, bulk import hoặc API cho đối tác.
-- Có sự cố lộ dữ liệu qua lỗi, retry storm, mất audit hoặc duplicate side effect.
-- Có thay đổi error contract, thông điệp client hoặc logging/observability pipeline.
+- Moving from synchronous APIs to queues/workers.
+- Adding new services or switching identity, storage, payment, or email providers.
+- Changing token, policy, role, tenant, or revocation mechanisms.
+- Changing transaction boundaries, cache strategies, or retry/circuit-breaker configs.
+- Switching databases, message brokers, clouds, or network gateways.
+- Exposing new admin, export, bulk import, or partner APIs.
+- An incident leaks data via errors, causes a retry storm, loses audits, or creates duplicate side effects.
+- Changing error contracts, client messaging, or logging/observability pipelines.
 
-Review lại nên tập trung vào **delta thiết kế** và ảnh hưởng lan truyền tới những thành phần phụ thuộc. Nếu thay đổi worker làm việc theo cơ chế khác, test cũ ở controller chưa đủ để khẳng định invariant vẫn đúng.
+Re-reviews should focus on the **design delta** and cascading effects across dependent components. Changing how a worker operates means prior controller tests no longer prove invariants hold.
 
-## 18. Metrics và giám sát hiệu quả
+## 18. Metrics and Monitoring Effectiveness
 
-| Chỉ số | Cách dùng | Giới hạn |
+| Metric | Use | Limitations |
 |---|---|---|
-| **Sensitive error disclosure findings** | Theo dõi lỗi lộ thông tin qua API/log | Ít finding có thể do thiếu test |
-| **Unhandled exception rate** | Phát hiện lỗi ngoài dự kiến tăng đột biến | Cần phân biệt lỗi nghiệp vụ có kiểm soát |
-| **Auth deny without side effects** | Tỷ lệ test/kiểm tra chứng minh từ chối quyền không gây thao tác trái phép | Test coverage phải đại diện các đường chính |
-| **Timeout/retry rate** | Theo dõi dependency không ổn định và retry storm | Retry count cao không chỉ là lỗi downstream |
-| **Duplicate job prevention** | Số duplicate request và hiệu quả idempotency | Không chỉ đếm request mà kiểm tra trạng thái thực |
-| **DLQ age/depth** | Phát hiện lỗi không tự phục hồi và backlog kéo dài | Phải có owner/retention và xử lý payload an toàn |
-| **Partial-failure reconciliation latency** | Thời gian xử lý file/job/record ở trạng thái mơ hồ | Cần định nghĩa kết quả cuối và SLA |
-| **Error contract compliance** | Tỷ lệ API đúng status/code/schema | Không tự chứng minh không có lỗ hổng |
-| **Correlation coverage** | Tỷ lệ lỗi quan trọng liên kết được log/trace/audit | Không thay thế bảo vệ dữ liệu trong log |
-| **Critical failure-mode test coverage** | Tỷ lệ kịch bản lỗi trọng yếu có test còn mới | Cần đánh giá hiệu quả, không chỉ có test ID |
+| **Sensitive error disclosure findings** | Track leaks through APIs/logs | Few findings may reflect lack of testing |
+| **Unhandled exception rate** | Detect spikes in unexpected failures | Must separate controlled business errors |
+| **Auth deny without side effects** | Share of tests/checks proving denials perform no mutations | Test coverage must span primary paths |
+| **Timeout/retry rate** | Track unstable dependencies and retry storms | High retries are not solely downstream faults |
+| **Duplicate job prevention** | Duplicate request counts and idempotency efficacy | Inspect actual state, not just request counts |
+| **DLQ age/depth** | Spot unrecoverable failures and growing backlogs | Requires owners/retention and safe payload handling |
+| **Partial-failure reconciliation latency** | Time resolving files/jobs/records in ambiguous states | Needs defined end states and SLAs |
+| **Error contract compliance** | Share of APIs adhering to status/code/schema | Does not prove absence of vulnerabilities |
+| **Correlation coverage** | Share of critical errors linked across logs/traces/audits | Does not replace log data protection |
+| **Critical failure-mode test coverage** | Share of key failure scenarios with current tests | Must assess test quality, not just test IDs |
 
-**Không nên tối ưu số lỗi bằng cách nuốt exception hoặc đổi lỗi thành `200`.** Chỉ số phải phản ánh hành vi thực và khả năng phát hiện, khắc phục; giảm báo cáo lỗi không đồng nghĩa rủi ro giảm.
+**Never optimize error counts by swallowing exceptions or converting errors into `200`.** Metrics must reflect true behavior and detection/remediation capability; fewer reported errors do not equal lower risk.
 
-## 19. Sai lầm thường gặp và cách sửa
+## 19. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Trả `ex.getMessage()` hoặc stack trace ra ngoài | Lộ schema, PII, secret, topology | Error mapping có kiểm soát, redaction |
-| Mọi lỗi đều thành `500` | Client retry sai, thiếu khả năng phân loại | Error taxonomy và API contract |
-| Mọi lỗi đều trả `200` | Mất ngữ nghĩa giao thức và giám sát | Status phù hợp, job state rõ |
-| Authorization timeout thành allow | Vượt quyền khi hạ tầng lỗi | Fail-mode theo risk, kiểm chứng bằng fault injection |
-| Chỉ review `@RestControllerAdvice` | Bỏ sót gateway, security filter, worker | Review mọi error boundary |
-| Catch exception rồi bỏ qua | Trạng thái nghiệp vụ sai, mất dấu vết | Rethrow/map đúng, rollback/bù trừ |
-| Retry không giới hạn | DoS, tăng tải, duplicate actions | Timeout, budget, backoff, jitter, idempotency |
-| Chỉ kiểm tra HTTP code | Side effect có thể đã xảy ra | Assert DB, queue, storage, log/audit |
-| Dùng header client làm correlation ID đáng tin | Log injection, trace confusion | Tạo/validate ở server trust boundary |
-| Ghi toàn bộ request vào log lỗi | Rò rỉ dữ liệu, log vượt retention | Structured logs, minimization, masking |
-| Không thiết kế cleanup sau partial failure | File mồ côi, link còn truy cập | Reconciliation, TTL, quyền storage chặt |
-| Không review khi chuyển sang async | Lỗi duplicate, revocation và thứ tự trạng thái | Design delta review và failure tests |
+| Returning `ex.getMessage()` or stack traces externally | Exposes schemas, PII, secrets, topology | Controlled error mapping, redaction |
+| Turning every error into `500` | Bad client retries, poor classification | Error taxonomy and API contract |
+| Turning every error into `200` | Loses protocol semantics and monitoring | Proper statuses, clear job states |
+| Authorization timeout becomes allow | Privilege bypass on infra failures | Risk-based fail-mode, verified via fault injection |
+| Reviewing only `@RestControllerAdvice` | Misses gateway, security filters, workers | Review all error boundaries |
+| Catching exceptions and ignoring them | Corrupted business state, lost trails | Rethrow/map properly, rollback/compensate |
+| Unbounded retries | DoS, load amplification, duplicate actions | Timeouts, budgets, backoff, jitter, idempotency |
+| Checking HTTP status codes only | Side effects may already have occurred | Assert DB, queue, storage, logs/audits |
+| Trusting client headers as correlation IDs | Log injection, trace confusion | Generate/validate at server trust boundary |
+| Logging full requests on errors | Data leaks, retention violations | Structured logs, minimization, masking |
+| No cleanup design after partial failures | Orphaned files, accessible links | Reconciliation, TTL, strict storage rights |
+| Not re-reviewing when going async | Duplicate, revocation, and ordering bugs | Delta design reviews and failure tests |
 
-## 20. Checklist thực hành cho buổi review error handling
+## 20. Practical Checklist for Error Handling Review Sessions
 
-### Error contract và thông tin trả ra
+### Error Contracts and Outbound Information
 
-- [ ] Có phân loại validation, authentication, authorization, business, dependency và internal errors?
-- [ ] HTTP status, error code và message theo API contract nhất quán?
-- [ ] Public response không lộ stack trace, SQL, credential, PII, dữ liệu tenant khác?
-- [ ] Có chính sách chống resource/user enumeration phù hợp?
-- [ ] Client có cơ sở phân biệt retryable/non-retryable và trạng thái chưa rõ?
+- [ ] Validation, authentication, authorization, business, dependency, and internal errors classified?
+- [ ] HTTP statuses, error codes, and messages follow a consistent API contract?
+- [ ] Public responses omit stack traces, SQL, credentials, PII, and other tenants' data?
+- [ ] Appropriate anti-resource/user-enumeration policies defined?
+- [ ] Clients can distinguish retryable/non-retryable and indeterminate states?
 
-### Bảo vệ quyền và tính nhất quán
+### Protecting Privileges and Consistency
 
-- [ ] Lỗi xác thực/phân quyền không tạo side effect trước khi từ chối?
-- [ ] Có fail-mode rõ khi IdP, policy engine hoặc KMS không khả dụng?
-- [ ] Không dùng timeout hoặc exception như mặc định cấp quyền?
-- [ ] Transaction, rollback và side effects ngoài database đã được phân tích?
-- [ ] Retry có giới hạn và idempotency cho thao tác nhạy cảm?
-- [ ] Queue/worker có DLQ, chống xử lý trùng, trạng thái job và cleanup?
-- [ ] Truy cập file/report sau khi job hoàn thành vẫn được kiểm tra quyền?
+- [ ] Authn/authz errors create no side effects prior to denial?
+- [ ] Clear fail-modes defined when IdP, policy engine, or KMS is unavailable?
+- [ ] Timeouts or exceptions never default to granting permissions?
+- [ ] Transactions, rollbacks, and non-database side effects analyzed?
+- [ ] Bounded retries and idempotency enforced on sensitive operations?
+- [ ] Queues/workers have DLQs, duplicate prevention, job states, and cleanup?
+- [ ] File/report access post-completion still checks permissions?
 
-### Khả năng vận hành và assurance
+### Operability and Assurance
 
-- [ ] Logging/audit có correlation ID tin cậy, redaction, retention và access control?
-- [ ] Alert/runbook xác định owner khi lỗi không tự phục hồi?
-- [ ] Có sơ đồ các error boundaries: gateway, filter, controller, service, DB, worker?
-- [ ] Mỗi failure mode trọng yếu có requirement, claim và negative test?
-- [ ] Test kiểm tra response **và** side effects thực tế?
-- [ ] Evidence gắn design version, commit/build, môi trường và fault injection?
-- [ ] Findings có owner, hành động, hạn, retest và risk decision?
-- [ ] Trigger tái review đã được xác định khi kiến trúc thay đổi?
+- [ ] Logging/auditing has trusted correlation IDs, redaction, retention, and access control?
+- [ ] Alerts/runbooks assign owners for unrecoverable failures?
+- [ ] Error boundary diagram covers gateway, filters, controllers, services, DB, workers?
+- [ ] Each critical failure mode has requirements, claims, and negative tests?
+- [ ] Tests verify responses **and** actual side effects?
+- [ ] Evidence tied to design version, commit/build, environment, and fault injection?
+- [ ] Findings have owners, actions, deadlines, retests, and risk decisions?
+- [ ] Re-review triggers defined when architecture changes?
 
-Checklist giúp nhắc phạm vi. Một review có giá trị phải chứng minh các kịch bản rủi ro trọng yếu **được hiểu, được thiết kế cách xử lý và có tiêu chí kiểm chứng**.
+Checklists remind us of scope. A valuable review must prove material risk scenarios **are understood, designed for, and carry verifiable criteria**.
 
-## 21. Bài tập tình huống
+## 21. Scenario Exercise
 
-Một service Java/Spring Boot có endpoint tạo báo cáo:
+A Java/Spring Boot service exposes a report-creation endpoint:
 
-1. Gateway xác thực JWT.
-2. Controller nhận `tenantId` do client truyền.
-3. Service gọi `authorization-service` để kiểm tra quyền.
-4. Khi auth service timeout, code ghi warning rồi tiếp tục.
-5. Service gửi job vào queue.
-6. Worker đọc database và upload file.
-7. Nếu upload lỗi, worker log exception và đánh dấu job `COMPLETED` để tránh retry.
-8. API trả `200 OK` ngay sau khi nhận yêu cầu.
+1. Gateway validates JWT.
+2. Controller accepts `tenantId` passed by the client.
+3. Service calls `authorization-service` to check permissions.
+4. When the auth service times out, code logs a warning and continues.
+5. Service submits a job to a queue.
+6. Worker reads the database and uploads a file.
+7. If upload fails, the worker logs the exception and marks the job `COMPLETED` to avoid retries.
+8. API returns `200 OK` immediately upon receiving the request.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Liệt kê ít nhất năm điểm thất bại về security/integrity/availability trong thiết kế.
-2. Phân loại lỗi theo nhóm và xác định error contract phù hợp.
-3. Viết lại flow theo nguyên tắc fail-safe và quyền tối thiểu, tách API job acceptance khỏi job completion.
-4. Thiết kế cơ chế idempotency và cách xử lý message được giao lại.
-5. Đưa ra ba negative tests về authorization failure và hai tests về partial failure.
-6. Đề xuất cấu trúc audit event không làm lộ dữ liệu nhạy cảm.
-7. Viết một assurance claim về “không tạo job khi không xác minh được quyền”, cùng evidence và tiêu chí đạt.
-8. Nêu cách ghi finding nếu chưa có đủ thông tin về cách worker cleanup file mồ côi.
+1. List at least five security/integrity/availability failure points in the design.
+2. Classify errors by category and define an appropriate error contract.
+3. Rewrite the flow using fail-safe and least-privilege principles, separating API job acceptance from job completion.
+4. Design idempotency and redelivered-message handling.
+5. Propose three negative tests for authorization failures and two tests for partial failures.
+6. Propose an audit event structure that leaks no sensitive data.
+7. Write an assurance claim for "never create a job when permissions cannot be verified," along with evidence and passing criteria.
+8. Explain how to log a finding if insufficient information exists regarding how the worker cleans up orphaned files.
 
-**Gợi ý tự đánh giá:** Trả lời tốt phải chỉ ra rằng authentication ở gateway không thay thế object/tenant authorization; timeout không được mặc định allow; worker không được tin tenant do client tự chọn; upload lỗi không thể đánh dấu completed; client không được hiểu việc nhận job là báo cáo đã tạo xong; retry cần idempotency, state machine và bằng chứng side effects.
+**Self-assessment guidance:** Sound answers point out that gateway authentication does not replace object/tenant authorization; timeouts must never default to allow; workers must never trust client-selected tenants; failed uploads cannot be marked completed; clients must not mistake job acceptance for report completion; retries require idempotency, state machines, and side-effect evidence.
 
-## 22. Câu hỏi tự ôn tập
+## 22. Self-Review Questions
 
-1. Vì sao error handling là một phần của security architecture chứ không chỉ xử lý ngoại lệ trong code?
-2. Phân biệt public error message, internal diagnostic log và security audit event.
-3. Lỗi `401`, `403`, `404` và `503` cần được cân nhắc ra sao khi liên quan quyền và resource enumeration?
-4. Tại sao `@RestControllerAdvice` không xử lý được mọi lỗi trong Spring Security filter chain và background worker?
-5. Điều gì có thể xảy ra khi client retry một request ghi sau `504 Gateway Timeout`?
-6. Transactional outbox giải quyết vấn đề nào, và vì sao consumer vẫn cần idempotency?
-7. Khi nào nên dùng fail-closed hoặc degraded mode thay vì fail-open?
-8. Test cho authorization denial cần kiểm tra thêm những trạng thái nào ngoài HTTP status?
-9. Bằng chứng nào có thể chứng minh không có file export lộ ra sau worker crash?
-10. Những thay đổi kiến trúc nào làm mất hiệu lực kết luận review error handling cũ?
+1. Why is error handling part of security architecture rather than merely code-level exception handling?
+2. Distinguish public error messages, internal diagnostic logs, and security audit events.
+3. How should `401`, `403`, `404`, and `503` be weighed concerning permissions and resource enumeration?
+4. Why cannot `@RestControllerAdvice` catch all errors in Spring Security filter chains and background workers?
+5. What can happen when a client retries a write request after `504 Gateway Timeout`?
+6. What problem does transactional outbox solve, and why do consumers still need idempotency?
+7. When should fail-closed or degraded modes be used instead of fail-open?
+8. Which states beyond HTTP status must authorization-denial tests inspect?
+9. What evidence can prove no export files leaked after a worker crash?
+10. Which architectural changes invalidate prior error-handling review conclusions?
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-- **Review error handling** đánh giá hệ thống giữ mục tiêu bảo mật như thế nào trong **failure paths**, không chỉ trong happy path.
-- Error contract cần rõ nhưng không tiết lộ secret, dữ liệu trái quyền hoặc chi tiết nội bộ; các lớp gateway, security filters, controller, service và worker đều cần được xét.
-- Lỗi xác thực và phân quyền phải **không tạo side effects trái phép**. Khi không xác minh được điều kiện bắt buộc, cần áp dụng fail-mode đã thiết kế theo rủi ro.
-- Partial failure, timeout và retry trong hệ thống phân tán đòi hỏi transaction boundary, idempotency, state machine, cleanup và cơ chế phục hồi.
-- Logging, correlation và audit phải giúp truy vết mà không tạo nguồn rò rỉ thông tin.
-- Security assurance liên kết **risk → requirement → design control → claim → negative tests → evidence → finding → decision**.
-- Một thiết kế được review không chứng minh implementation đã đúng; cần kiểm thử và thu thập evidence trên đúng bản build, cấu hình và môi trường.
+- **Error handling review** evaluates how a system preserves security objectives along **failure paths**, not just the happy path.
+- Error contracts must be clear without exposing secrets, unauthorized data, or internal details; gateways, security filters, controllers, services, and workers all need examination.
+- Authentication and authorization failures must **produce no unauthorized side effects**. When mandatory conditions cannot be verified, apply risk-based designed fail-modes.
+- Partial failures, timeouts, and retries in distributed systems require transaction boundaries, idempotency, state machines, cleanup, and recovery mechanisms.
+- Logging, correlation, and auditing must enable traceability without becoming information-leakage sources.
+- Security assurance links **risk → requirement → design control → claim → negative tests → evidence → finding → decision**.
+- A reviewed design does not prove implementation correctness; test and collect evidence against the exact build, configuration, and environment.
 
-### Tài liệu tham khảo định hướng
+### Guiding References
 
-- **OWASP Error Handling Cheat Sheet:** nguyên tắc xử lý lỗi, quản lý thông tin trong response và logging.
-- **OWASP Logging Cheat Sheet:** sự kiện cần ghi, cấu trúc log, bảo vệ dữ liệu và chống log injection.
-- **OWASP REST Security Cheat Sheet:** kiểm soát truy cập, mã lỗi và bảo mật API.
-- **OWASP Application Security Verification Standard (ASVS):** tham chiếu yêu cầu và tiêu chí kiểm chứng bảo mật ứng dụng.
-- **RFC 9457 — Problem Details for HTTP APIs:** định dạng truyền tải thông tin về lỗi cho HTTP API.
-- **NIST SP 800-218 — Secure Software Development Framework (SSDF):** phát triển an toàn và xác minh trong SDLC.
-- **NIST SP 800-53 — Security and Privacy Controls:** tham chiếu controls cho access control, audit, resilience và integrity.
+- **OWASP Error Handling Cheat Sheet:** principles for error handling, managing response details, and logging.
+- **OWASP Logging Cheat Sheet:** events to log, log structuring, data protection, and log-injection prevention.
+- **OWASP REST Security Cheat Sheet:** access control, error codes, and API security.
+- **OWASP Application Security Verification Standard (ASVS):** reference for application security requirements and verification criteria.
+- **RFC 9457 — Problem Details for HTTP APIs:** standard format for conveying error details in HTTP APIs.
+- **NIST SP 800-218 — Secure Software Development Framework (SSDF):** secure development and verification in the SDLC.
+- **NIST SP 800-53 — Security and Privacy Controls:** control references for access control, auditing, resilience, and integrity.
 
-Các nguồn tham khảo cung cấp nguyên tắc chung. Khi áp dụng, cần dùng phiên bản tài liệu phù hợp, xem xét đặc tính nghiệp vụ, đánh giá rủi ro theo bối cảnh và kiểm chứng hành vi lỗi trên hệ thống thực tế.
+Reference sources provide general principles. When applying them, consult the appropriate document versions, account for business specifics, evaluate contextual risk, and verify failure behaviors on the actual system.

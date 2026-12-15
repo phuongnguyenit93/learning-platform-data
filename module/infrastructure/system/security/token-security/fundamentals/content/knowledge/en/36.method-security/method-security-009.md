@@ -1,60 +1,60 @@
-# Deny by default trong method security
+# Deny by default in method security
 
-**Deny by default** (mặc định từ chối) là nguyên tắc thiết kế trong đó một thao tác chỉ được phép khi hệ thống tìm thấy chính sách cấp quyền rõ ràng và xác minh được mọi điều kiện cần thiết. Nếu không có quy tắc phù hợp, danh tính chưa được xác thực, thiếu quyền, thiếu dữ liệu cần kiểm tra hoặc thành phần quyết định quyền gặp lỗi, kết quả phải là từ chối.
+**Deny by default** is a design principle in which an operation is allowed only when the system finds an explicit granting policy and verifies all required conditions. If no matching rule exists, identity is unauthenticated, permissions are missing, required verification data is absent, or the policy decision component fails, the result must be denial.
 
-Trong ứng dụng Java, method security áp dụng nguyên tắc này tại ranh giới của phương thức nghiệp vụ. Một API có thể được bảo vệ ở tầng HTTP, nhưng cùng một service vẫn có thể được gọi từ một controller khác, một message listener, một tác vụ nền hoặc một thành phần nội bộ. Bảo vệ phương thức giúp kiểm tra quyền ngay tại nơi thực hiện hành động quan trọng, bất kể lời gọi đến từ đâu.
+In Java applications, method security applies this principle at the business method boundary. An API may be protected at the HTTP layer, yet the same service can also be called from another controller, a message listener, a background job, or an internal component. Protecting the method enforces permission checks right where the critical action executes, regardless of where the call originated.
 
-Chủ đề này liên quan trực tiếp đến vòng đời token bảo mật. Access token cung cấp danh tính và các quyền đã được cấp; method security sử dụng những thông tin đã được xác thực đó để quyết định người gọi có được thực hiện hành động cụ thể hay không. Token hợp lệ không đồng nghĩa với việc người sở hữu token được phép gọi mọi phương thức.
+This topic connects directly to the security token lifecycle. Access tokens provide verified identity and granted permissions; method security uses that verified information to decide whether the caller may perform a specific action. A valid token does not imply the token holder is permitted to invoke every method.
 
-## 1. Vì sao cần mặc định từ chối?
+## 1. Why is deny by default necessary?
 
-Xác thực (authentication) trả lời câu hỏi **người gọi là ai**. Phân quyền (authorization) trả lời câu hỏi **người gọi được phép làm gì**. Hai bước này có liên quan nhưng không thay thế nhau.
+Authentication answers the question **who is the caller**. Authorization answers the question **what is the caller permitted to do**. These two steps are related but do not replace each other.
 
-Ví dụ, một access token có chữ ký hợp lệ, chưa hết hạn và được phát hành bởi đúng authorization server có thể xác định người gọi là `user-42`. Điều đó chưa chứng minh `user-42` được xem mọi đơn hàng, thay đổi trạng thái thanh toán hay truy cập dữ liệu thuộc tenant khác. Những quyết định đó cần chính sách phân quyền phù hợp với hành động và tài nguyên.
+For example, an access token with a valid signature, unexpired lifetime, and trusted issuer may identify the caller as `user-42`. That does not prove `user-42` may view all orders, change payment states, or access data belonging to another tenant. Those decisions require authorization policies aligned with the action and resource.
 
-Nếu hệ thống mặc định cho phép, một phương thức mới có thể vô tình trở thành đường truy cập không được bảo vệ. Điều này thường xảy ra khi:
+If a system allows by default, a new method can accidentally become an unprotected access path. This commonly happens when:
 
-- Một developer thêm phương thức nghiệp vụ nhưng quên khai báo quyền.
-- Một controller mới gọi lại service vốn chỉ được gọi từ một luồng đã có kiểm tra quyền.
-- Một phương thức được dùng bởi cả HTTP request và message consumer, trong khi chỉ tầng HTTP có quy tắc bảo vệ.
-- Một quyền hoặc claim không xuất hiện trong token nhưng mã xử lý lại coi giá trị thiếu là quyền mặc định.
-- Một dịch vụ kiểm tra quyền bị lỗi và ứng dụng tiếp tục xử lý như thể đã được cấp quyền.
+- A developer adds a business method and forgets to declare permissions.
+- A new controller invokes a service that previously had only been called from a path with permission checks.
+- A method is used by both HTTP requests and a message consumer while only the HTTP layer has protection rules.
+- A permission or claim is absent from the token, yet handler code treats the missing value as a default grant.
+- An authorization check service fails and the application continues processing as if permission had been granted.
 
-Với deny by default, những tình huống chưa có chính sách rõ ràng sẽ không tự mở quyền. Developer phải chủ động xác định hành động nào được phép và điều kiện nào cần thỏa mãn.
+With deny by default, cases without an explicit policy do not automatically open access. Developers must intentionally specify which actions are allowed and which conditions must be satisfied.
 
-## 2. Mô hình quyết định quyền tại ranh giới phương thức
+## 2. Authorization decision model at the method boundary
 
-Một quyết định phân quyền thường cần kết hợp các yếu tố sau:
+An authorization decision typically combines the following elements:
 
-| Yếu tố | Câu hỏi cần trả lời | Ví dụ |
+| Element | Question to answer | Example |
 | --- | --- | --- |
-| Principal | Ai đang gọi? | `user-42`, service account hoặc người dùng đã đăng nhập |
-| Action | Người gọi muốn làm gì? | `orders.read`, `orders.update`, `payments.refund` |
-| Resource | Hành động áp dụng lên dữ liệu nào? | Đơn hàng `order-91` |
-| Authority | Token hoặc identity có quyền gì? | `SCOPE_orders.read`, `ROLE_SUPPORT` |
-| Context | Điều kiện bổ sung có thỏa mãn không? | Đúng tenant, là chủ sở hữu, đơn hàng đang ở trạng thái cho phép |
-| Default | Không đủ bằng chứng thì xử lý thế nào? | Từ chối |
+| Principal | Who is calling? | `user-42`, a service account, or a logged-in user |
+| Action | What does the caller want to do? | `orders.read`, `orders.update`, `payments.refund` |
+| Resource | Which data does the action target? | Order `order-91` |
+| Authority | Which permissions does the token or identity hold? | `SCOPE_orders.read`, `ROLE_SUPPORT` |
+| Context | Are additional conditions satisfied? | Matching tenant, is owner, order is in an eligible state |
+| Default | How to handle insufficient evidence? | Deny |
 
-Luồng xử lý tổng quát:
+General processing flow:
 
 ```mermaid
 flowchart TD
-    A[Request hoặc lời gọi nội bộ] --> B[Xác thực danh tính]
-    B -->|Không hợp lệ| D[Từ chối]
-    B -->|Hợp lệ| C[Kiểm tra token và tạo Authentication]
-    C --> E[Method security chặn lời gọi phương thức]
-    E --> F{Có chính sách cho phép rõ ràng?}
-    F -->|Có, mọi điều kiện đều đúng| G[Thực thi phương thức]
-    F -->|Không, thiếu quyền hoặc có lỗi| D
+    A[Request or internal call] --> B[Authenticate identity]
+    B -->|Invalid| D[Deny]
+    B -->|Valid| C[Verify token and create Authentication]
+    C --> E[Method security intercepts method call]
+    E --> F{Explicit allowing policy exists?}
+    F -->|Yes, all conditions true| G[Execute method]
+    F -->|No, missing permission or error| D
 ```
 
-Ở tầng web, request chưa được xác thực thường nhận phản hồi `401 Unauthorized`. Người gọi đã xác thực nhưng không đủ quyền thường nhận `403 Forbidden`. Ở tầng method security, framework có thể ném ngoại lệ phân quyền; tầng xử lý bảo mật của ứng dụng chuyển ngoại lệ đó thành phản hồi phù hợp nếu lời gọi đến từ HTTP.
+At the web layer, unauthenticated requests typically receive `401 Unauthorized`. Authenticated callers lacking sufficient permissions typically receive `403 Forbidden`. At the method security layer, the framework may throw an authorization exception; the application's security exception handling translates that exception into the appropriate response if the call came over HTTP.
 
-Điểm cốt lõi là quyết định phải **fail closed**: không có bằng chứng cấp quyền thì không thực thi hành động. Không được biến claim bị thiếu, kết quả kiểm tra không xác định hoặc lỗi kết nối tới dịch vụ chính sách thành một lần cho phép.
+The core point is that decisions must **fail closed**: without proof of authorization, do not execute the action. Never turn a missing claim, an indeterminate check result, or a policy-service connection error into a grant.
 
-## 3. Method security trong Spring Security
+## 3. Method security in Spring Security
 
-Spring Security hỗ trợ bảo vệ lời gọi phương thức bằng các annotation như `@PreAuthorize` và `@PostAuthorize`. Cấu hình `@EnableMethodSecurity` bật method security; mặc định tính năng pre/post authorization được bật.
+Spring Security supports protecting method calls with annotations such as `@PreAuthorize` and `@PostAuthorize`. `@EnableMethodSecurity` enables method security; pre/post authorization is enabled by default.
 
 ```java
 @Configuration
@@ -63,9 +63,9 @@ public class MethodSecurityConfiguration {
 }
 ```
 
-`@PreAuthorize` kiểm tra biểu thức trước khi thân phương thức chạy. Đây thường là lựa chọn phù hợp cho các thao tác đọc, cập nhật, xóa hoặc thực hiện nghiệp vụ có tác động dữ liệu.
+`@PreAuthorize` evaluates an expression before the method body runs. It is typically the right choice for reading, updating, deleting, or executing business operations that affect data.
 
-Ví dụ sau đặt chính sách từ chối ở cấp lớp làm mặc định. Mỗi phương thức được phép sử dụng phải khai báo một chính sách `@PreAuthorize` cụ thể:
+The following example sets a class-level deny policy as the default. Every method permitted to be called must declare a specific `@PreAuthorize` policy:
 
 ```java
 @Service
@@ -87,46 +87,46 @@ public class OrderService {
         return orderRepository.save(order);
     }
 
-    // Không có chính sách cho phép riêng nên kế thừa mặc định denyAll().
+    // No method-specific grant policy, so it inherits the class-level denyAll().
     public void rebuildInternalProjection() {
-        // Công việc nội bộ cần được cấp quyền rõ ràng trước khi mở cho caller.
+        // Internal task must be explicitly authorized before opening to callers.
     }
 }
 ```
 
-Trong ví dụ, phương thức có `@PreAuthorize` riêng được đánh giá theo biểu thức của chính phương thức đó. Phương thức chưa khai báo chính sách riêng tiếp tục chịu quy tắc `denyAll()` ở cấp lớp. Cách tổ chức này khiến việc thêm một phương thức mới không tự tạo ra quyền truy cập mới.
+In this example, methods with their own `@PreAuthorize` are evaluated using their own expression. Methods without a method-specific policy remain subject to the class-level `denyAll()` rule. This structure ensures adding a new method does not implicitly create new access paths.
 
-Biểu thức `hasAuthority('SCOPE_orders.read')` kiểm tra authority có tên chính xác. Với OAuth 2.0 resource server, Spring Security thường ánh xạ scope thành authority có tiền tố `SCOPE_`, vì vậy scope `orders.read` được kiểm tra bằng `SCOPE_orders.read`. Nếu ứng dụng tự ánh xạ claim hoặc dùng một quy ước khác, biểu thức phải khớp với authority thực tế trong `Authentication`.
+`hasAuthority('SCOPE_orders.read')` checks for an exact authority name. With an OAuth 2.0 resource server, Spring Security typically maps scopes to authorities prefixed with `SCOPE_`, so scope `orders.read` is checked as `SCOPE_orders.read`. If the application maps claims manually or uses a different convention, the expression must match the actual authority in `Authentication`.
 
-`#orderId` tham chiếu tham số phương thức. Để Spring phân giải được tên tham số, cần cấu hình biên dịch và metadata tham số phù hợp, hoặc dùng cơ chế đặt tên tham số được Spring Security hỗ trợ. Không nên viết biểu thức dựa trên một tên tham số mà runtime không thể phân giải.
+`#orderId` references a method parameter. For Spring to resolve parameter names, configure appropriate compilation settings and parameter metadata, or use a parameter-naming annotation supported by Spring Security. Do not write expressions relying on a parameter name that cannot be resolved at runtime.
 
-### 3.1. Quyền ở cấp lớp và cấp phương thức
+### 3.1. Class-level and method-level rules
 
-Quy tắc ở cấp lớp hữu ích để thiết lập mặc định cho toàn bộ service. Quy tắc ở cấp phương thức mô tả chính xác hành động được phép. Mỗi phương thức mở quyền nên dùng điều kiện hẹp nhất đáp ứng nghiệp vụ.
+Class-level rules are useful for establishing a default across an entire service. Method-level rules describe the exact permitted action. Each opened method should use the narrowest condition that satisfies business requirements.
 
-Một số nguyên tắc khi tổ chức annotation:
+Principles when organizing annotations:
 
-- Đặt mặc định `denyAll()` ở service chứa các thao tác nhạy cảm.
-- Thêm `@PreAuthorize` cho từng phương thức thực sự cần được gọi.
-- Tránh biểu thức quá rộng như cho phép mọi người dùng đã đăng nhập thực hiện mọi thao tác.
-- Không dựa vào tên phương thức, URL hoặc giao diện người dùng để thay thế một chính sách phân quyền.
-- Khi thay đổi hoặc ghi dữ liệu, kiểm tra quyền trước khi thực hiện side effect.
+- Place a default `denyAll()` on services containing sensitive operations.
+- Add `@PreAuthorize` to each method that genuinely needs to be invoked.
+- Avoid overly broad expressions such as letting every logged-in user perform every action.
+- Never rely on method names, URLs, or the UI in place of an authorization policy.
+- When modifying or writing data, check permissions before performing side effects.
 
-Method security của Spring hoạt động thông qua cơ chế proxy/interceptor. Lời gọi phải đi qua proxy bảo mật để interceptor có thể kiểm tra quyền. Vì vậy, lời gọi nội bộ từ một phương thức sang phương thức khác trên cùng đối tượng (`this.someMethod()`) có thể bỏ qua proxy và không kích hoạt kiểm tra như mong đợi. Nên tổ chức phương thức được bảo vệ ở một bean có ranh giới gọi rõ ràng, hoặc thiết kế luồng gọi để đi qua proxy.
+Spring method security works via a proxy/interceptor mechanism. Calls must pass through the security proxy so the interceptor can evaluate permissions. Therefore, internal calls from one method to another on the same object (`this.someMethod()`) can bypass the proxy and fail to trigger checks as expected. Organize protected methods into beans with clear call boundaries, or structure call flows to pass through the proxy.
 
-## 4. Phân biệt role, scope và quyền trên tài nguyên
+## 4. Distinguishing roles, scopes, and resource permissions
 
-Role, scope và quyền truy cập tài nguyên giải quyết các câu hỏi khác nhau. Không nên dùng một role rộng để thay thế mọi điều kiện phân quyền.
+Roles, scopes, and resource access permissions address different questions. Do not use a broad role to replace all authorization conditions.
 
-| Loại quyền | Mục đích | Ví dụ |
+| Permission type | Purpose | Example |
 | --- | --- | --- |
-| Role | Nhóm chức năng hoặc trách nhiệm của người dùng | `ROLE_SUPPORT`, `ROLE_ADMIN` |
-| OAuth scope | Phạm vi mà client được cấp để gọi resource server | `orders.read`, `orders.write` |
-| Quyền trên tài nguyên | Kiểm tra người gọi có thể thao tác trên một đối tượng cụ thể hay không | Chủ sở hữu đơn hàng, đúng tenant, được phân công xử lý |
+| Role | Functional group or user responsibility | `ROLE_SUPPORT`, `ROLE_ADMIN` |
+| OAuth scope | Scope granted to a client for calling a resource server | `orders.read`, `orders.write` |
+| Resource permission | Checks whether the caller can operate on a specific object | Order owner, matching tenant, assigned case handler |
 
-Một nhân viên hỗ trợ có thể có role `ROLE_SUPPORT`, nhưng điều đó không nhất thiết cho phép họ đọc mọi dữ liệu khách hàng. Một access token có scope `orders.read` có thể cho phép gọi chức năng đọc đơn hàng, nhưng vẫn cần kiểm tra đơn hàng thuộc tenant hoặc phạm vi mà principal được phép truy cập.
+A support agent may hold `ROLE_SUPPORT`, yet that does not inherently allow them to read all customer data. An access token with `orders.read` scope may permit invoking the order-reading capability, yet you must still verify the order belongs to a tenant or scope the principal is permitted to access.
 
-Có thể đặt logic kiểm tra tài nguyên trong một bean chuyên trách:
+Resource check logic can be placed in a dedicated bean:
 
 ```java
 @Component("orderAuthorization")
@@ -153,8 +153,8 @@ public class OrderAuthorization {
     }
 
     private String currentTenant(Authentication authentication) {
-        // Lấy tenant từ context đã được xác thực và kiểm soát của ứng dụng.
-        // Không lấy tenant tùy ý từ request body để quyết định quyền.
+        // Obtain tenant from the application's verified, controlled context.
+        // Do not take an arbitrary tenant from the request body to decide permissions.
         return TenantContext.requireTenantId();
     }
 
@@ -165,54 +165,54 @@ public class OrderAuthorization {
 }
 ```
 
-Đây là ví dụ minh họa cách tách chính sách ra khỏi service. Trong hệ thống thực tế, cần thống nhất nguồn tenant, cách biểu diễn principal và quy tắc truy cập của bộ phận hỗ trợ. Nếu không tìm thấy tài nguyên, không xác định được tenant hoặc không chứng minh được quan hệ sở hữu, phương thức phải trả về `false` để từ chối.
+This illustrates separating policy from the service. In a real system, standardize the tenant source, principal representation, and support access rules. If the resource is missing, tenant cannot be determined, or ownership cannot be proved, the method must return `false` to deny access.
 
-Không nên chỉ dựa vào `@PostAuthorize` để bảo vệ một thao tác có side effect. `@PostAuthorize` chạy sau khi phương thức đã thực thi; nếu thân phương thức đã ghi dữ liệu hoặc gửi lệnh ra hệ thống khác thì việc từ chối sau đó không thể tự hoàn tác tác động. Dùng `@PreAuthorize` cho kiểm tra quyền cần hoàn tất trước hành động. `@PostAuthorize` có thể hữu ích để kiểm tra kết quả trả về, nhưng không thay thế kiểm tra trước khi thay đổi trạng thái.
+Do not rely solely on `@PostAuthorize` to protect operations with side effects. `@PostAuthorize` runs after the method executes; if the method body already wrote data or dispatched commands to external systems, denying afterward cannot automatically undo those effects. Use `@PreAuthorize` for checks that must complete before the action. `@PostAuthorize` can be useful for inspecting return values, not as a substitute for pre-mutation checks.
 
-## 5. Kết nối method security với access token
+## 5. Connecting method security to access tokens
 
-Method security không tự xác minh chữ ký JWT hoặc gọi introspection endpoint. Nó sử dụng `Authentication` đã được cơ chế xác thực của ứng dụng tạo ra. Vì vậy, chất lượng quyết định phân quyền phụ thuộc vào việc token được kiểm tra và ánh xạ đúng trước đó.
+Method security does not verify JWT signatures or call introspection endpoints itself. It relies on the `Authentication` produced by the application's authentication layer. Thus, authorization decision quality depends on properly verifying and mapping tokens beforehand.
 
-### 5.1. JWT access token
+### 5.1. JWT access tokens
 
-Với JWT, resource server cần xác minh chữ ký theo cấu hình tin cậy và kiểm tra các thuộc tính cần thiết, thường gồm:
+For JWTs, the resource server must verify the signature per trusted configuration and check required properties, typically including:
 
-- `iss` (issuer): token được phát hành bởi authorization server được tin cậy.
-- `aud` (audience): token được phát hành cho resource server hoặc API đang xử lý.
-- `exp` và `nbf`: token còn trong khoảng thời gian hiệu lực.
-- Thuật toán ký: chỉ chấp nhận thuật toán phù hợp với cấu hình tin cậy; không để header do token cung cấp tự quyết định một thuật toán yếu hoặc ngoài chính sách.
-- Các claim dùng để ánh xạ quyền: chỉ sử dụng sau khi token đã vượt qua các bước xác minh.
+- `iss` (issuer): the token was issued by a trusted authorization server.
+- `aud` (audience): the token was issued for the resource server or API handling the request.
+- `exp` and `nbf`: the token is within its validity window.
+- Signing algorithm: accept only algorithms matching trusted configuration; never let token-supplied headers dictate weak or out-of-policy algorithms.
+- Claims used to map authorities: consume only after the token passes verification steps.
 
-Sau xác minh, resource server chuyển scope hoặc claim quyền thành authorities trong `Authentication`. Method security kiểm tra những authorities này và có thể kết hợp chúng với thông tin tài nguyên được lấy từ hệ thống dữ liệu.
+After verification, the resource server maps scopes or permission claims into authorities in `Authentication`. Method security inspects these authorities and can combine them with resource attributes retrieved from the data layer.
 
-Một JWT hợp lệ chỉ chứng minh token đáp ứng điều kiện xác thực đã cấu hình. Nó không chứng minh người gọi có quyền với mọi đối tượng. Ví dụ, `SCOPE_orders.read` có thể cho phép gọi chức năng đọc đơn hàng, nhưng `OrderAuthorization` vẫn phải kiểm tra tenant và quan hệ sở hữu của `orderId`.
+A valid JWT only proves the token satisfies configured authentication checks. It does not prove the caller has permission on every object. For instance, `SCOPE_orders.read` may allow calling the order-reading capability, while `OrderAuthorization` must still check the `orderId`'s tenant and ownership.
 
-### 5.2. Opaque access token
+### 5.2. Opaque access tokens
 
-Opaque token không chứa bộ claim tự mô tả có thể được resource server tự xác minh như JWT. Resource server thường kiểm tra token qua introspection endpoint hoặc cơ chế xác minh tập trung tương đương. Kết quả xác minh cung cấp trạng thái token và các thông tin như subject, scope, audience hoặc thời hạn theo hợp đồng của authorization server.
+Opaque tokens do not contain self-describing claims that a resource server can verify offline like JWTs. Resource servers typically verify them via an introspection endpoint or equivalent centralized verification mechanism. The verification result supplies token status and metadata such as subject, scope, audience, or expiration per the authorization server's contract.
 
-Sau khi có `Authentication` và authorities đáng tin cậy, cách dùng method security vẫn tương tự. Sự khác biệt nằm ở cơ chế xác minh token và cập nhật trạng thái thu hồi, không nằm ở nguyên tắc cấp quyền tại phương thức.
+Once trusted `Authentication` and authorities are constructed, method security usage remains the same. Differences lie in token verification and revocation status updates, not in method-level authorization principles.
 
-### 5.3. Access token và refresh token
+### 5.3. Access tokens and refresh tokens
 
-Access token được gửi tới resource server để truy cập API trong phạm vi được cấp. Refresh token được gửi tới authorization server để xin access token mới theo quy trình cấp token. Refresh token không nên được chấp nhận như access token tại các API nghiệp vụ.
+Access tokens are sent to resource servers to access APIs within granted scopes. Refresh tokens are sent to authorization servers to request new access tokens under token-issuance flows. Refresh tokens should not be accepted as access tokens at business APIs.
 
-Method security phải chạy trên danh tính và authorities của access token đã được xác thực. Không dùng sự hiện diện của refresh token, một chuỗi token bất kỳ hoặc dữ liệu do client tự gửi làm bằng chứng cấp quyền.
+Method security must operate on the identity and authorities of a verified access token. Never treat the presence of a refresh token, an arbitrary token string, or client-supplied data as proof of authorization.
 
-### 5.4. Thu hồi token và thời hạn quyền
+### 5.4. Token revocation and permission lifetime
 
-Với JWT access token tự chứa, việc thu hồi ở authorization server không nhất thiết làm mọi resource server lập tức ngừng chấp nhận token đã phát hành. Token có thể tiếp tục hợp lệ đến khi hết hạn nếu hệ thống không có cơ chế kiểm tra trạng thái bổ sung. Opaque token introspection có thể phản ánh trạng thái thu hồi theo thời điểm introspection và chính sách cache.
+With self-contained JWT access tokens, revocation at the authorization server does not necessarily cause all resource servers to stop accepting issued tokens immediately. Tokens may remain valid until expiration if the system lacks additional state checks. Opaque token introspection can reflect revocation status subject to introspection timing and caching policy.
 
-Method security quyết định một lời gọi có được phép dựa trên `Authentication` hiện tại; nó không tự biến một JWT còn hợp lệ thành token đã bị thu hồi. Với nghiệp vụ cần thu hồi nhanh, cần thiết kế thêm cơ chế phù hợp như access token có thời hạn ngắn, introspection, denylist theo `jti`, phiên bản quyền hoặc kiểm tra trạng thái tập trung. Cơ chế được chọn phải cân bằng yêu cầu độ trễ, khả năng sẵn sàng và thời gian thu hồi tối đa chấp nhận được.
+Method security decides whether a call is allowed based on the current `Authentication`; it does not automatically invalidate a still-valid JWT. For business requirements needing rapid revocation, design appropriate mechanisms such as short-lived access tokens, introspection, `jti` denylists, permission versioning, or centralized state checks. The chosen mechanism must balance latency, availability, and maximum acceptable revocation delay.
 
-## 6. Kết hợp bảo vệ ở tầng HTTP và tầng method
+## 6. Combining protection at the HTTP and method layers
 
-Hai tầng bảo vệ giải quyết hai ranh giới khác nhau:
+The two protection layers address distinct boundaries:
 
-- HTTP authorization kiểm soát request đi vào ứng dụng theo endpoint, method HTTP hoặc nhóm route.
-- Method security kiểm soát việc gọi các phương thức nghiệp vụ, kể cả khi caller không đi qua một endpoint HTTP.
+- HTTP authorization controls requests entering the application by endpoint, HTTP method, or route group.
+- Method security controls invocation of business methods, even when the caller does not arrive via an HTTP endpoint.
 
-Có thể thiết lập mặc định từ chối ở tầng HTTP bằng `anyRequest().denyAll()` sau khi khai báo tường minh các route được phép:
+You can configure deny by default at the HTTP layer using `anyRequest().denyAll()` after explicitly declaring permitted routes:
 
 ```java
 @Bean
@@ -228,54 +228,54 @@ SecurityFilterChain applicationSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Trong ví dụ này, health endpoint được công khai, route đơn hàng yêu cầu danh tính đã xác thực, còn route chưa được khai báo bị từ chối. Các quyền chi tiết theo thao tác và tài nguyên tiếp tục được kiểm tra trong service bằng method security.
+In this example, the health endpoint is public, order routes require an authenticated identity, and undeclared routes are denied. Fine-grained operation and resource permissions are then enforced inside the service via method security.
 
-Không nên hiểu việc route đã yêu cầu xác thực là mọi thao tác phía sau đều được phép. Ví dụ, `GET /api/orders/{id}` và `DELETE /api/orders/{id}` có thể cần scope khác nhau; việc đọc một đơn hàng cũng có thể cần kiểm tra tenant hoặc chủ sở hữu. Những điều kiện đó thuộc chính sách cụ thể của phương thức nghiệp vụ.
+Do not assume that requiring authentication on a route makes all downstream operations permitted. For example, `GET /api/orders/{id}` and `DELETE /api/orders/{id}` may require different scopes; reading an order may also require tenant or ownership checks. Those conditions belong to the business method's policy.
 
-## 7. Xử lý lỗi theo hướng fail closed
+## 7. Fail-closed error handling
 
-Một hệ thống deny by default cần giữ hành vi từ chối trong cả những trường hợp không bình thường:
+A deny-by-default system must maintain denial behavior even in abnormal cases:
 
-1. **Không có `Authentication`:** từ chối. Không tự tạo principal mặc định có quyền.
-2. **Không có authority cần thiết:** từ chối. Không thay giá trị thiếu bằng role quản trị hoặc scope rộng.
-3. **Không tìm thấy tài nguyên hoặc quan hệ sở hữu:** từ chối theo chính sách. Tránh trả về dữ liệu trước khi hoàn tất kiểm tra.
-4. **Không xác định được tenant:** từ chối. Không suy ra tenant từ dữ liệu không đáng tin cậy.
-5. **Dịch vụ kiểm tra quyền không sẵn sàng:** từ chối hoặc trả lỗi vận hành phù hợp; không bỏ qua bước kiểm tra.
-6. **Có ngoại lệ khi đánh giá chính sách:** không bắt ngoại lệ rồi mặc định trả `true`.
+1. **Missing `Authentication`:** deny. Never synthesize a default privileged principal.
+2. **Missing required authority:** deny. Never substitute an admin role or broad scope when an authority is absent.
+3. **Missing resource or ownership relationship:** deny per policy. Avoid returning data before checks complete.
+4. **Undetermined tenant:** deny. Never infer a tenant from untrusted data.
+5. **Authorization service unavailable:** deny or return an appropriate operational error; never skip the check.
+6. **Exception during policy evaluation:** never catch exceptions and default to returning `true`.
 
-Với các tác vụ nền hoặc message consumer không có người dùng tương tác, cần dùng service identity hoặc principal kỹ thuật được cấp quyền tối thiểu. Không nên tắt method security chỉ vì caller không phải HTTP request. Nếu một tác vụ được phép thực hiện thao tác quản trị, hãy biểu diễn quyền đó bằng danh tính máy và authority riêng có thể kiểm toán.
+For background tasks or message consumers without an interactive user, use a least-privilege service identity or technical principal. Do not disable method security simply because the caller is not an HTTP request. If a job is permitted to perform an administrative operation, represent that permission with an auditable machine identity and dedicated authority.
 
-Log bảo mật nên ghi nhận principal, hành động, tài nguyên ở mức phù hợp, kết quả cho phép/từ chối và mã tương quan. Không ghi access token, refresh token, secret hoặc toàn bộ header `Authorization` vào log. Thông tin log cũng cần tránh làm lộ dữ liệu nhạy cảm hoặc xác nhận sự tồn tại của tài nguyên cho người không có quyền.
+Security logs should record the principal, action, appropriate resource details, allow/deny outcome, and correlation ID. Never log access tokens, refresh tokens, secrets, or full `Authorization` headers. Logs should also avoid disclosing sensitive data or confirming resource existence to unauthorized callers.
 
-## 8. Những lỗi triển khai thường gặp
+## 8. Common implementation mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Nghĩ rằng bật `@EnableMethodSecurity` sẽ tự từ chối mọi phương thức chưa có annotation | Phương thức không có chính sách có thể không bị method interceptor kiểm tra | Thiết lập fallback `denyAll()` ở cấp lớp hoặc cơ chế mặc định tương đương; kiểm thử phương thức mới |
-| Chỉ bảo vệ controller | Service có thể được gọi qua message listener, scheduler hoặc bean khác | Bảo vệ tại service chứa hành động nghiệp vụ |
-| Chỉ kiểm tra role hoặc scope | Người có quyền chức năng có thể truy cập dữ liệu ngoài tenant hoặc không thuộc sở hữu | Bổ sung kiểm tra quyền trên từng tài nguyên |
-| Tin claim trước khi xác minh token | Kẻ tấn công có thể giả mạo danh tính hoặc authority | Xác minh chữ ký, issuer, audience, thời hạn và chính sách thuật toán trước khi ánh xạ claim |
-| Dùng `@PostAuthorize` làm kiểm tra duy nhất cho thao tác ghi | Side effect có thể đã xảy ra trước khi quyết định từ chối | Dùng kiểm tra trước hành động bằng `@PreAuthorize` hoặc kiểm tra nghiệp vụ tương đương |
-| Gọi phương thức được bảo vệ qua `this` trong cùng bean | Lời gọi có thể bỏ qua proxy/interceptor | Tổ chức bean và luồng gọi để lời gọi đi qua proxy bảo mật |
-| Cho phép khi dịch vụ kiểm tra quyền bị lỗi | Lỗi hạ tầng trở thành đường vượt quyền | Fail closed và quan sát lỗi để xử lý vận hành |
-| Dùng refresh token để gọi API nghiệp vụ | Làm sai mục đích và ranh giới của hai loại token | Chỉ chấp nhận access token tại resource server; refresh token chỉ dùng với authorization server theo flow được phép |
+| Assuming `@EnableMethodSecurity` automatically denies all unannotated methods | Methods without policies may not be checked by method interceptors | Set class-level `denyAll()` fallback or equivalent default; test new methods |
+| Protecting only the controller | Services can be invoked by message listeners, schedulers, or other beans | Protect services containing business actions |
+| Checking only role or scope | Users with functional permissions can access cross-tenant or unowned data | Add per-resource permission checks |
+| Trusting claims before verifying tokens | Attackers can forge identities or authorities | Verify signature, issuer, audience, expiration, and algorithm policy before mapping claims |
+| Using `@PostAuthorize` as the sole check for writes | Side effects may occur before denial is decided | Use pre-action checks with `@PreAuthorize` or equivalent domain checks |
+| Calling a protected method via `this` in the same bean | Calls can bypass the proxy/interceptor | Structure beans and call flows to go through the security proxy |
+| Allowing access when the authorization service fails | Infrastructure failures become authorization bypasses | Fail closed and observe errors for operations |
+| Calling business APIs with a refresh token | Violates the purpose and boundary of the two token types | Accept only access tokens at resource servers; use refresh tokens solely with authorization servers under permitted flows |
 
-## 9. Kiểm thử deny by default
+## 9. Testing deny by default
 
-Kiểm thử cần chứng minh cả trường hợp được phép lẫn trường hợp bị từ chối. Một bài test chỉ xác nhận người dùng hợp lệ gọi được phương thức chưa đủ để chứng minh chính sách an toàn.
+Tests must verify both permitted cases and denied cases. A test confirming only that a valid user can call a method is not enough to prove a policy is safe.
 
-Với một service có mặc định `denyAll()`, nên có các nhóm kiểm thử sau:
+For a service with a `denyAll()` default, include these test groups:
 
-- Người chưa xác thực gọi phương thức được bảo vệ: bị từ chối.
-- Người đã xác thực nhưng thiếu scope: bị từ chối.
-- Người có scope phù hợp và đúng tenant/chủ sở hữu: được phép.
-- Người có scope phù hợp nhưng sai tenant hoặc không sở hữu tài nguyên: bị từ chối.
-- Phương thức mới hoặc phương thức chưa có annotation riêng: bị từ chối theo fallback.
-- Dịch vụ kiểm tra quyền ném lỗi hoặc không xác định được dữ liệu: không được chuyển thành cho phép.
-- Lời gọi đi qua đúng proxy bảo mật; kiểm tra riêng những đường gọi nội bộ có nguy cơ self-invocation.
-- Message listener hoặc tác vụ nền sử dụng service identity với quyền tối thiểu được cấp rõ ràng.
+- Unauthenticated caller invokes protected method: denied.
+- Authenticated caller lacks required scope: denied.
+- Caller with matching scope and valid tenant/owner: allowed.
+- Caller with matching scope but wrong tenant or non-owner: denied.
+- New method or method without a dedicated annotation: denied by fallback.
+- Authorization check service throws an error or data is indeterminate: never turns into allow.
+- Calls pass through the proper security proxy; specifically test internal call paths at risk of self-invocation.
+- Message listeners or background tasks use a service identity with explicitly granted least privilege.
 
-Ví dụ minh họa với Spring Security Test:
+Illustrative example with Spring Security Test:
 
 ```java
 @Test
@@ -299,22 +299,22 @@ void unannotatedMethodIsDeniedByClassFallback() {
 }
 ```
 
-Đây là ví dụ cấu trúc; test thực tế cần khởi tạo service qua Spring context để method security proxy được áp dụng. Nếu tự tạo đối tượng bằng `new OrderService(...)`, test có thể không đi qua proxy và không xác minh được hành vi của interceptor. Khi test biểu thức dùng bean hoặc truy cập dữ liệu, cần cấu hình fixture và mock tương ứng để kiểm tra cả kết quả chính sách.
+This is a structural example; real tests must obtain the service from the Spring context so the method-security proxy is applied. If instantiating manually with `new OrderService(...)`, tests may bypass the proxy and fail to verify interceptor behavior. When testing expressions using beans or data lookups, configure matching fixtures and mocks to verify policy outcomes.
 
-Ngoài unit test, nên có integration test cho resource server để xác minh token sai chữ ký, sai issuer, sai audience, hết hạn hoặc thiếu scope đều không thể truy cập thao tác tương ứng. Các test này kiểm tra toàn bộ đường đi từ xác thực token đến quyết định tại phương thức.
+Beyond unit tests, include resource server integration tests confirming tokens with invalid signatures, wrong issuers, wrong audiences, expired lifetimes, or missing scopes cannot invoke the corresponding operations. These tests validate the entire path from token authentication to method-level decisions.
 
-## 10. Checklist thiết kế
+## 10. Design checklist
 
-Trước khi đưa một service có dữ liệu hoặc hành động nhạy cảm vào vận hành, hãy xác nhận:
+Before putting a service handling sensitive data or actions into production, confirm:
 
-- Service có chính sách mặc định từ chối cho phương thức chưa được cấp quyền rõ ràng.
-- Mỗi phương thức được mở đều có điều kiện phân quyền cụ thể và có chủ sở hữu nghiệp vụ chịu trách nhiệm.
-- Token được xác minh trước khi claim được ánh xạ thành authority.
-- Scope giới hạn đúng API/hành động; role không thay thế kiểm tra tenant hoặc quyền trên tài nguyên.
-- Access token và refresh token được dùng đúng mục đích.
-- Lời gọi HTTP, message, scheduler và lời gọi nội bộ đều đi qua ranh giới kiểm tra phù hợp.
-- Lỗi khi xác minh danh tính hoặc kiểm tra quyền không tạo ra trạng thái cho phép.
-- Có test cho thiếu quyền, sai tenant, phương thức chưa khai báo và lỗi dịch vụ chính sách.
-- Log đủ để điều tra quyết định nhưng không làm lộ token hoặc secret.
+- The service has a deny-by-default policy for methods without explicit authorization.
+- Each opened method has specific authorization conditions and an accountable business owner.
+- Tokens are verified before claims are mapped into authorities.
+- Scopes restrict the API/action appropriately; roles do not replace tenant or resource permission checks.
+- Access tokens and refresh tokens are used strictly for their intended purposes.
+- HTTP calls, messages, schedulers, and internal calls all pass through appropriate inspection boundaries.
+- Identity verification or permission-check errors never result in an allow state.
+- Tests cover missing permissions, wrong tenants, unannotated methods, and policy-service failures.
+- Logs suffice for investigating decisions without exposing tokens or secrets.
 
-Deny by default biến việc cấp quyền thành một quyết định có chủ đích: phương thức chỉ chạy khi danh tính đã được xác thực, quyền phù hợp và các điều kiện trên tài nguyên đều được chứng minh. Khi kết hợp xác minh access token đúng cách với method security ở ranh giới service, ứng dụng giữ được chính sách nhất quán qua nhiều kiểu caller và giảm nguy cơ một phương thức mới vô tình mở rộng quyền truy cập.
+Deny by default makes granting permission a deliberate act: a method executes only when identity is authenticated, appropriate permissions are present, and resource conditions are proven. When combining proper access token verification with method security at service boundaries, an application maintains consistent policies across diverse callers and reduces the risk of a new method inadvertently widening access.

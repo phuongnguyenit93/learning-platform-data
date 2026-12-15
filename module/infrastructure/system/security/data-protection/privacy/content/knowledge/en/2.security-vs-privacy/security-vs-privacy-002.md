@@ -1,126 +1,126 @@
-# Tính bí mật, toàn vẹn, sẵn sàng và quyền kiểm soát
+# Confidentiality, Integrity, Availability, and Control
 
-Trong học phần **SECURITY_DATA_PROTECTION_PRIVACY** thuộc chương **Bảo mật và quyền riêng tư**, chúng ta xem xét bốn câu hỏi cốt lõi khi xử lý dữ liệu cá nhân: **Ai được xem dữ liệu? Dữ liệu có đúng và không bị sửa trái phép không? Người có quyền có thể sử dụng dữ liệu khi cần không? Chủ thể dữ liệu có được biết và thực hiện những quyền kiểm soát phù hợp đối với việc xử lý dữ liệu của mình không?**
+In the **SECURITY_DATA_PROTECTION_PRIVACY** module of the **Security and Privacy** chapter, we examine four core questions when processing personal data: **Who is allowed to view the data? Is the data accurate and protected from unauthorized modification? Can authorized users access the data when needed? Is the data subject informed and able to exercise appropriate control over the processing of their data?**
 
-Ba câu hỏi đầu tương ứng với **tính bí mật (Confidentiality)**, **tính toàn vẹn (Integrity)** và **tính sẵn sàng (Availability)**, thường gọi là bộ ba **CIA** trong an toàn thông tin. Câu hỏi thứ tư thuộc về **quyền riêng tư (Privacy)**. Kết hợp chúng giúp bảo vệ dữ liệu cá nhân trong toàn bộ vòng đời: xác định mục đích, giảm thu thập, thông báo minh bạch, sử dụng, chia sẻ, lưu giữ, giải quyết yêu cầu của chủ thể dữ liệu và xóa dữ liệu. Đây cũng là cách tiếp cận của **Privacy by Design**: đưa các yêu cầu quyền riêng tư vào thiết kế ngay từ đầu.
+The first three questions correspond to **Confidentiality**, **Integrity**, and **Availability**, commonly referred to as the **CIA** triad in information security. The fourth question belongs to **Privacy**. Combining them protects personal data across its entire lifecycle: defining purpose, minimizing collection, providing transparent notice, use, sharing, retention, fulfilling data subject requests, and deletion. This is also the **Privacy by Design** approach: building privacy requirements into the design from the start.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt tính bí mật, toàn vẹn, sẵn sàng với quyền kiểm soát dữ liệu cá nhân.
-- Nhận diện sự cố và biện pháp kiểm soát phù hợp với từng thuộc tính.
-- Giải thích vì sao một hệ thống bảo mật tốt vẫn có thể xâm phạm quyền riêng tư.
-- Thiết kế các điểm kiểm soát quyền riêng tư trong vòng đời dữ liệu, bao gồm chia sẻ, lưu giữ và xóa.
-- Đưa ra các câu hỏi và tiêu chí kiểm tra thiết kế trước khi triển khai tính năng có dữ liệu cá nhân.
+- Distinguish confidentiality, integrity, and availability from control over personal data.
+- Identify incidents and controls appropriate to each property.
+- Explain why a technically secure system can still violate privacy.
+- Design privacy checkpoints across the data lifecycle, including sharing, retention, and deletion.
+- Formulate design review questions and criteria before launching features involving personal data.
 
-## 1. Bốn thuộc tính nhìn từ cùng một dữ liệu
+## 1. Four Properties Viewed from the Same Data
 
-Giả sử nền tảng học trực tuyến lưu địa chỉ email, khóa học đang tham gia và tiến độ học tập của một người.
+Suppose an online learning platform stores a person's email address, enrolled courses, and learning progress.
 
-| Thuộc tính | Câu hỏi cần trả lời | Ví dụ vi phạm | Biện pháp tiêu biểu |
+| Property | Question to Answer | Example Violation | Typical Controls |
 | --- | --- | --- | --- |
-| **Bí mật (C)** | Ai được phép biết thông tin? | Nhân viên không phụ trách vẫn xem được tiến độ của mọi học viên. | Phân quyền tối thiểu, xác thực, mã hóa, che dữ liệu nhạy cảm. |
-| **Toàn vẹn (I)** | Thông tin có chính xác, đầy đủ và chỉ thay đổi theo quy trình hợp lệ? | Điểm hoàn thành khóa học bị sửa trái phép hoặc đồng bộ nhầm. | Kiểm tra đầu vào, ràng buộc dữ liệu, nhật ký thay đổi, kiểm soát giao dịch. |
-| **Sẵn sàng (A)** | Người được phép có truy cập được dịch vụ và dữ liệu đúng lúc? | Học viên không xem được chứng chỉ vì hệ thống gặp sự cố. | Dự phòng, sao lưu, khôi phục, giám sát, kiểm thử khả năng phục hồi. |
-| **Quyền kiểm soát riêng tư** | Dữ liệu được xử lý để làm gì, ai nhận được và người liên quan có các quyền gì? | Tiến độ học tập bị dùng để quảng cáo dù người học không được thông báo rõ. | Giới hạn mục đích, tối thiểu hóa dữ liệu, minh bạch, cơ chế thực hiện quyền, quản trị chia sẻ và lưu giữ. |
+| **Confidentiality (C)** | Who is permitted to know the information? | An unassigned employee can view every learner's progress. | Least-privilege access control, authentication, encryption, masking sensitive data. |
+| **Integrity (I)** | Is the information accurate, complete, and altered only through valid workflows? | Course completion scores are tampered with or mis-synchronized. | Input validation, data constraints, change logs, transaction controls. |
+| **Availability (A)** | Can authorized users access the service and data on time? | Learners cannot view their certificates due to a system outage. | Redundancy, backups, recovery, monitoring, resilience testing. |
+| **Privacy control** | What is the data processed for, who receives it, and what rights do the individuals concerned have? | Learning progress is used for advertising without clear notice to the learner. | Purpose limitation, data minimization, transparency, rights-fulfillment mechanisms, sharing and retention governance. |
 
-**Điểm phân biệt quan trọng:** CIA mô tả các mục tiêu bảo vệ thông tin và dịch vụ. Quyền riêng tư đặt thêm câu hỏi về **tính phù hợp, minh bạch và chính đáng của việc xử lý dữ liệu cá nhân**. Mã hóa, sao lưu hay phân quyền không tự chứng minh rằng tổ chức được phép thu thập hoặc sử dụng dữ liệu cho mọi mục đích.
+**Key distinction:** CIA describes objectives for protecting information and services. Privacy adds questions about **the appropriateness, transparency, and legitimacy of personal data processing**. Encryption, backups, or access control do not by themselves prove that an organization is permitted to collect or use data for every purpose.
 
-Trong bài này, **quyền kiểm soát** chủ yếu chỉ khả năng của **chủ thể dữ liệu** được biết, đưa ra lựa chọn và thực hiện các quyền thích hợp đối với dữ liệu cá nhân. Nó khác với **kiểm soát truy cập** của bộ phận vận hành (quyết định tài khoản nào có quyền đọc hoặc sửa dữ liệu), dù hai loại kiểm soát cần phối hợp.
+In this lesson, **control** primarily refers to the **data subject's** ability to be informed, make choices, and exercise appropriate rights over their personal data. It differs from **access control** managed by operations (which decides which accounts can read or modify data), even though the two must work together.
 
-## 2. Tính bí mật: Chỉ tiết lộ cho đúng người, đúng mục đích
+## 2. Confidentiality: Disclose Only to the Right People, for the Right Purpose
 
-**Tính bí mật** là bảo đảm thông tin chỉ được truy cập hoặc tiết lộ cho những chủ thể có thẩm quyền. “Có tài khoản nội bộ” chưa đồng nghĩa “được xem mọi dữ liệu”. Một nhân viên hỗ trợ chỉ nên xem thông tin thực sự cần để giải quyết yêu cầu cụ thể.
+**Confidentiality** ensures that information is accessed by or disclosed only to authorized parties. "Having an internal account" does not mean "allowed to view all data." A support agent should only see the information genuinely needed to resolve a specific request.
 
-Những rủi ro thường gặp:
+Common risks:
 
-- Một API kiểm tra người dùng đã đăng nhập nhưng không kiểm tra **quyền đối với bản ghi**, khiến người A đọc được hồ sơ của người B.
-- File xuất dữ liệu được đặt tại đường dẫn công khai, gửi nhầm người nhận hoặc chứa nhiều cột hơn cần thiết.
-- Nhật ký ứng dụng vô tình lưu số giấy tờ, mã truy cập hoặc nội dung yêu cầu hỗ trợ.
-- Người có quyền hợp lệ dùng dữ liệu vượt ngoài nhiệm vụ hoặc mục đích đã được xác định.
-- Nhà cung cấp hoặc đối tác nhận dữ liệu khi chưa có giới hạn về phạm vi, mục đích và trách nhiệm.
+- An API checks that a user is logged in but fails to check **record-level authorization**, allowing User A to read User B's profile.
+- Data export files are placed at a public URL, sent to the wrong recipient, or include more columns than necessary.
+- Application logs accidentally capture ID document numbers, access tokens, or support request contents.
+- Authorized personnel use data beyond their assigned duties or defined purpose.
+- Vendors or partners receive data without limits on scope, purpose, and accountability.
 
-Các lớp bảo vệ nên phối hợp:
+Layers of defense should work together:
 
-1. **Phân loại dữ liệu và xác định luồng truy cập:** dữ liệu cá nhân nào được lưu ở đâu, luồng nào đọc/ghi/chia sẻ nó.
-2. **Xác thực và phân quyền tối thiểu:** xác minh danh tính, kiểm tra quyền theo vai trò và theo từng tài nguyên; tài khoản dịch vụ cũng cần phạm vi quyền hẹp.
-3. **Mã hóa khi truyền và khi lưu:** bảo vệ dữ liệu trên mạng và thiết bị lưu trữ; quản lý khóa, bí mật truy cập và vòng đời khóa phù hợp.
-4. **Giảm khả năng lộ dữ liệu:** che thông tin trong giao diện, giới hạn trường trả về của API, tránh đưa dữ liệu cá nhân vào log/URL, dùng dữ liệu giả cho môi trường thử nghiệm khi có thể.
-5. **Theo dõi truy cập và chia sẻ:** ghi nhận các hoạt động truy cập nhạy cảm với phạm vi nhật ký cần thiết, bảo vệ chính nhật ký và rà soát quyền định kỳ.
+1. **Data classification and access-flow mapping:** identify what personal data is stored where, and which flows read, write, or share it.
+2. **Authentication and least-privilege access control:** verify identity, enforce role-based and resource-level authorization; service accounts also need narrow permissions.
+3. **Encryption in transit and at rest:** protect data over networks and on storage media; manage keys, access secrets, and key lifecycles properly.
+4. **Reducing exposure risk:** mask data in the UI, limit fields returned by APIs, avoid putting personal data into logs/URLs, and use synthetic data in test environments where possible.
+5. **Monitoring access and sharing:** log sensitive access events within a necessary scope, protect the logs themselves, and periodically review permissions.
 
-Ví dụ: màn hình hỗ trợ chỉ cần xác định tài khoản và trạng thái một yêu cầu. Trả về toàn bộ lịch sử học tập và địa chỉ cá nhân từ API, rồi chỉ “ẩn bằng giao diện”, vẫn có thể làm lộ dữ liệu. Kiểm soát phải thực thi ngay ở phía máy chủ và nguồn dữ liệu.
+Example: a support screen only needs the account identifier and the status of a request. Returning the entire learning history and personal address from the API, and only "hiding them in the UI," can still expose data. Controls must be enforced on the server side and at the data source.
 
-**Bí mật không đồng nghĩa quyền riêng tư:** dữ liệu có thể hoàn toàn không bị rò rỉ ra ngoài, nhưng việc tổ chức tự dùng dữ liệu đó cho mục đích không được thông báo hoặc không có cơ sở phù hợp vẫn có thể xâm phạm quyền riêng tư.
+**Confidentiality is not synonymous with privacy:** data may never leak externally, yet an organization using that data for an undisclosed purpose or without an appropriate basis can still violate privacy.
 
-## 3. Tính toàn vẹn: Đúng, nhất quán và thay đổi có kiểm soát
+## 3. Integrity: Accurate, Consistent, and Controlled Changes
 
-**Tính toàn vẹn** yêu cầu dữ liệu được giữ nguyên trạng hoặc chỉ thay đổi theo thao tác hợp lệ, đúng logic nghiệp vụ. Nó bao gồm bảo vệ khỏi sửa trái phép **và** tránh sai lệch do lỗi nhập liệu, đồng bộ, lập trình hoặc quy trình.
+**Integrity** requires that data remain intact or change only through authorized operations following valid business logic. It covers protection against unauthorized modification **and** preventing corruption from data-entry errors, synchronization bugs, software defects, or process flaws.
 
-Trong nền tảng học tập, một trạng thái “đã hoàn thành” bị đổi thành “chưa hoàn thành” có thể khiến người học mất quyền nhận chứng chỉ. Ngược lại, điểm số bị ghi tăng do xử lý trùng sự kiện cũng là mất toàn vẹn dù không có kẻ tấn công.
+On a learning platform, changing a "completed" status to "incomplete" can deprive a learner of their certificate. Conversely, inflating scores due to duplicate event processing is also a loss of integrity even without an attacker.
 
-Biện pháp quan trọng:
+Key measures:
 
-- **Kiểm tra dữ liệu ở nơi tiếp nhận và trước khi ghi:** kiểu dữ liệu, định dạng, phạm vi giá trị và quy tắc nghiệp vụ.
-- **Giới hạn quyền ghi:** không cho người dùng hoặc dịch vụ thay đổi trường, bản ghi hoặc trạng thái ngoài thẩm quyền.
-- **Duy trì tính nhất quán:** giao dịch cơ sở dữ liệu, khóa/phiên bản khi cập nhật đồng thời, xử lý sự kiện lặp theo cách không nhân đôi kết quả.
-- **Phát hiện và truy vết thay đổi:** nhật ký kiểm toán phù hợp, phiên bản lịch sử khi cần, chữ ký hoặc hàm băm để phát hiện thay đổi ngoài dự kiến.
-- **Có đường sửa sai:** cho phép báo lỗi và đính chính, đồng bộ bản sửa sang các hệ thống liên quan khi thích hợp.
+- **Validate data at intake and before writing:** data types, formats, value ranges, and business rules.
+- **Restrict write permissions:** prevent users or services from modifying fields, records, or states outside their authority.
+- **Maintain consistency:** database transactions, locking/versioning during concurrent updates, and idempotent handling of repeated events.
+- **Detect and trace changes:** appropriate audit logs, historical versioning where needed, and signatures or hashes to detect unexpected alterations.
+- **Provide a correction path:** allow reporting errors and rectifying data, synchronizing corrections to related systems where appropriate.
 
-Cần phân biệt **toàn vẹn kỹ thuật** với **độ chính xác thực tế**. Hàm băm có thể xác nhận một tệp không thay đổi kể từ khi tạo, nhưng không chứng minh nội dung ban đầu là đúng. Một địa chỉ nhập sai rồi được lưu an toàn vẫn là dữ liệu cá nhân không chính xác; quy trình chỉnh sửa của chủ thể dữ liệu giúp giải quyết loại vấn đề này.
+Distinguish **technical integrity** from **factual accuracy**. A hash can confirm a file has not changed since creation, but it does not prove the original content was accurate. An address entered incorrectly and stored securely is still inaccurate personal data; data subject rectification workflows help address this problem.
 
-Toàn vẹn cũng quan trọng với quyền riêng tư: trạng thái rút lại một lựa chọn, yêu cầu xóa hoặc giới hạn chia sẻ phải được ghi và áp dụng chính xác. Nếu hệ thống phụ trợ giữ trạng thái cũ, người dùng có thể tiếp tục bị xử lý dữ liệu trái với lựa chọn hợp lệ của mình.
+Integrity also matters for privacy: the status of a withdrawn choice, deletion request, or sharing restriction must be recorded and applied accurately. If a downstream system retains an outdated state, the user may continue to have their data processed contrary to their valid choice.
 
-## 4. Tính sẵn sàng: Phục vụ đúng người khi cần
+## 4. Availability: Serving the Right People When Needed
 
-**Tính sẵn sàng** nghĩa là dịch vụ và dữ liệu có thể được người được phép sử dụng trong thời điểm cần thiết với mức chất lượng đã cam kết. Sự cố phần cứng, lỗi triển khai, tấn công làm nghẽn dịch vụ hay mất kết nối với một hệ thống phụ trợ đều có thể làm giảm sẵn sàng.
+**Availability** means services and data can be used by authorized parties when needed at the committed service level. Hardware failures, deployment errors, denial-of-service attacks, or lost connectivity to a downstream system can all degrade availability.
 
-Các cách bảo vệ thường gồm:
+Common protections include:
 
-- Giám sát sức khỏe dịch vụ, dung lượng, lỗi và độ trễ; cảnh báo theo tác động thực tế đến người dùng.
-- Giảm điểm lỗi đơn lẻ bằng dự phòng, cơ chế chuyển đổi khi lỗi và giới hạn ảnh hưởng giữa các thành phần.
-- Sao lưu dữ liệu có kiểm soát quyền truy cập và mã hóa phù hợp.
-- **Kiểm thử khôi phục** từ bản sao lưu; bản sao lưu chưa từng thử phục hồi không đủ để chứng minh khả năng phục hồi.
-- Xác định **RPO** (mức dữ liệu có thể mất tối đa sau sự cố) và **RTO** (mục tiêu thời gian khôi phục), rồi thiết kế và diễn tập tương ứng.
+- Monitoring service health, capacity, errors, and latency; alerting based on real user impact.
+- Reducing single points of failure via redundancy, failover mechanisms, and blast-radius isolation between components.
+- Backing up data with appropriate access controls and encryption.
+- **Testing recovery** from backups; a backup that has never been test-restored is not enough to prove recoverability.
+- Defining **RPO** (maximum acceptable data loss after an incident) and **RTO** (target recovery time), then designing and rehearsing accordingly.
 
-Ví dụ minh họa: nếu một hệ thống đặt RPO là 15 phút và RTO là 2 giờ, kế hoạch khôi phục cần hướng tới mức mất dữ liệu không quá 15 phút và phục hồi dịch vụ trong 2 giờ. Đây là **mục tiêu giả định để giải thích khái niệm**, không phải mức áp dụng chung cho mọi sản phẩm.
+Illustrative example: if a system sets an RPO of 15 minutes and an RTO of 2 hours, the recovery plan should aim for no more than 15 minutes of data loss and service restoration within 2 hours. These are **hypothetical targets to explain the concepts**, not universal baselines for every product.
 
-Sẵn sàng có liên hệ trực tiếp với quyền riêng tư. Một người có quyền xem, sửa hoặc yêu cầu xóa dữ liệu nhưng kênh tiếp nhận yêu cầu liên tục lỗi thì khó thực hiện quyền đó. Ngược lại, giữ vô hạn bản sao dữ liệu “để luôn có thể khôi phục” có thể mâu thuẫn với giới hạn lưu giữ. Vì vậy, **bản sao lưu cũng cần chính sách lưu giữ, bảo vệ truy cập và cơ chế xử lý khi hết hạn hoặc khi khôi phục dữ liệu đã bị hạn chế/xóa**.
+Availability directly connects to privacy. If an individual has the right to view, correct, or request deletion of data, but the request intake channel repeatedly fails, exercising that right becomes difficult. Conversely, keeping infinite copies of data "to always be able to recover" can conflict with retention limits. Therefore, **backups also require retention policies, access protection, and mechanisms to handle expiration or restoring restricted/deleted data**.
 
-## 5. Quyền kiểm soát riêng tư: Biết, lựa chọn và thực hiện quyền
+## 5. Privacy Control: Know, Choose, and Exercise Rights
 
-Quyền riêng tư không chỉ là ngăn người lạ truy cập dữ liệu. Với dữ liệu cá nhân, tổ chức cần giải thích và quản trị **toàn bộ hoạt động xử lý**: thu thập gì, vì mục đích gì, theo cơ sở nào, dùng ra sao, chia sẻ cho ai, lưu bao lâu và giải quyết yêu cầu của chủ thể dữ liệu thế nào.
+Privacy is not merely keeping strangers away from data. For personal data, an organization must explain and govern **the entire processing activity**: what is collected, for what purpose, on what basis, how it is used, with whom it is shared, how long it is kept, and how data subject requests are resolved.
 
-Có thể nhóm yêu cầu thành sáu năng lực:
+Requirements can be grouped into six capabilities:
 
-| Năng lực | Câu hỏi thiết kế | Cách thể hiện trong hệ thống |
+| Capability | Design Question | How It Appears in the System |
 | --- | --- | --- |
-| **Mục đích rõ ràng** | Mỗi trường dữ liệu phục vụ việc gì? | Danh mục mục đích, liên kết dữ liệu với tính năng/quy trình sử dụng. |
-| **Tối thiểu hóa** | Có thể hoàn thành mục đích với ít dữ liệu hơn không? | Trường không bắt buộc, giới hạn dữ liệu đầu vào, tổng hợp/ẩn danh khi phù hợp. |
-| **Minh bạch** | Người dùng có hiểu việc xử lý trước khi quyết định? | Thông báo dễ tìm, dễ hiểu, nhất quán với hoạt động thực tế; cập nhật khi thay đổi mục đích. |
-| **Lựa chọn phù hợp** | Khi nào người dùng được chọn hoặc rút lại lựa chọn? | Tùy chọn được lưu, áp dụng trên các dịch vụ liên quan, ghi nhận phiên bản thông báo khi cần. |
-| **Quyền của chủ thể dữ liệu** | Họ có thể yêu cầu xem, đính chính, xóa, hạn chế, phản đối hoặc nhận dữ liệu khi quyền đó áp dụng không? | Kênh yêu cầu, xác minh phù hợp, luồng xử lý, phản hồi và ghi nhận kết quả. |
-| **Trách nhiệm giải trình** | Ai chịu trách nhiệm và cách kiểm chứng việc tuân thủ? | Chủ sở hữu dữ liệu/quy trình, lịch lưu giữ, đánh giá tác động khi cần, kiểm tra định kỳ, quản lý đối tác. |
+| **Clear purpose** | What does each data field serve? | Purpose catalog, mapping data fields to features/workflows. |
+| **Minimization** | Can the purpose be achieved with less data? | Optional fields, input limits, aggregation/anonymization where appropriate. |
+| **Transparency** | Do users understand the processing before deciding? | Easy-to-find, plain notices consistent with actual operations; updated when purposes change. |
+| **Appropriate choice** | When can users make or withdraw a choice? | Preferences stored, propagated across relevant services, notice versions recorded where needed. |
+| **Data subject rights** | Can they request access, rectification, erasure, restriction, objection, or data portability where those rights apply? | Request channel, proportional verification, processing workflow, response, and outcome logging. |
+| **Accountability** | Who is accountable and how is compliance verified? | Data/process owners, retention schedules, impact assessments where needed, periodic audits, partner management. |
 
-Các quyền cụ thể, cơ sở xử lý, điều kiện áp dụng và ngoại lệ **phụ thuộc pháp luật hiện hành, bối cảnh và chính sách hợp lệ của tổ chức**. Không nên mặc định mọi hoạt động đều bắt buộc dựa trên sự đồng ý, hoặc mọi yêu cầu xóa đều có thể thực hiện ngay và vô điều kiện. Một số dữ liệu có thể cần được lưu giữ có giới hạn để đáp ứng nghĩa vụ pháp lý hoặc giải quyết tranh chấp; khi đó cần giải thích rõ căn cứ, phạm vi và thời gian.
+Specific rights, processing bases, applicability conditions, and exceptions **depend on applicable laws, context, and valid organizational policies**. Do not assume every activity must rely on consent, or that every deletion request can be fulfilled immediately and unconditionally. Some data may need limited retention to meet legal obligations or resolve disputes; in such cases, clearly explain the basis, scope, and duration.
 
-**Quyền kiểm soát có ý nghĩa khi thực thi được:** một màn hình tùy chọn không đủ nếu dịch vụ phân tích, đối tác nhận dữ liệu hoặc hệ thống sao lưu tiếp tục dùng trạng thái cũ. Thay đổi hợp lệ cần được truyền qua các luồng xử lý có liên quan, có khả năng kiểm tra kết quả và có kênh xử lý trường hợp ngoại lệ.
+**Control is meaningful when it is enforceable:** a preferences screen is insufficient if analytics services, data-receiving partners, or backup systems keep using outdated state. Valid changes must propagate across relevant processing flows, allow outcome verification, and include a path for exceptions.
 
-## 6. Ví dụ xuyên suốt: Thiết kế tính năng tiến độ học tập
+## 6. End-to-End Example: Designing a Learning Progress Feature
 
-Một nhóm sản phẩm muốn xây dựng trang “Tiến độ học tập” để học viên biết đã hoàn tất bài nào và nhận chứng chỉ. Hệ thống cần bảo vệ CIA **và** thiết kế quyền riêng tư ngay từ lúc xác định dữ liệu.
+A product team wants to build a "Learning Progress" page so learners can see which lessons they have completed and earn certificates. The system must protect CIA **and** design privacy in from the moment data is defined.
 
-### 6.1. Bắt đầu từ mục đích và dữ liệu tối thiểu
+### 6.1. Starting from Purpose and Minimal Data
 
-| Dữ liệu | Mục đích minh họa | Quyết định thiết kế |
+| Data | Illustrative Purpose | Design Decision |
 | --- | --- | --- |
-| Mã học viên | Liên kết đúng tài khoản với tiến độ | Dùng mã nội bộ thay cho số giấy tờ cá nhân khi có thể. |
-| Mã khóa học, trạng thái hoàn thành | Hiển thị tiến độ và kiểm tra điều kiện cấp chứng chỉ | Lưu các trường đủ cho tính năng, tránh thu thập dữ liệu ngoài mục đích. |
-| Email | Đăng nhập hoặc gửi thông báo phục vụ khóa học theo thiết kế sản phẩm | Phân biệt thông báo thiết yếu với nội dung tiếp thị; áp dụng cơ sở xử lý và lựa chọn phù hợp cho từng mục đích. |
-| Số điện thoại | Không cần cho trang tiến độ nếu không có chức năng phụ thuộc | Không yêu cầu chỉ để hoàn thiện hồ sơ. |
-| Dữ liệu truy cập kỹ thuật | Vận hành, điều tra lỗi và bảo vệ hệ thống | Giới hạn nội dung, người xem và thời gian giữ; tránh ghi thông tin không cần thiết. |
+| Learner ID | Link the correct account to progress | Use an internal ID instead of national ID numbers where possible. |
+| Course ID, completion status | Display progress and check certificate eligibility | Store only fields sufficient for the feature; avoid collecting out-of-purpose data. |
+| Email | Sign in or send course-related notifications per product design | Distinguish essential notifications from marketing content; apply appropriate processing basis and choices for each purpose. |
+| Phone number | Not needed for the progress page if no feature depends on it | Do not require it merely to complete a profile. |
+| Technical access data | Operations, troubleshooting, and system protection | Limit content, viewers, and retention period; avoid logging unnecessary information. |
 
-Sau khi xác định nhu cầu, nhóm có thể mô tả chính sách theo dạng cấu hình **minh họa**, chưa phải cấu hình hệ thống có thể triển khai trực tiếp:
+After defining needs, the team can describe the policy in an **illustrative** configuration format—not yet a directly deployable system configuration:
 
 ~~~yaml
 dataset: learning_progress
@@ -139,109 +139,109 @@ retention: follow_approved_retention_schedule
 deletion: apply_when_eligible_and_propagate_to_related_systems
 ~~~
 
-Các giá trị như **thời hạn giữ thực tế, người nhận dữ liệu, điều kiện chia sẻ và cơ sở xử lý** phải được quyết định theo yêu cầu sản phẩm, đánh giá quyền riêng tư và quy định áp dụng, không suy ra từ ví dụ.
+Values such as **actual retention periods, data recipients, sharing conditions, and processing bases** must be determined based on product requirements, privacy assessments, and applicable regulations, not inferred from the example.
 
-### 6.2. Áp dụng bốn thuộc tính vào luồng nghiệp vụ
+### 6.2. Applying the Four Properties to the Business Flow
 
 ~~~mermaid
 flowchart TD
-    A["Xác định mục đích và dữ liệu tối thiểu"] --> B["Thông báo và thu thập phù hợp"]
-    B --> C["Lưu trữ: phân quyền, mã hóa, kiểm tra dữ liệu"]
-    C --> D["Sử dụng: kiểm tra quyền theo từng bản ghi"]
-    D --> E["Chia sẻ có giới hạn và ghi nhận"]
-    E --> F["Rà soát thời hạn lưu giữ"]
-    F --> G["Xóa/ẩn danh khi đủ điều kiện"]
-    D --> H["Tiếp nhận yêu cầu của chủ thể dữ liệu"]
-    H --> I["Xác minh phù hợp và xử lý"]
+    A["Define purpose and minimal data"] --> B["Provide notice and collect appropriately"]
+    B --> C["Store: access control, encryption, data validation"]
+    C --> D["Use: enforce per-record authorization"]
+    D --> E["Limited sharing and logging"]
+    E --> F["Review retention limits"]
+    F --> G["Delete/anonymize when eligible"]
+    D --> H["Receive data subject request"]
+    H --> I["Verify appropriately and process"]
     I --> C
     I --> G
 ~~~
 
-- **Bí mật:** học viên A chỉ xem bản ghi của A; người hướng dẫn chỉ được xem lớp mình phụ trách; nhân viên hỗ trợ chỉ xem trong phạm vi xử lý yêu cầu được phép.
-- **Toàn vẹn:** tiến độ chỉ đổi bởi sự kiện hoàn thành hợp lệ hoặc thao tác sửa được phân quyền; thao tác lặp không làm tăng số lần hoàn thành sai.
-- **Sẵn sàng:** học viên vẫn có thể xem tiến độ hoặc biết rõ tình trạng dịch vụ khi một thành phần lỗi; dữ liệu được sao lưu và có quy trình phục hồi đã kiểm thử.
-- **Quyền riêng tư:** mục đích, phạm vi hiển thị/chia sẻ, thời gian lưu và phương thức yêu cầu xem hoặc đính chính được công bố rõ; một mục đích phụ mới phải được xem xét trước khi tái sử dụng dữ liệu.
+- **Confidentiality:** Learner A views only A's records; instructors view only their assigned classes; support staff view only within the scope of an authorized ticket.
+- **Integrity:** Progress changes only via valid completion events or authorized edits; duplicate events do not falsely inflate completion counts.
+- **Availability:** Learners can still view progress or see clear service status when one component fails; data is backed up with tested recovery procedures.
+- **Privacy:** Purpose, display/sharing scope, retention period, and how to request access or rectification are clearly disclosed; any new secondary purpose must be reviewed before reusing data.
 
-Nếu nhà quản lý đề xuất chuyển dữ liệu tiến độ sang đối tác quảng cáo, câu hỏi đầu tiên không phải “kết nối API có mã hóa chưa?”, mà là “**mục đích mới này có được phép, được thông báo và có cơ sở phù hợp không; cần dữ liệu ở mức nào; người liên quan có quyền lựa chọn gì?**”. Chỉ sau khi đánh giá hợp lệ mới thiết kế các biện pháp bí mật, toàn vẹn và sẵn sàng cho luồng chia sẻ được chấp thuận.
+If a manager proposes sending progress data to an advertising partner, the first question is not "Is the API connection encrypted?", but rather "**Is this new purpose permitted, disclosed, and supported by an appropriate basis; what level of data is needed; and what choices do the individuals have?**" Only after a valid assessment are confidentiality, integrity, and availability controls designed for the approved sharing flow.
 
-## 7. Các điểm kiểm soát trong vòng đời dữ liệu cá nhân
+## 7. Checkpoints Across the Personal Data Lifecycle
 
-Để thực hành **Privacy by Design**, hãy gắn yêu cầu riêng tư vào từng bước thay vì chỉ thêm một trang chính sách ở cuối quá trình phát triển.
+To practice **Privacy by Design**, embed privacy requirements into each step rather than merely adding a policy page at the end of development.
 
-| Giai đoạn | Cần quyết định về quyền riêng tư | CIA hỗ trợ như thế nào |
+| Stage | Privacy Decisions Needed | How CIA Supports It |
 | --- | --- | --- |
-| **Thiết kế** | Xác định mục đích, dữ liệu tối thiểu, bên nhận, cơ sở xử lý, rủi ro và trường hợp cần đánh giá tác động. | Xây dựng mô hình đe dọa, yêu cầu phân quyền, tính đúng đắn và khả năng phục hồi. |
-| **Thu thập** | Thông báo minh bạch, chỉ thu các trường cần thiết, xử lý lựa chọn phù hợp. | Bảo vệ biểu mẫu, phiên truyền, chống giả mạo và nhập liệu sai. |
-| **Lưu trữ** | Phân loại dữ liệu, quy định nơi lưu và thời hạn; hạn chế nhân bản không cần thiết. | Mã hóa, kiểm soát truy cập, ràng buộc dữ liệu và sao lưu an toàn. |
-| **Sử dụng** | Chỉ xử lý trong mục đích và phạm vi được xác định; kiểm tra việc tái sử dụng. | Kiểm tra quyền từng thao tác, ghi nhận thay đổi, duy trì dịch vụ. |
-| **Chia sẻ** | Kiểm tra người nhận, mục đích, dữ liệu tối thiểu, trách nhiệm của đối tác và điều kiện chuyển giao. | Kênh truyền an toàn, giới hạn quyền, theo dõi truy cập, đối soát dữ liệu. |
-| **Lưu giữ và rà soát** | Đặt thời hạn theo loại dữ liệu/mục đích, cập nhật khi điều kiện thay đổi. | Ngăn sửa trái phép lịch giữ, quản trị bản sao và kiểm tra khả năng khôi phục. |
-| **Thực hiện quyền** | Tiếp nhận, xác minh cân xứng, xét điều kiện, thực thi và phản hồi yêu cầu. | Bảo vệ người yêu cầu, giữ toàn vẹn trạng thái xử lý, đảm bảo kênh luôn vận hành. |
-| **Xóa hoặc ẩn danh** | Xử lý dữ liệu đủ điều kiện ở hệ thống chính, bản sao, hệ thống nhận; ghi nhận ngoại lệ hợp lệ. | Xóa có kiểm soát, tránh phục hồi lại dữ liệu đã xóa, duy trì bản ghi chứng minh tối thiểu khi cần. |
+| **Design** | Define purpose, minimal data, recipients, processing basis, risks, and whether an impact assessment is needed. | Build threat models, access-control requirements, data correctness, and resilience. |
+| **Collection** | Provide transparent notice, collect only necessary fields, handle choices appropriately. | Protect forms, transmission sessions, and defend against tampering and invalid input. |
+| **Storage** | Classify data, define storage locations and retention limits; limit unnecessary duplication. | Encryption, access controls, data constraints, and secure backups. |
+| **Use** | Process only within the defined purpose and scope; review any reuse. | Per-operation authorization checks, change logging, service continuity. |
+| **Sharing** | Verify recipient, purpose, minimal data, partner responsibilities, and transfer conditions. | Secure channels, permission limits, access monitoring, data reconciliation. |
+| **Retention and review** | Set limits by data category/purpose, update when conditions change. | Prevent unauthorized modification of retention schedules, govern copies, test recoverability. |
+| **Rights fulfillment** | Receive, proportionally verify, evaluate conditions, execute, and respond to requests. | Protect the requester, preserve processing-state integrity, keep the channel operational. |
+| **Deletion or anonymization** | Handle eligible data in primary systems, copies, and receiving systems; document valid exceptions. | Controlled deletion, prevent restoration of deleted data, maintain minimal proof logs where needed. |
 
-**Đánh giá tác động quyền riêng tư** (privacy impact assessment, PIA/DPIA tùy khung áp dụng) nên xem xét sớm khi luồng xử lý có rủi ro đáng kể: dữ liệu nhạy cảm, quy mô lớn, theo dõi thường xuyên, đối tượng dễ bị ảnh hưởng, xử lý kết hợp nhiều nguồn hoặc chia sẻ phức tạp. Đánh giá cần nêu mục đích, tính cần thiết và tương xứng, rủi ro cho cá nhân, biện pháp giảm thiểu, người chịu trách nhiệm và quyết định còn tồn đọng.
+**Privacy impact assessments** (PIA/DPIA depending on the applicable framework) should be considered early when processing flows carry significant risk: sensitive data, large scale, systematic monitoring, vulnerable groups, multi-source combination, or complex sharing. The assessment should state the purpose, necessity and proportionality, risks to individuals, mitigations, accountable owners, and remaining open decisions.
 
-### Lưu giữ, xóa và bản sao lưu cần thống nhất
+### Retention, Deletion, and Backups Must Align
 
-Một yêu cầu xóa hợp lệ có thể liên quan đến cơ sở dữ liệu chính, bộ nhớ đệm, chỉ mục tìm kiếm, hệ thống phân tích, bản xuất và đối tác. Mỗi nơi cần có người chịu trách nhiệm, cơ chế thực thi hoặc xác nhận, và quy tắc ngoại lệ được phê duyệt.
+A valid deletion request can involve primary databases, caches, search indexes, analytics systems, exports, and partners. Each location needs an accountable owner, an execution or confirmation mechanism, and approved exception rules.
 
-Với bản sao lưu, không phải hệ thống nào cũng xóa tức thì từng bản ghi một cách an toàn. Có thể cần áp dụng thời hạn tồn tại ngắn nhất phù hợp, hạn chế sử dụng bản sao, bảo vệ truy cập và **tái áp dụng trạng thái xóa/hạn chế xử lý khi phục hồi**. Phương án cụ thể phải được đánh giá cùng yêu cầu kỹ thuật và nghĩa vụ áp dụng; không nên hứa xóa tức thì ở mọi bản sao khi chưa bảo đảm thực hiện được.
+For backups, not every system can safely delete individual records immediately. It may be necessary to apply the shortest appropriate retention lifetime, restrict backup usage, protect access, and **reapply deletion/restriction states upon restoration**. The specific approach must be evaluated alongside technical requirements and applicable obligations; do not promise immediate deletion across every backup unless execution is guaranteed.
 
-## 8. Những tình huống dễ nhầm lẫn
+## 8. Easily Confused Scenarios
 
-| Tình huống | Thuộc tính liên quan | Bài học |
+| Scenario | Related Properties | Lesson |
 | --- | --- | --- |
-| Cơ sở dữ liệu được mã hóa tốt nhưng thu thập lịch sử vị trí liên tục dù tính năng không cần. | Bí mật có thể tốt; quyền riêng tư vẫn có vấn đề. | Mã hóa không thay thế yêu cầu giới hạn mục đích và tối thiểu hóa. |
-| Người dùng được chọn không nhận tiếp thị, nhưng hệ thống gửi thông tin sang công cụ tiếp thị theo trạng thái cũ. | Quyền kiểm soát và toàn vẹn. | Lựa chọn cần đồng bộ đúng, có thể kiểm tra việc áp dụng. |
-| Nhân viên hỗ trợ dùng tài khoản chung để chỉnh hồ sơ khách hàng. | Bí mật và toàn vẹn. | Cần xác thực cá nhân, phân quyền và truy vết phù hợp. |
-| Sau sự cố, bản sao lưu phục hồi cả thông tin đã được xóa hợp lệ trước đó. | Sẵn sàng và quyền riêng tư. | Khôi phục thành công về kỹ thuật còn cần đối soát các yêu cầu xóa/hạn chế. |
-| Để điều tra lỗi, ứng dụng ghi toàn bộ nội dung hồ sơ cá nhân vào log. | Sẵn sàng, bí mật và quyền riêng tư. | Quan sát hệ thống chỉ nên thu dữ liệu thực sự cần, với quyền và hạn lưu giữ riêng. |
-| Một người xem dữ liệu của chính mình nhưng gặp lỗi suốt nhiều ngày. | Sẵn sàng và khả năng thực hiện quyền. | Cần kênh thay thế hoặc quy trình xử lý sự cố phù hợp. |
+| Database is well encrypted, yet continuously collects location history when the feature does not need it. | Confidentiality may be strong; privacy still has issues. | Encryption does not replace purpose limitation and minimization requirements. |
+| User opts out of marketing, but the system sends data to the marketing tool using stale state. | Privacy control and integrity. | Choices must synchronize accurately and be verifiable in application. |
+| Support staff use a shared account to edit customer profiles. | Confidentiality and integrity. | Individual authentication, access control, and proper traceability are required. |
+| After an incident, backups restore information that had previously been validly deleted. | Availability and privacy. | Technically successful recovery also requires reconciling deletion/restriction requests. |
+| To troubleshoot errors, the app logs full personal profile contents. | Availability, confidentiality, and privacy. | Observability should collect only truly needed data, with separate permissions and retention limits. |
+| A person tries to view their own data but hits errors for several days. | Availability and ability to exercise rights. | An alternative channel or appropriate incident-handling process is needed. |
 
-Không có thuộc tính nào nên được tối ưu cô lập. Ví dụ, tăng số lượng bản sao có thể cải thiện sẵn sàng nhưng làm tăng diện tích dữ liệu cần bảo vệ và xóa; giữ log chi tiết giúp truy vết nhưng cũng có thể làm tăng lượng dữ liệu cá nhân được xử lý. Cách giải quyết là **chọn biện pháp đủ cho mục đích, đo rủi ro còn lại và đánh giá tác động xuyên suốt vòng đời**.
+No property should be optimized in isolation. For instance, increasing copy counts may improve availability but expands the surface area of data to protect and delete; keeping detailed logs aids traceability but can also increase the amount of personal data processed. The solution is to **choose measures sufficient for the purpose, measure residual risk, and evaluate impact across the entire lifecycle**.
 
-## 9. Câu hỏi kiểm tra thiết kế trước khi phát hành
+## 9. Pre-Release Design Review Questions
 
-Trong một buổi rà soát sản phẩm có dữ liệu cá nhân, nhóm sản phẩm, kỹ thuật, vận hành và người phụ trách quyền riêng tư có thể cùng trả lời:
+During a review of a product involving personal data, product, engineering, operations, and privacy owners can jointly answer:
 
-1. **Mục đích:** Tính năng thực sự cần dữ liệu nào? Có trường nào có thể bỏ, rút ngắn thời gian giữ hoặc thay bằng dữ liệu tổng hợp?
-2. **Minh bạch:** Thông báo với người dùng có phản ánh đúng luồng xử lý và những người nhận dữ liệu không?
-3. **Cơ sở và lựa chọn:** Mỗi mục đích đã được xem xét về căn cứ xử lý và quyền lựa chọn phù hợp chưa?
-4. **Bí mật:** Ai có quyền đọc/xuất/chia sẻ? Quyền có được kiểm tra phía máy chủ theo từng tài nguyên? Log, bản xuất và tài khoản dịch vụ có được bảo vệ không?
-5. **Toàn vẹn:** Ai được sửa? Làm sao phát hiện sửa sai, xử lý đồng thời, đối soát và đính chính dữ liệu?
-6. **Sẵn sàng:** Khi thành phần hỏng, người dùng chịu ảnh hưởng gì? Có sao lưu, thử khôi phục và mục tiêu phục hồi phù hợp không?
-7. **Chia sẻ:** Dữ liệu tối thiểu nào đến từng đối tác? Có cơ chế quản trị việc dùng tiếp, lưu giữ, yêu cầu xóa và sự cố không?
-8. **Lưu giữ/xóa:** Lịch lưu giữ và điểm bắt đầu tính thời hạn là gì? Có bao quát cache, log, chỉ mục, phân tích và bản sao lưu không?
-9. **Thực hiện quyền:** Có kênh tiếp nhận, xác minh cân xứng, quyết định ngoại lệ, thực thi và phản hồi? Trạng thái có truyền đến hệ thống liên quan không?
-10. **Rủi ro:** Có cần PIA/DPIA hoặc đánh giá bổ sung trước khi ra mắt? Ai chấp nhận rủi ro còn lại và theo dõi hành động khắc phục?
+1. **Purpose:** What data does the feature genuinely need? Can any field be removed, retention shortened, or replaced with aggregated data?
+2. **Transparency:** Does the user notice accurately reflect actual processing flows and data recipients?
+3. **Basis and choice:** Has each purpose been reviewed for its processing basis and appropriate user choices?
+4. **Confidentiality:** Who has read/export/share access? Are permissions checked server-side per resource? Are logs, exports, and service accounts protected?
+5. **Integrity:** Who can modify data? How are erroneous edits detected, concurrency handled, reconciled, and rectified?
+6. **Availability:** When a component fails, how are users affected? Are backups, restore tests, and recovery targets in place?
+7. **Sharing:** What minimal data goes to each partner? Are there governance mechanisms for onward use, retention, deletion requests, and incidents?
+8. **Retention/deletion:** What are the retention schedules and start triggers? Do they cover caches, logs, indexes, analytics, and backups?
+9. **Rights fulfillment:** Are there channels for intake, proportional verification, exception decisions, execution, and response? Does state propagate to related systems?
+10. **Risk:** Is a PIA/DPIA or additional review required before launch? Who accepts residual risk and tracks remediation actions?
 
-Để kiểm chứng trong vận hành, có thể theo dõi **tỷ lệ truy cập bị từ chối đúng theo chính sách**, số lần truy cập ngoài phạm vi được phát hiện, tỷ lệ kiểm thử khôi phục thành công, số lỗi sai lệch dữ liệu, thời gian xử lý yêu cầu hợp lệ của chủ thể dữ liệu, số dữ liệu quá hạn chưa xử lý và mức độ hoàn tất yêu cầu xóa ở các hệ thống liên quan. Các chỉ số phải được định nghĩa cẩn thận để tránh biến việc thu thập số liệu thành một nguồn dữ liệu cá nhân mới không cần thiết.
+To verify in operations, you can track **policy-enforced access denial rates**, detected out-of-scope access attempts, successful recovery test rates, data discrepancy errors, turnaround times for valid data subject requests, overdue unprocessed data past retention, and deletion completion across related systems. Metrics must be carefully defined to avoid turning metric collection into an unnecessary new source of personal data.
 
-## 10. Tự kiểm tra hiểu bài
+## 10. Self-Check Comprehension
 
-**Tình huống 1.** Ứng dụng mã hóa dữ liệu cá nhân khi lưu và truyền. Nhóm sản phẩm muốn sử dụng lịch sử học tập để quảng cáo một dịch vụ khác mà trước đó chưa xác định mục đích này.
+**Scenario 1.** An app encrypts personal data at rest and in transit. The product team wants to use learning history to advertise another service, a purpose not previously defined.
 
-**Hỏi:** Mã hóa đã đủ để bảo đảm quyền riêng tư chưa?
+**Question:** Is encryption already enough to guarantee privacy?
 
-**Gợi ý trả lời:** Chưa. Mã hóa hỗ trợ **bí mật**, nhưng mục đích sử dụng mới vẫn cần được đánh giá về tính phù hợp, cơ sở xử lý, minh bạch, mức dữ liệu cần thiết và quyền của chủ thể dữ liệu trước khi triển khai.
+**Answer hint:** No. Encryption supports **confidentiality**, but the new use purpose still needs evaluation for appropriateness, processing basis, transparency, necessary data level, and data subject rights before deployment.
 
-**Tình huống 2.** Một học viên gửi yêu cầu sửa tiến độ bị ghi nhầm. Hệ thống ghi lại giá trị mới ở cơ sở dữ liệu chính, nhưng báo cáo chứng chỉ vẫn dùng bản sao cũ.
+**Scenario 2.** A learner submits a request to fix misrecorded progress. The system updates the value in the primary database, but certificate reports still use an old replica.
 
-**Hỏi:** Những thuộc tính nào bị ảnh hưởng?
+**Question:** Which properties are affected?
 
-**Gợi ý trả lời:** **Toàn vẹn** bị ảnh hưởng vì các hệ thống không nhất quán; **quyền kiểm soát riêng tư** cũng bị ảnh hưởng nếu yêu cầu đính chính hợp lệ chưa được thực thi đầy đủ. Cần rà soát nguồn dữ liệu, luồng đồng bộ, cách đối soát và thông báo kết quả.
+**Answer hint:** **Integrity** is affected because systems are inconsistent; **privacy control** is also affected if a valid rectification request has not been fully executed. Data sources, synchronization flows, reconciliation, and outcome notifications must be reviewed.
 
-**Tình huống 3.** Một nhóm vận hành giữ mọi bản sao lưu mãi mãi để đề phòng sự cố. Người dùng có thể đăng nhập và yêu cầu xóa tài khoản, nhưng dữ liệu còn nguyên trong nhiều bản sao lịch sử.
+**Scenario 3.** An operations team keeps all backups forever to guard against incidents. Users can log in and request account deletion, yet their data remains intact in numerous historical backups.
 
-**Hỏi:** Tăng sẵn sàng có biện minh cho cách lưu giữ này không?
+**Question:** Does increasing availability justify this retention practice?
 
-**Gợi ý trả lời:** Không thể tự động biện minh. **Sẵn sàng** cần được cân bằng với mục đích và thời hạn lưu giữ hợp lệ. Nhóm phải có lịch hết hạn bản sao, biện pháp bảo vệ, quy trình xử lý yêu cầu xóa trong giới hạn áp dụng và cách tránh tái xuất hiện dữ liệu đã xóa sau khôi phục.
+**Answer hint:** It cannot automatically justify it. **Availability** must be balanced against valid purposes and retention limits. The team needs backup expiration schedules, protective measures, a workflow to handle deletion requests within applicable bounds, and a way to prevent deleted data from reappearing after restoration.
 
-## Ghi nhớ
+## Takeaways
 
-- **Confidentiality — Bí mật:** chỉ chủ thể có thẩm quyền được biết dữ liệu.
-- **Integrity — Toàn vẹn:** dữ liệu đúng, nhất quán và chỉ thay đổi hợp lệ.
-- **Availability — Sẵn sàng:** người có quyền sử dụng được dữ liệu và dịch vụ khi cần.
-- **Privacy — Quyền riêng tư và quyền kiểm soát:** dữ liệu cá nhân được xử lý đúng mục đích, tối thiểu, minh bạch, có cơ sở phù hợp; quyền và yêu cầu của chủ thể dữ liệu được thực hiện trong phạm vi áp dụng.
+- **Confidentiality:** only authorized parties can know the data.
+- **Integrity:** data is accurate, consistent, and changes only validly.
+- **Availability:** authorized users can access data and services when needed.
+- **Privacy and control:** personal data is processed purposefully, minimally, transparently, and on an appropriate basis; data subject rights and requests are fulfilled within applicable bounds.
 
-**Một hệ thống đáng tin cậy cần cả CIA lẫn quyền riêng tư, được thiết kế và kiểm chứng xuyên suốt vòng đời dữ liệu cá nhân.**
+**A trustworthy system requires both CIA and privacy, designed and verified throughout the personal data lifecycle.**

@@ -1,44 +1,44 @@
-# Dùng ID token gọi API
+# Calling APIs With an ID Token
 
-## 1. Lỗi thường gặp: lấy ID token làm Bearer token
+## 1. Common Error: Using an ID Token as a Bearer Token
 
-Trong ứng dụng dùng OpenID Connect (OIDC), sau khi người dùng đăng nhập, client thường nhận được một **ID token** và có thể nhận thêm một **access token**. Hai token có thể đều được mã hóa dưới dạng JWT, cùng do một Authorization Server phát hành và có chữ ký hợp lệ. Vì vậy, developer đôi khi lấy ID token đặt vào header `Authorization: Bearer` để gọi API.
+In applications using OpenID Connect (OIDC), after a user logs in, the client typically receives an **ID token** and may also receive an **access token**. Both tokens may be encoded as JWTs, issued by the same Authorization Server, and carry valid signatures. As a result, developers sometimes put the ID token into the `Authorization: Bearer` header to call an API.
 
-Đây là lỗi nhầm mục đích của token. **ID token thông báo cho OIDC client biết kết quả xác thực và danh tính người dùng. Access token cấp quyền truy cập một resource server theo scope và audience được phát hành.** API cần access token đúng resource; ID token không tự trở thành access token chỉ vì nó là JWT có chữ ký hợp lệ.
+This is a token purpose confusion error. **An ID token informs the OIDC client about the authentication result and user identity. An access token grants access to a resource server according to its issued scope and audience.** An API requires an access token for the specific resource; an ID token does not become an access token merely because it is a validly signed JWT.
 
-Nếu API chỉ kiểm tra chữ ký và issuer mà không kiểm tra loại token, audience và profile, nó có thể chấp nhận nhầm ID token. Khi đó API đang dùng một bằng chứng đăng nhập dành cho client như credential truy cập tài nguyên, tạo ra lỗi token substitution và ranh giới tin cậy không rõ ràng.
+If an API only verifies the signature and issuer without checking the token type, audience, and profile, it may mistakenly accept an ID token. In doing so, the API treats login proof intended for a client as a resource access credential, creating a token substitution vulnerability and blurred trust boundaries.
 
-Bài học này giải thích vì sao ID token không dùng để gọi API, cách phân biệt ID token với access token trong OAuth 2.0/OIDC, cách sửa luồng gọi API và cách kiểm thử để ngăn lỗi tái diễn.
+This lesson explains why ID tokens must not be used to call APIs, how to distinguish ID tokens from access tokens in OAuth 2.0/OIDC, how to fix the API calling flow, and how to test to prevent recurrence.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt mục đích, audience và cách sử dụng của ID token, access token và refresh token.
-- Giải thích vì sao chữ ký JWT hợp lệ không chứng minh token phù hợp với API.
-- Kiểm tra `iss`, `aud`, `azp`, `exp`, `nonce` theo đúng vai trò OIDC client.
-- Gửi access token tới resource server và xử lý token bị từ chối.
-- Thiết kế API chỉ chấp nhận access token đúng issuer, audience, token profile và scope.
-- Viết test xác nhận ID token bị từ chối, access token hợp lệ được chấp nhận và thiếu quyền trả lỗi phù hợp.
+- Distinguish the purpose, audience, and usage of ID tokens, access tokens, and refresh tokens.
+- Explain why a valid JWT signature does not prove a token is appropriate for an API.
+- Validate `iss`, `aud`, `azp`, `exp`, and `nonce` in the proper OIDC client role.
+- Send access tokens to resource servers and handle rejected tokens properly.
+- Design APIs that only accept access tokens with the right issuer, audience, token profile, and scope.
+- Write tests verifying that ID tokens are rejected, valid access tokens are accepted, and insufficient permissions return appropriate errors.
 
-## 2. ID token và access token khác nhau thế nào?
+## 2. How Do ID Tokens and Access Tokens Differ?
 
-| Tiêu chí | ID token | Access token |
+| Criterion | ID Token | Access Token |
 | --- | --- | --- |
-| Chuẩn/ngữ cảnh | OpenID Connect | OAuth 2.0 |
-| Mục đích | Thông tin kết quả xác thực cho OIDC client | Cấp quyền truy cập resource server |
-| Đối tượng nhận chính | OIDC client có `client_id` tương ứng | API/resource được chỉ định |
-| Audience | Thường chứa `client_id` của OIDC client | Audience/resource theo chính sách của Authorization Server |
-| Dữ liệu thường gặp | `iss`, `sub`, `aud`, `exp`, `iat`, có thể có `auth_time`, `nonce`, `azp` | Scope/permission, subject/client và audience cần cho API theo access token profile |
-| Cách dùng | Client xác minh rồi tạo trạng thái đăng nhập/session | Client gửi cho API qua `Authorization: Bearer` |
-| Định dạng | JWT theo OIDC Core | Có thể là JWT hoặc opaque/reference token |
-| Resource server có chấp nhận? | Không dùng thay access token | Có, nếu hợp lệ và đủ quyền |
+| Standard/Context | OpenID Connect | OAuth 2.0 |
+| Purpose | Communicates authentication result to an OIDC client | Grants permission to access a resource server |
+| Primary Recipient | OIDC client with matching `client_id` | Specified API/resource |
+| Audience | Typically contains the OIDC client's `client_id` | Audience/resource per Authorization Server policy |
+| Typical Data | `iss`, `sub`, `aud`, `exp`, `iat`, possibly `auth_time`, `nonce`, `azp` | Scope/permission, subject/client, and audience needed by the API per the access token profile |
+| Usage | Client verifies it and establishes login state/session | Client sends it to the API via `Authorization: Bearer` |
+| Format | JWT per OIDC Core | Can be a JWT or an opaque/reference token |
+| Should Resource Server accept it? | Do not use in place of an access token | Yes, if valid and sufficiently privileged |
 
-Cả hai token có thể là JWT, nhưng **định dạng không quyết định mục đích**. Một JWT có chữ ký đúng vẫn có thể là sai loại token cho endpoint. Opaque access token cũng có thể hợp lệ để gọi API nếu resource server xác minh trạng thái qua introspection hoặc cơ chế tin cậy đã cấu hình.
+Both tokens can be JWTs, yet **format does not determine purpose**. A JWT with a valid signature can still be the wrong token type for an endpoint. An opaque access token can also be valid for calling an API if the resource server verifies its state via introspection or a configured trust mechanism.
 
-Refresh token lại có mục đích khác: client gửi nó tới token endpoint để xin access token mới theo refresh grant. Không gửi refresh token tới API nghiệp vụ.
+A refresh token serves yet another purpose: the client sends it to the token endpoint to request a new access token under a refresh grant. Never send refresh tokens to business APIs.
 
-## 3. OIDC flow đúng: ID token cho client, access token cho API
+## 3. Correct OIDC Flow: ID Token for Client, Access Token for API
 
-Ví dụ ứng dụng web có `client_id=shop-web`, API có audience `orders-api` và cần scope `orders.read`.
+Consider a web application with `client_id=shop-web`, an API with audience `orders-api`, and required scope `orders.read`.
 
 ```mermaid
 sequenceDiagram
@@ -46,26 +46,26 @@ sequenceDiagram
     participant C as OIDC Client (shop-web)
     participant AS as Authorization Server
     participant API as Resource Server (orders-api)
-    B->>C: Bắt đầu đăng nhập
+    B->>C: Initiate login
     C->>AS: Authorization Code + PKCE, scope=openid orders.read
-    AS->>B: Redirect về callback kèm authorization code
+    AS->>B: Redirect to callback with authorization code
     B->>C: Authorization code
-    C->>AS: Đổi code tại token endpoint
+    C->>AS: Exchange code at token endpoint
     AS-->>C: ID token + access token
-    C->>C: Xác minh ID token, tạo login session
+    C->>C: Verify ID token, create login session
     C->>API: GET /orders, Bearer access token
-    API->>API: Xác minh access token, audience và scope
-    API-->>C: Dữ liệu đơn hàng được phép
-    C-->>B: Hiển thị kết quả
+    API->>API: Verify access token, audience, and scope
+    API-->>C: Authorized order data
+    C-->>B: Display result
 ```
 
-ID token được client dùng để xác nhận người dùng đã đăng nhập theo issuer và client đã đăng ký. Access token được gửi đến API để API kiểm tra quyền. Client không nên lấy ID token làm credential gọi endpoint nghiệp vụ.
+The ID token is used by the client to confirm that the user logged in under the registered issuer and client. The access token is sent to the API so the API can verify permissions. The client must not use the ID token as a credential to call business endpoints.
 
-Trong ứng dụng dùng Backend for Frontend (BFF), browser thường chỉ giữ session cookie an toàn; BFF giữ token ở phía server và dùng access token gọi API. Điều này cũng không thay đổi ngữ nghĩa token: BFF xác minh/duy trì session theo thiết kế, còn resource server nhận access token đúng audience.
+In applications using a Backend for Frontend (BFF), the browser typically holds only a secure session cookie; the BFF stores tokens server-side and uses the access token to call APIs. This does not change token semantics: the BFF verifies/maintains the session by design, while the resource server receives an access token with the right audience.
 
-## 4. Audience của ID token là client, không mặc định là API
+## 4. An ID Token's Audience Is the Client, Not the API by Default
 
-Một ID token có thể có payload minh họa:
+An ID token might have an illustrative payload:
 
 ```json
 {
@@ -79,9 +79,9 @@ Một ID token có thể có payload minh họa:
 }
 ```
 
-Ở ví dụ này, `aud` là `shop-web`: token được phát hành cho OIDC client. API `orders-api` không nên chấp nhận token này làm access token chỉ vì cùng tin issuer.
+In this example, `aud` is `shop-web`: the token was issued for the OIDC client. The `orders-api` API must not accept this token as an access token just because they trust the same issuer.
 
-Access token dành cho API có thể có cấu trúc khác:
+An access token intended for the API may have a different structure:
 
 ```json
 {
@@ -94,51 +94,51 @@ Access token dành cho API có thể có cấu trúc khác:
 }
 ```
 
-Đây là payload minh họa cho access token dạng JWT; access token thực tế có thể dùng claim profile khác hoặc là opaque token. Không tự giả định mọi access token đều phải có đúng các claim này. Resource server phải áp dụng profile và cấu hình của Authorization Server mà nó tin cậy.
+This is an illustrative payload for a JWT-formatted access token; real access tokens may use a different claim profile or be opaque tokens. Do not assume all access tokens must have these exact claims. The resource server must enforce the profile and configuration of the Authorization Server it trusts.
 
-### 4.1. Ý nghĩa của `aud` và `azp` trong ID token
+### 4.1. Meaning of `aud` and `azp` in an ID Token
 
-- `aud` xác định audience của ID token; theo OIDC, client phải xác minh `aud` chứa `client_id` của chính nó.
-- Nếu ID token có nhiều audience, client nên kiểm tra `azp` theo quy tắc OIDC. Nếu `azp` có mặt, client phải xác minh giá trị đó phù hợp với `client_id` của mình.
-- `azp` (authorized party) xác định bên được token ủy quyền/đại diện trong một số tình huống nhiều audience; nó không biến ID token thành access token cho API.
-- API phải kiểm tra audience của **access token** theo resource mà API đại diện. Không lấy `azp` của ID token để thay cho audience authorization.
+- `aud` identifies the audience of the ID token; per OIDC, the client must verify that `aud` contains its own `client_id`.
+- If the ID token has multiple audiences, the client should check `azp` per OIDC rules. If `azp` is present, the client must verify that its value matches its own `client_id`.
+- `azp` (authorized party) identifies the party authorized/represented by the token in certain multi-audience cases; it does not turn an ID token into an access token for an API.
+- The API must check the audience of the **access token** against the resource the API represents. Do not use the ID token's `azp` as a substitute for audience authorization.
 
-Nếu một ứng dụng vô tình cấu hình `orders-api` là audience của ID token, điều đó vẫn không tự tạo ra quyền API. Cần xem lại thiết kế issuer/client và dùng access token được phát hành theo đúng mục đích OAuth resource access. Không sửa lỗi bằng cách thêm `client_id` hoặc `azp` vào allowlist audience của API.
+If an application accidentally configures `orders-api` as an audience of an ID token, that still does not create API access permissions. Review the issuer/client design and use an access token issued properly for OAuth resource access. Do not fix the error by adding `client_id` or `azp` to the API's audience allowlist.
 
-## 5. Vì sao API phải từ chối ID token?
+## 5. Why Must an API Reject ID Tokens?
 
-Có nhiều lý do độc lập:
+There are multiple independent reasons:
 
-1. **Sai đối tượng nhận:** ID token được phát hành cho OIDC client, trong khi API là resource server. `aud` thường không khớp audience của API.
-2. **Sai ngữ nghĩa:** ID token chứng minh một sự kiện xác thực cho client; nó không phải hợp đồng cấp quyền gọi endpoint.
-3. **Thiếu authorization context:** ID token không nhất thiết chứa scope/permission mà API cần. Các claim danh tính không thay thế quyền truy cập.
-4. **Nguy cơ token substitution:** nếu API chỉ kiểm tra chữ ký/issuer, kẻ gọi có thể đưa một JWT hợp lệ nhưng được phát hành cho client hoặc mục đích khác.
-5. **Ranh giới client/resource bị phá vỡ:** API có thể vô tình tin claim chỉ dành cho client, dẫn đến nhầm lẫn giữa đăng nhập và quyền truy cập dữ liệu.
+1. **Wrong recipient:** an ID token is issued to an OIDC client, whereas the API is a resource server. `aud` typically does not match the API's audience.
+2. **Wrong semantics:** an ID token proves an authentication event to a client; it is not an authorization contract for calling endpoints.
+3. **Missing authorization context:** an ID token does not necessarily contain the scopes/permissions the API needs. Identity claims do not replace access permissions.
+4. **Token substitution risk:** if an API only verifies signature/issuer, a caller can present a valid JWT issued for a different client or purpose.
+5. **Broken client/resource boundary:** the API might inadvertently trust claims meant only for the client, conflating login state with data access permissions.
 
-Resource server nên yêu cầu access token theo profile đã thống nhất với Authorization Server. Với JWT access token theo RFC 9068, có thể xác minh loại token theo profile, ví dụ header `typ` là `at+jwt`, cùng chữ ký, issuer, audience và claim bắt buộc. Tuy nhiên, không chỉ dựa vào `typ`; phải kiểm tra đầy đủ profile và trust configuration.
+The resource server should require an access token matching the profile agreed upon with the Authorization Server. For JWT access tokens per RFC 9068, the token type can be checked per profile—such as a `typ` header of `at+jwt`—alongside signature, issuer, audience, and mandatory claims. However, do not rely on `typ` alone; validate the full profile and trust configuration.
 
-## 6. Xác minh ID token đúng nơi: tại OIDC client
+## 6. Verifying ID Tokens in the Right Place: At the OIDC Client
 
-ID token vẫn cần được xác minh nghiêm ngặt, nhưng việc đó diễn ra ở OIDC client khi xử lý kết quả đăng nhập.
+ID tokens still require strict verification, but that occurs at the OIDC client when processing the login response.
 
-Các bước quan trọng theo OIDC Core:
+Key steps per OIDC Core:
 
-- Xác minh chữ ký hoặc cơ chế bảo vệ tương ứng bằng khóa của issuer tin cậy; kiểm tra thuật toán được phép.
-- So khớp `iss` chính xác với issuer đã cấu hình.
-- Xác minh `aud` chứa `client_id` của client.
-- Nếu `azp` xuất hiện, xác minh nó phù hợp với `client_id`; xử lý nhiều audience theo yêu cầu OIDC.
-- Kiểm tra `exp` và các điều kiện thời gian liên quan.
-- Nếu authorization request gửi `nonce`, xác minh `nonce` trong ID token khớp giá trị đã lưu cho phiên đăng nhập.
-- Nếu yêu cầu `max_age`, xác minh `auth_time` theo chính sách.
-- Ràng buộc phản hồi với authorization transaction, `state` và PKCE theo flow đang dùng.
+- Verify the signature or corresponding protection mechanism using keys from the trusted issuer; check allowed algorithms.
+- Match `iss` exactly against the configured issuer.
+- Verify `aud` contains the client's `client_id`.
+- If `azp` is present, verify it matches `client_id`; handle multiple audiences per OIDC requirements.
+- Check `exp` and related time conditions.
+- If the authorization request sent a `nonce`, verify that `nonce` in the ID token matches the value stored for that login session.
+- If `max_age` was requested, verify `auth_time` per policy.
+- Bind the response to the authorization transaction, `state`, and PKCE per the active flow.
 
-`state` là tham số tương quan/CSRF của authorization response, không phải claim thay thế `nonce`. `nonce` ràng buộc ID token với yêu cầu xác thực của client. Không bỏ qua các bước này chỉ vì token có chữ ký hợp lệ.
+`state` is a correlation/CSRF parameter for the authorization response, not a claim replacing `nonce`. `nonce` binds the ID token to the client's authentication request. Do not skip these checks merely because the token has a valid signature.
 
-Sau khi xác minh, client có thể dùng claim danh tính được phép để hiển thị tên hoặc tạo session. Không cần gửi nguyên ID token cho mọi service nội bộ. Nếu service cần danh tính người dùng, hãy dùng access token phù hợp hoặc cơ chế delegation/token exchange được thiết kế rõ ràng.
+After verification, the client may use permitted identity claims to display a name or establish a session. There is no need to forward the raw ID token to every internal service. If a service needs user identity, use an appropriate access token or a clearly designed delegation/token exchange mechanism.
 
-## 7. Gọi API bằng access token đúng cách
+## 7. Calling an API Properly With an Access Token
 
-Ví dụ client nhận access token từ token endpoint và gọi API:
+Example of a client receiving an access token from the token endpoint and calling an API:
 
 ```http
 GET /api/orders HTTP/1.1
@@ -147,42 +147,42 @@ Authorization: Bearer <ACCESS_TOKEN_FOR_ORDERS_API>
 Accept: application/json
 ```
 
-API xác minh:
+The API verifies:
 
-- Token được phát hành bởi issuer tin cậy.
-- Token thực sự là access token theo profile được hỗ trợ.
-- Audience/resource có chứa `orders-api`.
-- Chữ ký hoặc trạng thái opaque token hợp lệ.
-- `exp`, `nbf` và các claim bắt buộc đáp ứng policy.
-- Scope có `orders.read`.
-- Subject/tenant có quyền trên các đơn hàng được truy cập.
+- The token was issued by a trusted issuer.
+- The token is genuinely an access token matching the supported profile.
+- The audience/resource contains `orders-api`.
+- The signature or opaque token state is valid.
+- `exp`, `nbf`, and mandatory claims satisfy policy.
+- Scope includes `orders.read`.
+- The subject/tenant has permissions on the accessed orders.
 
-Không gửi ID token trong header trên. Nếu client chỉ nhận ID token mà không có access token, cần kiểm tra authorization request có yêu cầu scope/resource cần thiết không và token endpoint có trả access token theo flow không. Đừng tự chuyển ID token thành access token ở client.
+Do not send an ID token in the header above. If the client only receives an ID token without an access token, check whether the authorization request asked for the necessary scopes/resources and whether the token endpoint returns an access token for that flow. Never try to convert an ID token into an access token on the client.
 
-### 7.1. UserInfo endpoint cũng dùng access token
+### 7.1. The UserInfo Endpoint Also Uses an Access Token
 
-Trong OIDC, UserInfo endpoint được gọi bằng access token có quyền phù hợp, thường là scope `openid` cùng các scope profile/email cần thiết. Không gửi ID token tới UserInfo endpoint thay cho access token. ID token đã được client nhận và xác minh trong authentication response; UserInfo là protected resource.
+In OIDC, the UserInfo endpoint is called using an access token with appropriate permissions, typically including the `openid` scope along with required profile/email scopes. Do not send an ID token to the UserInfo endpoint instead of an access token. The ID token has already been received and verified by the client in the authentication response; UserInfo is a protected resource.
 
-## 8. Phân biệt lỗi 401 và 403 khi API nhận nhầm token
+## 8. Distinguishing 401 and 403 Errors When an API Receives the Wrong Token
 
-Nếu API nhận ID token thay cho access token, cách xử lý điển hình là từ chối xác thực credential:
+If an API receives an ID token instead of an access token, the typical handling is to reject credential authentication:
 
-| Tình huống | Kết quả mong đợi | Giải thích |
+| Scenario | Expected Result | Explanation |
 | --- | --- | --- |
-| Không gửi token | `401 Unauthorized` | Request chưa được xác thực |
-| Gửi ID token có chữ ký hợp lệ nhưng `aud=shop-web` | `401 Unauthorized`, `invalid_token` theo Bearer contract | Sai loại/ngữ cảnh hoặc audience không dành cho API |
-| Gửi ID token của client khác | `401 Unauthorized` | Sai audience và không thuộc client/resource mong đợi |
-| Gửi access token sai chữ ký/hết hạn | `401 Unauthorized` | Access token không hợp lệ |
-| Gửi access token đúng audience nhưng thiếu `orders.read` | `403 Forbidden`, `insufficient_scope` khi phù hợp | Token hợp lệ nhưng không đủ quyền |
-| Gửi access token đủ scope nhưng truy cập order tenant khác | `403` hoặc `404` theo policy dữ liệu | Authorization ở cấp tài nguyên từ chối |
+| No token sent | `401 Unauthorized` | Request is unauthenticated |
+| ID token with valid signature but `aud=shop-web` | `401 Unauthorized`, `invalid_token` per Bearer contract | Wrong token type/context or audience not intended for the API |
+| ID token of another client | `401 Unauthorized` | Wrong audience and does not belong to the expected client/resource |
+| Access token with bad signature/expired | `401 Unauthorized` | Invalid access token |
+| Access token with right audience but missing `orders.read` | `403 Forbidden`, `insufficient_scope` where appropriate | Valid token but insufficient permissions |
+| Access token with sufficient scope accessing another tenant's order | `403` or `404` per data policy | Resource-level authorization denied |
 
-Không trả `403 insufficient_scope` cho ID token chỉ vì nó không có scope. API chưa có access token hợp lệ để đánh giá quyền; lỗi gốc là token không phù hợp với resource server. Hãy dùng response contract thống nhất, không tiết lộ chi tiết nội bộ về token.
+Do not return `403 insufficient_scope` for an ID token merely because it lacks a scope. The API does not yet have a valid access token to evaluate permissions; the root error is that the token is unsuitable for the resource server. Use a consistent response contract without leaking internal token details.
 
-## 9. Ví dụ cấu hình và kiểm thử Resource Server
+## 9. Resource Server Configuration and Testing Examples
 
-### 9.1. Chính sách xác minh access token
+### 9.1. Access Token Verification Policy
 
-Ví dụ pseudoconfiguration cho API:
+Illustrative pseudoconfiguration for an API:
 
 ```yaml
 resource_server:
@@ -199,28 +199,28 @@ resource_server:
   reject_id_tokens: true
 ```
 
-`reject_id_tokens` ở đây là ý nghĩa chính sách minh họa, không phải thuộc tính chuẩn có sẵn trong mọi framework. Cách triển khai thực tế là chỉ chấp nhận access token profile và kiểm tra issuer, audience, chữ ký, thời hạn, token type và scope. Không nên tạo một nhánh nhận ID token rồi thử suy ra quyền từ claim danh tính.
+`reject_id_tokens` here represents illustrative policy intent, not a standard built-in property across every framework. The actual implementation is to accept only the access token profile and validate issuer, audience, signature, expiration, token type, and scope. Do not create a branch that accepts ID tokens and attempts to infer permissions from identity claims.
 
-### 9.2. Test matrix chống nhầm ID token và access token
+### 9.2. Test Matrix Against Mixing Up ID Tokens and Access Tokens
 
-| Test case | Token gửi tới API | Kết quả |
+| Test Case | Token Sent to API | Result |
 | --- | --- | --- |
-| Access token hợp lệ | `aud=orders-api`, scope `orders.read` | Cho phép GET nếu quyền resource đạt |
-| ID token của đúng web client | `aud=shop-web` | Từ chối |
-| ID token có cùng issuer và chữ ký với access token | `aud=shop-web`, không phải access-token profile | Từ chối |
-| ID token có `azp=shop-web` | `azp` đúng client nhưng token vẫn là ID token | Từ chối |
-| ID token bị sửa payload | Chữ ký sai | Từ chối |
-| Access token sai audience | `aud=billing-api` | Từ chối |
-| Access token hết hạn | `exp` trong quá khứ | Từ chối |
-| Access token đủ audience nhưng thiếu scope | Scope không đủ | `403` theo contract |
-| Opaque access token active | Introspection xác nhận active và audience phù hợp | Cho phép nếu scope/resource policy đạt |
-| Refresh token | Được gửi tới resource API | Từ chối |
+| Valid access token | `aud=orders-api`, scope `orders.read` | Allow GET if resource permissions pass |
+| ID token of the right web client | `aud=shop-web` | Reject |
+| ID token with same issuer and signature as access token | `aud=shop-web`, not an access-token profile | Reject |
+| ID token with `azp=shop-web` | `azp` matches client, yet token is still an ID token | Reject |
+| ID token with tampered payload | Invalid signature | Reject |
+| Access token with wrong audience | `aud=billing-api` | Reject |
+| Expired access token | `exp` in the past | Reject |
+| Access token with right audience but missing scope | Insufficient scope | `403` per contract |
+| Active opaque access token | Introspection confirms active and matching audience | Allow if scope/resource policy passes |
+| Refresh token | Sent to resource API | Reject |
 
-Test quan trọng nhất là **ID token hợp lệ về mật mã nhưng sai mục đích**. Nếu chỉ dùng token giả chữ ký sai, test không chứng minh API có phân biệt ID token với access token.
+The most important test is **a cryptographically valid ID token used for the wrong purpose**. If tests only use forged tokens with invalid signatures, they fail to prove that the API distinguishes ID tokens from access tokens.
 
-### 9.3. Pseudocode integration test
+### 9.3. Integration Test Pseudocode
 
-Ví dụ dưới đây mô tả test HTTP qua resource server thật. `TokenFixture` ký token bằng khóa test và tạo ID token/access token có cùng issuer để chứng minh chữ ký hợp lệ không đủ:
+The example below illustrates HTTP tests through a real resource server. `TokenFixture` signs tokens with a test key and creates an ID token and an access token sharing the same issuer to prove that a valid signature alone is insufficient:
 
 ```java
 @Test
@@ -253,89 +253,86 @@ void acceptsAccessTokenForOrdersApiWithReadScope() throws Exception {
 }
 ```
 
-Các helper và cấu hình trong ví dụ là pseudocode, cần thay bằng thư viện token và fixture của dự án. Điều quan trọng là hai token được ký thật bằng khóa test, gửi qua Bearer header và đi qua decoder thật. Không mock `JwtDecoder` trong test xác minh token profile.
+The helpers and setup in this example are pseudocode and must be replaced with your project's token library and fixtures. What matters is that both tokens are genuinely signed with a test key, sent via the Bearer header, and processed by the real decoder. Never mock `JwtDecoder` in tests verifying token profiles.
 
-### 9.4. Kiểm thử phía OIDC client
+### 9.4. Testing on the OIDC Client Side
 
-Ngoài test resource server, client cần test xác minh ID token:
+In addition to resource server tests, the client needs tests verifying ID tokens:
 
-- ID token có `aud` chứa đúng `client_id` → qua audience validation.
-- ID token có audience của client khác → từ chối.
-- `azp` có mặt nhưng không khớp client → từ chối.
-- `nonce` không khớp authorization request → từ chối.
-- `iss` sai hoặc chữ ký sai → từ chối.
-- `exp` hết hạn hoặc `auth_time` vượt max age → xử lý theo policy.
-- Authorization response có `state` sai → từ chối transaction.
+- ID token with `aud` containing the exact `client_id` → passes audience validation.
+- ID token with another client's audience → rejected.
+- `azp` present but does not match client → rejected.
+- `nonce` does not match authorization request → rejected.
+- Wrong `iss` or invalid signature → rejected.
+- Expired `exp` or `auth_time` exceeding `max_age` → handled per policy.
+- Authorization response with wrong `state` → transaction rejected.
 
-Như vậy test suite kiểm tra cả hai phía: client chỉ nhận ID token dành cho mình; API chỉ nhận access token dành cho resource.
+Thus, the test suite verifies both sides: the client accepts only ID tokens meant for it; the API accepts only access tokens meant for the resource.
 
-## 10. Các biến thể sai thường gặp và cách sửa
+## 10. Common Error Variants and Fixes
 
-**Lấy trường `sub` từ ID token rồi gửi token tới API.** `sub` nhận diện subject trong issuer, nhưng không cấp quyền truy cập API. Hãy dùng access token và để API xác minh subject trong ngữ cảnh resource.
+**Extracting the `sub` field from an ID token and sending the token to an API.** `sub` identifies the subject within the issuer, but it does not grant API access. Use an access token and let the API verify the subject in the resource context.
 
-**API chỉ kiểm tra chữ ký JWT.** Chữ ký đúng không chứng minh audience hoặc token profile phù hợp. Bổ sung kiểm tra issuer, audience, thời hạn, token type và scope.
+**API checks only the JWT signature.** A valid signature does not prove the audience or token profile is appropriate. Add checks for issuer, audience, timestamps, token type, and scope.
 
-**Thêm `shop-web` vào allowlist audience của API để hết lỗi 401.** Điều này làm mờ ranh giới client/resource và có thể khiến API chấp nhận ID token. Hãy sửa client gửi access token có audience `orders-api`.
+**Adding `shop-web` to the API's audience allowlist to stop 401 errors.** This blurs client/resource boundaries and can cause the API to accept ID tokens. Fix the client to send an access token with audience `orders-api`.
 
-**Tự decode ID token ở gateway để lấy role.** Decode không phải xác minh, và ID token không phải nguồn authorization cho API. Dùng access token hoặc policy service tin cậy.
+**Decoding the ID token at the gateway to extract roles.** Decoding is not verification, and an ID token is not an authorization source for APIs. Use an access token or a trusted policy service.
 
-**Dùng ID token gọi UserInfo endpoint.** UserInfo là protected resource nhận access token. Hãy gửi access token đúng scope.
+**Using an ID token to call the UserInfo endpoint.** UserInfo is a protected resource that accepts an access token. Send an access token with the right scope.
 
-**Lưu ID token như access token trong một biến chung `token`.** Tên biến mơ hồ dễ dẫn đến dùng sai. Dùng tên cụ thể như `idToken`, `accessToken`, `refreshToken` và kiểu dữ liệu/abstraction phân biệt nếu có thể.
+**Storing the ID token and access token in a generic `token` variable.** Ambiguous variable names easily lead to misuse. Use explicit names such as `idToken`, `accessToken`, and `refreshToken`, and distinct types/abstractions where possible.
 
-**Đưa ID token vào cookie rồi backend dùng cookie đó như Bearer token cho API nội bộ.** Cookie có thể là session credential của ứng dụng, nhưng không làm ID token trở thành access token. Backend nên xác minh session rồi lấy access token phù hợp để gọi API.
+**Putting the ID token into a cookie and having the backend use that cookie as a Bearer token for internal APIs.** A cookie can serve as an application session credential, but it does not turn an ID token into an access token. The backend should verify the session and then retrieve an appropriate access token to call APIs.
 
-**Chấp nhận token vì cùng issuer.** Một issuer có thể phát hành nhiều loại token cho nhiều client/resource. Luôn kiểm tra token profile và audience.
+**Accepting a token because it shares the same issuer.** A single issuer can issue multiple token types for many clients/resources. Always verify the token profile and audience.
 
-## 11. Checklist review luồng OIDC và API
+## 11. OIDC and API Flow Review Checklist
 
-- [ ] OIDC client dùng Authorization Code Flow với PKCE khi phù hợp.
-- [ ] ID token chỉ được client xác minh theo OIDC Core.
-- [ ] Client kiểm tra chữ ký, issuer, audience, thời hạn, nonce và azp khi áp dụng.
-- [ ] API nhận access token đúng resource/audience.
-- [ ] API xác minh chữ ký hoặc introspection, issuer, audience, thời hạn và token profile.
-- [ ] API kiểm tra scope/permission và quyền trên từng tài nguyên.
-- [ ] Không dùng ID token gọi API hoặc UserInfo endpoint.
-- [ ] Không dùng refresh token tại resource server.
-- [ ] Có test ID token chữ ký hợp lệ nhưng sai audience bị từ chối.
-- [ ] Có test access token đúng audience/scope được chấp nhận.
-- [ ] Có test phân biệt invalid token `401` và insufficient scope `403`.
-- [ ] Log không ghi raw ID token, access token hoặc refresh token.
+- [ ] The OIDC client uses Authorization Code Flow with PKCE when appropriate.
+- [ ] ID tokens are verified only by the client per OIDC Core.
+- [ ] The client validates signature, issuer, audience, timestamps, `nonce`, and `azp` when applicable.
+- [ ] The API receives an access token with the right resource/audience.
+- [ ] The API validates signature or introspection, issuer, audience, timestamps, and token profile.
+- [ ] The API checks scopes/permissions and resource-level authorization.
+- [ ] ID tokens are not used to call APIs or the UserInfo endpoint.
+- [ ] Refresh tokens are not used at the resource server.
+- [ ] Tests exist ensuring a validly signed ID token with the wrong audience is rejected.
+- [ ] Tests exist ensuring an access token with the right audience/scope is accepted.
+- [ ] Tests distinguish invalid tokens (`401`) from insufficient scope (`403`).
+- [ ] Logs do not record raw ID tokens, access tokens, or refresh tokens.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**1. ID token có chữ ký hợp lệ thì có thể gọi API không?**
+**1. Can an ID token with a valid signature be used to call an API?**
 
-Không. Chữ ký chỉ xác minh tính toàn vẹn và nguồn phát hành theo khóa tin cậy. ID token được phát hành cho OIDC client; API cần access token đúng audience và quyền.
+No. A signature only verifies integrity and issuer origin under a trusted key. An ID token is issued for an OIDC client; an API requires an access token with the right audience and permissions.
 
-**2. `aud` trong ID token thường đại diện cho ai?**
+**2. Who does `aud` in an ID token typically represent?**
 
-Nó chứa `client_id` của OIDC client mà ID token được phát hành cho. API phải kiểm tra audience của access token theo resource của chính API.
+It contains the `client_id` of the OIDC client to which the ID token was issued. An API must check the access token's audience against the API's own resource identifier.
 
-**3. Nếu ID token và access token đều là JWT thì phân biệt bằng cách nào?**
+**3. If both the ID token and access token are JWTs, how are they distinguished?**
 
-Dựa vào ngữ nghĩa và profile phát hành, audience, claim, token type theo profile và chính sách issuer. Không chỉ dựa vào việc decode được hoặc có chữ ký.
+By issuance semantics and profile, audience, claims, profile-specific token type, and issuer policy—not merely by whether they can be decoded or have a signature.
 
-**4. `azp` có biến ID token thành access token không?**
+**4. Does `azp` turn an ID token into an access token?**
 
-Không. `azp` giúp xác định authorized party trong ID token, đặc biệt khi có nhiều audience. Nó không cấp quyền resource access cho API.
+No. `azp` helps identify the authorized party in an ID token, especially when multiple audiences exist. It does not grant resource access permissions for an API.
 
-**5. API nên trả lỗi nào khi nhận ID token thay cho access token?**
+**5. What error should an API return when receiving an ID token instead of an access token?**
 
-Thông thường trả `401 invalid_token` vì credential không hợp lệ cho resource server. `403 insufficient_scope` dành cho access token hợp lệ nhưng thiếu quyền theo contract.
+Typically `401 invalid_token` because the credential is invalid for the resource server. `403 insufficient_scope` is for a valid access token lacking required permissions per contract.
 
-**6. Client nên gửi token nào tới UserInfo endpoint?**
+**6. Which token should the client send to the UserInfo endpoint?**
 
-Access token có scope phù hợp, không phải ID token.
+An access token with appropriate scopes, not an ID token.
 
-## Tài liệu chuẩn tham khảo
+## Standard References
 
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ngữ nghĩa ID token, `aud`, `azp`, `nonce`, `auth_time` và quy trình xác minh.
-- [RFC 6749 – The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access token, refresh token và protected resource.
-- [RFC 6750 – OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): cách gửi access token và Bearer error.
-- [RFC 9068 – JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile JWT dành cho OAuth access token, bao gồm `typ=at+jwt`.
-- [RFC 9700 – Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): thực hành bảo mật OAuth 2.0 hiện đại.
-- [OpenID Connect Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html): discovery metadata và endpoint của OpenID Provider.
-
-
-
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token semantics, `aud`, `azp`, `nonce`, `auth_time`, and verification procedure.
+- [RFC 6749 – The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access tokens, refresh tokens, and protected resources.
+- [RFC 6750 – OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): sending access tokens and Bearer errors.
+- [RFC 9068 – JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT profile for OAuth access tokens, including `typ=at+jwt`.
+- [RFC 9700 – Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): modern OAuth 2.0 security practices.
+- [OpenID Connect Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html): discovery metadata and OpenID Provider endpoints.

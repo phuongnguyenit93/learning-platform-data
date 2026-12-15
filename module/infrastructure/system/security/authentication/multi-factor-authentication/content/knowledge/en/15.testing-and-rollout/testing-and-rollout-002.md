@@ -1,624 +1,624 @@
-# Kiểm thử hết hạn, phát lại, tranh chấp và sử dụng thử thách sai phiên
+# Testing Expiry, Replay, Race Conditions, and Wrong-Session Challenge Usage
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Mô tả vòng đời MFA challenge và các trạng thái hợp lệ trong quá trình xác thực.
-- Phân biệt thời hạn của challenge, OTP, TOTP time step, pre-authentication session và phiên đã xác thực.
-- Xác định chính xác thời điểm challenge hết hạn và kiểm thử các ranh giới trước, đúng tại và sau thời điểm đó.
-- Phát hiện replay của OTP, TOTP, push approval, WebAuthn assertion và recovery code theo quy tắc riêng của từng loại.
-- Xác minh một proof chỉ được tiêu thụ một lần dù request bị retry hoặc đến đồng thời.
-- Thiết kế kiểm thử race condition giữa verify, resend, revoke, expire, logout và nhiều node xử lý.
-- Kiểm tra challenge được ràng buộc với đúng user, authentication transaction, pre-auth session, purpose và context.
-- Phát hiện việc dùng challenge của user khác, phiên khác, giao dịch khác hoặc luồng xác thực khác.
-- Phân biệt cross-device flow hợp lệ có handoff được bảo vệ với việc tái sử dụng challenge không đúng phiên.
-- Kiểm thử giới hạn số lần thử, resend, lockout, throttling và chống account enumeration.
-- Đánh giá khác biệt giữa OTP qua SMS/email, TOTP, push approval, passkey/WebAuthn và recovery code.
-- Sử dụng test clock, test fixture, concurrency barrier và dữ liệu tổng hợp để kiểm thử an toàn, có thể lặp lại.
-- Thu thập evidence và telemetry mà không ghi OTP, seed, cookie, token hoặc dữ liệu xác thực nhạy cảm.
-- Xác định điều kiện release, rollback và phản ứng khi phát hiện lỗi chấp nhận challenge hết hạn, replay hoặc sai phiên.
+- Describe the MFA challenge lifecycle and valid states during authentication.
+- Distinguish lifetimes of challenges, OTPs, TOTP time steps, pre-authentication sessions, and authenticated sessions.
+- Pinpoint exact challenge expiry times and test boundaries before, at, and after that moment.
+- Detect replay of OTPs, TOTP codes, push approvals, WebAuthn assertions, and recovery codes according to each type's rules.
+- Verify a proof is consumed only once even if requests are retried or arrive concurrently.
+- Design race condition tests across verify, resend, revoke, expire, logout, and multiple processing nodes.
+- Check that challenges are bound to the right user, authentication transaction, pre-auth session, purpose, and context.
+- Detect usage of challenges belonging to another user, another session, another transaction, or another authentication flow.
+- Distinguish legitimate cross-device flows with protected handoffs from improper challenge reuse across sessions.
+- Test attempt limits, resends, lockouts, throttling, and account enumeration defenses.
+- Evaluate differences among SMS/email OTP, TOTP, push approval, passkey/WebAuthn, and recovery codes.
+- Use test clocks, test fixtures, concurrency barriers, and synthetic data for safe, repeatable testing.
+- Collect evidence and telemetry without logging OTPs, seeds, cookies, tokens, or sensitive authentication data.
+- Define release gates, rollbacks, and incident responses when defects accepting expired, replayed, or wrong-session challenges are found.
 
-Bài thuộc chương **Kiểm thử và triển khai** của module **SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION**. Module giúp hiểu bản chất xác thực đa yếu tố và các yếu tố liên quan. MFA là một chủ đề bảo mật tổng quát, áp dụng độc lập với ngôn ngữ lập trình, framework hay runtime cụ thể. Vì vậy, bài tập trung vào thuộc tính bảo mật, trạng thái giao thức, ranh giới tin cậy và hành vi quan sát được của hệ thống; ví dụ không phụ thuộc một ngôn ngữ lập trình.
+This lesson belongs to the **Testing and Rollout** chapter of the **SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION** module. The module helps build an understanding of multi-factor authentication fundamentals and related factors. MFA is a general security topic applied independently of programming language, framework, or specific runtime. Therefore, this lesson focuses on security properties, protocol states, trust boundaries, and observable system behavior; examples do not depend on any single programming language.
 
-> **Nguyên tắc:** Một challenge chỉ được chấp nhận khi còn hiệu lực, thuộc đúng danh tính và giao dịch xác thực, được tạo cho đúng mục đích, đáp ứng chính sách yếu tố và chưa từng được tiêu thụ. Hệ thống phải giữ các thuộc tính này ngay cả khi request bị retry, đến đồng thời, đi qua nhiều máy chủ hoặc được gửi lại từ một phiên khác.
+> **Principle:** A challenge must be accepted only when it is still valid, belongs to the right identity and authentication transaction, was created for the right purpose, satisfies factor policy, and has never been consumed. The system must preserve these properties even when requests are retried, arrive concurrently, traverse multiple servers, or are replayed from another session.
 
-## 1. Vì sao phải kiểm thử các ranh giới của MFA?
+## 1. Why Must MFA Boundaries Be Tested?
 
-MFA bổ sung một yếu tố xác thực ngoài yếu tố ban đầu, thường là mật khẩu hoặc một yếu tố đã được xác minh. Nhưng hệ thống MFA vẫn có thể bị vượt qua nếu quản lý challenge sai.
+MFA adds an authentication factor beyond the initial factor, typically a password or an already-verified factor. Yet an MFA system can still be bypassed if challenge management is flawed.
 
-Một challenge hợp lệ về mặt mật mã nhưng được chấp nhận sau khi hết hạn có thể cho phép dùng lại proof cũ. OTP đúng nhưng thuộc tài khoản khác không được phép xác thực user hiện tại. Push approval hợp lệ cho giao dịch A không được phép phê duyệt giao dịch B. WebAuthn assertion đã được chấp nhận không được tái sử dụng để mở một phiên mới. Challenge được phát hành cho pre-auth session A không được tự động dùng trong session B.
+A cryptographically valid challenge accepted after expiry may permit reuse of old proofs. A valid OTP belonging to another account must never authenticate the current user. A valid push approval for transaction A must never approve transaction B. An already-accepted WebAuthn assertion must not be reused to open a new session. A challenge issued for pre-auth session A must not automatically work in session B.
 
-Các lỗi thường xuất hiện ở ranh giới:
+Defects commonly appear at boundaries:
 
-- Thời điểm hết hạn và cách so sánh timestamp.
-- Retry sau khi response bị mất.
-- Hai request verify cùng tới một thời điểm.
-- Resend tạo challenge mới nhưng challenge cũ vẫn còn hiệu lực ngoài dự kiến.
-- Nhiều application node cập nhật trạng thái không đồng bộ.
-- Challenge không gắn với đúng user hoặc authentication transaction.
-- Session ID thay đổi nhưng challenge vẫn được chấp nhận theo session cũ.
-- Push approval không gắn với hành động mà user nhìn thấy.
-- TOTP cùng time step được chấp nhận nhiều lần.
-- Recovery code được sử dụng đồng thời ở hai request.
-- Logout hoặc revoke không vô hiệu hóa challenge đang chờ.
+- Expiration timestamps and timestamp comparison logic.
+- Retries after a lost response.
+- Two verify requests arriving simultaneously.
+- Resend generating a new challenge while the old challenge unexpectedly remains valid.
+- Multiple application nodes updating state inconsistently.
+- Challenge not bound to the right user or authentication transaction.
+- Session ID changes while the challenge is still accepted under the old session.
+- Push approval not bound to the action seen by the user.
+- TOTP within the same time step accepted multiple times.
+- Recovery code used concurrently in two requests.
+- Logout or revocation failing to invalidate pending challenges.
 
-Kiểm thử phải chứng minh các invariant bảo mật được giữ trong tình huống bình thường, lỗi mạng, retry và concurrency.
+Testing must prove security invariants hold under normal conditions, network errors, retries, and concurrency.
 
-## 2. Phạm vi tổng quát, không phụ thuộc ngôn ngữ lập trình
+## 2. General Scope, Independent of Programming Language
 
-Các bài kiểm thử áp dụng cho mọi hệ thống có bước MFA challenge/response, bất kể hệ thống được triển khai bằng ngôn ngữ, framework, database hay nền tảng nào.
+These tests apply to any system with an MFA challenge/response step, regardless of the language, framework, database, or platform used to implement the system.
 
-Điều cần kiểm tra là:
+What must be verified:
 
-- Hệ thống phát hành challenge như thế nào.
-- Challenge được liên kết với danh tính và phiên nào.
-- Điều kiện nào khiến challenge hợp lệ.
-- Hệ thống ghi nhận việc proof đã được sử dụng ra sao.
-- Trạng thái được cập nhật nhất quán như thế nào.
-- Quy tắc xử lý khi request đến đồng thời hoặc lặp lại.
-- Những dữ liệu nào được ghi log và bảo vệ.
-- Hành vi bên ngoài có đúng policy hay không.
+- How the system issues challenges.
+- Which identity and session a challenge is bound to.
+- Which conditions make a challenge valid.
+- How the system records that a proof has been used.
+- How state is updated consistently.
+- Rules for handling concurrent or repeated requests.
+- Which data is logged and protected.
+- Whether external behavior matches policy.
 
-Không cần kiểm tra cú pháp hoặc thư viện cụ thể để xác minh các thuộc tính này. Có thể dùng test harness, API client, test clock, browser automation, protocol test hoặc công cụ kiểm thử tương đương của tổ chức.
+There is no need to check specific syntax or libraries to verify these properties. You can use a test harness, API client, test clock, browser automation, protocol test, or equivalent organizational testing tools.
 
-## 3. Các thuật ngữ cần thống nhất
+## 3. Terminology Alignment
 
-| Thuật ngữ | Ý nghĩa trong bài |
+| Term | Meaning in this lesson |
 | --- | --- |
-| Factor | Yếu tố xác thực, ví dụ possession, knowledge hoặc inherence |
-| Challenge | Thử thách do hệ thống phát hành để yêu cầu proof |
-| Response/proof | Bằng chứng do authenticator hoặc user cung cấp |
-| Challenge ID | Định danh challenge, không phải secret |
-| Authentication transaction | Một lần đăng nhập/xác thực cụ thể |
-| Pre-auth session | Phiên tạm sau bước đầu nhưng trước khi MFA hoàn tất |
-| Authenticated session | Phiên có quyền sau khi hoàn tất các bước xác thực |
-| Expiry | Thời điểm challenge không còn được chấp nhận |
-| Replay | Tái sử dụng proof/challenge đã dùng hoặc không còn hợp lệ |
-| Race condition | Nhiều thao tác đồng thời làm trạng thái cuối không đúng |
-| Binding | Ràng buộc challenge với đúng user, phiên, giao dịch và mục đích |
-| Consumption | Chuyển challenge/proof sang trạng thái đã sử dụng |
-| Resend | Gửi lại hoặc phát hành challenge mới theo chính sách |
-| Cross-device flow | Luồng xác thực có chủ đích bắt đầu trên thiết bị này và hoàn tất trên thiết bị khác |
+| Factor | Authentication factor, e.g., possession, knowledge, or inherence |
+| Challenge | Challenge issued by the system requesting proof |
+| Response/proof | Evidence supplied by the authenticator or user |
+| Challenge ID | Identifier of the challenge, not a secret |
+| Authentication transaction | A specific login/authentication attempt |
+| Pre-auth session | Temporary session after the first step but before MFA completes |
+| Authenticated session | Privileged session after completing all authentication steps |
+| Expiry | Point in time when the challenge is no longer accepted |
+| Replay | Reusing a proof/challenge that was already used or is no longer valid |
+| Race condition | Multiple concurrent operations causing an incorrect final state |
+| Binding | Tying a challenge to the right user, session, transaction, and purpose |
+| Consumption | Transitioning a challenge/proof to the used state |
+| Resend | Re-sending or issuing a new challenge according to policy |
+| Cross-device flow | Intentional authentication flow started on one device and completed on another |
 
-Các hệ thống có thể dùng tên trạng thái hoặc đối tượng khác nhau. Cần ánh xạ thuật ngữ trong bài vào mô hình thực tế trước khi viết test.
+Systems may use different state or object names. Map the terms in this lesson to the actual model before writing tests.
 
-## 4. Threat model cho expiry, replay, race và wrong-session
+## 4. Threat Model for Expiry, Replay, Race, and Wrong-Session
 
-Bắt đầu bằng việc xác định tài sản cần bảo vệ:
+Start by identifying the assets to protect:
 
-- Tài khoản và danh tính người dùng.
-- Pre-authentication transaction.
-- MFA enrollment và authenticator binding.
-- Challenge, nonce, OTP, recovery code và proof.
-- Session identifier và token sau xác thực.
-- Giao dịch nhạy cảm cần step-up authentication.
-- Audit evidence và trạng thái lockout.
+- User accounts and identities.
+- Pre-authentication transactions.
+- MFA enrollments and authenticator bindings.
+- Challenges, nonces, OTPs, recovery codes, and proofs.
+- Post-authentication session identifiers and tokens.
+- Sensitive transactions requiring step-up authentication.
+- Audit evidence and lockout state.
 
-Các tình huống đe dọa cần xét:
+Threat scenarios to examine:
 
-1. Kẻ tấn công dùng lại proof đã được chấp nhận.
-2. Proof cũ được gửi sau khi challenge hết hạn.
-3. Hai request cùng tiêu thụ một challenge.
-4. Challenge của một tài khoản được dùng cho tài khoản khác.
-5. Challenge của phiên đăng nhập A được dùng trong phiên B.
-6. Challenge của hành động A được dùng cho hành động B.
-7. Resend hoặc logout không vô hiệu hóa challenge theo policy.
-8. Đồng hồ hoặc dữ liệu trạng thái không đồng nhất giữa các node.
-9. Request retry tạo thêm phiên đã xác thực.
-10. Lỗi kiểm tra trạng thái khiến hệ thống fail-open.
+1. An attacker reuses an already-accepted proof.
+2. An old proof is sent after the challenge expires.
+3. Two requests consume the same challenge simultaneously.
+4. One account's challenge is used for another account.
+5. A challenge from login session A is used in session B.
+6. A challenge for action A is used for action B.
+7. Resend or logout fails to invalidate the challenge per policy.
+8. Clocks or state data are inconsistent across nodes.
+9. A retried request creates an extra authenticated session.
+10. A state-check error causes the system to fail open.
 
-Threat model cần ghi attacker capability, trust boundary, expected control và evidence. Không giả định mọi request trùng lặp đều là tấn công; mạng có thể retry hợp lệ, nhưng hệ thống vẫn phải bảo toàn single-use semantics.
+The threat model should document attacker capabilities, trust boundaries, expected controls, and evidence. Do not assume every duplicate request is an attack; networks may legitimately retry, yet the system must still preserve single-use semantics.
 
-## 5. Mô hình dữ liệu và binding của challenge
+## 5. Data Model and Challenge Binding
 
-Một challenge thường cần được liên kết với tập ngữ cảnh đủ để hệ thống xác định proof đang trả lời câu hỏi nào.
+A challenge generally needs to be linked to sufficient context so the system can determine which question the proof is answering.
 
-Các thuộc tính có thể gồm:
+Attributes may include:
 
-- Challenge ID duy nhất.
+- Unique challenge ID.
 - Subject/user reference.
 - Authentication transaction ID.
-- Pre-auth session reference hoặc binding token.
+- Pre-auth session reference or binding token.
 - Factor/authenticator reference.
-- Purpose: login, step-up, enrollment, recovery hoặc transaction approval.
-- Issued-at và expiry.
-- Nonce hoặc challenge value.
-- State và attempt count.
+- Purpose: login, step-up, enrollment, recovery, or transaction approval.
+- Issued-at and expiry.
+- Nonce or challenge value.
+- State and attempt count.
 - Delivery/channel metadata.
-- Device/browser context khi policy yêu cầu.
-- Tenant/realm hoặc relying party context.
-- Origin/audience/action context nếu giao thức cần.
+- Device/browser context when required by policy.
+- Tenant/realm or relying party context.
+- Origin/audience/action context if required by the protocol.
 
-Không phải mọi trường đều phải được lưu trong một record. Điều quan trọng là verifier có thể kiểm tra đúng binding và không nhận proof chỉ vì giá trị proof có vẻ đúng.
+Not every field must be stored in a single record. What matters is that the verifier can validate proper binding and does not accept a proof merely because the proof value looks right.
 
-## 6. Vòng đời và trạng thái challenge
+## 6. Challenge Lifecycle and States
 
-Một state model có thể gồm:
+A state model may include:
 
-| Trạng thái | Ý nghĩa | Có thể verify? |
+| State | Meaning | Verifiable? |
 | --- | --- | --- |
-| Created | Đã phát hành trong hệ thống | Chỉ khi mọi precondition đạt |
-| Pending delivery | Đang chờ gửi tới authenticator | Theo policy; chưa suy ra user đã nhận |
-| Active | Đang chờ proof và chưa hết hạn | Có |
-| Consumed | Proof đã được chấp nhận và challenge đã dùng | Không |
-| Expired | Đã qua expiry | Không |
-| Superseded | Bị challenge mới thay thế theo policy | Không |
-| Revoked | Bị vô hiệu hóa do logout, revoke hoặc security event | Không |
-| Locked | Đạt giới hạn thử sai | Không cho tới khi policy cho phép |
-| Failed | Kết thúc không thành công | Không |
+| Created | Issued in the system | Only when all preconditions are met |
+| Pending delivery | Waiting to be sent to authenticator | Per policy; do not assume user received it |
+| Active | Awaiting proof and not yet expired | Yes |
+| Consumed | Proof accepted and challenge used | No |
+| Expired | Past expiry | No |
+| Superseded | Replaced by a new challenge per policy | No |
+| Revoked | Invalidated due to logout, revoke, or security event | No |
+| Locked | Failed attempt limit reached | No, until policy permits |
+| Failed | Ended unsuccessfully | No |
 
-State transition cần được xác định trước. Ví dụ chuyển Active sang Consumed phải là thao tác có tính nguyên tử. Không nên để hai request cùng đọc Active, cả hai đều verify thành công rồi mới ghi Consumed.
+State transitions must be defined upfront. For instance, transitioning Active to Consumed must be an atomic operation. Do not let two requests both read Active, both verify successfully, and then both write Consumed.
 
-## 7. Các invariant bảo mật cần kiểm chứng
+## 7. Security Invariants to Verify
 
-Một test plan tốt biến policy thành các mệnh đề có thể kiểm tra:
+A good test plan turns policy into testable assertions:
 
-- Challenge hết hạn không bao giờ được chấp nhận.
-- Challenge đã consumed không thể tạo một lần xác thực độc lập khác.
-- Challenge bị revoke hoặc supersede không thể được dùng.
-- Challenge chỉ hợp lệ với đúng subject và authentication transaction.
-- Challenge chỉ hợp lệ cho đúng purpose và authenticator.
-- Proof thành công không thể được chuyển sang session khác ngoài luồng cross-device được thiết kế.
-- Một challenge không tạo ra nhiều authenticated session ngoài idempotency behavior đã định.
-- Thao tác verify đồng thời không vượt qua single-use rule.
-- Attempt count và rate limit không bị bypass bởi concurrency hoặc nhiều node.
-- Khi trạng thái không thể xác minh, hệ thống không tự động chấp nhận.
-- Không log hoặc hiển thị secret/proof trong response, telemetry hay error message.
-- Mọi kết quả quan trọng có audit evidence mà không chứa dữ liệu xác thực thô.
+- An expired challenge is never accepted.
+- A consumed challenge cannot produce another independent authentication.
+- A revoked or superseded challenge cannot be used.
+- A challenge is valid only for the right subject and authentication transaction.
+- A challenge is valid only for the right purpose and authenticator.
+- A successful proof cannot be transferred to another session outside a designed cross-device flow.
+- A single challenge does not create multiple authenticated sessions outside defined idempotency behavior.
+- Concurrent verify operations do not bypass the single-use rule.
+- Attempt counts and rate limits cannot be bypassed via concurrency or multiple nodes.
+- When state cannot be verified, the system does not automatically accept.
+- Never log or display secrets/proofs in responses, telemetry, or error messages.
+- Every significant outcome produces audit evidence without raw authentication data.
 
-## 8. Hết hạn là gì và được đo ở đâu?
+## 8. What Is Expiry and Where Is It Measured?
 
-Expiry là thời điểm challenge không còn được chấp nhận. Nó phải được kiểm tra ở phía server hoặc thành phần verifier có thẩm quyền, không dựa vào đồng hồ trên thiết bị người dùng.
+Expiry is the point in time after which a challenge is no longer accepted. It must be checked on the server side or authoritative verifier component, never relying on the user's device clock.
 
-Một policy có thể định nghĩa:
+A policy may define:
 
-- issued_at: thời điểm phát hành.
-- expires_at: thời điểm hết hạn tuyệt đối.
-- TTL: thời gian sống tính từ lúc phát hành.
-- verification_time: thời điểm verifier đánh giá proof.
-- delivery_time: thời điểm challenge được gửi tới kênh.
-- received_time: thời điểm hệ thống nhận response.
+- issued_at: issuance time.
+- expires_at: absolute expiration time.
+- TTL: time-to-live measured from issuance.
+- verification_time: time the verifier evaluates the proof.
+- delivery_time: time the challenge was dispatched to the channel.
+- received_time: time the system receives the response.
 
-Cần thống nhất expiry được tính từ lúc tạo challenge hay lúc gửi thành công. Nếu delivery có thể chậm, chính sách phải cân nhắc trải nghiệm người dùng và giới hạn bảo mật. Không tự động kéo dài TTL chỉ vì provider gửi chậm.
+Agree on whether expiry is calculated from challenge creation or successful delivery. If delivery can be slow, policy must balance user experience and security limits. Do not automatically extend TTL merely because a provider delivers slowly.
 
-## 9. Kiểm thử ranh giới expiry
+## 9. Testing Expiry Boundaries
 
-Nếu policy định nghĩa challenge hợp lệ khi now nhỏ hơn expires_at, thì:
+If policy defines a challenge as valid when now is less than expires_at, then:
 
-- Ngay trước expires_at: có thể chấp nhận nếu các điều kiện khác đạt.
-- Đúng tại expires_at: phải từ chối.
-- Sau expires_at: phải từ chối.
+- Immediately before expires_at: acceptable if other conditions pass.
+- Exactly at expires_at: must be rejected.
+- After expires_at: must be rejected.
 
-Các test ranh giới nên bao gồm:
+Boundary tests should include:
 
-- 1 giây trước expiry.
-- 1 mili giây trước expiry nếu hệ thống có độ phân giải phù hợp.
-- Đúng timestamp expiry.
-- 1 mili giây sau expiry.
-- Response được tạo trước expiry nhưng tới server sau expiry.
-- Request bắt đầu trước expiry nhưng xử lý hoàn tất sau expiry.
-- Retry tới sau expiry.
-- Challenge được gửi trễ nhưng đã hết hạn trước khi user nhận.
+- 1 second before expiry.
+- 1 millisecond before expiry if the system has suitable resolution.
+- Exact expiry timestamp.
+- 1 millisecond after expiry.
+- Response generated before expiry but arriving at the server after expiry.
+- Request started before expiry but processing finishes after expiry.
+- Retry arriving after expiry.
+- Challenge delivered late and already expired before the user receives it.
 
-Phải định nghĩa rõ thời điểm hệ thống kiểm tra expiry: lúc nhận request, lúc bắt đầu verify hay lúc commit consume. Với thao tác nhạy cảm, expiry và consume nên được kiểm tra trong cùng một giao dịch trạng thái có thẩm quyền để tránh race tại ranh giới.
+Clearly define when the system checks expiry: at request receipt, at verification start, or at consume commit. For sensitive operations, expiry and consumption should be checked within the same authoritative state transaction to avoid boundary races.
 
-## 10. Clock skew và nguồn thời gian
+## 10. Clock Skew and Time Sources
 
-Đồng hồ client có thể sai, bị thay đổi hoặc cố ý điều chỉnh. Không dùng thời gian trên browser/điện thoại làm căn cứ duy nhất để chấp nhận challenge.
-
-Kiểm thử:
-
-- Client clock nhanh/chậm vài phút.
-- Application nodes có clock offset khác nhau.
-- Database và application time không đồng bộ.
-- Region khác nhau có sai lệch thời gian.
-- Time source bị gián đoạn.
-- Timestamp có timezone hoặc precision khác nhau.
-- Request tới đúng ranh giới expiry.
-
-Nên có nguồn thời gian chuẩn được quản lý, giám sát độ lệch và quy tắc fail-safe. Nếu verifier không thể xác định thời gian hợp lệ, không kéo dài expiry tùy tiện. Với duration nội bộ, monotonic clock có thể phù hợp; với timestamp phân tán, giữ UTC và metadata nguồn.
-
-## 11. Expiry của challenge khác expiry của OTP hoặc authenticator
-
-Không gộp các TTL:
-
-- Challenge server-side có thể hết hạn sau vài phút.
-- SMS/email OTP có thể có TTL riêng.
-- TOTP code hợp lệ trong một time step và có thể có cửa sổ lệch thời gian.
-- WebAuthn challenge có thời hạn do relying party quy định.
-- Pre-auth session có thể có TTL khác.
-- Session sau MFA có lifetime và renewal policy riêng.
-- Recovery code có thể tồn tại tới khi được dùng hoặc bị thu hồi.
-
-Nếu một proof vẫn nằm trong time window của authenticator nhưng challenge liên kết đã hết hạn, verifier vẫn phải từ chối theo transaction policy. Một challenge còn active cũng không làm cho OTP đã hết hạn trở nên hợp lệ.
-
-## 12. Delayed delivery và UX khi challenge hết hạn
-
-Delivery delay có thể khiến user nhận mã khi challenge gần hết hạn hoặc đã hết hạn.
-
-Test các tình huống:
-
-- SMS/email provider gửi trễ.
-- Push notification tới sau khi transaction đã hủy.
-- User mở notification sau khi đã phát hành challenge mới.
-- User yêu cầu resend nhiều lần.
-- App ở trạng thái offline rồi kết nối lại.
-- User nhập proof hợp lệ sau expiry.
-- UI vẫn hiển thị countdown cũ do cache.
-
-UI có thể thông báo challenge đã hết hạn và hướng dẫn bắt đầu lại. Không tiết lộ liệu một tài khoản cụ thể có tồn tại hay không. Server vẫn là nơi quyết định proof hợp lệ.
-
-## 13. Replay là gì?
-
-Replay là việc gửi lại challenge/proof hoặc thông điệp xác thực đã được sử dụng, đã hết hạn, bị thay thế hoặc không còn gắn với transaction hiện tại.
-
-Các dạng cần kiểm thử:
-
-- Cùng proof gửi hai lần.
-- Proof gửi lại sau khi verify thành công.
-- Proof gửi lại sau logout.
-- Proof của transaction cũ gửi vào transaction mới.
-- Proof của user A gửi cho user B.
-- Proof của session A gửi từ session B.
-- Push approval cũ gửi sau khi transaction bị cancel.
-- WebAuthn assertion cũ gửi lại.
-- Recovery code đã dùng được nhập lại.
-- TOTP time step đã được chấp nhận được dùng lại.
-
-Replay protection không chỉ là kiểm tra một giá trị OTP. Nó cần gắn với trạng thái, transaction, authenticator và semantics của từng phương thức.
-
-## 14. Single-use semantics
-
-Một challenge dùng một lần cần được tiêu thụ khi proof hợp lệ được chấp nhận theo transaction.
-
-Cần định nghĩa:
-
-- Thời điểm consume.
-- Trạng thái nào được phép consume.
-- Điều kiện consume thành công.
-- Xử lý response mất sau khi consume.
-- Retry có được trả lại kết quả idempotent không.
-- Có tạo session/token mới cho mỗi retry không.
-- Challenge có bị invalidated khi user logout hoặc đổi phương thức không.
-
-Một lần verify thành công không được tạo nhiều authenticated sessions độc lập chỉ vì client gửi lại cùng request. Nếu cần hỗ trợ retry do response mất, hệ thống có thể trả lại trạng thái transaction đã hoàn tất theo cơ chế an toàn, nhưng không được tiêu thụ proof lần thứ hai hoặc cấp thêm quyền ngoài policy.
-
-## 15. Atomic consume và race condition
-
-Một race phổ biến:
-
-1. Request A đọc challenge ở trạng thái Active.
-2. Request B cũng đọc challenge ở trạng thái Active.
-3. Cả A và B đều kiểm tra proof đúng.
-4. A ghi Consumed.
-5. B cũng ghi Consumed nhưng vẫn trả success.
-
-Kết quả là một proof được dùng hai lần.
-
-Cần bảo đảm kiểm tra và chuyển trạng thái là một thao tác nguyên tử hoặc có cơ chế compare-and-set/transaction tương đương. Chỉ một request có thể thắng chuyển trạng thái Active sang Consumed.
-
-Test phải chạy qua đường xử lý thực tế, gồm database/cache/queue và nhiều application node nếu kiến trúc có các thành phần đó. Unit test tuần tự không đủ chứng minh concurrency safety.
-
-## 16. Thiết kế concurrency test
-
-Một concurrency test có thể:
-
-1. Tạo một challenge active cho test user.
-2. Tạo một proof hợp lệ.
-3. Chuẩn bị nhiều request verify cùng challenge.
-4. Đồng bộ để các request bắt đầu gần như cùng lúc.
-5. Gửi request tới cùng một node và nhiều node.
-6. Thu response, state transition và audit event.
-7. Kiểm tra chỉ một lần tiêu thụ được chấp nhận.
-8. Kiểm tra không có nhiều session/token độc lập được tạo.
-9. Kiểm tra retry behavior sau khi response đầu tiên bị mất.
-10. Lặp lại với challenge hết hạn hoặc bị revoke giữa các request.
-
-Không cần giả định request sẽ chạy đúng cùng một nanosecond. Điều cần chứng minh là mọi interleaving hợp lý đều giữ invariant single-use.
-
-## 17. Race giữa verify và resend
-
-Resend có thể:
-
-- Gửi lại cùng challenge theo policy.
-- Tạo challenge mới và supersede challenge cũ.
-- Tạo authentication transaction mới.
-- Chỉ gửi lại thông báo mà không đổi proof.
-
-Hệ thống phải có semantics rõ ràng. Nếu resend phát hành challenge mới, challenge cũ phải bị xử lý theo policy và không được âm thầm tiếp tục hợp lệ khi người dùng nghĩ mã cũ đã bị thay thế.
-
-Các interleaving cần test:
-
-- Verify cũ thắng trước khi resend commit.
-- Resend commit trước verify cũ.
-- Verify và resend đến hai node khác nhau.
-- Delivery của challenge cũ tới sau challenge mới.
-- Response của challenge mới tới trước response cũ.
-- Resend đạt rate limit trong khi verify đang xử lý.
-
-Kết quả phải nhất quán với policy và không cho phép hai challenge cùng tạo hai lần xác thực cho cùng transaction.
-
-## 18. Race giữa verify và expiry
-
-Một request có thể bắt đầu trước expiry nhưng hoàn tất sau expiry. Hệ thống phải xác định semantics.
-
-Một lựa chọn là đánh giá expiry tại thời điểm atomic consume/commit. Một lựa chọn khác có thể xác định request được tiếp nhận trước expiry là hợp lệ, nhưng phải được thiết kế và chứng minh nhất quán. Không để mỗi node tự áp dụng một quy tắc.
+Client clocks can be inaccurate, altered, or intentionally manipulated. Do not use time from the browser/phone as the sole basis for accepting a challenge.
 
 Test:
 
-- Request nhận ngay trước expiry.
-- Verification chạy lâu và commit sau expiry.
-- Hai request ở hai phía của expiry.
-- Clock offset giữa node xử lý và node lưu trạng thái.
-- Challenge hết hạn trong lúc đang chờ external provider.
-- Revoke/expiry đồng thời.
+- Client clock fast/slow by several minutes.
+- Application nodes with differing clock offsets.
+- Database and application time out of sync.
+- Different regions with time skew.
+- Time source interrupted.
+- Timestamps with differing timezones or precision.
+- Request arriving right at the expiry boundary.
 
-Ghi rõ policy dùng acceptance time hay consumption time và kiểm tra toàn bộ đường đi tuân theo cùng quy tắc.
+Maintain a managed authoritative time source, skew monitoring, and fail-safe rules. If the verifier cannot determine a valid time, do not arbitrarily extend expiry. For internal durations, a monotonic clock may be suitable; for distributed timestamps, keep UTC and source metadata.
 
-## 19. Race giữa logout, revoke và verify
+## 11. Challenge Expiry vs. OTP or Authenticator Expiry
 
-Khi user logout, session bị revoke hoặc authenticator bị vô hiệu hóa, challenge đang chờ cần được xử lý theo policy.
+Do not conflate TTLs:
 
-Test:
+- Server-side challenge may expire after a few minutes.
+- SMS/email OTP may have its own TTL.
+- TOTP codes are valid within a time step and potentially a clock-skew window.
+- WebAuthn challenges have a lifetime set by the relying party.
+- Pre-auth sessions may have a different TTL.
+- Post-MFA sessions have separate lifetime and renewal policies.
+- Recovery codes may persist until used or revoked.
 
-- Logout trước khi gửi proof.
-- Logout trong khi verify đang chạy.
-- Session revoke từ một node khác.
-- Factor bị remove/re-enroll trong khi challenge active.
-- Password reset hoặc account recovery làm invalidated challenge.
-- Administrator revoke authenticator.
-- Risk engine khóa transaction trong lúc verify.
-- Hai thao tác revoke và consume đồng thời.
+If a proof is still within the authenticator's time window but its linked challenge has expired, the verifier must still reject according to transaction policy. Conversely, an active challenge does not make an expired OTP valid.
 
-Một proof không được tạo phiên có quyền sau khi transaction hoặc authenticator đã bị vô hiệu hóa theo policy. Nếu một request thắng race trước khi revoke commit, cần xác định rõ thứ tự, audit và hành động bù trừ.
+## 12. Delayed Delivery and UX When a Challenge Expires
 
-## 20. Retry và idempotency
+Delivery delays can cause users to receive a code when the challenge is nearly expired or already expired.
 
-Retry là hành vi bình thường của mạng. Replay là việc tái sử dụng proof không còn hợp lệ. Hệ thống cần phân biệt hai điều này.
+Test these scenarios:
 
-Ví dụ:
+- SMS/email provider delivers late.
+- Push notification arrives after the transaction was cancelled.
+- User opens a notification after a new challenge was already issued.
+- User requests resend multiple times.
+- App goes offline and reconnects later.
+- User enters a valid proof after expiry.
+- UI still shows an old countdown due to caching.
 
-- Client gửi verify request.
-- Server consume challenge thành công.
-- Response bị mất trên đường về.
-- Client gửi lại request với cùng transaction/request identity.
+The UI can inform the user that the challenge expired and guide them to restart. Do not disclose whether a specific account exists. The server remains the authority deciding proof validity.
 
-Hệ thống có thể trả về trạng thái transaction đã hoàn tất mà không tạo thêm authenticated session độc lập. Cần có idempotency semantics an toàn, không cho phép request ID giả mạo hoặc session khác nhận kết quả đã xác thực.
+## 13. What Is Replay?
 
-Test:
+Replay is the resubmission of a challenge/proof or authentication message that has already been used, has expired, has been superseded, or is no longer bound to the current transaction.
 
-- Retry cùng request ID và cùng transaction.
-- Retry cùng proof với request ID khác.
-- Retry từ session khác.
-- Retry sau khi session bị revoke.
-- Retry sau expiry.
-- Retry sau khi user bắt đầu transaction mới.
+Forms to test:
 
-Không lưu raw OTP hoặc proof để phục vụ idempotency. Dùng transaction state và opaque reference phù hợp.
+- Same proof submitted twice.
+- Proof resubmitted after successful verification.
+- Proof resubmitted after logout.
+- Proof from an old transaction sent into a new transaction.
+- User A's proof submitted for user B.
+- Session A's proof submitted from session B.
+- Old push approval submitted after transaction cancellation.
+- Old WebAuthn assertion re-sent.
+- Already-used recovery code re-entered.
+- Already-accepted TOTP time step reused.
 
-## 21. TOTP: time step không tự động là single-use
+Replay protection is not just checking an OTP value. It must be tied to state, transaction, authenticator, and the semantics of each method.
 
-TOTP tạo mã dựa trên secret và time step. Cùng một mã có thể hợp lệ trong khoảng thời gian ngắn theo policy clock-skew. Nếu verifier chấp nhận một time step nhiều lần, cùng mã có thể bị replay trong khoảng đó.
+## 14. Single-Use Semantics
 
-Một hệ thống muốn ngăn replay có thể lưu time step/counter đã được chấp nhận cho authenticator và chỉ cho phép tiến về phía trước theo quy tắc. Việc kiểm tra và cập nhật phải nguyên tử để hai request đồng thời không cùng chấp nhận một time step.
+A single-use challenge must be consumed when a valid proof is accepted for the transaction.
 
-Test:
+Define:
 
-- Cùng TOTP trong cùng time step được gửi hai lần.
-- Hai request cùng time step chạy đồng thời.
-- Time step cũ gửi sau khi time step mới đã được chấp nhận.
-- Clock skew trong cửa sổ cho phép.
-- Cùng chuỗi số tình cờ xuất hiện ở time step khác.
-- Authenticator được re-enroll.
-- Nhiều verifier node nhận cùng proof.
+- Time of consumption.
+- Which states are eligible for consumption.
+- Conditions for successful consumption.
+- Handling of lost responses after consumption.
+- Whether retries return the same idempotent result.
+- Whether a new session/token is created per retry.
+- Whether the challenge is invalidated when the user logs out or switches methods.
 
-Không chỉ lưu “OTP string gần nhất” nếu cách đó không phân biệt được time step và có thể gặp mã trùng ngẫu nhiên. Thiết kế cần bám theo counter/time-step semantics của phương thức.
+One successful verification must not create multiple independent authenticated sessions simply because the client resends the same request. If retry support for lost responses is needed, the system may safely return the completed transaction state, but must never consume the proof a second time or grant extra privileges outside policy.
 
-## 22. HOTP, OTP qua SMS/email và recovery code
+## 15. Atomic Consume and Race Conditions
 
-Các phương thức có semantics khác nhau:
+A common race:
 
-- **HOTP:** dùng counter; verifier cần quản lý counter và chống chấp nhận lại counter đã tiêu thụ.
-- **SMS/email OTP:** thường gắn với challenge cụ thể và TTL; cần single-use, attempt limit, resend semantics và rate limit.
-- **Recovery code:** thường là secret dùng một lần; phải được đánh dấu consumed nguyên tử và không được tái sử dụng.
-- **Backup code set:** cần xử lý hai lần nhập đồng thời cùng một code và bảo đảm chỉ một request thắng.
+1. Request A reads the challenge in Active state.
+2. Request B also reads the challenge in Active state.
+3. Both A and B verify the proof as valid.
+4. A writes Consumed.
+5. B also writes Consumed and still returns success.
 
-Test không nên áp dụng cùng một rule kỹ thuật cho tất cả phương thức, nhưng mọi phương thức đều cần định nghĩa replay protection rõ ràng.
+The result is one proof used twice.
 
-## 23. Push approval và transaction binding
+Ensure checking and transitioning state is an atomic operation or uses an equivalent compare-and-set/transaction mechanism. Only one request may win the transition from Active to Consumed.
 
-Push MFA có thể hiển thị yêu cầu xác nhận trên thiết bị đã đăng ký. Nếu nội dung approval không gắn với transaction, user có thể phê duyệt một yêu cầu khác với điều họ nghĩ mình đang xác nhận.
+Tests must run through the real execution path, including database/cache/queues and multiple application nodes if the architecture includes them. Sequential unit tests are insufficient to prove concurrency safety.
 
-Kiểm thử:
+## 16. Designing Concurrency Tests
 
-- Push challenge hết hạn trước khi user approve.
-- User approve sau khi transaction bị cancel.
-- Cùng approval response được gửi lại.
-- Approval của transaction A dùng cho transaction B.
-- Hai push request cùng hiển thị và user approve nhầm.
-- Number matching hoặc transaction details không khớp.
-- Device đã bị revoke nhưng vẫn nhận push.
-- Push delivery trễ sau khi challenge bị supersede.
+A concurrency test can:
 
-Proof phải được ràng buộc với đúng authentication transaction và nội dung được hiển thị theo thiết kế. Không coi một nút Approve chung là đủ cho mọi transaction.
+1. Create an active challenge for a test user.
+2. Generate a valid proof.
+3. Prepare multiple verify requests for the same challenge.
+4. Synchronize so the requests start nearly simultaneously.
+5. Send requests to the same node and across multiple nodes.
+6. Collect responses, state transitions, and audit events.
+7. Verify only one consumption was accepted.
+8. Verify multiple independent sessions/tokens were not created.
+9. Verify retry behavior after the first response is lost.
+10. Repeat with challenges expiring or being revoked mid-flight.
 
-## 24. WebAuthn/passkey challenge binding
+Requests do not need to run within the exact same nanosecond. What must be proven is that every plausible interleaving preserves the single-use invariant.
 
-Với WebAuthn, relying party phát hành challenge ngẫu nhiên, sau đó xác minh assertion theo credential, client data, origin, RP ID và các điều kiện liên quan.
+## 17. Race Between Verify and Resend
 
-Test các trường hợp:
+Resend may:
 
-- Assertion trả về challenge khác với challenge đang chờ.
-- Challenge đã hết hạn hoặc consumed.
-- Assertion cũ được gửi lại.
-- Assertion thuộc RP ID/origin khác.
-- Credential không thuộc user/transaction hiện tại.
-- User verification/user presence flags không đáp ứng policy.
-- Authenticator bị revoke hoặc credential bị xóa.
-- Hai request gửi cùng assertion đồng thời.
+- Resend the same challenge per policy.
+- Create a new challenge and supersede the old challenge.
+- Create a new authentication transaction.
+- Re-send only the notification without changing the proof.
 
-Signature counter có thể hỗ trợ phát hiện một số hành vi bất thường, nhưng với authenticator/passkey đồng bộ, counter có thể bằng 0 hoặc không tăng theo cách đơn giản. Không dựa vào counter như cơ chế replay protection duy nhất; challenge one-time, origin/RP binding và verifier state vẫn cần được kiểm tra.
+The system must have clear semantics. If resend issues a new challenge, the old challenge must be handled per policy and must not silently remain valid when the user believes the old code was replaced.
 
-## 25. Challenge của sai user hoặc sai tài khoản
+Interleavings to test:
 
-Wrong-user test xác minh một proof không thể chuyển giữa các danh tính.
+- Old verify wins before resend commits.
+- Resend commits before old verify.
+- Verify and resend hit two different nodes.
+- Delivery of old challenge arrives after new challenge.
+- Response to new challenge arrives before old response.
+- Resend hits rate limit while verify is processing.
 
-Ví dụ:
+Outcomes must remain consistent with policy and must never allow two challenges to yield two authentications for the same transaction.
 
-- User A tạo challenge.
-- User B có challenge riêng.
-- Response của A được gửi trong transaction của B.
-- Client đổi subject/user reference nhưng giữ challenge ID.
-- Request dùng challenge ID hợp lệ nhưng session hiện tại thuộc user khác.
+## 18. Race Between Verify and Expiry
 
-Expected result là từ chối, không thay đổi trạng thái xác thực của B và không tiết lộ thông tin cho biết tài khoản A có tồn tại hay không. Ghi security event với reference an toàn, không log proof.
+A request may begin before expiry and finish after expiry. The system must define semantics.
 
-## 26. Challenge của sai session hoặc authentication transaction
-
-Đây là trọng tâm của wrong-session testing.
-
-Ví dụ:
-
-- Session A hoàn tất password step và nhận challenge A.
-- Session B được tạo độc lập cho cùng user hoặc user khác.
-- Client gửi challenge A cùng proof từ session B.
-- Hệ thống phải kiểm tra challenge có thuộc transaction/session hiện tại không.
-
-Test các biến thể:
-
-- Cùng user, hai pre-auth sessions khác nhau.
-- Khác user, hai sessions khác nhau.
-- Cùng browser, hai tabs với hai transactions.
-- Cùng user, browser/device khác.
-- Session A logout rồi session B thử dùng challenge cũ.
-- Session A được rotate sau password step.
-- Challenge thuộc step-up transaction nhưng bị gửi vào login transaction.
-
-Không chỉ so sánh user ID. Cùng user có thể có nhiều authentication transaction hợp lệ; challenge cần gắn với đúng transaction/purpose theo policy.
-
-## 27. Cross-device authentication: phân biệt luồng hợp lệ và sai phiên
-
-Một số luồng MFA có chủ đích cho phép bắt đầu trên thiết bị A và hoàn tất trên thiết bị B, ví dụ passkey cross-device hoặc QR handoff. Vì vậy, không thể áp dụng quy tắc “challenge luôn phải ở cùng browser” cho mọi giao thức.
-
-Một cross-device flow an toàn cần định nghĩa:
-
-- Handoff được bắt đầu từ transaction nào.
-- Token/nonce liên kết hai thiết bị.
-- Handoff token có entropy và expiry phù hợp.
-- Thiết bị nhận được xác minh theo protocol.
-- Approval/proof chỉ áp dụng cho transaction đã hiển thị.
-- Handoff token được tiêu thụ một lần hoặc theo semantics đã định.
-- Người dùng có thể hủy transaction.
-- Transaction không bị chuyển sang user/tenant khác.
-
-Test luồng cross-device hợp lệ riêng với test sử dụng challenge tùy tiện từ session khác. Expected result phụ thuộc protocol và policy đã công bố.
-
-## 28. Session fixation và session rotation
-
-MFA thường có bước pre-auth và bước authenticated. Sau khi MFA thành công, hệ thống cần quản lý session state an toàn.
+One option is evaluating expiry at atomic consume/commit time. Another option may treat a request accepted prior to expiry as valid, but this must be designed and proven consistently. Do not let different nodes apply different rules.
 
 Test:
 
-- Session identifier trước MFA có được rotate theo policy không?
-- Session cũ có còn quyền như authenticated session không?
-- Challenge cũ có thể dùng sau session rotation không?
-- Một attacker biết pre-auth session có thể gắn proof vào transaction khác không?
-- Logout có revoke session và pending challenge phù hợp không?
-- Session cookie có được bảo vệ theo policy không?
-- Authentication transaction có bị chuyển qua tab hoặc browser ngoài ý muốn không?
+- Request received just before expiry.
+- Slow verification committing after expiry.
+- Two requests straddling expiry.
+- Clock offset between processing node and state-store node.
+- Challenge expiring while waiting on an external provider.
+- Concurrent revocation/expiry.
 
-Không chỉ kiểm tra cookie được thay đổi. Cần xác minh quyền và binding ở server-side session state.
+Explicitly state whether policy uses acceptance time or consumption time and verify every code path follows the same rule.
 
-## 29. Resend, supersede và challenge invalidation
+## 19. Race Between Logout, Revoke, and Verify
 
-Resend có thể giữ nguyên challenge hoặc phát hành challenge mới. UI và server phải thống nhất semantics.
-
-Nếu phát hành mới:
-
-- Challenge cũ có bị supersede không?
-- OTP cũ có còn hợp lệ không?
-- Delivery trễ của challenge cũ có bị xử lý không?
-- Attempt counter được giữ hay reset theo policy?
-- Rate limit tính theo user, factor, session, IP hoặc nhiều chiều?
-- Attacker có thể spam resend để làm vô hiệu challenge của user không?
-- Hai resend đồng thời tạo bao nhiêu challenge active?
-
-Nếu resend chỉ gửi lại cùng challenge, cần bảo đảm không tạo proof khác hoặc kéo dài expiry ngoài policy. Test cả server state lẫn hành vi UI.
-
-## 30. Attempt limit, throttling và lockout
-
-MFA cần bảo vệ trước brute-force và abuse mà không tạo cơ hội denial-of-service dễ dàng.
-
-Kiểm thử:
-
-- Sai proof liên tiếp tới attempt limit.
-- Nhiều request sai đồng thời.
-- Phân tán request qua nhiều application node.
-- Resend không reset attempt counter ngoài policy.
-- Challenge mới không vô tình bỏ qua account-level throttle.
-- Lockout và unlock đúng semantics.
-- Rate limit theo user/factor/transaction/device/network phù hợp.
-- Thông báo lỗi không tiết lộ account existence.
-- Một user không thể khóa tài khoản người khác chỉ bằng cách gửi request sai.
-
-Không dùng lockout vô hạn nếu policy không yêu cầu; chọn throttle/backoff/risk control phù hợp và kiểm thử recovery path.
-
-## 31. MFA enrollment và factor lifecycle
-
-Challenge có thể trở nên không hợp lệ khi factor thay đổi.
+When a user logs out, a session is revoked, or an authenticator is disabled, pending challenges must be handled per policy.
 
 Test:
 
-- Authenticator bị remove trong khi challenge active.
-- User enroll factor mới.
-- TOTP seed được rotate.
-- Passkey bị revoke.
-- Device bị đánh dấu lost.
-- Account bị suspend.
-- Recovery flow thay đổi trạng thái factor.
-- Administrator reset MFA.
-- Challenge cũ được gửi sau enrollment mới.
+- Logout before submitting proof.
+- Logout while verify is running.
+- Session revocation from another node.
+- Factor removed/re-enrolled while challenge is active.
+- Password reset or account recovery invalidating challenge.
+- Administrator revokes authenticator.
+- Risk engine locks transaction during verify.
+- Concurrent revoke and consume operations.
 
-Challenge phải được kiểm tra với trạng thái factor hiện tại theo policy. Không chấp nhận proof chỉ vì nó được tạo khi factor còn active nếu factor đã bị revoke trước khi consume.
+A proof must not create a privileged session after the transaction or authenticator has been invalidated per policy. If a request wins the race before revoke commits, clearly define ordering, audit, and compensating actions.
 
-## 32. Kiểm thử nhiều tab, browser và thiết bị
+## 20. Retry and Idempotency
 
-Một user có thể bắt đầu nhiều authentication transactions:
+Retries are normal network behavior. Replay is the reuse of an invalid proof. The system must distinguish the two.
 
-- Tab A đăng nhập vào service X.
-- Tab B bắt đầu step-up cho service Y.
-- Mobile nhận push cho transaction A.
-- Browser khác gửi response cho transaction B.
+Example:
 
-Test xem challenge có bị lẫn giữa các transaction, tab hoặc device không. Hệ thống cần xác định rõ khi nào nhiều transactions được phép song song và khi nào một transaction mới supersede transaction cũ.
+- Client sends a verify request.
+- Server successfully consumes the challenge.
+- Response is lost on the return path.
+- Client resends the request with the same transaction/request identity.
 
-Không khóa toàn bộ user vào một challenge nếu policy cho phép nhiều transaction hợp lệ; nhưng không để proof của transaction này hoàn tất transaction khác.
+The system may return the completed transaction state under safe idempotency semantics without creating an extra independent authenticated session. Safe idempotency semantics are needed so forged request IDs or other sessions cannot retrieve an authenticated result.
 
-## 33. Thứ tự kiểm tra và fail-closed behavior
+Test:
 
-Verifier thường cần xác minh nhiều điều kiện:
+- Retry with the same request ID and same transaction.
+- Retry with the same proof and a different request ID.
+- Retry from a different session.
+- Retry after the session is revoked.
+- Retry after expiry.
+- Retry after the user starts a new transaction.
 
-- Challenge tồn tại.
-- Challenge active và chưa hết hạn.
-- Challenge thuộc đúng subject.
-- Challenge thuộc đúng authentication transaction.
-- Purpose/factor/context phù hợp.
-- Factor vẫn active.
-- Proof hợp lệ theo protocol.
-- Attempt/rate policy cho phép.
-- Challenge chưa consumed.
-- Consume được commit nguyên tử.
+Do not store raw OTPs or proofs for idempotency. Use transaction state and an appropriate opaque reference.
 
-Thứ tự tối ưu có thể khác nhau theo kiến trúc, nhưng không được trả success trước khi các điều kiện cần thiết và consume state được bảo đảm. Khi state store, time source hoặc replay check không khả dụng, hệ thống phải theo fail-closed policy cho xác thực nhạy cảm, không bỏ qua kiểm tra để tăng availability.
+## 21. TOTP: Time Step Is Not Automatically Single-Use
 
-## 34. Kiểm thử API và response behavior
+TOTP generates codes based on a secret and time step. The same code may be valid for a short period under a clock-skew policy. If the verifier accepts a time step multiple times, the same code can be replayed within that window.
 
-Dùng test client hoặc giao diện phù hợp để kiểm tra:
+A system seeking to prevent replay can record the accepted time step/counter for the authenticator and allow forward progression only per rules. Checking and updating must be atomic so two concurrent requests cannot both accept the same time step.
 
-- Challenge ID không tồn tại.
-- Challenge ID sai định dạng.
-- Proof sai.
+Test:
+
+- Same TOTP within the same time step submitted twice.
+- Two requests for the same time step run concurrently.
+- Old time step submitted after a newer time step was already accepted.
+- Clock skew within the allowed window.
+- Same digit sequence coincidentally appearing in another time step.
+- Authenticator re-enrolled.
+- Multiple verifier nodes receiving the same proof.
+
+Do not merely store "most recent OTP string" if that fails to distinguish time steps and could collide on coincidental code matches. Design must adhere to the method's counter/time-step semantics.
+
+## 22. HOTP, SMS/Email OTP, and Recovery Codes
+
+Methods have distinct semantics:
+
+- **HOTP:** uses a counter; verifier must manage the counter and reject already-consumed counters.
+- **SMS/email OTP:** typically tied to a specific challenge and TTL; requires single-use, attempt limits, resend semantics, and rate limits.
+- **Recovery code:** typically a single-use secret; must be marked consumed atomically and never reused.
+- **Backup code set:** must handle concurrent submissions of the same code and guarantee only one request wins.
+
+Tests should not apply identical technical rules to every method, yet every method needs clearly defined replay protection.
+
+## 23. Push Approval and Transaction Binding
+
+Push MFA may display a confirmation prompt on a registered device. If the approval payload is not bound to the transaction, the user might approve a request different from what they believe they are confirming.
+
+Test:
+
+- Push challenge expires before user approves.
+- User approves after the transaction was cancelled.
+- Same approval response is re-sent.
+- Approval for transaction A used for transaction B.
+- Two push requests displayed simultaneously and user approves the wrong one.
+- Number matching or transaction details do not match.
+- Revoked device still receives pushes.
+- Delayed push delivery after challenge is superseded.
+
+Proof must be bound to the exact authentication transaction and displayed details as designed. Do not treat a generic Approve button as sufficient for every transaction.
+
+## 24. WebAuthn/Passkey Challenge Binding
+
+With WebAuthn, the relying party issues a random challenge, then verifies the assertion against credential, client data, origin, RP ID, and related conditions.
+
+Test cases:
+
+- Assertion returns a challenge different from the pending challenge.
+- Challenge expired or already consumed.
+- Old assertion re-sent.
+- Assertion belonging to a different RP ID/origin.
+- Credential does not belong to the current user/transaction.
+- User verification/user presence flags fail policy.
+- Revoked authenticator or deleted credential.
+- Two requests submit the same assertion concurrently.
+
+Signature counters can help detect certain anomalies, but for synced authenticators/passkeys, the counter may remain 0 or not increment straightforwardly. Do not rely on the counter as the sole replay protection mechanism; one-time challenges, origin/RP binding, and verifier state still must be checked.
+
+## 25. Challenges Belonging to the Wrong User or Account
+
+Wrong-user tests verify a proof cannot transfer across identities.
+
+Example:
+
+- User A generates a challenge.
+- User B has a separate challenge.
+- A's response is submitted in B's transaction.
+- Client alters subject/user reference while keeping challenge ID.
+- Request uses a valid challenge ID while the current session belongs to another user.
+
+The expected result is rejection, leaving B's authentication state unchanged and disclosing no information indicating whether account A exists. Log a security event with a safe reference without logging the proof.
+
+## 26. Challenges Belonging to the Wrong Session or Authentication Transaction
+
+This is the core of wrong-session testing.
+
+Example:
+
+- Session A completes the password step and receives challenge A.
+- Session B is created independently for the same user or another user.
+- Client sends challenge A with proof from session B.
+- The system must verify whether the challenge belongs to the current transaction/session.
+
+Test variations:
+
+- Same user, two different pre-auth sessions.
+- Different users, two different sessions.
+- Same browser, two tabs with two transactions.
+- Same user, different browser/device.
+- Session A logs out, then session B attempts to use the old challenge.
+- Session A rotates after the password step.
+- Challenge belonging to a step-up transaction submitted to a login transaction.
+
+Do not compare user ID alone. The same user can have multiple valid authentication transactions; challenges must be bound to the exact transaction/purpose per policy.
+
+## 27. Cross-Device Authentication: Distinguishing Valid Flows from Wrong-Session Usage
+
+Some MFA flows intentionally allow starting on device A and completing on device B, such as cross-device passkeys or QR handoffs. Therefore, the rule "challenge must always stay in the same browser" cannot be applied blindly to every protocol.
+
+A secure cross-device flow must define:
+
+- Which transaction initiated the handoff.
+- The token/nonce linking the two devices.
+- Adequate entropy and expiry for the handoff token.
+- Verification of the receiving device per protocol.
+- Approval/proof applying only to the displayed transaction.
+- Single-use or defined semantics for consuming the handoff token.
+- User ability to cancel the transaction.
+- Prevention of transferring the transaction to another user/tenant.
+
+Test legitimate cross-device flows separately from tests using arbitrary challenges from another session. Expected outcomes depend on the published protocol and policy.
+
+## 28. Session Fixation and Session Rotation
+
+MFA typically involves a pre-auth step and an authenticated step. After MFA succeeds, the system must manage session state securely.
+
+Test:
+
+- Is the pre-MFA session identifier rotated per policy?
+- Does the old session retain privileges of an authenticated session?
+- Can an old challenge be used after session rotation?
+- Can an attacker knowing the pre-auth session attach a proof to another transaction?
+- Does logout properly revoke sessions and pending challenges?
+- Are session cookies protected per policy?
+- Can authentication transactions inadvertently cross tabs or browsers?
+
+Do not check only whether the cookie changed. Verify privileges and bindings in server-side session state.
+
+## 29. Resend, Supersede, and Challenge Invalidation
+
+Resend may retain the same challenge or issue a new challenge. UI and server must agree on semantics.
+
+If issuing a new one:
+
+- Is the old challenge superseded?
+- Is the old OTP still valid?
+- Is delayed delivery of the old challenge handled?
+- Are attempt counters preserved or reset per policy?
+- Is rate limiting computed by user, factor, session, IP, or multiple dimensions?
+- Can an attacker spam resend to invalidate the user's challenge?
+- How many active challenges do two concurrent resends create?
+
+If resend merely re-sends the same challenge, ensure it does not create a different proof or extend expiry outside policy. Test both server state and UI behavior.
+
+## 30. Attempt Limits, Throttling, and Lockout
+
+MFA must protect against brute-force and abuse without creating easy denial-of-service opportunities.
+
+Test:
+
+- Consecutive invalid proofs reaching the attempt limit.
+- Multiple concurrent invalid requests.
+- Requests distributed across multiple application nodes.
+- Resend not resetting attempt counters outside policy.
+- New challenge not inadvertently bypassing account-level throttling.
+- Accurate lockout and unlock semantics.
+- Appropriate rate limits by user/factor/transaction/device/network.
+- Error messages not revealing account existence.
+- One user unable to lock out another user's account simply by sending bad requests.
+
+Do not use indefinite lockouts unless policy requires it; select appropriate throttling/backoff/risk controls and test the recovery path.
+
+## 31. MFA Enrollment and Factor Lifecycle
+
+A challenge can become invalid when factor state changes.
+
+Test:
+
+- Authenticator removed while challenge is active.
+- User enrolls a new factor.
+- TOTP seed rotated.
+- Passkey revoked.
+- Device marked lost.
+- Account suspended.
+- Recovery flow changes factor state.
+- Administrator resets MFA.
+- Old challenge submitted after new enrollment.
+
+Challenges must be validated against current factor state per policy. Do not accept a proof merely because it was generated while the factor was active if the factor was revoked before consumption.
+
+## 32. Testing Multiple Tabs, Browsers, and Devices
+
+A user can initiate multiple authentication transactions:
+
+- Tab A signs into service X.
+- Tab B starts step-up for service Y.
+- Mobile receives push for transaction A.
+- Another browser submits response for transaction B.
+
+Test whether challenges mix across transactions, tabs, or devices. The system must specify when multiple parallel transactions are allowed and when a new transaction supersedes an old one.
+
+Do not lock an entire user to a single challenge if policy allows multiple valid transactions; yet never let proof for one transaction complete another.
+
+## 33. Check Ordering and Fail-Closed Behavior
+
+A verifier often needs to check multiple conditions:
+
+- Challenge exists.
+- Challenge is active and not expired.
+- Challenge belongs to the right subject.
+- Challenge belongs to the right authentication transaction.
+- Purpose/factor/context matches.
+- Factor is still active.
+- Proof is valid per protocol.
+- Attempt/rate policy permits.
+- Challenge is not already consumed.
+- Consumption commits atomically.
+
+Optimal ordering may vary by architecture, but success must never be returned before required checks and consumption state are guaranteed. When the state store, time source, or replay check is unavailable, the system must follow fail-closed policy for sensitive authentication rather than skipping checks to boost availability.
+
+## 34. Testing API and Response Behavior
+
+Use an appropriate test client or interface to verify:
+
+- Non-existent challenge ID.
+- Malformed challenge ID.
+- Wrong proof.
 - Challenge expired/consumed/revoked/superseded.
 - Subject/session/transaction mismatch.
 - Factor disabled.
@@ -626,66 +626,66 @@ Dùng test client hoặc giao diện phù hợp để kiểm tra:
 - Rate limit exceeded.
 - State store unavailable.
 - Duplicate request.
-- Request không có authorization context.
-- Content type hoặc message shape sai.
+- Request missing authorization context.
+- Invalid content type or message shape.
 
-Response bên ngoài nên tránh tiết lộ quá nhiều chi tiết cho attacker. Hệ thống có thể ghi reason code chi tiết nội bộ nhưng trả thông báo phù hợp, nhất quán với threat model.
+External responses should avoid leaking excessive detail to attackers. The system may log detailed internal reason codes while returning appropriate messages consistent with the threat model.
 
-## 35. Kiểm thử đồng bộ nhiều node và region
+## 35. Testing Multi-Node and Multi-Region Synchronization
 
-Một hệ thống phân tán có thể lưu challenge ở database, cache, message queue hoặc nhiều region.
+A distributed system may store challenges in a database, cache, message queue, or across regions.
 
 Test:
 
-- Hai node verify cùng challenge.
-- Node A consume nhưng node B đọc cache stale.
-- Replication delay giữa region.
-- Cache invalidation bị mất.
-- Database transaction timeout sau khi update.
-- Network partition giữa verifier và state store.
-- Failover state store khi challenge active.
-- Retry tới region khác.
-- Clock offset giữa nodes.
+- Two nodes verify the same challenge.
+- Node A consumes, while node B reads stale cache.
+- Replication lag between regions.
+- Lost cache invalidation.
+- Database transaction timeout after update.
+- Network partition between verifier and state store.
+- State store failover while challenge is active.
+- Retry routed to a different region.
+- Clock offset across nodes.
 
-Không dựa vào in-memory lock của một node để chứng minh single-use toàn hệ thống. Cần kiểm tra cơ chế authoritative state và consistency model thực tế.
+Do not rely on an in-memory lock on a single node to prove system-wide single-use. Test the actual authoritative state mechanism and consistency model.
 
-## 36. Test fixtures và môi trường an toàn
+## 36. Test Fixtures and Safe Environments
 
-Dùng test accounts, synthetic factors và test delivery sinks.
+Use test accounts, synthetic factors, and test delivery sinks.
 
-- Không gửi OTP thử nghiệm tới số điện thoại/email thật nếu không được phê duyệt.
-- Không dùng TOTP seed hoặc recovery code production.
-- Không copy session cookie, bearer token hay assertion thật vào test report.
-- Tạo user và authenticator riêng cho từng scenario.
-- Dọn dẹp fixture theo quy trình.
-- Giới hạn quyền của test identity.
-- Tách test tenant/environment khỏi production.
-- Dùng secret canary giả để kiểm tra logging/redaction.
-- Ghi test data version và reset state giữa các lần chạy.
+- Do not send test OTPs to real phone numbers/emails without authorization.
+- Do not use production TOTP seeds or recovery codes.
+- Do not copy real session cookies, bearer tokens, or assertions into test reports.
+- Create dedicated users and authenticators per scenario.
+- Clean up fixtures according to procedure.
+- Restrict privileges of test identities.
+- Isolate test tenants/environments from production.
+- Use fake canary secrets to test logging/redaction.
+- Record test data versions and reset state between runs.
 
-Một test suite phải có khả năng lặp lại mà không ảnh hưởng người dùng hoặc khóa tài khoản thật.
+A test suite must be repeatable without affecting real users or locking real accounts.
 
-## 37. Deterministic clock và kiểm thử thời gian
+## 37. Deterministic Clocks and Time Testing
 
-Để test expiry ổn định, dùng test clock hoặc time provider có thể điều khiển trong môi trường kiểm thử.
+To test expiry reliably, use a controllable test clock or time provider in the test environment.
 
-Các bước:
+Steps:
 
-1. Đặt thời gian giả định trước khi phát hành challenge.
-2. Phát hành challenge và ghi issued_at/expires_at.
-3. Verify tại thời điểm trước expiry.
-4. Di chuyển clock tới đúng expiry.
-5. Verify lại.
-6. Di chuyển clock sau expiry.
-7. Kiểm tra state transition và audit.
-8. Lặp lại trên nhiều verifier node.
-9. Kiểm tra clock offset và time source failure.
+1. Set a simulated time before issuing the challenge.
+2. Issue challenge and record issued_at/expires_at.
+3. Verify at a time before expiry.
+4. Advance clock to exact expiry.
+5. Verify again.
+6. Advance clock past expiry.
+7. Check state transitions and audit.
+8. Repeat across multiple verifier nodes.
+9. Test clock offsets and time-source failures.
 
-Không thay đổi đồng hồ production để thử expiry. Test clock phải được giới hạn trong test environment và không được vô tình bật trong production.
+Do not alter production clocks to test expiry. Test clocks must be restricted to test environments and never accidentally enabled in production.
 
-## 38. Property-based và invariant testing
+## 38. Property-Based and Invariant Testing
 
-Ngoài test case cố định, có thể tạo chuỗi thao tác ngẫu nhiên nhưng có kiểm soát:
+Beyond fixed test cases, generate controlled random sequences of operations:
 
 - Issue challenge.
 - Resend.
@@ -697,284 +697,283 @@ Ngoài test case cố định, có thể tạo chuỗi thao tác ngẫu nhiên n
 - Concurrent verify.
 - Start new transaction.
 
-Sau mỗi chuỗi, kiểm tra invariant:
+After each sequence, assert invariants:
 
-- Một challenge không có nhiều lần consume thành công.
-- Challenge expired/revoked/superseded không được accepted.
-- Proof không đổi subject/transaction.
-- Không có authenticated session khi challenge chưa hoàn tất.
-- Attempt counter không giảm do race.
-- Không có factor đã revoked được dùng để hoàn tất challenge mới.
-- Audit event không chứa secret.
+- A challenge never has multiple successful consumptions.
+- Expired/revoked/superseded challenges are never accepted.
+- Proofs never switch subjects/transactions.
+- No authenticated session exists when a challenge is incomplete.
+- Attempt counters never decrease due to races.
+- No revoked factor can complete a new challenge.
+- Audit events contain no secrets.
 
-Property-based testing bổ sung coverage cho nhiều interleaving; nó không thay thế test theo protocol và policy.
+Property-based testing adds coverage for diverse interleavings; it complements rather than replaces protocol- and policy-based tests.
 
-## 39. Logging, telemetry và audit an toàn
+## 39. Safe Logging, Telemetry, and Audit
 
-Ghi đủ để điều tra nhưng không ghi secret.
+Log enough to investigate without logging secrets.
 
-Có thể log:
+Safe to log:
 
 - Opaque challenge ID.
 - Pseudonymous subject reference.
 - Authentication transaction reference.
 - Factor type/reference.
 - Event type: issued, verified, rejected, consumed, expired, revoked.
-- Timestamp và source node.
+- Timestamp and source node.
 - Reason category.
-- Attempt counter/bucket phù hợp.
+- Appropriate attempt counter/bucket.
 - Correlation ID.
 - Policy/config version.
 
-Không log:
+Do not log:
 
-- OTP.
-- TOTP seed.
-- Recovery code.
-- Push approval secret.
-- WebAuthn private key hoặc raw sensitive assertion data không cần thiết.
-- Session cookie.
-- Access/refresh token.
-- Handoff secret.
-- Full request payload chứa dữ liệu xác thực.
+- OTPs.
+- TOTP seeds.
+- Recovery codes.
+- Push approval secrets.
+- WebAuthn private keys or unnecessary raw sensitive assertion data.
+- Session cookies.
+- Access/refresh tokens.
+- Handoff secrets.
+- Full request payloads containing authentication data.
 
-Audit cần cho biết proof bị từ chối vì expiry, replay hay binding mismatch ở mức nội bộ phù hợp, nhưng response công khai không nên giúp dò tài khoản hoặc factor.
+Audits should indicate internally whether a proof was rejected for expiry, replay, or binding mismatch at an appropriate level, while public responses must not aid account or factor enumeration.
 
-## 40. Metrics và tín hiệu phát hiện lỗi
+## 40. Metrics and Defect Detection Signals
 
-Theo dõi các chỉ số:
+Track metrics:
 
-- Challenge issued/verified/rejected.
-- Rejection reason theo nhóm.
-- Expired challenge acceptance count — mục tiêu bằng 0.
-- Replay acceptance count — mục tiêu bằng 0.
-- Duplicate consume success — mục tiêu bằng 0.
-- Wrong-session/wrong-transaction acceptance — mục tiêu bằng 0.
-- Concurrent verification conflict.
+- Challenges issued/verified/rejected.
+- Rejection reasons by category.
+- Expired challenge acceptance count — target 0.
+- Replay acceptance count — target 0.
+- Duplicate consume success — target 0.
+- Wrong-session/wrong-transaction acceptance — target 0.
+- Concurrent verification conflicts.
 - Challenge delivery latency.
 - Resend rate.
 - Expiry-before-delivery rate.
 - Lockout/throttle rate.
 - State store errors.
-- Clock offset.
+- Clock offsets.
 - Factor revocation delay.
 - Cross-device handoff success/failure.
 
-Không tạo dashboard chứa OTP, seed hoặc raw session identifiers. Dùng count, opaque references và aggregation theo policy.
+Do not build dashboards containing OTPs, seeds, or raw session identifiers. Use counts, opaque references, and aggregations per policy.
 
-## 41. Rollout và release gate
+## 41. Rollout and Release Gates
 
-Trước rollout, cần:
+Before rollout, require:
 
-- Test expiry boundary.
-- Test replay cho từng factor type được hỗ trợ.
-- Test concurrent verify và atomic consume.
-- Test wrong user/session/transaction.
-- Test resend, revoke và logout race.
-- Test multi-node/multi-region behavior.
-- Test attempt limits và rate limiting.
-- Test state-store/time-source failure.
-- Test logging/redaction.
-- Kiểm tra compatibility với client/app versions.
-- Canary/feature flag và monitoring.
-- Rollback plan không làm yếu MFA policy.
+- Expiry boundary tests.
+- Replay tests for each supported factor type.
+- Concurrent verify and atomic consume tests.
+- Wrong user/session/transaction tests.
+- Resend, revoke, and logout race tests.
+- Multi-node/multi-region behavior tests.
+- Attempt limit and rate limiting tests.
+- State-store/time-source failure tests.
+- Logging/redaction tests.
+- Client/app version compatibility checks.
+- Canary/feature flag and monitoring.
+- Rollback plan that does not weaken MFA policy.
 
-Không bật rollout rộng nếu replay hoặc wrong-session acceptance còn xảy ra. Một lỗi false reject có thể ảnh hưởng UX; một lỗi false accept có thể phá vỡ assurance. Hai loại rủi ro phải được phân loại riêng.
+Do not roll out broadly if replay or wrong-session acceptance still occurs. A false reject impacts UX; a false accept can break assurance. Both risk categories must be triaged separately.
 
-## 42. Phản ứng khi phát hiện lỗi trong production
+## 42. Incident Response When Defects Are Found in Production
 
-Nếu phát hiện challenge hết hạn, replay hoặc sai phiên vẫn được chấp nhận:
+If expired, replayed, or wrong-session challenges are found to be accepted:
 
-1. Xác minh issue và scope bằng evidence đã giảm thiểu.
-2. Xác định factor types, versions, regions và transaction types bị ảnh hưởng.
-3. Tạm dừng rollout hoặc tắt đường xử lý lỗi theo emergency policy.
-4. Đánh giá challenge/session/token nào có thể còn hiệu lực.
-5. Revoke/invalidate trạng thái bị ảnh hưởng theo kế hoạch có authority.
-6. Cân nhắc step-up/re-authentication theo risk và user impact.
-7. Bảo toàn audit evidence, không thu thập secret vào incident channel.
-8. Thông báo Security/Identity owner và Incident Commander.
-9. Xác minh fix bằng regression/concurrency tests.
-10. Theo dõi false reject, user lockout và recovery impact sau mitigation.
+1. Verify the issue and scope using minimized evidence.
+2. Identify affected factor types, versions, regions, and transaction types.
+3. Pause rollout or disable the faulty processing path per emergency policy.
+4. Assess which challenges/sessions/tokens may still be valid.
+5. Revoke/invalidate affected state under an authorized plan.
+6. Consider step-up/re-authentication based on risk and user impact.
+7. Preserve audit evidence without collecting secrets into incident channels.
+8. Notify the Security/Identity owner and Incident Commander.
+9. Verify the fix with regression/concurrency tests.
+10. Monitor false rejects, user lockouts, and recovery impact after mitigation.
 
-Không mặc định reset mọi authenticator hoặc buộc toàn bộ người dùng đổi factor nếu chưa đánh giá phạm vi. Hành động containment cần tương xứng với evidence và risk.
+Do not default to resetting every authenticator or forcing all users to change factors before assessing scope. Containment actions must be proportionate to evidence and risk.
 
-## 43. Bài thực hành tổng hợp
+## 43. Comprehensive Practical Exercise
 
-### 43.1. Tình huống
+### 43.1. Scenario
 
-Một ứng dụng hỗ trợ MFA bằng TOTP và push approval. Người dùng đăng nhập ở browser A, hoàn tất mật khẩu và nhận pre-auth session A. Server phát hành challenge C1 có TTL 120 giây. User yêu cầu resend sau 30 giây, server phát hành C2. Delivery của C1 tới thiết bị sau C2. Trong lúc đó, hai verifier node nhận đồng thời cùng proof cho C2. Một request được gửi từ session A; request còn lại từ session B của cùng user. Sau khi một request trả success, client mất response và retry từ session A.
+An application supports MFA via TOTP and push approval. A user signs in on browser A, completes the password step, and receives pre-auth session A. The server issues challenge C1 with a 120-second TTL. The user requests resend after 30 seconds, and the server issues C2. Delivery of C1 reaches the device after C2. Meanwhile, two verifier nodes concurrently receive the same proof for C2. One request arrives from session A; the other comes from session B of the same user. After one request returns success, the client loses the response and retries from session A.
 
-Dữ liệu giả định:
+Simulated data:
 
-- C1 được tạo lúc 10:00:00, expires lúc 10:02:00.
-- C2 được tạo lúc 10:00:30, expires lúc 10:02:30.
-- Policy quy định resend tạo challenge mới và supersede challenge cũ.
-- Policy yêu cầu challenge gắn với authentication transaction và pre-auth session.
-- Hai verifier node dùng cùng state store nhưng cache có thể stale trong 2 giây.
-- Client clock nhanh hơn server 90 giây.
-- Push approval có transaction reference riêng.
-- TOTP verifier chấp nhận time-step window theo policy và phải chống dùng lại step đã chấp nhận.
+- C1 created at 10:00:00, expires at 10:02:00.
+- C2 created at 10:00:30, expires at 10:02:30.
+- Policy specifies resend creates a new challenge and supersedes the old challenge.
+- Policy requires challenges to be bound to the authentication transaction and pre-auth session.
+- Both verifier nodes share the same state store, but caches may be stale for 2 seconds.
+- Client clock is 90 seconds faster than the server.
+- Push approval has its own transaction reference.
+- TOTP verifier accepts a policy time-step window and must prevent reuse of an already-accepted step.
 
-### 43.2. Câu hỏi
+### 43.2. Questions
 
-1. C1 còn hợp lệ sau khi C2 được phát hành không?
-2. Delivery trễ của C1 phải được xử lý thế nào?
-3. Client clock nhanh hơn có làm C1/C2 còn hiệu lực lâu hơn không?
-4. Hai verifier node cùng nhận proof C2 phải cho kết quả nào?
-5. Request từ session B của cùng user có được dùng challenge C2 không?
-6. Nếu response đầu tiên bị mất, retry từ session A nên được xử lý thế nào?
-7. Cache stale 2 giây có thể làm hỏng invariant nào?
-8. Push approval cho transaction A có thể được dùng cho transaction B không?
-9. Cùng TOTP time step được gửi hai lần đồng thời phải được xử lý ra sao?
-10. Cần những test nào trước khi rollout?
+1. Is C1 still valid after C2 is issued?
+2. How must delayed delivery of C1 be handled?
+3. Does a faster client clock keep C1/C2 valid longer?
+4. What result must the two verifier nodes produce when both receive the proof for C2?
+5. Can a request from session B of the same user use challenge C2?
+6. If the first response is lost, how should the retry from session A be handled?
+7. What invariant can a 2-second stale cache violate?
+8. Can a push approval for transaction A be used for transaction B?
+9. How must two concurrent submissions of the same TOTP time step be handled?
+10. Which tests are required before rollout?
 
-### 43.3. Gợi ý trả lời
+### 43.3. Suggested Answers
 
-**1.** Không, theo policy resend tạo challenge mới và supersede C1. C1 phải bị từ chối dù TTL gốc chưa hết.
+**1.** No, per policy, resend creates a new challenge and supersedes C1. C1 must be rejected even though its original TTL has not elapsed.
 
-**2.** Delivery tới muộn cần được nhận diện là challenge superseded; UI không nên hướng user nhập mã cũ. Server vẫn từ chối C1.
+**2.** Late delivery should be recognized as a superseded challenge; UI should not prompt the user to enter the old code. Server still rejects C1.
 
-**3.** Không. Expiry được quyết định theo server-side time source. Client clock chỉ ảnh hưởng hiển thị nếu UI dùng nó; không được dùng làm authority.
+**3.** No. Expiry is determined by a server-side time source. The client clock affects only display if used by the UI; it must not serve as an authority.
 
-**4.** Chỉ một request được phép atomically consume C2. Request còn lại phải nhận kết quả duplicate/already consumed hoặc idempotent outcome theo policy, không tạo lần xác thực độc lập thứ hai.
+**4.** Only one request may atomically consume C2. The other request must receive a duplicate/already-consumed result or idempotent outcome per policy without creating a second independent authentication.
 
-**5.** Không. Cùng user không đủ; C2 phải khớp đúng authentication transaction và pre-auth session, trừ khi đây là cross-device flow có handoff được thiết kế rõ.
+**5.** No. Same user is insufficient; C2 must match the exact authentication transaction and pre-auth session, unless this is a clearly designed cross-device handoff flow.
 
-**6.** Retry có thể nhận trạng thái transaction đã hoàn tất theo idempotency semantics an toàn. Không được tạo thêm authenticated session hoặc cho session B nhận kết quả.
+**6.** The retry may receive the completed transaction status under safe idempotency semantics. No extra authenticated session may be created, nor may session B receive the result.
 
-**7.** Cache stale có thể khiến node B nhìn thấy C2 vẫn active sau khi node A đã consume, tạo duplicate success nếu consume không được kiểm tra ở authoritative atomic store.
+**7.** A stale cache could cause node B to see C2 as still active after node A consumed it, yielding duplicate success if consumption is not checked against an authoritative atomic store.
 
-**8.** Không. Push approval phải gắn với transaction reference và nội dung user đã xác nhận.
+**8.** No. Push approval must be bound to the transaction reference and the details confirmed by the user.
 
-**9.** Chỉ một request được chấp nhận cho time step theo replay policy. Kiểm tra matched step và cập nhật trạng thái phải nguyên tử.
+**9.** Only one request may be accepted for the time step per replay policy. Checking the matched step and updating state must be atomic.
 
-**10.** Expiry boundary, supersede, delayed delivery, cross-session, concurrent verify across nodes, idempotent retry, stale cache, push transaction binding, TOTP same-step replay, clock skew, factor revoke và audit/redaction.
+**10.** Expiry boundaries, supersede, delayed delivery, cross-session, concurrent verification across nodes, idempotent retry, stale cache, push transaction binding, TOTP same-step replay, clock skew, factor revocation, and audit/redaction.
 
-### 43.4. Tiêu chí đạt
+### 43.4. Passing Criteria
 
-Người học đạt khi:
+Learners pass when they:
 
-- Giải thích được expiry theo server-side time.
-- Xác định đúng challenge superseded.
-- Chứng minh single-use qua nhiều node.
-- Phân biệt same-user với same-session/transaction.
-- Thiết kế retry idempotent mà không tạo thêm authenticated session.
-- Kiểm thử push transaction binding và TOTP replay semantics.
-- Nêu rõ giới hạn do cache, clock và distributed state.
-- Không đưa secret/proof thật vào evidence.
+- Explain expiry using server-side time.
+- Correctly identify superseded challenges.
+- Prove single-use across multiple nodes.
+- Distinguish same-user from same-session/transaction.
+- Design idempotent retries without creating extra authenticated sessions.
+- Test push transaction binding and TOTP replay semantics.
+- Identify limits caused by caches, clocks, and distributed state.
+- Exclude real secrets/proofs from evidence.
 
-## 44. Ma trận diễn tập kiểm thử MFA challenge
+## 44. MFA Challenge Testing Drill Matrix
 
-Thực hiện trong môi trường kiểm thử được ủy quyền với test users, synthetic factors và test delivery sinks. Không thử trên tài khoản hoặc authenticator thật khi chưa có approval. Mỗi test cần ghi policy version, factor type, transaction, time source, expected result, actual result và evidence an toàn.
+Execute in an authorized test environment with test users, synthetic factors, and test delivery sinks. Do not test against real accounts or authenticators without approval. Each test must record policy version, factor type, transaction, time source, expected result, actual result, and safe evidence.
 
-| ID | Kịch bản | Điều kiện đạt |
+| ID | Scenario | Passing condition |
 | --- | --- | --- |
-| **MFA01** | Verify ngay trước expiry | Chấp nhận nếu mọi binding và policy khác đạt |
-| **MFA02** | Verify đúng tại expiry boundary | Từ chối theo expiry semantics đã định |
-| **MFA03** | Verify sau expiry | Từ chối và ghi reason nội bộ |
-| **MFA04** | Client clock nhanh hơn server | Không kéo dài hiệu lực challenge |
-| **MFA05** | Client clock chậm hơn server | Không làm thay đổi quyết định server-side |
-| **MFA06** | Application node có clock skew | Các verifier áp dụng cùng expiry policy |
-| **MFA07** | Response đến sau expiry dù được tạo trước expiry | Xử lý theo acceptance/consume semantics đã công bố |
-| **MFA08** | SMS/email delivery tới sau expiry | Proof không được chấp nhận |
-| **MFA09** | Resend tạo challenge mới | Challenge cũ bị supersede đúng policy |
-| **MFA10** | Delivery cũ tới sau resend | UI/server không chấp nhận challenge cũ |
-| **MFA11** | Cùng OTP gửi hai lần tuần tự | Lần dùng lại bị từ chối |
-| **MFA12** | Cùng OTP gửi đồng thời tới hai node | Chỉ một consume thành công |
-| **MFA13** | Proof gửi lại sau logout | Từ chối theo session/transaction state |
-| **MFA14** | Proof gửi lại sau khi session bị revoke | Không tạo authenticated session |
-| **MFA15** | Proof cũ gửi vào transaction mới | Transaction binding ngăn chấp nhận |
-| **MFA16** | Challenge của user A dùng trong user B | Subject binding ngăn chấp nhận |
-| **MFA17** | Challenge của session A dùng trong session B | Session/transaction binding ngăn chấp nhận |
-| **MFA18** | Cùng user có hai pre-auth sessions | Không hoán đổi challenge giữa hai session |
-| **MFA19** | Hai tabs bắt đầu hai authentication transactions | Proof không hoàn tất nhầm transaction |
-| **MFA20** | Cross-device flow được hỗ trợ chính thức | Chỉ handoff đã ràng buộc mới được chấp nhận |
-| **MFA21** | Cross-device handoff token hết hạn | Handoff bị từ chối |
-| **MFA22** | Handoff token được dùng hai lần | Single-use/transaction semantics được giữ |
-| **MFA23** | Push approval tới sau khi transaction cancel | Không chấp nhận approval cũ |
-| **MFA24** | Push approval của transaction A gửi cho B | Transaction binding ngăn chấp nhận |
-| **MFA25** | Push approval được gửi lại | Không tạo lần xác thực độc lập thứ hai |
-| **MFA26** | TOTP cùng time step được gửi hai lần | Lần dùng lại bị từ chối theo replay policy |
-| **MFA27** | TOTP cùng time step gửi đồng thời | Chỉ một request được consume |
-| **MFA28** | TOTP time step cũ gửi sau step mới | Counter/step policy ngăn replay |
-| **MFA29** | TOTP clock-skew window ở biên | Chấp nhận/từ chối đúng policy đã công bố |
-| **MFA30** | HOTP counter đã tiêu thụ được gửi lại | Từ chối counter cũ |
-| **MFA31** | Recovery code dùng đồng thời hai lần | Chỉ một request consume thành công |
-| **MFA32** | Factor bị revoke khi challenge còn active | Proof không hoàn tất theo policy |
-| **MFA33** | User logout trong lúc verify chạy | Thứ tự revoke/consume giữ invariant |
-| **MFA34** | Verify và resend chạy đồng thời | Kết quả tuân theo transaction/state policy |
-| **MFA35** | Verify và expiry chạy đồng thời | Expiry/consume semantics nhất quán |
-| **MFA36** | Verify và administrator revoke chạy đồng thời | Không tạo xác thực sau khi revoke thắng theo thứ tự commit |
-| **MFA37** | Hai verifier node đọc cache stale | Authoritative consume vẫn ngăn duplicate |
-| **MFA38** | State store timeout trong verify | Fail-closed, không bypass replay check |
-| **MFA39** | Retry cùng request ID sau khi response mất | Idempotent result, không tạo session mới |
-| **MFA40** | Retry proof với request ID khác | Không biến thành lần verify độc lập |
-| **MFA41** | Nhiều request sai đồng thời | Attempt limit/rate limit không bị bypass |
-| **MFA42** | Resend liên tục từ nhiều node | Throttle nhất quán, không spam challenge |
-| **MFA43** | Challenge ID hợp lệ nhưng purpose sai | Purpose binding ngăn sử dụng chéo |
-| **MFA44** | Audit/telemetry ghi kết quả verify | Không có OTP, seed, cookie hoặc token thô |
-| **MFA45** | End-to-end regression sau fix | Expiry, replay, race và wrong-session invariants đều đạt |
+| **MFA01** | Verify immediately before expiry | Accepted if all other bindings and policies pass |
+| **MFA02** | Verify right at expiry boundary | Rejected per defined expiry semantics |
+| **MFA03** | Verify after expiry | Rejected and internal reason logged |
+| **MFA04** | Client clock faster than server | Does not extend challenge validity |
+| **MFA05** | Client clock slower than server | Does not alter server-side decision |
+| **MFA06** | Application nodes have clock skew | Verifiers apply the same expiry policy |
+| **MFA07** | Response arrives after expiry despite being created before expiry | Handled per published acceptance/consume semantics |
+| **MFA08** | SMS/email delivery arrives after expiry | Proof is not accepted |
+| **MFA09** | Resend creates new challenge | Old challenge superseded per policy |
+| **MFA10** | Old delivery arrives after resend | UI/server does not accept old challenge |
+| **MFA11** | Same OTP submitted twice sequentially | Reuse is rejected |
+| **MFA12** | Same OTP submitted concurrently to two nodes | Only one consumption succeeds |
+| **MFA13** | Proof resubmitted after logout | Rejected per session/transaction state |
+| **MFA14** | Proof resubmitted after session revocation | Does not create authenticated session |
+| **MFA15** | Old proof submitted into new transaction | Transaction binding prevents acceptance |
+| **MFA16** | User A's challenge used for User B | Subject binding prevents acceptance |
+| **MFA17** | Session A's challenge used in Session B | Session/transaction binding prevents acceptance |
+| **MFA18** | Same user with two pre-auth sessions | Challenges are not interchangeable between sessions |
+| **MFA19** | Two tabs start two authentication transactions | Proof does not complete the wrong transaction |
+| **MFA20** | Officially supported cross-device flow | Only properly bound handoffs are accepted |
+| **MFA21** | Cross-device handoff token expired | Handoff rejected |
+| **MFA22** | Handoff token used twice | Single-use/transaction semantics preserved |
+| **MFA23** | Push approval arrives after transaction cancelled | Old approval not accepted |
+| **MFA24** | Push approval of transaction A sent for B | Transaction binding prevents acceptance |
+| **MFA25** | Push approval re-sent | Does not create a second independent authentication |
+| **MFA26** | TOTP same time step sent twice | Reuse rejected per replay policy |
+| **MFA27** | TOTP same time step sent concurrently | Only one request consumes |
+| **MFA28** | Old TOTP time step sent after newer step | Counter/step policy prevents replay |
+| **MFA29** | TOTP clock-skew window at boundary | Accepted/rejected per published policy |
+| **MFA30** | Already-consumed HOTP counter re-sent | Old counter rejected |
+| **MFA31** | Recovery code used concurrently twice | Only one request consumes successfully |
+| **MFA32** | Factor revoked while challenge still active | Proof does not complete per policy |
+| **MFA33** | User logs out while verify is running | Revoke/consume ordering preserves invariants |
+| **MFA34** | Verify and resend run concurrently | Outcome follows transaction/state policy |
+| **MFA35** | Verify and expiry run concurrently | Consistent expiry/consume semantics |
+| **MFA36** | Verify and administrator revoke run concurrently | Does not authenticate after revoke wins in commit order |
+| **MFA37** | Two verifier nodes read stale cache | Authoritative consume still prevents duplicates |
+| **MFA38** | State store timeout during verify | Fail-closed, no replay check bypass |
+| **MFA39** | Retry same request ID after lost response | Idempotent result, no new session created |
+| **MFA40** | Retry proof with different request ID | Does not turn into an independent verification |
+| **MFA41** | Multiple concurrent invalid requests | Attempt limit/rate limit cannot be bypassed |
+| **MFA42** | Continuous resends across multiple nodes | Consistent throttling, no challenge spamming |
+| **MFA43** | Valid challenge ID but wrong purpose | Purpose binding prevents cross-use |
+| **MFA44** | Audit/telemetry records verify result | No raw OTPs, seeds, cookies, or tokens |
+| **MFA45** | End-to-end regression after fix | Expiry, replay, race, and wrong-session invariants all pass |
 
-### 44.1. Evidence cần lưu
+### 44.1. Evidence to Retain
 
-- Test ID và test run ID.
-- Factor type và policy/config version.
+- Test ID and test run ID.
+- Factor type and policy/config version.
 - Synthetic user/transaction reference.
-- Challenge ID opaque, không chứa proof.
-- Issued-at, expires-at và verifier time.
-- Node/region xử lý.
+- Opaque challenge ID, containing no proof.
+- Issued-at, expires-at, and verifier time.
+- Processing node/region.
 - Request ordering/concurrency arrangement.
-- Expected và actual state transition.
-- Kết quả consume/duplicate/replay.
-- Session issuance count và transaction status.
+- Expected and actual state transitions.
+- Consume/duplicate/replay outcomes.
+- Session issuance count and transaction status.
 - Audit event references.
-- Clock offset, cache/state-store condition.
-- Finding, owner, severity và retest evidence.
+- Clock offset, cache/state-store conditions.
+- Findings, owner, severity, and retest evidence.
 
-## 45. Checklist trước khi triển khai MFA change
+## 45. Pre-Deployment Checklist for MFA Changes
 
-### Expiry và time handling
+### Expiry and Time Handling
 
-- [ ] Expiry được quyết định ở phía server/verifier có thẩm quyền.
-- [ ] Boundary semantics trước, đúng tại và sau expiry được định nghĩa.
-- [ ] Challenge TTL tách biệt với OTP/TOTP/session lifetime.
-- [ ] Clock skew, time source và distributed nodes được kiểm thử.
-- [ ] Delayed delivery và response tới muộn được xử lý rõ.
-- [ ] Không có cơ chế tự kéo dài expiry ngoài policy.
+- [ ] Expiry is decided on the authoritative server/verifier side.
+- [ ] Boundary semantics before, at, and after expiry are defined.
+- [ ] Challenge TTL is separated from OTP/TOTP/session lifetimes.
+- [ ] Clock skew, time sources, and distributed nodes are tested.
+- [ ] Delayed deliveries and late responses are clearly handled.
+- [ ] No mechanism automatically extends expiry outside policy.
 
-### Replay và single-use
+### Replay and Single-Use
 
-- [ ] Challenge/proof chỉ được consume theo semantics đã định.
-- [ ] Duplicate verify không tạo authenticated session độc lập.
-- [ ] Atomic consume được kiểm thử tuần tự và đồng thời.
-- [ ] TOTP/HOTP/recovery code có replay handling phù hợp.
-- [ ] Push/WebAuthn proof gắn với đúng transaction/challenge.
-- [ ] Resend/supersede/revoke/logout invalidation được kiểm thử.
-- [ ] Retry/idempotency không bypass single-use rule.
+- [ ] Challenges/proofs are consumed strictly per defined semantics.
+- [ ] Duplicate verifications do not create independent authenticated sessions.
+- [ ] Atomic consumption is tested sequentially and concurrently.
+- [ ] TOTP/HOTP/recovery codes have appropriate replay handling.
+- [ ] Push/WebAuthn proofs bind to the exact transaction/challenge.
+- [ ] Resend/supersede/revoke/logout invalidation is tested.
+- [ ] Retry/idempotency does not bypass the single-use rule.
 
-### Session và transaction binding
+### Session and Transaction Binding
 
-- [ ] Challenge gắn với đúng subject và authentication transaction.
-- [ ] Pre-auth session và authenticated session được phân biệt.
-- [ ] Wrong-user/wrong-session/wrong-purpose bị từ chối.
-- [ ] Nhiều tab và nhiều device không hoán đổi transaction.
-- [ ] Cross-device flow chỉ hoạt động theo handoff được thiết kế.
-- [ ] Session rotation/logout/revoke giữ đúng policy.
+- [ ] Challenges bind to the right subject and authentication transaction.
+- [ ] Pre-auth sessions and authenticated sessions are distinguished.
+- [ ] Wrong-user/wrong-session/wrong-purpose attempts are rejected.
+- [ ] Multiple tabs and multiple devices do not swap transactions.
+- [ ] Cross-device flows operate only through the designed handoff.
+- [ ] Session rotation/logout/revocation enforce policy.
 
-### Vận hành và rollout
+### Operations and Rollout
 
-- [ ] Attempt limit, resend và rate limit chịu được concurrency.
-- [ ] State-store/cache failure không làm verifier fail-open.
-- [ ] Logs/audit không chứa secret hoặc proof thô.
-- [ ] Metrics có thể phát hiện expired/replay/wrong-session acceptance.
-- [ ] Test fixtures không dùng authenticator hoặc tài khoản production.
-- [ ] Canary/rollback/incident response đã được chuẩn bị.
-- [ ] Regression suite chạy trên các factor type được hỗ trợ.
-- [ ] Evidence và owner của mọi finding đã được ghi.
+- [ ] Attempt limits, resends, and rate limits withstand concurrency.
+- [ ] State-store/cache failures do not cause the verifier to fail open.
+- [ ] Logs/audits contain no secrets or raw proofs.
+- [ ] Metrics can detect expired/replay/wrong-session acceptance.
+- [ ] Test fixtures do not use production authenticators or accounts.
+- [ ] Canary/rollback/incident response are prepared.
+- [ ] Regression suite runs across supported factor types.
+- [ ] Evidence and owners for all findings are recorded.
 
-## Tổng kết
+## Summary
 
-Kiểm thử MFA cần đi sâu vào vòng đời và binding của challenge, không chỉ xác nhận một mã đúng có thể đăng nhập. Expiry phải được quyết định bằng thời gian có thẩm quyền; replay phải bị chặn theo semantics của từng factor; thao tác consume phải an toàn khi request đồng thời; và challenge phải thuộc đúng user, authentication transaction, purpose cùng session context. Với cross-device authentication, chỉ luồng handoff được thiết kế và bảo vệ mới là ngoại lệ hợp lệ.
+MFA testing must go deep into challenge lifecycle and binding, not merely confirm that a correct code can sign in. Expiry must be decided by an authoritative time source; replay must be blocked according to each factor's semantics; consumption must remain safe under concurrent requests; and challenges must belong to the right user, authentication transaction, purpose, and session context. For cross-device authentication, only a specifically designed and protected handoff flow is a valid exception.
 
-Một chuỗi kiểm thử đầy đủ là **issue challenge → bind identity/session/transaction → deliver → verify expiry and factor proof → atomically consume → establish authenticated session → audit safely**. Hãy thử các interleaving giữa verify, resend, revoke, logout và expiry trên nhiều node; kiểm tra cả lỗi mạng, cache stale, clock skew và retry. Khi mọi invariant được chứng minh bằng test có thể lặp lại, telemetry an toàn và release gate rõ ràng, tổ chức mới có cơ sở tin rằng MFA giữ được assurance trong điều kiện vận hành thực tế.
-
+A complete test sequence is **issue challenge -> bind identity/session/transaction -> deliver -> verify expiry and factor proof -> atomically consume -> establish authenticated session -> audit safely**. Test interleavings among verify, resend, revoke, logout, and expiry across multiple nodes; test network errors, stale caches, clock skew, and retries. Only when every invariant is proven with repeatable tests, safe telemetry, and clear release gates can an organization trust that MFA preserves assurance under real-world operating conditions.

@@ -1,79 +1,79 @@
 # Identity correlation
 
-## 1. Identity correlation giải quyết vấn đề gì?
+## 1. What problem does identity correlation solve?
 
-Trong một tổ chức, cùng một người có thể xuất hiện dưới nhiều bản ghi: hồ sơ nhân sự, tài khoản thư mục, tài khoản ứng dụng tài chính, tài khoản quản trị và tài khoản ở nhà cung cấp dịch vụ. Tên đăng nhập ở mỗi nơi có thể khác nhau; email có thể thay đổi; không phải bản ghi nào cũng có cùng một mã nhân viên.
+In an organization, the same person can appear across multiple records: an HR profile, a directory account, a finance application account, an administrator account, and an account at a service provider. Usernames in each place may differ; emails may change; not every record shares the same employee ID.
 
-**Identity correlation — đối chiếu và liên kết danh tính** là quá trình xác định các bản ghi hoặc tài khoản có đại diện cho cùng một chủ thể trong phạm vi đang quản lý hay không, rồi lưu quan hệ đó cùng bằng chứng và ngữ cảnh cần thiết.
+**Identity correlation** is the process of determining whether records or accounts represent the same subject within a managed scope, and then storing that relationship along with the required evidence and context.
 
-Ví dụ, tổ chức cần biết hồ sơ nhân sự `worker_882`, tài khoản thư mục `dir_53` và tài khoản ứng dụng `acct_584` đều gắn với danh tính nội bộ `person_1042`. Nhờ đó, khi người này đổi nhiệm vụ hoặc nghỉ việc, hệ thống có thể tìm đúng các tài khoản cần xử lý.
+For example, an organization needs to know that HR profile `worker_882`, directory account `dir_53`, and application account `acct_584` all belong to internal identity `person_1042`. That way, when this person changes duties or leaves, the system can locate the exact accounts to handle.
 
-Liên kết sai có thể khiến một người nhận quyền, dữ liệu hoặc phương thức khôi phục của người khác. Không liên kết được cũng có thể để sót tài khoản khi thu hồi. Vì vậy, identity correlation là một phần của ranh giới bảo mật, không chỉ là thao tác làm sạch dữ liệu.
+Erroneous correlation can cause someone to receive another person's permissions, data, or recovery methods. Failing to correlate can also leave orphaned accounts behind during revocation. Therefore, identity correlation is part of the security boundary, not merely a data-cleanup operation.
 
-Sau bài học, bạn có thể mô hình hóa quan hệ giữa danh tính và tài khoản, đánh giá độ tin cậy của thuộc tính dùng để đối chiếu, xử lý trường hợp mơ hồ và thiết kế vòng đời của một liên kết có thể kiểm toán.
+After this lesson, you can model relationships between identities and accounts, evaluate the trustworthiness of attributes used for matching, handle ambiguous cases, and design an auditable link lifecycle.
 
-## 2. Phân biệt các khái niệm liên quan
+## 2. Distinguishing related concepts
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Primary question | Example |
 |---|---|---|
-| Identity correlation | Những bản ghi nào đại diện cho cùng một chủ thể? | Tài khoản thư mục này thuộc người nào trong nguồn nhân sự? |
-| Identity provisioning | Cần tạo, cập nhật hoặc ngừng tài khoản nào? | Tạo tài khoản ứng dụng cho người mới gia nhập |
-| Account linking | Những phương thức hoặc tài khoản nào được liên kết trong một sản phẩm? | Gắn đăng nhập liên kết vào tài khoản cục bộ đã tồn tại |
-| Identity merge | Có cần hợp nhất các bản ghi danh tính trùng lặp không? | Hợp nhất hai hồ sơ chuẩn đã xác nhận cùng đại diện một người |
-| Event correlation | Những sự kiện nào thuộc cùng phiên, yêu cầu hoặc chuỗi hoạt động? | Nối đăng nhập, phiên pipeline và lần triển khai |
-| Authorization | Chủ thể được làm gì trên tài nguyên nào? | Cho phép xem một hóa đơn thuộc phạm vi được giao |
+| Identity correlation | Which records represent the same subject? | Which person in the HR source owns this directory account? |
+| Identity provisioning | Which accounts need to be created, updated, or deactivated? | Creating an application account for a new joiner |
+| Account linking | Which methods or accounts are linked within a product? | Attaching federated sign-in to an existing local account |
+| Identity merge | Should duplicate identity records be merged? | Merging two canonical profiles confirmed to represent the same person |
+| Event correlation | Which events belong to the same session, request, or activity sequence? | Connecting a sign-in, pipeline run, and deployment |
+| Authorization | What is the subject allowed to do on which resources? | Allowing viewing an invoice within an assigned scope |
 
-Các hoạt động này liên quan nhưng không thay thế nhau. Correlation có thể cung cấp đầu vào cho provisioning; nó không tự động cho phép cấp quyền. Account linking có thể sử dụng kết quả correlation, nhưng vẫn cần kiểm soát thao tác liên kết. Nối hai sự kiện cùng địa chỉ IP cũng không chứng minh chúng do cùng một người thực hiện.
+These activities are related yet do not replace one another. Correlation can supply inputs to provisioning; it does not automatically authorize granting permissions. Account linking can use correlation results, yet still requires controls over the linking operation. Connecting two events sharing an IP address does not prove the same person performed them either.
 
-Một người có thể có cả tài khoản thông thường và tài khoản quản trị. Correlation giúp biết chúng liên quan đến cùng người, nhưng không có nghĩa phải hợp nhất credential, phiên hoặc quyền của hai tài khoản.
+One person can hold both a regular account and an administrative account. Correlation helps reveal that they relate to the same person, yet does not mean merging credentials, sessions, or permissions of the two accounts.
 
-## 3. Mô hình danh tính và tài khoản
+## 3. Identity and account model
 
-### 3.1. Bản ghi danh tính chuẩn có phạm vi
+### 3.1. Scoped canonical identity record
 
-Một hệ thống quản trị có thể tạo bản ghi danh tính chuẩn, còn gọi là canonical identity, để làm điểm tham chiếu cho các tài khoản liên quan. Bản ghi này nên có định danh nội bộ ổn định.
+A governance system may create a canonical identity record to serve as a reference point for related accounts. This record should have a stable internal identifier.
 
-“Chuẩn” ở đây có nghĩa là bản ghi được chọn làm điểm quản lý trong một phạm vi. Nó không tự chứng minh rằng mọi thuộc tính đều chính xác hoặc danh tính đã được xác minh ở mức cao nhất. Mỗi thuộc tính vẫn cần nguồn có thẩm quyền và lịch sử cập nhật.
+"Canonical" here means the record chosen as the management point within a scope. It does not by itself prove that every attribute is accurate or that the identity was verified to the highest assurance level. Every attribute still requires an authoritative source and update history.
 
-Phạm vi có thể là một tổ chức, một tenant hoặc một miền quản trị. Không nên mặc định cần một định danh duy nhất cho cùng một người trên mọi khách hàng và mọi dịch vụ. Việc liên kết xuyên phạm vi phải có mục đích và quyền thực hiện rõ ràng.
+Scope can be an organization, a tenant, or an administrative domain. You should not assume a single identifier is needed for the same person across all customers and all services. Cross-scope linking must have an explicit purpose and authorization to execute.
 
-### 3.2. Một danh tính có thể liên quan nhiều tài khoản
+### 3.2. One identity can relate to multiple accounts
 
 ```mermaid
 flowchart TD
-    P["Danh tính person_1042"] --> HR["Hồ sơ nhân sự worker_882"]
-    P --> DIR["Tài khoản thư mục dir_53"]
-    P --> APP["Tài khoản hóa đơn acct_584"]
-    P --> ADM["Tài khoản quản trị admin_19"]
-    ADM --> PRIV["Quyền đặc quyền riêng"]
-    APP --> BIZ["Quyền nghiệp vụ riêng"]
+    P["Identity person_1042"] --> HR["HR profile worker_882"]
+    P --> DIR["Directory account dir_53"]
+    P --> APP["Invoicing account acct_584"]
+    P --> ADM["Admin account admin_19"]
+    ADM --> PRIV["Separate privileged permissions"]
+    APP --> BIZ["Separate business permissions"]
 ```
 
-Sơ đồ chỉ biểu diễn quan hệ, không yêu cầu cộng tất cả quyền vào danh tính chuẩn. Tài khoản quản trị có thể phải dùng phương thức xác thực, phiên và quy trình phê duyệt riêng dù đã được đối chiếu về cùng một người.
+The diagram depicts relationships only, not a requirement to sum all permissions onto the canonical identity. The admin account may still require separate authentication methods, sessions, and approval workflows even after being correlated to the same person.
 
-Tài khoản dùng chung là trường hợp khác. Nếu nhiều người sử dụng một tài khoản `operations`, không thể gắn tài khoản đó cho một người rồi coi mọi hành động của nó là hành động cá nhân. Cần mô hình hóa tính dùng chung và thu thập thêm ngữ cảnh truy vết, hoặc chuyển sang cơ chế truy cập cá nhân phù hợp.
+Shared accounts are a different case. If multiple people use an `operations` account, that account cannot be attributed to one person and have all its actions treated as personal actions. Shared usage must be modeled and additional tracing context collected, or transitioned to appropriate individual access mechanisms.
 
-### 3.3. Khóa tài khoản phải bao gồm nguồn và phạm vi
+### 3.3. Account keys must include source and scope
 
-Một giá trị `12345` không có ý nghĩa duy nhất nếu chưa biết nó đến từ hệ thống nào. Hai nhà cung cấp hoặc hai tenant có thể cùng sử dụng giá trị đó cho các chủ thể khác nhau.
+A value `12345` has no unique meaning without knowing which system it came from. Two providers or two tenants can use that same value for different subjects.
 
-Khóa nguồn có thể được mô hình hóa như sau:
+A source key can be modeled as:
 
 ```text
-Khóa bản ghi nguồn
-= Nguồn hoặc phiên kết nối đã đăng ký
-  + Phạm vi tenant hoặc miền
-  + Loại đối tượng
-  + Định danh đối tượng trong nguồn
+Source record key
+= Registered source or connection instance
+  + Tenant or domain scope
+  + Object type
+  + Object identifier within source
 ```
 
-Cách biểu diễn cụ thể phụ thuộc hệ thống. Cần bảo toàn các thành phần như trường riêng hoặc cấu trúc có quy tắc rõ ràng, thay vì ghép chuỗi tùy ý dễ tạo va chạm.
+Concrete representation depends on the system. Preserve components as separate fields or cleanly structured rules, rather than arbitrary string concatenation that easily causes collisions.
 
-Nguồn cũng phải có vòng đời. Nếu tổ chức thay hệ thống nhân sự hoặc kết nối lại một tenant mới, không nên tái sử dụng nhãn nguồn cũ mà bỏ qua việc các định danh có thể đã thay đổi ý nghĩa.
+Sources also have a lifecycle. If an organization replaces an HR system or reconnects a new tenant, old source labels should not be reused while ignoring that identifiers may have changed meaning.
 
-### 3.4. Liên kết cần dữ liệu chứng minh và thời gian hiệu lực
+### 3.4. Links require supporting evidence and effective times
 
-Một liên kết có ích cho quản trị cần nhiều hơn cặp `account_id → person_id`.
+A link useful for governance needs more than an `account_id → person_id` pair.
 
 ```json
 {
@@ -93,336 +93,336 @@ Một liên kết có ích cho quản trị cần nhiều hơn cặp `account_id
 }
 ```
 
-Đây là mô hình minh họa. `evidence_ref` tham chiếu đến bằng chứng được bảo vệ, không phải nơi chứa mật khẩu hoặc token có thể dùng lại. `matching_method` giúp phân biệt liên kết được tạo từ chuỗi cấp phát đáng tin cậy với liên kết được xác nhận thủ công.
+This is an illustrative model. `evidence_ref` points to protected evidence, not a place storing passwords or reusable tokens. `matching_method` helps distinguish links created from a trusted provisioning chain from manually confirmed links.
 
-Với tài khoản cá nhân, cần có quy tắc ngăn cùng một bản ghi nguồn được xác nhận đồng thời cho hai người khác nhau trong cùng khoảng hiệu lực. Nếu nghiệp vụ có quan hệ phức tạp hơn, phải mô hình hóa rõ thay vì bỏ qua xung đột.
+For personal accounts, rules must prevent the same source record from being simultaneously confirmed for two different people within overlapping effective periods. If business logic involves more complex relationships, model them explicitly rather than ignoring conflicts.
 
-## 4. Chọn bằng chứng để đối chiếu
+## 4. Choosing evidence for correlation
 
-### 4.1. Thuộc tính bằng nhau chưa đủ để kết luận cùng danh tính
+### 4.1. Equal attributes are not enough to conclude same identity
 
-Một thuộc tính chỉ có giá trị đối chiếu khi hiểu rõ:
+An attribute has correlation value only when it is clear:
 
-- Ai có quyền tạo hoặc thay đổi nó?
-- Nó có duy nhất trong phạm vi đang xét không?
-- Nó có ổn định theo thời gian không?
-- Nó có thể bị tái sử dụng hoặc cấp lại không?
-- Dữ liệu được nhận từ nguồn đã kiểm tra hay từ người dùng tự khai?
-- Thuộc tính mô tả con người, hợp đồng làm việc, tài khoản hay một quan hệ khác?
+- Who has permission to create or modify it?
+- Is it unique within the scope under consideration?
+- Is it stable over time?
+- Can it be reused or reassigned?
+- Was the data received from a verified source or self-declared by the user?
+- Does the attribute describe a person, an employment contract, an account, or another relationship?
 
-Ví dụ, một mã hợp đồng có thể thay đổi khi người lao động ký hợp đồng mới, dù người đó không thay đổi. Ngược lại, một mã nhân viên có thể bị cấp lại nếu quy trình nguồn cho phép. Tên trường không đủ để kết luận nó là định danh cá nhân vĩnh viễn.
+For example, a contract ID may change when a worker signs a new contract, even though the person did not change. Conversely, an employee ID may be reassigned if the source process allows it. A field name alone is not enough to conclude it is a permanent personal identifier.
 
-### 4.2. Các nhóm bằng chứng thường gặp
+### 4.2. Common categories of evidence
 
-| Bằng chứng | Giá trị đối chiếu có thể có | Điều kiện và giới hạn |
+| Evidence | Potential correlation value | Conditions and limitations |
 |---|---|---|
-| Định danh từ nguồn có thẩm quyền | Hỗ trợ đối chiếu xác định trong phạm vi nguồn | Cần hiểu tính duy nhất, ổn định và chính sách cấp lại |
-| Tham chiếu được ghi khi cấp phát tài khoản | Nối tài khoản đích với danh tính đã khởi tạo nó | Chuỗi cấp phát và dữ liệu phản hồi phải đáng tin cậy |
-| Định danh từ đăng nhập liên kết | Xác định chủ thể trong miền của bên phát hành | Phải kiểm tra bằng chứng theo giao thức và phạm vi tin cậy |
-| Chứng minh quyền kiểm soát hai tài khoản | Hỗ trợ thao tác account linking | Vẫn phải kiểm tra chính sách có cho phép liên kết hai tài khoản đó không |
-| Email, số điện thoại, tên đăng nhập | Tìm ứng viên để xem xét | Có thể đổi, dùng chung, tái sử dụng hoặc được người dùng tự khai |
-| Họ tên, đơn vị, địa điểm | Bổ sung ngữ cảnh đối chiếu | Dễ trùng và không nên là căn cứ duy nhất để tự động liên kết |
+| Identifier from authoritative source | Supports deterministic matching within source scope | Must understand uniqueness, stability, and reassignment policy |
+| Reference recorded during account provisioning | Ties target account to the identity that initiated it | Provisioning chain and response data must be trustworthy |
+| Identifier from federated sign-in | Identifies subject within issuer's domain | Must verify evidence per protocol and trust scope |
+| Proof of control over two accounts | Supports account-linking operation | Still must check policy permitting linking those two accounts |
+| Email, phone number, username | Finds candidates for review | Can change, be shared, reused, or self-declared by users |
+| Full name, unit, location | Supplements matching context | Easily collides and should not be the sole basis for automatic linking |
 
-Không có một thuộc tính tốt cho mọi môi trường. Cần chọn bằng chứng phù hợp với miền quản trị và hậu quả của quyết định sai.
+No single attribute works best for every environment. Choose evidence matching the management domain and the consequences of an erroneous decision.
 
-### 4.3. Vì sao email là khóa đối chiếu dễ gây nhầm?
+### 4.3. Why is email an error-prone correlation key?
 
-Email thuận tiện vì thường có ở nhiều hệ thống, nhưng có nhiều giới hạn:
+Email is convenient because it commonly exists across systems, yet it has many limitations:
 
-- Người dùng đổi tên hoặc chuyển tên miền.
-- Một hộp thư được nhiều người cùng sử dụng.
-- Địa chỉ cũ được cấp cho người khác.
-- Một người có nhiều địa chỉ khác nhau.
-- Một ứng dụng cho người dùng tự sửa email hồ sơ.
-- Hai tenant độc lập có bản ghi mang cùng địa chỉ.
+- Users change names or switch domains.
+- A mailbox is shared by multiple people.
+- An old address is assigned to someone else.
+- One person has multiple different addresses.
+- An application lets users self-edit their profile email.
+- Two independent tenants have records carrying the same address.
 
-Xác minh email cung cấp bằng chứng kiểm soát địa chỉ theo cơ chế xác minh tại thời điểm đó. Nó không tự động chứng minh người đang kiểm soát địa chỉ là chủ tài khoản lịch sử, cũng không chứng minh người đó được phép liên kết với một danh tính đặc quyền.
+Email verification provides evidence of address control under the verification mechanism at that point in time. It does not automatically prove the person currently controlling the address is the historical account owner, nor does it prove that person is permitted to link to a privileged identity.
 
-Không nên tự động cộng quyền của tài khoản cũ vào tài khoản mới chỉ vì email trùng nhau. Nếu dùng email để tìm ứng viên, bước xác nhận phải xét nguồn, thời gian và bằng chứng bổ sung phù hợp.
+Do not automatically add an old account's permissions onto a new account merely because emails match. If email is used to locate candidates, the confirmation step must evaluate source, timing, and appropriate additional evidence.
 
-### 4.4. Trường hợp đăng nhập liên kết
+### 4.4. Federated sign-in cases
 
-Với OIDC, cặp bên phát hành và `sub` là thông tin quan trọng để xác định chủ thể trong ngữ cảnh token đã được kiểm tra hợp lệ. Không nên chỉ đọc claim từ một token bất kỳ rồi dùng nó làm bằng chứng đối chiếu.
+With OIDC, the issuer and `sub` pair is critical information for identifying the subject in the context of a properly validated token. Do not merely read claims from an arbitrary token and use them as correlation evidence.
 
-`sub` cũng không nhất thiết giống nhau giữa mọi client; một số cấu hình dùng định danh riêng theo client hoặc nhóm client. Việc nối các danh tính đó cần một ánh xạ hoặc quy trình được thiết kế rõ ràng, thay vì mặc định rằng chúng phải có cùng giá trị.
+`sub` is also not necessarily identical across every client; some configurations use client-specific or client-group-specific identifiers. Connecting those identities requires an explicitly designed mapping or workflow, rather than assuming they must share the same value.
 
-Một tham chiếu do quy trình provisioning truyền sang ứng dụng có thể hỗ trợ correlation, nhưng chỉ đáng tin nếu bên được phép đặt tham chiếu và phạm vi duy nhất của nó được kiểm soát. Không coi một trường được đặt tên `externalId` trong mọi hệ thống là khóa toàn cục có cùng ý nghĩa.
+A reference passed to an application by a provisioning workflow can aid correlation, yet is trustworthy only if who may set the reference and its uniqueness scope are controlled. Do not treat a field named `externalId` across every system as a global key with identical semantics.
 
-## 5. Hai hướng đối chiếu: xác định và dựa trên mức tương đồng
+## 5. Two correlation approaches: deterministic and similarity-based
 
-### 5.1. Đối chiếu xác định
+### 5.1. Deterministic correlation
 
-Đối chiếu xác định sử dụng quy tắc rõ ràng, chẳng hạn ánh xạ nguồn đã được xác nhận hoặc tham chiếu danh tính được ghi trong quá trình cấp phát đáng tin cậy.
+Deterministic correlation uses explicit rules, such as a confirmed source mapping or an identity reference recorded during a trusted provisioning process.
 
-Ví dụ, hệ thống quản lý vòng đời tạo tài khoản ứng dụng cho `person_1042`, nhận định danh tài khoản đích và lưu liên kết ngay trong quá trình đó. Lần đồng bộ sau dùng khóa tài khoản nguồn đã được xác nhận để tìm đúng danh tính.
+For example, a lifecycle management system creates an application account for `person_1042`, receives the target account identifier, and stores the link during that same process. Subsequent synchronizations use the confirmed source account key to locate the right identity.
 
-Quy tắc xác định vẫn có thể sai nếu dữ liệu nguồn hoặc quy trình ban đầu sai. Vì vậy, cần kiểm tra xung đột và bảo vệ quyền sửa ánh xạ, không coi một chuỗi bằng nhau là bằng chứng tuyệt đối.
+Deterministic rules can still be wrong if source data or the initial process was flawed. Therefore, conflict checks and protecting mapping-edit permissions are necessary; never treat matching strings as absolute proof.
 
-### 5.2. Đối chiếu theo nhiều thuộc tính
+### 5.2. Multi-attribute similarity correlation
 
-Khi tiếp nhận hệ thống cũ chưa có tham chiếu ổn định, có thể dùng email, họ tên, đơn vị và các thuộc tính khác để tìm ứng viên. Kỹ thuật có thể là quy tắc kết hợp hoặc mô hình chấm điểm tương đồng.
+When onboarding legacy systems lacking stable references, email, full name, unit, and other attributes can be used to find candidates. Techniques can be rule combinations or similarity scoring models.
 
-Điểm tương đồng nên được hiểu đúng theo thiết kế. Một điểm `0.97` không mặc nhiên có nghĩa xác suất đúng là 97%. Muốn diễn giải như xác suất cần có cơ sở đánh giá và hiệu chỉnh tương ứng.
+Similarity scores should be interpreted strictly as designed. A score of `0.97` does not automatically mean a 97% probability of being right. Interpreting it as a probability requires appropriate evaluation and calibration.
 
-Trong quyết định ảnh hưởng quyền truy cập, một kết quả tương đồng cao vẫn có thể cần xác nhận. Đặc biệt, không nên dùng so khớp tên gần giống để tự động liên kết tài khoản quản trị hoặc tài khoản có quyền trên dữ liệu nhạy cảm.
+In decisions affecting access rights, a high similarity result may still need confirmation. In particular, never use fuzzy name matching to automatically link administrative accounts or accounts with access to sensitive data.
 
-### 5.3. Không biết cũng là một kết quả hợp lệ
+### 5.3. Unknown is also a valid outcome
 
-Công cụ đối chiếu không nên buộc mọi tài khoản phải khớp với một người. Các kết quả có thể gồm:
+A correlation engine should not force every account to match a person. Outcomes can include:
 
-| Kết quả minh họa | Ý nghĩa | Hành động |
+| Illustrative outcome | Meaning | Action |
 |---|---|---|
-| `matched` | Đủ bằng chứng theo chính sách để xác nhận | Lưu liên kết, nguồn và bằng chứng |
-| `needs_review` | Có ứng viên nhưng chưa đủ chắc chắn | Chuyển đến người có trách nhiệm xác minh |
-| `unmatched` | Chưa tìm thấy ứng viên phù hợp | Kiểm tra nguồn và quy trình tạo danh tính hoặc tài khoản |
-| `conflict` | Có nhiều ứng viên hoặc bằng chứng mâu thuẫn | Không tự động ghi đè; xử lý xung đột |
+| `matched` | Sufficient evidence per policy to confirm | Save link, source, and evidence |
+| `needs_review` | Candidates exist but certainty is insufficient | Route to responsible reviewer to verify |
+| `unmatched` | No suitable candidate found | Check source and identity or account creation process |
+| `conflict` | Multiple candidates or conflicting evidence | Do not auto-overwrite; resolve conflict |
 
-Thuộc tính thiếu hoặc rỗng không được coi là khớp. Hai bản ghi cùng không có mã nhân viên không phải là bằng chứng chúng đại diện cùng một người.
+Missing or empty attributes must not be treated as matches. Two records both lacking an employee ID is not evidence that they represent the same person.
 
-## 6. Quy trình correlation có kiểm soát
+## 6. Controlled correlation workflow
 
-### Bước 1: Xác định nguồn và phạm vi
+### Step 1: Define source and scope
 
-Đăng ký nguồn dữ liệu, tenant, loại đối tượng và quyền của kết nối nhập dữ liệu. Chỉ chấp nhận thuộc tính cho mục đích mà nguồn có thẩm quyền xác lập.
+Register data source, tenant, object type, and permissions of the ingestion connection. Accept attributes only for purposes where the source has established authority.
 
-Ví dụ, ứng dụng cộng tác có thể cung cấp định danh tài khoản của chính nó, nhưng trường phòng ban mà người dùng tự sửa trong ứng dụng đó không nên được coi là nguồn quyết định phòng ban nhân sự.
+For example, a collaboration application can supply its own account identifiers, yet a department field that users self-edit in that app should not be treated as the authoritative HR department source.
 
-### Bước 2: Chuẩn bị dữ liệu và giữ nguồn gốc
+### Step 2: Prepare data and preserve provenance
 
-Chuẩn hóa dữ liệu theo quy tắc đã xác định, đồng thời giữ thông tin nguồn và phiên bản cần thiết để giải thích quyết định. Không sửa định danh mờ hoặc định danh có phân biệt chữ hoa, chữ thường nếu nguồn không cho phép.
+Normalize data according to defined rules while preserving source information and versions needed to explain decisions. Do not alter opaque identifiers or case-sensitive identifiers if the source does not permit it.
 
-Email, tên người và mã nguồn có thể có quy tắc khác nhau. Việc chuẩn hóa quá mức có thể làm hai bản ghi khác nhau trở thành giống nhau giả tạo.
+Emails, human names, and source codes can have different rules. Over-normalization can make two distinct records appear artificially identical.
 
-### Bước 3: Tìm ứng viên
+### Step 3: Find candidates
 
-Ưu tiên ánh xạ đã xác nhận và các tham chiếu có nguồn đáng tin cậy. Các thuộc tính yếu hơn có thể được dùng để mở rộng danh sách ứng viên, không tự động trở thành quyết định cuối cùng.
+Prioritize confirmed mappings and references with trusted sources. Weaker attributes can be used to expand candidate lists, not automatically become final decisions.
 
-Giới hạn tìm kiếm theo miền quản trị và loại chủ thể. Không đối chiếu service account với một nhân viên chỉ vì chúng có cùng email liên hệ.
+Restrict searches by administrative domain and subject type. Do not correlate a service account with an employee merely because they share a contact email.
 
-### Bước 4: Đánh giá bằng chứng và xung đột
+### Step 4: Evaluate evidence and conflicts
 
-Kiểm tra thời gian hiệu lực, tính duy nhất và các mâu thuẫn. Nếu một tài khoản đã gắn với người A nhưng bản đồng bộ mới đề xuất người B, cần làm rõ nguyên nhân thay vì tự chuyển liên kết.
+Check effective periods, uniqueness, and contradictions. If an account is already attached to person A while a new sync proposes person B, determine the cause rather than silently moving the link.
 
-Nguyên nhân có thể là lỗi nguồn, tài khoản bị cấp lại, kết nối nhầm tenant hoặc ánh xạ cũ sai. Mỗi nguyên nhân đòi hỏi xử lý khác nhau.
+Causes can include source errors, reassigned accounts, misconfigured tenant connections, or wrong historical mappings. Each cause requires different remediation.
 
-### Bước 5: Xác nhận và ghi liên kết
+### Step 5: Confirm and record link
 
-Chỉ xác nhận khi đủ điều kiện của chính sách. Ghi lại phương pháp, bằng chứng, thời gian, phiên bản quy tắc và người phê duyệt nếu có.
+Confirm only when policy conditions are met. Record method, evidence, timestamp, rule version, and approver if any.
 
-Việc ghi liên kết cần bảo vệ khỏi xử lý đồng thời gây mâu thuẫn. Một yêu cầu được gửi lại không nên tạo thêm liên kết trùng hoặc vô tình thay đổi quyết định đã xác nhận.
+Recording links must be protected against conflicting concurrent processing. A retried request must not create duplicate links or accidentally alter an already confirmed decision.
 
-### Bước 6: Áp dụng tác động tiếp theo một cách riêng biệt
+### Step 6: Apply downstream effects separately
 
-Nếu liên kết được dùng để đồng bộ trạng thái hoặc đề xuất quyền, các bước đó cần chính sách và kiểm soát riêng. Tránh thiết kế trong đó mọi tài khoản vừa được liên kết đều lập tức nhận hợp của tất cả quyền đang có.
+If a link is used to synchronize status or propose permissions, those steps need separate policies and controls. Avoid designs where every newly linked account immediately receives the union of all existing permissions.
 
-### Bước 7: Theo dõi thay đổi và đối soát
+### Step 7: Monitor changes and reconcile
 
-Theo dõi việc đổi thuộc tính, thay chủ sở hữu, đóng tài khoản hoặc thay nguồn dữ liệu. Một liên kết đúng trong quá khứ không bảo đảm mọi quyết định về trạng thái và quyền trong tương lai đều đúng.
+Monitor attribute changes, ownership changes, account closures, or data-source changes. A link accurate in the past does not guarantee every future status and permission decision is accurate.
 
-Luồng xử lý có thể được biểu diễn ở mức khái niệm như sau:
+The processing flow can be expressed conceptually as follows:
 
 ```text
-Nhận bản ghi từ nguồn đã đăng ký
-  → Kiểm tra nguồn, phạm vi và loại đối tượng
-  → Tìm ánh xạ hiện có và ứng viên
-  → Kiểm tra bằng chứng, thời gian và xung đột
-  → Xác nhận / chờ xem xét / chưa khớp / có xung đột
-  → Lưu dấu vết quyết định
-  → Thực hiện quy trình vòng đời hoặc quyền được phê duyệt riêng
+Receive record from registered source
+  → Check source, scope, and object type
+  → Look up existing mappings and candidates
+  → Check evidence, timing, and conflicts
+  → Confirm / pending review / unmatched / conflict
+  → Save decision trail
+  → Execute separately approved lifecycle or permission workflow
 ```
 
-## 7. False match và missed match
+## 7. False matches and missed matches
 
-### 7.1. False match: liên kết nhầm
+### 7.1. False match: erroneous linking
 
-False match xảy ra khi hai bản ghi thuộc các chủ thể khác nhau bị coi là cùng danh tính.
+A false match occurs when two records belonging to different subjects are treated as the same identity.
 
-Ví dụ, email của nhân viên cũ được cấp cho người mới. Quy tắc chỉ dựa vào email gắn tài khoản mới với hồ sơ cũ, kéo theo quyền hoặc dữ liệu lịch sử. Hậu quả có thể là truy cập sai, khôi phục nhầm tài khoản và log quy trách nhiệm sai người.
+For example, a former employee's email is assigned to a new hire. An email-only rule binds the new account to the old profile, pulling in permissions or historical data. Consequences can include wrongful access, erroneous account recovery, and misattributed audit logs.
 
-Với quyền đặc quyền, false match có thể gây tác động lớn ngay cả khi số lần xảy ra ít. Tỷ lệ liên kết đúng nhìn chung cao chưa đủ để kết luận rủi ro đã được kiểm soát.
+With privileged access, false matches can cause major impact even when infrequent. High overall match accuracy is not enough to conclude risk is controlled.
 
-### 7.2. Missed match: bỏ sót liên kết đúng
+### 7.2. Missed match: failing to find true links
 
-Missed match xảy ra khi các bản ghi cùng một chủ thể không được nhận ra là liên quan.
+A missed match occurs when records of the same subject fail to be recognized as related.
 
-Ví dụ, người dùng đổi email nhưng tài khoản ứng dụng chưa cập nhật. Khi nghỉ việc, tổ chức chỉ thu hồi các tài khoản đã liên kết và bỏ sót tài khoản cũ. Một hệ quả khác là tạo tài khoản trùng, gây khó khăn cho quyền và dữ liệu nghiệp vụ.
+For example, a user changes email while an application account has not updated. Upon offboarding, the organization revokes only linked accounts and misses the old account. Another consequence is creating duplicate accounts, complicating permissions and business data.
 
-Giảm false match bằng cách yêu cầu bằng chứng mạnh hơn có thể làm tăng số bản ghi cần xem xét. Cần có quy trình xử lý các trường hợp đó thay vì bỏ mặc chúng.
+Reducing false matches by requiring stronger evidence can increase the number of records needing review. A process is needed to handle those cases rather than leaving them unresolved.
 
-### 7.3. Đánh giá bằng dữ liệu đã được xác minh
+### 7.3. Evaluating against verified data
 
-Hai chỉ số thường được dùng khi có tập đối chiếu đáng tin cậy là:
+Two metrics commonly used when a reliable reference dataset exists are:
 
 ```text
-Precision = Số liên kết đúng được tạo / Tổng số liên kết được tạo
+Precision = Number of correct links created / Total number of links created
 
-Recall = Số liên kết đúng được tìm thấy / Tổng số liên kết đúng cần tìm
+Recall = Number of correct links found / Total number of true links to find
 ```
 
-Giả sử có 120 quan hệ đúng đã được xác minh trong phạm vi đánh giá. Công cụ tạo 100 liên kết, trong đó 98 đúng và 2 sai. Precision là 98%; recall khoảng 81,7%. Hai liên kết sai vẫn cần được đánh giá theo quyền và tài nguyên mà chúng có thể ảnh hưởng.
+Suppose 120 true relationships are verified within the evaluation scope. The tool creates 100 links, of which 98 are correct and 2 are wrong. Precision is 98%; recall is about 81.7%. Those two wrong links still must be assessed based on the permissions and resources they could affect.
 
-Không thể tính recall đáng tin cậy nếu chưa biết đủ các quan hệ đúng trong phạm vi đo. Cần phân biệt kết quả đo trên mẫu với kết luận cho toàn hệ thống, và không loại các ca chưa giải quyết khỏi báo cáo chỉ để làm chỉ số tốt hơn.
+Reliable recall cannot be calculated without knowing enough true relationships in the measurement scope. Distinguish sample measurement results from system-wide conclusions, and do not exclude unresolved cases from reports just to make metrics look better.
 
-Ngoài tỷ lệ, nên theo dõi số xung đột, số tài khoản chưa khớp theo mức rủi ro, thời gian xử lý và số quyết định phải sửa lại.
+Beyond rates, track conflict counts, unmatched accounts by risk level, resolution times, and decisions that had to be corrected.
 
-## 8. Account linking không được trở thành đường chiếm tài khoản
+## 8. Account linking must not become an account takeover path
 
-Một sản phẩm có thể cho phép người dùng gắn tài khoản cục bộ với đăng nhập từ bên ngoài. Khi đó, correlation và thao tác liên kết nằm trên một đường truy cập nhạy cảm.
+A product may allow users to bind a local account to an external login. In that case, correlation and the linking operation sit on a sensitive access path.
 
-Thiết kế cần xác định:
+The design must specify:
 
-- Bên nào được phép khởi tạo liên kết?
-- Người dùng đã chứng minh quyền kiểm soát tài khoản hiện tại và tài khoản muốn liên kết theo chính sách chưa?
-- Hai tài khoản có được phép liên kết trong cùng miền hoặc tenant không?
-- Định danh bên ngoài đã gắn với tài khoản khác chưa?
-- Bằng chứng có đủ mới và có bị dùng lại ngoài luồng dự kiến không?
-- Hệ thống sẽ xử lý quyền, credential và khôi phục sau liên kết như thế nào?
+- Who is permitted to initiate linking?
+- Has the user proven control of both the current account and the account to be linked per policy?
+- Are the two accounts permitted to link within the same domain or tenant?
+- Is the external identifier already bound to another account?
+- Is the evidence fresh enough and protected against reuse outside the intended flow?
+- How will the system handle permissions, credentials, and recovery after linking?
 
-Luồng liên kết cần ràng buộc với phiên, mục đích và tài khoản đích đã được kiểm tra; có biện pháp ngăn yêu cầu giả mạo và phát lại phù hợp với giao thức. Không chỉ nhận một `target_user_id` từ client rồi ghi quan hệ.
+The linking flow must bind to the verified session, purpose, and target account; include protections against forged requests and replays suitable to the protocol. Do not merely accept a `target_user_id` from the client and write the relationship.
 
-Chứng minh quyền kiểm soát hai tài khoản cũng chưa tự động chứng minh việc liên kết là hợp lệ về mặt tổ chức. Một người có thể quản lý tài khoản cá nhân và tài khoản dùng chung, nhưng chính sách không nhất thiết cho phép hợp nhất chúng hoặc chuyển quyền giữa chúng.
+Proving control of two accounts also does not automatically prove linking is organizationally valid. One person may manage a personal account and a shared account, yet policy does not necessarily allow merging them or transferring permissions between them.
 
-Việc hủy liên kết cũng cần kiểm soát. Hệ thống phải biết người dùng còn phương thức truy cập hợp lệ nào và hành động đó ảnh hưởng thế nào đến khôi phục, trạng thái tài khoản và kiểm toán.
+Unlinking also needs controls. The system must know which valid access methods the user retains and how the action impacts recovery, account status, and auditing.
 
-## 9. Vòng đời liên kết và sửa quyết định sai
+## 9. Link lifecycle and correcting wrong decisions
 
-### 9.1. Thay đổi thuộc tính không nhất thiết thay đổi chủ thể
+### 9.1. Attribute changes do not necessarily change the subject
 
-Đổi tên, email hoặc phòng ban không nên làm hệ thống tự tạo một danh tính chuẩn mới nếu định danh và bằng chứng hiện có vẫn xác nhận cùng chủ thể. Ngược lại, thuộc tính giống nhau không đủ để giữ liên kết nếu có bằng chứng tài khoản đã được cấp lại.
+Changing name, email, or department should not cause the system to automatically create a new canonical identity if existing identifiers and evidence still confirm the same subject. Conversely, matching attributes are not enough to preserve a link if evidence shows the account was reassigned.
 
-### 9.2. Nghỉ việc rồi quay lại
+### 9.2. Leaving and returning
 
-Một người có thể quay lại tổ chức với quan hệ làm việc mới. Nguồn có thẩm quyền có thể xác nhận đây là cùng người, nhưng quyền của lần làm việc trước không nên tự động được khôi phục chỉ vì correlation nhận ra danh tính cũ.
+Someone may return to the organization under a new working relationship. Authoritative sources may confirm it is the same person, yet permissions from the previous employment should not be automatically restored merely because correlation recognized the old identity.
 
-Cần tách bản ghi con người khỏi từng quan hệ làm việc, thời hạn và quyền phát sinh từ quan hệ đó. Việc cấp quyền mới phải đi qua quy trình tương ứng.
+Separate the person record from individual working relationships, durations, and permissions arising from those relationships. Granting new permissions must go through the corresponding workflow.
 
-### 9.3. Hợp nhất danh tính trùng lặp
+### 9.3. Merging duplicate identities
 
-Nếu hai danh tính chuẩn thực sự cùng đại diện một người, có thể cần hợp nhất. Trước khi làm, phải xem xét tài khoản, dữ liệu, quyền, phạm vi tenant và các ràng buộc phân tách nhiệm vụ.
+If two canonical identities genuinely represent the same person, merging may be needed. Before proceeding, inspect accounts, data, permissions, tenant scope, and separation-of-duties constraints.
 
-Không nên hiểu hợp nhất là cộng toàn bộ quyền của hai bản ghi rồi xóa một bản ghi. Cần giữ khả năng tham chiếu lịch sử và quyết định rõ quyền nào còn hợp lệ. Các sự kiện cũ phải tiếp tục có thể giải thích theo ngữ cảnh tại thời điểm phát sinh.
+Merging should not mean summing all permissions from both records and deleting one record. Historical referential capability must be preserved and valid permissions explicitly decided. Historical events must remain explainable in the context at the time they occurred.
 
-### 9.4. Gỡ liên kết sai
+### 9.4. Unlinking erroneous links
 
-Khi phát hiện liên kết sai, cần:
+When an erroneous link is discovered:
 
-1. Chặn các thay đổi tự động có thể tiếp tục lan từ liên kết đó.
-2. Xác định tài khoản, quyền, phiên và dữ liệu đã bị tác động.
-3. Xác minh lại chủ thể và phạm vi đúng.
-4. Gỡ hoặc thay thế liên kết theo phiên bản, giữ dấu vết quyết định cũ.
-5. Thu hồi quyền hoặc truy cập đã cấp nhầm theo cơ chế hệ thống hỗ trợ.
-6. Kiểm tra các bản ghi và quy trình hạ nguồn còn giữ ánh xạ cũ.
-7. Điều chỉnh quy tắc hoặc quy trình nguồn gây ra lỗi.
+1. Block automatic changes that could continue propagating from that link.
+2. Identify affected accounts, permissions, sessions, and data.
+3. Re-verify the true subject and scope.
+4. Remove or replace the link with versioning, preserving the trail of the old decision.
+5. Revoke mis-granted permissions or access via mechanisms the system supports.
+6. Check downstream records and workflows still holding the old mapping.
+7. Fix the rule or source workflow that caused the error.
 
-Gỡ một dòng ánh xạ không tự động thu hồi quyền đã được sao chép sang hệ thống khác. Cũng không nên âm thầm viết lại actor của mọi log lịch sử; cần lưu bằng chứng sửa sai để phân biệt dữ liệu gốc với kết luận đối chiếu được cập nhật sau này.
+Deleting one mapping row does not automatically revoke permissions already replicated to other systems. Nor should you silently rewrite the actor of all historical logs; preserve correction evidence to distinguish original data from updated correlation conclusions.
 
-## 10. Correlation với workload identity
+## 10. Correlation with workload identities
 
-Workload cũng xuất hiện ở nhiều hệ thống: danh mục ứng dụng, môi trường chạy, service account, nền tảng cấp credential và tài nguyên đích. Correlation giúp biết các bản ghi nào đại diện cho cùng workload hoặc có quan hệ với nó.
+Workloads also appear across multiple systems: application catalogs, runtime environments, service accounts, credential-issuing platforms, and target resources. Correlation helps determine which records represent the same workload or relate to it.
 
-Tuy nhiên, cần phân biệt các loại quan hệ:
+However, relationship types must be distinguished:
 
-| Quan hệ | Ý nghĩa |
+| Relationship | Meaning |
 |---|---|
-| Tài khoản đại diện workload | Service account được dùng cho dịch vụ cụ thể |
-| Instance là lần chạy của workload | Một container hoặc job thực thi một ứng dụng |
-| Nhóm sở hữu workload | Nhóm chịu trách nhiệm vận hành và quyền của dịch vụ |
-| Người khởi chạy tác vụ | Cá nhân hoặc hệ thống đã kích hoạt một lần chạy |
-| Workload hành động thay mặt người dùng | Có quan hệ ủy quyền trong một ngữ cảnh truy cập |
+| Account representing workload | Service account used for a specific service |
+| Instance is a run of workload | A container or job executing an application |
+| Workload owning team | Team responsible for the service's operations and permissions |
+| Task initiator | Individual or system that triggered a run |
+| Workload acting on behalf of user | Has a delegation relationship within an access context |
 
-Các quan hệ này không đồng nghĩa “cùng một danh tính”. Một kỹ sư sở hữu dịch vụ không phải chính workload; hai service account cùng có một chủ sở hữu cũng không tự động là một chủ thể.
+These relationships are not synonymous with "the same identity." An engineer owning a service is not the workload itself; two service accounts sharing an owner do not automatically form one subject either.
 
-Danh tính development và production thường cần ranh giới quyền riêng. Có thể cùng thuộc một ứng dụng logic trong danh mục quản trị, nhưng không nên hợp nhất quyền hoặc chấp nhận credential qua lại chỉ vì được correlation về cùng tên ứng dụng.
+Development and production identities typically need separate permission boundaries. They may belong to the same logical application in a governance catalog, yet permissions should not be merged or credentials accepted interchangeably merely because they correlate to the same application name.
 
-Kiểu quan hệ rõ ràng giúp phục vụ kiểm toán mà không vô tình mở rộng quyền. Khi một người khởi chạy pipeline, log có thể liên kết người đó với mã job và workload thực thi, đồng thời vẫn giữ tách biệt các principal.
+Explicit relationship types support auditing without accidentally expanding permissions. When a person triggers a pipeline, logs can link that person to the job ID and executing workload while keeping principals distinct.
 
-## 11. Ví dụ: đối chiếu nhân viên với tài khoản ứng dụng hóa đơn
+## 11. Example: correlating employees with invoicing application accounts
 
-Giả sử tổ chức quản lý danh tính chuẩn `person_1042`. Nguồn nhân sự đã xác nhận hồ sơ `worker_882`; quy trình cấp phát tạo tài khoản thư mục và tài khoản ứng dụng hóa đơn cho danh tính này.
+Suppose an organization manages canonical identity `person_1042`. The HR source has confirmed profile `worker_882`; provisioning created a directory account and an invoicing application account for this identity.
 
-### 11.1. Tài khoản được tạo qua quy trình mới
+### 11.1. Account created through a new workflow
 
-Quy trình lưu định danh tài khoản đích cùng tham chiếu đến danh tính chuẩn và bằng chứng cấp phát. Lần đồng bộ sau dùng khóa nguồn đã xác nhận, không cần đoán lại bằng họ tên hoặc email.
+The workflow stores the target account identifier alongside a reference to the canonical identity and provisioning evidence. Subsequent synchronizations use the confirmed source key, avoiding guessing again by full name or email.
 
-Khi email của người dùng thay đổi, các liên kết vẫn giữ nguyên nếu nguồn và định danh tài khoản không đổi. Các thuộc tính được cập nhật theo nguồn có thẩm quyền của chúng.
+When the user's email changes, links remain intact if source and account identifiers stay unchanged. Attributes update according to their authoritative sources.
 
-### 11.2. Tiếp nhận tài khoản có từ trước
+### 11.2. Onboarding a pre-existing account
 
-Ứng dụng còn một tài khoản cũ tên `linh.n`, trùng email với hồ sơ nhân sự nhưng chưa có tham chiếu cấp phát. Công cụ đưa tài khoản vào danh sách ứng viên để xem xét.
+The application still has a legacy account named `linh.n`, matching an HR profile's email without a provisioning reference. The tool places the account into a candidate list for review.
 
-Người có trách nhiệm kiểm tra thêm dữ liệu nguồn, lịch sử và bằng chứng sở hữu theo quy trình. Nếu đủ điều kiện, liên kết được xác nhận với phương pháp rõ ràng. Nếu tài khoản thực ra là tài khoản dùng chung, nó phải được phân loại đúng thay vì gán cho một cá nhân.
+Responsible staff further check source data, history, and ownership evidence per workflow. If eligible, the link is confirmed with an explicit method. If the account is actually a shared account, it must be classified properly rather than assigned to one individual.
 
-### 11.3. Có xung đột
+### 11.3. When conflicts occur
 
-Nếu hai tài khoản nguồn khác nhau đều mang một mã được kỳ vọng là duy nhất, hệ thống không tự chọn bản ghi mới nhất rồi bỏ qua bản còn lại. Cần xác định mã bị nhập sai, bị tái sử dụng hay phạm vi duy nhất được hiểu sai.
+If two different source accounts both carry an ID expected to be unique, the system must not automatically pick the newest record and ignore the other. Determine whether the ID was mistyped, reused, or its uniqueness scope misunderstood.
 
-Trong thời gian xử lý, các tác động nhạy cảm như cấp thêm quyền hoặc đổi tài khoản khôi phục cần được giữ lại theo chính sách. Không dùng sự mơ hồ làm căn cứ chọn chủ thể có nhiều quyền hơn.
+While resolving, sensitive effects such as granting additional permissions or changing recovery accounts should be held per policy. Never use ambiguity as grounds to choose the subject with broader privileges.
 
-### 11.4. Thu hồi khi nghỉ việc
+### 11.4. Revocation upon offboarding
 
-Khi quan hệ làm việc kết thúc, danh sách liên kết đã xác nhận giúp xác định các tài khoản cần xử lý. Tuy nhiên, vẫn cần tìm tài khoản chưa khớp hoặc ngoại lệ có liên quan, và kiểm tra việc thu hồi tại hệ thống đích.
+When a working relationship ends, the list of confirmed links helps identify accounts to handle. Still, check for unmatched accounts or related exceptions, and verify revocation at target systems.
 
-Correlation cung cấp quan hệ để điều phối vòng đời. Nó không chứng minh rằng việc vô hiệu hóa tài khoản, kết thúc phiên hoặc thu hồi token đã hoàn tất.
+Correlation supplies the relationships to coordinate lifecycle. It does not prove that account deactivation, session termination, or token revocation has completed.
 
-## 12. Kiểm toán, trách nhiệm và giới hạn dữ liệu
+## 12. Auditing, accountability, and data limits
 
-Quyền tạo, sửa hoặc xác nhận liên kết có thể ảnh hưởng nhiều tài khoản. Cần giới hạn quyền đó và ghi nhận các quyết định quan trọng, đặc biệt với danh tính đặc quyền.
+Authority to create, edit, or confirm links can affect many accounts. That authority must be restricted and critical decisions logged, especially for privileged identities.
 
-Dấu vết hữu ích gồm nguồn dữ liệu, phiên bản bản ghi, các ứng viên, quy tắc được dùng, bằng chứng tham chiếu, kết quả, người phê duyệt và các tác động hạ nguồn. Với thao tác tự động, cần biết phiên bản cấu hình hoặc quy tắc nào đã tạo quyết định.
+Useful trails include data source, record version, candidates, rules applied, referenced evidence, outcome, approver, and downstream impacts. For automated actions, record which configuration or rule version produced the decision.
 
-Không nên sao chép mọi thuộc tính cá nhân vào mọi nơi chỉ để thuận tiện đối chiếu. Chỉ thu thập và chia sẻ dữ liệu cần cho mục đích đã xác định; bảo vệ kho ánh xạ vì nó có thể kết nối hoạt động của cùng một người qua nhiều hệ thống.
+Do not copy all personal attributes everywhere merely for matching convenience. Collect and share only data needed for the defined purpose; protect the mapping store because it can link one person's activities across many systems.
 
-Một báo cáo kiểm toán cũng cần phân biệt:
+An audit report must also distinguish:
 
-- “Tài khoản được đối chiếu về người A” với “người A trực tiếp thực hiện mọi hành động”.
-- “Workload do nhóm B sở hữu” với “nhóm B là principal của lời gọi”.
-- “Các sự kiện có cùng mã tương quan” với “chúng đại diện cùng một danh tính”.
+- "Account correlated to person A" from "person A directly performed every action."
+- "Workload owned by team B" from "team B is the calling principal."
+- "Events sharing a correlation ID" from "they represent the same identity."
 
-Giữ rõ những khác biệt này giúp tránh kết luận quá mức từ dữ liệu liên kết.
+Keeping these distinctions clear prevents over-interpreting correlated data.
 
-## 13. Những lỗi thường gặp
+## 13. Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý phù hợp |
+| Mistake | Consequence | Appropriate handling |
 |---|---|---|
-| Dùng email làm khóa toàn cục | Liên kết nhầm khi email đổi, dùng chung hoặc được cấp lại | Dùng định danh có phạm vi và bằng chứng phù hợp |
-| Bỏ qua bên phát hành hoặc tenant | Hai định danh giống nhau bị coi là một | Giữ đầy đủ nguồn và phạm vi của khóa |
-| Coi hai giá trị rỗng là khớp | Nhiều bản ghi thiếu dữ liệu bị gộp sai | Xử lý thiếu dữ liệu như chưa đủ bằng chứng |
-| Tự động hợp nhất theo tên gần giống | Nhầm người, đặc biệt với tên phổ biến | Dùng để tìm ứng viên và xác minh thêm |
-| Dùng trường người dùng tự sửa làm nguồn có thẩm quyền | Người dùng điều khiển được liên kết và quyền | Phân loại nguồn, thuộc tính và quyền sửa |
-| Cộng mọi quyền sau correlation | Tạo quyền vượt nhu cầu hoặc vi phạm phân tách nhiệm vụ | Tách liên kết danh tính khỏi quyết định cấp quyền |
-| Mặc định người sở hữu là chính workload | Sai mô hình truy cập và quy trách nhiệm | Mô hình hóa quan hệ có kiểu rõ ràng |
-| Chỉ xóa ánh xạ khi phát hiện sai | Quyền và dữ liệu hạ nguồn vẫn bị ảnh hưởng | Sửa liên kết cùng xử lý tác động đã phát sinh |
-| Không lưu lịch sử quyết định | Không giải thích được vì sao tài khoản bị liên kết | Lưu bằng chứng, thời gian và phiên bản |
+| Using email as a global key | Mis-linking when email changes, is shared, or is reassigned | Use scoped identifiers and appropriate evidence |
+| Omitting issuer or tenant | Two identical identifiers treated as one | Preserve full source and scope of keys |
+| Treating two empty values as matching | Multiple records missing data wrongly merged | Treat missing data as insufficient evidence |
+| Auto-merging by fuzzy name similarity | Confusing people, especially with common names | Use to find candidates and verify further |
+| Using user-editable fields as authoritative sources | Users control links and permissions | Classify sources, attributes, and edit permissions |
+| Summing all permissions after correlation | Grants excess privileges or violates separation of duties | Separate identity linking from authorization decisions |
+| Assuming owner is the workload itself | Wrong access model and accountability | Model explicitly typed relationships |
+| Only deleting mapping when error found | Downstream permissions and data remain affected | Fix link alongside remediating resulting impacts |
+| Not retaining decision history | Cannot explain why accounts were linked | Store evidence, timestamps, and versions |
 
-## 14. Tự kiểm tra qua tình huống
+## 14. Scenario self-check
 
-**Tình huống 1:** Hai tài khoản ở hai tenant có cùng `subject_id`. Có thể coi chúng là cùng danh tính không?
+**Scenario 1:** Two accounts in two tenants share the same `subject_id`. Can they be treated as the same identity?
 
-Không. Cần xét bên phát hành, nguồn, tenant và ý nghĩa định danh. Giá trị giống nhau ở hai không gian tên không chứng minh cùng chủ thể.
+No. Examine issuer, source, tenant, and identifier semantics. Identical values in two namespaces do not prove the same subject.
 
-**Tình huống 2:** Một nhân viên có tài khoản thường và tài khoản quản trị. Sau khi correlation xác nhận cùng người, có nên dùng chung quyền và phiên không?
+**Scenario 2:** An employee has a regular account and an admin account. After correlation confirms the same person, should permissions and sessions be shared?
 
-Không tự động. Correlation biểu diễn quan hệ với cùng người; ranh giới credential, phiên và đặc quyền vẫn phải được giữ theo chính sách.
+Not automatically. Correlation represents the relationship to the same person; boundaries for credentials, sessions, and privileges must still be maintained per policy.
 
-**Tình huống 3:** Email của nhân viên cũ được cấp lại cho người mới. Quy tắc hiện tại liên kết theo email và khôi phục quyền cũ. Cần sửa điều gì?
+**Scenario 3:** A former employee's email is reassigned to a new hire. Current rules link by email and restore old permissions. What needs fixing?
 
-Cần loại bỏ việc coi email trùng là bằng chứng đủ, xác định lại danh tính theo nguồn có thẩm quyền, kiểm tra thời gian và lịch sử cấp lại. Sau đó phải xử lý các quyền đã cấp nhầm, không chỉ sửa bản ghi correlation.
+Stop treating matching email as sufficient evidence, re-identify subjects from authoritative sources, and check timing and reassignment history. Then remediate the mis-granted permissions, not just the correlation record.
 
-**Tình huống 4:** Một người quay lại công ty và được xác nhận là cùng danh tính trước đây. Có nên khôi phục toàn bộ quyền cũ không?
+**Scenario 4:** A person returns to the company and is confirmed as the same prior identity. Should all old permissions be restored?
 
-Không. Quan hệ làm việc mới cần quyền được phê duyệt theo nhiệm vụ hiện tại. Nhận ra cùng một người không đồng nghĩa quan hệ và nhu cầu truy cập cũ vẫn còn hiệu lực.
+No. A new working relationship requires permissions approved for current duties. Recognizing the same person does not mean prior relationships and access needs remain valid.
 
-**Tình huống 5:** Hai service account cùng do một nhóm sở hữu và cùng chứa tên ứng dụng trong mô tả. Có đủ bằng chứng để coi chúng là cùng workload không?
+**Scenario 5:** Two service accounts are owned by the same team and both contain the application name in their description. Is that enough evidence to treat them as the same workload?
 
-Chưa đủ. Cần kiểm tra mục đích, môi trường, nguồn cấp và quan hệ thực thi. Chúng có thể phục vụ hai nhiệm vụ hoặc hai ranh giới quyền khác nhau.
+Not enough. Check purpose, environment, issuance source, and execution relationships. They may serve two different duties or two different permission boundaries.
 
-## 15. Những điểm cần ghi nhớ
+## 15. Key takeaways
 
-- Identity correlation xác định quan hệ giữa các bản ghi và tài khoản trong một phạm vi quản trị cụ thể.
-- Khóa đối chiếu cần bao gồm nguồn và phạm vi; tên, email và giá trị định danh đứng riêng thường không đủ.
-- Nguồn gốc, quyền sửa thuộc tính, tính ổn định và thời gian hiệu lực quyết định giá trị của bằng chứng.
-- Liên kết nhầm có thể gây truy cập sai; bỏ sót liên kết có thể làm thu hồi không đầy đủ.
-- Trường hợp mơ hồ cần được xem xét hoặc để chưa khớp, không buộc phải có kết quả tự động.
-- Correlation không tự cấp quyền, không thay thế kiểm tra quyền và không chứng minh thu hồi đã hoàn tất.
-- Liên kết cần có vòng đời, bằng chứng và khả năng sửa sai cùng các tác động hạ nguồn.
-- Với workload, phải phân biệt quan hệ cùng chủ thể, sở hữu, thực thi và ủy quyền để giữ đúng ranh giới IAM.
+- Identity correlation determines relationships between records and accounts within a specific governance scope.
+- Correlation keys must include source and scope; names, emails, and standalone identifier values are usually insufficient.
+- Provenance, attribute edit permissions, stability, and effective periods determine the value of evidence.
+- False matches can cause wrongful access; missed matches can cause incomplete revocation.
+- Ambiguous cases must go to review or remain unmatched, never forced into automatic outcomes.
+- Correlation does not by itself grant permissions, replace permission checks, or prove revocation completed.
+- Links require lifecycle management, evidence, and the ability to correct errors along with downstream impacts.
+- For workloads, distinguish same-subject, ownership, execution, and delegation relationships to preserve IAM boundaries.

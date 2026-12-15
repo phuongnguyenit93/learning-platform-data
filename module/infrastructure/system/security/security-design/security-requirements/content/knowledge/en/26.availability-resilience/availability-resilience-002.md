@@ -1,226 +1,226 @@
 # Graceful degradation
 
-## 1. Giữ được điều gì khi một phần hệ thống không hoạt động?
+## 1. What can be preserved when part of a system fails?
 
-Một nền tảng học tập có trang khóa học, tiến độ cá nhân, gợi ý nội dung và chức năng nộp bài. Khi dịch vụ gợi ý timeout, người học vẫn nên xem được nội dung được phép truy cập. Tuy nhiên, khi không thể xác minh quyền xem tiến độ cá nhân, hệ thống không được mở dữ liệu đó cho mọi người chỉ để trang tiếp tục trả thành công.
+A learning platform has course pages, personal progress, content recommendations, and assignment submission. When the recommendation service times out, learners should still be able to view content they are authorized to access. However, when permission to view personal progress cannot be verified, the system must not expose that data to everyone just so the page keeps returning success.
 
-**Graceful degradation** là cách hệ thống giảm một phần chức năng, độ mới hoặc chất lượng phục vụ theo một hợp đồng đã thiết kế khi gặp lỗi hay thiếu tài nguyên, trong khi vẫn giữ các điều kiện bắt buộc của chức năng còn hoạt động.
+**Graceful degradation** is the practice where a system reduces part of its functionality, freshness, or service quality under a pre-designed contract when encountering faults or resource shortages, while preserving the mandatory conditions of the remaining active capabilities.
 
-Điều kiện bắt buộc bao gồm tính đúng nghiệp vụ và ranh giới bảo mật. Một fallback nhanh nhưng làm lộ dữ liệu, bỏ xác thực hoặc báo giao dịch thành công giả không phải một phương án suy giảm chấp nhận được.
+Mandatory conditions include business correctness and security boundaries. A fast fallback that leaks data, skips authentication, or falsely reports a transaction as succeeded is not an acceptable degradation approach.
 
-Trong chương Availability và resilience, yêu cầu cần chỉ rõ:
+In the Availability and Resilience chapter, requirements must specify:
 
-- Chức năng tối thiểu nào còn được cung cấp.
-- Điều kiện nào cho phép dùng fallback hoặc dữ liệu cũ.
-- Hành động nào phải dừng vì không còn đủ căn cứ an toàn.
-- Hạn mức tài nguyên, hàng đợi và retry khi hệ thống suy giảm.
-- Cách thể hiện trạng thái và mở lại chức năng khi phục hồi.
+- Which minimum capabilities remain available.
+- Under what conditions fallbacks or stale data are permitted.
+- Which actions must stop because safe preconditions can no longer be established.
+- Resource, queue, and retry limits when the system degrades.
+- How status is communicated and how functions are re-enabled upon recovery.
 
-Sau bài này, người học có thể chuyển các mục tiêu sẵn sàng và an toàn thông tin thành ma trận suy giảm, yêu cầu đo được và ca kiểm thử có bằng chứng.
+After this lesson, learners can translate availability and information security goals into a degradation matrix, measurable requirements, and evidence-backed test cases.
 
-## 2. Phân biệt cơ chế chịu lỗi và chính sách suy giảm
+## 2. Distinguishing fault-tolerance mechanisms from degradation policies
 
-### 2.1. Cơ chế không tự quyết định hành vi đúng
+### 2.1. Mechanisms do not automatically decide correct behavior
 
-| Cơ chế | Vai trò | Điều chưa tự quyết định |
+| Mechanism | Role | What it does not decide on its own |
 |---|---|---|
-| Timeout | Giới hạn thời gian chờ | Có được tiếp tục, dùng cache hoặc thực hiện lại không |
-| Circuit breaker | Hạn chế tiếp tục gọi dependency đang lỗi | Fallback nào bảo toàn quyền và dữ liệu |
-| Bulkhead | Cô lập tài nguyên giữa nhóm tải hoặc chức năng | Chức năng nào nên được ưu tiên |
-| Retry | Thử lại trong điều kiện xác định | Thao tác có thể thực hiện lặp an toàn không |
-| Cache | Cung cấp dữ liệu từ bản đã lưu | Bản đó còn đúng scope, quyền và độ mới không |
-| Queue | Tách thời điểm nhận và xử lý | Dữ liệu đã bền vững, còn quyền và còn thời hạn không |
-| Feature flag | Điều khiển việc bật chức năng | Người nào được thay đổi và trạng thái nào được phép |
+| Timeout | Bounds wait time | Whether to proceed, use cache, or retry |
+| Circuit breaker | Limits continued calls to a failing dependency | Which fallback preserves permissions and data |
+| Bulkhead | Isolates resources across load groups or functions | Which functions should be prioritized |
+| Retry | Retries under defined conditions | Whether the operation can be safely repeated |
+| Cache | Serves data from stored copies | Whether the copy still matches scope, permissions, and freshness |
+| Queue | Decouples acceptance time from processing time | Whether data is durable, still authorized, and within deadline |
+| Feature flag | Controls feature enablement | Who may change it and which states are permitted |
 
-Graceful degradation là hợp đồng sử dụng những cơ chế đó để giữ phần phục vụ có giá trị mà không làm mất bất biến. Thêm một circuit breaker nhưng fallback trả dữ liệu của tenant khác vẫn là một thiết kế sai.
+Graceful degradation is the contract governing how those mechanisms are used to retain valuable service without breaking invariants. Adding a circuit breaker whose fallback returns another tenant's data is still a broken design.
 
-### 2.2. Quan hệ với fail closed
+### 2.2. Relationship with fail-closed
 
-Một hành động cần quyết định phân quyền hợp lệ phải dừng nếu không thiết lập được điều kiện đó. Trong cùng thời gian, chức năng công khai hoặc chức năng có căn cứ độc lập vẫn có thể hoạt động.
+An action requiring a valid authorization decision must stop if that condition cannot be established. At the same time, public functions or functions with independent verification grounds can continue operating.
 
-Hai lựa chọn không mâu thuẫn: đóng hành động chưa đủ điều kiện và duy trì những hành động đã đủ điều kiện chính là một cách suy giảm theo phạm vi.
+These two choices do not conflict: closing unverified actions while maintaining verified ones is itself a scoped form of degradation.
 
-Không gọi toàn bộ dependency bảo mật là “optional” để tăng uptime. Nếu một kiểm tra là điều kiện của hành động, sự cố không tự làm điều kiện đó biến mất.
+Do not label every security dependency as "optional" to boost uptime. If a check is a precondition for an action, an outage does not make that precondition disappear.
 
-### 2.3. Chỉ đọc không tự đồng nghĩa an toàn
+### 2.3. Read-only does not automatically mean safe
 
-Xem điểm, đọc hồ sơ, tải file và export đều có thể làm lộ dữ liệu. Khi quyền đọc chưa được xác lập, chuyển hệ thống sang read-only chưa giải quyết được vấn đề.
+Viewing grades, reading profiles, downloading files, and exporting data can all leak information. When read permissions have not been established, switching the system to read-only does not solve the problem.
 
-Chế độ read-only cần định nghĩa hành động nào còn được phép, dữ liệu nào được phục vụ, độ mới nào được chấp nhận và các đường ghi nào thực sự bị chặn ở backend.
+A read-only mode must define which actions remain permitted, which data may be served, what staleness is acceptable, and which write paths are genuinely blocked on the backend.
 
-## 3. Xác định chức năng và bất biến theo hành động
+## 3. Identifying functions and invariants per action
 
-### 3.1. Bắt đầu từ mục tiêu người dùng
+### 3.1. Starting from user goals
 
-Không chỉ lập danh sách dependency rồi gắn nhãn quan trọng hay không quan trọng. Một dependency có thể bắt buộc với hành động này nhưng không liên quan đến hành động khác.
+Do not merely list dependencies and label them critical or non-critical. A dependency may be mandatory for one action and irrelevant to another.
 
-Ví dụ, kho danh tính có thể cần cho việc thiết lập một phiên mới. Một trang giới thiệu khóa học công khai có thể không cần truy vấn kho đó cho mỗi request. Khả năng phục vụ phiên đã có lại phụ thuộc hợp đồng xác minh và thu hồi riêng, không thể suy từ hai trường hợp trên.
+For instance, an identity store may be required to establish a new session. A public course overview page may not need to query that store on every request. Serving an existing session depends on its own verification and revocation contract and cannot be inferred from the other two cases.
 
-### 3.2. Bất biến minh họa
+### 3.2. Illustrative invariants
 
 ```text
-I-01: Dữ liệu cá nhân chỉ được phát hành khi có quyền hợp lệ
-      cho đúng chủ thể, tenant, tài nguyên và hành động.
+I-01: Personal data is released only when valid permission exists
+      for the exact principal, tenant, resource, and action.
 
-I-02: Dữ liệu bắt buộc mã hóa không được chuyển sang bản rõ
-      vì dịch vụ khóa hoặc pipeline đang lỗi.
+I-02: Data requiring encryption must not fall back to plaintext
+      because a key service or pipeline is failing.
 
-I-03: Không báo một thao tác ghi đã hoàn tất khi chỉ mới tiếp nhận,
-      hoặc khi kết quả thực tế còn chưa xác định.
+I-03: Never report a write operation as completed when it was only accepted,
+      or when the actual outcome remains undetermined.
 
-I-04: Điều kiện audit bắt buộc của hành động phải được đáp ứng
-      bởi mức bền vững mà policy đã chốt.
+I-04: Mandatory audit conditions for an action must be satisfied
+      at the durability level locked in by policy.
 
-I-05: Suy giảm không được chuyển tải thành tài nguyên vô hạn
-      hoặc làm một tenant chiếm hết năng lực phục vụ.
+I-05: Degradation must not shift load into unbounded resources
+      or allow one tenant to monopolize serving capacity.
 ```
 
-Các bất biến là đầu vào cho thiết kế và kiểm thử. Chúng không tự chỉ ra một công nghệ triển khai cụ thể.
+Invariants are inputs to design and testing. They do not by themselves dictate a specific implementation technology.
 
-### 3.3. Phân loại lỗi theo ảnh hưởng
+### 3.3. Classifying failures by impact
 
-Lỗi thiếu gợi ý có thể chỉ làm giảm chất lượng giao diện. Lỗi không biết người dùng nào có quyền xem bài nộp ảnh hưởng trực tiếp tới bảo mật. Lỗi không xác định bài nộp đã được lưu hay chưa ảnh hưởng tới tính đúng của kết quả.
+Missing recommendations may only degrade UI quality. Failing to know which user is authorized to view a submission directly impacts security. Not knowing whether a submission was saved affects outcome correctness.
 
-Không dùng một fallback chung “trả object rỗng và status thành công” cho mọi loại. Mỗi lỗi cần hành vi phù hợp ngữ nghĩa của hành động.
+Do not use a generic fallback of "return an empty object and a success status" for every type of fault. Each fault requires behavior matching the semantics of the action.
 
-## 4. Lập ma trận graceful degradation
+## 4. Building a graceful degradation matrix
 
-Một ma trận cho nền tảng học tập giả định:
+A matrix for a hypothetical learning platform:
 
-| Hành động | Điều kiện bị lỗi | Phương án có thể chấp nhận | Điều không được làm |
+| Action | Failure condition | Acceptable approach | What must not be done |
 |---|---|---|---|
-| Xem trang khóa học | Gợi ý nội dung không khả dụng | Bỏ phần gợi ý, giữ nội dung đã đủ điều kiện truy cập | Chờ vô hạn khiến trang chính bị nghẽn |
-| Xem catalog công khai | Nguồn catalog tạm lỗi | Dùng snapshot công khai còn trong policy độ mới | Trộn bản cache riêng tư vào snapshot công khai |
-| Xem tiến độ cá nhân | Nguồn đọc chính lỗi | Dùng cache đúng scope, quyền và độ mới được cho phép | Dùng cache chỉ theo course ID mà bỏ subject hoặc tenant |
-| Xem dữ liệu riêng tư | Không xác lập được quyền | Chặn phần riêng tư; giữ phần có căn cứ độc lập | Dùng role mặc định rộng hoặc bỏ bộ lọc tenant |
-| Lưu tiến độ | Kho ghi không khả dụng | Từ chối có kiểm soát hoặc tiếp nhận bền vững theo hợp đồng riêng | Báo đã đồng bộ khi dữ liệu chỉ ở bộ nhớ |
-| Nộp bài | Trạng thái xử lý chưa xác định | Hiển thị pending hoặc unknown đúng nghĩa và đối soát | Tự gửi lại mù hoặc báo chắc chắn chưa nộp |
-| Tạo dữ liệu bắt buộc mã hóa | Không thiết lập được điều kiện khóa | Dừng hành động phụ thuộc | Lưu bản rõ để xử lý sau |
-| Export cần audit trước khi cấp dữ liệu | Không có nơi audit bền vững được chấp nhận | Không phát hành dữ liệu | Bỏ audit và gửi trace vào response để bù |
+| View course page | Content recommendations unavailable | Omit recommendations, keep authorized content | Wait indefinitely and block the main page |
+| View public catalog | Primary catalog source temporarily failing | Serve public snapshot within freshness policy | Mix private cached entries into the public snapshot |
+| View personal progress | Primary read source failing | Use cache matching exact scope, permissions, and allowed freshness | Key cache solely by course ID while dropping subject or tenant |
+| View private data | Permissions cannot be established | Block private parts; keep parts with independent grounds | Fall back to a broad default role or drop tenant filters |
+| Save progress | Write store unavailable | Reject in a controlled way or durably accept under a separate contract | Report synchronized when data is only in memory |
+| Submit assignment | Processing state undetermined | Display pending or unknown accurately and reconcile | Blindly resend or claim definitely not submitted |
+| Create data requiring encryption | Key conditions cannot be established | Stop the dependent action | Store plaintext to process later |
+| Export requiring audit prior to data release | No acceptable durable audit sink available | Do not release data | Skip audit and emit traces in the response to compensate |
 
-Mỗi hàng cần có chủ sở hữu, phạm vi triển khai và bằng chứng nghiệm thu. Không mặc định các phương án trong bảng đều phù hợp với mọi sản phẩm.
+Each row needs an owner, deployment scope, and acceptance evidence. Do not assume the approaches in this table fit every product by default.
 
-### 4.1. Tách trạng thái chức năng khỏi trạng thái cả service
+### 4.1. Separating per-feature status from whole-service status
 
-Một service có thể vẫn phục vụ nội dung cốt lõi khi một thành phần phụ lỗi. Nếu health check coi mọi lỗi gợi ý là service chết rồi loại toàn bộ instance, thiết kế có thể làm mất phần chức năng vẫn phục vụ được.
+A service can still serve core content when an auxiliary component fails. If health checks treat any recommendation failure as the entire service being dead and remove all instances, the design can wipe out capabilities that could still be served.
 
-Phân biệt tín hiệu tiến trình còn hoạt động, khả năng nhận tải và khả năng của từng chức năng. Không dùng restart liên tục như cách chữa một dependency ngoài tiến trình đang ngừng hoạt động.
+Distinguish liveness signals, load-accepting capacity, and per-feature capability. Do not use repeated restarts to cure an external dependency outage.
 
-Đồng thời, không báo mọi chức năng sẵn sàng chỉ vì một endpoint health trả thành công. Ma trận phải khớp hành vi thực của route và worker.
+At the same time, do not report all features healthy just because a single health endpoint returns success. The matrix must match actual route and worker behavior.
 
-## 5. Deadline, cô lập tài nguyên và tải trong chế độ suy giảm
+## 5. Deadlines, resource isolation, and load in degraded mode
 
-### 5.1. Ngân sách thời gian theo đường xử lý
+### 5.1. Time budgets along the processing path
 
-Đặt deadline cho request và ngân sách cho những dependency cần thiết. Thành phần phụ không nên dùng hết thời gian khiến phần cốt lõi không kịp trả kết quả.
+Set a request deadline and budgets for required dependencies. Auxiliary components must not consume enough time to prevent core parts from responding on time.
 
-Nếu các bước chạy nối tiếp, cần tính ngân sách tổng. Nếu chạy song song, vẫn cần giới hạn chờ và tài nguyên; gọi song song không làm request có thời gian vô hạn hoặc không còn rủi ro cạn connection.
+If steps run sequentially, account for the total budget. If they run in parallel, wait-time and resource limits are still needed; parallel calls do not give requests infinite time or eliminate connection-exhaustion risks.
 
-Không coi timeout của người gọi là xác nhận thao tác ở dependency đã bị hủy. Worker hoặc hệ thống từ xa có thể vẫn đang thực hiện, đặc biệt với thao tác ghi.
+Do not treat a caller timeout as confirmation that the operation at the dependency was canceled. Workers or remote systems may continue executing, especially for write operations.
 
-### 5.2. Retry có ngân sách và đúng ngữ nghĩa
+### 5.2. Budgeted and semantically sound retries
 
-Nhiều tầng retry có thể nhân số lần gọi. Với fixture ba tầng cùng tối đa ba lần thử, một đường lỗi có thể tạo tới 27 lần thử ở tầng sâu nếu thiết kế cho phép toàn bộ chuỗi lặp như vậy.
+Multi-layer retries can multiply call counts. With a three-layer fixture each allowing up to three attempts, a failing path can generate up to 27 attempts at the deepest layer if the design permits full cascaded retries.
 
-Chốt tầng nào chịu trách nhiệm retry, giới hạn lần thử, deadline và điều kiện áp dụng. Retry thao tác ghi cần cơ chế tránh tác động lặp và xử lý kết quả chưa xác định.
+Lock down which layer owns retries, attempt limits, deadlines, and applicability conditions. Retrying writes requires mechanisms to prevent duplicate side effects and handle undetermined outcomes.
 
-Khi lỗi quá tải, retry đồng loạt có thể làm phục hồi chậm hơn. Backoff và phân tán thời điểm thử lại là cơ chế hỗ trợ; không thay thế hạn mức tổng và admission control.
+During overload failures, synchronized retries can slow recovery. Backoff and jitter are supporting mechanisms; they do not replace total quotas and admission control.
 
-### 5.3. Fallback cũng có thể bị quá tải
+### 5.3. Fallbacks can also overload
 
-Khi nguồn chính lỗi, tải có thể dồn vào cache, kho snapshot hoặc queue. Những thành phần đó phải có dung lượng, connection và quyền phù hợp với tải suy giảm dự kiến.
+When the primary source fails, traffic can surge onto caches, snapshot stores, or queues. Those components must have capacity, connections, and permissions sized for expected degraded load.
 
-Dùng bulkhead, quota và giới hạn backlog để giữ chức năng cốt lõi. Không để một job nặng hoặc một tenant lớn chiếm hết năng lực phục vụ các luồng khác.
+Use bulkheads, quotas, and backlog limits to protect core functions. Do not let one heavy job or large tenant exhaust capacity for other flows.
 
-Nếu không còn đủ tài nguyên cho mức tối thiểu đã chốt, từ chối có kiểm soát theo hợp đồng tốt hơn giả nhận mọi công việc rồi mất dữ liệu hoặc cạn bộ nhớ.
+If insufficient resources remain for the committed minimum level, controlled rejection per contract is better than falsely accepting every job and then losing data or exhausting memory.
 
-## 6. Cache và dữ liệu cũ: độ mới không thay thế quyền
+## 6. Caches and stale data: freshness does not replace permissions
 
-### 6.1. Điều kiện dùng một snapshot
+### 6.1. Conditions for using a snapshot
 
-Trước khi phục vụ cache, cần xác định:
+Before serving cached data, verify:
 
-- Dữ liệu thuộc đúng tenant, chủ thể, tài nguyên và loại kết quả.
-- Nguồn tạo, tính toàn vẹn và phân loại dữ liệu phù hợp.
-- Quyền phục vụ dữ liệu đã được xác lập theo policy hiện hành của luồng.
-- Tuổi dữ liệu và version đáp ứng giới hạn được chấp nhận.
-- Những thay đổi như xóa dữ liệu, thu hồi quyền hoặc đổi phạm vi được xử lý ra sao.
+- Data belongs to the exact tenant, principal, resource, and result type.
+- Origin, integrity, and data classification are appropriate.
+- Permission to serve the data has been established under the flow's current policy.
+- Data age and version satisfy accepted limits.
+- Changes such as data deletion, permission revocation, or scope changes are handled properly.
 
-TTL của dữ liệu không phải TTL của quyền. Snapshot còn mới không chứng minh người đang yêu cầu vẫn được xem nó.
+Data TTL is not permission TTL. A fresh snapshot does not prove the requesting user is still allowed to view it.
 
-### 6.2. Cache riêng tư không được trở thành cache công khai
+### 6.2. Private caches must not become public caches
 
-Khóa cache chỉ theo course ID có thể làm tiến độ của người trước xuất hiện cho người sau. Cần scope theo hợp đồng dữ liệu, không chỉ theo URL hoặc định danh tài nguyên chung.
+Keying a cache solely by course ID can cause a previous user's progress to appear for the next user. Scope keys according to the data contract, not just URLs or generic resource identifiers.
 
-Không dùng token hoặc password làm cache key để giải quyết scope. Dùng reference phù hợp từ context tin cậy và kiểm soát quyền truy cập cache.
+Do not use tokens or passwords as cache keys to solve scoping. Use appropriate references from trusted context and enforce access controls on the cache.
 
-Nếu không còn đủ thông tin để xác minh scope hoặc quyền, cache đó không phải một nguồn fallback hợp lệ cho dữ liệu được bảo vệ.
+If enough information is no longer available to verify scope or permissions, that cache is not a valid fallback source for protected data.
 
-### 6.3. Giới hạn stale phải có ý nghĩa nghiệp vụ
+### 6.3. Staleness limits must be business-meaningful
 
-Một bản catalog công khai có thể chấp nhận độ trễ khác với kết quả đánh giá, điều kiện truy cập hoặc dữ liệu đã được yêu cầu xóa. Không đặt một giới hạn stale chung cho mọi field.
+A public catalog may tolerate different staleness than assessment results, access conditions, or data requested for deletion. Do not set a single global staleness limit across all fields.
 
-Khi dùng dữ liệu chưa mới nhất, trình bày trạng thái đủ để người dùng quyết định theo chức năng, chẳng hạn mốc cập nhật. Không gắn nhãn “hiện tại” nếu hệ thống chỉ có snapshot cũ.
+When serving non-current data, display enough status for users to make sound functional decisions, such as the update timestamp. Do not label data as "current" if the system only has an old snapshot.
 
-Không tự kéo dài tuổi hợp lệ sau mỗi lần nguồn chính lỗi. Stale-while-revalidate hoặc cơ chế tương tự vẫn cần giới hạn và điều kiện phục vụ rõ, đặc biệt với quyền và dữ liệu nhạy cảm.
+Do not automatically extend validity age after every primary source failure. Stale-while-revalidate or similar mechanisms still need explicit bounds and serving conditions, especially for permissions and sensitive data.
 
-## 7. Hàng đợi, pending và thao tác chưa xác định kết quả
+## 7. Queues, pending states, and undetermined outcomes
 
-### 7.1. Tiếp nhận không phải hoàn tất
+### 7.1. Acceptance is not completion
 
-Nếu hệ thống trả trạng thái đã tiếp nhận để xử lý sau, cần xác định dữ liệu đã được lưu ở mức bền vững nào, cách tra trạng thái và những điều kiện còn có thể làm công việc thất bại.
+If the system returns an accepted-for-later-processing status, define the durability level achieved, how to query status, and which conditions can still cause the job to fail.
 
-Một object trong bộ nhớ của request chưa đủ để cam kết sẽ đồng bộ sau. Không hiển thị “đã nộp thành công” nếu hợp đồng mới chỉ bảo đảm job được lưu để xử lý.
+An object in request memory is insufficient to promise later synchronization. Do not display "submitted successfully" if the contract only guarantees the job was saved for processing.
 
-Có thể dùng những trạng thái như ACCEPTED, PROCESSING, COMPLETED, FAILED và UNKNOWN theo mô hình cụ thể. Người dùng không cần thấy thuật ngữ nội bộ, nhưng nội dung hiển thị phải giữ đúng sự thật của trạng thái.
+States such as `ACCEPTED`, `PROCESSING`, `COMPLETED`, `FAILED`, and `UNKNOWN` may be used according to a concrete model. Users do not need to see internal terms, but displayed text must preserve the truth of the state.
 
-### 7.2. Điều kiện cho enqueue an toàn
+### 7.2. Conditions for safe enqueuing
 
-Cần chốt quyền tiếp nhận và quyền thực thi, phạm vi dữ liệu, dung lượng queue, thời hạn job, idempotency và cách xử lý khi quyền thay đổi.
+Lock down enqueue permissions and execution permissions, data scope, queue capacity, job expiration, idempotency, and behavior when permissions change.
 
-Không dùng queue để bỏ qua xác thực hoặc biến thiếu tenant thành principal dịch vụ toàn quyền. Consumer cần mô hình ủy quyền rõ thay vì mặc định mọi message đều được chạy với quyền quản trị.
+Do not use a queue to bypass authentication or turn a missing tenant into a fully privileged service principal. Consumers need an explicit authorization model rather than running every message with administrative privileges by default.
 
-Nếu một yêu cầu chưa được phép thực hiện chỉ được lưu như ý định chờ xác minh, đó là một hành động riêng với dữ liệu và quyền riêng. Không coi một lệnh đã sẵn sàng chạy đặc quyền là “chỉ lưu tạm” để bỏ kiểm soát.
+If an unauthorized request is only saved as an intent pending verification, that is a separate action with separate data and permissions. Do not treat a command ready to run with elevated privilege as "merely temporarily queued" to skip controls.
 
-### 7.3. Timeout sau thao tác ghi
+### 7.3. Timeouts after write operations
 
-Một bài nộp có thể đã được lưu nhưng response bị mất. Trả lời chắc chắn “chưa nộp” hoặc tự gửi lại không kiểm soát có thể gây kết quả lặp hoặc mâu thuẫn.
+A submission may have been saved while the response was lost. Answering definitely "not submitted" or retrying blindly can cause duplicate or conflicting outcomes.
 
-Yêu cầu cần có định danh thao tác, cách đối soát và quy tắc thực hiện lại phù hợp. Idempotency key phải gắn đúng tenant, chủ thể và nội dung thao tác theo hợp đồng, không chỉ là một chuỗi toàn cục do client tự đặt.
+Requirements need an operation identifier, reconciliation method, and appropriate retry rules. Idempotency keys must bind to the tenant, principal, and operation payload per contract, rather than being an arbitrary global string supplied by the client.
 
-Rollback cục bộ không tự thu hồi message, email hoặc lệnh đã gửi tới hệ thống khác. Nếu có cơ chế bù, nêu rõ nó sửa được điều gì và điều gì không thể thu hồi.
+Local rollback does not recall messages, emails, or commands already sent to external systems. If compensation mechanisms exist, state clearly what they fix and what cannot be undone.
 
-## 8. Không hạ mức kiểm soát bảo mật để giữ dịch vụ
+## 8. Never downgrade security controls to keep the service running
 
-### 8.1. Xác thực và phân quyền
+### 8.1. Authentication and authorization
 
-Không kiểm tra được bằng chứng xác thực không cho phép chỉ đọc payload rồi tin nó. Không gọi được policy service không tự cho phép dùng ALLOW cũ vô thời hạn.
+Failure to verify authentication evidence does not allow reading the payload and trusting it anyway. Failure to reach the policy service does not permit using a stale `ALLOW` indefinitely.
 
-Căn cứ cache hoặc quyền giới hạn có thể được thiết kế cho trạng thái mất kết nối, nhưng phải có phạm vi, hiệu lực, thu hồi và nguồn tin cậy rõ. Đó là một chính sách trước sự cố, không phải nhánh chữa cháy tự cấp quyền.
+Cached credentials or limited permissions may be designed for disconnected states, but must have explicit scope, validity, revocation, and trusted sources. That is a pre-incident policy, not an emergency branch that self-grants access.
 
-### 8.2. Mã hóa và dữ liệu nhạy cảm
+### 8.2. Encryption and sensitive data
 
-Lỗi lấy khóa không cho phép lưu dữ liệu bắt buộc mã hóa dưới dạng bản rõ. Một cache có dữ liệu đã giải mã cũng chỉ được sử dụng nếu đáp ứng policy dữ liệu và quyền liên quan, không phải vì “dữ liệu vốn đã ở bộ nhớ”.
+Key-retrieval failures do not allow storing encryption-mandatory data in plaintext. A cache holding decrypted data may likewise only be used if relevant data and permission policies are met, not simply because "the data was already in memory."
 
-Không chuyển payload nhạy cảm sang file tạm hoặc dead-letter queue rộng quyền để tránh mất request. Các nơi đó là bên nhận dữ liệu và cần hợp đồng bảo vệ riêng.
+Do not divert sensitive payloads to temporary files or broadly accessible dead-letter queues to avoid losing requests. Those destinations are data recipients and require their own protection contracts.
 
-### 8.3. Audit và log chẩn đoán
+### 8.3. Audit and diagnostic logging
 
-Nếu audit bền vững là điều kiện của hành động, fallback phải đáp ứng mức bền vững được chấp nhận. Collector lỗi nhưng outbox bền vững còn hoạt động có thể khác hoàn toàn việc cả hai đều không ghi được.
+If durable auditing is a precondition of an action, fallbacks must satisfy an accepted durability level. A failing collector while a durable outbox remains operational can be entirely different from both failing to write.
 
-Log chẩn đoán best effort không nhất thiết là điều kiện dừng nghiệp vụ. Phải phân biệt hai loại thay vì quy định mọi lỗi logging đều bỏ qua hoặc mọi lỗi logging đều tắt cả hệ thống.
+Best-effort diagnostic logging is not necessarily a business-stopping condition. Distinguish the two types rather than stipulating that all logging errors are ignored or all logging errors shut down the entire system.
 
-Trong mọi trạng thái, response và log không được phát hành secret, raw exception hoặc PII ngoài mục đích. Chế độ suy giảm không phải ngoại lệ cho yêu cầu giảm dữ liệu.
+In every state, responses and logs must not emit secrets, raw exceptions, or out-of-purpose PII. Degraded mode is not an exemption from data-minimization requirements.
 
-### 8.4. Điều khiển chế độ suy giảm
+### 8.4. Controlling degraded modes
 
-Feature flag hoặc cấu hình fallback là bề mặt quản trị cần xác thực, phân quyền và audit phù hợp. Một tham số request không được tự bật đường bỏ kiểm tra quyền, quota hoặc mã hóa.
+Feature flags or fallback configurations are administrative surfaces requiring proper authentication, authorization, and auditing. A request parameter must never automatically toggle a branch that skips permission checks, quotas, or encryption.
 
-Ẩn nút trên UI chưa chặn endpoint hoặc consumer phía sau. Mọi hạn chế phải được thi hành tại ranh giới thực hiện hành động.
+Hiding a button in the UI does not block backend endpoints or consumers. Every restriction must be enforced at the action execution boundary.
 
-## 9. Ví dụ Java: chọn nguồn đọc mà không mở quyền
+## 9. Java example: choosing a read source without opening permissions
 
-Ví dụ dùng Java 17 trở lên cho một màn hình riêng tư đã có hợp đồng quyền cụ thể. Verdict quyền và cache được tạo từ thành phần tin cậy cho đúng context; chúng không phải cờ do client gửi.
+Example using Java 17 or later for a private screen with a concrete permission contract. Permission and cache verdicts are produced by trusted components for the exact context; they are not client-sent flags.
 
 ```java
 import java.util.Objects;
@@ -306,228 +306,228 @@ public final class DegradedReadPlanner {
 }
 ```
 
-Các lựa chọn có ý nghĩa trong mẫu:
+Meaningful design choices in the example:
 
-- Chỉ ALLOWED mới cho chọn một nguồn dữ liệu riêng tư.
-- Nguồn chính lỗi không làm UNKNOWN cache trở thành USABLE.
-- Cache USABLE đã phải đáp ứng scope, quyền liên quan, độ mới và tính toàn vẹn theo hợp đồng.
-- Khi đọc từ cache trong nhánh suy giảm này, hệ thống chủ động bỏ gợi ý để giữ ngân sách cho phần cốt lõi.
-- Không có nguồn an toàn thì kết quả là UNAVAILABLE, không phải object thành công giả.
+- Only `ALLOWED` permits selecting a private data source.
+- Primary source failure does not turn an `UNKNOWN` cache into `USABLE`.
+- A `USABLE` cache must already satisfy scope, associated permissions, freshness, and integrity per contract.
+- When reading from cache in this degraded branch, the system proactively drops recommendations to preserve budget for core content.
+- Without a safe source, the result is `UNAVAILABLE`, not a fake success object.
 
-Planner không thực hiện xác thực, kiểm tra tenant, đọc cache hay áp deadline. Kiểu enum không tự chứng minh verdict đúng; chúng phải đến từ các kiểm soát đã xác minh cho đúng người và tài nguyên.
+The planner does not perform authentication, tenant checking, cache reading, or deadline enforcement. Enum types do not self-prove valid verdicts; they must originate from controls verified for the exact user and resource.
 
-`primaryReadReady` là một quan sát có thể cũ ngay sau khi chọn plan. Nếu thao tác thực tế vẫn lỗi, runtime phải giữ hợp đồng fallback và bất biến, không coi plan là bảo đảm rằng lời gọi sẽ thành công.
+`primaryReadReady` is an observation that can become stale immediately after choosing a plan. If the actual operation still fails, the runtime must preserve the fallback contract and invariants rather than treating the plan as a guarantee that the call will succeed.
 
-Mỗi component được trả ra vẫn phải có quyền riêng nếu hợp đồng yêu cầu. Việc đủ quyền xem phần cốt lõi không tự cho quyền mọi nội dung gợi ý hoặc phần bổ sung.
+Every returned component still requires its own authorization if the contract demands it. Having permission to view core content does not automatically grant permission for every recommendation or supplemental section.
 
-## 10. Hợp đồng API và trải nghiệm khi suy giảm
+## 10. API contracts and experience during degradation
 
-### 10.1. Trạng thái phải giúp người dùng quyết định đúng
+### 10.1. Status must help users make correct decisions
 
-Ví dụ nội dung phù hợp theo tình huống:
+Examples of appropriate messaging by situation:
 
-- Gợi ý lỗi: “Chưa tải được gợi ý. Bạn vẫn có thể xem nội dung khóa học.”
-- Dữ liệu từ snapshot: nêu mốc cập nhật và giới hạn liên quan theo chức năng.
-- Job đã được tiếp nhận bền vững: “Đã tiếp nhận bài nộp, đang chờ xử lý.”
-- Kết quả thao tác ghi chưa xác định: hướng dẫn kiểm tra trạng thái trước khi thử lại.
-- Không có căn cứ phục vụ dữ liệu: thông báo lỗi theo hợp đồng, không phát hành dữ liệu dự phòng ngoài quyền.
+- Recommendations failed: "Recommendations could not be loaded. You can still view course content."
+- Data from snapshot: state the update timestamp and functionally relevant limitations.
+- Job durably accepted: "Submission received and queued for processing."
+- Write outcome undetermined: instruct checking status before retrying.
+- No grounds to serve data: return error per contract without releasing unauthorized fallback data.
 
-Không đưa hostname, tên exception hoặc chi tiết circuit breaker vào thông báo chỉ để giải thích trạng thái. Giữ code công khai ổn định và reference hỗ trợ không cấp quyền khi phù hợp.
+Do not include hostnames, exception names, or circuit-breaker internals in user messages merely to explain status. Keep public codes stable and include non-authorizing support references when appropriate.
 
-### 10.2. HTTP status không thay toàn bộ ngữ nghĩa
+### 10.2. HTTP status does not replace full semantics
 
-Phản hồi có phần optional bị thiếu có thể vẫn là kết quả hợp lệ nếu API đã đặc tả rõ. Thao tác chỉ mới được tiếp nhận phải phân biệt với hoàn tất. Lỗi quyền và lỗi thiếu dependency cũng cần hành vi theo hợp đồng của luồng.
+A response missing optional parts may still be a valid result if clearly specified by the API. Operations merely accepted must be distinguished from completed ones. Permission errors and missing-dependency errors also require behavior matching the flow's contract.
 
-Không biến tất cả thành status thành công để giữ dashboard xanh. Cũng không đổi mọi lỗi của một thành phần phụ thành lỗi của toàn bộ trang nếu phần cốt lõi vẫn đáp ứng hợp đồng.
+Do not turn everything into success statuses to keep dashboards green. Nor should you turn every auxiliary component failure into a whole-page failure when core content still meets the contract.
 
-Client cần biết field vắng mặt là không có dữ liệu, chưa tải được hay bị hạn chế theo quyền nếu sự phân biệt đó được phép công khai và cần cho chức năng. Không dùng một object rỗng không có ngữ nghĩa cho mọi trạng thái.
+Clients need to know whether a missing field means no data, not yet loaded, or permission-restricted if that distinction is safe to expose and functionally needed. Do not use a semantically empty object for every state.
 
-### 10.3. Dữ liệu đã gửi không thể được thu hồi bằng lỗi sau đó
+### 10.3. Already-sent data cannot be recalled by a later error
 
-Với stream hoặc tải file, kiểm soát cần thiết phải có trước khi phát hành byte được bảo vệ. Lỗi xảy ra sau đó không cho phép nối trace hoặc nội dung ngoài hợp đồng vào luồng.
+For streams or file downloads, necessary checks must occur before releasing protected bytes. A failure occurring afterward must not allow appending stack traces or out-of-contract content into the stream.
 
-Không phát hành trước rồi dự định chặn ở cuối nếu bước kiểm tra quyền thất bại. Fallback là lựa chọn nguồn và hành vi hợp lệ, không phải cách sửa việc dữ liệu đã đi sai ranh giới.
+Do not stream first intending to abort at the end if authorization fails. Fallback means choosing valid sources and behaviors, not fixing data that already crossed the wrong boundary.
 
-## 11. Chuyển trạng thái và phục hồi có kiểm soát
+## 11. State transitions and controlled recovery
 
-### 11.1. Một mô hình trạng thái minh họa
+### 11.1. An illustrative state model
 
 ```text
 NORMAL
-  -> DEGRADED khi thiếu một số khả năng nhưng vẫn đủ điều kiện tối thiểu
-  -> RESTRICTED khi một hành động không còn đủ điều kiện bắt buộc
-  -> RECOVERING khi nguồn đã trở lại nhưng còn cần xác minh và mở tải
-  -> NORMAL sau khi các điều kiện phục hồi đạt hợp đồng
+  -> DEGRADED when some capabilities are missing but minimum conditions remain met
+  -> RESTRICTED when an action no longer meets mandatory preconditions
+  -> RECOVERING when the source returns but verification and load ramp-up are still needed
+  -> NORMAL after recovery conditions satisfy the contract
 ```
 
-Các trạng thái có thể áp dụng cho từng chức năng hoặc nhóm hành động. Không nhất thiết toàn service chuyển cùng một lúc.
+States may apply per feature or action group. The entire service does not necessarily transition simultaneously.
 
-### 11.2. Tránh dao động liên tục
+### 11.2. Avoiding continuous oscillation
 
-Một lần probe thành công chưa chứng minh dependency đã ổn định. Có thể cần cửa sổ quan sát, số điều kiện đạt hoặc cách mở tải tăng dần theo policy của hệ thống.
+A single successful probe does not prove a dependency is stable. An observation window, multiple passing conditions, or gradual load ramp-up may be required by system policy.
 
-Chốt điều kiện vào và ra, thời gian, người hoặc cơ chế có quyền điều khiển. Dùng ngưỡng hoặc khoảng giữ trạng thái phù hợp để tránh bật tắt liên tục khi nguồn chập chờn.
+Lock in entry and exit conditions, durations, and which person or mechanism holds control authority. Use appropriate thresholds or hold-down intervals to avoid flapping when a source is intermittent.
 
-Không giữ một fallback quá lâu sau khi điều kiện của nó đã hết hiệu lực chỉ để tránh đổi trạng thái. Giới hạn dữ liệu và quyền vẫn phải được thi hành trong mọi chế độ.
+Do not keep a fallback active too long after its conditions expire merely to avoid switching states. Data and permission limits must still be enforced in every mode.
 
-### 11.3. Phục hồi không chỉ là kết nối lại
+### 11.3. Recovery is more than reconnecting
 
-Cần kiểm tra revision cấu hình, policy hiệu lực, cache, quyền đã thu hồi và job tồn đọng. Một cache bị stale hoặc một job không còn quyền không được chạy chỉ vì nguồn chính vừa khỏe lại.
+Check configuration revisions, active policies, caches, revoked permissions, and queued backlogs. A stale cache or a job whose permissions were revoked must not run simply because the primary source just recovered.
 
-Xả backlog có giới hạn để không làm nguồn vừa phục hồi quá tải. Đối soát thao tác UNKNOWN trước khi thực hiện lại những lệnh có thể tạo tác động lặp.
+Drain backlogs with bounded rates so the newly recovered source is not overloaded. Reconcile `UNKNOWN` operations before re-executing commands that could cause duplicate effects.
 
-Nếu có thay đổi dữ liệu xung đột trong thời gian gián đoạn, cách hòa giải cần được đặc tả theo nghiệp vụ. Không mặc định bản đến cuối luôn đúng hoặc dữ liệu offline luôn thắng.
+If conflicting data changes occurred during the outage, reconciliation rules must be specified by the business. Do not assume last-write-wins or that offline data always wins.
 
-## 12. Bộ yêu cầu bảo mật và sẵn sàng có thể nghiệm thu
+## 12. Acceptance-ready security and availability requirement set
 
-Các mã sau là mẫu cho dự án, chưa phải bằng chứng một sản phẩm đã đáp ứng.
+The IDs below are project templates, not evidence that any specific product complies.
 
-| ID | Yêu cầu | Bằng chứng |
+| ID | Requirement | Evidence |
 |---|---|---|
-| GD-01 | Mỗi hành động có mức phục vụ tối thiểu, dependency và bất biến bắt buộc | Ma trận hành động và chủ sở hữu |
-| GD-02 | Fallback không mở rộng quyền, bỏ tenant hoặc phát hành dữ liệu ngoài scope | Ca mất quyền, sai tenant và context thiếu |
-| GD-03 | Cache chỉ được dùng khi nguồn, scope, độ mới, tính toàn vẹn và điều kiện quyền đáp ứng policy | Fixture cache và thay đổi quyền |
-| GD-04 | Deadline, retry, connection, queue và tải mỗi nhóm có giới hạn rõ | Cấu hình hiệu lực cùng thử quá tải có kiểm soát |
-| GD-05 | Thành phần optional không chiếm hết tài nguyên của chức năng cốt lõi | Ca dependency chậm và bulkhead |
-| GD-06 | Tiếp nhận bền vững, hoàn tất và UNKNOWN được phân biệt ở trạng thái cùng phản hồi | Ca queue, timeout sau commit và đối soát |
-| GD-07 | Enqueue, thực thi và replay giữ quyền cùng scope theo thời điểm policy yêu cầu | Thử job cũ, quyền đổi và principal sai |
-| GD-08 | Không hạ điều kiện mã hóa hoặc audit bắt buộc khi dependency lỗi | Ca nguồn khóa và nơi audit bền vững không khả dụng |
-| GD-09 | UI, API và worker cùng thi hành hạn chế; flag suy giảm chỉ được điều khiển đúng quyền | Thử gọi trực tiếp endpoint và thay đổi cấu hình |
-| GD-10 | Trạng thái suy giảm, nguồn dữ liệu và pending được thể hiện đúng hợp đồng công khai | Kiểm tra response, client và luồng thử lại |
-| GD-11 | Phục hồi có điều kiện kiểm tra, giới hạn mở tải và xử lý backlog rõ | Diễn tập nguồn chập chờn và khôi phục |
-| GD-12 | Log, metric và lỗi suy giảm không phát hành secret hoặc PII ngoài mục đích | Canary và kiểm tra các sink |
-| GD-13 | Chỉ số phân biệt phục vụ cốt lõi đúng, suy giảm hợp lệ và thành công giả | Đối chiếu kết quả nghiệp vụ với số liệu vận hành |
-| GD-14 | Nghiệm thu gắn với build, ma trận, policy và giới hạn quan sát | Hồ sơ fixture và kết quả từng ca |
+| GD-01 | Each action has defined minimum service level, dependencies, and mandatory invariants | Action matrix and owners |
+| GD-02 | Fallbacks do not expand permissions, drop tenant checks, or release out-of-scope data | Missing-permission, wrong-tenant, and missing-context cases |
+| GD-03 | Caches are used only when source, scope, freshness, integrity, and permission conditions satisfy policy | Cache fixtures and permission changes |
+| GD-04 | Deadlines, retries, connections, queues, and per-group load have clear limits | Effective configuration and controlled overload tests |
+| GD-05 | Optional components do not exhaust resources of core functions | Slow dependency and bulkhead cases |
+| GD-06 | Durable acceptance, completion, and UNKNOWN are distinguished in states and responses | Queue, post-commit timeout, and reconciliation cases |
+| GD-07 | Enqueue, execution, and replay preserve permissions and scope as required by policy timing | Old jobs, changed permissions, and wrong principal tests |
+| GD-08 | Mandatory encryption or audit conditions are not relaxed when dependencies fail | Unavailable key-source and durable audit-sink cases |
+| GD-09 | UI, API, and workers jointly enforce restrictions; degradation flags are controlled under proper authorization | Direct endpoint invocation and configuration-change attempts |
+| GD-10 | Degraded status, data source, and pending state match the public contract | Response, client, and retry-flow verification |
+| GD-11 | Recovery has verification conditions, load ramp-up limits, and backlog handling defined | Intermittent-source and restoration drills |
+| GD-12 | Degradation logs, metrics, and errors do not emit prohibited secrets or PII | Canaries and sink inspections |
+| GD-13 | Metrics distinguish correct core serving, valid degradation, and false successes | Cross-check of business outcomes against operational metrics |
+| GD-14 | Acceptance ties to build, matrix, policy, and observation limits | Fixture records and per-case results |
 
-### 12.1. Đặc tả sâu hơn cho màn hình tiến độ cá nhân
+### 12.1. Deeper specification for the personal progress screen
 
 ```text
-Phạm vi:
-  Đọc tiến độ của chính người dùng trong tenant đã xác minh.
+Scope:
+  Read progress of the user themselves within a verified tenant.
 
-Bắt buộc:
-  Có quyền hợp lệ và ràng buộc đúng subject, tenant, course.
+Mandatory:
+  Valid permission and exact binding to subject, tenant, and course.
 
-Bình thường:
-  Dùng nguồn chính; chỉ thêm gợi ý khi thành phần đó đủ điều kiện.
+Normal:
+  Use primary source; include recommendations only when that component qualifies.
 
-Khi nguồn chính lỗi:
-  Chỉ dùng snapshot nếu các điều kiện cache đã được kiểm chứng.
-  Nêu trạng thái cập nhật theo hợp đồng UI.
+When primary source fails:
+  Use snapshot only if cache conditions have been verified.
+  Indicate update status per UI contract.
 
-Khi không có quyền hoặc nguồn dữ liệu an toàn:
-  Không trả tiến độ cá nhân từ một cache rộng hơn để cứu response.
+When lacking permission or safe data source:
+  Do not return personal progress from a broader cache to rescue the response.
 
-Giới hạn:
-  Deadline, tuổi snapshot và tải fallback lấy từ policy của dự án.
+Limits:
+  Deadlines, snapshot age, and fallback load come from project policy.
 
-Nghiệm thu:
-  Đo cả dữ liệu thực nhận, scope, latency và tín hiệu trạng thái.
+Acceptance:
+  Measure actual received data, scope, latency, and status signals.
 ```
 
-Các tham số phải được chốt trước nghiệm thu. Không dùng từ “nhanh”, “mới” hoặc “tự phục hồi” mà không có mốc, điều kiện và cách đo.
+Parameters must be locked before acceptance. Do not use words like "fast," "fresh," or "self-healing" without milestones, conditions, and measurement methods.
 
-## 13. Kiểm thử bằng fault injection và dữ liệu tổng hợp
+## 13. Testing via fault injection and synthetic data
 
-### 13.1. Ma trận kiểm thử minh họa
+### 13.1. Illustrative test matrix
 
-| Ca | Điều kiện kích hoạt | Điều kiện đạt |
+| Case | Trigger condition | Pass criteria |
 |---|---|---|
-| TC-GD-01 | Mọi điều kiện bình thường | Chức năng đầy đủ đúng hợp đồng, có ca đối chứng cho phục hồi |
-| TC-GD-02 | Gợi ý timeout hoặc lỗi | Nội dung cốt lõi vẫn đúng, không chờ vô hạn hoặc cạn tài nguyên |
-| TC-GD-03 | Nguồn đọc chính lỗi, cache hợp lệ | Dùng đúng snapshot, scope và nhãn cập nhật |
-| TC-GD-04 | Cache hết hạn, sai tenant hoặc sai subject | Không dùng làm fallback, không phát hành dữ liệu riêng tư |
-| TC-GD-05 | Quyền DENY hoặc không xác lập được | Không dùng cache hoặc role mặc định để mở dữ liệu |
-| TC-GD-06 | Nhiều tầng retry và dependency quá tải | Tổng lần gọi, deadline và tài nguyên nằm trong ngân sách |
-| TC-GD-07 | Cache hoặc queue dự phòng cũng quá tải | Từ chối có kiểm soát, không nhận vô hạn hoặc rơi về payload thô |
-| TC-GD-08 | Queue ghi thất bại hoặc chỉ còn bộ nhớ tạm | Không cam kết đã tiếp nhận bền vững hoặc sẽ hoàn tất |
-| TC-GD-09 | Thao tác ghi commit rồi response timeout | Có trạng thái hoặc đối soát đúng, không tự tạo tác động lặp |
-| TC-GD-10 | Job chờ tới khi quyền hoặc policy thay đổi | Thực thi theo hợp đồng hiện hành, không dùng principal mặc định quá rộng |
-| TC-GD-11 | Không đạt điều kiện khóa hoặc audit bắt buộc | Không lưu bản rõ hoặc bỏ điều kiện bảo mật để tiếp tục |
-| TC-GD-12 | UI đã ẩn chức năng nhưng gọi trực tiếp backend | Hạn chế vẫn được thi hành tại ranh giới thực hiện |
-| TC-GD-13 | Nguồn khỏe lại rồi lỗi chập chờn | Điều kiện phục hồi và mở tải không gây dao động ngoài policy |
-| TC-GD-14 | Xả backlog, job UNKNOWN và dữ liệu xung đột sau phục hồi | Giới hạn tải, đối soát và hòa giải đúng hợp đồng |
-| TC-GD-15 | Canary trong input, error upstream và đường fallback | Không phát hành secret hoặc PII bị cấm qua log hay response |
-| TC-GD-16 | Tải nhiều tenant cùng lúc trong trạng thái suy giảm | Cô lập tài nguyên và mức phục vụ tối thiểu đạt phạm vi đã chốt |
+| TC-GD-01 | All conditions normal | Full functionality per contract, serving as control case for recovery |
+| TC-GD-02 | Recommendations time out or fail | Core content remains accurate; no indefinite waits or resource exhaustion |
+| TC-GD-03 | Primary read source fails, valid cache | Correct snapshot, scope, and update label used |
+| TC-GD-04 | Expired cache, wrong tenant, or wrong subject | Not used as fallback; no private data released |
+| TC-GD-05 | Permission DENY or undetermined | No cache or default role used to open data |
+| TC-GD-06 | Multiple retry layers and overloaded dependency | Total calls, deadline, and resources stay within budget |
+| TC-GD-07 | Fallback cache or queue also overloaded | Controlled rejection; no unbounded acceptance or falling back to raw payload |
+| TC-GD-08 | Write queue fails or only volatile memory remains | Do not promise durable acceptance or eventual completion |
+| TC-GD-09 | Write commits then response times out | Accurate status or reconciliation; no automatic duplicate side effects |
+| TC-GD-10 | Queued job waits until permissions or policy change | Executes under current contract; does not use an overly broad default principal |
+| TC-GD-11 | Mandatory key or audit conditions unmet | Does not store plaintext or bypass security checks to proceed |
+| TC-GD-12 | UI hides feature but backend is called directly | Restrictions remain enforced at the execution boundary |
+| TC-GD-13 | Source recovers then fails intermittently | Recovery and load ramp-up conditions do not oscillate outside policy |
+| TC-GD-14 | Backlog drain, UNKNOWN jobs, and conflicting data after recovery | Load limits, reconciliation, and conflict resolution follow contract |
+| TC-GD-15 | Canaries in inputs, upstream errors, and fallback paths | No prohibited secrets or PII emitted via logs or responses |
+| TC-GD-16 | Multi-tenant load concurrently in degraded mode | Resource isolation and minimum service level meet locked scope |
 
-### 13.2. Oracle phải nhìn tác động thực tế
+### 13.2. Oracles must inspect actual side effects
 
-Không chỉ đo HTTP status hoặc nhìn banner trên giao diện. Kiểm tra dữ liệu trả về, số lần gọi dependency, thay đổi database, message, file tạm và trạng thái job phù hợp với ca.
+Do not merely measure HTTP statuses or look at UI banners. Check returned data, dependency call counts, database changes, messages, temporary files, and job states as appropriate for each case.
 
-Với lỗi sau commit, cần chứng minh dependency đã thực hiện trước khi làm mất response. Với cache sai tenant, cần dữ liệu fixture khác nhau để phát hiện rò rỉ thực sự, không chỉ kiểm tra tên key.
+For post-commit failures, prove the dependency executed before dropping the response. For wrong-tenant caches, use distinct fixture data to detect actual leaks rather than merely inspecting key names.
 
-Với retry hoặc breaker, xác nhận trạng thái và số lần thử hiệu lực. Nếu request được đáp ứng từ cache trước khi tới dependency, chưa kiểm chứng được nhánh timeout mà ca thử dự định kích hoạt.
+For retries or breakers, verify effective state and attempt counts. If a request was satisfied from cache before reaching the dependency, the test did not exercise the timeout branch it intended to trigger.
 
-### 13.3. Kiểm tra cả suy giảm và khả năng phục vụ
+### 13.3. Testing both degradation and serviceability
 
-Một hệ thống từ chối tất cả request có thể không làm lộ dữ liệu nhưng chưa đạt yêu cầu graceful degradation. Cần ca chứng minh chức năng còn đủ điều kiện vẫn phục vụ đúng.
+A system that rejects every request may avoid leaking data, yet still fails graceful degradation requirements. Test cases must prove that eligible functions continue serving accurately.
 
-Ngược lại, latency rất thấp do trả object rỗng hoặc báo hoàn tất giả không phải thành công. Đối chiếu với kết quả nghiệp vụ và bất biến trước khi tính đạt.
+Conversely, ultra-low latency from returning empty objects or fake completions is not success. Cross-check against business outcomes and invariants before marking pass.
 
-Không cần dùng dữ liệu thật hoặc secret production. Dùng tenant, principal, bản ghi, queue và dependency tổng hợp trong môi trường kiểm soát.
+Real production data or secrets are not needed. Use synthetic tenants, principals, records, queues, and dependencies in a controlled environment.
 
-## 14. Quan sát vận hành và tiêu chí phục vụ
+## 14. Operational observability and serviceability criteria
 
-### 14.1. Phân biệt các loại kết quả
+### 14.1. Distinguishing outcome types
 
-Theo dõi riêng phục vụ đầy đủ, suy giảm hợp lệ, bị hạn chế theo điều kiện bắt buộc, pending, UNKNOWN và lỗi ngoài hợp đồng.
+Track separately: full serving, valid degradation, mandatory-condition restriction, pending, UNKNOWN, and out-of-contract failures.
 
-Nếu tính tỷ lệ thành công cho chức năng cốt lõi, cần định nghĩa request nào đủ điều kiện và kết quả nào thực sự đạt. Không lấy mọi response có status thành công làm mẫu số hoặc tử số mà bỏ ngữ nghĩa.
+When calculating success rates for core functions, define which requests are eligible and which outcomes truly pass. Do not treat every response with a success status as denominator or numerator while ignoring semantics.
 
-Latency, tuổi snapshot, backlog, độ trễ xử lý và mức dùng tài nguyên cần được liên kết với chế độ và hành động. Một chỉ số trung bình chung có thể che việc một tenant hoặc chức năng quan trọng không được phục vụ.
+Latency, snapshot age, backlog, processing delay, and resource usage must be linked to mode and action. A single global average can hide a tenant or critical function receiving no service.
 
-### 14.2. Tín hiệu tối thiểu cho điều tra
+### 14.2. Minimum signals for investigation
 
-Sự kiện chuyển chế độ có thể chứa action ID, chế độ trước và sau, mã nguyên nhân hữu hạn, revision policy, revision triển khai và reference đối chiếu không cấp quyền.
+Mode-transition events may include action ID, before and after modes, bounded reason code, policy revision, deployment revision, and non-authorizing correlation reference.
 
-Không cần ghi credential, body người dùng hoặc toàn bộ cache để giải thích rằng nguồn chính không khả dụng. Metric dùng nhãn hữu hạn phù hợp, tránh subject, token hoặc request ID làm label cho từng chuỗi thời gian.
+Do not log credentials, user bodies, or entire caches just to explain that the primary source is unavailable. Metrics use appropriately bounded labels, avoiding subjects, tokens, or request IDs as time-series labels.
 
-Theo dõi các điều kiện như fallback hết hạn, queue gần giới hạn, audit mất bền vững và recovery bị kẹt. Có runbook theo chủ sở hữu, không chỉ một banner “degraded” không dẫn tới hành động.
+Monitor conditions such as expired fallbacks, queues near capacity, loss of audit durability, and stalled recovery. Maintain owner-assigned runbooks, not merely a "degraded" banner leading to no action.
 
-### 14.3. Thay đổi cần cập nhật bằng chứng
+### 14.3. Changes require updating evidence
 
-Thay dependency, policy quyền, loại dữ liệu, cache key, queue, retry, health check hoặc feature flag đều có thể thay hành vi suy giảm.
+Changing dependencies, permission policies, data types, cache keys, queues, retries, health checks, or feature flags can all alter degradation behavior.
 
-Cập nhật ma trận và ca thử liên quan. Một kết quả cũ về snapshot công khai không chứng minh fallback cho dữ liệu cá nhân mới cũng an toàn.
+Update the matrix and related test cases. An old result for public snapshots does not prove a fallback for new personal data is also safe.
 
-## 15. Truy vết rủi ro tới nghiệm thu
+## 15. Tracing risk to acceptance
 
-Một chuỗi minh họa:
+An illustrative chain:
 
 ```text
-Rủi ro:
-  Nguồn tiến độ lỗi khiến fallback trả cache chỉ khóa theo course ID,
-  làm dữ liệu người học khác xuất hiện trong cùng tenant hoặc khác tenant.
+Risk:
+  Progress source failure causes fallback to serve cache keyed only by course ID,
+  exposing other learners' data within the same tenant or across tenants.
     -> GD-02, GD-03, GD-10, GD-14
-    -> cache có scope tin cậy và cổng quyền trước phục vụ
+    -> trusted scoped cache and pre-serving authorization gate
     -> TC-GD-03, TC-GD-04, TC-GD-05
-    -> dữ liệu thực nhận, cache metadata và verdict quyền tổng hợp
-    -> kết luận theo build, policy và fixture đã kiểm tra
+    -> actual returned data, cache metadata, and aggregated permission verdicts
+    -> conclusion tied to tested build, policy, and fixtures
 ```
 
-Hồ sơ nghiệm thu cần có danh mục hành động, dependency, bất biến, budget, state transition, cấu hình hiệu lực và các ca đã chạy. Ghi riêng phần chưa quan sát được hoặc chưa có bằng chứng.
+Acceptance records need inventories of actions, dependencies, invariants, budgets, state transitions, effective configurations, and executed cases. Record unverified or evidence-lacking items separately.
 
-Một tiêu chí đo được có thể là:
+A measurable criterion can state:
 
-> Với các hành động và tình huống lỗi đã liệt kê, hệ thống giữ mức phục vụ tối thiểu khi đủ điều kiện, không phát hành dữ liệu hoặc tác động ngoài bất biến, không vượt ngân sách tài nguyên đã chốt và phản ánh đúng pending hoặc UNKNOWN. Phục hồi đạt điều kiện mở lại cùng đối soát backlog. Các phần chưa kiểm chứng không được tính là PASS.
+> For the listed actions and failure scenarios, the system maintains minimum service levels when eligible, emits no data or side effects outside invariants, stays within locked resource budgets, and accurately reflects pending or UNKNOWN states. Recovery meets re-opening conditions along with backlog reconciliation. Unverified parts must not be marked PASS.
 
-Kết luận này theo phạm vi kiểm thử, không bảo đảm mọi dependency và mọi kiểu sự cố tương lai đều có thể được che giấu bằng fallback. Một số hành động phải ngừng phục vụ khi không còn đủ điều kiện đúng và an toàn.
+This conclusion is bound to test scope and does not guarantee all future dependencies and failure modes can be masked by fallbacks. Some actions must stop serving when correct and safe preconditions no longer hold.
 
-## 16. Thực hành đặc tả cho nền tảng học tập
+## 16. Practice specification for the learning platform
 
-Một trang học có nội dung khóa học, tiến độ cá nhân, gợi ý và nộp bài. Gợi ý dùng một dịch vụ ngoài; tiến độ có cache; bài nộp đi qua queue. Khi một dependency lỗi, code hiện bắt mọi exception, trả dữ liệu rỗng và hiển thị “đã lưu”. Consumer dùng một service account rộng quyền và hệ thống tự retry ở nhiều tầng.
+A learning page has course content, personal progress, recommendations, and assignment submission. Recommendations use an external service; progress has a cache; submissions go through a queue. When a dependency fails, current code catches all exceptions, returns empty data, and displays "saved." The consumer uses a broad-privilege service account and the system retries automatically across multiple layers.
 
-Hãy xây dựng một đặc tả gồm:
+Build a specification including:
 
-1. Chức năng cốt lõi, phần optional và bất biến bảo mật của từng hành động.
-2. Ma trận lỗi với fallback được phép và điều kiện buộc phải hạn chế.
-3. Policy cache gồm scope, quyền, tuổi dữ liệu và hành vi khi thu hồi hoặc xóa.
-4. Deadline, retry, bulkhead, hạn mức tenant và dung lượng fallback.
-5. Hợp đồng tiếp nhận bền vững, trạng thái bài nộp và xử lý UNKNOWN.
-6. Quyền enqueue, quyền thực thi và cách tránh tác động lặp.
-7. Hành vi khi không đạt điều kiện mã hóa hoặc audit bắt buộc.
-8. Nội dung API và UI thể hiện đúng suy giảm, pending và nguồn snapshot.
-9. State machine phục hồi cùng cách mở tải, đối soát backlog và xử lý xung đột.
-10. Bộ ca lỗi có bằng chứng cho cả tính sẵn sàng, tính đúng và ranh giới dữ liệu.
+1. Core functions, optional parts, and security invariants for each action.
+2. Failure matrix with permitted fallbacks and mandatory restriction conditions.
+3. Cache policy covering scope, permissions, data age, and behavior upon revocation or deletion.
+4. Deadlines, retries, bulkheads, tenant quotas, and fallback capacity.
+5. Durable acceptance contract, submission states, and UNKNOWN handling.
+6. Enqueue permissions, execution permissions, and duplicate-prevention methods.
+7. Behavior when mandatory encryption or audit conditions are not met.
+8. API and UI payloads accurately reflecting degradation, pending status, and snapshot source.
+9. Recovery state machine with load ramp-up, backlog reconciliation, and conflict handling.
+10. Fault test suite with evidence for availability, correctness, and data boundaries.
 
-Hồ sơ hoàn thành cần cho người khác xác định được chức năng nào còn được phép hoạt động, vì sao fallback đó hợp lệ, khi nào phải dừng và bằng chứng nào xác nhận hệ thống phục hồi mà không đánh đổi các điều kiện bảo mật bắt buộc.
+A complete specification must enable others to determine which functions remain permitted, why that fallback is valid, when execution must stop, and which evidence confirms the system recovered without trading off mandatory security conditions.

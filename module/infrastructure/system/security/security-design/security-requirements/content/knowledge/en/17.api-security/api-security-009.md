@@ -1,80 +1,80 @@
 # Rate limit
 
-## 1. Mục tiêu và phạm vi
+## 1. Objective and scope
 
-Rate limit là cơ chế giới hạn số lượng hoặc chi phí của các hành động được chấp nhận trong một khoảng thời gian, theo một phạm vi đã xác định. Phạm vi có thể là một địa chỉ mạng, người dùng, API key, tenant, nhóm API hoặc toàn bộ dịch vụ.
+Rate limiting is a mechanism that restricts the number or cost of accepted actions within a time interval under a defined scope. A scope may be a network address, user, API key, tenant, API group, or entire service.
 
-Trong thiết kế yêu cầu bảo mật, câu “API phải có rate limit” chưa cho biết hệ thống cần bảo vệ điều gì. Một giới hạn chỉ áp dụng trên từng instance có thể không đáp ứng ngân sách toàn cụm; một giới hạn chỉ theo IP có thể ảnh hưởng cả tổ chức dùng chung NAT; một giới hạn áp dụng sau truy vấn đắt tiền có thể quá muộn để bảo vệ tài nguyên đó.
+In security requirements design, the statement "the API must have rate limiting" does not specify what the system must protect. A per-instance limit may fail a cluster-wide budget; an IP-only limit can impact an entire organization behind NAT; a limit applied after an expensive query arrives too late to protect that resource.
 
-Yêu cầu đầy đủ cần chỉ ra hành động được đếm, danh tính dùng để gom nhóm, thuật toán hoặc đặc tính giới hạn, ngưỡng, hành vi khi bị từ chối và bằng chứng kiểm chứng trong điều kiện đồng thời.
+A complete requirement must state the counted action, identity used for grouping, algorithm or limit characteristics, thresholds, denial behavior, and verification evidence under concurrency.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Chuyển các rủi ro lạm dụng API và cạn kiệt tài nguyên thành chính sách giới hạn có thể đo được.
-- Phân biệt tốc độ request, burst, số tác vụ đồng thời, hạn mức dài hạn và kích thước request.
-- Chọn khóa đếm từ nguồn đáng tin cậy và xác định phạm vi toàn cụm.
-- Hiểu đặc tính của fixed window, sliding window và token bucket.
-- Đặc tả phản hồi khi vượt ngưỡng, hành vi khi bộ đếm lỗi và tiêu chí nghiệm thu.
+- Translate API abuse and resource exhaustion risks into measurable limit policies.
+- Distinguish request rate, burst, concurrency limits, long-term quotas, and request size limits.
+- Choose counting keys from trusted sources and define cluster-wide scope.
+- Understand characteristics of fixed window, sliding window, and token bucket.
+- Specify over-limit responses, counter-failure behavior, and acceptance criteria.
 
-Các giá trị số trong bài là ví dụ thiết kế để minh họa cách viết yêu cầu. Ngưỡng thực tế phải xuất phát từ năng lực hệ thống, hành vi hợp lệ, mức rủi ro và cam kết của sản phẩm.
+Numeric values in this lesson are design examples illustrating how to write requirements. Real thresholds must derive from system capacity, legitimate behavior, risk level, and product commitments.
 
-## 2. Rate limit bảo vệ điều gì?
+## 2. What does rate limiting protect?
 
-### 2.1. Tài nguyên và khả năng phục vụ
+### 2.1. Resources and service availability
 
-Một API tìm kiếm có thể phát sinh truy vấn cơ sở dữ liệu, một API export có thể tạo tệp lớn, còn một API gửi thông báo có thể tiêu thụ hạn mức của nhà cung cấp. Nếu caller có thể gọi không giới hạn, quyền sử dụng một chức năng có thể trở thành khả năng chiếm tài nguyên hoặc tạo chi phí vượt dự kiến.
+A search API can trigger database queries, an export API can build huge files, and a notification API can consume provider quotas. If callers can invoke without bounds, permission to use a feature can become an ability to monopolize resources or generate unexpected costs.
 
-Rate limit đặt một ngân sách cho hành vi theo thời gian. Ngân sách này hỗ trợ giữ khả năng phục vụ của các nhóm người dùng khác và làm cho mức sử dụng tài nguyên có giới hạn rõ hơn.
+Rate limits place a budget on behavior over time. This budget helps preserve availability for other user groups and keeps resource consumption explicitly bounded.
 
-Tuy nhiên, rate limit không tự làm một request trở nên rẻ. Một request được cho phép vẫn có thể rất tốn tài nguyên nếu độ phức tạp truy vấn, kích thước dữ liệu hoặc số tác vụ con không được giới hạn.
+However, rate limits do not automatically make a single request cheap. An allowed request can still be very expensive if query complexity, payload size, or subtask counts remain unbounded.
 
-### 2.2. Lạm dụng chức năng
+### 2.2. Functional abuse
 
-Các hành vi như thử thông tin đăng nhập liên tục, gửi mã xác minh quá thường xuyên, quét dữ liệu hàng loạt hoặc tạo tác vụ tự động với tần suất cao đều có yếu tố thời gian và số lượng.
+Behaviors such as repeated credential guessing, sending verification codes too frequently, bulk data scraping, or high-frequency automated task creation all involve time and volume dimensions.
 
-Giới hạn cần gắn với hành động nghiệp vụ thực sự. Nếu cùng một thao tác gửi mã có thể được gọi qua nhiều endpoint, đặt bộ đếm riêng trên từng URL có thể cho phép caller cộng dồn ngân sách ngoài ý muốn.
+Limits must bind to the actual business action. If the same code-sending operation can be invoked via multiple endpoints, placing separate counters on each URL lets callers stack budgets unintentionally.
 
-### 2.3. Tính công bằng
+### 2.3. Fairness
 
-Một tenant có lượng sử dụng lớn không nên tự động tiêu thụ toàn bộ khả năng phục vụ của các tenant khác, trừ khi đó là hợp đồng chia sẻ tài nguyên đã được chấp nhận.
+One high-volume tenant should not automatically consume all serving capacity from other tenants, unless that matches an accepted shared-resource contract.
 
-Có thể cần nhiều lớp ngân sách: theo người dùng để ngăn một tài khoản chiếm dụng, theo tenant để giữ cam kết tổ chức và toàn dịch vụ để bảo vệ năng lực hệ thống. Các lớp này có mục tiêu khác nhau, không nên được thay bằng một con số duy nhất.
+Multiple budget layers may be required: per-user to prevent one account from monopolizing, per-tenant to uphold organizational commitments, and service-wide to protect overall capacity. These layers serve different goals and should not be collapsed into a single number.
 
-## 3. Phân biệt những giới hạn dễ bị gộp chung
+## 3. Distinguish limits that are often conflated
 
-| Cơ chế | Câu hỏi được trả lời | Ví dụ |
+| Mechanism | Question answered | Example |
 | --- | --- | --- |
-| Rate limit | Trong một khoảng thời gian, bao nhiêu hành động hoặc đơn vị chi phí được chấp nhận? | Tối đa một ngân sách gọi tìm kiếm theo người dùng |
-| Burst allowance | Một đợt tăng tải ngắn được phép lớn đến mức nào? | Cho phép một nhóm request tức thời rồi giảm về tốc độ duy trì |
-| Concurrency limit | Có bao nhiêu công việc đang chạy cùng lúc? | Mỗi tenant chỉ có hai job export đang thực thi |
-| Quota | Tổng mức sử dụng trong chu kỳ dài là bao nhiêu? | Số lượt gửi thông báo trong một tháng |
-| Giới hạn kích thước và độ phức tạp | Một request có thể lớn hoặc phức tạp đến đâu? | Giới hạn số ID trong batch hoặc độ sâu truy vấn |
-| Timeout và giới hạn hàng đợi | Mỗi công việc có thể chiếm tài nguyên bao lâu và chờ bao lâu? | Hủy truy vấn quá hạn, không xếp hàng vô hạn |
+| Rate limit | Within a time interval, how many actions or cost units are accepted? | Max search call budget per user |
+| Burst allowance | How large may a short traffic spike be? | Allow an immediate burst of requests, then throttle to sustained rate |
+| Concurrency limit | How many tasks are running simultaneously? | Each tenant has at most two running export jobs |
+| Quota | What is total usage over a long cycle? | Number of notifications sent per month |
+| Size and complexity limits | How large or complex can one request be? | Limit IDs in a batch or query depth |
+| Timeout and queue limits | How long can each job hold resources and wait? | Cancel overdue queries; do not queue unboundedly |
 
-Một API cho phép một request mỗi giây vẫn có thể có hàng trăm request đang chạy nếu mỗi request kéo dài nhiều phút. Vì vậy, rate limit và concurrency limit phải được thiết kế cùng nhau đối với công việc dài.
+An API allowing one request per second can still have hundreds of concurrent running requests if each takes several minutes. Therefore, rate limits and concurrency limits must be designed together for long-running work.
 
-Tương tự, giới hạn 10 request mỗi phút không tương đương giới hạn 10 bản ghi được xử lý mỗi phút nếu mỗi request có thể chứa một triệu bản ghi. Khi chi phí phụ thuộc dữ liệu đầu vào, cần giới hạn độ lớn hoặc dùng đơn vị chi phí phù hợp do máy chủ xác định.
+Similarly, a limit of 10 requests per minute does not equal 10 records processed per minute if one request can carry a million records. When cost depends on input data, cap input sizes or use server-determined cost units.
 
-## 4. Những thành phần bắt buộc của một chính sách
+## 4. Mandatory components of a policy
 
-Một chính sách có thể được mô tả bằng bộ thông tin:
+A policy can be described using this structure:
 
 ```text
-Hành động + Chủ thể/phạm vi + Đơn vị đếm + Ngân sách theo thời gian
-    + Burst + Nơi thực thi + Hành vi vượt ngưỡng + Hành vi lỗi
+Action + Principal/scope + Counting unit + Time-based budget
+    + Burst + Enforcement point + Exceedance behavior + Failure behavior
 ```
 
-### 4.1. Hành động được đếm
+### 4.1. Counted action
 
-Cần nêu rõ đang đếm request đến, lần thử thực hiện, request đã được chấp nhận hay hành động hoàn tất thành công. Các lựa chọn này tạo ra hành vi rất khác nhau.
+Clarify whether you are counting incoming requests, execution attempts, accepted requests, or successfully completed actions. These choices produce very different behaviors.
 
-Ví dụ, với gửi mã xác minh, đếm số lần thực sự giao việc cho hệ thống gửi có thể phù hợp với ngân sách chi phí. Với chống thử thông tin đăng nhập, chỉ đếm lần đăng nhập thành công sẽ bỏ qua hành vi cần hạn chế.
+For example, for sending verification codes, counting actual dispatches handed off to the delivery system may align with cost budgets. For anti-brute-force on login, counting only successful logins misses the very behavior you need to restrict.
 
-Không nên tự động hoàn ngân sách cho mọi response lỗi. Một request không hợp lệ hoặc gây lỗi vẫn có thể đã tiêu thụ tài nguyên; việc hoàn ngân sách có thể cho phép lặp lại công việc đắt tiền mà không chạm ngưỡng.
+Do not automatically refund budget on every error response. An invalid or failing request may still have consumed resources; refunding budget can allow repeating expensive work without hitting thresholds.
 
-### 4.2. Khóa đếm và phạm vi
+### 4.2. Counting key and scope
 
-Một khóa hợp lý có thể gồm định danh policy, phiên bản policy, tenant đã xác minh, subject đã xác minh và nhóm hành động chuẩn hóa.
+A sensible key might combine policy identifier, policy version, verified tenant, verified subject, and normalized action group.
 
 ```text
 policy=requirement-search
@@ -83,150 +83,150 @@ subject=user-108
 action-group=requirement.search
 ```
 
-Không nhất thiết lưu khóa dưới dạng chuỗi thô như ví dụ. Điều quan trọng là cùng một phạm vi nghiệp vụ phải đi tới cùng bộ đếm, còn các phạm vi cần độc lập không vô tình dùng chung ngân sách.
+You do not have to store keys as raw strings like the example. What matters is that the same business scope maps to the same counter, while independent scopes never accidentally share a budget.
 
-### 4.3. Ngưỡng và đơn vị thời gian
+### 4.3. Threshold and time unit
 
-“100 request” thiếu một đơn vị thời gian. “100 request/phút” vẫn cần nói đó là phút cố định, bất kỳ cửa sổ 60 giây nào hay tốc độ duy trì với burst.
+"100 requests" lacks a time unit. "100 requests/minute" still needs to clarify whether it is a fixed calendar minute, any 60-second window, or a sustained rate with burst.
 
-Đối với token bucket, cần cả dung lượng bucket và tốc độ nạp. Nếu chỉ nêu tốc độ nạp, không thể suy ra số request được phép gửi ngay khi bucket đầy.
+For token buckets, both bucket capacity and refill rate are required. Stating only the refill rate prevents deriving how many requests can be sent immediately when the bucket is full.
 
-### 4.4. Phạm vi triển khai
+### 4.4. Deployment scope
 
-Yêu cầu phải nói giới hạn là trên một process, một instance, một vùng triển khai hay toàn cụm phục vụ. Tăng số instance không được vô tình nhân ngân sách nếu sản phẩm cam kết một giới hạn toàn cụm.
+Requirements must state whether limits apply per process, per instance, per region, or across the whole serving cluster. Scaling out instances must not unintentionally multiply the budget if the product commits to a cluster-wide limit.
 
-Nếu thiết kế cho phép một mức vượt ngưỡng do đồng bộ phân tán, phải ghi rõ độ vượt cho phép và điều kiện áp dụng. Không mô tả một giới hạn gần đúng như một bảo đảm tuyệt đối.
+If the design permits bounded overshoot due to distributed synchronization, state the allowed tolerance and applicable conditions. Do not describe an approximate limit as an absolute guarantee.
 
-### 4.5. Hành vi vượt ngưỡng và khi lỗi
+### 4.5. Over-limit and failure behavior
 
-Hệ thống cần xác định có từ chối ngay, trì hoãn trong một hàng đợi hữu hạn hay áp dụng cơ chế điều tiết khác. Với API tương tác, từ chối trước khi chạy công việc đắt tiền thường giúp caller và hệ thống kiểm soát tốt hơn việc chờ.
+The system must specify whether to reject immediately, delay in a bounded queue, or apply another shaping mechanism. For interactive APIs, rejecting before running expensive work generally gives callers and systems better control than waiting.
 
-Khi kho bộ đếm hoặc dịch vụ quyết định không hoạt động, hành vi phải được quy định riêng. Mất khả năng kiểm tra giới hạn không được âm thầm biến thành một ngân sách vô hạn ngoài hợp đồng bảo mật.
+When the counter store or decision service fails, behavior must be defined explicitly. Losing the ability to check limits must not silently turn into an unbounded budget outside the security contract.
 
-## 5. Chọn danh tính dùng để gom nhóm
+## 5. Selecting the identity used for grouping
 
-### 5.1. Caller chưa được xác thực
+### 5.1. Unauthenticated callers
 
-Trước khi nhận diện được người dùng, hệ thống có thể cần giới hạn theo nguồn mạng và nhóm hành động để bảo vệ chính quá trình xác thực. Tuy nhiên, IP chỉ là một tín hiệu, không phải định danh chắc chắn của một người.
+Before identifying a user, the system may need limits by network source and action group to protect authentication itself. However, an IP address is only a signal, not reliable identification of one person.
 
-Nhiều người dùng hợp lệ có thể dùng chung IP qua NAT hoặc proxy. Ngược lại, một bên lạm dụng có thể tạo request từ nhiều nguồn. Vì vậy, chính sách chỉ theo IP cần được đánh giá về cả khả năng bỏ qua lẫn ảnh hưởng đến người dùng dùng chung mạng.
+Many legitimate users can share an IP via NAT or proxies. Conversely, an abusive party can issue requests from multiple sources. Hence, IP-only policies must be evaluated for both bypass potential and impact on users sharing networks.
 
-### 5.2. Caller đã được xác thực
+### 5.2. Authenticated callers
 
-Sau xác thực, có thể áp dụng thêm ngân sách theo subject, API key hoặc tenant đã được xác minh. ID người dùng do body gửi lên không được tự chọn bộ đếm của người khác hoặc tạo vô hạn danh tính mới.
+After authentication, budgets can be enforced per verified subject, API key, or tenant. User IDs sent in the body must not select someone else's counter or create unbounded new identities.
 
-Nếu dùng API key làm căn cứ, nên dùng định danh của key hoặc một biểu diễn phù hợp thay vì đưa nguyên secret vào log và khóa vận hành. Nếu mỗi key có ngân sách riêng, cần quyết định người sở hữu có thể tạo nhiều key để cộng ngân sách hay không.
+When keying on API keys, use a key identifier or appropriate representation rather than putting raw secrets into logs and operational keys. If each key gets its own budget, decide whether an owner can create multiple keys to stack budgets.
 
-### 5.3. Header chuyển tiếp từ proxy
+### 5.3. Forwarded headers from proxies
 
-Không tin một header như `X-Forwarded-For` chỉ vì nó có mặt. Hệ thống cần biết proxy nào được tin cậy, cách proxy ghi hoặc thay header và cách xác định địa chỉ client trong chuỗi chuyển tiếp.
+Do not trust a header like `X-Forwarded-For` merely because it is present. The system must know which proxies are trusted, how proxies write or replace headers, and how client addresses are extracted from forwarding chains.
 
-Nếu caller tự khai được địa chỉ dùng để đếm, họ có thể thay khóa theo từng request. Nếu ứng dụng chỉ thấy địa chỉ của một reverse proxy, mọi người dùng có thể bị gom vào cùng một bucket ngoài ý muốn.
+If callers can spoof the address used for counting, they can rotate keys on every request. If the application sees only a reverse proxy's address, every user may unintentionally be lumped into one bucket.
 
-### 5.4. Chuẩn hóa endpoint và giới hạn số lượng khóa
+### 5.4. Normalize endpoints and bound key cardinality
 
-Không dùng toàn bộ URL thô làm tên policy. Các giá trị query khác nhau hoặc ID khác nhau trong đường dẫn có thể tạo bộ đếm mới dù chúng thực hiện cùng một hành động.
+Do not use raw full URLs as policy names. Varying query values or different IDs in paths can create new counters even when executing the exact same action.
 
 ```text
 /requirements/req-108
 /requirements/req-109
 ```
 
-Hai đường dẫn trên thường cùng thuộc một route chuẩn hóa hoặc nhóm hành động. Việc có giới hạn riêng trên từng tài nguyên hay không phải là quyết định chính sách, không phải hệ quả ngẫu nhiên của cách ghép chuỗi khóa.
+Both paths typically belong to one normalized route or action group. Whether individual resources carry dedicated limits is a policy decision, not an accidental byproduct of string concatenation.
 
-Kho bộ đếm cũng cần ngân sách về bộ nhớ, thời gian sống và cơ chế dọn khóa. Một limiter tạo một entry không bao giờ xóa cho mỗi chuỗi caller tự chọn có thể trở thành nguồn cạn tài nguyên mới.
+Counter stores also need budgets for memory, TTL, and key eviction. A limiter creating a never-expiring entry for every caller-chosen string can become a new resource exhaustion vector.
 
-## 6. Các thuật toán và đặc tính cần hiểu
+## 6. Algorithms and characteristics to understand
 
 ### 6.1. Fixed window
 
-Fixed window đếm số hành động trong các khoảng cố định, chẳng hạn từng phút theo một mốc đã xác định. Khi sang cửa sổ mới, ngân sách được cấp lại theo chính sách.
+Fixed window counts actions inside fixed intervals, such as each minute from a defined boundary. Entering a new window resets the budget per policy.
 
-Ưu điểm là mô hình đơn giản. Hạn chế là burst quanh ranh giới: với 100 request/phút, caller có thể gửi gần 100 request ở cuối phút trước và gần 100 request ở đầu phút sau trong một khoảng ngắn.
+Its strength is model simplicity. Its limitation is boundary bursting: at 100 requests/minute, a caller can send nearly 100 requests at the end of one minute and nearly 100 at the start of the next within a short span.
 
-Nếu yêu cầu là “không quá 100 trong bất kỳ 60 giây liên tiếp”, fixed window đơn giản không đáp ứng được bảo đảm đó. Chỉ đổi tên cửa sổ không giải quyết khác biệt thuật toán.
+If the requirement is "no more than 100 in any consecutive 60 seconds," simple fixed windows do not uphold that guarantee. Merely renaming the window does not resolve algorithmic differences.
 
 ### 6.2. Sliding window
 
-Sliding window đánh giá một khoảng thời gian trượt theo thời điểm hiện tại. Cách lưu thời điểm từng hành động có thể cho kết quả sát với hợp đồng cửa sổ nhưng tốn dữ liệu; cách dùng các bộ đếm tổng hợp có thể là gần đúng.
+Sliding window evaluates a rolling interval relative to the current time. Storing timestamps of each action yields results close to the window contract at higher storage cost; using aggregated sub-counters can be approximate.
 
-Khi chọn một biến thể, cần ghi rõ độ chính xác mong muốn và ngân sách tài nguyên. Tên “sliding window” chưa đủ để kết luận mọi triển khai đều có cùng bảo đảm.
+When selecting a variant, state the desired accuracy and resource budget. The label "sliding window" alone is insufficient to conclude all implementations provide identical guarantees.
 
 ### 6.3. Token bucket
 
-Token bucket có dung lượng tối đa `B` và tốc độ nạp `r` token mỗi giây. Một request tiêu thụ một hoặc nhiều token theo chính sách. Nếu không đủ token, request không được chấp nhận ở thời điểm đó.
+A token bucket has maximum capacity `B` and refill rate `r` tokens per second. Each request consumes one or more tokens per policy. If insufficient tokens remain, the request is not accepted at that moment.
 
-Với một request giá một token:
-
-```text
-token mới = min(B, token hiện có + r × thời gian đã qua)
-
-nếu token mới >= 1:
-    chấp nhận và trừ 1
-ngược lại:
-    từ chối tại thời điểm hiện tại
-```
-
-Bucket đầy cho phép burst tới `B` đơn vị. Sau khi sử dụng hết, ngân sách được phục hồi theo tốc độ `r`, không cần chờ một mốc reset chung.
-
-Trong một mô hình token bucket lý tưởng, lượng công việc được chấp nhận trong khoảng thời gian dài `Δt` được chặn trên bởi ngân sách ban đầu cộng phần nạp, tối đa `B + r × Δt`. Đây là bảo đảm khác với “không quá B request trong mọi cửa sổ cố định”.
-
-### 6.4. Bảng so sánh theo yêu cầu
-
-| Mô hình | Đặc tính nổi bật | Điều cần đặc tả |
-| --- | --- | --- |
-| Fixed window | Đếm theo mốc; có thể có burst ở ranh giới | Mốc cửa sổ, giới hạn và burst được chấp nhận |
-| Sliding window theo sự kiện | Xét các hành động trong cửa sổ gần nhất | Kích thước cửa sổ, xử lý ranh giới, chi phí lưu sự kiện |
-| Sliding window tổng hợp | Tiết kiệm trạng thái hơn trong một số thiết kế | Sai số hoặc độ vượt được chấp nhận |
-| Token bucket | Tách tốc độ duy trì khỏi dung lượng burst | Dung lượng, tốc độ nạp, giá mỗi hành động, trạng thái khởi tạo |
-| Điều tiết qua hàng đợi | Có thể làm đều tốc độ xử lý | Dung lượng hàng đợi, thời gian chờ, hủy và phản hồi khi đầy |
-
-Lựa chọn thuật toán nên theo đặc tính sản phẩm cần bảo đảm. Không nên chọn chỉ vì tên thuật toán quen thuộc rồi viết yêu cầu theo một mô hình khác.
-
-## 7. Đặc tả yêu cầu bảo mật cho một API mẫu
-
-Giả sử API tìm kiếm yêu cầu bảo mật có chi phí tương đối ổn định và cần cho phép một số thao tác liên tiếp khi người dùng mở màn hình.
-
-### 7.1. Một đặc tả cụ thể
+For a request costing one token:
 
 ```text
-REQ-RATE-01 — Ngân sách tìm kiếm theo chủ thể
+new tokens = min(B, current tokens + r × elapsed time)
 
-Đối với request tìm kiếm hợp lệ đã có subject và tenant được xác minh,
-hệ thống áp dụng một token bucket cho mỗi cặp tenant/subject trong nhóm
-hành động requirement.search, trên toàn cụm phục vụ.
-
-Dung lượng bucket: 20 token.
-Tốc độ nạp: 10 token/giây.
-Giá một request được chấp nhận: 1 token.
-Trạng thái khởi tạo: đầy bucket.
-
-Chỉ chấp nhận request khi thao tác kiểm tra và trừ token thành công.
-Không hoàn token theo kết quả nghiệp vụ của request đã được chấp nhận.
-Request bị từ chối do thiếu token không chạy truy vấn tìm kiếm.
+if new tokens >= 1:
+    accept and subtract 1
+else:
+    reject at current time
 ```
 
-Đặc tả trên nói rõ burst và cách đếm. Nó không nói “chỉ được 20 request trong mỗi giây”: một bucket đầy cộng phần nạp trong giây đó có thể chấp nhận nhiều hơn 20 theo thời điểm đến.
+A full bucket allows bursts up to `B` units. Once spent, budget recovers at rate `r` without waiting for a shared reset tick.
 
-### 7.2. Các yêu cầu bổ sung
+In an ideal token bucket model, accepted work over a long duration `Δt` is upper-bounded by initial budget plus refills, at most `B + r × Δt`. This is a different guarantee from "at most B requests in any fixed window."
 
-| Mã | Yêu cầu | Bằng chứng nghiệm thu |
+### 6.4. Requirement comparison table
+
+| Model | Key characteristic | What to specify |
 | --- | --- | --- |
-| REQ-RATE-02 | Khóa đếm sử dụng tenant và subject đã xác minh; thay trường tự khai trong request không tạo thêm ngân sách | Luồng tạo khóa và các request thay giá trị tự khai |
-| REQ-RATE-03 | Các instance chia sẻ cùng phạm vi ngân sách theo hợp đồng toàn cụm | Kết quả request đồng thời đi qua nhiều instance |
-| REQ-RATE-04 | Quyết định chấp nhận và tiêu thụ ngân sách phải có tính nguyên tử phù hợp với bảo đảm đã công bố | Kịch bản nhiều request cùng tranh phần ngân sách cuối |
-| REQ-RATE-05 | Response vượt ngưỡng dùng hợp đồng lỗi nhất quán và không thực hiện công việc được bảo vệ | Response và số lần gọi thành phần tìm kiếm |
-| REQ-RATE-06 | Kho trạng thái có giới hạn tài nguyên, thời gian sống và quy tắc dọn khóa không tạo lại ngân sách sớm ngoài hợp đồng | Chính sách vòng đời bucket và quan sát tài nguyên |
-| REQ-RATE-07 | Lỗi bộ đếm không dẫn tới nhánh mặc định cấp ngân sách không giới hạn | Kịch bản timeout hoặc mất kết nối kho trạng thái |
-| REQ-RATE-08 | Thay đổi ngưỡng phải có phiên bản, chủ sở hữu và cách chuyển trạng thái đếm đã xác định | Cấu hình policy và kết quả chuyển phiên bản |
+| Fixed window | Counts per tick; boundary bursts possible | Window alignment, limit, and acceptable burst |
+| Event-level sliding window | Evaluates actions in the latest window | Window size, boundary handling, event storage cost |
+| Aggregated sliding window | More state-efficient in some designs | Acceptable error or overshoot |
+| Token bucket | Decouples sustained rate from burst capacity | Capacity, refill rate, cost per action, initial state |
+| Queue-based shaping | Can smooth processing rate | Queue capacity, wait timeout, cancellation, full-queue response |
 
-Nếu cần giới hạn thêm theo tenant hoặc toàn dịch vụ, phải bổ sung chính sách riêng. Khi một request chịu nhiều ngân sách, cần xác định thứ tự kiểm tra và việc ngân sách của lớp trước có bị tiêu thụ khi lớp sau từ chối hay không.
+Algorithm selection should match the product guarantee required. Do not pick solely by familiar algorithm name and then write requirements matching a different model.
 
-Không mặc định nhiều bộ đếm độc lập cùng tạo thành một transaction. Nếu sản phẩm cần bảo đảm “chỉ trừ tất cả khi mọi điều kiện đều cho phép”, cách thực thi phải đáp ứng chính xác bảo đảm đó.
+## 7. Specifying security requirements for a sample API
 
-## 8. Ví dụ Java: token bucket trong một process
+Suppose a security requirements search API has relatively stable cost and needs to permit short bursts of consecutive calls when a user opens the screen.
 
-Ví dụ dưới đây minh họa một bucket, giá mỗi lần gọi là một token. Nó dùng đồng hồ đơn điệu cho thời gian đã qua và đồng bộ hóa thao tác nạp, kiểm tra, trừ token trong cùng một đối tượng.
+### 7.1. A concrete specification
+
+```text
+REQ-RATE-01 — Per-principal search budget
+
+For valid search requests with verified subject and tenant,
+the system applies a token bucket per tenant/subject pair within the
+requirement.search action group across the entire serving cluster.
+
+Bucket capacity: 20 tokens.
+Refill rate: 10 tokens/second.
+Cost per accepted request: 1 token.
+Initial state: full bucket.
+
+Accept a request only when checking and deducting a token succeeds.
+Do not refund tokens based on business outcomes of accepted requests.
+Requests rejected for insufficient tokens must not run search queries.
+```
+
+This specification explicitly states burst and counting behavior. It does not claim "at most 20 requests in any second": a full bucket plus refills arriving during that second can accept more than 20 depending on arrival timing.
+
+### 7.2. Supplementary requirements
+
+| ID | Requirement | Acceptance evidence |
+| --- | --- | --- |
+| REQ-RATE-02 | Counting keys use verified tenant and subject; altering self-declared fields in requests creates no extra budget | Key-construction flow and requests varying self-declared values |
+| REQ-RATE-03 | Instances share the same budget scope per cluster-wide contract | Concurrent requests routed across multiple instances |
+| REQ-RATE-04 | Allow decisions and budget consumption have atomicity matching published guarantees | Scenarios with multiple requests racing for the final unit of budget |
+| REQ-RATE-05 | Over-limit responses follow a consistent error contract without executing protected work | Responses and invocation counts on the search component |
+| REQ-RATE-06 | State store has bounded resources, TTLs, and eviction rules that do not reset budgets early outside contract | Bucket lifecycle policy and resource observation |
+| REQ-RATE-07 | Counter failures do not fall back to granting an unlimited budget | Timeout or disconnect scenarios on the state store |
+| REQ-RATE-08 | Threshold changes have versions, owners, and defined counting-state transitions | Policy configs and version-transition outcomes |
+
+If additional tenant-wide or service-wide limits are needed, add separate policies. When one request passes through multiple budgets, specify evaluation order and whether an outer layer's budget is consumed when an inner layer rejects.
+
+Do not assume multiple independent counters form a transaction together. If the product requires "deduct only when every condition allows," execution must satisfy that exact guarantee.
+
+## 8. Java example: single-process token bucket
+
+The example below illustrates one bucket costing one token per call. It uses a monotonic clock for elapsed time and synchronizes refilling, checking, and deducting within the same object.
 
 ```java
 public final class LocalTokenBucket {
@@ -280,94 +280,94 @@ public final class LocalTokenBucket {
 }
 ```
 
-Một caller trong cùng process có thể sử dụng:
+A caller in the same process can use it:
 
 ```java
 LocalTokenBucket bucket = new LocalTokenBucket(20, 10.0);
 LocalTokenBucket.Decision decision = bucket.tryAcquire();
 
 if (!decision.allowed()) {
-    // Trả kết quả vượt ngưỡng theo hợp đồng API.
-    // Không gọi công việc nghiệp vụ được bucket này bảo vệ.
+    // Return over-limit result per API contract.
+    // Do not invoke business work protected by this bucket.
     return;
 }
 
-// Thực hiện đúng một đơn vị công việc đã được chấp nhận.
+// Execute exactly one accepted unit of work.
 ```
 
-Đối tượng bucket trong đoạn sử dụng phải được giữ và tái sử dụng cho đúng phạm vi. Nếu tạo một bucket đầy mới cho mỗi request, mọi request đều nhận ngân sách mới và giới hạn không còn ý nghĩa.
+The bucket instance in this usage must be retained and reused across the proper scope. Creating a new full bucket per request gives every request a fresh budget and renders the limit meaningless.
 
-### 8.1. Ý nghĩa của các lựa chọn trong ví dụ
+### 8.1. Meaning of choices in the example
 
-- `System.nanoTime()` được dùng để đo khoảng thời gian trong process, thay vì dùng ngày giờ theo lịch có thể được điều chỉnh.
-- `synchronized` giữ thao tác đọc và cập nhật trạng thái của cùng một bucket khỏi tranh chấp giữa các thread trong process đó.
-- Bucket khởi tạo đầy vì đó là hợp đồng đã chọn. Một policy khác có thể cần cách khởi tạo khác.
-- Request bị từ chối không trừ thêm token trong mô hình này; request đã được chấp nhận tiêu thụ một token bất kể kết quả nghiệp vụ sau đó.
-- `retryAfterNanos` chỉ là thời gian ước tính tới lúc đủ một token nếu không có request khác tiêu thụ trước.
+- `System.nanoTime()` measures elapsed time within the process rather than wall-clock time that can jump.
+- `synchronized` protects reading and updating a single bucket's state from contention across threads in that process.
+- The bucket initializes full because that is the chosen contract. Another policy may require different initialization.
+- Rejected requests deduct no additional tokens in this model; accepted requests consume one token regardless of subsequent business outcome.
+- `retryAfterNanos` is only an estimated wait until one token is available assuming no other request consumes it first.
 
-### 8.2. Giới hạn của ví dụ
+### 8.2. Limitations of the example
 
-Đây là một bucket cục bộ, không có kho dùng chung, vòng đời khóa, khôi phục trạng thái sau restart hoặc chính sách đa tenant. `synchronized` không tạo tính nguyên tử giữa hai instance hay hai process.
+This is a local bucket without a shared store, key lifecycle, post-restart state recovery, or multi-tenant policies. `synchronized` does not create atomicity across two instances or processes.
 
-Ví dụ dùng số thực để giải thích nạp token. Với yêu cầu kế toán hoặc biên chính xác nghiêm ngặt, cần chọn biểu diễn số và xử lý làm tròn phù hợp, rồi kiểm chứng theo hợp đồng. Không suy ra một bảo đảm phân tán nghiêm ngặt chỉ từ một lớp minh họa trong bộ nhớ.
+The example uses floating-point arithmetic to explain token refilling. For strict accounting or exact boundary requirements, pick numeric representations and rounding rules carefully and verify against the contract. Do not infer strict distributed guarantees from an illustrative in-memory class.
 
-Ứng dụng thực tế cũng cần giới hạn cấu hình ở miền giá trị vận hành hợp lý. Việc một giá trị là số hữu hạn không tự chứng minh đó là tốc độ phù hợp với độ phân giải thời gian, tài nguyên hoặc cam kết sản phẩm.
+Real applications also need configuration bounds within sane operational ranges. Being a finite number does not automatically make a rate sensible relative to time resolution, resources, or product commitments.
 
-## 9. Thực thi trong kiến trúc API
+## 9. Enforcing within API architecture
 
-### 9.1. Đặt kiểm tra trước công việc cần bảo vệ
+### 9.1. Place checks before the work being protected
 
-Một luồng có thể gồm:
+A flow might include:
 
 ```text
-Giới hạn sơ bộ ở biên theo nguồn và nhóm hành động
-    → kiểm tra kích thước và cấu trúc request theo hợp đồng
-    → xác thực và xác lập subject/tenant
-    → áp dụng ngân sách theo danh tính đã xác minh
-    → kiểm tra quyền cho hành động và tài nguyên
-    → thực hiện công việc trong các giới hạn tài nguyên khác
+Preliminary edge limit by source and action group
+    → validate request size and structure per contract
+    → authenticate and establish subject/tenant
+    → apply budget by verified identity
+    → check permissions for action and resource
+    → execute work within remaining resource limits
 ```
 
-Đây là sơ đồ minh họa, không phải thứ tự duy nhất cho mọi API. Một số quyết định cần được thực hiện sớm để bảo vệ authentication; một số cần biết quyền hoặc đối tượng trước khi tính chi phí. Thiết kế phải chỉ rõ mỗi lớp bảo vệ phần công việc nào và request bị từ chối ở lớp nào được đếm ra sao.
+This is an illustrative diagram, not the sole order for every API. Some decisions must run early to protect authentication; others require knowing permissions or objects before computing cost. Design must state which portion of work each layer protects and how requests rejected at each layer are counted.
 
-Nếu rate limit chỉ chạy sau truy vấn tìm kiếm nặng, nó chưa bảo vệ tài nguyên mà truy vấn đã tiêu thụ. Nếu chỉ có giới hạn sau xác thực, lượng request chưa xác thực vẫn có thể gây áp lực lên thành phần xác thực.
+If rate limiting runs only after an expensive search query, it failed to protect the resources consumed by that query. If limits exist only after authentication, unauthenticated traffic can still overload the authentication component.
 
-### 9.2. Kiểm tra và cập nhật phải đi cùng nhau
+### 9.2. Check and update must happen together
 
-Mô hình đọc số dư rồi cập nhật bằng hai thao tác độc lập có thể cho nhiều request cùng thấy phần ngân sách cuối và cùng được chấp nhận.
+A two-step read-then-update pattern allows concurrent requests to observe the last remaining unit and both proceed.
 
 ```text
-Request A đọc: còn 1 token.
-Request B đọc: còn 1 token.
-A chấp nhận.
-B chấp nhận.
+Request A reads: 1 token left.
+Request B reads: 1 token left.
+A accepts.
+B accepts.
 ```
 
-Để đáp ứng giới hạn đã công bố, cần một thao tác hoặc giao thức có tính nguyên tử phù hợp cho việc đánh giá và tiêu thụ ngân sách. Cách triển khai cụ thể phụ thuộc kho trạng thái; không nên coi tính nguyên tử của một lệnh riêng lẻ là bằng chứng cho cả chuỗi nhiều lệnh.
+To meet published limits, an atomic operation or protocol suited to budget evaluation and deduction is required. Specific implementation depends on the state store; atomicity of a single command alone does not guarantee atomicity across a multi-command sequence.
 
-Đồng hồ cũng là một phần của thiết kế phân tán. Các giá trị từ `System.nanoTime()` của hai process không tạo thành một mốc chung để lưu và so sánh trực tiếp. Một limiter phân tán cần một mô hình thời gian và nguồn thời gian được xác định cho chính nó.
+Clocks are also part of distributed design. `System.nanoTime()` values from two processes do not form a common reference for direct storage and comparison. A distributed limiter needs a defined time model and time source of its own.
 
-### 9.3. Scale, restart và vòng đời bucket
+### 9.3. Scaling, restarts, and bucket lifecycle
 
-Nếu mỗi instance có bucket đầy 20 token, ba instance có thể cấp tổng ngân sách lớn hơn một bucket 20 token. Phân phối tải không biến các bucket đó thành một bucket toàn cụm.
+If each instance holds a full 20-token bucket, three instances can grant a combined budget larger than one 20-token bucket. Load distribution does not turn those buckets into a cluster-wide bucket.
 
-Restart cũng có thể cấp lại burst nếu trạng thái chỉ nằm trong bộ nhớ. Nếu điều đó nằm ngoài hợp đồng, cần lưu trạng thái hoặc chọn cách khôi phục phù hợp. Nếu thiết kế chấp nhận ngân sách cấp lại khi restart, phải định nghĩa rõ thay vì bỏ ngỏ.
+Restarts can also replenish bursts if state lives only in memory. If that violates the contract, persist state or pick a suitable recovery approach. If the design accepts budget resets on restart, define that explicitly instead of leaving it unstated.
 
-TTL của bucket không được làm ngân sách phục hồi nhanh hơn policy. Ví dụ, xóa một bucket chưa đầy rồi tạo lại bucket đầy có thể cấp thêm token mà thời gian nạp chưa cho phép. Cơ chế dọn cần biết khi nào bỏ trạng thái không làm thay đổi bảo đảm đã chọn.
+Bucket TTLs must not let budgets recover faster than policy allows. For example, evicting a depleted bucket and recreating a full one grants extra tokens before refill time permits. Eviction mechanisms must know when dropping state preserves chosen guarantees.
 
-### 9.4. Chi phí có trọng số
+### 9.4. Weighted costs
 
-Nếu một request có thể tạo nhiều công việc, policy có thể tính theo đơn vị chi phí thay vì chỉ đếm request. Chi phí phải được tính hoặc xác minh ở phía máy chủ.
+If one request can generate varying amounts of work, policies can count in cost units rather than raw request counts. Costs must be computed or verified server-side.
 
-Không để caller gửi `cost=1` cho một batch rất lớn rồi coi đó là số liệu đáng tin. Cần giới hạn batch, tính chi phí từ kích thước đã kiểm tra và quyết định thời điểm giữ ngân sách trước khi thực hiện.
+Do not let callers send `cost=1` for a huge batch and treat it as trustworthy. Cap batches, compute cost from verified size, and decide when to reserve budget before execution.
 
-Nếu ước tính chi phí trước và quyết toán sau, phải đặc tả ngân sách giữ chỗ, hoàn phần không dùng và xử lý request thất bại. Rate limit đếm request đơn giản không tự cung cấp các bảo đảm này.
+If estimating cost upfront and settling afterward, specify budget reservation, refunding unused portions, and failed request handling. Simple request-count rate limits do not provide those guarantees automatically.
 
-## 10. Hợp đồng khi vượt giới hạn hoặc khi limiter lỗi
+## 10. Contracts when over limit or when the limiter fails
 
-### 10.1. Phản hồi vượt ngưỡng
+### 10.1. Over-limit responses
 
-Với API HTTP từ chối do caller đã vượt giới hạn áp dụng, có thể sử dụng response như:
+For HTTP APIs rejecting callers exceeding applied limits, a response like this may be used:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -377,146 +377,146 @@ Retry-After: 2
 
 {
   "code": "RATE_LIMITED",
-  "message": "Tần suất yêu cầu vượt giới hạn cho phép.",
+  "message": "Request rate exceeds the allowed limit.",
   "requestId": "req-example-108"
 }
 ```
 
-`Retry-After: 2` trong ví dụ biểu diễn thời gian chờ theo giây. Nếu chọn biểu diễn này, thời gian tính được cần làm tròn phù hợp để không khuyến khích caller thử lại sớm hơn dự kiến. API không cần công khai chi tiết định danh người dùng, tenant, số dư của chủ thể khác hoặc cấu trúc kho bộ đếm.
+`Retry-After: 2` in the example indicates wait duration in seconds. If choosing this representation, round computed durations appropriately to avoid encouraging callers to retry prematurely. APIs need not expose user identifiers, tenants, other principals' balances, or counter-store structures.
 
-Thời gian chờ là hướng dẫn tại thời điểm ra quyết định, không phải lời hứa giữ sẵn token cho lần thử tiếp theo. Request khác hoặc một policy khác vẫn có thể khiến lần gọi sau bị từ chối.
+The wait duration is guidance at decision time, not a promise holding a token reserved for the next attempt. Other requests or other policies can still cause the subsequent call to be rejected.
 
-### 10.2. Client cần kiểm soát retry
+### 10.2. Clients need controlled retries
 
-Nếu nhiều client cùng thử lại ngay khi hết thời gian chờ, hệ thống có thể nhận một đợt tăng tải mới. Hợp đồng client có thể yêu cầu tôn trọng hướng dẫn chờ, dùng backoff, thêm độ lệch thời gian và giới hạn tổng số lần retry.
+If many clients retry immediately once the wait period expires, the system can suffer a secondary traffic spike. Client contracts can require honoring wait guidance, using backoff with jitter, and capping total retries.
 
-Đối với thao tác ghi, client còn cần biết việc retry có thể lặp tác động hay không. Rate limit không thay thế idempotency hoặc cơ chế chống xử lý trùng của thao tác nghiệp vụ.
+For write operations, clients also need to know whether retrying could duplicate side effects. Rate limiting does not replace idempotency or business-operation deduplication.
 
-Không khắc phục vượt giới hạn bằng cách giữ mọi HTTP thread ngủ cho tới khi có token. Nếu sản phẩm chọn xếp hàng, hàng đợi phải có giới hạn số lượng, thời gian chờ, hủy và hành vi khi đầy.
+Do not handle limit exceedance by sleeping HTTP threads until tokens refill. If a product chooses queueing, queues need capacity limits, wait timeouts, cancellation, and full-queue responses.
 
-### 10.3. Lỗi limiter khác với hết ngân sách
+### 10.3. Limiter failures differ from budget exhaustion
 
-Timeout khi đọc bộ đếm không chứng minh caller đã vượt ngưỡng. API có thể trả một lỗi khả dụng theo hợp đồng đã chọn, thay vì gắn mọi sự cố thành 429 và gây hiểu nhầm về nguyên nhân.
+A timeout reading counters does not prove the caller exceeded the threshold. The API may return an availability error per contract rather than labeling every outage as 429 and misleading callers about the cause.
 
-Với hành động rủi ro cao hoặc có chi phí khó phục hồi, có thể yêu cầu không thực hiện khi không xác nhận được ngân sách. Với một chức năng khác, thiết kế có thể cho phép cơ chế dự phòng hữu hạn, chẳng hạn ngân sách cục bộ bảo thủ trong một khoảng thời gian xác định.
+For high-risk or irreversible-cost actions, requirements may forbid execution when budget cannot be confirmed. For other functions, designs may allow bounded fallbacks, such as a conservative local budget for a defined interval.
 
-Mọi dự phòng phải có giới hạn, điều kiện kích hoạt và cách trở lại trạng thái bình thường. Nếu dự phòng phá vỡ bảo đảm toàn cụm trong thời gian sự cố, đây là ngoại lệ cần được mô tả rõ theo mức rủi ro được chấp nhận.
+Every fallback requires limits, trigger conditions, and recovery back to normal state. If a fallback temporarily breaks cluster-wide guarantees during outages, document it explicitly as an accepted-risk exception.
 
-### 10.4. Tránh biến giới hạn thành khóa tài khoản tùy ý
+### 10.4. Avoid turning limits into arbitrary account lockouts
 
-Một bên có thể thử làm cạn ngân sách của danh tính khác nếu khóa đếm được xây từ một giá trị chưa xác minh, chẳng hạn tên đăng nhập trong request. Không nên từ đó kết luận mọi chính sách theo tài khoản là sai; cần đánh giá tác động từ chối dịch vụ và phối hợp nhiều tín hiệu phù hợp.
+A party could try draining another identity's budget if counting keys derive from unverified inputs, such as a login username in requests. Do not conclude all per-account policies are wrong; assess denial-of-service impact and combine multiple suitable signals.
 
-Yêu cầu cho luồng đăng nhập hoặc gửi mã nên xét cả lạm dụng lẫn khả năng phục hồi của người dùng hợp lệ. Cần tránh phản hồi vô tình tiết lộ tài khoản có tồn tại hay không hoặc tạo cơ chế khóa kéo dài mà bất kỳ ai cũng kích hoạt được.
+Requirements for login or code-sending flows should balance abuse prevention against recovery for legitimate users. Avoid responses accidentally revealing whether accounts exist or prolonged lockouts anyone can trigger.
 
-## 11. Tiêu chí nghiệm thu có thể đo được
+## 11. Measurable acceptance criteria
 
-### 11.1. Kiểm chứng đúng mô hình thời gian
+### 11.1. Verify against the exact timing model
 
-Với bucket dung lượng 20 và tốc độ nạp 10 token/giây, trong mô hình thời gian được kiểm soát:
+With capacity 20 and refill 10 tokens/second, under a controlled time model:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Bucket mới đầy, 20 lần gọi không có thời gian nạp xen giữa | Chấp nhận 20 đơn vị |
-| Lần gọi tiếp theo tại cùng thời điểm | Từ chối do thiếu token |
-| Sau 50 ms kể từ lúc bucket hết | Chưa đủ một token mới |
-| Sau 100 ms kể từ lúc bucket hết, không có lần tiêu thụ khác | Đủ ngân sách cho một đơn vị |
-| Không sử dụng trong thời gian dài | Số token không vượt dung lượng 20 |
-| Tạo request với tenant hoặc subject khác đã xác minh | Áp dụng bucket tương ứng theo hợp đồng |
+| Fresh full bucket, 20 calls with zero elapsed refill time | 20 units accepted |
+| Next call at the exact same timestamp | Rejected for insufficient tokens |
+| After 50 ms since bucket depletion | Insufficient for a new token |
+| After 100 ms since depletion, no other consumption | Budget suffices for one unit |
+| Idle for a long time | Token count never exceeds capacity 20 |
+| Requests with another verified tenant or subject | Applies respective bucket per contract |
 
-Trong kiểm chứng thuật toán, nên điều khiển được thời gian hoặc nguồn thời gian để tránh kết luận sai do độ trễ thực thi. Nếu gửi 21 request ngoài đời theo thứ tự, thời gian giữa chúng có thể đã nạp lại token; không thể mặc định request thứ 21 luôn phải bị từ chối.
+In algorithm verification, control time or the time source to avoid false conclusions from execution latency. Sending 21 real-world requests sequentially allows refill time between them; you cannot assume the 21st request must always fail.
 
-### 11.2. Đồng thời và nhiều instance
+### 11.2. Concurrency and multiple instances
 
 ```text
 Given:
-  Một phạm vi tenant/subject còn đúng một token.
-  Việc nạp token trong khoảng kiểm chứng được kiểm soát hoặc tính tới.
-  Nhiều request cùng tới các instance phục vụ.
+  One tenant/subject scope has exactly one token left.
+  Token refills during the verification window are controlled or accounted for.
+  Multiple requests arrive simultaneously across serving instances.
 
 When:
-  Các request đồng thời tranh ngân sách cuối đó.
+  Concurrent requests race for that final budget unit.
 
 Then:
-  Số đơn vị được chấp nhận không vượt ngân sách được phép theo mô hình.
-  Request bị từ chối không gọi công việc được limiter bảo vệ.
-  Tổng kết quả trên mọi instance đáp ứng cùng phạm vi đã công bố.
+  Accepted units do not exceed the budget permitted by the model.
+  Rejected requests do not invoke work protected by the limiter.
+  Aggregate outcomes across all instances satisfy the published scope.
 ```
 
-Nếu thiết kế là gần đúng, tiêu chí phải thay bằng giới hạn sai số cụ thể. Chỉ quan sát không có exception hoặc bộ đếm không âm chưa chứng minh số request được chấp nhận là đúng.
+If the design is approximate, criteria must specify explicit error margins. Observing merely zero exceptions or non-negative counters does not prove accepted request counts are accurate.
 
-### 11.3. Các tình huống cần có trong ma trận
+### 11.3. Scenarios required in the matrix
 
-| Nhóm | Tình huống đại diện | Điều cần quan sát |
+| Category | Representative scenarios | What to observe |
 | --- | --- | --- |
-| Ranh giới ngân sách | Còn đủ, vừa hết, chưa nạp đủ, đã nạp đủ | Số đơn vị chấp nhận và thời gian thử lại |
-| Ranh giới cửa sổ | Gọi sát hai bên mốc reset nếu dùng fixed window | Burst thực tế đúng hợp đồng |
-| Danh tính | Đổi trường tự khai, API key hoặc header nguồn | Không tự tạo ngân sách ngoài quyền |
-| Phạm vi | Người dùng khác, tenant khác, nhiều instance | Độc lập hoặc dùng chung đúng thiết kế |
-| Tác động | Request bị từ chối gọi API đắt tiền | Không tạo công việc hoặc tác động bị cấm |
-| Kho trạng thái | Timeout, mất kết nối, khôi phục | Đúng chế độ lỗi và dự phòng đã chọn |
-| Vòng đời | Restart, scale và dọn bucket | Không cấp lại ngân sách ngoài hợp đồng |
-| Client | Retry sau 429 và lặp thao tác ghi | Không tạo retry vô hạn hoặc tác động trùng ngoài thiết kế |
+| Budget boundary | Sufficient, just depleted, under-refilled, refilled | Accepted units and retry timing |
+| Window boundary | Calls straddling reset tick if using fixed window | Actual burst matches contract |
+| Identity | Altered self-declared fields, API keys, or source headers | Cannot mint unauthorized budgets |
+| Scope | Different users, different tenants, multiple instances | Independent or shared per design |
+| Side effects | Rejected requests targeting expensive APIs | Zero prohibited work or side effects created |
+| State store | Timeouts, disconnects, recovery | Correct failure mode and chosen fallback |
+| Lifecycle | Restarts, scaling, bucket eviction | No out-of-contract budget replenishment |
+| Client | Retries after 429 and repeated writes | No infinite retry loops or unintended duplicate effects |
 
-### 11.4. Bằng chứng cần gắn với yêu cầu
+### 11.4. Evidence linked to requirements
 
-Bằng chứng có thể gồm cấu hình policy, luồng tạo khóa, kết quả kiểm chứng thời gian và đồng thời, số lần gọi thành phần nghiệp vụ cùng quan sát trạng thái kho bộ đếm.
+Evidence can include policy configurations, key-construction flows, timing and concurrency test results, invocation counts of business components, and state-store observations.
 
-Một kiểm thử đơn vị của bucket chỉ chứng minh thuật toán cục bộ trong điều kiện đã kiểm tra. Nó chưa chứng minh mọi route đi qua limiter, danh tính được lấy đúng hoặc nhiều instance dùng cùng ngân sách.
+A unit test of a bucket proves only the local algorithm under tested conditions. It does not prove every route passes through the limiter, identity is extracted properly, or multiple instances share one budget.
 
-Một lần nhận 429 cũng chưa chứng minh hệ thống được bảo vệ. Phải xác nhận response đó xuất phát từ policy dự kiến và công việc cần bảo vệ chưa được thực hiện trước khi bị từ chối.
+Receiving a 429 also does not prove the system is protected. Confirm the response came from the intended policy and the protected work did not run prior to rejection.
 
-## 12. Quan sát vận hành và thay đổi policy
+## 12. Operational observability and policy changes
 
-### 12.1. Chỉ số có ích
+### 12.1. Useful metrics
 
-Có thể theo dõi số request được chấp nhận, số bị từ chối, thời gian quyết định, lỗi kho trạng thái, lượng khóa đang tồn tại và mức sử dụng tài nguyên của limiter. Các chỉ số cần giúp phân biệt caller thực sự vượt ngân sách với lỗi thành phần hạ tầng.
+Track accepted requests, rejected requests, decision latency, state-store errors, active key counts, and limiter resource usage. Metrics should separate callers genuinely exceeding budgets from infrastructure failures.
 
-Không gắn mọi `userId`, URL thô hoặc giá trị request tùy ý thành nhãn metric. Số lượng nhãn không được kiểm soát có thể làm tăng chi phí và tài nguyên của chính hệ thống quan sát.
+Do not attach every `userId`, raw URL, or arbitrary request value as metric labels. Unbounded label cardinality can spike observability system cost and resource consumption.
 
-Log hoặc trace chi tiết theo request cần có chính sách bảo vệ dữ liệu, giới hạn lượng ghi và thời gian lưu. Không ghi access token, API secret hoặc toàn bộ thông tin nhận diện chỉ để điều tra một response 429.
+Detailed request logs or traces require data-protection policies, volume limits, and retention periods. Do not log access tokens, API secrets, or full identifying info just to investigate a 429 response.
 
-### 12.2. Đánh giá ảnh hưởng tới người dùng hợp lệ
+### 12.2. Assessing impact on legitimate users
 
-Tỷ lệ 429 cao có thể phản ánh lạm dụng, ngưỡng không phù hợp, client retry lỗi hoặc nhiều người bị gom chung khóa. Chỉ tăng ngưỡng mà không xem nguyên nhân có thể che vấn đề thiết kế.
+High 429 rates can indicate abuse, miscalibrated thresholds, buggy client retry loops, or many users sharing one key. Simply raising thresholds without investigating causes can mask design flaws.
 
-Cần quan sát các nhóm người dùng có chung mạng, tenant lớn và các hành vi burst hợp lệ. Mục tiêu là ngân sách bảo vệ rủi ro được đặc tả trong khi vẫn đáp ứng hợp đồng phục vụ, không phải tối đa hóa số request bị chặn.
+Monitor user groups sharing networks, large tenants, and legitimate burst patterns. The goal is maintaining risk-driven budgets while meeting service contracts, not maximizing blocked request counts.
 
-### 12.3. Thay đổi cấu hình không được ngẫu nhiên cấp ngân sách mới
+### 12.3. Configuration changes must not accidentally grant fresh budgets
 
-Khi đổi dung lượng hoặc tốc độ nạp, phải quyết định cách chuyển trạng thái bucket đang tồn tại. Đổi tên policy khiến mọi khóa trở thành mới và đầy có thể tạo một đợt cấp lại burst ngoài dự kiến.
+When changing capacity or refill rate, decide how existing bucket states transition. Renaming a policy so every key appears new and full can trigger an unexpected burst reset.
 
-Nếu sản phẩm muốn chủ động cấp lại ngân sách khi thay policy, đó phải là hành vi có chủ ý. Triển khai luân phiên nhiều phiên bản cần tránh việc caller nhận riêng ngân sách từ từng phiên bản trong thời gian chuyển tiếp nếu hợp đồng không cho phép.
+If the product intentionally wants to reset budgets on policy updates, make that explicit. Rolling deployments across versions must avoid letting callers draw separate budgets from each version during rollout if the contract forbids it.
 
-## 13. Hồ sơ yêu cầu mẫu
+## 13. Sample requirement profile
 
-Một hồ sơ có thể dùng để thiết kế và nghiệm thu API tìm kiếm:
+A profile usable for designing and accepting the search API:
 
 ```text
-Tài sản cần bảo vệ:
-  Năng lực truy vấn và khả năng phục vụ công bằng giữa các chủ thể.
+Asset to protect:
+  Query capacity and fair availability across principals.
 
-Hành động:
-  requirement.search qua mọi route được ánh xạ tới nhóm hành động này.
+Action:
+  requirement.search across all routes mapped to this action group.
 
-Phạm vi đếm:
-  Mỗi tenant/subject đã được xác minh, trên toàn cụm phục vụ.
+Counting scope:
+  Per verified tenant/subject, across the entire serving cluster.
 
-Ngân sách:
-  Token bucket đầy lúc khởi tạo; dung lượng 20; nạp 10 token/giây.
-  Mỗi request được chấp nhận tiêu thụ một token và không hoàn theo kết quả.
+Budget:
+  Token bucket full at init; capacity 20; refill 10 tokens/second.
+  Each accepted request consumes one token with no outcome-based refund.
 
-Thực thi:
-  Kiểm tra và tiêu thụ ngân sách trước truy vấn tìm kiếm.
-  Thao tác quyết định bảo đảm tính nguyên tử theo hợp đồng toàn cụm.
-  Từ chối không được tạo công việc tìm kiếm.
+Enforcement:
+  Check and consume budget prior to executing search queries.
+  Decision operation guarantees atomicity per cluster-wide contract.
+  Rejections must create zero search jobs.
 
-Phản hồi:
-  Vượt ngân sách trả 429 theo schema lỗi; hướng dẫn chờ khi tính được.
-  Lỗi limiter có hợp đồng riêng và không cấp ngân sách vô hạn.
+Responses:
+  Over-budget returns 429 per error schema; retry guidance when computable.
+  Limiter errors follow a dedicated contract without granting unbounded budget.
 
-Bằng chứng:
-  Cấu hình, nguồn danh tính, ranh giới thời gian, đồng thời, nhiều instance,
-  lỗi kho trạng thái, vòng đời bucket và số lần gọi công việc nghiệp vụ.
+Evidence:
+  Configuration, identity provenance, timing boundaries, concurrency, multi-instance,
+  state-store failures, bucket lifecycle, and business-work invocation counts.
 ```
 
-Rate limit đáp ứng mục tiêu khi ngân sách được áp dụng đúng cho hành động, danh tính và phạm vi đã công bố, kể cả lúc đồng thời hoặc có sự cố. Một yêu cầu bảo mật có thể kiểm chứng phải mô tả cả lượng công việc được chấp nhận lẫn điều gì không được xảy ra khi ngân sách không còn.
+Rate limiting fulfills its goal when budgets apply accurately to the published action, identity, and scope, even under concurrency or failures. Verifiable security requirements must describe both accepted work volumes and what must not happen once budget runs out.

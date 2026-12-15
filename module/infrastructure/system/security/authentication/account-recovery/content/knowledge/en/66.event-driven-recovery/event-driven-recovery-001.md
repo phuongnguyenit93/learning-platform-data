@@ -1,101 +1,101 @@
 # Recovery initiated event
 
-## 1. Sự kiện khởi tạo khôi phục biểu thị điều gì?
+## 1. What does a recovery initiated event represent?
 
-**Recovery initiated event** là sự kiện cho biết hệ thống đã ghi nhận bền vững một yêu cầu khôi phục tài khoản hợp lệ ở mức tiếp nhận nghiệp vụ. Trong bài học này, tên sự kiện được dùng là `RecoveryInitiated`.
+A **recovery initiated event** is an event indicating that the system has durably recorded a valid account recovery request at the business intake level. In this lesson, the event name used is `RecoveryInitiated`.
 
-Sự kiện mô tả một việc **đã xảy ra**: một hồ sơ khôi phục có định danh riêng đã được tạo và đưa vào trạng thái ban đầu. Nó không chứng minh người gửi là chủ tài khoản, không xác nhận bằng chứng danh tính đã đạt yêu cầu và không cấp quyền thay đổi mật khẩu, MFA, passkey hoặc thiết bị xác thực.
+The event describes something that **has happened**: a recovery record with its own identifier has been created and placed in the initial state. It does not prove the sender is the account owner, does not confirm that identity evidence has met requirements, and does not grant permission to change a password, MFA, passkey, or authentication device.
 
-Ví dụ, một người khai báo mất điện thoại chứa ứng dụng MFA. Sau các kiểm tra tiếp nhận cần thiết, Recovery Service ghi yêu cầu ở trạng thái `INITIATED` và ghi sự kiện tương ứng. Risk Service có thể dùng sự kiện để bắt đầu đánh giá; Notification Service có thể gửi cảnh báo đến kênh được phép; hệ thống kiểm toán có thể liên kết diễn biến. Những bước đó vẫn phải tuân thủ quyền và trạng thái hiện tại của yêu cầu.
+For example, a user reports losing the phone containing their MFA app. After the necessary intake checks, the Recovery Service records the request in the `INITIATED` state and records the corresponding event. The Risk Service can use the event to start an assessment; the Notification Service can send an alert to an authorized channel; the audit system can correlate the progression. Those steps must still comply with permissions and the current state of the request.
 
-Ba ý nghĩa cần tách rõ:
+Three meanings must be separated clearly:
 
-| Khái niệm | Ý nghĩa | Có cho phép khôi phục ngay không? |
+| Concept | Meaning | Does it allow immediate recovery? |
 |---|---|---|
-| Đã nhận HTTP request | Máy chủ nhận được một thông điệp từ bên ngoài | Không |
-| `RecoveryInitiated` | Một yêu cầu đã được tiếp nhận theo hợp đồng và lưu bền vững | Không |
-| `RecoveryApproved` hoặc một trạng thái cấp quyền tương đương | Các điều kiện nghiệp vụ cần thiết đã được đáp ứng theo chính sách | Chỉ cho phép các bước cụ thể được phê duyệt, không mặc nhiên tạo session đầy đủ |
+| HTTP request received | The server received a message from outside | No |
+| `RecoveryInitiated` | A request was accepted according to the contract and durably stored | No |
+| `RecoveryApproved` or an equivalent authorizing state | Required business conditions have been met according to policy | Only permits the specific approved steps, does not implicitly create a full session |
 
-Tên sự kiện không phải một chuẩn bắt buộc cho mọi hệ thống. Điều quan trọng là nhóm phát triển thống nhất chính xác điều kiện phát và điều kiện không phát. Nếu `RecoveryInitiated` ở một hệ thống có ý nghĩa khác, hợp đồng đó cần ghi rõ; không để consumer tự đoán từ tên.
+The event name is not a mandatory standard for every system. What matters is that the development team agrees precisely on the conditions under which it is emitted and not emitted. If `RecoveryInitiated` has a different meaning in a system, that contract must be documented explicitly; do not leave consumers to guess from the name.
 
-## 2. Ranh giới giữa lệnh, phản hồi công khai và sự kiện nội bộ
+## 2. Boundaries between commands, public responses, and internal events
 
-### 2.1. Lệnh yêu cầu một hành động, sự kiện ghi nhận kết quả
+### 2.1. Commands request an action; events record a result
 
-Một lệnh như `InitiateRecovery` yêu cầu Recovery Service thử khởi tạo hồ sơ. Dịch vụ có quyền kiểm tra, từ chối, gộp với hồ sơ hiện có hoặc tạo hồ sơ mới. `RecoveryInitiated` chỉ được tạo khi việc khởi tạo thực sự được ghi nhận.
+A command such as `InitiateRecovery` asks the Recovery Service to attempt to initiate a record. The service has the authority to validate, reject, merge with an existing record, or create a new record. `RecoveryInitiated` is only created when initiation is actually recorded.
 
 ```text
 InitiateRecovery
-    → kiểm tra điều kiện tiếp nhận
-    → tạo và lưu yêu cầu mới
-    → ghi RecoveryInitiated
+    → check intake conditions
+    → create and save new request
+    → record RecoveryInitiated
 ```
 
-Không cho phía trình duyệt tự phát một thông điệp mang tên `RecoveryInitiated` vào topic nội bộ rồi coi đó là sự thật nghiệp vụ. Một thông điệp có đúng cấu trúc JSON vẫn có thể đến từ nguồn không có quyền xác lập sự kiện.
+Do not allow the browser side to emit a message named `RecoveryInitiated` directly into an internal topic and treat it as a business fact. A message with valid JSON structure can still originate from a source that has no authority to establish the event.
 
-### 2.2. Phản hồi công khai không cần phản ánh mọi chi tiết nội bộ
+### 2.2. Public responses do not need to reflect every internal detail
 
-Biểu mẫu khôi phục có thể trả một thông điệp chung như:
+The recovery form can return a generic message such as:
 
-> Nếu thông tin phù hợp với tài khoản đủ điều kiện, hướng dẫn sẽ được gửi qua kênh đã đăng ký.
+> If the information matches an eligible account, instructions will be sent through a registered channel.
 
-Đối với đầu vào không ánh xạ được đến tài khoản hoặc không đáp ứng điều kiện tiếp nhận, hệ thống có thể không tạo hồ sơ khôi phục thật. Khi đó không nên tạo một `RecoveryInitiated` giả chỉ để phản hồi công khai giống nhau.
+For inputs that cannot be mapped to an account or do not meet intake conditions, the system may not create a real recovery record. In that case, do not create a fake `RecoveryInitiated` just to make public responses look uniform.
 
-Nếu cần theo dõi mọi lần gửi biểu mẫu, có thể dùng dữ liệu chống lạm dụng hoặc một sự kiện tiếp nhận khác với hợp đồng riêng, chẳng hạn `RecoverySubmissionObserved`. Nó không được consumer hiểu là có tài khoản thật hoặc có yêu cầu đã được chấp nhận.
+If all form submissions need to be tracked, use anti-abuse data or a different intake observation event with its own contract, such as `RecoverySubmissionObserved`. Consumers must not interpret it as meaning a real account exists or a request has been accepted.
 
-Bảo vệ khỏi dò tài khoản phải xem xét đồng thời nội dung, mã HTTP, cấu trúc, thời gian phản hồi và giới hạn tần suất. Việc một sự kiện chỉ lưu nội bộ không tự loại bỏ rò rỉ ở API, log hỗ trợ hoặc trang kiểm tra trạng thái.
+Account enumeration protection must consider content, HTTP status codes, structure, response timing, and rate limiting together. Keeping an event strictly internal does not by itself eliminate leaks in APIs, support logs, or status check pages.
 
-### 2.3. Khởi tạo không mặc nhiên làm thay đổi yếu tố xác thực
+### 2.3. Initiation does not implicitly alter authentication factors
 
-Khi một yêu cầu được tạo, hệ thống có thể bắt đầu đánh giá rủi ro hoặc quy trình xác minh. Không nên để một consumer suy ra rằng cần tự gỡ MFA, đổi email, tạo mật khẩu tạm hoặc thu hồi tất cả session chỉ từ sự kiện này.
+When a request is created, the system may begin a risk assessment or verification workflow. A consumer should not infer that it needs to automatically remove MFA, change email, create a temporary password, or revoke all sessions from this event alone.
 
-Đặc biệt, người chưa đăng nhập thường có thể bắt đầu luồng quên mật khẩu. Nếu mọi lần khởi tạo đều tự khóa tài khoản hoặc thu hồi mọi session, kẻ biết địa chỉ email có thể gây gián đoạn cho người khác. Những hành động bảo vệ có ảnh hưởng đến truy cập phải dựa trên quyết định có thẩm quyền và điều kiện cụ thể.
+In particular, unauthenticated users can often start a forgot-password flow. If every initiation automatically locks the account or revokes all sessions, an attacker who knows an email address can cause disruption for others. Protective actions that affect access must be based on an authoritative decision and specific conditions.
 
-## 3. Khi nào được phát `RecoveryInitiated`?
+## 3. When may `RecoveryInitiated` be emitted?
 
-Trong hợp đồng minh họa của bài học, sự kiện chỉ tồn tại sau khi đáp ứng các điều kiện sau:
+In this lesson's illustrative contract, the event exists only after the following conditions are met:
 
-1. Yêu cầu đã qua kiểm tra cấu trúc và các kiểm soát tiếp nhận áp dụng cho luồng đó.
-2. Tài khoản và phạm vi tổ chức đã được giải quyết bởi thành phần có thẩm quyền, không lấy nguyên một `accountId` tùy ý từ client để tin ngay.
-3. Chính sách tiếp nhận đã quyết định tạo hồ sơ mới, thay vì từ chối hoặc trả lại hồ sơ đang tồn tại.
-4. Hồ sơ có `requestId`, trạng thái `INITIATED`, thời điểm khởi tạo từ máy chủ và phiên bản đầu tiên.
-5. Hồ sơ và bản ghi sự kiện cần phát đã commit trong cùng giao dịch lưu trữ, theo thiết kế outbox.
+1. The request has passed structural validation and the intake controls applicable to that flow.
+2. The account and organization scope have been resolved by an authoritative component, rather than taking an arbitrary `accountId` straight from the client and trusting it immediately.
+3. The intake policy has decided to create a new record, rather than rejecting or returning an existing record.
+4. The record has a `requestId`, the `INITIATED` state, a server-assigned initiation timestamp, and the first version.
+5. The record and the outbox event record to be emitted have committed in the same storage transaction, following the outbox design.
 
-“Đủ điều kiện tiếp nhận” không có nghĩa mọi bước xác minh đã hoàn tất. Những đánh giá đắt hoặc bất đồng bộ có thể chạy sau đó, miễn là trạng thái ban đầu và consumer không diễn giải chúng thành kết quả phê duyệt.
+“Eligible for intake” does not mean every verification step is complete. Expensive or asynchronous assessments can run afterward, provided the initial state and consumers do not interpret them as an approval result.
 
-### Bảng quyết định minh họa
+### Illustrative decision table
 
-| Tình huống | Có tạo sự kiện khởi tạo mới không? | Giải thích |
+| Scenario | Create a new initiated event? | Explanation |
 |---|---|---|
-| Tạo thành công hồ sơ mới | Có | Sự kiện mô tả đúng hồ sơ vừa được lưu |
-| Giao dịch tạo hồ sơ bị rollback | Không phát ra broker như sự kiện đã xảy ra | Không có trạng thái bền vững để consumer dựa vào |
-| Client retry cùng thao tác đã tạo thành công | Không tạo sự kiện nghiệp vụ mới cho cùng kết quả | Trả kết quả idempotent hoặc tiếp tục xử lý hồ sơ cũ |
-| Broker giao lại cùng sự kiện | Không phải lần khởi tạo mới | Consumer xử lý giao lặp |
-| Người dùng bổ sung bằng chứng cho hồ sơ đang mở | Không dùng lại `RecoveryInitiated` | Đây là một diễn biến khác của cùng hồ sơ |
-| Một hồ sơ cũ đã đóng và chính sách cho phép tạo hồ sơ mới | Có, với `requestId` mới | Hai yêu cầu có vòng đời và lịch sử khác nhau |
-| Đầu vào không có tài khoản tương ứng | Không theo hợp đồng của bài học | Không biến dữ liệu quan sát biểu mẫu thành hồ sơ thật |
+| Successfully created a new record | Yes | The event accurately describes the record just saved |
+| Record creation transaction rolled back | Do not publish to broker as an occurred event | There is no durable state for consumers to rely on |
+| Client retries the same operation that already succeeded | Do not create a new business event for the same outcome | Return an idempotent result or continue processing the existing record |
+| Broker redelivers the same event | Not a new initiation | Consumers handle duplicate delivery |
+| User submits additional evidence for an open record | Do not reuse `RecoveryInitiated` | This is a different progression of the same record |
+| An old record is closed and policy allows creating a new record | Yes, with a new `requestId` | Two requests have different lifecycles and histories |
+| Input has no corresponding account | No under this lesson's contract | Do not turn form observation data into a real record |
 
-Không phát sự kiện trước khi commit rồi hy vọng giao dịch sẽ thành công. Consumer có thể chạy rất nhanh và gửi cảnh báo hoặc khởi động công việc cho một yêu cầu thực tế không tồn tại.
+Do not emit the event before committing and hope the transaction succeeds. Consumers can run very quickly and send alerts or start work for a request that never actually existed.
 
-## 4. Các bất biến cần giữ
+## 4. Invariants to preserve
 
-**Mỗi hồ sơ có một lần khởi tạo về mặt nghiệp vụ.** Sự kiện này có định danh ổn định. Việc chuyển outbox hoặc broker thử lại không được tạo một `eventId` khác cho cùng bản ghi chỉ vì đang giao lại.
+**Each record has one business initiation.** This event has a stable identifier. Outbox relay or broker retries must not generate a different `eventId` for the same record merely because it is being redelivered.
 
-**Một lần khởi tạo không xác nhận danh tính người gửi.** Nếu người yêu cầu mới khai báo mất passkey, giá trị khai báo là thông tin đầu vào chưa được xác minh. Nó không có ý nghĩa rằng passkey thực sự bị mất hoặc tài khoản đã bị chiếm quyền.
+**An initiation does not verify the sender's identity.** If the requester merely declares a lost passkey, the declared value is unverified input. It does not mean the passkey was actually lost or the account was compromised.
 
-**Sự kiện không cấp quyền hành động.** Biết `requestId`, `eventId` hoặc nhận được sự kiện không cho phép đặt mật khẩu mới. Việc tiêu thụ một capability khôi phục hoặc thực hiện chuyển trạng thái phải qua kiểm tra riêng.
+**The event grants no authority to act.** Knowing `requestId`, `eventId`, or receiving the event does not authorize setting a new password. Consuming a recovery capability or performing a state transition must go through separate checks.
 
-**Phiên bản trạng thái đi theo hồ sơ.** Với hợp đồng của bài học, `aggregateVersion = 1` là phiên bản khởi tạo. Các chuyển trạng thái tiếp theo tăng phiên bản theo quy tắc của aggregate; không tăng phiên bản chỉ vì broker giao lại.
+**State version follows the record.** Under this lesson's contract, `aggregateVersion = 1` is the initial version. Subsequent state transitions increment the version according to the aggregate's rules; do not increment the version merely because the broker redelivers.
 
-**Dữ liệu thời gian có ý nghĩa cụ thể.** `initiatedAt` là thời điểm nghiệp vụ ghi nhận khởi tạo bằng đồng hồ máy chủ. Thời điểm relay thực sự gửi và thời điểm consumer nhận là các mốc khác; không thay `initiatedAt` bằng thời điểm retry.
+**Timestamps have specific meanings.** `initiatedAt` is the business time when initiation was recorded using the server clock. The time the relay actually sends and the time the consumer receives are different milestones; do not overwrite `initiatedAt` with a retry timestamp.
 
-**Consumer chỉ hành động trong quyền của mình.** Risk Service đánh giá rủi ro; Notification Service gửi cảnh báo; hệ thống kiểm toán lưu dấu. Không consumer nào được tự nhận thêm quyền đổi thông tin xác thực vì nó nghe được sự kiện.
+**Consumers act only within their authority.** The Risk Service evaluates risk; the Notification Service sends alerts; the audit system records trails. No consumer may assume additional authority to change credentials just because it heard the event.
 
-Những bất biến này cần được thực thi bằng quyền truy cập, giao dịch, ràng buộc dữ liệu và quy tắc chuyển trạng thái. Viết chúng trong tài liệu mà không có cơ chế tương ứng chưa đủ để bảo vệ tài khoản.
+These invariants must be enforced through access permissions, transactions, data constraints, and state transition rules. Writing them in documentation without corresponding mechanisms is not enough to protect accounts.
 
-## 5. Thiết kế hợp đồng dữ liệu
+## 5. Data contract design
 
-Một sự kiện khởi tạo nên đủ thông tin để consumer định tuyến và liên kết công việc, nhưng không mang toàn bộ hồ sơ danh tính.
+An initiated event should contain enough information for consumers to route and correlate work, without carrying the entire identity profile.
 
 ```json
 {
@@ -120,183 +120,183 @@ Một sự kiện khởi tạo nên đủ thông tin để consumer định tuy�
 }
 ```
 
-### Ý nghĩa các nhóm field
+### Meaning of field groups
 
-| Field | Vai trò | Điều không nên suy ra |
+| Field | Role | What must not be inferred |
 |---|---|---|
-| `eventId` | Định danh sự kiện ổn định cho theo dõi và chống trùng | Không phải token truy cập |
-| `eventType`, `schemaVersion` | Xác định ý nghĩa và cấu trúc hợp đồng | Không thay thế xác thực nguồn phát |
-| `producer` | Khai báo nguồn nghiệp vụ theo hợp đồng | Chuỗi trong JSON không tự chứng minh nguồn gốc |
-| `tenantRef` | Giới hạn phạm vi tổ chức khi hệ thống có nhiều tenant | Không tin nếu chỉ do client nhập |
-| `aggregateId`, `requestId` | Liên kết về đúng hồ sơ khôi phục | Không cấp quyền đọc hồ sơ |
-| `aggregateVersion` | Phiên bản chuyển trạng thái mà sự kiện mô tả | Không phải số lần giao hoặc số lần retry |
-| `occurredAt`, `initiatedAt` | Mốc nghiệp vụ từ máy chủ; trong ví dụ chúng trùng nhau | Không phải bằng chứng thời gian giao thành công |
-| `correlationId` | Liên kết các công việc cùng một luồng | Không phải định danh phiên đăng nhập |
-| `causationId` | Liên kết lệnh hoặc sự kiện gây ra diễn biến này | Không phải bằng chứng người dùng đã chấp thuận |
-| `accountRef` | Tham chiếu nội bộ để định tuyến công việc có quyền | Không có nghĩa danh tính người yêu cầu đã được xác minh |
-| `declaredLoss` | Loại mất mát do người yêu cầu khai báo, đã chuẩn hóa | Không xác nhận thiết bị hoặc yếu tố thực tế đã mất |
-| `initiationChannel` | Ngữ cảnh tiếp nhận được máy chủ gán | Không thể hiện mức xác thực hay mức tin cậy bằng chính tên kênh |
+| `eventId` | Stable event identifier for tracking and deduplication | Not an access token |
+| `eventType`, `schemaVersion` | Identify the meaning and structure of the contract | Does not replace producer authentication |
+| `producer` | Declares the business source per the contract | A string in JSON does not prove origin on its own |
+| `tenantRef` | Scopes the organization when the system is multi-tenant | Do not trust if supplied only by the client |
+| `aggregateId`, `requestId` | Link back to the exact recovery record | Does not grant permission to read the record |
+| `aggregateVersion` | State transition version described by the event | Not a delivery count or retry count |
+| `occurredAt`, `initiatedAt` | Server-assigned business milestones; identical in this example | Not proof of successful delivery time |
+| `correlationId` | Correlates work across the same flow | Not a login session identifier |
+| `causationId` | Links the command or event that caused this progression | Not proof of user consent |
+| `accountRef` | Internal reference to route authorized work | Does not mean the requester's identity has been verified |
+| `declaredLoss` | Normalized loss type declared by the requester | Does not confirm the device or factor was actually lost |
+| `initiationChannel` | Intake context assigned by the server | Does not express authentication strength or trust level by channel name alone |
 
-`aggregateId` và `data.requestId` được lặp để minh họa envelope và payload. Nếu chọn cách này, phải kiểm tra chúng khớp nhau. Cũng có thể thiết kế chỉ giữ một nơi duy nhất; không tạo hai nguồn sự thật có thể mâu thuẫn.
+`aggregateId` and `data.requestId` are repeated to illustrate the envelope and payload. If this approach is chosen, verify that they match. Alternatively, design it to appear in only one place; do not create two sources of truth that can conflict.
 
-Không phải mọi consumer đều cần `accountRef` hoặc `declaredLoss`. Có thể dùng hợp đồng tích hợp được lọc theo đối tượng nhận hoặc một resolver có quyền hẹp. Một topic chung cho mọi thành phần không phải lý do để nhét dữ liệu nhạy cảm vào payload.
+Not every consumer needs `accountRef` or `declaredLoss`. You can use audience-filtered integration contracts or a narrowly scoped resolver. A shared topic for all components is not a reason to stuff sensitive data into the payload.
 
-### Những dữ liệu nên tránh đưa vào sự kiện chung
+### Data to avoid putting in shared events
 
-- Mật khẩu, OTP, mã khôi phục hoặc token đặt lại mật khẩu.
-- Seed MFA, private key hoặc vật liệu bí mật của thông tin xác thực.
-- Ảnh giấy tờ, bản ghi nhận dạng sinh trắc học hay câu trả lời xác minh đầy đủ.
-- Toàn bộ cookie, bearer token, header xác thực hoặc fingerprint thiết bị chưa lọc.
-- Văn bản khai báo tự do có thể chứa thông tin cá nhân hoặc nội dung không an toàn cho log.
+- Passwords, OTPs, recovery codes, or password reset tokens.
+- MFA seeds, private keys, or credential secret material.
+- Identity document images, biometric templates, or full verification answers.
+- Raw cookies, bearer tokens, authentication headers, or unfiltered device fingerprints.
+- Free-form user text that may contain personal information or content unsafe for logs.
 
-`accountRef` vẫn có thể liên kết với một cá nhân, dù không phải email ở dạng rõ. Dữ liệu được thay bằng ID vẫn cần kiểm soát truy cập, thời gian lưu và mục đích sử dụng.
+`accountRef` can still be linked to an individual even if it is not a plaintext email. Data replaced with IDs still requires access controls, retention limits, and usage restrictions.
 
-## 6. Phát hành bền vững bằng transactional outbox
+## 6. Durable publishing with transactional outbox
 
-Vấn đề thường gặp là ghi cơ sở dữ liệu và gửi broker là hai thao tác riêng:
+A common problem is that writing to the database and sending to the broker are two separate operations:
 
 ```text
-Cách dễ lỗi A:
-  lưu yêu cầu → commit → gửi broker
-  Nếu tiến trình dừng trước khi gửi, yêu cầu tồn tại nhưng sự kiện có thể bị mất.
+Error-prone approach A:
+  save request → commit → send to broker
+  If the process stops before sending, the request exists but the event may be lost.
 
-Cách dễ lỗi B:
-  gửi broker → lưu yêu cầu → commit
-  Nếu giao dịch rollback, consumer đã thấy một sự kiện không có hồ sơ tương ứng.
+Error-prone approach B:
+  send to broker → save request → commit
+  If the transaction rolls back, consumers already saw an event with no corresponding record.
 ```
 
-Transactional outbox giải quyết khoảng trống giữa thay đổi nghiệp vụ và ý định phát sự kiện bằng cách ghi cả hai trong cùng một giao dịch cục bộ.
+The transactional outbox bridges the gap between the business change and the intent to emit an event by writing both in the same local transaction.
 
 ```text
 BEGIN TRANSACTION
-  Nhận hoặc tra cứu kết quả của cùng lệnh theo cơ chế idempotency.
-  Nếu đã có kết quả: trả lại kết quả, không tạo thêm hồ sơ.
-  Nếu là lệnh mới:
-    - kiểm tra điều kiện nghiệp vụ cần nhất quán trong giao dịch;
-    - tạo RecoveryRequest ở INITIATED, version = 1;
-    - tạo RecoveryInitiated với eventId ổn định;
-    - ghi sự kiện vào outbox;
-    - lưu liên kết giữa lệnh và kết quả.
+  Receive or look up the result of the same command via the idempotency mechanism.
+  If a result already exists: return the result, do not create another record.
+  If it is a new command:
+    - check business conditions requiring consistency within the transaction;
+    - create RecoveryRequest in INITIATED, version = 1;
+    - create RecoveryInitiated with a stable eventId;
+    - write the event to the outbox;
+    - store the link between the command and the result.
 COMMIT
 ```
 
-Relay đọc bản ghi đã commit và chuyển đến broker. Nếu relay gửi xong nhưng chưa kịp đánh dấu đã gửi, bản ghi có thể được chuyển lại. Vì vậy, outbox giúp lưu ý định phát một cách bền vững nhưng không tự bảo đảm chỉ giao đúng một lần ở mọi thành phần.
+A relay reads committed records and forwards them to the broker. If the relay finishes sending but fails before marking the record as sent, the record may be redelivered. Thus, the outbox durably records the publishing intent but does not by itself guarantee exactly-once delivery across all components.
 
-Nếu một giao dịch chỉ tạo một hồ sơ, không được phát hiện trùng lệnh bằng cách “SELECT không thấy rồi INSERT” mà thiếu ràng buộc xử lý đồng thời. Hai request chạy cùng lúc vẫn có thể cùng thấy chưa tồn tại. Cần ràng buộc duy nhất, cơ chế claim/lock hoặc giao thức tương đương và xử lý xung đột rõ ràng.
+If a transaction creates only one record, do not detect duplicate commands via “SELECT not found then INSERT” without concurrency constraints. Two concurrent requests can still both see that it does not exist. Use unique constraints, a claim/lock mechanism, or an equivalent protocol with explicit conflict handling.
 
-Khóa idempotency phải có phạm vi hợp lý, chẳng hạn theo tenant, loại thao tác và chủ thể hoặc ngữ cảnh tiếp nhận được phép. Không dùng một khóa toàn cục do client chọn để trả kết quả khôi phục của người khác. Idempotency không thay thế phân quyền và cũng không ngăn kẻ tấn công tạo nhiều lệnh mới bằng các khóa khác nhau.
+Idempotency keys must be properly scoped, for example by tenant, operation type, and authorized subject or intake context. Do not use a global client-chosen key to return someone else's recovery result. Idempotency does not replace authorization and does not prevent an attacker from creating multiple new commands with different keys.
 
-## 7. Luồng phối hợp sau khi sự kiện được phát
+## 7. Coordination flow after the event is emitted
 
 ```mermaid
 sequenceDiagram
-    participant U as Người yêu cầu
+    participant U as Requester
     participant R as Recovery Service
-    participant D as Recovery DB và Outbox
+    participant D as Recovery DB and Outbox
     participant B as Broker
     participant K as Risk Service
     participant N as Notification Service
-    participant A as Hệ thống kiểm toán
+    participant A as Audit System
 
     U->>R: InitiateRecovery
-    R->>R: Kiểm tra tiếp nhận và phạm vi tài khoản
-    R->>D: Ghi hồ sơ INITIATED và RecoveryInitiated
-    D-->>R: Commit thành công
-    R-->>U: Phản hồi phù hợp quyền xem
-    D->>B: Relay sự kiện đã commit
+    R->>R: Validate intake and account scope
+    R->>D: Write INITIATED record and RecoveryInitiated
+    D-->>R: Commit succeeded
+    R-->>U: View-authorized response
+    D->>B: Relay committed event
     B-->>K: RecoveryInitiated
     B-->>N: RecoveryInitiated
     B-->>A: RecoveryInitiated
-    K->>K: Đánh giá theo quyền và trạng thái hiện hành
-    K-->>R: Kết quả đánh giá kèm ngữ cảnh phiên bản
-    N->>N: Chọn thông điệp và kênh được phép
-    A->>A: Ghi dấu theo dõi đã lọc dữ liệu
-    R->>R: Kiểm tra và quyết định chuyển trạng thái tiếp theo
+    K->>K: Evaluate per permissions and current state
+    K-->>R: Evaluation result with version context
+    N->>N: Select message and authorized channel
+    A->>A: Record filtered audit trail
+    R->>R: Validate and decide next state transition
 ```
 
-Các consumer độc lập có thể chạy ở những thời điểm khác nhau và không nhất thiết hoàn tất theo một thứ tự chung. Gửi email không cần có nghĩa Risk Service đã hoàn tất; Risk Service có kết quả không có nghĩa người dùng đã nhận cảnh báo.
+Independent consumers may run at different times and do not necessarily finish in a common order. Sending an email does not mean the Risk Service has finished; the Risk Service having a result does not mean the user has received an alert.
 
-Nếu một bước phụ thuộc kết quả bước khác, cần thể hiện điều kiện đó bằng trạng thái, lệnh tiếp theo hoặc một bộ điều phối có thẩm quyền. Không dùng thời gian chờ tùy ý giữa các consumer để giả lập một thứ tự nghiệp vụ.
+If one step depends on the result of another, express that condition using state, a follow-up command, or an authoritative coordinator. Do not use arbitrary wait timers between consumers to simulate a business ordering.
 
-## 8. Consumer cần xử lý sự kiện như thế nào?
+## 8. How should consumers process the event?
 
-Một consumer nên đi qua các bước kiểm tra nguồn gốc, hợp đồng, trùng lặp, quyền và tính phù hợp hiện tại trước khi tạo tác dụng nghiệp vụ.
+A consumer should go through origin verification, contract validation, deduplication, authorization, and current applicability checks before producing a business side effect.
 
-### 8.1. Xử lý bền vững trước khi xác nhận với broker
+### 8.1. Durable processing before acknowledging to the broker
 
-Với một tác dụng nằm trong cùng cơ sở dữ liệu consumer, có thể tổ chức giao dịch như sau:
+For a side effect within the consumer's own database, the transaction can be structured as follows:
 
 ```text
-Nhận sự kiện.
-Xác thực nguồn và kiểm tra hợp đồng.
+Receive event.
+Verify source and validate contract.
 
 BEGIN LOCAL TRANSACTION
-  Claim event bằng ràng buộc duy nhất (consumerName, eventId).
-  Nếu đã xử lý thành công: không tạo lại tác dụng.
-  Nếu chưa xử lý:
-    - kiểm tra điều kiện thuộc quyền consumer;
-    - lưu kết quả cục bộ hoặc tác vụ cần thực hiện;
-    - đánh dấu xử lý thành công cùng giao dịch.
+  Claim event using unique constraint (consumerName, eventId).
+  If already processed successfully: do not recreate the side effect.
+  If not yet processed:
+    - check conditions within the consumer's authority;
+    - save local result or pending task to execute;
+    - mark processing succeeded in the same transaction.
 COMMIT
 
-ACK với broker sau khi xử lý bền vững thành công.
+ACK to broker after durable processing succeeds.
 ```
 
-“Claim” ở đây là thao tác có tính nhất quán khi nhiều worker chạy đồng thời, không phải một lần kiểm tra trong bộ nhớ. Nếu giao dịch rollback thì việc đánh dấu đã xử lý cũng phải rollback. Nếu tiến trình dừng sau commit nhưng trước ACK, lần nhận lại được nhận diện nhờ trạng thái đã lưu.
+“Claim” here is a concurrency-safe operation across multiple concurrent workers, not an in-memory check. If the transaction rolls back, the processed marker must also roll back. If the process stops after commit but before ACK, redelivery is recognized from the persisted state.
 
-Nếu consumer cần gọi một nhà cung cấp bên ngoài, không thể coi lời gọi đó là một phần nguyên tử của giao dịch cơ sở dữ liệu thông thường. Nên ghi tác vụ hoặc outbox cục bộ rồi xử lý riêng, với cơ chế chống trùng và xử lý kết quả không xác định ở ranh giới bên ngoài.
+If a consumer needs to call an external provider, that call cannot be treated as an atomic part of a standard database transaction. Write a local task or local outbox entry and process it separately, with deduplication and handling for uncertain outcomes at the external boundary.
 
-Một consumer gửi thông báo có thể chống trùng theo hai lớp:
+A notification consumer can deduplicate in two layers:
 
-- `(consumerName, eventId)` để nhận diện giao lại cùng sự kiện.
-- `(requestId, notificationPurpose, recipientBinding, channel)` hoặc một khóa nghiệp vụ phù hợp để tránh tạo lặp cùng tác dụng khi nhiều nguồn hợp lệ cùng dẫn đến nó.
+- `(consumerName, eventId)` to detect redelivery of the same event.
+- `(requestId, notificationPurpose, recipientBinding, channel)` or a suitable business key to avoid duplicating the same effect when multiple valid paths lead to it.
 
-Khóa nghiệp vụ phải phân biệt được các cập nhật thực sự khác nhau. Không dùng chỉ `accountRef` để chống trùng vĩnh viễn, vì một tài khoản có thể có nhiều hồ sơ hợp lệ theo thời gian.
+The business key must distinguish genuinely different updates. Do not use only `accountRef` for permanent deduplication, because an account can have multiple valid records over time.
 
-### 8.2. Sự kiện lỗi không được mặc định thành khôi phục hợp lệ
+### 8.2. Malformed events must not default to valid recovery
 
-Nếu thiếu `requestId`, phiên bản schema chưa hỗ trợ hoặc loại khai báo không hợp lệ, consumer cần từ chối xử lý theo chính sách, ghi mã lỗi đã lọc dữ liệu và chuyển nơi xử lý lỗi thích hợp. Không đặt giá trị mặc định “đã xác minh” hoặc tự chọn phương thức khôi phục ít yêu cầu hơn.
+If `requestId` is missing, the schema version is unsupported, or the declared loss type is invalid, the consumer must reject processing per policy, log a filtered error code, and route to the appropriate error handling destination. Do not default to “verified” or fall back to a less strict recovery method.
 
-Phân biệt lỗi dữ liệu không thể xử lý bằng retry với lỗi hạ tầng tạm thời. Một JSON sai schema không trở nên hợp lệ khi thử lại hàng nghìn lần; một lỗi kết nối tạm thời cũng không nên bị bỏ qua như dữ liệu không hợp lệ.
+Distinguish unrecoverable data errors from transient infrastructure errors. Malformed JSON will not become valid after thousands of retries; a transient connection error should also not be discarded as invalid data.
 
-### 8.3. Nhận sự kiện không đồng nghĩa được đọc toàn bộ hồ sơ
+### 8.3. Receiving an event does not grant read access to the entire record
 
-Một consumer có thể cần dữ liệu bổ sung, nhưng API tra cứu vẫn phải kiểm tra danh tính dịch vụ, tenant, mục đích và phạm vi field. Quyền đọc topic không tự cấp quyền lấy bản chụp giấy tờ, token hoặc toàn bộ lịch sử session.
+A consumer may need additional data, but lookup APIs must still check service identity, tenant, purpose, and field scope. Permission to read a topic does not automatically grant permission to fetch identity document scans, tokens, or full session histories.
 
-## 9. Sự kiện đến muộn, sai thứ tự và quyết định cũ
+## 9. Late events, out-of-order events, and stale decisions
 
-### 9.1. Thứ tự trong một hồ sơ
+### 9.1. Ordering within a single record
 
-Partition theo `requestId` có thể hỗ trợ thứ tự cho các sự kiện của cùng hồ sơ khi broker và cách phát đáp ứng điều kiện tương ứng. Nó không tự bảo đảm thứ tự toàn hệ thống, giữa nhiều topic hoặc giữa hai hồ sơ cùng tài khoản.
+Partitioning by `requestId` can help preserve ordering for events of the same record when the broker and publishing path satisfy the corresponding conditions. It does not guarantee global ordering across the system, across multiple topics, or between two records for the same account.
 
-Giả sử một consumer đã biết yêu cầu được hủy ở phiên bản 3 rồi mới nhận lại `RecoveryInitiated` phiên bản 1. Consumer không được đặt projection về `INITIATED` hoặc mở lại yêu cầu. Nó có thể ghi nhận sự kiện lịch sử nếu cần, nhưng phải giữ trạng thái hiện hành đúng theo giao thức cập nhật projection.
+Suppose a consumer already knows a request was canceled at version 3 and then receives a redelivered `RecoveryInitiated` at version 1. The consumer must not reset the projection back to `INITIATED` or reopen the request. It can record the historical event if needed, while keeping the current state accurate according to the projection update protocol.
 
-Một `aggregateVersion` tăng không mặc nhiên yêu cầu consumer nhận đủ mọi số nguyên liên tiếp. Nếu topic chỉ chứa một số loại sự kiện, các khoảng trống phiên bản có thể hợp lệ. Chỉ dùng cơ chế chờ phiên bản liên tiếp khi hợp đồng stream bảo đảm có sự kiện tương ứng cho mọi bước đó; nếu cần, định nghĩa sequence riêng cho stream mà consumer thực sự nhận.
+An incrementing `aggregateVersion` does not automatically require the consumer to receive every consecutive integer. If a topic carries only certain event types, version gaps can be valid. Only wait for consecutive versions when the stream contract guarantees an event exists for every step; if needed, define a separate sequence for the stream the consumer actually receives.
 
-### 9.2. Đánh giá rủi ro có thể trở nên lỗi thời
+### 9.2. Risk assessments can become stale
 
-Một chuỗi tranh chấp thường gặp:
+A common race sequence:
 
 ```text
-T1: Hồ sơ được khởi tạo ở version 1.
-T2: Risk Service bắt đầu đánh giá từ ngữ cảnh version 1.
-T3: Chủ tài khoản phản đối; hồ sơ chuyển sang CANCELED.
-T4: Kết quả đánh giá cũ quay về và đề xuất cho phép tiếp tục.
+T1: Record is initiated at version 1.
+T2: Risk Service starts evaluation from version 1 context.
+T3: Account owner objects; record transitions to CANCELED.
+T4: Stale evaluation result returns and recommends allowing continuation.
 ```
 
-Recovery Service phải kiểm tra rằng kết quả còn áp dụng được trước khi thực hiện chuyển trạng thái. Có thể cần so sánh phiên bản hồ sơ, phiên bản dữ liệu bảo mật tài khoản, định danh lần đánh giá và trạng thái kết thúc hiện tại. Kết quả cũ không được ghi đè một yêu cầu đã hủy chỉ vì nó được nhận sau cùng.
+The Recovery Service must check that the result is still applicable before performing a state transition. This may require comparing the record version, account security data version, evaluation identifier, and current terminal state. A stale result must not overwrite a canceled request merely because it arrived last.
 
-Kiểm tra trạng thái tại consumer rồi hành động sau đó vẫn có khoảng tranh chấp. Quyết định cuối cùng cần được kiểm tra trong thao tác có tính nhất quán tại thành phần sở hữu thay đổi, bằng cơ chế khóa, cập nhật có điều kiện hoặc giao thức phù hợp.
+Checking state at the consumer and acting later still leaves a race window. The final decision must be checked inside an atomic/consistent operation at the component owning the change, using locking, conditional updates, or an appropriate protocol.
 
-### 9.3. Nhiều hồ sơ cho cùng tài khoản
+### 9.3. Multiple records for the same account
 
-Hai `requestId` khác nhau có thể cùng liên quan một `accountRef`. Thứ tự riêng từng hồ sơ không ngăn chúng đồng thời xin gỡ MFA hoặc thay mật khẩu. Quy tắc về hồ sơ đang hoạt động, việc thay thế yêu cầu và xung đột trên thông tin xác thực phải được thực thi ở phạm vi tài khoản khi cần.
+Two different `requestId`s can relate to the same `accountRef`. Per-record ordering does not prevent them from concurrently requesting MFA removal or a password change. Rules regarding active records, request supersession, and credential conflicts must be enforced at the account scope when needed.
 
-`RecoveryInitiated` cung cấp dữ kiện để bắt đầu công việc, không giải quyết thay mọi ràng buộc trên tài khoản. Không chuyển quyền này sang một consumer chỉ vì nó tình cờ nhận sự kiện trước.
+`RecoveryInitiated` provides a fact to start work; it does not resolve all account-level constraints on its own. Do not delegate that authority to a consumer merely because it happened to receive the event first.
 
-## 10. Ví dụ Java: hợp đồng sự kiện bất biến
+## 10. Java example: immutable event contract
 
-Ví dụ dùng Java có hỗ trợ `record`, biểu diễn dữ liệu của một sự kiện đã được dịch vụ có thẩm quyền tạo. Nó không phải mã hoàn chỉnh để xác thực nguồn, ghi outbox hoặc phê duyệt khôi phục.
+This Java example uses `record` support to represent the data of an event already created by an authoritative service. It is not complete code for source authentication, outbox writing, or recovery approval.
 
 ```java
 import java.time.Instant;
@@ -356,115 +356,115 @@ public record RecoveryInitiated(
 }
 ```
 
-Các điểm quan trọng khi dùng mô hình này:
+Key points when using this model:
 
-- `declaredLoss` diễn tả lời khai đã chuẩn hóa. `MFA_DEVICE` không chứng minh người gửi đang sở hữu tài khoản hoặc thiết bị thật sự bị mất.
-- `SUPPORT_WORKFLOW` không tự có nghĩa nhân viên hỗ trợ đã xác minh xong danh tính. Kênh và kết quả xác minh là các khái niệm riêng.
-- Hợp đồng minh họa yêu cầu phiên bản đầu tiên là 1. Nếu hệ thống dùng quy tắc khác, phải thay hợp đồng nhất quán thay vì để producer và consumer hiểu khác nhau.
-- `eventId`, `requestId` và thời điểm khởi tạo được tạo một lần trong luồng nghiệp vụ, lưu cùng hồ sơ/outbox, rồi được dùng lại nguyên vẹn khi phát lại.
-- `record` giúp biểu diễn dữ liệu bất biến theo mô hình Java nhưng không chứng minh nguồn gốc hay tính đúng đắn của trạng thái nghiệp vụ.
-- `eventType()` và `schemaVersion()` biểu diễn giá trị hợp đồng. Adapter serialization cần ánh xạ envelope rõ ràng; không giả định mọi thư viện JSON tự kết xuất các method này theo cùng một cách.
+- `declaredLoss` expresses a normalized declaration. `MFA_DEVICE` does not prove the sender owns the account or that the device was actually lost.
+- `SUPPORT_WORKFLOW` does not by itself mean a support agent has finished verifying identity. Channel and verification outcome are separate concepts.
+- The illustrative contract requires the initial version to be 1. If a system uses a different rule, change the contract consistently rather than letting producers and consumers interpret it differently.
+- `eventId`, `requestId`, and initiation timestamp are created once in the business flow, stored alongside the record/outbox, and reused unchanged when republished.
+- `record` provides an immutable data representation in the Java model, but does not prove origin or business state correctness.
+- `eventType()` and `schemaVersion()` express contract values. Serialization adapters must map the envelope explicitly; do not assume every JSON library serializes these methods the same way.
 
-Điều kiện `aggregateVersion == 1` chỉ kiểm tra một bất biến của mô hình. Nó không chứng minh rằng hồ sơ đã commit, tenant hợp lệ hoặc bên tạo sự kiện có quyền. Những kiểm tra đó thuộc luồng nghiệp vụ, tầng tiếp nhận và cơ chế lưu trữ tương ứng.
+The `aggregateVersion == 1` check only validates one invariant of the model. It does not prove the record was committed, the tenant is valid, or the creator had authority. Those checks belong to the business flow, intake layer, and corresponding persistence mechanism.
 
-## 11. Xác thực nguồn phát và giới hạn dữ liệu
+## 11. Producer authentication and data boundaries
 
-### 11.1. Chuỗi `producer` không phải chứng cứ
+### 11.1. The `producer` string is not proof
 
-Một kẻ gửi JSON có thể tự đặt `producer = recovery-service`. Cần xác thực nguồn qua cơ chế của hạ tầng, phân quyền topic/API và danh tính workload. Nếu dùng chữ ký thông điệp, cần kiểm tra khóa, phạm vi nguồn phát và nội dung đã được xác thực theo giao thức.
+An attacker sending JSON can set `producer = recovery-service`. Origin must be authenticated via infrastructure mechanisms, topic/API authorization, and workload identity. If message signatures are used, verify keys, producer scope, and authenticated content according to the protocol.
 
-Chỉ Recovery Service hoặc thành phần được ủy quyền cụ thể mới được xác lập loại sự kiện này. Một công cụ hỗ trợ, dịch vụ phân tích hoặc client không được quyền phát sự kiện nghiệp vụ tùy ý chỉ vì có kết nối broker.
+Only the Recovery Service or an explicitly delegated component may establish this event type. A support tool, analytics service, or client has no authority to emit arbitrary business events merely because it can connect to the broker.
 
-Xác thực nguồn sự kiện cũng không xác thực người dùng cuối. Nguồn hợp lệ có thể đang ghi nhận một yêu cầu từ người chưa chứng minh được danh tính; consumer phải giữ nguyên sự phân biệt đó.
+Authenticating the event source also does not authenticate the end user. A valid source may be recording a request from someone who has not yet proven their identity; consumers must preserve that distinction.
 
-### 11.2. Tenant và định danh tài khoản phải được ràng buộc
+### 11.2. Tenant and account identifiers must be bound
 
-Trong hệ thống nhiều tenant, quyền phát và quyền xử lý cần phù hợp với `tenantRef`. Consumer không nên lấy tenant từ payload rồi bỏ qua phạm vi danh tính dịch vụ, cấu hình subscription hoặc quyền API tra cứu.
+In a multi-tenant system, publishing and processing permissions must align with `tenantRef`. Consumers should not take the tenant from the payload and bypass service identity scope, subscription configuration, or lookup API permissions.
 
-Khi dữ liệu tài khoản được giải quyết từ email, tên đăng nhập hoặc một tham chiếu client đưa lên, việc ánh xạ phải do thành phần có quyền thực hiện. Không cho phép một request khôi phục của tenant A tạo công việc trên tài khoản tenant B bằng cách thay field.
+When account data is resolved from an email, username, or client-submitted reference, the mapping must be performed by an authorized component. Never allow a recovery request from tenant A to spawn work on a tenant B account by changing a field.
 
-### 11.3. Broker và hàng đợi lỗi đều là nơi lưu dữ liệu
+### 11.3. Brokers and dead-letter queues are data stores
 
-Payload có thể được giữ lại, sao chép sang môi trường khác, đưa vào dead-letter queue hoặc tải vào công cụ quan sát. Vì thế cần kiểm soát đọc, thời gian lưu và dữ liệu được xuất theo đúng mục đích.
+Payloads may be retained, replicated to other environments, placed into dead-letter queues, or loaded into observability tools. Therefore, read access, retention periods, and exported fields must be controlled according to purpose.
 
-Không log nguyên sự kiện nếu payload hoặc phần mở rộng có thể mang dữ liệu nhạy cảm. Với schema sai, ghi tên field lỗi hoặc mã lỗi phù hợp thay vì đưa toàn bộ body không kiểm soát vào log. Một tham chiếu bí mật có khả năng đổi thành token cũng cần được đánh giá theo quyền sử dụng thực tế, không chỉ theo hình thức “đó chỉ là ID”.
+Do not log the entire event if the payload or extensions could carry sensitive data. For invalid schemas, log the failing field name or appropriate error code instead of dumping the full unvalidated body into logs. A secret reference capable of being exchanged for a token must also be evaluated by its actual usage privileges, not superficially dismissed as “just an ID”.
 
-## 12. Tiến hóa schema và phát lại sự kiện
+## 12. Schema evolution and event replay
 
-### 12.1. Thay đổi cấu trúc không được âm thầm đổi ý nghĩa
+### 12.1. Structural changes must not silently alter semantics
 
-Có thể thêm một field tùy chọn theo quy tắc tương thích đã công bố. Việc đổi ý nghĩa từ “yêu cầu đã được tạo” sang “danh tính đã xác minh” là thay đổi nghiệp vụ lớn, không nên giấu dưới cùng tên và phiên bản cũ.
+Optional fields may be added under published compatibility rules. Changing the meaning from “request was created” to “identity was verified” is a major business change that must not be hidden under the same name and old version.
 
-Consumer cần có chính sách với schema hoặc enum chưa hỗ trợ. Không tự ánh xạ một loại mất yếu tố mới sang phương thức có yêu cầu thấp hơn. Giá trị `UNSPECIFIED` trong ví dụ là một lựa chọn khai báo được định nghĩa, không phải chỗ đổ mọi dữ liệu sai vào để tiếp tục khôi phục.
+Consumers need a policy for unsupported schemas or enums. Do not map a new lost-factor type to a lower-assurance method automatically. The `UNSPECIFIED` value in the example is a defined declaration option, not a dumping ground for invalid data to keep recovery moving.
 
-Phân biệt ba loại phiên bản:
+Distinguish three kinds of versions:
 
-| Phiên bản | Mô tả |
+| Version | Description |
 |---|---|
-| `schemaVersion` | Hình dạng và hợp đồng dữ liệu của sự kiện |
-| `aggregateVersion` | Bước chuyển trạng thái mà sự kiện mô tả trong hồ sơ |
-| Phiên bản chương trình consumer | Bản triển khai đang diễn giải và xử lý sự kiện |
+| `schemaVersion` | Shape and data contract of the event |
+| `aggregateVersion` | State transition step the event describes in the record |
+| Consumer program version | Deployed version interpreting and handling the event |
 
-Nâng phiên bản consumer không làm sự kiện cũ trở thành một lần khởi tạo mới.
+Upgrading a consumer version does not turn an old event into a new initiation.
 
-### 12.2. Replay cần phân biệt dựng lại dữ liệu với tạo tác dụng bên ngoài
+### 12.2. Replay must distinguish rebuilding data from creating external side effects
 
-Đọc lại lịch sử để dựng projection không nên tự động gửi lại mọi cảnh báo, tạo token mới hoặc khởi động hàng loạt đánh giá có thể ảnh hưởng trạng thái tài khoản. Có thể dùng consumer riêng chỉ phục vụ dựng lại dữ liệu, hoặc một chế độ replay có giới hạn quyền và tác dụng rõ ràng.
+Reading history to rebuild projections should not automatically resend all alerts, create new tokens, or trigger batches of assessments that can affect account state. Use a dedicated consumer solely for rebuilding data, or a replay mode with clearly bounded permissions and effects.
 
-Nếu mục tiêu là xử lý lại một tác vụ thất bại thật sự, vẫn cần kiểm tra trạng thái hiện tại và tính hợp lệ của hành động. Một yêu cầu đã bị hủy hoặc đã hoàn tất không được mở lại vì hệ thống đang phát lại sự kiện khởi tạo từ nhiều ngày trước.
+If the goal is to reprocess a genuinely failed task, still check current state and action validity. A canceled or completed request must not be reopened because the system is replaying an initiation event from days ago.
 
-Dữ liệu chống trùng cũng có thời hạn lưu và giới hạn vận hành. Khi inbox cũ bị xóa hoặc backup được khôi phục, một sự kiện cũ có thể xuất hiện như chưa từng xử lý. Vì vậy, các hành động nhạy cảm vẫn cần bất biến và kiểm tra trạng thái ở nơi sở hữu quyết định, không phụ thuộc hoàn toàn vào việc inbox còn giữ `eventId` mãi mãi.
+Deduplication data also has retention limits and operational boundaries. When an old inbox is purged or a backup is restored, an old event can appear as never processed. Therefore, sensitive actions still need invariants and state checks at the decision owner, rather than relying solely on the inbox retaining `eventId` forever.
 
-### 12.3. Dùng sự kiện không đồng nghĩa dùng event sourcing
+### 12.3. Using events does not mean using event sourcing
 
-Hệ thống có thể lưu trạng thái hiện tại trong cơ sở dữ liệu và phát sự kiện tích hợp qua outbox. Khi đó broker hoặc một projection chậm không tự trở thành nguồn chuẩn của quyền khôi phục.
+A system can store current state in a database and emit integration events via an outbox. In that case, the broker or a lagging projection does not become the authoritative source of recovery authority.
 
-Nếu chọn event sourcing, cần thiết kế riêng quyền ghi stream, phiên bản, khôi phục aggregate và dữ liệu nhạy cảm trong lịch sử. Việc có một topic `RecoveryInitiated` không tự cung cấp đầy đủ những đặc tính đó.
+If choosing event sourcing, explicitly design stream write authority, versioning, aggregate reconstruction, and sensitive data in history. Simply having a `RecoveryInitiated` topic does not provide those properties automatically.
 
-## 13. Quan sát luồng khởi tạo mà không làm lộ tài khoản
+## 13. Observing the initiation flow without leaking accounts
 
-Những chỉ số hữu ích gồm độ trễ outbox, tuổi sự kiện chưa xử lý, số giao lặp, tỷ lệ lỗi schema, tỷ lệ tác vụ bị bỏ qua do trạng thái đã kết thúc và độ trễ từng consumer. Chúng giúp phân biệt “yêu cầu đã được lưu” với “các công việc sau khởi tạo đã chạy”.
+Useful metrics include outbox lag, age of unprocessed events, duplicate deliveries, schema error rates, tasks skipped due to terminal state, and per-consumer lag. They help distinguish “request was saved” from “post-initiation tasks have run”.
 
-Nhật ký có thể liên kết bằng `eventId`, `requestId`, `correlationId`, phiên bản và mã kết quả. Quyền tra cứu các định danh đó vẫn cần kiểm soát; người chỉ biết một ID không được tự xem hồ sơ khôi phục.
+Logs can be correlated by `eventId`, `requestId`, `correlationId`, version, and outcome code. Lookup permissions for those identifiers still need access control; someone who merely knows an ID must not be able to view the recovery record.
 
-Không dùng email, số điện thoại, token hoặc dữ liệu định danh đầy đủ làm nhãn metric. Không công khai dashboard nội bộ có số liệu theo từng tài khoản cho người dùng chưa đủ quyền. Công cụ hỗ trợ cần hiển thị đúng trạng thái, tránh nói “đã khôi phục” khi chỉ mới thấy sự kiện khởi tạo.
+Do not use email addresses, phone numbers, tokens, or full identifying data as metric labels. Do not expose internal dashboards with per-account metrics to unauthorized users. Support tools must display accurate states, avoiding saying “recovered” when only an initiated event has been observed.
 
-Nếu outbox tồn đọng, phản hồi “đã tiếp nhận” có thể vẫn đúng khi hồ sơ đã lưu, nhưng hệ thống cần phát hiện việc các bước tiếp theo chưa chạy. Cách xử lý quá hạn, thông báo cho người dùng và điều kiện cho phép tiếp tục thuộc chính sách nghiệp vụ; không giả định hàng đợi cuối cùng sẽ xử lý được nên mọi yêu cầu luôn có thể chờ vô hạn.
+If the outbox backs up, an “accepted” response may still be accurate when the record is saved, but the system needs to detect that subsequent steps have not run. Timeout handling, user notifications, and continuation conditions belong to business policy; do not assume queues will eventually drain so every request can wait indefinitely.
 
-## 14. Các tình huống học tập để kiểm chứng thiết kế
+## 14. Learning scenarios to verify the design
 
-| Tình huống | Hành vi mong đợi |
+| Scenario | Expected behavior |
 |---|---|
-| Giao dịch tạo hồ sơ rollback | Không có sự kiện khởi tạo được phát như một sự thật đã commit |
-| Hồ sơ và outbox đã commit, tiến trình ứng dụng dừng | Relay có thể phục hồi việc phát từ dữ liệu bền vững |
-| Relay gửi thành công rồi dừng trước khi đánh dấu | Consumer chịu được việc nhận lại cùng `eventId` |
-| Hai lần khởi tạo đồng thời dùng cùng khóa idempotency trong cùng phạm vi | Không tạo hai hồ sơ do kiểm tra trùng thiếu nhất quán |
-| Cùng tài khoản có hai yêu cầu với khóa khác nhau | Áp dụng chính sách số hồ sơ và xung đột; idempotency không tự giải quyết trường hợp này |
-| Người chưa đăng nhập khởi tạo luồng mất MFA | Không coi sự kiện là bằng chứng sở hữu tài khoản |
-| Notification Service nhận sự kiện | Chỉ tạo thông báo theo quyền, không tự gỡ MFA hoặc phát token |
-| Yêu cầu bị hủy trước khi kết quả risk quay về | Kết quả cũ không chuyển yêu cầu sang trạng thái được phép tiếp tục |
-| Consumer đã thấy trạng thái kết thúc rồi nhận lại sự kiện khởi tạo | Không hạ trạng thái về `INITIATED` hoặc mở lại hồ sơ |
-| Topic chỉ phát một số loại sự kiện nên có khoảng trống phiên bản | Không chờ vô hạn một phiên bản mà hợp đồng không bảo đảm sẽ xuất hiện |
-| Client giả field `producer` hoặc `tenantRef` | Bị kiểm soát bởi xác thực nguồn và phân quyền phạm vi |
-| Callback chuyển phát báo đã giao email | Không biến thành xác minh danh tính hoặc khôi phục thành công |
-| Dựng lại projection từ lịch sử | Không gửi lại cảnh báo và không tạo lại tác dụng nhạy cảm ngoài ý định |
-| Inbox hết thời hạn lưu rồi gặp lại sự kiện cũ | Bất biến nghiệp vụ vẫn ngăn khôi phục một hồ sơ đã đóng |
-| Đầu vào không khớp tài khoản | API giữ hành vi phù hợp chống dò tài khoản, không tạo sự kiện hồ sơ giả |
+| Record creation transaction rolls back | No initiation event is published as a committed fact |
+| Record and outbox committed, application process stops | Relay can recover publishing from durable data |
+| Relay sends successfully then stops before marking sent | Consumers tolerate receiving the same `eventId` again |
+| Two concurrent initiations use the same idempotency key in the same scope | Does not create two records due to inconsistent duplicate checks |
+| Same account has two requests with different keys | Apply open-record limits and conflict policy; idempotency alone does not solve this |
+| Unauthenticated user initiates a lost-MFA flow | Do not treat the event as proof of account ownership |
+| Notification Service receives the event | Creates notifications only per permissions; does not remove MFA or issue tokens |
+| Request is canceled before risk result returns | Stale result does not transition the request to an allowed continuation state |
+| Consumer already saw terminal state then receives initiated event again | Does not regress state to `INITIATED` or reopen the record |
+| Topic only emits certain event types so version gaps exist | Does not wait forever for a version the contract does not guarantee will appear |
+| Client spoofs `producer` or `tenantRef` fields | Controlled by source authentication and scope authorization |
+| Delivery callback reports email delivered | Does not turn into identity verification or successful recovery |
+| Rebuild projection from history | Does not resend alerts or recreate unintended sensitive side effects |
+| Inbox exceeds retention then encounters old event again | Business invariants still prevent recovering a closed record |
+| Input matches no account | API maintains anti-enumeration behavior, creates no fake record event |
 
-## 15. Những lỗi thiết kế cần nhận ra
+## 15. Design mistakes to recognize
 
-**Phát trước commit.** Consumer có thể tạo công việc cho một hồ sơ không bao giờ tồn tại. Cần liên kết trạng thái và ý định phát trong giao dịch bền vững.
+**Emitting before commit.** Consumers can start work for a record that never exists. State and publishing intent must be coupled in a durable transaction.
 
-**Dùng tên sự kiện như chứng cứ xác minh.** `RecoveryInitiated` chỉ chứng minh việc khởi tạo theo hợp đồng, không chứng minh ai đã gửi yêu cầu hoặc người đó có quyền đổi yếu tố xác thực.
+**Using the event name as verification evidence.** `RecoveryInitiated` only proves initiation per the contract; it does not prove who sent the request or that they have authority to change authentication factors.
 
-**Tạo `eventId` mới mỗi lần retry.** Cùng một diễn biến nghiệp vụ bị biến thành nhiều sự kiện khác nhau, làm consumer khó chống trùng và khiến nhật ký hiểu sai số lần khởi tạo.
+**Generating a new `eventId` on every retry.** The same business progression turns into multiple distinct events, making consumer deduplication difficult and skewing initiation counts in logs.
 
-**Đưa token vào payload chung để mọi consumer dùng thuận tiện.** Quyền nhìn thấy một thông báo nghiệp vụ bị mở rộng thành quyền sử dụng capability khôi phục. Cần giảm dữ liệu và cấp quyền theo mục đích cụ thể.
+**Putting tokens in a shared payload for consumer convenience.** Visibility into a business notification gets expanded into capability to execute recovery. Minimize data and grant purpose-specific permissions.
 
-**Cho sự kiện đến cuối cùng luôn thắng.** Một sự kiện khởi tạo đến muộn hoặc kết quả risk cũ có thể ghi đè trạng thái đã hủy. Cần kiểm tra phiên bản, điều kiện chuyển trạng thái và quyền tại nơi sở hữu thay đổi.
+**Letting the last-arriving event always win.** A late initiated event or stale risk result can overwrite a canceled state. Check version, transition conditions, and authority at the component owning the change.
 
-**Dùng retry hạ tầng để khởi tạo lại nghiệp vụ.** Giao lại sự kiện hoặc thử gọi broker không được tạo hồ sơ mới, đặt lại khoảng chờ hay phát hành lại token.
+**Using infrastructure retries to re-initiate business logic.** Event redelivery or broker call retries must not create new records, reset cooldowns, or reissue tokens.
 
-**Mặc định mọi consumer của sự kiện đều có quyền quản lý tài khoản.** Việc phân phối dữ liệu không phải cơ chế ủy quyền. Từng consumer chỉ được tạo những tác dụng nằm trong trách nhiệm và quyền của nó.
+**Assuming every consumer of the event has account management authority.** Data distribution is not an authorization mechanism. Each consumer may produce only the effects within its responsibility and permissions.
 
-Một sự kiện khởi tạo được thiết kế rõ giúp các thành phần bắt đầu công việc từ cùng một sự thật bền vững: yêu cầu khôi phục đã được ghi nhận. Khả năng nhận lặp, đến muộn hoặc phát lại phải được tính đến từ đầu, trong khi quyền xác minh danh tính, thay đổi thông tin xác thực và cấp session tiếp tục được kiểm tra bởi thành phần có thẩm quyền.
+A well-designed initiated event helps components start work from the same durable fact: a recovery request has been recorded. Duplicate delivery, late arrival, and replay must be accounted for from the outset, while identity verification, credential changes, and session issuance continue to be enforced by authoritative components.

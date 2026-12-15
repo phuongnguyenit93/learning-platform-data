@@ -1,36 +1,36 @@
-# Đặt password hoặc secret vào access token
+# Putting Passwords or Secrets into Access Tokens
 
-> **Chương:** Lỗi thường gặp  
-> **Phạm vi:** Bảo vệ access token trong OAuth 2.0/OIDC; tránh đưa password, client secret, API key, private key hoặc credential của hệ thống khác vào token.
+> **Chapter:** Common Errors  
+> **Scope:** Protecting access tokens in OAuth 2.0/OIDC; avoiding putting passwords, client secrets, API keys, private keys, or credentials of other systems into tokens.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao access token là credential để truy cập API, không phải nơi lưu password hoặc secret.
-2. Nhận diện dữ liệu nhạy cảm bị nhúng trong JWT payload, header, custom claim hoặc metadata của opaque token.
-3. Phân biệt claim phục vụ authorization như scope/role với credential có thể đăng nhập hoặc ký/xác thực.
-4. Thay thế việc truyền secret bằng scope, audience, workload identity, Secret Manager, token exchange hoặc cơ chế xác thực phù hợp.
-5. Xây dựng biện pháp xử lý khi secret đã bị phát hành trong token: thu hồi, rotate, giới hạn ảnh hưởng, rà soát log/cache và ngăn tái diễn.
+1. Explain why an access token is a credential for accessing an API, not a place to store passwords or secrets.
+2. Identify sensitive data embedded in a JWT payload, header, custom claim, or opaque token metadata.
+3. Distinguish authorization claims such as scope/role from credentials capable of logging in or signing/authenticating.
+4. Replace passing secrets with scopes, audiences, workload identity, a Secret Manager, token exchange, or an appropriate authentication mechanism.
+5. Establish remediation steps when a secret has already been issued in a token: revocation, rotation, blast radius containment, log/cache review, and recurrence prevention.
 
-## 1. Access token là credential, không phải credential container
+## 1. An Access Token Is a Credential, Not a Credential Container
 
-Access token là thông tin xác thực mà client trình cho resource server để truy cập tài nguyên được ủy quyền. Với bearer token, bên nào nắm được token thường có thể sử dụng token trong phạm vi quyền và thời hạn của nó. Vì vậy, bản thân access token đã là một credential nhạy cảm.
+An access token is authentication/authorization information that a client presents to a resource server to access authorized resources. For a bearer token, whoever possesses the token can typically use it within its granted permissions and lifetime. Therefore, the access token itself is already a sensitive credential.
 
-**Không đưa password hoặc secret có khả năng xác thực/ký vào access token.** Token chỉ nên chứa những thuộc tính tối thiểu resource server cần để xác minh nguồn phát hành, xác định audience, kiểm tra thời hạn và thực thi quyền đã cấp.
+**Do not put passwords or secrets capable of authenticating/signing into an access token.** A token should only contain the minimum attributes a resource server needs to verify the issuer, determine the audience, check expiration, and enforce granted permissions.
 
-Các giá trị sau là credential hoặc secret cần bảo vệ:
+The following values are credentials or secrets that must be protected:
 
-- Password người dùng, mật khẩu tài khoản dịch vụ và password quản trị.
-- OAuth client secret, API key, access key/secret key của cloud provider.
-- Private signing key, private TLS key, SSH private key và seed dùng tạo khóa.
-- Database password, message broker credential, webhook signing secret.
-- Refresh token hoặc credential dài hạn của hệ thống khác.
-- Session secret, recovery code, OTP seed và các giá trị có thể dùng để chiếm quyền tài khoản.
+- User passwords, service account passwords, and administrative passwords.
+- OAuth client secrets, API keys, and cloud provider access keys/secret keys.
+- Private signing keys, private TLS keys, SSH private keys, and seeds used to generate keys.
+- Database passwords, message broker credentials, and webhook signing secrets.
+- Refresh tokens or long-lived credentials of other systems.
+- Session secrets, recovery codes, OTP seeds, and values that can be used for account takeover.
 
-Một access token không trở thành an toàn chỉ vì nó được ký. Chữ ký bảo vệ tính toàn vẹn và xác thực nguồn phát hành theo khóa tin cậy; chữ ký không che giấu nội dung và không ngăn người có token sử dụng bearer credential.
+An access token does not become safe just because it is signed. A signature protects integrity and authenticates the issuer under a trusted key; a signature does not hide the contents and does not prevent someone who holds the token from using the bearer credential.
 
-### Token có thể đi qua nhiều nơi
+### A Token Can Travel Through Many Places
 
 ~~~mermaid
 flowchart LR
@@ -43,13 +43,13 @@ flowchart LR
     S --> K["Cache / queue / audit"]
 ~~~
 
-Nếu token chứa password, mọi nơi có thể quan sát hoặc lưu token trở thành một điểm rò rỉ password. Ngay cả khi các hệ thống downstream không cố ý đọc claim, token có thể xuất hiện trong log debug, trace, crash dump, reverse proxy, support bundle hoặc công cụ phân tích.
+If a token contains a password, every place that can observe or store the token becomes a password leakage point. Even if downstream systems do not intentionally read the claim, the token can appear in debug logs, traces, crash dumps, reverse proxies, support bundles, or analytics tools.
 
-## 2. Vì sao nhúng secret vào JWT nguy hiểm?
+## 2. Why Is Embedding Secrets into a JWT Dangerous?
 
-JWT thường được dùng dưới dạng JWS gồm header, payload và chữ ký. Header và payload được Base64URL-encode; encoding không phải mã hóa. Bất kỳ bên nào có token đều có thể giải mã payload để đọc claim mà không cần khóa ký.
+JWTs are commonly used in JWS form consisting of a header, payload, and signature. The header and payload are Base64URL-encoded; encoding is not encryption. Any party holding the token can decode the payload to read claims without needing the signing key.
 
-Ví dụ token sai:
+Example of a flawed token:
 
 ~~~json
 {
@@ -64,55 +64,55 @@ Ví dụ token sai:
 }
 ~~~
 
-Đây là thiết kế sai dù token có chữ ký hợp lệ. Client, browser extension, proxy, log collector hoặc người vận hành có thể đọc các claim này nếu họ lấy được token. Kẻ tấn công có thể trích secret rồi dùng trực tiếp với dịch vụ khác, kể cả sau khi access token đã hết hạn nếu secret gốc vẫn còn hiệu lực.
+This is a flawed design even if the token has a valid signature. Clients, browser extensions, proxies, log collectors, or operators can read these claims if they obtain the token. An attacker can extract the secret and use it directly against another service, even after the access token has expired if the underlying secret remains valid.
 
-### Những rủi ro chính
+### Key Risks
 
-1. **Lộ credential ngoài audience dự kiến:** access token dành cho Orders API có thể bị chuyển qua gateway, telemetry hoặc client; password/API key trong payload bị phơi bày cho các thành phần không cần biết.
-2. **Tăng blast radius:** token bị đánh cắp có thể giúp truy cập API theo scope, đồng thời làm lộ credential cho database, cloud hoặc hệ thống khác.
-3. **Sai vòng đời:** access token thường ngắn hạn, còn password hoặc API key có thể tồn tại lâu hơn. Hết hạn token không tự động vô hiệu hóa secret đã bị sao chép.
-4. **Khó thu hồi triệt để:** thu hồi JWT hoặc session không xóa bản sao password đã xuất hiện trong log, cache, trace, backup hay ticket hỗ trợ.
-5. **Vi phạm nguyên tắc least privilege:** một API chỉ cần biết người gọi có quyền đọc đơn hàng nhưng lại được nhận credential có thể truy cập một hệ thống khác.
-6. **Tạo đường replay:** người có token có thể trích secret rồi sử dụng ngoài flow OAuth dự kiến; việc rotate token không chắc đã chặn được credential bị trích.
-7. **Rủi ro tuân thủ và lưu trữ:** password/secret có thể bị sao chép vào hệ thống telemetry hoặc backup với quyền truy cập, thời hạn lưu và vị trí lưu không phù hợp.
+1. **Credential exposure outside the intended audience:** an access token intended for the Orders API may pass through a gateway, telemetry, or client; passwords/API keys in the payload are exposed to components that have no need to know them.
+2. **Increased blast radius:** a stolen token can grant API access according to its scope while simultaneously exposing credentials for databases, cloud, or other systems.
+3. **Mismatched lifecycle:** access tokens are typically short-lived, whereas passwords or API keys may persist much longer. Token expiration does not automatically invalidate a secret that has already been copied.
+4. **Difficult complete revocation:** revoking a JWT or session does not delete copies of the password that have already appeared in logs, caches, traces, backups, or support tickets.
+5. **Violation of the least privilege principle:** an API that only needs to know whether the caller has permission to read orders instead receives credentials capable of accessing another system.
+6. **Creation of replay paths:** a token holder can extract the secret and use it outside the intended OAuth flow; rotating the token will not necessarily block the extracted credential.
+7. **Compliance and storage risks:** passwords/secrets may be copied into telemetry or backup systems with inappropriate access permissions, retention periods, and storage locations.
 
-### Chữ ký không phải mã hóa
+### Signatures Are Not Encryption
 
-| Cơ chế | Bảo vệ điều gì? | Có che giấu secret trong payload không? |
+| Mechanism | What does it protect? | Does it hide secrets in the payload? |
 | --- | --- | --- |
-| Base64URL | Biểu diễn dữ liệu | Không |
-| JWS signature | Tính toàn vẹn và nguồn ký theo khóa tin cậy | Không |
-| JWE encryption | Mã hóa nội dung cho bên nhận phù hợp | Có thể che payload với bên không có khóa giải mã, nhưng không làm việc nhúng password trở thành thiết kế tốt |
-| Opaque token | Không công khai cấu trúc token cho client | Không bảo đảm secret an toàn ở authorization server, introspection, log hoặc nơi lưu token |
+| Base64URL | Data representation | No |
+| JWS signature | Integrity and signing origin under a trusted key | No |
+| JWE encryption | Encrypts content for the intended recipient | Can hide the payload from parties without the decryption key, but does not make embedding passwords a good design |
+| Opaque token | Does not expose token structure to the client | Does not guarantee secrets are safe at the authorization server, introspection, logs, or token storage |
 
-Ngay cả khi dùng JWE, credential vẫn bị nhân bản qua một hệ thống token có vòng đời, audience, quyền truy cập và cơ chế lưu trữ khác với hệ thống quản lý secret. Mã hóa có thể giảm khả năng đọc trái phép ở một số chặng, nhưng không sửa được sai mục đích, sai vòng đời hay blast radius.
+Even when using JWE, the credential is still replicated across a token system that has a different lifecycle, audience, access control, and storage mechanism than a secret management system. Encryption can reduce unauthorized reading at certain hops, but it does not fix the wrong purpose, wrong lifecycle, or blast radius.
 
-## 3. Phân biệt secret với claim phục vụ authorization
+## 3. Distinguishing Secrets from Authorization Claims
 
-Không phải mọi claim đều là secret. Access token thường cần mang thông tin giúp resource server ra quyết định. Cần phân biệt dữ liệu mô tả quyền với credential có thể được dùng để xác thực hoặc ký.
+Not every claim is a secret. Access tokens often need to carry information that helps a resource server make decisions. You must distinguish data describing permissions from credentials that can be used to authenticate or sign.
 
-| Dữ liệu | Mục đích | Có nên đưa vào access token? |
+| Data | Purpose | Should it be put in an access token? |
 | --- | --- | --- |
-| `iss` | Xác định issuer | Có, để resource server kiểm tra |
-| `sub` | Định danh chủ thể trong phạm vi issuer | Khi API cần nhận diện chủ thể; dùng định danh phù hợp |
-| `aud` | Xác định resource server nhận token | Có |
-| `exp`, `nbf`, `iat` | Giới hạn thời gian token | Có khi theo profile token |
-| `scope` | Quyền thao tác được cấp | Có, giới hạn đúng API và mục đích |
-| Role/permission | Thuộc tính phân quyền | Có thể có nếu cần, tránh quyền quá rộng |
-| `tenant_id` | Tenant context đã được xác minh | Có thể có nếu API cần và issuer cấp theo membership đáng tin |
-| Email/tên/số điện thoại | Thông tin cá nhân | Chỉ khi audience thật sự cần; ưu tiên giảm thiểu |
-| Password/client secret/API key | Credential có thể xác thực | Không |
-| Private key hoặc signing seed | Bí mật dùng ký/xác thực | Không |
-| Refresh token của hệ thống khác | Credential cấp quyền lâu dài | Không |
-| Database password/cloud secret | Credential hạ tầng | Không |
+| `iss` | Identifies the issuer | Yes, for the resource server to verify |
+| `sub` | Identifies the subject within the issuer's scope | When the API needs to identify the subject; use an appropriate identifier |
+| `aud` | Identifies the resource server receiving the token | Yes |
+| `exp`, `nbf`, `iat` | Restricts token time validity | Yes, according to the token profile |
+| `scope` | Granted operation permissions | Yes, scoped strictly to the API and purpose |
+| Role/permission | Authorization attributes | May be included if needed, avoiding overly broad permissions |
+| `tenant_id` | Verified tenant context | May be included if the API needs it and the issuer issues it based on trusted membership |
+| Email/name/phone number | Personal information | Only when the audience genuinely needs it; prefer minimization |
+| Password/client secret/API key | Credentials capable of authenticating | No |
+| Private key or signing seed | Secrets used for signing/authentication | No |
+| Refresh token of another system | Long-lived credential granting permissions | No |
+| Database password/cloud secret | Infrastructure credentials | No |
 
-Scope `orders.read` biểu thị quyền đọc đơn hàng; nó không phải password. Resource server kiểm tra scope rồi áp dụng authorization trên tài nguyên và tenant. Đừng thay scope bằng cách gửi password tới từng API để mỗi API tự đăng nhập thay người dùng.
+The scope `orders.read` represents permission to read orders; it is not a password. The resource server checks the scope and then enforces authorization on the resource and tenant. Do not replace scopes by sending a password to every API so each API can log in on the user's behalf.
 
-Một claim như `role=admin` cũng không phải secret theo nghĩa mật mã, nhưng có thể là thông tin nhạy cảm về quyền. Chỉ phát hành role khi API cần, giới hạn audience và thời gian token, đồng thời kiểm tra tenant/resource boundary. Không biến token thành hồ sơ người dùng hoặc kho thông tin nội bộ.
+A claim like `role=admin` is also not a secret in the cryptographic sense, but it can be sensitive permission information. Only issue roles when the API needs them, restrict the audience and token lifetime, and check tenant/resource boundaries. Do not turn a token into a user profile or an internal information store.
 
-### Access token tốt nên tối thiểu
+### A Good Access Token Should Be Minimal
 
-Ví dụ payload minh họa cho Orders API:
+Illustrative payload example for the Orders API:
 
 ~~~json
 {
@@ -126,87 +126,87 @@ Ví dụ payload minh họa cho Orders API:
 }
 ~~~
 
-Các claim trên chỉ được phát hành sau khi authorization server xác minh chủ thể, client, membership và quyền. Không nên copy trực tiếp tenant ID hoặc role do client tự gửi vào token.
+The claims above should only be issued after the authorization server verifies the subject, client, membership, and permissions. Do not directly copy a tenant ID or role sent by the client into the token.
 
-Resource server vẫn phải xác minh chữ ký, issuer, audience, thời gian và các claim bắt buộc. Sau đó nó kiểm tra scope, quyền trên tài nguyên và tenant boundary. Token hợp lệ không đồng nghĩa người gọi có quyền trên mọi object.
+The resource server must still verify the signature, issuer, audience, timestamps, and required claims. Then it checks the scope, resource permissions, and tenant boundary. A valid token does not mean the caller has permission on every object.
 
-## 4. Các tình huống thường dẫn đến lỗi
+## 4. Scenarios That Commonly Lead to This Error
 
-### 4.1. Đưa password người dùng vào access token
+### 4.1. Putting a User Password into an Access Token
 
-Lý do thường gặp: một microservice cần gọi dịch vụ cũ chỉ hỗ trợ đăng nhập bằng username/password, nên đội phát triển thêm password vào JWT để service downstream lấy ra.
+Common reason: a microservice needs to call a legacy service that only supports username/password login, so the development team adds the password to the JWT for the downstream service to extract.
 
-Hậu quả: mọi thành phần có token có thể đọc hoặc chuyển tiếp password; service downstream có thể log hoặc lưu credential; password có thể được dùng ngoài phạm vi API ban đầu.
+Consequence: every component holding the token can read or forward the password; downstream services may log or store the credential; the password can be used outside the original API scope.
 
-Cách sửa: xác thực người dùng tại Authorization Server/Identity Provider. Các API nhận access token và kiểm tra scope/audience. Nếu cần gọi hệ thống cũ, dùng backend integration có credential riêng được giữ trong Secret Manager, hoặc thiết kế cơ chế ủy quyền/token exchange phù hợp. Không truyền password người dùng giữa các microservice.
+Fix: authenticate the user at the Authorization Server/Identity Provider. APIs receive the access token and verify scope/audience. If a legacy system must be called, use a backend integration with its own credentials stored in a Secret Manager, or design an appropriate delegation/token exchange mechanism. Do not pass user passwords between microservices.
 
-### 4.2. Đưa OAuth client secret vào token
+### 4.2. Putting an OAuth Client Secret into a Token
 
-Lý do thường gặp: muốn resource server biết client secret để xác minh client gọi API.
+Common reason: wanting the resource server to know the client secret to verify the client calling the API.
 
-Hậu quả: client secret bị phân phối tới resource server và mọi nơi nhận access token. Client secret có thể cho phép kẻ tấn công giả mạo client tại token endpoint hoặc truy cập tài nguyên theo quyền của client.
+Consequence: the client secret is distributed to the resource server and everywhere the access token travels. A client secret can allow an attacker to impersonate the client at the token endpoint or access resources under the client's permissions.
 
-Cách sửa: client xác thực với Authorization Server tại token endpoint bằng phương thức được hỗ trợ và cấu hình an toàn. Resource server xác minh access token, audience, scope và các claim cần thiết; nó không cần biết client secret. Với client phù hợp, cân nhắc phương thức xác thực mạnh hơn như private_key_jwt hoặc mTLS theo kiến trúc và khả năng hỗ trợ.
+Fix: the client authenticates with the Authorization Server at the token endpoint using a supported, securely configured method. The resource server verifies the access token, audience, scope, and required claims; it does not need to know the client secret. For suitable clients, consider stronger authentication methods such as `private_key_jwt` or mTLS depending on architecture and support.
 
-### 4.3. Đưa API key của bên thứ ba vào token
+### 4.3. Putting a Third-Party API Key into a Token
 
-Lý do thường gặp: một service cần gọi payment, email, storage hoặc API của đối tác và muốn token mang theo API key.
+Common reason: a service needs to call a payment, email, storage, or partner API and wants the token to carry the API key.
 
-Hậu quả: credential của nhà cung cấp bị chia sẻ với client hoặc các service không cần dùng; một lần lộ token có thể làm lộ quyền trên hệ thống bên ngoài.
+Consequence: provider credentials are shared with clients or services that do not need them; a single token leak can expose permissions on external systems.
 
-Cách sửa: giữ API key trong Secret Manager/Vault tại service thực hiện tích hợp. Resource server xác minh quyền người dùng hoặc service; backend gọi nhà cung cấp bằng credential riêng. Nếu cần ủy quyền cho hành động cụ thể, truyền một quyền hoặc reference được kiểm soát, không truyền secret.
+Fix: keep the API key in a Secret Manager/Vault at the service performing the integration. The resource server verifies user or service permissions; the backend calls the provider using its own credential. If authorization for a specific action is needed, pass a controlled permission or reference, not a secret.
 
-### 4.4. Đưa database password hoặc cloud secret vào token
+### 4.4. Putting a Database Password or Cloud Secret into a Token
 
-Đây là dấu hiệu trộn lẫn authentication/authorization với quản lý cấu hình hạ tầng. API không cần biết password database để quyết định người dùng có quyền đọc đơn hàng. Kết nối database phải dùng identity/credential của workload và được quản lý ngoài access token.
+This is a sign of mixing authentication/authorization with infrastructure configuration management. An API does not need to know a database password to decide whether a user is allowed to read orders. Database connections must use workload identity/credentials and be managed outside access tokens.
 
-### 4.5. Đưa refresh token vào access token hoặc claim custom
+### 4.5. Putting a Refresh Token into an Access Token or Custom Claim
 
-Refresh token có thể cấp access token mới và thường có vòng đời dài hơn. Nếu nhúng refresh token của issuer hoặc hệ thống khác vào access token, một lần rò rỉ access token có thể kéo dài khả năng truy cập sau khi access token hết hạn. Refresh token phải được giữ trong đúng client/authorization server và được bảo vệ theo chính sách rotation, reuse detection, revocation và storage.
+A refresh token can obtain new access tokens and typically has a longer lifecycle. If a refresh token from the issuer or another system is embedded into an access token, a single access token leak can extend access after the access token expires. Refresh tokens must be kept in the appropriate client/authorization server and protected under rotation, reuse detection, revocation, and storage policies.
 
-### 4.6. Mã hóa token rồi cho rằng đã giải quyết
+### 4.6. Encrypting the Token and Assuming the Problem Is Solved
 
-JWE có thể giới hạn bên đọc payload, nhưng resource server/client có quyền giải mã vẫn nhận được secret. Nếu secret không cần cho API, việc mã hóa chỉ che giấu vấn đề khỏi các bên trung gian và làm tăng độ phức tạp key management. Hãy loại bỏ secret khỏi token trước, rồi mới chọn cơ chế ký/mã hóa phù hợp với yêu cầu bảo mật còn lại.
+JWE can restrict which parties can read the payload, but any resource server/client with decryption rights still receives the secret. If the secret is unnecessary for the API, encryption only hides the problem from intermediaries and adds key management complexity. Remove the secret from the token first, and only then choose signing/encryption mechanisms matching the remaining security requirements.
 
-## 5. Thay thế bằng thiết kế đúng
+## 5. Replacing with the Right Design
 
-Chọn giải pháp theo mục đích thực tế. Không có một loại token hoặc secret store nào thay thế mọi trường hợp.
+Choose the solution based on the actual purpose. No single token type or secret store replaces every use case.
 
-| Nhu cầu | Thiết kế phù hợp |
+| Need | Appropriate Design |
 | --- | --- |
-| Xác thực người dùng | Authorization Server/IdP xác thực password; API nhận access token |
-| Kiểm tra quyền API | Scope, audience, role/permission tối thiểu và authorization theo resource |
-| Service gọi service | Workload identity, client credentials hoặc cơ chế ủy quyền phù hợp; token có audience và scope riêng |
-| Gọi API bên thứ ba bằng API key | Backend giữ key trong Secret Manager/Vault; client không nhận key |
-| Kết nối database | Workload identity hoặc credential được quản lý riêng, cấp quyền tối thiểu và rotation |
-| Cần gọi API thay mặt người dùng | Token exchange/on-behalf-of theo hỗ trợ của authorization server; giới hạn audience và scope |
-| Cần kiểm tra trạng thái token | Introspection hoặc policy/revocation mechanism; không nhúng credential khác |
-| Cần chuyển một secret cho bên nhận cụ thể | Secret delivery channel riêng, xác thực bên nhận, giới hạn thời gian/lượt dùng và audit |
+| User authentication | Authorization Server/IdP authenticates the password; API receives an access token |
+| API permission checks | Minimal scope, audience, role/permission, and resource-level authorization |
+| Service-to-service calls | Workload identity, client credentials, or an appropriate delegation mechanism; token with dedicated audience and scope |
+| Calling third-party APIs with an API key | Backend keeps the key in Secret Manager/Vault; client never receives the key |
+| Database connections | Workload identity or separately managed credentials with least privilege and rotation |
+| Calling an API on behalf of a user | Token exchange/on-behalf-of as supported by the authorization server; restrict audience and scope |
+| Checking token status | Introspection or policy/revocation mechanism; do not embed other credentials |
+| Delivering a secret to a specific recipient | Dedicated secret delivery channel, recipient authentication, time/use limits, and auditing |
 
-### 5.1. Password được xử lý ở đâu?
+### 5.1. Where Should Passwords Be Handled?
 
-Password người dùng chỉ nên được gửi tới endpoint xác thực được thiết kế để nhận password qua TLS, theo flow được phép và chính sách bảo mật. Authorization Server xác minh password dựa trên verifier đã lưu; hệ thống không cần phát lại password cho resource server.
+User passwords should only be sent to an authentication endpoint designed to receive passwords over TLS, following allowed flows and security policies. The Authorization Server verifies the password against a stored verifier; the system does not need to replay the password to resource servers.
 
-Password lưu trữ phải được bảo vệ bằng password hashing chuyên dụng, có salt riêng và tham số phù hợp (ví dụ Argon2id theo hướng dẫn hiện hành). Không lưu password dạng plaintext hoặc mã hóa thuận nghịch để service khác lấy ra. Nếu hệ thống cũ yêu cầu password gốc ở mọi request, cần thiết kế migration để loại bỏ phụ thuộc đó thay vì nhân bản password qua token.
+Stored passwords must be protected with dedicated password hashing, a unique salt, and appropriate parameters (e.g., Argon2id per current guidance). Do not store passwords in plaintext or reversible encryption for other services to retrieve. If a legacy system requires the raw password on every request, plan a migration to eliminate that dependency rather than replicating the password through tokens.
 
-### 5.2. OAuth client secret
+### 5.2. OAuth Client Secrets
 
-Client secret dùng để client xác thực với Authorization Server tại token endpoint. Nó phải nằm trong cấu hình/secret store của backend confidential client, được cấp quyền đọc tối thiểu và rotate theo chính sách. Không đặt client secret trong:
+A client secret is used by a client to authenticate with the Authorization Server at the token endpoint. It must reside in the confidential client backend's configuration/secret store, have minimal read permissions, and be rotated according to policy. Do not place client secrets in:
 
-- Access token hoặc ID token.
-- JavaScript bundle, mobile app package hoặc source code public.
-- URL/query string, log, telemetry hay error message.
-- Config file được commit vào repository hoặc artifact chia sẻ rộng.
+- Access tokens or ID tokens.
+- JavaScript bundles, mobile app packages, or public source code.
+- URLs/query strings, logs, telemetry, or error messages.
+- Config files committed to a repository or widely shared artifacts.
 
-Public client như SPA/mobile app không thể giữ một secret tĩnh an toàn. Dùng Authorization Code Flow với PKCE theo hướng dẫn OAuth/OIDC hiện hành, không nhúng client secret vào ứng dụng hoặc token để giả lập confidential client.
+Public clients such as SPAs/mobile apps cannot keep a static secret safe. Use Authorization Code Flow with PKCE per current OAuth/OIDC guidance; do not embed a client secret into the application or token to simulate a confidential client.
 
-### 5.3. API key và credential hạ tầng
+### 5.3. API Keys and Infrastructure Credentials
 
-Backend gọi nhà cung cấp bên ngoài bằng API key được lấy từ Secret Manager. Chỉ service cần tích hợp mới được cấp quyền đọc secret. Ưu tiên workload identity/short-lived credential khi nhà cung cấp hỗ trợ, giới hạn scope/permission của key, đặt hạn sử dụng và rotation. Không gửi API key qua queue hoặc access token để worker khác tự lấy.
+The backend calls external providers using an API key retrieved from a Secret Manager. Only the service requiring the integration should be granted read access to the secret. Prefer workload identity/short-lived credentials when supported by the provider, restrict the key's scope/permissions, and set expiration and rotation. Do not send API keys over queues or access tokens for other workers to pick up.
 
-### 5.4. Token exchange và ủy quyền downstream
+### 5.4. Token Exchange and Downstream Delegation
 
-Khi service A nhận access token dành cho A nhưng cần gọi service B, không chuyển token có audience sai hoặc đưa credential hệ thống B vào claim. Có thể dùng token exchange/on-behalf-of nếu Authorization Server hỗ trợ:
+When service A receives an access token intended for A but needs to call service B, do not forward a token with the wrong audience or put system B's credentials into claims. You can use token exchange/on-behalf-of if supported by the Authorization Server:
 
 ~~~text
 Client -> Orders API:
@@ -222,25 +222,25 @@ Orders API -> Billing API:
   downstream access token
 ~~~
 
-Flow minh họa này cần cấu hình trust, client authentication, subject/actor semantics, audience và scope đúng theo profile được hỗ trợ. Token exchange tạo token có quyền giới hạn cho downstream; nó không phải cách chuyển password hoặc client secret.
+This illustrative flow requires configuring trust, client authentication, subject/actor semantics, audience, and scope properly according to the supported profile. Token exchange produces a token with restricted permissions for downstream; it is not a way to pass passwords or client secrets.
 
-### 5.5. Dùng Secret Manager/Vault
+### 5.5. Using a Secret Manager/Vault
 
-Một secret store phù hợp cần:
+An appropriate secret store should:
 
-- Mã hóa khi lưu và truyền, quản lý key mã hóa an toàn.
-- Phân quyền theo workload/service và secret cụ thể.
-- Audit lần đọc, thay đổi và rotation.
-- Hỗ trợ versioning/rotation và quy trình thu hồi.
-- Cấp credential ngắn hạn hoặc dynamic secret khi có thể.
-- Không ghi secret vào log, metric, trace, crash dump hay image/container layer.
-- Có quy trình backup/restore và kiểm soát truy cập tương ứng với mức nhạy cảm.
+- Encrypt at rest and in transit, with secure encryption key management.
+- Enforce permissions per workload/service and specific secret.
+- Audit reads, changes, and rotations.
+- Support versioning/rotation and revocation workflows.
+- Issue short-lived credentials or dynamic secrets where possible.
+- Never write secrets into logs, metrics, traces, crash dumps, or image/container layers.
+- Have backup/restore procedures and access controls commensurate with sensitivity.
 
-Access token có thể mang scope hoặc một định danh tham chiếu không nhạy cảm tới một policy/secret configuration nếu kiến trúc thật sự cần. Reference không được là bearer secret thay thế; server phải kiểm tra quyền và không cho client đổi reference để đọc secret tùy ý.
+An access token may carry a scope or a non-sensitive reference identifier to a policy/secret configuration if the architecture truly requires it. A reference must not act as a substitute bearer secret; the server must check permissions and prevent clients from swapping references to read arbitrary secrets.
 
-## 6. Ví dụ code: phát hành token không chứa secret
+## 6. Code Example: Issuing a Token Without Secrets
 
-Ví dụ Java/Spring minh họa cách tạo claim quyền cần thiết. Giả định các thông tin subject, audience, scope và tenant đã được xác minh từ nguồn tin cậy:
+A Java/Spring example illustrating how to build the required permission claims. Assumes subject, audience, scope, and tenant information have been verified from a trusted source:
 
 ~~~java
 JwtClaimsSet claims = JwtClaimsSet.builder()
@@ -260,13 +260,13 @@ String accessToken = jwtEncoder.encode(
 ).getTokenValue();
 ~~~
 
-Ví dụ cố ý không có `password`, `client_secret`, `api_key`, `private_key` hoặc database credential. Biến `pairwiseSubject` và `verifiedTenantId` phải đến từ quy trình xác thực/membership đã kiểm tra; không copy trực tiếp dữ liệu client gửi.
+The example intentionally omits `password`, `client_secret`, `api_key`, `private_key`, or database credentials. The variables `pairwiseSubject` and `verifiedTenantId` must come from a verified authentication/membership process; never copy client-supplied data directly.
 
-Resource server chỉ cần public key/JWKS của issuer đã cấu hình để xác minh chữ ký, cùng các validator issuer, audience, thời gian và profile token. Nó không cần private signing key của issuer và không cần client secret để đọc token.
+The resource server only needs the configured issuer's public key/JWKS to verify the signature, along with validators for issuer, audience, timestamps, and token profile. It does not need the issuer's private signing key and does not need a client secret to read the token.
 
-### Ví dụ kiểm tra claim không chứa trường cấm
+### Example Test Checking That Claims Do Not Contain Forbidden Fields
 
-Có thể viết test trên token payload được giải mã trong môi trường kiểm thử:
+You can write a test on the decoded token payload in a test environment:
 
 ~~~java
 @Test
@@ -285,109 +285,109 @@ void accessTokenDoesNotContainCredentialClaims() {
 }
 ~~~
 
-Đây là test regression bổ sung, không thay thế việc rà soát mọi đường phát hành token. Nếu hệ thống có nhiều loại token hoặc nhiều issuer, cần test theo từng profile/audience. Danh sách trường cấm cần khớp schema nội bộ và có thể mở rộng theo credential thực tế.
+This is an additional regression test, not a replacement for reviewing all token issuance paths. If the system has multiple token types or multiple issuers, test each profile/audience. The forbidden field list should match your internal schema and be expandable according to actual credentials.
 
-## 7. Phòng ngừa lộ secret trong toàn bộ vòng đời token
+## 7. Preventing Secret Exposure Across the Entire Token Lifecycle
 
-Ngay cả khi đã bỏ secret khỏi payload, access token vẫn là bearer credential và có thể bị lộ. Cần bảo vệ token và secret ở từng chặng:
+Even after removing secrets from the payload, an access token remains a bearer credential and can be leaked. Protect tokens and secrets at every stage:
 
-| Vị trí | Kiểm soát |
+| Location | Control |
 | --- | --- |
-| Authorization Server | Chỉ phát hành claim cần thiết; không log password/client secret; bảo vệ signing key |
-| Client/browser | Lưu token theo mô hình phù hợp; hạn chế XSS; không đưa token vào URL hoặc analytics |
-| API gateway/proxy | Redact Authorization header; không ghi request header đầy đủ |
-| Resource server | Không log token/claims nhạy cảm; kiểm tra issuer, audience, expiry, scope |
-| Queue/event | Không nhúng token/secret vào message; dùng workload identity hoặc reference có kiểm soát |
-| Cache | Không cache secret/token ở key hoặc value không bảo vệ; TTL và access control phù hợp |
-| APM/trace | Mask Authorization, cookie và payload nhạy cảm; tránh span attribute chứa credential |
-| Secret Manager | Phân quyền, audit, rotation và versioning |
-| CI/CD | Dùng secret injection an toàn; không in biến môi trường hoặc secret trong build log |
-| Backup/support bundle | Mã hóa, giới hạn truy cập, retention và quy trình xóa |
+| Authorization Server | Only issue necessary claims; do not log passwords/client secrets; protect signing keys |
+| Client/browser | Store tokens according to the appropriate model; mitigate XSS; do not put tokens in URLs or analytics |
+| API gateway/proxy | Redact the Authorization header; do not log full request headers |
+| Resource server | Do not log sensitive tokens/claims; verify issuer, audience, expiry, and scope |
+| Queue/event | Do not embed tokens/secrets in messages; use workload identity or controlled references |
+| Cache | Do not cache secrets/tokens in unprotected keys or values; use appropriate TTL and access control |
+| APM/trace | Mask Authorization, cookies, and sensitive payloads; avoid span attributes containing credentials |
+| Secret Manager | Access control, auditing, rotation, and versioning |
+| CI/CD | Use secure secret injection; do not print environment variables or secrets in build logs |
+| Backup/support bundle | Encryption, restricted access, retention, and deletion procedures |
 
-Access token nên có TTL phù hợp với mức rủi ro và được giới hạn audience/scope. DPoP hoặc mTLS sender-constrained access token có thể giảm nguy cơ token bị replay bởi bên khác trong một số kiến trúc, nhưng không cho phép đưa password hoặc API key vào token. Sender constraint bảo vệ việc sử dụng token; nó không biến token thành secret vault.
+Access tokens should have a TTL appropriate to the risk level and be restricted in audience/scope. DPoP or mTLS sender-constrained access tokens can reduce the risk of token replay by another party in some architectures, but they do not allow putting passwords or API keys into tokens. Sender constraint protects token usage; it does not turn a token into a secret vault.
 
-Refresh token cần rotation/reuse detection theo chính sách, lưu ở nơi phù hợp với loại client và thu hồi khi có dấu hiệu compromise. Không copy refresh token vào access token, log hoặc message bus.
+Refresh tokens require rotation/reuse detection per policy, storage appropriate to the client type, and revocation when compromise is suspected. Do not copy refresh tokens into access tokens, logs, or message buses.
 
-## 8. Nếu password hoặc secret đã bị phát hành trong token
+## 8. If a Password or Secret Has Already Been Issued in a Token
 
-Xử lý như một sự cố credential exposure, không chỉ là lỗi schema JWT. Việc xóa claim khỏi phiên bản token mới không thu hồi các bản sao cũ đã bị lưu.
+Treat this as a credential exposure incident, not merely a JWT schema bug. Removing the claim from new token versions does not revoke old copies that have already been stored.
 
-### Quy trình ứng phó
+### Incident Response Process
 
-1. **Ngăn phát hành mới:** sửa issuer/token builder để loại bỏ claim chứa secret; triển khai sau khi kiểm tra các client/resource server liên quan.
-2. **Xác định loại secret:** password người dùng, client secret, API key, private key, database credential hay refresh token. Mỗi loại có chủ sở hữu và quy trình rotation khác nhau.
-3. **Đánh giá phạm vi lộ:** issuer, audience, client, resource server, log, proxy, trace, cache, queue, crash report, support bundle và backup.
-4. **Rotate hoặc revoke secret:** đổi password/credential bị lộ, thu hồi client secret/API key cũ, thay khóa ký nếu private key bị lộ; phối hợp chủ sở hữu hệ thống liên quan.
-5. **Thu hồi token/session:** revoke refresh token/session và áp dụng cơ chế thu hồi access token phù hợp. Lưu ý JWT đã phát hành có thể còn hiệu lực đến khi hết hạn nếu resource server không kiểm tra trạng thái thu hồi.
-6. **Xóa/giới hạn bản sao:** xử lý log, cache, event, ticket, export và backup theo chính sách retention/incident; không xóa bằng cách phá vỡ bằng chứng cần bảo toàn.
-7. **Theo dõi lạm dụng:** rà soát truy cập bất thường vào hệ thống mà secret có thể mở khóa, trong phạm vi audit được phép.
-8. **Ngăn tái diễn:** thêm denylist claim, schema validation, automated tests, code review rule và kiểm soát log redaction.
+1. **Stop new issuance:** fix the issuer/token builder to remove the claim containing the secret; deploy after checking affected clients/resource servers.
+2. **Identify the secret type:** user password, client secret, API key, private key, database credential, or refresh token. Each type has different owners and rotation procedures.
+3. **Assess exposure scope:** issuer, audience, client, resource server, logs, proxies, traces, caches, queues, crash reports, support bundles, and backups.
+4. **Rotate or revoke the secret:** change compromised passwords/credentials, revoke old client secrets/API keys, replace signing keys if private keys were exposed; coordinate with relevant system owners.
+5. **Revoke tokens/sessions:** revoke refresh tokens/sessions and apply appropriate access token revocation mechanisms. Note that issued JWTs may remain valid until expiration if resource servers do not check revocation state.
+6. **Delete/restrict copies:** handle logs, caches, events, tickets, exports, and backups per retention/incident policy; do not delete in a way that destroys evidence that must be preserved.
+7. **Monitor for abuse:** review unusual access to systems that the exposed secret could unlock, within permitted audit scope.
+8. **Prevent recurrence:** add claim denylists, schema validation, automated tests, code review rules, and log redaction controls.
 
-Nếu private signing key bị lộ, thay khóa ký và cập nhật JWKS theo quy trình key compromise. Nếu chỉ lộ password người dùng, đổi password và đánh giá credential reuse ở các dịch vụ liên quan theo chính sách; không mặc định thu hồi signing key nếu nó không bị ảnh hưởng.
+If a private signing key is exposed, replace the signing key and update JWKS per the key compromise procedure. If only a user password is exposed, change the password and assess credential reuse across related services per policy; do not revoke the signing key by default if it was not affected.
 
-### Bảng phản ứng theo loại credential
+### Response Table by Credential Type
 
-| Loại dữ liệu bị lộ | Hành động chính |
+| Exposed Data Type | Primary Action |
 | --- | --- |
-| Password người dùng | Reset/đổi password qua flow an toàn; kiểm tra reuse/risk; thu hồi session theo chính sách |
-| OAuth client secret | Revoke/rotate client secret; rà soát client authentication và token đã cấp |
-| API key nhà cung cấp | Revoke key cũ, tạo key giới hạn quyền, kiểm tra audit phía nhà cung cấp |
-| Database password | Rotate credential, rà soát kết nối và quyền DB, dùng secret store |
-| Cloud access key | Disable/rotate key, rà soát hoạt động IAM và tài nguyên bị truy cập |
-| Private signing key | Dừng ký bằng khóa bị lộ, thay key, cập nhật JWKS/trust, đánh giá token đã phát hành |
-| Refresh token | Revoke token family/session, xử lý reuse và cấp lại theo flow đăng nhập |
-| Webhook signing secret | Rotate secret, xác minh request, xem xét replay và các webhook đã nhận |
+| User password | Reset/change password via a secure flow; check for reuse/risk; revoke sessions per policy |
+| OAuth client secret | Revoke/rotate client secret; review client authentication and issued tokens |
+| Provider API key | Revoke old key, create least-privilege key, check provider-side audit logs |
+| Database password | Rotate credential, review DB connections and permissions, use a secret store |
+| Cloud access key | Disable/rotate key, review IAM activity and accessed resources |
+| Private signing key | Stop signing with the compromised key, replace key, update JWKS/trust, assess issued tokens |
+| Refresh token | Revoke token family/session, handle reuse, and re-issue via login flow |
+| Webhook signing secret | Rotate secret, verify requests, review replay and received webhooks |
 
-Không gửi secret đang bị lộ qua ticket/chat để “xác nhận”. Trao đổi bằng mã sự cố và reference tới secret record có quyền truy cập kiểm soát.
+Do not send the exposed secret over tickets/chat to "confirm." Communicate using an incident ID and a reference to a secret record with controlled access.
 
-## 9. Bộ ca kiểm thử và kiểm soát phòng ngừa
+## 9. Test Suite and Preventive Controls
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| SEC-AT-01 | Access token có claim `password` | Token issuance test thất bại |
-| SEC-AT-02 | Access token có `client_secret` hoặc `api_key` | Token issuance test thất bại |
-| SEC-AT-03 | Token có private key/database password | Schema/policy chặn phát hành |
-| SEC-AT-04 | Token payload được decode trong test | Không có credential hoặc PII không cần thiết |
-| SEC-AT-05 | Token có scope và audience đúng | Resource server xử lý theo quyền đã cấp |
-| SEC-AT-06 | Client cố gửi password trong custom header để downstream đọc | API không chuyển tiếp hoặc log credential |
-| SEC-AT-07 | Authorization header đi qua gateway/APM | Log/trace đã redact token |
-| SEC-AT-08 | Client secret được dùng tại token endpoint | Không xuất hiện trong access token |
-| SEC-AT-09 | API key bên thứ ba được backend lấy từ secret store | Client và token không nhận API key |
-| SEC-AT-10 | Secret được rotate | Service dùng version mới; credential cũ bị vô hiệu theo kế hoạch |
-| SEC-AT-11 | Token cũ có secret đã bị phát hành | Incident process revoke/rotate và rà soát bản sao |
-| SEC-AT-12 | Token exchange cho downstream API | Token mới có audience/scope giới hạn, không mang secret gốc |
+| SEC-AT-01 | Access token has `password` claim | Token issuance test fails |
+| SEC-AT-02 | Access token has `client_secret` or `api_key` | Token issuance test fails |
+| SEC-AT-03 | Token has private key/database password | Schema/policy blocks issuance |
+| SEC-AT-04 | Token payload decoded in test | No credentials or unnecessary PII |
+| SEC-AT-05 | Token has correct scope and audience | Resource server processes per granted permissions |
+| SEC-AT-06 | Client attempts to send password in custom header for downstream to read | API does not forward or log the credential |
+| SEC-AT-07 | Authorization header passes through gateway/APM | Logs/traces redact the token |
+| SEC-AT-08 | Client secret used at token endpoint | Does not appear in the access token |
+| SEC-AT-09 | Third-party API key retrieved by backend from secret store | Client and token do not receive the API key |
+| SEC-AT-10 | Secret is rotated | Service uses new version; old credential invalidated per plan |
+| SEC-AT-11 | Old token with secret was already issued | Incident process revokes/rotates and reviews copies |
+| SEC-AT-12 | Token exchange for downstream API | New token has restricted audience/scope, does not carry original secret |
 
-Nên bổ sung static scan hoặc policy test trên schema claim, kiểm tra log redaction và rà soát mọi token profile. Kiểm thử không chỉ tìm đúng tên `password`; hãy tìm cả các alias như `pwd`, `secret`, `apiKey`, `privateKey`, `credential`, `connectionString` và tên trường nội bộ có thể chứa secret. Không dựa hoàn toàn vào tên field vì secret có thể bị giấu trong claim tùy ý.
+Add static scanning or policy tests on claim schemas, verify log redaction, and review all token profiles. Testing should not only search for the exact name `password`; also search for aliases like `pwd`, `secret`, `apiKey`, `privateKey`, `credential`, `connectionString`, and internal field names that could hold secrets. Do not rely solely on field names because a secret can be hidden in an arbitrary claim.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercise
 
-**Tình huống:** Một nhóm phát triển thêm custom claim `legacy_password` vào access token để Orders API gọi hệ thống cũ. Token được ký RS256, hết hạn sau 10 phút và chỉ có audience `orders-api`. Nhóm cho rằng chữ ký và TTL ngắn đã đủ an toàn.
+**Scenario:** A development team adds a custom claim `legacy_password` to an access token so the Orders API can call a legacy system. The token is signed with RS256, expires in 10 minutes, and only has audience `orders-api`. The team believes the signature and short TTL are already secure enough.
 
-1. Nêu ít nhất bốn lý do thiết kế này vẫn nguy hiểm.
-2. Nếu hệ thống cũ cần xác thực bằng password, đề xuất kiến trúc thay thế.
-3. Nếu claim thực tế là `client_secret` của một confidential client, credential đó phải được sử dụng ở đâu?
-4. Nếu nhóm đổi sang JWE, những rủi ro nào vẫn còn?
-5. Secret đã được phát hành trong token production một tuần; hãy lập các hành động ứng phó theo thứ tự ưu tiên.
+1. State at least four reasons why this design is still dangerous.
+2. If the legacy system requires password authentication, propose an alternative architecture.
+3. If the claim were actually the `client_secret` of a confidential client, where must that credential be used?
+4. If the team switches to JWE, what risks still remain?
+5. The secret has already been issued in production tokens for one week; outline the response actions in priority order.
 
-**Gợi ý đáp án:**
+**Suggested Answers:**
 
-1. JWS không mã hóa payload; client/gateway/log có thể đọc token; password sống lâu hơn access token; token leak làm lộ cả API credential và password; secret bị copy vào backup/log không được xóa khi token hết hạn.
-2. Xác thực người dùng tại IdP; Orders API dùng access token với scope/audience; backend integration gọi hệ thống cũ bằng workload identity hoặc credential riêng trong Secret Manager. Tốt hơn là nâng cấp hệ thống cũ để hỗ trợ token/ủy quyền.
-3. Client secret chỉ dùng để confidential client xác thực với Authorization Server tại token endpoint bằng phương thức được cấu hình; resource server không cần nhận nó.
-4. Bên có khóa giải mã vẫn đọc được secret; secret vẫn bị nhân bản, sai vòng đời, sai audience/mục đích, có thể xuất hiện trong log sau giải mã và cần rotation riêng.
-5. Dừng phát hành claim mới, xác định loại secret và phạm vi, rotate/revoke secret, revoke session/token phù hợp, rà soát log/cache/queue/backup và hoạt động sử dụng credential, sau đó thêm test/policy ngăn tái diễn.
+1. JWS does not encrypt the payload; clients/gateways/logs can read the token; the password outlives the access token; a token leak exposes both API credentials and the password; secrets copied into backups/logs are not deleted when the token expires.
+2. Authenticate users at the IdP; Orders API uses an access token with scope/audience; a backend integration calls the legacy system using workload identity or a separate credential in a Secret Manager. Better yet, upgrade the legacy system to support tokens/delegation.
+3. The client secret is only used for the confidential client to authenticate with the Authorization Server at the token endpoint using the configured method; the resource server does not need to receive it.
+4. Parties with the decryption key can still read the secret; the secret is still replicated, with mismatched lifecycle and audience/purpose, may appear in logs after decryption, and requires separate rotation.
+5. Stop issuing the new claim, identify the secret type and scope, rotate/revoke the secret, revoke affected sessions/tokens, review logs/caches/queues/backups and credential usage activity, then add tests/policies to prevent recurrence.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Access token tự nó là credential; không dùng nó làm kho password hoặc secret.
-- JWS ký payload nhưng không mã hóa payload; Base64URL không phải cơ chế bảo mật nội dung.
-- Opaque token cũng không làm secret an toàn nếu secret bị lưu trong introspection, log hoặc nơi quản lý token.
-- Scope, audience, role và tenant context mô tả quyền; password, client secret, API key và private key là credential phải giữ riêng.
-- Dùng Authorization Server để xác thực, Secret Manager/Vault để quản lý secret và token exchange/workload identity cho lời gọi downstream phù hợp.
-- Khi secret đã xuất hiện trong token, phải rotate/revoke credential, xử lý token/session và rà soát các bản sao đã phát tán.
-- Kiểm soát claim schema, log redaction, telemetry, CI/CD và test regression để ngăn lỗi quay lại.
+- An access token is itself a credential; do not use it as a vault for passwords or secrets.
+- JWS signs the payload but does not encrypt it; Base64URL is not a content confidentiality mechanism.
+- Opaque tokens also do not make secrets safe if secrets are stored in introspection, logs, or token management stores.
+- Scope, audience, role, and tenant context describe permissions; passwords, client secrets, API keys, and private keys are credentials that must be kept separate.
+- Use an Authorization Server for authentication, a Secret Manager/Vault for managing secrets, and token exchange/workload identity for appropriate downstream calls.
+- Once a secret has appeared in a token, you must rotate/revoke the credential, handle tokens/sessions, and review distributed copies.
+- Enforce claim schemas, log redaction, telemetry hygiene, CI/CD checks, and regression tests to prevent the error from returning.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750)
 - [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515)

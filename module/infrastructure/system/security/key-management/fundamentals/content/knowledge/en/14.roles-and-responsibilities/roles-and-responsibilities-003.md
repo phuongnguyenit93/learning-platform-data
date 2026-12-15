@@ -1,138 +1,138 @@
-# Security administrator: Vai trò quản trị an ninh trong quản lý khóa mật mã
+# Security administrator: The security administration role in cryptographic key management
 
-Một nền tảng thương mại điện tử có ba nhóm hệ thống: **Billing Service** ký hóa đơn, **Customer Data Service** mã hóa hồ sơ bằng AES-GCM và **Identity Service** ký access token. Các khóa được quản lý trong KMS/HSM. Khi đội phát triển cần cấp quyền cho một service mới, khi khóa đến hạn xoay vòng hoặc khi phát hiện credential bị lộ, **ai được thay đổi chính sách truy cập và trạng thái khóa?** Người đó có nên mặc nhiên được xuất private key, giải mã mọi hồ sơ hoặc ký hóa đơn thay Billing Service không?
+An e-commerce platform operates three system groups: **Billing Service** signs invoices, **Customer Data Service** encrypts records using AES-GCM, and **Identity Service** signs access tokens. Keys are managed in KMS/HSM. When developers need permissions granted to a new service, when a key reaches its rotation deadline, or when credential exposure is discovered, **who is allowed to modify access policies and key states?** Should that person inherently be allowed to export private keys, decrypt every customer record, or sign invoices on behalf of Billing Service?
 
-**Security administrator (người quản trị an ninh)** là vai trò chịu trách nhiệm **thiết lập, thực thi hoặc quản trị các chính sách bảo vệ hệ thống mật mã** trong phạm vi được giao: kiểm soát quyền, ranh giới tin cậy, cấu hình bảo vệ khóa, quy trình phê duyệt, giám sát và phản ứng sự cố. Trong thiết kế tốt, **quyền quản trị chính sách không tự động đồng nghĩa quyền sử dụng hoặc biết key material**. Một người có thể được phép đình chỉ khóa bị nghi lộ nhưng không được gọi **Decrypt** để đọc dữ liệu khách hàng; một workload có thể được phép **Sign** nhưng không được sửa chính sách để tự nâng quyền.
+A **security administrator** is the role accountable for **establishing, enforcing, or administering the policies that protect cryptographic systems** within an assigned scope: access control, trust boundaries, key protection configurations, approval workflows, monitoring, and incident response. In sound designs, **policy administration permissions do not automatically grant permission to use or view key material**. Someone may be authorized to suspend a suspected compromised key without being allowed to call **Decrypt** to read customer data; a workload may be allowed to **Sign** without being allowed to alter policies to escalate its own privileges.
 
-Trong chương **Vai trò và trách nhiệm** của mô-đun **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, bài này liên hệ vai trò Security administrator với vòng đời khóa **tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi và hủy**, đồng thời kết nối mật mã đối xứng/bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, quyền truy cập và kiểm toán. Chức danh có thể khác nhau giữa các tổ chức và nhà cung cấp; điều quan trọng là **quyền hạn, trách nhiệm, giới hạn và điểm thực thi kiểm soát** phải được xác định tường minh.
+Within the **Roles and responsibilities** chapter of **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, this lesson connects the security administrator role to the key lifecycle—**generation, provisioning, storage, usage, rotation, revocation, and destruction**—and links symmetric/asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing. Job titles differ across organizations and providers; what matters is that **authorities, responsibilities, boundaries, and control enforcement points** are explicitly defined.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **Security administrator** làm gì và không được mặc nhiên làm gì trong hệ thống key management.
-2. Phân biệt **Security administrator**, **Key owner**, **Key custodian**, **KMS/HSM operator**, **Crypto user/workload**, **Auditor** và **Incident responder**.
-3. Xây dựng **RACI** và **separation of duties** cho các thao tác Create, Grant, Revoke, Sign, Decrypt, Rotate, Disable, Backup và Destroy.
-4. Thiết kế chính sách **least privilege**, **deny by default**, **dual control/four-eyes** và **break-glass** có thời hạn.
-5. Liên kết kiểm soát của quản trị viên với **key identifier/version, purpose, tenant, environment, cryptoperiod và lifecycle state**.
-6. Lập runbook cấp quyền, xoay vòng, khôi phục và phản ứng sự cố có **audit trail** và chứng cứ thực thi.
-7. Hiểu ví dụ Java 17 kiểm tra **vai trò, phạm vi, tách nhiệm vụ và quyền crypto** mà không nhầm mã demo với KMS policy thực tế.
+1. Explain what a **security administrator** does—and must not inherently be permitted to do—in a key management system.
+2. Distinguish **security administrator**, **key owner**, **key custodian**, **KMS/HSM operator**, **crypto user/workload**, **auditor**, and **incident responder**.
+3. Build **RACI** matrices and **separation of duties** for Create, Grant, Revoke, Sign, Decrypt, Rotate, Disable, Backup, and Destroy operations.
+4. Design policies incorporating **least privilege**, **deny by default**, **dual control/four-eyes**, and time-bounded **break-glass** access.
+5. Tie administrative controls to **key identifier/version, purpose, tenant, environment, cryptoperiod, and lifecycle state**.
+6. Author runbooks for provisioning, rotation, recovery, and incident response with an **audit trail** and execution evidence.
+7. Understand a Java 17 example enforcing **roles, scopes, duty separation, and crypto permissions** without confusing demo code with real KMS policies.
 
-## 2. Trách nhiệm cốt lõi của Security administrator
+## 2. Core responsibilities of a security administrator
 
-Trước hết cần phân biệt hai nhóm hoạt động:
+First, distinguish two operational planes:
 
-- **Control plane:** tạo/chỉnh quy tắc truy cập, quản lý chính sách, cấu hình ranh giới, duyệt thay đổi, tạm khóa hoặc lên kế hoạch xoay vòng.
-- **Data plane:** thực sự dùng khóa để **Encrypt, Decrypt, Sign, Verify, GenerateMac, Wrap, Unwrap, DeriveKey**.
+- **Control plane:** creating/modifying access rules, managing policies, configuring boundaries, approving changes, suspending keys, or scheduling rotations.
+- **Data plane:** actively using keys to **Encrypt, Decrypt, Sign, Verify, GenerateMac, Wrap, Unwrap, or DeriveKey**.
 
-Security administrator chủ yếu thực hiện hoặc kiểm soát **control-plane operations**. Việc có quyền control plane rộng không tự cho phép bypass kiểm tra ở data plane, cũng không tự bảo vệ được khóa nếu người quản trị có thể **tạo quyền Decrypt cho chính mình** mà không có phê duyệt độc lập.
+The security administrator primarily executes or oversees **control-plane operations**. Holding broad control-plane authority does not authorize bypassing data-plane checks, nor does it protect keys if an administrator can **grant themselves `Decrypt`** without independent approval.
 
 ~~~mermaid
 flowchart TD
     SA["Security administrator"] --> CP["Control plane: policy, role, lifecycle, review"]
-    KO["Key owner"] --> AP["Phê duyệt mục đích và phạm vi nghiệp vụ"]
+    KO["Key owner"] --> AP["Approve business purpose and scope"]
     AP --> CP
-    CP --> IAM["IAM/key policy và KMS/HSM attributes"]
+    CP --> IAM["IAM/key policy and KMS/HSM attributes"]
     W["Authenticated workload"] --> DP["Data plane: Encrypt / Decrypt / Sign"]
     IAM --> DP
-    DP --> K["KMS/HSM hoặc crypto service thực thi"]
+    DP --> K["KMS/HSM or crypto service execution"]
     CP --> AUD["Audit events"]
     DP --> AUD
     AU["Independent auditor"] --> AUD
 ~~~
 
-### 2.1. Những việc điển hình thuộc trách nhiệm của Security administrator
+### 2.1. Typical tasks belonging to the security administrator
 
-| Nhóm trách nhiệm | Công việc cụ thể | Bằng chứng cần có |
+| Responsibility area | Specific tasks | Required evidence |
 |---|---|---|
-| **Chính sách mật mã** | Định nghĩa thuật toán, key size/curve, purpose, exportability, nơi lưu, cryptoperiod | Policy ID/version, phê duyệt, ngày hiệu lực |
-| **IAM và phân quyền** | Cấp/thu hồi quyền theo principal, key ID/version, tenant, action | Grant/revoke request, actor, approver, scope |
-| **Key storage controls** | Yêu cầu KMS/HSM, non-exportable khi cần, key wrapping và phân tách môi trường | Provider/config/attributes, kết quả kiểm thử |
-| **Phân tách nhiệm vụ** | Chặn một người vừa thay policy vừa tự dùng/duyệt quyền nguy hiểm | RACI, role bindings, SoD check |
-| **Lifecycle controls** | Điều phối Activate, Suspend, Rotate, Retire, Destroy theo policy | State transition, reason, effective time |
-| **Audit và monitoring** | Bảo đảm ghi log đủ metadata, cảnh báo thao tác bất thường | Audit trail, alert, review report |
-| **Quản trị sự cố** | Khẩn cấp chặn lạm dụng, khoanh vùng key/credential, hỗ trợ rotate/revoke | Incident ID, timeline, quyết định và hành động |
-| **Compliance và kiến trúc** | Kiểm tra thiết kế với security baseline và yêu cầu tổ chức | Design review, risk acceptance, test evidence |
-| **Khả năng phục hồi** | Yêu cầu backup/restore, key continuity, quản trị quyền khôi phục | Restore drill, dependency inventory, approval |
+| **Cryptographic policy** | Define algorithms, key sizes/curves, purposes, exportability, storage locations, cryptoperiods | Policy ID/version, approvals, effective dates |
+| **IAM and authorization** | Grant/revoke permissions by principal, key ID/version, tenant, action | Grant/revoke requests, actor, approver, scope |
+| **Key storage controls** | Mandate KMS/HSM, non-exportable when needed, key wrapping, environment isolation | Provider/config/attributes, test results |
+| **Separation of duties** | Prevent one individual from both altering policies and self-using/self-approving risky permissions | RACI, role bindings, SoD checks |
+| **Lifecycle controls** | Coordinate Activate, Suspend, Rotate, Retire, Destroy per policy | State transitions, reasons, effective times |
+| **Audit and monitoring** | Ensure sufficient metadata logging, alert on anomalous operations | Audit trails, alerts, review reports |
+| **Incident management** | Urgently block abuse, contain keys/credentials, support rotate/revoke | Incident ID, timeline, decisions and actions |
+| **Compliance and architecture** | Review designs against security baselines and organizational requirements | Design reviews, risk acceptances, test evidence |
+| **Recoverability** | Require backup/restore, key continuity, governance of recovery permissions | Restore drills, dependency inventories, approvals |
 
-**Security administrator không nhất thiết trực tiếp chạy mọi lệnh trong bảng.** Ở nhiều tổ chức, người quản trị an ninh **định nghĩa/duyệt policy**, còn **KMS platform operator** thực hiện thay đổi hạ tầng theo ticket và một người khác kiểm tra kết quả. Vai trò chính xác là quyết định tổ chức, không chỉ là tên trên giao diện.
+**The security administrator does not necessarily execute every command in the table directly.** In many organizations, the security administrator **defines/approves policy**, while a **KMS platform operator** applies infrastructure changes per ticket and someone else verifies the outcome. Exact role boundaries are an organizational decision, not merely UI labels.
 
-### 2.2. Những quyền không nên cấp mặc định
+### 2.2. Permissions that should not be granted by default
 
-- **Export raw KEK, root key hoặc private signing key:** mở rộng phạm vi lộ key material; ưu tiên non-exportable phù hợp.
-- **Decrypt toàn bộ dữ liệu khách hàng:** quyền quản trị IAM không có nghĩa có nhu cầu đọc plaintext.
-- **Sign hóa đơn/tài liệu tùy ý:** phải có kiểm tra nghiệp vụ và workload identity riêng; tránh biến quyền quản trị thành *signing oracle*.
-- **Tự cấp quyền CryptoUse rồi tự phê duyệt:** phá **separation of duties**.
-- **Vừa quản trị vừa xóa/sửa audit trail của chính mình:** mất khả năng điều tra độc lập.
-- **Destroy key production mà không có dependency review:** có thể làm mất dữ liệu dài hạn.
-- **Dùng credential hoặc root secret chung giữa test và production:** làm sụp ranh giới bảo vệ.
+- **Exporting raw KEKs, root keys, or private signing keys:** expands key material exposure; prefer non-exportable where appropriate.
+- **Decrypting all customer data:** IAM administration authority does not imply a need to read plaintext.
+- **Arbitrarily signing invoices/documents:** requires business checks and dedicated workload identity; avoid turning admin rights into a *signing oracle*.
+- **Self-granting CryptoUse and self-approving:** breaks **separation of duties**.
+- **Administering keys while deleting/modifying one's own audit trail:** destroys independent investigative capability.
+- **Destroying production keys without a dependency review:** risks permanent loss of long-term data.
+- **Sharing credentials or root secrets between test and production:** collapses protection boundaries.
 
-Không nên diễn giải thành “Security administrator không bao giờ có quyền data plane” trong mọi sản phẩm. Một số cơ chế recovery hoặc tổ chức nhỏ có thể yêu cầu quyền đặc biệt. Khi đó phải có **ngoại lệ minh bạch, scope hẹp, approval độc lập, thời hạn, giám sát và thu hồi sau sử dụng**.
+Do not misread this as "a security administrator never has data-plane permissions in any product." Certain recovery mechanisms or small organizations may require special permissions. When needed, enforce **transparent exceptions, narrow scope, independent approval, expiration, monitoring, and post-use revocation**.
 
-## 3. Phân biệt vai trò: Ai sở hữu khóa và ai được dùng?
+## 3. Role separation: who owns a key and who uses it?
 
-Các tên bên dưới là **mô hình tổ chức tham khảo**, không phải bộ role chuẩn áp dụng cho mọi KMS/HSM.
+The titles below form an **organizational reference model**, not a standard role set imposed across every KMS/HSM.
 
-| Vai trò | Trách nhiệm chính | Không nên mặc định có quyền |
+| Role | Primary responsibility | Should not have by default |
 |---|---|---|
-| **Security administrator** | Security policy, IAM guardrails, thay đổi và sự cố | Decrypt/Sign/Export raw key vì là admin |
-| **Key owner / business owner** | Quyết định mục đích, phân loại, chủ dữ liệu, nhu cầu truy cập và retention | Thực hiện thao tác HSM, tự thay security baseline |
-| **Key custodian** | Chịu trách nhiệm giữ, phân phối hoặc vận hành bảo quản material theo mô hình tổ chức | Toàn quyền đọc dữ liệu nghiệp vụ của owner |
-| **KMS/HSM platform operator** | Vận hành HSM partition, availability, provider configuration và maintenance | Đọc raw private key hoặc tự cấp quyền sử dụng tùy ý |
-| **Cryptographic user / workload** | Gọi Encrypt/Decrypt/Sign/Unwrap theo service identity và scope | ChangePolicy, Export, Destroy, grant self |
-| **Developer/application owner** | Triển khai client, thuật toán, error handling, key references và testing | Nhận production secret trong source code hoặc debug |
-| **Independent auditor** | Đối soát key inventory, audit events, policy và evidence | Ký hoặc giải mã bằng key production |
-| **Incident responder** | Điều tra, cô lập, hạn chế quyền và thực hiện runbook khẩn cấp | Không giới hạn thời gian với break-glass permissions |
-| **Recovery/backup custodian** | Duy trì backup/restore theo security domain và phê duyệt | Export raw material hoặc khôi phục ngoài môi trường được duyệt |
+| **Security administrator** | Security policies, IAM guardrails, changes, and incidents | Decrypt/Sign/Export raw keys merely for being an admin |
+| **Key owner / business owner** | Decides purpose, classification, data ownership, access needs, and retention | Direct HSM operations, altering security baselines unilaterally |
+| **Key custodian** | Responsible for holding, distributing, or operating material safeguards per org model | Unlimited permission to read the owner's business data |
+| **KMS/HSM platform operator** | Operates HSM partitions, availability, provider config, and maintenance | Reading raw private keys or arbitrarily granting usage rights |
+| **Cryptographic user / workload** | Calls Encrypt/Decrypt/Sign/Unwrap per service identity and scope | ChangePolicy, Export, Destroy, self-grant |
+| **Developer/application owner** | Implements clients, algorithms, error handling, key references, and testing | Receiving production secrets in source code or debug output |
+| **Independent auditor** | Reconciles key inventory, audit events, policies, and evidence | Signing or decrypting with production keys |
+| **Incident responder** | Investigates, isolates, restricts permissions, executes emergency runbooks | Unbounded time limits on break-glass permissions |
+| **Recovery/backup custodian** | Maintains backups/restores within security domains and approvals | Exporting raw material or restoring outside approved environments |
 
-**Người giữ khóa (custodian)** và **người quyết định mục đích khóa (owner)** có thể là hai người khác nhau. Một ứng dụng có thể là **principal** thực hiện phép toán, còn Key owner là một nhóm chịu trách nhiệm nghiệp vụ. Chính sách phải mô tả cả **human roles** và **machine identities**, thay vì dùng cùng một tài khoản admin cho mọi thao tác.
+The **key custodian** and **key purpose decision-maker (owner)** may be different individuals. An application acts as a **principal** executing operations, while the key owner is a team accountable for business governance. Policies must describe both **human roles** and **machine identities**, rather than reusing one admin account for everything.
 
-### 3.1. Ví dụ separation of duties
+### 3.1. Separation of duties example
 
-Một thay đổi cấp quyền **Unwrap** cho Customer Data Service có thể cần:
+Granting **Unwrap** permission to Customer Data Service may require:
 
-1. **Application owner** tạo request, chỉ rõ tenant, key family, operation và lý do.
-2. **Key owner** xác nhận dữ liệu và phạm vi nghiệp vụ thuộc quyền service.
-3. **Security administrator** kiểm tra rule least privilege, key state, environment, thời hạn và xung đột SoD.
-4. **KMS operator** hoặc hệ thống tự động được cấp quyền triển khai thay đổi được phê duyệt.
-5. **Independent auditor** truy vết record về quyết định và kiểm tra quyền thực thi thực tế.
+1. **Application owner** submits a request specifying tenant, key family, operation, and justification.
+2. **Key owner** confirms the data and business scope belong to the service.
+3. **Security administrator** checks least privilege rules, key state, environment, expiration, and SoD conflicts.
+4. **KMS operator** or authorized automation deploys the approved change.
+5. **Independent auditor** traces the decision record and verifies effective runtime permissions.
 
-**Không giao mọi bước cho một tài khoản “super-admin”** chỉ để quy trình nhanh. Nếu một người có đủ quyền phê duyệt cho chính mình, sửa policy và che audit, việc KMS lưu khóa non-exportable vẫn không chặn được lạm dụng **Decrypt/Sign API**.
+**Never assign every step to a single "super-admin" account** merely for speed. If one individual can self-approve, modify policies, and hide audit records, storing a non-exportable key in KMS still fails to stop **Decrypt/Sign API** abuse.
 
-## 4. Ma trận RACI cho các thao tác quản lý khóa
+## 4. RACI matrix for key management operations
 
-**R (Responsible)** là người thực hiện; **A (Accountable)** chịu trách nhiệm quyết định cuối; **C (Consulted)** được tham vấn; **I (Informed)** được thông báo. RACI bên dưới là **ví dụ thiết kế** phải điều chỉnh theo quy mô tổ chức, điều kiện provider và policy.
+**R (Responsible)** executes; **A (Accountable)** owns the final decision; **C (Consulted)** is consulted; **I (Informed)** is notified. The RACI below is a **design example** to adapt based on organization size, provider capabilities, and policy.
 
-Viết tắt: **SA** = Security administrator; **KO** = Key owner; **OP** = KMS/HSM operator; **WU** = Workload owner/crypto user; **AU** = Auditor; **IR** = Incident responder.
+Abbreviations: **SA** = Security administrator; **KO** = Key owner; **OP** = KMS/HSM operator; **WU** = Workload owner/crypto user; **AU** = Auditor; **IR** = Incident responder.
 
-| Hoạt động | SA | KO | OP | WU | AU | IR |
+| Activity | SA | KO | OP | WU | AU | IR |
 |---|---|---|---|---|---|---|
-| Ban hành baseline storage/algorithm/IAM | **A/R** | C | C | C | C | I |
-| Đề nghị khóa mới theo purpose | C | **A** | R | R | I | I |
-| Provision key và policy sau duyệt | **A** | C | **R** | I | I | I |
-| Cấp quyền Encrypt/Sign/Unwrap | **R** | **A** | C | C | I | I |
-| Chạy Encrypt/Decrypt/Sign nghiệp vụ | I | **A** | I | **R** | I | I |
-| Review IAM, grants và key usage | **A/R** | C | C | C | C | I |
-| Rotate theo kế hoạch | **A** | C | **R** | R | I | I |
-| Emergency suspend/revoke credential | **A** | C | R | I | I | **R** |
-| Quyết định migrate/re-encrypt dữ liệu | C | **A** | C | **R** | I | C |
-| Hủy key material sau dependency review | **A** | C | **R** | C | I | C |
-| Audit độc lập và kiểm tra evidence | C | I | I | I | **A/R** | C |
+| Issue storage/algorithm/IAM baselines | **A/R** | C | C | C | C | I |
+| Request new key by purpose | C | **A** | R | R | I | I |
+| Provision key and policy after approval | **A** | C | **R** | I | I | I |
+| Grant Encrypt/Sign/Unwrap permissions | **R** | **A** | C | C | I | I |
+| Run business Encrypt/Decrypt/Sign | I | **A** | I | **R** | I | I |
+| Review IAM, grants, and key usage | **A/R** | C | C | C | C | I |
+| Planned rotation | **A** | C | **R** | R | I | I |
+| Emergency suspend/revoke credentials | **A** | C | R | I | I | **R** |
+| Decide data migration/re-encryption | C | **A** | C | **R** | I | C |
+| Destroy key material post dependency review | **A** | C | **R** | C | I | C |
+| Independent audit and evidence check | C | I | I | I | **A/R** | C |
 
-**Giới hạn của RACI:** ký hiệu “A” trong bảng không tự trao quyền kỹ thuật. Một **approval chain** có thể cần thêm Legal, Compliance, Privacy hoặc hai người phê duyệt cho hoạt động nhạy cảm. Tổ chức phải ánh xạ bảng này thành **role assignments, IAM bindings, provider controls, ticket workflow và audit log**.
+**Limitations of RACI:** An "A" in the table does not grant technical permissions automatically. An **approval chain** may also include Legal, Compliance, Privacy, or two approvers for sensitive actions. The organization must translate this table into **role assignments, IAM bindings, provider controls, ticket workflows, and audit logs**.
 
-### 4.1. Dual control và split knowledge
+### 4.1. Dual control and split knowledge
 
-Hai khái niệm dễ nhầm:
+Two frequently confused concepts:
 
-- **Dual control (two-person/four-eyes):** một hành động nhạy cảm chỉ hoàn tất khi có **ít nhất hai chủ thể độc lập** tham gia/phê duyệt theo chính sách.
-- **Split knowledge:** không một người riêng lẻ có đủ thông tin để tái tạo một secret được chia theo cơ chế được thiết kế an toàn.
+- **Dual control (two-person/four-eyes):** a sensitive action completes only when **at least two independent principals** participate/approve per policy.
+- **Split knowledge:** no single person possesses enough information to reconstruct a secret divided under a securely designed scheme.
 
-Dual control của một thao tác **DestroyKey** không tự bảo đảm key material được chia secret. Split knowledge cũng không tự bảo đảm IAM của API **Decrypt** được phân tách. Nếu cần threshold cryptography hoặc secret sharing, dùng **cơ chế được kiểm chứng**, không tự cắt KEK làm hai chuỗi rồi coi an toàn.
+Dual control on a **DestroyKey** operation does not automatically mean key material is secret-shared. Split knowledge does not automatically guarantee separated IAM on the **Decrypt** API. If threshold cryptography or secret sharing is required, use a **verified scheme**, rather than splitting a KEK string in half and calling it secure.
 
-## 5. Chính sách quyền truy cập: Vai trò, hành động, đối tượng và ngữ cảnh
+## 5. Access control policy: roles, actions, objects, and context
 
-Một rule quyền sử dụng khóa nên được biểu diễn như một quyết định dựa trên các chiều:
+A key usage authorization rule should be expressed as a decision over multiple dimensions:
 
 ~~~text
 Decision = Authorize(
@@ -147,36 +147,36 @@ Decision = Authorize(
 )
 ~~~
 
-Hệ thống chỉ nên cho phép khi **mọi điều kiện cần thiết đều thỏa**. Một principal là Security administrator không mặc nhiên được Sign hoặc Decrypt chỉ vì có role quản trị.
+The system should allow access only when **all required conditions are satisfied**. A principal holding the security administrator role does not inherently gain `Sign` or `Decrypt` merely from administrative privileges.
 
-### 5.1. Ví dụ phân chia quyền
+### 5.1. Permission separation example
 
 | Action | Security admin | Billing Service | Customer Service | Auditor |
 |---|---|---|---|---|
-| **Read key metadata/state** | Theo scope quản trị | Chỉ key mình dùng | Chỉ key mình dùng | Read-only có kiểm soát |
-| **Manage key policy/grants** | Theo workflow có approval | **Deny** | **Deny** | **Deny** |
-| **Sign với billing private key** | **Deny mặc định** | **Allow** theo purpose và business check | Deny | Deny |
-| **Decrypt/Unwrap customer DEK** | **Deny mặc định** | Deny | **Allow** theo tenant/record | Deny |
-| **Export raw private key/KEK** | **Deny mặc định** | Deny | Deny | Deny |
-| **Suspend key** | Allow theo quyền và lý do | Deny | Deny | Deny |
-| **Destroy key** | Chỉ theo approval/dual control | Deny | Deny | Deny |
-| **Read audit events** | Theo chức năng | Giới hạn dịch vụ | Giới hạn dịch vụ | **Read-only** theo scope |
+| **Read key metadata/state** | Within admin scope | Only keys it uses | Only keys it uses | Controlled read-only |
+| **Manage key policy/grants** | Per approved workflow | **Deny** | **Deny** | **Deny** |
+| **Sign with billing private key** | **Deny by default** | **Allow** per purpose & business check | Deny | Deny |
+| **Decrypt/Unwrap customer DEK** | **Deny by default** | Deny | **Allow** per tenant/record | Deny |
+| **Export raw private key/KEK** | **Deny by default** | Deny | Deny | Deny |
+| **Suspend key** | Allow with authority and reason | Deny | Deny | Deny |
+| **Destroy key** | Only with approval/dual control | Deny | Deny | Deny |
+| **Read audit events** | By function | Service-scoped | Service-scoped | **Read-only** by scope |
 
-Phân quyền phải được thực thi ở **KMS/HSM/key service** và các bước nghiệp vụ, không chỉ ở một màn hình quản trị. **Key policy** và **IAM role** có thể cùng tác động: nếu một lớp cấp quyền rộng quá mức hoặc có đường bypass, phải đánh giá khả năng vượt qua toàn bộ điều kiện.
+Authorization must be enforced at **KMS/HSM/key services** and business layers—not only in an admin UI. **Key policies** and **IAM roles** interact: if one layer is overly permissive or allows a bypass path, evaluate whether all conditions can be circumvented.
 
-### 5.2. Least privilege theo thời gian và phạm vi
+### 5.2. Least privilege over time and scope
 
-- **Principal:** workload identity riêng, không dùng chung tài khoản admin hoặc credentials dài hạn nếu có thể.
-- **Key scope:** key ID/version, provider account/partition, tenant và environment rõ ràng.
-- **Operation:** chỉ cho Sign, Decrypt, Wrap, Unwrap hoặc DeriveKey thực sự cần.
-- **Purpose:** không dùng private signing key cho giải mã chỉ vì key type hỗ trợ một cơ chế khác.
-- **Resource context:** kiểm tra quyền của caller đối với bản ghi/tenant trước khi gọi KMS.
-- **TTL:** quyền tạm thời hết hạn, có thu hồi và không tự gia hạn khi thiếu review.
-- **Monitoring:** ghi audit mọi lần cấp quyền và những phép toán nhạy cảm, phát hiện bất thường.
+- **Principal:** dedicated workload identity; avoid shared admin accounts or long-lived credentials wherever possible.
+- **Key scope:** explicit key ID/version, provider account/partition, tenant, and environment.
+- **Operation:** grant only Sign, Decrypt, Wrap, Unwrap, or DeriveKey actually required.
+- **Purpose:** never use a signing private key for decryption merely because the key type supports another mechanism.
+- **Resource context:** verify the caller's permission on the record/tenant before invoking KMS.
+- **TTL:** temporary privileges expire, are revocable, and do not auto-renew without review.
+- **Monitoring:** audit every permission grant and sensitive operation; detect anomalies.
 
-Nếu một API nhận **keyId** từ request, keyId chỉ là metadata lookup, **không phải một bearer credential**. Admin phải bảo đảm hệ thống không trở thành *confused deputy*: service có quyền KMS rộng bị dùng để giải mã dữ liệu thuộc tenant khác.
+If an API accepts a **keyId** in a request, `keyId` is merely a lookup identifier, **not a bearer credential**. Admins must ensure the system cannot become a *confused deputy* where a service with broad KMS access is tricked into decrypting another tenant's data.
 
-### 5.3. Mô hình chính sách minh họa
+### 5.3. Illustrative policy model
 
 ~~~yaml
 policyId: key-admin-governance-v1
@@ -212,115 +212,115 @@ breakGlass:
   postUseReview: REQUIRED
 ~~~
 
-Đây là **pseudo-policy phục vụ bài học**, **không phải cú pháp cấu hình AWS KMS, Azure Key Vault, Google Cloud KMS hay PKCS#11**. Một công cụ cấu hình sản phẩm thực có thể dùng vai trò, condition, policy document, permission boundary và grant khác nhau. Trước khi triển khai, cần chứng minh các rule đã được **ánh xạ đúng** sang enforcement points.
+This is **pseudo-policy for instructional purposes**, **not valid syntax for AWS KMS, Azure Key Vault, Google Cloud KMS, or PKCS#11**. Real product tooling uses differing roles, conditions, policy documents, permission boundaries, and grants. Before deployment, verify that rules are **accurately mapped** to real enforcement points.
 
-## 6. Vai trò của Security administrator trong từng giai đoạn vòng đời khóa
+## 6. Security administrator's role across key lifecycle stages
 
-Một khóa không chỉ có trạng thái Active. Việc tạo mới, sử dụng trong cryptoperiod, tạm đình chỉ, xoay vòng, phục hồi và hủy đều có quyết định bảo mật riêng. Security administrator giúp định nghĩa **điều kiện cho mỗi chuyển trạng thái**.
+A key does not merely exist in an Active state. Creation, usage within its cryptoperiod, suspension, rotation, recovery, and destruction each involve distinct security decisions. The security administrator helps define **the conditions for every state transition**.
 
 ~~~mermaid
 flowchart TD
     A["Request key: owner, purpose, risk tier"] --> B["Security review: algorithm, storage, IAM"]
-    B --> C["Generate/Import trong provider được phê duyệt"]
+    B --> C["Generate/Import in approved provider"]
     C --> D["Register key ID, version, state, dependencies"]
     D --> E["Approve + Activate"]
-    E --> F["Use trong cryptoperiod với audit"]
-    F --> G{"Rotation hoặc cảnh báo an ninh?"}
-    G -->|"Định kỳ"| H["Rotate key / update active reference"]
-    G -->|"Nghi sự cố"| S["Suspend + incident review"]
-    H --> I["Migrate/Rewrap/Re-encrypt khi cần"]
+    E --> F["Use within cryptoperiod with audit"]
+    F --> G{"Rotation or security alert?"}
+    G -->|"Periodic"| H["Rotate key / update active reference"]
+    G -->|"Suspected incident"| S["Suspend + incident review"]
+    H --> I["Migrate/Rewrap/Re-encrypt as needed"]
     S --> J{"Key compromised?"}
-    J -->|"Không, sau kiểm tra"| E
-    J -->|"Có hoặc không thể tin cậy"| I
-    I --> K["Retire theo dependency/retention"]
-    K --> L["Approve destruction và kiểm tra backup"]
-    L --> M["Destroy + giữ audit/tombstone"]
+    J -->|"No, after verification"| E
+    J -->|"Yes or untrusted"| I
+    I --> K["Retire per dependency/retention"]
+    K --> L["Approve destruction and verify backups"]
+    L --> M["Destroy + keep audit/tombstone"]
 ~~~
 
-Sơ đồ là một **mô hình quản trị minh họa**. Không phải mọi KMS hỗ trợ đủ mọi state hay cho chuyển trạng thái theo thứ tự trên. Khi một khóa **đã được xác nhận compromised**, việc quay về Active không phải nhánh khôi phục thông thường; cần **thay key material**, xét revoke và dữ liệu lịch sử.
+This diagram is an **illustrative governance model**. Not every KMS supports all of these states or transitions in this exact sequence. Once a key **is confirmed compromised**, returning to Active is not a normal recovery branch; **key material replacement**, revocation, and historical data assessment are required.
 
-### 6.1. Key generation: Tạo khóa đúng chuẩn và đúng ranh giới
+### 6.1. Key generation: creating compliant keys within proper boundaries
 
-Security administrator cần kiểm tra:
+The security administrator must verify:
 
-1. **Mục đích:** AES-256-GCM cho data encryption, HMAC key cho MAC, Ed25519/ECDSA/RSA-PSS cho ký, KEK cho wrapping. Không cho “một khóa làm tất cả” chỉ để giảm số lượng key.
-2. **Nguồn entropy:** CSPRNG/provider được chấp thuận, tham số sinh khóa đủ mạnh. Một ID ngẫu nhiên không thay thế nguồn entropy của chính key material.
-3. **Nơi tạo:** KMS/HSM nếu policy yêu cầu non-exportable; quy trình import có phê duyệt và bảo vệ material nếu tạo ngoài.
-4. **Thuộc tính:** key ID/version, algorithm, allowed usage, owner, tenant, environment, exportability, cryptoperiod.
-5. **Tính tách biệt:** staging/prod, khách hàng/tenant, service và key purpose có ranh giới rõ.
-6. **Bằng chứng:** creation event, người đề nghị, người duyệt, provider/key handle và kết quả kiểm tra.
+1. **Purpose:** AES-256-GCM for data encryption, HMAC keys for MACs, Ed25519/ECDSA/RSA-PSS for signing, KEKs for wrapping. Never allow "one key for everything" merely to reduce key count.
+2. **Entropy source:** Approved CSPRNG/provider and sufficiently strong generation parameters. A random key ID never substitutes for entropy in the key material itself.
+3. **Creation location:** Inside KMS/HSM if policy requires non-exportable; approved import workflow and material protection if generated externally.
+4. **Attributes:** key ID/version, algorithm, allowed usage, owner, tenant, environment, exportability, cryptoperiod.
+5. **Isolation:** clear boundaries separating staging/prod, customers/tenants, services, and key purposes.
+6. **Evidence:** creation event, requester, approver, provider/key handle, and verification results.
 
-**Không nên để một người vừa tạo private key, tự đánh dấu non-exportable trên giấy, rồi giữ bản sao raw key ngoài KMS**. Khi private key đã sinh ngoài ranh giới tin cậy, cần kiểm tra đường đi và bản sao ngoài hệ thống trước khi tuyên bố non-exportable.
+**Never allow someone to generate a private key, label it non-exportable on paper, and keep a raw copy outside KMS.** When a private key was generated outside the trust boundary, its lineage and external copies must be examined before declaring it non-exportable.
 
-### 6.2. Provisioning: Cấp quyền và phân phối key reference
+### 6.2. Provisioning: granting permissions and distributing key references
 
-Khóa được tạo nhưng chưa chắc được phép dùng. Giai đoạn provisioning cần:
+Generating a key does not mean it is ready for use. Provisioning requires:
 
-- Xác thực **workload identity** và owner của workload.
-- Phê duyệt **key scope, purpose, tenant và operation** theo hợp đồng.
-- Cấp **key reference/handle** thay vì gửi raw KEK/private key nếu không cần thiết.
-- Đảm bảo metadata/trust anchor/JWKS được phát hành qua nguồn đáng tin.
-- Tách permission **ManagePolicy** khỏi **Sign/Decrypt** và khỏi **ReadAudit/DeleteAudit**.
-- Kiểm tra bằng **negative tests**: service có quyền Sign phải bị từ chối khi gọi Export/Decrypt/Destroy.
+- Authenticating the **workload identity** and workload owner.
+- Approving **key scope, purpose, tenant, and operation** per contract.
+- Providing a **key reference/handle** rather than sending raw KEKs/private keys when unnecessary.
+- Ensuring metadata/trust anchors/JWKS are published through trusted sources.
+- Separating **ManagePolicy** from **Sign/Decrypt** and from **ReadAudit/DeleteAudit**.
+- Validating with **negative tests**: a service granted Sign must be denied when attempting Export/Decrypt/Destroy.
 
-Một key alias như **billing-current** có thể giúp chọn version cho thao tác mới. Security administrator phải yêu cầu application lưu **key ID/version thực tế** trong metadata của ciphertext/chữ ký để các thao tác lịch sử không bị ảnh hưởng khi alias chuyển.
+A key alias such as **billing-current** can help select the version for new operations. The security administrator must require applications to store the **actual key ID/version** in ciphertext/signature metadata so historical operations remain unaffected when the alias shifts.
 
-### 6.3. Storage: Quyết định ai có thể tiếp cận material
+### 6.3. Storage: deciding who can access key material
 
-Với **root KEK** và **private signing key**, policy thường ưu tiên **KMS/HSM với export controls**, key attributes phù hợp và backup/restore trong security domain được chấp thuận. Với **plaintext DEK** phục vụ local AES-GCM, phải xác định nơi material xuất hiện trong process memory, cache, log, dump và thời điểm cleanup.
+For **root KEKs** and **private signing keys**, policies typically favor **KMS/HSM with export controls**, appropriate key attributes, and backup/restore within approved security domains. For **plaintext DEKs** used in local AES-GCM, policies must specify where material appears in process memory, caches, logs, dumps, and cleanup timing.
 
-Security administrator nên kiểm tra **đồng thời**:
+The security administrator should inspect **both**:
 
-| Tài sản | Confidentiality controls | Use controls |
+| Asset | Confidentiality controls | Use controls |
 |---|---|---|
-| Root key/KEK | Không raw export trái policy; storage boundary, secure backup | Chỉ Wrap/Unwrap/Derive theo scope, approval |
-| Private signing key | Non-exportable nếu được yêu cầu; không PEM trong Git/image | Chỉ Sign thông điệp đã được nghiệp vụ duyệt |
-| HMAC key | Secret store/KMS phù hợp, không log | Chỉ GenerateMac/VerifyMac theo purpose |
-| Plaintext DEK | Không lưu cùng ciphertext; TTL ngắn; cache/dump policy | Chỉ Encrypt/Decrypt đúng tenant/record |
-| Public verification key | Integrity, origin, issuer/cert trust | Không nhận kid/URL tùy ý từ attacker |
-| KDF root/PRK/derived key | Root được cô lập; PRK/OKM ngắn hạn | DeriveKey chỉ cho purpose/tenant được phép |
+| Root key/KEK | No unauthorized raw export; storage boundary, secure backup | Only Wrap/Unwrap/Derive within scope and approval |
+| Private signing key | Non-exportable if required; no PEMs in Git/images | Sign only business-approved messages |
+| HMAC key | Appropriate secret store/KMS, no logging | Only GenerateMac/VerifyMac per purpose |
+| Plaintext DEK | Never stored alongside ciphertext; short TTL; cache/dump policy | Only Encrypt/Decrypt for matching tenant/record |
+| Public verification key | Integrity, provenance, issuer/cert trust | Never accept arbitrary attacker-supplied kid/URL |
+| KDF root/PRK/derived key | Isolated root; short-lived PRK/OKM | DeriveKey only for permitted purpose/tenant |
 
-**Không đồng nhất bảo vệ byte khóa với bảo vệ phép toán.** Một KMS giữ KEK non-exportable vẫn có thể bị lạm dụng khi service role có quyền **Unwrap mọi wrapped DEK**.
+**Do not equate protecting key bytes with protecting key operations.** A KMS holding a non-exportable KEK can still be abused if a service role holds permission to **Unwrap every wrapped DEK**.
 
-### 6.4. Operation: Theo dõi việc dùng khóa hợp lệ
+### 6.4. Operation: monitoring legitimate key usage
 
-Security administrator cần đảm bảo logging metadata và các giới hạn sử dụng phù hợp:
+The security administrator must ensure logging metadata and appropriate usage limits:
 
-- **Sign:** principal nào ký, key ID/version nào, purpose, request ID, kết quả policy và nghiệp vụ.
-- **Decrypt/Unwrap:** workload và tenant, tập dữ liệu nào được phép, tần suất bất thường và thời hạn quyền.
-- **GenerateMac/VerifyMac:** phân biệt tạo MAC với xác minh MAC, chống replay ở tầng giao thức.
-- **DeriveKey:** ai có quyền dẫn xuất từ root, scope thông tin **info/context**, có cho caller tự đặt tenant khác không.
-- **AES-GCM:** nguyên tắc **nonce duy nhất theo DEK** phải được application/protocol đảm bảo; quản trị viên xét usage limits và key rotation.
-- **Public-key Verify:** chính sách về trust store, JWKS issuer, certificate revocation và thời gian chấp nhận key cũ.
+- **Sign:** which principal signed, key ID/version, purpose, request ID, policy and business decisions.
+- **Decrypt/Unwrap:** workload and tenant, allowed datasets, anomalous rates, and permission expiration.
+- **GenerateMac/VerifyMac:** distinguish MAC generation from verification; enforce protocol-level replay protection.
+- **DeriveKey:** who can derive from root, **info/context** scope, and whether callers can arbitrarily specify another tenant.
+- **AES-GCM:** **unique nonce per DEK** must be enforced by application/protocol; admins oversee usage limits and key rotation.
+- **Public-key Verify:** policies on trust stores, JWKS issuers, certificate revocation, and legacy key acceptance windows.
 
-Không log plaintext, root key, PRK/OKM, raw DEK, private key hoặc bearer token chỉ để đo việc dùng khóa. Nếu muốn đánh giá bất thường, dùng **metadata có giới hạn**, tokenized references và hệ thống audit có phân quyền.
+Never log plaintext, root keys, PRKs/OKMs, raw DEKs, private keys, or bearer tokens just to measure key usage. To detect anomalies, rely on **bounded metadata**, tokenized references, and access-controlled audit systems.
 
-### 6.5. Rotation: Chính sách xoay vòng theo đúng loại khóa
+### 6.5. Rotation: rotation policy tailored to key type
 
-| Đối tượng | Tác động của rotation | Vai trò Security administrator |
+| Target | Impact of rotation | Security administrator role |
 |---|---|---|
-| **KEK** | Có thể cần rewrap DEK; ciphertext payload có thể giữ nguyên nếu AAD/schema tương thích | Phê duyệt key mới, grants, migration và thời hạn nghỉ khóa cũ |
-| **DEK** | Dữ liệu muốn đổi key cần giải mã/mã hóa lại | Xác định dependency, encryption scope và kiểm soát migration |
-| **Private signing key** | Sign mới với version mới; public key cũ có thể còn cần Verify | Kiểm soát JWKS/certificate publication, trust và revoke |
-| **HMAC key** | Tag mới dùng key mới; verifier có thể cần chấp nhận tag cũ một thời gian | Xác định grace period và chống replay |
-| **KDF root** | Derived keys mới thay đổi; dữ liệu cũ không tự đọc được với root mới | Version hóa KDF/salt/info, thiết kế recovery/migration |
+| **KEK** | May require rewrapping DEKs; ciphertext payloads may remain unchanged if AAD/schema match | Approve new key, grants, migration, and old key retirement deadline |
+| **DEK** | Data needing new key protection requires decryption/re-encryption | Define dependencies, encryption scope, and control migration |
+| **Private signing key** | New signatures use new version; old public key may remain needed for Verify | Govern JWKS/certificate publication, trust, and revocation |
+| **HMAC key** | New tags use new key; verifiers may need to accept old tags briefly | Define grace period and replay protection |
+| **KDF root** | New derived keys change; legacy data cannot be read directly with the new root | Version KDF/salt/info, design recovery/migration |
 
-**Rewrap DEK không sửa được một DEK đã bị lộ**. Nếu thay KEK nhưng giữ cùng DEK, dữ liệu vẫn có thể bị giải mã bởi đối thủ sở hữu DEK. Nếu signing private key bị lộ, chặn KMS Sign không vô hiệu hóa bản sao offline; cần xử lý trust và chuỗi chữ ký lịch sử.
+**Rewrapping a DEK does not fix an exposed DEK.** Changing the KEK while retaining the same DEK still allows an adversary holding that DEK to decrypt data. If a signing private key is exposed, blocking KMS Sign does not invalidate offline copies; trust and historical signature chains must be addressed.
 
-### 6.6. Suspension, revocation và destruction
+### 6.6. Suspension, revocation, and destruction
 
-Security administrator thường có quyền **khẩn cấp suspend/disable** theo runbook hoặc đề nghị thực hiện. Nhưng:
+Security administrators typically have authority to **execute or request emergency suspend/disable** per runbook. However:
 
-- **Suspend** giữ material, tạm chặn theo policy và có thể phục hồi sau điều tra.
-- **Revoke** có thể liên quan key usage, certificate trust, token/session hoặc quyền principal; đây không phải một thao tác duy nhất ở mọi hệ thống.
-- **Compromised** là tình huống material hoặc quyền sử dụng không còn đáng tin; không chỉ đổi state về Active.
-- **Destroy** cần xác minh dependencies, backup, escrow, retention/legal hold, khả năng khôi phục và approval.
+- **Suspend** preserves material, temporarily blocks operations per policy, and allows resumption after investigation.
+- **Revoke** may involve key usage, certificate trust, tokens/sessions, or principal permissions; it is not a single uniform operation across all systems.
+- **Compromised** indicates material or usage permissions are no longer trustworthy; never merely flip state back to Active.
+- **Destroy** requires verifying dependencies, backups, escrow, retention/legal hold, recoverability, and approvals.
 
-Một key **retired** có thể vẫn cần Decrypt dữ liệu cũ hoặc Verify chữ ký; một key **suspended do nghi lộ** có thể bị cấm cả Decrypt. Quy tắc cụ thể phụ thuộc policy và khả năng provider. Không lấy một boolean **enabled** để diễn tả toàn bộ trạng thái vòng đời.
+A **retired** key may still need to Decrypt old data or Verify signatures; a key **suspended due to suspected compromise** may be blocked from Decrypt as well. Exact rules depend on policy and provider capabilities. Never reduce the entire lifecycle to a single **enabled** boolean.
 
-## 7. Phân tách quyền tại KMS/HSM và ứng dụng
+## 7. Permission separation across KMS/HSM and applications
 
-KMS/HSM là **điểm thực thi quan trọng** nhưng không tự biết mọi quy tắc nghiệp vụ. Security administrator cần xác định rõ ranh giới giữa IAM, key policy, ứng dụng và cryptographic provider.
+KMS/HSM is a **critical enforcement point**, yet it does not understand all business rules. The security administrator must define clear boundaries across IAM, key policies, applications, and cryptographic providers.
 
 ~~~mermaid
 sequenceDiagram
@@ -328,68 +328,68 @@ sequenceDiagram
     participant API as AuthN/AuthZ layer
     participant KM as Key policy / KMS
     participant AUD as Audit service
-    App->>API: Yêu cầu thao tác, resourceId, keyRef
-    API->>API: Xác thực identity + quyền tenant/resource
-    API->>KM: Crypto operation với keyId/version/purpose đã kiểm tra
-    KM->>KM: Kiểm tra key state, key policy, IAM và allowed operation
-    KM-->>API: Result hoặc Denied
+    App->>API: Request operation, resourceId, keyRef
+    API->>API: Authenticate identity + tenant/resource authZ
+    API->>KM: Crypto operation with validated keyId/version/purpose
+    KM->>KM: Verify key state, key policy, IAM, and allowed operation
+    KM-->>API: Result or Denied
     API->>AUD: principal, keyRef, operation, decision, requestId
-    API-->>App: Kết quả được phép / lỗi phù hợp
-    Note over API,KM: Admin thay đổi policy không phải quyền giải mã mặc định
+    API-->>App: Permitted result / appropriate error
+    Note over API,KM: Policy admin rights do not imply default decryption access
 ~~~
 
-### 7.1. Ví dụ phân tách trong chữ ký số
+### 7.1. Separation example in digital signatures
 
-Giả sử **Billing Service** cần ký hóa đơn bằng private key Ed25519 trong HSM:
+Suppose **Billing Service** must sign invoices using an Ed25519 private key in an HSM:
 
-1. **Billing owner** duyệt quy tắc hóa đơn nào được phát hành.
-2. **Security administrator** duyệt scope quyền Sign theo workload identity, key ID/version và purpose **BILLING_SIGNATURE**.
-3. **KMS operator** triển khai key/policy đã duyệt.
-4. **Billing Service** thực hiện kiểm tra nghiệp vụ và gửi đúng dữ liệu cần ký cho crypto provider.
-5. **HSM/KMS** chỉ thực hiện Sign khi trạng thái và quyền tương ứng hợp lệ.
-6. **Auditor** có thể truy vết approval và Sign events nhưng không được lấy private key.
+1. **Billing owner** approves rules determining which invoices may be issued.
+2. **Security administrator** approves Sign permission scope bound to workload identity, key ID/version, and purpose **BILLING_SIGNATURE**.
+3. **KMS operator** deploys the approved key/policy.
+4. **Billing Service** performs business validation and submits exact signing input to the crypto provider.
+5. **HSM/KMS** performs Sign only when corresponding key state and permissions are valid.
+6. **Auditor** can trace approvals and Sign events without retrieving the private key.
 
-Nếu Security administrator có quyền **sửa policy để tự trở thành Billing Service** mà không cần approval độc lập, cơ chế SoD bị mất. Nếu Billing Service kiểm tra nghiệp vụ không đầy đủ, KMS có thể được dùng làm signing oracle dù private key không xuất ra ngoài.
+If the security administrator can **edit policy to impersonate Billing Service** without independent approval, SoD fails. If Billing Service performs inadequate business validation, KMS can still be abused as a signing oracle even though the private key never leaves the HSM.
 
-### 7.2. Ví dụ phân tách trong envelope encryption
+### 7.2. Separation example in envelope encryption
 
-**Customer Data Service** dùng AES-GCM với DEK ngẫu nhiên, còn KEK được bảo vệ trong KMS:
+**Customer Data Service** uses AES-GCM with random DEKs, while the KEK is protected inside KMS:
 
 ~~~text
 Customer Data Service:
-  - Có quyền truy cập record đã được xác thực
-  - Có quyền GenerateDataKey/Unwrap đúng tenant/resource
-  - Dùng plaintext DEK ngắn hạn để AES-GCM
+  - Authorized to access authenticated records
+  - Authorized for GenerateDataKey/Unwrap scoped to tenant/resource
+  - Uses short-lived plaintext DEK for AES-GCM
 
 KMS/HSM:
-  - Giữ KEK theo policy, có thể non-exportable
-  - Kiểm tra principal, key state, key usage
-  - Audit Wrap/Unwrap
+  - Holds KEK per policy, potentially non-exportable
+  - Enforces principal, key state, key usage
+  - Audits Wrap/Unwrap
 
 Security administrator:
-  - Ban hành rule tenant isolation và grants
-  - Không tự có quyền đọc hồ sơ hoặc plaintext DEK
-  - Review usage, cache/TTL và incident response
+  - Issues tenant isolation rules and grants
+  - Does not inherently have permission to read records or plaintext DEKs
+  - Reviews usage, cache/TTL, and incident response
 ~~~
 
-Tệp database có thể chứa **ciphertext + nonce + tag + wrapped DEK + keyRef**. Một bản ghi không được chứa **plaintext DEK** chỉ vì ứng dụng muốn khôi phục dễ hơn. Nhưng nếu DEK đã được đưa vào JVM, việc suspend KEK ở KMS **không tự xóa bản DEK trong cache**. Administrator cần định nghĩa **cache invalidation, workload stop/revoke và thời điểm state thực sự có hiệu lực**.
+Database records may store **ciphertext + nonce + tag + wrapped DEK + keyRef**. Records must never store **plaintext DEK** merely for easier recovery. However, once a DEK enters JVM memory, suspending the KEK in KMS **does not automatically purge cached DEKs**. Administrators must define **cache invalidation, workload stop/revoke, and when state changes truly take effect**.
 
-### 7.3. Root KDF và quyền dẫn xuất
+### 7.3. KDF roots and derivation permissions
 
-Một root secret với HKDF có thể tạo nhiều derived keys qua **salt/info**. **Domain separation** làm đầu ra cho các purpose khác nhau có tính chất tách biệt khi được dùng đúng, nhưng nếu một workload có quyền **DeriveKey tùy ý** từ root, nó có thể tạo các khóa của tenant khác.
+A root secret with HKDF can generate multiple derived keys via **salt/info**. **Domain separation** keeps outputs for distinct purposes cryptographically separate when used correctly, yet if a workload holds arbitrary **DeriveKey** rights from the root, it could derive keys belonging to other tenants.
 
-Security administrator phải bảo đảm:
+The security administrator must ensure:
 
-- Mỗi request DeriveKey ràng buộc **principal + tenant + purpose + version** từ nguồn đáng tin.
-- **Info** được encode không nhập nhằng và có version.
-- Root/PRK không được xuất trái policy; derived key cache bị giới hạn.
-- Khi root bị nghi lộ, đổi nhãn info không thay thế root rotation.
+- Every DeriveKey request binds **principal + tenant + purpose + version** from trusted sources.
+- **Info** is unambiguously encoded and versioned.
+- Root/PRK cannot be exported outside policy; derived key caches are bounded.
+- When the root is suspected compromised, changing info labels does not substitute for rotating the root.
 
-Không dùng **HKDF(password)** làm cơ chế password hashing đăng nhập: mật khẩu con người thường entropy thấp và cần Argon2id/scrypt/PBKDF2 theo chính sách phù hợp.
+Never use **HKDF(password)** as a login password-hashing mechanism: human passwords typically have low entropy and require Argon2id/scrypt/PBKDF2 per policy.
 
-## 8. Quy trình phê duyệt thay đổi quyền và trạng thái khóa
+## 8. Workflow for approving key permission and state changes
 
-Security administrator không nên sửa policy trực tiếp mà không có **dấu vết yêu cầu và điều kiện xét duyệt**.
+Security administrators should not alter policies directly without **a request trail and review criteria**.
 
 ~~~mermaid
 sequenceDiagram
@@ -400,59 +400,59 @@ sequenceDiagram
     participant KM as KMS/HSM
     participant AU as Audit
     Req->>SA: Request: keyRef, principal, action, tenant, purpose, ticket
-    SA->>SA: Kiểm tra least privilege, state, conflicts, expiry
-    SA->>AP: Review thay đổi rủi ro cao
-    AP-->>SA: Approve/Reject bằng danh tính riêng
-    alt Được phê duyệt
-        SA->>OP: Thực thi policy change có revision
-        OP->>KM: Update grant/state theo provider
-        KM-->>OP: Kết quả enforcement
+    SA->>SA: Check least privilege, state, conflicts, expiry
+    SA->>AP: Review high-risk change
+    AP-->>SA: Approve/Reject under distinct identity
+    alt Approved
+        SA->>OP: Execute versioned policy change
+        OP->>KM: Update grant/state per provider
+        KM-->>OP: Enforcement result
         OP->>AU: Actor, approver, keyRef, before/after, outcome
-        OP-->>Req: Quyền đã sẵn sàng / lỗi cụ thể
-    else Bị từ chối
+        OP-->>Req: Access ready / specific error
+    else Denied
         SA->>AU: Denied + reason + ticket
         SA-->>Req: Denied
     end
 ~~~
 
-Một request tốt có **principal**, **key ID/version**, **operation**, **tenant/environment**, **mục đích nghiệp vụ**, **thời gian hiệu lực**, **reason/ticket**, **người duyệt** và **giới hạn rủi ro**. Đối với thao tác khẩn cấp như suspend khóa bị nghi lộ, tổ chức có thể cho phép Security administrator thực hiện **ngay lập tức theo quyền khẩn cấp đã phê duyệt trước**, rồi yêu cầu review và audit sau đó. Không nên bắt chờ phê duyệt thông thường khi trì hoãn sẽ khiến thiệt hại tăng, nhưng cũng không cho phép hành động không truy vết.
+A well-formed request specifies **principal**, **key ID/version**, **operation**, **tenant/environment**, **business purpose**, **effective duration**, **reason/ticket**, **approver**, and **risk bounds**. For emergency actions like suspending a suspected compromised key, organizations may authorize security administrators to act **immediately under pre-approved emergency authority**, followed by mandatory post-action review and auditing. Routine approvals should not delay urgent containment, yet unlogged actions must never be allowed.
 
-### 8.1. Fail closed và kiểm tra hậu triển khai
+### 8.1. Fail closed and post-deployment verification
 
-Một policy thay đổi thành công ở control plane chưa chắc đã có hiệu lực ở mọi data plane. Cần kiểm tra:
+A policy change succeeding on the control plane is not guaranteed to be active across the entire data plane. Verify:
 
-1. KMS/HSM trả trạng thái/grant mới đúng key ID/version.
-2. Workload được cấp quyền có thể chạy **đúng operation**, không có quyền khác.
-3. Workload không được cấp quyền bị **từ chối thật**, kể cả đường gọi trực tiếp.
-4. Bản cache/phiên cũ, region khác và in-flight requests có giới hạn được công bố.
-5. Audit event có actor, approver, revision và kết quả nhất quán.
+1. KMS/HSM returns the updated state/grant for the exact key ID/version.
+2. Authorized workloads can perform **the exact intended operation** and no extras.
+3. Unauthorized workloads are **genuinely denied**, including on direct API paths.
+4. Stale caches/sessions, other regions, and in-flight requests have documented bounds.
+5. Audit events record consistent actor, approver, revision, and outcome.
 
-Nếu không đọc được policy hoặc KMS tạm thời mất kết nối, **không tự động fallback** sang raw key mặc định hoặc bypass IAM. Đường phục hồi phải là một quy trình được phê duyệt riêng.
+If policy cannot be read or KMS temporarily loses connectivity, **never automatically fall back** to a default raw key or bypass IAM. Recovery paths must be separately approved procedures.
 
-### 8.2. Quy trình break-glass
+### 8.2. Break-glass procedure
 
-Khi sự cố nghiêm trọng, có thể cần quyền tạm thời cao hơn quyền thường ngày. Một thiết kế break-glass phải có:
+During severe incidents, temporary elevated access beyond routine permissions may be needed. A break-glass design must enforce:
 
-- **Identity riêng** có cơ chế xác thực mạnh, không dùng secret chung lâu dài.
-- **Phạm vi nhỏ nhất:** key reference, operation, tenant, môi trường và khoảng thời gian cụ thể.
-- **Approval/dual control** theo loại sự cố và policy, trừ thao tác cô lập khẩn cấp có cơ chế hậu kiểm riêng.
-- **Audit và thông báo** tới Security/SOC ngay lúc kích hoạt.
-- **Automatic expiry/revocation** khi kết thúc, kiểm tra không còn quyền rộng.
-- **Post-incident review** xác định nguyên nhân và trách nhiệm, lưu bằng chứng.
+- **Dedicated identity** with strong authentication; never long-lived shared secrets.
+- **Minimal scope:** explicit key reference, operation, tenant, environment, and timeframe.
+- **Approval/dual control** per incident class and policy, except immediate containment with dedicated post-action audit.
+- **Immediate alerting and auditing** to Security/SOC upon activation.
+- **Automatic expiry/revocation** upon completion, verifying no broad privileges linger.
+- **Post-incident review** determining root cause and accountability, preserving evidence.
 
-**Break-glass không đồng nghĩa cho phép xuất root KEK hoặc private key bản rõ**. Nhiều sự cố có thể được giải quyết bằng **suspend, rotate, đổi grants, phục hồi key handle/backup trong KMS** hoặc migration có kiểm soát.
+**Break-glass does not mean permitting export of root KEKs or plaintext private keys.** Most incidents can be resolved via **suspend, rotate, grant updates, restoring KMS key handles/backups**, or controlled migration.
 
-## 9. Java 17: Policy gate cho Security administrator và crypto workload
+## 9. Java 17: policy gate for security administrator and crypto workloads
 
-Ví dụ sau minh họa **tách quyền quản trị an ninh khỏi quyền dùng khóa**. Nó mô hình hóa:
+The following example demonstrates **separating security administration rights from key usage rights**. It models:
 
-- Security administrator có thể đề nghị hoặc kiểm tra **thay đổi policy** nhưng **không tự có quyền Sign**.
-- Chỉ **crypto workload** đúng tenant, đúng purpose và được cấp quyền mới được gọi phép toán.
-- Một thay đổi **GRANT_USE** hoặc **DESTROY** có nguy cơ cao cần **independent Key owner approval**.
-- Tạm đình chỉ khóa theo tình huống khẩn cấp là một thao tác **quản trị** có ticket và lý do.
-- **State SUSPENDED** chặn crypto operation theo mẫu policy **deny-by-default**.
+- Security administrators may propose or review **policy changes** but **do not inherently have `Sign` permission**.
+- Only a **crypto workload** matching tenant, purpose, and granted permissions may invoke operations.
+- High-risk changes **GRANT_USE** or **DESTROY** require **independent Key owner approval**.
+- Emergency key suspension is an **administrative** operation requiring a ticket and reason.
+- **SUSPENDED state** blocks cryptographic operations under a **deny-by-default** policy pattern.
 
-Code chỉ kiểm tra **metadata và quyết định**; nó **không chứa private key hoặc DEK**, không thực hiện Sign/Decrypt và không ghi policy vào KMS. Trong production, IAM/key policy của KMS/HSM, identity provider và audit service phải thực thi và ghi nhận quyết định tương ứng. Các boolean đại diện cho kiểm tra đã xảy ra ở bên ngoài **không thay thế xác thực thực tế**.
+The code evaluates **metadata and decisions only**; it **contains no private keys or DEKs**, performs no Sign/Decrypt, and writes no KMS policies. In production, KMS/HSM IAM/key policies, identity providers, and audit services must enforce and record decisions. Booleans representing external checks **do not replace real authentication**.
 
 ~~~java
 import java.util.Set;
@@ -509,7 +509,7 @@ public final class SecurityAdministratorDemo {
 
     record Decision(boolean allowed, String reason) {}
 
-    // Đây chỉ là authorization demo; không phải KMS enforcement.
+    // Authorization demo only; not KMS enforcement.
     static Decision authorizeCrypto(
             Actor caller, KeyInfo key, CryptoOperation operation,
             boolean iamAuthorized, boolean resourceAuthorized) {
@@ -528,13 +528,13 @@ public final class SecurityAdministratorDemo {
         }
         if (key.storage() == Storage.PLAINTEXT_FILE
                 || key.rawExportAllowed()) {
-            // Quy tắc minh họa cho private signing key critical.
+            // Illustrative rule for critical private signing keys.
             return new Decision(false, "STORAGE_POLICY_DENIED");
         }
         return new Decision(true, "ALLOW_CRYPTO_OPERATION");
     }
 
-    // Kiểm tra một thay đổi nguy cơ cao. KHÔNG thực hiện thay đổi.
+    // Reviews a high-risk change; does NOT execute the change.
     static Decision reviewHighRiskChange(
             Actor proposer, Actor approver, KeyInfo key,
             AdminAction action, String ticket,
@@ -565,7 +565,7 @@ public final class SecurityAdministratorDemo {
         return new Decision(true, "APPROVED_FOR_IMPLEMENTATION");
     }
 
-    // Emergency suspend được phép theo runbook có ticket/audit.
+    // Emergency suspend is permitted per runbook with ticket/audit.
     static Decision reviewEmergencySuspend(
             Actor admin, KeyInfo key, String incidentId) {
         if (admin.role() != Role.SECURITY_ADMINISTRATOR
@@ -643,14 +643,14 @@ public final class SecurityAdministratorDemo {
 }
 ~~~
 
-Lưu thành **SecurityAdministratorDemo.java** và chạy với **JDK 17+**:
+Save as **SecurityAdministratorDemo.java** and run with **JDK 17+**:
 
 ~~~bash
 javac SecurityAdministratorDemo.java
 java SecurityAdministratorDemo
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 Billing service Sign: true / ALLOW_CRYPTO_OPERATION
@@ -664,252 +664,252 @@ Sign after suspend: false / KEY_NOT_ACTIVE
 Destroy without dependency review: false / DEPENDENCIES_OR_STATE_DENIED
 ~~~
 
-### 9.1. Điều demo chứng minh
+### 9.1. What the demo proves
 
-- **Security admin là vai trò quản trị**, không có quyền Sign mặc định.
-- **Dù caller tự nhận IAM đã được cấp**, tenant và role vẫn phải đúng trong mô hình này.
-- **Purpose-specific operation** không tự chuyển từ Sign sang Decrypt.
-- **Tự phê duyệt** bị từ chối; một Key owner khác mới đủ điều kiện xét đề nghị.
-- **Suspended** chặn phép toán mật mã của key trong mô hình fail-closed.
-- **Destroy** chỉ có thể tiến hành theo workflow khi có dependency review và trạng thái phù hợp.
+- **Security admin is an administrative role**, lacking default Sign permission.
+- **Even when a caller claims IAM authorization**, tenant and role must still match in this model.
+- **Purpose-specific operations** do not automatically cross from Sign to Decrypt.
+- **Self-approval** is denied; a distinct Key owner is required to review the proposal.
+- **Suspended** blocks cryptographic operations in a fail-closed model.
+- **Destroy** can proceed through workflow only after dependency review and appropriate state.
 
-### 9.2. Điều demo chưa bảo đảm trong production
+### 9.2. What the demo does not yet guarantee in production
 
-1. **Không có kiểm tra danh tính thật:** principalId/role/tenantId chỉ là dữ liệu truyền vào. Provider identity, token validation và session security phải được triển khai riêng.
-2. **Không có IAM/KMS thực:** không có lệnh KeyPolicy, Grant, Sign hoặc Destroy thật. Việc trả **APPROVED_FOR_IMPLEMENTATION** chỉ cho biết request hợp lệ theo rule demo.
-3. **Không bảo đảm four-eyes độc lập về mặt tổ chức:** hai chuỗi principalId khác nhau vẫn có thể do một người kiểm soát. Cần hệ thống identity và quy tắc độc lập thực.
-4. **Không có persistence/concurrency:** state và policy trong hệ thống phân tán phải có revision, event ordering, transaction và protection trước thao tác đồng thời.
-5. **Không có workload attestation hoặc token scope:** một workload có thể được phép Sign nhưng vẫn phải kiểm tra nghiệp vụ để không ký dữ liệu ngoài ý muốn.
-6. **Không có audit bền vững:** production phải log thay đổi và sử dụng bằng cơ chế độc lập; demo chỉ in kết quả kiểm tra.
-7. **Chưa xử lý decrypt-only/verify-only:** trạng thái Retired/Suspended/Compromised có quy tắc tùy policy, không được tự nới.
-8. **Không thể chặn secret đã export:** local DEK, session key hoặc private key nằm ngoài KMS có thể vẫn bị sử dụng khi key gốc đã Suspended.
-9. **Storage policy chỉ minh họa cho critical signing key:** không nên áp cùng rule non-exportable/operation cho mọi DEK, public key hoặc HMAC key.
-10. **Không thay thế security testing:** cần kiểm tra data-plane enforcement, direct API bypass, key version, audit, backup và incident response.
+1. **No real identity verification:** principalId/role/tenantId are plain passed inputs. Provider identities, token validation, and session security must be implemented separately.
+2. **No real IAM/KMS:** no actual KeyPolicy, Grant, Sign, or Destroy calls occur. Returning **APPROVED_FOR_IMPLEMENTATION** only indicates the request satisfies demo rules.
+3. **No organizational guarantee of independent four-eyes:** two distinct principalId strings could still be controlled by one person. Real identity systems and independence checks are required.
+4. **No persistence/concurrency:** distributed state and policy require revisions, event ordering, transactions, and concurrency protection.
+5. **No workload attestation or token scoping:** a workload permitted to Sign must still verify business rules so it does not sign unintended payloads.
+6. **No durable audit:** production must log changes and usage to an independent sink; the demo only prints check results.
+7. **Decrypt-only/verify-only not handled:** Retired/Suspended/Compromised states have policy-specific rules that must not be loosened casually.
+8. **Cannot block already-exported secrets:** local DEKs, session keys, or private keys outside KMS may remain usable even when the original key is Suspended.
+9. **Storage policy illustrates critical signing keys only:** do not blindly apply identical non-exportable/operation rules to every DEK, public key, or HMAC key.
+10. **Not a substitute for security testing:** verify data-plane enforcement, direct API bypasses, key versions, audits, backups, and incident response.
 
-## 10. Incident response: Security administrator làm gì khi có sự cố khóa?
+## 10. Incident response: what does the security administrator do during a key incident?
 
-Một Security administrator phải giúp tổ chức trả lời **khóa hoặc quyền dùng khóa nào bị ảnh hưởng, hành động khẩn cấp nào cần thực hiện, ai chịu trách nhiệm phục hồi và bằng chứng nào chứng minh sự cố đã được xử lý**. Không nên chỉ đổi alias hoặc tạo khóa mới rồi kết luận xong.
+A security administrator must help the organization answer **which keys or usage permissions are affected, what emergency actions are required, who owns recovery, and what evidence proves the incident is resolved**. Never simply swap an alias or create a new key and declare victory.
 
-### 10.1. Kịch bản A: Workload credential có quyền Unwrap bị lộ
+### 10.1. Scenario A: Workload credential with Unwrap permission is exposed
 
-Giả sử **Customer Data Service** dùng KMS để Unwrap DEK và giải mã bằng AES-GCM. Credential của service có dấu hiệu xuất hiện trong một repository không được phép.
+Suppose **Customer Data Service** uses KMS to Unwrap DEKs and decrypt with AES-GCM. Service credentials are found inside an unauthorized repository.
 
-**Runbook minh họa:**
+**Illustrative runbook:**
 
-1. **Tạo incident:** ghi mã sự cố, thời điểm phát hiện, key IDs/versions, tenant và service identity liên quan.
-2. **Cô lập credential:** thu hồi token/credential, khóa role grants liên quan hoặc đình chỉ workload theo mức rủi ro. Nếu cần tạm chặn key trong KMS, kiểm tra tác động tới dữ liệu và dịch vụ.
-3. **Rà soát audit:** kiểm tra các lần Decrypt/Unwrap, request ID, principal, key reference và khoảng thời gian nghi vấn. Không tải toàn bộ raw key hoặc plaintext vào hệ thống điều tra.
-4. **Kiểm tra material đã xuất:** xác định DEK plaintext từng được cấp, cache TTL, số instance và khả năng đối thủ đã thu thập ciphertext.
-5. **Giới hạn blast radius:** thu hẹp grants theo tenant, purpose và key version; bảo vệ các workload khác dùng chung role.
-6. **Chọn migration:** nếu chỉ credential bị lộ nhưng chưa có bằng chứng DEK bị lấy, điều tra theo rủi ro; nếu **DEK bị lộ**, cân nhắc thay DEK và re-encrypt dữ liệu.
-7. **Khôi phục:** cấp identity/credential mới có scope đúng, kiểm thử deny/allow, khôi phục traffic có giám sát.
-8. **Hậu kiểm:** review root cause, IAM design, cache policy, phát hiện bất thường, lập kế hoạch cải tiến.
+1. **Open incident:** record incident ID, detection timestamp, key IDs/versions, tenants, and affected service identity.
+2. **Isolate credentials:** revoke tokens/credentials, disable associated role grants, or suspend the workload per risk level. If temporarily blocking the KMS key is needed, assess impact on data and services.
+3. **Review audits:** inspect Decrypt/Unwrap calls, request IDs, principals, key references, and the suspicious window. Never load raw keys or plaintext into investigative systems.
+4. **Check exported material:** determine which plaintext DEKs were issued, cache TTLs, instance counts, and whether an adversary could have collected ciphertexts.
+5. **Contain blast radius:** narrow grants by tenant, purpose, and key version; protect other workloads sharing the role.
+6. **Select migration:** if only credentials leaked with no evidence of DEK exfiltration, remediate per risk; if **DEKs were exposed**, evaluate rotating DEKs and re-encrypting data.
+7. **Recover:** issue fresh appropriately scoped identities/credentials, run allow/deny tests, restore traffic under monitoring.
+8. **Post-incident review:** review root cause, IAM design, cache policy, anomaly detection, and improvement plan.
 
-**Rewrap DEK bằng KEK mới không sửa được việc plaintext DEK đã bị lộ.** Security administrator phải phối hợp với key owner để quyết định khả năng ảnh hưởng dữ liệu và phạm vi re-encryption.
+**Rewrapping DEKs with a new KEK does not remediate exposed plaintext DEKs.** The security administrator must coordinate with the key owner to decide data impact and re-encryption scope.
 
-### 10.2. Kịch bản B: Private signing key nghi bị xuất trái phép
+### 10.2. Scenario B: Private signing key suspected of unauthorized export
 
-Giả sử private key ký JWT bị nghi xuất khỏi HSM hoặc một bản PEM cũ còn nằm trong CI artifact.
+Suppose a JWT signing private key is suspected of being exported from an HSM or an old PEM file is found inside a CI artifact.
 
-- **Ngay lập tức:** xác định key ID/version và trạng thái tin cậy, dừng Sign mới qua đường bị ảnh hưởng và thu hồi credential có nguy cơ.
-- **Điều tra:** key material có thật sự bị xuất hay chỉ có quyền Sign bị lạm dụng? Những chữ ký/token nào có thể đã được tạo?
-- **Thay khóa:** tạo signing key mới trong provider được phê duyệt, không dùng lại seed hoặc private key cũ.
-- **Cập nhật verifier:** chính sách issuer, JWKS, certificate/trust chain, thời gian cache, token revocation và session invalidation.
-- **Xử lý lịch sử:** chữ ký trước sự cố **không tự mất hiệu lực toán học**, nhưng quyết định tin cậy phụ thuộc thời điểm, bằng chứng, revocation policy và yêu cầu nghiệp vụ/pháp lý.
-- **Review:** tách quyền đọc CI artifact khỏi quyền production, kiểm tra secret scanning và quy trình key export.
+- **Immediately:** identify key ID/version and trust status, stop new Sign calls on the affected path, and revoke at-risk credentials.
+- **Investigate:** was key material actually exported, or was Sign permission abused? Which signatures/tokens could have been generated?
+- **Replace key:** generate a new signing key in an approved provider; never reuse the old seed or private key.
+- **Update verifiers:** issuer policy, JWKS, certificate/trust chain, cache durations, token revocation, and session invalidation.
+- **Handle history:** pre-incident signatures **do not automatically lose mathematical validity**, yet trust acceptance depends on timestamps, evidence, revocation policy, and business/legal requirements.
+- **Review:** separate CI artifact read access from production permissions, inspect secret scanning, and check key export controls.
 
-**Chỉ disable Sign trong KMS không ngăn đối thủ ký offline nếu đã có bản private key**. Security administrator phải xử lý cả **trust distribution** và token/session đã phát, không chỉ trạng thái KMS.
+**Merely disabling Sign in KMS does not stop offline signing if the adversary already holds the private key.** The security administrator must address **trust distribution** and issued tokens/sessions, not just KMS state.
 
-### 10.3. Kịch bản C: Mất khóa hoặc KMS không khả dụng
+### 10.3. Scenario C: Key loss or KMS unavailability
 
-Sự cố sẵn sàng **khác** sự cố lộ bí mật. Nếu KMS không khả dụng:
+Availability incidents **differ** from secret compromise incidents. If KMS becomes unavailable:
 
-- Không tự tạo **DEK mặc định** hoặc hardcode KEK dự phòng trong mã.
-- Xác định **key/version và ciphertext dependencies** để tránh dùng sai khóa.
-- Kiểm tra **HA/DR, replication, secure backup/restore** đã được phê duyệt; phân tách quyền restore với quyền đọc dữ liệu.
-- Nếu đã rotate và chỉ alias mới được lưu, cần kiểm tra khả năng giải mã lịch sử bằng key references thực.
-- Tránh **hủy key** chỉ vì không có traffic; một khóa ít sử dụng có thể vẫn cần cho archive nhiều năm.
-- Đối với emergency recovery, áp dụng **scope, approval, TTL và audit** ngay cả khi đang có áp lực khôi phục dịch vụ.
+- Never invent a **default DEK** or hardcode a fallback KEK in code.
+- Identify **key/version and ciphertext dependencies** to avoid using the wrong key.
+- Execute approved **HA/DR, replication, or secure backup/restore**; keep restore rights separated from data reading rights.
+- If rotations occurred and only a new alias was stored, verify historical decryption using actual key references.
+- Avoid **destroying keys** simply because they show zero traffic; an infrequently used key may still be needed for multi-year archives.
+- For emergency recovery, enforce **scope, approval, TTL, and auditing** even under service restoration pressure.
 
-**Không lấy lý do availability để bỏ qua secrecy hoặc IAM**. Security administrator phải cân bằng mục tiêu **confidentiality, integrity và availability** bằng các quy trình đã được thử nghiệm trước.
+**Never cite availability to bypass secrecy or IAM.** The security administrator must balance **confidentiality, integrity, and availability** using pre-tested procedures.
 
-## 11. Kiểm toán và đo lường hiệu quả công việc
+## 11. Auditing and measuring effectiveness
 
-Vai trò Security administrator không kết thúc sau khi cấp policy. **Audit evidence** cần đủ để độc lập tái dựng *ai đã thay đổi quyền, vì sao, thay đổi có hiệu lực từ lúc nào, ai đã dùng khóa và kết quả là gì*.
+The security administrator's role does not end once policies are deployed. **Audit evidence** must suffice to independently reconstruct *who changed permissions, why, when the change took effect, who used the key, and what happened*.
 
-### 11.1. Những sự kiện cần ghi
+### 11.1. Events to record
 
-| Event | Metadata thiết yếu | Không được ghi |
+| Event | Essential metadata | Must not record |
 |---|---|---|
 | **Create/ImportKey** | actor, key ID/version, key purpose, tenant, provider, approval | Raw key bytes, private-key seed |
-| **Grant/Revoke** | principal, scope, operation, ticket, approver, policy revision | Credential/token bí mật |
-| **Sign/Decrypt/Unwrap** | principal, key ref, operation, tenant, request ID, result | Plaintext, DEK, nội dung nhạy cảm |
+| **Grant/Revoke** | principal, scope, operation, ticket, approver, policy revision | Secret credentials/tokens |
+| **Sign/Decrypt/Unwrap** | principal, key ref, operation, tenant, request ID, result | Plaintext, DEK, sensitive payloads |
 | **Rotate/AliasChange** | old/new reference, owner, effective time, migration status | Raw KEK/DEK |
 | **Suspend/Disable** | incident/reason, actor, state revision, effective region | Private key, root secret |
-| **Backup/Restore** | security domain, approval, provider outcome, restore-test ID | Raw backup secret nếu không bắt buộc theo contract |
-| **DestroyKey** | dependency review, legal/retention status, approvals, provider evidence | Material đã hủy hoặc bản sao bất hợp lệ |
-| **BreakGlassActivation** | actor, approvers, key scope, TTL, actions, post-review | Secret hỗ trợ khẩn cấp |
+| **Backup/Restore** | security domain, approval, provider outcome, restore-test ID | Raw backup secret unless contractually mandated |
+| **DestroyKey** | dependency review, legal/retention status, approvals, provider evidence | Destroyed material or invalid copies |
+| **BreakGlassActivation** | actor, approvers, key scope, TTL, actions, post-review | Emergency support secrets |
 
-Audit log nên có **tính toàn vẹn, phân quyền và retention** độc lập với người có khả năng sửa key policy. Không nên để Security administrator hoặc operator có thể **xóa/sửa dấu vết của chính mình** mà không bị phát hiện.
+Audit logs must have **integrity, access controls, and retention** independent of anyone who can modify key policies. A security administrator or operator must not be able to **delete/alter their own traces** undetected.
 
-### 11.2. Audit metadata không phải dữ liệu tuyệt đối vô hại
+### 11.2. Audit metadata is not completely harmless
 
-Key ID, tenant ID, tên môi trường, tên customer hoặc resource path có thể lộ cấu trúc vận hành và thông tin khách hàng. Log phải được bảo vệ bằng IAM và retention phù hợp, đồng thời giảm PII không cần thiết. Với hệ thống nhiều tenant, **auditor được phép đọc metadata** không có nghĩa được xem mọi dữ liệu nhạy cảm của tenant.
+Key IDs, tenant IDs, environment names, customer names, or resource paths can reveal operational structure and customer information. Logs must be protected by IAM and appropriate retention while minimizing unnecessary PII. In multi-tenant systems, **an auditor authorized to read metadata** does not automatically gain access to every tenant's sensitive data.
 
-### 11.3. Chỉ số vận hành gợi ý
+### 11.3. Suggested operational metrics
 
-- **Số key không có owner/purpose/cryptoperiod** trong inventory.
-- **Số service roles có quyền Decrypt/Sign/Unwrap rộng** hơn scope được duyệt.
-- **Tỷ lệ thay đổi key policy có ticket, approver độc lập và audit event**.
-- **Số key production ở trạng thái không phù hợp** hoặc quá hạn rotation.
-- **Số lần break-glass**, phạm vi/TTL và tỷ lệ đã review sau sự kiện.
-- **Số raw key exports hoặc key backup ngoài policy** được phát hiện.
-- **Số key bị mất mapping version hoặc có alias drift** giữa registry và KMS.
-- **Số lần restore test thành công** với dữ liệu mẫu và đúng key version.
-- **Thời gian phát hiện/thu hồi credential có quyền ký/giải mã** khi sự cố.
-- **Số quyền không dùng quá lâu** và tiến độ thu hồi theo least privilege.
+- **Count of keys lacking owner/purpose/cryptoperiod** in inventory.
+- **Count of service roles with Decrypt/Sign/Unwrap permissions broader** than approved scope.
+- **Percentage of key policy changes backed by a ticket, independent approver, and audit event**.
+- **Count of production keys in improper states** or overdue for rotation.
+- **Count of break-glass activations**, their scope/TTL, and post-event review completion rate.
+- **Count of out-of-policy raw key exports or key backups** detected.
+- **Count of keys with missing version mappings or alias drift** between registry and KMS.
+- **Count of successful restore tests** using sample data and exact key versions.
+- **Time to detect and revoke compromised credentials holding sign/decrypt rights** during incidents.
+- **Count of stale unused permissions** and progress toward least-privilege revocation.
 
-Các chỉ số phải được giải thích theo **rủi ro và coverage**. Ví dụ “không có KeyExport audit event” không chứng minh private key không tồn tại trong Git hoặc backup; cần kiểm tra cả bề mặt bên ngoài provider.
+Metrics must be interpreted alongside **risk and coverage**. For example, "zero KeyExport audit events" does not prove a private key isn't sitting in Git or backups; external surfaces outside the provider must also be checked.
 
-## 12. Threat model: Khi Security administrator được thiết kế sai
+## 12. Threat model: when the security administrator role is poorly designed
 
-| Sai lầm | Rủi ro | Biện pháp |
+| Mistake | Risk | Mitigation |
 |---|---|---|
-| Dùng một tài khoản admin chung cho nhiều người | Không quy trách nhiệm, credential lộ ảnh hưởng rộng | Danh tính cá nhân/workload riêng, MFA và audit |
-| Security admin tự cấp **Decrypt** rồi tự duyệt | Vượt SoD, truy cập trái phép dữ liệu khách hàng | Independent approval, permission boundary, detection |
-| Admin có thể **xóa audit logs** của chính mình | Không còn chứng cứ điều tra | Audit store độc lập, immutable/append-only theo thiết kế |
-| Chỉ quản lý policy qua UI | Caller có thể bỏ qua UI và gọi KMS trực tiếp | Enforcement tại KMS/HSM/crypto gateway |
-| Quyền Sign không ràng buộc nghiệp vụ | Workload bị chiếm trở thành signing oracle | Business authorization, scope, rate limit và audit |
-| Unwrap quyền toàn tenant/production | Cross-tenant data exposure, confused deputy | Fine-grained grants, resource authorization |
-| Chỉ lưu alias, không lưu key version | Rotate gây mất khả năng decrypt/verify lịch sử | Immutable key references, migration plan |
-| Key material ở Git, image hoặc log | Bí mật bị sao chép ngoài KMS/HSM | Không raw export; secret scanning và rotation khi lộ |
-| Giữ plaintext DEK quá lâu trong cache | Revocation không ngăn sử dụng offline | TTL, invalidation, workload shutdown |
-| Khóa AES-GCM dùng lại nonce | Mất bí mật/toàn vẹn dù IAM tốt | Nonce uniqueness per DEK, invocation limits |
-| HKDF root cấp DeriveKey tùy context | Khóa của tenant khác có thể bị dẫn xuất | Context allowlist, authenticated tenant, key hierarchy |
-| Break-glass không thời hạn hoặc không audit | “Ngoại lệ” trở thành quyền thường trực | TTL, scope, approval và post-incident review |
-| Hủy KEK trước khi rewrap/decrypt archive | Mất dữ liệu không khôi phục được | Dependency inventory, backup/restore drill |
-| Rewrap DEK đã lộ rồi coi là an toàn | Đối thủ vẫn có plaintext DEK | Đánh giá thay DEK, re-encrypt, incident scope |
-| Chỉ disable KMS khi private key đã export | Đối thủ vẫn ký offline | Revoke trust, rotate key, revoke token/session |
-| Quyền admin tập trung không giám sát | Một credential có blast radius toàn hệ thống | Hierarchy theo environment/tenant, SoD và alerting |
-| Thay role bindings khi KMS lỗi để “chạy tạm” | Fail-open, mất boundary và audit | Controlled recovery, không bypass KMS policy |
-| Không review quyền sau nhân sự đổi nhóm | Privilege tồn tại quá lâu | JML lifecycle, định kỳ access review, revoke |
+| Sharing one admin account across multiple people | No accountability; compromised credential has wide impact | Individual/workload identities, MFA, and auditing |
+| Security admin self-grants **Decrypt** and self-approves | Breaks SoD, unauthorized customer data access | Independent approval, permission boundary, detection |
+| Admin can **delete their own audit logs** | Loss of forensic evidence | Independent audit store, immutable/append-only by design |
+| Managing policies only through a UI | Callers can bypass the UI and call KMS directly | Enforcement at KMS/HSM/crypto gateway |
+| Sign permissions unbound from business checks | Compromised workload becomes a signing oracle | Business authorization, scope, rate limits, and auditing |
+| Tenant-wide/prod-wide Unwrap permission | Cross-tenant exposure, confused deputy | Fine-grained grants, resource authorization |
+| Storing only aliases without key versions | Rotation breaks historical decryption/verification | Immutable key references, migration plan |
+| Key material in Git, images, or logs | Secrets copied outside KMS/HSM | No raw export; secret scanning and rotation on exposure |
+| Caching plaintext DEKs too long | Revocation does not block offline usage | TTL, invalidation, workload shutdown |
+| Reusing nonces with AES-GCM keys | Loss of confidentiality/integrity despite strong IAM | Nonce uniqueness per DEK, invocation limits |
+| HKDF root granting arbitrary DeriveKey context | Keys for other tenants can be derived | Context allowlist, authenticated tenant, key hierarchy |
+| Break-glass without expiration or auditing | "Exceptions" become permanent privileges | TTL, scope, approval, and post-incident review |
+| Destroying KEK before archive rewrap/decrypt | Unrecoverable data loss | Dependency inventory, backup/restore drills |
+| Rewrapping an exposed DEK and treating it as safe | Adversary still holds plaintext DEK | Evaluate DEK replacement, re-encryption, incident scope |
+| Only disabling KMS when private key was exported | Adversary still signs offline | Revoke trust, rotate keys, revoke tokens/sessions |
+| Unmonitored centralized admin rights | One credential holds system-wide blast radius | Hierarchy by environment/tenant, SoD, alerting |
+| Altering role bindings during KMS outage as a "temporary fix" | Fail-open, lost boundaries and audits | Controlled recovery, never bypass KMS policies |
+| Failing to review access after staff role changes | Lingering privileges | JML lifecycle, periodic access reviews, revocation |
 
-**Security administrator cũng là một đối tượng cần được kiểm soát.** Mục tiêu không phải “tin admin tuyệt đối”, mà là giảm tác động nếu một tài khoản, một người hoặc một automation có quyền quản trị bị chiếm hoặc mắc lỗi.
+**The security administrator is also a subject requiring controls.** The goal is not "blindly trusting admins," but minimizing blast radius if an administrative account, person, or automation is compromised or makes a mistake.
 
-## 13. Case study: Nền tảng nhiều tenant và sự cố cấp quyền sai
+## 13. Case study: multi-tenant platform and an improper permission request
 
-Giả sử một hệ thống có **Payment Service**, **Identity Service**, **Customer Data Service**, **Security Admin Console**, **KMS** và **SIEM/Audit**. Một kỹ sư đề nghị cấp cho Customer Data Service quyền **Decrypt toàn bộ KEK production** để xử lý nhanh một backlog.
+Suppose a system includes **Payment Service**, **Identity Service**, **Customer Data Service**, **Security Admin Console**, **KMS**, and **SIEM/Audit**. An engineer requests granting Customer Data Service permission to **Decrypt all production KEKs** to quickly clear a backlog.
 
-### 13.1. Thiết kế chưa an toàn
+### 13.1. Unsafe design
 
 ~~~text
 role=customer-data-svc
 allow=["kms:Decrypt", "kms:Unwrap", "kms:ManageKey"]
 resources=["*"]
 
-Yêu cầu được áp dụng ngay bởi admin.
-Không có key owner review.
-Không ghi ticket hoặc key version.
+Request applied immediately by admin.
+No key owner review.
+No ticket or key version recorded.
 ~~~
 
-Vấn đề:
+Issues:
 
-1. **Resources="*"** mở rộng blast radius sang tenant/service khác.
-2. **ManageKey** không phải nhu cầu của một workload giải mã dữ liệu.
-3. Key ID do caller gửi có thể khiến service truy cập dữ liệu của tenant không thuộc quyền.
-4. Không có approval/audit phù hợp nên khó xác định ai chấp nhận rủi ro.
-5. Nếu credential bị đánh cắp, đối thủ có đường gọi Decrypt/Unwrap rất rộng dù KEK non-exportable.
+1. **Resources="*"** expands blast radius to unrelated tenants and services.
+2. **ManageKey** is unnecessary for a data-decrypting workload.
+3. Caller-supplied key IDs could let the service access records belonging to unauthorized tenants.
+4. Without proper approval/audit, it is unclear who accepted the risk.
+5. If credentials are stolen, an adversary gains a broad Decrypt/Unwrap path despite non-exportable KEKs.
 
-### 13.2. Luồng đề xuất của Security administrator
+### 13.2. Security administrator's proposed flow
 
-1. **Thu thập yêu cầu:** xác định backlog thuộc tenant nào, dữ liệu nào, khối lượng, thời hạn và owner.
-2. **Review kiến trúc:** kiểm tra liệu cần Unwrap theo bản ghi hay có thể dùng service chuyên dụng với ràng buộc resource.
-3. **Policy tối thiểu:** chỉ key references/versions của tenant được phép, operation cần thiết và thời gian hiệu lực.
-4. **Independent Key owner approval:** owner dữ liệu xác nhận phạm vi nghiệp vụ; Security administrator kiểm tra rule và SoD.
-5. **Provisioning qua automation:** cập nhật KMS policy/grants theo revision, không trao raw KEK/DEK cho nhóm vận hành.
-6. **Negative tests:** workload bị từ chối với key khác tenant, wrong purpose, Export, Destroy và stale key versions.
-7. **Audit:** ghi request, approval, policy diff, key ID/version, data-plane usage và kết quả.
-8. **Operations:** kiểm soát nonce AES-GCM, DEK cache TTL và hiệu năng, không tạo bản sao khóa mới để “đỡ gọi KMS”.
-9. **Expiry/review:** tự thu hồi quyền tạm thời sau backlog, đối soát grants và lưu evidence.
-10. **Response:** nếu phát hiện Decrypt ngoài dự kiến, đình chỉ credential hoặc key theo runbook, khoanh vùng và đánh giá ảnh hưởng dữ liệu.
+1. **Gather requirements:** identify which tenants, data, volume, duration, and owners the backlog covers.
+2. **Architecture review:** check whether per-record Unwrap is needed or a dedicated service with resource constraints fits better.
+3. **Least-privilege policy:** restrict to approved tenant key references/versions, needed operations, and effective window.
+4. **Independent Key owner approval:** data/key owner confirms business scope; security administrator verifies rules and SoD.
+5. **Provisioning via automation:** update versioned KMS policies/grants without handing raw KEKs/DEKs to ops.
+6. **Negative tests:** verify the workload is denied for other tenants' keys, wrong purposes, Export, Destroy, and stale versions.
+7. **Audit:** record request, approval, policy diff, key ID/version, data-plane usage, and outcomes.
+8. **Operations:** govern AES-GCM nonces, DEK cache TTL, and performance without spawning extra key copies to "avoid KMS calls."
+9. **Expiry/review:** automatically revoke temporary privileges after the backlog completes, reconcile grants, and retain evidence.
+10. **Response:** if unexpected Decrypt calls appear, suspend credentials or keys per runbook, contain scope, and assess data impact.
 
-### 13.3. Kết quả mong muốn
+### 13.3. Desired outcome
 
-Hệ thống vẫn giải quyết được backlog, nhưng **không cấp quyền quản trị hoặc giải mã vượt nhu cầu**, có thể chứng minh ai duyệt quyền và key version nào được dùng. Khi cần rotate KEK/DEK hoặc xử lý sự cố, inventory và audit cho phép xác định **tập dữ liệu, workload và key dependencies** chính xác.
+The backlog is cleared without **granting excessive admin or decryption privileges**, while maintaining proof of who approved permissions and which key versions were used. When KEK/DEK rotation or incident response is needed, inventory and audits pinpoint exact **datasets, workloads, and key dependencies**.
 
-**Giới hạn:** Ví dụ không đưa ra một cấu hình IAM cụ thể. Mỗi provider có semantics khác nhau về tài nguyên, alias, key version, encryption context và grant. Trước triển khai phải kiểm thử trên provider thật, không chỉ dựa vào file pseudo-policy hoặc code Java.
+**Limitation:** This example does not prescribe a specific IAM configuration. Every provider differs on resource semantics, aliases, key versions, encryption contexts, and grants. Test against the real provider before deployment rather than relying solely on pseudo-policy files or Java code.
 
-## 14. Checklist của Security administrator trước khi đưa hệ thống vào production
+## 14. Security administrator's pre-production checklist
 
-1. **Ownership:** mỗi key family/version có key owner, security administrator, operator và contact incident rõ ràng?
-2. **RACI:** ai đề nghị, phê duyệt, triển khai, sử dụng, kiểm toán và hủy khóa? Có người tự phê duyệt chính mình không?
-3. **Identity:** user/workload dùng danh tính riêng, xác thực mạnh, không chia sẻ super-admin credential?
-4. **Least privilege:** grants giới hạn keyRef/version, environment, tenant, purpose, operation, TTL và resource?
-5. **Separation of duties:** quyền quản trị policy tách khỏi raw key export, Sign/Decrypt và xóa audit?
-6. **Key generation:** thuật toán, nguồn entropy, provider, key size và key purpose đã được chấp thuận?
-7. **Storage:** root/KEK/private key giữ trong approved KMS/HSM khi phù hợp, export controls và backup domain có bằng chứng?
-8. **DEK/cache:** wrapped DEK được lưu đúng, plaintext DEK trong memory có scope/TTL/cleanup và giới hạn dump?
-9. **AAD/nonce:** AES-GCM dùng nonce không trùng với cùng DEK và AAD/metadata được ràng buộc đúng?
-10. **Signing:** public key được phát hành từ nguồn tin cậy, JWKS/certificate rotation/trust policy có kế hoạch?
-11. **KDF:** DeriveKey không cho caller tùy chọn tenant/purpose hoặc root secret trái quyền?
-12. **Lifecyle states:** Active, Suspended, Retired, Compromised, Destroyed có operation policy và effective time rõ?
-13. **Rotation:** DEK, KEK, signing key, HMAC key, root key có migration, versioning và dependency review phù hợp?
-14. **Audit:** log actor, approver, key ID/version, operation, decision, reason, ticket mà không log raw secret?
-15. **Independent auditor:** có quyền đối soát nhưng không tự Sign/Decrypt hoặc sửa dấu vết?
-16. **Break-glass:** có approval, scope nhỏ, expiration, alert và review sau khi dùng?
-17. **DR/recovery:** backup/restore đã thử, retention và key material destruction được kiểm soát?
-18. **Incident response:** đã có runbook cho credential lộ, key compromise, API abuse, nonce reuse và KMS outage?
-19. **Policy drift:** có đối chiếu key registry, KMS/HSM state, alias/grants và workload thực tế?
-20. **Negative tests:** đã thử trường hợp admin tự Sign, workload dùng wrong key, cross-tenant và direct-API bypass?
+1. **Ownership:** Does each key family/version have an explicit key owner, security administrator, operator, and incident contact?
+2. **RACI:** Who requests, approves, deploys, uses, audits, and destroys keys? Can anyone self-approve?
+3. **Identity:** Do users/workloads have distinct identities with strong authentication, avoiding shared super-admin credentials?
+4. **Least privilege:** Are grants restricted by keyRef/version, environment, tenant, purpose, operation, TTL, and resource?
+5. **Separation of duties:** Are policy administration permissions separated from raw key export, Sign/Decrypt, and audit deletion?
+6. **Key generation:** Are algorithms, entropy sources, providers, key sizes, and key purposes approved?
+7. **Storage:** Are roots/KEKs/private keys held in approved KMS/HSM where appropriate, with verified export controls and backup domains?
+8. **DEK/cache:** Are wrapped DEKs stored properly, and do in-memory plaintext DEKs have scope/TTL/cleanup and dump limits?
+9. **AAD/nonce:** Does AES-GCM enforce unique nonces per DEK and bind AAD/metadata properly?
+10. **Signing:** Are public keys published from trusted sources, with plans for JWKS/certificate rotation and trust policies?
+11. **KDF:** Does DeriveKey prevent callers from choosing arbitrary tenants/purposes or unauthorized root secrets?
+12. **Lifecycle states:** Do Active, Suspended, Retired, Compromised, and Destroyed have clear operation policies and effective times?
+13. **Rotation:** Do DEK, KEK, signing, HMAC, and root keys have suitable migration, versioning, and dependency reviews?
+14. **Audit:** Are actor, approver, key ID/version, operation, decision, reason, and ticket logged without raw secrets?
+15. **Independent auditor:** Can auditors reconcile records without signing/decrypting or altering logs?
+16. **Break-glass:** Does it enforce approvals, tight scope, expiration, alerts, and post-use review?
+17. **DR/recovery:** Are backup/restore tested, and are retention and key material destruction controlled?
+18. **Incident response:** Are runbooks ready for credential leaks, key compromise, API abuse, nonce reuse, and KMS outages?
+19. **Policy drift:** Are key registries, KMS/HSM states, aliases/grants, and active workloads reconciled?
+20. **Negative tests:** Have tests verified blocking admin self-Sign, wrong-key workload calls, cross-tenant calls, and direct API bypasses?
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**Câu 1.** Security administrator có phải là người luôn được xem raw private key và giải mã mọi dữ liệu không?
+**Q1.** Is the security administrator always allowed to view raw private keys and decrypt all data?
 
-**Trả lời:** **Không.** Quản trị security policy là một nhóm quyền khác với sử dụng key material. Thực hiện Sign/Decrypt/Export phải có authorization riêng và nguyên tắc tối thiểu.
+**Answer:** **No.** Administering security policies is distinct from using key material. Executing Sign/Decrypt/Export requires separate authorization and least privilege.
 
-**Câu 2.** KMS giữ private key non-exportable thì có thể bỏ kiểm tra quyền Sign của workload không?
+**Q2.** If KMS keeps a private key non-exportable, can workload Sign authorization checks be skipped?
 
-**Trả lời:** **Không.** Caller vẫn có thể yêu cầu KMS ký nội dung trái phép. Cần IAM, business authorization, purpose, rate limits và audit.
+**Answer:** **No.** Callers could still ask KMS to sign unauthorized payloads. IAM, business authorization, purpose checks, rate limits, and auditing remain necessary.
 
-**Câu 3.** Key owner có thể tự đề nghị, tự phê duyệt và tự triển khai quyền Decrypt production không?
+**Q3.** Should a key owner propose, self-approve, and deploy production Decrypt permissions?
 
-**Trả lời:** **Không nên.** Với quyền nguy cơ cao, cần separation of duties và phê duyệt độc lập theo policy để giảm lạm dụng/quyết định sai.
+**Answer:** **No.** High-risk permissions require separation of duties and independent approval per policy to reduce abuse and misjudgment.
 
-**Câu 4.** Dual control có đồng nghĩa KEK được chia thành hai nửa không?
+**Q4.** Does dual control mean splitting a KEK into two halves?
 
-**Trả lời:** **Không.** Dual control là yêu cầu nhiều chủ thể tham gia quyết định/thao tác; split knowledge là cách phân tách hiểu biết về secret theo cơ chế riêng.
+**Answer:** **No.** Dual control requires multiple parties to participate in a decision or operation; split knowledge is a specific method of dividing knowledge of a secret.
 
-**Câu 5.** Nếu Security administrator thay state của KEK sang SUSPENDED, plaintext DEK đã cache trong JVM có tự biến mất không?
+**Q5.** If the security administrator changes a KEK's state to SUSPENDED, do plaintext DEKs cached in the JVM disappear automatically?
 
-**Trả lời:** **Không.** Phải quản lý cache TTL/invalidation, phiên/workload và các bản sao ngoài KMS. Cần xác định state enforcement thực sự.
+**Answer:** **No.** Cache TTL/invalidation, sessions/workloads, and external copies must be managed. True state enforcement boundaries must be understood.
 
-**Câu 6.** Rewrap một DEK đã bị lộ bằng KEK mới có làm DEK an toàn trở lại không?
+**Q6.** Does rewrapping an exposed DEK with a new KEK make the DEK safe again?
 
-**Trả lời:** **Không.** Đối thủ vẫn giữ DEK đã lộ; cần đánh giá thay DEK, re-encrypt dữ liệu và phạm vi ciphertext bị ảnh hưởng.
+**Answer:** **No.** The adversary still holds the exposed DEK; replacing the DEK, re-encrypting data, and assessing affected ciphertexts are necessary.
 
-**Câu 7.** Vì sao Security administrator phải quan tâm tới nonce AES-GCM dù không trực tiếp mã hóa dữ liệu?
+**Q7.** Why must a security administrator care about AES-GCM nonces even without directly encrypting data?
 
-**Trả lời:** Vì policy về cryptoperiod, key usage limits và thiết kế nhiều instance ảnh hưởng tới khả năng nonce bị lặp. Nguồn nonce/chiến lược uniqueness phải được kiểm soát ở tầng ứng dụng/giao thức.
+**Answer:** Because policies on cryptoperiod, key usage limits, and multi-instance architecture directly affect nonce collision risk. Nonce sources and uniqueness strategies must be governed at the application/protocol layer.
 
-**Câu 8.** Một chữ ký Ed25519 vẫn Verify thành công sau khi private key bị suspend. Có thể kết luận sự kiện ký đó hợp pháp?
+**Q8.** An Ed25519 signature still verifies successfully after its private key was suspended. Can we conclude the signing event is legitimate?
 
-**Trả lời:** **Không.** Verify chứng minh tính hợp lệ mật mã với public key, nhưng quyết định tin cậy còn phụ thuộc issuer, thời gian, trạng thái khóa, policy và bằng chứng sự cố.
+**Answer:** **No.** Verification proves mathematical validity against the public key, whereas trust decisions depend on issuer, timestamps, key state, policy, and incident evidence.
 
-**Câu 9.** Một auditor có quyền đọc audit logs có nên được cấp quyền quản trị key policy để “tiện kiểm tra” không?
+**Q9.** Should an auditor with audit-log read access also be granted key policy administration rights "to inspect more easily"?
 
-**Trả lời:** **Không mặc định.** Audit độc lập cần hạn chế quyền tự thay dữ liệu được kiểm toán. Có thể cấp quyền read-only phù hợp.
+**Answer:** **Not by default.** Independent auditing requires restricting the ability to alter audited configurations. Appropriately scoped read-only access can be granted instead.
 
-**Câu 10.** Nếu người dùng gửi key ID của tenant khác, một service được IAM cho Unwrap rộng có an toàn khi thực hiện ngay không?
+**Q10.** If a user supplies another tenant's key ID, is a service with broad IAM Unwrap permission safe to execute it immediately?
 
-**Trả lời:** **Không.** Cần kiểm tra tenant và resource từ nguồn danh tính đáng tin, đúng purpose, key version và quyền của caller; không coi key ID là giấy phép.
+**Answer:** **No.** Tenant and resource permissions must be verified from trusted identity sources alongside purpose, key version, and caller authorization; never treat a key ID as an authorization token.
 
-**Câu 11.** Khi KMS ngừng hoạt động, có thể dùng raw KEK hardcode như fallback để tiếp tục giao dịch không?
+**Q11.** When KMS goes down, can a hardcoded raw KEK be used as a fallback to keep transactions flowing?
 
-**Trả lời:** **Không.** Đó là đường bypass storage/IAM và tạo secret exposure. Cần HA/DR hoặc quy trình khôi phục được phê duyệt, kiểm soát và kiểm toán.
+**Answer:** **No.** That creates a storage/IAM bypass and secret exposure. Approved, controlled, and audited HA/DR or recovery procedures are required.
 
-**Câu 12.** Security administrator chỉ cần ban hành policy YAML là hoàn thành trách nhiệm chưa?
+**Q12.** Is issuing a YAML policy file enough to fulfill the security administrator's responsibilities?
 
-**Trả lời:** **Chưa.** Cần ánh xạ và kiểm chứng policy tại KMS/HSM/crypto gateway, kiểm thử đường từ chối, audit, rotation, backup/restore, kiểm tra drift và phản ứng sự cố.
+**Answer:** **No.** Policies must be mapped and verified at KMS/HSM/crypto gateways, with negative tests, auditing, rotation, backup/restore, drift checks, and incident response.
 
-**Điểm cốt lõi:** **Security administrator bảo vệ hệ thống quản lý khóa bằng cách quản trị chính sách, quyền hạn, ranh giới tin cậy, thay đổi vòng đời và bằng chứng kiểm toán — không phải bằng quyền sử dụng mọi khóa.** Thiết kế tốt tách **Security administrator, Key owner, operator, workload và auditor**, áp dụng **least privilege, deny by default, independent approval và break-glass có kiểm soát**, đồng thời thực thi chính sách tại KMS/HSM và ứng dụng. Khi những nguyên tắc này được kết hợp với **envelope encryption, chữ ký số, KDF, rotation, backup, thu hồi và hủy khóa**, tổ chức mới có thể quản lý key material xuyên suốt vòng đời và giới hạn thiệt hại khi xảy ra sự cố.
+**Core takeaway:** **The security administrator protects key management systems by governing policies, permissions, trust boundaries, lifecycle transitions, and audit evidence—not by holding permission to use every key.** Sound designs separate **security administrators, key owners, operators, workloads, and auditors**, enforce **least privilege, deny by default, independent approval, and controlled break-glass**, and enforce policies across KMS/HSM and applications. Only when combined with **envelope encryption, digital signatures, KDFs, rotation, backups, revocation, and key destruction** can an organization govern key material end-to-end and limit damage when incidents strike.

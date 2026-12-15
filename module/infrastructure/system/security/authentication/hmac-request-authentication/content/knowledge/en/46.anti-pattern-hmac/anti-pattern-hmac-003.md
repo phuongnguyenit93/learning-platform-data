@@ -1,29 +1,29 @@
-# Ký không bao phủ body — anti-pattern trong xác thực HTTP request bằng HMAC
+# Signing Without Covering the Body — An Anti-Pattern in HMAC HTTP Request Authentication
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, client và server có chung một **shared secret**. Client tính mã xác thực HMAC trên **canonical request**; server tính lại bằng secret tương ứng rồi so sánh chữ ký. Hợp đồng ký có thể bao gồm phương thức HTTP, URI/path/query, một số header, timestamp, nonce và body. Sau bước xác thực, hệ thống vẫn cần kiểm tra quyền của principal đối với tài nguyên được truy cập.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, client and server share a **shared secret**. The client computes an HMAC authentication code over a **canonical request**; the server recomputes it using the corresponding secret and compares signatures. The signing contract may include the HTTP method, URI/path/query, selected headers, timestamp, nonce, and body. After authentication, the system still needs to verify the principal's permissions for the accessed resource.
 
-Một anti-pattern nguy hiểm là **ký method, URI và vài header nhưng không ký body**. Khi đó chữ ký chỉ xác nhận những thành phần đã nằm trong chuỗi ký. Nội dung JSON, form, XML, binary upload hoặc message payload có thể bị thay đổi mà verifier HMAC không phát hiện được, nếu không có một cơ chế bảo vệ tính toàn vẹn khác được thiết kế đúng.
+A dangerous anti-pattern is **signing the method, URI, and a few headers without signing the body**. In this case, the signature only confirms the components included in the signing string. JSON, form, XML, binary upload payloads, or message payloads can be altered without the HMAC verifier detecting it, unless another properly designed integrity protection mechanism is in place.
 
-Ví dụ: server nhận một request tạo giao dịch, tính lại HMAC thành công và tưởng rằng cả lệnh chuyển tiền đã được xác thực. Thực tế, nếu chữ ký không bao phủ body, chữ ký **không có ý nghĩa bảo vệ** những trường như số tiền, tài khoản thụ hưởng hoặc tenant nằm trong body.
+For example: the server receives a transaction creation request, recomputes the HMAC successfully, and assumes the entire money transfer order was authenticated. In reality, if the signature does not cover the body, the signature **provides no protection** for fields inside the body such as amount, beneficiary account, or tenant.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Mô tả chính xác **điều gì được và không được bảo vệ** khi body vắng mặt trong canonical request.
-- Tạo một trường hợp sửa body nhưng vẫn giữ HMAC hợp lệ để kiểm thử lỗ hổng.
-- Thiết kế hợp đồng ký ràng buộc **SHA-256 digest của đúng body bytes** vào chữ ký HMAC.
-- Phân biệt lỗi chữ ký với lỗi timestamp/nonce, key rotation, gateway transformation và authorization.
-- Viết verifier Java 17 và kiểm thử JUnit 5 chứng minh mọi thay đổi body có ý nghĩa phải bị phát hiện.
-- Xây dựng checklist xử lý body trên Servlet, WebFlux, proxy/gateway và dịch vụ streaming.
+- Describe accurately **what is and is not protected** when the body is absent from the canonical request.
+- Construct a test case where the body is modified while keeping the HMAC valid to test for the vulnerability.
+- Design a signing contract that binds the **SHA-256 digest of the exact body bytes** into the HMAC signature.
+- Distinguish signature failures from timestamp/nonce failures, key rotation, gateway transformations, and authorization.
+- Write a Java 17 verifier and JUnit 5 tests proving that any meaningful body change must be detected.
+- Build a checklist for handling request bodies across Servlet, WebFlux, proxies/gateways, and streaming services.
 
-> Phạm vi: Chương **Anti-pattern HMAC** tập trung vào tính toàn vẹn của dữ liệu đã ký. Hợp đồng và header trong ví dụ là minh họa. Không tự áp dụng định dạng canonicalization nếu chưa chốt quy tắc giữa client, gateway và verifier.
+> Scope: The **HMAC Anti-patterns** chapter focuses on the integrity of signed data. Contracts and headers in examples are illustrative. Do not apply a canonicalization format unilaterally without locking down rules across client, gateway, and verifier.
 
-## 2. Cơ chế thất bại: chữ ký vẫn đúng nhưng dữ liệu nghiệp vụ đã đổi
+## 2. Failure Mechanism: Signature Remains Valid While Business Data Changes
 
-### 2.1. Canonical request thiếu body
+### 2.1. Canonical Request Missing the Body
 
-Giả sử client tạo chữ ký từ bốn dòng sau, nối bằng byte LF:
+Suppose the client builds the signature from these four lines joined by LF bytes:
 
 ~~~text
 POST
@@ -32,13 +32,13 @@ POST
 nonce-a83c
 ~~~
 
-Chữ ký được tính như sau:
+The signature is computed as follows:
 
 \[
 \mathrm{signature} = \mathrm{HMAC\mbox{-}SHA256}(K,\ \mathrm{UTF8}(\mathrm{canonicalRequest}))
 \]
 
-Nhưng body **không xuất hiện** trong canonical request:
+However, the body **does not appear** in the canonical request:
 
 ~~~http
 POST /v1/transfers HTTP/1.1
@@ -51,7 +51,7 @@ X-HMAC-Signature: <valid-signature-for-method-uri-time-nonce>
 {"toAccount":"trusted-beneficiary","amount":100000}
 ~~~
 
-Nếu một đối tượng có thể thay body **trước khi request được verifier chấp nhận lần đầu**, request có thể trở thành:
+If an actor can modify the body **before the request is first accepted by the verifier**, the request can become:
 
 ~~~http
 POST /v1/transfers HTTP/1.1
@@ -64,29 +64,29 @@ X-HMAC-Signature: <same-valid-signature>
 {"toAccount":"attacker-beneficiary","amount":900000}
 ~~~
 
-Method, URI, timestamp và nonce không đổi, nên HMAC trên bốn dòng cũ cũng **không đổi**. Nếu verifier chỉ kiểm tra những trường đó, request vẫn có thể vượt qua xác thực rồi tạo giao dịch khác với ý định ban đầu của client.
+Method, URI, timestamp, and nonce are unchanged, so the HMAC over the old four lines is also **unchanged**. If the verifier only checks those fields, the request can pass authentication and create a transaction different from the client's original intent.
 
-Đây là vấn đề **thiếu ràng buộc dữ liệu vào MAC**, không phải một phép tấn công phá thuật toán HMAC-SHA256.
+This is a **missing data-to-MAC binding** issue, not an attack breaking the HMAC-SHA256 algorithm.
 
-### 2.2. Vì sao các lớp bảo vệ khác chưa đủ?
+### 2.2. Why Other Controls Are Not Enough
 
-| Kiểm soát | Có giải quyết việc body không được ký không? | Phân tích |
+| Control | Does it fix an unsigned body? | Analysis |
 |---|---|---|
-| HTTPS/TLS | Giảm rủi ro sửa dữ liệu trên đường truyền được TLS bảo vệ, **không thay thế** ràng buộc HMAC end-to-end | Có thể có điểm kết thúc TLS ở gateway, service mesh hoặc thành phần trung gian có quyền sửa request |
-| Timestamp | Không | Chỉ giới hạn tuổi request; body sửa trên một request còn hạn vẫn có timestamp hợp lệ |
-| Nonce | Không | Ngăn dùng lại nonce đã chấp nhận; request bị sửa **trước lần chấp nhận đầu** vẫn có nonce chưa dùng |
-| Key rotation | Không | Thay secret không tự thêm body vào canonical request |
-| Authorization | Không tự động | Có thể hạn chế thao tác, nhưng không chứng minh client đã ký **đúng payload** handler sử dụng |
-| Hash body gửi kèm nhưng **không được ký** | Không đủ | Attacker có thể sửa body và thay hash gửi kèm nếu verifier chỉ so sánh hai giá trị không được MAC bảo vệ |
-| Body digest **nằm trong canonical request có HMAC** | Có, trong phạm vi hợp đồng chuẩn | Sửa body bytes làm đổi digest và làm signature không khớp, nếu không có giả định sai ở khâu parse/verify |
+| HTTPS/TLS | Reduces tampering risk in transit protected by TLS, **does not replace** end-to-end HMAC binding | TLS may terminate at a gateway, service mesh, or intermediary allowed to alter requests |
+| Timestamp | No | Only limits request age; a tampered body on an unexpired request still has a valid timestamp |
+| Nonce | No | Prevents reusing an already-accepted nonce; a request tampered **before first acceptance** still has an unused nonce |
+| Key rotation | No | Rotating secrets does not automatically add the body to the canonical request |
+| Authorization | Not automatically | Can restrict operations, but does not prove the client signed **the exact payload** used by the handler |
+| Body hash sent alongside but **unsigned** | Insufficient | An attacker can change both the body and the accompanying hash if the verifier only compares two values not protected by MAC |
+| Body digest **inside the HMAC-signed canonical request** | Yes, within a proper contract | Changing body bytes alters the digest and breaks the signature, barring parse/verify flaws |
 
-Không nên kết luận rằng attacker bất kỳ trên Internet có thể sửa body khi toàn bộ tuyến truyền TLS còn an toàn. Kịch bản tấn công cần một **điểm có khả năng thay request**: một TLS terminator/gateway bị lạm dụng, một service nội bộ không đáng tin, client/proxy bị chiếm quyền hoặc một vùng dữ liệu không được bảo vệ. HMAC end-to-end được dùng để kiểm tra tính toàn vẹn **qua ranh giới tin cậy mà nó được thiết kế bảo vệ**.
+Do not conclude that any random attacker on the Internet can alter the body when the entire TLS path is secure. The attack scenario requires a **point capable of altering the request**: an abused TLS terminator/gateway, an untrusted internal service, a compromised client/proxy, or an unprotected data segment. End-to-end HMAC is used to verify integrity **across the trust boundaries it is designed to protect**.
 
-## 3. Từ anti-pattern đến hợp đồng ký bao phủ body
+## 3. From Anti-Pattern to a Signing Contract Covering the Body
 
-### 3.1. Chọn một biểu diễn body ổn định
+### 3.1. Choosing a Stable Body Representation
 
-Một giải pháp phổ biến: client và server cùng tính `SHA-256` trên **đúng mảng byte body đã được thống nhất**, rồi đưa chuỗi hex của digest đó vào canonical request trước khi tính HMAC.
+A common solution: client and server both compute `SHA-256` over **the exact agreed body byte array**, then include that digest's hex string in the canonical request before computing HMAC.
 
 \[
 \begin{aligned}
@@ -98,25 +98,25 @@ Một giải pháp phổ biến: client và server cùng tính `SHA-256` trên *
 \end{aligned}
 \]
 
-SHA-256 ở đây là **digest không có khóa**; tính xác thực đến từ HMAC trên cả canonical request có chứa digest đó. Không coi việc đính kèm `X-Body-SHA256` chưa được ký là tương đương với ký body.
+SHA-256 here is an **unkeyed digest**; authenticity comes from the HMAC over the entire canonical request containing that digest. Do not treat attaching an unsigned `X-Body-SHA256` as equivalent to signing the body.
 
-Ví dụ hợp đồng ký `hmac-v1`:
+Illustrative signing contract `hmac-v1`:
 
-| Thành phần | Quy tắc minh họa |
+| Component | Illustrative rule |
 |---|---|
-| Version | Literal `HMAC-REQ-V1`; chỉ chấp nhận version đã đăng ký |
-| Algorithm | `HMAC-SHA256`; do credential policy cho phép, không tin header tùy ý |
-| Credential | `keyId` ánh xạ đến secret và principal đang active |
-| Method | Chữ hoa ASCII, ví dụ `POST` |
-| Target | Path và query đã canonical hóa thống nhất theo hợp đồng |
-| Content-Type | Giá trị chuẩn hóa cố định mà handler thực sự dùng; trong ví dụ `application/json` |
-| Timestamp | Epoch seconds UTC, nguyên vẹn trong chuỗi ký |
-| Nonce | Chuỗi đủ ngẫu nhiên và duy nhất theo credential/client |
-| Body digest | `lowercase hex SHA-256` của đúng body bytes được verifier đọc |
-| HMAC tag | Full HMAC-SHA256 32 byte, encode thành 64 lowercase hex |
-| Dấu phân cách | Một byte LF giữa các dòng; không có LF ở cuối |
+| Version | Literal `HMAC-REQ-V1`; accept only registered versions |
+| Algorithm | `HMAC-SHA256`; permitted by credential policy, never trust arbitrary headers |
+| Credential | `keyId` maps to an active secret and principal |
+| Method | ASCII uppercase, e.g., `POST` |
+| Target | Path and query canonicalized consistently per contract |
+| Content-Type | Fixed normalized value actually used by handler; in example `application/json` |
+| Timestamp | UTC epoch seconds, verbatim in signing string |
+| Nonce | Sufficiently random string unique per credential/client |
+| Body digest | `lowercase hex SHA-256` of exact body bytes read by verifier |
+| HMAC tag | Full 32-byte HMAC-SHA256 encoded as 64 lowercase hex chars |
+| Separator | Single LF byte between lines; no trailing LF |
 
-Chuỗi ký của request có body JSON sẽ có dạng:
+The signing string for a request with a JSON body looks like:
 
 ~~~text
 HMAC-REQ-V1
@@ -130,63 +130,63 @@ nonce-a83c
 <sha256-hex-of-exact-json-bytes>
 ~~~
 
-Nếu body thay đổi từ `"amount":100000` thành `"amount":900000`, `bodyHash` thay đổi; chữ ký cũ không còn đúng. Server phải tự tính `SHA-256` từ body thực nhận, so sánh HMAC trên digest **tự tính**, không chỉ tin vào digest client gửi.
+If the body changes from `"amount":100000` to `"amount":900000`, `bodyHash` changes; the old signature is no longer valid. The server must compute `SHA-256` itself from the actual received body and compare HMAC over the **self-computed** digest, rather than trusting a digest sent by the client.
 
-### 3.2. Các câu hỏi phải chốt trong contract
+### 3.2. Questions That Must Be Locked Down in the Contract
 
-- **Body nào được băm?** Byte của HTTP representation tại điểm ký/verify nào? Nếu proxy giải nén `Content-Encoding: gzip`, cả hai phía phải thỏa thuận ký bytes đã nén hay đã giải nén. Không được để signer băm dạng này còn verifier băm dạng khác.
-- **Body rỗng được xử lý thế nào?** Hash của mảng byte rỗng là một giá trị xác định. Không dùng phép kiểm tra kiểu "body rỗng thì bỏ dòng digest" vì sẽ mở thêm một cách diễn giải.
-- **Có ký media type không?** Body `42` có thể được parser hiểu khác tùy `Content-Type`. Ký content type và các header ảnh hưởng ngữ nghĩa nếu cần bảo vệ toàn vẹn của chúng.
-- **Path/query được xử lý ra sao?** Các biến thể percent-encoding, dấu `+`, query keys trùng và sắp xếp tham số phải tuân thủ cùng một hợp đồng; không xử lý theo khả năng đoán của mỗi framework.
-- **Có giới hạn kích thước không?** Đọc toàn body để hash cần giới hạn, deadline và biện pháp chống tiêu tốn tài nguyên. Với file rất lớn, cần protocol streaming/chunk signing được đặc tả riêng.
-- **Handler nhận cùng bytes không?** Dữ liệu được business code xử lý phải là dữ liệu đã được xác minh, tránh thay đổi sau check (time-of-check/time-of-use).
-- **Có thể truy xuất digest cho audit không?** Chỉ lưu digest trong hoàn cảnh được phép; không log secret, full signature, body hoặc canonical request nhạy cảm.
+- **Which body is hashed?** The HTTP representation bytes at which signing/verification point? If a proxy decompresses `Content-Encoding: gzip`, both sides must agree whether compressed or decompressed bytes are signed. Never let the signer hash one form and the verifier hash another.
+- **How are empty bodies handled?** The hash of an empty byte array is a deterministic value. Do not use a check like "skip the digest line if body is empty," as that opens an extra interpretation path.
+- **Is media type signed?** A body `42` can be interpreted differently by parsers depending on `Content-Type`. Sign the content type and semantically significant headers if their integrity must be protected.
+- **How are path/query handled?** Percent-encoding variants, `+` signs, duplicate query keys, and parameter sorting must follow the same contract; do not rely on framework guesswork.
+- **Are there size limits?** Reading the entire body to hash requires size limits, deadlines, and resource-exhaustion defenses. For very large files, a dedicated streaming/chunk-signing protocol must be specified.
+- **Does the handler receive the exact same bytes?** Data processed by business code must be the verified data, avoiding post-check modification (time-of-check/time-of-use).
+- **Can digests be logged for audit?** Store digests only when permitted; never log secrets, full signatures, sensitive bodies, or sensitive canonical requests.
 
-## 4. Những biến thể sai vẫn thường gặp
+## 4. Common Broken Variants Still Seen in Practice
 
-### 4.1. Ký header nhưng bỏ body vì "body đã có trong HTTP"
+### 4.1. Signing Headers While Skipping Body Because "Body Is Already in HTTP"
 
 ~~~java
-// ANTI-PATTERN: body hoàn toàn vắng mặt trong dữ liệu ký.
+// ANTI-PATTERN: body is completely absent from signed data.
 String canonical = method + "\n" + pathAndQuery + "\n"
         + timestamp + "\n" + nonce;
 byte[] tag = mac.doFinal(canonical.getBytes(StandardCharsets.UTF_8));
 ~~~
 
-Bất kỳ body nào được gửi cùng method, path/query, timestamp và nonce đó đều có **cùng tag**, miễn là client/server không có ràng buộc khác đối với body.
+Any body sent with that same method, path/query, timestamp, and nonce yields **the exact same tag**, provided client/server have no other body constraint.
 
-### 4.2. Chỉ so body với một hash do client tự gửi
+### 4.2. Comparing the Body Only Against a Client-Supplied Hash
 
 ~~~text
 X-Body-SHA256: <hex-of-body>
 X-HMAC-Signature: HMAC(method + URI + timestamp + nonce)
 ~~~
 
-Nếu `X-Body-SHA256` không tham gia HMAC hoặc một cơ chế authenticated binding khác, attacker có thể thay **cả body lẫn header hash**. Việc server tính lại hash rồi so với header chưa được ký chỉ chứng minh hai thành phần không đáng tin khớp nhau.
+If `X-Body-SHA256` is not part of the HMAC or another authenticated binding mechanism, an attacker can swap **both the body and the hash header**. Having the server recompute the hash and compare it against an unsigned header only proves two untrusted values match each other.
 
-### 4.3. Ký một phần JSON thay vì body handler sử dụng
+### 4.3. Signing Partial JSON Instead of the Body Used by the Handler
 
-Ví dụ signer chỉ băm `orderId` còn controller đọc `amount`, `toAccount` và `currency`. Việc ký một tập trường được chọn **có thể** là giao thức hợp lệ nếu toàn bộ những trường còn lại được công khai là không đáng tin và không ảnh hưởng quyết định quan trọng. Nhưng nếu handler dựa vào trường không được ký, đây là một lỗ hổng integrity.
+For example, the signer hashes only `orderId` while the controller reads `amount`, `toAccount`, and `currency`. Signing a selected subset of fields **can** be a valid protocol if all remaining fields are explicitly treated as untrusted and cannot influence critical decisions. However, if the handler relies on unsigned fields, that is an integrity vulnerability.
 
-Đặc biệt nguy hiểm khi dùng JSON parser khác nhau: duplicate keys (`{"amount":100,"amount":900}`), thứ tự field, escaping, Unicode normalization, số thập phân hay `null` có thể bị hiểu khác. Cách đơn giản và kiểm soát được nhất là ký **exact bytes của body**, rồi để cùng bytes đó đi vào handler đã được bảo vệ.
+This is especially dangerous when different JSON parsers are involved: duplicate keys (`{"amount":100,"amount":900}`), field order, escaping, Unicode normalization, decimals, or `null` may be interpreted differently. The simplest and most controllable approach is to sign the **exact body bytes**, then pass those same bytes into a protected handler.
 
-### 4.4. Băm body sau khi framework biến đổi
+### 4.4. Hashing the Body After Framework Transformation
 
-Đôi khi server tính hash từ DTO đã deserialize rồi serialize ngược. Tập byte có thể khác request ban đầu vì thứ tự property, whitespace, escaping, số thập phân và định dạng Unicode; lỗi này có thể gây false reject hoặc nguy hiểm hơn là hai cách diễn giải dữ liệu khác nhau.
+Sometimes the server hashes a DTO after deserializing and re-serializing it. The byte sequence may differ from the original request due to property ordering, whitespace, escaping, decimal formatting, and Unicode representation; this causes false rejects or, worse, two different data interpretations.
 
-Nếu muốn ký **canonical JSON thay vì raw bytes**, phải có chuẩn canonical JSON cụ thể, quy định duplicate field, number representation và Unicode, cùng test vector đa implementation. Không tự dùng `ObjectMapper.writeValueAsString(...)` như một chuẩn mật mã.
+If you want to sign **canonical JSON instead of raw bytes**, there must be a concrete canonical JSON standard specifying duplicate fields, number representation, and Unicode, backed by cross-implementation test vectors. Never treat `ObjectMapper.writeValueAsString(...)` as a cryptographic standard.
 
-### 4.5. Chỉ hash body nếu thấy `Content-Length > 0`
+### 4.5. Only Hashing the Body If `Content-Length > 0`
 
-Đây là lối tắt sai khi request dùng streaming/chunked transfer hoặc gateway chuyển đổi encoding. Tầng ứng dụng có thể thấy body thực dù `Content-Length` vắng mặt. Hash phải được tính từ **dữ liệu thực được nhận**, không suy từ một header không đủ tin cậy.
+This shortcut fails when requests use streaming/chunked transfer encoding or when a gateway changes encoding. The application layer can see an actual body even when `Content-Length` is absent. The hash must be computed over **the actual received data**, not inferred from an unreliable header.
 
-### 4.6. Verify một body rồi xử lý body khác
+### 4.6. Verifying One Body and Processing Another
 
-Nếu security filter đọc body để hash nhưng controller sau đó đọc từ một stream/DTO khác đã bị thay đổi, xác thực không bảo vệ dữ liệu được sử dụng. Cần giữ cùng một biểu diễn đã xác minh hoặc bảo đảm đường xử lý bất biến, nhất là với multipart, upload và các pipeline có nhiều transformation.
+If a security filter reads the body to hash it, yet the controller later reads from a different stream/DTO that has been altered, authentication does not protect the data actually consumed. Preserve the exact verified representation or enforce an immutable processing path, especially for multipart, uploads, and multi-transformation pipelines.
 
-## 5. Mẫu Java 17: verifier thực sự ràng buộc body
+## 5. Java 17 Pattern: A Verifier That Truly Binds the Body
 
-Mẫu dưới đây minh họa một hợp đồng nhỏ để kiểm chứng nguyên lý. Dữ liệu `body` trong `Request` được clone lúc tạo và mỗi lần truy xuất; kết quả HMAC phụ thuộc body bytes thực sự. Tầng HTTP ở production phải tự kiểm soát duplicate header, raw URI, độ lớn body và các transformation tại gateway.
+The sample below illustrates a minimal contract to verify the principle. `body` in `Request` is cloned on construction and on every access; the HMAC result depends on actual body bytes. Production HTTP layers must still control duplicate headers, raw URIs, body size limits, and gateway transformations.
 
 **`HmacBodyBinding.java`**
 
@@ -305,11 +305,11 @@ public final class HmacBodyBinding {
 
             byte[] expected = hmac(secret, canonicalBytes(request));
             if (!MessageDigest.isEqual(expected, supplied)) {
-                // Không được claim nonce trước khi HMAC hợp lệ.
+                // Must not claim nonce before HMAC is valid.
                 return Decision.SIGNATURE_INVALID;
             }
 
-            // +1 giây giữ nonce qua cả biên timestamp có độ phân giải giây.
+            // +1 second retains nonce past the second-resolution timestamp boundary.
             Instant expiresAt = timestamp.plusSeconds(MAX_AGE_SECONDS + 1L);
             String nonceScope = request.keyId() + ":" + request.nonce();
             return nonceStore.claimOnce(nonceScope, expiresAt)
@@ -318,7 +318,7 @@ public final class HmacBodyBinding {
         }
     }
 
-    // Chỉ dành cho fixture unit test; signer client thật được triển khai riêng.
+    // For unit test fixtures only; real client signers are implemented separately.
     public static String signForTest(Request request, byte[] secret) {
         return HexFormat.of().formatHex(hmac(secret, canonicalBytes(request)));
     }
@@ -357,20 +357,20 @@ public final class HmacBodyBinding {
 }
 ~~~
 
-**Các quyết định cần hiểu:**
+**Decisions to understand:**
 
-1. `bodyHash` được server **tự tính từ `request.body()`**, sau đó mới tính HMAC. Attacker không thể thay JSON mà giữ nguyên chữ ký nếu không biết secret và không có lỗi thiết kế khác.
-2. `MessageDigest.isEqual` so sánh các byte tag đã giải mã; kiểm tra đúng độ dài 32 byte. Không so sánh HMAC bằng phép so sánh chuỗi thông thường.
-3. Timestamp được kiểm tra với một snapshot `Clock`; ký timestamp vào HMAC để ngăn sửa riêng thời gian.
-4. Nonce chỉ được claim **sau** khi HMAC khớp. Kho nonce thực tế phải atomic, shared giữa mọi verifier và có TTL đủ cho cửa sổ replay.
-5. `keyId` trong mã ví dụ chỉ được dùng để tạo scope nonce. **Production phải tra credential từ server**, xác định keyId có active không, chọn secret/algorithm đúng credential, ràng buộc principal và kiểm tra quyền. Constructor dùng một secret để tập trung vào bài học về body.
-6. Copy body ngăn các caller đơn giản sửa mảng byte sau khi tạo `Request`; nếu adapter/handler dùng biểu diễn khác, vẫn phải kiểm tra tính nhất quán ở tầng tích hợp.
+1. `bodyHash` is **computed by the server itself from `request.body()`**, and only then is HMAC computed. An attacker cannot change the JSON while keeping the signature without knowing the secret or exploiting another design flaw.
+2. `MessageDigest.isEqual` compares decoded tag bytes; exact 32-byte length is checked. Never compare HMACs using ordinary string comparison.
+3. Timestamp is checked against a `Clock` snapshot; signing the timestamp into HMAC prevents altering time alone.
+4. Nonce is claimed only **after** HMAC matches. Production nonce stores must be atomic, shared across all verifiers, and have a TTL covering the replay window.
+5. `keyId` in this sample code is used only to scope the nonce. **Production must look up the credential server-side**, verify keyId is active, pick the credential's secret/algorithm, bind the principal, and enforce authorization. The constructor accepts a single secret to focus on body binding.
+6. Copying the body prevents simple callers from mutating the byte array after constructing `Request`; if adapters/handlers use another representation, consistency must still be tested at the integration layer.
 
-**Giới hạn của mã mẫu:** Chưa xử lý HTTP streaming, raw request-target, percent-encoding, header trùng, độ lớn body, query parser, content encoding, key rotation/credential revocation hoặc tác động giao dịch. Các giới hạn đó phải có quy tắc cụ thể ở adapter/gateway và integration tests. Secret thử nghiệm cần được sinh/đưa vào theo chính sách; không hardcode secret production.
+**Limitations of the sample code:** It does not handle HTTP streaming, raw request-target, percent-encoding, duplicate headers, body size limits, query parsers, content encoding, key rotation/credential revocation, or transactional effects. Those bounds must have explicit rules at the adapter/gateway and integration tests. Test secrets must be generated/injected per policy; never hard-code production secrets.
 
-## 6. JUnit 5: chứng minh body bị sửa phải làm HMAC sai
+## 6. JUnit 5: Proving Tampered Bodies Must Fail HMAC
 
-Một phép thử hiệu quả cần tạo HMAC **đúng** cho body ban đầu rồi sửa duy nhất body, giữ nguyên method, URI, timestamp, nonce và signature. Nếu verifier trả `SIGNATURE_INVALID`, body đã thực sự được ràng buộc vào chữ ký.
+An effective test must create a **valid** HMAC for the original body and then alter only the body, keeping method, URI, timestamp, nonce, and signature unchanged. If the verifier returns `SIGNATURE_INVALID`, the body is genuinely bound to the signature.
 
 **`HmacBodyBindingTest.java`**
 
@@ -544,17 +544,17 @@ class HmacBodyBindingTest {
 }
 ~~~
 
-**Điểm quan trọng khi đọc test:**
+**Key points when reading the tests:**
 
-- Test sửa số tiền hoặc người thụ hưởng sử dụng **chữ ký cũ đúng cho body gốc**. Chúng kiểm tra trực tiếp anti-pattern này.
-- Test thay whitespace không khẳng định nghiệp vụ JSON thay đổi. Nó chứng minh hợp đồng **ký raw bytes**: byte khác thì digest khác, dù kết quả JSON parse có thể tương đương.
-- Test timestamp cũ **ký lại bằng secret thử nghiệm** để kiểm tra freshness riêng; timestamp không cứu được một body bị sửa.
-- Nonce replay được test riêng vì anti-replay và body integrity là hai kiểm soát khác nhau.
-- Test `Content-Type` minh họa contract fail-closed. Với hệ thống hỗ trợ nhiều media type, phải cho phép có kiểm soát và bind loại nội dung phù hợp vào chữ ký.
+- The amount- and beneficiary-tampering tests use **the old signature valid for the original body**. They directly test this anti-pattern.
+- The whitespace test does not claim JSON business semantics changed. It proves the contract **signs raw bytes**: different bytes yield different digests even when JSON parsing yields equivalent data.
+- The stale-timestamp test **re-signs with the test secret** to check freshness independently; timestamps cannot rescue a tampered body.
+- Nonce replay is tested separately because anti-replay and body integrity are distinct controls.
+- The `Content-Type` test illustrates a fail-closed contract. For systems supporting multiple media types, allow them in a controlled manner and bind the content type into the signature.
 
-### 6.1. Negative test cho implementation sai
+### 6.1. Negative Test for a Flawed Implementation
 
-Có thể viết một test để **chứng minh lỗ hổng của cách ký cũ** trước khi sửa. Hàm dưới đây cố ý chỉ ký method, URI, timestamp, nonce:
+You can write a test to **prove the vulnerability of the old signing scheme** before fixing it. The function below intentionally signs only method, URI, timestamp, and nonce:
 
 ~~~java
 static String vulnerableCanonical(HmacBodyBinding.Request r) {
@@ -562,114 +562,114 @@ static String vulnerableCanonical(HmacBodyBinding.Request r) {
             r.method(), r.canonicalTarget(), r.timestamp(), r.nonce());
 }
 
-// Với hai Request chỉ khác body:
+// For two Requests differing only in body:
 // vulnerableCanonical(original).equals(vulnerableCanonical(tampered)) == true
-// nên HMAC trên chuỗi này cũng giống hệt nhau nếu dùng cùng key.
+// so the HMAC over this string is also identical under the same key.
 ~~~
 
-Test hồi quy cần xác minh code production **không còn sử dụng** format này; các API nhận body nhạy cảm phải dùng canonical request chứa body digest được ký. Nếu có client cũ còn dùng format thiếu body, không được giữ fallback không giới hạn; phải version hóa hợp đồng và có kế hoạch migration/thu hồi.
+Regression tests must verify production code **no longer uses** this format; APIs accepting sensitive bodies must use canonical requests containing a signed body digest. If legacy clients still use a body-less format, do not keep an unbounded fallback; version the contract and establish a migration/deprecation plan.
 
-## 7. Tích hợp an toàn với HTTP framework và gateway
+## 7. Safe Integration with HTTP Frameworks and Gateways
 
-### 7.1. Servlet/Spring MVC
+### 7.1. Servlet / Spring MVC
 
-Trong Servlet, body thường là stream chỉ đọc một lần. Một cách dễ sai là tạo `ContentCachingRequestWrapper` rồi gọi `getContentAsByteArray()` **trước khi bất kỳ ai đọc stream**: wrapper này cache dữ liệu **khi nó được đọc**, nên kết quả có thể rỗng. Nếu verifier dùng hash của chuỗi rỗng còn controller đọc body thật sau đó, ràng buộc integrity không còn đúng.
+In Servlet, the body is typically a read-once stream. An easy mistake is wrapping with `ContentCachingRequestWrapper` and calling `getContentAsByteArray()` **before anyone reads the stream**: that wrapper caches data **as it is read**, so the result can be empty. If the verifier hashes an empty string while the controller reads the real body afterward, integrity binding fails.
 
-Thiết kế đáng tin phải:
+A reliable design must:
 
-1. Đọc body đúng một lần ở trust boundary được chọn, với giới hạn kích thước, timeout và xử lý lỗi đầy đủ.
-2. Lưu **đúng bytes đã đọc** vào cấu trúc immutable/bounded hoặc nguồn lưu tạm được bảo vệ.
-3. Tính digest trên bytes đó và xác minh HMAC **trước khi** controller gây side effect.
-4. Cấp lại cùng bytes cho handler bằng wrapper có khả năng replay body, hoặc xử lý handler trực tiếp trên buffered data đã xác minh.
-5. Từ chối request nếu body bị cắt do vượt giới hạn, stream lỗi, mã hóa không hợp đồng hoặc không thể đọc đầy đủ.
-6. Không âm thầm coi body chưa đọc là body rỗng.
+1. Read the body once at the chosen trust boundary, with size limits, timeouts, and complete error handling.
+2. Store **the exact bytes read** in an immutable/bounded structure or protected temporary storage.
+3. Compute the digest over those bytes and verify the HMAC **before** the controller causes any side effects.
+4. Provide those same bytes to the handler via a replayable-body wrapper, or process the handler directly on the verified buffered data.
+5. Reject the request if the body is truncated due to size limits, stream errors, off-contract encoding, or incomplete reads.
+6. Never silently treat an unread body as an empty body.
 
-Đối với body quá lớn, đừng buffer vô hạn vào RAM; chọn giới hạn rõ ràng hoặc protocol streaming được thiết kế riêng. Nếu dùng temporary file, phải quản lý lifetime, quyền truy cập và dọn dẹp an toàn.
+For very large bodies, do not buffer unboundedly into RAM; pick explicit limits or a dedicated streaming protocol. If using temporary files, manage lifetime, file permissions, and secure cleanup.
 
-### 7.2. Spring WebFlux và reactive body
+### 7.2. Spring WebFlux and Reactive Bodies
 
-Trong WebFlux, request body thường là luồng `Flux<DataBuffer>`. Việc subscribe để hash rồi để controller subscribe thêm lần nữa có thể dẫn đến body rỗng, body đã tiêu thụ hoặc xử lý không xác định. Nếu cần verify trước handler, phải thiết kế cơ chế **buffer/decorate** request với giới hạn bộ nhớ và lifecycle rõ ràng, hoặc cơ chế streaming authentication phù hợp. Cần xử lý reference-counted buffer và hủy subscription đúng cách; không giữ raw body trong log.
+In WebFlux, the request body is typically a `Flux<DataBuffer>`. Subscribing to hash it and letting the controller subscribe a second time can produce an empty body, an already-consumed body, or undefined behavior. If verification must occur before the handler, design a **buffering/decorating** mechanism with explicit memory bounds and lifecycle, or an appropriate streaming authentication scheme. Properly manage reference-counted buffers and subscription cancellation; never keep raw bodies in logs.
 
-Đừng thực thi business side effect khi signature còn chưa được xác minh đầy đủ. Với streaming, nếu xử lý dữ liệu theo chunk trước khi xác minh tag cuối, lỗi MAC phát hiện muộn có thể không đảo ngược được side effect.
+Do not execute business side effects before the signature is fully verified. With streaming, if chunks are processed before verifying the final tag, late MAC failures may cause irreversible side effects.
 
-### 7.3. Proxy, gateway và content encoding
+### 7.3. Proxies, Gateways, and Content Encoding
 
-| Tình huống | Triệu chứng | Yêu cầu xử lý |
+| Scenario | Symptom | Required handling |
 |---|---|---|
-| Gateway giải nén gzip | Client ký compressed bytes, server hash decompressed bytes | Chốt điểm ký/verify hoặc giữ nguyên representation |
-| Gateway parse rồi serialize JSON | Body bytes thay đổi dù dữ liệu tương đương | Tránh rewrite đã ký hoặc thống nhất protocol canonical JSON |
-| Multipart/form-data | Boundary, metadata, line endings thay đổi | Xác định byte representation và signed headers |
-| Chunked transfer | Không có `Content-Length` | Hash body bytes thực, không suy từ header |
-| Query/path rewrite | HMAC fail dù body không đổi | Tách lỗi canonical URI khỏi body digest |
-| Reverse proxy thay `Content-Type` | Handler hiểu dữ liệu khác | Bind content type hoặc từ chối thay đổi ngoài contract |
-| Gateway có quyền sửa body | HMAC chỉ bảo vệ phần verifier kiểm tra sau rewrite | Đặt điểm xác minh/trust boundary phù hợp và test end-to-end |
+| Gateway decompresses gzip | Client signs compressed bytes, server hashes decompressed bytes | Lock down signing/verification point or preserve representation |
+| Gateway parses and re-serializes JSON | Body bytes change despite equivalent data | Avoid rewriting signed payloads or agree on a canonical JSON protocol |
+| Multipart/form-data | Boundaries, metadata, line endings change | Define byte representation and signed headers |
+| Chunked transfer | No `Content-Length` | Hash actual received body bytes, do not infer from header |
+| Query/path rewrite | HMAC fails even though body is unchanged | Separate canonical URI errors from body digest |
+| Reverse proxy alters `Content-Type` | Handler interprets payload differently | Bind content type or reject off-contract changes |
+| Gateway permitted to modify body | HMAC only protects what the verifier inspects after rewrite | Place verification/trust boundary appropriately and test end-to-end |
 
-Không ký hop-by-hop headers như `Transfer-Encoding` một cách tùy tiện nếu gateway được phép thay đổi chúng. **Body representation** được bảo vệ phải được xác định theo một hợp đồng độc lập với cách HTTP vận chuyển từng chunk.
+Do not arbitrarily sign hop-by-hop headers like `Transfer-Encoding` if the gateway is allowed to modify them. The protected **body representation** must be defined by a contract independent of how HTTP transports individual chunks.
 
-### 7.4. Body lớn, upload và streaming
+### 7.4. Large Bodies, Uploads, and Streaming
 
-Với upload lớn, có thể thiết kế ký digest cho toàn bộ payload theo luồng rồi chỉ thực hiện hành động khi digest/HMAC được xác minh xong. Nếu cần xử lý từng chunk trước khi có toàn bộ dữ liệu, phải có protocol chunk signing có thứ tự, chống cắt ngắn, xác định final chunk và semantics rollback/idempotency. Không dùng đoạn code `byte[] body` trên cho upload không giới hạn kích thước.
+For large uploads, you can sign a digest over the entire payload stream and execute the action only once the digest/HMAC is fully verified. If chunks must be processed before receiving the full payload, you need an ordered chunk-signing protocol protecting against truncation, marking the final chunk, and defining rollback/idempotency semantics. Do not use the `byte[] body` code above for unbounded uploads.
 
-## 8. Ma trận kiểm thử tích hợp và security regression
+## 8. Integration and Security Regression Test Matrix
 
-| ID | Dữ liệu kiểm thử | Kết quả mong đợi | Điều được chứng minh |
+| ID | Test input | Expected outcome | What it proves |
 |---|---|---|---|
-| B01 | Body gốc + HMAC đúng + ts/nonce mới | Chấp nhận xác thực | Positive baseline |
-| B02 | Sửa `amount` sau ký, giữ HMAC cũ | Reject signature | Body integrity |
-| B03 | Sửa `toAccount` sau ký | Reject signature | Chống thay người thụ hưởng |
-| B04 | Đổi khoảng trắng/thứ tự JSON field, giữ signature cũ | Reject với contract ký raw bytes | Không có rewrite ngầm |
-| B05 | Body rỗng được ký đúng; sau đó thêm một byte | Reject signature | Không bỏ qua empty body |
-| B06 | Body có UTF-8 và Unicode, sửa một byte | Reject signature hoặc reject encoding | Byte-level integrity |
-| B07 | Header `Content-Type` bị sửa ngoài contract | Reject signature hoặc reject contract | Metadata binding |
-| B08 | Query/path bị sửa sau ký | Reject signature | Canonical request vẫn bảo vệ URI |
-| B09 | Signature đúng nhưng ts `now - 301s` | Reject expired | Freshness tách biệt |
-| B10 | Signature đúng, nonce đã claim trước đó | Reject replay | Atomic nonce |
-| B11 | Key đã revoke nhưng ký body mới đúng | Reject credential | Key lifecycle |
-| B12 | HMAC đúng, caller khác tenant truy cập resource | Deny authorization | Xác thực khác phân quyền |
-| B13 | Gateway giải nén hoặc reserialize body ngoài contract | Reject hoặc áp dụng contract được thống nhất | End-to-end invariance |
-| B14 | Parser nhận duplicate JSON fields | Theo policy reject hoặc xử lý duy nhất đã định | Không nhập nhằng nghiệp vụ |
-| B15 | Body quá lớn, bị cắt hoặc stream lỗi | Reject, không chạy handler | Giới hạn tài nguyên |
+| B01 | Original body + valid HMAC + fresh ts/nonce | Authentication accepted | Positive baseline |
+| B02 | Modify `amount` after signing, keep old HMAC | Signature rejected | Body integrity |
+| B03 | Modify `toAccount` after signing | Signature rejected | Protection against beneficiary swap |
+| B04 | Change JSON whitespace/field order, keep old signature | Rejected under raw-bytes signing contract | No silent rewrites |
+| B05 | Properly signed empty body; then append one byte | Signature rejected | Empty body is not skipped |
+| B06 | Body with UTF-8 and Unicode, alter one byte | Signature rejected or encoding rejected | Byte-level integrity |
+| B07 | `Content-Type` header altered off-contract | Signature rejected or contract rejected | Metadata binding |
+| B08 | Query/path altered after signing | Signature rejected | Canonical request still protects URI |
+| B09 | Valid signature but ts `now - 301s` | Rejected as expired | Separate freshness |
+| B10 | Valid signature, previously claimed nonce | Rejected as replay | Atomic nonce |
+| B11 | Revoked key validly signs new body | Credential rejected | Key lifecycle |
+| B12 | Valid HMAC, caller from another tenant accesses resource | Authorization denied | Authentication differs from authorization |
+| B13 | Gateway decompresses or re-serializes body off-contract | Rejected or agreed contract applied | End-to-end invariance |
+| B14 | Parser receives duplicate JSON fields | Rejected per policy or handled uniquely as defined | No business ambiguity |
+| B15 | Oversized, truncated, or errored body stream | Rejected, handler not invoked | Resource bounds |
 
-**Không chỉ nhìn HTTP status.** Trong môi trường test có thể ghi reason nội bộ: `body_digest_mismatch`, `signature_invalid`, `timestamp_expired`, `nonce_replay`, `credential_revoked` hoặc `authorization_denied`. Với body digest được tính trong canonical request, trường hợp B02/B03 thường biểu hiện là `signature_invalid`; không bắt buộc phải có mã lỗi riêng cho body.
+**Do not look solely at HTTP status.** In test environments, record internal reasons: `body_digest_mismatch`, `signature_invalid`, `timestamp_expired`, `nonce_replay`, `credential_revoked`, or `authorization_denied`. When the body digest is computed inside the canonical request, cases B02/B03 typically manifest as `signature_invalid`; a separate error code specifically for body is not mandatory.
 
-### 8.1. Phân biệt kiểm thử toàn vẹn và replay
+### 8.1. Distinguishing Integrity Testing from Replay Testing
 
-Nếu lấy request đã được server chấp nhận rồi gửi lại với body khác, nó có thể bị từ chối vì **nonce replay** ngay cả khi verifier không bao phủ body. Đó là một test không đủ mạnh để chứng minh body integrity.
+If you take a request already accepted by the server and resend it with a different body, it may be rejected due to **nonce replay** even if the verifier does not cover the body. That test is not strong enough to prove body integrity.
 
-Để kiểm tra B02/B03 đúng, mỗi ca nên tạo request **mới với nonce chưa dùng**, signer ký body gốc, sau đó bộ test sửa body **trước lần gửi đầu** và giữ chữ ký cũ. Nếu HMAC verifier thiếu body binding, request có thể được chấp nhận. Với verifier đúng, nó phải fail signature.
+To test B02/B03 properly, each case should create a **new request with an unused nonce**, have the signer sign the original body, and then have the test suite alter the body **before the first send** while keeping the old signature. If the HMAC verifier lacks body binding, the tampered request may be accepted. With a proper verifier, it must fail signature validation.
 
-Tương tự, nếu kiểm thử key revocation với timestamp quá hạn, kết quả expired không chứng minh revoke có hiệu lực. Mỗi kiểm thử cần kiểm soát biến độc lập.
+Similarly, if you test key revocation using an expired timestamp, the expired result does not prove revocation works. Each test must isolate an independent variable.
 
-### 8.2. Kiểm thử đa instance/gateway
+### 8.2. Multi-Instance / Gateway Testing
 
-Chạy cùng test qua client → gateway → verifier → controller, ghi fingerprint của dữ liệu test do từng lớp nhận. Đặc biệt kiểm tra rằng bytes đã được băm là bytes business handler dùng hoặc được giải mã từ chính bytes đó. Với nhiều instance, nonce claim phải có tính atomic xuyên instance; thay đổi body không được làm hệ thống lách qua key/algorithm/timestamp policy.
+Run the same test across client → gateway → verifier → controller, recording a fingerprint of the test data received at each layer. Specifically verify that the hashed bytes are the bytes the business handler uses or are decoded directly from those exact bytes. Across multiple instances, nonce claims must be atomic cross-instance; altering the body must not let the system bypass key/algorithm/timestamp policy.
 
-## 9. Khắc phục khi phát hiện hệ thống đang ký thiếu body
+## 9. Remediation When Missing Body Signing Is Discovered
 
-Nếu phát hiện endpoint có body nhạy cảm mà HMAC không bao phủ body, cần đánh giá mức độ ảnh hưởng theo quyền caller, ranh giới tin cậy và những thành phần có khả năng sửa payload.
+If you find an endpoint with a sensitive body where HMAC does not cover the body, assess impact based on caller permissions, trust boundaries, and which components can alter payloads.
 
-1. **Khoanh vùng:** xác định endpoint, client, protocol version và loại body chưa được ký. Phân biệt endpoint read-only không có body với endpoint tạo side effect.
-2. **Giảm rủi ro tức thời:** hạn chế endpoint nguy hiểm, kiểm soát gateway có quyền sửa body, áp dụng authorization/transaction hold phù hợp. Không tự cho rằng TLS bù đắp đầy đủ cho một yêu cầu integrity end-to-end.
-3. **Thiết kế phiên bản ký mới:** thêm digest của đúng body bytes và metadata cần bảo vệ vào canonical request. Gắn contract version với key/credential policy để tránh fallback sang bản yếu.
-4. **Cập nhật signer và verifier:** phát hành golden vectors, ký toàn bộ body representation, xác minh trước xử lý nghiệp vụ, giới hạn kích thước và quản lý replay.
-5. **Chạy regression/security tests:** B01–B15, có client/verifier độc lập và test end-to-end qua gateway.
-6. **Di chuyển client:** theo dõi sử dụng version cũ, có thời hạn migration; sau hạn, **từ chối** định dạng ký thiếu body ở các endpoint được bảo vệ. Không tạo lựa chọn "thử format cũ nếu format mới fail".
-7. **Điều tra hậu quả nếu có bằng chứng khai thác:** truy request ID, keyId, dữ liệu giao dịch/ledger và thời điểm; bảo toàn chứng cứ theo incident process.
-8. **Duy trì kiểm soát:** thêm test vào CI, review các endpoint mới và theo dõi mismatch tăng sau thay đổi proxy hoặc payload serialization.
+1. **Scope:** identify affected endpoints, clients, protocol versions, and unsigned body types. Distinguish read-only body-less endpoints from endpoints causing side effects.
+2. **Immediate risk reduction:** restrict dangerous endpoints, lock down gateways permitted to rewrite bodies, and apply appropriate authorization/transaction holds. Do not assume TLS fully compensates for an end-to-end integrity requirement.
+3. **Design a new signing version:** add the digest of exact body bytes and security-relevant metadata into the canonical request. Bind the contract version to key/credential policy to prevent fallback to the weak version.
+4. **Update signers and verifiers:** publish golden vectors, sign the entire body representation, verify before business logic, enforce size limits, and manage replay.
+5. **Run regression/security tests:** B01–B15, with independent client/verifier and end-to-end tests through the gateway.
+6. **Migrate clients:** track old version usage, enforce a migration deadline; past the deadline, **reject** the body-less signing format on protected endpoints. Never add an option to "try the old format if the new format fails."
+7. **Investigate impact if exploitation evidence exists:** trace request IDs, keyIds, transaction/ledger data, and timestamps; preserve evidence per incident process.
+8. **Maintain controls:** add tests to CI, review new endpoints, and monitor mismatch spikes after proxy or payload serialization changes.
 
-Nếu secret cũng bị lộ hoặc client signer bị chiếm quyền, chỉ thêm body digest không đủ; attacker có secret vẫn có thể ký một body độc hại. Khi đó cần **revoke/rotate credential**, khôi phục client và điều tra sự cố riêng.
+If the secret was also leaked or a client signer was compromised, adding the body digest alone is not enough; an attacker holding the secret can still sign a malicious body. In that case, you must **revoke/rotate credentials**, recover the client, and conduct a separate incident investigation.
 
-## 10. Checklist review và bài thực hành
+## 10. Review Checklist and Hands-on Exercise
 
-- [ ] Contract chỉ rõ canonical request bao phủ body bytes hoặc digest **được HMAC ràng buộc**.
-- [ ] Verifier tự băm body thực nhận và handler sử dụng đúng dữ liệu đã xác minh.
-- [ ] Body rỗng, body lớn, upload và encoding có quy tắc rõ; không hash dựa vào `Content-Length`.
-- [ ] `Content-Type` và các metadata quyết định cách hiểu body được kiểm soát/đưa vào hợp đồng ký.
-- [ ] Không dùng JSON parse-serialize ngầm như một cách canonicalization mật mã.
-- [ ] Gateway và framework không làm lệch representation đã ký ngoài hợp đồng.
-- [ ] Test sửa số tiền/tài khoản **trước lần gửi đầu** bị từ chối dù nonce/timestamp còn hợp lệ.
-- [ ] Các test signature, timestamp, nonce, key revocation và authorization được tách biệt, biết rõ nguyên nhân reject.
-- [ ] Nonce store atomic xuyên instance; secret/key rotation không biến bản ký cũ thành fallback không giới hạn.
-- [ ] Log/metric không tiết lộ shared secret, body nhạy cảm hoặc signature đầy đủ.
+- [ ] Contract explicitly specifies that the canonical request covers body bytes or a digest **bound by HMAC**.
+- [ ] Verifier hashes the actual received body itself and the handler consumes the exact verified data.
+- [ ] Empty bodies, large bodies, uploads, and encodings have clear rules; never hash conditionally based on `Content-Length`.
+- [ ] `Content-Type` and metadata determining body interpretation are controlled/included in the signing contract.
+- [ ] No implicit JSON parse-and-re-serialize used as cryptographic canonicalization.
+- [ ] Gateways and frameworks do not alter the signed representation outside the contract.
+- [ ] Test changing amount/account **before the first send** is rejected even with valid nonce/timestamp.
+- [ ] Tests for signature, timestamp, nonce, key revocation, and authorization are isolated with clear rejection causes.
+- [ ] Nonce store is atomic across instances; secret/key rotation does not turn old signing versions into unbounded fallbacks.
+- [ ] Logs/metrics do not disclose shared secrets, sensitive bodies, or full signatures.
 
-**Bài thực hành:** Cho một client ký `POST /v1/transfers` trên method, URI, timestamp và nonce, nhưng bỏ body. Hãy viết một test tạo chữ ký cho body `{"amount":100000,"toAccount":"trusted"}`, sau đó thay body thành `{"amount":900000,"toAccount":"attacker"}` với cùng chữ ký và nonce **chưa từng gửi**. Chứng minh verifier cũ có thể chấp nhận request sửa đổi. Tiếp theo, bổ sung SHA-256 digest của exact body bytes vào canonical request; tạo golden vector và viết test để chứng minh request cũ chỉ được nhận khi body **không bị sửa**. Cuối cùng, thử lại qua gateway có khả năng nén/giải nén body và xác nhận verifier/handler dùng cùng representation theo hợp đồng.
+**Hands-on exercise:** Given a client signing `POST /v1/transfers` over method, URI, timestamp, and nonce while omitting the body, write a test generating a signature for `{"amount":100000,"toAccount":"trusted"}`, then replace the body with `{"amount":900000,"toAccount":"attacker"}` using the same signature and an **unsent** nonce. Prove the old verifier can accept the modified request. Next, add the SHA-256 digest of the exact body bytes to the canonical request; create a golden vector and write tests proving the old request is accepted only when the body is **unmodified**. Finally, re-test through a gateway capable of compressing/decompressing the body and verify that verifier/handler use the same representation per contract.

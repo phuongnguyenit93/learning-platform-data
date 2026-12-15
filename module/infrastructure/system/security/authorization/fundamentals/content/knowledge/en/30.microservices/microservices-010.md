@@ -1,21 +1,21 @@
-# Service mesh authorization — Phân quyền giữa các microservices tại lớp mạng dịch vụ
+# Service mesh authorization — Authorization between microservices at the service mesh layer
 
-## Mục tiêu học tập
+## Learning objectives
 
-Trong mô-đun **SECURITY_AUTHORIZATION_FUNDAMENTALS**, phân quyền cần xét **principal, action, resource và context**; xác thực danh tính không đồng nghĩa cấp quyền. Các mô hình RBAC/ABAC và quyền cấp đối tượng, tenant vẫn phải được thực thi tại server ngay cả khi ứng dụng có lớp bảo mật hạ tầng.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, authorization decisions evaluate **principal, action, resource, and context**; identity authentication does not mean authorization. RBAC/ABAC models and object-level, tenant-level permissions must still be enforced at the server even when the application has an infrastructure security layer.
 
-Bài **Service mesh authorization**, thuộc chương **Microservices**, giúp người học:
+The **Service mesh authorization** lesson, belonging to the **Microservices** chapter, helps learners:
 
-1. Phân biệt service mesh **control plane, data plane, workload identity, mTLS, proxy PEP và authorization policy**.
-2. Giải thích vì sao **mTLS xác thực service peer nhưng không tự cấp mọi quyền giao tiếp hoặc quyền nghiệp vụ**.
-3. Thiết kế chính sách **default deny, least privilege** theo nguồn/đích, namespace, cổng, phương thức, đường dẫn và môi trường; hiểu sự khác nhau giữa **L4 và L7**.
-4. Nhận diện giới hạn của **sidecar/ambient mesh, gateway, JWT, external authorization**, đặc biệt với streaming và các đường bypass.
-5. Kết hợp mesh policy với **business PEP/PDP** để kiểm tra user, action, resource thật, tenant và delegated context.
-6. Thực hành policy-as-code minh họa, TypeScript/SQL, audit, testing, rollout/revocation và tình huống có lời giải.
+1. Distinguish service mesh **control plane, data plane, workload identity, mTLS, proxy PEP, and authorization policies**.
+2. Explain why **mTLS authenticates peer services yet does not automatically grant all communication or business permissions**.
+3. Design **default-deny, least-privilege** policies by source/destination, namespace, port, method, path, and environment; understand the difference between **L4 and L7**.
+4. Recognize limitations of **sidecar/ambient meshes, gateways, JWTs, and external authorization**, especially with streaming and bypass paths.
+5. Combine mesh policies with **business PEP/PDP** to verify users, actions, real resources, tenants, and delegated contexts.
+6. Practice illustrative policy-as-code, TypeScript/SQL, auditing, testing, rollout/revocation, and scenarios with solutions.
 
-## 1. Service mesh authorization là gì?
+## 1. What is service mesh authorization?
 
-Một ứng dụng bán hàng có thể đi qua:
+An e-commerce application may flow through:
 
 ~~~text
 User An
@@ -26,9 +26,9 @@ User An
         -> event-broker
 ~~~
 
-**Service mesh authorization** là khả năng đánh giá và cưỡng chế **workload/service principal được phép kết nối hoặc gọi service/operation nào** tại lớp dữ liệu mạng dịch vụ, thường do proxy hoặc thành phần mesh data plane thực hiện.
+**Service mesh authorization** is the capability to evaluate and enforce **which workload/service principal is allowed to connect to or invoke which service/operation** at the service mesh data plane, typically executed by proxies or mesh data-plane components.
 
-Ví dụ:
+Example:
 
 ~~~text
 principal = spiffe://prod.example/ns/commerce/sa/orders
@@ -39,7 +39,7 @@ context   = production, mTLS peer identity verified
 decision  = PERMIT
 ~~~
 
-Nhưng cùng service gọi:
+Yet the same service calling:
 
 ~~~text
 principal = spiffe://prod.example/ns/commerce/sa/orders
@@ -49,32 +49,32 @@ resource  = payments-service:8080/internal/payments/release
 decision  = DENY
 ~~~
 
-**Workload hợp lệ không đồng nghĩa được gọi mọi method.** Danh tính của service và quyền của service là hai câu hỏi khác nhau.
+**A valid workload does not mean permission to call every method.** Service identity and service permissions are two distinct questions.
 
-### 1.1. Những gì mesh có thể và không thể bảo vệ
+### 1.1. What a mesh can and cannot protect
 
-| Câu hỏi | Mesh có thể xử lý? | Giới hạn |
+| Question | Can the mesh handle it? | Limitations |
 | --- | --- | --- |
-| Workload nguồn là ai? | Có khi xác minh peer identity | Phải có trust chain và workload binding |
-| Workload A được gọi workload B? | Có | Đúng với policy nguồn–đích |
-| Orders được POST /reservations? | Có nếu thực thi L7 | L4 không biết HTTP path |
-| JWT có đúng issuer/audience? | Có thể qua tích hợp xác thực | JWT hợp lệ không tự tạo business permission |
-| User An có được sửa invoice-81? | Không tự biết | Backend cần object metadata và grants |
-| Order-service có được refund thay An? | Không chỉ với route allow | Cần action/user/tenant, SoD và workflow |
-| Một response có field bị cấm? | Không tự biết | Backend phải trả field projection đúng |
-| Topic broker có cho consume DLQ? | Không tự đủ | Broker ACL và message authorization riêng |
-| Đường trực tiếp tới Pod bị chặn? | Phụ thuộc coverage | Kiểm tra tất cả đường traffic thực |
-| Ai được chỉnh mesh policy? | Control plane governance | Kubernetes/IAM/GitOps approvals |
+| Who is the source workload? | Yes, when verifying peer identity | Requires a trust chain and workload binding |
+| May workload A call workload B? | Yes | Valid per source–destination policy |
+| May orders `POST /reservations`? | Yes, if enforcing L7 | L4 cannot inspect HTTP paths |
+| Does a JWT have the right issuer/audience? | Possible via auth integration | A valid JWT does not automatically grant business permissions |
+| May User An edit `invoice-81`? | Does not know inherently | Backend needs object metadata and grants |
+| May `order-service` refund on An's behalf? | Not with route allow alone | Requires action/user/tenant, SoD, and workflow |
+| Does a response contain a forbidden field? | Does not know inherently | Backend must return the right field projection |
+| May a broker topic allow DLQ consumption? | Insufficient on its own | Requires separate broker ACLs and message authorization |
+| Are direct paths to Pods blocked? | Depends on coverage | Audit all actual traffic paths |
+| Who may modify mesh policies? | Control plane governance | Kubernetes/IAM/GitOps approvals |
 
-**Mesh bảo vệ ranh giới gọi service; application PEP vẫn phải bảo vệ dữ liệu và tác vụ nghiệp vụ.**
+**The mesh protects service call boundaries; the application PEP must still protect data and business operations.**
 
-### 1.2. Cùng một service nhưng nhiều tenant
+### 1.2. One service serving multiple tenants
 
-Giả sử order-service xử lý tenant **north** và **south**. User An ở north được đọc **order-81**, nhưng không được xem **order-S99** ở south.
+Suppose `order-service` handles both tenants **north** and **south**. User An in `north` is allowed to read **order-81**, yet cannot view **order-S99** in `south`.
 
-Mesh thấy principal **svc:orders:prod** và có thể cho phép nó kết nối database service. Mesh **không tự biết An đang xem order nào** nếu dữ liệu quyền nằm trong database hay business PDP. Route được cho qua chỉ là **một điều kiện cần**, không phải chứng minh quyền trên object thật.
+The mesh sees principal **svc:orders:prod** and may allow it to connect to the database service. The mesh **does not inherently know which order An is viewing** when permission data lives in a database or business PDP. Allowing the route is only **one necessary condition**, not proof of permission on the actual object.
 
-## 2. Control plane, data plane và PEP
+## 2. Control plane, data plane, and PEP
 
 ~~~mermaid
 flowchart TD
@@ -90,45 +90,45 @@ flowchart TD
     F -.-> D
 ~~~
 
-- **Control plane:** quản lý/phân phối trust, identity metadata, policy và traffic configuration.
-- **Data plane:** proxy/waypoint hoặc node datapath xử lý lưu lượng thật, thực thi các chính sách hỗ trợ.
-- **Application:** logic nghiệp vụ, tải resource/tenant và áp dụng quyền object/action.
+- **Control plane:** manages/distributes trust, identity metadata, policies, and traffic configuration.
+- **Data plane:** proxies/waypoints or node datapaths handling real traffic and enforcing supported policies.
+- **Application:** business logic, loading resources/tenants and applying object/action permissions.
 
-| Vai trò | Mesh và microservices |
+| Role | Mesh and microservices |
 | --- | --- |
-| **PEP** | Inbound proxy/waypoint/gateway chặn/cho request qua |
-| **PDP** | Engine policy trong proxy hoặc external authorization service |
-| **PIP** | Verified peer, workload registry, namespace, token claims, metadata |
-| **PAP** | Policy declarations, review, approval, version/rollout |
-| **Application PEP/PDP** | Kiểm user, delegated authority, object, tenant, ABAC, deny rules |
-| **Audit** | Ghi quyết định, enforcement và outcome khác nhau |
+| **PEP** | Inbound proxy/waypoint/gateway blocking/allowing requests |
+| **PDP** | Policy engine inside the proxy or external authorization service |
+| **PIP** | Verified peers, workload registry, namespaces, token claims, metadata |
+| **PAP** | Policy declarations, reviews, approvals, versioning/rollout |
+| **Application PEP/PDP** | Checks user, delegated authority, object, tenant, ABAC, deny rules |
+| **Audit** | Records distinct decisions, enforcement, and outcomes |
 
-Một hệ thống không cần mỗi thành phần là một microservice riêng; cần rõ **chốt kiểm tra nào thực sự chặn protected operation**.
+A system does not need each component to be a separate microservice; it must be clear **which checkpoint actually blocks protected operations**.
 
-### 2.1. Policy đã tồn tại nhưng chưa chắc được thực thi
+### 2.1. Policies exist yet may not be enforced
 
-Nếu traffic có thể đi:
+If traffic can travel:
 
 ~~~text
 Caller -> direct Pod IP / alternate port -> application
 ~~~
 
-mà bỏ qua proxy/waypoint cần thiết, policy mesh không bảo vệ request đó.
+bypassing the required proxy/waypoint, mesh policies do not protect that request.
 
-Phải kiểm tra:
+Verify:
 
-- Workload/namespace đã thực sự tham gia mesh chưa?
-- Tất cả cổng HTTP, gRPC, debug, metrics, admin, TCP và WebSocket có qua PEP dự định không?
-- Direct Pod IP, NodePort, hostNetwork, sidecar exclusion hoặc direct ingress có tạo đường bypass không?
-- Có thể tới backend từ một workload chưa tham gia mesh không?
-- Cluster khác hoặc legacy client có được áp chính sách khác không?
-- PEP có nhận đúng policy revision, không còn snapshot cũ ngoài SLA?
+- Are workloads/namespaces genuinely enrolled in the mesh?
+- Do all HTTP, gRPC, debug, metrics, admin, TCP, and WebSocket ports traverse the intended PEP?
+- Do direct Pod IPs, NodePorts, `hostNetwork`, sidecar exclusions, or direct ingresses create bypass paths?
+- Can an un-enrolled workload reach the backend?
+- Are other clusters or legacy clients subject to different policies?
+- Did the PEP receive the right policy revision, rather than lingering on a stale snapshot past SLA?
 
-**Bật mesh không tự đồng nghĩa mọi đường tới business service đều được authorize.**
+**Enabling a mesh does not automatically mean every path to business services is authorized.**
 
-## 3. Workload identity và mTLS
+## 3. Workload identity and mTLS
 
-mTLS có thể xác thực peer workload và mã hóa transport. Một service identity có thể được biểu diễn theo SPIFFE:
+mTLS can authenticate peer workloads and encrypt transport. A service identity can be expressed using SPIFFE:
 
 ~~~text
 spiffe://prod.example/ns/commerce/sa/orders
@@ -136,27 +136,27 @@ spiffe://prod.example/ns/inventory/sa/inventory
 spiffe://prod.example/ns/finance/sa/payments
 ~~~
 
-Danh tính có giá trị chỉ khi đến từ **certificate/SVID hoặc authentication evidence đã được xác minh**, không phải vì request có header tự khai chứa chuỗi SPIFFE.
+An identity is meaningful only when derived from a **verified certificate/SVID or authentication evidence**, never because a request carries a self-declared header containing a SPIFFE string.
 
-### 3.1. Ba tầng kiểm tra
+### 3.1. Three verification layers
 
 ~~~text
 1. Peer authentication:
-   Đây có thực sự là orders workload?
+   Is this genuinely the orders workload?
 
 2. Mesh authorization:
-   Orders có được gọi inventory POST /reservations?
+   Is orders allowed to call inventory POST /reservations?
 
 3. Business authorization:
-   Action này có được thực hiện với product-81 ở north
-   cho user An và order hợp lệ không?
+   May this action run on product-81 in north
+   for user An and a valid order?
 ~~~
 
-**mTLS success ≠ authorization PERMIT**. Cùng một CA hoặc trust domain không có nghĩa mọi service có cùng role.
+**mTLS success ≠ authorization PERMIT.** Sharing a CA or trust domain does not mean every service holds the same role.
 
-### 3.2. Strict mTLS không thay allowlist
+### 3.2. Strict mTLS does not replace allowlists
 
-Một deployment có thể từ chối plaintext connections bằng chế độ strict mTLS. Tuy nhiên peer có certificate hợp lệ từ cùng trust domain vẫn có thể thử gọi các method không dành cho mình.
+A deployment can reject plaintext connections using strict mTLS mode. However, a peer holding a valid certificate from the same trust domain can still attempt to call methods not meant for it.
 
 ~~~text
 Peer identity valid
@@ -164,27 +164,27 @@ Peer identity valid
   != Allowed to perform payment.release
 ~~~
 
-Phải cấp **action/service-specific grants**, không dựa riêng vào TLS, private subnet, service DNS hoặc tên namespace.
+Grant **action/service-specific permissions**, never relying solely on TLS, private subnets, service DNS, or namespace names.
 
-### 3.3. Trust domain, rotation, workload attestation
+### 3.3. Trust domains, rotation, and workload attestation
 
-Cần kiểm tra:
+Check:
 
-1. Trust anchors, chain, identity fields, certificate validity và key usage.
-2. Issuer/trust bundle và cross-cluster trust domain federation.
-3. Workload/service account nào được phép nhận danh tính nào.
-4. Certificate và secret rotation, revocation/expiry, policy propagation.
-5. Environment production/staging có bị nhầm trust hay không.
-6. Ai có quyền deploy một pod sử dụng ServiceAccount có đặc quyền.
-7. Những kết nối đã mở khi policy/credential bị thu hồi sẽ được xử lý thế nào.
+1. Trust anchors, chains, identity fields, certificate validity, and key usage.
+2. Issuers/trust bundles and cross-cluster trust-domain federation.
+3. Which workloads/service accounts are permitted to receive which identities.
+4. Certificate and secret rotation, revocation/expiry, and policy propagation.
+5. Whether production/staging environments can ever confuse trust.
+6. Who has permissions to deploy a pod using a privileged ServiceAccount.
+7. How already-open connections are handled when policies/credentials are revoked.
 
-**Nếu ai cũng có thể triển khai workload lấy identity của payment-service, mTLS không giữ được tính phân biệt giữa services.** Control-plane access và workload attestation cũng là bề mặt authorization.
+**If anyone can deploy a workload assuming `payment-service`'s identity, mTLS cannot preserve separation between services.** Control-plane access and workload attestation are also part of the authorization surface.
 
-## 4. Phân biệt policy L4 và L7
+## 4. Distinguishing L4 and L7 policies
 
-### 4.1. L4 — Cho phép kết nối
+### 4.1. L4 — Permitting connections
 
-Một L4 policy có thể nói:
+An L4 policy might state:
 
 ~~~text
 source principal: svc:orders:prod
@@ -194,17 +194,17 @@ protocol: TCP
 decision: PERMIT
 ~~~
 
-L4 không tự thấy HTTP method/path, gRPC RPC method, payload hoặc object ID. Nó ngăn kết nối sai đích/cổng nhưng **không phân biệt GET /stock và POST /admin/adjust trên cùng cổng**.
+L4 cannot inspect HTTP methods/paths, gRPC RPC methods, payloads, or object IDs. It blocks connections to wrong targets/ports, **yet cannot distinguish `GET /stock` from `POST /admin/adjust` on the same port**.
 
-### 4.2. L7 — Cho phép request
+### 4.2. L7 — Permitting requests
 
-Nếu proxy thực sự xử lý HTTP/gRPC, policy có thể dùng:
+When a proxy genuinely parses HTTP/gRPC, policies can use:
 
-- Peer workload identity, namespace hoặc service account.
+- Peer workload identity, namespace, or service account.
 - Destination workload/port.
-- HTTP method, path/authority và route đã chuẩn hóa.
-- Token đã được xác minh và một số claims theo cấu hình.
-- Điều kiện khác do gateway/PDP cung cấp.
+- HTTP method, path/authority, and normalized routes.
+- Verified tokens and certain claims per configuration.
+- Other conditions supplied by the gateway/PDP.
 
 ~~~text
 ALLOW from orders to inventory-service
@@ -214,33 +214,33 @@ DENY from orders to payments-service
   POST /internal/payments/release
 ~~~
 
-**Cho qua một path không có nghĩa tự cấp quyền trên object trong path/body.** Backend vẫn phải kiểm tra resource thật và tenant.
+**Allowing a path does not automatically grant permissions on objects inside the path/body.** The backend must still verify real resources and tenants.
 
-### 4.3. Khi L7 không áp dụng như kỳ vọng
+### 4.3. When L7 does not apply as expected
 
-| Protocol/đường | Điều cần lưu ý |
+| Protocol/path | What to watch out for |
 | --- | --- |
-| TCP custom | Mesh có thể chỉ chặn ở L4 |
-| TLS end-to-end không được proxy giải mã | Proxy có thể không đọc được URI/method |
-| gRPC streaming | Quyền mở stream khác quyền trên từng message |
-| WebSocket | Upgrade được allow không tự cho mọi frame về sau |
-| HTTP path rewrite/canonicalization | Proxy và backend có thể diễn giải URI khác nhau |
-| Database protocol | Quyền kết nối không cho mọi SQL query |
-| Broker message traffic | Mesh connection policy không thay topic/consumer group ACL |
+| Custom TCP | Mesh may only enforce at L4 |
+| End-to-end TLS not decrypted by proxy | Proxy cannot inspect URI/method |
+| gRPC streaming | Permission to open a stream differs from per-message permissions |
+| WebSocket | Allowing the upgrade does not automatically allow every subsequent frame |
+| HTTP path rewrites/canonicalization | Proxy and backend may interpret URIs differently |
+| Database protocols | Connection rights do not grant every SQL query |
+| Broker message traffic | Mesh connection policy does not replace topic/consumer-group ACLs |
 
-**L4 bảo vệ kết nối; L7 bảo vệ request; application PEP bảo vệ hành động nghiệp vụ**.
+**L4 protects connections; L7 protects requests; application PEPs protect business actions.**
 
-### 4.4. Long-lived streams và revocation
+### 4.4. Long-lived streams and revocation
 
-Nếu stream mở khi policy còn PERMIT, sau đó policy bị thu hồi, proxy có thể không reauthorize từng message tùy giao thức và triển khai. Không hứa revoke tức thì cho bytes tiếp theo nếu hệ thống chỉ kiểm tra lúc thiết lập connection. Với nghiệp vụ nhạy cảm, backend cần per-message authorization hoặc cơ chế cắt stream/reconnect theo consistency contract.
+If a stream opens while policy is PERMIT and the policy is later revoked, proxies may not reauthorize every message depending on protocol and implementation. Never promise instant revocation for subsequent bytes if the system only checks at connection establishment. For sensitive operations, backends need per-message authorization or stream-termination/reconnection mechanisms per the consistency contract.
 
-## 5. Kiến trúc sidecar và ambient: kiểm tra PEP ở đâu?
+## 5. Sidecar and ambient architectures: where are PEPs checked?
 
-Mesh không phải một kiến trúc duy nhất. Các triển khai có thể dùng **sidecar proxy cạnh application**, proxy tại node, waypoint trung gian hoặc gateway ở service boundary.
+A mesh is not a single fixed architecture. Implementations may use **sidecar proxies beside applications**, per-node proxies, intermediate waypoints, or gateways at service boundaries.
 
 ### 5.1. Sidecar mode
 
-Một mô hình thường gặp:
+A common pattern:
 
 ~~~text
 orders container -> local sidecar proxy
@@ -248,25 +248,25 @@ orders container -> local sidecar proxy
      -> inventory sidecar proxy -> inventory container
 ~~~
 
-**Ưu điểm của mô hình:** proxy có thể quan sát inbound/outbound traffic theo cấu hình và áp các rule L4/L7. Nhưng ranh giới phụ thuộc intercept, listener, port exclusions, network setup và quyền của workload.
+**Advantages of the model:** proxies can observe inbound/outbound traffic per configuration and enforce L4/L7 rules. Yet the boundary depends on interception, listeners, port exclusions, network setup, and workload privileges.
 
-Cần kiểm tra:
+Verify:
 
-- Sidecar có được inject và ready trước khi application nhận traffic?
-- Pod không có sidecar có gọi tới service đang yêu cầu mTLS hay không?
-- Application có lắng nghe một cổng không nằm trong intercept?
-- Pod đặc quyền, hostNetwork hoặc custom routing có bypass proxy?
-- L4/L7 enforcement gắn ở **inbound sidecar đích** hay chỉ outbound proxy nguồn?
-- Nếu outbound proxy nguồn bị bỏ qua, inbound destination có chặn được không?
+- Is the sidecar injected and ready before the application accepts traffic?
+- Can a pod without a sidecar call services requiring mTLS?
+- Does the application listen on a port excluded from interception?
+- Can privileged pods, `hostNetwork`, or custom routing bypass the proxy?
+- Is L4/L7 enforcement attached at **the target inbound sidecar** or only the source outbound proxy?
+- If the source outbound proxy is bypassed, does the destination inbound sidecar still block?
 
-**Chỉ dựa vào outbound policy ở source dễ bị bypass** nếu source bị chiếm quyền, thay route hoặc gọi đích khác. Authorization tại **destination ingress** thường là nơi quan trọng để bảo vệ đích.
+**Relying solely on outbound policies at the source is easily bypassed** if the source is compromised, rerouted, or calls another destination. Authorization at **destination ingress** is usually critical for protecting targets.
 
-### 5.2. Ambient mode: ztunnel và waypoint
+### 5.2. Ambient mode: ztunnel and waypoints
 
-Trong mô hình **Istio ambient** (một triển khai cụ thể), có hai khái niệm đáng phân biệt:
+In the **Istio ambient** model (one concrete implementation), two concepts must be distinguished:
 
-- **ztunnel** cung cấp khả năng mạng zero-trust ở **L4** cho workloads đã tham gia ambient.
-- **waypoint proxy** bổ sung xử lý **L7** cho traffic/resource đã được cấu hình sử dụng waypoint.
+- **ztunnel** provides zero-trust networking at **L4** for enrolled ambient workloads.
+- **waypoint proxies** add **L7** processing for traffic/resources configured to use a waypoint.
 
 ~~~mermaid
 flowchart LR
@@ -276,42 +276,42 @@ flowchart LR
     W --> B["inventory workload"]
 ~~~
 
-Sơ đồ là mô hình khái niệm, không mô tả mọi hop/tùy chọn định tuyến. Điều cần nhớ:
+The diagram is a conceptual model and does not depict every hop or routing option. Remember:
 
-**Một policy HTTP method/path cần L7 enforcement tương ứng. Nếu traffic chỉ đi qua ztunnel L4, không được giả định phương thức GET/POST và URI path đã được kiểm soát.**
+**An HTTP method/path policy requires corresponding L7 enforcement. If traffic passes only through L4 ztunnel, never assume `GET`/`POST` methods and URI paths are controlled.**
 
-Cần kiểm tra workload/service có thật sự đi qua waypoint, namespace/service attachment và cách policy được ràng buộc với đối tượng áp dụng. Không tự lấy một cấu hình sidecar L7 rồi cho rằng có cùng hiệu lực trong ambient.
+Verify that workloads/services genuinely route through the waypoint, namespace/service attachments, and how policies bind to targets. Never copy an L7 sidecar config and assume it has the exact same effect in ambient mode.
 
-### 5.3. Hướng xử lý traffic không đồng nhất
+### 5.3. Handling heterogeneous traffic directions
 
-| Hướng | Vấn đề quyền |
+| Direction | Authorization concern |
 | --- | --- |
-| Ingress từ ngoài cluster | Gateway xác thực caller và giới hạn route; backend vẫn kiểm business |
-| East-west giữa workloads | Peer identity + source→destination authorization |
-| Egress ra dịch vụ bên ngoài | Kiểm destination/allowlist; không coi DNS name là bằng chứng bảo mật |
-| Cross-cluster / multi-network | Trust domain, identity federation và policy ở hai đầu |
-| Service → database | L4/network policy cộng DB role/RLS và nghiệp vụ |
-| Service → broker | L4 mesh policy cộng broker topic ACL, group, event provenance |
-| External auth service | Cần riêng identity, rate, timeout và failure mode |
+| Ingress from outside cluster | Gateway authenticates callers and restricts routes; backend still checks business logic |
+| East-west between workloads | Peer identity + source→destination authorization |
+| Egress to external services | Check destination/allowlists; never treat DNS names as security proof |
+| Cross-cluster / multi-network | Trust domains, identity federation, and policies on both ends |
+| Service → database | L4/network policy plus DB roles/RLS and business logic |
+| Service → broker | L4 mesh policy plus broker topic ACLs, groups, and event provenance |
+| External auth service | Requires dedicated identity, rate limits, timeouts, and failure modes |
 
-### 5.4. Những giả định cần xác minh bằng test
+### 5.4. Assumptions to verify with tests
 
-Một team nói: “Chúng tôi có AuthorizationPolicy nên không ai gọi được API trái quyền.” Hỏi lại:
+A team says: "We have AuthorizationPolicies, so no one can call unauthorized APIs." Ask back:
 
-1. Policy nhắm đúng **namespace/workload hoặc Gateway/waypoint** chưa?
-2. Source principal có được xác thực bằng mTLS không?
-3. Đường thực sự đi qua đúng PEP không?
-4. Policy kiểm L4 hay L7?
-5. Có allow policy khác tạo PERMIT cho cùng request không?
-6. Admin/debug port khác có bypass không?
-7. Route gRPC/HTTP/stream được parse đúng không?
-8. Lỗi khi external PDP unavailable có fail closed?
-9. Direct traffic từ workload không tham gia mesh được xử lý ra sao?
-10. API backend có kiểm quyền cấp user/object/tenant không?
+1. Does the policy target the right **namespace/workload or Gateway/waypoint**?
+2. Is the source principal authenticated via mTLS?
+3. Does actual traffic traverse the right PEP?
+4. Does the policy enforce L4 or L7?
+5. Does another allow policy emit PERMIT for the same request?
+6. Do admin/debug ports bypass it?
+7. Are gRPC/HTTP/stream routes parsed identically?
+8. Do failures when an external PDP is unavailable fail closed?
+9. How is direct traffic from non-mesh workloads handled?
+10. Does the backend API check user/object/tenant permissions?
 
-## 6. Thiết kế least-privilege mesh policy
+## 6. Designing least-privilege mesh policies
 
-Giả sử:
+Suppose:
 
 ~~~text
 namespace commerce:
@@ -325,28 +325,28 @@ namespace finance:
   payments workload (SA payments)
 ~~~
 
-Yêu cầu:
+Requirements:
 
-- **orders** được gọi **inventory** với action reserve cụ thể.
-- **gateway** chỉ được gọi public API của orders, không gọi database/admin endpoints.
-- **orders** không được gọi **payments.release**.
-- **analytics** không được trực tiếp gọi **finance admin API**.
-- **security audit service** có thể được xem audit metadata, không có quyền chuyển tiền.
-- Workload của staging không có quyền gọi production.
-- Chính sách không tin source namespace từ raw header.
+- **orders** may call **inventory** for the specific `reserve` action.
+- **gateway** may only call public APIs of orders, not database/admin endpoints.
+- **orders** must not call **payments.release**.
+- **analytics** must not directly call **finance admin API**.
+- **security audit service** may view audit metadata, with no rights to transfer money.
+- Staging workloads must not be allowed to call production.
+- Policies must not trust source namespaces from raw headers.
 
-### 6.1. Tách nguồn, đích, action và context
+### 6.1. Separating source, destination, action, and context
 
 ~~~text
 Policy P:
   source = verified SPIFFE orders identity
   destination = inventory workload
   operation = POST /internal/reservations
-  context = production, correct port/protocol
+  context = production, right port/protocol
   effect = ALLOW
 ~~~
 
-Không dùng chỉ:
+Do not merely use:
 
 ~~~text
 Allow all sources in commerce namespace
@@ -354,26 +354,26 @@ to all workloads in inventory namespace
 for all ports and operations.
 ~~~
 
-nếu chỉ duy nhất orders cần quyền reserve. Namespace-wide grant có thể tiện quản trị nhưng tăng blast radius khi một workload mới được triển khai vào namespace đó.
+when only `orders` needs reserve access. Namespace-wide grants may feel convenient administratively, yet expand the blast radius whenever a new workload deploys into that namespace.
 
-### 6.2. Default deny và cách xử lý allow rules
+### 6.2. Default deny and handling allow rules
 
-Mô hình khuyến nghị:
+Recommended pattern:
 
-1. Xác định resource/workloads cần bảo vệ.
-2. Thiết lập **default deny** đúng scope.
-3. Cấp từng allow rule cho các caller/action thực sự cần.
-4. Tách exception được phê duyệt, có expiry và audit.
-5. Test request hợp lệ và tất cả đường DENY.
-6. Kiểm tra effective policies sau merge, rollout, restart, thay label và mesh upgrade.
+1. Identify resources/workloads to protect.
+2. Establish **default deny** across the right scope.
+3. Grant individual allow rules for callers/actions genuinely required.
+4. Separate approved exceptions with expirations and audits.
+5. Test valid requests and all DENY paths.
+6. Inspect effective policies after merges, rollouts, restarts, label changes, and mesh upgrades.
 
-**Không xem một rule riêng lẻ là toàn bộ effective authorization**. Có thể tồn tại nhiều policies nhắm cùng workload và các rule được kết hợp theo semantics sản phẩm.
+**Never treat a single isolated rule as the whole effective authorization.** Multiple policies can target the same workload and combine according to product semantics.
 
-### 6.3. Policy combination và mandatory deny
+### 6.3. Policy combination and mandatory deny
 
-Trong một số hệ thống như Istio, có những action policy **ALLOW, DENY, CUSTOM** và thứ tự/semantics kết hợp được định nghĩa bởi implementation. Các rule khác nhau có thể đóng góp vào quyết định cuối cùng.
+In systems like Istio, there are **ALLOW, DENY, CUSTOM** policy actions with implementation-defined precedence/combining semantics. Multiple rules can contribute to the final decision.
 
-Nguyên tắc ứng dụng cần tuân thủ:
+Application principles to uphold:
 
 ~~~text
 An intended DENY must not be bypassed by another broad ALLOW.
@@ -382,34 +382,34 @@ If attributes required for authorization are unknown,
 protected action must not execute.
 ~~~
 
-Không tự giả định chung rằng mọi policy engine đều dùng deny-overrides, first-match hay permit-overrides. Phải hiểu chính xác semantics của mesh đang vận hành, kể cả selector, targetRefs, namespaces và root scope.
+Never assume every policy engine uses deny-overrides, first-match, or permit-overrides. Understand the exact semantics of the mesh in use, including selectors, `targetRefs`, namespaces, and root scopes.
 
-### 6.4. Lưu ý method/path matching
+### 6.4. Method/path matching caveats
 
-Một allow path chỉ đáng tin nếu proxy và application hiểu cùng một request:
+An allowed path is reliable only if proxy and application agree on the exact request:
 
-- Path normalization, double slash, encoded slash và dot-segments.
-- Prefix matching so với exact path matching.
-- HTTP methods/HEAD, case, route rewrite và gRPC paths.
-- Host/authority, port và path khi đi qua gateway.
-- Request method sau khi chuyển từ HTTP→gRPC hoặc HTTP→TCP.
-- WebSockets và streaming messages sau khi thiết lập connection.
+- Path normalization, double slashes, encoded slashes, and dot-segments.
+- Prefix matching vs. exact path matching.
+- HTTP methods/`HEAD`, letter case, route rewrites, and gRPC paths.
+- Host/authority, port, and path when traversing gateways.
+- Request methods after HTTP→gRPC or HTTP→TCP translation.
+- WebSockets and streaming messages post-connection.
 
-**Phải test đường thật với raw HTTP requests**, không suy từ việc UI ẩn một nút.
+**Test actual paths with raw HTTP requests**, never inferring security from the UI hiding a button.
 
-### 6.5. Health, readiness, metrics và administration
+### 6.5. Health, readiness, metrics, and administration
 
-Một default-deny rollout có thể làm health checks, readiness hoặc telemetry ngừng hoạt động. Cách sửa an toàn là **allow các probe và monitoring principals cụ thể**, không mở wildcard tất cả ports.
+A default-deny rollout can break health checks, readiness probes, or telemetry. The safe fix is to **allow specific probe and monitoring principals**, never opening wildcards on all ports.
 
-Tương tự, debug/admin endpoints nên có listener/port/identity riêng hoặc không tiếp xúc mạng sản phẩm. Tránh ghép **/health** và **/admin/delete** vào cùng một broad public access policy.
+Likewise, debug/admin endpoints should use dedicated listeners/ports/identities or stay unexposed to production networks. Avoid lumping **`/health`** and **`/admin/delete`** into a single broad public access policy.
 
-## 7. Istio AuthorizationPolicy minh họa
+## 7. Illustrative Istio AuthorizationPolicy
 
-Đây là ví dụ cấu hình **theo họ tài nguyên Istio trên Kubernetes** để minh họa scope và review policy. Cần đối chiếu với **phiên bản Istio, cách chọn workload, sidecar/ambient mode, Gateway API targetRefs và security policy hiện hành** trước khi triển khai. Các ví dụ nhắm **sidecar inbound workload**; không tự bảo đảm policy được áp dụng tương tự trong mọi ambient topology.
+This is a configuration example **following the Istio Kubernetes resource family** to illustrate policy scoping and review. Cross-check against your **Istio version, workload selection, sidecar/ambient mode, Gateway API `targetRefs`, and current security policies** before deploying. Examples target **sidecar inbound workloads**; do not assume identical enforcement across all ambient topologies.
 
-### 7.1. Chọn workload đích và default deny
+### 7.1. Selecting target workloads and default deny
 
-Namespace **inventory** có workload label **app: inventory**:
+Namespace **inventory** has workloads labeled **app: inventory**:
 
 ~~~yaml
 apiVersion: security.istio.io/v1
@@ -422,13 +422,13 @@ spec:
     matchLabels:
       app: inventory
   action: ALLOW
-  # Không có rules: không allow request nào tới
-  # workload được chọn theo semantics AuthorizationPolicy.
+  # Empty rules: allows no requests to the
+  # selected workload per AuthorizationPolicy semantics.
 ~~~
 
-**Không có rules ở ALLOW policy** trong Istio thể hiện không có lời gọi nào được allow bởi policy này. Tuy nhiên phải xét **tất cả ALLOW/CUSTOM/DENY policies khác** cùng áp dụng, không diễn giải riêng policy này như phép phủ định tuyệt đối trước mọi allow khác.
+**An ALLOW policy with no rules** in Istio means no calls are allowed by this policy. However, consider **all other applicable ALLOW/CUSTOM/DENY policies**, never interpreting this policy alone as an absolute negation overriding every other allow.
 
-### 7.2. Cho orders gọi đúng method/path
+### 7.2. Allowing orders to call exact method/path
 
 ~~~yaml
 apiVersion: security.istio.io/v1
@@ -456,20 +456,20 @@ spec:
               - "/internal/reservations"
 ~~~
 
-Điều này minh họa **mesh PERMIT chỉ đối với caller identity và route đã chỉ định**. Principal string và trust domain **cluster.local** là ví dụ thường gặp, nhưng deployment có thể sử dụng trust domain hoặc chính sách federation khác. Xác minh tên principal thực bằng nguồn identity đáng tin.
+This illustrates **mesh PERMIT strictly for the specified caller identity and route**. The principal string and **cluster.local** trust domain are common examples, yet deployments may use other trust domains or federation policies. Verify real principal names from trusted identity sources.
 
-**Những điểm cần chú ý:**
+**Points to note:**
 
-- Workload phải có label **app: inventory** thật và endpoint đi qua PEP.
-- Principal phải được xác thực bằng mTLS, không phải raw header.
-- Exact path/method chỉ là lớp kiểm gọi route. Backend vẫn phải xét tenant, stock object, user context, quantity và business policy.
-- Một **ALLOW** khác nhắm workload với quyền rộng có thể mở thêm những request không nằm trong rule này.
-- Kết nối đến **port khác** cần được phân loại và test riêng.
-- Sidecar and ambient **khác nhau** về khả năng enforcement L7; không áp policy path mà thiếu L7 PEP đúng chỗ.
+- The workload must genuinely carry **app: inventory** and traffic must pass through the PEP.
+- The principal must be authenticated via mTLS, not raw headers.
+- Exact path/method is only route-level access control. The backend must still evaluate tenant, stock object, user context, quantity, and business policies.
+- Another broad **ALLOW** targeting the same workload may open requests outside this rule.
+- Connections to **other ports** must be classified and tested separately.
+- Sidecar and ambient **differ** in L7 enforcement capabilities; never apply path policies without an L7 PEP in place.
 
-### 7.3. Explicit deny một action nhạy cảm
+### 7.3. Explicit deny on a sensitive action
 
-Ví dụ policy DENY theo **method/path** trên workload payments:
+Example **method/path DENY** policy on the `payments` workload:
 
 ~~~yaml
 apiVersion: security.istio.io/v1
@@ -497,20 +497,20 @@ spec:
               - "/internal/payments/release"
 ~~~
 
-Khi rule **DENY** khớp request, proxy phải chặn theo semantics. Nhưng nếu payload gRPC có cùng nghiệp vụ trong path khác, hoặc endpoint version cũ còn mở, policy này không tự bảo vệ đường đó.
+When the **DENY** rule matches, the proxy must block per semantics. Yet if a gRPC payload performs the same business operation on a different path, or a legacy endpoint version remains open, this policy does not protect that path automatically.
 
-### 7.4. Những giới hạn không thể bỏ qua
+### 7.4. Limitations that cannot be ignored
 
-- Trong Istio, **DENY rules** với attributes L7 trên traffic **TCP** có thể có semantics thiếu thuộc tính khác HTTP, và vô tình chặn theo phạm vi rộng nếu viết rule không đủ rõ. Giới hạn **ports** và test chính protocol thực.
-- Không dùng **request.headers["x-service-name"]** chưa xác thực thay source.principal.
-- Không dùng wildcard principal/namespace không review khi security goal là service-specific.
-- Không cho admin policy chỉ vì người quản trị có quyền deploy ứng dụng.
-- Cần test sau policy rollout vì **label/selector change** có thể làm rule ngừng áp dụng.
-- Nếu dùng ambient, phải kiểm tra **waypoint policy attachment** và ztunnel enforcement tương ứng thay vì chuyển nguyên sidecar policy rồi kết luận path đã được chặn.
+- In Istio, **DENY rules** with L7 attributes applied to **TCP** traffic may behave differently when HTTP attributes are absent, potentially blocking more broadly than intended if rules lack clarity. Restrict **ports** and test the actual protocol.
+- Never use unverified **`request.headers["x-service-name"]`** in place of `source.principal`.
+- Never use unreviewed wildcard principals/namespaces when the security goal is service-specific.
+- Never grant admin policies just because an administrator has app-deployment permissions.
+- Test after policy rollouts because **label/selector changes** can silently detach rules.
+- In ambient mode, verify effective **waypoint policy attachment** and ztunnel enforcement instead of copying sidecar policies and assuming paths are blocked.
 
-## 8. Lớp JWT/user authentication trong mesh
+## 8. JWT/user authentication layer in the mesh
 
-Một mesh có thể xác minh JWT bằng gateway/proxy nếu cấu hình request authentication phù hợp, nhưng cần phân biệt:
+A mesh can verify JWTs at gateways/proxies when request authentication is configured properly, yet distinguish:
 
 ~~~text
 JWT is structurally and cryptographically valid
@@ -518,17 +518,17 @@ JWT is structurally and cryptographically valid
   != user can access document-81 in north
 ~~~
 
-Một JWT hợp lệ có thể thuộc audience API khác, issuer khác policy hoặc subject không có quyền trên object.
+A valid JWT may belong to another API audience, a non-policy issuer, or a subject lacking object permissions.
 
-### 8.1. RequestAuthentication và AuthorizationPolicy không giống nhau
+### 8.1. RequestAuthentication and AuthorizationPolicy are not the same
 
-Trong hệ sinh thái Istio, **RequestAuthentication** có thể quy định cách xác minh JWT (issuer, JWKS và ngữ cảnh liên quan), còn **AuthorizationPolicy** mới xét quyền theo source/request principal/claims và operation khi các thuộc tính được sử dụng.
+In the Istio ecosystem, **RequestAuthentication** specifies how JWTs are verified (issuer, JWKS, and related context), whereas **AuthorizationPolicy** evaluates permissions based on source/request principals/claims and operations when those attributes are used.
 
-Điểm cần hiểu: cấu hình JWT authentication **không mặc nhiên yêu cầu tất cả requests phải gửi token** nếu không có rule authorization/challenge tương ứng. Cần test **thiếu token**, **token sai**, **token đúng nhưng thiếu scope**, **anonymous access** và chính sách buộc xác thực thực tế.
+Crucial detail: configuring JWT authentication **does not automatically require every request to carry a token** unless an accompanying authorization/challenge rule requires it. Test **missing tokens**, **invalid tokens**, **valid tokens lacking scopes**, **anonymous access**, and actual authentication enforcement.
 
-### 8.2. Hai identity vẫn phải giữ rõ
+### 8.2. Both identities must still remain distinct
 
-Với API gọi thay user:
+For APIs acting on behalf of users:
 
 ~~~text
 peer service = spiffe://prod.example/ns/commerce/sa/orders
@@ -538,23 +538,23 @@ resource     = product-81
 tenant       = north
 ~~~
 
-Mesh có thể xác minh caller peer và, nếu được cấu hình, một user token. Application cần kiểm **service permission và user/delegation permission trên resource thật**. Không lấy **X-User-Id** do caller tự gửi làm user đã xác thực.
+The mesh can authenticate the caller peer and, if configured, a user token. The application must verify **service permission and user/delegation permission on the real resource**. Never take caller-sent **`X-User-Id`** as an authenticated user.
 
-### 8.3. Truyền token qua nhiều hop
+### 8.3. Propagating tokens across multiple hops
 
-Tránh gửi nguyên một bearer token dành cho **api-gateway** sang **payment-service** nếu audience/scope không phù hợp. Có thể dùng token exchange hoặc delegated token với:
+Avoid forwarding a raw bearer token meant for **api-gateway** to **payment-service** if audience/scope do not match. Use token exchange or delegated tokens with:
 
-- Issuer, audience, expiry/nbf, token type và signature đúng.
-- Calling service binding và actor identity được chứng minh.
-- Scope/action, tenant/object scope hẹp.
-- Chính sách revocation, freshness và replay controls.
-- Audit không ghi raw token.
+- Valid issuer, audience, expiry/nbf, token type, and signature.
+- Proven calling service binding and actor identity.
+- Narrow scope/action and tenant/object scope.
+- Revocation, freshness, and replay controls.
+- Auditing without logging raw tokens.
 
-**Mesh peer identity và business actor identity phải tách biệt nhưng gắn kết bằng một trust contract.**
+**Mesh peer identity and business actor identity must stay separate yet linked by an explicit trust contract.**
 
-## 9. External authorization: khi mesh hỏi PDP ngoài proxy
+## 9. External authorization: when the mesh queries an external PDP
 
-Một số service mesh/proxy có thể tích hợp **external authorization** như Envoy ext_authz, policy gateway hoặc hệ thống PDP/OPA riêng.
+Some service meshes/proxies can integrate **external authorization** such as Envoy `ext_authz`, policy gateways, or dedicated PDP/OPA services.
 
 ~~~mermaid
 sequenceDiagram
@@ -577,19 +577,19 @@ sequenceDiagram
     end
 ~~~
 
-External PDP có thể xét:
+An external PDP can evaluate:
 
 - Workload identity, target service, port/method/path.
-- Authenticated token claims/audience theo trusted configuration.
+- Authenticated token claims/audience per trusted configuration.
 - Policy/version, environment, namespace, time constraints.
 - Approved source→destination relationships.
-- Một phần business context nếu có dữ liệu đáng tin và hiệu năng cho phép.
+- Partial business context if trusted data and performance allow.
 
-**External authorization không tự tốt hơn local policy.** Nó bổ sung phụ thuộc mạng, độ trễ, lỗi availability, dữ liệu PIP và nguy cơ một allow response quá rộng.
+**External authorization is not automatically better than local policy.** It adds network dependencies, latency, availability failures, PIP coupling, and the risk of overly broad allow responses.
 
-### 9.1. Failure mode là quyết định bảo mật
+### 9.1. Failure mode is a security decision
 
-Khi auth service timeout:
+When the auth service times out:
 
 ~~~text
 Option unsafe:
@@ -601,29 +601,29 @@ Safe default for protected action:
   -> audit dependency failure
 ~~~
 
-Một số proxy có cấu hình **failure_mode_allow** hoặc tương đương. Với protected actions, phải tránh cấu hình fail-open chỉ vì muốn giảm ảnh hưởng khi PDP lỗi. Nếu business có ngoại lệ break-glass, nó phải là workflow riêng có approval, actor/scope/expiry và audit; không phải “PDP timeout thì allow”.
+Some proxies have a **`failure_mode_allow`** setting or equivalent. For protected actions, avoid fail-open settings merely to minimize disruption during PDP failures. If the business requires a break-glass exception, it must be a separate workflow with approvals, actor/scope/expiry, and auditing—not "allow when PDP times out".
 
-### 9.2. External PDP là tài nguyên cũng phải bảo vệ
+### 9.2. The external PDP is also a resource that must be protected
 
-Auth service cần:
+The auth service requires:
 
-- Identity, mTLS và policy cho **ai được gọi checker**.
-- Chỉ tin request metadata từ PEP đã xác thực, không để attacker gọi trực tiếp và tự khai principal.
-- Timeout, queue/backpressure, scaling, health, circuit breaker **không làm mở quyền**.
-- Data minimization: không gửi raw secrets hay toàn bộ private body trừ khi có chính sách và bảo vệ tương ứng.
-- Policy bundle/versioning, cache freshness và audit.
-- Phân biệt **DENY**, **NOT_APPLICABLE**, **INDETERMINATE** với dependency error.
-- Không cấp phép dựa vào content/header do client giả khi thuộc tính đó cần trust.
+- Identity, mTLS, and policy governing **who may call the checker**.
+- Trusting request metadata only from authenticated PEPs, preventing attackers from calling directly and spoofing principals.
+- Timeouts, queues/backpressure, scaling, health checks, and circuit breakers that **never widen access**.
+- Data minimization: never forward raw secrets or full private bodies unless backed by matching policies and protections.
+- Policy bundle/versioning, cache freshness, and auditing.
+- Distinguishing **DENY**, **NOT_APPLICABLE**, **INDETERMINATE**, and dependency errors.
+- Never authorizing based on client-spoofed content/headers when attributes require trust.
 
-### 9.3. Kiểm tra request body và giới hạn của ext_authz
+### 9.3. Inspecting request bodies and `ext_authz` limits
 
-Một proxy/PDP có thể chỉ thấy method, path, selected headers và một phần body được cấu hình chuyển tiếp. Khi authorization phụ thuộc **invoiceId trong JSON body**, full object metadata, workflow state hoặc field-level edit, tốt hơn backend PEP có quyền truy cập business data thực hiện quyết định.
+A proxy/PDP may only see method, path, selected headers, and a configured slice of the body. When authorization depends on **`invoiceId` inside a JSON body**, full object metadata, workflow states, or field-level edits, it is better for the backend PEP with access to business data to decide.
 
-Nếu cấu hình body buffering ở external auth, cần hiểu giới hạn kích thước, streaming, content types, parsing ambiguity, nested JSON, multipart và body mutation. Không coi “PDP đã xem một đoạn body” là đủ cho mọi business action.
+If enabling body buffering for external auth, account for size limits, streaming, content types, parsing ambiguity, nested JSON, multipart, and body mutation. Never assume "PDP inspected part of the body" suffices for every business action.
 
-### 9.4. Không tin một ALLOW vĩnh viễn
+### 9.4. Never trust a permanent ALLOW
 
-External PDP cache có thể trả PERMIT cũ sau khi grant thay đổi. Cần key hoặc revalidation theo:
+External PDP caches can return stale PERMITs after grants change. Key or revalidate by:
 
 ~~~text
 source workload principal + destination service
@@ -632,11 +632,11 @@ source workload principal + destination service
 + credential state + revocation epoch
 ~~~
 
-**TTL không tự tạo bảo đảm thu hồi tức thì.** Với payment/role/admin actions cần xác định freshness/consistency SLA và, khi phù hợp, re-check tại business commit.
+**TTL alone does not guarantee instant revocation.** For payment/role/admin actions, define freshness/consistency SLAs and re-check at business commit where appropriate.
 
-## 10. Mesh authorization và business/object authorization
+## 10. Mesh authorization and business/object authorization
 
-Giả sử mesh cho phép **orders** gọi **inventory**:
+Suppose the mesh allows **orders** to call **inventory**:
 
 ~~~text
 Service peer identity: svc:orders:prod
@@ -656,24 +656,24 @@ Request body:
 }
 ~~~
 
-Stock-S91 thực thuộc tenant **south**. Backend không được tin **tenantId, userId, authorized** do caller tự khai, dù caller là một service đã được mesh xác thực.
+`stock-S91` actually belongs to tenant **south**. The backend must never trust **`tenantId`, `userId`, `authorized`** self-declared by the caller, even though the caller is a mesh-authenticated service.
 
-**Kiểm tra tiếp ở business PEP:**
+**Subsequent checks at the business PEP:**
 
-1. Service identity đã xác thực có action **inventory.reserve** không?
-2. User actor/delegation (nếu cần) có quyền trên order/stock này không?
-3. StockItem thực thuộc tenant nào từ database?
-4. Resource state, quantity và classification có phù hợp?
-5. Có explicit deny, SoD, fraud hold hoặc approval workflow không?
-6. Mutation có chống race/TOCTOU và idempotency đúng không?
-7. Có audit actor/service/action/resource/outcome không?
+1. Does the authenticated service identity hold the **inventory.reserve** action?
+2. Does the user actor/delegation (if required) have rights on this order/stock?
+3. Which tenant does the `StockItem` actually belong to in the database?
+4. Are resource state, quantity, and classification valid?
+5. Do explicit denies, SoD, fraud holds, or approval workflows apply?
+6. Does the mutation enforce race/TOCTOU protection and proper idempotency?
+7. Are actor/service/action/resource/outcome audited?
 
-### 10.1. Tránh “mesh check một lần, backend trust all”
+### 10.1. Avoid "mesh checks once, backend trusts all"
 
-Sai:
+Wrong:
 
 ~~~typescript
-// SAI: coi request đã qua mesh là được thao tác mọi object.
+// WRONG: assumes mesh-traversed requests may operate on any object.
 async function reserve(req: Request) {
   return db.stock.update({
     where: { id: req.body.stockItemId },
@@ -682,17 +682,17 @@ async function reserve(req: Request) {
 }
 ~~~
 
-Ngay cả khi route chỉ cho orders-service gọi, code vẫn có thể bị lợi dụng để thao tác object của tenant khác qua service có quyền gọi route.
+Even if the route only allows `orders-service` to call it, this code can still be abused to mutate another tenant's objects through a service permitted to reach the route.
 
-### 10.2. “Service này chỉ gọi nội bộ” không phải lý do bỏ kiểm tra
+### 10.2. "This service is internal-only" is never a reason to skip checks
 
-Một service có thể bị compromise, chứa SSRF, mass assignment, injection, config drift hoặc nhận job/message không tin cậy. Quyền mesh chỉ nói **đường gọi giữa workloads đã được cho phép**, không xác minh toàn bộ intent của user và tác vụ.
+A service can be compromised or harbor SSRF, mass assignment, injection, config drift, or untrusted jobs/messages. Mesh permissions only state **calls between workloads are allowed**, not the full validity of user intent and task scope.
 
-Một service được phép gọi payment intent không tự được quyền **release payment**, **đổi beneficiary**, **xóa audit** hoặc **tạo IAM role**. Những action có rủi ro khác nhau cần permission riêng ở application PEP.
+A service allowed to create payment intents does not automatically get rights to **release payments**, **change beneficiaries**, **delete audits**, or **create IAM roles**. Actions with different risk profiles need separate permissions at the application PEP.
 
-### 10.3. Multi-tenant service cần tách actor khỏi workload
+### 10.3. Multi-tenant services must separate actor from workload
 
-Một service **orders-prod** phục vụ cả north/south, nên mesh source principal giống nhau giữa requests của hai tenant. Để tránh BOLA/IDOR:
+One **`orders-prod`** service serves both `north` and `south`, so the mesh source principal is identical across requests from both tenants. To stop BOLA/IDOR:
 
 ~~~text
 workload service = svc:orders:prod
@@ -704,28 +704,28 @@ trusted tenant   = north (from actor session/delegation)
 Result: DENY unless a separate approved cross-tenant grant exists.
 ~~~
 
-Một HTTP header **X-Tenant-Id: north** do upstream chưa được xác minh không tự chứng minh resource thuộc north. Backend cần **tenant của resource thật** và quyền actor.
+An **`X-Tenant-Id: north`** HTTP header from an unverified upstream does not prove the resource belongs to `north`. The backend needs **the real resource tenant** and actor permissions.
 
-### 10.4. Chuyển quyền qua nhiều hops
+### 10.4. Propagating permissions across multiple hops
 
 ~~~text
 An -> gateway -> orders -> inventory -> payments
 ~~~
 
-Với mỗi hop:
+At each hop:
 
-- Mesh xác minh **calling workload** và cho phép route cụ thể.
-- End-user token hoặc delegated context có **issuer, audience, action, tenant, expiry và integrity**.
-- Service đích không suy “orders được mesh allow nên An được approve payment”.
-- Downstream không chấp nhận user-role header tự khai.
-- Không forward một token audience=orders-api sang mọi service mà không token exchange/consent phù hợp.
-- Audit giữ được **real actor**, calling workload, effective subject và transaction outcome.
+- Mesh authenticates **calling workload** and allows the specific route.
+- End-user token or delegated context carries **issuer, audience, action, tenant, expiry, and integrity**.
+- Target service never infers "mesh allowed `orders`, so An may approve payments".
+- Downstream rejects self-declared user-role headers.
+- Never forward an `audience=orders-api` token across every service without proper token exchange/consent.
+- Audits preserve **real actor**, calling workload, effective subject, and transaction outcome.
 
-## 11. TypeScript: kết hợp trusted mesh peer và business PDP
+## 11. TypeScript: combining trusted mesh peers and business PDP
 
-Code sau là **mô hình server-side PEP**, không phải implementation cụ thể của Envoy/Istio. Backend phải được chạy sau một **authenticated trusted mesh ingress**, hoặc tự xác minh peer/token. Nó không thể tin một HTTP header **X-Service-Name** đến từ internet.
+The code below is a **server-side PEP model**, not a concrete Envoy/Istio implementation. The backend must sit behind an **authenticated trusted mesh ingress** or verify peer/token itself. It must never trust an **`X-Service-Name`** HTTP header coming from the internet.
 
-### 11.1. Kiểu dữ liệu và trusted adapters
+### 11.1. Data types and trusted adapters
 
 ~~~typescript
 type Decision =
@@ -764,14 +764,14 @@ type ReservationOutcome =
   | { state: "conflict" };
 
 interface TrustedMeshPeerContext {
-  // Chỉ đọc identity từ verified proxy connection metadata,
-  // hoặc một cơ chế chứng minh caller được thiết kế đúng.
+  // Read identity only from verified proxy connection metadata,
+  // or a properly designed caller-proof mechanism.
   getAuthenticatedPeer(): Promise<VerifiedPeer | null>;
 }
 
 interface TrustedDelegationVerifier {
   // Verify issuer, signature/introspection, audience, expiry,
-  // caller binding, action và tenant scope.
+  // caller binding, action, and tenant scope.
   verifyForInventory(
     delegationToken: string,
     peer: VerifiedPeer
@@ -814,9 +814,9 @@ type ReserveResponse =
   | { status: "unavailable" };
 ~~~
 
-Chữ **Verified/Trusted** trong TypeScript chỉ diễn tả hợp đồng giữa components. **Nó không chứng minh metadata runtime đã xác thực**. Adapter phải thực hiện xác minh thực sự và không lấy identity từ raw client headers.
+The words **Verified/Trusted** in TypeScript only express contracts between components. **They do not prove runtime metadata was verified.** Adapters must perform real verification and never extract identity from raw client headers.
 
-### 11.2. PEP backend
+### 11.2. Backend PEP
 
 ~~~typescript
 async function reserveStockFromAuthorizedService(
@@ -903,47 +903,47 @@ async function reserveStockFromAuthorizedService(
 }
 ~~~
 
-### 11.3. Đọc đúng ý nghĩa của ví dụ
+### 11.3. Reading the example's exact meaning
 
-- **Mesh PEP** phải chặn route trước khi backend nhận request không hợp lệ.
-- **Backend** còn kiểm peer/delegation và **cả hai** service + user permissions trên resource thật.
-- Stock tenant đến từ database, không phải client body.
-- Decision **DENY, NOT_APPLICABLE hoặc INDETERMINATE** không dẫn tới mutation.
-- **reserveConditional** phải enforce ID + tenant + expectedVersion + quantity trong transaction.
-- Một user có grant không thể thay thế service grant; service có grant không thể thay thế user grant.
-- Không xuất raw stock object hoặc PIP metadata cho caller ngoài quyền.
+- **Mesh PEP** must block routes before the backend receives invalid requests.
+- **Backend** still checks peer/delegation and **both** service + user permissions on the real resource.
+- Stock tenant comes from the database, not the client body.
+- **DENY, NOT_APPLICABLE, or INDETERMINATE** decisions never trigger mutations.
+- **`reserveConditional`** must enforce ID + tenant + `expectedVersion` + quantity inside a transaction.
+- A user having a grant cannot replace a service grant; a service having a grant cannot replace a user grant.
+- Never return raw stock objects or PIP metadata to unauthorized callers.
 
-### 11.4. Các giới hạn để hoàn thiện trong production
+### 11.4. Production hardening requirements
 
-1. **Mesh metadata provenance:** adapter phải chứng minh caller không thể tự tạo peer identity bằng request header. Nếu proxy gửi signed/trusted context, chặn đường backend bypass.
-2. **Delegation verifier:** phải verify signature hoặc introspection, issuer, audience=inventory-api, expiry/nbf, token type, caller binding, allowed actions và tenant. Code này chỉ gọi interface.
-3. **Protected operation:** handler chỉ hỗ trợ luồng có user delegation. Scheduled job không có user cần **system-purpose policy và endpoint khác**, không bịa user.
-4. **Validation:** Quantity cần có schema, quota, object state và price/order constraints đầy đủ. Ví dụ trả forbidden cho malformed input là đơn giản hóa, API production có thể trả 400.
-5. **Audit:** Phải ghi verified peer, delegated user, action, stock tenant, decision, enforcement và committed/conflict outcome. Code chưa tích hợp audit adapter để tập trung minh họa phép kiểm.
-6. **Error handling:** Store/PDP/identity exceptions phải được xử lý bởi global handler fail closed; không catch rồi return success.
-7. **Token/policy freshness:** Principal active, token revoke, group membership và grant revision không tự phản ánh qua peer.identity string.
-8. **TOCTOU:** Stock.version chống một phần write race, không tự xử lý grant thu hồi ở nguồn policy ngoài database.
-9. **Idempotency:** Retry có thể lặp reserve nếu lần đầu đã commit nhưng response mất. Cần idempotency key phù hợp.
-10. **Role separation:** Service identity không được tự có quyền adjustment/delete hoặc IAM grant chỉ vì nó đã được gọi reserve.
-11. **Field-level permission:** Nếu trả dữ liệu, phải dùng projection có allowlist fields.
-12. **Policy combining:** Khi có explicit deny/ABAC/SoD, PDP phải thực thi đúng, không chỉ dùng một lookup service role.
-13. **Cross-tenant sharing:** Nếu hệ thống có grant chia sẻ hợp lệ, tránh hard-code tenant equality làm quy tắc duy nhất; phải dựa trên policy có thẩm quyền.
-14. **Mesh coverage:** Một handler đúng không chứng minh proxy route đã được bảo vệ; test cả hai lớp.
+1. **Mesh metadata provenance:** adapters must prove callers cannot forge peer identity via request headers. If a proxy sends signed/trusted context, block direct backend bypasses.
+2. **Delegation verifier:** must verify signature or introspection, issuer, `audience=inventory-api`, expiry/nbf, token type, caller binding, allowed actions, and tenant. This code only calls an interface.
+3. **Protected operation:** handler only supports user-delegated flows. Scheduled jobs without users need **system-purpose policies and separate endpoints**, never fake users.
+4. **Validation:** Quantity needs full schema, quota, object state, and price/order constraints. Returning `forbidden` for malformed inputs is simplified; production APIs may return 400.
+5. **Audit:** Must log verified peer, delegated user, action, stock tenant, decision, enforcement, and committed/conflict outcome. Audit adapters were omitted here to keep focus on checks.
+6. **Error handling:** Store/PDP/identity exceptions must be handled by fail-closed global handlers; never catch and return success.
+7. **Token/policy freshness:** Active principal, token revocation, group memberships, and grant revisions are not reflected by a `peer.identity` string alone.
+8. **TOCTOU:** `Stock.version` mitigates some write races, yet does not address grants revoked in external policy stores outside the database.
+9. **Idempotency:** Retries can duplicate reservations if the first committed while the response dropped. Appropriate idempotency keys are needed.
+10. **Role separation:** Service identity must not inherit adjustment/delete or IAM grant privileges merely because it may invoke reserve.
+11. **Field-level permissions:** When returning data, use projections with field allowlists.
+12. **Policy combining:** When explicit deny/ABAC/SoD exist, the PDP must enforce them properly rather than merely looking up a service role.
+13. **Cross-tenant sharing:** If the system has valid sharing grants, avoid hard-coding tenant equality as the sole rule; rely on authoritative policies.
+14. **Mesh coverage:** A sound handler does not prove proxy routes are protected; test both layers.
 
-## 12. SQL: scope dữ liệu không được thay bằng quyền kết nối mesh
+## 12. SQL: data scoping cannot be replaced by mesh connection rights
 
-Một inventory service có thể nhận kết nối từ workload đã mesh-authorized, nhưng câu query:
+An inventory service may accept connections from a mesh-authorized workload, yet the query:
 
 ~~~sql
--- SAI nếu đứng một mình.
+-- WRONG on its own.
 SELECT *
 FROM stock_items
 WHERE id = $1;
 ~~~
 
-không bảo vệ tenant/object.
+does not protect tenant/object isolation.
 
-### 12.1. Schema minh họa
+### 12.1. Illustrative schema
 
 ~~~text
 stock_items(id, tenant_id, product_id, version, available_units, active)
@@ -952,11 +952,11 @@ user_memberships(user_id, tenant_id, active)
 user_stock_grants(user_id, stock_item_id, action, active)
 ~~~
 
-### 12.2. Query ràng buộc service grant trên stock tenant thật
+### 12.2. Query binding service grant to the real stock tenant
 
 ~~~sql
 -- $1 = verified mesh service identity
--- $2 = stock ID client yêu cầu
+-- $2 = client-requested stock ID
 -- $3 = verified delegated tenant ID
 SELECT s.id, s.tenant_id, s.version, s.available_units
 FROM stock_items AS s
@@ -977,9 +977,9 @@ WHERE s.id = $2
   );
 ~~~
 
-**Không có row** có thể nghĩa là không tồn tại, ngoài tenant hoặc không có grant; nếu policy che giấu existence, API có thể trả cùng 404 public. Nhưng DB timeout/error không được biến thành “resource không tồn tại” hay ALLOW.
+**Zero rows** may mean non-existent, out-of-tenant, or lacking grant; if policy conceals existence, the API can return a uniform public 404. Yet DB timeouts/errors must never be turned into "resource not found" or ALLOW.
 
-### 12.3. Kiểm tra delegated user grant (mô hình giản lược)
+### 12.3. Checking delegated user grants (simplified model)
 
 ~~~sql
 -- $1 = verified user ID, $2 = stock ID, $3 = verified tenant ID.
@@ -1004,14 +1004,14 @@ WHERE s.id = $2
   );
 ~~~
 
-Hai SQL queries chỉ minh họa direct grants; chưa diễn tả role hierarchy, ABAC, ReBAC, explicit DENY, fraud, approval, delegation integrity hoặc consistency. Không dùng như PDP hoàn chỉnh.
+These two SQL queries illustrate direct grants only; they do not express role hierarchies, ABAC, ReBAC, explicit DENY, fraud, approvals, delegation integrity, or consistency. Never use them as a complete PDP.
 
-### 12.4. Conditional UPDATE và commit outcome
+### 12.4. Conditional UPDATE and commit outcome
 
 ~~~sql
 -- $1 = stock ID, $2 = verified tenant, $3 = expected version,
 -- $4 = validated positive integer quantity.
--- PEP/PDP đã cấp PERMIT; transaction cần đúng consistency model.
+-- PEP/PDP already issued PERMIT; transaction needs matching consistency model.
 UPDATE stock_items AS s
 SET available_units = s.available_units - $4,
     version = s.version + 1
@@ -1023,49 +1023,49 @@ WHERE s.id = $1
 RETURNING s.id, s.version, s.available_units;
 ~~~
 
-Cần đúng **một row** được cập nhật và transaction commit mới báo thành công. Resource version không tự chặn user/service grant bị revoke giữa PDP check và commit nếu grants ở datastore khác; cần policy freshness và cơ chế đồng bộ phù hợp.
+Require exactly **one row** updated and the transaction committed before reporting success. Resource version alone does not stop user/service grants revoked between PDP check and commit if grants reside in another datastore; policy freshness and synchronization mechanisms are needed.
 
-### 12.5. RLS là defense in depth
+### 12.5. RLS as defense in depth
 
-PostgreSQL RLS có thể giới hạn row theo application context đáng tin; nó **không tự biết** user/workload nếu mọi calls dùng chung DB root hoặc context tenant do client tùy ý đặt.
+PostgreSQL RLS can restrict rows using trusted application context; it **cannot identify** users/workloads if all calls share DB root or use client-controlled tenant context.
 
-Tách database roles theo service và bảo vệ session tenant context, table owner/bypass-RLS roles và transaction boundaries. **Mesh cho phép kết nối DB không bao gồm quyền SELECT/UPDATE mọi bảng hoặc row**.
+Separate database roles per service and protect session tenant context, table owner/bypass-RLS roles, and transaction boundaries. **The mesh allowing DB connections does not include permission to SELECT/UPDATE all tables or rows.**
 
-## 13. Những đường bypass service mesh authorization thường bị bỏ sót
+## 13. Commonly overlooked bypasses of service mesh authorization
 
-Một policy chỉ an toàn nếu toàn bộ protected traffic qua đúng enforcement point. Các rủi ro được chia thành **coverage, identity, policy matching và backend business bypass**.
+A policy is secure only when all protected traffic passes through the exact enforcement point. Risks fall into **coverage, identity, policy matching, and backend business bypasses**.
 
-### 13.1. Workload chưa tham gia mesh
+### 13.1. Un-enrolled workloads
 
-Ví dụ:
+Example:
 
 ~~~text
-orders-with-sidecar -> inventory-with-sidecar: DENY khi trái rule
+orders-with-sidecar -> inventory-with-sidecar: DENY when violating rules
 legacy-worker-no-sidecar -> inventory: ??? 
 ~~~
 
-Nếu inventory cho phép plaintext traffic hoặc có cổng bypass, legacy-worker có thể đi vào ứng dụng mà không có mesh authz intended.
+If inventory permits plaintext traffic or exposes a bypass port, `legacy-worker` can reach the app without the intended mesh authz.
 
-Cần kiểm tra:
+Check:
 
-- Mesh enrollment/injection hoặc ambient enrollment theo namespace/workload.
-- Inbound mTLS mode và sự khác nhau giữa legacy/modern clients.
-- Đường direct Pod IP, service address, NodePort, LoadBalancer, port-forward và debug listener.
-- Trường hợp workload mới deployment chưa có proxy nhưng đã ready.
-- Endpoint quản trị có bị expose bằng network path khác không.
-- Pod hostNetwork/privileged, custom CNI, iptables redirection exclusions và sidecar bypass theo topology.
+- Mesh enrollment/injection or ambient enrollment by namespace/workload.
+- Inbound mTLS mode and differences between legacy/modern clients.
+- Direct Pod IP, service address, NodePort, LoadBalancer, port-forward, and debug listeners.
+- Newly deployed workloads becoming ready before proxy injection/readiness.
+- Administrative endpoints exposed on alternate network paths.
+- `hostNetwork`/privileged pods, custom CNI, `iptables` redirection exclusions, and topology-based sidecar bypasses.
 
-**Không kết luận “sidecar luôn bảo vệ port đó” mà không có kiểm thử từ một client thực sự không được phép.**
+**Never conclude "the sidecar always protects that port" without testing from a genuinely unauthorized client.**
 
-### 13.2. Chỉ đặt policy ở nguồn
+### 13.2. Placing policies only at the source
 
-Giả sử orders sidecar có outbound DENY payments, nhưng payments inbound không có policy. Nếu orders workload bị compromise hoặc traffic source không đi qua sidecar, attacker có thể thử gọi payments trực tiếp.
+Suppose `orders`'s sidecar has an outbound DENY to `payments`, while `payments` inbound allows many sources. If the `orders` workload is compromised or source traffic skips its sidecar, an attacker can try calling `payments` directly.
 
-Phải bảo vệ **destination PEP** và, khi cần, network boundaries; outbound restrictions là lớp giảm rủi ro, không thay authorization tại destination.
+Protect the **destination PEP** and network boundaries where needed; outbound restrictions are risk-reduction layers, not replacements for destination authorization.
 
 ### 13.3. Label/selector drift
 
-Policy nhắm:
+A policy targets:
 
 ~~~yaml
 selector:
@@ -1073,38 +1073,38 @@ selector:
     app: payments
 ~~~
 
-Nếu rollout đổi Deployment label thành **app: billing-payments** mà policy chưa đổi, PEP có thể không còn chọn đúng workload. Ngược lại, một Pod khác vô tình mang cùng label có thể chịu policy không dự kiến.
+If a rollout renames the Deployment label to **`app: billing-payments`** without updating the policy, the PEP may stop selecting the target workload. Conversely, another Pod accidentally carrying that label may receive unintended policies.
 
-Cần review **selector, targetRef, namespace, revision, workload inventory** và test sau deploy. Policy đã apply trong Kubernetes không chứng minh nó nhắm đúng endpoints.
+Review **selectors, `targetRef`, namespaces, revisions, and workload inventories**, and test post-deploy. Applying a policy in Kubernetes does not prove it targets the exact endpoints.
 
-### 13.4. Port exclusion và alternate protocol
+### 13.4. Port exclusions and alternate protocols
 
-Nếu traffic TCP tới 8080 được kiểm, nhưng admin port 9090 bị exclude hoặc service xuất raw gRPC trên 7000, attacker có thể bypass route allowlist.
+If TCP traffic on 8080 is checked yet admin port 9090 is excluded or raw gRPC is exposed on 7000, attackers can bypass route allowlists.
 
-Dùng inventory tất cả listeners/ports/protocols, từ source không được phép gọi từng điểm; kiểm HTTP/1.1, HTTP/2, gRPC, WebSocket, health và metrics.
+Inventory all listeners/ports/protocols and probe each from unauthorized sources; test HTTP/1.1, HTTP/2, gRPC, WebSocket, health, and metrics.
 
 ### 13.5. HTTP parsing ambiguity
 
-Proxy và backend có thể khác nhau trong cách xử lý:
+Proxies and backends can differ on how they handle:
 
-- URL encoding, encoded slash/double encoding, dot segments.
-- Uppercase/lowercase, trailing slash, duplicated slash.
-- Rewrite/redirect và reverse proxy prefix stripping.
+- URL encoding, encoded slashes/double encoding, dot-segments.
+- Uppercase/lowercase, trailing slashes, duplicate slashes.
+- Rewrites/redirects and reverse-proxy prefix stripping.
 - HTTP method override headers.
-- Host/authority, Content-Type gRPC, HTTP CONNECT hoặc upgrade.
-- Raw path so với normalized path.
+- Host/authority, gRPC Content-Type, HTTP CONNECT, or upgrades.
+- Raw paths vs. normalized paths.
 
-Ví dụ một policy chỉ chặn:
+For instance, if a policy only blocks:
 
 ~~~text
 POST /admin/payments/release
 ~~~
 
-nhưng backend còn route khác, redirect hoặc encoded path tương đương thì cần kiểm. **Mesh và application phải có canonical action mapping nhất quán**; không dựa vào chuỗi path duy nhất như bảo đảm mọi business routes đã được bảo vệ.
+yet the backend accepts another route, redirect, or equivalent encoded path, that must be tested. **Mesh and application must share consistent canonical action mappings**; never rely on a single path string as proof all business routes are guarded.
 
-### 13.6. JWT không đúng audience và header spoofing
+### 13.6. Wrong-audience JWTs and header spoofing
 
-Một microservice gửi:
+A microservice sending:
 
 ~~~http
 X-User-Id: finance-admin
@@ -1112,55 +1112,55 @@ X-Tenant-Id: south
 X-Role: admin
 ~~~
 
-là untrusted input trừ khi các claims đến từ một tầng đáng tin, được bảo vệ khỏi giả mạo và chính sách cho phép sử dụng.
+is untrusted input unless claims originate from a trusted layer protected against spoofing and permitted by policy.
 
-Token có chữ ký hợp lệ nhưng audience **analytics-api** không được mặc định chấp nhận tại **payments-api**. Identity provider, gateway và mesh config phải phối hợp mà không tin một header chứa principal như token thật.
+A validly signed token with audience **`analytics-api`** must not be accepted by default at **`payments-api`**. Identity provider, gateway, and mesh configs must align without trusting principal headers as real tokens.
 
-### 13.7. Egress unrestricted và exfiltration
+### 13.7. Unrestricted egress and exfiltration
 
-Mesh service-to-service policy có thể giới hạn traffic nội bộ nhưng service bị compromise vẫn gửi dữ liệu đã đọc tới Internet nếu egress không được kiểm soát.
+Mesh service-to-service policies can restrict internal traffic, yet a compromised service can still exfiltrate read data to the internet if egress is uncontrolled.
 
-Cần egress network policy, allowlist destination, authentication tới external services, DLP/data minimization khi phù hợp và audit. Tuy nhiên egress DENY không thay quyền đọc dữ liệu ở nguồn; defense in depth cần cả hai.
+Combine egress network policies, destination allowlists, authentication to external services, DLP/data minimization where appropriate, and auditing. However, egress DENY does not replace read authorization at the source; defense in depth needs both.
 
-### 13.8. Compromised but authorized workload
+### 13.8. Compromised yet authorized workloads
 
-Nếu orders-service đã được allow gọi inventory.reserve, một attacker chiếm orders-service có thể gửi request reserve hàng loạt dưới identity hợp lệ. Mesh đúng vẫn cho route đó qua.
+If `orders-service` is allowed to call `inventory.reserve`, an attacker compromising `orders-service` can flood reserve requests under a valid identity. Proper mesh policies still let that route through.
 
-Backend cần:
+The backend needs:
 
-- User/delegation checks hoặc system-purpose workflow verification.
+- User/delegation checks or system-purpose workflow verification.
 - Object/tenant/quantity authorization.
-- Rate limit, quota và anomaly detection.
-- Transactional state changes/idempotency.
+- Rate limits, quotas, and anomaly detection.
+- Transactional state transitions/idempotency.
 - Audit event provenance.
-- Action-specific permissions, thay vì mở một root API.
+- Action-specific permissions instead of a single root API.
 
-**Service mesh không thể loại bỏ mọi rủi ro của một principal đã được cấp permission.**
+**A service mesh cannot eliminate every risk posed by an already-authorized principal.**
 
-### 13.9. Một bảng phân loại bypass
+### 13.9. Bypass taxonomy table
 
-| Đường | Bảo vệ cần có |
+| Vector | Required protection |
 | --- | --- |
-| Pod chưa tham gia mesh | Enrollment + inbound PEP/network isolation |
-| Direct IP/alternate port | Destination inbound enforcement trên mọi protected listener |
-| Source-side proxy bypass | Destination policy, không chỉ outbound deny |
-| HostNetwork/privileged workload | Runtime/Kubernetes hardening và network architecture |
-| Label drift | Policy target inventory và deploy regression test |
-| L7 path rewrite | Canonical mapping và raw request tests |
+| Un-enrolled pod | Enrollment + inbound PEP/network isolation |
+| Direct IP/alternate port | Destination inbound enforcement on every protected listener |
+| Source-side proxy bypass | Destination policy, not just outbound deny |
+| HostNetwork/privileged workload | Runtime/Kubernetes hardening and network architecture |
+| Label drift | Policy target inventory and deploy regression tests |
+| L7 path rewrite | Canonical mapping and raw request tests |
 | Opaque TCP traffic | L4 policy + application protocol authorization |
-| JWT audience sai | Verified issuer/audience/type/expiry tại đúng đích |
-| User role header spoofing | Verified identity/delegation trust boundary |
-| External PDP outage | Fail closed và operational safeguards |
-| Compromised allowed service | Object/business PEP, quota và audit |
-| Cross-tenant object ID | Resource metadata trusted, tenant/object grants |
-| Broker/database direct access | Broker ACL/DB roles/RLS, không chỉ mesh |
-| Uncontrolled egress | Egress allowlists/network policy + data controls |
+| Wrong JWT audience | Verified issuer/audience/type/expiry at exact target |
+| User role header spoofing | Verified identity/delegation trust boundaries |
+| External PDP outage | Fail closed and operational safeguards |
+| Compromised allowed service | Object/business PEP, quotas, and auditing |
+| Cross-tenant object ID | Trusted resource metadata, tenant/object grants |
+| Direct broker/database access | Broker ACLs/DB roles/RLS, not just mesh |
+| Uncontrolled egress | Egress allowlists/network policies + data controls |
 
-## 14. Ingress, egress và policy ở nhiều lớp
+## 14. Ingress, egress, and multi-layer policies
 
-### 14.1. Ingress gateway và protected workload
+### 14.1. Ingress gateway and protected workloads
 
-Một API công khai đi qua:
+A public API traverses:
 
 ~~~text
 Internet user
@@ -1169,149 +1169,149 @@ Internet user
   -> inventory-service
 ~~~
 
-Gateway có thể verify user token và coarse route, nhưng backend vẫn cần **resource-level authorization**. Đừng nghĩ “gateway đã authorize An” thì mọi downstream action thuộc tenant khác cũng hợp lệ.
+The gateway can verify user tokens and coarse routes, yet the backend still needs **resource-level authorization**. Never assume "gateway authorized An" means downstream actions in another tenant are also valid.
 
-Khi gateway chuyển user context, phải:
+When the gateway forwards user context, it must:
 
-- Remove client-controlled identity headers.
-- Xác thực gateway→backend bằng trusted identity.
-- Dùng audience-bound delegated token hoặc signed trusted context theo thiết kế.
-- Kiểm tra user/session/action tại downstream khi cần.
-- Chặn đường bypass gateway vào backend.
-- Ghi trace cả user actor và workload caller.
+- Strip client-controlled identity headers.
+- Authenticate gateway→backend with trusted identity.
+- Use audience-bound delegated tokens or signed trusted context per design.
+- Re-check user/session/action downstream where needed.
+- Block gateway-bypass paths straight to backends.
+- Trace both user actor and calling workload.
 
-### 14.2. Egress gateway và external services
+### 14.2. Egress gateway and external services
 
-Khi payment-service gọi payment provider ngoài cluster:
+When `payment-service` calls an external payment provider:
 
-- Có đúng service nào được dùng egress route đó?
-- Certificate/trust external endpoint được xác minh?
-- Destination domain/IP/DNS routing có thể bị attacker thay đổi không?
-- External credentials có thuộc đúng tenant/account không?
-- Action nghiệp vụ như **refund/charge** có permission và approval không?
-- Payload có lộ PII/secret ngoài mục đích không?
+- Which exact services are allowed to use that egress route?
+- Are external endpoint certificates/trust verified?
+- Can destination domains/IPs/DNS routing be altered by an attacker?
+- Do external credentials belong to the right tenant/account?
+- Do business actions like **refund/charge** carry proper permissions and approvals?
+- Do payloads leak PII/secrets beyond their intended purpose?
 
-Mesh egress policy có thể giới hạn kết nối nhưng không tự biết người dùng có quyền refund.
+Mesh egress policies can constrain connections, yet do not inherently know whether a user may issue a refund.
 
-### 14.3. Cross-cluster trust và federation
+### 14.3. Cross-cluster trust and federation
 
-Một identity trong cluster A được xác thực không có nghĩa được gọi mọi workloads trong cluster B. Cần thiết kế:
+An identity authenticated in cluster A is not automatically allowed to call every workload in cluster B. Design:
 
-- Trust domain/federation và namespace/service account mapping.
-- Workload identity issuance/attestation của hai control planes.
-- mTLS/certificate trust roots và expiry.
-- ALLOW/DENY theo source/destination trong cluster đích.
+- Trust domains/federation and namespace/service-account mappings.
+- Workload identity issuance/attestation across both control planes.
+- mTLS/certificate trust roots and expirations.
+- ALLOW/DENY by source/destination in the target cluster.
 - Tenant/environment/data residency constraints.
-- Policy propagation, emergency revoke và audit cross-cluster.
-- Negative tests từ unauthorised clusters.
+- Policy propagation, emergency revocation, and cross-cluster audits.
+- Negative tests from unauthorized clusters.
 
-Không mặc định **mọi workload cùng tên serviceaccount** ở hai clusters là một principal có thể hoán đổi.
+Never assume **workloads sharing the same ServiceAccount name** across two clusters are interchangeable principals.
 
-### 14.4. Databases, secrets, object storage và broker
+### 14.4. Databases, secrets, object storage, and brokers
 
-Một service mesh có thể bảo vệ connection tới PostgreSQL, object storage gateway hay message broker. Nhưng:
+A service mesh can protect connections to PostgreSQL, object storage gateways, or message brokers. Yet:
 
-- Database role/SQL/RLS quyết định quyền bảng/row.
-- Object storage IAM/bucket policy quyết định quyền từng key/object.
-- Broker topic, group và stream ACL quyết định quyền message.
-- Secrets manager/KMS quyết định ai được lấy secret/decrypt.
-- Business service quyết định user được thao tác resource nào.
+- Database roles/SQL/RLS decide table/row permissions.
+- Object storage IAM/bucket policies decide per-key/object permissions.
+- Broker topic, group, and stream ACLs decide message permissions.
+- Secrets manager/KMS decides who can fetch secrets/decrypt.
+- Business services decide which resources a user may operate on.
 
-**Không dùng mesh L4 PERMIT như một “master permission” phủ lên mọi tầng phía sau.**
+**Never treat a mesh L4 PERMIT as a "master permission" covering all underlying layers.**
 
-## 15. Rollout chính sách, change management và revocation
+## 15. Policy rollout, change management, and revocation
 
-### 15.1. Trình tự triển khai default deny có kiểm soát
+### 15.1. Controlled sequence for rolling out default deny
 
-Chuyển từ allow-all sang default-deny có thể làm gián đoạn service nếu chưa hiểu dependency graph. Một trình tự:
+Switching from allow-all to default-deny can disrupt services if dependency graphs aren't understood. A sound sequence:
 
-1. **Inventory:** liệt kê workloads, ports, protocols, namespace, callers, service accounts, route và sidecar/ambient enrollment.
-2. **Observe:** thu thập flow logs/telemetry phù hợp để biết traffic đang dùng; không coi mọi flow đang xuất hiện là hợp pháp.
-3. **Classify:** phân biệt production flows, health, monitoring, debugging, legacy exceptions và unauthorized attempts.
-4. **Define policy:** source identities, destinations, methods/path, scope, trust, action, obligations.
-5. **Review:** security, service owners, data owners/tenants và control-plane permissions.
-6. **Validate config:** schema, target selector, semantic combining, proxy coverage và L4/L7 capability.
-7. **Staged rollout:** test environment/canary/limited workloads với rollout/rollback plan.
-8. **Negative tests:** chứng minh wrong source, wrong method, cross-tenant, direct port, non-mesh workload bị chặn.
+1. **Inventory:** list workloads, ports, protocols, namespaces, callers, service accounts, routes, and sidecar/ambient enrollment.
+2. **Observe:** collect flow logs/telemetry to discover active traffic; never assume all existing flows are legitimate.
+3. **Classify:** separate production flows, health, monitoring, debugging, legacy exceptions, and unauthorized attempts.
+4. **Define policy:** source identities, destinations, methods/paths, scopes, trust, actions, obligations.
+5. **Review:** security, service owners, data owners/tenants, and control-plane permissions.
+6. **Validate config:** schemas, target selectors, combining semantics, proxy coverage, and L4/L7 capabilities.
+7. **Staged rollout:** test environments/canaries/limited workloads with rollout/rollback plans.
+8. **Negative tests:** prove wrong sources, wrong methods, cross-tenant, direct ports, and non-mesh workloads are blocked.
 9. **Observe after rollout:** DENY rates, false positives, error budgets, request traces, PDP latency.
-10. **Tighten:** thu hẹp exceptions có expiry; phát hành policy version và kiểm tra drift.
+10. **Tighten:** narrow time-bounded exceptions; publish policy versions and monitor drift.
 
-Không dùng việc nhận thấy **traffic đang tồn tại** làm bằng chứng nên PERMIT; có thể đó là đường gọi trái quyền đã tồn tại.
+Never use the mere existence of **observed traffic** as proof it should be PERMITted; it could be an existing unauthorized call path.
 
-### 15.2. Policy-as-code và quyền sửa policy
+### 15.2. Policy-as-code and rights to modify policies
 
-Một mesh policy được lưu trong repository chỉ an toàn nếu:
+A mesh policy stored in a repository is secure only if:
 
-- Review và approval bắt buộc cho thay đổi grants.
-- CI validate schema, selectors, target, normalization, wildcard và effective rights.
-- Deploy credential không mở quyền đọc/secrets ngoài scope.
-- GitOps/controller reconciles desired/actual policies và báo drift.
-- Không cho service owner tự tạo AuthorizationPolicy cho namespace finance nếu không có approval phù hợp.
-- Rollback không tự mở lại wildcard policy cũ nguy hiểm.
-- Security team biết policy version nào được proxy nhận.
+- Reviews and approvals are mandatory for grant changes.
+- CI validates schemas, selectors, targets, normalization, wildcards, and effective rights.
+- Deploy credentials do not grant read/secret access out of scope.
+- GitOps/controllers reconcile desired vs. actual policies and report drift.
+- Service owners cannot create `AuthorizationPolicy` in the `finance` namespace without proper approval.
+- Rollbacks never silently reopen dangerous legacy wildcard policies.
+- Security teams know which policy versions proxies are running.
 
-**Kubernetes RBAC, admission controls và CI/CD identity** là các boundary rất quan trọng vì actor được sửa mesh policy có thể thay đổi ai được gọi dịch vụ nhạy cảm.
+**Kubernetes RBAC, admission controls, and CI/CD identities** are critical boundaries because anyone able to modify mesh policies can alter who calls sensitive services.
 
-### 15.3. Revocation không đồng nghĩa cắt mọi session tức thì
+### 15.3. Revocation does not instantly terminate every session
 
-Một diễn tiến:
-
-~~~text
-t0  orders-service được POST inventory/reservations.
-t1  Policy reviewer revoke rule.
-t2  Control plane gửi policy mới cho proxies.
-t3  Một proxy còn snapshot cũ hoặc long-lived stream.
-t4  Request/stream mới phản ánh policy mới theo SLA.
-~~~
-
-Cần định nghĩa và đo **policy propagation lag**, credential expiry, cache TTL, active connections và khi nào re-evaluation diễn ra.
-
-Nếu phải ngăn lập tức một hành động rủi ro cao, có thể cần defense-in-depth tại backend PEP, remove privilege ở business PDP, ngắt sessions/streams, deny network tạm thời hoặc revoke identity theo runbook. Không tự hứa những tính năng cụ thể nếu mesh/triển khai không hỗ trợ.
-
-### 15.4. Chính sách thay đổi trong lúc mutation đang chạy
+A timeline:
 
 ~~~text
-t0 Mesh PERMIT orders -> inventory POST reserve.
-t1 Backend PEP kiểm quyền user/stock và PERMIT.
-t2 User mất quyền hoặc stock chuyển tenant.
-t3 Database UPDATE theo stock ID.
+t0  orders-service is allowed to POST inventory/reservations.
+t1  Policy reviewer revokes the rule.
+t2  Control plane pushes new policy to proxies.
+t3  A proxy still holds an old snapshot or long-lived stream.
+t4  New requests/streams reflect the new policy per SLA.
 ~~~
 
-Mesh không thể bảo đảm atomicity giữa business PDP và database mutation. Backend phải có **conditional transaction ID + tenant + version**, hoặc quy trình nhất quán mạnh hơn khi grant changes ở nguồn khác cần có hiệu lực ngay.
+Define and measure **policy propagation lag**, credential expiry, cache TTLs, active connections, and when re-evaluation occurs.
 
-**TOCTOU ở business data vẫn tồn tại dù traffic được mTLS và mesh authorize hoàn hảo.**
+If a high-risk action must be halted immediately, use defense-in-depth at the backend PEP, remove privileges in the business PDP, terminate active sessions/streams, apply temporary network denies, or revoke identities per runbook. Never promise capabilities your mesh/deployment does not actually support.
 
-### 15.5. Availability và chính sách fail closed
+### 15.4. Policy changing mid-mutation
 
-Khi control plane không sẵn sàng, proxies có thể tiếp tục dùng policy snapshot trước đó tùy triển khai. Điều này khác external authorization service outage, nơi policy request có thể thiếu quyết định.
+~~~text
+t0 Mesh PERMITs orders -> inventory POST reserve.
+t1 Backend PEP checks user/stock permissions and PERMITs.
+t2 User loses permissions or stock switches tenant.
+t3 Database UPDATEs by stock ID.
+~~~
 
-Cần định nghĩa:
+The mesh cannot guarantee atomicity between the business PDP and database mutations. The backend needs **conditional transaction ID + tenant + version**, or stronger consistency protocols when external grant changes must take immediate effect.
 
-- Proxy có áp last-known-good policy không, cache lâu bao nhiêu?
-- Cách xử lý principal/credential mới chưa được PEP xác minh?
-- Khi critical deny vừa được phát, proxy không nhận update thì làm gì?
-- Monitoring policy lag và emergency revocation runbook.
-- Dependency outage có biến thành ALLOW không?
-- Những action nhạy cảm có backend online authorization riêng không?
+**TOCTOU on business data still exists even when traffic is perfectly mTLS-encrypted and mesh-authorized.**
 
-**Fail closed** nghĩa là không cấp quyền khi thiếu chứng cứ PERMIT cần thiết; nhưng nên thiết kế operational safeguards để outage không buộc team tắt authorization toàn cluster.
+### 15.5. Availability and fail-closed policies
 
-## 16. Audit và metrics: phải phân biệt mesh PERMIT với business outcome
+When the control plane is unreachable, proxies may continue serving the prior policy snapshot depending on implementation. This differs from external authorization service outages, where policy checks may lack a decision.
 
-Một log chỉ ghi “mTLS success” hoặc “HTTP 200” không chứng minh request đã được phân quyền đúng.
+Define:
 
-Cần phân biệt:
+- Do proxies apply last-known-good policies, and for how long?
+- How are newly minted principals/credentials not yet verified by PEPs handled?
+- When a critical deny was just issued and a proxy missed the update, what happens?
+- Policy lag monitoring and emergency revocation runbooks.
+- Can dependency outages ever turn into ALLOW?
+- Do sensitive actions have dedicated backend online authorization?
 
-| Giai đoạn | Câu hỏi |
+**Fail closed** means granting zero access without required `PERMIT` evidence; design operational safeguards so outages never force teams to disable authorization cluster-wide.
+
+## 16. Auditing and metrics: distinguish mesh PERMIT from business outcome
+
+A log saying only "mTLS success" or "HTTP 200" does not prove a request was properly authorized.
+
+Distinguish:
+
+| Stage | Question |
 | --- | --- |
-| **Workload authentication** | Peer nào đã được xác minh, bằng trust domain/certificate nào? |
-| **Mesh decision** | Rule/version nào cho qua hoặc chặn request đến đích? |
-| **Mesh enforcement** | Proxy thực tế forward hay block request? |
-| **Business authorization** | User/service có quyền action trên object/tenant thật không? |
-| **Execution outcome** | DB transaction đã commit, rollback hay conflict? |
-| **Revocation state** | Policy/credential/grants version nào có hiệu lực khi quyết định? |
+| **Workload authentication** | Which peer was verified, under which trust domain/certificate? |
+| **Mesh decision** | Which rule/version allowed or blocked the request to the target? |
+| **Mesh enforcement** | Did the proxy actually forward or block the request? |
+| **Business authorization** | Did the user/service hold action rights on the real object/tenant? |
+| **Execution outcome** | Did the DB transaction commit, roll back, or conflict? |
+| **Revocation state** | Which policy/credential/grant versions applied at decision time? |
 
-### 16.1. Event audit ví dụ: mesh cho qua nhưng user bị DENY
+### 16.1. Sample audit event: mesh allows yet user is DENIED
 
 ~~~json
 {
@@ -1338,9 +1338,9 @@ Cần phân biệt:
 }
 ~~~
 
-**PERMIT ở mesh và DENY ở business không mâu thuẫn**. Proxy chỉ cho gọi route; backend dùng metadata object thật để chặn. Audit phải giúp nhận ra hai quyết định riêng biệt.
+**PERMIT at the mesh and DENY at business logic are not contradictory.** The proxy only allowed calling the route; the backend used real object metadata to block. Audits must make those two separate decisions clear.
 
-### 16.2. Audit ví dụ: mesh chặn workload khác
+### 16.2. Sample audit event: mesh blocks another workload
 
 ~~~json
 {
@@ -1358,195 +1358,195 @@ Cần phân biệt:
 }
 ~~~
 
-Nếu audit ghi DENY nhưng payments database vẫn có mutation, có thể **PEP bị bypass**, audit sai hoặc đường khác đã tạo side effect; cần điều tra correlation.
+If audits record DENY yet the `payments` database shows a mutation, either **the PEP was bypassed**, the audit lied, or another path caused the side effect; investigate via correlation.
 
-### 16.3. Audit cần tối thiểu gì?
+### 16.3. Minimum audit contents
 
-- Request/trace ID được server sinh hoặc validate.
+- Server-generated or validated request/trace ID.
 - Authenticated source principal, target service/namespace, action/route/port.
-- Trust domain, token audience khi an toàn và hữu ích; **không log raw token**.
-- Policy ID/version, decision, enforcement và internal reason code.
-- Business actor/delegation khi có, tenant/resource type/reference được bảo vệ.
-- Execution outcome như committed, blocked, rolled_back, conflict hoặc unknown.
-- Thời gian policy issuance/revocation nếu điều tra stale grants.
-- Sự kiện quản trị policy: ai tạo/sửa/xóa allow/deny và ai phê duyệt.
+- Trust domain, token audience when safe and useful; **never log raw tokens**.
+- Policy ID/version, decision, enforcement, and internal reason code.
+- Business actor/delegation if present, protected tenant/resource type/reference.
+- Execution outcome such as `committed`, `blocked`, `rolled_back`, `conflict`, or `unknown`.
+- Policy issuance/revocation timestamps when investigating stale grants.
+- Policy administration events: who created/edited/deleted allow/deny rules and who approved.
 
-Không log private key, JWT raw, bearer token, toàn bộ headers/payload nhạy cảm, PII hoặc DB rows ngoài mục đích. **Audit metadata cũng cần phân quyền**; người đọc log của namespace commerce không mặc định được thấy secrets hoặc tenant payments.
+Never log private keys, raw JWTs, bearer tokens, sensitive headers/payloads, PII, or out-of-purpose DB rows. **Audit metadata itself requires authorization**; readers of `commerce` namespace logs should not automatically see secrets or `payments` tenant data.
 
-### 16.4. Metrics có giá trị
+### 16.4. Valuable metrics
 
-| Metric hoặc tín hiệu | Mục đích |
+| Metric or signal | Purpose |
 | --- | --- |
-| **mesh_authn_failure_total** | TLS/identity verification thất bại |
-| **mesh_authz_denied_total** | Request bị mesh chặn |
-| **mesh_authz_allow_total** | Đếm hoạt động được policy cho đi tiếp |
-| **mesh_policy_unmatched_total** | Lưu lượng không có grant phù hợp |
-| **mesh_policy_distribution_lag_seconds** | Độ trễ đến proxy/waypoint |
-| **mesh_proxy_policy_version_mismatch_total** | PEP chưa nhận expected revision |
-| **mesh_external_authz_unavailable_total** | ext_authz PDP lỗi |
-| **mesh_external_authz_fail_open_total** | Phát hiện cấu hình/đường fail-open ngoài policy |
-| **mesh_non_enrolled_workload_total** | Workload không được bảo vệ như dự định |
-| **mesh_direct_path_bypass_detected_total** | Direct/alternate port không đi qua PEP |
-| **mesh_cross_namespace_denied_total** | Chặn nguồn namespace ngoài phạm vi |
-| **mesh_wrong_audience_denied_total** | Token dành cho service khác |
-| **mesh_l7_method_denied_total** | Route/method bị chặn |
-| **mesh_stream_revocation_lag_seconds** | Thời gian còn traffic trên stream cũ |
-| **business_authz_after_mesh_denied_total** | Mesh PERMIT nhưng business PDP DENY |
-| **authz_enforcement_mismatch_total** | DENY mà protected action vẫn thành công |
-| **mesh_policy_change_without_approval_total** | Policy change ngoài quy trình |
+| **`mesh_authn_failure_total`** | Failed TLS/identity verification |
+| **`mesh_authz_denied_total`** | Requests blocked by the mesh |
+| **`mesh_authz_allow_total`** | Counts traffic allowed through by policy |
+| **`mesh_policy_unmatched_total`** | Traffic lacking a matching grant |
+| **`mesh_policy_distribution_lag_seconds`** | Propagation delay to proxies/waypoints |
+| **`mesh_proxy_policy_version_mismatch_total`** | PEPs not yet on expected revision |
+| **`mesh_external_authz_unavailable_total`** | `ext_authz` PDP errors |
+| **`mesh_external_authz_fail_open_total`** | Detects out-of-policy fail-open configurations/paths |
+| **`mesh_non_enrolled_workload_total`** | Workloads lacking intended protection |
+| **`mesh_direct_path_bypass_detected_total`** | Direct/alternate ports skipping PEP |
+| **`mesh_cross_namespace_denied_total`** | Blocks out-of-scope namespace sources |
+| **`mesh_wrong_audience_denied_total`** | Tokens intended for other services |
+| **`mesh_l7_method_denied_total`** | Blocked routes/methods |
+| **`mesh_stream_revocation_lag_seconds`** | Duration traffic persists on old streams |
+| **`business_authz_after_mesh_denied_total`** | Mesh PERMIT yet business PDP DENY |
+| **`authz_enforcement_mismatch_total`** | DENY yet protected action still succeeded |
+| **`mesh_policy_change_without_approval_total`** | Out-of-process policy changes |
 
-Tên metrics chỉ mang tính thiết kế, không khẳng định sản phẩm mesh đã xuất đúng các series đó. Có thể xây metrics từ audit/telemetry với cardinality được kiểm soát. Tránh đưa raw user ID, resource ID hoặc token vào nhãn.
+Metric names are illustrative designs, not claims that specific mesh products emit these exact series. Build metrics from audits/telemetry with controlled cardinality. Avoid putting raw user IDs, resource IDs, or tokens into labels.
 
-### 16.5. Monitoring không sửa được thiếu enforcement
+### 16.5. Monitoring cannot fix missing enforcement
 
-Một dashboard cho biết traffic orders→payments xuất hiện không đồng nghĩa gọi đó hợp lệ. Một policy điều kiện **ALLOW từ mọi service** vẫn có thể tạo zero denied events nhưng rất nguy hiểm. **Negative tests và effective rights review** phải kiểm tra policy lẫn thực thi.
+A dashboard showing `orders→payments` traffic exists does not prove those calls are legitimate. A policy allowing **ALLOW from all services** might produce zero denied events while remaining dangerously permissive. **Negative tests and effective-rights reviews** must inspect both policies and enforcement.
 
-## 17. Ma trận kiểm thử service mesh authorization
+## 17. Service mesh authorization test matrix
 
-**Dữ liệu kiểm thử:**
+**Test data:**
 
-- Cluster **prod** và **staging**.
+- Clusters **prod** and **staging**.
 - Namespaces **commerce, inventory, finance, analytics**.
 - Workloads **orders, inventory, payments, analytics, api-gateway**.
-- Source principal hợp lệ của orders có mTLS identity, nhưng không có payment.release.
-- User **An** thuộc tenant north, có quyền reserve stock-N81; stock-S91 thuộc south.
-- Có sidecar mode tại một môi trường; ambient với ztunnel/waypoint tại môi trường thử nghiệm tương ứng.
-- Inventory endpoint **POST /internal/reservations**, payment endpoint **POST /internal/payments/release**, health/metrics và một admin/debug port riêng.
-- Có external PDP, JWT, database, service mesh policy control plane, audit và caches.
+- Valid source principal for `orders` holds mTLS identity, yet lacks `payment.release`.
+- User **An** belongs to tenant `north`, permitted to reserve `stock-N81`; `stock-S91` belongs to `south`.
+- Sidecar mode in one environment; ambient with ztunnel/waypoint in the corresponding test environment.
+- Inventory endpoint **POST /internal/reservations**, payment endpoint **POST /internal/payments/release**, health/metrics, and a separate admin/debug port.
+- External PDP, JWT, database, service mesh policy control plane, auditing, and caches present.
 
-### 17.1. Peer identity và L4
+### 17.1. Peer identity and L4
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Orders peer có certificate hợp lệ và correct workload identity | Authenticate được, chưa tự PERMIT |
-| Thiếu peer certificate khi strict mTLS bắt buộc | Chặn kết nối |
-| Certificate hết hạn | Chặn |
-| Certificate issuer/trust bundle không hợp lệ | Chặn |
-| Certificate thuộc staging gọi prod | Không được quyền theo env/trust policy |
-| Certificate cùng CA nhưng là service analytics | Không hưởng grant của orders |
-| Caller tự gắn X-Service-Name=orders | Không tạo authenticated principal |
-| Caller tự gắn X-SPIFFE-ID của orders | Không thay certificate/SVID |
-| Workload không có sidecar/ambient enrollment gọi inventory | Chặn hoặc không tới được protected listener |
-| Caller gọi direct Pod IP thay vì Service DNS | Không bypass destination PEP |
-| Caller gọi NodePort/alternate listener | Không bypass authorized path |
-| HostNetwork hoặc privileged pod thử đường bypass | Negative test/architecture review phát hiện |
-| Sidecar source policy chặn, nhưng destination inbound thiếu policy | Test phát hiện phụ thuộc outbound guard |
-| Inventory yêu cầu mesh, caller gửi plaintext | Chặn |
-| Orders được connect inventory:8080 nhưng thử inventory:9090 admin | Chặn nếu không được cấp |
-| Analytics cố gọi payments service | DENY |
-| Traffic từ namespace mới tạo không có grant | DENY by default |
-| DNS alias hoặc service name khác trỏ cùng Pod | Không bypass identity/destination policy |
+| `orders` peer has valid certificate and right workload identity | Authenticates, not automatically PERMITted |
+| Missing peer certificate when strict mTLS required | Block connection |
+| Expired certificate | Block |
+| Invalid certificate issuer/trust bundle | Block |
+| Staging certificate calling prod | Denied access per env/trust policy |
+| Certificate from same CA yet for `analytics` service | Does not inherit `orders` grants |
+| Caller attaches `X-Service-Name=orders` | Does not create authenticated principal |
+| Caller attaches `X-SPIFFE-ID` of `orders` | Does not replace certificate/SVID |
+| Workload lacking sidecar/ambient enrollment calls `inventory` | Blocked or unreachable at protected listener |
+| Caller hits direct Pod IP instead of Service DNS | Cannot bypass destination PEP |
+| Caller hits NodePort/alternate listener | Cannot bypass authorized path |
+| `hostNetwork` or privileged pod attempts bypass path | Caught by negative tests/architecture review |
+| Source sidecar policy blocks, yet destination inbound lacks policy | Test catches reliance on outbound guard |
+| `inventory` requires mesh, caller sends plaintext | Block |
+| `orders` may connect `inventory:8080` yet tries `inventory:9090` admin | Block unless granted |
+| `analytics` tries calling `payments` service | DENY |
+| Traffic from newly created namespace with no grants | DENY by default |
+| DNS alias or different service name pointing to same Pod | Does not bypass identity/destination policy |
 
-### 17.2. L7: method, path, gRPC và routing
+### 17.2. L7: methods, paths, gRPC, and routing
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Orders POST /internal/reservations | Mesh có thể PERMIT nếu policy khớp |
-| Orders GET /internal/reservations nhưng policy chỉ POST | DENY |
-| Orders POST /internal/admin/adjust | DENY |
-| Orders POST /internal/payments/release | DENY |
-| Orders gọi payment API bằng legacy route /v1/release | Cũng bị chặn theo action policy/backend guard |
-| Orders đổi URL encoded slash/double slash | Không bypass route policy |
-| Orders gửi extra slash hoặc dot-segments | Không bypass normalization |
-| Orders gửi X-HTTP-Method-Override để đổi action | Không bypass business action mapping |
-| Orders gọi gRPC method khác trên cùng port | DENY nếu không được cấp |
-| gRPC stream đã mở rồi bị revoke | Kiểm per-stream/per-message policy và revoke SLA |
-| WebSocket upgrade được phép nhưng frame thực hiện admin action | Backend per-message authorization vẫn chặn |
-| TCP opaque traffic qua L4, team kỳ vọng L7 deny | Test phát hiện không có L7 PEP |
-| Path rewrite ở ingress làm proxy/backend nhìn URI khác | Test semantics khớp nhau |
-| Host/authority bị client thay đổi | Không tạo quyền tới backend nhạy cảm |
-| Chỉ cho GET /healthz từ monitoring identity | Probe khác không tự được phép |
-| Metrics endpoint chứa thông tin nhạy cảm | Không bị mở rộng thành public wildcard |
-| Policy ALLOW khác cấp toàn bộ methods | Effective policy test phát hiện broad allow |
+| `orders` `POST /internal/reservations` | Mesh may PERMIT if policy matches |
+| `orders` `GET /internal/reservations` when policy only allows `POST` | DENY |
+| `orders` `POST /internal/admin/adjust` | DENY |
+| `orders` `POST /internal/payments/release` | DENY |
+| `orders` calls payment API via legacy `/v1/release` route | Also blocked by action policy/backend guard |
+| `orders` uses URL-encoded slash/double slash | Does not bypass route policy |
+| `orders` sends extra slashes or dot-segments | Does not bypass normalization |
+| `orders` sends `X-HTTP-Method-Override` to alter action | Does not bypass business action mapping |
+| `orders` calls another gRPC method on the same port | DENY unless granted |
+| Open gRPC stream is later revoked | Check per-stream/per-message policy and revocation SLA |
+| WebSocket upgrade allowed, frame sends admin action | Backend per-message authorization still blocks |
+| Opaque TCP traffic over L4 while team expects L7 deny | Test detects absence of L7 PEP |
+| Ingress path rewrite causes proxy/backend to see different URIs | Test verifies aligned semantics |
+| Client alters `Host`/authority | Does not grant access to sensitive backends |
+| Allow `GET /healthz` only from monitoring identity | Other probes not auto-permitted |
+| Metrics endpoint exposes sensitive info | Not expanded into public wildcard |
+| Another ALLOW policy grants all methods | Effective-policy test detects broad allow |
 
-### 17.3. Sidecar/ambient coverage và policy targeting
+### 17.3. Sidecar/ambient coverage and policy targeting
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Sidecar chưa ready, application đã nhận request | Không mở protected traffic trước PEP |
-| Namespace không được enroll/inject | Coverage test phát hiện |
-| Pod dùng port exclusion không kiểm route | Negative test phát hiện |
-| Workload label đổi sau rollout | Policy target review và test không mất bảo vệ |
-| AuthorizationPolicy nhắm namespace sai | Negative test phát hiện |
-| targetRefs/selector áp vào sai Gateway/waypoint | Test phát hiện scope sai |
-| Ambient chỉ ztunnel L4, cấu hình deny POST dựa trên path | Không tuyên bố L7 đã được enforce |
-| Ambient service được attach waypoint đúng và L7 policy hoạt động | Unauthorized method bị DENY |
-| Workload ambient đi đường không qua waypoint cần thiết | Coverage test phát hiện |
-| Policy rollout mới nhưng proxy có stale version | Đo propagation/alert |
-| Sidecar config update lỗi | Policy failure xử lý theo SLA; không fail-open |
-| Old proxy sau canary vẫn còn wildcard ALLOW | Drift/test phát hiện |
-| Direct backend bypass gateway | Không tiếp cận protected route |
-| Traffic cross-cluster không dùng đúng trust/federation | Reject |
-| Một caller cùng ServiceAccount name ở cluster không tin cậy | Không tự được cấp quyền |
+| Sidecar unready while application accepts requests | Do not open protected traffic before PEP |
+| Namespace not enrolled/injected | Coverage test detects |
+| Pod uses port exclusion skipping route checks | Negative test detects |
+| Workload label changes after rollout | Policy target review and tests prevent protection loss |
+| `AuthorizationPolicy` targets wrong namespace | Negative test detects |
+| `targetRefs`/selector binds wrong Gateway/waypoint | Test detects wrong scope |
+| Ambient uses only ztunnel L4, configured to deny `POST` by path | Never claim L7 is enforced |
+| Ambient service attaches waypoint properly and L7 policy works | Unauthorized methods are DENIED |
+| Ambient workload takes path bypassing required waypoint | Coverage test detects |
+| New policy rolled out yet proxy holds stale version | Measure propagation/alert |
+| Sidecar config update fails | Policy failure handled per SLA; never fail-open |
+| Old proxy post-canary retains wildcard ALLOW | Drift/tests detect |
+| Direct backend bypasses gateway | Protected routes unreachable |
+| Cross-cluster traffic lacks valid trust/federation | Reject |
+| Caller shares ServiceAccount name in untrusted cluster | Never auto-granted access |
 
-### 17.4. JWT, external PDP và delegation
+### 17.4. JWT, external PDP, and delegation
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| JWT đúng signature nhưng sai audience | Reject khi API yêu cầu audience này |
-| JWT đúng issuer nhưng đã hết hạn | Reject |
-| Request thiếu JWT nhưng policy yêu cầu authenticated user | Reject |
-| JWT invalid nhưng proxy xác thực peer mTLS | Không bypass user token obligation |
-| mTLS peer hợp lệ nhưng caller workload không có action | DENY |
-| Caller đổi userId trong body/header | Không thay delegated identity |
-| Token chỉ dành inventory-api dùng ở payments-api | Reject |
-| Delegation thuộc orders nhưng dùng bởi analytics workload | Reject caller binding |
-| Delegation cho north dùng với stock south | Business DENY |
-| User An bị revoke action nhưng token vẫn có claim cũ | Không dùng PERMIT quá freshness SLA |
-| ext_authz trả DENY | PEP chặn |
-| ext_authz trả INDETERMINATE/error | PEP không PERMIT |
-| ext_authz timeout | Fail closed protected request |
-| ext_authz failure_mode_allow được bật nhầm | Security test phát hiện |
-| External PDP thấy body bị cắt và không biết resource | Không cho PERMIT suy đoán |
-| Caller giả request metadata khi gọi ext_authz trực tiếp | Auth service không tin nguồn giả |
-| Mesh có allow orders→inventory nhưng PDP business deny An | Backend không reserve |
-| Mesh deny nhưng backend tạo mutation | Test phát hiện đường bypass hoặc sai audit |
+| Valid JWT signature yet wrong audience | Reject when API requires this audience |
+| Valid JWT issuer yet expired | Reject |
+| Missing JWT when policy requires authenticated user | Reject |
+| Invalid JWT while proxy verified peer mTLS | Does not bypass user token obligation |
+| Valid mTLS peer yet caller workload lacks action | DENY |
+| Caller swaps `userId` in body/header | Does not change delegated identity |
+| Token intended only for `inventory-api` used at `payments-api` | Reject |
+| Delegation belonging to `orders` used by `analytics` workload | Reject caller binding |
+| Delegation for `north` used on `south` stock | Business DENY |
+| User An's action revoked while token retains stale claim | Never PERMIT past freshness SLA |
+| `ext_authz` returns DENY | PEP blocks |
+| `ext_authz` returns INDETERMINATE/error | PEP does not PERMIT |
+| `ext_authz` times out | Fail closed protected requests |
+| `ext_authz` `failure_mode_allow` accidentally enabled | Caught by security tests |
+| External PDP sees truncated body without knowing resource | Never PERMIT by guessing |
+| Caller spoofs request metadata calling `ext_authz` directly | Auth service distrusts forged sources |
+| Mesh allows `orders→inventory` yet business PDP denies An | Backend does not reserve |
+| Mesh denies yet backend commits mutation | Test detects bypass path or wrong audit |
 
-### 17.5. Multi-tenant, field-level và protected data
+### 17.5. Multi-tenant, field-level, and protected data
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| An reserve stock-N81 khi service và user đều PERMIT | Có thể commit nếu inventory state hợp lệ |
-| An reserve stock-S91 dù mesh route được PERMIT | DENY |
-| Caller gửi tenantId=north cho stock south | Server dùng tenant thật, DENY |
-| User thiếu grant nhưng service có inventory.reserve | Business DENY |
-| User có grant nhưng service analytics gọi inventory.reserve | Service DENY |
-| API trả private supplier field trong stock summary | Field projection chặn |
-| GET resource của tenant khác bằng UUID đã biết | DENY/404 theo disclosure policy |
-| Tenant membership bị revoke trong khi PDP cache vẫn ALLOW | Không vượt revocation SLA |
-| Stock đổi tenant giữa read và UPDATE | Conditional update bảo vệ tenant/version |
-| Stock version thay đổi trong concurrent reservation | Conflict/retry an toàn, không negative stock |
-| Role/group grant không có rule match | NOT_APPLICABLE → không PERMIT |
-| Policy resource classification không xác định | Fail closed |
-| Service read token dùng với write action | DENY |
-| Direct database connection đã mesh-allowed nhưng SQL role không được update | DB vẫn DENY |
-| Object storage route được mesh-allowed nhưng bucket object ngoài tenant | IAM/backend DENY |
-| Broker được mesh-allowed nhưng topic không có Read ACL | Broker DENY |
+| An reserves `stock-N81` when both service and user PERMIT | Commits if inventory state is valid |
+| An reserves `stock-S91` despite mesh route PERMIT | DENY |
+| Caller sends `tenantId=north` for `south` stock | Server uses real tenant, DENY |
+| User lacks grant while service has `inventory.reserve` | Business DENY |
+| User has grant while `analytics` service calls `inventory.reserve` | Service DENY |
+| API returns private supplier field in stock summary | Field projection blocks |
+| `GET` another tenant's resource via known UUID | DENY/404 per disclosure policy |
+| Tenant membership revoked while PDP cache still says ALLOW | Never exceeds revocation SLA |
+| Stock switches tenant between read and `UPDATE` | Conditional update protects tenant/version |
+| Stock version changes during concurrent reservation | Safe conflict/retry, no negative stock |
+| Role/group grant has no matching rule | NOT_APPLICABLE → no PERMIT |
+| Policy resource classification unknown | Fail closed |
+| Service read token used on write action | DENY |
+| Mesh allows direct DB connection yet SQL role cannot update | DB still DENYs |
+| Mesh allows object storage route yet bucket object is out-of-tenant | IAM/backend DENYs |
+| Mesh allows broker yet topic lacks Read ACL | Broker DENYs |
 
-### 17.6. Lỗi, audit và control plane
+### 17.6. Failures, audits, and control plane
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Control plane mất kết nối khi proxy còn policy cũ | Hành vi theo consistency contract, cảnh báo lag |
-| External auth service outage | Không mở quyền protected |
-| Policy update chưa được phê duyệt | Không được áp vào production |
-| Service account được gán sai vì deployment permission rộng | Admission/RBAC review phát hiện |
-| Attack workload sửa AuthorizationPolicy của finance | Control-plane DENY |
-| Operator vô tình thêm global ALLOW | Effective access test phát hiện |
-| DENY ở mesh nhưng DB payment vẫn committed | Enforcement mismatch cần điều tra |
-| Mesh PERMIT, business DENY | Audit phân biệt hai decisions |
-| Mesh PERMIT, business PERMIT nhưng DB conflict | Audit outcome conflict, không committed |
-| Private JWT hoặc token xuất hiện trong access logs | Test phát hiện secret leak |
-| Public error chứa owner/tenant thật của denied resource | Sanitized response |
-| Metrics có raw principal/token làm labels | Sửa cardinality và privacy |
-| Cloud egress không giới hạn sau compromise | Egress/data controls test phát hiện |
-| Long-lived streaming sau revoke còn hoạt động quá SLA | Monitoring và policy fix |
-| CI deploy policy có label nhắm sai workload | Canary/negative test phát hiện |
-| Gateway ẩn route admin trong UI nhưng curl gọi trực tiếp vẫn cho phép | Integration test phát hiện |
-| 503 retry tạo double reservation/payment | Idempotency bảo vệ |
-| Browser/caller gửi forged requestId | Không dùng nó làm authority hay log injection |
+| Control plane disconnects while proxy holds old policy | Behaves per consistency contract, lag alerted |
+| External auth service outage | Protected access remains closed |
+| Unapproved policy update | Blocked from applying to production |
+| Service account misassigned due to broad deploy permissions | Caught by admission/RBAC review |
+| Attack workload modifies `finance`'s `AuthorizationPolicy` | Control-plane DENY |
+| Operator accidentally adds global ALLOW | Caught by effective-access tests |
+| Mesh DENY yet DB payment still committed | Enforcement mismatch investigated |
+| Mesh PERMIT, business DENY | Audit distinguishes the two decisions |
+| Mesh PERMIT, business PERMIT yet DB conflict | Audit records conflict outcome, not committed |
+| Private JWT or token appears in access logs | Test catches secret leak |
+| Public error contains real owner/tenant of denied resource | Sanitized response |
+| Metrics use raw principal/token as labels | Fix cardinality and privacy |
+| Unrestricted cloud egress after compromise | Caught by egress/data control tests |
+| Long-lived streams remain active post-revocation past SLA | Monitoring and policy fix |
+| CI deploys policy with labels targeting wrong workload | Caught by canary/negative tests |
+| Gateway hides admin route in UI yet direct `curl` succeeds | Caught by integration tests |
+| 503 retry triggers double reservation/payment | Protected by idempotency |
+| Browser/caller sends forged `requestId` | Never used as authority or log injection |
 
-### 17.7. Bất biến cần chứng minh
+### 17.7. Invariants to prove
 
 ~~~text
 For every protected service request:
@@ -1564,11 +1564,11 @@ For a business mutation:
             tenant, version and idempotency guarantees.
 ~~~
 
-**Một negative test tốt dùng chính xác resource ID hợp lệ của tenant khác và một service identity hợp lệ nhưng thiếu action.** Test chỉ dùng ID ngẫu nhiên không tồn tại hoặc token sai chữ ký chỉ chứng minh validation/authentication, chưa chứng minh object-level authorization.
+**A strong negative test uses an exact valid resource ID of another tenant and a valid service identity lacking the action.** Tests using only non-existent random IDs or invalid-signature tokens only verify validation/authentication, not object-level authorization.
 
-### 17.8. Kiểm thử thay một biến
+### 17.8. Single-variable mutation testing
 
-Giữ request:
+Hold the request constant:
 
 ~~~text
 source = spiffe://prod.example/ns/commerce/sa/orders
@@ -1580,171 +1580,165 @@ tenant = north
 stock = stock-N81
 ~~~
 
-Thay lần lượt:
+Vary one by one:
 
-1. **Source** thành analytics workload → mesh DENY.
-2. **Destination** thành payments-service → mesh DENY.
-3. **Method** thành DELETE hoặc GET ngoài grant → mesh DENY.
-4. **Path** thành /internal/admin/adjust → mesh DENY.
-5. **User** thành người không có grant → business DENY.
-6. **Tenant/resource** thành stock-S91 ở south → business DENY.
-7. **Token audience** sang payments-api → authentication/delegation reject.
-8. **Environment** sang staging → trust/policy reject.
-9. **Mesh PEP coverage** bỏ waypoint/sidecar → test phát hiện bypass; không được thành công.
-10. **Policy outage** hoặc DENY → không mutation.
-11. **Resource version** đổi trước commit → conflict, không over-reserve.
+1. **Source** to `analytics` workload → mesh DENY.
+2. **Destination** to `payments-service` → mesh DENY.
+3. **Method** to `DELETE` or `GET` outside grants → mesh DENY.
+4. **Path** to `/internal/admin/adjust` → mesh DENY.
+5. **User** to a user without grants → business DENY.
+6. **Tenant/resource** to `stock-S91` in `south` → business DENY.
+7. **Token audience** to `payments-api` → authentication/delegation reject.
+8. **Environment** to `staging` → trust/policy reject.
+9. **Mesh PEP coverage** drop waypoint/sidecar → test detects bypass; must not succeed.
+10. **Policy outage** or DENY → zero mutations.
+11. **Resource version** changes before commit → conflict, no over-reservation.
 
-## 18. Bài tập tình huống: mTLS đúng nhưng dữ liệu tenant vẫn bị sửa sai
+## 18. Case study: mTLS valid yet tenant data still wrongly modified
 
-**Bối cảnh:** Một công ty SaaS vận hành microservices trên Kubernetes với tenant **atlas** và **nova**.
+**Context:** A SaaS company operates microservices on Kubernetes with tenants **atlas** and **nova**.
 
-Hệ thống có:
+System components:
 
-- **api-gateway** xác thực user.
-- **orders-service** xử lý checkout.
-- **inventory-service** quản lý kho.
-- **payments-service** duyệt/release thanh toán.
-- **analytics-service** tổng hợp số liệu.
-- **authz-service** làm PDP bổ sung cho một số actions.
-- Mesh ở production dùng sidecar proxy và mTLS; một cụm thử nghiệm chuyển sang ambient với ztunnel/waypoint.
-- JWT end-user đến gateway; service-to-service có workload identity mTLS.
+- **api-gateway** authenticates users.
+- **orders-service** handles checkout.
+- **inventory-service** manages inventory.
+- **payments-service** approves/releases payments.
+- **analytics-service** aggregates metrics.
+- **authz-service** acts as supplementary PDP for certain actions.
+- Production mesh uses sidecar proxies and mTLS; a test cluster migrated to ambient with ztunnel/waypoints.
+- End-user JWTs reach the gateway; service-to-service uses mTLS workload identities.
 
-Các sự kiện và cấu hình:
+Facts and configuration:
 
-1. **orders-service** có SPIFFE identity hợp lệ và đã được mesh cho gọi inventory-service.
-2. Chính sách inventory đang allow tất cả HTTP methods và paths từ **mọi service trong namespace commerce**, dù chỉ cần **POST /internal/reservations** từ orders.
-3. **payments-service** có endpoint **POST /internal/payments/release**. Team đã ẩn nút Release ở UI nhưng chưa có backend business action guard đầy đủ.
-4. Một policy chỉ đặt ở **outbound sidecar của orders-service** chặn gọi payment release, còn inbound payments-service cho nhiều nguồn qua.
-5. Một batch worker không có sidecar vẫn kết nối được cổng debug của payments-service.
-6. Gateway chuyển **X-User-Id** và **X-Tenant-Id** vào backend mà không strip các header client tự gửi.
-7. User An ở tenant atlas được đặt hàng nhưng không có quyền release payment và không có quyền sửa stock của nova.
-8. Một API inventory nhận **stockItemId** và **tenantId** từ body; backend chỉ kiểm mesh principal của caller, rồi UPDATE stock theo ID.
-9. Stock-S91 thực thuộc nova; An biết ID đó từ một notification bị lộ.
-10. Một pod analytics có thể truy cập cổng inventory khác qua direct Pod IP.
-11. PDP ngoài proxy thỉnh thoảng timeout, và proxy đang được cấu hình **fail open** để tránh gián đoạn.
-12. Team triển khai một AuthorizationPolicy exact path trên cluster ambient nhưng chưa cấu hình waypoint đúng cho workload cần L7.
-13. AuthorizationPolicy chọn workload theo label **app: inventory**; bản deployment mới đổi sang **app: warehouse**.
-14. Policy được revoke nhưng một số proxies dùng snapshot cũ trong một khoảng thời gian.
-15. Audit chỉ ghi **mTLS authenticated** và **HTTP 200**, không ghi principal, method/path, mesh decision, user actor hoặc database outcome.
+1. **orders-service** has a valid SPIFFE identity and is allowed by the mesh to call `inventory-service`.
+2. Inventory policy currently allows all HTTP methods and paths from **any service in namespace `commerce`**, though only **`POST /internal/reservations`** from `orders` is needed.
+3. **payments-service** exposes **`POST /internal/payments/release`**. The team hid the Release button in the UI without a complete backend business action guard.
+4. A policy placed only on **the outbound sidecar of `orders-service`** blocks calling payment release, while `payments-service` inbound allows multiple sources.
+5. A batch worker without a sidecar can still connect to `payments-service`'s debug port.
+6. Gateway forwards **`X-User-Id`** and **`X-Tenant-Id`** to backends without stripping client-sent headers.
+7. User An in tenant `atlas` may place orders yet cannot release payments and cannot edit `nova`'s stock.
+8. An inventory API receives **`stockItemId`** and **`tenantId`** from the body; the backend checks only the caller's mesh principal, then runs `UPDATE` on stock by ID.
+9. `Stock-S91` actually belongs to `nova`; An learned that ID from a leaked notification.
+10. An `analytics` pod can reach another `inventory` port via direct Pod IP.
+11. The external PDP occasionally times out, and proxies are configured **fail open** to prevent disruptions.
+12. The team deployed an exact-path `AuthorizationPolicy` on the ambient cluster without configuring waypoints properly for workloads needing L7.
+13. `AuthorizationPolicy` selects workloads by label **`app: inventory`**; the new deployment changed to **`app: warehouse`**.
+14. Policy was revoked yet some proxies used stale snapshots for a period.
+15. Audits record only **mTLS authenticated** and **HTTP 200**, omitting principal, method/path, mesh decision, user actor, or database outcome.
 
-### 18.1. Câu hỏi
+### 18.1. Questions
 
-1. Vì sao **mTLS authenticated** không có nghĩa request được phép release payment?
-2. Rule allow mọi service trong namespace commerce có vấn đề gì so với principal-specific allow?
-3. Cần thiết kế rule tối thiểu nào cho orders gọi inventory.reserve?
-4. Tại sao chỉ có outbound DENY ở orders không bảo vệ đầy đủ payments-service?
-5. Làm sao batch worker không có sidecar có thể gây bypass và cần kiểm gì?
-6. Header X-User-Id/X-Tenant-Id phải được xử lý ra sao?
-7. An biết đúng stock-S91 thuộc nova có được sửa nó nếu orders-service đã được mesh allow?
-8. Phân biệt vai trò của mesh PEP và inventory application PEP ở tình huống này.
-9. Vì sao cổng debug/alternate port quan trọng?
-10. Ext_authz timeout dẫn đến fail-open có thể tạo nguy cơ gì?
-11. Với ambient chỉ có ztunnel L4, policy dựa trên HTTP path có được coi là thực thi không?
-12. Thay label app: inventory sang app: warehouse ảnh hưởng thế nào tới selector?
-13. Có thể hứa policy revoke tức thì cho mọi proxy và streaming connection không?
-14. Quyền trên JWT user phải được kiểm thế nào ở downstream? Có thể tin userId do gateway tự khai không?
-15. Nếu gateway đưa user token dành cho orders-api sang payments-api, cần xác minh gì?
-16. Nếu mesh ALLOW và business PDP DENY, API/backend phải làm gì?
-17. Nếu business PDP PERMIT nhưng resource tenant đổi trước database commit thì sao?
-18. Nếu payments-service đã bắt đầu stream dữ liệu trước khi check quyền, một HTTP 403 gửi sau đó có bảo vệ đủ không?
-19. Audit cần ghi những gì để phân biệt **mesh PERMIT** với **business PERMIT** và commit?
-20. Những negative tests nào ưu tiên để chứng minh sau khi sửa, request trái quyền bị chặn ở đúng lớp?
+1. Why does **mTLS authenticated** not mean the request is permitted to release payment?
+2. What is wrong with a rule allowing every service in namespace `commerce` compared to principal-specific allows?
+3. What minimal rule should be designed for `orders` calling `inventory.reserve`?
+4. Why does an outbound DENY on `orders` alone fail to adequately protect `payments-service`?
+5. How can a sidecarless batch worker cause a bypass, and what must be checked?
+6. How must `X-User-Id`/`X-Tenant-Id` headers be handled?
+7. If An knows `stock-S91` belongs to `nova`, can An modify it once `orders-service` is mesh-allowed?
+8. Distinguish the roles of the mesh PEP and the inventory application PEP in this scenario.
+9. Why do debug/alternate ports matter?
+10. What risk does `ext_authz` timeout leading to fail-open create?
+11. With ambient using only L4 ztunnel, can an HTTP-path policy be considered enforced?
+12. How does changing label `app: inventory` to `app: warehouse` affect the selector?
+13. Can instant policy revocation be promised across all proxies and streaming connections?
+14. How must user JWT permissions be checked downstream? Can self-declared gateway `userId` be trusted?
+15. If the gateway passes a user token meant for `orders-api` to `payments-api`, what must be verified?
+16. If mesh ALLOWs and business PDP DENYs, what must the API/backend do?
+17. What if the business PDP PERMITs yet the resource tenant changes before database commit?
+18. If `payments-service` already started streaming data before checking permissions, does a subsequent HTTP 403 provide sufficient protection?
+19. What must audits record to distinguish **mesh PERMIT** from **business PERMIT** and commit?
+20. Which negative tests take priority to prove post-fix that unauthorized requests are blocked at the right layers?
 
-### 18.2. Gợi ý lời giải
+### 18.2. Suggested solutions
 
-1. **mTLS chứng minh peer identity**, không cấp business permission. Release payment còn cần service action grant, actor/user authority, payment object scope, SoD/approval và workflow state.
-2. Namespace-wide ALLOW làm mọi workload hiện tại và mới trong namespace có thể dùng route; khi một workload bị compromise, blast radius lớn hơn.
-3. Chỉ allow **authenticated orders principal → inventory-service:8080 POST /internal/reservations** ở đúng L7 PEP, cộng business PEP kiểm stock/tenant/user.
-4. Workload khác hoặc direct path có thể không đi qua outbound policy của orders; destination inbound PEP phải bảo vệ chính payments-service.
-5. Strict mTLS/inbound enforcement, mesh enrollment, network isolation và direct-port test; không được cho legacy workload đi vòng ranh giới.
-6. Loại bỏ client-supplied headers, xác minh gateway peer, sử dụng signed/verified delegated context đúng audience; không tự coi header là quyền.
-7. **Không.** Stock-S91 thuộc nova; mesh allow route không chứng minh An được update stock nova. Backend phải DENY.
-8. Mesh PEP xét **orders→inventory route**; application PEP xét **service action, user actor, stock object và tenant thật**, plus state/transaction.
-9. Debug port có thể không có path L7 policy như cổng chính; phải inventory tất cả listeners và test direct IP/alternate port.
-10. Proxy có thể forward protected requests khi PDP không thể xác minh; phải fail closed hoặc dùng workflow exception được phê duyệt riêng.
-11. **Không.** Cần L7 waypoint/attachment có hiệu lực; ztunnel L4 không tự đánh giá HTTP method/path.
-12. Policy có thể không còn chọn workload mới. Cần kiểm effective targets trong rollout/canary và negative tests sau thay labels.
-13. Không tự hứa. Cần xác định propagation/cache/active session SLA, emergency revoke runbook và backend defense-in-depth.
-14. JWT user cần được verify issuer/audience/expiry, đúng actor/delegation và business grants; header tự khai không đủ.
-15. Payments-api phải từ chối token sai audience dù cùng issuer; có thể cần token exchange có scope hẹp.
-16. Không thực hiện business action, trả lỗi an toàn (403/404 hoặc lỗi theo API contract) và audit hai quyết định tách biệt.
-17. Conditional update/transaction theo **ID + tenant + version**, cộng cơ chế authz freshness phù hợp khi grants thay đổi.
-18. **Không.** Bytes đã gửi không thể lấy lại bằng status lỗi. Authorization và field projection phải diễn ra trước protected stream.
-19. Source service principal, target, method/path, policy version, mesh decision/enforcement, user actor/delegation, resource tenant, business decision và DB outcome.
-20. Thử **unapproved peer**, khác namespace, direct Pod IP, no-sidecar, debug port, method/path khác, wrong audience, forged identity header, ext_authz outage, missing waypoint, selector drift, known cross-tenant stock ID, revoke race và business side effect thực.
+1. **mTLS proves peer identity**, not business permissions. Releasing payments still requires service action grants, actor/user authority, payment object scope, SoD/approvals, and workflow state.
+2. Namespace-wide ALLOW allows every current and future workload in the namespace to hit the route; if one workload is compromised, blast radius is larger.
+3. Allow only **authenticated `orders` principal → `inventory-service:8080 POST /internal/reservations`** at the right L7 PEP, plus a business PEP checking stock/tenant/user.
+4. Other workloads or direct paths can bypass `orders`'s outbound policy; destination inbound PEPs must protect `payments-service` itself.
+5. Strict mTLS/inbound enforcement, mesh enrollment, network isolation, and direct-port testing; legacy workloads must never bypass boundaries.
+6. Strip client-supplied headers, authenticate the gateway peer, use signed/verified delegated context with the right audience; never treat raw headers as authority.
+7. **No.** `Stock-S91` belongs to `nova`; mesh route allow does not prove An may update `nova` stock. The backend must DENY.
+8. Mesh PEP evaluates **`orders→inventory` route**; application PEP evaluates **service action, user actor, stock object, and real tenant**, plus state/transactions.
+9. Debug ports may lack L7 path policies applied to the main port; inventory all listeners and test direct IP/alternate ports.
+10. Proxies could forward protected requests whenever the PDP cannot verify; fail closed or use separately approved workflow exceptions.
+11. **No.** Effective L7 waypoint/attachment is required; L4 ztunnel does not evaluate HTTP methods/paths on its own.
+12. Policies may stop selecting the new workload. Verify effective targets in rollouts/canaries and run negative tests after label changes.
+13. Do not promise it blindly. Define propagation/cache/active-session SLAs, emergency revocation runbooks, and backend defense-in-depth.
+14. User JWTs need issuer/audience/expiry verification, exact actor/delegation, and business grants; self-declared headers are insufficient.
+15. `payments-api` must reject wrong-audience tokens despite a shared issuer; narrow-scoped token exchange may be needed.
+16. Execute zero business actions, return a safe error (403/404 or per API contract), and audit both decisions separately.
+17. Conditional update/transaction by **ID + tenant + version**, plus appropriate authz freshness mechanisms when grants change.
+18. **No.** Already-transmitted bytes cannot be recalled via error statuses. Authorization and field projection must occur before protected streaming.
+19. Source service principal, target, method/path, policy version, mesh decision/enforcement, user actor/delegation, resource tenant, business decision, and DB outcome.
+20. Test **unapproved peers**, other namespaces, direct Pod IPs, no-sidecar, debug ports, different methods/paths, wrong audiences, forged identity headers, `ext_authz` outages, missing waypoints, selector drift, known cross-tenant stock IDs, revocation races, and real business side effects.
 
-## 19. Checklist triển khai service mesh authorization
+## 19. Service mesh authorization implementation checklist
 
-### 19.1. Danh tính và ranh giới trust
+### 19.1. Identity and trust boundaries
 
-- [ ] Workloads có service identity rõ, không dựa vào IP/DNS/header tự khai.
-- [ ] mTLS/trust domain/certificate validation được cấu hình đúng cho protected traffic.
-- [ ] ServiceAccount, workload attestation và quyền deploy được bảo vệ.
-- [ ] Identity của staging không tự được chấp nhận như production.
-- [ ] Namespace/service account/certificate identities được ánh xạ tới policy có thẩm quyền.
-- [ ] Token/JWT kiểm issuer, audience, expiry, token type, signature hoặc introspection.
-- [ ] Không coi peer authentication là business authorization.
-- [ ] Không forward token audience của service A sang service B không có cơ chế ủy quyền phù hợp.
-- [ ] Caller identity và user/delegated actor được giữ riêng trong context và audit.
-- [ ] Gateway strip client-supplied identity headers và chặn backend bypass.
+- [ ] Workloads have explicit service identities, never relying on IPs/DNS/self-declared headers.
+- [ ] mTLS/trust domains/certificate validation configured properly for protected traffic.
+- [ ] ServiceAccounts, workload attestation, and deployment permissions are protected.
+- [ ] Staging identities are never accepted automatically as production.
+- [ ] Namespace/service-account/certificate identities map to authoritative policies.
+- [ ] Tokens/JWTs verify issuer, audience, expiry, token type, signature, or introspection.
+- [ ] Peer authentication is never equated with business authorization.
+- [ ] Tokens for service A's audience are never forwarded to service B without an appropriate delegation mechanism.
+- [ ] Caller identity and user/delegated actor stay separated in contexts and audits.
+- [ ] Gateways strip client-supplied identity headers and block backend bypasses.
 
-### 19.2. Mesh PEP coverage và policy
+### 19.2. Mesh PEP coverage and policies
 
-- [ ] Inventory mọi workloads, namespaces, routes, ports, protocols, admin/debug listeners.
-- [ ] Destination inbound PEP thật sự nằm trên mọi protected path.
-- [ ] Mesh enrollment/sidecar injection hoặc ambient enrollment đã được xác nhận.
-- [ ] Chặn direct Pod IP/alternate port, non-mesh client và cross-cluster paths không hợp lệ.
-- [ ] Policy tách **L4 connection** và **L7 method/path** rõ ràng.
-- [ ] Với ambient, HTTP policy gắn đúng waypoint và thực sự có L7 enforcement.
-- [ ] Policy nhắm đúng workload selector/targetRef/Gateway/namespace đang chạy.
-- [ ] Có default deny áp đúng scope và allow rules least privilege.
-- [ ] Không cấp blanket ALLOW mọi namespace/service/method nếu không cần.
-- [ ] Kiểm effective combining ALLOW/DENY/CUSTOM và exceptions trong sản phẩm cụ thể.
-- [ ] Gắn explicit DENY cho action nguy hiểm khi policy cần.
-- [ ] HTTP canonicalization/path rewrite/port/protocol được test bằng request thật.
-- [ ] gRPC, WebSocket, TCP opaque và long-lived streams có threat model riêng.
-- [ ] Health/metrics không được mở rộng thành debug/admin public access.
-- [ ] Egress và ingress policy cùng bảo vệ destination, không chỉ outbound deny nguồn.
+- [ ] Inventory all workloads, namespaces, routes, ports, protocols, and admin/debug listeners.
+- [ ] Destination inbound PEPs genuinely sit on all protected paths.
+- [ ] Mesh enrollment/sidecar injection or ambient enrollment is verified.
+- [ ] Block direct Pod IP/alternate port, non-mesh clients, and unauthorized cross-cluster paths.
+- [ ] Policies cleanly separate **L4 connection** from **L7 method/path**.
+- [ ] In ambient mode, HTTP policies attach to proper waypoints with real L7 enforcement.
+- [ ] Policies target active workload selectors/`targetRef`/Gateways/namespaces accurately.
+- [ ] Default deny applies across the right scope with least-privilege allow rules.
+- [ ] Never grant blanket ALLOW across namespaces/services/methods unnecessarily.
+- [ ] Verify effective combining of ALLOW/DENY/CUSTOM and exceptions in your specific product.
+- [ ] Attach explicit DENYs for dangerous actions where required by policy.
+- [ ] HTTP canonicalization/path rewrites/ports/protocols tested with raw requests.
+- [ ] gRPC, WebSockets, opaque TCP, and long-lived streams have dedicated threat models.
+- [ ] Health/metrics are never widened into public debug/admin access.
+- [ ] Egress and ingress policies together protect destinations, not just source outbound denies.
 
-### 19.3. Business authorization và data protection
+### 19.3. Business authorization and data protection
 
-- [ ] Backend PEP kiểm user/service action trên resource thật và tenant đúng.
-- [ ] RBAC/ABAC/ACL/ReBAC và mandatory DENY được áp theo business semantics.
-- [ ] Delegation có issuer/audience/action/tenant/resource/caller binding.
-- [ ] Chống confused deputy: service có route grant không thể thay user grant.
-- [ ] Không lấy ownerId/tenantId/authorized=true từ client làm nguồn quyết định.
-- [ ] Data field projection chặn private/sensitive attributes ngoài quyền.
-- [ ] Mutation có conditional transaction, version/idempotency và authorization freshness.
-- [ ] Database, broker, object storage, KMS và secrets access có permission layer riêng.
-- [ ] Batch/async jobs và streams không vượt grant lúc chạy hoặc delegated scope hợp lệ.
-- [ ] Default deny/fail closed khi policy unknown hoặc PIP/PDP không thể đánh giá.
+- [ ] Backend PEPs verify user/service actions on real resources and exact tenants.
+- [ ] RBAC/ABAC/ACL/ReBAC and mandatory DENYs follow business semantics.
+- [ ] Delegations bind issuer/audience/action/tenant/resource/caller.
+- [ ] Prevent confused deputy: a service's route grant cannot substitute for user grants.
+- [ ] Never take `ownerId`/`tenantId`/`authorized=true` from clients as decision inputs.
+- [ ] Data field projections block unauthorized private/sensitive attributes.
+- [ ] Mutations use conditional transactions, versioning/idempotency, and authorization freshness.
+- [ ] Databases, brokers, object storage, KMS, and secrets access have separate permission layers.
+- [ ] Batch/async jobs and streams never exceed runtime grants or valid delegated scopes.
+- [ ] Default deny/fail closed when policy is unknown or PIP/PDP cannot evaluate.
 
-### 19.4. Vận hành, audit và kiểm thử
+### 19.4. Operations, auditing, and testing
 
-- [ ] Policies được review/approve như security code; control-plane IAM/RBAC không cấp quyền quá rộng.
-- [ ] Rollout theo canary/staging và có rollback plan không mở lại wildcard dangerous grants.
-- [ ] So sánh desired policy với effective proxy configuration, workloads và mesh enrollment.
-- [ ] Có version/propagation metrics và emergency revoke runbook theo SLA thật.
-- [ ] External PDP timeout/error không được trở thành PERMIT protected action.
-- [ ] Không log raw JWT/private keys/headers chứa secret; audit có quyền truy cập hạn chế.
-- [ ] Audit ghi source/destination/action/route, mesh policy, decision và enforcement.
-- [ ] Audit business tách user actor, tenant/resource, business decision và transaction outcome.
-- [ ] Negative tests dùng workload credential thật để kiểm unauthorized source, method, path, port.
-- [ ] Negative tests kiểm known cross-tenant object ID, delegated token wrong audience và policy outage.
-- [ ] Test direct IP, alternate port, non-mesh workload, waypoint absence và selector drift.
-- [ ] Thử revoke giữa session/stream và giữa PDP check/DB commit.
-- [ ] Test DENY dẫn đến **không có protected data hoặc business side effect**, không chỉ trả HTTP 403.
-- [ ] Theo dõi unusual calls, overbroad ALLOW, policy drift và authz enforcement mismatch.
-- [ ] Đánh giá periodic privilege creep trên service-to-service grants và policy exceptions.
+- [ ] Policies are reviewed/approved as security code; control-plane IAM/RBAC is not over-privileged.
+- [ ] Rollouts use canary/staging with rollback plans that never reopen dangerous wildcard grants.
+- [ ] Reconcile desired policies against effective proxy configs, workloads, and mesh enrollment.
+- [ ] Version/propagation metrics and emergency revocation runbooks follow real SLAs.
+- [ ] External PDP timeouts/errors never turn into PERMIT for protected actions.
+- [ ] Never log raw JWTs/private keys/headers containing secrets; audits have restricted access.
+- [ ] Audits capture source/destination/action/route, mesh policy, decision, and enforcement.
+- [ ] Business audits separate user actor, tenant/resource, business decision, and transaction outcome.
+- [ ] Negative tests use real workload credentials to check unauthorized sources, methods, paths, and ports.
+- [ ] Negative tests check known cross-tenant object IDs, wrong-audience delegated tokens, and policy outages.
+- [ ] Test direct IPs, alternate ports, non-mesh workloads, missing waypoints, and selector drift.
+- [ ] Test revocations mid-session/stream and between PDP check and DB commit.
+- [ ] Test that DENY leads to **zero protected data or business side effects**, not just returning HTTP 403.
+- [ ] Monitor unusual calls, overbroad ALLOWs, policy drift, and authz enforcement mismatches.
+- [ ] Periodically review privilege creep across service-to-service grants and policy exceptions.
 
-## Ghi nhớ
+## Key takeaway
 
-**Service mesh authorization bảo vệ ai được gọi service nào qua kết nối hoặc request, nhưng không tự quyết định ai được thao tác dữ liệu nghiệp vụ nào.** mTLS/SPIFFE giúp chứng minh **workload identity**; mesh policy và PEP ở L4/L7 giới hạn **service-to-service access**; còn **application authorization** phải kiểm principal người dùng hoặc delegated actor, action, resource thật, tenant, ABAC và các deny rules trước khi trả dữ liệu hay commit mutation.
+**Service mesh authorization protects who may call which service over connections or requests, yet does not decide who may operate on which business data.** mTLS/SPIFFE prove **workload identity**; mesh policies and L4/L7 PEPs restrict **service-to-service access**; **application authorization** must still verify user principals or delegated actors, actions, real resources, tenants, ABAC, and deny rules before returning data or committing mutations.
 
-Để đạt **least privilege và fail closed**, cần default-deny policy có coverage thực, target đúng proxy/waypoint, ngăn network bypass, xử lý ext_authz outage, kiểm effective policy sau rollout, quản lý revocation/streams/cache theo SLA và kiểm thử trực tiếp các trường hợp trái quyền. **Mesh PERMIT không phải business PERMIT**; chỉ khi tất cả những chốt kiểm tra bắt buộc đều PERMIT và trạng thái giao dịch hợp lệ, microservice mới được thực hiện protected action.
-
-
-
-
-
-
+To achieve **least privilege and fail closed**, you need default-deny policies with verified coverage, accurate proxy/waypoint targeting, network bypass prevention, safe `ext_authz` outage handling, post-rollout effective-policy verification, SLA-aligned revocation/stream/cache management, and direct negative testing. **Mesh PERMIT is not business PERMIT**; only when all mandatory checkpoints return PERMIT and transaction state is valid may a microservice execute a protected action.

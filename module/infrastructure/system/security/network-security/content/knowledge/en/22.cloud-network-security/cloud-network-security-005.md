@@ -1,80 +1,80 @@
-# Network ACL và stateless filtering: kiểm soát gói tin tại ranh giới mạng cloud
+# Network ACLs and Stateless Filtering: Controlling Packets at Cloud Network Boundaries
 
-Một ứng dụng cloud có thể mở đúng cổng HTTPS, có security group cho phép truy cập và route table hợp lệ nhưng vẫn bị timeout. Nguyên nhân đôi khi rất đơn giản: **network access control list (Network ACL/NACL) cho phép gói request vào subnet nhưng chặn gói phản hồi đi ra**. Khác với stateful firewall, bộ lọc stateless không tự ghi nhớ kết nối TCP đã thiết lập hay truy vấn UDP đã gửi để mặc nhiên cho phép traffic đáp ứng.
+A cloud application can open the right HTTPS port, have an allowing security group, and hold valid route tables—yet still time out. Sometimes the cause is simple: **a network access control list (Network ACL/NACL) allows the request packet into the subnet yet blocks the response packet leaving it**. Unlike a stateful firewall, a stateless filter does not remember established TCP connections or sent UDP queries to automatically permit reply traffic.
 
-**Network ACL** trong bài này là tập các quy tắc lọc lưu lượng mạng dựa trên các thuộc tính gói như **hướng đi, giao thức, địa chỉ IP/CIDR và cổng hoặc loại ICMP**, tùy nền tảng. **Stateless filtering** nghĩa là quyết định cho từng gói/chiều lưu lượng theo rule mà **không dựa trên connection state** được tích lũy từ các gói trước. Khi dùng đúng, nó là một lớp phòng vệ bổ trợ tại ranh giới subnet; khi hiểu sai, nó dễ tạo lỗ hổng quá rộng hoặc gây mất dịch vụ âm thầm.
+In this lesson, a **Network ACL** is a set of rules filtering network traffic based on packet attributes such as **direction, protocol, IP/CIDR address, and port or ICMP type**, depending on the platform. **Stateless filtering** means evaluating each packet/direction against rules **without relying on connection state** accumulated from prior packets. Used properly, it provides a complementary defense layer at subnet boundaries; misunderstood, it easily creates overly broad gaps or silent service outages.
 
-Trong mô-đun **SECURITY_NETWORK_SECURITY**, chủ đề thuộc chương **Bảo mật mạng cloud** và kết nối trực tiếp với phân đoạn mạng, firewall stateful, VPN, IDS/IPS, DNS, NAT, định tuyến và kiến trúc nhiều lớp. Bài học tập trung vào **thiết kế ít đặc quyền, lập ma trận hai chiều, kiểm thử và vận hành có bằng chứng**, thay vì chỉ hướng dẫn bấm một màn hình cloud.
+Within the **SECURITY_NETWORK_SECURITY** module, this topic sits in the **Cloud Network Security** chapter and connects directly with network segmentation, stateful firewalls, VPNs, IDS/IPS, DNS, NAT, routing, and layered architectures. The lesson focuses on **least-privilege design, bidirectional matrices, testing, and evidence-backed operations**, rather than merely clicking through one cloud console screen.
 
-> **Phạm vi thuật ngữ:** AWS VPC **Network ACL** là ví dụ thực tế tiêu biểu của ACL **stateless** ở cấp subnet. **Azure Network Security Group (NSG)** và **Google Cloud VPC firewall rules** có cơ chế theo dõi trạng thái lưu lượng được phép trong mô hình của chúng; không được coi chúng là bản sao stateless của AWS NACL. Chi tiết về rule, association, logging và thứ tự áp dụng luôn phải đối chiếu tài liệu của nhà cung cấp và phiên bản sản phẩm đang dùng.
+> **Terminology scope:** AWS VPC **Network ACL** is a primary real-world example of a **stateless** subnet-level ACL. **Azure Network Security Groups (NSGs)** and **Google Cloud VPC firewall rules** include state-tracking mechanisms for permitted flows in their models; never treat them as stateless clones of AWS NACLs. Always verify rule syntax, association, logging, and evaluation order against current provider documentation and product versions.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **stateless packet filtering** và **stateful connection tracking**, giải thích vì sao traffic phản hồi cần được xét riêng khi dùng NACL stateless.
-2. Mô tả vai trò của **subnet NACL, security group, firewall/NGFW, route table, WAF, IAM và workload authorization** trong cloud.
-3. Giải thích **ingress/egress, source/destination CIDR, protocol, destination port, rule priority, first-match và implicit deny** trong mô hình AWS NACL.
-4. Thiết kế **ma trận gói đi–gói về** với client ephemeral ports cho TCP, UDP/DNS và những luồng phù hợp khác.
-5. Xây dựng ví dụ bảo vệ **subnet ứng dụng, database và mạng client** mà không nhầm quyền được định tuyến với quyền ứng dụng.
-6. Đánh giá các yếu tố **IPv4/IPv6, ICMP/ICMPv6, PMTUD, NAT, load balancer, VPN, peering và transit routing**.
-7. Nhận diện sai sót như **shadowed rules, đảo chiều cổng, mở CIDR quá rộng, rule drift, thiếu rule phản hồi**.
-8. Thiết kế **logging, policy-as-code, kiểm thử ALLOW/DENY, runbook và rollback** trong môi trường cloud có thay đổi liên tục.
+1. Distinguish **stateless packet filtering** from **stateful connection tracking**, and explain why reply traffic must be handled explicitly when using stateless NACLs.
+2. Describe the roles of **subnet NACLs, security groups, firewalls/NGFWs, route tables, WAFs, IAM, and workload authorization** in the cloud.
+3. Explain **ingress/egress, source/destination CIDRs, protocols, destination ports, rule priority, first-match, and implicit deny** in the AWS NACL model.
+4. Design **bidirectional packet matrices** accounting for client ephemeral ports across TCP, UDP/DNS, and other applicable flows.
+5. Build examples protecting **application subnets, databases, and client networks** without confusing routing reachability with application permissions.
+6. Assess **IPv4/IPv6, ICMP/ICMPv6, PMTUD, NAT, load balancers, VPNs, peering, and transit routing**.
+7. Identify flaws such as **shadowed rules, inverted port directions, overly broad CIDRs, rule drift, and missing reply rules**.
+8. Design **logging, policy-as-code, ALLOW/DENY testing, runbooks, and rollbacks** in continuously changing cloud environments.
 
-## 2. Mô hình tư duy: một gói tin và một luồng kết nối
+## 2. Mental model: a packet vs. a connection flow
 
-Một gói TCP/UDP thường được mô tả trong bài lọc mạng bằng **5-tuple**:
+A TCP/UDP packet is commonly represented in network filtering by its **5-tuple**:
 
 ~~~text
 (source IP, source port, destination IP, destination port, protocol)
 
-Ví dụ TCP request:
+Example TCP request:
 (10.10.10.25, 53000, 10.20.20.10, 8443, TCP)
 
-Ví dụ TCP response:
+Example TCP response:
 (10.20.20.10, 8443, 10.10.10.25, 53000, TCP)
 ~~~
 
-Hai gói có địa chỉ và cổng **đảo chiều**. Với firewall stateful, một gói response hợp lệ có thể được chấp nhận vì thiết bị **ghi nhận connection state** từ phiên đã cho phép theo cơ chế của nền tảng. Với ACL stateless, gói response phải **tự khớp một rule cho phép ở chiều mà nó đang đi qua**.
+The two packets swap addresses and ports. With a stateful firewall, valid response packets are accepted because the device **records connection state** from the permitted session per platform mechanics. With a stateless ACL, the response packet must **independently match an allow rule in the direction it is traversing**.
 
-### Stateless không có nghĩa không xét giao thức
+### Stateless does not mean protocol-blind
 
-Stateless filter vẫn có thể kiểm tra một số thuộc tính IP/TCP/UDP/ICMP nếu sản phẩm hỗ trợ. Điều **không có** là sự ghi nhớ trạng thái phiên trước đó làm căn cứ cấp quyền cho chiều phản hồi. Vì vậy:
+A stateless filter can still inspect IP/TCP/UDP/ICMP header attributes where supported. What is **missing** is memory of prior session state to authorize the return direction. Consequently:
 
-- Một gói **SYN** vào cổng dịch vụ có thể được phép nhờ rule inbound.
-- Một gói **SYN-ACK** phản hồi có thể bị chặn nếu rule outbound thiếu cổng đích của client.
-- Một gói khác từ cùng CIDR tới cổng đã được allow có thể qua NACL dù **không liên quan phiên hợp lệ**.
-- NACL stateless không kiểm tra **user identity, token JWT, quyền truy cập database hoặc tính hợp lệ nghiệp vụ**.
+- A **SYN** packet entering a service port may pass due to an inbound rule.
+- A **SYN-ACK** response may be dropped if outbound rules omit the client's destination port.
+- Another packet from the same CIDR to an allowed port can pass the NACL even if **unrelated to any valid session**.
+- Stateless NACLs never inspect **user identities, JWT tokens, database permissions, or business-logic validity**.
 
-### Phân biệt ba câu hỏi
+### Distinguishing three questions
 
-| Câu hỏi | Lớp thường trả lời |
+| Question | Layer that typically answers |
 |---|---|
-| Có tuyến tới IP đích không? | Route table, gateway, peering, VPN, transit |
-| Gói được phép qua ranh giới mạng không? | NACL, SG, firewall, host firewall |
-| Người dùng/workload có quyền dùng API hoặc dữ liệu không? | IAM, mTLS identity, application authorization |
+| Is there a route to the destination IP? | Route tables, gateways, peering, VPN, transit |
+| Is the packet allowed across the network boundary? | NACLs, SGs, firewalls, host firewalls |
+| Is the user/workload authorized to call the API or access data? | IAM, mTLS identity, application authorization |
 
-**Có route không đồng nghĩa có permission; được NACL cho qua không đồng nghĩa được xác thực.**
+**Having a route does not mean having permission; passing a NACL does not mean being authenticated.**
 
-## 3. Stateless và stateful: so sánh cốt lõi
+## 3. Stateless vs. stateful: core comparison
 
-| Khía cạnh | Stateless NACL | Stateful SG/firewall |
+| Dimension | Stateless NACL | Stateful SG/firewall |
 |---|---|---|
-| Đối tượng quyết định | Gói/chiều lưu lượng theo rule | Gói kết hợp chính sách và trạng thái kết nối theo khả năng sản phẩm |
-| Traffic phản hồi | Cần rule tương ứng theo hướng response | Thường được cho phép khi thuộc phiên đã được chấp nhận |
-| Tập rule | Có thể có **ALLOW/DENY** và thứ tự, ví dụ AWS NACL | Phụ thuộc sản phẩm; AWS SG chủ yếu là **ALLOW** |
-| Scope | Với AWS NACL: **subnet association** | Với AWS SG: gắn vào network interface/tài nguyên tương ứng |
-| Quyền danh tính | Không kiểm tra IAM hay quyền application | SG stateful cũng không tự hiểu tài khoản/tenant |
-| Kiểm soát cổng tạm thời | Phải xét dải ephemeral cho chiều về | Connection tracking giảm nhu cầu mở rule phản hồi riêng |
-| Chi phí vận hành | Dễ sai chiều, CIDR và ưu tiên rule | Cần quan tâm giới hạn state tables, timeout, state exhaustion |
+| Decision basis | Per-packet/direction against rules | Packet combined with connection state and policy per product capabilities |
+| Reply traffic | Requires explicit rule in response direction | Typically permitted automatically when belonging to an accepted session |
+| Rule set | May support **ALLOW/DENY** and ordering, e.g., AWS NACL | Product-dependent; AWS SG is primarily **ALLOW** |
+| Scope | For AWS NACL: **subnet association** | For AWS SG: attached to network interfaces/eligible resources |
+| Identity permissions | Does not check IAM or app permissions | Stateful SGs also do not understand user/tenant accounts |
+| Ephemeral port control | Must cover ephemeral range for return traffic | Connection tracking reduces need for separate reply rules |
+| Operational cost | Easy to misconfigure direction, CIDRs, or precedence | Must account for state table limits, timeouts, and state exhaustion |
 
-**Không mặc định “stateful luôn an toàn hơn” hoặc “stateless luôn nhanh hơn”.** Mức an toàn phụ thuộc **phạm vi chính sách, loại traffic, triển khai, giới hạn nền tảng và năng lực giám sát**. Hai lớp thường nên bổ trợ nhau.
+**Never assume "stateful is always safer" or "stateless is always faster."** Security depends on **policy scope, traffic types, implementation, platform limits, and monitoring**. Both layers typically complement each other.
 
-### Một cảnh báo về từ “network ACL”
+### A warning on the phrase "network ACL"
 
-Trong sách, **ACL** có thể chỉ danh sách permit/deny trên router, switch, firewall hoặc thiết bị khác. Chức năng cụ thể khác nhau: có ACL stateless, cơ chế ACL gắn với stateful firewall, network policy của container và nhiều API cloud. **Không suy tính stateless từ chữ ACL trong tên sản phẩm**.
+In textbooks, **ACL** can mean permit/deny lists on routers, switches, firewalls, or other appliances. Actual behavior differs: there are stateless ACLs, ACLs paired with stateful firewalls, container network policies, and cloud APIs. **Never assume statelessness solely from the letters "ACL" in a product name.**
 
-## 4. Cloud security nhiều lớp: NACL nằm ở đâu?
+## 4. Layered cloud security: where do NACLs sit?
 
 ~~~text
                 Internet / Partner / VPN
@@ -95,53 +95,53 @@ Trong sách, **ACL** có thể chỉ danh sách permit/deny trên router, switch
                 Application / Database
 ~~~
 
-Sơ đồ là **mô hình logic**. Trên AWS, NACL được liên kết với subnet và SG được gắn với network interface/tài nguyên phù hợp; các cơ chế thực thi nằm trong mạng ảo của nhà cung cấp. **Không suy vị trí thiết bị vật lý, thứ tự mọi bước packet processing hoặc hỗ trợ mọi tính năng từ sơ đồ minh họa**.
+This diagram is a **logical model**. In AWS, NACLs associate with subnets and SGs attach to network interfaces/supported resources; enforcement runs inside the provider's virtual network fabric. **Do not infer physical appliance placement, exact packet-processing sequence for all steps, or support for every feature from an illustrative diagram.**
 
-### Mỗi lớp ngăn điều gì?
+### What does each layer stop?
 
-| Lớp | Vai trò thiết kế |
+| Layer | Design role |
 |---|---|
-| **Route table** | Quyết định next hop hoặc đích reachable |
-| **NACL/subnet ACL** | Lọc gói tại ranh giới subnet theo địa chỉ, hướng, giao thức và cổng |
-| **Security group / microsegmentation** | Quyền mạng gần workload và tracking kết nối khi hỗ trợ |
-| **NGFW/NVA** | Chính sách tập trung, inspection, egress control và logging theo khả năng |
-| **WAF/API gateway** | Kiểm soát HTTP/API, rate limit và các quy tắc ở tầng ứng dụng |
-| **IAM/PKI/mTLS** | Danh tính và xác thực user, thiết bị hoặc workload |
-| **Application authorization** | Quyết định quyền theo hành động, tenant và đối tượng dữ liệu |
+| **Route table** | Selects next hop or reachable destination |
+| **NACL/subnet ACL** | Filters packets at subnet boundaries by address, direction, protocol, and port |
+| **Security group / microsegmentation** | Workload-adjacent network permissions and connection tracking where supported |
+| **NGFW/NVA** | Centralized policy, inspection, egress control, and logging per capabilities |
+| **WAF/API gateway** | HTTP/API inspection, rate limiting, and application-layer rules |
+| **IAM/PKI/mTLS** | User, device, or workload identity and authentication |
+| **Application authorization** | Enforces permissions by action, tenant, and data object |
 
-**NACL không phải WAF, IDS/IPS, DDoS shield hay cơ chế Zero Trust đầy đủ.** Nó hạn chế mặt phẳng mạng theo đặc tính gói, không thể bảo đảm một request HTTPS hợp lệ về nghiệp vụ.
+**NACLs are not WAFs, IDS/IPS, DDoS shields, or complete Zero Trust engines.** They narrow the network plane at the packet header level and cannot verify whether an HTTPS request is business-authorized.
 
-## 5. AWS VPC Network ACL: mô hình cần nắm
+## 5. AWS VPC Network ACL: the model to master
 
-Trong mô hình AWS VPC NACL phổ biến:
+In the standard AWS VPC NACL model:
 
-1. NACL gắn với **một hoặc nhiều subnet**, mỗi subnet liên kết với một NACL tại một thời điểm.
-2. Có **rule inbound và outbound riêng**.
-3. Rule có **number/priority**, chọn theo thứ tự số tăng dần và dùng **rule đầu tiên khớp** cho gói.
-4. Rule có hành động **ALLOW** hoặc **DENY**, cùng điều kiện như protocol, CIDR và port/type-code khi hỗ trợ.
-5. Nếu không có rule thông thường nào khớp, **rule mặc định đánh dấu \*** có thể từ chối theo mô hình rule set.
-6. NACL **stateless**: không tự cho qua gói return traffic chỉ vì request đã được phép.
-7. **Default NACL** đi kèm VPC thường được cấu hình cho phép traffic vào/ra, trong khi **custom NACL mới tạo** thường khởi đầu bằng cấu hình từ chối nếu chưa thêm allow rule. Phải kiểm tra **effective config thật**, không tin vào tên “default/custom” như bảo đảm bất biến.
+1. A NACL associates with **one or more subnets**; each subnet associates with one NACL at a time.
+2. It has **separate inbound and outbound rules**.
+3. Rules have **numbers/priorities**, evaluated in ascending numerical order using **first-match**.
+4. Rules specify **ALLOW** or **DENY**, plus conditions like protocol, CIDR, and port/ICMP type-code where supported.
+5. If no numbered rule matches, the **default `*` rule** denies traffic per rule-set semantics.
+6. NACLs are **stateless**: they do not auto-allow return traffic just because the request was permitted.
+7. A VPC's **default NACL** is normally pre-configured to allow inbound/outbound traffic, whereas a newly created **custom NACL** typically starts denying everything until allow rules are added. Always inspect **actual effective config**, never trusting names like "default/custom" as immutable guarantees.
 
-**Ví dụ nền tảng** ở các phần sau mô tả kiểu luật AWS NACL; không sao chép nguyên cho Azure NSG hoặc Google Cloud VPC firewall vì semantics và điểm gắn policy khác.
+**Platform examples** in subsequent sections follow AWS NACL rule logic; do not copy them verbatim onto Azure NSGs or Google Cloud VPC firewalls, as semantics and attachment points differ.
 
-### First-match và rule number
+### First-match and rule numbers
 
 ~~~text
 Inbound rule  80: DENY  TCP/443 from 10.0.0.0/8
 Inbound rule 100: ALLOW TCP/443 from 10.10.10.0/24
 Inbound rule   *: DENY  all remaining traffic
 
-Gói từ 10.10.10.25 tới TCP/443:
-  - Khớp rule 80 -> DENY
-  - KHÔNG xét tiếp rule 100
+Packet from 10.10.10.25 to TCP/443:
+  - Matches rule 80 -> DENY
+  - Does NOT evaluate rule 100
 ~~~
 
-Đây là **shadowed allow rule**: dù có một ALLOW cụ thể hơn, nó vô hiệu nếu một DENY tổng quát hơn đã khớp trước. Vì vậy cần **đọc rule theo priority** và thử chính các luồng được phép/bị từ chối, không chỉ tìm xem trong danh sách có một ALLOW hay chưa.
+This is a **shadowed allow rule**: despite a more specific ALLOW, it has no effect because a broader DENY matched earlier. Therefore, always **read rules by priority** and test exact allow/deny flows rather than merely checking whether an ALLOW exists in the list.
 
-## 6. Inbound, outbound và cổng tạm thời (ephemeral ports)
+## 6. Inbound, outbound, and ephemeral ports
 
-Hãy xét **ứng dụng** trong subnet **10.20.20.0/24** nhận TCP request từ client ở **10.10.10.0/24** tới port **8443**. Client chọn source port **53000**.
+Consider an **application** in subnet **10.20.20.0/24** receiving TCP requests from a client in **10.10.10.0/24** on port **8443**. The client picks source port **53000**.
 
 ~~~text
 Client                               Application
@@ -157,45 +157,45 @@ Client                               Application
           |<------------------------------>|
 ~~~
 
-### Ở subnet của application
+### At the application subnet
 
-| Hướng | Source CIDR | Protocol | **Destination port** | Mục đích |
-|---|---|---|---:|---|
-| **Inbound** | 10.10.10.0/24 | TCP | **8443** | Nhận request từ client |
-| **Outbound** | 10.10.10.0/24 | TCP | **ephemeral của client**, ví dụ 53000 | Trả lời client |
+| Direction | Counterpart CIDR | Protocol | **Destination port** | Purpose |
+|---|---|---|---|---|
+| **Inbound** | 10.10.10.0/24 | TCP | **8443** | Receive requests from client |
+| **Outbound** | 10.10.10.0/24 | TCP | **client ephemeral port**, e.g., 53000 | Reply to client |
 
-Trong rule outbound, địa chỉ đích là client và **cổng đích là cổng tạm thời của client**, không còn là 8443. Đây là nguyên nhân phổ biến khiến “mở port 8443 cả inbound lẫn outbound” vẫn không đủ cho một NACL stateless.
+In the outbound rule, the destination address is the client and **the destination port is the client's ephemeral port**, no longer 8443. This is why "opening port 8443 on both inbound and outbound" still fails on a stateless NACL.
 
-### Ở subnet của client nếu cũng bị NACL stateless kiểm soát
+### At the client subnet if also governed by a stateless NACL
 
-| Hướng | Counterpart CIDR | Protocol | Destination port | Mục đích |
-|---|---|---|---:|---|
-| **Outbound** | 10.20.20.0/24 | TCP | 8443 | Gửi request |
-| **Inbound** | 10.20.20.0/24 | TCP | ephemeral của client | Nhận response |
+| Direction | Counterpart CIDR | Protocol | Destination port | Purpose |
+|---|---|---|---|---|
+| **Outbound** | 10.20.20.0/24 | TCP | 8443 | Send request |
+| **Inbound** | 10.20.20.0/24 | TCP | client ephemeral port | Receive response |
 
-**NACL chỉ nhìn gói khi nó đi qua ranh giới subnet áp dụng**, còn rule có hiệu lực phụ thuộc vị trí nguồn/đích, network implementation và tuyến thực. Phải thiết kế **đúng ở mọi subnet có chính sách liên quan**.
+**NACLs inspect packets only when crossing the associated subnet boundary**, and effective evaluation depends on source/destination locations, network implementation, and actual routes. Design rules **accurately at every subnet enforcing policy**.
 
-## 7. Ephemeral port range không có một giá trị toàn cầu
+## 7. Ephemeral port ranges have no single universal value
 
-**Ephemeral ports** thường được client/OS hoặc NAT chọn cho các kết nối ngắn hạn. Phạm vi thực tế thay đổi theo **OS, network stack, cấu hình, NAT gateway, load balancer, hệ thống container và client library**.
+**Ephemeral ports** are selected by clients/OSes or NAT gateways for short-lived connections. Actual ranges vary by **OS, network stack, sysctl/config, NAT gateway, load balancer, container runtime, and client library**.
 
-Ví dụ các dải có thể gặp trong một số hệ điều hành/cấu hình:
+Examples of ranges you may encounter:
 
-- **32768–60999** là một phạm vi local port thường gặp ở một số Linux, nhưng có thể thay đổi.
-- **49152–65535** có thể xuất hiện ở nhiều client hiện đại và trong các trường hợp được cấu hình.
-- Một số client hoặc dịch vụ dùng các khoảng khác; không phải mọi hệ thống cloud đều bắt buộc dùng một dải duy nhất.
+- **32768–60999** is a common local port range on many Linux distributions, though configurable.
+- **49152–65535** appears across many modern clients and configured services.
+- Some clients or cloud appliances use other ranges; cloud systems do not enforce a single uniform range everywhere.
 
-**Không lấy một khoảng ví dụ rồi kết luận đó là dải bắt buộc của mọi client.** Trước khi triển khai, xác nhận dải có thể dùng của **những hệ thống thực sự là đối tác giao tiếp**, cả sau NAT/load balancer và trên đường failover.
+**Never take one example range and assume every client uses it.** Before deploying, verify the actual ranges used by **all legitimate communicating peers**, including behind NAT/load balancers and along failover paths.
 
-### Ví dụ phạm vi hợp nhất trong lab
+### Consolidated range example in a lab
 
-Ở một bài kiểm thử giới hạn, nếu nhóm client thực sự dùng các ephemeral ports nằm trong **32768–65535**, NACL có thể cần cho phép cổng đích thuộc khoảng đó cho chiều response theo CIDR đối tác được duyệt.
+In a bounded test exercise, if participating clients use ephemeral ports within **32768–65535**, the NACL may need to permit destination ports in that range for the response direction toward approved peer CIDRs.
 
-**Mở cổng ephemeral rộng là tradeoff.** Vì stateless không biết session, rule này có thể cho phép các gói **chưa hề là response** nếu chúng khớp CIDR/protocol/port. Bù lại bằng SG/host firewall stateful, identity, phân đoạn và chính sách đích cụ thể.
+**Opening broad ephemeral ranges is a trade-off.** Because stateless filters lack session awareness, that rule permits packets **that are not genuine replies** if they match the CIDR/protocol/port. Compensate with stateful SGs/host firewalls, identity, segmentation, and tight destination scoping.
 
-## 8. Ví dụ ba tầng: client, application và database
+## 8. Three-tier example: client, application, and database
 
-Đây là **mô hình giả định** dùng IP private và cổng được thiết kế để học. Nó không phải cấu hình sẵn của một nhà cung cấp hay hướng dẫn áp dụng ngay vào production.
+This is a **hypothetical model** using private IPs and ports for learning. It is not a vendor preset or ready-to-paste production template.
 
 ~~~text
               Client subnet
@@ -220,75 +220,75 @@ Ví dụ các dải có thể gặp trong một số hệ điều hành/cấu h�
              DB 10.30.30.10
 ~~~
 
-### 8.1. Luồng nghiệp vụ được phép
+### 8.1. Permitted business flows
 
-| Flow | Nguồn | Đích | Port dịch vụ | Kỳ vọng |
+| Flow | Source | Destination | Service port | Expectation |
 |---|---|---|---|---|
 | **F1** | Client 10.10.10.0/24 | App 10.20.20.0/24 | TCP 8443 | ALLOW |
 | **F2** | App 10.20.20.0/24 | DB 10.30.30.0/24 | TCP 5432 | ALLOW |
 | **F3** | Client 10.10.10.0/24 | DB 10.30.30.0/24 | TCP 5432 | DENY |
-| **F4** | Guest/Untrusted | App admin port | TCP 22/3389 hoặc port quản trị khác | DENY theo chính sách |
-| **F5** | DB 10.30.30.0/24 | Internet không được duyệt | Bất kỳ | DENY |
+| **F4** | Guest/Untrusted | App admin port | TCP 22/3389 or other admin ports | DENY per policy |
+| **F5** | DB 10.30.30.0/24 | Unapproved Internet | Any | DENY |
 
-**Kỳ vọng ALLOW là quyền mạng có giới hạn**, không tự bảo đảm HTTPS, DB credentials hoặc authorization thành công.
+**An ALLOW expectation is bounded network reachability**, not a guarantee that HTTPS, DB credentials, or authorization succeed.
 
-### 8.2. NACL cho subnet ứng dụng (mẫu logic AWS-style)
+### 8.2. NACL for the application subnet (AWS-style logical pattern)
 
-Trong bảng này, **Destination port** là port mà gói đang đi tới; rule **được xét theo thứ tự tăng dần trong từng hướng**.
+In this table, **Destination port** is the port the packet is heading toward; rules **evaluate in ascending order per direction**.
 
-| Direction | Rule # | Protocol | Counterpart CIDR | Destination port | Action | Lý do |
+| Direction | Rule # | Protocol | Counterpart CIDR | Destination port | Action | Reason |
 |---|---:|---|---|---|---|---|
-| Inbound | 100 | TCP | **10.10.10.0/24** | **8443** | ALLOW | Client gọi App |
-| Inbound | 110 | TCP | **10.30.30.0/24** | **32768–65535** | ALLOW | DB trả lời kết nối do App khởi tạo |
-| Inbound | * | ALL | All | All | DENY | Không có rule phù hợp |
-| Outbound | 100 | TCP | **10.10.10.0/24** | **32768–65535** | ALLOW | App trả lời client |
-| Outbound | 110 | TCP | **10.30.30.0/24** | **5432** | ALLOW | App gọi DB |
-| Outbound | * | ALL | All | All | DENY | Không có rule phù hợp |
+| Inbound | 100 | TCP | **10.10.10.0/24** | **8443** | ALLOW | Client calls App |
+| Inbound | 110 | TCP | **10.30.30.0/24** | **32768–65535** | ALLOW | DB replies to App-initiated connection |
+| Inbound | * | ALL | All | All | DENY | No matching rule |
+| Outbound | 100 | TCP | **10.10.10.0/24** | **32768–65535** | ALLOW | App replies to client |
+| Outbound | 110 | TCP | **10.30.30.0/24** | **5432** | ALLOW | App calls DB |
+| Outbound | * | ALL | All | All | DENY | No matching rule |
 
-### 8.3. NACL cho subnet database (mẫu logic)
+### 8.3. NACL for the database subnet (logical pattern)
 
-| Direction | Rule # | Protocol | Counterpart CIDR | Destination port | Action | Lý do |
+| Direction | Rule # | Protocol | Counterpart CIDR | Destination port | Action | Reason |
 |---|---:|---|---|---|---|---|
-| Inbound | 100 | TCP | **10.20.20.0/24** | **5432** | ALLOW | App gọi DB |
-| Inbound | * | ALL | All | All | DENY | Không có rule phù hợp |
-| Outbound | 100 | TCP | **10.20.20.0/24** | **32768–65535** | ALLOW | DB trả lời App |
-| Outbound | * | ALL | All | All | DENY | Không có rule phù hợp |
+| Inbound | 100 | TCP | **10.20.20.0/24** | **5432** | ALLOW | App calls DB |
+| Inbound | * | ALL | All | All | DENY | No matching rule |
+| Outbound | 100 | TCP | **10.20.20.0/24** | **32768–65535** | ALLOW | DB replies to App |
+| Outbound | * | ALL | All | All | DENY | No matching rule |
 
-**Giả định quan trọng:** client và app sử dụng dải source ephemeral được biểu diễn, ứng dụng dùng đúng 8443, database dùng đúng 5432, traffic không đi qua NAT/LB thay đổi 5-tuple và các luồng DNS, NTP, CA, logging, backup khác **chưa được đưa vào bảng**. Triển khai thật phải bổ sung từng luồng hợp lệ còn thiếu, không dùng allow-all để “cho chạy”.
+**Critical assumptions:** clients and app use the depicted ephemeral source ranges, the app uses 8443, the DB uses 5432, traffic does not traverse NAT/LBs altering 5-tuples, and supporting flows like DNS, NTP, CA, logging, and backups **are not yet included in the tables**. Real deployments must explicitly add every missing legitimate flow rather than falling back to allow-all "just to get it working."
 
-### 8.4. Đối chiếu security group và ứng dụng
+### 8.4. Cross-checking security groups and the application
 
-- **App SG**: inbound TCP/8443 chỉ từ nguồn/SG của client đúng policy; egress tới DB TCP/5432 khi cần.
-- **DB SG**: inbound TCP/5432 chỉ từ app SG hoặc nguồn được duyệt; egress có kiểm soát.
-- **Host firewall**: chỉ lắng nghe dịch vụ trên interface/cổng mong muốn.
-- **TLS/mTLS và database credentials**: xác thực client/service, kiểm soát tài khoản và quyền dữ liệu.
-- **Application policy**: không tin bất kỳ người nào đến từ subnet client đều có quyền đọc/sửa dữ liệu.
+- **App SG:** inbound TCP/8443 only from policy-approved client sources/SGs; egress to DB TCP/5432 as needed.
+- **DB SG:** inbound TCP/5432 only from app SG or approved sources; controlled egress.
+- **Host firewall:** services listen only on intended interfaces/ports.
+- **TLS/mTLS and database credentials:** authenticate clients/services and restrict account/data permissions.
+- **Application policy:** never trust anyone coming from the client subnet to read/modify arbitrary data.
 
-Các SG trên AWS là stateful theo mô hình SG, vì vậy **không cần mở riêng chiều response trong SG như cách phải làm với NACL**; vẫn cần chính sách phù hợp cho những phiên **mới khởi tạo**.
+AWS SGs are stateful under SG semantics, so **you do not need to open reverse response rules in SGs the way you must in NACLs**; you still need appropriate rules for **newly initiated** sessions.
 
-## 9. Đọc packet trace: vì sao rule đảo chiều cổng gây timeout?
+## 9. Reading a packet trace: why inverted port rules cause timeouts
 
-Giả sử application server **10.20.20.10:8443** nhận request từ client **10.10.10.25:53000**. NACL inbound cho phép port 8443, nhưng NACL outbound chỉ có rule:
+Suppose application server **10.20.20.10:8443** receives a request from client **10.10.10.25:53000**. Inbound NACL permits port 8443, yet outbound NACL only has:
 
 ~~~text
 Outbound ALLOW to 10.10.10.0/24, TCP destination port 8443
 ~~~
 
-Response có dạng:
+The response packet looks like:
 
 ~~~text
 Src 10.20.20.10:8443  ->  Dst 10.10.10.25:53000
                                         ^^^^^
-                              Destination port là 53000
+                              Destination port is 53000
 ~~~
 
-Gói **không khớp outbound rule port 8443** vì bộ lọc xét **destination port 53000**, dẫn tới bị chặn nếu không có allow rule khác. Client có thể thấy **TCP connect timeout**, không nhận SYN-ACK, hoặc ứng dụng hiện thông báo “network unreachable/timeout” tùy vị trí/chính sách.
+The packet **fails to match the outbound port 8443 rule** because the filter checks **destination port 53000**, dropping the reply unless another allow rule matches. The client sees **TCP connect timeouts**, missing SYN-ACKs, or "network unreachable/timeout" errors depending on position and policy.
 
-**Một số công cụ chỉ nói “port 8443 mở” mà không chứng minh đường response**. Cần ghi gói theo **5-tuple hai chiều** và đối chiếu rule ở từng ranh giới.
+**Some tools only report "port 8443 is open" without verifying the response path.** Trace packets using **bidirectional 5-tuples** and match rules at every boundary.
 
-## 10. First-match, rule shadowing và độ ưu tiên
+## 10. First-match, rule shadowing, and priority
 
-Trong kiểu NACL rule-numbered first-match, khi số nhỏ hơn khớp trước, những rule số lớn hơn không thể “cứu” gói:
+In numbered first-match NACLs, once a lower rule number matches, higher-numbered rules cannot "rescue" the packet:
 
 ~~~text
 Inbound:
@@ -297,83 +297,83 @@ Inbound:
     * DENY  ALL
 
 Packet 10.10.10.25 -> 10.20.20.10:8443:
-  Rule 100 khớp -> DENY
-  Rule 110 không được xét
+  Rule 100 matches -> DENY
+  Rule 110 is never evaluated
 ~~~
 
-### Các dạng shadowing hay gặp
+### Common shadowing patterns
 
-| Tình huống | Hệ quả |
+| Situation | Consequence |
 |---|---|
-| DENY CIDR rộng trước ALLOW CIDR hẹp | ALLOW bị che |
-| ALLOW CIDR rộng trước DENY IP cụ thể | DENY bị che, tạo đường cho traffic định chặn |
-| Allow-all với rule number thấp | Các rule hạn chế bên dưới không còn tác dụng |
-| Rule mới chèn vào vị trí ưu tiên sai | Đường hợp lệ bị gián đoạn hoặc bị mở ngoài ý muốn |
-| Chỉ cập nhật IPv4, quên IPv6 | Policy v4/v6 khác nhau |
+| Broad CIDR DENY before narrow CIDR ALLOW | ALLOW is shadowed |
+| Broad CIDR ALLOW before specific IP DENY | DENY is shadowed, permitting traffic meant to be blocked |
+| Low-numbered allow-all rule | All stricter rules below it become dead code |
+| New rule inserted at wrong priority | Valid path breaks or unintended path opens |
+| IPv4 updated while IPv6 forgotten | IPv4/IPv6 policies diverge |
 
-**Rule number không phải mức độ rủi ro hay nhãn trang trí; nó có thể quyết định hành động cho gói.** Cần dùng diff, lint/analysis và bảng test theo **effective ordered rules**, không chỉ dựa vào danh sách các rule tồn tại.
+**Rule numbers are not risk levels or decorative labels; they decide packet fate.** Use diffs, lint/analysis, and test tables ordered by **effective precedence**, never just checking whether a rule exists in a list.
 
-## 11. Default deny, explicit deny và least privilege
+## 11. Default deny, explicit deny, and least privilege
 
-**Default deny** nghĩa traffic không khớp rule allow sẽ bị từ chối theo cách bộ lọc triển khai. **Explicit deny** là một rule chỉ định chặn nguồn/đích/protocol cụ thể. Hai thứ không đồng nhất:
+**Default deny** means traffic matching no allow rule is rejected per filter implementation. **Explicit deny** is a rule explicitly blocking a specific source/destination/protocol. They are not identical:
 
-- Nếu đã có **explicit allow rộng ưu tiên cao**, một explicit deny đặt sau có thể không hiệu lực.
-- Nếu dựa vào **default deny**, khi thêm allow rule mới phải kiểm tra tác động lên các flow trước đây bị chặn.
-- Một deny rule có thể giúp thể hiện ranh giới rõ hơn, nhưng không thể thay **allowlist tối thiểu, security group và IAM**.
+- If a higher-precedence **broad explicit allow** exists, a trailing explicit deny has no effect.
+- If relying on **default deny**, adding any new allow rule requires checking impact on previously blocked flows.
+- Explicit deny rules clarify intent at key boundaries, yet cannot replace **minimal allowlists, security groups, and IAM**.
 
-### Câu hỏi thiết kế trước khi thêm ALLOW
+### Design questions before adding an ALLOW
 
-1. Gói có **nguồn và đích chính xác** là gì sau NAT/LB?
-2. Port và protocol là **gói đi hay gói về**?
-3. Luồng được phép cho **mọi workload trong subnet** hay chỉ một service? Nếu chỉ một service, cần lớp gần workload.
-4. Có **IPv6, UDP, DNS, PMTUD và management traffic** đi cùng không?
-5. Có rule ưu tiên cao hơn đã khớp trước không?
-6. Khi mở rule, những **đường không mong muốn** nào cũng có thể đi qua?
-7. Ai sẽ sở hữu, giám sát và kiểm thử quyền này khi workload thay đổi?
+1. What are the packet's **exact source and destination** after NAT/LB?
+2. Are the port and protocol for the **forward or return packet**?
+3. Should the flow allow **every workload in the subnet** or only one service? If one service, enforce closer to the workload.
+4. Are **IPv6, UDP, DNS, PMTUD, and management traffic** involved?
+5. Does a higher-priority rule already match first?
+6. When opening this rule, which **unintended paths** could also pass?
+7. Who owns, monitors, and tests this permission as workloads evolve?
 
-Không đặt **0.0.0.0/0 allow all** chỉ để khắc phục timeout rồi quên thu hồi. Khi có nhu cầu public service, có thể phải cho phép những CIDR rộng tại edge, nhưng backend cần **phân đoạn và policy chặt hơn ở các lớp tiếp theo**.
+Never insert **0.0.0.0/0 allow all** just to clear a timeout and forget to remove it. Public services may require broad CIDRs at the edge, yet backends need **tighter segmentation and policies at inner layers**.
 
-## 12. DNS và UDP: không có TCP handshake nhưng vẫn có traffic phản hồi
+## 12. DNS and UDP: no TCP handshake yet still has reply traffic
 
-Một ứng dụng cần phân giải tên DNS trước khi gọi API. Với một truy vấn UDP thông thường, client chọn source port tạm thời và gửi tới resolver cổng UDP/53:
+An application must resolve DNS names before calling APIs. For a standard UDP query, the client picks an ephemeral source port and sends to the resolver on UDP/53:
 
 ~~~text
 App 10.20.20.10:54123    -> DNS 10.40.40.53:53    UDP query
 App 10.20.20.10:54123    <- DNS 10.40.40.53:53    UDP response
 
-Outbound tại App subnet:
+Outbound at App subnet:
   destination = DNS resolver, port 53/UDP
 
-Inbound tại App subnet:
+Inbound at App subnet:
   source = DNS resolver, destination port 54123/UDP
 ~~~
 
-### Ma trận ví dụ cho resolver thuộc mạng quản lý
+### Example matrix for a resolver on a managed network
 
-| Direction tại App subnet | Counterpart CIDR | Protocol | Destination port | Dùng cho |
+| Direction at App subnet | Counterpart CIDR | Protocol | Destination port | Purpose |
 |---|---|---|---|---|
 | Outbound | **10.40.40.53/32** | UDP | **53** | DNS query |
-| Inbound | **10.40.40.53/32** | UDP | **ephemeral của App** | DNS response |
-| Outbound | **10.40.40.53/32** | TCP | **53** | DNS qua TCP nếu client cần |
-| Inbound | **10.40.40.53/32** | TCP | **ephemeral của App** | TCP DNS response |
+| Inbound | **10.40.40.53/32** | UDP | **App ephemeral range** | DNS response |
+| Outbound | **10.40.40.53/32** | TCP | **53** | DNS over TCP if required by client |
+| Inbound | **10.40.40.53/32** | TCP | **App ephemeral range** | TCP DNS response |
 
-Đây chỉ là logic cho một resolver **được định tuyến tới qua ranh giới áp dụng NACL**. Một số cloud sử dụng **dịch vụ DNS nội bộ/link-local/managed resolver** có cách xử lý đặc biệt; không mặc định NACL chặn được mọi gói tới resolver mặc định của nền tảng. Cần đọc tài liệu provider và thực nghiệm theo đường đi thực.
+This logic applies only to a resolver **routed across the NACL boundary**. Some clouds use **internal/link-local/managed DNS resolvers** with special handling; never assume a NACL filters all traffic to the platform's default resolver. Check provider documentation and test on the live path.
 
-### Vì sao TCP/53 vẫn quan trọng?
+### Why TCP/53 still matters
 
-DNS không phải chỉ dùng UDP/53. Những tình huống như response lớn, DNSSEC, chuyển vùng giữa DNS servers hoặc ứng dụng theo thiết kế có thể dùng TCP/53. **Không mở TCP/53 ra mọi mạng để “phòng hờ”**: xác định đúng resolver, nguồn client, đường traffic và nhu cầu. Các cơ chế **DoT (thường TCP/853)**, **DoH (thường HTTPS)** hoặc DNS khác có protocol/port và endpoint riêng; chúng không được tự giải quyết chỉ bằng rule UDP/53.
+DNS does not use UDP/53 exclusively. Large responses, DNSSEC, zone transfers between DNS servers, or specific client configurations may use TCP/53. **Do not open TCP/53 to all networks "just in case"**: identify exact resolvers, client sources, traffic paths, and needs. Mechanisms like **DoT (typically TCP/853)**, **DoH (typically HTTPS)**, or other DNS transports use distinct protocols/ports/endpoints and are not handled by a UDP/53 rule alone.
 
-### Stateless UDP và rủi ro mở rộng
+### Stateless UDP and exposure trade-offs
 
-Với UDP, stateless NACL không tự biết datagram nào là trả lời cho query trước. Rule inbound tới ephemeral port **có thể nhận gói khác cùng đặc tính**; security group/host/application phải tiếp tục xác thực nguồn và nội dung phù hợp. Không dùng “gói đến từ resolver IP” làm bằng chứng DNS answer đáng tin khi threat model còn có spoofing hoặc thiết bị bị chiếm.
+For UDP, a stateless NACL does not know whether an inbound datagram is a reply to a prior query. An inbound rule targeting ephemeral ports **can accept unsolicited packets matching those headers**; security groups/hosts/applications must still validate sources and payloads appropriately. Never treat "packet arrived from resolver IP" as proof of a trustworthy DNS answer when spoofing or compromised resolvers remain in the threat model.
 
-## 13. ICMP, ICMPv6, Path MTU Discovery và reachability
+## 13. ICMP, ICMPv6, Path MTU Discovery, and reachability
 
-Khi thiết kế lọc IP, đội vận hành thường chỉ nghĩ đến TCP/UDP. Tuy nhiên, **ICMP/ICMPv6** chứa những thông báo lỗi hoặc tín hiệu điều khiển cần cho hoạt động mạng.
+When designing IP filters, teams often think only of TCP/UDP. Yet **ICMP/ICMPv6** carries essential error messages and control signals required for network operation.
 
 ### Path MTU Discovery (PMTUD)
 
-Khi một gói lớn không thể đi qua đường có MTU nhỏ hơn, mạng có thể phải gửi thông tin về việc **gói quá lớn** để nguồn điều chỉnh kích thước. **IPv4 ICMP Destination Unreachable/Fragmentation Needed** và **IPv6 ICMPv6 Packet Too Big** là các ví dụ quan trọng trong cơ chế PMTUD theo ngữ cảnh giao thức.
+When a large packet exceeds a path's smaller MTU, the network may need to signal **packet too big** so the sender shrinks packet sizes. **IPv4 ICMP Destination Unreachable/Fragmentation Needed** and **IPv6 ICMPv6 Packet Too Big** are key PMTUD examples in protocol context.
 
 ~~~text
 App -> [VPN / overlay path with smaller MTU] -> Service
@@ -384,57 +384,57 @@ App -> [VPN / overlay path with smaller MTU] -> Service
             |
        App adjusts size
 
-Nếu feedback cần thiết bị chặn:
-  gói nhỏ hoạt động;
-  kết nối/HTTPS upload/gRPC message lớn có thể timeout.
+If required feedback is blocked:
+  small packets succeed;
+  large HTTPS uploads / gRPC messages may time out.
 ~~~
 
-**Không chặn toàn bộ ICMP/ICMPv6** chỉ vì không cần ping. Phải phân loại thông báo cần cho mạng hoạt động, chính sách provider và bề mặt rủi ro; chỉ mở **đúng loại/code/nguồn** khi nền tảng cho phép và việc lọc thực sự nằm trên path.
+**Do not block all ICMP/ICMPv6** simply because ping is unneeded. Classify messages needed for network operation, provider policies, and risk surface; permit **only the required types/codes/sources** where the platform allows and filtering actually sits on the path.
 
-### IPv6 có thêm yêu cầu riêng
+### IPv6 brings additional requirements
 
-- **IPv6 không dùng broadcast** theo kiểu IPv4; nhiều chức năng link-local dựa vào ICMPv6.
-- Neighbor Discovery, Router Advertisement và một số cơ chế điều khiển **có thể được xử lý ở lớp virtual networking do cloud provider quản lý**.
-- Không giả định một rule NACL có thể hoặc nên lọc toàn bộ traffic nền tảng đó.
-- Khi dual-stack, cần kiểm tra **IPv6 CIDR, route ::/0, SG/ACL IPv6, security group behavior và cả IPv6 return path**.
+- **IPv6 does not use broadcast** like IPv4; many link-local functions rely on ICMPv6.
+- Neighbor Discovery, Router Advertisements, and certain control mechanisms **may be handled by the cloud provider's virtual networking layer**.
+- Do not assume a NACL rule can or should filter all platform-layer control traffic.
+- With dual-stack, inspect **IPv6 CIDRs, `::/0` routes, IPv6 SGs/ACLs, security group behavior, and IPv6 return paths**.
 
-**Các rule IPv4 không tự áp dụng cho IPv6.** Một dịch vụ có record AAAA và địa chỉ IPv6 public có thể reachable theo đường khác IPv4 nếu tổ chức không có chính sách tương ứng.
+**IPv4 rules do not apply to IPv6.** A service with an AAAA record and a public IPv6 address may be reachable over a different path than IPv4 unless matching policies exist.
 
-## 14. NAT làm thay đổi những gì NACL quan sát?
+## 14. How does NAT change what a NACL sees?
 
-**Network Address Translation (NAT)** có thể thay đổi địa chỉ IP nguồn/đích và, trong nhiều tình huống PAT, cả port. Vì vậy rule phải dựa trên **địa chỉ và cổng thực tại ranh giới mà NACL xét**, không nhất thiết là danh tính ban đầu của client.
+**Network Address Translation (NAT)** can alter source/destination IP addresses and, in many PAT setups, ports too. Rules must therefore match the **actual addresses and ports visible at the boundary the NACL inspects**, not necessarily the client's original identity.
 
 ~~~text
 Private App:   10.20.20.10:54000
       |
       v
-NAT mapping:   public-address:62000   (ví dụ)
+NAT mapping:   public-address:62000   (example)
       |
       v
 External API:  198.51.100.30:443
 
-Return gói từ API:
+Return packet from API:
   198.51.100.30:443 -> NAT public-address:62000
 
-Sau dịch ngược:
+After reverse translation:
   198.51.100.30:443 -> 10.20.20.10:54000
 ~~~
 
-Đây là mô hình NAT tổng quát; **port và địa chỉ dịch thực tế do thiết bị/nền tảng quyết định**, không luôn giống ví dụ.
+This is a generic NAT model; **actual translated ports and addresses are chosen by the device/platform**, not fixed to examples.
 
-### Cần ghi rõ trên sơ đồ
+### Document clearly on the diagram
 
-1. NAT thực hiện ở đâu: gateway, firewall, load balancer, public/private endpoint?
-2. NACL đang bảo vệ subnet nào: workload subnet, NAT subnet, subnet gateway?
-3. Ở mỗi ranh giới, gói có **source/destination IP và destination port** nào?
-4. Cần rule nào cho request và response **trước/sau translation**?
-5. Return traffic được định tuyến lại qua **cùng thiết bị stateful NAT** hay qua path khác?
+1. Where does NAT occur: gateway, firewall, load balancer, public/private endpoint?
+2. Which subnet does the NACL protect: workload subnet, NAT subnet, gateway subnet?
+3. At each boundary, what are the packet's **source/destination IPs and destination port**?
+4. Which rules are needed for requests and responses **pre- and post-translation**?
+5. Is return traffic routed back through **the same stateful NAT appliance** or an alternate path?
 
-**Không tự áp rule source CIDR của Internet client gốc lên hop đã qua SNAT** nếu NACL lúc đó chỉ thấy IP proxy/NAT. Tương tự, đừng mặc định source IP luôn được bảo toàn qua một loại load balancer — cần kiểm tra loại listener, target, network mode và kiến trúc cụ thể.
+**Do not write NACL source CIDR rules matching the original Internet client** at a hop after SNAT where the NACL sees only the proxy/NAT IP. Likewise, never assume a load balancer preserves source IP—verify listener type, targets, network mode, and exact architecture.
 
-## 15. Load balancer, CDN/WAF và điểm kết thúc TLS
+## 15. Load balancers, CDN/WAF, and TLS termination points
 
-Một website cloud có thể có sơ đồ:
+A cloud website might look like:
 
 ~~~text
 Internet Client
@@ -453,32 +453,32 @@ Internet Client
                   [NACL-DB] + SG
 ~~~
 
-### Những sai lầm thường gặp
+### Common mistakes
 
-- Cho phép **source IP của browser** ở App subnet khi backend thực tế chỉ nhận kết nối từ **LB nodes/proxy**.
-- Chỉ mở inbound 443 cho LB mà quên outbound response tới cổng client hoặc các health-check/management flows theo cấu hình.
-- Cho phép LB → App tới port 443 nhưng upstream app thật sự lắng nghe **8443/8080**, hoặc không phân biệt TLS termination với TCP pass-through.
-- Chỉ xét một AZ/region, bỏ node/đường HA khác có CIDR/port/source IP khác.
-- Dùng **X-Forwarded-For** từ HTTP header làm source IP của rule NACL; NACL xử lý **IP header**, không đọc header ứng dụng.
+- Allowing **browser source IPs** on the App subnet when backends actually receive TCP connections from **LB nodes/proxies**.
+- Opening inbound 443 for the LB while forgetting outbound responses to client ports or configured health-check/management flows.
+- Allowing LB → App on port 443 when upstream apps actually listen on **8443/8080**, or confusing TLS termination with TCP pass-through.
+- Checking only one AZ/region while overlooking HA nodes/paths with different CIDRs/ports/source IPs.
+- Using HTTP `X-Forwarded-For` as the source IP for NACL rules; NACLs inspect **IP headers**, not application headers.
 
-### TLS termination làm thay đổi trust boundary
+### TLS termination shifts trust boundaries
 
 ~~~text
 Browser === TLS A ===> CDN/LB === TLS B ===> App
                           |
-                      Proxy có thể thấy
-                      HTTP sau TLS A
+                      Proxy can inspect
+                      HTTP after TLS A
 ~~~
 
-NACL không đánh giá **certificate chain, SNI match, mTLS client identity hay HTTP authorization**. Một đoạn TLS giữa client và LB được bảo vệ không chứng minh LB → App cũng được mã hóa; cần kiểm tra từng TLS hop, SG và network path.
+NACLs do not evaluate **certificate chains, SNI matches, mTLS client identity, or HTTP authorization**. Protecting TLS between client and LB does not prove LB → App is encrypted; verify each TLS hop, SG, and network path.
 
 ### Load balancer health checks
 
-Health check có thể bắt đầu từ các địa chỉ/đường được nhà cung cấp quản lý và yêu cầu port/protocol riêng. Nếu NACL chặn health-check traffic, load balancer có thể đánh dấu target **unhealthy** dù ứng dụng phục vụ khi được gọi trực tiếp. Không mở toàn bộ CIDR để chữa lỗi trước khi xác định **đúng health-check nguồn/port, route và rule**.
+Health checks may originate from provider-managed addresses/paths and use dedicated ports/protocols. If a NACL blocks health checks, the load balancer marks targets **unhealthy** even if the app answers direct calls. Never open entire CIDRs blindly to fix health checks before identifying **exact health-check sources/ports, routes, and rules**.
 
-## 16. Cross-subnet, peering, transit và VPN hybrid
+## 16. Cross-subnet, peering, transit, and hybrid VPN
 
-Trong hybrid cloud, packet đi từ on-premises sang cloud có thể qua firewall, IPsec VPN, transit hub, route table và NACL của nhiều subnet.
+In hybrid clouds, packets from on-premises to cloud may traverse firewalls, IPsec VPNs, transit hubs, route tables, and multiple subnet NACLs.
 
 ~~~text
 On-prem client
@@ -499,98 +499,98 @@ App SG / workload
 Application
 ~~~
 
-### Những điều cần phân biệt
+### Elements to separate
 
-| Vấn đề | Điểm cần kiểm chứng |
+| Issue | What to verify |
 |---|---|
-| **VPN SA** | Đường IPsec được thiết lập và traffic selectors phù hợp chưa? |
-| **BGP/route** | Prefix tới app và return route đã được chọn/đưa vào forwarding table chưa? |
-| **Firewall on-prem** | Stateful session có đi và về qua cùng boundary cần thiết không? |
-| **Cloud NACL** | Inbound port dịch vụ và outbound ephemeral return có hợp lệ không? |
-| **Cloud SG** | Source identity/CIDR và service port đã được cấp quyền chưa? |
-| **NAT/translation** | NACL đang nhìn nguồn trước hay sau NAT? |
-| **DNS** | Client thực sự resolve tới IP private đúng hay public proxy? |
-| **Application identity** | TLS/mTLS, service principal và quyền dữ liệu có đúng không? |
+| **VPN SA** | Is the IPsec tunnel up with matching traffic selectors? |
+| **BGP/routes** | Are prefixes to the app and return routes installed in forwarding tables? |
+| **On-prem firewall** | Do stateful sessions enter and exit across the right boundary? |
+| **Cloud NACL** | Are inbound service ports and outbound ephemeral returns permitted? |
+| **Cloud SG** | Are source identity/CIDR and service ports authorized? |
+| **NAT/translation** | Is the NACL seeing pre- or post-NAT sources? |
+| **DNS** | Does the client resolve the true private IP or a public proxy? |
+| **Application identity** | Are TLS/mTLS, service principals, and data permissions valid? |
 
-**VPN tunnel UP và route BGP Established không chứng minh ứng dụng reachable.** Gói vẫn có thể bị NACL, SG, host firewall, DNS, LB hoặc ứng dụng từ chối.
+**VPN tunnel UP and BGP Established do not prove the app is reachable.** Packets can still be dropped by NACLs, SGs, host firewalls, DNS, LBs, or the application.
 
-### Peering không có nghĩa transitive routing
+### Peering does not imply transitive routing
 
-Nhiều cloud có quy định cụ thể về khả năng truyền traffic qua peering/transit. **Không tự coi mọi mạng cùng nối tới hub đều có quyền kết nối lẫn nhau.** NACL là một điểm chặn nhưng phải kết hợp route propagation, firewall/SG và ngăn route leak giữa **Dev/Test/Prod/Management/Guest**.
+Many clouds restrict transitive forwarding across peering/transit links. **Never assume every network attached to a hub can reach every other network.** NACLs provide one choke point, yet must work alongside route propagation, firewalls/SGs, and leak prevention across **Dev/Test/Prod/Management/Guest**.
 
-### NACL có lọc traffic trong cùng subnet không?
+### Do NACLs filter intra-subnet traffic?
 
-Với mô hình AWS NACL gắn **ranh giới subnet**, traffic giữa các instance **cùng subnet** không phải luôn đi qua đường kiểm soát NACL như một gói đi vào/ra subnet. Vì vậy không được dùng NACL làm **cơ chế phân đoạn giữa hai workload cùng subnet**. Cần SG, host firewall, workload identity hoặc microsegmentation theo kiến trúc.
+Under the AWS NACL model tied to **subnet boundaries**, traffic between instances **in the same subnet** does not necessarily traverse NACL boundary checks like cross-subnet flows. Therefore, never rely on NACLs for **segmentation between two workloads in the same subnet**. Use SGs, host firewalls, workload identity, or architectural microsegmentation.
 
-## 17. Không đồng nhất NACL giữa AWS, Azure và Google Cloud
+## 17. Do not equate NACLs across AWS, Azure, and Google Cloud
 
-Tên sản phẩm dễ gây nhầm trong thiết kế multi-cloud hoặc khi di chuyển workload.
+Product names easily cause confusion in multi-cloud designs or migrations.
 
-| Nền tảng/cơ chế | Điểm nổi bật | Điều phải tránh suy diễn |
+| Platform / mechanism | Key traits | Assumptions to avoid |
 |---|---|---|
-| **AWS VPC Network ACL** | Subnet-level, **stateless**, inbound/outbound rules, numbered first-match, allow/deny | Không tự cho return traffic; không phải SG |
-| **AWS Security Group** | Gần workload/ENI, **stateful** theo semantics SG, rule cho phép | Không thay authorization và không có deny kiểu NACL |
-| **AWS Network Firewall stateless rule groups** | Thành phần lọc stateless theo kiến trúc firewall chuyên dụng | Không đồng nhất scope, thứ tự, traffic action với VPC NACL |
-| **Azure Network Security Group (NSG)** | Chính sách theo rule/priority tại subnet/NIC, **stateful flow handling** | Không tự yêu cầu ephemeral return rule giống AWS NACL |
-| **Google Cloud VPC firewall rules** | Chính sách firewall gắn với mạng/tài nguyên theo mô hình provider, **stateful** | Không đồng nhất điểm áp, priority và identity với NACL |
-| **Kubernetes NetworkPolicy** | Ý định điều khiển ingress/egress theo pod/namespace/IP/port do CNI triển khai | Không phải AWS subnet NACL; hành vi cần kiểm tra CNI |
+| **AWS VPC Network ACL** | Subnet-level, **stateless**, inbound/outbound rules, numbered first-match, allow/deny | Does not auto-allow return traffic; not an SG |
+| **AWS Security Group** | Workload/ENI-level, **stateful** per SG semantics, allow rules | Does not replace authz and lacks NACL-style deny |
+| **AWS Network Firewall stateless rule groups** | Stateless filtering component in dedicated firewall architecture | Do not equate scope, ordering, or actions with VPC NACLs |
+| **Azure Network Security Group (NSG)** | Prioritized rules at subnet/NIC, **stateful flow handling** | Does not require AWS NACL-style ephemeral return rules |
+| **Google Cloud VPC firewall rules** | Firewall policies attached to networks/resources per provider model, **stateful** | Do not equate enforcement points, priorities, or identity with NACLs |
+| **Kubernetes NetworkPolicy** | Ingress/egress intent by pod/namespace/IP/port enforced by CNI | Not an AWS subnet NACL; verify CNI behavior |
 
-**Azure NSG** có rule inbound/outbound và priority, nhưng **đây không phải bằng chứng nó stateless**. **Google Cloud VPC firewall** có cách áp rule theo direction, priority, target và những policy cấp bậc khác tùy mô hình, không phải clone của AWS NACL. Khi chuyển workload, cần viết lại **policy intent và test matrix**, không chỉ dịch tên resource.
+**Azure NSGs** feature inbound/outbound rules and priorities, yet **that does not make them stateless**. **Google Cloud VPC firewalls** apply rules by direction, priority, targets, and hierarchical policies depending on model—not as a clone of AWS NACLs. When migrating workloads, translate **policy intent and test matrices**, not merely resource names.
 
 ### Shared responsibility
 
-Cloud provider chịu trách nhiệm những phần hạ tầng theo mô hình chia sẻ của sản phẩm; khách hàng phải chịu trách nhiệm **định nghĩa chính sách, quản lý tài khoản, cấu hình CIDR/rule, phân quyền tài nguyên, observability và kiểm thử** theo phạm vi của mình. Các đặc tính cụ thể có thể khác nhau theo dịch vụ managed.
+Cloud providers manage underlying infrastructure per each product's shared responsibility model; customers remain responsible for **policy definition, account governance, CIDR/rule configuration, resource permissions, observability, and testing** within their scope. Exact boundaries vary across managed services.
 
-## 18. Bảo vệ IPv4 và IPv6 đồng thời
+## 18. Protecting IPv4 and IPv6 simultaneously
 
-Một tài sản dual-stack có thể có:
+A dual-stack asset may hold:
 
 ~~~text
 IPv4: 10.20.20.10       IPv4 CIDR policy
 IPv6: 2001:db8:20::10  IPv6 CIDR policy (documentation prefix)
 ~~~
 
-**2001:db8::/32** dành cho ví dụ tài liệu, không phải prefix để triển khai. Nếu tài nguyên có địa chỉ IPv6 thật, hãy thiết kế riêng:
+**2001:db8::/32** is reserved for documentation examples, not live deployment. If resources hold real IPv6 addresses, explicitly design:
 
-- Inbound/Outbound IPv6 CIDR và port phù hợp.
-- Route tới IPv6 gateway/egress mechanism theo nền tảng.
-- Security group/firewall policy cho cả IPv6.
-- ICMPv6/PMTUD cần thiết theo đường và tính năng provider.
-- DNS AAAA và client Happy Eyeballs có thể chọn IPv6 khi v4 bị chặn.
-- Log/alert cho **v6 bypass** nếu chỉ kiểm tra v4 trong staging.
+- Inbound/outbound IPv6 CIDRs and matching ports.
+- Routes to IPv6 gateways/egress mechanisms per platform.
+- IPv6 security group/firewall policies.
+- Required ICMPv6/PMTUD per path and provider capabilities.
+- DNS AAAA records and client Happy Eyeballs fallback to IPv6 when IPv4 is blocked.
+- Logs/alerts catching **v6 bypasses** if staging tested IPv4 only.
 
-**IPv4 default route 0.0.0.0/0 khác IPv6 ::/0.** Không dùng một rule v4 để khẳng định đóng toàn bộ Internet ingress/egress. Khi bật IPv6 mới hoặc thêm AAAA record, cần chạy lại policy test theo cả hai address family.
+**IPv4 default route 0.0.0.0/0 differs from IPv6 ::/0.** Never cite an IPv4 rule to claim all Internet ingress/egress is closed. Whenever enabling IPv6 or adding AAAA records, rerun policy tests for both address families.
 
-## 19. NACL không thay thế identity-based security hay anti-DDoS
+## 19. NACLs do not replace identity-based security or anti-DDoS
 
-Stateless ACL có ích để giảm **bề mặt tiếp cận gói IP**, nhưng không biết ai đang dùng token, chứng chỉ hay quyền tenant:
+Stateless ACLs shrink **IP packet reachability**, yet know nothing about tokens, certificates, or tenant boundaries:
 
-| Nhu cầu | NACL làm được gì? | Cần lớp bổ trợ nào? |
+| Need | What can a NACL do? | Which complementary layers are needed? |
 |---|---|---|
-| Chỉ cho App subnet gọi DB port | Lọc CIDR, TCP port theo direction | SG/host firewall, DB auth, TLS/mTLS |
-| Phân quyền API theo user/tenant | Không đọc được identity/claim | API gateway, OAuth/JWT, application authorization |
-| Phát hiện SQL injection | Không hiểu nội dung API/DB query | WAF/app validation và logging |
-| Chống DDoS quy mô lớn | Có thể chặn một số traffic tại ranh giới áp dụng | Provider anti-DDoS, edge capacity, rate limit, WAF |
-| Ngăn nguồn không tin cậy reach subnet | Có thể chặn dựa trên CIDR/protocol | Routing/SG, anti-spoofing theo platform |
-| Phân đoạn hai pod cùng subnet | Không nên xem là ranh giới đủ | SG, CNI network policy, service identity |
-| Ghi danh tính người dùng cho request | Không trực tiếp | IAM, app logs, trace và SIEM |
+| Let only App subnet call DB port | Filter CIDR and TCP port by direction | SG/host firewall, DB auth, TLS/mTLS |
+| Authorize API by user/tenant | Cannot read identity/claims | API gateway, OAuth/JWT, application authorization |
+| Detect SQL injection | Cannot parse API/DB payloads | WAF/app validation and logging |
+| Mitigate large-scale DDoS | Can drop some traffic at enforcement boundary | Provider anti-DDoS, edge capacity, rate limits, WAF |
+| Block untrusted sources reaching subnet | Can filter by CIDR/protocol | Routing/SGs, platform anti-spoofing |
+| Segment two pods in same subnet | Should not be relied upon as sufficient | SGs, CNI network policies, service identity |
+| Record user identity per request | Not directly | IAM, app logs, traces, and SIEM |
 
-**Chặn gói tại NACL không ngăn traffic tiêu thụ băng thông hoặc năng lực ở mọi lớp phía trước**. Vì thế NACL không phải giải pháp đủ cho volumetric DDoS. Cũng không được coi CIDR nguồn như danh tính mạnh: NAT/proxy, thay đổi IP và tình huống spoofing làm giảm giá trị của nhận diện dựa duy nhất trên IP.
+**Dropping packets at a NACL does not stop traffic from consuming upstream bandwidth or capacity.** Hence NACLs are insufficient against volumetric DDoS. Nor should source CIDRs be treated as strong identity: NAT/proxies, IP rotation, and spoofing reduce the reliability of IP-only identification.
 
-## 20. Thiết kế rule từ flow inventory, không từ phỏng đoán port
+## 20. Designing rules from a flow inventory, not port guesswork
 
-Trước khi tạo NACL, hãy liệt kê **luồng ứng dụng thật**:
+Before writing NACL rules, list **real application flows**:
 
-1. **Luồng khởi tạo:** service nào chủ động mở kết nối tới service nào?
-2. **Source/Destination CIDR:** bao gồm IP sau NAT/proxy và CIDR các subnet HA.
-3. **Transport/protocol/port:** TCP, UDP, ICMP/ICMPv6; port đích của request.
-4. **Return traffic:** port đích của response, ephemeral policy, route chiều về.
-5. **Cloud control dependencies:** DNS, NTP, CA/PKI, metadata/management, telemetry, backup nếu có đường cần áp ACL.
-6. **Security boundary:** NACL, SG, firewall, application IAM đang kiểm soát phần nào?
-7. **Owner và mục đích:** tài sản/nhóm nào cần luồng, vì sao và tới khi nào?
-8. **Khả năng kiểm chứng:** log, synthetic request, negative test và cách rollback.
+1. **Initiating flow:** which service actively opens connections to which service?
+2. **Source/Destination CIDRs:** including post-NAT/proxy IPs and HA subnet CIDRs.
+3. **Transport/protocol/port:** TCP, UDP, ICMP/ICMPv6; request destination port.
+4. **Return traffic:** response destination port, ephemeral policy, return routes.
+5. **Cloud control dependencies:** DNS, NTP, CA/PKI, metadata/management, telemetry, backups where paths cross ACLs.
+6. **Security boundaries:** which portions do NACLs, SGs, firewalls, and app IAM enforce?
+7. **Owner and purpose:** which asset/team needs the flow, why, and until when?
+8. **Verifiability:** logs, synthetic requests, negative tests, and rollback steps.
 
-### Bảng nguồn sự thật mẫu
+### Sample source-of-truth table
 
 | Flow ID | Initiator | Target | Transport | Service port | Return ephemeral | Owner | Boundary |
 |---|---|---|---|---|---|---|---|
@@ -598,13 +598,13 @@ Trước khi tạo NACL, hãy liệt kê **luồng ứng dụng thật**:
 | APP-DB-02 | App subnet | DB subnet | TCP | 5432 | App OS range | Data platform | NACL + DB SG |
 | APP-DNS-03 | App subnet | Resolver | UDP/TCP | 53 | App client range | Infra/DNS | Path-dependent |
 | APP-OBS-04 | App subnet | Logging collector | TCP | 443 | App client range | SRE | NACL + SG/egress |
-| APP-PKI-05 | App subnet | Certificate/CA service | TCP | theo service | App client range | PKI owner | Boundary-dependent |
+| APP-PKI-05 | App subnet | Certificate/CA service | TCP | service-specific | App client range | PKI owner | Boundary-dependent |
 
-Các luồng trên chỉ là ví dụ. **Không ngầm mở DNS/NTP/PKI tới toàn Internet**: phải xác định dịch vụ thực, phương thức managed cloud, endpoint và route.
+These flows are illustrative only. **Never implicitly open DNS/NTP/PKI to the whole Internet**: identify exact services, cloud-managed mechanisms, endpoints, and routes.
 
-### Tạo quy tắc từ flow
+### Deriving rules from flows
 
-Đối với một luồng TCP/UDP do A khởi tạo tới B, lập ít nhất:
+For a TCP/UDP flow initiated by A toward B, map at minimum:
 
 ~~~text
 REQUEST:
@@ -619,13 +619,13 @@ Then verify:
   routes, NAT/proxy changes, SG/host policy, TLS/application
 ~~~
 
-Không phải mọi đường đều vượt cả hai subnet ACL (ví dụ DNS nội bộ managed hoặc cùng subnet). Quy tắc này là **mô hình phân tích hai chiều**, cần thay bằng **packet path thực tế** trước khi tạo cấu hình.
+Not every path traverses both subnet ACLs (e.g., managed internal DNS or intra-subnet flows). This is a **bidirectional analytical model**; map it to the **actual packet path** before writing configurations.
 
-## 21. Policy as Code và quản trị thay đổi NACL
+## 21. Policy as Code and NACL change governance
 
-NACL thường được quản lý tốt hơn khi **rule intent, người sở hữu, lý do cấp quyền và cấu hình thực tế** nằm trong quy trình quản lý hạ tầng. Có thể dùng Infrastructure as Code (IaC) và policy-as-code để kiểm soát sự nhất quán, nhưng **một file IaC đúng cú pháp không chứng minh policy an toàn hoặc traffic hoạt động**.
+NACLs are far easier to govern when **rule intent, owners, justifications, and live configs** stay inside an infrastructure pipeline. Infrastructure as Code (IaC) and policy-as-code enforce consistency, yet **a syntactically valid IaC file does not prove the policy is secure or traffic works**.
 
-### Ví dụ cấu trúc policy mô tả, không chạy trực tiếp
+### Illustrative policy structure, not directly executable
 
 ~~~yaml
 policy_id: app-subnet-nacl
@@ -663,27 +663,27 @@ rules:
 default_action: deny
 ~~~
 
-Đây là **schema học tập**, không phải Terraform, CloudFormation hay cấu hình import được vào AWS. Nếu hiện thực bằng IaC cụ thể, phải map đúng **field, provider constraints, protocol/type-code, IPv4/IPv6 và thứ tự rule**.
+This is an **educational schema**, not Terraform, CloudFormation, or importable AWS config. Translating into real IaC requires mapping exact **fields, provider constraints, protocol/type-codes, IPv4/IPv6, and rule ordering**.
 
-### Lint/validation nên kiểm tra
+### Lint/validation checks to include
 
-| Kiểm tra tự động | Mục đích |
+| Automated check | Purpose |
 |---|---|
-| **Rule number uniqueness** | Tránh trùng ưu tiên ở cùng direction |
-| **Rule reachability** | Phát hiện ALLOW/DENY bị rule trước che |
-| **CIDR overlap analysis** | Nhận ra allow rộng hoặc vùng giao nhau không chủ ý |
-| **Ephemeral return matrix** | Kiểm tra request được phép có response path được thiết kế |
-| **IPv4/IPv6 policy parity** | Không bỏ sót một address family |
-| **Default rule posture** | Xác định traffic không khớp sẽ bị chặn |
-| **Rule owner/expiry** | Phát hiện quyền tạm thời quá hạn, thiếu người chịu trách nhiệm |
-| **Diff against actual state** | Phát hiện thao tác console/manual drift |
-| **Negative test coverage** | Chứng minh đường không mong muốn vẫn bị từ chối |
+| **Rule number uniqueness** | Prevent priority collisions in the same direction |
+| **Rule reachability** | Detect ALLOWs/DENYs shadowed by earlier rules |
+| **CIDR overlap analysis** | Spot broad allows or unintended overlapping ranges |
+| **Ephemeral return matrix** | Verify permitted requests have matching response paths |
+| **IPv4/IPv6 policy parity** | Avoid omitting one address family |
+| **Default rule posture** | Confirm unmatched traffic will be dropped |
+| **Rule owner/expiry** | Catch expired temporary rules lacking accountability |
+| **Diff against actual state** | Detect manual console edits/drift |
+| **Negative test coverage** | Prove unwanted paths remain blocked |
 
-**Một số thay đổi rule có thể tác động traffic ngay khi API chấp nhận**, trước khi toàn bộ phép kiểm thử hoàn tất. Đừng giả định mọi bước cập nhật nhiều rule diễn ra **nguyên tử** theo ý định nếu nhà cung cấp không cam kết. Cần triển khai thứ tự an toàn, canary/chia nhỏ vùng ảnh hưởng khi khả thi, và kế hoạch phục hồi.
+**Some rule edits affect live traffic as soon as the API accepts them**, before full testing finishes. Do not assume multi-rule updates execute **atomically** unless the provider guarantees it. Use safe ordering, canary/blast-radius scoping where feasible, and rollback plans.
 
-## 22. Quản lý drift, owner và quyền tạm thời
+## 22. Managing drift, owners, and temporary permissions
 
-**Configuration drift** xảy ra khi rule hiện hành khác **desired state** đã được phê duyệt, ví dụ kỹ sư mở tạm UDP/53 từ all CIDRs rồi quên thu hồi.
+**Configuration drift** occurs when live rules diverge from the approved **desired state**, e.g., an engineer temporarily opens UDP/53 to all CIDRs and forgets to revoke it.
 
 ~~~text
 Approved security intent (desired)
@@ -705,22 +705,22 @@ Approved security intent (desired)
                 Review risk + revert plan
 ~~~
 
-### Nguyên tắc quản trị
+### Governance principles
 
-- Mọi ALLOW/DENY thay đổi phải có **service owner, mục đích và tài liệu nguồn–đích**.
-- Quyền cấp tạm có **expiry/review date**, không phải allow-all không thời hạn.
-- Rà soát khi **thay CIDR, thêm subnet, bật IPv6, mở VPN/peering, đổi LB hoặc cloud region**.
-- Đặt quyền quản lý NACL theo **least privilege**; không cho app operator thay policy toàn bộ VPC khi không cần.
-- Lưu audit logs của cloud API/console và liên kết với change ticket.
-- Khi có drift bất ngờ, xác minh đó có phải **sửa chữa sự cố đang được phê duyệt** trước khi tự động rollback.
+- Every ALLOW/DENY change needs a **service owner, purpose, and source–destination documentation**.
+- Temporary permissions carry **expiry/review dates**, never open-ended allow-alls.
+- Re-review when **changing CIDRs, adding subnets, enabling IPv6, adding VPNs/peering, or changing LBs/regions**.
+- Grant NACL management permissions via **least privilege**; do not let app operators rewrite VPC-wide policies unnecessarily.
+- Retain cloud API/console audit logs linked to change tickets.
+- When unexpected drift appears, verify whether it is an **approved active incident mitigation** before auto-reverting.
 
-**Không để bot tự xóa rule nguy hiểm trong mọi trường hợp** nếu chưa biết nó đang bảo vệ một luồng ứng cứu quan trọng. Auto-remediation có thể hữu ích khi policy và phạm vi đủ rõ, nhưng cần xác định owner, blast radius và rollback.
+**Never let bots automatically delete "risky" rules unconditionally** without checking whether one is protecting an active emergency path. Auto-remediation works best when policies, scope, owners, blast radius, and rollback are well defined.
 
-## 23. Flow logs và telemetry: chứng cứ nào đáng tin?
+## 23. Flow logs and telemetry: what evidence is trustworthy?
 
-Khi gói bị chặn, mạng cloud có thể có telemetry như **flow logs**, firewall logs, route analytics, traffic mirroring và metric counters tùy sản phẩm. Trong AWS, **VPC Flow Logs** có thể ghi nhận ACCEPT/REJECT cho một số traffic quan sát được, nhưng **không nên suy một bản ghi REJECT tự chỉ rõ rule number của NACL**.
+When packets are dropped, cloud networks may emit telemetry such as **flow logs**, firewall logs, route analytics, traffic mirroring, and metric counters depending on product. In AWS, **VPC Flow Logs** can record ACCEPT/REJECT for observed traffic, yet **you should not infer that a REJECT record automatically identifies the exact NACL rule number**.
 
-### Ví dụ log giả lập
+### Simulated log example
 
 ~~~text
 timestamp=2026-11-28T12:00:00Z
@@ -734,41 +734,41 @@ action=REJECT
 bytes=0
 ~~~
 
-**Đây là log học thuật, không phải format chuẩn đầy đủ của một provider.** Trong một số hệ thống flow logs, các trường **bytes/packets có quy tắc riêng** và không được hiểu là packet capture nguyên vẹn. Với những bản ghi thực tế, thời gian, aggregation window, sampling/collection status và giao diện quan sát đều ảnh hưởng kết luận.
+**This is an educational log, not a complete standard format of any specific provider.** In real flow log systems, **bytes/packets** follow specific counting rules and should not be mistaken for intact packet captures. In live logs, timestamps, aggregation windows, sampling/collection status, and observation interfaces all affect interpretation.
 
-### Những giới hạn phải nhớ
+### Limitations to remember
 
-1. **ACCEPT** ở một điểm không bảo đảm ứng dụng đã nhận request hoặc client có quyền.
-2. **REJECT** có thể xuất phát từ **SG hoặc NACL** tùy nguồn log và cách hạ tầng ghi nhận; phải đối chiếu effective rules.
-3. **Không thấy log** không chứng minh không có gói: có thể do collection lag, sampling, path sai, interface không được bật hoặc traffic không thuộc phạm vi ghi log.
-4. Flow log thường **không chứa payload HTTP/TLS** và không thể chỉ ra quyền tenant hoặc lý do business authorization.
-5. Gói đi qua **NAT/proxy** có source/destination khác nhau theo điểm quan sát.
-6. Những traffic cloud-managed đặc biệt có thể không xuất hiện giống traffic application thông thường.
+1. **ACCEPT** at one point does not guarantee the application received the request or the client was authorized.
+2. **REJECT** can originate from an **SG or NACL** depending on log source and fabric behavior; cross-check effective rules.
+3. **Missing logs** do not prove zero packets: collection lag, sampling, wrong path, unlogged interfaces, or uncaptured traffic types can omit records.
+4. Flow logs typically **lack HTTP/TLS payloads** and cannot show tenant permissions or business authorization.
+5. Packets traversing **NAT/proxies** show different source/destination pairs depending on observation point.
+6. Special cloud-managed traffic may not appear like normal application flows.
 
-### Ghép bằng chứng đúng lớp
+### Correlating evidence across layers
 
-| Nguồn | Bằng chứng |
+| Source | Evidence provided |
 |---|---|
-| **Route/FIB** | Nguồn có thể đưa gói tới đúng next hop không? |
-| **NACL/SG effective config** | Gói cụ thể có khớp ALLOW hay DENY theo hướng/priority? |
-| **Flow logs/packet trace có phép** | Có dấu hiệu gói tới/đi, 5-tuple và action gì? |
-| **Load balancer** | Listener/target/health check có nhận traffic không? |
-| **TLS/application** | Handshake/call có thành công, status nào? |
-| **IAM/DB auth** | Caller được nhận diện và cấp quyền đúng không? |
+| **Route/FIB** | Can the source forward packets to the right next hop? |
+| **Effective NACL/SG config** | Does the specific packet match ALLOW or DENY by direction/priority? |
+| **Flow logs / authorized packet trace** | Are packets arriving/leaving, with what 5-tuple and action? |
+| **Load balancer** | Do listeners/targets/health checks receive traffic? |
+| **TLS/application** | Did handshake/call succeed, and with what status? |
+| **IAM/DB auth** | Was the caller properly authenticated and authorized? |
 
-**Một RCA (root-cause analysis) tốt xác định chính sách cụ thể làm gói bị chặn, không chỉ ghi “network issue”.**
+**A sound RCA (root-cause analysis) identifies the exact policy dropping the packet, rather than vaguely writing "network issue."**
 
-## 24. Runbook khi ứng dụng timeout nghi do NACL
+## 24. Runbook when an app times out and a NACL is suspected
 
-### Giai đoạn 1 — Xác nhận request và path
+### Phase 1 — Confirm request and path
 
-1. Xác nhận **nguồn, đích, port dịch vụ, transport, thời điểm, region, subnet và network interface**.
-2. Ghi **IP thực tế sau DNS, NAT, CDN/LB hoặc VPN**, không chỉ tên miền.
-3. Xác định request và response **5-tuple** ở những điểm quan trọng.
-4. Kiểm tra route tới đích và **return route**; xét peering, transit, VPN, asymmetric routing.
-5. Phân biệt lỗi **DNS, connect timeout, TLS handshake, HTTP status, application timeout**.
+1. Confirm **source, destination, service port, transport, timestamp, region, subnet, and network interface**.
+2. Record **actual IPs post-DNS, NAT, CDN/LB, or VPN**, not hostnames alone.
+3. Map request and response **5-tuples** at key boundaries.
+4. Inspect forward and **return routes**; account for peering, transit, VPNs, and asymmetric routing.
+5. Distinguish **DNS errors, connect timeouts, TLS handshakes, HTTP statuses, and application timeouts**.
 
-### Giai đoạn 2 — Đọc đúng NACL rule
+### Phase 2 — Read the exact NACL rules
 
 ~~~text
 Traffic fails
@@ -788,39 +788,39 @@ Traffic fails
      +-- Correlate flow logs and approved connection test
 ~~~
 
-**Không được chỉ nhìn một rule ALLOW có tồn tại.** Phải xem rule nào **khớp đầu tiên**, tại **đúng subnet** và **đúng hướng**.
+**Never stop at verifying that one ALLOW rule exists.** Determine **which rule matches first**, on the **exact subnet**, and in the **exact direction**.
 
-### Giai đoạn 3 — Phân biệt lỗi do NACL với lỗi khác
+### Phase 3 — Distinguish NACL errors from other faults
 
-| Dấu hiệu | Khả năng cần xem |
+| Symptom | Possibilities to check |
 |---|---|
-| Inbound request được ghi ACCEPT, response REJECT ở subnet | Outbound ephemeral NACL/SG hoặc policy liên quan |
-| Gói không tới subnet đích | Routing, peering, VPN, LB, DNS hoặc upstream firewall |
-| NACL allow hai chiều, SG vẫn REJECT | SG rule/connection tracking/endpoint |
-| TCP kết nối được, HTTPS lỗi | Certificate/trust/SNI/TLS hoặc application |
-| Chỉ gói lớn lỗi | PMTUD/ICMP, MTU VPN/overlay và app limits |
-| Chỉ IPv6 lỗi | AAAA, v6 route/ACL/SG hoặc IPv6 gateway |
-| Chỉ AZ/region B lỗi | NACL association, CIDR/route hoặc LB ở vùng đó |
-| Ping không trả lời nhưng HTTPS thành công | ICMP policy có thể khác TCP; không tự là outage |
+| Inbound request logged ACCEPT, response REJECT at subnet | Outbound ephemeral NACL/SG or related policy |
+| Packets never reach destination subnet | Routing, peering, VPN, LB, DNS, or upstream firewall |
+| NACL allows both directions, SG still REJECTs | SG rules/connection tracking/endpoint |
+| TCP connects, HTTPS fails | Certificates/trust/SNI/TLS or application |
+| Only large packets fail | PMTUD/ICMP, VPN/overlay MTU, and app limits |
+| Only IPv6 fails | AAAA, v6 routes/ACLs/SGs, or IPv6 gateway |
+| Only AZ/region B fails | NACL association, CIDRs/routes, or LB in that zone |
+| Ping fails yet HTTPS works | ICMP policy may differ from TCP; not automatically an outage |
 
-### Giai đoạn 4 — Thay đổi có kiểm soát
+### Phase 4 — Controlled change
 
-1. Tính **quy tắc tối thiểu cần thêm/sửa**, xác nhận source CIDR và port range.
-2. Xem **rule precedence** để không tạo allow bị shadowed hoặc deny bị bỏ qua.
-3. Đánh giá **tác động đến những workload khác cùng subnet**, không chỉ host đang lỗi.
-4. Có owner, change ticket, thời gian triển khai, rollback và người kiểm tra.
-5. Nếu cần chữa cháy, ưu tiên **rule hẹp có thời hạn** thay vì allow-all không kiểm soát.
-6. Sau khi áp dụng, xác minh **ALLOW flows** hoạt động và **DENY flows** vẫn bị chặn.
+1. Calculate the **minimal rule addition/edit**, confirming source CIDR and port range.
+2. Check **rule precedence** to avoid shadowed allows or bypassed denies.
+3. Assess **impact on all other workloads in the same subnet**, not just the failing host.
+4. Ensure owner, change ticket, deployment window, rollback, and verifier.
+5. If mitigating urgently, prefer a **time-bound narrow rule** over uncontrolled allow-all.
+6. After applying, verify **ALLOW flows** work and **DENY flows** remain blocked.
 
-### Giai đoạn 5 — Hậu kiểm
+### Phase 5 — Post-change verification
 
-Ghi rule diff, subnet association, thời điểm, phản hồi của ứng dụng, flow logs, tác động tới IPv6/DNS/monitoring, nguyên nhân gốc, những chính sách cần thêm test và việc thu hồi quyền tạm. **Khôi phục được kết nối chưa đủ nếu thay đổi đã vô tình mở DB hoặc management cho nguồn không được phép.**
+Record rule diffs, subnet associations, timestamps, app responses, flow logs, IPv6/DNS/monitoring impact, root cause, new policy tests, and temporary rule revocation. **Restoring connectivity is insufficient if the change accidentally exposed DB or management ports to unauthorized sources.**
 
-## 25. Case study 1: HTTPS timeout do thiếu outbound ephemeral
+## 25. Case study 1: HTTPS timeout due to missing outbound ephemeral rule
 
-**Bối cảnh giả định:** App đặt tại **10.20.20.10:8443**. Client tại **10.10.10.25:53000** truy cập bằng HTTPS qua mạng private; DNS và route đúng, NACL inbound cho phép cổng 8443, SG cũng cho phép.
+**Simulated context:** App sits at **10.20.20.10:8443**. Client at **10.10.10.25:53000** calls HTTPS over a private network; DNS and routes are right, inbound NACL permits port 8443, and SGs permit it too.
 
-### Hiện tượng
+### Symptoms
 
 ~~~text
 Inbound to App subnet:
@@ -833,23 +833,23 @@ Outbound from App subnet:
   NACL result: DENY (no matching allow for dst port 53000)
 ~~~
 
-**Kết luận ban đầu:** lưu lượng request vào được ranh giới subnet nhưng response không khớp rule outbound hiện hành. Client có thể thấy TCP connect timeout hoặc TLS không hoàn tất. Không cần mở source từ Internet hoặc thay đổi certificate để sửa lỗi này.
+**Initial conclusion:** request traffic enters the subnet boundary, yet the response matches no active outbound rule. Clients see TCP connect timeouts or incomplete TLS handshakes. Opening Internet sources or changing certificates will not fix this error.
 
-### Phương án sửa đúng
+### Proper fix
 
-1. Xác nhận dải ephemeral **thật** của nhóm client và CIDR tương ứng.
-2. Thêm/sửa outbound ALLOW theo **CIDR đối tác** và **destination ephemeral range**, ưu tiên hợp lệ trong ordered rule set.
-3. Xác minh ở client subnet có rule inbound cho response nếu NACL stateless của subnet đó có thể chặn.
-4. Không bỏ qua SG, route, NAT hoặc application TLS verification.
-5. Test lại HTTPS hợp lệ và thử từ mạng khác không được phép để xác nhận vẫn DENY.
+1. Confirm the **real** ephemeral range of the client group and its CIDR.
+2. Add/edit an outbound ALLOW matching the **partner CIDR** and **destination ephemeral range** at the right priority in the ordered rule set.
+3. Verify the client subnet has an inbound rule for responses if its own stateless NACL would block them.
+4. Keep SG, route, NAT, and application TLS verification intact.
+5. Retest legitimate HTTPS and test an unauthorized network to confirm DENY persists.
 
-### Bài học
+### Lesson
 
-**Mở cùng một service port ở inbound và outbound không mô tả một kết nối hai chiều.** Gói response dùng destination ephemeral port của bên khởi tạo; phân tích bằng 5-tuple giải quyết nhầm lẫn này.
+**Opening the same service port on both inbound and outbound does not describe a bidirectional connection.** Response packets target the initiator's destination ephemeral port; 5-tuple analysis prevents this mistake.
 
-## 26. Case study 2: rule DENY ưu tiên cao che ALLOW
+## 26. Case study 2: higher-priority DENY rule shadows ALLOW
 
-**Bối cảnh giả định:** Một subnet ứng dụng chỉ cho phép client CIDR **10.10.10.0/24** tới TCP/8443. Trong một đợt tăng cường bảo vệ, đội vận hành thêm DENY cho một dải mạng rộng trước rule allow.
+**Simulated context:** An application subnet should allow client CIDR **10.10.10.0/24** to TCP/8443. During a hardening push, operations inserts a broad DENY ahead of the allow rule.
 
 ~~~text
 Inbound:
@@ -863,55 +863,55 @@ Client packet:
 First matching rule = 80 -> DENY
 ~~~
 
-### Vì sao dễ bỏ sót?
+### Why this is easily missed
 
-- Giao diện hiển thị vẫn có rule **ALLOW từ client subnet** nên người đọc lướt nghĩ đúng.
-- Dashboard application báo timeout và DB không có log request.
-- Một số subnet khác không áp cùng NACL nên người dùng chỉ lỗi ở một vùng.
+- The console still shows an **ALLOW rule from the client subnet**, so skimming looks fine.
+- Application dashboards report timeouts and the DB shows zero request logs.
+- Other subnets do not share the same NACL, so users fail in only one zone.
 
-### Cách xử lý
+### How to resolve
 
-1. Đọc effective NACL **theo số rule**, xác minh subnet association.
-2. Tìm CIDR overlap và những rule **không bao giờ có thể được áp dụng** vì đã bị che.
-3. Thiết kế lại thứ tự theo chính sách được duyệt, không xóa mọi DENY để cho phép dịch vụ.
-4. Chạy cả **positive tests** cho client CIDR và **negative tests** cho nguồn nằm trong dải muốn chặn.
-5. Thêm policy-as-code test phát hiện shadowing/over-broad ALLOW trước deploy.
+1. Read the effective NACL **in rule-number order**, verifying subnet associations.
+2. Find CIDR overlaps and rules that **can never match** because earlier rules shadow them.
+3. Reorder rules cleanly per approved policy rather than deleting all DENYs just to restore service.
+4. Run both **positive tests** for the client CIDR and **negative tests** for ranges meant to be blocked.
+5. Add policy-as-code checks catching shadowing and over-broad ALLOWs pre-deploy.
 
-**Bài học:** Rule precedence là một phần của **effective security posture**, không phải chỉ là chi tiết hiển thị.
+**Lesson:** Rule precedence is part of the **effective security posture**, not a UI display detail.
 
-## 27. Case study 3: chuyển ứng dụng sang đa cloud, nhầm tính stateful
+## 27. Case study 3: multi-cloud migration confuses stateful behavior
 
-**Bối cảnh giả định:** Đội phát triển có ứng dụng chạy trên Azure, nơi một NSG được cấu hình cho phép luồng TCP client → app. Khi chuyển cùng ứng dụng sang AWS, nhóm sao chép ý tưởng inbound allow vào NACL stateless mà không thiết kế outbound ephemeral.
+**Simulated context:** A dev team runs an app in Azure where an NSG allows client → app TCP flows. When migrating the same app to AWS, the team copies the inbound allow idea into a stateless NACL without designing outbound ephemeral rules.
 
-### Những khác biệt xuất hiện
+### Differences that emerge
 
-| Thành phần | Môi trường ban đầu | Môi trường mới |
+| Component | Original environment | New environment |
 |---|---|---|
 | Network policy | Azure NSG, stateful flow handling | AWS VPC NACL, stateless |
 | Inbound | Allow client → TCP/443 | Allow client → TCP/443 |
-| Return traffic | Được đánh giá theo trạng thái flow của NSG | Cần outbound rule phù hợp ở NACL |
-| Workload-level policy | NSG/NIC/subnet theo kiến trúc | SG stateful gắn với workload/ENI |
-| Rule priority/semantics | Theo thiết kế NSG | Numbered first-match NACL |
+| Return traffic | Evaluated via NSG flow state | Requires explicit NACL outbound rule |
+| Workload-level policy | NSG/NIC/subnet per architecture | Stateful SG attached to workload/ENI |
+| Rule priority/semantics | Per NSG design | Numbered first-match NACL |
 
-### Sai lầm chính
+### Core mistake
 
-Nhóm lấy **ngữ nghĩa của resource cũ** để áp vào một resource có **cùng vai trò chung nhưng cách quyết định khác**. Điều cần chuyển là **security intent**: “client được phép gọi HTTPS và không ai khác truy cập DB”, rồi tạo rule tương ứng với mỗi nhà cung cấp.
+The team carried **legacy resource semantics** onto a resource sharing **a similar broad category yet different decision mechanics**. What must transfer is **security intent**—"clients may call HTTPS and nobody else reaches the DB"—and then translate that into each provider's native semantics.
 
-### Kiểm thử sau migration
+### Post-migration verification
 
-1. Kiểm tra App subnet NACL inbound/outbound đúng port.
-2. Xác minh source CIDR sau LB/NAT, return path.
-3. Kiểm tra SG stateful và host/application auth.
-4. Test IPv4/IPv6, DNS và health-check.
-5. Test nguồn không được cấp quyền và quyền DB/management.
+1. Verify App subnet NACL inbound/outbound ports.
+2. Verify post-LB/NAT source CIDRs and return paths.
+3. Verify stateful SGs and host/application auth.
+4. Test IPv4/IPv6, DNS, and health checks.
+5. Test unauthorized sources and DB/management restrictions.
 
-**Bài học:** Network policy là một **hợp đồng bảo mật và kết nối**; dịch cú pháp cloud mà không dịch semantics dễ tạo outage hoặc quyền thừa.
+**Lesson:** A network policy is a **security and connectivity contract**; translating cloud syntax without translating semantics invites outages or excess permissions.
 
-## 28. Bài thực hành an toàn: dựng ma trận gói và kiểm tra rule
+## 28. Safe lab exercise: building a packet matrix and evaluating rules
 
-Mục tiêu bài lab là **chứng minh được quyết định NACL cho một packet hai chiều** từ dữ liệu giả lập hoặc môi trường lab/staging đã phê duyệt. Không thay đổi production NACL, không quét IP ngoài phạm vi và không dùng lưu lượng phá hoại.
+The goal of this lab is to **prove NACL decisions for bidirectional packets** from simulated data or an approved lab/staging environment. Never modify production NACLs, scan out-of-scope IPs, or generate disruptive traffic.
 
-### Bước 1 — Viết flow cần cho phép
+### Step 1 — Write down the flows to permit
 
 ~~~text
 Environment:        isolated lab / staging
@@ -928,9 +928,9 @@ Expected:
   Client -> DB TCP/5432: DENY
 ~~~
 
-### Bước 2 — Tự tính hướng gói request/response
+### Step 2 — Compute request/response packet directions
 
-| Gói | Source IP:port | Destination IP:port | NACL/Direction cần kiểm tra |
+| Packet | Source IP:port | Destination IP:port | NACL/Direction to check |
 |---|---|---|---|
 | P1 request | **10.10.10.25:53000** | **10.20.20.10:8443** | Client OUT; App IN |
 | P2 response | **10.20.20.10:8443** | **10.10.10.25:53000** | App OUT; Client IN |
@@ -938,9 +938,9 @@ Expected:
 | P4 DB response | **10.30.30.10:5432** | **10.20.20.10:54001** | DB OUT; App IN |
 | P5 forbidden | **10.10.10.25:53002** | **10.30.30.10:5432** | Client OUT; DB IN |
 
-Nếu giả định **client subnet NACL custom cũng default deny**, bài lab phải có đầy đủ rule Client OUT/IN cho P1/P2 trước khi kiểm thử E2E. **Không được kết luận App NACL đã đúng cho toàn luồng** chỉ vì P1/P2 đi qua App.
+If assuming the **client subnet custom NACL also defaults to deny**, the lab must include Client OUT/IN rules for P1/P2 before E2E testing. **Never conclude the App NACL is valid for the whole flow** solely because P1/P2 pass App.
 
-### Bước 3 — Tự áp first-match cho một packet
+### Step 3 — Manually trace first-match on a packet
 
 ~~~text
 Packet:
@@ -955,46 +955,46 @@ Rules:
   100 ALLOW 10.10.10.0/24 TCP 8443
   *   DENY  all
 
-10.10.10.25 thuộc 10.10.10.0/25
+10.10.10.25 belongs to 10.10.10.0/25
   => first match = 80, result DENY
 
-Đổi nguồn thành 10.10.10.200:
-  => không khớp 10.10.10.0/25
-  => khớp 10.10.10.0/24 ở rule 100, result ALLOW
+Change source to 10.10.10.200:
+  => does not match 10.10.10.0/25
+  => matches 10.10.10.0/24 at rule 100, result ALLOW
 ~~~
 
-**Bài thử này không chạy bất kỳ packet nào thật**. Nó kiểm tra kiến thức về **CIDR containment và rule priority**, giúp phát hiện tình huống ALLOW quá rộng hoặc DENY bị che trước khi deploy.
+**This test sends zero live packets.** It checks understanding of **CIDR containment and rule priority**, catching over-broad ALLOWs or shadowed DENYs pre-deploy.
 
-### Bước 4 — Đọc NACL qua cloud API có quyền (tùy chọn)
+### Step 4 — Read NACL via authorized cloud API (optional)
 
-Với tài khoản AWS **có quyền đọc** trên lab/staging, CLI có thể giúp xem effective config để so sánh với bài tập:
+On an AWS account with **read permissions** on lab/staging, the CLI lets you inspect effective config against the exercise:
 
 ~~~bash
-# Chỉ là cú pháp ví dụ; thay ID bằng NACL trong tài khoản lab có phép.
+# Illustrative syntax only; substitute a NACL ID in an authorized lab account.
 aws ec2 describe-network-acls \
   --network-acl-ids acl-0123456789abcdef0 \
   --region ap-southeast-1
 ~~~
 
-Đây là lệnh **describe/read-only**, không chỉnh sửa rule. Chạy lệnh cần AWS CLI, cấu hình authentication/region và quyền IAM phù hợp. Kết quả cần được kiểm tra các trường như **Associations, Entries, RuleNumber, Egress, Protocol, CidrBlock/Ipv6CidrBlock, RuleAction và PortRange** khi áp dụng.
+This is a **describe/read-only** command that makes no edits. Running it requires AWS CLI, valid authentication/region, and IAM permissions. Inspect fields such as **Associations, Entries, RuleNumber, Egress, Protocol, CidrBlock/Ipv6CidrBlock, RuleAction, and PortRange** where applicable.
 
-Nếu NACL được gắn nhiều subnet, hãy xác nhận **association** đúng với subnet cần thử. Đọc rule của một NACL có cùng tên nhưng không gắn subnet liên quan sẽ dẫn đến kết luận sai.
+If a NACL attaches to multiple subnets, verify the **association** matches the target subnet. Reading rules from a similarly named NACL unattached to your subnet yields false conclusions.
 
-### Bước 5 — Kiểm thử kết nối nếu môi trường cho phép
+### Step 5 — Connectivity test if environment allows
 
-Chỉ dùng một số phép thử **đến đích lab/staging được chủ dịch vụ phê duyệt**, ví dụ một HTTPS health endpoint. Có thể dùng **curl** để phân biệt connect failure với application response:
+Run only a few targeted checks **to lab/staging destinations approved by the service owner**, such as an HTTPS health endpoint. `curl` helps separate connect failures from application responses:
 
 ~~~bash
-# Hostname giả định; không chạy tới domain ngoài phạm vi.
+# Illustrative hostname; never run against out-of-scope domains.
 curl --connect-timeout 2 --max-time 5 \
   --silent --show-error --output /dev/null \
   --write-out 'connect=%{time_connect} total=%{time_total} http=%{http_code}\n' \
   https://app.example.test/health
 ~~~
 
-**app.example.test** là tên tài liệu. Đừng dùng **curl -k/--insecure** để bỏ qua certificate verification nếu bài kiểm thử cần xác nhận TLS end-to-end. Lệnh curl chủ yếu giúp quan sát kết nối/app, **không tự nói NACL rule nào chặn gói**.
+**app.example.test** is a documentation name. Never pass **curl -k/--insecure** to skip certificate validation when the test aims to verify end-to-end TLS. `curl` primarily observes connection/app status and **does not identify which NACL rule blocked a packet**.
 
-### Bước 6 — Ghi biên bản
+### Step 6 — Record the evidence report
 
 ~~~text
 Test ID:            NACL-LAB-01
@@ -1015,122 +1015,122 @@ Verdict:            PASS/FAIL/INCONCLUSIVE
 Evidence owner:     ticket/log references (no secrets)
 ~~~
 
-**INCONCLUSIVE** đúng khi không xác định được source IP sau NAT, packet path, rule association hoặc trạng thái flow log. Không tự tuyên bố “đã an toàn” chỉ vì chưa thấy traffic trái phép.
+**INCONCLUSIVE** is the accurate verdict when post-NAT source IP, packet path, rule association, or flow log state cannot be confirmed. Never claim "secure" solely because unauthorized traffic wasn't seen.
 
-## 29. Ma trận kiểm thử NACL và stateless filtering
+## 29. NACL and stateless filtering test matrix
 
-Ma trận dưới đây nhằm kiểm chứng **khả năng phục vụ hợp lệ và chặn truy cập ngoài quyền**. Các phép kiểm thử gây thay đổi route, chặn traffic, failover hay tải cao phải thực hiện trên lab hoặc theo change có phê duyệt.
+This matrix verifies **valid service delivery alongside blocking unauthorized access**. Tests altering routes, blocking traffic, inducing failovers, or generating load must run in a lab or under an approved change window. Never spoof source IPs outside a lab.
 
-| Test ID | Tình huống | Kết quả mong đợi |
+| Test ID | Scenario | Expected outcome |
 |---|---|---|
-| **NACL-01** | Client subnet hợp lệ gọi App TCP/8443 | Inbound App và outbound response hợp lệ |
-| **NACL-02** | Client nguồn không được duyệt gọi App TCP/8443 | Bị chặn tại đúng boundary theo policy |
-| **NACL-03** | Client hợp lệ gọi App admin port không được duyệt | DENY dù network có route |
-| **NACL-04** | App gọi DB TCP/5432 | Gói đi và về được phép, DB auth riêng |
-| **NACL-05** | Client trực tiếp gọi DB TCP/5432 | DENY; không bypass App |
-| **NACL-06** | App nhận response vào destination ephemeral port | Rule App INBOUND đúng CIDR/dải client ephemeral |
-| **NACL-07** | Client nhận response từ App | Client INBOUND đúng dải ephemeral khi NACL áp dụng |
-| **NACL-08** | Outbound rule chỉ mở cổng dịch vụ thay vì ephemeral | Phát hiện lỗi chiều response trước production |
-| **NACL-09** | Rule DENY ưu tiên cao che ALLOW | First-match quyết định chính xác và có cảnh báo shadowing |
-| **NACL-10** | Rule ALLOW quá rộng che DENY | Policy lint bắt được phạm vi cấp quyền sai |
-| **NACL-11** | Rule số lớn hơn được thêm vào dưới deny tổng quát | Lưu lượng vẫn DENY; reviewer không hiểu nhầm |
-| **NACL-12** | DNS UDP/53 tới resolver được duyệt | Query và response đều hoạt động theo path thực |
-| **NACL-13** | DNS TCP/53 khi ứng dụng yêu cầu | Không bị chặn ngoài ý muốn |
-| **NACL-14** | DNS tới resolver không nằm trong policy | Bị từ chối nếu thiết kế yêu cầu và ranh giới lọc hỗ trợ |
-| **NACL-15** | HTTPS tải lớn qua VPN/overlay | Không bị lỗi PMTUD do chặn feedback cần thiết |
-| **NACL-16** | IPv6 address/AAAA trên dịch vụ dual-stack | Route và NACL/SG v6 được kiểm tra riêng |
-| **NACL-17** | IPv6 đi tới management service không được duyệt | DENY theo policy tương ứng |
-| **NACL-18** | Traffic qua NAT gateway hoặc SNAT proxy | Rule dùng đúng source/destination được quan sát tại boundary |
-| **NACL-19** | Health check từ LB tới backend | Target health và policy đáp ứng thiết kế |
-| **NACL-20** | LB/region dự phòng nhận traffic | NACL/SG của subnet dự phòng tương đương về intent |
-| **NACL-21** | VPN peer/route failover được diễn tập | Luồng hợp lệ phục hồi, NACL không mở ngoài quyền |
-| **NACL-22** | Peered VPC/transit route tới vùng khác | Chỉ thông tuyến đã cấp quyền, không route leak |
-| **NACL-23** | Hai workload cùng subnet | Không dựa riêng NACL để thực thi microsegmentation |
-| **NACL-24** | SG chặn flow dù NACL cho phép | Triage xác định đúng lớp denial |
-| **NACL-25** | NACL chặn flow dù SG cho phép | Triage xác định đúng chiều/port/rule |
-| **NACL-26** | Một kết nối TLS hợp lệ nhưng ứng dụng trả 403 | Không xem NACL là nơi phân quyền nghiệp vụ |
-| **NACL-27** | Flow Logs REJECT trên một interface | Điều tra SG/NACL và rule theo packet path, không tự khẳng định NACL |
-| **NACL-28** | Thay đổi rule bằng IaC ở staging | Rule diff, priority, CIDR, association khớp thiết kế |
-| **NACL-29** | Quyền tạm hết hạn | Được review/thu hồi theo change và phép thử hồi quy |
-| **NACL-30** | Collector/flow logs không có dữ liệu | Trạng thái UNKNOWN/INCONCLUSIVE, không kết luận traffic không tồn tại |
-| **NACL-31** | Ứng dụng sử dụng port ngoài danh mục | Không tự mở rộng rule; cần owner review |
-| **NACL-32** | API đầu cuối sau thay đổi NACL | Authentication, TLS, response, latency và negative access tests đúng |
+| **NACL-01** | Valid client subnet calls App TCP/8443 | App inbound and valid outbound response succeed |
+| **NACL-02** | Unapproved client source calls App TCP/8443 | Blocked at exact boundary per policy |
+| **NACL-03** | Valid client calls unapproved App admin port | DENY even when network route exists |
+| **NACL-04** | App calls DB TCP/5432 | Forward and return packets permitted; DB auth separate |
+| **NACL-05** | Client directly calls DB TCP/5432 | DENY; cannot bypass App |
+| **NACL-06** | App receives response on destination ephemeral port | App INBOUND rule matches DB CIDR/client ephemeral range |
+| **NACL-07** | Client receives response from App | Client INBOUND matches ephemeral range where NACL applies |
+| **NACL-08** | Outbound rule opens service port only instead of ephemeral | Return-path flaw caught before production |
+| **NACL-09** | Higher-priority DENY shadows ALLOW | First-match decides accurately and shadowing lint flags it |
+| **NACL-10** | Over-broad ALLOW shadows DENY | Policy lint catches excessive permission scope |
+| **NACL-11** | Higher-numbered rule added beneath broad deny | Traffic stays DENY; reviewer is not misled |
+| **NACL-12** | DNS UDP/53 to approved resolver | Query and response succeed along real path |
+| **NACL-13** | DNS TCP/53 when application requires it | Not inadvertently blocked |
+| **NACL-14** | DNS to off-policy resolver | Rejected if design requires and boundary supports filtering |
+| **NACL-15** | Large HTTPS payload over VPN/overlay | No PMTUD failure from blocking required feedback |
+| **NACL-16** | IPv6 address/AAAA on dual-stack service | IPv6 routes and NACLs/SGs tested separately |
+| **NACL-17** | IPv6 to unapproved management service | DENY per matching policy |
+| **NACL-18** | Traffic via NAT gateway or SNAT proxy | Rules match actual observed source/destination at boundary |
+| **NACL-19** | Health check from LB to backend | Target health and policy satisfy design |
+| **NACL-20** | Backup LB/region receives traffic | Standby subnet NACL/SG matches policy intent |
+| **NACL-21** | VPN peer/route failover drill | Valid flows recover; NACL does not widen permissions |
+| **NACL-22** | Peered VPC/transit routes to other zones | Only authorized routes pass; no route leaks |
+| **NACL-23** | Two workloads in the same subnet | Do not rely solely on NACL for microsegmentation |
+| **NACL-24** | SG blocks flow even though NACL allows | Triage identifies exact denial layer |
+| **NACL-25** | NACL blocks flow even though SG allows | Triage identifies exact direction/port/rule |
+| **NACL-26** | Valid TLS connection yet app returns 403 | Do not treat NACL as business authorization |
+| **NACL-27** | Flow Logs REJECT on an interface | Check SG/NACL and rules along path rather than assuming NACL |
+| **NACL-28** | Rule edit via IaC in staging | Rule diff, priorities, CIDRs, associations match design |
+| **NACL-29** | Temporary permission expires | Reviewed/revoked per change and regression tested |
+| **NACL-30** | Collector/flow logs missing data | Status UNKNOWN/INCONCLUSIVE; do not assume zero traffic |
+| **NACL-31** | Application uses unlisted port | Do not blindly widen rules; require owner review |
+| **NACL-32** | End-to-end API after NACL edit | Authentication, TLS, responses, latency, and negative tests pass |
 
-### Tiêu chí đánh giá kết quả
+### Evaluation criteria
 
-- **PASS:** điều được thử có bằng chứng từ đúng path, đúng subnet/rule và ứng dụng phù hợp kỳ vọng.
-- **FAIL:** đã có bằng chứng rõ một luồng hợp lệ bị chặn hoặc luồng ngoài quyền được cho phép.
-- **INCONCLUSIVE:** thiếu nguồn/đích sau NAT, sai điểm đặt probe, không đủ log hoặc route chưa được xác nhận.
-- **NOT_APPLICABLE:** chức năng không có trong kiến trúc thật, chẳng hạn IPv6 không được triển khai.
+- **PASS:** tested behavior is evidenced across exact path, subnet/rule, and expected app outcome.
+- **FAIL:** clear evidence shows a valid flow blocked or an unauthorized flow allowed.
+- **INCONCLUSIVE:** missing post-NAT source/destination, wrong probe location, insufficient logs, or unverified routes.
+- **NOT_APPLICABLE:** feature absent in real architecture, e.g., IPv6 not deployed.
 
-Một **DENY thành công** là kết quả bảo mật tích cực khi nó chặn **luồng ngoài quyền**; một **ALLOW thành công** chỉ là tích cực khi luồng đó thực sự cần thiết và các lớp xác thực/authorization còn nguyên.
+A **successful DENY** is a positive security result when blocking **unauthorized flows**; a **successful ALLOW** is positive only when the flow is strictly required and downstream authentication/authorization layers remain intact.
 
-## 30. Những hiểu nhầm và sai sót thường gặp
+## 30. Common misconceptions and errors
 
-| Hiểu nhầm | Vì sao sai/thiếu | Cách tiếp cận đúng |
+| Misconception | Why it is wrong/incomplete | Proper approach |
 |---|---|---|
-| “Có rule inbound cho dịch vụ là đủ” | Stateless không tự cho chiều response | Vẽ request/response 5-tuple |
-| “Cổng response cũng là cổng 8443” | Source của server là 8443, destination client là ephemeral | Dùng destination port của gói thật |
-| “Ephemeral ports luôn là 49152–65535” | Dải thay đổi theo OS/NAT/config | Xác minh nguồn sinh port và failover |
-| “NACL có nhớ TCP SYN/ACK” | AWS NACL stateless | SG/host stateful tiếp tục kiểm soát phiên |
-| “NACL cho phép thì ứng dụng chắc chắn reachable” | Route/SG/TLS/DNS/app có thể lỗi | Kiểm tra theo lớp |
-| “Có ALLOW cụ thể trong danh sách nghĩa là được phép” | Có thể bị DENY trước shadow | Xét first-match theo rule number |
-| “ALLOW ưu tiên thấp có thể ghi đè DENY ưu tiên cao” | Không đúng với AWS first-match NACL | Sắp rule theo policy và test |
-| “Default NACL luôn deny” | Default VPC NACL có cấu hình cho phép sẵn theo mô hình AWS | Xem rule thực và đối chiếu posture |
-| “Custom NACL mới luôn cho traffic đi qua” | Thường không có allow rules ban đầu | Đọc effective rules trước association |
-| “Azure NSG cũng stateless như AWS NACL” | Azure NSG có cơ chế stateful flows | Thiết kế theo provider semantics |
-| “Google VPC firewall cần return ephemeral NACL tương tự” | Google VPC firewall rules có stateful behavior | Không sao chép mô hình AWS |
-| “Security group và NACL là hai tên cho một đối tượng” | Scope/rule/state khác nhau | Defense-in-depth và đúng owner |
-| “Cùng subnet đã được NACL phân đoạn” | Boundary NACL có thể không lọc east–west cùng subnet | SG/CNI/host/identity policy |
-| “NACL thay WAF hoặc IAM” | Không đọc JWT/API payload, user identity | Xác thực và authorization riêng |
-| “CIDR nguồn là danh tính không giả mạo” | NAT/proxy/IP changes và threat model | Dùng mTLS/IAM và anti-spoofing phù hợp |
-| “Chặn mọi ICMP sẽ bảo mật hơn” | Có thể làm PMTUD hỏng, đặc biệt IPv6 | Lọc có điều kiện, kiểm tra ICMP cần thiết |
-| “Chỉ phải mở UDP/53 vì DNS không dùng TCP” | DNS có thể dùng TCP/53 và những giao thức khác | Xác định resolver/application thật |
-| “IPv4 rule cũng chặn IPv6” | Hai address family được quản lý riêng | Test IPv4/IPv6 |
-| “Flow log REJECT nghĩa đúng một NACL rule chặn” | REJECT không luôn cho rule ID hay tách SG/NACL | Ghép logs với effective policies |
-| “Không có flow log nghĩa không có gói” | Có thể thiếu nguồn, thời điểm, coverage | Xem collection status và path |
-| “Một probe tại một AZ đại diện cả cloud” | Subnet NACL/route/SG có thể khác theo vùng | Test đường active và dự phòng |
-| “Mở 0.0.0.0/0 sẽ sửa hết lỗi connectivity” | Có thể mở rộng quyền mà lỗi gốc vẫn còn | Triage từ DNS/route tới NACL và app |
-| “Đổi rule NACL không ảnh hưởng hệ thống khác” | NACL có thể gắn nhiều subnet/bao nhiều workload | Kiểm tra association và blast radius |
-| “IaC validate PASS nghĩa mạng đã an toàn” | Cú pháp đúng chưa chứng minh intent và traffic | Positive/negative runtime tests |
-| “Tunnel VPN UP là tất cả NACL đúng” | NACL và SG vẫn có thể từ chối gói | Test return path end-to-end |
-| “NACL đủ cho chống DDoS” | Không bảo vệ được mọi lớp/băng thông phía trước | Provider anti-DDoS và đa lớp |
+| "Having an inbound rule for the service suffices" | Stateless filters do not auto-allow responses | Map request/response 5-tuples |
+| "Response port is also 8443" | Server source is 8443; client destination is ephemeral | Rule matches destination port of actual packet |
+| "Ephemeral ports are always 49152–65535" | Ranges vary by OS/NAT/config | Verify generating source and failover path |
+| "NACL remembers TCP SYN/ACK" | AWS NACLs are stateless | Stateful SG/host firewall continues session tracking |
+| "NACL allow guarantees app is reachable" | Routes/SGs/TLS/DNS/apps can still fail | Inspect layer by layer |
+| "Having a specific ALLOW in the list means permitted" | May be shadowed by an earlier DENY | Trace first-match by rule number |
+| "Lower-priority ALLOW overrides higher-priority DENY" | False under AWS first-match NACLs | Order rules by policy and test |
+| "Default NACL always denies" | Default VPC NACLs start allowing all per AWS model | Inspect real rules and posture |
+| "New custom NACL always passes traffic" | Typically starts with zero allow rules | Read effective rules before associating |
+| "Azure NSG is stateless like AWS NACL" | Azure NSGs handle stateful flows | Design per provider semantics |
+| "Google VPC firewall needs NACL-style ephemeral return rules" | Google VPC firewall rules behave statefully | Do not copy AWS NACL model |
+| "Security group and NACL are two names for one object" | Scopes, rules, and state differ | Use defense-in-depth with exact owners |
+| "Same-subnet traffic is segmented by NACL" | Boundary NACLs may skip intra-subnet east–west | Use SG/CNI/host/identity policies |
+| "NACL replaces WAF or IAM" | Cannot inspect JWT/API payloads or user identity | Enforce dedicated authn and authz |
+| "Source CIDR is unspoofable identity" | NAT/proxies, IP churn, and threat model | Use mTLS/IAM and platform anti-spoofing |
+| "Blocking all ICMP is more secure" | Can break PMTUD, especially on IPv6 | Filter selectively; check needed ICMP |
+| "Open UDP/53 only because DNS never uses TCP" | DNS can use TCP/53 and other transports | Verify actual resolver/app behavior |
+| "IPv4 rules also block IPv6" | Address families are governed separately | Test IPv4 and IPv6 separately |
+| "Flow log REJECT points to one exact NACL rule" | REJECT rarely gives rule ID or separates SG vs. NACL | Correlate logs with effective policies |
+| "No flow log means zero packets" | Missing source, window, or coverage | Check collection status and path |
+| "One probe in one AZ represents the whole cloud" | Subnet NACLs/routes/SGs can vary by zone | Test active and standby paths |
+| "Opening `0.0.0.0/0` fixes all connectivity errors" | Widens permissions while root bug may persist | Triage from DNS/routes to NACLs and app |
+| "Editing a NACL affects nothing else" | One NACL can attach to multiple subnets/workloads | Check associations and blast radius |
+| "IaC validate PASS means network is secure" | Valid syntax proves neither intent nor live behavior | Run positive/negative runtime tests |
+| "VPN tunnel UP means all NACLs are right" | NACLs and SGs can still drop packets | Test return paths end-to-end |
+| "NACL stops volumetric DDoS alone" | Cannot protect upstream links/layers | Use provider anti-DDoS and layered defenses |
 
-## 31. Câu hỏi tự kiểm tra
+## 31. Self-check questions
 
-1. **Stateless** nghĩa là gì? Nó khác **stateful connection tracking** ở chỗ nào?
-2. Một gói TCP từ **10.10.10.25:53000** tới **10.20.20.10:8443** có 5-tuple gì? 5-tuple của response là gì?
-3. Vì sao App subnet cần **outbound destination ephemeral port** dù inbound đã cho phép 8443?
-4. Nếu Client subnet có NACL custom default deny, cần thiết kế thêm những rule nào?
-5. AWS NACL có những đặc điểm gì về **subnet association, rule priority, allow/deny và return traffic**?
-6. Vì sao rule **80 DENY 10.0.0.0/8** có thể vô hiệu rule **100 ALLOW 10.10.10.0/24**?
-7. Trong ví dụ App–DB, vì sao **App INBOUND ephemeral từ DB** có thể cần dù App chủ động gọi DB outbound 5432?
-8. Nếu App và DB nằm cùng subnet, NACL có còn là ranh giới phân đoạn tin cậy giữa hai workload không?
-9. Tại sao không có một dải ephemeral port toàn cầu đúng cho mọi hệ điều hành và NAT?
-10. Đối với DNS UDP/53, destination port của request và response ở App subnet khác nhau thế nào?
-11. Khi có DNS managed resolver trong cloud, vì sao không được mặc định NACL lọc mọi DNS query?
-12. PMTUD và ICMP/ICMPv6 có liên quan gì đến lỗi “ping nhỏ thành công, HTTPS upload lớn timeout”?
-13. Vì sao IPv6 cần CIDR, route và ACL/SG riêng khi bật dual-stack?
-14. NACL nhìn thấy source IP nào ở một kết nối đi qua **SNAT hoặc load balancer**?
-15. Một WAF/CDN chấp nhận HTTP request có chứng minh NACL App/DB cho phép đúng luồng không?
-16. NACL khác AWS Security Group, Azure NSG và Google Cloud VPC firewall như thế nào?
-17. Vì sao Network ACL không thể kiểm soát quyền truy cập **item của tenant khác** qua API HTTPS?
-18. Khi VPN tunnel UP nhưng API timeout, cần kiểm tra những lớp nào trước khi sửa NACL?
-19. Một bản ghi Flow Log **REJECT** có đủ để khẳng định NACL rule số 110 gây lỗi không?
-20. Cần thiết kế policy-as-code test nào để phát hiện **shadowed rule và over-broad ALLOW**?
-21. Nếu thay NACL trên subnet được nhiều service dùng chung, cần xét blast radius ra sao?
-22. Sự khác nhau giữa **positive test** và **negative test** cho NACL là gì?
-23. Khi App gọi DB qua TCP/5432, tại sao rule NACL hai chiều chưa đủ chứng minh DB session an toàn?
-24. Chỉ số nào giúp xác minh một thay đổi NACL không làm suy giảm **DNS, health check, TLS và ứng dụng**?
-25. Vì sao NACL không thay provider anti-DDoS hoặc rate limiting ở tầng API?
-26. Nếu chính sách NACL đúng trên giấy nhưng flow logs trống, nên kết luận PASS, FAIL hay INCONCLUSIVE? Cần dữ liệu gì thêm?
-27. Hãy tự thiết kế ma trận NACL cho một app subnet gọi **hai dịch vụ TCP và một resolver DNS**, gồm response traffic.
-28. Nếu migration từ Azure NSG sang AWS NACL, ba giả định nào cần kiểm tra lại?
+1. What does **stateless** mean, and how does it differ from **stateful connection tracking**?
+2. What is the 5-tuple of a TCP packet from **10.10.10.25:53000** to **10.20.20.10:8443**, and what is the 5-tuple of its response?
+3. Why does the App subnet need an **outbound destination ephemeral port** rule even when inbound 8443 is permitted?
+4. If the Client subnet uses a custom default-deny NACL, which additional rules are needed?
+5. What are AWS NACL's traits regarding **subnet association, rule priority, allow/deny, and return traffic**?
+6. Why can rule **80 DENY 10.0.0.0/8** neutralize rule **100 ALLOW 10.10.10.0/24**?
+7. In the App–DB example, why might **App INBOUND ephemeral from DB** be needed even though App initiates outbound 5432 to DB?
+8. If App and DB reside in the same subnet, does a NACL remain a reliable segmentation boundary between them?
+9. Why is there no single universal ephemeral port range across all OSes and NATs?
+10. For DNS UDP/53, how do the request and response destination ports differ at the App subnet?
+11. When using a cloud-managed DNS resolver, why should you not assume a NACL filters all DNS queries?
+12. How do PMTUD and ICMP/ICMPv6 relate to "small pings work, large HTTPS uploads time out"?
+13. Why does IPv6 require separate CIDRs, routes, and ACLs/SGs when dual-stack is enabled?
+14. Which source IP does a NACL see on a connection traversing **SNAT or a load balancer**?
+15. Does a WAF/CDN accepting an HTTP request prove App/DB NACLs allow the right internal flow?
+16. How does a NACL differ from an AWS Security Group, Azure NSG, and Google Cloud VPC firewall?
+17. Why can a Network ACL not control access to **another tenant's items** over an HTTPS API?
+18. When a VPN tunnel is UP yet an API times out, which layers must be checked before editing NACLs?
+19. Is a Flow Log **REJECT** record enough to claim NACL rule 110 caused the failure?
+20. Which policy-as-code checks detect **shadowed rules and overly broad ALLOWs**?
+21. When modifying a NACL attached to a subnet shared by multiple services, how should blast radius be assessed?
+22. What is the difference between a **positive test** and a **negative test** for NACLs?
+23. When App calls DB over TCP/5432, why are bidirectional NACL rules insufficient to prove the DB session is secure?
+24. Which metrics confirm a NACL edit did not degrade **DNS, health checks, TLS, and applications**?
+25. Why does a NACL not replace provider anti-DDoS or API-tier rate limiting?
+26. If NACL policy looks right on paper yet flow logs are empty, should you conclude PASS, FAIL, or INCONCLUSIVE, and what additional data is needed?
+27. Design a NACL matrix for an app subnet calling **two TCP services and one DNS resolver**, including reply traffic.
+28. When migrating from Azure NSGs to AWS NACLs, which three assumptions must be re-evaluated?
 
-## 32. Ghi nhớ trọng tâm
+## 32. Key takeaways
 
-**Network ACL stateless ra quyết định theo từng gói và từng chiều, không tự nhớ connection state.** Trong mô hình AWS VPC NACL, traffic vào và ra subnet được so với **danh sách rule riêng, có thứ tự số tăng dần và first-match**, rồi rơi vào mặc định nếu không khớp. Muốn một kết nối TCP/UDP hoạt động, cần nhìn đủ **source/destination, protocol, service port, ephemeral return port, CIDR, subnet association và đường đi thực**. Một inbound ALLOW cho port ứng dụng **không thay thế outbound ALLOW cho response**.
+**Stateless Network ACLs decide per packet and per direction without remembering connection state.** In the AWS VPC NACL model, traffic entering and leaving a subnet is checked against **separate, ascending-numbered, first-match rule lists**, falling through to default deny if unmatched. For a TCP/UDP connection to work, account for **source/destination, protocol, service port, ephemeral return port, CIDR, subnet association, and actual path**. An inbound ALLOW on an application port **does not replace an outbound ALLOW for responses**.
 
-NACL là **một lớp trong defense-in-depth**: kết hợp **route, SG/firewall stateful, NAT, VPN, TLS/mTLS, IAM, WAF/IDS/IPS và authorization của ứng dụng**. Không coi CIDR nguồn là danh tính mạnh, không tự áp semantics AWS sang Azure/Google Cloud, không quên **DNS, UDP, IPv4/IPv6, ICMP/PMTUD, LB health checks, peering/transit và đường HA**. Với mạng hai chiều, gói phản hồi có **destination port khác gói request** là nguồn sai sót rất phổ biến.
+NACLs are **one layer in defense-in-depth**, combined with **routing, stateful SGs/firewalls, NAT, VPN, TLS/mTLS, IAM, WAF/IDS/IPS, and application authorization**. Never treat source CIDRs as strong identity, never project AWS semantics blindly onto Azure/Google Cloud, and never overlook **DNS, UDP, IPv4/IPv6, ICMP/PMTUD, LB health checks, peering/transit, and HA paths**. In bidirectional networking, response packets carrying a **different destination port than request packets** are a classic source of errors.
 
-Vận hành an toàn dựa trên **flow inventory, ordered rule analysis, IaC/policy-as-code, owner/change control, drift detection, flow logs có diễn giải đúng, positive/negative tests, runbook và rollback**. Không đóng một sự cố chỉ vì đã làm request hợp lệ chạy: phải chứng minh rằng **traffic được cấp quyền hoạt động ở đúng nơi, traffic không được cấp quyền vẫn bị từ chối**, và những lớp xác thực/quan sát phía sau NACL không bị bỏ qua.
+Safe operations rest on **flow inventories, ordered rule analysis, IaC/policy-as-code, ownership/change control, drift detection, properly interpreted flow logs, positive/negative tests, runbooks, and rollbacks**. Never close an incident simply because a valid request started working: prove that **authorized traffic works along the right path, unauthorized traffic remains blocked**, and downstream authentication/observability layers are never bypassed.

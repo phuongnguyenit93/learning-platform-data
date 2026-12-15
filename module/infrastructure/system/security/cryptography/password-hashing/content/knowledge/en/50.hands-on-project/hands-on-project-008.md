@@ -1,96 +1,96 @@
-# Thiết kế migration rehash
+# Designing Rehash Migration
 
-Migration rehash là quá trình đưa các password verifier cũ lên thuật toán hoặc bộ tham số mới trong khi người dùng vẫn đăng nhập được. Đây là bài thực hành tổng hợp: người học thiết kế cách nhận diện verifier legacy, xác minh đúng định dạng cũ, tạo verifier mới sau khi xác minh thành công, cập nhật dữ liệu an toàn trước các thao tác đồng thời và theo dõi quá trình chuyển đổi đến khi có thể loại bỏ profile cũ.
+Rehash migration is the process of moving legacy password verifiers to a new algorithm or parameter set while users can still log in. This is a capstone hands-on exercise: learners design how to identify legacy verifiers, verify older formats accurately, create new verifiers after successful verification, update records safely against concurrent operations, and track transition progress until legacy profiles can be retired.
 
-Mục tiêu của project là xây dựng một kế hoạch migration có thể triển khai và kiểm chứng. Thiết kế phải bảo vệ khả năng chống dò đoán ngoại tuyến, duy trì luồng đăng nhập, giới hạn tài nguyên KDF và tránh làm thay đổi mật khẩu mà người dùng đã chọn.
+The goal of the project is to produce an implementable and verifiable migration plan. The design must preserve offline guessing resistance, keep the login flow intact, bound KDF resource usage, and avoid altering the passwords users originally chose.
 
-## 1. Mục tiêu và sản phẩm bàn giao
+## 1. Objectives and Deliverables
 
-Sau project, bạn cần có thể:
+Upon completing the project, you must be able to:
 
-- Kiểm kê verifier theo thuật toán, phiên bản và bộ tham số mà không xuất dữ liệu bí mật.
-- Thiết kế registry để xác minh nhiều định dạng verifier trong giai đoạn chuyển đổi.
-- Chỉ tạo verifier mới bằng profile mục tiêu đã được phê duyệt.
-- Thực hiện rehash sau khi xác minh mật khẩu thành công.
-- Bảo vệ cập nhật verifier trước race condition với đổi mật khẩu, reset mật khẩu và đăng nhập đồng thời.
-- Xử lý tài khoản không hoạt động, verifier hỏng và các trường hợp đầu vào legacy đặc biệt.
-- Theo dõi tiến độ, lỗi, chi phí KDF và tác động đến login SLO.
-- Rollout theo giai đoạn, có tiêu chí dừng, phục hồi và loại bỏ verifier cũ.
+- Inventory verifiers by algorithm, version, and parameter set without exporting secret data.
+- Design a registry to verify multiple verifier formats during the transition period.
+- Create new verifiers solely with the approved target profile.
+- Perform rehashing after successful password verification.
+- Protect verifier updates against race conditions with concurrent password changes, password resets, and logins.
+- Handle inactive accounts, corrupted verifiers, and special legacy input cases.
+- Track progress, errors, KDF cost, and impact on login SLOs.
+- Roll out in phases with stop triggers, recovery procedures, and legacy verifier retirement.
 
-Sản phẩm bàn giao của project gồm:
+Project deliverables include:
 
-1. Tài liệu inventory và threat model.
-2. Thiết kế verifier format và algorithm registry.
-3. Sơ đồ luồng đăng nhập, rehash và cập nhật đồng thời.
-4. Migration plan gồm cohort, rollout gates, rollback và xử lý tài khoản dormant.
-5. Test matrix với kết quả kiểm chứng.
-6. Dashboard/metric specification và báo cáo hoàn tất migration.
+1. Inventory and threat model documentation.
+2. Verifier format and algorithm registry design.
+3. Flow diagrams for login, rehash, and concurrent updates.
+4. Migration plan covering cohorts, rollout gates, rollback, and dormant account handling.
+5. Test matrix with verification results.
+6. Dashboard/metric specifications and migration closure report.
 
-Các giá trị tài khoản, tỷ lệ, profile và số liệu trong bài là dữ liệu giả định cho môi trường lab. Khi triển khai thật, thay bằng baseline bảo mật, benchmark, thư viện và yêu cầu vận hành đã được tổ chức phê duyệt.
+Account numbers, ratios, profiles, and figures in this exercise are hypothetical lab data. In real deployments, replace them with security baselines, benchmarks, libraries, and operational requirements approved by your organization.
 
-## 2. Bối cảnh lab
+## 2. Lab Context
 
-Bạn được giao nâng cấp dịch vụ đăng nhập của một ứng dụng có 500.000 tài khoản. Dịch vụ đã tồn tại nhiều năm và hiện có bốn nhóm verifier:
+You are assigned to upgrade the login service of an application with 500,000 accounts. The service has existed for years and currently holds four verifier cohorts:
 
-| Cohort giả định | Số tài khoản | Verifier hiện tại | Trạng thái |
+| Hypothetical cohort | Account count | Current verifier | Status |
 |---|---:|---|---|
-| Nhóm A | 350.000 | Argon2id với profile cũ | Cần đánh giá tham số |
-| Nhóm B | 100.000 | bcrypt | Legacy |
-| Nhóm C | 30.000 | PBKDF2 | Legacy |
-| Nhóm D | 20.000 | scrypt | Legacy |
-| Tổng | 500.000 | Nhiều profile | Cần migration có kiểm soát |
+| Group A | 350,000 | Argon2id with legacy profile | Parameters need evaluation |
+| Group B | 100,000 | bcrypt | Legacy |
+| Group C | 30,000 | PBKDF2 | Legacy |
+| Group D | 20,000 | scrypt | Legacy |
+| Total | 500,000 | Multiple profiles | Requires controlled migration |
 
-Nhóm bảo mật đã phê duyệt một profile Argon2id mục tiêu mới dựa trên baseline hiện hành và benchmark trên phần cứng production. Tham số cụ thể được quản lý trong cấu hình versioned của dịch vụ; project không tự đặt một con số chung cho mọi hệ thống.
+The security team approved a new target Argon2id profile based on current baselines and benchmarks on production hardware. Specific parameters are managed in the service's versioned configuration; this project does not prescribe a single universal number for all systems.
 
-Dịch vụ cần tiếp tục xác minh verifier cũ trong thời gian chuyển đổi. Mọi mật khẩu mới, mật khẩu được reset và verifier được nâng cấp phải dùng profile mục tiêu. Không được lưu mật khẩu dạng rõ hoặc chuyển đổi bằng cách băm lại chuỗi verifier cũ.
+The service must continue verifying legacy verifiers during the transition period. Every new password, reset password, and upgraded verifier must use the target profile. Never store plaintext passwords or convert verifiers by rehashing the old verifier string.
 
-### Ràng buộc
+### Constraints
 
-- Mật khẩu đi qua HTTPS và chỉ tồn tại dạng rõ trong bộ nhớ trong thời gian xử lý cần thiết.
-- Mỗi verifier có salt ngẫu nhiên riêng được tạo bởi CSPRNG.
-- Nếu có pepper, khóa nằm trong KMS/HSM; database chỉ lưu metadata nhận diện phiên bản khóa.
-- Verifier format được xem là dữ liệu đầu vào không đáng tin cậy: thuật toán phải nằm trong allowlist và tham số phải bị giới hạn.
-- Người dùng không phải đổi mật khẩu chỉ vì hệ thống tăng tham số, nếu có thể xác minh thành công và rehash an toàn.
-- Người dùng không đăng nhập trong thời gian migration phải có chính sách xử lý riêng.
-- Log và metric không được chứa mật khẩu, verifier đầy đủ, salt, pepper hay token.
+- Passwords travel over HTTPS and exist in plaintext in memory only for the necessary processing duration.
+- Every verifier has a unique random salt generated by a CSPRNG.
+- If pepper is used, keys reside in KMS/HSM; the database stores only key-version metadata.
+- Verifier formats are treated as untrusted input: algorithms must be on an allowlist and parameters must be bounded.
+- Users should not be forced to change passwords merely because the system increases parameters, provided verification succeeds and rehashing is safe.
+- Users who do not log in during migration must have a dedicated handling policy.
+- Logs and metrics must never contain passwords, full verifiers, salts, peppers, or tokens.
 
-## 3. Xác định chiến lược migration
+## 3. Defining the Migration Strategy
 
-Có hai cách thường được cân nhắc, nhưng chúng không tương đương.
+Two approaches are commonly considered, though they are not equivalent.
 
-**Rehash-on-login** tận dụng mật khẩu dạng rõ mà người dùng vừa gửi sau khi xác minh thành công. Dịch vụ tạo verifier mới và thay thế verifier cũ. Cách này ít gây gián đoạn, nhưng tốc độ migration phụ thuộc vào tần suất đăng nhập.
+**Rehash-on-login** leverages the plaintext password just submitted by the user after successful verification. The service creates a new verifier and replaces the old one. This minimizes disruption, though migration speed depends on login frequency.
 
-**Password reset có mục tiêu** yêu cầu người dùng thiết lập mật khẩu mới. Cách này phù hợp với tài khoản không đăng nhập, verifier không thể xác minh an toàn, hoặc khi có rủi ro buộc phải thay đổi thông tin xác thực. Cần có recovery flow và xác minh danh tính phù hợp.
+**Targeted password reset** requires users to set a new password. This fits accounts that never log in, verifiers that cannot be safely verified, or risk scenarios forcing credential replacement. An appropriate recovery flow and identity verification are required.
 
-Không thể nâng cấp hàng loạt verifier offline chỉ bằng dữ liệu trong database. Verifier là kết quả một chiều; không thể lấy lại mật khẩu ban đầu để tạo hash theo thuật toán mới. Băm chuỗi verifier cũ bằng Argon2id sẽ tạo một giao thức xác minh khác và không tương đương với việc băm mật khẩu người dùng.
+You cannot bulk-upgrade verifiers offline using only database data. Verifiers are one-way outputs; you cannot recover the original password to compute a hash under a new algorithm. Hashing the old verifier string with Argon2id creates a different verification protocol and is not equivalent to hashing the user's password.
 
-Với lab này, chọn chiến lược kết hợp:
+For this lab, select a hybrid strategy:
 
-- Rehash-on-login cho tài khoản có verifier hợp lệ và xác minh thành công.
-- Password reset có mục tiêu cho tài khoản dormant đến hạn loại bỏ profile cũ, verifier hỏng hoặc trường hợp không thể bảo toàn ngữ nghĩa mật khẩu lịch sử.
-- Password mới trong đăng ký, đổi mật khẩu và reset luôn dùng profile mục tiêu.
-- Chỉ cho phép xác minh các profile legacy trong thời hạn migration được phê duyệt.
+- Rehash-on-login for accounts with valid verifiers that verify successfully.
+- Targeted password reset for dormant accounts reaching legacy profile retirement, corrupted verifiers, or cases where historical password semantics cannot be preserved.
+- New passwords during registration, password change, and reset always use the target profile.
+- Allow verification of legacy profiles only during the approved migration window.
 
-## 4. Thiết kế trạng thái verifier
+## 4. Designing Verifier States
 
-Không cần lưu một trạng thái tĩnh nếu có thể suy ra từ thuật toán và tham số trong verifier, nhưng inventory nên phân loại được các nhóm vận hành:
+A static status column is unnecessary if state can be derived from the verifier's algorithm and parameters, yet inventory should classify operational groups:
 
-| Trạng thái quản lý | Điều kiện | Hành động |
+| Management state | Condition | Action |
 |---|---|---|
-| CURRENT | Thuật toán, phiên bản và tham số đạt policy hiện tại | Tiếp tục xác minh; không cần rehash |
-| UPGRADE_REQUIRED | Verifier hợp lệ nhưng profile yếu/cũ hơn profile mục tiêu | Rehash sau khi xác minh thành công |
-| LEGACY_VERIFY_ONLY | Profile cũ được cho phép xác minh tạm thời | Không tạo verifier mới theo profile này |
-| RESET_REQUIRED | Không thể xác minh hoặc không thể chuyển đổi mà vẫn giữ đúng ngữ nghĩa | Yêu cầu reset an toàn |
-| INVALID | Format hỏng, thuật toán không cho phép hoặc tham số ngoài giới hạn | Từ chối theo quy trình lỗi và cảnh báo vận hành |
-| RETIRED | Profile đã bị loại khỏi khả năng xác minh | Từ chối verifier cũ; chuyển sang recovery theo policy |
+| CURRENT | Algorithm, version, and parameters meet current policy | Continue verifying; no rehash needed |
+| UPGRADE_REQUIRED | Valid verifier but weaker/older profile than target | Rehash after successful verification |
+| LEGACY_VERIFY_ONLY | Legacy profile temporarily permitted for verification | Do not create new verifiers under this profile |
+| RESET_REQUIRED | Cannot verify or convert while preserving exact semantics | Require secure reset |
+| INVALID | Corrupted format, disallowed algorithm, or out-of-bounds parameters | Reject via error flow and alert operations |
+| RETIRED | Profile removed from verification capability | Reject legacy verifier; route to recovery per policy |
 
-Trạng thái CURRENT/UPGRADE_REQUIRED có thể được tính từ `needs_rehash` hoặc policy registry. Các trạng thái RESET_REQUIRED và RETIRED có thể cần được quản lý trong inventory/work queue. Không để client tự chọn trạng thái hoặc thuật toán.
+`CURRENT` / `UPGRADE_REQUIRED` states can be computed via `needs_rehash` or the policy registry. `RESET_REQUIRED` and `RETIRED` states may require tracking in an inventory or work queue. Never let clients select the state or algorithm.
 
-### Định dạng verifier
+### Verifier Format
 
-Dùng định dạng tự mô tả có version, chẳng hạn PHC string cho các thuật toán tương thích. Dữ liệu thường chứa tên thuật toán, phiên bản, tham số, salt và digest. bcrypt có định dạng riêng; adapter phải nhận diện chính xác biến thể và cost.
+Use a versioned self-describing format, such as PHC strings for compatible algorithms. Data typically contains algorithm name, version, parameters, salt, and digest. bcrypt has its own format; adapters must accurately recognize variant and cost.
 
-Ví dụ minh họa dưới đây không phải verifier thật:
+The illustrative examples below are not real verifiers:
 
 ```text
 $argon2id$v=19$m=<approved-memory>,t=<approved-time>,p=<approved-parallelism>$<salt>$<digest>
@@ -98,20 +98,20 @@ $2b$<approved-cost>$<bcrypt-salt-and-digest>
 pbkdf2-sha256$<approved-iterations>$<salt>$<digest>
 ```
 
-Parser phải:
+The parser must:
 
-- Chỉ chấp nhận thuật toán và phiên bản nằm trong allowlist.
-- Kiểm tra cú pháp, độ dài trường, encoding và kích thước salt/digest.
-- Giới hạn memory/time/parallelism hoặc iteration trước khi gọi thư viện.
-- Từ chối tham số cực lớn, âm, tràn số hoặc định dạng không nhận diện.
-- Trả lỗi nội bộ có phân loại, không phản chiếu chi tiết verifier cho người dùng.
-- Không tự động fallback thử nhiều thuật toán nếu metadata không hợp lệ.
+- Accept only algorithms and versions in the allowlist.
+- Validate syntax, field lengths, encoding, and salt/digest sizes.
+- Bound memory/time/parallelism or iterations prior to calling the library.
+- Reject absurdly large, negative, overflowing parameters, or unrecognized formats.
+- Return classified internal errors without echoing verifier details to users.
+- Never automatically fall back to trying multiple algorithms if metadata is invalid.
 
-Một bản ghi trong database có thể bị hỏng hoặc bị sửa. Nếu parser tin mọi tham số được lưu, kẻ tấn công có thể khiến endpoint login cấp phát quá nhiều RAM hoặc CPU.
+A database record could be corrupted or tampered with. If the parser trusts arbitrary stored parameters, an attacker could force the login endpoint to allocate excessive RAM or CPU.
 
-## 5. Schema dữ liệu và versioning
+## 5. Data Schema and Versioning
 
-Một schema đơn giản có thể lưu verifier và hai loại version khác nhau:
+A simple schema can store the verifier alongside two distinct version fields:
 
 ```sql
 CREATE TABLE account_credentials (
@@ -125,66 +125,66 @@ CREATE TABLE account_credentials (
 );
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `password_verifier`: verifier có metadata thuật toán, tham số, salt và digest theo format đã chọn.
-- `hash_revision`: tăng khi representation của verifier thay đổi do rehash.
-- `credential_version`: tăng khi người dùng đổi/reset mật khẩu hoặc khi policy yêu cầu vô hiệu hóa credential/session liên quan.
-- `password_changed_at`: thời điểm mật khẩu thực sự được thay đổi.
-- `rehashed_at`: thời điểm verifier được nâng cấp; không được hiểu nhầm là thời điểm người dùng đổi mật khẩu.
-- `updated_at`: thời điểm bản ghi được cập nhật.
+- `password_verifier`: verifier containing algorithm metadata, parameters, salt, and digest in the chosen format.
+- `hash_revision`: increments when the verifier representation changes due to rehashing.
+- `credential_version`: increments when the user changes/resets their password or when policy requires invalidating related credentials/sessions.
+- `password_changed_at`: timestamp when the password itself actually changed.
+- `rehashed_at`: timestamp when the verifier was upgraded; must not be confused with when the user changed their password.
+- `updated_at`: timestamp when the record was updated.
 
-Tách `hash_revision` khỏi `credential_version` giúp rehash không vô tình thu hồi toàn bộ session. Nếu hệ thống dùng `credential_version` trong access token hoặc session validation, chỉ tăng giá trị này khi credential thay đổi hoặc có quyết định thu hồi theo policy. Rehash chỉ cập nhật `hash_revision`.
+Separating `hash_revision` from `credential_version` prevents rehashing from accidentally revoking all sessions. If the system checks `credential_version` inside access tokens or session validation, increment it only when the credential changes or upon a policy-driven revocation. Rehashing updates only `hash_revision`.
 
-Nếu schema hiện có dùng một version field duy nhất, cần đánh giá tác động tới session trước khi tái sử dụng nó. Không thay đổi ngữ nghĩa version mà không kiểm tra các consumer đang dựa vào trường đó.
+If an existing schema has a single version field, evaluate session impact before reusing it. Do not change version semantics without checking all consumers relying on that field.
 
-## 6. Luồng xác minh và rehash
+## 6. Verification and Rehash Flow
 
-Luồng cần phân biệt xác minh mật khẩu, nâng cấp verifier và phát hành session. Một lần đăng nhập sai tuyệt đối không được kích hoạt rehash.
+The flow must separate password verification, verifier upgrade, and session issuance. A failed login attempt must never trigger a rehash.
 
 ```mermaid
 flowchart TD
-    A[Nhận username và password qua HTTPS] --> B[Tra cứu credential]
-    B --> C{Có tài khoản?}
-    C -- Không --> D[Dummy verify theo policy]
-    D --> X[Trả lỗi chung]
-    C -- Có --> E[Parse verifier có giới hạn]
-    E --> F{Profile được phép verify?}
-    F -- Không --> R[Đánh dấu lỗi/RESET_REQUIRED]
+    A[Receive username and password over HTTPS] --> B[Look up credential]
+    B --> C{Account exists?}
+    C -- No --> D[Dummy verify per policy]
+    D --> X[Return generic error]
+    C -- Yes --> E[Bounded verifier parse]
+    E --> F{Profile permitted to verify?}
+    F -- No --> R[Flag error or RESET_REQUIRED]
     R --> X
-    F -- Có --> G[Verify bằng adapter đúng thuật toán]
-    G --> H{Mật khẩu đúng?}
-    H -- Không --> X
-    H -- Có --> I{Needs rehash?}
-    I -- Không --> N[Kiểm tra credential_version]
-    I -- Có --> J[Tạo verifier mới bằng profile mục tiêu]
-    J --> K[CAS theo credential_version và hash_revision]
-    K --> L{Cập nhật thành công?}
-    L -- Có --> N
-    L -- Không --> M[Đọc lại version và xử lý race]
+    F -- Yes --> G[Verify with matching algorithm adapter]
+    G --> H{Password correct?}
+    H -- No --> X
+    H -- Yes --> I{Needs rehash?}
+    I -- No --> N[Check credential_version]
+    I -- Yes --> J[Create new verifier using target profile]
+    J --> K[CAS on credential_version and hash_revision]
+    K --> L{Update succeeded?}
+    L -- Yes --> N
+    L -- No --> M[Re-read version and handle race]
     M --> N
-    N --> O{Credential version còn nguyên?}
-    O -- Không --> X
-    O -- Có --> P[Áp dụng MFA/risk policy và phát hành session]
+    N --> O{Credential version intact?}
+    O -- No --> X
+    O -- Yes --> P[Apply MFA/risk policy and issue session]
 ```
 
-### Các nguyên tắc bắt buộc
+### Mandatory Principles
 
-1. Đọc verifier và version trước khi verify.
-2. Parse verifier và kiểm tra giới hạn tài nguyên.
-3. Chọn adapter theo metadata đã xác thực; không tự suy đoán dựa vào độ dài chuỗi.
-4. Verify bằng chính sách xử lý đầu vào tương thích với verifier cũ.
-5. Chỉ khi verify thành công mới đánh giá `needs_rehash`.
-6. Tạo verifier mới từ mật khẩu người dùng vừa cung cấp, dùng salt mới.
-7. Cập nhật bằng compare-and-swap hoặc transaction tương đương.
-8. Xác nhận credential version chưa thay đổi trước khi phát hành session.
-9. Áp dụng MFA/risk policy và logging an toàn như luồng đăng nhập bình thường.
+1. Read both verifier and versions before verifying.
+2. Parse the verifier and check resource bounds.
+3. Choose the adapter from validated metadata; never guess from string length.
+4. Verify using input-handling policies compatible with the legacy verifier.
+5. Evaluate `needs_rehash` only after verification succeeds.
+6. Create the new verifier from the user-supplied password using a fresh salt.
+7. Update via compare-and-swap or an equivalent transaction.
+8. Confirm `credential_version` has not changed before issuing a session.
+9. Apply MFA/risk policies and safe logging just like normal login flows.
 
-Nếu account không tồn tại, dùng phản hồi chung và biện pháp dummy verify được hiệu chỉnh để giảm account enumeration. Dummy verify cũng tiêu thụ KDF capacity, vì vậy phải tính vào admission control và benchmark.
+When an account does not exist, use generic responses and calibrated dummy verification to reduce account enumeration. Dummy verification also consumes KDF capacity, so it must be accounted for in admission control and benchmarks.
 
-## 7. Pseudocode cho service
+## 7. Service Pseudocode
 
-Ví dụ sau mô tả logic service độc lập với framework. Các hàm database và KDF là interface giả định; cần thay bằng thư viện đã được kiểm duyệt và adapter đang dùng trong hệ thống.
+The following example illustrates framework-independent service logic. Database and KDF functions are hypothetical interfaces; replace them with vetted libraries and adapters used in your system.
 
 ```python
 def authenticate(account_name, password):
@@ -243,20 +243,20 @@ def authenticate(account_name, password):
     return complete_login_with_mfa_policy(row.account_id, risk_result)
 ```
 
-Pseudocode này không phải mã triển khai hoàn chỉnh. Trong production, việc kiểm tra version và tạo session cần được thiết kế cùng transaction/session store để không có khoảng đua giữa lần kiểm tra cuối và phát hành session. Nếu hệ thống không thể bảo đảm điều đó, phải định nghĩa rõ giới hạn chấp nhận và cơ chế thu hồi session ngay sau password change.
+This pseudocode is not a complete production implementation. In production, version checks and session creation must be designed alongside the transaction/session store so no race window exists between the final check and session issuance. If the system cannot guarantee that, define explicit acceptance bounds and immediate session revocation mechanisms upon password change.
 
-Không giữ password trong object dùng chung, cache, queue hoặc log. Giải phóng/giảm thời gian tồn tại của buffer theo khả năng của runtime và thư viện; không tuyên bố rằng ngôn ngữ có garbage collection bảo đảm xóa sạch mọi bản sao trong bộ nhớ.
+Do not retain passwords in shared objects, caches, queues, or logs. Release or minimize buffer lifetimes according to runtime and library capabilities; do not claim that garbage-collected languages guarantee wiping every copy from memory.
 
-## 8. Compare-and-swap và xử lý race condition
+## 8. Compare-and-Swap and Race Condition Handling
 
-Race condition quan trọng nhất xảy ra khi hai thao tác cùng thay đổi credential:
+The most critical race condition happens when two operations modify a credential concurrently:
 
-- Request A đọc bcrypt verifier và bắt đầu verify.
-- Request B reset mật khẩu, ghi verifier mới và tăng `credential_version`.
-- Request A xác minh xong rồi tạo Argon2id verifier từ mật khẩu cũ.
-- Nếu A ghi đè vô điều kiện, password reset của B bị mất.
+- Request A reads a bcrypt verifier and starts verifying.
+- Request B resets the password, writes a new verifier, and increments `credential_version`.
+- Request A finishes verifying and builds an Argon2id verifier from the old password.
+- If A overwrites unconditionally, B's password reset is lost.
 
-Cần dùng optimistic concurrency. Ví dụ cập nhật verifier:
+Optimistic concurrency is required. Example verifier update:
 
 ```sql
 UPDATE account_credentials
@@ -269,129 +269,129 @@ WHERE account_id = :account_id
   AND hash_revision = :expected_hash_revision;
 ```
 
-Nếu số dòng cập nhật là 1, rehash thành công. Nếu là 0, một thao tác khác đã thay đổi bản ghi hoặc version. Không retry bằng cách ghi đè. Đọc lại bản ghi và phân biệt:
+If 1 row is updated, the rehash succeeded. If 0, another operation changed the record or version. Do not retry by overwriting. Re-read the record and distinguish:
 
-- `credential_version` đổi: mật khẩu đã đổi/reset hoặc credential bị thu hồi; request đăng nhập cũ phải bị từ chối.
-- Chỉ `hash_revision` đổi: một request khác có thể đã rehash cùng verifier; xác minh trạng thái mới và tiếp tục theo quy tắc an toàn.
-- Bản ghi không còn tồn tại hoặc bị khóa: xử lý như login failure hoặc trạng thái tài khoản không cho phép.
+- `credential_version` changed: the password was changed/reset or the credential was revoked; the stale login request must be rejected.
+- Only `hash_revision` changed: another request may have already rehashed the same verifier; verify the new state and proceed per safe rules.
+- Record no longer exists or is locked: handle as a login failure or disallowed account state.
 
-Luồng password change/reset phải cập nhật verifier và tăng `credential_version` trong cùng transaction. Session validation phải so sánh version theo chính sách để các session cũ bị vô hiệu hóa khi cần.
+Password change/reset flows must update the verifier and increment `credential_version` in the same transaction. Session validation must compare versions per policy so old sessions are invalidated when required.
 
-## 9. Những trường hợp legacy cần xử lý riêng
+## 9. Legacy Cases Requiring Special Handling
 
-### Bcrypt và giới hạn đầu vào
+### Bcrypt and Input Length Limits
 
-Nhiều triển khai bcrypt chỉ xử lý tối đa 72 byte đầu vào. Hành vi với phần vượt giới hạn phụ thuộc thư viện và phiên bản: có thư viện từ chối, có thư viện cắt bớt. Inventory phải xác định chính xác semantics lịch sử.
+Many bcrypt implementations process at most 72 bytes of input. Behavior beyond that limit depends on the library and version: some reject, some truncate. Inventory must determine exact historical semantics.
 
-Nếu verifier cũ được tạo bằng cách cắt input ở 72 byte, một lần verify thành công không chứng minh phần sau byte thứ 72 là đúng. Không tự động rehash toàn bộ chuỗi mà người dùng vừa gửi sang Argon2id, vì phần hậu tố có thể chưa từng được xác thực. Đưa trường hợp này vào RESET_REQUIRED hoặc yêu cầu người dùng thiết lập mật khẩu mới qua quy trình xác minh danh tính an toàn.
+If an older verifier was created by truncating input at 72 bytes, a successful verification does not prove the portion after byte 72 is correct. Do not automatically rehash the full submitted string into Argon2id, because the suffix may never have been verified. Route this case to `RESET_REQUIRED` or require the user to set a new password via a secure identity-verification workflow.
 
-### Unicode và normalization
+### Unicode and Normalization
 
-Verifier cũ phải được xác minh với cùng encoding và normalization semantics đã dùng khi tạo nó. Không thay đổi trim, case folding, Unicode normalization hoặc cách đếm byte giữa chừng. Nếu không thể tái tạo semantics lịch sử, yêu cầu reset có kiểm soát thay vì âm thầm biến đổi mật khẩu.
+Legacy verifiers must be verified with the exact encoding and normalization semantics used when they were created. Do not alter trimming, case folding, Unicode normalization, or byte counting mid-stream. If historical semantics cannot be reproduced, require a controlled reset rather than silently transforming passwords.
 
-### PBKDF2 và profile cũ
+### PBKDF2 and Older Profiles
 
-Đảm bảo adapter nhận đúng PRF, iteration count và output length được lưu. Tham số từ verifier cần được giới hạn trước khi chạy. Sau khi verify thành công, có thể tạo verifier Argon2id mục tiêu. Không suy ra rằng một số vòng lặp cụ thể tương đương với cost của Argon2id hoặc bcrypt.
+Ensure the adapter picks up the exact stored PRF, iteration count, and output length. Parameters read from the verifier must be bounded before execution. After successful verification, the target Argon2id verifier can be generated. Never assume a specific iteration count equals an Argon2id or bcrypt cost.
 
-### scrypt và giới hạn bộ nhớ
+### scrypt and Memory Limits
 
-Với scrypt, adapter cần đọc đúng N, r, p và giới hạn bộ nhớ mà thư viện hỗ trợ. Kiểm tra N có dạng hợp lệ theo yêu cầu thuật toán, tránh tràn số khi tính chi phí và áp giới hạn bộ nhớ trước khi cấp phát. Không cho phép tham số tùy ý trong verifier quyết định mức RAM tối đa của worker đăng nhập.
+For scrypt, the adapter must read `N`, `r`, `p`, and library-supported memory limits accurately. Verify `N` has a valid power-of-two form per algorithm rules, prevent integer overflow when computing cost, and enforce memory limits before allocation. Never let arbitrary parameters inside a verifier dictate the maximum RAM of login workers.
 
-### Pepper và key rotation
+### Pepper and Key Rotation
 
-Nếu verifier cũ dùng pepper, dịch vụ phải có khả năng truy cập đúng phiên bản khóa để verify. Metadata chỉ lưu key identifier/version; khóa thực tế ở KMS/HSM. Rehash sang profile mới cần dùng quy trình pepper hiện hành đã phê duyệt. Nếu khóa cũ không còn truy cập được, không thể giả định verifier có thể xác minh; chuyển tài khoản sang recovery/reset theo incident hoặc key recovery policy.
+If legacy verifiers used pepper, the service must be able to access the exact key version to verify. Metadata stores only the key identifier/version; the actual key resides in KMS/HSM. Rehashing to the new profile must follow the currently approved pepper workflow. If an old key is no longer accessible, do not assume the verifier can still be verified; transition affected accounts to recovery/reset per incident or key-recovery policy.
 
-### Verifier lỗi hoặc không nhận diện
+### Corrupted or Unrecognized Verifiers
 
-Không thử lần lượt mọi thuật toán với cùng chuỗi. Từ chối format ngoài allowlist, ghi sự kiện không nhạy cảm, đưa bản ghi vào work queue điều tra và áp dụng recovery theo policy. Phân biệt lỗi dữ liệu với lỗi KMS hoặc lỗi thư viện để tránh reset người dùng hàng loạt khi sự cố phụ thuộc hạ tầng.
+Never try every algorithm sequentially against the same string. Reject formats outside the allowlist, log a non-sensitive event, route the record into an investigation work queue, and apply recovery per policy. Distinguish data errors from KMS or library errors to avoid mass-resetting users during infrastructure outages.
 
-## 10. Inventory và migration work queue
+## 10. Inventory and Migration Work Queue
 
-Trước rollout, tạo snapshot inventory với thời điểm, nguồn dữ liệu và cohort. Không xuất verifier đầy đủ. Có thể tổng hợp theo profile:
+Before rollout, take an inventory snapshot with timestamp, data source, and cohorts. Never export full verifiers. Summarize by profile:
 
-| Profile | Số tài khoản ban đầu | Trạng thái mục tiêu |
+| Profile | Initial account count | Target state |
 |---|---:|---|
-| Argon2id legacy | 350.000 | Rehash nếu tham số chưa đạt |
-| bcrypt | 100.000 | Verify-only, rehash khi login thành công |
-| PBKDF2 | 30.000 | Verify-only, rehash khi login thành công |
-| scrypt | 20.000 | Verify-only, rehash khi login thành công |
-| Argon2id target | 0 | Profile mới |
-| Invalid/unknown | Đếm qua validation job | Điều tra hoặc reset theo policy |
+| Argon2id legacy | 350,000 | Rehash if parameters fall below target |
+| bcrypt | 100,000 | Verify-only, rehash on successful login |
+| PBKDF2 | 30,000 | Verify-only, rehash on successful login |
+| scrypt | 20,000 | Verify-only, rehash on successful login |
+| Argon2id target | 0 | New profile |
+| Invalid/unknown | Counted via validation job | Investigate or reset per policy |
 
-Work queue chỉ nên lưu account reference giả danh, lý do, trạng thái, thời điểm và owner. Không lưu mật khẩu, verifier hoặc token reset. Phân quyền queue và audit truy cập vì ngay cả account reference cũng có thể là dữ liệu nhạy cảm.
+Work queues should store only pseudonymous account references, reason, status, timestamp, and owner. Never store passwords, verifiers, or reset tokens. Restrict queue permissions and audit access because even account references can be sensitive data.
 
-Một tài khoản có thể thay đổi cohort khi được reset hoặc rehash. Snapshot ban đầu cần bất biến để tính tiến độ so với mẫu số cố định; inventory hiện tại cần phản ánh trạng thái mới nhất. Báo cáo cả hai để tránh mẫu số thay đổi khiến tỷ lệ migration gây hiểu nhầm.
+An account may change cohorts when reset or rehashed. The initial snapshot must remain immutable to measure progress against a fixed denominator; current inventory must reflect the latest state. Report both so shifting denominators do not produce misleading migration rates.
 
-## 11. Các bước triển khai project
+## 11. Project Implementation Steps
 
-### Bước A — Khảo sát và chốt baseline
+### Step A — Survey and Lock Baseline
 
-- Thu thập inventory theo thuật toán, phiên bản và tham số.
-- Xác minh thư viện, runtime, định dạng và hành vi input lịch sử.
-- Xác định profile mục tiêu từ baseline bảo mật đã phê duyệt.
-- Benchmark hash và verify trên phần cứng production tương đương.
-- Ước lượng RAM/CPU ở tải đỉnh, concurrency, queue và dummy verify.
-- Chốt thời hạn legacy verify-only và điều kiện reset.
+- Gather inventory by algorithm, version, and parameters.
+- Verify libraries, runtimes, formats, and historical input behaviors.
+- Determine the target profile from the approved security baseline.
+- Benchmark hash generation and verification on production-equivalent hardware.
+- Estimate RAM/CPU at peak load, concurrency, queuing, and dummy verification.
+- Finalize legacy verify-only deadlines and reset conditions.
 
-**Đầu ra:** inventory snapshot, profile registry draft, threat model và capacity report.
+**Outputs:** inventory snapshot, draft profile registry, threat model, and capacity report.
 
-### Bước B — Xây adapter xác minh
+### Step B — Build Verification Adapters
 
-- Viết adapter riêng cho Argon2id, bcrypt, scrypt và PBKDF2.
-- Kiểm thử positive/negative verification bằng fixture tổng hợp.
-- Parse format với allowlist và giới hạn tài nguyên.
-- Bảo đảm mỗi adapter giữ đúng semantics input lịch sử.
-- Thêm kiểm thử verifier hỏng, thuật toán lạ và tham số quá lớn.
-- Định nghĩa sự kiện audit không chứa secret.
+- Write separate adapters for Argon2id, bcrypt, scrypt, and PBKDF2.
+- Run positive/negative verification tests using synthetic fixtures.
+- Parse formats using allowlists and resource bounds.
+- Ensure every adapter preserves exact historical input semantics.
+- Add tests for corrupted verifiers, unknown algorithms, and oversized parameters.
+- Define audit events without secrets.
 
-**Đầu ra:** verifier adapter, parser tests và tài liệu compatibility.
+**Outputs:** verifier adapters, parser tests, and compatibility documentation.
 
-### Bước C — Tạo mới theo profile mục tiêu
+### Step C — Create New Verifiers with Target Profile
 
-- Chuyển đăng ký, đổi mật khẩu và reset sang profile Argon2id mục tiêu.
-- Sinh salt mới bằng CSPRNG cho từng verifier.
-- Ghi metadata version để nhận diện profile.
-- Giữ khả năng verify legacy theo allowlist trong giai đoạn migration.
-- Thêm test bảo đảm không có code path tạo verifier legacy mới.
+- Switch registration, password change, and reset to the target Argon2id profile.
+- Generate a fresh salt via CSPRNG for every verifier.
+- Write version metadata to identify the profile.
+- Maintain legacy verification per allowlist during migration.
+- Add tests ensuring no code path creates new legacy verifiers.
 
-**Đầu ra:** write path mới và test xác nhận không phát sinh verifier cũ.
+**Outputs:** new write path and tests confirming zero new legacy verifiers.
 
-### Bước D — Thêm rehash-on-login
+### Step D — Add Rehash-on-Login
 
-- Gọi `needs_rehash` sau khi verify thành công.
-- Tạo verifier mới từ password vừa xác minh.
-- Cập nhật bằng CAS với `credential_version` và `hash_revision`.
-- Xử lý conflict, password reset đồng thời và hai login cùng rehash.
-- Kiểm tra version trước khi phát hành session.
-- Ghi metric kết quả và latency rehash riêng.
+- Call `needs_rehash` after successful verification.
+- Generate a new verifier from the verified password.
+- Update via CAS using `credential_version` and `hash_revision`.
+- Handle conflicts, concurrent password resets, and two logins rehashing simultaneously.
+- Check version before issuing sessions.
+- Emit separate metrics for rehash outcomes and latency.
 
-**Đầu ra:** login flow mới, concurrency tests và telemetry.
+**Outputs:** updated login flow, concurrency tests, and telemetry.
 
-### Bước E — Rollout theo giai đoạn
+### Step E — Phased Rollout
 
-- Bật ở staging với dữ liệu tổng hợp.
-- Chạy canary trên nhóm nội bộ và cohort nhỏ.
-- Tăng dần tỷ lệ sau khi các gate đạt.
-- Theo dõi login success, KDF p95/p99, CPU/RAM, queue, timeout và rehash outcomes.
-- Dừng rollout khi lỗi xác minh, latency hoặc memory pressure vượt ngưỡng đã phê duyệt.
-- Duy trì verify-only cho legacy profiles còn được phép.
+- Enable in staging with synthetic data.
+- Run canary on internal accounts and small cohorts.
+- Ramp percentages as gates pass.
+- Monitor login success, KDF p95/p99, CPU/RAM, queues, timeouts, and rehash outcomes.
+- Halt rollout if verification errors, latency, or memory pressure exceed approved thresholds.
+- Maintain verify-only for permitted legacy profiles.
 
-**Đầu ra:** rollout report và quyết định tiếp tục/dừng theo từng giai đoạn.
+**Outputs:** rollout report and go/no-go decisions per stage.
 
-### Bước F — Xử lý cohort còn lại và đóng migration
+### Step F — Handle Remaining Cohorts and Close Migration
 
-- Xác định số tài khoản dormant theo snapshot và thời gian không hoạt động.
-- Thông báo và yêu cầu reset theo thời hạn đã phê duyệt.
-- Xử lý verifier invalid/unknown bằng recovery flow.
-- Đối chiếu inventory và event stream để xác nhận tiến độ.
-- Loại profile cũ khỏi allowlist verify sau khi đạt tiêu chí retire.
-- Lưu evidence và đóng các action item.
+- Identify dormant accounts via snapshot and inactivity duration.
+- Notify and require resets according to approved deadlines.
+- Handle invalid/unknown verifiers via the recovery flow.
+- Reconcile inventory and event streams to confirm progress.
+- Remove legacy profiles from the verify allowlist once retirement criteria are met.
+- Archive evidence and close action items.
 
-**Đầu ra:** migration closure report và danh sách ngoại lệ còn hiệu lực.
+**Outputs:** migration closure report and list of remaining active exceptions.
 
-## 12. SQL kiểm tra tiến độ
+## 12. SQL for Tracking Progress
 
-Giả sử hệ thống có bảng inventory tổng hợp `credential_inventory_snapshot` với các trường profile, trạng thái và thời điểm chụp. Truy vấn sau minh họa cách tính số lượng theo profile, không truy xuất verifier:
+Assume the system has an aggregated inventory table `credential_inventory_snapshot` with profile, state, and snapshot timestamp fields. The query below illustrates counting by profile without retrieving verifiers:
 
 ```sql
 SELECT
@@ -405,7 +405,7 @@ GROUP BY snapshot_id, verifier_profile, migration_state
 ORDER BY verifier_profile, migration_state;
 ```
 
-Để tính tỷ lệ đã nâng cấp trong cohort ban đầu, cần xác định tập tài khoản đủ điều kiện tại thời điểm bắt đầu và đối chiếu với trạng thái hiện tại:
+To calculate the upgraded percentage within the initial cohort, identify the eligible set of accounts at start and compare against current state:
 
 ```sql
 SELECT
@@ -419,134 +419,134 @@ WHERE baseline_snapshot = :baseline_snapshot
   AND eligible_at_start = TRUE;
 ```
 
-Đây là schema minh họa. Nếu tài khoản bị xóa, hợp nhất hoặc vô hiệu hóa trong kỳ, định nghĩa denominator cần nêu rõ cách xử lý. Báo cáo riêng số tài khoản đã xóa/đóng và số tài khoản reset bắt buộc để không làm đẹp tỷ lệ migration bằng cách âm thầm bỏ cohort khó xử lý.
+This is an illustrative schema. If accounts are deleted, merged, or disabled during the period, the denominator definition must state how they are handled. Report deleted/closed accounts and forced-reset accounts separately rather than inflating migration percentages by silently dropping hard-to-migrate cohorts.
 
-## 13. Metrics và cảnh báo
+## 13. Metrics and Alerting
 
-Nên phân biệt số lần thử, số tài khoản và số verifier. Một tài khoản có thể đăng nhập nhiều lần và tạo nhiều event; số event không phải số tài khoản đã nâng cấp.
+Distinguish attempt counts, account counts, and verifier counts. One account can log in repeatedly and emit many events; event count does not equal upgraded accounts.
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `password_verify_total{profile,outcome}` | Số lần verify theo profile và kết quả |
-| `password_rehash_total{from_profile,to_profile,outcome}` | Số lần rehash thành công, thất bại hoặc conflict |
-| `password_rehash_duration_seconds` | Thời gian tạo và lưu verifier mới |
-| `password_verifier_profile_accounts` | Số tài khoản theo profile trong snapshot/inventory |
-| `password_legacy_accounts_remaining` | Số tài khoản còn profile legacy |
-| `password_reset_required_accounts` | Số tài khoản cần reset theo policy |
-| `auth_kdf_queue_wait_seconds` | Thời gian chờ admission/worker |
-| `auth_kdf_verify_duration_seconds` | Thời gian verify KDF |
-| `auth_login_failure_total{reason_class}` | Lỗi đăng nhập theo nhóm lý do an toàn |
+| `password_verify_total{profile,outcome}` | Verification counts by profile and outcome |
+| `password_rehash_total{from_profile,to_profile,outcome}` | Rehash counts for success, failure, or conflict |
+| `password_rehash_duration_seconds` | Time to generate and store new verifier |
+| `password_verifier_profile_accounts` | Account counts by profile in snapshots/inventory |
+| `password_legacy_accounts_remaining` | Accounts still holding legacy profiles |
+| `password_reset_required_accounts` | Accounts requiring reset per policy |
+| `auth_kdf_queue_wait_seconds` | Admission/worker queue wait time |
+| `auth_kdf_verify_duration_seconds` | KDF verification duration |
+| `auth_login_failure_total{reason_class}` | Login errors by safe reason category |
 
-Không thêm account ID, email, IP, salt, verifier hoặc token vào metric label. Những giá trị có cardinality cao chỉ được xử lý trong log điều tra có phân quyền và retention phù hợp; ưu tiên định danh giả danh.
+Never add account IDs, emails, IPs, salts, verifiers, or tokens to metric labels. High-cardinality values should only be handled in access-controlled investigative logs with appropriate retention; prefer pseudonymous identifiers.
 
-Cảnh báo nên tập trung vào:
+Alerts should focus on:
 
-- Tỷ lệ verify error tăng sau rollout.
-- p95/p99 KDF hoặc queue wait vượt SLO.
-- CPU/RAM pressure và số lần admission reject tăng.
-- Rehash conflict hoặc failure vượt baseline.
-- Legacy cohort không giảm theo xu hướng dự kiến.
-- Parser reject tăng đột biến hoặc xuất hiện profile không nhận diện.
-- Tài khoản RESET_REQUIRED tồn đọng quá thời hạn.
+- Increases in verification error rates after rollout.
+- KDF p95/p99 or queue wait breaching SLO.
+- Rising CPU/RAM pressure and admission rejections.
+- Rehash conflicts or failures exceeding baseline.
+- Legacy cohort failing to shrink at the expected trend.
+- Spikes in parser rejections or appearance of unrecognized profiles.
+- `RESET_REQUIRED` accounts lingering past deadline.
 
-## 14. Test matrix
+## 14. Test Matrix
 
-Dùng fixture password giả, salt ngẫu nhiên và verifier tổng hợp. Không dùng mật khẩu khách hàng thật hoặc dump production.
+Use synthetic password fixtures, random salts, and synthetic verifiers. Never use real customer passwords or production dumps.
 
-| ID | Trường hợp | Kết quả mong đợi |
+| ID | Case | Expected result |
 |---|---|---|
-| RM-01 | Verify Argon2id target đúng password | Thành công, không rehash |
-| RM-02 | Verify Argon2id legacy đúng password | Thành công và rehash nếu policy yêu cầu |
-| RM-03 | Verify bcrypt đúng password | Thành công, tạo Argon2id sau verify |
-| RM-04 | Verify PBKDF2 đúng password | Thành công, tạo Argon2id sau verify |
-| RM-05 | Sai password với verifier legacy | Thất bại, không thay verifier |
-| RM-06 | Username không tồn tại | Phản hồi chung, dummy work có giới hạn |
-| RM-07 | Verifier có thuật toán không allowlist | Từ chối an toàn, ghi event |
-| RM-08 | Verifier có tham số memory/iteration quá lớn | Parser từ chối trước khi cấp phát KDF |
-| RM-09 | Verifier format hỏng | Không fallback thử nhiều thuật toán |
-| RM-10 | Salt mới cho mỗi lần tạo verifier | Không tái sử dụng salt |
-| RM-11 | Hai login cùng rehash | Một CAS thắng; request còn lại xử lý conflict an toàn |
-| RM-12 | Reset password xảy ra giữa verify và CAS | Rehash cũ không ghi đè password mới |
-| RM-13 | Password change xảy ra trước session issue | Credential version mismatch làm login cũ bị từ chối |
-| RM-14 | Password dài hơn 72 byte với bcrypt legacy truncate | Không tự động rehash chuỗi chưa được xác minh đầy đủ; chuyển reset |
-| RM-15 | Unicode password với legacy normalization | Verify giữ đúng semantics lịch sử |
-| RM-16 | KMS không truy cập được khi verifier dùng pepper | Lỗi được phân loại; không fallback lộ secret |
-| RM-17 | Rehash write thất bại sau verify | Không làm login thành công phụ thuộc vào ghi hash nếu policy cho phép; metric/alert được ghi và retry theo quy tắc |
-| RM-18 | Log login success/failure | Không có password, verifier, salt, pepper hoặc token |
-| RM-19 | Legacy profile đã retired | Không còn verify; recovery/reset theo policy |
-| RM-20 | Rollback application version | Bản ứng dụng rollback vẫn hiểu verifier đã được tạo trong rollout hoặc có kế hoạch tương thích |
-| RM-21 | Verify scrypt legacy với N/r/p và memory limit hợp lệ | Thành công theo adapter; tham số vượt giới hạn bị từ chối trước khi cấp phát |
+| RM-01 | Verify target Argon2id with correct password | Succeeds, no rehash |
+| RM-02 | Verify legacy Argon2id with correct password | Succeeds and rehashes if policy requires |
+| RM-03 | Verify bcrypt with correct password | Succeeds, creates Argon2id after verification |
+| RM-04 | Verify PBKDF2 with correct password | Succeeds, creates Argon2id after verification |
+| RM-05 | Wrong password against legacy verifier | Fails, verifier unchanged |
+| RM-06 | Non-existent username | Generic response, bounded dummy work |
+| RM-07 | Verifier with non-allowlisted algorithm | Safely rejected, event recorded |
+| RM-08 | Verifier with oversized memory/iteration parameters | Parser rejects before KDF allocation |
+| RM-09 | Corrupted verifier format | No fallback trying multiple algorithms |
+| RM-10 | Fresh salt per verifier creation | Salts never reused |
+| RM-11 | Two concurrent logins rehashing | One CAS wins; the other handles conflict safely |
+| RM-12 | Password reset occurs between verify and CAS | Stale rehash does not overwrite new password |
+| RM-13 | Password change occurs before session issuance | Credential version mismatch rejects old login |
+| RM-14 | Password over 72 bytes with truncated legacy bcrypt | Does not auto-rehash unverified suffix; routes to reset |
+| RM-15 | Unicode password with legacy normalization | Verification preserves exact historical semantics |
+| RM-16 | KMS unreachable when verifier uses pepper | Error classified; no fallback omitting secret |
+| RM-17 | Rehash write fails after verify | Does not block login on hash write if policy allows; metric/alert logged and retried per rules |
+| RM-18 | Login success/failure logs | Contains no passwords, verifiers, salts, peppers, or tokens |
+| RM-19 | Retired legacy profile | No longer verified; recovery/reset per policy |
+| RM-20 | Application version rollback | Rolled-back version still understands verifiers created during rollout or has a compatibility plan |
+| RM-21 | Verify legacy scrypt with valid N/r/p and memory limit | Succeeds per adapter; out-of-bounds parameters rejected prior to allocation |
 
-Đối với RM-17, quyết định có tiếp tục cấp session khi rehash write lỗi phải được xác định trong policy. Thông thường, nếu password đã verify thành công và credential version vẫn nguyên vẹn, có thể cho đăng nhập tiếp tục trong khi ghi nhận lỗi nâng cấp; nếu lỗi liên quan đến tính toàn vẹn hoặc không thể xác nhận trạng thái credential, phải từ chối theo thiết kế an toàn. Không để một lỗi ghi rehash tạo ra vòng lặp retry KDF không giới hạn.
+For RM-17, the decision on whether to issue a session when a rehash write fails must be defined in policy. Typically, if the password verified successfully and `credential_version` remains intact, login can proceed while logging the upgrade failure; if the error involves integrity or inability to confirm credential state, fail closed per safe design. Never let a rehash write error trigger an unbounded KDF retry loop.
 
-## 15. Kế hoạch rollout, stop và rollback
+## 15. Rollout, Stop, and Rollback Plan
 
-Mỗi giai đoạn cần có người chịu trách nhiệm, thời lượng quan sát và ngưỡng quyết định.
+Every stage needs an accountable owner, observation window, and decision thresholds.
 
-| Giai đoạn | Phạm vi | Điều kiện tiếp tục |
+| Stage | Scope | Advancement criteria |
 |---|---|---|
-| Lab | Fixture tổng hợp | Adapter, parser, CAS và test matrix đạt |
-| Staging | Dữ liệu giả lập tải production | KDF latency, memory và login behavior đạt mục tiêu |
-| Internal | Tài khoản nhân viên thử nghiệm | Không có lỗi nghiêm trọng, hỗ trợ reset hoạt động |
-| Canary | Cohort nhỏ được kiểm soát | Error rate, p95/p99, queue và rehash success ổn định |
-| Progressive | Tăng dần cohort | Không có regression hoặc false positive không xử lý được |
-| General | Toàn bộ luồng tạo verifier mới | Mọi instance dùng target profile; legacy chỉ verify trong thời hạn |
+| Lab | Synthetic fixtures | Adapters, parsers, CAS, and test matrix pass |
+| Staging | Synthetic production-like load | KDF latency, memory, and login behavior meet targets |
+| Internal | Test employee accounts | No critical defects, reset support works |
+| Canary | Small controlled cohort | Error rate, p95/p99, queues, and rehash success remain stable |
+| Progressive | Gradually expand cohorts | No regressions or unmanageable false positives |
+| General | All new verifier write paths | All instances use target profile; legacy verify-only within window |
 
-### Điều kiện dừng
+### Stop Conditions
 
-Dừng tăng tỷ lệ rollout nếu:
+Halt rollout expansion if:
 
-- Login success rate giảm bất thường so với baseline.
-- KDF latency hoặc queue wait vượt ngưỡng.
-- Memory pressure, OOM hoặc timeout tăng.
-- Parser reject tăng bất thường do format không tương thích.
-- CAS conflict tăng mạnh hoặc phát hiện ghi đè credential.
-- KMS/pepper dependency không ổn định.
-- Hỗ trợ người dùng không xử lý được reset hoặc login failure.
+- Login success rate drops abnormally compared to baseline.
+- KDF latency or queue wait breaches thresholds.
+- Memory pressure, OOMs, or timeouts increase.
+- Parser rejections surge unexpectedly due to incompatible formats.
+- CAS conflicts spike sharply or credential overwrites are detected.
+- KMS/pepper dependencies become unstable.
+- User support cannot handle resets or login failures.
 
 ### Rollback
 
-Rollback ứng dụng phải giữ khả năng xác minh các verifier đã tạo. Trước rollout, xác nhận phiên bản cũ có thể parse/verify target format hoặc có kế hoạch triển khai tương thích. Không khôi phục backup cũ đè lên verifier mới nếu sẽ làm mất password change/reset sau thời điểm backup.
+Application rollback must preserve the ability to verify already-created verifiers. Prior to rollout, confirm that the older version can parse/verify the target format or has a compatibility deployment plan. Never restore an old backup over newer verifiers if doing so would wipe out password changes/resets since the backup.
 
-Có thể dừng tạo verifier mới trong khi giữ verify cho profile target nếu profile đó vẫn an toàn. Nếu target profile bị phát hiện có vấn đề bảo mật, quyết định chuyển sang profile an toàn khác cần được phê duyệt khẩn cấp; không tự động quay lại profile yếu đã bị retire.
+You can disable creating new verifiers while retaining verification for the target profile if that profile remains secure. If a security flaw is discovered in the target profile, switching to another secure profile requires emergency approval; never automatically revert to a retired weak profile.
 
-## 16. Xử lý tài khoản dormant
+## 16. Handling Dormant Accounts
 
-Rehash-on-login không chạm đến tài khoản không đăng nhập. Đặt chính sách cụ thể theo rủi ro và vòng đời:
+Rehash-on-login never touches accounts that do not log in. Define explicit policies based on risk and lifecycle:
 
-- Giữ verify legacy trong một khoảng thời gian có giới hạn nếu profile còn được chấp nhận.
-- Gửi thông báo qua kênh đã xác minh trước thời điểm retire.
-- Khi người dùng đăng nhập lại sau thời hạn, yêu cầu reset bằng recovery flow an toàn nếu verifier cũ đã bị retire.
-- Với tài khoản có rủi ro compromise, áp dụng reset có mục tiêu sớm hơn.
-- Với tài khoản đóng hoặc hết vòng đời, xóa/vô hiệu hóa theo chính sách retention và privacy.
-- Theo dõi tỷ lệ thông báo thất bại, reset completion và support request.
+- Retain legacy verification for a bounded window while the profile remains acceptable.
+- Send notices through verified channels prior to retirement dates.
+- When users return after the deadline, require a reset via a secure recovery flow if the old verifier is retired.
+- For accounts with compromise risk, apply targeted resets sooner.
+- For closed or end-of-lifecycle accounts, purge/disable per retention and privacy policies.
+- Monitor notification delivery failures, reset completion rates, and support requests.
 
-Không ép reset mọi tài khoản chỉ vì migration chậm nếu chưa có đánh giá tác động. Đồng thời, không kéo dài legacy verify vô thời hạn mà không có người phê duyệt rủi ro.
+Do not force-reset all accounts merely because migration is slow without assessing impact. Equally, do not extend legacy verification indefinitely without a formal risk sign-off.
 
-## 17. Tiêu chí nghiệm thu
+## 17. Acceptance Criteria
 
-Project được xem là đạt về mặt kỹ thuật khi có bằng chứng cho tất cả điều kiện sau:
+The project passes technically when evidence supports all of the following:
 
-- [ ] Inventory ban đầu có snapshot ID, thời điểm và số lượng theo profile.
-- [ ] Profile mục tiêu có nguồn phê duyệt và benchmark trên môi trường đại diện.
-- [ ] Verifier parser có allowlist và giới hạn tài nguyên.
-- [ ] Adapter verify được tất cả profile legacy còn được phép.
-- [ ] Đăng ký, đổi mật khẩu và reset tạo verifier target.
-- [ ] Rehash chỉ diễn ra sau verify thành công.
-- [ ] Mỗi verifier mới có salt mới được sinh bằng CSPRNG.
-- [ ] CAS bảo vệ rehash khỏi reset/password change đồng thời.
-- [ ] Credential version được kiểm tra trước khi phát hành session.
-- [ ] Bcrypt 72-byte semantics và Unicode legacy đã có quyết định tương thích.
-- [ ] Không có mật khẩu, verifier đầy đủ, salt, pepper hoặc token trong log/metric.
-- [ ] Dashboard theo dõi profile, rehash, lỗi, latency, queue và legacy backlog.
-- [ ] Rollout gates, stop conditions và rollback đã được diễn tập.
-- [ ] Dormant accounts và invalid verifiers có recovery plan.
-- [ ] Legacy profile có tiêu chí retire, deadline, owner và bằng chứng xác nhận.
-- [ ] Migration closure report đối chiếu snapshot ban đầu với trạng thái cuối.
+- [ ] Initial inventory has a snapshot ID, timestamp, and counts by profile.
+- [ ] Target profile has approved sources and benchmarks in a representative environment.
+- [ ] Verifier parser enforces an allowlist and resource bounds.
+- [ ] Adapters verify all still-permitted legacy profiles.
+- [ ] Registration, password change, and reset create target verifiers.
+- [ ] Rehashing occurs only after successful verification.
+- [ ] Every new verifier has a fresh CSPRNG-generated salt.
+- [ ] CAS protects rehashing against concurrent resets/password changes.
+- [ ] Credential version is verified prior to issuing sessions.
+- [ ] Bcrypt 72-byte semantics and legacy Unicode have documented compatibility decisions.
+- [ ] No passwords, full verifiers, salts, peppers, or tokens appear in logs/metrics.
+- [ ] Dashboards monitor profiles, rehashes, errors, latency, queues, and legacy backlogs.
+- [ ] Rollout gates, stop conditions, and rollbacks have been rehearsed.
+- [ ] Dormant accounts and invalid verifiers have recovery plans.
+- [ ] Legacy profiles have retirement criteria, deadlines, owners, and verification evidence.
+- [ ] Migration closure report reconciles the initial snapshot with final state.
 
-## 18. Mẫu báo cáo migration
+## 18. Migration Report Template
 
-Dùng mẫu này để bàn giao kết quả cho nhóm bảo mật và vận hành:
+Use this template to hand over results to security and operations teams:
 
 ```text
 Project:
@@ -605,50 +605,49 @@ Closure:
 - Approver:
 ```
 
-Báo cáo chỉ ghi số liệu tổng hợp và tham chiếu evidence có phân quyền. Không đính kèm verifier, salt, password hoặc pepper.
+The report records only aggregated figures and access-controlled evidence references. Never attach verifiers, salts, passwords, or peppers.
 
-## 19. Lỗi thiết kế cần tránh
+## 19. Design Mistakes to Avoid
 
-- **Hash lại chuỗi hash cũ:** không tương đương với việc rehash mật khẩu; người dùng không thể xác minh theo cách dự kiến.
-- **Rehash trước verify:** cho phép dữ liệu không hợp lệ hoặc mật khẩu sai gây thay đổi credential.
-- **Cập nhật không có CAS:** có thể ghi đè password reset hoặc password change.
-- **Dùng một version cho mọi mục đích:** rehash có thể vô tình thu hồi session hoặc ngược lại không thu hồi khi password đã đổi.
-- **Tin tham số trong database:** verifier độc hại có thể gây cạn tài nguyên.
-- **Chỉ hỗ trợ profile mới:** tài khoản legacy không thể đăng nhập trong giai đoạn migration.
-- **Giữ legacy mãi mãi:** bề mặt xác minh cũ không bao giờ được loại bỏ.
-- **Bỏ qua dormant accounts:** tỷ lệ rehash-on-login có thể dừng trước khi đạt mục tiêu.
-- **Bỏ qua bcrypt truncation:** rehash có thể biến một hậu tố chưa được xác minh thành một phần của mật khẩu mới.
-- **Thay đổi Unicode semantics:** người dùng có thể mất khả năng đăng nhập dù nhập cùng chuỗi nhìn thấy.
-- **Để metric chứa định danh hoặc secret:** báo cáo migration trở thành nguồn rò rỉ mới.
-- **Rollback không tương thích format:** phiên bản cũ có thể không xác minh được verifier mới.
+- **Rehashing old hash strings:** not equivalent to rehashing the password; users cannot verify as expected.
+- **Rehashing before verification:** lets invalid data or wrong passwords alter credentials.
+- **Updating without CAS:** can overwrite password resets or password changes.
+- **Using one version for every purpose:** rehashing might unintentionally revoke sessions or fail to revoke when passwords change.
+- **Trusting database parameters:** malicious verifiers can cause resource exhaustion.
+- **Supporting only the new profile:** legacy accounts cannot log in during migration.
+- **Keeping legacy profiles forever:** the old verification attack surface is never retired.
+- **Ignoring dormant accounts:** rehash-on-login rates plateau before hitting target.
+- **Ignoring bcrypt truncation:** rehashing can turn an unverified suffix into part of the new password.
+- **Changing Unicode semantics:** users can lose login access despite typing the same visible string.
+- **Putting identifiers or secrets in metrics:** migration reports become a new leak vector.
+- **Format-incompatible rollbacks:** older application versions may fail to verify newly written verifiers.
 
-## 20. Bài tập cuối project
+## 20. Capstone Project Tasks
 
-Thực hiện các nhiệm vụ sau trên thiết kế hoặc lab application dùng tài khoản giả:
+Complete the following tasks on your design or lab application using synthetic accounts:
 
-1. Tạo inventory gồm Argon2id legacy, bcrypt, scrypt và PBKDF2.
-2. Xây registry chỉ cho phép các profile đã phê duyệt.
-3. Viết adapter verify cho từng profile và parser có giới hạn.
-4. Cấu hình profile Argon2id mục tiêu từ baseline lab đã được phê duyệt.
-5. Thêm rehash-on-login và cập nhật bằng CAS.
-6. Mô phỏng password reset đồng thời với rehash để chứng minh verifier mới không bị ghi đè.
-7. Kiểm thử bcrypt input dài hơn 72 byte theo semantics của thư viện lab.
-8. Kiểm thử Unicode, sai password, verifier lỗi, KMS outage và profile đã retire.
-9. Tạo dashboard tổng hợp tiến độ và hiệu năng.
-10. Viết rollout plan, stop conditions, dormant-account policy và migration closure report.
+1. Create an inventory covering legacy Argon2id, bcrypt, scrypt, and PBKDF2.
+2. Build a registry allowing only approved profiles.
+3. Write verification adapters for each profile and a bounded parser.
+4. Configure the target Argon2id profile from an approved lab baseline.
+5. Add rehash-on-login with CAS updates.
+6. Simulate concurrent password reset and rehash to prove the new verifier is not overwritten.
+7. Test bcrypt inputs longer than 72 bytes per lab library semantics.
+8. Test Unicode, wrong passwords, malformed verifiers, KMS outages, and retired profiles.
+9. Build a dashboard summarizing progress and performance.
+10. Write a rollout plan, stop conditions, dormant-account policy, and migration closure report.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao không thể rehash hàng loạt offline khi chỉ có verifier?
-2. Điều kiện nào cho phép rehash-on-login?
-3. Vì sao cần tách hash revision khỏi credential version?
-4. CAS bảo vệ điều gì khi reset và rehash xảy ra đồng thời?
-5. Khi nào một verifier cần chuyển sang RESET_REQUIRED?
-6. Vì sao bcrypt truncation có thể khiến rehash tự động thay đổi mật khẩu?
-7. Cần kiểm soát gì khi parse tham số từ verifier?
-8. Làm sao xác định migration đã hoàn tất nếu còn tài khoản dormant?
-9. Vì sao rollback cần hiểu verifier format mới?
-10. Bằng chứng nào đủ để retire một profile legacy?
+1. Why can bulk offline rehashing not be done with only verifiers?
+2. What conditions permit rehash-on-login?
+3. Why must `hash_revision` be separated from `credential_version`?
+4. What does CAS protect when reset and rehash happen concurrently?
+5. When should a verifier move to `RESET_REQUIRED`?
+6. Why can bcrypt truncation cause automatic rehashing to change a password?
+7. What checks are required when parsing parameters from a verifier?
+8. How do you determine migration completion if dormant accounts remain?
+9. Why must rollbacks understand new verifier formats?
+10. What evidence suffices to retire a legacy profile?
 
-Thiết kế migration rehash tốt phải duy trì khả năng xác minh trong suốt giai đoạn chuyển đổi, bảo vệ các thay đổi mật khẩu đồng thời và tạo được bằng chứng rằng verifier mới đáp ứng policy. Khi kết hợp rehash-on-login, reset có mục tiêu, versioning, giới hạn KDF và giám sát tiến độ, hệ thống có thể nâng cấp password hashing theo từng cohort mà vẫn giữ luồng đăng nhập an toàn và có thể vận hành.
-
+A sound rehash migration design preserves verification throughout the transition, protects concurrent password changes, and produces evidence that new verifiers comply with policy. By combining rehash-on-login, targeted resets, versioning, KDF bounds, and progress monitoring, a system can upgrade password hashing cohort by cohort while keeping the login flow secure and operable.

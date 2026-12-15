@@ -1,70 +1,70 @@
-# Initialization vector (IV) — Giá trị khởi tạo trong mật mã đối xứng
+# Initialization vector (IV) — Initialization Values in Symmetric Cryptography
 
-## 1. Initialization vector là gì?
+## 1. What is an initialization vector?
 
-**Initialization vector (IV)** là giá trị được cung cấp cùng **khóa mật mã** để khởi tạo trạng thái của một chế độ mã hóa. Đối với nhiều chế độ mã hóa đối xứng, IV giúp các lần mã hóa khác nhau của cùng một dữ liệu bằng cùng khóa tạo ra kết quả khác nhau, hoặc giúp mỗi lần mã hóa sử dụng một luồng mã hóa khác biệt.
+An **initialization vector (IV)** is a value supplied alongside a **cryptographic key** to initialize the state of an encryption mode. In many symmetric encryption modes, the IV ensures that multiple encryptions of the same data under the same key yield different outputs, or ensures each encryption uses a distinct cryptographic stream.
 
-Ví dụ, dịch vụ thanh toán lưu hai bản ghi có cùng nội dung. Nếu dùng AES-GCM với **cùng khóa** và **nonce khác nhau**, bản mã thông thường sẽ khác nhau, và người quan sát không thể chỉ nhìn phần bản mã để kết luận chắc chắn hai bản ghi có cùng nội dung. Nếu dùng lại cùng nonce với cùng khóa AES-GCM, tính bảo mật và khả năng xác thực có thể bị phá vỡ nghiêm trọng.
+For example, a payment service stores two records with identical content. Using AES-GCM with the **same key** and **different nonces**, the resulting ciphertexts normally differ, and an observer inspecting only ciphertext cannot conclude with certainty that the two records share the same content. Reusing the same nonce with the same AES-GCM key can severely break confidentiality and authentication.
 
-Trong thực tế, tài liệu có thể gọi giá trị này là **IV** hoặc **nonce**. Hai tên thường được sử dụng gần nhau, nhưng cách tạo và điều kiện an toàn **phụ thuộc chế độ mã hóa**. Không có một quy tắc “IV phải ngẫu nhiên” áp dụng đúng cho mọi trường hợp.
+In practice, documentation may call this value an **IV** or a **nonce**. The two names are used closely, yet generation rules and safety conditions **depend on the encryption mode**. No single rule like "IVs must be random" fits every scenario.
 
-> **Nguyên tắc quan trọng:** IV thường **không phải bí mật**. Cần bảo vệ **khóa**, đồng thời bảo đảm IV đáp ứng đúng điều kiện của chế độ mã hóa: có chế độ đòi IV **khó dự đoán**, có chế độ đòi nonce/counter **không được lặp với cùng khóa**, và có chế độ yêu cầu cả cấu trúc cụ thể khác.
+> **Core principle:** An IV is usually **not a secret**. Protect the **key**, while ensuring the IV satisfies the encryption mode's exact conditions: some modes require an **unpredictable** IV, some require a nonce/counter that **never repeats under the same key**, and others impose specific structural constraints.
 
-### IV nằm ở đâu trong luồng mã hóa?
+### Where does the IV sit in the encryption flow?
 
 ~~~mermaid
 flowchart TD
-    P[Dữ liệu rõ - plaintext] --> E[Chế độ mã hóa đối xứng]
-    K[Khóa bí mật K] --> E
-    V[IV/nonce phù hợp với mode] --> E
-    A[AAD nếu dùng AEAD] --> E
-    E --> C[Bản mã ciphertext]
-    E --> T[Authentication tag nếu dùng AEAD]
-    C --> S[Lưu hoặc gửi gói dữ liệu]
+    P[Plaintext data] --> E[Symmetric encryption mode]
+    K[Secret key K] --> E
+    V[Mode-appropriate IV/nonce] --> E
+    A[AAD if using AEAD] --> E
+    E --> C[Ciphertext]
+    E --> T[Authentication tag if using AEAD]
+    C --> S[Store or transmit data packet]
     V --> S
     T --> S
-    A --> R[Ngữ cảnh xác thực phải tái tạo khi giải mã]
-    S --> D[Giải mã với K, IV và tag]
+    A --> R[Authentication context to reconstruct on decrypt]
+    S --> D[Decrypt with K, IV, and tag]
     R --> D
 ~~~
 
-Trong hệ thống dùng **AEAD** (Authenticated Encryption with Associated Data), như AES-GCM, IV/nonce là một phần của ngữ cảnh cần thiết để giải mã và xác thực. Tag được tạo dựa trên phép mã hóa, nonce, dữ liệu và AAD theo đặc tả thuật toán. Người nhận cần biết IV, bản mã, tag và AAD tương ứng để giải mã chính xác.
+In systems using **AEAD** (Authenticated Encryption with Associated Data), such as AES-GCM, the IV/nonce is part of the context needed for decryption and authentication. The tag is computed from the encryption, nonce, data, and AAD per algorithm specification. The recipient needs the matching IV, ciphertext, tag, and AAD to decrypt properly.
 
-## 2. Phân biệt IV, nonce, counter, salt và authentication tag
+## 2. Distinguishing IV, nonce, counter, salt, and authentication tag
 
-| Thuật ngữ | Ý nghĩa | Bí mật? | Điều kiện cần lưu ý |
+| Term | Meaning | Secret? | Conditions to watch |
 | --- | --- | --- | --- |
-| **IV (Initialization vector)** | Giá trị đầu vào khởi tạo trạng thái mã hóa theo mode | Thông thường **không** | Kích thước, khả năng dự đoán và tính duy nhất tùy mode |
-| **Nonce** | Giá trị được dùng một lần trong phạm vi bảo mật nhất định, thường là **mỗi khóa** | Thông thường **không** | Không được tái sử dụng khi mode yêu cầu nonce duy nhất |
-| **Counter** | Bộ đếm được đưa vào phép tạo luồng mã hóa, có thể kết hợp nonce | Không | Không được lặp **counter block** dưới cùng khóa ở các vị trí mã hóa cần độc lập |
-| **Salt** | Giá trị phụ trong KDF/hàm dẫn xuất khóa, giúp phân tách đầu ra hoặc chống tính toán sẵn trong ngữ cảnh thích hợp | Thường **không** | Không đồng nhất với IV; yêu cầu phụ thuộc KDF |
-| **Authentication tag** | Giá trị kiểm chứng tính toàn vẹn/xác thực của bản mã và AAD trong AEAD | Không cần bí mật | Phải được kiểm tra trước khi coi plaintext là đáng tin |
-| **Key** | Bí mật dùng bởi thuật toán mật mã đối xứng | **Có** | Phải bảo vệ, phân quyền, xoay vòng, thu hồi và hủy an toàn |
+| **IV (Initialization vector)** | Input value initializing encryption mode state | Usually **no** | Size, unpredictability, and uniqueness depend on mode |
+| **Nonce** | Value used once within a defined security scope, typically **per key** | Usually **no** | Must never be reused when the mode requires unique nonces |
+| **Counter** | Counter fed into stream generation, optionally paired with a nonce | No | Must never repeat a **counter block** under the same key for encryptions needing independence |
+| **Salt** | Auxiliary value in KDFs/key derivation functions helping separate outputs or resist precomputation in proper contexts | Usually **no** | Do not equate with IV; requirements depend on KDF |
+| **Authentication tag** | Value verifying integrity/authenticity of ciphertext and AAD in AEAD | Does not need secrecy | Must be verified before trusting plaintext |
+| **Key** | Secret used by the symmetric cryptographic algorithm | **Yes** | Must be protected, authorized, rotated, revoked, and destroyed safely |
 
-**Nonce** thường nhấn mạnh điều kiện **không lặp**; **IV** là tên tổng quát hơn trong nhiều API. Trong AES-GCM, tài liệu và thư viện đôi khi dùng hai tên thay thế nhau. Nhưng không nên suy ra từ tên gọi rằng một IV có thể lấy từ bộ đếm hay cần lấy từ nguồn ngẫu nhiên: **mode quyết định yêu cầu**.
+**Nonce** emphasizes the **non-repeating** condition; **IV** is a broader name in many APIs. In AES-GCM, docs and libraries sometimes use the terms interchangeably. Never infer from the name alone whether an IV may come from a counter or must come from a random source: **the mode dictates the requirement**.
 
-### IV có phải là một phần của khóa không?
+### Is an IV part of the key?
 
-Không. Khóa AES-256 dài **32 byte**; IV trong AES-GCM thường dùng **12 byte (96 bit)**, còn IV cho AES-CBC có độ dài đúng **16 byte (128 bit)**, bằng kích thước khối AES. **Kích thước IV không phải kích thước khóa**. AES-GCM dùng IV 96 bit rất phổ biến dù kích thước khối AES vẫn là 128 bit.
+No. An AES-256 key is **32 bytes**; an IV in AES-GCM typically uses **12 bytes (96 bits)**, whereas an IV for AES-CBC is exactly **16 bytes (128 bits)**, matching the AES block size. **IV size is not key size.** AES-GCM commonly uses a 96-bit IV even though the AES block size remains 128 bits.
 
-Có thể lưu IV dưới dạng rõ cùng ciphertext vì thuật toán được thiết kế để an toàn khi IV đáp ứng điều kiện và kẻ tấn công biết IV. Tuy nhiên, **nếu dữ liệu không được xác thực**, việc thay đổi IV có thể dẫn đến thay đổi plaintext sau giải mã. IV không bí mật **không đồng nghĩa không cần bảo vệ tính toàn vẹn của gói dữ liệu**.
+Storing an IV in plaintext alongside ciphertext is fine because algorithms are designed to remain secure when the IV meets its requirements and an attacker sees it. However, **if data is unauthenticated**, altering the IV can alter decrypted plaintext. An unsecret IV **does not mean packet integrity needs no protection**.
 
-## 3. Mỗi chế độ mã hóa có yêu cầu IV khác nhau
+## 3. Each encryption mode has different IV requirements
 
-| Chế độ/thuật toán | Giá trị khởi tạo thường dùng | Quy tắc an toàn trọng tâm | Tính toàn vẹn mặc định? |
+| Mode/algorithm | Typical initialization value | Core safety rule | Built-in integrity? |
 | --- | --- | --- | --- |
-| **AES-CBC** | IV **16 byte**, mới và **khó dự đoán** trước khi plaintext được chốt | IV phải không thể dự đoán theo yêu cầu của CBC; thường tạo bằng CSPRNG | **Không**, cần cơ chế xác thực riêng |
-| **AES-CTR** | Khối đầu vào bộ đếm theo đặc tả, thường nonce + counter | Tuyệt đối tránh dùng lại bất kỳ **counter block** nào với cùng khóa | **Không**, cần MAC hoặc dùng AEAD |
-| **AES-GCM** | Nonce/IV **12 byte** là lựa chọn chuẩn, thường dùng CSPRNG hoặc cơ chế cấp duy nhất | **Không lặp nonce với cùng khóa**; quản lý số lần dùng và bộ đếm | **Có**, qua authentication tag |
-| **ChaCha20-Poly1305 (IETF)** | Nonce **12 byte** | **Không lặp nonce với cùng khóa** | **Có**, qua authentication tag |
-| **XChaCha20-Poly1305** | Nonce **24 byte** trong các triển khai hỗ trợ | Tuân thủ đặc tả và cách cấp nonce của thư viện | **Có**, qua authentication tag |
-| **AES-ECB** | Không dùng IV | Làm lộ mẫu khối, **không nên dùng để mã hóa dữ liệu thông thường** | Không |
+| **AES-CBC** | **16-byte** IV, fresh and **unpredictable** before plaintext is fixed | IV must be unpredictable per CBC requirements; usually generated by CSPRNG | **No**, requires separate authentication |
+| **AES-CTR** | Counter input block per spec, typically nonce + counter | Strictly avoid reusing any **counter block** with the same key | **No**, needs MAC or use AEAD |
+| **AES-GCM** | **12-byte** nonce/IV is standard, typically via CSPRNG or unique allocator | **Never repeat nonce with same key**; manage invocation limits and counters | **Yes**, via authentication tag |
+| **ChaCha20-Poly1305 (IETF)** | **12-byte** nonce | **Never repeat nonce with same key** | **Yes**, via authentication tag |
+| **XChaCha20-Poly1305** | **24-byte** nonce in supporting implementations | Follow library specification and nonce allocation rules | **Yes**, via authentication tag |
+| **AES-ECB** | Uses no IV | Leaks block patterns, **avoid for general data encryption** | No |
 
-Bảng so sánh các **quy tắc thiết kế phổ biến**, không thay thế đặc tả thư viện. Trong thực tế, AES-GCM là lựa chọn mặc định phù hợp cho nhiều trường hợp mã hóa dữ liệu ứng dụng, nếu quản lý được nonce và xác thực tag. CBC/CTR vẫn tồn tại ở hệ thống cũ hoặc giao thức đặc thù nhưng cần bổ sung bảo vệ tính toàn vẹn một cách đúng đắn.
+This table compares **common design rules**, and does not replace library specifications. In practice, AES-GCM is a sound default for many application data encryption scenarios provided nonces are managed and tags verified. CBC/CTR persist in legacy systems or specialized protocols, but require properly constructed integrity protection.
 
-### 3.1. AES-CBC: IV phải khó dự đoán
+### 3.1. AES-CBC: IV must be unpredictable
 
-AES có kích thước khối 128 bit. Trong CBC, trước khi mã hóa, khối plaintext đầu tiên được XOR với IV:
+AES has a 128-bit block size. In CBC, before encryption, the first plaintext block is XORed with the IV:
 
 ~~~text
 C1 = AES_Encrypt(K, P1 XOR IV)
@@ -72,17 +72,17 @@ C2 = AES_Encrypt(K, P2 XOR C1)
 ...
 ~~~
 
-Vì IV đi vào phép biến đổi khối đầu tiên, việc lặp hoặc dự đoán IV có thể làm lộ quan hệ giữa các bản rõ trong những mô hình tấn công nhất định. Đặc biệt, với CBC, **chỉ có tính duy nhất là chưa đủ** cho yêu cầu bảo mật thông dụng: IV phải **khó dự đoán** trước khi plaintext liên quan được lựa chọn/chốt. Dùng bộ đếm tuần tự công khai làm CBC IV là lựa chọn sai.
+Because the IV enters the first block transformation, repeating or predictable IVs can reveal relationships between plaintexts under certain attack models. In particular, with CBC, **uniqueness alone is not enough** for standard security requirements: the IV must be **unpredictable** before the related plaintext is chosen/fixed. Using a public sequential counter as a CBC IV is a mistake.
 
-**Nên:** Mỗi lần mã hóa CBC tạo IV 16 byte mới bằng bộ sinh ngẫu nhiên mật mã (CSPRNG). IV được lưu/gửi cùng bản mã. Cần bảo vệ tính toàn vẹn của **cả IV lẫn ciphertext**, ví dụ bằng cơ chế Encrypt-then-MAC được thiết kế đúng hoặc chuyển sang AEAD.
+**Do:** Generate a fresh 16-byte IV with a cryptographic random generator (CSPRNG) for each CBC encryption. Store/send the IV with the ciphertext. Protect the integrity of **both IV and ciphertext**, such as with a properly designed Encrypt-then-MAC scheme or by migrating to AEAD.
 
-**Không nên:** Dùng IV toàn số 0, IV hằng trong cấu hình, IV dựa vào timestamp dễ đoán hoặc lấy các byte của khóa làm IV.
+**Don't:** Use an all-zero IV, a static IV in configuration, a predictable timestamp-based IV, or key bytes as the IV.
 
-**CBC không tự xác thực dữ liệu.** Nếu ứng dụng giải mã CBC rồi trả lỗi padding khác với lỗi xác thực hoặc xử lý plaintext chưa kiểm chứng, hệ thống có thể mở ra **padding-oracle attack**. Không nên giải quyết chỉ bằng việc “đổi IV ngẫu nhiên”; cần giao thức xác thực đúng và ưu tiên AEAD.
+**CBC does not self-authenticate data.** If an application decrypts CBC and returns padding errors differently from authentication errors or processes unverified plaintext, it can expose a **padding-oracle attack**. Do not attempt to fix this solely by "randomizing the IV"; use a proper authentication protocol and prefer AEAD.
 
-### 3.2. AES-CTR: cấm lặp bộ đếm dưới cùng khóa
+### 3.2. AES-CTR: no repeating counter blocks under the same key
 
-CTR biến block cipher thành cơ chế tạo luồng mã hóa: AES mã hóa các **counter block**, tạo keystream, rồi XOR với plaintext.
+CTR turns a block cipher into a stream generator: AES encrypts **counter blocks** to produce keystream, then XORs with plaintext.
 
 ~~~text
 S0 = AES_Encrypt(K, CounterBlock0)
@@ -92,50 +92,50 @@ CiphertextBlock0 = PlaintextBlock0 XOR S0
 CiphertextBlock1 = PlaintextBlock1 XOR S1
 ~~~
 
-Nếu cùng khóa **K** và cùng counter block được dùng lại, keystream sẽ lặp. Kẻ tấn công có hai ciphertext tương ứng có thể suy ra:
+If the same key **K** and same counter block are reused, the keystream repeats. An attacker observing two matching ciphertexts can derive:
 
 ~~~text
 C1 XOR C2 = P1 XOR P2
 ~~~
 
-Đó là rò rỉ nghiêm trọng, dù kẻ tấn công không biết khóa AES. Vì vậy, với CTR phải quản lý **tính duy nhất của toàn bộ counter block**, tránh cả lặp giữa các thông điệp lẫn tràn bộ đếm trong một thông điệp. **CTR không tự bảo đảm tính toàn vẹn**: sửa bit ciphertext có thể gây sửa bit tương ứng ở plaintext.
+This is a severe leak, even if the attacker does not know the AES key. Consequently, CTR requires managing **uniqueness of the entire counter block**, avoiding both cross-message collisions and within-message counter overflow. **CTR does not guarantee integrity**: flipping ciphertext bits flips corresponding plaintext bits.
 
-### 3.3. AES-GCM: nonce không được lặp với cùng khóa
+### 3.3. AES-GCM: nonces must never repeat with the same key
 
-GCM kết hợp mã hóa dạng counter với cơ chế xác thực GHASH để tạo **ciphertext và authentication tag**. Với AES-GCM, quy tắc trọng tâm là:
+GCM combines counter-style encryption with GHASH authentication to produce **ciphertext and an authentication tag**. For AES-GCM, the central rule is:
 
-> **Một cặp (key, nonce) chỉ được dùng cho một lần mã hóa độc lập.**
+> **A (key, nonce) pair may be used for only one independent encryption.**
 
-Nếu cùng khóa AES-GCM và nonce bị dùng lại, keystream có thể lặp, làm lộ quan hệ giữa plaintext, đồng thời gây rủi ro nghiêm trọng đối với bảo đảm xác thực/tag. **Ngay cả khi AAD khác nhau hoặc hai plaintext giống nhau, cũng không được cố tình tái sử dụng nonce cho hai lần mã hóa độc lập.**
+If the same AES-GCM key and nonce are reused, the keystream can repeat, exposing plaintext relationships while severely endangering authenticity/tag guarantees. **Even if AAD differs or the two plaintexts are identical, never intentionally reuse a nonce for two independent encryptions.**
 
-IV GCM 12 byte thường được ưu tiên vì phù hợp với cách xây dựng bộ đếm tối ưu của GCM. Các độ dài IV khác có thể được hỗ trợ nhưng cần xử lý theo đặc tả; không nên tự chọn khác 12 byte khi không có yêu cầu cụ thể.
+A 12-byte GCM IV is usually preferred because it matches GCM's optimal counter construction path. Other IV lengths may be supported per spec, but avoiding non-12-byte sizes when no specific requirement exists is safer.
 
-## 4. “Ngẫu nhiên” và “duy nhất” khác nhau thế nào?
+## 4. How do "random" and "unique" differ?
 
-**Ngẫu nhiên** (*random*) nghĩa là đầu ra được lấy từ bộ sinh có tính chất ngẫu nhiên phù hợp. **Khó dự đoán** (*unpredictable*) nghĩa là đối thủ không thể biết giá trị trước khi thời điểm/chọn plaintext có liên quan. **Duy nhất** (*unique*) nghĩa là một giá trị không được dùng lại trong phạm vi cần bảo vệ.
+**Random** means output comes from a generator with suitable randomness properties. **Unpredictable** means an adversary cannot know the value before the relevant time/plaintext choice. **Unique** means a value is not reused within the scope requiring protection.
 
-- Một **bộ đếm tăng đều** có thể là duy nhất nhưng dễ dự đoán: có thể phù hợp cho nonce của mode chỉ cần tính duy nhất, **không đủ** để làm IV CBC.
-- Một giá trị lấy từ **CSPRNG** có thể khó dự đoán nhưng vẫn có **xác suất va chạm**; dùng ngẫu nhiên không đồng nghĩa bảo đảm toán học rằng mọi nonce đều duy nhất.
-- Một IV lưu ở dạng rõ vẫn có thể an toàn: việc biết IV sau khi nó được tạo không làm cho CBC mất yêu cầu khó dự đoán tại **thời điểm quan trọng**, nếu IV đã được chọn đúng.
-- Sự duy nhất luôn phải xác định **theo phạm vi**: cùng **khóa mật mã**, cùng scheme và cách phân bổ nonce. Đổi khóa thực sự tạo một không gian nonce độc lập, nhưng không phải lý do để quản lý nonce cẩu thả.
+- A **monotonically increasing counter** can be unique yet predictable: suitable for nonces in modes requiring only uniqueness, **insufficient** as a CBC IV.
+- A value from a **CSPRNG** can be unpredictable yet still have a **collision probability**; random generation is not a mathematical guarantee that every nonce is unique.
+- An IV stored in plaintext can still be safe: learning the IV after creation does not violate CBC's unpredictability requirement at the **critical moment**, provided the IV was chosen properly.
+- Uniqueness must always be defined **by scope**: the same **cryptographic key**, scheme, and nonce allocation space. Truly changing the key creates an independent nonce space, though it is no excuse for sloppy nonce handling.
 
-### Xác suất va chạm khi dùng GCM với nonce ngẫu nhiên 96 bit
+### Collision probability with 96-bit random nonces in GCM
 
-Nếu tạo ngẫu nhiên đều các nonce dài 96 bit và mã hóa **q** thông điệp với **cùng khóa**, ước lượng theo bài toán ngày sinh cho xác suất có ít nhất một lần va chạm, khi q còn nhỏ so với không gian giá trị, là:
+If 96-bit nonces are generated uniformly and independently to encrypt **q** messages under **the same key**, the birthday-bound approximation for the probability of at least one collision, while q remains small relative to the space, is:
 
 ~~~text
 p_collision ≈ q * (q - 1) / (2 * 2^96)
 ~~~
 
-Xác suất tăng xấp xỉ theo **bình phương số lượt mã hóa**. Trong hệ thống mã hóa khối lượng lớn, **không thể chỉ nói “12 byte là rất dài nên chắc chắn không bao giờ trùng”**. Cần có **ngân sách số lượt mã hóa mỗi khóa**, quy trình xoay khóa và cơ chế phân bổ IV phù hợp với giới hạn của thuật toán/tiêu chuẩn và đặc tả sản phẩm.
+The probability grows roughly with the **square of the number of encryptions**. In high-volume systems, **you cannot simply say "12 bytes is huge so it will never collide."** You need an **encryption budget per key**, rotation workflows, and IV allocation aligned with algorithm/standard bounds and product specs.
 
-Với phương pháp nonce ngẫu nhiên cho GCM, tài liệu NIST SP 800-38D có giới hạn số lượt gọi mã hóa trong phạm vi khóa và các cơ chế tạo IV thuộc điều kiện áp dụng; không nên tự đặt một ngưỡng tùy tiện cho production. Khi số lượng bản ghi/phiên/thiết bị lớn hoặc hệ thống phân tán phức tạp, thiết kế nonce xác định có đảm bảo duy nhất và được đánh giá có thể phù hợp hơn.
+For random nonces in GCM, NIST SP 800-38D places invocation limits within a key's scope and IV construction rules under its applicability conditions; never pick arbitrary thresholds for production. When record/session/device counts are massive or distribution is complex, an evaluated deterministic unique-nonce design may be more appropriate.
 
-## 5. Điều gì xảy ra khi dùng lại IV hoặc nonce?
+## 5. What happens when an IV or nonce is reused?
 
-### 5.1. AES-GCM: hỏng cả bí mật lẫn khả năng xác thực
+### 5.1. AES-GCM: breaks both confidentiality and authenticity
 
-Giả sử hai bản rõ **P1** và **P2** được mã hóa bằng cùng key và cùng nonce trong GCM. Do GCM dùng cơ chế keystream dạng counter cho phần mã hóa:
+Suppose plaintexts **P1** and **P2** are encrypted using the same key and same nonce in GCM. Because GCM uses a counter-style keystream for encryption:
 
 ~~~text
 C1 = P1 XOR S
@@ -144,57 +144,57 @@ C2 = P2 XOR S
 => C1 XOR C2 = P1 XOR P2
 ~~~
 
-Nếu đối thủ biết hoặc đoán một bản rõ, họ có thể suy ra thông tin về bản rõ còn lại. Sự lặp nonce cũng khiến cơ chế xác thực GCM suy yếu mạnh, có thể hỗ trợ giả mạo thông điệp. Vấn đề không thể “sửa” chỉ bằng cách giữ bí mật IV hoặc thay AAD.
+If an adversary knows or guesses one plaintext, they can deduce details of the other. Nonce repetition also severely weakens GCM authentication, potentially enabling message forgery. The flaw cannot be "patched" by keeping the IV secret or changing AAD.
 
-**Phản ứng khi phát hiện nonce reuse:** ngăn các lần mã hóa mới bằng cặp khóa/nonce bị ảnh hưởng, xác định phạm vi các bản mã liên quan, thay khóa nếu cần, đánh giá việc lộ dữ liệu/giả mạo, rồi chuyển hoặc mã hóa lại dữ liệu theo quyết định của bộ phận bảo mật. Thay nonce ở metadata của **bản mã cũ** sẽ không khắc phục được bản mã đã tạo sai.
+**Response upon detecting nonce reuse:** block further encryptions using the affected key/nonce mechanism, identify affected ciphertexts, replace keys as needed, assess confidentiality/forgery exposure, and migrate or re-encrypt data per security decisions. Editing the nonce metadata on **old ciphertexts** will not repair badly created ciphertexts.
 
-### 5.2. AES-CBC: IV hằng, đoán được hoặc bị sửa
+### 5.2. AES-CBC: static, predictable, or modified IVs
 
-Với cùng K, cùng IV và cùng khối plaintext đầu tiên, CBC sẽ cho **cùng khối ciphertext đầu tiên**, làm lộ mẫu. Dùng IV tuần tự dễ đoán không đáp ứng yêu cầu khó dự đoán của CBC. Ngoài ra, vì khối đầu tiên phụ thuộc vào **P1 XOR IV**, nếu không có cơ chế xác thực, kẻ tấn công có thể sửa IV để gây thay đổi có kiểm soát ở plaintext sau giải mã.
+With the same K, same IV, and same first plaintext block, CBC outputs the **same first ciphertext block**, leaking patterns. Sequential, predictable IVs fail CBC's unpredictability requirement. Moreover, since the first block depends on **P1 XOR IV**, without authentication an attacker can modify the IV to induce controlled changes in decrypted plaintext.
 
-Không nên suy luận “CBC đã dùng IV ngẫu nhiên nên dữ liệu có toàn vẹn”. **CBC + IV tốt** vẫn cần một cơ chế xác thực phù hợp, và phải chống trả lời lỗi giải mã gây rò rỉ thông tin.
+Do not conclude "CBC used a random IV so data has integrity." **CBC + good IV** still requires proper authentication and padding-oracle-resistant error handling.
 
-### 5.3. AES-CTR: lặp khối đếm hay vượt giới hạn bộ đếm
+### 5.3. AES-CTR: repeating counter blocks or counter overflow
 
-Một nonce được chọn khác nhưng bố trí counter block sai vẫn có thể gây **trùng counter block** giữa các thông điệp. Nếu ứng dụng dùng bộ đếm 32 bit cuối trong một khối 128 bit mà không giới hạn số block, bộ đếm có thể quay vòng và tái tạo keystream. Mỗi thông điệp phải có phạm vi counter block không trùng với thông điệp khác dùng cùng khóa.
+Distinct starting nonces with faulty counter-block layouts can still cause **overlapping counter blocks** across messages. If an application uses a trailing 32-bit counter in a 128-bit block without bounding block counts, the counter can wrap around and regenerate keystream. Each message must have a counter-block range disjoint from every other message using the same key.
 
-## 6. Thiết kế quản lý IV an toàn trong hệ thống
+## 6. Designing safe IV management in systems
 
-### 6.1. Lựa chọn cách tạo
+### 6.1. Choosing generation approaches
 
-| Cách tạo | Khi nào có thể phù hợp | Điều kiện cần chứng minh |
+| Generation method | When suitable | Conditions to prove |
 | --- | --- | --- |
-| **CSPRNG tạo 12 byte cho AES-GCM** | Nhiều ứng dụng mã hóa dữ liệu ở quy mô được kiểm soát | Nguồn ngẫu nhiên an toàn; theo dõi giới hạn tổng số lần mã hóa/khóa và rủi ro va chạm |
-| **Bộ đếm/nonce xác định cho GCM/CTR** | Hệ thống cần bảo đảm không lặp tuyệt đối trong phạm vi cấu hình | Cấp phát duy nhất, bền vững qua restart, không trùng giữa các node, tránh overflow |
-| **CSPRNG tạo 16 byte cho AES-CBC** | Hệ thống còn buộc dùng CBC | IV mới, **khó dự đoán**; có cơ chế xác thực ciphertext và IV |
-| **IV từ timestamp, record ID, username hoặc hash plaintext** | Thường **không phù hợp làm giải pháp mặc định** | Không được giả định duy nhất/khó dự đoán; nguy cơ collision, lặp qua môi trường hoặc bị đoán |
+| **CSPRNG generating 12 bytes for AES-GCM** | Many data-encryption apps at controlled scale | Secure RNG; monitor per-key invocation limits and collision risk |
+| **Deterministic counter/nonce for GCM/CTR** | Systems needing absolute non-repetition guarantees within configured bounds | Unique allocation, durable across restarts, disjoint across nodes, no overflow |
+| **CSPRNG generating 16 bytes for AES-CBC** | Legacy systems still forced to use CBC | Fresh, **unpredictable** IV; authentication protecting ciphertext and IV |
+| **IV from timestamp, record ID, username, or plaintext hash** | Generally **unsuitable as a default solution** | Uniqueness/unpredictability unproven; risk of collisions, cross-env repeats, or predictability |
 
-**CSPRNG** có thể dùng API như **SecureRandom** của Java. Không sử dụng **java.util.Random** để tạo IV mật mã. Cũng không tạo IV bằng cách lấy 12 byte đầu từ UUID dạng chuỗi, cắt hash của dữ liệu hoặc hard-code trong cấu hình: các cách đó không chứng minh được thuộc tính mà mode cần.
+**CSPRNG** implementations can use APIs like Java's **SecureRandom**. Never use **java.util.Random** for cryptographic IVs. Nor should you derive IVs by taking the first 12 bytes of a string UUID, truncating a data hash, or hardcoding in config: those fail to prove the properties the mode requires.
 
-### 6.2. Hệ thống phân tán: đừng để mỗi node nghĩ mình là duy nhất
+### 6.2. Distributed systems: don't let every node think it's unique
 
-Một lỗi dễ gặp là mỗi instance giữ counter nonce bắt đầu từ **0**. Khi hai instance mã hóa bằng **cùng một khóa**, cả hai có thể sinh cùng nonce. Điều tương tự xảy ra sau restart nếu counter không được lưu bền vững hoặc khi clone một bản sao máy/VM cùng trạng thái.
+A common bug is every instance keeping a nonce counter starting at **0**. When two instances encrypt with **the same key**, both generate identical nonces. The same happens after restarts if counters are non-persistent, or when cloning VM/machine snapshots with identical state.
 
-Các cách xử lý có thể gồm:
+Possible mitigations include:
 
-- **Phân vùng namespace nonce** theo danh tính node **được cấp và quản lý duy nhất**, kết hợp bộ đếm không lặp; phải bảo đảm cách ghép đúng với yêu cầu nonce của mode.
-- **Cấp dải counter từ dịch vụ điều phối** hoặc nguồn trạng thái bền vững có tính nguyên tử; dự trù khi node crash khiến một số giá trị bị bỏ qua là chấp nhận được, miễn **không tái dùng**.
-- **Dùng nonce ngẫu nhiên CSPRNG** nếu khối lượng và giới hạn cho phép, có theo dõi ngân sách số lượng thông điệp dưới cùng khóa.
-- **Tách DEK theo nhóm dữ liệu/người thuê/phiên** khi kiến trúc phù hợp; mỗi khóa có phạm vi nonce riêng nhưng làm tăng nhu cầu quản lý khóa.
+- **Partition nonce namespaces** using a **uniquely assigned and governed** node identity plus a non-repeating counter; ensure assembly aligns with the mode's nonce requirements.
+- **Allocate counter ranges from a coordination service** or atomic durable state store; skipping unused values on node crash is acceptable, provided they are **never reused**.
+- **Use CSPRNG random nonces** where volume and limits allow, tracking per-key message budgets.
+- **Separate DEKs by data group/tenant/session** where architecturally viable; each key gets its own nonce space, though key management overhead rises.
 
-Không tự gán một prefix node bằng giá trị ngẫu nhiên ngắn rồi khẳng định chắc chắn không trùng. Mô hình cần xét số node, môi trường test/production, backup/restore, rollback deployment và việc các khóa/phiên bản được chia sẻ hay độc lập.
+Never assign a short random node prefix and declare collisions impossible. Models must account for node counts, test/production separation, backup/restore, deployment rollbacks, and whether keys/versions are shared or independent.
 
-### 6.3. Với retry, queue và xử lý lại dữ liệu
+### 6.3. Retries, queues, and reprocessing
 
-Nếu một job mã hóa thất bại và được retry, hãy tạo **một nonce mới** cho lần mã hóa độc lập. Trong quy trình idempotent, nếu muốn trả lại **chính gói ciphertext đã tạo và lưu** ở lần đầu, có thể trả lại gói đó mà không thực hiện phép mã hóa mới; đây không phải là một lần dùng lại nonce để **mã hóa mới**.
+If an encryption job fails and retries, generate a **fresh nonce** for any independent encryption call. In idempotent flows, if returning the **exact ciphertext package already generated and stored** on the first attempt, returning that stored package does not execute a new encryption operation and is not nonce reuse for **new encryption**.
 
-Cần phân biệt hành động **gửi lại ciphertext có sẵn** với hành động **chạy thuật toán Encrypt lần nữa** bằng cùng nonce và khóa. Điều này quan trọng với worker queue, batch job và ứng dụng lưu trạng thái chưa hoàn chỉnh.
+Distinguish **resending an existing ciphertext** from **running Encrypt again** with the same nonce and key. This matters for worker queues, batch jobs, and apps with partial-state commits.
 
-## 7. Ví dụ Java với AES-GCM: IV 12 byte mới cho mỗi lần mã hóa
+## 7. Java example with AES-GCM: fresh 12-byte IV per encryption
 
-Ví dụ dùng **JCA/JCE** với AES/GCM/NoPadding. Dữ liệu trả về gồm: **1 byte phiên bản định dạng**, **12 byte IV**, tiếp đến **ciphertext kèm tag GCM**. GCM trong JCA thường trả ciphertext và authentication tag nối liền trong kết quả của **doFinal**.
+The example uses **JCA/JCE** with AES/GCM/NoPadding. Output format packs: **1-byte format version**, **12-byte IV**, followed by **ciphertext with GCM tag**. GCM in JCA typically returns ciphertext and authentication tag concatenated in **doFinal** output.
 
-Đây là minh họa để hiểu cách quản lý IV, không phải một giao thức lưu trữ sản xuất hoàn chỉnh. Ở production, khóa nên được quản lý bởi KMS/HSM hoặc cơ chế quản lý khóa được phê duyệt; phải có key ID/version, chính sách xoay khóa, hạn mức mã hóa và xử lý lỗi phù hợp.
+This illustrates IV handling, not a complete production storage protocol. In production, keys should be managed by KMS/HSM or an approved key manager, with key ID/version, rotation policies, encryption quotas, and proper error handling.
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -208,13 +208,13 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
 public final class AesGcmIvDemo {
-    private static final int IV_BYTES = 12;   // 96 bit
-    private static final int TAG_BITS = 128;  // 16 byte
+    private static final int IV_BYTES = 12;   // 96 bits
+    private static final int TAG_BITS = 128;  // 16 bytes
     private static final int TAG_BYTES = TAG_BITS / 8;
     private static final byte FORMAT_VERSION = 1;
     private static final SecureRandom RNG = new SecureRandom();
 
-    // Mỗi lần gọi Encrypt sinh IV mới dưới cùng khóa.
+    // Every Encrypt call generates a fresh IV under the same key.
     public static byte[] encrypt(SecretKey key, byte[] plaintext, byte[] aad)
             throws GeneralSecurityException {
         byte[] iv = new byte[IV_BYTES];
@@ -261,20 +261,20 @@ public final class AesGcmIvDemo {
                 new GCMParameterSpec(TAG_BITS, iv)
         );
         cipher.updateAAD(aad);
-        // Ném AEADBadTagException nếu tag không khớp.
-        // Không coi plaintext là hợp lệ trước khi doFinal thành công.
+        // Throws AEADBadTagException if tag mismatches.
+        // Never treat plaintext as valid before doFinal succeeds.
         return cipher.doFinal(ciphertextAndTag);
     }
 
     public static void main(String[] args) throws Exception {
-        // Chỉ tạo khóa trực tiếp ở đây để minh họa.
-        // Trong production cần key management, key ID/version và rotation.
+        // Key generated directly here only for demonstration.
+        // Production needs key management, key ID/version, and rotation.
         KeyGenerator generator = KeyGenerator.getInstance("AES");
         generator.init(256);
         SecretKey key = generator.generateKey();
 
         byte[] plaintext = "Hoa don 123".getBytes(StandardCharsets.UTF_8);
-        // AAD không bí mật; cần nguồn dữ liệu/định danh đáng tin.
+        // AAD is not secret; requires trusted data/identifier sources.
         byte[] aad = "tenant=demo|record=123".getBytes(StandardCharsets.UTF_8);
 
         byte[] payload1 = encrypt(key, plaintext, aad);
@@ -285,8 +285,8 @@ public final class AesGcmIvDemo {
                     java.util.Arrays.copyOfRange(payload1, 1, 13),
                     java.util.Arrays.copyOfRange(payload2, 1, 13)
                 ));
-        // Kết quả true là điều được kỳ vọng, nhưng nonce ngẫu nhiên
-        // không bảo đảm tuyệt đối không va chạm khi số lần gọi tăng lớn.
+        // True is expected, though random nonces do not offer
+        // an absolute guarantee against collision at large call counts.
 
         String restored = new String(
                 decrypt(key, payload1, aad),
@@ -294,7 +294,7 @@ public final class AesGcmIvDemo {
         );
         System.out.println("Giai ma: " + restored);
 
-        // Thử sai AAD: xác thực phải thất bại.
+        // Test wrong AAD: authentication must fail.
         byte[] wrongAad = "tenant=demo|record=124"
                 .getBytes(StandardCharsets.UTF_8);
         try {
@@ -307,24 +307,24 @@ public final class AesGcmIvDemo {
 }
 ~~~
 
-### Vì sao ví dụ này có các bước đó?
+### Why does this example include these steps?
 
-1. **SecureRandom** tạo IV 12 byte mới. Đây là cách đơn giản cho một bài minh họa, nhưng cần theo dõi hạn mức với khóa dùng nhiều lần và quy mô lớn.
-2. **GCMParameterSpec(TAG_BITS, iv)** truyền độ dài tag **theo bit**, không phải theo byte. GCM của Java hỗ trợ tag 128 bit trong cấu hình phổ biến.
-3. **updateAAD** ràng buộc ngữ cảnh bản ghi với bản mã. Khi giải mã phải cung cấp **đúng cùng AAD**, nếu không xác thực sẽ thất bại. AAD **được xác thực nhưng không được mã hóa**.
-4. **doFinal** trong DECRYPT_MODE kiểm tra tag và ném ngoại lệ khi thất bại. Không trả plaintext chưa xác thực cho các nghiệp vụ khác.
-5. **IV được lưu cùng ciphertext/tag**, vì cần lấy lại chính IV của lần mã hóa để giải mã. Việc lưu IV dạng rõ không tiết lộ key.
-6. **Phiên bản định dạng** cho phép thay đổi cách đóng gói về sau. Khi có nhiều key, nên lưu **key ID/version** trong metadata phù hợp và ràng buộc metadata nhạy cảm với AAD theo giao thức.
+1. **SecureRandom** generates a fresh 12-byte IV. Simple for illustration, yet requires tracking caps for long-lived, high-volume keys.
+2. **GCMParameterSpec(TAG_BITS, iv)** takes tag length **in bits**, not bytes. Java's GCM supports 128-bit tags in standard configurations.
+3. **updateAAD** binds record context to ciphertext. Decryption must pass the **exact same AAD**, or verification fails. AAD is **authenticated but not encrypted**.
+4. **doFinal** in DECRYPT_MODE checks the tag and throws an exception on failure. Never return unauthenticated plaintext to business flows.
+5. **IV is stored alongside ciphertext/tag**, because recovering the exact encryption IV is necessary for decryption. Storing IV in plaintext does not reveal the key.
+6. **Format version** allows evolving packaging in the future. When multiple keys exist, store **key ID/version** in metadata and bind sensitive metadata into AAD per protocol.
 
-**Không diễn giải dòng “IV khác nhau: true” là kiểm thử chứng minh các IV luôn không lặp.** Nó chỉ minh họa hai lần mã hóa độc lập thường dùng hai IV khác nhau. Chứng minh giới hạn sử dụng và tính duy nhất ở quy mô lớn cần phân tích thiết kế hệ thống.
+**Do not interpret "IV khac nhau: true" as a test proving IVs can never collide.** It merely shows two independent encryptions typically pick different IVs. Proving usage limits and large-scale uniqueness requires system-level design analysis.
 
-### Xử lý lỗi giải mã
+### Handling decryption errors
 
-Nếu nhận **AEADBadTagException**, có thể do ciphertext/tag/IV bị sửa, AAD không khớp, dùng nhầm khóa/phiên bản hoặc gói dữ liệu bị hỏng. Không nên tự động “bỏ qua tag” để cố giải mã. Nhật ký vận hành chỉ cần ghi metadata an toàn, mã lỗi và correlation ID; không in plaintext, key hoặc khóa dữ liệu bí mật.
+Receiving **AEADBadTagException** can indicate modified ciphertext/tag/IV, mismatched AAD, wrong key/version, or a corrupted payload. Never "skip the tag" to force decryption. Operational logs should record only safe metadata, error codes, and correlation IDs; never print plaintext, keys, or secret data.
 
-## 8. Lưu trữ IV, AAD và metadata an toàn
+## 8. Storing IV, AAD, and metadata safely
 
-Dữ liệu mã hóa cần đủ thông tin để chọn đúng khóa và giải mã về sau. Một cấu trúc logic cho **AES-GCM**:
+Encrypted data needs enough context to choose the right key and decrypt later. A logical structure for **AES-GCM**:
 
 ~~~text
 EncryptedRecord {
@@ -339,105 +339,105 @@ EncryptedRecord {
 }
 ~~~
 
-Đây là **sơ đồ dữ liệu minh họa**, không phải định dạng có thể sao chép trực tiếp vào ứng dụng. Trong dữ liệu thật, cần quy ước encoding byte, endian nếu có số, độ dài từng trường, giới hạn kích thước, thay đổi phiên bản và nguồn lấy AAD đáng tin. **Không tin giá trị AAD do người gửi tự khai mà không kiểm tra quan hệ của nó với dữ liệu và danh tính**.
+This is an **illustrative data layout**, not a format to copy directly into production. Real data needs byte encoding conventions, endianness for numbers, field lengths, size caps, version transitions, and trusted AAD sources. **Never trust sender-supplied AAD values without validating their relationship to the data and identity.**
 
-Cũng cần quan tâm đến tính toàn vẹn của metadata điều hướng khóa. Nếu keyId hoặc keyVersion bị sửa, ứng dụng có thể chọn nhầm khóa hoặc làm hỏng quá trình giải mã. Có thể đưa các trường liên quan vào AAD được xác thực, kết hợp với xác thực ở tầng lưu trữ/protocol, tùy thiết kế. Đảm bảo mã hóa AAD theo quy tắc **không mơ hồ**, để cả bên mã hóa và bên giải mã tính cùng dãy byte.
+Also consider the integrity of key-routing metadata. If `keyId` or `keyVersion` is tampered with, the app might pick the wrong key or break decryption. Relevant fields can be placed in authenticated AAD combined with storage/protocol verification depending on design. Encode AAD **unambiguously** so encryptor and decryptor compute identical byte sequences.
 
-**Không nên:** chỉ lưu ciphertext rồi trông chờ một IV hiện hành trong cấu hình; IV cần gắn với **từng lần mã hóa**, và không thể tự ý thay bằng IV mới khi cần đọc dữ liệu cũ.
+**Don't:** store only ciphertext and rely on a single current IV in config; an IV belongs to **each encryption**, and cannot be replaced with a new IV when reading old data.
 
-## 9. IV trong envelope encryption và hệ thống KMS/HSM
+## 9. IVs in envelope encryption and KMS/HSM systems
 
-Trong **envelope encryption**, ứng dụng thường dùng **DEK (Data Encryption Key)** để mã hóa dữ liệu, còn **KEK (Key Encryption Key)** được lưu hoặc quản lý trong **KMS/HSM** để bọc DEK. IV sử dụng cho thuật toán mã hóa dữ liệu bằng DEK **là một phần riêng của thao tác mã hóa**, không phải một “khóa con” mặc nhiên do KMS cấp phát.
+In **envelope encryption**, apps commonly use a **DEK (Data Encryption Key)** to encrypt data while a **KEK (Key Encryption Key)** resides in **KMS/HSM** to wrap the DEK. The IV used for data encryption under the DEK **is a separate per-encryption parameter**, not an implicit "child key" issued by KMS.
 
 ~~~mermaid
 sequenceDiagram
     participant App as Application
     participant KMS as KMS/HSM
     participant DB as Storage
-    App->>KMS: Yêu cầu tạo/cấp DEK hoặc giải bọc DEK
-    KMS-->>App: DEK khả dụng theo chính sách, DEK được bọc
-    Note over App: Sinh IV mới phù hợp AES-GCM
+    App->>KMS: Request DEK creation/issuance or unwrap
+    KMS-->>App: Available DEK per policy, wrapped DEK
+    Note over App: Generate fresh IV appropriate for AES-GCM
     App->>App: AES-GCM(plaintext, DEK, IV, AAD)
-    App->>DB: Lưu ciphertext, IV, tag, wrapped DEK, metadata
-    Note over App: Giảm thời gian giữ DEK dạng rõ trong bộ nhớ
-    App->>DB: Đọc gói dữ liệu mã hóa
+    App->>DB: Store ciphertext, IV, tag, wrapped DEK, metadata
+    Note over App: Minimize plaintext DEK lifetime in memory
+    App->>DB: Read encrypted payload
     DB-->>App: ciphertext, IV, tag, wrapped DEK, metadata
-    App->>KMS: Giải bọc DEK theo quyền được cấp
-    KMS-->>App: DEK khả dụng theo chính sách
-    App->>App: Xác thực tag rồi giải mã với IV gốc và AAD
+    App->>KMS: Unwrap DEK per granted permissions
+    KMS-->>App: Available DEK per policy
+    App->>App: Verify tag then decrypt with original IV and AAD
 ~~~
 
-Tùy sản phẩm, KMS có thể cung cấp API **Encrypt/Decrypt** tự quản lý IV/nonce và định dạng ciphertext. Khi dùng API đó, tuân theo đặc tả của dịch vụ và **không tự ghép một nonce khác để thay thế**. Khi ứng dụng tự mã hóa dữ liệu bằng DEK với thư viện như JCA, **ứng dụng phải quản lý IV cho từng bản mã**.
+Depending on the product, KMS may provide **Encrypt/Decrypt** APIs that manage IVs/nonces and ciphertext framing automatically. When using those APIs, follow service specs and **do not manually prepend/swap a different nonce**. When the application encrypts data locally using a DEK with libraries like JCA, **the application owns per-ciphertext IV management**.
 
-### Xoay vòng KEK hoặc DEK ảnh hưởng thế nào đến IV?
+### How does rotating KEKs or DEKs affect IVs?
 
-- **Xoay KEK**: có thể yêu cầu bọc lại DEK nhưng không nhất thiết thay bản mã dữ liệu và IV hiện có. Điều này tùy kiến trúc KMS và phiên bản.
-- **Xoay DEK**: các bản mã mới phải sử dụng DEK mới và IV/nonce phù hợp cho từng lần mã hóa. Nếu mã hóa lại dữ liệu cũ, mỗi lần mã hóa mới cũng phải có IV hợp lệ theo DEK mới.
-- **Giữ DEK cũ để giải mã**: phải giữ **IV gốc** tương ứng với mỗi ciphertext; nếu mất IV thì không thể giải mã đúng chỉ bằng việc còn khóa.
-- **Thu hồi hoặc hủy DEK**: cần biết các bản mã, bản sao lưu và archive còn phụ thuộc; xóa khóa không thể thay bằng “tạo lại IV”.
+- **Rotating KEK:** may require rewrapping DEKs, without changing existing data ciphertexts and IVs. This depends on KMS architecture and versioning.
+- **Rotating DEK:** new ciphertexts must use the new DEK and appropriate per-encryption IVs/nonces. Re-encrypting old data also requires valid IVs under the new DEK.
+- **Retaining old DEKs for decryption:** must retain the **original IV** for every ciphertext; losing the IV prevents proper decryption even if the key remains intact.
+- **Revoking or destroying DEKs:** know which ciphertexts, backups, and archives still depend on them; deleting a key cannot be undone by "regenerating an IV."
 
-Nói cách khác, phạm vi cần bảo đảm duy nhất của GCM thường là **mỗi DEK dùng cho mã hóa AES-GCM**, không phải chỉ theo keyId của KEK trong KMS. Khi nhiều dịch vụ dùng chung một DEK, cần phối hợp nonce giữa các dịch vụ hoặc thay đổi cách phân bổ DEK.
+In other words, GCM's uniqueness scope typically applies **per DEK used for AES-GCM encryption**, not merely per KEK keyId in KMS. When multiple services share one DEK, coordinate nonces across services or change how DEKs are scoped.
 
-### Các vai trò trong việc quản lý IV
+### Roles in IV management
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical responsibilities |
 | --- | --- |
-| **Key owner** | Phê duyệt loại mã hóa, yêu cầu bảo mật, giới hạn dữ liệu/khóa, vòng đời và rủi ro |
-| **Key custodian** | Quản lý KMS/HSM, DEK/KEK, chính sách, rotation, vận hành kiểm toán |
-| **Application team / key user** | Tạo IV theo đúng mode, gắn IV với ciphertext, lưu AAD, tránh reuse, xử lý lỗi tag |
-| **Security reviewer** | Kiểm tra lựa chọn mode, thiết kế nonce ở hệ phân tán, giới hạn dùng khóa và phản ứng sự cố |
-| **Auditor** | Kiểm tra quy trình, quyền truy cập và bằng chứng rằng khóa/phiên bản được kiểm soát và xử lý theo chính sách |
+| **Key owner** | Approves encryption type, security requirements, per-key data limits, lifecycle, and risk |
+| **Key custodian** | Manages KMS/HSM, DEK/KEK, policies, rotation, and audit operations |
+| **Application team / key user** | Generates IVs per mode, attaches IV to ciphertext, stores AAD, avoids reuse, handles tag failures |
+| **Security reviewer** | Reviews mode selection, distributed nonce design, key usage caps, and incident response |
+| **Auditor** | Verifies procedures, access rights, and evidence that keys/versions are controlled and handled per policy |
 
-KMS/HSM bảo vệ vật liệu khóa rất quan trọng, nhưng **không tự giải quyết việc ứng dụng dùng cùng DEK và IV hai lần** nếu thao tác mã hóa diễn ra bên ngoài KMS/HSM.
+KMS/HSM protects key material critically, yet **cannot automatically stop an application from using the same DEK and IV twice** when encryption runs outside the KMS/HSM.
 
-## 10. Tình huống vận hành: dịch vụ lưu hóa đơn trên nhiều instance
+## 10. Operational scenario: multi-instance invoice storage service
 
-Giả sử **invoice-service** triển khai 20 instance. Mỗi instance dùng cùng một DEK AES-256-GCM để mã hóa hóa đơn trước khi ghi vào database.
+Suppose **invoice-service** runs 20 instances. Each instance shares one AES-256-GCM DEK to encrypt invoices before writing to the database.
 
-**Thiết kế lỗi:** mỗi instance đặt nonce bằng bộ đếm 96 bit khởi tạo từ 0 mỗi khi start. Instance 1 và instance 2 rất dễ cùng mã hóa với nonce 0, 1, 2... dưới cùng DEK; reboot tiếp tục gây trùng. Việc các bản ghi có ID khác nhau **không làm trùng nonce trở nên an toàn**.
+**Broken design:** each instance sets the nonce to a 96-bit counter starting at 0 on every boot. Instance 1 and instance 2 will easily encrypt with nonces 0, 1, 2... under the same DEK; restarts cause further repeats. Distinct record IDs **do not make nonce collisions safe**.
 
-**Một thiết kế khả thi:** tạo IV 12 byte bằng SecureRandom cho mỗi lần mã hóa, theo dõi giới hạn tổng số bản mã trên mỗi DEK và xoay DEK trước khi vượt ngưỡng được chính sách/tiêu chuẩn xác định. Với hệ thống quy mô rất lớn, cần phân tích xác suất collision và cân nhắc chiến lược nonce xác định có điều phối (ví dụ phân vùng phạm vi node được bảo đảm duy nhất cộng counter bền vững), hoặc tạo DEK riêng theo nhóm dữ liệu.
+**A viable design:** generate a 12-byte IV via SecureRandom per encryption, track total ciphertext count per DEK, and rotate the DEK before reaching policy/standard thresholds. At massive scale, analyze collision odds and consider coordinated deterministic nonces (e.g., guaranteed-unique node partitions plus durable counters) or scoping DEKs per data group.
 
-**Điều phải kiểm chứng khi vận hành:**
+**Operational checks to verify:**
 
-- Có bao nhiêu bản mã đã được tạo dưới mỗi DEK; có vượt ngưỡng sử dụng theo thiết kế hay chưa?
-- Sau restart/restore từ snapshot, node có thể tái sử dụng trạng thái counter cũ không?
-- Việc replay job có mã hóa lại bản ghi bằng nonce cũ không?
-- Khi một instance tăng tải mạnh, việc phân bổ nonce có giữ đúng giới hạn và không lặp không?
-- Khi chuyển vùng DR, dữ liệu IV gốc và metadata keyVersion có được sao chép đồng bộ không?
-- Đã kiểm thử rằng tag GCM bị sửa, AAD sai hoặc dùng nhầm keyVersion đều dẫn tới **giải mã thất bại** chưa?
+- How many ciphertexts have been produced under each DEK; are design limits respected?
+- After restart or snapshot restore, can any node reuse old counter state?
+- Can job replays re-encrypt records with old nonces?
+- Under traffic spikes on one instance, do nonce allocations stay within limits without repeats?
+- During DR failover, are original IVs and `keyVersion` metadata replicated synchronously?
+- Has testing verified that modified GCM tags, wrong AAD, or wrong `keyVersion` all cause **decryption to fail**?
 
-Tổ chức cần quyết định chính sách “một DEK cho một đối tượng”, “một DEK cho một batch” hay “một DEK cho nhiều bản ghi”. Không có một cấu hình đúng cho mọi hệ thống: mỗi lựa chọn thay đổi chi phí KMS, phạm vi ảnh hưởng khi lộ DEK và yêu cầu phối hợp IV.
+Organizations must decide among "one DEK per object," "one DEK per batch," or "one DEK across many records." No single choice fits all systems: each trades off KMS cost, DEK-compromise blast radius, and IV coordination demands.
 
-## 11. Những sai lầm phổ biến và cách xử lý
+## 11. Common mistakes and how to handle them
 
-| Sai lầm | Rủi ro | Cách phòng ngừa |
+| Mistake | Risk | Prevention |
 | --- | --- | --- |
-| Dùng IV cố định, toàn zero hoặc sao chép từ ví dụ để mã hóa nhiều bản ghi | Lặp IV/nonce dưới cùng khóa; rò rỉ dữ liệu nghiêm trọng ở CTR/GCM | Tạo IV mới theo từng phép mã hóa và đúng đặc tả mode |
-| Dùng timestamp hoặc bộ đếm dự đoán được cho CBC | Không đáp ứng yêu cầu IV khó dự đoán của CBC | CSPRNG cho IV CBC |
-| Dùng SecureRandom và khẳng định GCM nonce “không bao giờ trùng” | Bỏ qua xác suất va chạm và hạn mức số lần mã hóa | Tính ngân sách mỗi key, giám sát rotation, phân tích quy mô |
-| Mỗi node có counter bắt đầu từ 0 | Nonce/counter block trùng giữa các node | Phân vùng duy nhất, cấp phát dải bền vững hoặc kiến trúc nonce khác |
-| Dùng lại nonce khi job retry và chạy lại Encrypt | Reuse cùng key/nonce dù plaintext giống | Sinh nonce mới nếu mã hóa mới; trả lại payload cũ nếu chỉ gửi lại |
-| Lấy IV từ vài byte đầu của key | Liên hệ bí mật giữa key/IV và dễ lặp | Sinh IV độc lập theo cơ chế phù hợp |
-| Dùng AES-CBC mà không xác thực ciphertext và IV | Sửa dữ liệu, padding oracle | Dùng AEAD hoặc cơ chế Encrypt-then-MAC đúng |
-| Bỏ qua GCM tag khi giải mã lỗi | Trả về dữ liệu bị chỉnh sửa hoặc sai khóa/AAD | Từ chối và xử lý lỗi; không sử dụng plaintext chưa xác thực |
-| Chỉ lưu ciphertext, không lưu IV/keyVersion | Không còn đủ thông tin giải mã sau restart/rotation | Đóng gói IV, tag, key ID/version và ngữ cảnh |
-| Cho rằng KMS quản lý KEK thì tự bảo đảm IV của DEK | Ứng dụng có thể reuse nonce dù KEK an toàn | Xem rõ API nào đang mã hóa và ai quản lý IV |
-| Lộ hoặc ghi plaintext key trong log cùng metadata | Mất bí mật; gia tăng mức độ tác động khi dữ liệu bị thu thập | Audit metadata cần thiết; loại bỏ key/DEK/plaintext khỏi log |
+| Using static, all-zero, or sample-copied IVs across multiple records | IV/nonce collisions under same key; severe leaks in CTR/GCM | Generate a fresh IV per encryption matching mode specification |
+| Using timestamps or predictable counters for CBC | Fails CBC's unpredictable IV requirement | Use CSPRNG for CBC IVs |
+| Using SecureRandom and claiming GCM nonces "never collide" | Ignores collision probability and invocation limits | Budget calls per key, monitor rotation, analyze scale |
+| Each node starting a counter at 0 | Nonce/counter block collisions across nodes | Unique partitions, durable range allocation, or alternative nonce architecture |
+| Reusing nonces when a job retries Encrypt | Same key/nonce reuse even with identical plaintext | Generate fresh nonce on re-encrypt; return saved payload if merely resending |
+| Taking IV from the first few bytes of the key | Secret coupling between key/IV and easy repetition | Generate IVs independently via proper mechanisms |
+| Using AES-CBC without authenticating ciphertext and IV | Data tampering, padding oracle | Use AEAD or proper Encrypt-then-MAC |
+| Ignoring GCM tags on decryption failure | Returns tampered data or wrong key/AAD results | Reject and handle errors; never use unauthenticated plaintext |
+| Storing only ciphertext without IV/keyVersion | Cannot decrypt after restarts/rotations | Package IV, tag, key ID/version, and context |
+| Assuming KMS managing KEKs guarantees DEK IVs | Application can still reuse nonces even with safe KEK | Clarify which API encrypts and who manages IVs |
+| Exposing or logging plaintext keys alongside metadata | Secret loss; amplifies breach impact | Audit necessary metadata; strip keys/DEKs/plaintext from logs |
 
-## 12. Checklist trước khi đưa mã hóa đối xứng vào production
+## 12. Checklist before taking symmetric encryption to production
 
-1. **Mode:** Đã chọn AEAD như AES-GCM khi phù hợp? Nếu phải dùng CBC/CTR, đã có thiết kế xác thực độc lập an toàn chưa?
-2. **Kích thước:** IV/nonce đúng kích thước và định dạng của mode và thư viện? Có nhầm IV AES-GCM 12 byte với kích thước khối AES 16 byte không?
-3. **Yêu cầu:** CBC có IV mới và khó dự đoán; CTR có counter block không lặp; GCM/ChaCha20-Poly1305 có nonce không lặp với cùng khóa?
-4. **Nguồn tạo:** Có dùng CSPRNG hoặc cơ chế cấp phát duy nhất đã đánh giá; tránh số ngẫu nhiên không dành cho mật mã, timestamp/ID không được chứng minh?
-5. **Đa instance:** Restart, autoscaling, retry, DR, clone máy và xoay khóa có thể khiến nonce lặp không?
-6. **Lưu trữ:** Mỗi payload có IV gốc, ciphertext, tag, key ID/version và dữ liệu AAD/metadata cần thiết để giải mã không?
-7. **Xác thực:** Tag được kiểm tra; AAD nhất quán; lỗi xác thực được từ chối mà không đưa plaintext chưa tin cậy đến nghiệp vụ?
-8. **Vòng đời:** Có ngân sách số lượt mã hóa mỗi key, giám sát, rotation, quy trình thay DEK/KEK và giữ khả năng đọc dữ liệu cũ?
-9. **Quyền:** Ai được mã hóa/giải mã, ai cấp quyền KMS, ai quản lý DEK, ai kiểm toán? Có tách nhiệm vụ và audit thay đổi nhạy cảm?
-10. **Ứng cứu:** Nếu phát hiện nonce reuse, đội ngũ biết khóa/phiên bản/bản mã nào bị ảnh hưởng, cách khóa luồng mã hóa mới, đánh giá rủi ro và chuyển đổi dữ liệu không?
+1. **Mode:** Is AEAD such as AES-GCM chosen where appropriate? If forced into CBC/CTR, is there a vetted independent authentication design?
+2. **Sizes:** Do IV/nonce sizes and framing match mode and library? Have 12-byte AES-GCM IVs been confused with the 16-byte AES block size?
+3. **Requirements:** Does CBC use fresh unpredictable IVs; CTR non-repeating counter blocks; GCM/ChaCha20-Poly1305 non-repeating nonces per key?
+4. **Generation source:** Using CSPRNG or an evaluated unique allocator, avoiding non-crypto RNGs and unproven timestamps/IDs?
+5. **Multi-instance:** Could restarts, autoscaling, retries, DR, VM cloning, or key rotations cause nonce repeats?
+6. **Storage:** Does every payload store original IV, ciphertext, tag, key ID/version, and required AAD/metadata to decrypt?
+7. **Authentication:** Are tags verified, AAD consistent, and authentication failures rejected without passing untrusted plaintext to business logic?
+8. **Lifecycle:** Are there per-key encryption budgets, monitoring, rotation, DEK/KEK replacement flows, and old-data readability?
+9. **Permissions:** Who may encrypt/decrypt, grant KMS access, manage DEKs, and audit? Are duties separated and sensitive changes audited?
+10. **Response:** If nonce reuse is detected, can teams identify affected keys/versions/ciphertexts, block new writes, assess risk, and migrate data?
 
-### Ghi nhớ
+### Key takeaway
 
-**Initialization vector** là dữ liệu khởi tạo của một chế độ mã hóa đối xứng; nó **thường được công khai và lưu cùng ciphertext**, trong khi khóa phải được bảo vệ. **CBC cần IV khó dự đoán**; **CTR cần counter block không lặp**; **GCM/ChaCha20-Poly1305 cần nonce không lặp dưới cùng khóa**. Việc bảo vệ dữ liệu còn phụ thuộc vào **authentication tag, AAD, quản lý DEK/KEK, KMS/HSM, vòng đời xoay vòng–thu hồi–hủy và kiểm toán**. Dùng thuật toán mạnh nhưng quản lý sai IV vẫn có thể khiến toàn bộ thiết kế mã hóa thất bại.
+An **initialization vector** initializes a symmetric encryption mode; it is **normally public and stored alongside ciphertext**, while keys must stay protected. **CBC requires unpredictable IVs**; **CTR requires non-repeating counter blocks**; **GCM/ChaCha20-Poly1305 require non-repeating nonces under the same key**. Data protection further depends on **authentication tags, AAD, DEK/KEK management, KMS/HSM, rotation–revocation–destruction lifecycles, and auditing**. Strong algorithms paired with mismanaged IVs can still cause complete encryption failure.

@@ -1,279 +1,279 @@
-# Kiểm thử giao diện với MFA, khôi phục và identity broker
+# Testing UI across MFA, recovery, and identity brokering
 
-Một theme đăng nhập có thể hiển thị đẹp ở trang nhập mật khẩu nhưng bị lỗi khi người dùng cần nhập OTP, mở liên kết khôi phục hoặc xác nhận liên kết một tài khoản bên ngoài. Những trang ít xuất hiện trong bản demo lại thường nằm trên hành trình quan trọng nhất: người dùng phải chứng minh danh tính, lấy lại quyền truy cập hoặc quyết định tài khoản nào được liên kết.
+A login theme may look clean on the password screen yet break when users enter an OTP, open a recovery link, or confirm linking an external account. The screens rarely shown in demos often sit on the most critical journeys: users must prove their identity, regain access, or decide which account is being linked.
 
-Kiểm thử giao diện Keycloak vì thế cần đi theo luồng và trạng thái. Kết quả không chỉ là một ảnh chụp đúng thiết kế, mà còn là người dùng hoàn thành đúng thao tác và hệ thống giữ đúng danh tính, phiên và chính sách xác thực. Bài học hướng dẫn xây dựng bộ ca kiểm thử; các ca dưới đây là thiết kế thực hành, không phải kết quả kiểm thử một hệ thống đang chạy.
+Keycloak UI testing must therefore follow flows and states. Success is not just a pixel-accurate screenshot, but users completing the right actions while the system maintains accurate identity, session, and authentication policies. This lesson guides building a test suite; the cases below are practice designs, not test outcomes from a live system.
 
-## 1. Tách ba loại kết quả cần quan sát
+## 1. Separate three distinct types of outcomes to observe
 
-Một ca kiểm thử nên có ba lớp đánh giá độc lập:
+Each test case should evaluate three independent layers:
 
-| Lớp | Câu hỏi | Ví dụ lỗi |
+| Layer | Question | Example failure |
 | --- | --- | --- |
-| Trình bày và khả năng sử dụng | Người dùng có đọc, hiểu và thao tác được không? | Nút đổi phương thức nằm ngoài màn hình điện thoại |
-| Chuyển trạng thái chức năng | Hành động có đưa tới đúng bước tiếp theo không? | Nút tiếp tục làm mất dữ liệu giao dịch và quay về đầu luồng |
-| Kết quả bảo mật | Đúng người, đúng yêu cầu xác thực và đúng phiên chưa? | Trang báo thành công nhưng ứng dụng nhận nhầm tài khoản |
+| Presentation and usability | Can users read, understand, and operate controls? | Method-switcher button sits off-screen on mobile |
+| Functional state transition | Does the action advance to the right next step? | Continue button drops transaction data and restarts the flow |
+| Security outcome | Right identity, auth requirement, and session enforced? | Page claims success, yet app receives the wrong account |
 
-Một ảnh chụp không chứng minh được hai lớp sau. Ngược lại, đăng nhập thành công cũng chưa chứng minh người dùng bàn phím có thể tìm và sử dụng lựa chọn phương thức thay thế.
+A screenshot cannot prove the latter two layers. Conversely, a successful login does not prove keyboard users can locate and select an alternative method.
 
-Khi chỉ đổi theme, hãy giữ một cấu hình đối chứng với giao diện phù hợp do bản Keycloak cung cấp. Chạy cùng ca, cùng dữ liệu và cùng chính sách trên theme đối chứng và theme tùy biến giúp khoanh vùng lỗi. Nếu thay cả luồng xác thực và theme trong cùng lần thử, cần ghi nhận hai biến thay đổi đó thay vì quy mọi khác biệt cho CSS.
+When changing only the theme, maintain a baseline configuration using an appropriate built-in Keycloak UI. Running the same cases, data, and policies against both the baseline theme and the custom theme helps isolate faults. If both authentication flow and theme changed in the same run, track both variables instead of attributing every difference to CSS.
 
-Tài liệu Keycloak lưu ý rằng template tùy biến có thể phải cập nhật theo bản mới. Vì vậy, bộ kiểm thử cần được dùng lại khi sửa theme, đổi bản máy chủ hoặc thay các phần kế thừa. [Keycloak: Working with themes](https://www.keycloak.org/ui-customization/themes#_creating_a_custom_html_template)
+Keycloak documentation notes that custom templates may need updates for new releases. Re-run the test suite whenever editing themes, upgrading the server, or changing inherited parts. [Keycloak: Working with themes](https://www.keycloak.org/ui-customization/themes#_creating_a_custom_html_template)
 
-## 2. Chốt cấu hình và dữ liệu trước khi viết kỳ vọng
+## 2. Lock down configuration and fixtures before writing expectations
 
-Đừng bắt đầu bằng câu “mọi lần đăng nhập phải hiện OTP” nếu realm đang dùng điều kiện MFA. Kỳ vọng phải xuất phát từ cấu hình được duyệt cho môi trường kiểm thử.
+Do not start with “every login must prompt for OTP” if the realm uses conditional MFA. Expectations must stem from the configuration approved for the test environment.
 
-Thông tin nền cần ghi nhận:
+Background facts to document:
 
-- Phiên bản Keycloak, bản theme, theme cha và các loại theme đang sử dụng.
-- Browser flow, các required action và các điều kiện áp dụng MFA.
-- Loại OTP, độ dài, cửa sổ chấp nhận và chính sách dùng lại mã nếu bản triển khai hỗ trợ cấu hình này.
-- Reset Credentials flow, thời hạn liên quan, cách xử lý OTP và yêu cầu xác thực lại sau khôi phục.
-- Identity provider, giao thức OIDC hoặc SAML, First Login Flow và các bước sau đăng nhập broker nếu có.
-- Chính sách tạo mới, liên kết tài khoản và dữ liệu hồ sơ bắt buộc.
-- Ngôn ngữ, trình duyệt, thiết bị và đường dẫn công khai cần hỗ trợ.
+- Keycloak version, theme version, parent theme, and active theme types.
+- Browser flow, required actions, and MFA conditions.
+- OTP type, length, acceptance window, and code-reuse policy if supported in your deployment.
+- Reset Credentials flow, relevant lifetimes, OTP handling, and post-recovery re-authentication requirements.
+- Identity providers, OIDC or SAML protocol, First Login Flow, and post-broker steps if configured.
+- Account creation, linking policy, and required profile attributes.
+- Supported languages, browsers, devices, and public entry URLs.
 
-Một bộ dữ liệu giả định có thể gồm:
+A hypothetical fixture set could include:
 
-| Mã dữ liệu | Trạng thái chuẩn bị | Nhóm ca sử dụng |
+| Fixture ID | Prepared state | Scenario group |
 | --- | --- | --- |
-| U-OTP | Người dùng có OTP hợp lệ | Đúng mã, sai mã, đổi phương thức |
-| U-ENROLL | Người dùng phải thiết lập phương thức theo chính sách | Trang thiết lập và required action |
-| U-RECOVER | Tài khoản nội bộ có hộp thư thử nghiệm | Quên mật khẩu, liên kết hết hạn, mật khẩu mới |
-| U-BACKUP | Có mã khôi phục nếu môi trường hỗ trợ và đã bật | Dùng mã dự phòng, mã đã dùng |
-| U-LINKED | Đã liên kết một danh tính IdP kiểm thử | Broker đăng nhập lại |
-| U-NEW | Danh tính IdP chưa có liên kết hoặc tài khoản tương ứng | First Broker Login |
-| U-COLLISION | Tài khoản cục bộ và danh tính ngoài có dữ liệu trùng theo kịch bản | Xác minh liên kết, từ chối liên kết |
-| U-DENIED | Không được phép hoàn tất theo chính sách thử nghiệm | Nhánh từ chối và thông báo |
+| U-OTP | User with valid OTP enrolled | Valid code, wrong code, switch method |
+| U-ENROLL | User required by policy to enroll a method | Enrollment screen and required action |
+| U-RECOVER | Local account with a test mailbox | Forgot password, expired link, new password |
+| U-BACKUP | Has recovery codes if supported and enabled | Using backup code, already-used code |
+| U-LINKED | Already linked to a test IdP identity | Returning broker login |
+| U-NEW | IdP identity without existing link or account | First Broker Login |
+| U-COLLISION | Local account and external identity with overlapping scenario data | Link verification, link rejection |
+| U-DENIED | Not permitted to complete per test policy | Denial branch and messaging |
 
-Dùng hộp thư, IdP và dữ liệu kiểm thử mà nhóm kiểm soát. Tách dữ liệu giữa các ca cần thay mật khẩu, dùng mã một lần hoặc tạo liên kết mới. Không để một ca đã thay đổi credential làm ca sau thất bại mà không rõ nguyên nhân.
+Use mailboxes, IdPs, and test data controlled by your team. Isolate fixtures between tests that rotate passwords, consume single-use codes, or establish new links. Never let an earlier case mutate credentials and cause unexplained failures in subsequent cases.
 
-Cũng cần xác định trạng thái phiên ban đầu. Một ca “bắt buộc MFA” có thể không đi qua trang dự kiến nếu đang có SSO phù hợp. Hãy tách ca bắt đầu từ trình duyệt sạch với ca cố ý kiểm tra việc tái sử dụng phiên; đừng trộn hai điều kiện này.
+Also define initial session state. A “mandatory MFA” case may skip the expected screen if a matching SSO session already exists. Separate cases starting from a clean browser context from cases intentionally testing session reuse; never mix the two preconditions.
 
-## 3. Lập ma trận theo trạng thái, không theo tên trang
+## 3. Build matrices by state, not by page name
 
-Mỗi nhóm luồng cần có thành công, dữ liệu không hợp lệ, hủy và hết hạn. Sơ đồ dưới đây là bản đồ tư duy kiểm thử, không phải cấu hình flow mặc định của mọi realm:
+Each flow group needs success, invalid input, cancellation, and expiration paths. The diagram below is a testing mind map, not every realm's default flow configuration:
 
 ```mermaid
 flowchart TD
-    A[Bắt đầu từ ứng dụng kiểm thử] --> B{Nhánh được cấu hình}
-    B --> C[Mật khẩu và MFA]
-    B --> D[Khôi phục]
+    A[Start from test application] --> B{Configured branch}
+    B --> C[Password and MFA]
+    B --> D[Recovery]
     B --> E[Identity broker]
-    C --> F[Thành công, sai mã, đổi phương thức, hết hạn]
-    D --> G[Thư, liên kết, cập nhật credential, xác thực lại]
-    E --> H[IdP thành công, hủy, lỗi, liên kết lần đầu]
-    F --> I[Kiểm tra kết quả danh tính và phiên]
+    C --> F[Success, wrong code, switch method, timeout]
+    D --> G[Email, link, update credential, re-authenticate]
+    E --> H[IdP success, cancel, error, first-time link]
+    F --> I[Verify identity and session outcome]
     G --> I
     H --> I
 ```
 
-Trong từng ca, mô tả ít nhất tiền điều kiện, hành động và kết quả mong đợi. Với nhánh thất bại, nêu rõ việc gì không được xảy ra: chẳng hạn không tạo liên kết ngoài ý muốn, không xác thực mới khi chưa đáp ứng điều kiện hoặc không đổi credential của tài khoản khác.
+For each case, specify at least preconditions, actions, and expected outcomes. On failure branches, explicitly state what must *not* happen: for instance, no unintended link created, no new authentication granted without meeting conditions, and no other account's credentials modified.
 
-Không cố định mọi kỳ vọng bằng một chuỗi thông báo lỗi hoặc một mã HTTP nếu giao diện và phiên bản có thể thể hiện khác nhau. Điều cần giữ ổn định là ý nghĩa, khả năng tiếp tục hợp lệ và kết quả bảo mật. Sau đó mới xác định các dấu hiệu cụ thể dùng để tự động hóa cho bản triển khai đó.
+Avoid anchoring every expectation to a rigid error string or HTTP status if UI copy and versions can vary. What must stay invariant are semantics, valid continuation paths, and security outcomes. Then select specific selectors for automating against that deployment.
 
-## 4. Kiểm thử MFA đã cấu hình
+## 4. Test configured MFA flows
 
-### Nhập và xác minh OTP
+### Entering and verifying OTP
 
-Với U-OTP, kiểm tra ít nhất các trường hợp:
+For U-OTP, test at least these cases:
 
-| Ca | Hành động | Kỳ vọng cần xác nhận |
+| Case | Action | Expectation to verify |
 | --- | --- | --- |
-| MFA-01 | Nhập mật khẩu đúng và mã hợp lệ | Tới đúng bước tiếp theo; ứng dụng nhận đúng danh tính sau khi hoàn tất |
-| MFA-02 | Nhập mã sai đã kiểm soát | Thấy lỗi, có thể sửa hoặc tiếp tục theo chính sách; không xác thực mới trái yêu cầu |
-| MFA-03 | Bỏ trống hoặc nhập định dạng không hợp lệ | Lỗi rõ ràng, không mất ngữ cảnh tài khoản hoặc giao dịch |
-| MFA-04 | Dùng mã bắt đầu bằng số 0 | Trường nhập không tự làm mất số 0 hoặc đổi mã thành số khác |
-| MFA-05 | Dùng mã ngoài cửa sổ được chấp nhận | Bị xử lý đúng chính sách; thông điệp giúp người dùng thử lại hợp lệ |
-| MFA-06 | Thử lại mã trong điều kiện được kiểm soát | Hành vi phù hợp chính sách dùng lại mã của môi trường |
+| MFA-01 | Enter valid password and valid code | Advances cleanly; application receives expected identity upon completion |
+| MFA-02 | Enter controlled invalid code | Error shown, user can retry or continue per policy; no new unauthorized auth |
+| MFA-03 | Leave blank or enter invalid format | Clear error without losing account or transaction context |
+| MFA-04 | Use a code starting with 0 | Input field preserves leading zero rather than altering the code |
+| MFA-05 | Use a code outside the acceptance window | Handled per policy; message helps user retry legitimately |
+| MFA-06 | Retry code under controlled conditions | Behavior matches the environment's code-reuse policy |
 
-Mã OTP nên được xử lý như chuỗi ký tự trong dữ liệu kiểm thử, vì số 0 đầu chuỗi có ý nghĩa. Không dùng một phép chuyển số làm biến đổi dữ liệu rồi kết luận giao diện hoặc máy chủ sai.
+Treat OTP codes as strings in test data because leading zeros are significant. Avoid numeric casts that strip zeros and lead to false conclusions about the UI or server.
 
-Đối với TOTP, thời gian của bộ sinh mã, thời gian máy chủ và cửa sổ chấp nhận ảnh hưởng kết quả. Chờ qua một chu kỳ hiển thị chưa chắc đã đưa mã ra ngoài toàn bộ cửa sổ. Chính sách OTP của Keycloak cũng có cấu hình liên quan việc dùng lại mã ở những bản hỗ trợ; cần lấy kỳ vọng từ chính sách hiệu lực. [Tài liệu chính sách OTP trong mã nguồn Keycloak](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/authentication/otp-policies.adoc)
+For TOTP, generator clock, server clock, and acceptance window determine outcomes. Waiting past one display interval may not push a code outside the full acceptance window. Keycloak's OTP policy also includes settings around code reuse in supported releases; derive expectations from active policy. [OTP policies documentation in Keycloak source](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/authentication/otp-policies.adoc)
 
-Đừng tăng số lần thử sai không giới hạn để kiểm tra giao diện. Một ca có thể kích hoạt cơ chế bảo vệ đăng nhập và làm thay đổi tiền điều kiện của ca tiếp theo. Nên có dữ liệu riêng hoặc kế hoạch đặt lại trạng thái trong môi trường thử nghiệm.
+Do not submit unlimited bad attempts just to inspect UI behavior. One test may trip brute-force protections and alter preconditions for the next test. Maintain isolated fixtures or reset state in the test environment.
 
-### Thiết lập và lựa chọn phương thức
+### Enrolling and choosing methods
 
-Với U-ENROLL, kiểm tra phần hướng dẫn, QR hoặc dữ liệu thiết lập, xác minh mã đầu tiên, xác nhận hoàn tất và lần đăng nhập sau. Đóng trang giữa chừng cần dẫn tới trạng thái phù hợp; không xem việc đã mở trang thiết lập là bằng chứng credential đã được đăng ký thành công.
+For U-ENROLL, check instructions, QR code or setup data, first-code verification, completion confirmation, and subsequent sign-in. Closing the page mid-setup should leave state consistent; opening the enrollment screen alone is not proof a credential was registered.
 
-Nếu có nhiều phương thức, kiểm tra lựa chọn thay thế bằng cả chuột và bàn phím. Phương thức không được phép không nên trở thành đường tắt chỉ vì theme còn giữ một liên kết cũ. Ngược lại, phương thức hợp lệ không nên bị che bởi CSS hoặc bị mất accessible name sau khi thay biểu tượng.
+Where multiple methods exist, test switching alternatives via both mouse and keyboard. Disallowed methods must not become shortcuts via stale theme links. Conversely, valid methods must not be obscured by CSS or lose accessible names after icon updates.
 
-Nếu có WebAuthn hoặc passkey, tách phần hộp thoại của trình duyệt hoặc thiết bị khỏi phần theme điều khiển. Cần kiểm tra hướng dẫn trước thao tác, hủy hộp thoại, thiết bị không sẵn sàng và đường tiếp tục hợp lệ. Một ảnh chụp của theme không thể thay thế ca dùng trình duyệt và thiết bị đại diện.
+For WebAuthn or passkeys, separate browser/device prompts from theme-controlled UI. Test pre-prompt instructions, cancelling the prompt, unavailable devices, and valid recovery paths. Screenshots of the theme cannot replace running on representative browsers and devices.
 
-Nếu có Recovery Codes, kiểm tra theo chức năng đã bật và bản đang dùng. Keycloak mô tả chúng như phương thức dự phòng, với mã được tiêu thụ theo cơ chế tương ứng. Cần kiểm tra mã đã dùng, cảnh báo liên quan và nội dung hướng dẫn; không mặc định mọi realm đều có cùng cấu hình dự phòng. [Keycloak Server Administration Guide: Recovery Codes](https://www.keycloak.org/docs/latest/server_admin/#_recovery-codes)
+If Recovery Codes are enabled, test according to active features and version. Keycloak describes them as backup authentication methods whose codes are consumed upon use. Test used codes, related warnings, and instructional text; do not assume every realm shares the same backup configuration. [Keycloak Server Administration Guide: Recovery Codes](https://www.keycloak.org/docs/latest/server_admin/#_recovery-codes)
 
-Không đưa QR, secret thiết lập hoặc danh sách mã khôi phục vào báo cáo công khai. Đây là dữ liệu credential, dù được tạo trong quá trình kiểm thử.
+Never place QR codes, setup secrets, or recovery code lists into public reports. They are credential material even when generated during testing.
 
-## 5. Kiểm thử khôi phục theo cả email và kết quả credential
+## 5. Test recovery across both emails and credential outcomes
 
-Khôi phục không kết thúc ở thông báo “đã gửi email”. Cần đi từ trang yêu cầu tới hộp thư, mở liên kết, hoàn tất các bước được cấu hình rồi kiểm tra việc truy cập sau đó.
+Recovery does not end at an “email sent” banner. Follow from the request screen to the mailbox, open the link, complete configured steps, and verify subsequent access.
 
-Luồng Reset Credentials của Keycloak có thể cấu hình cách xử lý OTP và việc buộc đăng nhập lại sau reset. Kỳ vọng của tài khoản nội bộ và tài khoản liên quan hệ thống ngoài có thể khác nhau. Không dùng một giả định duy nhất cho mọi người dùng. [Tài liệu Forgot Password trong mã nguồn Keycloak](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/login-settings/forgot-password.adoc?plain=1)
+Keycloak's Reset Credentials flow can configure OTP handling and forced re-authentication after reset. Expectations may differ for local accounts versus externally backed accounts. Avoid one blanket assumption for all users. [Forgot Password documentation in Keycloak source](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/login-settings/forgot-password.adoc?plain=1)
 
-Các ca cần ưu tiên:
+Priority cases:
 
-| Ca | Tiền điều kiện và hành động | Điểm kiểm tra chính |
+| Case | Preconditions and action | Key verification points |
 | --- | --- | --- |
-| REC-01 | U-RECOVER yêu cầu và hoàn tất khôi phục hợp lệ | Thư đúng người, đúng dịch vụ; credential đổi đúng tài khoản |
-| REC-02 | Nhập địa chỉ không có tài khoản thử nghiệm | Nội dung phù hợp chính sách tiết lộ thông tin; không lộ dữ liệu ngoài dự kiến |
-| REC-03 | Mở liên kết đã hết hiệu lực theo thời hạn thực tế | Hiểu trạng thái, có đường bắt đầu lại; không thực hiện thay đổi trái phép |
-| REC-04 | Mở lại liên kết sau khi đã hoàn tất | Không lặp lại tác vụ một lần ngoài điều kiện cho phép |
-| REC-05 | Mật khẩu mới không đạt chính sách | Lỗi đọc được, giữ các dữ liệu không nhạy cảm cần thiết để sửa |
-| REC-06 | Mở thư trên trình duyệt hoặc thiết bị khác | Hành vi phù hợp cấu hình và chính sách; không giả định cùng phiên ban đầu |
-| REC-07 | Yêu cầu nhiều thư rồi mở theo thứ tự khác nhau | Kiểm tra hiệu lực từng tác vụ theo thiết kế thực tế, không suy đoán |
-| REC-08 | Hoàn tất reset với người dùng đang có OTP | Có hoặc không có bước cấu hình lại đúng với flow hiệu lực |
+| REC-01 | U-RECOVER requests and completes valid recovery | Email reaches right recipient and service; credential updates on right account |
+| REC-02 | Enter an address without a test account | Copy complies with disclosure policy; no unexpected leakage |
+| REC-03 | Open link expired past actual lifetime | State is clear, restart path exists; no unauthorized modification |
+| REC-04 | Reopen link after completion | Single-use action cannot repeat outside allowed conditions |
+| REC-05 | New password fails password policy | Readable error, preserving non-sensitive state needed to correct it |
+| REC-06 | Open email in another browser or device | Matches configured policy; does not assume original session |
+| REC-07 | Request multiple emails and open out of order | Verify each action's validity per actual design, without guessing |
+| REC-08 | Complete reset for a user with OTP | Reconfiguration step present or absent per active flow |
 
-Không mặc định rằng yêu cầu thư mới luôn vô hiệu hóa mọi liên kết cũ. Cần kiểm tra cơ chế và chính sách của bản triển khai. Tương tự, không lấy một thời gian ghi cứng trong bản dịch làm nguồn xác định hiệu lực thực tế.
+Do not assume requesting a new email always invalidates all previous links. Check your deployment's actual mechanism and policy. Likewise, never treat a hardcoded duration in translation copy as proof of actual link validity.
 
-Với tài khoản nội bộ dùng mật khẩu, sau khi hoàn tất có thể kiểm tra mật khẩu mới dùng được và mật khẩu cũ không còn đáp ứng việc xác thực bằng credential đó. Bắt đầu từ bối cảnh không có SSO làm che khuất bước kiểm tra mật khẩu. Nếu sau reset còn MFA hoặc required action, ca thành công phải tiếp tục tới điểm hoàn tất đã định.
+For local password accounts, test post-reset that the new password works and the old password no longer authenticates. Start without an existing SSO session masking the password check. If MFA or required actions follow reset, the happy path must continue to the final destination.
 
-Với tài khoản dùng IdP ngoài, đừng viết ca yêu cầu mật khẩu của IdP phải được đổi tại Keycloak nếu kiến trúc không cung cấp chức năng đó. Kiểm thử phải phản ánh nơi quản lý credential và đường hỗ trợ tương ứng.
+For accounts backed by an external IdP, do not write cases expecting Keycloak to change the IdP's password unless the architecture supports that. Tests must reflect where credentials live and corresponding support paths.
 
-Nội dung email cần được kiểm tra ở bản HTML và văn bản thuần, khi chặn ảnh và khi mở trên màn hình hẹp. Tên dịch vụ, lời hướng dẫn và hành động chính phải tiếp tục hiểu được. Khi lưu bằng chứng, che URL chứa action token và dữ liệu nhận dạng không cần thiết.
+Inspect email content in HTML and plain text, with images blocked, and on narrow screens. Service name, guidance, and primary actions must remain understandable. When archiving evidence, redact URLs carrying action tokens and unnecessary identifiers.
 
-## 6. Kiểm thử identity broker theo vòng đời liên kết
+## 6. Test identity brokering across the link lifecycle
 
-Identity broker đưa thêm một hệ thống và một trạng thái phiên vào hành trình. Hãy phân biệt danh tính đã có liên kết với lần đăng nhập đầu tiên từ IdP. Keycloak có First Login Flow để xử lý lần đầu; việc tự động tạo hoặc liên kết tài khoản phụ thuộc cấu hình. Tài liệu chính thức cũng cảnh báo về liên kết tự động khi thông tin bên ngoài chưa đủ tin cậy. [Keycloak Server Administration Guide: First Login Flow](https://www.keycloak.org/docs/latest/server_admin/#_identity_broker_first_login)
+Identity brokering adds another system and session state to the journey. Distinguish already-linked identities from first-time IdP sign-ins. Keycloak uses First Login Flow for initial logins; automatic account creation or linking depends on configuration. Official docs warn against automatic linking when external claims lack sufficient trust. [Keycloak Server Administration Guide: First Login Flow](https://www.keycloak.org/docs/latest/server_admin/#_identity_broker_first_login)
 
-Với môi trường giả định, lập các ca sau:
+For the hypothetical environment, define these cases:
 
-| Ca | Kịch bản | Kết quả cần kiểm tra |
+| Case | Scenario | Result to check |
 | --- | --- | --- |
-| BRO-01 | U-LINKED đăng nhập qua IdP hợp lệ | Quay về đúng ứng dụng và đúng tài khoản Keycloak đã liên kết |
-| BRO-02 | U-NEW đăng nhập lần đầu | Các bước rà soát hồ sơ hoặc tạo tài khoản đúng chính sách |
-| BRO-03 | Dữ liệu email hoặc tên trùng theo kịch bản | Thực hiện bước chứng minh hoặc từ chối theo cấu hình; không liên kết chỉ vì giao diện báo khớp |
-| BRO-04 | Người dùng hủy tại IdP | Trạng thái hủy rõ ràng; có đường thử lại; không tạo liên kết ngoài ý muốn |
-| BRO-05 | IdP trả lỗi trong môi trường kiểm soát | Thông báo phù hợp, không lộ bí mật kỹ thuật, không lặp chuyển hướng vô hạn |
-| BRO-06 | Thiếu thuộc tính hồ sơ bắt buộc | Form hiển thị đủ trường, lỗi đúng vị trí và gửi được dữ liệu hợp lệ |
-| BRO-07 | Mở lại bước callback hoặc dùng giao dịch hết hiệu lực | Không xác thực mới hoặc tạo liên kết trái điều kiện; có đường bắt đầu lại |
-| BRO-08 | IdP không được phép hoặc đã bị tắt trong kịch bản | Không biến nút cũ hoặc liên kết cũ thành đường truy cập hợp lệ |
+| BRO-01 | U-LINKED signs in via valid IdP | Returns to right application as the exact linked Keycloak account |
+| BRO-02 | U-NEW signs in for the first time | Profile review or account creation steps follow policy |
+| BRO-03 | Overlapping email or name per scenario | Verification or rejection enforced per config; never link merely because UI suggests match |
+| BRO-04 | User cancels at the IdP | Clear cancellation state; retry path available; no unwanted link created |
+| BRO-05 | IdP returns an error in controlled environment | Appropriate notice, no technical secrets leaked, no infinite redirect loop |
+| BRO-06 | Missing required profile attributes | Form renders needed fields, inline errors align, valid submission succeeds |
+| BRO-07 | Replay callback step or use expired transaction | No new auth or unauthorized link created; clear restart path |
+| BRO-08 | IdP disallowed or disabled in scenario | Old button or stale link cannot become a valid entry path |
 
-Ở BRO-03, phải kiểm tra bản ghi hoặc dấu hiệu danh tính được phép quan sát, không chỉ tên hiển thị. Hai tài khoản có thể cùng tên hoặc cùng dữ liệu trông giống nhau nhưng vẫn là hai định danh khác nhau. Kỳ vọng cần nêu tài khoản nào được liên kết, IdP nào, và việc gì phải giữ nguyên nếu xác minh thất bại.
+In BRO-03, verify observable identity records or identifiers, not merely display names. Two accounts can share names or look similar while representing distinct identities. Expectations must state which account is linked, which IdP, and what must remain unchanged if verification fails.
 
-Các nút “tiếp tục”, “xác nhận” hoặc “liên kết” phải diễn đạt đúng tác động. Không để một nhãn thương hiệu chung làm mất sự khác biệt giữa tạo tài khoản mới và nối một danh tính ngoài vào tài khoản đã tồn tại.
+Buttons like “continue,” “confirm,” or “link” must reflect true effects. Do not let a generic branded label blur the distinction between creating a new account and attaching an external identity to an existing account.
 
-Đối với IdP do bên khác quản lý, xác định rõ phần có thể tự động hóa và phần cần môi trường thử nghiệm của đối tác. Không quy lỗi CSS trong trang Keycloak cho hộp thoại hoặc trang thuộc miền của IdP. Tuy nhiên, vẫn cần kiểm tra việc chuyển tiếp giữa hai nơi có dễ hiểu và quay về đúng bối cảnh không.
+For third-party managed IdPs, separate what can be automated from what requires partner sandboxes. Do not blame Keycloak CSS for dialogs or pages hosted on the IdP's domain. Still verify whether handoffs between the two systems remain intelligible and return to the right context.
 
-## 7. Kiểm tra các luồng kết hợp
+## 7. Test combined flows
 
-Các ca riêng rẽ chưa bao phủ hết việc broker và xác thực bổ sung có thể cùng xuất hiện. Hệ thống có thể yêu cầu các bước sau khi IdP trả về, rà soát hồ sơ hoặc bổ sung credential. Kỳ vọng phải dựa trên chính sách đã chốt, không dựa vào suy đoán rằng “IdP đã đăng nhập thì mọi điều kiện đều xong”.
+Isolated tests do not cover interactions where brokering and additional authentication appear together. Systems may require post-IdP steps, profile reviews, or extra credentials. Base expectations on finalized policy rather than assuming “IdP login finished everything.”
 
-Ví dụ một ca kết hợp:
+Example combined case:
 
 ```text
-Tiền điều kiện:
-  U-LINKED đã liên kết IdP kiểm thử.
-  Chính sách thử nghiệm yêu cầu một bước bổ sung tại Keycloak.
-  Trình duyệt bắt đầu không có phiên đáp ứng yêu cầu đó.
+Preconditions:
+  U-LINKED is linked to the test IdP.
+  Test policy requires an extra step inside Keycloak.
+  Browser starts without a session satisfying that requirement.
 
-Hành động:
-  Bắt đầu từ ứng dụng.
-  Chọn IdP và xác thực tại IdP.
-  Quay về Keycloak.
-  Thử một dữ liệu sai tại bước bổ sung, rồi dùng dữ liệu hợp lệ.
+Actions:
+  Start from the application.
+  Select the IdP and authenticate at the IdP.
+  Return to Keycloak.
+  Submit invalid input at the extra step, then valid input.
 
-Kỳ vọng:
-  Bước bổ sung không bị bỏ qua bởi theme.
-  Dữ liệu sai không hoàn tất lần xác thực mới.
-  Dữ liệu hợp lệ đưa đúng tài khoản về đúng ứng dụng.
-  Lỗi và lựa chọn hợp lệ vẫn thao tác được.
+Expectations:
+  Extra step is not bypassed by the theme.
+  Invalid input does not complete a new authentication.
+  Valid input delivers the right account to the right application.
+  Errors and valid choices remain operable.
 ```
 
-Một ca khác có thể là broker lần đầu cần cập nhật hồ sơ, sau đó tiếp tục required action. Nếu chỉ kiểm tra nút IdP đưa trình duyệt quay về Keycloak, nhóm sẽ bỏ sót các template xuất hiện ở phần sau.
+Another case might be first-time broker login requiring a profile update followed by a required action. Testing only whether the IdP button redirects back to Keycloak misses templates rendered downstream.
 
-Tương tự, cần kiểm tra khôi phục rồi cấu hình lại một phương thức nếu flow yêu cầu. Những chuỗi này đặc biệt hữu ích khi theme đã ghi đè template, vì lỗi có thể chỉ xuất hiện ở tổ hợp bước ít gặp.
+Similarly, test recovery followed by method reconfiguration if required by the flow. Such sequences are especially valuable when themes override templates, because bugs often emerge only in rare step combinations.
 
-## 8. Kiểm tra bối cảnh phiên, tab và thời gian
+## 8. Test session context, tabs, and timing
 
-Giao diện xác thực làm việc với một giao dịch có vòng đời. Bộ kiểm thử nên có các tình huống:
+Authentication UIs operate on stateful transactions with lifecycles. Include scenarios for:
 
-- Mở hai lần đăng nhập ở hai tab và hoàn tất theo thứ tự khác nhau.
-- Dùng nút Back hoặc tải lại sau khi đã gửi một bước.
-- Để giao dịch hết hạn rồi tiếp tục từ trang đang mở.
-- Đóng trang giữa chừng và bắt đầu lại từ ứng dụng.
-- Giữ một phiên IdP nhưng bắt đầu lại phiên Keycloak, nếu đó là điều kiện cần hỗ trợ.
+- Opening two sign-ins in separate tabs and completing them in different orders.
+- Using browser Back or reload after submitting a step.
+- Letting a transaction expire, then continuing from the open page.
+- Closing mid-flow and restarting from the application.
+- Retaining an IdP session while restarting the Keycloak session, if supported.
 
-Không kỳ vọng mọi tình huống đều hiện cùng một trang lỗi. Điều cần bảo đảm là không nhầm tài khoản, không gắn kết quả vào một giao dịch không phù hợp và người dùng có cách bắt đầu lại rõ ràng.
+Do not expect every scenario to show the exact same error screen. Ensure accounts are never mixed up, results never attach to mismatched transactions, and users always have a clear way to restart.
 
-Đối với ca thất bại, cụm từ “không có phiên” cần được viết chính xác. Một trình duyệt có thể đã có phiên trước đó. Nếu mục tiêu là chứng minh mã sai không tạo lần xác thực mới, hãy dùng bối cảnh sạch hoặc quan sát được trạng thái trước và sau; không kết luận chỉ từ việc ứng dụng vẫn mở được bằng phiên cũ.
+For failure tests, use “no session” precisely. A browser might hold an earlier session. If proving an invalid code does not create a new authentication, use a clean context or observe before/after state; never conclude success/failure merely because the app still works via an old session.
 
-Kiểm soát thời gian ở môi trường thử nghiệm theo phương pháp đã chuẩn bị. Thay đồng hồ trên production để làm ca hết hạn là một phạm vi vận hành khác, không cần thiết cho bài kiểm thử giao diện. Ghi rõ cách tạo dữ liệu hết hạn để ca có thể tái hiện.
+Control time in test environments using prepared methods. Shifting clocks in production to test expiration is an unrelated operational scope unnecessary for UI testing. Document how expired fixtures are produced so tests stay reproducible.
 
-## 9. Khả năng tiếp cận, ngôn ngữ và thiết bị cần đi cùng luồng
+## 9. Include accessibility, localization, and devices alongside flows
 
-Mỗi luồng ưu tiên cần được thử bằng bàn phím và ít nhất các điều kiện hiển thị đại diện cho sản phẩm. Kiểm tra focus sau lỗi, nhãn của trường, tên của nút chỉ có biểu tượng, thứ tự tab và khả năng đọc khi phóng to.
+Every priority flow must be exercised via keyboard and representative display settings. Check focus after errors, field labels, icon-only button names, tab order, and readability under zoom.
 
-Với password manager và mã xác thực, hãy kiểm tra nhập tự động và dán theo khả năng được hỗ trợ. Một script của theme chặn dán để buộc gõ tay có thể làm người dùng mất cơ chế hỗ trợ cần thiết. Hướng dẫn Accessible Authentication của WCAG giải thích vai trò của password manager và copy/paste trong việc giảm gánh nặng nhận thức. [W3C: Accessible Authentication Minimum](https://www.w3.org/WAI/WCAG22/Understanding/accessible-authentication-minimum.html)
+For password managers and verification codes, test autofill and paste within supported capabilities. A theme script blocking paste to enforce manual entry can strip users of essential assistance. WCAG's Accessible Authentication guidance explains the role of password managers and copy/paste in reducing cognitive burden. [W3C: Accessible Authentication Minimum](https://www.w3.org/WAI/WCAG22/Understanding/accessible-authentication-minimum.html)
 
-Ngôn ngữ cũng phải được thử ở nhánh lỗi. Một bản dịch có đủ nút đăng nhập nhưng thiếu lỗi của bước broker vẫn có thể làm người dùng mắc kẹt. Cần kiểm tra thông điệp dài, tên người dùng dài và nội dung có dấu; không chấp nhận việc lỗi quan trọng bị cắt chỉ vì ảnh chụp mẫu dùng chuỗi ngắn.
+Localization must also be tested on error branches. A translation covering the login button but missing broker errors can still trap users. Test long error strings, long usernames, and diacritics; never accept clipped critical errors simply because sample screenshots used short strings.
 
-Nếu hỗ trợ sáng/tối hoặc bố cục di động, chọn những trạng thái khó: lỗi dưới ô OTP, danh sách phương thức, trang rà soát hồ sơ và thông báo liên kết hết hạn. Đừng chỉ chụp lại màn hình đăng nhập đầu tiên ở mọi kích thước.
+If light/dark modes or mobile layouts are supported, pick tough states: errors below the OTP field, method selection lists, profile review pages, and expired-link notices. Do not merely screenshot the initial login screen at every viewport size.
 
-Tài nguyên CSS và ảnh cũng cần được kiểm tra khi cache hoạt động bình thường. Một bản theme mới có thể đầy đủ trên máy phát triển nhưng thiếu tài nguyên trên một node hoặc ở một trạng thái chưa từng mở. Đây là phần tương thích triển khai của ca giao diện.
+Also test CSS and image assets with normal caching enabled. A new theme build can look complete locally yet lack assets on a cluster node or on an unvisited state. This covers deployment compatibility within UI testing.
 
-## 10. Tự động hóa những gì có kết quả quan sát được
+## 10. Automate what produces observable outcomes
 
-Có thể tự động hóa các ca ổn định như nhập dữ liệu, xác nhận bước, đọc thư ở hệ thống thư thử nghiệm và kiểm tra danh tính ứng dụng nhận được. Dùng locator theo vai trò và tên truy cập khi phù hợp; hạn chế phụ thuộc vào vị trí tuyệt đối hoặc chuỗi class dài chỉ phục vụ trang trí.
+Automate deterministic steps such as input entry, step confirmation, reading mail from test mailboxes, and checking the identity received by the application. Prefer role- and accessible-name-based locators where suitable; minimize reliance on absolute coordinates or long decorative CSS class chains.
 
-Mã giả sau mô tả ý tưởng, không phải API của một thư viện cụ thể:
+The pseudocode below illustrates the approach, not a specific library's API:
 
 ```text
-du_lieu = tao_tai_khoan_thu_nghiem_co_otp()
-trinh_duyet = tao_ngu_canh_trinh_duyet_sach()
+fixture = create_test_account_with_otp()
+browser = create_clean_browser_context()
 
-bat_dau_dang_nhap_tu_ung_dung(trinh_duyet)
-nhap_thong_tin_buoc_dau(du_lieu)
-cho_buoc_mfa_theo_trang_thai()
+start_login_from_app(browser)
+submit_first_step_credentials(fixture)
+wait_for_mfa_step_by_state()
 
-nhap_ma_sai_da_kiem_soat()
-kiem_tra_loi_doc_duoc_va_co_the_sua()
-kiem_tra_chua_hoan_tat_xac_thuc_moi()
+enter_controlled_wrong_code()
+assert_error_readable_and_correctable()
+assert_no_new_auth_completed()
 
-nhap_ma_hop_le_theo_chinh_sach(du_lieu)
-cho_quay_lai_ung_dung()
-kiem_tra_danh_tinh_nhan_duoc_la(du_lieu.dinh_danh_mong_doi)
+enter_valid_code_per_policy(fixture)
+wait_for_redirect_to_app()
+assert_received_identity_is(fixture.expected_id)
 ```
 
-Không bắt đầu ca bằng cách chép một URL `login-actions` hoặc callback cũ từ lần chạy trước. Hãy đi từ yêu cầu đăng nhập hợp lệ của ứng dụng rồi theo liên kết và form của giao dịch hiện tại. Điều này giữ ca gắn với hành trình thật và tránh phụ thuộc dữ liệu ngắn hạn đã hết hiệu lực.
+Never start tests by pasting stale `login-actions` or callback URLs from a prior run. Initiate valid sign-in requests from the application and follow current transaction links and forms. This keeps tests grounded in real journeys and avoids brittle short-lived tokens.
 
-Chờ theo trạng thái có ý nghĩa, chẳng hạn bước MFA xuất hiện hoặc thư của đúng tác vụ đã đến, thay vì ngủ cố định một số giây cho mọi môi trường. Gắn thư với người nhận và ca kiểm thử; không lấy “thư mới nhất” trong một hộp thư dùng chung rồi bấm liên kết bất kỳ.
+Wait on meaningful state—such as the MFA step appearing or the specific task's email arriving—rather than hardcoded multi-second sleeps across environments. Match emails to recipients and test cases; never grab “the latest email” in a shared inbox and click blindly.
 
-Không retry mù những hành động tiêu thụ mã, thay mật khẩu hoặc tạo liên kết. Lần thử lại có thể chạy trên trạng thái đã thay đổi và che lỗi ban đầu. Cần biết tác vụ trước đã hoàn tất hay chưa, hoặc chuẩn bị lại dữ liệu của ca.
+Never blindly retry actions that consume codes, rotate passwords, or create links. Retries may execute against mutated state and mask the original failure. Know whether the prior attempt completed, or reset test fixtures cleanly.
 
-Một số nội dung vẫn cần kiểm tra thủ công hoặc thiết bị đại diện: trải nghiệm của trình đọc màn hình, hộp thoại WebAuthn thật và cách người dùng hiểu xác nhận liên kết. Tự động hóa nên giảm công việc lặp lại, đồng thời giữ rõ những phần chưa được đánh giá.
+Some checks still require manual verification or representative hardware: screen reader experience, live WebAuthn dialogs, and human comprehension of link confirmations. Automation should trim repetitive work while keeping uncovered areas explicit.
 
-## 11. Ghi báo cáo có thể tái hiện và quyết định phát hành
+## 11. Write reproducible reports and release decisions
 
-Một lỗi giao diện nên được báo với dữ liệu đủ để người khác đi tới cùng trạng thái:
+UI bugs should be filed with enough details for others to reach the exact state:
 
 ```yaml
 caseId: BRO-03
-keycloakVersion: ban-muc-tieu
+keycloakVersion: target-release
 customThemeRevision: theme-r17
 flowRevision: broker-flow-r3
 identityFixture: U-COLLISION
-browserContext: sach-khong-co-sso
+browserContext: clean-no-sso
 locale: vi
 steps:
-  - Bat dau tu ung dung kiem thu
-  - Chon IdP kiem thu
-  - Hoan tat xac thuc danh tinh co du lieu trung
-expected: Hien thi va thuc thi buoc xac minh theo chinh sach da duyet
-observed: Mo ta ket qua thuc te sau khi chay
+  - Start from test application
+  - Select test IdP
+  - Complete identity auth with overlapping data
+expected: Display and enforce verification step per approved policy
+observed: Describe actual output observed after execution
 ```
 
-Mẫu trên là cấu trúc báo cáo minh họa, không phải file cấu hình của Keycloak và chưa ghi nhận một lỗi thực tế. Khi sử dụng, bổ sung kết quả danh tính, trạng thái credential hoặc liên kết được phép quan sát, cùng bằng chứng đã che bí mật.
+The sample above is an illustrative report template, not a Keycloak configuration file, and records no real bug. When using it, add observable identity outcomes, credential or link states, and secret-redacted evidence.
 
-Với ca không thể chạy, ghi rõ lý do như chưa có thiết bị hoặc IdP thử nghiệm không sẵn sàng. Không đổi trạng thái thành đạt chỉ vì trang đầu hiển thị được. Với lỗi, phân biệt ảnh hưởng: cản trở tác vụ, làm hiểu sai tác động, nhầm danh tính hoặc tạo kết quả trái chính sách cần được xử lý theo mức độ thực tế.
+For blocked tests, note the exact reason such as unavailable hardware or unready test IdP. Never mark a case passed just because the first screen rendered. For failures, classify impact accurately: blocking task completion, misrepresenting action consequences, misassigning identity, or producing policy-violating outcomes must be prioritized by real severity.
 
-Khi nâng cấp, tài liệu Keycloak yêu cầu xem lại template, message và stylesheet đã tùy biến theo thay đổi của bản mới. Danh sách ca ưu tiên nên bám vào những phần đã ghi đè và các luồng đang dùng. [Keycloak Upgrading Guide: Migrating themes](https://www.keycloak.org/docs/latest/upgrading/#_migrating_themes)
+During upgrades, Keycloak documentation advises reviewing customized templates, messages, and stylesheets against upstream changes. Prioritize test cases covering overridden areas and active flows. [Keycloak Upgrading Guide: Migrating themes](https://www.keycloak.org/docs/latest/upgrading/#_migrating_themes)
 
-## 12. Bài tập tổng hợp
+## 12. Synthesis exercise
 
-Một bản theme mới vượt qua ca đăng nhập bằng mật khẩu. Sau phát hành thử nghiệm, nút đổi phương thức MFA bị che trên điện thoại, trang mở từ email hết hạn chỉ có một thông báo tiếng Anh, và nhãn xác nhận broker không nói rõ đang liên kết tài khoản nào.
+A new theme passes the password login test. During staging rollout, the MFA method-switch button is clipped on mobile, the page opened from an expired email shows only an English notice, and the broker confirmation label fails to clarify which account is being linked.
 
-Hãy xây dựng một bộ ca tối thiểu để phát hiện ba vấn đề đó trước khi phát hành. Mỗi ca cần có dữ liệu, trạng thái phiên, thao tác, tiêu chí sử dụng và kết quả bảo mật. Bổ sung một ca đối chứng với theme của bản máy chủ, một ca kết hợp broker với bước bổ sung và một cách lưu bằng chứng không chứa secret hoặc token.
+Design a minimal test suite that would catch all three issues prior to release. Include fixtures, session states, actions, usability criteria, and security outcomes for each case. Add one baseline comparison case using the built-in server theme, one combined broker-plus-extra-step case, and a method for storing evidence without secrets or tokens.
 
-Người học hoàn thành bài khi có thể biến “kiểm thử giao diện đăng nhập” thành bộ hành trình có kỳ vọng rõ ràng cho MFA, khôi phục và broker. Bộ ca cần chứng minh người dùng thao tác được, luồng hoàn tất đúng và danh tính không bị nhầm, đồng thời chỉ ra những phần chưa được kiểm thử thay vì suy ra từ một màn hình thành công.
+Learners complete this lesson when they can turn “login UI testing” into a structured journey suite with clear expectations across MFA, recovery, and brokering. The suite must verify users can operate controls, flows finish properly, and identities never get confused, while explicitly documenting any untested gaps rather than extrapolating from one successful screen.

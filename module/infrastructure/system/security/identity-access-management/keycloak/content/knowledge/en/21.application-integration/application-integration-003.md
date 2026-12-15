@@ -1,77 +1,77 @@
-# SPA với Authorization Code cùng PKCE
+# SPA with Authorization Code and PKCE
 
-Single-page application — SPA — chạy phần lớn logic giao diện trong trình duyệt. Khi SPA đăng nhập bằng Keycloak, mã JavaScript và cấu hình của ứng dụng đều có thể được người dùng xem. Vì vậy, SPA trực tiếp làm OAuth client được xem là **public client**, không thể bảo vệ một client secret như backend.
+A single-page application (SPA) runs most of its UI logic in the browser. When an SPA logs in with Keycloak, the application's JavaScript code and configuration can all be inspected by the user. Therefore, an SPA acting directly as an OAuth client is considered a **public client**, incapable of protecting a client secret like a backend.
 
-Authorization Code kết hợp **Proof Key for Code Exchange — PKCE** là cách ràng buộc bước đổi authorization code với giao dịch đã khởi tạo. Người dùng đăng nhập tại Keycloak; SPA nhận code ngắn hạn rồi đổi code lấy token bằng một giá trị ngẫu nhiên chỉ giữ cho giao dịch đó.
+Authorization Code combined with **Proof Key for Code Exchange (PKCE)** binds the authorization code exchange step to the initiated transaction. The user logs in at Keycloak; the SPA receives a short-lived code and exchanges it for tokens using a random value kept exclusively for that transaction.
 
-Bài học dùng ví dụ `learning-spa` gọi `learning-api`. Nội dung áp dụng cho ứng dụng trình duyệt thuộc nhiều hệ sinh thái, không phụ thuộc Java hoặc Spring.
+This lesson uses the example `learning-spa` calling `learning-api`. The content applies to browser applications across multiple ecosystems, independent of Java or Spring.
 
-## 1. Nhận diện đúng các thành phần
+## 1. Correctly Identifying the Components
 
-| Thành phần | Ví dụ | Trách nhiệm |
+| Component | Example | Responsibility |
 |---|---|---|
-| SPA / public client | `https://app.example.org` | Khởi tạo đăng nhập, xử lý callback, quản lý token trong phiên chạy |
-| Keycloak | `https://identity.example.org`, realm `platform-prod` | Xác thực người dùng, quản lý SSO, phát hành code và token |
-| Resource server | `https://api.example.org` | Xác minh access token và kiểm tra quyền trên dữ liệu |
-| Trình duyệt | Môi trường chạy SPA | Điều hướng, thực thi JavaScript và áp dụng chính sách cùng nguồn/CORS |
+| SPA / public client | `https://app.example.org` | Initiates login, handles callback, manages tokens in the active session |
+| Keycloak | `https://identity.example.org`, realm `platform-prod` | Authenticates users, manages SSO, issues codes and tokens |
+| Resource server | `https://api.example.org` | Verifies access tokens and checks permissions on data |
+| Browser | SPA execution environment | Navigation, JavaScript execution, and enforcing same-origin/CORS policies |
 
-`client_id=learning-spa` là định danh công khai, không phải mật khẩu. Việc một caller biết client ID không chứng minh caller là bản SPA đáng tin. Bảo mật của luồng dựa trên các ràng buộc giao thức, callback đã đăng ký, PKCE, HTTPS và cách thực thi tại API.
+`client_id=learning-spa` is a public identifier, not a password. The fact that a caller knows the client ID does not prove the caller is a trusted copy of the SPA. Security of the flow relies on protocol bindings, registered callbacks, PKCE, HTTPS, and API enforcement.
 
-Không đưa client secret vào file `.env` được công cụ build đưa vào bundle. Dù tên biến là `SECRET`, mọi giá trị được tải xuống trình duyệt đều có thể được quan sát.
+Do not place a client secret into a `.env` file that a build tool bundles into output. Even if named `SECRET`, any value downloaded to the browser can be observed.
 
-RFC 9700 yêu cầu public client dùng PKCE để ngăn việc lạm dụng hoặc chèn authorization code; xem [OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1.1).
+RFC 9700 requires public clients to use PKCE to prevent authorization code abuse or injection; see [OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1.1).
 
-## 2. PKCE ràng buộc code với giao dịch như thế nào?
+## 2. How Does PKCE Bind the Code to the Transaction?
 
-SPA tạo một chuỗi ngẫu nhiên có entropy cao gọi là `code_verifier`, riêng cho mỗi lần bắt đầu đăng nhập. Từ đó tạo:
+The SPA generates a high-entropy random string called `code_verifier`, unique to each login initiation. From it, it derives:
 
 ```text
 code_challenge = BASE64URL(SHA256(ASCII(code_verifier)))
 code_challenge_method = S256
 ```
 
-SPA gửi challenge trong yêu cầu authorization. Khi Keycloak phát code, code được gắn với challenge đó. Sau callback, SPA gửi code và verifier đến token endpoint; Keycloak tính lại challenge và chỉ cấp token nếu kiểm tra thành công.
+The SPA sends the challenge in the authorization request. When Keycloak issues the code, the code is bound to that challenge. After callback, the SPA sends the code and verifier to the token endpoint; Keycloak recomputes the challenge and issues tokens only if the check succeeds.
 
-Theo RFC 7636, verifier dài 43–128 ký tự thuộc tập ký tự cho phép. Một cách tạo là sinh 32 byte ngẫu nhiên bằng bộ sinh số ngẫu nhiên mật mã rồi mã hóa base64url không padding. Không dùng timestamp, `Math.random()` hoặc một verifier cố định. Xem [đặc tả PKCE](https://www.rfc-editor.org/rfc/rfc7636.html#section-4).
+Per RFC 7636, the verifier is 43–128 characters from the allowed character set. One approach is generating 32 random bytes using a cryptographic random number generator and encoding them as unpadded base64url. Do not use timestamps, `Math.random()`, or a fixed verifier. See the [PKCE specification](https://www.rfc-editor.org/rfc/rfc7636.html#section-4).
 
-| Giá trị | Được gửi ở đâu? | Tính chất |
+| Value | Where It Is Sent | Nature |
 |---|---|---|
-| `code_challenge` | Authorization request | Giá trị dẫn xuất từ verifier |
-| `code_verifier` | Token request khi đổi code | Gắn riêng với giao dịch, cần tránh lộ |
-| Authorization code | Callback, rồi token request | Ngắn hạn, dùng theo ràng buộc của giao dịch |
-| Access token | Gửi đến API được phép | Bằng chứng truy cập cần được bảo vệ |
+| `code_challenge` | Authorization request | Value derived from the verifier |
+| `code_verifier` | Token request during code exchange | Specific to the transaction; must avoid exposure |
+| Authorization code | Callback, then token request | Short-lived, usable per transaction bindings |
+| Access token | Sent to authorized APIs | Proof of access requiring protection |
 
-Biết challenge không đủ để suy ra verifier có entropy cao. Kẻ lấy được riêng code nhưng thiếu verifier không thể đổi code thành token trong luồng được triển khai đúng.
+Knowing the challenge is insufficient to deduce a high-entropy verifier. An attacker obtaining only the code without the verifier cannot exchange the code for tokens in a properly implemented flow.
 
-PKCE không phải cơ chế cấp quyền nghiệp vụ và không biến public client thành confidential client. Nó cũng không bảo vệ đầy đủ khi JavaScript độc hại đã chạy trong cùng origin và có thể đọc hoặc điều khiển chính phiên ứng dụng.
+PKCE is not a business authorization mechanism and does not turn a public client into a confidential client. Nor does it fully protect when malicious JavaScript is already running in the same origin and can read or control the application session itself.
 
-## 3. Luồng đăng nhập từ đầu đến cuối
+## 3. End-to-End Login Flow
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng / trình duyệt
+    participant U as User / Browser
     participant S as SPA
     participant K as Keycloak
     participant A as learning-api
-    U->>S: Mở ứng dụng
-    S->>S: Tạo verifier, challenge và dữ liệu giao dịch
-    S->>K: Điều hướng authorization request: code + S256
-    K->>U: Đăng nhập, MFA hoặc SSO theo cấu hình
-    K-->>S: Điều hướng về callback với code và state
-    S->>S: Kiểm tra giao dịch callback
+    U->>S: Open application
+    S->>S: Generate verifier, challenge, and transaction data
+    S->>K: Redirect authorization request: code + S256
+    K->>U: Login, MFA, or SSO per configuration
+    K-->>S: Redirect back to callback with code and state
+    S->>S: Validate callback transaction
     S->>K: POST code + verifier + redirect_uri
-    K->>K: Kiểm tra code, PKCE và các ràng buộc
-    K-->>S: Token theo grant và cấu hình
-    S->>A: Request với access token
-    A->>A: Xác minh token và phân quyền
-    A-->>S: Kết quả nghiệp vụ
+    K->>K: Validate code, PKCE, and bindings
+    K-->>S: Tokens per grant and configuration
+    S->>A: Request with access token
+    A->>A: Verify token and authorize
+    A-->>S: Business result
 ```
 
-### 3.1. Bắt đầu đăng nhập bằng điều hướng
+### 3.1. Starting Login via Navigation
 
-Authorization endpoint phục vụ luồng đăng nhập qua trình duyệt. SPA thường điều hướng trang đến endpoint này; không `fetch()` một trang đăng nhập rồi tự lấy mật khẩu để gửi thay người dùng.
+The authorization endpoint serves the browser-based login flow. An SPA typically navigates the page to this endpoint; do not `fetch()` a login page and collect user passwords directly on the user's behalf.
 
-Một authorization request minh họa:
+An illustrative authorization request:
 
 ```text
 GET /realms/platform-prod/protocol/openid-connect/auth
@@ -85,19 +85,19 @@ GET /realms/platform-prod/protocol/openid-connect/auth
     &code_challenge_method=S256
 ```
 
-Các dòng xuống chỉ để dễ đọc; request thực tế được tạo bằng cơ chế mã hóa URL đúng. `openid` làm đây trở thành yêu cầu OpenID Connect, còn những scope hồ sơ khác chỉ thêm khi ứng dụng cần.
+Line breaks are for readability only; the actual request is constructed using proper URL encoding. `openid` makes this an OpenID Connect request, while other profile scopes should only be added when needed by the application.
 
-### 3.2. Callback và bước đổi code
+### 3.2. Callback and Code Exchange Step
 
-Ví dụ callback ở chế độ query:
+Example callback in query mode:
 
 ```text
 https://app.example.org/oidc/callback?code=<CODE>&state=<STATE>
 ```
 
-Response mode cụ thể tùy cấu hình và thư viện; không viết parser chỉ dựa trên hình dạng URL minh họa nếu thư viện đang dùng một chế độ khác.
+The specific response mode depends on configuration and library; do not write a parser relying solely on this illustrative URL shape if the library uses a different mode.
 
-Sau khi kiểm tra callback thuộc giao dịch đang chờ, SPA gửi yêu cầu tương ứng đến token endpoint:
+After verifying the callback belongs to a pending transaction, the SPA sends the corresponding request to the token endpoint:
 
 ```http
 POST /realms/platform-prod/protocol/openid-connect/token HTTP/1.1
@@ -107,68 +107,68 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=authorization_code&client_id=learning-spa&code=<CODE>&redirect_uri=https%3A%2F%2Fapp.example.org%2Foidc%2Fcallback&code_verifier=<VERIFIER>
 ```
 
-SPA không gửi client secret. Redirect URI phải phù hợp giao dịch đã dùng khi xin code; code và verifier không được tái sử dụng tùy ý. Ràng buộc code với client và redirect URI thuộc [Authorization Code Grant](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1).
+The SPA does not send a client secret. The redirect URI must match the transaction used when requesting the code; codes and verifiers cannot be arbitrarily reused. Binding the code to client and redirect URI belongs to the [Authorization Code Grant](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1).
 
-Không coi timeout của token request là lý do gửi code lặp vô hạn. Máy chủ có thể đã xử lý lần đầu dù client chưa nhận được phản hồi. Khi giao dịch không thể hoàn tất, ứng dụng cần kết thúc trạng thái chờ và cho phép bắt đầu giao dịch mới theo cách có kiểm soát.
+Do not treat a token request timeout as a reason to endlessly resend the code. The server may have already processed the first attempt even if the client missed the response. When a transaction cannot complete, the application must clear the pending state and allow starting a new transaction in a controlled way.
 
-## 4. State, nonce và PKCE có vai trò liên quan nhưng khác nhau
+## 4. State, Nonce, and PKCE Have Related Yet Distinct Roles
 
-| Cơ chế | Vai trò trong thiết kế tích hợp |
+| Mechanism | Role in Integration Design |
 |---|---|
-| `state` | Liên kết callback với trạng thái yêu cầu đang chờ của trình duyệt |
-| `nonce` | Ràng buộc ID Token với yêu cầu OIDC đã khởi tạo khi được sử dụng |
-| PKCE | Ràng buộc việc đổi code với verifier của giao dịch |
-| Redirect URI đăng ký trước | Giới hạn nơi authorization response được gửi đến |
+| `state` | Binds the callback to the browser's pending request state |
+| `nonce` | Binds the ID Token to the initiated OIDC request when used |
+| PKCE | Binds code exchange to the transaction's verifier |
+| Pre-registered Redirect URI | Restricts where authorization responses are sent |
 
-Đừng tự bỏ kiểm tra `state` hoặc `nonce` của thư viện chỉ vì đã bật PKCE. Một tích hợp cần tuân theo thiết kế phòng vệ CSRF và kiểm tra response của thư viện/giao thức mà nó sử dụng. `state` và `nonce` không được tái dùng cố định cho mọi người hoặc mọi lần đăng nhập. Vai trò của các tham số OIDC được nêu trong [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest).
+Do not bypass the library's `state` or `nonce` checks merely because PKCE is enabled. An integration must follow the CSRF defense and response-checking design of the library/protocol it uses. `state` and `nonce` must never be statically reused across users or logins. The roles of OIDC parameters are detailed in [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest).
 
-Dữ liệu giao dịch phải gắn với đúng tab hoặc user agent đã bắt đầu, có thời hạn và được dùng một lần. Nếu ứng dụng hỗ trợ nhiều giao dịch đăng nhập đồng thời, phải tránh để giao dịch sau ghi đè verifier/nonce của giao dịch trước.
+Transaction data must be tied to the exact tab or user agent that started it, have an expiration, and be single-use. If the application supports multiple concurrent login transactions, prevent a later transaction from overwriting an earlier transaction's verifier/nonce.
 
-Giá trị “quay lại trang sau đăng nhập” cũng cần kiểm tra. Chỉ chấp nhận đường dẫn nội bộ hoặc danh sách đích được phép; không biến `returnTo` thành open redirect tới một URL do caller chọn.
+The "post-login return page" value must also be validated. Only accept internal paths or an allowed target list; do not turn `returnTo` into an open redirect to a caller-chosen URL.
 
-## 5. Cấu hình client Keycloak cho SPA
+## 5. Keycloak Client Configuration for an SPA
 
-Một cấu hình mục tiêu cho ví dụ:
+A target configuration for the example:
 
-| Thuộc tính | Giá trị hoặc yêu cầu |
+| Property | Value or Requirement |
 |---|---|
 | Client ID | `learning-spa` |
 | Protocol | OpenID Connect |
-| Client authentication | Off, để client là public |
-| Standard Flow | Bật cho Authorization Code |
-| Implicit Flow | Không bật cho luồng trong bài |
-| Direct Access Grants | Không cần cho luồng trong bài |
+| Client authentication | Off, so the client is public |
+| Standard Flow | Enabled for Authorization Code |
+| Implicit Flow | Not enabled for the flow in this lesson |
+| Direct Access Grants | Not needed for the flow in this lesson |
 | Valid Redirect URIs | `https://app.example.org/oidc/callback` |
 | Web Origins | `https://app.example.org` |
-| PKCE | Client gửi S256 và máy chủ được cấu hình yêu cầu S256 |
-| Post logout redirect URI | Đích trở về đã đăng ký, ví dụ `https://app.example.org/` |
+| PKCE | Client sends S256 and server is configured to require S256 |
+| Post logout redirect URI | Registered return destination, e.g. `https://app.example.org/` |
 
-Vị trí và tên chính xác của tùy chọn tùy phiên bản. Với Keycloak 26.2.5, phần cấu hình nâng cao có **Proof Key for Code Exchange Code Challenge Method**; chọn `S256` để áp dụng yêu cầu tương ứng. Không chỉ dựa vào việc thư viện hiện tại có gửi PKCE: cần kiểm chứng request thiếu hoặc sai PKCE cũng bị máy chủ từ chối. Xem [cấu hình OIDC client và PKCE](https://www.keycloak.org/docs/26.2.5/server_admin/index.html#_oidc_clients).
+Exact option locations and labels depend on the version. In Keycloak 26.2.5, advanced settings include **Proof Key for Code Exchange Code Challenge Method**; select `S256` to enforce the requirement. Do not rely solely on whether the current library sends PKCE: verify that requests missing or sending an invalid PKCE challenge are also rejected by the server. See [OIDC client and PKCE configuration](https://www.keycloak.org/docs/26.2.5/server_admin/index.html#_oidc_clients).
 
-### 5.1. Redirect URI và origin khác nhau
+### 5.1. Redirect URI and Origin Are Different
 
-Redirect URI là địa chỉ callback đầy đủ, gồm path. Origin là bộ scheme, host và port, không gồm path.
+A Redirect URI is the full callback address, including the path. An Origin is the tuple of scheme, host, and port, without a path.
 
 ```text
 Redirect URI: https://app.example.org/oidc/callback
 Origin:       https://app.example.org
 ```
 
-Cấu hình wildcard quá rộng làm khó kiểm soát nơi response có thể đến. Tách môi trường development và production; callback localhost không cần trở thành một đích production dùng chung nếu không có lý do vận hành rõ ràng.
+Overly broad wildcard configurations make it hard to control where responses can go. Separate development and production environments; localhost callbacks should not become a shared production target without a clear operational reason.
 
-Ứng dụng phải thực sự phục vụ được callback. Với SPA được host dưới dạng tệp tĩnh, máy chủ cần trả entry của ứng dụng cho route callback phù hợp thay vì trả 404. Sau đó thư viện OIDC xử lý response trước khi router ứng dụng thay đổi URL hoặc điều hướng tiếp.
+The application must actually serve the callback. For an SPA hosted as static files, the server must return the application entrypoint for the appropriate callback route instead of returning a 404. Then the OIDC library processes the response before the application router changes the URL or navigates further.
 
-### 5.2. CORS không phải phân quyền
+### 5.2. CORS Is Not Authorization
 
-Web Origins của client liên quan các request từ trình duyệt đến Keycloak theo tích hợp. API riêng còn phải có CORS phù hợp cho origin SPA và header `Authorization` khi gọi khác origin.
+A client's Web Origins govern browser requests to Keycloak per the integration. Separate APIs must also configure appropriate CORS for the SPA origin and the `Authorization` header when called cross-origin.
 
-Cho phép origin không cấp quyền đọc dữ liệu. CORS là cơ chế của trình duyệt; caller ngoài trình duyệt vẫn có thể gửi HTTP request. API phải xác minh token và quyền trong mọi trường hợp.
+Allowing an origin does not grant permission to read data. CORS is a browser mechanism; non-browser callers can still send HTTP requests. APIs must verify tokens and permissions in every case.
 
-## 6. Ví dụ dùng keycloak-js
+## 6. Example Using keycloak-js
 
-Thư viện chính thức `keycloak-js` hỗ trợ luồng OIDC cho ứng dụng trình duyệt. Nên sử dụng thư viện phù hợp thay vì tự viết toàn bộ callback, transaction store và vòng đời token.
+The official `keycloak-js` library supports OIDC flows for browser applications. Use an appropriate library rather than writing callbacks, transaction stores, and token lifecycles from scratch.
 
-Ví dụ dưới đây dành cho dự án có bundler và module JavaScript, dùng bearer access token. Nó minh họa tích hợp, không tạo ra đầy đủ giao diện xử lý lỗi của một sản phẩm.
+The example below targets a project with a JavaScript bundler and modules, using bearer access tokens. It illustrates integration and does not provide a complete product error-handling UI.
 
 ```javascript
 import Keycloak from 'keycloak-js';
@@ -187,17 +187,17 @@ const authenticated = await keycloak.init({
 });
 
 if (!authenticated) {
-  throw new Error('Chưa có phiên đăng nhập hợp lệ');
+  throw new Error('No valid login session');
 }
 
-// Khởi tạo router/giao diện sau khi adapter xử lý callback.
+// Initialize router/UI after the adapter processes the callback.
 
 export async function loadMyCourses() {
   await keycloak.updateToken(30);
 
   const accessToken = keycloak.token;
   if (!accessToken) {
-    throw new Error('Không có access token để gọi API');
+    throw new Error('No access token available to call API');
   }
 
   const response = await fetch('https://api.example.org/me/courses', {
@@ -210,104 +210,104 @@ export async function loadMyCourses() {
   });
 
   if (!response.ok) {
-    throw new Error(`API trả lỗi ${response.status}`);
+    throw new Error(`API returned error ${response.status}`);
   }
 
   return response.json();
 }
 ```
 
-`updateToken(30)` yêu cầu adapter kiểm tra và làm mới khi thời gian token còn lại không đáp ứng ngưỡng 30 giây. Giá trị này là ví dụ phía client, không đổi thời hạn token trên máy chủ. Nếu refresh thất bại, ví dụ dừng trước khi gọi API; ứng dụng thực tế cần hiển thị trạng thái và điều phối đăng nhập lại có kiểm soát.
+`updateToken(30)` instructs the adapter to check and refresh if the token's remaining lifetime falls below the 30-second threshold. This value is a client-side example and does not change token lifetimes on the server. If refresh fails, the example stops before calling the API; a production application should display status and coordinate controlled re-login.
 
-Khởi tạo adapter một lần cho vòng đời ứng dụng, trước router. Không tạo một instance mới ở mỗi lần render hoặc mỗi request API. Tham số và cách dùng được mô tả trong [Keycloak JavaScript adapter](https://www.keycloak.org/securing-apps/javascript-adapter).
+Initialize the adapter once for the application's lifecycle, before the router. Do not instantiate a new instance on every render or API request. Parameters and usage are documented in the [Keycloak JavaScript adapter](https://www.keycloak.org/securing-apps/javascript-adapter).
 
-Không gắn interceptor bearer token cho mọi hostname. Chỉ gửi token đến API được cho phép. Một URL tải ảnh, dịch vụ thống kê hoặc đích do người dùng nhập không được nhận token của ứng dụng.
+Do not attach a bearer-token interceptor to every hostname. Send tokens only to authorized APIs. An image-loading URL, analytics service, or user-entered destination must never receive the application's tokens.
 
-## 7. Phân biệt access token, ID Token và refresh token
+## 7. Distinguishing Access Token, ID Token, and Refresh Token
 
-| Token | Mục đích | Cách dùng trong ví dụ |
+| Token | Purpose | Usage in the Example |
 |---|---|---|
-| Access token | Truy cập resource server theo phạm vi và audience | Gửi bằng `Authorization: Bearer` đến `learning-api` |
-| ID Token | Thông tin về kết quả xác thực OIDC cho client | Dùng theo hợp đồng OIDC của ứng dụng |
-| Refresh token | Xin token mới khi được cấp và còn hợp lệ | Adapter quản lý khi gọi token endpoint |
+| Access token | Accesses a resource server per scope and audience | Sent via `Authorization: Bearer` to `learning-api` |
+| ID Token | Information about the OIDC authentication result for the client | Used per the application's OIDC contract |
+| Refresh token | Requests new tokens when issued and still valid | Managed by the adapter when calling the token endpoint |
 
-Không dùng ID Token thay access token để gọi API chỉ vì nó chứa tên hoặc subject người dùng. API cần loại token và audience đúng với hợp đồng của nó.
+Do not use the ID Token in place of an access token to call an API merely because it contains the user's name or subject. The API requires the token type and audience matching its contract.
 
-Claim `openid` hoặc một scope hồ sơ không tự khiến access token có audience `learning-api`. Cấu hình phát hành token cần đưa audience API đúng bằng cơ chế phù hợp; API cũng phải kiểm tra audience thay vì chấp nhận mọi token cùng realm.
+The `openid` claim or a profile scope does not automatically give the access token the `learning-api` audience. Token issuance configuration must include the right API audience via an appropriate mechanism; the API must also validate the audience rather than accepting every token from the same realm.
 
-Thông tin được giải mã ở frontend có thể giúp hiển thị tên hoặc tùy chỉnh giao diện. Nó không thay thế kiểm tra tại máy chủ. Cũng không tự viết một hàm base64 decode rồi coi toàn bộ quy trình kiểm tra OIDC đã hoàn tất.
+Information decoded in the frontend can help display names or customize UI. It does not replace server-side checks. Nor should you write a base64 decode function and treat the entire OIDC verification process as complete.
 
-## 8. Quản lý token trong trình duyệt và refresh
+## 8. Browser Token Management and Refresh
 
-### 8.1. Giữ token trong phiên chạy
+### 8.1. Keeping Tokens in the Active Session
 
-Trong mô hình ví dụ, giữ access token và refresh token trong bộ nhớ do adapter quản lý. Không tự bổ sung lưu lâu dài vào `localStorage`, URL hoặc log chỉ để tránh đăng nhập lại khi reload.
+In the example model, keep access tokens and refresh tokens in memory managed by the adapter. Do not add durable persistence in `localStorage`, URLs, or logs merely to avoid re-login on page reload.
 
-Lưu trong bộ nhớ làm giảm dấu vết tồn tại lâu sau khi trang đóng, nhưng không ngăn JavaScript độc hại đang chạy trong trang sử dụng phiên. `sessionStorage`, IndexedDB hoặc mã hóa bằng khóa cũng do cùng mã JavaScript quản lý không tự tạo ra một nơi cất token miễn nhiễm với XSS.
+Keeping tokens in memory reduces lingering traces after the page closes, though it does not prevent malicious JavaScript running in the page from using the session. `sessionStorage`, IndexedDB, or encryption using a key managed by the same JavaScript does not create a token store immune to XSS.
 
-PKCE bảo vệ bước đổi code. Để giảm nguy cơ từ mã độc trong origin, ứng dụng còn cần kiểm soát chèn nội dung, dependency, script bên thứ ba và Content Security Policy phù hợp. Phân tích các rủi ro và mô hình browser client được trình bày trong [RFC 10017](https://www.rfc-editor.org/rfc/rfc10017.html).
+PKCE protects the code exchange step. To reduce risks from malicious code in the origin, the application also needs content injection controls, dependency hygiene, third-party script control, and an appropriate Content Security Policy. Browser client risks and models are analyzed in [RFC 10017](https://www.rfc-editor.org/rfc/rfc10017.html).
 
-Với yêu cầu không để token API trong trình duyệt, cần cân nhắc kiến trúc có backend giữ token, chẳng hạn BFF. Đây là thay đổi kiến trúc với trách nhiệm cookie/session và CSRF tương ứng, không phải một cờ bật thêm cho SPA public client.
+If requirements forbid keeping API tokens in the browser, consider an architecture where a backend holds the tokens, such as a BFF. That is an architectural change with corresponding cookie/session and CSRF responsibilities, not a toggle flag on a public SPA client.
 
-### 8.2. Refresh token cần cơ chế chống tái sử dụng
+### 8.2. Refresh Tokens Need Replay Protection
 
-PKCE không thay thế bảo vệ refresh token. RFC 9700 yêu cầu refresh token của public client được ràng buộc với bên gửi hoặc áp dụng rotation. Cấu hình máy chủ và thư viện cần tương thích với cơ chế được chọn. Xem [Refresh Token Protection](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14).
+PKCE does not replace refresh token protection. RFC 9700 requires public client refresh tokens to be sender-constrained or use rotation. Server configuration and library support must be compatible with the chosen mechanism. See [Refresh Token Protection](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14).
 
-Nếu dùng rotation, client phải dùng token mới nhất và tránh các đường refresh cạnh tranh làm dùng lại token cũ ngoài dự kiến. Trong Keycloak, tùy chọn `Revoke Refresh Token` là một phần cấu hình cần đánh giá cùng chính sách reuse và thời hạn phiên của phiên bản triển khai.
+When using rotation, the client must use the newest token and avoid competing refresh paths unexpectedly reusing an old token. In Keycloak, the `Revoke Refresh Token` option is a configuration setting to evaluate alongside reuse policies and session lifetimes of the deployed version.
 
-Không tự chia sẻ raw refresh token giữa các tab bằng cơ chế tự viết mà chưa thiết kế ranh giới và đồng bộ. Một thay đổi nhằm cải thiện trải nghiệm nhiều tab có thể mở rộng nơi token bị đọc và tạo cuộc đua refresh.
+Do not share raw refresh tokens across tabs using a custom mechanism without designing boundaries and synchronization. A change aimed at improving multi-tab UX can widen where tokens are read and introduce refresh races.
 
-### 8.3. Không retry vô hạn khi API trả lỗi
+### 8.3. Do Not Retry Infinitely on API Errors
 
-API trả `401` có thể do token hết hạn, issuer/audience sai hoặc cấu hình xác minh không phù hợp. Refresh liên tục không sửa được audience sai. API trả `403` thường cần điều tra quyền, không phải ép đăng nhập lại lặp đi lặp lại.
+An API returning `401` may result from an expired token, wrong issuer/audience, or misconfigured validation. Repeated refreshing cannot fix a wrong audience. An API returning `403` usually requires investigating permissions, not forcing repeated re-logins.
 
-Nếu có retry sau refresh, giới hạn số lần và xem xét tính idempotent của request. Không tự gửi lại một thao tác thanh toán hoặc ghi dữ liệu chỉ vì chưa nhận được kết quả rõ ràng.
+If retrying after a refresh, cap retry counts and consider request idempotency. Do not automatically resend a payment or data-write operation just because a clear response was not received.
 
-## 9. SSO, iframe và logout cần xử lý như các luồng riêng
+## 9. SSO, Iframes, and Logout Must Be Handled as Separate Flows
 
-SPA có thể chọn yêu cầu đăng nhập ngay hoặc kiểm tra xem người dùng đã có SSO session. Một kiểm tra im lặng bằng iframe phụ thuộc chính sách cookie và tracking protection của trình duyệt; không nên coi nó là cơ chế bảo đảm đăng nhập hoặc đăng xuất luôn được đồng bộ tức thời.
+An SPA may choose to require immediate login or check whether the user already has an SSO session. A silent check via iframe depends on browser cookie and tracking protection policies; it should not be treated as a guarantee that login or logout will always synchronize instantaneously.
 
-Cần có hành vi rõ ràng khi kiểm tra im lặng không khả dụng: hiển thị trạng thái chưa xác thực hoặc điều hướng đăng nhập theo lựa chọn trải nghiệm, tránh vòng lặp điều hướng.
+Define clear behavior when silent checks are unavailable: display an unauthenticated state or navigate to login per UX design, avoiding redirect loops.
 
-Logout có hai mặt: xóa trạng thái ứng dụng và kết thúc phiên tại nhà cung cấp danh tính theo luồng phù hợp. Chỉ xóa biến token ở frontend có thể vẫn để SSO session Keycloak tồn tại; đăng nhập lại ngay sau đó có thể được SSO mà không hỏi mật khẩu.
+Logout has two sides: clearing application state and ending the session at the identity provider via the appropriate flow. Merely clearing token variables in the frontend may leave the Keycloak SSO session intact; logging in again immediately afterward may succeed via SSO without prompting for a password.
 
-Đích trở về sau logout phải được đăng ký và kiểm tra. Không mặc định logout tại Keycloak lập tức làm mọi access token đã phát mất hiệu lực ở API đang xác minh JWT cục bộ. Thời hạn token và cơ chế kiểm tra trạng thái của API quyết định giới hạn này.
+The post-logout return destination must be registered and validated. Do not assume logging out at Keycloak immediately invalidates all previously issued access tokens at APIs performing local JWT verification. Token lifespans and the API's state-checking mechanisms determine this boundary.
 
-## 10. Callback là một vùng cần giữ sạch
+## 10. Keep the Callback Area Clean
 
-Authorization code không phải access token, nhưng vẫn là dữ liệu nhạy cảm của giao dịch đang diễn ra. Tránh để callback bị ghi nguyên URL vào hệ thống phân tích, error reporting hoặc log chứa query string trước khi thư viện xử lý.
+An authorization code is not an access token, yet it remains sensitive data for an in-progress transaction. Avoid letting the callback URL get recorded verbatim in analytics systems, error reporting, or logs containing query strings before the library processes it.
 
-Thư viện cần kết thúc giao dịch một lần, dọn tham số response theo thiết kế và điều hướng về một đích ứng dụng hợp lệ. Không để một lần refresh trang khiến code cũ được trao đổi lặp lại.
+The library must finalize the transaction once, clean response parameters as designed, and navigate to a valid application destination. Do not let a page refresh trigger repeated exchanges of an old code.
 
-Không nhận issuer, authorization endpoint hoặc token endpoint từ query string callback rồi gửi verifier đến đó. Những endpoint này phải đến từ cấu hình tin cậy hoặc discovery của issuer đã xác định.
+Never accept an issuer, authorization endpoint, or token endpoint from the callback query string and send the verifier there. Those endpoints must come from trusted configuration or discovery of the designated issuer.
 
-Trang callback nên hạn chế script bên thứ ba và hành vi làm lộ URL. Khi triển khai sau reverse proxy, đối chiếu scheme/host công khai thật với cấu hình Keycloak để tránh redirect sai origin hoặc lặp lại giữa HTTP và HTTPS.
+The callback page should minimize third-party scripts and behaviors that expose URLs. When deploying behind a reverse proxy, match the real public scheme/host with Keycloak's configuration to avoid wrong-origin redirects or HTTP/HTTPS loops.
 
-## 11. API vẫn là ranh giới phân quyền
+## 11. The API Remains the Authorization Boundary
 
-Sau khi đăng nhập thành công, `learning-api` cần xác minh access token theo cơ chế phù hợp, bao gồm issuer, audience, thời hạn và tính toàn vẹn. Sau đó API kiểm tra hành động trên đúng tài nguyên, tenant và dữ liệu hiện hành.
+After successful login, `learning-api` must verify the access token appropriately, including issuer, audience, expiration, and integrity. The API then checks the action against the exact resource, tenant, and current data.
 
-Frontend có thể ẩn nút khi người dùng thiếu role để cải thiện trải nghiệm. Người dùng vẫn có thể tự tạo HTTP request, nên ẩn nút không bảo vệ endpoint.
+The frontend can hide buttons when a user lacks a role to improve UX. Users can still craft HTTP requests directly, so hiding a button does not protect an endpoint.
 
-API không nên trả trang đăng nhập HTML theo redirect cho một request bearer thông thường. Nên trả lỗi xác thực/phân quyền có cấu trúc theo hợp đồng để SPA điều phối trải nghiệm đăng nhập. Cách này cũng giúp phân biệt lỗi phiên với lỗi quyền hoặc CORS.
+An API should not return an HTML login page redirect for a standard bearer request. It should return structured authentication/authorization errors per its contract so the SPA can orchestrate the login experience. This also helps distinguish session errors from permission or CORS errors.
 
-## 12. Các tình huống cần kiểm chứng khi triển khai
+## 12. Scenarios to Verify During Deployment
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Result to Observe |
 |---|---|
-| Đăng nhập bình thường | Có `response_type=code`, challenge S256, đổi code bằng verifier đúng |
-| Thiếu challenge hoặc dùng phương thức không cho phép | Máy chủ từ chối theo yêu cầu PKCE đã cấu hình |
-| Verifier sai | Token endpoint không cấp token cho code đó |
-| State không khớp hoặc callback không có giao dịch chờ | Ứng dụng không chấp nhận như một phiên hợp lệ |
-| Code bị dùng lại | Không trở thành cách tạo token tùy ý nhiều lần |
-| Redirect URI sai hoặc ngoài danh sách | Không gửi response đến đích không được phép |
-| Reload tại callback | Không lặp đổi code vô hạn; router xử lý đúng |
-| Access token gần hết hạn | Refresh có kiểm soát trước request API |
-| Refresh thất bại | Không tiếp tục gọi API bằng một trạng thái giả định đã đăng nhập |
-| Cookie bên thứ ba bị chặn | Có trải nghiệm fallback được thiết kế, không vòng lặp |
-| Token có audience sai | API từ chối dù frontend đã đăng nhập thành công |
-| Người dùng tự gọi endpoint bị ẩn trên giao diện | API vẫn thực thi quyền đúng |
+| Normal login | Uses `response_type=code`, S256 challenge, exchanges code with matching verifier |
+| Missing challenge or disallowed method | Server rejects per configured PKCE requirements |
+| Wrong verifier | Token endpoint does not issue tokens for that code |
+| State mismatch or callback without pending transaction | Application does not accept it as a valid session |
+| Reused code | Cannot be used to mint tokens repeatedly at will |
+| Wrong or unlisted Redirect URI | Response is not sent to unauthorized targets |
+| Reload at callback | Does not endlessly retry code exchange; router handles properly |
+| Access token near expiration | Controlled refresh before API request |
+| Refresh fails | Does not continue calling APIs in an assumed logged-in state |
+| Third-party cookies blocked | Designed fallback UX occurs without loops |
+| Token with wrong audience | API rejects even though frontend logged in successfully |
+| User directly calls UI-hidden endpoint | API still enforces permissions properly |
 
-Khi điều tra, có thể xem metadata request và sự kiện tại Keycloak, nhưng không sao chép token hoặc verifier vào tài liệu hỗ trợ. Nếu xuất dữ liệu mạng để phân tích, cần loại bỏ credential, cookie, code và token trước khi chia sẻ.
+When troubleshooting, inspect request metadata and events in Keycloak, but do not copy tokens or verifiers into support tickets. If exporting network captures for analysis, strip credentials, cookies, codes, and tokens before sharing.
 
-Một tích hợp đạt yêu cầu khi SPA là public client đúng nghĩa, mỗi giao dịch dùng PKCE S256 với dữ liệu ngẫu nhiên riêng, callback được ràng buộc và token được gửi đúng nơi. Kết quả đăng nhập sau đó phải được nối với kiểm tra độc lập tại API để bảo vệ dữ liệu và hành động nghiệp vụ.
+An integration meets requirements when the SPA acts as a true public client, every transaction uses PKCE S256 with unique random data, callbacks are bound, and tokens are sent only to proper destinations. Login results must then pair with independent API checks to protect data and business actions.

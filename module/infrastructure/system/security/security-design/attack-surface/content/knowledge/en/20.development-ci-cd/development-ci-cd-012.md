@@ -1,88 +1,88 @@
-# Preview environment: thiết kế và bảo vệ môi trường xem trước
+# Preview environments: designing and securing preview deployments
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích preview environment và phân biệt nó với development, test, staging và production.
-- Xác định mục đích, phạm vi và vòng đời của từng môi trường xem trước.
-- Nhận diện bề mặt tấn công hình thành từ URL public, dữ liệu, danh tính, secret, network path và tích hợp bên ngoài.
-- Thiết kế cách cô lập preview theo pull request, branch, tenant hoặc nhóm người dùng.
-- Áp dụng kiểm soát xác thực, authorization, dữ liệu thử nghiệm và quyền truy cập.
-- Giới hạn network ingress, egress, DNS, storage và kết nối tới dịch vụ dùng chung.
-- Tích hợp tạo, cập nhật, hết hạn và hủy preview vào CI/CD.
-- Kiểm thử cấu hình, theo dõi drift và xác minh việc teardown.
-- Xử lý rủi ro khi preview bị lộ, bị chiếm hoặc chứa dữ liệu không phù hợp.
+- Explain preview environments and distinguish them from development, test, staging, and production.
+- Define the purpose, scope, and lifecycle of each preview environment.
+- Identify the attack surface formed by public URLs, data, identities, secrets, network paths, and external integrations.
+- Design preview isolation by pull request, branch, tenant, or user group.
+- Apply controls for authentication, authorization, test data, and access permissions.
+- Restrict network ingress, egress, DNS, storage, and connections to shared services.
+- Integrate preview creation, updates, expiration, and teardown into CI/CD.
+- Test configurations, monitor drift, and verify teardown completion.
+- Handle risks when previews are exposed, compromised, or hold inappropriate data.
 
-## 2. Preview environment là gì?
+## 2. What is a preview environment?
 
-### 2.1. Khái niệm
+### 2.1. Concept
 
-Preview environment là môi trường được tạo để xem và kiểm tra một thay đổi phần mềm trước khi thay đổi đó được hợp nhất hoặc phát hành rộng. Nó thường được tạo tự động từ pull request, merge request, branch hoặc một bản build cụ thể.
+A preview environment is an environment created to view and validate a software change before it is merged or broadly released. It is typically provisioned automatically from a pull request, merge request, branch, or specific build.
 
-Ví dụ, khi developer mở pull request thay đổi trang thanh toán, CI/CD tạo một URL riêng để reviewer kiểm tra giao diện, luồng nghiệp vụ và tích hợp trong phạm vi được cho phép. Khi pull request đóng hoặc hết thời hạn, môi trường phải được hủy và tài nguyên liên quan được thu hồi.
+For example, when a developer opens a pull request modifying a checkout page, CI/CD spins up a dedicated URL for reviewers to inspect the UI, business flows, and integrations within an authorized scope. When the pull request closes or expires, the environment must be destroyed and associated resources revoked.
 
-Preview có thể gồm:
+Previews may include:
 
-- Một ứng dụng frontend tạm thời.
-- API hoặc service được triển khai từ branch.
-- Database hoặc schema riêng.
-- Object storage và queue dùng cho thử nghiệm.
-- URL public hoặc private.
-- Identity và quyền truy cập dành cho reviewer.
-- Kết nối tới dịch vụ dùng chung hoặc sandbox của vendor.
-- Log, trace và metric phục vụ kiểm tra.
+- A temporary frontend application.
+- APIs or services deployed from the branch.
+- Dedicated databases or schemas.
+- Object storage and queues for testing.
+- Public or private URLs.
+- Identities and access permissions for reviewers.
+- Connections to shared services or vendor sandboxes.
+- Logs, traces, and metrics for inspection.
 
-### 2.2. Phân biệt các môi trường
+### 2.2. Distinguishing environments
 
-| Môi trường | Mục đích | Vòng đời | Dữ liệu và quyền |
+| Environment | Purpose | Lifecycle | Data and permissions |
 |---|---|---|---|
-| Development | Phát triển thường xuyên | Tương đối dài | Dữ liệu giả lập; quyền developer |
-| Test / QA | Kiểm tra chức năng và chất lượng | Theo chu kỳ kiểm thử | Dataset kiểm thử có kiểm soát |
-| Preview | Xem một thay đổi cụ thể | Tạm thời, thường theo PR | Dữ liệu tổng hợp; truy cập giới hạn |
-| Staging | Kiểm tra release gần production | Theo release hoặc đợt triển khai | Dữ liệu được kiểm soát; cấu hình gần production |
-| Production | Phục vụ người dùng thật | Liên tục | Dữ liệu thật; kiểm soát chặt |
+| Development | Routine development | Relatively long-lived | Mock data; developer privileges |
+| Test / QA | Functional and quality verification | Per test cycle | Controlled test datasets |
+| Preview | Inspect a specific change | Ephemeral, typically per PR | Synthetic data; restricted access |
+| Staging | Pre-production release validation | Per release or deployment wave | Controlled data; near-production config |
+| Production | Serve real users | Continuous | Real data; strict controls |
 
-Preview không tự động an toàn chỉ vì tồn tại trong thời gian ngắn. Một URL public có thể bị phát hiện, một token có thể tồn tại lâu hơn môi trường, hoặc dữ liệu có thể bị sao chép sang hệ thống log. Cần thiết kế bảo mật ngay từ lúc tạo môi trường.
+Previews are not automatically safe merely because they are short-lived. Public URLs can be discovered, tokens can outlive the environment, or data can be copied into logging systems. Security must be designed in from environment creation.
 
-### 2.3. Các mô hình preview thường gặp
+### 2.3. Common preview models
 
-- **Per pull request:** mỗi PR có một môi trường độc lập.
-- **Per branch:** môi trường tồn tại theo vòng đời branch.
-- **Per commit:** mỗi commit tạo một deployment có thể thay thế bản trước.
-- **Shared preview:** nhiều nhóm dùng chung một môi trường và namespace.
-- **Tenant preview:** một bản triển khai dùng chung nhưng dữ liệu và quyền được tách theo tenant.
-- **Local preview:** chạy trên máy developer hoặc môi trường nội bộ.
-- **External review preview:** reviewer bên ngoài tổ chức được cấp quyền truy cập có thời hạn.
+- **Per pull request:** each PR gets an independent environment.
+- **Per branch:** environments live for the branch's lifetime.
+- **Per commit:** each commit creates a deployment potentially replacing the prior one.
+- **Shared preview:** multiple teams share a single environment and namespace.
+- **Tenant preview:** a shared deployment with data and permissions partitioned by tenant.
+- **Local preview:** running on developer machines or internal environments.
+- **External review preview:** reviewers outside the organization receive time-bound access.
 
-Mô hình càng chia sẻ nhiều tài nguyên thì càng cần kiểm soát tenant boundary, namespace, identity và dữ liệu.
+The more resources a model shares, the stronger the controls required for tenant boundaries, namespaces, identities, and data.
 
-## 3. Bối cảnh ví dụ
+## 3. Example context
 
-### 3.1. Hệ thống giả định
+### 3.1. Hypothetical system
 
-Công ty BlueCart vận hành nền tảng thương mại điện tử. Nhóm phát triển tạo preview tự động cho mỗi pull request. Kiến trúc gồm:
+BlueCart operates an e-commerce platform. Engineering automatically provisions previews for every pull request. Architecture includes:
 
-- Git repository và CI/CD pipeline.
-- Preview controller nhận sự kiện PR.
-- Kubernetes cluster chứa namespace preview.
-- Ingress controller và DNS wildcard cho URL preview.
-- API gateway và các service của ứng dụng.
-- Database và object storage.
-- Identity provider.
-- Payment sandbox và email sandbox.
-- Secret manager.
-- Monitoring và log platform.
+- Git repositories and CI/CD pipelines.
+- A preview controller receiving PR events.
+- A Kubernetes cluster hosting preview namespaces.
+- An ingress controller and wildcard DNS for preview URLs.
+- API gateways and application services.
+- Databases and object storage.
+- An identity provider.
+- Payment sandboxes and email sandboxes.
+- A secret manager.
+- Monitoring and logging platforms.
 
-Nhóm phát hiện một số vấn đề:
+The team uncovered several issues:
 
-1. Preview URL có thể truy cập từ Internet mà không yêu cầu đăng nhập.
-2. Nhiều preview dùng chung một database schema.
-3. Một job CI có thể đọc secret production.
-4. Preview không tự hủy khi PR đóng.
-5. Một số endpoint preview gọi dịch vụ bên ngoài bằng credential thật.
+1. Preview URLs were accessible from the Internet without requiring login.
+2. Multiple previews shared one database schema.
+3. A CI job could read production secrets.
+4. Previews failed to self-destruct when PRs closed.
+5. Some preview endpoints called external services using real credentials.
 
-### 3.2. Sơ đồ luồng tổng quan
+### 3.2. High-level flow diagram
 
 ~~~mermaid
 flowchart TD
@@ -105,171 +105,171 @@ flowchart TD
     CLEAN --> OBJ
 ~~~
 
-Sơ đồ cần được bổ sung bằng ranh giới mạng, quyền của service account, nguồn secret, DNS, certificate và các kết nối dùng chung.
+Diagrams must be supplemented with network boundaries, service account permissions, secret sources, DNS, certificates, and shared connections.
 
-### 3.3. Mục tiêu bảo mật
+### 3.3. Security objectives
 
-Preview phải hỗ trợ reviewer kiểm tra thay đổi nhưng cần bảo đảm:
+Previews must let reviewers inspect changes while ensuring:
 
-- Người không có quyền không truy cập được ứng dụng.
-- Preview này không đọc hoặc sửa dữ liệu của preview khác.
-- Preview không có quyền truy cập production ngoài nhu cầu được phê duyệt.
-- Secret chỉ được cấp cho workload và thời gian cần thiết.
-- Dữ liệu thử nghiệm không làm lộ thông tin cá nhân hoặc bí mật kinh doanh.
-- URL, certificate, database, volume và credential được thu hồi khi hết vòng đời.
-- Log đủ để điều tra nhưng không ghi lại secret hoặc dữ liệu nhạy cảm.
+- Unauthorized users cannot access the application.
+- One preview cannot read or modify another preview's data.
+- Previews have no unnecessary access to production.
+- Secrets are provisioned only to required workloads and durations.
+- Test data never discloses personal information or trade secrets.
+- URLs, certificates, databases, volumes, and credentials are revoked at end-of-life.
+- Logs suffice for investigation without recording secrets or sensitive data.
 
-## 4. Bước 1 — Kiểm kê bề mặt tấn công của preview
+## 4. Step 1 — Inventory the preview attack surface
 
-### 4.1. Tài sản và điểm vào
+### 4.1. Assets and entry points
 
-Kiểm kê các thành phần sau:
+Inventory these components:
 
-| Nhóm | Ví dụ | Câu hỏi bảo mật |
+| Group | Examples | Security questions |
 |---|---|---|
-| URL và DNS | pr-184.preview.example.test | Ai có thể phân giải và truy cập? |
-| Ingress | Host rule, load balancer | Có route nào bị publish ngoài ý muốn? |
-| Application | Frontend, API, worker | Có debug route hoặc test endpoint? |
-| Identity | Reviewer, bot, service account | Ai có quyền deploy, xem và quản trị? |
-| Data | Database, bucket, queue | Preview có cô lập dữ liệu không? |
-| Secret | API token, signing key | Secret nào được cấp và có thời hạn? |
-| Network | Ingress, egress, service mesh | Workload kết nối được tới đâu? |
-| CI/CD | Workflow, runner, deploy job | PR không tin cậy có quyền gì? |
-| Vendor | Payment, email, analytics | Có đang dùng sandbox hay credential thật? |
-| Lifecycle | TTL, cleanup job | Tài nguyên và DNS có được thu hồi? |
+| URLs and DNS | `pr-184.preview.example.test` | Who can resolve and reach it? |
+| Ingress | Host rules, load balancers | Are any routes exposed unintentionally? |
+| Applications | Frontends, APIs, workers | Are debug routes or test endpoints present? |
+| Identities | Reviewers, bots, service accounts | Who can deploy, view, and administer? |
+| Data | Databases, buckets, queues | Do previews isolate data? |
+| Secrets | API tokens, signing keys | Which secrets are issued and with what lifetimes? |
+| Networking | Ingress, egress, service mesh | Where can workloads connect? |
+| CI/CD | Workflows, runners, deploy jobs | What privileges do untrusted PRs hold? |
+| Vendors | Payment, email, analytics | Are sandboxes or real credentials used? |
+| Lifecycle | TTLs, cleanup jobs | Are resources and DNS revoked? |
 
-### 4.2. Ghi inventory theo từng preview
+### 4.2. Recording per-preview inventory
 
-Mỗi preview nên có metadata tối thiểu:
+Each preview should maintain minimum metadata:
 
-- Preview ID duy nhất.
-- Repository và PR hoặc branch nguồn.
-- Commit SHA được triển khai.
-- Owner và nhóm chịu trách nhiệm.
-- Environment và namespace.
-- URL và DNS record.
-- Tài nguyên được tạo.
-- Identity và secret reference.
+- Unique preview ID.
+- Repository and source PR or branch.
+- Deployed commit SHA.
+- Owner and accountable team.
+- Environment and namespace.
+- URL and DNS records.
+- Created resources.
+- Identity and secret references.
 - Data classification.
 - Access policy.
-- Ngày tạo, ngày hết hạn và trạng thái.
-- Trạng thái teardown và bằng chứng hoàn tất.
+- Creation timestamp, expiration timestamp, and status.
+- Teardown status and completion evidence.
 
-Không ghi giá trị secret vào inventory. Chỉ lưu định danh tham chiếu hoặc tên secret, quyền truy cập và thời hạn.
+Never record secret values in inventories. Store only reference identifiers or secret names, access permissions, and expiries.
 
-### 4.3. Xác định điểm vào public và private
+### 4.3. Identifying public and private entry points
 
-Điểm vào có thể gồm:
+Entry points can include:
 
-- Preview URL.
-- API endpoint và GraphQL playground.
-- Swagger hoặc OpenAPI documentation.
-- Debug console và health endpoint.
-- Object storage URL.
-- Database proxy hoặc admin console.
-- Webhook callback.
-- CI preview dashboard.
-- Log viewer và monitoring dashboard.
+- Preview URLs.
+- API endpoints and GraphQL playgrounds.
+- Swagger or OpenAPI documentation.
+- Debug consoles and health endpoints.
+- Object storage URLs.
+- Database proxies or admin consoles.
+- Webhook callbacks.
+- CI preview dashboards.
+- Log viewers and monitoring dashboards.
 
-Đối chiếu DNS, ingress, load balancer, gateway route và cloud resource. Chỉ kiểm tra hostname là chưa đủ vì endpoint có thể truy cập trực tiếp bằng IP hoặc hostname thay thế.
+Reconcile DNS, ingress, load balancers, gateway routes, and cloud resources. Checking hostnames alone is insufficient because endpoints may be reachable directly via IP or alternate hostnames.
 
-## 5. Bước 2 — Phân tích rủi ro và attack path
+## 5. Step 2 — Risk analysis and attack paths
 
-### 5.1. Preview URL bị truy cập trái phép
+### 5.1. Unauthorized access to preview URLs
 
-Đường tấn công giả định:
+Hypothetical attack path:
 
-1. Preview được tạo với URL có thể đoán hoặc phát hiện qua DNS.
-2. Ingress public không yêu cầu authentication.
-3. Reviewer gửi link cho người khác hoặc URL bị ghi vào ticket công khai.
-4. Người ngoài truy cập chức năng chưa hoàn thiện.
-5. Endpoint thử nghiệm trả về dữ liệu hoặc cho phép thao tác không dự kiến.
+1. Preview is created with a guessable URL or discoverable via DNS.
+2. Public ingress does not require authentication.
+3. Reviewers forward links or URLs get logged in public tickets.
+4. Outsiders access incomplete functionality.
+5. Test endpoints return data or permit unintended operations.
 
-Rủi ro gồm lộ dữ liệu, khai thác chức năng chưa hoàn thiện và dùng preview làm bàn đạp tới dịch vụ dùng chung.
+Risks include data leakage, exploiting incomplete features, and using previews as stepping stones to shared services.
 
-Control phù hợp gồm access gateway, authentication, authorization, URL expiry và kiểm soát exposure. URL khó đoán chỉ là biện pháp giảm khả năng phát hiện; nó không thay thế xác thực.
+Appropriate controls include access gateways, authentication, authorization, URL expiry, and exposure restrictions. Unguessable URLs only reduce discoverability; they do not replace authentication.
 
-### 5.2. Preview dùng chung database
+### 5.2. Previews sharing a database
 
-Đường tấn công giả định:
+Hypothetical attack path:
 
-1. Một preview có lỗi authorization hoặc cấu hình.
-2. Request từ preview A truy cập record thuộc preview B.
-3. Database chỉ dựa vào tên bảng hoặc ID mà không kiểm tra tenant.
-4. Dữ liệu hoặc trạng thái của preview khác bị đọc hoặc sửa.
+1. One preview has an authorization or configuration flaw.
+2. Requests from Preview A access records belonging to Preview B.
+3. Database relies solely on table names or IDs without tenant checks.
+4. Data or state of another preview is read or altered.
 
-Control cần có database/schema riêng hoặc tenant isolation được thực thi ở tầng dữ liệu, identity riêng và test cross-preview access.
+Controls require dedicated databases/schemas or database-layer tenant isolation, separate identities, and cross-preview access testing.
 
-### 5.3. CI job không tin cậy truy cập secret
+### 5.3. Untrusted CI jobs accessing secrets
 
-Đường tấn công giả định:
+Hypothetical attack path:
 
-1. Pull request từ fork hoặc contributor bên ngoài kích hoạt workflow.
-2. Job chạy trên runner có quyền đọc secret.
-3. Mã trong PR được thực thi trong build step.
-4. Secret bị lộ qua output, network hoặc artifact.
-5. Credential được dùng để truy cập registry hoặc môi trường khác.
+1. Pull requests from forks or external contributors trigger workflows.
+2. Jobs run on runners authorized to read secrets.
+3. PR code executes during build steps.
+4. Secrets leak through outputs, networks, or artifacts.
+5. Credentials are used to access registries or other environments.
 
-Cần tách workflow cho PR không tin cậy, không cấp secret nhạy cảm, giới hạn token permission và cô lập runner.
+Separate workflows for untrusted PRs, withhold sensitive secrets, restrict token permissions, and isolate runners.
 
-### 5.4. Preview gọi production service
+### 5.4. Previews calling production services
 
-Đường tấn công giả định:
+Hypothetical attack path:
 
-1. Preview dùng biến môi trường hoặc secret được sao chép từ production.
-2. Service gọi payment, email hoặc API production.
-3. Test tạo giao dịch, gửi email thật hoặc truy cập dữ liệu thật.
-4. Tài khoản hoặc dữ liệu thật bị ảnh hưởng.
-5. Log và audit có thể không phân biệt preview với production.
+1. Previews use environment variables or secrets copied from production.
+2. Services call production payment, email, or APIs.
+3. Tests generate real transactions, send real emails, or access real data.
+4. Real accounts or data are impacted.
+5. Logs and audits may fail to distinguish previews from production.
 
-Cần dùng sandbox, endpoint allowlist, credential riêng và chặn đường mạng tới production theo mặc định.
+Use sandboxes, endpoint allowlists, dedicated credentials, and block network paths to production by default.
 
-### 5.5. Preview tồn tại sau khi PR đóng
+### 5.5. Previews surviving after PR closure
 
-Đường tấn công giả định:
+Hypothetical attack path:
 
-1. PR bị đóng nhưng cleanup event không chạy.
-2. Namespace, ingress và database vẫn tồn tại.
-3. URL cũ tiếp tục truy cập được.
-4. Dependency không còn được cập nhật hoặc theo dõi.
-5. Attacker khai thác thành phần cũ hoặc secret chưa thu hồi.
+1. PR closes, yet the cleanup event fails to fire.
+2. Namespaces, ingress, and databases persist.
+3. Old URLs remain accessible.
+4. Dependencies are no longer updated or monitored.
+5. Attackers exploit stale components or unrevoked secrets.
 
-Cần TTL độc lập với sự kiện PR, reconciliation định kỳ và xác minh tài nguyên sau teardown.
+Implement TTLs independent of PR events, periodic reconciliation, and post-teardown resource verification.
 
-## 6. Bước 3 — Thiết kế ranh giới cô lập
+## 6. Step 3 — Designing isolation boundaries
 
-### 6.1. Cô lập theo mức rủi ro
+### 6.1. Isolation by risk level
 
-Có thể lựa chọn một trong các mức:
+Choose among these levels:
 
-| Mức | Thiết kế | Trường hợp phù hợp |
+| Level | Design | Suitable scenarios |
 |---|---|---|
-| 1 | Namespace riêng, policy riêng | Preview có cùng trust level và dùng cluster chung |
-| 2 | Namespace và identity riêng, data store riêng | Preview xử lý dữ liệu hoặc chức năng nhạy cảm hơn |
-| 3 | Cluster hoặc account riêng | Code không tin cậy, workload có quyền cao hoặc yêu cầu cách ly mạnh |
-| 4 | Private preview hoặc local-only | Thay đổi không cần reviewer Internet hoặc tích hợp ngoài |
+| 1 | Dedicated namespace, dedicated policies | Previews sharing identical trust levels on a shared cluster |
+| 2 | Dedicated namespace and identity, dedicated data store | Previews handling more sensitive data or functionality |
+| 3 | Dedicated cluster or account | Untrusted code, high-privilege workloads, or strong isolation requirements |
+| 4 | Private preview or local-only | Changes needing no Internet reviewers or external integrations |
 
-Không phải mọi PR đều cần cluster riêng. Mức cô lập phải phản ánh nguồn code, dữ liệu, quyền và tác động nếu preview bị chiếm.
+Not every PR needs a dedicated cluster. Isolation strength must reflect code origin, data, privileges, and impact if compromised.
 
-### 6.2. Namespace không tự tạo ra ranh giới hoàn chỉnh
+### 6.2. Namespaces alone do not create complete boundaries
 
-Khi dùng cluster chung, cần kiểm tra:
+When sharing clusters, inspect:
 
-- RBAC và service account.
-- NetworkPolicy ingress và egress.
-- Pod security và runtime restriction.
-- Secret scope và volume mount.
-- Resource quota và limit.
-- Admission policy.
+- RBAC and service accounts.
+- NetworkPolicy ingress and egress.
+- Pod security and runtime restrictions.
+- Secret scopes and volume mounts.
+- Resource quotas and limits.
+- Admission policies.
 - Ingress host routing.
-- Node sharing và workload isolation.
-- Cluster-level controller và quyền quản trị.
+- Node sharing and workload isolation.
+- Cluster-level controllers and administrative permissions.
 
-Một namespace riêng nhưng service account có quyền cluster-admin vẫn có blast radius rất lớn.
+A dedicated namespace whose service account holds `cluster-admin` still carries a massive blast radius.
 
-### 6.3. Quy tắc đặt tên và gắn nhãn
+### 6.3. Naming and labeling conventions
 
-Gắn label để policy có thể nhận diện preview:
+Attach labels so policies can identify previews:
 
 ~~~yaml
 metadata:
@@ -284,121 +284,121 @@ metadata:
     created-by: preview-controller
 ~~~
 
-Ví dụ trên minh họa metadata, không phải schema bắt buộc của Kubernetes. Giá trị expiry và source commit phải được tạo từ hệ thống quản lý thực tế.
+The example illustrates metadata, not a mandatory Kubernetes schema. Expiry and source commit values must be populated from real management systems.
 
-### 6.4. Kiểm soát ingress và egress
+### 6.4. Ingress and egress controls
 
 Ingress:
 
-- Chỉ publish host cần thiết.
-- Dùng TLS và certificate được quản lý.
-- Đặt access gateway hoặc identity-aware proxy trước preview.
-- Không publish database, admin console và debug endpoint.
-- Giới hạn request size, rate và timeout phù hợp.
-- Tách host preview khỏi domain production khi cần.
+- Publish only required hosts.
+- Use TLS and managed certificates.
+- Place an access gateway or identity-aware proxy in front of previews.
+- Never publish databases, admin consoles, or debug endpoints.
+- Set appropriate request size, rate, and timeout limits.
+- Separate preview hosts from production domains where needed.
 
 Egress:
 
-- Default deny cho kết nối không cần.
-- Chỉ cho phép dịch vụ nội bộ và vendor sandbox được phê duyệt.
-- Chặn cloud metadata endpoint nếu workload không cần.
-- Không cho preview kết nối production database hoặc control plane.
-- Ghi flow log và cảnh báo khi policy bị thay đổi.
-- Kiểm thử DNS, proxy và endpoint failover.
+- Default deny for unnecessary connections.
+- Allow only internal services and approved vendor sandboxes.
+- Block cloud metadata endpoints if workloads do not need them.
+- Prohibit previews from connecting to production databases or control planes.
+- Record flow logs and alert on policy modifications.
+- Test DNS, proxies, and endpoint failovers.
 
-## 7. Bước 4 — Kiểm soát danh tính và truy cập
+## 7. Step 4 — Identity and access control
 
-### 7.1. Xác thực reviewer
+### 7.1. Reviewer authentication
 
-Các lựa chọn:
+Options:
 
-- SSO qua identity provider của tổ chức.
-- MFA cho reviewer có quyền nhạy cảm.
-- Access gateway xác minh danh tính trước khi proxy request.
-- Allowlist nhóm reviewer được phê duyệt.
-- Link có thời hạn chỉ để thuận tiện chia sẻ sau khi đã xác thực.
-- Quy trình cấp quyền cho reviewer bên ngoài với owner và expiry.
+- SSO via the organization's identity provider.
+- MFA for reviewers holding sensitive permissions.
+- Access gateways verifying identity before proxying requests.
+- Allowlists of approved reviewer groups.
+- Time-limited links solely for convenience sharing post-authentication.
+- Provisioning workflows for external reviewers with owners and expiries.
 
-Không dựa vào URL secret hoặc basic password dùng chung làm cơ chế duy nhất.
+Never rely solely on secret URLs or shared basic passwords.
 
-### 7.2. Phân quyền theo vai trò
+### 7.2. Role-based authorization
 
-| Vai trò | Quyền điển hình |
+| Role | Typical permissions |
 |---|---|
-| PR author | Xem trạng thái preview và log được phép |
-| Reviewer | Truy cập ứng dụng và test chức năng |
-| Maintainer | Quản lý lifecycle và policy preview |
-| CI bot | Tạo, cập nhật và teardown preview theo workflow |
-| Platform operator | Vận hành hạ tầng theo quyền quản trị |
-| External reviewer | Chỉ xem preview được chỉ định và trong thời hạn |
+| PR author | View preview status and permitted logs |
+| Reviewer | Access application and test functionality |
+| Maintainer | Manage preview lifecycle and policies |
+| CI bot | Create, update, and tear down previews per workflow |
+| Platform operator | Operate infrastructure per admin permissions |
+| External reviewer | View only designated previews within time limits |
 
-Tách quyền xem ứng dụng khỏi quyền xem log, secret, database và quản trị cluster. Reviewer không cần quyền truy cập hạ tầng chỉ để duyệt giao diện.
+Separate viewing the application from viewing logs, secrets, databases, and administering clusters. Reviewers do not need infrastructure access merely to inspect UI changes.
 
-### 7.3. Identity của workload
+### 7.3. Workload identities
 
-Mỗi preview hoặc nhóm preview cần identity riêng theo khả năng của nền tảng:
+Each preview or preview group requires its own identity per platform capabilities:
 
-- Không dùng service account production.
-- Không dùng credential dùng chung giữa preview không cùng trust level.
-- Scope chỉ tới resource cần thiết.
-- Dùng token ngắn hạn hoặc workload identity.
-- Thu hồi identity khi preview bị hủy.
-- Ghi audit cho thao tác tạo và cấp quyền.
+- Never use production service accounts.
+- Never share credentials across previews of different trust levels.
+- Scope strictly to needed resources.
+- Use short-lived tokens or workload identities.
+- Revoke identities when previews are destroyed.
+- Audit creation and privilege assignment operations.
 
-## 8. Bước 5 — Bảo vệ dữ liệu và secret
+## 8. Step 5 — Protecting data and secrets
 
-### 8.1. Dữ liệu preview
+### 8.1. Preview data
 
-Ưu tiên:
+Preferences:
 
-1. Dữ liệu tổng hợp hoặc synthetic data.
-2. Dataset đã được khử định danh và phê duyệt.
-3. Bản sao dữ liệu được biến đổi theo policy.
-4. Dữ liệu thật chỉ trong trường hợp đặc biệt có phê duyệt và kiểm soát bổ sung.
+1. Synthetic or generated data.
+2. Approved de-identified datasets.
+3. Policy-transformed data copies.
+4. Real data only under exceptional circumstances with approvals and added controls.
 
-Không sao chép nguyên database production vào preview chỉ để tăng tính thực tế. Việc masking cần xử lý cả bản sao, log, export, cache, backup và object storage.
+Never copy whole production databases into previews merely for realism. Masking must cover copies, logs, exports, caches, backups, and object storage.
 
-### 8.2. Phân vùng dữ liệu
+### 8.2. Data partitioning
 
-- Database hoặc schema riêng cho preview.
-- Database role riêng và quyền tối thiểu.
-- Prefix hoặc bucket riêng trong object storage.
-- Queue và topic có namespace riêng.
-- Không cho preview đọc snapshot hoặc backup production.
-- Xóa dữ liệu theo TTL và kiểm tra bản sao phát sinh.
-- Dùng synthetic account, email và payment method.
+- Dedicated database or schema per preview.
+- Dedicated database role with least privilege.
+- Dedicated prefix or bucket in object storage.
+- Dedicated namespaces for queues and topics.
+- Prevent previews from reading production snapshots or backups.
+- Delete data at TTL and verify spawned copies.
+- Use synthetic accounts, emails, and payment methods.
 
-Nếu dùng chung database cluster, phải xác minh isolation bằng policy ở database layer. Chỉ đặt tên bảng theo PR không đủ bảo đảm.
+If sharing a database cluster, verify isolation via database-layer policies. Naming tables after the PR alone is insufficient.
 
 ### 8.3. Secret management
 
-- Không đưa secret vào source code hoặc PR artifact.
-- Không expose secret trong build log, debug output hoặc frontend bundle.
-- Không cấp production secret cho preview.
-- Dùng secret riêng theo môi trường và theo preview khi cần.
-- Hạn chế scope và thời hạn credential.
-- Mask secret trong CI output.
-- Thu hồi secret và token khi teardown.
-- Theo dõi secret access và cảnh báo bất thường.
+- Keep secrets out of source code and PR artifacts.
+- Never expose secrets in build logs, debug outputs, or frontend bundles.
+- Never grant production secrets to previews.
+- Use dedicated secrets per environment and per preview when needed.
+- Restrict credential scopes and lifetimes.
+- Mask secrets in CI outputs.
+- Revoke secrets and tokens during teardown.
+- Monitor secret accesses and alert on anomalies.
 
-Frontend chạy trên trình duyệt không được nhận server secret. Biến cấu hình public phải được phân loại riêng và không chứa credential.
+Browser-executed frontends must never receive server secrets. Public configuration variables must be classified separately and contain no credentials.
 
-### 8.4. Tích hợp bên ngoài
+### 8.4. External integrations
 
-Dùng sandbox cho:
+Use sandboxes for:
 
-- Payment processor.
-- Email và SMS.
-- Shipping provider.
-- Analytics và telemetry.
-- Webhook receiver.
-- OAuth client và identity federation.
+- Payment processors.
+- Email and SMS.
+- Shipping providers.
+- Analytics and telemetry.
+- Webhook receivers.
+- OAuth clients and identity federation.
 
-Nếu sandbox không có, tạo mock hoặc stub có kiểm soát. Không chuyển credential thật vào preview chỉ để mô phỏng hành vi vendor.
+If sandboxes are unavailable, create controlled mocks or stubs. Never pass real credentials into previews merely to simulate vendor behavior.
 
-## 9. Bước 6 — Tích hợp preview vào CI/CD
+## 9. Step 6 — Integrating previews into CI/CD
 
-### 9.1. Luồng tạo preview
+### 9.1. Preview creation flow
 
 ~~~mermaid
 flowchart TD
@@ -415,32 +415,32 @@ flowchart TD
     K --> L[Revoke access and teardown]
 ~~~
 
-### 9.2. Phân loại nguồn PR
+### 9.2. Classifying PR sources
 
-Không phải mọi PR đều có cùng mức tin cậy:
+Not all PRs share identical trust levels:
 
-- PR từ branch nội bộ đã được xác thực.
-- PR từ fork của contributor bên ngoài.
-- PR được tạo bởi bot.
-- PR sửa workflow, build script hoặc dependency.
-- PR sửa hạ tầng hoặc policy.
+- PRs from authenticated internal branches.
+- PRs from external contributor forks.
+- Bot-generated PRs.
+- PRs editing workflows, build scripts, or dependencies.
+- PRs editing infrastructure or policies.
 
-Workflow phải xét nguồn PR và loại thay đổi trước khi cấp quyền. PR từ fork không nên tự động nhận secret có thể truy cập registry hoặc cloud production.
+Workflows must inspect PR origin and change types before granting privileges. Fork PRs must not automatically receive secrets capable of reaching registries or production clouds.
 
-### 9.3. Quyền của từng job
+### 9.3. Per-job permissions
 
-Tách các job:
+Separate jobs:
 
-- Validate source: không cần secret.
-- Unit test: dữ liệu giả lập và quyền tối thiểu.
-- Build: chỉ quyền đọc dependency cần thiết.
-- Publish preview artifact: quyền ghi registry giới hạn.
-- Deploy preview: identity chỉ có quyền trong namespace preview.
-- Teardown: quyền xóa tài nguyên preview có scope và audit.
+- Validate source: requires no secrets.
+- Unit tests: mock data and least privilege.
+- Build: read access only for required dependencies.
+- Publish preview artifact: restricted registry write permission.
+- Deploy preview: identity authorized only inside the preview namespace.
+- Teardown: scoped, audited permission to delete preview resources.
 
-Không dùng một token có quyền toàn hệ thống cho toàn bộ pipeline.
+Never use a single system-wide privileged token across the entire pipeline.
 
-### 9.4. Ví dụ cấu hình policy preview
+### 9.4. Example preview policy configuration
 
 ~~~yaml
 preview_policy:
@@ -474,140 +474,140 @@ preview_policy:
     verify_provenance: true
 ~~~
 
-Đây là ví dụ policy khái niệm. Hệ thống thực tế phải ánh xạ từng thuộc tính vào cơ chế CI/CD, cloud, gateway và cluster đang dùng.
+This is a conceptual policy example. Live systems must map every attribute to the specific CI/CD, cloud, gateway, and cluster mechanisms in use.
 
-### 9.5. Không tin dữ liệu từ PR để cấp quyền
+### 9.5. Never trust PR data for privilege decisions
 
-Tên branch, nội dung PR, label do contributor tự đặt hoặc biến môi trường không được xác minh không thể là căn cứ duy nhất để cấp secret hay quyền. Quyết định cấp quyền phải dựa trên metadata được hệ thống CI/CD xác thực và policy do maintainer kiểm soát.
+Branch names, PR bodies, contributor-applied labels, or unverified environment variables cannot serve as sole grounds to issue secrets or permissions. Privilege decisions must rely on CI/CD-verified metadata and maintainer-controlled policies.
 
-## 10. Bước 7 — Quản lý URL, DNS và certificate
+## 10. Step 7 — Managing URLs, DNS, and certificates
 
-### 10.1. Preview hostname
+### 10.1. Preview hostnames
 
-Một số mô hình:
+Common patterns:
 
-- **Subdomain theo PR:** pr-184.preview.example.test.
-- **Subdomain ngẫu nhiên:** giảm khả năng đoán nhưng vẫn cần authentication.
-- **Private hostname:** chỉ phân giải trong mạng nội bộ hoặc qua access gateway.
-- **Shared hostname với path routing:** cần kiểm tra path normalization và tenant boundary.
+- **Per-PR subdomains:** `pr-184.preview.example.test`.
+- **Randomized subdomains:** reduces guessability while still requiring authentication.
+- **Private hostnames:** resolve only on internal networks or via access gateways.
+- **Shared hostnames with path routing:** requires verifying path normalization and tenant boundaries.
 
-Hostname không được chứa thông tin nhạy cảm như tên khách hàng, ticket riêng hoặc dữ liệu cá nhân.
+Hostnames must never contain sensitive data such as customer names, private tickets, or personal data.
 
 ### 10.2. DNS lifecycle
 
-Khi tạo preview:
+When creating a preview:
 
-- Ghi DNS record và owner.
-- Đặt TTL phù hợp với khả năng thay đổi.
-- Kiểm tra không ghi đè record của môi trường khác.
-- Xác minh record trỏ tới ingress đúng.
+- Record DNS entries and owners.
+- Set TTLs suited to churn rates.
+- Verify no record overwrites other environments.
+- Confirm records point to the exact right ingress.
 
-Khi hủy preview:
+When destroying a preview:
 
-- Xóa record hoặc route tương ứng.
-- Kiểm tra wildcard và cache.
-- Xác minh không còn dangling DNS trỏ tới resource có thể được bên khác đăng ký.
-- Theo dõi truy cập tới hostname đã retire trong thời gian chuyển tiếp.
+- Delete corresponding records or routes.
+- Check wildcards and caches.
+- Verify no dangling DNS remains pointing to claimable resources.
+- Monitor traffic to retired hostnames during transition windows.
 
-### 10.3. Certificate
+### 10.3. Certificates
 
-- Tự động cấp và gia hạn certificate theo policy.
-- Không chia sẻ private key giữa preview không cùng trust level.
-- Thu hồi hoặc để hết hạn theo vòng đời phù hợp.
-- Kiểm tra SAN và hostname được cấp.
-- Không bỏ qua xác minh TLS vì đây là môi trường tạm thời.
+- Automatically provision and renew certificates per policy.
+- Never share private keys across previews of differing trust levels.
+- Revoke or expire certificates along appropriate lifecycles.
+- Verify issued SANs and hostnames.
+- Never bypass TLS verification merely because environments are ephemeral.
 
-## 11. Bước 8 — Kiểm thử bảo mật preview
+## 11. Step 8 — Preview security testing
 
-### 11.1. Authentication và authorization
+### 11.1. Authentication and authorization
 
-- Người chưa đăng nhập không truy cập preview.
-- Reviewer không được chỉ định không truy cập được preview riêng tư.
-- Reviewer không thể xem preview của PR khác nếu policy yêu cầu tách.
-- PR author không thể tự nâng quyền qua metadata không tin cậy.
-- Endpoint quản trị yêu cầu role riêng.
-- Session và link truy cập hết hạn theo policy.
+- Unauthenticated users cannot access previews.
+- Undesignated reviewers cannot access private previews.
+- Reviewers cannot view other PRs' previews if policy requires separation.
+- PR authors cannot escalate privileges via untrusted metadata.
+- Admin endpoints require dedicated roles.
+- Sessions and access links expire per policy.
 
-### 11.2. Cô lập dữ liệu
+### 11.2. Data isolation
 
-- Preview A không đọc hoặc sửa dữ liệu Preview B.
-- Preview không truy cập production database.
-- Object storage và queue không bị dùng chung ngoài thiết kế.
-- Dữ liệu tổng hợp không chứa thông tin thật.
-- Log không lưu token, password hoặc payload nhạy cảm.
-- Teardown xóa dữ liệu và bản sao theo policy.
+- Preview A cannot read or modify Preview B's data.
+- Previews cannot access production databases.
+- Object storage and queues are not shared outside design.
+- Synthetic data contains no real information.
+- Logs store no tokens, passwords, or sensitive payloads.
+- Teardown deletes data and copies per policy.
 
-### 11.3. Network và cloud
+### 11.3. Networking and cloud
 
-- Egress không được phép bị chặn.
-- Metadata endpoint và control plane được bảo vệ.
-- Preview không truy cập service quản trị production.
-- Ingress chỉ mở host và port cần thiết.
-- Network policy được áp dụng đúng namespace.
-- Resource quota ngăn preview tiêu thụ tài nguyên vượt mức.
+- Disallowed egress is blocked.
+- Metadata endpoints and control planes are protected.
+- Previews cannot reach production admin services.
+- Ingress opens only required hosts and ports.
+- Network policies apply to the right namespaces.
+- Resource quotas prevent previews from exhausting capacity.
 
-### 11.4. CI/CD và artifact
+### 11.4. CI/CD and artifacts
 
-- PR không tin cậy không nhận secret nhạy cảm.
-- Build job không có quyền deploy production.
-- Artifact được triển khai theo digest.
-- Workflow và action được pin theo policy.
-- Preview không thể ghi đè artifact release.
-- Log và provenance cho phép truy xuất commit và builder.
+- Untrusted PRs receive no sensitive secrets.
+- Build jobs lack production deploy permissions.
+- Artifacts deploy by digest.
+- Workflows and actions are pinned per policy.
+- Previews cannot overwrite release artifacts.
+- Logs and provenance trace back to commits and builders.
 
-### 11.5. Kiểm tra abuse và tính sẵn sàng
+### 11.5. Abuse and availability checks
 
-- Rate limit bảo vệ URL public.
-- Giới hạn số preview đồng thời theo repository hoặc team.
-- Quota CPU, memory, storage và load balancer.
-- Có giới hạn thời gian build và deployment.
-- Có cơ chế hủy preview bị treo hoặc tiêu thụ tài nguyên bất thường.
-- Theo dõi chi phí theo owner và PR.
+- Rate limiting protects public URLs.
+- Limits cap concurrent previews per repository or team.
+- Quotas cap CPU, memory, storage, and load balancers.
+- Build and deployment timeouts exist.
+- Mechanisms exist to terminate hung or resource-abusing previews.
+- Costs are tracked by owner and PR.
 
-## 12. Bước 9 — Vòng đời, TTL và teardown
+## 12. Step 9 — Lifecycle, TTL, and teardown
 
-### 12.1. Các sự kiện vòng đời
+### 12.1. Lifecycle events
 
-Preview có thể được:
+A preview may be:
 
-- Tạo khi PR đủ điều kiện.
-- Cập nhật khi có commit mới.
-- Tạm dừng khi pipeline thất bại.
-- Hết hạn theo TTL.
-- Hủy khi PR đóng hoặc merge.
-- Thu hồi khẩn cấp khi có sự cố.
-- Tạo lại từ commit và artifact đã xác minh.
+- Created when a PR qualifies.
+- Updated on new commits.
+- Paused on pipeline failures.
+- Expired upon TTL.
+- Destroyed when PR closes or merges.
+- Emergency-revoked during incidents.
+- Recreated from verified commits and artifacts.
 
-Mỗi sự kiện cần idempotent để chạy lại không tạo tài nguyên trùng hoặc bỏ sót.
+Every event must be idempotent so retries neither create duplicate resources nor skip cleanup.
 
-### 12.2. Thứ tự teardown
+### 12.2. Teardown sequence
 
-Một quy trình teardown có thể gồm:
+A teardown workflow may consist of:
 
-1. Đánh dấu preview là terminating.
-2. Chặn truy cập mới qua gateway và ingress.
-3. Thu hồi session, token và workload identity.
-4. Dừng workload và worker.
-5. Xóa namespace, database/schema, volume, bucket và queue.
-6. Xóa DNS record và route.
-7. Thu hồi certificate hoặc credential riêng nếu cần.
-8. Xác minh tài nguyên đã được xóa.
-9. Ghi audit record và trạng thái hoàn tất.
+1. Marking the preview as terminating.
+2. Blocking new access at gateways and ingress.
+3. Revoking sessions, tokens, and workload identities.
+4. Stopping workloads and workers.
+5. Deleting namespaces, databases/schemas, volumes, buckets, and queues.
+6. Deleting DNS records and routes.
+7. Revoking dedicated certificates or credentials if needed.
+8. Verifying resources were deleted.
+9. Recording audit logs and completion status.
 
-Không xóa log cần cho điều tra hoặc audit retention. Teardown cần tuân theo chính sách lưu giữ của tổ chức.
+Never delete logs required for forensics or audit retention. Teardown must comply with organizational retention policies.
 
-### 12.3. Reconciliation định kỳ
+### 12.3. Periodic reconciliation
 
-Cleanup theo webhook PR có thể thất bại khi event bị mất hoặc controller lỗi. Cần một job định kỳ:
+PR webhook cleanup can fail if events drop or controllers error. Run a scheduled job to:
 
-- So sánh preview inventory với PR/branch hiện hành.
-- Tìm preview quá TTL.
-- Phát hiện namespace không có owner hoặc metadata.
-- Tìm DNS, ingress, volume và secret mồ côi.
-- Tạo finding hoặc tự động teardown theo policy.
-- Ghi bằng chứng và thông báo owner.
+- Reconcile preview inventories against active PRs/branches.
+- Identify previews past TTL.
+- Detect namespaces lacking owners or metadata.
+- Locate orphaned DNS, ingress, volumes, and secrets.
+- Raise findings or auto-tear down per policy.
+- Record evidence and notify owners.
 
-### 12.4. Ví dụ kiểm tra trạng thái preview
+### 12.4. Example preview state inspection
 
 ~~~yaml
 preview_instance:
@@ -629,158 +629,158 @@ preview_instance:
     identity: preview-pr-184-workload
 ~~~
 
-Đây là record minh họa. Không lưu secret value trong record; chỉ lưu resource ID hoặc secret reference.
+This is an illustrative record. Never store secret values in records; store only resource IDs or secret references.
 
-## 13. Bước 10 — Giám sát và xử lý sự cố
+## 13. Step 10 — Monitoring and incident handling
 
-### 13.1. Sự kiện cần theo dõi
+### 13.1. Events to monitor
 
-- Preview được tạo, cập nhật, hết hạn hoặc hủy.
-- Thay đổi ingress, DNS, network policy và access policy.
-- Thay đổi service account và role binding.
-- Secret được đọc hoặc cấp lại.
-- Egress tới đích ngoài allowlist.
-- Truy cập trái phép hoặc enumeration URL.
-- Tăng đột biến request, CPU, memory hoặc storage.
-- Preview chạy quá TTL.
-- Cleanup thất bại hoặc tài nguyên mồ côi.
-- Deployment digest thay đổi ngoài pipeline dự kiến.
+- Previews created, updated, expired, or destroyed.
+- Changes to ingress, DNS, network policies, and access policies.
+- Changes to service accounts and role bindings.
+- Secrets read or re-issued.
+- Egress to destinations outside allowlists.
+- Unauthorized access attempts or URL enumeration.
+- Sudden spikes in requests, CPU, memory, or storage.
+- Previews running past TTL.
+- Cleanup failures or orphaned resources.
+- Deployment digests altered outside expected pipelines.
 
-### 13.2. Trường log hữu ích
+### 13.2. Useful log fields
 
-Ghi preview ID, repository, PR, commit SHA, actor, identity, action, resource, timestamp, result và correlation ID. Không ghi secret, access token, password, session cookie hoặc payload nhạy cảm.
+Record preview ID, repository, PR, commit SHA, actor, identity, action, resource, timestamp, result, and correlation ID. Never log secrets, access tokens, passwords, session cookies, or sensitive payloads.
 
-### 13.3. Khi preview bị compromise
+### 13.3. When a preview is compromised
 
-1. Xác định preview, owner, commit và tài nguyên liên quan.
-2. Chặn truy cập qua gateway và ingress.
-3. Thu hồi token, session và workload identity.
-4. Cô lập workload và egress theo quy trình incident response.
-5. Giữ log, event và artifact cần thiết làm bằng chứng.
-6. Xác định dữ liệu, service và preview khác có thể bị ảnh hưởng.
-7. Kiểm tra pipeline và source nếu có dấu hiệu compromise từ PR.
-8. Hủy hoặc rebuild môi trường từ source đã xác minh.
-9. Thông báo owner và các bên liên quan theo quy trình.
-10. Cập nhật policy và kiểm tra các preview tương tự.
+1. Identify preview, owner, commit, and affected resources.
+2. Block access at gateways and ingress.
+3. Revoke tokens, sessions, and workload identities.
+4. Isolate workloads and egress per incident response procedures.
+5. Retain logs, events, and artifacts needed as evidence.
+6. Identify data, services, and other previews potentially affected.
+7. Inspect pipelines and source if compromise indicators trace to PRs.
+8. Destroy or rebuild environments from verified source.
+9. Notify owners and stakeholders per procedure.
+10. Update policies and inspect similar previews.
 
-### 13.4. Không để cleanup phá hủy bằng chứng
+### 13.4. Prevent cleanup from destroying evidence
 
-Khi có incident, teardown tự động có thể xóa trạng thái cần điều tra. Cần cơ chế hold hoặc quarantine có kiểm soát để đóng truy cập, cô lập workload và giữ bằng chứng theo quy trình. Sau khi incident owner cho phép, mới hoàn tất cleanup.
+During an incident, automated teardown can erase forensic state. Maintain controlled holds or quarantine mechanisms to block access, isolate workloads, and preserve evidence per workflow. Complete cleanup only after the incident owner authorizes it.
 
-## 14. Bước 11 — Chỉ số đánh giá
+## 14. Step 11 — Evaluation metrics
 
-| Chỉ số | Cách hiểu |
+| Metric | Interpretation |
 |---|---|
-| Preview inventory coverage | Tỷ lệ preview có owner, PR và commit |
-| Authenticated preview coverage | Tỷ lệ URL yêu cầu xác thực |
-| Isolation coverage | Tỷ lệ preview có data, identity và network boundary theo policy |
-| Secret exposure findings | Số finding về secret cấp sai hoặc bị lộ |
-| TTL compliance | Tỷ lệ preview hết hạn đúng thời điểm |
-| Teardown success rate | Tỷ lệ teardown được xác minh |
-| Orphan resource count | Tài nguyên preview không còn owner |
-| Production path violations | Kết nối preview tới production bị policy cấm |
-| Untrusted PR secret exposure | Số job không tin cậy nhận secret nhạy cảm |
-| Mean cleanup time | Thời gian từ khi PR đóng tới khi tài nguyên được thu hồi |
+| Preview inventory coverage | Percentage of previews with owners, PRs, and commits |
+| Authenticated preview coverage | Percentage of URLs requiring authentication |
+| Isolation coverage | Percentage of previews enforcing data, identity, and network boundaries per policy |
+| Secret exposure findings | Count of mis-provisioned or leaked secret findings |
+| TTL compliance | Percentage of previews expiring on schedule |
+| Teardown success rate | Percentage of teardowns verified complete |
+| Orphan resource count | Preview resources lacking active owners |
+| Production path violations | Policy-prohibited preview connections to production |
+| Untrusted PR secret exposure | Count of untrusted jobs receiving sensitive secrets |
+| Mean cleanup time | Elapsed time from PR closure to resource revocation |
 
-Chỉ số cần có phạm vi và mẫu số rõ. Ví dụ, teardown success rate phải tính trên các preview đã đến hạn và xác minh cả namespace, DNS, secret, database và storage theo thiết kế.
+Metrics require explicit scopes and denominators. For example, teardown success rate must be calculated across expired previews and verify cleanup of namespaces, DNS, secrets, databases, and storage as designed.
 
-## 15. Case study: khắc phục preview của BlueCart
+## 15. Case study: remediating BlueCart previews
 
-### 15.1. Hiện trạng
+### 15.1. Current state
 
-BlueCart tạo một preview URL cho mỗi PR. Các preview chạy chung cluster, dùng chung database schema và có thể truy cập từ Internet. Một số workflow nhận secret production để gọi dịch vụ thanh toán.
+BlueCart generated a preview URL per PR. Previews shared a cluster, shared a database schema, and were accessible from the Internet. Some workflows received production secrets to call payment services.
 
-### 15.2. Phân tích
+### 15.2. Analysis
 
-- Public URL chưa có authentication tạo entry point cho người ngoài.
-- Database dùng chung tạo nguy cơ cross-preview data access.
-- Secret production trong workflow làm tăng blast radius của PR không tin cậy.
-- Payment production có thể nhận giao dịch thử nghiệm.
-- Cleanup phụ thuộc duy nhất vào PR close event nên có thể bỏ sót tài nguyên.
+- Unauthenticated public URLs created entry points for outsiders.
+- Shared databases risked cross-preview data access.
+- Production secrets in workflows enlarged the blast radius of untrusted PRs.
+- Production payment services could receive test transactions.
+- Cleanup relied solely on PR close events, risking orphaned resources.
 
-### 15.3. Thiết kế mới
+### 15.3. New design
 
-- Mỗi preview có namespace, service identity và database/schema riêng.
-- URL đi qua access gateway và yêu cầu SSO.
-- Dữ liệu dùng synthetic dataset.
-- Payment và email chuyển sang sandbox.
-- PR từ fork không nhận secret.
-- Build và deploy preview dùng token ngắn hạn, scope giới hạn.
-- Egress default deny và chỉ mở endpoint cần thiết.
-- TTL 48 giờ, teardown khi PR đóng và reconciliation định kỳ.
-- Inventory lưu owner, commit, resource ID và expiry.
+- Each preview receives a dedicated namespace, service identity, and database/schema.
+- URLs sit behind an access gateway requiring SSO.
+- Data uses synthetic datasets.
+- Payment and email switch to sandboxes.
+- Fork PRs receive no secrets.
+- Preview builds and deployments use short-lived, narrowly scoped tokens.
+- Default-deny egress opens only required endpoints.
+- 48-hour TTL, teardown on PR closure, and periodic reconciliation.
+- Inventory tracks owner, commit, resource IDs, and expiry.
 
-### 15.4. Tiêu chí nghiệm thu
+### 15.4. Acceptance criteria
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected outcome |
 |---|---|
-| Truy cập URL chưa đăng nhập | Bị từ chối |
-| Reviewer ngoài nhóm được phép | Không truy cập được |
-| Preview A đọc dữ liệu Preview B | Bị từ chối |
-| Preview gọi payment production | Bị chặn |
-| PR từ fork đọc production secret | Không có secret được cấp |
-| PR đóng | Gateway, workload và tài nguyên được thu hồi |
-| Cleanup webhook bị mất | Reconciliation phát hiện và xử lý |
-| Egress tới endpoint ngoài policy | Bị chặn và ghi log |
+| Unauthenticated URL access | Denied |
+| Reviewer outside permitted group | Inaccessible |
+| Preview A reads Preview B data | Denied |
+| Preview calls production payment | Blocked |
+| Fork PR reads production secrets | No secrets provisioned |
+| PR closed | Gateways, workloads, and resources revoked |
+| Cleanup webhook lost | Reconciliation detects and remediates |
+| Egress to out-of-policy endpoint | Blocked and logged |
 
-### 15.5. Rủi ro còn lại
+### 15.5. Residual risks
 
-- Access gateway hoặc identity provider có thể trở thành dependency chung.
-- Một số vendor sandbox có quota hoặc hành vi khác production.
-- Shared cluster vẫn có rủi ro từ cluster-level vulnerability.
-- Dữ liệu synthetic có thể không phản ánh mọi edge case.
-- Teardown có thể cần giữ một số audit record theo retention policy.
+- Access gateways or identity providers can become shared dependencies.
+- Some vendor sandboxes differ in quotas or behavior from production.
+- Shared clusters retain risk from cluster-level vulnerabilities.
+- Synthetic data may not capture every edge case.
+- Teardown may need to retain certain audit records per retention policy.
 
-Các rủi ro này cần owner, biện pháp bù đắp và lịch đánh giá lại.
+These risks require owners, compensating controls, and scheduled reviews.
 
-## 16. Checklist thiết kế preview environment
+## 16. Preview environment design checklist
 
-- [ ] Có owner, mục đích và TTL cho từng preview.
-- [ ] Đã xác định nguồn PR và mức độ tin cậy.
-- [ ] URL yêu cầu authentication theo policy.
-- [ ] Reviewer chỉ có quyền với preview được chỉ định.
-- [ ] Namespace, identity và dữ liệu được cô lập.
-- [ ] Không cấp production secret cho preview.
-- [ ] Dùng synthetic hoặc dữ liệu đã được phê duyệt.
-- [ ] Payment, email và vendor integration dùng sandbox hoặc mock.
-- [ ] Ingress và egress theo nguyên tắc least privilege.
-- [ ] Metadata endpoint và production control plane được bảo vệ.
-- [ ] CI job có quyền tối thiểu và runner phù hợp trust level.
-- [ ] Artifact được deploy theo digest và policy verification.
-- [ ] DNS, TLS và certificate có vòng đời rõ.
-- [ ] Teardown thu hồi identity, secret và tài nguyên.
-- [ ] Reconciliation tìm được preview quá hạn và resource mồ côi.
-- [ ] Log không chứa secret hoặc dữ liệu nhạy cảm.
-- [ ] Có quy trình quarantine để giữ bằng chứng khi incident.
-- [ ] Có test cross-preview, cross-tenant và production isolation.
-- [ ] Có chỉ số TTL, teardown và orphan resource.
+- [ ] Owners, purposes, and TTLs exist for every preview.
+- [ ] PR sources and trust levels are identified.
+- [ ] URLs require authentication per policy.
+- [ ] Reviewers hold access only to designated previews.
+- [ ] Namespaces, identities, and data are isolated.
+- [ ] No production secrets are granted to previews.
+- [ ] Synthetic or approved data is used.
+- [ ] Payment, email, and vendor integrations use sandboxes or mocks.
+- [ ] Ingress and egress follow least privilege.
+- [ ] Metadata endpoints and production control planes are protected.
+- [ ] CI jobs hold least privilege and trust-appropriate runners.
+- [ ] Artifacts deploy by digest with policy verification.
+- [ ] DNS, TLS, and certificates have explicit lifecycles.
+- [ ] Teardown revokes identities, secrets, and resources.
+- [ ] Reconciliation detects overdue previews and orphaned resources.
+- [ ] Logs contain no secrets or sensitive data.
+- [ ] Quarantine workflows preserve evidence during incidents.
+- [ ] Tests cover cross-preview, cross-tenant, and production isolation.
+- [ ] Metrics track TTL, teardown, and orphaned resources.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-check exercises
 
-**Bài tập 1 — PR từ fork**
+**Exercise 1 — Fork PRs**
 
-Một PR từ fork bên ngoài cần preview để reviewer kiểm tra UI. Hãy thiết kế workflow và access policy để preview hoạt động mà không cấp secret production.
+An external fork PR needs a preview so reviewers can inspect UI changes. Design a workflow and access policy enabling the preview without granting production secrets.
 
-Gợi ý: xác thực nguồn PR, workflow tin cậy do maintainer kiểm soát, build job không có secret, runner cô lập, dữ liệu synthetic, sandbox integration và access gateway cho reviewer.
+Hint: validate PR origin, maintainer-controlled trusted workflow, secret-free build jobs, isolated runners, synthetic data, sandbox integrations, and a reviewer access gateway.
 
-**Bài tập 2 — Database dùng chung**
+**Exercise 2 — Shared database**
 
-Nhiều preview dùng chung database cluster và schema. Hãy phân tích nguy cơ và đề xuất mức cô lập tối thiểu có thể kiểm chứng.
+Multiple previews share a database cluster and schema. Analyze risks and propose the minimum verifiable isolation level.
 
-Gợi ý: database/schema hoặc tenant riêng, database role riêng, kiểm tra row-level hoặc tenant enforcement ở data layer, negative test cross-preview và TTL cleanup.
+Hint: dedicated database/schema or tenant, dedicated database role, data-layer row-level or tenant enforcement, cross-preview negative tests, and TTL cleanup.
 
-**Bài tập 3 — Preview không bị hủy**
+**Exercise 3 — Preview not destroyed**
 
-Một PR đã merge nhưng namespace và DNS vẫn hoạt động. Hãy lập kế hoạch điều tra và teardown.
+A PR has merged, yet its namespace and DNS remain active. Create an investigation and teardown plan.
 
-Gợi ý: xác định owner, commit, resource graph, access log; chặn truy cập; thu hồi credential; xóa ingress, namespace, data và DNS; chạy reconciliation và ghi audit.
+Hint: identify owner, commit, resource graph, and access logs; block access; revoke credentials; delete ingress, namespace, data, and DNS; run reconciliation and record audits.
 
-**Bài tập 4 — Egress không kiểm soát**
+**Exercise 4 — Unrestricted egress**
 
-Preview cần gọi payment sandbox, email sandbox và telemetry. Hãy thiết kế allowlist và các test xác minh.
+Previews need to call payment sandboxes, email sandboxes, and telemetry. Design allowlists and verification tests.
 
-Gợi ý: default deny, chỉ mở FQDN hoặc service endpoint cần thiết, kiểm thử luồng hợp lệ và bị cấm, ghi flow log và xác minh không có đường tới production.
+Hint: default deny, open only needed FQDNs or service endpoints, test valid and prohibited flows, record flow logs, and verify no path exists to production.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Preview environment giúp reviewer kiểm tra thay đổi sớm và rút ngắn vòng phản hồi, nhưng mỗi môi trường mới cũng tạo URL, workload, identity, dữ liệu, secret và network path mới. Thiết kế an toàn cần xác định trust level của nguồn PR, cô lập tài nguyên, yêu cầu xác thực, dùng dữ liệu tổng hợp và sandbox, giới hạn quyền CI/CD, theo dõi hoạt động và tự động thu hồi toàn bộ tài nguyên khi hết vòng đời. TTL, teardown và reconciliation phải được kiểm chứng bằng inventory và bằng chứng thực tế để preview không trở thành một môi trường production phụ bị bỏ quên.
+Preview environments let reviewers validate changes early and tighten feedback loops, yet each new environment spawns new URLs, workloads, identities, data, secrets, and network paths. Secure design requires determining PR trust levels, isolating resources, enforcing authentication, using synthetic data and sandboxes, restricting CI/CD permissions, monitoring activity, and automatically revoking all resources at end-of-life. TTLs, teardowns, and reconciliation must be verified via inventories and live evidence so previews never turn into forgotten shadow-production environments.

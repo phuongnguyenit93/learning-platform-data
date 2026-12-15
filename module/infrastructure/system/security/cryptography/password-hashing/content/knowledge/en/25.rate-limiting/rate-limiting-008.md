@@ -1,51 +1,51 @@
-# Đo false positive của rate limiting trong luồng đăng nhập
+# Measuring False Positives of Rate Limiting in Login Flows
 
-Rate limiting là một lớp bảo vệ thiết yếu của hệ thống xác thực: nó giới hạn số lượt thử, tốc độ hoặc tài nguyên mà một nguồn yêu cầu có thể sử dụng. Khi password verifier được lưu bằng **Argon2id, scrypt, bcrypt hoặc PBKDF2** với salt riêng và work factor phù hợp, một phép xác minh có thể tiêu tốn CPU và RAM đáng kể. Nếu cho phép yêu cầu đăng nhập không giới hạn, kẻ tấn công vừa có thể thử nhiều mật khẩu trực tuyến vừa có thể buộc máy chủ thực hiện nhiều phép KDF tốn kém.
+Rate limiting is an essential defense layer for authentication systems: it bounds attempts, throughput, or resources a request source may consume. When password verifiers are stored with **Argon2id, scrypt, bcrypt, or PBKDF2** using unique salts and appropriate work factors, a single verification consumes significant CPU and RAM. Allowing unlimited login requests lets attackers guess passwords online while forcing the server to run costly KDF computations.
 
-Tuy nhiên, rate limiting được cấu hình quá chặt cũng có thể **chặn nhầm người dùng hợp lệ**. Một gia đình, văn phòng hoặc nhà mạng di động có thể có nhiều thiết bị dùng chung IP; người dùng có thể gõ sai mật khẩu vài lần; mạng có thể tự retry; một ứng dụng có thể vô tình gửi các request trùng. Những trường hợp đó không nhất thiết là tấn công, nhưng vẫn có thể chạm ngưỡng giới hạn.
+However, overly aggressive rate limiting can **mistakenly block legitimate users**. A household, office, or mobile carrier may place many devices behind one shared IP; users mistype passwords; networks auto-retry; apps accidentally send duplicate requests. None of these are necessarily attacks, yet all can trip thresholds.
 
-**False positive (FP)** trong bài này là **một yêu cầu hoặc người dùng hợp lệ bị rate limiter đánh dấu hoặc áp dụng biện pháp hạn chế không phù hợp**, theo định nghĩa đo lường đã công bố. Đo false positive giúp trả lời: *“Chúng ta đang ngăn tấn công hiệu quả tới đâu, và phải trả bao nhiêu chi phí trải nghiệm cho những người dùng không lạm dụng?”*
+**False positive (FP)** in this lesson refers to **a legitimate request or user flagged or inappropriately restricted by the rate limiter**, according to a published measurement definition. Measuring false positives answers: *"How effectively are we stopping attacks, and what user-experience cost are non-abusive users paying?"*
 
-Điểm khó nhất không nằm ở phép chia phần trăm mà ở việc xác định **đơn vị đo**, **nhãn hợp lệ/độc hại đáng tin**, **đường quan sát khi request bị chặn** và **mối quan hệ giữa false positive với false negative**. Bài học này hướng dẫn cách thiết kế bộ đo, thử nghiệm shadow mode, phân tích theo nhóm, cải thiện chính sách và triển khai an toàn mà không làm suy yếu password hashing.
+The hardest part is not dividing percentages—it is defining the **unit of measurement**, obtaining **trustworthy benign/abusive labels**, maintaining **observability when requests are blocked**, and understanding **the trade-off between false positives and false negatives**. This lesson explains how to design metrics, run shadow-mode evaluations, analyze cohorts, tune policies, and roll out safely without weakening password hashing.
 
-## 1. Đặt false positive vào đúng phạm vi bảo vệ
+## 1. Putting False Positives in the Right Security Scope
 
-Một luồng đăng nhập có thể thực hiện các bước:
+A login flow may execute these steps:
 
-1. Kiểm tra đầu vào, kích thước request và chính sách định danh.
-2. Áp dụng **rate limiting/admission control** trước khi chạy KDF đắt đỏ.
-3. Tra cứu bản ghi người dùng, lấy thuật toán, salt và work factor.
-4. Xác minh mật khẩu bằng Argon2id/scrypt/bcrypt/PBKDF2 phù hợp với bản ghi.
-5. Kiểm tra trạng thái tài khoản, MFA, rủi ro và chính sách tạo phiên.
-6. Trả kết quả hoặc tiến hành rehash sau khi xác minh thành công nếu cần.
+1. Validate input, request size, and identifier rules.
+2. Enforce **rate limiting / admission control** before running an expensive KDF.
+3. Look up the user record to obtain algorithm, salt, and work factor.
+4. Verify the password with Argon2id/scrypt/bcrypt/PBKDF2 matching the record.
+5. Check account status, MFA, risk, and session-creation policy.
+6. Return the outcome or rehash after successful verification if needed.
 
-Rate limiting giúp giảm **dò đoán trực tuyến** và bảo vệ **khả năng phục vụ** của endpoint. Nó **không ngăn việc đối thủ đã lấy được CSDL hash thử đoán ngoại tuyến**: khi có dữ liệu hash, salt và tham số, đối thủ có thể tính trên máy của họ, không đi qua API để chịu giới hạn số request.
+Rate limiting reduces **online guessing** and protects endpoint **availability**. It **does not stop an adversary holding a stolen hash DB from guessing offline**: with hashes, salts, and parameters in hand, adversaries compute locally without ever hitting your API limits.
 
-Do đó, tối ưu false positive không phải là lý do để thay Argon2id bằng SHA-256 nhanh hoặc tự động giảm work factor. Phải **đo và quản lý riêng** chi phí KDF, số tác vụ đồng thời, queue wait, tài nguyên CPU/RAM và hành vi chính sách rate limit.
+Consequently, optimizing false positives is never a reason to replace Argon2id with fast SHA-256 or automatically lower work factors. **Measure and manage separately** KDF cost, concurrency caps, queue waits, CPU/RAM resources, and rate-limit policy behavior.
 
-### False positive ở đây không phải lỗi so khớp mật khẩu
+### False Positives Here Are Not Password-Matching Bugs
 
-Một hàm password hashing được triển khai đúng thường trả **khớp** hoặc **không khớp** khi so sánh mật khẩu ứng viên với verifier. Bài này không bàn về “hash trả đúng dù mật khẩu sai”; nó bàn về **bộ quyết định giới hạn lưu lượng** nhận nhầm một yêu cầu hợp lệ là cần hạn chế.
+A properly implemented password-hashing function returns **match** or **mismatch** when comparing a candidate password to a verifier. This lesson is not about "a hash matching the wrong password"; it is about **a traffic-limiting decision engine** mistaking a valid request for abusive traffic.
 
-Ví dụ, người dùng nhập đúng mật khẩu nhưng nhận `429 Too Many Requests` vì một người khác ở cùng mạng đã thử đăng nhập liên tục. Đó có thể là **false positive của chính sách rate limiting**, dù password verifier không hề có lỗi.
+For example, a user types the correct password yet receives `429 Too Many Requests` because someone else on the same network kept failing logins. That can be a **rate-limiting policy false positive**, even though the password verifier worked flawlessly.
 
-## 2. Định nghĩa bộ nhãn và confusion matrix
+## 2. Defining Labels and the Confusion Matrix
 
-Muốn nói “false positive giảm”, trước hết phải thống nhất điều gì được xem là **positive**.
+Before claiming "false positives dropped," agree on what counts as **positive**.
 
-Trong một phép đánh giá nhị phân minh họa:
+In an illustrative binary evaluation:
 
-- **Positive theo dự đoán:** rate limiter quyết định **hạn chế** yêu cầu, chẳng hạn chặn/throttle theo một quy tắc xác định trước.
-- **Negative theo dự đoán:** rate limiter quyết định **cho đi tiếp**.
-- **Positive theo thực tế:** yêu cầu được xác định là **lạm dụng** theo bộ nhãn đánh giá.
-- **Negative theo thực tế:** yêu cầu được xác định là **hợp lệ** (*benign*) theo bộ nhãn đánh giá.
+- **Predicted positive:** The rate limiter decides to **restrict** the request (e.g., block or throttle per a defined rule).
+- **Predicted negative:** The rate limiter decides to **allow** it to proceed.
+- **Actual positive:** The request is verified as **abusive** in the evaluation label set.
+- **Actual negative:** The request is verified as **benign** in the evaluation label set.
 
-| Quyết định của rate limiter | Yêu cầu lạm dụng (thực tế) | Yêu cầu hợp lệ (thực tế) |
+| Rate Limiter Decision | Abusive Request (Actual) | Benign Request (Actual) |
 | --- | --- | --- |
-| **Hạn chế** | **TP — True positive:** ngăn đúng | **FP — False positive:** hạn chế nhầm |
-| **Cho tiếp tục** | **FN — False negative:** bỏ lọt | **TN — True negative:** cho đúng |
+| **Restrict** | **TP — True positive:** rightly restricted | **FP — False positive:** mistakenly restricted |
+| **Allow** | **FN — False negative:** missed abuse | **TN — True negative:** rightly allowed |
 
-Từ đó:
+From this:
 
 \[
 \text{FPR}=\frac{FP}{FP+TN}
@@ -59,139 +59,139 @@ Từ đó:
 \text{Precision}=\frac{TP}{TP+FP}
 \]
 
-**False Positive Rate (FPR)** là tỷ lệ **yêu cầu hợp lệ bị hạn chế nhầm trên tổng các yêu cầu hợp lệ đã gán nhãn**, chứ không phải số request bị chặn chia cho tổng request.
+**False Positive Rate (FPR)** is the fraction of **labeled benign requests mistakenly restricted out of all labeled benign requests**—not blocked requests divided by total requests.
 
-**Recall** đo phần yêu cầu lạm dụng đã bị hạn chế, còn **precision** đo phần quyết định hạn chế thực sự nhắm đúng yêu cầu lạm dụng trong tập có nhãn. Không được tối ưu FPR mà bỏ qua recall hoặc khả năng bảo vệ CPU/RAM.
+**Recall** measures how much abusive traffic was caught, while **precision** measures what share of restrictions truly hit abusive requests within the labeled set. Never optimize FPR while ignoring recall or CPU/RAM protection.
 
-### Ví dụ giả định có đầy đủ nhãn
+### Illustrative Fully Labeled Example
 
-Một bộ thử nghiệm đã được xác minh độc lập gồm:
+An independently verified test set contains:
 
-| Nhãn thực tế | Hạn chế | Cho tiếp tục | Tổng |
+| Ground-Truth Label | Restrict | Allow | Total |
 | --- | ---: | ---: | ---: |
-| Hợp lệ | 80 (**FP**) | 9.920 (**TN**) | 10.000 |
-| Lạm dụng | 450 (**TP**) | 50 (**FN**) | 500 |
+| Benign | 80 (**FP**) | 9,920 (**TN**) | 10,000 |
+| Abusive | 450 (**TP**) | 50 (**FN**) | 500 |
 
-Khi đó:
+Then:
 
-- **FPR = 80 / 10.000 = 0,8%**.
+- **FPR = 80 / 10,000 = 0.8%**.
 - **Recall = 450 / 500 = 90%**.
-- **Precision = 450 / 530 ≈ 84,9%**.
+- **Precision = 450 / 530 ≈ 84.9%**.
 
-Đây là **dữ liệu minh họa có nhãn**, không phải kết quả production hay ngưỡng mục tiêu bắt buộc. Nếu tăng ngưỡng chặn để giảm 80 trường hợp FP nhưng khiến nhiều request lạm dụng được qua hơn, cần xem xét toàn bộ đánh đổi chứ không chỉ công bố FPR mới.
+This is **synthetic labeled data**, not production results or mandatory targets. If raising thresholds cuts those 80 FPs at the cost of letting many abusive requests pass, evaluate the entire trade-off rather than reporting FPR alone.
 
-## 3. Xác định đơn vị đo: request, lần thử, người dùng hay phiên?
+## 3. Choosing the Unit of Measurement: Request, Attempt, User, or Session?
 
-“10 false positive” có thể có ý nghĩa rất khác nhau:
+"10 false positives" can mean very different things:
 
-- **Theo request:** 10 request hợp lệ bị hạn chế, có thể đều của một người.
-- **Theo đợt đăng nhập:** một người gõ sai ba lần, sau đó bị rate limit trong cả đợt.
-- **Theo người dùng duy nhất:** 10 tài khoản hợp lệ bị ảnh hưởng, mỗi tài khoản có thể bị chặn nhiều lần.
-- **Theo phiên thiết bị hoặc hành trình xác thực:** một request trong cả hành trình đăng nhập có thể gây thất bại sau nhiều bước.
-- **Theo thời gian:** một người phải chờ 10 giây khác với việc không thể đăng nhập trong hàng giờ.
+- **Per request:** 10 benign requests restricted, possibly all from one person.
+- **Per login attempt burst:** One user mistypes three times and gets rate-limited for the rest of the sequence.
+- **Per unique user:** 10 valid accounts impacted, each potentially blocked multiple times.
+- **Per device session or auth journey:** A single blocked step causes an entire multi-step login journey to fail.
+- **Duration-based:** Waiting 10 seconds differs vastly from being locked out for hours.
 
-Vì vậy nên công bố **ít nhất hai tầng**:
+Therefore, report **at least two levels**:
 
-1. **FPR theo attempt/request có nhãn**, tính theo confusion matrix.
-2. **Tỷ lệ người dùng hợp lệ bị ảnh hưởng**, ví dụ số người dùng có ít nhất một lần bị hạn chế nhầm trên số người dùng hợp lệ tham gia luồng đo trong cửa sổ thời gian.
+1. **Labeled attempt/request-level FPR**, derived from the confusion matrix.
+2. **Impacted legitimate user rate**, e.g., unique valid users mistakenly restricted at least once divided by active legitimate users during the window.
 
-Có thể bổ sung **thời gian chờ trước khi thử lại thành công**, tỷ lệ bỏ cuộc sau khi bị chặn, số lần yêu cầu hỗ trợ và số lần ứng dụng phải retry.
+Supplement with **time to successful retry**, post-throttle abandonment rate, support ticket counts, and client retry rates.
 
-### Ba mẫu số khác nhau không được trộn
+### Three Distinct Denominators That Must Not Be Mixed
 
-| Phép đo | Tử số | Mẫu số |
+| Metric | Numerator | Denominator |
 | --- | --- | --- |
-| **Request-level FPR** | Request có nhãn hợp lệ nhưng bị hạn chế | **Tất cả request có nhãn hợp lệ** trong tập đánh giá |
-| **Benign-user impact** | Người dùng hợp lệ có ít nhất một lần bị hạn chế nhầm | **Người dùng hợp lệ duy nhất** trong tập đánh giá |
-| **Overall throttle rate** | Mọi request bị rate limiter hạn chế | **Mọi request** được đánh giá, kể cả chưa gán nhãn |
+| **Request-level FPR** | Benign-labeled requests restricted | **All benign-labeled requests** in evaluation set |
+| **Benign-user impact** | Benign users mistakenly restricted at least once | **Unique benign users** in evaluation set |
+| **Overall throttle rate** | All requests restricted by the limiter | **All evaluated requests**, including unlabeled traffic |
 
-**Overall throttle rate không phải FPR.** Nếu một botnet tăng lượng request lạm dụng, throttle rate có thể tăng dù FPR không đổi. Nếu có ít người dùng hợp lệ hơn trong tập thử nghiệm, một số tỷ lệ cũng thay đổi do cơ cấu dữ liệu.
+**Overall throttle rate is not FPR.** If a botnet ramps up abusive traffic, throttle rate rises even when FPR stays constant. If fewer benign users appear in a sample, ratios also shift due to traffic mix.
 
-Một người dùng bị chặn 20 lần có thể làm request-level FPR tăng mạnh nhưng chỉ tính là **một người** trong benign-user impact. Cả hai góc nhìn đều có giá trị.
+One user blocked 20 times inflates request-level FPR sharply while counting as **one user** in benign-user impact. Both perspectives matter.
 
-## 4. Gán nhãn “hợp lệ” và “lạm dụng” là bước khó nhất
+## 4. Labeling "Benign" vs. "Abusive" Is the Hardest Step
 
-Không thể kết luận một request là tấn công chỉ vì:
+You cannot declare a request an attack solely because:
 
-- Mật khẩu nhập sai.
-- Tài khoản chưa tồn tại trong CSDL.
-- Request xuất phát từ IP công cộng, VPN hoặc mạng dùng chung.
-- Người dùng đang đi du lịch hoặc đổi thiết bị.
-- Rate limiter đã đánh dấu request có rủi ro.
+- The password was wrong.
+- The account does not exist in the DB.
+- The request came from a public IP, VPN, or shared network.
+- The user is traveling or switching devices.
+- The rate limiter itself flagged the request as risky.
 
-Những dấu hiệu này có thể tham gia **đánh giá rủi ro**, nhưng **không phải ground truth độc lập**.
+These signals can feed **risk evaluation**, yet they are **not independent ground truth**.
 
-### Nguồn nhãn đáng tin có thể dùng
+### Reliable Label Sources You Can Use
 
-| Nguồn nhãn | Điểm mạnh | Hạn chế cần ghi nhận |
+| Label Source | Strength | Limitations to Note |
 | --- | --- | --- |
-| **Traffic tổng hợp được thiết kế trước trong staging** | Biết chắc request nào thuộc luồng người dùng hợp lệ/luồng tấn công mô phỏng | Chưa phản ánh hết mạng, hành vi và thiết bị thực |
-| **Tài khoản kiểm thử nội bộ có danh tính xác nhận** | Kiểm soát được ai gửi và mục đích | Không đại diện cho mọi nhóm khách hàng |
-| **Phiên đăng nhập hoàn tất xác minh mạnh** | Bằng chứng tương đối tốt về một hành trình hợp lệ | Request đã bị chặn không thể hoàn tất, gây thiên lệch chọn mẫu |
-| **Ticket hỗ trợ được xác minh và điều tra bảo mật** | Nhận diện được trường hợp chặn nhầm trong production | Chỉ một phần người dùng liên hệ hỗ trợ; mẫu không ngẫu nhiên |
-| **Sự kiện tấn công được xác nhận độc lập** | Dùng để đánh giá recall và rủi ro bỏ lọt | Không phải mọi request bất thường đều được phân loại chắc chắn |
-| **Đánh giá thủ công có quy trình, bảo vệ quyền riêng tư** | Có thể giải quyết các trường hợp mơ hồ | Tốn công, có thể bất đồng giữa người đánh giá |
+| **Pre-designed synthetic traffic in staging** | Exact certainty of benign vs. simulated attack flows | Does not capture every real-world network, behavior, and device |
+| **Internal verified test accounts** | Full control over sender and intent | Not representative of all customer cohorts |
+| **Sessions completing strong verification** | Fairly strong evidence of a legitimate journey | Blocked requests cannot complete, creating selection bias |
+| **Verified support tickets and security investigations** | Surfaces real production false positives | Only a fraction of users contact support; non-random sample |
+| **Independently confirmed attack incidents** | Useful for measuring recall and miss risk | Not every anomalous request is conclusively classified |
+| **Structured privacy-preserving manual review** | Resolves ambiguous edge cases | Labor-intensive; reviewers may disagree |
 
-**Đừng dùng đầu ra của chính rate limiter làm nhãn thực tế.** Ví dụ “mọi request 429 đều là bot” dẫn đến FPR bằng 0 một cách vòng tròn, vì các request bị chặn nhầm cũng mang mã 429.
+**Never use the rate limiter's own output as ground truth.** Assuming "every 429 request is a bot" circularly produces FPR = 0, because falsely blocked requests also carry 429.
 
-### Bị chặn nên không thể chứng minh đăng nhập đúng
+### Blocked Requests Cannot Prove Valid Login
 
-Nếu chỉ lấy các phiên **đăng nhập thành công** làm tập yêu cầu hợp lệ, mọi request bị chặn trước KDF bị loại khỏi mẫu. Khi ấy hệ thống có thể báo FPR cực thấp một cách sai lệch, bởi những người bị chặn không có cơ hội trở thành “successful login”.
+If you label only **successful logins** as benign, every request blocked before the KDF drops out of the sample. The system then artificially reports ultra-low FPR because blocked users never had a chance to become a "successful login."
 
-Giải pháp là kết hợp dữ liệu kiểm thử có nhãn trước, phiên được xác minh qua kênh khác, phản hồi hỗ trợ, sampling và đánh giá có kiểm soát. Với request chưa đủ bằng chứng, hãy dùng nhãn **`UNKNOWN`**, không tự điền là `BENIGN` hay `ABUSIVE`.
+The fix is combining pre-labeled test traffic, out-of-band verified sessions, support feedback, sampling, and controlled evaluations. When evidence is insufficient, label the request **`UNKNOWN`**—never force-fill `BENIGN` or `ABUSIVE`.
 
-Những kết luận từ production cần trình bày **phương pháp gán nhãn, tỷ lệ thiếu nhãn và nguồn sai lệch**, không chỉ một con số phần trăm.
+Production findings must state **the labeling methodology, unlabeled fraction, and bias sources**, not just a bare percentage.
 
-## 5. Phân loại hành động: chặn, làm chậm hay yêu cầu xác minh thêm
+## 5. Classifying Actions: Block, Slow Down, or Step-Up Verification
 
-Nhiều hệ thống rate limiting không chỉ có hai hành động `allow` và `block`.
+Many rate limiters offer more than `allow` and `block`.
 
-| Hành động | Tác động | Có phải false positive khi áp dụng nhầm? |
+| Action | Impact | Is Misapplication a False Positive? |
 | --- | --- | --- |
-| **Allow** | Cho request đi vào xác minh mật khẩu | Có thể là FN nếu request lạm dụng |
-| **Throttle / 429** | Không xử lý ngay, yêu cầu chờ/thử lại | **Có**, nếu request hợp lệ bị hạn chế ngoài ý muốn |
-| **Delay / queue** | Trì hoãn trong giới hạn, vẫn có thể xử lý | Có thể là FP về **trải nghiệm/độ trễ**, cần ngưỡng định nghĩa riêng |
-| **Challenge (ví dụ MFA/kiểm tra bổ sung phù hợp)** | Yêu cầu thêm công sức trước khi tiếp tục | Có thể là FP nhẹ/mềm nếu đưa ra không cần thiết |
-| **Hard block / tạm khóa** | Ngăn đăng nhập trong một khoảng thời gian | FP nặng, thường cần theo dõi riêng |
+| **Allow** | Lets request proceed to password verification | Counts as FN if request is abusive |
+| **Throttle / 429** | Refuses immediate processing, asks to wait/retry | **Yes**, when a benign request is unnecessarily restricted |
+| **Delay / queue** | Delays within bounds, still processed | **Latency/UX FP**, requiring a dedicated threshold definition |
+| **Challenge (e.g., MFA / suitable extra check)** | Demands extra effort before continuing | Soft/mild FP when triggered unnecessarily |
+| **Hard block / temporary lock** | Prevents login for a period | Severe FP, typically tracked separately |
 
-Trước khi tính FPR, hãy viết rõ **nhóm hành động nào được coi là “positive”**. Nếu phép đo A tính mọi challenge là hạn chế, còn phép đo B chỉ tính hard block, không được so sánh hai FPR như cùng một chỉ số.
+Before computing FPR, specify **which actions count as "positive."** If measurement A counts every challenge as restricted while measurement B counts only hard blocks, their FPR numbers are not comparable.
 
-Nên theo dõi **FPR theo mức độ ảnh hưởng**: `challenge_fp_rate`, `throttle_fp_rate` và `hard_block_fp_rate`. Chúng có thể chồng lấp trên cùng một request; không cộng các tỷ lệ nếu chưa định nghĩa quy tắc ưu tiên khi nhiều chính sách cùng kích hoạt.
+Track **FPR by impact severity**: `challenge_fp_rate`, `throttle_fp_rate`, and `hard_block_fp_rate`. They can overlap on the same request; never sum rates without defining precedence when multiple rules fire.
 
-Một challenge được đưa ra sai vẫn có chi phí, nhưng không tương đương việc khóa người dùng nhiều giờ. Nếu chỉ đo “có bị chặn vĩnh viễn hay không”, tổ chức sẽ bỏ qua nhiều ma sát thực tế.
+An unnecessary challenge still carries UX cost, though it is far milder than locking a user out for hours. Measuring only "permanent lockouts" hides real friction.
 
-## 6. Log những gì để đo được mà không lộ mật khẩu?
+## 6. What Should You Log to Measure Without Leaking Passwords?
 
-Để phân tích, cần biết **rate limiter đã quyết định gì**, **vì sao**, và **quyết định đó ảnh hưởng tới luồng xác thực thế nào**.
+Analysis requires knowing **what the rate limiter decided**, **why**, and **how it affected the auth flow**.
 
-Một sự kiện kiểm tra chính sách có thể gồm:
+A policy-evaluation event might include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `event_time` và `request_id` | Liên kết một quyết định với hành trình request |
-| `policy_version` | Phiên bản ngưỡng, thuật toán và cấu hình |
-| `rule_id` | Quy tắc kích hoạt, ví dụ theo nguồn, tài khoản hoặc nhóm rủi ro |
-| `enforcement_mode` | `enforce`, `shadow` hoặc `disabled` có kiểm soát |
-| `decision` | `allow`, `throttle`, `challenge` hoặc `block` |
-| `decision_reason` | Mã lý do ở mức kỹ thuật, không chứa dữ liệu bí mật |
-| `cohort` | Nhóm đo tổng hợp: mạng dùng chung, mobile, ứng dụng phiên bản cũ… |
-| `kdf_queue_wait_ms` hoặc thời gian API | Phân tích tải và tác động với trải nghiệm |
-| `ground_truth_label` và `label_source`, nếu có | Ghi **nguồn nhãn** riêng, không suy từ quyết định |
-| `outcome` của hành trình xác thực | Kết quả sau cùng, nếu quan sát được; không nhầm với ground truth |
+| `event_time` and `request_id` | Links a decision to the request journey |
+| `policy_version` | Version of thresholds, algorithms, and configuration |
+| `rule_id` | Triggering rule, e.g., by source, account, or risk tier |
+| `enforcement_mode` | `enforce`, `shadow`, or controlled `disabled` |
+| `decision` | `allow`, `throttle`, `challenge`, or `block` |
+| `decision_reason` | Technical reason code containing no secret data |
+| `cohort` | Aggregate measurement group: shared network, mobile, legacy app version… |
+| `kdf_queue_wait_ms` or API latency | Load and UX impact analysis |
+| `ground_truth_label` and `label_source`, if available | Records **label provenance** separately, never inferred from the decision |
+| Auth journey `outcome` | Final observed outcome; never conflate with ground truth |
 
-**Không log** mật khẩu ứng viên, mật khẩu sau chuẩn hóa Unicode, bản ghi Argon2id đầy đủ, salt, pepper, mã MFA, reset token hoặc request body. Địa chỉ IP, email và fingerprint thiết bị cũng là dữ liệu cần bảo vệ quyền riêng tư; nếu cần liên kết sự kiện, dùng cơ chế định danh giả được kiểm soát, quyền truy cập hạn chế và thời hạn lưu thích hợp.
+**Never log** candidate passwords, Unicode-normalized passwords, full Argon2id strings, salts, peppers, MFA codes, reset tokens, or request bodies. IPs, emails, and device fingerprints also require privacy protection; where event correlation is needed, use controlled pseudonyms, restricted access, and appropriate retention limits.
 
-Không nên dùng digest **SHA-256 trực tiếp của email/mật khẩu** làm nhãn định danh “ẩn danh”: những trường đầu vào dễ đoán có thể bị thử lại. Nếu cần pseudonym hóa một định danh có entropy thấp, cân nhắc **HMAC có khóa được quản lý riêng**, vòng đời khóa và mục đích liên kết đã xác định; không để khóa HMAC trong log.
+Do not use **raw SHA-256 digests of emails/passwords** as "anonymous" labels: guessable inputs can be dictionary-checked. When pseudonymizing low-entropy identifiers, use a **keyed HMAC with a separately managed key**, defined key lifecycle, and bounded correlation scope—never put the HMAC key in logs.
 
-### Cẩn trọng với rule attribution
+### Be Careful with Rule Attribution
 
-Một request có thể vi phạm đồng thời quy tắc theo IP và quy tắc theo tài khoản. Nếu log hai sự kiện `blocked` rồi cộng tổng, có thể đếm một request **hai lần**.
+One request can trip both an IP rule and an account rule. Logging two separate `blocked` events and summing them counts one request **twice**.
 
-Nên lưu **một quyết định cuối cùng cho mỗi request** và danh sách quy tắc có đóng góp, hoặc xác định rõ quy tắc ưu tiên. Khi đánh giá tác động riêng của một quy tắc, sử dụng **counterfactual/shadow evaluation** hoặc thử nghiệm có kiểm soát; đừng suy nguyên nhân chỉ từ rule_id xuất hiện.
+Store **one final decision per request** along with the list of contributing rules, or define explicit rule precedence. To isolate a single rule's impact, use **counterfactual/shadow evaluation** or controlled experiments rather than inferring causality from `rule_id` presence alone.
 
-## 7. Python: tính FPR, recall và precision từ dữ liệu có nhãn
+## 7. Python: Computing FPR, Recall, and Precision from Labeled Data
 
-Ví dụ sau dùng **dữ liệu tổng hợp** và thư viện chuẩn Python. Mỗi bản ghi tương ứng **một request được đánh giá**, có nhãn đã xác nhận độc lập và quyết định cuối cùng của policy. Không chứa mật khẩu, email, IP hoặc thông tin tài khoản.
+The example below uses **synthetic data** and Python's standard library. Each record represents **one evaluated request** with an independently verified label and final policy decision. It contains no passwords, emails, IPs, or account info.
 
 ```python
 from dataclasses import dataclass
@@ -241,7 +241,7 @@ def evaluate(attempts: list[LabeledAttempt]) -> dict:
     }
 
 
-# Dữ liệu hoàn toàn giả định, không phải log thật.
+# Purely synthetic data, not real logs.
 fixture = (
     [LabeledAttempt("benign", "throttle")] * 80
     + [LabeledAttempt("benign", "allow")] * 9920
@@ -264,25 +264,25 @@ print({
 })
 ```
 
-**Dự kiến in:** FPR 0,8%, recall 90% và precision khoảng 84,9%. Những giá trị này **chỉ đúng với dữ liệu giả có nhãn đầy đủ**.
+**Expected output:** 0.8% FPR, 90% recall, and ~84.9% precision. These numbers **apply strictly to this fully labeled synthetic fixture**.
 
-Ở production, cần ghi số lượng `UNKNOWN` và tỷ lệ không được gán nhãn. Không âm thầm bỏ những request khó phân loại rồi trình bày kết quả như một đại diện không thiên lệch của mọi request. Khi phải lấy mẫu, cần mô tả chiến lược sampling và xử lý mẫu không cân bằng.
+In production, always track the `UNKNOWN` count and unlabeled fraction. Never silently drop hard-to-classify requests and present the remainder as an unbiased sample of all traffic. When sampling, document the sampling strategy and class-imbalance handling.
 
-### Trường hợp thiếu mẫu số
+### Missing Denominator Edge Case
 
-Nếu tập dữ liệu không có request hợp lệ nào, `FP + TN = 0`. Khi ấy **FPR không xác định**, chứ không phải 0%. Tương tự, nếu không có request lạm dụng trong tập đo, recall không xác định. Mã ví dụ trả `None` để tránh báo một con số gây hiểu nhầm.
+If an evaluation dataset has zero benign requests, `FP + TN = 0`. In that case **FPR is undefined**, not 0%. Likewise, if there are zero abusive requests, recall is undefined. The code returns `None` to avoid reporting a misleading number.
 
-## 8. Độ bất định và khoảng tin cậy
+## 8. Uncertainty and Confidence Intervals
 
-Một tỷ lệ đo được không phải giá trị chính xác tuyệt đối, nhất là khi:
+A measured rate is never exact truth, especially when:
 
-- Số request hợp lệ được gán nhãn còn ít.
-- Một người hoặc một nhóm thiết bị tạo nhiều request tương quan.
-- Mẫu chỉ đến từ một mạng, múi giờ hoặc giai đoạn lưu lượng.
-- Nhãn được xác minh qua support hoặc challenge, khiến một số nhóm được đại diện nhiều hơn.
-- Phân loại lạm dụng có lỗi, dẫn tới FP/FN quan sát bị sai.
+- The labeled benign sample size is small.
+- One person or device group generates many correlated requests.
+- The sample reflects only one network, time zone, or traffic period.
+- Labels rely on support tickets or challenges, over-representing certain groups.
+- Abuse classification has noise, skewing observed FP/FN counts.
 
-Với quan sát độc lập lý tưởng, có thể dùng **khoảng tin cậy Wilson** cho tỷ lệ nhị thức. Ví dụ code thuần Python:
+Under idealized independent observations, you can use a **Wilson confidence interval** for binomial proportions. Pure Python example:
 
 ```python
 import math
@@ -306,91 +306,91 @@ def wilson_interval(
     return max(0.0, center - radius), min(1.0, center + radius)
 
 
-# Ví dụ từ bộ dữ liệu tổng hợp: 80 request hợp lệ bị hạn chế
-# trên 10.000 request hợp lệ có nhãn.
+# Example from synthetic dataset: 80 benign requests restricted
+# out of 10,000 labeled benign requests.
 lower, upper = wilson_interval(80, 10_000)
 print(round(lower * 100, 3), round(upper * 100, 3))
 ```
 
-**Không lạm dụng khoảng tin cậy:** công thức Wilson giả định quan sát gần như độc lập và nhãn đúng. Với các request lặp của cùng người, lỗi theo mạng dùng chung, phân bố nhiều giờ khác nhau hoặc chọn mẫu có điều kiện, khoảng Wilson đơn giản có thể quá hẹp. Khi đó nên xem xét **ước lượng theo cụm người dùng/phiên, bootstrap theo cụm hoặc cách tiếp cận thống kê phù hợp**, đồng thời ghi nhận sai lệch nhãn.
+**Do not misuse confidence intervals:** Wilson assumes nearly independent trials and accurate labels. With repeated attempts by the same user, correlated shared-network errors, time-of-day variance, or conditional sampling, a naive Wilson interval can be overly narrow. Consider **user/session-clustered estimators, cluster bootstrap, or appropriate statistical methods**, while noting label error.
 
-**Zero FP được quan sát không chứng minh FPR bằng 0.** Nếu thử trên số lượng nhỏ, khoảng trên vẫn có thể đáng kể. Khi báo kết quả, nên đưa ra cả **số đếm, mẫu số, cửa sổ thời gian, phạm vi và phương pháp phân loại**, không chỉ phần trăm.
+**Observing zero FPs does not prove FPR is 0.** On a small sample, the upper bound remains substantial. Always report **counts, denominators, time windows, scope, and labeling method**, not just a percentage.
 
-## 9. Vì sao một rate limiter có thể chặn nhầm?
+## 9. Why Does a Rate Limiter Falsely Block Users?
 
-Nguồn false positive thường là **sự không khớp giữa “đơn vị được giới hạn” và “người thật đang sử dụng hệ thống”**.
+False positives usually stem from **a mismatch between "the unit being limited" and "the real human using the system."**
 
-| Hiện tượng | Ví dụ hợp lệ | Rủi ro với cách giới hạn đơn giản |
+| Phenomenon | Legitimate Example | Risk with Naive Limiting |
 | --- | --- | --- |
-| **NAT / IP dùng chung** | Văn phòng có hàng trăm nhân viên dùng cùng IP công cộng | Một người tạo tải khiến mọi người khác cùng bị hạn chế |
-| **Mạng di động/CGNAT** | Nhiều thuê bao chia IP hoặc đổi IP khi di chuyển | Ngưỡng theo IP gây FP hoặc theo dõi không ổn định |
-| **VPN doanh nghiệp** | Nhân viên kết nối qua một gateway được quản lý | Nhiều request hợp lệ cùng tích lũy trong một bucket |
-| **Thiết bị hoặc ứng dụng tự retry** | Client thử lại khi mạng chập chờn | Một hành động của người dùng sinh nhiều request |
-| **Người dùng nhập sai mật khẩu** | Quên mật khẩu hoặc nhầm bố cục bàn phím | Sai mật khẩu không tự động là lạm dụng |
-| **MFA hoặc đăng nhập nhiều bước** | Client tạo nhiều request cho một hành trình | Đếm mọi endpoint như một lần thử mật khẩu |
-| **Tấn công vào định danh nạn nhân** | Đối thủ cố tình tạo nhiều lần thử cho account người khác | Giới hạn/khóa theo account có thể gây từ chối dịch vụ cho chủ tài khoản |
-| **Sai nhận diện IP sau proxy** | Mọi request bị thấy như cùng IP của load balancer | Hầu hết lưu lượng vào chung bucket |
-| **Chênh lệch đồng hồ/đếm phân tán** | Nhiều replica tăng counter không nhất quán | Rate limit kích hoạt sớm hoặc bất ngờ |
-| **Retry sau 429 thiếu phối hợp** | Client bỏ qua Retry-After và gửi lại ngay | Kéo dài thời gian bị hạn chế dù người dùng không chủ ý |
+| **NAT / shared IP** | Office with hundreds of staff sharing one public IP | One person's traffic triggers throttling for everyone else |
+| **Mobile carrier / CGNAT** | Many subscribers share IPs or roam IPs | Per-IP thresholds trigger FPs or unstable tracking |
+| **Corporate VPN** | Employees connect through a managed gateway | Many valid requests accumulate in one bucket |
+| **Auto-retrying device or app** | Client retries during flaky connectivity | One user action emits multiple requests |
+| **User mistypes password** | Forgot password or wrong keyboard layout | Wrong password is not automatically abuse |
+| **MFA or multi-step login** | Client sends several requests for one journey | Counting every endpoint as a password guess |
+| **Attack on a victim's identifier** | Adversary spams guesses against someone else's account | Per-account limits/locks cause DoS for the owner |
+| **Misidentified IP behind proxy** | Every request appears from the load balancer's IP | Almost all traffic lands in one bucket |
+| **Clock skew / distributed count drift** | Replicas update counters inconsistently | Rate limit fires prematurely or erratically |
+| **Uncoordinated post-429 retries** | Client ignores `Retry-After` and retries immediately | Extends restriction unintentionally |
 
-### Không mặc định “một IP = một người”
+### Never Assume "One IP = One Person"
 
-IP có thể là tín hiệu vận hành hữu ích, nhưng không phải định danh cá nhân đáng tin. Hạn chế theo IP chỉ nên là **một thành phần** trong chiến lược nhiều tín hiệu. Cần đánh giá cụ thể với mạng NAT, VPN, nhà mạng di động và người dùng có quyền truy cập đặc biệt, thay vì dùng một ngưỡng cố định toàn cục rồi cho rằng mọi trường hợp vượt ngưỡng đều là bot.
+IPs are useful operational signals, not reliable personal identifiers. Per-IP limiting should be **one component** within a multi-signal strategy. Account explicitly for NAT, VPNs, mobile carriers, and special-access users instead of setting one global threshold and treating every breach as a bot.
 
-Khi đứng sau reverse proxy, chỉ tin header địa chỉ nguồn từ **proxy/gateway đã cấu hình tin cậy**. Không đọc tùy tiện giá trị `X-Forwarded-For` do client tự gửi rồi dùng làm khóa rate limit; như vậy có thể tạo hành vi không nhất quán và làm sai số liệu.
+Behind a reverse proxy, trust source address headers only from **configured trusted proxies/gateways**. Never blindly read client-supplied `X-Forwarded-For` values as rate-limit keys; that produces erratic behavior and corrupts metrics.
 
-### Giới hạn theo tài khoản có thể bị lợi dụng để khóa người khác
+### Per-Account Limits Can Be Abused to Lock Out Others
 
-Nếu hệ thống khóa tài khoản sau vài lần sai mật khẩu bất kể ai gửi, một đối thủ có thể làm gián đoạn người dùng thật bằng cách thử sai vào định danh họ biết. Đây là dạng **attacker-induced false positive/denial of service**.
+If the system locks an account after a few wrong passwords regardless of sender, an adversary can disrupt real users by guessing against known identifiers. That is **attacker-induced false positive / denial of service**.
 
-Cần tách chính sách **thử đăng nhập**, **thử khôi phục**, **MFA** và **xác minh tài khoản**, kết hợp các tín hiệu và thời gian chờ phù hợp, tránh cấm truy cập quá mức chỉ vì một nguồn không đáng tin liên tục nhập sai. Thông báo ra ngoài cũng không nên tiết lộ tài khoản có tồn tại thông qua khác biệt mã lỗi hoặc ngưỡng 429.
+Separate policies for **login attempts**, **recovery attempts**, **MFA**, and **account verification**, combining signals and bounded wait times to avoid over-blocking simply because an untrusted source kept guessing wrong. External messages must also avoid leaking account existence via differing error codes or 429 thresholds.
 
-## 10. Shadow mode: đo chính sách mới trước khi thực thi
+## 10. Shadow Mode: Measuring a New Policy Before Enforcement
 
-**Shadow mode** nghĩa là một policy ứng viên **tính quyết định như thể đang được áp dụng**, nhưng không thực sự chặn người dùng. Đây là cách hữu ích để ước lượng tác động của thay đổi mà chưa gây gián đoạn tức thì.
+**Shadow mode** means a candidate policy **evaluates decisions as if enforced**, without actually blocking users. It helps estimate change impact before causing live disruption.
 
 ```mermaid
 flowchart TD
-    A[Request đăng nhập] --> B[Kiểm tra đầu vào]
-    B --> C[Policy hiện hành - enforce]
-    B --> D[Policy ứng viên - shadow]
-    C --> E{Cho đi tiếp?}
-    E -->|Có| F[Hàng đợi KDF có giới hạn]
-    E -->|Không| G[429 / challenge theo chính sách]
-    D --> H[Chỉ ghi decision giả định, không chặn]
+    A[Login request] --> B[Validate input]
+    B --> C[Current policy - enforce]
+    B --> D[Candidate policy - shadow]
+    C --> E{Allowed to proceed?}
+    E -->|Yes| F[Bounded KDF queue]
+    E -->|No| G[429 / challenge per policy]
+    D --> H[Record hypothetical decision only, do not block]
     F --> I[Argon2id/scrypt/bcrypt/PBKDF2 verify]
-    H --> J[(Metrics tổng hợp, dữ liệu kiểm định)]
+    H --> J[(Aggregate metrics, evaluation data)]
     G --> J
     I --> J
-    J --> K[Đánh giá FP, FN, latency và nhóm bị ảnh hưởng]
+    J --> K[Evaluate FP, FN, latency, and impacted cohorts]
 ```
 
-Một số yêu cầu quan trọng:
+Key requirements:
 
-- **Policy shadow có state riêng:** với token bucket, sliding window hoặc fixed window, phải cập nhật bộ đếm giả định riêng. Không lấy riêng các request mà policy hiện hành cho phép rồi coi như đã quan sát toàn bộ lưu lượng.
-- **Không gây tác dụng ngoài ý muốn:** shadow không gửi 429, không khóa account và không phát challenge thật.
-- **Không coi shadow là dữ liệu ground truth:** nó chỉ mô phỏng quyết định; nhãn hợp lệ/lạm dụng phải lấy độc lập.
-- **Không làm tăng chi phí KDF:** policy shadow chỉ tính decision, không tự chạy thêm một phép password verify giả nếu không có một thử nghiệm có kiểm soát riêng.
-- **Kiểm soát cardinality và quyền riêng tư:** có thể ghi metric tổng hợp theo rule/version/cohort nhưng không xuất email/password/IP thô trong event công khai.
-- **Tính đến can thiệp của policy hiện hành:** nếu policy hiện hành chặn request trước KDF, outcome sau đó không thể được quan sát. Đây là vấn đề kiểm duyệt dữ liệu (*censoring*) khi đánh giá counterfactual.
+- **Shadow policy maintains isolated state:** For token buckets, sliding windows, or fixed windows, update separate hypothetical counters. Never sample only requests already admitted by the live policy and pretend you observed all traffic.
+- **Zero unintended side effects:** Shadow mode must not emit 429s, lock accounts, or trigger real challenges.
+- **Do not treat shadow output as ground truth:** It only simulates decisions; benign/abusive labels must come independently.
+- **Do not multiply KDF cost:** Shadow evaluation computes decisions only—never run an extra dummy password verification outside a dedicated controlled experiment.
+- **Control cardinality and privacy:** Emit aggregate metrics by rule/version/cohort without exposing raw emails/passwords/IPs in public events.
+- **Account for live-policy censoring:** If the current policy blocks a request before KDF, downstream outcomes cannot be observed. This is data *censoring* in counterfactual evaluation.
 
-Shadow mode cho biết **policy ứng viên sẽ đánh dấu những request đã quan sát ra sao**, nhưng không tự chứng minh chính xác điều gì xảy ra nếu policy mới được bật toàn phần: hành vi bot, retry của client và phân bố tải có thể thay đổi theo phản hồi thật.
+Shadow mode shows **how the candidate policy would flag observed traffic**, yet cannot perfectly predict what happens under full enforcement: bot behavior, client retries, and load shapes adapt to real responses.
 
-## 11. Replay theo thời gian để so sánh ngưỡng
+## 11. Time-Ordered Replay to Compare Thresholds
 
-Rate limiter thường là **bộ máy có trạng thái**. Quyết định cho request thứ năm phụ thuộc vào những request trước, nên chỉ lấy tổng request mỗi ngày để dự đoán chính xác một giới hạn theo cửa sổ là không đủ.
+Rate limiters are **stateful machines**. The decision on request #5 depends on prior requests, so daily request totals cannot accurately predict a windowed limit.
 
-Để thử các ngưỡng mới trên dữ liệu có nhãn:
+To test new thresholds against labeled data:
 
-1. Chuẩn bị **chuỗi sự kiện tổng hợp hoặc dữ liệu đã được phép sử dụng**, gồm thứ tự thời gian, khóa bucket giả và nhãn kiểm định.
-2. Duy trì một bộ đếm **độc lập cho mỗi cấu hình ứng viên**.
-3. Phát lại sự kiện theo **thứ tự thời gian**, tôn trọng cách xử lý thời gian và khóa bucket.
-4. Ghi quyết định shadow của từng cấu hình và tính FPR, recall, tác động người dùng.
-5. Kiểm tra lại bằng shadow mode trực tiếp rồi thử nghiệm canary; replay không thay thế kiểm thử hạ tầng phân tán.
+1. Prepare a **synthetic event stream or authorized dataset** containing timestamps, pseudonymous bucket keys, and verification labels.
+2. Maintain **independent counters for each candidate configuration**.
+3. Replay events in **chronological order**, honoring time semantics and bucket keys.
+4. Record each configuration's shadow decisions and compute FPR, recall, and user impact.
+5. Validate via live shadow mode and then canary rollout; replay does not replace distributed-infrastructure testing.
 
-### Ví dụ Python: fixed-window shadow trên dữ liệu giả
+### Python Example: Fixed-Window Shadow Replay on Synthetic Data
 
-Để dễ hiểu, ví dụ dùng **fixed window** đơn giản. Cửa sổ cố định có hiệu ứng biên, nên ví dụ **không phải một rate limiter production được khuyến nghị**. Các bucket là ký hiệu thử nghiệm, không phải email hoặc IP thật. Đoạn mã dưới đây **dùng lại `LabeledAttempt` và `evaluate()` từ mục 7**; khi chạy độc lập, đặt các định nghĩa đó trong cùng tệp thử nghiệm.
+For clarity, this example uses a simple **fixed window**. Fixed windows have boundary effects, so this is **not a recommended production rate limiter**. Buckets are synthetic test labels, not real emails or IPs. The snippet **reuses `LabeledAttempt` and `evaluate()` from Section 7**; when running standalone, keep those definitions in the same test file.
 
 ```python
 from collections import defaultdict
@@ -447,257 +447,257 @@ for limit in (3, 4, 5):
     print(limit, evaluate(decisions))
 ```
 
-**Cách đọc:** trong bucket `shared-network`, các request hợp lệ tới từ nhiều người có thể bị giới hạn dù mỗi người chỉ thử một lần. Nếu giảm ngưỡng, số false positive trong fixture tăng. Đồng thời, cùng ngưỡng đó có thể bắt thêm request lạm dụng ở bucket riêng. Phải đo **cả hai vế**, không chỉ số lượng request `throttle`.
+**How to read it:** In `shared-network`, legitimate requests from multiple people can hit limits even though each person tried only once. Lowering the threshold raises false positives in the fixture while catching more abusive requests in the isolated bucket. Measure **both sides**, not merely `throttle` volume.
 
-Code chỉ dùng để mô phỏng, **không gửi yêu cầu mạng, không tạo tải vào dịch vụ thật và không lưu dữ liệu cá nhân**. Một hệ thống production cần xử lý đồng thời nguyên tử giữa nhiều worker, phân phối counter, quản lý clock, TTL, giới hạn bộ nhớ, Redis/storage failures và tính nhất quán khi deploy; mô phỏng fixed-window này không thay thế những kiểm thử đó.
+This simulation **makes no network calls, adds zero load to live services, and stores no personal data**. Production systems require atomic multi-worker concurrency, distributed counters, clock handling, TTLs, memory limits, Redis/storage failure handling, and deploy consistency; this fixed-window simulation does not substitute for those tests.
 
-## 12. Đo theo cohort để tìm điểm đau bị trung bình che khuất
+## 12. Cohort Analysis to Uncover Pain Hidden by Averages
 
-Một FPR toàn hệ thống thấp vẫn có thể đi cùng một nhóm người dùng chịu ảnh hưởng rất lớn. Nên phân tích theo **các nhóm có ý nghĩa vận hành**, miễn là đáp ứng nguyên tắc bảo vệ dữ liệu:
+A low global FPR can still hide severe disruption for a specific user group. Break metrics down by **operationally meaningful cohorts**, respecting data-privacy principles:
 
-| Cohort minh họa | Vấn đề có thể gặp | Câu hỏi phân tích |
+| Illustrative Cohort | Potential Issue | Diagnostic Question |
 | --- | --- | --- |
-| Mạng doanh nghiệp dùng chung IP | Nhiều tài khoản hợp lệ chung bucket | FPR theo mạng dùng chung có cao hơn nhóm khác không? |
-| Nhà mạng di động/CGNAT | IP biến động và dùng chung | Có tăng chặn nhầm vào giờ cao điểm không? |
-| Người dùng có MFA | Nhiều bước xác thực | Đang đếm đúng lượt thử mật khẩu hay vô tình đếm thêm bước MFA? |
-| Ứng dụng phiên bản cũ | Retry không có backoff | Có bug client làm số request cao bất thường không? |
-| Người mới đăng ký hoặc khôi phục tài khoản | Dễ nhập sai, nhiều thao tác liên tiếp | Có đang chặn sai những hành trình cần hỗ trợ không? |
-| Người dùng có kết nối không ổn định | Request timeout, client gửi lại | Có cơ chế idempotency/backoff hay đang đếm trùng? |
-| Khung giờ/cụm máy chủ | Tải theo giờ hoặc region | Ngưỡng và counter có nhất quán giữa replica không? |
+| Corporate shared-IP networks | Many valid accounts share one bucket | Is FPR higher on shared networks than elsewhere? |
+| Mobile carriers / CGNAT | Dynamic and shared IPs | Do false blocks spike during peak hours? |
+| MFA-enabled users | Multiple authentication steps | Are we counting password attempts accurately or double-counting MFA steps? |
+| Legacy app versions | Retries lacking backoff | Is a client bug inflating request volume? |
+| Newly registered or recovering users | More typos, sequential operations | Are we mis-blocking flows that need user support? |
+| Users on unstable connections | Request timeouts, client resends | Do we have idempotency/backoff or are retries double-counted? |
+| Time-of-day / server cluster | Hourly or regional traffic patterns | Are thresholds and counters consistent across replicas? |
 
-Ví dụ chỉ mang tính giả định:
+Purely hypothetical example:
 
-| Nhóm có nhãn hợp lệ | Số request hợp lệ | FP | FPR |
+| Labeled Benign Group | Benign Requests | FP | FPR |
 | --- | ---: | ---: | ---: |
-| Kết nối riêng biệt | 8.000 | 16 | 0,2% |
-| Mạng dùng chung | 2.000 | 64 | 3,2% |
-| **Tổng** | **10.000** | **80** | **0,8%** |
+| Dedicated connections | 8,000 | 16 | 0.2% |
+| Shared networks | 2,000 | 64 | 3.2% |
+| **Total** | **10,000** | **80** | **0.8%** |
 
-Toàn hệ thống có **FPR 0,8%**, nhưng mạng dùng chung có FPR **3,2%**. Nếu chỉ xem tổng, nhóm gặp khó khăn cao hơn 16 lần so với kết nối riêng biệt có thể bị bỏ qua.
+Overall **FPR is 0.8%**, yet shared-network users suffer **3.2% FPR**—16 times worse than dedicated connections, completely masked by the aggregate average.
 
-**Lưu ý:** các nhóm trên chỉ nên được xác định bằng dữ liệu cần thiết cho mục tiêu đo và có cơ sở sử dụng hợp lệ. Không cần tự suy đoán các thuộc tính nhạy cảm của người dùng từ IP hoặc fingerprint. Với cohort có kích thước nhỏ, tránh báo cáo chi tiết có thể làm lộ hành vi cá nhân.
+**Note:** Define cohorts using only data strictly necessary and lawfully permitted for measurement. Never infer sensitive personal attributes from IPs or fingerprints. For small cohorts, avoid granular reporting that could expose individual behavior.
 
-## 13. Giảm false positive mà không mở cửa cho tấn công
+## 13. Reducing False Positives Without Opening the Door to Attacks
 
-Sau khi xác nhận một nguồn FP, lựa chọn điều chỉnh phải **nhắm đúng nguyên nhân**:
+Once an FP root cause is confirmed, tailor adjustments to **target the actual cause**:
 
-| Chẩn đoán | Hướng thay đổi có thể thử | Guardrail cần giữ |
+| Diagnosis | Candidate Adjustment | Guardrail to Preserve |
 | --- | --- | --- |
-| Nhiều người dùng chung IP bị chặn | Kết hợp thêm tín hiệu theo thiết kế, điều chỉnh ngưỡng theo bối cảnh, hạn chế phụ thuộc duy nhất IP | Không cho phép thử mật khẩu vô hạn trên nhiều tài khoản |
-| Client gửi retry trùng | Sửa client, backoff phù hợp, nhận diện thử lại theo protocol | Không bỏ đếm những lần thử mật khẩu thực sự |
-| Hard block tồn tại quá lâu | Rút ngắn thời gian chặn hoặc dùng bước xác minh bổ sung có kiểm soát | Không làm giảm khả năng ngăn tấn công tự động |
-| Rate limiter theo account bị đối thủ lợi dụng | Tránh khóa cứng do lỗi từ nguồn không tin cậy; phối hợp tín hiệu | Vẫn phát hiện lạm dụng hướng vào account |
-| Nhiều bước MFA bị đếm chung | Tách bucket và ngân sách cho password attempts, MFA attempts và reset | Mỗi bước vẫn có giới hạn chống brute force riêng |
-| Policy mới quá nhạy sau rollout | Rollback qua version, canary lại với tập có nhãn | Không tắt toàn bộ rate limiting không giới hạn |
-| KDF bị nghẽn do burst hợp lệ | Quản lý slot KDF và queue hữu hạn, mở rộng năng lực có đo đạc | Không hạ work factor password hash một cách tùy tiện |
+| Many users blocked behind shared IP | Combine additional signals per design, tune contextual thresholds, reduce sole IP reliance | Never allow unlimited password guesses across many accounts |
+| Client sending duplicate retries | Fix client, add proper backoff, handle protocol-level retries | Never stop counting genuine password attempts |
+| Hard blocks lasting too long | Shorten block duration or use controlled step-up checks | Maintain automated attack prevention |
+| Per-account limiter abused by adversaries | Avoid hard-locking on untrusted sources; combine signals | Continue detecting account-targeted abuse |
+| MFA steps sharing password bucket | Separate buckets/budgets for password attempts, MFA attempts, and resets | Keep brute-force limits on every individual step |
+| New policy too sensitive post-rollout | Roll back by version, re-canary with labeled validation set | Never turn off all rate limiting unconditionally |
+| KDF saturated by legitimate bursts | Manage KDF slots and bounded queues; scale capacity with benchmarks | Never arbitrarily lower password-hash work factors |
 
-**Không đặt mục tiêu FPR bằng 0 bằng mọi giá.** Một bộ lọc luôn `allow` cho mọi request sẽ có **FPR = 0**, nhưng đồng thời **recall = 0** trên tập có lạm dụng. Nó không còn thực hiện nhiệm vụ bảo vệ.
+**Never target `FPR = 0` at all costs.** A filter returning `allow` for everything achieves **FPR = 0** alongside **recall = 0** on attacks—providing zero protection.
 
-Tối ưu có thể được phát biểu dưới dạng:
+Optimization can be framed as:
 
-> Giảm FPR và mức ảnh hưởng tới người dùng hợp lệ, **với điều kiện** tỷ lệ phát hiện lạm dụng, giới hạn chi phí KDF, khả năng sẵn sàng và các chỉ số bảo mật tối thiểu vẫn đạt yêu cầu.
+> Minimize FPR and legitimate-user friction, **subject to** maintaining required abuse-detection recall, KDF cost limits, availability, and minimum security invariants.
 
-Các ngưỡng mục tiêu là **quyết định theo rủi ro và SLO của tổ chức**, không có con số phổ quát áp dụng cho mọi ứng dụng. Với tài khoản đặc quyền hoặc hệ thống chứa dữ liệu nhạy cảm, mục tiêu và các bước xác minh bổ sung có thể nghiêm ngặt hơn.
+Target thresholds are **organizational risk and SLO decisions**—no universal number fits every application. Privileged accounts or sensitive-data systems may warrant stricter thresholds and extra verification steps.
 
-## 14. Tính công suất: rate limiting là lớp bảo vệ trước password KDF
+## 14. Capacity Planning: Rate Limiting Shields the Password KDF
 
-Một phép Argon2id có `memory_cost=65536` sử dụng **64 MiB** theo tham số bộ nhớ, chưa kể overhead. Nếu 20 phép xác minh chạy đồng thời, chỉ riêng bộ nhớ cấu hình của các phép KDF đã khoảng:
+An Argon2id call with `memory_cost=65536` allocates **64 MiB** by memory parameter alone, excluding overhead. With 20 concurrent verifications, KDF parameter memory alone takes roughly:
 
 \[
-20 \times 64\ \text{MiB} = 1280\ \text{MiB} \approx 1{,}25\ \text{GiB}.
+20 \times 64\ \text{MiB} = 1280\ \text{MiB} \approx 1.25\ \text{GiB}.
 \]
 
-Giảm false positive bằng cách **cho mọi request qua KDF không giới hạn** có thể dẫn đến OOM hoặc timeout, làm hại cả người dùng hợp lệ và dịch vụ. Bên cạnh rate limiting, cần:
+Reducing false positives by **letting every request hit the KDF unrestricted** can trigger OOMs or timeouts, hurting legitimate users and the entire service. Alongside rate limiting, maintain:
 
-- **Giới hạn số phép KDF chạy đồng thời**, tính theo CPU/RAM của từng container, worker và toàn deployment.
-- **Hàng đợi hữu hạn**, có timeout và phân loại lỗi quá tải.
-- **Rate limiting theo nhiều lớp**, trước các thao tác tiêu tốn nhiều tài nguyên, nhưng không phụ thuộc duy nhất vào tín hiệu dễ gây chặn nhầm.
-- **Benchmark** thời gian hash/verify và p50/p95/p99 toàn API; đo peak RSS/native memory và CPU throttling.
-- **Mô phỏng rehash sau đăng nhập**: tài khoản hash cũ có thể phải verify rồi hash lại bằng cost mới, tăng tải tạm thời.
+- **Concurrent KDF limits** sized to per-container, per-worker, and deployment-wide CPU/RAM.
+- **Bounded queues** with timeouts and distinct overload errors.
+- **Multi-layered rate limiting** ahead of expensive operations without relying solely on error-prone signals.
+- **Benchmarks** of hash/verify time and end-to-end API p50/p95/p99, measuring peak RSS/native memory and CPU throttling.
+- **Post-login rehash simulation:** Accounts on legacy hashes verify and then rehash at the new cost, temporarily increasing load.
 
-Không nhầm `429 Too Many Requests` do policy cố ý hạn chế với `503 Service Unavailable` do hạ tầng hoặc bộ KDF đang hết khả năng. Cả hai ảnh hưởng trải nghiệm nhưng **không được cộng mọi 503 thành false positive của rate limiter**. Theo dõi riêng lý do từng loại.
+Never confuse `429 Too Many Requests` (intentional policy throttling) with `503 Service Unavailable` (infrastructure or KDF capacity exhaustion). Both affect UX, yet **you must not lump 503s into rate-limiter false positives**. Track each reason separately.
 
-Khi áp dụng dummy verifier để giảm khả năng dò sự tồn tại tài khoản qua thời gian phản hồi, cả định danh không tồn tại cũng có thể tiêu tốn một phép KDF. Rate limiting cần bảo vệ đường đó khỏi abuse; việc giảm FP không được khiến đối thủ dùng tên ngẫu nhiên để bắt máy chủ chạy KDF vô hạn.
+When using dummy verification to narrow timing leaks on missing accounts, unknown identifiers also consume a KDF execution. Rate limiting must shield that path from abuse; cutting FPs must never let adversaries use random usernames to force unbounded KDF work.
 
-## 15. HTTP, UX và recovery khi người dùng bị hạn chế nhầm
+## 15. HTTP, UX, and Recovery When Users Are Falsely Limited
 
-Một rate limiter tốt còn phải tạo ra **đường phục hồi hợp lý**. Người dùng bị chặn nhầm không nên bị mắc kẹt vô thời hạn hoặc bị thúc đẩy thực hiện những hành động không an toàn.
+A good rate limiter must also offer a **reasonable recovery path**. Falsely blocked users should not stay stranded indefinitely or be nudged into unsafe workarounds.
 
-### Phản hồi phù hợp
+### Appropriate Responses
 
-Ví dụ khi policy thực sự áp dụng hạn chế tạm thời:
+Example when policy triggers a temporary restriction:
 
 ```json
 {
   "code": "TOO_MANY_ATTEMPTS",
-  "message": "Có quá nhiều lần thử trong thời gian ngắn. Vui lòng thử lại sau.",
+  "message": "Too many attempts in a short time. Please try again later.",
   "request_id": "req_example_8c"
 }
 ```
 
-HTTP `429` có thể đi kèm header `Retry-After` theo hợp đồng API. Client nên tôn trọng hướng dẫn chờ, tránh tự retry liên tục làm thời gian bị hạn chế kéo dài. Nếu người dùng quên mật khẩu, cung cấp luồng khôi phục tài khoản an toàn, nhưng **không biến khôi phục thành đường bỏ qua các giới hạn chống abuse**.
+HTTP `429` may include `Retry-After` per API contract. Clients should honor wait guidance rather than hammering retries and extending limits. If a user forgot their password, offer a safe recovery flow—**never turn recovery into a bypass around anti-abuse limits**.
 
-**Chống account enumeration:** không để việc rate limit theo tài khoản trả phản hồi rõ ràng khác nhau giữa định danh tồn tại và không tồn tại khi người gửi chưa được xác thực. Ngưỡng, trạng thái CAPTCHA/challenge, timing và side effect có thể làm lộ thông tin ngay cả khi câu chữ giống nhau.
+**Anti-account-enumeration:** Never let per-account rate limits return noticeably different responses for existing vs. non-existent identifiers to unauthenticated callers. Thresholds, CAPTCHA/challenge states, timing, and side effects can leak information even when text matches.
 
-### Biện pháp giảm tổn hại cho người bị chặn nhầm
+### Reducing Harm for Falsely Restricted Users
 
-- Cho biết **thời gian thử lại hoặc hướng dẫn chung** nếu có thể công bố an toàn.
-- Tránh khóa tài khoản vô thời hạn chỉ vì một nguồn thứ ba nhập sai.
-- Có kênh hỗ trợ và xác minh danh tính với mức đảm bảo phù hợp.
-- Theo dõi **thời gian người dùng phục hồi** sau 429/challenge và tỷ lệ bỏ cuộc, không chỉ FP count.
-- Đừng yêu cầu người dùng tắt MFA, giảm độ mạnh mật khẩu hoặc gửi mật khẩu cho nhân viên hỗ trợ.
+- Provide a **retry timeframe or general guidance** where safely disclosable.
+- Avoid indefinite account lockouts triggered by unverified third-party failures.
+- Maintain support channels and identity verification at an appropriate assurance level.
+- Track **user time-to-recovery** after 429/challenges and abandonment rates—not just raw FP counts.
+- Never tell users to disable MFA, weaken passwords, or send passwords to support staff.
 
-Chỉ số tốt cần trả lời không chỉ *“bao nhiêu request bị chặn nhầm?”*, mà còn *“những người bị ảnh hưởng có thể đăng nhập lại an toàn sau bao lâu?”*.
+Good metrics answer not just *"how many requests were falsely blocked?"* but also *"how quickly can impacted users safely sign back in?"*
 
-## 16. Quy trình triển khai: baseline → shadow → canary → mở rộng
+## 16. Rollout Workflow: Baseline → Shadow → Canary → Expand
 
-Một thay đổi chính sách giới hạn số lần thử nên được xem như thay đổi **chức năng bảo mật có ảnh hưởng trải nghiệm**, cần đo đạc và có khả năng quay lui.
+Treat attempt-limit changes as **user-impacting security changes** requiring measurement and rollback capability.
 
-**Bước 1 — Baseline.** Thu thập trạng thái quyết định hiện tại, 401/429/503, p50/p95/p99, tỷ lệ challenge, người dùng bị ảnh hưởng và công suất KDF. Xác định cửa sổ đo, đơn vị và nguồn nhãn.
+**Step 1 — Baseline.** Collect current decision distributions, 401/429/503 rates, p50/p95/p99 latency, challenge rates, affected users, and KDF capacity. Define measurement windows, units, and label sources.
 
-**Bước 2 — Tạo bộ dữ liệu kiểm định.** Kết hợp luồng người dùng tổng hợp, ca hỗ trợ được xác minh và mẫu production được phép sử dụng; giữ nhóm `UNKNOWN` riêng. Không dùng quyết định policy làm ground truth.
+**Step 2 — Build evaluation datasets.** Combine synthetic user flows, verified support cases, and permitted production samples; keep `UNKNOWN` separate. Never use policy decisions as ground truth.
 
-**Bước 3 — Shadow policy ứng viên.** Chạy song song state và ghi quyết định giả định, không chặn thêm. Phân tích confusion matrix, nhóm FP cao và thay đổi recall.
+**Step 3 — Shadow candidate policy.** Run parallel isolated state and log hypothetical decisions without extra blocking. Analyze confusion matrices, high-FP cohorts, and recall shifts.
 
-**Bước 4 — Kiểm tra tải và mô hình đe dọa.** Với chính sách mới, điều gì xảy ra nếu lưu lượng tăng, KDF memory cost cao, cache/counter store lỗi hoặc nhiều worker hoạt động đồng thời? Không chỉ đánh giá nhãn.
+**Step 4 — Load and threat-model testing.** Under the new policy, check what happens during traffic spikes, high KDF memory costs, cache/store failures, or high worker concurrency—beyond static label accuracy.
 
-**Bước 5 — Canary nhỏ có kiểm soát.** Triển khai cho một nhóm lưu lượng có khả năng quan sát và rollback. Theo dõi 429, người dùng hợp lệ bị chặn, ticket hỗ trợ, tỷ lệ đăng nhập hoàn tất và các cảnh báo abuse.
+**Step 5 — Controlled small canary.** Enable on a small traffic slice with full observability and rollback. Watch 429s, blocked real users, support tickets, login completion rates, and abuse alerts.
 
-**Bước 6 — Mở rộng có điều kiện.** So với baseline/nhóm đối chứng phù hợp, đánh giá FPR, recall, p99, KDF concurrency và mất mát trải nghiệm. Chỉ mở rộng khi guardrail an ninh và vận hành đạt yêu cầu.
+**Step 6 — Conditional expansion.** Compare against baseline or matched control groups on FPR, recall, p99, KDF concurrency, and UX loss. Expand only when security and operational guardrails pass.
 
-**Bước 7 — Rà soát định kỳ.** Mô hình lưu lượng, các mạng dùng chung, chiến thuật tấn công và cấu hình Argon2id thay đổi theo thời gian. Kiểm tra lại sau khi nâng hash cost, đổi kiến trúc proxy, triển khai MFA hoặc cập nhật client.
+**Step 7 — Periodic review.** Traffic patterns, shared networks, attack tactics, and Argon2id configs evolve over time. Re-evaluate after raising hash costs, changing proxy topology, rolling out MFA, or updating clients.
 
-### Tránh hai bẫy khi thử nghiệm
+### Avoid Two Testing Traps
 
-**Selection bias:** nếu canary chỉ áp dụng cho nhóm người dùng ít bị spam, FPR có thể thấp hơn mà không phải do policy tốt hơn. Cần xác định rõ nhóm so sánh, khung giờ và mức tải.
+**Selection bias:** If a canary only covers low-spam users, FPR looks artificially lower without the policy actually being better. Match comparison groups, time windows, and traffic load carefully.
 
-**Feedback loop:** bật rate limit mới làm thay đổi số retry, hành vi bot, khả năng hoàn tất đăng nhập và cả dữ liệu dùng để gán nhãn. Kết quả shadow/replay cần được kiểm chứng dưới enforcement thật có kiểm soát.
+**Feedback loops:** Enforcing a new rate limit alters retries, bot tactics, login completion, and downstream labeling data. Always validate shadow/replay projections under controlled live enforcement.
 
-Không tự động chọn ngưỡng mới chỉ vì giảm số lượng 429; điều đó có thể làm tăng thử đoán trực tuyến hoặc cho phép quá nhiều phép KDF chạy.
+Never loosen thresholds solely to drive down 429 counts; doing so can invite online guessing or let excessive KDF executions through.
 
-## 17. Checklist dashboard và cảnh báo vận hành
+## 17. Operational Dashboard and Alerting Checklist
 
-Một dashboard có thể gồm:
+A dashboard can include:
 
-| Chỉ số | Phân tích | Nguyên tắc cảnh báo |
+| Metric | Breakdown | Alerting Principle |
 | --- | --- | --- |
-| `rate_limit_decision_total` | Theo policy version, rule và action | Phát hiện spike bất thường ở 429/challenge |
-| `labeled_benign_requests` và `labeled_fp_requests` | Phục vụ FPR có mẫu số đúng | Báo khi đủ mẫu hoặc có thay đổi đáng kể theo kỳ |
-| `labeled_abusive_requests` và `labeled_tp_requests` | Phục vụ recall/precision | Báo khi năng lực hạn chế lạm dụng suy giảm |
-| `unknown_label_fraction` | Biết phạm vi bất định | Cảnh báo khi tỷ lệ không thể phân loại tăng |
-| `affected_benign_users` | Số người dùng hợp lệ bị ảnh hưởng | Theo dõi nhóm bị chặn lặp lại |
-| `retry_success_after_throttle` | Khả năng phục hồi | Phát hiện người dùng không quay lại được |
-| `login_request_duration_ms` | p50/p95/p99 toàn API | Guardrail trải nghiệm và tài nguyên |
-| `active_kdf_operations`, peak RSS, CPU throttling | Bảo vệ công suất Argon2id/scrypt | Guardrail trước OOM/timeout |
-| `auth_429_rate` và `auth_503_rate` | Phân biệt rate limit và lỗi dịch vụ | Không trộn 503 vào nhãn FP |
+| `rate_limit_decision_total` | By policy version, rule, and action | Spot abnormal 429/challenge spikes |
+| `labeled_benign_requests` & `labeled_fp_requests` | Supports FPR with accurate denominators | Alert once sample is sufficient or period-over-period shifts significantly |
+| `labeled_abusive_requests` & `labeled_tp_requests` | Supports recall/precision | Alert when abuse-mitigation effectiveness drops |
+| `unknown_label_fraction` | Tracks uncertainty bounds | Alert when unclassifiable share spikes |
+| `affected_benign_users` | Count of impacted legitimate users | Watch cohorts facing repeated blocks |
+| `retry_success_after_throttle` | Recovery capability | Catch users unable to recover access |
+| `login_request_duration_ms` | End-to-end API p50/p95/p99 | UX and resource guardrail |
+| `active_kdf_operations`, peak RSS, CPU throttling | Protects Argon2id/scrypt capacity | Guardrail against OOM/timeouts |
+| `auth_429_rate` & `auth_503_rate` | Separates policy limits from service errors | Never fold 503s into FP counts |
 
-Một số metric chỉ đo được trên **tập có nhãn**, không thể là số liệu chắc chắn cho toàn production nếu việc gán nhãn chưa đầy đủ. Nên gắn chú thích “estimated”, “labeled cohort” hoặc phương pháp lấy mẫu tương ứng thay vì đặt tên chung gây hiểu nhầm.
+Metrics measurable only on **labeled subsets** cannot be presented as exact production-wide figures if labeling is incomplete. Tag them clearly as "estimated," "labeled cohort," or by sampling method instead of using misleading generic names.
 
-Nên xem dashboard theo **khoảng thời gian và cohort**, không chỉ biểu đồ tổng. Theo dõi thay đổi sau deploy, giờ cao điểm, các khu vực mạng và phiên bản ứng dụng nếu hợp pháp/khả thi. Một policy có FPR thấp toàn hệ thống nhưng làm hỏng đăng nhập của người dùng VPN doanh nghiệp vẫn cần điều tra.
+Inspect dashboards across **time windows and cohorts**, not solely aggregate charts. Watch post-deploy shifts, peak hours, network regions, and app versions where lawful and feasible. A policy with low global FPR that breaks corporate-VPN logins still demands investigation.
 
-## 18. Những sai lầm đo false positive thường gặp
+## 18. Common Mistakes When Measuring False Positives
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Lấy tổng HTTP 429 chia mọi request và gọi là FPR | Mẫu số sai, không biết request có hợp lệ hay không | Chỉ tính FPR từ request hợp lệ có nhãn |
-| Coi mọi request nhập sai mật khẩu là tấn công | Người dùng quên mật khẩu bị gán là bot | Dùng nhãn độc lập và nguồn chứng cứ rõ ràng |
-| Chỉ gán nhãn hợp lệ cho đăng nhập thành công | Không thấy người bị chặn trước KDF, FPR bị đánh giá thấp | Bổ sung test có nhãn trước, support và nghiên cứu có kiểm soát |
-| Coi mọi request bị policy chặn là true positive | Đánh giá vòng tròn, FPR = 0 giả | Tách policy decision và ground truth |
-| Đo FPR theo request nhưng trình bày như tỷ lệ người dùng | Một người bị chặn nhiều lần làm thay đổi kết quả | Báo cả request-level và user-level impact |
-| Gộp hard block và challenge không quy tắc | Không so sánh được kỳ hoặc nhóm | Định nghĩa trước ngưỡng hành động và mức độ ảnh hưởng |
-| Dùng tập kiểm thử quá ít rồi kết luận FPR bằng 0 | Không đủ độ tin cậy | Báo số đếm, khoảng bất định và mẫu số |
-| Bỏ qua mạng dùng chung hoặc thời điểm cao điểm | FPR trung bình che nhóm chịu ảnh hưởng nặng | Phân tích cohort và khung thời gian |
-| Cộng FP của từng rule khi một request kích hoạt nhiều rule | Đếm trùng | Ghi quyết định cuối cùng và attribution phù hợp |
-| Shadow policy dùng chung state với enforce policy | Dữ liệu mô phỏng sai và có thể thay đổi quyết định thật | Dùng bộ đếm/state shadow độc lập |
-| Replay bỏ thứ tự thời gian | Rate limiter có trạng thái trả quyết định sai | Replay theo thời gian và cửa sổ riêng từng cấu hình |
-| Tự giảm chi phí Argon2id để giảm 429 | Giảm bảo vệ trước dò đoán ngoại tuyến | Sửa hạn mức/tải, giữ password hashing phù hợp |
-| Chỉ nhìn FPR, bỏ qua FN/recall | Policy có thể cho gần mọi tấn công đi qua | Dùng guardrail bảo mật song song |
-| Đưa email/password/IP thô vào metric | Rò rỉ bí mật, tăng cardinality | Dùng thống kê tổng hợp và liên kết được kiểm soát |
-| Coi lỗi DB/secret manager là mật khẩu sai hoặc 429 | Che lỗi vận hành, đo FP sai | Phân loại 503/unavailable riêng, không fail-open |
+| Dividing total HTTP 429s by all requests and calling it FPR | Wrong denominator; mixes benign and abusive traffic | Compute FPR strictly on benign-labeled requests |
+| Treating every wrong-password request as an attack | Forgetful users get labeled as bots | Use independent labels and clear evidence sources |
+| Labeling only successful logins as benign | Pre-KDF blocked users vanish, undercounting FPR | Add pre-labeled tests, support cases, and controlled studies |
+| Treating every policy block as a true positive | Circular evaluation yielding fake FPR = 0 | Separate policy decisions from ground truth |
+| Measuring request-level FPR and presenting it as user impact | One blocked user skews results | Report both request-level and user-level impact |
+| Lumping hard blocks and challenges together arbitrarily | Cannot compare across periods or cohorts | Define action tiers and severity weights upfront |
+| Testing 20 requests and claiming "FPR is 0" | Statistically unreliable | Report counts, uncertainty intervals, and denominators |
+| Ignoring shared networks or peak hours | Average FPR hides severely harmed cohorts | Run cohort and time-window breakdowns |
+| Summing FPs per rule when one request trips multiple rules | Double-counting | Record final request decision and clean rule attribution |
+| Shadow policy sharing state with enforced policy | Pollutes metrics and alters live enforcement | Use isolated shadow counters/state |
+| Replaying events out of chronological order | Stateful rate limiters yield wrong decisions | Replay in time order with isolated state per config |
+| Lowering Argon2id cost to cut 429s | Weakens offline cracking protection | Fix limits/capacity while preserving strong password hashing |
+| Watching FPR alone while ignoring FN/recall | Policy may let nearly all attacks pass | Track security guardrails in parallel |
+| Putting raw emails/passwords/IPs in metrics | Leaks secrets and explodes cardinality | Use aggregated stats and controlled pseudonyms |
+| Counting DB/secret-manager errors as wrong passwords or 429s | Masks ops failures and corrupts FP metrics | Track 503/unavailable separately; never fail open |
 
-## 19. Bài tập tự đánh giá
+## 19. Self-Assessment Exercises
 
-### Tình huống A — Sai mẫu số
+### Scenario A — Wrong Denominator
 
-Trong một giờ, API nhận 100.000 request; có 8.000 request nhận HTTP 429. Một kỹ sư báo “FPR của rate limiter là 8%”.
+In one hour, an API receives 100,000 requests and returns HTTP 429 to 8,000 of them. An engineer reports "the rate limiter's FPR is 8%."
 
-**Câu hỏi:** Thiếu thông tin gì?
+**Question:** What information is missing?
 
-**Gợi ý trả lời:** Chưa biết request nào hợp lệ và request nào lạm dụng. Tỷ lệ 8% là **overall throttle rate**, không phải FPR. Cần tập có nhãn và tính `FP/(FP+TN)`; cần thông báo phạm vi nhãn và tác động theo người dùng.
+**Suggested Answer:** We do not know which requests were benign vs. abusive. That 8% is the **overall throttle rate**, not FPR. You need a labeled set to compute `FP/(FP+TN)`, plus label coverage and user-level impact.
 
-### Tình huống B — NAT tạo chặn nhầm
+### Scenario B — NAT Causes Collateral Blocks
 
-Một văn phòng có 300 nhân viên dùng một IP công cộng. Một số tài khoản nhập sai nhiều lần khiến người khác nhận 429 dù chỉ đăng nhập một lần.
+An office has 300 employees behind one public IP. Several accounts fail login repeatedly, causing everyone else to receive 429 on their first try.
 
-**Câu hỏi:** Vấn đề thuộc về password hash hay rate limit?
+**Question:** Is this a password-hashing issue or a rate-limiting issue?
 
-**Gợi ý trả lời:** Chủ yếu là **bucket/chính sách rate limiting** gộp nhiều người dùng theo IP. Cần đo FPR theo cohort mạng dùng chung, xem xét tín hiệu và ngân sách khác, giữ chống abuse nhưng không coi một IP bằng một người.
+**Suggested Answer:** Primarily a **rate-limiting bucketing/policy** issue collapsing many users under one IP. Measure shared-network cohort FPR, evaluate alternate signals and budgets, and stop treating one IP as one person while preserving anti-abuse protection.
 
-### Tình huống C — Chỉ giữ login thành công
+### Scenario C — Keeping Only Successful Logins
 
-Pipeline đánh dấu mọi request đăng nhập thành công là benign, bỏ các request 429 vì không có kết quả verify. Báo cáo cho thấy không có FP.
+A pipeline labels every successful login as benign and drops 429 requests because they lack verification results. The report claims zero FPs.
 
-**Câu hỏi:** Vì sao không đáng tin?
+**Question:** Why is this unreliable?
 
-**Gợi ý trả lời:** Người bị chặn không thể hoàn tất login để nhận nhãn benign. Đây là **selection bias**. Cần nguồn nhãn độc lập và nhóm UNKNOWN; không loại bỏ có hệ thống những trường hợp có thể là FP.
+**Suggested Answer:** Blocked users can never finish login to earn a benign label. That is **selection bias**. Use independent label sources and an `UNKNOWN` bucket instead of systematically dropping likely FPs.
 
-### Tình huống D — Giảm FPR bằng cách tắt bộ lọc
+### Scenario D — Eliminating FPs by Disabling the Filter
 
-Nhóm vận hành tăng threshold rất cao, làm FPR trong tập test gần bằng 0 nhưng hầu hết request lạm dụng đều qua được.
+Operators raise thresholds very high; test FPR drops near zero, yet nearly all abusive requests pass through.
 
-**Câu hỏi:** Có thể tuyên bố tối ưu thành công không?
+**Question:** Can this be declared a successful optimization?
 
-**Gợi ý trả lời:** Không. Recall/khả năng chống dò đoán giảm mạnh. Phải đánh giá FP cùng TP/FN, năng lực KDF, mức abuse và mục tiêu SLO; FPR thấp không phải toàn bộ mục tiêu bảo mật.
+**Suggested Answer:** No. Recall and online-guessing defense collapsed. Evaluate FP alongside TP/FN, KDF capacity, abuse rates, and SLOs; low FPR alone is never the full security goal.
 
-### Tình huống E — Shadow không độc lập
+### Scenario E — Non-Independent Shadow Mode
 
-Policy mới chạy ở shadow mode nhưng ghi vào cùng Redis counter của policy đang enforce. Sau khi bật shadow, lượng 429 thật tăng.
+A new policy runs in shadow mode yet writes into the live policy's Redis counters. Real 429s spike immediately after enabling shadow mode.
 
-**Câu hỏi:** Sai ở đâu?
+**Question:** What went wrong?
 
-**Gợi ý trả lời:** Shadow đã **thay đổi trạng thái quyết định thật**, không còn chỉ quan sát. Cần bộ đếm/state độc lập và tách hành động thực thi khỏi counterfactual; kiểm chứng không có side effect.
+**Suggested Answer:** Shadow mode **mutated live decision state** instead of merely observing. Keep counters/state strictly isolated and separate enforcement from counterfactual evaluation, verifying zero side effects.
 
-### Tình huống F — Báo cáo “0 false positive” từ 20 mẫu
+### Scenario F — Claiming "0 False Positives" from 20 Samples
 
-Một policy thử trên 20 request hợp lệ và không chặn nhầm lần nào. Nhóm phát triển nói “FPR chắc chắn bằng 0”.
+A policy passes 20 benign requests with zero false blocks. The team declares "FPR is definitely 0."
 
-**Câu hỏi:** Kết luận có cơ sở không?
+**Question:** Is this conclusion sound?
 
-**Gợi ý trả lời:** Không. Số mẫu quá ít; 0/20 là tỷ lệ quan sát chứ không chứng minh FPR thực bằng 0. Cần nhiều mẫu, đại diện đa dạng và trình bày khoảng bất định/phương pháp gán nhãn.
+**Suggested Answer:** No. Sample size is far too small; 0/20 is an observed point rate, not proof of zero true FPR. Gather larger, diverse samples and report uncertainty bounds and labeling methodology.
 
-### Tình huống G — Phản hồi 503 bị tính thành FP
+### Scenario G — Counting 503 Responses as FPs
 
-Một thời điểm secret manager không cung cấp pepper. API trả 503 và nhóm phân tích đưa mọi 503 vào số “tài khoản bị rate limit nhầm”.
+During an outage, the secret manager fails to supply the pepper. The API returns 503, and analysts count every 503 as "accounts falsely rate-limited."
 
-**Câu hỏi:** Có đúng không?
+**Question:** Is that valid?
 
-**Gợi ý trả lời:** Không. Đây là lỗi **không thể xác minh do hạ tầng**, khác với policy cố ý hạn chế. Cần tách `AUTH_UNAVAILABLE`/503 khỏi quyết định rate limit và không bỏ pepper để cho phép đăng nhập.
+**Suggested Answer:** No. That is an **infrastructure verification failure**, distinct from intentional rate-limit throttling. Track `AUTH_UNAVAILABLE`/503 separately from rate-limit decisions, and never drop the pepper just to allow logins.
 
-### Tình huống H — FPR tổng thấp nhưng một nhóm cao
+### Scenario H — Low Overall FPR Masking High Cohort Pain
 
-FPR tổng là 0,8%. Nhóm mạng dùng chung có FPR 3,2% còn nhóm kết nối riêng chỉ 0,2%.
+Overall FPR is 0.8%, while shared-network users see 3.2% FPR vs. 0.2% on dedicated connections.
 
-**Câu hỏi:** Nên tiếp tục đánh giá gì?
+**Question:** What should be investigated next?
 
-**Gợi ý trả lời:** Phân tích false positive theo cohort, số người dùng bị ảnh hưởng, thời gian phục hồi, ngưỡng và tín hiệu bucket. Tập trung xử lý nguyên nhân theo mạng dùng chung, nhưng phải giữ guardrail phát hiện lạm dụng và giới hạn công suất KDF.
+**Suggested Answer:** Analyze cohort FPs, unique impacted users, recovery times, thresholds, and bucket keys. Address the shared-network root cause while keeping abuse-detection guardrails and KDF capacity caps intact.
 
-## 20. Checklist thực hành trước khi phát hành
+## 20. Pre-Release Practical Checklist
 
-1. **Định nghĩa chính xác positive:** request bị throttle/challenge/hard block theo một quy tắc đã thống nhất.
-2. **Chọn đơn vị đo:** request, hành trình đăng nhập và người dùng; không dùng lẫn mẫu số.
-3. **Xây bộ nhãn độc lập:** benign/abusive/unknown, ghi nguồn và giới hạn tin cậy.
-4. **Không bỏ người bị chặn khỏi đánh giá:** giải quyết selection bias do không có login success.
-5. **Tính đủ bốn số TP/FP/FN/TN:** theo từng policy version, cohort và cửa sổ thời gian.
-6. **Báo FPR, recall, precision đúng nghĩa:** kèm số lượng mẫu, nhãn UNKNOWN và độ bất định.
-7. **Tách mức độ ảnh hưởng:** challenge khác tạm hoãn, hard block, lỗi dịch vụ hoặc khóa account.
-8. **Quan sát cohort:** NAT/CGNAT, VPN, retry, MFA và những nhóm có tỷ lệ chặn nhầm cao.
-9. **Không log bí mật:** password, salt, pepper, verifier, token và thông tin cá nhân không cần thiết phải được loại khỏi telemetry.
-10. **Thử shadow mode có state độc lập:** không tạo 429/challenge thật và không làm thay đổi counter enforce.
-11. **Replay đúng thứ tự:** rate limiter có trạng thái, cửa sổ/TTL và nhiều quy tắc.
-12. **Giữ guardrail bảo mật:** recall, chống brute force/credential stuffing, giới hạn CPU/RAM và KDF concurrency.
-13. **Phân loại lỗi riêng:** 429 do policy, 503 do hạ tầng, 401 do thông tin đăng nhập không khớp.
-14. **Canary và rollback:** so với baseline, giám sát FPR, người dùng bị ảnh hưởng, p99, tỷ lệ abandon và lạm dụng.
-15. **Có đường phục hồi:** hướng dẫn retry/backoff, hỗ trợ và luồng khôi phục an toàn cho người bị chặn nhầm.
-16. **Đánh giá lại sau thay đổi:** client retry, proxy, MFA, work factor Argon2id và mô hình lưu lượng có thể làm phân bố FP đổi theo.
+1. **Define positive precisely:** Requests throttled/challenged/hard-blocked under an agreed rule.
+2. **Choose measurement units:** Requests, login journeys, and users—never mix denominators.
+3. **Build independent labels:** Benign/abusive/unknown with documented provenance and trust bounds.
+4. **Do not drop blocked users from evaluation:** Address selection bias caused by missing login completions.
+5. **Compute all four counts (TP/FP/FN/TN):** Broken down by policy version, cohort, and time window.
+6. **Report FPR, recall, and precision properly:** Accompanied by sample sizes, `UNKNOWN` shares, and uncertainty bounds.
+7. **Separate severity levels:** Challenges differ from brief delays, hard blocks, service outages, and account lockouts.
+8. **Monitor cohorts:** NAT/CGNAT, VPNs, retries, MFA flows, and high-FP groups.
+9. **Never log secrets:** Keep passwords, salts, peppers, verifiers, tokens, and unnecessary PII out of telemetry.
+10. **Run shadow mode with isolated state:** Trigger zero real 429s/challenges and never touch live enforcement counters.
+11. **Replay in chronological order:** Stateful rate limiters require ordered events, TTLs, and multi-rule evaluation.
+12. **Preserve security guardrails:** Recall, brute-force/stuffing resistance, CPU/RAM limits, and KDF concurrency.
+13. **Separate error categories:** 429 for policy, 503 for infrastructure, 401 for credential mismatches.
+14. **Canary with rollback:** Compare to baseline across FPR, impacted users, p99, abandonment, and abuse.
+15. **Provide safe recovery:** Clear retry/backoff guidance, support paths, and safe recovery flows for falsely blocked users.
+16. **Re-evaluate after changes:** Client retries, proxies, MFA, Argon2id work factors, and traffic shifts all change FP distributions.
 
-**Đo false positive của rate limiting là đo mức độ ảnh hưởng sai tới người dùng hợp lệ, không chỉ đếm bao nhiêu HTTP 429.** Một quy trình đáng tin phải xác định nhãn độc lập, đúng mẫu số, báo cả tác động theo người dùng, so sánh với khả năng ngăn lạm dụng và kiểm thử shadow/canary dưới tải thực. Khi điều chỉnh chính sách, hãy tiếp tục bảo vệ đường xác minh mật khẩu bằng **salt riêng, Argon2id hoặc password KDF phù hợp, work factor đã benchmark, giới hạn tác vụ đồng thời và phản hồi không tiết lộ sự tồn tại tài khoản**. Nhờ đó, hệ thống giảm chặn nhầm mà không biến đăng nhập thành đường thử mật khẩu vô hạn hoặc gây quá tải máy chủ.
+**Measuring rate-limiting false positives means measuring improper friction on legitimate users, not merely counting HTTP 429s.** A trustworthy process uses independent labels, valid denominators, user-impact metrics, abuse-mitigation checks, and live shadow/canary validation. While tuning policies, continue protecting password verification with **unique salts, Argon2id or a suitable password KDF, benchmarked work factors, concurrency limits, and non-enumerating responses**—reducing false blocks without turning login into an unrestricted guessing endpoint or overloading servers.

@@ -1,48 +1,48 @@
-# Chọn control giảm surface: thiết kế case study giảm bề mặt tấn công
+# Selecting Controls to Reduce Surface: Designing an Attack Surface Reduction Case Study
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân tích một hệ thống mẫu để xác định tài sản, điểm vào, luồng dữ liệu và ranh giới tin cậy tạo nên bề mặt tấn công.
-- Phân biệt triệu chứng kỹ thuật với nguyên nhân làm bề mặt tấn công mở rộng.
-- Lựa chọn control dựa trên rủi ro, đường tấn công, mức phơi bày, tác động nghiệp vụ và khả năng triển khai.
-- So sánh các phương án giảm bề mặt ở lớp ứng dụng, API, mạng, cloud, danh tính và chuỗi cung ứng.
-- Xây dựng ma trận ưu tiên, kế hoạch triển khai theo giai đoạn và tiêu chí nghiệm thu.
-- Kiểm tra hiệu quả của control bằng bằng chứng trước và sau thay đổi.
-- Quản lý trade-off, ngoại lệ và rủi ro còn lại sau khi triển khai.
+- Analyze a sample system to identify assets, entry points, data flows, and trust boundaries that form the attack surface.
+- Distinguish technical symptoms from root causes that expand the attack surface.
+- Select controls based on risk, attack paths, exposure levels, business impact, and deployability.
+- Compare surface-reduction options across application, API, network, cloud, identity, and supply chain layers.
+- Build a prioritization matrix, phased rollout plan, and acceptance criteria.
+- Verify control effectiveness using before-and-after evidence.
+- Manage trade-offs, exceptions, and residual risk after implementation.
 
-## 2. Bối cảnh case study
+## 2. Case Study Context
 
-### 2.1. Hệ thống giả định
+### 2.1. Hypothetical System
 
-Công ty Northwind Retail vận hành nền tảng thương mại điện tử phục vụ khách hàng, nhân viên chăm sóc khách hàng và đối tác giao vận. Nền tảng chạy trên cloud, được phát triển theo mô hình nhiều dịch vụ và triển khai qua CI/CD.
+Northwind Retail operates an e-commerce platform serving customers, customer support staff, and shipping partners. The platform runs on the cloud, is built as a multi-service architecture, and deploys via CI/CD.
 
-Các thành phần chính:
+Key components:
 
-- Website khách hàng cho phép đăng nhập, tìm kiếm, đặt hàng và theo dõi đơn.
-- Mobile API phục vụ ứng dụng điện thoại.
-- API gateway tiếp nhận request từ Internet và chuyển tới các service.
-- Order service quản lý đơn hàng và trạng thái thanh toán.
-- Customer service lưu hồ sơ khách hàng.
-- Admin portal cho nhân viên vận hành và chăm sóc khách hàng.
-- Identity provider xác thực người dùng và nhân viên.
-- Database, object storage và message broker.
-- Integration service kết nối đối tác thanh toán và giao vận.
-- Kubernetes cluster chạy workload production.
-- CI/CD pipeline build image và triển khai release.
-- Monitoring platform nhận log, metric và audit event.
+- Customer website allowing login, search, ordering, and order tracking.
+- Mobile API serving mobile applications.
+- API gateway receiving Internet requests and routing to services.
+- Order service managing orders and payment states.
+- Customer service storing customer profiles.
+- Admin portal for operations and customer support staff.
+- Identity provider authenticating users and employees.
+- Databases, object storage, and a message broker.
+- Integration service connecting payment and delivery partners.
+- Kubernetes cluster running production workloads.
+- CI/CD pipeline building images and deploying releases.
+- Monitoring platform ingesting logs, metrics, and audit events.
 
-Một số endpoint được tạo trong quá trình thử nghiệm trước đây vẫn còn hoạt động. Một vài dịch vụ có quyền truy cập mạng rộng vì được cấu hình để dễ tích hợp. Nhóm vận hành cũng phát hiện tài khoản service dùng chung giữa nhiều job.
+Several endpoints created during earlier testing remain active. A few services hold broad network access configured for integration convenience. Operations also discovered service accounts shared across multiple jobs.
 
-### 2.2. Sơ đồ thành phần ở mức khái niệm
+### 2.2. Conceptual Component Diagram
 
 ~~~mermaid
 flowchart TD
-    U[Khách hàng Internet] --> W[Web và Mobile]
-    P[Đối tác] --> G[API Gateway]
+    U[Internet Customers] --> W[Web and Mobile]
+    P[Partners] --> G[API Gateway]
     W --> G
-    E[Nhân viên] --> A[Admin Portal]
+    E[Employees] --> A[Admin Portal]
     A --> G
     G --> I[Identity Provider]
     G --> O[Order Service]
@@ -51,7 +51,7 @@ flowchart TD
     C --> D2[(Customer Database)]
     O --> M[Message Broker]
     M --> X[Integration Service]
-    X --> V[Payment và Delivery Providers]
+    X --> V[Payment and Delivery Providers]
     O --> S[Object Storage]
     CI[CI/CD Pipeline] --> K[Kubernetes Cluster]
     K --> G
@@ -61,398 +61,398 @@ flowchart TD
     K --> L[Monitoring Platform]
 ~~~
 
-Sơ đồ chỉ mô tả các thành phần và luồng chính. Khi đánh giá thực tế, cần bổ sung subnet, security group, ingress, egress, workload identity, secret store, DNS, certificate và các luồng quản trị.
+The diagram shows only primary components and flows. In an actual assessment, add subnets, security groups, ingress, egress, workload identities, secret stores, DNS, certificates, and administrative flows.
 
-### 2.3. Mục tiêu kinh doanh và ràng buộc
+### 2.3. Business Goals and Constraints
 
-Doanh nghiệp muốn giảm khả năng bị xâm nhập và giới hạn thiệt hại nếu một thành phần bị chiếm quyền. Hệ thống vẫn phải duy trì:
+The enterprise wants to reduce compromise likelihood and limit damage if one component is taken over. The system must still maintain:
 
-- Khả năng đặt hàng và thanh toán liên tục.
-- Truy cập của nhân viên theo vai trò.
-- Tích hợp với đối tác đã được phê duyệt.
-- Khả năng triển khai nhanh các bản sửa lỗi.
-- Khả năng mở rộng theo mùa cao điểm.
-- Audit và truy xuất giao dịch phục vụ điều tra.
+- Continuous ordering and payment capabilities.
+- Role-based employee access.
+- Integrations with approved partners.
+- Rapid deployment of bug fixes.
+- Scaling during peak seasons.
+- Auditing and transaction traceability for investigations.
 
-Các ràng buộc này ảnh hưởng tới cách chọn control. Ví dụ, tắt toàn bộ API public có thể giảm exposure nhưng làm ngừng hoạt động bán hàng. Mục tiêu là loại bỏ điểm vào không cần thiết và kiểm soát chặt các điểm vào còn phải duy trì.
+These constraints influence control selection. For instance, shutting down all public APIs would reduce exposure but halt sales. The goal is to eliminate unnecessary entry points and tightly control those that must remain.
 
-## 3. Bước 1 — Kiểm kê attack surface hiện tại
+## 3. Step 1 — Inventorying the Current Attack Surface
 
-### 3.1. Xác định tài sản và điểm vào
+### 3.1. Identifying Assets and Entry Points
 
-Nhóm dự án lập inventory từ service catalog, cloud inventory, DNS, API gateway, ingress controller, firewall, CI/CD và xác nhận của các owner.
+The project team builds an inventory from the service catalog, cloud inventory, DNS, API gateway, ingress controller, firewalls, CI/CD, and owner confirmations.
 
-| Tài sản hoặc điểm vào | Hiện trạng | Nhận xét ban đầu |
+| Asset or Entry Point | Current State | Initial Observation |
 |---|---|---|
-| **shop.example.test** | Website public | Cần duy trì, phải bảo vệ phiên và dữ liệu |
-| **api.example.test** | API gateway public | Điểm vào chính của mobile và đối tác |
-| **admin.example.test** | Admin portal public | Chức năng nhạy cảm, cần giảm exposure |
-| **old-api.example.test** | API phiên bản cũ vẫn phân giải | Không rõ consumer còn dùng |
-| **debug.example.test** | Endpoint debug còn tồn tại | Không có nhu cầu production rõ ràng |
-| Kubernetes ingress | Nhiều host rule | Một số service được publish trực tiếp |
-| SSH bastion | Truy cập từ dải IP rộng | Cần giới hạn danh tính và nguồn |
-| CI/CD runner | Có quyền triển khai nhiều namespace | Blast radius lớn nếu runner bị chiếm |
+| **shop.example.test** | Public website | Must remain; must protect sessions and data |
+| **api.example.test** | Public API gateway | Primary entry point for mobile and partners |
+| **admin.example.test** | Public admin portal | Sensitive functionality; needs exposure reduction |
+| **old-api.example.test** | Old API version still resolves | Unclear whether consumers still use it |
+| **debug.example.test** | Debug endpoint still exists | No clear production need |
+| Kubernetes ingress | Multiple host rules | Some services published directly |
+| SSH bastion | Accessible from broad IP ranges | Needs identity and source restriction |
+| CI/CD runner | Rights to deploy across multiple namespaces | Large blast radius if runner is compromised |
 
-Inventory cần ghi owner, environment, exposure, business criticality, dữ liệu xử lý và thời điểm xác minh. Một hostname có DNS record không đồng nghĩa dịch vụ vẫn cần tồn tại; ngược lại, một dịch vụ có thể còn truy cập qua IP hoặc endpoint cloud dù DNS đã bị gỡ.
+The inventory must record owner, environment, exposure, business criticality, processed data, and verification timestamp. Having a DNS record for a hostname does not mean the service still needs to exist; conversely, a service may still be reachable via IP or cloud endpoint even after DNS is removed.
 
-### 3.2. Phân loại điểm vào
+### 3.2. Classifying Entry Points
 
-Có thể chia điểm vào theo nguồn và loại tương tác:
+Entry points can be categorized by source and interaction type:
 
-- Public web: website, trang đăng nhập, form và chức năng tải tệp.
-- Public API: REST, GraphQL, webhook và mobile endpoint.
-- Partner interface: callback, API key, allowlist và kết nối VPN.
-- Administrative interface: console, bastion, dashboard và API quản trị.
-- Cloud control plane: API quản lý tài nguyên, metadata endpoint và identity federation.
-- Build interface: source repository, package registry, runner và deployment control.
-- Internal service interface: service-to-service, message broker và database listener.
+- Public web: website, login pages, forms, and file upload features.
+- Public API: REST, GraphQL, webhooks, and mobile endpoints.
+- Partner interface: callbacks, API keys, allowlists, and VPN connections.
+- Administrative interface: console, bastion, dashboards, and admin APIs.
+- Cloud control plane: resource management APIs, metadata endpoints, and identity federation.
+- Build interface: source repositories, package registries, runners, and deployment controls.
+- Internal service interface: service-to-service, message broker, and database listeners.
 
-Phân loại giúp xác định lớp control phù hợp. Một endpoint quản trị không nên được bảo vệ chỉ bằng rate limit của API gateway; nó cần kiểm soát danh tính, quyền và đường mạng riêng.
+Classification helps determine the right control layer. An administrative endpoint should not be protected solely by API gateway rate limiting; it requires identity controls, authorization, and a dedicated network path.
 
-### 3.3. Phân loại theo mức cần duy trì
+### 3.3. Classifying by Need to Retain
 
-Mỗi điểm vào được gắn một quyết định sơ bộ:
+Each entry point receives an initial disposition:
 
-| Nhóm | Ý nghĩa | Hướng xử lý |
+| Category | Meaning | Handling Direction |
 |---|---|---|
-| Required | Có nhu cầu nghiệp vụ và owner rõ | Giữ, kiểm soát và giám sát |
-| Replaceable | Cần chức năng nhưng có thể chuyển sang endpoint hoặc kiến trúc khác | Lập kế hoạch thay thế |
-| Temporary | Chỉ cần trong thời gian hoặc môi trường giới hạn | Đặt ngày hết hạn và tự động gỡ |
-| Unused | Không có consumer hoặc mục đích hợp lệ sau khi xác minh | Decommission |
-| Unknown | Chưa rõ owner hoặc mục đích | Giữ ở trạng thái cần điều tra, giới hạn exposure trong phạm vi an toàn |
+| Required | Clear business need and owner | Retain, control, and monitor |
+| Replaceable | Function needed, but can move to another endpoint or architecture | Plan replacement |
+| Temporary | Needed only for a limited timeframe or environment | Set expiration date and auto-remove |
+| Unused | No valid consumers or purpose after verification | Decommission |
+| Unknown | Unclear owner or purpose | Keep under investigation; constrain exposure within safe bounds |
 
-Không xóa ngay điểm vào ở trạng thái unknown. Cần xác minh qua owner, log, hợp đồng, cấu hình và chu kỳ nghiệp vụ trước khi ra quyết định.
+Do not immediately delete entry points in the unknown state. Verify through owners, logs, contracts, configurations, and business cycles before deciding.
 
-## 4. Bước 2 — Xác định đường tấn công và rủi ro
+## 4. Step 2 — Identifying Attack Paths and Risks
 
-### 4.1. Tình huống A: API cũ và quyền truy cập dữ liệu
+### 4.1. Scenario A: Old API and Data Access Rights
 
-**old-api.example.test** vẫn public. API sử dụng cùng identity provider với API mới nhưng có một số route cũ không kiểm tra quyền sở hữu đơn hàng nhất quán.
+**old-api.example.test** remains public. The API uses the same identity provider as the new API, yet several old routes do not enforce order ownership checks consistently.
 
-Đường tấn công giả định:
+Hypothetical attack path:
 
-1. Kẻ tấn công phát hiện hostname cũ qua DNS hoặc tài liệu.
-2. Endpoint cũ chấp nhận token hợp lệ.
-3. Một route chỉ kiểm tra người dùng đã đăng nhập.
-4. Request thay đổi mã đơn hàng có thể trả về dữ liệu của người khác.
-5. Dữ liệu đơn hàng và thông tin cá nhân có nguy cơ bị truy cập trái phép.
+1. Attacker discovers the old hostname via DNS or documentation.
+2. Old endpoint accepts a valid token.
+3. A route checks only whether the user is logged in.
+4. Requests altering the order ID may return another customer's data.
+5. Order data and personal information face unauthorized access risk.
 
-Rủi ro cốt lõi gồm endpoint không còn cần thiết, authorization không đồng nhất và thiếu inventory consumer. Chỉ thêm WAF rule không xử lý được nguyên nhân là API cũ vẫn được vận hành.
+Root risks include an unneeded endpoint, inconsistent authorization, and missing consumer inventory. Adding only a WAF rule fails to address the root cause that the old API is still running.
 
-### 4.2. Tình huống B: Admin portal phơi bày rộng
+### 4.2. Scenario B: Broadly Exposed Admin Portal
 
-**admin.example.test** có thể truy cập từ Internet. Nhân viên đăng nhập qua identity provider, nhưng chưa có điều kiện truy cập theo thiết bị quản lý hoặc mạng quản trị.
+**admin.example.test** is reachable from the Internet. Employees log in through the identity provider, yet access conditions requiring managed devices or an administrative network are missing.
 
-Đường tấn công giả định:
+Hypothetical attack path:
 
-1. Kẻ tấn công dò tìm trang quản trị.
-2. Sử dụng credential bị lộ hoặc phishing.
-3. Đăng nhập vào tài khoản nhân viên.
-4. Khai thác quyền rộng để tra cứu hoặc thay đổi đơn hàng.
-5. Có thể tạo thay đổi ảnh hưởng nhiều khách hàng.
+1. Attacker discovers the admin page.
+2. Uses leaked credentials or phishing.
+3. Logs into an employee account.
+4. Abuses broad permissions to look up or alter orders.
+5. Can cause changes affecting many customers.
 
-Control cần tập trung vào giảm khả năng tiếp cận, xác thực mạnh, phân quyền và giám sát hành động đặc quyền.
+Controls must focus on reducing reachability, strong authentication, authorization, and monitoring privileged actions.
 
-### 4.3. Tình huống C: Egress rộng từ workload
+### 4.3. Scenario C: Broad Workload Egress
 
-Order service có thể kết nối outbound tới nhiều địa chỉ Internet. Một dependency hoặc tiến trình bị khai thác có thể gửi dữ liệu ra ngoài hoặc truy cập dịch vụ không được dự kiến.
+The Order service can open outbound connections to many Internet addresses. An exploited dependency or process could exfiltrate data or reach unintended external services.
 
-Đường tấn công giả định:
+Hypothetical attack path:
 
-1. Kẻ tấn công khai thác lỗi trong một service.
-2. Tiến trình có quyền đọc dữ liệu đơn hàng.
-3. Workload mở kết nối outbound tới endpoint bên ngoài.
-4. Dữ liệu bị truyền ra ngoài hoặc workload tiếp tục truy cập tài nguyên khác.
+1. Attacker exploits a flaw in a service.
+2. The process holds permissions to read order data.
+3. Workload opens an outbound connection to an external endpoint.
+4. Data is exfiltrated or the workload accesses other resources.
 
-Control phù hợp gồm egress allowlist theo nhu cầu, workload identity, giới hạn quyền dữ liệu, DNS control và telemetry. Chỉ chặn một IP đã thấy trong sự cố có thể không đủ nếu workload vẫn được phép kết nối tới mọi đích khác.
+Appropriate controls include need-based egress allowlists, workload identities, restricted data permissions, DNS controls, and telemetry. Blocking only a single IP observed in an incident is insufficient if the workload can still connect to any other destination.
 
-### 4.4. Tình huống D: CI/CD có quyền triển khai quá rộng
+### 4.4. Scenario D: Overly Broad CI/CD Deployment Privileges
 
-Một runner dùng chung có quyền đọc nhiều secret và triển khai tới tất cả namespace production. Nếu pipeline hoặc token bị chiếm, kẻ tấn công có thể thay đổi nhiều dịch vụ.
+A shared runner has rights to read numerous secrets and deploy to all production namespaces. If a pipeline or token is compromised, an attacker could alter many services.
 
-Đường tấn công giả định:
+Hypothetical attack path:
 
-1. Mã độc hoặc thay đổi trái phép đi vào pipeline.
-2. Runner thực thi job với quyền rộng.
-3. Secret hoặc deployment token bị lấy.
-4. Artifact độc hại được phát hành.
-5. Nhiều workload production bị ảnh hưởng.
+1. Malicious code or an unauthorized change enters the pipeline.
+2. Runner executes the job with broad privileges.
+3. Secrets or deployment tokens are extracted.
+4. Malicious artifacts are released.
+5. Multiple production workloads are impacted.
 
-Control cần giới hạn quyền runner, tách môi trường, bảo vệ artifact và xác minh nguồn build.
+Controls must limit runner permissions, separate environments, protect artifacts, and verify build provenance.
 
-### 4.5. Đánh giá rủi ro theo bối cảnh
+### 4.5. Contextual Risk Assessment
 
-Không xếp ưu tiên chỉ dựa trên số lượng cổng hoặc CVSS. Xem xét:
+Do not prioritize based solely on port counts or CVSS. Consider:
 
-- Khả năng tiếp cận điểm vào.
-- Khả năng xác thực và điều kiện khai thác.
-- Quyền của thành phần bị ảnh hưởng.
-- Mức nhạy cảm của dữ liệu.
-- Khả năng lan sang tài sản khác.
-- Tính sẵn có của control bù đắp.
-- Tác động vận hành khi đóng hoặc thay thế điểm vào.
+- Entry point reachability.
+- Authentication capability and exploitation preconditions.
+- Privileges of the affected component.
+- Data sensitivity.
+- Potential to pivot to other assets.
+- Availability of compensating controls.
+- Operational impact of closing or replacing the entry point.
 
-| Tình huống | Exposure | Tác động tiềm tàng | Ưu tiên ban đầu |
+| Scenario | Exposure | Potential Impact | Initial Priority |
 |---|---|---|---|
-| API cũ thiếu object authorization | Public | Lộ dữ liệu nhiều khách hàng | Khẩn cấp / Cao |
-| Admin portal public | Public | Thay đổi dữ liệu và thao tác đặc quyền | Cao |
-| Egress workload không giới hạn | Internal workload có outbound | Exfiltration và truy cập endpoint ngoài | Cao |
-| Runner triển khai nhiều namespace | Build trust boundary | Compromise chuỗi cung ứng và production | Cao |
-| Debug endpoint chưa rõ owner | Public | Lộ thông tin hoặc thao tác không dự kiến | Khẩn cấp để xác minh và gỡ nếu không cần |
+| Old API missing object authorization | Public | Exposure of many customers' data | Urgent / High |
+| Public admin portal | Public | Data alteration and privileged actions | High |
+| Unrestricted workload egress | Internal workload with outbound | Exfiltration and external endpoint access | High |
+| Runner deploying across many namespaces | Build trust boundary | Supply chain and production compromise | High |
+| Debug endpoint without clear owner | Public | Information leak or unintended actions | Urgent to verify and remove if unneeded |
 
-Đây là đánh giá giả định của case study. Trong môi trường thật, mức ưu tiên phải dựa trên bằng chứng và policy của tổ chức.
+This is a hypothetical case study assessment. In real environments, priority must rely on evidence and organizational policy.
 
-## 5. Bước 3 — Đặt nguyên tắc chọn control
+## 5. Step 3 — Setting Control Selection Principles
 
-### 5.1. Loại bỏ trước khi gia cố
+### 5.1. Eliminate Before Hardening
 
-Thứ tự ra quyết định nên bắt đầu bằng câu hỏi điểm vào có cần tồn tại không:
+Decision order should start by asking whether an entry point needs to exist:
 
-1. Loại bỏ chức năng, endpoint, tài khoản hoặc tài nguyên không còn nhu cầu.
-2. Hợp nhất điểm vào trùng lặp khi có thể.
-3. Giới hạn exposure của điểm vào còn cần thiết.
-4. Giảm quyền và phạm vi dữ liệu của thành phần.
-5. Thêm xác thực, authorization, validation và bảo vệ giao thức.
-6. Giám sát, cảnh báo và xác minh định kỳ.
+1. Remove functions, endpoints, accounts, or resources no longer needed.
+2. Consolidate duplicate entry points where feasible.
+3. Limit exposure of entry points that must remain.
+4. Reduce component privileges and data scope.
+5. Add authentication, authorization, validation, and protocol protections.
+6. Monitor, alert, and verify periodically.
 
-Loại bỏ điểm vào không cần thiết thường giảm số đường phải bảo vệ. Tuy nhiên, cần xác minh phụ thuộc và khả năng rollback trước khi decommission.
+Removing unnecessary entry points reduces the number of paths requiring defense. However, verify dependencies and rollback readiness before decommissioning.
 
-### 5.2. Nguyên tắc lựa chọn
+### 5.2. Selection Principles
 
-Một control được chọn nên đáp ứng các tiêu chí:
+A selected control should satisfy these criteria:
 
-- **Risk reduction:** giảm khả năng khai thác hoặc tác động của đường tấn công cụ thể.
-- **Coverage:** bảo vệ đúng các tài sản và luồng nằm trong phạm vi.
-- **Enforceability:** có thể thực thi và kiểm tra, không chỉ dựa vào hướng dẫn.
-- **Least privilege:** giới hạn quyền và khả năng truy cập theo nhu cầu.
-- **Resilience:** không tạo một điểm lỗi duy nhất hoặc làm suy yếu dịch vụ.
-- **Observability:** có log và bằng chứng để xác nhận control hoạt động.
-- **Operability:** đội vận hành có thể duy trì, cập nhật và xử lý ngoại lệ.
-- **Measurability:** có chỉ số trước và sau để đo hiệu quả.
+- **Risk reduction:** lowers exploitability or impact of a concrete attack path.
+- **Coverage:** protects the exact in-scope assets and flows.
+- **Enforceability:** enforceable and testable, not reliant solely on guidelines.
+- **Least privilege:** restricts permissions and reachability to actual needs.
+- **Resilience:** avoids introducing a single point of failure or degrading service.
+- **Observability:** provides logs and evidence confirming control operation.
+- **Operability:** operations teams can maintain, update, and handle exceptions.
+- **Measurability:** has before-and-after metrics to gauge effectiveness.
 
-### 5.3. Phân biệt preventive, detective và corrective control
+### 5.3. Distinguishing Preventive, Detective, and Corrective Controls
 
-| Loại control | Vai trò | Ví dụ |
+| Control Type | Role | Example |
 |---|---|---|
-| Preventive | Ngăn điểm vào hoặc hành vi không được phép | Gỡ endpoint cũ, private admin access, deny-by-default |
-| Detective | Phát hiện vi phạm hoặc thay đổi bất thường | DNS inventory alert, audit log, egress anomaly |
-| Corrective | Khôi phục hoặc giảm hậu quả sau phát hiện | Revoke credential, isolate workload, rollback deployment |
+| Preventive | Blocks unauthorized entry points or behaviors | Remove old endpoints, private admin access, deny-by-default |
+| Detective | Detects violations or anomalous changes | DNS inventory alerts, audit logs, egress anomalies |
+| Corrective | Recovers or limits impact after detection | Revoke credentials, isolate workloads, roll back deployments |
 
-Một thiết kế tốt thường kết hợp cả ba. Preventive control giảm xác suất xảy ra; detective control giúp phát hiện phần còn lọt; corrective control giới hạn thời gian và tác động của sự cố.
+A strong design combines all three. Preventive controls reduce occurrence probability; detective controls catch what slips through; corrective controls limit incident duration and impact.
 
-## 6. Bước 4 — Chọn control cho từng tình huống
+## 6. Step 4 — Selecting Controls for Each Scenario
 
-### 6.1. API cũ: decommission và chuẩn hóa authorization
+### 6.1. Old API: Decommission and Standardize Authorization
 
-**Phương án xem xét**
+**Options Considered**
 
-- Gỡ DNS và ingress của API cũ.
-- Chặn route cũ tại gateway.
-- Chuyển consumer hợp lệ sang API mới.
-- Chuẩn hóa object-level authorization ở service.
-- Giới hạn token audience và scope theo API.
-- Theo dõi request tới hostname cũ trong giai đoạn chuyển tiếp.
+- Remove DNS and ingress for the old API.
+- Block old routes at the gateway.
+- Migrate valid consumers to the new API.
+- Standardize object-level authorization in services.
+- Restrict token audience and scope per API.
+- Monitor requests to the old hostname during transition.
 
-**Lựa chọn trong case study**
+**Case Study Selection**
 
-Nhóm dự án xác nhận không còn consumer nghiệp vụ hợp lệ sau khi đối tác cuối cùng chuyển sang API mới. API cũ được đưa vào change decommission. Nhóm thực hiện:
+The project team confirms no valid business consumers remain after the final partner migrates to the new API. The old API enters decommission change management. The team performs:
 
-1. Đóng băng việc tạo tích hợp mới với API cũ.
-2. Thông báo consumer đã xác định và xác nhận thời điểm chuyển.
-3. Chặn route cũ tại gateway trong cửa sổ thay đổi.
-4. Xóa ingress và DNS record sau khi xác nhận không còn luồng hợp lệ.
-5. Gỡ service deployment và secret riêng không còn cần.
-6. Quét lại inventory để xác minh endpoint không còn được công bố.
-7. Giữ log và bằng chứng theo chính sách retention.
+1. Freezes new integrations with the old API.
+2. Notifies identified consumers and confirms migration timing.
+3. Blocks old routes at the gateway within a change window.
+4. Deletes ingress and DNS records after confirming no valid flows remain.
+5. Removes the service deployment and unneeded dedicated secrets.
+6. Re-scans the inventory to verify the endpoint is no longer exposed.
+7. Retains logs and evidence per retention policy.
 
-Đối với API mới, nhóm thêm kiểm tra ownership và tenant ở service layer. Gateway tiếp tục xác minh token, nhưng service chịu trách nhiệm kiểm tra quyền nghiệp vụ trên từng object.
+For the new API, the team adds ownership and tenant checks at the service layer. The gateway continues validating tokens, while the service enforces business permissions per object.
 
-**Vì sao chọn**
+**Why Selected**
 
-- Loại bỏ hoàn toàn một điểm vào không còn mục đích.
-- Giảm số route phải duy trì và kiểm thử.
-- Xử lý nguyên nhân authorization không nhất quán.
-- Giảm nguy cơ API cũ bị bỏ quên sau khi release mới.
+- Completely removes an entry point with no remaining purpose.
+- Reduces routes needing maintenance and testing.
+- Fixes the root cause of inconsistent authorization.
+- Reduces risk of old APIs being forgotten after new releases.
 
-**Điều kiện và rủi ro**
+**Conditions and Risks**
 
-Nếu log không bao phủ chu kỳ nghiệp vụ hoặc đối tác chưa xác nhận, chưa được xóa ngay. Cần dùng giai đoạn quan sát và kế hoạch rollback; không coi traffic thấp là bằng chứng duy nhất.
+If logs do not span the business cycle or partners have not confirmed, do not delete immediately. Use an observation window and rollback plan; do not treat low traffic as sole proof.
 
-### 6.2. Admin portal: giảm exposure và tăng bảo vệ danh tính
+### 6.2. Admin Portal: Reduce Exposure and Strengthen Identity Protection
 
-**Phương án xem xét**
+**Options Considered**
 
-- Chuyển admin portal vào private network hoặc zero-trust access gateway.
-- Yêu cầu MFA chống phishing cho tài khoản đặc quyền.
-- Áp dụng device posture và managed device.
-- Giới hạn quyền theo vai trò và nhiệm vụ.
-- Yêu cầu step-up authentication cho hành động nhạy cảm.
-- Tách tài khoản quản trị khỏi tài khoản dùng hàng ngày.
-- Ghi audit và cảnh báo hành động đặc quyền.
+- Move the admin portal behind a private network or zero-trust access gateway.
+- Require phishing-resistant MFA for privileged accounts.
+- Enforce device posture and managed devices.
+- Restrict privileges by role and job duty.
+- Require step-up authentication for sensitive actions.
+- Separate administrative accounts from daily-use accounts.
+- Log audits and alert on privileged actions.
 
-**Lựa chọn trong case study**
+**Case Study Selection**
 
-Admin portal được chuyển sang private access gateway. Nhân viên chỉ truy cập khi xác thực qua identity provider, hoàn thành MFA và thiết bị đáp ứng policy quản lý. Vai trò được tách thành customer support, order supervisor và platform administrator.
+The admin portal moves behind a private access gateway. Staff gain access only after authenticating via the identity provider, completing MFA, and using a device meeting management policy. Roles split into customer support, order supervisor, and platform administrator.
 
-Các hành động như hoàn tiền, đổi địa chỉ giao hàng sau xác nhận và thay đổi quyền cần step-up authentication hoặc phê duyệt bổ sung. API service vẫn tự kiểm tra quyền, không dựa hoàn toàn vào gateway.
+Actions like refunds, post-confirmation shipping address edits, and permission changes require step-up authentication or additional approval. Backend API services still check permissions independently rather than relying wholly on the gateway.
 
-**Vì sao chọn**
+**Why Selected**
 
-- Giảm khả năng người ngoài tiếp cận trang quản trị.
-- Tăng độ tin cậy của danh tính và thiết bị.
-- Giới hạn tác động nếu một tài khoản bị chiếm.
-- Tạo audit trail cho hành động có tác động nghiệp vụ.
+- Reduces outsiders' ability to reach administrative pages.
+- Increases identity and device assurance.
+- Limits blast radius if an account is compromised.
+- Produces an audit trail for business-impacting actions.
 
-**Điều kiện và rủi ro**
+**Conditions and Risks**
 
-Cần có quy trình truy cập khẩn cấp được kiểm soát khi identity provider hoặc access gateway gặp sự cố. Tài khoản break-glass phải được bảo vệ, giám sát và kiểm thử định kỳ. Không để cơ chế dự phòng trở thành một đường truy cập thường trực không có kiểm soát.
+Controlled emergency access procedures are needed if the identity provider or access gateway fails. Break-glass accounts must be protected, monitored, and periodically tested. Never let fallback mechanisms become uncontrolled standing access paths.
 
-### 6.3. Egress workload: giới hạn đích kết nối
+### 6.3. Workload Egress: Restrict Connection Destinations
 
-**Phương án xem xét**
+**Options Considered**
 
-- Default deny outbound ở namespace hoặc workload.
-- Allowlist FQDN hoặc service endpoint theo nhu cầu.
-- Tách DNS resolver và kiểm soát DNS query.
-- Dùng workload identity thay cho static credential.
-- Giới hạn quyền đọc dữ liệu và secret.
-- Ghi network flow và cảnh báo egress bất thường.
+- Default deny outbound at the namespace or workload level.
+- Allowlist FQDNs or service endpoints per need.
+- Separate DNS resolvers and inspect DNS queries.
+- Use workload identities instead of static credentials.
+- Limit data and secret read permissions.
+- Log network flows and alert on anomalous egress.
 
-**Lựa chọn trong case study**
+**Case Study Selection**
 
-Nhóm xác định Order service chỉ cần truy cập message broker nội bộ, payment provider qua Integration service và một số endpoint telemetry. Egress policy được thiết kế theo các đích này. Order service không được kết nối trực tiếp tới mọi địa chỉ Internet.
+The team determines the Order service only needs to reach the internal message broker, the payment provider via the Integration service, and specific telemetry endpoints. Egress policies are designed around those destinations. The Order service cannot connect directly to arbitrary Internet addresses.
 
-Integration service có identity riêng, quyền truy cập secret của đối tác được giới hạn và outbound được kiểm soát theo danh sách endpoint cần thiết. DNS và network flow được giám sát để phát hiện thay đổi.
+The Integration service has its own identity, partner secret access is restricted, and outbound traffic is limited to required endpoints. DNS and network flows are monitored to detect changes.
 
-**Vì sao chọn**
+**Why Selected**
 
-- Giảm khả năng exfiltration trực tiếp từ workload.
-- Giới hạn endpoint có thể bị truy cập sau khi service bị khai thác.
-- Tạo ranh giới rõ giữa nghiệp vụ nội bộ và tích hợp bên ngoài.
-- Hỗ trợ phát hiện kết nối bất thường.
+- Reduces direct exfiltration capability from workloads.
+- Limits endpoints reachable after service exploitation.
+- Creates a clear boundary between internal business logic and external integrations.
+- Aids detection of anomalous connections.
 
-**Điều kiện và rủi ro**
+**Conditions and Risks**
 
-Một allowlist chỉ theo IP có thể khó duy trì khi nhà cung cấp thay đổi địa chỉ. Allowlist theo FQDN cũng cần cơ chế thực thi phù hợp và bảo vệ DNS. Phải kiểm thử DNS, TLS, failover và endpoint dự phòng trước khi áp dụng production.
+IP-only allowlists are hard to maintain when providers change addresses. FQDN allowlists require proper enforcement mechanisms and DNS protection. DNS, TLS, failover, and backup endpoints must be tested before production rollout.
 
-### 6.4. CI/CD runner: giới hạn quyền và phạm vi triển khai
+### 6.4. CI/CD Runner: Limit Privileges and Deployment Scope
 
-**Phương án xem xét**
+**Options Considered**
 
-- Tách runner theo môi trường và trust level.
-- Dùng token ngắn hạn hoặc workload identity.
-- Chỉ cấp quyền deploy tới namespace hoặc service cần thiết.
-- Tách build, sign và deploy.
-- Bảo vệ branch, review và pipeline definition.
-- Kiểm tra artifact provenance và image digest.
-- Giới hạn secret theo job và thời gian sử dụng.
+- Separate runners by environment and trust level.
+- Use short-lived tokens or workload identities.
+- Grant deploy permissions only to required namespaces or services.
+- Separate build, sign, and deploy stages.
+- Protect branches, reviews, and pipeline definitions.
+- Verify artifact provenance and image digests.
+- Scope secrets per job and execution window.
 
-**Lựa chọn trong case study**
+**Case Study Selection**
 
-Runner production được tách khỏi runner development. Job build không có quyền triển khai production. Job deploy nhận token ngắn hạn và chỉ có quyền cập nhật namespace được phân công. Artifact được tạo ở bước build, ký hoặc xác minh provenance theo quy trình, sau đó deploy đúng digest đã được phê duyệt.
+Production runners are separated from development runners. Build jobs have no production deployment permissions. Deploy jobs receive short-lived tokens scoped only to assigned namespaces. Artifacts are built, signed or provenance-verified per process, and deployed using exact approved digests.
 
-**Vì sao chọn**
+**Why Selected**
 
-- Giảm blast radius nếu một pipeline hoặc runner bị chiếm.
-- Ngăn mã build không tin cậy tự có quyền production.
-- Cải thiện khả năng truy xuất artifact tới source và quy trình phê duyệt.
-- Giảm việc lưu static deployment key lâu dài.
+- Reduces blast radius if a pipeline or runner is compromised.
+- Prevents untrusted build code from inherently gaining production access.
+- Improves traceability of artifacts to source and approvals.
+- Reduces storage of long-lived static deployment keys.
 
-**Điều kiện và rủi ro**
+**Conditions and Risks**
 
-Phân tách runner làm tăng chi phí vận hành. Cần chuẩn hóa image runner, patching, cache và secret delivery. Token ngắn hạn vẫn có thể bị lạm dụng trong thời gian hiệu lực, nên phải giới hạn audience, scope và thời gian.
+Separating runners raises operational overhead. Runner images, patching, caching, and secret delivery must be standardized. Short-lived tokens can still be abused within their validity window, so audience, scope, and lifetime must be restricted.
 
-## 7. Bước 5 — So sánh và ưu tiên control
+## 7. Step 5 — Comparing and Prioritizing Controls
 
-### 7.1. Ma trận control được chọn
+### 7.1. Selected Control Matrix
 
-| Đường tấn công | Control chính | Control hỗ trợ | Kết quả mong đợi |
+| Attack Path | Primary Control | Supporting Controls | Expected Outcome |
 |---|---|---|---|
-| API cũ public | Decommission endpoint | Inventory, consumer migration, DNS/ingress review | Giảm một điểm vào không cần thiết |
-| API thiếu object authorization | Server-side authorization | Token scope, negative test, audit | Giảm truy cập trái phép vào dữ liệu |
-| Admin portal public | Private access gateway | MFA, device posture, role separation | Giảm khả năng tiếp cận và chiếm quyền |
-| Workload egress rộng | Default deny và allowlist | Workload identity, DNS/flow monitoring | Giảm exfiltration và truy cập ngoài |
-| CI/CD runner quyền rộng | Runner isolation và least privilege | Short-lived token, artifact provenance | Giảm blast radius chuỗi cung ứng |
-| Debug endpoint public | Gỡ endpoint hoặc tắt debug | Deployment policy, external discovery | Loại bỏ chức năng không cần thiết |
+| Public old API | Decommission endpoint | Inventory, consumer migration, DNS/ingress review | Eliminates an unnecessary entry point |
+| API missing object authorization | Server-side authorization | Token scope, negative tests, auditing | Reduces unauthorized data access |
+| Public admin portal | Private access gateway | MFA, device posture, role separation | Reduces reachability and takeover risk |
+| Broad workload egress | Default deny and allowlist | Workload identity, DNS/flow monitoring | Reduces exfiltration and external access |
+| Overprivileged CI/CD runner | Runner isolation and least privilege | Short-lived tokens, artifact provenance | Reduces supply chain blast radius |
+| Public debug endpoint | Remove endpoint or disable debug | Deployment policy, external discovery | Eliminates unneeded functionality |
 
-### 7.2. Đánh giá lợi ích, chi phí và rủi ro triển khai
+### 7.2. Assessing Benefit, Cost, and Deployment Risk
 
-| Control | Giảm rủi ro | Chi phí tương đối | Rủi ro triển khai |
+| Control | Risk Reduction | Relative Cost | Deployment Risk |
 |---|---|---|---|
-| Gỡ API cũ | Cao nếu endpoint không còn cần | Thấp đến trung bình | Có thể ảnh hưởng consumer chưa được phát hiện |
-| Authorization tại service | Cao | Trung bình | Lỗi policy có thể chặn nhầm hoặc bỏ sót object |
-| Private admin access | Cao | Trung bình đến cao | Có thể ảnh hưởng nhân viên và quy trình khẩn cấp |
-| Egress allowlist | Cao | Trung bình | Có thể chặn tích hợp hợp lệ hoặc failover |
-| Runner isolation | Cao | Trung bình đến cao | Tăng độ phức tạp pipeline và bảo trì |
-| Gỡ debug endpoint | Cao khi endpoint không cần | Thấp | Có thể ảnh hưởng chẩn đoán nếu thiếu kênh thay thế |
+| Remove old API | High if endpoint is unneeded | Low to medium | May affect undiscovered consumers |
+| Service authorization | High | Medium | Policy bugs may wrongly block or miss objects |
+| Private admin access | High | Medium to high | May impact staff and emergency workflows |
+| Egress allowlist | High | Medium | May block valid integrations or failovers |
+| Runner isolation | High | Medium to high | Increases pipeline complexity and maintenance |
+| Remove debug endpoint | High when endpoint is unneeded | Low | May hinder diagnostics if alternatives are lacking |
 
-Đánh giá chi phí chỉ là tương đối trong case study. Tổ chức cần tính chi phí nhân lực, license, vận hành, độ phức tạp, thời gian chuyển đổi và tác động downtime.
+Cost ratings are relative within the case study. Organizations must factor in engineering effort, licensing, operations, complexity, migration time, and downtime impact.
 
-### 7.3. Xếp hạng theo ưu tiên
+### 7.3. Priority Ranking
 
-Một cách xếp hạng thực dụng là kết hợp:
+A pragmatic ranking combines:
 
-- Mức rủi ro được giảm.
-- Số tài sản hoặc đường tấn công được bao phủ.
-- Thời gian triển khai.
-- Khả năng kiểm chứng.
-- Tác động vận hành.
-- Phụ thuộc vào các thay đổi khác.
+- Risk reduction achieved.
+- Number of assets or attack paths covered.
+- Implementation time.
+- Verifiability.
+- Operational impact.
+- Dependencies on other changes.
 
-Không nên cộng điểm một cách máy móc nếu chưa có thang đo được phê duyệt. Hãy ghi lý do xếp hạng và người chịu trách nhiệm quyết định.
+Avoid mechanical point-summing without an approved scale. Document ranking rationale and decision owners.
 
-Trong case study, thứ tự đề xuất:
+In the case study, suggested order:
 
-1. Gỡ debug endpoint sau khi xác nhận không cần.
-2. Decommission API cũ sau khi hoàn tất migration và kiểm tra consumer.
-3. Bổ sung object-level authorization cho API mới.
-4. Đưa admin portal vào private access và hoàn thiện MFA/role.
-5. Triển khai egress policy theo từng workload.
-6. Tách runner và quyền CI/CD theo môi trường.
-7. Bổ sung discovery, drift detection và review định kỳ để ngăn surface tái xuất hiện.
+1. Remove the debug endpoint after confirming it is unneeded.
+2. Decommission the old API after completing migration and consumer checks.
+3. Add object-level authorization to the new API.
+4. Move the admin portal to private access and complete MFA/role separation.
+5. Roll out per-workload egress policies.
+6. Separate CI/CD runners and permissions by environment.
+7. Add discovery, drift detection, and periodic reviews to prevent surface re-emergence.
 
-Thứ tự thực hiện thực tế có thể thay đổi nếu có bằng chứng khai thác đang diễn ra. Control ngăn hành vi đang gây hại cần được ưu tiên theo incident response.
+Actual execution order may shift if active exploitation evidence exists. Controls stopping ongoing harm take priority under incident response.
 
-## 8. Bước 6 — Lập kế hoạch triển khai
+## 8. Step 6 — Planning Implementation
 
-### 8.1. Giai đoạn 0: xác minh và chuẩn bị
+### 8.1. Phase 0: Verification and Preparation
 
-- Chốt inventory và owner của các điểm vào.
-- Xác minh consumer, hợp đồng và chu kỳ nghiệp vụ.
-- Lập change record và đánh giá tác động.
-- Chọn môi trường thử nghiệm và test case.
-- Xác định tiêu chí dừng, rollback và người phê duyệt.
-- Ghi baseline về exposure, traffic, quyền và lỗi vận hành.
+- Lock down the entry point inventory and owners.
+- Verify consumers, contracts, and business cycles.
+- Create change records and assess impact.
+- Select test environments and test cases.
+- Define stop criteria, rollback procedures, and approvers.
+- Record baseline metrics for exposure, traffic, permissions, and operational errors.
 
-### 8.2. Giai đoạn 1: loại bỏ điểm vào không cần
+### 8.2. Phase 1: Eliminating Unnecessary Entry Points
 
-- Tắt debug endpoint.
-- Gỡ route và service cũ sau khi migration.
-- Xóa DNS, ingress và load balancer rule không còn dùng.
-- Gỡ credential, secret và binding không còn cần.
-- Kiểm tra không còn dangling DNS hoặc resource bị bỏ lại.
-- Cập nhật inventory và service catalog.
+- Disable the debug endpoint.
+- Remove old routes and services after migration.
+- Delete unused DNS, ingress, and load balancer rules.
+- Remove unneeded credentials, secrets, and bindings.
+- Check for leftover dangling DNS or orphaned resources.
+- Update the inventory and service catalog.
 
-### 8.3. Giai đoạn 2: giảm quyền và exposure
+### 8.3. Phase 2: Reducing Privileges and Exposure
 
-- Chuyển admin portal sang private access.
-- Bật MFA và device posture.
-- Tách role và service identity.
-- Áp dụng authorization tại service.
-- Giới hạn egress theo workload.
-- Tách runner và deployment permission.
+- Move the admin portal to private access.
+- Enable MFA and device posture checks.
+- Separate roles and service identities.
+- Enforce authorization in services.
+- Restrict egress per workload.
+- Separate runners and deployment permissions.
 
-### 8.4. Giai đoạn 3: tự động hóa và giám sát
+### 8.4. Phase 3: Automation and Monitoring
 
-- Quét định kỳ public endpoint và DNS.
-- Đối chiếu cloud inventory với service catalog.
-- Phát hiện ingress, port và egress rule mới.
-- Cảnh báo secret hoặc credential dùng chung.
-- Theo dõi thay đổi IAM, runner và network policy.
-- Tự động tạo finding khi control drift khỏi baseline.
-- Đánh giá lại control sau mỗi thay đổi kiến trúc lớn.
+- Periodically scan public endpoints and DNS.
+- Reconcile cloud inventory with the service catalog.
+- Detect new ingress, port, and egress rules.
+- Alert on shared secrets or credentials.
+- Track changes to IAM, runners, and network policies.
+- Automatically generate findings when controls drift from baseline.
+- Re-evaluate controls after every major architectural change.
 
-### 8.5. Ví dụ kế hoạch triển khai
+### 8.5. Sample Rollout Plan
 
 ~~~yaml
 attack_surface_reduction:
@@ -496,191 +496,191 @@ attack_surface_reduction:
         - deployment-scope-is-limited
 ~~~
 
-Đây là mẫu kế hoạch minh họa, không phải schema của một công cụ quản lý thay đổi cụ thể. Trong triển khai, bổ sung deadline, dependency, change ID, rollback plan và bằng chứng theo quy trình tổ chức.
+This is an illustrative plan template, not a schema for a specific change-management tool. In execution, add deadlines, dependencies, change IDs, rollback plans, and evidence per organizational process.
 
-## 9. Bước 7 — Kiểm thử và xác minh control
+## 9. Step 7 — Testing and Verifying Controls
 
-### 9.1. Xác minh điểm vào đã được loại bỏ
+### 9.1. Verifying Entry Point Removal
 
-- DNS không còn phân giải hostname đã retire theo trạng thái mong muốn.
-- Không còn ingress, load balancer hoặc gateway route công khai.
-- Không còn service hoặc resource đích bị bỏ lại.
-- Không có consumer hợp lệ tiếp tục gọi endpoint cũ.
-- External discovery không phát hiện lại endpoint trong phạm vi kiểm tra.
-- Inventory và service catalog phản ánh trạng thái mới.
+- DNS no longer resolves retired hostnames per target state.
+- No public ingress, load balancer, or gateway routes remain.
+- No target services or resources are left behind.
+- No valid consumers continue calling the old endpoint.
+- External discovery does not rediscover the endpoint within test scope.
+- Inventory and service catalog reflect the new state.
 
-Không chỉ dựa vào một lần truy vấn DNS. Cần xét TTL, resolver cache, IPv4/IPv6, CDN và các endpoint truy cập trực tiếp.
+Do not rely on a single DNS query. Account for TTL, resolver caches, IPv4/IPv6, CDN, and direct-access endpoints.
 
-### 9.2. Xác minh authorization
+### 9.2. Verifying Authorization
 
-- Người dùng chỉ đọc được object thuộc phạm vi được phép.
-- Người dùng tenant A không truy cập dữ liệu tenant B.
-- Vai trò support không thực hiện được thao tác quản trị ngoài quyền.
-- Thay đổi ID trong request không làm lộ object khác.
-- API kiểm tra quyền tại server-side.
-- Negative test và audit log cho kết quả đúng.
+- Users can read only objects within their permitted scope.
+- Tenant A users cannot access tenant B data.
+- Support roles cannot perform out-of-scope administrative actions.
+- Modifying IDs in requests does not expose other objects.
+- API enforces permissions server-side.
+- Negative tests and audit logs match expected results.
 
-### 9.3. Xác minh admin access
+### 9.3. Verifying Admin Access
 
-- Truy cập từ Internet không đáp ứng điều kiện bị từ chối.
-- Danh tính không có MFA hoặc thiết bị không đạt policy bị chặn.
-- Tài khoản thông thường không truy cập chức năng đặc quyền.
-- Step-up authentication được yêu cầu ở thao tác nhạy cảm.
-- Break-glass có giám sát và audit.
-- Log có đủ thông tin để truy xuất người, thiết bị và hành động.
+- Unqualified Internet access attempts are denied.
+- Identities lacking MFA or compliant devices are blocked.
+- Standard accounts cannot access privileged functions.
+- Step-up authentication is prompted on sensitive operations.
+- Break-glass access is monitored and audited.
+- Logs capture enough detail to trace user, device, and action.
 
-### 9.4. Xác minh egress
+### 9.4. Verifying Egress
 
-- Luồng tới đích được phê duyệt vẫn hoạt động.
-- Luồng tới đích không được phép bị chặn.
-- DNS query và flow log có thể liên kết với workload.
-- Không có workload sử dụng quyền egress rộng ngoài policy.
-- Failover endpoint và certificate validation hoạt động.
-- Cảnh báo được tạo khi policy bị thay đổi hoặc có flow bất thường.
+- Flows to approved destinations continue working.
+- Flows to unauthorized destinations are blocked.
+- DNS queries and flow logs correlate back to workloads.
+- No workload uses broad egress outside policy.
+- Failover endpoints and certificate validation work properly.
+- Alerts fire when policies change or anomalous flows occur.
 
-### 9.5. Xác minh CI/CD
+### 9.5. Verifying CI/CD
 
-- Runner development không thể triển khai production.
-- Token deploy chỉ có scope và thời hạn cần thiết.
-- Job build không đọc được secret ngoài phạm vi.
-- Artifact digest được kiểm tra trước deploy.
-- Thay đổi pipeline có review và audit.
-- Có thể xác định commit, workflow, runner và người phê duyệt của release.
+- Development runners cannot deploy to production.
+- Deployment tokens hold only required scope and lifetime.
+- Build jobs cannot read out-of-scope secrets.
+- Artifact digests are verified prior to deployment.
+- Pipeline changes undergo review and auditing.
+- Commits, workflows, runners, and approvers for releases are traceable.
 
-## 10. Bước 8 — Đo hiệu quả trước và sau
+## 10. Step 8 — Measuring Before-and-After Effectiveness
 
-### 10.1. Baseline và chỉ số
+### 10.1. Baseline and Metrics
 
-Trước khi triển khai, ghi lại baseline. Sau khi triển khai, dùng cùng phạm vi và phương pháp để so sánh.
+Record the baseline prior to rollout. After rollout, measure using the same scope and methodology for comparison.
 
-| Chỉ số | Baseline giả định | Mục tiêu sau thay đổi |
+| Metric | Hypothetical Baseline | Post-Change Target |
 |---|---:|---:|
-| Public hostname thuộc phạm vi | 18 | 10 |
-| API version còn public | 3 | 1 |
-| Public admin interface | 1 | 0 |
-| Debug endpoint public | 2 | 0 |
-| Workload có egress unrestricted | 12 | 0 |
-| Runner có quyền deploy nhiều môi trường | 4 | 0 |
-| Service account dùng chung | 7 | 1 hoặc ít hơn theo ngoại lệ |
-| Điểm vào không có owner | 5 | 0 |
+| In-scope public hostnames | 18 | 10 |
+| Public API versions remaining | 3 | 1 |
+| Public admin interfaces | 1 | 0 |
+| Public debug endpoints | 2 | 0 |
+| Workloads with unrestricted egress | 12 | 0 |
+| Runners with multi-environment deploy rights | 4 | 0 |
+| Shared service accounts | 7 | 1 or fewer by exception |
+| Entry points without an owner | 5 | 0 |
 
-Các số liệu là dữ liệu giả định cho bài tập. Mục tiêu cần được điều chỉnh theo yêu cầu dịch vụ, môi trường và mức chấp nhận rủi ro.
+Numbers are hypothetical exercise figures. Targets should be tuned to service requirements, environments, and risk appetite.
 
-### 10.2. Chỉ số hiệu quả control
+### 10.2. Control Effectiveness Metrics
 
-- Số điểm vào không còn cần đã được loại bỏ.
-- Tỷ lệ public endpoint có owner và mục đích hợp lệ.
-- Tỷ lệ workload áp dụng egress policy.
-- Tỷ lệ service dùng workload identity hoặc credential riêng.
-- Tỷ lệ admin access đáp ứng MFA và device policy.
-- Số finding về dangling DNS hoặc endpoint mồ côi.
-- Số lần control bị drift hoặc bị bypass.
-- Thời gian phát hiện điểm vào mới.
-- Số sự cố do thay đổi control gây gián đoạn.
-- Tỷ lệ remediation được xác minh bằng test.
+- Number of unneeded entry points removed.
+- Percentage of public endpoints with valid owners and purposes.
+- Percentage of workloads enforcing egress policies.
+- Percentage of services using workload identities or dedicated credentials.
+- Percentage of admin access meeting MFA and device policies.
+- Number of findings for dangling DNS or orphaned endpoints.
+- Count of control drift or bypass occurrences.
+- Time to detect new entry points.
+- Number of incidents caused by control changes causing disruption.
+- Percentage of remediations verified by testing.
 
-Giảm số cổng hoặc hostname chưa đủ để kết luận an toàn hơn nếu các endpoint còn lại có quyền rộng hoặc dữ liệu quan trọng. Đo cả exposure và chất lượng kiểm soát.
+Reducing port or hostname counts alone is insufficient to conclude better security if remaining endpoints hold broad privileges or sensitive data. Measure both exposure and control quality.
 
-### 10.3. Đọc kết quả một cách thận trọng
+### 10.3. Interpreting Results Cautiously
 
-Nếu public hostname giảm từ 18 xuống 10 nhưng bốn hostname còn lại là API nhạy cảm, mức rủi ro có thể vẫn cao. Nếu egress bị chặn nhưng workload có thể truy cập proxy mở, control chưa đạt mục tiêu. Nếu admin portal được chuyển vào private network nhưng tài khoản quản trị vẫn có quyền quá rộng, blast radius chưa được giải quyết.
+If public hostnames drop from 18 to 10 yet four remaining hostnames are sensitive APIs, risk may still be high. If egress is blocked yet workloads can reach an open proxy, the control missed its goal. If the admin portal moves behind a private network yet admin accounts remain overprivileged, blast radius is unresolved.
 
-Cần đánh giá lại attack path sau thay đổi để xem kẻ tấn công còn đường nào tương đương hoặc có thể đi vòng.
+Re-evaluate attack paths after changes to see if attackers still have equivalent or bypass routes.
 
-## 11. Quản lý trade-off và rủi ro còn lại
+## 11. Managing Trade-Offs and Residual Risk
 
-### 11.1. Giảm surface có thể ảnh hưởng tính sẵn sàng
+### 11.1. Surface Reduction May Impact Availability
 
-- Egress allowlist có thể chặn endpoint dự phòng của nhà cung cấp.
-- Private admin access có thể gây khó khăn cho nhân viên trực sự cố.
-- Decommission API cũ có thể ảnh hưởng đối tác chưa chuyển.
-- Tách runner có thể kéo dài thời gian triển khai.
-- MFA hoặc device posture có thể làm gián đoạn thiết bị chưa được quản lý.
+- Egress allowlists may block provider backup endpoints.
+- Private admin access may hinder on-call incident responders.
+- Decommissioning old APIs may disrupt unmigrated partners.
+- Separating runners may lengthen deployment times.
+- MFA or device posture may block unmanaged devices.
 
-Mỗi thay đổi cần xác định mức ảnh hưởng, cửa sổ triển khai, phương án rollback và owner hỗ trợ.
+Each change must define impact scope, rollout window, rollback plan, and support owner.
 
-### 11.2. Rủi ro còn lại
+### 11.2. Residual Risk
 
-Sau khi triển khai, có thể còn:
+After rollout, some items may remain:
 
-- Endpoint bắt buộc phải public.
-- Đối tác cần IP hoặc hostname cố định.
-- Legacy workload chưa hỗ trợ workload identity.
-- Quy trình break-glass cần duy trì.
-- Một số dependency chưa thể nâng cấp.
-- Egress tới nhà cung cấp cần phạm vi rộng do đặc tính dịch vụ.
+- Endpoints that must stay public.
+- Partners requiring fixed IPs or hostnames.
+- Legacy workloads lacking workload identity support.
+- Break-glass procedures requiring maintenance.
+- Dependencies not yet upgradeable.
+- Egress to providers needing broader scopes due to service behavior.
 
-Mỗi rủi ro còn lại phải có mô tả, owner, biện pháp bù đắp, người phê duyệt và ngày đánh giá lại. Không dùng ngoại lệ để hợp thức hóa control chưa triển khai mà không có kế hoạch.
+Each residual risk must have a description, owner, compensating controls, approver, and review date. Never use exceptions to rubber-stamp unimplemented controls without a plan.
 
-### 11.3. Phòng chống surface tái xuất hiện
+### 11.3. Preventing Surface Re-Emergence
 
-- Dùng IaC và policy-as-code để kiểm soát ingress/egress.
-- Yêu cầu owner và expiry cho endpoint tạm thời.
-- Quét DNS và public asset định kỳ.
-- Kiểm tra cloud resource mới và public exposure.
-- Áp dụng template service có security baseline.
-- Kiểm tra quyền của service account và CI/CD trong pipeline.
-- Gắn change review với attack surface inventory.
-- Cảnh báo khi phát hiện endpoint, port hoặc trust relationship ngoài baseline.
+- Use IaC and policy-as-code to govern ingress/egress.
+- Require owners and expiration dates for temporary endpoints.
+- Periodically scan DNS and public assets.
+- Inspect new cloud resources and public exposure.
+- Enforce service templates with security baselines.
+- Check service account and CI/CD permissions inside pipelines.
+- Tie change reviews to the attack surface inventory.
+- Alert upon detecting out-of-baseline endpoints, ports, or trust relationships.
 
-## 12. Kết quả case study và quyết định cuối cùng
+## 12. Case Study Outcome and Final Decisions
 
-Nhóm Northwind Retail chọn tổ hợp control sau:
+The Northwind Retail team selects the following control combination:
 
-1. Gỡ debug endpoint và API cũ sau khi xác minh consumer.
-2. Bổ sung authorization tại service cho object và tenant.
-3. Chuyển admin portal sang private access, MFA và role separation.
-4. Áp dụng egress default deny theo workload và cho phép đích cần thiết.
-5. Tách runner production, giới hạn deployment identity và xác minh artifact.
-6. Duy trì inventory, discovery và drift detection để ngăn endpoint tái xuất hiện.
+1. Remove the debug endpoint and old API after verifying consumers.
+2. Add service-layer authorization for objects and tenants.
+3. Move the admin portal to private access, MFA, and role separation.
+4. Enforce per-workload default-deny egress allowing only required destinations.
+5. Isolate production runners, restrict deployment identities, and verify artifacts.
+6. Maintain inventory, discovery, and drift detection to prevent endpoint re-emergence.
 
-Quyết định này giảm số điểm vào công khai, giới hạn khả năng di chuyển từ một workload bị chiếm, giảm quyền của pipeline và cải thiện khả năng phát hiện thay đổi. Các endpoint public phục vụ khách hàng vẫn được duy trì với kiểm soát tương ứng.
+These decisions shrink public entry points, curb lateral movement from a compromised workload, cut pipeline privileges, and improve change detection. Customer-facing public endpoints remain active with commensurate controls.
 
-Không có một control đơn lẻ giải quyết mọi đường tấn công. Hiệu quả đến từ việc loại bỏ điểm vào dư thừa, thu hẹp quyền, phân đoạn luồng, xác minh danh tính và duy trì khả năng quan sát.
+No single control solves every attack path. Effectiveness comes from removing redundant entry points, narrowing privileges, segmenting flows, verifying identities, and maintaining observability.
 
-## 13. Checklist chọn control giảm attack surface
+## 13. Attack Surface Reduction Control Selection Checklist
 
-- [ ] Đã có inventory tài sản, endpoint, service và owner.
-- [ ] Đã phân biệt điểm vào cần thiết, có thể thay thế, tạm thời, không dùng và chưa rõ.
-- [ ] Đã mô tả attack path và điều kiện khai thác.
-- [ ] Đã đánh giá exposure, quyền, dữ liệu và blast radius.
-- [ ] Đã xem xét loại bỏ điểm vào trước khi thêm lớp bảo vệ.
-- [ ] Control có liên hệ rõ với rủi ro cần giảm.
-- [ ] Đã đánh giá coverage, khả năng thực thi và vận hành.
-- [ ] Đã xác định phụ thuộc, tác động và phương án rollback.
-- [ ] Đã giao owner và thời hạn cho từng control.
-- [ ] Có test positive và negative cho hành vi mong đợi.
-- [ ] Có bằng chứng trước và sau thay đổi.
-- [ ] Đã kiểm tra attack path còn lại và khả năng bypass.
-- [ ] Ngoại lệ có biện pháp bù đắp và ngày review.
-- [ ] Có giám sát drift và surface tái xuất hiện.
+- [ ] Inventory of assets, endpoints, services, and owners exists.
+- [ ] Required, replaceable, temporary, unused, and unknown entry points are distinguished.
+- [ ] Attack paths and exploitation preconditions are described.
+- [ ] Exposure, permissions, data, and blast radius are evaluated.
+- [ ] Entry point removal was considered before adding protective layers.
+- [ ] Controls clearly tie to the risks being reduced.
+- [ ] Coverage, enforceability, and operability are evaluated.
+- [ ] Dependencies, impact, and rollback plans are identified.
+- [ ] Owners and deadlines are assigned for each control.
+- [ ] Positive and negative tests exist for expected behaviors.
+- [ ] Before-and-after change evidence exists.
+- [ ] Remaining attack paths and bypass possibilities are checked.
+- [ ] Exceptions have compensating controls and review dates.
+- [ ] Drift and surface re-emergence monitoring is in place.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Bài tập 1 — Chọn control cho endpoint cũ**
+**Exercise 1 — Selecting Controls for an Old Endpoint**
 
-Một API cũ vẫn có traffic nhỏ nhưng không có owner rõ ràng. Hãy xác định các bước cần thực hiện trước khi quyết định gỡ endpoint.
+An old API still sees low traffic but lacks a clear owner. Identify the steps needed before deciding to remove the endpoint.
 
-**Gợi ý:** xác minh inventory, log theo chu kỳ nghiệp vụ, consumer, hợp đồng và owner. Phân loại traffic, thông báo và lên kế hoạch migration. Chỉ gỡ khi có bằng chứng không còn phụ thuộc hợp lệ và rollback được chuẩn bị.
+**Hint:** verify the inventory, logs across business cycles, consumers, contracts, and owner. Classify traffic, notify, and plan migration. Remove only with evidence that no valid dependencies remain and with rollback prepared.
 
-**Bài tập 2 — Chọn control cho admin portal**
+**Exercise 2 — Selecting Controls for an Admin Portal**
 
-Một trang quản trị có MFA nhưng vẫn public và dùng chung role giữa hỗ trợ khách hàng với quản trị nền tảng. Hãy chọn các control bổ sung và giải thích thứ tự ưu tiên.
+An admin portal has MFA yet remains public and shares roles between customer support and platform administration. Select additional controls and explain priority order.
 
-**Gợi ý:** giảm exposure bằng private access hoặc zero-trust gateway, tách role, áp dụng least privilege, step-up authentication và audit. Kiểm tra quy trình break-glass và truy cập khẩn cấp.
+**Hint:** reduce exposure via private access or zero-trust gateway, separate roles, apply least privilege, step-up authentication, and auditing. Check break-glass and emergency access procedures.
 
-**Bài tập 3 — Chọn control cho egress**
+**Exercise 3 — Selecting Controls for Egress**
 
-Một workload cần gọi payment provider, message broker nội bộ và telemetry endpoint. Hãy đề xuất policy egress và phương pháp xác minh.
+A workload needs to call a payment provider, internal message broker, and telemetry endpoint. Propose an egress policy and verification method.
 
-**Gợi ý:** default deny, allowlist đích theo chức năng, workload identity, DNS/flow monitoring và kiểm thử cả luồng hợp lệ lẫn luồng bị cấm. Xem xét endpoint dự phòng và thay đổi DNS của nhà cung cấp.
+**Hint:** default deny, allowlist destinations by function, workload identity, DNS/flow monitoring, and testing both permitted and forbidden flows. Account for backup endpoints and provider DNS changes.
 
-**Bài tập 4 — So sánh hai phương án**
+**Exercise 4 — Comparing Two Approaches**
 
-Đội vận hành đề xuất triển khai WAF cho mọi endpoint. Đội kiến trúc đề xuất gỡ endpoint không cần, giới hạn admin access và áp dụng authorization tại service. Hãy phân tích phạm vi bảo vệ, chi phí và khoảng trống của từng phương án.
+Operations proposes deploying a WAF across all endpoints. Architecture proposes removing unneeded endpoints, restricting admin access, and enforcing service authorization. Analyze protection scope, cost, and gaps of each option.
 
-**Gợi ý:** WAF giúp lọc một số request nhưng không thay thế decommission, identity control hay authorization nghiệp vụ. Đánh giá control theo đường tấn công và kết hợp nhiều lớp phù hợp.
+**Hint:** a WAF helps filter certain requests but does not replace decommissioning, identity controls, or business authorization. Evaluate controls against attack paths and combine appropriate layers.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Chọn control giảm attack surface cần bắt đầu từ inventory và attack path, sau đó xác định điểm vào nào phải giữ, điểm nào có thể thay thế và điểm nào nên loại bỏ. Case study cho thấy các biện pháp hiệu quả thường kết hợp decommission endpoint dư thừa, giảm exposure của giao diện quản trị, giới hạn egress, áp dụng least privilege và bảo vệ chuỗi cung ứng. Mỗi control phải có owner, tiêu chí kiểm thử, bằng chứng và cách theo dõi drift. Đo hiệu quả bằng thay đổi thực tế của exposure, quyền và đường tấn công giúp bảo đảm bề mặt được thu hẹp mà dịch vụ vẫn đáp ứng nhu cầu nghiệp vụ.
+Selecting controls to reduce attack surface begins with the inventory and attack paths, then determines which entry points must stay, which can be replaced, and which should be eliminated. The case study shows effective measures combine retiring redundant endpoints, lowering admin interface exposure, restricting egress, enforcing least privilege, and securing the supply chain. Each control needs an owner, test criteria, evidence, and drift tracking. Measuring effectiveness via actual changes in exposure, permissions, and attack paths ensures the surface shrinks while services continue meeting business needs.

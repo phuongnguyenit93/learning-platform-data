@@ -1,76 +1,76 @@
-# Triển khai client theo giai đoạn khi chuyển đổi xác thực HTTP HMAC
+# Phased Client Rollout When Transitioning HTTP HMAC Authentication
 
-## 1. Bối cảnh: vì sao không nên chuyển toàn bộ client trong một lần?
+## 1. Context: Why Shouldn't All Clients Switch at Once?
 
-Module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` hướng dẫn xác thực HTTP request bằng **HMAC** với shared secret và **canonical request** có thể gồm method, URI/query, các header đã thỏa thuận và body hoặc body digest. Server xác minh MAC, kiểm tra timestamp/nonce chống replay, quản lý key rotation, xử lý proxy/gateway, sau đó mới tạo danh tính và thực hiện **authorization**.
+The `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module covers HTTP request authentication using **HMAC** with a shared secret and a **canonical request** that may include the method, URI/query, agreed headers, and body or body digest. The server verifies the MAC, checks timestamp/nonce anti-replay, manages key rotation, handles proxies/gateways, and only then establishes identity and performs **authorization**.
 
-Giả sử một nền tảng tích hợp có 120 client thuộc nhiều đối tác. Một số đang dùng SDK cũ; một số tự xây signer bằng Java, JavaScript hoặc Python; một số gọi qua API gateway còn rewrite đường dẫn. Tổ chức muốn chuyển sang hợp đồng ký `HMAC-REQ-V2` với signed headers rõ ràng và key ID riêng cho từng key version. Nếu triển khai đồng loạt, chỉ cần một khác biệt về UTF-8, percent-encoding, JSON serialization hay retry nonce là hàng loạt request hợp lệ có thể bị `401`. Nếu để server tự thử mọi canonical variant và secret để tăng “tương thích”, hệ thống lại tạo lỗ hổng downgrade và làm suy yếu kiểm soát key.
+Suppose an integration platform serves 120 clients across multiple partners. Some use an older SDK; some built custom signers in Java, JavaScript, or Python; some route through an API gateway that rewrites paths. The organization wants to transition to the `HMAC-REQ-V2` signing contract with explicit signed headers and dedicated key IDs per key version. If rolled out all at once, a single discrepancy in UTF-8 encoding, percent-encoding, JSON serialization, or retry nonces can trigger widespread `401` rejections on valid requests. Conversely, making the server try every canonical variant and secret to maximize "compatibility" opens downgrade vulnerabilities and weakens key controls.
 
-Bài **Triển khai client theo giai đoạn** thuộc chương **Migration** giải quyết vấn đề đó: chuyển từ nhóm client đầu tiên sang toàn bộ hệ sinh thái bằng các bước có **cửa kiểm soát kỹ thuật, chỉ số quan sát, cơ chế tạm dừng và điều kiện kết thúc hỗ trợ cũ**.
+This **Phased Client Rollout** lesson in the **Migration** chapter addresses that problem: moving from the first client cohort to the entire ecosystem through steps with **technical gates, observability metrics, pause mechanisms, and legacy retirement criteria**.
 
-Kết thúc bài, người học có thể:
+Upon completing this lesson, learners will be able to:
 
-- Lập inventory và chia client thành những nhóm triển khai có thứ tự dựa trên mức ảnh hưởng.
-- Phân biệt **phiên bản SDK**, **hợp đồng canonical HMAC**, **key version**, **algorithm suite** và **API version**.
-- Thiết kế rollout theo hướng **server-ready → pilot → waves → 100% → retire legacy**, không bỏ qua kiểm tra bảo mật.
-- Triển khai signer Java bảo vệ đúng method, URI/query, signed headers, body digest, timestamp và nonce.
-- Giám sát từng nhóm client bằng metric/audit có nhãn hữu hạn, phát hiện `401` do canonical mismatch, replay hoặc key lifecycle.
-- Xác định tiêu chí **go/no-go**, rollback an toàn, test Spring MVC/WebFlux và E2E qua gateway.
-- Chứng minh khi đóng migration, server không còn chấp nhận đường xác thực cũ ngoài chính sách.
+- Inventory and group clients into ordered rollout cohorts based on blast radius and risk.
+- Distinguish **SDK version**, **canonical HMAC contract**, **key version**, **algorithm suite**, and **API version**.
+- Design a rollout progression of **server-ready → pilot → waves → 100% → retire legacy** without bypassing security checks.
+- Implement a Java signer protecting method, URI/query, signed headers, body digest, timestamp, and nonce accurately.
+- Monitor each client cohort using bounded-label metrics/audits, diagnosing `401`s caused by canonical mismatch, replay, or key lifecycle.
+- Define **go/no-go** criteria, safe rollbacks, Spring MVC/WebFlux tests, and E2E tests through gateways.
+- Prove at migration closure that the server no longer accepts legacy authentication paths outside policy.
 
-## 2. “Client” là ai và các phiên bản không nên trộn lẫn
+## 2. Who Is the "Client" and Which Versions Must Not Be Conflated?
 
-Trong bài này, **client** là một ứng dụng/đối tác đã đăng ký credential và gọi API HMAC. Một client có thể có nhiều instances, nhiều SDK releases và nhiều key versions đồng thời trong giai đoạn chuyển đổi. Không được đồng nhất một instance, một request hoặc một key ID với toàn bộ client.
+In this lesson, a **client** is an application or partner with registered credentials calling the HMAC API. One client can run multiple instances, multiple SDK releases, and multiple key versions concurrently during migration. Never equate a single instance, a single request, or a single key ID with the entire client.
 
-| Trục thay đổi | Ví dụ | Có ảnh hưởng MAC? | Ai kiểm soát? |
+| Change axis | Example | Affects MAC? | Who controls it? |
 | --- | --- | --- | --- |
-| Client SDK release | `sdk-java-2.4` → `sdk-java-3.0` | Có thể thay bytes được ký hoặc retry | Đơn vị phát triển/đối tác |
-| Canonical contract | `HMAC-REQ-V1` → `HMAC-REQ-V2` | **Có**; format method/URI/header/body thay đổi | Provider công bố hợp đồng |
-| Secret/key version | `reporting-a` → `reporting-b` | **Có**; HMAC key đổi | Credential registry và client |
-| Algorithm suite | `HmacSHA1` → `HmacSHA256` | **Có**; MAC/độ dài đổi | Security policy và key binding |
-| Gateway/proxy policy | Rewrite path, normalize header | Có thể | Edge/platform team |
-| API version | `/api/v1/orders` → `/api/v2/orders` | Nếu method/URI được ký thì có | API contract owner |
-| Authorization policy | `ORDER_READ`/`ORDER_CREATE` | Không tự thay đổi HMAC | Server identity/policy owner |
+| Client SDK release | `sdk-java-2.4` → `sdk-java-3.0` | May alter signed bytes or retry behavior | Client/partner engineering |
+| Canonical contract | `HMAC-REQ-V1` → `HMAC-REQ-V2` | **Yes**; method/URI/header/body format changes | Provider publishing contract |
+| Secret/key version | `reporting-a` → `reporting-b` | **Yes**; HMAC key changes | Credential registry and client |
+| Algorithm suite | `HmacSHA1` → `HmacSHA256` | **Yes**; MAC and length change | Security policy and key binding |
+| Gateway/proxy policy | Path rewrite, header normalization | Potentially | Edge/platform team |
+| API version | `/api/v1/orders` → `/api/v2/orders` | Yes if method/URI are signed | API contract owner |
+| Authorization policy | `ORDER_READ`/`ORDER_CREATE` | Does not change HMAC itself | Server identity/policy owner |
 
-**Ví dụ quan trọng:** một SDK mới có thể vẫn ký đúng `HMAC-REQ-V1` trong thời gian migration; ngược lại, một client không dùng SDK chính thức vẫn có thể triển khai chính xác `HMAC-REQ-V2`. Vì vậy “90% SDK đã được nâng cấp” **không đồng nghĩa** “90% request đã được server xác minh bằng v2”.
+**Crucial example:** an upgraded SDK might still sign validly with `HMAC-REQ-V1` during migration; conversely, a client not using the official SDK might already implement `HMAC-REQ-V2` accurately. Thus, "90% of SDKs upgraded" **does not mean** "90% of requests are verified by the server under v2."
 
-Gắn tiến độ migration với **request thực sự được xác thực thành công theo contract/key version** và trạng thái từng client đã được xác minh, không chỉ với giá trị `X-Hmac-Version` do Internet tự gửi.
+Tie migration progress to **requests actually verified successfully under the target contract/key version** and verified per-client states, not merely self-reported `X-Hmac-Version` headers from the Internet.
 
-## 3. Những bất biến bảo mật phải giữ nguyên qua mọi giai đoạn
+## 3. Security Invariants That Must Hold Across Every Phase
 
-Để giảm tỷ lệ lỗi, không được hy sinh các thuộc tính bảo vệ:
+Never sacrifice protective properties to drive down failure rates:
 
-1. **Một request → một contract được phép → một key version → một kết quả xác thực.** Nếu chữ ký v2 sai, không thử v1 hoặc các secret khác như đường fallback bí mật.
-2. **Signed data đầy đủ:** các thành phần method, URI/query, signed headers và body/digest được bảo vệ đúng hợp đồng. Nếu client đổi payload sau khi ký, server phải từ chối.
-3. **Key ID là lookup hint chưa đáng tin:** principal và tenant chỉ được xác lập từ registry sau khi MAC hợp lệ; không dựa vào `X-Client-Id` tự khai.
-4. **Freshness:** timestamp và nonce phải nằm trong dữ liệu ký, kiểm tra cửa sổ thời gian và atomic nonce claim trên kho chia sẻ khi cần.
-5. **Key lifecycle:** PREPARED/REVOKED không được verify; key RETIRING chỉ được phép trong overlap có hạn định.
-6. **Authorization độc lập:** HMAC đúng chưa bảo đảm có `ORDER_CREATE` hoặc được truy cập tài nguyên của tenant khác.
-7. **Fail closed:** key registry, nonce store hoặc verifier không khả dụng không được khiến request tự động được chấp nhận.
-8. **Trust boundary nhất quán:** client và verifier phải ký/đọc cùng representation được thỏa thuận, kể cả qua gateway.
-9. **Công khai lỗi có kiểm soát:** không tiết lộ secret, expected MAC, key enumeration hoặc nội bộ canonical bytes trong response/log công khai.
+1. **One request → one allowed contract → one key version → one authentication outcome.** If a v2 signature fails, never try v1 or other secrets as a hidden fallback.
+2. **Complete signed coverage:** method, URI/query, signed headers, and body/digest are protected per contract. If the client modifies the payload after signing, the server must reject it.
+3. **Key ID is an untrusted lookup hint:** principal and tenant are established from the registry only after MAC validation; never rely on self-asserted `X-Client-Id`.
+4. **Freshness:** timestamp and nonce must be inside signed bytes, validated against the time window and atomically claimed in a shared store where required.
+5. **Key lifecycle:** `PREPARED`/`REVOKED` keys must never verify; `RETIRING` keys are allowed only within a bounded overlap.
+6. **Independent authorization:** a valid MAC does not guarantee `ORDER_CREATE` or permission to access another tenant's resources.
+7. **Fail closed:** unavailability of the key registry, nonce store, or verifier must never cause requests to pass automatically.
+8. **Consistent trust boundaries:** client and verifier must sign and inspect the same agreed representation, even across gateways.
+9. **Controlled error disclosure:** never expose secrets, expected MACs, key enumeration cues, or internal canonical bytes in public responses or logs.
 
-Đây là **migration bất biến về mức bảo vệ**, không phải migration “chấp nhận bất kỳ chữ ký nào để đạt 100% adoption”.
+This is a **protection-invariant migration**, not a migration that "accepts any signature to reach 100% adoption."
 
-## 4. Đặc tả hợp đồng HMAC mục tiêu trước khi phát hành SDK
+## 4. Specify the Target HMAC Contract Before Releasing SDKs
 
-Một ví dụ **HMAC-REQ-V2 giả định** áp dụng cho `POST /integrations/orders`:
+An illustrative **hypothetical `HMAC-REQ-V2`** for `POST /integrations/orders`:
 
-| Header | Bắt buộc? | Quy tắc | Được ký? |
+| Header | Required? | Rule | Signed? |
 | --- | --- | --- | --- |
-| `X-Hmac-Version` | Có, đúng một | `hmac-req-v2` | Có, thông qua domain prefix trong canonical |
-| `X-Key-Id` | Có, đúng một | ID ASCII opaque, thuộc registry | Có |
-| `X-Timestamp` | Có, đúng một | UTC ISO-8601 cố định | Có |
-| `X-Nonce` | Có, đúng một | Ngẫu nhiên, entropy đủ, cú pháp theo contract | Có |
-| `X-Content-SHA256` | Có, đúng một | Lowercase hex SHA-256 của body bytes | Có |
-| `Content-Type` | Có đối với POST ví dụ | `application/json` | Có |
-| `Idempotency-Key` | Có đối với POST ví dụ | Opaque ASCII operation ID, ổn định qua retry cùng ý định | Có; ảnh hưởng tới deduplication nghiệp vụ |
-| `X-Signature` | Có, đúng một | Base64 chuẩn của 32-byte HMAC-SHA-256 | **Không**; đây là MAC output |
-| `X-Request-Id`/`traceparent` | Tùy chọn | Correlation, có thể bị sanitize ở gateway | Không |
-| `Host`/`:authority` | Theo giao thức HTTP | Có thể bị proxy đổi | Không trong v2 ví dụ |
-| `Content-Length`/`Transfer-Encoding` | Tùy transport | Framing, có thể đổi giữa các hop | Không |
+| `X-Hmac-Version` | Yes, exactly one | `hmac-req-v2` | Yes, via domain prefix in canonical string |
+| `X-Key-Id` | Yes, exactly one | Opaque ASCII ID registered in registry | Yes |
+| `X-Timestamp` | Yes, exactly one | Fixed UTC ISO-8601 | Yes |
+| `X-Nonce` | Yes, exactly one | Random, sufficient entropy, contract syntax | Yes |
+| `X-Content-SHA256` | Yes, exactly one | Lowercase hex SHA-256 of body bytes | Yes |
+| `Content-Type` | Yes for example POST | `application/json` | Yes |
+| `Idempotency-Key` | Yes for example POST | Opaque ASCII operation ID, stable across retries of same intent | Yes; governs business deduplication |
+| `X-Signature` | Yes, exactly one | Standard Base64 of 32-byte HMAC-SHA-256 | **No**; this is the MAC output |
+| `X-Request-Id`/`traceparent` | Optional | Correlation, may be sanitized at gateway | No |
+| `Host`/`:authority` | Per HTTP protocol | May be rewritten by proxies | Not in example v2 |
+| `Content-Length`/`Transfer-Encoding` | Per transport | Framing, may change across hops | No |
 
-Định nghĩa canonical bytes ví dụ dưới dạng **UTF-8**, các dòng cách nhau bằng LF (`0x0A`), không có LF ở cuối:
+Example canonical bytes as **UTF-8**, lines separated by LF (`0x0A`), with no trailing LF:
 
 ```text
 HMAC-REQ-V2
@@ -84,149 +84,149 @@ x-nonce:<nonce>
 x-timestamp:2026-11-28T03:15:00Z
 ```
 
-Trong contract này, dòng `HMAC-REQ-V2` ràng buộc protocol version nên header `X-Hmac-Version` phải được parser kiểm tra đúng `hmac-req-v2`. Danh sách signed headers do **provider định nghĩa cố định**, được biểu diễn lowercase và sắp thứ tự quy định. Vì `Idempotency-Key` ảnh hưởng tới việc deduplicate side effects, v2 minh họa cũng ký header này; không cho attacker sửa operation ID mà giữ nguyên MAC. Header `X-Signature` không tự ký chính nó.
+In this contract, the `HMAC-REQ-V2` line binds the protocol version, so the parser must verify `X-Hmac-Version` equals `hmac-req-v2`. The signed headers list is **fixed by the provider**, lowercased, and ordered as specified. Because `Idempotency-Key` governs side-effect deduplication, example v2 signs it as well so attackers cannot alter the operation ID without invalidating the MAC. `X-Signature` does not sign itself.
 
-**Không được tự lấy ví dụ này làm chuẩn HMAC chung.** Giao thức thực tế phải công bố chính xác raw path/query, xử lý percent-encoding, duplicate query parameters, OWS, header lặp, body encoding, version negotiation và kích thước tối đa. Nếu API khác yêu cầu ký authority hoặc nhiều signed headers hơn, hãy version hóa hợp đồng và golden vectors.
+**Do not treat this example as a universal HMAC standard.** Production protocols must explicitly specify raw path/query handling, percent-encoding, duplicate query parameters, OWS, duplicate headers, body encoding, version negotiation, and maximum sizes. If another API must sign authority or additional headers, version the contract and golden vectors accordingly.
 
-### 4.1. Một byte khác cũng là thay đổi contract
+### 4.1. Even one byte difference changes the contract
 
 ```text
-Client ký: POST /integrations/orders?b=2&a=1
-Server lấy: POST /integrations/orders?a=1&b=2
+Client signs: POST /integrations/orders?b=2&a=1
+Server reads: POST /integrations/orders?a=1&b=2
 ```
 
-Hai query có thể cùng ngữ nghĩa với một số ứng dụng, nhưng nếu v2 ký raw query, thứ tự bytes khác nhau → HMAC khác. Tương tự JSON whitespace, `%2F` so với `/`, header value có dấu cách và body được gateway giải nén đều phải được xem xét theo contract.
+Both queries may be semantically equivalent to some applications, yet if v2 signs raw query bytes, different byte order produces a different HMAC. Likewise, JSON whitespace, `%2F` vs `/`, spaces in header values, and gateway-decompressed bodies must all be evaluated against the contract.
 
-Do đó phải phát hành **golden canonical bytes và expected MAC với secret test**, không chỉ phát hành một đoạn mã signer. Test vector phải độc lập với implementation client/server để phát hiện bug chung.
+Therefore, publish **golden canonical bytes and expected MACs with test secrets**, not just a reference signer snippet. Test vectors must be independent of client/server implementations to uncover shared bugs.
 
-## 5. Lộ trình triển khai tổng thể
+## 5. Overall Rollout Roadmap
 
 ```mermaid
 flowchart LR
-    A["0. Inventory / contract\nbaseline + golden vectors"] --> B["1. Server-ready\nverify v2 có kiểm soát"]
-    B --> C["2. Pilot\nclient ít rủi ro"]
-    C --> D["3. Waves\nmở rộng cohorts"]
-    D --> E["4. Full adoption\nmọi client thuộc phạm vi"]
+    A["0. Inventory / contract\nbaseline + golden vectors"] --> B["1. Server-ready\ncontrolled v2 verification"]
+    B --> C["2. Pilot\nlow-risk clients"]
+    C --> D["3. Waves\nexpand cohorts"]
+    D --> E["4. Full adoption\nall in-scope clients"]
     E --> F["5. Retire legacy\ncutoff + remove"]
     C -. "Pause / repair" .-> B
     D -. "Pause / rollback cohort" .-> C
 ```
 
-| Giai đoạn | Mục tiêu | Gate trước khi chuyển tiếp |
+| Phase | Goal | Gate before advancing |
 | --- | --- | --- |
-| 0. Inventory | Biết ai dùng credential/contract nào | Có danh sách owners, baseline, test vectors |
-| 1. Server-ready | Backend/gateway có khả năng verify v2 cho client được cấp phép | Golden vectors, negative tests và failure injection PASS |
-| 2. Pilot | Vài client có thể phản hồi nhanh dùng v2 trên traffic thật | Success/latency/side effects ổn định qua cửa sổ quan sát |
-| 3. Waves | Chuyển theo nhóm, có pause/rollback | Wave trước đạt SLO và không có regression bảo mật |
-| 4. Full adoption | Tất cả client thuộc phạm vi dùng v2 | Verified v2 adoption theo client; không còn phụ thuộc legacy |
-| 5. Retire legacy | Tắt acceptance v1 và xóa đường code cũ theo policy | Valid v1 MAC **bị từ chối** ở mọi ingress, v2 vẫn đúng |
+| 0. Inventory | Know who uses which credentials/contracts | Owner list, baselines, and test vectors ready |
+| 1. Server-ready | Backend/gateway can verify v2 for authorized clients | Golden vectors, negative tests, and failure injection PASS |
+| 2. Pilot | A few fast-feedback clients send v2 on real traffic | Success/latency/side effects stable over observation window |
+| 3. Waves | Transition by cohorts with pause/rollback capability | Prior wave met SLOs with zero security regressions |
+| 4. Full adoption | All in-scope clients use v2 | Verified v2 adoption per client; zero legacy dependencies |
+| 5. Retire legacy | Disable v1 acceptance and remove old code per policy | Valid v1 MAC **rejected** at every ingress; v2 stays healthy |
 
-Tỷ lệ 1%, 5%, 25%, 50% và 100% chỉ là **ví dụ**. Với đối tác ít nhưng mỗi đối tác lưu lượng lớn, rollout theo **client/capability/route** hữu ích hơn theo phần trăm requests ngẫu nhiên.
+Percentages like 1%, 5%, 25%, 50%, and 100% are **illustrative**. With few partners carrying high volume each, rolling out by **client/capability/route** is more practical than random per-request percentages.
 
-## 6. Giai đoạn 0: inventory và chọn cohort
+## 6. Phase 0: Inventory and Cohort Selection
 
-Trước khi viết feature flag, lập bảng:
+Before writing feature flags, build a table:
 
-| Client/nhóm | SDK và cách ký hiện tại | Route nhạy cảm | Gateway path | Owner | Chiến lược rollout |
+| Client/group | Current SDK and signing | Sensitive routes | Gateway path | Owner | Rollout strategy |
 | --- | --- | --- | --- | --- | --- |
-| Partner sandbox | SDK mới, test secret | GET/read-only | Sandbox proxy | Integration team | Pilot đầu tiên |
-| Reporting partner | SDK Java cũ | GET báo cáo | Shared gateway | Partner owner | Wave 1 |
-| Fulfillment service | SDK Python riêng | POST tạo đơn | Rewrite `/public` → `/internal` | Backend team | Wave 2 sau E2E |
-| Payment adapter | Ký POST nhạy cảm, nhiều regions | Giao dịch | Multi-gateway | Payment/security | Wave cuối, canary hẹp |
+| Partner sandbox | New SDK, test secret | GET/read-only | Sandbox proxy | Integration team | First pilot |
+| Reporting partner | Legacy Java SDK | Report GETs | Shared gateway | Partner owner | Wave 1 |
+| Fulfillment service | Custom Python SDK | Order-create POST | Rewrites `/public` → `/internal` | Backend team | Wave 2 after E2E |
+| Payment adapter | Signs sensitive POST, multi-region | Transactions | Multi-gateway | Payment/security | Final wave, narrow canary |
 
-Các tiêu chí chọn cohort:
+Cohort selection criteria:
 
-- **Tác động nếu lỗi:** chỉ đọc hay tạo/chuyển giao dịch, có idempotency tốt không?
-- **Khả năng rollback:** client có hỗ trợ hai signing profiles theo cấu hình có kiểm soát không?
-- **Đường mạng:** direct integration hay nhiều proxy/gateway biến đổi request?
-- **Thời gian hỗ trợ:** owner có thể phối hợp test, mở logs và sửa SDK không?
-- **Năng lực bảo mật:** client có nonce ngẫu nhiên, clock đồng bộ, secret manager và retry signer an toàn không?
-- **Khối lượng traffic:** đủ số mẫu để đo success rate, nhưng không gây blast radius lớn khi pilot.
+- **Blast radius on failure:** read-only vs state-mutating transactions, and strength of idempotency?
+- **Rollback capability:** can the client switch between two signing profiles via controlled configuration?
+- **Network path:** direct integration vs multiple rewriting proxies/gateways?
+- **Support responsiveness:** can the owner collaborate on testing, inspect logs, and patch the SDK?
+- **Security readiness:** does the client have a CSPRNG nonce, synced clock, secret manager, and safe retry signer?
+- **Traffic volume:** enough samples to measure success rate without causing a large pilot blast radius.
 
-**Cohort assignment là hoạt động vận hành**, không phải bằng chứng danh tính. Đừng tin `X-Rollout-Wave: pilot` do Internet gửi để cho request hưởng chính sách bypass. Quyết định client nào được phép dùng v2/v1 phải dựa vào registry/feature flags do server quản lý và chỉ gắn verified client ID sau khi MAC hợp lệ.
+**Cohort assignment is an operational control**, not identity proof. Never trust Internet-supplied `X-Rollout-Wave: pilot` to qualify for relaxed policies. Server-managed registries/feature flags determine which contracts a client may use, and the verified client ID is attached only after MAC verification.
 
-### 6.1. Baseline nào cần chốt?
+### 6.1. Which baselines must be recorded?
 
-Đo trước migration: attempts/s, authentication success/failure rate, reason `mac_mismatch`/`timestamp_invalid`/`nonce_replay`/`key_unusable`, p95/p99 authentication latency, key/nonce-store availability, `401`/`403`/`503`, business SLO và số sự kiện idempotency duplicate. Baseline nên phân theo route/nhóm traffic hữu hạn và chu kỳ giờ/ngày, thay vì lấy một con số trung bình cho cả API.
+Measure pre-migration: attempts/s, authentication success/failure rates, breakdown by `mac_mismatch`/`timestamp_invalid`/`nonce_replay`/`key_unusable`, p95/p99 auth latency, key/nonce-store availability, `401`/`403`/`503`, business SLOs, and idempotency duplicate events. Segment baselines by route/bounded traffic groups and hourly/daily cycles rather than taking one global API average.
 
-Nếu hệ thống chưa phân biệt authentication với authorization, phải sửa semantics/telemetry trước rollout; không thể kết luận SDK signer hỏng khi một request MAC đúng nhưng bị `403` vì thiếu quyền.
+If the system does not yet distinguish authentication from authorization, fix telemetry semantics before rollout; you cannot blame a broken SDK signer when a validly signed request receives `403` for missing permissions.
 
-## 7. Giai đoạn 1: server-ready trước, client chuyển sau
+## 7. Phase 1: Server-Ready First, Client Switchover Second
 
-**Server phải chấp nhận v2 cho client có quyền trước khi client bắt đầu ký v2.** Ngược lại, bật client signer v2 khi gateway/backend chưa triển khai verifier v2 gây `401` hàng loạt.
+**The server must accept v2 for authorized clients before clients start signing v2.** Conversely, flipping clients to v2 before gateways/backends deploy the v2 verifier causes mass `401` errors.
 
-Các bước server-ready:
+Server-ready steps:
 
-1. Công bố contract v2, golden vector, SDK hướng dẫn và error schema.
-2. Thêm parser strict cho version, key ID, timestamp, nonce, body digest và signature; reject duplicate/malformed headers.
-3. Đăng ký key versions mới trong credential registry, ràng buộc với client/tenant, suite và effective window.
-4. Triển khai verifier v2 có allowlist **một protocol/key version cho một request**; v1 chỉ còn trong phạm vi và thời hạn migration được phê duyệt.
-5. Cấu hình atomic nonce store dùng chung, TTL đủ dài, clock policy và fail-closed khi store lỗi.
-6. Kiểm thử Spring MVC/WebFlux với security filters thật và proxy/gateway E2E.
-7. Triển khai canary backend và kiểm tra metrics, audits, config version ở từng region.
-8. Chỉ bật `v2-eligible` cho nhóm client đã đăng ký và được cấp secret đúng cách.
+1. Publish the v2 contract, golden vectors, SDK guidance, and error schema.
+2. Add strict parsers for version, key ID, timestamp, nonce, body digest, and signature; reject duplicate/malformed headers.
+3. Register new key versions in the credential registry, bound to client/tenant, suite, and effective window.
+4. Deploy the v2 verifier allowlisting **one protocol/key version per request**; restrict v1 to approved migration scope and deadlines.
+5. Configure the shared atomic nonce store, sufficiently long TTL, clock policy, and fail-closed behavior on store errors.
+6. Test Spring MVC/WebFlux with real security filters and proxy/gateway E2E.
+7. Deploy backend canaries and check metrics, audits, and config revisions in each region.
+8. Enable `v2-eligible` only for registered clients properly provisioned with v2 secrets.
 
-**Không biến dual accept thành silent fallback:**
+**Never turn dual acceptance into silent fallback:**
 
 ```text
-ĐÚNG:
-  Parse strict X-Hmac-Version và X-Key-Id
-  -> kiểm tra server policy/key binding
-  -> chọn đúng một canonical contract + key version
-  -> verify MAC một lần
+CORRECT:
+  Strictly parse X-Hmac-Version and X-Key-Id
+  -> check server policy/key binding
+  -> select exactly one canonical contract + key version
+  -> verify MAC once
   -> freshness + nonce claim
   -> authorization
 
-SAI:
-  MAC v2 sai -> thử MAC v1
-  MAC v1 sai -> thử key cũ khác
-  vẫn sai -> bỏ kiểm tra nonce để client cũ hoạt động
+WRONG:
+  v2 MAC fails -> try v1 MAC
+  v1 MAC fails -> try another old key
+  still fails -> skip nonce check so legacy client passes
 ```
 
-Nếu legacy là một authentication scheme yếu hơn hoặc không có HMAC, cần **chính sách riêng cho client/endpoint có thời hạn**, kèm risk acceptance và sunset. Không mở một route legacy công khai cho mọi client chỉ vì provider muốn hỗ trợ di trú.
+If legacy is a weaker or non-HMAC scheme, enforce a **time-bounded per-client/endpoint exception policy** with documented risk acceptance and sunset. Never leave a public legacy route open to all clients merely to ease migration.
 
-## 8. Giai đoạn 2: pilot có kiểm soát
+## 8. Phase 2: Controlled Pilot
 
-Pilot nên có **positive control** và đường quay lại được phê duyệt, nhưng không được bảo mật thấp hơn:
+A pilot needs **positive controls** and an approved revert path, without lowering security:
 
-1. Chọn một hoặc vài client có owner phối hợp và route ít side effect.
-2. Cấp secret/key ID mới qua kênh bảo vệ; có test kết nối/signer ở sandbox.
-3. Bật signing profile v2 cho client pilot bằng cấu hình có version; **không tự chuyển thuật toán từ response lỗi**.
-4. Chạy canary traffic thật với request mới, nonce mới, timestamp hợp lệ và golden contract.
-5. Đo verified v2 success, `401` theo reason, latency và business outcome theo khoảng thời gian đủ ý nghĩa.
-6. Kiểm tra retry sau timeout, gateway rewrite và body digest trong môi trường thực.
-7. Ghi gate decision, owner, thời điểm bật/tắt và các sự cố đã xử lý.
+1. Pick one or a few clients with responsive owners and low-side-effect routes.
+2. Provision new secrets/key IDs via a secure channel; verify signer connectivity in sandbox.
+3. Enable the v2 signing profile on the pilot client via versioned config; **never switch algorithms automatically from error responses**.
+4. Send real canary traffic with fresh requests, fresh nonces, valid timestamps, and the golden contract.
+5. Measure verified v2 successes, `401` reasons, latency, and business outcomes over a meaningful window.
+6. Verify retries after timeouts, gateway rewrites, and body digests in the live environment.
+7. Record gate decisions, owners, enable/disable timestamps, and resolved incidents.
 
-Khi pilot chưa đạt, có thể **pause mở rộng** và sửa nguyên nhân. Nếu v1 vẫn còn **được server cho phép theo policy**, client pilot có thể rollback signing profile sang v1 bằng một thay đổi được phê duyệt; không được tự động thử v1 sau mỗi `401` như cách dò credential. Nếu v1 đã bị cấm vì compromise hoặc cutoff, rollback đó **không hợp lệ**.
+If the pilot fails criteria, **pause expansion** and fix root causes. If v1 is still **server-permitted by policy**, the pilot client may roll its signing profile back to v1 via an approved change; never auto-retry v1 after every `401` like credential probing. If v1 was already banned due to compromise or cutoff, that rollback is **invalid**.
 
-### 8.1. Ví dụ gate có cỡ mẫu
+### 8.1. Example sample-sized gate
 
-Điều kiện dưới đây chỉ là **minh họa**, không phải tiêu chuẩn áp dụng mọi hệ thống:
+These thresholds are **illustrative**, not universal across all systems:
 
-- Tối thiểu 500 authenticated attempts trong 30 phút trên pilot route, hoặc đạt số mẫu phù hợp SLO.
-- HMAC failure ratio không tăng quá 2 điểm phần trăm so với baseline tương đương trong ít nhất ba cửa sổ liên tiếp.
-- Không có `auth.success` với nonce đã claim, không có duplicate side effect, không có key revoked được chấp nhận.
-- Lỗi key/nonce store và p95 verification latency nằm trong ngưỡng vận hành đã thỏa thuận.
-- Chủ sở hữu client, API và security xác nhận kết quả E2E, đặc biệt với endpoint POST.
+- At least 500 authenticated attempts in 30 minutes on the pilot route, or an SLO-appropriate sample size.
+- HMAC failure ratio does not increase by more than 2 percentage points over comparable baseline across at least three consecutive windows.
+- Zero `auth.success` with already-claimed nonces, zero duplicate side effects, zero revoked keys accepted.
+- Key/nonce store errors and p95 verification latency stay within agreed operational bounds.
+- Client, API, and security owners sign off on E2E results, especially for POST endpoints.
 
-Nếu workload có 10 requests/ngày, không nên cố lấy 500 attempts bằng cách phát request giả vào production. Thay thế bằng soak test/synthetic controlled traffic và đánh giá tác động theo đặc tính của khách hàng.
+If a workload handles 10 requests/day, do not synthesize 500 fake production orders to hit the count. Instead, run soak tests or controlled synthetic traffic and evaluate impact according to client traffic patterns.
 
-## 9. Giai đoạn 3: mở rộng theo waves, không randomize mỗi request
+## 9. Phase 3: Expand in Waves, Not Randomly Per Request
 
-Ví dụ:
+Example progression:
 
-| Wave | Đối tượng | Kiểm tra bổ sung |
+| Wave | Scope | Additional checks |
 | --- | --- | --- |
-| Pilot | Sandbox + 1–2 client nhỏ | Golden vector, header/method/body |
-| Wave 1 | Client chỉ đọc, một region | Clock skew, GET/query/path |
-| Wave 2 | POST tạo đơn, một gateway | Nonce atomic, retry/idempotency, body replay |
-| Wave 3 | Các SDK/ngôn ngữ khác nhau | Unicode, Base64, URL encoding, Content-Type |
-| Wave 4 | Multi-region, endpoint nhạy cảm | Failover, revocation propagation, alert và recovery |
-| Full | Mọi client trong phạm vi được phê duyệt | Từ chối legacy sau cutoff |
+| Pilot | Sandbox + 1–2 small clients | Golden vectors, header/method/body |
+| Wave 1 | Read-only clients, single region | Clock skew, GET/query/path |
+| Wave 2 | Order-create POSTs, single gateway | Atomic nonce, retry/idempotency, body replay |
+| Wave 3 | Diverse SDKs/languages | Unicode, Base64, URL encoding, `Content-Type` |
+| Wave 4 | Multi-region, sensitive endpoints | Failover, revocation propagation, alerts and recovery |
+| Full | All in-scope approved clients | Reject legacy after cutoff |
 
-Nên duy trì **cohort ổn định theo registered client identity hoặc deployment unit**, không lấy `request_id`/`nonce` làm biến chọn rollout. Nếu cùng một client bị chuyển ngẫu nhiên giữa hai signing profiles theo từng request, retry sẽ khó điều tra và có thể dùng lẫn key version. Trong nhiều hệ thống, quyết định chuyển profile thuộc **client deployment config**; server chỉ xác minh đúng các contract được cho phép theo policy.
+Keep **cohorts stable per registered client identity or deployment unit** rather than using `request_id`/`nonce` to pick rollout paths. Randomly flipping one client between signing profiles per request complicates retry debugging and risks mixing key versions. In most systems, switching profiles lives in **client deployment config**; the server verifies whichever contracts policy permits.
 
-### 9.1. Khuyến nghị cấu hình signing profile
+### 9.1. Recommended signing profile configuration
 
 ```yaml
 integration:
@@ -245,13 +245,13 @@ integration:
     preserveBusinessIdempotencyKey: true
 ```
 
-Đây là cấu hình **minh họa**, không phải properties mặc định của Spring hay URL thật. `secretRef` không chứa raw secret và phải được truy xuất bằng credential store an toàn. Không để client tự chọn mọi algorithm string hoặc tắt MAC/freshness bằng feature flag.
+This config is **illustrative**, not default Spring properties or a real URL. `secretRef` holds no raw secret and must resolve from a secure credential store. Never allow clients to pick arbitrary algorithm strings or disable MAC/freshness via feature flags.
 
-**Cấu hình phải cập nhật nhất quán theo gói:** `key ID`, secret reference và canonical contract version phải cùng một profile. Nếu chỉ đổi `X-Key-Id` nhưng signer vẫn dùng secret cũ, tất cả request sẽ bị `401`. Nên có revision/atomic refresh và thử smoke test trên mỗi release.
+**Configurations must update atomically as a bundle:** `keyId`, secret reference, and canonical contract version belong to one profile. Updating only `X-Key-Id` while signing with the old secret causes `401` on every request. Use versioned atomic refreshes and run smoke tests on every release.
 
-## 10. Signer Java: tạo request HMAC cho đúng một profile
+## 10. Java Signer: Generating an HMAC Request for Exactly One Profile
 
-Đoạn sau minh họa **HMAC-REQ-V2** ở phần 4. Nó chỉ xây các header ký từ dữ liệu đã được client chuẩn bị; phần HTTP sender phải gửi **chính xác body bytes và raw request-target đã ký**. Secret ở đây là **test/credential input được quản lý**, không phải String hardcode trong source.
+The snippet below implements **HMAC-REQ-V2** from Section 4. It builds only the signed headers from client-prepared inputs; the HTTP sender must transmit the **exact body bytes and raw request-target signed**. The secret here is a **managed test/credential input**, not a hardcoded string in source.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -318,7 +318,7 @@ public final class HmacV2ClientSigner {
         random.nextBytes(nonceBytes);
         String nonce = Base64.getUrlEncoder()
                 .withoutPadding().encodeToString(nonceBytes);
-        // V2 yêu cầu timestamp có độ chính xác giây, ở UTC.
+        // V2 requires second-precision timestamp in UTC.
         String timestamp = clock.instant()
                 .truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
                 .toString();
@@ -359,92 +359,92 @@ public final class HmacV2ClientSigner {
 }
 ```
 
-Các giá trị trả về tương ứng `X-Hmac-Version`, `X-Key-Id`, `Idempotency-Key`, `X-Timestamp`, `X-Nonce`, `X-Content-SHA256` và `X-Signature`. Cần gửi thêm `Content-Type: application/json`. Không thay đổi `exactBodyBytes` sau khi ký hoặc tự serialize JSON lần hai bằng serializer khác. Client phải gửi nguyên `Idempotency-Key` được MAC bảo vệ, không để interceptor thay nó giữa ký và gửi.
+Returned fields map to `X-Hmac-Version`, `X-Key-Id`, `Idempotency-Key`, `X-Timestamp`, `X-Nonce`, `X-Content-SHA256`, and `X-Signature`. Also send `Content-Type: application/json`. Never mutate `exactBodyBytes` after signing or re-serialize JSON via another serializer. The client must send the exact `Idempotency-Key` protected by the MAC without letting an interceptor alter it between signing and transmission.
 
-**Phạm vi ví dụ:** method `POST` và content type cố định được harden để bài học tập trung rollout profile. Production cần validate cú pháp key ID/nonce/path/query, giới hạn body size, xử lý HTTP client redirects, duplicate headers và contract riêng cho GET. `SigningProfile` vẫn giữ một bản sao secret trong heap; code xóa `secretCopy` chỉ giảm thời gian tồn tại của **bản sao tạm**, không bảo đảm key material đã được xóa khỏi JVM/provider. Nên dùng secret manager và lifecycle giới hạn; với HSM/non-exportable secret, phải dùng crypto provider tương ứng thay vì yêu cầu raw bytes.
+**Example scope:** fixed `POST` method and content type are intentionally constrained so the lesson stays focused on profile rollout. Production code must validate key ID/nonce/path/query syntax, enforce body size limits, handle HTTP client redirects, prevent duplicate headers, and support GET contracts. `SigningProfile` still retains a copy of the secret on the heap; zeroing `secretCopy` only shortens the lifetime of the **temporary copy**, without guaranteeing key material is scrubbed from the JVM/provider. Use a secret manager with bounded lifecycles; for HSM/non-exportable keys, invoke the corresponding crypto provider instead of requesting raw bytes.
 
-### 10.1. Không dùng lại object mutable `Mac` giữa các request
+### 10.1. Never reuse mutable `Mac` instances across requests
 
-`javax.crypto.Mac` có trạng thái. Không đặt một instance `Mac` mutable vào Spring singleton để nhiều client/threads cùng `init/update/doFinal`. Trong quá trình rollout nhiều keys, việc dùng nhầm secret giữa request A/B dễ gây sai signature và key isolation. `Mac` cục bộ cho mỗi phép tính là lựa chọn mặc định an toàn, sau đó chỉ tối ưu khi benchmark chứng minh lợi ích mà vẫn giữ key lifecycle.
+`javax.crypto.Mac` is stateful. Never store a single mutable `Mac` instance in a Spring singleton where concurrent clients/threads interleave `init/update/doFinal`. During multi-key rollouts, mixing secrets between requests A and B causes signature errors and violates key isolation. Creating a local `Mac` per calculation is the safe default; optimize only when benchmarks prove necessary while strictly preserving key isolation.
 
-## 11. Retry, nonce và idempotency khi SDK đổi phiên bản
+## 11. Retries, Nonces, and Idempotency Across SDK Upgrades
 
-Trong một đợt rollout, lỗi phổ biến là SDK mới chỉ tạo nonce và signature **một lần**, rồi HTTP retry interceptor phát lại nguyên request sau timeout.
+A frequent rollout bug is a new SDK generating nonce and signature **once**, then an HTTP retry interceptor replaying the exact same request after a timeout.
 
 ```text
-Lần đầu:
+First attempt:
   POST /orders
   X-Timestamp=T1, X-Nonce=N1, X-Signature=MAC1
-  -> Server claim N1, tạo order, response bị mất
+  -> Server claims N1, creates order, response lost
 
-Retry sai:
+Wrong retry:
   POST /orders
   X-Timestamp=T1, X-Nonce=N1, X-Signature=MAC1
   Idempotency-Key=order-operation-17
   -> 401 NONCE_REPLAY
 
-Retry theo hợp đồng:
+Contract-compliant retry:
   POST /orders
   X-Timestamp=T2, X-Nonce=N2, X-Signature=MAC2
-  Idempotency-Key=order-operation-17 (được ký trong v2 minh họa)
-  -> Authentication hợp lệ; nghiệp vụ trả kết quả cũ
+  Idempotency-Key=order-operation-17 (signed in example v2)
+  -> Authentication passes; business layer returns prior result
 ```
 
-**Nonce và idempotency key khác mục đích:**
+**Nonces and idempotency keys serve distinct roles:**
 
-- Nonce giúp từ chối **phát lại cùng thông điệp đã ký** trong thời gian cho phép; phải được ký và claim nguyên tử.
-- Idempotency key mô tả **cùng một ý định nghiệp vụ** qua các attempts; cần được server xử lý với unique constraint/ledger phù hợp. Khi nó là header ảnh hưởng đến xử lý nghiệp vụ, hãy **ký nó** (như v2 minh họa) hoặc bảo vệ bằng trust boundary được chứng minh.
-- `request_id`/`trace_id` là correlation, không thay thế cả hai.
+- Nonces reject **replays of the same signed message** within the allowed window; they must be signed and atomically claimed.
+- Idempotency keys identify **the same business intent** across attempts; the server must enforce them with appropriate unique constraints/ledgers. When a header governs business behavior, **sign it** (as in example v2) or protect it inside a verified trust boundary.
+- `request_id`/`trace_id` provide correlation and replace neither.
 
-Retry hợp lệ phải tạo **timestamp/nonce/MAC mới**, nhưng không mặc nhiên retry mọi POST: phải biết liệu request đầu đã tạo side effect hay chưa và API có cam kết idempotency hay không. Nếu không có idempotency, client cần query/truy vấn trạng thái hoặc quy trình đối soát thay vì tự động tạo lại giao dịch.
+Valid retries must generate a **fresh timestamp, nonce, and MAC**, yet you should never blindly retry every POST: know whether the initial request could have created side effects and whether the API guarantees idempotency. Without idempotency, clients must query status or reconcile rather than blindly re-issuing transactions.
 
-### 11.1. Nonce scope khi migration hai key versions
+### 11.1. Nonce scope when migrating between two key versions
 
-Khi cùng client sử dụng key v1 và v2 trong overlap, nonce uniqueness phải theo **phạm vi được contract xác định**, thường là `verifiedClientId + nonce`, không tự chia thành `keyId + nonce` để một request có thể được replay qua version khác. Atomic nonce store phải dùng namespace nhất quán giữa instances/regions; TTL cần bao phủ toàn bộ cửa sổ freshness, kể cả clock skew.
+When the same client uses v1 and v2 keys during overlap, nonce uniqueness must follow the **contract-defined scope**, typically `verifiedClientId + nonce`, rather than partitioning into `keyId + nonce` in a way that allows replaying a request across versions. The atomic nonce store must share a consistent namespace across instances/regions, with TTL covering the entire freshness window including clock skew.
 
-Nếu nonce store lỗi hoặc kết quả claim không chắc chắn, backend **fail closed**; client không được thay sang legacy hoặc cho qua MAC để tăng success rate. Với timestamp skew, sửa đồng hồ/format, không tăng window vô hạn chỉ để SDK cũ tiếp tục chạy.
+If the nonce store errors or claim status is uncertain, the backend **fails closed**; the client must never switch to legacy or bypass MAC checks to boost success rates. For timestamp skew, fix clocks/formatting rather than widening the window indefinitely for old SDKs.
 
-## 12. Gateway/proxy: so contract tại điểm xác minh thật
+## 12. Gateways and Proxies: Comparing Contracts at the Real Verification Point
 
-Một client SDK có thể hoạt động trong unit test nhưng thất bại sau khi qua gateway:
+A client SDK may pass unit tests yet fail behind a gateway:
 
 ```text
-Client ký:
+Client signs:
   POST /public-api/orders?source=partner
   X-Key-Id: fulfillment-2026b
 
-Gateway chuyển:
+Gateway forwards:
   POST /integrations/orders?source=partner
   X-Key-Id: fulfillment-2026b
 
-Backend dựng canonical từ /integrations/orders
-  -> MAC_MISMATCH, dù shared secret đúng
+Backend builds canonical from /integrations/orders
+  -> MAC_MISMATCH, even though shared secret is right
 ```
 
-Hai chiến lược hợp lệ tùy kiến trúc:
+Two valid architectures depending on system design:
 
-1. **Gateway verify trước rewrite** trên external request-target đã ký, sau đó chuyển verified identity bằng assertion/kênh nội bộ được bảo vệ; backend không tin header identity do client tự gửi.
-2. **Backend verify sau rewrite** nhưng có hợp đồng thống nhất về representation cần ký và cơ chế nhận external target đáng tin nếu cần; không lấy `X-Original-URI`/`X-Forwarded-*` từ Internet rồi tin trực tiếp.
+1. **Gateway verifies before rewriting** over the signed external request-target, then passes verified identity via a protected internal assertion/channel; the backend never trusts client-supplied identity headers.
+2. **Backend verifies after rewriting** with an agreed canonical representation contract and a trusted way to obtain the external target if needed; never blindly trust Internet-supplied `X-Original-URI`/`X-Forwarded-*` headers.
 
-Đối với từng cohort, kiểm thử:
+For each cohort, test:
 
-| Biến đổi | Kỳ vọng |
+| Transform | Expected outcome |
 | --- | --- |
-| Đổi casing tên `X-Key-Id` | Không làm đổi MAC khi canonical field names lowercase |
-| Đổi **giá trị** `X-Key-Id` sau ký | `401` |
-| Gộp hai `X-Key-Id` | Reject; không chọn tùy ý header đầu/cuối |
-| Rewrite signed path/query | Reject hoặc verify tại trust boundary đúng contract |
-| Body bị giải nén/chuẩn hóa JSON | Digest theo raw bytes khác; không bỏ body check |
-| HTTP/1.1 chunked → HTTP/2 DATA | Không ký transport framing; giữ content bytes |
-| HTTP/1.1 `Connection: X-Signature` | Gateway nên reject; backend thiếu signature phải fail closed |
-| Thêm `traceparent`/`X-Request-Id` | Không đổi MAC nếu unsigned, không dùng để cấp quyền |
-| Redirect sang origin khác | Không tự gửi HMAC secret/header sang origin chưa tin cậy |
+| Header name casing changed on `X-Key-Id` | MAC unchanged when canonical field names are lowercase |
+| `X-Key-Id` **value** changed after signing | `401` |
+| Duplicate `X-Key-Id` merged | Rejected; never arbitrarily picks first/last |
+| Rewrite of signed path/query | Rejected or verified at contract's trust boundary |
+| Body decompressed / JSON re-serialized | Raw-byte digest differs; never skip body verification |
+| HTTP/1.1 chunked → HTTP/2 DATA | Never sign transport framing; preserve content bytes |
+| HTTP/1.1 `Connection: X-Signature` | Gateway should reject; backend missing signature fails closed |
+| Added `traceparent`/`X-Request-Id` | Does not alter MAC if unsigned; never grants authority |
+| Redirect to different origin | Never leak HMAC secrets/headers to untrusted origins |
 
-Khi thử gateway, kiểm tra thêm HTTP/1.1, HTTP/2 và HTTP/3 nếu được hỗ trợ, TLS termination, signed headers và signed body bytes. Không “chữa” mismatch bằng cách bỏ method, URI, header hoặc body khỏi chữ ký.
+When testing gateways, cover HTTP/1.1, HTTP/2, and HTTP/3 if supported, TLS termination, signed headers, and signed body bytes. Never "fix" mismatches by dropping method, URI, headers, or body from the signature.
 
-## 13. Server policy trong giai đoạn hỗ trợ hai contract
+## 13. Server Policy While Supporting Two Contracts
 
-Một ví dụ metadata:
+Example metadata:
 
 ```text
 partner-reporting:
@@ -459,52 +459,52 @@ partner-fulfillment:
     fulfillment-2026b -> HMAC-REQ-V2, ACTIVE
 ```
 
-Đây là policy **do server quản lý**, không phải dữ liệu do client được phép tự cấp quyền. Key metadata có thể chứa version/suite khác nhau; mỗi request phải được ràng buộc đúng **một** key version, trạng thái key và contract. Nếu một client đã được đánh dấu `v2-only`, một request tự khai `HMAC-REQ-V1` không được phép quay về v1 chỉ vì nó còn tồn tại trong code.
+This policy is **server-managed**, not client-selectable self-authorization. Key metadata can span versions/suites; each request must bind to **one** exact key version, key state, and contract. If a client is marked `v2-only`, a request claiming `HMAC-REQ-V1` must not revert to v1 merely because v1 code still exists.
 
 ```mermaid
 flowchart TD
     R["HTTP request: version, key ID, signed bytes"] --> P["Strict parse / reject duplicates"]
     P --> L["Server allowlist + key registry\ncontract/key/status/effective time"]
-    L --> D{"Contract/key được phép?"}
-    D -- "Không" --> X["401; không fallback"]
-    D -- "Có" --> C["Đúng canonicalizer của contract"]
-    C --> M{"MAC khớp?"}
-    M -- "Không" --> X
-    M -- "Có" --> N["Timestamp + atomic nonce claim"]
-    N --> A["Authenticated client/tenant từ registry"]
-    A --> Z["Authorization endpoint + resource"]
+    L --> D{"Contract/key allowed?"}
+    D -- "No" --> X["401; no fallback"]
+    D -- "Yes" --> C["Exact canonicalizer for contract"]
+    C --> M{"MAC matches?"}
+    M -- "No" --> X
+    M -- "Yes" --> N["Timestamp + atomic nonce claim"]
+    N --> A["Authenticated client/tenant from registry"]
+    A --> Z["Endpoint + resource authorization"]
 ```
 
-Không gọi `Mac.getInstance(request.getHeader("X-Algorithm"))` với chuỗi tùy ý. Nếu migration đồng thời đổi thuật toán, suite phải đến từ enum allowlist và ràng buộc với metadata key/policy. Nếu key đã revoked hoặc contract đã cutoff, một MAC đúng về mặt toán học **vẫn phải bị từ chối**.
+Never call `Mac.getInstance(request.getHeader("X-Algorithm"))` on arbitrary strings. If migration also changes algorithms, suites must come from an enum allowlist bound to key/policy metadata. If a key is revoked or a contract is past cutoff, even a mathematically valid MAC **must be rejected**.
 
-### 13.1. Thời điểm cutoff và in-flight requests
+### 13.1. Cutoff timestamps and in-flight requests
 
-Dùng **server clock** tại điểm verify để áp dụng cutoff, không dùng `X-Timestamp` do client khai nhằm kéo dài cửa sổ nhận v1. Một request được ký trước T nhưng tới sau T thường bị từ chối; nếu doanh nghiệp cần in-flight grace period, phải có quy tắc giới hạn thời gian và được phê duyệt riêng.
+Enforce cutoffs using the **server clock** at verification time, not client-supplied `X-Timestamp` values that could extend v1's window. A request signed just before `T` arriving after `T` is typically rejected; if the business requires an in-flight grace period, govern it with explicit time-bounded rules and sign-off.
 
-Policy propagation giữa gateway, các pods và regions phải có tính nhất quán đủ cho yêu cầu an ninh. Nếu một pod vẫn verify v1 sau cutoff do cache stale, migration chưa hoàn tất. Đặc biệt khi key bị compromise, không được tiếp tục tin cached state mà không có cơ chế revocation hợp lệ.
+Policy propagation across gateways, pods, and regions must satisfy security consistency requirements. If one pod still accepts v1 after cutoff due to stale cache, migration is incomplete. Especially upon key compromise, cached state must never override active revocation.
 
-## 14. Telemetry: đo adoption đã xác minh, không tin header tự khai
+## 14. Telemetry: Measure Verified Adoption, Never Trust Self-Asserted Headers
 
-Một dashboard rollout hữu ích có cả **technical success** và **customer impact**:
+A useful rollout dashboard covers both **technical success** and **customer impact**:
 
-| Nhóm | Tín hiệu | Ý nghĩa |
+| Category | Signal | Meaning |
 | --- | --- | --- |
-| Volume | `hmac_auth_attempts_total{outcome}` | Mỗi attempt một outcome |
-| Authentication failures | `hmac_auth_failures_total{reason}` | Signature, timestamp, nonce, key hoặc contract lỗi |
-| Verified adoption | Audit `auth.success` với `verified_contract_version` | Bao nhiêu client/request thật dùng v2? |
-| Latency | `hmac_auth_verification_seconds`, p95/p99 | Key lookup/nonce store/canonicalization có chậm hơn? |
-| Infra health | `hmac_auth_dependency_errors_total{dependency}` | Nonce/key store lỗi |
-| Authz | `hmac_authorization_denied_total` | `403` riêng với `401` |
-| Business health | Order creation SLO, duplicate effects, error budget | Rollout ảnh hưởng nghiệp vụ không? |
-| Deployment | `config_revision`/wave/cutoff marker | Lỗi xuất hiện sau thay đổi nào? |
+| Volume | `hmac_auth_attempts_total{outcome}` | One outcome per attempt |
+| Authentication failures | `hmac_auth_failures_total{reason}` | Signature, timestamp, nonce, key, or contract failure |
+| Verified adoption | Audit `auth.success` with `verified_contract_version` | How many clients/requests truly use v2? |
+| Latency | `hmac_auth_verification_seconds`, p95/p99 | Did key lookup/nonce store/canonicalization slow down? |
+| Infra health | `hmac_auth_dependency_errors_total{dependency}` | Nonce/key store failures |
+| Authz | `hmac_authorization_denied_total` | Separate `403` from `401` |
+| Business health | Order creation SLO, duplicate effects, error budget | Is rollout hurting business operations? |
+| Deployment | `config_revision`/wave/cutoff marker | Which change preceded an error spike? |
 
-**Cẩn thận về danh tính trước MAC:** `X-Key-Id`, `X-Hmac-Version` và `X-Client-Id` đều là input có thể bị giả mạo. Chỉ gắn nhãn “client A đã chuyển v2” sau **authentication success**. Với failed attempts, dùng reason code nội bộ và `claimed_contract` đã qua allowlist ở mức tổng hợp, không gán chúng cho một verified client.
+**Beware pre-MAC identity fields:** `X-Key-Id`, `X-Hmac-Version`, and `X-Client-Id` are spoofable inputs. Only attribute "Client A migrated to v2" after **authentication success**. For failed attempts, emit internal reason codes and allowlisted `claimed_contract` in aggregate, without attributing failures to a verified client.
 
-Không đưa raw key ID, nonce, signature, request ID, trace ID, URL/query hoặc client ID của hàng nghìn đối tác vào Prometheus labels. Dùng `service`, `route template`, `environment`, `outcome`, `reason`, `contract_version` hữu hạn và `wave` có danh sách nhỏ từ cấu hình tin cậy. Truy vấn client cụ thể qua audit có phân quyền, retention phù hợp và correlation ID đã sanitize.
+Never put raw key IDs, nonces, signatures, request IDs, trace IDs, URLs/queries, or thousands of partner client IDs into Prometheus labels. Use bounded `service`, `route template`, `environment`, `outcome`, `reason`, `contract_version`, and trusted-config `wave` labels. Investigate specific clients via access-controlled, retention-bounded audits with sanitized correlation IDs.
 
-### 14.1. PromQL tỷ lệ lỗi với mẫu tối thiểu
+### 14.1. PromQL error ratio with minimum sample guard
 
-Giả sử exporter cung cấp metric `hmac_auth_attempts_total` và tag `migration_wave` chỉ nhận các giá trị hữu hạn do **server config** sinh:
+Assuming an exporter emits `hmac_auth_attempts_total` and `migration_wave` carries only bounded values from **server config**:
 
 ```promql
 (
@@ -526,126 +526,126 @@ sum by (service, migration_wave) (
 ) > 200
 ```
 
-Ví dụ phát hiện **failure ratio trên 5% khi có hơn khoảng 200 attempts trong 5 phút**. Ngưỡng này chỉ để học; phải điều chỉnh theo baseline, traffic, business SLO và tolerance của từng cohort. Một request lỗi trong một cửa sổ chỉ có một request sẽ tạo tỷ lệ 100%, không nên tự động coi là outage.
+This example alerts on a **failure ratio above 5% when more than ~200 attempts occur in 5 minutes**. Thresholds are illustrative only and must be tuned to baselines, traffic volume, business SLOs, and cohort tolerance. One failed request in a 1-request window yields 100%, which should not trigger a false outage alert.
 
-Nếu `migration_wave` chỉ xác định được sau MAC hợp lệ, không được giả gán một wave cho failures bằng key ID tự khai. Khi đó hãy dùng dữ liệu trusted route/gateway cohort assignment hoặc giám sát failures tổng hợp theo service, rồi điều tra audit/client configuration riêng.
+If `migration_wave` is known only after MAC verification, do not assign failed attempts to a wave based on unverified key IDs. Monitor aggregate service failures or use trusted route/gateway cohort assignments, then inspect client configs in audits.
 
-Metric biến mất không phải 0 lỗi: cần alert cho `up==0`, scrape target down hoặc missing telemetry ở region.
+Missing metrics do not equal zero errors: alert on `up==0`, scrape targets down, or missing regional telemetry.
 
-## 15. Điều kiện go/no-go và cảnh báo cần hành động
+## 15. Go/No-Go Criteria and Actionable Alerts
 
-Một wave có thể tiến tiếp khi:
+A wave can advance when:
 
-1. **Signer và verifier** vượt qua golden vectors/contract tests.
-2. **Authentication success** và p95/p99 latency nằm trong ngưỡng so với baseline tương ứng.
-3. Không có request MAC sai được chấp nhận, key revoked được verify hoặc replay nonce thành công.
-4. Gateway, từng region và mỗi SDK platform đã test đúng signed bytes.
-5. Không có tăng bất thường về duplicate side effects/incident nghiệp vụ.
-6. Nonce/key store khỏe, errors được fail closed; không có `401`/`503` chưa giải thích.
-7. Owner client, API và security đã ghi nhận quyết định rollout.
+1. **Signer and verifier** pass golden vectors and contract tests.
+2. **Authentication success** and p95/p99 latencies stay within baseline-relative thresholds.
+3. Zero invalid MACs accepted, zero revoked keys verified, zero nonce replays succeeded.
+4. Gateways, every region, and every SDK platform are tested on exact signed bytes.
+5. No abnormal increase in duplicate side effects or business incidents.
+6. Nonce/key stores are healthy, failures fail closed, and no unexplained `401`/`503`s appear.
+7. Client, API, and security owners formally record the rollout decision.
 
-**Tạm dừng hoặc rollback wave** khi có regression xác thực có hệ thống, `NONCE_REPLAY` tăng sau SDK retry release, canonical mismatch diện rộng, key registry/nonce store không ổn định, bất kỳ dấu hiệu bypass/replay acceptance, hoặc SLO nghiệp vụ bị ảnh hưởng rõ rệt.
+**Pause or roll back the wave** on systematic authentication regressions, `NONCE_REPLAY` spikes after an SDK retry release, widespread canonical mismatches, unstable key registries/nonce stores, any bypass/replay acceptance signal, or clear business SLO degradation.
 
-Không dùng `403` tăng đơn thuần làm bằng chứng HMAC lỗi: một client ký đúng nhưng thiếu `ORDER_CREATE` vẫn phải nhận `403`. Cần truy tới authentication outcome trước khi sửa signer.
+Never treat rising `403`s alone as proof of a broken HMAC signer: a validly signed client lacking `ORDER_CREATE` rightly receives `403`. Trace the authentication outcome before altering the signer.
 
-## 16. Error semantics và trải nghiệm migration của client
+## 16. Error Semantics and Client Migration Experience
 
-| Trường hợp | HTTP thường dùng | Client nên làm gì? |
+| Scenario | Typical HTTP status | What should the client do? |
 | --- | --- | --- |
-| MAC sai, key ID không tồn tại, key revoked, contract bị tắt | `401 Unauthorized` | Kiểm tra cấu hình và contract; **không tự thử secret/algorithm khác** |
-| Timestamp ngoài cửa sổ | `401` | Đồng bộ clock, kiểm tra format và độ trễ; ký request mới nếu chính sách cho phép |
-| Nonce đã dùng | `401` | Kiểm tra retry; không replay nguyên request |
-| Header HMAC malformed/duplicate | `401` theo credential contract, hoặc `400` từ parser | Sửa parser/signer; không bỏ kiểm tra |
-| HMAC hợp lệ nhưng thiếu authority | `403 Forbidden` | Kiểm tra permission, không xoay secret tùy tiện |
-| HMAC hợp lệ nhưng truy cập tenant khác | `403`/`404` theo policy | Không truy cập ngoài phạm vi client |
-| Key registry/nonce store unavailable | `503` hoặc lỗi server phù hợp | Retry có backoff theo contract, giữ idempotency |
-| Rate limit | `429 Too Many Requests` | Tôn trọng `Retry-After` nếu có, hạn chế bùng retry |
-| Body quá lớn | `413 Content Too Large` | Tuân thủ size limit; không tự bỏ digest |
+| Bad MAC, unknown key ID, revoked key, disabled contract | `401 Unauthorized` | Check config and contract; **never try other secrets/algorithms** |
+| Timestamp outside window | `401` | Sync clock, check format and latency; re-sign fresh request if policy permits |
+| Reused nonce | `401` | Fix retry logic; never replay the exact request |
+| Malformed/duplicate HMAC header | `401` per credential contract, or `400` from parser | Fix parser/signer; never skip validation |
+| Valid HMAC but insufficient authority | `403 Forbidden` | Fix permissions; do not rotate secrets arbitrarily |
+| Valid HMAC accessing another tenant | `403`/`404` per policy | Stay within client scope |
+| Key registry/nonce store unavailable | `503` or appropriate server error | Retry with backoff per contract, preserving idempotency |
+| Rate limited | `429 Too Many Requests` | Honor `Retry-After` if present, avoid retry storms |
+| Body too large | `413 Content Too Large` | Respect size limits; never omit body digest |
 
-`401` phải có HTTP authentication challenge `WWW-Authenticate` phù hợp với scheme API công bố; một scheme HMAC tự định nghĩa cần tài liệu hóa cú pháp của chính nó. Không trả `WWW-Authenticate: Bearer` cho HMAC-only API nếu không hỗ trợ Bearer.
+`401` responses should include a `WWW-Authenticate` challenge matching the API's published scheme; a custom HMAC scheme must document its own challenge syntax. Never return `WWW-Authenticate: Bearer` on an HMAC-only API if Bearer is unsupported.
 
-Phản hồi công khai có thể thống nhất mã `INVALID_REQUEST_AUTHENTICATION` cho key ID không tồn tại, key bị thu hồi và MAC sai để hạn chế key enumeration. Reason code chi tiết chỉ thuộc audit/metrics nội bộ; không gửi expected MAC, danh sách keys hoặc canonical body nhạy cảm cho client.
+Public responses can unify unknown key ID, revoked key, and bad MAC under a single code like `INVALID_REQUEST_AUTHENTICATION` to curb key enumeration. Detailed reason codes belong in internal audits/metrics; never send expected MACs, key lists, or sensitive canonical bodies to clients.
 
-### 16.1. Lỗi `401` không phải lệnh “đổi về v1”
+### 16.1. `401` is not a command to "revert to v1"
 
-Một client thử v2, nhận `401` rồi tự ký lại v1 bằng secret cũ sẽ tạo **silent downgrade**. Vấn đề có thể là body bytes bị đổi, header bị proxy xóa, nonce hết hạn hoặc key version chưa ACTIVE; fallback không sửa nguyên nhân và có thể phá cutoff. Cần điều tra theo request ID, deployment revision và contract vector, rồi quyết định profile qua cấu hình vận hành được phê duyệt.
+A client failing v2 with `401` and automatically re-signing v1 with an old secret creates a **silent downgrade**. The actual cause might be modified body bytes, a proxy stripping headers, an expired nonce, or an unactivated key version; fallback hides the root cause and defeats cutoff. Investigate via request ID, deployment revision, and contract vectors, then adjust profiles strictly via approved operational config.
 
-## 17. Rollback và kill switch an toàn
+## 17. Safe Rollback and Kill Switches
 
-Một migration cần có **đường rollback của chức năng mới**, nhưng không được có **đường bypass authentication**.
+A migration needs a **rollback path for the new feature**, never an **authentication bypass path**.
 
-| Tình huống | Rollback có thể chấp nhận? | Không được làm |
+| Scenario | Acceptable rollback? | Never do |
 | --- | --- | --- |
-| Pilot v2 lỗi canonical; v1 còn được policy cho phép, không compromise | Có thể chuyển client pilot về signing profile v1 theo approval | Tự fallback trên mỗi `401` |
-| v2 key vừa bị revoke vì lộ | Không được dùng lại v2; cấp key version mới | Re-enable revoked key để tăng success |
-| v1 đã cutoff do security policy | Không mặc định quay lại v1 | Bật `allowLegacy=true` ngoài phê duyệt |
-| Nonce store hỏng | Tạm hạn chế ingress/`503`, khôi phục dependency | Bỏ nonce check hoặc `onErrorReturn(true)` |
-| Gateway rewrite phá signed path | Sửa route/canonical boundary, rollback gateway nếu an toàn | Bỏ URI khỏi MAC |
-| Client SDK lỗi retry | Pause release, vá retry/idempotency | Cho phép replay cùng nonce |
+| Pilot v2 has canonical bug; v1 still permitted and uncompromised | Revert pilot client signing profile to v1 with approval | Auto-fallback on every `401` |
+| v2 key revoked due to leak | Never reuse leaked v2 key; provision new key version | Re-enable revoked key to raise success rate |
+| v1 already cut off by security policy | Do not default back to v1 | Set `allowLegacy=true` without security approval |
+| Nonce store failure | Throttle ingress/`503`, restore dependency | Skip nonce checks or `onErrorReturn(true)` |
+| Gateway rewrite breaks signed path | Fix route/canonical boundary, roll back gateway if safe | Remove URI from MAC |
+| Client SDK retry bug | Pause rollout, patch retry/idempotency | Allow replaying the same nonce |
 
-**Client-side kill switch** nên có nghĩa “ngừng phát rollout profile v2 cho client thuộc cohort”, không phải “không ký request”. Khi một client bắt buộc HMAC, nếu không có signing profile hợp lệ theo server policy thì phải ngừng gửi request nghiệp vụ nhạy cảm hoặc báo lỗi cấu hình rõ ràng.
+A **client-side kill switch** should mean "halt rolling out v2 profile to cohort clients," never "send unsigned requests." When HMAC is mandatory and no server-approved signing profile is available, halt sensitive business calls or fail loudly with a clear configuration error.
 
-Đối với key rotation khẩn, rollback phải tôn trọng revocation và incident response; không phát lại secret nghi lộ vào client cũ.
+During emergency key rotation, rollbacks must respect revocations and incident response; never re-distribute a suspected compromised secret to old clients.
 
-## 18. Runbook phối hợp giữa provider, SDK và đối tác
+## 18. Coordination Runbook Across Provider, SDK, and Partners
 
-| Mốc | Chủ sở hữu | Việc thực hiện | Bằng chứng đóng bước |
+| Milestone | Owner | Actions | Exit evidence |
 | --- | --- | --- | --- |
-| Inventory | API owner + partner success | Xác định client, routes, SDK, credential, proxy | Danh sách owner và baseline |
-| Contract | Security + API | Đặc tả canonical bytes v2, headers, freshness, errors | Golden vector được review |
-| Server-ready | Platform/SRE | Verify v2 allowlisted, nonce/key store, gateway configs | Negative/positive integration PASS |
-| Provision | Credential admin | Cấp key/secret mới qua kênh bảo vệ | Audit provisioning, key ACTIVE đúng |
-| Pilot | Client/SDK owner | Bật v2 cho client canary | Verified adoption và SLO ổn |
-| Waves | Migration lead | Mở rộng cohort, theo dõi, pause nếu cần | Go/no-go theo từng wave |
-| Full adoption | Partner owners | Chuyển các client còn lại | Không còn verified legacy usage trong cửa sổ đủ |
-| Cutoff | Security owner | Tắt legacy theo server clock ở mọi region | Valid legacy MAC bị từ chối |
-| Cleanup | Credential admin/platform | Thu hồi old keys, xóa legacy code path theo policy | Audit, E2E và inventory kết thúc |
+| Inventory | API owner + partner success | Map clients, routes, SDKs, credentials, proxies | Signed-off owner list and baselines |
+| Contract | Security + API | Specify v2 canonical bytes, headers, freshness, errors | Reviewed golden vectors |
+| Server-ready | Platform/SRE | v2 verifier allowlisted, nonce/key stores, gateway configs | Negative/positive integration PASS |
+| Provision | Credential admin | Issue new keys/secrets via secure channel | Provisioning audit, keys `ACTIVE` |
+| Pilot | Client/SDK owner | Enable v2 for canary clients | Verified adoption and stable SLOs |
+| Waves | Migration lead | Expand cohorts, monitor, pause as needed | Per-wave go/no-go sign-off |
+| Full adoption | Partner owners | Transition remaining clients | Zero verified legacy usage over adequate window |
+| Cutoff | Security owner | Disable legacy per server clock across all regions | Valid legacy MAC rejected |
+| Cleanup | Credential admin/platform | Revoke old keys, delete legacy code paths per policy | Audits, E2E tests, inventory closed |
 
-Các bước cần **UTC timestamps, change record và người phê duyệt**. Ví dụ deadline “T+7 ngày” chỉ có ý nghĩa khi nêu rõ T tính từ thời điểm nào, region nào và cutover được server thực thi khi nào.
+Milestones require **UTC timestamps, change records, and approvers**. A deadline like "T+7 days" is meaningful only when specifying what `T` anchors to, which regions apply, and when server enforcement triggers.
 
-### 18.1. Quy trình xử lý sự cố trong một wave
+### 18.1. Wave incident response procedure
 
-1. Xác nhận telemetry còn đầy đủ và xác định scope: cohort, route, region, deployment.
-2. Kiểm tra verified outcome, reason code `MAC_MISMATCH`/`KEY_UNUSABLE`/`TIMESTAMP_INVALID`/`NONCE_REPLAY`.
-3. Đối chiếu key ID/secret version trong **cấu hình bảo mật**, không sao chép secret vào ticket.
-4. Dùng golden vector và request test có timestamp/nonce mới để xác định signer và verifier lệch bytes ở đâu.
-5. Kiểm tra gateway raw/external path, header normalization và body encoding trước khi thay policy.
-6. Nếu có business risk, pause cohort/route một cách có kiểm soát; giữ fail closed.
-7. Áp dụng hotfix/rollback **hợp lệ theo security policy**, rồi kiểm thử cả positive và tampering negative.
-8. Mở lại từng bước, đối chiếu business side effects và ghi timeline/postmortem khi cần.
+1. Confirm telemetry completeness and scope the issue: cohort, route, region, deployment.
+2. Inspect verified outcomes and reason codes (`MAC_MISMATCH`/`KEY_UNUSABLE`/`TIMESTAMP_INVALID`/`NONCE_REPLAY`).
+3. Verify key ID/secret version in **secure config**, without pasting secrets into tickets.
+4. Use golden vectors and test requests with fresh timestamps/nonces to pinpoint byte divergence between signer and verifier.
+5. Inspect gateway raw/external paths, header normalization, and body encoding before touching policy.
+6. If business risk exists, pause the cohort/route cleanly while staying fail closed.
+7. Apply a **security-policy-compliant** hotfix or rollback, then verify both positive and tampering-negative tests.
+8. Resume gradually, reconcile business side effects, and document timelines/postmortems.
 
-## 19. Kiểm thử migration từ unit đến gateway E2E
+## 19. Testing Migration from Unit to Gateway E2E
 
-| # | Test | Kỳ vọng |
+| # | Test | Expected outcome |
 | --- | --- | --- |
-| 1 | SDK v2 và provider v2 dùng golden bytes/MAC độc lập | Kết quả bằng expected vector |
-| 2 | Client pilot ký v2, key ACTIVE, nonce mới | Authentication success, đúng client/tenant |
-| 3 | Client legacy được phép trong grace | Thành công đúng v1 contract, không fallback |
-| 4 | Client v2-only gửi v1 dù key cũ còn lưu | `401` |
-| 5 | Client v2 gửi MAC tính bằng secret v1 | `401`, không thử key khác |
-| 6 | Thay `X-Key-Id` sau ký | `401` |
-| 7 | Thiếu/duplicate/malformed HMAC headers | Reject, không tự chọn first/last |
-| 8 | Đổi method hoặc raw URI/query sau ký | `401` |
-| 9 | Đổi Content-Type/body byte sau ký | `401` |
-| 10 | Header name khác casing, value giữ nguyên | Canonical tương đương theo contract |
-| 11 | Timestamp quá cũ/quá tương lai | `401` |
-| 12 | Nonce replay tuần tự | Lần hai `401`, không side effect |
-| 13 | Nonce replay đồng thời nhiều instances | Tối đa một atomic claim thành công |
-| 14 | Retry ký mới, cùng idempotency key | Không nhân đôi nghiệp vụ |
-| 15 | Key v1 bị revoke ngay cutoff | MAC v1 đúng vẫn `401` |
-| 16 | Key registry/nonce store unavailable | Fail closed, lỗi server phù hợp |
-| 17 | HMAC v2 đúng nhưng thiếu `ORDER_CREATE` | `403`, không tạo order |
-| 18 | HMAC v2 đúng nhưng truy cập tenant khác | `403/404` |
-| 19 | Gateway rewrite path/signed headers | Theo đúng trust boundary hoặc reject |
-| 20 | HTTP/1.1 ↔ HTTP/2/3 nếu được hỗ trợ | Không đổi signed semantics vì framing |
-| 21 | Cohort flag/update profile giữa retries | Không trộn key ID/secret/contract |
-| 22 | Rollback khi legacy còn cho phép | Hành vi có kiểm soát, không fallback tự động |
-| 23 | Legacy bị tắt sau cutoff ở mọi region | Valid v1 MAC chủ động bị chặn |
-| 24 | Không có telemetry/scrape lỗi | Alert dữ liệu thiếu, không báo migration “khỏe” giả |
+| 1 | v2 SDK and v2 provider against independent golden bytes/MAC | Output matches expected vector |
+| 2 | Pilot client signs v2, `ACTIVE` key, fresh nonce | Authenticates successfully with right client/tenant |
+| 3 | Legacy client permitted during grace window | Succeeds under v1 contract, no fallback |
+| 4 | v2-only client sends v1 even while old key stays stored | `401` |
+| 5 | v2 client sends MAC computed with v1 secret | `401`, never tries other keys |
+| 6 | Modify `X-Key-Id` after signing | `401` |
+| 7 | Missing/duplicate/malformed HMAC headers | Rejected, never picks first/last arbitrarily |
+| 8 | Modify method or raw URI/query after signing | `401` |
+| 9 | Modify `Content-Type` or body byte after signing | `401` |
+| 10 | Header name casing changes, value unchanged | Canonical equivalent per contract |
+| 11 | Timestamp too old/too far in future | `401` |
+| 12 | Sequential nonce replay | Second attempt `401`, zero side effects |
+| 13 | Concurrent nonce replay across multiple instances | At most one atomic claim succeeds |
+| 14 | Re-signed retry with same idempotency key | No duplicate business execution |
+| 15 | v1 key revoked at cutoff | Even valid v1 MAC returns `401` |
+| 16 | Key registry/nonce store unavailable | Fails closed with appropriate server error |
+| 17 | Valid v2 HMAC lacking `ORDER_CREATE` | `403`, order not created |
+| 18 | Valid v2 HMAC accessing another tenant | `403`/`404` |
+| 19 | Gateway rewrites path/signed headers | Preserves trust boundary or rejects |
+| 20 | HTTP/1.1 ↔ HTTP/2/3 if supported | Framing never alters signed semantics |
+| 21 | Cohort flag/profile update mid-retry | Never mixes key ID, secret, and contract |
+| 22 | Rollback while legacy still allowed | Controlled behavior, no automatic fallback |
+| 23 | Legacy disabled after cutoff across all regions | Valid v1 MAC actively blocked |
+| 24 | Missing telemetry/scrape failure | Alerts on data gap rather than falsely reporting "healthy" |
 
-**Một negative test chỉ assert `401` chưa đủ:** có thể toàn bộ requests đều thất bại vì `Clock` của test lệch hoặc nonce đã dùng. Phải có **positive control** với đúng contract/key, timestamp mới và nonce độc lập. Assert thêm security principal, controller/side effects và audit reason code.
+**A negative test asserting only `401` is insufficient:** all requests might be failing due to a skewed test `Clock` or reused nonce. Pair with a **positive control** using the right contract/key, fresh timestamp, and independent nonce. Also assert security principal, controller side effects, and audit reason codes.
 
-### 19.1. Unit test signer với Clock cố định
+### 19.1. Signer unit test with fixed Clock
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -684,16 +684,16 @@ class HmacV2ClientSignerTest {
         assertEquals("fulfillment-2026b", first.keyId());
         assertEquals("order-operation-17", first.idempotencyKey());
         assertEquals("2026-11-28T03:15:00Z", first.timestamp());
-        assertEquals(44, first.signature().length()); // Base64 32-byte MAC
+        assertEquals(44, first.signature().length()); // Base64 of 32-byte MAC
         assertNotEquals(first.nonce(), second.nonce());
         assertNotEquals(first.signature(), second.signature());
     }
 }
 ```
 
-Đây là test **hình dạng signer và nonce randomness**, không phải golden vector kiểm tra MAC. Test sử dụng test secret giả từ fixture, **không** chứa secret production; trong code thực nên dùng byte array ngẫu nhiên test và vector độc lập thay vì chuỗi demo. Xác suất hai nonce ngẫu nhiên 18 byte trùng gần như không đáng kể trong test này, nhưng với một kiểm thử deterministic chặt chẽ có thể inject một `SecureRandom` test double có trình tự bytes đã biết.
+This tests **signer shape and nonce randomness**, not a MAC golden vector. It uses a synthetic test secret from a fixture and contains **no** production secrets; in real suites, prefer randomized test byte arrays and independent vectors over demo strings. The collision probability of two 18-byte random nonces is negligible here, though strictly deterministic tests can inject a test-double `SecureRandom` with a fixed byte sequence.
 
-### 19.2. MockMvc cho provider đang dual-accept
+### 19.2. MockMvc for a dual-accepting provider
 
 ```java
 @SpringBootTest
@@ -704,9 +704,9 @@ class PhasedMigrationMvcTest {
     @Test
     void v2OnlyClientCannotDowngradeAfterPolicyChange()
             throws Exception {
-        // Fixture: Clock.fixed, nonce store fresh; registry có key
-        // legacy còn lưu để test nhưng policy client là V2_ONLY.
-        // oldSigner tạo MAC v1 thực sự đúng contract v1.
+        // Fixture: fixed Clock, fresh nonce store; registry still holds
+        // legacy key for testing, but client policy is V2_ONLY.
+        // oldSigner generates a genuinely valid v1 MAC per v1 contract.
         SignedRequest old = oldSigner.validPost(
                 "/integrations/orders", "nonce-legacy-001");
 
@@ -715,84 +715,84 @@ class PhasedMigrationMvcTest {
                 .content(old.body()))
             .andExpect(status().isUnauthorized());
 
-        // Assert: HMAC verifier V1 không fallback;
-        // business service không tạo order.
+        // Assert: HMAC V1 verifier did not allow fallback;
+        // business service created no order.
     }
 }
 ```
 
-`SignedRequest`/`oldSigner` là **test helpers do ứng dụng tự định nghĩa**, không phải API Spring. Test phải có MAC v1 **thật sự hợp lệ** với key fixture để chứng minh `401` do **policy cutoff**, không phải do input sai. Thêm positive control v2 trong cùng security chain với quyền `ORDER_CREATE` thích hợp.
+`SignedRequest`/`oldSigner` are **application-defined test helpers**, not Spring APIs. The test must produce a **genuinely valid** v1 MAC with the fixture key to prove `401` comes from **policy cutoff**, not malformed input. Add a positive v2 control in the same security chain with appropriate `ORDER_CREATE` authority.
 
-### 19.3. WebTestClient và kiểm thử qua proxy
+### 19.3. WebTestClient and proxy testing
 
-Với WebFlux, dùng `WebTestClient` chạy `SecurityWebFilterChain` thật, test v1/v2 theo policy và gửi body bytes giống hệt signer đã hash. `ReactiveAuthenticationManager` phải đợi HMAC verify, timestamp và reactive nonce claim trước khi controller được thực hiện; không `block()`/`subscribe()` thủ công trên event-loop.
+In WebFlux, run `WebTestClient` against the real `SecurityWebFilterChain`, testing v1/v2 per policy and sending the exact body bytes hashed by the signer. `ReactiveAuthenticationManager` must await HMAC verification, timestamp checks, and reactive nonce claiming before executing the controller—never calling `block()` or manual `subscribe()` on the event loop.
 
-Qua gateway, dùng các request v1/v2 đã ký thật để kiểm tra rewrite, signed headers và HTTP protocol translation. Nếu gateway đã verify HMAC và gửi identity assertion, backend phải xác minh trust boundary nội bộ; không tin `X-Verified-Client` do external request tự gửi. Test cả một region bị stale configuration và failover/restart pod.
+Through gateways, send real signed v1/v2 requests to verify rewrites, signed headers, and HTTP protocol translation. If the gateway verifies HMAC and forwards an identity assertion, the backend must verify the internal trust boundary and reject external client-supplied `X-Verified-Client` headers. Test stale configuration on one region as well as pod failovers/restarts.
 
-## 20. Kết thúc migration: không thể chỉ nhìn “100% client đã cập nhật”
+## 20. Closing Migration: Never Look Only at "100% Clients Upgraded"
 
-Muốn đóng công việc phải chứng minh:
+To close migration, prove:
 
-- Mọi client trong phạm vi đã được xác nhận **đang ký bằng profile mục tiêu**, không chỉ cài SDK mới.
-- Gateway/backend ở mọi ingress đều có cùng policy cutoff và key registry state.
-- Legacy contract/key đã bị cấm sau thời điểm hiệu lực, kể cả khi raw secret vẫn được lưu theo retention.
-- **Valid legacy signed requests** bị từ chối chủ động; **valid v2 signed requests** vẫn thành công.
-- Replay checks và nonce history không bị reset khi chuyển giữa key versions.
-- Không có đường fallback sang credential cũ, đường trực tiếp bypass gateway hoặc cờ `skipAuthentication`.
-- Authorization/tenant checks vẫn chính xác và business idempotency không bị phá.
-- Metrics, incident runbook, test vectors, SDK docs và key cleanup đã được cập nhật.
+- Every in-scope client is confirmed **signing with the target profile**, not merely running a new SDK binary.
+- Gateways and backends at all ingresses share the same cutoff policy and key registry state.
+- Legacy contracts/keys are forbidden after the effective cutoff time, even if raw secrets remain archived per retention rules.
+- **Valid legacy signed requests** are actively rejected; **valid v2 signed requests** continue succeeding.
+- Replay checks and nonce history are never reset across key-version transitions.
+- No fallback paths to old credentials, direct-to-backend gateway bypasses, or `skipAuthentication` flags remain.
+- Authorization/tenant checks remain accurate and business idempotency is preserved.
+- Metrics, incident runbooks, test vectors, SDK docs, and key cleanup are updated.
 
-Đừng kết luận “legacy đã tắt” chỉ vì không thấy request v1 trong bảy ngày: có thể đơn giản là không có traffic hoặc một region đang thiếu telemetry. **Test chủ động valid v1 MAC sau cutoff** mới chứng minh đường chặn thật sự hoạt động.
+Never declare "legacy is off" simply because zero v1 requests appeared over seven days: traffic may simply be quiet or one region may lack telemetry. **Actively testing with a valid v1 MAC after cutoff** is what proves the enforcement gate actually works.
 
-## 21. Bài thực hành: rollout 4 wave cho hệ thống Java/Spring
+## 21. Practice Exercise: 4-Wave Rollout for a Java/Spring System
 
-Giả sử API:
+Suppose the API has:
 
-- `GET /integrations/orders/{id}` yêu cầu `ORDER_READ`.
-- `POST /integrations/orders` yêu cầu `ORDER_CREATE`.
-- `partner-reporting` thuộc `tenant-a`, chỉ đọc; `partner-fulfillment` thuộc `tenant-b`, được đọc và tạo.
-- Client Java có thể dùng `HMAC-REQ-V1` và `HMAC-REQ-V2` theo server policy tạm thời; key A/B được quản lý độc lập.
-- Gateway có thể rewrite `/public-api` thành `/integrations`; backend triển khai cả Spring MVC hoặc Spring WebFlux tùy service.
+- `GET /integrations/orders/{id}` requiring `ORDER_READ`.
+- `POST /integrations/orders` requiring `ORDER_CREATE`.
+- `partner-reporting` in `tenant-a` (read-only); `partner-fulfillment` in `tenant-b` (read and create).
+- Java clients supporting `HMAC-REQ-V1` and `HMAC-REQ-V2` under temporary server policy; keys A/B managed independently.
+- A gateway that may rewrite `/public-api` to `/integrations`; backends running Spring MVC or Spring WebFlux depending on service.
 
-Thực hiện:
+Execute:
 
-1. Lập **migration inventory** và baseline: client owners, traffic, SDK, routes, gateway, key versions và freshness failures.
-2. Viết **HMAC-REQ-V2 contract** ở mức byte, tạo independent golden vectors với method/URI/query/signed headers/body digest.
-3. Viết Java signer có `SigningProfile` bất biến, `Clock` và `SecureRandom` được inject, một nonce mới mỗi attempt.
-4. Chuẩn bị verifier server allowlist v1/v2 theo đúng key/client policy; không fallback khi MAC sai.
-5. Chạy integration tests với key v1/v2, timestamps hợp lệ, nonce atomic và error semantics `401/403/503`.
-6. Chọn **pilot** ở route chỉ đọc; kiểm tra HMAC success, authz denied và gateway behavior.
-7. Mở **wave 2** sang POST có idempotency; thử timeout và retry ký mới nhưng giữ business idempotency key.
-8. Mở **wave 3** sang SDK/ngôn ngữ khác; fuzz percent-encoding, query order, Unicode và header duplicates.
-9. Mở **wave 4** sang multi-region/critical clients; kiểm tra cache propagation, revocation và failover.
-10. Lập dashboard theo verified contract, failure reason và health; chọn ngưỡng go/no-go phù hợp cỡ mẫu.
-11. Thử rollback trước cutoff khi security policy cho phép; không bật legacy sau khi revoke hoặc hết hạn.
-12. Thực hiện **cutoff v1** theo server clock, test valid v1 MAC bị từ chối ở mọi ingress; hoàn thành cleanup và change record.
+1. Build a **migration inventory** and baseline: client owners, traffic, SDKs, routes, gateways, key versions, and freshness failures.
+2. Write the byte-level **HMAC-REQ-V2 contract**, producing independent golden vectors covering method/URI/query/signed headers/body digest.
+3. Implement the Java signer with immutable `SigningProfile`, injected `Clock` and `SecureRandom`, and a fresh nonce per attempt.
+4. Prepare the server verifier allowlisting v1/v2 per key/client policy with no fallback on MAC mismatch.
+5. Run integration tests with v1/v2 keys, valid timestamps, atomic nonces, and `401`/`403`/`503` error semantics.
+6. Run a **pilot** on read-only routes; verify HMAC success, authz denial, and gateway behavior.
+7. Open **Wave 2** to idempotent POSTs; test timeouts and retries re-signing fresh nonces while keeping business idempotency keys.
+8. Open **Wave 3** to other SDKs/languages; fuzz percent-encoding, query ordering, Unicode, and duplicate headers.
+9. Open **Wave 4** to multi-region/critical clients; test cache propagation, revocation, and failover.
+10. Build dashboards by verified contract, failure reason, and health; set sample-appropriate go/no-go thresholds.
+11. Drill pre-cutoff rollback where policy permits; never re-enable legacy after revocation or expiration.
+12. Enforce **v1 cutoff** by server clock, verify valid v1 MACs are rejected at every ingress, and finish cleanup and change records.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**1. Vì sao nên server-ready trước khi client chuyển signer?** Vì nếu backend/gateway chưa hỗ trợ contract/key mới, request hợp lệ của client sẽ bị từ chối; server-ready còn giúp kiểm thử policy và failure mode trước traffic thật.
+**1. Why be server-ready before switching client signers?** Because if backends/gateways lack the new contract/keys, valid client requests will be rejected; server-readiness also lets you test policy and failure modes before live traffic.
 
-**2. Đã nâng cấp SDK lên phiên bản mới có chứng minh client dùng HMAC v2 chưa?** Không. SDK có thể vẫn chạy profile cũ; phải quan sát **xác thực thành công với contract/key được xác minh**.
+**2. Does upgrading an SDK version prove the client uses HMAC v2?** No. The SDK may still run the legacy profile; you must observe **successful authentication under the verified contract and key**.
 
-**3. Nếu MAC v2 sai, nên retry v1 ngay không?** Không. Đây là silent downgrade; cần điều tra canonical bytes/key/config và chỉ đổi profile bằng thay đổi có kiểm soát khi policy cho phép.
+**3. If a v2 MAC fails, should the client immediately retry v1?** No. That is a silent downgrade; diagnose canonical bytes/keys/config and switch profiles only via controlled config if policy still permits.
 
-**4. Khi nào có thể chấp nhận hai contract cùng lúc?** Chỉ trong giai đoạn migration được phê duyệt, theo allowlist/client/key và cutoff hữu hạn; mỗi request vẫn chỉ có một đường verify.
+**4. When may two contracts be accepted concurrently?** Only during an approved migration window, scoped by allowlist/client/key with a finite cutoff; each request still traverses only one verification path.
 
-**5. Vì sao rollout theo client/cohort ổn định tốt hơn random theo request?** Vì hạn chế trộn key/contract giữa retries, dễ cô lập blast radius và đo adoption theo client.
+**5. Why is rolling out by stable client/cohort better than random per-request sampling?** It prevents mixing keys/contracts across retries, isolates blast radius, and enables accurate per-client adoption tracking.
 
-**6. Tại sao cần ký `X-Nonce` và `X-Timestamp`?** Nếu không, chúng có thể bị sửa độc lập với MAC, làm suy yếu freshness và replay protection.
+**6. Why must `X-Nonce` and `X-Timestamp` be signed?** Otherwise they can be modified independently of the MAC, undermining freshness and anti-replay protection.
 
-**7. HTTP `403` tăng sau rollout có chắc do signer lỗi không?** Không. Một client HMAC hợp lệ có thể thiếu quyền hoặc sai tenant; đây là authorization, phải đo riêng `401`.
+**7. Does an HTTP `403` spike after rollout prove the signer is broken?** No. A validly signed client may lack permissions or access the wrong tenant; that is authorization and must be tracked separately from `401`.
 
-**8. Gateway rewrite URI khiến MAC sai có nên bỏ URI khỏi canonical request?** Không. Phải sửa điểm xác minh hoặc hợp đồng canonicalization qua trust boundary.
+**8. If a gateway URI rewrite breaks MACs, should URI be removed from the canonical request?** No. Fix the verification point or the canonicalization contract across the trust boundary.
 
-**9. Khi nonce store không khả dụng, có thể cho request qua tạm không?** Không. Phải fail closed; request chưa đủ kiểm tra không được thực hiện nghiệp vụ.
+**9. When the nonce store is unavailable, can requests pass temporarily?** No. Fail closed; requests lacking complete verification must not execute business logic.
 
-**10. Khi nào có thể tuyên bố đã ngừng hỗ trợ v1?** Khi server policy đã cutoff ở mọi ingress, test có MAC v1 hợp lệ bị từ chối, v2 vẫn hoạt động và không còn bypass/fallback.
+**10. When can v1 be declared retired?** When server policy enforces cutoff across all ingresses, tests sending valid v1 MACs are rejected, v2 operates cleanly, and zero bypasses or fallbacks remain.
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-**Triển khai client theo giai đoạn là một quá trình chuyển đổi có đo lường và kiểm soát rủi ro, không đơn thuần là bật tính năng cho 5% rồi 100% người dùng.** Hãy chuẩn bị verifier và golden contracts trước, chọn pilot/nhóm client ổn định, mở rộng từng wave dựa trên verified HMAC outcomes, latency, replay và business SLO, rồi cắt hỗ trợ legacy theo policy rõ ràng.
+**Phased client rollout is a measured, risk-controlled transition, not simply flipping a percentage slider from 5% to 100%.** Prepare verifiers and golden contracts first, pick stable pilot/client cohorts, advance wave by wave using verified HMAC outcomes, latency, replay health, and business SLOs, then cut off legacy under explicit policy.
 
-Mỗi request vẫn phải ký và xác minh **đúng canonical method/URI/signed headers/body**, key ID hợp lệ, timestamp/nonce chống replay; xoay secret và protocol version không được nhập nhằng. Đối với các lỗi trong rollout, **pause, điều tra và rollback hợp lệ**, chứ không tự thử mọi secret/algorithm hoặc bỏ kiểm tra để giữ SLA. Chỉ kết thúc migration khi **client mục tiêu hoạt động đúng và các đường legacy đã được chủ động chứng minh bị từ chối**, trong khi authorization/tenant policy và idempotency vẫn bảo vệ nghiệp vụ.
+Every request must still sign and verify **exact canonical method/URI/signed headers/body**, valid key IDs, and anti-replay timestamps/nonces; never conflate secret rotation with protocol versioning. When rollout errors occur, **pause, investigate, and roll back only within policy**, rather than trying every secret/algorithm or disabling checks to protect SLAs. Close the migration only when **target clients succeed cleanly and legacy paths are actively proven rejected**, while authorization, tenant isolation, and idempotency remain intact.

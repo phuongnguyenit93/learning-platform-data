@@ -1,192 +1,192 @@
 # Multi-person approval
 
-## 1. Vì sao một quyết định cần nhiều người?
+## 1. Why Does One Decision Need Multiple People?
 
-Multi-person approval là cơ chế yêu cầu nhiều người có thẩm quyền cùng tham gia quyết định trước khi một quyền hoặc thao tác nhạy cảm được cho phép. Trong quản lý truy cập đặc quyền (PAM), cơ chế này có thể áp dụng khi cấp vai trò quản trị production, cho đọc một credential nhạy cảm, mở phiên bảo trì hoặc thực hiện thay đổi có tác động lớn.
+Multi-person approval is a mechanism requiring multiple authorized parties to participate in a decision before a sensitive privilege or action is permitted. In Privileged Access Management (PAM), this mechanism may apply when granting production admin roles, allowing retrieval of a sensitive credential, opening a maintenance session, or executing high-impact changes.
 
-Mục đích là giảm khả năng một cá nhân tự đề nghị, tự chấp thuận và tự thực hiện toàn bộ một hành động rủi ro. Một người cũng có thể bỏ sót phạm vi tác động mà một bên chịu trách nhiệm khác nhìn thấy. Tuy vậy, có hai lần bấm duyệt không tự chứng minh hai người độc lập đã đánh giá công việc.
+The purpose is to reduce the likelihood that one individual proposes, approves, and executes an entire risky action alone. One person can also overlook impact scopes that another accountable party notices. However, having two approval clicks does not prove two independent people evaluated the work.
 
-Ví dụ, kỹ sư cơ sở dữ liệu đề nghị mở phiên bảo trì production. Chính sách yêu cầu một người sở hữu dịch vụ đánh giá nhu cầu và tác động vận hành, cùng một người thuộc chức năng an ninh đánh giá phạm vi đặc quyền và điều kiện kiểm soát. Hai người phải khác nhau và không phải người sử dụng quyền trong yêu cầu đó.
+For example, a database engineer requests opening a production maintenance session. Policy requires one service owner to evaluate business need and operational impact, plus one security function representative to evaluate privilege scope and control conditions. The two people must be distinct and must not be the person using the privilege in that request.
 
-Bài học thuộc chương Approval workflow. Trọng tâm là thiết kế quyết định nhiều người sao cho quyền được cấp vẫn tuân theo least privilege, JIT/JEA, quản lý credential qua vault, giám sát phiên và lưu bằng chứng kiểm toán. Các mô hình và dữ liệu bên dưới là ví dụ thiết kế, không phải cấu hình của một sản phẩm PAM cụ thể.
+This lesson belongs to the Approval workflow chapter. The focus is designing multi-person decisions so granted privileges still obey least privilege, JIT/JEA, vault-based credential management, session monitoring, and audit evidence retention. Models and data below are design examples, not configuration for any specific PAM product.
 
-## 2. Phân biệt những cơ chế dễ nhầm
+## 2. Distinguishing Easily Confused Mechanisms
 
-| Cơ chế | Nó bảo vệ điều gì? | Điều không được suy ra |
+| Mechanism | What does it protect? | What must not be inferred |
 |---|---|---|
-| Multi-person approval | Nhiều người có thẩm quyền tham gia quyết định | Quyền trên đích đã được giới hạn hoặc phiên đã được ghi |
-| MFA | Tăng mức bảo đảm xác thực một chủ thể | Có nhiều người độc lập tham gia |
-| Separation of duties — SoD | Phân tách những trách nhiệm không nên tập trung vào một chủ thể | Mọi thao tác đều bắt buộc có hai người duyệt |
-| Dual control | Một hành động cần sự phối hợp hoặc kiểm soát của hai bên theo thiết kế | Luôn được thực hiện bằng một form có hai chữ ký |
-| Split knowledge | Mỗi bên chỉ biết một phần thông tin bí mật | Mọi quyết định cấp quyền đều được đánh giá độc lập |
-| Hai tài khoản | Có hai danh tính kỹ thuật | Có hai con người khác nhau |
+| Multi-person approval | Multiple authorized people participate in a decision | Target privileges are already restricted or sessions are recorded |
+| MFA | Increases authentication assurance for one subject | Multiple independent people participated |
+| Separation of duties (SoD) | Separates duties that should not concentrate in one subject | Every action strictly requires two approvers |
+| Dual control | An action requires coordination or control by two parties by design | Always implemented as one form with two signatures |
+| Split knowledge | Each party knows only part of a secret | Every grant decision was independently evaluated |
+| Two accounts | Two technical identities exist | Two distinct humans exist |
 
-Một người đăng nhập hai tài khoản rồi duyệt hai lần vẫn là một người. Hai yếu tố xác thực của cùng một người cũng không trở thành hai phiếu duyệt.
+One person logging into two accounts and approving twice is still one person. Two authentication factors belonging to the same person likewise do not become two approval votes.
 
-Multi-person approval và giới hạn quyền bổ sung cho nhau. Dù hai người chấp thuận một phiên chẩn đoán, điểm thực thi vẫn cần chặn những khả năng ngoài phạm vi. Quyết định nhiều người không thay thế kiểm soát tài khoản đích, vault, thời hạn hoặc recording.
+Multi-person approval and privilege restrictions complement one another. Even if two people approve a diagnostic session, enforcement points must still block out-of-scope capabilities. Multi-person decisions do not replace target account controls, vaulting, time bounds, or session recording.
 
-Cơ chế này cũng không loại bỏ hoàn toàn thông đồng, tài khoản bị chiếm quyền hay đánh giá hình thức. Nó tạo thêm rào cản và trách nhiệm có thể kiểm tra; mức độ hữu ích phụ thuộc cách chọn người, cách xác thực và chất lượng thông tin họ xem.
+Nor does this mechanism completely eliminate collusion, compromised accounts, or rubber-stamping. It creates additional barriers and auditable accountability; effectiveness depends on approver selection, authentication, and quality of reviewed information.
 
-## 3. Xác định mô hình quyết định trước khi xây giao diện
+## 3. Define the Decision Model Before Building UI
 
-### 3.1. Hai người khác nhau cùng chấp thuận
+### 3.1. Two Distinct People Approving Together
 
-Mô hình đơn giản nhất yêu cầu hai người đủ thẩm quyền:
+The simplest model requires two authorized people:
 
 ```text
-Có ít nhất 2 người duyệt hợp lệ
-AND hai người là hai con người khác nhau
-AND không vi phạm quy tắc xung đột lợi ích
+At least 2 valid approvers
+AND the two approvers are two distinct humans
+AND no conflict-of-interest rules violated
 ```
 
-Cần định nghĩa rõ “đủ thẩm quyền”. Nếu cả hai chỉ thuộc cùng một nhóm chung, mô hình chưa đảm bảo đã có góc nhìn từ chủ sở hữu tài nguyên hoặc chức năng an ninh.
+"Authorized" must be clearly defined. If both belong to the same generic group, the model does not guarantee perspectives from the resource owner or security function.
 
-### 3.2. K trong N người
+### 3.2. K-of-N Approvers
 
-Mô hình K-of-N yêu cầu ít nhất K người trong một tập N người đủ điều kiện chấp thuận. Ví dụ, hai trong bốn người thuộc danh sách trực được phép duyệt cùng loại yêu cầu.
+A K-of-N model requires at least K people from an eligible pool of N to approve. For example, two out of four people on an on-call roster may approve the same request type.
 
-Phải quy định tập N là danh sách nào, được xác định tại thời điểm nào và thay đổi membership ảnh hưởng ra sao. Một danh sách người nhận notification không tự trở thành tập có quyền bỏ phiếu.
+Define what pool N is, when it is resolved, and how membership changes take effect. A notification recipient list does not automatically become an eligible voting pool.
 
-K-of-N thường giúp duy trì khả năng xử lý khi một người vắng mặt. Nó không mặc nhiên bảo đảm tính độc lập về trách nhiệm. Hai người trong cùng một nhóm vẫn có thể cùng bỏ sót một loại rủi ro.
+K-of-N helps maintain availability when someone is absent. It does not automatically ensure independence of accountability. Two people in the same team may still overlook the same class of risk.
 
-### 3.3. Đủ số người và đủ nhóm trách nhiệm
+### 3.3. Sufficient People and Sufficient Accountability Groups
 
-Một mô hình khác yêu cầu:
+Another model requires:
 
 ```text
-1 người thuộc nhóm chủ sở hữu tài nguyên
-AND 1 người thuộc nhóm an ninh
-AND hai người phải khác nhau
+1 person from the resource-owner group
+AND 1 person from the security group
+AND the two people must be distinct individuals
 ```
 
-Nếu Lan vừa là owner vừa thuộc nhóm an ninh, một quyết định của Lan không được đồng thời điền cả hai vị trí khi chính sách yêu cầu hai người.
+If Lan is both an owner and in the security group, a single decision from Lan must not fill both slots when policy requires two people.
 
-Điều kiện cần kiểm tra không chỉ là có hai nhóm xuất hiện trong dữ liệu. Phải tìm được cách gán mỗi vị trí bắt buộc cho một người khác nhau và đủ thẩm quyền ở vị trí đó.
+The condition to verify is not merely that both groups appear in the data. There must exist a valid assignment mapping each required slot to a distinct human holding authority for that slot.
 
-| Phiếu chấp thuận | Tư cách | Kết quả với chính sách owner + security, hai người |
+| Approval votes | Eligibility | Outcome under owner + security, two-person policy |
 |---|---|---|
-| Lan | Owner và security | Chưa đủ; mới có một người |
-| Lan và Minh | Lan thuộc cả hai nhóm, Minh chỉ là owner | Có thể đủ: Minh làm owner, Lan làm security |
-| Lan và Hoa | Cả hai chỉ là owner | Chưa đủ người đáp ứng vị trí security |
-| Lan và tài khoản phụ của Lan | Hai account nhưng cùng một người | Chưa đủ số người độc lập |
+| Lan | Owner and security | Insufficient; only one person |
+| Lan and Minh | Lan in both groups, Minh only owner | Can suffice: Minh as owner, Lan as security |
+| Lan and Hoa | Both only owners | Insufficient; missing someone for security slot |
+| Lan and Lan's secondary account | Two accounts, same human | Insufficient independent humans |
 
-Khi có nhiều vị trí với nhóm chồng lấn, logic gán vị trí cần xử lý đầy đủ. Việc chọn người đầu tiên cho vị trí đầu tiên rồi dừng có thể báo thiếu quorum dù tồn tại một cách gán hợp lệ khác.
+When multiple slots overlap across groups, slot-assignment logic must solve completely. Greedily assigning the first person to the first slot and stopping could falsely report insufficient quorum when a valid assignment exists.
 
-### 3.4. Theo tầng hoặc có điều kiện
+### 3.4. Tiered or Conditional Flows
 
-Một yêu cầu có thể phải qua owner trước, sau đó mới tới an ninh; hoặc hai bên được đánh giá song song. Với thao tác rất nhạy cảm, có thể cần thêm một vai trò khác dựa trên môi trường, loại tài nguyên hoặc tác động.
+A request may require owner approval first, followed by security; or both may review in parallel. For highly sensitive operations, an extra role may be required based on environment, asset type, or impact.
 
-Những điều kiện này phải do chính sách có thẩm quyền xác định. Người yêu cầu không được tự bỏ một tầng, chọn người dễ duyệt hoặc đổi nhãn rủi ro để làm giảm số người bắt buộc.
+These conditions must be set by authoritative policy. Requesters must not drop a tier, pick lenient approvers, or tweak risk labels to reduce required approver counts.
 
-## 4. Tính độc lập phải gắn với con người và trách nhiệm
+## 4. Independence Must Bind to Humans and Accountability
 
-### 4.1. Nhận diện người duyệt thực tế
+### 4.1. Identifying Real Approvers
 
-Quorum của quy trình nhiều người cần dựa trên danh tính con người đã được xác minh, không chỉ số account ID. Hệ thống phải có quan hệ đáng tin giữa tài khoản xác thực và chủ thể con người theo mô hình danh tính của tổ chức.
+Quorum in multi-person flows must rely on verified human identity, not merely account IDs. The system needs trustworthy mapping between authenticated accounts and human principals per the organization's identity model.
 
-Không dùng tên hiển thị hoặc email do client khai để kết luận hai tài khoản thuộc hai người. Quan hệ hợp nhất danh tính cũng cần được quản trị, vì sai quan hệ có thể làm đếm thừa hoặc thiếu người.
+Do not use client-supplied display names or emails to conclude two accounts belong to two people. Identity-consolidation mappings must also be governed, since bad mappings cause over-counting or under-counting.
 
-Đối với tài khoản dịch vụ, một kết quả đánh giá policy tự động có thể là điều kiện bắt buộc trước khi duyệt. Tuy nhiên, không đếm nó thành một người nếu chính sách đòi hỏi người duyệt. Nếu quy trình cho phép một loại tác nhân tự động quyết định, cần mô tả đó là một lớp quyết định riêng, với thẩm quyền và bằng chứng riêng.
+For service accounts, an automated policy evaluation result may be a mandatory pre-approval check. However, do not count it as a human when policy requires human approvers. If a workflow allows automated agents to decide, model that as a distinct decision layer with its own authority and evidence.
 
-### 4.2. Tránh tự duyệt và xung đột lợi ích
+### 4.2. Preventing Self-Approval and Conflicts of Interest
 
-Chính sách cần làm rõ người nào bị loại khỏi tập người duyệt. Tùy yêu cầu, tập loại trừ có thể gồm:
+Policy must clarify who is excluded from the approver pool. Depending on the request, exclusions may include:
 
-- Người gửi request.
-- Người sẽ sử dụng grant.
-- Người gửi thay cho chủ thể thụ hưởng.
-- Người có quan hệ xung đột khác đã được tổ chức định nghĩa.
+- The requester.
+- The person who will use the grant.
+- Anyone submitting on behalf of the beneficiary.
+- Anyone with another organizationally defined conflict relationship.
 
-Nếu một quản lý gửi thay kỹ sư nhà cung cấp, việc loại trừ chỉ người gửi có thể vẫn cho kỹ sư tự duyệt quyền của mình. Cần giữ riêng các danh tính và áp dụng quy tắc đúng với từng vai trò.
+If a manager submits on behalf of a vendor engineer, excluding only the requester could still let the engineer approve their own access. Keep identities separate and enforce exclusion rules across all relevant roles.
 
-Độc lập không chỉ là khác ID. Tổ chức có thể yêu cầu khác chức năng, khác nhóm trách nhiệm hoặc một mức phân tách khác theo rủi ro. Không nên tự kết luận rằng hai người thuộc hai nhóm trên giao diện chắc chắn độc lập về tổ chức; quan hệ đó phải đến từ nguồn và quy tắc được quản lý.
+Independence is more than different IDs. Organizations may require separate functions, separate accountability groups, or other risk-based separations. Never assume two people in two UI groups are organizationally independent; that relationship must come from managed sources and rules.
 
-### 4.3. Ủy quyền không làm một người thành hai phiếu
+### 4.3. Delegation Must Not Turn One Person into Two Votes
 
-Khi người trực vắng mặt, có thể cho người thay thế nhận trách nhiệm trong thời hạn và phạm vi cụ thể. Hệ thống cần xác minh quan hệ ủy quyền, quyền thực tế của người thay thế và giới hạn áp dụng.
+When an on-call approver is absent, an alternate may assume responsibility within specific timeframes and scopes. The system must verify the delegation relationship, the alternate's actual eligibility, and applicable limits.
 
-Nếu Nam duyệt thay Lan, người thực sự ra quyết định là Nam. Không được tính cùng hành động đó thành một phiếu của Nam và một phiếu của Lan.
+If Nam approves on behalf of Lan, the actual decision maker is Nam. The same action must not count as one vote for Nam and one vote for Lan.
 
-Nếu Nam đã duyệt ở một vị trí khác, việc nhận thêm ủy quyền không cho Nam chiếm hai vị trí khi chính sách yêu cầu hai người độc lập. Nếu không còn đủ người, request cần ở trạng thái chưa đủ điều kiện hoặc đi theo đường ngoại lệ đã được quy định.
+If Nam already approved in another slot, receiving an additional delegation must not let Nam fill two slots when policy demands two independent people. If not enough distinct people remain, the request should stay pending or follow a defined exception path.
 
-## 5. Mọi người phải duyệt cùng một phạm vi
+## 5. Everyone Must Approve the Exact Same Scope
 
-Hai người chấp thuận hai nội dung khác nhau không tạo thành một quyết định hợp lệ cho nội dung cuối cùng.
+Two people approving two different payloads do not constitute a valid decision for the final scope.
 
-Mỗi phiếu cần ràng buộc với tối thiểu:
+Each vote must bind at minimum to:
 
-| Nhóm dữ liệu | Nội dung cần gắn |
+| Data group | What must be bound |
 |---|---|
-| Yêu cầu | Request reference và revision |
-| Chủ thể | Người gửi, chủ thể sử dụng và quan hệ gửi thay nếu có |
-| Tài nguyên | Tập đích hoặc quy tắc nhóm động đã được quy định |
-| Quyền | Hành động, role/account profile và phiên bản liên quan |
-| Thời gian | Cửa sổ kích hoạt, hạn truy cập và giới hạn phiên |
-| Đường thực thi | Broker, kênh truy cập và điều kiện bắt buộc |
-| Kiểm soát | Recording, xác thực, thiết bị và điều kiện khác |
-| Căn cứ quyết định | Policy reference, phiên bản hoặc ngữ cảnh chính sách cần lưu |
+| Request | Request reference and revision |
+| Subject | Requester, beneficiary subject, and on-behalf-of relation if any |
+| Resources | Resolved target set or governed dynamic group rule |
+| Privileges | Actions, role/account profile, and relevant version |
+| Time | Activation window, access deadline, and session limits |
+| Execution path | Broker, access channel, and mandatory conditions |
+| Controls | Recording, authentication, device posture, and other checks |
+| Decision basis | Policy reference, version, or policy context to retain |
 
-Nếu request đổi từ staging sang production sau phiếu thứ nhất, phiếu thứ nhất không được mặc nhiên cộng với phiếu thứ hai cho phạm vi production. Hệ thống cần tạo revision mới và xử lý lại theo chính sách.
+If a request changes from staging to production after the first vote, the first vote must not carry over to combine with a second vote for production. The system must create a new revision and re-process per policy.
 
-Một bản tóm tắt hoặc digest có thể hỗ trợ phát hiện nội dung thay đổi, nhưng không tự chứng minh quyết định được tạo bởi đúng người hoặc bản ghi không thể bị sửa. Việc chuẩn hóa nội dung, lưu bằng chứng, xác thực actor và bảo vệ kho audit vẫn cần được thiết kế riêng.
+A digest or summary can help detect content tampering, yet does not prove the decision was made by the right person or that records cannot be altered. Content canonicalization, evidence storage, actor authentication, and audit-store protection still require dedicated design.
 
-Các chỉnh sửa thu hẹp quyền cũng phải có quy tắc rõ. Có thể cho phép cấp một tập con nếu chính sách hỗ trợ, nhưng bằng chứng phải thể hiện tập con nào được chấp thuận và grant nào thực sự được tạo. Không cho phép người dùng tăng lại phạm vi bằng cách khôi phục một revision cũ đã hết giá trị.
+Scope-narrowing edits also need explicit rules. Granting a subset may be allowed if policy supports it, provided evidence clearly states which subset was approved and which grant was actually created. Never allow users to re-expand scope by reverting to an old invalidated revision.
 
-## 6. Người duyệt cần nhìn thấy điều gì?
+## 6. What Must Approvers See?
 
-Một nút “Approve” không cung cấp đủ cơ sở đánh giá. Mỗi người duyệt cần thấy thông tin phù hợp với trách nhiệm của mình:
+An "Approve" button does not provide sufficient basis for review. Each approver needs details matching their responsibility:
 
-- Chủ thể sẽ dùng quyền và bên gửi thay nếu có.
-- Tác vụ cần làm, lý do và liên kết công việc đã được xác minh theo quy trình.
-- Tài nguyên, môi trường, owner và phạm vi dữ liệu liên quan.
-- Khả năng thực tế của profile được đề nghị, gồm quyền gián tiếp đáng kể.
-- Cửa sổ kích hoạt, thời lượng phiên, hạn tuyệt đối và số lần sử dụng.
-- Cách sử dụng credential, khả năng đọc secret và yêu cầu rotation nếu áp dụng.
-- Kênh truy cập, recording và các điều kiện chưa đáp ứng.
-- Revision đang xem, quyết định trước đó và việc phạm vi đã thay đổi hay chưa.
+- Who will use the privilege and who submitted on their behalf, if any.
+- Task to perform, reason, and workflow-verified work links.
+- Resources, environment, owner, and relevant data scope.
+- Effective capabilities of the proposed profile, including significant indirect rights.
+- Activation window, session duration, absolute deadline, and usage count.
+- Credential handling, secret readability, and rotation requirements if applicable.
+- Access channel, recording, and unmet preconditions.
+- Current revision being viewed, prior decisions, and whether scope changed.
 
-Owner có thể tập trung vào tính cần thiết và tác động vận hành. Người duyệt an ninh có thể tập trung vào mức quyền, đường truy cập và khả năng truy vết. Cả hai vẫn phải hiểu nội dung mình đang chấp thuận.
+Owners may focus on business necessity and operational impact. Security reviewers may focus on privilege breadth, access paths, and traceability. Both must understand what they are approving.
 
-Không gửi mật khẩu, token hoặc toàn bộ secret trong email mời duyệt. Notification có thể chứa thông tin tối thiểu và dẫn tới một giao diện được kiểm tra quyền truy cập. Một đường dẫn từ email không tự trao thẩm quyền duyệt cho người bấm.
+Never send passwords, tokens, or secrets in approval notification emails. Notifications can carry minimal metadata and link to an access-controlled interface. An email link does not grant approval authority to whoever clicks it.
 
-Trước khi ghi quyết định, máy chủ cần kiểm tra lại actor, thẩm quyền, request revision, trạng thái hiện hành và mức xác thực yêu cầu. Nếu phải xác thực tăng cường cho loại quyết định này, lần xác thực đó vẫn chỉ xác minh một người, không tạo thêm phiếu.
+Before recording a decision, the server must re-verify actor, authority, request revision, current state, and required authentication level. If step-up authentication is required for this decision type, that factor verifies one person and never creates an extra vote.
 
-## 7. Tính quorum từ các quyết định còn hiệu lực
+## 7. Computing Quorum from Valid Decisions
 
-Quorum là tập điều kiện đủ để quy trình ra kết quả, không phải chỉ một bộ đếm số lần nhận thông báo “approve”.
+Quorum is a sufficiency condition for the workflow to reach an outcome, not just a counter of "approve" messages received.
 
-### 7.1. Phiếu hợp lệ cần đồng thời đáp ứng các điều kiện
+### 7.1. Valid Votes Must Simultaneously Satisfy Conditions
 
-Một phiếu được tính khi:
+A vote counts when:
 
-1. Được ghi bởi actor đã xác thực và có thẩm quyền phù hợp.
-2. Áp dụng đúng tenant, tài nguyên, request và revision.
-3. Không vi phạm quy tắc tự duyệt, trùng người hoặc xung đột trách nhiệm.
-4. Còn hiệu lực theo thời gian và quy tắc rút lại.
-5. Không bị thay thế bởi một quyết định mới theo chính sách.
-6. Thuộc một trạng thái request vẫn cho phép sử dụng quyết định đó.
-7. Đáp ứng yêu cầu về tư cách hiện hành hoặc hiệu lực tư cách đã được quy định.
+1. Recorded by an authenticated actor holding appropriate authority.
+2. Targeting the exact tenant, resources, request, and revision.
+3. Violating no self-approval, duplicate-person, or separation-of-duties rules.
+4. Still valid regarding expiration and withdrawal rules.
+5. Not superseded by a newer decision per policy.
+6. Submitted while the request is in a state accepting decisions.
+7. Meeting current eligibility or validity rules defined for the role.
 
-Một người bấm duyệt hai lần chỉ có một đóng góp hợp lệ theo quy tắc của vị trí tương ứng. Một sự kiện bị gửi lại không tạo phiếu mới.
+One person clicking approve twice contributes at most one valid vote for the corresponding slot. Re-delivered events do not create extra votes.
 
-### 7.2. Cần định nghĩa ý nghĩa của từ chối và không phản hồi
+### 7.2. Define Meanings of Rejection and Non-Response
 
-| Kết quả | Ví dụ về cách xử lý có thể áp dụng |
+| Outcome | Example applicable handling |
 |---|---|
-| Approve | Đóng góp một quyết định chấp thuận hợp lệ |
-| Reject | Chấm dứt request hoặc chặn quorum theo quy tắc từ chối |
-| Request changes | Trả yêu cầu để sửa, dẫn tới revision mới |
-| Abstain | Không đóng góp phiếu chấp thuận |
-| Timeout | Hết thời gian chờ; chưa đạt điều kiện |
-| Withdraw | Rút phiếu và tính lại trạng thái theo chính sách |
+| Approve | Contributes one valid approval decision |
+| Reject | Terminates request or blocks quorum per rejection rules |
+| Request changes | Returns request for edits, leading to a new revision |
+| Abstain | Contributes no approval vote |
+| Timeout | Wait deadline expired; criteria unmet |
+| Withdraw | Retracts vote and recalculates state per policy |
 
-Không có một ngữ nghĩa reject chung cho mọi hệ thống. Một chính sách có thể quy định bất kỳ người duyệt bắt buộc nào từ chối là request kết thúc. Chính sách khác có thể yêu cầu đánh giá lại hoặc chọn người thay thế theo quy trình có kiểm soát.
+There is no single rejection semantics across all systems. One policy may terminate the request whenever any mandatory approver rejects. Another may require re-evaluation or selecting an alternate under controlled procedures.
 
-Điều quan trọng là không âm thầm coi im lặng, hết hạn hoặc vắng mặt thành chấp thuận. Nếu một phiếu từ chối có hiệu lực veto, các phiếu approve về sau không được vượt qua veto bằng phép cộng đơn thuần.
+Crucially, never treat silence, expiration, or absence as approval. If a rejection carries veto power, subsequent approval votes must never override that veto via simple addition.
 
-Không được bỏ qua người đã từ chối rồi tìm thêm người đồng ý cho tới khi đủ số, trừ khi chính sách có một cơ chế xem xét lại với thẩm quyền và bằng chứng rõ ràng.
+Never bypass someone who rejected by shopping around for additional yes-votes until hitting a number, unless policy provides an explicit reconsideration mechanism with clear authority and evidence.
 
-### 7.3. Pseudocode đánh giá
+### 7.3. Evaluation Pseudocode
 
 ```text
 evaluate_request(request_ref):
@@ -219,75 +219,75 @@ evaluate_request(request_ref):
     return QUORUM_SATISFIED_WITH_EVIDENCE
 ```
 
-Đây là pseudocode mô tả ý nghĩa, không phải một implementation hoàn chỉnh. Hệ thống thực tế còn cần xử lý đồng thời, chống ghi trùng, giới hạn thời gian và liên kết việc ra quyết định với bước cấp grant.
+This pseudocode expresses semantic intent, not a complete implementation. Real systems also need concurrency handling, duplicate-write protection, time bounds, and linkage between decision and grant creation.
 
-Đủ quorum chưa đồng nghĩa grant đã tồn tại. Quá trình cấp quyền có thể thất bại hoặc phát hiện điều kiện mới không còn đáp ứng.
+Reaching quorum does not mean a grant exists yet. Provisioning may fail or discover newly unmet conditions.
 
-## 8. Thời hạn, thay đổi tư cách và rút phiếu
+## 8. Time Limits, Eligibility Changes, and Vote Withdrawal
 
-### 8.1. Phân biệt các loại thời hạn
+### 8.1. Distinguishing Types of Time Limits
 
-Có thể cần nhiều giới hạn độc lập:
+Multiple independent limits may be required:
 
-| Giới hạn | Mục đích |
+| Limit | Purpose |
 |---|---|
-| Hạn nhận quyết định | Không tiếp tục duyệt một request quá cũ |
-| Thời hạn hiệu lực phiếu | Không dùng mãi một quyết định đã đưa ra từ lâu |
-| Cửa sổ kích hoạt grant | Giới hạn lúc được bắt đầu sử dụng |
-| Thời lượng phiên | Giới hạn một lần thực hiện |
-| Hạn truy cập tuyệt đối | Chấm dứt quyền trong phạm vi đã quy định |
+| Decision deadline | Stop approving overly stale requests |
+| Vote validity period | Prevent old votes from remaining usable indefinitely |
+| Grant activation window | Bound when usage may begin |
+| Session duration | Bound a single execution |
+| Absolute access deadline | End privileges within defined boundaries |
 
-Ví dụ, phiếu thứ nhất hết hiệu lực trước khi phiếu thứ hai đến thì chưa có quorum đồng thời. Hệ thống không nên cộng mọi phiếu từng tồn tại trong lịch sử.
+For example, if the first vote expires before the second vote arrives, concurrent quorum has not been achieved. The system should not sum every vote that ever existed in history.
 
-Đồng hồ máy chủ và múi giờ cần được xác định rõ. Client không được tự kéo dài hiệu lực bằng thời gian gửi hoặc giá trị đếm ngược trên trình duyệt.
+Server clocks and timezones must be explicit. Clients must not extend validity via submission timestamps or browser countdown values.
 
-### 8.2. Người duyệt mất tư cách
+### 8.2. Approver Loses Eligibility
 
-Một người có thể đã có thẩm quyền lúc duyệt nhưng sau đó rời nhóm hoặc bị vô hiệu hóa. Chính sách cần quy định quyết định cũ còn được dùng trong điều kiện nào.
+Someone may hold authority when voting, then leave the group or become disabled afterward. Policy must define under what conditions old decisions remain usable.
 
-Với các quyền nhạy cảm, một thiết kế thường cần kiểm tra lại những điều kiện bắt buộc trước khi cấp hoặc kích hoạt grant. Nếu policy yêu cầu người duyệt vẫn có tư cách hiện hành, phiếu của người đã mất tư cách không còn được tính tại bước đó.
+For sensitive privileges, designs often re-check mandatory preconditions right before provisioning or activating grants. If policy requires current eligibility for approvers, votes from a disqualified approver no longer count at that step.
 
-Không âm thầm thay đổi ngữ nghĩa giữa các thành phần. Bộ phận workflow không thể coi tư cách là đã cố định tại lúc duyệt trong khi bộ phận cấp quyền lại giả định nó luôn hiện hành.
+Do not silently change semantics across components. Workflow cannot treat eligibility as frozen at vote time while provisioning assumes it is always current.
 
-Việc vô hiệu hóa một người duyệt cũng cần được phân biệt với thu hồi toàn bộ những grant họ từng tham gia. Phạm vi ảnh hưởng phải dựa trên chính sách và quan hệ cụ thể, thay vì thao tác hàng loạt không có căn cứ.
+Disabling an approver must also be distinguished from revoking every grant they ever participated in. Blast radius should follow policy and concrete relationships rather than baseless bulk actions.
 
-### 8.3. Rút phiếu khi grant đã xuất hiện
+### 8.3. Withdrawing a Vote After Grant Creation
 
-Trước khi cấp grant, rút phiếu có thể làm request trở về chưa đủ quorum. Sau khi cấp, hệ thống phải xác định việc rút đó có thu hồi grant hay không và tác động tới phiên đang chạy.
+Before grant issuance, withdrawing a vote can drop the request below quorum. Afterward, the system must define whether withdrawal revokes the grant and affects active sessions.
 
-Ví dụ, chính sách có thể quy định rằng mất một quyết định bắt buộc sẽ chặn kích hoạt mới và yêu cầu thu hồi các quyền chịu ảnh hưởng. Nếu vậy, cần thực thi tại grant, broker và đích theo khả năng tích hợp, không chỉ giảm bộ đếm trên trang request.
+For example, policy may state that losing a mandatory decision blocks new activations and requires revoking affected grants. If so, enforce across grants, brokers, and targets as supported—not merely decrementing a counter on the request page.
 
-Một thao tác “withdraw” không được xóa lịch sử người đó từng duyệt. Audit cần giữ cả quyết định ban đầu và sự kiện rút lại.
+A `withdraw` action must never erase history showing the person previously approved. Audit logs must retain both the initial decision and the withdrawal event.
 
-## 9. Đồng thời, chống trùng và cấp grant đúng một ý định
+## 9. Concurrency, Deduplication, and Issuing One Grant per Intent
 
-### 9.1. Hai người duyệt gần như cùng lúc
+### 9.1. Two Approvers Acting Almost Simultaneously
 
-Hai thao tác có thể cùng quan sát rằng “chỉ còn thiếu một phiếu”. Nếu mỗi thao tác tự tạo grant sau khi ghi phiếu, có thể phát sinh cấp trùng.
+Two operations may concurrently observe "only one vote left". If each triggers grant creation right after recording its vote, duplicate grants can occur.
 
-Hệ thống cần một cách chuyển trạng thái có điều kiện và cơ chế cấp grant chống trùng theo request revision hoặc định danh cấp quyền phù hợp. Kỹ thuật cụ thể có thể là transaction, kiểm soát phiên bản và một kênh xử lý sự kiện bền vững, tùy kiến trúc.
+The system needs conditional state transitions and idempotent grant creation keyed by request revision or appropriate grant identifiers. Specific techniques include transactions, optimistic versioning, and durable event processing depending on architecture.
 
-Điều cần giữ là cùng một ý định được chấp thuận không tạo thêm quyền ngoài giới hạn. Nếu request cho phép một lần sử dụng, hai grant độc lập có thể phá vỡ giới hạn đó dù nội dung giống nhau.
+What must hold is that one approved intent creates no extra privileges beyond limits. If a request permits one use, two identical independent grants can break that limit.
 
-### 9.2. Hủy hoặc hết hạn trong lúc phiếu cuối đến
+### 9.2. Cancellation or Expiration When the Final Vote Arrives
 
-Máy chủ phải kiểm tra trạng thái có thẩm quyền khi ghi quyết định và khi chuyển sang cấp quyền. Nếu hủy đã có hiệu lực, phiếu cuối đến muộn không được hồi sinh request.
+The server must check authoritative state when recording decisions and transitioning to provisioning. If cancellation took effect, a late final vote must not revive the request.
 
-Nếu việc cấp grant đã xảy ra trước khi hủy, hệ thống cần xử lý grant theo quy tắc thu hồi. Chỉ đổi request sang “cancelled” chưa chứng minh quyền đã biến mất.
+If grant creation occurred prior to cancellation, handle the grant via revocation rules. Merely setting the request to "cancelled" does not prove privileges disappeared.
 
-### 9.3. Sự kiện lặp hoặc sai thứ tự
+### 9.3. Duplicate or Out-of-Order Events
 
-Một consumer có thể nhận lại sự kiện approved sau khi đã nhận revoked. Trước khi cấp hoặc khôi phục quyền, consumer phải kiểm tra revision, trạng thái, hạn và quyết định hiện hành theo giao thức đã thiết kế.
+A consumer may receive a replayed `approved` event after receiving `revoked`. Before provisioning or restoring access, the consumer must check authoritative revision, state, expiration, and current decisions per protocol.
 
-Không dùng thứ tự đến của notification làm nguồn chân lý duy nhất. Sự kiện cần có định danh và quan hệ phiên bản đủ để phát hiện trùng hoặc cũ, nhưng vẫn phải thực thi những giới hạn quyền liên quan.
+Do not treat notification arrival order as the sole source of truth. Events need identifiers and version links to detect duplicates or stale messages, while still enforcing privilege limits.
 
-Khi kết quả cấp hoặc thu hồi chưa được xác nhận, giữ trạng thái đang xử lý hoặc chưa biết và tiếp tục đối soát. Không báo “quyền đã thu hồi” chỉ vì một lệnh đã được gửi tới broker.
+When grant or revocation outcomes remain unconfirmed, maintain an in-progress or unknown state and reconcile. Never report "access revoked" simply because a command was sent to the broker.
 
-## 10. Ví dụ: hai trách nhiệm cho một phiên bảo trì production
+## 10. Example: Two Responsibilities for a Production Maintenance Session
 
-### 10.1. Chính sách minh họa
+### 10.1. Illustrative Policy
 
-Một kỹ sư đề nghị thực hiện tác vụ bảo trì cơ sở dữ liệu đã được xác định, bằng profile giới hạn qua broker. Profile không phải tài khoản toàn quyền và khả năng thực tế phải phù hợp công việc.
+An engineer requests performing a defined database maintenance task via a restricted profile through a broker. The profile is not a full admin account and actual capabilities must fit the work.
 
 ```yaml
 policy_ref: prod-db-maintenance-approval-v4
@@ -314,123 +314,123 @@ execution_conditions:
   recording_required: true
 ```
 
-Đây là dữ liệu giả mô tả chính sách cho ví dụ. Các tham chiếu vai trò, giá trị thời gian và điều kiện phải do phía có thẩm quyền xác lập hoặc xác minh; không chấp nhận nguyên payload của người yêu cầu như một policy đã được duyệt.
+This is synthetic policy data for illustration. Role references, timestamps, and conditions must be set or verified by authoritative parties; never accept a requester's raw payload as an approved policy.
 
-### 10.2. Các bên tham gia
+### 10.2. Participants
 
-| Người | Tư cách | Có thể đóng góp gì? |
+| Person | Eligibility | What can they contribute? |
 |---|---|---|
-| An | Người gửi và người dùng grant | Không được duyệt request của mình |
-| Bình | Owner của tài nguyên | Có thể đáp ứng vị trí resource owner |
-| Chi | Security reviewer | Có thể đáp ứng vị trí security reviewer |
-| Dũng | Có cả hai tư cách | Có thể đáp ứng một vị trí, không tự lấp cả hai |
+| An | Requester and grant user | Prohibited from approving own request |
+| Binh | Resource owner | Can satisfy the resource_owner slot |
+| Chi | Security reviewer | Can satisfy the security_reviewer slot |
+| Dung | Holds both memberships | Can satisfy one slot, cannot fill both alone |
 
-Nếu chỉ Dũng chấp thuận thì thiếu người thứ hai. Nếu Bình và Dũng chấp thuận, có thể gán Bình làm owner và Dũng làm security. Nếu Bình và Chi chấp thuận, hai vị trí cũng được đáp ứng khi các điều kiện khác hợp lệ.
+If only Dung approves, a second person is missing. If Binh and Dung approve, Binh can fill owner and Dung can fill security. If Binh and Chi approve, both slots are satisfied provided other conditions hold.
 
-### 10.3. Diễn biến hợp lệ
+### 10.3. Valid Progression
 
-1. Request R-731 revision 2 được gửi với tài nguyên, profile và thời gian đã xác định.
-2. Lúc 14:05, Bình xem revision 2 và chấp thuận với tư cách owner.
-3. Lúc 14:07, Chi xem cùng revision và chấp thuận với tư cách security reviewer.
-4. Hệ thống xác minh hai con người khác nhau, thẩm quyền, không có từ chối và mọi phiếu còn hiệu lực.
-5. Grant được tạo có tham chiếu R-731 revision 2 cùng bộ quyết định đã dùng.
-6. Lúc 14:12, An kích hoạt bằng danh tính và điều kiện được phép.
-7. Phiên có giới hạn 20 phút nên deadline là 14:32, vẫn trước hạn tuyệt đối 14:40.
-8. Broker, quyền đích và đường credential thực thi phạm vi; bằng chứng phiên được liên kết với grant.
+1. Request R-731 revision 2 is submitted with defined resources, profile, and times.
+2. At 14:05, Binh reviews revision 2 and approves as owner.
+3. At 14:07, Chi reviews the same revision and approves as security reviewer.
+4. The system verifies two distinct humans, valid authority, no rejections, and active votes.
+5. A grant is created referencing R-731 revision 2 and the decision set used.
+6. At 14:12, An activates using permitted identity and conditions.
+7. The session has a 20-minute cap, so deadline is 14:32, still before the 14:40 absolute limit.
+8. Broker, target rights, and credential path enforce scope; session evidence links to the grant.
 
-Nếu broker không thể bảo đảm một điều kiện bắt buộc, hệ thống không tự chuyển An sang một tài khoản quản trị trực tiếp. Đường thực thi khác cần được xem xét theo chính sách thích hợp.
+If the broker cannot guarantee a mandatory condition, the system does not silently shift An to a direct administrative account. Alternative execution paths require review under appropriate policy.
 
-### 10.4. Những nhánh làm mất điều kiện
+### 10.4. Branches That Invalidate Eligibility
 
-- An đổi profile sau phiếu của Bình: cần revision và quyết định lại theo quy tắc thay đổi.
-- Chi từ chối: request kết thúc theo chính sách ví dụ, không chờ thêm approve để vượt qua.
-- Phiếu cuối tới sau 14:10: request chưa đáp ứng hạn quyết định; không tự dời lịch.
-- An thử mở phiên mới từ 14:20 trở đi: cửa sổ kích hoạt đã đóng.
-- Một sự kiện approve cũ được gửi lại sau thu hồi: không tạo grant mới.
-- Một người dùng hai account để chiếm cả hai vị trí: không đáp ứng hai con người độc lập.
+- An edits the profile after Binh's vote: requires a new revision and re-decisions per edit rules.
+- Chi rejects: request terminates per example policy; do not wait for extra approvals to override.
+- Final vote arrives after 14:10: request missed decision deadline; do not auto-reschedule.
+- An attempts to open a new session from 14:20 onward: activation window closed.
+- A stale approve event replays after revocation: no new grant created.
+- One person uses two accounts to fill both slots: fails distinct-human check.
 
-## 11. Từ quyết định tới vault, phiên và quyền đích
+## 11. From Decisions to Vault, Sessions, and Target Rights
 
-Quyết định nhiều người có thể kiểm soát các loại hành động khác nhau, cần phân biệt rõ:
+Multi-person decisions can gate different types of actions, requiring clear distinctions:
 
-### 11.1. Cho phép mở phiên
+### 11.1. Permitting Session Opening
 
-Grant cho phép người dùng mở đúng phiên, qua broker được chỉ định, với tài khoản hoặc profile đã chấp thuận. Vault có thể đưa credential cho broker theo tích hợp mà không tiết lộ cho người dùng.
+The grant allows opening a specific session via the designated broker with the approved account or profile. The vault can supply the credential to the broker via integration without disclosing it to the user.
 
-Bằng chứng cần thể hiện chủ thể thực sự, tài nguyên, quyền được dùng, quyết định nguồn, session reference và kết quả kết thúc. Recording chỉ bao phủ những giao thức và kênh mà hệ thống thực sự hỗ trợ.
+Evidence must capture actual subject, resources, used privileges, source decisions, session reference, and termination outcome. Recording covers only protocols and channels the system actually supports.
 
-### 11.2. Cho phép đọc credential
+### 11.2. Permitting Credential Retrieval
 
-Cho đọc credential có rủi ro khác với chỉ mở phiên. Sau khi nhận secret, người dùng có thể sao chép và dùng qua đường khác nếu hệ thống không chặn.
+Allowing credential reading carries different risk than opening a session. After receiving a secret, the user can copy and reuse it elsewhere if unblocked.
 
-Vì vậy, quorum không đủ để bảo đảm phạm vi sử dụng sau tiết lộ. Cần xem loại credential, quyền thực tế, đường dùng được phép, thời hạn, khả năng thu hồi hoặc rotation và consumer phụ thuộc. Hết hạn grant trong PAM không tự làm một mật khẩu còn hiệu lực trên đích mất tác dụng.
+Thus, quorum alone cannot guarantee post-disclosure usage bounds. Evaluate credential type, effective permissions, permitted usage paths, lifetimes, revocation or rotation capability, and dependent consumers. Grant expiration in PAM does not automatically invalidate a still-valid password on a target.
 
-### 11.3. Cho phép một tác vụ cụ thể
+### 11.3. Permitting a Specific Task
 
-Một cơ chế có thể phê duyệt một thao tác được broker hoặc automation kiểm soát, thay vì cấp một shell rộng. Quyết định cần gắn với tham số và tác động quan trọng của tác vụ.
+A mechanism can approve a broker- or automation-controlled task instead of granting a wide shell. Decisions must bind to critical task parameters and impact.
 
-Ví dụ, duyệt bảo trì tài nguyên A không cho phép đổi sang B trong payload thực thi. Một tác vụ thất bại rồi được chạy lại cũng phải tuân theo giới hạn retry hoặc số lần dùng đã được định nghĩa.
+For example, approving maintenance on resource A does not allow swapping to B in the execution payload. A failed task retried afterward must still obey defined retry or use limits.
 
-Dù mô hình nào, grant cần có điểm thực thi và điểm kết thúc. Chữ “approved” trong cơ sở dữ liệu workflow không tự tạo least privilege trên máy đích.
+Regardless of model, grants need an enforcement point and an endpoint. An "approved" value in a workflow database does not create least privilege on target hosts.
 
-## 12. Dự phòng người duyệt và xử lý khẩn cấp
+## 12. Approver Backups and Emergency Handling
 
-### 12.1. Thiết kế khả năng xử lý khi có người vắng
+### 12.1. Designing Availability When People Are Absent
 
-Có thể có danh sách dự phòng, lịch trực hoặc cơ chế ủy quyền theo phạm vi. Chúng cần được chuẩn bị trước và kiểm tra đủ số người độc lập, thay vì chỉ đủ account.
+Backup lists, on-call rotations, or scoped delegations can be used. They must be pre-arranged and verified to maintain distinct human counts rather than just account counts.
 
-Notification hoặc escalation có thể chuyển tới người đủ thẩm quyền khác. Nó không được tự làm giảm số vị trí hay loại bỏ một trách nhiệm bắt buộc. Người quản trị workflow thay chính sách để tự duyệt cũng là một đường đặc quyền cần được kiểm soát.
+Notifications or escalations can route to other authorized parties. They must never reduce required slots or drop a mandatory accountability role. A workflow admin altering policy to self-approve is also a privileged path requiring control.
 
-Nếu không có đủ người, trạng thái đúng có thể là chờ, hết hạn hoặc cần xử lý theo quy trình ngoại lệ. Không nên biến timeout thành approve tự động để làm cho hệ thống “luôn chạy được”.
+If enough distinct people are unavailable, the proper state is waiting, expired, or routed through a defined exception process. Never convert timeouts into auto-approval just to keep the system "always moving".
 
-### 12.2. Break-glass có ngữ nghĩa riêng
+### 12.2. Break-Glass Has Its Own Semantics
 
-Trong tình huống khẩn cấp, tổ chức có thể có một đường được ủy quyền trước với yêu cầu khác: người được kích hoạt, phạm vi, thời hạn, cảnh báo, bằng chứng và hậu kiểm.
+During emergencies, organizations may maintain a pre-authorized path with different rules: eligible activators, scope, duration, alerts, evidence, and post-event review.
 
-Nếu đường đó cho phép một người hành động trước rồi đánh giá sau, phải ghi đúng là sử dụng break-glass theo chính sách. Không ghi rằng multi-person approval đã hoàn thành khi người thứ hai chưa hề quyết định.
+If that path lets one person act first and review later, log it accurately as break-glass usage per policy. Never log multi-person approval as completed when a second person never decided.
 
-Hậu kiểm không tương đương với quyết định trước khi cấp quyền. Nó phục vụ trách nhiệm và xử lý sau sự kiện, còn kiểm soát phòng ngừa đã được thay đổi theo đường khẩn cấp.
+Post-event review does not equal pre-grant decision. It serves accountability and post-incident handling, while preventive controls were explicitly altered via the emergency path.
 
-## 13. Bằng chứng và bảo vệ chính hệ thống phê duyệt
+## 13. Evidence and Protecting the Approval System Itself
 
-Chuỗi bằng chứng cần liên kết:
+The evidence chain should link:
 
 ```text
-Request + revision + phạm vi
-    -> Chính sách và các vị trí bắt buộc
-    -> Danh tính thật, tư cách và quyết định từng người
-    -> Cách gán người vào các vị trí để đạt quorum
-    -> Grant được cấp cùng điều kiện và thời hạn
-    -> Kích hoạt, phiên hoặc tác vụ thực tế
-    -> Rút phiếu, thu hồi, hết hạn và kết quả đối soát
+Request + revision + scope
+    -> Policy and required slots
+    -> Real identity, eligibility, and each person's decision
+    -> Slot assignment achieving quorum
+    -> Issued grant with conditions and deadlines
+    -> Actual activation, session, or task
+    -> Withdrawal, revocation, expiration, and reconciliation results
 ```
 
-Nên giữ actor thực tế, người được đại diện nếu có, thời điểm máy chủ, decision reference, lý do, revision, policy context và kết quả. Nếu có xác thực tăng cường, giữ tham chiếu hoặc thuộc tính cần thiết mà không ghi secret xác thực.
+Retain actual actor, represented person if any, server timestamp, decision reference, reason, revision, policy context, and outcome. If step-up authentication occurred, keep references or necessary attributes without logging auth secrets.
 
-Bằng chứng cần giải thích được tại sao hệ thống coi quorum là đủ lúc cấp quyền. Chỉ lưu một số đếm “2 approvals” sẽ khó kiểm tra trường hợp trùng người, sai vai trò hoặc một phiếu đã hết hạn.
+Evidence must explain *why* the system deemed quorum met at provisioning time. Storing only a count like "2 approvals" makes it hard to audit duplicate humans, wrong roles, or expired votes.
 
-Quyền thay thành viên nhóm duyệt, sửa policy, tạo ủy quyền, hợp nhất danh tính và sửa dữ liệu quyết định đều có thể ảnh hưởng trực tiếp tới quorum. Những khả năng này thuộc phạm vi đặc quyền của nền tảng và cần có phân quyền, dấu vết thay đổi cùng kiểm soát phù hợp.
+Permissions to alter approval group members, edit policies, create delegations, merge identities, and edit decision data all directly affect quorum. These capabilities belong to platform privileges and require proper authorization, audit trails, and controls.
 
-Không cho người dùng sửa phiếu cũ để thay đổi lịch sử. Việc thay hoặc rút quyết định nên được biểu diễn bằng sự kiện mới theo quy tắc rõ. Kho bằng chứng cần được bảo vệ khỏi truy cập, thay đổi hoặc xóa trái phép; log có dữ liệu nhạy cảm cũng cần giới hạn người xem và xuất bản.
+Do not let users overwrite old votes to rewrite history. Changing or retracting decisions should be represented as new events under clear rules. Evidence stores must be protected against unauthorized access, tampering, or deletion; logs with sensitive data also need view and export controls.
 
-Đo lường có thể theo dõi thời gian chờ từng vị trí, tỷ lệ hết hạn, yêu cầu sửa lại, số lần tự duyệt bị chặn và thời gian xác nhận thu hồi. Không dùng tốc độ duyệt làm thước đo duy nhất, vì nó có thể khuyến khích chấp thuận hình thức.
+Metrics can track wait time per slot, expiration rate, revision-change rate, blocked self-approvals, and revocation confirmation latency. Do not rely solely on approval speed, as it encourages rubber-stamping.
 
-## 14. Những lỗi cần tránh và thực hành áp dụng
+## 14. Mistakes to Avoid and Applied Practice
 
-| Lỗi | Vì sao không đủ? | Điều cần thiết kế |
+| Mistake | Why is it insufficient? | What to design instead |
 |---|---|---|
-| Đếm số sự kiện approve | Retry và tài khoản phụ có thể tăng số đếm | Phiếu còn hiệu lực theo con người, revision và vai trò |
-| Một người đáp ứng hai nhóm | Có hai nhãn nhưng chỉ một người | Gán các vị trí cho người khác nhau |
-| Loại trừ người gửi nhưng quên người thụ hưởng | Yêu cầu gửi thay vẫn có thể tự duyệt | Kiểm tra riêng cả hai danh tính |
-| Giữ phiếu khi request đổi quyền | Người duyệt chưa xem phạm vi mới | Ràng buộc revision và xử lý thay đổi |
-| Hết thời gian thì tự duyệt | Không có quyết định thực sự | Chờ, hết hạn hoặc ngoại lệ được quy định |
-| Đạt quorum là lập tức báo truy cập thành công | Grant hoặc tích hợp thực thi có thể lỗi | Tách quyết định, cấp grant và kích hoạt |
-| Rút phiếu chỉ đổi giao diện | Grant hoặc phiên có thể vẫn dùng được | Quy tắc tác động và xác nhận ở điểm thực thi |
-| Cho đọc secret như mở phiên | Secret có thể tiếp tục được dùng ngoài broker | Xét tiết lộ, vòng đời credential và consumer |
-| Hai người duyệt nên bỏ giới hạn quyền | Quyết định không hạn chế được khả năng trên đích | Thực thi least privilege, thời hạn và bằng chứng |
+| Counting approve events | Retries and secondary accounts inflate counts | Valid votes bound by human, revision, and role |
+| One person filling two groups | Two labels but only one human | Assign slots to distinct people |
+| Excluding requester while forgetting beneficiary | On-behalf-of requests still permit self-approval | Check both identities separately |
+| Keeping votes after privilege edits | Approvers never reviewed new scope | Bind revisions and handle changes |
+| Auto-approving on timeout | No real decision occurred | Wait, expire, or use defined exceptions |
+| Reporting access active upon quorum | Grant or target provisioning may fail | Separate decision, grant issuance, and activation |
+| Withdrawing votes only in UI | Grants or sessions may remain usable | Enforce impact rules and confirm at enforcement points |
+| Treating secret reads like session opens | Secrets can still be used outside the broker | Assess disclosure, credential lifecycle, and consumers |
+| Dropping privilege limits because two people approved | Decisions cannot constrain target capabilities | Enforce least privilege, deadlines, and evidence |
 
-Để thực hành, chọn một tác vụ bảo trì trong lab và mô tả chính sách gồm hai vị trí bắt buộc. Tạo danh sách người có tư cách chồng lấn, trong đó có một người giữ cả hai vai trò và một người là chủ thể nhận quyền. Xác định những tổ hợp nào đủ quorum và vì sao.
+To practice, choose a lab maintenance task and define a policy with two required slots. Create an eligible pool with overlapping memberships, including one person holding both roles and one person who is the beneficiary. Determine which combinations achieve quorum and why.
 
-Tiếp theo, mô tả các trường hợp request đổi revision, một người rút phiếu, phiếu cuối đến khi đã hủy và hai phiếu cuối được ghi đồng thời. Với mỗi trường hợp, chỉ rõ có được cấp grant hay không, grant đã tồn tại chịu tác động gì và bằng chứng nào giúp xác nhận kết quả.
+Next, trace scenarios where the request changes revision, one person withdraws a vote, a final vote arrives after cancellation, and two final votes record concurrently. For each case, state whether a grant is created, how existing grants are affected, and what evidence confirms the outcome.
 
-Đầu ra cần thể hiện nhiều hơn một bộ đếm: phải xác định được những con người độc lập nào đã chấp thuận đúng nội dung, bằng thẩm quyền nào, trong thời hạn nào, và quyết định đó được chuyển thành quyền có kiểm soát ra sao.
+Outputs should show more than a counter: they must identify which independent humans approved the exact content, under which authority, within what timeframe, and how that decision became controlled privilege.

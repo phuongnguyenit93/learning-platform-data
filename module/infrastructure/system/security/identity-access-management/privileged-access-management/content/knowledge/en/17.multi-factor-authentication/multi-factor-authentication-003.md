@@ -1,216 +1,216 @@
-# Phishing-resistant MFA
+# Phishing-Resistant MFA
 
-## 1. Chống phishing phải là thuộc tính của giao thức
+## 1. Phishing Resistance Must Be a Property of the Protocol
 
-Trong quản lý truy cập đặc quyền (PAM), một lần đăng nhập thành công có thể dẫn tới khả năng mở phiên quản trị, sử dụng credential trong vault hoặc cấp quyền tạm trên hạ tầng nhạy cảm. Vì vậy, cần xét không chỉ việc người dùng đã thực hiện MFA, mà cả cách giao thức ngăn một bên giả mạo lấy được bằng chứng xác thực có thể dùng tại dịch vụ thật.
+In privileged access management (PAM), a single successful sign-in can lead to opening administrative sessions, using credentials in a vault, or granting temporary permissions on sensitive infrastructure. Therefore, it is necessary to examine not only whether the user performed MFA, but also how the protocol prevents a spoofed party from obtaining authentication evidence usable against the real service.
 
-Theo NIST, phishing resistance là khả năng giao thức bảo vệ bí mật và đầu ra xác thực hợp lệ khỏi bên xác minh giả mạo mà không phụ thuộc vào sự cảnh giác của người dùng. Mã OTP nhập thủ công không được coi là phishing-resistant vì có thể bị chuyển tiếp sang lần xác thực khác. [NIST SP 800-63B-4, Phishing Resistance](https://pages.nist.gov/800-63-4/sp800-63b.html#phishing-resistance)
+According to NIST, phishing resistance is the ability of a protocol to protect secrets and valid authentication outputs from an impersonated verifier without relying on user vigilance. Manually entered OTP codes are not considered phishing-resistant because they can be relayed to another authentication attempt. [NIST SP 800-63B-4, Phishing Resistance](https://pages.nist.gov/800-63-4/sp800-63b.html#phishing-resistance)
 
-Trong bối cảnh PAM, câu hỏi thiết kế là:
+In the PAM context, the design question is:
 
-> Nếu người quản trị bị dẫn tới một trang giả, cơ chế nào ngăn bằng chứng họ tạo ở đó được dùng để đăng nhập vào hệ thống thật?
+> If an administrator is led to a spoofed page, what mechanism prevents the evidence they generate there from being used to sign in to the real system?
 
-Đây là yêu cầu khác với việc dùng mật khẩu mạnh, mã dùng một lần hoặc thêm một màn hình xác nhận. Những biện pháp đó có thể hữu ích trong các mô hình rủi ro riêng, nhưng nhãn “MFA” không đủ để kết luận giao thức chống phishing.
+This is a different requirement from using strong passwords, one-time codes, or adding another confirmation screen. Those measures can be useful in their own threat models, but the label "MFA" is not enough to conclude a protocol is phishing-resistant.
 
-Bài học thuộc chương MFA, tập trung vào xác thực con người trước khi sử dụng quyền đặc biệt. Phần thiết kế PAM bên dưới là mô hình tham khảo để kết hợp xác thực với least privilege, JIT/JEA, vault, giám sát phiên và thu hồi quyền; không phải cấu hình cho một sản phẩm cụ thể.
+This lesson belongs to the MFA chapter and focuses on human authentication before using special privileges. The PAM design sections below serve as a reference model for combining authentication with least privilege, JIT/JEA, vaulting, session monitoring, and revocation; they are not configuration for a specific product.
 
-## 2. Vì sao thêm một bước xác nhận vẫn có thể chưa đủ?
+## 2. Why Adding Another Verification Step May Still Be Insufficient
 
-Hãy phân biệt hai tình huống:
+Distinguish two scenarios:
 
-| Tình huống | Câu hỏi bảo vệ |
+| Scenario | Protection Question |
 |---|---|
-| Kẻ tấn công biết mật khẩu nhưng không có yếu tố bổ sung | Cần gì để ngăn đăng nhập chỉ bằng mật khẩu bị lộ? |
-| Người dùng đang tương tác với một dịch vụ giả mạo | Bằng chứng xác thực có bị dùng thay họ tại dịch vụ thật không? |
+| Attacker knows the password but lacks the additional factor | What is needed to block sign-in using only the exposed password? |
+| User is interacting with a spoofed service | Can the authentication evidence be used on their behalf at the real service? |
 
-Một mã có thời hạn ngắn làm giảm thời gian sử dụng, nhưng không tự ràng buộc mã với đúng dịch vụ nhận. Tương tự, một thông báo xác nhận thông thường có thể bị người dùng chấp nhận ngoài ý định nếu không có cơ chế giao thức phù hợp.
+A short-lived code reduces the window of use, but it does not inherently bind the code to the right receiving service. Similarly, an ordinary confirmation prompt can be unintentionally approved by a user without appropriate protocol mechanisms.
 
-Đối với PAM, việc đánh giá nên đi theo từng phương thức và cấu hình thực tế:
+For PAM, evaluation should follow each actual method and configuration:
 
-- Phương thức nào được dùng để vào IdP hoặc PAM?
-- Bằng chứng được ràng buộc với bên xác minh nào?
-- Có thể chuyển sang phương thức yếu hơn trên cùng đường truy cập không?
-- Thêm, thay hoặc khôi phục yếu tố xác thực được bảo vệ ra sao?
-- Sau xác thực, phiên và quyền được kiểm soát bằng cách nào?
+- Which method is used to enter the IdP or PAM?
+- Which verifier is the evidence bound to?
+- Can the user fall back to a weaker method on the same access path?
+- How are adding, replacing, or recovering authentication factors protected?
+- After authentication, how are sessions and permissions controlled?
 
-Không nên đánh giá một chương trình MFA chỉ theo số người đã đăng ký một thiết bị. Một người có khóa tốt nhưng vẫn được phép dùng đường đăng nhập cũ cho cùng quyền quản trị có thể chưa được bảo vệ theo mục tiêu của chính sách.
+An MFA program should not be evaluated solely by how many users have enrolled a device. A user who holds a good key yet is still allowed to use an older login path for the same administrative privilege may not yet be protected according to policy goals.
 
-Cũng cần phân biệt chống phát lại với chống phishing. Ngăn dùng lại một thông điệp cũ không tự chứng minh bằng chứng không thể bị chuyển tiếp trong thời gian còn hợp lệ.
+Replay resistance must also be distinguished from phishing resistance. Preventing reuse of an old message does not prove the evidence cannot be relayed in real time while still valid.
 
-## 3. WebAuthn bảo vệ mối quan hệ với dịch vụ như thế nào?
+## 3. How WebAuthn Protects the Relationship with the Service
 
-WebAuthn sử dụng credential khóa công khai có phạm vi theo relying party (RP). Dịch vụ lưu public key; quá trình xác thực tạo bằng chứng bằng private key tương ứng. RP kiểm tra challenge, origin, RP ID và chữ ký theo giao thức. Một trang ở miền giả không mặc nhiên được sử dụng credential của RP thật. [W3C WebAuthn — Relying Party Operations](https://www.w3.org/TR/webauthn-3/#sctn-rp-operations)
+WebAuthn uses public-key credentials scoped to a relying party (RP). The service stores the public key; authentication produces evidence using the corresponding private key. The RP verifies the challenge, origin, RP ID, and signature per the protocol. A site on a spoofed domain cannot implicitly use the credential of the real RP. [W3C WebAuthn — Relying Party Operations](https://www.w3.org/TR/webauthn-3/#sctn-rp-operations)
 
-Ba khái niệm cần hiểu:
+Three concepts to understand:
 
-| Khái niệm | Ý nghĩa trong thiết kế |
+| Concept | Meaning in Design |
 |---|---|
-| RP | Dịch vụ thực hiện giao thức WebAuthn và xác minh credential |
-| Authenticator | Thành phần tạo hoặc sử dụng credential để đáp ứng xác thực |
-| Browser/client | Thành phần trung gian thực hiện WebAuthn trong ngữ cảnh dịch vụ |
+| RP | Service executing the WebAuthn protocol and verifying credentials |
+| Authenticator | Component creating or using credentials to satisfy authentication |
+| Browser/client | Intermediary component executing WebAuthn within the service context |
 
-Nếu PAM đăng nhập thông qua IdP, IdP có thể là RP của WebAuthn. PAM khi đó nhận kết quả từ IdP qua giao thức federation. Không nên diễn giải rằng credential được tạo cho IdP tự trở thành credential đăng ký trực tiếp tại mọi ứng dụng PAM.
+If PAM signs in through an IdP, the IdP may act as the WebAuthn RP. PAM then receives the outcome from the IdP via a federation protocol. A credential created for the IdP should not be interpreted as automatically enrolled directly at every PAM application.
 
-Một luồng xác thực minh họa:
+An illustrative authentication flow:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người quản trị
+    participant U as Administrator
     participant B as Browser
     participant A as Authenticator
     participant I as IdP / WebAuthn RP
     participant P as PAM
-    U->>P: Đề nghị vào đường quản trị
-    P->>I: Yêu cầu xác thực theo chính sách
-    I->>B: Challenge và tùy chọn xác thực
-    B->>A: Yêu cầu dùng credential phù hợp
-    A->>U: Tương tác xác minh theo phương thức
+    U->>P: Request entry to admin path
+    P->>I: Request authentication per policy
+    I->>B: Challenge and authentication options
+    B->>A: Request use of matching credential
+    A->>U: Verification interaction per method
     A-->>B: Assertion
-    B->>I: Gửi assertion
-    I->>I: Xác minh giao thức và chính sách
-    I-->>P: Kết quả federation được bảo vệ
-    P->>P: Kiểm tra bằng chứng và quyền hiện hành
+    B->>I: Send assertion
+    I->>I: Verify protocol and policy
+    I-->>P: Protected federation result
+    P->>P: Verify evidence and current permissions
 ```
 
-Trong luồng WebAuthn, assertion được ký bằng private key của credential đã đăng ký; máy chủ đối chiếu với public key lưu trước đó. Challenge và thông tin RP tham gia vào việc xác minh lần xác thực. [Yubico — WebAuthn Client Authentication](https://developers.yubico.com/WebAuthn/WebAuthn_Developer_Guide/WebAuthn_Client_Authentication.html)
+In the WebAuthn flow, the assertion is signed with the private key of the registered credential; the server checks it against the previously stored public key. The challenge and RP details participate in verifying that authentication attempt. [Yubico — WebAuthn Client Authentication](https://developers.yubico.com/WebAuthn/WebAuthn_Developer_Guide/WebAuthn_Client_Authentication.html)
 
-Với PAM, suy luận thiết kế từ cơ chế này là phải bảo vệ cả nơi xác thực lẫn đường truyền kết quả tới điểm cấp quyền. Một phép kiểm tra tốt ở IdP không bù được việc PAM chấp nhận bằng chứng giả hoặc bỏ qua điều kiện bắt buộc.
+For PAM, the design implication of this mechanism is that both the authentication point and the transport of the outcome to the authorization point must be protected. A solid check at the IdP cannot compensate for PAM accepting forged evidence or skipping mandatory conditions.
 
-## 4. Chạm khóa khác với xác minh người dùng
+## 4. Touching a Key Differs from User Verification
 
-WebAuthn phân biệt:
+WebAuthn distinguishes:
 
-- **User presence — UP:** có tương tác hiện diện, chẳng hạn chạm vào authenticator.
-- **User verification — UV:** authenticator xác minh người dùng bằng cơ chế như PIN hoặc sinh trắc học.
+- **User presence — UP:** an interaction showing presence, such as touching the authenticator.
+- **User verification — UV:** the authenticator verifies the user using a mechanism such as a PIN or biometrics.
 
-Chạm khóa không tự có nghĩa đã kiểm tra PIN hoặc sinh trắc học. Khi chính sách cần UV, phải yêu cầu và xác minh kết quả tương ứng. [Yubico — User Presence vs User Verification](https://developers.yubico.com/WebAuthn/WebAuthn_Developer_Guide/User_Presence_vs_User_Verification.html)
+Touching a key does not automatically mean a PIN or biometric was checked. When policy requires UV, it must request and verify the corresponding result. [Yubico — User Presence vs User Verification](https://developers.yubico.com/WebAuthn/WebAuthn_Developer_Guide/User_Presence_vs_User_Verification.html)
 
-Điều này ảnh hưởng trực tiếp tới cách gọi một luồng là MFA:
+This directly impacts whether a flow can be called MFA:
 
-| Cách triển khai | Điều cần xem xét |
+| Implementation | Consideration |
 |---|---|
-| Mật khẩu và khóa bảo mật | Có hai loại yếu tố phù hợp và giao thức thực sự đáp ứng chính sách không? |
-| Credential mật mã được mở bằng PIN hoặc sinh trắc học | Có bằng chứng UV được xác minh theo cơ chế được chấp nhận không? |
-| Chỉ chạm một khóa không yêu cầu UV | Không được tự suy ra đã có thêm yếu tố xác minh người dùng |
-| Hai lần chạm cùng một khóa | Không tự tạo thành hai yếu tố độc lập |
+| Password and security key | Are there two appropriate factor types and does the protocol actually satisfy policy? |
+| Cryptographic credential unlocked by PIN or biometrics | Is there UV evidence verified via an accepted mechanism? |
+| Touch-only key without requiring UV | Cannot infer that an additional user verification factor occurred |
+| Two touches on the same key | Does not automatically create two independent factors |
 
-Đối với luồng PAM minh họa trong bài, tổ chức chọn yêu cầu credential chống phishing cùng UV cho việc kích hoạt quyền quản trị nhạy cảm. Đây là lựa chọn chính sách của mô hình, không phải tuyên bố mọi triển khai đều phải dùng đúng một trải nghiệm giao diện.
+For the PAM flow illustrated in this lesson, the organization chooses to require a phishing-resistant credential with UV for activating sensitive administrative privileges. That is a policy choice of the model, not a claim that every deployment must use the exact same UI experience.
 
-Cấu hình ở client chỉ là một phần. Máy chủ phải kiểm tra kết quả được bảo vệ trong giao thức. Không tin một trường như `user_verified: true` do giao diện tự gửi.
+Client-side configuration is only part of it. The server must verify the protected result within the protocol. Do not trust a field like `user_verified: true` submitted directly by the UI.
 
-Một authenticator dùng chung cho nhiều người cũng không tự tạo danh tính cá nhân có thể truy vết. Tổ chức vẫn cần quản lý người sở hữu, tài khoản liên kết và trách nhiệm khi sử dụng.
+An authenticator shared among multiple people also does not establish traceable individual identity. The organization must still manage ownership, linked accounts, and accountability for usage.
 
-## 5. Passkey, khóa bảo mật và thuộc tính lưu trữ
+## 5. Passkeys, Security Keys, and Storage Properties
 
-Passkey là credential FIDO cho xác thực không dùng mật khẩu. Passkey có thể được đồng bộ giữa thiết bị hoặc gắn với một thiết bị. Người dùng có thể mở việc sử dụng credential bằng PIN hay sinh trắc học tại thiết bị; dữ liệu sinh trắc học không được gửi cho website như một mật khẩu. [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/)
+A passkey is a FIDO credential for passwordless authentication. Passkeys can be synced across devices or bound to a single device. Users can unlock credential usage via PIN or biometrics on the device; biometric data is not sent to websites like a password. [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/)
 
-Khi chọn phương thức cho PAM, cần đánh giá nhiều thuộc tính thay vì chỉ chọn theo tên:
+When selecting a method for PAM, evaluate multiple properties rather than selecting by name alone:
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Property | Question to Answer |
 |---|---|
-| Nơi giữ credential | Credential nằm ở authenticator, nền tảng hay hệ thống đồng bộ nào? |
-| Khả năng xuất hoặc đồng bộ | Có thể xuất hiện trên thiết bị khác theo cơ chế nào? |
-| UV | Cơ chế xác minh nào được chấp nhận và kiểm tra ra sao? |
-| Đăng ký | Ai được thêm credential vào tài khoản đặc quyền? |
-| Khôi phục | Mất thiết bị thì người dùng lấy lại quyền bằng đường nào? |
-| Quản lý tổ chức | Có thể kiểm kê, thu hồi và hỗ trợ vòng đời không? |
-| Khả năng sử dụng | Có đáp ứng máy trạm quản trị và kênh truy cập thực tế không? |
+| Where credential is held | Is the credential in an authenticator, platform, or sync system? |
+| Exportability or sync | By what mechanism can it appear on another device? |
+| UV | Which verification mechanisms are accepted and how are they checked? |
+| Enrollment | Who is permitted to add credentials to privileged accounts? |
+| Recovery | If a device is lost, by what path does the user regain access? |
+| Organizational management | Can it be inventoried, revoked, and lifecycle-managed? |
+| Usability | Does it work with admin workstations and actual access channels? |
 
-Hai lựa chọn đều có thể chống phishing ở lớp giao thức nhưng có mô hình lưu trữ và khôi phục khác nhau. Ví dụ, credential được đồng bộ làm phát sinh nhu cầu đánh giá tài khoản và hệ thống đồng bộ liên quan; credential gắn thiết bị cần kế hoạch dự phòng khi mất thiết bị.
+Two options may both resist phishing at the protocol layer yet have different storage and recovery models. For instance, a synced credential introduces the need to evaluate the associated sync account and system; a device-bound credential requires a fallback plan for lost devices.
 
-Không suy ra rằng mọi thiết bị có cổng USB đều dùng một giao thức chống phishing, hoặc một passkey bất kỳ tự đáp ứng mọi yêu cầu về khóa không xuất được. Nếu đặt mục tiêu theo một mức bảo đảm xác thực cụ thể, phải đánh giá đầy đủ tiêu chí của mức đó, không chỉ tên công nghệ.
+Do not assume every device with a USB port uses a phishing-resistant protocol, or that any arbitrary passkey satisfies all requirements for non-exportable keys. When targeting a specific authentication assurance level, evaluate every criterion of that level rather than only the technology name.
 
-Đối với tài khoản đặc quyền mạnh, một chính sách có thể giới hạn loại authenticator và cơ chế lưu trữ được phép. Hệ thống cần có căn cứ kỹ thuật để thực thi giới hạn đó. Việc người dùng tự đặt nickname “hardware key” không phải bằng chứng về thuộc tính credential.
+For high-privilege accounts, policy may restrict allowed authenticator types and storage mechanisms. The system needs technical grounds to enforce that restriction. A user naming a key "hardware key" is not evidence of credential properties.
 
-## 6. Đăng ký credential là một thao tác đặc quyền
+## 6. Credential Enrollment Is a Privileged Operation
 
-### 6.1. Đăng ký đúng người, đúng tài khoản
+### 6.1. Right Person, Right Account
 
-Nếu một bên đã chiếm được phiên yếu có thể thêm authenticator của họ vào tài khoản quản trị, họ có thể sử dụng phương thức mạnh để đăng nhập dưới danh tính sai. Chất lượng của bước đăng ký vì vậy là một phần của chất lượng toàn bộ hệ thống.
+If a party who compromised a weak session can add their authenticator to an admin account, they can then use a strong method to sign in under the wrong identity. The quality of the enrollment step is therefore part of the quality of the whole system.
 
-Một mô hình PAM có thể yêu cầu:
+A PAM model can require:
 
-1. Xác minh danh tính và quyền đăng ký cho đúng tài khoản.
-2. Yêu cầu xác thực hiện hành phù hợp trước khi thêm credential.
-3. Áp dụng quy trình cấp ban đầu nếu người dùng chưa có authenticator.
-4. Gắn credential với subject reference có thẩm quyền.
-5. Ghi sự kiện đăng ký, actor và phương thức xác minh đã dùng.
-6. Thông báo qua kênh phù hợp khi tài khoản được thêm credential.
+1. Verifying identity and permission to enroll for the exact account.
+2. Requiring appropriate current authentication before adding a credential.
+3. Applying an initial issuance workflow if the user does not yet have an authenticator.
+4. Binding the credential to an authoritative subject reference.
+5. Logging the enrollment event, actor, and verification method used.
+6. Notifying through an appropriate channel when a credential is added to the account.
 
-Trong triển khai WebAuthn, máy chủ lưu credential record sau khi xác minh đăng ký theo giao thức. Tên hiển thị của một khóa chỉ hỗ trợ người dùng nhận biết, không thay thế kiểm tra đăng ký. [Yubico — WebAuthn Client Registration](https://developers.yubico.com/WebAuthn/WebAuthn_Developer_Guide/WebAuthn_Client_Registration.html)
+In WebAuthn implementations, the server stores a credential record after verifying registration per the protocol. A key's display label only helps users recognize it and does not replace registration verification. [Yubico — WebAuthn Client Registration](https://developers.yubico.com/WebAuthn/WebAuthn_Developer_Guide/WebAuthn_Client_Registration.html)
 
-### 6.2. Attestation không thay thế mọi kiểm tra thiết bị
+### 6.2. Attestation Does Not Replace All Device Checks
 
-Attestation có thể cung cấp thông tin về nguồn gốc hoặc đặc tính authenticator để phục vụ chính sách của RP. Việc sử dụng nó cần dựa trên mô hình tin cậy và cách xác minh phù hợp. [Yubico — Attestation](https://developers.yubico.com/WebAuthn/WebAuthn_Developer_Guide/Attestation.html)
+Attestation can provide information about authenticator provenance or characteristics to support RP policy. Using it requires an appropriate trust model and verification method. [Yubico — Attestation](https://developers.yubico.com/WebAuthn/WebAuthn_Developer_Guide/Attestation.html)
 
-Trong thiết kế PAM, không nên suy ra chỉ từ attestation rằng máy trạm quản trị đang an toàn, người dùng có đúng vai trò hoặc thiết bị đáp ứng mọi điều kiện vận hành. Những câu hỏi đó cần nguồn dữ liệu và kiểm soát riêng.
+In PAM design, do not infer from attestation alone that the admin workstation is secure, the user holds the right role, or the device satisfies all operational conditions. Those questions require separate data sources and controls.
 
-Nếu yêu cầu giới hạn authenticator theo một lớp nhất định, cần xác định bằng chứng nào đủ, trường hợp không có bằng chứng bị xử lý ra sao và ai có quyền sửa chính sách. Không dùng lựa chọn trình bày trên giao diện để thay cho khả năng kiểm chứng.
+If restricting authenticators to a certain class is required, define what evidence suffices, how missing evidence is handled, and who can modify policy. Do not use UI presentation options in place of verifiable enforcement.
 
-### 6.3. Credential dự phòng phải được kiểm kê
+### 6.3. Backup Credentials Must Be Inventoried
 
-Có thể cấp một authenticator dự phòng riêng cho người quản trị. Cần biết nó gắn với ai, đang được bảo quản thế nào, được phép dùng vào lúc nào và cách thu hồi.
+A separate backup authenticator may be issued to an administrator. It must be tracked for who it belongs to, how it is stored, when it may be used, and how it is revoked.
 
-Không biến thiết bị dự phòng thành một khóa chung để nhiều người đăng nhập cùng tài khoản. Một kho dự phòng cũng cần quản lý quyền tiếp cận vật lý hoặc quy trình bàn giao phù hợp, vì thiết bị dự phòng là một đường có thể đưa tới quyền quản trị.
+Do not turn a backup device into a shared key used by multiple people to sign in to the same account. A backup inventory also needs appropriate physical access controls or handover procedures, since a backup device is a path to administrative privileges.
 
-## 7. Xác minh ở máy chủ và truyền mức bảo đảm tới PAM
+## 7. Server-Side Verification and Passing Assurance to PAM
 
-### 7.1. Không chỉ kiểm tra chữ ký
+### 7.1. Not Just Checking the Signature
 
-Khi PAM hoặc IdP trực tiếp làm WebAuthn RP, việc xác minh assertion cần theo toàn bộ quy trình tương ứng, gồm liên kết credential với tài khoản, challenge, ngữ cảnh dịch vụ, chữ ký và điều kiện xác minh người dùng. Có thể dùng thành phần server đã triển khai đúng giao thức thay vì tự ghép một phép kiểm tra chữ ký đơn lẻ. [Yubico — WebAuthn Server Authentication](https://developers.yubico.com/WebAuthn/WebAuthn_Developer_Guide/WebAuthn_Server_Authentication.html)
+When PAM or the IdP acts directly as the WebAuthn RP, assertion verification must follow the complete corresponding procedure, including credential-to-account binding, challenge, service context, signature, and user verification conditions. Use server components that properly implement the protocol rather than piecing together an isolated signature check. [Yubico — WebAuthn Server Authentication](https://developers.yubico.com/WebAuthn/WebAuthn_Developer_Guide/WebAuthn_Server_Authentication.html)
 
-Với một hệ thống PAM tự xây, các quyết định thiết kế còn gồm:
+For a custom-built PAM system, design decisions also include:
 
-- Challenge được cấp cho phiên tương tác và mục đích nào.
-- Hạn xử lý, trạng thái đã dùng và cách chống gửi lại.
-- Cách chọn đúng credential record và subject.
-- Cách xử lý các origin và RP ID được phép.
-- Cách ghi nhận thất bại mà không tiết lộ thông tin tài khoản không cần thiết.
-- Cách cập nhật trạng thái để hai request đồng thời không tạo kết quả ngoài ý định.
+- Which interactive session and purpose the challenge was issued for.
+- Processing expiration, used state, and replay prevention.
+- Selecting the right credential record and subject.
+- Handling allowed origins and RP IDs.
+- Recording failures without leaking unnecessary account details.
+- Updating state so two concurrent requests do not produce unintended outcomes.
 
-Đây không phải danh sách thay thế đặc tả. Một bộ xử lý chỉ xác minh chữ ký nhưng bỏ qua ngữ cảnh có thể chấp nhận một bằng chứng không dành cho lần xác thực đang diễn ra.
+This list does not replace the specification. A handler that verifies a signature while ignoring context could accept evidence not meant for the ongoing authentication attempt.
 
-### 7.2. Khi PAM dùng federation
+### 7.2. When PAM Uses Federation
 
-PAM cần kiểm tra kết quả từ đúng IdP và cho đúng ứng dụng nhận. NIST nêu yêu cầu hạn chế audience và bảo vệ chống replay đối với assertion federation. [NIST SP 800-63C-4 — Assertions](https://pages.nist.gov/800-63-4/sp800-63c.html#assertions)
+PAM must verify results from the right IdP and for the right receiving application. NIST specifies requirements for audience restriction and replay protection on federation assertions. [NIST SP 800-63C-4 — Assertions](https://pages.nist.gov/800-63-4/sp800-63c.html#assertions)
 
-Trong mô hình bài học, hợp đồng tích hợp còn phải làm rõ:
+In this lesson's model, the integration contract must also clarify:
 
-| Dữ liệu | Điều PAM cần hiểu |
+| Data | What PAM Must Understand |
 |---|---|
-| Issuer và subject | Ai xác nhận và danh tính nào được xác nhận? |
-| Audience | Bằng chứng có dành cho PAM này không? |
-| Phương thức hoặc mức bảo đảm | Có đáp ứng lớp xác thực bắt buộc không? |
-| Thời điểm xác thực | Lần xác thực phù hợp diễn ra khi nào? |
-| Thời hạn bằng chứng | Còn được chấp nhận tại thời điểm kiểm tra không? |
-| Ngữ cảnh phiên | Kết quả thuộc đúng lần tương tác đang xử lý không? |
+| Issuer and subject | Who asserts and which identity is asserted? |
+| Audience | Is the evidence intended for this PAM? |
+| Method or assurance level | Does it satisfy the required authentication class? |
+| Authentication timestamp | When did the relevant authentication take place? |
+| Evidence expiration | Is it still accepted at verification time? |
+| Session context | Does the result belong to the exact ongoing interaction? |
 
-Tên claim và ý nghĩa giá trị phụ thuộc giao thức và hợp đồng tích hợp. Không có một chuỗi `mfa` chung đủ để chứng minh mọi thuộc tính chống phishing, UV, độ mới và loại credential.
+Claim names and value meanings depend on the protocol and integration contract. No generic `mfa` string suffices to prove phishing resistance, UV, freshness, and credential type.
 
-Trong thiết kế này, PAM dùng một bảng ánh xạ do quản trị có thẩm quyền kiểm soát. Giá trị chưa biết hoặc thiếu bằng chứng không được tự nâng lên mức mạnh nhất. Nếu cần step-up, PAM yêu cầu IdP thực hiện đúng lớp xác thực và kiểm tra kết quả trả về.
+In this design, PAM uses a mapping table controlled by authorized administrators. Unknown values or missing evidence are never automatically promoted to the highest level. If step-up is needed, PAM asks the IdP to perform the required authentication class and verifies the returned result.
 
-### 7.3. Tách sự kiện xác thực khỏi đăng nhập lại bằng phiên cũ
+### 7.3. Separating Authentication Events from Re-Login via Existing Sessions
 
-Một lần quay lại từ IdP có thể dựa trên SSO đã tồn tại. Một token mới được phát hành cũng không tự chứng minh người dùng vừa xác thực lại bằng phương thức cần thiết.
+Returning from an IdP can rely on an already-existing SSO session. A newly issued token also does not prove the user just reauthenticated using the required method.
 
-Do đó, cần định nghĩa độ mới bằng sự kiện xác thực có ý nghĩa trong hợp đồng tích hợp, không chỉ thời điểm PAM nhận response hoặc cookie được gia hạn. Đây là lựa chọn thực thi quan trọng khi mở quyền JIT.
+Therefore, freshness must be defined by a meaningful authentication event in the integration contract, not merely when PAM received a response or refreshed a cookie. This is a critical enforcement choice when opening JIT privileges.
 
-## 8. Step-up gắn với hành động nhạy cảm
+## 8. Step-Up Bound to Sensitive Operations
 
-Không nhất thiết mọi lượt xem dashboard đều phải yêu cầu thao tác với authenticator mới. Nhưng các hành động như kích hoạt grant production, đọc một secret hoặc sửa chính sách PAM có thể cần bằng chứng mạnh và đủ mới.
+Not every dashboard view needs to require a fresh authenticator interaction. However, actions such as activating a production grant, reading a secret, or modifying PAM policy may need strong and sufficiently fresh evidence.
 
-Một mô hình step-up có thể thực hiện như sau:
+A step-up model can operate as follows:
 
-1. PAM kiểm tra quyền của người dùng đối với hành động đang đề nghị.
-2. PAM xác định phương thức và độ mới cần thiết theo chính sách.
-3. Nếu bằng chứng hiện có chưa đủ, PAM tạo một giao dịch xác thực mới.
-4. Giao dịch được liên kết phía máy chủ với subject, phiên và thao tác chờ xử lý.
-5. Sau xác thực, PAM kiểm tra lại bằng chứng và trạng thái quyền hiện hành.
-6. PAM chỉ cho tiếp tục đúng thao tác phù hợp trong thời hạn quy định.
+1. PAM checks the user's authorization for the proposed action.
+2. PAM determines the required method and freshness per policy.
+3. If existing evidence is insufficient, PAM creates a new authentication transaction.
+4. The transaction is bound server-side to the subject, session, and pending operation.
+5. After authentication, PAM re-verifies the evidence and current authorization state.
+6. PAM allows only the matching operation to proceed within the specified time limit.
 
-Kết quả WebAuthn thông thường không tự là một chữ ký nghiệp vụ xác nhận mọi chi tiết tác vụ. Nếu PAM muốn ràng buộc một lần step-up với request, resource và hành động, ứng dụng phải quản lý quan hệ đó rõ ràng; không mặc định người dùng đã nhìn và duyệt một nội dung giao dịch chỉ vì họ đã xác thực.
+Standard WebAuthn output is not automatically a business signature confirming every task detail. If PAM wants to bind a step-up to a request, resource, and action, the application must manage that relationship explicitly; do not assume the user viewed and approved transaction contents solely because they authenticated.
 
-Một mô tả trạng thái phía máy chủ có thể là:
+A server-side state description might look like:
 
 ```yaml
 step_up_ref: su-maintenance-341
@@ -229,173 +229,173 @@ transaction:
   successful_use_limit: 1
 ```
 
-Đây là dữ liệu giả cho trạng thái ứng dụng, không phải các field chuẩn WebAuthn hoặc cấu hình IdP có thể dùng trực tiếp. Những giá trị này phải được tạo và kiểm tra ở phía có thẩm quyền.
+This is mock data for application state, not standard WebAuthn fields or directly usable IdP configuration. These values must be generated and verified by an authoritative party.
 
-Nếu trong lúc step-up, grant bị thu hồi hoặc request đổi revision, hoàn thành xác thực không khôi phục quyền cũ. Xác thực mạnh chỉ chứng minh điều mà giao thức và chính sách xác thực thực sự đảm bảo; nó không tự tạo quyền.
+If during step-up the grant is revoked or the request changes revision, completing authentication does not restore the previous permission. Strong authentication only proves what the authentication protocol and policy actually guarantee; it does not create authorization on its own.
 
-## 9. Ví dụ: kích hoạt phiên chẩn đoán production
+## 9. Example: Activating a Production Diagnostic Session
 
-### 9.1. Chính sách minh họa
+### 9.1. Illustrative Policy
 
-Một kỹ sư trực ca được cấp grant để đọc trạng thái và log vận hành đã giới hạn trên một máy ứng dụng thanh toán. Tài khoản đích và profile được thiết kế theo JEA; credential được broker sử dụng thông qua vault.
+An on-call engineer is granted permission to read restricted status and operational logs on a payments application host. The target account and profile are designed per JEA; the credential is used by the broker through the vault.
 
-Tổ chức chọn các điều kiện:
+The organization chooses these conditions:
 
-| Điều kiện | Giá trị minh họa |
+| Condition | Illustrative Value |
 |---|---|
-| Chủ thể | Danh tính cá nhân được phép dùng grant |
-| Xác thực lúc kích hoạt | Lớp chống phishing cùng UV đã được xác minh |
-| Độ mới | Không quá 5 phút tại lúc kích hoạt |
-| Thiết bị | Đáp ứng điều kiện quản trị đã quy định |
-| Cửa sổ kích hoạt | 14:00 đến trước 14:10, ngày 26-11-2026, UTC+07:00 |
-| Phiên | Một phiên, tối đa 15 phút |
-| Hạn truy cập tuyệt đối | 14:30 |
-| Kênh và bằng chứng | Qua broker được chỉ định, recording bắt buộc |
-| Secret | Không cho người dùng đọc mật khẩu đích |
+| Subject | Personal identity permitted to use the grant |
+| Authentication at activation | Phishing-resistant class with verified UV |
+| Freshness | No older than 5 minutes at activation time |
+| Device | Meets defined management conditions |
+| Activation window | 14:00 until before 14:10, 2026-11-26, UTC+07:00 |
+| Session | One session, maximum 15 minutes |
+| Absolute access deadline | 14:30 |
+| Channel and evidence | Via designated broker, recording mandatory |
+| Secret | User not permitted to read target password |
 
-Các giới hạn này là quyết định thiết kế trong ví dụ, không phải ngưỡng thời gian bắt buộc của WebAuthn.
+These limits are design decisions in the example, not mandatory WebAuthn time thresholds.
 
-### 9.2. Diễn biến được phép
+### 9.2. Permitted Sequence
 
-Lúc 14:02, kỹ sư hoàn thành xác thực đáp ứng lớp cần thiết. Lúc 14:03, PAM kiểm tra grant, độ mới, subject và các điều kiện khác rồi cho kích hoạt phiên.
+At 14:02, the engineer completes authentication satisfying the required class. At 14:03, PAM verifies the grant, freshness, subject, and other conditions, then allows session activation.
 
-Deadline phiên là 14:18 theo thời lượng 15 phút, trước hạn tuyệt đối 14:30. Việc bằng chứng xác thực vượt 5 phút sau đó không tự có nghĩa phiên phải dừng ở 14:07: trong ví dụ, ngưỡng 5 phút được áp dụng tại lúc kích hoạt. Nếu tổ chức muốn tái xác thực hoặc đánh giá lại trong phiên, phải định nghĩa thêm chính sách đó.
+The session deadline is 14:18 per the 15-minute duration, before the absolute deadline of 14:30. The fact that authentication evidence later exceeds 5 minutes does not automatically mean the session must terminate at 14:07: in this example, the 5-minute threshold applies at activation time. If the organization wants reauthentication or re-evaluation mid-session, that policy must be defined separately.
 
-Broker sử dụng credential đúng phạm vi. PAM ghi liên kết sự kiện xác thực với grant và phiên, nhưng không đưa private key, PIN hoặc token phiên vào audit.
+The broker uses the properly scoped credential. PAM logs the link between the authentication event, grant, and session, without placing private keys, PINs, or session tokens into the audit log.
 
-### 9.3. Những trường hợp cần bị chặn hoặc xử lý riêng
+### 9.3. Cases That Must Be Blocked or Handled Separately
 
-- Người dùng chỉ có bằng chứng chung “đã MFA” nhưng PAM không xác định được lớp cần thiết.
-- Lần xác thực phù hợp đã quá ngưỡng mới tại thời điểm kích hoạt.
-- IdP trả kết quả cho subject khác với người được cấp grant.
-- Grant bị thu hồi trong lúc người dùng đang hoàn thành step-up.
-- Người dùng đề nghị dùng kết quả step-up cho một grant khác ngoài giao dịch cho phép.
-- Recorder bắt buộc không sẵn sàng.
-- Người dùng đòi đọc secret trong khi grant chỉ cho mở phiên.
+- The user only has generic "MFA passed" evidence and PAM cannot determine the required class.
+- The relevant authentication has exceeded the freshness threshold at activation time.
+- The IdP returns a result for a subject different from the grantee.
+- The grant is revoked while the user is completing step-up.
+- The user attempts to use the step-up result for a different grant outside the permitted transaction.
+- The mandatory recorder is unavailable.
+- The user demands to read the secret when the grant only allows opening a session.
 
-Trong mỗi trường hợp, hệ thống cần phản ánh đúng nguyên nhân và luồng xử lý. Không tự đổi sang một đường truy cập rộng hơn để hoàn thành công việc.
+In each case, the system must accurately reflect the cause and handling flow. Do not automatically switch to a broader access path just to finish the task.
 
-## 10. Giới hạn bảo vệ: còn những rủi ro nào?
+## 10. Protection Boundaries: What Risks Remain?
 
-### 10.1. Endpoint và phiên sau đăng nhập
+### 10.1. Endpoints and Post-Login Sessions
 
-Chống phishing ở bước xác thực không đồng nghĩa máy trạm quản trị không bị xâm nhập. Một endpoint bị kiểm soát có thể làm lộ dữ liệu hiển thị hoặc tác động tới công việc sau đăng nhập.
+Phishing resistance at the authentication step does not mean the admin workstation cannot be compromised. A controlled endpoint can expose displayed data or interfere with post-login work.
 
-Vì vậy, thiết kế PAM vẫn cần quản lý máy trạm, bảo vệ phiên, giới hạn quyền và kiểm soát dữ liệu. Không nên cho rằng sở hữu một authenticator tốt làm mọi hoạt động trên endpoint trở nên đáng tin.
+Therefore, PAM design still needs workstation management, session protection, privilege boundaries, and data controls. Possessing a good authenticator must not be assumed to make all endpoint activity trustworthy.
 
-Tương tự, cần bảo vệ cookie, token và kênh duy trì phiên. Nếu một credential đăng nhập khó bị lấy qua trang giả nhưng phiên ứng dụng vẫn có thể bị sử dụng trái phép qua đường khác, tổ chức phải xử lý rủi ro đó tại lớp phiên.
+Similarly, cookies, tokens, and session-maintenance channels must be protected. If a login credential is hard to steal via a fake page yet the application session can still be abused via another path, the organization must address that risk at the session layer.
 
-### 10.2. Người dùng có quyền nhưng thực hiện sai tác vụ
+### 10.2. Authorized Users Performing Wrong Tasks
 
-Một người được xác thực đúng vẫn có thể chọn nhầm tài nguyên, thao tác ngoài quy trình hoặc cố tình lạm dụng quyền. MFA không xác nhận tính đúng đắn của mọi lệnh họ chạy.
+A properly authenticated user can still choose the wrong resource, act outside procedure, or intentionally abuse permissions. MFA does not validate the correctness of every command they execute.
 
-Do đó, cần kết hợp với approval, least privilege, giới hạn khả năng thao tác, cửa sổ JIT, giám sát phiên và đối soát kết quả. Đặc biệt, không dùng thành công MFA làm lý do cấp một shell toàn quyền khi tác vụ chỉ cần chẩn đoán.
+Hence, combine it with approvals, least privilege, action restrictions, JIT windows, session monitoring, and outcome reconciliation. Specifically, do not use MFA success as an excuse to issue a full-privilege shell when a task only requires diagnostics.
 
-### 10.3. Credential đích và đường đi vòng
+### 10.3. Target Credentials and Bypass Paths
 
-Nếu người dùng có thể lấy mật khẩu quản trị và đăng nhập trực tiếp ngoài broker, việc PAM yêu cầu phương thức mạnh tại cổng vào chưa bao phủ đường dùng mật khẩu đó.
+If users can retrieve an administrative password and sign in directly outside the broker, requiring a strong method at the PAM portal does not cover that password-based path.
 
-Cần kiểm kê những đường quản trị thực tế: console, VPN, SSH, RDP, API, hệ thống cloud và các tài khoản cục bộ phù hợp với hạ tầng. Mục tiêu là biết đường nào chịu chính sách, đường nào là ngoại lệ và cách hạn chế quyền ngoài đường được kiểm soát.
+Inventory actual administrative paths: consoles, VPN, SSH, RDP, APIs, cloud systems, and local accounts relevant to the infrastructure. The goal is to know which paths are governed by policy, which are exceptions, and how to restrict privileges outside controlled paths.
 
-Đối với workload, không bắt một dịch vụ không có người tương tác dùng PIN của nhân viên để giả làm MFA. Danh tính workload, credential ngắn hạn và phân quyền dịch vụ là một thiết kế riêng cần tích hợp với PAM phù hợp.
+For workloads, do not force an unattended service to use a staff member's PIN to mimic MFA. Workload identities, short-lived credentials, and service authorization are a separate design that must integrate properly with PAM.
 
-## 11. Khôi phục, mất authenticator và tránh hạ mức bảo vệ
+## 11. Recovery, Lost Authenticators, and Avoiding Protection Downgrades
 
-### 11.1. Recovery là một đường truy cập cần thiết kế
+### 11.1. Recovery Is an Access Path That Must Be Designed
 
-Khi người dùng mất toàn bộ authenticator, hệ thống vẫn cần một cách xử lý có trách nhiệm. Một phương án là đăng ký thêm authenticator dự phòng từ trước; các lựa chọn recovery khác cần được đánh giá theo rủi ro. [Yubico — Account Recovery](https://developers.yubico.com/WebAuthn/WebAuthn_Developer_Guide/Account_Recovery.html)
+When a user loses all authenticators, the system still needs a responsible way to handle it. One option is registering a backup authenticator in advance; other recovery options must be evaluated based on risk. [Yubico — Account Recovery](https://developers.yubico.com/WebAuthn/WebAuthn_Developer_Guide/Account_Recovery.html)
 
-Trong mô hình PAM của bài, có thể tách ba việc:
+In this lesson's PAM model, three tasks can be separated:
 
-| Việc | Phạm vi được xem xét |
+| Task | Scope Considered |
 |---|---|
-| Khôi phục danh tính | Xác minh ai đang đề nghị lấy lại tài khoản |
-| Đăng ký lại authenticator | Cho phép tạo credential mới theo quy trình |
-| Truy cập đặc quyền | Chỉ được kích hoạt khi đáp ứng chính sách quyền và xác thực |
+| Identity recovery | Verify who is requesting to regain the account |
+| Authenticator re-enrollment | Permit creating a new credential per procedure |
+| Privileged access | Activated only when authorization and authentication policies are satisfied |
 
-Không mặc định một mã recovery hoặc một lần helpdesk xác nhận sẽ đồng thời cho phép quản trị production. Phiên dùng để khôi phục có thể bị giới hạn chức năng và chưa được dùng cho thao tác đặc quyền.
+Do not assume a recovery code or a helpdesk verification simultaneously permits production administration. A recovery session may have restricted functionality and not yet be usable for privileged operations.
 
-### 11.2. Không để fallback làm mất mục tiêu chính sách
+### 11.2. Do Not Let Fallbacks Defeat Policy Goals
 
-Nếu cùng tài khoản luôn được chọn “dùng OTP thay thế” để vào mọi quyền production, một tác nhân có thể chọn đường đó thay vì phương thức bắt buộc. Do vậy, fallback cần được định nghĩa theo loại quyền và điều kiện, không chỉ theo tiện lợi.
+If the same account can always select "use OTP instead" to access all production privileges, an actor can choose that path instead of the mandatory method. Therefore, fallbacks must be defined by privilege type and condition, not merely convenience.
 
-Các thay đổi phương thức, reset PIN hoặc thêm thiết bị cần có quy trình phù hợp và bằng chứng. Helpdesk cũng là một bên có khả năng tác động tới quyền đặc biệt; quyền hỗ trợ khôi phục cần được kiểm soát.
+Method changes, PIN resets, or adding devices require appropriate workflows and evidence. Helpdesk is also a party capable of impacting special privileges; recovery support permissions must be controlled.
 
-Nếu có break-glass khi IdP hoặc đường MFA không hoạt động, phải là một đường được chuẩn bị với chủ thể, phạm vi, thời hạn, cảnh báo và hậu kiểm rõ ràng. Không tự kích hoạt quyền rộng chỉ vì có lỗi xác thực.
+If break-glass exists when the IdP or MFA path fails, it must be a pre-prepared path with clear subject, scope, time limits, alerting, and post-audit. Do not automatically activate broad privileges simply because of an authentication error.
 
-### 11.3. Thu hồi ở nhiều lớp
+### 11.3. Multi-Layer Revocation
 
-Khi một authenticator bị mất hoặc nghi bị lạm dụng, cần xác định credential record nào chịu ảnh hưởng và bên nào có thẩm quyền vô hiệu hóa. Nếu xác thực ở IdP, quy trình phải tác động tới IdP chứ không chỉ xóa một nhãn thiết bị tại PAM.
+When an authenticator is lost or suspected of abuse, determine which credential records are affected and who has authority to disable them. If authentication happens at the IdP, the procedure must act on the IdP rather than merely deleting a device label in PAM.
 
-Đồng thời, chính sách cần xét phiên IdP, phiên PAM, grant đang chờ kích hoạt và phiên quản trị đang chạy. Xóa một phương thức đăng nhập không tự chứng minh tất cả những đối tượng đó đã kết thúc.
+At the same time, policy must consider IdP sessions, PAM sessions, pending grants, and running administrative sessions. Removing a login method does not automatically prove all those objects have ended.
 
-Với credential có nhiều bản sao theo mô hình đồng bộ, cần hiểu phạm vi thu hồi thực tế. Không giả định vô hiệu hóa một thiết bị tự động loại bỏ mọi bản sao hoặc mọi phiên. Kết quả cần được xác nhận từ những điểm thực thi liên quan.
+For credentials with multiple copies under a sync model, understand the actual revocation scope. Do not assume disabling one device automatically eliminates every copy or every session. Results must be confirmed from the relevant enforcement points.
 
-## 12. Triển khai cho PAM theo phạm vi đo được
+## 12. Deploying to PAM with Measurable Scope
 
-Một lộ trình triển khai có thể bắt đầu từ nhóm quản trị một hệ thống lab hoặc một tập tài nguyên có owner rõ, sau đó mở rộng theo bằng chứng vận hành.
+A rollout roadmap can begin with administrators of a lab system or a resource set with clear owners, then expand based on operational evidence.
 
-### 12.1. Kiểm kê đường xác thực và đường sử dụng quyền
+### 12.1. Inventory Authentication Paths and Privilege Paths
 
-Ghi nhận tài khoản đặc quyền, IdP liên quan, kênh truy cập, loại authenticator được phép, cách recovery và những ứng dụng chưa nhận được ngữ cảnh xác thực cần thiết.
+Document privileged accounts, involved IdPs, access channels, permitted authenticator types, recovery procedures, and applications not yet receiving necessary authentication context.
 
-Không chỉ kiểm kê người có passkey. Cần kiểm kê từng đường có thể đưa họ tới quyền quản trị, gồm đường dự phòng và tài khoản hỗ trợ.
+Do not inventory only users who possess passkeys. Inventory every path that can lead them to administrative privilege, including fallback paths and support accounts.
 
-### 12.2. Định nghĩa chính sách có thể kiểm chứng
+### 12.2. Define Verifiable Policies
 
-Thay cho “bật MFA cho admin”, một mục tiêu rõ hơn có thể là:
+Instead of "enable MFA for admins", a clearer objective can be:
 
-> Mọi lần kích hoạt grant production thuộc profile được chọn phải có bằng chứng xác thực ở lớp đã quy định, đủ mới, từ IdP được tin cậy; grant và phiên vẫn chịu giới hạn riêng.
+> Every activation of a production grant under the selected profile must have authentication evidence at the specified class, sufficiently fresh, from a trusted IdP; grants and sessions remain subject to separate limits.
 
-Chính sách cần nêu cách xử lý thiếu claim, IdP không đáp ứng step-up, người dùng chưa đăng ký đủ phương thức và sự cố dịch vụ. Không có dữ liệu không được coi là đã đáp ứng.
+Policies must state how to handle missing claims, an IdP failing to satisfy step-up, users lacking sufficient enrolled methods, and service outages. Missing data must never be treated as satisfied.
 
-### 12.3. Chuẩn bị vận hành trước khi áp dụng rộng
+### 12.3. Prepare Operations Before Broad Rollout
 
-Cần hướng dẫn đăng ký, sử dụng authenticator dự phòng, báo mất, xử lý recovery và kiểm tra các máy trạm hoặc kênh truy cập cần hỗ trợ. Người quản trị cần hiểu họ được yêu cầu xác thực cho dịch vụ nào và báo cáo những tương tác bất thường bằng cách nào.
+Provide guides for enrollment, backup authenticator usage, loss reporting, recovery handling, and verify workstations or access channels requiring support. Administrators need to understand which services they are expected to authenticate to and how to report unusual interactions.
 
-Đào tạo vẫn hữu ích, nhưng không thay thế thuộc tính giao thức. Mục tiêu là hệ thống bảo vệ đúng ngay cả khi người dùng không nhận ra một trang giả.
+Training remains helpful, yet it does not replace protocol properties. The goal is for the system to protect properly even when users do not spot a fake page.
 
-### 12.4. Đo cả hiệu lực và tính sẵn sàng
+### 12.4. Measure Both Effectiveness and Availability
 
-Có thể theo dõi tỷ lệ kích hoạt thực sự đáp ứng chính sách, các lần bị từ chối do thiếu bằng chứng, số lần sử dụng recovery, sự cố mất thiết bị và thời gian xác nhận thu hồi.
+Track the rate of activations actually meeting policy, denials due to insufficient evidence, frequency of recovery use, device loss incidents, and time to confirm revocation.
 
-Không dùng số lần hiện cửa sổ MFA làm thước đo duy nhất. Một hệ thống hỏi nhiều lần nhưng không kiểm tra đúng ngữ cảnh có thể vẫn không đạt mục tiêu.
+Do not use the number of MFA prompt appearances as the sole metric. A system that prompts often without checking proper context may still fail to achieve its goal.
 
-## 13. Bằng chứng cần lưu
+## 13. Evidence to Retain
 
-Một sự kiện kích hoạt quyền nên liên kết được với:
+A privilege activation event should correlate:
 
-- Subject đã xác minh và bên phát hành kết quả xác thực.
-- Phân loại phương thức theo hợp đồng tích hợp.
-- Thời điểm xác thực và thời điểm PAM đánh giá độ mới.
-- Policy reference, phiên bản và kết quả đánh giá.
-- Giao dịch step-up nếu có.
-- Request, grant, tài nguyên, phiên và actor thực tế.
-- Kết quả cấp, từ chối, hết hạn hoặc thu hồi liên quan.
+- Verified subject and issuer of the authentication result.
+- Method classification per integration contract.
+- Time of authentication and time PAM evaluated freshness.
+- Policy reference, version, and evaluation outcome.
+- Step-up transaction if applicable.
+- Request, grant, resource, session, and actual actor.
+- Related grant, denial, expiration, or revocation outcomes.
 
-Nếu cần lưu credential reference để điều tra, phải giới hạn quyền xem và mục đích sử dụng. Không ghi PIN, private key, mã recovery, cookie phiên hoặc token có thể sử dụng vào log.
+If credential references must be retained for investigation, restrict viewing permissions and purpose of use. Do not log PINs, private keys, recovery codes, session cookies, or usable tokens.
 
-Audit nên phân biệt “xác thực đạt yêu cầu”, “đã cấp quyền” và “đã mở phiên”. Ba sự kiện có thể có kết quả khác nhau. Một xác thực thành công nhưng grant bị thu hồi vẫn phải dẫn tới từ chối sử dụng quyền.
+Audits should distinguish "authentication met requirements", "permission granted", and "session opened". The three events can have different outcomes. A successful authentication whose grant was revoked must still result in denial of privilege use.
 
-Log cũng cần phản ánh phần chưa xác nhận trong thu hồi. Chỉ gửi một lệnh ngắt phiên chưa đủ để ghi rằng mọi truy cập đã kết thúc.
+Logs must also reflect unconfirmed parts of a revocation. Merely sending a session-termination command is not enough to record that all access has ended.
 
-## 14. Thực hành trên môi trường được phép
+## 14. Practicing in an Authorized Environment
 
-Có thể thực hành bằng một RP/IdP lab và một đường PAM thử nghiệm, dùng tài khoản không có quyền production. Các kiểm tra dưới đây tập trung vào hành vi mong muốn, không cần dựng chiến dịch phishing thực tế.
+Practice can be conducted using a lab RP/IdP and a test PAM path with accounts lacking production privileges. The checks below focus on desired behavior without needing to stage an actual phishing campaign.
 
-| Tình huống lab | Kết quả cần xác nhận |
+| Lab Scenario | Result to Verify |
 |---|---|
-| Credential hợp lệ, UV và ngữ cảnh đáp ứng chính sách | Xác thực thành công; cấp quyền vẫn qua kiểm tra riêng |
-| Thiếu UV trong luồng bắt buộc | Không coi bằng chứng là đạt lớp yêu cầu |
-| Challenge cũ hoặc đã dùng | Không tạo một lần sử dụng hợp lệ mới |
-| Ngữ cảnh origin hoặc RP không được chấp nhận | Phép xác minh không thành công |
-| Kết quả federation sai audience hoặc subject | PAM từ chối sử dụng |
-| Bằng chứng mạnh nhưng quá cũ | Yêu cầu step-up hoặc từ chối theo chính sách |
-| Grant bị thu hồi trong lúc xác thực | Không cho kích hoạt grant |
-| Chỉ có phiên recovery | Không tự có quyền production |
-| Một credential bị thu hồi | Không dùng credential đó để xác thực mới; phiên hiện hữu xử lý theo policy |
-| Recorder bắt buộc lỗi | Không tự chuyển sang đường trực tiếp |
+| Valid credential, UV, and context satisfying policy | Authentication succeeds; privilege grant still passes separate checks |
+| Missing UV in a mandatory flow | Evidence is not treated as meeting the required class |
+| Stale or already-used challenge | Does not create a new valid use |
+| Unaccepted origin or RP context | Verification fails |
+| Federation result with wrong audience or subject | PAM rejects usage |
+| Strong but stale evidence | Requires step-up or denies per policy |
+| Grant revoked during authentication | Grant activation is not allowed |
+| Recovery session only | Does not automatically hold production privileges |
+| Credential revoked | That credential cannot perform new authentications; existing sessions handled per policy |
+| Mandatory recorder fails | Does not automatically fall back to a direct path |
 
-Nếu dùng authenticator ảo trong lab, kết quả giúp kiểm tra logic tích hợp nhưng không chứng minh đặc tính phần cứng, bảo quản khóa hay quy trình cấp phát ngoài thực tế.
+If using virtual authenticators in a lab, results verify integration logic but do not prove hardware characteristics, key storage, or real-world issuance workflows.
 
-Đầu ra thực hành nên là một chuỗi bằng chứng từ xác thực tới quyết định cấp quyền và kết quả phiên. Người kiểm tra cần thấy không chỉ “MFA thành công”, mà cả phương thức nào được chấp nhận, ngữ cảnh nào đã được xác minh và quyền thực tế nào được cho phép.
+Practice output should be an evidence chain from authentication to grant decision and session outcome. Reviewers should see not only "MFA succeeded", but also which method was accepted, which context was verified, and which actual permissions were allowed.

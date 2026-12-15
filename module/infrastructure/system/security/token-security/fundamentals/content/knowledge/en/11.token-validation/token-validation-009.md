@@ -1,16 +1,16 @@
-# Kiểm tra client hoặc subject khi cần
+# Client or Subject Validation When Required
 
-## 1. Vấn đề: token hợp lệ chưa đủ để biết *ai* đang được phép làm gì
+## 1. The problem: a valid token is not enough to know *who* is permitted to do what
 
-Một **resource server** (API) nhận access token có chữ ký hợp lệ, issuer đáng tin, audience đúng và chưa hết hạn. API có nên cho phép request ngay không? **Không nhất thiết.** Một số API cần biết thêm:
+A **resource server** (API) receives an access token with a valid signature, trusted issuer, matching audience, and unexpired timestamp. Should the API permit the request immediately? **Not necessarily.** Some APIs also need to know:
 
-- Token được cấp cho **client ứng dụng nào**?
-- Token đại diện cho **người dùng nào** hay chính một **workload/service**?
-- Chủ thể đó có còn tồn tại, đang hoạt động, thuộc đúng tenant hoặc được phép truy cập tài nguyên hiện tại không?
-- Client có thuộc nhóm ứng dụng được phép gọi chức năng nhạy cảm không?
-- Request đang được thực hiện **thay mặt người dùng**, bởi chính dịch vụ, hay qua một chuỗi ủy quyền?
+- Which **client application** was the token issued to?
+- Does the token represent a **user** or a **workload/service** itself?
+- Does that subject still exist, remain active, belong to the right tenant, or hold permission for the current resource?
+- Is the client part of the approved group allowed to call sensitive functionality?
+- Is the request performed **on behalf of a user**, by a service directly, or across a delegation chain?
 
-Giả sử AS cấp access token cho ứng dụng quản lý đơn hàng:
+Suppose the AS issues an access token for an order management application:
 
 ```json
 {
@@ -23,40 +23,40 @@ Giả sử AS cấp access token cho ứng dụng quản lý đơn hàng:
 }
 ```
 
-Orders API có thể yêu cầu:
+The Orders API may require:
 
-1. Token đã được **xác minh** đúng profile và audience.
-2. Client `orders-web` thuộc nhóm client được phép dùng tính năng.
-3. User `user-123` có quyền xem **đơn hàng đang yêu cầu**.
-4. User còn là thành viên tenant và tài khoản chưa bị vô hiệu hóa nếu chính sách yêu cầu kiểm tra trạng thái hiện hành.
+1. The token has been **verified** under the right profile and audience.
+2. Client `orders-web` belongs to the set of clients allowed to use the feature.
+3. User `user-123` is authorized to view the **requested order**.
+4. The user is still a tenant member and the account is not disabled if policy requires checking current status.
 
-Nhưng với một endpoint khác chỉ hiển thị dữ liệu thống kê không gắn người dùng, API có thể **không cần tra cứu hồ sơ user trong database trên mọi request**. Bài toán là **kiểm tra client hoặc subject khi chính sách của API cần**, thay vì mặc định bỏ qua hoặc truy vấn mọi thứ vô điều kiện.
+Yet for another endpoint serving only non-user-specific statistics, the API may **not need to query user records in the database on every request**. The problem is **checking client or subject when the API's policy requires it**, rather than skipping unconditionally or querying everything unconditionally.
 
-> **Nguyên tắc:** Access token có thể chứa danh tính client/chủ thể dưới dạng claims đáng tin *sau khi xác minh token*. Các claims đó cung cấp **ngữ cảnh danh tính**, không tự tạo quyền truy cập. Kiểm tra client hay subject phải xuất phát từ chính sách của endpoint, grant và loại token.
+> **Principle:** An access token can carry client/subject identity as trustworthy claims *after token validation*. Those claims supply **identity context**, not automatic access rights. Client or subject checks must follow endpoint policy, grant, and token type.
 
-Bài thuộc chương **Token validation** của module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`, liên hệ trực tiếp với JWT/opaque token, OAuth 2.0/OIDC, scope, audience, vòng đời phát hành–sử dụng–thu hồi token và kiểm soát việc token bị đánh cắp hoặc phát lại.
+This lesson belongs to the **Token validation** chapter of the `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` module, connecting directly to JWT/opaque tokens, OAuth 2.0/OIDC, scopes, audiences, token issuance–usage–revocation lifecycles, and controls against token theft or replay.
 
-## 2. Phân biệt client, subject, resource owner và actor
+## 2. Distinguishing client, subject, resource owner, and actor
 
-### 2.1. Các vai trò không đồng nghĩa
+### 2.1. Roles are not synonymous
 
-| Khái niệm | Ý nghĩa trong ngữ cảnh OAuth/API | Ví dụ |
+| Concept | Meaning in OAuth/API context | Example |
 | --- | --- | --- |
-| **Client** | Phần mềm yêu cầu/nhận access token và gọi API | `orders-web`, `reporting-job` |
-| **Client ID** | Định danh client do AS cấp/quản lý; thường **không phải bí mật** | `orders-web` |
-| **Subject** (`sub`) | Chủ thể mà token/claim nói đến, theo issuer và profile | `user-123` hoặc một client/workload |
-| **Resource owner** | Bên có khả năng cho phép truy cập protected resource theo mô hình OAuth | Người dùng hoặc bên có thẩm quyền |
-| **Resource server** | API nhận và xác minh access token | Orders API |
-| **Actor** | Bên thực hiện hành động thay mặt một subject trong một mô hình ủy quyền được định nghĩa | Orders Service gọi Payments thay user |
-| **Authorization server** | Bên xác thực client/grant và quyết định cấp token | `https://auth.example.com` |
+| **Client** | Software requesting/receiving access tokens and calling APIs | `orders-web`, `reporting-job` |
+| **Client ID** | Client identifier assigned/managed by the AS; usually **not a secret** | `orders-web` |
+| **Subject** (`sub`) | Entity the token/claim refers to, per issuer and profile | `user-123` or a client/workload |
+| **Resource owner** | Party able to authorize access to a protected resource in the OAuth model | User or authorized party |
+| **Resource server** | API receiving and verifying access tokens | Orders API |
+| **Actor** | Party acting on behalf of a subject within a defined delegation model | Orders Service calling Payments on behalf of user |
+| **Authorization server** | Party authenticating clients/grants and deciding token issuance | `https://auth.example.com` |
 
-**Client không mặc nhiên là subject.** Trong authorization code grant có người dùng, client là ứng dụng còn subject thường đại diện người dùng. Trong client credentials grant, token có thể đại diện cho **chính client/workload**, vì không có đăng nhập người dùng.
+**Client is not implicitly the subject.** In a user-interactive authorization code grant, the client is the app while the subject normally represents the user. In a client credentials grant, the token may represent **the client/workload itself**, because no user login occurred.
 
-**Subject không tự đồng nghĩa “tài khoản người dùng hiện hành”.** Giá trị `sub` chỉ mang ý nghĩa theo issuer và loại token. Để ánh xạ sang user nội bộ, API cần một hợp đồng nhận diện đáng tin.
+**Subject does not automatically mean "active user account."** The `sub` value carries meaning only relative to its issuer and token type. To map it to an internal user, the API needs a trusted identity contract.
 
-### 2.2. Mẫu hai token khác nhau
+### 2.2. Examples of two different tokens
 
-**Token có ngữ cảnh người dùng:**
+**Token with user context:**
 
 ```json
 {
@@ -69,7 +69,7 @@ Bài thuộc chương **Token validation** của module `SECURITY_TOKEN_SECURITY
 }
 ```
 
-**Token cho workload qua client credentials (minh họa):**
+**Token for workload via client credentials (illustrative):**
 
 ```json
 {
@@ -82,69 +82,69 @@ Bài thuộc chương **Token validation** của module `SECURITY_TOKEN_SECURITY
 }
 ```
 
-Trong một số profile, đặc biệt JWT access token theo RFC 9068, giá trị `sub` khi dùng client credentials phản ánh định danh client theo quy định của profile. **Không suy diễn từ việc `sub == client_id` rằng mọi token đều là client credentials**, hoặc ngược lại rằng hai giá trị này luôn phải giống nhau ở mọi grant/profile.
+In certain profiles, notably RFC 9068 JWT access tokens, `sub` under client credentials reflects the client identifier as specified by the profile. **Do not deduce from `sub == client_id` that every token is client credentials**, nor conversely that these two values must always match across all grants/profiles.
 
-Các JSON chỉ là **payload minh họa**, không phải token có chữ ký hợp lệ để sử dụng.
+These JSON snippets are **illustrative payloads only**, not validly signed tokens ready for use.
 
-## 3. Các điều kiện xác minh token phải có trước
+## 3. Token validation prerequisites must come first
 
-**Kiểm tra client/subject không thay cho kiểm tra access token.** Trước khi tin bất kỳ claim nào, API phải thiết lập rằng token đã được phát hành đúng và còn hợp lệ.
+**Checking client/subject does not replace access token validation.** Before trusting any claim, the API must establish that the token was properly issued and remains valid.
 
-Một quy trình thông thường:
+A typical sequence:
 
-1. **Nhận đúng loại credential** ở vị trí phù hợp (ví dụ `Authorization: Bearer`; hoặc DPoP/mTLS với profile ràng buộc bên gửi).
-2. **Xác minh token**: chữ ký và thuật toán/khóa với JWT; hoặc trạng thái qua introspection đáng tin với opaque token.
-3. **Kiểm tra issuer** (`iss`) thuộc nhà phát hành mà API cho phép.
-4. **Kiểm tra audience** (`aud`) chứa đúng định danh của resource server.
-5. **Kiểm tra thời gian** như `exp`, `nbf` theo profile; xử lý thu hồi/trạng thái theo thiết kế.
-6. **Kiểm tra loại token/profile**: access token, không chấp nhận ID token hay refresh token để gọi API.
-7. **Trích client/subject** từ claims hoặc metadata đã được xác minh **theo quy tắc issuer/profile**.
-8. **Áp dụng chính sách endpoint**: scope, client allowlist, user/workload identity, tenant, quyền bản ghi, trạng thái hiện hành.
+1. **Receive the right credential type** in the appropriate location (e.g., `Authorization: Bearer`; or DPoP/mTLS for sender-constrained profiles).
+2. **Verify the token**: signature and allowed algorithm/key for JWTs; or status via trusted introspection for opaque tokens.
+3. **Check issuer** (`iss`) belongs to an API-approved issuer.
+4. **Check audience** (`aud`) contains the exact identifier of the resource server.
+5. **Check timestamps** like `exp`, `nbf` per profile; handle revocation/status per design.
+6. **Check token type/profile**: access token; never accept ID tokens or refresh tokens to call APIs.
+7. **Extract client/subject** from verified claims or metadata **per issuer/profile rules**.
+8. **Enforce endpoint policy**: scope, client allowlist, user/workload identity, tenant, record permissions, and current status.
 
 ```mermaid
 flowchart TD
-    A["Request + access token"] --> B{"Token đúng cú pháp và hợp lệ?"}
-    B -- "Không" --> X401["Từ chối xác thực"]
-    B -- "Có" --> C{"iss, aud, exp, loại token đúng?"}
-    C -- "Không" --> X401
-    C -- "Có" --> D["Tạo ngữ cảnh đã xác minh: client, sub, scope"]
-    D --> E{"Endpoint yêu cầu kiểm tra client?"}
-    E -- "Có" --> F{"Client phù hợp policy?"}
-    F -- "Không" --> X403["Từ chối quyền"]
-    F -- "Có" --> G{"Endpoint cần subject hiện hành?"}
-    E -- "Không" --> G
-    G -- "Có" --> H{"Subject + trạng thái + quyền dữ liệu phù hợp?"}
-    H -- "Không" --> X403
-    H -- "Có" --> I["Thực hiện nghiệp vụ"]
-    G -- "Không" --> I
+    A["Request + access token"] --> B{"Token syntactically and cryptographically valid?"}
+    B -- "No" --> X401["Reject authentication"]
+    B -- "Yes" --> C{"iss, aud, exp, token type valid?"}
+    C -- "No" --> X401
+    C -- "Yes" --> D["Build verified context: client, sub, scope"]
+    D --> E{"Does endpoint require client check?"}
+    E -- "Yes" --> F{"Client matches policy?"}
+    F -- "No" --> X403["Deny authorization"]
+    F -- "Yes" --> G{"Does endpoint need active subject?"}
+    E -- "No" --> G
+    G -- "Yes" --> H{"Subject + status + data permissions pass?"}
+    H -- "No" --> X403
+    H -- "Yes" --> I["Execute business operation"]
+    G -- "No" --> I
 ```
 
-Sơ đồ là **khung tư duy**, không bắt buộc thứ tự hàm trong thư viện. Việc thiếu claim **bắt buộc theo profile** là lỗi validation ngay cả khi endpoint không cần tra cứu thêm user. “Khi cần” chỉ nói đến **những kiểm tra chính sách bổ sung**, không cho phép bỏ qua `iss`, `aud` hoặc claim bắt buộc của token profile.
+This diagram is a **conceptual framework**, not a rigid function order inside libraries. Missing a **profile-mandatory** claim is a validation error even when an endpoint needs no extra user lookup. "When required" refers solely to **additional policy checks**, never permitting skipping `iss`, `aud`, or mandatory token profile claims.
 
-### 3.1. Không dùng claims trước khi verify
+### 3.1. Do not use claims before verification
 
-Dữ liệu payload của JWT ký số thường có thể giải mã Base64url **mà chưa kiểm tra chữ ký**. Vì vậy:
+Payload data in a signed JWT can normally be Base64url-decoded **without verifying the signature**. Thus:
 
 ```text
-Sai:
-  parse JWT -> đọc sub/client_id -> cho phép theo ID
-  -> sau đó mới kiểm tra chữ ký
+Wrong:
+  parse JWT -> read sub/client_id -> permit by ID
+  -> verify signature afterward
 
-Đúng:
+Right:
   verify JWT + issuer + audience + time + token profile
-  -> tạo verified principal context
-  -> quyết định có cần kiểm tra client/subject/ACL hay không
+  -> create verified principal context
+  -> decide whether client/subject/ACL checks are needed
 ```
 
-Không dùng `client_id`, `sub` hoặc `roles` do client gửi trong header/body thay cho claims đã được xác minh.
+Never use `client_id`, `sub`, or `roles` sent by the client in headers/bodies in place of verified claims.
 
-## 4. Khi nào phải kiểm tra **client**?
+## 4. When must the **client** be checked?
 
-### 4.1. Endpoint chỉ cho phép một số ứng dụng
+### 4.1. Endpoints restricted to specific applications
 
-Có API chỉ phục vụ **ứng dụng nội bộ đã được phê duyệt**, dù nhiều client cùng có access token do một AS phát hành.
+Some APIs serve **approved internal applications only**, even though multiple clients hold access tokens from the same AS.
 
-Ví dụ: Orders API có endpoint `POST /orders/bulk-import` chỉ được gọi bởi `warehouse-sync`. Ngoài điều kiện access token hợp lệ và scope thích hợp, policy có thể yêu cầu:
+For example: Orders API has `POST /orders/bulk-import`, callable only by `warehouse-sync`. Beyond a valid access token and matching scope, policy may require:
 
 ```text
 token.client_id == "warehouse-sync"
@@ -152,48 +152,48 @@ AND "orders:bulk-import" in token.scope
 AND token.aud == Orders API
 ```
 
-Nếu token thuộc `orders-web`, API có thể từ chối dù user của client có quyền rộng. Đây là kiểm soát **theo danh tính ứng dụng**, bổ sung cho quyền của subject.
+If the token belongs to `orders-web`, the API can reject it even if the client's user holds broad privileges. This is **application-identity control**, complementing subject permissions.
 
-Tuy nhiên, client ID **không phải mật khẩu**. Việc thấy `client_id = warehouse-sync` trong một token đã được AS ký chỉ cho biết **AS khẳng định token được cấp cho client ấy**. Nó không chứng minh người gọi hiện tại đang sở hữu client secret hay private key, nếu token là **bearer** và có thể đã bị đánh cắp.
+However, a client ID **is not a password**. Seeing `client_id = warehouse-sync` inside an AS-signed token only proves **the AS asserts the token was issued to that client**. It does not prove the current caller holds the client secret or private key if the token is a **bearer** token that could have been stolen.
 
-### 4.2. API của workload/service-to-service
+### 4.2. Workload/service-to-service APIs
 
-Với endpoint vận hành theo client credentials grant, API có thể cần danh tính **workload**:
+For endpoints operating under the client credentials grant, the API may require a **workload** identity:
 
 ```text
 aud:       https://reports-api.example.com
 client_id: nightly-reports
 scope:     reports:generate
-principal: workload, không phải end user
+principal: workload, not end user
 ```
 
-API nên:
+The API should:
 
-- Giới hạn các client/service đã được phép gọi chức năng.
-- Kiểm tra scope dành cho workload.
-- Không tạo một “user giả” có quyền quản trị từ `sub`.
-- Ghi audit với loại principal rõ ràng: **client/workload** thay vì “người dùng”.
-- Nếu cần ràng buộc bên gửi, áp dụng mTLS/DPoP với kiểm tra PoP thực tế.
+- Restrict which clients/services are permitted to invoke the feature.
+- Check workload-specific scopes.
+- Avoid fabricating a "fake user" with admin privileges out of `sub`.
+- Audit with an explicit principal kind: **client/workload** instead of "user."
+- If sender binding is needed, apply mTLS/DPoP with real PoP verification.
 
-**Không kiểm tra “user đã đăng nhập” cho client credentials grant** khi thực sự không tồn tại end-user trong giao thức đó. Một API chỉ dành cho user có thể **từ chối token workload** bằng chính sách token/grant/principal type.
+**Do not check for a "logged-in user" in client credentials grants** where no end user exists in the protocol. A user-only API can **reject workload tokens** by token/grant/principal-type policy.
 
-### 4.3. Ràng buộc client trong nhiều luồng và policy
+### 4.3. Restricting clients across flows and policies
 
-Kiểm tra `client_id` hoặc định danh ứng dụng tương đương thường hữu ích khi:
+Checking `client_id` or equivalent application identity is commonly useful when:
 
-- Endpoint đặc quyền chỉ dành cho client nội bộ.
-- Một resource server phục vụ cả bên thứ ba và first-party clients với quyền khác nhau.
-- Workload multi-tenant cần kiểm soát **client nào** được phép truy cập tenant/resource nào.
-- Token exchange/on-behalf-of yêu cầu xác định actor hoặc client được ủy quyền.
-- Audit cần phân biệt **ứng dụng đã được cấp token** với **chủ thể của token**.
+- Privileged endpoints are restricted to internal clients.
+- One resource server serves both third-party and first-party clients with different privileges.
+- Multi-tenant workloads control **which clients** may access which tenants/resources.
+- Token exchange/on-behalf-of requires identifying the delegated actor or client.
+- Audits must distinguish the **application issued the token** from the **subject of the token**.
 
-**Không mặc định mọi API phải dùng hard-coded `client_id` allowlist.** API công khai cho nhiều ứng dụng có thể dựa trên registration/policy và scope phù hợp. Chính sách cần rõ tại từng endpoint, tránh “thêm check cho có” gây lỗi khi có client hợp lệ mới.
+**Do not assume every API needs a hard-coded `client_id` allowlist.** Public APIs serving many apps may rely on registration/policy and proper scopes. Policies should be explicit per endpoint rather than adding gratuitous checks that break valid new clients.
 
-## 5. Khi nào cần kiểm tra **subject**?
+## 5. When must the **subject** be checked?
 
-### 5.1. Endpoint truy cập dữ liệu của chính người dùng
+### 5.1. Endpoints accessing the user's own data
 
-Ví dụ:
+Example:
 
 ```http
 GET /users/user-123/profile HTTP/1.1
@@ -201,9 +201,9 @@ Host: profile-api.example.com
 Authorization: Bearer <access_token>
 ```
 
-Nếu API thiết kế “chỉ người dùng tự xem hồ sơ”, policy có thể yêu cầu chủ thể đã xác minh tương ứng với hồ sơ đang truy cập.
+If the API is designed so "only the user views their own profile," policy may require the verified subject to match the accessed profile.
 
-Nhưng **không so sánh mù quáng** `path.userId == token.sub` nếu `sub` là định danh bên ngoài, còn `userId` trong path là ID nội bộ. Cần ánh xạ có kiểm soát:
+However, **do not blindly compare** `path.userId == token.sub` if `sub` is an external identifier while `userId` in the path is an internal ID. Perform controlled mapping:
 
 ```text
 principalKey = (verifiedIssuer, verifiedSubject)
@@ -211,37 +211,37 @@ internalUser = trustedIdentityMapping.lookup(principalKey)
 allow only if internalUser.id == requestedProfile.ownerId
 ```
 
-Trong hệ thống có quyền hỗ trợ khách hàng, một nhánh policy khác có thể cho phép nhân viên được ủy quyền xem hồ sơ người khác. Điều này phải được **quy định rõ**, không mặc định `sub` trùng path cho tất cả use cases.
+In systems with customer support roles, another policy branch might allow authorized staff to view other users' profiles. This must be **explicitly specified**, never assuming `sub` matches the path across all use cases.
 
-Với endpoint `GET /me`, API có thể **lấy người dùng từ verified token** và truy vấn bản ghi tương ứng mà không cần client gửi user ID.
+For `GET /me` endpoints, the API can **derive the user from the verified token** and query the corresponding record without requiring the client to supply a user ID.
 
-### 5.2. Tài khoản bị khóa, xóa hoặc mất quyền
+### 5.2. Locked, deleted, or de-privileged accounts
 
-Token có `sub` hợp lệ về mật mã **không đảm bảo** tài khoản còn hoạt động. Sau khi token được cấp, user có thể:
+A token with a cryptographically valid `sub` **does not guarantee** the account remains active. After token issuance, a user may:
 
-- Bị vô hiệu hóa hoặc bị khóa trong quá trình ứng cứu.
-- Rời một tenant hoặc tổ chức.
-- Bị thu hồi role hoặc quyền tài chính.
-- Mất quyền trên tài nguyên cụ thể.
-- Đổi email/số điện thoại hoặc hồ sơ hiển thị.
+- Be disabled or locked during incident response.
+- Leave a tenant or organization.
+- Have roles or financial permissions revoked.
+- Lose access to a specific resource.
+- Change email/phone number or display profile.
 
-Nếu endpoint rủi ro cao cần quyền hiện hành, resource server phải có cách **kiểm tra trạng thái/ACL hiện hành** hoặc nhận tín hiệu thu hồi đáng tin cậy. Access token sống ngắn giảm khoảng thời gian token cũ được dùng, nhưng **không tự cập nhật claims đã ký**.
+If high-risk endpoints require current permissions, the resource server must have a way to **check live status/ACL** or receive trusted revocation signals. Short-lived access tokens shrink how long stale tokens work, yet **never update signed claims automatically**.
 
-### 5.3. Không phải mọi request cần truy vấn user store
+### 5.3. Not every request requires querying the user store
 
-Một API đọc dữ liệu công khai nhưng vẫn yêu cầu token để quản lý quota có thể chỉ cần:
+An API reading public data that still requires tokens for quota tracking may only need to:
 
-- Xác minh token và client/workload chính xác.
-- Kiểm tra audience/scope.
-- Áp dụng quota theo principal/client phù hợp.
+- Verify the token and client/workload accurately.
+- Verify audience/scope.
+- Enforce quota per principal/client appropriately.
 
-Việc tra cứu trạng thái subject động trên mọi request có thể thêm độ trễ và phụ thuộc. Nhưng **nếu chính sách yêu cầu xác minh user còn hoạt động**, không được bỏ bước đó chỉ vì database tạm không truy cập được; xử lý **fail closed** theo chính sách.
+Querying live subject state on every request adds latency and dependencies. Yet **when policy requires verifying an active user**, never skip that step merely because the database is temporarily unreachable; **fail closed** per policy.
 
-## 6. `sub` là định danh theo issuer, không phải chuỗi toàn cục
+## 6. `sub` is an issuer-scoped identifier, not a global string
 
-### 6.1. Không đồng nhất subject từ nhiều issuers
+### 6.1. Do not equate subjects across multiple issuers
 
-Hai AS có thể cùng phát `sub = "123"` cho hai người hoàn toàn khác nhau.
+Two ASs can both issue `sub = "123"` to two completely different people.
 
 ```text
 Issuer A: https://auth-a.example.com
@@ -251,43 +251,43 @@ Issuer B: https://auth-b.example.com
 sub:      123
 ```
 
-Nếu API chỉ lấy `sub` làm khóa toàn cục, nó có thể gắn nhầm hai người. Đối với danh tính OIDC/user, cặp **(`iss`, `sub`)** thường là khóa liên kết an toàn hơn, cùng với ngữ cảnh tenant/realm nếu hệ thống của bạn yêu cầu.
+If an API uses `sub` alone as a global key, it can merge two accounts mistakenly. For OIDC/user identities, the **(`iss`, `sub`)** pair is typically a much safer linking key, alongside tenant/realm context if required by your system.
 
-Token phải được kiểm tra `iss` bằng **giá trị issuer đã cấu hình tin cậy** trước khi tạo khóa danh tính. Không để client gửi issuer tùy ý rồi chọn database hoặc role phù hợp.
+The token's `iss` must be validated against **trusted configured issuers** before forming any identity key. Never let clients send arbitrary issuers to select databases or roles.
 
-### 6.2. Không dùng email làm subject bất biến
+### 6.2. Do not use email as an immutable subject
 
-Email có thể:
+Emails can:
 
-- Thay đổi khi người dùng cập nhật tài khoản.
-- Được tái sử dụng bởi người khác.
-- Không được xác minh hoặc có trạng thái `email_verified` đã cũ.
-- Trùng tên hiển thị hoặc khác cách chuẩn hóa Unicode.
+- Change when users update accounts.
+- Be recycled and assigned to someone else.
+- Be unverified or carry stale `email_verified` status.
+- Collide in display forms or differ under Unicode normalization.
 
-Dùng email làm chỉ dấu hiển thị/liên hệ có thể hợp lý. Dùng email làm khóa phân quyền **không có hợp đồng định danh rõ ràng** có thể gây lẫn tài khoản. Subject từ issuer và identity mapping có thẩm quyền nên là cơ sở cho quyền.
+Using email for display/contact hints can be reasonable. Using email as an authorization key **without an explicit identity contract** risks account confusion. Issuer subjects and authoritative identity mappings should anchor permissions.
 
-### 6.3. Subject dạng pairwise trong OIDC
+### 6.3. Pairwise subjects in OIDC
 
-OIDC có các cách biểu diễn subject nhằm giảm khả năng liên kết người dùng giữa clients, trong đó có **pairwise subject identifiers**. Cùng một người có thể nhận những giá trị `sub` khác nhau tùy sector identifier theo quy tắc OIDC.
+OIDC defines ways to represent subjects that hinder correlating users across clients, including **pairwise subject identifiers**. The same user can receive different `sub` values per sector identifier under OIDC rules.
 
-Vì vậy, một hệ thống nhiều client/issuer không nên tự đoán rằng hai `sub` khác nhau là hai người khác nhau, hoặc hai `sub` giống nhau giữa các issuer là cùng một người. Việc liên kết danh tính phải tuân thủ **mô hình issuer và chính sách identity mapping**, không dựa vào so chuỗi ngẫu nhiên.
+Consequently, a multi-client/multi-issuer system should never assume two different `sub` values are different people, or that identical `sub` values across issuers are the same person. Identity linking must follow **issuer models and identity-mapping policies**, not casual string comparisons.
 
-## 7. Phân biệt `client_id`, `azp` và `aud`
+## 7. Distinguishing `client_id`, `azp`, and `aud`
 
-Ba giá trị này thường xuất hiện gần nhau nhưng có chức năng khác.
+These three fields often appear together yet serve distinct functions.
 
-| Trường | Vai trò điển hình | Không được suy diễn |
+| Field | Typical role | Must not be inferred |
 | --- | --- | --- |
-| `client_id` | Định danh OAuth client được cấp token theo profile/metadata | Không phải secret; không tự chứng minh bên gửi hiện nắm credential |
-| `aud` | Định danh resource server/bên nhận token | Không tự cho biết user/client được phép làm gì |
-| `azp` | Authorized party trong OIDC ID token theo điều kiện OIDC | Không phải cách thay thế `aud` của access token |
-| `sub` | Chủ thể của token theo issuer/profile | Không phải luôn là end-user; không phải ID của mọi client |
+| `client_id` | Identifies OAuth client issued the token per profile/metadata | Not a secret; does not prove the current sender holds credentials |
+| `aud` | Identifies resource server/recipient of token | Does not specify what the user/client is permitted to do |
+| `azp` | Authorized party in OIDC ID tokens under OIDC rules | Not a substitute for access token `aud` |
+| `sub` | Token subject per issuer/profile | Not always an end user; not every client's ID |
 
-**Trong RFC 9068**, JWT access token có ngữ nghĩa profile cho `client_id` cùng các claims bắt buộc khác. API dùng profile này nên xác minh chính xác theo profile thay vì coi `client_id` là một trường tùy tiện do mọi issuer định nghĩa giống nhau.
+**In RFC 9068**, JWT access tokens define profile semantics for `client_id` alongside other mandatory claims. APIs using this profile should validate strictly per profile rather than treating `client_id` as an arbitrary field identically defined by every issuer.
 
-**Trong OpenID Connect**, ID token thường có `aud` chứa **OAuth client ID** và có quy tắc riêng cho `azp`. Resource server **không được** chấp nhận ID token làm access token chỉ vì chữ ký/issuer đúng hoặc vì `aud` chứa một giá trị quen thuộc.
+**In OpenID Connect**, ID tokens typically set `aud` to the **OAuth client ID** and apply specific rules for `azp`. Resource servers **must never** accept an ID token as an access token merely because signature/issuer verify or `aud` holds a recognizable value.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -299,21 +299,21 @@ Ví dụ:
 }
 ```
 
-Đây là ví dụ **ID token hướng tới OIDC client `orders-web`**, không chứng minh token dành cho `https://orders-api.example.com`. Orders API phải áp dụng validator **access token** riêng.
+This is an example **ID token targeted at OIDC client `orders-web`**, not proof the token is meant for `https://orders-api.example.com`. Orders API must enforce its own **access token** validator.
 
-### 7.1. Không xem client ID là bằng chứng xác thực hiện tại
+### 7.1. Do not treat client ID as current client authentication
 
-Tại **token endpoint**, AS có thể xác thực confidential client bằng secret, private-key JWT, mTLS hoặc cơ chế khác theo đăng ký. Kết quả là AS quyết định cấp token cho client đã xác thực.
+At the **token endpoint**, the AS may authenticate a confidential client via secret, private-key JWT, mTLS, or another registered method. As a result, the AS decides to issue a token to the authenticated client.
 
-Tại **resource server**, nếu nhận **bearer access token**, API nhìn thấy claim `client_id` đã được AS xác nhận. Nhưng **token bị sao chép** có thể được trình bởi kẻ khác. Do đó, kiểm tra client ID **không tương đương** việc xác thực lại chính client đang kết nối bằng chứng sở hữu khóa.
+At the **resource server**, upon receiving a **bearer access token**, the API sees the AS-confirmed `client_id` claim. Yet a **copied token** can be presented by someone else. Therefore, checking `client_id` **is not equivalent** to re-authenticating the connecting client via proof of key possession.
 
-Khi threat model đòi giảm khả năng dùng token bị sao chép, cân nhắc **sender-constrained access token** theo DPoP hoặc mTLS và xác minh tại resource server.
+When the threat model requires mitigating copied-token reuse, consider **sender-constrained access tokens** via DPoP or mTLS verified at the resource server.
 
-## 8. JWT và opaque token: tìm client/subject ở đâu?
+## 8. JWT and opaque tokens: where are client/subject found?
 
-### 8.1. JWT access token
+### 8.1. JWT access tokens
 
-Resource server có thể xác minh chữ ký JWT cục bộ rồi đọc claims đã được bảo đảm tính toàn vẹn. Ví dụ:
+A resource server can verify the JWT signature locally and read integrity-protected claims. Example:
 
 ```json
 {
@@ -327,19 +327,19 @@ Resource server có thể xác minh chữ ký JWT cục bộ rồi đọc claims
 }
 ```
 
-API chỉ được dùng `sub` và `client_id` **sau** khi:
+The API may use `sub` and `client_id` **only after**:
 
-- Kiểm tra đúng chữ ký và thuật toán được allowlist.
-- Ràng buộc khóa với issuer tin cậy; không tin nguồn khóa client tự chỉ định.
-- Kiểm tra audience của API và hạn dùng.
-- Kiểm tra access token profile, type và claims bắt buộc.
-- Áp dụng revocation/denylist khi kiến trúc yêu cầu.
+- Verifying signature and allowlisted algorithm.
+- Binding keys to a trusted issuer; never trusting client-specified key sources.
+- Verifying API audience and expiration.
+- Verifying access token profile, type, and mandatory claims.
+- Enforcing revocation/denylist where required by architecture.
 
-**JWT đọc được không có nghĩa dữ liệu đã xác minh.** Decode Base64url chỉ là thao tác biểu diễn. JWT ký số cũng không mã hóa bí mật claims; đừng đưa nhiều dữ liệu cá nhân vào token ngoài nhu cầu.
+**Readable JWTs do not mean verified data.** Base64url decoding is purely a representation step. Signed JWTs also do not encrypt claims; avoid putting unnecessary personal data into tokens.
 
-### 8.2. Opaque access token và introspection
+### 8.2. Opaque access tokens and introspection
 
-Opaque token không có format công khai để API đọc claims. API có thể hỏi AS qua **OAuth 2.0 Token Introspection (RFC 7662)**:
+Opaque tokens have no public format for the API to read claims. The API can query the AS via **OAuth 2.0 Token Introspection (RFC 7662)**:
 
 ```json
 {
@@ -353,53 +353,53 @@ Opaque token không có format công khai để API đọc claims. API có thể
 }
 ```
 
-Một số metadata là tùy chọn theo profile/triển khai. Resource server phải:
+Some metadata fields are optional depending on profile/implementation. The resource server must:
 
-1. Xác thực/bảo vệ kết nối tới introspection endpoint tin cậy theo hợp đồng.
-2. Kiểm tra token `active` trong **ngữ cảnh resource server**.
-3. Kiểm tra issuer/audience và các metadata bắt buộc theo profile.
-4. Chỉ dùng `client_id`/`sub` nếu AS có bảo đảm chúng đúng định danh theo hợp đồng.
-5. Kiểm tra trạng thái/quyền hiện hành nếu endpoint yêu cầu, chú ý TTL và cache.
+1. Authenticate/secure the connection to the trusted introspection endpoint per contract.
+2. Verify the token is `active` in the **resource server's context**.
+3. Check issuer/audience and mandatory profile metadata.
+4. Use `client_id`/`sub` only if the AS guarantees their identity semantics per contract.
+5. Check live status/permissions if required by the endpoint, respecting TTL and cache bounds.
 
-**`active: true` không tự chứng minh client hoặc subject được phép thực hiện mọi hành động.** Đó chỉ là phần của quyết định token đang hoạt động; các thuộc tính ủy quyền vẫn cần xác minh theo policy.
+**`active: true` does not prove the client or subject is allowed to perform every action.** It is only part of determining the token is active; authorization attributes still require policy verification.
 
-### 8.3. JWT không luôn cũ hơn opaque
+### 8.3. JWTs are not always staler than opaque tokens
 
-JWT tự chứa thường có dữ liệu “chụp” tại lúc cấp. Opaque token qua introspection có thể phản ánh trạng thái mới hơn **nếu AS cập nhật kịp thời**. Nhưng introspection có thể bị cache, replica có thể trễ và API có thể bỏ qua policy check.
+Self-contained JWTs capture claims at issuance time. Opaque tokens via introspection can reflect fresher state **if the AS updates promptly**. However, introspection may be cached, replicas may lag, and APIs might skip policy checks.
 
-Vì thế, **độ mới của client/subject status và permissions** phụ thuộc nguồn chính sách, cách đồng bộ và cache — không chỉ định dạng JWT/opaque.
+Hence, **freshness of client/subject status and permissions** depends on policy sources, synchronization, and caching—not solely on JWT vs. opaque format.
 
-## 9. Áp dụng policy theo từng loại endpoint
+## 9. Applying policy by endpoint type
 
-Một API không nên có cùng một điều kiện “user bắt buộc” cho mọi route.
+An API should not impose the exact same "user required" rule on every route.
 
-| Loại route | Ví dụ | Kiểm tra client khi cần | Kiểm tra subject khi cần |
+| Route type | Example | Client check when needed | Subject check when needed |
 | --- | --- | --- | --- |
-| API dữ liệu user tự quản | `GET /me/orders` | Có thể giới hạn client first-party nếu policy yêu cầu | Cần ánh xạ user đã xác minh, membership và quyền dữ liệu |
-| API đối tác | `POST /partner/orders` | Allowlist/đăng ký client đối tác, quota, scope | Có thể không có end-user; kiểm tra workload/tenant |
-| Batch service | `POST /imports/run` | Chỉ `warehouse-sync`/service được phép | Không tự đòi end-user nếu client credentials |
-| Duyệt giao dịch nhạy cảm | `POST /payments/42/approve` | Có thể chỉ client được phê duyệt | User đang hoạt động, quyền hiện hành, giao dịch cụ thể, step-up |
-| Truy cập hồ sơ của user khác | `GET /users/456` | Theo policy | So khớp owner hoặc nhánh hỗ trợ được phép |
-| API đọc không gắn user | `GET /catalog/public` với token | Có thể chỉ cần client/quota | Không nhất thiết truy vấn bảng user |
-| Token endpoint của AS | `POST /token` | **AS** xác thực client/grant theo giao thức | Xác thực/chấp thuận user theo grant khi có |
+| User self-service data API | `GET /me/orders` | Can restrict to first-party clients if policy requires | Needs verified user mapping, membership, and data permissions |
+| Partner API | `POST /partner/orders` | Partner client allowlist/registration, quota, scope | May have no end user; check workload/tenant |
+| Batch service | `POST /imports/run` | Only permitted `warehouse-sync`/service | Never require end user under client credentials |
+| Sensitive transaction approval | `POST /payments/42/approve` | Possibly approved clients only | Active user, live permissions, specific transaction, step-up |
+| Accessing another user's profile | `GET /users/456` | Per policy | Match owner or authorized support path |
+| Non-user-bound read API | `GET /catalog/public` with token | Possibly client/quota only | Not necessarily querying user table |
+| AS token endpoint | `POST /token` | **AS** authenticates client/grant per protocol | Authenticates/consents user per grant when applicable |
 
-**Đừng nhầm** một endpoint chỉ cần kiểm tra client với việc “bỏ hết kiểm tra `sub`”. Nếu profile yêu cầu `sub`, token vẫn phải có cấu trúc và claims đúng. Chỉ là API không cần **thực hiện quyết định quyền theo tài khoản người dùng** cho endpoint đó.
+**Do not confuse** an endpoint needing only client checks with "dropping all `sub` validation." If a profile requires `sub`, the token still must have valid structure and claims. It simply means the API need not **make user-account authorization decisions** for that endpoint.
 
-## 10. Mô hình kết hợp: ai, qua ứng dụng nào, được làm gì, với dữ liệu nào?
+## 10. Combined model: who, via which app, may do what, on which data?
 
-Giả sử hệ thống CRM cho phép nhân viên xử lý khách hàng qua một ứng dụng nội bộ. Quyết định truy cập có thể phụ thuộc đồng thời:
+Suppose a CRM system lets employees manage customers through an internal app. Access decisions may depend simultaneously on:
 
-- **Issuer:** AS đáng tin cậy nào phát token?
-- **Audience:** CRM API có phải resource đích không?
-- **Client:** ứng dụng có được phép gọi route này không?
-- **Subject:** nhân viên nào đang thao tác?
-- **Scope:** access token có được cấp quyền `customers:write` không?
-- **Tenant:** nhân viên thuộc tổ chức nào?
-- **Resource:** khách hàng thuộc tenant nào, trạng thái dữ liệu ra sao?
-- **Current policy:** vai trò/ủy quyền đã bị thu hồi chưa?
-- **Sender constraint:** nếu token yêu cầu DPoP/mTLS, request có proof đúng không?
+- **Issuer:** which trusted AS issued the token?
+- **Audience:** is the CRM API the target resource?
+- **Client:** is the app allowed to call this route?
+- **Subject:** which employee is acting?
+- **Scope:** was the access token granted `customers:write`?
+- **Tenant:** which organization does the employee belong to?
+- **Resource:** which tenant owns the customer, and what is the data state?
+- **Current policy:** have roles/delegations been revoked?
+- **Sender constraint:** if the token requires DPoP/mTLS, does the request carry valid proof?
 
-Có thể mô hình hóa quyết định như sau:
+The decision can be modeled as:
 
 ```text
 allow(request) =
@@ -413,49 +413,49 @@ allow(request) =
     AND senderConstraintSatisfiedIfRequired(request)
 ```
 
-Một `client_id` được allowlist **không** thay thế `scope`. Một `sub` đúng người **không** thay thế quyền trên tài nguyên. Một `scope` đúng hành động **không** thay thế `aud`. Các lớp bảo vệ có chức năng độc lập.
+An allowlisted `client_id` **does not** replace `scope`. The right `sub` **does not** replace resource permissions. The right action `scope` **does not** replace `aud`. Each safeguard serves an independent function.
 
-### 10.1. Hai cấp của quyết định quyền
+### 10.1. Two levels of authorization decisions
 
-**Cấp token/grant:** AS đã cấp token cho client/chủ thể theo grant và policy.
+**Token/grant level:** the AS issued the token to the client/subject under grant and policy.
 
-**Cấp tài nguyên/request:** API đánh giá quyền **ngay khi request được xử lý**. Có thể yêu cầu trạng thái user/client hiện hành, kiểm tra ACL, record ownership, tenant và chính sách nghiệp vụ. Vì client/user có thể mất quyền **sau lúc token được cấp**, claims không phải dữ liệu luôn mới nhất.
+**Resource/request level:** the API evaluates permissions **at the moment the request is processed**. This may require live user/client status, ACL checks, record ownership, tenant, and business rules. Because a client/user can lose rights **after token issuance**, claims are never guaranteed to be up to date.
 
-## 11. OAuth grant ảnh hưởng ý nghĩa client/subject
+## 11. How OAuth grants affect client/subject semantics
 
 ### 11.1. Authorization Code + PKCE
 
-Một client tương tác với user qua AS:
+A client interacts with a user via the AS:
 
-1. Client khởi tạo authorization request theo đăng ký và PKCE.
-2. AS xác thực user, đánh giá grant/consent/policy.
-3. Client đổi authorization code hợp lệ lấy token.
-4. Token có thể mang `sub` người dùng và `client_id` ứng dụng.
-5. API dùng thông tin đã xác minh để áp dụng quyền user **và** giới hạn client khi cần.
+1. Client initiates authorization request per registration and PKCE.
+2. AS authenticates user and evaluates grant/consent/policy.
+3. Client exchanges valid authorization code for tokens.
+4. Token may carry user `sub` and application `client_id`.
+5. API uses verified details to enforce user permissions **and** client restrictions when needed.
 
-**PKCE không thay thế kiểm tra client hay subject ở API**. Nó bảo vệ việc đổi authorization code khỏi một số kiểu tấn công chặn code. Một access token đã cấp vẫn phải được xác minh độc lập khi sử dụng.
+**PKCE does not replace client or subject checks at the API.** It protects authorization code exchange against certain code-interception attacks. Issued access tokens still require independent verification when used.
 
 ### 11.2. Client Credentials
 
-Trong client credentials grant:
+In the client credentials grant:
 
-- AS xác thực và cấp token cho **client/workload** theo policy.
-- Không có user đăng nhập để xác thực theo grant này.
-- API kiểm tra loại principal, client/workload và quyền resource được cấp.
+- The AS authenticates and issues tokens to a **client/workload** per policy.
+- No user logs in to authenticate under this grant.
+- The API checks principal type, client/workload, and granted resource permissions.
 
-Không được tự suy ra “người dùng hiện tại” từ client ID. Nếu API cần thao tác thay mặt user, client credentials đơn thuần có thể **không đủ ngữ cảnh ủy quyền**.
+Never infer a "current user" from a client ID. If an API needs to act on behalf of a user, bare client credentials may **lack sufficient delegation context**.
 
 ### 11.3. Refresh Token
 
-Khi client dùng refresh token xin access token mới, **AS** phải xác minh refresh token, ràng buộc client/grant và chính sách tương ứng. Không được dùng refresh token làm access token trực tiếp tại resource server.
+When a client uses a refresh token to obtain a new access token, the **AS** must verify the refresh token, client/grant binding, and matching policy. Never use a refresh token directly as an access token at a resource server.
 
-API nhận access token mới vẫn phải xác minh `client_id`/`sub` theo profile và chính sách. Thu hồi refresh token **không nhất thiết vô hiệu ngay** mọi access token đã phát hành còn hạn; cần cơ chế thu hồi/trạng thái phù hợp.
+An API receiving the new access token must still validate `client_id`/`sub` per profile and policy. Revoking a refresh token **does not necessarily immediately invalidate** already issued unexpired access tokens; appropriate revocation/status mechanisms are needed.
 
-## 12. Token exchange và ủy quyền nhiều chặng
+## 12. Token exchange and multi-hop delegation
 
-Giả sử người dùng gọi Orders API qua client `orders-web`. Orders API cần gọi Billing API để lấy trạng thái thanh toán.
+Suppose a user calls Orders API via client `orders-web`. Orders API needs to call Billing API for payment status.
 
-Token đầu có thể mang:
+The initial token may carry:
 
 ```json
 {
@@ -467,15 +467,15 @@ Token đầu có thể mang:
 }
 ```
 
-**Không** chuyển nguyên token này tới Billing API nếu audience không chứa Billing. Orders API có thể cần token riêng cho Billing theo grant phù hợp hoặc **OAuth 2.0 Token Exchange (RFC 8693)** nếu AS hỗ trợ.
+**Do not** forward this token verbatim to Billing API if Billing is not in the audience. Orders API may need a dedicated token for Billing under an appropriate grant or **OAuth 2.0 Token Exchange (RFC 8693)** if supported by the AS.
 
-Một token downstream trong mô hình ủy quyền rõ ràng có thể chứa cả:
+A downstream token in an explicit delegation model can carry both:
 
-- **Subject:** user mà hành động được thực hiện thay mặt.
-- **Actor:** service thực sự đang gọi downstream.
+- **Subject:** the user on whose behalf the action is executed.
+- **Actor:** the service actually calling downstream.
 - **Audience:** Billing API.
-- **Scope:** chỉ những quyền cần cho thao tác.
-- **Client context:** định danh client theo quy tắc token exchange/profile được dùng.
+- **Scope:** only the permissions needed for the operation.
+- **Client context:** client identifier per the token exchange/profile rules used.
 
 ```mermaid
 sequenceDiagram
@@ -484,50 +484,50 @@ sequenceDiagram
     participant AS as Authorization Server
     participant B as Billing API
     W->>O: Access token aud=Orders, sub=user-123
-    O->>O: Xác minh token và quyền tại Orders
-    O->>AS: Token exchange (nếu được phép)
-    AS->>AS: Đánh giá actor, subject, resource, delegation
-    AS-->>O: Token mới aud=Billing, quyền hẹp
-    O->>B: Access token downstream
-    B->>B: Xác minh token, subject/actor/client nếu policy yêu cầu
-    B-->>O: Kết quả
+    O->>O: Verify token and permissions at Orders
+    O->>AS: Token exchange (if permitted)
+    AS->>AS: Evaluate actor, subject, resource, delegation
+    AS-->>O: New token aud=Billing, narrow scope
+    O->>B: Downstream access token
+    B->>B: Verify token, subject/actor/client if policy requires
+    B-->>O: Result
 ```
 
-RFC 8693 có khái niệm claim `act` trong những ngữ cảnh phù hợp để biểu diễn actor. **Không tự dùng `act` nếu issuer/profile không hỗ trợ hoặc nếu token chưa được xác minh.** Trường `sub` không đủ để kết luận dịch vụ nào đã gọi thay user. API cần biết chính xác token downstream đại diện cho ai và được cấp bởi chính sách ủy quyền nào.
+RFC 8693 defines the `act` claim in appropriate contexts to represent the actor. **Do not use `act` if the issuer/profile does not support it or if the token is unverified.** `sub` alone cannot tell which service called on the user's behalf. The API must know precisely whom the downstream token represents and under which delegation policy it was issued.
 
-### 12.1. Confused deputy và quyền vượt cấp
+### 12.1. Confused deputy and privilege escalation
 
-Một dịch vụ có nhiều quyền tự thân có thể bị lợi dụng để gọi API khác **nhân danh người dùng** mà không kiểm tra quyền người dùng. Đây là một dạng rủi ro *confused deputy*.
+A service holding broad inherent privileges can be tricked into calling another API **on a user's behalf** without checking the user's permissions. This is a *confused deputy* risk.
 
-Trước khi gọi downstream hoặc chấp nhận token exchange, hệ thống cần hỏi:
+Before calling downstream or accepting token exchange, ask:
 
-- User có thực sự cho phép/được phép hành động?
-- Service/actor được phép đại diện user cho thao tác nào?
-- Token mới có audience và scope giới hạn đúng không?
-- Tính chất actor/subject có được bảo toàn và audit không?
-- Không dùng credential của service để **nâng quyền của user** ngoài chính sách?
+- Did the user actually authorize / hold permission for the action?
+- Which operations is the service/actor permitted to perform on the user's behalf?
+- Does the new token restrict audience and scope properly?
+- Are actor/subject properties preserved and audited?
+- Is a service credential prevented from **elevating user privileges** beyond policy?
 
-Một chuỗi `sub=user-123` do client tự gửi **không phải** bằng chứng ủy quyền thay mặt user.
+A client-supplied `sub=user-123` string **is not** proof of delegation on the user's behalf.
 
-## 13. Sender-constrained token: client claim khác sở hữu khóa
+## 13. Sender-constrained tokens: client claims differ from key possession
 
-**Bearer access token** có thể bị dùng lại nếu kẻ khác lấy được chuỗi token. Đối với endpoint rủi ro cao, kiểm tra `client_id` trong claims không phát hiện được người trình token thực tế có phải client gốc hay không.
+**Bearer access tokens** can be reused if someone steals the token string. For high-risk endpoints, checking `client_id` in claims cannot detect whether the presenter is the original client.
 
-Hai cơ chế thông dụng:
+Two common mechanisms:
 
-| Cơ chế | Bên gửi phải chứng minh | Kiểm tra tại resource server |
+| Mechanism | What the sender must prove | Verification at resource server |
 | --- | --- | --- |
-| **Bearer** | Sở hữu giá trị token | Token, issuer, audience, thời hạn, scope; không có bằng chứng khóa bổ sung |
-| **DPoP** (RFC 9449) | Có private key tương ứng với binding token | Chữ ký proof, `cnf.jkt`, method/URI, `ath`, freshness/replay/nonce |
-| **mTLS certificate-bound token** (RFC 8705) | Có private key của chứng chỉ client được token ràng buộc | Chứng chỉ mTLS thực tế khớp fingerprint `cnf["x5t#S256"]` |
+| **Bearer** | Possession of the token value | Token, issuer, audience, expiration, scope; no extra key proof |
+| **DPoP** (RFC 9449) | Possession of private key matching token binding | Proof signature, `cnf.jkt`, method/URI, `ath`, freshness/replay/nonce |
+| **mTLS certificate-bound token** (RFC 8705) | Possession of private key for bound client certificate | Actual mTLS certificate matches `cnf["x5t#S256"]` fingerprint |
 
-**Client authentication tại AS** và **sender-constraining ở RS** là hai việc liên quan nhưng không đồng nhất. Một confidential client đã chứng minh secret khi đổi token vẫn có thể nhận bearer token. Nếu bearer token lộ, API không thể dựa vào `client_id` để tự kết luận caller hiện tại đang giữ secret.
+**Client authentication at the AS** and **sender constraining at the RS** are related yet distinct. A confidential client that proved its secret during token exchange can still receive a bearer token. If that bearer token leaks, the API cannot rely on `client_id` to conclude the caller holds the secret.
 
-DPoP/mTLS giảm khả năng lợi dụng **token bị sao chép một mình**, không thay thế ACL, scope, audience hay kiểm tra trạng thái subject hiện hành.
+DPoP/mTLS hinder abusing **a copied token alone**, without replacing ACLs, scopes, audience, or active subject checks.
 
-## 14. Pseudo-code kiểm tra client/subject theo chính sách
+## 14. Pseudocode for policy-driven client/subject validation
 
-Ví dụ một Orders API có cả route dành cho user và route dành cho workload. Mọi claim sử dụng sau đây phải lấy từ **ngữ cảnh token đã xác minh**, không từ payload JWT chưa verify hoặc header do caller tự đặt.
+Consider an Orders API with both user routes and workload routes. All claims used below must come from **verified token context**, never from unverified JWT payloads or caller-supplied headers.
 
 ```text
 function authorizeRequest(request, route):
@@ -578,7 +578,7 @@ function authorizeRequest(request, route):
             if verified.clientId not in route.allowedClientIds:
                 return denyForbidden()
 
-        # Không dùng sub đơn lẻ làm ID toàn cục.
+        # Never use bare sub as a global ID.
         identity = trustedIdentityStore.lookup(
             issuer = verified.issuer,
             subject = verified.subject
@@ -602,13 +602,13 @@ function authorizeRequest(request, route):
     return denyForbidden()
 ```
 
-**Lưu ý:** `principal.kind` là thuộc tính **do ứng dụng/AS xác định theo profile và grant đáng tin**, không phải giá trị lấy trực tiếp từ query hoặc payload người dùng tự tạo. Nếu token profile không có cách xác định loại principal đáng tin, API cần thêm hợp đồng từ AS hoặc nguồn chính sách tương ứng — không đoán chỉ từ `sub`.
+**Note:** `principal.kind` is an attribute **determined by the application/AS from trusted profiles and grants**, never read directly from query strings or user-crafted payloads. If a token profile lacks a reliable way to identify principal kind, the API needs an explicit contract from the AS or policy source—never guess from `sub` alone.
 
-Pseudo-code cố ý tách **bằng chứng token hợp lệ** khỏi **chính sách client/subject theo route**. Sản phẩm thực tế cần tích hợp thư viện xác minh, quản lý lỗi, timeout, cache, atomicity và audit đúng với môi trường.
+The pseudocode deliberately separates **valid token evidence** from **route-specific client/subject policies**. Production code must integrate verification libraries, error handling, timeouts, caching, atomicity, and auditing suited to the environment.
 
-### 14.1. Đoạn Java minh họa kiểm tra danh tính đã xác minh
+### 14.1. Java snippet illustrating verified identity checks
 
-Giả sử middleware đã cung cấp một đối tượng `VerifiedAccessToken` **không thể được caller tự dựng từ dữ liệu chưa verify**:
+Assuming middleware supplies a `VerifiedAccessToken` **that cannot be fabricated by callers from unverified data**:
 
 ```java
 import java.util.Set;
@@ -627,7 +627,7 @@ public final class RoutePolicy {
     private static final String ORDERS_AUDIENCE =
             "https://orders-api.example.com";
 
-    // Đây chỉ là policy check SAU khi thư viện xác minh token.
+    // This is ONLY a policy check AFTER the token verification library.
     public static boolean mayStartBulkImport(
             VerifiedAccessToken token
     ) {
@@ -639,56 +639,56 @@ public final class RoutePolicy {
 }
 ```
 
-Đoạn code này **không phải JWT validator đầy đủ**. Nó không kiểm tra chữ ký, `exp`, `nbf`, audience dạng mảng, revocation, binding khóa hoặc tài nguyên. Ở production, dùng **verified token context từ thư viện bảo mật** và policy engine theo profile; không lấy `VerifiedAccessToken` từ một JSON request body.
+This snippet is **not a complete JWT validator**. It does not verify signatures, `exp`, `nbf`, array audiences, revocation, key bindings, or resource permissions. In production, use the **verified token context from your security library** and profile-aligned policy engine; never deserialize `VerifiedAccessToken` from a JSON request body.
 
-## 15. Những kiểm tra không được nhầm sang chỗ khác
+## 15. Checks that must not be misplaced
 
-### 15.1. AS xác thực client; RS đánh giá token và policy
+### 15.1. AS authenticates clients; RS evaluates tokens and policies
 
-**Authorization server** cần xác thực client hoặc kiểm tra ràng buộc client khi cấp/refresh token theo loại client và grant. Đó là trách nhiệm tại **token endpoint**.
+The **Authorization server** authenticates clients or checks client bindings when issuing/refreshing tokens per client type and grant. That responsibility belongs at the **token endpoint**.
 
-**Resource server** nhận access token, xác minh issuer/audience/claims/trạng thái rồi đánh giá quyền. RS **có thể** yêu cầu sender-constrained proof hoặc giới hạn client ID, nhưng không mặc định được phép yêu cầu **client secret** của OAuth client trong mỗi request API.
+The **Resource server** receives access tokens, checks issuer/audience/claims/status, and evaluates permissions. The RS **may** require sender-constrained proofs or restrict client IDs, yet should not routinely demand an OAuth client's **`client_secret`** on every API request.
 
-Không gửi `client_secret` tới Orders API chỉ để “chứng minh client đúng”. Điều này mở rộng nơi phải lưu secret và có thể tạo rủi ro lộ credential.
+Do not send `client_secret` to Orders API just to "prove it is the right client." That expands secret distribution and increases credential exposure risk.
 
-### 15.2. Cần kiểm tra loại token
+### 15.2. Token types must still be checked
 
-Một **ID token** OIDC có thể chứa `sub` người dùng và `aud` là client ID. Nó không trở thành access token chỉ vì API nhận ra `sub`.
+An OIDC **ID token** can contain a user `sub` and client ID `aud`. It does not become an access token merely because the API recognizes `sub`.
 
-Một **refresh token** là credential để xin access token mới tại AS, không phải token cho API nghiệp vụ.
+A **refresh token** is a credential for obtaining new access tokens at the AS, not a business API token.
 
-Một **client assertion** hoặc DPoP proof cũng không phải access token cấp quyền dữ liệu. Mỗi loại phải được xác minh theo profile riêng.
+A **client assertion** or DPoP proof is likewise not an access token granting data access. Each must be verified under its own profile.
 
-### 15.3. Không tự tin một tên client theo ngữ nghĩa bề mặt
+### 15.3. Never trust client names based on surface appearance
 
-Tên `client_id` có thể là giá trị AS cấp, không nhất thiết có cấu trúc hoặc tiền tố tin cậy. Ví dụ `admin-portal` không tự đồng nghĩa client có quyền admin. API cần **registration/policy/allowlist** do server kiểm soát, không dùng các quy tắc như:
+A `client_id` can be an AS-assigned string without guaranteed structure or trustworthy prefixes. For instance, `admin-portal` does not imply admin privileges. The API needs server-controlled **registrations/policies/allowlists**, never rules like:
 
 ```text
-Sai:
+Wrong:
   if client_id.startsWith("internal-"): allowAdmin()
 
-Đúng:
-  verified client_id được đối chiếu với policy tin cậy
+Right:
+  verified client_id matched against trusted policy
   + token scope
   + subject/workload permissions
-  + quyền tài nguyên
+  + resource permissions
 ```
 
-## 16. Xử lý lỗi và không rò rỉ danh tính
+## 16. Error handling without leaking identity
 
-Không nên tiết lộ cho client tùy ý rằng tài khoản `user-123` có tồn tại, thuộc tenant nào hay lý do bị khóa chi tiết. Tách kết quả nội bộ và phản hồi công khai.
+Do not reveal to arbitrary clients whether account `user-123` exists, which tenant it belongs to, or detailed lock reasons. Separate internal results from public responses.
 
-| Tình huống | Phản hồi HTTP thường phù hợp | Lý do |
+| Situation | Typical suitable HTTP response | Reason |
 | --- | --- | --- |
-| Thiếu access token | `401 Unauthorized` và Bearer challenge | Không có thông tin xác thực API |
-| Chữ ký/issuer/audience/token type sai | `401 invalid_token` | Token không hợp lệ cho API |
-| Token hợp lệ nhưng client không thuộc allowlist endpoint | `403 Forbidden` | Chính sách ứng dụng từ chối |
-| Token hợp lệ nhưng thiếu scope | `403 insufficient_scope` với Bearer khi phù hợp | Quyền đã cấp không đủ |
-| Token hợp lệ nhưng user không được xem tài nguyên | `403` hoặc `404` theo chính sách che tồn tại | Quyền bản ghi không đủ |
-| Token hợp lệ, user bị khóa theo policy hiện hành | Từ chối; mã cụ thể theo contract của API | Không cho phép vì trạng thái chủ thể |
-| Không liên lạc được policy store bắt buộc | Từ chối, lỗi dịch vụ `5xx` phù hợp | Không suy ra credential sai khi dependency lỗi |
+| Missing access token | `401 Unauthorized` and Bearer challenge | No API authentication credential |
+| Invalid signature/issuer/audience/token type | `401 invalid_token` | Token invalid for the API |
+| Valid token, client not in endpoint allowlist | `403 Forbidden` | Denied by application policy |
+| Valid token, missing scope | `403 insufficient_scope` with Bearer when appropriate | Granted permissions insufficient |
+| Valid token, user unauthorized for resource | `403` or `404` per existence-hiding policy | Insufficient record permissions |
+| Valid token, user disabled per live policy | Reject; specific code per API contract | Denied due to subject status |
+| Mandatory policy store unreachable | Reject, appropriate `5xx` service error | Never infer bad credentials when a dependency fails |
 
-Phản hồi minh họa khi access token không hợp lệ:
+Illustrative response for an invalid access token:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -696,105 +696,105 @@ WWW-Authenticate: Bearer realm="orders-api", error="invalid_token"
 Cache-Control: no-store
 Content-Type: application/json
 
-{"error":"invalid_token","message":"Thông tin xác thực không hợp lệ."}
+{"error":"invalid_token","message":"Authentication credentials are invalid."}
 ```
 
-Nếu token **hợp lệ nhưng bị chính sách client hoặc subject từ chối**, một phản hồi chung như `403 Forbidden` thường phù hợp hơn việc tiết lộ `"user-123 has been disabled"` hoặc danh sách client nội bộ được phép.
+If a token is **valid yet rejected by client or subject policy**, a generic `403 Forbidden` is usually better than disclosing `"user-123 has been disabled"` or listing allowed internal clients.
 
-Log nội bộ có thể ghi mã nguyên nhân như `client_not_allowed`, `subject_inactive` hoặc `tenant_mismatch` cùng `requestId` và thông tin tối thiểu có kiểm soát. **Không ghi toàn bộ JWT, opaque access token, refresh token, DPoP proof hay client secret**.
+Internal logs may record reason codes like `client_not_allowed`, `subject_inactive`, or `tenant_mismatch` alongside `requestId` and minimal controlled details. **Never log complete JWTs, opaque access tokens, refresh tokens, DPoP proofs, or client secrets.**
 
-## 17. Sai sót triển khai phổ biến
+## 17. Common implementation mistakes
 
-| Sai sót | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Xem `sub` là user ID toàn cục | Trùng danh tính giữa các issuer | Khóa ánh xạ theo `(iss, sub)` và ngữ cảnh cần thiết |
-| Giả định `sub` luôn là người dùng | Client credentials bị hiểu thành user | Mô hình hóa principal type theo profile/grant |
-| Coi `client_id` là bí mật | Nhầm định danh với chứng minh sở hữu khóa | Xác thực client đúng điểm; DPoP/mTLS nếu cần |
-| Không kiểm tra client ở route giới hạn ứng dụng | Client khác cùng issuer/scope có thể gọi | Route-level client policy |
-| Mọi route đều bắt buộc có user | Hỏng luồng workload hoặc phát sinh user giả | Phân biệt user vs service policy |
-| Tin `sub`/`client_id` từ JSON request | Caller tự giả mạo danh tính | Chỉ dùng verified claims/metadata |
-| Coi `scope` đủ để xem mọi bản ghi | Lộ dữ liệu user/tenant khác | Kiểm tra ACL/ownership và trạng thái hiện hành |
-| Kiểm tra client ID trước JWT signature | Cho phép claims không đáng tin tác động policy | Xác minh token trước khi ủy quyền |
-| Chấp nhận ID token vì có `sub` đúng | Confusion giữa token types | Validator access token riêng |
-| Chỉ dùng chữ ký và `exp` mà bỏ `aud` | Token API khác được dùng lại | Kiểm tra audience |
-| Chỉ dựa vào role cũ trong token | User đã bị thu hồi quyền vẫn thao tác | Policy check/version/revocation khi cần |
-| Chỉ kiểm tra `active=true` trong introspection | Bỏ qua client/audience/subject policy | Đánh giá metadata và quyền |
-| Dùng `client_id` để tự chống token theft | Bearer token bị lộ vẫn dùng được | Bảo vệ token và PoP nếu phù hợp |
-| Không phân biệt actor trong delegated token | Workload có thể bị lợi dụng gọi thay user | Token exchange/profile actor, kiểm tra delegation |
-| Policy service lỗi thì cho qua | Fail-open trên dữ liệu nhạy cảm | Fail-closed theo mức yêu cầu |
-| Cache quyền không khóa theo tenant/resource | Quyết định quyền rò sang dữ liệu khác | Cache key đủ principal/tenant/action/resource |
-| Xác minh ở gateway nhưng backend public không kiểm tra | Có thể đi vòng điểm bảo vệ | Bảo vệ tất cả đường truy cập |
+| Treating `sub` as a global user ID | Identity collision across issuers | Key mappings by `(iss, sub)` and required context |
+| Assuming `sub` is always a user | Client credentials misread as users | Model principal types per profile/grant |
+| Treating `client_id` as a secret | Confuses identifier with proof of key possession | Authenticate clients at AS; use DPoP/mTLS if needed |
+| Skipping client checks on app-restricted routes | Other clients with same issuer/scope can call | Route-level client policies |
+| Requiring a user on every route | Breaks workload flows or invents fake users | Separate user vs. service policies |
+| Trusting `sub`/`client_id` from JSON requests | Callers spoof identities | Use only verified claims/metadata |
+| Treating `scope` as access to all records | Leaks other users'/tenants' data | Enforce ACL/ownership and live status |
+| Checking client ID before JWT signature | Lets untrusted claims affect policy | Validate token before authorization |
+| Accepting ID tokens because `sub` matches | Token type confusion | Dedicated access token validator |
+| Checking signature and `exp` while skipping `aud` | Tokens from other APIs replayed | Validate audience |
+| Relying solely on stale roles in tokens | De-privileged users still act | Live policy checks/versioning/revocation when needed |
+| Checking only `active=true` in introspection | Skips client/audience/subject policies | Evaluate metadata and permissions |
+| Relying on `client_id` alone to stop token theft | Stolen bearer tokens still work | Protect tokens and use PoP where appropriate |
+| Not distinguishing actor in delegated tokens | Workloads abused to act as users | Token exchange/actor profiles; verify delegation |
+| Letting policy service errors pass | Fail-open on sensitive data | Fail-closed at required assurance level |
+| Caching permissions without tenant/resource keys | Authorization decisions leak across data | Multi-dimensional cache keys (principal/tenant/action/resource) |
+| Verifying at gateway while backend stays public without checks | Protection boundary bypassed | Protect all access paths |
 
-## 18. Ma trận kiểm thử client và subject validation
+## 18. Client and subject validation test matrix
 
-Giả định Orders API tin issuer `https://auth.example.com`, audience `https://orders-api.example.com`. Một route cho user đọc đơn cần `orders:read` và kiểm tra owner/tenant; route import cho workload cần `orders:bulk-import` và client allowlist `warehouse-sync`.
+Assume Orders API trusts issuer `https://auth.example.com` and audience `https://orders-api.example.com`. A user route to read orders requires `orders:read` plus owner/tenant checks; a workload import route requires `orders:bulk-import` and client allowlist `warehouse-sync`.
 
-| Test | Kết quả kỳ vọng | Bảo đảm |
+| Test | Expected outcome | Guarantee |
 | --- | --- | --- |
-| Token user hợp lệ, đúng issuer/audience/scope, xem đơn của mình | **Cho phép** | Kiểm tra đầy đủ cơ bản |
-| User token đúng nhưng xem đơn người khác không có quyền | **Từ chối** | Subject không thay thế ACL |
-| Hai issuers có cùng `sub` nhưng user khác nhau | Không ánh xạ lẫn | Khóa theo `(iss,sub)` |
-| Subject hợp lệ nhưng tài khoản bị khóa sau phát hành | Từ chối khi endpoint yêu cầu trạng thái hiện hành | Không tin claims luôn mới |
-| Token workload gọi route chỉ cho user | **Từ chối** | Principal type |
-| Token user gọi route chỉ cho workload | **Từ chối** | Principal type |
-| Token của client `warehouse-sync`, scope import, đúng policy | **Cho phép** nếu trạng thái workload hợp lệ | Client allowlist |
-| Token client `orders-web`, scope import nhưng sai client policy | **Từ chối** | Kiểm tra client bổ sung |
-| Token cùng client ID nhưng chữ ký giả | **Từ chối** | Không tin claim chưa verify |
-| Token user hợp lệ nhưng sai `aud` | **Từ chối** | Audience vẫn bắt buộc |
-| Token bị thu hồi/hết hạn | **Từ chối** | Vòng đời token |
-| ID token OIDC có `sub` đúng user | **Từ chối** ở API | Không chấp nhận sai token type |
-| Refresh token dùng làm `Authorization: Bearer` | **Từ chối** | Đúng mục đích token |
-| Opaque token `active=true` nhưng client không được phép | **Từ chối** | Introspection + client policy |
-| Opaque token active, user đã mất tenant | **Từ chối** | Trạng thái subject hiện hành |
-| Token DPoP-bound không có proof, dù client ID đúng | **Từ chối** | Sender-constraining thực tế |
-| Delegated token có subject đúng nhưng actor không được phép | **Từ chối** | Kiểm tra chuỗi ủy quyền |
-| Policy store không sẵn sàng khi kiểm tra bắt buộc | **Fail closed** | Không hạ cấp bảo mật |
-| Cache user A bị dùng nhầm cho user B cùng client | **Không được xảy ra** | Cache key đa chiều |
+| Valid user token, right issuer/audience/scope, reading own order | **Allow** | Basic end-to-end validation |
+| Valid user token reading someone else's order without permission | **Reject** | Subject does not replace ACL |
+| Two issuers sharing `sub` for different users | No cross-mapping | Keyed by `(iss,sub)` |
+| Valid subject locked after issuance | Reject when endpoint requires live status | Do not treat claims as perpetually fresh |
+| Workload token calling user-only route | **Reject** | Principal type |
+| User token calling workload-only route | **Reject** | Principal type |
+| `warehouse-sync` client token, import scope, valid policy | **Allow** if workload status valid | Client allowlist |
+| `orders-web` client token, import scope, fails client policy | **Reject** | Additional client check |
+| Token with matching client ID but forged signature | **Reject** | Never trust unverified claims |
+| Valid user token with wrong `aud` | **Reject** | Audience remains mandatory |
+| Revoked/expired token | **Reject** | Token lifecycle |
+| OIDC ID token with matching user `sub` | **Reject** at API | Never accept wrong token type |
+| Refresh token sent as `Authorization: Bearer` | **Reject** | Proper token purpose |
+| Opaque token `active=true` with disallowed client | **Reject** | Introspection + client policy |
+| Active opaque token, user removed from tenant | **Reject** | Live subject status |
+| DPoP-bound token missing proof despite valid client ID | **Reject** | Real sender constraining |
+| Delegated token with right subject but unauthorized actor | **Reject** | Delegation chain validation |
+| Policy store unavailable during mandatory check | **Fail closed** | No security downgrade |
+| User A cache entry reused for User B on same client | **Must never happen** | Multi-dimensional cache keys |
 
-Đối với hệ thống nhiều gateway/backend, cần test cả **đường trực tiếp tới backend**, token bị tráo giữa routes và thông tin principal truyền qua header nội bộ. Không cho client Internet tự gửi `X-User-Id` hoặc `X-Client-Id` rồi backend coi đó là kết quả xác thực.
+For architectures with gateways and backends, also test **direct backend paths**, tokens swapped across routes, and principal info passed via internal headers. Never allow Internet clients to supply `X-User-Id` or `X-Client-Id` and have the backend accept them as authentication results.
 
-### 18.1. Kiểm thử phân biệt client và subject
+### 18.1. Testing client and subject separation
 
-Một kịch bản tốt:
+A strong test scenario:
 
-1. AS cấp **Token A** cho client `orders-web`, subject `user-123`, scope `orders:read`.
-2. AS cấp **Token B** cho client `partner-app`, **cùng subject `user-123`**, scope `orders:read`.
-3. User tự xem đơn của mình qua route cho phép cả hai clients → **A và B** có thể được phép nếu đúng policy.
-4. Route đặc biệt chỉ cho `orders-web` → **A được phép, B bị từ chối** dù `sub` giống nhau.
-5. Đổi subject sang user khác cùng client → route “chỉ hồ sơ của tôi” phải trả dữ liệu **đúng subject mới**, không cache sai theo client.
-6. Khóa user `user-123` khi token A còn hạn → route yêu cầu trạng thái hiện hành phải từ chối theo mục tiêu thu hồi.
-7. Gửi token giả/chưa verify chứa `client_id=orders-web` → phải bị chặn trước khi đọc policy.
+1. AS issues **Token A** to client `orders-web`, subject `user-123`, scope `orders:read`.
+2. AS issues **Token B** to client `partner-app`, **same subject `user-123`**, scope `orders:read`.
+3. User views own order via a route permitting both clients → **both A and B** may succeed if policy allows.
+4. Restricted route permitting only `orders-web` → **A succeeds, B is rejected** despite identical `sub`.
+5. Switch subject on the same client → "my profile only" route must return **the new subject's data**, never mis-cached by client.
+6. Lock `user-123` while Token A is unexpired → route requiring live status must reject per revocation target.
+7. Send forged/unverified token containing `client_id=orders-web` → blocked before reading policy.
 
-Thử nghiệm bằng **token giả lập** hoặc credential môi trường test. Không đưa access token production vào log CI, ảnh chụp màn hình hoặc issue tracker.
+Test with **synthetic tokens** or test-environment credentials. Never put production access tokens into CI logs, screenshots, or issue trackers.
 
-## 19. Checklist khi thiết kế validation
+## 19. Validation design checklist
 
-1. **Profile:** Token đang dùng là JWT access token, opaque access token, ID token hay refresh token? Validator có phân biệt rõ không?
-2. **Nguồn tin:** Issuer và khóa/introspection endpoint có được cấu hình đáng tin không?
-3. **Cơ sở:** Token đã qua signature/active, `iss`, `aud`, `exp`, `nbf` và ràng buộc profile chưa?
-4. **Client identity:** `client_id` được định nghĩa theo profile nào? Endpoint có thật sự cần client allowlist hoặc client status check không?
-5. **Subject identity:** `sub` đại diện cho user hay workload? Có cơ chế xác định loại principal đáng tin không?
-6. **Ánh xạ:** Với user, có sử dụng đúng issuer+subject và identity mapping thay vì đoán user ID/email không?
-7. **Quyền hiện hành:** Cần kiểm tra tài khoản, nhóm, tenant, ACL hay trạng thái tài nguyên ngay khi request không?
-8. **Ủy quyền:** Nếu có on-behalf-of/token exchange, actor/subject/client được bảo toàn và kiểm tra theo contract không?
-9. **Scope/audience:** Client hoặc subject phù hợp có bị nhầm thành quyền mặc định bất chấp scope/audience không?
-10. **PoP:** Nếu muốn giảm replay khi token bị sao chép, đã chọn sender-constraining và xác minh proof khi sử dụng chưa?
-11. **Độ mới:** TTL, revocation, cache và policy service đáp ứng mục tiêu thời gian ngắt quyền không?
-12. **Lỗi an toàn:** Policy bắt buộc không truy cập được thì từ chối, tránh trả thông tin nhạy cảm ra ngoài?
-13. **Audit:** Log có phân biệt user/client/actor và không lưu bí mật/token không?
-14. **Kiểm thử:** Đã thử các token cùng client khác subject, cùng subject khác client, workload vs user và token sai loại chưa?
+1. **Profile:** Is the token a JWT access token, opaque access token, ID token, or refresh token? Does the validator distinguish them clearly?
+2. **Trust source:** Are issuer and keys/introspection endpoint configured reliably?
+3. **Baseline:** Has the token passed signature/active, `iss`, `aud`, `exp`, `nbf`, and profile constraints?
+4. **Client identity:** How is `client_id` defined in the profile? Does the endpoint genuinely need a client allowlist or client status check?
+5. **Subject identity:** Does `sub` represent a user or a workload? Is there a trusted way to determine principal kind?
+6. **Mapping:** For users, are `(issuer, subject)` and identity mapping used instead of guessing user IDs/emails?
+7. **Live permissions:** Should account status, groups, tenant, ACL, or resource state be checked at request time?
+8. **Delegation:** If using on-behalf-of/token exchange, are actor/subject/client preserved and checked per contract?
+9. **Scope/audience:** Could matching client or subject accidentally grant default access ignoring scope/audience?
+10. **PoP:** To mitigate copied-token replay, are sender constraining and proof verification implemented where used?
+11. **Freshness:** Do TTLs, revocation, caches, and policy services meet permission-revocation timing goals?
+12. **Safe failures:** When mandatory policy checks fail to connect, does the API deny access without leaking sensitive details?
+13. **Audit:** Do logs distinguish user/client/actor while keeping secrets and tokens out?
+14. **Testing:** Have same-client/different-subject, same-subject/different-client, workload vs. user, and wrong-token-type cases been tested?
 
-**Kết luận:** Token validation không dừng ở “JWT có chữ ký đúng” hoặc “opaque token `active=true`”. **Client** xác định ứng dụng/workload đã được AS cấp token; **subject** xác định chủ thể mà token nói đến theo issuer và profile; **actor** có thể cần khi có delegation. Với từng route, API phải quyết định **kiểm tra danh tính client, loại subject, trạng thái hiện hành và quyền tài nguyên nào là bắt buộc**, sau khi đã xác minh đầy đủ token, audience và scope. Điều này vừa tránh bỏ sót ranh giới tin cậy, vừa không ép mọi endpoint vào một mô hình người dùng duy nhất.
+**Conclusion:** Token validation does not stop at "JWT signature is valid" or "opaque token `active=true`." **Client** identifies the application/workload issued the token by the AS; **subject** identifies the entity the token describes per issuer and profile; **actor** may be required when delegation is used. For each route, the API must decide **which client identity, subject type, live status, and resource permission checks are mandatory**, after thoroughly validating the token, audience, and scope. This avoids leaving trust gaps while not forcing every endpoint into a single user-only model.
 
-## Tài liệu chuẩn để tham khảo
+## Standard references
 
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** client, resource owner, grant types, scope và access/refresh token.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** claims `client_id`, `sub`, `aud` và quy tắc xác minh JWT access token.
-- **RFC 7519 — JSON Web Token (JWT):** ngữ nghĩa `iss`, `sub`, `aud`, `exp` và registered claims.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** kiểm tra opaque token và metadata `client_id`, `sub`, `active`.
-- **RFC 8693 — OAuth 2.0 Token Exchange:** subject token, actor token và ngữ cảnh delegation.
-- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** ràng buộc access token với khóa và chống replay.
-- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** xác thực client/certificate-bound access token.
-- **RFC 8725 — JSON Web Token Best Current Practices:** xác minh theo đúng loại token, issuer và audience.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** các biện pháp tăng cường bảo vệ token và client.
-- **OpenID Connect Core:** kiểm tra ID token, `sub`, `aud`, `azp` và pairwise subject identifiers.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** clients, resource owners, grant types, scopes, and access/refresh tokens.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** `client_id`, `sub`, `aud` claims and JWT access token verification rules.
+- **RFC 7519 — JSON Web Token (JWT):** `iss`, `sub`, `aud`, `exp` semantics and registered claims.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** opaque token verification and `client_id`, `sub`, `active` metadata.
+- **RFC 8693 — OAuth 2.0 Token Exchange:** subject tokens, actor tokens, and delegation context.
+- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** binding access tokens to keys and replay protection.
+- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** client authentication and certificate-bound access tokens.
+- **RFC 8725 — JSON Web Token Best Current Practices:** validating by token type, issuer, and audience.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** hardening measures for tokens and clients.
+- **OpenID Connect Core:** ID token validation, `sub`, `aud`, `azp`, and pairwise subject identifiers.

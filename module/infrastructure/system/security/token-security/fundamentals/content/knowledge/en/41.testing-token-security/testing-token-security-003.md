@@ -1,21 +1,21 @@
-# Test issuer mismatch
+# Testing Issuer Mismatch
 
-> **Chương:** Testing token security  
-> **Phạm vi:** Kiểm thử mô hình tin cậy và xác thực access token trong OAuth 2.0/OIDC; phát hiện token có issuer không đúng với authorization server mà resource server đã cấu hình tin cậy.
+> **Chapter:** Testing token security  
+> **Scope:** Testing trust models and access token verification in OAuth 2.0/OIDC; detecting tokens whose issuer does not match the authorization server trusted by the resource server.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích ý nghĩa bảo mật của claim `iss` và lý do resource server phải so khớp nó với issuer đã cấu hình.
-2. Phân biệt issuer mismatch với lỗi chữ ký, sai audience, token hết hạn và thiếu scope.
-3. Viết unit test cho issuer validator và test dùng JWT được ký thật để kiểm tra `JwtDecoder`.
-4. Xác minh request mang token sai issuer bị từ chối trước khi chạy nghiệp vụ.
-5. Thiết kế kiểm thử cho hệ thống có nhiều issuer mà không mở rộng miền tin cậy theo dữ liệu do token không đáng tin cung cấp.
+1. Explain the security meaning of the `iss` claim and why a resource server must match it against a configured issuer.
+2. Distinguish issuer mismatch from signature errors, wrong audience, expired tokens, and missing scope.
+3. Write unit tests for an issuer validator and tests using real signed JWTs to verify `JwtDecoder`.
+4. Verify requests carrying a token with a mismatched issuer are rejected before business logic runs.
+5. Design tests for multi-issuer systems without expanding the trust boundary based on untrusted token-supplied data.
 
-## 1. Issuer là một phần của mô hình tin cậy
+## 1. Issuer Is Part of the Trust Model
 
-Trong JWT, claim `iss` (issuer) xác định bên phát hành token. Ví dụ:
+In a JWT, the `iss` (issuer) claim identifies the party that issued the token. Example:
 
 ~~~json
 {
@@ -27,60 +27,60 @@ Trong JWT, claim `iss` (issuer) xác định bên phát hành token. Ví dụ:
 }
 ~~~
 
-Một resource server có thể được cấu hình chỉ tin token do `https://identity.example.com` phát hành. Khi nhận token, nó phải kiểm tra chữ ký theo khóa thuộc issuer đáng tin cậy và xác minh claim `iss` khớp với issuer đã cấu hình.
+A resource server can be configured to trust only tokens issued by `https://identity.example.com`. Upon receiving a token, it must verify the signature using keys belonging to the trusted issuer and verify that the `iss` claim matches the configured issuer.
 
-**Issuer mismatch** xảy ra khi giá trị `iss` trong token khác với issuer mà resource server chấp nhận. Ví dụ, API chỉ tin `https://identity.example.com` nhưng token khai báo `https://login.attacker.example`. Token phải bị từ chối ở bước xác thực, kể cả khi token chưa hết hạn và có scope phù hợp.
+**Issuer mismatch** occurs when the `iss` value in the token differs from the issuer accepted by the resource server. For example, the API only trusts `https://identity.example.com`, yet the token declares `https://login.attacker.example`. The token must be rejected during authentication, even if it has not expired and carries matching scopes.
 
-Có hai dữ kiện cần kiểm tra riêng:
+Two facts must be verified separately:
 
-- **Nguồn khóa ký đáng tin:** resource server lấy khóa xác minh từ cấu hình/JWKS thuộc issuer được tin cậy. Chữ ký chứng minh token được ký bởi khóa tương ứng.
-- **Issuer claim khớp cấu hình:** claim `iss` trong token phải khớp issuer mong đợi. Chữ ký hợp lệ không thay thế phép kiểm tra này.
+- **Trusted signing key source:** the resource server obtains verification keys from the configuration/JWKS belonging to a trusted issuer. The signature proves the token was signed by the corresponding key.
+- **Issuer claim matches configuration:** the `iss` claim in the token must match the expected issuer. A valid signature does not substitute for this check.
 
-Claim `iss` chỉ là dữ liệu nằm trong token. Một kẻ tấn công có thể tự tạo payload ghi `iss` bằng bất kỳ chuỗi nào. Vì thế, không thể chỉ đọc claim rồi kết luận token đến từ issuer đó.
+The `iss` claim is simply data inside the token. An attacker can craft a payload containing any `iss` string. Therefore, you cannot merely read the claim and conclude the token came from that issuer.
 
-### Chuỗi xác thực access token
+### Access Token Verification Chain
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request có Bearer token"] --> B["Đọc header và xác định thuật toán / key id"]
-    B --> C["Xác minh chữ ký bằng khóa của issuer được cấu hình tin cậy"]
-    C -->|Sai chữ ký / khóa| X["401 Unauthorized"]
-    C -->|Chữ ký hợp lệ| D["Kiểm tra iss khớp issuer mong đợi"]
+    A["HTTP request with Bearer token"] --> B["Read header and determine algorithm / key id"]
+    B --> C["Verify signature with key from configured trusted issuer"]
+    C -->|Invalid signature / key| X["401 Unauthorized"]
+    C -->|Valid signature| D["Check iss matches expected issuer"]
     D -->|Issuer mismatch| X
-    D -->|Khớp| E["Kiểm tra exp, nbf, aud và profile token"]
-    E -->|Không hợp lệ| X
-    E -->|Hợp lệ| F["Tạo Authentication"]
-    F --> G["Kiểm tra scope, role, tenant và quyền tài nguyên"]
-    G -->|Thiếu quyền| H["403 Forbidden"]
-    G -->|Được phép| I["Thực hiện nghiệp vụ"]
+    D -->|Matches| E["Check exp, nbf, aud, and token profile"]
+    E -->|Invalid| X
+    E -->|Valid| F["Create Authentication"]
+    F --> G["Check scope, role, tenant, and resource permissions"]
+    G -->|Insufficient permissions| H["403 Forbidden"]
+    G -->|Allowed| I["Execute business logic"]
 ~~~
 
-Thứ tự thực thi cụ thể có thể phụ thuộc decoder và cấu hình, nhưng các điều kiện bảo mật phải được bảo đảm. Không để request chạy nghiệp vụ trước khi token vượt qua xác thực.
+The exact execution order may depend on the decoder and configuration, but every security condition must be enforced. Never allow a request to run business logic before the token passes authentication.
 
-## 2. Phân biệt issuer mismatch với các lỗi token khác
+## 2. Distinguishing Issuer Mismatch from Other Token Errors
 
-Các lỗi sau đều có thể khiến token bị từ chối, nhưng nguyên nhân và mục tiêu kiểm thử khác nhau:
+The following errors can all cause a token to be rejected, but their causes and testing goals differ:
 
-| Trường hợp | Điều kiện sai | Ý nghĩa |
+| Case | Failing Condition | Meaning |
 | --- | --- | --- |
-| Issuer mismatch | `iss` không khớp issuer được cấu hình | Token không thuộc miền issuer mà API chấp nhận |
-| Signature invalid | Chữ ký không xác minh được bằng khóa tin cậy | Token bị sửa hoặc được ký bằng khóa không được tin |
-| Unknown signing key | `kid` không ánh xạ được tới khóa hợp lệ | Không tìm thấy khóa tương ứng; có thể liên quan xoay vòng khóa hoặc token lạ |
-| Audience mismatch | `aud` không chứa định danh API | Token được phát hành cho resource server khác |
-| Expired token | `exp` đã qua | Token hết thời hạn |
-| Not-before violation | Thời điểm hiện tại trước `nbf` | Token chưa được phép sử dụng |
-| Invalid algorithm/profile | Thuật toán hoặc định dạng không nằm trong chính sách | Token không tuân thủ profile mà API chấp nhận |
-| Missing scope | Token xác thực hợp lệ nhưng thiếu quyền thao tác | Người gọi không được phép thực hiện hành động |
+| Issuer mismatch | `iss` does not match configured issuer | Token does not belong to an issuer domain accepted by the API |
+| Signature invalid | Signature fails verification against trusted key | Token was tampered with or signed with an untrusted key |
+| Unknown signing key | `kid` does not map to a valid key | Matching key not found; may relate to key rotation or an unknown token |
+| Audience mismatch | `aud` does not contain the API identifier | Token was issued for another resource server |
+| Expired token | `exp` is in the past | Token lifetime has ended |
+| Not-before violation | Current time is before `nbf` | Token is not yet valid for use |
+| Invalid algorithm/profile | Algorithm or format violates policy | Token does not comply with the API's accepted profile |
+| Missing scope | Token authenticates validly, but lacks operation permission | Caller is not allowed to perform the action |
 
-Không gộp tất cả thành một test tên “invalid token”. Nếu test issuer mismatch vô tình thất bại vì chữ ký sai, test đó chưa chứng minh issuer validator hoạt động.
+Do not lump all of these into a single test named "invalid token". If an issuer mismatch test accidentally fails due to a bad signature, that test does not prove the issuer validator works.
 
-**Mẹo cô lập lỗi:** tạo một token có chữ ký hợp lệ bằng khóa kiểm thử mà decoder tin cậy, đặt `iss` thành issuer khác rồi xác nhận decoder từ chối do validation. Cách này cô lập phép so khớp issuer. Một test riêng dùng khóa khác để kiểm tra xác minh chữ ký.
+**Failure isolation tip:** create a token validly signed with a test key trusted by the decoder, set `iss` to a different issuer, and confirm the decoder rejects it during validation. This isolates the issuer match check. A separate test uses a different key to test signature verification.
 
-Trong hệ thống thật, issuer khác thường cũng có JWKS/key riêng. Resource server không được lấy khóa từ issuer lạ chỉ vì token tự khai báo `iss` đó.
+In real systems, a different issuer usually also has its own JWKS/keys. The resource server must never fetch keys from an unknown issuer just because the token self-declares that `iss`.
 
-## 3. Cấu hình issuer validation trong Spring Security
+## 3. Configuring Issuer Validation in Spring Security
 
-Nếu dùng Spring Boot Resource Server, có thể cấu hình issuer URI:
+When using Spring Boot Resource Server, you can configure the issuer URI:
 
 ~~~yaml
 spring:
@@ -91,9 +91,9 @@ spring:
           issuer-uri: https://identity.example.com
 ~~~
 
-Với cấu hình Resource Server tiêu chuẩn, Spring Security dùng issuer để khám phá metadata và khóa xác minh theo cơ chế tương ứng, đồng thời cài đặt validation cho issuer và thời hạn token. Trong hệ thống thực tế, endpoint metadata/JWKS phải đến từ hạ tầng identity provider mà tổ chức đã xác minh và cấu hình tin cậy.
+With standard Resource Server configuration, Spring Security uses the issuer to discover metadata and verification keys via the corresponding mechanism, while configuring validation for the issuer and token timestamps. In production systems, metadata/JWKS endpoints must come from identity provider infrastructure verified and configured as trusted by the organization.
 
-Nếu tự tạo `JwtDecoder`, cần gắn validator issuer rõ ràng. Ví dụ:
+If constructing a `JwtDecoder` manually, attach an issuer validator explicitly. For example:
 
 ~~~java
 @Bean
@@ -112,9 +112,9 @@ JwtDecoder jwtDecoder(RSAPublicKey trustedPublicKey) {
 }
 ~~~
 
-`JwtValidators.createDefaultWithIssuer` kết hợp kiểm tra thời gian token với kiểm tra issuer. Nếu ứng dụng dùng validator tùy chỉnh, phải giữ các kiểm tra mặc định cần thiết thay vì vô tình thay thế chúng bằng một validator chỉ kiểm tra một claim.
+`JwtValidators.createDefaultWithIssuer` combines token timestamp validation with issuer validation. If the application uses a custom validator, it must preserve necessary default checks rather than accidentally replacing them with a validator that only checks one claim.
 
-Issuer cần được cấu hình theo đúng hợp đồng của authorization server. Theo quy tắc so sánh issuer của JWT, giá trị là chuỗi có phân biệt chữ hoa/chữ thường. Không tự ý chuẩn hóa URI trong lúc kiểm tra. Các chuỗi sau phải được coi là khác nhau nếu cấu hình/issuer phát hành không quy định chúng tương đương:
+The issuer must be configured to match the authorization server's contract exactly. Under JWT issuer comparison rules, the value is a case-sensitive string. Do not normalize URIs on the fly during validation. The following strings must be treated as distinct unless configuration/the issuing authority defines them as equivalent:
 
 ~~~text
 https://identity.example.com
@@ -123,28 +123,28 @@ http://identity.example.com
 https://identity.example.com/tenant-a
 ~~~
 
-Không bỏ dấu slash cuối, đổi HTTP thành HTTPS, đổi chữ hoa/chữ thường hay thay path để “sửa” claim. Cấu hình issuer phải khớp chính xác với giá trị mà identity provider công bố và phát hành.
+Do not strip trailing slashes, convert HTTP to HTTPS, change letter casing, or alter paths to "fix" the claim. The configured issuer must match the exact value published and issued by the identity provider.
 
-### Kiểm tra audience độc lập
+### Validate Audience Independently
 
-Issuer trả lời câu hỏi “ai phát hành token?”. Audience (`aud`) trả lời “token được phát hành cho resource server nào?”. API orders có thể yêu cầu `aud` chứa `orders-api`.
+Issuer answers "who issued the token?". Audience (`aud`) answers "which resource server was the token issued for?". The orders API may require `aud` to contain `orders-api`.
 
-Một token có issuer hợp lệ nhưng chỉ dành cho `billing-api` vẫn phải bị từ chối tại orders API. Ngược lại, audience đúng cũng không bù được issuer sai. Nên có test riêng cho từng điều kiện để kết quả test chỉ ra chính xác ranh giới tin cậy nào đang được bảo vệ.
+A token with a valid issuer that is only meant for `billing-api` must still be rejected at the orders API. Conversely, a valid audience does not compensate for a wrong issuer. Write separate tests for each condition so test failures pinpoint exactly which trust boundary is protected.
 
-## 4. Viết test với JWT được ký thật
+## 4. Writing Tests with Real Signed JWTs
 
-Một test chỉ dựng đối tượng `Jwt` bằng builder hoặc dùng `jwt()` của Spring Security Test có thể hữu ích khi kiểm tra authorization ở tầng controller. Tuy nhiên, các cách đó thường bỏ qua bước decode token và xác minh chữ ký/issuer trong Resource Server filter chain.
+A test that merely builds a `Jwt` object with a builder or uses Spring Security Test's `jwt()` can be useful for testing controller-layer authorization. However, those approaches typically bypass token decoding and signature/issuer verification in the Resource Server filter chain.
 
-Để kiểm thử issuer validation, hãy tạo JWT có chữ ký bằng khóa RSA kiểm thử và đưa chuỗi compact token trực tiếp vào `JwtDecoder` đang cấu hình. Ví dụ dưới đây dùng Nimbus encoder để ký token trong bộ nhớ; không cần gọi identity provider bên ngoài.
+To test issuer validation, generate a signed JWT using a test RSA key and pass the compact token string directly into the configured `JwtDecoder`. The example below uses the Nimbus encoder to sign tokens in memory; no external identity provider call is needed.
 
-Các dependency kiểm thử thường dùng:
+Common test dependencies:
 
 ~~~gradle
 testImplementation("org.springframework.boot:spring-boot-starter-test")
 testImplementation("org.springframework.security:spring-security-test")
 ~~~
 
-Ví dụ JUnit 5, AssertJ và Spring Security OAuth2 JOSE:
+Example with JUnit 5, AssertJ, and Spring Security OAuth2 JOSE:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -205,8 +205,8 @@ class IssuerMismatchTest {
         RSAKey trustedKey = newTestKey();
         JwtDecoder decoder = decoderFor(trustedKey);
 
-        // Cùng khóa tin cậy để cô lập lỗi issuer claim.
-        // Chữ ký hợp lệ nhưng iss không khớp cấu hình.
+        // Same trusted key to isolate the issuer claim error.
+        // Signature is valid, but iss does not match configuration.
         String token = signedToken(trustedKey, OTHER_ISSUER);
 
         assertThatThrownBy(() -> decoder.decode(token))
@@ -219,7 +219,7 @@ class IssuerMismatchTest {
         RSAKey attackerKey = newTestKey();
         JwtDecoder decoder = decoderFor(trustedKey);
 
-        // Issuer đúng nhưng chữ ký được tạo bằng khóa khác.
+        // Issuer matches, but signature was created with a different key.
         String token = signedToken(attackerKey, TRUSTED_ISSUER);
 
         assertThatThrownBy(() -> decoder.decode(token))
@@ -275,20 +275,20 @@ class IssuerMismatchTest {
 }
 ~~~
 
-Hai test âm tính chứng minh hai lớp khác nhau:
+The two negative tests prove two different layers:
 
-- `rejectsTokenWithDifferentIssuer`: chữ ký có thể xác minh, nhưng claim `iss` không khớp issuer đã cấu hình. Decoder phải ném `JwtValidationException`.
-- `rejectsTokenSignedByUntrustedKey`: claim issuer đúng nhưng chữ ký không được tạo bằng khóa tin cậy. Decoder phải từ chối token.
+- `rejectsTokenWithDifferentIssuer`: the signature verifies, yet the `iss` claim does not match the configured issuer. The decoder must throw `JwtValidationException`.
+- `rejectsTokenSignedByUntrustedKey`: the issuer claim matches, yet the signature was not created with a trusted key. The decoder must reject the token.
 
-Test dương tính rất quan trọng. Nếu decoder từ chối mọi token, hai test âm tính vẫn xanh nhưng hệ thống không sử dụng được. Test dương tính chứng minh token có issuer đúng, chữ ký đúng và thời hạn hợp lệ được chấp nhận.
+The positive test is crucial. If a decoder rejected every token, both negative tests would still pass while the system would be unusable. The positive test proves a token with a valid issuer, valid signature, and valid lifetime is accepted.
 
-Đây là ví dụ test ở tầng decoder. Nó không kiểm tra việc Spring Security gắn decoder vào HTTP filter chain; phần đó cần một test tích hợp riêng.
+This example tests at the decoder layer. It does not verify that Spring Security wires the decoder into the HTTP filter chain; that requires a separate integration test.
 
-## 5. Kiểm thử qua HTTP Resource Server
+## 5. Testing Through the HTTP Resource Server
 
-Sau khi đã có test decoder, nên có ít nhất một test tích hợp để xác nhận request thực tế mang Bearer token sai issuer nhận HTTP 401 và không gọi service nghiệp vụ.
+Once decoder tests exist, include at least one integration test confirming that an actual request carrying a Bearer token with a wrong issuer receives HTTP 401 and does not invoke the business service.
 
-Ví dụ cấu trúc kiểm thử với MockMvc (các bean và endpoint phụ thuộc ứng dụng):
+Example test structure with MockMvc (beans and endpoints depend on the application):
 
 ~~~java
 @Test
@@ -303,101 +303,101 @@ void requestWithIssuerMismatchReturns401() throws Exception {
 }
 ~~~
 
-Điều kiện để test này có ý nghĩa:
+Conditions for this test to be meaningful:
 
-- `mockMvc` phải chạy cùng Spring Security filter chain thật của ứng dụng.
-- `JwtDecoder` trong context phải là decoder được cấu hình issuer validation và phải tin khóa kiểm thử tương ứng.
-- `signedToken` phải trả về compact JWT có chữ ký thật.
-- Không dùng `SecurityMockMvcRequestPostProcessors.jwt()` trong test này, vì helper đó tạo sẵn authentication và bỏ qua bước decode Bearer token.
-- Service được mock để xác nhận request bị chặn trước khi nghiệp vụ được gọi.
+- `mockMvc` must run with the application's real Spring Security filter chain.
+- The `JwtDecoder` in context must be configured with issuer validation and trust the corresponding test key.
+- `signedToken` must return a genuinely signed compact JWT.
+- Do not use `SecurityMockMvcRequestPostProcessors.jwt()` in this test, because that helper pre-creates an authentication and skips decoding the Bearer token.
+- Mock the service to verify the request is blocked before business logic runs.
 
-Kết quả mong đợi là **401 Unauthorized** vì token không vượt qua xác thực. HTTP 403 thường dành cho trường hợp đã xác thực thành công nhưng thiếu quyền thực hiện hành động. Không trả 403 cho issuer mismatch vì điều đó có thể làm lộ rằng API đã chấp nhận danh tính/token ở một mức nào đó.
+The expected outcome is **401 Unauthorized** because the token fails authentication. HTTP 403 is generally reserved for cases where authentication succeeded but permissions to perform the action are lacking. Do not return 403 for issuer mismatch, as that could disclose that the API accepted the identity/token at some level.
 
-Response không cần tiết lộ chi tiết issuer nào được tin cậy. Log nội bộ có thể ghi mã lỗi như `invalid_issuer`, tên resource server và request correlation ID; tuyệt đối không ghi nguyên Bearer token hoặc refresh token.
+The response does not need to disclose which issuers are trusted. Internal logs can record an error code such as `invalid_issuer`, resource server name, and request correlation ID; never log raw Bearer tokens or refresh tokens.
 
-## 6. Hệ thống có nhiều issuer
+## 6. Multi-Issuer Systems
 
-Một hệ thống có thể tích hợp nhiều identity provider, ví dụ issuer nội bộ và issuer của đối tác. Trong trường hợp này, “issuer hợp lệ” phải được xác định bằng **allow-list cấu hình trước**:
+A system may integrate multiple identity providers, such as an internal issuer and a partner issuer. In this case, a "valid issuer" must be defined by a **pre-configured allow-list**:
 
-| Issuer được cấu hình | JWKS/metadata được tin cậy | Audience được phép |
+| Configured Issuer | Trusted JWKS/Metadata | Allowed Audience |
 | --- | --- | --- |
-| `https://id.company.example` | Endpoint khóa do công ty quản lý | `orders-api` |
-| `https://partner-id.example` | Endpoint khóa đã được phê duyệt của đối tác | `orders-api` |
+| `https://id.company.example` | Key endpoint managed by the company | `orders-api` |
+| `https://partner-id.example` | Approved partner key endpoint | `orders-api` |
 
-Khi nhận token, hệ thống chọn cấu hình xác thực trong danh sách tin cậy rồi kiểm tra chữ ký, issuer, audience và chính sách tương ứng. Không được lấy claim `iss` chưa xác thực rồi tự động tải metadata/JWKS từ URL đó. Cách làm này có thể mở ra SSRF, làm rối miền tin cậy hoặc cho phép kẻ tấn công đưa khóa của mình vào quá trình xác thực.
+Upon receiving a token, the system selects the validation configuration from the trusted list and checks the signature, issuer, audience, and corresponding policy. Never take an unverified `iss` claim and dynamically download metadata/JWKS from that URL. Doing so can open SSRF, confuse trust boundaries, or allow an attacker to supply their own keys into verification.
 
-Với Spring Security, có thể dùng cơ chế resolver cho nhiều issuer, nhưng resolver phải chỉ chấp nhận các issuer đã được phê duyệt và gắn từng issuer với cấu hình xác thực riêng. Không biến mọi URL có trong `iss` thành issuer được phép.
+With Spring Security, a resolver mechanism for multiple issuers can be used, but the resolver must only accept approved issuers and bind each issuer to its own validation configuration. Do not turn any URL present in `iss` into an allowed issuer.
 
-### Bộ test cho multi-issuer
+### Multi-Issuer Test Suite
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| Token từ issuer A, chữ ký và audience hợp lệ | Chấp nhận theo policy A |
-| Token từ issuer B đã allow-list, chữ ký và audience hợp lệ | Chấp nhận theo policy B |
-| Token khai báo issuer C chưa allow-list | Từ chối |
-| Token khai báo issuer A nhưng ký bằng khóa của B | Từ chối |
-| Issuer A đúng nhưng audience chỉ dành cho API khác | Từ chối |
-| Issuer B hợp lệ nhưng tenant claim không có quyền truy cập tenant được yêu cầu | Xác thực token thành công, phân quyền tenant từ chối |
-| Issuer hợp lệ nhưng scope không đủ | Xác thực thành công, trả 403 cho thao tác bị cấm |
+| Token from issuer A, valid signature and audience | Accept per policy A |
+| Token from allow-listed issuer B, valid signature and audience | Accept per policy B |
+| Token declares non-allow-listed issuer C | Reject |
+| Token declares issuer A, signed with B's key | Reject |
+| Valid issuer A, but audience is only for another API | Reject |
+| Valid issuer B, but tenant claim lacks access to requested tenant | Token authentication succeeds, tenant authorization denies |
+| Valid issuer, insufficient scope | Authentication succeeds, return 403 for forbidden action |
 
-Issuer và tenant là hai chiều khác nhau. Một identity provider có thể phát hành token cho nhiều tenant; xác thực issuer thành công không chứng minh chủ thể có membership trong tenant đang truy cập. Hãy kiểm thử tenant boundary độc lập sau khi token đã được xác thực.
+Issuer and tenant are two separate dimensions. One identity provider may issue tokens for multiple tenants; successful issuer validation does not prove the subject holds membership in the tenant being accessed. Test tenant boundaries independently after the token has been authenticated.
 
-## 7. Kiểm thử opaque access token
+## 7. Testing Opaque Access Tokens
 
-Opaque token không chứa payload JWT để resource server tự xác minh `iss`. API thường gửi token đến introspection endpoint đã cấu hình để nhận trạng thái và thuộc tính token.
+Opaque tokens do not contain a JWT payload for the resource server to verify `iss` on its own. The API typically sends the token to a configured introspection endpoint to retrieve token status and attributes.
 
-Các điểm kiểm thử gồm:
+Test points include:
 
-- Introspection endpoint phải thuộc authorization server đã được cấu hình tin cậy và được gọi qua kênh bảo mật.
-- Nếu phản hồi có `active: false`, API từ chối token.
-- Nếu hệ thống có nhiều issuer, phải biết token được introspect trong miền issuer nào; không chọn endpoint tùy ý dựa trên dữ liệu không tin cậy.
-- RFC 7662 cho phép một số thuộc tính trong introspection response là tùy chọn. Không giả định mọi server đều trả claim `iss`; nếu ứng dụng cần issuer trong phản hồi, phải quy định rõ hợp đồng và kiểm tra nó.
-- Token opaque có trạng thái, scope, audience và tenant phải được kiểm tra theo hợp đồng tương tự access token JWT.
+- The introspection endpoint must belong to a configured trusted authorization server and be called over a secure channel.
+- If the response has `active: false`, the API rejects the token.
+- In a multi-issuer system, it must be known which issuer domain the token is introspected against; do not pick an endpoint arbitrarily based on untrusted data.
+- RFC 7662 makes several introspection response attributes optional. Do not assume every server returns an `iss` claim; if the application requires issuer in the response, specify the contract explicitly and test it.
+- Opaque token status, scope, audience, and tenant must be validated against the same contract as JWT access tokens.
 
-Có thể mock introspection server trong test tích hợp để kiểm tra response active, issuer (nếu hợp đồng có), audience và scope. Không nên mock trực tiếp lớp authorization ở controller rồi kết luận introspection đã được kiểm thử.
+You can mock the introspection server in integration tests to verify active responses, issuer (if part of the contract), audience, and scope. Do not mock authorization directly at the controller layer and conclude that introspection has been tested.
 
-## 8. Các lỗi khiến test issuer mismatch cho kết quả sai
+## 8. Mistakes That Cause Issuer Mismatch Tests to Yield False Results
 
-**Chỉ kiểm tra chuỗi claim:** test gọi `jwt.getClaimAsString("iss")` rồi so sánh bằng AssertJ. Test này chỉ xác minh dữ liệu trong object; nó không chứng minh decoder từ chối token sai issuer.
+**Checking only the claim string:** a test calls `jwt.getClaimAsString("iss")` and asserts with AssertJ. This only checks data inside the object; it does not prove the decoder rejects tokens with a wrong issuer.
 
-**Dùng token không có chữ ký hợp lệ:** decoder có thể từ chối vì chữ ký trước khi chạy issuer validator. Test âm tính sẽ xanh vì lý do sai. Hãy dùng khóa tin cậy để cô lập issuer mismatch.
+**Using tokens without a valid signature:** the decoder may reject for an invalid signature before running the issuer validator. The negative test passes for the wrong reason. Use a trusted key to isolate issuer mismatch.
 
-**Dùng mock authentication trong test HTTP:** helper `jwt()` của Spring Security Test tạo authentication sẵn, bỏ qua việc Resource Server xác minh Bearer token. Dùng test decoder hoặc gửi token ký thật qua filter chain.
+**Using mock authentication in HTTP tests:** Spring Security Test's `jwt()` helper constructs an authentication directly, bypassing Resource Server Bearer token verification. Use a test decoder or send a real signed token through the filter chain.
 
-**Chỉ có test âm tính:** cấu hình issuer sai hoặc decoder luôn từ chối mọi token cũng làm test âm tính pass. Luôn có test dương tính với issuer đúng.
+**Having only negative tests:** a misconfigured issuer or a decoder that rejects every token will still make negative tests pass. Always include a positive test with a valid issuer.
 
-**Dùng cùng một biến cho issuer và audience:** hai claim có mục đích khác nhau. Test cần thay đổi từng điều kiện độc lập để phát hiện lỗi validator.
+**Varying issuer and audience together:** the two claims serve different purposes. Tests must vary each condition independently to catch validator bugs.
 
-**Tải JWKS theo issuer chưa xác thực:** test có thể vô tình gọi URL ngoài dự kiến hoặc dùng khóa của attacker. Fixture kiểm thử nên tạo key trong bộ nhớ hoặc dùng JWKS server cục bộ được cấu hình rõ.
+**Fetching JWKS from an unverified issuer:** tests might accidentally call unexpected URLs or use attacker keys. Test fixtures should generate keys in memory or use an explicitly configured local JWKS server.
 
-**Bỏ qua thời gian token:** token test có `exp` đã qua hoặc `nbf` ở tương lai sẽ bị từ chối trước khi kiểm tra được issuer. Tạo token có thời hạn hợp lệ, và dùng clock cố định nếu bộ test cần kết quả thời gian ổn định.
+**Ignoring token timestamps:** a test token with a past `exp` or future `nbf` will be rejected before the issuer is checked. Generate tokens with valid lifetimes, and use a fixed clock if tests need deterministic timing.
 
-**Chỉ kiểm tra JWT:** nếu ứng dụng chấp nhận cả opaque token, cần test introspection theo đúng cơ chế triển khai.
+**Testing only JWTs:** if the application also accepts opaque tokens, test introspection according to the actual implementation.
 
-## 9. Ma trận kiểm thử đề xuất
+## 9. Recommended Test Matrix
 
-Một bộ test issuer tối thiểu nên có các trường hợp sau:
+A minimal issuer test suite should include the following cases:
 
-| ID | Token / cấu hình | Kết quả mong đợi | Lớp cần kiểm tra |
+| ID | Token / Configuration | Expected Result | Layer Under Test |
 | --- | --- | --- | --- |
-| ISS-01 | Issuer đúng, chữ ký đúng, thời hạn hợp lệ | Decode thành công | JwtDecoder |
-| ISS-02 | Issuer khác, ký bằng khóa kiểm thử được tin cậy | JwtValidationException | Issuer validator |
-| ISS-03 | Issuer đúng, ký bằng khóa không tin cậy | Token exception | Signature verification |
-| ISS-04 | Issuer đúng, audience sai | Token bị từ chối | Audience validator |
-| ISS-05 | Issuer đúng, token hết hạn | Token bị từ chối | Timestamp validator |
-| ISS-06 | Issuer đúng, token chưa đến `nbf` | Token bị từ chối | Timestamp validator |
-| ISS-07 | Issuer có dấu slash cuối khác cấu hình | Từ chối nếu chuỗi không khớp | Issuer validator |
-| ISS-08 | Issuer không nằm trong allow-list | Từ chối, không tải JWKS từ URL lạ | Multi-issuer resolver |
-| ISS-09 | HTTP Bearer token sai issuer | 401, service không được gọi | Security filter chain |
-| ISS-10 | Token issuer hợp lệ nhưng scope thiếu | 403 cho endpoint cần scope | Authorization |
-| ISS-11 | Token issuer hợp lệ nhưng tenant không khớp | Từ chối theo tenant policy | Tenant authorization |
-| ISS-12 | Opaque token inactive hoặc introspection không đáng tin | Từ chối | Introspection client |
+| ISS-01 | Matching issuer, valid signature, valid lifetime | Decode succeeds | JwtDecoder |
+| ISS-02 | Different issuer, signed with trusted test key | JwtValidationException | Issuer validator |
+| ISS-03 | Matching issuer, signed with untrusted key | Token exception | Signature verification |
+| ISS-04 | Matching issuer, wrong audience | Token rejected | Audience validator |
+| ISS-05 | Matching issuer, expired token | Token rejected | Timestamp validator |
+| ISS-06 | Matching issuer, token before `nbf` | Token rejected | Timestamp validator |
+| ISS-07 | Issuer with trailing slash differing from config | Reject if strings do not match | Issuer validator |
+| ISS-08 | Issuer not in allow-list | Reject, do not fetch JWKS from unknown URL | Multi-issuer resolver |
+| ISS-09 | HTTP Bearer token with wrong issuer | 401, service not invoked | Security filter chain |
+| ISS-10 | Valid issuer token lacking scope | 403 for scope-protected endpoint | Authorization |
+| ISS-11 | Valid issuer token with mismatched tenant | Reject per tenant policy | Tenant authorization |
+| ISS-12 | Inactive opaque token or untrusted introspection | Reject | Introspection client |
 
-Không nhất thiết mọi ca đều đặt trong cùng một lớp test. Chia test theo validator, decoder, filter chain và policy giúp biết chính xác tầng nào đang lỗi.
+Not all cases need to live in the same test class. Splitting tests across validator, decoder, filter chain, and policy pinpoints exactly which layer is failing.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercise
 
-**Bối cảnh:** API `orders-api` chỉ tin issuer `https://id.company.test`. Một request gửi JWT có:
+**Context:** The `orders-api` API only trusts issuer `https://id.company.test`. A request sends a JWT containing:
 
 ~~~json
 {
@@ -409,34 +409,34 @@ Không nhất thiết mọi ca đều đặt trong cùng một lớp test. Chia 
 }
 ~~~
 
-Giả sử token có chữ ký hợp lệ bằng khóa kiểm thử mà decoder đang tin cậy, và thời hạn vẫn còn hiệu lực.
+Assume the token has a valid signature created with a test key trusted by the decoder, and its lifetime is still valid.
 
-1. Vì sao API vẫn phải từ chối token này dù audience và scope phù hợp?
-2. Thiết kế một test âm tính cô lập issuer validation và một test dương tính.
-3. Nếu đổi token để `iss` đúng nhưng chữ ký được tạo bằng private key khác, lỗi nào được kiểm tra?
-4. Nếu token có issuer hợp lệ nhưng tenant claim không khớp tenant trong route, request nên bị chặn ở tầng nào?
-5. Vì sao test HTTP dùng `jwt()` không chứng minh Resource Server đã từ chối issuer mismatch?
+1. Why must the API still reject this token even though audience and scope match?
+2. Design one negative test isolating issuer validation and one positive test.
+3. If the token is changed so `iss` is correct but the signature is created with a different private key, which failure is being tested?
+4. If the token has a valid issuer but the tenant claim does not match the tenant in the route, at which layer should the request be blocked?
+5. Why does an HTTP test using `jwt()` fail to prove that the Resource Server rejects issuer mismatch?
 
-**Gợi ý đáp án:**
+**Suggested Answers:**
 
-1. Issuer không thuộc miền tin cậy của API; audience/scope không thay thế issuer validation.
-2. Dùng cùng khóa RSA tin cậy cho hai token, chỉ đổi `iss`; token issuer đúng phải decode thành công, token issuer khác phải ném `JwtValidationException`.
-3. Kiểm tra xác minh chữ ký, không phải issuer claim.
-4. Sau xác thực token, lớp authorization tenant phải kiểm tra active tenant và quyền trên tài nguyên; không được coi issuer hợp lệ là quyền truy cập tenant.
-5. Helper tạo authentication trực tiếp và bỏ qua decoder/filter xử lý Bearer token; cần gửi compact JWT ký thật qua filter chain.
+1. The issuer does not belong to the API's trust domain; audience/scope do not substitute for issuer validation.
+2. Use the same trusted RSA key for both tokens, changing only `iss`; the matching-issuer token must decode successfully, while the other-issuer token must throw `JwtValidationException`.
+3. Signature verification, not the issuer claim.
+4. After token authentication, the tenant authorization layer must verify the active tenant and resource permissions; a valid issuer must never be treated as tenant access permission.
+5. The helper creates an authentication directly and bypasses the decoder/filter handling Bearer tokens; a genuinely signed compact JWT must be sent through the filter chain.
 
-## Ghi nhớ
+## Key Takeaways
 
-- `iss` phải khớp chính xác issuer được resource server cấu hình tin cậy.
-- Claim issuer là dữ liệu cần xác minh; bản thân claim không chứng minh nguồn phát hành.
-- Chữ ký, issuer, audience, thời hạn và scope là những điều kiện riêng biệt; test riêng từng điều kiện.
-- Dùng JWT ký thật để kiểm tra decoder và filter chain; mock authentication chỉ phù hợp với test authorization ở tầng cao hơn.
-- Với nhiều issuer, chỉ chấp nhận danh sách đã phê duyệt và gắn đúng metadata/JWKS/audience cho từng issuer.
-- Issuer hợp lệ không đồng nghĩa tenant hợp lệ hoặc chủ thể có quyền trên mọi tài nguyên.
+- `iss` must match the exact trusted issuer configured on the resource server.
+- The issuer claim is data to be verified; the claim by itself does not prove origin.
+- Signature, issuer, audience, lifetime, and scope are separate conditions; test each independently.
+- Use genuinely signed JWTs to test decoders and filter chains; mock authentication is only suitable for higher-layer authorization tests.
+- With multiple issuers, accept only an approved allow-list and bind each issuer to its own metadata/JWKS/audience.
+- A valid issuer does not imply a valid tenant or that the subject has permission on all resources.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 7519 — JSON Web Token (JWT), mục 4.1.1 Issuer](https://www.rfc-editor.org/rfc/rfc7519#section-4.1.1)
+- [RFC 7519 — JSON Web Token (JWT), Section 4.1.1 Issuer](https://www.rfc-editor.org/rfc/rfc7519#section-4.1.1)
 - [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068)
 - [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662)
 - [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html)

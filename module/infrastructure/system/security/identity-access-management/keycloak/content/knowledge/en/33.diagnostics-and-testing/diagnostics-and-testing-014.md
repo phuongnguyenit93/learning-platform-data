@@ -1,83 +1,83 @@
-# Sử dụng công cụ HTTP cùng log đã che dữ liệu nhạy cảm
+# Using HTTP tools with sensitive-data-redacted logs
 
-## 1. Mục tiêu và nguyên tắc làm việc
+## 1. Objectives and working principles
 
-Khi chẩn đoán Keycloak, công cụ HTTP giúp quan sát request, response, TLS, redirect và thời gian phản hồi. Log giúp liên kết các quan sát đó với xử lý trong Keycloak, proxy, ứng dụng và API.
+When diagnosing Keycloak, HTTP tools help observe requests, responses, TLS, redirects, and latency. Logs correlate those observations with internal processing across Keycloak, proxies, applications, and APIs.
 
-Hai nguồn bằng chứng này chỉ hữu ích khi được thu thập có chủ đích. Một request đến token endpoint có thể chứa refresh token hoặc client secret; một response SAML có thể chứa nhiều thuộc tính cá nhân; một HAR có thể chứa cookie cho phép sử dụng lại phiên.
+These two evidence sources are only useful when collected deliberately. A request to the token endpoint can hold a refresh token or client secret; a SAML response can hold personal attributes; a HAR capture can hold session-reusable cookies.
 
-Mục tiêu không phải ghi lại mọi byte. Mục tiêu là giữ đủ dữ kiện để kiểm tra một giả thuyết cụ thể, đồng thời kiểm soát dữ liệu được lưu và chia sẻ.
+The goal is not recording every byte. The goal is retaining just enough facts to test a specific hypothesis while controlling what data is stored and shared.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Chọn công cụ phù hợp với lớp lỗi cần kiểm tra.
-- Dựng một request tối thiểu để tái hiện vấn đề.
-- Phân biệt lỗi mạng/TLS, HTTP, giao thức và chính sách IAM.
-- Thiết kế log theo danh sách trường được phép.
-- Kiểm chứng việc che dữ liệu trên toàn đường thu thập log.
-- Tạo một gói bằng chứng có thể bàn giao mà không chứa credential thật.
+- Choose the right tool for the failure layer under inspection.
+- Construct a minimal request to reproduce an issue.
+- Distinguish network/TLS, HTTP, protocol, and IAM policy errors.
+- Design logs using an allowlist of fields.
+- Verify redaction across the entire log collection pipeline.
+- Produce a handoff evidence bundle containing zero real credentials.
 
-Nội dung dùng HTTP và các khái niệm IAM chung, không phụ thuộc ngôn ngữ lập trình hoặc framework.
+The content uses HTTP and general IAM concepts, independent of programming language or framework.
 
-## 2. Chọn công cụ theo câu hỏi
+## 2. Choosing tools by question
 
-| Công cụ | Phù hợp để quan sát | Điểm cần lưu ý |
+| Tool | Best suited to observe | Caveats |
 |---|---|---|
-| Công cụ HTTP dòng lệnh | DNS, TLS, status, header và request có kiểm soát | Lệnh, output, history và process arguments có thể chứa bí mật |
-| HTTP client có giao diện | Request lặp lại, môi trường thử nghiệm, xem response | Kiểm tra cơ chế lưu, đồng bộ cloud và chia sẻ collection |
-| Công cụ mạng trình duyệt | Cookie, redirect, CORS và ngữ cảnh iframe | HAR, ảnh chụp và thao tác copy request có thể chứa token/cookie |
-| Log ứng dụng | Giai đoạn xử lý, lỗi giao dịch và quyết định nội bộ | Cần lược đồ rõ ràng và không ghi raw request/response |
-| Log Keycloak và sự kiện | Xác thực, cấp token, lỗi quản trị hoặc nghiệp vụ danh tính | Khả năng và trường dữ liệu phụ thuộc phiên bản/cấu hình |
-| Log proxy hoặc ingress | Tuyến request, status, thời gian và upstream | URL query, header và body có thể bị ghi ngoài ý muốn |
-| APM hoặc distributed tracing | Liên kết nhiều thành phần, độ trễ và lỗi phụ thuộc | Cơ chế tự thu thập có thể giữ header/body ngoài log ứng dụng |
+| CLI HTTP tools | DNS, TLS, status, headers, and controlled requests | Commands, outputs, shell history, and process arguments may expose secrets |
+| GUI HTTP clients | Repeated requests, test environments, viewing responses | Check storage, cloud sync, and collection sharing settings |
+| Browser network tools | Cookies, redirects, CORS, and iframe contexts | HARs, screenshots, and copy-as-request may hold tokens/cookies |
+| Application logs | Processing stages, transaction errors, and internal decisions | Require explicit schemas and must avoid logging raw requests/responses |
+| Keycloak logs and events | Authentication, token issuance, admin or identity actions | Capabilities and fields depend on version/configuration |
+| Proxy or ingress logs | Request routing, status, latency, and upstream hops | URL queries, headers, and bodies may be logged inadvertently |
+| APM or distributed tracing | Cross-component correlation, latency, and dependency errors | Auto-capture agents may retain headers/bodies outside app logs |
 
-Không dùng một request dòng lệnh thành công để kết luận luồng trình duyệt đã đúng. Công cụ dòng lệnh không tái hiện đầy đủ chính sách SameSite, cookie bên thứ ba, iframe hay cơ chế CORS của trình duyệt.
+Do not conclude a browser flow works solely from a passing CLI request. CLI tools do not fully replicate browser SameSite policies, third-party cookies, iframes, or CORS enforcement.
 
-Ngược lại, một thông báo lỗi giao diện không đủ để kết luận Keycloak ngừng hoạt động. Cần tìm request đầu tiên có kết quả khác mong đợi.
+Conversely, a UI error message is not enough to conclude Keycloak is down. Find the very first request producing an unexpected result.
 
-## 3. Bắt đầu từ giả thuyết và request tối thiểu
+## 3. Starting from a hypothesis and minimal request
 
-Trước khi bật verbose log, viết một câu hỏi có thể kiểm tra được:
+Before enabling verbose logging, write a testable question:
 
-- Discovery có công bố issuer nội bộ không?
-- Token endpoint có trả lỗi xác thực client không?
-- Callback có nhận cookie giao dịch không?
-- Một request refresh có bị gửi hai lần không?
-- Lỗi xuất hiện ở proxy hay ở Keycloak?
+- Does discovery advertise an internal issuer?
+- Does the token endpoint return a client authentication error?
+- Does the callback receive the transaction cookie?
+- Is a refresh request being sent twice?
+- Does the error originate at the proxy or at Keycloak?
 
-Sau đó xác định bằng chứng tối thiểu cho câu hỏi. Ví dụ, để kiểm tra issuer, không cần token người dùng hoặc log body của token endpoint.
+Then identify the minimal evidence required for that question. For example, checking the issuer needs neither user tokens nor token endpoint body logs.
 
-Một hồ sơ tái hiện ngắn gồm:
+A short reproduction record:
 
 ```text
-Môi trường: test, artifact đã xác định
-Luồng: OIDC discovery
-Kỳ vọng: issuer công khai của realm
-Thực tế: issuer chứa hostname nội bộ
+Environment: test, identified artifact
+Flow: OIDC discovery
+Expected: realm public issuer
+Actual: issuer contains internal hostname
 Request: GET discovery URL
-Bằng chứng: status, bốn trường metadata và mã tương quan nếu có
+Evidence: status, four metadata fields, and correlation ID if present
 ```
 
-Ưu tiên tài khoản, client và dữ liệu thử nghiệm với quyền tối thiểu. Không dùng credential quản trị sản xuất cho một phép kiểm tra endpoint công khai.
+Prefer test accounts, clients, and data with least privilege. Never use production admin credentials for a public endpoint check.
 
-## 4. Dùng HTTP client để phân loại lớp lỗi
+## 4. Using HTTP clients to classify failure layers
 
-Có thể phân tích theo thứ tự:
+Analyze sequentially:
 
 ```mermaid
 flowchart TD
-    N[DNS và kết nối mạng] --> T[TLS và danh tính endpoint]
-    T --> H[HTTP status, header và định tuyến]
-    H --> P[Thông điệp giao thức OIDC, OAuth hoặc SAML]
-    P --> I[Phiên, client, quyền và chính sách IAM]
-    I --> A[Hành vi ứng dụng và tài nguyên]
+    N[DNS and network connectivity] --> T[TLS and endpoint identity]
+    T --> H[HTTP status, headers, and routing]
+    H --> P[OIDC, OAuth, or SAML protocol messages]
+    P --> I[Session, client, permissions, and IAM policy]
+    I --> A[Application and resource behavior]
 ```
 
-Một lỗi DNS chưa đến giai đoạn kiểm tra client secret. Một chứng chỉ TLS không đúng hostname chưa chứng minh tài khoản bị khóa. HTTP 200 cũng không chứng minh một assertion hoặc token được ứng dụng chấp nhận.
+A DNS failure has not yet reached client secret validation. A TLS certificate with a hostname mismatch does not prove an account is locked. HTTP 200 also does not prove an assertion or token was accepted by the application.
 
-### 4.1. Request công khai an toàn để thu hẹp vấn đề
+### 4.1. Safe public requests to narrow the problem
 
-Ví dụ đọc một phần metadata OIDC bằng `curl` và `jq`:
+Example reading partial OIDC metadata with `curl` and `jq`:
 
 ```bash
 curl --fail --silent --show-error \
@@ -87,13 +87,13 @@ curl --fail --silent --show-error \
   | jq '{issuer, authorization_endpoint, token_endpoint, jwks_uri}'
 ```
 
-Thay URL bằng môi trường được phép kiểm tra. Các thời hạn trong ví dụ chỉ minh họa giới hạn chờ của công cụ, không phải cấu hình chuẩn cho mọi hệ thống.
+Replace the URL with an authorized test environment. Timeouts in the example merely illustrate tool wait bounds, not universal settings for every system.
 
-Request này giúp quan sát URL công bố mà không gửi credential. Nếu thất bại, giữ lại loại lỗi và status phù hợp; không tự thêm tùy chọn bỏ kiểm tra chứng chỉ để biến kết quả thành thành công.
+This request inspects advertised URLs without sending credentials. If it fails, preserve the exact error type and status; never add certificate-skipping flags to turn failures into passes.
 
-### 4.2. Đo thời gian mà không lưu body
+### 4.2. Measuring timing without saving bodies
 
-Với endpoint công khai phù hợp, có thể quan sát kết quả và độ trễ:
+Against eligible public endpoints, observe outcomes and latency:
 
 ```bash
 curl --silent --show-error \
@@ -102,68 +102,68 @@ curl --silent --show-error \
   'https://sso.example.com/realms/partners/.well-known/openid-configuration'
 ```
 
-`/dev/null` là ví dụ trên hệ Unix; trên nền tảng khác sử dụng đích bỏ output tương ứng. Thời gian đo là quan sát từ vị trí chạy lệnh, không tự phân tách toàn bộ độ trễ xử lý trong server.
+`/dev/null` is a Unix example; on other platforms use the corresponding discard target. Measured timings reflect observations from where the command runs and do not decompose all internal server processing latency.
 
-Không dùng HEAD đến token endpoint rồi kết luận POST của một grant sẽ thành công. Phương thức và thông điệp cần khớp câu hỏi đang kiểm tra.
+Never send `HEAD` to the token endpoint and conclude a grant `POST` will succeed. Method and payload must match the question under test.
 
-## 5. Tái hiện request có credential
+## 5. Reproducing credential-bearing requests
 
-Một request làm mới token về mặt cấu trúc có thể là:
+Structurally, a token refresh request may look like:
 
 ```http
 POST /realms/partners/protocol/openid-connect/token HTTP/1.1
 Host: sso.example.com
 Content-Type: application/x-www-form-urlencoded
-Authorization: <phương thức xác thực client nếu được yêu cầu>
+Authorization: <client auth method if required>
 
 grant_type=refresh_token&refresh_token=<SECRET>&client_id=<TEST_CLIENT>
 ```
 
-Đây là mẫu minh họa, không chứa giá trị thực. Khi tái hiện:
+This is an illustrative template containing no real values. When reproducing:
 
-- Dùng đúng endpoint, grant và phương thức client authentication.
-- Mã hóa form đúng; không nối chuỗi credential vào URL.
-- Cấp bí mật qua cơ chế cục bộ được bảo vệ của công cụ.
-- Kiểm tra nơi công cụ lưu môi trường, lịch sử và response.
-- Không xuất collection kèm giá trị bí mật để bàn giao.
+- Use the exact endpoint, grant, and client authentication method.
+- Form-encode properly; never concatenate credentials into URLs.
+- Supply secrets via protected local tool mechanisms.
+- Check where the tool stores environments, history, and responses.
+- Never export collections with secret values intact for handoff.
 
-Dùng biến môi trường không tự bảo đảm an toàn. Khi shell thay biến vào đối số lệnh, giá trị có thể xuất hiện trong process arguments hoặc output chẩn đoán. Cần hiểu cách công cụ nhận bí mật, quyền truy cập máy và các kênh ghi lại lệnh.
+Using environment variables is not automatically safe. When a shell expands variables into command arguments, values can appear in process listings or diagnostic output. Understand how tools ingest secrets, machine access controls, and command logging channels.
 
-Không tự động đi theo mọi redirect đối với request chứa credential. Trước hết kiểm tra nguyên nhân endpoint trả 3xx và hành vi chuyển tiếp phương thức/body/header của công cụ. Token endpoint được cấu hình sai đường dẫn cần được sửa đúng nguồn, thay vì gửi bí mật qua một chuỗi redirect chưa hiểu rõ.
+Do not blindly follow redirects on credential-bearing requests. First investigate why the endpoint returned 3xx and how the tool forwards methods/bodies/headers. A misconfigured token endpoint path should be fixed at the source rather than sending secrets across poorly understood redirect chains.
 
-Authorization code và một số refresh token có ràng buộc sử dụng hoặc xoay. Gửi lại một request đã dùng có thể thất bại đúng theo chính sách. Tạo giao dịch thử nghiệm mới khi cần, thay vì replay vô hạn một message cũ.
+Authorization codes and certain refresh tokens enforce usage or rotation constraints. Resending an already used request may fail properly per policy. Create fresh test transactions when needed instead of endlessly replaying stale messages.
 
-## 6. Verbose, trace và “copy as curl” cần được xem như dữ liệu nhạy cảm
+## 6. Verbose, trace, and "copy as curl" must be treated as sensitive data
 
-Các chế độ verbose hoặc trace có thể ghi header, URL và đôi khi cả body ở dạng thô. Một file trace chỉ chứa “thông tin mạng” vẫn có thể chứa credential.
+Verbose or trace modes can record raw headers, URLs, and sometimes bodies. A trace file containing "just network info" can still hold credentials.
 
-Thao tác “copy as curl” từ trình duyệt thường sao chép cookie, authorization header và tham số giao dịch. Trước khi lưu hoặc gửi lệnh, loại bỏ giá trị thực và thay bằng placeholder rõ ràng.
+Browser "copy as curl" actions routinely copy cookies, authorization headers, and transaction parameters. Before saving or sending commands, strip real values and substitute clear placeholders.
 
-Không che token bằng cách giữ vài ký tự đầu/cuối rồi cho rằng đã an toàn. Mảnh token, session identifier, OTP hoặc thông tin đối chiếu vẫn có thể nhạy cảm. Nếu mục tiêu chỉ là phân biệt hai lần thử, dùng mã lần thử riêng thay vì một phần của credential.
+Do not redact tokens by keeping the first/last few characters and assuming safety. Token fragments, session identifiers, OTPs, or correlation material can still be sensitive. If the sole goal is distinguishing two attempts, use dedicated attempt IDs instead of token substrings.
 
-Ảnh chụp cũng cần kiểm tra các vùng phụ: URL trên thanh địa chỉ, query string, tab preview, header mở rộng và tooltip có thể lộ dữ liệu dù body đã được che.
+Inspect secondary areas in screenshots too: address bar URLs, query strings, preview tabs, expanded headers, and tooltips can leak secrets even when bodies are masked.
 
-## 7. Những dữ liệu nào cần được loại khỏi log thông thường?
+## 7. What data must be excluded from normal logs?
 
-| Nhóm | Ví dụ |
+| Category | Examples |
 |---|---|
-| Thông tin xác thực | Mật khẩu, OTP, recovery code, client secret, private key |
-| Token | Access token, refresh token, ID token, device code và token trao đổi |
-| Header/cookie | `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, API key |
-| Tham số giao thức | Authorization code, PKCE verifier, assertion và message SAML |
-| Dữ liệu giao dịch cần hạn chế | State, nonce, RelayState và các định danh liên kết có thể bị lạm dụng hoặc đối chiếu |
-| Dữ liệu cá nhân | Email, số điện thoại, địa chỉ, thuộc tính người dùng không cần thiết cho chẩn đoán |
-| Payload nghiệp vụ | Nội dung tài liệu hoặc dữ liệu tenant không liên quan đến lỗi |
+| Authentication credentials | Passwords, OTPs, recovery codes, client secrets, private keys |
+| Tokens | Access tokens, refresh tokens, ID tokens, device codes, and exchange tokens |
+| Headers/cookies | `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, API keys |
+| Protocol parameters | Authorization codes, PKCE verifiers, SAML assertions and messages |
+| Restricted transaction data | State, nonce, RelayState, and linking identifiers susceptible to abuse or correlation |
+| Personal data | Emails, phone numbers, addresses, user attributes unnecessary for diagnostics |
+| Business payloads | Document contents or tenant data unrelated to the failure |
 
-Danh sách này không đầy đủ cho mọi tích hợp. Một hệ thống có thể đặt bí mật trong trường tùy biến, nested JSON, URL, multipart form hoặc exception message.
+This list is not exhaustive for all integrations. A system may place secrets inside custom fields, nested JSON, URLs, multipart forms, or exception messages.
 
-Base64, URL encoding hoặc một tên trường khác không làm dữ liệu hết nhạy cảm. Regex chỉ nhận diện chuỗi giống JWT sẽ bỏ sót token opaque, cookie, mật khẩu và assertion SAML.
+Base64, URL encoding, or alternate field names do not make data non-sensitive. Regexes matching only JWT-like strings miss opaque tokens, cookies, passwords, and SAML assertions.
 
-## 8. Ưu tiên danh sách cho phép
+## 8. Prefer allowlists over blocklists
 
-Thay vì log toàn bộ request rồi cố xóa các trường nguy hiểm, xây dựng bản ghi từ những trường được cho phép cho từng loại sự kiện.
+Instead of logging entire requests and trying to scrub dangerous fields, construct log records from an explicit allowlist per event type.
 
-Ví dụ với một lần refresh thất bại:
+Example for a failed refresh attempt:
 
 ```json
 {
@@ -184,119 +184,119 @@ Ví dụ với một lần refresh thất bại:
 }
 ```
 
-Bản ghi không chứa refresh token nhưng vẫn giúp biết request thuộc loại nào, đến instance nào và có dùng thế hệ token cũ không.
+This record contains no refresh token yet tells you the request type, target instance, and whether an old token generation was used.
 
-Các tham chiếu realm/client/phiên cần được thiết kế theo nhu cầu và chính sách dữ liệu. Tên realm hoặc client có thể tự tiết lộ tên tổ chức; không mặc định mọi identifier đều an toàn để chia sẻ công khai.
+Realm/client/session references must be designed around operational need and data policy. Realm or client names themselves can reveal organization identities; never assume every identifier is safe for public sharing.
 
-### 8.1. Error description không mặc nhiên an toàn
+### 8.1. Error descriptions are not automatically safe
 
-Một thông báo exception hoặc `error_description` từ phía khác có thể chứa đầu vào, URL, tên người dùng hoặc dữ liệu bí mật. Không copy nguyên chuỗi vào log chỉ vì nó có nhãn “error”.
+An exception message or upstream `error_description` can embed raw input, URLs, usernames, or secret fragments. Never copy strings verbatim into logs merely because they carry an "error" label.
 
-Ưu tiên mã lỗi hoặc nhóm lỗi đã được ánh xạ, với thông tin bổ sung đã qua kiểm soát. Nếu cần lưu chi tiết hơn trong một phiên chẩn đoán, giới hạn phạm vi, quyền truy cập, thời gian lưu và quy trình làm sạch.
+Prefer mapped error codes or error categories alongside controlled metadata. If deeper detail is needed during an active diagnostic session, restrict scope, access controls, retention, and sanitization workflows.
 
-### 8.2. Chuẩn hóa route thay vì lưu URL thô
+### 8.2. Normalize routes instead of storing raw URLs
 
-URL đầy đủ có thể chứa code, state, email hoặc thông tin tài nguyên trong query/path. Log route template và các trường được chọn giúp giữ ngữ cảnh mà không lưu mọi giá trị.
+Full URLs can carry codes, state, emails, or resource IDs in queries/paths. Logging route templates and selected fields preserves context without capturing arbitrary values.
 
-Ví dụ:
+For example:
 
 ```text
 route=/realms/{realm}/protocol/openid-connect/auth
 ```
 
-hữu ích hơn việc lưu toàn bộ URL authorization kèm các tham số giao dịch. Nếu cần một tham số cụ thể, định nghĩa riêng lý do và quy tắc xử lý của nó.
+is far more useful than saving complete authorization URLs with transaction parameters. If one specific parameter is needed, define its rationale and handling rules explicitly.
 
-## 9. Che dữ liệu phải diễn ra trước khi lưu vào từng kênh
+## 9. Redaction must happen before persistence in every channel
 
-Một bộ lọc ở hệ thống xem log không xóa dữ liệu đã được proxy, collector hoặc kho lưu trữ thô ghi lại.
+A filter in the log viewer UI does not erase raw data already persisted by proxies, collectors, or raw archives.
 
 ```mermaid
 flowchart LR
-    R[Request và xử lý IAM] --> S[Tạo sự kiện với trường được phép]
-    S --> L[Log có cấu trúc]
-    L --> C[Collector và vận chuyển]
-    C --> V[Kho tìm kiếm và lưu trữ]
-    V --> E[Export hoặc ticket]
-    R --> P[Proxy, WAF và APM cần chính sách riêng]
+    R[Requests and IAM processing] --> S[Build events with allowlisted fields]
+    S --> L[Structured logs]
+    L --> C[Collectors and transport]
+    C --> V[Search store and archives]
+    V --> E[Exports or tickets]
+    R --> P[Proxies, WAF, and APM need separate policies]
 ```
 
-Cần kiểm soát mọi nguồn thu thập:
+Control every collection source:
 
-- Log ứng dụng và middleware HTTP.
-- Log server Keycloak.
-- User events và admin events.
-- Reverse proxy, ingress, WAF hoặc gateway.
-- APM, tracing, error tracking và crash report.
-- Console, CI output và HTTP client history.
-- File debug tạm, HAR và gói hỗ trợ.
+- Application logs and HTTP middleware.
+- Keycloak server logs.
+- User events and admin events.
+- Reverse proxies, ingress, WAF, or gateways.
+- APM, tracing, error tracking, and crash reporters.
+- Console output, CI logs, and HTTP client history.
+- Temporary debug files, HARs, and support bundles.
 
-Một thay đổi ở logger ứng dụng không tự thay đổi chính sách body capture của APM. Tương tự, việc che authorization header ở proxy không ngăn ứng dụng log refresh token nằm trong form body.
+Changing an application logger does not alter an APM agent's body-capture policy. Similarly, masking the authorization header at a proxy does not stop the application from logging a refresh token inside a form body.
 
-Đối với sự kiện quản trị, việc lưu representation có thể tăng lượng dữ liệu cấu hình hoặc dữ liệu người dùng được ghi lại. Xác nhận nội dung thực tế và cấu hình phù hợp trên đúng phiên bản; không giả định mọi trường credential đều được mọi lớp tự động che.
+For admin events, storing representations can increase the volume of configuration or user data logged. Verify actual contents and appropriate settings on the exact running version; never assume all credential fields are automatically masked by every layer.
 
-## 10. Kỹ thuật che dữ liệu và các giới hạn
+## 10. Redaction techniques and limits
 
-### 10.1. Xử lý theo cấu trúc
+### 10.1. Structure-aware processing
 
-Nếu bắt buộc cần tạo bản sao đã che của một payload, xử lý theo Content-Type và lược đồ được hỗ trợ:
+If a redacted copy of a payload is strictly required, parse according to Content-Type and supported schemas:
 
-- JSON: xử lý cả object lồng nhau và array.
-- Form URL encoded: giải mã đúng tên trường và giá trị, kể cả trường lặp.
-- Header: tên không phân biệt hoa/thường; xử lý các dạng tương ứng.
-- Query: chỉ giữ các tham số đã được cho phép.
-- SAML/XML: ưu tiên không log toàn bộ message; trích các metadata chẩn đoán được cho phép bằng parser an toàn.
+- JSON: traverse nested objects and arrays.
+- Form URL encoded: decode exact field names and values, including repeated keys.
+- Headers: names are case-insensitive; handle variants consistently.
+- Query: retain only allowlisted parameters.
+- SAML/XML: prefer omitting entire messages; extract permitted diagnostic metadata using a safe parser.
 
-Nếu không phân tích được payload hoặc gặp loại dữ liệu không được hỗ trợ, bỏ body và ghi trạng thái như `body_omitted`, thay vì ghi raw để “không mất bằng chứng”.
+If a payload fails to parse or uses an unsupported content type, drop the body and log a state like `body_omitted` instead of falling back to raw logging "so evidence isn't lost."
 
-### 10.2. Không dựa vào blacklist duy nhất
+### 10.2. Do not rely on a sole blocklist
 
-Một blacklist `password`, `token`, `secret` có thể bỏ sót tên tùy biến, khác biệt chữ hoa/thường hoặc dữ liệu đặt trong exception. Nó có thể là lớp bổ sung, nhưng không thay thế danh sách cho phép và hiểu biết về endpoint.
+A blocklist of `password`, `token`, `secret` misses custom field names, casing differences, or data embedded in exceptions. It can serve as a secondary layer, never a replacement for allowlists and endpoint awareness.
 
-Endpoint cấp token, đăng nhập, trao đổi assertion và quản trị credential thường không cần raw body trong log vận hành.
+Token issuance, login, assertion exchange, and credential management endpoints rarely need raw bodies in operational logs.
 
-### 10.3. Chống log injection và giới hạn kích thước
+### 10.3. Preventing log injection and bounding sizes
 
-Đầu vào có thể chứa ký tự xuống dòng hoặc dữ liệu rất lớn. Dùng serializer có cấu trúc, giới hạn độ dài và tránh nối chuỗi thô để một giá trị không tạo thành bản ghi giả hoặc làm tràn hệ thống log.
+Inputs may contain newline characters or huge payloads. Use structured serializers, enforce size limits, and avoid raw string concatenation so inputs cannot forge fake log lines or flood logging pipelines.
 
-Việc cắt ngắn không phải che bí mật. Một giá trị chứa token vẫn cần được loại bỏ, không chỉ giảm từ hàng nghìn ký tự xuống vài trăm ký tự.
+Truncation is not secret redaction. A field holding a token still needs removal, not merely trimming from thousands of characters down to a few hundred.
 
-### 10.4. Liên kết sự kiện không cần dấu vết token
+### 10.4. Correlating events without token fingerprints
 
-Dùng request reference, transaction reference nội bộ hoặc số thế hệ trạng thái để đối chiếu. Không mặc định băm token là an toàn: dấu vết ổn định vẫn có thể giúp liên kết hoạt động, còn bí mật có entropy thấp có thể bị đoán nếu chỉ băm thông thường.
+Use request references, internal transaction references, or state generation numbers to correlate. Do not assume hashing a token is always safe: a stable digest still enables activity correlation, and low-entropy secrets can be guessed if hashed plainly.
 
-Nếu có nhu cầu đặc biệt về dấu vết liên kết, phải thiết kế riêng cơ chế, quyền truy cập, vòng đời và rủi ro dữ liệu. Phần lớn chẩn đoán HTTP không cần giữ dấu vết được dẫn xuất từ credential.
+If a special correlation digest is ever required, design its mechanism, access controls, lifecycle, and data risk explicitly. Most HTTP diagnostics require no digests derived from credentials.
 
-## 11. Correlation giữa proxy, Keycloak và ứng dụng
+## 11. Correlation across proxy, Keycloak, and application
 
-Một request reference giúp tìm cùng giao dịch ở nhiều thành phần mà không mang credential vào log. Cần biết thành phần nào tạo và cách chuyển tiếp nó.
+A request reference locates the same transaction across components without placing credentials into logs. Know which component generates it and how it propagates.
 
-Không tin hoàn toàn giá trị request ID do client ngoài gửi. Gateway có thể tạo ID mới hoặc xác thực/giới hạn định dạng trước khi chuyển tiếp. Log có cấu trúc cần xử lý giá trị đầu vào như dữ liệu, không như một đoạn văn bản điều khiển.
+Never blindly trust request IDs supplied by external clients. Gateways can generate fresh IDs or validate/constrain format before forwarding. Structured loggers must treat inputs strictly as data, never as control text.
 
-Không phải mọi thành phần đều hỗ trợ cùng header hoặc tự ghi cùng correlation ID. Khi cần, kết hợp các dữ kiện tối thiểu như timestamp, route, client reference, instance và mã lỗi; xác nhận khả năng cụ thể của bản triển khai.
+Not all components support identical headers or emit identical correlation IDs automatically. When needed, combine minimal fields such as timestamp, route, client reference, instance, and error code; confirm exact capabilities of the running deployment.
 
-Đồng hồ của các nút cần được đồng bộ để đối chiếu thời gian có ý nghĩa. Đo duration bằng cơ chế phù hợp trong từng tiến trình; không suy ra độ trễ chính xác bằng cách trừ hai timestamp từ các máy đang lệch đồng hồ.
+Node clocks must stay synchronized for meaningful timeline correlation. Measure durations locally within each process; never compute precise latency by subtracting two timestamps from drifting hosts.
 
-## 12. Quy trình chẩn đoán thực tế
+## 12. Practical diagnostic workflow
 
-Giả sử ứng dụng báo refresh thất bại không thường xuyên.
+Suppose an application reports intermittent refresh failures.
 
-1. **Chốt phạm vi:** Chọn tài khoản/client thử nghiệm và một khoảng thời gian tái hiện.
-2. **Quan sát request:** Xác nhận endpoint, method, Content-Type và HTTP status; không log token.
-3. **Đọc lỗi theo giao thức:** Phân biệt `invalid_grant`, `invalid_client`, timeout và lỗi proxy.
-4. **Liên kết sự kiện:** Tìm request reference và các bản ghi cùng ngữ cảnh.
-5. **Kiểm tra cạnh tranh:** Quan sát số thế hệ refresh và số lần started/success/rejected.
-6. **Xác định nguyên nhân:** Ví dụ hai instance cùng sử dụng thế hệ cũ.
-7. **Sửa đúng chỗ:** Điều phối làm mới và cập nhật trạng thái, không tăng mọi timeout.
-8. **Kiểm chứng:** Tái hiện song song trong phạm vi kiểm thử và xác nhận không có bí mật lọt vào log.
-9. **Thu gọn chẩn đoán:** Gỡ cấu hình thu thập bổ sung và xử lý file tạm theo chính sách.
+1. **Lock scope:** Pick a test account/client and a bounded reproduction window.
+2. **Observe request:** Confirm endpoint, method, Content-Type, and HTTP status; never log tokens.
+3. **Read protocol errors:** Separate `invalid_grant`, `invalid_client`, timeouts, and proxy errors.
+4. **Correlate events:** Locate the request reference and records sharing the context.
+5. **Check concurrency:** Inspect refresh generation numbers and started/success/rejected counts.
+6. **Pinpoint cause:** E.g., two instances concurrently using an old generation.
+7. **Fix in the right spot:** Coordinate refreshes and update state rather than raising all timeouts.
+8. **Verify:** Reproduce concurrently within test scope and confirm zero secrets entered logs.
+9. **Tear down diagnostics:** Disable extra collection and clean temporary files per policy.
 
-Quy trình này có thể tìm lỗi cạnh tranh mà không cần biết giá trị refresh token. Nếu một bản ghi chỉ hữu ích khi chứa token thật, xem lại thiết kế quan sát trước khi mở rộng ghi log.
+This workflow catches race conditions without ever seeing the refresh token string. If a log feels useful only when it contains real tokens, revisit the observability design before expanding logging.
 
-## 13. Kiểm thử việc che dữ liệu
+## 13. Testing redaction
 
-Cần kiểm thử cả chính sách trường được phép và các kênh có thể ghi dữ liệu ngoài ý muốn.
+Test both allowlisted-field policies and channels capable of unintended capture.
 
-Dùng các sentinel giả, dễ tìm, không có giá trị xác thực thật:
+Use synthetic, searchable sentinels holding zero real auth value:
 
 ```text
 TEST_ONLY_PASSWORD_SENTINEL
@@ -304,38 +304,38 @@ TEST_ONLY_REFRESH_SENTINEL
 TEST_ONLY_COOKIE_SENTINEL
 ```
 
-Đặt chúng vào những vị trí được kiểm thử trong môi trường kiểm soát: header, query, form, JSON lồng nhau, message lỗi và các kiểu payload hệ thống thực sự tiếp nhận.
+Place them into tested positions in a controlled environment: headers, queries, forms, nested JSON, error messages, and payload formats the system actually accepts.
 
-Sau đó kiểm tra:
+Then verify:
 
-| Ca kiểm thử | Kết quả cần có |
+| Test case | Required outcome |
 |---|---|
-| Request thành công có trường nhạy cảm | Sentinel không xuất hiện ở các sink log được kiểm tra |
-| Request bị từ chối | Exception/error path vẫn không ghi raw payload |
-| Header khác kiểu chữ | Vẫn được loại bỏ theo quy tắc header |
-| Form/JSON có trường lặp hoặc lồng nhau | Không lộ giá trị ở nhánh khác |
-| Payload lỗi hoặc Content-Type không hỗ trợ | Body bị bỏ, không fallback sang raw |
-| Verbose/APM capture được cấu hình | Không tạo kênh thu thập vượt chính sách |
-| Export log hoặc gói hỗ trợ | Không bổ sung lại bí mật từ nguồn thô |
-| Chuỗi xuống dòng/kích thước lớn | Log vẫn có cấu trúc và giới hạn phù hợp |
+| Successful request containing sensitive fields | Sentinels never appear in inspected log sinks |
+| Rejected request | Exception/error paths still omit raw payloads |
+| Mixed-case headers | Still stripped per header rules |
+| Repeated or nested form/JSON fields | Values never leak through alternate branches |
+| Malformed payload or unsupported Content-Type | Body dropped, never falls back to raw |
+| Configured verbose/APM capture | Creates no out-of-policy collection channel |
+| Log exports or support bundles | Do not re-inject secrets from raw sources |
+| Newlines/oversized inputs | Logs remain structured and properly bounded |
 
-Tìm cả các biểu diễn được công cụ có thể ghi như URL encoded hoặc Base64 khi chúng thuộc đường xử lý thực tế. Không chỉ tìm một chuỗi JWT mẫu rồi kết luận mọi bí mật đã được che.
+Search for encoded forms tools may write too, such as URL-encoded or Base64 representations, when they belong to real processing paths. Do not grep only for one sample JWT prefix and conclude all secrets are masked.
 
-Kiểm tra các sink đã xác định: console, file, collector, APM, kho lưu trữ và artifact CI nếu chúng tham gia. Không tuyên bố đã kiểm chứng toàn hệ thống khi chỉ kiểm tra output của một hàm redaction.
+Check every identified sink: console, files, collectors, APM, search archives, and CI artifacts if involved. Never claim system-wide verification after unit-testing only a single redaction helper.
 
-## 14. Gói bằng chứng để bàn giao
+## 14. Handoff evidence bundle
 
-Một gói bằng chứng ngắn thường gồm:
+A concise evidence bundle typically includes:
 
-- Môi trường, phiên bản và artifact liên quan.
-- Mô tả kỳ vọng/thực tế.
-- Request mẫu đã thay credential bằng placeholder.
-- Method, route, status và mã lỗi cần thiết.
-- Một đoạn log có cấu trúc đã được kiểm tra dữ liệu.
-- Mốc thời gian, request reference và instance.
-- Những thay đổi gần nhất và giả thuyết đã được xác minh.
+- Environment, versions, and relevant artifacts.
+- Expected vs. actual description.
+- Sample request with credentials replaced by placeholders.
+- Method, route, status, and necessary error codes.
+- A structured log excerpt verified clean of sensitive data.
+- Timestamps, request references, and instances.
+- Recent changes and verified hypotheses.
 
-Ví dụ response dùng để minh họa cấu trúc phải được ghi rõ đã thay dữ liệu:
+Response examples used to show structure must clearly mark substituted data:
 
 ```json
 {
@@ -346,42 +346,42 @@ Ví dụ response dùng để minh họa cấu trúc phải được ghi rõ đ�
 }
 ```
 
-Không coi bản minh họa này là lý do để log response token trong vận hành. Nếu chỉ cần biết token được cấp và TTL bao nhiêu, ghi sự kiện thành công cùng các trường được phép là đủ.
+Never treat this illustrative snippet as a reason to log token responses in operations. Knowing a token was issued and its TTL is adequately captured by a success event with allowlisted fields.
 
-Trước khi gửi gói bằng chứng, kiểm tra lại nội dung cuối cùng, gồm file đính kèm và metadata. Bản đã che ở một cửa sổ không bảo đảm file được export từ công cụ cũng đã được che.
+Before sending an evidence bundle, re-inspect the final payload, including attachments and metadata. Redacting inside one UI pane does not guarantee a file exported from a tool is also redacted.
 
-## 15. Khi phát hiện credential đã lọt vào log
+## 15. When credentials are discovered in logs
 
-Nếu phát hiện credential thật trong log, cần xử lý giá trị đã bị ghi cùng nguồn gây rò rỉ:
+If real credentials are found in logs, address both the persisted values and the leaking source:
 
-1. Dừng hoặc thu hẹp cơ chế ghi dữ liệu gây lỗi.
-2. Xác định loại credential, phạm vi và các nơi đã lưu/truyền.
-3. Thu hồi, xoay hoặc chấm dứt phiên theo khả năng và quy trình phù hợp.
-4. Hạn chế truy cập và xử lý các bản sao theo chính sách vận hành.
-5. Sửa logger/capture và kiểm thử lại trước khi bật thu thập.
+1. Stop or narrow the offending logging/capture mechanism.
+2. Identify credential type, scope, and all locations stored/forwarded.
+3. Revoke, rotate, or terminate sessions per applicable capabilities and procedures.
+4. Restrict access and purge/handle copies per operational policy.
+5. Fix the logger/capture config and re-test before re-enabling collection.
 
-Xóa một dòng khỏi giao diện xem log không bảo đảm dữ liệu đã biến mất khỏi archive, index, export hoặc artifact khác. Cũng không coi việc che ở dashboard là thay thế việc xử lý credential còn có hiệu lực.
+Deleting a line from a log-viewer UI does not guarantee data vanished from archives, indexes, exports, or other artifacts. Nor does masking in a dashboard replace rotating still-valid credentials.
 
-Mức xử lý phụ thuộc loại dữ liệu và phạm vi thực tế; xác định bằng chứng trước khi mở rộng hành động.
+Response severity depends on credential type and real exposure; establish facts before broadening actions.
 
-## 16. Bài tập áp dụng
+## 16. Applied exercise
 
-Một nhóm đang dùng HTTP client để chẩn đoán lỗi token. Collection được chia sẻ qua dịch vụ đồng bộ; một request có refresh token trong form, một request khác có client authentication trong header. Ứng dụng không ghi body nhưng APM đang tự thu thập request và response.
+A team uses a GUI HTTP client to diagnose token errors. Collections are synced via a cloud sync service; one request carries a refresh token in a form body, while another carries client authentication in a header. The app does not log bodies, yet APM auto-captures requests and responses.
 
-Hãy xây dựng phương án trả lời:
+Formulate a response plan:
 
-1. Những nơi nào có thể đã lưu credential?
-2. Request tối thiểu nào giúp phân biệt lỗi mạng, xác thực client và grant?
-3. Trường log nào đủ để phát hiện hai lần refresh cùng thế hệ?
-4. Vì sao che `Authorization` tại proxy chưa xử lý refresh token trong form?
-5. Làm sao kiểm thử redaction cả trên đường thành công và exception?
-6. Gói bằng chứng nào có thể bàn giao mà không chứa token thật?
-7. Cần thay đổi gì trước khi tiếp tục đồng bộ hoặc export collection?
+1. Where could credentials already have been persisted?
+2. Which minimal request separates network errors, client auth, and grant errors?
+3. Which log fields suffice to detect two refreshes using the same generation?
+4. Why does masking `Authorization` at the proxy fail to cover the form-body refresh token?
+5. How do you test redaction across both happy paths and exceptions?
+6. What evidence bundle can be handed off without real tokens?
+7. What must change before continuing to sync or export collections?
 
-Một kết quả phù hợp là giảm request về dữ liệu cần thiết, đưa bí mật vào cơ chế cục bộ được bảo vệ, kiểm soát capture của APM và dùng log sự kiện có trường được phép. Sau đó tái hiện lỗi và kiểm tra các sink bằng sentinel giả trước khi mở rộng thu thập.
+A sound outcome strips requests down to essential data, moves secrets into protected local mechanisms, constrains APM capture, and emits allowlisted event logs. Then reproduce the issue and verify sinks with synthetic sentinels before expanding collection.
 
-## 17. Nguyên tắc ghi nhớ
+## 17. Key principle to remember
 
-Công cụ HTTP giúp quan sát điều đã được gửi và nhận; log có cấu trúc giúp giải thích điều hệ thống đã làm. Hai nguồn cần liên kết bằng ngữ cảnh chẩn đoán, không bằng việc sao chép credential.
+HTTP tools show what was sent and received; structured logs explain what the system did. Link the two sources through diagnostic context, never by copying credentials.
 
-Hãy thu thập theo giả thuyết, xác thực TLS, giữ ranh giới giao thức và tạo log từ danh sách trường được phép. Việc che dữ liệu chỉ được coi là có bằng chứng khi đã kiểm tra những đường và nơi lưu trữ thực sự tham gia vào quá trình vận hành.
+Collect based on hypotheses, validate TLS, preserve protocol boundaries, and build logs from field allowlists. Redaction is proven only when every real path and storage sink participating in operations has been tested.

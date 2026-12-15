@@ -1,83 +1,83 @@
-# Connection handling: quản lý kết nối hiệu quả khi xác thực HMAC
+# Connection Handling: Managing Connections Efficiently in HMAC Authentication
 
-## 1. Mục tiêu và phạm vi bài học
+## 1. Lesson Objectives and Scope
 
-Bài **Connection handling** thuộc chương **Performance**, trong module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**. Module thiết kế xác thực HTTP request bằng **HMAC với shared secret** và **canonical request** gồm HTTP method, URI, header hoặc body theo hợp đồng ký. Người học thực hành xác minh MAC, chống phát lại (*replay*) bằng timestamp/nonce, quản lý key rotation, kiểm thử qua proxy/gateway và tách riêng **authentication** với **authorization**.
+The **Connection Handling** lesson belongs to the **Performance** chapter in the **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION** module. This module covers authenticating HTTP requests using **HMAC with a shared secret** and a **canonical request** spanning HTTP method, URI, headers, or body per the signing contract. Learners practice verifying MACs, preventing *replay* attacks with timestamps/nonces, managing key rotation, testing through proxies/gateways, and separating **authentication** from **authorization**.
 
-Ở môi trường production, một request đi qua nhiều tầng: thiết lập kết nối TCP, bắt tay TLS, gateway, bộ kiểm tra HMAC, kho secret và nonce, connection pool tới backend, sau đó nhận response. Dù phép tính HMAC-SHA256 tương đối nhẹ, hệ thống vẫn có thể chậm hoặc quá tải do **quản lý connection**, bộ nhớ đệm body, tài nguyên event loop, hàng chờ pool, retry và thao tác mạng với credential/Redis.
+In production, a request traverses multiple layers: TCP connection establishment, TLS handshake, gateway, HMAC verifier, secret and nonce stores, backend connection pool, and response receipt. Although HMAC-SHA256 computation itself is relatively lightweight, systems can still slow down or overload due to **connection management**, body buffering, event-loop resources, pool queues, retries, and network calls to credentials/Redis.
 
-Bài này tập trung vào **vòng đời kết nối HTTP trong hệ thống dùng HMAC**, không thay thế các bài về thuật toán HMAC. Sau bài học, người học có thể:
+This lesson focuses on the **HTTP connection lifecycle in HMAC-authenticated systems**, not replacing lessons on HMAC algorithms. After completing it, learners can:
 
-1. Phân biệt kết nối TCP/TLS, HTTP request, phiên xác thực HMAC và quyết định phân quyền.
-2. Giải thích keep-alive, connection pooling, HTTP/2 multiplexing, TLS reuse và tác động tới thông lượng/độ trễ.
-3. Xử lý body trong Spring WebFlux một cách có giới hạn, non-blocking và tôn trọng backpressure; biết điểm cần chú ý khi dùng Spring MVC.
-4. Thiết kế phản hồi sớm cho request không đủ credential, body lớn, nonce replay hoặc rate limit mà không gây cạn kết nối.
-5. Cấu hình timeout, pool, retry và giới hạn concurrency theo từng hop; giữ nguyên bất biến bảo mật **xác minh HMAC trên từng request**.
-6. Theo dõi các metric về connection, queue, latency và lỗi auth để phân biệt nghẽn tài nguyên với chữ ký không hợp lệ.
-7. Lập kế hoạch benchmark trước/sau khi thay đổi connection handling và kiểm thử an toàn qua gateway/proxy.
+1. Distinguish TCP/TLS connections, HTTP requests, HMAC verification contexts, and authorization decisions.
+2. Explain keep-alive, connection pooling, HTTP/2 multiplexing, TLS reuse, and their impact on throughput/latency.
+3. Handle bodies in Spring WebFlux in a bounded, non-blocking, backpressure-aware manner, and understand key considerations in Spring MVC.
+4. Design early rejection for missing credentials, oversized bodies, nonce replays, or rate limits without exhausting connections.
+5. Configure timeouts, pools, retries, and concurrency limits per hop while preserving the security invariant of **per-request HMAC verification**.
+6. Track connection, queue, latency, and auth error metrics to separate resource saturation from invalid signatures.
+7. Plan before/after benchmarks for connection handling changes and test safely through gateways/proxies.
 
-## 2. Một kết nối có thể mang nhiều request, nhưng không tạo “phiên HMAC”
+## 2. One Connection Can Carry Many Requests, Never an "HMAC Session"
 
-Cần phân biệt ba khái niệm:
+Distinguish three concepts:
 
-| Khái niệm | Nó chứng minh hoặc cung cấp điều gì? | Không được suy ra điều gì? |
+| Concept | What It Proves or Provides | What Must Never Be Inferred |
 |---|---|---|
-| **TCP/TLS connection** | Kênh vận chuyển dữ liệu; TLS bảo vệ tính bí mật/toàn vẹn của dữ liệu khi truyền giữa hai đầu kết nối | Không chứng minh mọi HTTP request sau đó đều có HMAC hợp lệ |
-| **mTLS peer identity** (nếu dùng) | Danh tính thực thể giữ private key của chứng chỉ TLS trong một kết nối | Không tự chứng minh client nghiệp vụ, tenant, quyền và byte body của từng request HMAC |
-| **HMAC authentication decision** | Bằng chứng MAC hợp lệ cho **một request/canonical request**, credential và điều kiện freshness tại thời điểm verify | Không chứng minh những request khác trên cùng kết nối và không tự trao quyền truy cập resource |
+| **TCP/TLS connection** | Transport channel; TLS protects confidentiality/integrity in transit between connection endpoints | Does not prove subsequent HTTP requests on it have valid HMACs |
+| **mTLS peer identity** (if used) | Identity of the entity holding the TLS certificate private key for that connection | Does not prove business client, tenant, permissions, or body bytes of individual HMAC requests |
+| **HMAC authentication decision** | Proof of a valid MAC for **one request/canonical request**, credential, and freshness condition at verify time | Does not cover other requests on the same connection and does not grant resource permissions |
 
-Trong HTTP/1.1 keep-alive, một TCP connection có thể phục vụ lần lượt nhiều request. Trong HTTP/2, nhiều stream/request có thể dùng **đồng thời** một TLS connection; các request có thể thuộc các principal khác nhau khi gateway/backend hỗ trợ cơ chế nhiều client. Vì vậy **không cache kết quả authenticated=true theo socket/channel/connection ID**.
+In HTTP/1.1 keep-alive, one TCP connection can serve multiple requests sequentially. In HTTP/2, multiple streams/requests can share **one TLS connection concurrently**, and requests may belong to different principals when the gateway/backend supports multi-client traffic. Therefore **never cache `authenticated=true` per socket, channel, or connection ID**.
 
-Ví dụ:
+Example:
 
 ```text
 Connection C1 (HTTPS keep-alive)
-  Request R1: X-Key-Id=partner-a-k2; MAC hợp lệ, nonce N1 → principal A
-  Request R2: X-Key-Id=partner-b-k1; MAC hợp lệ, nonce N2 → principal B
-  Request R3: X-Key-Id=partner-a-k2; MAC sai                     → 401
+  Request R1: X-Key-Id=partner-a-k2; valid MAC, nonce N1 → principal A
+  Request R2: X-Key-Id=partner-b-k1; valid MAC, nonce N2 → principal B
+  Request R3: X-Key-Id=partner-a-k2; invalid MAC         → 401
 
-Cả R1, R2 và R3 dùng C1, nhưng có BA quyết định xác thực độc lập.
+R1, R2, and R3 all use C1, yet receive THREE independent authentication decisions.
 ```
 
-Một shared secret bị revoke trong lúc connection còn sống phải khiến **request mới** dùng key đó bị từ chối theo freshness policy của hệ thống. Không chờ đóng TCP connection mới áp dụng key rotation/revocation. Kết nối chỉ là tài nguyên truyền tải; identity của request phải được lưu trong **request-scoped security context** (ví dụ `SecurityContext` của Servlet hoặc Reactor Context của WebFlux) sau khi xác thực thành công.
+Revoking a shared secret while a connection remains open must cause **new requests** using that key to be rejected per the system's freshness policy. Do not wait for the TCP connection to close before enforcing key rotation/revocation. A connection is purely a transport resource; request identity belongs in a **request-scoped security context** (such as Servlet `SecurityContext` or WebFlux Reactor Context) after successful authentication.
 
-### 2.1. Các hop có kết nối và khóa khác nhau
+### 2.1. Hops Have Different Connections and Keys
 
 ```mermaid
 flowchart LR
-  A["Client"] -- "TLS + HMAC của client" --> B["Gateway / reverse proxy"]
-  B -- "TLS/mTLS + HMAC gateway nếu ký lại" --> C["Backend"]
+  A["Client"] -- "TLS + client HMAC" --> B["Gateway / reverse proxy"]
+  B -- "TLS/mTLS + gateway HMAC if re-signed" --> C["Backend"]
   B --> D["Credential registry / cache"]
   B --> E["Replay store (Redis)"]
   C --> F["Authorization / business handler"]
 ```
 
-Các connection pool ở gateway → backend và gateway → Redis là **tài nguyên nội bộ**. Chúng không được nhầm với các client connection ở phía ngoài. Khi gateway ký lại request sau khi thay method, raw URI hoặc body, backend xác minh chữ ký gateway trên bytes/URI **thực nhận** và vẫn kiểm tra chính sách client/tenant được gateway xác nhận.
+Connection pools for gateway → backend and gateway → Redis are **internal resources**. Never confuse them with external client connections. When a gateway re-signs a request after modifying the method, raw URI, or body, the backend verifies the gateway signature over the **actually received** bytes/URI and still checks the client/tenant policy asserted by the gateway.
 
-## 3. Vòng đời request và chi phí tạo kết nối
+## 3. Request Lifecycle and Connection Setup Cost
 
-Một request qua HTTPS có thể trải qua các giai đoạn sau:
+An HTTPS request can pass through the following phases:
 
 ```text
-DNS (khi cần)
-  → TCP connect (kết nối mới)
-  → TLS handshake (kết nối mới hoặc resumption tùy cấu hình)
-  → Gửi/nhận HTTP headers
-  → Gửi/nhận body dưới giới hạn và flow control
-  → Parse credential HMAC, đọc body nếu body nằm trong chữ ký
-  → Lookup key, xác minh body digest/canonical/MAC
-  → Kiểm tra timestamp, nonce atomic claim
+DNS (when needed)
+  → TCP connect (new connection)
+  → TLS handshake (new connection or resumption per config)
+  → Send/receive HTTP headers
+  → Send/receive body under limits and flow control
+  → Parse HMAC credentials, read body if signed
+  → Lookup key, verify body digest/canonical/MAC
+  → Check timestamp, atomic nonce claim
   → Authorization
-  → Gateway nhận/đợi connection pool và gọi backend
-  → Backend xử lý, response stream
-  → Giữ lại hoặc đóng connection theo giao thức/chính sách
+  → Gateway acquires/waits for backend connection pool and calls backend
+  → Backend processes, streams response
+  → Keep or close connection per protocol/policy
 ```
 
-Không phải request nào cũng lặp lại cả DNS/TCP/TLS: **keep-alive và connection pool** giúp tái sử dụng kết nối đã thiết lập. TLS session resumption giúp giảm một phần chi phí khi vẫn phải kết nối mới; khả năng và mức lợi ích phụ thuộc TLS version, cấu hình, network và chính sách bảo mật.
+Not every request repeats DNS/TCP/TLS: **keep-alive and connection pools** reuse established connections. TLS session resumption trims part of the cost when opening new connections; exact availability and benefit depend on TLS version, configuration, network, and security policy.
 
-Nhưng reuse không phải “càng lâu càng tốt”: kết nối idle bị NAT/firewall đóng, backend triển khai phiên bản mới, cert rotation, giới hạn pool hoặc connection không còn khỏe có thể khiến request thất bại. Cần đặt thời hạn sử dụng tối đa, idle timeout, health/eviction hợp lý và cách retry có kiểm soát.
+Reuse is not "the longer the better": idle connections get closed by NATs/firewalls, backends roll out new versions, certificates rotate, pools fill up, or connections go unhealthy and cause failures. Set maximum connection lifetime, idle timeouts, health/eviction checks, and controlled retry policies.
 
-Một mô hình độ trễ thô giúp định vị bottleneck:
+A rough latency model helps locate bottlenecks:
 
 ```text
 T_request ≈ T_queue_or_pool_acquire
@@ -88,72 +88,72 @@ T_request ≈ T_queue_or_pool_acquire
           + T_backend_and_response
 ```
 
-Các giai đoạn có thể **chồng lấp** trong pipeline streaming, HTTP/2 hoặc proxy buffering; công thức chỉ là sơ đồ chẩn đoán, không phải phép cộng luôn đúng với mọi request. Cần đo riêng các giai đoạn để xác định đúng nguyên nhân, thay vì giả định HMAC-SHA256 là nút thắt.
+Phases can **overlap** in streaming pipelines, HTTP/2, or proxy buffering; this formula is only a diagnostic map, not a universal sum for every request. Measure individual phases to find root causes rather than assuming HMAC-SHA256 is the bottleneck.
 
-### 3.1. Keep-alive và connection reuse
+### 3.1. Keep-Alive and Connection Reuse
 
-HTTP/1.1 mặc định hỗ trợ kết nối lâu dài trong những điều kiện phù hợp. Pool lưu kết nối outbound để gửi nhiều request lần lượt; HTTP/2 cho phép multiplex nhiều stream đồng thời trên một connection. Lợi ích gồm giảm chi phí TCP/TLS handshake, giảm socket churn và cải thiện độ trễ khi kết nối có RTT cao.
+HTTP/1.1 supports persistent connections by default under appropriate conditions. Pools keep outbound connections to send requests sequentially; HTTP/2 multiplexes concurrent streams on one connection. Benefits include fewer TCP/TLS handshakes, reduced socket churn, and improved latency across high-RTT links.
 
-Tuy nhiên, keep-alive chỉ an toàn khi:
+However, keep-alive is safe only when:
 
-- HTTP message boundaries được parse nhất quán; body của request trước được tiêu thụ/xử lý theo quy định trước khi reuse.
-- Request-scoped attributes và security context không bị rò sang request tiếp theo.
-- Timeout/đóng connection khi client hoặc upstream gửi dữ liệu chậm/bất thường.
-- Pool không tái sử dụng connection sai protocol/authority/TLS identity.
-- Credential/key ID được xác minh **theo request**, không mặc định request tiếp theo cùng connection “cùng người gửi”.
+- HTTP message boundaries are parsed consistently; the prior request's body is consumed/handled properly before reuse.
+- Request-scoped attributes and security contexts never leak to the next request.
+- Connections time out or close when a client or upstream sends data slowly or anomalously.
+- Pools never reuse connections across mismatched protocols, authorities, or TLS identities.
+- Credentials/key IDs are verified **per request**, never assuming the next request on the same connection comes from the "same sender."
 
-### 3.2. HTTP/2 multiplexing và giới hạn stream
+### 3.2. HTTP/2 Multiplexing and Stream Limits
 
-HTTP/2 gom nhiều request vào các stream độc lập. Kết nối có flow control ở cấp connection và stream; một stream gửi body lớn hoặc chậm có thể tạo áp lực lên tài nguyên chung nếu server/gateway xử lý không đúng.
+HTTP/2 multiplexes multiple requests onto independent streams. Connections enforce flow control at both connection and stream levels; one stream sending a large or slow body can pressure shared resources if handled poorly by server or gateway.
 
-Bởi vậy cần giới hạn số **concurrent streams**, kích thước header, số request chưa xử lý và memory budget; đừng chỉ đặt max TCP connections rồi nghĩ đã giới hạn đủ workload. Khi backend/gateway có khả năng connection coalescing hoặc đổi authority, phải ràng buộc HMAC bằng request-target/audience theo hợp đồng và xác thực tại đúng hop. Cùng connection không đồng nghĩa cùng service hoặc cùng principal.
+Therefore cap **concurrent streams**, header sizes, pending requests, and memory budgets; do not cap only max TCP connections and assume workload is bounded. When a backend/gateway supports connection coalescing or authority rewrites, bind HMAC via request-target/audience per contract and verify at the right hop. Sharing a connection does not imply sharing a service or principal.
 
-## 4. HMAC theo request: những bất biến bảo mật khi tối ưu hiệu năng
+## 4. Per-Request HMAC: Security Invariants When Optimizing Performance
 
-### 4.1. Không cache “pass HMAC” theo connection
+### 4.1. Never Cache "HMAC Passed" per Connection
 
-Một optimization nguy hiểm:
+A dangerous optimization:
 
 ```java
-// SAI: ví dụ ý tưởng để nhận biết antipattern.
+// WRONG: illustrative antipattern to recognize.
 if (channelAttributes.get("hmacAuthenticated") == Boolean.TRUE) {
-    return chain.filter(exchange); // Bỏ qua verify những request tiếp theo!
+    return chain.filter(exchange); // Skips verification on subsequent requests!
 }
 ```
 
-Khi R1 có MAC hợp lệ, việc bỏ qua verify R2/R3 cho phép gửi request chưa ký, sửa body, đổi tenant hoặc gọi route khác chỉ vì connection được reuse. Với HTTP/2, nhiều stream đồng thời có thể nhận principal sai hoặc chia sẻ trạng thái nếu lưu nó trong mutable channel attributes.
+Once R1 passes MAC verification, skipping verification on R2/R3 lets an attacker send unsigned requests, tamper with bodies, swap tenants, or hit different routes merely because the connection was reused. Over HTTP/2, concurrent streams can inherit the wrong principal or share corrupted state if stored in mutable channel attributes.
 
-Mỗi request mới phải kiểm tra credential active, canonical request, body digest/MAC, timestamp và nonce theo chính sách. Có thể **cache dữ liệu tra cứu credential** theo key ID/version với TTL/invalidation và bảo vệ secret, nhưng không cache kết luận “request đã authenticated”. Revocation phải được thực thi theo freshness guarantee đã cam kết; cache stale có thể khiến key revoked vẫn được chấp nhận.
+Every new request must verify an active credential, canonical request, body digest/MAC, timestamp, and nonce per policy. You may **cache credential lookup metadata** by key ID/version with TTL/invalidation and secret protection, but never cache "request is authenticated." Revocation must respect committed freshness guarantees; stale caches can let revoked keys pass.
 
-### 4.2. Tách resource-level authorization
+### 4.2. Separate Resource-Level Authorization
 
-HMAC chứng minh client sở hữu credential được phép dùng để ký request; **không tự cấp quyền** vào mọi tenant, API hoặc tài nguyên. Khi verifier trả về principal, Spring Security hoặc nghiệp vụ vẫn kiểm tra scope/tenant/resource. Một request có MAC đúng nhưng thiếu quyền thường trả **403 Forbidden** hoặc 404 theo chính sách che tài nguyên, không biến thành 401 và cũng không được reuse kết quả authorization từ request trước.
+HMAC proves the client holds a credential permitted to sign requests; **it does not automatically grant access** to every tenant, API, or resource. Once the verifier yields a principal, Spring Security or business logic still validates scope/tenant/resource. A request with a valid MAC lacking permission normally returns **403 Forbidden** (or 404 per resource-hiding policy)—never turn it into 401 and never reuse an authorization decision from an earlier request.
 
-### 4.3. Không bỏ nonce để tăng throughput
+### 4.3. Never Drop Nonces to Boost Throughput
 
-Nonce kết hợp timestamp ngăn request đã ký hợp lệ bị gửi lại trong cửa sổ thời gian. Kho nonce phân tán nên dùng claim **atomic** (ví dụ Redis `SET key value NX EX ttl`); kiểm tra `GET` rồi `SET` là race. Không dùng cấu trúc dữ liệu cục bộ cho gateway đa instance rồi cho phép cùng nonce qua node khác.
+Nonces paired with timestamps prevent validly signed requests from being replayed within the time window. Distributed nonce stores should use **atomic** claims (such as Redis `SET key value NX EX ttl`); calling `GET` then `SET` creates a race. Never use local in-memory data structures across multi-instance gateways, which would let the same nonce succeed on another node.
 
-Có thể tối ưu kết nối tới Redis bằng pooling hợp lý, giới hạn queue và timeout, nhưng không được chuyển lỗi Redis timeout thành “nonce chưa dùng”. Khi không thể xác minh freshness theo chính sách, phải **fail-closed** với lỗi hạ tầng phù hợp (ví dụ 503), không tự coi là chữ ký sai hoặc bỏ qua anti-replay.
+You can optimize Redis connectivity with proper pooling, bounded queues, and timeouts, yet never treat a Redis timeout as "nonce unused." When freshness cannot be verified per policy, **fail closed** with an appropriate infrastructure error (e.g., 503)—never report an invalid signature or disable anti-replay.
 
-## 5. Xử lý request body và backpressure
+## 5. Request Body Handling and Backpressure
 
-Nếu canonical request ký cả SHA-256 body, verifier phải tính digest trên **byte body thực tế** ở điểm xác minh. Điều này có ảnh hưởng lớn tới connection handling: không thể kết luận MAC toàn body hợp lệ khi chưa nhận đủ body, trừ khi giao thức ký có phương án streaming/chunked riêng được thống nhất.
+If the canonical request signs the body's SHA-256, the verifier must compute the digest over the **actual body bytes** at the verification point. This heavily impacts connection handling: you cannot conclude a full-body MAC is valid until the full body arrives, unless a mutually agreed streaming/chunked signing protocol is used.
 
-### 5.1. Body framing khác nội dung body được ký
+### 5.1. Body Framing Differs from Signed Body Content
 
-Một request HTTP/1.1 dùng `Transfer-Encoding: chunked` có framing dạng chunk length; framework HTTP thường tách framing và đưa nội dung body lên API. HTTP/2 có frame DATA và các cơ chế flow control riêng. Hợp đồng HMAC cần nói rõ **bytes ở tầng nào** được dùng để tính digest: ví dụ “bytes mà HTTP application nhận được sau khi loại bỏ transport framing, trước khi tự parse/serialize JSON”.
+An HTTP/1.1 request using `Transfer-Encoding: chunked` carries chunk-length framing; HTTP frameworks normally strip framing and pass body content upward. HTTP/2 uses DATA frames and separate flow-control mechanisms. The HMAC contract must specify **which layer's bytes** are hashed: for example, "the bytes received by the HTTP application after transport framing is stripped and before JSON parsing/re-serialization."
 
-Nếu proxy giải nén `Content-Encoding: gzip`, đổi line ending, rewrite JSON hoặc chuẩn hóa text, bytes ở gateway và backend có thể khác nhau. Cần chốt **điểm ký và điểm verify**. Nếu gateway thay body, có thể xác minh chữ ký client ở ingress rồi ký lại request outbound bằng secret gateway/backend sau biến đổi. Đừng kỳ vọng chữ ký client gốc còn đúng trên bytes mới.
+If a proxy decompresses `Content-Encoding: gzip`, alters line endings, rewrites JSON, or normalizes text, bytes at the gateway and backend can diverge. Lock down **where signing and verification occur**. If a gateway transforms the body, verify the client's signature at ingress and re-sign the outbound request with a gateway/backend secret afterward. Never expect the original client signature to validate on altered bytes.
 
-### 5.2. Không gom body vô hạn vào RAM
+### 5.2. Never Buffer Unbounded Bodies in RAM
 
-Một phép tính SHA-256 có thể xử lý body theo stream với bộ nhớ nhỏ, nhưng việc **vừa verify rồi vừa cho handler đọc lại body** không tự đơn giản: body ở WebFlux là stream dùng một lần. Nếu phải đợi verify xong mới cho handler thấy body, một phương án là buffer trong giới hạn rõ ràng, replay body sau khi xác minh.
+SHA-256 can stream a body with minimal memory, yet **both verifying and letting the handler re-read the body** is nontrivial: in WebFlux, the body is a single-use stream. If verification must finish before the handler sees the body, one approach is bounded buffering followed by replaying the body after verification.
 
-Cần chọn **maximum signed body size** theo API, chẳng hạn 1 MiB cho JSON thông thường, và từ chối body vượt ngưỡng với **413 Content Too Large**. Đây là ngưỡng ví dụ để thực hành, không phải giá trị khuyến nghị chung cho mọi sản phẩm. Body lớn/video/file cần thiết kế streaming signature, signed digest đã ràng buộc mạnh với body hoặc upload protocol riêng.
+Choose a **maximum signed body size** per API—e.g., 1 MiB for standard JSON—and reject larger payloads with **413 Content Too Large**. This is an illustrative practice threshold, not a universal product recommendation. Large bodies/videos/files require streaming signatures, body-bound signed digests, or dedicated upload protocols.
 
-### 5.3. Spring WebFlux: đọc có giới hạn, giải phóng buffer
+### 5.3. Spring WebFlux: Bounded Read, Buffer Release
 
-Ví dụ Java/Spring WebFlux dưới đây chỉ minh họa **thu body an toàn theo giới hạn và trang trí request để downstream đọc tiếp**; giả định filter đã parse header, có policy payload size và sẽ verify HMAC **trước khi gọi chain**.
+The Java/Spring WebFlux snippet below illustrates only **bounded body capture and decorating the request for downstream reads**; it assumes the filter already parsed headers, enforces payload size policy, and verifies HMAC **before invoking the chain**.
 
 ```java
 import java.util.Arrays;
@@ -171,7 +171,7 @@ import reactor.core.publisher.Mono;
 public final class BoundedHmacBody {
     private static final int MAX_BODY_BYTES = 1_048_576;
 
-    // subscribe theo vòng đời request; không tự gọi block()/subscribe().
+    // Subscribed within the request lifecycle; never call block()/subscribe() manually.
     public static Mono<byte[]> readBytes(ServerHttpRequest request) {
         return DataBufferUtils.join(request.getBody(), MAX_BODY_BYTES)
                 .map(buffer -> {
@@ -180,25 +180,25 @@ public final class BoundedHmacBody {
                         buffer.read(bytes);
                         return bytes;
                     } finally {
-                        // Quan trọng khi DataBuffer là pooled/ref-counted.
+                        // Crucial when DataBuffer is pooled/ref-counted.
                         DataBufferUtils.release(buffer);
                     }
                 })
                 .defaultIfEmpty(new byte[0]);
     }
 
-    // Chỉ gọi sau khi đã verify HMAC thành công.
+    // Call only after HMAC verification succeeds.
     public static ServerWebExchange withReplayableBody(
             ServerWebExchange exchange, byte[] verifiedBody) {
 
-        // Snapshot riêng, không giữ tham chiếu tới byte[] mutable từ bên ngoài.
+        // Private snapshot; do not retain external mutable byte[] references.
         byte[] snapshot = Arrays.copyOf(verifiedBody, verifiedBody.length);
 
         ServerHttpRequest decorated = new ServerHttpRequestDecorator(
                 exchange.getRequest()) {
             @Override
             public Flux<DataBuffer> getBody() {
-                // DataBuffer mới mỗi lần subscribe để tránh reuse pooled buffer đã release.
+                // Fresh DataBuffer per subscription to avoid reusing a released pooled buffer.
                 return Flux.defer(() -> Flux.just(
                         exchange.getResponse()
                                 .bufferFactory()
@@ -211,81 +211,81 @@ public final class BoundedHmacBody {
 }
 ```
 
-Cách sử dụng ở mức luồng:
+Flow usage:
 
 ```text
 WebFilter:
-  validate header/canonical metadata sớm
+  validate headers/canonical metadata early
   → BoundedHmacBody.readBytes(request)
-  → SHA-256 body + HMAC verify + timestamp + nonce atomic claim
-  → nếu fail: trả error theo mapping, không chạy handler
-  → nếu pass: withReplayableBody(exchange, verifiedBody)
-  → chain.filter(decoratedExchange) kèm reactive SecurityContext
+  → SHA-256 body + HMAC verify + timestamp + atomic nonce claim
+  → if failed: return mapped error, do not invoke handler
+  → if passed: withReplayableBody(exchange, verifiedBody)
+  → chain.filter(decoratedExchange) with reactive SecurityContext
 ```
 
-Các lưu ý bắt buộc:
+Mandatory caveats:
 
-- `DataBufferUtils.join(..., limit)` trả lỗi `DataBufferLimitException` khi vượt ngưỡng; ánh xạ thành **413** theo contract. Đảm bảo đường lỗi/cancel được kiểm tra về giải phóng pooled buffer. Không dùng `DataBufferUtils.join` không giới hạn cho input từ Internet.
-- `getBody()` là stream reactive; không gọi `block()` hay `subscribe()` bên trong WebFilter. Nếu secret/nonce lookup có blocking I/O, cần chuyển sang driver reactive hoặc cô lập phần blocking trên scheduler riêng với concurrency được giới hạn; không làm nghẽn Netty event loop.
-- Khi dùng decorator, downstream phải nhìn thấy body/các header nhất quán. Nếu gateway có thay đổi body length/encoding, điều chỉnh `Content-Length`/`Transfer-Encoding` và content headers theo quy tắc HTTP; đừng tự giữ header cũ nếu body đã bị thay.
-- Ví dụ sử dụng một bản sao `byte[]` và mỗi lần phát body thêm một bản sao để cô lập vòng đời buffer. Đây là **chi phí bộ nhớ** cần đưa vào capacity planning; production nên chọn phương án caching/replay phù hợp framework và threat model.
-- Với HMAC body, không đưa request đến handler trước khi verify xong nếu handler có side effect. Không chấp nhận kết quả MAC chỉ từ header digest do client tự khai khi chưa kiểm tra body bytes.
-- Trên WebFlux, `Mono<Void>` từ `chain.filter(...)` phải được trả về để framework subscribe; đừng tự quản lý subscription khiến context/cancel/backpressure sai.
+- `DataBufferUtils.join(..., limit)` fails with `DataBufferLimitException` when exceeded; map it to **413** per contract. Verify error/cancel paths release pooled buffers. Never use unbounded `DataBufferUtils.join` on Internet input.
+- `getBody()` is a reactive stream; never call `block()` or `subscribe()` inside a `WebFilter`. If secret/nonce lookup uses blocking I/O, switch to reactive drivers or isolate blocking calls on a dedicated concurrency-bounded scheduler; never stall the Netty event loop.
+- When decorating, downstream must see consistent body and headers. If a gateway alters body length/encoding, update `Content-Length`/`Transfer-Encoding` and content headers per HTTP rules; never leave stale headers on a modified body.
+- This example takes one `byte[]` copy plus one copy per emission to isolate buffer lifecycles. Include this **memory cost** in capacity planning; production should select caching/replay aligned with framework and threat model.
+- With body HMAC, never dispatch to a side-effecting handler before verification finishes. Never accept a MAC purely from a client-declared digest header without verifying the body bytes.
+- In WebFlux, return the `Mono<Void>` from `chain.filter(...)` for the framework to subscribe; never manage subscriptions manually in ways that break context/cancellation/backpressure.
 
-### 5.4. Servlet MVC và thread-per-request
+### 5.4. Servlet MVC and Thread-per-Request
 
-Với Spring MVC trên Servlet stack, body thường được đọc qua `ServletInputStream`; một filter muốn đọc trước rồi cho controller đọc lại phải dùng request wrapper/caching phù hợp. Cần giới hạn kích thước và **không mặc định mọi caching wrapper trả lại body cho downstream**. Một số wrapper chỉ quan sát bytes mà handler đã đọc chứ không cung cấp lần đọc thứ hai.
+In Spring MVC on a Servlet stack, bodies are read via `ServletInputStream`; a filter that reads upfront so the controller can read again needs a proper replayable request wrapper. Bound the size and **never assume every caching wrapper replays the body downstream**. Some wrappers only observe bytes read by the handler without supplying a second read.
 
-Thread-per-request có thể chờ I/O làm cạn worker thread khi nhiều client gửi body chậm hoặc kho nonce chậm. Cần cấu hình connector/thread pool, request timeout, giới hạn body và async processing phù hợp. Khác biệt nền tảng không làm thay đổi nguyên tắc: mỗi request phải xác minh đầy đủ và không giữ stream/buffer/socket quá thời gian cho phép.
+Thread-per-request can exhaust worker threads waiting on I/O when many clients trickle bodies slowly or the nonce store slows down. Tune connector/thread pools, request timeouts, body limits, and async processing. Platform differences do not change the rule: every request must verify completely without holding streams/buffers/sockets past allowed deadlines.
 
-## 6. Early rejection: khi nào nên trả lỗi trước khi đọc hết body?
+## 6. Early Rejection: When to Fail Before Reading the Entire Body?
 
-Một API HMAC nên kiểm tra nhanh những gì **chưa cần body**: route có yêu cầu xác thực hay không, giới hạn header, định dạng key ID/timestamp/nonce/chữ ký, Content-Length quá ngưỡng (nếu có và đáng tin ở tầng parser), request target và rate limit ban đầu. Request thiếu credential hoặc header sai định dạng có thể bị từ chối sớm.
+An HMAC API should check early whatever **does not need the body**: whether the route requires auth, header limits, key ID/timestamp/nonce/signature syntax, excessive `Content-Length` (if present and parser-validated), request target, and initial rate limits. Requests missing credentials or with malformed headers can be rejected early.
 
-Tuy nhiên, nếu chữ ký bao gồm **body**, không thể đánh giá MAC cuối cùng trước khi có body bytes cần ký. Các ràng buộc về *khả năng trả response sớm* cũng phải tính tới connection reuse.
+However, when the signature covers the **body**, the final MAC cannot be evaluated before obtaining the signed body bytes. Constraints on *early responses* must also account for connection reuse.
 
-| Trường hợp | Có thể phát hiện sớm? | HTTP điển hình | Rủi ro về connection |
+| Case | Early Detection Possible? | Typical HTTP Status | Connection Risk |
 |---|---|---|---|
-| Thiếu header xác thực bắt buộc | Có, sau parse header | 401 + challenge phù hợp | Client có thể vẫn tiếp tục gửi body lớn |
-| `Content-Length` vượt policy | Có nếu metadata hợp lệ | 413 | Cần xử lý body chưa đọc và trạng thái connection |
-| Header quá lớn / request line sai | Ở connector/gateway | 400/431 hoặc lỗi parser phù hợp | Có thể buộc đóng connection |
-| Rate limit ở ingress | Có trước HMAC nếu policy áp dụng | 429 | Tránh giữ stream/connection chờ không cần thiết |
-| MAC sai khi có body | Thường phải đọc đủ bytes cần verify | 401 | Chi phí nhận body trước khi reject |
-| Nonce replay có MAC hợp lệ | Sau verify MAC rồi claim nonce | 401 | Không claim trước MAC chỉ để tối ưu |
-| Kho credential/nonce không khả dụng | Tại bước truy vấn | 503/5xx, fail-closed | Giới hạn queue, timeout để tránh treo connection |
+| Missing required auth headers | Yes, right after header parse | 401 + appropriate challenge | Client may still keep sending a large body |
+| `Content-Length` exceeds policy | Yes, if metadata is valid | 413 | Must handle unread body and connection state |
+| Oversized headers / invalid request line | At connector/gateway | 400/431 or parser error | May require closing the connection |
+| Ingress rate limit | Yes, before HMAC if policy applies | 429 | Avoid holding streams/connections waiting unnecessarily |
+| Wrong MAC when body is signed | Usually must read all signed bytes | 401 | Cost of receiving body before rejecting |
+| Nonce replay with valid MAC | After MAC verify and nonce claim | 401 | Never claim before MAC just to optimize |
+| Credential/nonce store unavailable | At lookup step | 503/5xx, fail-closed | Bound queues and timeouts to avoid hanging connections |
 
-### 6.1. Request body chưa đọc và keep-alive
+### 6.1. Unread Request Bodies and Keep-Alive
 
-Với HTTP/1.1, để tái sử dụng an toàn connection cho request tiếp theo, server phải xử lý đúng ranh giới của request hiện tại. Nếu từ chối chỉ sau header mà body chưa đọc, không được tùy ý cho các bytes còn lại trở thành đầu request mới. Tùy framework/protocol, server có thể **drain/discard body với giới hạn**, yêu cầu client ngừng gửi (ví dụ xử lý `Expect: 100-continue` phù hợp), hoặc **đóng connection** để bảo toàn parser state. Không tự hứa rằng `response.setComplete()` luôn khiến socket lập tức có thể reuse.
+In HTTP/1.1, to safely reuse a connection for the next request, the server must respect the current request's boundary. If it rejects right after headers while the body remains unread, remaining bytes must never be parsed as the start of a new request. Depending on framework/protocol, the server may **drain/discard the body up to a bound**, signal the client to stop (e.g., via `Expect: 100-continue` handling), or **close the connection** to protect parser state. Never promise that `response.setComplete()` always leaves the socket immediately reusable.
 
-**Trade-off:** drain body lớn của kẻ tấn công giúp giữ connection nhưng tốn băng thông, thời gian và bộ nhớ; đóng connection có thêm chi phí TCP/TLS cho lần tiếp theo. Chính sách nên do HTTP server/gateway thực thi với giới hạn tổng bytes, timeout và backpressure. Kiểm thử cả client gửi chunked body chậm, client không ngừng gửi sau 401 và kết nối HTTP/2 với nhiều stream.
+**Trade-off:** draining an attacker's large body preserves the connection at the expense of bandwidth, time, and memory; closing the connection incurs TCP/TLS setup cost next time. Policy should be enforced by the HTTP server/gateway with total-byte caps, timeouts, and backpressure. Test slow chunked bodies, clients that keep sending after 401, and HTTP/2 connections with multiple streams.
 
-### 6.2. `Expect: 100-continue` và upload lớn
+### 6.2. `Expect: 100-continue` and Large Uploads
 
-Với HTTP/1.1, client có thể gửi `Expect: 100-continue` để hỏi server trước khi phát body. Nếu có thể từ chối ngay dựa trên header/policy, server có thể đáp lỗi cuối mà không khuyến khích client gửi toàn bộ body, tùy hành vi framework và client. Không coi cơ chế này là bảo vệ toàn diện: một client độc hại vẫn có thể tự gửi body.
+In HTTP/1.1, clients can send `Expect: 100-continue` to wait for a preliminary response before transmitting the body. When able to reject immediately from headers, route, validated `Content-Length`, or policy, the server can return a final error without encouraging the client to send the full body, depending on framework and client behavior. Do not rely on this as complete protection: a malicious client can send the body regardless.
 
-Khi HMAC ký body, việc gửi `100 Continue` không thay thế việc nhận body và tính digest. Cần benchmark client/proxy thực tế và kiểm tra rằng đường verify không bỏ qua bytes vì xử lý `100-continue` khác nhau giữa các hop.
+When HMAC signs the body, sending `100 Continue` does not replace receiving the body and computing its digest. Benchmark real clients/proxies and verify that no bytes are skipped due to divergent `100-continue` handling across hops.
 
-## 7. Connection pool ở gateway → backend
+## 7. Gateway → Backend Connection Pools
 
-Gateway thường là HTTP client đối với backend. Nếu mỗi request tạo một connection mới, hệ thống chịu chi phí handshake cao và nhiều socket ngắn sống; nếu pool quá lớn, backend có thể bị quá tải; nếu pool quá nhỏ, request chờ hàng dài và timeout.
+Gateways act as HTTP clients toward backends. Creating a fresh connection per request incurs heavy handshake costs and short-lived sockets; an oversized pool can overwhelm the backend; an undersized pool causes long queues and timeouts.
 
-Các tham số cần thiết:
+Essential parameters:
 
-| Tham số | Ý nghĩa | Khi cấu hình kém |
+| Parameter | Meaning | When Poorly Configured |
 |---|---|---|
-| `maxConnections` | Số connection tối đa cho pool theo phạm vi provider | Quá nhỏ gây queue; quá lớn gây socket/resource exhaustion |
-| `pendingAcquireMaxCount` | Số yêu cầu tối đa được chờ lấy connection | Không giới hạn gây tích lũy bộ nhớ và latency |
-| `pendingAcquireTimeout` | Thời gian tối đa chờ connection rảnh | Quá dài che giấu pool saturation |
-| `maxIdleTime` | Thời gian connection có thể idle trước eviction | Kết nối stale sau firewall/NAT/backend rotation |
-| `maxLifeTime` | Tuổi thọ tối đa của connection | Kết nối quá lâu, khó thay đổi hạ tầng/TLS theo chính sách |
-| `responseTimeout` | Giới hạn chờ response từ upstream theo API/client | Timeout quá ngắn gây retry; quá dài giữ tài nguyên |
-| `connectTimeout` | Giới hạn thiết lập TCP cho connection mới | Kết nối chậm gây treo backlog |
-| HTTP/2 concurrent stream limit | Số stream cùng lúc trên một connection | Nghẽn flow control dù chưa chạm maxConnections |
+| `maxConnections` | Max connections in the pool per provider scope | Too small causes queueing; too large causes socket/resource exhaustion |
+| `pendingAcquireMaxCount` | Max requests allowed to wait for a connection | Unbounded builds up memory and latency |
+| `pendingAcquireTimeout` | Max wait time for an idle connection | Too long masks pool saturation |
+| `maxIdleTime` | How long a connection stays idle before eviction | Stale connections behind firewalls/NATs/backend rotations |
+| `maxLifeTime` | Max total lifetime of a connection | Long-lived connections resist infra/TLS rotation policies |
+| `responseTimeout` | Wait limit for upstream response per API/client | Too short triggers retries; too long ties up resources |
+| `connectTimeout` | TCP setup limit for new connections | Slow connects stall backlogs |
+| HTTP/2 concurrent stream limit | Max simultaneous streams on one connection | Flow-control bottlenecks before hitting `maxConnections` |
 
-### 7.1. Ví dụ Reactor Netty: giới hạn pool, queue và timeout
+### 7.1. Reactor Netty Example: Bounding Pool, Queue, and Timeouts
 
-Đoạn Java dưới đây **xây một Reactor Netty HttpClient** để minh họa configuration. Nó **không tự động thay HttpClient của Spring Cloud Gateway** chỉ vì có mặt trong ứng dụng: framework phải được cấu hình/tiêm đúng client theo phiên bản đang sử dụng.
+The Java snippet below **constructs a Reactor Netty `HttpClient`** to illustrate configuration. Its presence in an application **does not automatically replace Spring Cloud Gateway's `HttpClient`**: the framework must be configured/injected properly for your version.
 
 ```java
 import java.time.Duration;
@@ -316,150 +316,150 @@ final class HmacUpstreamHttpClient {
 }
 ```
 
-Các số 200/400/1s/30s/10 phút/8s chỉ là **tham số giả định** để nghiên cứu. Chọn giá trị thật từ benchmark và giới hạn của backend/gateway. Nên quản lý `ConnectionProvider` như tài nguyên sống cùng ứng dụng (dùng chung, dispose khi shutdown), không tạo một provider mới cho **mỗi** HTTP request. Metrics của provider hữu ích để phát hiện active/idle connections, pending acquire và timeout.
+Numbers like 200/400/1s/30s/10m/8s are **hypothetical study parameters**. Pick real values from benchmarks and backend/gateway limits. Manage `ConnectionProvider` as an application-scoped resource (shared, disposed on shutdown), never creating a new provider **per** HTTP request. Provider metrics help spot active/idle connections, pending acquires, and timeouts.
 
-**Chú ý:** cấu hình của từng thư viện và phiên bản Reactor Netty/Spring Cloud Gateway có thể thay đổi; ví dụ không phải một file cấu hình production hoàn chỉnh. TLS trust store, mTLS, load balancing, DNS, HTTP/2, proxy, timeout toàn request và policy retry phải được thiết lập ở tầng tương ứng.
+**Note:** configuration options vary across Reactor Netty/Spring Cloud Gateway versions; this example is not a complete production config. TLS trust stores, mTLS, load balancing, DNS, HTTP/2, proxies, end-to-end timeouts, and retry policies belong at their respective layers.
 
-### 7.2. Hàng chờ pool cũng là một loại backpressure
+### 7.2. Pool Queues Are Also a Form of Backpressure
 
-Khi backend chậm, nhiều request giữ connection lâu hơn; pool đạt maxConnections và request mới vào pending acquire queue. Nếu queue không được giới hạn, gateway có thể mất bộ nhớ trước khi xuất hiện lỗi có ý nghĩa.
+When a backend slows down, requests hold connections longer; the pool reaches `maxConnections` and new requests enter the pending acquire queue. Unbounded queues can exhaust gateway memory before meaningful errors appear.
 
-Khi pending queue đã đầy hoặc thời gian chờ vượt ngưỡng, gateway cần phản hồi theo **hợp đồng lỗi hạ tầng/quá tải** và đưa ra metric rõ ràng. Không chuyển pool acquire timeout thành `401 Invalid HMAC` vì chữ ký client có thể hoàn toàn hợp lệ.
+When the pending queue fills or wait time expires, the gateway must respond per **infrastructure/overload error contract** and emit clear metrics. Never turn a pool acquire timeout into `401 Invalid HMAC` when the client's signature may be completely valid.
 
-Một quy tắc capacity planning hữu ích là **Little's Law** (trong trạng thái ổn định và khi đo đúng một hệ thống/hàng chờ):
+A helpful capacity planning rule is **Little's Law** (in steady state and scoped cleanly to one system/queue):
 
 ```text
 average_in_flight_requests ≈ request_rate_per_second
                              × average_time_in_system_seconds
 ```
 
-Nếu thời gian chờ backend tăng, số request đồng thời cần tài nguyên cũng tăng ngay cả khi lưu lượng vào không đổi. Phân biệt *in-flight requests*, *active TCP connections* và *HTTP/2 streams*: chúng không luôn bằng nhau.
+When backend latency grows, concurrent requests needing resources increase even at constant arrival rate. Distinguish *in-flight requests*, *active TCP connections*, and *HTTP/2 streams*: they are not always equal.
 
-### 7.3. Pool và thông tin xác thực nội bộ
+### 7.3. Pools and Internal Authentication Context
 
-Connection pool của gateway có thể được dùng để gọi nhiều backend instance. HMAC dùng để ký **request outbound cụ thể**, không phải “đăng nhập” một lần cho pooled connection. Nếu gateway ký lại request sau rewrite, mỗi outbound attempt phải có canonical request, timestamp và nonce riêng, key ID/audience đúng route. Không đặt `X-Verified-Client-Id` hoặc HMAC signature vào mutable default headers của một HttpClient dùng chung giữa các client rồi quên ghi đè ở lần tiếp theo.
+A gateway connection pool may call multiple backend instances. HMAC signs a **specific outbound request**, never "logging in" a pooled connection once. If the gateway re-signs requests after rewrites, every outbound attempt needs its own canonical request, timestamp, nonce, and route-appropriate key ID/audience. Never place `X-Verified-Client-Id` or an HMAC signature into mutable default headers of a shared `HttpClient` and risk forgetting to overwrite it on the next call.
 
-Nếu dùng mTLS ở gateway → backend, certificate xác thực gateway ở cấp transport; backend vẫn cần kiểm tra chữ ký HMAC nội bộ nếu hợp đồng thiết kế hai lớp xác thực. Chứng chỉ và key rotation mTLS có vòng đời riêng với shared secret HMAC.
+When mTLS is used from gateway → backend, the certificate authenticates the gateway at transport level; the backend must still verify internal HMAC signatures if the contract mandates two-layer authentication. mTLS certificates and rotation lifecycles are separate from HMAC shared secrets.
 
-## 8. Timeout, cancellation và retry phải có chung “deadline budget”
+## 8. Timeouts, Cancellation, and Retries Must Share a "Deadline Budget"
 
-Một request có thể chờ ở nhiều nơi: ingress đọc body, lookup key, Redis nonce check, acquire connection, connect/TLS, backend response và ghi response tới client. Nếu mỗi lớp đặt timeout dài riêng rẽ, tổng thời gian có thể vượt SLO của API.
+A request can wait in many places: ingress body read, key lookup, Redis nonce check, pool acquire, connect/TLS, backend response, and writing the response to the client. If every layer sets an independent long timeout, total duration can exceed the API SLO.
 
-Định nghĩa timeout theo **request deadline** rồi phân bổ cho các hop. Các lớp phía sau phải biết hạn còn lại hoặc ít nhất có timeout không lớn hơn budget phù hợp; tránh để gateway đã ngắt kết nối với client nhưng tác vụ lookup/forwarding vẫn tiếp tục tiêu thụ tài nguyên không cần thiết.
+Define timeouts around a **request deadline** and allocate budgets across hops. Downstream layers should know the remaining budget or at least cap local timeouts appropriately; avoid letting lookup/forwarding continue consuming resources after the gateway has disconnected from the client.
 
-| Deadline/timeout | Phạm vi | Sai lầm thường gặp |
+| Deadline/Timeout | Scope | Common Mistake |
 |---|---|---|
-| Header read timeout | Chờ nhận đủ HTTP headers | Slowloris giữ nhiều connection mở |
-| Body receive timeout / minimum throughput policy | Chờ bytes body; có thể áp dụng giới hạn tốc độ | Client rất chậm chiếm bộ nhớ/buffer |
-| Credential lookup timeout | Registry/cache/Vault/KMS | Chặn event loop hoặc giữ request vô hạn |
-| Replay store timeout | Lệnh atomic claim nonce | Coi timeout là “nonce chưa dùng” rồi fail-open |
-| Pool acquire timeout | Chờ connection backend | Queue tích tụ và latency đột biến |
-| Connect/TLS handshake timeout | Tạo kết nối mới tới upstream | Treo socket trong mạng lỗi |
-| Response timeout | Chờ upstream trả dữ liệu | Retry gây trùng nghiệp vụ |
-| End-to-end deadline | Ngân sách tổng request của ingress | Timeout cục bộ từng bước không ràng buộc tổng |
+| Header read timeout | Waiting for complete HTTP headers | Slowloris holds many connections open |
+| Body receive timeout / minimum throughput policy | Waiting for body bytes; rate floors may apply | Very slow clients hog memory/buffers |
+| Credential lookup timeout | Registry/cache/Vault/KMS | Blocks event loop or hangs requests indefinitely |
+| Replay store timeout | Atomic nonce claim command | Treating timeout as "nonce unused" and failing open |
+| Pool acquire timeout | Waiting for backend connection | Queue buildup and latency spikes |
+| Connect/TLS handshake timeout | Establishing new upstream connection | Hung sockets on broken networks |
+| Response timeout | Waiting for upstream response | Retries causing duplicate business actions |
+| End-to-end deadline | Total ingress request budget | Local step timeouts not bounded by total budget |
 
-### 8.1. Cancellation không có nghĩa backend chưa xử lý
+### 8.1. Cancellation Does Not Mean the Backend Never Executed
 
-Giả sử gateway đã gửi `POST /payments` tới backend, nhưng mất connection **trước khi nhận response**. Backend có thể đã xử lý giao dịch thành công. Vì vậy không được tự suy ra từ `connection reset` hoặc `504` rằng request “chắc chắn chưa chạy” rồi retry vô hạn.
+Suppose the gateway sent `POST /payments` to the backend, then lost the connection **before receiving a response**. The backend may already have committed the transaction. Never infer from `connection reset` or `504` that the request "definitely did not run" and retry blindly.
 
-Khi retry một request HMAC, cần:
+When retrying an HMAC request:
 
-1. Phân biệt **retry ở client → gateway** với **gateway → backend**.
-2. Ký lại từng attempt bằng **timestamp/nonce mới** nếu verifier sẽ kiểm tra replay; không gửi lại cùng nonce sau khi lần trước có thể đã được claim.
-3. Xác định body bytes/method/raw URI cho attempt mới; tính lại digest/canonical/HMAC nếu thay đổi.
-4. Áp dụng **idempotency key ở tầng nghiệp vụ** cho thao tác có side effect; nonce HMAC không ngăn hai request hợp lệ khác nonce tạo hai payment.
-5. Giới hạn số lần retry, backoff/jitter và chỉ retry khi policy cho phép, vì connection outage có thể nhân tải lên backend đang yếu.
+1. Distinguish **client → gateway retries** from **gateway → backend retries**.
+2. Re-sign every attempt with a **fresh timestamp/nonce** if the verifier checks replay; never resend the same nonce when an earlier attempt may have claimed it.
+3. Freeze body bytes/method/raw URI for the new attempt; recompute digest/canonical/HMAC if anything changes.
+4. Use **business-layer idempotency keys** for side-effecting operations; HMAC nonces do not stop two valid requests with different nonces from creating two payments.
+5. Cap retry attempts, apply backoff/jitter, and retry only when policy permits, since connection outages can amplify load onto a struggling backend.
 
-Nếu kết nối bị hủy sau khi **nonce đã claim** nhưng trước khi handler chạy, client có thể gặp 401 replay nếu phát lại nguyên signature. Đây là hệ quả của giao thức chống replay; cần thiết kế retry và idempotency minh bạch. Không tự xóa nonce đã claim vì “có vẻ request thất bại”, trừ khi có một giao thức khôi phục chắc chắn và mô hình chống replay tương ứng.
+If a connection drops after the **nonce was claimed** but before the handler ran, a client replaying the exact same signature may receive a 401 replay. That is expected anti-replay behavior; design retries and idempotency transparently. Never delete a claimed nonce because "the request seemed to fail," unless backed by a rigorously proven recovery protocol and corresponding anti-replay model.
 
-### 8.2. Ánh xạ lỗi thành HTTP status đúng tầng
+### 8.2. Mapping Errors to HTTP Statuses at the Right Layer
 
-| Nguyên nhân | Nhóm lỗi | HTTP điển hình |
+| Cause | Error Class | Typical HTTP Status |
 |---|---|---|
-| Thiếu/sai MAC, key revoked, timestamp ngoài cửa sổ, nonce replay | Authentication failure | 401 + `WWW-Authenticate` phù hợp |
-| HMAC đúng, client thiếu quyền tài nguyên/tenant | Authorization failure | 403 hoặc 404 theo chính sách |
-| Header/request-target không hợp lệ ở HTTP parser | Malformed HTTP | 400/431 tùy lỗi |
-| Body vượt giới hạn | Payload limit | 413 |
-| Rate limit vượt ngưỡng | Throttling | 429 |
-| Redis/credential store không khả dụng | Authentication dependency failure | 503 hoặc 5xx phù hợp, fail-closed |
-| Pool connection backend hết chỗ/chờ quá lâu | Hạ tầng gateway/quá tải | 503/5xx theo hợp đồng |
-| Upstream trả response không hợp lệ | Gateway failure | 502 |
-| Upstream không phản hồi trong thời hạn gateway | Gateway timeout | 504 |
+| Missing/invalid MAC, revoked key, out-of-window timestamp, nonce replay | Authentication failure | 401 + appropriate `WWW-Authenticate` |
+| Valid HMAC, client lacks resource/tenant permission | Authorization failure | 403 or 404 per policy |
+| Invalid headers/request-target at HTTP parser | Malformed HTTP | 400/431 depending on error |
+| Body exceeds limit | Payload limit | 413 |
+| Rate limit exceeded | Throttling | 429 |
+| Redis/credential store unavailable | Authentication dependency failure | 503 or appropriate 5xx, fail-closed |
+| Backend connection pool full/wait timed out | Gateway infra/overload | 503/5xx per contract |
+| Upstream returns invalid response | Gateway failure | 502 |
+| Upstream fails to respond within gateway budget | Gateway timeout | 504 |
 
-Không có một mã duy nhất áp dụng được cho mọi tình huống mạng: ứng dụng/gateway phải định nghĩa policy và kiểm thử cách mapping của framework thực tế. Điểm quan trọng là **không gộp lỗi kết nối, pool hoặc Redis thành lỗi chữ ký HMAC**. Client nhận lỗi 5xx có thể retry có giới hạn; client nhận 401 nên kiểm tra signing contract/credential và tạo nonce mới khi gửi attempt mới.
+No single status table fits every network edge case: applications/gateways must define policies and test real framework mappings. Crucially, **never collapse connection, pool, or Redis errors into HMAC signature failures**. Clients receiving 5xx may retry within bounds; clients receiving 401 should inspect signing contracts/credentials and mint a fresh nonce before a new attempt.
 
-## 9. Proxy, gateway và chuẩn hóa request khi qua connection pool
+## 9. Proxies, Gateways, and Request Normalization Across Connection Pools
 
-Các proxy không chỉ chuyển TCP bytes; chúng có thể terminate TLS, đổi HTTP/1.1 thành HTTP/2, rewrite path, chuẩn hóa query, giải nén body hoặc thêm header. Bởi vậy việc đổi connection/protocol có thể **gián tiếp** khiến canonical request khác nhau.
+Proxies do more than forward TCP bytes: they terminate TLS, translate HTTP/1.1 to HTTP/2, rewrite paths, normalize queries, decompress bodies, or inject headers. Changing connection/protocol layers can **indirectly** alter the canonical request.
 
-| Tình huống | Rủi ro HMAC | Cách kiểm soát |
+| Scenario | HMAC Risk | Control |
 |---|---|---|
-| Gateway rewrite `/api/v1/orders` → `/internal/orders` | Client ký raw path cũ; backend thấy path mới | Verify client tại ingress; nếu ký lại thì ký raw path cuối cùng |
-| Proxy chuẩn hóa `%2F` thành `/` | MAC sai dù URI nhìn tương tự | Hợp đồng rõ raw path/query, test end-to-end |
-| Thay đổi thứ tự query hoặc percent-encoding | Canonical khác giữa hai phía | Không tự sort/decode nếu contract dùng raw query |
-| Chuyển HTTP/1.1 chunked sang HTTP/2 | Framing khác; nếu ký nhầm framing/Content-Length gây sai lệch | Ký bytes body ứng dụng nhận và những header đã chuẩn hóa theo contract |
-| Proxy giải nén/gzip lại body | SHA-256 body khác | Định nghĩa điểm ký/verify và chính sách Content-Encoding |
-| HTTP/2 `:authority` khác Host sau proxy | Authority không ổn định nếu ký Host tùy ý | Quy định authority/audience và proxy trust policy |
-| Gateway forward header credential không chọn lọc | Backend hiểu sai key/hop hoặc bị header spoofing | Xóa header nội bộ từ ingress; sinh header mới, ký lại theo hop |
-| HTTP parser bất đồng về `Content-Length`/`Transfer-Encoding` | HTTP request smuggling, message boundary mismatch | Chặn framing mơ hồ tại edge, dùng parser/hardening chuẩn và cập nhật stack |
-| Connection pooling tới nhiều backend | Dùng nhầm default header hoặc audience | Signature, principal và context tạo theo từng request; route/key giới hạn |
+| Gateway rewrites `/api/v1/orders` → `/internal/orders` | Client signs old raw path; backend sees new path | Verify client at ingress; if re-signing, sign the final raw path |
+| Proxy normalizes `%2F` into `/` | MAC fails despite visually similar URIs | Explicitly define raw path/query contract, test end-to-end |
+| Reordering query parameters or percent-encoding | Canonical diverges between sides | Never auto-sort/decode if contract specifies raw query |
+| HTTP/1.1 chunked translated to HTTP/2 | Different framing; signing framing/`Content-Length` causes mismatches | Sign application-level body bytes and contract-normalized headers |
+| Proxy decompresses/re-gzips body | Body SHA-256 differs | Define signing/verification point and `Content-Encoding` policy |
+| HTTP/2 `:authority` differs from downstream `Host` | Authority unstable if arbitrary `Host` is signed | Specify authority/audience and proxy trust policy |
+| Gateway forwards credential headers unselectively | Backend misidentifies key/hop or suffers header spoofing | Strip internal headers at ingress; emit fresh headers, re-sign per hop |
+| HTTP parser disagreement on `Content-Length`/`Transfer-Encoding` | HTTP request smuggling, message boundary mismatch | Reject ambiguous framing at edge, harden parsers, keep stacks updated |
+| Connection pooling across multiple backends | Stale default headers or wrong audience | Build signature, principal, and context per request; scope routes/keys |
 
-Đặc biệt, hợp đồng ký cần bao gồm các trường có ảnh hưởng tới hành vi backend, hoặc áp đặt kiểm tra policy cố định. Ví dụ `Content-Type` và `Content-Encoding` nếu không nằm trong canonical và không bị ràng buộc bởi policy có thể bị thay đổi mà MAC vẫn đúng, dẫn tới hai cách diễn giải body.
+In particular, the signing contract must cover fields that affect backend interpretation or enforce fixed policy checks. For example, if `Content-Type` and `Content-Encoding` are neither in the canonical string nor policy-pinned, they could be altered with a valid MAC, yielding two different interpretations of the body.
 
-Đừng tin tùy ý `X-Forwarded-*` hoặc `Forwarded` từ Internet để tạo canonical; chỉ dùng dữ liệu đã được reverse proxy tin cậy làm sạch/xác nhận. Nếu gateway ký lại request nội bộ, backend nên xác minh **audience** và các claim client/tenant được gateway bảo vệ bằng MAC; không tự suy ra quyền từ một header không ký.
+Never blindly trust Internet-supplied `X-Forwarded-*` or `Forwarded` headers to construct canonical requests; use only data sanitized/attested by a trusted reverse proxy. When a gateway re-signs internal requests, the backend should verify **audience** and MAC-protected client/tenant claims from the gateway, never inferring authority from unsigned headers.
 
-## 10. Giới hạn tải và chống cạn kiệt tài nguyên
+## 10. Load Limiting and Preventing Resource Exhaustion
 
-Một HMAC verifier có thể bị đánh vào cả tài nguyên **trước khi** xác thực thành công. Kẻ tấn công không cần biết secret để tạo hàng nghìn connection gửi header chậm, body lớn hoặc request có key ID ngẫu nhiên.
+An HMAC verifier can have its resources attacked **before** authentication succeeds. An attacker needs no secret to open thousands of connections sending slow headers, huge bodies, or requests with random key IDs.
 
-Các lớp bảo vệ bổ trợ nhau:
+Complementary defense layers:
 
-1. **Lớp mạng/HTTP server:** giới hạn số connection, request header size, header timeout, idle timeout, HTTP/2 stream concurrency, request rate và body size. Áp dụng giới hạn vùng ingress trước khi phân loại client theo `keyId`.
-2. **Lớp body:** giới hạn kích thước, tổng bộ nhớ đang dùng và số request đọc body đồng thời; tận dụng backpressure và xử lý cancel. Một giới hạn body 1 MiB *mỗi request* chưa ngăn được hàng nghìn request đồng thời chiếm nhiều GiB.
-3. **Lớp credential lookup:** giới hạn concurrent lookups, timeout và bảo vệ cache khi nhận key ID ngẫu nhiên; không để attacker đẩy registry/cache vào trạng thái thrash.
-4. **Lớp crypto:** dùng chuẩn `Mac(HmacSHA256)`, canonicalization xác định, signature decode có giới hạn, so sánh an toàn. Tối ưu tránh allocate thừa nhưng không bỏ bước verify.
-5. **Lớp replay store:** atomic claim với key có TTL, namespace theo credential; giới hạn pool/queue, fail-closed khi không thể xác minh nonce.
-6. **Lớp backend/pool:** giới hạn pending acquire, max connection, per-route concurrency, circuit breaker/backpressure với policy; tránh retry storm.
-7. **Lớp quota của client đã xác thực:** sau khi có principal đáng tin mới có thể áp dụng quota theo tenant/client. Trước đó chỉ áp dụng giới hạn ingress/IP/network dựa trên threat model.
+1. **Network/HTTP server layer:** cap connections, request header size, header timeout, idle timeout, HTTP/2 stream concurrency, request rate, and body size. Enforce ingress caps before classifying clients by `keyId`.
+2. **Body layer:** cap size, total buffered memory, and concurrent body reads; leverage backpressure and cancellation handling. A 1 MiB *per-request* cap does not stop thousands of concurrent requests from occupying gigabytes.
+3. **Credential lookup layer:** cap concurrent lookups, timeouts, and cache churn under random key IDs; prevent attackers from thrashing the registry/cache.
+4. **Crypto layer:** use standard `Mac(HmacSHA256)`, deterministic canonicalization, bounded signature decoding, and constant-time comparison. Avoid extra allocations without skipping verification.
+5. **Replay store layer:** atomic claim on TTL-bounded credential-scoped keys; cap pools/queues, and fail closed when nonces cannot be checked.
+6. **Backend/pool layer:** cap pending acquires, max connections, per-route concurrency, and circuit breakers/backpressure per policy; prevent retry storms.
+7. **Authenticated client quota layer:** only after establishing a trusted principal, apply per-tenant/per-client quotas. Before that, apply ingress/IP/network limits per threat model.
 
-**Không rate limit theo `X-Key-Id` như một danh tính đáng tin trước khi MAC được xác minh.** Nếu làm vậy, attacker có thể giả key ID của một đối tác và làm đối tác đó bị throttled dù đối tác không hề gửi request. Để phục vụ vận hành có thể lưu claimed key reference trong log nội bộ có kiểm soát, nhưng không dùng nó làm principal.
+**Never rate-limit by `X-Key-Id` as a trusted identity before the MAC is verified.** Doing so lets an attacker spoof a partner's key ID and throttle that partner even though the partner sent nothing. For operations, you may record claimed key references in controlled internal logs, never as a principal.
 
-### 10.1. Connection exhaustion và HMAC DoS
+### 10.1. Connection Exhaustion and HMAC DoS
 
-Một hệ thống thường có nhiều giới hạn khác nhau: connections mở, HTTP/2 streams, số request đang buffer body, số coroutine/reactive subscriptions, số lookup Redis, số outbound pool leases và concurrency của business handler. Tăng maxConnections mà không tăng/tối ưu các tầng khác có thể làm nghẽn backend hoặc kho nonce.
+Systems have multiple distinct bottlenecks: open connections, HTTP/2 streams, requests buffering bodies, coroutines/reactive subscriptions, Redis lookups, outbound pool leases, and business handler concurrency. Raising `maxConnections` without scaling or tuning downstream layers can simply shift bottlenecks to the backend or nonce store.
 
-Do đó nên đặt **budget đồng thời** và quan sát điểm đợi thực tế. Khi có dấu hiệu overload, áp dụng backpressure, giới hạn queue, từ chối sớm theo chính sách, giảm retry và autoscale phần phù hợp. Không tăng timeout vô điều kiện để che kết nối treo.
+Set **concurrency budgets** and observe actual queueing points. On overload signals, apply backpressure, bound queues, reject early per policy, curb retries, and autoscale where appropriate. Never extend timeouts indefinitely to mask hung connections.
 
-## 11. Quan sát connection handling mà không lộ dữ liệu HMAC
+## 11. Observing Connection Handling Without Leaking HMAC Data
 
-Tách **resource metrics**, **authentication metrics** và **business metrics**:
+Separate **resource metrics**, **authentication metrics**, and **business metrics**:
 
-| Nhóm | Metric gợi ý | Diễn giải |
+| Group | Suggested Metrics | Interpretation |
 |---|---|---|
-| Ingress connections | Open/active/idle connections, accepted/rejected connections | Sức khỏe HTTP server; không suy ra số client xác thực |
-| HTTP/2 | Active streams, stream reset/flow-control stalls nếu có | Phát hiện nghẽn multiplexing |
-| Outbound pool | Active/idle connections, pending acquire, acquire timeouts | Tìm queue/pool saturation |
-| Network/TLS | Connect/TLS handshake duration, connection errors | RTT/hạ tầng/certificate |
+| Ingress connections | Open/active/idle connections, accepted/rejected connections | HTTP server health; do not infer authenticated client counts |
+| HTTP/2 | Active streams, stream resets/flow-control stalls if exposed | Detect multiplexing bottlenecks |
+| Outbound pool | Active/idle connections, pending acquires, acquire timeouts | Detect queue/pool saturation |
+| Network/TLS | Connect/TLS handshake durations, connection errors | RTT/infra/certificate issues |
 | Body | Received bytes, rejected-by-size count, body read duration | Bandwidth/buffering pressure |
-| HMAC | Verify duration histogram, success/failure by bounded reason | Lỗi ký và chi phí xác minh |
-| Dependencies | Credential lookup/nonce store latency và errors | Xác định 503 do hạ tầng |
-| Security | Timestamp reject, nonce replay, revoked key requests | Phân biệt tích hợp và tấn công |
-| Gateway | Upstream response duration, 502/503/504 và retry attempts | Kết nối backend |
-| Authorization | 403 sau HMAC success, tenant/scope policy denied | Không đổ lỗi HMAC |
+| HMAC | Verification duration histogram, success/failure by bounded reason | Signing errors and verification cost |
+| Dependencies | Credential lookup/nonce store latency and errors | Identify infra-driven 503s |
+| Security | Timestamp rejects, nonce replays, revoked-key requests | Distinguish integration bugs from attacks |
+| Gateway | Upstream response duration, 502/503/504, and retry attempts | Backend connectivity |
+| Authorization | 403 after HMAC success, tenant/scope policy denials | Do not blame HMAC |
 
-Không đặt `nonce`, raw URI/query, signature, shared secret, request ID hay key ID tùy ý vào **metric labels**. Với route, dùng **route template** như `/partner/orders/{id}` và tập reason hữu hạn để tránh cardinality explosion. Security logs có thể ghi request ID và lý do nội bộ với quyền hạn phù hợp; không ghi secret, expected MAC hoặc toàn bộ canonical chứa dữ liệu nhạy cảm.
+Never put `nonce`, raw URI/query, signature, shared secret, request ID, or arbitrary key IDs into **metric labels**. For routes, use **route templates** like `/partner/orders/{id}` and bounded reason enums to avoid cardinality explosions. Security logs may capture request IDs and internal reasons under appropriate access controls; never log secrets, expected MACs, or full canonical strings containing sensitive data.
 
-### 11.1. Truy vấn tham khảo với Prometheus
+### 11.1. Reference Prometheus Queries
 
-Các tên dưới đây chỉ là **metric giả định** để minh họa; thực tế phải xem tên instrument được exporter phát ra:
+Metric names below are **hypothetical examples** for illustration; verify actual emitted instrument names from your exporter:
 
 ```promql
-# Tỷ lệ lỗi khi chờ connection pool tới backend (5 phút).
+# Error rate waiting on backend connection pool (5m window).
 sum(rate(hmac_gateway_pool_acquire_timeout_total[5m]))
 ```
 
 ```promql
-# P95 thời gian verifier quyết định HMAC, theo histogram buckets.
+# P95 HMAC verifier decision time from histogram buckets.
 histogram_quantile(
   0.95,
   sum by (le) (
@@ -469,94 +469,94 @@ histogram_quantile(
 ```
 
 ```promql
-# Lỗi kho nonce: cần phân biệt với nonce replay.
+# Nonce store errors: must be separated from nonce replays.
 sum(rate(hmac_nonce_store_errors_total[5m]))
 ```
 
-Khi nhìn P95, phải có số mẫu đủ lớn và sử dụng histogram buckets phù hợp. Không lấy trung bình các P95 của từng node làm P95 toàn cụm. Phân biệt metric không có dữ liệu với giá trị 0; dashboard nên hiển thị trạng thái scrape/exporter, queue lag và thời điểm cập nhật.
+When reading P95, ensure sample counts are large enough and histogram buckets fit your latency range. Never average per-node P95s to obtain cluster-wide P95. Distinguish missing metric data from zero; dashboards should show scrape/exporter health, queue lag, and freshness timestamps.
 
-### 11.2. Runbook: 401 tăng cùng thời điểm connection errors tăng
+### 11.2. Runbook: 401 Spikes Coinciding with Connection Errors
 
-Một cuộc điều tra theo trình tự:
+Structured investigation steps:
 
-1. **Định vị hop phát lỗi:** client → gateway hay gateway → backend? Backend đang xác minh chữ ký client hay chữ ký gateway?
-2. **Xem 401 theo lý do nội bộ:** `invalid_mac`, `timestamp_window`, `nonce_replay`, `unknown_key`. Không suy diễn từ public status đơn lẻ.
-3. **Xem pool/connect metrics:** pending acquire, connection reset, TLS handshake fail, backend 502/504. Chúng có thể là lỗi riêng song song với 401.
-4. **Đối chiếu thay đổi gateway/proxy:** rewrite raw path/query, chuẩn hóa encoding, chuyển HTTP version, nén/giải nén body. Canonical mismatch có thể xuất hiện sau deploy mà key không thay đổi.
-5. **Kiểm tra nonce và retry:** connection reset có khiến client/gateway gửi lại cùng nonce? Có ký lại từng attempt và dùng business idempotency?
-6. **Kiểm tra key rotation/revocation:** credential version/cached state; connection reuse không được giữ principal/key active cũ.
-7. **Đưa ra hành động theo nguyên nhân:** rollback rewrite sai, sửa pool/timeout/circuit breaker, cải thiện clock/nonce handling hoặc hỗ trợ client cập nhật signer. Không yêu cầu đổi secret nếu bằng chứng chỉ ra lỗi proxy.
+1. **Locate the failing hop:** client → gateway or gateway → backend? Is the backend verifying the client's signature or the gateway's signature?
+2. **Inspect 401s by internal reason:** `invalid_mac`, `timestamp_window`, `nonce_replay`, `unknown_key`. Never guess from public status codes alone.
+3. **Check pool/connect metrics:** pending acquires, connection resets, TLS handshake failures, backend 502/504s. These may be separate concurrent failures alongside 401s.
+4. **Diff gateway/proxy changes:** raw path/query rewrites, encoding normalization, HTTP version translation, body compression/decompression. Canonical mismatches can appear after deploys without any key changes.
+5. **Check nonces and retries:** did connection resets cause clients/gateways to resend the same nonce? Are attempts re-signed and backed by business idempotency?
+6. **Check key rotation/revocation:** credential versions/cached state; connection reuse must never preserve stale principals/active keys.
+7. **Act on root cause:** roll back bad rewrites, fix pools/timeouts/circuit breakers, fix clock/nonce handling, or help clients update signers. Never rotate secrets if evidence points purely to proxy bugs.
 
-## 12. Benchmark connection handling theo kịch bản có kiểm soát
+## 12. Benchmarking Connection Handling in Controlled Scenarios
 
-Cần đo **trước/sau** với cùng hạ tầng, thuật toán, body, số client, route và chính sách nonce. Không dùng lại cùng một signature/nonce trong load test rồi kết luận hệ thống có 401 cao do pool: replay guard đang làm đúng công việc.
+Measure **before/after** using the same infrastructure, algorithms, bodies, client count, routes, and nonce policies. Never reuse one signature/nonce in a load test and conclude the pool caused high 401s: the replay guard is doing its job.
 
-| Kịch bản benchmark | Biến thay đổi | Quan sát |
+| Benchmark Scenario | Varied Parameter | What to Observe |
 |---|---|---|
-| HTTP/1.1 kết nối mới mỗi request | Không reuse TCP/TLS | TCP/TLS cost, CPU, p95 end-to-end |
-| HTTP/1.1 keep-alive | Reuse kết nối | Pool active/idle, req/s, latency |
-| HTTP/2 multiplexing | Số stream concurrent | Flow control, stream resets, p95/p99 |
-| Pool nhỏ ↔ pool lớn | `maxConnections`/pending acquire | Queue wait, saturation, upstream errors |
-| Header-only GET, body rỗng | Độ lớn request nhỏ | Baseline HMAC/nonce overhead |
-| POST JSON 4 KiB, 64 KiB, tới giới hạn | Body size | Memory, body read time, MAC/digest cost |
-| HMAC hợp lệ/không hợp lệ | Tỉ lệ early rejection | Resource consumption, 401 mapping |
-| Key lookup cache hit/miss | Credential registry latency | Auth time, cache stale policy |
-| Redis nonce store chậm/mất kết nối | Dependency behavior | Timeout, 503 và fail-closed |
-| Gateway rewrite/compression | Canonical/body changes | 401, correctness end-to-end |
-| Gateway retry khi upstream reset | Một hoặc nhiều outbound attempts | Nonce uniqueness, business idempotency |
-| Key revoke trong keep-alive connection | Đổi credential active state | Request mới từ key cũ phải bị từ chối |
-| Slow clients + large bodies | Đọc body chậm/chunked/HTTP2 | Open connections, memory, early close/drain behavior |
+| HTTP/1.1 new connection per request | No TCP/TLS reuse | TCP/TLS cost, CPU, end-to-end p95 |
+| HTTP/1.1 keep-alive | Connection reuse | Pool active/idle, req/s, latency |
+| HTTP/2 multiplexing | Concurrent stream count | Flow control, stream resets, p95/p99 |
+| Small pool ↔ large pool | `maxConnections`/pending acquire | Queue wait, saturation, upstream errors |
+| Header-only GET, empty body | Small request size | Baseline HMAC/nonce overhead |
+| POST JSON 4 KiB, 64 KiB, up to limit | Body size | Memory, body read time, MAC/digest cost |
+| Valid / invalid HMAC mix | Early rejection ratio | Resource consumption, 401 mapping |
+| Key lookup cache hit/miss | Credential registry latency | Auth time, cache staleness policy |
+| Slow/disconnected Redis nonce store | Dependency behavior | Timeouts, 503, and fail-closed behavior |
+| Gateway rewrite/compression | Canonical/body transformations | 401s, end-to-end correctness |
+| Gateway retry on upstream reset | Single vs multiple outbound attempts | Nonce uniqueness, business idempotency |
+| Key revoked mid keep-alive connection | Credential active state transition | New requests with old key must be rejected |
+| Slow clients + large bodies | Slow/chunked/HTTP2 body reads | Open connections, memory, early close/drain behavior |
 
-### 12.1. Thứ tự triển khai phép thử
+### 12.1. Test Execution Order
 
-1. **Thiết lập correctness baseline:** signer tạo timestamp mới và nonce ngẫu nhiên cho mỗi attempt; backend xác minh raw URI/body đúng; rate limit và resource policy đã được công bố.
-2. **Tạo tải đủ dài để ấm pool:** có giai đoạn warm-up và đo ổn định; ghi máy, network RTT, TLS policy, HTTP version, concurrency và kích thước body.
-3. **Đo nhiều góc nhìn:** p50/p95/p99 latency, throughput, 401/403/413/429/5xx, CPU, GC, memory, file descriptors, active connections, pending acquire, Redis latency.
-4. **Thử gần điểm bão hòa:** tăng concurrency có kiểm soát, quan sát queue/timeouts thay vì chỉ throughput cực đại. Theo dõi error budget, không tạo tải vượt môi trường được phép.
-5. **Inject lỗi:** mất Redis, backend reset connection, TLS fail, gateway restart, key rotation/revocation, body quá giới hạn và nonce replay.
-6. **Kiểm tra bất biến:** request sai MAC không tới handler; HTTP status đúng nguyên nhân; không vượt qua revoked key; không có nonce trùng được chấp nhận ở nhiều node; không rò pooled buffers.
-7. **Đánh giá trade-off:** một cấu hình có throughput cao hơn nhưng p99 rất xấu hoặc làm fail-open anti-replay là **không đạt**.
+1. **Establish a correctness baseline:** signer creates fresh timestamps and random nonces per attempt; backend verifies exact raw URI/body; rate limits and resource policies are documented.
+2. **Load long enough to warm pools:** run warmup and steady-state measurement; record hardware, network RTT, TLS policy, HTTP version, concurrency, and body sizes.
+3. **Measure across dimensions:** p50/p95/p99 latency, throughput, 401/403/413/429/5xx, CPU, GC, memory, file descriptors, active connections, pending acquires, Redis latency.
+4. **Probe near saturation:** ramp concurrency carefully and watch queues/timeouts rather than only peak throughput. Monitor error budgets without overloading unauthorized environments.
+5. **Inject faults:** drop Redis, reset backend connections, fail TLS, restart gateway, rotate/revoke keys, send over-limit bodies, and replay nonces.
+6. **Verify invariants:** bad-MAC requests never reach handlers; HTTP statuses reflect root causes; revoked keys never bypass; duplicate nonces never succeed across nodes; zero pooled-buffer leaks.
+7. **Evaluate trade-offs:** a configuration with higher throughput yet terrible p99 or fail-open anti-replay **fails**.
 
-### 12.2. Các giả thuyết nên kiểm chứng
+### 12.2. Hypotheses Worth Verifying
 
-- Khi nhiều request nhỏ đi qua mạng có RTT đáng kể, keep-alive thường giảm chi phí tạo kết nối và cải thiện latency; đo thực tế mới biết mức lợi ích.
-- Nếu traffic chủ yếu dùng JSON body lớn, CPU/GC/buffer memory và thời gian đọc body có thể chi phối hơn phép tính HMAC; không cố micro-optimize `Mac` trước khi đo.
-- Nếu Redis là bottleneck, tăng maxConnections tới backend không sửa được latency `nonce claim`.
-- Với HTTP/2, giảm số TCP connection chưa chắc giảm số request concurrent; phải theo dõi stream concurrency và flow control.
-- Nếu auth failures tăng sau proxy release, kiểm tra canonical request và body transformation trước khi quy trách nhiệm cho client.
-- Khi giữ pooled connection quá lâu, một số lỗi do network idle timeout có thể tăng; cần thiết lập idle eviction hoặc keepalive phù hợp và đo tần suất reset.
+- When many small requests cross networks with noticeable RTT, keep-alive usually cuts connection setup cost and improves latency; real measurement quantifies the gain.
+- If traffic is mostly large JSON bodies, CPU/GC/buffer memory and body read time can dominate HMAC computation; do not micro-optimize `Mac` before measuring.
+- If Redis is the bottleneck, raising `maxConnections` toward the backend will not fix `nonce claim` latency.
+- With HTTP/2, fewer TCP connections do not necessarily mean fewer concurrent requests; monitor stream concurrency and flow control.
+- If auth failures spike after a proxy release, inspect canonical requests and body transformations before blaming clients.
+- Holding pooled connections too long can raise errors from network idle timeouts; tune idle eviction or keepalives and measure reset rates.
 
-## 13. Ví dụ thực hành tích hợp
+## 13. Integrated Practice Lab
 
-Một hệ thống có các thành phần:
+Suppose a system comprises:
 
-- Client ký `POST /api/v1/orders` bằng HMAC-SHA256; canonical gồm method, raw path/query, timestamp, nonce và SHA-256 body.
-- Spring Cloud Gateway xác minh HMAC client, chống replay bằng Redis, rewrite `/api/v1/orders` thành `/internal/orders` và ký lại request cho backend bằng secret riêng.
-- Backend Spring WebFlux xác minh chữ ký gateway, gắn client/tenant đã được xác nhận vào Reactor Context và kiểm tra quyền trên đơn hàng.
-- Gateway dùng connection pool tới backend; client có thể gửi HTTP/1.1 keep-alive hoặc HTTP/2.
+- Clients signing `POST /api/v1/orders` with HMAC-SHA256; canonical request covers method, raw path/query, timestamp, nonce, and body SHA-256.
+- Spring Cloud Gateway verifying client HMAC, enforcing Redis anti-replay, rewriting `/api/v1/orders` to `/internal/orders`, and re-signing requests to the backend with a separate secret.
+- A Spring WebFlux backend verifying the gateway signature, attaching the verified client/tenant to Reactor Context, and checking order permissions.
+- A gateway-to-backend connection pool; clients may use HTTP/1.1 keep-alive or HTTP/2.
 
-Hãy thực hiện các bước:
+Carry out these steps:
 
-1. **Xác định hợp đồng ký ở mỗi hop.** Ghi rõ phương thức, raw URI, body bytes, key ID, audience, timestamp và nonce. Ký lại sau mọi biến đổi cuối cùng.
-2. **Thiết lập giới hạn tài nguyên.** Chọn header/body size limit, concurrent request budget, HTTP/2 streams, pool size/queue/timeout và Redis timeout; giải thích tác dụng từng giới hạn.
-3. **Bảo vệ request scope.** Gửi hai request khác client qua cùng connection. Kiểm tra principal và authority không bị lẫn. Gửi một request MAC sai cùng connection, xác nhận vẫn bị 401.
-4. **Kiểm thử body.** Gửi JSON body nhỏ, body gần giới hạn, body vượt ngưỡng, body chậm, chunked transfer, raw query có `%2F` và request qua HTTP/2. Kiểm tra digest/canonical và memory.
-5. **Kiểm tra retry.** Cố tình reset connection sau khi backend có thể đã xử lý. Phát lại request theo chính sách với nonce mới, giữ idempotency key nghiệp vụ; bảo đảm chỉ có một đơn hàng.
-6. **Kiểm tra revoke.** Revoke key cũ trong khi client còn giữ TCP/TLS connection. Request mới mang key đã revoke bị từ chối dù connection cũ còn sống; quan sát cache freshness và log.
-7. **Benchmark.** So sánh không pooling, keep-alive, HTTP/2 và nhiều pool size; thu thập p95/p99, active connections, pending acquire, bytes buffered, auth decision latency và Redis errors.
-8. **Điều tra tình huống lỗi.** Khi gateway bật rewrite rồi 401 tăng, chứng minh canonical mismatch từ raw path. Khi Redis mất kết nối, nhận lỗi hạ tầng (không giả dạng invalid HMAC).
+1. **Define the signing contract at each hop.** Specify method, raw URI, body bytes, key ID, audience, timestamp, and nonce. Re-sign after all final transformations.
+2. **Configure resource bounds.** Choose header/body size limits, concurrent request budgets, HTTP/2 streams, pool size/queue/timeouts, and Redis timeouts; explain what each limit protects.
+3. **Protect request scope.** Send two requests from different clients over the same connection. Verify principals and authorities never mix. Send a bad-MAC request on the same connection and confirm 401.
+4. **Test body handling.** Send small JSON, near-limit, over-limit, slow bodies, chunked transfers, raw queries with `%2F`, and HTTP/2 requests. Verify digest/canonical output and memory.
+5. **Test retries.** Deliberately reset a connection after the backend may have processed it. Replay per policy with a new nonce while keeping the business idempotency key; confirm only one order exists.
+6. **Test revocation.** Revoke an old key while the client holds an open TCP/TLS connection. New requests with the revoked key must fail even on the live connection; observe cache freshness and logs.
+7. **Benchmark.** Compare no pooling, keep-alive, HTTP/2, and multiple pool sizes; collect p95/p99, active connections, pending acquires, buffered bytes, auth decision latency, and Redis errors.
+8. **Diagnose failure scenarios.** When gateway rewrites spike 401s, prove canonical mismatch from raw path. When Redis drops, confirm an infrastructure error (never masquerading as invalid HMAC).
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao có TLS/mTLS hoặc cùng một keep-alive connection không cho phép bỏ bước verify HMAC ở request tiếp theo?
-2. Vì sao chỉ tăng max TCP connections không bảo đảm throughput tốt hơn khi HTTP/2 cho phép nhiều stream trên một connection?
-3. Body của HTTP/1.1 chunked và body ứng dụng đọc qua WebFlux có cùng cách biểu diễn framing không? Hợp đồng ký nên chọn byte nào?
-4. Vì sao `DataBufferUtils.join` cần giới hạn và phải release pooled buffer sau khi đọc?
-5. Khi trả 401 từ sớm lúc body chưa đọc, vì sao connection không nhất thiết reuse ngay an toàn?
-6. Phân biệt `pool acquire timeout`, `nonce replay` và `invalid MAC` theo nhóm HTTP status.
-7. Vì sao một request mới trên connection cũ vẫn phải kiểm tra credential đã revoke?
-8. Tại sao reset connection khi gửi payment không đủ chứng minh backend chưa thực hiện thanh toán?
-9. Vì sao retry cần timestamp/nonce mới nhưng vẫn cần idempotency key?
-10. Khi 401 tăng sau bật reverse proxy, cần đối chiếu những byte và header nào trước khi đổi secret?
+1. Why do TLS/mTLS or sharing a keep-alive connection not allow skipping HMAC verification on the next request?
+2. Why does increasing max TCP connections alone fail to guarantee higher throughput when HTTP/2 multiplexes streams per connection?
+3. Do HTTP/1.1 chunked bodies and application-level WebFlux bodies expose identical framing? Which bytes should the signing contract pick?
+4. Why must `DataBufferUtils.join` be bounded and pooled buffers released after reading?
+5. When returning 401 early before reading the body, why isn't the connection automatically safe for immediate reuse?
+6. Distinguish `pool acquire timeout`, `nonce replay`, and `invalid MAC` by HTTP status class.
+7. Why must a new request on an existing connection still check for revoked credentials?
+8. Why doesn't a connection reset while sending a payment prove the backend never executed the payment?
+9. Why do retries need fresh timestamps/nonces yet keep the same idempotency key?
+10. When 401s spike after enabling a reverse proxy, which bytes and headers should you inspect before rotating secrets?
 
-**Kết quả cần đạt:** người học vận hành được HTTP connection handling cho xác thực HMAC với keep-alive, pooling, HTTP/2, body limits, backpressure, timeout và retry có kiểm soát; giữ nguyên xác minh HMAC, freshness và authorization **trên từng request**; nhận diện được bottleneck connection/pool/nonce store, đo hiệu năng đúng cách và không đánh đổi bảo mật để lấy throughput.
+**Expected outcome:** learners can operate HTTP connection handling for HMAC authentication with keep-alive, pooling, HTTP/2, body limits, backpressure, timeouts, and controlled retries; preserve **per-request** HMAC verification, freshness, and authorization; pinpoint connection/pool/nonce-store bottlenecks; measure performance accurately; and never trade security for throughput.

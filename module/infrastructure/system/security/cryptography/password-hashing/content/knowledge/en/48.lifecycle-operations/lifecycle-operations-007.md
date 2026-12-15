@@ -1,350 +1,350 @@
-# Runbook credential
+# Credential Runbook
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Runbook credential là hướng dẫn vận hành thống nhất cho các thao tác tạo, xác minh, thay đổi, khôi phục, nâng cấp và thu hồi thông tin xác thực. Trong module password hashing, trọng tâm là mật khẩu người dùng và dữ liệu cần thiết để xác minh mật khẩu an toàn trong suốt vòng đời tài khoản.
+The credential runbook provides standardized operational procedures for creating, verifying, changing, recovering, upgrading, and revoking credentials. In the password hashing module, the focus is on user passwords and the data needed to verify passwords securely throughout the account lifecycle.
 
-Runbook giúp đội phát triển, vận hành và bảo mật xử lý các tác vụ thường gặp theo cùng một trình tự, biết cần kiểm tra gì trước khi thay đổi, cách nhận biết thao tác thành công và cách phản ứng khi có dấu hiệu lộ lọt. Mỗi thao tác phải có người chịu trách nhiệm, phạm vi ảnh hưởng, dấu vết kiểm toán và phương án xử lý lỗi.
+Runbooks help development, operations, and security teams execute common tasks in a consistent order, know what to inspect before making changes, recognize successful execution, and respond when exposure indicators arise. Every operation must have an accountable owner, defined blast radius, audit trail, and error-handling plan.
 
-Phạm vi gồm:
+Scope includes:
 
-- Tạo tài khoản và lưu password hash mới.
-- Xác minh mật khẩu trong luồng đăng nhập.
-- Đổi mật khẩu khi người dùng đã đăng nhập.
-- Reset mật khẩu qua kênh khôi phục đã xác minh.
-- Nâng cấp hash cũ khi người dùng đăng nhập hoặc khi chính sách thay đổi.
-- Quản lý pepper nếu hệ thống có sử dụng.
-- Xử lý nghi ngờ lộ cơ sở dữ liệu hash hoặc bí mật liên quan.
-- Khôi phục dịch vụ sau sự cố, vô hiệu hóa tài khoản và kết thúc vòng đời credential.
+- Creating accounts and storing new password hashes.
+- Verifying passwords during login flows.
+- Changing passwords while a user is logged in.
+- Resetting passwords via verified recovery channels.
+- Upgrading legacy hashes on user login or when policies change.
+- Managing peppers if used by the system.
+- Responding to suspected leaks of hash databases or related secrets.
+- Recovering services post-incident, disabling accounts, and ending credential lifecycles.
 
-Runbook này không thay thế quy trình quản lý danh tính, phê duyệt quyền truy cập, ứng phó sự cố hoặc quản lý khóa chung của tổ chức. Khi thao tác chạm đến các quy trình đó, hãy phối hợp với chủ sở hữu tương ứng và tuân thủ quy trình đang có hiệu lực.
+This runbook does not replace the organization's identity management, access approval, incident response, or general key management procedures. When operations intersect those processes, coordinate with the corresponding owners and follow active policies.
 
-## Phân loại dữ liệu xác thực
+## Classifying Authentication Data
 
-Trước khi vận hành, cần phân biệt các loại dữ liệu để áp dụng cách bảo vệ đúng:
+Before operating, distinguish data types to apply the proper protections:
 
-| Dữ liệu | Cách xử lý |
+| Data | Handling |
 |---|---|
-| Mật khẩu người dùng | Chỉ tồn tại trong bộ nhớ trong thời gian cần thiết để xác minh hoặc tạo hash; không ghi log, không lưu bản rõ |
-| Password hash và salt | Lưu trong kho dữ liệu xác thực có kiểm soát truy cập; hash cần định dạng tự mô tả để biết thuật toán và tham số |
-| Pepper | Nếu sử dụng, lưu tách khỏi cơ sở dữ liệu trong secret manager, KMS hoặc HSM; hạn chế quyền truy cập và có kế hoạch khôi phục |
-| Token reset hoặc mã xác minh | Là thông tin xác thực tạm thời; sinh ngẫu nhiên, giới hạn mục đích và thời hạn, chỉ lưu digest khi phù hợp |
-| Session cookie và refresh token | Bảo vệ như bearer credential; hỗ trợ thu hồi, giới hạn thời hạn và không ghi giá trị vào log |
-| Credential kết nối dịch vụ hoặc cơ sở dữ liệu | Quản lý trong kho bí mật riêng, cấp quyền tối thiểu và luân chuyển theo quy trình quản lý secret |
+| User password | Exists in memory only as long as needed to verify or hash; never logged or stored in plaintext |
+| Password hash and salt | Stored in an access-controlled credential store; hashes need a self-describing format indicating algorithm and parameters |
+| Pepper | If used, stored separately from the database in a secrets manager, KMS, or HSM; restrict access and maintain a recovery plan |
+| Reset tokens or verification codes | Temporary credentials; randomly generated, purpose- and time-bounded, storing only digests where appropriate |
+| Session cookies and refresh tokens | Protected like bearer credentials; support revocation, expiration, and never log values |
+| Service or database connection credentials | Managed in a separate secrets store with least privilege and rotated per secrets management procedures |
 
-Password hash không phải mật khẩu có thể giải mã. Khi cần đổi hoặc khôi phục mật khẩu, hệ thống nhận mật khẩu mới từ người dùng rồi tạo hash mới. Không có thao tác vận hành hợp lệ nào cần giải mã hash cũ để lấy lại mật khẩu.
+A password hash is not a decryptable password. When changing or resetting a password, the system accepts a new password from the user and computes a new hash. No legitimate operational task ever decrypts an old hash to retrieve a password.
 
-Salt là giá trị ngẫu nhiên riêng cho mỗi mật khẩu, được lưu cùng hash để phục vụ xác minh. Salt không cần giữ bí mật. Pepper là bí mật bổ sung tùy chọn; nếu dùng, nó phải được lưu tách khỏi kho hash và không được nhúng trực tiếp vào mã nguồn hay file cấu hình công khai.
+Salt is a unique random value per password, stored with the hash for verification. Salt does not need to be secret. Pepper is an optional extra secret; if used, it must be stored separately from the hash store and never embedded directly in source code or public config files.
 
-## Nguyên tắc vận hành bắt buộc
+## Mandatory Operational Principles
 
-1. Dùng thư viện password hashing được duy trì và cấu hình đã được phê duyệt. Ưu tiên Argon2id khi nền tảng hỗ trợ; lựa chọn bcrypt, scrypt hoặc PBKDF2 cần có căn cứ tương thích và cấu hình đã kiểm thử.
-2. Sinh salt mới bằng CSPRNG cho mỗi mật khẩu. Để thư viện quản lý salt và định dạng hash nếu API của thư viện hỗ trợ.
-3. Lưu đầy đủ thuật toán, phiên bản và tham số cần thiết trong chuỗi hash hoặc metadata được liên kết an toàn với bản ghi.
-4. Chọn chi phí tính toán dựa trên benchmark ở môi trường gần với sản xuất, cân bằng khả năng chống dò đoán ngoại tuyến với độ trễ đăng nhập và năng lực xử lý.
-5. Dùng API xác minh của thư viện. Không tự so sánh chuỗi hash, không tự viết thuật toán và không dùng hash nhanh như SHA-256 trực tiếp để lưu mật khẩu.
-6. Không ghi mật khẩu, hash, token reset, session token, pepper hoặc khóa bí mật vào log, ticket, trace hay báo cáo hỗ trợ.
-7. Thay đổi dữ liệu xác thực phải có kiểm soát đồng thời. Không để hai yêu cầu đăng nhập hoặc reset ghi đè thay đổi mới hơn.
-8. Kiểm soát quyền truy cập cơ sở dữ liệu hash và bản sao lưu. Một bản dump hash bị lấy cắp có thể bị dò đoán ngoại tuyến mà không cần đi qua giới hạn đăng nhập của ứng dụng.
-9. Theo dõi cả bảo mật và khả năng phục vụ: tỷ lệ đăng nhập thành công, độ trễ xác minh, lỗi thư viện, số hash cũ còn lại và dấu hiệu lạm dụng.
-10. Mọi thay đổi thuật toán, tham số, thư viện hoặc pepper phải có người phê duyệt, kế hoạch triển khai, tiêu chí thành công và phương án quay lui đã đánh giá.
+1. Use a maintained password hashing library and an approved configuration. Prefer Argon2id where supported by the platform; choosing bcrypt, scrypt, or PBKDF2 requires compatibility justification and tested configurations.
+2. Generate a fresh salt via a CSPRNG for every password. Let the library manage salts and hash formats when its API supports it.
+3. Store complete algorithm, version, and required parameters inside the hash string or metadata securely bound to the record.
+4. Select computational cost based on benchmarks in a production-like environment, balancing offline guessing resistance against login latency and throughput capacity.
+5. Use the library's verification API. Never manually compare hash strings, write custom algorithms, or use fast hashes like SHA-256 directly to store passwords.
+6. Never log passwords, hashes, reset tokens, session tokens, peppers, or secret keys in logs, tickets, traces, or support reports.
+7. Credential data updates must have concurrency control. Never let two login or reset requests overwrite a newer update.
+8. Restrict access to hash databases and backups. A stolen hash dump can be guessed offline without passing through the application's login rate limits.
+9. Monitor both security and availability: login success rates, verification latency, library errors, remaining legacy hash counts, and abuse signals.
+10. Every change to algorithms, parameters, libraries, or peppers requires an approver, rollout plan, success criteria, and evaluated rollback plan.
 
-## Sơ đồ vòng đời credential
+## Credential Lifecycle Diagram
 
 ~~~mermaid
 flowchart TD
-    A[Tạo tài khoản hoặc đặt mật khẩu] --> B[Sinh salt và tạo password hash]
-    B --> C[Lưu hash cùng metadata]
-    C --> D[Người dùng đăng nhập]
-    D --> E[Xác minh bằng thư viện]
-    E -->|Sai| F[Từ chối và ghi sự kiện an toàn]
-    E -->|Đúng| G{Hash còn đạt chính sách?}
-    G -->|Có| H[Cấp phiên theo chính sách]
-    G -->|Không| I[Tạo hash mới từ mật khẩu vừa xác minh]
-    I --> J[Cập nhật có điều kiện]
+    A[Create account or set password] --> B[Generate salt and compute password hash]
+    B --> C[Store hash with metadata]
+    C --> D[User logs in]
+    D --> E[Verify via library]
+    E -->|Invalid| F[Reject and log security event]
+    E -->|Valid| G{Hash still meets policy?}
+    G -->|Yes| H[Issue session per policy]
+    G -->|No| I[Generate new hash from verified password]
+    I --> J[Conditional update]
     J --> H
-    H --> K[Đổi, reset hoặc thu hồi khi cần]
+    H --> K[Change, reset, or revoke as needed]
     K --> B
 ~~~
 
-Các trạng thái trong sơ đồ là các giai đoạn logic. Một hệ thống có thể dùng nhiều dịch vụ hoặc kho dữ liệu khác nhau, nhưng trách nhiệm xác minh, ghi nhận và thu hồi phải được xác định rõ.
+States in the diagram represent logical stages. A system may span multiple services or data stores, but accountability for verification, logging, and revocation must be clearly assigned.
 
-## Chuẩn bị trước khi thực hiện thao tác
+## Pre-Operation Preparation
 
-Trước mỗi thay đổi credential, người vận hành cần xác định:
+Before any credential change, the operator must determine:
 
-- Môi trường và dịch vụ bị tác động: phát triển, kiểm thử, staging hay production.
-- Tài khoản hoặc nhóm tài khoản liên quan; tránh dùng truy vấn diện rộng khi chỉ cần xử lý một người dùng.
-- Mục đích thao tác: tạo mới, đổi mật khẩu, reset, nâng cấp hash, xử lý sự cố hay vô hiệu hóa.
-- Quyền thực hiện và phê duyệt cần thiết; các thao tác hàng loạt hoặc ảnh hưởng tài khoản đặc quyền cần mức kiểm soát cao hơn.
-- Phiên bản ứng dụng, thư viện password hashing, thuật toán và tham số hiện hành.
-- Tình trạng backup, khả năng khôi phục và cách theo dõi kết quả.
-- Kênh liên lạc với chủ sở hữu dịch vụ và đội ứng phó sự cố khi có bất thường.
+- Affected environment and services: development, testing, staging, or production.
+- Target account or account cohort; avoid broad queries when handling a single user.
+- Operation purpose: creation, password change, reset, hash upgrade, incident handling, or deactivation.
+- Execution permissions and required approvals; bulk operations or those affecting privileged accounts require stricter controls.
+- Current application version, password hashing library, algorithm, and parameters.
+- Backup state, recovery capability, and outcome monitoring method.
+- Communication channels with the service owner and incident response team if anomalies arise.
 
-Không yêu cầu người dùng gửi mật khẩu qua chat, email hoặc ticket để hỗ trợ thao tác. Khi cần kiểm thử, dùng tài khoản thử nghiệm và mật khẩu giả lập được quản lý an toàn.
+Never ask users to send passwords via chat, email, or tickets for troubleshooting. When testing is needed, use test accounts and synthetic passwords managed securely.
 
-## Runbook 1: Tạo tài khoản hoặc đặt mật khẩu lần đầu
+## Runbook 1: Account Creation or Initial Password Setup
 
-**Khi sử dụng:** Người dùng đăng ký tài khoản, được cấp tài khoản mới hoặc hoàn tất bước thiết lập mật khẩu ban đầu.
+**When to use:** A user registers an account, is provisioned a new account, or completes initial password setup.
 
-**Thực hiện:**
+**Procedure:**
 
-1. Xác minh luồng tạo tài khoản đã xác thực và chuẩn hóa định danh theo quy tắc của hệ thống.
-2. Kiểm tra mật khẩu mới theo chính sách hiện hành, bao gồm độ dài tối thiểu/tối đa và kiểm tra mật khẩu phổ biến hoặc đã bị lộ nếu hệ thống hỗ trợ.
-3. Gọi API tạo hash của thư viện với cấu hình được phê duyệt. Thư viện phải sinh salt mới cho bản ghi này.
-4. Lưu password hash và metadata cần thiết vào bản ghi tài khoản. Không lưu mật khẩu bản rõ, không ghi nó vào sự kiện phân tích.
-5. Đảm bảo thao tác tạo tài khoản và lưu hash có tính nhất quán; nếu lưu thất bại, không để lại một tài khoản ở trạng thái có thể đăng nhập mà thiếu credential hợp lệ.
-6. Ghi sự kiện tạo hoặc thiết lập credential bằng mã tài khoản nội bộ phù hợp và thời điểm thao tác, không ghi nội dung bí mật.
-7. Trả phản hồi rõ ràng cho người dùng và yêu cầu xác minh kênh liên hệ nếu chính sách đăng ký yêu cầu.
+1. Confirm the account creation flow is authenticated and normalize identifiers per system rules.
+2. Validate the new password against current policy, including minimum/maximum length and checks against common or breached passwords if supported.
+3. Call the library's hash generation API using the approved configuration. The library must generate a fresh salt for this record.
+4. Save the password hash and required metadata to the account record. Do not store plaintext passwords or emit them in analytics events.
+5. Ensure account creation and hash storage are atomic/consistent; if storage fails, never leave an account able to log in without a valid credential.
+6. Log the credential creation or setup event with an appropriate internal account ID and timestamp, without sensitive contents.
+7. Return a clear response to the user and require contact-channel verification if registration policy demands it.
 
-**Xác nhận hoàn tất:** Người dùng có thể đăng nhập bằng mật khẩu vừa thiết lập; mật khẩu sai bị từ chối; bản ghi chỉ chứa hash theo định dạng được phê duyệt; log không chứa mật khẩu.
+**Completion verification:** User can log in with the newly set password; wrong passwords are rejected; the record holds only an approved-format hash; logs contain no passwords.
 
-**Nếu thất bại:** Không thử lưu mật khẩu bản rõ như phương án dự phòng. Giữ tài khoản ở trạng thái chưa kích hoạt hoặc yêu cầu người dùng thử lại qua luồng an toàn. Ghi mã lỗi vận hành không chứa dữ liệu nhạy cảm và chuyển đội phụ trách nếu lỗi thư viện hoặc kho dữ liệu kéo dài.
+**On failure:** Never fall back to storing a plaintext password. Leave the account inactive or prompt the user to retry through a safe flow. Log a non-sensitive operational error code and escalate to the owning team if library or storage errors persist.
 
-## Runbook 2: Xác minh mật khẩu khi đăng nhập
+## Runbook 2: Verifying Passwords at Login
 
-**Khi sử dụng:** Người dùng gửi thông tin đăng nhập để truy cập hệ thống.
+**When to use:** A user submits login credentials to access the system.
 
-**Thực hiện:**
+**Procedure:**
 
-1. Chuẩn hóa định danh và áp dụng rate limiting theo tài khoản, địa chỉ IP, thiết bị hoặc tín hiệu rủi ro. Không chỉ dựa vào một chiều giới hạn.
-2. Tra cứu bản ghi tài khoản và trạng thái cho phép đăng nhập. Phản hồi cho định danh không tồn tại, mật khẩu sai hoặc tài khoản không được phép đăng nhập cần tránh tiết lộ chi tiết cho người ngoài.
-3. Với tài khoản tồn tại, lấy chuỗi hash đã lưu và gọi API verify của thư viện bằng mật khẩu người dùng vừa gửi.
-4. Với tài khoản không tồn tại, có thể thực hiện phép tính giả có chi phí tương đương để giảm chênh lệch thời gian phản hồi, tùy thiết kế và ngân sách tài nguyên.
-5. Nếu xác minh thất bại, từ chối đăng nhập, tăng bộ đếm hoặc tín hiệu phát hiện lạm dụng và trả thông báo chung. Không ghi mật khẩu hoặc hash vào log.
-6. Nếu xác minh thành công, kiểm tra tài khoản còn hoạt động và các yêu cầu xác thực bổ sung như MFA.
-7. Kiểm tra hash có cần nâng cấp không bằng API của thư viện. Nếu cần, thực hiện Runbook 5 sau khi xác minh thành công.
-8. Chỉ cấp session hoặc refresh token sau khi toàn bộ điều kiện đăng nhập đạt yêu cầu.
+1. Normalize identifiers and apply rate limiting by account, IP address, device, or risk signals. Do not rely on a single limiting dimension.
+2. Look up the account record and login eligibility status. Responses for non-existent identifiers, wrong passwords, or disallowed accounts must avoid leaking details to outsiders.
+3. For existing accounts, retrieve the stored hash string and invoke the library's verify API with the user-submitted password.
+4. For non-existent accounts, perform a dummy computation of comparable cost to reduce response timing differences, depending on architecture and resource budget.
+5. If verification fails, reject the login, increment counters or abuse-detection signals, and return a generic message. Never log passwords or hashes.
+6. If verification succeeds, check that the account remains active and evaluate extra auth requirements such as MFA.
+7. Check whether the hash needs upgrading via the library's API. If so, execute Runbook 5 after verification succeeds.
+8. Issue sessions or refresh tokens only after all login conditions are satisfied.
 
-**Xác nhận hoàn tất:** Mật khẩu đúng được xác minh; mật khẩu sai không tạo phiên; giới hạn đăng nhập và MFA vẫn được áp dụng; log chỉ chứa sự kiện và metadata cần thiết.
+**Completion verification:** Correct passwords verify; wrong passwords do not create sessions; login limits and MFA remain enforced; logs contain only events and necessary metadata.
 
-**Nếu độ trễ tăng bất thường:** Kiểm tra CPU, bộ nhớ, độ trễ kho dữ liệu, số phép xác minh đồng thời và thay đổi tham số gần đây. Áp dụng giới hạn tải ở tầng đăng nhập để bảo vệ dịch vụ. Không giảm chi phí hash trên production một cách tùy tiện khi chưa đánh giá rủi ro và chưa có phê duyệt.
+**If latency spikes abnormally:** Check CPU, memory, data store latency, concurrent verification count, and recent parameter changes. Apply load shedding at the login tier to protect the service. Never arbitrarily lower hash cost in production without risk assessment and approval.
 
-## Runbook 3: Đổi mật khẩu khi người dùng đã đăng nhập
+## Runbook 3: Changing Password While Logged In
 
-**Khi sử dụng:** Người dùng muốn đổi mật khẩu từ trang cài đặt tài khoản.
+**When to use:** A user wants to change their password from account settings.
 
-**Thực hiện:**
+**Procedure:**
 
-1. Yêu cầu phiên đăng nhập hợp lệ và xác minh lại danh tính theo mức rủi ro, ví dụ yêu cầu mật khẩu hiện tại hoặc MFA gần đây.
-2. Kiểm tra CSRF, nguồn yêu cầu và giới hạn tốc độ cho thao tác thay đổi credential.
-3. Xác minh mật khẩu hiện tại với password hash đang lưu bằng API của thư viện.
-4. Kiểm tra mật khẩu mới theo chính sách và tránh mật khẩu trùng với danh sách phổ biến hoặc đã bị lộ.
-5. Tạo hash mới bằng cấu hình hiện hành và salt mới.
-6. Cập nhật bản ghi có điều kiện dựa trên phiên bản hoặc giá trị hash đã đọc để tránh ghi đè một thay đổi đồng thời.
-7. Thu hồi các session và refresh token khác theo chính sách. Nếu giữ phiên hiện tại, cần có lý do và hành vi được xác định rõ.
-8. Gửi thông báo bảo mật đến kênh liên hệ đã xác minh và ghi nhận sự kiện đổi mật khẩu.
+1. Require a valid login session and re-authenticate per risk level, such as requiring the current password or recent MFA.
+2. Check CSRF protections, request origin, and rate limits for credential change operations.
+3. Verify the current password against the stored password hash using the library's API.
+4. Validate the new password against policy and check against common or breached password lists.
+5. Compute a new hash using the current configuration and a fresh salt.
+6. Perform a conditional update based on the version or hash value already read to avoid overwriting concurrent changes.
+7. Revoke other sessions and refresh tokens per policy. If keeping the current session, require explicit rationale and defined behavior.
+8. Send a security notification to the verified contact channel and log the password change event.
 
-**Xác nhận hoàn tất:** Mật khẩu mới đăng nhập được; mật khẩu cũ không còn được chấp nhận; session cũ được xử lý đúng chính sách; thông báo được gửi mà không chứa bí mật.
+**Completion verification:** The new password works for login; the old password is no longer accepted; old sessions are handled per policy; notifications are sent without secrets.
 
-**Nếu cập nhật đồng thời thất bại:** Đọc lại trạng thái tài khoản và yêu cầu người dùng thực hiện lại thao tác nếu cần. Không tự động ghi đè hash vừa được một yêu cầu khác cập nhật.
+**If concurrent update fails:** Re-read account state and ask the user to retry if necessary. Never automatically overwrite a hash just updated by another request.
 
-## Runbook 4: Reset mật khẩu qua kênh khôi phục
+## Runbook 4: Password Reset via Recovery Channel
 
-**Khi sử dụng:** Người dùng quên mật khẩu hoặc cần đặt lại sau một quyết định bảo mật.
+**When to use:** A user forgets their password or needs a reset after a security decision.
 
-**Thực hiện:**
+**Procedure:**
 
-1. Tiếp nhận yêu cầu qua giao diện chính thức. Trả cùng thông báo cho tài khoản tồn tại và không tồn tại để hạn chế dò tài khoản.
-2. Áp dụng giới hạn theo định danh, IP, thiết bị và tổng lưu lượng; không khóa tài khoản chỉ vì có nhiều yêu cầu reset.
-3. Chỉ gửi liên kết đến kênh khôi phục đã xác minh. Sinh token ngẫu nhiên bằng CSPRNG, gắn với đúng tài khoản, mục đích và thời hạn.
-4. Chỉ lưu digest của token trong cơ sở dữ liệu. Token nguyên bản chỉ được cung cấp cho người dùng qua kênh khôi phục và không được ghi vào log.
-5. Khi nhận yêu cầu hoàn tất, kiểm tra token đúng mục đích, còn hạn, chưa dùng và chưa bị thu hồi.
-6. Kiểm tra mật khẩu mới, tạo hash bằng cấu hình hiện hành và salt mới.
-7. Trong transaction, tiêu thụ token có điều kiện, cập nhật hash và thu hồi các token reset khác. Chỉ một yêu cầu đồng thời được phép thành công.
-8. Thu hồi session và refresh token theo chính sách, giữ nguyên MFA đã đăng ký và gửi thông báo thay đổi mật khẩu.
+1. Accept requests through the official interface. Return identical responses for existing and non-existent accounts to curb account enumeration.
+2. Apply rate limits by identifier, IP, device, and global traffic; never lock an account simply because many reset requests arrive.
+3. Send links only to verified recovery channels. Generate random tokens via CSPRNG bound to the exact account, purpose, and expiration.
+4. Store only the token digest in the database. The raw token is sent only to the user over the recovery channel and never logged.
+5. When receiving a completion request, verify the token matches the purpose, is unexpired, unused, and unrevoked.
+6. Validate the new password and compute a hash using the current configuration and a fresh salt.
+7. Within a transaction, conditionally consume the token, update the hash, and revoke other reset tokens. Only one concurrent request may succeed.
+8. Revoke sessions and refresh tokens per policy, preserve enrolled MFA, and send a password-change notification.
 
-**Xác nhận hoàn tất:** Token chỉ dùng được một lần; token hết hạn hoặc đã dùng bị từ chối; mật khẩu mới hoạt động; phiên cũ được thu hồi đúng chính sách.
+**Completion verification:** Tokens are single-use; expired or used tokens are rejected; the new password works; old sessions are revoked per policy.
 
-**Nếu người dùng mất kênh khôi phục:** Chuyển sang quy trình xác minh danh tính riêng của tổ chức. Không bỏ qua xác minh dựa trên yêu cầu qua điện thoại, thông tin cá nhân dễ tìm hoặc sự thúc giục của người yêu cầu.
+**If the user lost recovery channels:** Escalate to the organization's dedicated identity verification process. Never bypass verification based on phone requests, easily found personal info, or caller urgency.
 
-## Runbook 5: Nâng cấp hash khi người dùng đăng nhập
+## Runbook 5: Upgrading Hashes on Login
 
-**Khi sử dụng:** Hash hiện tại vẫn xác minh được nhưng thuật toán, phiên bản thư viện hoặc tham số đã thấp hơn chính sách đang áp dụng.
+**When to use:** The current hash still verifies, but its algorithm, library version, or parameters fall below current policy.
 
-**Thực hiện:**
+**Procedure:**
 
-1. Chỉ bắt đầu sau khi thư viện xác minh hash cũ thành công.
-2. Dùng API của thư viện để kiểm tra hash có cần rehash hay không. Không tự phân tích chuỗi hash bằng logic riêng.
-3. Nếu cần, tạo hash mới từ mật khẩu vừa được xác minh, sử dụng thuật toán và tham số hiện hành cùng salt mới.
-4. Cập nhật bản ghi có điều kiện: chỉ thay thế nếu hash hiện tại vẫn bằng hash đã được xác minh. Điều này tránh một yêu cầu đăng nhập cũ ghi đè mật khẩu vừa đổi hoặc reset.
-5. Nếu cập nhật thất bại vì bản ghi đã thay đổi, không ghi đè. Có thể tiếp tục phiên đăng nhập theo kết quả xác minh và chính sách phiên, nhưng cần đảm bảo credential mới hơn không bị thay thế.
-6. Tăng bộ đếm tổng hợp cho số hash được nâng cấp và ghi nhận lỗi theo loại, không ghi hash.
+1. Begin only after the library successfully verifies the old hash.
+2. Use the library's API to check if the hash needs rehashing. Do not parse hash strings with custom logic.
+3. If needed, generate a new hash from the freshly verified password using the current algorithm, parameters, and a fresh salt.
+4. Conditionally update the record: replace only if the stored hash still equals the verified hash. This stops a stale login request from overwriting a newly changed or reset password.
+5. If the update fails because the record changed, do not overwrite. The login session may proceed per verification outcome and session policy, while ensuring the newer credential is untouched.
+6. Increment aggregate counters for upgraded hashes and record errors by category without logging hashes.
 
-**Xác nhận hoàn tất:** Bản ghi mới xác minh được cùng mật khẩu; hash mới dùng cấu hình hiện hành; thao tác không làm thay đổi mật khẩu người dùng.
+**Completion verification:** The new record verifies the same password; the new hash uses current configuration; the user's password was not altered.
 
-**Nếu hash cũ không còn được thư viện hỗ trợ:** Không tự viết bộ giải mã hoặc xác minh. Đưa trường hợp vào kế hoạch khôi phục có kiểm soát, có thể yêu cầu reset mật khẩu sau khi xác minh quyền kiểm soát tài khoản.
+**If the old hash is no longer supported by the library:** Do not write a custom decoder or verifier. Route the case into a controlled recovery plan, potentially requiring a password reset after verifying account control.
 
-## Runbook 6: Thay đổi thuật toán hoặc tham số password hashing
+## Runbook 6: Changing Password Hashing Algorithms or Parameters
 
-**Khi sử dụng:** Tổ chức nâng cấp từ bcrypt, scrypt hoặc PBKDF2 sang cấu hình mới; tăng chi phí; cập nhật phiên bản thư viện; hoặc điều chỉnh cấu hình theo năng lực hạ tầng.
+**When to use:** Upgrading from bcrypt, scrypt, or PBKDF2 to a new config; raising cost; updating library versions; or tuning configs for infrastructure capacity.
 
-**Trước khi thay đổi:**
+**Before changing:**
 
-- Xác định chính sách đích, thuật toán và tham số được phê duyệt.
-- Benchmark trên phần cứng và tải gần với production, bao gồm độ trễ p50/p95/p99, bộ nhớ, CPU và số yêu cầu đồng thời.
-- Kiểm tra giới hạn của thư viện, định dạng hash, tương thích dữ liệu cũ và hành vi đối với mật khẩu dài.
-- Xác định cách nâng cấp hash sau đăng nhập, cách xử lý tài khoản không hoạt động và tỷ lệ bản ghi cũ dự kiến còn lại.
-- Đảm bảo mọi phiên bản ứng dụng đang chạy có thể đọc định dạng hash được tạo bởi phiên bản mới trong giai đoạn triển khai.
-- Chuẩn bị dashboard, cảnh báo, cửa sổ triển khai và người có quyền quyết định dừng rollout.
+- Define the target policy, algorithm, and approved parameters.
+- Benchmark on production-like hardware and load, including p50/p95/p99 latency, memory, CPU, and concurrency.
+- Check library limits, hash format, legacy data compatibility, and behavior with long passwords.
+- Define post-login upgrade logic, inactive account handling, and projected remaining legacy records.
+- Ensure all running application versions can read hash formats produced by the new version during rollout.
+- Prepare dashboards, alerts, deployment windows, and designate who can halt rollout.
 
-**Triển khai:**
+**Deployment:**
 
-1. Phát hành thư viện có thể xác minh định dạng cũ và tạo định dạng mới.
-2. Bật cấu hình tạo hash mới theo từng môi trường hoặc nhóm lưu lượng nhỏ.
-3. Theo dõi độ trễ, lỗi xác minh, lỗi tạo hash, CPU, bộ nhớ và tỷ lệ đăng nhập thành công.
-4. Mở rộng dần khi số liệu nằm trong ngưỡng đã duyệt.
-5. Cho phép nâng cấp hash cũ sau đăng nhập thành công và theo dõi số lượng còn lại.
-6. Xử lý tài khoản không hoạt động theo thời hạn và chính sách đã phê duyệt; không giả định rằng mọi hash cũ sẽ tự biến mất.
-7. Khi đạt tiêu chí hoàn tất, loại bỏ đường tạo hash cũ và cập nhật tài liệu vận hành.
+1. Release a library capable of verifying old formats and creating the new format.
+2. Enable new hash creation incrementally by environment or small traffic slice.
+3. Monitor latency, verification errors, hashing errors, CPU, memory, and login success rates.
+4. Expand gradually while metrics remain within approved thresholds.
+5. Enable legacy hash upgrades on successful login and monitor remaining counts.
+6. Handle inactive accounts by approved deadlines and policy; never assume all old hashes will disappear on their own.
+7. Once exit criteria are met, remove old hash creation paths and update operational docs.
 
-**Điều kiện dừng rollout:** Tỷ lệ lỗi xác minh tăng bất thường, độ trễ vượt ngưỡng dịch vụ, tài nguyên cạn, lỗi tương thích định dạng hoặc phát hiện thư viện có vấn đề bảo mật. Khi dừng, giữ khả năng xác minh các định dạng đã tồn tại. Không xóa metadata hoặc ghi đè hàng loạt hash để quay lui.
+**Rollout stop conditions:** Abnormal spikes in verification errors, latency breaching service thresholds, resource exhaustion, format compatibility bugs, or newly discovered library security flaws. Upon halting, retain verification support for existing formats. Never delete metadata or bulk-overwrite hashes to roll back.
 
-Việc quay lui phiên bản ứng dụng không được làm mất khả năng xác minh hash mới đã tạo. Trước rollout phải kiểm tra tương thích ngược và có kế hoạch khắc phục nếu phiên bản cũ không hiểu định dạng mới.
+Rolling back application versions must not break verification of newly created hashes. Test backward compatibility before rollout and prepare a remediation plan if old versions cannot read the new format.
 
-## Runbook 7: Quản lý pepper
+## Runbook 7: Managing Peppers
 
-**Khi sử dụng:** Hệ thống có bổ sung pepper như một lớp bảo vệ ngoài salt.
+**When to use:** The system adds a pepper as an extra defense layer beyond salts.
 
-Pepper là bí mật có phạm vi ảnh hưởng rộng hơn salt. Nếu pepper bị lộ cùng bản sao hash, lợi ích bổ sung của nó có thể mất đi. Vì vậy:
+A pepper is a secret with a wider blast radius than a salt. If a pepper leaks alongside a hash dump, its added benefit can be lost. Therefore:
 
-1. Lưu pepper trong secret manager, KMS hoặc HSM phù hợp; không đặt trong cùng cơ sở dữ liệu với password hash.
-2. Cấp quyền đọc pepper cho đúng dịch vụ và danh tính workload cần thiết. Ưu tiên truy cập qua cơ chế quản lý danh tính máy thay vì phân phối file bí mật.
-3. Theo dõi việc truy cập và thay đổi quyền đối với secret; không ghi giá trị secret vào log.
-4. Có kế hoạch khôi phục dịch vụ nếu secret manager không khả dụng. Không tạo đường dự phòng bỏ qua pepper mà không có đánh giá và phê duyệt.
-5. Khi cần luân chuyển pepper, xác định chính xác cách pepper tham gia vào quy trình hash. Nếu không thể tính lại hash mới khi thiếu mật khẩu gốc, cần hỗ trợ nhiều phiên bản pepper trong giai đoạn chuyển tiếp và nâng cấp hash khi người dùng đăng nhập, hoặc yêu cầu reset cho tài khoản chưa được nâng cấp.
-6. Sau khi xác nhận các bản ghi cũ đã được chuyển đổi hoặc xử lý, thu hồi phiên bản pepper cũ theo kế hoạch và lưu bằng chứng.
+1. Store peppers in an appropriate secrets manager, KMS, or HSM; never place them in the same database as password hashes.
+2. Grant pepper read access only to required services and workload identities. Prefer machine identity mechanisms over distributing secret files.
+3. Audit secret access and permission changes; never log secret values.
+4. Maintain a service recovery plan if the secrets manager becomes unavailable. Never build a fallback that skips the pepper without proper assessment and approval.
+5. When rotating peppers, determine exactly how the pepper participates in hashing. If hashes cannot be recomputed without the original password, support multiple pepper versions during a transition window and upgrade hashes on user login, or require resets for un-upgraded accounts.
+6. After confirming old records have been transitioned or handled, revoke the old pepper version per plan and archive evidence.
 
-**Khi pepper bị nghi lộ:** Kích hoạt đánh giá sự cố, hạn chế quyền truy cập secret, kiểm tra dấu vết sử dụng, đánh giá khả năng kết hợp với dữ liệu hash bị lộ và lập kế hoạch rehash hoặc reset. Không cho rằng thay giá trị pepper trong kho bí mật sẽ tự động cập nhật các hash hiện có.
+**When pepper exposure is suspected:** Trigger incident assessment, restrict secret access, inspect usage trails, assess exposure alongside leaked hash data, and plan rehashing or resets. Never assume changing the pepper value in the secrets store automatically updates existing hashes.
 
-## Runbook 8: Nghi ngờ lộ password hash hoặc dữ liệu xác thực
+## Runbook 8: Suspected Password Hash or Credential Exposure
 
-**Tín hiệu kích hoạt:** Cơ sở dữ liệu hoặc bản sao lưu bị truy cập trái phép; hash xuất hiện trong log, ticket hoặc kho mã; tài khoản dịch vụ đọc dữ liệu xác thực có dấu hiệu bị chiếm; pepper hoặc khóa liên quan bị lộ; có dấu hiệu dò đoán hàng loạt hoặc chiếm tài khoản.
+**Triggers:** Unauthorized access to database or backups; hashes appearing in logs, tickets, or code repos; compromised service account with credential read access; leaked pepper or related keys; indicators of mass guessing or account takeover.
 
-**Xử lý ban đầu:**
+**Initial handling:**
 
-1. Mở sự cố an ninh và thông báo đội ứng phó sự cố, chủ sở hữu dịch vụ, bảo mật và các bên chịu trách nhiệm theo quy trình.
-2. Bảo toàn log, metadata truy cập, thời gian, nguồn truy cập và dấu vết thay đổi. Không sao chép hash hoặc bí mật vào ticket trao đổi thông thường.
-3. Giới hạn hoặc thu hồi quyền truy cập trái phép; cô lập thành phần bị xâm nhập khi cần và theo quyết định ứng phó.
-4. Xác định loại dữ liệu bị lộ: chỉ password hash, cả pepper, token reset, session token, thông tin định danh hay dữ liệu khác.
-5. Đánh giá số tài khoản, mức đặc quyền, thuật toán và tham số hash, khả năng truy cập bản sao lưu và khoảng thời gian kẻ tấn công có quyền truy cập.
-6. Thu hồi session và refresh token có nguy cơ bị lộ. Thu hồi reset token đang hiệu lực nếu có khả năng bị truy cập.
-7. Quyết định yêu cầu reset bắt buộc, ưu tiên tài khoản đặc quyền hoặc tài khoản có dấu hiệu bị chiếm. Kế hoạch phải xét đến khả năng kẻ tấn công dò đoán ngoại tuyến.
-8. Nếu pepper hoặc secret quản lý khóa bị lộ, thực hiện quy trình luân chuyển có kiểm soát và đánh giá lại các hash phụ thuộc vào secret đó.
-9. Theo dõi đăng nhập bất thường, yêu cầu reset, lỗi xác minh và dấu hiệu chiếm tài khoản trong giai đoạn sau sự cố.
-10. Lưu quyết định, người phê duyệt, thời điểm và bằng chứng khắc phục theo quy trình ứng phó sự cố.
+1. Open a security incident and notify incident response, service owner, security, and accountable stakeholders per procedure.
+2. Preserve logs, access metadata, timestamps, access sources, and change trails. Never copy hashes or secrets into regular discussion tickets.
+3. Restrict or revoke unauthorized access; isolate compromised components as required and directed by incident response.
+4. Determine exposed data types: password hashes only, peppers as well, reset tokens, session tokens, identifiers, or other data.
+5. Assess account count, privilege levels, hash algorithms and parameters, backup accessibility, and the attacker's access window.
+6. Revoke potentially compromised sessions and refresh tokens. Revoke active reset tokens if exposure is possible.
+7. Decide on mandatory resets, prioritizing privileged accounts or accounts showing takeover signs. Plans must account for offline guessing capabilities.
+8. If peppers or key-management secrets were exposed, execute controlled rotation and re-evaluate hashes relying on those secrets.
+9. Monitor anomalous logins, reset requests, verification failures, and takeover indicators post-incident.
+10. Record decisions, approvers, timestamps, and remediation evidence per incident response procedures.
 
-**Lưu ý:** Thay đổi mật khẩu hoặc pepper không xóa được bản hash đã bị đánh cắp. Hash đã lộ vẫn có thể bị dò đoán ngoại tuyến. Rate limiting tại màn hình đăng nhập không ngăn được việc thử đoán trên bản sao dữ liệu. Cần đánh giá nguy cơ dựa trên thuật toán, tham số, chất lượng mật khẩu, việc lộ pepper và mức độ quan trọng của tài khoản.
+**Note:** Changing a password or pepper does not erase stolen hashes. Exposed hashes can still be guessed offline. Rate limiting at the login screen does not stop guessing against a stolen data copy. Assess risk based on algorithm, parameters, password quality, pepper exposure, and account criticality.
 
-## Runbook 9: Khôi phục từ backup
+## Runbook 9: Restoring from Backup
 
-**Khi sử dụng:** Khôi phục cơ sở dữ liệu xác thực sau lỗi dữ liệu, sự cố hạ tầng hoặc diễn tập khôi phục.
+**When to use:** Restoring the authentication database after data corruption, infrastructure outages, or recovery drills.
 
-**Thực hiện:**
+**Procedure:**
 
-1. Xác minh nguồn backup, thời điểm tạo, tính toàn vẹn và quyền truy cập của người thực hiện.
-2. Khôi phục vào môi trường được kiểm soát, giới hạn quyền đọc và không đưa dữ liệu xác thực vào môi trường phát triển dùng chung.
-3. Đảm bảo phiên bản ứng dụng và thư viện hiện tại có thể xác minh các định dạng hash trong backup.
-4. Đối chiếu thời điểm backup với các thay đổi credential, sự kiện reset, thu hồi session và sự cố bảo mật xảy ra sau thời điểm đó.
-5. Nếu backup cũ có thể khôi phục token reset đã bị thu hồi hoặc mật khẩu cũ, áp dụng chính sách vô hiệu hóa token và session liên quan trước khi mở dịch vụ.
-6. Nếu có sự cố lộ dữ liệu, không đưa bản backup bị ảnh hưởng trở lại production trước khi hoàn tất đánh giá và biện pháp ứng phó.
-7. Kiểm tra đăng nhập bằng tài khoản thử nghiệm được phê duyệt, xác minh hash đúng/sai và kiểm tra quyền truy cập dữ liệu.
-8. Ghi nhận RPO/RTO thực tế, sai lệch dữ liệu và các thao tác khắc phục.
+1. Verify backup source, creation timestamp, integrity, and operator permissions.
+2. Restore into a controlled environment with restricted read access, never placing credential data into shared dev environments.
+3. Confirm current application and library versions can verify hash formats inside the backup.
+4. Reconcile the backup timestamp against subsequent credential changes, reset events, session revocations, and security incidents.
+5. If an old backup could resurrect revoked reset tokens or stale passwords, invalidate related tokens and sessions before opening the service.
+6. If a data breach occurred, do not restore affected backups to production until assessment and response actions are complete.
+7. Test login using approved test accounts, verify valid/invalid hashes, and audit data permissions.
+8. Record actual RPO/RTO, data discrepancies, and corrective steps.
 
-**Xác nhận hoàn tất:** Dịch vụ xác minh credential đúng; token và session đã hết hiệu lực theo yêu cầu; quyền truy cập kho dữ liệu đúng; không có dữ liệu bí mật bị xuất vào log hoặc môi trường không phù hợp.
+**Completion verification:** Service verifies credentials properly; required tokens and sessions are invalidated; data store permissions are correct; no secrets were leaked into logs or improper environments.
 
-## Runbook 10: Vô hiệu hóa và kết thúc vòng đời tài khoản
+## Runbook 10: Disabling and Ending Account Lifecycles
 
-**Khi sử dụng:** Nhân viên rời tổ chức, tài khoản bị xâm phạm, tài khoản không còn nhu cầu hoặc chủ sở hữu yêu cầu xóa theo chính sách.
+**When to use:** Employee offboarding, compromised accounts, unneeded accounts, or policy-mandated deletion requests.
 
-**Thực hiện:**
+**Procedure:**
 
-1. Xác minh yêu cầu và thẩm quyền thực hiện; với tài khoản đặc quyền, phối hợp chủ sở hữu hệ thống.
-2. Vô hiệu hóa đăng nhập hoặc chuyển trạng thái tài khoản theo chính sách.
-3. Thu hồi session, refresh token, reset token và credential liên quan.
-4. Thu hồi quyền truy cập hệ thống, nhóm, API và tài nguyên khác theo quy trình quản lý danh tính.
-5. Xác định nghĩa vụ lưu giữ dữ liệu. Xóa hoặc ẩn danh bản ghi xác thực khi được phép và khi hết nhu cầu lưu giữ.
-6. Nếu tài khoản dùng chung hoặc credential dịch vụ, xác định người dùng và hệ thống phụ thuộc trước khi thu hồi để tránh gián đoạn ngoài dự kiến.
-7. Ghi nhận người yêu cầu, người phê duyệt, thời điểm vô hiệu hóa và kết quả kiểm tra.
+1. Verify the request and authorization; for privileged accounts, coordinate with system owners.
+2. Disable login or transition account state per policy.
+3. Revoke sessions, refresh tokens, reset tokens, and related credentials.
+4. Revoke system, group, API, and other resource permissions per identity management procedures.
+5. Check data retention obligations. Delete or anonymize authentication records when permitted and once retention needs expire.
+6. For shared accounts or service credentials, identify dependent users and systems before revoking to avoid unexpected outages.
+7. Record requester, approver, deactivation timestamp, and verification results.
 
-Không coi việc xóa password hash là đủ để kết thúc vòng đời tài khoản. Cần thu hồi các phiên và credential khác có thể tiếp tục cấp quyền truy cập.
+Do not assume deleting a password hash suffices to end an account lifecycle. Other sessions and credentials that continue granting access must also be revoked.
 
-## Giám sát và cảnh báo vận hành
+## Operational Monitoring and Alerting
 
-Các chỉ số nên được tổng hợp theo dịch vụ và môi trường, không chứa dữ liệu bí mật:
+Metrics should be aggregated by service and environment without sensitive data:
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Độ trễ xác minh password hash p50/p95/p99 | Phát hiện cấu hình quá tốn tài nguyên hoặc suy giảm hiệu năng |
-| Tỷ lệ xác minh thất bại và đăng nhập thất bại theo khoảng thời gian | Phát hiện lỗi triển khai, tấn công dò mật khẩu hoặc thay đổi bất thường |
-| Số lượng hash theo thuật toán/phiên bản/tham số | Theo dõi tiến độ nâng cấp và phát hiện cấu hình cũ còn tồn tại |
-| Số hash được nâng cấp sau đăng nhập | Đo tiến độ chuyển đổi theo thời gian |
-| Tỷ lệ lỗi tạo hash và lỗi xác minh | Phát hiện lỗi thư viện, cấu hình hoặc dữ liệu |
-| Số yêu cầu reset, tỷ lệ token hết hạn và số yêu cầu bị giới hạn | Phát hiện lạm dụng và đánh giá trải nghiệm khôi phục |
-| Tỷ lệ reset thành công và thời gian hoàn tất | Tìm điểm gây khó khăn cho người dùng |
-| Sự kiện truy cập kho hash, backup và pepper | Phát hiện truy cập bất thường hoặc thay đổi quyền |
+| Password hash verification latency p50/p95/p99 | Spot overly costly configs or performance degradation |
+| Verification and login failure rates over time | Spot implementation bugs, password guessing attacks, or anomalies |
+| Hash counts by algorithm/version/parameters | Track upgrade progress and spot remaining legacy configs |
+| Hashes upgraded after login | Measure migration progress over time |
+| Hash creation and verification error rates | Spot library, configuration, or data bugs |
+| Reset requests, expired token rates, and rate-limited requests | Detect abuse and evaluate recovery UX |
+| Reset success rate and completion time | Identify friction points for users |
+| Access events on hash stores, backups, and peppers | Detect unauthorized access or permission changes |
 
-Thiết lập ngưỡng dựa trên đường cơ sở của hệ thống và mục tiêu dịch vụ. Cảnh báo cần chỉ rõ dịch vụ, môi trường, khoảng thời gian, mức độ ảnh hưởng và hướng dẫn xử lý; tránh đưa hash hoặc token vào nội dung cảnh báo.
+Set thresholds based on system baselines and service targets. Alerts must specify service, environment, time window, impact severity, and remediation guidance; avoid putting hashes or tokens in alert payloads.
 
-## Bằng chứng vận hành cần lưu
+## Operational Evidence to Retain
 
-Mỗi thay đổi credential quan trọng cần có dấu vết đủ để tái dựng quyết định:
+Every major credential change needs an audit trail sufficient to reconstruct decisions:
 
-- Mã yêu cầu hoặc sự cố, dịch vụ và môi trường.
-- Người thực hiện, người phê duyệt và thời điểm.
-- Phạm vi tài khoản hoặc nhóm bị tác động, ưu tiên dùng số liệu tổng hợp.
-- Phiên bản thư viện, thuật toán và tham số trước/sau thay đổi.
-- Kết quả benchmark, kiểm thử xác minh và kiểm thử tương thích khi thay đổi thuật toán.
-- Kết quả rollout, số hash còn lại theo định dạng cũ và các lỗi đã xử lý.
-- Bằng chứng thu hồi session, reset token hoặc quyền truy cập khi cần.
-- Kết quả kiểm tra log, backup và quyền truy cập để xác nhận không làm lộ dữ liệu xác thực.
+- Request or incident ID, service, and environment.
+- Operator, approver, and timestamp.
+- Scope of affected accounts or cohorts, preferring aggregate counts.
+- Library version, algorithm, and before/after parameters.
+- Benchmark results, verification tests, and compatibility tests for algorithm changes.
+- Rollout results, remaining legacy format hashes, and resolved errors.
+- Evidence of revoked sessions, reset tokens, or access permissions where required.
+- Results of log, backup, and permission audits confirming no credential leaks.
 
-Không lưu mật khẩu, hash thực, token nguyên bản, pepper hoặc khóa bí mật trong hồ sơ bằng chứng. Nếu cần điều tra dữ liệu xác thực, sử dụng kênh điều tra có kiểm soát truy cập và tuân thủ quy trình ứng phó sự cố.
+Never store plaintext passwords, real hashes, raw tokens, peppers, or secret keys in evidence records. If credential data inspection is required, use access-controlled investigation channels following incident response procedures.
 
-## Mẫu checklist cho một thay đổi credential
+## Credential Change Checklist Template
 
 ~~~text
-Yêu cầu: ______________________________
-Dịch vụ / môi trường: __________________
-Loại thao tác: tạo mới / đổi / reset / rehash / luân chuyển / thu hồi
-Phạm vi tài khoản: _____________________
-Người thực hiện: _______________________
-Người phê duyệt: _______________________
+Request: _______________________________
+Service / environment: _________________
+Operation type: create / change / reset / rehash / rotate / revoke
+Account scope: _________________________
+Operator: ______________________________
+Approver: ______________________________
 
-Trước thao tác
-[ ] Xác minh yêu cầu và thẩm quyền
-[ ] Xác định phạm vi và tác động
-[ ] Kiểm tra thuật toán, tham số và phiên bản thư viện
-[ ] Kiểm tra backup, giám sát và phương án khôi phục
-[ ] Xác định cách xử lý session, reset token và MFA
+Pre-operation
+[ ] Request and authorization verified
+[ ] Scope and impact identified
+[ ] Algorithm, parameters, and library version checked
+[ ] Backups, monitoring, and recovery plan verified
+[ ] Handling for sessions, reset tokens, and MFA defined
 
-Sau thao tác
-[ ] Xác minh kết quả đúng/sai bằng tài khoản thử nghiệm phù hợp
-[ ] Xác nhận hash dùng cấu hình được phê duyệt
-[ ] Xác nhận token và session được xử lý đúng chính sách
-[ ] Kiểm tra log không chứa bí mật
-[ ] Theo dõi lỗi, độ trễ và tỷ lệ đăng nhập
-[ ] Lưu bằng chứng và cập nhật trạng thái yêu cầu
+Post-operation
+[ ] Valid/invalid outcomes verified with appropriate test accounts
+[ ] Hash confirmed to use approved configuration
+[ ] Tokens and sessions confirmed handled per policy
+[ ] Logs verified free of secrets
+[ ] Errors, latency, and login rates monitored
+[ ] Evidence saved and request status updated
 
-Kết quả: thành công / thất bại / cần theo dõi
-Ghi chú không chứa bí mật: __________________________
+Outcome: success / failed / needs monitoring
+Non-sensitive notes: _________________________________
 ~~~
 
-## Khi nào cần dừng và chuyển cấp?
+## When to Stop and Escalate
 
-Dừng thao tác và chuyển chủ sở hữu hoặc đội ứng phó khi:
+Halt operations and escalate to the owner or response team when:
 
-- Phát hiện hash, mật khẩu, token hoặc pepper bị ghi vào log, ticket hay kho mã.
-- Không xác định được thuật toán hoặc định dạng hash của dữ liệu hiện có.
-- Có dấu hiệu cơ sở dữ liệu hoặc backup bị truy cập trái phép.
-- Tỷ lệ lỗi xác minh tăng đột ngột sau thay đổi.
-- Không thể thu hồi session hoặc reset token theo chính sách.
-- Pepper hoặc secret manager không khả dụng và phương án dự phòng chưa được phê duyệt.
-- Yêu cầu reset hoặc đổi mật khẩu không có xác minh danh tính đủ tin cậy.
-- Phạm vi thay đổi lớn hơn phạm vi đã phê duyệt hoặc xuất hiện tác động đến tài khoản đặc quyền.
+- Hashes, passwords, tokens, or peppers are discovered in logs, tickets, or code repos.
+- Existing data's algorithm or hash format cannot be identified.
+- Signs of unauthorized access to databases or backups appear.
+- Verification error rates spike suddenly after a change.
+- Sessions or reset tokens cannot be revoked per policy.
+- Peppers or the secrets manager are unavailable without an approved fallback.
+- Reset or password change requests lack trustworthy identity verification.
+- Change scope exceeds approved boundaries or impacts privileged accounts unexpectedly.
 
-Không tự giảm tiêu chuẩn hash, tắt MFA, bỏ qua xác minh reset hoặc xuất dữ liệu xác thực để khắc phục nhanh khi chưa có đánh giá và phê duyệt phù hợp.
+Never unilaterally lower hashing standards, disable MFA, skip reset verification, or export credentials as a quick fix without proper assessment and approval.
 
-## Tiêu chí hoàn thành runbook
+## Runbook Completion Criteria
 
-Một thao tác credential chỉ được xem là hoàn tất khi hệ thống ở trạng thái nhất quán, người dùng hoặc dịch vụ có thể tiếp tục hoạt động theo quyền được cấp, các credential cũ cần thu hồi đã bị vô hiệu hóa, và bằng chứng vận hành đã được lưu an toàn. Nếu còn lỗi hoặc rủi ro cần theo dõi, ghi rõ chủ sở hữu, thời hạn xử lý và điều kiện đóng; không đánh dấu hoàn tất chỉ vì lệnh cập nhật đã chạy thành công.
+A credential operation is complete only when the system is in a consistent state, users or services can operate within granted permissions, old credentials requiring revocation are invalidated, and operational evidence is securely archived. If open errors or monitored risks remain, document the owner, remediation deadline, and closure criteria; never mark complete merely because an update command ran without error.

@@ -1,67 +1,67 @@
 # EdDSA
 
-## 1. EdDSA là gì?
+## 1. What Is EdDSA?
 
-**EdDSA (Edwards-curve Digital Signature Algorithm)** là một họ thuật toán **chữ ký số bất đối xứng** dựa trên đường cong elliptic dạng Edwards. EdDSA được thiết kế để tạo chữ ký và kiểm tra chữ ký bằng một **cặp khóa**: khóa riêng (*private signing key*) và khóa công khai (*public verification key*). Hai biến thể được sử dụng phổ biến trong tiêu chuẩn RFC 8032 là **Ed25519** và **Ed448**.
+**EdDSA (Edwards-curve Digital Signature Algorithm)** is a family of **asymmetric digital signature** algorithms based on Edwards elliptic curves. EdDSA is designed to create and verify signatures using a **key pair**: a *private signing key* and a *public verification key*. Two commonly used variants in RFC 8032 are **Ed25519** and **Ed448**.
 
-- **Bên ký** sử dụng khóa riêng để ký chính xác thông điệp hoặc dữ liệu đã được quy định trong giao thức.
-- **Bên xác minh** sử dụng khóa công khai tương ứng để kiểm tra chữ ký.
-- Chữ ký hợp lệ cho thấy dữ liệu phù hợp với chữ ký và khóa công khai đã chọn. Việc xác định **khóa đó có thực sự thuộc chủ thể được tin cậy hay không** vẫn cần cơ chế quản lý danh tính/khóa riêng.
+- **The signer** uses the private key to sign the exact message or data specified by the protocol.
+- **The verifier** uses the corresponding public key to verify the signature.
+- A valid signature shows that the data matches the signature and the chosen public key. Determining **whether that key truly belongs to a trusted entity** still requires a separate identity/key management mechanism.
 
-EdDSA **không phải thuật toán mã hóa dữ liệu**. Nó không làm plaintext trở thành ciphertext và không dùng để giải mã. Khi cần bảo mật nội dung, hệ thống vẫn dùng cơ chế mã hóa phù hợp như AES-GCM với DEK/KEK; khi cần kiểm chứng tính toàn vẹn và nguồn phát hành, chữ ký EdDSA có thể là một lớp bổ sung.
+EdDSA **is not a data encryption algorithm**. It does not turn plaintext into ciphertext and is not used to decrypt. When content confidentiality is required, the system still uses an appropriate encryption mechanism such as AES-GCM with DEK/KEK; when integrity and issuing origin verification are needed, an EdDSA signature can serve as an additional layer.
 
-Bài học thuộc chương **Mật mã bất đối xứng** của module `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS`. EdDSA là ví dụ để kết nối mật mã bất đối xứng, chữ ký số, KMS/HSM, kiểm soát truy cập, kiểm toán và toàn bộ vòng đời khóa từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi, hủy.
+This lesson belongs to the **Asymmetric Cryptography** chapter of module `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS`. EdDSA serves as an example connecting asymmetric cryptography, digital signatures, KMS/HSM, access control, auditing, and the complete key lifecycle from generation, provisioning, storage, usage, and rotation to revocation and destruction.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **EdDSA**, **Ed25519**, **Ed448**, **ECDSA**, **HMAC** và thuật toán mã hóa.
-2. Mô tả luồng ký/xác minh và vai trò của private key, public key, key ID và phiên bản khóa.
-3. Giải thích tính xác định (*deterministic*) của EdDSA và các giới hạn của tính chất đó.
-4. Phân biệt Ed25519 thuần với các biến thể sử dụng context hoặc prehash.
-5. Viết ví dụ ký/xác minh Ed25519 bằng **Java 17+** và hiểu các điểm còn thiếu khi triển khai production.
-6. Thiết kế cách phân phối public key tin cậy, kiểm tra JWT/JWS và xoay khóa ký an toàn.
-7. Áp dụng các yêu cầu quản lý EdDSA key trong KMS/HSM, IAM, giám sát và ứng phó sự cố.
+1. Distinguish **EdDSA**, **Ed25519**, **Ed448**, **ECDSA**, **HMAC**, and encryption algorithms.
+2. Describe the signing/verification flow and the roles of private keys, public keys, key IDs, and key versions.
+3. Explain the *deterministic* nature of EdDSA and the limits of that property.
+4. Distinguish pure Ed25519 from variants using context or prehash.
+5. Write an Ed25519 signing/verification example in **Java 17+** and understand what is still missing for production deployment.
+6. Design trusted public-key distribution, JWT/JWS verification, and safe signing-key rotation.
+7. Apply EdDSA key management requirements in KMS/HSM, IAM, monitoring, and incident response.
 
-## 2. EdDSA giải quyết vấn đề nào?
+## 2. What Problem Does EdDSA Solve?
 
-Giả sử một hệ thống phát hành bản cập nhật phần mềm cho hàng nghìn máy khách. Mỗi máy cần xác minh gói cập nhật đến từ nhà phát hành đáng tin cậy và không bị thay đổi sau khi phát hành.
+Suppose a system distributes software updates to thousands of client machines. Each machine needs to verify that an update package came from a trusted publisher and was not altered after release.
 
-Một cách tiếp cận là nhà phát hành giữ **private key** ở nơi được kiểm soát chặt chẽ và ký bản cập nhật. Các máy khách chỉ cần **public key** để xác minh. Public key có thể được phân phối rộng rãi qua cơ chế tin cậy; máy khách không được biết private key nên không thể tự tạo chữ ký của nhà phát hành.
+One approach is for the publisher to keep the **private key** in a tightly controlled environment and sign the update. Client machines only need the **public key** to verify. The public key can be distributed widely via a trusted mechanism; clients do not know the private key and therefore cannot forge the publisher's signature.
 
 ```mermaid
 sequenceDiagram
-    participant P as Bên phát hành
+    participant P as Publisher
     participant K as Signing private key
-    participant C as Bên nhận
-    participant R as Public-key registry tin cậy
-    P->>K: Sign(thông điệp M)
-    K-->>P: Chữ ký S
+    participant C as Recipient
+    participant R as Trusted public-key registry
+    P->>K: Sign(message M)
+    K-->>P: Signature S
     P-->>C: M + S + key ID
-    C->>R: Tra cứu public key cho issuer/key ID
+    C->>R: Look up public key for issuer/key ID
     R-->>C: Public verification key
     C->>C: Verify(public key, M, S)
-    C->>C: Kiểm tra quyền, phiên bản, thời hạn, chống replay
+    C->>C: Check permissions, version, expiry, anti-replay
 ```
 
-Kết quả kiểm tra mật mã **chưa đủ để quyết định cài bản cập nhật**: thiết bị còn cần kiểm tra phiên bản không bị hạ cấp, nguồn khóa tin cậy, quyền của bên phát hành, thông tin phiên bản mục tiêu và thời hạn theo chính sách.
+The cryptographic verification result **is not enough to decide to install the update**: the device must also verify that the version is not downgraded, the key source is trusted, the publisher is authorized, target version metadata is valid, and expiration complies with policy.
 
-### 2.1. Vai trò của khóa ký và khóa xác minh
+### 2.1. Roles of Signing Keys and Verification Keys
 
-| Thành phần | Vai trò | Cần giữ bí mật? | Kiểm soát quan trọng |
+| Component | Role | Keep Secret? | Key Controls |
 | --- | --- | --- | --- |
-| **Signing private key** | Tạo chữ ký EdDSA | **Có** | Chống xuất lộ; IAM hạn chế quyền ký; giám sát sử dụng. |
-| **Verification public key** | Xác minh chữ ký EdDSA | Thường **không** | Xác thực nguồn gốc, tính toàn vẹn và liên kết với issuer/tenant/mục đích. |
-| **Key ID / `kid`** | Xác định khóa để tra cứu | Thường không | Chỉ được tra cứu trong tập khóa tin cậy đã giới hạn. |
-| **Key version** | Nhận diện thế hệ cặp khóa | Thường không | Chuyển tiếp khóa mới và giữ khả năng xác minh chữ ký cũ. |
-| **Signature** | Kết quả của thao tác ký thông điệp | Không bắt buộc giữ bí mật | Gắn với đúng bytes thông điệp, thuật toán và ngữ cảnh. |
+| **Signing private key** | Generates EdDSA signatures | **Yes** | Prevent exposure/export; IAM limits signing permission; monitor usage. |
+| **Verification public key** | Verifies EdDSA signatures | Usually **no** | Authenticate origin, integrity, and binding to issuer/tenant/purpose. |
+| **Key ID / `kid`** | Identifies key for lookup | Usually no | Must only be looked up within a constrained trusted key set. |
+| **Key version** | Identifies key pair generation | Usually no | Transition to new keys while preserving verification for old signatures. |
+| **Signature** | Output of signing a message | Confidentiality not required | Bound to exact message bytes, algorithm, and context. |
 
-Một **public key** bất kỳ có thể xác minh một chữ ký do chính người gửi tự tạo với private key tương ứng. Vì vậy, nếu ứng dụng chấp nhận cả public key do người gửi tự khai báo, kết quả `Verify = true` không chứng minh tài liệu thuộc nhà phát hành mà ứng dụng kỳ vọng.
+Any arbitrary **public key** can verify a signature created by the sender with its matching private key. Thus, if an application blindly accepts a public key self-declared by the sender, `Verify = true` **does not prove** the document belongs to the expected publisher.
 
-## 3. Cơ chế EdDSA ở mức khái niệm
+## 3. Conceptual Mechanism of EdDSA
 
-EdDSA thuộc nhóm chữ ký dựa trên đường cong elliptic và có cấu trúc liên quan đến **Schnorr signature**. EdDSA tính toán chữ ký từ private key, thông điệp và các bước băm/nhóm điểm quy định trong biến thể cụ thể.
+EdDSA belongs to elliptic-curve-based signature schemes and has a structure related to **Schnorr signatures**. EdDSA computes a signature from the private key, message, and hashing/point-operation steps defined in the specific variant.
 
-Ở mức giao diện lập trình:
+At the programming interface level:
 
 ```text
 (keyPair)       = KeyGen(randomness)
@@ -69,126 +69,126 @@ signature       = Sign(privateKey, exactMessageBytes)
 isValid         = Verify(publicKey, exactMessageBytes, signature)
 ```
 
-Chữ ký được biểu diễn bằng hai thành phần toán học thường gọi là **R** và **S**, được mã hóa theo đặc tả. Ứng dụng bình thường không nên tự tính các thành phần này hoặc tự viết phép toán điểm đường cong elliptic; hãy dùng thư viện mật mã uy tín hoặc API ký/xác minh được hỗ trợ.
+A signature is represented by two mathematical components commonly denoted **R** and **S**, encoded per specification. Ordinary applications should never compute these components or implement elliptic-curve point arithmetic themselves; use reputable cryptographic libraries or supported sign/verify APIs.
 
-### 3.1. Tính xác định (*deterministic*) có nghĩa gì?
+### 3.1. What Does *Deterministic* Mean?
 
-Trong các biến thể Ed25519/Ed448 chuẩn, thao tác ký được thiết kế **xác định từ khóa riêng và thông điệp** (cùng ngữ cảnh/biến thể tương ứng). Không cần ứng dụng tự cung cấp một số ngẫu nhiên mới cho từng chữ ký như nhiều thiết kế ký khác.
+In standard Ed25519/Ed448 variants, signing is designed to be **deterministic from the private key and message** (along with the corresponding context/variant). The application does not need to supply a fresh random number for each signature as required by many other signing designs.
 
-Hệ quả:
+Consequences:
 
-- Với **cùng private key, cùng thông điệp, cùng biến thể và ngữ cảnh**, chữ ký thường có cùng giá trị bytes theo chuẩn.
-- Lỗi sinh nonce ngẫu nhiên cho từng chữ ký được giảm bớt so với cách triển khai ECDSA phụ thuộc nonce được tạo đúng cách.
-- **Vẫn phải dùng nguồn ngẫu nhiên mật mã an toàn khi tạo khóa riêng.** Tính xác định của ký không làm cho khóa yếu hoặc dễ đoán trở nên an toàn.
-- Tính xác định cũng không loại bỏ tấn công qua **side channel**, lỗi triển khai hoặc việc private key bị lộ qua log, dump, backup và quyền ký quá rộng.
+- Given the **same private key, same message, same variant, and same context**, the signature generally yields the same byte value per standard.
+- Per-signature random nonce bugs are reduced compared to ECDSA implementations that rely on properly generated nonces.
+- **A cryptographically secure random source is still required when generating the private key.** Deterministic signing does not make a weak or predictable key secure.
+- Determinism also does not eliminate **side-channel** attacks, implementation bugs, or private key leaks via logs, dumps, backups, and overly broad signing permissions.
 
-Đừng suy ra rằng cứ có hai chữ ký giống nhau là chứng minh hai lần ký diễn ra cùng thời điểm hoặc chỉ có một request. Nếu ứng dụng cần chống phát lại (*replay*), phải đưa **timestamp, nonce/id giao dịch, audience hoặc giá trị ràng buộc theo giao thức** vào thông điệp cần ký và kiểm tra chúng ở phía nhận.
+Do not infer that two identical signatures prove two signings occurred at the same time or represent a single request. If an application needs *replay* protection, it must include **timestamps, transaction nonces/IDs, audience, or protocol-defined binding values** inside the signed message and verify them on the receiving end.
 
-### 3.2. EdDSA không phải ECDH hoặc X25519
+### 3.2. EdDSA Is Not ECDH or X25519
 
-**Ed25519** dành cho chữ ký số. **X25519** là cơ chế trao đổi khóa (*key agreement*) trên một nhóm/biểu diễn liên quan nhưng có giao diện và mục đích khác. Tương tự, **Ed448** phục vụ chữ ký, còn **X448** phục vụ trao đổi khóa.
+**Ed25519** is for digital signatures. **X25519** is a *key agreement* mechanism over a related group/representation with a different interface and purpose. Similarly, **Ed448** is for signing, while **X448** is for key exchange.
 
-Không sử dụng trực tiếp cùng một key pair Ed25519 để thay thế key pair X25519 chỉ vì tên giống nhau. Việc chuyển đổi khóa giữa hai dạng trong một số thư viện là thao tác chuyên biệt có điều kiện và rủi ro thiết kế; đối với ứng dụng thông thường nên **tạo và quản lý khóa riêng theo mục đích**.
+Do not directly reuse an Ed25519 key pair in place of an X25519 key pair just because the names look similar. Converting keys between the two forms in some libraries is a specialized operation with conditions and design risks; ordinary applications should **generate and manage separate keys per purpose**.
 
-## 4. Ed25519 và Ed448 khác nhau như thế nào?
+## 4. How Do Ed25519 and Ed448 Differ?
 
-| Đặc điểm | Ed25519 | Ed448 |
+| Characteristic | Ed25519 | Ed448 |
 | --- | --- | --- |
-| Họ thuật toán | EdDSA | EdDSA |
-| Đường cong nền | Edwards25519 | Edwards448 |
-| Mức bảo mật thường được mô tả | Khoảng **128 bit** | Khoảng **224 bit** |
-| Kích thước private-key seed theo RFC 8032 | **32 byte** | **57 byte** |
-| Public key mã hóa chuẩn | **32 byte** | **57 byte** |
-| Chữ ký mã hóa chuẩn | **64 byte** | **114 byte** |
-| Hàm băm/cấu trúc dẫn xuất nội bộ | Dựa trên **SHA-512** | Dựa trên **SHAKE256** |
-| Hệ sinh thái hỗ trợ | Phổ biến trong nhiều thư viện và giao thức | Cần kiểm tra hỗ trợ cụ thể của SDK/KMS/HSM |
-| Lựa chọn | Thường phù hợp khi ưu tiên hỗ trợ rộng, chữ ký nhỏ và hiệu năng | Cân nhắc khi chính sách yêu cầu mức bảo mật cao hơn và nền tảng tương thích |
+| Algorithm family | EdDSA | EdDSA |
+| Underlying curve | Edwards25519 | Edwards448 |
+| Commonly described security level | Approx. **128-bit** | Approx. **224-bit** |
+| Private-key seed size per RFC 8032 | **32 bytes** | **57 bytes** |
+| Standard encoded public key | **32 bytes** | **57 bytes** |
+| Standard encoded signature | **64 bytes** | **114 bytes** |
+| Internal hash/derivation structure | Based on **SHA-512** | Based on **SHAKE256** |
+| Ecosystem support | Widely supported across libraries and protocols | Verify specific support in SDKs/KMS/HSM |
+| Selection | Often suitable when broad support, small signatures, and performance are prioritized | Consider when policy requires higher security margin and platform compatibility exists |
 
-Các kích thước trên nói về **dạng mã hóa khóa/chữ ký theo thuật toán**, không mặc nhiên là kích thước của file PEM, cấu trúc SPKI, PKCS#8 hoặc JSON Web Key. Các định dạng bao gói có metadata nên dài hơn.
+The sizes above refer to **algorithm-level raw key/signature encodings**, not necessarily the size of PEM files, SPKI structures, PKCS#8 containers, or JSON Web Keys. Wrapper formats include metadata and are therefore longer.
 
-Việc chọn Ed25519 hay Ed448 phải theo **chính sách mật mã, mức an toàn cần thiết, giao thức, khả năng vận hành và hỗ trợ thực tế của nền tảng**. Không nên đưa Ed448 vào một giao thức không được thư viện, thiết bị hoặc verifier hỗ trợ chỉ vì mức bảo mật lý thuyết cao hơn.
+Choosing Ed25519 or Ed448 must follow **cryptographic policy, required security level, protocol, operational capability, and actual platform support**. Do not introduce Ed448 into a protocol unsupported by libraries, devices, or verifiers merely for a higher theoretical security level.
 
-### 4.1. EdDSA so với ECDSA và RSA-PSS
+### 4.1. EdDSA vs. ECDSA and RSA-PSS
 
-| Tiêu chí | EdDSA | ECDSA | RSA-PSS |
+| Criterion | EdDSA | ECDSA | RSA-PSS |
 | --- | --- | --- | --- |
-| Kiểu mật mã | Chữ ký bất đối xứng dựa trên elliptic curve | Chữ ký bất đối xứng dựa trên elliptic curve | Chữ ký bất đối xứng dựa trên RSA |
-| Sinh chữ ký | Xác định theo thiết kế của các biến thể RFC 8032 | Cần nonce đúng; có thể dùng phương pháp deterministic ECDSA theo chuẩn riêng | Cơ chế PSS có salt theo cấu hình/chế độ |
-| Key/signature format | Định dạng Ed25519/Ed448 riêng | Cần thống nhất đường cong và encoding DER hoặc raw | Cần thống nhất hash, MGF và salt length |
-| Chuyển đổi tương thích | Không thể dùng public key EdDSA để verify chữ ký ECDSA/RSA | Không thể dùng key EdDSA thay thế | Không thể tự động thay thế bằng EdDSA |
-| Quản trị | Bảo vệ private key, chọn thuật toán, phân phối public key tin cậy | Tương tự, cộng thêm kiểm soát nonce và encoding | Tương tự, cộng thêm tham số padding |
+| Cryptography type | Elliptic-curve asymmetric signature | Elliptic-curve asymmetric signature | RSA-based asymmetric signature |
+| Signature generation | Deterministic per RFC 8032 variants | Requires proper nonce; can use standardized deterministic ECDSA | PSS scheme with configured/mode-specific salt |
+| Key/signature format | Dedicated Ed25519/Ed448 format | Must agree on curve and DER or raw encoding | Must agree on hash, MGF, and salt length |
+| Cross-compatibility | Cannot use EdDSA public key to verify ECDSA/RSA signatures | Cannot substitute EdDSA keys | Cannot automatically replace with EdDSA |
+| Governance | Protect private key, select algorithm, distribute trusted public key | Similar, plus nonce and encoding controls | Similar, plus padding parameter controls |
 
-Không có thuật toán “tốt nhất” cho mọi sản phẩm. Hỗ trợ giao thức và chính sách tổ chức có thể quyết định một lựa chọn khác EdDSA, đặc biệt khi tích hợp hệ thống cũ hoặc phần cứng chuyên dụng.
+There is no single "best" algorithm for every product. Protocol support and organizational policy may dictate a choice other than EdDSA, especially when integrating legacy systems or dedicated hardware.
 
-## 5. Các biến thể EdDSA và rủi ro ký sai thông điệp
+## 5. EdDSA Variants and the Risk of Signing the Wrong Message
 
-Theo RFC 8032, một họ EdDSA có thể có các biến thể khác nhau về **context** và **prehash**. Các tên quan trọng:
+Under RFC 8032, an EdDSA family can have different variants regarding **context** and **prehash**. Important names:
 
-| Tên | Đặc điểm | Lưu ý |
+| Name | Characteristic | Note |
 | --- | --- | --- |
-| **Ed25519** | Ký thông điệp trực tiếp theo biến thể thuần | Phổ biến; nhiều API có tên `Ed25519` hỗ trợ dạng này. |
-| **Ed25519ctx** | Biến thể có ngữ cảnh riêng theo chuẩn | Context cần được cả bên ký và bên xác minh thống nhất. |
-| **Ed25519ph** | Biến thể có prehash được quy định bởi thuật toán | Không tương đương với việc tự SHA-512 rồi gọi API Ed25519 thuần. |
-| **Ed448** | Dạng Ed448 có xử lý context theo đặc tả | Giao thức và hai đầu phải thống nhất context; context có thể rỗng. |
-| **Ed448ph** | Biến thể Ed448 có prehash theo đặc tả | Không tự thay bằng Ed448 thuần trên hash do ứng dụng tùy ý tạo. |
+| **Ed25519** | Signs message directly using the pure variant | Common; many APIs named `Ed25519` support this form. |
+| **Ed25519ctx** | Variant with a standardized dedicated context | Context must be agreed upon by both signer and verifier. |
+| **Ed25519ph** | Variant with algorithm-specified prehash | Not equivalent to manually running SHA-512 and calling pure Ed25519 APIs. |
+| **Ed448** | Ed448 form with context handling per spec | Protocol and both sides must agree on context; context may be empty. |
+| **Ed448ph** | Ed448 variant with prehash per spec | Do not substitute pure Ed448 over an arbitrarily application-generated hash. |
 
-**Prehash** trong Ed25519ph/Ed448ph có định nghĩa và xử lý domain separation riêng. Nếu bên phát hành ký một bản **Ed25519ph**, bên nhận không được thử xác minh bằng `Ed25519` thuần trên một chuỗi hash rồi hy vọng tương đương.
+**Prehash** in Ed25519ph/Ed448ph has its own definition and domain separation handling. If an issuer signs an **Ed25519ph** payload, the recipient must not attempt to verify it using pure `Ed25519` over a hash string hoping they are equivalent.
 
-Khái niệm **domain separation** nhằm bảo đảm cùng một dữ liệu được xử lý trong những mục đích hoặc giao thức khác nhau không bị lẫn lộn. Nếu giao thức không sử dụng biến thể context chuyên dụng, ứng dụng vẫn nên quy định một **định dạng thông điệp có miền mục đích rõ ràng**, chẳng hạn prefix và format version, theo quy trình thiết kế được phê duyệt.
+The concept of **domain separation** ensures that the same data processed across different purposes or protocols cannot be confused. If a protocol does not use a dedicated context variant, the application should still define a **message format with explicit domain/purpose**, such as a prefix and format version, following an approved design process.
 
-### 5.1. Exact bytes quan trọng hơn vẻ ngoài của thông điệp
+### 5.1. Exact Bytes Matter More Than Message Appearance
 
-Với chữ ký số, bên xác minh phải kiểm tra **đúng dãy byte đã được ký**, không phải một JSON object được parse rồi serialize lại tùy ý.
+For digital signatures, the verifier must check the **exact byte sequence that was signed**, not a JSON object that was parsed and arbitrarily re-serialized.
 
-Ví dụ:
+For example:
 
 ```json
 {"amount":100,"currency":"VND"}
 ```
 
-và
+and
 
 ```json
 { "currency": "VND", "amount": 100 }
 ```
 
-có thể mang ý nghĩa nghiệp vụ giống nhau nhưng biểu diễn bytes khác nhau. Nếu giao thức muốn ký JSON logic, phải quy định **canonicalization** hoặc dùng định dạng serialization cố định, với xử lý Unicode, thứ tự trường, số, dấu cách và encoding rõ ràng. Tương tự, việc tự động thay dấu xuống dòng CRLF thành LF có thể làm chữ ký không còn hợp lệ.
+may carry the same business meaning but have different byte representations. If a protocol intends to sign logical JSON, it must define **canonicalization** or use a fixed serialization format with explicit handling for Unicode, field ordering, numbers, whitespace, and encoding. Likewise, automatically converting CRLF line endings to LF can invalidate a signature.
 
-## 6. Luồng ký và xác minh EdDSA an toàn
+## 6. Secure EdDSA Signing and Verification Flow
 
-Một quy trình thực tế nên gồm cả kiểm tra mật mã lẫn kiểm tra quyền:
+A real-world workflow should combine both cryptographic checks and authorization checks:
 
 ```mermaid
 flowchart TD
-    A["Nhận thông điệp + chữ ký + metadata"] --> B["Xác định issuer/tenant và mục đích dự kiến"]
-    B --> C["Chọn nguồn public key ĐÃ TIN CẬY"]
-    C --> D{"Key ID và trạng thái hợp lệ?"}
-    D -- Không --> X["Từ chối"]
-    D -- Có --> E["Khớp thuật toán, key type và định dạng"]
-    E --> F["Verify EdDSA trên đúng bytes đã ký"]
-    F --> G{"Chữ ký hợp lệ?"}
-    G -- Không --> X
-    G -- Có --> H["Kiểm tra thời hạn, audience, quyền, chống replay"]
-    H --> I{"Đạt chính sách nghiệp vụ?"}
-    I -- Không --> X
-    I -- Có --> J["Chấp nhận"]
+    A["Receive message + signature + metadata"] --> B["Identify expected issuer/tenant and purpose"]
+    B --> C["Select TRUSTED public key source"]
+    C --> D{"Key ID and status valid?"}
+    D -- No --> X["Reject"]
+    D -- Yes --> E["Match algorithm, key type, and format"]
+    E --> F["Verify EdDSA on exact signed bytes"]
+    F --> G{"Signature valid?"}
+    G -- No --> X
+    G -- Yes --> H["Check expiry, audience, permissions, anti-replay"]
+    H --> I{"Meets business policy?"}
+    I -- No --> X
+    I -- Yes --> J["Accept"]
 ```
 
-**Bước 1 — Xác định chủ thể kỳ vọng.** Một API thanh toán cần biết thông điệp phải do dịch vụ nào ký, không chỉ có một chữ ký bất kỳ hợp lệ với một public key do người gửi cung cấp.
+**Step 1 — Identify the expected subject.** A payment API needs to know which service is supposed to sign the message, not merely that some arbitrary signature is valid under a sender-supplied public key.
 
-**Bước 2 — Tra cứu khóa trong nguồn tin cậy.** Public key có thể lấy từ cấu hình pin, key registry, JWKS gắn với issuer, hoặc chứng chỉ đã được kiểm tra chuỗi tin cậy. Không để header chưa xác thực mở rộng tùy ý nguồn khóa.
+**Step 2 — Look up the key in a trusted source.** Public keys can come from pinned configuration, a key registry, an issuer-bound JWKS, or certificates whose trust chain has been verified. Never let unauthenticated headers arbitrarily expand key sources.
 
-**Bước 3 — Cố định sơ đồ được phép.** Chỉ chấp nhận Ed25519/Ed448 hay biến thể đã được phê duyệt cho hệ thống đó. Kiểm tra độ dài, encoding và loại khóa qua thư viện mật mã đáng tin cậy.
+**Step 3 — Lock down allowed schemes.** Accept only Ed25519/Ed448 or the variant approved for that system. Validate key length, encoding, and key type via a trusted cryptographic library.
 
-**Bước 4 — Xác minh bytes chính xác.** Không thay đổi thông điệp trước khi verify, không “thử nhiều chuẩn” thiếu kiểm soát để làm chữ ký qua kiểm tra.
+**Step 4 — Verify exact bytes.** Do not mutate the message prior to verification, and do not "try multiple standards" without strict control just to make a signature pass.
 
-**Bước 5 — Kiểm tra thời gian và nghiệp vụ.** Chữ ký hợp lệ không tự động chứng minh token chưa hết hạn, giao dịch chưa bị phát lại, yêu cầu được gửi đến đúng audience, hoặc người ký có quyền nghiệp vụ.
+**Step 5 — Check time and business logic.** A valid signature does not automatically prove a token is unexpired, a transaction is not replayed, a request targets the right audience, or the signer holds business authorization.
 
-**Bước 6 — Ghi audit và phản hồi lỗi thích hợp.** Lưu key ID, issuer, version, request/correlation ID, kết quả và nguyên nhân ở mức metadata cần thiết; tránh log private key, access token đầy đủ hoặc dữ liệu nhạy cảm.
+**Step 6 — Record audit logs and handle errors properly.** Store key ID, issuer, version, request/correlation ID, outcome, and reason at the necessary metadata level; avoid logging private keys, full access tokens, or sensitive data.
 
-### 6.1. Public key không bí mật, nhưng không được lấy tùy ý
+### 6.1. Public Keys Are Not Secret, but Must Not Be Taken Arbitrarily
 
-Giả sử client gửi:
+Suppose a client sends:
 
 ```json
 {
@@ -198,19 +198,19 @@ Giả sử client gửi:
 }
 ```
 
-Nếu backend tin ngay vào `publicKey` này, kẻ tấn công có thể tự tạo cặp Ed25519, tự ký một yêu cầu chuyển tiền và gửi chữ ký cùng public key của họ. Phép `Verify` có thể trả `true` mà **không hề chứng minh** yêu cầu được ký bởi thực thể được ủy quyền.
+If the backend immediately trusts this `publicKey`, an attacker can generate their own Ed25519 pair, sign a transfer request themselves, and send the signature along with their public key. `Verify` would return `true` without **ever proving** the request was signed by an authorized entity.
 
-Giải pháp là backend phải chọn **public key đã được gắn với danh tính/issuer đáng tin cậy**, kiểm tra trạng thái và quyền, rồi mới gọi `Verify`.
+The solution is for the backend to select a **public key already bound to a trusted identity/issuer**, verify its status and permissions, and only then call `Verify`.
 
-### 6.2. Chữ ký không thay thế chống replay
+### 6.2. Signatures Do Not Replace Anti-Replay
 
-Nếu request chuyển tiền có chữ ký hợp lệ nhưng không chứa transaction ID, timestamp hoặc một nonce nghiệp vụ được kiểm tra, người nghe lén có thể gửi lại cùng gói tin nhiều lần. Chữ ký EdDSA sẽ vẫn hợp lệ vì nội dung không bị thay đổi.
+If a transfer request has a valid signature but lacks a transaction ID, timestamp, or verified business nonce, an eavesdropper can resend the exact same packet multiple times. The EdDSA signature remains valid because the content has not changed.
 
-Chống replay cần quy định rõ dữ liệu nào nằm trong thông điệp ký, thời gian hiệu lực, kho đánh dấu request ID đã sử dụng hoặc cơ chế idempotency. Sự bảo vệ này phải được thực thi tại tầng ứng dụng.
+Anti-replay requires explicitly defining which data is inside the signed message, validity windows, a store tracking used request IDs, or idempotency mechanisms. This protection must be enforced at the application layer.
 
-## 7. Ví dụ Java: tạo và xác minh chữ ký Ed25519
+## 7. Java Example: Generating and Verifying Ed25519 Signatures
 
-Java 17+ có hỗ trợ Ed25519 trong **Java Cryptography Architecture (JCA)**. Ví dụ sau minh họa **đúng nguyên lý ký và xác minh**, sử dụng khóa sinh cục bộ để quan sát kết quả. Đây chưa phải hệ thống quản lý khóa production.
+Java 17+ supports Ed25519 in the **Java Cryptography Architecture (JCA)**. The following example demonstrates **exact signing and verification principles**, using locally generated keys to observe results. This is not yet a production key management system.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -220,28 +220,28 @@ import java.security.Signature;
 
 public class EdDsaDemo {
     public static void main(String[] args) throws Exception {
-        // Demo: sinh khóa trong tiến trình.
-        // Production: quản lý signing key trong KMS/HSM phù hợp khi có thể.
+        // Demo: generate key in-process.
+        // Production: manage signing keys in a suitable KMS/HSM when possible.
         KeyPairGenerator generator = KeyPairGenerator.getInstance("Ed25519");
         KeyPair pair = generator.generateKeyPair();
 
         byte[] message = "invoice:INV-2026-001:amount=500000"
                 .getBytes(StandardCharsets.UTF_8);
 
-        // Ký bằng PRIVATE KEY.
+        // Sign with PRIVATE KEY.
         Signature signer = Signature.getInstance("Ed25519");
         signer.initSign(pair.getPrivate());
         signer.update(message);
         byte[] signature = signer.sign();
 
-        // Xác minh bằng PUBLIC KEY.
+        // Verify with PUBLIC KEY.
         Signature verifier = Signature.getInstance("Ed25519");
         verifier.initVerify(pair.getPublic());
         verifier.update(message);
         boolean valid = verifier.verify(signature);
         System.out.println("Original valid: " + valid); // true
 
-        // Đổi nội dung phải làm xác minh thất bại.
+        // Modifying content must cause verification to fail.
         byte[] modified = "invoice:INV-2026-001:amount=900000"
                 .getBytes(StandardCharsets.UTF_8);
 
@@ -250,7 +250,7 @@ public class EdDsaDemo {
         boolean modifiedValid = verifier.verify(signature);
         System.out.println("Modified valid: " + modifiedValid); // false
 
-        // Chữ ký của key A không được xác minh bằng public key B.
+        // Signature from key A must not verify with public key B.
         KeyPair other = generator.generateKeyPair();
         verifier.initVerify(other.getPublic());
         verifier.update(message);
@@ -264,50 +264,50 @@ public class EdDsaDemo {
 }
 ```
 
-**Vì sao đoạn code có ý nghĩa?**
+**Why is this code meaningful?**
 
-- `getPrivate()` chỉ được dùng cho **ký**; `getPublic()` chỉ được dùng cho **xác minh**.
-- `Signature.getInstance("Ed25519")` chọn sơ đồ chữ ký Ed25519. Không truyền tên `SHA256withECDSA` hoặc tên thuật toán mã hóa khác.
-- Bên ký và xác minh phải thống nhất **chính xác** bytes của `message`.
-- Một chữ ký phải bị từ chối nếu thông điệp hoặc public key không đúng.
-- Bộ sinh khóa của JCA dùng cơ chế mật mã do provider cung cấp; trong production phải tuân thủ chính sách chọn provider, quản lý entropy và cất giữ khóa.
+- `getPrivate()` is used only for **signing**; `getPublic()` is used only for **verifying**.
+- `Signature.getInstance("Ed25519")` selects the Ed25519 signature scheme. Never pass `SHA256withECDSA` or another cipher algorithm name.
+- Signer and verifier must agree on the **exact** bytes of `message`.
+- A signature must be rejected if either the message or the public key is wrong.
+- JCA's key generator uses cryptographic mechanisms supplied by the provider; in production, follow provider selection, entropy management, and key storage policies.
 
-### 7.1. Đọc public key từ nguồn tin cậy
+### 7.1. Loading a Public Key from a Trusted Source
 
-Thông thường verifier không có `KeyPair` của bên ký. Nó chỉ nhận public key đã được cấp phát và lưu tại nguồn tin cậy. Một định dạng phổ biến là **SubjectPublicKeyInfo (SPKI) DER**, có thể nằm trong PEM `BEGIN PUBLIC KEY`.
+Typically, a verifier does not possess the signer's `KeyPair`. It only receives a public key provisioned and stored in a trusted source. A common format is **SubjectPublicKeyInfo (SPKI) DER**, which may appear inside a `BEGIN PUBLIC KEY` PEM block.
 
-Nếu đã nhận được bytes DER từ một registry tin cậy:
+Once DER bytes are obtained from a controlled registry:
 
 ```java
 import java.security.KeyFactory;
 import java.security.PublicKey;
 import java.security.spec.X509EncodedKeySpec;
 
-// trustedSpkiDerBytes đã được nạp qua một nguồn có kiểm soát.
+// trustedSpkiDerBytes was loaded via a controlled source.
 PublicKey trustedKey = KeyFactory.getInstance("Ed25519")
         .generatePublic(new X509EncodedKeySpec(trustedSpkiDerBytes));
 ```
 
-**Parse key thành công không xác nhận nguồn gốc của key.** Phải kiểm tra mapping `issuer → key ID → public key → trạng thái`. Không nạp trực tiếp `trustedSpkiDerBytes` từ nội dung request của người dùng nếu mục tiêu là xác minh chữ ký của một issuer cụ thể.
+**Successfully parsing a key does not validate the key's origin.** You must check the mapping `issuer → key ID → public key → status`. Never load `trustedSpkiDerBytes` directly from user request input if the goal is to verify a specific issuer's signature.
 
-Trong JCA, bytes từ `PublicKey.getEncoded()` thường là cấu trúc SPKI, không đơn giản là 32 byte raw public key Ed25519. Ứng dụng cần chuyển đổi định dạng bằng thư viện phù hợp, tránh cắt bytes tùy ý.
+In JCA, bytes from `PublicKey.getEncoded()` are typically an SPKI structure, not simply the 32-byte raw Ed25519 public key. Applications must perform format conversion via proper libraries and avoid arbitrary byte slicing.
 
-### 7.2. Điều Java demo không nên bị hiểu nhầm
+### 7.2. What the Java Demo Must Not Be Mistaken For
 
-Ví dụ JCA chưa bao gồm:
+The JCA example does not include:
 
-- KMS/HSM, remote signing API, key policy và phân quyền theo danh tính.
-- Lưu/đọc khóa an toàn qua nhiều lần khởi động, key rotation và public-key registry.
-- Chứng chỉ, chuỗi tin cậy, JWKS, kiểm tra JWT claims.
-- Domain separation, canonicalization của JSON hoặc chống replay.
-- Kiểm tra kích thước payload, streaming, timeout, rate limiting và giám sát.
-- Thu hồi khóa bị nghi xâm phạm và xử lý các chữ ký đã phát hành.
+- KMS/HSM, remote signing APIs, key policies, and identity-based access control.
+- Persistent key storage/loading across restarts, key rotation, and public-key registries.
+- Certificates, trust chains, JWKS, or JWT claims validation.
+- Domain separation, JSON canonicalization, or anti-replay.
+- Payload size limits, streaming, timeouts, rate limiting, and monitoring.
+- Revoking suspected compromised keys and handling already-issued signatures.
 
-Không tự lập trình EdDSA từ phương trình toán học để thay thế API mật mã đã được đánh giá. Hãy dùng provider thư viện có chính sách cập nhật bảo mật và kiểm thử tích hợp.
+Never code EdDSA from mathematical equations to replace vetted cryptographic APIs. Use library providers with security update policies and integration testing.
 
-## 8. EdDSA trong JWT/JWS và hệ thống phân phối khóa
+## 8. EdDSA in JWT/JWS and Key Distribution Systems
 
-Một JWT được ký theo **JWS** có header khai báo thuật toán và key ID. Trong một số profile JOSE dùng EdDSA, header có thể giống:
+A JWT signed under **JWS** has a header declaring the algorithm and key ID. In some JOSE profiles using EdDSA, the header may look like:
 
 ```json
 {
@@ -317,7 +317,7 @@ Một JWT được ký theo **JWS** có header khai báo thuật toán và key I
 }
 ```
 
-Một public key Ed25519 có thể được công bố theo dạng **JWK** tương ứng (giá trị `x` bên dưới chỉ là ký hiệu minh họa, không phải khóa hợp lệ để sử dụng):
+An Ed25519 public key may be published in a matching **JWK** format (the `x` value below is an illustrative placeholder, not a valid usable key):
 
 ```json
 {
@@ -329,239 +329,239 @@ Một public key Ed25519 có thể được công bố theo dạng **JWK** tươ
 }
 ```
 
-`kid` là **nhãn tra cứu**, không phải sự bảo đảm về danh tính. `alg` và `kid` trong token chưa được xác minh là dữ liệu **chưa đáng tin cậy**; chúng chỉ được dùng theo cách giới hạn bởi **issuer đã cấu hình, nguồn JWKS tin cậy, thuật toán được cho phép và loại khóa đúng**.
+`kid` is a **lookup label**, not an identity guarantee. `alg` and `kid` in an unverified token are **untrusted data**; they may only be used in ways constrained by a **configured issuer, trusted JWKS source, allowed algorithms, and correct key type**.
 
-Luồng xác minh nên:
+The verification flow should:
 
-1. Dựa vào cấu hình ứng dụng để xác định issuer/audience dự kiến.
-2. Lấy JWKS từ endpoint thuộc issuer được tin cậy; cache và refresh theo quy trình có giới hạn.
-3. Tra cứu `kid` trong phạm vi keyset phù hợp với issuer, tenant và mục đích.
-4. Chỉ cho phép những thuật toán đã duyệt cho ứng dụng; không chấp nhận `alg=none` hay tự động chuyển sang HMAC do token yêu cầu.
-5. Sử dụng thư viện JWS/JWT đáng tin cậy để xác minh **đúng JWS signing input**, định dạng chữ ký và loại khóa.
-6. Sau khi chữ ký hợp lệ, kiểm tra `iss`, `aud`, `exp`, `nbf`, loại token, scope/role, tenant và chính sách chống replay khi cần.
+1. Rely on application configuration to determine the expected issuer/audience.
+2. Fetch JWKS from an endpoint belonging to the trusted issuer; cache and refresh via a bounded workflow.
+3. Look up `kid` within the keyset matching the issuer, tenant, and purpose.
+4. Permit only algorithms approved for the application; never accept `alg=none` or automatically switch to HMAC at a token's request.
+5. Use a trusted JWS/JWT library to verify the **exact JWS signing input**, signature format, and key type.
+6. After the signature is valid, check `iss`, `aud`, `exp`, `nbf`, token type, scope/role, tenant, and anti-replay policy as needed.
 
-Không nên tự parse JSON rồi gọi `Signature.update()` trên một chuỗi tự tái tạo để xác minh JWS. JWS định nghĩa rõ dữ liệu được ký; một thư viện JWT chất lượng giúp tránh nhầm lẫn giữa payload logic và signing input.
+Never manually parse JSON and call `Signature.update()` on a reconstructed string to verify JWS. JWS precisely defines what data is signed; a quality JWT library prevents confusion between logical payload and signing input.
 
-### 8.1. Algorithm confusion và key substitution
+### 8.1. Algorithm Confusion and Key Substitution
 
-Hai lỗi đáng chú ý:
+Two notable flaws:
 
-- **Algorithm confusion:** verifier chấp nhận thuật toán do token tự khai báo, có thể dẫn đến việc dùng sai loại key hoặc cơ chế so với chính sách đã dự kiến.
-- **Key substitution:** verifier tin một public key hoặc URL JWKS do token/request chỉ định, thay vì nguồn khóa đã gắn với issuer được tin cậy.
+- **Algorithm confusion:** the verifier accepts the algorithm self-declared by the token, potentially leading to using the wrong key type or mechanism compared to intended policy.
+- **Key substitution:** the verifier trusts a public key or JWKS URL specified by the token/request, rather than the key source bound to the trusted issuer.
 
-Việc hỗ trợ EdDSA không tự sửa hai lỗi trên. Biện pháp là cấu hình **allowlist thuật toán**, ràng buộc key type/curve, nguồn khóa cố định, kiểm tra issuer và chỉ cho phép metadata chưa xác thực tham gia tra cứu có kiểm soát.
+Supporting EdDSA does not automatically fix these two flaws. Mitigations include configuring an **algorithm allowlist**, enforcing key type/curve binding, fixed key sources, validating issuer, and allowing unauthenticated metadata to participate only in controlled lookups.
 
-### 8.2. EdDSA trong chứng chỉ X.509
+### 8.2. EdDSA in X.509 Certificates
 
-Public key và chữ ký Ed25519/Ed448 có thể xuất hiện trong hệ sinh thái chứng chỉ X.509, nhưng mức hỗ trợ phụ thuộc giao thức, thư viện, TLS stack, CA và các thiết bị đang sử dụng. Một certificate có public key Ed25519 **không tự khiến chủ thể đáng tin cậy**.
+Ed25519/Ed448 public keys and signatures can appear in the X.509 certificate ecosystem, though support levels depend on protocols, libraries, TLS stacks, CAs, and devices in use. A certificate with an Ed25519 public key **does not automatically make the subject trustworthy**.
 
-Ứng dụng vẫn cần kiểm tra chuỗi tin cậy, tên/chủ thể, thời hạn, `KeyUsage`/`ExtendedKeyUsage`, trạng thái thu hồi và yêu cầu riêng của giao thức. Việc verify chữ ký trên chứng chỉ chỉ là một phần của đánh giá tin cậy.
+The application still needs to verify the trust chain, name/subject, validity period, `KeyUsage`/`ExtendedKeyUsage`, revocation status, and protocol-specific requirements. Verifying the signature on a certificate is only one part of trust evaluation.
 
-## 9. EdDSA và quản lý khóa bằng KMS/HSM
+## 9. EdDSA and Key Management with KMS/HSM
 
-Hệ thống quản lý khóa an toàn phải bảo vệ **private signing key**, nhưng cũng phải quản lý **ai được gọi lệnh ký**, **ai có thể thay public key được tin cậy** và **cách kiểm toán**.
+A secure key management system must protect the **private signing key**, but must also govern **who is permitted to invoke signing**, **who can alter trusted public keys**, and **how auditing works**.
 
-Một kiến trúc điển hình:
+A typical architecture:
 
 ```mermaid
 flowchart LR
     A["Application / signer identity"] -->|"Sign request + metadata"| K["KMS/HSM: private signing key"]
     K -->|"Signature"| A
     A -->|"Message + signature + kid"| V["Verifier"]
-    R["Public-key registry / JWKS tin cậy"] -->|"Public key + version + policy"| V
+    R["Trusted public-key registry / JWKS"] -->|"Public key + version + policy"| V
     V -->|"Verify + business checks"| B["Accept / Reject"]
     L["Audit logs"] --- K
     L --- R
 ```
 
-Các điểm cần phân biệt:
+Points to distinguish:
 
-- **KMS** cung cấp API quản lý vòng đời khóa, chính sách và kiểm toán tùy nhà cung cấp. Không phải KMS nào cũng hỗ trợ ký Ed25519 hoặc Ed448.
-- **HSM** cung cấp ranh giới bảo vệ phần cứng cho vật liệu và phép toán được hỗ trợ; không phải thiết bị HSM nào cũng hỗ trợ mọi biến thể EdDSA.
-- Một provider Java có thể hỗ trợ Ed25519 cục bộ, nhưng private key trong HSM thường được ký qua **provider chuyên dụng hoặc API remote sign**, thay vì nhận toàn bộ private key dạng rõ vào ứng dụng.
-- Public verification key thông thường có thể được công bố để xác minh bên ngoài KMS. Việc xuất **public key** khác hoàn toàn với xuất **private key**.
-- **Non-exportable private key** giảm rủi ro bị sao chép trực tiếp, nhưng nếu danh tính dịch vụ bị chiếm quyền và vẫn có quyền `Sign`, kẻ tấn công có thể yêu cầu KMS/HSM tạo chữ ký giả.
+- **KMS** provides APIs for key lifecycle, policy, and auditing depending on the provider. Not every KMS supports Ed25519 or Ed448 signing.
+- **HSM** provides a hardware protection boundary for supported material and operations; not every HSM supports all EdDSA variants.
+- A Java provider may support Ed25519 locally, whereas a private key inside an HSM is typically used via a **dedicated provider or remote sign API** rather than loading the entire plaintext private key into the application.
+- Public verification keys can normally be published for verification outside the KMS. Exporting a **public key** is completely different from exporting a **private key**.
+- **Non-exportable private keys** reduce direct copying risks, but if a service identity is compromised and retains `Sign` permission, an attacker can ask the KMS/HSM to generate forged signatures.
 
-Trước khi chọn nền tảng, xác nhận thực tế: có hỗ trợ Ed25519/Ed448 và biến thể nào, định dạng chữ ký/public key, ràng buộc quyền, cách tạo/nhập/xuất khóa, audit logs, key version/alias và phương án thay thế hoặc khôi phục.
+Before selecting a platform, confirm in practice: whether Ed25519/Ed448 and which variants are supported, signature/public-key formats, permission constraints, key creation/import/export methods, audit logs, key versions/aliases, and fallback or recovery options.
 
-### 9.1. Phân quyền theo mục đích
+### 9.1. Access Control by Purpose
 
-| Danh tính/vai trò | Quyền phù hợp | Không nên mặc nhiên có |
+| Identity/Role | Appropriate Permissions | Should Not Have by Default |
 | --- | --- | --- |
-| **Signing service** | Yêu cầu ký bằng khóa cụ thể và đúng mục đích | Xóa khóa, cấp quyền cho mình, xuất private key. |
-| **Verification service** | Đọc public key tin cậy; xác minh bằng thư viện hoặc API phù hợp | Gọi `Sign` hoặc tự sửa key registry. |
-| **Key administrator** | Tạo, xoay, disable, lịch hủy, quản trị key policy theo phê duyệt | Tùy ý ký thay dịch vụ hoặc đọc dữ liệu nghiệp vụ. |
-| **Security owner** | Duyệt thuật toán, mục đích, hạn dùng và xử lý sự cố | Không mặc nhiên có private-key material. |
-| **Auditor** | Xem lịch sử version, thay đổi quyền và sự kiện ký | Sửa hoặc xóa log, sử dụng private key. |
+| **Signing service** | Request signatures using a specific key and matching purpose | Delete key, grant permissions to itself, export private key. |
+| **Verification service** | Read trusted public keys; verify via appropriate library or API | Call `Sign` or modify the key registry directly. |
+| **Key administrator** | Create, rotate, disable, schedule deletion, administer key policies per approval | Arbitrarily sign on behalf of services or read business data. |
+| **Security owner** | Approve algorithms, purposes, lifetimes, and incident response | Do not possess private-key material by default. |
+| **Auditor** | View version history, permission changes, and signing events | Modify or delete logs, use private keys. |
 
-Với dữ liệu giao dịch quan trọng, danh tính ký nên được cấp quyền theo service, môi trường, mục đích và tài nguyên. Có thể bổ sung kiểm tra nội dung/luồng phê duyệt trước khi gọi `Sign` để ngăn người có quyền kỹ thuật ký bất kỳ thông điệp nào.
+For critical transaction data, signing identities should be scoped by service, environment, purpose, and resource. Content validation/approval workflows can be added before calling `Sign` to prevent anyone with technical permissions from signing arbitrary messages.
 
-## 10. Vòng đời khóa EdDSA
+## 10. EdDSA Key Lifecycle
 
-EdDSA có **private key** để ký mới và **public key** để xác minh cả chữ ký hiện hành lẫn chữ ký lịch sử. Hai thành phần có yêu cầu lưu giữ khác nhau.
+EdDSA has a **private key** for new signatures and a **public key** for verifying both current and historical signatures. The two components have different retention requirements.
 
-| Giai đoạn | Private signing key | Public verification key |
+| Stage | Private Signing Key | Public Verification Key |
 | --- | --- | --- |
-| **Tạo** | Sinh trong môi trường mật mã tin cậy với entropy đủ; không tự chọn seed dễ đoán | Sinh tương ứng từ private key bằng thư viện/API chuẩn. |
-| **Đăng ký** | Gán owner, purpose, môi trường, key ID/version, chính sách và quyền ký | Gắn với issuer/tenant, key ID/version, thuật toán, nguồn tin cậy. |
-| **Lưu trữ** | KMS/HSM hoặc kho được kiểm soát; ngăn export/backup trái phép | Registry/JWKS/chứng chỉ, bảo vệ quyền sửa và nguồn phát hành. |
-| **Sử dụng** | Chỉ danh tính được phép mới thực hiện `Sign` | Verifier đọc khóa được tin cậy và đánh giá chính sách. |
-| **Xoay vòng** | Chuyển ký mới sang private key mới | Phân phối public key mới trước cutover; có thể giữ khóa cũ để verify. |
-| **Nghi ngờ lộ khóa** | Ngừng quyền ký, cô lập, điều tra và thay khóa | Thu hồi hoặc đánh dấu không tin cậy theo mức ảnh hưởng và chính sách. |
-| **Lưu giữ** | Chỉ giữ private key cũ nếu có lý do hợp lệ, được bảo vệ và giới hạn sử dụng | Có thể giữ dài hạn để kiểm chứng hiện vật/chữ ký lịch sử. |
-| **Hủy** | Hủy vật liệu bí mật và bản sao theo quy trình, sau khi bảo đảm không còn nghĩa vụ cần ký | Không cần hủy vì bí mật, nhưng phải quản lý trạng thái tin cậy và bằng chứng lưu trữ. |
+| **Creation** | Generate in a trusted cryptographic environment with sufficient entropy; never pick predictable seeds | Derive from private key via standard library/API. |
+| **Registration** | Assign owner, purpose, environment, key ID/version, policy, and signing permissions | Bind to issuer/tenant, key ID/version, algorithm, trusted source. |
+| **Storage** | KMS/HSM or controlled store; prevent unauthorized export/backup | Registry/JWKS/certificate; protect write access and publishing source. |
+| **Usage** | Only authorized identities perform `Sign` | Verifiers read trusted key and evaluate policy. |
+| **Rotation** | Switch new signing to the new private key | Distribute new public key before cutover; may retain old key for verification. |
+| **Suspected compromise** | Revoke signing permission, isolate, investigate, and replace key | Revoke or mark untrusted per impact and policy. |
+| **Retention** | Retain old private key only if validly justified, protected, and usage-restricted | May retain long-term to verify historical artifacts/signatures. |
+| **Destruction** | Destroy secret material and copies per procedure after ensuring no signing obligations remain | Does not require destruction for secrecy, but must manage trust status and archival evidence. |
 
-**Cryptoperiod để ký mới** có thể ngắn hơn thời gian cần xác minh chữ ký cũ. Không nên xóa public key cũ ngay khi private key mới được kích hoạt, vì access token chưa hết hạn hoặc tài liệu lịch sử có thể còn cần xác minh.
+**The cryptoperiod for creating new signatures** can be shorter than the time required to verify older signatures. Do not delete the old public key immediately when a new private key activates, as unexpired access tokens or historical documents may still need verification.
 
-### 10.1. Ví dụ trạng thái key version
+### 10.1. Example Key Version States
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Prepared: Tạo keypair v2
-    Prepared --> Signing: Public key đã phân phối, kích hoạt private key
-    Signing --> VerifyOnly: Chuyển ký mới sang v3
-    VerifyOnly --> Retired: Hết phụ thuộc hợp lệ
-    Retired --> [*]: Đóng hỗ trợ xác minh hoạt động
-    Signing --> Compromised: Private key nghi bị lộ
-    VerifyOnly --> Compromised: Phát hiện compromise
-    Compromised --> Revoked: Thu hồi sự tin cậy theo chính sách
+    [*] --> Prepared: Create keypair v2
+    Prepared --> Signing: Public key distributed, activate private key
+    Signing --> VerifyOnly: Switch new signing to v3
+    VerifyOnly --> Retired: Valid dependencies ended
+    Retired --> [*]: Close active verification support
+    Signing --> Compromised: Suspected private key leak
+    VerifyOnly --> Compromised: Compromise discovered
+    Compromised --> Revoked: Revoke trust per policy
 ```
 
-Đây là **trạng thái khái niệm của chính sách**. KMS/HSM có thể không hỗ trợ trạng thái `VerifyOnly` hoặc thu hồi phiên bản trên cùng một key object. Ứng dụng phải triển khai thêm logic trong registry/JWKS và hệ thống xác minh nếu cần.
+These are **conceptual policy states**. A KMS/HSM might not support a `VerifyOnly` state or per-version revocation on a single key object. Applications must implement additional logic in the registry/JWKS and verification systems if required.
 
-### 10.2. Xoay signing key không gián đoạn
+### 10.2. Zero-Downtime Signing Key Rotation
 
-Một kế hoạch rotation thường gồm:
+A rotation plan typically includes:
 
-1. **Chuẩn bị keypair v2** bằng cơ chế sinh khóa được phê duyệt; giữ private key trong KMS/HSM phù hợp.
-2. **Công bố verification public key v2** trên registry/JWKS/chứng chỉ theo kênh tin cậy.
-3. **Kiểm tra các verifier** đã nhận v2, thuật toán và `kid` đúng; vẫn xác minh được v1 trong thời gian chuyển tiếp.
-4. **Chuyển ký mới sang v2**, ghi metadata version phù hợp và giám sát lỗi ký/xác minh.
-5. **Ngừng dùng private v1 cho thao tác ký mới**, giới hạn hoặc vô hiệu hóa quyền ký v1.
-6. **Giữ public v1** trong thời gian các token/chữ ký cũ còn hợp lệ hoặc theo nghĩa vụ xác minh lâu dài.
-7. **Đánh giá và đóng v1** theo chính sách; xác nhận backup, cache, public-key clients, yêu cầu kiểm toán và bằng chứng cần lưu.
+1. **Prepare keypair v2** using an approved key generation mechanism; keep the private key in the appropriate KMS/HSM.
+2. **Publish verification public key v2** in the registry/JWKS/certificate over a trusted channel.
+3. **Verify that verifiers** have received v2 with the right algorithm and `kid`, while still verifying v1 during the transition period.
+4. **Switch new signing to v2**, record appropriate version metadata, and monitor signing/verification errors.
+5. **Stop using private v1 for new signing operations**, restricting or disabling v1 signing permissions.
+6. **Retain public v1** while legacy tokens/signatures remain valid or under long-term verification obligations.
+7. **Review and close v1** per policy; confirm backups, caches, public-key clients, audit requirements, and required retained evidence.
 
-Ví dụ: token sống 15 phút có thể cần cửa sổ chồng lấn public key đủ bao phủ thời hạn token, độ lệch đồng hồ và cache; tài liệu ký số cần lưu bằng chứng 10 năm thì cần chính sách lưu public key/chứng chỉ và bằng chứng thời gian riêng.
+For example: a token with a 15-minute lifetime may need a public-key overlap window covering token lifetime, clock skew, and caches; digitally signed documents requiring 10-year evidence retention need a dedicated policy for keeping public keys/certificates and timestamp evidence.
 
-### 10.3. Nếu private key bị lộ, rotation có đủ không?
+### 10.3. If a Private Key Leaks, Is Rotation Enough?
 
-**Không.** Khi kẻ tấn công đã có private key, họ có thể tạo chữ ký giả bằng khóa đó ngoài KMS, miễn là hệ thống còn tin public key tương ứng. Kể cả private key không thể xuất, danh tính có quyền `Sign` bị chiếm vẫn có thể tạo chữ ký giả qua API.
+**No.** Once an attacker has the private key, they can forge signatures with that key outside the KMS for as long as systems still trust the corresponding public key. Even with a non-exportable private key, a compromised identity with `Sign` permission can still create forged signatures via the API.
 
-Ứng phó cần:
+Response requires:
 
-- Xác định `keyId`/version, thời điểm nghi lộ, danh tính và hệ thống sử dụng.
-- Thu hồi quyền `Sign` hoặc disable khóa bị ảnh hưởng tùy mức độ; ưu tiên cô lập nhanh mà vẫn bảo toàn chứng cứ.
-- Tạo private/public key mới qua nguồn sạch, phân phối tin cậy.
-- Kiểm tra tất cả token, tài liệu, artifact và chữ ký chịu ảnh hưởng; quyết định thu hồi/hết hạn/chặn theo chính sách.
-- Ghi audit, thông báo liên quan, khôi phục hệ thống xác minh và cập nhật runbook.
+- Identifying `keyId`/version, suspected exposure window, identities, and consuming systems.
+- Revoking `Sign` permissions or disabling the affected key per severity; prioritize rapid isolation while preserving evidence.
+- Generating a new private/public key pair from a clean source and distributing it reliably.
+- Reviewing all affected tokens, documents, artifacts, and signatures; deciding on revocation/expiration/blocking per policy.
+- Recording audit logs, sending relevant notifications, restoring verification systems, and updating runbooks.
 
-Không thể luôn phân biệt một chữ ký hợp lệ trước sự cố với chữ ký giả tạo sau khi lộ khóa nếu không có bằng chứng độc lập đáng tin cậy như log và timestamp có kiểm soát. Vì thế, trách nhiệm lưu bằng chứng phải được thiết kế trước.
+You cannot always distinguish a valid pre-incident signature from a forged signature created after key exposure without independent trusted evidence such as controlled logs and timestamps. Therefore, evidence retention responsibilities must be designed upfront.
 
-## 11. EdDSA kết nối với envelope encryption như thế nào?
+## 11. How Does EdDSA Connect with Envelope Encryption?
 
-**EdDSA dùng cho ký/xác minh**, còn envelope encryption thường dùng **DEK** để mã hóa dữ liệu và **KEK** để bao bọc DEK.
+**EdDSA is for signing/verifying**, whereas envelope encryption typically uses a **DEK** to encrypt data and a **KEK** to wrap the DEK.
 
 ```mermaid
 flowchart TB
-    P["Plaintext"] -->|"Encrypt với DEK (vd. AES-GCM)"| C["Ciphertext + tag"]
-    K["KEK trong KMS/HSM"] -->|"Bọc DEK"| W["Wrapped DEK"]
-    C --> A["Artifact lưu trữ"]
+    P["Plaintext"] -->|"Encrypt with DEK (e.g. AES-GCM)"| C["Ciphertext + tag"]
+    K["KEK in KMS/HSM"] -->|"Wrap DEK"| W["Wrapped DEK"]
+    C --> A["Stored artifact"]
     W --> A
-    A -->|"Dữ liệu/metadata được ký theo giao thức"| S["EdDSA Sign bằng private signing key"]
+    A -->|"Protocol-defined data/metadata to sign"| S["EdDSA Sign with private signing key"]
     S --> SG["Digital signature"]
-    SG --> V["Verifier dùng public verification key"]
+    SG --> V["Verifier uses public verification key"]
 ```
 
-Một gói dữ liệu có thể vừa được **mã hóa** để bảo vệ bí mật, vừa được **ký** để chứng minh tính toàn vẹn và nguồn phát hành theo hệ thống tin cậy. Nhưng cần xác định **đúng bytes nào được ký**: chỉ ciphertext, hay cả thuật toán, nonce, key ID, version, AAD và metadata liên quan? Nếu metadata quan trọng không được xác thực bằng chữ ký hoặc AEAD, kẻ tấn công có thể tìm cách tráo ngữ cảnh hoặc thay tham chiếu.
+A data package can be both **encrypted** to protect confidentiality and **signed** to prove integrity and issuing origin under a trust system. However, you must define **exactly which bytes are signed**: only the ciphertext, or also the algorithm, nonce, key ID, version, AAD, and related metadata? If critical metadata is not authenticated by a signature or AEAD, an attacker could attempt to swap context or alter references.
 
-Không sử dụng khóa Ed25519 như DEK hay KEK cho AES; không coi chữ ký EdDSA là bước thay thế cho kiểm tra AEAD tag. Hai cơ chế có mục đích bảo mật và vòng đời riêng, dù cùng thuộc hệ thống quản lý khóa.
+Do not use Ed25519 keys as DEKs or KEKs for AES; do not treat an EdDSA signature as a substitute for verifying an AEAD tag. The two mechanisms have distinct security objectives and lifecycles, even within the same key management system.
 
-## 12. Tình huống thực tế: phát hành bản cập nhật đã ký
+## 12. Real-World Scenario: Releasing Signed Updates
 
-Một tổ chức triển khai agent lên nhiều máy khách. Hệ thống phát hành dùng private key Ed25519 phiên bản `release-v1` để ký gói cập nhật, còn các client chứa public key tin cậy hoặc root trust anchor có thể cập nhật an toàn.
+An organization deploys an agent to many client machines. The release system uses Ed25519 private key version `release-v1` to sign update packages, while clients embed trusted public keys or a root trust anchor that can be safely updated.
 
 ```text
 Publish:
   package.bin
   manifest: packageVersion=2026.11.1, product=agent, size=..., digest=...
   Sign(privateReleaseKey, canonicalManifestBytes) -> signature
-  Gửi: package.bin + manifest + signature + key ID
+  Send: package.bin + manifest + signature + key ID
 
 Client:
-  Chọn publicReleaseKey theo issuer/key ID đã tin cậy
+  Select publicReleaseKey per trusted issuer/key ID
   Verify(publicReleaseKey, canonicalManifestBytes, signature)
-  Tính digest(package.bin) và so với digest trong manifest đã ký
-  Kiểm tra product, version, chống rollback/replay và chính sách thiết bị
-  Chỉ cài khi tất cả kiểm tra thành công
+  Compute digest(package.bin) and compare to digest in signed manifest
+  Check product, version, anti-rollback/replay, and device policy
+  Install only when all checks succeed
 ```
 
-Một số rủi ro và biện pháp:
+Some risks and controls:
 
-| Rủi ro | Hậu quả | Kiểm soát |
+| Risk | Consequence | Control |
 | --- | --- | --- |
-| Kẻ tấn công sửa gói cập nhật | Digest không còn khớp manifest đã ký | Verify chữ ký manifest và đối chiếu digest của file tải. |
-| Kẻ tấn công thay public key | Chữ ký của kẻ tấn công có thể được chấp nhận | Pin/trust anchor hoặc cơ chế phân phối khóa được xác thực. |
-| Phát lại bản cập nhật cũ có chữ ký thật | Client cài phiên bản có lỗ hổng | Kiểm tra monotonic version, chống rollback và chính sách phát hành. |
-| Private key của dịch vụ phát hành bị lộ | Có thể tạo gói cập nhật giả hợp lệ | Cô lập quyền ký, rotation, revoke, audit và quy trình phục hồi root of trust. |
-| Chuyển sang key v2 nhưng client chưa biết | Client từ chối bản cập nhật mới | Công bố public key v2 trước cutover, giai đoạn chồng lấn, kiểm tra rollout. |
-| Chỉ ký tên file, không ký digest/nội dung | Có thể tráo nội dung khi tên không đổi | Quy định rõ thông điệp ký và xác minh digest bytes của payload. |
+| Attacker modifies update package | Digest no longer matches signed manifest | Verify manifest signature and compare downloaded file's digest. |
+| Attacker replaces public key | Attacker's signature could be accepted | Pin/trust anchor or authenticated key distribution mechanism. |
+| Replaying an old update with a valid signature | Client installs a vulnerable version | Check monotonic version, anti-rollback, and release policy. |
+| Release service private key leaks | Can create valid fake update packages | Isolate signing permissions, rotate, revoke, audit, and root-of-trust recovery workflow. |
+| Switching to key v2 before clients know it | Clients reject new updates | Publish public key v2 before cutover, overlap phase, verify rollout. |
+| Signing only filename, not digest/content | Content can be swapped while keeping same name | Explicitly specify signed message and verify payload digest bytes. |
 
-### 12.1. Áp dụng KMS/HSM vào luồng phát hành
+### 12.1. Applying KMS/HSM to the Release Flow
 
-Private release key nên được bảo vệ trong dịch vụ ký, KMS/HSM hoặc cơ chế tương đương theo đánh giá rủi ro. CI/CD chỉ có danh tính ký với quyền hạn và luồng phê duyệt phù hợp, không được mặc nhiên xuất private key về runner. Dịch vụ verifier ở máy khách chỉ cần public key được tin cậy.
+The private release key should be protected in a signing service, KMS/HSM, or equivalent mechanism per risk assessment. CI/CD should only hold a signing identity with scoped permissions and approval workflows, and must never export the private key to runners by default. Client verifiers only need the trusted public key.
 
-Việc chọn khóa ký có thể dựa vào môi trường (`staging`, `prod`), sản phẩm và quyền phát hành. Không nên dùng một private key phát hành production để ký dữ liệu thử nghiệm nếu không có lý do và kiểm soát được phê duyệt.
+Signing key selection can be scoped by environment (`staging`, `prod`), product, and release permissions. Do not use a production release private key to sign test data without an approved justification and control.
 
-## 13. Quản trị EdDSA: chính sách, phân quyền và kiểm toán
+## 13. EdDSA Governance: Policy, Access Control, and Auditing
 
-Một chính sách quản lý key cho EdDSA nên quy định:
+A key management policy for EdDSA should stipulate:
 
-| Chính sách | Thực thi đề xuất | Bằng chứng |
+| Policy | Recommended Enforcement | Evidence |
 | --- | --- | --- |
-| Private key không được lộ | Sinh/lưu trong KMS/HSM phù hợp, hạn chế export, secret scanning | Cấu hình khóa, audit truy cập, kết quả rà soát secret. |
-| Chỉ ký đúng nghiệp vụ | IAM `Sign` theo service/key/purpose; có phê duyệt cho thao tác nhạy cảm | Grant, ticket, log lệnh ký. |
-| Không nhận public key tùy ý | Registry/JWKS/PKI tin cậy, whitelist issuer/tenant/alg | Cấu hình verifier và kiểm thử key substitution. |
-| Có phiên bản và kế hoạch rotation | Key ID/version, primary cho ký mới, cửa sổ overlap | Bản ghi cutover, tỷ lệ lỗi verify, kiểm kê token/artifact cũ. |
-| Ứng phó khi lộ private key | Thu hồi quyền ký, đổi khóa, quyết định thu hồi chữ ký/hiện vật | Incident timeline, bằng chứng thông báo, kết quả khôi phục. |
-| Chữ ký được xác minh trong ngữ cảnh | Kiểm tra audience, thời hạn, loại dữ liệu, chống replay và authorization | Test case âm tính, audit quyết định xác minh. |
-| Có thể truy vết | Ghi actor, key ID, hành động, thời điểm, kết quả, correlation ID | Log tập trung, dashboard, cảnh báo bất thường. |
+| Private key must not leak | Generate/store in suitable KMS/HSM, restrict export, secret scanning | Key configuration, access audits, secret-scanning results. |
+| Sign only authorized business data | IAM `Sign` scoped by service/key/purpose; approval for sensitive operations | Grants, tickets, signing command logs. |
+| Reject arbitrary public keys | Trusted registry/JWKS/PKI, whitelist issuer/tenant/alg | Verifier config and key-substitution test cases. |
+| Versioning and rotation plan | Key ID/version, primary for new signing, overlap window | Cutover records, verify error rates, legacy token/artifact inventory. |
+| Private key compromise response | Revoke signing permission, rotate key, decide signature/artifact revocation | Incident timeline, notification proof, recovery results. |
+| Signatures verified in context | Check audience, expiry, data type, anti-replay, and authorization | Negative test cases, verification decision audits. |
+| Traceability | Log actor, key ID, action, timestamp, outcome, correlation ID | Centralized logs, dashboards, anomaly alerts. |
 
-Log nên ghi **metadata đủ điều tra** như `timestamp`, `actor`, `keyId`, `version`, `operation`, `outcome`, `requestId` và `environment`. Tránh ghi private seed, private key bytes, token đầy đủ, dữ liệu bí mật hoặc những thông tin nhạy cảm không cần thiết.
+Logs should capture **sufficient investigative metadata** such as `timestamp`, `actor`, `keyId`, `version`, `operation`, `outcome`, `requestId`, and `environment`. Avoid logging private seeds, private key bytes, full tokens, secret data, or unnecessary sensitive details.
 
-Có thể theo dõi: số yêu cầu ký bất thường theo danh tính, lần thay đổi key policy, số verifier chưa nhận public key mới, tỷ lệ `unknown kid`, `invalid signature`, khóa vượt cryptoperiod và sự kiện gọi `Sign` từ service không nằm trong danh sách cho phép.
+Metrics to monitor include: anomalous signing request spikes per identity, key policy modifications, verifiers that have not picked up a new public key, rates of `unknown kid` or `invalid signature`, keys exceeding their cryptoperiod, and `Sign` calls from unlisted services.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Hiểu nhầm / sai lầm | Thực tế và hướng xử lý |
+| Misconception / Mistake | Reality and Remediation |
 | --- | --- |
-| “EdDSA là thuật toán mã hóa bất đối xứng.” | EdDSA là **chữ ký số**, không mã hóa/giải mã dữ liệu. |
-| “Ed25519 và X25519 chỉ là hai tên của cùng một khóa.” | Chúng phục vụ **chữ ký** và **trao đổi khóa**; tạo khóa riêng theo mục đích. |
-| “EdDSA deterministic nên không cần nguồn ngẫu nhiên.” | Tạo private key vẫn cần CSPRNG/entropy tốt; phải bảo vệ việc ký khỏi side channel. |
-| “Tự SHA-512 message rồi ký bằng Ed25519 nghĩa là Ed25519ph.” | Ed25519ph có định nghĩa prehash/domain separation riêng; cần dùng đúng API/đặc tả. |
-| “Chữ ký hợp lệ thì chắc chắn đúng issuer.” | Cần lấy verification key từ **nguồn tin cậy** và kiểm tra quyền của issuer. |
-| “Có `kid` trong JWT là xác định được khóa tin cậy.” | `kid` chỉ tra cứu trong keyset được kiểm soát; không tự chứng minh danh tính. |
-| “Public key không bí mật nên ai thay cũng được.” | Tráo public key có thể làm verifier chấp nhận chữ ký giả. |
-| “Một public key Ed25519 có thể thay public key ECDSA.” | Thuật toán và encoding không tương thích; không chuyển đổi tùy ý. |
-| “Đã xoay private key thì có thể bỏ public key cũ.” | Token và chữ ký cũ có thể cần verify; giữ key cũ theo retention có kiểm soát. |
-| “KMS/HSM bảo đảm không ai có thể ký giả.” | Danh tính có quyền `Sign` quá rộng vẫn có thể bị lạm dụng. |
-| “Verify JWT bằng cách lấy JSON payload rồi ký kiểm tra lại.” | JWS ký **signing input theo định dạng giao thức**; dùng thư viện JWT/JWS đáng tin cậy. |
-| “Chữ ký đúng nghĩa là message không bị phát lại.” | Chống replay cần nonce/id giao dịch, thời gian và trạng thái nghiệp vụ. |
+| "EdDSA is an asymmetric encryption algorithm." | EdDSA is a **digital signature** scheme; it does not encrypt/decrypt data. |
+| "Ed25519 and X25519 are just two names for the same key." | They serve **signing** and **key exchange** respectively; create separate keys per purpose. |
+| "EdDSA is deterministic so it needs no random source." | Private key generation still needs a strong CSPRNG/entropy; signing must be protected against side channels. |
+| "Hashing a message with SHA-512 and signing with Ed25519 is Ed25519ph." | Ed25519ph has a distinct prehash/domain separation definition; use the proper API/specification. |
+| "A valid signature guarantees the right issuer." | Must obtain the verification key from a **trusted source** and verify issuer authorization. |
+| "Having `kid` in a JWT identifies a trusted key." | `kid` only looks up within a controlled keyset; it does not prove identity by itself. |
+| "Public keys aren't secret so anyone can change them." | Substituting a public key can cause a verifier to accept forged signatures. |
+| "An Ed25519 public key can replace an ECDSA public key." | Algorithms and encodings are incompatible; do not swap arbitrarily. |
+| "Once the private key rotates, the old public key can be dropped." | Legacy tokens and signatures may still need verification; retain old keys under controlled retention. |
+| "KMS/HSM guarantees nobody can forge a signature." | An identity with overly broad `Sign` permission can still be abused. |
+| "Verify a JWT by taking the JSON payload and re-signing to check." | JWS signs the **protocol-formatted signing input**; use a trusted JWT/JWS library. |
+| "A valid signature means the message cannot be replayed." | Anti-replay requires nonces/transaction IDs, timestamps, and business state. |
 
-## 15. Khung tự kiểm tra trước khi đưa EdDSA vào production
+## 15. Pre-Production Self-Check Framework for EdDSA
 
-Hãy kiểm tra các câu hỏi sau:
+Review the following questions:
 
-1. **Mục đích:** EdDSA dùng để ký token, firmware, tài liệu hay thông điệp nghiệp vụ? Có cần thêm mã hóa AES-GCM/DEK/KEK không?
-2. **Biến thể:** Ed25519, Ed25519ctx, Ed25519ph, Ed448 hay Ed448ph? SDK ở cả hai phía có hỗ trợ đúng biến thể và định dạng không?
-3. **Sinh khóa:** Private key được tạo từ nguồn ngẫu nhiên đủ mạnh, thuộc đúng môi trường và chủ sở hữu chưa?
-4. **Lưu giữ:** Private key nằm ở đâu? Có thể export không? Ai có quyền `Sign`, rotate và disable?
-5. **Nguồn công khai:** Public key được xác thực và gắn với đúng issuer/tenant/mục đích/phiên bản thế nào?
-6. **Bytes ký:** Giao thức quy định chính xác thông điệp, encoding, format version, AAD/ngữ cảnh bổ sung và canonicalization ra sao?
-7. **Verifier:** Có allowlist thuật toán, kiểm tra source, key ID, quyền, trạng thái khóa, thời hạn và chống replay không?
-8. **Rotation:** Public key mới có thể phân phối trước khi chuyển sang ký mới? Có đo được việc sử dụng version cũ và cache của verifier?
-9. **Sự cố:** Khi private key bị lộ hoặc bị lạm dụng API ký, có thể thu hồi quyền, thay khóa, đánh giá chữ ký giả và phục hồi lòng tin không?
-10. **Kiểm toán:** Có log thao tác ký, cập nhật registry, thay đổi quyền và các trường hợp xác minh bất thường mà không làm lộ dữ liệu nhạy cảm không?
-11. **Khả năng tương thích:** Hệ thống cũ, HSM, SDK Java, JWT verifier, thiết bị và chứng chỉ đang dùng có hỗ trợ thuật toán không?
-12. **Kiểm thử:** Đã thử đúng khóa, sai public key, thay một byte payload, unsupported algorithm, unknown `kid`, wrong issuer, token hết hạn, replay và rollover chưa?
+1. **Purpose:** Is EdDSA used to sign tokens, firmware, documents, or business messages? Is AES-GCM/DEK/KEK encryption also needed?
+2. **Variant:** Ed25519, Ed25519ctx, Ed25519ph, Ed448, or Ed448ph? Do SDKs on both sides support the exact variant and format?
+3. **Key generation:** Was the private key generated from a sufficiently strong random source, under the right environment and owner?
+4. **Storage:** Where does the private key reside? Is it exportable? Who has `Sign`, rotate, and disable permissions?
+5. **Public source:** How is the public key authenticated and bound to the right issuer/tenant/purpose/version?
+6. **Signed bytes:** How does the protocol specify exact messages, encoding, format version, AAD/additional context, and canonicalization?
+7. **Verifier:** Does it enforce an algorithm allowlist, check source, key ID, permissions, key state, expiration, and anti-replay?
+8. **Rotation:** Can the new public key be distributed before switching to new signing? Can legacy version usage and verifier caches be measured?
+9. **Incident:** If the private key leaks or the signing API is abused, can permissions be revoked, keys rotated, forged signatures assessed, and trust restored?
+10. **Audit:** Are signing operations, registry updates, permission changes, and anomalous verification events logged without exposing sensitive data?
+11. **Compatibility:** Do legacy systems, HSMs, Java SDKs, JWT verifiers, devices, and certificates in use support the algorithm?
+12. **Testing:** Have you tested right key, wrong public key, single-byte payload change, unsupported algorithm, unknown `kid`, wrong issuer, expired token, replay, and rollover?
 
-**Ghi nhớ:** EdDSA là họ **thuật toán chữ ký số bất đối xứng**, với Ed25519/Ed448 là hai biến thể quan trọng. Khóa riêng dùng để **ký**, khóa công khai dùng để **xác minh**. Chữ ký mạnh chỉ thực sự có ý nghĩa khi khóa được tạo và bảo vệ đúng, public key được phân phối qua nguồn tin cậy, verifier kiểm tra đúng bytes và ngữ cảnh, và tổ chức quản lý được toàn bộ vòng đời khóa bằng KMS/HSM, IAM, rotation cùng kiểm toán.
+**Key takeaway:** EdDSA is a family of **asymmetric digital signature algorithms**, with Ed25519/Ed448 as two major variants. The private key is used to **sign**, and the public key is used to **verify**. Strong signatures are only meaningful when keys are properly generated and protected, public keys are distributed through trusted sources, verifiers check exact bytes and context, and the organization manages the entire key lifecycle using KMS/HSM, IAM, rotation, and auditing.

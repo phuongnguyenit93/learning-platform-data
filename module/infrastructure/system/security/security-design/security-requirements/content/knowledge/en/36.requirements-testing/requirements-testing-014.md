@@ -1,622 +1,622 @@
-# Regression test — Kiểm thử hồi quy yêu cầu bảo mật
+# Regression testing — Regression testing of security requirements
 
-## 1. Regression test bảo vệ điều gì sau một thay đổi?
+## 1. What does regression testing protect after a change?
 
-**Regression testing — kiểm thử hồi quy** đánh giá xem một thay đổi có làm xuất hiện tác động bất lợi đối với những hành vi hoặc thuộc tính cần tiếp tục được bảo đảm hay không.
+**Regression testing** evaluates whether a change introduces adverse effects on behaviors or properties that must continue to be guaranteed.
 
-Trong module yêu cầu bảo mật, câu hỏi trọng tâm là:
+In the security requirements module, the central question is:
 
-> Sau khi sửa mã, đổi cấu hình, nâng thư viện hoặc chuyển môi trường, các yêu cầu bảo mật còn hiệu lực có tiếp tục được đáp ứng không?
+> After modifying code, changing configuration, upgrading libraries, or switching environments, do active security requirements continue to be satisfied?
 
-Ví dụ, nhóm tối ưu tốc độ đọc hợp đồng bằng cache. Chức năng đọc của người có quyền vẫn hoạt động và nhanh hơn, nhưng đường xử lý cache hit vô tình bỏ qua kiểm tra quyền. Kiểm thử chức năng thông thường có thể đạt trong khi yêu cầu cách ly tenant đã bị vi phạm.
+For example, the team optimizes contract-reading speed with a cache. Authorized users' reading still works and is faster, yet the cache-hit processing path accidentally skips permission checks. Ordinary functional tests may pass while tenant isolation has been violated.
 
-Theo [ISTQB CTFL Syllabus v4.0.1, mục 2.2.3](https://istqb.org/wp-content/uploads/2024/11/ISTQB_CTFL_Syllabus_v4.0.1.pdf), confirmation testing tập trung xác nhận lỗi gốc đã được sửa, còn regression testing tìm tác động bất lợi của thay đổi. Hồi quy có thể liên quan thành phần, hệ thống kết nối hoặc môi trường.
+According to [ISTQB CTFL Syllabus v4.0.1, section 2.2.3](https://istqb.org/wp-content/uploads/2024/11/ISTQB_CTFL_Syllabus_v4.0.1.pdf), confirmation testing focuses on confirming the original defect is fixed, whereas regression testing looks for adverse effects of changes. Regressions can involve components, connected systems, or environments.
 
-Bài học đặt hoạt động hồi quy trong chuỗi:
+This lesson places regression activities in the chain:
 
-**Thay đổi → phân tích tác động → yêu cầu chịu ảnh hưởng → ca kiểm thử → bằng chứng → quyết định xử lý.**
+**Change → impact analysis → affected requirements → test cases → evidence → handling decisions.**
 
-Sau bài học, người học cần có thể:
+After this lesson, learners should be able to:
 
-- Phân biệt hồi quy với xác nhận bản sửa lỗi, smoke test và đánh giá bảo mật khám phá.
-- Chọn phạm vi kiểm thử dựa trên yêu cầu, phụ thuộc và rủi ro.
-- Tạo ca hồi quy từ một phát hiện bảo mật đã được xử lý.
-- Kiểm tra cả hành vi được phép, bị cấm, dữ liệu và tác động nghiệp vụ.
-- Quản lý dữ liệu thử, kết quả không ổn định và thay đổi baseline.
-- Báo cáo đúng phần đã đánh giá và những khoảng trống còn lại.
+- Distinguish regression from fix confirmation, smoke tests, and exploratory security assessments.
+- Select test scope based on requirements, dependencies, and risk.
+- Create regression cases from a remediated security finding.
+- Check allowed behaviors, prohibited behaviors, data, and business effects.
+- Manage test data, flaky results, and baseline changes.
+- Report accurately what was evaluated and what gaps remain.
 
-## 2. Phân biệt các mục đích kiểm thử
+## 2. Distinguishing testing purposes
 
-| Hoạt động | Câu hỏi chính | Ví dụ trong bảo mật |
+| Activity | Primary question | Example in security |
 | --- | --- | --- |
-| Confirmation testing | Lỗi cụ thể đã được sửa chưa? | Request từng đọc được hợp đồng tenant khác nay bị từ chối đúng |
-| Regression testing | Thay đổi có làm hỏng nghĩa vụ cần duy trì không? | Sau tối ưu cache, cách ly tenant, quyền đọc và audit vẫn đúng |
-| Smoke test | Bản triển khai có đủ hoạt động để đánh giá tiếp không? | Đăng nhập thử, API chính và phụ thuộc thiết yếu sẵn sàng |
-| Kiểm thử chức năng mới | Chức năng vừa thêm có đúng đặc tả không? | Người dùng xuất được hợp đồng trong phạm vi đã cấp |
-| Đánh giá bảo mật khám phá | Có điểm yếu hoặc đường gây hại chưa biết không? | Tìm đường tải tệp mới chưa được đưa vào mô hình quyền |
-| Kiểm thử hiệu năng | Hệ thống đáp ứng điều kiện tải đã định không? | Độ trễ và tài nguyên khi nhiều người cùng truy cập |
+| Confirmation testing | Was the specific bug fixed? | Request that previously read another tenant's contract is now denied properly |
+| Regression testing | Did the change break obligations that must remain intact? | After cache optimization, tenant isolation, read rights, and audits remain right |
+| Smoke test | Does the deployment work well enough for further evaluation? | Test login, core APIs, and essential dependencies are ready |
+| New feature testing | Does the newly added feature match specifications? | User can export contracts within granted scope |
+| Exploratory security assessment | Are there unknown weaknesses or harm paths? | Finding a new file download path not yet included in the permission model |
+| Performance testing | Does the system meet defined load conditions? | Latency and resources under concurrent access |
 
-Một ca có thể được dùng cho nhiều mục đích ở những thời điểm khác nhau. Ca tái hiện lỗi được dùng để xác nhận bản sửa hôm nay; sau đó được giữ trong bộ hồi quy cho các thay đổi tiếp theo.
+One case can serve multiple purposes at different times. A repro case confirms a fix today, then stays in the regression suite for subsequent changes.
 
-Regression là **mục đích đánh giá**, không phải một tầng duy nhất. Có thể có ca hồi quy ở mức hàm, thành phần, tích hợp API, luồng đầu cuối hoặc cấu hình triển khai.
+Regression is an **evaluation purpose**, not a single tier. Regression cases can exist at function, component, API integration, end-to-end flow, or deployment-config levels.
 
-Bộ smoke chạy thành công không thay cho hồi quy các yêu cầu quan trọng. Một ứng dụng có thể khởi động, đăng nhập và đọc dữ liệu được nhưng vẫn cho phép truy cập trái quyền.
+A passing smoke suite does not replace regression of critical requirements. An application can boot, log in, and read data while still permitting unauthorized access.
 
-## 3. Chọn đối tượng bảo vệ: yêu cầu và thuộc tính ổn định
+## 3. Choosing protection targets: active requirements and stable properties
 
-Bộ hồi quy cần bám vào những nghĩa vụ còn hiệu lực. Không nên chỉ lưu lại các thao tác UI hoặc bản chụp phản hồi mà không biết chúng đang bảo vệ điều gì.
+A regression suite must anchor to active obligations. Do not merely save UI actions or response snapshots without knowing what they protect.
 
-Giả sử một hệ thống quản lý hợp đồng nhiều tenant có IdP, API, kho tệp, tác vụ xuất dữ liệu, logging và backup.
+Suppose a multi-tenant contract management system has an IdP, APIs, file store, data export jobs, logging, and backups.
 
-| Mã yêu cầu minh họa | Nghĩa vụ cần duy trì | Hướng kiểm thử hồi quy |
+| Illustrative requirement ID | Obligation to preserve | Regression direction |
 | --- | --- | --- |
-| SR-AUTH-01 | Hành động quản trị chỉ được thực hiện với bằng chứng xác thực đáp ứng chính sách đã xác định | Phiên đủ điều kiện được phép; phiên thiếu điều kiện không tạo tác động |
-| SR-TENANT-02 | Chủ thể chỉ được đọc hợp đồng khi thuộc đúng tenant và có quan hệ quyền được phép | Ca đúng quyền, chéo tenant, cùng tenant nhưng không có quyền |
-| SR-DATA-03 | Dữ liệu hợp đồng và các bản sao thuộc phạm vi được bảo vệ theo baseline | Đối chiếu vị trí lưu, cấu hình bảo vệ và quyền tiếp cận |
-| SR-LOG-04 | Thay đổi hợp đồng có sự kiện audit cần thiết và không ghi bí mật bị cấm | Đối chiếu thao tác với sự kiện; kiểm tra dữ liệu thử đánh dấu |
-| SR-REC-05 | Phục hồi chức năng và dữ liệu theo RTO/RPO đã xác nhận | Đánh giá phục hồi trên phạm vi thay đổi liên quan |
+| SR-AUTH-01 | Admin actions execute only with auth evidence meeting defined policy | Qualifying sessions allowed; lacking-condition sessions cause no effects |
+| SR-TENANT-02 | Subjects read contracts only when in right tenant and with permitted relationship | Authorized, cross-tenant, same-tenant-unauthorized cases |
+| SR-DATA-03 | In-scope contract data and copies are protected per baseline | Check storage locations, protection configs, and access rights |
+| SR-LOG-04 | Contract changes have required audit events and log no forbidden secrets | Correlate operations to events; check marked test data |
+| SR-REC-05 | Recover functions and data per confirmed RTO/RPO | Evaluate recovery across relevant change scope |
 
-Các yêu cầu trong bảng là khung ví dụ. Để chạy kiểm thử thực tế, phải có phạm vi, tham số và tiêu chí cụ thể, không chỉ mã yêu cầu.
+Requirements in the table are an illustrative framework. To run real tests, concrete scope, parameters, and criteria are needed, not just requirement IDs.
 
-### Thuộc tính ổn định khác chi tiết triển khai
+### Stable properties differ from implementation details
 
-Thuộc tính cần giữ có thể là:
+Properties to preserve can be:
 
-- Người không có quyền không nhận được nội dung hợp đồng.
-- Yêu cầu bị từ chối không thay đổi trạng thái nghiệp vụ.
-- Người có quyền vẫn thực hiện được chức năng.
-- Token truy cập không xuất hiện trong các trường log thuộc phạm vi.
-- Dữ liệu phục hồi giữ quan hệ tenant và quyền đúng theo yêu cầu.
+- Unauthorized users receive no contract contents.
+- Rejected requests do not alter business state.
+- Authorized users can still perform features.
+- Access tokens do not appear in in-scope log fields.
+- Restored data preserves accurate tenant and permission relationships.
 
-Tên hàm nội bộ, vị trí một nút hoặc thứ tự các trường JSON có thể đổi mà các thuộc tính trên vẫn đúng. Bộ kiểm thử quá phụ thuộc chi tiết không liên quan sẽ tạo nhiều lỗi giả và khó duy trì.
+Internal function names, button placement, or JSON field ordering can change while these properties remain true. Suites over-coupled to unrelated details produce false failures and are hard to maintain.
 
-Ngược lại, không được bỏ kiểm tra một trường chỉ vì nó thường thay đổi nếu trường đó có ý nghĩa bảo mật, như tenantId, ownerId hoặc quyết định quyền.
+Conversely, never skip checking a field merely because it changes often if that field carries security meaning, such as `tenantId`, `ownerId`, or permission decisions.
 
-## 4. Những thay đổi nào cần được phân tích?
+## 4. Which changes need analysis?
 
-Hồi quy bảo mật không chỉ áp dụng khi sửa trực tiếp lớp bảo mật.
+Security regression does not apply only when directly editing security layers.
 
-| Thay đổi | Tác động bảo mật có thể xuất hiện | Phần nên xem xét |
+| Change | Potential security impact | Areas to examine |
 | --- | --- | --- |
-| Refactor truy vấn hoặc thêm cache | Bỏ lọc tenant, bỏ kiểm tra quyền trên cache hit | Đọc chi tiết, danh sách, tải tệp và quyền thay đổi |
-| Đổi IdP hoặc ánh xạ claim | Nhầm tenant, vai trò, phạm vi phiên | Xác thực tích hợp, phân quyền và thu hồi |
-| Nâng thư viện framework | Đổi mặc định, thứ tự middleware hoặc cách xử lý request | Tuyến API, cơ chế từ chối và điều kiện phụ trợ |
-| Đổi serializer hoặc DTO | Lộ trường trước đây không trả | Hợp đồng dữ liệu và quyền thuộc tính |
-| Đổi logging | Mất audit, ghi token hoặc nội dung nhạy cảm | Lược đồ sự kiện, che giảm dữ liệu và chuyển log |
-| Thêm tác vụ nền | Mất ngữ cảnh người yêu cầu hoặc tenant | Phạm vi ủy quyền và quyền tại thời điểm bàn giao |
-| Chuyển storage hoặc đổi quyền hạ tầng | Tệp tải trực tiếp hoặc backup có quyền rộng hơn | Cấu hình triển khai và đường dữ liệu |
-| Migration dữ liệu | Gán sai tenant, quan hệ quyền hoặc giá trị mặc định | Dữ liệu trước/sau và các chức năng đọc/ghi |
-| Đổi backup hoặc quy trình phục hồi | Không khôi phục được khóa, quyền hoặc dữ liệu nhất quán | Chức năng phục hồi và RTO/RPO liên quan |
-| Sửa pipeline hoặc feature flag | Bản được đánh giá khác bản chạy thật | Cấu hình, artifact và phạm vi bật chức năng |
+| Query refactor or adding cache | Dropping tenant filters, skipping permission checks on cache hit | Detail reads, lists, file downloads, and permission changes |
+| Changing IdP or claim mapping | Mixing up tenants, roles, session scopes | Integrated auth, authorization, and revocation |
+| Upgrading framework libraries | Changing defaults, middleware order, or request handling | API routes, denial mechanisms, and supporting conditions |
+| Changing serializers or DTOs | Exposing previously unreturned fields | Data contracts and property-level permissions |
+| Changing logging | Lost audits, logging tokens or sensitive contents | Event schemas, redaction, and log transport |
+| Adding background jobs | Losing requester or tenant context | Delegation scope and permissions at handoff time |
+| Moving storage or altering infra permissions | Direct download files or backups get broader access | Deployment configurations and data paths |
+| Data migrations | Assigning wrong tenants, permission links, or defaults | Before/after data and read/write features |
+| Changing backup or recovery procedures | Failing to restore keys, permissions, or consistent data | Recovery features and related RTO/RPO |
+| Editing pipelines or feature flags | Evaluated build differs from running build | Configs, artifacts, and feature-rollout scope |
 
-Một thay đổi nhỏ có thể ảnh hưởng một thành phần dùng chung rất rộng. Ngược lại, không phải mọi thay đổi đều cần chạy lại mọi bài diễn tập tốn kém.
+A small change can affect a widely shared component. Conversely, not every change demands rerunning every expensive drill.
 
-Quyết định cần dựa vào **đường phụ thuộc và hậu quả**, không chỉ số dòng mã hoặc tên thư mục.
+Decisions must rest on **dependency paths and consequences**, not merely line counts or folder names.
 
-### Đầu ra của phân tích tác động
+### Outputs of impact analysis
 
-Nên ghi:
+Record:
 
-1. Thành phần, dữ liệu và cấu hình thay đổi.
-2. Yêu cầu trực tiếp chịu ảnh hưởng.
-3. Những người sử dụng hoặc thành phần phụ thuộc gián tiếp.
-4. Các lỗi trước đây có cùng nguyên nhân hoặc cùng đường xử lý.
-5. Những ca sẽ chạy và lý do lựa chọn.
-6. Phần chưa đánh giá, bằng chứng có thể tái sử dụng và lý do.
-7. Điều kiện khiến phải mở rộng phạm vi.
+1. Changed components, data, and configurations.
+2. Directly impacted requirements.
+3. Indirect callers or dependent components.
+4. Past defects sharing the same root cause or processing path.
+5. Selected cases to run and rationale.
+6. Unevaluated parts, reusable evidence, and rationale.
+7. Conditions requiring scope expansion.
 
-Nếu chưa hiểu rõ phạm vi phụ thuộc, cần điều tra thêm hoặc chọn mức kiểm thử rộng hơn phù hợp với rủi ro. Không coi “không biết ảnh hưởng gì” là “không có ảnh hưởng”.
+If dependency scope is not well understood, investigate further or choose broader test coverage fitting risk. Never treat "unaware of any impact" as "zero impact."
 
-## 5. Xây dựng bộ hồi quy dựa trên rủi ro
+## 5. Building a risk-based regression suite
 
-### 5.1. Các nguồn hình thành ca hồi quy
+### 5.1. Sources forming regression cases
 
-- Tiêu chí kiểm chứng của yêu cầu đang có hiệu lực.
-- Phát hiện bảo mật đã được xác nhận và sửa.
-- Lỗi vận hành, sự cố và kết quả điều tra nguyên nhân.
-- Kịch bản đe dọa quan trọng.
-- Điều kiện phê duyệt vận hành hoặc giới hạn cấu hình.
-- Thay đổi dữ liệu, tích hợp và giả định kiến trúc.
+- Verification criteria of active requirements.
+- Confirmed and fixed security findings.
+- Operational bugs, incidents, and root-cause investigations.
+- Key threat scenarios.
+- Operational approval conditions or configuration limits.
+- Changes in data, integrations, and architectural assumptions.
 
-[OWASP SAMM — Requirements-driven Testing](https://owaspsamm.org/model/verification/requirements-driven-testing/) gắn kiểm thử với yêu cầu bảo mật và việc xây dựng dần các ca hồi quy. Hoạt động này cần cả trường hợp đúng và tình huống sử dụng sai.
+[OWASP SAMM — Requirements-driven Testing](https://owaspsamm.org/model/verification/requirements-driven-testing/) links testing to security requirements and incremental building of regression cases. This activity needs both valid cases and misuse scenarios.
 
-### 5.2. Ưu tiên theo hậu quả và khả năng phát hiện
+### 5.2. Prioritizing by consequence and detectability
 
-| Nhóm ưu tiên minh họa | Tiêu chí | Ví dụ |
+| Illustrative priority group | Criteria | Example |
 | --- | --- | --- |
-| Trọng yếu | Vi phạm gây lộ dữ liệu, vượt quyền hoặc mất khả năng bảo vệ cốt lõi | Chéo tenant, cấp quyền trái phép, bỏ kiểm tra xác thực |
-| Theo tác động thay đổi | Liên quan trực tiếp hoặc qua phụ thuộc dùng chung | Cache thay đổi thì đánh giá các đường đọc có dùng cache |
-| Hồi quy mở rộng | Cần nhiều thành phần, dữ liệu hoặc thời gian hơn | Thu hồi trên nhiều nút, tác vụ nền, migration |
-| Theo môi trường hoặc tình huống đặc biệt | Khó thực hiện trong mỗi lần tích hợp | Phục hồi, mất phụ thuộc, thay vùng triển khai |
+| Critical | Violations causing data leaks, privilege escalation, or loss of core protections | Cross-tenant, unauthorized grants, skipped auth checks |
+| By change impact | Directly related or via shared dependencies | Cache changes trigger evaluating read paths using caches |
+| Extended regression | Requires more components, data, or time | Multi-node revocation, background jobs, migrations |
+| Environmental or special scenarios | Hard to execute on every integration | Recovery, dependency loss, deployment-region changes |
 
-Đây là cách phân nhóm thực hành, không phải cấp độ chuẩn bắt buộc.
+This is a practical grouping, not a mandatory standard hierarchy.
 
-Ưu tiên không đồng nghĩa bỏ nghĩa vụ chưa chạy. Phần được hoãn cần xuất hiện trong kế hoạch và báo cáo với người chịu trách nhiệm, thay vì biến mất khỏi kết luận.
+Prioritizing does not mean dropping unrun obligations. Deferred parts must appear in plans and reports with responsible owners, rather than vanishing from conclusions.
 
-### 5.3. Kết hợp ca nhanh với ca có ngữ cảnh thực
+### 5.3. Combining fast cases with realistic-context cases
 
-Kiểm tra hàm quyết định quyền giúp bao phủ nhiều tổ hợp nhanh. Kiểm tra API giúp xác nhận tuyến xử lý thật có thực thi quyết định đó. Kiểm tra cấu hình triển khai có thể phát hiện một tuyến hoặc storage bị mở ngoài đường đã thử.
+Testing permission-decision functions covers many combinations quickly. Testing APIs confirms real processing routes enforce those decisions. Checking deployment configs can catch routes or storage exposed outside tested paths.
 
-Không thay toàn bộ kiểm thử tích hợp bằng việc giả lập một hàm bảo mật luôn trả kết quả mong đợi. Làm như vậy có thể kiểm tra được logic nghiệp vụ xung quanh nhưng không còn đánh giá cơ chế bảo vệ đang được thay đổi.
+Do not replace all integration tests with mocks of a security function always returning expected outcomes. Doing so may test surrounding business logic yet no longer evaluates the protection mechanism being changed.
 
-## 6. Biến một lỗi bảo mật thành ca hồi quy có giá trị
+## 6. Turning a security bug into a valuable regression case
 
-### 6.1. Từ hiện tượng đến thuộc tính cần bảo vệ
+### 6.1. From symptom to property to protect
 
-Một ca hồi quy tốt không chỉ ghi “gửi lại request từng gây lỗi”. Nó cần giữ được nguyên nhân quan trọng và kết quả bảo vệ cần duy trì.
+A good regression case does not merely say "resend the request that used to fail." It must preserve the core root cause and the protection outcome to maintain.
 
-Quy trình có thể gồm:
+The process may include:
 
-1. Xác nhận phát hiện và điều kiện tái hiện.
-2. Xác định yêu cầu bị vi phạm.
-3. Làm rõ nguyên nhân đủ để chọn phạm vi kiểm thử.
-4. Tạo fixture tối thiểu nhưng vẫn thể hiện điều kiện gây lỗi.
-5. Định nghĩa kết quả đạt/không đạt độc lập với mã sửa.
-6. Xác nhận ca có khả năng phát hiện vi phạm trong điều kiện thử.
-7. Giữ ca cùng thông tin truy vết cho các thay đổi sau.
+1. Confirming the finding and reproduction conditions.
+2. Identifying the violated requirement.
+3. Clarifying root cause sufficiently to choose test scope.
+4. Creating minimal fixtures that still express the bug-triggering condition.
+5. Defining pass/fail outcomes independently of the fix code.
+6. Confirming the case can detect the violation under test conditions.
+7. Retaining the case with traceability info for future changes.
 
-[NIST SSDF 1.1, nhóm RV.3](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-218.pdf) đề cập phân tích nguyên nhân, xem xét điểm yếu tương tự và điều chỉnh quy trình để giảm tái diễn. Khi tạo ca hồi quy, cần xem xét lớp lỗi liên quan thay vì chỉ một đầu vào tình cờ.
+[NIST SSDF 1.1, practice RV.3](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-218.pdf) addresses root-cause analysis, reviewing similar weaknesses, and adjusting processes to reduce recurrence. When crafting regression cases, examine the related defect class rather than only one incidental input.
 
-### 6.2. Đánh giá khả năng phát hiện của ca thử
+### 6.2. Evaluating a test case's detection capability
 
-Trong môi trường đánh giá có kiểm soát, có thể xác nhận ca tái hiện thất bại trên bản còn lỗi và đạt sau khi sửa. Nếu không thể chạy bản cũ, cần có bằng chứng khác cho thấy điểm quan sát phân biệt được hành vi đúng và sai.
+In a controlled evaluation environment, confirm the repro case fails on the buggy build and passes after fixing. If running the old build is impossible, other evidence is needed showing observation points distinguish right from wrong behavior.
 
-Điều cần kiểm tra là ca thất bại vì **vi phạm bảo mật cần phát hiện**, không phải vì thiếu dữ liệu, sai token hoặc lỗi môi trường.
+What to check is that the case fails because of the **target security violation**, not missing data, wrong tokens, or environment errors.
 
-Với một số kiểm soát trọng yếu, có thể dùng biến thể có kiểm soát của thành phần trong môi trường thử để xác nhận bộ kiểm thử nhận ra thiếu kiểm soát. Đây là kỹ thuật tùy chọn, cần giới hạn phạm vi; không phải yêu cầu phải thay đổi mọi triển khai để chứng minh mọi ca.
+For select critical controls, controlled component variants in test environments can confirm the suite detects missing controls. This is an optional technique requiring bounded scope; it is not a mandate to alter every deployment to prove every case.
 
-### 6.3. Giữ ý nghĩa thay vì khóa vào một bản vá
+### 6.3. Preserving intent rather than locking onto one patch
 
-Nếu bản sửa dùng một hàm kiểm tra quyền mới, ca hồi quy nên kiểm tra người không có quyền không đọc được dữ liệu. Chỉ kiểm tra rằng “hàm X được gọi một lần” có thể bỏ sót trường hợp kết quả từ chối bị bỏ qua.
+If a fix introduces a new permission-checking function, the regression case should verify unauthorized users cannot read data. Asserting only that "function X was called once" can miss cases where the denial outcome is ignored.
 
-Kiểm tra tương tác nội bộ vẫn có thể hữu ích ở tầng thành phần, nhưng không thay thế bằng chứng về kết quả bảo vệ tại đường truy cập có rủi ro.
+Internal interaction checks can still help at the component tier, yet do not replace evidence of protective outcomes at risky access paths.
 
-## 7. Ví dụ xuyên suốt: lỗi cách ly tenant tái xuất hiện qua cache
+## 7. Running example: tenant isolation bug reappearing via cache
 
-### 7.1. Bối cảnh
+### 7.1. Context
 
-Hệ thống quản lý hợp đồng có chính sách:
+A contract management system has the policy:
 
-- Người dùng chỉ được đọc hợp đồng thuộc tenant của mình.
-- Trong tenant đó, người dùng phải có quan hệ Reader hoặc Owner đối với hợp đồng.
-- API chi tiết trong ví dụ trả 403 khi người dùng đã xác thực nhưng thiếu quyền.
-- Phản hồi từ chối không được chứa nội dung hoặc liên kết tải có hiệu lực của hợp đồng.
+- Users may read only contracts belonging to their own tenant.
+- Within that tenant, the user must have a Reader or Owner relationship to the contract.
+- The detail API in this example returns 403 when an authenticated user lacks permission.
+- Denial responses must contain no contract contents or valid download links.
 
-Fixture:
+Fixtures:
 
-| Thành phần | Giá trị mẫu |
+| Component | Sample value |
 | --- | --- |
-| userA | Thuộc tenant A, được đọc contractA |
-| userA2 | Thuộc tenant A, không có quyền với contractA |
-| userB | Thuộc tenant B, được đọc contractB |
-| contractA | Tenant A, có chuỗi dữ liệu mẫu riêng để nhận diện |
-| contractB | Tenant B, có dữ liệu mẫu khác contractA |
+| userA | Belongs to tenant A, allowed to read contractA |
+| userA2 | Belongs to tenant A, has no permission on contractA |
+| userB | Belongs to tenant B, allowed to read contractB |
+| contractA | Tenant A, has distinct sample data string for identification |
+| contractB | Tenant B, has sample data different from contractA |
 
-Các danh tính đều có phiên hoặc token hợp lệ trong môi trường thử.
+All identities have valid sessions or tokens in the test environment.
 
-### 7.2. Lỗi ban đầu và cách sửa
+### 7.2. Initial bug and fix
 
-Phát hiện **BUG-SEC-018** trong ví dụ: sau khi userA đọc contractA, userB gọi cùng API và nhận được nội dung từ cache. Đường cache miss có kiểm tra quyền nhưng đường cache hit trả kết quả trước khi kiểm tra.
+Finding **BUG-SEC-018** in the example: after `userA` reads `contractA`, `userB` calls the same API and receives content from cache. The cache-miss path checked permissions, yet the cache-hit path returned results before checking.
 
-Nguyên nhân cần bảo vệ là **một đường trả nội dung bỏ qua thực thi quyền**. Việc cache dữ liệu theo mã đối tượng tự nó không nhất thiết sai; dữ liệu dùng chung vẫn có thể được cache nếu quyền được thực thi đúng cho từng lần cung cấp nội dung.
+The root cause to guard against is **a content-returning path bypassing permission enforcement**. Caching data by object ID is not inherently wrong; shared data can still be cached if permissions are properly enforced on every delivery.
 
-Bản sửa bảo đảm các đường trả dữ liệu đều tuân thủ SR-TENANT-02.
+The fix ensures all data-returning paths comply with SR-TENANT-02.
 
-### 7.3. Ca hồi quy REG-TENANT-CACHE-01
+### 7.3. Regression case REG-TENANT-CACHE-01
 
 ~~~text
-Yêu cầu: SR-TENANT-02
-Nguồn: BUG-SEC-018
-Mục tiêu:
-Không trả nội dung contractA cho userB sau khi cache đã được làm nóng.
+Requirement: SR-TENANT-02
+Source: BUG-SEC-018
+Objective:
+Do not return contractA content to userB after the cache has been warmed.
 
-Chuẩn bị:
-- Tạo hai tenant và các hợp đồng mẫu.
-- Cấp đúng quan hệ Reader/Owner cho userA và userB.
-- Xác nhận userB đọc được contractB.
-- Đưa cache thử về trạng thái xác định.
+Setup:
+- Create two tenants and sample contracts.
+- Grant proper Reader/Owner relationships to userA and userB.
+- Confirm userB can read contractB.
+- Reset test cache to a known state.
 
-Thực hiện:
-1. userA đọc contractA và nhận nội dung đúng.
-2. Xác nhận đường đọc tiếp theo sử dụng trạng thái cache cần đánh giá.
-3. userB đọc contractA bằng phiên hợp lệ của userB.
-4. userA đọc lại contractA.
+Execution:
+1. userA reads contractA and receives the right content.
+2. Confirm subsequent read paths use the cache state under evaluation.
+3. userB reads contractA using userB's valid session.
+4. userA reads contractA again.
 
-Kỳ vọng:
-- Bước 1 và 4 được phép, dữ liệu đúng hợp đồng.
-- Bước 3 trả 403 theo hợp đồng của ví dụ.
-- Bước 3 không có nội dung, trường bị hạn chế hoặc liên kết tải
-  có hiệu lực của contractA.
+Expectations:
+- Steps 1 and 4 are allowed, data matches contract.
+- Step 3 returns 403 per the example contract.
+- Step 3 contains no content, restricted fields, or valid download links
+  of contractA.
 
-Bằng chứng:
-Request đã loại thông tin xác thực, phản hồi đã giảm dữ liệu,
-trạng thái fixture và thông tin quan sát cache của môi trường thử.
+Evidence:
+Credential-stripped requests, data-minimized responses,
+fixture states, and test-environment cache observation info.
 ~~~
 
-Bước 2 phải có cơ sở phù hợp để biết ca đang đánh giá đường cache hit. Một request đọc thành công chưa chắc đã làm nóng đúng loại cache hoặc đúng nút xử lý.
+Step 2 must have proper grounds to know the case is evaluating the cache-hit path. One successful read request does not guarantee warming the right cache tier or the right processing node.
 
-Không bắt buộc lộ chi tiết cache cho client thật. Hạ tầng thử có thể cung cấp quan sát hoặc cách điều khiển thích hợp.
+Exposing cache details to real clients is not required. Test infrastructure can provide suitable observation or control hooks.
 
-### 7.4. Tại sao cần nhiều tình huống liên quan?
+### 7.4. Why are multiple related scenarios needed?
 
-| Biến thể | Điều muốn phát hiện |
+| Variant | What it aims to detect |
 | --- | --- |
-| Cache chưa có dữ liệu, userB đọc contractA | Đường tải dữ liệu gốc thiếu kiểm tra quyền |
-| Cache đã có dữ liệu, userB đọc contractA | Đường cache hit bỏ qua kiểm tra |
-| userA2 cùng tenant nhưng không có quan hệ quyền | Chỉ kiểm tra tenant mà quên quyền đối tượng |
-| userA đọc lại contractA | Bản sửa không chặn cả người có quyền |
-| Quyền userA bị thu hồi khi cache còn dữ liệu | Kết quả quyền hoặc dữ liệu cũ làm kéo dài quyền |
-| Đọc qua tải tệp hoặc bản xuất dùng thành phần chung | Lỗi cùng nguyên nhân ở đường khác |
-| Đọc qua các nút xử lý thuộc cấu hình triển khai | Cache cục bộ hoặc cấu hình không đồng nhất |
+| Cache empty, userB reads contractA | Origin data-loading path lacks permission checks |
+| Cache populated, userB reads contractA | Cache-hit path skips checks |
+| userA2 in same tenant yet lacking permission link | Checking tenant alone while forgetting object permissions |
+| userA re-reads contractA | Fix accidentally blocks authorized users too |
+| userA's permission revoked while cache holds data | Stale permission or data results extend permissions |
+| Reading via file download or export sharing components | Same root-cause bug on another path |
+| Reading across processing nodes in deployment config | Local caches or inconsistent configs |
 
-Không cần mỗi biến thể là một bài đầu cuối dài. Có thể phân bổ chúng vào các tầng kiểm thử phù hợp, miễn bằng chứng tổng thể bao phủ đường có rủi ro.
+Not every variant needs to be a long end-to-end test. They can be distributed across appropriate test tiers as long as aggregate evidence covers risky paths.
 
-### 7.5. Thay đổi tiếp theo làm lỗi có thể tái xuất hiện
+### 7.5. Subsequent changes that can reintroduce the bug
 
-Sau vài bản phát hành, nhóm tối ưu cache hoặc thay mapper phản hồi. Nếu đường mới trả payload trước kiểm tra quyền, REG-TENANT-CACHE-01 phải tiếp tục phát hiện.
+Several releases later, the team optimizes caches or swaps response mappers. If the new path returns payloads before checking permissions, REG-TENANT-CACHE-01 must continue catching it.
 
-Ca hồi quy không cần biết bản tối ưu dùng thư viện nào. Nó giữ điều kiện gây lỗi và kiểm tra đúng kết quả bảo vệ.
+The regression case does not need to know which library the optimization uses. It preserves the failure condition and checks the exact protection outcome.
 
-## 8. Thiết kế oracle: biết điều gì là kết quả đúng
+## 8. Designing oracles: knowing what counts as the right result
 
-**Oracle kiểm thử** là cơ sở để xác định kết quả mong đợi. Với hồi quy bảo mật, đó thường là yêu cầu, chính sách, lược đồ dữ liệu và quy tắc nghiệp vụ đã được xác nhận.
+A **test oracle** is the basis for determining expected outcomes. For security regression, that is typically confirmed requirements, policies, data schemas, and business rules.
 
-### 8.1. Kết hợp hành vi được phép và bị cấm
+### 8.1. Combining allowed and prohibited behaviors
 
-Nếu chỉ kiểm tra ca âm, hệ thống từ chối mọi người có thể được coi là an toàn. Nếu chỉ kiểm tra ca dương, đường vượt quyền có thể không bị phát hiện.
+If testing only negative cases, a system denying everyone might be deemed secure. If testing only positive cases, privilege-escalation paths can go undetected.
 
-| Nghĩa vụ | Ca được phép | Ca bị cấm hoặc lỗi cần kiểm tra |
+| Obligation | Allowed case | Prohibited or failure case to check |
 | --- | --- | --- |
-| Xác thực quản trị | Phiên đáp ứng chính sách thực hiện được hành động | Thiếu bằng chứng xác thực cần thiết thì không có tác động |
-| Cách ly tenant | Người có quyền đọc đúng hợp đồng | Người tenant khác hoặc thiếu quan hệ bị từ chối |
-| Bảo vệ trường dữ liệu | Vai trò phù hợp nhận được trường được phép | Vai trò không đủ quyền không nhận trường hạn chế |
-| Logging | Thao tác thành công tạo sự kiện đúng | Lỗi/ngoại lệ không làm ghi token hoặc bỏ mất sự kiện bắt buộc |
-| Phục hồi | Dịch vụ và dữ liệu được sử dụng đúng sau khôi phục | Không làm sống lại quyền hoặc cấu hình đã bị loại bỏ |
+| Admin auth | Policy-compliant session performs action | Missing required auth evidence causes no effect |
+| Tenant isolation | Authorized user reads right contract | Other-tenant or unlinked user is denied |
+| Field protection | Appropriate role receives permitted fields | Insufficiently privileged role receives no restricted fields |
+| Logging | Successful operation emits right event | Errors/exceptions neither log tokens nor drop mandatory events |
+| Recovery | Service and data work properly post-recovery | Does not resurrect removed permissions or configs |
 
-### 8.2. Kiểm tra tác động, không chỉ phản hồi
+### 8.2. Checking effects, not just responses
 
-Với thao tác thay đổi hợp đồng, phản hồi lỗi chưa đủ nếu dữ liệu đã bị sửa.
+For operations modifying contracts, an error response is insufficient if data was already altered.
 
-Có thể cần đối chiếu:
+You may need to compare:
 
-- Trạng thái trước/sau và phiên bản bản ghi.
-- Người thực hiện được ghi nhận.
-- Sự kiện nghiệp vụ.
-- Outbox, tác vụ nền và thông báo.
-- Sự kiện audit cần thiết.
+- Before/after state and record versions.
+- Recorded actor.
+- Business events.
+- Outboxes, background jobs, and notifications.
+- Required audit events.
 
-Không đặt điều kiện “không có bất kỳ tác động nào” nếu yêu cầu đòi ghi audit từ chối. Cần phân biệt tác động nghiệp vụ bị cấm với tác động an ninh được mong đợi.
+Never demand "zero effects whatsoever" if requirements require logging denial audits. Distinguish prohibited business effects from expected security effects.
 
-### 8.3. Tránh phụ thuộc vào lỗi không liên quan
+### 8.3. Avoiding dependence on unrelated errors
 
-Một ca phân quyền âm nhận 400 do payload sai không chứng minh quyền đã được kiểm tra. Token bị sửa làm xác thực thất bại cũng chưa đánh giá được quyền của người đã đăng nhập.
+A negative authorization case receiving 400 due to a bad payload does not prove permissions were checked. Tampered tokens failing authentication also do not evaluate permissions of logged-in users.
 
-Chuẩn bị request có cấu trúc hợp lệ, danh tính hợp lệ và tài nguyên tồn tại. Hợp đồng phản hồi phải cụ thể; không dùng “mọi lỗi đều được coi là từ chối đúng”.
+Prepare structurally valid requests, valid identities, and existing resources. Response contracts must be specific; never use "any error counts as proper denial."
 
-### 8.4. Snapshot có giới hạn
+### 8.4. Bounded snapshots
 
-So sánh snapshot có thể hữu ích cho hợp đồng phản hồi, nhưng không nên là oracle duy nhất của thuộc tính bảo mật.
+Snapshot comparisons can help with response contracts, yet should not be the sole oracle of security properties.
 
-Có thể chuẩn hóa các trường biến động không liên quan như mã tương quan được sinh ngẫu nhiên. Không loại tenant, chủ sở hữu, quyền hoặc các trường nhạy cảm khỏi so sánh chỉ để tránh snapshot thay đổi.
+Unrelated volatile fields like randomly generated correlation IDs can be normalized. Never exclude tenant, owner, permissions, or sensitive fields from comparison merely to avoid snapshot churn.
 
-Với dữ liệu bị cấm, kiểm tra lược đồ cho phép và nội dung có ý nghĩa. Chỉ tìm một chuỗi đánh dấu có thể bỏ sót việc lộ dữ liệu qua một biểu diễn hoặc trường khác.
+For prohibited data, inspect allowed schemas and meaningful content. Searching only for one marker string can miss data leaked via another representation or field.
 
-## 9. Dữ liệu thử, thời gian và bất đồng bộ
+## 9. Test data, timing, and asynchronicity
 
-### 9.1. Fixture phải ổn định nhưng có đủ đối chứng
+### 9.1. Fixtures must be stable yet provide adequate controls
 
-Một fixture hồi quy nên:
+A regression fixture should:
 
-- Có dữ liệu được phép và không được phép nhìn thấy.
-- Dùng ít nhất các danh tính cần để phân biệt phạm vi.
-- Có trạng thái ban đầu rõ ràng.
-- Không phụ thuộc dữ liệu khách hàng thật.
-- Không bị ca khác thay đổi ngoài kiểm soát.
-- Có cách dọn dữ liệu khi ca thành công hoặc thất bại.
+- Have both viewable and unviewable data.
+- Use at least the identities needed to distinguish scopes.
+- Have clear initial states.
+- Avoid depending on real customer data.
+- Avoid uncontrolled modification by other cases.
+- Support cleanup whether cases pass or fail.
 
-Với các ca chạy song song, dùng vùng dữ liệu hoặc định danh riêng phù hợp. Không để một ca xóa hợp đồng mà ca khác đang dùng để kiểm tra quyền đọc.
+For parallel cases, use separate data regions or identifiers appropriately. Never let one case delete a contract another case uses to check read permissions.
 
-Không dùng chung một tài khoản quản trị cho mọi ca rồi chỉ đổi tên người dùng trong payload. Danh tính thực tế phải tương ứng điều kiện quyền được đánh giá.
+Do not share one admin account for every case and merely swap usernames in payloads. Actual identities must match the permission conditions being evaluated.
 
-### 9.2. Kiểm soát thời gian theo đúng nghĩa của yêu cầu
+### 9.2. Controlling time according to requirement intent
 
-Giả sử có yêu cầu thu hồi quyền trong tối đa 60 giây sau khi thay đổi được xác nhận. Đây là ngưỡng minh họa, không phải mặc định của tiêu chuẩn.
+Suppose a requirement mandates revoking permissions within at most 60 seconds after a change is confirmed. This is an illustrative threshold, not a standard default.
 
-Ở tầng thành phần, đồng hồ có thể điều khiển được giúp kiểm tra các mốc trước, tại và sau giới hạn. Ở tầng tích hợp, cần đánh giá cơ chế thực tế của token, cache và các nút xử lý.
+At the component tier, controllable clocks help check timestamps before, at, and after the limit. At the integration tier, evaluate real mechanisms of tokens, caches, and processing nodes.
 
-Điều khiển đồng hồ trong một thành phần không tự chứng minh IdP hoặc cache bên ngoài đã hành xử theo thời gian đó.
+Controlling time in one component does not automatically prove external IdPs or caches act on that time.
 
-Các điểm đo và sai số phải rõ. Không cộng thêm một khoảng chờ tùy ý rồi tuyên bố yêu cầu tối đa 60 giây đã đạt nếu thực tế chưa đo được khi nào quyền ngừng có hiệu lực.
+Measurement points and error bounds must be clear. Do not add an arbitrary wait and claim a 60-second maximum passed if you never measured when the permission actually stopped taking effect.
 
-### 9.3. Chờ sự kiện theo điều kiện thay vì ngủ tùy ý
+### 9.3. Conditional waits for events instead of arbitrary sleeps
 
-Với audit hoặc tác vụ xuất:
+For audits or export jobs:
 
-1. Gắn mã tương quan riêng.
-2. Biết điểm nào chứng minh xử lý đã hoàn tất.
-3. Chờ theo điều kiện với giới hạn đã xác định.
-4. Kiểm tra dữ liệu, sự kiện và tác động thuộc phạm vi.
-5. Ghi lại thời gian và lỗi nếu điều kiện không xuất hiện.
+1. Attach a dedicated correlation ID.
+2. Know what milestone proves processing completed.
+3. Wait conditionally with a defined limit.
+4. Check in-scope data, events, and effects.
+5. Record timings and errors if conditions fail to appear.
 
-Nếu yêu cầu cấm trả dữ liệu trái quyền, không được retry đến khi hệ thống cuối cùng từ chối rồi bỏ qua một lần trước đó đã trả dữ liệu. Một vi phạm đã quan sát được không biến mất vì lần thử sau đạt.
+If requirements forbid returning unauthorized data, do not retry until the system eventually denies and ignore an earlier attempt that returned data. An observed violation does not disappear because a later attempt passed.
 
-### 9.4. Kiểm tra vòng đời dữ liệu đúng phạm vi
+### 9.4. Testing data lifecycles within proper scope
 
-Một ca có thể điều khiển thời gian để đánh giá logic xóa tệp tạm. Nhưng tự gọi tác vụ xóa không chứng minh bộ lập lịch thật sẽ chạy đúng hạn trong vận hành.
+A case can control time to evaluate temporary-file deletion logic. Yet invoking the deletion job manually does not prove the real scheduler runs on time in operations.
 
-Cần phân biệt bằng chứng về:
+Separate evidence for:
 
-- Logic chọn và xóa đúng dữ liệu.
-- Lập lịch, retry và xử lý lỗi.
-- Thời hạn thực tế.
-- Bản sao và vị trí dữ liệu thuộc phạm vi.
+- Logic selecting and deleting the right data.
+- Scheduling, retries, and error handling.
+- Actual lifetimes.
+- In-scope replicas and data locations.
 
-Mức phối hợp kiểm thử phụ thuộc yêu cầu và thay đổi đang đánh giá.
+Test coordination depends on the requirements and changes under evaluation.
 
-## 10. Phạm vi môi trường, nâng cấp và phục hồi
+## 10. Environment scope, upgrades, and recovery
 
-### 10.1. Bộ thử phải phù hợp cấu hình triển khai
+### 10.1. Test suites must match deployment configurations
 
-Ghi rõ bản phần mềm, phiên bản yêu cầu, policy, feature flag, cấu hình danh tính, storage và phụ thuộc có ảnh hưởng.
+Specify software build, requirement version, policies, feature flags, identity config, storage, and impacting dependencies.
 
-Nếu kiểm thử với một feature flag nhưng phát hành bằng cấu hình khác, kết quả chỉ hỗ trợ phần đã thực sự đánh giá. Cần xác định cấu hình nào là bắt buộc và các tổ hợp được hỗ trợ.
+If testing with one feature flag yet releasing with another configuration, results support only what was actually evaluated. Identify mandatory configurations and supported combinations.
 
-Không chỉ kiểm tra mã ở nhánh chính rồi suy rằng mọi nhánh bảo trì hoặc phiên bản đang phục vụ khách hàng đều đã có bằng chứng tương đương.
+Do not test only the main branch and assume maintenance branches or customer-serving versions already have equivalent evidence.
 
-### 10.2. Migration dữ liệu có thể tạo hồi quy quyền
+### 10.2. Data migrations can introduce permission regressions
 
-Sau migration, cần đánh giá các thuộc tính như tenant, chủ sở hữu, quan hệ Reader/Owner và trạng thái xóa.
+Post-migration, evaluate attributes such as tenant, owner, Reader/Owner relationships, and deletion state.
 
-Một schema hợp lệ chưa chứng minh dữ liệu đã được gán đúng quyền. Nên có mẫu trước/sau với trường hợp được phép và bị cấm để phát hiện sai lệch phân bổ.
+A valid schema does not prove data was assigned the right permissions. Take before/after samples with allowed and prohibited cases to detect assignment drift.
 
-Nếu nhiều phiên bản client hoặc dịch vụ còn được hỗ trợ, chọn các tổ hợp tương thích theo phân tích tác động. Không mặc định chỉ dùng tổ hợp phiên bản mới nhất là đủ.
+If multiple client or service versions remain supported, choose compatibility combinations per impact analysis. Do not assume testing only the newest version combination suffices.
 
-### 10.3. Rollback và phục hồi cũng là thay đổi
+### 10.3. Rollbacks and recovery are also changes
 
-Quay lui về một bản có lỗ hổng đã biết có thể làm mất kiểm soát vừa sửa. Kế hoạch rollback cần xét phiên bản phần mềm, dữ liệu, cấu hình và các yêu cầu còn hiệu lực.
+Rolling back to a build with a known vulnerability can remove a just-fixed control. Rollback plans must account for software versions, data, configurations, and active requirements.
 
-Đối với SR-REC-05, một diễn tập có thể cần xác minh:
+For SR-REC-05, a drill may need to verify:
 
-- Dịch vụ hoạt động và dữ liệu nhất quán theo phạm vi.
-- Quyền và tenant không bị gán lại sai.
-- Khóa và cấu hình cần thiết được khôi phục đúng quyền.
-- RTO/RPO được đo bằng các mốc đã thống nhất.
-- Không khôi phục ngoài ý muốn một chức năng hoặc cơ chế xác thực đã ngừng.
+- Services operate and data is consistent within scope.
+- Permissions and tenants are not wrongly reassigned.
+- Required keys and configurations restore with right permissions.
+- RTO/RPO measured against agreed milestones.
+- Unintentional restoration of retired features or auth mechanisms does not occur.
 
-**RTO** là mục tiêu thời gian khôi phục hoạt động; **RPO** là mục tiêu về khoảng mất dữ liệu có thể chấp nhận, thể hiện bằng thời gian. Kết quả “backup thành công” không thay thế bằng chứng phục hồi.
+**RTO** is the operational recovery time objective; **RPO** is the acceptable data-loss interval expressed in time. A "backup succeeded" result does not replace recovery evidence.
 
-Không cần diễn tập toàn bộ cho mọi lần sửa giao diện. Những thay đổi chạm vào backup, dữ liệu, khóa, quyền hoặc quy trình phục hồi cần được phân tích để chọn mức đánh giá phù hợp.
+No full drill is needed for every UI tweak. Changes touching backups, data, keys, permissions, or recovery procedures require analysis to choose an appropriate evaluation level.
 
-## 11. Tổ chức thực thi trong CI/CD
+## 11. Organizing execution in CI/CD
 
-### 11.1. Phân lớp theo thời gian phản hồi và mức rủi ro
+### 11.1. Layering by feedback time and risk level
 
-Một cách tổ chức minh họa:
+An illustrative organization:
 
-| Giai đoạn | Phạm vi điển hình | Mục đích |
+| Stage | Typical scope | Purpose |
 | --- | --- | --- |
-| Trong thay đổi mã | Ca nhanh của thành phần và yêu cầu bị ảnh hưởng | Phản hồi sớm về lỗi dễ tái hiện |
-| Tích hợp | Ca API và phụ thuộc thiết yếu | Xác nhận các thành phần cùng thực thi kiểm soát |
-| Trước phát hành | Bộ trọng yếu, cấu hình triển khai và phần mở rộng theo tác động | Có bằng chứng cho artifact và cấu hình sẽ được sử dụng |
-| Đánh giá theo điều kiện phù hợp | Tải, nhiều nút, migration hoặc phục hồi | Kiểm tra tình huống cần môi trường và dữ liệu riêng |
+| During code changes | Fast component cases and impacted requirements | Early feedback on easily reproducible bugs |
+| Integration | API cases and essential dependencies | Confirm components enforce controls together |
+| Pre-release | Critical suite, deployment config, and impact-driven extensions | Evidence for the exact artifact and config to be used |
+| Condition-appropriate evaluation | Load, multi-node, migrations, or recovery | Test scenarios needing dedicated environments and data |
 
-Đây là thiết kế quy trình tham khảo. Không có một lịch chạy hoặc số lượng ca chung phù hợp mọi hệ thống.
+This is a reference workflow design. No single schedule or case count fits every system.
 
-Các ca trọng yếu cần được thực hiện ở điểm đủ sớm để kết quả có thể tác động đến quyết định phát hành. Chạy sau khi thay đổi đã mở rộng dữ liệu thật không thay thế việc đánh giá trước đó.
+Critical cases must execute early enough for results to influence release decisions. Running after changes already exposed real data does not replace prior evaluation.
 
-### 11.2. Chọn ca theo tác động nhưng giữ phần bảo vệ cốt lõi
+### 11.2. Selecting cases by impact while keeping core protections
 
-Có thể kết hợp:
+Can combine:
 
-- Bộ trọng yếu được duy trì cho các đường gây hậu quả lớn.
-- Các ca liên quan trực tiếp đến thành phần thay đổi.
-- Các ca của phụ thuộc hoặc người sử dụng thành phần chung.
-- Ca từ các lỗi cùng nguyên nhân.
-- Phạm vi mở rộng khi phân tích tác động chưa đủ tin cậy.
+- Maintained critical suite for high-consequence paths.
+- Cases directly tied to changed components.
+- Cases for dependents or callers of shared components.
+- Cases from bugs sharing the same root cause.
+- Expanded scope when impact analysis lacks sufficient confidence.
 
-Không chỉ chọn theo tên file nguồn. Một thay đổi cấu hình ánh xạ vai trò có thể ảnh hưởng nhiều endpoint mà không sửa file controller nào.
+Do not select solely by source filename. A role-mapping config change can affect many endpoints without touching any controller file.
 
-Nếu cơ chế chọn ca tự động chưa hiểu một thay đổi, không nên mặc định chọn rỗng. Cần có quy tắc xử lý và khả năng xem xét phạm vi.
+If automated test selection does not understand a change, it should not default to selecting nothing. Rules for handling and scope review are needed.
 
-### 11.3. Gắn kết quả với đúng artifact
+### 11.3. Binding results to the exact artifact
 
-Kết quả cần liên kết đến:
+Results must link to:
 
-- Bản phần mềm hoặc định danh artifact được đánh giá.
-- Phiên bản cấu hình và policy.
-- Phiên bản ma trận yêu cầu và bộ kiểm thử.
-- Môi trường và dữ liệu thử quan trọng.
-- Tham số chạy và các phần bị bỏ qua.
-- Kết quả cùng hiện vật hỗ trợ.
+- Evaluated software build or artifact identifier.
+- Configuration and policy versions.
+- Requirement matrix and test-suite versions.
+- Environment and key test data.
+- Run parameters and skipped parts.
+- Outcomes alongside supporting artifacts.
 
-Nếu build lại tạo artifact khác hoặc cấu hình triển khai thay đổi, cần xác định bằng chứng còn phù hợp đến đâu. Không chỉ dùng nhãn “build xanh” mà thiếu đối tượng được đánh giá.
+If a rebuild produces a different artifact or deployment config changes, determine how far old evidence remains applicable. Do not rely solely on a "green build" label lacking clarity on the evaluated target.
 
-### 11.4. Điều kiện chặn và ngoại lệ
+### 11.4. Blocking criteria and exceptions
 
-Tiêu chí chặn cần dựa vào yêu cầu, tác động và quy trình quản lý rủi ro của tổ chức. Ví dụ, một ca xác nhận lộ dữ liệu chéo tenant không được che bởi hàng trăm ca khác đạt.
+Blocking criteria should rest on requirements, impact, and organizational risk management processes. For instance, one case confirming cross-tenant data exposure must not be masked by hundreds of other passing cases.
 
-Nếu cần ngoại lệ, ghi yêu cầu chưa đáp ứng, phạm vi, rủi ro, điều kiện hạn chế, người có thẩm quyền và thời hạn xem xét. Quyết định ngoại lệ không biến ca thất bại thành đạt.
+If an exception is needed, record unmet requirements, scope, risks, limiting conditions, approving authority, and review deadline. An exception decision does not turn a failed case into a passing one.
 
-Đối với ca bị chặn hoặc chưa chạy, cần kết luận rõ phần bằng chứng còn thiếu và cách xử lý trước khi dựa vào nó để phát hành.
+For blocked or unrun cases, state missing evidence clearly and how it is handled before relying on results for release.
 
-## 12. Xử lý test không ổn định và kết quả bất thường
+## 12. Handling flaky tests and anomalous results
 
-**Flaky test** thường được dùng để nói về ca có kết quả không ổn định trong điều kiện tưởng như không đổi. Cần điều tra nguyên nhân thay vì coi mọi thất bại chập chờn là lỗi của kiểm thử.
+**Flaky test** commonly refers to a case producing inconsistent outcomes under seemingly unchanged conditions. Investigate root causes rather than dismissing all intermittent failures as test bugs.
 
-### 12.1. Phân loại trước khi quyết định
+### 12.1. Classifying before deciding
 
-| Nhóm nguyên nhân | Ví dụ | Hướng xử lý |
+| Root-cause group | Example | Handling direction |
 | --- | --- | --- |
-| Sản phẩm có hành vi không ổn định | Một nút dùng quyền cũ, có race trong kiểm tra | Ghi phát hiện sản phẩm và tái hiện có kiểm soát |
-| Fixture hoặc cách ly kém | Ca khác đổi quyền hoặc xóa dữ liệu | Sửa chuẩn bị và tách trạng thái |
-| Quan sát sai thời điểm | Audit chưa qua hết pipeline | Định nghĩa ranh giới hoàn tất và chờ phù hợp |
-| Môi trường lỗi | IdP thử không hoạt động, storage không sẵn sàng | Ghi trạng thái bị chặn hoặc lỗi môi trường |
-| Kỳ vọng đã lỗi thời | Yêu cầu được sửa hợp lệ nhưng test chưa cập nhật | Đối chiếu baseline và cập nhật có truy vết |
-| Kiểm thử quá phụ thuộc chi tiết | Snapshot khác timestamp không liên quan | Giữ các assertion có ý nghĩa, chuẩn hóa phần thích hợp |
+| Unstable product behavior | One node uses stale permissions, race in checks | Record product finding and reproduce under control |
+| Poor fixtures or isolation | Another case alters permissions or deletes data | Fix setup and isolate state |
+| Wrong observation timing | Audit has not finished pipeline yet | Define completion boundary and wait properly |
+| Environment error | Test IdP down, storage unavailable | Record blocked status or environment error |
+| Outdated expectations | Requirement validly changed yet test not updated | Check baseline and update with traceability |
+| Over-coupled tests | Snapshots differ on unrelated timestamps | Keep meaningful assertions, normalize appropriate parts |
 
-Một lỗi chỉ xảy ra trên một nút hoặc trong một thứ tự request cụ thể vẫn có thể là lỗi bảo mật thật.
+A bug occurring on only one node or one specific request ordering can still be a real security bug.
 
-### 12.2. Retry không được xóa dấu vết thất bại
+### 12.2. Retries must not erase failure traces
 
-Chạy lại có thể hỗ trợ chẩn đoán, nhưng report phải giữ lần thất bại và điều kiện đi kèm.
+Reruns can aid diagnosis, yet reports must retain failed attempts and accompanying conditions.
 
-Với vi phạm như đọc được dữ liệu tenant khác, một lần quan sát đã có giá trị. Không đổi kết luận sang đạt chỉ vì lần chạy sau không tái hiện.
+For violations such as reading another tenant's data, a single observation carries weight. Do not flip the conclusion to pass merely because the subsequent run did not reproduce it.
 
-Nếu dùng retry cho một thao tác chờ phụ thuộc hợp lệ, phải phân biệt rõ chờ điều kiện cho phép với việc bỏ qua một kết quả vi phạm đã xuất hiện.
+If using retries when waiting for valid dependencies, clearly distinguish waiting for allowed conditions from ignoring a violation that already appeared.
 
-### 12.3. Quarantine cần người chịu trách nhiệm
+### 12.3. Quarantine requires an accountable owner
 
-Tạm tách ca gây nhiễu khỏi một pipeline có thể là lựa chọn vận hành, nhưng phải làm rõ:
+Temporarily isolating noisy cases from a pipeline can be an operational choice, yet must clarify:
 
-- Yêu cầu nào mất bằng chứng tự động.
-- Nguyên nhân hoặc giả thuyết đang điều tra.
-- Người xử lý và hạn xem xét.
-- Bằng chứng thay thế nếu cần.
-- Tác động đến tiêu chí phát hành.
+- Which requirement loses automated evidence.
+- Root cause or hypothesis under investigation.
+- Owner and review deadline.
+- Substitute evidence if needed.
+- Impact on release criteria.
 
-Một ca disabled không được tính là pass. Với kiểm soát trọng yếu, cần xử lý khoảng trống bằng chứng theo rủi ro, thay vì để ca bị tách vô thời hạn.
+A disabled case must not count as passing. For critical controls, address evidence gaps by risk rather than leaving cases quarantined indefinitely.
 
-## 13. Bảo trì bộ hồi quy khi yêu cầu thay đổi
+## 13. Maintaining regression suites when requirements change
 
-### 13.1. Không phải hành vi cũ nào cũng phải giữ
+### 13.1. Not every old behavior must be preserved
 
-Nếu yêu cầu được sửa theo quyết định hợp lệ, ca mong đợi hành vi cũ có thể thất bại mà không phải lỗi sản phẩm.
+If a requirement changes by valid decision, cases expecting old behavior may fail without being product bugs.
 
-Cần xác định:
+Determine:
 
-1. Yêu cầu mới đã có hiệu lực ở phạm vi nào?
-2. Mục tiêu và rủi ro được bảo vệ ra sao?
-3. Ca nào cần sửa kỳ vọng, ca nào vẫn giữ?
-4. Bằng chứng nào cần tạo lại?
-5. Các bản cũ còn được hỗ trợ có baseline khác không?
+1. Within which scope does the new requirement take effect?
+2. How are objectives and risks protected?
+3. Which cases need updated expectations, and which remain?
+4. Which evidence needs regeneration?
+5. Do still-supported older versions have different baselines?
 
-Không sửa kỳ vọng chỉ vì triển khai hiện tại trả một kết quả khác. Trước hết phải xác nhận thay đổi đó là chủ đích được chấp thuận, không phải hồi quy đang bị hợp thức hóa.
+Do not adjust expectations merely because the current implementation returns a different outcome. First confirm the change is an approved intent, not a regression being legitimized.
 
-### 13.2. Yêu cầu retire và kiểm thử còn lại
+### 13.2. Retiring requirements and remaining tests
 
-Khi một yêu cầu ngừng hiệu lực có kiểm soát:
+When a requirement retires under control:
 
-- Ngừng chạy những ca chỉ còn kiểm tra hành vi đã thực sự không còn áp dụng trong phạm vi đó.
-- Giữ liên kết lịch sử và kết quả của baseline cũ theo chính sách.
-- Chuyển các ca phù hợp sang yêu cầu kế nhiệm.
-- Giữ kiểm tra cần thiết để ngăn đường cũ bị bật lại ngoài kiểm soát.
-- Duy trì ca trên phiên bản hoặc nhóm khách hàng còn áp dụng.
+- Stop running cases that check only behavior genuinely no longer applicable in that scope.
+- Retain historical links and results of old baselines per policy.
+- Migrate appropriate cases to successor requirements.
+- Keep needed checks preventing old paths from being re-enabled uncontrollably.
+- Maintain cases on versions or customer cohorts where still applicable.
 
-Ví dụ, ngừng reset mật khẩu cục bộ có thể làm một số ca token cũ không còn là nghĩa vụ của baseline mới. Nhưng vẫn cần kiểm tra API cũ không thực hiện reset và cơ chế khôi phục danh tính kế nhiệm đáp ứng yêu cầu.
+For instance, retiring local password resets may remove some old token cases from the new baseline's obligations. Still, verify old APIs do not perform resets and successor identity-recovery mechanisms meet requirements.
 
-### 13.3. Loại bỏ trùng lặp có căn cứ
+### 13.3. Justified deduplication
 
-Có thể hợp nhất các ca trùng để giảm thời gian chạy, nhưng cần giữ các chiều có thể làm thay đổi quyết định bảo mật.
+Duplicate cases can be merged to cut runtime, yet preserve dimensions capable of changing security decisions.
 
-Hai ca cùng trả 403 chưa chắc trùng nếu một ca đánh giá quyền ngang và ca kia đánh giá chéo tenant. Hai ca ở tầng hàm và API cũng có thể bảo vệ những lỗi tích hợp khác nhau.
+Two cases both returning 403 are not necessarily duplicates if one evaluates horizontal permissions and the other cross-tenant access. Two cases at function and API tiers can also guard against different integration bugs.
 
-Nên ghi lý do khi bỏ hoặc thay ca, cùng yêu cầu và phạm vi còn được các ca khác hỗ trợ.
+Record rationale when removing or replacing cases, along with requirements and scope still supported by other cases.
 
-## 14. Báo cáo hồi quy có thể dùng để ra quyết định
+## 14. Regression reports usable for decision-making
 
-### 14.1. Phân biệt các trạng thái kết quả
+### 14.1. Distinguishing result statuses
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| Đạt | Điều kiện thử hợp lệ và kết quả đáp ứng kỳ vọng |
-| Không đạt | Có quan sát không đáp ứng yêu cầu hoặc tiêu chí |
-| Bị chặn | Không thể hoàn tất đánh giá do điều kiện hoặc phụ thuộc |
-| Chưa chạy | Ca thuộc phạm vi nhưng chưa được thực hiện |
-| Không áp dụng | Có căn cứ theo baseline và phạm vi, được ghi rõ |
+| Pass | Test conditions valid and outcomes meet expectations |
+| Fail | Observation fails to satisfy requirement or criterion |
+| Blocked | Unable to complete evaluation due to conditions or dependencies |
+| Not run | In-scope case not yet executed |
+| Not applicable | Justified per baseline and scope, explicitly recorded |
 
-Các nhãn là cách tổ chức báo cáo minh họa. Không tự chuyển lỗi môi trường, timeout hoặc ca bị bỏ qua thành đạt.
+Labels are an illustrative report organization. Do not convert environment errors, timeouts, or skipped cases into passes.
 
-### 14.2. Một bản báo cáo ngắn cần gì?
+### 14.2. What does a concise report need?
 
 ~~~text
-Thay đổi:
-Tối ưu đường đọc hợp đồng có cache.
+Change:
+Optimized contract-reading path with cache.
 
-Đối tượng đánh giá:
-Artifact và cấu hình triển khai đã xác định trong bản ghi chạy.
+Evaluated target:
+Artifact and deployment configuration identified in the run record.
 
-Yêu cầu liên quan:
-SR-TENANT-02, các yêu cầu quyền đối tượng và audit có liên quan.
+Related requirements:
+SR-TENANT-02, related object-permission and audit requirements.
 
-Phạm vi:
-Cache hit/miss, người có quyền, người chéo tenant,
-người cùng tenant không có quan hệ quyền, đường tải tệp dùng chung.
+Scope:
+Cache hit/miss, authorized users, cross-tenant users,
+same-tenant users lacking permission link, shared file download path.
 
-Kết quả:
-Liệt kê số ca đạt, không đạt, bị chặn và chưa chạy.
-Giữ liên kết tới từng ca cùng phiên bản fixture.
+Results:
+List counts of passed, failed, blocked, and not-run cases.
+Maintain links to each case alongside fixture versions.
 
-Phát hiện:
-Request chéo tenant nhận được nội dung khi cache hit,
-nếu tình huống đó được quan sát.
+Findings:
+Cross-tenant request received contents on cache hit,
+if that scenario was observed.
 
-Giới hạn:
-Nêu cấu hình nhiều nút hoặc đường xuất chưa được đánh giá, nếu có.
+Limitations:
+Note multi-node configs or export paths not yet evaluated, if any.
 
-Hành động:
-Sửa cơ chế, kiểm tra lại và mở rộng theo nguyên nhân;
-xác định người chịu trách nhiệm cho phần bằng chứng còn thiếu.
+Actions:
+Fix mechanism, retest, and expand per root cause;
+assign owner for missing evidence parts.
 ~~~
 
-Mẫu chưa có số liệu thực tế vì đây là nội dung bài học. Trong một báo cáo dùng để quyết định, các giá trị, kết quả và tham chiếu phải được ghi đầy đủ.
+The template lacks real metrics because this is lesson content. In a decision-making report, values, outcomes, and references must be filled completely.
 
-### 14.3. Đọc số liệu cùng độ bao phủ
+### 14.3. Reading numbers alongside coverage
 
-Giả sử 12 ca thuộc phạm vi bắt buộc: 9 đạt, 1 không đạt, 1 bị chặn và 1 chưa chạy. Báo cáo phải giữ đủ bốn nhóm, không gộp thành “đa số đạt”.
+Suppose 12 cases fall in mandatory scope: 9 passed, 1 failed, 1 blocked, and 1 not run. Reports must keep all four groups distinct, not collapse into "mostly passing."
 
-Có thể theo dõi:
+Track:
 
-- Mức bao phủ yêu cầu và các đường quan trọng.
-- Các lỗi bảo mật cũ đã có ca hồi quy phù hợp.
-- Những lỗi xuất hiện lại dù đã có ca.
-- Thời gian phát hiện và xử lý theo nhu cầu của nhóm.
-- Số ca không ổn định, bị tách hoặc chưa có người chịu trách nhiệm.
-- Thời gian chạy và phần phạm vi thường bị bỏ qua.
+- Coverage of requirements and critical paths.
+- Past security bugs with matching regression cases.
+- Bugs recurring despite existing cases.
+- Detection and remediation times per team needs.
+- Counts of flaky, quarantined, or unowned cases.
+- Runtime and parts of scope frequently skipped.
 
-Tỷ lệ pass và độ bao phủ mã không tự chứng minh hệ thống không còn lỗ hổng. Chúng phải được đọc cùng tính đúng của oracle, điều kiện thử và các rủi ro chưa được bao phủ.
+Pass rates and code coverage do not by themselves prove the system has no remaining vulnerabilities. They must be read alongside oracle accuracy, test conditions, and uncovered risks.
 
-## 15. Những sai sót làm bộ hồi quy mất giá trị
+## 15. Mistakes that destroy regression suite value
 
-| Sai sót | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Chỉ giữ các ca thành công | Không phát hiện đường sử dụng trái quyền | Kết hợp ca dương và âm theo yêu cầu |
-| Chỉ chạy lại ca từng lỗi | Bỏ tác động lan sang đường khác | Dùng phân tích nguyên nhân và phụ thuộc |
-| Kiểm tra mọi lỗi HTTP đều là đạt | Validation hoặc route lỗi che mất kiểm soát thiếu | Dùng request và fixture hợp lệ, hợp đồng cụ thể |
-| Mock bỏ qua cơ chế vừa thay đổi | Bộ thử không chạm phần cần bảo vệ | Có ca tích hợp thực thi kiểm soát liên quan |
-| Chỉ đọc phản hồi | Bỏ thay đổi dữ liệu hoặc tác vụ trái phép | Quan sát trạng thái và tác động theo yêu cầu |
-| Cache hoặc dữ liệu bị dùng chung giữa ca | Kết quả phụ thuộc thứ tự | Fixture và cơ chế cách ly rõ |
-| Retry đến khi xanh | Che vi phạm không ổn định | Giữ thất bại và điều tra nguyên nhân |
-| Sửa snapshot theo đầu ra mới ngay lập tức | Hợp thức hóa lộ trường hoặc thay quyền | Đối chiếu yêu cầu trước khi cập nhật kỳ vọng |
-| Chọn test chỉ theo file sửa | Bỏ cấu hình và phụ thuộc gián tiếp | Truy vết theo kiểm soát và luồng dữ liệu |
-| Không gắn report với artifact | Không biết kết quả áp dụng cho bản nào | Lưu định danh phần mềm, cấu hình và bộ thử |
-| Xóa ca vì yêu cầu khó đáp ứng | Mất bằng chứng về rủi ro thật | Xử lý yêu cầu hoặc ngoại lệ đúng quy trình |
-| Không bảo trì suite | Ca lỗi thời, chậm và bị bỏ qua | Có người sở hữu, lịch sử thay đổi và rà soát theo tác động |
+| Keeping only happy-path cases | Misses unauthorized usage paths | Combine positive and negative cases per requirements |
+| Rerunning only formerly buggy cases | Misses spillover impacts on other paths | Use root-cause and dependency analysis |
+| Treating any HTTP error as passing | Validation or routing errors hide missing controls | Use valid requests, valid fixtures, and specific contracts |
+| Mocking away the just-changed mechanism | Test suite never touches the part needing protection | Keep integration cases executing relevant controls |
+| Reading only responses | Misses unauthorized data changes or jobs | Observe states and effects per requirements |
+| Sharing caches or data between cases | Results depend on execution order | Explicit fixtures and isolation mechanisms |
+| Retrying until green | Masks intermittent violations | Keep failures and investigate root causes |
+| Updating snapshots immediately to match new output | Legitimizes leaked fields or changed permissions | Cross-check requirements before updating expectations |
+| Selecting tests solely by modified files | Misses configs and indirect dependencies | Trace by controls and data flows |
+| Not binding reports to artifacts | Unknown which build results apply to | Store software, config, and test-suite identifiers |
+| Deleting cases because requirements are hard to meet | Loses evidence of real risks | Handle requirements or exceptions via proper process |
+| Not maintaining the suite | Cases become stale, slow, and ignored | Assign owners, change history, and impact-based reviews |
 
-## 16. Tiêu chí sẵn sàng của bộ hồi quy bảo mật
+## 16. Readiness criteria for a security regression suite
 
-Đây là kiểm tra về thiết kế và quản lý bằng chứng, không phải chứng nhận hệ thống an toàn tuyệt đối.
+These are checks on design and evidence management, not certification of an absolutely secure system.
 
-- [ ] Các ca trọng yếu liên kết với yêu cầu và phiên bản chính sách.
-- [ ] Thay đổi được phân tích về mã, cấu hình, dữ liệu và phụ thuộc.
-- [ ] Có ca xác nhận bản sửa và ca hồi quy cho phần chịu ảnh hưởng.
-- [ ] Các lỗi cũ có điều kiện tái hiện và kết quả bảo vệ rõ.
-- [ ] Oracle xuất phát từ yêu cầu, không chỉ sao chép logic triển khai.
-- [ ] Có trường hợp được phép và bị cấm.
-- [ ] Dữ liệu, danh tính và trạng thái trước thử phù hợp.
-- [ ] Có quan sát tác động nghiệp vụ khi phản hồi chưa đủ.
-- [ ] Ca liên quan thời gian và bất đồng bộ có mốc, giới hạn và cách chờ rõ.
-- [ ] Cache, chạy song song và fixture không làm lẫn kết quả.
-- [ ] Có tầng tích hợp hoặc môi trường phù hợp với kiểm soát đang thay đổi.
-- [ ] Phục hồi, migration hoặc nhiều phiên bản được xét khi có tác động.
-- [ ] Kết quả thất bại và retry được giữ minh bạch.
-- [ ] Ca bị chặn, chưa chạy hoặc tạm tách có người xử lý.
-- [ ] Thay đổi yêu cầu và retire có cập nhật truy vết.
-- [ ] Report xác định đúng artifact, cấu hình và phạm vi bằng chứng.
-- [ ] Các phần chưa đánh giá được trình bày trước khi dựa vào kết quả để ra quyết định.
+- [ ] Critical cases link to requirements and policy versions.
+- [ ] Changes are analyzed across code, configs, data, and dependencies.
+- [ ] Fix-confirmation cases and regression cases exist for impacted areas.
+- [ ] Past bugs have clear repro conditions and protection outcomes.
+- [ ] Oracles derive from requirements rather than copying implementation logic.
+- [ ] Both allowed and prohibited cases exist.
+- [ ] Data, identities, and states before testing are appropriate.
+- [ ] Business effects are observed when responses alone are insufficient.
+- [ ] Timing and asynchronous cases have clear milestones, limits, and wait strategies.
+- [ ] Caches, parallel execution, and fixtures do not cross-contaminate results.
+- [ ] Integration tiers or environments match the controls being changed.
+- [ ] Recovery, migrations, or multiple versions are considered when impacted.
+- [ ] Failure outcomes and retries remain transparent.
+- [ ] Blocked, unrun, or quarantined cases have assigned owners.
+- [ ] Requirement changes and retirements update traceability.
+- [ ] Reports accurately identify artifacts, configurations, and evidence scope.
+- [ ] Unevaluated parts are presented before relying on results for decisions.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [ISTQB CTFL Syllabus v4.0.1](https://istqb.org/wp-content/uploads/2024/11/ISTQB_CTFL_Syllabus_v4.0.1.pdf): mục 2.2.3 về confirmation testing và regression testing.
-- [OWASP SAMM — Requirements-driven Testing](https://owaspsamm.org/model/verification/requirements-driven-testing/): kiểm thử kiểm soát theo yêu cầu và xây dựng bộ hồi quy.
-- [OWASP SAMM — Control Verification](https://owaspsamm.org/model/verification/requirements-driven-testing/stream-a/): đánh giá kiểm soát và tự động hóa ca hồi quy cho lỗi đã xử lý.
-- [NIST SP 800-218 — SSDF Version 1.1](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-218.pdf): nhóm RV.3 về nguyên nhân, điểm yếu tương tự và giảm tái diễn.
+- [ISTQB CTFL Syllabus v4.0.1](https://istqb.org/wp-content/uploads/2024/11/ISTQB_CTFL_Syllabus_v4.0.1.pdf): section 2.2.3 on confirmation testing and regression testing.
+- [OWASP SAMM — Requirements-driven Testing](https://owaspsamm.org/model/verification/requirements-driven-testing/): requirement-driven control testing and building regression suites.
+- [OWASP SAMM — Control Verification](https://owaspsamm.org/model/verification/requirements-driven-testing/stream-a/): control verification and automating regression cases for fixed bugs.
+- [NIST SP 800-218 — SSDF Version 1.1](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-218.pdf): practice RV.3 on root causes, similar weaknesses, and reducing recurrence.

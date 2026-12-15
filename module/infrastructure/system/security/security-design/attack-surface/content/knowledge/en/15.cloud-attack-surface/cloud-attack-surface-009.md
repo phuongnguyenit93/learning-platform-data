@@ -1,50 +1,50 @@
-# API gateway
+# API Gateway
 
-API gateway là điểm tiếp nhận, kiểm soát và định tuyến request API giữa client với các dịch vụ phía sau. Trong môi trường cloud, gateway thường nằm ở ranh giới Internet, mạng riêng, VPC/VNet, service mesh hoặc giữa các miền ứng dụng. Nó có thể thực hiện TLS termination, xác thực, kiểm tra token, giới hạn lưu lượng, chuyển đổi request/response, định tuyến theo route và ghi nhận telemetry.
+An API gateway is the point that receives, controls, and routes API requests between clients and backend services. In cloud environments, gateways typically sit at the Internet perimeter, private networks, VPCs/VNets, service meshes, or between application domains. They can perform TLS termination, authentication, token validation, traffic limiting, request/response transformation, route-based routing, and telemetry collection.
 
-Gateway là một thành phần quan trọng của cloud attack surface vì nó tập trung nhiều đường vào hệ thống. Một cấu hình route sai có thể công khai backend vốn chỉ dành cho mạng nội bộ; một chính sách xác thực thiếu audience hoặc scope có thể cho phép token dùng sai API; một request transformation không an toàn có thể làm thay đổi ý nghĩa dữ liệu; và một control plane bị chiếm quyền có thể thay đổi hàng loạt route, policy hoặc upstream.
+Gateways are a critical component of the cloud attack surface because they concentrate many entry points into the system. A flawed route configuration can expose backends intended solely for internal networks; an authentication policy missing audience or scope checks can allow tokens to be misused across APIs; an unsafe request transformation can alter data meaning; and a compromised control plane can modify routes, policies, or upstreams at scale.
 
-Không nên xem gateway là lớp bảo vệ duy nhất. Gateway giúp áp dụng chính sách nhất quán ở biên, nhưng backend vẫn cần xác thực và phân quyền phù hợp, kiểm tra dữ liệu, giới hạn tài nguyên và bảo vệ dữ liệu. Request có thể đi qua nhiều gateway, proxy, CDN, WAF và service mesh; mỗi lớp cần có hợp đồng rõ ràng về danh tính, header, TLS, timeout và cách diễn giải request.
+A gateway must not be treated as the sole layer of defense. Gateways help enforce consistent policies at the edge, yet backends still require proper authentication and authorization, input validation, resource limits, and data protection. Requests may traverse multiple gateways, proxies, CDNs, WAFs, and service meshes; each layer needs a clear contract for identity, headers, TLS, timeouts, and request interpretation.
 
-Bài học này hướng dẫn cách kiểm kê API gateway trong cloud, phân biệt data plane với control plane, bảo vệ route và upstream, thiết kế xác thực và phân quyền, xử lý JWT/OAuth/mTLS, kiểm soát request normalization và protocol translation, giảm SSRF cùng request smuggling, cấu hình rate limit/WAF/CORS/cache, bảo vệ API nội bộ và multi-tenant, giám sát thay đổi, đồng thời kiểm thử trong phạm vi được phê duyệt.
+This lesson covers how to inventory cloud API gateways, separate the data plane from the control plane, protect routes and upstreams, design authentication and authorization, handle JWT/OAuth/mTLS, control request normalization and protocol translation, mitigate SSRF and request smuggling, configure rate limits/WAF/CORS/caching, protect internal and multi-tenant APIs, monitor changes, and test within approved scope.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của API gateway trong cloud architecture và attack surface.
-- Phân biệt data plane, control plane, management endpoint và developer portal.
-- Kiểm kê listener, hostname, route, method, upstream, integration và API version.
-- Thiết kế route exposure và network path theo nguyên tắc least privilege.
-- Xác thực token đúng issuer, audience, signature, thời hạn và key rotation.
-- Phân quyền theo scope, role, tenant và resource ở gateway lẫn backend.
-- Phân biệt API key với cơ chế xác thực danh tính.
-- Cấu hình TLS, mTLS, CORS, WAF, rate limit và quota phù hợp.
-- Nhận diện rủi ro request smuggling, path normalization, header spoofing và SSRF.
-- Kiểm soát cache, request/response transformation, payload size và timeout.
-- Bảo vệ control plane, route deployment, secret và IaC pipeline.
-- Kiểm thử gateway và backend integration trong phạm vi được duyệt.
+- Explain the role of an API gateway in cloud architecture and the attack surface.
+- Distinguish the data plane, control plane, management endpoints, and developer portals.
+- Inventory listeners, hostnames, routes, methods, upstreams, integrations, and API versions.
+- Design route exposure and network paths following the principle of least privilege.
+- Validate tokens accurately for issuer, audience, signature, expiration, and key rotation.
+- Enforce authorization by scope, role, tenant, and resource at both gateway and backend.
+- Distinguish API keys from identity authentication mechanisms.
+- Configure TLS, mTLS, CORS, WAF, rate limits, and quotas appropriately.
+- Identify risks from request smuggling, path normalization, header spoofing, and SSRF.
+- Control caching, request/response transformations, payload sizes, and timeouts.
+- Protect the control plane, route deployments, secrets, and IaC pipelines.
+- Test gateways and backend integrations within approved scope.
 
-## 1. API gateway trong kiến trúc cloud
+## 1. API gateways in cloud architecture
 
-API gateway thường cung cấp một điểm truy cập ổn định cho nhiều backend. Client gọi hostname công khai hoặc nội bộ; gateway áp dụng policy rồi chuyển request tới service, function, container, serverless integration hoặc hệ thống bên thứ ba.
+An API gateway typically provides a stable entry point for multiple backends. Clients call a public or internal hostname; the gateway applies policies and forwards requests to services, functions, containers, serverless integrations, or third-party systems.
 
-Các chức năng thường gặp:
+Common functions:
 
-- TLS termination và quản lý chứng thư.
-- Route theo hostname, path, method, header hoặc version.
-- Xác thực bằng JWT, OAuth/OIDC, API key, mTLS hoặc cơ chế tích hợp identity.
-- Kiểm tra quyền ở mức coarse-grained như scope hoặc product subscription.
-- Rate limiting, quota, throttling và chống lạm dụng.
-- Request/response transformation và protocol translation.
-- WAF integration, bot control và DDoS protection.
-- Cache, compression và response shaping.
-- Logging, metrics, tracing và developer portal.
-- Kết nối tới backend qua private network, VPC link, service endpoint hoặc service mesh.
+- TLS termination and certificate management.
+- Routing by hostname, path, method, header, or version.
+- Authentication via JWT, OAuth/OIDC, API keys, mTLS, or integrated identity mechanisms.
+- Coarse-grained authorization such as scopes or product subscriptions.
+- Rate limiting, quotas, throttling, and abuse prevention.
+- Request/response transformations and protocol translation.
+- WAF integration, bot control, and DDoS protection.
+- Caching, compression, and response shaping.
+- Logging, metrics, tracing, and developer portals.
+- Connecting to backends via private networks, VPC links, service endpoints, or service meshes.
 
-Gateway có thể là dịch vụ cloud được quản lý, reverse proxy tự vận hành, ingress controller hoặc gateway triển khai trong Kubernetes. Dù mô hình nào, cần quản lý cả cấu hình data plane lẫn quyền thay đổi cấu hình ở control plane.
+A gateway can be a managed cloud service, self-operated reverse proxy, ingress controller, or gateway deployed in Kubernetes. Regardless of the model, manage both data plane configurations and control plane permissions to alter configurations.
 
-### 1.1. Luồng request tham chiếu
+### 1.1. Reference request flow
 
 ~~~mermaid
 flowchart LR
@@ -61,664 +61,664 @@ flowchart LR
     O <-->|Service telemetry| S
 ~~~
 
-Gateway có thể là reverse proxy hoặc proxy layer được quản lý, nhưng vẫn phải xác định request nào được chấp nhận, danh tính nào được tin, route nào được expose và backend nào có thể được gọi.
+A gateway may be a reverse proxy or managed proxy layer, yet it must explicitly define which requests are accepted, which identities are trusted, which routes are exposed, and which backends can be called.
 
-### 1.2. Data plane và control plane
+### 1.2. Data plane and control plane
 
-| Plane | Thành phần | Rủi ro chính |
+| Plane | Components | Primary risks |
 |---|---|---|
-| Data plane | Listener, route, policy runtime, proxy, upstream connection | Request trái phép, route bypass, resource exhaustion |
-| Control plane | API quản trị, console, configuration service, deployment pipeline | Thay đổi route, policy, certificate hoặc secret trái phép |
-| Developer portal | API catalog, docs, subscription, key issuance | Lộ API nội bộ, cấp key sai, tài liệu nhạy cảm |
-| Observability plane | Logs, metrics, traces, analytics | Lộ token, PII, payload và topology |
-| Integration plane | VPC link, private endpoint, service mesh, function integration | Trust boundary sai, quyền workload quá rộng |
+| Data plane | Listeners, routes, policy runtime, proxies, upstream connections | Unauthorized requests, route bypasses, resource exhaustion |
+| Control plane | Management APIs, console, configuration service, deployment pipelines | Unauthorized changes to routes, policies, certificates, or secrets |
+| Developer portal | API catalog, docs, subscriptions, key issuance | Exposure of internal APIs, flawed key issuance, sensitive docs |
+| Observability plane | Logs, metrics, traces, analytics | Exposure of tokens, PII, payloads, and topology |
+| Integration plane | VPC links, private endpoints, service meshes, function integrations | Flawed trust boundaries, overly broad workload permissions |
 
-Một data plane an toàn vẫn có thể bị vô hiệu hóa nếu attacker chiếm được quyền quản trị control plane. Ngược lại, control plane được bảo vệ tốt nhưng listener công khai route debug hoặc backend bypass vẫn tạo rủi ro.
+A secure data plane can be negated if an attacker compromises control plane admin permissions. Conversely, a well-protected control plane still creates risk if listeners expose debug routes or backend bypasses exist.
 
-## 2. Lập inventory cho API gateway
+## 2. Building an API gateway inventory
 
-Inventory cần phản ánh cả endpoint mà client gọi và cấu hình phía sau gateway. Chỉ ghi hostname hoặc tên gateway là chưa đủ.
+The inventory must reflect both client-facing endpoints and configurations behind the gateway. Recording only hostnames or gateway names is insufficient.
 
-Với mỗi gateway hoặc API product, ghi nhận:
+For each gateway or API product, record:
 
-- Asset ID, environment, owner và business criticality.
-- Provider, region, account/project/subscription và network zone.
-- Public/private listener, hostname, port và protocol.
-- API product, stage, version và deployment identifier.
-- Route path, HTTP method, hostname matching và route priority.
-- Upstream service, function, URL, private link hoặc integration target.
-- Authentication mechanism, issuer, audience, scope và key reference.
-- Authorization policy, tenant boundary và resource ownership model.
-- WAF, rate limit, quota, cache, CORS và transformation policy.
-- TLS certificate, cipher policy và mTLS trust configuration.
-- Control plane roles, service identities và deployment pipeline.
-- Log destination, retention, masking, metrics và alert.
-- Last review, exposure change và evidence of testing.
+- Asset ID, environment, owner, and business criticality.
+- Provider, region, account/project/subscription, and network zone.
+- Public/private listeners, hostnames, ports, and protocols.
+- API product, stage, version, and deployment identifier.
+- Route paths, HTTP methods, hostname matching, and route priorities.
+- Upstream services, functions, URLs, private links, or integration targets.
+- Authentication mechanism, issuer, audience, scopes, and key references.
+- Authorization policy, tenant boundaries, and resource ownership model.
+- WAF, rate limits, quotas, cache, CORS, and transformation policies.
+- TLS certificates, cipher policies, and mTLS trust configurations.
+- Control plane roles, service identities, and deployment pipelines.
+- Log destinations, retention, masking, metrics, and alerts.
+- Last review, exposure changes, and testing evidence.
 
-Không đưa secret, private key, bearer token hoặc API key thật vào inventory. Dùng secret reference, key ID và metadata đủ để truy vết.
+Do not put real secrets, private keys, bearer tokens, or API keys into the inventory. Use secret references, key IDs, and metadata sufficient for traceability.
 
-### 2.1. API discovery và shadow API
+### 2.1. API discovery and shadow APIs
 
-API có thể tồn tại ngoài catalog chính thức do deployment cũ, stage thử nghiệm, hostname phụ, route debug, version cũ hoặc gateway khác. Một inventory cần đối chiếu nhiều nguồn:
+APIs may exist outside the official catalog due to legacy deployments, experimental stages, secondary hostnames, debug routes, old versions, or other gateways. An inventory must reconcile multiple sources:
 
-- Gateway route configuration và deployed stages.
-- DNS records và certificate inventory.
-- Cloud resource inventory và load balancer listener.
-- API specification, OpenAPI document và developer portal.
-- WAF logs, access logs và service mesh telemetry.
-- Backend route registry và deployment manifest.
-- Cloud account/project và network flow records.
+- Gateway route configurations and deployed stages.
+- DNS records and certificate inventories.
+- Cloud resource inventories and load balancer listeners.
+- API specifications, OpenAPI documents, and developer portals.
+- WAF logs, access logs, and service mesh telemetry.
+- Backend route registries and deployment manifests.
+- Cloud accounts/projects and network flow records.
 
-Không giả định API không có trong developer portal là không tồn tại. Route không còn được sử dụng cần được xác minh owner và traffic trước khi decommission.
+Do not assume an API absent from the developer portal does not exist. Unused routes must have owners and traffic verified before decommissioning.
 
 ### 2.2. API lifecycle
 
-Mỗi API cần trạng thái rõ ràng: draft, test, active, deprecated, retired. API version cũ có thể vẫn nhận traffic dù client mới đã chuyển phiên bản. Đặt thời hạn sunset, owner và quy trình thu hồi route, DNS, certificate, key, policy và backend permission.
+Every API needs an explicit status: draft, test, active, deprecated, retired. Older API versions may still receive traffic even after new clients migrate. Set sunset dates, owners, and procedures to revoke routes, DNS, certificates, keys, policies, and backend permissions.
 
-## 3. Phân loại exposure và network path
+## 3. Classifying exposure and network paths
 
-Gateway có thể công khai Internet, private trong VPC/VNet, chỉ truy cập từ mạng doanh nghiệp hoặc chỉ dùng giữa service. Cấu hình public/private cần phản ánh nhu cầu thực tế.
+Gateways may be public on the Internet, private inside a VPC/VNet, reachable only from corporate networks, or strictly service-to-service. Public/private settings must reflect real need.
 
-| Loại exposure | Caller dự kiến | Kiểm soát tham chiếu |
+| Exposure type | Expected callers | Reference controls |
 |---|---|---|
-| Public API | Browser, mobile app, partner | WAF/DDoS, TLS, auth, rate limit, API authorization |
-| Partner API | Đối tác được đăng ký | mTLS/OAuth client identity, quota riêng, contract |
-| Internal API | Workload hoặc người dùng trong mạng tổ chức | Private listener, identity-aware access, segmentation |
-| Service-to-service | Workload cụ thể | Workload identity, mTLS, least privilege |
-| Admin API | Platform/security operator | Management network, strong auth, MFA, privileged role |
-| Diagnostic API | Monitoring/SRE | Read-only role, restricted network, minimal output |
+| Public API | Browsers, mobile apps, partners | WAF/DDoS, TLS, auth, rate limits, API authorization |
+| Partner API | Registered partners | mTLS/OAuth client identity, dedicated quotas, contracts |
+| Internal API | Workloads or users inside organizational networks | Private listeners, identity-aware access, segmentation |
+| Service-to-service | Specific workloads | Workload identities, mTLS, least privilege |
+| Admin API | Platform/security operators | Management networks, strong auth, MFA, privileged roles |
+| Diagnostic API | Monitoring/SRE | Read-only roles, restricted networks, minimal output |
 
-Private endpoint không tự xác thực caller. Mạng riêng có thể bị xâm nhập, peering có thể mở rộng phạm vi hoặc một workload nội bộ có thể bị compromise. Dùng identity và authorization cùng network segmentation.
+Private endpoints do not authenticate callers on their own. Private networks can be compromised, peering can widen reachability, or an internal workload can be compromised. Pair identity and authorization with network segmentation.
 
-### 3.1. Không expose backend trực tiếp ngoài ý muốn
+### 3.1. Do not expose backends directly unintentionally
 
-Nếu client có thể gọi backend origin trực tiếp, policy ở gateway có thể bị bypass. Kiểm tra:
+If clients can reach backend origins directly, gateway policies can be bypassed. Check:
 
-- Backend listener có public IP hoặc public DNS không.
-- Security group/firewall chỉ cho gateway hoặc workload được phép truy cập không.
-- Service có ingress/NodePort/LoadBalancer ngoài ý muốn không.
-- Serverless function có URL invoke công khai không.
-- Storage hoặc admin endpoint có đường truy cập độc lập không.
-- DNS cũ hoặc hostname origin còn hoạt động không.
+- Whether backend listeners have public IPs or public DNS.
+- Whether security groups/firewalls permit access only from the gateway or authorized workloads.
+- Whether services have unintended ingress/NodePort/LoadBalancer exposure.
+- Whether serverless functions have public invoke URLs.
+- Whether storage or admin endpoints have independent access paths.
+- Whether legacy DNS records or origin hostnames remain active.
 
-Backend nên chỉ chấp nhận kết nối từ gateway hoặc workload được ủy quyền, đồng thời tự xác thực và phân quyền request. Chặn truy cập trực tiếp không thay thế kiểm tra authorization ở backend.
+Backends should accept connections only from the gateway or authorized workloads while independently authenticating and authorizing requests. Blocking direct access does not replace backend authorization checks.
 
-## 4. Route, method và upstream configuration
+## 4. Routes, methods, and upstream configurations
 
-Route mapping quyết định request đi tới service nào. Lỗi route có thể expose endpoint debug, gửi request tới upstream sai hoặc làm route nhạy cảm kế thừa policy yếu hơn.
+Route mappings determine which service handles each request. Route errors can expose debug endpoints, send requests to the wrong upstream, or cause sensitive routes to inherit weaker policies.
 
 ### 4.1. Route inventory
 
-Với mỗi route, xác định:
+For each route, identify:
 
-- Hostname và path pattern.
-- Method được phép.
-- Version và stage.
-- Authentication và authorization policy.
-- Upstream target và port.
-- Request/response transformation.
-- Timeout, retry và connection pool.
-- Body size, header limit và content type.
-- WAF/rate limit/quota.
+- Hostname and path pattern.
+- Allowed methods.
+- Version and stage.
+- Authentication and authorization policies.
+- Upstream target and port.
+- Request/response transformations.
+- Timeouts, retries, and connection pools.
+- Body sizes, header limits, and content types.
+- WAF/rate limits/quotas.
 - Cache policy.
-- Owner và deployment source.
+- Owner and deployment source.
 
-### 4.2. Specific route và wildcard route
+### 4.2. Specific routes vs. wildcard routes
 
-Wildcard route như catch-all có thể nhận cả path chưa được dự kiến. Nếu route cụ thể không có policy riêng hoặc thứ tự ưu tiên sai, request có thể rơi vào route tổng quát và tới backend không phù hợp.
+Wildcard routes such as catch-alls can match unintended paths. If specific routes lack dedicated policies or precedence order is wrong, requests can fall into general routes and reach inappropriate backends.
 
-Nguyên tắc:
+Principles:
 
-- Ưu tiên route cụ thể và rõ ràng.
-- Chỉ dùng wildcard khi có yêu cầu được đánh giá.
-- Từ chối method không được hỗ trợ.
-- Không route path debug/admin qua public listener.
-- Rà soát route precedence và fallback.
-- Kiểm thử encoded path, trailing slash và path normalization.
-- Xóa route cũ cùng integration không còn sử dụng.
+- Prefer explicit, specific routes.
+- Use wildcards only when backed by an evaluated requirement.
+- Reject unsupported HTTP methods.
+- Never route debug/admin paths through public listeners.
+- Review route precedence and fallbacks.
+- Test encoded paths, trailing slashes, and path normalization.
+- Remove legacy routes and unused integrations.
 
-### 4.3. Upstream target
+### 4.3. Upstream targets
 
-Upstream nên lấy từ cấu hình được quản lý, không nhận URL tùy ý từ request. Với dynamic routing, ánh xạ một identifier đã allowlist sang upstream đã đăng ký. Không để header, query parameter hoặc JSON body trực tiếp chọn hostname, port hay scheme.
+Upstreams should come from managed configuration, never arbitrary URLs taken from requests. For dynamic routing, map an allowlisted identifier to registered upstreams. Never let headers, query parameters, or JSON bodies directly choose hostnames, ports, or schemes.
 
-Điều này giảm SSRF và ngăn gateway trở thành proxy tới metadata endpoint, control plane hoặc mạng nội bộ. Nếu cần multi-region failover, cấu hình tập đích hợp lệ và policy health riêng thay vì cho caller chỉ định target.
+This mitigates SSRF and stops the gateway from acting as a proxy to metadata endpoints, control planes, or internal networks. If multi-region failover is needed, configure valid target sets and dedicated health policies rather than letting callers specify targets.
 
-## 5. Authentication tại gateway
+## 5. Authentication at the gateway
 
-Gateway có thể xác minh danh tính trước khi chuyển request. Tuy nhiên, xác thực tại gateway chỉ có ý nghĩa khi backend hiểu rõ identity context được chuyển tiếp và không tin header do client tự giả mạo.
+A gateway can verify identity before forwarding requests. However, gateway authentication is meaningful only if backends understand the forwarded identity context and refuse spoofed client headers.
 
-Các lựa chọn phổ biến:
+Common options:
 
-- OAuth 2.0 access token.
-- OpenID Connect token trong luồng phù hợp.
-- JWT validation tại gateway.
+- OAuth 2.0 access tokens.
+- OpenID Connect tokens in appropriate flows.
+- JWT validation at the gateway.
 - Opaque token introspection.
-- Mutual TLS client certificate.
-- API key cho nhận diện ứng dụng và quota.
-- Cloud workload identity hoặc signed request.
-- Session cookie qua BFF/reverse proxy.
+- Mutual TLS client certificates.
+- API keys for application identification and quotas.
+- Cloud workload identities or signed requests.
+- Session cookies via BFF/reverse proxies.
 
-Chọn cơ chế dựa trên client type, trust boundary, khả năng quản lý key và yêu cầu revoke. Không dùng một API key tĩnh làm bằng chứng người dùng đã đăng nhập hoặc có quyền trên mọi resource.
+Select mechanisms based on client types, trust boundaries, key management capabilities, and revocation requirements. Never treat a static API key as proof that a user is logged in or authorized for all resources.
 
 ### 5.1. JWT validation
 
-Khi gateway xác minh JWT, cần kiểm tra tối thiểu:
+When a gateway validates JWTs, check at minimum:
 
-- Chữ ký theo thuật toán được allowlist.
-- Issuer đúng với identity provider dự kiến.
-- Audience khớp API hoặc resource server.
-- Expiration và not-before hợp lệ.
-- Key ID được ánh xạ tới khóa tin cậy của issuer.
-- Claim bắt buộc và token type theo profile đã định nghĩa.
-- Scope/role cần thiết cho route.
-- Tenant/client binding nếu hệ thống yêu cầu.
+- Signature using an allowlisted algorithm.
+- Issuer matching the expected identity provider.
+- Audience matching the API or resource server.
+- Valid expiration (`exp`) and not-before (`nbf`).
+- Key ID (`kid`) mapped to trusted issuer keys.
+- Required claims and token type per defined profile.
+- Scopes/roles required for the route.
+- Tenant/client bindings if required by the system.
 
-Không chỉ decode JWT rồi tin claim. Không cho token tự chọn thuật toán hoặc nguồn JWKS tùy ý. Không chấp nhận token không chữ ký. Kiểm tra algorithm confusion và cách thư viện xử lý key type.
+Never merely decode a JWT and trust its claims. Never let tokens choose arbitrary algorithms or JWKS sources. Reject unsigned tokens. Check for algorithm confusion and how libraries handle key types.
 
-### 5.2. JWKS và key rotation
+### 5.2. JWKS and key rotation
 
-Gateway có thể tải public key từ JWKS endpoint. Cần:
+Gateways may fetch public keys from JWKS endpoints. Requirements:
 
-- Cấu hình issuer/JWKS URL từ nguồn tin cậy.
-- Cache key có TTL hợp lý.
-- Xử lý unknown kid mà không tạo fetch storm.
-- Hỗ trợ rotation và giai đoạn overlap theo policy.
-- Không cho request header điều khiển JWKS URL.
-- Giám sát key fetch failure và signature validation error.
-- Có quy trình thu hồi hoặc thay khóa khi compromise.
+- Configure issuer/JWKS URLs from trusted configuration.
+- Cache keys with reasonable TTLs.
+- Handle unknown `kid` values without causing fetch storms.
+- Support rotation and overlap windows per policy.
+- Never let request headers control the JWKS URL.
+- Monitor key fetch failures and signature validation errors.
+- Maintain procedures to revoke or replace keys upon compromise.
 
-Khi identity provider thay key, gateway cần cập nhật đủ nhanh nhưng không phụ thuộc mỗi request vào một lần tải key mới.
+When an identity provider rotates keys, the gateway must update rapidly enough without fetching keys synchronously on every single request.
 
-### 5.3. Opaque token và introspection
+### 5.3. Opaque tokens and introspection
 
-Opaque token không chứa claim có thể xác minh cục bộ. Gateway có thể gọi introspection endpoint để biết token còn active và scope nào được cấp. Cần timeout, cache ngắn, circuit breaker và bảo vệ credential của gateway dùng gọi introspection.
+Opaque tokens do not contain locally verifiable claims. Gateways can call an introspection endpoint to learn whether a token is active and which scopes are granted. Enforce timeouts, short caching, circuit breakers, and protect the credentials the gateway uses to call introspection.
 
-Nếu introspection lỗi, xác định rõ fail-closed hay degraded behavior theo rủi ro. Không tự coi token hợp lệ khi không thể xác minh trạng thái, trừ khi kiến trúc có policy được phê duyệt và giới hạn tác động.
+If introspection fails, explicitly define fail-closed vs. degraded behavior based on risk. Never assume a token is valid when its status cannot be verified, unless the architecture has an approved policy with bounded impact.
 
-### 5.4. API key
+### 5.4. API keys
 
-API key thường nhận diện client/app hoặc áp quota. Nó có thể bị sao chép và phát lại, vì vậy:
+API keys generally identify clients/apps or enforce quotas. They can be copied and replayed, so:
 
-- Không coi API key là user authentication.
-- Không nhúng key bí mật vào frontend công khai.
-- Giới hạn key theo API product, method, quota và environment.
-- Hỗ trợ rotate/revoke và last-used metadata.
-- Không ghi key vào log.
-- Ưu tiên secret manager và key riêng cho từng integration.
-- Kết hợp OAuth hoặc mTLS khi cần danh tính mạnh hơn.
+- Do not treat API keys as user authentication.
+- Do not embed secret keys in public frontends.
+- Scope keys by API product, method, quota, and environment.
+- Support rotation/revocation and `last-used` metadata.
+- Never write keys to logs.
+- Prefer secret managers and separate keys per integration.
+- Pair with OAuth or mTLS when stronger identities are required.
 
-## 6. Authorization và tenant isolation
+## 6. Authorization and tenant isolation
 
-Authentication trả lời ai đang gọi; authorization trả lời principal đó có quyền thực hiện hành động nào trên resource nào. Gateway có thể kiểm tra scope hoặc product subscription, nhưng nhiều quyết định cần dữ liệu nghiệp vụ chỉ backend mới có.
+Authentication answers who is calling; authorization answers which actions that principal can perform on which resources. Gateways can verify scopes or product subscriptions, yet many decisions require business data only the backend possesses.
 
-### 6.1. Phân lớp authorization
+### 6.1. Layered authorization
 
-- Gateway kiểm tra route, method, audience, coarse-grained scope và client policy.
-- Backend kiểm tra quyền trên object, tenant, owner, trạng thái và nghiệp vụ.
-- Data layer áp dụng row-level security hoặc access boundary khi phù hợp.
-- Background worker xác minh service identity và quyền theo resource.
-- Admin API dùng privileged role riêng, có audit và step-up khi cần.
+- Gateways verify routes, methods, audiences, coarse-grained scopes, and client policies.
+- Backends verify permissions on objects, tenants, owners, states, and business rules.
+- The data layer enforces row-level security or access boundaries where appropriate.
+- Background workers verify service identities and per-resource permissions.
+- Admin APIs use separate privileged roles, auditing, and step-up authentication where needed.
 
-Không xem scope như api.read là đủ để đọc mọi bản ghi. Backend cần xác minh user/tenant có quyền trên đúng object.
+Do not consider a scope like `api.read` sufficient to read every record. Backends must verify the user/tenant owns or is authorized for the exact object.
 
 ### 6.2. Tenant identity
 
-Không tin tenant ID trong query, path, body hoặc custom header chỉ vì request đã qua gateway. Tenant cần được ràng buộc với principal đã xác thực và policy phía server. Nếu gateway tạo identity header, cần loại bỏ header cùng tên do client gửi và chỉ backend private mới chấp nhận header đã được gateway xác thực.
+Do not trust tenant IDs in queries, paths, bodies, or custom headers merely because requests transited the gateway. Tenants must bind to verified principals and server-side policies. If the gateway injects identity headers, strip matching client-supplied headers and configure private backends to accept gateway-authenticated headers exclusively.
 
 ### 6.3. Header identity propagation
 
-Gateway thường chuyển tiếp thông tin user/client qua header. Thiết kế cần:
+Gateways frequently forward user/client context via headers. Design requirements:
 
-- Xóa header identity do client tự cung cấp trước khi tạo header nội bộ.
-- Dùng tên header nội bộ có contract rõ ràng.
-- Ký hoặc bảo vệ context nếu đi qua nhiều trust boundary.
-- Giới hạn backend chỉ nhận từ gateway được xác thực.
-- Không chuyển toàn bộ token gốc nếu backend chỉ cần principal/scope.
-- Xác minh issuer, subject, tenant và audience trước khi phát context.
-- Xử lý header trùng lặp và khác biệt chữ hoa/thường nhất quán.
+- Strip client-supplied identity headers before generating internal headers.
+- Use internal header names with explicit contracts.
+- Sign or protect contexts when traversing multiple trust boundaries.
+- Constrain backends to accept traffic only from authenticated gateways.
+- Do not forward entire raw tokens if backends need only principal/scope.
+- Verify issuer, subject, tenant, and audience before emitting contexts.
+- Handle duplicate headers and case differences consistently.
 
-Backend không được tin header X-User hoặc X-Tenant từ bất kỳ nguồn nào có thể gọi trực tiếp. Tốt nhất dùng network identity và token exchange hoặc signed identity context theo kiến trúc.
+Backends must never trust `X-User` or `X-Tenant` headers from any source capable of calling them directly. Prefer network identities paired with token exchange or signed identity contexts per architecture.
 
-## 7. TLS, mTLS và certificate lifecycle
+## 7. TLS, mTLS, and certificate lifecycle
 
-TLS bảo vệ confidentiality và integrity trên từng hop. Nếu gateway terminate TLS rồi gọi backend qua HTTP, dữ liệu giữa gateway và backend không được mã hóa trên hop đó.
+TLS protects confidentiality and integrity on each hop. If a gateway terminates TLS and calls backends over plain HTTP, data between the gateway and backend is unencrypted on that hop.
 
-### 7.1. TLS ở edge và upstream
+### 7.1. TLS at the edge and upstream
 
-- Bắt buộc HTTPS cho public API.
-- Dùng TLS version và cipher policy được nền tảng hỗ trợ an toàn.
-- Tự động gia hạn certificate và theo dõi expiry.
-- Xác minh hostname và certificate của upstream.
-- Tránh disable certificate validation để khắc phục lỗi kết nối.
-- Mã hóa traffic gateway-to-backend qua TLS hoặc private network được đánh giá phù hợp.
-- Xác định TLS termination point và nơi plaintext có thể xuất hiện.
+- Require HTTPS for public APIs.
+- Use platform-supported secure TLS versions and cipher policies.
+- Automate certificate renewal and track expirations.
+- Verify upstream hostnames and certificates.
+- Avoid disabling certificate validation to work around connection errors.
+- Encrypt gateway-to-backend traffic with TLS or appropriately evaluated private networks.
+- Document TLS termination points and where plaintext can appear.
 
-Private network không thay thế TLS nếu threat model yêu cầu bảo vệ dữ liệu trong transit.
+Private networks do not replace TLS if the threat model requires data-in-transit protection.
 
 ### 7.2. Mutual TLS
 
-mTLS có thể xác thực workload hoặc partner ở tầng kết nối. Cần quản lý:
+mTLS authenticates workloads or partners at the connection layer. Manage:
 
-- Trust store và CA.
-- Subject/SAN mapping tới client identity.
-- Certificate expiry và rotation.
-- Revocation và xử lý certificate bị compromise.
-- Phân quyền theo identity đã xác minh.
-- TLS termination ở gateway, service mesh và backend.
-- Không tin certificate subject tự khai báo nếu chain không hợp lệ.
+- Trust stores and CAs.
+- Subject/SAN mapping to client identities.
+- Certificate expirations and rotation.
+- Revocation and handling compromised certificates.
+- Authorization based on verified identities.
+- TLS termination across gateways, service meshes, and backends.
+- Never trust self-declared certificate subjects if chains are invalid.
 
-mTLS xác thực peer ở kết nối; backend vẫn cần authorization trên route và resource.
+mTLS authenticates the connection peer; backends still enforce route and resource authorization.
 
-## 8. Request normalization và protocol consistency
+## 8. Request normalization and protocol consistency
 
-Gateway, WAF và backend có thể diễn giải request khác nhau. Sự khác biệt về path, header, body framing hoặc encoding có thể tạo policy bypass.
+Gateways, WAFs, and backends may interpret requests differently. Discrepancies in paths, headers, body framing, or encodings can create policy bypasses.
 
 ### 8.1. Path normalization
 
-Rủi ro có thể phát sinh khi các lớp xử lý khác nhau đối với:
+Risks arise when layers differ on how they process:
 
-- Percent-encoding và double encoding.
-- Dot segment như dấu chấm và dấu chấm kép.
-- Encoded slash hoặc backslash.
-- Duplicate slash và trailing slash.
+- Percent-encoding and double encoding.
+- Dot segments such as single dots and double dots.
+- Encoded slashes or backslashes.
+- Duplicate slashes and trailing slashes.
 - Unicode normalization.
 - Path case sensitivity.
-- Semicolon/path parameter.
-- Query parameter trùng tên hoặc thứ tự khác nhau.
+- Semicolon/path parameters.
+- Duplicate query parameters or varying parameter order.
 
-Gateway và backend cần thống nhất canonicalization. Authorization phải được áp dụng lên cùng resource mà backend thực sự xử lý. Không để WAF kiểm tra một path nhưng router backend diễn giải thành path khác.
+Gateways and backends must agree on canonicalization. Authorization must apply to the exact resource the backend processes. Never let a WAF inspect one path while the backend router resolves it to another.
 
-### 8.2. HTTP request smuggling và parser disagreement
+### 8.2. HTTP request smuggling and parser disagreement
 
-Request smuggling có thể xuất hiện khi proxy phía trước và server phía sau không thống nhất cách xác định ranh giới request, đặc biệt với Content-Length, Transfer-Encoding, duplicate header hoặc protocol translation.
+Request smuggling can arise when front-end proxies and back-end servers disagree on request boundaries, particularly with `Content-Length`, `Transfer-Encoding`, duplicate headers, or protocol translation.
 
-Biện pháp:
+Controls:
 
-- Dùng gateway/proxy được cập nhật và có xử lý request framing đã được kiểm chứng.
-- Loại bỏ hoặc chuẩn hóa header framing mâu thuẫn.
-- Từ chối request có framing ambiguity.
-- Không chuyển nguyên trạng header hop-by-hop.
-- Kiểm tra hành vi HTTP/1.1, HTTP/2 và HTTP/3 ở từng hop.
-- Cấu hình connection reuse và upstream protocol theo khuyến nghị nhà cung cấp.
-- Kiểm thử trên môi trường được phép với proxy chain thực tế.
+- Run updated gateways/proxies with proven request framing handling.
+- Strip or normalize conflicting framing headers.
+- Reject requests with framing ambiguity.
+- Never forward hop-by-hop headers verbatim.
+- Inspect HTTP/1.1, HTTP/2, and HTTP/3 behavior at every hop.
+- Configure connection reuse and upstream protocols per vendor recommendations.
+- Test in authorized environments against the real proxy chain.
 
-Không giả định HTTP/2 ở client side đồng nghĩa backend cũng dùng HTTP/2. Gateway có thể downgrade hoặc translate protocol; cần đánh giá toàn bộ chuỗi.
+Do not assume HTTP/2 on the client side means backends also speak HTTP/2. Gateways may downgrade or translate protocols; evaluate the entire chain.
 
-### 8.3. Duplicate và hop-by-hop headers
+### 8.3. Duplicate and hop-by-hop headers
 
-Header trùng có thể được proxy, WAF và backend chọn giá trị khác nhau. Đặc biệt cần kiểm tra Host, Content-Length, Transfer-Encoding, Authorization, Forwarded, X-Forwarded-For và header identity.
+Duplicate headers may be resolved differently by proxies, WAFs, and backends. Pay special attention to `Host`, `Content-Length`, `Transfer-Encoding`, `Authorization`, `Forwarded`, `X-Forwarded-For`, and identity headers.
 
-Gateway cần có quy tắc chuẩn hóa hoặc từ chối duplicate header nhạy cảm. Xóa hop-by-hop header theo protocol và chỉ tin forwarded header từ proxy đã xác thực.
+Gateways must have rules to normalize or reject sensitive duplicate headers. Strip hop-by-hop headers per protocol and trust forwarded headers only from authenticated proxies.
 
-## 9. SSRF và dynamic upstream routing
+## 9. SSRF and dynamic upstream routing
 
-Một gateway hoặc API aggregation layer có thể fetch URL hoặc gọi upstream thay mặt client. Nếu đích được điều khiển bởi caller, gateway có thể trở thành SSRF proxy.
+A gateway or API aggregation layer may fetch URLs or invoke upstreams on a client's behalf. If callers control destinations, the gateway can become an SSRF proxy.
 
-Nguồn rủi ro:
+Risk sources:
 
-- URL trong query/body/header.
-- Callback URL hoặc webhook destination.
-- Dynamic service discovery không giới hạn.
-- Header Host hoặc authority được chuyển tiếp sai.
-- Request transformation chọn upstream theo dữ liệu không tin cậy.
-- Plugin hoặc custom authorizer gọi URL do request điều khiển.
-- Redirect từ upstream tới địa chỉ nội bộ.
+- URLs inside queries/bodies/headers.
+- Callback URLs or webhook destinations.
+- Unrestricted dynamic service discovery.
+- Improperly forwarded `Host` or `:authority` headers.
+- Request transformations choosing upstreams from untrusted input.
+- Plugins or custom authorizers calling request-controlled URLs.
+- Redirects from upstreams to internal addresses.
 
-Biện pháp:
+Controls:
 
-- Upstream host/port/scheme lấy từ registry hoặc cấu hình allowlist.
-- Không cho caller đặt backend URL.
-- Chặn loopback, link-local, metadata endpoint và private ranges không được phép trong tính năng fetch URL.
-- Xác minh DNS resolution và xử lý DNS rebinding theo kiến trúc.
-- Kiểm tra redirect và giới hạn số lần follow.
-- Egress firewall chỉ cho phép gateway gọi đích cần thiết.
-- Không gửi credential tới host không tin cậy.
-- Tách quyền plugin/integration và giới hạn outbound network.
+- Retrieve upstream hosts/ports/schemes from registries or allowlist configurations.
+- Never let callers set backend URLs.
+- Block loopback, link-local, metadata endpoints, and unpermitted private ranges in URL-fetch features.
+- Verify DNS resolution and handle DNS rebinding per architecture.
+- Validate redirects and cap redirect follows.
+- Egress firewalls permit gateways to call only required destinations.
+- Never send credentials to untrusted hosts.
+- Isolate plugin/integration permissions and limit outbound networking.
 
-Nếu sản phẩm có chức năng proxy URL do khách hàng đăng ký, cần quy trình onboarding và xác minh ownership endpoint, allowlist, egress isolation và kiểm tra lại khi DNS hoặc certificate thay đổi.
+If a product proxies customer-registered URLs, implement onboarding and endpoint ownership verification, allowlists, egress isolation, and re-validation when DNS or certificates change.
 
-## 10. WAF, DDoS và abuse protection
+## 10. WAF, DDoS, and abuse protection
 
-WAF giúp phát hiện hoặc chặn một số mẫu request độc hại tại edge, nhưng không thay thế authorization, validation hoặc bảo vệ backend.
+WAFs help detect or block malicious request patterns at the edge, yet do not replace authorization, validation, or backend hardening.
 
-### 10.1. WAF policy
+### 10.1. WAF policies
 
-- Bật managed rule set phù hợp với loại API.
-- Chọn detection/block mode qua quy trình kiểm thử.
-- Tune false positive bằng exception hẹp theo route và rule.
-- Không tắt toàn bộ rule set để sửa một lỗi.
-- Rà soát body inspection size và content type.
-- Bảo vệ API upload và endpoint có payload lớn riêng.
-- Theo dõi rule version và thay đổi policy.
-- Kiểm tra WAF có inspect request sau khi normalize hay không.
+- Enable managed rule sets suited to the API type.
+- Transition detection/block modes via a testing process.
+- Tune false positives using narrow per-route and per-rule exceptions.
+- Never disable an entire rule set to resolve a single error.
+- Review body inspection size limits and content types.
+- Protect upload APIs and large-payload endpoints separately.
+- Track rule versions and policy changes.
+- Verify whether the WAF inspects requests post-normalization.
 
-### 10.2. DDoS và rate limiting
+### 10.2. DDoS and rate limiting
 
-Rate limiting nên áp dụng nhiều chiều:
+Apply rate limiting across multiple dimensions:
 
 - IP/network source.
-- Authenticated principal hoặc client ID.
+- Authenticated principal or client ID.
 - API key/product.
 - Tenant.
-- Route và method.
+- Route and method.
 - Concurrent requests.
-- Request cost hoặc payload size.
-- Burst và sustained rate.
+- Request cost or payload size.
+- Burst and sustained rates.
 
-Không chỉ giới hạn theo IP vì nhiều người dùng có thể chia sẻ NAT hoặc attacker phân tán nhiều nguồn. Với API public, kết hợp edge DDoS controls, gateway quota, backend concurrency limit và queueing phù hợp.
+Do not limit solely by IP since multiple users share NATs or attackers distribute across sources. For public APIs, combine edge DDoS controls, gateway quotas, backend concurrency limits, and appropriate queuing.
 
-### 10.3. Distributed rate limit
+### 10.3. Distributed rate limits
 
-Nếu gateway có nhiều instance/region, rate limit local có thể bị nhân theo số instance. Cần hiểu semantics của provider: quota có global, per-region, per-key hay eventual consistency. Đặt backend protection độc lập cho thao tác tốn tài nguyên hoặc có tác động tài chính.
+When a gateway spans multiple instances/regions, local rate limits can multiply by instance count. Understand provider semantics: whether quotas are global, per-region, per-key, or eventually consistent. Place independent backend protections around expensive or financially impactful operations.
 
-## 11. CORS và browser access
+## 11. CORS and browser access
 
-CORS quyết định browser JavaScript từ origin nào có thể đọc response cross-origin. CORS không phải authentication và không ngăn client ngoài browser gọi API.
+CORS dictates which browser JavaScript origins can read cross-origin responses. CORS is not authentication and does not stop non-browser clients from calling APIs.
 
-Nguyên tắc:
+Principles:
 
-- Allowlist origin cụ thể.
-- Không phản chiếu Origin tùy ý.
-- Không kết hợp wildcard origin với credentialed response.
-- Chỉ cho phép method và header cần thiết.
-- Kiểm soát preflight và cache duration.
-- Xác định rõ cookie credential và CSRF protection.
-- Không dùng CORS để thay thế authorization.
-- Kiểm tra origin theo môi trường và API version.
+- Allowlist specific origins.
+- Never reflect arbitrary `Origin` headers.
+- Never combine wildcard origins with credentialed responses.
+- Permit only required methods and headers.
+- Control preflight and cache durations.
+- Explicitly define cookie credentials and CSRF protections.
+- Never use CORS to replace authorization.
+- Verify origins per environment and API version.
 
-Nếu API chỉ dành cho server-to-server, không cần bật CORS rộng. Nếu dùng cookie cross-site, cần đánh giá SameSite, CSRF token và Origin validation.
+If an API is strictly server-to-server, do not enable broad CORS. If using cross-site cookies, evaluate `SameSite`, CSRF tokens, and `Origin` validation.
 
-## 12. Cache và dữ liệu nhạy cảm
+## 12. Caching and sensitive data
 
-Gateway cache có thể cải thiện hiệu năng nhưng dễ làm lộ dữ liệu nếu cache key không bao gồm ngữ cảnh cần thiết hoặc response riêng tư bị dùng chung.
+Gateway caching improves performance yet easily leaks data if cache keys omit necessary context or private responses are shared.
 
-Trước khi bật cache, xác định:
+Before enabling caching, determine:
 
-- Response có phụ thuộc user, tenant, role hoặc entitlement không.
-- Cache key bao gồm path, query, header nào.
-- Authorization có được kiểm tra trước cache lookup không.
-- Cache có tách private/public response không.
-- Vary và query normalization được xử lý thế nào.
-- Invalidation khi dữ liệu hoặc quyền thay đổi.
-- TTL và stale response policy.
-- Cache ở gateway, CDN, browser và backend.
+- Whether responses vary by user, tenant, role, or entitlement.
+- Which paths, queries, and headers compose cache keys.
+- Whether authorization is evaluated before cache lookup.
+- Whether caches separate private and public responses.
+- How `Vary` and query normalization behave.
+- How invalidation runs when data or permissions change.
+- TTLs and stale response policies.
+- Caching across gateway, CDN, browser, and backend layers.
 
-Không cache response chứa dữ liệu riêng tư hoặc token nếu chưa có thiết kế phân vùng và invalidation rõ ràng. Với endpoint authenticated, mặc định không cache cho đến khi chứng minh cache key và authorization behavior an toàn.
+Never cache responses holding private data or tokens without explicit partitioning and invalidation designs. For authenticated endpoints, default to no caching until cache keys and authorization order are proven safe.
 
-## 13. Request/response transformation
+## 13. Request/response transformations
 
-Gateway có thể thêm, xóa hoặc đổi header, query, body và status. Transformation là code hoặc policy thực thi trên mọi request đi qua route, nên cần review như logic ứng dụng.
+Gateways can add, strip, or rewrite headers, queries, bodies, and statuses. Transformations execute code or policies on every route request, requiring review like application logic.
 
-Rủi ro:
+Risks:
 
-- Xóa header xác thực hoặc thêm header identity sai.
-- Chuyển đổi body làm mất field security-critical.
-- Thay đổi content-type hoặc encoding.
-- Đưa dữ liệu không tin cậy vào template hoặc expression.
-- Log hoặc forward token.
-- Chọn upstream động.
-- Chuyển lỗi backend thành response thành công.
-- Làm sai CORS hoặc cache header.
-- Thay đổi path sau khi authorization đã được kiểm tra.
+- Stripping auth headers or injecting faulty identity headers.
+- Body transformations dropping security-critical fields.
+- Altering content types or encodings.
+- Passing untrusted data into templates or expressions.
+- Logging or forwarding tokens.
+- Dynamically selecting upstreams.
+- Turning backend errors into success responses.
+- Breaking CORS or cache headers.
+- Modifying paths after authorization has already been evaluated.
 
-Chỉ dùng transformation cần thiết, giữ cấu hình đơn giản và versioned. Mỗi thay đổi cần test request/response contract, security policy và behavior với malformed input.
+Use only needed transformations, keeping rules simple and versioned. Test every change against request/response contracts, security policies, and malformed inputs.
 
-## 14. Payload size, timeout và connection management
+## 14. Payload sizes, timeouts, and connection management
 
-Gateway là nơi phù hợp để áp dụng giới hạn tài nguyên sớm, nhưng các giới hạn cần khớp với backend và client contract.
+Gateways are appropriate places to enforce early resource caps, provided limits align with backend and client contracts.
 
-Kiểm soát gồm:
+Controls include:
 
-- Maximum request body và header size.
-- Maximum URL/path/query length.
-- Allowed content type và encoding.
-- Upload limit và streaming policy.
-- Connection timeout, upstream timeout và total request deadline.
-- Idle timeout và keep-alive.
-- Retry policy và retryable method/status.
-- Maximum concurrent connection/request.
-- Compression và decompression limits.
-- WebSocket/gRPC message size và idle policy.
+- Maximum request body and header sizes.
+- Maximum URL/path/query lengths.
+- Allowed content types and encodings.
+- Upload caps and streaming policies.
+- Connection timeouts, upstream timeouts, and total request deadlines.
+- Idle timeouts and keep-alives.
+- Retry policies and retryable methods/statuses.
+- Maximum concurrent connections/requests.
+- Compression and decompression limits.
+- WebSocket/gRPC message sizes and idle policies.
 
-Retry có thể nhân side effect nếu backend đã xử lý request nhưng gateway mất response. Chỉ retry thao tác idempotent hoặc có idempotency key và semantics rõ ràng. Không tự động retry mọi POST hoặc request thanh toán.
+Retries can duplicate side effects if the backend processed a request but the gateway lost the response. Retry only idempotent operations or requests with idempotency keys and clear semantics. Do not automatically retry every POST or payment request.
 
-## 15. API versioning, deprecation và shadow routes
+## 15. API versioning, deprecation, and shadow routes
 
-Version cũ có thể chứa policy yếu hơn hoặc backend đã ngừng được bảo trì. Gateway inventory cần liên kết version với owner, backend release và sunset date.
+Legacy versions may carry weaker policies or point to unmaintained backends. Gateway inventories must link versions to owners, backend releases, and sunset dates.
 
-Cần:
+Requirements:
 
-- Versioning contract rõ ràng.
-- Không để route legacy vô tình kế thừa auth policy yếu.
-- Kiểm tra version theo header, path hoặc media type nhất quán.
-- Theo dõi traffic theo version.
-- Công bố deprecation và sunset.
-- Thu hồi hostname, route, key và certificate cũ.
-- Xóa API specification hoặc documentation không còn hợp lệ.
-- Kiểm tra shadow API và route không được catalog.
+- Explicit versioning contracts.
+- Prevent legacy routes from inadvertently inheriting weak auth policies.
+- Inspect versions consistently across headers, paths, or media types.
+- Track traffic by version.
+- Announce deprecation and sunset timelines.
+- Revoke old hostnames, routes, keys, and certificates.
+- Remove outdated API specifications or documentation.
+- Hunt for shadow APIs and uncatalogued routes.
 
-Không giữ route chỉ vì chưa thấy traffic trong một khoảng ngắn. Đối chiếu owner, batch job, partner contract và lịch sử sử dụng trước khi decommission.
+Do not keep routes alive merely because short-term traffic is observed or missed. Check owners, batch jobs, partner contracts, and historical usage before decommissioning.
 
-## 16. Developer portal và API specification
+## 16. Developer portals and API specifications
 
-Developer portal có thể công khai API catalog, schema, example, subscription và API key issuance. Một cấu hình portal sai có thể tiết lộ endpoint nội bộ hoặc tài liệu chứa sample secret.
+Developer portals publish API catalogs, schemas, examples, subscriptions, and API key issuance. A misconfigured portal can expose internal endpoints or docs containing sample secrets.
 
-Kiểm soát:
+Controls:
 
-- Phân loại API catalog public, partner và internal.
-- Kiểm soát role truy cập portal.
-- Không publish OpenAPI document chứa server URL, internal hostname hoặc secret.
-- Không dùng example credential thật.
-- Review API specification trước khi import/deploy.
-- Kiểm tra policy được sinh ra từ import.
-- Bảo vệ subscription, key issuance và app registration.
-- Rà soát API version đã deprecated.
-- Audit thay đổi catalog và product access.
+- Classify API catalogs into public, partner, and internal.
+- Restrict portal access roles.
+- Never publish OpenAPI documents containing internal server URLs, internal hostnames, or secrets.
+- Never use real sample credentials.
+- Review API specifications prior to import/deployment.
+- Inspect policies automatically generated from imports.
+- Protect subscriptions, key issuance, and app registrations.
+- Review deprecated API versions.
+- Audit catalog and product access changes.
 
-OpenAPI mô tả contract, không tự bảo đảm implementation thực thi đúng security scheme. Kiểm tra route thực tế và backend behavior, không chỉ dựa trên file spec.
+OpenAPI describes a contract; it does not guarantee implementations enforce security schemes properly. Verify actual live routes and backend behavior, not solely spec files.
 
-## 17. Control plane và cấu hình gateway
+## 17. Control plane and gateway configuration
 
-Control plane thường cho phép tạo gateway, listener, route, policy, certificate, integration, plugin và access role. Đây là tài sản có mức ảnh hưởng cao vì một thay đổi có thể mở rộng exposure trên nhiều API.
+The control plane typically allows creating gateways, listeners, routes, policies, certificates, integrations, plugins, and access roles. It is a high-impact asset because one change can widen exposure across many APIs.
 
-### 17.1. Identity và privileged access
+### 17.1. Identity and privileged access
 
-- Dùng SSO và MFA cho quản trị viên.
-- Tách role read-only, deploy, security policy và owner.
-- Giới hạn quyền tạo/sửa public listener.
-- Dùng just-in-time privilege khi nền tảng hỗ trợ.
-- Không dùng access key dài hạn của cá nhân trong pipeline.
-- Tách production và non-production account/project.
-- Audit console, API admin và role assignment.
-- Thu hồi quyền khi nhân sự hoặc workload thay đổi.
+- Require SSO and MFA for administrators.
+- Separate read-only, deploy, security policy, and owner roles.
+- Restrict permissions to create/edit public listeners.
+- Use just-in-time privileges where supported by the platform.
+- Never use personal long-lived access keys in pipelines.
+- Separate production and non-production accounts/projects.
+- Audit console, admin APIs, and role assignments.
+- Revoke permissions when personnel or workloads change.
 
-### 17.2. IaC và deployment pipeline
+### 17.2. IaC and deployment pipelines
 
-Quản lý gateway bằng Infrastructure as Code giúp review, version và rollback. Tuy nhiên, pipeline có quyền quá rộng có thể triển khai route công khai hoặc policy yếu.
+Managing gateways via Infrastructure as Code enables review, versioning, and rollbacks. However, over-privileged pipelines can deploy public routes or weak policies.
 
-Cần:
+Requirements:
 
-- Review thay đổi route, auth, network và upstream.
-- Scan cấu hình cho public exposure, wildcard route và insecure TLS.
-- Dùng pipeline identity có scope theo environment.
-- Bảo vệ state file và secret reference.
-- Yêu cầu approval cho thay đổi production nhạy cảm.
-- Dùng drift detection.
-- Có rollback và kiểm tra sau deploy.
-- Ghi deployment ID liên kết với route/config version.
+- Review changes to routes, auth, networking, and upstreams.
+- Scan configurations for public exposure, wildcard routes, and insecure TLS.
+- Scope pipeline identities by environment.
+- Protect state files and secret references.
+- Require approvals for sensitive production changes.
+- Enable drift detection.
+- Maintain rollbacks and post-deployment checks.
+- Record deployment IDs linked to route/config versions.
 
-Không để pipeline nhận config tùy ý từ pull request không tin cậy rồi thực thi với quyền production.
+Never let pipelines accept arbitrary configurations from untrusted pull requests and execute them with production privileges.
 
-### 17.3. Secret và certificate
+### 17.3. Secrets and certificates
 
-Gateway có thể giữ API key, OAuth client secret, private key, backend credential và certificate. Dùng secret manager/KMS/HSM phù hợp, hạn chế quyền đọc, xoay vòng và audit. Tránh đưa secret vào plain-text config, environment dump hoặc access log.
+Gateways may hold API keys, OAuth client secrets, private keys, backend credentials, and certificates. Use appropriate secret managers/KMS/HSMs, restrict read access, rotate, and audit. Avoid putting secrets into plaintext configs, environment dumps, or access logs.
 
-## 18. Logging, metrics và tracing
+## 18. Logging, metrics, and tracing
 
-Gateway nhìn thấy request ở biên nên có khả năng tạo telemetry có giá trị. Tuy nhiên, log toàn bộ request có thể làm lộ token, cookie, PII hoặc nội dung nghiệp vụ.
+Gateways see requests at the edge and produce valuable telemetry. However, logging full requests can leak tokens, cookies, PII, or business payloads.
 
-Nên ghi:
+Record:
 
-- Timestamp, request ID và trace ID.
-- Gateway, environment, route và API version.
-- Method, status code và latency.
+- Timestamps, request IDs, and trace IDs.
+- Gateway, environment, route, and API version.
+- Method, status code, and latency.
 - Upstream service reference.
-- Caller identity dạng an toàn, client ID hoặc principal reference.
-- Authorization decision và policy version.
+- Safe caller identity, client ID, or principal reference.
+- Authorization decision and policy version.
 - Rate-limit/WAF decision.
-- Payload size và retry count.
-- TLS/mTLS outcome ở mức cần thiết.
-- Correlation ID và deployment/config version.
+- Payload size and retry count.
+- TLS/mTLS outcomes at an appropriate level of detail.
+- Correlation IDs and deployment/config versions.
 
-Không ghi mặc định:
+Do not log by default:
 
-- Authorization header, bearer token, API key hoặc cookie.
-- Password, client secret, private key.
-- Body đầy đủ chứa dữ liệu cá nhân hoặc bí mật.
-- Signed URL và callback credential.
-- Header identity nhạy cảm.
-- Query parameter có thể chứa token.
+- `Authorization` headers, bearer tokens, API keys, or cookies.
+- Passwords, client secrets, private keys.
+- Full bodies containing personal data or secrets.
+- Signed URLs and callback credentials.
+- Sensitive identity headers.
+- Query parameters that may contain tokens.
 
-Dùng masking, sampling, access control và retention. Log cần có cấu trúc để chống log injection; giá trị do client gửi cần được giới hạn độ dài và chuẩn hóa ký tự điều khiển.
+Apply masking, sampling, access controls, and retention. Structure logs to prevent log injection; bound lengths and sanitize control characters in client-supplied values.
 
 ## 19. Cloud-specific integrations
 
-Mỗi cloud provider có tên sản phẩm và semantics riêng. Dù dùng dịch vụ quản lý hay gateway tự vận hành, cần rà soát các điểm sau:
+Each cloud provider uses specific product names and semantics. Whether using a managed service or self-operated gateway, review:
 
-- API Gateway service và stage/deployment.
-- Application Load Balancer hoặc network load balancer.
-- WAF association và DDoS protection.
-- PrivateLink/VPC Link/private integration.
-- Serverless function invocation permission.
-- IAM role của gateway và integration.
-- Resource policy, endpoint policy và security group.
-- Cloud DNS, custom domain và certificate manager.
-- Cloud logging, metrics và audit trail.
-- Cross-account/project integration.
+- API Gateway services and stages/deployments.
+- Application Load Balancers or network load balancers.
+- WAF associations and DDoS protections.
+- PrivateLink/VPC Link/private integrations.
+- Serverless function invocation permissions.
+- IAM roles for the gateway and integrations.
+- Resource policies, endpoint policies, and security groups.
+- Cloud DNS, custom domains, and certificate managers.
+- Cloud logging, metrics, and audit trails.
+- Cross-account/project integrations.
 
-Không cấp quyền invoke function hoặc truy cập backend rộng chỉ vì gateway cần gọi một integration. Gắn resource permission với đúng gateway identity, stage hoặc resource ARN theo mô hình provider. Kiểm tra policy cross-account và private endpoint.
+Do not grant broad function invocation or backend access permissions just because the gateway calls one integration. Bind resource permissions to the exact gateway identity, stage, or resource ARN per provider model. Inspect cross-account and private endpoint policies.
 
-## 20. WebSocket, gRPC và API dạng khác
+## 20. WebSocket, gRPC, and alternative API types
 
-Không phải mọi API đều là HTTP request/response đơn giản. WebSocket, gRPC, GraphQL và streaming endpoint có semantics riêng.
+Not all APIs are simple HTTP request/response flows. WebSocket, gRPC, GraphQL, and streaming endpoints carry distinct semantics.
 
 ### 20.1. WebSocket
 
-- Xác thực ở handshake và kiểm tra origin nếu browser client.
-- Xác minh authorization cho từng channel/action, không chỉ lúc kết nối.
-- Giới hạn connection count, message size và idle time.
-- Có cơ chế revoke session và đóng connection khi quyền thay đổi.
-- Không tin message type hoặc tenant field do client gửi.
-- Kiểm soát ping/pong và reconnect storm.
+- Authenticate at handshake and check origin for browser clients.
+- Verify authorization per channel/action, not just at connection time.
+- Cap connection counts, message sizes, and idle times.
+- Support session revocation and closing connections when permissions change.
+- Never trust client-supplied message types or tenant fields.
+- Control ping/pong and reconnect storms.
 
 ### 20.2. gRPC
 
-- Dùng TLS/mTLS và xác thực metadata.
-- Kiểm tra service/method authorization.
-- Giới hạn message size, deadline và concurrent streams.
-- Xác minh HTTP/2 behavior qua proxy chain.
-- Không log metadata chứa token.
-- Kiểm tra reflection endpoint và chỉ expose khi cần.
+- Enforce TLS/mTLS and validate metadata.
+- Check service/method authorization.
+- Cap message sizes, deadlines, and concurrent streams.
+- Verify HTTP/2 behavior across the proxy chain.
+- Never log metadata containing tokens.
+- Inspect reflection endpoints and expose only when needed.
 
 ### 20.3. GraphQL
 
-- Giới hạn query depth, complexity, aliases và batch size.
-- Kiểm tra authorization ở resolver/resource.
-- Tắt introspection public nếu policy yêu cầu, nhưng không xem đó là kiểm soát authorization.
-- Giới hạn persisted query hoặc operation allowlist khi phù hợp.
-- Bảo vệ field-level access và tránh resolver tạo N+1 hoặc fan-out không giới hạn.
+- Cap query depth, complexity, aliases, and batch sizes.
+- Enforce authorization in resolvers/resources.
+- Disable public introspection if required by policy, though never treat it as authorization.
+- Limit persisted queries or operation allowlists where appropriate.
+- Protect field-level access and avoid resolvers triggering unbounded N+1 or fan-out queries.
 
-## 21. Kiểm thử API gateway trong phạm vi được duyệt
+## 21. Testing API gateways within approved scope
 
-Kiểm thử sử dụng API, hostname, client identity, token và dữ liệu thử nghiệm được cấp. Không fuzz hoặc gửi tải tới API production, partner hoặc tenant khác khi chưa có phạm vi riêng.
+Testing uses authorized APIs, hostnames, client identities, tokens, and test data. Never fuzz or send load to production, partner, or other-tenant APIs without explicit scope.
 
-### 21.1. Inventory và route exposure
+### 21.1. Inventory and route exposure
 
-- Liệt kê hostname, listener, route, method, stage và backend.
-- Kiểm tra route wildcard và fallback.
-- Xác minh route debug/admin không public.
-- Kiểm tra backend origin không thể bypass gateway.
-- Đối chiếu API catalog với traffic và cloud inventory.
-- Kiểm tra API version cũ và route không còn owner.
+- List hostnames, listeners, routes, methods, stages, and backends.
+- Inspect wildcard and fallback routes.
+- Verify debug/admin routes are not public.
+- Confirm backend origins cannot bypass the gateway.
+- Reconcile API catalogs with traffic and cloud inventories.
+- Inspect legacy API versions and unowned routes.
 
-### 21.2. Authentication và authorization
+### 21.2. Authentication and authorization
 
-- Token sai signature, issuer, audience hoặc thời hạn phải bị từ chối.
-- Kiểm tra unknown kid và key rotation behavior.
-- Token hợp lệ nhưng thiếu scope phải bị từ chối.
-- API key không được cấp quyền người dùng ngoài contract.
-- mTLS certificate sai hoặc hết hạn phải bị từ chối.
-- Thay tenant/resource ID không được truy cập dữ liệu ngoài quyền.
-- Header identity do client gửi không được backend tin.
-- Backend phải từ chối request trực tiếp ngoài gateway trust boundary.
+- Tokens with bad signatures, issuers, audiences, or expirations must be rejected.
+- Test unknown `kid` values and key rotation behavior.
+- Valid tokens missing scopes must be rejected.
+- API keys must not grant user permissions beyond contract.
+- Invalid or expired mTLS certificates must be rejected.
+- Modifying tenant/resource IDs must not return out-of-privilege data.
+- Client-supplied identity headers must not be trusted by backends.
+- Backends must reject direct requests outside the gateway trust boundary.
 
-### 21.3. Request parsing và transformation
+### 21.3. Request parsing and transformations
 
-- Kiểm tra path encoding, dot segment, duplicate slash và trailing slash.
-- Kiểm tra duplicate Host, Authorization và framing header theo test harness được phê duyệt.
-- Xác minh request smuggling protection trên proxy chain.
-- Kiểm tra content-type, body size và header size.
-- Xác minh transformation không bỏ mất auth/tenant field.
-- Kiểm tra redirect và dynamic upstream không tạo SSRF.
-- Xác minh response header và CORS policy đúng contract.
+- Check path encoding, dot segments, duplicate slashes, and trailing slashes.
+- Test duplicate `Host`, `Authorization`, and framing headers in approved test harnesses.
+- Verify request smuggling protections across the proxy chain.
+- Check content types, body sizes, and header sizes.
+- Confirm transformations do not strip auth/tenant fields.
+- Verify redirects and dynamic upstreams do not introduce SSRF.
+- Verify response headers and CORS policies match contracts.
 
-### 21.4. Abuse protection và cache
+### 21.4. Abuse protections and caching
 
-- Kiểm tra rate limit theo IP, principal, tenant và route.
-- Xác minh quota phân tán theo semantics provider.
-- Kiểm tra concurrent request và backend timeout.
-- Kiểm tra retry không lặp side effect.
-- Xác minh cache không trả response user A cho user B.
-- Kiểm tra WAF rule và exception theo route.
-- Kiểm tra request body lớn, compression và streaming limit.
+- Test rate limits by IP, principal, tenant, and route.
+- Verify distributed quotas per provider semantics.
+- Test concurrent requests and backend timeouts.
+- Verify retries do not duplicate side effects.
+- Confirm caches never serve user A's responses to user B.
+- Check WAF rules and per-route exceptions.
+- Test large request bodies, compression, and streaming limits.
 
-### 21.5. Control plane và observability
+### 21.5. Control plane and observability
 
-- Xác minh role không được phép không thể sửa route hoặc policy.
-- Kiểm tra pipeline chỉ deploy đúng environment.
-- Xác minh thay đổi production có approval và audit.
-- Kiểm tra secret không xuất hiện trong config export hoặc log.
-- Xác minh diagnostic và management API không public.
-- Kiểm tra deployment rollback và drift detection.
-- Xác minh log không chứa token, cookie hoặc payload nhạy cảm.
+- Verify unauthorized roles cannot modify routes or policies.
+- Confirm pipelines deploy only to the intended environment.
+- Confirm production changes require approvals and auditing.
+- Ensure secrets do not appear in config exports or logs.
+- Confirm diagnostic and management APIs are not public.
+- Test deployment rollbacks and drift detection.
+- Verify logs contain no tokens, cookies, or sensitive payloads.
 
-### 21.6. Điều kiện dừng
+### 21.6. Stop conditions
 
-Dừng kiểm thử nếu request tới backend, API, tenant hoặc hostname ngoài scope; phát hiện dữ liệu thật; tạo side effect nghiệp vụ; gây tăng tải hoặc lỗi đáng kể; hoặc làm thay đổi cấu hình production ngoài kế hoạch. Lưu request ID, route, environment, thời điểm và kết quả; không lưu token hoặc secret. Báo đầu mối theo Rules of Engagement.
+Stop testing if requests hit out-of-scope backends, APIs, tenants, or hostnames; uncover real data; trigger business side effects; cause significant load or errors; or cause unplanned production configuration changes. Record request ID, route, environment, timestamp, and outcome; never record tokens or secrets. Report to contacts per Rules of Engagement.
 
-## 22. Ví dụ: public API gateway cho ứng dụng đặt hàng
+## 22. Example: public API gateway for an ordering app
 
-Một ứng dụng mobile gọi API gateway public. Gateway xác thực access token từ identity provider, giới hạn lưu lượng theo client và route, rồi chuyển request tới order service qua private integration. Order service kiểm tra quyền trên từng order và lưu dữ liệu.
+A mobile app calls a public API gateway. The gateway validates access tokens from an identity provider, rate-limits per client and route, and forwards requests to an order service via private integration. The order service enforces per-order permissions and stores data.
 
-| Thành phần | Thiết kế | Kiểm soát |
+| Component | Design | Controls |
 |---|---|---|
-| Public listener | HTTPS custom domain | TLS certificate, WAF và DDoS protection |
-| Authentication | OAuth access token | Issuer, audience, signature, expiry và key rotation |
-| Gateway authorization | Scope orders.read/orders.write | Method và route policy |
-| Client quota | Per-client và per-route | Burst, sustained rate và concurrency |
-| Upstream | Private integration tới order service | Backend không public, gateway identity riêng |
-| Backend authorization | Principal + tenant + order owner | Kiểm tra object-level permission |
-| Header propagation | Gateway tạo identity context | Xóa header giả mạo từ client, backend chỉ tin gateway |
-| Cache | Không cache response cá nhân mặc định | Private data isolation |
-| Logging | Request ID, route, status, latency | Mask token, cookie và PII |
-| Control plane | IaC pipeline | Review, approval, least-privilege role và drift detection |
+| Public listener | HTTPS custom domain | TLS certificate, WAF, and DDoS protection |
+| Authentication | OAuth access token | Issuer, audience, signature, expiry, and key rotation |
+| Gateway authorization | Scopes `orders.read`/`orders.write` | Method and route policies |
+| Client quotas | Per-client and per-route | Burst, sustained rate, and concurrency |
+| Upstream | Private integration to order service | Backend not public, dedicated gateway identity |
+| Backend authorization | Principal + tenant + order owner | Object-level permission checks |
+| Header propagation | Gateway generates identity context | Strip spoofed client headers; backend trusts only gateway |
+| Caching | Do not cache personal responses by default | Private data isolation |
+| Logging | Request ID, route, status, latency | Mask tokens, cookies, and PII |
+| Control plane | IaC pipeline | Reviews, approvals, least-privilege roles, and drift detection |
 
-Luồng xử lý:
+Processing flow:
 
-1. Client kết nối qua HTTPS và gửi access token.
-2. WAF và edge protection kiểm tra request ở lớp perimeter.
-3. Gateway xác minh token và áp route/method policy.
-4. Gateway xóa các header identity do client tự gửi và tạo context đã xác minh.
-5. Gateway chuyển request qua private integration tới order service.
-6. Order service xác minh context và kiểm tra quyền trên order cùng tenant.
-7. Service thực hiện thao tác idempotent phù hợp và trả response.
-8. Gateway ghi telemetry đã masking và trả kết quả cho client.
+1. Client connects over HTTPS and presents an access token.
+2. WAF and edge protections inspect the request at the perimeter.
+3. Gateway validates the token and enforces route/method policies.
+4. Gateway strips client-supplied identity headers and builds a verified context.
+5. Gateway forwards the request via private integration to the order service.
+6. Order service validates the context and enforces order and tenant permissions.
+7. Service executes appropriate idempotent operations and returns a response.
+8. Gateway records masked telemetry and returns the result to the client.
 
-Nếu gateway policy bị lỗi hoặc token thiếu scope, request phải bị từ chối trước khi tới backend. Nếu backend được gọi trực tiếp từ mạng khác, backend vẫn phải xác thực caller và authorization độc lập.
+If gateway policies fail or the token lacks scopes, the request must be denied before reaching the backend. If the backend is called directly from another network, the backend must still independently authenticate callers and enforce authorization.
 
-## 23. Mẫu hồ sơ kiểm soát API gateway
+## 23. Sample API gateway control profile
 
-YAML sau minh họa một API gateway public với private upstream. Các giá trị cần thay bằng cấu hình và policy đã được xác minh.
+The YAML below illustrates a public API gateway with private upstreams. Replace values with verified configurations and policies.
 
 ~~~yaml
 api_gateway:
@@ -789,82 +789,82 @@ api_gateway:
     test_suite: api-gateway-security
 ~~~
 
-Các trường policy_defined cần được xác định theo SLO, throughput, business criticality và semantics của provider. Ví dụ không thay thế cho việc kiểm tra cấu hình thực tế, quyền IAM và đường kết nối backend.
+`policy_defined` fields must be specified according to SLOs, throughput, business criticality, and provider semantics. Examples do not replace inspecting actual configurations, IAM permissions, and backend connection paths.
 
-## 24. Chỉ số giám sát
+## 24. Monitoring metrics
 
-Gateway telemetry cần hỗ trợ phát hiện lạm dụng, cấu hình sai và thay đổi exposure.
+Gateway telemetry should support detecting abuse, misconfigurations, and exposure changes.
 
-| Chỉ số | Điều cần quan sát |
+| Metric | What to observe |
 |---|---|
-| Request volume by route | Lưu lượng theo hostname, route, method và client |
-| Authentication failure rate | Token sai, issuer/audience không hợp lệ, introspection failure |
-| Authorization denial rate | Request thiếu scope hoặc không có quyền trên resource |
-| Rate-limit events | Số request bị throttling theo principal/tenant/route |
-| WAF block/challenge rate | Mẫu request bị phát hiện và thay đổi bất thường |
-| Upstream latency/error | Độ trễ và lỗi theo backend |
-| 4xx/5xx distribution | Tỷ lệ lỗi theo route và version |
-| Unknown route attempts | Request tới path hoặc method không được đăng ký |
-| Public backend exposure | Backend listener hoặc origin có thể truy cập trực tiếp |
-| Certificate expiry/rotation | Chứng thư sắp hết hạn hoặc rotation thất bại |
-| Config drift | Khác biệt giữa cấu hình triển khai và trạng thái thực tế |
-| Admin changes | Thay đổi route, policy, secret, certificate và role |
-| Sensitive logging findings | Token, cookie, PII hoặc body xuất hiện trong log |
-| API version traffic | Traffic còn dùng version deprecated |
+| Request volume by route | Traffic by hostname, route, method, and client |
+| Authentication failure rate | Invalid tokens, invalid issuer/audience, introspection failures |
+| Authorization denial rate | Requests missing scopes or lacking resource permissions |
+| Rate-limit events | Requests throttled by principal/tenant/route |
+| WAF block/challenge rate | Detected request patterns and abnormal spikes |
+| Upstream latency/errors | Latency and failures per backend |
+| 4xx/5xx distribution | Error ratios by route and version |
+| Unknown route attempts | Requests to unregistered paths or methods |
+| Public backend exposure | Backend listeners or origins directly reachable |
+| Certificate expiry/rotation | Expiring certificates or failed rotations |
+| Config drift | Divergence between deployed configurations and actual state |
+| Admin changes | Modifications to routes, policies, secrets, certificates, and roles |
+| Sensitive logging findings | Tokens, cookies, PII, or bodies appearing in logs |
+| API version traffic | Traffic still hitting deprecated versions |
 
-Xây dựng baseline theo route, client, tenant, region và thời gian. Một đợt release hoặc partner onboarding có thể làm thay đổi traffic; đối chiếu change record trước khi kết luận có tấn công.
+Establish baselines by route, client, tenant, region, and time. Releases or partner onboarding can shift traffic; check change records before concluding an attack is underway.
 
-## 25. Sai lầm thường gặp
+## 25. Common mistakes
 
-**Tin gateway là lớp authorization duy nhất.** Backend có thể bị gọi trực tiếp hoặc request đi qua đường khác. Giữ authorization ở backend và bảo vệ origin.
+**Trusting the gateway as the sole authorization layer.** Backends may be callable directly or traffic may arrive via other paths. Keep authorization in backends and protect origins.
 
-**Chỉ decode JWT mà không xác minh chữ ký.** Claim có thể bị giả mạo. Kiểm tra issuer, audience, thời hạn, thuật toán và key.
+**Decoding JWTs without verifying signatures.** Claims can be forged. Validate issuer, audience, expiration, algorithms, and keys.
 
-**Dùng API key như danh tính người dùng.** Key thường nhận diện ứng dụng và quota, không chứng minh user có quyền trên resource.
+**Using API keys as user identities.** Keys typically identify applications and quotas, not user rights on resources.
 
-**Tin header identity do client gửi.** Header có thể bị giả mạo. Xóa header đầu vào, tạo context đã xác minh và khóa đường gọi backend.
+**Trusting client-supplied identity headers.** Headers can be spoofed. Strip incoming headers, generate verified contexts, and lock down backend calling paths.
 
-**Cho caller chọn upstream URL.** Gateway có thể trở thành SSRF proxy. Dùng upstream registry/allowlist và egress control.
+**Letting callers choose upstream URLs.** The gateway can become an SSRF proxy. Use upstream registries/allowlists and egress controls.
 
-**Dùng wildcard route quá rộng.** Route mới hoặc debug endpoint có thể bị expose ngoài ý muốn. Review route precedence và method allowlist.
+**Using overly broad wildcard routes.** New routes or debug endpoints may be exposed unintentionally. Review route precedence and method allowlists.
 
-**Chỉ dùng private network để xác thực.** Workload nội bộ có thể bị compromise. Kết hợp network segmentation với workload identity và authorization.
+**Using only private networks for authentication.** Internal workloads can be compromised. Pair network segmentation with workload identities and authorization.
 
-**Bỏ qua path normalization và duplicate header.** Gateway/WAF/backend có thể diễn giải request khác nhau. Chuẩn hóa hoặc từ chối request mơ hồ.
+**Ignoring path normalization and duplicate headers.** Gateways/WAFs/backends can parse requests differently. Normalize or reject ambiguous requests.
 
-**Bật cache cho mọi GET.** GET có thể trả dữ liệu theo user hoặc tenant. Xác minh cache key, authorization order và invalidation.
+**Enabling caching on all GET requests.** GETs can return user- or tenant-specific data. Verify cache keys, authorization order, and invalidation.
 
-**Dùng CORS như authentication.** CORS chỉ điều khiển browser response access. API vẫn cần authentication và authorization.
+**Using CORS as authentication.** CORS only governs browser response access. APIs still require authentication and authorization.
 
-**Retry mọi request.** Retry POST hoặc thao tác không idempotent có thể tạo side effect trùng. Xác định retry semantics và idempotency.
+**Retrying all requests.** Retrying POSTs or non-idempotent operations can duplicate side effects. Define retry semantics and idempotency.
 
-**Expose diagnostic hoặc management API.** Endpoint có thể tiết lộ topology hoặc cho phép thay đổi cấu hình. Tách listener và giới hạn identity.
+**Exposing diagnostic or management APIs.** Endpoints can reveal topology or allow configuration changes. Separate listeners and restrict identities.
 
-**Bảo vệ data plane nhưng bỏ quên control plane.** Quyền deploy có thể mở public route hoặc đổi auth policy. Bảo vệ IAM, pipeline, IaC và audit.
+**Protecting the data plane while neglecting the control plane.** Deployment rights can open public routes or alter auth policies. Protect IAM, pipelines, IaC, and auditing.
 
-**Chỉ dựa vào OpenAPI spec.** Spec có thể không phản ánh route thật hoặc policy runtime. Đối chiếu deployed configuration và backend behavior.
+**Relying solely on OpenAPI specs.** Specs may not reflect real routes or runtime policies. Reconcile against deployed configurations and backend behavior.
 
-## 26. Quy trình rà soát API gateway
+## 26. API gateway review workflow
 
-Một vòng rà soát có thể thực hiện theo trình tự:
+A review cycle can proceed in this sequence:
 
-1. Liệt kê gateway, listener, hostname, stage, API product, version và owner.
-2. Thu thập route, method, upstream, integration, transformation và deployment version.
-3. Phân loại public, partner, internal, service-to-service, admin và diagnostic exposure.
-4. Kiểm tra backend origin, private integration, DNS và đường bypass gateway.
-5. Rà soát JWT/OAuth/API key/mTLS, issuer, audience, scope, key rotation và revoke.
-6. Xác minh tenant identity, header propagation và object-level authorization ở backend.
-7. Kiểm tra route wildcard, path normalization, duplicate header, request framing và protocol translation.
-8. Rà soát upstream allowlist, redirect, SSRF, egress policy và TLS validation.
-9. Kiểm tra WAF, DDoS, rate limit, quota, CORS, cache, payload size, timeout và retry.
-10. Rà soát control plane IAM, developer portal, secret, certificate, IaC pipeline và drift detection.
-11. Kiểm tra logging, masking, metrics, tracing, API version và shadow route.
-12. Thực hiện kiểm thử bằng client, token và backend thử nghiệm trong scope được duyệt.
-13. Ghi phát hiện, bằng chứng, Owner, mức ưu tiên và thời hạn khắc phục.
-14. Cập nhật attack surface inventory sau mỗi thay đổi route, exposure, identity hoặc upstream.
+1. List gateways, listeners, hostnames, stages, API products, versions, and owners.
+2. Gather routes, methods, upstreams, integrations, transformations, and deployment versions.
+3. Classify public, partner, internal, service-to-service, admin, and diagnostic exposure.
+4. Inspect backend origins, private integrations, DNS, and gateway bypass paths.
+5. Review JWT/OAuth/API keys/mTLS, issuers, audiences, scopes, key rotation, and revocation.
+6. Verify tenant identities, header propagation, and object-level authorization in backends.
+7. Inspect wildcard routes, path normalization, duplicate headers, request framing, and protocol translation.
+8. Review upstream allowlists, redirects, SSRF, egress policies, and TLS validation.
+9. Check WAF, DDoS, rate limits, quotas, CORS, caching, payload sizes, timeouts, and retries.
+10. Review control plane IAM, developer portals, secrets, certificates, IaC pipelines, and drift detection.
+11. Check logging, masking, metrics, tracing, API versions, and shadow routes.
+12. Execute scoped testing using authorized test clients, tokens, and backends.
+13. Document findings, evidence, owners, priorities, and remediation deadlines.
+14. Update the attack surface inventory after every route, exposure, identity, or upstream change.
 
-Mỗi gateway cần có owner, network exposure, listener, route inventory, upstream map, identity policy, authorization contract, control plane role, certificate/secret reference, WAF/rate policy, logging policy và evidence kiểm thử. Khi những thông tin này được duy trì, tổ chức có thể xác định API nào đang mở, ai có thể gọi, request được định tuyến tới đâu và ai có quyền thay đổi chính sách bảo vệ.
+Every gateway needs an owner, network exposure, listeners, route inventory, upstream map, identity policies, authorization contracts, control plane roles, certificate/secret references, WAF/rate policies, logging policies, and test evidence. Maintaining these records lets organizations determine which APIs are open, who can call them, where requests route, and who holds power to change protective policies.
 
-## Kết luận
+## Conclusion
 
-API gateway là điểm kiểm soát tập trung trong cloud nhưng cũng là một tài sản có mức ảnh hưởng cao. Bảo vệ gateway cần quản lý đồng thời data plane và control plane: kiểm kê route và upstream; giới hạn public exposure; xác minh token và client identity; phân quyền theo route, tenant và resource; bảo vệ TLS/mTLS; chuẩn hóa request; ngăn SSRF và parser disagreement; áp dụng WAF, rate limit, quota và cache policy phù hợp; đồng thời bảo vệ pipeline, secret và cấu hình quản trị. Backend vẫn phải kiểm tra quyền trên từng resource và không tin header có thể bị giả mạo. Khi gateway inventory được đối chiếu với cloud network, API catalog, IAM và telemetry, tổ chức có thể giảm route bypass, lộ backend, lạm dụng API và thay đổi cấu hình trái phép.
+An API gateway is a centralized control point in the cloud as well as a high-impact asset. Protecting a gateway requires governing both the data plane and the control plane: inventorying routes and upstreams; restricting public exposure; verifying tokens and client identities; authorizing by route, tenant, and resource; enforcing TLS/mTLS; normalizing requests; preventing SSRF and parser disagreements; applying appropriate WAF, rate limit, quota, and cache policies; and securing pipelines, secrets, and management configurations. Backends must still enforce per-resource permissions and distrust spoofable headers. Reconciling gateway inventories with cloud networks, API catalogs, IAM, and telemetry reduces route bypasses, backend exposure, API abuse, and unauthorized configuration changes.

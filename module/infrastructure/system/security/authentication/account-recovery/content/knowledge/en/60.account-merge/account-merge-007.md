@@ -1,45 +1,45 @@
 # Account merge audit
 
-## 1. Audit phải giải thích được điều gì sau một lần hợp nhất?
+## 1. What must audit explain after a merge?
 
-Hợp nhất tài khoản không chỉ chuyển một số bản ghi từ tài khoản này sang tài khoản khác. Nó có thể thay đổi định danh đang được sử dụng, quan hệ sở hữu dữ liệu, phương thức đăng nhập, phiên hoạt động và những đường dẫn mà người dùng có thể dùng để khôi phục quyền truy cập sau này.
+Account merging does more than move a few records from one account to another. It can alter active identifiers, data ownership relationships, login methods, active sessions, and the paths a user can later take to recover access.
 
-Trong account recovery, một lần merge còn có thể bắt đầu sau khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Khi có tranh chấp hay dấu hiệu chiếm đoạt tài khoản, hệ thống cần giải thích vì sao đã tin người yêu cầu và những gì thực sự xảy ra sau quyết định đó.
+In account recovery, a merge may also start after a user loses a password, MFA, passkey, or authentication device. When disputes or indicators of account takeover arise, the system needs to explain why it trusted the requester and what actually happened following that decision.
 
-**Account merge audit** là cơ chế ghi nhận có cấu trúc để trả lời:
+**Account merge audit** is a structured recording mechanism answering:
 
-- Ai yêu cầu, xác minh, phê duyệt và thực thi việc hợp nhất?
-- Tài khoản nguồn và đích là gì tại thời điểm đó?
-- Hướng hợp nhất, phạm vi dữ liệu và chính sách được áp dụng là gì?
-- Bằng chứng và sự chấp thuận nào hỗ trợ quyết định, với giới hạn nào?
-- Những thay đổi nào đã hoàn tất, thất bại, được thử lại hoặc cần xử lý bù?
-- Những phiên, token và quyền nào bị ảnh hưởng?
+- Who requested, verified, approved, and executed the merge?
+- What were the source and target accounts at that time?
+- What were the merge direction, data scope, and policy applied?
+- Which proofs and consents supported the decision, and under what limits?
+- Which changes succeeded, failed, were retried, or require compensation?
+- Which sessions, tokens, and privileges were affected?
 
-Audit hữu ích phải phân biệt được **ý định**, **quyết định** và **tác động thực tế**. Một dòng log “merge successful” được ghi ngay sau khi đưa job vào hàng đợi không đủ để chứng minh dữ liệu, quyền và phiên đã được xử lý xong.
+Useful audit must distinguish **intent**, **decision**, and **actual effects**. A log line saying "merge successful" written right after enqueuing a job is insufficient to prove data, privileges, and sessions finished processing.
 
-## 2. Phân biệt audit với log vận hành và bản sao dữ liệu
+## 2. Distinguishing audit from operational logs and data copies
 
-Các nguồn quan sát khác nhau phục vụ các mục tiêu khác nhau:
+Different observability sources serve different goals:
 
-| Nguồn | Mục tiêu chính | Giới hạn |
+| Source | Primary goal | Limitations |
 |---|---|---|
-| Audit nghiệp vụ | Chứng minh quá trình ra quyết định và thay đổi trên tài khoản | Không cần chứa toàn bộ dữ liệu người dùng |
-| Log vận hành | Chẩn đoán lỗi kỹ thuật, độ trễ, kết nối và xử lý job | Có thể bị lấy mẫu hoặc luân chuyển theo chu kỳ khác |
-| Distributed trace | Theo dõi một luồng gọi qua nhiều dịch vụ | Một trace hoàn tất không chứng minh mọi điều kiện nghiệp vụ đã đạt |
-| Backup hoặc snapshot | Hỗ trợ khôi phục dữ liệu theo thiết kế | Không thay lịch sử ai đã quyết định điều gì |
-| Báo cáo phân tích | Theo dõi xu hướng và số lượng tổng hợp | Có thể không đủ chi tiết để điều tra một trường hợp |
+| Business audit | Prove the decision-making process and account changes | Does not need to hold all user data |
+| Operational logs | Diagnose technical errors, latency, connectivity, and job execution | May be sampled or rotated on a different cycle |
+| Distributed trace | Track a call flow across multiple services | A completed trace does not prove all business conditions were met |
+| Backup or snapshot | Support data recovery by design | Does not replace history of who decided what |
+| Analytics reports | Track trends and aggregate counts | May lack sufficient detail to investigate a specific case |
 
-Audit không nên bị lấy mẫu tùy tiện như một số loại log vận hành. Nếu một sự kiện là bắt buộc để chứng minh một bước nhạy cảm, hệ thống phải có cách ghi nhận bền vững cho mỗi lần bước đó thực sự diễn ra.
+Audit must not be arbitrarily sampled like some operational logs. If an event is mandatory to prove a sensitive step, the system must have a way to durably record every time that step actually occurs.
 
-Ngược lại, không dùng yêu cầu audit làm lý do sao chép toàn bộ giấy tờ định danh, token recovery hay dữ liệu cá nhân vào một kho log chung. Giữ tham chiếu và những giá trị tối thiểu cần thiết thường phù hợp hơn việc tạo thêm một bản sao khó kiểm soát.
+Conversely, do not use audit requirements as a reason to copy full identity documents, recovery tokens, or personal data into a shared log store. Keeping references and minimal necessary values is usually better than creating another hard-to-control copy.
 
-## 3. Giữ danh tính nguồn và đích theo lịch sử
+## 3. Preserving historical source and target identities
 
-Một yêu cầu merge cần được ràng buộc với các định danh nội bộ ổn định, không chỉ với email hoặc tên hiển thị. Các thuộc tính có thể đổi và có thể không còn phản ánh đúng người hoặc tài khoản tại thời điểm xảy ra sự kiện.
+A merge request must be bound to stable internal identifiers, not solely to emails or display names. Attributes can change and may no longer accurately reflect the person or account at the time an event occurred.
 
-Ví dụ, A được hợp nhất vào B. Những sự kiện cũ do A tạo không nên bị viết lại thành “B đã thực hiện” chỉ vì B là tài khoản còn được sử dụng sau merge. Cách thể hiện phù hợp là giữ actor và đối tượng gốc, đồng thời thêm một sự kiện hoặc quan hệ lịch sử giải thích `A → B`.
+For example, A is merged into B. Past events created by A should not be rewritten as "performed by B" merely because B is the surviving account post-merge. Appropriate representation keeps the original actor and object, while adding a historical event or relationship explaining `A → B`.
 
-Một bản ghi liên kết có thể cho biết:
+A link record may state:
 
 ```text
 sourceAccountReference
@@ -50,42 +50,42 @@ relationshipType
 relationshipVersion
 ```
 
-Quan hệ này phục vụ truy vết, không tự trở thành quyền truy cập hoặc một cách đăng nhập thay thế. Việc một account reference cũ trỏ tới target không có nghĩa mọi phiên hoặc recovery token của source được phép truy cập target.
+This relationship serves traceability; it does not by itself become an access right or an alternate sign-in method. An old account reference pointing to target does not mean every session or recovery token of source is permitted to access target.
 
-Nếu sau đó B được hợp nhất vào C, audit cần giữ được hai thao tác riêng và thời điểm hiệu lực của từng quan hệ. Không chỉ lưu một ánh xạ hiện tại `A → C` rồi làm mất lịch sử `A → B → C`.
+If B is later merged into C, audit must preserve both distinct operations and the effective timestamp of each relationship. Do not store only a current mapping `A → C` and lose the `A → B → C` history.
 
-Các tham chiếu lịch sử và ánh xạ danh tính vẫn là dữ liệu nhạy cảm. Cần giới hạn quyền truy cập, thời hạn lưu giữ và cách giải quyết định danh theo chính sách dữ liệu của tổ chức. Không giữ mọi bản sao vô thời hạn chỉ vì chúng nằm trong hệ thống audit.
+Historical references and identity mappings remain sensitive data. Access permissions, retention periods, and identifier resolution rules must be restricted per organizational data policy. Do not keep every copy indefinitely merely because it sits in the audit system.
 
-## 4. Ghi lại căn cứ cho quyết định mà không ghi bí mật
+## 4. Recording grounds for decisions without recording secrets
 
-Một kết quả merge có thể được hỗ trợ bởi nhiều loại căn cứ:
+A merge outcome may be supported by multiple types of grounds:
 
-- Kết quả xác minh quyền đối với source và target.
-- Kết quả recovery nếu một phía trước đó không còn truy cập được.
-- Phân loại rủi ro và phiên bản chính sách eligibility.
-- Sự chấp thuận của người dùng cho hướng và phạm vi merge.
-- Quyết định của reviewer có thẩm quyền khi cần.
-- Kết quả kiểm tra quyền, trạng thái tài khoản và xung đột dữ liệu.
+- Verification results for authority over source and target.
+- Recovery results if one side was previously inaccessible.
+- Risk classification and eligibility policy version.
+- User consent for merge direction and scope.
+- Authorized reviewer decision when required.
+- Results of privilege, account state, and data conflict checks.
 
-Audit nên ghi **tham chiếu tới căn cứ**, kết quả có cấu trúc và phạm vi áp dụng. Không ghi mật khẩu, mã OTP, recovery code, cookie phiên, bearer token hoặc liên kết recovery còn hiệu lực.
+Audit should record **references to grounds**, structured outcomes, and applicable scope. Do not record passwords, OTP codes, recovery codes, session cookies, bearer tokens, or active recovery links.
 
-| Cần trả lời | Dữ liệu audit phù hợp | Dữ liệu nên tránh |
+| Question to answer | Appropriate audit data | Data to avoid |
 |---|---|---|
-| Đã xác minh tài khoản nào? | Account reference và verification reference | Mật khẩu hoặc OTP đã nhập |
-| Đã xác minh theo cách nào? | Loại phương thức, mức bảo đảm và thời điểm | Nội dung bí mật của yếu tố xác thực |
-| Người dùng đồng ý điều gì? | Consent reference, digest và phiên bản kế hoạch | Bản sao tùy tiện toàn bộ hồ sơ cá nhân |
-| Ai duyệt? | Reviewer reference, thẩm quyền và quyết định | Cookie hoặc token của reviewer |
-| Đã xử lý yếu tố nào? | Loại yếu tố, tham chiếu an toàn, kết quả thu hồi | Giá trị recovery code hoặc khóa bí mật |
+| Which account was verified? | Account reference and verification reference | Entered password or OTP |
+| How was it verified? | Method type, assurance level, and timestamp | Secret material of the authentication factor |
+| What did the user consent to? | Consent reference, digest, and plan version | Arbitrary copy of entire personal profile |
+| Who approved? | Reviewer reference, authority, and decision | Reviewer's cookie or token |
+| Which factors were handled? | Factor type, safe reference, revocation outcome | Recovery code values or secret keys |
 
-Hash một mã ngắn không tự làm mã đó an toàn để đưa vào log. Với không gian giá trị nhỏ như OTP, kẻ có log có thể thử các giá trị ứng viên. Tham chiếu do máy chủ tạo, không thể dùng như thông tin xác thực, thường rõ ràng hơn.
+Hashing a short code does not automatically make it safe to put in logs. With small value spaces like OTPs, anyone holding the log can brute-force candidate values. A server-generated reference that cannot be used as a credential is generally much clearer.
 
-Tương tự, hash trực tiếp email có thể bị đối chiếu bằng danh sách địa chỉ dự đoán. Nếu dùng định danh giả danh, cần thiết kế cơ chế và quyền giải tham chiếu phù hợp; không gọi dữ liệu là ẩn danh chỉ vì nó đã qua một hàm hash.
+Likewise, directly hashing an email can be matched against candidate address lists. If pseudonymous identifiers are used, design appropriate mechanisms and permissions for de-referencing; do not call data anonymous merely because it passed through a hash function.
 
-## 5. Actor và thẩm quyền tại thời điểm hành động
+## 5. Actors and authority at time of action
 
-Một luồng merge có thể có nhiều actor: người dùng, nhân viên hỗ trợ, reviewer, dịch vụ điều phối và các dịch vụ xử lý dữ liệu. Audit cần biểu diễn được sự khác biệt này.
+A merge flow may involve multiple actors: users, support staff, reviewers, orchestration services, and data-processing services. Audit must represent this distinction.
 
-Một sự kiện có thể mang:
+An event may carry:
 
 ```text
 actorType
@@ -98,42 +98,42 @@ authenticationContextReference
 authorizationDecisionReference
 ```
 
-Không dùng một chuỗi `performedBy=system` cho mọi bước chỉ vì job chạy trong backend. Dịch vụ có thể là tác nhân thực thi kỹ thuật, trong khi một người dùng hoặc reviewer là tác nhân đưa ra quyết định. Cần giữ quan hệ nhân quả giữa hai phía.
+Do not use a string `performedBy=system` for every step merely because jobs run in the backend. A service may be the technical execution actor, whereas a user or reviewer is the decision-making actor. The causal relationship between the two sides must be preserved.
 
-Nếu nhân viên hỗ trợ thao tác thay người dùng, sự kiện phải thể hiện đúng chế độ đại diện và căn cứ cho phép. Không ghi như thể người dùng trực tiếp đăng nhập và xác nhận khi điều đó không xảy ra.
+If support staff act on behalf of a user, the event must accurately reflect delegation mode and authorizing basis. Do not record it as if the user directly signed in and confirmed when that did not happen.
 
-Quyền tại thời điểm sự kiện có giá trị lịch sử. Nếu nhân viên bị thu hồi quyền sau đó, dữ liệu audit vẫn cần giải thích quyền đã được đánh giá thế nào ở thời điểm trước. Nhưng lưu một role cũ không cho phép dùng role đó để tiếp tục thực hiện công việc mới.
+Authority at event time has historical value. If staff later have privileges revoked, audit data must still explain how authority was evaluated at the earlier point. However, storing an old role does not permit using that role to keep performing new work.
 
-Nguồn actor phải là ngữ cảnh đã được máy chủ xác thực. Không chấp nhận một `actorId` do client tự gửi rồi ghi vào audit như danh tính đáng tin cậy.
+The actor source must be a server-authenticated context. Do not accept a client-supplied `actorId` and write it into audit as a trusted identity.
 
-## 6. Các sự kiện trong vòng đời merge
+## 6. Events in the merge lifecycle
 
-Tên sự kiện cần tương ứng với điều đã xảy ra, không gộp các giai đoạn khác nhau thành một trạng thái thành công chung.
+Event names must correspond to what actually occurred, rather than collapsing distinct stages into one generic success state.
 
-| Sự kiện minh họa | Ý nghĩa chính xác |
+| Illustrative event | Exact meaning |
 |---|---|
-| `MERGE_REQUESTED` | Máy chủ đã tiếp nhận một yêu cầu trong phạm vi được phép |
-| `MERGE_ELIGIBILITY_EVALUATED` | Đã đánh giá một cặp tài khoản và phạm vi theo chính sách |
-| `MERGE_CONSENT_RECORDED` | Đã ghi nhận chấp thuận cho kế hoạch cụ thể |
-| `MERGE_REVIEW_DECIDED` | Reviewer đã đưa ra quyết định có phạm vi |
-| `MERGE_COMMAND_ACCEPTED` | Lệnh đã được nhận và lưu bền vững để xử lý |
-| `MERGE_EXECUTION_STARTED` | Một lần xử lý lệnh đã bắt đầu |
-| `MERGE_COMPONENT_APPLIED` | Một nhóm thay đổi cụ thể đã hoàn tất tại nơi thực thi |
-| `MERGE_SECURITY_EFFECT_CONFIRMED` | Một tác động bảo mật bắt buộc đã được xác nhận |
-| `MERGE_EXECUTION_FAILED` | Có lỗi ở một lần thực thi, với phạm vi kết quả đã biết |
-| `MERGE_COMPENSATION_RECORDED` | Đã ghi nhận kết quả một bước xử lý bù cụ thể |
-| `MERGE_COMPLETED` | Đã đáp ứng tiêu chí hoàn tất của kế hoạch |
-| `MERGE_CANCELLED` | Đã hủy theo quy tắc, với tình trạng tác động được nêu rõ |
+| `MERGE_REQUESTED` | Server accepted a request within permitted scope |
+| `MERGE_ELIGIBILITY_EVALUATED` | Evaluated an account pair and scope against policy |
+| `MERGE_CONSENT_RECORDED` | Recorded consent for a specific plan |
+| `MERGE_REVIEW_DECIDED` | Reviewer rendered a scoped decision |
+| `MERGE_COMMAND_ACCEPTED` | Command received and durably stored for processing |
+| `MERGE_EXECUTION_STARTED` | An attempt to process the command began |
+| `MERGE_COMPONENT_APPLIED` | A specific group of changes completed at the executor |
+| `MERGE_SECURITY_EFFECT_CONFIRMED` | A mandatory security effect was confirmed |
+| `MERGE_EXECUTION_FAILED` | An error occurred during an execution attempt, with known outcome scope |
+| `MERGE_COMPENSATION_RECORDED` | Recorded outcome of a specific compensation step |
+| `MERGE_COMPLETED` | Plan completion criteria satisfied |
+| `MERGE_CANCELLED` | Cancelled per rules, with effect status explicitly stated |
 
-Không phải hệ thống nào cũng dùng đúng những tên này. Điều quan trọng là schema và ý nghĩa phải ổn định, được sử dụng nhất quán bởi producer và consumer.
+Not every system uses these exact names. What matters is that schemas and semantics stay stable and are used consistently by producers and consumers.
 
-Một sự kiện hủy không nên làm người đọc nghĩ chưa có gì thay đổi nếu một phần dữ liệu đã di chuyển. Sự kiện phải nêu trạng thái tác động và tham chiếu những bước đã hoàn tất hoặc còn cần xử lý.
+A cancellation event must not lead readers to think nothing changed if part of the data already moved. The event must state the effect status and reference steps already completed or still needing handling.
 
-Những yêu cầu bị từ chối cũng cần được ghi nhận ở mức phù hợp để phát hiện lạm dụng. Tuy nhiên, một người chưa có quyền trên source không nên nhận thông tin chi tiết rằng source tồn tại, có MFA hay thuộc một tenant cụ thể chỉ vì hệ thống đã tạo audit nội bộ.
+Rejected requests must also be recorded at an appropriate level to detect abuse. However, someone lacking authority over source should not receive details revealing whether source exists, has MFA, or belongs to a specific tenant merely because the system generated internal audit.
 
-## 7. Một schema sự kiện có thể truy vết
+## 7. A traceable event schema
 
-Ví dụ dưới đây dùng các định danh giả lập, không chứa bí mật xác thực:
+The example below uses synthetic identifiers and contains no authentication secrets:
 
 ```json
 {
@@ -169,55 +169,55 @@ Ví dụ dưới đây dùng các định danh giả lập, không chứa bí m�
 }
 ```
 
-`eventId` nhận diện một sự kiện logic. `commandId` nhận diện lệnh nghiệp vụ. `attemptId` phân biệt những lần thử xử lý lệnh. Một lệnh có thể tạo nhiều sự kiện hợp lệ, và một sự kiện có thể được truyền nhiều lần mà không có thêm thay đổi nghiệp vụ.
+`eventId` identifies one logical event. `commandId` identifies the business command. `attemptId` distinguishes attempts to process the command. One command may emit multiple valid events, and one event may be delivered multiple times without causing additional business changes.
 
-`causationEventId` giải thích sự kiện nào dẫn đến sự kiện này. `mergeOperationId` giúp tập hợp các sự kiện thuộc cùng quy trình. Các mã tương quan này không phải thông tin xác thực và không được dùng thay kiểm tra quyền khi mở hồ sơ.
+`causationEventId` explains which event led to this event. `mergeOperationId` helps group events belonging to the same workflow. These correlation IDs are not credentials and must not replace authorization checks when opening a case.
 
-`aggregateSequence` cần có phạm vi và cách cấp rõ ràng. Nếu do dịch vụ điều phối cấp, nó thể hiện thứ tự trong luồng điều phối, không tự chứng minh mọi dịch vụ đã thực hiện tác động theo đúng thứ tự đó.
+`aggregateSequence` needs an explicit scope and issuance method. If issued by the orchestration service, it reflects ordering within the orchestration flow, rather than proving every service executed effects in that exact order.
 
-`occurredAt` và `recordedAt` có thể khác nhau khi sự kiện được chuyển trễ. Đồng hồ giữa các dịch vụ có thể lệch, nên không chỉ dựa vào việc sắp xếp timestamp để kết luận nguyên nhân và kết quả. Cần phối hợp sequence, phiên bản và quan hệ nhân quả.
+`occurredAt` and `recordedAt` can differ when events are delivered late. Clocks across services can drift, so do not rely solely on sorting timestamps to infer cause and effect. Combine sequence, version, and causal relationships.
 
-## 8. Ràng buộc audit với đúng kế hoạch và chấp thuận
+## 8. Binding audit to the exact plan and consent
 
-Một reviewer có thể duyệt kế hoạch A → B chỉ chuyển dữ liệu cá nhân. Nếu job sau đó chuyển thêm membership doanh nghiệp, sự kiện “đã có reviewer approve” không đủ giải thích sự thay đổi đó.
+A reviewer may approve plan `A → B` transferring only personal data. If the job later transfers enterprise memberships as well, an event saying "reviewer approved" fails to explain that change.
 
-Audit cần liên kết các quyết định với:
+Audit must link decisions to:
 
-- Cặp source và target, cùng hướng merge.
-- Phạm vi dữ liệu và chính sách xử lý xung đột.
-- Phiên bản kế hoạch và digest của nội dung liên quan.
-- Những điều kiện bảo mật phải đạt trước thực thi.
-- Consent và approval còn áp dụng tại thời điểm sử dụng.
+- Source and target pair, along with merge direction.
+- Data scope and conflict-handling policy.
+- Plan version and digest of relevant contents.
+- Security conditions that must be met prior to execution.
+- Consent and approval still applicable at time of use.
 
-Digest phải được tính từ biểu diễn ổn định của những trường có ý nghĩa nghiệp vụ. Nếu thứ tự field hoặc cách biểu diễn làm thay đổi digest ngoài ý muốn, khó so sánh cùng một kế hoạch. Ngược lại, nếu bỏ quên trường quan trọng, hai kế hoạch khác tác động có thể được xem như giống nhau.
+The digest must be computed from a canonical representation of business-significant fields. If field ordering or serialization alters the digest unintentionally, comparing the same plan becomes difficult. Conversely, omitting an important field can make two plans with different impacts appear identical.
 
-Một digest chỉ hỗ trợ kiểm tra sự khớp nội dung. Nó không chứng minh người dùng thực sự đã xem nội dung, không chứng minh actor có quyền và không sửa được một kế hoạch sai. Các căn cứ này cần được ghi nhận theo cơ chế riêng.
+A digest only assists in checking content match. It does not prove the user actually viewed the content, does not prove the actor had authority, and cannot fix a flawed plan. Those grounds must be recorded via dedicated mechanisms.
 
-Khi kế hoạch thay đổi, các sự kiện phải thể hiện việc tạo phiên bản mới và quan hệ với phiên bản trước. Không sửa nội dung kế hoạch cũ rồi để mọi quyết định quá khứ tự trỏ sang phiên bản mới.
+When a plan changes, events must reflect creation of a new version and its link to the prior version. Do not mutate old plan contents and let all past decisions silently point to the new version.
 
-## 9. Ghi thay đổi và sự kiện bền vững cùng nhau
+## 9. Persisting changes and events durably together
 
-Một lỗi phổ biến là cập nhật dữ liệu trước, rồi gửi audit qua mạng sau. Nếu tiến trình dừng giữa hai bước, thay đổi đã xảy ra nhưng không có sự kiện tương ứng. Đảo thứ tự cũng có rủi ro: ghi “đã thay đổi” trước rồi transaction nghiệp vụ bị rollback.
+A common mistake is updating data first and then sending audit over the network afterward. If the process crashes between the two steps, the change occurred without a corresponding event. Reversing the order also carries risk: recording "changed" first and then having the business transaction roll back.
 
-Trong một ranh giới dữ liệu cục bộ, mẫu **transactional outbox** có thể phối hợp thay đổi nghiệp vụ và việc ghi sự kiện cần phát hành:
+Within a local data boundary, the **transactional outbox** pattern can coordinate business changes and writing events to be published:
 
 ```mermaid
 sequenceDiagram
     participant Worker as Merge worker
-    participant DB as Cơ sở dữ liệu cục bộ
+    participant DB as Local database
     participant Relay as Outbox relay
-    participant Audit as Kho audit
-    Worker->>DB: Bắt đầu transaction
-    Worker->>DB: Ghi thay đổi và kết quả bước
-    Worker->>DB: Thêm sự kiện vào outbox
+    participant Audit as Audit store
+    Worker->>DB: Begin transaction
+    Worker->>DB: Write changes and step outcome
+    Worker->>DB: Insert event into outbox
     Worker->>DB: Commit
-    Relay->>DB: Đọc sự kiện chưa được chuyển
-    Relay->>Audit: Gửi với eventId ổn định
-    Audit-->>Relay: Xác nhận đã lưu
-    Relay->>DB: Ghi nhận trạng thái chuyển
+    Relay->>DB: Read undelivered events
+    Relay->>Audit: Send with stable eventId
+    Audit-->>Relay: Confirm persisted
+    Relay->>DB: Record delivery status
 ```
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ```java
 StepResult applyProfileStep(MergeStepCommand command) {
@@ -242,154 +242,154 @@ StepResult applyProfileStep(MergeStepCommand command) {
 }
 ```
 
-Ví dụ này giả định thay đổi profile, kết quả bước và outbox dùng cùng ranh giới transaction. Cần thêm ràng buộc duy nhất hoặc cơ chế đồng thời tương ứng cho `stepKey`; chỉ đọc `previous` rồi ghi ở hai request song song là chưa đủ.
+This example assumes profile changes, step results, and outbox share the same transaction boundary. A unique constraint or corresponding concurrency mechanism for `stepKey` is also required; merely reading `previous` and writing across two parallel requests is insufficient.
 
-Outbox không tự tạo transaction toàn cục giữa mọi dịch vụ. Mỗi nơi thực hiện tác động cần có cách ghi nhận kết quả đáng tin cậy của chính mình. Với tác động bên ngoài không cùng transaction, có thể phải ghi ý định trước, dùng lệnh idempotent và xác nhận kết quả sau; audit phải phân biệt những giai đoạn đó.
+An outbox does not automatically create a global transaction across all services. Each place executing an effect must have its own reliable way to record outcomes. For external effects outside the same transaction, it may be necessary to record intent first, use idempotent commands, and confirm outcomes afterward; audit must distinguish those stages.
 
-## 10. Retry, bản tin trùng và kết quả chưa rõ
+## 10. Retries, duplicate messages, and unknown outcomes
 
-Hệ thống phân tán thường có retry do timeout, mất kết nối hoặc tiến trình khởi động lại. Một timeout không chứng minh thao tác thất bại: dịch vụ nhận có thể đã commit nhưng phản hồi chưa về.
+Distributed systems frequently see retries due to timeouts, dropped connections, or process restarts. A timeout does not prove the operation failed: the receiving service may have committed while the response was lost.
 
-Ba loại trùng cần được phân biệt:
+Three kinds of duplicates must be distinguished:
 
-1. **Request trùng:** người dùng hoặc client gửi lại cùng lệnh.
-2. **Thực thi trùng:** worker cố áp dụng lại cùng một bước.
-3. **Sự kiện trùng:** relay gửi lại cùng một sự kiện đã được kho audit lưu.
+1. **Duplicate request:** user or client resends the same command.
+2. **Duplicate execution:** worker attempts to apply the same step again.
+3. **Duplicate event:** relay resends the same event already stored by the audit store.
 
-Mỗi loại cần khóa hoặc định danh riêng. Dùng một `correlationId` chung cho tất cả không tự cung cấp idempotency.
+Each type needs its own key or identifier. Using one shared `correlationId` for everything does not automatically provide idempotency.
 
-Kho audit có thể khử trùng theo `eventId`. Nếu nhận cùng `eventId` nhưng payload khác, cần phát hiện xung đột thay vì âm thầm ghi đè. Producer nên phát hành lại cùng payload của sự kiện logic đã lưu, không tạo nội dung mới với định danh cũ.
+The audit store can deduplicate by `eventId`. If it receives the same `eventId` with a different payload, detect the conflict instead of silently overwriting. Producers should re-emit the exact payload of the stored logical event rather than generating new content under the old ID.
 
-Một retry đã nhận ra kết quả cũ không phải một lần thay đổi dữ liệu mới. Có thể ghi sự kiện quan sát retry riêng nếu cần, nhưng không phát lại một sự kiện “đã áp dụng” với eventId mới khiến báo cáo tưởng có thêm lần merge.
+A retry that recognizes a prior result is not a new data mutation. A separate retry-observation event may be recorded if needed, but do not emit another "applied" event with a new `eventId` that misleads reports into counting an extra merge.
 
-Khi chưa biết tác động đã xảy ra hay chưa, trạng thái nên thể hiện chưa xác định hoặc cần đối soát. Không vội ghi `FAILED_NO_CHANGE` chỉ vì có lỗi mạng. Sau khi xác minh, thêm sự kiện kết quả hoặc đính chính có liên kết với sự kiện trước.
+When it is unknown whether an effect occurred, status should indicate unknown or needing reconciliation. Do not rush to log `FAILED_NO_CHANGE` merely because of a network error. After verification, append an outcome or correction event linked to the prior event.
 
-## 11. Audit cho lỗi từng phần và xử lý bù
+## 11. Auditing partial failures and compensation
 
-Một kế hoạch có thể yêu cầu chuyển profile, hợp nhất dữ liệu hoạt động, tính lại quyền, thu hồi phiên và vô hiệu hóa token recovery cũ. Các bước có thể hoàn tất ở những thời điểm khác nhau.
+A plan may require transferring profiles, merging activity data, recomputing privileges, revoking sessions, and invalidating old recovery tokens. Steps may finish at different times.
 
-Ví dụ:
+For example:
 
-| Thành phần | Trạng thái quan sát được | Điều có thể kết luận |
+| Component | Observed state | What can be concluded |
 |---|---|---|
-| Profile | Đã áp dụng, có manifest | Thay đổi profile đã commit tại dịch vụ đó |
-| Dữ liệu hoạt động | Đang retry | Chưa đủ căn cứ để nói toàn bộ đã chuyển |
-| Quyền | Chưa bắt đầu | Chưa được coi kết quả quyền là hoàn tất |
-| Phiên source | Đã yêu cầu thu hồi | Chưa đồng nghĩa mọi điểm xác thực đã xác nhận thu hồi |
-| Token recovery cũ | Đã xác nhận vô hiệu | Bước tương ứng đã đạt tiêu chí xác nhận |
+| Profile | Applied, with manifest | Profile changes committed at that service |
+| Activity data | Retrying | Insufficient basis to say everything transferred |
+| Privileges | Not started | Cannot treat privilege outcomes as complete |
+| Source sessions | Revocation requested | Does not mean all verification points confirmed revocation |
+| Old recovery tokens | Confirmed invalidated | Corresponding step satisfied confirmation criteria |
 
-Một trạng thái tổng có thể là `PARTIALLY_APPLIED`, đi kèm kết quả từng thành phần và những giới hạn đang được áp dụng. Không dùng một cờ `success=false` để che mất việc dữ liệu đã thay đổi một phần.
+An overall status may be `PARTIALLY_APPLIED`, accompanied by per-component outcomes and active restrictions. Do not use a `success=false` flag to hide the fact that data changed partially.
 
-Nếu cần xử lý bù, audit ghi rõ lệnh bù nào được đưa ra, ai cho phép, phần nào đã thực hiện và phần nào không thể hoàn tác. Xử lý bù không nhất thiết khôi phục thế giới về đúng trạng thái trước merge: thông báo đã gửi, dữ liệu đã được xem hoặc sự kiện đã phát ra có thể không đảo ngược được.
+If compensation is required, audit records clearly which compensation commands were issued, who authorized them, which parts executed, and which parts cannot be undone. Compensation does not necessarily restore the world to the exact pre-merge state: sent notifications, viewed data, or emitted events may be irreversible.
 
-Không xóa các sự kiện của lần áp dụng đầu chỉ vì đã xử lý bù thành công. Lịch sử cần thể hiện cả thay đổi ban đầu và hành động khắc phục.
+Do not delete events from the initial application merely because compensation succeeded. History must reflect both the original change and the corrective action.
 
-## 12. Tiêu chí hoàn tất và tác động bảo mật
+## 12. Completion criteria and security effects
 
-Sự kiện `MERGE_COMPLETED` phải dựa trên tiêu chí được định nghĩa cho kế hoạch, không chỉ dựa trên việc worker chính đã chạy hết hàm.
+The `MERGE_COMPLETED` event must be based on criteria defined for the plan, not merely on the main worker returning from a function.
 
-Những điều kiện cần được xem xét gồm:
+Conditions to consider include:
 
-- Những thành phần dữ liệu bắt buộc đã có kết quả cuối phù hợp.
-- Định danh source được chuyển trạng thái và ánh xạ theo kế hoạch.
-- Quyền truy cập đã được tính lại hoặc giữ theo đúng chính sách.
-- Những phiên và thông tin xác thực bị ảnh hưởng đã được xử lý theo yêu cầu.
-- Những token recovery hoặc lệnh cũ có thể gây xung đột đã được vô hiệu hóa theo phạm vi.
-- Những sự kiện bắt buộc đã được ghi bền vững và không còn kết quả chưa rõ cần chặn hoàn tất.
+- Required data components have reached appropriate final outcomes.
+- Source identity transitioned state and mappings per plan.
+- Access privileges were recomputed or kept in compliance with policy.
+- Affected sessions and credentials were handled as required.
+- Conflicting legacy recovery tokens or commands were invalidated within scope.
+- Mandatory events were durably recorded and no unknown outcomes block completion.
 
-“Đã ghi bền vững” có thể là đã commit vào outbox đáng tin cậy hoặc đã đến kho audit theo contract của hệ thống. Cần nói rõ contract này; không mô tả sự kiện đã đến kho trung tâm nếu thực tế mới ở hàng đợi cục bộ.
+"Durably recorded" may mean committed to a reliable outbox or delivered to the audit store per the system's contract. Make this contract explicit; do not describe an event as having reached the central store if it is actually still in a local queue.
 
-Với thu hồi phiên, cần phân biệt gửi lệnh thu hồi và đạt mức hiệu lực được yêu cầu. Nếu kiến trúc có độ trễ lan truyền, trạng thái và điều kiện hoàn tất phải phản ánh giới hạn đó. Không tuyên bố mọi phiên trên mọi dịch vụ đã mất hiệu lực chỉ vì một API trả lời đã nhận yêu cầu.
+For session revocation, distinguish sending a revocation command from achieving the required level of enforcement. If the architecture has propagation delay, status and completion criteria must reflect that limit. Do not claim all sessions across all services are invalidated solely because an API acknowledged receiving the request.
 
-## 13. Chống sửa audit và giới hạn của cơ chế toàn vẹn
+## 13. Tamper resistance and limits of integrity mechanisms
 
-Audit cần có kiểm soát truy cập và cơ chế bảo vệ lịch sử. Các lớp thường được xem xét gồm quyền ghi theo producer, quyền đọc theo nhiệm vụ, hạn chế sửa/xóa và chuyển bản sao tới một miền quản trị tách biệt.
+Audit requires access control and history protection mechanisms. Layers commonly considered include write permissions by producer, read permissions by role, modification/deletion restrictions, and replicating copies to a separate administrative domain.
 
-Một mô hình append-only có thể cho phép thêm sự kiện đính chính thay vì sửa bản ghi cũ. Sự kiện đính chính cần trỏ tới bản ghi bị ảnh hưởng, nêu lý do và người có thẩm quyền thực hiện. Điều này khác với việc mọi producer được tự viết lại lịch sử của mình.
+An append-only model may permit adding correction events instead of mutating old records. A correction event should point to the affected record, state the reason, and identify the authorized actor. This differs from allowing every producer to rewrite its own history.
 
-Hash chain hoặc chữ ký có thể hỗ trợ phát hiện thay đổi nội dung khi có các giả định phù hợp. Tuy nhiên:
+Hash chains or signatures can assist in detecting content tampering under proper assumptions. However:
 
-- Một hash chain không tự ngăn xóa cả đoạn cuối nếu không có mốc đối chiếu độc lập.
-- Một chữ ký chứng minh nguồn nắm khóa đã ký nội dung, không chứng minh nội dung nghiệp vụ là sự thật.
-- Nếu cả producer và khóa bị chiếm quyền, sự kiện giả có thể vẫn có chữ ký hợp lệ.
-- Rotation khóa, quyền sử dụng khóa và khả năng kiểm tra lịch sử cần được thiết kế cùng cơ chế ký.
+- A hash chain does not by itself prevent truncating the entire tail without an independent checkpoint.
+- A signature proves the holder of the key signed the content, not that the business claim itself is true.
+- If both producer and key are compromised, forged events can still carry valid signatures.
+- Key rotation, key usage permissions, and historical verification capability must be designed alongside the signing mechanism.
 
-Do đó, toàn vẹn audit là sự phối hợp của kiểm soát quyền, lưu trữ, quản lý khóa, đối soát và khả năng phát hiện thiếu sự kiện. Không gọi một kho là không thể sửa chỉ vì có thêm trường hash.
+Therefore, audit integrity is a combination of access control, storage, key management, reconciliation, and gap detection. Do not call a store immutable solely because a hash field was added.
 
-## 14. Quyền đọc audit và giảm lộ dữ liệu
+## 14. Audit read permissions and minimizing data exposure
 
-Người điều tra sự cố, nhân viên hỗ trợ và bộ phận phân tích không nhất thiết cần cùng một mức chi tiết. Một thiết kế có thể cho hỗ trợ xem trạng thái merge, cho điều tra viên xem actor và căn cứ, còn báo cáo vận hành chỉ nhận số liệu tổng hợp.
+Incident investigators, support staff, and analytics teams do not necessarily need the same level of detail. A design might allow support to view merge status, investigators to view actors and grounds, while operational reports receive only aggregate counts.
 
-Cần kiểm tra tenant và phạm vi hồ sơ khi truy vấn audit. Biết `mergeOperationId` không cấp quyền xem mọi tài khoản liên quan. Việc xuất báo cáo hoặc giải tham chiếu danh tính nhạy cảm cũng cần được kiểm soát và ghi nhận phù hợp.
+Check tenant and case scope when querying audit. Knowing `mergeOperationId` does not grant permission to view every involved account. Exporting reports or resolving sensitive identity references must also be controlled and properly logged.
 
-Đối với input do người dùng cung cấp như lý do hoặc ghi chú, nên dùng trường có cấu trúc, giới hạn độ dài và xử lý hiển thị theo ngữ cảnh. Không ghép trực tiếp nội dung chưa tin cậy vào một dòng log khiến dấu xuống dòng hoặc ký tự điều khiển có thể giả tạo thêm sự kiện.
+For user-supplied inputs such as reasons or notes, use structured fields, length limits, and context-appropriate rendering. Do not directly concatenate untrusted content into a log line where newlines or control characters could forge additional events.
 
-Thời hạn lưu giữ cần được xác định theo nhu cầu điều tra, yêu cầu dữ liệu và chính sách của tổ chức. Các bản sao trong kho tìm kiếm, bản xuất, hàng đợi lỗi và backup cần được đưa vào thiết kế lưu giữ; chỉ xóa bản ghi ở giao diện chính không xử lý mọi bản sao.
+Retention periods must be determined by investigative needs, data requirements, and organizational policy. Copies in search stores, exports, error queues, and backups must be included in retention design; deleting a record only in the primary UI does not handle all copies.
 
-Khi cần hạn chế hoặc xóa dữ liệu nhận diện, một thiết kế tách tham chiếu khỏi dữ liệu giải tham chiếu có thể hữu ích. Tuy nhiên, cần đánh giá mức độ còn có thể liên kết lại từ những trường khác; giả danh không đồng nghĩa với không còn khả năng nhận diện.
+When identifying data must be restricted or deleted, a design separating references from de-referencing data can help. However, evaluate how much can still be re-linked from other fields; pseudonymized does not equal non-identifiable.
 
-## 15. Khi hệ thống audit gặp sự cố
+## 15. When the audit system encounters failures
 
-Không nên để lỗi kho phân tích từ xa làm mất sự kiện mà không ai biết. Đồng thời, không phải mọi gián đoạn của kho đọc audit đều đồng nghĩa phải dừng mọi hoạt động nếu hệ thống vẫn ghi nhận bền vững được theo contract.
+Do not let a remote analytics store outage drop events silently. At the same time, not every outage of an audit read store requires halting all operations if the system can still record durably per contract.
 
-Có thể phân biệt:
+Consider distinguishing:
 
-| Sự cố | Phản ứng cần cân nhắc |
+| Incident | Response to consider |
 |---|---|
-| Không ghi được sự kiện bắt buộc cùng thay đổi cục bộ | Không commit thay đổi nhạy cảm nếu contract yêu cầu cả hai cùng bền vững |
-| Outbox đã commit nhưng kho audit tạm không nhận | Giữ sự kiện, retry có kiểm soát, theo dõi backlog |
-| Backlog vượt giới hạn an toàn | Giới hạn hoặc tạm dừng công việc mới theo chính sách |
-| Consumer đọc lỗi một sự kiện | Cách ly để xử lý, giữ khả năng truy vết và cảnh báo |
-| Chưa xác định một tác động đã commit hay chưa | Đối soát kết quả, không tạo kết luận thành công hoặc thất bại sai |
+| Unable to record mandatory event alongside local change | Do not commit sensitive change if contract requires both to be durable |
+| Outbox committed but audit store temporarily unreachable | Retain events, retry in a controlled manner, monitor backlog |
+| Backlog exceeds safe threshold | Rate-limit or pause new work per policy |
+| Consumer fails parsing an event | Quarantine for handling, preserve traceability and alert |
+| Uncertain whether an effect committed | Reconcile outcome; do not fabricate success or failure conclusions |
 
-Hàng đợi cách ly hoặc dead-letter cũng cần bảo vệ dữ liệu. Một sự kiện bị lỗi schema không phải lý do để in toàn bộ payload nhạy cảm ra log chẩn đoán hoặc sao chép sang nơi có quyền đọc rộng hơn.
+Quarantine or dead-letter queues also need data protection. A schema-invalid event is no reason to dump full sensitive payloads into diagnostic logs or copy them to somewhere with broader read access.
 
-Khi khôi phục, cần xác nhận các sự kiện chưa chuyển đã được xử lý và các xung đột eventId được giải quyết. Việc relay hết lỗi không chứng minh không còn khoảng trống lịch sử.
+During recovery, verify that undelivered events have been processed and `eventId` conflicts resolved. Draining relay errors does not prove no historical gaps remain.
 
-## 16. Đối soát và phát hiện hành vi bất thường
+## 16. Reconciliation and detecting anomalous behavior
 
-Đối soát kết hợp trạng thái nghiệp vụ, kết quả từng bước và lịch sử audit để tìm điểm không nhất quán. Ví dụ:
+Reconciliation combines business state, step outcomes, and audit history to spot inconsistencies. For example:
 
-- Một source đã ở trạng thái merged nhưng không có kế hoạch hoặc lệnh tương ứng.
-- Có `MERGE_COMPLETED` nhưng một bước bảo mật bắt buộc chưa được xác nhận.
-- Có thay đổi dữ liệu nhưng thiếu sự kiện áp dụng ở producer liên quan.
-- Có hai hướng merge xung đột cùng được ghi nhận như đang hoạt động.
-- Có quyết định dựa trên phiên bản kế hoạch khác với phiên bản đã thực thi.
-- Một chuỗi sự kiện có khoảng thiếu mà chưa có lý do được ghi nhận.
+- A source is already in merged state with no corresponding plan or command.
+- `MERGE_COMPLETED` exists yet a mandatory security step remains unconfirmed.
+- Data changed without an applied event from the relevant producer.
+- Two conflicting merge directions are simultaneously recorded as active.
+- A decision relies on a different plan version than the one executed.
+- An event sequence has a gap without a recorded reason.
 
-Không phải mọi khoảng thiếu sequence hoặc bản tin đến trễ đều là tấn công. Chúng có thể do cách phân vùng, cơ chế cấp số hoặc độ trễ truyền tin. Quy tắc phát hiện cần dựa trên contract đã thiết kế, rồi xác minh bằng nguồn dữ liệu có thẩm quyền.
+Not every sequence gap or late message is an attack. They can result from partitioning, numbering schemes, or transmission latency. Detection rules must rest on the designed contract, then be verified against authoritative data sources.
 
-Audit cũng hỗ trợ nhận diện một actor thực hiện nhiều merge bất thường, nhiều tài khoản nguồn cùng chảy về một target, hoặc nhiều lần override xuất hiện sau recovery. Các mẫu này là tín hiệu điều tra, không tự chứng minh hành vi sai phạm.
+Audit also supports identifying an actor executing unusually many merges, many source accounts funneling into one target, or frequent overrides appearing post-recovery. These patterns are investigative signals, not automatic proof of misconduct.
 
-Chỉ số số lượng merge hoặc thời gian xử lý không đủ để đánh giá an toàn. Cần nhìn cả tỷ lệ lỗi từng phần, backlog audit, số kết quả chưa rõ và những quyết định không khớp chính sách.
+Metrics like merge volume or processing latency are insufficient to assess safety. Look also at partial failure rates, audit backlogs, unknown outcome counts, and policy-mismatched decisions.
 
-## 17. Tình huống tổng hợp: timeout sau khi dữ liệu đã thay đổi
+## 17. End-to-end scenario: timeout after data already changed
 
-Người dùng có tài khoản A vừa recovery và tài khoản B đang dùng. Sau khi xác minh quyền trên cả hai, hệ thống tạo kế hoạch A → B chỉ chuyển dữ liệu cá nhân, yêu cầu thu hồi các phiên bị ảnh hưởng và vô hiệu hóa token recovery cũ.
+A user has recently recovered account A and active account B. After verifying authority over both, the system creates plan `A → B` transferring only personal data, requiring revocation of affected sessions and invalidation of old recovery tokens.
 
-Người dùng xác nhận đúng kế hoạch phiên bản 3. Lệnh được lưu bền vững, rồi dịch vụ profile áp dụng thay đổi và ghi outbox trong cùng transaction. Phản hồi tới dịch vụ điều phối bị mất.
+The user confirms exact plan version 3. The command is durably stored, then the profile service applies changes and writes to the outbox within the same transaction. The response to the orchestration service is lost.
 
-Dịch vụ điều phối không nên ghi “profile thất bại, không có thay đổi”. Nó đánh dấu cần xác định kết quả hoặc retry theo cùng khóa bước. Dịch vụ profile nhận retry, tìm kết quả đã lưu và trả lại kết quả đó, không áp dụng lần hai.
+The orchestration service must not record "profile failed, no changes." It marks the outcome as needing verification or retries under the same step key. The profile service receives the retry, finds the stored result, and returns that result without applying a second time.
 
-Outbox có thể gửi cùng sự kiện hai lần. Kho audit khử trùng theo eventId và giữ một sự kiện logic. Một sự kiện quan sát retry, nếu có, được phân biệt với sự kiện thay đổi dữ liệu.
+The outbox might deliver the same event twice. The audit store deduplicates by `eventId` and keeps one logical event. Any retry-observation event, if recorded, is kept distinct from data mutation events.
 
-Trong lúc đó, thu hồi phiên mới ở trạng thái đã nhận yêu cầu. Quy trình chưa được coi là hoàn tất theo tiêu chí yêu cầu xác nhận tác động bảo mật. Khi đủ các xác nhận bắt buộc và kết quả dữ liệu cuối cùng, dịch vụ điều phối mới ghi `MERGE_COMPLETED`.
+Meanwhile, session revocation is only at the request-accepted stage. The workflow is not yet deemed complete under criteria requiring confirmation of security effects. Only once mandatory confirmations and final data outcomes arrive does the orchestration service record `MERGE_COMPLETED`.
 
-Sau này, điều tra viên có thể nối consent phiên bản 3, lệnh, lần thử, kết quả profile và xác nhận thu hồi. Lịch sử giữ actor gốc của A, đồng thời thể hiện quan hệ merge sang B; không cần xem mật khẩu, OTP hay token recovery để hiểu quá trình.
+Later, investigators can connect consent version 3, command, attempt, profile outcome, and revocation confirmation. History preserves A's original actor while depicting the merge relationship to B; there is no need to inspect passwords, OTPs, or recovery tokens to understand what happened.
 
-## 18. Những lỗi audit dễ dẫn tới kết luận sai
+## 18. Audit mistakes that easily lead to wrong conclusions
 
-| Lỗi | Hệ quả | Cách thể hiện đúng hơn |
+| Mistake | Consequence | Better representation |
 |---|---|---|
-| Ghi thành công khi mới xếp hàng | Tưởng tác động đã hoàn tất | Phân biệt accepted, started, component applied và completed |
-| Ghi actor luôn là system | Mất căn cứ ai yêu cầu và ai duyệt | Tách actor thực thi với actor khởi tạo và phê duyệt |
-| Đổi mọi sự kiện nguồn sang target | Sai lịch sử và mất khả năng điều tra | Giữ định danh gốc cùng quan hệ merge theo thời gian |
-| Ghi raw token để tiện tra cứu | Audit trở thành nguồn chiếm quyền | Dùng tham chiếu không phải bí mật |
-| Timeout được coi là không thay đổi | Bỏ sót tác động đã commit | Ghi kết quả chưa rõ và đối soát hoặc retry idempotent |
-| Gửi audit sau commit mà không có bảo đảm | Có thay đổi không có dấu vết | Phối hợp ghi bền vững theo ranh giới transaction phù hợp |
-| Retry tạo sự kiện áp dụng mới mỗi lần | Báo cáo đếm thêm các thay đổi không tồn tại | Giữ eventId logic và tách sự kiện retry |
-| Ghi đè audit khi xử lý bù | Che mất tác động và quyết định ban đầu | Thêm sự kiện bù hoặc đính chính có liên kết |
-| Chỉ sắp xếp timestamp để suy ra nhân quả | Kết luận sai khi đồng hồ lệch hoặc bản tin trễ | Dùng thêm causation, sequence và phiên bản |
-| Coi chữ ký là bằng chứng nội dung đúng | Tin sự kiện giả từ producer bị chiếm quyền | Phối hợp toàn vẹn, phân quyền và đối soát nghiệp vụ |
+| Logging success upon enqueuing | Assumes effects already completed | Distinguish accepted, started, component applied, and completed |
+| Always recording actor as system | Loses basis of who requested and who approved | Separate executing actor from initiating and approving actors |
+| Rewriting all source events to target | Corrupts history and loses investigative trail | Keep original identifiers alongside time-bound merge relationship |
+| Logging raw tokens for easy lookup | Audit becomes a takeover vector | Use non-secret references |
+| Treating timeout as no change | Misses committed effects | Record unknown outcome and reconcile or retry idempotently |
+| Sending audit post-commit without guarantees | Changes occur without a trail | Coordinate durable writes within appropriate transaction boundaries |
+| Retries emit a new applied event each time | Reports count nonexistent changes | Preserve logical `eventId` and separate retry events |
+| Overwriting audit during compensation | Hides initial effects and decisions | Append linked compensation or correction events |
+| Sorting timestamps alone to infer causality | Wrong conclusions under clock skew or late messages | Incorporate causation, sequence, and versions |
+| Treating a signature as proof of truthful content | Trusts forged events from a compromised producer | Combine integrity, authorization, and business reconciliation |
 
-Audit account merge cần giữ được chuỗi căn cứ từ người yêu cầu đến kết quả cuối, với trạng thái và phạm vi rõ ở từng bước. Khi dữ liệu, định danh và quyền truy cập thay đổi sau recovery, lịch sử này giúp hệ thống chứng minh điều đã xảy ra, nhận diện điều chưa chắc chắn và xử lý sự cố mà không tạo thêm một kho bí mật dễ bị lạm dụng.
+Account merge audit must preserve the chain of grounds from requester to final outcome, with clear states and scope at every step. When data, identifiers, and access rights change after recovery, this history helps the system prove what occurred, identify uncertainty, and handle incidents without creating another secret store ripe for abuse.

@@ -1,280 +1,280 @@
 # Entropy detection
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **entropy detection** (phát hiện bằng độ hỗn loạn/thông tin của chuỗi) và vai trò của nó trong **phân loại dữ liệu tự động**, đặc biệt khi tìm chuỗi có vẻ ngẫu nhiên như API key, token, credential hay secret.
-- Tính **Shannon entropy** của chuỗi, hiểu đơn vị bit/ký tự và các giới hạn khi áp dụng trên mẫu ngắn, văn bản tiếng Việt, bảng chữ cái khác nhau, dữ liệu nén và mã hóa.
-- Phân biệt **entropy cao** với **dữ liệu nhạy cảm**, **độ mạnh của mật khẩu**, **khả năng ẩn danh**, **encryption** và **tính hợp lệ của token**.
-- Thiết kế pipeline kết hợp entropy với **schema, từ khóa ngữ cảnh, dấu hiệu định dạng, bộ kiểm tra đặc thù, lineage, mục đích xử lý và sự tham gia của người rà soát**.
-- Đặt ngưỡng theo từng họ dữ liệu, đánh giá **false positive/false negative**, xử lý dữ liệu chưa chắc chắn và tránh ghi chính secret vào log của công cụ phát hiện.
-- Biến kết quả phát hiện thành **nhãn phân loại, quyền truy cập, masking/redaction, giới hạn chia sẻ, retention và xử lý bản sao** ở mức phù hợp.
-- Thực hành kiểm thử với chuỗi giả và xác minh bộ phát hiện không bỏ sót dữ liệu có entropy thấp nhưng cần bảo vệ.
+- Explain **entropy detection** (detecting via the disorder/information density of strings) and its role in **automated data classification**, especially when locating seemingly random strings such as API keys, tokens, credentials, or secrets.
+- Compute **Shannon entropy** of a string, understand bits-per-character units, and recognize limitations on short samples, Vietnamese text, differing alphabets, compressed data, and encrypted data.
+- Distinguish **high entropy** from **sensitive data**, **password strength**, **anonymity**, **encryption**, and **token validity**.
+- Design pipelines combining entropy with **schemas, contextual keywords, format indicators, specialized validators, lineage, processing purposes, and human reviewers**.
+- Set thresholds by data family, evaluate **false positives/false negatives**, handle indeterminate data, and avoid writing raw secrets into detector logs.
+- Translate detection results into **classification labels, access rights, masking/redaction, sharing limits, retention, and copy handling** at appropriate levels.
+- Practice testing with synthetic strings and verify that detectors do not miss low-entropy data requiring protection.
 
-Bài thuộc chương **Phân loại tự động** của mô-đun **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Mục tiêu chung là kiểm kê, gắn nhãn, xác định mục đích, giảm thu thập không cần thiết và bảo vệ dữ liệu qua API, log, bản sao, dữ liệu thử nghiệm, retention và xóa. Entropy detection là **một kỹ thuật bổ trợ** trong hệ thống đó, không phải một bộ quyết định tính hợp pháp hoặc cấp nhãn hoàn chỉnh.
+This lesson belongs to the **Automated Classification** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The overall goal is inventorying, labeling, defining purpose, reducing unnecessary collection, and protecting data across APIs, logs, copies, test data, retention, and deletion. Entropy detection is **a supplementary technique** within that system, not a complete decider of lawfulness or label assignment.
 
-## 1. Entropy detection là gì?
+## 1. What is entropy detection?
 
-Trong ngữ cảnh quét dữ liệu, **entropy detection** đánh giá mức độ phân bố và khó dự đoán *quan sát được* của các ký tự trong một chuỗi. Nó thường được dùng để **gợi ý rằng một chuỗi có thể là dữ liệu sinh ngẫu nhiên**, ví dụ một số loại token, API key, session secret, giá trị nhị phân mã hóa dạng text hoặc chuỗi định danh dài.
+In data scanning, **entropy detection** evaluates the *observed* distribution and unpredictability of characters in a string. It is commonly used to **suggest that a string might be randomly generated data**, such as certain tokens, API keys, session secrets, text-encoded binary values, or long identifier strings.
 
-Ví dụ:
+Examples:
 
-- `AAAAAAAAAAAAAAAAAAAAAAAA` có cấu trúc lặp rõ ràng nên entropy ký tự rất thấp.
-- `ABABABABABABABABABABABAB` có hai ký tự xuất hiện đều nhau; entropy ký tự vẫn thấp dù chuỗi dài.
-- Một chuỗi giả dài chứa nhiều ký tự phân bố khá đều có thể có entropy cao hơn, nhưng **chưa chứng minh** đó là token bí mật.
-- Hash của một file công khai cũng có thể trông ngẫu nhiên. Hash **không tự** là credential.
-- Số giấy tờ định danh có định dạng chặt, số điện thoại và địa chỉ email có thể có entropy thấp hơn nhưng vẫn là dữ liệu cần phân loại và bảo vệ.
+- `AAAAAAAAAAAAAAAAAAAAAAAA` has an obvious repetitive structure, so character entropy is very low.
+- `ABABABABABABABABABABABAB` has two characters appearing evenly; character entropy remains low despite length.
+- A long synthetic string containing many fairly evenly distributed characters can have higher entropy, yet **does not prove** it is a secret token.
+- The hash of a public file can also look random. A hash **is not automatically** a credential.
+- Structured ID document numbers, phone numbers, and email addresses may have lower entropy yet remain data requiring classification and protection.
 
-Điểm cốt lõi:
+Core point:
 
-> **Entropy cao là tín hiệu cần điều tra; entropy thấp không phải bằng chứng dữ liệu an toàn.** Máy quét nên xuất một *candidate finding* kèm lý do và độ tin cậy thay vì biến một con số thành quyết định cho phép chia sẻ.
+> **High entropy is a signal to investigate; low entropy is not proof that data is safe.** Scanners should emit a *candidate finding* with rationale and confidence rather than turning a number into a decision allowing sharing.
 
-### Ví dụ mục tiêu nghiệp vụ
+### Business objective example
 
-Đội phát triển muốn biết một thay đổi mã nguồn hoặc cấu hình có vô tình để lộ API key vào repository, CI log hoặc bộ dữ liệu kiểm thử không. Detector dùng:
+A development team wants to know if a code or config change accidentally exposed an API key into a repository, CI log, or test dataset. The detector uses:
 
-1. Từ khóa trường như `api_key`, `secret`, `access_token`.
-2. Đặc trưng định dạng/prefix của các token đã biết khi có detector chuyên biệt.
-3. Entropy của phần giá trị trong ngữ cảnh.
-4. Những loại trừ hợp lệ như placeholder giả, checksum hoặc test fixture đã đăng ký.
-5. Quyết định kiểm tra tiếp theo: **chặn đường xuất khi rủi ro đủ cao**, chuyển review, hoặc tiếp tục phân tích mà không ghi lại raw secret.
+1. Field keywords such as `api_key`, `secret`, `access_token`.
+2. Format/prefix features of known tokens when dedicated detectors exist.
+3. Entropy of the value portion within context.
+4. Valid exclusions such as synthetic placeholders, checksums, or registered test fixtures.
+5. Follow-up check decisions: **block export paths when risk is sufficiently high**, route for review, or continue analysis without logging raw secrets.
 
-Detector là **một mắt xích** của quản trị dữ liệu, không thay cho kiểm soát secret trong vault, IAM, rotation, review bảo mật hoặc phân loại theo mục đích.
+The detector is **one link** in data governance and does not replace secret management in vaults, IAM, rotation, security reviews, or purpose-based classification.
 
-## 2. Shannon entropy: công thức và cách hiểu
+## 2. Shannon entropy: formula and interpretation
 
-Với chuỗi gồm các ký hiệu thuộc bảng chữ cái đang xét, gọi `p(c)` là tỷ lệ xuất hiện của ký tự `c`. **Shannon entropy thực nghiệm theo ký tự** được ước lượng:
+Given a string composed of symbols from the alphabet under consideration, let `p(c)` be the relative frequency of character `c`. **Empirical character-level Shannon entropy** is estimated as:
 
 \[
 H(X)=-\sum_{c\in\mathcal A} p(c)\log_2 p(c)
 \]
 
-Trong đó:
+Where:
 
-- `\mathcal A` là tập các ký tự khác nhau quan sát trong chuỗi;
-- `p(c) = count(c)/N`, với `N` là tổng số ký tự;
-- logarithm cơ số 2 giúp giá trị có đơn vị **bit/ký tự** (*bits per character*);
-- các ký tự không xuất hiện có xác suất bằng 0 và không đóng góp vào tổng.
+- `\mathcal A` is the set of distinct characters observed in the string;
+- `p(c) = count(c)/N`, with `N` being the total character count;
+- base-2 logarithm gives units in **bits per character**;
+- characters with zero occurrences have probability 0 and contribute nothing to the sum.
 
-### Ví dụ tính tay
+### Hand-calculation examples
 
-| Chuỗi | Tần suất ký tự | Entropy thực nghiệm | Điều có thể kết luận |
+| String | Character frequencies | Empirical entropy | Valid conclusion |
 | --- | --- | --- | --- |
-| `AAAA` | A: 4/4 | `0` bit/ký tự | Không có biến thiên ký tự trong mẫu |
-| `ABAB` | A: 2/4, B: 2/4 | `1` bit/ký tự | Hai ký tự xuất hiện đều |
-| `AABC` | A: 2/4, B: 1/4, C: 1/4 | `1,5` bit/ký tự | Phân bố ít đều hơn bốn ký tự khác nhau |
-| `ABCD` | A/B/C/D: mỗi ký tự 1/4 | `2` bit/ký tự | Cả bốn ký tự xuất hiện đều; chưa chứng minh nguồn sinh ngẫu nhiên |
+| `AAAA` | A: 4/4 | `0` bits/char | No character variation in sample |
+| `ABAB` | A: 2/4, B: 2/4 | `1` bit/char | Two characters appear evenly |
+| `AABC` | A: 2/4, B: 1/4, C: 1/4 | `1.5` bits/char | Less uniform distribution than four distinct characters |
+| `ABCD` | A/B/C/D: 1/4 each | `2` bits/char | All four appear evenly; does not prove a random generator |
 
-Với `AABC`:
+For `AABC`:
 
 \[
 H=-\left(\frac12\log_2\frac12 + 2\cdot\frac14\log_2\frac14\right)
-=1{,}5\text{ bit/ký tự}
+=1.5\text{ bits/char}
 \]
 
-**Lưu ý:** đây là entropy **ước lượng từ tần suất ký tự của một mẫu**, không phải phép đo trực tiếp số bit bí mật của giá trị. Chuỗi `ABCD` có H = 2 bit/ký tự, nhưng nếu attacker biết chính xác chuỗi là “ABCD”, giá trị đó không còn bất định hay khả năng bảo mật nào.
+**Note:** this is entropy **estimated from character frequencies of a sample**, not a direct measure of the value's true secret bits. `ABCD` has H = 2 bits/char, yet if an attacker knows the string is literally "ABCD", that value offers no uncertainty or security.
 
-### Giới hạn theo bảng chữ cái
+### Alphabet-imposed upper bounds
 
-Nếu ký tự được chọn trong bảng gồm `K` phần tử và phân bố đều lý tưởng, entropy tối đa theo ký tự là:
+If characters are drawn from an alphabet of `K` elements under an ideal uniform distribution, the maximum character-level entropy is:
 
 \[
 H_{max}=\log_2 K
 \]
 
-| Bảng ký tự giả định | `K` | Entropy tối đa lý tưởng | Ghi chú |
+| Hypothetical alphabet | `K` | Ideal maximum entropy | Notes |
 | --- | ---: | ---: | --- |
-| Chữ số thập phân | 10 | `log₂(10) ≈ 3,32` bit/ký tự | Chuỗi số dài không mặc nhiên là secret |
-| Ký tự hex | 16 | `4` bit/ký tự | Nhiều digest/checksum cũng có phân bố gần đều |
-| Base64 cổ điển, bỏ qua padding | 64 | `6` bit/ký tự | Padding và dữ liệu nguồn ảnh hưởng phân bố |
-| Hai ký tự A/B | 2 | `1` bit/ký tự | Độ dài không tăng H nếu cấu trúc lặp |
+| Decimal digits | 10 | `log₂(10) ≈ 3.32` bits/char | Long digit strings are not inherently secrets |
+| Hex characters | 16 | `4` bits/char | Many digests/checksums also have near-uniform distributions |
+| Classic Base64, ignoring padding | 64 | `6` bits/char | Padding and source data affect distribution |
+| Two characters A/B | 2 | `1` bit/char | Length does not raise H under repetition |
 
-Một token hex dài không thể có entropy ký tự lớn hơn 4 bit/ký tự trong mô hình chỉ gồm 16 ký tự hex. Do đó, **ngưỡng 4,8 bit/ký tự áp cho mọi loại chuỗi sẽ bỏ sót toàn bộ họ hex**, dù token được sinh ngẫu nhiên thật.
+A long hex token cannot exceed 4 bits/char under a 16-character hex model. Consequently, **a global threshold of 4.8 bits/char will miss the entire hex family**, even for genuinely randomly generated tokens.
 
-## 3. Những điều entropy không chứng minh được
+## 3. What entropy cannot prove
 
-### 3.1. Không chứng minh chuỗi là secret
+### 3.1. Does not prove a string is a secret
 
-Các đối tượng sau có thể có entropy cao nhưng không phải secret:
+The following objects can have high entropy without being secrets:
 
-- Hash/checksum công khai của file hoặc commit.
-- UUID, mã đối tượng dài hoặc mã sản phẩm được sinh tự động.
-- Base64 của ảnh, tài liệu công khai hoặc dữ liệu nén.
-- Một tập ký tự do bộ sinh dữ liệu kiểm thử tạo ra.
-- Chuỗi rút gọn từ nội dung đã được mã hóa theo một định dạng có thể công khai.
+- Public file or commit hashes/checksums.
+- UUIDs, long object IDs, or auto-generated product SKUs.
+- Base64 of public images, documents, or compressed data.
+- Character sequences produced by test data generators.
+- Strings encoded from encrypted content in a potentially public format.
 
-Nếu tự động gắn `RESTRICTED` cho tất cả, hệ thống sẽ sinh nhiều **false positive**, tốn công review hoặc chặn nhầm quy trình hợp lệ.
+Auto-assigning `RESTRICTED` to all of them generates excessive **false positives**, wasting review effort or blocking legitimate workflows.
 
-### 3.2. Không chứng minh dữ liệu có entropy thấp là an toàn
+### 3.2. Does not prove low-entropy data is safe
 
-Mật khẩu yếu như `password123` là một **credential** dù có entropy ký tự thấp và dễ đoán. Số điện thoại, ID cá nhân, tên, ngày sinh, địa chỉ hay số tài khoản có thể có mẫu định dạng rõ ràng nhưng vẫn là dữ liệu có khả năng định danh hoặc gây hại nếu tiết lộ.
+A weak password like `password123` is still a **credential** despite low character entropy and high guessability. Phone numbers, personal IDs, names, birth dates, addresses, and account numbers follow clear formats yet remain identifying data or harmful if disclosed.
 
-Do đó, **PII/identity detection** phải kết hợp data category, schema, regex có ngữ cảnh, validator và đánh giá nghiệp vụ. Entropy là một tín hiệu bổ trợ, không thay thế các detector riêng của dữ liệu định danh, tài chính hoặc nội dung nhạy cảm.
+Hence, **PII/identity detection** must combine data categories, schemas, contextual regexes, validators, and business assessment. Entropy is a supplementary signal, not a replacement for dedicated detectors of identifying, financial, or sensitive content.
 
-### 3.3. Không đo trực tiếp độ an toàn mật mã
+### 3.3. Does not directly measure cryptographic strength
 
-**Độ mạnh của secret** phụ thuộc nguồn sinh, độ dài, entropy của *quá trình sinh*, khả năng dự đoán, phạm vi sử dụng và cách bảo vệ khóa. Một chuỗi có phân bố ký tự gần đều vẫn có thể được sinh bằng thuật toán đoán được hoặc trích từ một danh sách nhỏ.
+**Secret strength** depends on generation source, length, *generation process* entropy, predictability, usage scope, and key protection. A string with near-uniform character distribution can still come from a predictable algorithm or a small list.
 
-Ngược lại, một chuỗi ciphertext/digest có entropy ký tự cao không chứng minh thuật toán mã hóa, quản lý khóa hay hệ thống xác thực an toàn. DLP không nên dùng `H > t` như “kiểm định mật mã”.
+Conversely, a high-entropy ciphertext/digest string does not prove the encryption algorithm, key management, or authentication system is secure. DLP should never treat `H > t` as a "cryptographic audit."
 
-### 3.4. Không biến dữ liệu thành anonymous
+### 3.4. Does not make data anonymous
 
-Hash hoặc token có vẻ ngẫu nhiên có thể **liên kết các bản ghi về cùng một người**. Bảng mapping giữa mã giả và danh tính thật hoặc khả năng đối chiếu với nguồn khác có thể tồn tại. Một giá trị `H = 5` bit/ký tự không có ý nghĩa chứng minh rằng dữ liệu đã ẩn danh.
+Random-looking hashes or tokens can **link records belonging to the same individual**. Mapping tables between pseudonyms and real identities, or cross-referencing against external sources, may exist. A value of `H = 5` bits/char does not prove data is anonymized.
 
-Trong quyết định phân loại, phải xét **mục đích, khả năng tái định danh, quyền, ngữ cảnh và dữ liệu dẫn xuất**, không suy ra trực tiếp từ entropy.
+Classification decisions must weigh **purpose, re-identifiability, permissions, context, and derived data**, rather than inferring directly from entropy.
 
-## 4. Đo entropy trên đơn vị nào?
+## 4. At what granularity should entropy be measured?
 
-Một tài liệu dài có thể chứa hàng nghìn ký tự tiếng Việt bình thường và **một token bí mật dài 40 ký tự**. Nếu tính entropy cho toàn bộ tài liệu, điểm của token bị trộn với nội dung khác và có thể không nổi bật.
+A long document may contain thousands of ordinary Vietnamese characters and **a single 40-character secret token**. Computing entropy across the entire document dilutes the token's score among surrounding text so it fails to stand out.
 
-Các độ hạt cần lựa chọn:
+Granularities to choose from:
 
-| Cấp tính | Lợi ích | Hạn chế |
+| Level | Benefits | Limitations |
 | --- | --- | --- |
-| **Toàn file/document** | Có thể phát hiện file có cấu trúc tổng thể khác thường | Bỏ sót secret ngắn nằm trong text; file nén thường nhiễu |
-| **Một trường JSON/YAML/DB** | Có tên trường và schema giúp hiểu ngữ cảnh | Text chứa nhiều token khác nhau cần phân tích sâu hơn |
-| **Candidate token** | Phù hợp phát hiện key, access token, secret nằm trong văn bản | Candidate extraction có thể bỏ sót định dạng lạ |
-| **Sliding window** | Tìm đoạn ngẫu nhiên trong chuỗi dài | Nhiều cửa sổ, dễ tăng false positive; mất ngữ cảnh |
-| **Chunk/trang OCR** | Phát hiện giá trị trong tài liệu phi cấu trúc | OCR sai ký tự, nối dòng hoặc thêm khoảng trắng |
-| **Dòng log/event** | Gắn với field name, service, endpoint, loại sự kiện | Log có thể chứa nhiều thuộc tính không cùng loại |
+| **Whole file/document** | Can detect files with unusual overall structure | Misses short secrets embedded in text; compressed files are noisy |
+| **Single JSON/YAML/DB field** | Field name and schema aid context | Text fields holding multiple distinct tokens need deeper parsing |
+| **Candidate token** | Suits keys, access tokens, secrets inside text | Candidate extraction may miss unfamiliar formats |
+| **Sliding window** | Finds random segments in long strings | Many windows, raises false positives; loses context |
+| **OCR chunk/page** | Detects values in unstructured documents | OCR character errors, line joins, or extra spaces |
+| **Log/event line** | Ties to field name, service, endpoint, event type | Logs may hold mixed attributes of differing types |
 
-**Thực hành hợp lý:** bắt đầu từ schema hoặc token candidate; dùng sliding window trong một số nguồn khó parse khi có căn cứ và giới hạn tài nguyên. Tránh kết luận từ entropy của toàn bộ file mà bỏ qua cấp trường.
+**Reasonable practice:** start from schemas or candidate tokens; use sliding windows on hard-to-parse sources only with justification and resource caps. Avoid drawing conclusions from whole-file entropy while ignoring field level.
 
-### Chuẩn hóa và mã hóa cần thận trọng
+### Careful normalization and encoding
 
-Phải chỉ rõ đang tính entropy trên:
+Always specify whether entropy is computed over:
 
-- **Ký tự Unicode**: ví dụ văn bản tiếng Việt với dấu có thể được biểu diễn bằng nhiều code point.
-- **UTF-8 bytes**: một ký tự có dấu có thể chiếm nhiều byte; kết quả bit/byte **không trực tiếp so sánh** với bit/ký tự.
-- **Chuỗi sau decode Base64/hex**: cần biết dữ liệu đầu ra là văn bản, bytes nén hay cấu trúc khác.
-- **Chuỗi đã loại padding/whitespace**: thay đổi dữ liệu đầu vào nên ảnh hưởng phép đo.
+- **Unicode characters**: e.g., accented Vietnamese text can be represented across multiple code points.
+- **UTF-8 bytes**: an accented character may take multiple bytes; bits/byte results **are not directly comparable** to bits/character.
+- **Post-Base64/hex decoded strings**: requires knowing whether decoded output is text, compressed bytes, or another structure.
+- **Strings with padding/whitespace stripped**: alters the input and affects the measurement.
 
-Ví dụ `"ế"` có thể được biểu diễn theo các dạng Unicode khác nhau. Nếu detector đặt ngưỡng trên byte UTF-8 nhưng so với cấu hình dùng cho ký tự ASCII, kết quả dễ bị hiểu sai. Khi chuẩn hóa, cần lưu **phiên bản và quy tắc xử lý**; không làm mất giá trị gốc khi đối chiếu, và tuyệt đối không đưa raw secret vào bằng chứng báo cáo.
+For instance, `"ế"` can be represented in different Unicode normalization forms. If a detector configures thresholds on UTF-8 bytes while comparing against ASCII-character settings, results are easily misinterpreted. When normalizing, store **version and processing rules**; preserve originals for comparison without putting raw secrets into report evidence.
 
-## 5. Candidate extraction trước khi tính entropy
+## 5. Candidate extraction before computing entropy
 
-**Candidate extraction** là bước chọn những đoạn đáng đánh giá. Một bộ phát hiện tốt không tính H mù cho mọi chuỗi trong hệ thống; nó kết hợp tín hiệu từ **vị trí, loại field, mẫu định dạng và ngữ cảnh**.
+**Candidate extraction** selects segments worth evaluating. A strong detector does not blindly compute H on every string in the system; it combines signals from **location, field type, format patterns, and context**.
 
-### Nguồn candidate
+### Candidate sources
 
-1. **Tên trường:** `api_key`, `secret`, `client_secret`, `authorization`, `session_token`, `private_key`, `password`.
-2. **Dấu hiệu định dạng:** token có prefix/suffix đặc thù, chuỗi hex dài, Base64/Base64URL, bearer token hoặc cấu trúc secret của provider được hỗ trợ.
-3. **Vị trí xuất hiện:** tệp cấu hình, biến môi trường, CI/CD output, source code, log, HTTP header, body hoặc file đính kèm.
-4. **Kiểu dữ liệu/schema:** field được khai là `credential`, `token`, `identity_number` hoặc nhãn phân loại đã gắn.
-5. **Ngữ cảnh xung quanh:** chuỗi ngay sau `Authorization:`, cặp key-value hoặc thông báo lỗi chứa cấu hình kết nối.
-6. **Nguồn gốc:** giá trị đến từ secret manager, công cụ tạo token, tài liệu công khai hay tập fixture được phê duyệt.
+1. **Field names:** `api_key`, `secret`, `client_secret`, `authorization`, `session_token`, `private_key`, `password`.
+2. **Format indicators:** tokens with distinctive prefixes/suffixes, long hex strings, Base64/Base64URL, bearer tokens, or supported provider secret structures.
+3. **Location:** config files, environment variables, CI/CD outputs, source code, logs, HTTP headers, bodies, or attachments.
+4. **Data type/schema:** fields declared as `credential`, `token`, `identity_number`, or already labeled.
+5. **Surrounding context:** strings immediately after `Authorization:`, key-value pairs, or error messages containing connection strings.
+6. **Provenance:** values originating from a secret manager, token generator, public documentation, or approved fixture set.
 
-Không cho rằng chuỗi gần từ `key` chắc chắn là bí mật: `primary_key` trong database thường mô tả khóa dữ liệu, `keyboard` không liên quan credential. Ngược lại, key có thể bị bỏ sót nếu được đặt dưới tên `value` hoặc nằm trong một văn bản phi cấu trúc.
+Do not assume any string near the word `key` is a secret: `primary_key` in a database typically describes a data key, and `keyboard` is unrelated to credentials. Conversely, a key can be missed if placed under `value` or inside unstructured prose.
 
-### Những cấu trúc cần bộ nhận diện riêng
+### Structures needing dedicated recognizers
 
-- **Private key/PEM**: cấu trúc và delimiter đáng tin hơn entropy đơn thuần.
-- **Token theo định dạng provider**: nếu có tài liệu về prefix/độ dài/đặc trưng, detector chuyên biệt có thể tốt hơn ngưỡng chung.
-- **JWT**: thường có cấu trúc segment; một JWT **không mặc nhiên là secret**, song bearer token có thể mang quyền sử dụng. Phải đánh giá theo ngữ cảnh, không ghi nguyên token khi điều tra.
-- **Password field**: phải bảo vệ theo chức năng ngay cả khi giá trị ngắn hoặc dự đoán được.
-- **Mã định danh cá nhân**: dùng schema và validator định dạng phù hợp; entropy thường không phải tín hiệu chính.
-- **Ảnh/PDF/scan**: cần parser/OCR để tìm candidate trong nội dung; parser thất bại không có nghĩa dữ liệu an toàn.
+- **Private key/PEM:** structure and delimiters are more reliable than entropy alone.
+- **Provider-formatted tokens:** if documentation defines prefixes/lengths/characteristics, dedicated detectors outperform generic thresholds.
+- **JWT:** typically segmented; a JWT **is not automatically a secret**, though a bearer token can carry usage authority. Assess by context and never log raw tokens during investigation.
+- **Password fields:** must be protected by function even when values are short or predictable.
+- **Personal identifiers:** use schemas and appropriate format validators; entropy is rarely the primary signal.
+- **Images/PDFs/scans:** require parsers/OCR to locate candidates in content; parser failure never implies data is safe.
 
-## 6. Ngưỡng entropy không nên dùng một giá trị toàn cục
+## 6. Entropy thresholds should not be a single global value
 
-Một sai lầm phổ biến là cấu hình `entropy > 4.0` cho mọi chuỗi rồi kết luận “đã tìm đủ secret”. Ngưỡng phải được thiết kế theo **họ candidate, độ dài, bảng ký tự và nguồn**.
+A common mistake is setting `entropy > 4.0` for every string and claiming "all secrets found." Thresholds must be tailored by **candidate family, length, alphabet, and source**.
 
-Ví dụ khung thử nghiệm:
+Illustrative test framework:
 
-| Họ candidate | Tín hiệu cần xét | Rủi ro khi dùng ngưỡng chung |
+| Candidate family | Signals to examine | Risk of a generic threshold |
 | --- | --- | --- |
-| Hex dài | Độ dài, `0-9a-f`, ngữ cảnh field, checksum vs key | Entropy tối đa hex chỉ khoảng 4 bit/ký tự |
-| Base64/Base64URL | Ký tự được phép, độ dài, padding, cấu trúc, bối cảnh | File nén/ảnh mã Base64 dễ bị gắn nhầm |
-| Chữ-số-ký hiệu hỗn hợp | Độ dài, cấu trúc token, context | Build artifact hoặc chuỗi giả có thể giống secret |
-| UUID/hash | Format và mục đích sử dụng | Nhiều ID/hash có entropy cao nhưng không cấp quyền |
-| Mật khẩu do người dùng tạo | Chức năng của field, loại secret | Entropy theo ký tự không đáng tin để xác định độ mạnh/nhạy cảm |
-| Identity number | Schema, country/context, checksum khi có | Entropy thấp vẫn cần bảo vệ và áp chính sách |
-| OCR/free text | Vùng, độ tin cậy parser, ngôn ngữ, cấu trúc | Dính dấu/khoảng trắng, lỗi OCR làm biến dạng candidate |
+| Long hex | Length, `0-9a-f`, field context, checksum vs. key | Maximum hex entropy is only ~4 bits/char |
+| Base64/Base64URL | Allowed chars, length, padding, structure, context | Base64-encoded compressed files/images get flagged falsely |
+| Mixed alphanumeric-symbols | Length, token structure, context | Build artifacts or dummy strings may resemble secrets |
+| UUID/hash | Format and intended use | Many IDs/hashes have high entropy without granting access |
+| User-chosen passwords | Field function, secret type | Character entropy is unreliable for strength/sensitivity |
+| Identity numbers | Schema, country/context, checksum if present | Low entropy yet still requires protection and policy controls |
+| OCR/free text | Region, parser confidence, language, structure | Stray punctuation/spaces and OCR errors distort candidates |
 
-Các con số như **3,5 bit/ký tự cho hex dài** hoặc **4,3 bit/ký tự cho Base64 dài** đôi khi được sử dụng làm điểm khởi đầu thử nghiệm trong mã minh họa, nhưng **không phải ngưỡng chuẩn hay khuyến nghị áp thẳng vào production**. Cần lấy tập dữ liệu giả/đã được phép dùng, có nhãn thực tế, rồi đo precision/recall và độ ổn định theo nguồn.
+Numbers such as **3.5 bits/char for long hex** or **4.3 bits/char for long Base64** are sometimes used as experimental starting points in illustrative code, yet **are not standard thresholds or recommendations for direct production rollout**. Use synthetic or authorized datasets with ground-truth labels to measure precision/recall and stability by source.
 
-### Ngưỡng tương quan với độ dài
+### Threshold correlation with length
 
-Entropy ký tự ước lượng từ chuỗi 4 ký tự kém ổn định hơn từ chuỗi 40 ký tự. Với `N` ký tự, số ký tự phân biệt quan sát được tối đa là `N`, nên H thực nghiệm bị giới hạn bởi `log₂(N)`, ngay cả khi bảng ký tự nguồn lớn. Ví dụ chuỗi 4 ký tự không thể có H thực nghiệm trên 2 bit/ký tự.
+Character entropy estimated from a 4-character string is far less stable than from a 40-character string. With `N` characters, at most `N` distinct characters can be observed, so empirical H is capped by `log₂(N)` regardless of source alphabet size. For example, a 4-character string cannot have empirical H above 2 bits/char.
 
-Bởi vậy, detector nên:
+Therefore, detectors should:
 
-- Đặt **độ dài tối thiểu** cho từng họ candidate, trừ các cấu trúc đặc thù có bằng chứng riêng.
-- Phân tích độ dài bên cạnh entropy; không dùng duy nhất H.
-- Tránh so sánh thẳng bit/ký tự với bit/byte.
-- Đối chiếu test set có cả short token, non-ASCII, prefix, padding, mã lặp và nội dung nén.
-- Theo dõi khi nhà cung cấp đổi định dạng token hoặc ứng dụng đổi schema.
+- Set **minimum lengths** per candidate family, barring specialized structures with separate evidence.
+- Analyze length alongside entropy; never rely solely on H.
+- Avoid directly comparing bits/char against bits/byte.
+- Test against corpora containing short tokens, non-ASCII, prefixes, padding, repeated codes, and compressed payloads.
+- Monitor when providers change token formats or applications change schemas.
 
-## 7. Chấm điểm nhiều tín hiệu thay vì quy tắc đơn
+## 7. Multi-signal scoring instead of single rules
 
-Một thiết kế thực tế có thể dùng **score hoặc policy kết hợp**:
+A practical design can use a **composite score or policy**:
 
-| Tín hiệu | Ví dụ | Giá trị khi phân loại |
+| Signal | Example | Value in classification |
 | --- | --- | --- |
-| `context` | Field `client_secret`, HTTP Authorization header | Có thể rất mạnh dù entropy thấp |
-| `format` | Prefix provider hợp lệ hoặc cấu trúc private key | Giảm false positive khi kết hợp ngữ cảnh |
-| `entropy` | Candidate có phân bố ký tự cao đối với họ của nó | Bổ trợ phát hiện chuỗi ngẫu nhiên không có prefix |
-| `length` | Candidate đủ dài | Tránh kết luận từ mẫu quá ngắn |
-| `schema_label` | Field được khai là credential/PII | Tăng độ tin cậy dựa trên metadata có thẩm quyền |
-| `source` | Secret manager, config, CI log, fixture | Điều chỉnh ưu tiên và rủi ro xuất |
-| `validator` | Bộ kiểm tra định dạng hoặc tính hợp lệ | Có thể xác nhận cấu trúc, không nên thử token thật với dịch vụ bên ngoài không được phép |
-| `allowlist` | Giá trị giả/tập test đã đăng ký chính thức | Giảm cảnh báo thừa, cần chống lạm dụng |
-| `lineage` | Output từ trường nguồn đã phân loại | Tránh hạ nhãn khi chuỗi bị đổi dạng |
+| `context` | `client_secret` field, HTTP Authorization header | Can be very strong even with low entropy |
+| `format` | Valid provider prefix or private key structure | Reduces false positives when paired with context |
+| `entropy` | Candidate with high character distribution for its family | Assists in detecting random strings lacking prefixes |
+| `length` | Candidate of sufficient length | Prevents conclusions from overly short samples |
+| `schema_label` | Field declared as credential/PII | Increases confidence via authoritative metadata |
+| `source` | Secret manager, config, CI log, fixture | Adjusts priority and exposure risk |
+| `validator` | Format or structural validity check | Can confirm structure; never test real tokens against unauthorized external services |
+| `allowlist` | Officially registered dummy values/test sets | Cuts noisy alerts; requires abuse prevention |
+| `lineage` | Output derived from a classified source field | Prevents downgrades when strings change form |
 
-Không được biến **allowlist** thành “bỏ qua mọi chuỗi của repository X”. Một thay đổi trong test fixture hoặc một file công khai vẫn có thể chứa secret thật. Chỉ loại trừ theo **phạm vi nhỏ, lý do, người duyệt và hiệu lực**, đồng thời giữ các detector mạnh khác.
+Never turn an **allowlist** into "ignore every string in repository X." A change in a test fixture or a public file can still introduce a real secret. Exclude only by **narrow scope, rationale, approver, and expiration**, while keeping strong detectors active.
 
-### Gợi ý luồng quyết định
+### Suggested decision flows
 
-- **Confirmed sensitive by schema/context:** áp bảo vệ phù hợp ngay cả khi entropy thấp; nếu có nguy cơ rò rỉ, kích hoạt quy trình xử lý.
-- **High-confidence candidate:** ngăn xuất/publish theo chính sách và yêu cầu xác minh an toàn.
-- **Medium-confidence candidate:** gắn `REVIEW_REQUIRED`, hạn chế xuất dữ liệu, không tự công khai.
-- **Low-confidence artifact:** có thể ghi metadata thống kê để cải tiến detector, nhưng không tự hạ nhãn nguồn.
-- **Parser error/missing label:** đưa vào kênh kiểm tra bổ sung theo mức rủi ro; không suy “không tìm thấy” thành “không có dữ liệu nhạy cảm”.
+- **Confirmed sensitive by schema/context:** apply appropriate protection even with low entropy; if leakage risk exists, trigger incident workflows.
+- **High-confidence candidate:** block export/publish per policy and require secure verification.
+- **Medium-confidence candidate:** mark `REVIEW_REQUIRED`, restrict data export, do not auto-publish.
+- **Low-confidence artifact:** may log statistical metadata to improve detectors, without auto-downgrading source labels.
+- **Parser error/missing label:** route to supplementary verification based on risk; never infer "not found" as "no sensitive data."
 
-**Review state** và **classification label** là hai chiều độc lập: `REVIEW_REQUIRED` không phải nhãn thấp hơn `PUBLIC`.
+**Review state** and **classification label** are two independent dimensions: `REVIEW_REQUIRED` is not a label lower than `PUBLIC`.
 
-## 8. Kiến trúc pipeline phát hiện entropy
+## 8. Entropy detection pipeline architecture
 
 ```mermaid
 flowchart TD
-  A["Nguồn: repo, DB, API, log, tài liệu, object"] --> B["Xác định activity/purpose, owner, scope"]
-  B --> C["Parser và field/token extraction có giới hạn"]
+  A["Sources: repo, DB, API, log, docs, object"] --> B["Identify activity/purpose, owner, scope"]
+  B --> C["Bounded parser and field/token extraction"]
   C --> D["Schema, pattern, prefix, context detectors"]
-  C --> E["Entropy detector theo họ candidate"]
-  D --> F["Kết hợp tín hiệu + provenance + policy"]
+  C --> E["Family-specific entropy detector"]
+  D --> F["Combine signals + provenance + policy"]
   E --> F
-  F --> G{"Đủ cơ sở cho kết luận?"}
-  G -- "Known sensitive" --> H["Bảo vệ/label; chặn egress nếu trái policy"]
-  G -- "Uncertain" --> I["REVIEW_REQUIRED, giới hạn chia sẻ"]
-  G -- "No hit" --> J["Không đổi nhãn nguồn; kiểm tra detector khác"]
-  H --> K["Audit metadata không chứa raw secret"]
+  F --> G{"Sufficient basis for conclusion?"}
+  G -- "Known sensitive" --> H["Protect/label; block egress if policy violated"]
+  G -- "Uncertain" --> I["REVIEW_REQUIRED, restrict sharing"]
+  G -- "No hit" --> J["Keep source label; check other detectors"]
+  H --> K["Audit metadata without raw secret"]
   I --> K
   J --> K
-  K --> L["Metrics, calibration, review và cải tiến detector"]
-  H --> M["Masking, retention, bản sao, xóa theo policy"]
+  K --> L["Metrics, calibration, review, detector improvement"]
+  H --> M["Masking, retention, copies, deletion per policy"]
   I --> M
 ```
 
-Một điểm quan trọng: scanner có thể đọc dữ liệu rất nhạy cảm để phân loại. Bản thân **scan job, worker memory, queue, metrics và hệ thống lưu bằng chứng** phải được quản lý như một hoạt động xử lý có mục đích, quyền, nơi nhận và retention rõ ràng.
+An important point: scanners may read highly sensitive data to classify it. The **scan jobs, worker memory, queues, metrics, and evidence store themselves** must be governed as processing activities with clear purpose, permissions, recipients, and retention.
 
-### Những vị trí triển khai thường gặp
+### Common deployment points
 
-| Vị trí | Mục tiêu | Lưu ý |
+| Location | Objective | Notes |
 | --- | --- | --- |
-| Pre-commit/CI | Cảnh báo credential lọt vào source hoặc artifact | Không in raw secret lên build log; có đường xử lý false positive |
-| DLP tại API/egress | Ngăn dữ liệu nhạy cảm rời ranh giới trái chính sách | Kiểm tra payload sau transform và trước khi gửi |
-| Data catalog/inventory | Gợi ý loại dữ liệu và nhãn cho field/table | Có thể quét metadata/mẫu được phép, không lạm dụng copy dữ liệu thật |
-| Object storage/file scan | Phát hiện file hoặc attachment chứa secret | Kiểm soát parser/OCR, chi phí và quyền đọc |
-| Log pipeline | Ngăn token xuất hiện trong monitoring | Ưu tiên lọc trước điểm xuất; không dựa vào quét sau thu thập |
-| ETL/warehouse | Phát hiện cột ID/token mới sau JOIN/transform | Lineage, field-level checks và kiểm soát bản sao |
-| AI/OCR/RAG pipeline | Phát hiện token/PII trong prompt, output, chunk | Kiểm soát dữ liệu gốc, quyền retrieval và việc gửi provider |
+| Pre-commit/CI | Alert when credentials slip into source or artifacts | Never print raw secrets to build logs; provide false-positive handling |
+| API/egress DLP | Prevent sensitive data from crossing boundaries against policy | Inspect payloads after transformation and before transmission |
+| Data catalog/inventory | Suggest data categories and labels for fields/tables | Scan authorized metadata/samples; do not over-copy real data |
+| Object storage/file scan | Detect files or attachments holding secrets | Control parsers/OCR, cost, and read permissions |
+| Log pipeline | Prevent tokens from entering monitoring | Filter prior to emission; do not rely on post-collection scanning |
+| ETL/warehouse | Detect new ID/token columns after JOIN/transform | Lineage, field-level checks, and copy controls |
+| AI/OCR/RAG pipeline | Detect tokens/PII in prompts, outputs, chunks | Control source data, retrieval ACLs, and vendor transmissions |
 
-Chỉ sử dụng scanner sau khi dữ liệu đã được gửi sang vendor là **quá muộn** để bảo vệ điểm xuất. Nơi thực thi policy phải nằm trước ranh giới cần kiểm soát; scanner ở đích chỉ là biện pháp phát hiện bổ sung.
+Scanning only after data has already been sent to a vendor is **too late** to protect the egress boundary. Policy enforcement must sit before the boundary requiring control; destination scanning is solely a supplementary detection measure.
 
-## 9. Mã Python minh họa tính Shannon entropy
+## 9. Illustrative Python code for Shannon entropy
 
-Ví dụ sau chỉ sử dụng **chuỗi giả**, không đọc file thật hoặc tải dữ liệu tới dịch vụ bên ngoài. Đơn vị được đo là **bit trên ký tự Python** (Unicode code point), không phải độ mạnh của secret.
+The following example uses **dummy strings only**, reads no real files, and sends nothing to external services. Units measured are **bits per Python character** (Unicode code point), not secret strength.
 
 ```python
 import math
@@ -282,7 +282,7 @@ from collections import Counter
 
 
 def shannon_entropy(text: str) -> float:
-    """Entropy thuc nghiem theo ky tu, don vi bit/ky tu."""
+    """Empirical character-level entropy in bits per character."""
     if not text:
         return 0.0
 
@@ -303,25 +303,25 @@ samples = (
 )
 
 for value in samples:
-    # Chỉ dùng dữ liệu test giả, không in giá trị credential thực.
+    # Synthetic test data only; never print real credential values.
     print("length=", len(value), "H=", round(shannon_entropy(value), 3))
 
-# Kỳ vọng H lần lượt: 0.0, 1.0, 1.5, 2.0
+# Expected H values: 0.0, 1.0, 1.5, 2.0
 ```
 
-### Những điều phải ghi trong test
+### Items to document in tests
 
-- Đơn vị tính (Unicode character hay byte), quy tắc chuẩn hóa và phiên bản thuật toán.
-- Cách xác định candidate, xử lý padding/prefix và độ dài tối thiểu.
-- Test case có ký tự lặp, bảng chữ cái nhỏ, Base64, hex, Unicode và đoạn rất ngắn.
-- Cách đối chiếu dữ liệu thật nếu được cấp phép: giữ quyền, không copy raw secret vào test report.
-- Độ chính xác và độ bao phủ theo nguồn/loại dữ liệu, không chỉ kiểm tra bốn ví dụ toán học.
+- Calculation unit (Unicode character vs. byte), normalization rules, and algorithm version.
+- Candidate extraction method, padding/prefix handling, and minimum length.
+- Test cases covering repeated characters, small alphabets, Base64, hex, Unicode, and very short segments.
+- Procedure for comparing against real data if authorized: preserve permissions, never copy raw secrets into test reports.
+- Accuracy and coverage across sources/data types, not merely checking four mathematical examples.
 
-Nếu muốn đánh giá bytes, phải đổi hẳn cách đếm thành từng byte `0..255` và nhãn kết quả `bit/byte`. **Không** giữ ngưỡng ký tự khi đổi sang bytes mà không hiệu chỉnh.
+If evaluating bytes, switch explicitly to counting bytes `0..255` and label outputs as `bits/byte`. **Do not** retain character-based thresholds when switching to bytes without recalibrating.
 
-## 10. Ví dụ detector kết hợp entropy và ngữ cảnh
+## 10. Example detector combining entropy and context
 
-Pseudocode dưới đây nhằm cho thấy **logic phân luồng**, không phải một bộ quét secret đầy đủ. Những ngưỡng trong code là **giá trị minh họa để viết unit test**, không dùng ngay cho dữ liệu production.
+The pseudocode below demonstrates **routing logic**, not a complete secret scanner. Thresholds in the code are **illustrative values for unit tests**, not for immediate production use.
 
 ```python
 import re
@@ -350,7 +350,7 @@ def entropy_hint(value: str, family: str) -> bool:
 
 
 def assess_field(field_name: str, value: str, family: str) -> dict:
-    # Đầu vào đến từ workflow được phép; không gửi giá trị ra log.
+    # Input comes from an authorized workflow; never log the value.
     reasons = []
 
     if any(hint in field_name.lower() for hint in SECRET_FIELD_HINTS):
@@ -359,7 +359,7 @@ def assess_field(field_name: str, value: str, family: str) -> dict:
     if entropy_hint(value, family):
         reasons.append("ENTROPY_CANDIDATE")
 
-    # Không trả về value hoặc trích dẫn nguyên văn.
+    # Never return the value or verbatim excerpts.
     return {
         "status": "REVIEW_REQUIRED" if reasons else "NO_ENTROPY_FLAG",
         "reason_codes": reasons,
@@ -368,55 +368,55 @@ def assess_field(field_name: str, value: str, family: str) -> dict:
     }
 
 
-# Chuỗi giả, không phải khóa thật:
+# Dummy string, not a real key:
 example = assess_field("api_key", "DEMO_PLACEHOLDER_VALUE", "generic")
 assert example["status"] == "REVIEW_REQUIRED"
 ```
 
-**Diễn giải:** vì tên trường là `api_key`, detector chuyển review ngay cả khi giá trị là placeholder dễ đoán. Điều đó **không khẳng định placeholder là secret thật**; bước review sẽ phân biệt key thật, test fixture và nhầm tên field. Giá trị `NO_ENTROPY_FLAG` chỉ nói **không có tín hiệu từ hai phép kiểm trong ví dụ**, không phải “an toàn/public”.
+**Interpretation:** because the field name is `api_key`, the detector routes to review even though the value is a predictable placeholder. That **does not confirm the placeholder is a real secret**; the review step distinguishes real keys, test fixtures, and misnamed fields. `NO_ENTROPY_FLAG` only states **no signal came from these two illustrative checks**, not "safe/public."
 
-### Giới hạn cố ý của ví dụ
+### Intentional limitations of the example
 
-- Hàm chưa đọc PEM, JWT, token có dấu gạch nối, Base64URL, secret đa dòng hoặc cấu trúc provider riêng.
-- Nhận diện `family` ở production cần logic đáng tin cậy; không nên để người gửi dữ liệu tự khai loại để vượt quét.
-- Không có validator độ đúng cấu trúc, không phát hiện PII có entropy thấp, chưa đánh giá repeat token, compression hay nguồn công khai.
-- Không có timeout, chunking, limit scan, kiểm soát lỗi parser, cơ chế dedup hoặc đánh giá false positive; cần bổ sung khi triển khai thật.
-- Phát hiện secret thật cần quy trình **cô lập, hạn chế quyền, thu hồi/rotate khi phù hợp**; không tự “xác minh” bằng cách thử đăng nhập với token.
-- Trong production, không nên lưu entropy chi tiết cùng các đặc trưng khác nếu chúng vô tình làm lộ thông tin cấu trúc có thể bị lạm dụng; chỉ giữ metadata cần cho audit và hiệu chỉnh.
+- The function does not parse PEM, JWT, hyphenated tokens, Base64URL, multi-line secrets, or provider-specific structures.
+- Production `family` detection requires trusted logic; never let data senders self-declare types to bypass scanning.
+- Lacks structural validators, low-entropy PII detection, repeat-token checks, compression checks, or public-source checks.
+- Lacks timeouts, chunking, scan caps, parser error controls, deduplication, or false-positive evaluation; add these for real deployment.
+- Real secret detections require **isolation, access restriction, and revocation/rotation where appropriate**; never "verify" by attempting logins with the token.
+- In production, avoid storing detailed entropy alongside other features if doing so leaks structural traits that could be abused; retain only metadata needed for audit and calibration.
 
-## 11. Bảng kiểm thử false positive và false negative
+## 11. False positive and false negative test matrix
 
-| Đầu vào giả lập | Entropy có thể cho tín hiệu gì? | Cách xử lý đúng |
+| Synthetic input | What might entropy signal? | Proper handling |
 | --- | --- | --- |
-| `AAAAAAAAAAAAAAAAAAAAAAAA` | Thấp | Không kết luận public nếu field là password/secret |
-| `ABABABABABABABABABABABAB` | Thấp | Không coi đây là bằng chứng dữ liệu không nhạy cảm |
-| Hash công khai của file | Có thể cao | So cấu trúc, nguồn, vai trò; tránh chặn nhầm chỉ vì entropy |
-| UUID ngẫu nhiên | Có thể cao | Đánh giá là identifier; có thể liên kết cá nhân nhưng không nhất thiết là secret |
-| Base64 của ảnh công khai | Có thể cao | Dùng context, file type và parser; không tự coi là token |
-| API key giả trong field `api_key` | Ngữ cảnh rất mạnh, entropy có thể thấp | Review, xác nhận fixture; không công bố giá trị thật nếu phát hiện |
-| Mật khẩu yếu trong field `password` | Entropy ký tự có thể thấp | Vẫn là credential, bảo vệ theo loại dữ liệu |
-| Số giấy tờ định danh | Có thể thấp/có định dạng | Dùng validator/PII detector, nhãn theo ngữ cảnh |
-| OCR chứa token bị tách bởi khoảng trắng | Entropy token bị giảm hoặc candidate bị tách | Cải tiến parser/OCR và detector theo định dạng |
-| Secret gắn prefix đặc thù | Có thể vượt hoặc không vượt ngưỡng | Ưu tiên bộ kiểm định format/context chuyên biệt |
-| Tập mã giả liên kết với người qua mapping | Có thể cao | Quản lý như dữ liệu liên quan tới cá nhân, không coi anonymous |
-| Chuỗi sinh ngẫu nhiên trong test fixture | Có thể cao | Allowlist hạn chế, có duyệt; tránh bỏ qua secret thật ở vùng đó |
-| Log lỗi có `Authorization` header | Context mạnh | Cấm raw header tại nguồn, không chờ H cao |
-| File PDF parser không đọc được | Không có candidate | Trạng thái không đủ bằng chứng; review hoặc OCR theo policy |
+| `AAAAAAAAAAAAAAAAAAAAAAAA` | Low | Never conclude public if field is password/secret |
+| `ABABABABABABABABABABABAB` | Low | Never treat as proof of non-sensitive data |
+| Public file hash | Possibly high | Compare structure, source, role; avoid blocking solely on entropy |
+| Random UUID | Possibly high | Assess as identifier; may link to person without being a secret |
+| Base64 of public image | Possibly high | Use context, file type, and parser; do not assume token |
+| Dummy API key in `api_key` field | Very strong context, possibly low entropy | Review, confirm fixture; do not expose real values if found |
+| Weak password in `password` field | Character entropy may be low | Still a credential; protect per data category |
+| ID document number | May be low/formatted | Use validator/PII detector and contextual labeling |
+| OCR with space-split token | Token entropy drops or candidate splits | Improve parser/OCR and format-aware detectors |
+| Secret with distinctive prefix | May or may not pass threshold | Prioritize specialized format/context validators |
+| Pseudonyms linked via mapping | Possibly high | Govern as person-related data; do not treat as anonymous |
+| Random string in test fixture | Possibly high | Narrow, approved exception; still test other detectors |
+| Error log with `Authorization` header | Strong context | Prohibit raw headers at source; do not wait for high H |
+| Unreadable PDF parser failure | No candidates | Insufficient-evidence state; review or OCR per policy |
 
-Bộ test cần có **ca âm** (không flag sai một chuỗi hợp lệ), **ca dương** (flag/khống chế đúng loại cần bảo vệ) và ca **không chắc chắn** (yêu cầu review). Không tối ưu để mọi test đều có quyết định nhị phân ngay lập tức.
+Test suites need **negative cases** (avoiding false flags on valid strings), **positive cases** (flagging/controlling target protection classes), and **uncertain cases** (requiring review). Never optimize so every test forces an immediate binary decision.
 
-## 12. Hiệu chỉnh và đo chất lượng detector
+## 12. Calibrating and measuring detector quality
 
-### Precision, recall và F1
+### Precision, recall, and F1
 
-Giả sử với một tập kiểm thử được gán nhãn đầy đủ, có:
+Given a fully labeled test set:
 
-- **TP**: ứng viên thực sự cần phát hiện được flag;
-- **FP**: ứng viên không thuộc lớp mục tiêu nhưng bị flag;
-- **FN**: ứng viên cần phát hiện nhưng bị bỏ sót;
-- **TN**: ứng viên hợp lệ không bị flag.
+- **TP**: target candidate truly needing detection that is flagged;
+- **FP**: non-target candidate falsely flagged;
+- **FN**: target candidate needing detection that is missed;
+- **TN**: valid non-target candidate not flagged.
 
-Các chỉ số:
+Metrics:
 
 \[
 Precision=\frac{TP}{TP+FP},\qquad
@@ -427,30 +427,30 @@ Recall=\frac{TP}{TP+FN}
 F1=\frac{2\cdot Precision\cdot Recall}{Precision+Recall}
 \]
 
-Ví dụ minh họa, nếu detector flag 50 ứng viên trong đó 40 là đúng và bỏ sót 10 ứng viên khác, thì `Precision = 40/50 = 80%` và `Recall = 40/(40+10) = 80%`. Đây là **số liệu giả**, không phải mức hiệu năng của một sản phẩm cụ thể.
+For example, if a detector flags 50 candidates of which 40 are true and misses 10 others, then `Precision = 40/50 = 80%` and `Recall = 40/(40+10) = 80%`. These are **illustrative figures**, not performance benchmarks of any specific product.
 
-**Cẩn trọng:** định nghĩa “đúng” phải xác định trước (secret có thể dùng để truy cập? credential được đặt ở nơi không phù hợp? định danh cá nhân? dữ liệu có nhãn RESTRICTED?). Nếu thay đổi mục tiêu mà giữ nguyên dataset hoặc metric, kết quả sẽ gây hiểu nhầm.
+**Caution:** the definition of "true" must be settled upfront (an active access secret? a misplaced credential? a personal identifier? data labeled RESTRICTED?). Changing the target while keeping the dataset or metrics static yields misleading results.
 
-### Theo dõi chất lượng theo từng họ
+### Tracking quality per family
 
-Không chỉ báo một precision/recall tổng. Phải phân tách theo:
+Never report only a single overall precision/recall. Break metrics down across:
 
-- Hex, Base64, Base64URL, structured token, PEM và password context.
-- Code/config, CI log, database, document, OCR, analytics event và AI prompt.
-- Độ dài chuỗi, bảng ký tự và ngôn ngữ.
-- Dữ liệu có cấu trúc, phi cấu trúc hoặc parser lỗi.
-- Môi trường production, test, public repo và hệ thống nhà cung cấp.
-- Dữ liệu gốc, dữ liệu dẫn xuất và các trường đã masking.
+- Hex, Base64, Base64URL, structured tokens, PEM, and password context.
+- Code/configs, CI logs, databases, documents, OCR, analytics events, and AI prompts.
+- String lengths, character sets, and languages.
+- Structured, unstructured, or parser-failed data.
+- Production, test, public repos, and vendor environments.
+- Source data, derived data, and masked fields.
 
-Một tỷ lệ false positive thấp trên repository code không có nghĩa scanner đã tốt trên PDF scan tiếng Việt. Cũng không nên giảm ngưỡng toàn hệ thống chỉ để đạt recall trên một tập test có cấu trúc token đơn giản.
+A low false-positive rate on code repositories does not mean a scanner performs well on Vietnamese scanned PDFs. Nor should global thresholds be lowered merely to hit recall on a simple-token test set.
 
-### Cost và độ trễ
+### Cost and latency
 
-Quét mọi byte của file lớn hoặc từng message real-time có chi phí. Nên có **giới hạn kích thước, timeout, stream/chunk thích hợp, dedup fingerprint được bảo vệ, sampling ở nơi được phép và xử lý lỗi an toàn**. Với đầu ra nhiều dữ liệu, không đưa tất cả candidate vào hệ thống review rộng quyền; chỉ ghi metadata và liên kết tới tài sản được phân quyền.
+Scanning every byte of large files or every real-time message incurs cost. Enforce **size caps, timeouts, appropriate streaming/chunking, protected deduplication fingerprints, permitted sampling, and safe error handling**. For high-volume outputs, avoid routing all candidates to broad-access review queues; record only metadata and links to permission-controlled assets.
 
-## 13. Áp entropy detection vào phân loại dữ liệu
+## 13. Applying entropy detection to data classification
 
-Trong hệ thống phân loại tự động, entropy thường tạo **một phát hiện** chứ không phải nhãn cuối cùng:
+In automated classification, entropy usually generates **a finding** rather than a final label:
 
 ```text
 Candidate:
@@ -459,7 +459,7 @@ Candidate:
   reason_codes: [HIGH_ENTROPY_HEX, CONFIG_FIELD_CONTEXT]
   asset_id: CONFIG-EXAMPLE
   field_path: settings.auth
-  raw_value: <không lưu trong báo cáo>
+  raw_value: <not stored in report>
 
 Policy decision:
   review_status: REVIEW_REQUIRED
@@ -468,141 +468,141 @@ Policy decision:
   next_step: verify_and_remediate_securely
 ```
 
-Nhãn như `CONFIDENTIAL` hay `RESTRICTED` (theo chính sách ví dụ) cần dựa vào **nội dung, khả năng dùng để truy cập, mục đích, rủi ro lộ và bối cảnh**, không chỉ entropy. Nếu detector phát hiện token có khả năng còn hiệu lực trong nơi công khai, ưu tiên xử lý sự cố theo chính sách tổ chức: hạn chế phơi lộ, xác minh an toàn, vô hiệu hóa/rotate khi cần và truy tìm các bản đã sao chép.
+Labels like `CONFIDENTIAL` or `RESTRICTED` (in sample policies) must rest on **content, access capability, purpose, exposure risk, and context**, not entropy alone. If a detector spots a potentially active token in a public place, prioritize incident response per organizational policy: curb exposure, verify securely, revoke/rotate as needed, and trace copies.
 
-### Gợi ý ma trận xử lý
+### Suggested handling matrix
 
-| Phát hiện | Trạng thái quản trị | Biện pháp cần cân nhắc |
+| Finding | Governance status | Measures to consider |
 | --- | --- | --- |
-| Field được xác định chắc là secret | `CONFIRMED_SENSITIVE` hoặc trạng thái tương đương | Chặn log/export trái quyền, bảo vệ secret, xem xét rotation nếu đã lộ |
-| Candidate entropy cao có context mạnh | `REVIEW_REQUIRED` / mức cảnh báo cao | Hạn chế xuất, review an toàn, giữ bằng chứng metadata |
-| Candidate entropy cao ở hash công khai | Có thể `FALSE_POSITIVE` sau review | Ngoại lệ hẹp, có chủ sở hữu, lý do và hiệu lực |
-| PII/ID có entropy thấp | Phân loại bằng detector PII riêng | Masking, tối thiểu hóa và quyền theo purpose |
-| Parser lỗi hoặc thiếu label | `REVIEW_REQUIRED` | Không tự công khai, dùng phương pháp bổ sung |
-| Candidate trong log/test/backup | Cần xác định bản sao và người nhận | Xử lý bản đã phát sinh, giới hạn truy cập và retention |
+| Field confirmed as secret | `CONFIRMED_SENSITIVE` or equivalent | Block unauthorized logs/exports, protect secret, consider rotation if exposed |
+| High-entropy candidate with strong context | `REVIEW_REQUIRED` / high alert level | Restrict export, secure review, keep metadata evidence |
+| High-entropy candidate on public hash | Potentially `FALSE_POSITIVE` after review | Narrow exception with owner, rationale, and expiration |
+| Low-entropy PII/ID | Classified by dedicated PII detectors | Masking, minimization, and purpose-based permissions |
+| Parser error or missing label | `REVIEW_REQUIRED` | Never auto-publish; apply supplementary methods |
+| Candidate in logs/tests/backups | Identify copies and recipients | Remediate generated copies, restrict access and retention |
 
-**Một secret thực sự bị lộ không được “sửa” bằng cách chỉ đổi label trong catalog.** Phải xử lý luồng phát tán, quyền truy cập, vị trí lưu, khả năng thu hồi và vòng đời của giá trị đó.
+**An actually exposed secret is never "fixed" merely by changing its catalog label.** You must address distribution channels, access rights, storage locations, revocation capability, and the value's lifecycle.
 
-## 14. Minimization, masking và redaction sau khi phát hiện
+## 14. Minimization, masking, and redaction after detection
 
-Phát hiện token chỉ có giá trị nếu hệ thống có **hành động bảo vệ phù hợp**:
+Token detection is only valuable if the system takes **appropriate protective action**:
 
-1. **Trước khi thu thập:** loại trường không phục vụ purpose; không đưa raw Authorization header vào log schema.
-2. **Khi xử lý:** cấp quyền scan tối thiểu, không nhân bản candidate sang queue/debug file.
-3. **Trước điểm xuất:** chặn hoặc redaction giá trị theo policy; không chờ đến khi vendor/processor đã nhận raw data.
-4. **Khi hiển thị:** dùng masked view và quyền riêng cho raw/original.
-5. **Khi lưu bằng chứng:** giữ `asset_id`, đường dẫn trường, loại phát hiện, mã lý do, thời điểm, policy version; không lưu raw giá trị trong ticket rộng quyền.
-6. **Khi sửa và kết thúc:** kiểm kê nơi giá trị đã xuất hiện, log, cache, artifact, backup, test và bản sao của bên thứ ba; thực hiện xử lý theo chính sách.
+1. **Before collection:** drop fields not serving the purpose; exclude raw Authorization headers from log schemas.
+2. **During processing:** grant least-privilege scan access; avoid replicating candidates into queues/debug files.
+3. **Before egress:** block or redact values per policy; never wait until vendors/processors receive raw data.
+4. **At display:** use masked views and separate permissions for raw/originals.
+5. **When storing evidence:** keep `asset_id`, field path, finding type, reason codes, timestamp, and policy version; omit raw values from broad-access tickets.
+6. **At remediation and end-of-life:** inventory where the value appeared—logs, caches, artifacts, backups, tests, and third-party copies—and execute policy actions.
 
-### Phân biệt kỹ thuật
+### Technical distinctions
 
-- **Masking:** che dữ liệu khi hiển thị, có thể vẫn giữ raw ở backend; không bảo vệ nếu API trả nguyên chuỗi.
-- **Redaction:** loại bỏ giá trị khỏi bản được chia sẻ; cần kiểm tra text layer/metadata và object nhúng trong PDF/document.
-- **Tokenization:** thay giá trị bằng token có mapping; vault/mapping phải bảo vệ và giới hạn mục đích.
-- **Pseudonymization:** thay định danh nhưng giữ khả năng liên kết; không tự động anonymous.
-- **Encryption:** bảo vệ khi lưu/truyền trong điều kiện phù hợp; người giải mã vẫn có thể đọc nếu được cấp quyền quá rộng.
+- **Masking:** obscures data on display while potentially retaining raw values in the backend; offers no protection if APIs return raw strings.
+- **Redaction:** removes values from shared copies; verify text layers/metadata and embedded objects in PDFs/documents.
+- **Tokenization:** replaces values with mapped tokens; vaults/mappings must be protected and purpose-bound.
+- **Pseudonymization:** replaces identifiers while preserving linkability; not automatically anonymous.
+- **Encryption:** protects at rest/in transit under proper conditions; authorized decryptors can still read if permissions are overly broad.
 
-Với **credential**, cách xử lý ưu tiên thường là **không log**, dùng secret manager/vault và giảm số hệ thống nhận được giá trị. Masking chỉ là lớp bổ sung khi cần biểu diễn trạng thái cho người vận hành.
+For **credentials**, preferred handling is **never logging**, using secret managers/vaults, and shrinking the number of systems receiving the value. Masking is only a supplementary layer when displaying status to operators.
 
-## 15. Entropy detection trong log, backup và dữ liệu thử nghiệm
+## 15. Entropy detection in logs, backups, and test data
 
-### Log và telemetry
+### Logs and telemetry
 
-Một request có thể chứa `Authorization`, cookie, token reset hoặc trường định danh. Trong quá trình lỗi, thư viện HTTP có thể ghi nguyên header/body. Nếu scanner chỉ hoạt động trên bản log **sau khi đã gửi tới monitoring**, nội dung đã vượt ranh giới.
+Requests can contain `Authorization`, cookies, reset tokens, or identifying fields. During failures, HTTP libraries may dump raw headers/bodies. If a scanner inspects logs only **after delivery to monitoring**, content has already crossed the boundary.
 
-Thiết kế ưu tiên:
+Priority design:
 
-- Xác định **allowlist trường log** tại nguồn: request ID, trạng thái, mã lỗi, thời gian, outcome, policy version.
-- Loại bỏ/redact secret và dữ liệu cá nhân dư thừa trước khi đưa vào collector.
-- Dùng entropy scanner như **bộ phát hiện thứ cấp** cho đường log ngoài dự kiến, không thay sanitizer.
-- Kiểm thử cả debug mode, stack trace, error reporter, retry và tracing.
-- Đặt quyền xem, export, retention, processor/subprocessor cho log theo nội dung có thể tồn tại.
+- Define a **log field allowlist** at the source: request ID, status, error code, timestamp, outcome, policy version.
+- Strip/redact secrets and excess personal data prior to collector ingestion.
+- Use entropy scanners as a **secondary detector** for unexpected log paths, not as a replacement for sanitizers.
+- Test debug mode, stack traces, error reporters, retries, and tracing.
+- Set view, export, retention, and processor/subprocessor controls on logs based on potential contents.
 
-### Backup và bản lưu trữ
+### Backups and archives
 
-File cấu hình, cơ sở dữ liệu hoặc log có thể được sao lưu nguyên vẹn, bao gồm candidate bí mật. Nếu cần xử lý một giá trị đã lộ, không giả định xoá trong source đồng nghĩa hết ở snapshot. Phải mô tả khả năng lưu bản sao, quyền restore, chu kỳ giữ, cách xử lý sau khôi phục và giới hạn kỹ thuật đã được phê duyệt.
+Config files, databases, or logs may be backed up intact, including secret candidates. When remediating an exposed value, never assume source deletion removes it from snapshots. Document copy storage, restore permissions, retention cycles, post-restore handling, and approved technical limits.
 
-Nếu phát hiện credential còn hiệu lực trong backup, biện pháp thu hồi/rotate phù hợp có thể giảm rủi ro bị dùng sai, nhưng vẫn cần quản lý bản sao và thực hiện nghĩa vụ lưu/xóa theo policy.
+If an active credential is discovered in backups, appropriate revocation/rotation lowers misuse risk, yet copies must still be governed and retention/deletion policies enforced.
 
-### Dữ liệu test/staging
+### Test/staging data
 
-Tập test nên dùng **synthetic credentials** và giá trị giả được đánh dấu rõ, không dùng API key còn hiệu lực hoặc dữ liệu production. Điều này cho phép hiệu chỉnh detector mà không phải giữ credential thật trong bộ kiểm thử hoặc CI log.
+Test suites should use **synthetic credentials** and clearly marked dummy values, never active API keys or production data. This allows calibrating detectors without keeping real secrets in test suites or CI logs.
 
-Nếu một test fixture cố ý chứa chuỗi ngẫu nhiên để kiểm tra entropy, nên đăng ký **ngoại lệ hẹp theo asset + phiên bản + mục đích**; tránh tạo một allowlist rộng để bỏ qua tất cả giá trị ngẫu nhiên của thư mục test.
+If a test fixture intentionally includes random strings to test entropy, register a **narrow exception by asset + version + purpose**; avoid broad allowlists ignoring all random strings in a test directory.
 
-## 16. Derived data và AI/RAG: tín hiệu entropy không đủ
+## 16. Derived data and AI/RAG: entropy signals are insufficient
 
-Ở các pipeline dữ liệu dẫn xuất, entropy detection có những trường hợp đặc biệt:
+In derived-data pipelines, entropy detection faces special cases:
 
-| Luồng | Dữ liệu có thể xuất hiện | Vì sao entropy một mình không đủ |
+| Flow | Potential data | Why entropy alone is insufficient |
 | --- | --- | --- |
-| OCR tài liệu | Số giấy tờ, mã QR, chữ bị nhận sai | Định danh có thể entropy thấp, OCR làm lệch candidate |
-| ASR/transcript | Người nói đọc token, số điện thoại hoặc mã hồ sơ | Cần ngữ cảnh, cấu trúc và độ tin cậy nhận dạng |
-| Chunking/RAG | Nội dung tài liệu, code snippets, access token | Chunk có thể chia cắt secret và làm mất context |
-| Embedding | Vector số từ nội dung nhạy cảm | Không thể phân loại vector chỉ bằng entropy ký tự |
-| AI summary | Token, định danh hoặc thông tin suy luận từ nguồn | Có thể tái hiện nội dung nhạy cảm hoặc tạo thông tin mới |
-| Prompt/tool call | Dữ liệu gốc gửi tới model/provider | Kiểm tra quyền và giảm dữ liệu **trước** khi gửi |
-| AI output/cache | Tóm tắt hoặc câu trả lời có dữ liệu mật | Kiểm tra output/retention, không chia sẻ cache chéo tenant |
-| Synthetic test data | Chuỗi giả ngẫu nhiên hoặc gần định dạng key thật | Phân biệt fixture, vẫn kiểm tra nguy cơ key thật bị trộn vào |
+| Document OCR | ID numbers, QR codes, misread text | Identifiers may have low entropy; OCR distorts candidates |
+| ASR/transcripts | Speakers reading tokens, phone numbers, or case IDs | Needs context, structure, and recognition confidence |
+| Chunking/RAG | Document content, code snippets, access tokens | Chunking can split secrets and strip context |
+| Embeddings | Numeric vectors from sensitive content | Vectors cannot be classified by character entropy |
+| AI summaries | Tokens, identifiers, or inferred info from sources | May reproduce sensitive content or synthesize new details |
+| Prompts/tool calls | Source data sent to models/providers | Check permissions and minimize **before** sending |
+| AI outputs/caches | Summaries or answers containing confidential data | Check outputs/retention; never share caches cross-tenant |
+| Synthetic test data | Random strings or key-like shapes | Distinguish fixtures while checking for leaked real keys |
 
-### Ví dụ luồng RAG an toàn
+### Safe RAG flow example
 
-```mermaid
+~~~mermaid
 flowchart TD
-  DOC["Tài liệu/code có source label và ACL"] --> EXTRACT["Parser / OCR và candidate extraction"]
+  DOC["Docs/code with source label and ACL"] --> EXTRACT["Parser / OCR and candidate extraction"]
   EXTRACT --> SCAN["Pattern + context + entropy detectors"]
-  SCAN --> CLASS["Review/label; tránh log raw candidate"]
+  SCAN --> CLASS["Review/label; avoid logging raw candidates"]
   CLASS --> INDEX["Index: source ID, tenant, policy, version"]
-  USER["User + workflow/purpose"] --> AUTH["Xác thực và phân quyền retrieval"]
-  AUTH --> FILTER["Lọc chunk theo ACL, tenant và purpose"]
+  USER["User + workflow/purpose"] --> AUTH["Authenticate and authorize retrieval"]
+  AUTH --> FILTER["Filter chunks by ACL, tenant, and purpose"]
   INDEX --> FILTER
-  FILTER --> PROMPT["Prompt tối thiểu tới model/provider được duyệt"]
-  PROMPT --> OUT["Kiểm tra output, source và nhãn"]
-  OUT --> CACHE["Cache có scope và retention phù hợp"]
-  INDEX --> LIFE["Theo dõi sửa/xóa nguồn, reindex và quyền"]
+  FILTER --> PROMPT["Minimal prompt to approved model/provider"]
+  PROMPT --> OUT["Inspect output, sources, and labels"]
+  OUT --> CACHE["Scoped cache with appropriate retention"]
+  INDEX --> LIFE["Track source edits/deletions, reindex, permissions"]
   CACHE --> LIFE
-```
+~~~
 
-Nếu chunk mất metadata quyền, một H thấp hoặc việc không phát hiện secret **không cấp phép cho chunk đó** được đưa vào prompt. Phân quyền dựa trên asset nguồn phải được áp trước retrieval. Khi nguồn bị nâng nhãn, thu hồi quyền hoặc xóa, cần kiểm tra và cập nhật chunk/index/cache liên quan theo lineage.
+If a chunk loses permission metadata, a low H or absence of detected secrets **does not authorize putting that chunk** into a prompt. Source-asset permissions must be enforced before retrieval. When a source is upgraded, revoked, or deleted, update related chunks/indexes/caches via lineage.
 
-## 17. Quy trình phản ứng với một phát hiện rủi ro cao
+## 17. Response workflow for a high-risk detection
 
-Giả sử CI pipeline báo candidate có vẻ là credential trong file cấu hình được đưa vào artifact công khai. Quy trình nên đảm bảo **giảm rủi ro trước khi thảo luận nội dung chi tiết**:
+Suppose a CI pipeline reports a credential-like candidate inside a config file included in a public artifact. The workflow must ensure **risk reduction before discussing raw content details**:
 
-1. **Xác định bối cảnh:** nơi phát hiện, owner, trường/path, dự án, người nhận, thời điểm và dấu hiệu entropy/context; không chép raw giá trị vào ticket.
-2. **Đánh giá bằng chứng an toàn:** kiểm tra trong môi trường và quyền hợp lệ, xác định secret thật, fixture hay mã không cấp quyền; tránh thử credential với dịch vụ ngoài khi chưa có thẩm quyền.
-3. **Hạn chế tiếp tục xuất:** chặn publish, sửa code/config/log schema, thu hẹp quyền hoặc dừng tích hợp tùy rủi ro.
-4. **Nếu có khả năng lộ credential thật:** phối hợp owner/security xử lý theo quy trình sự cố; thu hồi/rotate hoặc vô hiệu hóa phù hợp, đánh giá dấu hiệu lạm dụng.
-5. **Lần theo bản sao:** repository history, artifact, CI log, monitoring, ticket, backup, môi trường test và bản đã gửi provider.
-6. **Phân tích nguyên nhân:** vì sao secret xuất hiện trong code/log, detector nào bỏ sót, policy nào chưa cưỡng chế?
-7. **Xác nhận khắc phục:** test lại detector, secret scanning, log sanitizer và egress gate bằng dữ liệu giả; cập nhật inventory và retention.
-8. **Ghi bằng chứng tối thiểu:** mã finding, scope, owner, hành động, trạng thái, phiên bản rule, kết quả kiểm tra; không giữ raw secret quá mức cần thiết.
+1. **Establish context:** detection location, owner, field/path, project, recipients, timestamp, and entropy/context indicators; never copy raw values into tickets.
+2. **Evaluate evidence safely:** inspect within an authorized environment to distinguish real secrets, fixtures, or non-privileged codes; never test credentials against external services without authorization.
+3. **Curb further exposure:** block publishing, fix code/config/log schemas, narrow permissions, or pause integrations depending on risk.
+4. **If real credential exposure is possible:** coordinate with owners/security under incident procedures; revoke/rotate or disable appropriately, and assess signs of abuse.
+5. **Trace copies:** repository history, artifacts, CI logs, monitoring, tickets, backups, test environments, and copies sent to providers.
+6. **Root cause analysis:** why did the secret enter code/logs, which detector missed it, and which policy went unenforced?
+7. **Verify remediation:** retest detectors, secret scanning, log sanitizers, and egress gates with dummy data; update inventory and retention.
+8. **Record minimal evidence:** finding ID, scope, owner, actions, status, rule version, and test results; do not retain raw secrets unnecessarily.
 
-Nếu candidate chỉ là hash của file công khai, có thể đóng như false positive **sau khi xác nhận** và ghi lý do, phạm vi ngoại lệ. Không xóa mọi cảnh báo cùng loại hoặc hạ ngưỡng toàn hệ thống chỉ để “dọn dashboard”.
+If the candidate is merely a public file hash, close it as a false positive **after confirmation**, recording rationale and exception scope. Never suppress all alerts of that type or lower global thresholds just to "clean the dashboard."
 
-## 18. Governance: nhãn, mục đích, owner và retention
+## 18. Governance: labels, purpose, owner, and retention
 
-Một finding entropy nên liên kết với **data inventory và processing activity**, không trở thành một bảng cảnh báo tách biệt:
+An entropy finding should link to the **data inventory and processing activity**, rather than becoming a disconnected alert table:
 
-| Metadata | Ví dụ giá trị | Vai trò |
+| Metadata | Example value | Role |
 | --- | --- | --- |
-| `finding_id` | `ENT-EXAMPLE-001` | Định danh việc phát hiện |
-| `asset_ref` | `CONFIG-ASSET-EXAMPLE` | Truy về tài sản/cấp quyền |
-| `field_path` | `app.auth.client_secret` | Xác định vị trí mà không ghi raw secret |
-| `candidate_family` | `generic_token` hoặc `hex` | Chọn detector/ngưỡng phù hợp |
-| `signal_reasons` | `FIELD_CONTEXT`, `ENTROPY_CANDIDATE` | Giải thích được vì sao bị flag |
-| `estimated_entropy` | Bit/ký tự, version thuật toán | Bổ trợ hiệu chỉnh, không là nhãn cuối |
-| `classification_ref` | Mức nhãn theo chính sách | Kết nối quyền và xử lý dữ liệu |
-| `activity_id` | Mục đích đã duyệt | Ngăn dùng dữ liệu ngoài mục đích |
-| `review_status` | `REVIEW_REQUIRED` | Trạng thái xử lý cảnh báo |
-| `owner` | Nhóm app/security/data | Có người chịu trách nhiệm |
-| `egress_impact` | CI artifact, logging, API | Xác định nơi dữ liệu có thể bị lộ |
-| `retention_ref` | Chính sách lưu chứng cứ | Ngăn giữ secret trong công cụ quét |
-| `rule_version` và `evidence_ref` | Version và ID bằng chứng | Kiểm chứng quyết định khi rule đổi |
+| `finding_id` | `ENT-EXAMPLE-001` | Identifies the detection event |
+| `asset_ref` | `CONFIG-ASSET-EXAMPLE` | Traces back to asset/authorization |
+| `field_path` | `app.auth.client_secret` | Pinpoints location without logging raw secret |
+| `candidate_family` | `generic_token` or `hex` | Selects suitable detector/threshold |
+| `signal_reasons` | `FIELD_CONTEXT`, `ENTROPY_CANDIDATE` | Explains why it was flagged |
+| `estimated_entropy` | Bits/char, algorithm version | Aids calibration, not a final label |
+| `classification_ref` | Policy-defined label level | Connects access and data handling |
+| `activity_id` | Approved purpose | Prevents out-of-purpose use |
+| `review_status` | `REVIEW_REQUIRED` | Alert processing state |
+| `owner` | App/security/data team | Establishes accountability |
+| `egress_impact` | CI artifact, logging, API | Identifies where exposure may occur |
+| `retention_ref` | Evidence retention policy | Prevents holding secrets in scanning tools |
+| `rule_version` and `evidence_ref` | Version and evidence ID | Verifies decisions when rules change |
 
-Điều cần giữ lại là **bằng chứng về quyết định**, không phải chính giá trị nhạy cảm. Dữ liệu chứa secret phải được tiếp tục phân loại theo rủi ro và mục đích thực tế; việc chuyển alert sang `CLOSED` không tự hạ nhãn file nguồn.
+What must be retained is **evidence of the decision**, not the sensitive value itself. Data containing secrets must remain classified by actual risk and purpose; moving an alert to `CLOSED` does not downgrade the source file.
 
-### Ví dụ cấu hình chính sách giả lập
+### Illustrative policy configuration example
 
 ```yaml
 detector_policy:
@@ -619,7 +619,7 @@ detector_policy:
     - family_specific_entropy
     - lineage
 
-  # Minima và thresholds phải hiệu chỉnh theo test corpus.
+  # Minima and thresholds must be calibrated against a test corpus.
   family_examples:
     hex:
       min_length_for_entropy_hint: 24
@@ -645,69 +645,69 @@ detector_policy:
     linked_asset_retention_ref: "ASSET-SPECIFIC-POLICY"
 ```
 
-Đây là **mẫu minh họa**, không phải configuration chuẩn của một scanner thương mại. Các ngưỡng không phải chuẩn ngành. Khi triển khai cần đối chiếu thuật toán đếm, corpus, false positive/negative, quyền scanner và tình huống dữ liệu thực tế.
+This is an **illustrative template**, not a standard configuration for a commercial scanner. Thresholds are not industry standards. Implementation requires calibrating against counting algorithms, corpora, false positives/negatives, scanner permissions, and real data conditions.
 
-## 19. Những lỗi phổ biến
+## 19. Common mistakes
 
-1. **Dùng duy nhất ngưỡng H để quyết định dữ liệu có nhạy cảm không.** Có false positive với hash/file nén và false negative với PII/password yếu.
-2. **Dùng cùng một ngưỡng cho hex, Base64 và Unicode.** Bảng ký tự có entropy tối đa khác nhau.
-3. **Tính entropy toàn bộ file thay vì candidate.** Secret bị hòa vào nội dung lớn.
-4. **Không xét độ dài mẫu.** Entropy thực nghiệm trên chuỗi ngắn dễ gây sai lệch.
-5. **Nhầm bit/ký tự với bit/byte hoặc độ mạnh mật mã.** Các đơn vị và mục tiêu khác nhau.
-6. **Coi hash hoặc token có vẻ ngẫu nhiên là anonymous.** Mapping và dữ liệu liên kết vẫn có thể định danh.
-7. **Chỉ dùng detector trên code repository.** Quên log, CI artifact, API, backup, tài liệu scan, DB, OCR và prompt.
-8. **Ghi raw secret vào báo cáo phát hiện.** Scanner tạo thêm kho rủi ro.
-9. **Dùng allowlist quá rộng.** Bỏ qua một secret thật chỉ vì nó nằm trong thư mục test hoặc có pattern giống fixture.
-10. **Không phân biệt trạng thái review với nhãn.** `NO_ENTROPY_FLAG` không phải `PUBLIC`.
-11. **Chặn mọi chuỗi entropy cao không có đường review.** Gây gián đoạn do UUID, digest và artifact hợp lệ.
-12. **Tin rằng TLS hoặc masking ở đích xử lý rò rỉ.** Raw secret đã rời khỏi ranh giới kiểm soát.
-13. **Không định nghĩa purpose và owner cho scanner.** Quét hoặc sao chép dữ liệu rộng quyền mà không có căn cứ nghiệp vụ.
-14. **Không tính đường dẫn xuất.** OCR text, RAG chunk, cache và debug log còn dữ liệu nguồn sau khi file bị sửa/xóa.
-15. **Không hiệu chỉnh và đo drift.** Định dạng token, schema và nguồn tài liệu thay đổi làm giảm độ bao phủ.
-16. **Dùng entropy để đánh giá sức mạnh mật khẩu.** Độ mạnh phải xét cách sinh, khả năng đoán và cơ chế xác thực.
-17. **Không xử lý secret đã lộ.** Gắn nhãn không thay thế revoke/rotate và đánh giá phạm vi bản sao.
-18. **Không kiểm thử parser lỗi.** File không đọc được bị coi là an toàn hoặc bỏ qua review.
+1. **Using a single H threshold to decide data sensitivity.** Causes false positives on hashes/compressed files and false negatives on PII/weak passwords.
+2. **Using the same threshold for hex, Base64, and Unicode.** Alphabets have different maximum entropies.
+3. **Computing entropy over an entire file instead of candidates.** Secrets get diluted in large content.
+4. **Ignoring sample length.** Empirical entropy on short strings causes skew.
+5. **Confusing bits/character with bits/byte or cryptographic strength.** Units and objectives differ.
+6. **Treating random-looking hashes or tokens as anonymous.** Mappings and linkable data can still identify individuals.
+7. **Running detectors only on code repositories.** Forgets logs, CI artifacts, APIs, backups, scanned docs, DBs, OCR, and prompts.
+8. **Writing raw secrets into detection reports.** Scanners create additional risk stores.
+9. **Overly broad allowlists.** Overlooks real secrets merely because they sit in a test folder or look like fixtures.
+10. **Confusing review state with labels.** `NO_ENTROPY_FLAG` is not `PUBLIC`.
+11. **Blocking every high-entropy string without a review path.** Disrupts operations over valid UUIDs, digests, and artifacts.
+12. **Believing TLS or destination masking fixes leaks.** Raw secrets already crossed the control boundary.
+13. **Failing to define scanner purpose and owner.** Broadly scans or copies data without business justification.
+14. **Ignoring derived paths.** OCR text, RAG chunks, caches, and debug logs retain source data after file edits/deletions.
+15. **Failing to calibrate and measure drift.** Changing token formats, schemas, and document sources degrade coverage.
+16. **Using entropy to judge password strength.** Strength depends on generation, guessability, and authentication controls.
+17. **Failing to remediate exposed secrets.** Labeling does not replace revocation/rotation and copy-scope assessment.
+18. **Not testing parser failures.** Unreadable files get treated as safe or skip review.
 
-## 20. Bài thực hành: detector cho nền tảng hỗ trợ và CI
+## 20. Practical exercise: detector for a support platform and CI
 
-Một nhóm phát triển quản lý API hỗ trợ khách hàng, job gửi email, tài liệu đính kèm và công cụ AI/RAG. Họ có những đầu vào **giả lập**:
+A development team manages customer support APIs, email jobs, attachments, and AI/RAG tools. They have these **synthetic** inputs:
 
-- **A:** field `api_key` trong tệp cấu hình có một chuỗi placeholder dễ đoán.
-- **B:** field `checksum_sha256` chứa một chuỗi hex dài từ file hướng dẫn công khai.
-- **C:** HTTP header `Authorization` được ghi nguyên văn vào debug log khi request timeout.
-- **D:** bảng `customers` có `phone` và `identity_number` theo một schema đã xác định.
-- **E:** file PDF scan có ảnh giấy tờ; OCR tạo bản text và RAG index.
-- **F:** CI artifact chứa một chuỗi Base64 dài từ ảnh minh họa công khai.
-- **G:** test fixture có một chuỗi ngẫu nhiên dài để kiểm thử scanner.
-- **H:** dashboard chỉ cần tổng số ticket theo tuần nhưng ETL xuất cả bản ghi khách hàng và một phần log.
+- **A:** `api_key` field in a config file holding a predictable placeholder string.
+- **B:** `checksum_sha256` field containing a long hex string from a public guide.
+- **C:** HTTP `Authorization` header logged verbatim to debug logs on request timeout.
+- **D:** `customers` table with `phone` and `identity_number` under a defined schema.
+- **E:** Scanned PDF containing ID images; OCR produces text and a RAG index.
+- **F:** CI artifact containing a long Base64 string from a public illustration image.
+- **G:** Test fixture holding a long random string to test the scanner.
+- **H:** Dashboard requiring only weekly ticket totals, yet ETL exports full customer records and partial logs.
 
-### Yêu cầu
+### Requirements
 
-1. Chỉ ra trường hợp nào có khả năng **false positive/false negative** nếu chỉ dựa vào entropy.
-2. Phác thảo candidate extraction theo schema/context/format cho A–H.
-3. Nêu cách tính H, đơn vị và lý do cần ngưỡng/độ dài khác nhau cho hex và Base64.
-4. Thiết kế policy ở những điểm xuất: CI publish, log collector, email, BI và RAG.
-5. Đề xuất dữ liệu nên **không thu thập hoặc không gửi** để thực hiện minimization.
-6. Tạo bộ test gồm ba ca dương, ba ca âm và hai ca không đủ thông tin cần review.
-7. Lập metadata finding không chứa raw value và kế hoạch xử lý khi một secret thật đã xuất hiện trong CI log.
+1. Identify which cases risk **false positives/false negatives** if relying solely on entropy.
+2. Sketch candidate extraction by schema/context/format for A–H.
+3. Explain how to compute H, its unit, and why hex and Base64 need different thresholds/lengths.
+4. Design policies at egress points: CI publish, log collector, email, BI, and RAG.
+5. Propose data that should **not be collected or transmitted** to achieve minimization.
+6. Build a test suite with three positive cases, three negative cases, and two indeterminate cases needing review.
+7. Construct finding metadata without raw values and a remediation plan if a real secret appears in CI logs.
 
-### Gợi ý đáp án
+### Suggested answers
 
-| Trường hợp | Đánh giá | Xử lý |
+| Case | Assessment | Handling |
 | --- | --- | --- |
-| **A** | Tên trường `api_key` rất đáng chú ý, entropy placeholder có thể thấp | Flag/review theo context; xác minh fixture, không in raw |
-| **B** | Hash công khai có thể có entropy cao | Kiểm tra field + nguồn; không coi tự động là credential |
-| **C** | Header Authorization có rủi ro cao dù độ dài/entropy thế nào | Không log raw; xử lý những bản log đã gửi, kiểm tra sự cố |
-| **D** | Số điện thoại và ID có thể entropy thấp | Dùng detector loại dữ liệu + schema, nhãn và quyền phù hợp |
-| **E** | OCR text vẫn có định danh, RAG chunk cần ACL | Phân loại theo nguồn, purpose, tenant, giữ lineage và xóa dẫn xuất |
-| **F** | Base64 của ảnh công khai có thể entropy cao | Xác định file type/nguồn; không chặn chỉ vì H cao |
-| **G** | Fixture giả có thể giống secret | Ngoại lệ hẹp, versioned, có duyệt; vẫn test detector khác |
-| **H** | ETL có dữ liệu vượt mục đích thống kê | Chỉ xuất số đếm/tổng hợp, bỏ raw hồ sơ và log dư |
+| **A** | `api_key` field name is highly notable; placeholder entropy may be low | Flag/review by context; verify fixture, do not print raw value |
+| **B** | Public hash can have high entropy | Inspect field + source; do not auto-treat as credential |
+| **C** | Authorization header is high-risk regardless of length/entropy | Never log raw; remediate emitted logs, handle incident |
+| **D** | Phone numbers and IDs can have low entropy | Use data-category detectors + schemas, labels, and proper permissions |
+| **E** | OCR text still holds identifiers; RAG chunks require ACLs | Classify by source, purpose, tenant; retain lineage and delete derived copies |
+| **F** | Base64 of public image can have high entropy | Identify file type/source; do not block merely for high H |
+| **G** | Synthetic fixture may resemble a secret | Narrow, versioned, approved exception; still run other detectors |
+| **H** | ETL exceeds statistical purpose | Export counts/aggregates only; drop raw profiles and excess logs |
 
-**Ba test dương:** phát hiện field `client_secret` với placeholder giả và chuyển review; chặn pipeline ghi Authorization header vào log; phân loại trường số định danh theo schema dù entropy thấp. **Ba test âm:** không gắn secret tự động cho hash công khai, Base64 ảnh công khai, fixture đã được xét duyệt theo phạm vi. **Hai test review:** PDF parser lỗi không đọc được; token candidate mới không có format/nguồn đáng tin cậy.
+**Three positive tests:** detect `client_secret` field with synthetic placeholder and route to review; block pipeline from logging Authorization headers; classify ID number fields via schema despite low entropy. **Three negative tests:** do not auto-flag public hashes, Base64 of public images, or scoped approved fixtures as secrets. **Two review tests:** unreadable PDF parser failure; novel token candidate lacking trusted format/provenance.
 
-Khi phát hiện credential thật đã lộ trong CI, phải giới hạn quyền, xác minh an toàn, thực hiện thu hồi/rotate khi phù hợp và rà soát repository, build artifact, log, backup cùng processor có liên quan. Không chép lại credential vào ticket hoặc bản báo cáo.
+When a real credential is exposed in CI, restrict permissions, verify safely, revoke/rotate where appropriate, and inspect repositories, build artifacts, logs, backups, and relevant processors. Never copy credentials into tickets or reports.
 
-## Ghi nhớ
+## Key takeaway
 
-**Entropy detection là công cụ phát hiện candidate, không phải bằng chứng rằng dữ liệu là secret, an toàn hay ẩn danh.** Shannon entropy giúp mô tả phân bố ký tự, nhưng phải xét **bảng chữ cái, độ dài, ngữ cảnh và nguồn**. Một hệ thống phân loại tốt kết hợp entropy với schema, pattern, validator, lineage và human review; xử lý thiếu thông tin theo chính sách thay vì tự gắn `PUBLIC`. Mọi phát hiện cần dẫn tới **quyền và mục đích phù hợp, data minimization, masking/redaction, kiểm soát egress, retention và xử lý bản sao** ở log, backup, test, processor và AI/RAG. Không lưu nguyên raw secret vào chính công cụ phát hiện.
+**Entropy detection is a candidate-detection tool, not proof that data is a secret, safe, or anonymous.** Shannon entropy describes character distribution, yet must be weighed alongside **alphabet, length, context, and source**. A sound classification system pairs entropy with schemas, patterns, validators, lineage, and human review; handles missing info per policy rather than defaulting to `PUBLIC`. Every finding must lead to **appropriate permissions and purposes, data minimization, masking/redaction, egress controls, retention, and copy governance** across logs, backups, tests, processors, and AI/RAG. Never store raw secrets inside the detection tool itself.

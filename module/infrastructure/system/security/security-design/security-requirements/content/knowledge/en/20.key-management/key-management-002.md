@@ -1,117 +1,117 @@
 # Key generation
 
-## 1. Sinh khóa là thiết lập một gốc tin cậy
+## 1. Key generation establishes a root of trust
 
-Key generation là quá trình tạo key material đáp ứng yêu cầu của thuật toán, mục đích sử dụng và ranh giới bảo vệ. Nó không chỉ là lấy một chuỗi có đủ độ dài rồi đặt tên là khóa.
+Key generation is the process of creating key material that satisfies algorithmic requirements, intended usage, and protection boundaries. It is not merely picking a string of sufficient length and naming it a key.
 
-Nếu một khóa AES có 256 bit nhưng được tạo từ timestamp hoặc một seed có thể đoán, độ dài biểu diễn không làm nó khó đoán tương ứng. Nếu private key được tạo đúng nhưng xuất hiện trong log provisioning, quy trình sinh khóa cũng chưa đạt mục tiêu bảo mật. Nếu khóa sinh trong môi trường dev được dùng lại ở production, ranh giới môi trường đã bị mất ngay từ đầu.
+If an AES key is 256 bits long but derived from a timestamp or a predictable seed, representation length does not make it correspondingly unpredictable. If a private key is generated properly yet appears in provisioning logs, the key generation process has also failed its security objective. If a key generated in development is reused in production, environment boundaries are broken from the start.
 
-Trong module yêu cầu bảo mật, một yêu cầu sinh khóa cần trả lời: khóa phục vụ việc gì, ai được yêu cầu tạo, profile nào được phép, nguồn ngẫu nhiên nào được dùng, key material xuất hiện ở đâu và điều kiện nào cho phép chuyển sang sử dụng.
+In the security requirements module, a key generation requirement must answer: what the key serves, who may request generation, which profiles are allowed, which randomness source is used, where key material appears, and what conditions permit transitioning to active use.
 
-NIST SP 800-133 Rev. 2 cung cấp khuyến nghị về cryptographic key generation. Việc chọn cơ chế cần nằm trong thiết kế mật mã và quản lý khóa của hệ thống, thay vì một helper tạo chuỗi tùy ý. [NIST: Recommendation for Cryptographic Key Generation](https://csrc.nist.gov/pubs/sp/800/133/r2/final).
+NIST SP 800-133 Rev. 2 provides recommendations for cryptographic key generation. Selecting the mechanism must sit within the system's cryptographic and key management design rather than an arbitrary string-generation helper. [NIST: Recommendation for Cryptographic Key Generation](https://csrc.nist.gov/pubs/sp/800/133/r2/final).
 
-Bài học dùng tình huống nền tảng học tập có dữ liệu báo cáo cần mã hóa và chứng chỉ cần ký. Các profile, metadata và giới hạn trong ví dụ là lựa chọn minh họa, không phải bằng chứng hệ thống thực tế đã tạo hoặc kích hoạt khóa.
+This lesson uses a learning platform scenario with report data requiring encryption and certificates requiring signing. The profiles, metadata, and limits in the examples are illustrative choices, not evidence that an actual system has created or activated keys.
 
-## 2. Phân biệt vật liệu khóa với định danh và tham số
+## 2. Distinguish key material from identifiers and parameters
 
-| Thành phần | Ví dụ vai trò | Điều không được nhầm |
+| Component | Example role | What must not be confused |
 | --- | --- | --- |
-| Secret key đối xứng | Mã hóa dữ liệu hoặc tạo MAC theo profile | Không dùng một khóa cho mọi mục đích chỉ vì cùng số byte |
-| Private key | Ký hoặc thực hiện thao tác của scheme bất đối xứng | Không phải một chuỗi tùy ý có thể thay bằng hash của password |
-| Public key | Xác minh hoặc tham gia scheme tương ứng | Cần liên kết đáng tin với owner/purpose, không cần giữ bí mật như private key |
-| Key ID/reference | Tìm key trong registry/provider | Không phải key material và không cấp quyền dùng key |
-| Alias | Trỏ tới một key version theo policy | Đổi alias không đồng nghĩa đã sinh lại hoặc rotate dữ liệu |
-| Nonce/IV | Tham số cho một phép mã hóa/giao thức | Có điều kiện riêng theo scheme; không thay key |
-| Salt | Tham số cho một cơ chế dẫn xuất/password hashing | Không tự thêm entropy bí mật cho một password dễ đoán |
+| Symmetric secret key | Encrypt data or generate MAC per profile | Do not use one key for every purpose merely because the byte count matches |
+| Private key | Sign or perform asymmetric scheme operations | Not an arbitrary string replaceable by a password hash |
+| Public key | Verify or participate in the corresponding scheme | Needs trusted binding to owner/purpose, not secrecy like a private key |
+| Key ID/reference | Locate a key in a registry/provider | Not key material and does not grant permission to use the key |
+| Alias | Point to a key version per policy | Changing an alias does not mean keys were regenerated or data rotated |
+| Nonce/IV | Parameter for an encryption/protocol operation | Has scheme-specific conditions; does not replace a key |
+| Salt | Parameter for a derivation/password hashing mechanism | Does not add secret entropy to a predictable password |
 
-Một UUID có thể phù hợp làm request ID hoặc key ID, nhưng không vì vậy trở thành cách sinh khóa AES-256. Hash một định danh để được 32 byte cũng không biến nó thành key material có nguồn entropy phù hợp.
+A UUID may suit a request ID or key ID, yet that does not make it a way to generate an AES-256 key. Hashing an identifier to obtain 32 bytes likewise does not turn it into key material with an appropriate entropy source.
 
-Đối với bất đối xứng, public key và private key có quan hệ toán học theo thuật toán. Dùng bộ sinh cặp khóa của scheme đã được duyệt; không tự tạo hai mảng byte rồi coi đó là một key pair.
+For asymmetric cryptography, public and private keys share a mathematical relationship defined by the algorithm. Use the key-pair generator of an approved scheme; do not construct two byte arrays manually and treat them as a key pair.
 
-## 3. Độ dài khóa không đồng nghĩa entropy
+## 3. Key length does not equal entropy
 
-Entropy liên quan đến mức khó đoán của nguồn tạo giá trị. Với key generation, điều quan trọng là đối thủ không thể thu hẹp khóa về một tập ứng viên nhỏ do seed, quy trình hoặc trạng thái hệ thống bị đoán được.
+Entropy relates to the unpredictability of the value generation source. For key generation, what matters is that an adversary cannot narrow the key down to a small candidate set due to a predictable seed, procedure, or system state.
 
-Giả sử một quy trình chỉ chọn từ một tập seed nhỏ rồi băm seed thành chuỗi dài 256 bit. Kẻ biết quy trình có thể thử tập seed ban đầu; số bit output không tạo thêm lượng bí mật độc lập tương ứng. Đây là lý do không tạo khóa bằng các cách như:
+Suppose a procedure selects from a small set of seeds and hashes the seed into a 256-bit string. Anyone knowing the procedure can test the initial seed set; the output bit count does not add corresponding independent secret entropy. This is why keys must not be generated via methods such as:
 
 ```text
-SHA-256(thời gian hiện tại)
-SHA-256(tenantId + tên service)
-password.getBytes() rồi cắt hoặc đệm thành 32 byte
-Random với seed cố định hoặc dự đoán được
+SHA-256(current time)
+SHA-256(tenantId + service name)
+password.getBytes() truncated or padded to 32 bytes
+Random with a fixed or predictable seed
 ```
 
-Các dòng trên là mẫu thiết kế cần tránh, không phải phương án dự phòng khi hệ thống thiếu entropy.
+The lines above are anti-patterns to avoid, not fallback options when the system lacks entropy.
 
-Độ mạnh thực tế còn phụ thuộc thuật toán, tham số, provider, việc giữ bí mật và giới hạn sử dụng. Không so độ an toàn của mọi loại khóa chỉ bằng độ dài byte: một key pair đường cong và một khóa RSA không có cùng thang đo kích thước.
+Effective strength also depends on algorithm, parameters, provider, secrecy maintenance, and usage limits. Do not compare security strength across all key types solely by byte length: an elliptic curve key pair and an RSA key do not share the same size scale.
 
-Yêu cầu phải chốt profile theo loại khóa, thay vì một quy tắc chung “mọi khóa ít nhất N ký tự”. Ký tự Base64, số byte raw và mức security strength là các khái niệm khác nhau.
+Requirements must lock down profiles per key type, rather than a generic rule like "all keys at least N characters." Base64 characters, raw byte count, and security strength level are distinct concepts.
 
-## 4. CSPRNG và nguồn entropy phải thuộc nền tảng được kiểm soát
+## 4. CSPRNG and entropy sources must belong to a controlled platform
 
-CSPRNG là bộ sinh số giả ngẫu nhiên phù hợp mục tiêu mật mã. Một implementation có thể sử dụng thuật toán xác định bên trong nhưng được khởi tạo và quản lý với nguồn entropy phù hợp để output không thể dự đoán trong mô hình đe dọa.
+A CSPRNG is a cryptographically secure pseudorandom number generator suited for cryptographic goals. An implementation may use a deterministic algorithm internally, initialized and managed with an appropriate entropy source so outputs are unpredictable under the threat model.
 
-Một luồng khái niệm:
+A conceptual flow:
 
 ```text
-Nguồn entropy và cơ chế của hệ điều hành/provider
-→ khởi tạo/reseed bộ sinh theo thiết kế
-→ primitive tạo khóa theo thuật toán và tham số
-→ key material trong ranh giới đã chọn
+OS/provider entropy source and mechanism
+→ initialize/reseed generator per design
+→ key generation primitive by algorithm and parameters
+→ key material within chosen boundary
 ```
 
-NIST SP 800-90A mô tả các DRBG; SP 800-90C mô tả các cấu trúc RBG kết hợp những thành phần liên quan. Không đồng nhất việc gọi một hàm PRNG bất kỳ với một hệ thống sinh bit cho mật mã đã được quản lý. [NIST SP 800-90A Rev. 1](https://csrc.nist.gov/pubs/sp/800/90/a/r1/final), [NIST SP 800-90C](https://csrc.nist.gov/pubs/sp/800/90/c/final).
+NIST SP 800-90A describes DRBGs; SP 800-90C describes RBG constructions combining relevant components. Do not equate calling an arbitrary PRNG function with a managed cryptographic bit-generation system. [NIST SP 800-90A Rev. 1](https://csrc.nist.gov/pubs/sp/800/90/a/r1/final), [NIST SP 800-90C](https://csrc.nist.gov/pubs/sp/800/90/c/final).
 
-### 4.1. Trong Java, dùng API đúng mục đích
+### 4.1. In Java, use purpose-built APIs
 
-`SecureRandom` là API Java dành cho random mật mã; provider cụ thể có cơ chế khởi tạo và nguồn entropy tương ứng. Các seed do ứng dụng cung cấp phải không thể dự đoán theo yêu cầu của API. Không tự dùng thời gian, PID, tenant ID hoặc request ID làm nguồn seed bí mật. [Oracle Java 17: SecureRandom](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/SecureRandom.html).
+`SecureRandom` is the Java API for cryptographic randomness; specific providers have corresponding initialization mechanisms and entropy sources. Application-provided seeds must be unpredictable as required by the API. Do not use time, PID, tenant ID, or request ID as a secret seed source. [Oracle Java 17: SecureRandom](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/SecureRandom.html).
 
-`Random`, `ThreadLocalRandom`, `SplittableRandom` hoặc một RNG dùng để mô phỏng/tối ưu tải không trở thành CSPRNG chỉ vì cho output trông phân bố tốt.
+`Random`, `ThreadLocalRandom`, `SplittableRandom`, or RNGs designed for simulation/load optimization do not become CSPRNGs merely because their output appears well-distributed.
 
-Không thêm một lời gọi `setSeed` với timestamp rồi cho rằng đã tăng bảo mật. Semantics bổ sung seed và khởi tạo phụ thuộc API/provider; điều đúng cần giữ là ứng dụng không thay quá trình lấy entropy thích hợp bằng một giá trị dự đoán được.
+Do not add a `setSeed` call with a timestamp assuming it increases security. Seed supplementation and initialization semantics depend on the API/provider; what must hold true is that the application never replaces proper entropy gathering with a predictable value.
 
-### 4.2. Không dùng một tiêu chí hiệu năng thay cho profile an toàn
+### 4.2. Do not trade a secure profile for a performance metric
 
-Một số nguồn entropy hoặc thao tác provider có thể chờ trong những điều kiện nhất định. Cần kiểm tra startup, tải đồng thời và hành vi lỗi trên môi trường thật, thay vì chuyển sang RNG yếu để giảm latency.
+Certain entropy sources or provider operations may block under specific conditions. Test startup, concurrent load, and failure behavior in realistic environments instead of switching to a weak RNG to cut latency.
 
-`getInstanceStrong()` không phải một phép chứng minh độc lập rằng mọi yêu cầu sinh khóa đã đạt, và cũng không tự đáp ứng mọi latency target. Dự án phải chọn provider/profile được hỗ trợ, hiểu hành vi của nó và có kế hoạch khi nguồn cần thiết không sẵn có.
+`getInstanceStrong()` is not standalone proof that all key generation requirements are met, nor does it automatically satisfy every latency target. Projects must select supported providers/profiles, understand their behavior, and plan for when required sources are unavailable.
 
-### 4.3. Xét clone, snapshot, fork và phục hồi
+### 4.3. Account for cloning, snapshots, forks, and recovery
 
-Nếu môi trường sao chép trạng thái bộ sinh, có thể xuất hiện các điều kiện khiến hai instance bắt đầu từ trạng thái liên quan. Khả năng cụ thể phụ thuộc runtime, OS, provider và cơ chế reseed; không nên mặc định mọi nền tảng đều đã xử lý giống nhau.
+If an environment duplicates generator state, conditions can arise where two instances start from correlated states. Specific likelihood depends on runtime, OS, provider, and reseeding mechanisms; do not assume all platforms handle this identically.
 
-Inventory môi trường cần bao gồm container, VM snapshot, restore, process fork hoặc image có trạng thái đã được khởi tạo nếu kiến trúc sử dụng chúng. Không đóng gói key material hoặc trạng thái bí mật của RNG vào golden image để mọi node dùng chung.
+Environment inventories must include containers, VM snapshots, restores, process forks, or images containing pre-initialized state if the architecture uses them. Never bake key material or secret RNG state into a golden image shared across nodes.
 
-Một kiểm tra nhiều khóa không trùng chỉ là tín hiệu trong sample. Bằng chứng chính vẫn là nguồn entropy, construction/provider, cách vận hành và những điều kiện sao chép trạng thái thực tế.
+Checking that multiple generated keys do not collide is only a sample-level signal. Primary evidence remains the entropy source, construction/provider, operational practices, and actual state-cloning conditions.
 
-## 5. Profile sinh khóa phải gắn với mục đích
+## 5. Key generation profiles must bind to purpose
 
-Trong tình huống nền tảng học tập, có thể chọn các profile minh họa sau:
+In the learning platform scenario, the following illustrative profiles may be selected:
 
-| Profile | Mục đích | Tham số và ranh giới cần chốt |
+| Profile | Purpose | Parameters and boundaries to lock down |
 | --- | --- | --- |
-| Report data key | Bảo vệ nội dung báo cáo | Ví dụ AES-256; DEK có thể tồn tại trong process theo policy envelope encryption |
-| Report wrapping key | Bảo vệ DEK | KEK được sinh/quản lý trong KMS/HSM theo ranh giới đã duyệt |
-| Certificate signing key | Ký chứng chỉ khóa học | Ví dụ Ed25519 trong môi trường/provider đáp ứng yêu cầu; private key có policy không xuất nếu cần |
-| Integration MAC key | Xác thực thông điệp của một tích hợp | Ví dụ HMAC-SHA-256 với secret key 256 bit, scope tích hợp riêng |
+| Report data key | Protect report content | E.g., AES-256; DEK may exist in-process per envelope encryption policy |
+| Report wrapping key | Protect DEKs | KEK generated/managed in KMS/HSM within approved boundary |
+| Certificate signing key | Sign course certificates | E.g., Ed25519 in a compliant environment/provider; private key has non-exportable policy if required |
+| Integration MAC key | Authenticate messages of an integration | E.g., HMAC-SHA-256 with 256-bit secret key, dedicated integration scope |
 
-Đây không phải bảng lựa chọn bắt buộc cho mọi dự án. Nếu môi trường có profile giao thức, provider hoặc điều kiện chứng nhận riêng, cần sử dụng đúng lựa chọn đã được duyệt. Việc thuật toán có tên chuẩn không tự chứng minh mọi module/provider đang dùng đáp ứng yêu cầu đó.
+This is not a mandatory selection table for all projects. Where an environment has specific protocol profiles, providers, or certification conditions, the approved choices must be used. Having a standard algorithm name does not itself prove every module/provider in use satisfies those requirements.
 
-### 5.1. Tách mục đích và môi trường từ thời điểm tạo
+### 5.1. Separate purpose and environment from creation time
 
-Không sinh một master secret rồi chép cùng byte đó cho encryption, signing, MAC, dev và production. Các mục đích có quyền, cơ chế và vòng đời khác nhau.
+Do not generate one master secret and copy the same bytes across encryption, signing, MAC, dev, and production. Different purposes carry different permissions, mechanisms, and lifecycles.
 
-Một key có owner, môi trường và purpose rõ giúp giới hạn hậu quả khi bị lộ. Nếu dùng một chiến lược dẫn xuất từ root key thay vì sinh độc lập từng key, phải có KDF, domain separation và policy riêng; không dùng lại trực tiếp root material cho mọi thao tác.
+A key with a clear owner, environment, and purpose limits impact if exposed. If using a derivation strategy from a root key instead of generating each key independently, there must be a KDF, domain separation, and dedicated policy; never reuse root material directly across operations.
 
-### 5.2. Không để request tự chọn crypto profile tùy ý
+### 5.2. Do not let requests pick arbitrary crypto profiles
 
-Một API provisioning nên nhận ý định được cấp như “tạo signing key cho bên phát hành này”, rồi server ánh xạ sang profile cho phép. Không nhận một object mở chứa tùy ý algorithm, curve, key length, provider, export flag và key URL để truyền thẳng xuống hạ tầng.
+A provisioning API should accept a granted intent such as "create a signing key for this issuer," which the server maps to an allowed profile. Do not accept an open object containing arbitrary algorithm, curve, key length, provider, export flag, and key URL passed straight down to infrastructure.
 
-Những tham số thực sự cần cho người quản trị lựa chọn phải có allowlist và quyền tương ứng. Không cho một workload chỉ được cấp DEK tạo thêm signing key production hoặc yêu cầu xuất private key.
+Parameters that administrators genuinely need to choose must have allowlists and corresponding permissions. Do not allow a workload authorized only for DEKs to create production signing keys or request private key export.
 
-## 6. Ví dụ Java: sinh khóa bằng primitive của thuật toán
+## 6. Java example: generating keys with algorithm primitives
 
-Ví dụ Java 17 sau minh họa software key generation. Nó không lưu key, không xuất byte ra console/file và không thay một dịch vụ KMS/HSM nếu yêu cầu đặt key material trong ranh giới đó.
+The following Java 17 example illustrates software key generation. It does not persist keys, output bytes to console/files, or replace a KMS/HSM service when requirements place key material within that boundary.
 
 ```java
 import java.security.GeneralSecurityException;
@@ -149,154 +149,154 @@ public final class KeyGenerationExamples {
 }
 ```
 
-`KeyGenerator` tạo secret key của thuật toán; việc initialize rõ kích thước và nguồn random tránh phụ thuộc không chủ đích vào default của provider. `KeyPairGenerator` tạo cặp public/private key với tham số tương ứng. [Oracle: KeyGenerator](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/KeyGenerator.html), [Oracle: KeyPairGenerator](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/KeyPairGenerator.html), [Oracle: NamedParameterSpec](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/spec/NamedParameterSpec.html).
+`KeyGenerator` creates secret keys for the algorithm; explicitly initializing key size and random source avoids unintended reliance on provider defaults. `KeyPairGenerator` generates public/private key pairs with corresponding parameters. [Oracle: KeyGenerator](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/KeyGenerator.html), [Oracle: KeyPairGenerator](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/KeyPairGenerator.html), [Oracle: NamedParameterSpec](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/spec/NamedParameterSpec.html).
 
-Các tên và tham số ở ví dụ là profile cố định của ứng dụng. Nếu runtime/provider không hỗ trợ profile, lớp tích hợp phải báo lỗi provisioning theo contract; không tự đổi thuật toán hoặc giảm kích thước để vẫn trả thành công.
+The names and parameters in the example represent fixed application profiles. If the runtime/provider does not support the profile, the integration layer must report a provisioning error per contract; never swap algorithms or reduce key size silently to return success.
 
-Public method trả một `SecretKey` hay `KeyPair` không tự bảo đảm non-exportable. Trong software provider, key material có thể hiện diện trong heap. Chỉ dùng mô hình này khi ranh giới đó đáp ứng mục tiêu của use case.
+A public method returning a `SecretKey` or `KeyPair` does not guarantee non-exportability. In software providers, key material may reside in the heap. Use this model only when that boundary meets the use case's goals.
 
-Ví dụ không có quyền gọi từ mọi request. Một service thực tế phải kiểm tra actor/workload, tenant/purpose và quy trình provisioning trước khi gọi đường sinh khóa, rồi bảo vệ kết quả trước khi kích hoạt.
+The example does not authorize calls from arbitrary requests. A real service must verify actor/workload, tenant/purpose, and the provisioning workflow before invoking the generation path, and protect the result before activation.
 
-Không dùng `getEncoded()`, serialization object hoặc `toString()` như một bước log “để kiểm tra khóa sinh được”. Nếu một format xuất khóa thực sự cần thiết, nó là một thao tác có policy xuất và kênh bảo vệ riêng.
+Do not call `getEncoded()`, serialize objects, or use `toString()` as a logging step "to verify the key generated." If a key export format is genuinely required, it is a separate operation with its own export policy and protection channel.
 
-## 7. Chọn đúng ranh giới sinh khóa: JVM, KMS hay HSM
+## 7. Choose the right generation boundary: JVM, KMS, or HSM
 
-Hai yêu cầu sau khác nhau:
+The following two requirements are different:
 
 ```text
-A. Khóa được tạo bằng CSPRNG phù hợp trong process ứng dụng,
-   sau đó được wrap và lưu theo policy.
+A. The key is generated using an appropriate CSPRNG inside the application process,
+   then wrapped and stored according to policy.
 
-B. Private key được tạo bên trong boundary phần cứng/dịch vụ,
-   không được xuất plaintext và ứng dụng chỉ nhận key handle/public key.
+B. The private key is generated inside a hardware/service boundary,
+   is never exported in plaintext, and the application receives only a key handle/public key.
 ```
 
-Nếu mục tiêu là B, việc sinh key trong JVM rồi import vào HSM không làm cho quá trình sinh ban đầu trở thành “key material chưa từng ra ngoài HSM”. Key origin và lịch sử xuất/import phải được mô tả đúng.
+If the goal is B, generating the key in the JVM and then importing it into an HSM does not make the initial generation "key material that never left the HSM." Key origin and export/import history must be described accurately.
 
-### 7.1. Không phải mọi API KMS đều giữ key ngoài process
+### 7.1. Not all KMS APIs keep keys outside the process
 
-Một số API tạo data key chủ động trả plaintext DEK để ứng dụng mã hóa dữ liệu, đồng thời trả bản wrapped của DEK. Chẳng hạn tài liệu AWS KMS mô tả `GenerateDataKey` theo mô hình đó. Đây là khác biệt về ranh giới API, không phải khẳng định API nào có tên KMS cũng trả một handle không xuất. [AWS KMS: Generate data keys](https://docs.aws.amazon.com/kms/latest/developerguide/data-keys.html).
+Some data key generation APIs intentionally return a plaintext DEK for the application to encrypt data, alongside a wrapped copy of the DEK. For instance, AWS KMS documentation describes `GenerateDataKey` under that model. This is a difference in API boundaries, not an assertion that every API named KMS returns a non-exportable handle. [AWS KMS: Generate data keys](https://docs.aws.amazon.com/kms/latest/developerguide/data-keys.html).
 
-Nếu dùng plaintext DEK, phải giới hạn thời gian tồn tại, bản sao, log, cache và crash dump theo policy. Wrapped DEK có thể lưu cùng ciphertext theo thiết kế envelope encryption; KEK và quyền unwrap phải nằm ngoài quyền đọc storage đơn thuần.
+When using plaintext DEKs, limit lifetime, copies, logs, caches, and crash dumps per policy. Wrapped DEKs may be stored alongside ciphertext under an envelope encryption design; KEKs and unwrap permissions must remain separate from mere storage read permissions.
 
-### 7.2. Không nhầm quyền tạo key với quyền dùng hoặc xuất key
+### 7.2. Do not confuse key creation permission with usage or export permission
 
-Một identity được phép provisioning có thể không cần decrypt/sign dữ liệu nghiệp vụ. Một workload được phép dùng key hiện có có thể không cần quyền tạo, import, đổi policy hoặc xóa key.
+An identity permitted to provision keys may not need to decrypt/sign business data. A workload permitted to use an existing key may not need permission to create, import, modify policy, or delete keys.
 
-Ma trận quyền phải tách các thao tác này theo hệ thống cụ thể. Gọi được API tạo key không chứng minh key tạo ra đã có policy đúng, đúng tenant hoặc đã sẵn sàng sử dụng.
+Permission matrices must separate these operations according to the specific system. Being able to call a key creation API does not prove the resulting key has the correct policy, tenant, or readiness for use.
 
-## 8. Generation, derivation, agreement và import là các nguồn khác nhau
+## 8. Generation, derivation, agreement, and import are distinct sources
 
-| Nguồn key material | Ý nghĩa | Yêu cầu riêng |
+| Key material source | Meaning | Specific requirements |
 | --- | --- | --- |
-| Generation mới | Tạo material bằng cơ chế đã duyệt | Entropy, thuật toán, boundary và ownership |
-| Derivation | Tạo key từ secret đầu vào bằng KDF | Chất lượng root, salt/context, domain separation và scope |
-| Key agreement | Hai bên thiết lập secret qua giao thức | Xác thực bên kia, tham số, KDF và transcript/context theo giao thức |
-| Import | Đưa material có từ trước vào provider | Nguồn gốc, kênh vận chuyển, kiểm tra và policy export/import |
-| Restore | Phục hồi material/key state từ backup | Tính toàn vẹn, quyền khôi phục và tác động tới trạng thái sử dụng |
+| Fresh generation | Create material via an approved mechanism | Entropy, algorithm, boundary, and ownership |
+| Derivation | Create keys from an input secret via a KDF | Root quality, salt/context, domain separation, and scope |
+| Key agreement | Two parties establish a secret via a protocol | Peer authentication, parameters, KDF, and protocol transcript/context |
+| Import | Bring pre-existing material into a provider | Origin, transport channel, verification, and export/import policy |
+| Restore | Recover material/key state from backup | Integrity, recovery authorization, and impact on usage state |
 
-HKDF là một KDF extract-and-expand cho những thiết kế thích hợp; nó không tạo thêm entropy độc lập chỉ nhờ output dài hơn và không thay password hashing khi đầu vào là password dễ đoán. Context của KDF giúp tách mục đích khi được đặc tả và sử dụng đúng. [RFC 5869: HKDF](https://www.rfc-editor.org/rfc/rfc5869.html).
+HKDF is an extract-and-expand KDF for appropriate designs; it does not create additional independent entropy merely from longer output and does not replace password hashing when inputs are guessable passwords. KDF context enables purpose separation when specified and used properly. [RFC 5869: HKDF](https://www.rfc-editor.org/rfc/rfc5869.html).
 
-Không cần tạo một thuật toán dẫn xuất riêng chỉ để mỗi tenant có một chuỗi khác nhau. Nếu chọn derived keys, thiết kế phải chốt root scope, label/context không mơ hồ, crypto profile, rotation và hậu quả khi root bị lộ.
+Do not invent a custom derivation algorithm merely so each tenant gets a different string. If choosing derived keys, the design must lock down root scope, unambiguous labels/contexts, crypto profile, rotation, and consequences of root exposure.
 
-Key agreement trong TLS hoặc giao thức khác nên do implementation giao thức đảm nhiệm. Việc ứng dụng tự generate một key pair không tự tạo được một kênh xác thực an toàn giữa hai bên.
+Key agreement in TLS or other protocols should be handled by the protocol implementation. Generating a key pair manually in the application does not establish a secure authenticated channel between two parties.
 
-## 9. Tạo thành công chưa có nghĩa được phép kích hoạt
+## 9. Creation success does not imply activation permission
 
-Một quy trình cho managed key dài hạn có thể tách các trạng thái:
+A workflow for long-lived managed keys may separate states:
 
 ```text
-Yêu cầu được cấp quyền
-→ sinh material trong boundary đúng
-→ gắn metadata và policy
-→ kiểm tra capability/consistency
-→ ghi nhận bằng chứng provisioning
-→ kích hoạt cho mục đích đã chốt
+Authorized request
+→ generate material in the right boundary
+→ attach metadata and policy
+→ check capability/consistency
+→ record provisioning evidence
+→ activate for the locked-down purpose
 ```
 
-Nếu provider đã tạo key nhưng bước gắn policy hoặc registry thất bại, key không được mặc định xuất hiện như một key active của ứng dụng. Cần trạng thái pending/failed rõ và tác vụ đối soát thuộc control plane được phân quyền.
+If the provider has created the key but policy attachment or registry registration fails, the key must not appear by default as an active application key. Clear pending/failed states and reconciliation tasks belonging to an authorized control plane are required.
 
-### 9.1. Metadata phải mô tả đúng nguồn gốc
+### 9.1. Metadata must accurately describe provenance
 
-Đối với managed signing key của tình huống, registry có thể ghi:
+For the scenario's managed signing key, the registry may record:
 
-| Metadata | Ý nghĩa cần giữ |
+| Metadata | Meaning to preserve |
 | --- | --- |
-| `keyId` và version | Định danh ổn định trong namespace đã được kiểm soát |
-| `purpose` | Chỉ dùng cho cấp chứng chỉ của bên phát hành được chỉ định |
-| `environment`/owner | Môi trường và đơn vị chịu trách nhiệm |
-| `profileRevision` | Algorithm/parameter/provider policy nào đã được duyệt |
-| `origin` | Generated trong boundary, imported, derived hoặc restored |
-| `providerReference` | Handle được tạo/đối soát từ provider tin cậy |
-| `exportPolicy` | Yêu cầu xuất hoặc không xuất và capability đã kiểm tra |
-| `state` | Pending, active hoặc trạng thái điều khiển tương ứng |
-| `generationOperation` | Liên kết yêu cầu tạo, actor/workload và bằng chứng |
+| `keyId` and version | Stable identifier within a controlled namespace |
+| `purpose` | Restricted to issuing certificates for the designated issuer |
+| `environment`/owner | Environment and responsible unit |
+| `profileRevision` | Which algorithm/parameter/provider policy was approved |
+| `origin` | Generated inside boundary, imported, derived, or restored |
+| `providerReference` | Handle created/reconciled from trusted provider |
+| `exportPolicy` | Exportable or non-exportable requirement and verified capability |
+| `state` | Pending, active, or corresponding control state |
+| `generationOperation` | Links creation request, actor/workload, and evidence |
 
-Metadata ghi `NON_EXPORTABLE` không tự thực thi thuộc tính đó. Nếu yêu cầu cần provider ngăn xuất, phải kiểm tra capability/policy thật; một nhãn ở database không ngăn process đã giữ raw key bytes sao chép chúng.
+Metadata stating `NON_EXPORTABLE` does not enforce that property on its own. If requirements demand that the provider prevent export, real capabilities/policies must be verified; a database label does not stop a process already holding raw key bytes from copying them.
 
-Registry phải giữ integrity cho mối liên hệ key–owner–purpose. Không cho một request thay provider reference của tenant A thành key tenant B rồi chỉ dựa vào việc handle đó tồn tại.
+The registry must maintain integrity of the key–owner–purpose binding. Never allow a request to swap tenant A's provider reference for tenant B's key simply because that handle exists.
 
-### 9.2. Validation không phải tự viết lại toán học mật mã
+### 9.2. Validation is not re-implementing cryptographic math
 
-Kiểm tra profile thực tế, algorithm/parameter và khả năng dùng key theo API provider. Với key pair, có thể có kiểm tra consistency hoặc self-test phù hợp để xác nhận cặp key thực hiện đúng thao tác; dùng cơ chế được hỗ trợ thay vì tự kiểm tra số học theo một thuật toán mới.
+Verify the actual profile, algorithm/parameters, and key usability via provider APIs. For key pairs, appropriate consistency checks or self-tests may confirm the pair performs operations correctly; use supported mechanisms rather than writing arithmetic checks for an algorithm from scratch.
 
-Một phép ký rồi verify thành công chứng minh cặp key khớp cho phép thử đó, không chứng minh entropy tốt hoặc private key chưa từng bị lộ. Bằng chứng phải kết hợp nguồn tạo, boundary, policy quyền và kết quả kiểm tra capability.
+A successful sign-then-verify test proves the key pair matches for that test; it does not prove strong entropy or that the private key has never been exposed. Evidence must combine generation origin, boundary, permission policy, and capability test results.
 
-Với key không xuất được, không yêu cầu export plaintext chỉ để đo số byte trong bài test. Dùng thông tin provider/attestation/capability được chấp nhận trong profile cùng các thao tác kiểm tra thích hợp.
+For non-exportable keys, do not require exporting plaintext just to measure byte length in tests. Use provider/attestation/capability details accepted under the profile alongside appropriate operational checks.
 
-### 9.3. Kích hoạt và public-key distribution phải khớp nhau
+### 9.3. Activation and public-key distribution must align
 
-Signing key mới có thể cần public key và metadata được phân phối cho verifier trước hoặc cùng gate kích hoạt theo kế hoạch. Không phát chứng chỉ bằng key mà consumer được hỗ trợ chưa có cách tin cậy để nhận biết.
+A new signing key may require distributing its public key and metadata to verifiers before or at the scheduled activation gate. Do not issue certificates with a key that supported consumers have no trusted way to recognize yet.
 
-Với data key/KEK, cần bảo đảm reference và quyền dùng khớp luồng dữ liệu trước khi chuyển write alias. Một key mới được sinh không có nghĩa dữ liệu cũ đã được rotate hoặc mọi reader đã hiểu version mới.
+For data keys/KEKs, ensure references and usage permissions match the data path before switching the write alias. Generating a new key does not mean old data has rotated or all readers understand the new version.
 
-Những gate này áp dụng theo loại khóa. Không bắt mỗi ephemeral key của một phiên TLS phải có quy trình phê duyệt thủ công và registry như một root signing key dài hạn; thư viện giao thức và policy vận hành quản lý lifecycle phù hợp cho ephemeral material.
+These gates apply per key type. Do not impose manual approval ceremonies and long-term registry entries on every ephemeral TLS session key as if it were a long-lived root signing key; protocol libraries and operational policies manage appropriate lifecycles for ephemeral material.
 
-## 10. Retry, đồng thời và idempotency của provisioning
+## 10. Retries, concurrency, and provisioning idempotency
 
-### 10.1. Timeout có thể xảy ra sau khi provider đã tạo key
+### 10.1. Timeouts can happen after the provider creates the key
 
-Client control plane gửi yêu cầu tạo key, provider thực hiện xong nhưng response bị mất. Một retry mù có thể tạo thêm key khác, để lại orphan hoặc làm alias trỏ tới một kết quả không được dự kiến.
+A control-plane client sends a key creation request, the provider finishes, and the response is lost. A blind retry can create another key, leave orphans, or point an alias to an unintended result.
 
-Cần một operation ID và cơ chế idempotency/đối soát được thiết kế theo API provider. Nếu provider không hỗ trợ đúng semantics cần thiết, control plane phải có journal/registry và quy tắc reconcile phù hợp. Không giả định mọi create API đều tự idempotent.
+An operation ID and idempotency/reconciliation mechanism designed around the provider API are required. If the provider does not support the necessary semantics, the control plane must maintain an appropriate journal/registry and reconciliation rules. Do not assume all create APIs are inherently idempotent.
 
-Idempotency ở đây là một yêu cầu logic được giải quyết thành một tài nguyên theo contract. Nó không có nghĩa dùng operation ID làm seed để tái tạo cùng raw key bytes. Biến một request ID công khai thành nguồn sinh khóa làm mất mục tiêu entropy.
+Idempotency here means one logical request resolves to one resource per contract. It does not mean using the operation ID as a seed to regenerate identical raw key bytes. Turning a public request ID into a key generation source defeats entropy.
 
-### 10.2. Không kích hoạt bằng thứ tự response ngẫu nhiên
+### 10.2. Do not activate based on random response order
 
-Khi hai yêu cầu rotation/provisioning chạy đồng thời, không để response về sau tự trở thành active key chỉ vì nó đến sau. Cần quyền chuyển trạng thái, version/compare-and-set hoặc cơ chế điều phối tương ứng với registry.
+When two provisioning/rotation requests run concurrently, do not let whichever response arrives later automatically become the active key merely because it arrived last. State transition authorization, versioning/compare-and-set, or corresponding registry coordination is required.
 
-Nếu bước sinh thất bại, không đổi alias active sang null hoặc sang một key fallback chưa được duyệt. Khóa active cũ chỉ được tiếp tục dùng nếu còn đáp ứng policy và giới hạn; việc đó phải là trạng thái được ghi nhận, không phải báo “rotation thành công”.
+If generation fails, do not set the active alias to null or to an unapproved fallback key. The previous active key may only continue to be used if it still satisfies policy and limits; that must be a recorded state, not reported as "rotation succeeded."
 
-### 10.3. Xử lý orphan theo thẩm quyền
+### 10.3. Handle orphans with proper authority
 
-Một key được tạo nhưng chưa gắn đủ registry phải được phát hiện và xử lý theo quy trình. Có thể cần giữ pending để điều tra hoặc dọn theo retention/control plane, nhưng không cho một worker ứng dụng tự xóa key production chỉ vì không nhận được response trước đó.
+A key created without complete registry binding must be detected and handled by procedure. It may need to remain pending for investigation or be cleaned up per retention/control-plane rules, but never let an application worker unilaterally delete production keys just because a prior response was missed.
 
-Trước khi hủy một key có nghi vấn orphan, phải xác minh nguồn gốc, reference và phụ thuộc thật. Việc không thấy trong một bảng cục bộ không chứng minh chưa có dữ liệu hoặc consumer nào sử dụng nó.
+Before destroying a suspected orphan key, verify its origin, references, and real dependencies. Its absence from one local table does not prove no data or consumer is using it.
 
-## 11. Hành vi lỗi và bootstrap
+## 11. Failure behavior and bootstrap
 
-Một hệ thống cần tạo key phải có cách xác thực workload/control plane trước khi thao tác. Đây là phần bootstrap trust, không được giải quyết bằng việc hard-code một master secret trong artifact rồi dùng nó để bảo vệ mọi secret mới.
+A system that generates keys must authenticate the workload/control plane before operating. This is bootstrap trust and must not be solved by hardcoding a master secret in an artifact and using it to protect every new secret.
 
-Workload identity, quyền provisioning và policy provider cần được quản lý ngoài input nghiệp vụ. Nếu dùng HSM/KMS, cả kết nối, trust và quyền API phải đáp ứng ranh giới đã chốt; không tắt xác minh kênh để “lấy được key trước”.
+Workload identity, provisioning permissions, and provider policies must be managed outside business inputs. When using HSM/KMS, connections, trust, and API permissions must all meet locked-down boundaries; never disable channel verification just to "get the key working first."
 
-| Điều kiện lỗi | Hành vi cần giữ |
+| Failure condition | Behavior to maintain |
 | --- | --- |
-| RNG/provider chưa đáp ứng điều kiện | Chờ hoặc thất bại theo timeout/readiness policy; không chuyển sang random yếu |
-| Algorithm/parameter không hỗ trợ | Từ chối provisioning; không hạ độ dài hoặc đổi scheme ngầm |
-| Không có quyền tạo trong scope yêu cầu | Từ chối; không thử identity đặc quyền khác ngoài policy |
-| Timeout sau create | Đối soát operation trước khi retry/kích hoạt |
-| Gắn policy/metadata thất bại | Không công bố key active chưa đủ điều kiện |
-| Kiểm tra capability/consistency thất bại | Không sử dụng key như kết quả hợp lệ |
-| Audit cần thiết cho gate không ghi được | Giữ trạng thái theo policy provisioning đã chốt, không báo thành công giả |
+| RNG/provider conditions unmet | Wait or fail per timeout/readiness policy; do not switch to weak randomness |
+| Unsupported algorithm/parameters | Reject provisioning; do not silently downgrade length or swap scheme |
+| Lacking creation permission in requested scope | Reject; do not try other privileged identities outside policy |
+| Timeout after create | Reconcile operation before retrying/activating |
+| Policy/metadata attachment fails | Do not publish unready key as active |
+| Capability/consistency check fails | Do not use key as a valid result |
+| Gate-required audit fails to record | Hold state per locked-down provisioning policy; do not report false success |
 
-Availability cần được thiết kế bằng timeout, quota, điều phối và phục hồi, không bằng một khóa mặc định hard-code dùng chung khi create thất bại.
+Availability must be engineered via timeouts, quotas, coordination, and recovery—never via a shared hardcoded default key when creation fails.
 
-Đối với data key được sinh thường xuyên, cần capacity và giới hạn tốc độ phù hợp. Đối với root/signing key quan trọng, có thể cần quy trình phê duyệt và tách nhiệm vụ chặt hơn. Không áp cùng một ceremony thủ công cho mọi DEK hoặc bỏ ceremony của root chỉ vì workload tạo DEK phải nhanh.
+For frequently generated data keys, appropriate capacity and rate limits are needed. For critical root/signing keys, stricter approval workflows and separation of duties may be necessary. Do not apply identical manual ceremonies to every DEK, nor drop root ceremonies merely because DEK-generating workloads must be fast.
 
-## 12. Audit và bằng chứng mà không xuất vật liệu khóa
+## 12. Audit and evidence without exposing key material
 
-Một sự kiện provisioning thành công có thể ghi những trường sau:
+A successful provisioning event may record the following fields:
 
 ```json
 {
@@ -311,107 +311,107 @@ Một sự kiện provisioning thành công có thể ghi những trường sau:
 }
 ```
 
-Đây là ví dụ schema audit, không phải sự kiện được tạo thật trong bài học. Nó không chứa raw key, seed, private parameters hoặc plaintext DEK.
+This is an example audit schema, not an actual event generated in the lesson. It contains no raw key, seed, private parameters, or plaintext DEK.
 
-Không log key object, encoded key hay response provider trọn vẹn. Một API trả cả plaintext data key lẫn wrapped key có thể làm lộ material nếu middleware tự capture body để debug.
+Never log key objects, encoded keys, or full provider responses. An API returning both a plaintext data key and a wrapped key can leak material if middleware automatically captures bodies for debugging.
 
-Nếu cần fingerprint cho public key để đối soát, dùng cách biểu diễn/profile đã chốt cho public material đó. Không tự lấy hash của secret key rồi phát rộng như một định danh tiện lợi; key ID/provider reference thường đủ cho nhu cầu vận hành mà không tạo thêm dữ liệu dẫn xuất từ secret.
+If a public key fingerprint is needed for reconciliation, use the representation/profile agreed upon for that public material. Do not hash a secret key and distribute it widely as a convenient identifier; key IDs/provider references usually suffice operationally without generating extra secret-derived data.
 
-Audit còn phải có quyền ghi/đọc, integrity, retention và cách đối soát với registry/provider. Một sự kiện `created` không chứng minh key đã active; các chuyển trạng thái nên được phân biệt rõ để không báo cáo sai tiến độ provisioning.
+Audits also require read/write access control, integrity, retention, and reconciliation with the registry/provider. A `created` event does not prove a key is active; state transitions should be clearly separated to avoid misreporting provisioning progress.
 
-## 13. Bộ yêu cầu bảo mật có thể nghiệm thu
+## 13. Acceptable security requirements set
 
-| ID | Yêu cầu mẫu | Bằng chứng nghiệm thu |
+| ID | Sample requirement | Acceptance evidence |
 | --- | --- | --- |
-| SR-KG-01 | Mỗi loại key có purpose, owner, môi trường, profile và boundary sinh đã được duyệt | Ma trận key use case và profile revision |
-| SR-KG-02 | Material mới dùng cơ chế CSPRNG/key generator phù hợp; không lấy seed từ thời gian, ID hoặc cấu hình dự đoán được | Review nguồn RNG, generator và cấu hình runtime |
-| SR-KG-03 | Algorithm, parameter và provider do server chọn từ tập cho phép; không có downgrade ngầm | Ca input/profile lạ và provider không hỗ trợ |
-| SR-KG-04 | Phân tách key theo mục đích/môi trường hoặc dùng KDF chuẩn với scope đã đặc tả | Kiểm tra registry, derivation context và đường dùng key |
-| SR-KG-05 | Nếu yêu cầu non-exportable, material được sinh trong boundary đáp ứng và capability xuất bị kiểm soát | Bằng chứng provider/origin/policy và ca export trái quyền |
-| SR-KG-06 | Plaintext key chỉ xuất hiện tại nơi/thời gian policy cho phép, không đi vào log/artifact/image | Kiểm tra provisioning, observability và image/backup |
-| SR-KG-07 | Quyền create, use, import, export, activate và destroy được tách theo vai trò | Ma trận IAM và ca actor/workload sai scope |
-| SR-KG-08 | Key chỉ được active sau khi metadata, policy và kiểm tra cần thiết hoàn tất | Ca lỗi từng bước và đọc lại registry/provider |
-| SR-KG-09 | Retry/timeout tạo key có idempotency hoặc reconcile rõ, không dùng request ID làm seed | Ca mất response, retry và orphan handling |
-| SR-KG-10 | Đồng thời và restore không làm mất invariant sinh key của nền tảng | Ca nhiều instance, snapshot/restore theo kiến trúc |
-| SR-KG-11 | Key origin và binding key–owner–purpose được ghi đúng, không nhầm imported/restored thành fresh generation | Đối soát metadata và đường provisioning thực tế |
-| SR-KG-12 | Lỗi RNG/provider/profile không dẫn tới key fallback yếu hoặc báo thành công giả | Fault injection có kiểm soát và kiểm tra active reference |
-| SR-KG-13 | Audit đủ liên kết operation/key/profile/state nhưng không chứa key material/seed | Kiểm tra sự kiện và capture của middleware |
-| SR-KG-14 | Signing/public-key distribution hoặc data-key storage được hoàn tất theo gate trước khi dùng | Ca consumer/reader nhận version mới theo kế hoạch |
+| SR-KG-01 | Each key type has an approved purpose, owner, environment, profile, and generation boundary | Key use-case matrix and profile revision |
+| SR-KG-02 | New material uses an approved CSPRNG/key generator; never seeded from time, IDs, or predictable config | Review of RNG source, generator, and runtime configuration |
+| SR-KG-03 | Algorithm, parameters, and provider are server-selected from an allowed set; no silent downgrade | Unknown input/profile and unsupported provider test cases |
+| SR-KG-04 | Keys separated by purpose/environment or derived via standard KDF with specified scope | Inspection of registry, derivation context, and key usage paths |
+| SR-KG-05 | Where non-exportable is required, material is generated within a compliant boundary and export capability is controlled | Provider/origin/policy evidence and unauthorized export test cases |
+| SR-KG-06 | Plaintext keys appear only where/when policy permits, never in logs/artifacts/images | Inspection of provisioning, observability, and images/backups |
+| SR-KG-07 | Create, use, import, export, activate, and destroy permissions are separated by role | IAM matrix and out-of-scope actor/workload test cases |
+| SR-KG-08 | Keys become active only after metadata, policy, and required checks complete | Step-by-step failure cases and registry/provider readback |
+| SR-KG-09 | Key creation retries/timeouts have clear idempotency or reconciliation; never seed from request ID | Lost response, retry, and orphan handling test cases |
+| SR-KG-10 | Concurrency and restore do not violate platform key generation invariants | Multi-instance and architecture-specific snapshot/restore cases |
+| SR-KG-11 | Key origin and key–owner–purpose binding are recorded accurately; never misclassify imported/restored as fresh generation | Reconciliation of metadata against actual provisioning paths |
+| SR-KG-12 | RNG/provider/profile errors never fall back to weak keys or report false success | Controlled fault injection and active reference inspection |
+| SR-KG-13 | Audits sufficiently link operation/key/profile/state without containing key material/seeds | Event inspection and middleware capture checks |
+| SR-KG-14 | Signing/public-key distribution or data-key storage completes per gate before use | Cases where consumers/readers receive new versions as planned |
 
-Với ephemeral key do implementation giao thức quản lý, yêu cầu inventory/audit cần áp dụng ở mức đúng: profile, module và policy giao thức. Không yêu cầu ghi từng session key vào registry dài hạn hay xuất material để chứng minh đã tạo.
+For ephemeral keys managed by protocol implementations, inventory/audit requirements apply at the right level: profile, module, and protocol policy. Do not require logging individual session keys into long-term registries or exporting material to prove they were generated.
 
-Một yêu cầu chỉ ghi “sử dụng SecureRandom” chưa đủ để chốt SR-KG-01, 05 hoặc 08. Cùng API có thể được dùng trong boundary sai, khóa bị xuất sau tạo hoặc activation trước khi policy được gắn.
+A requirement stating merely "use SecureRandom" is insufficient to lock down SR-KG-01, 05, or 08. The same API can be invoked in the wrong boundary, keys exported post-generation, or activated before policy attachment.
 
-## 14. Thiết kế bằng chứng kiểm chứng
+## 14. Verification evidence design
 
-Phần này mô tả cách xác minh một triển khai sản phẩm; không khẳng định các kiểm thử dưới đây đã được thực thi trong bài học.
+This section describes how to verify a product implementation; it does not claim the tests below have been executed in this lesson.
 
-### 14.1. Ma trận ca kiểm thử
+### 14.1. Test case matrix
 
-| Ca | Điều kiện/hành động | Kỳ vọng |
+| Case | Condition/action | Expectation |
 | --- | --- | --- |
-| G1 | Actor đúng scope tạo key theo profile được duyệt | Nhận reference/kết quả đúng boundary và state |
-| G2 | Actor sai tenant/môi trường/purpose | Bị từ chối trước khi có quyền tạo hoặc kích hoạt tương ứng |
-| G3 | Yêu cầu algorithm, curve, độ dài hoặc export flag ngoài tập | Từ chối; không truyền tùy ý xuống provider |
-| G4 | Runtime không hỗ trợ profile | Lỗi rõ, không đổi scheme hoặc giảm độ dài |
-| G5 | Tạo key pair và kiểm tra capability phù hợp | Đúng loại/parameter; consistency đạt nhưng không suy thành chứng minh entropy |
-| G6 | Yêu cầu export private key trái policy | Provider/boundary thực thi từ chối theo contract |
-| G7 | Provider tạo xong nhưng response bị mất | Retry/reconcile không kích hoạt nhầm key hoặc báo hai operation thành một |
-| G8 | Lỗi gắn policy hoặc metadata sau create | Key không bị công bố active thiếu điều kiện |
-| G9 | Hai provisioning/rotation operation đồng thời | Active reference theo luật điều phối, không theo thứ tự response ngẫu nhiên |
-| G10 | Nhiều process/node và các chế độ restore hỗ trợ | Không dùng cùng material hoặc trạng thái nguy hiểm do image/seed cố định |
-| G11 | RNG/provider unavailable hoặc bị từ chối quyền | Không có default key hoặc RNG yếu được dùng thay |
-| G12 | Middleware/trace capture response của data-key API | Không lộ plaintext key hay seed trong kênh quan sát |
+| G1 | In-scope actor generates key per approved profile | Receives reference/result in correct boundary and state |
+| G2 | Actor with wrong tenant/environment/purpose | Rejected before gaining creation or corresponding activation rights |
+| G3 | Request for out-of-set algorithm, curve, length, or export flag | Rejected; not passed arbitrarily to provider |
+| G4 | Runtime does not support profile | Clear error; no scheme swap or length reduction |
+| G5 | Generate key pair and verify appropriate capability | Correct type/parameters; consistency passes without claiming entropy proof |
+| G6 | Unauthorized request to export private key | Provider/boundary enforces rejection per contract |
+| G7 | Provider finishes creation but response is lost | Retry/reconcile does not mis-activate keys or merge two operations into one |
+| G8 | Policy or metadata attachment fails after create | Key is not published active prematurely |
+| G9 | Two concurrent provisioning/rotation operations | Active reference follows coordination rules, not random response order |
+| G10 | Multiple processes/nodes and supported restore modes | No shared material or dangerous state from fixed images/seeds |
+| G11 | RNG/provider unavailable or permission denied | No default key or weak RNG substituted |
+| G12 | Middleware/trace captures data-key API response | No plaintext key or seed exposed in observability channels |
 
-Kỳ vọng G10 cần dựa vào cơ chế thực tế của OS/provider, không phải giả định tất cả runtime sẽ clone cùng trạng thái hoặc tất cả đều tự reseed an toàn. Nếu môi trường không hỗ trợ một cách snapshot/fork nhất định, deployment policy phải ngăn hoặc ghi rõ phạm vi đó.
+Expectation G10 must rely on actual OS/provider mechanisms rather than assuming all runtimes clone identical state or safely reseed automatically. If an environment does not support a given snapshot/fork pattern, deployment policy must prevent or explicitly document that scope.
 
-### 14.2. Chứng minh đúng boundary mà không kéo key ra ngoài
+### 14.2. Proving the right boundary without pulling keys out
 
-Với key non-exportable, kiểm tra key origin, capability và quyền bằng API/attestation/thông tin provider được profile chấp nhận. Một ca export bị từ chối có giá trị nhưng vẫn cần đối chiếu rằng key đã được sinh ở boundary đúng, không phải được import sau khi đã tồn tại plaintext ở nơi khác.
+For non-exportable keys, verify key origin, capabilities, and permissions using profile-accepted API/attestation/provider info. A rejected export test is valuable, yet it still requires verifying the key was generated inside the right boundary rather than imported after existing in plaintext elsewhere.
 
-Với software-generated DEK được wrap, kiểm tra dữ liệu raw chỉ đi qua đường được phép và không lưu nhầm cùng wrapped DEK. Không thêm một thao tác ghi key ra file chỉ để “dễ nhìn” trong test report.
+For wrapped software-generated DEKs, verify raw data travels only through permitted paths and is never saved alongside wrapped DEKs by mistake. Never add an operation that writes keys to a file just to make test reports "easier to inspect."
 
-### 14.3. Randomness test không thay đánh giá nguồn tạo
+### 14.3. Randomness tests do not replace generation source review
 
-Một PRNG có seed cố định vẫn có thể cho output trông ngẫu nhiên và vượt nhiều kiểm tra thống kê đơn giản. Vì vậy không chốt PASS chỉ bằng histogram, tỷ lệ bit hoặc không trùng trong vài nghìn mẫu.
+A PRNG with a fixed seed can still produce random-looking output that passes simple statistical checks. Therefore, never mark PASS solely based on histograms, bit ratios, or zero collisions across a few thousand samples.
 
-Bằng chứng cần kết hợp implementation/provider được dùng, nguồn entropy, tham số, cấu hình runtime và các điều kiện lifecycle. Test vector hoặc self-test của primitive hỗ trợ kiểm tra tính đúng, nhưng không tự chứng minh key material được giữ bí mật trong toàn bộ quy trình.
+Evidence must combine the implementation/provider used, entropy source, parameters, runtime configuration, and lifecycle conditions. Primitive test vectors or self-tests verify correctness, not that key material remained secret throughout the entire workflow.
 
-### 14.4. Phải kiểm tra trạng thái sau lỗi
+### 14.4. Must check state after failures
 
-Sau một timeout hoặc lỗi activation, đọc lại registry và provider bằng quyền kiểm thử được phép. Xác định key nào đã tồn tại, state nào đang có, alias nào active và operation nào còn pending. Một HTTP error không chứng minh provider chưa tạo gì.
+After a timeout or activation failure, read back the registry and provider with authorized test permissions. Determine which keys exist, their current states, which alias is active, and which operations remain pending. An HTTP error does not prove the provider created nothing.
 
-Tương tự, một response thành công từ create không chứng minh key đã có đúng owner và quyền sử dụng. Gate cuối cần đối soát các thuộc tính đã cam kết trước khi cho workload dùng.
+Similarly, a success response from create does not prove the key has the right owner and usage permissions. The final gate must reconcile committed attributes before allowing workloads to use it.
 
-## 15. Những giả định cần loại bỏ
+## 15. Assumptions to discard
 
-**“Đủ 32 byte là khóa AES-256 tốt.”** Phải có nguồn entropy và generator phù hợp; padding hoặc hash một giá trị dễ đoán không tạo thêm bí mật tương ứng.
+**"32 bytes is a good AES-256 key."** An appropriate entropy source and generator are required; padding or hashing a guessable value does not add corresponding secrecy.
 
-**“Mỗi tenant một UUID nên đã có mỗi tenant một secret.”** Key ID không thay key material và không phải KDF. Giữ chức năng định danh tách khỏi chức năng sinh khóa.
+**"Each tenant has a UUID, so each tenant has a secret."** A key ID does not replace key material and is not a KDF. Keep identification separate from key generation.
 
-**“Gọi KMS thì key không bao giờ vào heap.”** Phải nhìn đúng operation. Data-key API có thể trả plaintext material theo mục tiêu của nó.
+**"Calling KMS means keys never enter the heap."** Look closely at the operation. A data-key API may return plaintext material by design.
 
-**“Imported vào HSM rồi có thể ghi origin là generated inside.”** Lịch sử tạo và xuất key không được thay bằng nơi key đang được lưu.
+**"Once imported into an HSM, origin can be recorded as generated inside."** Key creation and export history cannot be rewritten by where the key is currently stored.
 
-**“Retry bằng cùng seed sẽ giải quyết idempotency.”** Idempotency điều phối tài nguyên/operation, không được biến ID công khai thành nguồn dự đoán key.
+**"Retrying with the same seed solves idempotency."** Idempotency coordinates resources/operations; public IDs must never become predictable key sources.
 
-**“Không tìm thấy key trong bảng ứng dụng thì cứ xóa ở provider.”** Có thể là operation chưa reconcile hoặc consumer khác đang dùng. Xử lý orphan phải theo thẩm quyền và kiểm tra phụ thuộc.
+**"If a key isn't in the application table, just delete it at the provider."** It could be an unreconciled operation or used by another consumer. Orphan handling requires proper authority and dependency checks.
 
-**“Kiểm tra sign/verify thành công chứng minh key mạnh.”** Nó kiểm tra một quan hệ chức năng của cặp key, không chứng minh entropy hoặc việc giữ bí mật.
+**"A passing sign/verify check proves a strong key."** It verifies a functional property of the key pair, not entropy or secrecy maintenance.
 
-**“Provider lỗi thì dùng khóa dự phòng hard-code cho khỏi gián đoạn.”** Availability không được đạt bằng cách bỏ mục tiêu bảo mật của provisioning.
+**"If the provider fails, use a hardcoded backup key to avoid downtime."** Availability must never be achieved by abandoning provisioning security objectives.
 
-## 16. Bài tập vận dụng
+## 16. Practice exercise
 
-Một nền tảng đang tạo khóa báo cáo bằng hash của `tenantId + currentTimeMillis`, tạo signing key trong JVM rồi import vào HSM, và tự retry create khi mất response. Đội vận hành log toàn bộ response của provider để đối soát.
+A platform currently generates report keys by hashing `tenantId + currentTimeMillis`, creates signing keys in the JVM before importing them into an HSM, and blindly retries create calls on lost responses. Operations logs full provider responses for reconciliation.
 
-Hãy thiết kế quy trình thay thế:
+Design a replacement workflow:
 
-1. Chốt profile và boundary cho DEK báo cáo, KEK và signing key; chỉ rõ trường hợp nào được phép có plaintext trong process.
-2. Thay nguồn sinh bằng primitive/provider phù hợp và mô tả các giả định về container/snapshot/restore.
-3. Tách quyền create, use, export và activate; định nghĩa metadata nguồn gốc đúng cho từng loại key.
-4. Thiết kế retry/idempotency và reconcile mà không tái tạo key từ request ID.
-5. Viết gate activation cùng hành vi khi gắn policy, kiểm tra capability hoặc audit thất bại.
-6. Đề xuất ba ca nghiệm thu chứng minh đúng boundary, không lộ material và không kích hoạt nhầm key sau timeout.
+1. Lock down profiles and boundaries for report DEKs, KEKs, and signing keys; specify exactly when plaintext is permitted in-process.
+2. Replace the generation source with appropriate primitives/providers and document container/snapshot/restore assumptions.
+3. Separate create, use, export, and activate permissions; define accurate provenance metadata for each key type.
+4. Design retry/idempotency and reconciliation without regenerating keys from request IDs.
+5. Write the activation gate along with failure behavior when policy attachment, capability checks, or auditing fails.
+6. Propose three acceptance cases proving the correct boundary, no material exposure, and no mis-activated keys after timeouts.
 
-Kết quả cần cho thấy khóa được tạo đúng cách, đúng nơi và cho đúng mục đích trước khi được dùng. Key generation an toàn là một quy trình có kiểm soát từ nguồn entropy đến quyền kích hoạt, không chỉ một lời gọi trả về chuỗi byte mới.
+Results must show keys are generated properly, in the right place, and for the right purpose before use. Secure key generation is a controlled workflow from entropy source to activation authorization—not merely a call returning a fresh byte array.

@@ -1,125 +1,125 @@
 # Federation failure
 
-## 1. Federation failure là lỗi ở ranh giới liên kết danh tính
+## 1. Federation failure is an error at the identity federation boundary
 
-**Federation failure** là việc một luồng sử dụng danh tính từ nguồn bên ngoài không hoàn tất được bước mà thành phần ghi log chịu trách nhiệm xử lý. Trong ứng dụng dùng OIDC hoặc SAML, lỗi có thể xuất hiện trước, trong hoặc sau khi nhà cung cấp danh tính xác thực người dùng.
+**Federation failure** is when a flow using an identity from an external source fails to complete a step that the logging component is responsible for processing. In applications using OIDC or SAML, failures can appear before, during, or after the identity provider authenticates the user.
 
-Ví dụ:
+For example:
 
-- Không tìm được cấu hình kết nối IdP phù hợp.
-- Người dùng hủy đăng nhập tại IdP.
-- Không trao đổi được authorization code do lỗi mạng hoặc lỗi giao thức.
-- Chữ ký, issuer, audience hoặc điều kiện thời gian không hợp lệ.
-- Không xác minh được liên kết giữa phản hồi và luồng đăng nhập đã bắt đầu.
-- Phản hồi hợp lệ về giao thức nhưng không ánh xạ được danh tính vào tài khoản theo policy.
-- Ứng dụng không tạo được phiên cục bộ sau khi chấp nhận danh tính.
+- No matching IdP connection configuration found.
+- User cancels login at the IdP.
+- Authorization code exchange fails due to network or protocol error.
+- Signature, issuer, audience, or time conditions are invalid.
+- Unable to verify linkage between response and initiated login flow.
+- Protocol-valid response cannot map identity to an account per policy.
+- Application fails to create local session after accepting identity.
 
-Những tình huống này không có cùng nguyên nhân và không nên được gom thành một câu “SSO failed”.
+These situations do not share the same cause and should not be lumped into a single "SSO failed" line.
 
-Audit cần trả lời:
-
-```text
-Lỗi xảy ra ở đâu?
-Thành phần nào quan sát lỗi?
-Đang dùng kết nối federation nào?
-Bằng chứng nào đã được xác minh?
-Danh tính đã đủ tin cậy để xác định actor chưa?
-Luồng kết thúc như thế nào?
-```
-
-Một lỗi federation không tự chứng minh mật khẩu người dùng sai hoặc IdP bị xâm nhập. Tương tự, IdP báo xác thực thành công chưa chứng minh ứng dụng đã chấp nhận phản hồi và tạo phiên.
-
-## 2. Xác định các mốc của luồng trước khi phân loại lỗi
-
-### 2.1. Luồng khái niệm tại ứng dụng sử dụng SSO
+Audits must answer:
 
 ```text
-Chọn kết nối IdP
-  → tạo yêu cầu và ngữ cảnh luồng
-  → chuyển người dùng đến IdP
-  → nhận phản hồi
-  → xác minh giao thức và nguồn tin cậy
-  → ánh xạ danh tính, kiểm tra điều kiện tài khoản
-  → tạo phiên cục bộ.
+Where did the failure occur?
+Which component observed the failure?
+Which federation connection was being used?
+What evidence was verified?
+Is the identity trustworthy enough to identify the actor?
+How did the flow terminate?
 ```
 
-OIDC và SAML có các thông điệp, tham số và cách kiểm tra khác nhau. Mô hình trên chỉ mô tả trách nhiệm ở mức khái niệm, không thay thế quy trình xác minh của giao thức cụ thể.
+A federation error does not by itself prove the user's password was wrong or the IdP was compromised. Similarly, the IdP reporting successful authentication does not prove the application accepted the response and created a session.
 
-Mỗi hệ thống cần định nghĩa rõ “federation accepted” kết thúc ở bước nào. Có thể tách sự kiện giao thức đã được chấp nhận khỏi lỗi provisioning hoặc lỗi tạo phiên ứng dụng.
+## 2. Defining flow milestones before classifying failures
 
-### 2.2. Các nhóm lỗi nên phân biệt
+### 2.1. Conceptual flow at an SSO-consuming application
 
-| Nhóm | Ví dụ quan sát | Không nên suy diễn |
+```text
+Select IdP connection
+  → create request and flow context
+  → redirect user to IdP
+  → receive response
+  → verify protocol and trust source
+  → map identity, check account conditions
+  → create local session.
+```
+
+OIDC and SAML have different messages, parameters, and verification methods. The model above only describes conceptual responsibilities and does not replace specific protocol verification procedures.
+
+Each system must clearly define at which step "federation accepted" ends. Protocol-accepted events can be separated from provisioning errors or application session creation errors.
+
+### 2.2. Failure categories to distinguish
+
+| Category | Observed examples | Must not infer |
 | --- | --- | --- |
-| Chọn kết nối | Không có cấu hình phù hợp tenant hoặc ứng dụng | Người dùng đã nhập sai credential |
-| Hạ tầng | Timeout, lỗi DNS, TLS hoặc dịch vụ phụ thuộc | Phản hồi danh tính đã hợp lệ |
-| Kết quả từ IdP | Người dùng hủy hoặc IdP trả lỗi của luồng | Có tấn công chỉ vì luồng không thành công |
-| Liên kết request-response | Không xác minh được context hoặc correlation theo giao thức | Mọi dữ liệu trong callback đều đáng tin |
-| Xác minh thông điệp | Chữ ký, issuer, audience hoặc thời gian không đáp ứng contract | Chỉ cần retry là có thể bỏ qua kiểm tra |
-| Thuộc tính danh tính | Thiếu subject hoặc thuộc tính bắt buộc theo cấu hình | Có thể tự tạo một giá trị mặc định |
-| Ánh xạ tài khoản | Không có liên kết tài khoản được phép | Có thể tự gộp tài khoản cùng email |
-| Provisioning hoặc policy tài khoản | Không được phép tạo hoặc sử dụng tài khoản | Kiểm tra chữ ký đã thất bại |
-| Tạo phiên | Lỗi lưu phiên sau khi đã chấp nhận danh tính | Phiên cục bộ đã được tạo thành công |
+| Connection selection | No config matching tenant or application | User entered wrong credentials |
+| Infrastructure | Timeout, DNS error, TLS, or dependent service error | Identity response was valid |
+| Outcome from IdP | User canceled or IdP returned flow error | An attack occurred solely because flow failed |
+| Request-response linkage | Unable to verify context or correlation per protocol | All callback data is trustworthy |
+| Message verification | Signature, issuer, audience, or time fails contract | Simply retrying can bypass checks |
+| Identity attributes | Missing subject or configured required attribute | Can fabricate a default value |
+| Account mapping | No permitted account link exists | Can auto-merge accounts sharing an email |
+| Provisioning or account policy | Not allowed to create or use account | Signature verification failed |
+| Session creation | Error saving session after accepting identity | Local session was created successfully |
 
-Tên nhóm là lựa chọn schema nội bộ. Điều cần giữ là sự khác nhau giữa lỗi xác minh danh tính, lỗi điều kiện ứng dụng và lỗi vận hành.
+Category names are internal schema choices. What must be preserved is the difference between identity verification errors, application condition failures, and operational errors.
 
-### 2.3. Phân biệt với lỗi cấp quyền tài nguyên
+### 2.3. Distinguishing from resource authorization failures
 
-Giả sử ứng dụng đã chấp nhận phản hồi SSO, tạo phiên cho Lan, nhưng Lan không có quyền đọc một báo cáo. Đó là lỗi hoặc quyết định từ chối ở lớp phân quyền tài nguyên, không nên gắn nhãn “chữ ký federation không hợp lệ”.
+Suppose the application accepted the SSO response and created a session for Lan, yet Lan lacks permission to read a report. That is a failure or denial decision at the resource authorization layer, not to be labeled "invalid federation signature".
 
-Nếu membership của tenant là điều kiện bắt buộc để hoàn tất đăng nhập tenant, có thể ghi luồng đăng nhập không hoàn tất tại bước kiểm tra membership. Bản ghi vẫn cần cho biết xác minh giao thức đã thành công trước đó.
+If tenant membership is mandatory to complete tenant login, the login flow can be logged as incomplete at the membership check step. The record still needs to show protocol verification succeeded earlier.
 
-Phân loại đúng giúp tránh sửa nhầm nơi: lỗi entitlement không được giải quyết bằng cách nới kiểm tra issuer, và lỗi mạng không được giải quyết bằng cách tự liên kết tài khoản.
+Accurate classification avoids fixing the wrong place: entitlement errors are not solved by loosening issuer checks, and network errors are not solved by auto-linking accounts.
 
-## 3. Các điểm kiểm tra trong OIDC và SAML
+## 3. Checkpoints in OIDC and SAML
 
 ### 3.1. OIDC
 
-Trong luồng sử dụng OIDC, ứng dụng cần thực hiện các kiểm tra theo flow và cấu hình đang dùng. Những điểm có thể phát sinh lỗi gồm:
+In an OIDC flow, the application must perform checks according to the flow and configuration in use. Failure points can include:
 
-- Phản hồi không gắn được với ngữ cảnh đăng nhập đã tạo.
-- Không trao đổi được code theo hợp đồng của luồng.
-- Token không đến từ issuer được tin cậy.
-- Chữ ký hoặc thuật toán không được chấp nhận.
-- Audience không dành cho ứng dụng nhận.
-- Token không đáp ứng các điều kiện thời gian.
-- Điều kiện nonce hoặc các ràng buộc của flow không hợp lệ khi chúng áp dụng.
-- Thiếu định danh hoặc thuộc tính bắt buộc.
+- Response cannot be bound to the created login context.
+- Unable to exchange code per the flow's contract.
+- Token did not come from a trusted issuer.
+- Signature or algorithm not accepted.
+- Audience not intended for the receiving application.
+- Token fails time conditions.
+- Invalid nonce or flow constraints when applicable.
+- Missing required identifier or attributes.
 
-Không coi việc nhận được HTTP response từ token endpoint hoặc decode được payload là xác minh thành công.
+Do not treat receiving an HTTP response from the token endpoint or decoding a payload as successful verification.
 
-Một lỗi trao đổi code có thể liên quan đến code hết hiệu lực, đã được sử dụng, cấu hình client, ràng buộc của flow hoặc nguyên nhân khác. Chỉ ghi nguyên nhân đã quan sát và xác định; không khẳng định mật khẩu sai từ một mã lỗi ở bước trao đổi code.
+A code exchange failure may relate to an expired code, already-used code, client configuration, flow constraints, or other causes. Record only the observed and identified cause; do not assert a wrong password from an error code at the code exchange step.
 
 ### 3.2. SAML
 
-Trong luồng SAML, các điểm lỗi có thể gồm:
+In a SAML flow, failure points can include:
 
-- Không tìm được cấu hình đối tác tin cậy phù hợp.
-- Response hoặc assertion không có bằng chứng chữ ký đáp ứng cấu hình.
-- Issuer không khớp nguồn được chấp nhận.
-- Audience, recipient, destination hoặc điều kiện liên quan không phù hợp theo profile đang dùng.
-- Các điều kiện thời gian không hợp lệ.
-- Không gắn được phản hồi với request theo mô hình luồng áp dụng.
-- Phản hồi bị phát lại ngoài điều kiện được phép.
-- Thiếu hoặc không ánh xạ được định danh và thuộc tính bắt buộc.
+- No matching trusted partner configuration found.
+- Response or assertion lacks signature proof matching configuration.
+- Issuer does not match an accepted source.
+- Audience, recipient, destination, or related conditions are unsuitable for the active profile.
+- Invalid time conditions.
+- Unable to bind response to request per the applied flow model.
+- Response replayed outside permitted conditions.
+- Missing or unmappable required identifier and attributes.
 
-Các kiểm tra cụ thể phụ thuộc profile, binding và việc dùng luồng do ứng dụng hay IdP khởi tạo. Không lấy một danh sách tham số của OIDC áp dụng nguyên sang SAML.
+Specific checks depend on profile, binding, and whether the flow is SP-initiated or IdP-initiated. Do not take an OIDC parameter checklist and apply it verbatim to SAML.
 
-Nếu hệ thống cho phép luồng IdP-initiated, cần có contract và policy riêng cho luồng đó. Không dùng việc thiếu request correlation làm lý do tự chấp nhận mọi phản hồi ngoài thiết kế.
+If the system permits IdP-initiated flows, dedicated contracts and policies are needed for that flow. Do not use lack of request correlation as an excuse to accept arbitrary out-of-design responses.
 
-### 3.3. Lỗi cấu hình tin cậy và thay đổi khóa
+### 3.3. Trust configuration errors and key rotation
 
-Một lần thay chứng thư hoặc khóa phía IdP có thể khiến một nhóm luồng thất bại nếu ứng dụng chưa cập nhật nguồn tin cậy theo quy trình.
+An IdP-side certificate or key rotation can cause a group of flows to fail if the application has not updated its trust source per procedure.
 
-Cần quan sát được kết nối nào, phiên bản cấu hình nào và giai đoạn nào gặp lỗi. Không giải quyết bằng cách tắt xác minh chữ ký hoặc chấp nhận khóa tùy ý từ thông điệp chưa được xác minh.
+It must be observable which connection, which configuration version, and which stage failed. Do not solve this by turning off signature verification or accepting arbitrary keys from unverified messages.
 
-Cơ chế cập nhật metadata hoặc khóa cũng cần lấy từ nguồn đã cấu hình tin cậy. Một URL được đưa vào callback không tự trở thành nguồn khóa có thẩm quyền.
+Metadata or key update mechanisms must also pull from trusted configured sources. A URL placed inside a callback does not become an authoritative key source by itself.
 
-## 4. Nguyên tắc quan trọng: chưa xác minh thì chưa có actor đáng tin
+## 4. Key principle: unverified means no trusted actor yet
 
-Một callback có thể tự khai subject, email, issuer hoặc tenant. Nếu lỗi xảy ra trước khi xác minh, các giá trị đó chưa được coi là danh tính đã xác thực.
+A callback can self-declare subject, email, issuer, or tenant. If failure occurs before verification, those values are not yet considered an authenticated identity.
 
-Ví dụ không phù hợp:
+Unsuitable example:
 
 ```text
 actor=user_admin
@@ -127,9 +127,9 @@ event=federation_failed
 reason=INVALID_SIGNATURE
 ```
 
-Nếu `user_admin` chỉ lấy từ một assertion có chữ ký sai, bản ghi khiến người đọc hiểu nhầm tài khoản quản trị thật đã thực hiện thao tác.
+If `user_admin` came only from an assertion with a bad signature, the record misleads readers into thinking the real admin account performed the action.
 
-Có thể biểu đạt:
+It can be expressed as:
 
 ```text
 principal_id=null
@@ -139,36 +139,36 @@ failure_stage=MESSAGE_VALIDATION
 reason_code=SIGNATURE_REJECTED
 ```
 
-Nếu cần ghi một định danh do thông điệp tự khai để điều tra, phải có field thể hiện rõ là dữ liệu chưa xác minh, giới hạn nội dung và quyền xem. Không dùng dữ liệu ấy làm khóa chính cho actor hoặc cho việc cấp quyền.
+If a message-declared identifier must be logged for investigation, there must be a field clearly marking it as unverified data, with bounded content and viewing permissions. Do not use that data as the primary key for actor or for granting access.
 
-Ngược lại, khi xác minh giao thức đã hoàn tất nhưng tạo tài khoản hoặc phiên thất bại, hệ thống có thể biết danh tính đã được xác minh ở nguồn ngoài. Bản ghi cần phân biệt danh tính ngoài đó với principal nội bộ có thể chưa được tạo hoặc liên kết.
+Conversely, when protocol verification completed yet account or session creation failed, the system may know the verified external identity. The record must distinguish that external identity from an internal principal that may not yet be created or linked.
 
-Tenant trong audit cũng phải lấy từ ngữ cảnh đã được máy chủ xác lập. Không gán tenant từ callback lỗi rồi để log xuất hiện trong trang audit của một khách hàng không liên quan.
+Tenant in audits must also come from server-established context. Do not assign a tenant from a failed callback and let logs appear in an unrelated customer's audit view.
 
-## 5. Nội dung của một sự kiện federation failure
+## 5. Contents of a federation failure event
 
-### 5.1. Các trường nên có
+### 5.1. Fields to include
 
-| Nhóm | Ví dụ | Mục đích |
+| Group | Examples | Purpose |
 | --- | --- | --- |
-| Sự kiện | ID, loại, schema version | Nhận diện và diễn giải đúng bản ghi |
-| Nguồn quan sát | Service, environment, instance | Biết nơi phát hiện lỗi |
-| Giao thức và kết nối | OIDC hoặc SAML, connection reference | Khoanh vùng tích hợp |
-| Giai đoạn | Callback, code exchange, message validation, account mapping | Biết luồng dừng ở đâu |
-| Phân loại và mã lý do | Network timeout, issuer rejected, mapping denied | Tìm kiếm và thống kê ổn định |
-| Trạng thái xác minh | Chưa hoàn tất, đã chấp nhận giao thức | Không gán nhầm độ tin cậy danh tính |
-| Danh tính | Principal nội bộ hoặc null | Chỉ dùng giá trị có căn cứ |
-| Phạm vi | Tenant đã xác lập hoặc chưa xác định | Giữ ranh giới dữ liệu |
-| Liên kết luồng | Flow, request, correlation reference | Theo dõi qua nhiều bước |
-| Cấu hình | Connection hoặc trust configuration version | Đối chiếu thay đổi vận hành |
-| Thời gian | Occurred, received, ingested | Dựng lại thứ tự quan sát |
-| Kết quả cục bộ | Không tạo phiên, đã xác minh nhưng tạo phiên lỗi | Mô tả tác động thực tế |
+| Event | ID, type, schema version | Identify and interpret record accurately |
+| Observing source | Service, environment, instance | Know where failure was detected |
+| Protocol and connection | OIDC or SAML, connection reference | Scope integration |
+| Stage | Callback, code exchange, message validation, account mapping | Know where flow stopped |
+| Category and reason code | Network timeout, issuer rejected, mapping denied | Stable search and statistics |
+| Verification state | Not completed, protocol accepted | Avoid misattributing identity trust |
+| Identity | Internal principal or null | Use only substantiated values |
+| Scope | Established tenant or undetermined | Preserve data boundaries |
+| Flow linkage | Flow, request, correlation reference | Trace across multiple steps |
+| Configuration | Connection or trust configuration version | Cross-reference operational changes |
+| Timestamps | Occurred, received, ingested | Reconstruct observation order |
+| Local outcome | No session created, verified but session failed | Describe actual impact |
 
-Tên mã lỗi nội bộ nên ổn định, có định nghĩa và không phụ thuộc nguyên văn thông báo của thư viện. Có thể giữ mã lỗi của đối tác trong một field riêng nếu đã xử lý an toàn và hiểu đúng nguồn.
+Internal error code names should be stable, defined, and independent of verbatim library messages. A partner's error code can be kept in a separate field if handled safely and its source is understood.
 
-Không dùng chuỗi exception bất kỳ làm kết luận chính. Exception có thể thay đổi theo phiên bản thư viện hoặc chứa dữ liệu nhạy cảm.
+Do not use arbitrary exception strings as primary conclusions. Exceptions can change across library versions or contain sensitive data.
 
-### 5.2. Ví dụ lỗi xác minh thông điệp
+### 5.2. Message validation failure example
 
 ```json
 {
@@ -199,15 +199,15 @@ Không dùng chuỗi exception bất kỳ làm kết luận chính. Exception c�
 }
 ```
 
-Đây là schema minh họa, không phải chuẩn log bắt buộc.
+This is an illustrative schema, not a mandatory logging standard.
 
-Trong ví dụ, tenant và kết nối đã được xác định từ ngữ cảnh đăng nhập phía máy chủ trước khi nhận phản hồi. Nếu không có căn cứ đó, không nên tự điền chúng từ nội dung callback.
+In the example, tenant and connection were determined from server-side login context before receiving the response. Without that basis, do not populate them from callback contents.
 
-Bản ghi không khẳng định một principal cụ thể đã đăng nhập thất bại, vì danh tính chưa vượt bước xác minh. Nó cũng không kết luận đây chắc chắn là tấn công; nguyên nhân có thể cần điều tra thêm.
+The record does not assert a specific principal failed to log in, because identity did not pass verification. Nor does it conclude this is definitely an attack; causes may require further investigation.
 
-Nếu không tìm được một flow hợp lệ, `flow_ref` có thể không có giá trị. Hệ thống vẫn có thể tạo request reference riêng để điều tra thay vì dựng một liên kết không tồn tại.
+If a valid flow cannot be found, `flow_ref` may have no value. The system can still generate a separate request reference for investigation instead of fabricating a nonexistent link.
 
-### 5.3. Ví dụ lỗi sau khi đã chấp nhận danh tính
+### 5.3. Example failure after accepting identity
 
 ```text
 event_type=iam.federation.flow_failed
@@ -220,34 +220,34 @@ principal_id=null
 local_session_creation=NOT_ATTEMPTED
 ```
 
-Ví dụ này cho biết bằng chứng bên ngoài đã được chấp nhận nhưng chưa có liên kết tài khoản nội bộ được phép. Không nên hiển thị hoặc thống kê nó như một lỗi chữ ký.
+This example indicates external proof was accepted, yet no permitted internal account link existed. It should not be displayed or counted as a signature error.
 
-Tham chiếu danh tính ngoài cũng phải có cơ chế lưu và quyền truy cập phù hợp. Không cần chép toàn bộ assertion hoặc token vào sự kiện để chứng minh đã xác minh.
+External identity references must also have appropriate storage mechanisms and access permissions. There is no need to copy the entire assertion or token into the event to prove verification.
 
-## 6. Ghi sự kiện và xử lý luồng an toàn
+## 6. Safe event logging and flow handling
 
-### 6.1. Ghi tại nơi biết lỗi, giữ mốc kết thúc rõ ràng
+### 6.1. Log where failure is known, keep clear end milestones
 
-Một luồng khái niệm:
+A conceptual flow:
 
 ```mermaid
 flowchart TD
-    A[Nhận request hoặc callback federation] --> B[Khôi phục context khi có căn cứ]
-    B --> C[Xử lý và xác minh theo giao thức]
-    C --> D{Bước hiện tại thành công?}
-    D -->|Có| E[Chuyển bước tiếp theo]
-    D -->|Không| F[Phân loại lỗi và trạng thái danh tính]
-    F --> G[Ghi audit an toàn theo cơ chế bền vững]
-    G --> H[Kết thúc luồng và trả mã tham chiếu]
+    A[Receive federation request or callback] --> B[Restore context when substantiated]
+    B --> C[Process and verify per protocol]
+    C --> D{Current step succeeds?}
+    D -->|Yes| E[Proceed to next step]
+    D -->|No| F[Classify failure and identity state]
+    F --> G[Write safe audit via durable mechanism]
+    G --> H[End flow and return reference code]
 ```
 
-Một lần retry nội bộ có thể tạo sự kiện vận hành, nhưng không nên bị đếm thành nhiều luồng đăng nhập thất bại nếu cuối cùng cùng một flow vẫn hoàn tất.
+An internal retry may generate an operational event, yet should not be counted as multiple failed login flows if the same flow eventually completes.
 
-Nếu client bỏ dở và không có callback, hệ thống có thể chỉ biết flow hết thời gian chờ. Không tự kết luận người dùng nhập sai mật khẩu hoặc IdP từ chối. Có thể dùng loại kết quả như `EXPIRED` hoặc `ABANDONED` theo ý nghĩa mà hệ thống thực sự quan sát.
+If the client abandons and no callback arrives, the system may only know the flow timed out. Do not automatically conclude the user mistyped a password or the IdP denied it. Outcome types like `EXPIRED` or `ABANDONED` can be used per what the system actually observed.
 
-### 6.2. Không tạo phiên mới từ luồng xác minh thất bại
+### 6.2. Do not create a new session from a failed verification flow
 
-Pseudocode theo phong cách Java:
+Java-style pseudocode:
 
 ```java
 LoginResult handleFederationCallback(CallbackRequest request) {
@@ -282,136 +282,136 @@ LoginResult handleFederationCallback(CallbackRequest request) {
 }
 ```
 
-Ví dụ là mã minh họa, không phải chương trình hoàn chỉnh. Các phương thức phải được hiện thực theo giao thức và mô hình tin cậy thực tế.
+The example is illustrative code, not a complete program. Methods must be implemented according to actual protocols and trust models.
 
-Những điểm cần giữ:
+Key points to maintain:
 
-- Chỉ tạo phiên sau khi toàn bộ điều kiện bắt buộc đã đạt.
-- Context an toàn không được lấy nguyên từ callback lỗi.
-- Exception có phân loại chỉ cung cấp metadata đã lọc.
-- Audit không chứa token, code hay assertion nguyên vẹn.
-- Lỗi ghi log không được làm ứng dụng bỏ qua xác minh và cho đăng nhập.
+- Only create a session after all mandatory conditions pass.
+- Safe context must not be pulled raw from a failed callback.
+- Categorized exceptions only supply filtered metadata.
+- Audits contain no intact tokens, codes, or assertions.
+- Logging errors must not cause the application to skip verification and allow login.
 
-Nếu người dùng đã có một phiên hợp lệ trước khi bắt đầu flow mới, việc flow mới thất bại không tự quyết định phiên cũ phải bị xóa hay được giữ. Điều đó cần policy riêng. Bản ghi chỉ nên mô tả kết quả của luồng đang xử lý.
+If a user already had a valid session before starting a new flow, the new flow failing does not automatically decide whether the old session must be deleted or kept. That requires a separate policy. The record should only describe the outcome of the active flow.
 
-### 6.3. Tách thông báo người dùng và chẩn đoán nội bộ
+### 6.3. Separate user messages from internal diagnostics
 
-Thông báo có thể cung cấp:
+A message might provide:
 
 ```text
-Không thể hoàn tất đăng nhập qua nhà cung cấp danh tính.
-Vui lòng dùng mã tham chiếu req_193 khi liên hệ hỗ trợ.
+Unable to complete sign-in through the identity provider.
+Please use reference code req_193 when contacting support.
 ```
 
-Nội bộ có thể biết giai đoạn và mã nguyên nhân cụ thể hơn. Không trả toàn bộ stack trace, claim, cấu hình khóa hoặc chi tiết tài khoản ra trình duyệt chỉ để hỗ trợ debug.
+Internally, more specific stages and reason codes can be known. Do not return full stack traces, claims, key configurations, or account details to the browser merely to aid debugging.
 
-Các lỗi người dùng có thể tự giải quyết như hủy đăng nhập hoặc thiếu thao tác tương tác nên có hướng dẫn phù hợp. Nhưng không để nội dung lỗi của đối tác chưa được kiểm soát trở thành HTML hoặc câu lệnh được ứng dụng hiển thị trực tiếp.
+Errors users can resolve themselves, such as canceling login or missing interactive steps, should have appropriate guidance. However, do not let uncontrolled partner error content become HTML or scripts rendered directly by the application.
 
-### 6.4. Retry phải phù hợp với giai đoạn
+### 6.4. Retries must suit the stage
 
-Timeout hạ tầng có thể cho phép retry có giới hạn theo contract. Một phản hồi không vượt qua kiểm tra tin cậy không được trở thành hợp lệ chỉ vì được thử lại nhiều lần.
+Infrastructure timeouts may permit bounded retries per contract. A response failing trust checks must not become valid simply because it was retried multiple times.
 
-Việc trao đổi hoặc sử dụng thông điệp một lần có thể có trạng thái riêng. Không mặc định phát lại authorization code, assertion hoặc callback là thao tác idempotent.
+Exchanging or consuming one-time messages can have separate state. Do not assume replaying an authorization code, assertion, or callback is an idempotent operation.
 
-Khi cần, hãy khởi tạo một flow đăng nhập mới theo cơ chế được hỗ trợ. Tránh vòng lặp chuyển hướng liên tục giữa ứng dụng và IdP mà không ghi được lý do hoặc có điểm dừng.
+When needed, initiate a new login flow via supported mechanisms. Avoid continuous redirect loops between the application and IdP without logging reasons or having a stopping point.
 
-Không tự chuyển sang một tài khoản cục bộ có quyền tương đương để “cứu đăng nhập” khi xác minh federation thất bại. Cơ chế truy cập thay thế, nếu có, phải là một luồng được thiết kế và cấp quyền riêng.
+Do not automatically fall back to a local account with equivalent permissions to "rescue login" when federation verification fails. Alternative access mechanisms, if any, must be separately designed and authorized flows.
 
-## 7. Bảo vệ bằng chứng và dữ liệu nhạy cảm
+## 7. Protecting evidence and sensitive data
 
-Không ghi nguyên các dữ liệu sau vào log thông thường:
+Do not log the following raw data in regular logs:
 
-- Authorization code, access token, refresh token hoặc ID token.
-- Assertion hoặc response SAML đầy đủ.
-- Cookie phiên, state, nonce hoặc secret dùng cho flow.
-- Giá trị verifier của cơ chế bảo vệ luồng.
-- Khóa riêng hoặc credential của client.
-- Toàn bộ request, response hoặc đối tượng exception có thể chứa thông điệp gốc.
+- Authorization codes, access tokens, refresh tokens, or ID tokens.
+- Full SAML assertions or responses.
+- Session cookies, state, nonce, or secrets used for the flow.
+- Verifier values of flow protection mechanisms.
+- Private keys or client credentials.
+- Full requests, responses, or exception objects that may contain original messages.
 
-Một bản ghi lỗi cần metadata đủ chẩn đoán, không cần sao chép credential. Nếu thực sự phải thu thập bằng chứng chi tiết để xử lý sự cố, cần một cơ chế được kiểm soát riêng với phạm vi, thời hạn và quyền truy cập phù hợp.
+A failure record needs sufficient diagnostic metadata without copying credentials. If detailed evidence genuinely must be collected for incident handling, a separately controlled mechanism with appropriate scope, duration, and access rights is required.
 
-Issuer, email, group, role và thuộc tính trong phản hồi cũng có thể là dữ liệu nhạy cảm. Chọn lọc thuộc tính cần thiết và thể hiện trạng thái đã xác minh hay chưa.
+Issuer, email, groups, roles, and attributes in responses can also be sensitive data. Select necessary attributes and indicate whether they are verified or not.
 
-Dữ liệu do đối tác hoặc client gửi phải được giới hạn độ dài, serialize và hiển thị an toàn. Tránh log injection qua ký tự điều khiển hoặc nội dung có thể hoạt động trong giao diện xem log.
+Partner- or client-sent data must be length-bounded, serialized, and rendered safely. Avoid log injection via control characters or active content in log viewing UIs.
 
-Nếu lưu địa chỉ mạng, phải phân biệt địa chỉ quan sát từ kết nối và metadata do proxy tin cậy cung cấp với header tự khai của client. IP không phải bằng chứng chắc chắn về danh tính người dùng.
+If storing network addresses, distinguish addresses observed from connections and metadata supplied by trusted proxies from client self-declared headers. IP is not definitive proof of user identity.
 
-## 8. Phân tích lỗi mà không kết luận vượt bằng chứng
+## 8. Analyzing failures without concluding beyond evidence
 
-### 8.1. Dùng nhiều chiều quan sát
+### 8.1. Using multiple observation dimensions
 
-Một số mẫu có thể hỗ trợ khoanh vùng:
+Some patterns can assist scoping:
 
-| Mẫu quan sát | Hướng kiểm tra | Chưa đủ để kết luận |
+| Observed pattern | Investigation direction | Insufficient to conclude |
 | --- | --- | --- |
-| Lỗi tăng sau một lần thay cấu hình kết nối | So sánh phiên bản trust, metadata, khóa và ứng dụng | Chắc chắn IdP bị tấn công |
-| Timeout cùng lúc ở nhiều tenant | Kiểm tra hạ tầng chung và phụ thuộc mạng | Credential của mọi người dùng đều sai |
-| Chỉ một kết nối có lỗi issuer hoặc audience | Đối chiếu cấu hình hai phía | Có thể bỏ qua điều kiện không khớp |
-| Lỗi thời gian tăng trên một nhóm instance | Kiểm tra đồng hồ và điều kiện thời gian | Nên nới dung sai vô hạn |
-| Nhiều flow bị hủy tại IdP | Kiểm tra trải nghiệm và phân loại kết quả | Tất cả là đăng nhập trái phép |
-| Giao thức được chấp nhận nhưng mapping bị chặn | Kiểm tra liên kết tài khoản và policy provisioning | Cần tắt kiểm tra chữ ký |
-| Callback không có flow hợp lệ tăng đột biến | Kiểm tra flow hết hạn, lặp callback và nguồn request | Mọi callback đều thuộc một người dùng đã xác định |
+| Errors rise after a connection config change | Compare trust versions, metadata, keys, and apps | IdP is definitely under attack |
+| Simultaneous timeouts across many tenants | Check shared infrastructure and network dependencies | Every user's credentials are wrong |
+| Only one connection has issuer or audience errors | Cross-reference two-sided configurations | Mismatch checks can be skipped |
+| Time errors rise on a group of instances | Check clocks and time conditions | Tolerances should be loosened indefinitely |
+| Many flows canceled at IdP | Check UX and classify outcomes | All are unauthorized logins |
+| Protocol accepted but mapping blocked | Check account linking and provisioning policies | Signature checks should be disabled |
+| Spike in callbacks lacking valid flows | Check expired flows, duplicate callbacks, and request sources | Every callback belongs to an identified user |
 
-Các hướng kiểm tra là giả thuyết cần đối chiếu, không phải kết luận nguyên nhân.
+Investigation directions are hypotheses to cross-check, not root-cause conclusions.
 
-Cần phối hợp log tại IdP, ứng dụng và phụ thuộc liên quan khi có quyền truy cập phù hợp. Correlation hoặc mã tham chiếu riêng có ích, nhưng không dùng credential làm khóa nối.
+Coordinate logs at the IdP, application, and relevant dependencies when appropriate access rights exist. Correlation or dedicated reference codes help, yet never use credentials as join keys.
 
-### 8.2. Thời gian và nguồn sự kiện
+### 8.2. Timestamps and event sources
 
-Nên giữ thời điểm nguồn quan sát lỗi và thời điểm hệ thống log tiếp nhận. Một lỗi phát sinh lúc 08:30 nhưng nhận lúc 08:35 không nên được đổi thành lỗi xảy ra lúc 08:35.
+Preserve when the source observed the failure and when the log system ingested it. A failure occurring at 08:30 but received at 08:35 should not be rewritten as occurring at 08:35.
 
-Timestamp từ nhiều nguồn có thể lệch. Khi dựng timeline, cần xét cả flow reference, request reference và mốc xử lý của từng thành phần.
+Timestamps from multiple sources can drift. When building timelines, consider flow references, request references, and processing milestones of each component.
 
-Retry gửi cùng một sự kiện nên giữ event ID. Không đếm các bản sao do pipeline thành nhiều luồng thất bại độc lập.
+Retries shipping the same event should keep the event ID. Do not count pipeline duplicates as multiple independent failed flows.
 
-Hai service có thể ghi hai quan sát khác nhau của cùng flow. Cùng correlation ID không có nghĩa chúng là bản ghi trùng cần loại bỏ.
+Two services may log two different observations of the same flow. Sharing a correlation ID does not mean they are duplicate records to drop.
 
-### 8.3. Chỉ số và cảnh báo
+### 8.3. Metrics and alerts
 
-Có thể theo dõi:
+Track:
 
-- Tỉ lệ flow thất bại theo giai đoạn và kết nối.
-- Phân bố mã lỗi ổn định.
-- Độ trễ phụ thuộc và timeout.
-- Lỗi liên quan một phiên bản cấu hình.
-- Luồng hết hạn hoặc bị bỏ dở.
-- Độ trễ chuyển audit và sự kiện không ghi được.
+- Flow failure rate by stage and connection.
+- Distribution of stable error codes.
+- Dependency latency and timeouts.
+- Errors linked to a configuration version.
+- Expired or abandoned flows.
+- Audit shipping delay and unlogged events.
 
-Khi tính tỉ lệ, cần định nghĩa rõ mẫu số và loại flow. Không trộn retry kỹ thuật, người dùng hủy và lỗi xác minh nghiêm trọng thành cùng một tín hiệu mà không giữ phân loại.
+When computing rates, clearly define the denominator and flow type. Do not mix technical retries, user cancellations, and critical verification failures into one signal without keeping classifications.
 
-Một lỗi cấu hình có thể tạo nhiều bản ghi giống nhau. Cảnh báo nên liên kết được phạm vi sự cố để giảm nhiễu mà vẫn giữ bằng chứng cần thiết theo policy.
+One misconfiguration can generate many identical records. Alerts should correlate incident scope to reduce noise while retaining required evidence per policy.
 
-Hệ thống nhận callback cũng cần được bảo vệ khỏi việc tạo tải quá lớn lên pipeline log. Cơ chế giới hạn, lưu đệm hoặc tổng hợp phải được thiết kế để không âm thầm làm mất audit bắt buộc.
+Systems receiving callbacks must also be protected from overloading log pipelines. Rate-limiting, buffering, or aggregation mechanisms must be designed so mandatory audits are not silently dropped.
 
-### 8.4. Quyền truy cập log
+### 8.4. Log access permissions
 
-Một quản trị viên tenant A có thể cần xem lỗi kết nối SSO của A, nhưng không mặc nhiên được xem thuộc tính danh tính hoặc cấu hình trust của B.
+An administrator of tenant A may need to see A's SSO connection errors, yet is not implicitly allowed to view B's identity attributes or trust configurations.
 
-Quyền tìm kiếm, xem chi tiết và export phải thực thi theo tenant và vai trò được phép. Dữ liệu toàn cục phục vụ vận hành cần một quyền riêng, có audit phù hợp.
+Search, detail view, and export permissions must be enforced per tenant and allowed role. Global operational data requires a separate permission with appropriate auditing.
 
-Không để một field tenant chưa xác minh trong callback quyết định ai được xem sự kiện. Khi chưa xác định được tenant, bản ghi cần được xử lý theo phạm vi vận hành được thiết kế cho trạng thái đó.
+Do not let an unverified tenant field in a callback dictate who gets to view the event. When a tenant is undetermined, handle the record under the operational scope designed for that state.
 
-## 9. Các tình huống kiểm tra cần có
+## 9. Required test scenarios
 
-| Tình huống | Kết quả cần đạt |
+| Scenario | Expected outcome |
 | --- | --- |
-| Người dùng hủy tại IdP | Phân loại phù hợp, không tự kết luận credential sai hoặc có tấn công |
-| Lỗi mạng khi gọi phụ thuộc | Ghi đúng giai đoạn và nguyên nhân đã quan sát |
-| Phản hồi chưa gắn được với flow hợp lệ | Không cấp phiên mới từ ngữ cảnh chưa xác minh |
-| Token hoặc assertion sai chữ ký | Từ chối theo giao thức; không tin subject tự khai làm actor |
-| Issuer hoặc audience không phù hợp | Không được chấp nhận chỉ vì thông điệp đọc được |
-| Thông điệp không thỏa điều kiện thời gian | Áp dụng kiểm tra theo contract, không tự kéo dài hiệu lực |
-| Khóa IdP thay đổi nhưng trust chưa cập nhật | Khoanh vùng được kết nối và phiên bản cấu hình |
-| Phản hồi hợp lệ nhưng liên kết tài khoản không được phép | Phân biệt lỗi mapping với lỗi xác minh giao thức |
-| Phiên cục bộ tạo thất bại sau khi chấp nhận danh tính | Không ghi phiên ứng dụng đã được tạo thành công |
-| Flow mới thất bại trong khi có phiên cũ | Hành vi với phiên cũ đúng policy, không suy diễn từ kết quả flow mới |
-| Callback chứa email, tenant hoặc issuer giả | Không dùng giá trị chưa xác minh làm ngữ cảnh đáng tin |
-| Retry hoặc phát lại callback | Xử lý theo contract của flow và cơ chế chống phát lại |
-| Cùng một event được gửi lại | Không đếm thêm flow thất bại giả |
-| Event đến chậm hoặc các nguồn lệch thời gian | Giữ thời điểm và nguồn riêng để điều tra |
-| Exception hoặc debug log có thông điệp gốc | Không lộ code, token, assertion hay secret |
-| Nội dung lỗi đối tác có ký tự điều khiển hoặc HTML | Không tạo log giả hoặc nội dung chủ động khi hiển thị |
-| Quản trị viên A truy vấn log SSO của B | Bị chặn theo quyền xem audit |
-| Collector log tạm lỗi | Xử lý theo cơ chế bền vững đã định, không nới xác minh federation |
+| User cancels at IdP | Classified appropriately; do not infer bad credentials or attack |
+| Network error calling dependency | Logs accurate stage and observed cause |
+| Response cannot bind to a valid flow | No new session issued from unverified context |
+| Token or assertion has invalid signature | Rejected per protocol; do not trust self-declared subject as actor |
+| Mismatched issuer or audience | Not accepted merely because message is readable |
+| Message fails time conditions | Check applied per contract; do not auto-extend validity |
+| IdP key rotated while trust un-updated | Pinpoints affected connection and config version |
+| Valid response but account link disallowed | Distinguishes mapping error from protocol verification error |
+| Local session creation fails after accepting identity | Does not log application session created successfully |
+| New flow fails while old session exists | Behavior for old session follows policy, not inferred from new flow outcome |
+| Callback contains fake email, tenant, or issuer | Unverified values not used as trusted context |
+| Callback retry or replay | Handled per flow contract and replay protection |
+| Same event re-emitted | Not counted as extra fake failed flows |
+| Late-arriving events or skewed source clocks | Preserves separate timestamps and sources for investigation |
+| Exception or debug log contains original message | No leakage of codes, tokens, assertions, or secrets |
+| Partner error content has control chars or HTML | No forged logs or active content when rendered |
+| Admin A queries B's SSO logs | Blocked by audit viewing permissions |
+| Log collector temporarily errors | Handled per defined durability mechanism without loosening federation checks |
 
-Federation failure có giá trị audit khi mô tả chính xác nơi luồng dừng, điều đã được xác minh và điều vẫn chưa biết. Phân loại tốt giúp đội vận hành sửa đúng lỗi cấu hình hoặc hạ tầng, đồng thời giữ nguyên các kiểm tra tin cậy và tránh biến dữ liệu callback chưa xác minh thành danh tính hoặc quyền truy cập.
+Federation failure has audit value when it accurately describes where the flow stopped, what was verified, and what remains unknown. Good classification helps operators fix the right configuration or infrastructure errors while keeping trust checks intact and preventing unverified callback data from becoming identities or access rights.

@@ -1,123 +1,123 @@
 # Default role
 
-## 1. Default role là gì?
+## 1. What is a default role?
 
-Trong RBAC, permission được gom vào role, rồi role được gán cho một danh tính trong phạm vi phù hợp. **Default role**, hay vai trò mặc định, là role được hệ thống lựa chọn để gán theo một chính sách đã định trước khi xảy ra một sự kiện như tạo tài khoản hoặc kích hoạt tư cách thành viên.
+In RBAC, permissions are grouped into roles, and roles are assigned to an identity within an appropriate scope. A **default role** is a role selected by the system to be assigned under a predefined policy when an event occurs, such as account creation or membership activation.
 
-Ví dụ, một ứng dụng cộng tác quy định thành viên mới đã hoàn tất quy trình gia nhập workspace được nhận role `BASE_MEMBER`. Role này chỉ cho xem thông tin cơ bản của workspace và xem tư cách thành viên của chính mình. Các quyền biên tập tài liệu, mời người khác và quản trị workspace được cấp qua những role riêng.
-
-```text
-Tài khoản đã xác thực
-  + tư cách thành viên hợp lệ trong workspace-a
-  + hoàn tất điều kiện gia nhập
-  → gán BASE_MEMBER trong workspace-a
-```
-
-Điểm cần xác định không chỉ là tên role. Chính sách phải trả lời: gán cho ai, khi nào, trong phạm vi nào, role chứa những permission nào và điều gì xảy ra khi điều kiện nhận role không còn đúng.
-
-“Default role” là một khái niệm cấu hình phụ thuộc sản phẩm. Có hệ thống tự gán một role; có hệ thống tự gán nhiều role hoặc sử dụng group mặc định. Chẳng hạn, hướng dẫn Keycloak mô tả default roles dùng để tự động gán role mapping khi người dùng được tạo hoặc được nhập qua identity brokering. Không nên suy diễn cơ chế của một sản phẩm thành hành vi bắt buộc của mọi hệ thống RBAC. [Tham khảo: Keycloak — Using default roles](https://www.keycloak.org/docs/latest/server_admin/index.html#_default_roles).
-
-## 2. Phân biệt những ý nghĩa thường bị nhầm
-
-### 2.1. Default role và deny by default
-
-Default role nói về **cách cấp một tập quyền ban đầu**. Deny by default nói về **cách ra quyết định khi không có cơ sở cho phép**.
-
-Hai khái niệm có thể cùng tồn tại:
+For example, a collaboration application specifies that new members who complete workspace onboarding receive the `BASE_MEMBER` role. This role only allows viewing basic workspace information and viewing one's own membership. Permissions to edit documents, invite others, and administer the workspace are granted through separate roles.
 
 ```text
-BASE_MEMBER cấp workspace.metadata.read.
-BASE_MEMBER không cấp member.invite.
-
-Yêu cầu đọc metadata đúng workspace → xét điều kiện và có thể cho phép.
-Yêu cầu mời thành viên               → từ chối nếu không có quyền khác.
+Authenticated account
+  + valid membership in workspace-a
+  + onboarding conditions completed
+  → assign BASE_MEMBER in workspace-a
 ```
 
-Có role mặc định không có nghĩa mọi hành động chưa được khai báo đều được phép. Khi một endpoint mới xuất hiện, quyền truy cập endpoint đó vẫn cần một quyết định chính sách rõ ràng.
+What needs defining is not only the role name. Policy must answer: assigned to whom, when, in what scope, which permissions the role contains, and what happens when eligibility conditions no longer hold.
 
-OWASP khuyến nghị từ chối mặc định và chỉ cấp quyền có thể giải thích bằng yêu cầu nghiệp vụ. Nguyên tắc ấy vẫn áp dụng cho người đã đăng nhập và đã nhận role mặc định. [Tham khảo: OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+"Default role" is a product-dependent configuration concept. Some systems auto-assign one role; others auto-assign multiple roles or use default groups. For example, Keycloak's documentation describes default roles as automatically assigning role mappings when users are created or imported via identity brokering. One should not extrapolate one product's mechanism as mandatory behavior for all RBAC systems. [Reference: Keycloak — Using default roles](https://www.keycloak.org/docs/latest/server_admin/index.html#_default_roles).
 
-### 2.2. Default role và role đang được kích hoạt trong phiên
+## 2. Distinguishing commonly confused meanings
 
-Một người có thể được gán nhiều role nhưng chỉ kích hoạt một tập role trong phiên hiện tại. “Role mặc định khi mở phiên” là lựa chọn tập role được sử dụng ban đầu; nó không đồng nghĩa role mới được cấp cho người đó.
+### 2.1. Default role vs. deny by default
 
-Ví dụ, Lan đã được gán `BASE_MEMBER` và `SUPPORT_OPERATOR`. Phiên thường ngày chỉ dùng `BASE_MEMBER`; khi thực hiện công việc hỗ trợ, Lan cần quy trình kích hoạt role còn lại. Việc chọn role cho phiên không được vượt quá những role mà Lan thực sự được phép sử dụng.
+Default role addresses **how an initial permission set is granted**. Deny by default addresses **how a decision is made when there is no basis to allow**.
 
-### 2.3. Default role và quyền của người chưa đăng nhập
+The two concepts can coexist:
 
-Quyền đọc một trang công khai có thể áp dụng cho khách chưa xác thực mà không cần tạo user hoặc gán role thành viên. Ngược lại, role dành cho thành viên đã được chấp nhận không nên áp dụng cho mọi người có thể mở trang đăng ký.
+```text
+BASE_MEMBER grants workspace.metadata.read.
+BASE_MEMBER does not grant member.invite.
 
-Một hệ thống có thể đặt tên role là `GUEST`, nhưng tên đó chưa cho biết nó dành cho khách vô danh, người đã xác thực hay thành viên bên ngoài được mời. Phải đọc định nghĩa và điều kiện gán role.
+Request to read metadata of the right workspace → check conditions and potentially allow.
+Request to invite member                        → deny unless another permission applies.
+```
 
-### 2.4. Default role và giá trị DEFAULT trong cơ sở dữ liệu
+Having a default role does not mean every undeclared action is allowed. When a new endpoint appears, access to that endpoint still requires an explicit policy decision.
 
-Một cột có `DEFAULT 'MEMBER'` chỉ là cơ chế điền giá trị khi ghi dữ liệu. Nó không tự kiểm tra lời mời, tổ chức, trạng thái tài khoản hoặc quyền của người đang tạo bản ghi.
+OWASP recommends deny by default and granting only permissions justifiable by business requirements. That principle still applies to signed-in users who have received a default role. [Reference: OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-Đặc biệt, khi một principal có thể tham gia nhiều tổ chức, một cột `users.role` không đủ biểu diễn role theo từng tổ chức. Chính sách cấp quyền cần một mô hình phù hợp, không thể thay bằng giá trị mặc định của cột.
+### 2.2. Default role vs. active role in a session
 
-## 3. Thiết kế tập quyền nền tối thiểu
+A person may be assigned multiple roles while activating only a subset in the current session. "Default role when opening a session" is the initial active role selection; it does not mean a new role was granted to that person.
 
-Default role thường áp dụng cho số lượng lớn danh tính. Vì thế, một permission quá rộng trong role này có thể trở thành quyền chung của hầu hết người dùng trong phạm vi áp dụng.
+For example, Lan is assigned `BASE_MEMBER` and `SUPPORT_OPERATOR`. Routine sessions use only `BASE_MEMBER`; when performing support work, Lan goes through activation for the remaining role. Session role selection must never exceed the roles Lan is actually authorized to use.
 
-Hãy bắt đầu bằng công việc tối thiểu mà người mới cần làm sau khi được chấp nhận, thay vì chọn sẵn một role có tên thân thiện như `USER` rồi giữ mọi permission bên trong.
+### 2.3. Default role vs. unauthenticated user access
 
-| Nhu cầu trong ứng dụng minh họa | Permission | Điều kiện bổ sung |
+Permission to read a public page can apply to unauthenticated visitors without creating a user or assigning a member role. Conversely, a role intended for accepted members should not apply to everyone who can open the sign-up page.
+
+A system may name a role `GUEST`, but that name alone does not tell whether it is for anonymous visitors, authenticated users, or invited external members. Role definitions and assignment conditions must be read.
+
+### 2.4. Default role vs. database DEFAULT values
+
+A column with `DEFAULT 'MEMBER'` is merely a fallback value when inserting data. It does not check invitations, organizations, account status, or the creator's permissions.
+
+In particular, when a principal can belong to multiple organizations, a `users.role` column cannot express per-organization roles. Access-granting policy needs a proper model and cannot be replaced by column defaults.
+
+## 3. Designing a minimal baseline permission set
+
+Default roles typically apply to a large number of identities. Thus, an overly broad permission in this role can become a shared privilege across almost all users in the applicable scope.
+
+Start with the minimum tasks a newcomer needs after acceptance, rather than picking a friendly-sounding role like `USER` and keeping every permission inside it.
+
+| Need in illustrative application | Permission | Supplemental condition |
 |---|---|---|
-| Xem tư cách thành viên của chính mình | `membership.read.self` | Đúng principal và đúng workspace |
-| Xem tên, mô tả cơ bản của workspace | `workspace.metadata.read` | Tư cách thành viên đang hoạt động |
-| Sửa tài liệu | Không thuộc `BASE_MEMBER` | Cần role biên tập và policy tài nguyên |
-| Mời người khác | Không thuộc `BASE_MEMBER` | Cần quyền quản lý thành viên riêng |
-| Đổi role của người khác | Không thuộc `BASE_MEMBER` | Cần quyền quản trị được giới hạn |
-| Xem mọi tài liệu của tổ chức | Không tự cấp | Cần quyết định theo phân loại dữ liệu |
+| View one's own membership | `membership.read.self` | Matching principal and matching workspace |
+| View workspace name and basic description | `workspace.metadata.read` | Active membership |
+| Edit documents | Not in `BASE_MEMBER` | Requires editor role and resource policy |
+| Invite others | Not in `BASE_MEMBER` | Requires separate member-management permission |
+| Change others' roles | Not in `BASE_MEMBER` | Requires bounded administrative permission |
+| View all organization documents | Not auto-granted | Requires decision per data classification |
 
-Đây là một thiết kế mẫu, không phải danh sách permission chuẩn của RBAC. Trong một hệ thống khác, thành viên mới có thể không được đọc bất kỳ dữ liệu workspace nào cho đến khi hoàn tất một bước phê duyệt bổ sung.
+This is a sample design, not a standard RBAC permission list. In another system, new members might not read any workspace data until an extra approval step finishes.
 
-### Quyền tự phục vụ vẫn phải giới hạn đối tượng
+### Self-service permissions still need object bounds
 
-Permission `membership.read.self` phải được thực thi bằng việc xác nhận bản ghi thành viên thuộc chính người gọi. Chỉ đặt hậu tố `.self` vào tên không tự tạo giới hạn đó.
+The `membership.read.self` permission must be enforced by confirming the membership record belongs to the caller. Simply putting a `.self` suffix in the name does not enforce that bound.
 
-Tương tự, nếu role cho phép sửa hồ sơ cá nhân, việc sửa phải giới hạn những trường được phép. Không để quyền sửa tên hiển thị bao gồm sửa `roles`, `tenantId`, `accountState` hoặc thuộc tính điều khiển truy cập.
+Similarly, if the role allows editing one's personal profile, edits must be restricted to allowed fields. Do not let permission to edit a display name include modifying `roles`, `tenantId`, `accountState`, or access-control attributes.
 
-### Quyền đọc cũng có thể rất rộng
+### Read permissions can also be very broad
 
-Một role `READER` mặc định không tự an toàn hơn mọi role có quyền ghi. Nếu `read` bao gồm đọc toàn bộ hồ sơ khách hàng, secret hoặc báo cáo tài chính, tác động vẫn lớn. Hãy đánh giá dữ liệu được đọc và phạm vi thực tế, không chỉ động từ trong permission.
+A default `READER` role is not automatically safer than every write role. If `read` covers reading all customer records, secrets, or financial reports, the impact remains large. Evaluate the data being read and actual scope, not just the verb in the permission.
 
-## 4. Chọn đúng thời điểm gán role
+## 4. Choosing the right moment to assign the role
 
-Không phải sự kiện “đã có bản ghi user” nào cũng chứng minh người đó đã đủ điều kiện truy cập một tổ chức. Cần phân biệt vòng đời tài khoản với vòng đời membership.
+Not every "user record exists" event proves the person is eligible to access an organization. Separate account lifecycle from membership lifecycle.
 
-Một luồng minh họa có thể là:
+An illustrative flow could be:
 
 ```mermaid
 stateDiagram-v2
     [*] --> AccountCreated
-    AccountCreated --> MembershipPending: Bắt đầu quy trình gia nhập
-    MembershipPending --> MembershipActive: Xác nhận và phê duyệt hợp lệ
-    MembershipActive --> BaselineAssigned: Gán BASE_MEMBER đúng workspace
-    BaselineAssigned --> MembershipSuspended: Tạm đình chỉ membership
-    MembershipSuspended --> MembershipActive: Khôi phục theo quy trình
-    BaselineAssigned --> MembershipRemoved: Rời workspace
+    AccountCreated --> MembershipPending: Start onboarding workflow
+    MembershipPending --> MembershipActive: Valid confirmation and approval
+    MembershipActive --> BaselineAssigned: Assign BASE_MEMBER in right workspace
+    BaselineAssigned --> MembershipSuspended: Temporarily suspend membership
+    MembershipSuspended --> MembershipActive: Restore via workflow
+    BaselineAssigned --> MembershipRemoved: Leave workspace
     MembershipRemoved --> [*]
 ```
 
-Sơ đồ mô tả các mốc nghiệp vụ, không yêu cầu lưu chúng thành đúng từng trạng thái trong một bảng. Điều cần giữ là quyền workspace không được sử dụng trước khi điều kiện gia nhập có hiệu lực, và phải bị chặn khi membership bị đình chỉ hoặc kết thúc.
+The diagram shows business milestones; it does not require storing exact matching state names in one table. What must hold is that workspace permissions cannot be used before onboarding conditions take effect, and must be blocked when membership is suspended or ended.
 
-### Các sự kiện cần chính sách riêng
+### Events needing separate policies
 
-| Sự kiện | Câu hỏi trước khi gán role mặc định |
-|---|---|
-| Tự đăng ký tài khoản | Có chỉ được tự phục vụ tài khoản hay đã được gia nhập tổ chức? |
-| Nhận lời mời | Lời mời còn hiệu lực, đúng người nhận và đúng workspace không? |
-| Tạo user qua quản trị | Người tạo có thẩm quyền với phạm vi đích không? |
-| Đồng bộ từ hệ thống danh tính | Nguồn và quy tắc ánh xạ có được tin cậy không? |
-| Đăng nhập SSO lần đầu | Danh tính đã được liên kết với membership nào có thẩm quyền? |
-| Tạo service account | Workload cần tập quyền riêng nào cho nhiệm vụ của nó? |
+| Event | Question before assigning default role |
+| --- | --- |
+| Self-registration | Only self-service account access, or already joined an organization? |
+| Accepting an invitation | Is the invitation still valid, for the right recipient and right workspace? |
+| Admin-created user | Does the creator have authority over the target scope? |
+| Identity system sync | Are the source and mapping rules trusted? |
+| First SSO login | Which authoritative membership is the identity linked to? |
+| Creating a service account | Which specific permission set does the workload need for its task? |
 
-Không nên dùng một hook “sau mỗi lần đăng nhập” để tự động khôi phục mọi default role bị thiếu nếu chưa có quy tắc rõ ràng. Hook ấy có thể cấp lại role mà quản trị viên vừa thu hồi có chủ đích.
+Do not use a "post-every-login" hook to auto-restore missing default roles without explicit rules. Such a hook could re-grant a role an administrator intentionally revoked.
 
-## 5. Phạm vi của role mặc định
+## 5. Scope of the default role
 
-Trong ứng dụng nhiều tổ chức, nên mô hình hóa một lần gán role theo đủ các thành phần liên quan:
+In a multi-organization application, model a role assignment with all relevant components:
 
 ```text
 principalId = u-42
@@ -128,23 +128,23 @@ source      = DEFAULT_POLICY
 policyVersion = baseline-v1
 ```
 
-Role trên không cấp membership ở `workspace-b`. Nếu người dùng chọn `workspace-b` bằng header hoặc query parameter, server vẫn phải xác nhận quyền ở phạm vi ấy.
+This role does not grant membership in `workspace-b`. If the user selects `workspace-b` via a header or query parameter, the server must still confirm permissions in that scope.
 
 ```text
-Đúng: Có BASE_MEMBER trong workspace-a
-      → chỉ xét permission tương ứng trong workspace-a.
+Correct: Has BASE_MEMBER in workspace-a
+         → evaluate corresponding permissions only in workspace-a.
 
-Sai:  Có BASE_MEMBER ở một workspace bất kỳ
-      → dùng làm quyền truy cập mọi workspace.
+Wrong:   Has BASE_MEMBER in some workspace
+         → use as permission to access every workspace.
 ```
 
-OWASP nhấn mạnh rằng tenant ID do client cung cấp chỉ là giá trị chọn phạm vi; hệ thống phải gắn phạm vi với danh tính và membership hoặc ủy quyền đã được server kiểm tra. [Tham khảo: OWASP — Multi-Tenant Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html).
+OWASP emphasizes that a client-supplied tenant ID is only a scope selector; the system must bind scope to server-verified identity and membership or authorization. [Reference: OWASP — Multi-Tenant Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html).
 
-Với role nền của toàn ứng dụng, hãy giữ rõ nó chỉ cho phép những chức năng toàn cục nào, chẳng hạn thao tác trên tài khoản của chính mình. Không sử dụng một role toàn cục làm bằng chứng rằng người gọi là thành viên của mọi tổ chức.
+For an application-wide baseline role, keep clear which global functions it permits, such as operating on one's own account. Do not use a global role as proof that the caller is a member of every organization.
 
-### Không lấy role mong muốn từ request đăng ký
+### Do not take the desired role from a sign-up request
 
-Ví dụ request:
+Example request:
 
 ```json
 {
@@ -154,47 +154,47 @@ Ví dụ request:
 }
 ```
 
-Client có thể đề nghị một workspace hoặc một công việc mong muốn nếu nghiệp vụ hỗ trợ, nhưng server phải quyết định role được cấp từ chính sách có thẩm quyền. Không ánh xạ trường `role` trong body trực tiếp vào role binding.
+Clients may suggest a workspace or desired job if supported by business logic, yet the server must determine the granted role from authoritative policy. Do not map a `role` field in the request body directly into a role binding.
 
-Ngay cả một role có tên hợp lệ trong catalogue cũng chưa đủ điều kiện được cấp. Role tồn tại và người dùng được phép nhận role là hai câu hỏi khác nhau.
+Even a role with a valid name in the catalogue is not enough to be granted. Role existence and user eligibility to receive the role are two separate questions.
 
-## 6. Ba cách triển khai và hệ quả thu hồi quyền
+## 6. Three implementation approaches and revocation consequences
 
-### 6.1. Gán role tường minh tại thời điểm onboarding
+### 6.1. Explicit role assignment at onboarding
 
-Khi người dùng đủ điều kiện, hệ thống tạo một role binding có nguồn `DEFAULT_POLICY`. Sau đó, request sử dụng binding hiện hành giống các lần gán role khác.
+When a user qualifies, the system creates a role binding with source `DEFAULT_POLICY`. Thereafter, requests use current bindings like any other role assignment.
 
-Ưu điểm là có thể truy vết thời điểm, lý do và phiên bản chính sách cấp role. Tuy nhiên, nếu role bị xóa thì quy trình đồng bộ không được tự ý thêm lại chỉ vì coi đó là dữ liệu bị thiếu.
+The advantage is traceability of time, reason, and granting policy version. However, if the role is removed, sync processes must not blindly re-add it as "missing data."
 
-### 6.2. Suy ra quyền nền từ membership đang hoạt động
+### 6.2. Inferring baseline permissions from active membership
 
-Một ứng dụng có thể quy định mọi membership đang hoạt động đều có tập quyền nền, không cần tạo một binding riêng cho từng người. Đây là một lựa chọn thiết kế hợp lệ nếu được mô tả và thực thi nhất quán.
+An application can specify that every active membership carries baseline permissions without creating individual bindings per person. This is a valid design choice if documented and enforced consistently.
 
-Hệ quả là không thể thu hồi quyền nền bằng cách xóa một binding vốn không phải nguồn cấp quyền. Nếu cần đình chỉ một thành viên hoặc tạo ngoại lệ, phải tác động đúng trạng thái hoặc quy tắc mà policy sử dụng.
+The consequence is that baseline permissions cannot be revoked by deleting a binding that was never the source. Suspending a member or creating an exception must act on the exact state or rule used by policy.
 
-### 6.3. Tự chọn role khi không tìm thấy role nào
+### 6.3. Picking a role when no roles are found
 
-Một cách triển khai dễ gây nhầm là:
+An error-prone implementation pattern is:
 
 ```text
-nếu danh sách role rỗng → coi như có BASE_MEMBER
+if role list is empty → treat as having BASE_MEMBER
 ```
 
-Danh sách rỗng có thể do người dùng chưa được cấp quyền, bị thu hồi toàn bộ role, đang ở trạng thái chờ hoặc truy vấn sai phạm vi. Nếu lỗi truy vấn cũng bị chuyển thành danh sách rỗng, hành vi fallback còn biến lỗi hệ thống thành một lần cấp quyền.
+An empty role list can happen because the user was never granted permissions, had all roles revoked, is pending, or queried the wrong scope. If query errors also collapse into an empty list, fallback behavior turns system failures into access grants.
 
-Không nên sử dụng cách suy luận này khi chưa xác định chính xác đối tượng đủ điều kiện và cơ chế thu hồi. Nếu thực sự muốn mọi membership hoạt động có quyền nền, hãy biểu diễn trực tiếp quy tắc đó và kiểm tra membership, thay vì đoán từ việc không tìm thấy role.
+Avoid this inference without precisely defining eligible subjects and revocation mechanisms. If you genuinely want all active members to have baseline permissions, express that rule directly and check membership, rather than guessing from an absence of roles.
 
-| Lựa chọn | Nguồn tạo quyền nền | Thu hồi phải tác động vào đâu? |
+| Choice | Source producing baseline permissions | Where must revocation act? |
 |---|---|---|
-| Binding tường minh | Bản ghi gán role | Binding và các nguồn quyền khác liên quan |
-| Quyền suy ra từ membership | Policy dựa trên membership hiện hành | Membership hoặc điều kiện policy |
-| Fallback khi role rỗng | Quy tắc fallback | Cần loại bỏ hoặc kiểm soát chính quy tắc fallback |
+| Explicit binding | Role assignment record | Binding and any other related permission sources |
+| Membership-derived permissions | Policy based on active membership | Membership or policy conditions |
+| Fallback on empty roles | Fallback rule | Must eliminate or tightly control the fallback rule itself |
 
-Một hệ thống có thể dùng nhiều cơ chế cùng lúc. Khi đó, phải tính tổng những nguồn cấp quyền thay vì giả định xóa một bản ghi là đủ.
+A system may use multiple mechanisms simultaneously. When it does, sum all grant sources rather than assuming deleting one record is enough.
 
-## 7. Minh họa Java: đề xuất role từ dữ kiện onboarding
+## 7. Java illustration: proposing a role from onboarding facts
 
-Đoạn code dùng Java 17 và lựa chọn cơ chế gán binding tường minh. Nó chỉ đề xuất role mặc định khi tài khoản hoạt động, membership ở trạng thái `ACTIVE` và quy trình gia nhập đã được phê duyệt theo policy của ứng dụng.
+The code uses Java 17 and chooses explicit binding assignment. It only proposes the default role when the account is active, membership is `ACTIVE`, and onboarding is approved under application policy.
 
 ```java
 import java.util.Objects;
@@ -256,154 +256,154 @@ public final class DefaultRolePolicy {
 }
 ```
 
-Hàm không nhận role do client lựa chọn. Đầu ra chỉ có role nền mà chính sách đã cho phép, gắn với đúng principal và workspace trong dữ kiện đầu vào.
+The method does not accept client-chosen roles. Output contains only the policy-permitted baseline role, bound to the exact principal and workspace in input facts.
 
-`EnrollmentFacts` phải được dựng từ dữ liệu server đã xác nhận. Một record có kiểu dữ liệu rõ ràng vẫn có thể chứa giá trị giả nếu ứng dụng nhận nguyên trạng nó từ body của request đăng ký.
+`EnrollmentFacts` must be constructed from server-verified data. A strongly typed record can still carry forged values if the application deserializes it directly from a registration request body.
 
-`Optional.empty()` biểu diễn trường hợp đã đánh giá nhưng chưa đủ điều kiện cấp role. Lỗi lấy dữ liệu, dữ kiện hỏng hoặc không dựng được context phải được xử lý như lỗi của quá trình cấp quyền, không được chuyển thành một bộ dữ kiện hợp lệ hay một role mạnh hơn.
+`Optional.empty()` represents evaluated cases not yet eligible for the role. Data fetch failures, corrupted facts, or inability to build context must be handled as provisioning errors, never converted into valid facts or a stronger role.
 
-Đoạn code chỉ thực hiện lựa chọn policy. Nó chưa ghi database, chưa tiêu thụ lời mời, chưa chống cấp lại sau thu hồi và chưa kiểm soát thay đổi membership đồng thời. Những việc ấy thuộc transaction hoặc quy trình provisioning bao quanh hàm.
+The code only performs policy selection. It does not write to a database, consume invitations, prevent re-granting after revocation, or handle concurrent membership changes. Those belong to the surrounding transaction or provisioning workflow.
 
-Khi xử lý request nghiệp vụ sau này, ứng dụng vẫn cần kiểm tra trạng thái tài khoản, membership, role binding và tài nguyên hiện hành. Một binding được tạo hợp lệ ngày hôm qua không tự chứng minh quyền hôm nay vẫn còn hiệu lực.
+When handling subsequent business requests, the application still needs to check current account status, membership, role bindings, and resources. A validly created binding yesterday does not prove today's permission remains effective.
 
-## 8. Cấp role đúng khi có retry và xử lý đồng thời
+## 8. Granting roles safely under retries and concurrency
 
-### 8.1. Tính lặp lại an toàn
+### 8.1. Safe idempotency
 
-Một sự kiện “membership được kích hoạt” có thể được giao lại do lỗi mạng hoặc consumer khởi động lại. Quy trình provisioning cần tránh tạo nhiều binding hoặc nhiều tác dụng phụ từ cùng một sự kiện.
+A "membership activated" event may be redelivered due to network failures or consumer restarts. The provisioning flow must avoid creating duplicate bindings or extra side effects from the same event.
 
-Có thể lưu định danh sự kiện hoặc một khóa idempotency gắn với lần gia nhập cụ thể. Ràng buộc dữ liệu cũng cần ngăn binding trùng theo mô hình đã chọn. Tuy nhiên, chống bản ghi trùng chưa giải quyết việc cấp lại role đã bị thu hồi.
+Event IDs or an idempotency key tied to the specific onboarding event can be stored. Data constraints should also prevent duplicate bindings under the chosen model. However, preventing duplicate rows does not solve re-granting a revoked role.
 
-Ví dụ:
+For example:
 
 ```text
-09:00  Sự kiện E1 được xử lý, BASE_MEMBER được cấp.
-10:00  Quản trị viên thu hồi binding theo quyết định hợp lệ.
-10:05  E1 được giao lại.
+09:00  Event E1 processed, BASE_MEMBER granted.
+10:00  Administrator revokes binding by valid decision.
+10:05  E1 is redelivered.
 ```
 
-Nếu consumer chỉ kiểm tra “binding chưa tồn tại” rồi insert, E1 có thể cấp lại quyền lúc 10:05. Hệ thống cần biết E1 đã được xử lý, hoặc lưu trạng thái thể hiện quyết định thu hồi phải được giữ lại.
+If the consumer only checks "binding does not exist" and inserts, E1 can re-grant the permission at 10:05. The system needs to know E1 was already processed, or store state showing the revocation decision must be preserved.
 
-Idempotency phải xét lịch sử của tác vụ đã được thực hiện, không chỉ trạng thái hiện tại của bản ghi quyền. Nếu người dùng gia nhập lại sau khi rời workspace, lần gia nhập mới cũng cần được phân biệt với lần cũ.
+Idempotency must consider task execution history, not merely the current presence of a permission record. If a user rejoins after leaving a workspace, the new join must also be distinguished from the old one.
 
-### 8.2. Nhất quán giữa membership và binding
+### 8.2. Consistency between membership and binding
 
-Giả sử service xác nhận membership còn `ACTIVE`, rồi membership bị chuyển sang `REMOVED` trước khi binding được ghi. Nếu không phối hợp, có thể tồn tại binding vừa được cấp cho một lần gia nhập đã kết thúc.
+Suppose a service verifies membership is `ACTIVE`, and then membership changes to `REMOVED` before the binding is written. Without coordination, a binding could end up newly granted for a terminated join.
 
-Một triển khai có thể dùng transaction kết hợp khóa hoặc kiểm tra phiên bản dữ liệu, tùy kho dữ liệu và kiến trúc. Khi membership và role ở hai hệ thống, cần một quy trình có trạng thái, retry có kiểm soát và cơ chế đối soát. Trong khoảng chưa hoàn tất, việc kiểm tra quyền vẫn phải chặn những trạng thái chưa đủ điều kiện.
+An implementation can use transactions combined with locking or version checks, depending on datastore and architecture. When membership and roles live in two systems, use a stateful workflow, controlled retries, and reconciliation. During incomplete windows, permission checks must still block ineligible states.
 
-Không nên đánh dấu onboarding hoàn tất cho chức năng yêu cầu role rồi bỏ qua việc gán role thất bại. Ngược lại, cũng không được sửa lỗi bằng cách tạm cho phép mọi người đang thiếu binding.
+Do not mark onboarding complete for a feature requiring the role while ignoring a failed role assignment. Conversely, do not patch around errors by temporarily allowing everyone lacking a binding.
 
-### 8.3. Quyền của tiến trình provisioning
+### 8.3. Permissions of the provisioning process
 
-Một consumer chỉ làm nhiệm vụ cấp `BASE_MEMBER` không cần quyền gán mọi role. Có thể giới hạn danh tính workload của nó vào đúng nhóm role và phạm vi cần xử lý.
+A consumer whose sole job is granting `BASE_MEMBER` does not need authority to assign all roles. Its workload identity can be restricted to the exact role group and scopes it handles.
 
-Thông điệp trong hàng đợi cũng phải có nguồn tin cậy và được kiểm tra. Trường `workspaceId` hoặc `approved=true` trong payload không tự chứng minh producer có thẩm quyền xác nhận việc gia nhập workspace ấy.
+Queue messages must also come from trusted sources and be validated. `workspaceId` or `approved=true` fields inside a payload do not prove the producer had authority to confirm joining that workspace.
 
-## 9. Thay đổi default role ảnh hưởng những ai?
+## 9. Who is affected when the default role changes?
 
-“Đổi default role” có thể là hai loại thay đổi rất khác nhau.
+"Changing the default role" can refer to two very different changes.
 
-### 9.1. Đổi role được chọn cho lần cấp mới
+### 9.1. Changing the role chosen for new grants
 
-Ví dụ, từ ngày áp dụng policy mới, thành viên mới nhận `BASE_MEMBER_V2` thay vì `BASE_MEMBER_V1`. Với cơ chế binding tường minh theo thời điểm tạo, người cũ có thể vẫn giữ role cũ nếu không có migration.
+For instance, starting from a new policy effective date, new members receive `BASE_MEMBER_V2` instead of `BASE_MEMBER_V1`. With explicit bindings recorded at creation time, existing users may keep the old role unless migrated.
 
-Không được mặc định mọi sản phẩm đều có hành vi này. Một sản phẩm có thể sử dụng role tổng hợp hoặc cách suy ra động làm cho thay đổi ảnh hưởng cả tài khoản hiện có. Cần xác định cơ chế thật trước khi kết luận phạm vi tác động.
+Do not assume every product behaves this way. A product might use composite roles or dynamic derivation so that changing the default affects existing accounts too. Verify actual mechanics before concluding impact scope.
 
-### 9.2. Đổi permission của role đang được nhiều người giữ
+### 9.2. Changing permissions of a role held by many users
 
-Nếu cùng một `BASE_MEMBER` đang được nhiều người sử dụng và ứng dụng giải quyết permission từ định nghĩa hiện hành, thêm permission vào role có thể tăng quyền của toàn bộ nhóm đó.
+If the same `BASE_MEMBER` is used by many people and the application resolves permissions from current definitions, adding a permission to the role can raise privileges for that entire population.
 
 ```text
-Trước:
+Before:
 BASE_MEMBER → workspace.metadata.read
 
-Sau:
+After:
 BASE_MEMBER → workspace.metadata.read, document.export
 ```
 
-Thay đổi trên không chỉ giúp onboarding người mới. Nó có thể cho mọi người đang giữ role khả năng xuất dữ liệu ngay khi policy mới có hiệu lực tại các điểm kiểm tra.
+This change does not just help onboard newcomers. It can grant everyone holding the role the ability to export data as soon as the new policy takes effect at enforcement points.
 
-### Metadata phiên bản không tự cố định tập quyền
+### Version metadata does not freeze permission sets on its own
 
-Một binding có `policyVersion=baseline-v1` giúp truy vết lý do được cấp. Nếu binding vẫn trỏ đến một role mà permission được sửa trực tiếp, trường phiên bản ấy không tự tạo bản chụp permission cũ.
+A binding with `policyVersion=baseline-v1` helps trace why it was granted. If the binding still points to a role whose permissions are edited in place, that version field does not create a snapshot of old permissions.
 
-Muốn giữ những tập quyền khác nhau theo phiên bản, phải có cơ chế thực sự phân biệt chúng, chẳng hạn định nghĩa role có phiên bản hoặc policy được lưu và giải quyết theo phiên bản. Không chỉ thêm một chuỗi version vào log rồi coi quyền đã được cố định.
+To preserve distinct permission sets by version, there must be a real mechanism separating them, such as versioned role definitions or version-resolved policies. Do not just put a version string in a log and treat permissions as frozen.
 
-### Một quy trình thay đổi có thể kiểm chứng
+### A verifiable change workflow
 
-Trước khi áp dụng, xác định những permission được thêm hoặc bỏ, nhóm danh tính chịu tác động, các role kế thừa liên quan và thời gian cache còn giữ quyền cũ. Nếu cần cập nhật người dùng hiện có, đó là một migration có chủ đích với phạm vi và kết quả được đối soát.
+Before applying, identify added or removed permissions, affected identity groups, related inherited roles, and how long caches retain stale permissions. If existing users need updating, treat it as an intentional migration with scoped reconciliation.
 
-Khi sửa cấu hình cấp mới, tránh chạy tác vụ “đồng bộ default role cho toàn bộ tài khoản” mà chưa xét người đã rời tổ chức, bị đình chỉ hoặc có quyết định thu hồi riêng.
+When updating new-grant configurations, avoid running a "sync default role for all accounts" job without accounting for departed users, suspended members, or explicit revocation decisions.
 
-## 10. Thu hồi, đình chỉ và khôi phục
+## 10. Revocation, suspension, and restoration
 
-### 10.1. Đình chỉ phải tác động vào điều kiện đang được sử dụng
+### 10.1. Suspension must affect runtime eligibility conditions
 
-Nếu ứng dụng quy định membership bị đình chỉ không được truy cập workspace, mọi đường vào workspace phải xét điều kiện ấy. Giữ binding để phục vụ lịch sử không nhất thiết sai, miễn là binding không thể được sử dụng khi membership không hợp lệ.
+If the application stipulates that suspended memberships cannot access a workspace, every workspace entry path must evaluate that condition. Retaining bindings for history is not necessarily wrong, provided bindings cannot be used when membership is invalid.
 
-Nếu hệ thống quyết định xóa binding khi rời workspace, cần kiểm tra những nguồn cấp quyền còn lại: group mapping, role kế thừa, quyền nền suy ra hoặc role được gán theo nguồn khác.
-
-```text
-Xóa một default binding
-  không đồng nghĩa
-permission đã biến mất khỏi mọi nguồn cấp quyền.
-```
-
-### 10.2. Token và cache cần phản ánh yêu cầu thu hồi
-
-Role hoặc permission có thể đã được đưa vào token, phiên hoặc cache. Thay đổi bản ghi trong database không tự sửa nội dung đã được phát hành.
-
-Thiết kế cần mục tiêu cụ thể về độ trễ thu hồi và cơ chế đáp ứng: tra cứu membership hiện hành, phiên bản quyền, vô hiệu hóa phiên hoặc thời hạn ngắn phù hợp. Với một hành động nhạy cảm, có thể cần đánh giá hiện hành thay vì dựa hoàn toàn vào dữ liệu lưu tạm.
-
-Không được coi token còn hạn là bằng chứng rằng membership vẫn hoạt động nếu hợp đồng hệ thống không bảo đảm điều đó.
-
-### 10.3. Khôi phục membership không phải khôi phục mọi quyền lịch sử
-
-Khi thành viên được khôi phục, có thể cấp lại tập quyền nền nếu policy quy định. Những role đặc quyền từng được cấp tạm thời hoặc đã hết hạn cần được đánh giá riêng.
-
-Phải phân biệt “khôi phục khả năng sử dụng tài khoản” với “trả lại mọi quyền từng có”. Việc dùng một bản sao cũ của toàn bộ role để phục hồi có thể đưa cả quyền không còn cần thiết trở lại.
-
-## 11. Tài khoản đầu tiên và role quản trị
-
-Một ứng dụng có thể cho người tạo workspace trở thành chủ sở hữu ban đầu. Đây là quyết định có điều kiện của thao tác tạo workspace, không phải lý do để mọi tài khoản mới nhận role `OWNER`.
-
-Luồng tạo workspace cần xác nhận người tạo được phép tạo, liên kết owner với đúng workspace mới và bảo đảm kết quả nhất quán. Không dùng quy tắc chung:
+If the system decides to delete bindings upon leaving a workspace, check remaining grant sources: group mappings, inherited roles, inferred baseline permissions, or roles assigned via other paths.
 
 ```text
-không tìm thấy quản trị viên → nâng người đang đăng nhập thành quản trị viên
+Deleting one default binding
+  does not mean
+the permission has vanished from every grant source.
 ```
 
-Kết quả truy vấn rỗng có thể do lỗi cấu hình, sai phạm vi hoặc dữ liệu chưa được tải. Ngoài ra, nhiều yêu cầu đồng thời có thể cùng nhìn thấy “chưa có ai” nếu việc khởi tạo không được bảo vệ.
+### 10.2. Tokens and caches must reflect revocation requirements
 
-Với quản trị viên toàn hệ thống, nên có quy trình khởi tạo hoặc khôi phục riêng, có thẩm quyền và dấu vết. Không để tài khoản tự đăng ký đi qua nhánh sửa chữa đặc quyền chỉ vì hệ thống đang thiếu một role hoặc một bản ghi.
+Roles or permissions may already be embedded in tokens, sessions, or caches. Changing a database record does not automatically edit already-issued content.
 
-Tương tự, default role của người dùng tương tác không nên tự áp dụng cho service account. Workload cần quyền theo nhiệm vụ cụ thể; việc tự tạo danh tính kỹ thuật không phải bằng chứng rằng nó cần quyền đọc dữ liệu chung của mọi thành viên.
+Design needs concrete targets for revocation latency and mechanisms to meet them: live membership lookup, permission versioning, session invalidation, or appropriately short lifetimes. For sensitive actions, live evaluation may be necessary instead of relying solely on cached data.
 
-## 12. Kiểm chứng và kiểm toán chính sách default role
+Do not treat an unexpired token as proof that membership remains active if system contracts do not guarantee that.
 
-### 12.1. Ma trận tình huống
+### 10.3. Restoring membership is not restoring all historical permissions
 
-Giả sử ứng dụng dùng cơ chế binding tường minh, yêu cầu membership được phê duyệt và chỉ cấp `BASE_MEMBER` trong workspace đích:
+When a member is restored, baseline permissions may be re-granted if policy specifies. Sensitive roles previously granted temporarily or already expired must be evaluated separately.
 
-| Tình huống | Kết quả mong đợi |
+Distinguish "restoring account usability" from "returning every role ever held." Using an old snapshot of all roles for restoration can bring back privileges that are no longer needed.
+
+## 11. The first account and administrative roles
+
+An application can allow the creator of a workspace to become its initial owner. That is a conditional decision of the workspace-creation operation, not a reason for every new account to receive `OWNER`.
+
+The workspace-creation flow must verify the creator is allowed to create workspaces, link the owner to the exact new workspace, and guarantee consistent outcomes. Avoid generic rules like:
+
+```text
+no administrator found → promote the currently signed-in user to administrator
+```
+
+An empty query result can stem from misconfiguration, wrong scope, or unloaded data. Moreover, multiple concurrent requests can all see "nobody yet" if initialization is unprotected.
+
+For system-wide administrators, use a dedicated bootstrap or recovery process with proper authority and audit trails. Never let self-registered accounts go through a privileged repair branch just because the system lacks a role or a record.
+
+Likewise, default roles for interactive human users should not automatically apply to service accounts. Workloads need permissions for specific duties; creating a technical identity is not proof that it needs read access to general member data.
+
+## 12. Verifying and auditing default role policies
+
+### 12.1. Scenario matrix
+
+Suppose the application uses explicit bindings, requires approved membership, and only grants `BASE_MEMBER` in the target workspace:
+
+| Scenario | Expected outcome |
 |---|---|
-| Tài khoản tồn tại, membership còn chờ | Chưa được cấp role workspace |
-| Tài khoản hoạt động, membership hợp lệ và đã phê duyệt | Đề xuất role nền đúng workspace |
-| Client gửi `role=OWNER` khi đăng ký | Không làm thay đổi role được policy lựa chọn |
-| Người dùng có role nền ở workspace-a, chọn workspace-b | Không có quyền ở workspace-b chỉ từ binding cũ |
-| Client đổi `principalId` để đọc membership người khác | Permission `.self` không cho phép yêu cầu đó |
-| Sự kiện cấp role được giao lại | Không tạo thêm tác dụng phụ hoặc cấp lại quyền đã thu hồi |
-| Dịch vụ lấy policy gặp lỗi | Không cấp role thay thế để tiếp tục cho qua |
-| Membership bị đình chỉ nhưng binding còn | Chặn quyền workspace theo điều kiện trạng thái |
-| Endpoint mới chưa có permission cho role nền | Không tự mở cho người có default role |
-| Role nền được thêm một permission | Đánh giá nhóm người hiện có bị tăng quyền |
+| Account exists, membership pending | Not yet granted workspace role |
+| Account active, membership valid and approved | Proposes baseline role in right workspace |
+| Client sends `role=OWNER` during sign-up | Does not alter the policy-selected role |
+| User has baseline role in workspace-a, selects workspace-b | No permissions in workspace-b from old binding |
+| Client swaps `principalId` to read another's membership | `.self` permission forbids that request |
+| Role-grant event redelivered | Creates no duplicate side effects or re-grants of revoked access |
+| Policy lookup service fails | Does not grant a fallback role to let request pass |
+| Membership suspended while binding remains | Blocks workspace access per status condition |
+| New endpoint has no permission granted to baseline role | Not automatically opened to default-role holders |
+| Baseline role receives an added permission | Assesses existing user group receiving elevated permissions |
 
-Các tình huống này phục vụ việc kiểm chứng khi triển khai ứng dụng. Chính sách cụ thể vẫn cần được thống nhất trước: điều kiện đủ để gia nhập, phạm vi dữ liệu được đọc và yêu cầu thu hồi là quyết định của từng hệ thống.
+These scenarios guide verification during application implementation. Specific policies must still be agreed beforehand: join eligibility, readable data scope, and revocation requirements are decisions for each system.
 
-### 12.2. Dấu vết cấp quyền
+### 12.2. Granting audit trail
 
-Một sự kiện gán role có thể ghi:
+A role assignment event can record:
 
 ```text
 eventId       = membership-activation-812
@@ -416,22 +416,22 @@ membershipRevision = 6
 result        = ASSIGNED
 ```
 
-Khi cần, lưu thêm tiến trình thực hiện, thời điểm và định danh quyết định phê duyệt. Không ghi token đăng nhập hoặc token lời mời nguyên văn vào log chỉ để chứng minh đã kiểm tra.
+When needed, record execution flow, timestamp, and approval decision identifier. Do not log login tokens or verbatim invitation tokens just to prove they were checked.
 
-Dấu vết quyết định từ chối hoặc cấp quyền không thay thế log truy cập nghiệp vụ. Một log cho biết role được gán; log khác cho biết role hoặc policy nào đã được sử dụng để cho phép thao tác trên tài nguyên.
+Denial or grant decision trails do not replace business access logs. One log records that a role was assigned; another records which role or policy was used to authorize an operation on a resource.
 
-## 13. Bài tập vận dụng
+## 13. Applied exercise
 
-Một ứng dụng quản lý dự án cho phép người dùng tự tạo tài khoản. Người dùng chỉ trở thành thành viên workspace sau khi chấp nhận lời mời còn hiệu lực. Thành viên mới được xem metadata của workspace và membership của mình; chưa được đọc tài liệu dự án nếu chưa tham gia dự án.
+A project management application allows users to self-create accounts. Users become workspace members only after accepting a valid invitation. New members may view workspace metadata and their own membership; they must not read project documents unless they have joined the project.
 
-Hãy thiết kế policy default role và giải thích các trường hợp sau:
+Design the default role policy and explain the following cases:
 
-1. Người dùng đã xác minh email nhưng chưa nhận lời mời có được role workspace không?
-2. Người dùng chấp nhận lời mời vào workspace-a rồi đổi header sang workspace-b có được truy cập không?
-3. Quản trị viên thu hồi role nền, sau đó sự kiện chấp nhận lời mời cũ được giao lại thì xử lý thế nào?
-4. Nếu muốn mọi thành viên hoạt động luôn có quyền nền, nên biểu diễn quy tắc đó ra sao và đình chỉ bằng cách nào?
-5. Khi thêm quyền đọc tài liệu vào role nền, những người dùng hiện có nào có thể bị ảnh hưởng?
+1. Does a user who verified their email but has not accepted an invitation receive a workspace role?
+2. Can a user who accepted an invitation to workspace-a access workspace-b by changing a header?
+3. An administrator revokes the baseline role, and then an old invitation-acceptance event is redelivered—how is it handled?
+4. If every active member should always have baseline permissions, how should that rule be expressed and how should suspension work?
+5. When adding document-read permission to the baseline role, which existing users might be affected?
 
-Khi trả lời, giữ riêng bằng chứng xác thực danh tính, bằng chứng được gia nhập workspace và quyết định cấp role. Ba yếu tố này có thể xuất hiện trong cùng một luồng onboarding nhưng không thay thế cho nhau.
+In your answers, keep identity authentication evidence, workspace join evidence, and role-grant decisions distinct. These three elements can appear in the same onboarding flow without substituting for one another.
 
-Một thiết kế hoàn chỉnh phải chỉ ra cả đường cấp quyền lẫn đường làm quyền ngừng có hiệu lực. Default role khi đó là một chính sách quyền nền có phạm vi và vòng đời rõ ràng, có thể truy vết từ điều kiện gia nhập đến hành động được phép thực hiện.
+A complete design must show both the permission-granting path and the path by which permissions cease to take effect. A default role then becomes a baseline permission policy with clear scope and lifecycle, traceable from eligibility conditions to allowed actions.

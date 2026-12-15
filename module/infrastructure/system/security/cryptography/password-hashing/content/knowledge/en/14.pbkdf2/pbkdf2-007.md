@@ -1,12 +1,12 @@
-# Benchmark PBKDF2
+# Benchmarking PBKDF2
 
-Khi một ứng dụng lưu mật khẩu bằng **PBKDF2-HMAC-SHA-256**, câu hỏi “nên dùng bao nhiêu vòng lặp?” không thể trả lời chính xác chỉ từ một con số được sao chép trong ví dụ trên mạng. Vòng lặp quá ít làm người có bản sao password verifier có thể thử nhiều ứng viên mật khẩu hơn; quá nhiều vòng lặp làm đăng nhập chậm và tiêu thụ CPU, có thể bị lợi dụng để gây quá tải. **Benchmark PBKDF2** là quá trình đo có kiểm soát nhằm hiểu chi phí thực tế của các cấu hình, rồi lựa chọn chúng cùng với khuyến nghị an ninh và ràng buộc vận hành.
+When an application stores passwords using **PBKDF2-HMAC-SHA-256**, the question "how many iterations should we use?" cannot be answered accurately by copying a number from an online example. Too few iterations allow anyone with a copy of the password verifiers to test far more password candidates; too many iterations slow down logins and burn CPU, which can be abused to cause overload. **Benchmarking PBKDF2** is a controlled measurement process to understand the real-world cost of configurations and select them alongside security guidance and operational constraints.
 
-Bài học thuộc chương **PBKDF2**, module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. Module tập trung vào lưu và xác minh mật khẩu trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa hai chiều, so sánh Argon2id, bcrypt, scrypt, PBKDF2; thực hành salt, điều chỉnh chi phí, nâng cấp hash và bảo vệ đường đăng nhập. Trọng tâm ở đây là **cách thiết kế benchmark PBKDF2 đáng tin cậy, đọc số liệu, đánh giá tải đồng thời và chuyển cấu hình mà không làm hỏng hash cũ**.
+This lesson belongs to the **PBKDF2** chapter of module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. The module focuses on storing and verifying passwords against offline guessing threats, distinguishing password hashing from two-way encryption, comparing Argon2id, bcrypt, scrypt, and PBKDF2, and practicing salting, cost tuning, hash upgrades, and login-path protection. The focus here is **designing reliable PBKDF2 benchmarks, interpreting metrics, evaluating concurrent load, and migrating configurations without breaking old hashes**.
 
-## 1. PBKDF2 làm gì và phép benchmark đo cái gì?
+## 1. What Does PBKDF2 Do and What Does a Benchmark Measure?
 
-**PBKDF2** (*Password-Based Key Derivation Function 2*) nhận mật khẩu, salt, số vòng lặp, hàm giả ngẫu nhiên (*PRF*) và độ dài đầu ra để tạo ra một chuỗi byte có tính xác định. Một cấu hình phổ biến sử dụng **HMAC-SHA-256** làm PRF.
+**PBKDF2** (*Password-Based Key Derivation Function 2*) takes a password, salt, iteration count, pseudorandom function (*PRF*), and output length to produce a deterministic byte sequence. A common configuration uses **HMAC-SHA-256** as the PRF.
 
 ```text
 DK = PBKDF2(
@@ -18,84 +18,84 @@ DK = PBKDF2(
 )
 ```
 
-Nếu mọi đầu vào và tham số giống nhau, đầu ra giống nhau. Điều này cho phép máy chủ xác minh mật khẩu nhập vào bằng cách dẫn xuất lại kết quả và so sánh với giá trị đã lưu, thay vì lưu mật khẩu dạng rõ.
+If all inputs and parameters match, the output matches. This lets the server verify a submitted password by re-deriving the result and comparing it with the stored value, instead of storing plaintext passwords.
 
-Một benchmark hợp lệ cần nói rõ **đang đo bước nào**:
+A valid benchmark must specify **which step is being measured**:
 
-| Phép đo | Đang đo gì? | Câu hỏi sử dụng kết quả |
+| Measurement | What is measured? | Question answered by the result |
 | --- | --- | --- |
-| **Đơn lẻ — derive** | Thời gian một lần tính PBKDF2 với cấu hình cố định | Thời gian xử lý trên máy/thư viện đang kiểm thử |
-| **Đơn lẻ — verify** | Thời gian dẫn xuất lại và so sánh kết quả | Chi phí gần với đường đăng nhập thực tế |
-| **Tải đồng thời** | Độ trễ và số request xử lý được khi nhiều lượt verify diễn ra | Máy chủ có đủ CPU, worker và thời gian đáp ứng không? |
-| **End-to-end login** | Tổng thời gian API, gồm DB, xử lý ứng dụng, KDF và các bước khác | Người dùng thật có gặp độ trễ vượt SLO không? |
-| **Đánh giá nguy cơ offline** | Chi phí thử đoán trên phần cứng đối tượng tấn công có thể dùng | Tham số giúp giảm tốc độ dò đoán đến mức nào trong threat model? |
+| **Single — derive** | Time for one PBKDF2 computation with fixed config | Processing time on the tested machine/library |
+| **Single — verify** | Time to re-derive and compare results | Cost closer to the actual login path |
+| **Concurrent load** | Latency and request throughput during many simultaneous verifications | Does the server have enough CPU, workers, and response headroom? |
+| **End-to-end login** | Total API time, including DB, app logic, KDF, and other steps | Will real users hit latency exceeding the SLO? |
+| **Offline risk evaluation** | Guessing cost on hardware an attacker could use | How much does the parameter slow guessing in the threat model? |
 
-**Benchmark trên CPU máy chủ không tự động đo được tốc độ crack trên GPU/ASIC của kẻ tấn công.** Kết quả latency máy chủ chủ yếu mô tả khả năng chịu tải của chính hệ thống. Muốn đánh giá rủi ro dò đoán ngoại tuyến, phải kết hợp hiểu biết về thuật toán, phần cứng chuyên dụng, phân phối mật khẩu và khuyến nghị được cập nhật.
+**Benchmarks on a server CPU do not automatically measure an attacker's cracking speed on GPUs/ASICs.** Server latency results primarily describe your own system's load capacity. Evaluating offline guessing risk requires combining knowledge of the algorithm, specialized hardware, password distributions, and current recommendations.
 
-## 2. Các tham số phải ghi lại khi benchmark
+## 2. Parameters That Must Be Recorded During Benchmarking
 
-PBKDF2 không chỉ có mỗi số vòng lặp:
+PBKDF2 involves more than just the iteration count:
 
-| Tham số | Ví dụ minh họa | Ảnh hưởng |
+| Parameter | Illustrative example | Effect |
 | --- | --- | --- |
-| **PRF** | HMAC-SHA-256 | Xác định cách tính mỗi vòng và độ dài đầu ra một khối |
-| **iterations** | 100.000, 200.000, 400.000 | Tăng lượng công việc PRF; thường gần tuyến tính khi các điều kiện khác giữ nguyên |
-| **salt** | 16 byte ngẫu nhiên | Làm các bản ghi khác nhau có kết quả riêng; cần giữ ổn định **trong một phép so sánh benchmark** |
-| **password bytes** | Một chuỗi UTF-8 mẫu đã định trước | Đầu vào của phép dẫn xuất; phải ghi rõ cách mã hóa |
-| **dkLen** | 32 byte | Số byte khóa dẫn xuất; có thể ảnh hưởng số khối cần tính |
-| **thư viện/phiên bản** | Python và OpenSSL của môi trường chạy | Quyết định đường thực thi và hiệu năng |
-| **phần cứng/tài nguyên** | Loại CPU, số vCPU, giới hạn container, tải nền | Quyết định độ trễ và thông lượng |
+| **PRF** | HMAC-SHA-256 | Determines how each round is computed and single-block output length |
+| **iterations** | 100,000, 200,000, 400,000 | Increases PRF work; typically near-linear when other conditions hold |
+| **salt** | 16 random bytes | Separates records; keep constant **within a single benchmark comparison** |
+| **password bytes** | A predefined sample UTF-8 string | Input to the derivation; encoding must be documented |
+| **dkLen** | 32 bytes | Number of derived key bytes; can affect block count |
+| **library/version** | Python and OpenSSL in the runtime environment | Governs execution path and performance |
+| **hardware/resources** | CPU model, vCPU count, container limits, background load | Governs latency and throughput |
 
-### Số vòng lặp tăng thì thời gian thay đổi thế nào?
+### How Does Runtime Change as Iterations Increase?
 
-Với cùng PRF, độ dài đầu ra nằm trong cùng số khối, mật khẩu/salt và phần cứng tương tự, chi phí tính toán cốt lõi thường **xấp xỉ tỷ lệ thuận với `iterations`**:
+With the same PRF, output length within the same block count, same password/salt, and similar hardware, core computational cost is **roughly proportional to `iterations`**:
 
 ```text
-work(C) ≈ C × work_một_lượt_PRF
+work(C) ≈ C × work_one_PRF_step
 
 work(C2) / work(C1) ≈ C2 / C1
 ```
 
-| Cấu hình LAB (không phải khuyến nghị production) | Công việc tương đối so với 100.000 vòng |
+| LAB config (not a production recommendation) | Relative work vs. 100,000 rounds |
 | ---: | ---: |
-| 100.000 iterations | khoảng `1×` |
-| 200.000 iterations | khoảng `2×` |
-| 400.000 iterations | khoảng `4×` |
-| 800.000 iterations | khoảng `8×` |
+| 100,000 iterations | roughly `1x` |
+| 200,000 iterations | roughly `2x` |
+| 400,000 iterations | roughly `4x` |
+| 800,000 iterations | roughly `8x` |
 
-Đó là **mô hình công việc**, không phải thời gian chắc chắn tính bằng mili giây. Thư viện, phần cứng, tranh chấp CPU và chi phí bổ sung có thể khiến tỷ lệ đo được khác đôi chút. Những con số vòng lặp trong bảng chỉ để so sánh; khi chọn production phải kiểm tra hướng dẫn hiện hành và các yêu cầu tuân thủ áp dụng.
+This is a **work model**, not a guaranteed millisecond runtime. Libraries, hardware, CPU contention, and overhead can shift measured ratios slightly. The iteration counts in the table are strictly for comparison; production choices must consult current guidance and applicable compliance mandates.
 
-### `dkLen` cũng có thể làm thay đổi chi phí
+### `dkLen` Can Also Alter Cost
 
-PBKDF2 dẫn xuất đầu ra theo từng khối. Nếu dùng HMAC-SHA-256, một khối đầu ra dài **32 byte**. Với `dkLen=32` chỉ cần một khối; `dkLen=64` cần hai khối và khoảng gấp đôi công việc cốt lõi cho cùng số vòng lặp.
+PBKDF2 derives output block by block. Using HMAC-SHA-256, one output block is **32 bytes**. With `dkLen=32`, only one block is needed; `dkLen=64` requires two blocks and roughly twice the core work for the same iteration count.
 
 ```text
-hLen = 32 byte khi PRF là HMAC-SHA-256
-số khối đầu ra = ceil(dkLen / hLen)
+hLen = 32 bytes when PRF is HMAC-SHA-256
+output blocks = ceil(dkLen / hLen)
 
-dkLen = 16 hoặc 32 byte  ->  1 khối
-dkLen = 33 hoặc 64 byte  ->  2 khối
+dkLen = 16 or 32 bytes  ->  1 block
+dkLen = 33 or 64 bytes  ->  2 blocks
 ```
 
-Do đó, **không so sánh “100.000 vòng, 64 byte” với “200.000 vòng, 32 byte” rồi quy toàn bộ chênh lệch cho iterations**. Để khảo sát tác động của iterations, giữ nguyên `dkLen` và PRF. Lựa chọn độ dài đầu ra phải theo nhu cầu của cơ chế xác minh hoặc thuật toán nhận khóa, không chỉ vì số byte trông “mạnh hơn”.
+Therefore, **do not compare "100,000 rounds, 64 bytes" against "200,000 rounds, 32 bytes" and attribute the entire difference to iterations**. To study the impact of iterations, hold `dkLen` and PRF constant. Output length should match what the verifier or downstream key consumer needs, not simply because more bytes look "stronger."
 
-## 3. Chuẩn bị một phép benchmark công bằng
+## 3. Preparing a Fair Benchmark
 
-Trước khi chạy, hãy cố định phạm vi đo và ghi lại môi trường:
+Before running, lock down the measurement scope and record the environment:
 
-1. **Chọn PRF và đường thực thi:** chẳng hạn `hashlib.pbkdf2_hmac("sha256", ...)` trong Python có hỗ trợ OpenSSL. Không trộn thư viện/PRF trong cùng một biểu đồ so iterations.
-2. **Dùng mật khẩu thử nghiệm và một salt đã tạo cho bài đo:** không dùng mật khẩu người dùng thật. Salt được cố định *chỉ để so sánh công bằng* các iterations trong một lần benchmark; ứng dụng production vẫn phải sinh salt ngẫu nhiên riêng cho mỗi verifier mới.
-3. **Giữ nguyên `dkLen`:** ví dụ 32 byte cho cả ba cấu hình.
-4. **Làm nóng quá trình:** chạy một ít phép tính trước khi bấm giờ để giảm ảnh hưởng của khởi tạo thư viện và hệ thống.
-5. **Lặp phép đo:** đo nhiều lần bằng đồng hồ đơn điệu độ phân giải cao như `time.perf_counter_ns()`, báo cáo trung vị và phân bố độ trễ. Không dựa trên một số đo đơn lẻ.
-6. **Ghi điều kiện máy:** loại CPU, vCPU thực cấp, RAM, hệ điều hành, phiên bản Python/OpenSSL, giới hạn container, tải nền và số tiến trình đang chạy.
-7. **Tách test đơn lẻ và test đồng thời:** latency một request chưa cho biết thông lượng khi nhiều người đăng nhập.
+1. **Choose the PRF and execution path:** e.g., `hashlib.pbkdf2_hmac("sha256", ...)` in Python backed by OpenSSL. Never mix libraries or PRFs on the same iteration-comparison chart.
+2. **Use a test password and a single generated salt for the run:** never use real user passwords. Fixing the salt is *only for a fair comparison* of iterations within one benchmark; production applications must still generate a unique random salt per new verifier.
+3. **Hold `dkLen` constant:** e.g., 32 bytes across all configurations.
+4. **Warm up:** run a few computations before starting the timer to reduce library and system initialization artifacts.
+5. **Repeat measurements:** measure multiple samples using a high-resolution monotonic clock like `time.perf_counter_ns()`, reporting median and latency distribution. Never rely on a single measurement.
+6. **Record machine conditions:** CPU model, actual allocated vCPUs, RAM, OS, Python/OpenSSL versions, container limits, background load, and active processes.
+7. **Separate single-run and concurrent tests:** single-request latency does not reveal throughput when many users log in simultaneously.
 
-**Không benchmark bằng cách gửi hàng nghìn lần đăng nhập vào production hoặc tài khoản thật.** Môi trường kiểm thử phải được phép sử dụng, có giới hạn tài nguyên và không đưa bí mật của người dùng vào dữ liệu đo.
+**Never benchmark by firing thousands of logins at production or real accounts.** Test environments must be authorized, resource-bounded, and free of user secrets.
 
-## 4. Thực hành Python: benchmark số vòng lặp PBKDF2-HMAC-SHA-256
+## 4. Python Practice: Benchmarking PBKDF2-HMAC-SHA-256 Iterations
 
-Đoạn mã sau chạy bằng thư viện chuẩn Python, minh họa cách giữ nguyên các tham số ngoài `iterations`. Các giá trị trong `TEST_ITERATIONS` là **cấu hình phòng thí nghiệm**, không phải lời khuyên dùng trực tiếp trong hệ thống thật.
+The snippet below uses Python's standard library, holding all parameters constant except `iterations`. Values in `TEST_ITERATIONS` are **lab configurations**, not advice for direct production use.
 
 ```python
 import hashlib
@@ -104,7 +104,7 @@ import secrets
 from statistics import median
 from time import perf_counter_ns
 
-# Dữ liệu thử nghiệm; tuyệt đối không lấy mật khẩu người dùng từ DB/log.
+# Test data; NEVER pull user passwords from DB/logs.
 PASSWORD_BYTES = b"lab-only-sample-password"
 SALT = secrets.token_bytes(16)
 PRF = "sha256"
@@ -130,7 +130,7 @@ def nearest_rank_p95(values_ms: list[float]) -> float:
 
 
 for iterations in TEST_ITERATIONS:
-    # Warm-up nằm ngoài phần đo.
+    # Warm-up excluded from timing.
     for _ in range(2):
         derive(iterations)
 
@@ -150,40 +150,40 @@ for iterations in TEST_ITERATIONS:
         "max_ms=", round(max(samples_ms), 2),
     )
 
-# Không in PASSWORD_BYTES, SALT hay các byte khóa dẫn xuất.
+# Do not print PASSWORD_BYTES, SALT, or derived key bytes.
 ```
 
-Trong mỗi lần chạy, chương trình:
+In each run, the script:
 
-- Sinh một salt 16 byte bằng `secrets.token_bytes` rồi giữ nguyên salt đó **chỉ trong phép benchmark**.
-- Cố định `PASSWORD_BYTES`, HMAC-SHA-256 và `DK_LEN=32`.
-- Thực hiện hai lượt warm-up, sau đó đo 11 lượt riêng cho từng cấu hình.
-- In trung vị, p95 minh họa và thời gian lớn nhất; không in mật khẩu hay byte khóa dẫn xuất.
+- Generates one 16-byte salt via `secrets.token_bytes` and reuses it **only inside the benchmark**.
+- Fixes `PASSWORD_BYTES`, HMAC-SHA-256, and `DK_LEN=32`.
+- Performs two warm-up passes, then times 11 separate passes per configuration.
+- Prints median, illustrative p95, and max time; never prints passwords or derived key bytes.
 
-**11 mẫu quá ít để công bố p95 chính thức của dịch vụ.** Với phép nearest-rank, p95 của 11 mẫu là giá trị lớn nhất. Muốn đánh giá SLO p95/p99 đáng tin cậy, cần số lượng mẫu đủ lớn, đa dạng điều kiện tải, và quan sát end-to-end. Mã ví dụ chỉ cho thấy cách tổ chức thí nghiệm có thể lặp lại, không phải một bộ kiểm thử hiệu năng hoàn chỉnh.
+**11 samples are far too few to publish an official service p95.** Under nearest-rank, the p95 of 11 samples equals the maximum value. Reliable p95/p99 SLO evaluation requires large sample sizes, varied load conditions, and end-to-end observation. This sample merely demonstrates a repeatable experiment structure, not a complete performance test suite.
 
-### Diễn giải kết quả
+### Interpreting Results
 
-Giả sử **chỉ để minh họa** rằng một lần derive 100.000 vòng mất 40 ms trên máy A, cùng môi trường và `dkLen`, dự đoán sơ bộ có thể là khoảng 80 ms cho 200.000 vòng và 160 ms cho 400.000 vòng. Đây là **ví dụ số học**, không phải số đo có sẵn của Python/PBKDF2 và không nên dùng làm benchmark cho production.
+Suppose **purely for illustration** that one 100,000-round derivation takes 40 ms on machine A; under identical environment and `dkLen`, a rough preliminary expectation would be around 80 ms for 200,000 rounds and 160 ms for 400,000 rounds. That is an **arithmetic example**, not a built-in Python/PBKDF2 measurement, and should not serve as a production benchmark.
 
-Nếu số đo không tăng gần tuyến tính, cần kiểm tra nhiễu do tải nền, CPU throttling, thư viện khác nhau, thao tác khởi tạo được tính vào khoảng đo, hoặc sự thay đổi `dkLen`/PRF. Một chênh lệch quá nhỏ trên các lần đo ngắn cũng có thể chỉ là nhiễu.
+If measurements do not scale nearly linearly, check for background load noise, CPU throttling, differing libraries, initialization captured inside the timed window, or changes in `dkLen`/PRF. Tiny differences over short runs can also just be noise.
 
-## 5. Benchmark verify đúng và sai mật khẩu
+## 5. Benchmarking Valid and Invalid Password Verifications
 
-Trong ứng dụng xác thực, thao tác có ý nghĩa không chỉ là tạo khóa mà còn là **đọc verifier đã lưu, tính PBKDF2 với các tham số cũ và so sánh kết quả**.
+In an authentication app, the meaningful operation is not just key creation, but **reading a stored verifier, computing PBKDF2 with legacy parameters, and comparing results**.
 
-Một verifier PBKDF2 cần mang đủ:
+A PBKDF2 verifier must carry:
 
-| Trường | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 | --- | --- | --- |
-| `algorithm` | `pbkdf2` | Xác định thuật toán dẫn xuất |
-| `prf` | `hmac-sha256` | Xác định hàm PRF |
-| `iterations` | Số nguyên được chọn theo chính sách | Cost đã dùng khi tạo |
-| `salt` | 16 byte ngẫu nhiên, mã hóa để lưu | Phải được đọc lại y nguyên khi verify |
-| `hash` | Byte kết quả, mã hóa để lưu | Dữ liệu so sánh mà không cần mật khẩu gốc |
-| `format_version` | Ví dụ 1 | Hỗ trợ diễn giải và migration an toàn |
+| `algorithm` | `pbkdf2` | Identifies the derivation algorithm |
+| `prf` | `hmac-sha256` | Identifies the PRF |
+| `iterations` | Integer selected by policy | Cost used at creation time |
+| `salt` | 16 random bytes, encoded for storage | Must be read back identically during verification |
+| `hash` | Result bytes, encoded for storage | Comparison data without the original password |
+| `format_version` | e.g., 1 | Supports safe parsing and migration |
 
-Một đoạn Python minh họa phép verify ở cấp thấp:
+Python snippet illustrating low-level verification:
 
 ```python
 import hashlib
@@ -196,7 +196,7 @@ def verify_pbkdf2(
     expected: bytes,
     iterations: int,
 ) -> bool:
-    # Caller phải xác thực nguồn, format và giới hạn tham số trước khi gọi.
+    # Caller must validate source, format, and parameter bounds beforehand.
     if not (100_000 <= iterations <= 10_000_000):
         raise ValueError("Unsupported PBKDF2 iteration count")
     if len(salt) != 16 or len(expected) != 32:
@@ -208,116 +208,116 @@ def verify_pbkdf2(
     return hmac.compare_digest(actual, expected)
 ```
 
-Các ngưỡng `100_000` và `10_000_000` trong ví dụ chỉ minh họa việc **giới hạn đầu vào để tránh tiêu thụ tài nguyên vô hạn**, không tuyên bố khoảng này là chính sách bảo mật sản xuất. Việc verify đúng bản ghi cũ cần danh sách các cấu hình cũ thực sự được hỗ trợ; không tự áp một giới hạn khiến dữ liệu hợp lệ bị khóa đăng nhập. Trong ứng dụng thật, ưu tiên thư viện password hashing cấp cao quản lý verifier và phát hiện nhu cầu rehash thay vì tự xây toàn bộ tầng lưu trữ.
+Thresholds `100_000` and `10_000_000` here only demonstrate **bounding inputs to avoid unbounded resource consumption**, not a production security policy. Properly verifying older records requires a list of legacy configs actually supported; never impose a bound that locks valid legacy accounts out of login. In real applications, prefer high-level password-hashing libraries that manage verifiers and rehash detection rather than hand-building the whole storage layer.
 
-Mỗi lần verify đúng hoặc sai thường phải chạy cùng phép PBKDF2, nên thời gian dẫn xuất gần nhau nếu định dạng, tham số và mật khẩu đầu vào tương tự. Tuy nhiên, **toàn bộ API** còn có thể tiết lộ trạng thái tài khoản qua xử lý khác nhau, thông báo hoặc thời gian cho tài khoản không tồn tại. Cần kiểm thử đường đăng nhập end-to-end và áp dụng thông báo lỗi chung thích hợp.
+Every valid or invalid verification normally runs the same PBKDF2 operation, so derivation times are close when format, parameters, and input passwords are similar. Still, the **overall API** can leak account status through divergent code paths, messages, or timing for nonexistent accounts. Test the login path end-to-end and return appropriate generic errors.
 
 ```mermaid
 flowchart TD
-    A[Đăng nhập: mật khẩu vừa nhập] --> B[Đọc verifier theo tài khoản]
-    B --> C[Kiểm tra format, PRF, iterations, salt]
-    C --> D[PBKDF2 với tham số đã lưu]
-    D --> E[So sánh kết quả theo cách an toàn]
-    E --> F{Khớp?}
-    F -->|Không| G[Từ chối với lỗi chung]
-    F -->|Có| H[Kiểm tra rehash và tiếp tục xác thực]
+    A[Login: entered password] --> B[Fetch verifier for account]
+    B --> C[Validate format, PRF, iterations, salt]
+    C --> D[PBKDF2 with stored parameters]
+    D --> E[Safe comparison of results]
+    E --> F{Match?}
+    F -->|No| G[Reject with generic error]
+    F -->|Yes| H[Check rehash and continue auth]
 ```
 
-### Vì sao phải dùng tham số đã lưu?
+### Why Must Stored Parameters Be Used?
 
-Nếu tài khoản A lưu verifier `200.000` vòng và chính sách hiện tại là `400.000` vòng, thì để kiểm tra mật khẩu của A, ứng dụng **phải dùng 200.000 vòng trước**. Thay số vòng trong metadata mà không biết mật khẩu gốc sẽ tạo ra giá trị hash không phù hợp, dẫn đến xác minh thất bại. Chỉ sau khi mật khẩu được xác minh đúng, ứng dụng mới có thể rehash với số vòng mới và salt mới.
+If account A stores a `200,000`-round verifier while current policy is `400,000` rounds, checking A's password **must use 200,000 rounds first**. Changing the round count in metadata without knowing the original password produces a mismatched hash and fails verification. Only after the password verifies can the app rehash with the new round count and a fresh salt.
 
-## 6. Benchmark tải đồng thời và thông lượng đăng nhập
+## 6. Benchmarking Concurrent Load and Login Throughput
 
-Độ trễ của **một lần derive** chưa đủ để quyết định cấu hình triển khai. PBKDF2 sử dụng chủ yếu tài nguyên tính toán; khi có nhiều login đồng thời, các phép KDF tranh chấp CPU, có thể làm hàng đợi dài và p95/p99 tăng.
+Latency of a **single derivation** is insufficient to finalize deployment settings. PBKDF2 primarily consumes compute resources; under many concurrent logins, KDF tasks contend for CPU, lengthening queues and driving up p95/p99.
 
-Hãy xét ví dụ **giả định**, không phải số đo:
+Consider a **hypothetical** example, not real measurements:
 
 ```text
-Độ trễ một lần verify khi không tranh chấp CPU: 250 ms
-Số phép verify được giả định có thể thực thi độc lập: 8
+Single verification latency with no CPU contention: 250 ms
+Assumed number of verifications that can run independently: 8
 
-Giới hạn lý tưởng nếu mỗi worker đạt 4 phép/s:
-8 × (1 / 0,25 s) = 32 phép/s
+Ideal ceiling if each worker handles 4 ops/s:
+8 × (1 / 0.25 s) = 32 ops/s
 ```
 
-Con số 32 phép/giây chỉ là **trần số học trong giả định tám worker không tranh chấp**. Nếu server chỉ có hai lõi CPU, tám worker không thể được coi như tám bộ xử lý độc lập; throughput và latency thực tế có thể tệ hơn đáng kể. Ngược lại, nhiều máy độc lập hoặc cách triển khai khác có thể làm kết quả thay đổi.
+32 ops/second is merely an **arithmetic ceiling assuming eight uncontended workers**. If the server only has two CPU cores, eight workers cannot execute like eight independent processors; real throughput and latency can be substantially worse. Conversely, scaling across independent machines or using different setups changes results.
 
-Các phép đo cần thu thập ở những mức tải khác nhau:
+Metrics to collect across load levels:
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| `p50`, `p95`, `p99` của **KDF verify** | Phân bố độ trễ xử lý mật khẩu |
-| `p50`, `p95`, `p99` của **API login** | Trải nghiệm người dùng và SLO end-to-end |
-| Login attempts/s và successful logins/s | Thông lượng và diễn biến lưu lượng |
-| CPU utilization, CPU throttling, run queue | Xác định nghẽn tính toán |
-| Hàng đợi, số worker KDF, thời gian chờ | Kiểm soát concurrency và backpressure |
-| Timeout, lỗi 429/503, tỉ lệ thất bại | Xác định hành vi khi đạt giới hạn |
-| Mức sử dụng RAM, GC, tác vụ DB | Kiểm tra yếu tố ngoài PBKDF2 và hoạt động ứng dụng |
+| `p50`, `p95`, `p99` of **KDF verify** | Password-processing latency distribution |
+| `p50`, `p95`, `p99` of **login API** | User experience and end-to-end SLO |
+| Login attempts/s and successful logins/s | Throughput and traffic behavior |
+| CPU utilization, CPU throttling, run queue | Identifying compute bottlenecks |
+| Queue depth, KDF worker count, wait time | Controlling concurrency and backpressure |
+| Timeouts, 429/503 errors, failure rate | Behavior at capacity limits |
+| RAM usage, GC, DB operations | Checking non-PBKDF2 factors and app health |
 
-Không ghi mật khẩu, verifier hoặc byte khóa vào metrics/traces. Để kiểm tra tải, dùng dữ liệu giả lập và hạ tầng được phép; mô phỏng cả tải cao bình thường và lượng đăng nhập sai bất thường.
+Never record passwords, verifiers, or key bytes in metrics/traces. For load testing, use synthetic data and authorized infrastructure; simulate both high normal traffic and anomalous bursts of failed logins.
 
-### Rate limiting giúp gì và không giúp gì?
+### What Does Rate Limiting Help With—and What Doesn't It?
 
-Rate limiting, hàng đợi có giới hạn, backpressure, giám sát bất thường và MFA bảo vệ **đường đăng nhập online**. Chúng cũng giúp ngăn yêu cầu online khiến máy chủ phải chạy vô hạn KDF tốn CPU.
+Rate limiting, bounded queues, backpressure, anomaly monitoring, and MFA protect the **online login path**. They also prevent online requests from forcing the server into unbounded CPU-heavy KDF work.
 
-Tuy nhiên, nếu hash/salt bị sao chép, đối tượng tấn công có thể tính PBKDF2 **offline** trên máy của họ. Rate limiting của API không làm chậm được quá trình này. Chính vì vậy ứng dụng cần **cả cost phù hợp lẫn kiểm soát online**, không coi một lớp thay thế lớp kia.
+However, if hashes/salts are copied, an attacker can run PBKDF2 **offline** on their own machines. API rate limits cannot slow that down. That is why applications need **both an appropriate cost and online controls**, without treating either as a replacement for the other.
 
-## 7. PBKDF2 trước GPU: không dùng CPU benchmark để dự báo thời gian crack
+## 7. PBKDF2 Against GPUs: Never Use CPU Benchmarks to Predict Crack Times
 
-PBKDF2-HMAC làm nhiều phép tính PRF. Khi một bản sao verifier bị lộ, các lần kiểm tra **mật khẩu ứng viên khác nhau có thể chạy độc lập**, phù hợp với việc phân tán lên nhiều nhân CPU hoặc thiết bị tính toán song song. PBKDF2 không có tham số bộ nhớ lớn linh hoạt tương tự Argon2id hoặc scrypt.
+PBKDF2-HMAC performs many PRF calls. When a verifier copy leaks, checks across **different candidate passwords run independently**, making them well-suited to parallel execution across many CPU cores or parallel compute devices. PBKDF2 lacks a large, flexible memory parameter like Argon2id or scrypt.
 
-| Cách tiếp cận | Phòng vệ chính khi verifier bị lộ | Giới hạn khi phân tích |
+| Approach | Primary defense when verifier leaks | Analytical limitation |
 | --- | --- | --- |
-| **PBKDF2** | Nhiều vòng PRF nâng chi phí tính toán mỗi ứng viên | Phần cứng song song có thể đạt throughput khác xa CPU server |
-| **bcrypt** | Cost theo lũy thừa hai nâng lượng công việc mỗi ứng viên | Cost không cùng đơn vị với iterations; lưu ý đầu vào thường 72 byte |
-| **scrypt** | Dùng bộ nhớ và tính toán theo `N,r,p` | Phải xem memory peak, băng thông, cấu hình và phần cứng |
-| **Argon2id** | Điều chỉnh memory, time và parallelism | Thường ưu tiên cho thiết kế mới khi hạ tầng và thư viện hỗ trợ |
-| **SHA-256(password)** | Không có work factor dành cho mật khẩu | Không phù hợp để lưu mật khẩu dù SHA-256 an toàn cho nhiều mục đích khác |
+| **PBKDF2** | Many PRF rounds raise compute cost per candidate | Parallel hardware can achieve throughput far beyond server CPUs |
+| **bcrypt** | Exponential power-of-two cost raises work per candidate | Cost is not in iteration units; note common 72-byte input limit |
+| **scrypt** | Uses memory and compute per `N,r,p` | Must evaluate memory peak, bandwidth, config, and hardware |
+| **Argon2id** | Tunes memory, time, and parallelism | Usually preferred for new designs when infra and libraries allow |
+| **SHA-256(password)** | No password-oriented work factor | Unsuitable for password storage even though SHA-256 is secure elsewhere |
 
-Không thể kết luận “PBKDF2-HMAC-SHA-256 600.000 iterations bằng Argon2id `m=...`” từ hai con số. Khả năng chống dò đoán còn phụ thuộc phần cứng, chi phí mỗi phép thử, bộ nhớ, độ mạnh của mật khẩu, số tài khoản và chiến lược ưu tiên ứng viên.
+You cannot conclude "600,000-round PBKDF2-HMAC-SHA-256 equals Argon2id `m=...`" from two numbers. Guessing resistance also depends on hardware, per-guess cost, memory, password strength, account count, and candidate-ordering strategy.
 
-**Mật khẩu yếu vẫn có thể bị đoán sớm dù cost cao.** Password manager, mật khẩu riêng cho từng dịch vụ, kiểm tra mật khẩu phổ biến/bị lộ và MFA vẫn quan trọng. Salt phải sinh ngẫu nhiên riêng cho mỗi verifier; nó không bí mật và không tạo thêm entropy cho mật khẩu gốc.
+**Weak passwords can still be guessed early despite high cost.** Password managers, per-service unique passwords, checks against common/leaked passwords, and MFA remain vital. Salts must be uniquely random per verifier; they are not secret and add no entropy to the underlying password.
 
 ```mermaid
 flowchart LR
-    A[Người dùng chọn mật khẩu] --> B[Độ khó đoán / entropy]
-    C[PBKDF2: PRF và iterations] --> D[Chi phí mỗi lần thử ngoại tuyến]
-    B --> E[Nguy cơ bị đoán]
+    A[User-chosen password] --> B[Predictability / entropy]
+    C[PBKDF2: PRF and iterations] --> D[Cost per offline attempt]
+    B --> E[Guessing risk]
     D --> E
-    F[Rate limiting và MFA] --> G[Giảm rủi ro lạm dụng đăng nhập online]
+    F[Rate limiting and MFA] --> G[Reduces online login abuse risk]
 ```
 
-## 8. Chọn iterations: kết hợp khuyến nghị, benchmark và SLO
+## 8. Choosing Iterations: Combining Guidance, Benchmarks, and SLOs
 
-Một quy trình có thể kiểm chứng:
+A verifiable process:
 
-1. **Xác định ràng buộc chuẩn và threat model.** Kiểm tra hướng dẫn an ninh hiện hành (như OWASP, NIST), quy định áp dụng cho tổ chức và mối lo khi DB/backup chứa verifier bị lộ. Không mặc định phiên bản của tài liệu hoặc bài blog cũ vẫn là mức khuyến nghị hôm nay.
-2. **Chọn PRF và các cấu hình ứng viên có cơ sở.** Ví dụ PBKDF2-HMAC-SHA-256 nếu phù hợp hệ thống. Không chọn số vòng chỉ bằng cảm tính, và đừng coi bộ LAB trong ví dụ là ngưỡng chuẩn.
-3. **Đo từng cấu hình trên phần cứng tương đương production.** Giữ `PRF`, `dkLen`, mẫu mật khẩu và salt cố định để cô lập tác động iterations; đo cả hash và verify.
-4. **Đo concurrency và end-to-end.** Theo dõi CPU, worker, hàng đợi, p95/p99, timeout, lỗi xác thực khi tải lớn và nguy cơ denial-of-service từ login/reset.
-5. **Chọn cấu hình thỏa bảo mật và ngân sách tài nguyên.** Một SLO đăng nhập phải dành thời gian cho DB, network, phiên, MFA và các thành phần khác, không chỉ PBKDF2.
-6. **Lưu metadata và chuẩn bị nâng cấp.** Cho phép verify hash đời cũ, tạo hash mới từ mật khẩu đã được xác minh, theo dõi tỷ lệ chuyển đổi.
-7. **Đánh giá lại định kỳ khi có thay đổi quan trọng.** Phần cứng, lưu lượng, khuyến nghị và thuật toán có thể tiến triển; số vòng lặp không phải thiết lập vĩnh viễn.
+1. **Identify standards constraints and threat model.** Check current security guidance (such as OWASP, NIST), organizational mandates, and the risk of DB/backup verifier exposure. Never assume an older doc or blog post reflects today's recommended floor.
+2. **Select the PRF and justified candidate configs.** For example, PBKDF2-HMAC-SHA-256 if suited to the system. Do not guess iteration counts intuitively, and do not treat lab examples as baseline requirements.
+3. **Measure each config on production-equivalent hardware.** Hold `PRF`, `dkLen`, sample password, and salt constant to isolate iteration impact; measure both hashing and verification.
+4. **Measure concurrency and end-to-end.** Track CPU, workers, queues, p95/p99, timeouts, authentication failures under heavy load, and DoS risk via login/reset.
+5. **Pick a config balancing security and resource budgets.** A login SLO must leave room for DB, network, sessions, MFA, and other steps—not just PBKDF2.
+6. **Store metadata and prepare upgrades.** Keep verifying legacy hashes, create new hashes from verified passwords, and track conversion progress.
+7. **Re-evaluate periodically upon major changes.** Hardware, traffic, guidance, and algorithms evolve; iteration count is not a set-and-forget parameter.
 
 ```mermaid
 flowchart TD
-    A[Threat model và khuyến nghị hiện hành] --> B[Chọn PRF, dkLen và tập iterations]
-    B --> C[Benchmark một phép derive/verify]
-    C --> D[Benchmark tải đồng thời và API login]
-    D --> E{Đạt yêu cầu bảo mật và SLO/tài nguyên?}
-    E -->|Chưa| F[Điều chỉnh cost hoặc năng lực hạ tầng]
+    A[Threat model and current guidance] --> B[Select PRF, dkLen, and iteration set]
+    B --> C[Benchmark single derive/verify]
+    C --> D[Benchmark concurrent load and login API]
+    D --> E{Meets security and SLO/resource goals?}
+    E -->|No| F[Adjust cost or infrastructure capacity]
     F --> B
-    E -->|Đạt| G[Triển khai, giám sát, lên lịch đánh giá lại]
+    E -->|Yes| G[Deploy, monitor, schedule review]
 ```
 
-### Yêu cầu tuân thủ không tự động đồng nghĩa cấu hình an toàn
+### Compliance Mandates Do Not Automatically Equal Secure Configs
 
-PBKDF2 có thể phù hợp các môi trường có yêu cầu tiêu chuẩn hóa hoặc triển khai đã được kiểm định. Nhưng việc lựa chọn HMAC-SHA-256 hoặc một thư viện có hỗ trợ thuật toán này **không tự động chứng minh hệ thống tuân thủ FIPS**. Nếu tổ chức có yêu cầu tương tự, phải xác định phiên bản module mật mã được phê duyệt, cấu hình, môi trường triển khai và quy trình kiểm định áp dụng.
+PBKDF2 fits environments needing standardization or validated implementations. Yet picking HMAC-SHA-256 or a library supporting it **does not automatically prove FIPS compliance**. Where required, confirm the approved cryptographic module version, config, deployment environment, and applicable validation scope.
 
-## 9. Lưu verifier để benchmark và nâng cấp về sau
+## 9. Storing Verifiers for Future Benchmarking and Upgrades
 
-Một bản ghi PBKDF2 có thể lưu theo cấu trúc:
+A PBKDF2 record can be stored with a structure like:
 
 ```json
 {
@@ -331,15 +331,15 @@ Một bản ghi PBKDF2 có thể lưu theo cấu trúc:
 }
 ```
 
-Đây là **ví dụ mô hình dữ liệu**, không phải verifier hợp lệ: các chuỗi giữa `<...>` chỉ là chỗ giữ chỗ. `iterations=400000` là giá trị minh họa, **không phải mức khuyến nghị production**. Cấu trúc thật cần quy tắc mã hóa dữ liệu nhất quán, giới hạn kích thước/trường dữ liệu, và không nhận PRF hoặc số vòng tùy tiện từ nguồn không tin cậy.
+This is a **data-model example**, not a valid verifier: `<...>` strings are placeholders. `iterations=400000` is illustrative, **not a production recommendation**. Real structures need consistent data-encoding rules, field/size bounds, and must reject arbitrary PRFs or iteration counts from untrusted sources.
 
-Khi chính sách nâng từ C_old lên C_new:
+When policy upgrades from C_old to C_new:
 
 ```text
 saved = database.get_verifier(user_id)
 params = validate_supported_verifier(saved)
 
-# PHẢI xác minh bằng PRF, salt, iterations, dkLen đã lưu.
+# MUST verify with the stored PRF, salt, iterations, dkLen.
 if not verify_password(password_input, params, saved.hash):
     return generic_login_failure()
 
@@ -352,70 +352,70 @@ if policy.needs_rehash(params):
 continue_mfa_and_establish_session()
 ```
 
-Đây là **mã giả**. Chỉ sau khi mật khẩu đúng mới có thể tính lại verifier với salt và iterations mới; không đổi mỗi trường `iterations` trong database. Thao tác cập nhật có điều kiện tránh ghi đè một lần đổi mật khẩu từ phiên khác. Khi nhiều node đang hoạt động, nên triển khai **khả năng đọc và verify định dạng mới trên mọi node trước**, sau đó mới bật tạo verifier theo cấu hình mới.
+This is **pseudocode**. Only after the password is verified can the verifier be recomputed with a fresh salt and new iterations; never edit just the `iterations` field in the database. Conditional updates prevent overwriting a concurrent password change from another session. When running multiple nodes, deploy **read/verify support for the new format across all nodes first**, then enable creating verifiers under the new config.
 
-Việc tăng iterations **không thể sửa trực tiếp kết quả đã băm** mà không có đầu vào mật khẩu thực. Với tài khoản lâu không đăng nhập, cần chính sách giữ định dạng cũ có kiểm soát hoặc yêu cầu đặt lại mật khẩu qua luồng phục hồi hợp lệ.
+Raising iterations **cannot patch existing hashed values directly** without the actual password input. For accounts that rarely log in, maintain a controlled legacy-format policy or require a password reset via a valid recovery flow.
 
-## 10. Các sai lầm thường gặp khi benchmark PBKDF2
+## 10. Common Mistakes When Benchmarking PBKDF2
 
-| Sai lầm | Vì sao sai? | Cách sửa |
+| Mistake | Why is it wrong? | How to fix |
 | --- | --- | --- |
-| Chạy một phép đo rồi lấy số ms làm chuẩn | Kết quả dễ bị nhiễu khởi tạo, CPU, OS và tải nền | Warm-up, đo nhiều mẫu, báo cáo phân bố |
-| Thay cùng lúc iterations, PRF và `dkLen` | Không phân biệt được nguyên nhân tăng thời gian | Giữ cố định mọi tham số trừ tham số cần khảo sát |
-| Cho rằng 400.000 iterations là “mạnh gấp đôi” 200.000 theo mọi nghĩa | Lượng công việc PRF gần gấp đôi, nhưng không có nghĩa entropy hoặc độ an toàn tổng thể gấp đôi | Tách chi phí per-guess, độ mạnh mật khẩu và threat model |
-| Dùng `time.time()` cho benchmark ngắn | Đồng hồ thời gian thực có thể bị điều chỉnh | Dùng `perf_counter_ns()` hoặc đồng hồ đơn điệu tương đương |
-| Đo latency một luồng rồi suy ra throughput server | Bỏ qua số lõi CPU, tranh chấp, queue và concurrency | Đo tải đồng thời/end-to-end trên hạ tầng thực tế |
-| Suy từ 200 ms CPU ra kẻ tấn công chỉ thử được năm mật khẩu/giây | Kẻ tấn công có thể dùng GPU, nhiều CPU và nhiều thiết bị | Xem CPU benchmark là thông tin vận hành, không phải thông lượng attacker |
-| Benchmark với mật khẩu thật, ghi cả output KDF vào log | Tạo nguy cơ lộ dữ liệu xác thực | Dùng dữ liệu giả, không ghi input/output nhạy cảm |
-| Nhận iterations cực lớn từ verifier mà không kiểm tra | Có thể gây CPU exhaustion khi verify dữ liệu bị sửa | Chỉ chấp nhận cấu hình/giới hạn đã đánh giá và quản lý phiên bản |
-| Thay số iterations trong hash đã lưu để nâng cấp | Không còn xác minh được mật khẩu cũ | Verify theo cost cũ rồi rehash sau khi đúng |
-| Cho rằng salt làm tăng công việc PBKDF2 bằng cách làm mật khẩu mạnh hơn | Salt chống tái sử dụng bảng tính trước, không tăng entropy mật khẩu | Sinh salt riêng, chọn cost phù hợp và khuyến khích mật khẩu khó đoán |
-| Dùng một vòng SHA-256 thay PBKDF2 vì benchmark nhanh | Mất lớp chi phí kiểm tra mật khẩu | Dùng password hasher phù hợp, tối ưu tài nguyên đúng cách |
-| Dùng số liệu p95 của 5–11 mẫu để ký SLO | Mẫu quá ít, không đại diện tải thực | Đo đủ mẫu theo các kịch bản tải được kiểm soát |
+| Running one timing test and taking the ms as truth | Results suffer from startup, CPU, OS, and background noise | Warm up, take many samples, report distribution |
+| Changing iterations, PRF, and `dkLen` at once | Cannot isolate what drove the runtime change | Hold all parameters constant except the one under test |
+| Assuming 400,000 iterations is "twice as strong" as 200,000 in every sense | PRF work roughly doubles, yet overall security or entropy does not double | Separate per-guess cost, password strength, and threat model |
+| Using `time.time()` for short benchmarks | Wall-clock time can jump or drift | Use `perf_counter_ns()` or an equivalent monotonic clock |
+| Measuring single-thread latency and extrapolating server throughput | Ignores CPU cores, contention, queues, and concurrency | Measure concurrent/end-to-end load on real infrastructure |
+| Inferring from 200 ms CPU that attackers can only try five passwords/second | Attackers can use GPUs, multiple CPUs, and clusters | Treat CPU benchmarks as operational data, not attacker throughput |
+| Benchmarking with real passwords and logging KDF outputs | Creates credential exposure risk | Use synthetic data; never log sensitive inputs/outputs |
+| Accepting huge iterations from verifiers without checks | Can trigger CPU exhaustion if a tampered record is verified | Accept only evaluated configs/bounds with version control |
+| Editing iterations on stored hashes to upgrade | Can no longer verify old passwords | Verify at old cost, then rehash upon success |
+| Assuming salts increase PBKDF2 work by strengthening passwords | Salts block precomputation reuse, adding zero password entropy | Use unique salts, tune cost, and promote hard-to-guess passwords |
+| Picking single-round SHA-256 over PBKDF2 because it benchmarks faster | Eliminates password-checking cost defense | Use a proper password hasher and size resources properly |
+| Signing off SLOs using p95 from 5–11 samples | Sample size too small to represent real load | Collect sufficient samples under controlled load scenarios |
 
-## 11. Tình huống áp dụng
+## 11. Applied Scenarios
 
-**Tình huống A — So sánh 200.000 và 400.000 iterations.** Hai cấu hình cùng HMAC-SHA-256, `dkLen=32`, cùng password/salt và môi trường. Kỳ vọng lượng công việc cốt lõi của cấu hình sau gần **2×**. Vẫn phải đo latency; **không suy ra** sức chống đoán tăng gấp đôi trong mọi mô hình phần cứng.
+**Scenario A — Comparing 200,000 and 400,000 iterations.** Both configs use HMAC-SHA-256, `dkLen=32`, identical password/salt, and identical environment. Expect core work of the second config to be roughly **2x**. Still measure latency; **do not conclude** guessing resistance doubles across every hardware model.
 
-**Tình huống B — Hai đội đo kết quả khác nhau.** Đội A dùng HMAC-SHA-256, `dkLen=32`; đội B dùng HMAC-SHA-512, `dkLen=64` và máy khác. Không nên so sánh thẳng số ms vì đã thay nhiều yếu tố. Cần thống nhất PRF, độ dài kết quả, phần cứng và cách benchmark trước khi kết luận.
+**Scenario B — Two teams get different measurements.** Team A uses HMAC-SHA-256, `dkLen=32`; Team B uses HMAC-SHA-512, `dkLen=64` on a different machine. Do not compare millisecond figures directly since multiple variables changed. Standardize PRF, output length, hardware, and benchmark methodology before drawing conclusions.
 
-**Tình huống C — Môi trường staging cho kết quả 150 ms nhưng production login chậm.** PBKDF2 ở staging chạy khi CPU rảnh; production có nhiều request và CPU bị throttling. Hướng giải quyết là đo p95/p99 end-to-end, CPU, worker, queue và tải đồng thời, không chỉ tối ưu giá trị median của KDF.
+**Scenario C — Staging shows 150 ms, yet production login is slow.** PBKDF2 in staging ran on an idle CPU; production handles heavy traffic and experiences CPU throttling. Fix by measuring end-to-end p95/p99, CPU, workers, queues, and concurrent load rather than optimizing only median KDF runtime.
 
-**Tình huống D — Muốn đổi iterations trực tiếp trong DB.** Điều này làm verifier không khớp với mật khẩu gốc. Cần xác minh bằng tham số cũ, rồi rehash bằng salt và cost mới khi mật khẩu đúng.
+**Scenario D — Wanting to change iterations directly in the DB.** Doing so breaks verifier matching against original passwords. Verify using stored parameters, then rehash with a fresh salt and new cost once the password matches.
 
-**Tình huống E — Đã có CAPTCHA nên chọn iterations rất thấp.** CAPTCHA/rate limiting chỉ giảm một phần tấn công online; với DB bị sao chép, đối tượng vẫn thử đoán ngoại tuyến. Cần giữ PBKDF2 hoặc password hasher chuyên dụng với cost phù hợp.
+**Scenario E — Setting very low iterations because CAPTCHA exists.** CAPTCHA/rate limiting only partially mitigate online attacks; given a copied DB, attackers guess offline. Keep PBKDF2 or a dedicated password hasher with an appropriate cost.
 
-**Tình huống F — Tổ chức muốn chuyển sang Argon2id.** Đầu tiên triển khai khả năng verify cả PBKDF2 cũ lẫn Argon2id mới trên mọi node. Khi người dùng đăng nhập đúng bằng PBKDF2, tạo verifier Argon2id theo policy mới; không coi các tham số time/memory của Argon2id tương đương trực tiếp với PBKDF2 iterations.
+**Scenario F — Migrating to Argon2id.** First deploy verification support for both old PBKDF2 and new Argon2id across all nodes. When a user logs in validly with PBKDF2, create an Argon2id verifier under the new policy; never equate Argon2id time/memory parameters directly with PBKDF2 iterations.
 
-## 12. Bảng kiểm trước khi chốt benchmark
+## 12. Pre-Signoff Benchmark Checklist
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required evidence |
 | --- | --- |
-| PRF có được cố định và ghi rõ không? | Có tên HMAC cụ thể và phiên bản thư viện |
-| `dkLen` có giống nhau giữa các cấu hình đang so sánh không? | Có; hiểu số khối đầu ra nếu thay đổi độ dài |
-| Salt, mật khẩu mẫu có được giữ nhất quán khi so iterations không? | Có, chỉ trong lab; production vẫn sinh salt mới mỗi verifier |
-| Có sử dụng đồng hồ đơn điệu và warm-up không? | Có, nhiều mẫu và thống kê rõ ràng |
-| Có phân biệt latency derive, verify và API login không? | Báo cáo từng mức, không trộn thời gian |
-| Có ghi môi trường thực thi và tải nền không? | CPU/vCPU, OS, Python/OpenSSL, giới hạn container |
-| Có đo throughput và tải đồng thời không? | p95/p99, CPU, queue, timeout, giới hạn worker |
-| Có đánh giá tấn công offline riêng không? | Không dùng ms CPU làm tốc độ crack GPU |
-| Có giới hạn các tham số từ verifier không? | Validate PRF, iterations, salt/hash length và phiên bản |
-| Có lưu salt, PRF, iterations và hash để rehash an toàn không? | Metadata đầy đủ theo từng tài khoản |
-| Có áp dụng rate limiting, MFA và kiểm tra mật khẩu dễ đoán không? | Bảo vệ online và giảm khả năng chiếm tài khoản |
-| Có ghi rõ tham số nào là LAB, tham số nào là policy chính thức không? | Tránh đưa ví dụ học tập vào production mà không đánh giá |
+| Is the PRF fixed and explicitly recorded? | Exact HMAC name and library version |
+| Is `dkLen` identical across compared configs? | Yes; block counts understood if output length changes |
+| Are salt and sample password held steady when comparing iterations? | Yes, in lab only; production still generates a fresh salt per verifier |
+| Are a monotonic clock and warm-up used? | Yes, multiple samples with clear statistics |
+| Are derive, verify, and login API latencies distinguished? | Reported at each layer without conflating timings |
+| Are execution environment and background load recorded? | CPU/vCPU, OS, Python/OpenSSL, container limits |
+| Are throughput and concurrent load measured? | p95/p99, CPU, queues, timeouts, worker bounds |
+| Is offline attack risk evaluated separately? | Not treating server CPU ms as GPU crack speed |
+| Are parameters read from verifiers bounded? | Validation of PRF, iterations, salt/hash lengths, and version |
+| Are salt, PRF, iterations, and hash saved for safe rehashing? | Complete metadata per account |
+| Are rate limiting, MFA, and guessable-password checks applied? | Online defenses and account-takeover reduction |
+| Is it clear which parameters are LAB vs. official policy? | Prevents unvetted educational numbers from entering production |
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-- **Benchmark PBKDF2 phải cố định PRF, salt, mật khẩu mẫu và `dkLen` khi khảo sát iterations.** Số vòng tăng thường làm lượng công việc cốt lõi tăng gần tuyến tính, không làm tăng entropy của mật khẩu.
-- **Đo nhiều lần và báo cáo phân bố**, không chỉ một số ms. Phải phân biệt derive, verify, tải đồng thời và latency của toàn bộ API đăng nhập.
-- **PBKDF2 chủ yếu tăng chi phí tính toán**, khác Argon2id/scrypt có cấu hình bộ nhớ lớn. Không quy đổi iterations sang cost bcrypt hay tham số memory-hard bằng một hằng số cố định.
-- **Benchmark máy chủ không dự đoán trực tiếp tốc độ dò trên GPU/ASIC.** Xét threat model offline, phần cứng, mật khẩu do người dùng lựa chọn và ngân sách của đối tượng tấn công.
-- **Salt và metadata phải được lưu cùng verifier.** Khi nâng cost, verify theo tham số cũ trước rồi rehash từ mật khẩu đã được xác minh bằng salt mới.
-- **Vận hành an toàn cần giới hạn và quan sát tài nguyên.** Rate limiting, worker/queue limit, MFA, phân quyền dữ liệu và giám sát tải là lớp bổ sung quan trọng.
+- **PBKDF2 benchmarks must hold PRF, salt, sample password, and `dkLen` fixed when testing iterations.** Higher rounds usually raise core compute work nearly linearly without increasing password entropy.
+- **Measure multiple runs and report distributions**, never a single millisecond figure. Distinguish derive, verify, concurrent load, and full login API latency.
+- **PBKDF2 primarily raises computational cost**, unlike Argon2id/scrypt with large memory configurations. Never convert iterations to bcrypt cost or memory-hard parameters via a fixed multiplier.
+- **Server benchmarks do not directly predict GPU/ASIC guessing rates.** Account for offline threat models, hardware, user-chosen password quality, and attacker budgets.
+- **Salt and metadata must be stored alongside the verifier.** When raising cost, verify with stored parameters first, then rehash from the verified password using a new salt.
+- **Safe operation requires resource bounds and observability.** Rate limiting, worker/queue caps, MFA, data access controls, and load monitoring serve as critical complementary layers.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 8018 — PKCS #5: Password-Based Cryptography Specification Version 2.1](https://www.rfc-editor.org/rfc/rfc8018): cấu trúc PBKDF2, PRF, salt, số vòng lặp và độ dài khóa dẫn xuất.
-- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): lựa chọn PBKDF2/Argon2id/scrypt/bcrypt, work factor, salt và nâng cấp hash.
-- [Python — hashlib.pbkdf2_hmac](https://docs.python.org/3/library/hashlib.html#hashlib.pbkdf2_hmac): API PBKDF2-HMAC và các tham số `hash_name, password, salt, iterations, dklen`.
-- [NIST SP 800-63B — Authentication and Lifecycle Management](https://pages.nist.gov/800-63-4/sp800-63b/): yêu cầu lưu password verifier và bảo vệ xác thực.
+- [RFC 8018 — PKCS #5: Password-Based Cryptography Specification Version 2.1](https://www.rfc-editor.org/rfc/rfc8018): PBKDF2 construction, PRF, salt, iteration count, and derived key length.
+- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): selecting PBKDF2/Argon2id/scrypt/bcrypt, work factors, salts, and hash upgrades.
+- [Python — hashlib.pbkdf2_hmac](https://docs.python.org/3/library/hashlib.html#hashlib.pbkdf2_hmac): PBKDF2-HMAC API and parameters `hash_name, password, salt, iterations, dklen`.
+- [NIST SP 800-63B — Authentication and Lifecycle Management](https://pages.nist.gov/800-63-4/sp800-63b/): requirements for storing password verifiers and protecting authentication.

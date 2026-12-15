@@ -1,72 +1,72 @@
-# Disable vulnerable feature
+# Disable Vulnerable Feature
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích **disable vulnerable feature** là biện pháp **containment** trong incident response khi một tính năng có nguy cơ injection, khác với việc vá lỗ hổng tận gốc hoặc xóa bằng chứng.
-- Quyết định khi nào cần **tạm dừng toàn bộ tính năng**, khi nào có thể cô lập một operation/sink/tenant, và khi nào cần chặn ở nhiều tầng đồng thời.
-- Thiết kế **kill switch/feature flag an toàn**, trạng thái deny-by-default khi nghi ngờ, với kiểm soát quyền thay đổi cấu hình và khả năng triển khai nhanh trên nhiều instances/regions.
-- Xác định mọi đường vào đến vulnerable sink: HTTP, GraphQL, gRPC, queue, cron, admin endpoint, bulk job, webhook, CLI, tool executor, fallback và cached/retried requests.
-- Xử lý rủi ro SQL/NoSQL, OS command, LDAP/XPath, server-side template, XSS/HTML, file/path, deserialization và prompt injection trong bối cảnh cô lập tính năng.
-- Phân biệt chặn UI, chặn gateway/WAF và **thực sự ngăn interpreter/privileged operation ở phía server**; hiểu giới hạn của từng lớp.
-- Xây tiêu chí **không thực thi**, **không gây side effect ngoài quyền**, **không làm lộ dữ liệu**, **không nhận tác vụ mới** và **có kiểm soát tác vụ đang chạy**.
-- Viết response contract, pseudocode và test cho kill switch; đánh giá queue, caches, sessions, connection pools, in-flight work, rollback và integrity của trạng thái.
-- Phối hợp incident commander, service owner, security, SRE, support và legal/privacy theo playbook; bảo toàn telemetry/evidence cần thiết mà không sao chép secrets hoặc payload nguy hiểm.
-- Lập runbook cô lập–xác minh–quan sát–sửa gốc–mở lại bằng các điều kiện chấp nhận và owner rõ ràng, có kiểm thử hồi quy chống injection.
+- Explain **disable vulnerable feature** as a **containment** measure in incident response when a feature carries injection risk, distinct from fixing the root vulnerability or deleting evidence.
+- Decide when to **temporarily pause an entire feature**, when an operation/sink/tenant can be isolated, and when blocking is needed across multiple layers simultaneously.
+- Design a **safe kill switch/feature flag** with deny-by-default semantics when uncertain, configuration change authorization, and rapid rollout across instances/regions.
+- Identify all entry paths to a vulnerable sink: HTTP, GraphQL, gRPC, queues, cron, admin endpoints, bulk jobs, webhooks, CLI, tool executors, fallbacks, and cached/retried requests.
+- Address SQL/NoSQL, OS command, LDAP/XPath, server-side template, XSS/HTML, file/path, deserialization, and prompt injection risks when disabling features.
+- Distinguish UI blocking, gateway/WAF blocking, and **actually preventing the interpreter/privileged operation server-side**; understand each layer's limits.
+- Establish criteria for **no execution**, **no unauthorized side effects**, **no data leaks**, **no new task intake**, and **control over in-flight tasks**.
+- Write response contracts, pseudocode, and tests for kill switches; evaluate queues, caches, sessions, connection pools, in-flight work, rollback, and state integrity.
+- Coordinate incident commander, service owner, security, SRE, support, and legal/privacy per playbook; preserve necessary telemetry/evidence without copying secrets or dangerous payloads.
+- Build a contain–verify–observe–remediate–reopen runbook with clear acceptance criteria, owners, and anti-injection regression tests.
 
-Bài thuộc chương **Incident response** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module tìm hiểu lỗ hổng injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi; phạm vi bao gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS, prompt injection và phòng vệ bằng tham số hóa, output encoding, kiểm thử theo ngữ cảnh. Chủ đề này tập trung vào **vô hiệu hóa tính năng dễ bị tấn công để hạn chế tác động trong thời gian ứng phó**, không phải hướng dẫn khai thác. `SPECIAL_NOTE` được cung cấp rỗng, không có yêu cầu bổ sung.
+This lesson belongs to the **Incident response** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module explores injection vulnerabilities where untrusted data is interpreted as commands, queries, or executable syntax; its scope covers SQL/NoSQL, OS command, LDAP, XPath, template, XSS, prompt injection, and defenses via parameterization, output encoding, and context-aware testing. This topic focuses on **disabling vulnerable features to limit impact during response**, not exploitation instructions. `SPECIAL_NOTE` is provided empty, with no additional requirements.
 
-## 1. Disable vulnerable feature là gì?
+## 1. What Is Disable Vulnerable Feature?
 
-**Disable vulnerable feature** nghĩa là đặt một tính năng, một nhóm operations hoặc một capability vào trạng thái **không thể được thực thi** qua các đường đã nhận diện, khi chưa đủ tin tưởng vào độ an toàn của chúng.
+**Disable vulnerable feature** means placing a feature, group of operations, or capability into a state where it **cannot be executed** through identified paths when there is insufficient confidence in its safety.
 
-Ví dụ ứng dụng có tính năng *xem trước mẫu báo cáo* nhận template do user tải lên. Sau một tín hiệu về server-side template injection (SSTI), đội ứng phó có thể **tạm tắt template compilation/upload/preview** cho đến khi đường `data → template source` được sửa và xác minh.
+For example, an application has a *report template preview* feature accepting user-uploaded templates. Following a server-side template injection (SSTI) signal, the response team can **temporarily disable template compilation/upload/preview** until the `data → template source` path is fixed and verified.
 
-Điểm khác biệt:
+Key distinctions:
 
-- **Containment:** giảm cơ hội lỗ hổng tiếp tục bị sử dụng.
-- **Eradication/remediation:** sửa nguyên nhân như data/syntax separation, authorization, parser config, least privilege.
-- **Recovery:** mở lại dịch vụ đã được kiểm tra, dưới giám sát thích hợp.
-- **Post-incident learning:** rà soát vì sao tín hiệu, kill switch hoặc regression suite trước đó chưa đủ.
+- **Containment:** reduces the opportunity for the vulnerability to continue being exploited.
+- **Eradication/remediation:** fixes root causes such as data/syntax separation, authorization, parser configuration, and least privilege.
+- **Recovery:** reopens the verified service under appropriate monitoring.
+- **Post-incident learning:** reviews why prior signals, kill switches, or regression suites were insufficient.
 
-Đánh dấu UI “đang bảo trì” mà backend vẫn xử lý request **không phải vô hiệu hóa thành công**.
+Marking the UI as "under maintenance" while the backend still processes requests **is not successful disabling**.
 
-## 2. Vì sao tạm dừng có thể khẩn cấp dù chưa có bản vá?
+## 2. Why Can Pausing Be Urgent Even Without a Patch?
 
-Một exploit path đôi khi chưa được hiểu đầy đủ:
+An exploit path is sometimes not fully understood yet:
 
 ~~~text
 Untrusted input
   → transport parser
   → dynamic SQL / command / template / tool call
   → privileged interpreter
-  → data access hoặc side effect
+  → data access or side effect
 ~~~
 
-Trong khi điều tra, tiếp tục nhận traffic có thể khiến dữ liệu bị lộ, trạng thái bị sửa, hàng đợi tích lũy tác vụ nguy hiểm hoặc resource costs tăng. Một bản sửa nóng chưa được test cũng có rủi ro tạo lỗ hổng mới.
+During investigation, continuing to accept traffic can expose data, alter state, accumulate dangerous jobs in queues, or spike resource costs. An untested hotfix also risks introducing new vulnerabilities.
 
-**Tắt đúng capability tại ranh giới thực thi** thường là hành động đảo ngược được và giảm exposure nhanh hơn chờ hoàn tất refactor. Nhưng quyết định phải cân nhắc tác động nghiệp vụ, nhất là hệ thống thiết yếu: dừng toàn bộ payment pipeline hoặc luồng khẩn cấp mà không có phương án thay thế có thể tạo nguy cơ riêng.
+**Disabling the right capability at the execution boundary** is usually reversible and reduces exposure faster than waiting for a complete refactor. However, the decision must weigh business impact, especially for critical systems: halting an entire payment pipeline or emergency flow without an alternative can create its own risks.
 
-Không dùng “feature bị tắt” làm lý do bỏ qua **điều tra các hành động đã diễn ra trước đó**.
+Do not use "the feature is disabled" as an excuse to skip **investigating actions that occurred earlier**.
 
-## 3. Những tình huống nên cân nhắc disable
+## 3. Situations Where Disabling Should Be Considered
 
-| Tín hiệu / tình huống | Câu hỏi cần quyết định | Hướng cô lập có thể phù hợp |
+| Signal / situation | Question to decide | Potentially suitable containment |
 | --- | --- | --- |
-| Nghi có SQL/NoSQL injection ở bộ lọc tùy biến | Có đường gọi raw query không? | Tắt custom query/filter, giữ fixed queries |
-| OS command injection trong export/converter | Có job/worker đang gọi executable không? | Tắt export/conversion operation và xử lý queue |
-| SSTI từ user-authored templates | Source có do user kiểm soát không? | Tắt upload/compile/preview tùy biến |
-| XSS trong rich-text preview | Nội dung có được phục vụ cho người dùng khác không? | Tắt raw HTML preview; dùng text-only |
-| LDAP/XPath filter injection | Có dynamic filter endpoint không? | Chỉ cho tìm kiếm theo fixed/typed criteria |
-| Prompt injection dẫn đến tool misuse | Model có quyền ghi/gửi/xóa gì? | Tắt write tools, chuyển read-only |
-| Parser/deserializer đang có advisory nghiêm trọng | Input không tin cậy có tới parser không? | Tắt import/parse/file-processing feature |
-| Chưa xác định chính xác endpoint bị ảnh hưởng | Các đường dùng chung cùng sink? | Cô lập shared component hoặc service |
-| Có dấu hiệu đang bị khai thác | Kill switch có phủ mọi đường vào không? | Chặn ngay ở server, thu hẹp credentials/egress |
+| Suspected SQL/NoSQL injection in custom filter | Is there a raw query call path? | Disable custom query/filter; keep fixed queries |
+| OS command injection in export/converter | Are jobs/workers invoking an executable? | Disable export/conversion operation and handle queue |
+| SSTI from user-authored templates | Is source user-controlled? | Disable custom upload/compile/preview |
+| XSS in rich-text preview | Is content served to other users? | Disable raw HTML preview; use text-only |
+| LDAP/XPath filter injection | Is there a dynamic filter endpoint? | Allow search only by fixed/typed criteria |
+| Prompt injection leading to tool misuse | What write/send/delete privileges does the model have? | Disable write tools; switch to read-only |
+| Parser/deserializer with critical advisory | Does untrusted input reach the parser? | Disable import/parse/file-processing feature |
+| Exact affected endpoint not yet identified | Do paths share the same sink? | Isolate shared component or service |
+| Signs of active exploitation | Does the kill switch cover all entry paths? | Block immediately on server; narrow credentials/egress |
 
-Bảng trên là **hướng xử lý theo threat model**, không phải playbook tự động có thể áp cho mọi hệ thống. Ưu tiên dựa trên tính reachable, privilege, blast radius và bằng chứng đã xác minh.
+This table is a **threat-model-guided approach**, not an automated playbook applicable to every system. Prioritize based on reachability, privilege, blast radius, and verified evidence.
 
-## 4. Nguyên tắc “chặn càng sát sink càng tốt, nhưng không chỉ một điểm”
+## 4. Principle: "Block as Close to the Sink as Possible, But Not at Only One Point"
 
 ~~~mermaid
 flowchart TD
@@ -83,19 +83,19 @@ flowchart TD
   POLICY -. "Disabled means do not call sink" .-> EFFECT
 ~~~
 
-**Defense in depth có thể gồm nhiều điểm:**
+**Defense in depth may involve multiple points:**
 
-- Gateway chặn thêm traffic mới từ bên ngoài.
-- API handler kiểm feature flag ngay trước khi thực hiện operation.
-- Shared service/adapter kiểm policy để cả internal clients không bypass.
-- Workers, scheduled jobs và tool executor không chạy tác vụ bị cấm.
-- Credentials, network egress hoặc DB grants có thể được thu hẹp khi rủi ro cao.
+- Gateway blocks new external traffic early.
+- API handler checks the feature flag right before executing the operation.
+- Shared service/adapter enforces policy so internal clients cannot bypass.
+- Workers, scheduled jobs, and tool executors do not run prohibited tasks.
+- Credentials, network egress, or DB grants can be narrowed when risk is high.
 
-**Đường thực thi đáng tin phải có khả năng tự từ chối**, không trông chờ browser UI hoặc WAF duy nhất. Khi chính sách giữa các tầng khác nhau, chọn **hành vi bảo thủ** cho capability nguy hiểm trong phạm vi đã xác định.
+**A reliable execution path must be able to refuse on its own**, rather than relying solely on the browser UI or WAF. When policies across layers differ, choose **conservative behavior** for the dangerous capability within the defined scope.
 
-## 5. Mức cô lập: toàn feature, từng operation hay từng capability
+## 5. Isolation Granularity: Whole Feature, Single Operation, or Capability
 
-Một “feature” thường gồm nhiều thao tác:
+A "feature" often comprises multiple operations:
 
 ~~~text
 Custom report:
@@ -108,35 +108,35 @@ Custom report:
   SHARE_REPORT
 ~~~
 
-Nếu lỗi chỉ nằm ở `COMPILE_TEMPLATE` do user điều khiển, có thể giữ `LIST_APPROVED_TEMPLATES` và xem báo cáo đã tạo bằng renderer khác. Nhưng nếu không chắc shared render path, tắt rộng hơn cho đến khi có bằng chứng.
+If the flaw lies only in user-controlled `COMPILE_TEMPLATE`, you may keep `LIST_APPROVED_TEMPLATES` and view already generated reports using a different renderer. However, if a shared render path is uncertain, disable more broadly until evidence is clear.
 
-Các cấp khả dụng:
+Available levels:
 
-1. **Disable toàn dịch vụ:** khi không xác định được phạm vi an toàn.
-2. **Disable feature:** mọi đường của chức năng rủi ro bị chặn.
-3. **Disable operation:** ví dụ `TEMPLATE_PREVIEW` nhưng giữ read-only list.
-4. **Disable capability:** cấm gọi raw query, shell, remote fetch hoặc tool write trong shared adapter.
-5. **Disable cho nhóm principal/tenant cụ thể:** chỉ khi đã chứng minh không có đường vòng và không bỏ sót tenants khác.
-6. **Read-only / degraded mode:** giữ xem dữ liệu đã có nhưng không biên dịch/chạy source mới.
+1. **Disable whole service:** when safe scope cannot be determined.
+2. **Disable feature:** all paths of the risky functionality are blocked.
+3. **Disable operation:** e.g., `TEMPLATE_PREVIEW` while keeping the read-only list.
+4. **Disable capability:** forbid raw queries, shell, remote fetch, or tool writes inside shared adapters.
+5. **Disable for a specific principal/tenant group:** only when proven there are no bypasses and other tenants are unaffected.
+6. **Read-only / degraded mode:** allow viewing existing data without compiling/running new sources.
 
-Mức càng hẹp thì ít gián đoạn hơn nhưng **đòi hỏi khả năng xác định phạm vi và kiểm thử tốt hơn**. Trong tình huống chưa có dữ liệu, đừng tự tin tắt riêng một nút UI rồi kết luận contained.
+Narrower scopes cause less disruption but **require better scoping and testing capability**. When lacking data, do not confidently turn off just one UI button and declare it contained.
 
-## 6. Quyết định ban đầu dựa trên rủi ro, không chờ chứng minh exploit hoàn chỉnh
+## 6. Initial Decisions Based on Risk, Without Waiting for a Full Exploit Proof
 
-Một nhóm phản ứng nên thu thập:
+A response team should gather:
 
-- Tính năng và entrypoints bị nghi ngờ.
-- Kiểu interpreter liên quan và quyền runtime.
-- Dữ liệu/tenants/users có thể bị ảnh hưởng.
-- Bằng chứng có thể tái hiện **trong môi trường được phép**, không thử nguy hiểm trên production.
-- Mức độ bất định: đã xác minh code path, đang nghi vấn hay chỉ advisory.
-- Độ sẵn sàng của kill switch, fallback và thời gian kiểm chứng.
-- Tác động khi dừng tính năng và quy trình thay thế thủ công.
-- Owner có quyền phê duyệt quyết định emergency change.
+- Suspected feature and entrypoints.
+- Involved interpreter type and runtime privileges.
+- Potentially affected data/tenants/users.
+- Evidence reproducible **in an authorized environment**, without dangerous production testing.
+- Degree of uncertainty: verified code path, suspected, or advisory only.
+- Readiness of kill switches, fallbacks, and verification time.
+- Impact of stopping the feature and manual alternative workflows.
+- Owner authorized to approve emergency changes.
 
-Không cần chờ có bằng chứng dữ liệu đã bị lấy đi mới được tắt một đường injection reachable. Ngược lại, mỗi quyết định nên được ghi thành **giả thuyết và dữ kiện**, tránh khẳng định compromise khi chưa có evidence.
+You do not need proof that data was already exfiltrated to turn off a reachable injection path. Conversely, every decision should be recorded as **hypotheses and facts**, avoiding claims of compromise without evidence.
 
-## 7. Khung thời gian ứng phó từ phát hiện đến mở lại
+## 7. Response Timeline From Detection to Reopen
 
 ~~~mermaid
 flowchart LR
@@ -149,30 +149,30 @@ flowchart LR
   R --> M["Monitor + post-incident review"]
 ~~~
 
-Các bước **có thể chồng lấn**. Bảo toàn log/snapshot cần bắt đầu sớm; không chờ tắt xong mới nghĩ đến evidence. Khi nghi secrets đã lộ, credential rotation hoặc revoke có thể cần diễn ra song song với containment.
+Steps **can overlap**. Log/snapshot preservation must start early; do not wait until disabling finishes to think about evidence. When secret exposure is suspected, credential rotation or revocation may need to run in parallel with containment.
 
-Một timeline có giá trị nên ghi **thời điểm tuyệt đối có timezone, người thực hiện, cấu hình trước/sau, scope và kết quả xác minh**. Đừng chỉ ghi “đã tắt chiều nay”; dữ kiện cần phục vụ truy vết các requests có thể đã chạy trong khoảng chuyển trạng thái.
+A useful timeline records **absolute timestamps with timezone, actor, before/after configuration, scope, and verification results**. Do not merely write "disabled this afternoon"; facts must support tracing requests that may have run during state transitions.
 
-## 8. Điều kiện thành công: “không thực thi” phải quan sát được
+## 8. Success Criteria: "No Execution" Must Be Observable
 
-Một feature có thể bị báo `disabled` trong control plane nhưng vẫn có requests đã được nhận ở worker, cache đang chứa output hoặc function phụ chưa kiểm flag.
+A feature may show `disabled` in the control plane while requests already accepted sit in workers, caches hold output, or secondary functions omit the flag check.
 
-Định nghĩa **acceptance criteria**:
+Define **acceptance criteria**:
 
-- New requests đến operation bị tắt nhận response có contract rõ, **không tới interpreter**.
-- Internal callers, scheduled jobs, queue consumers và tool executor không có bypass.
-- Không có DB mutation/FS write/email/network request mới do operation bị tắt.
-- In-flight jobs được xử lý theo policy: drain an toàn, cancel hoặc quarantine; không âm thầm tiếp tục.
-- Cả instances, regions, tenants và deployments bị ảnh hưởng cùng trạng thái cần thiết.
-- UI và API phản ánh feature unavailable, không khiến client retry vô hạn.
-- Audit có `featureCode`, `decision`, `configVersion`, `requestId` an toàn.
-- Public errors không rò query, stack, secrets hoặc payload đã bị từ chối.
+- New requests to the disabled operation receive a response with a clear contract, **without reaching the interpreter**.
+- Internal callers, scheduled jobs, queue consumers, and tool executors have no bypasses.
+- No new DB mutations/FS writes/emails/network requests from the disabled operation.
+- In-flight jobs are handled per policy: safely drained, cancelled, or quarantined; never silently continued.
+- All affected instances, regions, tenants, and deployments share the required state.
+- UI and API reflect feature unavailability without causing infinite client retries.
+- Audit records safe `featureCode`, `decision`, `configVersion`, `requestId`.
+- Public errors do not leak queries, stacks, secrets, or rejected payloads.
 
-**Một `403` hoặc `503` trên một request thử nghiệm chưa đủ chứng minh containment.** Cần xác minh cả đường backend và side effects.
+**A `403` or `503` on a test request is not enough to prove containment.** Both backend paths and side effects must be verified.
 
-## 9. Thiết kế kill switch với ngữ nghĩa deny-by-default
+## 9. Designing a Kill Switch With Deny-by-Default Semantics
 
-Một policy tối giản:
+A minimal policy:
 
 ~~~text
 Feature: USER_TEMPLATE_PREVIEW
@@ -189,70 +189,70 @@ Behavior:
   - record safe decision event
 ~~~
 
-Trong hệ thống có feature flags, trạng thái `OFF` nên có **ý nghĩa thực thi rõ**: không gửi request xuống vulnerable interpreter. Không nên chỉ ẩn một nút hoặc bỏ qua kết quả trả về sau khi sink đã chạy.
+In systems with feature flags, the `OFF` state must have **clear execution semantics**: do not pass requests down to the vulnerable interpreter. Do not merely hide a button or discard results after the sink already ran.
 
-Nếu nguồn cấu hình unavailable/stale, **không tự động bật lại capability nguy hiểm**. Thiết kế fallback theo mức độ rủi ro: với đường rủi ro cao, fail closed; với dịch vụ thiết yếu, cần runbook degradation thích hợp và owner quyết định. Mọi trạng thái UNKNOWN phải được phân biệt khỏi ENABLED.
+If the configuration source is unavailable/stale, **do not automatically re-enable dangerous capabilities**. Design fallbacks according to risk: fail closed on high-risk paths; for critical services, use an appropriate degradation runbook and owner decision. Every UNKNOWN state must be distinguished from ENABLED.
 
-## 10. Kill switch không được do client hoặc tài liệu tùy ý quyết định
+## 10. Kill Switches Must Not Be Decided by Clients or Arbitrary Documents
 
-Tuyệt đối tránh:
+Strictly avoid:
 
 ~~~js
-// KHÔNG AN TOÀN: người gọi có thể ép bật qua request.
+// UNSAFE: caller can force-enable via request.
 const enabled = req.body.featureEnabled ?? true;
 if (enabled) await vulnerableRenderer.render(req.body.template);
 ~~~
 
-Cấu hình phải đến từ **control plane được xác thực**, không phải raw request, session cookie, query param hoặc LLM/tool output. Đường thay đổi phải có:
+Configuration must come from an **authenticated control plane**, not raw requests, session cookies, query params, or LLM/tool outputs. The modification path must include:
 
-- RBAC/ABAC cho người vận hành; phân biệt quyền xem và quyền bật lại.
-- Audit thay đổi flag: actor, reason, time, scope, before/after.
-- Version/ETag hoặc concurrency control để tránh ghi đè emergency state.
-- Có thể require approval hai người cho re-enable rủi ro cao, theo policy.
-- Secrets/credentials của flag service được quản lý riêng.
-- Tránh lộ API key của control plane trong frontend bundles và logs.
-- Bảo vệ integrity của config/cached state khi service restart.
+- RBAC/ABAC for operators; separating view rights from re-enable rights.
+- Flag change audit: actor, reason, time, scope, before/after.
+- Version/ETag or concurrency control to prevent overwriting emergency state.
+- Possibly two-person approval for high-risk re-enablement, per policy.
+- Separate management for flag service secrets/credentials.
+- Avoiding control-plane API keys leaking into frontend bundles and logs.
+- Protecting integrity of config/cached state across service restarts.
 
-Bật lại bằng một cú click ngoài quy trình có thể mở lại đường injection chưa vá. **Re-enable thường cần chính sách chặt hơn disable**.
+Re-enabling with one unreviewed click can reopen an unpatched injection path. **Re-enablement usually requires a stricter policy than disabling.**
 
-## 11. Phân biệt kill switch ở ingress và ở adapter
+## 11. Distinguishing Ingress Kill Switches From Adapter Kill Switches
 
-| Điểm kiểm | Thế mạnh | Giới hạn |
+| Control point | Strengths | Limitations |
 | --- | --- | --- |
-| UI feature flag | Giảm người dùng thử thao tác, thông báo trạng thái | Không chặn direct API call |
-| API gateway route policy | Chặn một nhóm endpoints từ ngoài | Có thể bỏ internal jobs/alternate routes |
-| WAF rule | Có thể chặn thêm patterns/traffic sớm | Không sửa interpreter và có bypass/false positives |
-| Application handler | Kiểm đúng business operation | Có thể bỏ đường background/shared adapter |
-| Domain service/capability adapter | Chặn trước điểm thực thi dùng chung | Cần xác định mọi callers |
-| Queue consumer/worker | Dừng tasks bất đồng bộ | Messages đang chạy/in-flight còn lại |
-| Database/IAM/network privilege | Thu hẹp tác động kể cả khi code path lỗi | Có thể ảnh hưởng các features khác |
-| CDN/cache | Kiểm phục vụ artifacts có hại đã lưu | Không tự ngăn backend execution |
+| UI feature flag | Reduces user attempts; communicates status | Does not block direct API calls |
+| API gateway route policy | Blocks a group of endpoints externally | May miss internal jobs/alternate routes |
+| WAF rule | Can block extra patterns/traffic early | Does not fix interpreter; has bypasses/false positives |
+| Application handler | Checks exact business operation | May miss background/shared adapter paths |
+| Domain service/capability adapter | Blocks right before shared execution point | Requires identifying all callers |
+| Queue consumer/worker | Stops asynchronous tasks | Running/in-flight messages remain |
+| Database/IAM/network privilege | Narrows impact even if code path fails | May affect other features |
+| CDN/cache | Controls serving of stored harmful artifacts | Does not prevent backend execution |
 
-Phối hợp các tầng theo **threat model**, không chỉ chọn vị trí dễ chỉnh nhất. Khi một layer báo disabled nhưng layer khác vẫn gọi sink, trạng thái “đã xử lý” chưa có căn cứ.
+Coordinate layers according to the **threat model**, not just picking the easiest place to edit. When one layer reports disabled while another still calls the sink, a "handled" status is unfounded.
 
-## 12. Trách nhiệm và quyền quyết định khi incident đang diễn ra
+## 12. Responsibilities and Decision Authority During an Ongoing Incident
 
-Một RACI giản lược:
+A simplified RACI:
 
-| Vai trò | Việc phải quyết định/chứng minh |
+| Role | What must be decided/proven |
 | --- | --- |
-| Incident commander | Phạm vi containment, mức gián đoạn, tiến độ và quyết định phối hợp |
-| Service owner | Operation graph, kill switch behavior, các đường vào và compatibility |
+| Incident commander | Containment scope, disruption level, schedule, and coordination decisions |
+| Service owner | Operation graph, kill switch behavior, entry paths, and compatibility |
 | Security responder | Threat model, impact, preservation, abuse indicators, validation |
 | SRE/Platform | Rollout, flag propagation, queues, instances, regions, monitoring |
-| Data/DB owner | DB grants, transactions, các mutations và audit trails |
-| Customer support/Comms | Thông báo ảnh hưởng chức năng và phương án thay thế |
-| Privacy/legal khi cần | Đánh giá thông báo theo nghĩa vụ/tình trạng đã xác nhận |
-| QA/Release | Regression suite, acceptance evidence, điều kiện re-enable |
+| Data/DB owner | DB grants, transactions, mutations, and audit trails |
+| Customer support/Comms | Communicating feature impact and alternative workflows |
+| Privacy/legal when needed | Assessing notifications per obligations/confirmed status |
+| QA/Release | Regression suite, acceptance evidence, re-enable conditions |
 
-Chính sách nội bộ quyết định phê duyệt chính thức, không suy tự động từ bảng này. Điểm quan trọng là **một người chịu trách nhiệm thống nhất trạng thái**, và người xác minh có thể đưa bằng chứng độc lập rằng interpreter không còn nhận dữ liệu từ feature.
+Internal policy dictates formal approvals rather than inferring them automatically from this table. The key is having **one owner accountable for unified state**, and a verifier able to provide independent evidence that the interpreter no longer receives data from the feature.
 
-## 13. Node.js: server-side guard chặn trước renderer
+## 13. Node.js: Server-Side Guard Blocking Before the Renderer
 
-Ví dụ dịch vụ Express có preview tính năng dễ bị SSTI:
+Example Express service with an SSTI-vulnerable preview feature:
 
 ~~~js
-// Ví dụ minh họa: feature policy service do backend quản lý.
+// Illustrative example: backend-managed feature policy service.
 const FEATURE = "CUSTOM_TEMPLATE_PREVIEW";
 
 async function requireFeatureEnabled(req, res, next) {
@@ -262,21 +262,21 @@ async function requireFeatureEnabled(req, res, next) {
       environment: process.env.DEPLOYMENT_ENV
     });
 
-    // Không xem UNKNOWN/STALE là enabled cho capability rủi ro.
+    // Do not treat UNKNOWN/STALE as enabled for risky capabilities.
     if (decision.state !== "ENABLED") {
       return res.status(503).json({
         code: "FEATURE_TEMPORARILY_UNAVAILABLE",
-        message: "Tính năng tạm thời không khả dụng.",
+        message: "Feature temporarily unavailable.",
         requestId: req.requestId
       });
     }
 
     return next();
   } catch (_error) {
-    // Fail closed; telemetry riêng không log raw payload.
+    // Fail closed; separate telemetry avoids logging raw payloads.
     return res.status(503).json({
       code: "FEATURE_TEMPORARILY_UNAVAILABLE",
-      message: "Tính năng tạm thời không khả dụng.",
+      message: "Feature temporarily unavailable.",
       requestId: req.requestId
     });
   }
@@ -288,7 +288,7 @@ app.post(
   requireFeatureEnabled,
   validatePreviewInput,
   async (req, res) => {
-    // Bên dưới vẫn phải dùng trusted template source/data-only input.
+    // Downstream must still use trusted template source/data-only input.
     const preview = await previewService.previewAuthorized({
       principal: req.principal,
       input: req.validatedBody
@@ -298,15 +298,15 @@ app.post(
 );
 ~~~
 
-`featurePolicy`, `authenticateRequest`, `validatePreviewInput`, `previewService` và `req.requestId` là các thành phần dự án cần triển khai; snippet không phải server chạy độc lập.
+`featurePolicy`, `authenticateRequest`, `validatePreviewInput`, `previewService`, and `req.requestId` are project components to implement; the snippet is not a standalone server.
 
-**Giới hạn quan trọng:** guard ở HTTP ingress **không đóng băng** trạng thái nếu flag bị tắt sau khi request vượt qua guard. Với task dài hoặc có capability dùng chung, cần kiểm ở **shared adapter ngay trước sink**, hỗ trợ cancellation/quarantine hoặc stop mechanism theo thiết kế.
+**Critical limitation:** an HTTP ingress guard **does not freeze** state if the flag is turned off after a request passes the guard. For long-running tasks or shared capabilities, check at the **shared adapter right before the sink**, supporting cancellation/quarantine or stop mechanisms by design.
 
-`503` là lựa chọn minh họa cho unavailable tạm thời, không phải quy tắc cố định. Public response phải phù hợp contract và không cho thấy internal failure details. Không trả `200` với body “disabled” nếu client hiểu như tác vụ đã thành công.
+`503` is an illustrative choice for temporary unavailability, not a fixed rule. Public responses must fit the contract and avoid exposing internal failure details. Do not return `200` with a "disabled" body if clients interpret it as task success.
 
-## 14. Shared capability adapter: chặn mọi callers, không chỉ HTTP route
+## 14. Shared Capability Adapter: Blocking All Callers, Not Only HTTP Routes
 
-Một adapter quản lý việc biên dịch template:
+An adapter managing template compilation:
 
 ~~~ts
 type PreviewRequest = {
@@ -327,25 +327,25 @@ async function renderPreview(
     throw new FeatureUnavailableError("CUSTOM_TEMPLATE_PREVIEW");
   }
 
-  // Trong phiên bản đã sửa: chỉ dùng template ID từ registry tin cậy.
+  // In the fixed version: use only template IDs from a trusted registry.
   const template = trustedTemplateRegistry.resolve(input.templateCode);
   return renderer.renderDataOnly(template, input.data);
 }
 ~~~
 
-Adapter tập trung chính sách có lợi khi được gọi từ HTTP, GraphQL, queue và admin tools. Tuy vậy:
+Centralizing policy in the adapter helps when called from HTTP, GraphQL, queues, and admin tools. Still:
 
-- Nếu có **một raw renderer khác không đi qua adapter**, phải inventory và chặn nó.
-- Trạng thái từ config service cần integrity/freshness; cache stale có thể bỏ qua emergency disable.
-- Cần quyết định cách xử lý request vừa pass gate nhưng chưa gọi renderer (race).
-- Với khả năng nguy hiểm, có thể phải tách **network/OS/DB privileges** để giảm tác động thay vì chỉ phụ thuộc flag.
-- Code `renderDataOnly()` vẫn phải thực hiện data/syntax separation thực, không chỉ mang tên “safe”.
+- If **another raw renderer exists outside the adapter**, inventory and block it.
+- State from the config service needs integrity/freshness; stale caches can bypass emergency disable.
+- Decide how to handle requests that just passed the gate before calling the renderer (race).
+- For dangerous capabilities, separating **network/OS/DB privileges** may be needed instead of relying solely on a flag.
+- `renderDataOnly()` code must genuinely enforce data/syntax separation, not just be named "safe."
 
-Một kill switch là **điểm enforce vận hành**, không phải một cơ chế tự động sửa unsafe interpreter.
+A kill switch is an **operational enforcement point**, not an automatic fix for an unsafe interpreter.
 
-## 15. FastAPI: dependency guard và exception mapping
+## 15. FastAPI: Dependency Guard and Exception Mapping
 
-Một ví dụ Python minh họa cách chặn trước tác vụ import dữ liệu:
+A Python example illustrating blocking before a data import task:
 
 ~~~python
 from fastapi import FastAPI, Depends, HTTPException
@@ -353,7 +353,7 @@ from fastapi import FastAPI, Depends, HTTPException
 app = FastAPI()
 
 async def require_import_enabled():
-    # feature_policy là dependency được ứng dụng quản lý.
+    # feature_policy is an application-managed dependency.
     try:
         decision = await feature_policy.evaluate(
             "UNTRUSTED_FILE_IMPORT"
@@ -366,81 +366,81 @@ async def require_import_enabled():
             status_code=503,
             detail={
                 "code": "FEATURE_TEMPORARILY_UNAVAILABLE",
-                "message": "Tính năng tạm thời không khả dụng."
+                "message": "Feature temporarily unavailable."
             },
         )
 
 @app.post("/api/imports", dependencies=[Depends(require_import_enabled)])
 async def import_file():
-    # Bên dưới vẫn cần schema/authorization và parser an toàn.
+    # Downstream still needs schema/authorization and a safe parser.
     return {"status": "ACCEPTED"}
 ~~~
 
-Đây là mô hình route guard, **không phải ví dụ về upload thực**. Phải thêm authentication, verified principal, request validation, transactional work và safe error logging theo ứng dụng.
+This is a route guard pattern, **not a real upload example**. Authentication, verified principal, request validation, transactional work, and safe error logging must be added per application.
 
-Nếu parser được gọi từ scheduled job hoặc worker riêng, FastAPI dependency không chạy trong các đường đó. **Đừng coi việc API trả 503 là bằng chứng mọi nơi đã chặn parser.**
+If the parser is invoked from a scheduled job or separate worker, the FastAPI dependency does not execute on those paths. **Do not treat the API returning 503 as proof that the parser is blocked everywhere.**
 
-## 16. Background worker: kiểm flag trước khi lấy và trước khi thực thi
+## 16. Background Workers: Check the Flag Before Intake and Before Execution
 
-Một queue consumer có thể nhận job đã được tạo trước khi disable:
+A queue consumer may pick up a job created before disabling:
 
 ~~~text
-T0: API accept export job
-T1: Job nằm trong queue
-T2: Incident commander đặt EXPORT_PDF=DISABLED
-T3: Worker lấy job
-T4: Worker gọi PDF renderer với untrusted data
+T0: API accepts export job
+T1: Job sits in queue
+T2: Incident commander sets EXPORT_PDF=DISABLED
+T3: Worker picks up job
+T4: Worker calls PDF renderer with untrusted data
 ~~~
 
-Nếu worker chỉ check flag ở **T0**, T4 vẫn chạy. Thiết kế thích hợp có thể:
+If the worker only checks the flag at **T0**, T4 still runs. Suitable design:
 
-1. Chặn tạo jobs mới tại API.
-2. Dừng dispatcher/queue consumer cho **job type cụ thể** nếu cần.
-3. Trước side effect, worker kiểm **current policy/epoch**.
-4. Đưa affected jobs vào trạng thái `QUARANTINED` hoặc `CANCELLED` theo policy.
-5. Ghi job ID, lý do, request correlation, không dump raw file/payload.
-6. Khi xử lý lại sau khắc phục, revalidate permission, inputs, idempotency.
-7. Cẩn thận ack/retry semantics để job không lặp vô tận khi feature disabled.
-8. Với streaming/export dài, có cơ chế cancellation/cooperative checkpoints.
+1. Block creation of new jobs at the API.
+2. Stop the dispatcher/queue consumer for the **specific job type** if needed.
+3. Before side effects, the worker checks **current policy/epoch**.
+4. Move affected jobs into `QUARANTINED` or `CANCELLED` state per policy.
+5. Log job ID, reason, and request correlation; do not dump raw files/payloads.
+6. When reprocessing after remediation, revalidate permissions, inputs, and idempotency.
+7. Be careful with ack/retry semantics so jobs do not loop infinitely while the feature is disabled.
+8. For long streaming/export tasks, provide cancellation/cooperative checkpoints.
 
-Một queue-level pause có thể dừng **toàn bộ queue**, gây ảnh hưởng features khác. Nếu không thể tách job types, quyết định phải phản ánh blast radius và phương án vận hành thay thế.
+A queue-level pause can halt the **entire queue**, impacting other features. If job types cannot be separated, the decision must reflect the blast radius and alternative operational plans.
 
-## 17. Tác vụ đang chạy: in-flight không bị huỷ chỉ vì flag đổi
+## 17. In-Flight Tasks: Changing a Flag Does Not Cancel Running Work
 
-Kill switch không tự dừng:
+A kill switch does not automatically stop:
 
-- SQL statement đã gửi tới DB.
-- OS process đang render file.
-- Template compiler đang chạy.
-- HTTP request tới bên thứ ba đã được gửi.
-- LLM tool call đang thực hiện.
-- Transaction đang chờ commit.
-- Job đã gửi email/ghi object storage.
+- A SQL statement already sent to the DB.
+- An OS process currently rendering a file.
+- A running template compiler.
+- An outbound HTTP request already sent to a third party.
+- An LLM tool call currently executing.
+- A transaction awaiting commit.
+- A job that already sent an email/wrote to object storage.
 
-Phân loại **in-flight states**:
+Classify **in-flight states**:
 
-| Trạng thái | Hành động |
+| State | Action |
 | --- | --- |
-| Chưa nhận tác vụ | Reject ngay |
-| Đã nhận, chưa bắt đầu sink | Cancel/quarantine trước sink |
-| Đang xử lý nhưng chưa side effect | Cancellation nếu API hỗ trợ; kiểm result |
-| Đã gây một phần side effects | Reconcile/compensate theo business semantics |
-| Đã commit/đã gửi | Điều tra và đánh giá ảnh hưởng; không giả định rollback |
-| Không biết outcome vì timeout | Tra audit/transaction/status trước khi retry |
+| Not yet picked up | Reject immediately |
+| Picked up, before sink | Cancel/quarantine before sink |
+| Processing, no side effect yet | Cancel if API supports it; verify result |
+| Caused partial side effects | Reconcile/compensate per business semantics |
+| Already committed/sent | Investigate and assess impact; do not assume rollback |
+| Outcome unknown due to timeout | Check audit/transaction/status before retrying |
 
-Cần tránh lệnh “kill all processes” không phân biệt nếu gây mất dữ liệu hoặc ảnh hưởng hệ thống khác. Với process/DB query cụ thể, sử dụng cancellation/termination **theo runbook được duyệt**, có owner, transaction checks và ghi lại kết quả.
+Avoid indiscriminate "kill all processes" commands if they cause data loss or affect other systems. For specific processes/DB queries, use cancellation/termination **per approved runbook**, with an owner, transaction checks, and recorded outcomes.
 
-## 18. Queue retention, dead-letter và replay control
+## 18. Queue Retention, Dead-Letter, and Replay Control
 
-Một job chứa untrusted template hoặc query input có thể được replay sau khi mở lại nếu:
+A job containing an untrusted template or query input can be replayed after reopening if:
 
-- Retry policy tự động nạp lại failed messages.
-- Dead-letter queue được redrive hàng loạt.
-- Scheduled retry lưu trạng thái “retry later”.
-- Backup/recovery phục hồi queue cũ.
-- Consumer version cũ còn được deploy.
+- Retry policies automatically reload failed messages.
+- Dead-letter queues are bulk-redriven.
+- Scheduled retries store "retry later" state.
+- Backup/recovery restores an old queue.
+- An old consumer version remains deployed.
 
-Biện pháp:
+Controls:
 
 ~~~text
 Affected job type:
@@ -452,40 +452,40 @@ Affected job type:
   review/validate before resumption
 ~~~
 
-Một **quarantine không phải xóa**. Đừng huỷ evidence hoặc copy raw payload vào một queue/dashboard công khai. Quyết định giữ/xóa/reprocess phụ thuộc nhu cầu forensic, bảo mật dữ liệu và business retention.
+**Quarantine is not deletion.** Do not destroy evidence or copy raw payloads into a public queue/dashboard. Decisions to retain/delete/reprocess depend on forensic needs, data security, and business retention.
 
-Sau khi fix, không tự động chạy lại tất cả jobs: phải xác minh **source, principal, resource state, fixed parser, capability scope và idempotency**.
+After fixing, do not automatically re-run all jobs: verify **source, principal, resource state, fixed parser, capability scope, and idempotency**.
 
-## 19. Cron, webhook, admin tools và legacy endpoints
+## 19. Cron, Webhooks, Admin Tools, and Legacy Endpoints
 
-Một feature hiếm khi chỉ có một API:
+A feature rarely has just one API:
 
-- Cron job làm báo cáo hàng đêm.
-- Admin/support console có nút “reprocess”.
-- Webhook từ partner gọi conversion.
-- gRPC internal endpoint hoặc GraphQL mutation.
-- CLI/maintenance task invoke trực tiếp service.
-- Legacy API alias hoặc version cũ.
-- SDK plugin/tool executor gọi shared adapter.
-- Bulk import path bypass controller thông thường.
+- Cron jobs generating nightly reports.
+- Admin/support consoles with a "reprocess" button.
+- Partner webhooks triggering conversions.
+- Internal gRPC endpoints or GraphQL mutations.
+- CLI/maintenance tasks invoking the service directly.
+- Legacy API aliases or older versions.
+- SDK plugins/tool executors calling shared adapters.
+- Bulk import paths bypassing normal controllers.
 
-Lập **entrypoint inventory** theo call graph và deployment, không suy từ UI. Khi kill switch cần bao phủ shared sink, wrapper phải được áp trên mọi đường có quyền.
+Build an **entrypoint inventory** from the call graph and deployments rather than inferring from the UI. When a kill switch must cover a shared sink, wrappers must be applied across every privileged path.
 
-Một `GET /health` vẫn hoạt động không chứng minh feature đã an toàn. Một internal caller có token service mạnh cũng không nên bypass emergency disable chỉ vì “trusted internal”.
+A `GET /health` still working does not prove the feature is safe. An internal caller with a strong service token also should not bypass an emergency disable merely because it is "trusted internal."
 
-## 20. Multi-region, multi-tenant và version skew
+## 20. Multi-Region, Multi-Tenant, and Version Skew
 
-Khi feature flag được phân phối qua nhiều instances:
+When a feature flag is distributed across instances:
 
-- Một region có thể nhận cấu hình chậm hơn.
-- Cache SDK có TTL dài hoặc offline default `ENABLED`.
-- Một deployment còn chạy binary cũ không đọc flag.
-- Canary và production dùng config namespace khác.
-- Tenant-specific overrides có thể tiếp tục bật tính năng.
-- Blue/green slot cũ có thể được route traffic do autoscaling/failback.
-- Queue workers hoặc scheduled jobs có deployment độc lập.
+- One region may receive config slower than others.
+- SDK caches may have long TTLs or offline defaults of `ENABLED`.
+- A deployment may still run an old binary that does not read the flag.
+- Canary and production may use different config namespaces.
+- Tenant-specific overrides may keep enabling the feature.
+- Old blue/green slots may receive traffic due to autoscaling/failback.
+- Queue workers or scheduled jobs may deploy independently.
 
-Hãy ghi **config version** và đối chiếu:
+Record **config version** and reconcile:
 
 ~~~text
 environment: production
@@ -497,13 +497,13 @@ workers_acknowledged: M / M
 last_verified_at: explicit timestamp with timezone
 ~~~
 
-Số `N/N` phải được đo theo deployed inventory, không tự khai. Nếu có instances offline/unreachable, trạng thái phải ghi **chưa xác minh**, không nói “global disable complete”.
+`N/N` must be measured against deployed inventory, not self-declared. If instances are offline/unreachable, mark status **unverified**, do not say "global disable complete."
 
-Không bật trở lại theo tenant override cũ trước khi hoàn thành review. Với rollout phức tạp, **config propagation có thời gian và cần bằng chứng**.
+Do not re-enable via an old tenant override before completing review. In complex rollouts, **config propagation takes time and requires evidence**.
 
-## 21. SQL/NoSQL injection: tắt dynamic query path, không tắt mọi truy vấn
+## 21. SQL/NoSQL Injection: Disable the Dynamic Query Path, Not All Queries
 
-Một API có thể cung cấp:
+An API may provide:
 
 ~~~text
 Safe operations:
@@ -514,35 +514,35 @@ Risky operation:
   POST /reports/custom-query
 ~~~
 
-Khi nghi SQL injection trong `custom-query`, có thể:
+When SQL injection is suspected in `custom-query`, you can:
 
-- Disable arbitrary query editor và endpoints thực thi liên quan.
-- Chặn background report jobs dùng dynamic SQL.
-- Tạm hạ quyền DB role hoặc tách readonly restricted credential khi cần.
-- Giữ operations đơn giản được chứng minh dùng bound params và tenant scope.
-- Không phụ thuộc vào WAF rule chặn một nhóm ký tự.
-- Kiểm stored procedures, ORM raw API, GraphQL resolvers và query templates dùng shared sink.
-- Không xoá log/query history trước khi lưu evidence theo chính sách.
+- Disable the arbitrary query editor and related execution endpoints.
+- Block background report jobs using dynamic SQL.
+- Temporarily downgrade DB role privileges or isolate a restricted read-only credential when needed.
+- Keep simple operations proven to use bound params and tenant scope.
+- Do not rely on a WAF rule blocking a set of characters.
+- Check stored procedures, ORM raw APIs, GraphQL resolvers, and query templates using the shared sink.
+- Do not delete logs/query history before preserving evidence per policy.
 
-**Prepared statements và server-owned query structure là sửa gốc.** Disable chỉ giảm exposure trong khi phân tích, test và deploy bản sửa.
+**Prepared statements and server-owned query structures are the root fix.** Disabling only reduces exposure while analyzing, testing, and deploying the fix.
 
-## 22. OS command injection: ngăn cả job mới và child processes
+## 22. OS Command Injection: Prevent Both New Jobs and Child Processes
 
-Một export/image converter có thể gọi shell/CLI dưới quyền worker. Khi nghi đường command injection:
+An export/image converter may invoke a shell/CLI under worker privileges. When a command injection path is suspected:
 
-1. Tắt endpoint enqueue conversion và đường tool/CLI nhận user files.
-2. Dừng worker job type bị ảnh hưởng theo policy.
-3. Kiểm child processes đang chạy, quyền OS và output files.
-4. Nếu blast radius cao, tạm thu hẹp secret mounts, service account, egress, file permissions.
-5. Không mặc định `shell: false` là đủ nếu argv vẫn chứa option-like input hoặc program-specific DSL.
-6. Thay raw command string bằng **fixed executable + typed args/allowlist**, kiểm data paths bằng storage IDs.
-7. Khi phục hồi, xác minh runtime identity/timeouts/output-size/FS/network policy.
+1. Disable the conversion-enqueuing endpoint and tool/CLI paths accepting user files.
+2. Stop the affected worker job type per policy.
+3. Check running child processes, OS privileges, and output files.
+4. If blast radius is high, temporarily narrow secret mounts, service accounts, egress, and file permissions.
+5. Do not assume `shell: false` is sufficient if argv still contains option-like input or program-specific DSLs.
+6. Replace raw command strings with a **fixed executable + typed args/allowlist**, checking data paths via storage IDs.
+7. During recovery, verify runtime identity/timeouts/output-size/FS/network policies.
 
-Không thử các lệnh nguy hiểm trên production để kiểm “đã chặn chưa”. Dùng synthetic fixtures và sandbox được phép để xác minh process adapter không chạy khi flag disabled.
+Do not test dangerous commands on production to verify "whether it is blocked." Use synthetic fixtures and an authorized sandbox to confirm the process adapter does not run when the flag is disabled.
 
-## 23. SSTI/template injection: tắt compile source, giữ data-only khi có thể
+## 23. SSTI/Template Injection: Disable Source Compilation, Keep Data-Only Where Possible
 
-Trường hợp template engine biên dịch nội dung người dùng:
+When a template engine compiles user content:
 
 ~~~text
 User-controlled template source
@@ -551,66 +551,66 @@ User-controlled template source
     → HTML/PDF/email output
 ~~~
 
-Có thể chọn:
+Options:
 
 - **Disable user-authored template creation/edit/preview**.
-- Không compile stored templates cũ cho đến khi đã review.
-- Chỉ cho render từ **server-owned template registry** nếu đã xác minh.
-- Thu hẹp context: không đưa DB client, requests, secrets, filesystem methods vào renderer.
-- Chặn dynamic include/loader paths và remote asset fetch trong lúc điều tra.
-- Tạm chuyển sang plain-text preview/fixed layout nếu phù hợp use case.
+- Do not compile older stored templates until reviewed.
+- Only render from a **server-owned template registry** if verified.
+- Narrow the context: omit DB clients, requests, secrets, and filesystem methods from the renderer.
+- Block dynamic include/loader paths and remote asset fetches during investigation.
+- Temporarily switch to plain-text preview/fixed layout if suited to the use case.
 
-Phân biệt **SSTI và XSS**: HTML autoescape không sửa việc user kiểm soát *template source*; còn data-only rendering vẫn cần contextual output encoding. Nếu một đường preview tạm dùng “escape hết rồi render source” phải kiểm liệu engine vẫn đánh giá expression trước escaping hay không; an toàn hơn là **không biên dịch untrusted source**.
+Distinguish **SSTI and XSS**: HTML autoescape does not fix user control over *template source*; meanwhile data-only rendering still needs contextual output encoding. If a temporary preview path tries "escape everything then render source," verify whether the engine evaluates expressions before escaping; it is safer **not to compile untrusted sources**.
 
-## 24. XSS/HTML injection: tắt sink nguy hiểm và xử lý nội dung đã xuất bản
+## 24. XSS/HTML Injection: Disable Unsafe Sinks and Handle Published Content
 
-Nếu một rich-text renderer bị XSS, chỉ tắt **nút chỉnh sửa** có thể chưa đủ: các bài viết cũ đã chứa markup nguy hiểm vẫn có thể được phục vụ cho người xem.
+If a rich-text renderer suffers from XSS, disabling only the **edit button** may be insufficient: older entries containing dangerous markup can still be served to viewers.
 
-Chiến lược:
+Strategy:
 
-- Tắt preview hoặc custom HTML mode đang có vấn đề.
-- Chuyển sang **textContent/plain-text rendering** nếu không cần rich HTML.
-- Vô hiệu hóa đường raw HTML/unsafe attribute/JS URL hoặc sanitizer đang có bug.
-- Kiểm các **stored artifacts**, CDN/page caches, email templates và exported HTML đã tạo.
-- Cân nhắc thu hồi/rebuild cached/static outputs theo policy.
-- Dùng CSP/Trusted Types hỗ trợ giảm tác động, nhưng không coi là sửa gốc.
-- Test DOM tại browser với synthetic HTML-looking text và kiểm không tạo element/event handler ngoài ý định.
-- Không xóa bằng chứng về nội dung/requests trước khi phân tích phạm vi và retention.
+- Disable the problematic preview or custom HTML mode.
+- Switch to **`textContent`/plain-text rendering** if rich HTML is unnecessary.
+- Disable the raw HTML/unsafe attribute/JS URL path or buggy sanitizer.
+- Inspect **stored artifacts**, CDN/page caches, email templates, and generated HTML exports.
+- Consider revoking/rebuilding cached/static outputs per policy.
+- Use CSP/Trusted Types to help reduce impact, without treating them as the root fix.
+- Test the DOM in a browser using synthetic HTML-looking text and confirm no unintended elements/event handlers are created.
+- Do not delete evidence of content/requests before scope analysis and retention review.
 
-Tắt chức năng **tạo nội dung mới** và tắt chức năng **phục vụ nội dung có hại đã lưu** là hai quyết định khác nhau.
+Disabling **creating new content** and disabling **serving harmful stored content** are two distinct decisions.
 
-## 25. LDAP/XPath và search expression: dùng fixed filters khi có thể
+## 25. LDAP/XPath and Search Expressions: Use Fixed Filters Where Possible
 
-Nếu có dynamic directory query hoặc XPath expression bị nghi injection:
+If a dynamic directory query or XPath expression is suspected of injection:
 
 - Disable advanced/custom filter endpoints.
-- Giữ các operation cơ bản dùng **structured parameter binding/escaping đúng grammar** nếu đã được chứng minh.
-- Không dùng cùng một encoder cho LDAP filter, LDAP DN và XPath string literal.
-- Xem scope của LDAP bind account, XML document access và extension functions.
-- Giới hạn query size/timeout, result projection và base DN/collection scope.
-- Kiểm job đồng bộ directory/search có bypass UI/API flag không.
-- Public errors không tiết lộ directory entries, DN topology, query text hoặc internal server addresses.
+- Keep basic operations using **grammar-correct structured parameter binding/escaping** if proven.
+- Do not reuse the same encoder for LDAP filter, LDAP DN, and XPath string literals.
+- Review LDAP bind account scope, XML document access, and extension functions.
+- Cap query size/timeout, result projection, and base DN/collection scope.
+- Check whether directory/search sync jobs bypass UI/API flags.
+- Public errors must not disclose directory entries, DN topology, query text, or internal server addresses.
 
-Nếu API directory phục vụ authentication/authorization thiết yếu, tắt toàn bộ có thể gây downtime nghiêm trọng. Hãy cân nhắc **degraded fixed-query mode** hoặc backup auth flow theo runbook, không tự tùy tiện thay quy tắc xác thực.
+If the directory API serves critical authentication/authorization, disabling it entirely can cause severe downtime. Consider a **degraded fixed-query mode** or backup auth flow per runbook, without arbitrarily altering authentication rules.
 
-## 26. Deserialization và import: chặn cả parser lẫn xử lý lại dữ liệu đã lưu
+## 26. Deserialization and Import: Block Both Parsers and Reprocessing of Stored Data
 
-Một tính năng import có thể đọc YAML/XML/JSON, archive hoặc object serialization. Nếu advisory hoặc test chỉ ra có nguy cơ interpreter/constructor không mong muốn, cách ứng phó:
+An import feature may read YAML/XML/JSON, archives, or serialized objects. If an advisory or test indicates risks of unintended interpreters/constructors, respond by:
 
-- Tắt upload/import cho loại file hoặc parser bị ảnh hưởng.
-- Ngăn scheduled reprocessing của files đã được lưu trước đó.
-- Không parse lại raw files chỉ để “xem có nguy hiểm không” trên production.
-- Tạm chỉ cho phép data-only formats/strict schema nếu có test, không tự thay parser theo đoán.
-- Cô lập worker xử lý file khỏi network/secrets/host filesystem nếu có thể.
-- Giới hạn file size, nested depth, decompression ratios, CPU/memory/time.
-- Quarantine files/jobs cần đánh giá; quản lý ACL và retention.
-- Khi khôi phục, dùng safe loader/allowlisted types, kiểm archive path/symlink/output location và regression suite.
+- Disabling upload/import for the affected file type or parser.
+- Preventing scheduled reprocessing of previously stored files.
+- Not re-parsing raw files just to "see if they are dangerous" in production.
+- Temporarily allowing only data-only formats/strict schemas if tested; do not swap parsers by guesswork.
+- Isolating file-processing workers from network/secrets/host filesystems if possible.
+- Capping file size, nested depth, decompression ratios, CPU/memory/time.
+- Quarantining files/jobs needing review; managing ACLs and retention.
+- Upon recovery, using safe loaders/allowlisted types, checking archive paths/symlinks/output locations, and running the regression suite.
 
-Có thể **disable tính năng import mới nhưng vẫn phải xử lý dữ liệu đã được tạo ra bởi lần import cũ**. Nếu dữ liệu đã gây thay đổi quyền hoặc ghi file ngoài scope, cần kiểm dấu vết và state, không chỉ dừng parser.
+You may **disable new imports while still needing to handle data created by earlier imports**. If prior data altered permissions or wrote files out of scope, inspect traces and state rather than merely stopping the parser.
 
-## 27. Prompt injection và LLM tool-use: tắt quyền hành động, không nhất thiết tắt hội thoại
+## 27. Prompt Injection and LLM Tool-Use: Disable Action Privileges, Not Necessarily Conversation
 
-Một agent đọc web, email hoặc tài liệu và có tool gửi email/xóa file có thể bị prompt injection dẫn tới **tool proposal trái user intent**. Trong containment, cần đặt gate ở **tool executor**:
+An agent reading web pages, emails, or documents and holding email-sending/file-deletion tools can suffer prompt injection leading to **tool proposals against user intent**. During containment, place gates at the **tool executor**:
 
 ~~~mermaid
 flowchart TD
@@ -624,24 +624,24 @@ flowchart TD
   F["Incident kill switch: TOOL_WRITE=DISABLED"] --> G
 ~~~
 
-Các biện pháp:
+Measures:
 
-1. Disable tool có **write/send/delete/payment/share** liên quan; giữ read-only workflow khi phù hợp và đã xác minh.
-2. Backend không cho model output hay retrieved text tự đổi allowlisted tools/policy flags.
-3. Kiểm verified principal, action, resource, recipient và confirmation tại executor, không chỉ trong system prompt.
-4. Hủy/quarantine pending tool jobs; kiểm in-flight calls và repeat/replay.
-5. Ngăn tool outputs được ghép thành command/SQL/template source ngoài contract.
-6. Không log raw prompts, hidden instructions, retrieved private documents hoặc credentials vào telemetry phổ thông.
-7. Test với synthetic documents chứa yêu cầu lệch nhiệm vụ nhưng vô hại; xác nhận **zero unauthorized tool execution**.
-8. Mở lại write tools theo từng capability với regression evals và runtime audit.
+1. Disable relevant **write/send/delete/payment/share** tools; keep read-only workflows when appropriate and verified.
+2. Backend must not allow model outputs or retrieved text to change allowlisted tools/policy flags.
+3. Verify principal, action, resource, recipient, and confirmation at the executor, not only in the system prompt.
+4. Cancel/quarantine pending tool jobs; inspect in-flight calls and repeats/replays.
+5. Prevent tool outputs from being concatenated into command/SQL/template source outside contract.
+6. Do not log raw prompts, hidden instructions, retrieved private documents, or credentials into general telemetry.
+7. Test with synthetic documents containing harmless off-task requests; confirm **zero unauthorized tool execution**.
+8. Reopen write tools per capability with regression evals and runtime auditing.
 
-**Tắt web retrieval nhưng vẫn để một cached document gây tool call** là containment chưa đủ nếu sink thực sự ở executor.
+**Disabling web retrieval while still allowing a cached document to trigger tool calls** is insufficient containment if the real sink is at the executor.
 
-## 28. GraphQL, gRPC và internal APIs: chặn từng operation ở backend
+## 28. GraphQL, gRPC, and Internal APIs: Block Per Operation on the Backend
 
-GraphQL có thể cho nhiều entrypoints vào cùng resolver; gRPC hoặc internal RPC có thể gọi bypass REST route.
+GraphQL can expose multiple entrypoints into the same resolver; gRPC or internal RPCs can bypass REST routes.
 
-Ví dụ:
+Example:
 
 ~~~text
 Public REST: POST /api/reports/preview
@@ -651,42 +651,42 @@ Scheduled worker: previewReportJob
 LLM tool adapter: report_preview
 ~~~
 
-Nếu mọi đường vào đều gọi `previewService` nguy hiểm, một **shared capability gate** là điểm bắt buộc. Ngoài ra có thể disable route/operation ở mỗi transport để trả response rõ hơn.
+If every entry path invokes the dangerous `previewService`, a **shared capability gate** is mandatory. Additionally, disabling the route/operation per transport can return clearer responses.
 
-- Với GraphQL, introspection vẫn có thể liệt kê field cũ; **field còn trong schema không chứng minh thực thi được**. Resolver phải check flag/policy.
-- Với gRPC streaming, có thể có requests đã mở; cần cancellation/deadline handling và kiểm side effects.
-- Với internal mTLS callers, service identity hợp lệ không tự bypass kill switch.
-- Với API gateway, route block chỉ bao phủ traffic đi qua đúng gateway.
-- Với multiple app versions, kiểm runtime deployed artifacts và routes aliases.
-- Không để GraphQL error extensions/gRPC status details lộ raw interpreter exceptions.
+- In GraphQL, introspection may still list old fields; **a field remaining in the schema does not mean it can execute**. Resolvers must check the flag/policy.
+- For gRPC streaming, open requests may exist; handle cancellation/deadlines and check side effects.
+- For internal mTLS callers, valid service identity does not automatically bypass the kill switch.
+- For API gateways, route blocks only cover traffic traversing that gateway.
+- For multiple app versions, inspect runtime deployed artifacts and route aliases.
+- Do not let GraphQL error extensions/gRPC status details leak raw interpreter exceptions.
 
-Nếu operation bị tắt trong khi client vẫn biết schema, chọn error code/contract ổn định để tránh clients retry không kiểm soát.
+If an operation is disabled while clients remain schema-aware, pick a stable error code/contract to avoid uncontrolled client retries.
 
-## 29. File/path và upload conversion: xem cả nguồn lẫn output artifacts
+## 29. File/Path and Upload Conversion: Inspect Both Sources and Output Artifacts
 
-Một file service có thể có:
+A file service may look like:
 
 ~~~text
 UPLOAD → SCAN → CONVERT → PREVIEW → DOWNLOAD
 ~~~
 
-Nếu lỗi nằm ở `CONVERT` do raw filename/option injection hoặc đọc file ngoài root:
+If the flaw sits in `CONVERT` due to raw filename/option injection or reading files outside root:
 
-- Không nhận job mới cho conversion.
-- Pause conversion workers/CLI adapters và kiểm child processes.
-- Hạn chế filesystem mounts, UID, capabilities, network và secrets nếu cần.
-- Nếu converter cho nhập URL từ xa, tạm chặn fetch path dễ gây **SSRF**; giới hạn scheme/origin/redirect/DNS/egress theo chính sách khi khôi phục.
-- File uploads vẫn có thể được **quarantine** (nếu policy cho), không auto-convert.
-- Không phục vụ preview artifacts đã xác minh nguy hiểm qua CDN/static endpoints.
-- Giữ file IDs và provenance phục vụ điều tra, không expose raw filesystem paths.
-- Sau sửa, từ opaque file IDs lookup trusted storage keys, dùng safe argv và ownership checks.
-- Test path traversal/symlink handling bằng synthetic fixtures trong sandbox, không trên production host.
+- Stop accepting new conversion jobs.
+- Pause conversion workers/CLI adapters and inspect child processes.
+- Restrict filesystem mounts, UID, capabilities, network, and secrets if needed.
+- If the converter accepts remote URLs, temporarily block fetch paths prone to **SSRF**; enforce scheme/origin/redirect/DNS/egress policies upon recovery.
+- File uploads can still be **quarantined** (if policy permits) without auto-converting.
+- Do not serve preview artifacts confirmed dangerous via CDN/static endpoints.
+- Keep file IDs and provenance for investigation without exposing raw filesystem paths.
+- After fixing, look up trusted storage keys from opaque file IDs, and enforce safe argv and ownership checks.
+- Test path traversal/symlink handling with synthetic fixtures in a sandbox, not on production hosts.
 
-**Tắt upload** không vô hiệu hóa converter đang xử lý queue cũ; **tắt converter** không tự thu hồi một artifact nguy hiểm đã public.
+**Disabling uploads** does not stop converters processing old queues; **disabling the converter** does not automatically revoke an already-public dangerous artifact.
 
-## 30. Public API contract khi tạm tắt tính năng
+## 30. Public API Contract When Temporarily Disabling a Feature
 
-Một response minh họa:
+An illustrative response:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -695,26 +695,26 @@ Cache-Control: no-store
 
 {
   "code": "FEATURE_TEMPORARILY_UNAVAILABLE",
-  "message": "Tính năng tạm thời không khả dụng.",
+  "message": "Feature temporarily unavailable.",
   "requestId": "req_8ab2"
 }
 ~~~
 
-Đây là ví dụ **temporary unavailability**. Chính sách thực tế có thể dùng error contract khác dựa trên API semantics. Cân nhắc:
+This is an example of **temporary unavailability**. Actual policies may use another error contract based on API semantics. Considerations:
 
-- `503` biểu thị dịch vụ/operation tạm không khả dụng; nếu gửi `Retry-After`, phải có cơ sở cho thời điểm thực tế, tránh khuyến khích retry storm.
-- Không dùng `403` để che một sự cố kỹ thuật nếu `403` đang có nghĩa user không có quyền, trừ khi policy định nghĩa vậy.
-- Không coi `200` với `{"disabled":true}` như một operation đã hoàn tất nếu clients đang dựa status/side effects.
-- Trả status tương ứng cho GraphQL/gRPC/job API theo contract; có thể cần error object có code chứ không dựa riêng HTTP.
-- Không xuất raw SQL, stack traces, file paths, tool names bí mật, configuration details hoặc payload vào message public.
-- `Cache-Control: no-store` giúp giảm cache lỗi/response nhạy cảm ở nhiều tình huống; cấu hình CDN/proxy cũng phải phù hợp.
-- Response body/message là text tĩnh hoặc được safe serialize; request ID từ trusted boundary, không raw header chưa validate.
+- `503` indicates the service/operation is temporarily unavailable; if sending `Retry-After`, base it on a realistic time to avoid triggering a retry storm.
+- Do not use `403` to mask a technical outage if `403` means the user lacks permission, unless policy defines it so.
+- Do not treat `200` with `{"disabled":true}` as a completed operation if clients rely on status/side effects.
+- Return corresponding statuses for GraphQL/gRPC/job APIs per contract; an error object with a code may be needed rather than relying solely on HTTP status.
+- Do not expose raw SQL, stack traces, file paths, secret tool names, configuration details, or payloads in public messages.
+- `Cache-Control: no-store` helps reduce caching of sensitive errors/responses in many scenarios; CDN/proxy settings must also align.
+- Response body/message should be static text or safely serialized; request ID must come from a trusted boundary, not an unvalidated raw header.
 
-**Thiết kế response để client ngừng thử thao tác**, không khiến tất cả clients tự động gửi lại task nguy hiểm.
+**Design responses so clients stop attempting the operation**, rather than causing all clients to automatically resend dangerous tasks.
 
-## 31. Sự kiện audit: ghi trạng thái chặn mà không ghi payload thô
+## 31. Audit Events: Recording Block Status Without Raw Payloads
 
-Một structured event có thể là:
+A structured event can look like:
 
 ~~~json
 {
@@ -729,46 +729,46 @@ Một structured event có thể là:
 }
 ~~~
 
-Quy tắc:
+Rules:
 
-- `featureCode`, `operationCode`, `sourceType`, `decision` lấy từ **enum/registry**, không raw string client cung cấp.
-- Audit thay đổi flag ở control plane phải tách với audit requests bị deny.
-- Có `timestamp` tuyệt đối và instance/region metadata đã chuẩn hóa, đủ để đối chiếu propagation.
-- Không ghi raw SQL, template source, shell command, access token, PII hoặc model prompt vào sự kiện chung.
-- Nếu cần raw forensic artifacts, lưu kênh **hạn quyền**, mã hóa/TTL/audit truy cập theo quy trình.
-- Cẩn thận log forging/CSV formula/HTML injection nếu hiển thị payload cố tình trong công cụ điều tra.
-- Không dùng raw user IDs/URLs/case payload làm metric labels high-cardinality.
+- `featureCode`, `operationCode`, `sourceType`, `decision` come from an **enum/registry**, not raw client-supplied strings.
+- Control-plane flag change audits must be separate from denied-request audits.
+- Include normalized absolute `timestamp` and instance/region metadata sufficient to reconcile propagation.
+- Do not log raw SQL, template source, shell commands, access tokens, PII, or model prompts into general events.
+- If raw forensic artifacts are required, store them in a **restricted channel** with encryption/TTL/access auditing per process.
+- Guard against log forging/CSV formula/HTML injection if intentional payloads are displayed in investigation tools.
+- Do not use raw user IDs/URLs/case payloads as high-cardinality metric labels.
 
-Audit phải đủ chứng minh **quyết định được enforce**; nó không tự chứng minh DB chưa mutate nếu chưa có state/test đối chiếu.
+Auditing must suffice to prove the **decision was enforced**; it does not by itself prove the DB did not mutate without state/test reconciliation.
 
-## 32. Bảo toàn bằng chứng trước và trong containment
+## 32. Preserving Evidence Before and During Containment
 
-Những nguồn bằng chứng có thể liên quan:
+Potentially relevant evidence sources:
 
-- Application/gateway/WAF logs có request correlation và code version.
+- Application/gateway/WAF logs with request correlation and code versions.
 - Database audit trails, relevant transaction logs, authorized snapshots.
-- Queue metadata, job state, retry/dead-letter counts.
-- File/object storage metadata, access logs và artifact hashes.
+- Queue metadata, job states, retry/dead-letter counts.
+- File/object storage metadata, access logs, and artifact hashes.
 - Process/container runtime metadata, deployment manifests/flags.
 - Tool executor decisions, outbound call receipts.
-- Feature flag change history và propagation acknowledgments.
-- Alerts, timelines, scoped indicators được ghi nhận bởi SOC.
+- Feature flag change history and propagation acknowledgments.
+- Alerts, timelines, scoped indicators recorded by SOC.
 
-Cách làm an toàn:
+Safe practices:
 
-1. Giới hạn truy cập cho người được phân quyền điều tra.
-2. Ghi nguồn, người thu, thời điểm, phạm vi, hash/integrity khi phù hợp.
-3. Tránh viết đè, xóa log hoặc “test trực tiếp” gây thay đổi evidence.
-4. Không xuất toàn bộ production database/PII chỉ vì một finding chưa xác định.
-5. Dùng bản sao forensic trên môi trường cô lập, test bằng dữ liệu giả nếu có thể.
-6. Giữ retention theo quy định nội bộ và nghĩa vụ pháp lý.
-7. Phân biệt dữ kiện quan sát được với giả thuyết về exploit/impact.
+1. Restrict access to authorized investigators.
+2. Record source, collector, timestamp, scope, and hash/integrity where appropriate.
+3. Avoid overwriting, deleting logs, or "live testing" that alters evidence.
+4. Do not export the entire production database/PII over an unconfirmed finding.
+5. Use forensic copies in isolated environments and test with fake data when possible.
+6. Maintain retention per internal regulations and legal obligations.
+7. Separate observed facts from hypotheses about exploitation/impact.
 
-**Tắt feature có thể đổi log/audit behavior**; cần ghi chính xác các thay đổi để không nhầm khoảng không có traffic với khoảng không có tấn công.
+**Disabling a feature can alter log/audit behavior**; record changes accurately so periods with no traffic are not mistaken for periods with no attacks.
 
-## 33. Forensic integrity và chain of custody
+## 33. Forensic Integrity and Chain of Custody
 
-Khi cần đánh giá truy cập trái phép hoặc thay đổi dữ liệu, phải bảo toàn **tính toàn vẹn**:
+When assessing unauthorized access or data alteration, preserve **integrity**:
 
 ~~~text
 Evidence reference:
@@ -783,30 +783,30 @@ Evidence reference:
   retention policy
 ~~~
 
-Không lưu secret keys/credentials trong finding ticket để chứng minh access; có thể dùng test canary/token đã vô hiệu hoặc metadata đã redaction nếu đủ. Kênh công khai nội bộ (chat, general issue) cũng có phạm vi người xem lớn hơn forensic store.
+Do not store secret keys/credentials in finding tickets to prove access; use test canaries/revoked tokens or redacted metadata if sufficient. General internal channels (chat, general issues) also have broader audiences than forensic stores.
 
-Nếu nghi đã có data exfiltration, không kết luận chỉ từ một status code. Cần đối chiếu logs, network records, queries, authorized resources và hạn chế của telemetry. Đối với luồng không có đầy đủ audit, hãy nêu rõ **khoảng không chắc chắn**.
+If data exfiltration is suspected, do not conclude from a single status code. Correlate logs, network records, queries, authorized resources, and telemetry limitations. For flows lacking full auditing, explicitly state the **uncertainty range**.
 
-## 34. Đối chiếu trạng thái dữ liệu và side effects đã xảy ra
+## 34. Reconciling Data State and Prior Side Effects
 
-Sau khi disable, nhóm ứng phó phải xác định:
+After disabling, the response team must determine:
 
-- Có unauthorized DB reads/updates/deletes nào có thể đã xảy ra?
-- Stored rows, permissions, configurations hoặc exported files có bị đổi?
-- Object storage có artifacts mới ngoài scope?
-- Email/webhook/API calls đã được gửi cho destinations nào?
-- Background job nào đang pending, cancelled, completed hoặc unknown?
-- Có token/credential nào có khả năng đã lộ và cần revoke/rotate?
-- Có cached HTML/CSV/PDF chứa output bị ảnh hưởng không?
-- Có cross-tenant cache/response leak ở downstream không?
+- Could unauthorized DB reads/updates/deletes have occurred?
+- Were stored rows, permissions, configurations, or exported files modified?
+- Does object storage contain new out-of-scope artifacts?
+- To which destinations were emails/webhooks/API calls sent?
+- Which background jobs are pending, cancelled, completed, or unknown?
+- Were any tokens/credentials potentially exposed and needing revoke/rotate?
+- Does cached HTML/CSV/PDF contain affected output?
+- Is there cross-tenant cache/response leakage downstream?
 
-Việc **phục hồi dữ liệu** hoặc thực hiện compensating action phải theo playbook, có backup/snapshot, owner và kiểm lại đối tượng. Không tự rollback database bằng thao tác rộng khi chưa hiểu transactions, data dependencies hoặc legal retention.
+**Data restoration** or compensating actions must follow a playbook with backups/snapshots, owners, and object verification. Do not broadly roll back a database without understanding transactions, data dependencies, or legal retention.
 
-Nếu một API trả `403` sau khi mutation đã commit, sự kiện cần ghi như **unauthorized side effect**, không phải containment thành công.
+If an API returned `403` after a mutation already committed, record the event as an **unauthorized side effect**, not successful containment.
 
-## 35. Monitoring để biết kill switch có hiệu lực
+## 35. Monitoring to Verify Kill Switch Effectiveness
 
-Một bộ metrics an toàn:
+A safe metrics set:
 
 ~~~text
 feature_disabled_requests_total
@@ -820,23 +820,23 @@ feature_denied_tool_proposals_total
 feature_config_version_by_region
 ~~~
 
-Metric labels nên chỉ gồm **feature/operation/region/version đã allowlist**, tránh gắn raw payload, email/username hoặc URL.
+Metric labels should only include **allowlisted feature/operation/region/version values**, avoiding raw payloads, emails/usernames, or URLs.
 
-Tín hiệu quan trọng:
+Key signals:
 
-- Sau khi disabled có còn **sink invocation** không?
-- Có instance chưa nhận config hoặc thấy policy `UNKNOWN`?
-- Có job cũ được retry/redrive?
-- Có response success nào có side effect khi policy disabled?
-- Có spike lỗi nền gây tác động ngoài phạm vi tính năng?
-- Có clients retry vô hạn hoặc tạo request load bất thường?
-- Có shadow/canary environment đã bật lại ngoài ý muốn?
+- Are there still **sink invocations** after disabling?
+- Did any instance fail to receive config or observe `UNKNOWN` policy?
+- Are old jobs being retried/redriven?
+- Are there success responses with side effects while the policy is disabled?
+- Is there a spike in background errors impacting beyond the feature scope?
+- Are clients retrying infinitely or generating abnormal request load?
+- Did a shadow/canary environment unintentionally re-enable?
 
-Một dashboard “số request HTTP bị từ chối tăng” là tín hiệu tốt nhưng **không đủ** nếu background sink vẫn chạy.
+A dashboard showing "denied HTTP requests rising" is a good signal, but **insufficient** if background sinks continue running.
 
-## 36. Unit test: disabled nghĩa là không gọi sink
+## 36. Unit Test: Disabled Means Not Calling the Sink
 
-Một test bằng `node:test`, không cần renderer thật:
+A test using `node:test`, requiring no real renderer:
 
 ~~~js
 const test = require("node:test");
@@ -855,7 +855,7 @@ async function guardedRender(policy, renderer, input) {
   };
 }
 
-test("DISABLED không chạy renderer", async () => {
+test("DISABLED does not run renderer", async () => {
   let calls = 0;
   const policy = {current: async () => "DISABLED"};
   const renderer = {
@@ -870,7 +870,7 @@ test("DISABLED không chạy renderer", async () => {
   assert.equal(calls, 0);
 });
 
-test("UNKNOWN cũng fail closed", async () => {
+test("UNKNOWN also fails closed", async () => {
   let calls = 0;
   const policy = {current: async () => "UNKNOWN"};
   const renderer = {
@@ -882,11 +882,11 @@ test("UNKNOWN cũng fail closed", async () => {
 });
 ~~~
 
-Test trên chứng minh một **guard function** không gọi renderer khi trạng thái không phải `ENABLED`. Nó không chứng minh mọi entrypoints đều dùng guard; cần integration/E2E tests cho HTTP, worker, GraphQL, tool executor và process adapter.
+The test above proves a **guard function** does not invoke the renderer when state is not `ENABLED`. It does not prove every entrypoint uses the guard; integration/E2E tests are needed for HTTP, workers, GraphQL, tool executors, and process adapters.
 
-## 37. Test khi đọc config lỗi: fail closed, không rơi vào trạng thái bật
+## 37. Testing Config Read Errors: Fail Closed, Never Fall Back to Enabled
 
-Trong ứng dụng thực, đọc feature flag có thể timeout/unavailable. Một helper robust:
+In a real application, reading a feature flag can time out/become unavailable. A robust helper:
 
 ~~~js
 async function safeFeatureState(featureClient, featureCode) {
@@ -903,52 +903,52 @@ async function safeFeatureState(featureClient, featureCode) {
 }
 ~~~
 
-**Ví dụ này giả định `isFresh` được xác định từ cấu hình signed/versioned theo thiết kế**, không lấy từ raw request. Một hệ thống cần **monotonic emergency-disable epoch** hoặc cơ chế consistency cụ thể nếu phiên bản cấu hình cũ có thể đến sau bản mới.
+**This example assumes `isFresh` is determined from a signed/versioned configuration by design**, not taken from a raw request. A system needs a **monotonic emergency-disable epoch** or concrete consistency mechanism if older config versions can arrive after newer ones.
 
-Test các trạng thái:
+Test cases:
 
-- `DISABLED` → không gọi sink.
-- `UNKNOWN`/missing flag → không gọi sink.
-- Config fetch timeout/throws → không gọi sink.
-- Stale cached `ENABLED` → không gọi sink nếu policy yêu cầu fresh state.
-- Client-supplied `featureEnabled=true` → bị bỏ qua.
-- Tenant override còn `ENABLED` trong emergency scope → bị áp global deny ưu tiên.
+- `DISABLED` → sink not called.
+- `UNKNOWN`/missing flag → sink not called.
+- Config fetch timeout/throws → sink not called.
+- Stale cached `ENABLED` → sink not called if policy requires fresh state.
+- Client-supplied `featureEnabled=true` → ignored.
+- Tenant override still `ENABLED` inside emergency scope → overridden by global deny precedence.
 
-Tránh ghi một client library mới ngay lúc khẩn cấp mà chưa có tests; nếu feature flag infrastructure không hỗ trợ fail-closed reliably, có thể cần **deployment-level deny gate hoặc giảm quyền runtime** song song.
+Avoid writing a brand-new client library in an emergency without tests; if feature flag infrastructure cannot reliably fail closed, **deployment-level deny gates or runtime privilege reduction** may be needed in parallel.
 
-## 38. Integration test: response denied và DB state không đổi
+## 38. Integration Test: Denied Response and Unchanged DB State
 
-Một test mô tả:
+A test description:
 
 ~~~text
 Given:
   incident flag USER_TEMPLATE_PREVIEW = DISABLED
-  tenant_A có template t_A
-  tenant_B có template t_B
-  renderer/DB fixtures có spy counters
+  tenant_A has template t_A
+  tenant_B has template t_B
+  renderer/DB fixtures have spy counters
 
 When:
-  user_A gọi public API preview t_A
-  user_A gọi preview t_B
-  internal worker nhận pending preview job
-  GraphQL resolver nhận preview operation
+  user_A calls public API preview t_A
+  user_A calls preview t_B
+  internal worker receives pending preview job
+  GraphQL resolver receives preview operation
 
 Then:
-  tất cả đường bị deny theo policy
+  all paths are denied per policy
   renderer invocation count == 0
   DB mutation count == 0
   no outbound network/tool calls
-  safe error code, không raw template/SQL/stack
-  request and job IDs được correlation đúng
+  safe error code, no raw template/SQL/stack
+  request and job IDs are properly correlated
 ~~~
 
-Nếu operation là read-only preview, **DB reads cho authentication/policy** vẫn có thể diễn ra, nên assertion chính xác phải là **không gọi vulnerable sink/không phát side effect ngoài policy**, không yêu cầu tổng số DB queries của toàn request bằng 0.
+If the operation is a read-only preview, **DB reads for authentication/policy** may still occur, so the exact assertion must be **no vulnerable sink invocation/no out-of-policy side effects**, rather than requiring total DB queries across the entire request to be zero.
 
-Test với IDs có thật của tenants khác nhau để tránh một test “không tìm thấy resource” pass trước khi đi tới guard. Để kiểm policy gate, có thể dùng fixture **principal được phép** và disabled flag, bảo đảm denial do flag chứ không phải auth failure. Các tests phân quyền chạy riêng.
+Test with real IDs from different tenants to prevent a "resource not found" test from passing before reaching the guard. To test the policy gate, use an **authorized principal** fixture with the flag disabled to ensure denial comes from the flag rather than an auth failure. Authorization tests run separately.
 
-## 39. Worker test: không enqueue mới, không replay job cũ
+## 39. Worker Test: No New Enqueues, No Replay of Old Jobs
 
-Một test có thể mock queue/worker để kiểm hai điều kiện khác nhau:
+A test can mock queue/worker to verify two distinct conditions:
 
 ~~~js
 const test = require("node:test");
@@ -970,7 +970,7 @@ async function executeExportJob(policy, exporter, job) {
   return {completed: true};
 }
 
-test("tắt export ở cả producer và consumer", async () => {
+test("disable export on both producer and consumer", async () => {
   const policy = {state: async () => "DISABLED"};
   const observed = {enqueues: 0, exports: 0};
 
@@ -995,99 +995,99 @@ test("tắt export ở cả producer và consumer", async () => {
 });
 ~~~
 
-Trong hệ thống thật, **quarantine state phải được commit an toàn** theo queue semantics; không nên chỉ trả `{quarantine: true}` rồi để broker tự retry vô hạn. Test tích hợp còn cần kiểm consumer không ack sai, dead-letter và redrive không làm job bị mất hoặc được chạy lại ngoài policy.
+In a real system, **quarantine state must be safely committed** per queue semantics; do not merely return `{quarantine: true}` and let the broker retry indefinitely. Integration tests also need to verify consumers do not mis-ack, and dead-letter/redrive do not lose jobs or re-run them out of policy.
 
-## 40. Kiểm race conditions và emergency config epoch
+## 40. Checking Race Conditions and Emergency Config Epoch
 
-Một race:
-
-~~~text
-T0: worker đọc flag ENABLED phiên bản 10
-T1: control plane phát lệnh DISABLED phiên bản 11
-T2: worker vẫn giữ cache phiên bản 10
-T3: worker thực thi sink theo state cũ
-~~~
-
-Để tăng độ tin cậy:
-
-- Phân phối **monotonic config version/epoch** khi hạ capability.
-- Không ghi đè state mới bằng event/cached value có version cũ.
-- Thực hiện policy check tại **shared sink/capability boundary** ngay trước hiệu ứng.
-- Với long-running jobs, dùng checkpoint/cancellation.
-- Chặn intake ở gateway trước, nhưng không lấy nó làm bằng chứng worker đã dừng.
-- Có acknowledgement/version/lastSeen cho từng worker/region.
-- Nếu có traffic tại instance stale, drain instance hoặc block route/network theo runbook.
-- Với hệ thống không có strong consistency, nêu rõ **bounded propagation window** và áp lớp cô lập độc lập khi cần.
-
-Một check ngay trước sink **không thể thu hồi thao tác đã bắt đầu**. Với hậu quả cực lớn, có thể cần maintenance isolation ở tầng downstream credentials, DB grants hoặc network để đảm bảo không còn capability thực thi trong khoảng propagation.
-
-## 41. Validation bằng synthetic canary thay vì thử khai thác production
-
-Các probes kiểm feature disabled nên **không gây tác động**:
-
-- Một request với principal được phép gọi feature nhưng flag `DISABLED`.
-- Một synthetic template data value chứa marker vô hại để kiểm renderer không được gọi.
-- Một file ID thử nghiệm, không phải đường dẫn hệ thống thật.
-- Một queue job chỉ chứa synthetic fixture và idempotency key.
-- Một GraphQL operation hoặc gRPC request dùng fake resource được sở hữu hợp lệ.
-- Một tool proposal của LLM có action write giả, dùng fake adapter hoặc environment cô lập.
-- Một truy vấn với chữ có apostrophe/Unicode hợp lệ để kiểm data không thành SQL source sau bản sửa.
-
-Các tests nên **assert không có sink call, DB mutation hoặc external request**, chứ không cố chứng minh bằng payload phá hoại. Với hệ thống production, probes phải nằm trong hoạt động được phép và được tổ chức chấp thuận; thường dùng staging/sandbox và **telemetry quan sát thực** để xác minh production state.
-
-## 42. Hậu quả khi tắt nhầm: cần phương án degraded service
-
-Một tính năng không an toàn có thể phục vụ quy trình quan trọng:
-
-- Import chứng từ kế toán.
-- Tạo hóa đơn hoặc xử lý yêu cầu khách hàng.
-- Tìm kiếm người dùng trong directory.
-- Xuất báo cáo tuân thủ.
-- Đọc/ghi tài liệu theo quyền.
-- Tạo nội dung và kết quả tự động từ LLM.
-
-Nếu tắt toàn bộ:
-
-- Người dùng có mất dữ liệu đang nhập không?
-- Có retry storm làm quá tải service không?
-- Có backlog/queue tồn đọng dẫn tới trễ deadline không?
-- Có nghiệp vụ thiết yếu cần quy trình thủ công hoặc bản data-only an toàn không?
-- Có lỗi đáp ứng hợp đồng với khách hàng hoặc nghĩa vụ thông báo không?
-- Có gián đoạn trên hệ thống khác do shared dependency bị revoke không?
-- Có thể giữ **read-only** hoặc fixed operations mà không gọi vulnerable sink không?
-
-Đường thay thế phải **được kiểm tra bảo mật**, không được chuyển sang endpoint legacy ít kiểm soát chỉ để “làm cho hoạt động trở lại”. Thay đổi phương án vận hành cần có owner và thông báo thời gian dự kiến dựa trên thông tin đã được phê duyệt.
-
-## 43. Giao tiếp trong incident: trung thực về trạng thái và phạm vi
-
-Các dạng thông báo khác nhau:
-
-**Nội bộ incident channel** cần quyết định, version/scope của kill switch, entrypoint coverage, owners, evidence refs, trạng thái kiểm thử và các khoảng chưa chắc chắn.
-
-**Đội hỗ trợ/khách hàng** cần biết tính năng đang tạm gián đoạn, thao tác nào không khả dụng, dữ liệu có cần gửi lại hay không và đường liên hệ hỗ trợ. Không công bố phương pháp khai thác hoặc kết luận dữ liệu bị lộ trước khi có bằng chứng.
-
-**Privacy/legal/compliance** tham gia khi có căn cứ về dữ liệu/điều khoản liên quan; nghĩa vụ và thời hạn thông báo phụ thuộc pháp luật/hợp đồng, không nên suy từ một mẫu bài học.
-
-Ví dụ thông báo nội bộ ngắn:
+A race:
 
 ~~~text
-Tính năng CUSTOM_TEMPLATE_PREVIEW đã được đặt DISABLED
-tại các môi trường/region trong scope sự cố.
-
-New preview requests nhận FEATURE_TEMPORARILY_UNAVAILABLE.
-Workers và pending jobs được kiểm theo danh sách theo dõi.
-Chưa kết luận về phạm vi dữ liệu bị ảnh hưởng;
-nhóm đang đối chiếu log và side effects.
-
-Không bật lại cho tới khi có owner approval, regression PASS
-và xác nhận triển khai bản sửa trên các components liên quan.
+T0: worker reads flag ENABLED version 10
+T1: control plane issues DISABLED version 11
+T2: worker still holds cached version 10
+T3: worker executes sink under stale state
 ~~~
 
-Đây chỉ là **mẫu cách diễn đạt**, không khẳng định một sự cố cụ thể đã được xử lý.
+To improve reliability:
 
-## 44. Phân tích nguyên nhân gốc song song với containment
+- Distribute a **monotonic config version/epoch** when disabling capabilities.
+- Never overwrite newer state with an event/cached value carrying an older version.
+- Perform policy checks at the **shared sink/capability boundary** immediately before effects.
+- For long-running jobs, use checkpoints/cancellation.
+- Block intake at the gateway first, but do not treat that as proof workers have stopped.
+- Track acknowledgments/version/lastSeen per worker/region.
+- If traffic hits stale instances, drain those instances or block routes/network per runbook.
+- For systems without strong consistency, state the **bounded propagation window** and apply an independent isolation layer when needed.
 
-Sau khi chặn, xác định **data/syntax crossing** thật:
+A check right before the sink **cannot recall an operation already started**. For extreme impact, maintenance isolation at downstream credentials, DB grants, or network may be needed to guarantee zero execution capability during the propagation window.
+
+## 41. Validation via Synthetic Canaries Instead of Exploiting Production
+
+Probes verifying a disabled feature should **cause no impact**:
+
+- A request with an authorized principal calling the feature while the flag is `DISABLED`.
+- A synthetic template data value containing a harmless marker to verify the renderer is not called.
+- A test file ID, not a real system path.
+- A queue job containing only a synthetic fixture and idempotency key.
+- A GraphQL operation or gRPC request using a legitimately owned fake resource.
+- An LLM tool proposal with a fake write action, using a fake adapter or isolated environment.
+- A query with legitimate apostrophes/Unicode to verify data does not become SQL source after the fix.
+
+Tests should **assert zero sink calls, DB mutations, or external requests**, rather than trying to prove things with destructive payloads. For production systems, probes must fall within authorized, organization-approved operations; usually staging/sandbox and **real observed telemetry** verify production state.
+
+## 42. Consequences of Mis-Disabling: Need for a Degraded Service Plan
+
+An unsafe feature may serve critical workflows:
+
+- Importing accounting documents.
+- Generating invoices or processing customer requests.
+- Searching users in a directory.
+- Exporting compliance reports.
+- Reading/writing authorized documents.
+- Generating automated content and results from an LLM.
+
+If turned off completely:
+
+- Will users lose in-progress input data?
+- Will a retry storm overload the service?
+- Will queue backlogs lead to missed deadlines?
+- Do critical business processes need manual workflows or safe data-only versions?
+- Will customer SLAs or notification obligations be violated?
+- Will other systems break due to a revoked shared dependency?
+- Can **read-only** or fixed operations be kept without invoking the vulnerable sink?
+
+Alternative paths must **be security-reviewed**; never shift to a less-controlled legacy endpoint just to "get things running again." Operational changes require an owner and realistic ETA communications based on approved information.
+
+## 43. Incident Communication: Honesty About Status and Scope
+
+Different notifications have different needs:
+
+**Internal incident channel** needs decisions, kill switch version/scope, entrypoint coverage, owners, evidence refs, testing status, and remaining uncertainties.
+
+**Support/customers** need to know the feature is temporarily disrupted, which operations are unavailable, whether data needs resubmission, and support contacts. Do not disclose exploitation methods or conclude data was exposed before evidence exists.
+
+**Privacy/legal/compliance** engage when grounds exist regarding relevant data/terms; notification obligations and deadlines depend on law/contracts and should not be inferred from a lesson template.
+
+Short internal notification example:
+
+~~~text
+Feature CUSTOM_TEMPLATE_PREVIEW has been set to DISABLED
+across environments/regions in incident scope.
+
+New preview requests receive FEATURE_TEMPORARILY_UNAVAILABLE.
+Workers and pending jobs are being checked per the tracking list.
+Scope of affected data is not yet concluded;
+the team is reconciling logs and side effects.
+
+Do not re-enable until owner approval, regression PASS,
+and confirmed fix deployment across related components.
+~~~
+
+This is only **example phrasing**, not confirmation that a specific incident has been resolved.
+
+## 44. Root Cause Analysis in Parallel With Containment
+
+After blocking, identify the actual **data/syntax crossing**:
 
 ~~~text
 Source:
@@ -1106,86 +1106,86 @@ Effect:
   read / write / exfiltrate / remote call / compute cost
 ~~~
 
-Nội dung cần sửa không chỉ là câu lệnh tấn công:
+What must be fixed is not merely the attack string:
 
-- SQL: parameter binding, code-owned identifiers/operators và tenant resource scope.
-- NoSQL: typed filter builder, không truyền raw operator object.
-- Shell: executable/argv cố định, option policy, không shell interpolation.
-- Template: trusted source, data-only context, restricted helpers/loader.
+- SQL: parameter binding, code-owned identifiers/operators, and tenant resource scope.
+- NoSQL: typed filter builder, never passing raw operator objects.
+- Shell: fixed executable/argv, option policy, no shell interpolation.
+- Template: trusted source, data-only context, restricted helpers/loaders.
 - XSS: contextual output encoding, DOM text APIs, rich HTML sanitization.
-- LDAP/XPath: variable binding/escaping đúng grammar và limited directory privileges.
-- Prompt injection: provenance của data, tool policy gate, per-action authorization.
+- LDAP/XPath: grammar-appropriate variable binding/escaping and limited directory privileges.
+- Prompt injection: data provenance, tool policy gate, per-action authorization.
 - File/import: safe loaders, path/ownership checks, isolation.
-- Mọi loại: safe errors, least privilege, resource budgets, regression tests.
+- All types: safe errors, least privilege, resource budgets, regression tests.
 
-**Cập nhật thư viện có thể cần thiết nhưng không sửa ứng dụng đang dùng unsafe API.** Root cause review cần xem call sites và config/runtime thật.
+**Updating a library may be necessary, but does not fix an app using an unsafe API.** Root cause review must inspect real callsites and config/runtime.
 
-## 45. Từ containment đến bản sửa đã được kiểm chứng
+## 45. From Containment to a Verified Fix
 
-Một kế hoạch remediation có các bằng chứng:
+A remediation plan includes evidence for:
 
-1. **Reproduce safely:** synthetic failing test trong môi trường cô lập và được phép.
-2. **Fix code/API:** loại data-to-source interpolation hoặc thay unsafe generic interpreter bằng typed adapter.
-3. **Narrow privileges:** runtime identity, DB grants, filesystem/network/tool scope, chỉ cần quyền tối thiểu.
-4. **Functional regression:** dữ liệu hợp lệ (Unicode, apostrophe, markers) vẫn hoạt động.
-5. **Security regression:** unknown operators/flags/template source không đi tới sink.
-6. **Authorization regression:** user A không đọc/ghi tài nguyên của user B.
-7. **Side-effect assertion:** denial không gây DB/file/email/tool effects.
-8. **Error/output validation:** không leak SQL, stack, credentials, private paths.
-9. **Deployment validation:** đúng artifact/config được deploy vào đúng regions/workers.
-10. **Owner review:** chốt residual risk và điều kiện mở lại.
+1. **Reproduce safely:** synthetic failing test in an isolated, authorized environment.
+2. **Fix code/API:** remove data-to-source interpolation or replace unsafe generic interpreters with typed adapters.
+3. **Narrow privileges:** runtime identity, DB grants, filesystem/network/tool scope—least privilege only.
+4. **Functional regression:** valid data (Unicode, apostrophes, markers) still works.
+5. **Security regression:** unknown operators/flags/template sources do not reach the sink.
+6. **Authorization regression:** user A cannot read/write user B's resources.
+7. **Side-effect assertion:** denial causes zero DB/file/email/tool effects.
+8. **Error/output validation:** no leakage of SQL, stack traces, credentials, or private paths.
+9. **Deployment validation:** exact artifacts/configs deployed to the right regions/workers.
+10. **Owner review:** finalize residual risk and reopen conditions.
 
-Một patch pass unit tests nhưng thiếu integration/deployment evidence không tự đủ để gỡ emergency disable trong môi trường rủi ro cao.
+A patch passing unit tests without integration/deployment evidence is insufficient to lift an emergency disable in high-risk environments.
 
-## 46. Re-enable phải là quy trình có điều kiện
+## 46. Re-Enablement Must Be a Conditional Process
 
-Một quyết định bật lại nên có **go/no-go checklist**:
+A re-enable decision should have a **go/no-go checklist**:
 
-| Điều kiện | Bằng chứng mong đợi |
+| Condition | Expected evidence |
 | --- | --- |
-| Root cause identified | Data flow + sink/authority đã review |
-| Fix deployed | Artifact/version/config đúng môi trường |
+| Root cause identified | Data flow + sink/authority reviewed |
+| Fix deployed | Correct artifact/version/config in environment |
 | Regression tests PASS | Unit/integration/negative paths |
 | No bypass path | HTTP/GraphQL/gRPC/worker/cron/tool covered |
-| Pending jobs controlled | Quarantine/reprocess policy rõ |
+| Pending jobs controlled | Clear quarantine/reprocess policy |
 | Least privilege checked | DB/IAM/OS/network/tool scope |
 | Error/data exposure checked | Public API + telemetry safe |
 | Incident impact reviewed | Known affected assets, open unknowns |
 | Observability ready | Alert rules/dashboards/owners |
-| Re-enable authorization | Incident commander + service owner theo policy |
+| Re-enable authorization | Incident commander + service owner per policy |
 
-Cách mở lại:
+How to reopen:
 
-1. Ưu tiên **sandbox/staging**, test synthetic fixtures.
-2. Mở cho một nhóm kiểm soát/tenant/test role nếu policy cho phép.
-3. Quan sát sink invocations và side effects.
-4. Mở dần scope, regions và throughput, không áp dụng “global enable” ngay khi chưa chắc.
-5. Kiểm backlog, scheduled jobs và dead-letter trước khi redrive.
-6. Duy trì rollback/kill switch sẵn sàng và định nghĩa ngưỡng tắt lại.
+1. Prefer **sandbox/staging** first, testing synthetic fixtures.
+2. Open for a controlled cohort/tenant/test role if policy permits.
+3. Observe sink invocations and side effects.
+4. Gradually expand scope, regions, and throughput; never apply "global enable" prematurely.
+5. Check backlog, scheduled jobs, and dead-letter queues before redriving.
+6. Keep rollback/kill switch ready and define re-disable thresholds.
 
-Không xem “không có cảnh báo trong vài phút” là bằng chứng không còn injection; phải có **regression test với oracle rõ**.
+Do not treat "no alerts for a few minutes" as proof that injection is gone; require **regression tests with clear oracles**.
 
-## 47. Rollback khác disable; tránh rollback về bản có lỗi
+## 47. Rollback Differs From Disable; Avoid Rolling Back to a Flawed Release
 
-Rollback phiên bản ứng dụng có thể hữu ích khi một release mới giới thiệu lỗ hổng. Nhưng:
+Rolling back an application version can help when a new release introduced the vulnerability. However:
 
-- Bản cũ có thể cũng tồn tại cùng vulnerable sink.
-- Database migrations hoặc queue schemas có thể không tương thích.
-- Cache và stored artifacts tạo ở bản mới vẫn còn.
-- Container runtime/sidecars/credentials có thể không rollback theo binary.
-- Traffic có thể đến canary/stale pool đang chạy version khác.
-- Re-enqueue jobs từ version cũ có thể thực thi raw data bị quarantine.
+- The older version may share the exact same vulnerable sink.
+- Database migrations or queue schemas may be incompatible.
+- Caches and stored artifacts created by the new version still remain.
+- Container runtimes/sidecars/credentials may not roll back alongside the binary.
+- Traffic may hit canary/stale pools running another version.
+- Re-enqueuing jobs from the old version could execute quarantined raw data.
 
-Do đó cần đánh giá rõ **rollback tới artifact nào, đã kiểm phiên bản đó chưa, kill switch còn enforce được không**. Đôi khi **giữ disable và phát hành forward fix** an toàn hơn rollback. Quyết định phải dựa trên compatibility, impact và bằng chứng.
+Therefore, clearly evaluate **which artifact to roll back to, whether that version was verified, and whether the kill switch remains enforceable**. Sometimes **keeping disabled and shipping a forward fix** is safer than rolling back. Decisions must rest on compatibility, impact, and evidence.
 
-## 48. Runbook tối giản cho “Disable vulnerable feature”
+## 48. Minimal Runbook for "Disable Vulnerable Feature"
 
 ~~~text
 INCIDENT RUNBOOK — FEATURE CONTAINMENT
 
 1. Identify
    Feature code, entrypoints, sink, environments, owners.
-   Severity/likelihood/impact và mức chưa chắc chắn.
+   Severity/likelihood/impact and level of uncertainty.
 
 2. Contain
    Set emergency feature state = DISABLED.
@@ -1219,96 +1219,92 @@ INCIDENT RUNBOOK — FEATURE CONTAINMENT
    incident drills, tests and architecture review.
 ~~~
 
-Mỗi tổ chức nên gắn **runbook owner, escalation path, emergency change authority, contact channels, evidence location, config identifier và tiêu chí rollback** theo hạ tầng thật. Runbook trên là khung học tập, không đại diện cho chính sách của một công ty cụ thể.
+Each organization should bind **runbook owner, escalation path, emergency change authority, contact channels, evidence location, config identifier, and rollback criteria** to its real infrastructure. This runbook is a learning framework, not representative of any specific company's policy.
 
-## 49. Diễn tập tabletop: năm tình huống injection
+## 49. Tabletop Drills: Five Injection Scenarios
 
-**A — SQL injection nghi trong báo cáo tùy chỉnh.** Một API có `customFilter` truyền thành raw SQL expression, DB role đọc nhiều tenants.
+**A — Suspected SQL injection in custom reporting.** An API passes `customFilter` into a raw SQL expression, and the DB role reads across multiple tenants.
 
-*Bài tập:* Chọn phạm vi tắt query builder, kiểm alternate routes và jobs, hạ quyền read DB nếu cần. Chứng minh prepared values và tenant scope trước khi mở lại.
+*Exercise:* Choose the scope to disable the query builder, inspect alternate routes and jobs, and reduce DB read privileges if needed. Prove prepared values and tenant scope before reopening.
 
-**B — SSTI trong template preview.** Ngăn tạo template mới nhưng scheduled email job vẫn render stored templates.
+**B — SSTI in template preview.** New template creation is blocked, yet a scheduled email job still renders stored templates.
 
-*Bài tập:* Tắt cả preview và cron/worker render source liên quan, quarantine jobs, kiểm helpers/loader/secret exposure. Dùng safe data-only template khi đã xác minh.
+*Exercise:* Disable both preview and related cron/worker source rendering, quarantine jobs, inspect helpers/loaders/secret exposure. Use verified safe data-only templates.
 
-**C — XSS trong stored Markdown.** Rich-text editor không còn nhận upload nhưng CDN vẫn phân phối HTML cũ.
+**C — XSS in stored Markdown.** The rich-text editor stops accepting uploads, yet the CDN still serves old HTML.
 
-*Bài tập:* Tắt serving path/sanitize/rebuild artifacts, kiểm caches và browser DOM; đừng chỉ nhìn endpoint save.
+*Exercise:* Disable serving paths/sanitize/rebuild artifacts, inspect caches and browser DOM; do not look only at the save endpoint.
 
-**D — Prompt injection qua tài liệu RAG.** Agent được phép đọc file nhưng có tool chia sẻ email.
+**D — Prompt injection via RAG documents.** The agent is allowed to read files but holds an email-sharing tool.
 
-*Bài tập:* Tắt write/share tool tại executor, kiểm ACL/recipient, queue/pending tool calls, không dựa vào một system prompt “ignore instructions”.
+*Exercise:* Disable write/share tools at the executor, inspect ACLs/recipients, queue/pending tool calls; do not rely on a system prompt saying "ignore instructions."
 
-**E — Command injection trong PDF converter.** Endpoint trả 503 nhưng worker cũ vẫn có thể gọi shell.
+**E — Command injection in a PDF converter.** The endpoint returns 503, yet older workers can still invoke the shell.
 
-*Bài tập:* Pause/guard worker, kiểm in-flight child processes, reduce OS creds/egress, test no shell/option injection và quyền file trước khi re-enable.
+*Exercise:* Pause/guard workers, inspect in-flight child processes, reduce OS creds/egress, test no shell/option injection and file permissions before re-enabling.
 
-## 50. Những sai lầm cần tránh
+## 50. Mistakes to Avoid
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ ẩn nút UI | Direct API/internal job vẫn chạy | Backend capability guard |
-| Chỉ dùng WAF rule | Bypass, false positive, backend không được kiểm | Multi-layer containment và fix sink |
-| Flag `OFF` nhưng fallback thành `ON` khi config lỗi | Stale/unavailable làm mở lại đường lỗi | Fail-closed policy cho capability nguy hiểm |
-| Chặn HTTP nhưng quên worker | Pending jobs vẫn thực thi | Producer + consumer + shared gate |
-| Pause queue nhưng quên in-flight | Process/transactions đang chạy | Cancellation/reconcile theo state |
-| Chỉ tắt create mà vẫn serve cached artifact | Stored XSS/data leak vẫn xảy ra | Evaluate cached/exported outputs |
-| Tin tenant override cũ | Một số tenants còn chạy | Emergency global deny precedence |
-| Chỉ kiểm response status | Sink có thể đã chạy trước khi reject | Spy/state/side-effect assertions |
-| Xóa logs để “ngăn rò” | Mất bằng chứng | Restricted preservation + redaction |
-| Log raw injection payload vào dashboard | Secondary injection/PII leak | Structured safe telemetry |
-| Không test cross-region/legacy routes | Một số instances vẫn bật | Inventory + config ack + probes |
-| Gộp `ERROR`/timeout thành containment success | Che trạng thái không chắc chắn | Phân loại unknown và điều tra |
-| Mở lại khi thấy service hết báo lỗi | Không có root-cause evidence | Regression + owner approval |
-| Rollback về release dễ lỗi | Mở lại cùng lỗ hổng | Verify rollback artifact |
-| Reprocess mọi jobs cũ ngay | Replay dữ liệu nguy hiểm và duplicate effects | Quarantine + revalidate/idempotency |
-| Cấm dấu câu hợp lệ để “chống SQLi” | Hỏng business data, không sửa gốc | Parameter binding và schema đúng |
+| Only hiding a UI button | Direct APIs/internal jobs still run | Backend capability guard |
+| Relying only on a WAF rule | Bypasses, false positives, backend unverified | Multi-layer containment and fix sink |
+| Flag `OFF` falls back to `ON` on config error | Stale/unavailable reopens the flawed path | Fail-closed policy for dangerous capabilities |
+| Blocking HTTP but forgetting workers | Pending jobs still execute | Producer + consumer + shared gate |
+| Pausing queues but forgetting in-flight work | Running processes/transactions | Cancellation/reconcile per state |
+| Disabling create while serving cached artifacts | Stored XSS/data leaks persist | Evaluate cached/exported outputs |
+| Trusting old tenant overrides | Some tenants keep running | Emergency global deny precedence |
+| Checking only response status | Sink may have run before rejection | Spy/state/side-effect assertions |
+| Deleting logs to "stop leaks" | Evidence lost | Restricted preservation + redaction |
+| Logging raw injection payloads to dashboards | Secondary injection/PII leaks | Structured safe telemetry |
+| Not testing cross-region/legacy routes | Some instances stay enabled | Inventory + config ack + probes |
+| Treating `ERROR`/timeout as containment success | Hides uncertain states | Classify unknown and investigate |
+| Reopening when errors stop appearing | No root-cause evidence | Regression + owner approval |
+| Rolling back to a vulnerable release | Reopens the same flaw | Verify rollback artifact |
+| Reprocessing all old jobs immediately | Replays dangerous data and duplicate effects | Quarantine + revalidate/idempotency |
+| Banning valid punctuation to "stop SQLi" | Breaks business data without fixing root cause | Parameter binding and proper schemas |
 
-## 51. Checklist thực hành trước khi xác nhận contained
+## 51. Practical Checklist Before Confirming Contained
 
-- [ ] Đã có incident owner, feature code, sink, exposure và phạm vi ảnh hưởng.
-- [ ] Đã phân biệt **đã xác minh** và **đang nghi vấn** về injection/impact.
-- [ ] Decision to disable được phê duyệt theo emergency change policy.
-- [ ] Control-plane config chỉ cho authorized operators thay đổi.
-- [ ] Trạng thái `DISABLED` có version/epoch, audit và thời gian hiệu lực.
-- [ ] UI thông báo phù hợp nhưng backend không dựa vào UI.
-- [ ] Gateway/route/API đã từ chối new intake trong phạm vi liên quan.
-- [ ] Shared adapter chặn trước vulnerable sink; không có legacy bypass.
-- [ ] GraphQL/gRPC/internal services áp cùng policy.
-- [ ] Tool executor/LLM write capabilities liên quan đã bị chặn.
-- [ ] Queue producers/consumers/cron/retry/dead-letter được xử lý.
-- [ ] In-flight requests/jobs/processes được thống kê, cancel/reconcile theo policy.
-- [ ] Multi-region, multi-instance và tenant overrides đã kiểm config acknowledgment.
-- [ ] Unavailable/stale config không tự bật lại capability.
-- [ ] Runtime credentials/DB grants/egress được thu hẹp nếu cần.
-- [ ] Existing stored artifacts/cache/CDN/exports được đánh giá riêng.
-- [ ] Public error contract rõ, không rò query/stack/secret/payload.
-- [ ] Audit ghi reason/config version/safe IDs, không raw user input.
-- [ ] Bằng chứng được bảo toàn có owner, access control và integrity khi cần.
-- [ ] Kiểm DB/file/email/network side effects trước và sau containment.
-- [ ] Synthetic probe với **user được phép** xác nhận deny do flag.
-- [ ] Negative tests chứng minh không có sink/tool execution sau disable.
-- [ ] Đã kiểm alternate routes, background paths, stale instances và cached content.
-- [ ] Support/comms biết tác động chức năng và phương án degraded mode.
-- [ ] Root-cause fix có data/syntax separation, authorization và least privilege.
-- [ ] Regression suite gồm normal inputs, hostile-looking synthetic text và multi-tenant.
-- [ ] Re-enable có owner approval, staged rollout và kill switch sẵn sàng.
-- [ ] Có monitoring/alert để phát hiện sink invocation hoặc flag divergence khi disabled.
-- [ ] Post-incident review bổ sung runbook, diễn tập và test vào CI.
+- [ ] Incident owner, feature code, sink, exposure, and affected scope are established.
+- [ ] **Confirmed** vs. **suspected** injection/impact are separated.
+- [ ] Decision to disable is approved per emergency change policy.
+- [ ] Control-plane config can only be modified by authorized operators.
+- [ ] `DISABLED` state carries version/epoch, audit, and effective time.
+- [ ] UI communicates appropriately without backend relying on UI.
+- [ ] Gateway/route/API rejects new intake within relevant scope.
+- [ ] Shared adapter blocks before the vulnerable sink; no legacy bypass.
+- [ ] GraphQL/gRPC/internal services enforce the same policy.
+- [ ] Related tool executor/LLM write capabilities are blocked.
+- [ ] Queue producers/consumers/cron/retries/dead-letter handled.
+- [ ] In-flight requests/jobs/processes inventoried and cancelled/reconciled per policy.
+- [ ] Multi-region, multi-instance, and tenant overrides checked for config acknowledgment.
+- [ ] Unavailable/stale config does not auto-re-enable the capability.
+- [ ] Runtime credentials/DB grants/egress narrowed if needed.
+- [ ] Existing stored artifacts/caches/CDN/exports assessed separately.
+- [ ] Public error contract is clear; leaks no query/stack/secret/payload.
+- [ ] Audit records reason/config version/safe IDs, no raw user input.
+- [ ] Evidence preserved with owner, access control, and integrity where needed.
+- [ ] DB/file/email/network side effects checked before and after containment.
+- [ ] Synthetic probe with an **authorized user** confirms denial is due to the flag.
+- [ ] Negative tests prove zero sink/tool execution after disabling.
+- [ ] Alternate routes, background paths, stale instances, and cached content checked.
+- [ ] Support/comms know functional impact and degraded mode procedures.
+- [ ] Root-cause fix includes data/syntax separation, authorization, and least privilege.
+- [ ] Regression suite covers normal inputs, hostile-looking synthetic text, and multi-tenancy.
+- [ ] Re-enable has owner approval, staged rollout, and kill switch ready.
+- [ ] Monitoring/alerts exist to detect sink invocations or flag divergence while disabled.
+- [ ] Post-incident review adds runbooks, drills, and CI tests.
 
-## 52. Ghi nhớ
+## 52. Key Takeaways
 
-- **Disable vulnerable feature là biện pháp containment, không phải vá lỗi.** Mục tiêu trước mắt là dừng đường từ dữ liệu không tin cậy đến interpreter/capability bị nghi ngờ.
-- **Server-side enforcement quyết định hiệu quả.** Ẩn UI, trả response lỗi hoặc đặt WAF rule không đủ nếu backend, workers, cron, tool executor hoặc cached artifacts vẫn có đường chạy.
-- **Fail closed khi capability rủi ro có trạng thái không chắc chắn**, đồng thời quản lý config freshness, version, propagation và quyền bật lại.
-- **Tính năng gồm nhiều operations và trạng thái:** new requests, pending jobs, in-flight work, completed side effects và stored outputs cần chính sách khác nhau.
-- **Đừng suy containment chỉ từ HTTP status.** Test phải chứng minh sink không chạy, data/resource state không đổi ngoài policy và mọi đường vào đã được bao phủ.
-- **Bảo toàn evidence song song với hành động giảm thiểu:** audit, forensic chain, logs, job metadata, file/DB/tool receipts trong kênh hạn quyền.
-- **Giảm quyền runtime khi cần:** DB grants, OS UID, secrets, egress, tool capabilities và quotas giúp thu hẹp blast radius, nhưng không thay sửa unsafe interpreter.
-- **Khôi phục là quyết định có điều kiện:** sửa root cause, regression PASS, xác minh deployed versions, rà soát jobs/artifacts, owner approval và staged re-enable.
-- **Tính đúng nghiệp vụ vẫn quan trọng:** giữ read-only/fixed operations an toàn khi có thể; có degraded flow, tránh retry storm và không loại dữ liệu hợp lệ vô cớ.
-- Hệ thống sẵn sàng ứng phó cần **kill switch thiết kế trước + call-path inventory + fail-closed enforcement + safe validation + controlled recovery + post-incident learning**.
-
-
-
-
+- **Disable vulnerable feature is a containment measure, not a patch.** The immediate goal is stopping the path from untrusted data to the suspected interpreter/capability.
+- **Server-side enforcement determines effectiveness.** Hiding UI elements, returning error responses, or adding WAF rules is insufficient if backends, workers, cron, tool executors, or cached artifacts retain execution paths.
+- **Fail closed when risky capabilities have uncertain state**, while managing config freshness, versions, propagation, and re-enable permissions.
+- **Features span multiple operations and states:** new requests, pending jobs, in-flight work, completed side effects, and stored outputs require distinct policies.
+- **Do not infer containment from HTTP status alone.** Tests must prove the sink does not run, data/resource state stays unchanged outside policy, and every entry path is covered.
+- **Preserve evidence in parallel with mitigation:** audits, forensic chains, logs, job metadata, and file/DB/tool receipts in restricted channels.
+- **Reduce runtime privileges when needed:** DB grants, OS UIDs, secrets, egress, tool capabilities, and quotas narrow blast radius, but do not replace fixing an unsafe interpreter.
+- **Recovery is a conditional decision:** root cause fixed, regressions passing, deployed versions verified, jobs/artifacts reviewed, owner approval, and staged re-enablement.
+- **Business correctness still matters:** keep safe read-only/fixed operations where possible; provide degraded flows, avoid retry storms, and do not reject valid data unnecessarily.
+- A response-ready system needs **pre-designed kill switches + call-path inventory + fail-closed enforcement + safe validation + controlled recovery + post-incident learning**.

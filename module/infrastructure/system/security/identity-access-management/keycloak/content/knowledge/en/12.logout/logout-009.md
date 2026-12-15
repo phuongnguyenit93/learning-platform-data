@@ -1,344 +1,344 @@
-# Phiên ngoại tuyến và chính sách chấm dứt liên quan
+# Offline Sessions and Related Termination Policies
 
-Một người dùng có thể đăng xuất khỏi giao diện trong khi tác vụ sao lưu hoặc xuất báo cáo vẫn tiếp tục hoạt động thay mặt họ. Trong Keycloak, offline access phục vụ chính nhu cầu đó. Vì vậy, thiết kế “bấm đăng xuất là mọi tác vụ nền mất quyền ngay” sẽ không tự đúng nếu ứng dụng đã được cấp offline token.
+A user can sign out of the UI while a backup or report-export job continues running on their behalf. In Keycloak, offline access serves that exact need. Therefore, a design assuming "clicking sign out immediately revokes all background tasks' permissions" will not hold true automatically if the application was granted an offline token.
 
-Bài này giải thích vòng đời offline session, các điểm chấm dứt và cách phối hợp Keycloak với ứng dụng chạy nền. Nội dung áp dụng ở cấp giao thức và kiến trúc hệ thống, không phụ thuộc ngôn ngữ hay framework.
+This lesson explains the offline session lifecycle, termination points, and how to coordinate Keycloak with background applications. The content applies at the protocol and system-architecture level, independent of language or framework.
 
-## 1. “Ngoại tuyến” là người dùng không hiện diện
+## 1. "Offline" Means the User Is Not Present
 
-OIDC định nghĩa `offline_access` là scope yêu cầu refresh token có thể dùng để lấy access token khi người dùng không hiện diện hoặc không còn đăng nhập. Cơ chế này vẫn cần kết nối đến token endpoint lúc lấy token mới. Xem [OpenID Connect Core, Offline Access](https://openid.net/specs/openid-connect-core-1_0.html#OfflineAccess).
+OIDC defines `offline_access` as a scope requesting a refresh token usable to obtain access tokens when the user is absent or no longer logged in. This mechanism still requires connecting to the token endpoint when acquiring new tokens. See [OpenID Connect Core, Offline Access](https://openid.net/specs/openid-connect-core-1_0.html#OfflineAccess).
 
-Ví dụ phù hợp là người dùng cho phép một dịch vụ lấy dữ liệu và tạo báo cáo định kỳ. Sau khi họ đóng browser, dịch vụ giữ thông tin ủy quyền và tiếp tục xử lý theo phạm vi đã được cấp.
+A fitting example is a user authorizing a service to fetch data and generate periodic reports. After they close the browser, the service retains authorization credentials and continues processing within the granted scope.
 
-Offline access không có nghĩa:
+Offline access does not mean:
 
-- API có thể xác thực một yêu cầu mới mà không tuân theo chính sách của nó.
-- Ứng dụng được mở rộng role hoặc phạm vi dữ liệu của người dùng.
-- Offline token không thể hết hiệu lực hoặc bị thu hồi.
-- Người dùng đã cấp quyền vô điều kiện cho mọi tác vụ trong tương lai.
+- APIs can authenticate a new request without following their policies.
+- The application gains expanded user roles or data scopes.
+- Offline tokens can never expire or be revoked.
+- The user granted unconditional permission for all future tasks.
 
-Cần phân biệt ba đối tượng:
+Three objects must be distinguished:
 
-| Đối tượng | Chức năng |
+| Object | Function |
 |---|---|
-| Access token | Mang quyền truy cập API trong thời gian và phạm vi được cấp |
-| Offline token | Thông tin dùng trong refresh grant để xin access token mới |
-| Offline session | Trạng thái phía Keycloak hỗ trợ và kiểm soát offline access |
+| Access token | Carries API access rights within the granted lifetime and scope |
+| Offline token | Credential used in a refresh grant to request new access tokens |
+| Offline session | Server-side state in Keycloak supporting and governing offline access |
 
-Ứng dụng gửi access token đến API, không dùng offline token thay cho access token. Offline token thuộc đường cấp token và cần được giữ ở nơi kiểm soát thông tin ủy quyền dài hạn.
+Applications send access tokens to APIs; they do not use offline tokens in place of access tokens. Offline tokens belong to the token-issuance path and must be stored where long-lived authorization credentials are controlled.
 
-## 2. Quan hệ với phiên SSO thông thường
+## 2. Relationship to Regular SSO Sessions
 
-Keycloak cho phép offline token tiếp tục được dùng sau logout browser; vòng đời này không chịu `SSO Session Idle` và `SSO Session Max` như phiên online. Nó có các giới hạn offline riêng. Xem [Offline access trong hướng dẫn quản trị Keycloak](https://www.keycloak.org/docs/latest/server_admin/#_offline-access).
+Keycloak allows offline tokens to continue being used after browser logout; this lifecycle is not governed by `SSO Session Idle` and `SSO Session Max` like online sessions. It has separate offline limits. See [Offline access in the Keycloak Administration Guide](https://www.keycloak.org/docs/latest/server_admin/#_offline-access).
 
 ```mermaid
 flowchart TD
-    U[Người dùng cấp quyền] --> O[Phiên SSO online]
-    U --> F[Offline access được cấp cho client]
-    O --> L[Đăng xuất browser]
-    F --> W[Worker lưu offline token an toàn]
-    W --> T[Refresh tại Keycloak]
-    T --> A[Access token mới]
-    A --> P[API được phép truy cập]
-    L -. không mặc nhiên kết thúc .-> F
-    R[Thu hồi hoặc hết giới hạn offline] --> X[Không được cấp token mới]
+    U[User grants permission] --> O[Online SSO session]
+    U --> F[Offline access granted to client]
+    O --> L[Browser logout]
+    F --> W[Worker stores offline token securely]
+    W --> T[Refresh at Keycloak]
+    T --> A[New access token]
+    A --> P[API permits access]
+    L -. does not inherently terminate .-> F
+    R[Revoked or offline limit reached] --> X[No new tokens issued]
     F --> R
 ```
 
-Sơ đồ nhấn mạnh tính độc lập về mục đích. Khi đánh giá kết quả logout, luôn hỏi đang kiểm tra phiên online, offline grant hay access token đã phát hành.
+The diagram emphasizes independence of purpose. When evaluating a logout result, always ask whether you are testing the online session, the offline grant, or already-issued access tokens.
 
-Một ứng dụng có thể cần hai thao tác khác nhau:
+An application may need two separate operations:
 
 ```text
-Đăng xuất giao diện:
-  kết thúc việc sử dụng phiên tương tác
+UI Sign Out:
+  ends usage of the interactive session
 
-Ngắt kết nối tác vụ nền:
-  dừng tác vụ và chấm dứt quyền offline tương ứng
+Disconnect Background Task:
+  stops the task and terminates the corresponding offline permission
 ```
 
-Nếu sản phẩm cố ý gộp hai thao tác, phải triển khai và kiểm thử cả hai. Đổi nhãn nút đăng xuất không làm Keycloak tự thu hồi mọi quyền offline.
+If a product intentionally combines both operations, both must be implemented and tested. Changing a sign-out button label does not cause Keycloak to automatically revoke all offline permissions.
 
-## 3. Cấp offline access là một quyết định ủy quyền
+## 3. Granting Offline Access Is an Authorization Decision
 
-Một luồng xin quyền theo thiết kế có thể như sau:
+A designed authorization flow might look like:
 
-1. Người dùng chọn bật tác vụ định kỳ với mục đích rõ ràng.
-2. Client khởi tạo authorization request có scope phù hợp, trong đó có `openid offline_access` khi cần.
-3. Keycloak kiểm tra cấu hình, quyền và chính sách áp dụng.
-4. Sau luồng cấp quyền thành công, ứng dụng nhận thông tin token và lưu offline token bằng cơ chế bảo vệ thích hợp.
-5. Ứng dụng tạo lịch chạy gắn với đúng người dùng, realm và client.
+1. The user chooses to enable a scheduled task with an explicit purpose.
+2. The client initiates an authorization request with appropriate scopes, including `openid offline_access` when needed.
+3. Keycloak checks configuration, permissions, and applicable policies.
+4. After successful authorization, the application receives token data and stores the offline token using appropriate protection.
+5. The application creates a schedule bound to the exact user, realm, and client.
 
-Trong Keycloak, việc cấp offline token còn liên quan realm role `offline_access` của người dùng, phạm vi role của client và client scope tương ứng. Không chỉ thêm một chuỗi scope vào URL rồi giả định đã được cấp. Xem [điều kiện offline access của Keycloak](https://www.keycloak.org/docs/latest/server_admin/#_offline-access).
+In Keycloak, issuing offline tokens also involves the user's `offline_access` realm role, client role scope, and corresponding client scopes. Do not merely append a scope string to a URL and assume it will be granted. See [Keycloak offline access conditions](https://www.keycloak.org/docs/latest/server_admin/#_offline-access).
 
-OIDC có quy định riêng về việc lấy consent cho offline access, bao gồm các trường hợp có điều kiện xử lý khác. Không suy ra rằng một lần login thông thường là sự chấp thuận cho mọi xử lý nền; hãy kiểm tra chính sách cấp quyền và luồng consent thực tế. Tham khảo [quy định offline consent](https://openid.net/specs/openid-connect-core-1_0.html#OfflineAccess).
+OIDC has specific rules for obtaining consent for offline access, including cases with distinct handling conditions. Do not infer that a normal login constitutes consent for all background processing; inspect the actual authorization policy and consent flow. Refer to [offline consent rules](https://openid.net/specs/openid-connect-core-1_0.html#OfflineAccess).
 
-Không dùng offline token của một quản trị viên như thông tin xác thực chung cho toàn bộ hệ thống. Nếu tác vụ chạy với danh tính dịch vụ và không cần đại diện một người dùng, cần đánh giá mô hình service account phù hợp. Hai mô hình có chủ thể quyền và trách nhiệm thu hồi khác nhau.
+Do not use an administrator's offline token as a generic credential for the entire system. If a task runs under a service identity and does not need to act on behalf of a specific user, evaluate an appropriate service-account model. The two models differ in permission principals and revocation responsibilities.
 
-## 4. Những giới hạn thời gian cần phân biệt
+## 4. Time Limits to Distinguish
 
-Các thiết lập chính có ý nghĩa sau:
+Key settings have the following meanings:
 
-| Thiết lập | Loại giới hạn |
+| Setting | Limit Type |
 |---|---|
-| Offline Session Idle | Giới hạn thời gian không sử dụng offline session |
-| Offline Session Max Limited | Bật áp dụng giới hạn tuổi tối đa |
-| Offline Session Max | Tuổi tối đa khi giới hạn được bật |
-| Client Offline Session Idle | Giới hạn idle ngắn hơn cho client cụ thể |
-| Client Offline Session Max | Giới hạn tuổi tối đa của client, phụ thuộc việc bật giới hạn tại realm |
+| Offline Session Idle | Inactivity time limit for the offline session |
+| Offline Session Max Limited | Enables enforcing a maximum age limit |
+| Offline Session Max | Maximum lifetime when the limit is enabled |
+| Client Offline Session Idle | Shorter idle limit for a specific client |
+| Client Offline Session Max | Client maximum lifetime limit, contingent on realm limit enablement |
 
-Refresh thành công duy trì hoạt động theo chính sách idle, nhưng không làm mất ý nghĩa của giới hạn tuổi tối đa. Thiết lập client không được dùng để suy luận rằng offline user session toàn cục đã thay đổi. Xem [Session and token timeouts](https://www.keycloak.org/docs/latest/server_admin/#_timeouts).
+Successful refreshes keep activity alive under idle policy, but do not negate maximum lifetime limits. Client settings must not be used to infer that the global offline user session changed. See [Session and token timeouts](https://www.keycloak.org/docs/latest/server_admin/#_timeouts).
 
-Không dùng các giá trị mặc định nhớ được từ một phiên bản khác để thiết kế lịch tác vụ. Hồ sơ triển khai cần ghi giá trị hiệu lực tại realm và các override của client.
+Do not use default values remembered from another version to design task schedules. Deployment profiles must record effective realm values and client overrides.
 
-### Ví dụ với một người dùng và một client
+### Example with One User and One Client
 
-Giả sử đội vận hành cố ý chọn các giá trị minh họa sau:
+Suppose an operations team intentionally chooses these illustrative values:
 
 ```text
-Idle offline tại realm:       7 ngày
-Idle offline tại client:      2 ngày
-Max offline tại realm:       30 ngày
-Max offline tại client:      14 ngày
-Giới hạn max tại realm:       bật
+Realm offline idle:           7 days
+Client offline idle:          2 days
+Realm offline max:            30 days
+Client offline max:           14 days
+Realm max limit:              enabled
 ```
 
-Nếu tác vụ refresh thành công mỗi 12 giờ, nó chưa chạm giới hạn idle 2 ngày nhưng vẫn cần được cấp quyền lại khi đến giới hạn tuổi tối đa hiệu lực. Một lần refresh gần ngày cuối không biến quyền 14 ngày thành quyền vô thời hạn.
+If the task refreshes successfully every 12 hours, it never hits the 2-day idle limit, yet it still requires re-authorization when reaching the effective maximum age limit. A refresh near the last day does not turn a 14-day grant into an indefinite grant.
 
-Nếu tác vụ dừng sau ngày thứ tư và không còn refresh, giới hạn idle có thể kết thúc khả năng dùng offline token trước giới hạn tuổi tối đa. Chỉ nhìn thời điểm cấp ban đầu rồi cộng 14 ngày sẽ bỏ sót điều kiện này.
+If the task stops after day four and stops refreshing, the idle limit can terminate offline token usability before the maximum lifetime limit. Looking only at the initial grant timestamp and adding 14 days misses this condition.
 
-Đây là mô hình tư duy cho ví dụ đơn giản, không phải công thức tái hiện mọi chi tiết của server. Hệ thống nhiều client có các session và thời điểm hoạt động liên quan; kiểm tra giá trị thực tế và hành vi của phiên bản đang dùng. Khi thử sát biên thời gian, tính đến cơ chế đồng bộ và dung sai mà bản triển khai áp dụng.
+This is a mental model for a simple example, not a formula reproducing every server detail. Multi-client systems have interrelated sessions and activity timestamps; verify actual values and behavior in the running version. When testing near time boundaries, account for synchronization mechanisms and tolerances applied by the deployment.
 
-### Hoạt động API không thay cho refresh
+### API Activity Does Not Substitute for Refresh
 
-Một worker liên tục gọi API bằng access token đã có chưa chắc đang cập nhật thời điểm sử dụng offline session. Khi điều tra idle, cần ghi nhận lần refresh thành công, không chỉ lần xử lý công việc cuối cùng.
+A worker continuously calling an API with an existing access token is not necessarily updating the offline session's last-used timestamp. When investigating idle expiration, log the last successful refresh, not just the last job execution.
 
-Ngược lại, một worker refresh định kỳ dù không có công việc có thể giữ quyền tồn tại lâu hơn ý định ban đầu. Chính sách nên mô tả vì sao cần duy trì quyền, thời điểm phải ngừng và khi nào yêu cầu người dùng cấp lại.
+Conversely, a worker refreshing periodically even with no work to do may keep permissions alive longer than originally intended. Policy should state why permission must be maintained, when it must stop, and when to require the user to re-authorize.
 
-## 5. Không đồng nhất offline token với “token vĩnh viễn”
+## 5. Do Not Equate Offline Tokens with "Permanent Tokens"
 
-Một số tài liệu hoặc ứng dụng cũ dựa vào việc offline token không có `exp` hoặc response có `refresh_expires_in: 0`. Những dấu hiệu đó không chứng minh offline session không chịu idle, thu hồi hay giới hạn server.
+Some older docs or applications rely on offline tokens lacking `exp` or responses having `refresh_expires_in: 0`. Those indicators do not prove the offline session is exempt from idle timeouts, revocation, or server limits.
 
-Hướng dẫn nâng cấp Keycloak mô tả thay đổi để offline refresh token luôn có `exp` và thời hạn phản ánh giới hạn idle liên quan. Vì vậy, cách diễn giải claim và response cần gắn với phiên bản triển khai. Xem [Upgrading Guide, thay đổi thời hạn refresh token](https://www.keycloak.org/docs/latest/upgrading/).
+Keycloak's upgrading guide describes changes so offline refresh tokens always include `exp` and lifetimes reflect the relevant idle limit. Therefore, interpreting claims and responses must match the deployed version. See [Upgrading Guide, refresh token lifespan changes](https://www.keycloak.org/docs/latest/upgrading/).
 
-Trong thiết kế client:
+In client design:
 
-- Dùng metadata thời hạn để lên lịch hợp lý, nhưng vẫn xử lý việc server từ chối trước thời điểm dự tính.
-- Không tự giải mã token rồi coi kết quả là nguồn quyết định duy nhất về quyền còn hiệu lực.
-- Không hardcode rằng offline token luôn thiếu `exp`, luôn có `exp` ở mọi bản cũ hoặc luôn sống đủ một số ngày cố định.
-- Phân biệt thông tin hết hạn của token đang giữ với tuổi tối đa của chuỗi ủy quyền đang được duy trì qua refresh.
+- Use expiration metadata for sensible scheduling, while still handling server rejection before the expected time.
+- Never decode a token yourself and treat the result as the sole source of truth for whether permission remains valid.
+- Never hardcode that offline tokens always lack `exp`, always have `exp` as in every old version, or always live a fixed number of days.
+- Distinguish the expiration metadata of a held token from the maximum lifetime of the authorization chain maintained via refreshes.
 
-Một token có thể còn thời hạn biểu diễn nhưng bị server từ chối vì quyền đã bị thu hồi. Ngược lại, một quyền offline còn được phép tồn tại không có nghĩa mọi bản token cũ đều được dùng lại sau rotation.
+A token may still appear unexpired on paper yet be rejected by the server because the grant was revoked. Conversely, an offline grant still allowed to exist does not mean every old token copy can be reused after rotation.
 
-## 6. Refresh và rotation trong ứng dụng nền
+## 6. Refresh and Rotation in Background Applications
 
-Ứng dụng dùng offline token tại token endpoint theo refresh grant. Hình dạng request khái niệm:
+Applications use offline tokens at the token endpoint under the refresh grant. Conceptual request shape:
 
 ```http
 POST /realms/employees/protocol/openid-connect/token
 Content-Type: application/x-www-form-urlencoded
 
-grant_type=refresh_token&client_id=report-worker&refresh_token=<offline-token-da-luu>
+grant_type=refresh_token&client_id=report-worker&refresh_token=<stored-offline-token>
 ```
 
-Client confidential còn phải dùng phương thức xác thực client đã cấu hình. Không đặt token hoặc client secret vào URL, log hay lịch sử lệnh. Các endpoint OIDC của Keycloak được mô tả trong [Securing applications with OpenID Connect](https://www.keycloak.org/securing-apps/oidc-layers).
+Confidential clients must also use their configured client authentication method. Never place tokens or client secrets in URLs, logs, or command histories. Keycloak OIDC endpoints are described in [Securing applications with OpenID Connect](https://www.keycloak.org/securing-apps/oidc-layers).
 
-Khi rotation có hiệu lực, ứng dụng cần cập nhật token mới theo response; không tiếp tục sử dụng bản đã bị vô hiệu hóa. Hãy phân biệt rotation với thu hồi toàn bộ quyền: thay một token sau mỗi refresh không nhất thiết kết thúc offline grant.
+When rotation is active, the application must save the new token from the response and stop using the invalidated copy. Distinguish rotation from full grant revocation: replacing a token on each refresh does not necessarily end the offline grant.
 
-OAuth Security BCP phân tích nguy cơ refresh token bị đánh cắp và các biện pháp như rotation hoặc ràng buộc token với bên gửi theo khả năng hỗ trợ. Xem [RFC 9700, bảo vệ refresh token](https://datatracker.ietf.org/doc/html/rfc9700#section-4.14).
+OAuth Security BCP analyzes refresh token theft risks and mitigations such as rotation or sender-constraining tokens where supported. See [RFC 9700, protecting refresh tokens](https://datatracker.ietf.org/doc/html/rfc9700#section-4.14).
 
-### Một lỗi kiến trúc thường gặp
+### A Common Architectural Bug
 
 ```text
-Worker A đọc token R1
-Worker B đọc token R1
-Worker A refresh thành công và lưu R2
-Worker B vẫn gửi R1
+Worker A reads token R1
+Worker B reads token R1
+Worker A refreshes successfully and saves R2
+Worker B still sends R1
 ```
 
-Nếu chính sách không cho tái sử dụng R1, worker B thất bại. Tăng số lần retry bằng cùng R1 không sửa được nguyên nhân đồng thời.
+If policy disallows reusing R1, Worker B fails. Increasing retry counts with the same R1 does not fix the concurrency cause.
 
-Một thiết kế triển khai có thể quy định một chủ sở hữu refresh cho mỗi grant, dùng khóa hoặc cơ chế cập nhật có kiểm tra phiên bản. Bản ghi nên bao gồm realm/issuer, user, client, định danh grant và phiên bản lưu trữ, thay vì chỉ dùng email làm khóa.
+A deployment design can designate a single refresh owner per grant, using locks or version-checked updates. Records should include realm/issuer, user, client, grant identifier, and storage version, rather than keying only by email.
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ```text
-lấy quyền xử lý độc quyền cho grant
-đọc token và phiên bản bản ghi hiện tại
-nếu grant đã bị đánh dấu dừng: không refresh
-thực hiện refresh với xác thực client phù hợp
-nếu thành công:
-    lưu token mới khi response có token thay thế
-    cập nhật metadata thời hạn và phiên bản bản ghi
-    chỉ phát token cho tác vụ vẫn còn được phép chạy
-nếu lỗi cho thấy quyền không còn hợp lệ:
-    đánh dấu cần cấp quyền lại
-    dừng các tác vụ phụ thuộc grant
-thả quyền xử lý
+acquire exclusive processing right for grant
+read current token and record version
+if grant is marked stopped: do not refresh
+perform refresh with appropriate client authentication
+if successful:
+    save new token when response contains replacement token
+    update expiration metadata and record version
+    deliver token only to tasks still permitted to run
+if error indicates grant is no longer valid:
+    mark re-authorization required
+    stop tasks depending on the grant
+release processing right
 ```
 
-Nếu request timeout sau khi server có thể đã xử lý, ứng dụng chưa chắc biết token cũ còn dùng được. Cần có chiến lược phục hồi theo chính sách rotation thực tế, thay vì giả định refresh là một thao tác có thể retry vô hạn mà không đổi trạng thái.
+If a request times out after the server may already have processed it, the application may not know whether the old token is still usable. A recovery strategy aligned with actual rotation policy is needed rather than assuming refresh can be retried indefinitely without state change.
 
-## 7. Những sự kiện nào chấm dứt offline access?
+## 7. Which Events Terminate Offline Access?
 
-Cần tách thao tác rõ ràng khỏi suy đoán theo tên nút:
+Separate explicit operations from guesses based on button labels:
 
-| Sự kiện | Cách đánh giá |
+| Event | How to Evaluate |
 |---|---|
-| Logout browser thông thường | Không mặc định thu hồi offline access |
-| Hết idle hoặc tuổi tối đa offline hiệu lực | Server có thể từ chối refresh theo chính sách |
-| Người dùng thu hồi quyền của ứng dụng | Xác minh grant/session offline liên quan không còn refresh được |
-| Quản trị viên thu hồi theo phạm vi | Kiểm tra đúng user, client, realm và loại session |
-| Sign out all active sessions | Hành vi cần đối chiếu phiên bản; không gộp với logout browser |
-| Đổi mật khẩu hoặc yếu tố xác thực | Kiểm tra lựa chọn đăng xuất thiết bị khác và hành vi phiên bản |
-| Xóa token khỏi kho của ứng dụng | Chỉ chặn bản sao ứng dụng đã xóa, chưa chứng minh bản bị đánh cắp mất hiệu lực |
-| Dừng scheduler | Ngừng chạy tác vụ, chưa chứng minh quyền ở Keycloak đã bị thu hồi |
+| Regular browser logout | Does not revoke offline access by default |
+| Effective offline idle or max age reached | Server may reject refresh per policy |
+| User revokes application access | Verify associated offline grant/session can no longer refresh |
+| Administrator revokes by scope | Verify exact user, client, realm, and session type |
+| Sign out all active sessions | Behavior must be checked per version; do not conflate with browser logout |
+| Password or authentication factor change | Check "sign out other devices" option and version behavior |
+| Delete token from application store | Only blocks the deleted app copy; does not prove stolen copies are invalid |
+| Stop scheduler | Stops running jobs; does not prove permission in Keycloak was revoked |
 
-Keycloak cho phép người dùng và quản trị viên xem hoặc thu hồi offline access qua các công cụ quản trị phù hợp. Vị trí giao diện và phạm vi hành động phải được xác minh trên bản đang triển khai; không lấy việc session online biến mất làm bằng chứng duy nhất.
+Keycloak allows users and administrators to view or revoke offline access via appropriate management tools. UI placement and action scope must be verified on the deployed version; never rely on the online session disappearing as the sole proof.
 
-### Những khác biệt theo phiên bản đáng chú ý
+### Notable Version Differences
 
-Release notes Keycloak ghi nhận thay đổi của hành động quản trị **Sign out all active sessions** để loại bỏ cả regular session và offline session. Đây là lý do cần kiểm thử chính hành động được dùng trong quy trình ứng phó, thay vì dựa vào tên gọi hoặc kinh nghiệm từ bản cũ. Xem [ghi chú phát hành Keycloak](https://www.keycloak.org/docs/26.5.7/release_notes/).
+Keycloak release notes record changes to the administrative **Sign out all active sessions** action to remove both regular sessions and offline sessions. This is why you must test the exact action used in incident response procedures rather than relying on names or experience from old versions. See [Keycloak Release Notes](https://www.keycloak.org/docs/26.5.7/release_notes/).
 
-Hướng dẫn nâng cấp cũng mô tả thay đổi của lựa chọn **Sign out from other devices**: trạng thái chọn mặc định và việc bao phủ offline session thay đổi theo bản phát hành. Vì vậy “đã đổi mật khẩu” chưa phải mô tả đủ của một hành động thu hồi. Ghi rõ thao tác, lựa chọn, phiên bản và kết quả kiểm chứng. Xem [Upgrading Guide](https://www.keycloak.org/docs/latest/upgrading/).
+The upgrading guide also describes changes to the **Sign out from other devices** option: default checked state and offline session coverage vary by release. Therefore, "password changed" is not an adequate description of a revocation action. Record the exact action, options, version, and verified outcome. See [Upgrading Guide](https://www.keycloak.org/docs/latest/upgrading/).
 
-Không cần biến bài học thành danh sách nút theo từng phiên bản. Điều cần duy trì trong vận hành là bảng sự kiện–phạm vi–kết quả được kiểm thử trên đúng bản triển khai.
+There is no need to turn this lesson into a per-version button list. What operations must maintain is an event–scope–outcome table verified on the exact deployed build.
 
-## 8. Thu hồi token, kết thúc session và thu hồi consent
+## 8. Token Revocation, Session Termination, and Consent Revocation
 
-Đây là những khái niệm liên quan nhưng không hoàn toàn đồng nhất:
+These are related concepts, though not completely identical:
 
-| Khái niệm | Câu hỏi vận hành |
+| Concept | Operational Question |
 |---|---|
-| Thu hồi một token | Token cụ thể còn được server chấp nhận không? |
-| Kết thúc offline session | Các token phụ thuộc session đó còn refresh được không? |
-| Thu hồi consent hoặc grant | Ứng dụng còn quyền offline đã được cấp không? |
-| Áp dụng chính sách thu hồi diện rộng | Những user/client/session nào bị tác động? |
+| Revoking a token | Is the specific token still accepted by the server? |
+| Ending an offline session | Can tokens depending on that session still refresh? |
+| Revoking consent or grant | Does the application still hold granted offline permission? |
+| Applying broad revocation policy | Which users/clients/sessions are affected? |
 
-Keycloak có endpoint `/realms/{realm}/protocol/openid-connect/revoke`. Tài liệu nêu rằng khi thu hồi refresh token, consent của người dùng đối với client tương ứng cũng bị thu hồi. Vì vậy cần kiểm tra phạm vi tác động trước khi dùng như một thao tác “xóa một chuỗi token” đơn giản. Xem [Token Revocation endpoint của Keycloak](https://www.keycloak.org/securing-apps/oidc-layers#_token_revocation_endpoint).
+Keycloak provides the `/realms/{realm}/protocol/openid-connect/revoke` endpoint. Documentation notes that when revoking a refresh token, the user's consent for the corresponding client is also revoked. Therefore, inspect the scope of impact before treating it as a simple "delete one token string" action. See [Keycloak Token Revocation endpoint](https://www.keycloak.org/securing-apps/oidc-layers#_token_revocation_endpoint).
 
-Theo RFC 7009, một request thu hồi có thể trả HTTP 200 cả khi token không hợp lệ hoặc đã bị thu hồi. Do đó, response 200 không phải bằng chứng có một token đang sống vừa được thu hồi trong đúng phạm vi mong muốn. Xem [OAuth 2.0 Token Revocation](https://datatracker.ietf.org/doc/html/rfc7009#section-2.2).
+Per RFC 7009, a revocation request may return HTTP 200 even when the token is invalid or already revoked. Hence, a 200 response is not proof that a live token was just revoked in the exact intended scope. See [OAuth 2.0 Token Revocation](https://datatracker.ietf.org/doc/html/rfc7009#section-2.2).
 
-Bằng chứng hữu ích hơn là thử refresh có kiểm soát bằng grant mục tiêu, quan sát kết quả quản trị và xác nhận các grant ngoài phạm vi vẫn hoạt động nếu chính sách yêu cầu giữ chúng.
+Stronger evidence is attempting a controlled refresh with the target grant, observing admin state, and confirming out-of-scope grants continue working if policy intends to keep them.
 
-Không tự động áp dụng chính sách thu hồi cả realm để xử lý một tác vụ cá nhân. Chọn phạm vi nhỏ nhất đáp ứng mục tiêu, đồng thời dùng quy trình có thể kiểm toán khi cần thu hồi diện rộng.
+Do not automatically apply realm-wide revocation to handle an individual task. Choose the smallest scope satisfying the goal, while using an auditable process when broad revocation is needed.
 
-## 9. Logout thông báo qua backchannel và offline access
+## 9. Backchannel Logout Notifications and Offline Access
 
-Đặc tả OIDC Back-Channel Logout phân biệt refresh token có `offline_access` với refresh token thông thường: offline access thường không bị thu hồi chỉ vì thông báo logout phiên online. Xem [Back-Channel Logout Actions](https://openid.net/specs/openid-connect-backchannel-1_0.html#BCLogoutActions).
+The OIDC Back-Channel Logout specification distinguishes refresh tokens with `offline_access` from regular refresh tokens: offline access is typically not revoked merely due to an online session logout notification. See [Back-Channel Logout Actions](https://openid.net/specs/openid-connect-backchannel-1_0.html#BCLogoutActions).
 
-Keycloak có thiết lập **Backchannel logout revoke offline sessions** liên quan sự kiện `revoke_offline_access`. Đây là phần mở rộng cần kiểm tra khả năng xử lý của hai phía; không giả định mọi RP hoặc IdP hiểu sự kiện đó. Mô tả thiết lập có trong [Logout settings của Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
+Keycloak has a **Backchannel logout revoke offline sessions** setting associated with the `revoke_offline_access` event. This is an extension whose support on both sides must be verified; do not assume every RP or IdP understands that event. Setting details appear in [Keycloak Logout settings](https://www.keycloak.org/docs/latest/server_admin/).
 
-Nếu kiến trúc có broker, phải làm rõ chiều truyền thông báo, issuer của token, client nhận và offline session thuộc hệ thống nào. Một thông báo logout phiên từ IdP ngoài không tự chứng minh tất cả quyền offline tại mọi tầng đã được thu hồi.
+If a broker is present, clarify notification direction, token issuer, receiving client, and which system owns the offline session. A session logout notification from an external IdP does not automatically prove all offline permissions across all layers were revoked.
 
-Chỉ bật một cờ cấu hình là chưa đủ để kết luận ứng dụng đã dừng xử lý. Cần kiểm chứng cả trạng thái tại Keycloak và cơ chế tiếp nhận, vô hiệu hóa hoặc dừng công việc ở ứng dụng liên quan.
+Simply flipping a configuration flag is not enough to conclude an application stopped processing. Verify both Keycloak state and the receiving, invalidation, or job-stopping mechanisms in the related application.
 
-## 10. Dừng tác vụ là một phần của chính sách chấm dứt
+## 10. Stopping Jobs Is Part of Termination Policy
 
-Giả sử người dùng chọn “Ngắt tác vụ báo cáo định kỳ”. Một quy trình ở cấp ứng dụng có thể gồm:
+Suppose a user chooses "Disconnect periodic report job". An application-level workflow might include:
 
 ```mermaid
 flowchart LR
-    A[Nhận yêu cầu ngắt] --> B[Đánh dấu grant không còn được chạy]
-    B --> C[Chặn lịch chạy mới và refresh mới]
-    C --> D[Thu hồi offline access theo phạm vi]
-    D --> E[Xác minh không cấp token mới]
-    E --> F[Xử lý token và dữ liệu cục bộ theo chính sách]
-    F --> G[Ghi nhận kết quả hoặc việc còn phải xử lý]
+    A[Receive disconnect request] --> B[Mark grant ineligible to run]
+    B --> C[Block new schedules and refreshes]
+    C --> D[Revoke offline access per scope]
+    D --> E[Verify no new tokens issued]
+    E --> F[Handle local tokens and data per policy]
+    F --> G[Record outcome or remaining follow-up]
 ```
 
-Đây là thiết kế quy trình, không phải thứ tự bắt buộc của giao thức Keycloak. Trong ứng phó sự cố, thao tác thu hồi trung tâm có thể cần được thực hiện ngay; ứng dụng vẫn phải giải quyết các tác vụ đang chạy và bản sao thông tin xác thực.
+This is a process design, not a mandatory ordering imposed by Keycloak's protocol. During incident response, central revocation may need to happen immediately; the application must still handle running tasks and credential copies.
 
-### Khoảng đua giữa refresh và thu hồi
+### Race Window Between Refresh and Revocation
 
-Một worker có thể vừa nhận access token mới ngay trước thời điểm thu hồi. Nếu API chỉ kiểm tra JWT cục bộ, token đó có thể tiếp tục được chấp nhận đến hết hạn theo cơ chế của API.
+A worker may have received a new access token right before revocation occurred. If the API only verifies JWTs locally, that token can continue being accepted until expiration per API mechanics.
 
-Do đó có ít nhất ba thời điểm:
+Thus, there are at least three distinct timestamps:
 
 ```text
-T_stop_jobs:     không tạo tác vụ mới
-T_stop_refresh:  không lấy thêm access token
-T_stop_api:      API không còn chấp nhận quyền liên quan
+T_stop_jobs:     no new tasks created
+T_stop_refresh:  no additional access tokens acquired
+T_stop_api:      API no longer accepts the associated authority
 ```
 
-Ba thời điểm không tự trùng nhau. Nếu nghiệp vụ yêu cầu dừng ngay, phải có cơ chế kiểm tra quyền và chặn tại điểm thực thi phù hợp, không chỉ trông chờ lần refresh tiếp theo.
+These three timestamps do not automatically coincide. If business needs require immediate stoppage, an authorization check and block must exist at the appropriate enforcement point rather than waiting for the next refresh.
 
-Một cách thiết kế ứng dụng là gắn grant với trạng thái hoặc thế hệ ủy quyền. Worker kiểm tra thế hệ trước khi bắt đầu phần việc nhạy cảm và trước khi sử dụng kết quả refresh. Điều này giúp một response đến muộn không vô tình kích hoạt lại tác vụ đã bị người dùng ngắt.
+One application design attaches a state or authorization generation to the grant. Workers check generation before starting sensitive work and before committing refresh results. This prevents a late response from accidentally re-enabling a task the user disconnected.
 
-### Đừng hoàn thành bằng cách chỉ xóa secret local
+### Do Not Finish by Deleting Only the Local Secret
 
-Xóa offline token khỏi database ứng dụng khiến ứng dụng mất bản đang giữ. Nếu trước đó token bị sao chép, bản sao không biến mất. Việc thu hồi cần được xử lý tại nơi cấp quyền, cùng với điều tra và dừng các đường sử dụng liên quan.
+Deleting the offline token from the application database removes the copy the application holds. If the token was previously copied, the copy does not vanish. Revocation must happen at the issuing authority, alongside investigating and shutting down related usage paths.
 
-Ngược lại, khi Keycloak đã thu hồi, ứng dụng vẫn cần dọn thông tin không còn dùng và phản ánh trạng thái “cần cấp quyền lại” thay vì tiếp tục báo tác vụ đang hoạt động.
+Conversely, once Keycloak revokes access, the application still needs to clean up unused credentials and reflect a "re-authorization needed" status instead of continuing to report the job as active.
 
-## 11. Lưu trữ và quan sát có chủ đích
+## 11. Intentional Storage and Observability
 
-Offline token có giá trị sử dụng dài hơn một phiên tương tác nên cần quản lý như thông tin xác thực nhạy cảm. Kho lưu trữ phải có kiểm soát truy cập, mã hóa phù hợp và khả năng kiểm toán; không phát token sang browser nếu tác vụ thực sự chạy ở backend và browser không cần sở hữu nó.
+Offline tokens stay usable longer than an interactive session, so they must be managed as sensitive credentials. Storage must have access controls, appropriate encryption, and auditability; never ship the token to a browser if the job actually runs on the backend and the browser has no need to hold it.
 
-Bản ghi quản lý có thể lưu:
+Management records may store:
 
 ```text
 issuer / realm
-user ID ổn định trong phạm vi issuer
+stable user ID within issuer scope
 client ID
-định danh grant hoặc tham chiếu secret
-trạng thái chạy và thế hệ ủy quyền
-thời điểm cấp, refresh thành công gần nhất
-metadata hết hạn từ server
-thời điểm và lý do ngừng hoặc thu hồi
+grant identifier or secret reference
+run status and authorization generation
+issuance timestamp, latest successful refresh
+server expiration metadata
+stop/revocation timestamp and reason
 ```
 
-Không ghi token thô vào log, metric, URL, trace hoặc ticket. Dùng correlation ID và tham chiếu kho secret để nối sự kiện.
+Never write raw tokens into logs, metrics, URLs, traces, or tickets. Use correlation IDs and secret-store references to link events.
 
-Các tín hiệu vận hành hữu ích gồm số grant đang hoạt động, số refresh lỗi theo nhóm nguyên nhân, thời gian từ yêu cầu ngắt đến khi worker dừng và tỷ lệ tác vụ bị yêu cầu cấp quyền lại. Không dùng một metric chứa user ID hoặc token làm nhãn không giới hạn.
+Useful operational signals include active grant count, failed refreshes by reason group, time from disconnect request to worker stoppage, and rate of tasks requiring re-authorization. Do not use unbounded labels containing user IDs or tokens in metrics.
 
-Lỗi mạng tạm thời và lỗi quyền không còn hợp lệ cần được xử lý khác nhau. Retry có backoff có thể phù hợp với lỗi tạm thời; `invalid_grant` cần được phân tích theo vòng đời và rotation, không tạo vòng lặp refresh vô hạn.
+Transient network errors and invalid-grant errors must be handled differently. Retry with backoff can fit transient errors; `invalid_grant` must be analyzed against lifecycle and rotation rather than creating infinite refresh loops.
 
-## 12. Chính sách mẫu cho tác vụ xuất báo cáo
+## 12. Sample Policy for a Report Export Job
 
-Bảng dưới là ví dụ do đội thiết kế quyết định, không phải cấu hình mặc định Keycloak:
+The table below is an example decided by a design team, not a Keycloak default configuration:
 
-| Sự kiện | Chính sách sản phẩm |
+| Event | Product Policy |
 |---|---|
-| Người dùng logout giao diện | Báo cáo định kỳ tiếp tục nếu quyền offline còn hiệu lực |
-| Người dùng chọn ngắt báo cáo | Dừng lịch, thu hồi grant liên quan, dọn thông tin đã lưu |
-| Offline access hết idle hoặc max | Chuyển tác vụ sang cần cấp quyền lại |
-| Người dùng đổi mật khẩu | Áp dụng quy trình đã quy định; không suy đoán phạm vi thu hồi |
-| Tài khoản bị xử lý vì sự cố | Thu hồi theo quy trình trung tâm, chặn công việc và kiểm tra token còn hiệu lực |
-| Thay đổi role hoặc phạm vi dữ liệu | Đánh giá lại quyền lúc thực thi; không coi offline access là quyền giữ nguyên mãi |
-| Người dùng đăng nhập lại | Không tự bật lại tác vụ đã bị ngắt nếu chưa có hành động cấp quyền phù hợp |
+| User logs out of UI | Scheduled reports continue if offline grant remains valid |
+| User chooses to disconnect report | Stop schedule, revoke associated grant, clean stored info |
+| Offline access hits idle or max | Transition job to re-authorization required |
+| User changes password | Follow defined procedure; do not guess revocation scope |
+| Account handled for security incident | Revoke centrally, block jobs, and inspect unexpired tokens |
+| Role or data scope changes | Re-evaluate permissions at execution time; do not treat offline access as frozen privileges |
+| User logs back in | Do not auto-enable disconnected jobs without an appropriate authorization action |
 
-Chính sách cần được thể hiện trên giao diện: người dùng thấy những tác vụ nào còn chạy sau logout và có cách ngắt chúng. Sự rõ ràng này tránh việc một tính năng offline hợp lệ bị hiểu là logout thất bại.
+Policy must be surfaced in the UI: users should see which tasks continue running after logout and have a way to disconnect them. This clarity prevents valid offline functionality from being mistaken for broken logout.
 
-## 13. Kiểm thử chính sách chấm dứt
+## 13. Testing Termination Policies
 
-Dùng client và người dùng kiểm thử riêng; có thể rút ngắn timeout trong môi trường thử nghiệm để quan sát vòng đời. Không thay timeout production chỉ để làm bài kiểm tra nhanh.
+Use dedicated test clients and users; timeouts may be shortened in a test environment to observe lifecycles. Never alter production timeouts just to run a quick test.
 
-### Bộ ca tối thiểu
+### Minimum Test Set
 
-| Ca | Kết quả cần xác nhận |
+| Case | Outcome to Confirm |
 |---|---|
-| Cấp offline access hợp lệ | Nhận đúng loại quyền và metadata, ứng dụng lưu an toàn |
-| Logout browser thông thường | Kết quả online và offline đúng chính sách đã công bố |
-| Không refresh quá idle | Refresh bị từ chối theo cấu hình hiệu lực |
-| Refresh đều nhưng chạm max | Hoạt động không kéo dài vượt giới hạn tuổi tối đa |
-| Thu hồi grant mục tiêu | Refresh mục tiêu không thành công; phạm vi khác đúng kỳ vọng |
-| Rotation và hai worker cùng chạy | Không dùng token cũ ngoài chính sách, không mất bản mới |
-| Timeout sau request refresh | Có chiến lược phục hồi, không retry mù vô hạn |
-| Thu hồi trong khi worker refresh | Response đến muộn không bật lại grant đã ngừng |
-| Access token cấp trước thu hồi | API thể hiện đúng giới hạn thời gian chặn đã cam kết |
-| Hành động quản trị diện rộng | Bao phủ offline session đúng phiên bản và quy trình |
+| Valid offline access grant | Receives expected grant type and metadata; app stores securely |
+| Regular browser logout | Online and offline outcomes match published policy |
+| No refresh past idle | Refresh rejected per effective configuration |
+| Steady refresh hitting max | Activity does not extend beyond maximum lifetime limit |
+| Targeted grant revocation | Targeted refresh fails; other scopes match expectations |
+| Rotation with two concurrent workers | Old token not used against policy; new token not lost |
+| Timeout after refresh request | Recovery strategy works without blind infinite retries |
+| Revocation during worker refresh | Late response does not re-enable stopped grant |
+| Access token issued before revocation | API demonstrates the committed blocking window |
+| Broad administrative action | Covers offline sessions matching the exact version and runbook |
 
-Với mỗi ca, ghi rõ phiên bản Keycloak, thiết lập realm/client, thời điểm, đối tượng grant và hai kết quả độc lập: token endpoint còn cấp token mới không, và tác vụ/API còn được thực thi không.
+For each case, record Keycloak version, realm/client settings, timestamps, grant subject, and two independent results: whether the token endpoint still issues new tokens, and whether tasks/APIs still execute.
 
-Không kết luận thu hồi thất bại chỉ vì một bản ghi lịch sử vẫn hiển thị. Cũng không kết luận đã thu hồi chỉ vì bảng session online trống. Kết hợp trạng thái quản trị, thử refresh có kiểm soát và hành vi ứng dụng.
+Do not conclude revocation failed just because a history record remains visible. Also do not conclude revocation succeeded just because the online session table is empty. Combine administrative state, controlled refresh attempts, and application behavior.
 
-## 14. Bài tập tình huống
+## 14. Scenario Exercise
 
-Dịch vụ báo cáo giữ offline token và refresh mỗi giờ. Người dùng logout khỏi browser lúc 17:00. Báo cáo 18:00 vẫn được tạo. Đội vận hành cho rằng Keycloak bỏ qua logout và đề nghị giảm SSO Session Max xuống 5 phút.
+A reporting service holds an offline token and refreshes every hour. A user logs out of the browser at 17:00. The 18:00 report is still generated. The operations team thinks Keycloak ignored logout and proposes lowering SSO Session Max to 5 minutes.
 
-Hãy xác định vấn đề trong suy luận này và đề xuất tiêu chí xử lý phù hợp.
+Identify the flaw in this reasoning and propose suitable handling criteria.
 
-Một lời giải hợp lý là offline access được thiết kế để tồn tại độc lập với logout browser thông thường; giảm giới hạn phiên online không trực tiếp giải quyết quyền offline. Trước tiên cần xác định báo cáo có được phép tiếp tục sau logout hay không. Nếu không, thao tác sản phẩm phải dừng tác vụ và thu hồi quyền offline đúng phạm vi, rồi kiểm chứng refresh bị từ chối.
+A sound answer is that offline access is designed to persist independently of regular browser logout; reducing online session limits does not directly address offline permissions. First determine whether reporting is supposed to continue after logout. If not, the product action must stop the job and revoke offline access in the right scope, then verify refresh is rejected.
 
-Nếu yêu cầu là “không xử lý dữ liệu sau 17:00”, còn phải xử lý worker đang chạy và access token đã phát hành trước lúc thu hồi. Chỉ thay một timeout hoặc chỉ xóa token trong kho ứng dụng không đủ chứng minh yêu cầu đó đã được đáp ứng.
+If the requirement is "process no data after 17:00", running workers and access tokens issued prior to revocation must also be handled. Changing a timeout or deleting only the token in the app store is insufficient proof that requirement was met.

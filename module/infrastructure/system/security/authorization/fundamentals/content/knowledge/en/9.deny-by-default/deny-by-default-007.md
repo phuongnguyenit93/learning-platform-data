@@ -1,58 +1,58 @@
-# Deny khi context không tin cậy
+# Deny on Untrusted Context
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao **deny by default** phải được áp dụng khi một **thuộc tính ngữ cảnh bắt buộc** không đủ tin cậy, không xác minh được, đã cũ hoặc có mâu thuẫn.
-2. Phân biệt **ngữ cảnh do client tự khai** với thông tin đã được xác minh bởi identity provider, server, cơ sở dữ liệu hoặc một thành phần hạ tầng được ủy quyền.
-3. Phân loại kết quả của policy thành **`PERMIT`, `DENY`, `NOT_APPLICABLE`, `INDETERMINATE`** và thực thi theo nguyên tắc **chỉ quyết định `PERMIT` cuối cùng mới được đi tiếp**.
-4. Thiết kế chính sách kết hợp **RBAC, ABAC, quyền cấp đối tượng và phạm vi tenant**, không để các trường context giả mạo vượt qua kiểm tra.
-5. Viết logic kiểm tra phía server, xử lý lỗi an toàn, kiểm toán và kiểm thử các trường hợp thiếu dữ liệu, giả mạo header, thông tin hết hạn, truy cập xuyên tenant và lỗi cập nhật đồng thời.
+1. Explain why **deny by default** must be applied when a **required context attribute** is untrusted, unverifiable, stale, or inconsistent.
+2. Distinguish **client-asserted context** from information verified by an identity provider, server, database, or an authorized infrastructure component.
+3. Classify policy evaluation results into **`PERMIT`, `DENY`, `NOT_APPLICABLE`, `INDETERMINATE`** and enforce the rule that **only a final `PERMIT` decision may proceed**.
+4. Design policies combining **RBAC, ABAC, object-level permissions, and tenant scope**, preventing forged context fields from bypassing checks.
+5. Write server-side verification logic, safe error handling, auditing, and tests covering missing data, header spoofing, expired evidence, cross-tenant access, and concurrent update failures.
 
-## 1. “Context không tin cậy” nghĩa là gì?
+## 1. What Does "Untrusted Context" Mean?
 
-Một quyết định phân quyền thường được mô tả bằng bộ bốn:
+An authorization decision is commonly modeled as a four-tuple:
 
 ```text
 authorize(subject, action, resource, context) -> decision
 ```
 
-- **Subject:** chủ thể thực hiện thao tác, ví dụ `user:lan` hoặc `service:export-worker`.
-- **Action:** hành động nghiệp vụ, ví dụ `invoice:approve`, `document:read` hoặc `report:export`.
-- **Resource:** tài nguyên cụ thể cùng owner, tenant, trạng thái, ACL và các thuộc tính liên quan.
-- **Context:** các điều kiện bổ sung có thể ảnh hưởng tới quyền, ví dụ thời điểm, độ mới của MFA, môi trường chạy, trạng thái thiết bị, nguồn mạng, phạm vi tenant đang sử dụng hoặc thông tin ủy quyền cho job.
+- **Subject:** the actor performing the operation, such as `user:lan` or `service:export-worker`.
+- **Action:** the business operation, such as `invoice:approve`, `document:read`, or `report:export`.
+- **Resource:** the specific target along with its owner, tenant, state, ACL, and related attributes.
+- **Context:** additional conditions that may affect permission, such as timestamp, MFA freshness, runtime environment, device posture, network origin, active tenant scope, or job delegation details.
 
-**Context không tin cậy** khi hệ thống chưa có cơ sở hợp lý để dùng nó cho quyết định bảo mật. Nguyên nhân có thể là: dữ liệu do client tự khai; nguồn phát hành không xác thực; thuộc tính quan trọng bị thiếu; dữ liệu đã quá thời hạn; hoặc các nguồn đáng tin mâu thuẫn nhau.
+**Context is untrusted** when the system lacks a sound basis to rely on it for a security decision. Causes include: client-asserted data; unauthenticated issuer; missing critical attributes; expired data; or conflicting trusted sources.
 
-Ví dụ, API cho duyệt hóa đơn chỉ chấp nhận yêu cầu có MFA gần đây. Kẻ tấn công tự thêm trường `mfaVerified=true` vào JSON body. Đó **không phải** bằng chứng đã hoàn thành MFA; nếu server tin trường này rồi cho phép, policy có vẻ đầy đủ nhưng kết quả thực tế vẫn sai.
+For example, an invoice approval API requires recent MFA. An attacker adds `mfaVerified=true` to the JSON body. That is **not** proof of completed MFA; if the server trusts that field and allows the request, the policy looks complete on paper yet fails in practice.
 
-**Nguyên tắc trọng tâm:** Nếu một hành động yêu cầu một thuộc tính context **bắt buộc để cấp quyền**, mà hệ thống **không thể chứng minh** thuộc tính đó hợp lệ và đủ mới, thì **không được cấp quyền**. Có thể từ chối, yêu cầu xác thực bổ sung hoặc báo lỗi dịch vụ theo trường hợp, nhưng **không thực hiện hành động được bảo vệ**.
+**Core principle:** If an action requires a context attribute **as a prerequisite to grant permission**, and the system **cannot prove** that attribute is valid and sufficiently fresh, **permission must not be granted**. The system may deny, request step-up authentication, or return a service error as appropriate, but **must not execute the protected action**.
 
-## 2. Ngữ cảnh khác với tham số đầu vào và danh tính
+## 2. Context Differs From Input Parameters and Identity
 
-Không phải mọi thứ xuất hiện trong HTTP request đều là context đáng tin. Client có thể gửi thông tin để xác định yêu cầu, nhưng thông tin đó cần được kiểm chứng trước khi sử dụng trong policy.
+Not everything appearing in an HTTP request is trustworthy context. A client can send inputs to identify what it is requesting, but that information must be verified before being used in a policy.
 
-| Dữ liệu | Client có thể khai báo? | Cách sử dụng an toàn |
+| Data | Can the client assert it? | Safe Usage |
 | --- | --- | --- |
-| `tenantId` trong URL | Có thể chọn tenant đích | Đối chiếu membership của actor và `resource.tenantId` từ DB |
-| `resourceId` trong URL | Có thể chọn đối tượng | Truy vấn theo tenant, kiểm tra owner/ACL trên **đúng ID** |
-| `role=admin` trong body/header | Có thể giả mạo | Bỏ qua làm căn cứ quyền; lấy role binding từ hệ thống quản lý quyền |
-| `mfaVerified=true` do client gửi | Có thể giả mạo | Chỉ tin bằng chứng MFA từ phiên/IdP được xác minh và còn hiệu lực |
-| `X-Forwarded-For` | Có thể do client tự đặt nếu ingress không khóa | Chỉ dùng thông tin nguồn mạng do trusted ingress xác minh/chuẩn hóa |
-| `X-Device-Trusted` hoặc `deviceTrusted` | Có thể tự khai | Chỉ dùng kết quả attestation/quản lý thiết bị được xác minh, nếu policy cần |
-| `requestTime` hoặc timestamp client | Có thể chỉnh đồng hồ | Dùng đồng hồ server/nguồn thời gian tin cậy, xem xét sai lệch đồng hồ |
-| `actorId` trong message queue | Producer có thể điền | Gắn với job record do server tạo và bằng chứng ủy quyền đã xác minh |
-| `resource.status` | Có thể bị giả mạo trong body | Nạp từ DB nguồn sự thật và bảo vệ lại khi commit |
-| `session.auth_time` | Có thể được phát hành trong token | Chỉ tin sau kiểm tra issuer, audience, chữ ký, expiry và ngữ nghĩa claim |
+| `tenantId` in URL | May select target tenant | Cross-check actor membership and `resource.tenantId` from DB |
+| `resourceId` in URL | May select target object | Query scoped by tenant, check owner/ACL on the **exact ID** |
+| `role=admin` in body/header | Can be forged | Ignore as a basis for permission; fetch role bindings from the authorization store |
+| `mfaVerified=true` sent by client | Can be forged | Trust only MFA proof from a verified, non-expired session/IdP |
+| `X-Forwarded-For` | Can be set by client if ingress does not lock it down | Use only network origin info verified/normalized by a trusted ingress |
+| `X-Device-Trusted` or `deviceTrusted` | Can be self-asserted | Use only verified attestation/device management results if required by policy |
+| `requestTime` or client timestamp | Clock can be manipulated | Use the server clock/trusted time source, accounting for clock skew |
+| `actorId` in a message queue | Producer can populate it | Bind to a server-created job record and verified delegation proof |
+| `resource.status` | Can be forged in body | Load from the source-of-truth DB and re-guard at commit time |
+| `session.auth_time` | Can be issued in a token | Trust only after checking issuer, audience, signature, expiry, and claim semantics |
 
-**Bí quyết:** Hãy hỏi không chỉ “giá trị là gì?” mà còn **“ai đã phát hành, qua đường nào, được xác thực thế nào, có đủ mới không, có đúng phạm vi không?”**
+**Key takeaway:** Ask not only "what is the value?" but also **"who issued it, through what path, how was it authenticated, is it fresh enough, and is it in the right scope?"**
 
-Một IP thuộc dải nội bộ **không phải bằng chứng tự đủ** về người dùng đáng tin hoặc quyền nghiệp vụ. Hơn nữa, proxy có thể tự thêm chuỗi forwarding; nếu ứng dụng chấp nhận giá trị client tự đưa vào header mà không có cơ chế trusted proxy, điều kiện “chỉ mạng nội bộ” có thể bị vượt qua.
+An IP in an internal range is **not self-sufficient proof** of a trusted user or business permission. Furthermore, proxies can append forwarding chains; if the application accepts client-supplied header values without a trusted proxy setup, an "internal network only" rule can be bypassed.
 
-## 3. Bốn cách context trở nên không đáng tin
+## 3. Four Ways Context Becomes Untrusted
 
-### 3.1. Không xác minh được nguồn (unverified provenance)
+### 3.1. Unverified Provenance
 
 ```json
 {
@@ -64,116 +64,116 @@ Một IP thuộc dải nội bộ **không phải bằng chứng tự đủ** v�
 }
 ```
 
-Những giá trị trên **chỉ là điều client nói**. API có thể đọc `action` và `tenantId` để xác định thao tác/đích sau khi kiểm chứng, nhưng không thể coi `role`, `mfaVerified` và `deviceTrusted` là sự thật bảo mật. Phải lấy chúng qua danh tính đã xác thực, chính sách server và nguồn attestation được tin cậy.
+These values are **merely what the client claims**. The API may read `action` and `tenantId` to identify the operation/target after verification, but it cannot treat `role`, `mfaVerified`, and `deviceTrusted` as security facts. They must be obtained from the authenticated identity, server-side policies, and trusted attestation sources.
 
-### 3.2. Context đã cũ (stale)
+### 3.2. Stale Context
 
-Một token được ký hợp lệ vẫn có thể chứa claim quyền hoặc thời điểm MFA **không còn phù hợp**. Ví dụ role `approver` đã bị thu hồi sau khi token được phát hành. Tính hợp lệ chữ ký không có nghĩa permission chưa thay đổi. Cần định nghĩa mức độ mới của membership, TTL cache và hợp đồng thu hồi.
+A validly signed token can still contain permission claims or an MFA timestamp that is **no longer current**. For example, the `approver` role may have been revoked after the token was issued. Signature validity does not mean permissions have not changed. You must define membership freshness requirements, cache TTLs, and revocation contracts.
 
-Nếu policy yêu cầu MFA trong **5 phút gần nhất**, một claim MFA từ 2 giờ trước là bằng chứng **không đủ mới** dù nó đến từ IdP uy tín.
+If a policy requires MFA within the **last 5 minutes**, an MFA claim from 2 hours ago is **not fresh enough**, even if it came from a reputable IdP.
 
-### 3.3. Dữ liệu thiếu, sai kiểu hoặc mâu thuẫn
+### 3.3. Missing, Malformed, or Conflicting Data
 
-Ví dụ PIP không trả về thuộc tính `approvalLimit` vì lỗi DB, `tenantId` trong job không trùng tenant của resource hoặc trường `mfaVerifiedAt` có kiểu string không hợp lệ. Không được quy ước “thiếu dữ liệu = giá trị thuận lợi nhất” hay để exception trở thành đường bypass.
+For example, the PIP fails to return `approvalLimit` due to a DB error, `tenantId` on a job mismatches the resource's tenant, or `mfaVerifiedAt` has an invalid string type. Never adopt the convention "missing data = most permissive value" or let an exception become a bypass path.
 
-### 3.4. Nguồn đáng tin nhưng sai phạm vi
+### 3.4. Trusted Source, Wrong Scope
 
-Một role `admin` do hệ thống phát hành có thể hợp lệ **trong tenant A**, nhưng không cấp quyền trên hóa đơn tenant B. Một chính sách `service:export` có thể đúng trong `staging` nhưng không có hiệu lực ở `production`. **Đúng nguồn không đồng nghĩa đúng phạm vi**.
+A system-issued `admin` role may be valid **in tenant A**, yet grant no permission on tenant B's invoices. A `service:export` policy may hold in `staging` but not in `production`. **Trusted provenance does not imply valid scope.**
 
-## 4. Deny by default và fail closed
+## 4. Deny by Default and Fail Closed
 
-**Deny by default:** Tài nguyên/hành động được bảo vệ **không được cấp quyền** nếu không tồn tại một quyết định cho phép rõ ràng, hợp lệ theo policy.
+**Deny by default:** A protected resource or action **is not granted permission** unless an explicit, valid allow decision exists under the policy.
 
-**Fail closed:** Khi hệ thống không thể đánh giá quyền một cách đáng tin do lỗi PIP/PDP, context thiếu, timeout hoặc lỗi chuyển đổi dữ liệu, không được tự cho phép thao tác.
+**Fail closed:** When the system cannot reliably evaluate permissions due to a PIP/PDP error, missing context, timeout, or data conversion error, the operation must not be permitted automatically.
 
-Hệ thống policy có thể biểu diễn nội bộ bốn kết quả:
+A policy system may internally represent four outcomes:
 
-| Kết quả PDP | Ý nghĩa | Cưỡng chế ở PEP |
+| PDP Result | Meaning | PEP Enforcement |
 | --- | --- | --- |
-| **`PERMIT`** | Policy cuối cùng xác định cho phép theo dữ kiện hợp lệ | Cho thực hiện **chỉ khi** nghĩa vụ và điều kiện thực thi được đáp ứng |
-| **`DENY`** | Policy xác định từ chối | Chặn thao tác |
-| **`NOT_APPLICABLE`** | Không có rule/policy đang xét áp dụng cho yêu cầu | Không suy thành quyền; cần quyết định cuối hợp lệ từ policy khác, nếu không thì chặn |
-| **`INDETERMINATE`** | Không thể xác định do thiếu thuộc tính hoặc lỗi đánh giá | Chặn thao tác và ghi lỗi, không fail-open |
+| **`PERMIT`** | Final policy determines access is allowed based on valid facts | Execute **only when** obligations and execution preconditions are met |
+| **`DENY`** | Policy determines denial | Block operation |
+| **`NOT_APPLICABLE`** | The evaluated rule/policy does not apply to the request | Do not infer permission; requires a valid final decision from another policy, otherwise block |
+| **`INDETERMINATE`** | Unable to determine due to missing attributes or evaluation error | Block operation and log error; do not fail open |
 
-Đừng nhầm **`NOT_APPLICABLE`** (policy ngoài phạm vi) với **`INDETERMINATE`** (đánh giá không được). Khi rule cho `invoice:approve` nhận request `invoice:read`, rule đó có thể trả `NOT_APPLICABLE`. Nhưng nếu action đúng mà hệ thống **không tải được thông tin MFA bắt buộc**, không nên tự đánh giá là `NOT_APPLICABLE` rồi cho bộ kết hợp bỏ qua ràng buộc.
+Do not confuse **`NOT_APPLICABLE`** (policy out of scope) with **`INDETERMINATE`** (unable to evaluate). When a rule for `invoice:approve` receives an `invoice:read` request, that rule may return `NOT_APPLICABLE`. But if the action matches and the system **fails to load mandatory MFA info**, it must not return `NOT_APPLICABLE` and let a combining algorithm ignore the constraint.
 
-Chú ý thuật toán kết hợp: `deny-overrides`, `permit-overrides` hoặc rule priority có ngữ nghĩa khác nhau. Dù chọn thuật toán nào, **quyết định cuối hợp lệ** phải được tính trên các chính sách có thẩm quyền. Không được lấy một `PERMIT` từ rule thuận lợi và bỏ qua rule từ chối bắt buộc.
+Pay attention to combining algorithms: `deny-overrides`, `permit-overrides`, or rule priorities have different semantics. Regardless of the algorithm chosen, the **valid final decision** must be computed across authoritative policies. Never take a `PERMIT` from a favorable rule while ignoring a mandatory deny rule.
 
-### Luồng quyết định an toàn
+### Safe Decision Flow
 
 ```mermaid
 flowchart TD
-    A[Client yêu cầu thao tác nhạy cảm] --> B[PEP xác thực subject]
-    B --> C{Subject hợp lệ?}
-    C -->|Không| X[401 / chặn]
-    C -->|Có| D[Nạp resource và thuộc tính từ PIP đáng tin]
-    D --> E{Context bắt buộc xác minh được, đúng phạm vi và còn mới?}
-    E -->|Không| Y[Từ chối hoặc lỗi an toàn, audit]
-    E -->|Có| F[PDP đánh giá subject-action-resource-context]
-    F --> G{Quyết định cuối PERMIT?}
-    G -->|Không| Z[403 / 404 / lỗi phù hợp; không thực thi]
-    G -->|Có| H[PEP kiểm tra nghĩa vụ và tiền điều kiện còn hiệu lực]
-    H --> I{Đủ điều kiện lúc thực thi?}
-    I -->|Không| Y
-    I -->|Có| J[Thực hiện hành động; audit outcome]
+    A[Client requests sensitive operation] --> B[PEP authenticates subject]
+    B --> C{Valid subject?}
+    C -->|No| X[401 / block]
+    C -->|Yes| D[Load resource and attributes from trusted PIP]
+    D --> E{Required context verified, in scope, and fresh?}
+    E -->|No| Y[Deny or fail safely, audit]
+    E -->|Yes| F[PDP evaluates subject-action-resource-context]
+    F --> G{Final decision PERMIT?}
+    G -->|No| Z[403 / 404 / appropriate error; do not execute]
+    G -->|Yes| H[PEP verifies obligations and still-valid preconditions]
+    H --> I{Preconditions hold at execution?}
+    I -->|No| Y
+    I -->|Yes| J[Execute action; audit outcome]
 ```
 
-Trong sơ đồ, `401` phù hợp khi thiếu xác thực hợp lệ; `403` khi thiếu quyền; `404` có thể được dùng để không tiết lộ sự tồn tại của một đối tượng bị cấm. Nếu thành phần đánh giá quyền bị lỗi, API có thể trả lỗi dịch vụ như `503`. **Mã HTTP không quyết định quyền; PEP phải chặn thao tác trước.**
+In the diagram, `401` is appropriate when valid authentication is missing; `403` when permission is lacking; `404` may be used to avoid disclosing the existence of a forbidden object. If the authorization component fails, the API may return a service error such as `503`. **The HTTP status code does not decide authorization; the PEP must block the operation first.**
 
-## 5. Trường hợp minh họa: duyệt hóa đơn với context bắt buộc
+## 5. Illustrative Case: Approving an Invoice With Mandatory Context
 
-Giả sử API `POST /tenants/A/invoices/I17/approve` yêu cầu tất cả điều kiện:
+Suppose `POST /tenants/A/invoices/I17/approve` requires all of the following conditions:
 
-1. Actor đã xác thực, tài khoản hoạt động và có membership `approver` ở **tenant A**.
-2. Hóa đơn I17 tồn tại trong A, đang `pending`, không bị khóa và không do chính actor tạo.
-3. Số tiền nằm trong hạn mức phê duyệt của actor.
-4. Yêu cầu có bằng chứng **MFA được xác minh trong 5 phút gần đây**.
-5. Yêu cầu xuất phát từ **vùng mạng doanh nghiệp** theo tín hiệu đã xác minh bởi ingress của tổ chức (đây là lựa chọn policy ví dụ, không phải mặc định bắt buộc cho mọi hệ thống).
+1. The actor is authenticated, account active, and holds an `approver` membership in **tenant A**.
+2. Invoice I17 exists in A, is `pending`, is not frozen, and was not created by the actor themselves.
+3. The amount is within the actor's approval limit.
+4. The request has proof of **MFA verified within the last 5 minutes**.
+5. The request originates from the **corporate network zone** per a signal verified by the organization's ingress (this is an example policy choice, not a mandatory default for every system).
 
-Điều kiện 1 là **RBAC + tenant scope**; điều kiện 2 và 3 dùng **thuộc tính resource/subject**, quyền cấp đối tượng và tách biệt nhiệm vụ; điều kiện 4–5 là **ABAC theo context**. Tất cả đều cần dữ liệu đủ tin cậy.
+Condition 1 is **RBAC + tenant scope**; conditions 2 and 3 use **resource/subject attributes**, object-level permissions, and separation of duties; conditions 4–5 are **context-based ABAC**. All require sufficiently trusted data.
 
-| Tình huống | Điều kiện không đạt | Quyết định |
+| Scenario | Unmet Condition | Decision |
 | --- | --- | --- |
-| Lan có role `approver` ở A, MFA mới, network hợp lệ, hóa đơn hợp lệ | Không | `PERMIT` |
-| Lan là `admin` của B nhưng không có membership phê duyệt ở A | Role/tenant không phù hợp | `DENY` |
-| Request body có `mfaVerified=true`, phiên không chứa bằng chứng MFA hợp lệ | MFA không xác minh được | `DENY` |
-| Claim MFA hợp lệ nhưng cách đây 20 phút | Quá thời hạn policy | `DENY`/yêu cầu xác thực tăng cường |
-| Không xác minh được mạng nguồn do ingress mất kết nối | Context bắt buộc không đáng tin | Không cấp quyền; xử lý lỗi an toàn |
-| Hóa đơn do chính Lan tạo | Vi phạm tách biệt nhiệm vụ | `DENY` |
-| Client đổi URL sang `/tenants/B/invoices/I17` khi I17 thực ra ở A | Resource và tenant không trùng | `DENY`/có thể `404` |
+| Lan has role `approver` in A, fresh MFA, valid network, valid invoice | None | `PERMIT` |
+| Lan is `admin` of B but has no approver membership in A | Mismatched role/tenant | `DENY` |
+| Request body has `mfaVerified=true`, session lacks valid MFA proof | Unverifiable MFA | `DENY` |
+| Valid MFA claim, but from 20 minutes ago | Exceeded policy age limit | `DENY`/require step-up authentication |
+| Cannot verify source network because ingress connection failed | Mandatory context untrusted | Do not grant permission; handle error safely |
+| Invoice was created by Lan herself | Violates separation of duties | `DENY` |
+| Client changes URL to `/tenants/B/invoices/I17` when I17 actually belongs to A | Resource and tenant mismatch | `DENY`/possibly `404` |
 
-**Điểm khác biệt cần nhớ:** Yêu cầu MFA tăng cường (`step-up authentication`) là **một kết quả trải nghiệm** khi thiếu bằng chứng mới. Nó **không** được cấp quyền phê duyệt trước khi người dùng hoàn thành bước xác thực đó.
+**Key distinction to remember:** Requesting step-up MFA (`step-up authentication`) is **an experience outcome** when fresh proof is missing. It must **not** grant approval permission before the user completes that authentication step.
 
-## 6. Dữ liệu context cần có provenance, scope và freshness
+## 6. Context Data Requires Provenance, Scope, and Freshness
 
-Trong thực tế, không nên chỉ truyền:
+In practice, do not merely pass:
 
 ```text
 { mfa: true, corpNetwork: true }
 ```
 
-Nên có một **hợp đồng tin cậy** xác định **bên cung cấp**, **cách kiểm chứng**, **phạm vi** và **độ mới**. Ví dụ:
+Instead, establish a **trust contract** specifying the **provider**, **verification method**, **scope**, and **freshness**. For example:
 
-| Tín hiệu | Nguồn nên dùng | Kiểm tra trước khi cấp quyền |
+| Signal | Recommended Source | Pre-Authorization Checks |
 | --- | --- | --- |
-| Actor/session | Session server hoặc token từ IdP đã xác minh | Issuer, audience, chữ ký, exp, principal đang hoạt động, revoke khi cần |
-| MFA gần đây | Thông tin xác thực từ session/IdP | Claim đúng ngữ nghĩa, timestamp có giới hạn và không ở tương lai |
-| Vai trò trong tenant | Membership/role binding từ kho quyền | Gắn actor và tenant mục tiêu, active, còn hiệu lực |
-| Owner/tenant/trạng thái resource | DB nghiệp vụ nguồn sự thật | Đúng resource ID và tenant; khóa/trạng thái đủ mới |
-| Network zone | Trusted ingress/proxy được cấu hình rõ | Đường kết nối đến từ proxy được phép; header client bị loại bỏ/chuẩn hóa |
-| Device posture | Attestation/MDM được xác minh | Thiết bị khớp session, độ mới và issuer được tin |
-| Thời điểm | Đồng hồ server được vận hành đáng tin | Kiểm tra hợp lệ, sai lệch đồng hồ cho phép, expiry |
-| Job ủy quyền | Job record do service có thẩm quyền tạo | Actor, action, tenant, resource, deadline, trạng thái và quyền thực thi |
+| Actor/session | Server session or token from verified IdP | Issuer, audience, signature, exp, active principal, revocation when needed |
+| Recent MFA | Authentication details from session/IdP | Proper claim semantics, bounded timestamp not in the future |
+| Role in tenant | Membership/role binding from auth store | Bound to actor and target tenant, active, unexpired |
+| Resource owner/tenant/status | Source-of-truth business DB | Exact resource ID and tenant; sufficiently fresh lock/status |
+| Network zone | Explicitly configured trusted ingress/proxy | Connection arrives from allowed proxy; client headers stripped/normalized |
+| Device posture | Verified attestation/MDM | Device matches session, freshness, and trusted issuer |
+| Timestamp | Reliably operated server clock | Validity check, bounded clock skew, expiry |
+| Job delegation | Job record created by an authoritative service | Actor, action, tenant, resource, deadline, state, and execution permission |
 
-**Provenance không chỉ là một chuỗi `source="trusted"`**. Nếu client có thể tự gửi chuỗi đó, nó không chứng minh điều gì. Bằng chứng thực phải đến từ **ranh giới đã xác thực**: session được kiểm chứng, DB được truy vấn ở server, dữ liệu kèm chữ ký/attestation hợp lệ hoặc kết nối nội bộ có xác thực.
+**Provenance is not just a `source="trusted"` string.** If the client can supply that string itself, it proves nothing. True evidence must originate from a **verified boundary**: a validated session, a server-side DB query, data carrying a valid signature/attestation, or an authenticated internal connection.
 
-Với `X-Forwarded-For` hoặc `Forwarded`, ứng dụng chỉ được tin chuỗi proxy khi có cấu hình trusted proxy và chỉ nhận request từ các hop được kiểm soát. Thực tế cần cấu hình ingress loại bỏ hoặc ghi đè header do client tự cung cấp, bảo vệ kết nối từ ingress tới app và xác định thuật toán chọn IP đúng chuỗi proxy. Nếu các điều kiện đó không đảm bảo, **không dùng header để cấp quyền**.
+For `X-Forwarded-For` or `Forwarded`, the application may trust proxy chains only when configured with trusted proxies and accepting requests solely from controlled hops. In practice, configure the ingress to strip or overwrite client-supplied headers, protect the ingress-to-app connection, and define the right-to-left IP extraction algorithm across the proxy chain. If those conditions are not guaranteed, **do not use the header to grant permissions**.
 
-## 7. TypeScript: PDP từ chối context thiếu hoặc không đáng tin
+## 7. TypeScript: PDP Denies Missing or Untrusted Context
 
-Ví dụ sau triển khai một policy **`invoice:approve`** cho tenant và resource cụ thể. Đây là một **hàm PDP minh họa** dùng dữ kiện do server thu thập và kiểm chứng. Yêu cầu MFA trong vòng 5 phút và network zone `corporate` là lựa chọn chính sách riêng của bài.
+The following example implements an **`invoice:approve`** policy for a specific tenant and resource. This is an **illustrative PDP function** using facts collected and verified by the server. Requiring MFA within 5 minutes and a `corporate` network zone are policy choices specific to this lesson.
 
-Hợp đồng dữ liệu:
+Data contract:
 
 ```ts
 type Role = "viewer" | "approver";
@@ -199,10 +199,10 @@ type Invoice = {
   amountMinor: number;
 };
 
-// Chỉ PEP hoặc tầng hạ tầng tin cậy được phép lắp ghép dữ liệu này.
+// Only the PEP or trusted infrastructure layer may assemble this structure.
 type VerifiedApprovalContext = {
   activeTenantId: string;
-  nowMs: number; // Đồng hồ server, không phải timestamp do client gửi.
+  nowMs: number; // Server clock, never a client-supplied timestamp.
   session: {
     principalId: string;
     issuerVerified: boolean;
@@ -311,27 +311,27 @@ function evaluateSafely(facts: AuthzFacts): Decision {
   try {
     return authorizeInvoiceApproval(facts);
   } catch {
-    // Lỗi runtime hay PIP không trở thành cấp quyền.
+    // Runtime or PIP errors never become permissions.
     return deny("POLICY_EVALUATION_ERROR");
   }
 }
 ```
 
-**Lưu ý quan trọng về mẫu code:** Các cờ `issuerVerified` và `ingressVerified` chỉ có ý nghĩa nếu chúng được **server thiết lập sau khi thực sự kiểm chứng nguồn**; code không thể biến một boolean client gửi thành chứng cứ tin cậy. Dù có kiểm tra giá trị ở PDP, việc **không cho client điều khiển cấu trúc `VerifiedApprovalContext`** phải được bảo đảm bởi kiến trúc PEP/PIP.
+**Important note on the code pattern:** Flags `issuerVerified` and `ingressVerified` are meaningful only if they are **set by the server after actually verifying the source**; code must not turn a client-sent boolean into trusted evidence. Even with value checks in the PDP, **preventing the client from controlling the `VerifiedApprovalContext` structure** must be guaranteed by the PEP/PIP architecture.
 
-`AuthzFacts` phải đi qua **schema validation** tại ranh giới tin cậy; kiểu TypeScript không bảo vệ dữ liệu JSON ở runtime. Để đơn giản, hàm trả `DENY` cho cả dữ liệu context không hợp lệ và lỗi evaluation; một hệ thống đầy đủ có thể trả `INDETERMINATE` riêng cho lỗi PIP/PDP, nhưng **PEP vẫn không thực thi**. Chỉ coi `PERMIT` là kết quả cho phép **sau khi đã đánh giá toàn bộ policy bắt buộc**, kể cả explicit deny nếu được cấu hình.
+`AuthzFacts` must pass through **schema validation** at the trust boundary; TypeScript types do not protect JSON data at runtime. For simplicity, the function returns `DENY` for both invalid context data and evaluation errors; a full system can return `INDETERMINATE` separately for PIP/PDP errors, yet the **PEP still does not execute**. Treat `PERMIT` as an allow decision **only after evaluating all mandatory policies**, including explicit denies if configured.
 
-## 8. PEP: xây dựng context tin cậy, không chép body/header vào PDP
+## 8. PEP: Construct Trusted Context, Never Copy Body/Headers Directly Into the PDP
 
-Ví dụ luồng endpoint **minh họa**:
+**Illustrative** endpoint flow example:
 
 ```ts
 async function approveInvoiceHandler(request) {
-  // Identity provider hoặc session middleware xác minh token/phiên.
+  // Identity provider or session middleware verifies the token/session.
   const verifiedSession = await requireVerifiedSession(request);
   if (!verifiedSession) return http(401);
 
-  // URL chỉ chọn đích. Server tra cứu membership, hóa đơn đúng tenant.
+  // URL only selects the target. Server queries membership and tenant-scoped invoice.
   const tenantId = request.params.tenantId;
   const invoice = await db.invoices.findFirst({
     where: { id: request.params.invoiceId, tenantId },
@@ -342,20 +342,20 @@ async function approveInvoiceHandler(request) {
     verifiedSession.principalId, tenantId
   );
 
-  // Chỉ lấy mạng nguồn từ ingress đã xác thực và chuẩn hóa.
-  // Không dùng trực tiếp request.headers["x-forwarded-for"].
+  // Obtain network origin only from a verified, normalized ingress.
+  // Never use request.headers["x-forwarded-for"] directly.
   const network = await getVerifiedIngressNetworkSignal(request);
 
   const facts = {
     subject,
-    action: "invoice:approve", // Action cố định của nghiệp vụ.
+    action: "invoice:approve", // Fixed business action.
     invoice,
     context: {
       activeTenantId: tenantId,
       nowMs: Date.now(),
       session: {
         principalId: verifiedSession.principalId,
-        issuerVerified: true, // Chỉ sau bước xác thực thực tế ở trên.
+        issuerVerified: true, // Only after the actual verification step above.
         mfaVerifiedAtMs: verifiedSession.mfaVerifiedAtMs,
       },
       network,
@@ -372,135 +372,135 @@ async function approveInvoiceHandler(request) {
   });
   if (decision.effect !== "PERMIT") return http(403);
 
-  // Bảo vệ ràng buộc tenant, role, MFA, người lập, số tiền, status
-  // tại thời điểm commit theo yêu cầu nghiệp vụ/thu hồi quyền.
+  // Enforce tenant, role, MFA, creator, amount, and status constraints
+  // at commit time per business/revocation requirements.
   return approveWithTransactionalAuthorizationGuards(facts);
 }
 ```
 
-Đây là **pseudocode**: `requireVerifiedSession`, `getVerifiedIngressNetworkSignal` và các hàm DB/audit/transaction cần được cài đặt phù hợp hạ tầng. Nếu service không có trusted ingress, `network` phải là `null` hoặc lỗi, không tự đoán “corporate”. Bước cuối cần **tái kiểm tra hoặc ràng buộc giao dịch** thích hợp để ngăn TOCTOU khi membership, trạng thái hóa đơn hoặc policy thay đổi giữa lúc check và commit.
+This is **pseudocode**: `requireVerifiedSession`, `getVerifiedIngressNetworkSignal`, and the DB/audit/transaction helpers must be implemented to fit your infrastructure. If the service has no trusted ingress, `network` must be `null` or an error, never guessed as `"corporate"`. The final step needs appropriate **re-verification or transactional guards** to prevent TOCTOU when membership, invoice state, or policy changes between check and commit.
 
-Hãy luôn nghĩ tới các đường **API REST, GraphQL, gRPC, job nền, export/import**. Nếu chỉ một controller có PEP mà một worker khác gọi thẳng thao tác phê duyệt, chính sách có thể bị vượt qua.
+Always account for **REST APIs, GraphQL, gRPC, background jobs, and export/import** paths. If only one controller enforces the PEP while another worker invokes the approval operation directly, the policy can be bypassed.
 
-## 9. Deny an toàn không đồng nghĩa “biến mọi dữ liệu thiếu thành lỗi giống nhau”
+## 9. Safe Deny Does Not Mean "Turning Every Missing Field Into the Same Error"
 
-**Quyền không được cấp** là bất biến bảo mật; còn **nguyên nhân** cần được phân loại để vận hành và hỗ trợ người dùng hiệu quả:
+**Not granting permission** is the security invariant; **root causes** must still be classified to operate and support users effectively:
 
-| Nguyên nhân | Hành vi bảo mật | Phản hồi/khắc phục khả dĩ |
+| Cause | Security Behavior | Possible Response/Remediation |
 | --- | --- | --- |
-| Session/token không hợp lệ | Không cho chạy | `401`, đăng nhập lại |
-| Role không đủ hoặc resource khác tenant | Không cho chạy | `403` hoặc `404` nếu cần tránh tiết lộ đối tượng |
-| MFA quá cũ | Không cho chạy | Yêu cầu **step-up MFA**, sau đó đánh giá lại |
-| Nguồn mạng không đạt yêu cầu nhưng được xác minh | Không cho chạy | Thông báo dùng đường truy cập hợp lệ |
-| Không xác minh được nguồn mạng bắt buộc | Không cho chạy | Lỗi context/ingress; giám sát và khôi phục nguồn tin cậy |
-| PIP/PDP timeout | Không cho chạy | Mã lỗi dịch vụ như `503`, retry có kiểm soát |
-| Rule không áp dụng cho action hiện tại | Chưa có grant từ rule đó | Tìm policy đúng action; thiếu `PERMIT` cuối thì chặn |
-| Client gửi dữ liệu context giả | Không tin để cấp quyền | Bỏ qua hoặc từ chối trường không cho phép, log sự kiện phù hợp |
+| Invalid session/token | Do not run | `401`, re-authenticate |
+| Insufficient role or cross-tenant resource | Do not run | `403` or `404` to avoid object disclosure |
+| Stale MFA | Do not run | Prompt for **step-up MFA**, then re-evaluate |
+| Verified network origin does not meet policy | Do not run | Notify user to use an authorized access path |
+| Cannot verify required network origin | Do not run | Context/ingress error; monitor and restore trusted source |
+| PIP/PDP timeout | Do not run | Service error code such as `503`, bounded retry |
+| Rule does not apply to current action | No grant from that rule | Evaluate action-specific policy; block if no final `PERMIT` |
+| Client sends forged context data | Do not trust to grant access | Ignore or reject disallowed fields, log event appropriately |
 
-Một thuộc tính **không bắt buộc cho policy đang xét** có thể vắng mặt bình thường. Chỉ yêu cầu “đủ context” tương ứng với **những điều kiện thật sự cần để cấp quyền**; tránh biến các tín hiệu phụ không liên quan thành nguyên nhân từ chối tùy tiện. Tuy nhiên, không được âm thầm bỏ qua **một điều kiện deny hoặc nghĩa vụ bắt buộc** chỉ vì dữ liệu của nó không lấy được.
+An attribute **not required for the evaluated policy** may naturally be absent. Require "sufficient context" only for **conditions actually needed to grant permission**; avoid turning unrelated secondary signals into arbitrary denial causes. However, never silently skip **a deny condition or mandatory obligation** just because its data could not be retrieved.
 
-## 10. Các trường hợp tấn công và sai sót thường gặp
+## 10. Common Attacks and Pitfalls
 
-### Header giả mạo qua proxy
+### Header Spoofing Through Proxies
 
-Client thêm `X-Forwarded-For: 10.0.0.5` để giả một IP nội bộ. Nếu PEP tin header mà không xác thực hop, rule “corporate only” có thể cho phép sai. Khắc phục: cấu hình ingress loại bỏ/ghi đè header, bảo vệ kết nối nội bộ và chỉ dùng tín hiệu do thành phần trusted ingress cung cấp.
+A client adds `X-Forwarded-For: 10.0.0.5` to spoof an internal IP. If the PEP trusts the header without verifying hops, a "corporate only" rule can incorrectly allow access. Remediation: configure the ingress to strip/overwrite headers, protect internal connections, and rely solely on signals supplied by a trusted ingress component.
 
-### Giả mạo độ mới MFA
+### Spoofing MFA Freshness
 
-Client gửi `mfaVerifiedAt` bằng thời điểm hiện tại hoặc service sửa claim `auth_time` tự phát. Khắc phục: chỉ dùng claim/bằng chứng đã ký hoặc dữ liệu phiên từ IdP có thẩm quyền; kiểm tra tuổi, issuer, audience và liên kết tới actor.
+A client sends `mfaVerifiedAt` set to the current time or a service modifies a self-issued `auth_time` claim. Remediation: use only signed claims/evidence or session data from an authoritative IdP; verify age, issuer, audience, and binding to the actor.
 
-### Mượn role của tenant khác
+### Borrowing a Role From Another Tenant
 
-`admin` tại tenant B yêu cầu duyệt hóa đơn tenant A. Nếu code chỉ kiểm tra `roles.includes("admin")` mà không gắn tenant, đối tượng và action, quyền có thể lọt. Khắc phục: luôn xét `(principalId, tenantId, role, action, resourceId)` và quan hệ owner/ACL nếu policy yêu cầu.
+An `admin` in tenant B requests to approve an invoice in tenant A. If code only checks `roles.includes("admin")` without binding tenant, object, and action, permissions can leak. Remediation: always evaluate `(principalId, tenantId, role, action, resourceId)` plus owner/ACL relationships if required by policy.
 
-### Thiếu thuộc tính quan trọng nhưng dùng giá trị mặc định rộng
+### Using a Permissive Default When a Critical Attribute Is Missing
 
-PIP trả lỗi khi tra cứu `approvalLimit` và ứng dụng dùng `Infinity`. Điều này có thể tự cấp quyền vượt hạn mức. Khắc phục: không có giới hạn đáng tin thì không phê duyệt; đánh dấu lỗi, chặn và cảnh báo.
+The PIP returns an error when looking up `approvalLimit`, and the application falls back to `Infinity`. This can grant approval beyond authorized limits. Remediation: without a trusted limit, do not approve; flag the error, block, and alert.
 
-### Dữ liệu được đánh giá đúng lúc check nhưng thay đổi trước lúc dùng
+### Data Valid at Check Time Changes Before Use Time
 
-Kết quả `PERMIT` hợp lệ nhưng membership vừa bị thu hồi hoặc hóa đơn đã `frozen` trước khi commit. Khắc phục: xác định hợp đồng thu hồi, dùng transaction/conditional update, bảo vệ phiên bản hoặc tái xác minh trong vùng giao dịch khi cần.
+A `PERMIT` is valid at evaluation time, yet membership is revoked or the invoice becomes `frozen` before commit. Remediation: define a revocation contract, use transactions/conditional updates, guard versions, or re-verify inside the transaction boundary as needed.
 
-### Bỏ qua rule deny khi context bị lỗi
+### Skipping a Deny Rule When Context Fails
 
-Rule `DENY` “không cho export tài liệu restricted” cần classification của document, nhưng PIP trả lỗi và engine coi rule là `NOT_APPLICABLE`; rule `PERMIT` khác còn khớp nên dữ liệu bị xuất. Khắc phục: phân biệt **lỗi không đánh giá được (`INDETERMINATE`)** với target không khớp; dùng combining algorithm an toàn, không cho phép qua lỗi của rule bảo vệ bắt buộc.
+A `DENY` rule ("do not export restricted documents") needs the document's classification, but the PIP returns an error and the engine treats the rule as `NOT_APPLICABLE`; another matching `PERMIT` rule fires and data is exported. Remediation: distinguish **evaluation failure (`INDETERMINATE`)** from a non-matching target; use a safe combining algorithm and never allow errors in mandatory protective rules to pass through.
 
-## 11. Kiểm toán context và các tín hiệu không đáng tin
+## 11. Auditing Context and Untrusted Signals
 
-Khi context thất bại, log cần đủ thông tin để phân biệt **lỗi cấu hình hạ tầng** với **nỗ lực vượt quyền**, nhưng không làm lộ thông tin nhạy cảm:
+When context fails, logs need enough detail to separate **infrastructure misconfiguration** from **privilege escalation attempts**, without leaking sensitive information:
 
-| Trường audit | Ví dụ | Mục đích |
+| Audit Field | Example | Purpose |
 | --- | --- | --- |
-| `requestId`, `timestamp` | Mã tương quan, giờ server | Ghép request qua API, PIP và PDP |
-| `actorId`, `actorType` | `user:lan`, `user` | Actor đã xác thực |
-| `tenantId`, `resourceId`, `action` | `A`, `I17`, `invoice:approve` | Xác định phạm vi chính sách |
-| `decision`, `reason` | `DENY`, `RECENT_MFA_REQUIRED` | Vì sao yêu cầu không được thực thi |
-| `contextSignal`, `trustFailureKind` | `network`, `UNVERIFIED_SOURCE` | Context nào thất bại và loại thất bại |
-| `policyVersion`, `decisionId` | `invoice-approve-context-v1`, ID quyết định | Tái dựng policy đã áp dụng |
-| `executionOutcome` | `blocked`, `committed`, `failed` | Phân biệt quyết định với thao tác thực |
+| `requestId`, `timestamp` | Correlation ID, server time | Correlate requests across API, PIP, and PDP |
+| `actorId`, `actorType` | `user:lan`, `user` | Authenticated actor |
+| `tenantId`, `resourceId`, `action` | `A`, `I17`, `invoice:approve` | Identify policy scope |
+| `decision`, `reason` | `DENY`, `RECENT_MFA_REQUIRED` | Why the request was not executed |
+| `contextSignal`, `trustFailureKind` | `network`, `UNVERIFIED_SOURCE` | Which context failed and failure category |
+| `policyVersion`, `decisionId` | `invoice-approve-context-v1`, decision ID | Reconstruct applied policy |
+| `executionOutcome` | `blocked`, `committed`, `failed` | Separate decision from actual execution |
 
-Không ghi raw access token, secret, nội dung hóa đơn, session cookie hoặc toàn bộ header chứa thông tin nhạy cảm. Tránh ghi địa chỉ IP/định danh thiết bị chi tiết nếu không cần thiết; áp chính sách lưu giữ và quyền truy cập log.
+Do not log raw access tokens, secrets, invoice contents, session cookies, or full headers containing sensitive data. Avoid logging granular IP addresses/device identifiers unless necessary; apply retention policies and log access controls.
 
-Hãy theo dõi tỷ lệ context invalid hoặc stale, số lần step-up MFA, timeout của PIP/PDP, lệch đồng hồ và các `DENY` xuyên tenant. Đột biến từ một service hoặc endpoint có thể báo hiệu cấu hình sai hoặc hành vi tấn công. **Giám sát không thay thế quyền kiểm tra bắt buộc tại PEP.**
+Track rates of invalid or stale context, step-up MFA frequency, PIP/PDP timeouts, clock skew, and cross-tenant `DENY` events. Spikes from a single service or endpoint can signal misconfiguration or an attack. **Monitoring never replaces mandatory enforcement at the PEP.**
 
-## 12. Ma trận kiểm thử deny khi context không tin cậy
+## 12. Test Matrix for Deny on Untrusted Context
 
-Thiết lập dữ liệu mẫu: Lan đang hoạt động, có role `approver` tại tenant A với hạn mức **25 triệu đồng**; hóa đơn I17 thuộc A, do Minh lập, số tiền **18 triệu đồng**, `pending` và không bị khóa (trong ví dụ này, trường `amountMinor` sử dụng đơn vị đồng nhất quán). MFA của Lan vừa xác minh 1 phút trước; tín hiệu `corporate` đến từ trusted ingress 2 giây trước; policy yêu cầu MFA tối đa 5 phút và tín hiệu network tối đa 30 giây.
+Sample test setup: Lan is active, holds the `approver` role in tenant A with a limit of **25 million VND**; invoice I17 belongs to A, was created by Minh, amount **18 million VND**, `pending` and not frozen (in this example, `amountMinor` uses a consistent unit). Lan's MFA was verified 1 minute ago; the `corporate` signal came from a trusted ingress 2 seconds ago; the policy requires MFA within 5 minutes and network signal within 30 seconds.
 
-| Ca | Tình huống | Kỳ vọng PDP | Kỳ vọng PEP / dữ liệu |
+| Case | Scenario | PDP Expectation | PEP / Data Expectation |
 | --- | --- | --- | --- |
-| 1 | Tất cả dữ liệu hợp lệ và còn mới | `PERMIT` | Có thể phê duyệt nếu guard lúc commit còn đúng |
-| 2 | Body gửi `mfaVerified=true` nhưng session không có MFA | `DENY` | Không phê duyệt, có thể yêu cầu MFA |
-| 3 | MFA hợp lệ nhưng đã cách 20 phút | `DENY` | Không phê duyệt |
-| 4 | Timestamp MFA nằm trong tương lai | `DENY` | Không phê duyệt; kiểm tra clock skew theo policy |
-| 5 | `X-Forwarded-For` do client gửi là IP nội bộ nhưng trusted ingress xác định `external` | `DENY` | Không phê duyệt |
-| 6 | Không có tín hiệu network từ ingress | `DENY` / lỗi đánh giá | Không phê duyệt (fail closed) |
-| 7 | Tín hiệu network được xác minh nhưng đã quá 30 giây | `DENY` | Không phê duyệt |
-| 8 | Session principal khác subject đang được đánh giá | `DENY` | Không cho tráo actor |
-| 9 | Lan có role ở A, request chọn tenant B cho I17 thuộc A | `DENY` | Không phê duyệt, có thể `404` ở tầng API |
-| 10 | Tài khoản bị khóa hoặc tenant membership đã bị thu hồi | `DENY` | Không phê duyệt sau thời điểm thu hồi có hiệu lực |
-| 11 | Hóa đơn I17 do chính Lan tạo | `DENY` | Chặn tự phê duyệt |
-| 12 | PIP không tải được approval limit | `DENY`/`INDETERMINATE` | Không phê duyệt, không dùng hạn mức vô hạn |
-| 13 | Số tiền vượt hạn mức hoặc amount sai kiểu | `DENY` | Không phê duyệt |
-| 14 | Policy engine timeout hoặc ném exception | Không có `PERMIT` hợp lệ | PEP chặn; ghi lỗi/`503` phù hợp |
-| 15 | Network hợp lệ, nhưng role không đủ | `DENY` | Context tốt không thay thế RBAC |
-| 16 | Role hợp lệ, nhưng document/resource ID bị đổi | `DENY` hoặc không tìm thấy object hợp lệ | Ngăn BOLA/IDOR |
-| 17 | Permission bị thu hồi giữa PDP và DB commit | Quyết định cũ có thể `PERMIT` | Bảo vệ theo hợp đồng thu hồi; không commit trái quyền |
-| 18 | API mới `invoice:bulk-approve` không có policy | `DENY`/`NOT_APPLICABLE` cuối | Không áp quyền từ `invoice:approve` một cách mặc định |
+| 1 | All data valid and fresh | `PERMIT` | May approve if commit-time guards still hold |
+| 2 | Body sends `mfaVerified=true` but session lacks MFA | `DENY` | Not approved, may prompt for MFA |
+| 3 | Valid MFA, but 20 minutes old | `DENY` | Not approved |
+| 4 | MFA timestamp is in the future | `DENY` | Not approved; check clock skew per policy |
+| 5 | Client-sent `X-Forwarded-For` is internal IP but trusted ingress reports `external` | `DENY` | Not approved |
+| 6 | No network signal from ingress | `DENY` / evaluation error | Not approved (fail closed) |
+| 7 | Verified network signal is over 30 seconds old | `DENY` | Not approved |
+| 8 | Session principal differs from evaluated subject | `DENY` | Prevent actor swapping |
+| 9 | Lan has role in A, request targets tenant B for I17 belonging to A | `DENY` | Not approved, possibly `404` at API layer |
+| 10 | Account suspended or tenant membership revoked | `DENY` | Not approved after revocation effective time |
+| 11 | Invoice I17 was created by Lan herself | `DENY` | Block self-approval |
+| 12 | PIP fails to load approval limit | `DENY`/`INDETERMINATE` | Not approved, never default to infinite limit |
+| 13 | Amount exceeds limit or wrong amount type | `DENY` | Not approved |
+| 14 | Policy engine times out or throws exception | No valid `PERMIT` | PEP blocks; logs error/returns `503` appropriately |
+| 15 | Network valid, but insufficient role | `DENY` | Good context does not replace RBAC |
+| 16 | Valid role, but document/resource ID tampered | `DENY` or valid object not found | Prevent BOLA/IDOR |
+| 17 | Permission revoked between PDP and DB commit | Prior decision may be `PERMIT` | Guarded by revocation contract; no unauthorized commit |
+| 18 | New API `invoice:bulk-approve` has no policy | Final `DENY`/`NOT_APPLICABLE` | Never inherit permission from `invoice:approve` by default |
 
-**Các lớp kiểm thử bổ sung:**
+**Additional test layers:**
 
-- **Unit test PDP:** thử thuộc tính thiếu, `null`, sai kiểu, giá trị ở tương lai, vừa hết TTL và mâu thuẫn giữa tenant/session/resource; xác nhận chỉ bộ facts hợp lệ đầy đủ mới `PERMIT`.
-- **Contract test PEP/PIP:** giả lập IdP/ingress trả tín hiệu hợp lệ, thiếu, đã cũ, sai chữ ký hoặc timeout; kiểm tra đúng nguồn dữ liệu được sử dụng và không lấy `X-Forwarded-For` thô để quyết định.
-- **Integration test API/DB:** thay `tenantId`, `resourceId`, role/owner trong body; xác nhận **không có thay đổi DB** khi context không đủ tin cậy.
-- **Concurrency/revocation test:** khóa tài liệu/hóa đơn, thu hồi membership, thay phiên bản policy, hủy job giữa check và commit; xác minh điều kiện vẫn được cưỡng chế.
-- **Property-based test:** không có membership đúng tenant hoặc không có MFA còn hiệu lực thì không bao giờ được `PERMIT` cho action nhạy cảm, dù các thuộc tính còn lại thuận lợi.
-- **Kiểm thử đường đi khác:** GraphQL, worker, export, nội bộ RPC và batch phải có PEP tương đương, không chỉ kiểm tra nút UI.
+- **PDP unit tests:** test missing attributes, `null`, wrong types, future timestamps, just-expired TTLs, and mismatches across tenant/session/resource; confirm only a complete valid fact set returns `PERMIT`.
+- **PEP/PIP contract tests:** stub IdP/ingress to return valid, missing, stale, invalid-signature, or timed-out signals; verify the right data sources are used and raw `X-Forwarded-For` is never used for decisions.
+- **API/DB integration tests:** tamper with `tenantId`, `resourceId`, role/owner in the body; confirm **no DB changes occur** when context is insufficiently trusted.
+- **Concurrency/revocation tests:** freeze documents/invoices, revoke membership, change policy version, cancel jobs between check and commit; verify constraints are still enforced.
+- **Property-based tests:** without a matching-tenant membership or valid MFA, never return `PERMIT` for sensitive actions regardless of how favorable other attributes are.
+- **Alternate path tests:** GraphQL, workers, exports, internal RPCs, and batches must have equivalent PEPs, not just UI button checks.
 
-## 13. Bài tập vận dụng
+## 13. Applied Exercise
 
-Một API `report:export` trong tenant `North` yêu cầu actor có role `report-exporter`, quyền đọc các báo cáo đích, MFA trong 10 phút và job record do server lập. Quản trị viên đặt `deny by default` với context bắt buộc.
+A `report:export` API in tenant `North` requires the actor to have the `report-exporter` role, read permission on the target reports, MFA within 10 minutes, and a server-created job record. The administrator configures `deny by default` with mandatory context.
 
-Hãy xác định có thể thực hiện export không:
+Determine whether the export may execute:
 
-1. An có role và quyền đọc đúng đối tượng, MFA mới, job hợp lệ.
-2. Bình có role nhưng không có ACL đọc một báo cáo trong danh sách export.
-3. An gửi JSON `mfaVerified=true` nhưng session do IdP xác minh không thể cung cấp `auth_time`/`mfaVerifiedAt`.
-4. Job hợp lệ chỉ cho phép tenant North, nhưng payload queue tự sửa thành tenant South.
-5. Kênh IdP bị lỗi khi kiểm tra độ mới MFA, còn tất cả điều kiện khác đều đạt.
-6. An hợp lệ lúc nhận job; đến thời điểm worker chạy, role đã bị thu hồi và chính sách yêu cầu thu hồi tức thời.
+1. An has the role and object read permission, fresh MFA, and a valid job.
+2. Binh has the role but lacks read ACL on one report in the export list.
+3. An sends JSON `mfaVerified=true`, but the IdP-verified session cannot provide `auth_time`/`mfaVerifiedAt`.
+4. The valid job permits only tenant North, but the queue payload is tampered to tenant South.
+5. The IdP channel fails when checking MFA freshness, while all other conditions pass.
+6. An was valid when the job was accepted; by the time the worker runs, the role has been revoked and policy requires immediate revocation.
 
-**Đáp án tham khảo:**
+**Reference Answers:**
 
-| Câu | Kết quả | Giải thích |
+| Item | Outcome | Explanation |
 | --- | --- | --- |
-| 1 | `PERMIT` nếu tất cả điều kiện còn hiệu lực | Policy có bằng chứng từ nguồn đáng tin |
-| 2 | `DENY` hoặc chỉ xuất tập dữ liệu được phép nếu nghiệp vụ quy định rõ | Role không thay thế quyền đọc từng tài nguyên |
-| 3 | Không cấp quyền, yêu cầu MFA lại hoặc lỗi an toàn | Body client không phải bằng chứng MFA |
-| 4 | `DENY` | Job record server định nghĩa tenant/scope thật, không tin payload |
-| 5 | Không thực hiện; có thể trả lỗi dịch vụ | Fail closed khi context bắt buộc không xác minh được |
-| 6 | Không thực hiện export theo hợp đồng thu hồi | Worker phải tái kiểm tra quyền trước khi đọc/xuất khi yêu cầu hiệu lực ngay |
+| 1 | `PERMIT` if all conditions remain valid | Policy has evidence from trusted sources |
+| 2 | `DENY`, or export only permitted dataset if business rules explicitly specify | Role does not replace per-resource read permission |
+| 3 | Do not grant permission; require MFA again or fail safely | Client body is not MFA proof |
+| 4 | `DENY` | Server job record defines true tenant/scope, not payload |
+| 5 | Do not execute; may return service error | Fail closed when required context cannot be verified |
+| 6 | Do not execute export per revocation contract | Worker must re-check permissions before reading/exporting when immediate effect is required |
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**Deny khi context không tin cậy** là một ứng dụng thiết yếu của **deny by default**: **không có bằng chứng hợp lệ và đủ mới cho điều kiện cấp quyền bắt buộc thì không cấp `PERMIT`**. Một context tốt phải có **nguồn xác thực được, phạm vi đúng, độ mới phù hợp và tính nhất quán**. Server phải kiểm chứng actor, tenant, action, đối tượng, RBAC/ABAC và context tại **PEP/PDP**, không tin role, MFA, IP hay quyền do client tự khai. Với sai nguồn, dữ liệu thiếu, lỗi PIP/PDP hoặc thay đổi trước commit, hệ thống phải **fail closed**, ghi kiểm toán và kiểm thử cả các đường API lẫn job nền. Hãy phân biệt từ chối do **không có quyền** với lỗi **không đánh giá được** để vận hành đúng, nhưng tuyệt đối không cho thao tác nhạy cảm đi qua khi chưa có **quyết định cuối `PERMIT` đáng tin cậy**.
+**Deny on untrusted context** is an essential application of **deny by default**: **without valid, sufficiently fresh evidence for mandatory grant conditions, do not issue `PERMIT`**. Good context requires **verified provenance, accurate scope, appropriate freshness, and consistency**. The server must verify actor, tenant, action, object, RBAC/ABAC, and context at the **PEP/PDP**, never trusting client-asserted roles, MFA, IPs, or permissions. On bad provenance, missing data, PIP/PDP errors, or pre-commit changes, the system must **fail closed**, write audits, and test both API paths and background jobs. Distinguish rejections due to **missing permission** from **evaluation failures** to operate cleanly, but never allow a sensitive operation through without a **trusted final `PERMIT` decision**.

@@ -1,214 +1,214 @@
-# Credential là gì
+# What Is a Credential?
 
-Khi đăng nhập một ứng dụng, người dùng có thể nhập mật khẩu, sử dụng passkey hoặc chứng minh quyền kiểm soát một khóa riêng. Khi gọi API, một dịch vụ có thể trình access token hoặc dùng chứng thư số trong quá trình xác thực. Những cơ chế này thường được mô tả bằng từ **credential**, nhưng chúng không có cùng cấu trúc, cách xác minh hay cách bảo vệ.
+When logging into an application, a user may enter a password, use a passkey, or prove control over a private key. When calling an API, a service may present an access token or use a digital certificate during authentication. These mechanisms are often described using the word **credential**, yet they do not share the same structure, verification method, or protection requirements.
 
-Trong IAM, hiểu credential giúp phân biệt dữ liệu dùng để nhận diện một tài khoản với bằng chứng được hệ thống chấp nhận để thiết lập niềm tin. Phân biệt này ảnh hưởng trực tiếp đến đăng nhập, MFA, quản lý phiên, cấp phát tài khoản và quyền truy cập của workload.
+In IAM, understanding credentials helps distinguish data used to identify an account from evidence accepted by the system to establish trust. This distinction directly affects login, MFA, session management, account provisioning, and workload access.
 
-## 1. Hai cách dùng phổ biến của từ credential
+## 1. Two Common Uses of the Term "Credential"
 
-Trong giao tiếp kỹ thuật hằng ngày, **credential** thường được hiểu rộng là thông tin hoặc phương tiện dùng để chứng thực khi tương tác với một hệ thống. Vì vậy, ta gặp những cách nói như “database credentials”, “API credentials” hoặc “username/password credentials”.
+In everyday technical communication, **credential** is often understood broadly as information or means used to authenticate when interacting with a system. As a result, we encounter phrases such as "database credentials," "API credentials," or "username/password credentials."
 
-Trong mô hình danh tính số của NIST, thuật ngữ có nghĩa cụ thể hơn: credential là đối tượng hoặc cấu trúc dữ liệu tạo ra liên kết có thẩm quyền giữa một danh tính, thông qua định danh, với ít nhất một authenticator mà người đăng ký sở hữu và kiểm soát; liên kết có thể bao gồm thêm thuộc tính. Đây là cách hiểu được trình bày trong phần thuật ngữ của [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html#def-credential).
+In NIST's digital identity model, the term has a more specific meaning: a credential is an object or data structure that authoritatively binds an identity, via an identifier, to at least one authenticator possessed and controlled by a subscriber; the binding may also include additional attributes. This is the usage presented in the glossary of [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html#def-credential).
 
-Hai cách dùng khác nhau về phạm vi. Khi tài liệu triển khai gọi mật khẩu là credential, tài liệu có thể đang nói đến dữ liệu dùng để đăng nhập. Khi mô tả kiến trúc, cần làm rõ cả việc dữ liệu đó được gắn với tài khoản nào và bên nào chịu trách nhiệm cho liên kết ấy.
+The two usages differ in scope. When implementation documentation calls a password a credential, it may be referring to the data used to log in. When describing architecture, you must also clarify which account that data is bound to and which party is responsible for that binding.
 
-Ví dụ:
+For example:
 
 ```text
-Cách nói trong vận hành:
-    "Đổi credential của tài khoản database."
+Operational phrasing:
+    "Rotate the database account credential."
 
-Câu hỏi cần làm rõ:
-    Đổi mật khẩu nào?
-    Của principal nào?
-    Trong hệ thống database nào?
-    Ứng dụng nào đang dùng?
-    Khi nào giá trị cũ hết hiệu lực?
+Questions to clarify:
+    Which password should be rotated?
+    Of which principal?
+    In which database system?
+    Which applications are using it?
+    When does the old value expire?
 ```
 
-Một điểm quan trọng khác: credential không chỉ xuất hiện trong xác thực người dùng. [RFC 6749, mục 1.4 và 1.5](https://www.rfc-editor.org/rfc/rfc6749.html#section-1.4) gọi access token là credential để truy cập tài nguyên được bảo vệ, còn refresh token là credential dùng để lấy access token. Vì vậy, không nên định nghĩa credential thành “mật khẩu của người dùng” hoặc “thứ luôn chứng minh một người đã đăng nhập”.
+Another important point: credentials do not appear only in user authentication. [RFC 6749, Sections 1.4 and 1.5](https://www.rfc-editor.org/rfc/rfc6749.html#section-1.4) refer to an access token as a credential for accessing protected resources, and a refresh token as a credential used to obtain access tokens. Therefore, you should not define a credential as "a user's password" or "something that always proves a human logged in."
 
-Trong bài này, “thông tin chứng thực” được dùng như cách diễn đạt tiếng Việt của credential. Khi cần phân biệt chính xác, bài sẽ gọi riêng bí mật, authenticator, bản ghi liên kết và token.
+In this article, the term credential is used consistently with this engineering context, and when precision is needed, the article will distinguish separately among secrets, authenticators, binding records, and tokens.
 
-## 2. Phân biệt các khái niệm gần nhau
+## 2. Distinguishing Related Concepts
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ | Điều không nên suy ra |
+| Concept | Question Answered | Example | What Not to Infer |
 | --- | --- | --- | --- |
-| Identity | Chủ thể đang được hệ thống mô hình hóa là ai hoặc là gì? | Nhân viên, dịch vụ xử lý đơn hàng | Có hồ sơ danh tính không có nghĩa đã được xác thực |
-| Identifier | Hệ thống chọn hoặc tham chiếu chủ thể nào? | User ID, username, client ID | Biết định danh không chứng minh quyền kiểm soát tài khoản |
-| Authenticator | Chủ thể dùng phương tiện gì trong quá trình xác thực? | Mật khẩu, thiết bị chứa khóa xác thực | Có thiết bị không đồng nghĩa đã vượt mọi điều kiện của giao thức |
-| Authentication secret | Giá trị bí mật nào cần bảo vệ? | Mật khẩu, khóa riêng, seed OTP | Không phải mọi thành phần của credential đều bí mật |
-| Authenticator output | Giá trị nào được tạo hoặc cung cấp cho lần xác thực? | OTP hiện tại, chữ ký cho challenge | Output không nhất thiết là bí mật gốc |
-| Credential | Liên kết hoặc thông tin chứng thực nào được chấp nhận trong ngữ cảnh này? | Bản ghi gắn khóa với tài khoản; token trong ngữ cảnh truy cập | Tên gọi credential chưa nói được cách kiểm tra nó |
-| Authorization | Chủ thể được phép làm gì trên tài nguyên nào? | Xem hóa đơn của tenant Alpha | Xác thực thành công không tự tạo mọi quyền |
+| Identity | Who or what is the subject modeled by the system? | Employee, order-processing service | Having an identity record does not mean it has been authenticated |
+| Identifier | Which subject is the system selecting or referencing? | User ID, username, client ID | Knowing an identifier does not prove control of the account |
+| Authenticator | What means does the subject use during authentication? | Password, device holding an authentication key | Having a device does not imply all protocol conditions were met |
+| Authentication secret | Which secret value needs protection? | Password, private key, OTP seed | Not every component of a credential is secret |
+| Authenticator output | Which value is generated or provided for an authentication attempt? | Current OTP, signature over a challenge | An output is not necessarily the underlying secret |
+| Credential | Which binding or authentication credential is accepted in this context? | Record binding a key to an account; token in an access context | The label "credential" alone does not specify how to verify it |
+| Authorization | What is the subject allowed to do on which resource? | View invoices of tenant Alpha | Successful authentication does not automatically grant all permissions |
 
-Email `linh@example.test` thường là định danh hoặc thông tin liên hệ. Nó có thể giúp hệ thống tìm tài khoản của Linh, nhưng người biết địa chỉ đó chưa chứng minh được mình kiểm soát tài khoản.
+The email `linh@example.test` is usually an identifier or contact attribute. It can help the system look up Linh's account, but someone who knows that address has not proven they control the account.
 
-Tương tự, `client_id=report-service` thường không phải bí mật. Nó cho biết client đang tự nhận là ai; phương pháp xác thực client mới xác định bằng chứng cần có.
+Similarly, `client_id=report-service` is usually not a secret. It states who the client claims to be; the client authentication method determines what evidence is required.
 
-Một trường có tên `credentialId` cũng thường là mã tham chiếu. Nếu ứng dụng nhận mã này rồi cho đăng nhập ngay, ứng dụng đã nhầm định danh của credential với bằng chứng xác thực.
+A field named `credentialId` is also typically a reference identifier. If an application receives this ID and immediately grants login, it has confused a credential identifier with authentication evidence.
 
-## 3. Credential gắn niềm tin với một ngữ cảnh
+## 3. Credentials Bind Trust to a Context
 
-Một credential có giá trị vì có một cơ chế kiểm chứng và một quan hệ tin cậy, không phải vì dữ liệu của nó trông phức tạp.
+A credential has value because of a verification mechanism and a trust relationship, not because its data looks complex.
 
-Khi mô tả credential, cần trả lời tối thiểu:
+When describing a credential, at a minimum you need to answer:
 
-1. **Chủ thể:** credential gắn với người dùng, thiết bị, client hay workload nào?
-2. **Nguồn cấp hoặc quản lý liên kết:** bên nào xác nhận credential thuộc chủ thể đó?
-3. **Phương pháp xác minh:** kiểm tra bí mật, chữ ký, challenge hay tra cứu trạng thái?
-4. **Phạm vi sử dụng:** dùng với dịch vụ, relying party hoặc mục đích nào?
-5. **Tính hiệu lực:** có đang hoạt động, còn hạn và chưa bị thu hồi không?
-6. **Bằng chứng cần trình:** chỉ cần giữ giá trị bearer hay phải chứng minh quyền kiểm soát khóa?
+1. **Subject:** Which user, device, client, or workload is the credential bound to?
+2. **Issuer or binding authority:** Which party confirms that the credential belongs to that subject?
+3. **Verification method:** Checking a secret, signature, challenge, or state lookup?
+4. **Scope of use:** Which service, relying party, or purpose is it valid for?
+5. **Validity:** Is it active, unexpired, and unrevoked?
+6. **Evidence required:** Is merely holding a bearer value enough, or must key control be proven?
 
-Ví dụ, một public key không tự nói được tài khoản nào được phép dùng nó. Máy chủ cần một liên kết đã được thiết lập đúng quy trình giữa public key đó và tài khoản tương ứng.
+For example, a public key does not by itself state which account is allowed to use it. The server needs a properly established binding between that public key and the corresponding account.
 
-Một chứng thư có chữ ký hợp lệ của một CA cũng chưa đương nhiên được chấp nhận ở mọi ứng dụng. Ứng dụng phải có chính sách tin cậy CA ấy, chấp nhận loại chứng thư và kiểm tra mục đích cùng các điều kiện liên quan.
+A certificate with a valid signature from a CA is also not automatically accepted by every application. The application must have a policy trusting that CA, accept the certificate type, and verify the intended purpose and related constraints.
 
-Có thể hình dung các trách nhiệm qua sơ đồ sau:
+Responsibilities can be visualized in the following diagram:
 
 ```mermaid
 flowchart LR
-    A["Tài khoản hoặc principal"] --> B["Liên kết credential được quản lý"]
-    B --> C["Phương pháp xác minh và trạng thái"]
-    D["Chủ thể sử dụng authenticator"] --> E["Bằng chứng cho lần xác thực"]
-    C --> F["Verifier kiểm tra"]
+    A["Account or principal"] --> B["Managed credential binding"]
+    B --> C["Verification method and state"]
+    D["Subject uses authenticator"] --> E["Evidence for authentication attempt"]
+    C --> F["Verifier checks"]
     E --> F
-    F --> G["Ngữ cảnh đã xác thực"]
-    G --> H["Kiểm tra quyền trên tài nguyên"]
+    F --> G["Authenticated context"]
+    G --> H["Permission check on resource"]
 ```
 
-Bằng chứng được chấp nhận cho một hệ thống không nhất thiết có giá trị ở hệ thống khác. “Credential hợp lệ” luôn cần đi cùng câu hỏi “hợp lệ đối với bên kiểm tra nào và cho mục đích gì?”.
+Evidence accepted for one system is not necessarily valid in another system. "Valid credential" must always be paired with the question "valid to which verifier and for what purpose?".
 
-## 4. Những dạng credential thường gặp
+## 4. Common Types of Credentials
 
-### 4.1. Username và password
+### 4.1. Username and Password
 
-Trong ứng dụng dùng mật khẩu, username giúp tìm tài khoản; mật khẩu là bí mật được dùng trong xác thực. Máy chủ giữ dữ liệu xác minh gắn với tài khoản, thay vì phải giữ mật khẩu gốc ở dạng đọc được.
+In password-based applications, the username helps look up the account; the password is the secret used in authentication. The server keeps verification data bound to the account instead of keeping the original password in readable form.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
-Tài khoản:
+Account:
     subjectId = user-1042
 
-Dữ liệu phục vụ xác minh:
-    loại = PASSWORD
-    bộ kiểm tra mật khẩu = dữ liệu dẫn xuất được bảo vệ
-    trạng thái = ACTIVE
+Verification data:
+    type = PASSWORD
+    password verifier = protected derived data
+    state = ACTIVE
 
-Lần đăng nhập:
-    tìm tài khoản
-    kiểm tra mật khẩu bằng cơ chế phù hợp
-    kiểm tra trạng thái tài khoản và các yêu cầu bổ sung
+Login attempt:
+    look up account
+    verify password using an appropriate mechanism
+    check account state and additional requirements
 ```
 
-Không nên đặt dấu bằng giữa credential và cặp chuỗi username/password. Cách đó khiến thiết kế khó mở rộng sang nhiều authenticator, passkey hoặc workload không đăng nhập bằng mật khẩu.
+You should not equate a credential with a username/password string pair. Doing so makes the design hard to extend to multiple authenticators, passkeys, or workloads that do not log in with passwords.
 
-### 4.2. OTP và bí mật tạo OTP
+### 4.2. OTP and OTP Generation Secrets
 
-Với TOTP, ứng dụng xác thực tạo mã theo thời gian từ một bí mật dùng chung. Cần phân biệt:
+With TOTP, an authenticator app generates time-based codes from a shared secret. You must distinguish:
 
-- **Seed:** bí mật dài hạn phục vụ tạo mã.
-- **Mã OTP hiện tại:** đầu ra ngắn hạn dùng trong một lần xác thực.
-- **Bản ghi liên kết:** dữ liệu cho biết seed hoặc authenticator nào gắn với tài khoản nào.
+- **Seed:** The long-lived secret used to generate codes.
+- **Current OTP code:** The short-lived output used in a single authentication attempt.
+- **Binding record:** Data indicating which seed or authenticator is bound to which account.
 
-Ảnh QR dùng để đăng ký TOTP thường chứa thông tin đủ để thiết lập bộ tạo mã. Vì vậy, làm lộ ảnh đăng ký có thể làm lộ khả năng tạo mã về sau, không chỉ làm lộ một OTP đang có.
+A QR code used to enroll TOTP usually contains enough information to set up the code generator. Therefore, leaking the enrollment image can expose future code-generation capability, not just a single current OTP.
 
-Hai mã liên tiếp sinh từ cùng seed không phải hai yếu tố xác thực độc lập. Chúng là hai đầu ra của cùng một cơ chế.
+Two consecutive codes generated from the same seed are not two independent authentication factors. They are two outputs of the same mechanism.
 
-### 4.3. Khóa công khai, khóa riêng và chứng thư số
+### 4.3. Public Key, Private Key, and Digital Certificates
 
-Với mật mã bất đối xứng, chủ thể giữ khóa riêng để tạo bằng chứng; bên xác minh dùng khóa công khai tương ứng để kiểm tra.
+With asymmetric cryptography, the subject keeps the private key to produce evidence; the verifying party uses the corresponding public key to verify it.
 
-Chứng thư X.509 chứa thông tin về chủ thể và khóa công khai, được bên cấp chứng thư ký. Cấu trúc và việc xác minh chuỗi chứng thư được mô tả trong [RFC 5280](https://www.rfc-editor.org/rfc/rfc5280.html).
+An X.509 certificate contains information about the subject and the public key, signed by a certificate issuer. The structure and certificate chain verification are described in [RFC 5280](https://www.rfc-editor.org/rfc/rfc5280.html).
 
-Cần tách hai việc:
+Two tasks must be separated:
 
 ```text
-Kiểm tra chứng thư:
-    Khóa công khai được một bên tin cậy gắn với chủ thể nào?
-    Chứng thư có đáp ứng chính sách chấp nhận không?
+Certificate verification:
+    Which subject did a trusted party bind the public key to?
+    Does the certificate satisfy the acceptance policy?
 
-Kiểm tra bằng chứng:
-    Bên đang giao tiếp có kiểm soát khóa riêng tương ứng không?
-    Bằng chứng có gắn với đúng lần giao tiếp này không?
+Proof verification:
+    Does the communicating party control the corresponding private key?
+    Is the proof bound to this specific communication?
 ```
 
-Bản sao chứng thư công khai không đủ để chứng minh quyền kiểm soát khóa riêng. Nếu ứng dụng chỉ nhận một file certificate rồi cho đăng nhập, nó có thể bỏ qua phần chứng minh quan trọng nhất.
+A copy of a public certificate is not enough to prove control of the private key. If an application merely accepts a certificate file and allows login, it may be skipping the most important part of the proof.
 
-Khóa riêng không được gửi cho verifier như một mật khẩu. Giao thức sử dụng khóa để tạo bằng chứng, chẳng hạn chữ ký gắn với một challenge hoặc transcript phù hợp.
+A private key must not be sent to the verifier like a password. The protocol uses the key to generate evidence, such as a signature bound to an appropriate challenge or transcript.
 
-### 4.4. Passkey và public-key credential
+### 4.4. Passkeys and Public-Key Credentials
 
-Trong WebAuthn, một public-key credential có cặp khóa gắn với relying party. Máy chủ dùng thông tin đăng ký và public key để kiểm tra bằng chứng trong lần xác thực. `Credential ID` giúp tham chiếu credential, không thay thế chữ ký hoặc những kiểm tra của giao thức. Các khái niệm này được định nghĩa trong [đặc tả WebAuthn](https://www.w3.org/TR/webauthn-3/).
+In WebAuthn, a public-key credential has a key pair bound to a relying party. The server uses registration data and the public key to verify evidence during authentication. `Credential ID` helps reference the credential; it does not replace the signature or protocol checks. These concepts are defined in the [WebAuthn specification](https://www.w3.org/TR/webauthn-3/).
 
-Ví dụ, máy chủ không kết luận “đã xác thực” chỉ vì client gửi lại đúng `credentialId`. Nó còn phải xác minh phản hồi bằng thư viện và quy trình giao thức đúng, bao gồm challenge và ngữ cảnh relying party.
+For example, the server does not conclude "authenticated" simply because the client sent back the right `credentialId`. It must also verify the response using the proper library and protocol flow, including the challenge and relying party context.
 
-Việc mở khóa bằng sinh trắc học hoặc PIN có thể diễn ra cục bộ trên thiết bị. Ứng dụng không nên suy luận rằng mình đã nhận được mẫu vân tay của người dùng chỉ vì lần đăng nhập sử dụng passkey.
+Unlocking via biometrics or PIN may happen locally on the device. The application should not infer that it received the user's fingerprint sample simply because the login used a passkey.
 
-Cũng không nên mặc định mọi passkey chỉ có trên một thiết bị vật lý duy nhất. Cơ chế quản lý hoặc đồng bộ credential phụ thuộc loại authenticator và môi trường triển khai.
+Nor should you assume every passkey exists on only a single physical device. Credential management or synchronization depends on the authenticator type and deployment environment.
 
-### 4.5. API key và client secret
+### 4.5. API Keys and Client Secrets
 
-API key hoặc client secret có thể là bí mật dài hạn của một client hay workload. Cách gọi “key” chưa xác định nó chỉ dùng nhận diện, dùng xác thực hay trực tiếp cho phép truy cập.
+An API key or client secret may be a long-lived secret of a client or workload. Simply calling it a "key" does not determine whether it is used only for identification, for authentication, or directly to authorize access.
 
-Một nhà cung cấp có thể công khai mã key để chọn bản ghi và giữ riêng phần secret. Nhà cung cấp khác có thể phát một chuỗi bearer duy nhất. Phải đọc contract của hệ thống, không suy ra độ bí mật từ tên trường.
+One provider may make a key ID public to select a record while keeping the secret portion private. Another provider may issue a single bearer string. You must read the system contract rather than inferring secrecy from a field name.
 
-Khi một credential được nhiều ứng dụng dùng chung, hệ thống khó xác định ai đã thực hiện hành động và khó thu hồi riêng một ứng dụng. Vì vậy, việc gắn credential với đúng workload là một phần của mô hình danh tính, không chỉ là cách đặt tên secret.
+When one credential is shared by multiple applications, the system has difficulty identifying who performed an action and revoking a single application independently. Therefore, binding credentials to the right workload is part of the identity model, not just a matter of secret naming.
 
-### 4.6. Access token, refresh token và session token
+### 4.6. Access Tokens, Refresh Tokens, and Session Tokens
 
-Access token phục vụ truy cập tài nguyên trong phạm vi và thời hạn được cấp. Refresh token dùng với authorization server để lấy access token; không phải thứ gửi đến mọi API thay cho access token. Đây là sự phân biệt trong [RFC 6749](https://www.rfc-editor.org/rfc/rfc6749.html#section-1.5).
+An access token serves resource access within its granted scope and lifetime. A refresh token is used with the authorization server to obtain access tokens; it is not something sent to every API in place of an access token. This distinction is made in [RFC 6749](https://www.rfc-editor.org/rfc/rfc6749.html#section-1.5).
 
-Session token duy trì liên hệ giữa các request với một phiên đã được thiết lập. Trong thiết kế dùng bearer session token, người nắm giá trị hợp lệ có thể sử dụng phiên trong các điều kiện mà máy chủ chấp nhận.
+A session token maintains the association between requests and an established session. In designs using bearer session tokens, whoever holds a valid value can use the session under conditions accepted by the server.
 
-Các loại token này có thể là credential theo nghĩa vận hành, nhưng không có cùng mục đích. Không dùng access token của một API làm bằng chứng đăng nhập cho ứng dụng khác nếu không có một giao thức và chính sách xác minh được thiết kế cho việc đó.
+These token types may be credentials in an operational sense, but they do not serve the same purpose. Do not use an access token for one API as login evidence for another application without a protocol and verification policy designed for that purpose.
 
-Tên “JWT” chỉ cho biết một dạng biểu diễn token. Nó không tự cho biết token dùng để đăng nhập, truy cập tài nguyên hay duy trì phiên. Dữ liệu có chữ ký cũng không vì thế mà tự được mã hóa để giữ bí mật.
+The name "JWT" only indicates a token representation format. It does not by itself tell you whether the token is used for login, resource access, or session maintenance. Signed data is also not automatically encrypted for confidentiality.
 
-## 5. Credential không nhất thiết là một bí mật
+## 5. A Credential Is Not Necessarily a Secret
 
-Trong một cơ chế chứng thực, các thành phần có thể có yêu cầu bảo vệ khác nhau:
+Within an authentication mechanism, components may have different protection requirements:
 
-| Thành phần | Có cần giữ bí mật? | Yêu cầu quan trọng khác |
+| Component | Needs to Be Kept Secret? | Other Important Requirements |
 | --- | --- | --- |
-| Username hoặc credential ID dạng tham chiếu | Thường không được thiết kế làm bí mật xác thực | Bảo vệ quyền riêng tư và tránh ánh xạ sai tài khoản |
-| Mật khẩu | Có | Hạn chế đoán, lộ lọt và tái sử dụng |
-| Seed OTP | Có | Bảo vệ quyền tạo mã về sau |
-| Khóa riêng | Có | Bảo vệ khả năng ký hoặc sử dụng khóa |
-| Public key hoặc certificate | Thường không | Bảo vệ tính toàn vẹn, liên kết và nguồn tin cậy |
-| Bearer access token hoặc session token | Có trong mô hình sử dụng bearer | Giới hạn phạm vi, thời hạn và nơi trình |
-| Bộ kiểm tra mật khẩu ở máy chủ | Phải bảo vệ | Có thể bị dùng cho tấn công đoán ngoại tuyến nếu bị lộ |
+| Username or reference credential ID | Usually not designed as an authentication secret | Protect privacy and avoid mapping to the wrong account |
+| Password | Yes | Limit guessing, leakage, and reuse |
+| OTP seed | Yes | Protect future code-generation capability |
+| Private key | Yes | Protect signing or key-usage capability |
+| Public key or certificate | Usually no | Protect integrity, binding, and trust source |
+| Bearer access token or session token | Yes in a bearer usage model | Limit scope, lifetime, and where it is presented |
+| Server-side password verifier | Must be protected | Can be used for offline guessing attacks if leaked |
 
-“Không bí mật” không có nghĩa “không cần bảo vệ”. Kẻ tấn công thay public key trong bản ghi của Linh bằng public key của mình có thể khiến ứng dụng chấp nhận bằng chứng do chính kẻ tấn công tạo.
+"Not secret" does not mean "needs no protection." An attacker who replaces the public key in Linh's record with their own public key can cause the application to accept evidence generated by the attacker themselves.
 
-Ngược lại, “đã hash” không có nghĩa dữ liệu có thể đưa vào log công khai. Bộ kiểm tra mật khẩu vẫn cần được bảo vệ vì có thể tạo điều kiện thử mật khẩu ngoại tuyến.
+Conversely, "already hashed" does not mean the data can be put into public logs. Password verifiers still need protection because they can enable offline password guessing.
 
-Cũng cần phân biệt bí mật gốc với quyền sử dụng bí mật. Một ứng dụng có thể không đọc được khóa riêng trong HSM nhưng vẫn có quyền yêu cầu HSM ký. Nếu quyền gọi thao tác ký bị chiếm, kẻ tấn công có thể tạo bằng chứng dù chưa xuất được khóa.
+You must also distinguish the raw secret from the right to use the secret. An application may be unable to read a private key inside an HSM yet still have permission to ask the HSM to sign. If the permission to invoke the signing operation is compromised, an attacker can generate evidence even without extracting the key.
 
-## 6. Quá trình đăng ký và sử dụng credential
+## 6. Credential Registration and Usage Process
 
-### 6.1. Thiết lập liên kết
+### 6.1. Establishing the Binding
 
-Giả sử Linh có tài khoản `user-1042` và muốn thêm một credential mới. Máy chủ cần xác định yêu cầu thêm credential có được Linh hoặc một quy trình quản trị được phép khởi tạo hay không.
+Suppose Linh has account `user-1042` and wants to add a new credential. The server must determine whether the request to add a credential was initiated by Linh or an authorized administrative process.
 
-Một luồng khái niệm:
+A conceptual flow:
 
-1. Xác minh chủ thể đang thực hiện thao tác thêm credential.
-2. Kiểm tra chính sách cho phép đăng ký loại credential đó.
-3. Thực hiện thủ tục đăng ký của loại credential.
-4. Xác minh bằng chứng hoặc dữ liệu đăng ký cần thiết.
-5. Ghi liên kết với đúng tài khoản, phạm vi và trạng thái.
-6. Ghi nhận sự kiện và thông báo theo chính sách.
+1. Verify the subject performing the add-credential operation.
+2. Check the policy allowing registration of that credential type.
+3. Execute the registration procedure for that credential type.
+4. Verify the required registration evidence or data.
+5. Record the binding with the right account, scope, and state.
+6. Log the event and notify according to policy.
 
-Nếu bước đầu bị bỏ qua, một người biết user ID có thể đăng ký khóa của mình vào tài khoản của người khác. Các lần xác thực sau vẫn có chữ ký đúng, nhưng liên kết ban đầu đã sai.
+If the first step is skipped, someone who knows a user ID could register their own key to another person's account. Subsequent authentications would still have valid signatures, but the initial binding would be wrong.
 
-Đăng ký thêm credential là thao tác nhạy cảm. Chỉ có một phiên còn tồn tại không phải lúc nào cũng đủ để cho phép thêm phương tiện đăng nhập dài hạn; ứng dụng cần mức xác minh phù hợp với chính sách của mình.
+Registering an additional credential is a sensitive operation. Simply having an existing session is not always enough to permit adding a long-lived login method; the application needs a level of verification suited to its policy.
 
-### 6.2. Xác minh khi sử dụng
+### 6.2. Verification on Use
 
-Khi credential được dùng, ứng dụng cần xác minh đúng loại bằng chứng và kiểm tra các điều kiện áp dụng. Luồng dưới đây chỉ là mã giả kiến trúc:
+When a credential is used, the application must verify the right type of evidence and check applicable conditions. The flow below is architectural pseudocode only:
 
 ```text
 authenticate(request):
@@ -235,86 +235,86 @@ authenticate(request):
     return authenticatedContext(candidate.subjectId, result)
 ```
 
-`identifyCredentialUsingProtocol` không có nghĩa mọi giao thức đều nhận một credential ID từ client. Mật khẩu, chứng thư, token và passkey có các cách chọn dữ liệu xác minh khác nhau.
+`identifyCredentialUsingProtocol` does not mean every protocol receives a credential ID from the client. Passwords, certificates, tokens, and passkeys have different ways of selecting verification data.
 
-Đoạn mã cũng không phải hướng dẫn tự viết thuật toán mật mã. Phần xác minh cần sử dụng triển khai giao thức và thư viện phù hợp.
+The snippet is also not instructions for writing cryptographic algorithms yourself. Verification must use appropriate protocol implementations and libraries.
 
-### 6.3. Quyết định quyền sau xác thực
+### 6.3. Permission Decisions After Authentication
 
-Giả sử Linh xác thực thành công rồi yêu cầu xem bảng lương của người khác. Hệ thống vẫn phải kiểm tra quyền của Linh đối với tài nguyên đó.
+Suppose Linh authenticates successfully and then requests to view someone else's payroll sheet. The system must still check Linh's permissions on that resource.
 
 ```text
-Credential được chấp nhận
-    → thiết lập principal và ngữ cảnh xác thực
-    → kiểm tra membership, role hoặc thuộc tính quyền
-    → kiểm tra tài nguyên và hành động
-    → cho phép hoặc từ chối
+Credential accepted
+    → establish principal and authentication context
+    → check membership, roles, or permission attributes
+    → check resource and action
+    → allow or deny
 ```
 
-Khi Linh chuyển từ tenant Alpha sang Beta, danh tính đăng nhập có thể không đổi nhưng quyền phải được đánh giá trong tenant mới. Không dùng credential hợp lệ như một lý do bỏ qua ranh giới tenant.
+When Linh switches from tenant Alpha to Beta, her login identity may remain unchanged, but permissions must be evaluated within the new tenant. Do not use a valid credential as a reason to bypass tenant boundaries.
 
-## 7. Quản lý vòng đời credential
+## 7. Credential Lifecycle Management
 
-Credential có vòng đời riêng với tài khoản và phiên. Một tài khoản có thể có nhiều credential, một credential có thể bị thu hồi trong khi những credential khác vẫn được phép dùng.
+A credential has its own lifecycle separate from the account and session. An account may have multiple credentials, and one credential can be revoked while others remain permitted for use.
 
-Một mô hình trạng thái minh họa:
+An illustrative state model:
 
 ```text
 PENDING → ACTIVE → SUSPENDED
               ↘ REVOKED
               ↘ EXPIRED
 
-SUSPENDED → ACTIVE chỉ qua quy trình được phép.
-REVOKED không tự trở lại ACTIVE.
+SUSPENDED → ACTIVE only through an authorized process.
+REVOKED does not automatically return to ACTIVE.
 ```
 
-Đây là mô hình của ứng dụng minh họa, không phải tập trạng thái bắt buộc cho mọi tiêu chuẩn.
+This is a model for an illustrative application, not a mandatory set of states for every standard.
 
-Các sự kiện thường phải xử lý gồm đăng ký, kích hoạt, hết hạn, tạm ngưng, nghi ngờ lộ bí mật, mất thiết bị, thay thế và thu hồi. Credential mới cần có liên kết và dấu vết riêng; không chỉ ghi đè giá trị cũ rồi làm mất lịch sử.
+Events that typically must be handled include registration, activation, expiration, suspension, suspected secret exposure, device loss, replacement, and revocation. A new credential should have its own binding and audit trail; do not simply overwrite the old value and lose history.
 
-Ví dụ khi Linh mất một khóa bảo mật:
+For example, when Linh loses a security key:
 
-- Đánh dấu credential của khóa đó không còn được chấp nhận.
-- Xác minh Linh qua phương thức phục hồi phù hợp.
-- Đăng ký credential thay thế.
-- Xem xét phiên và token đã được cấp từ lần xác thực trước.
-- Ghi nhận sự kiện để điều tra nếu có dấu hiệu sử dụng trái phép.
+- Mark that key's credential as no longer accepted.
+- Verify Linh through an appropriate recovery method.
+- Register a replacement credential.
+- Review sessions and tokens issued from previous authentications.
+- Record the event for investigation if there are signs of unauthorized use.
 
-Thu hồi credential không tự bảo đảm mọi session hoặc token đã cấp đều mất hiệu lực tức thì. Ứng dụng phải thiết kế riêng việc kết thúc phiên, thời hạn token, cơ chế kiểm tra trạng thái và cửa sổ chấp nhận thông tin cũ.
+Revoking a credential does not automatically ensure every issued session or token becomes invalid immediately. The application must separately design session termination, token lifetimes, state-checking mechanisms, and acceptance windows for old information.
 
-Tương tự, xóa một credential khỏi giao diện quản trị chưa đủ nếu verifier vẫn chấp nhận một bản ghi cũ trong cache.
+Similarly, removing a credential from an admin UI is insufficient if the verifier still accepts a stale record in cache.
 
-## 8. Lưu trữ theo cách sử dụng, không áp dụng một công thức cho mọi loại
+## 8. Store According to Usage, Not One Formula for Every Type
 
-### 8.1. Mật khẩu
+### 8.1. Passwords
 
-Máy chủ thường không cần lấy lại mật khẩu gốc để đăng nhập người dùng. Vì vậy, mật khẩu cần được xử lý bằng cơ chế dẫn xuất hoặc hash mật khẩu chuyên dụng với salt và tham số chi phí phù hợp, thay vì lưu plaintext hoặc chỉ dùng một lượt hash nhanh.
+The server generally does not need to recover the original password to log a user in. Therefore, passwords must be processed using a dedicated password derivation or hashing mechanism with a salt and appropriate cost parameters, rather than storing plaintext or using a single pass of a fast hash.
 
-[OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) giải thích cách bảo vệ dữ liệu xác minh mật khẩu và sự khác biệt với mã hóa có thể đảo ngược. Khi triển khai, cần chọn cấu hình phù hợp với môi trường, không sao chép một giá trị chi phí bất biến cho mọi hệ thống.
+The [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) explains how to protect password verification data and how it differs from reversible encryption. When implementing, choose settings appropriate for the environment rather than copying a fixed cost value across all systems.
 
-### 8.2. Seed OTP và bí mật mà hệ thống phải sử dụng lại
+### 8.2. OTP Seeds and Secrets the System Must Reuse
 
-Verifier của cơ chế OTP dùng chung bí mật cần có khả năng sử dụng seed để kiểm tra mã. Nếu chỉ lưu một hash một chiều rồi xóa seed mà không có thiết kế thay thế, cơ chế xác minh có thể không hoạt động.
+The verifier for a shared-secret OTP mechanism must be able to use the seed to verify codes. Storing only a one-way hash and deleting the seed without an alternative design will prevent the verification mechanism from working.
 
-Loại bí mật cần dùng lại thường phải được bảo vệ bằng mã hóa hoặc dịch vụ quản lý khóa/bí mật với quyền truy cập hạn chế. Khóa bảo vệ cũng cần có chính sách riêng; để khóa giải mã bên cạnh dữ liệu mà mọi thành phần đều đọc được sẽ làm giảm ý nghĩa của việc mã hóa.
+Secrets that must be reused typically need protection via encryption or a key/secrets management service with restricted access. The protecting key also needs its own policy; leaving the decryption key alongside data readable by every component undermines the purpose of encryption.
 
-### 8.3. Khóa riêng và credential của workload
+### 8.3. Private Keys and Workload Credentials
 
-Khóa riêng có thể được giữ trong kho khóa, HSM hoặc môi trường bảo vệ tương ứng. Cần kiểm soát cả quyền đọc/xuất khóa và quyền yêu cầu thao tác sử dụng khóa.
+Private keys can be kept in a key store, HSM, or corresponding protected environment. Both the permission to read/export the key and the permission to request key-usage operations must be controlled.
 
-Bí mật của ứng dụng không nên nằm trong source code, log, ảnh chụp cấu hình hoặc tệp chia sẻ cho nhiều người. Việc cấp, sử dụng, thay thế và thu hồi bí mật cần gắn với chủ sở hữu rõ ràng; đây là phạm vi được thảo luận trong [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html).
+Application secrets should not reside in source code, logs, configuration snapshots, or files shared with many people. Issuance, usage, rotation, and revocation of secrets must be tied to a clear owner; this scope is discussed in the [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html).
 
-Nếu thiết kế dùng workload identity để nhận credential ngắn hạn, vẫn phải bảo vệ cách workload chứng minh danh tính ban đầu và phạm vi được cấp. Thời hạn ngắn làm thay đổi cửa sổ rủi ro, không xóa mọi yêu cầu bảo vệ.
+If a design uses workload identity to obtain short-lived credentials, you must still protect how the workload proves its initial identity and the scope granted. Short lifetimes change the risk window; they do not eliminate all protection requirements.
 
-### 8.4. Public key, certificate và metadata
+### 8.4. Public Keys, Certificates, and Metadata
 
-Public key có thể không cần mã hóa để giữ bí mật, nhưng bản ghi liên kết phải được bảo vệ khỏi sửa trái phép. Certificate cần được kiểm tra trong ngữ cảnh chính sách tin cậy, không chỉ kiểm tra rằng file đọc được.
+Public keys may not need encryption for confidentiality, but binding records must be protected against unauthorized modification. Certificates must be checked within the context of a trust policy, not merely checked that the file is readable.
 
-Metadata như chủ sở hữu, trạng thái và thời điểm thu hồi cũng có ảnh hưởng bảo mật. Kẻ tấn công sửa `REVOKED` thành `ACTIVE` có thể khiến một credential đã bị thu hồi được dùng trở lại.
+Metadata such as owner, state, and revocation timestamp also carry security impact. An attacker changing `REVOKED` to `ACTIVE` can allow a revoked credential to be used again.
 
-## 9. Mô hình bản ghi để quản lý credential
+## 9. Record Model for Managing Credentials
 
-Một bản ghi quản lý credential có thể tách metadata khỏi vật liệu xác minh. Ví dụ sau là schema minh họa của ứng dụng, không phải định dạng chuẩn:
+A credential management record can separate metadata from verification material. The following example is an illustrative application schema, not a standard format:
 
 ```json
 {
@@ -330,92 +330,92 @@ Một bản ghi quản lý credential có thể tách metadata khỏi vật li�
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `credentialId` là mã quản lý bản ghi, không phải bí mật để đăng nhập.
-- `subjectId` là principal được liên kết.
-- `type` quyết định cơ chế xác minh phù hợp.
-- `verifierMaterialRef` tham chiếu dữ liệu máy chủ cần, chẳng hạn public key; không phải yêu cầu cất khóa riêng ở máy chủ.
-- `expiresAt: null` chỉ phù hợp nếu loại credential và chính sách ứng dụng cho phép không có thời điểm hết hạn cố định.
-- `version` hỗ trợ quản lý thay đổi, nhưng không tự tạo cơ chế thu hồi tức thì.
+- `credentialId` is the management record ID, not a secret for logging in.
+- `subjectId` is the bound principal.
+- `type` determines the appropriate verification mechanism.
+- `verifierMaterialRef` references data the server needs, such as a public key; it is not a requirement to store private keys on the server.
+- `expiresAt: null` is appropriate only if the credential type and application policy allow no fixed expiration time.
+- `version` supports change management, though it does not by itself create an instant revocation mechanism.
 
-Không đặt một trường `value` chung rồi lưu mọi thứ, từ mật khẩu đến public key và refresh token, theo cùng một cách. Các loại dữ liệu có yêu cầu bảo vệ, thời hạn và phương pháp kiểm tra khác nhau.
+Do not create a generic `value` field and store everything—from passwords to public keys and refresh tokens—the same way. Different data types have different protection requirements, lifetimes, and verification methods.
 
-Nếu ứng dụng hỗ trợ nhiều issuer hoặc nhiều miền danh tính, cách định danh subject và credential cần tránh trùng giữa các miền. Một chuỗi có giá trị `user-1042` ở hai nguồn độc lập không tự chứng minh đó là cùng một người.
+If the application supports multiple issuers or identity domains, subject and credential identifiers must avoid collisions across domains. A string `user-1042` from two independent sources does not automatically prove it is the same person.
 
-## 10. Credential của người dùng và credential của workload
+## 10. User Credentials and Workload Credentials
 
-Một nhân viên và một dịch vụ chạy nền đều có thể là principal, nhưng cách cấp và sử dụng credential thường khác nhau.
+Both an employee and a background service can be principals, yet how their credentials are issued and used usually differs.
 
-| Khía cạnh | Người dùng | Workload |
+| Aspect | User | Workload |
 | --- | --- | --- |
-| Chủ thể | Cá nhân trong ngữ cảnh ứng dụng | Dịch vụ, job, agent hoặc ứng dụng |
-| Cách sử dụng | Có thể có tương tác xác nhận | Thường phải tự động |
-| Ví dụ | Mật khẩu, passkey, khóa bảo mật | Client secret, chứng thư, credential ngắn hạn |
-| Phục hồi | Xác minh chủ tài khoản | Xác minh workload và quyền cấp lại |
-| Truy vết | Ai đã đăng nhập và thao tác? | Workload nào, môi trường nào, phiên bản triển khai nào? |
+| Subject | Individual in an application context | Service, job, agent, or application |
+| Usage pattern | Can involve interactive confirmation | Usually must be automated |
+| Examples | Password, passkey, security key | Client secret, certificate, short-lived credential |
+| Recovery | Verify the account owner | Verify the workload and re-issuance authority |
+| Traceability | Who logged in and acted? | Which workload, which environment, which deployment version? |
 
-Không nên cho job xuất báo cáo dùng mật khẩu tài khoản cá nhân của người vận hành. Khi người đó nghỉ việc hoặc đổi mật khẩu, job có thể hỏng; nếu job bị xâm nhập, khó phân biệt hành động của job với hành động của người.
+Do not let a report-export job use an operator's personal account password. When that person leaves or changes their password, the job can break; if the job is compromised, it is hard to distinguish the job's actions from the person's actions.
 
-Thay vào đó, thiết kế principal riêng cho workload, cấp credential và quyền theo nhu cầu. Khi workload thực hiện công việc thay mặt người dùng, cần giữ rõ danh tính workload và ngữ cảnh ủy quyền của người dùng; không gộp hai khái niệm thành một tài khoản dùng chung.
+Instead, design a dedicated principal for the workload and grant credentials and permissions as needed. When a workload performs work on behalf of a user, keep the workload identity and the user's delegation context distinct; do not merge both concepts into a single shared account.
 
-Quyền quản lý credential cũng cần phân biệt với quyền sử dụng credential. Một dịch vụ được phép gọi API không vì thế phải được phép phát hành thêm credential cho chính mình.
+Permission to manage credentials must also be separated from permission to use credentials. A service allowed to call an API should not thereby be allowed to issue additional credentials for itself.
 
-## 11. Những nhầm lẫn dễ dẫn đến sai thiết kế
+## 11. Misconceptions That Easily Lead to Flawed Designs
 
-### “Có username là có thể chứng minh danh tính”
+### "Having a username is enough to prove identity"
 
-Username giúp chọn tài khoản. Bằng chứng xác thực đến từ cơ chế được hệ thống chấp nhận. Không biến user ID, email hay client ID thành bí mật chỉ bằng cách không hiển thị chúng trên màn hình.
+A username selects the account. Authentication evidence comes from a mechanism accepted by the system. Do not turn a user ID, email, or client ID into a secret merely by hiding it from the screen.
 
-### “Credential nào cũng phải là một chuỗi bí mật”
+### "Every credential must be a secret string"
 
-Chứng thư và public key cho thấy phần công khai có vai trò quan trọng. Cần giữ bí mật đúng phần, đồng thời bảo vệ tính toàn vẹn và liên kết của phần còn lại.
+Certificates and public keys show that public components play an important role. Keep the right parts secret while protecting the integrity and bindings of the remaining parts.
 
-### “Credential hợp lệ nghĩa là đúng người ngoài đời thực”
+### "A valid credential means the right real-world person"
 
-Xác thực thường chứng minh quyền kiểm soát phương tiện gắn với tài khoản, trong những giả định của giao thức. Mức độ biết tài khoản đó thuộc người nào còn phụ thuộc quy trình xác minh danh tính và quản lý tài khoản. Kẻ đánh cắp credential cũng có thể tạo ra một lần sử dụng mà hệ thống chấp nhận.
+Authentication typically proves control over a means bound to an account, under the assumptions of the protocol. How confidently the system knows which real-world person owns that account also depends on identity proofing and account management processes. Someone who steals a credential can also produce a usage that the system accepts.
 
-### “Hai credential là MFA”
+### "Two credentials equal MFA"
 
-MFA phụ thuộc loại yếu tố và cách chúng được sử dụng, không chỉ số lượng bản ghi. Mật khẩu và PIN đều thuộc nhóm kiến thức; certificate cùng khóa riêng là các phần của một cơ chế, không mặc nhiên là hai yếu tố độc lập.
+MFA depends on factor categories and how they are used, not merely the number of records. A password and a PIN both belong to the knowledge category; a certificate and its private key are parts of one mechanism, not automatically two independent factors.
 
-### “Thay mật khẩu là mọi phiên đều bị đăng xuất”
+### "Changing a password logs out all sessions"
 
-Điều này phụ thuộc thiết kế quản lý phiên và token. Thay bí mật dài hạn và vô hiệu hóa các quyền truy cập đã được cấp là các thao tác liên quan nhưng không đồng nhất.
+This depends on session and token management design. Rotating a long-lived secret and invalidating previously granted access are related operations, not identical ones.
 
-### “Dữ liệu đã ký thì an toàn để công khai”
+### "Signed data is safe to make public"
 
-Chữ ký giúp kiểm tra tính toàn vẹn và nguồn gốc theo quan hệ tin cậy. Nó không tự bảo đảm dữ liệu đã được mã hóa, không nhạy cảm hoặc không bị dùng lại sai mục đích.
+A signature helps verify integrity and origin under a trust relationship. It does not guarantee that the data is encrypted, non-sensitive, or safe from misuse.
 
-### “Phục hồi credential chỉ là một chức năng tiện ích”
+### "Credential recovery is just a convenience feature"
 
-Một quy trình phục hồi cho phép kẻ tấn công gắn credential mới vào tài khoản sẽ làm suy yếu cả cơ chế đăng nhập mạnh. Phục hồi, thêm phương thức xác thực và quản trị liên kết phải nằm trong phạm vi thiết kế bảo mật.
+A recovery process that lets an attacker bind a new credential to an account undermines even strong login mechanisms. Recovery, adding authentication methods, and binding administration must all be inside the security design scope.
 
-## 12. Ví dụ xuyên suốt trong hệ thống IAM
+## 12. End-to-End Example in an IAM System
 
-Giả sử hệ thống có ba đối tượng:
+Suppose a system has three entities:
 
 ```text
-Nhân viên Linh:
+Employee Linh:
     principal = user-1042
-    credential A = mật khẩu
-    credential B = public-key credential dùng đăng nhập
-    membership = nhân viên tenant Alpha
+    credential A = password
+    credential B = public-key credential used for login
+    membership = employee of tenant Alpha
 
-Dịch vụ xuất báo cáo:
+Report export service:
     principal = workload-report-7
-    credential = chứng thư/khóa phục vụ xác thực dịch vụ
-    quyền = xuất báo cáo đã được cấp trong phạm vi cụ thể
+    credential = certificate/key for service authentication
+    permissions = export reports granted within a specific scope
 
-Phiên trình duyệt của Linh:
+Linh's browser session:
     session = session-demo-9
-    được tạo sau một lần xác thực thành công
+    created after a successful authentication
 ```
 
-Khi Linh đăng nhập bằng public-key credential, ứng dụng xác minh bằng chứng và thiết lập ngữ cảnh của `user-1042`. Khi Linh xem báo cáo Alpha, ứng dụng kiểm tra membership và quyền đối với báo cáo đó.
+When Linh logs in with her public-key credential, the application verifies the evidence and establishes the context for `user-1042`. When Linh views an Alpha report, the application checks her membership and permissions for that report.
 
-Khi dịch vụ xuất báo cáo gọi API, API xác minh principal của workload và kiểm tra quyền của workload. Nếu thao tác thay mặt Linh, cần thêm ngữ cảnh ủy quyền được xác minh; không tự nhận mọi quyền của Linh chỉ vì tên Linh xuất hiện trong payload.
+When the report export service calls an API, the API verifies the workload's principal and checks the workload's permissions. If acting on Linh's behalf, verified delegation context must be added; do not automatically assume all of Linh's permissions just because Linh's name appears in the payload.
 
-Khi Linh mất thiết bị, quản trị viên thu hồi credential B. Tài khoản, credential A và session hiện có không nhất thiết có cùng trạng thái. Mỗi loại cần được xử lý theo chính sách: có thể thu hồi một credential, khóa tài khoản, kết thúc một số phiên hoặc yêu cầu xác thực lại.
+When Linh loses her device, an administrator revokes credential B. The account, credential A, and the existing session do not necessarily share the same state. Each must be handled according to policy: one credential may be revoked, the account locked, certain sessions terminated, or reauthentication required.
 
-Thiết kế IAM rõ ràng sẽ luôn trả lời được: **credential thuộc principal nào, liên kết được thiết lập ra sao, bằng chứng nào phải được kiểm tra, phạm vi nào được chấp nhận và khi nào credential ngừng được tin cậy**. Các câu trả lời đó nối khái niệm credential với toàn bộ vòng đời danh tính và quyền truy cập.
+A clear IAM design will always be able to answer: **which principal does the credential belong to, how was the binding established, what evidence must be verified, in what scope is it accepted, and when does the credential cease to be trusted?** Those answers connect the concept of a credential to the entire identity and access lifecycle.

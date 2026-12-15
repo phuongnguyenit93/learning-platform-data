@@ -1,121 +1,121 @@
-# Báo cáo lãnh đạo: Chuyển bằng chứng security assurance thành quyết định quản trị
+# Executive Reporting: Turning Security Assurance Evidence into Governance Decisions
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích mục đích của **báo cáo lãnh đạo** trong chương trình **security assurance** và phân biệt nó với dashboard vận hành, báo cáo kỹ thuật, kiểm toán, báo cáo tuân thủ và hồ sơ ứng phó sự cố.
-- Xác định **người nhận, câu hỏi quyết định, phạm vi, kỳ báo cáo, ngưỡng rủi ro, người sở hữu và mức tin cậy** trước khi chọn biểu đồ hoặc KPI.
-- Tổ chức một **executive summary** ngắn gọn, có thông điệp chính, thay đổi so với kỳ trước, rủi ro đáng kể, độ tin cậy của bằng chứng, phương án xử lý và **quyết định cần lãnh đạo đưa ra**.
-- Chuyển các số liệu **security objectives, risk, controls, testing, findings, exceptions, incident/detection, third-party, business continuity và compliance** thành kết luận có thể kiểm chứng.
-- Phân biệt **KPI, KRI, KCI, leading/lagging indicators**, kết quả hoạt động, độ bao phủ kiểm thử và bằng chứng hiệu lực; tránh đánh đồng “có control”, “đã kiểm” và “đã chứng minh đạt”.
-- Thiết kế định nghĩa metric đầy đủ: **tử số, mẫu số, cohort, phạm vi, thời gian, nguồn, freshness, cách xử lý UNKNOWN, threshold, owner và công thức tổng hợp**.
-- Nhận diện các cách báo cáo gây hiểu sai: mẫu số thay đổi, nhiều trạng thái chưa kiểm, so sánh sai kỳ, chỉ số trung bình che đuôi rủi ro, điểm tổng hợp giả chính xác và dashboard “xanh” khi mất telemetry.
-- Thiết kế **decision log**, bảng remediation, nguyên tắc escalation, chu kỳ cập nhật và kiểm chứng sau khắc phục.
-- Xây dựng bản báo cáo minh họa cho hội đồng quản trị, ban điều hành hoặc chủ dịch vụ, với dữ liệu có thể truy ngược đến các control tests và findings.
+- Explain the purpose of **executive reporting** in a **security assurance** program and distinguish it from operational dashboards, technical reports, audits, compliance reports, and incident response records.
+- Identify **audience, decision questions, scope, reporting period, risk thresholds, owners, and confidence levels** before picking charts or KPIs.
+- Structure a concise **executive summary** covering key messages, period-over-period changes, material risks, evidence confidence, remediation options, and **decisions required from leadership**.
+- Translate metrics across **security objectives, risks, controls, testing, findings, exceptions, incident/detection, third parties, business continuity, and compliance** into verifiable conclusions.
+- Distinguish **KPIs, KRIs, KCIs, leading/lagging indicators**, operational counts, testing coverage, and effectiveness evidence; avoid equating "control exists," "tested," and "proven compliant."
+- Design complete metric definitions: **numerator, denominator, cohort, scope, timing, sources, freshness, UNKNOWN handling, thresholds, owners, and aggregation rules**.
+- Recognize misleading reporting patterns: shifting denominators, hidden untested states, mismatched period comparisons, averages masking tail risk, false-precision composite scores, and "green" dashboards during telemetry loss.
+- Design **decision logs**, remediation trackers, escalation principles, update cadences, and post-remediation verification.
+- Build an illustrative report for a board, executive leadership, or service owners with data traceable back to control tests and findings.
 
-Bài thuộc chương **Metrics và reporting** của dịch vụ `SECURITY_SECURITY_ASSURANCE`. Dịch vụ này đào tạo cách đánh giá **có bằng chứng** rằng hệ thống đáp ứng mục tiêu bảo mật, từ phân tích rủi ro, yêu cầu và security controls đến kiểm thử, audit và khắc phục phát hiện; hoạt động assurance diễn ra liên tục trong phát triển và vận hành.
+This lesson belongs to the **Metrics and Reporting** chapter in the `SECURITY_SECURITY_ASSURANCE` service. This service trains practitioners in **evidence-based** evaluation that systems meet security objectives—from risk analysis, requirements, and security controls to testing, auditing, and finding remediation; assurance runs continuously across development and operations.
 
-Với chủ đề **Báo cáo lãnh đạo**, mục tiêu không phải tạo càng nhiều biểu đồ càng tốt. Điều cần đạt là **tạo một căn cứ ra quyết định trung thực, đúng phạm vi, có thể kiểm toán và dẫn đến hành động cụ thể**.
+For **Executive Reporting**, the goal is not producing as many charts as possible. The goal is **building an honest, properly scoped, auditable decision basis that leads to concrete action**.
 
-## 2. Báo cáo lãnh đạo là gì và vì sao khác báo cáo kỹ thuật?
+## 2. What Is Executive Reporting and How Does It Differ from Technical Reporting?
 
-**Báo cáo lãnh đạo** là sản phẩm truyền thông quản trị tổng hợp các kết quả security assurance để hỗ trợ người có thẩm quyền **hiểu trạng thái rủi ro, đánh giá mức bảo đảm, quyết định ưu tiên và phân bổ nguồn lực**.
+**Executive reporting** is a governance communication artifact synthesizing security assurance outcomes so authorized leaders can **understand risk posture, evaluate assurance levels, prioritize investments, and allocate resources**.
 
-Một kỹ sư có thể cần biết tên IAM role, event parser, địa chỉ asset, false-positive cause và dòng cấu hình. Một thành viên ban điều hành thường cần biết:
+An engineer may need IAM role names, event parsers, asset addresses, false-positive root causes, and configuration lines. An executive typically needs to know:
 
-- **Điều gì quan trọng?** Dịch vụ, dữ liệu, khách hàng hoặc nghĩa vụ nào đang chịu rủi ro?
-- **Trạng thái hiện tại?** Control nào đã được kiểm đạt, không đạt hoặc chưa có đủ bằng chứng?
-- **Có gì thay đổi?** Rủi ro tăng/giảm thật hay phép đo và phạm vi thay đổi?
-- **Tổ chức có đang trong ngưỡng chấp nhận rủi ro?** Ngưỡng nào do ai phê duyệt?
-- **Hành động đang diễn ra có đủ?** Chủ sở hữu, mốc xử lý, bằng chứng xác nhận sau sửa?
-- **Cần quyết định gì ngay?** Cấp nguồn lực, ưu tiên backlog, chấp nhận rủi ro có điều kiện, tạm dừng release hoặc thay đổi chiến lược?
-- **Chúng ta chắc đến đâu?** Bằng chứng có mới, đủ và đại diện cho toàn phạm vi hay không?
+- **What matters?** Which services, data, customers, or obligations are at risk?
+- **What is the current state?** Which controls passed testing, failed, or lack sufficient evidence?
+- **What changed?** Did real risk rise/fall, or did measurements and scope shift?
+- **Is the organization within risk tolerance?** Which thresholds exist and who approved them?
+- **Are ongoing actions sufficient?** Owners, remediation milestones, post-fix verification evidence?
+- **What must be decided now?** Fund resources, reprioritize backlogs, grant conditional risk acceptance, pause releases, or shift strategy?
+- **How sure are we?** Is evidence fresh, complete, and representative of the full scope?
 
-### 2.1. Khác biệt theo loại sản phẩm
+### 2.1. Differences by Artifact Type
 
-| Sản phẩm | Người đọc chủ yếu | Mục đích | Mức chi tiết |
+| Artifact | Primary Audience | Purpose | Level of Detail |
 |---|---|---|---|
-| **Operational dashboard** | SOC, SRE, platform/security engineering | Hành động tại thời điểm gần thực | Event, asset, alert, latency, queue |
-| **Technical assurance report** | Control owner, assessor, auditor kỹ thuật | Kiểm logic control/test/evidence | Phương pháp, mẫu, nguồn, lỗi, tái lập |
-| **Compliance/audit package** | Internal audit, compliance, legal, đánh giá độc lập | Đối chiếu tiêu chí/điều khoản trong phạm vi | Requirement mapping, records, exceptions |
-| **Executive security report** | CISO, CTO, CEO, risk committee, lãnh đạo đơn vị | Ra quyết định về tác động, ưu tiên và rủi ro tồn dư | Kết luận rõ, xu hướng, phân tích nguyên nhân, yêu cầu quyết định |
-| **Board-level risk brief** | Hội đồng quản trị hoặc ủy ban rủi ro theo cấu trúc tổ chức | Giám sát quản trị, chiến lược, mức chịu đựng rủi ro | Rủi ro trọng yếu, độ tin cậy, thay đổi, phương án và cam kết |
+| **Operational dashboard** | SOC, SRE, platform/security engineering | Near-real-time action | Events, assets, alerts, latency, queues |
+| **Technical assurance report** | Control owners, assessors, technical auditors | Verify control/test/evidence logic | Methods, samples, sources, errors, reproducibility |
+| **Compliance/audit package** | Internal audit, compliance, legal, independent assessors | Check criteria/clauses in scope | Requirement mappings, records, exceptions |
+| **Executive security report** | CISO, CTO, CEO, risk committee, business unit leads | Decide on impact, priorities, residual risk | Clear conclusions, trends, root causes, decision requests |
+| **Board-level risk brief** | Board of directors or risk committee per org structure | Governance oversight, strategy, risk appetite | Material risks, confidence, changes, options, commitments |
 
-Một tổ chức có thể có nhiều người kiêm nhiệm và yêu cầu báo cáo khác nhau. Không dùng cùng một bảng 200 controls cho mọi tầng người đọc; nhưng cũng không vì đơn giản hóa mà bỏ **không đạt**, **chưa kiểm**, **ngoại lệ** hoặc **điều kiện hạn chế kết luận**.
+Smaller organizations may combine roles and reporting needs. Never dump a 200-control spreadsheet on every reader tier; equally, never simplify away **failures**, **untested items**, **exceptions**, or **conclusion limits**.
 
-### 2.2. Mục tiêu là quyết định, không phải số lượng slide
+### 2.2. The Goal Is Decisions, Not Slide Counts
 
-Một báo cáo có ích thường giúp lãnh đạo trả lời:
+An effective report helps a leader answer:
 
-> “Có nguy cơ đáng kể nào ngoài mức tổ chức cho phép, do đâu, đã được xác minh đến mức nào, phương án khắc phục nào khả thi, và tôi phải quyết định gì trước hạn nào?”
+> "Are any material risks exceeding what the organization allows, where do they come from, how far have they been verified, what remediation options are feasible, and what must I decide by when?"
 
-Nếu không có câu trả lời hoặc chưa rõ phần lãnh đạo có thể quyết định, báo cáo có nguy cơ chỉ là **một dashboard kỹ thuật được thu nhỏ**.
+Without clear answers or explicit leadership decisions, the report risks becoming merely a **shrunken technical dashboard**.
 
-## 3. Xác định người nhận và quyết định trước khi chọn metric
+## 3. Identify Audience and Decisions Before Picking Metrics
 
-Mỗi cấp lãnh đạo có phạm vi trách nhiệm khác nhau; một báo cáo tốt không bắt người đọc tự suy ra hành động.
+Each leadership tier holds different authorities; a good report never forces readers to guess the required action.
 
-### 3.1. Ma trận người nhận
+### 3.1. Audience Matrix
 
-| Người nhận | Câu hỏi thường quan tâm | Nội dung ưu tiên | Quyết định điển hình |
+| Audience | Questions They Typically Care About | Priority Content | Typical Decisions |
 |---|---|---|---|
-| Hội đồng quản trị / risk committee | Rủi ro có phù hợp appetite và chiến lược? | Top enterprise risks, exceptions trọng yếu, readiness và xu hướng | Chấp thuận giới hạn rủi ro, đầu tư chiến lược, giám sát tiến độ |
-| CEO / Ban điều hành | Dịch vụ và khách hàng nào có nguy cơ gián đoạn/tổn thất? | Tác động kinh doanh, hành động cấp tổ chức | Ưu tiên giữa các chương trình, điều phối liên phòng ban |
-| CISO / Security leadership | Controls có hiệu lực và coverage đủ không? | Risk/control posture, source health, testing, findings | Sửa rule/architecture, tăng kiểm tra, xử lý rủi ro |
-| CTO / CIO | Khả năng thay đổi nền tảng và giới hạn nguồn lực? | Platform dependencies, IAM, DR, technical debt | Phân bổ engineering capacity, thay đổi roadmap |
-| Product/business owner | Dịch vụ của mình đã đạt assurance target? | User journey, customer impact, service-specific control gaps | Giới hạn tính năng, ưu tiên khắc phục |
-| Legal/compliance leadership | Nghĩa vụ nào có thể không đáp ứng và cần xử lý? | Applicability, evidence, exceptions và deadline | Đánh giá nghĩa vụ, yêu cầu kiểm chứng, chỉ đạo báo cáo theo thẩm quyền |
+| Board / risk committee | Does risk align with appetite and strategy? | Top enterprise risks, material exceptions, readiness, and trends | Approve risk limits, strategic investments, oversee progress |
+| CEO / Executive team | Which services and customers face disruption/loss risk? | Business impact, org-wide actions | Prioritize across programs, coordinate cross-functional work |
+| CISO / Security leadership | Are controls effective and coverage sufficient? | Risk/control posture, source health, testing, findings | Fix rules/architectures, expand checks, treat risks |
+| CTO / CIO | Platform change capacity and resource constraints? | Platform dependencies, IAM, DR, technical debt | Allocate engineering capacity, adjust roadmaps |
+| Product/business owners | Does my service meet assurance targets? | User journeys, customer impact, service-specific control gaps | Limit features, prioritize fixes |
+| Legal/compliance leadership | Which obligations may go unmet and need handling? | Applicability, evidence, exceptions, and deadlines | Assess obligations, require verification, direct authorized reporting |
 
-Tư cách pháp lý và quyền phê duyệt khác nhau giữa tổ chức. Báo cáo phải dựa trên **decision rights thực tế** đã được quy định, không tự gán thẩm quyền pháp lý hoặc chấp nhận rủi ro cho một chức danh.
+Legal authority and approval rights vary across organizations. Reports must align with actual **decision rights** established in governance, never inventing legal powers or risk-acceptance rights for a title.
 
-### 3.2. Khung câu hỏi chuẩn
+### 3.2. Standard Framing Questions
 
-Trước khi tạo báo cáo, trả lời:
+Before drafting a report, answer:
 
-1. **Audience:** ai đọc và họ có thẩm quyền gì?
-2. **Decision:** quyết định nào cần được đưa ra trong kỳ?
-3. **Time horizon:** điều gì cần trong 24 giờ, 30 ngày, 90 ngày hoặc năm?
-4. **Risk appetite:** ngưỡng nào đã được duyệt và thay đổi do ai?
-5. **Scope:** business services, tài sản, dữ liệu, region và bên thứ ba nào?
-6. **Evidence strength:** nguồn và phép kiểm nào đủ để kết luận?
-7. **Sensitivity:** người đọc được phép xem dữ liệu chi tiết đến mức nào?
-8. **Follow-up:** ai sẽ theo dõi quyết định, hạn và re-test?
+1. **Audience:** who reads it and what authority do they hold?
+2. **Decision:** what decision must be made this period?
+3. **Time horizon:** what is needed in 24 hours, 30 days, 90 days, or this year?
+4. **Risk appetite:** which thresholds are approved and by whom?
+5. **Scope:** which business services, assets, data, regions, and third parties?
+6. **Evidence strength:** which sources and tests suffice to support claims?
+7. **Sensitivity:** how much detail may this audience access?
+8. **Follow-up:** who tracks decisions, deadlines, and retesting?
 
-Một báo cáo tháng có thể dùng chung số liệu cơ sở với dashboard hằng ngày, nhưng cách tổng hợp và câu hỏi **quản trị** phải được thiết kế riêng.
+Monthly executive reports may share underlying data with daily dashboards, yet their aggregation and **governance** framing must be designed purposefully.
 
-## 4. Hợp đồng thông tin giữa đội assurance và lãnh đạo
+## 4. Information Contract Between Assurance and Leadership
 
-Một khung báo cáo cần thỏa thuận không chỉ định dạng mà cả **ngữ nghĩa và chất lượng dữ liệu**.
+A reporting framework must agree not only on layout, but on **data semantics and quality**.
 
-### 4.1. Những cam kết nên có
+### 4.1. Commitments to Establish
 
-- **Reporting scope:** những dịch vụ, accounts, vendors và nghĩa vụ được theo dõi.
-- **Reporting period:** mốc bắt đầu/kết thúc và timezone, không dùng “tháng này” mơ hồ.
-- **Data cutoff:** thời điểm khóa dữ liệu để lập báo cáo; phát hiện sau cutoff xử lý thế nào?
-- **Metric dictionary:** định nghĩa các chỉ số, đơn vị, cohort và công thức tổng hợp.
-- **Evidence standard:** yêu cầu về nguồn, phạm vi, độ mới, integrity và người phê duyệt.
-- **Unknowns policy:** cách báo cáo chưa kiểm, mất logs, thiếu owner, chưa rõ applicability.
-- **Materiality threshold:** vấn đề nào phải nổi bật, được chuyển cấp xử lý hoặc báo ngoài chu kỳ?
-- **Approval chain:** ai tổng hợp, kiểm dữ liệu, duyệt nội dung và chịu trách nhiệm quyết định.
-- **Confidentiality:** mức phân quyền với rủi ro, dữ liệu khách hàng, cấu hình bảo mật.
-- **Revision policy:** khi sửa báo cáo kỳ trước phải giữ số phiên bản và lý do.
+- **Reporting scope:** tracked services, accounts, vendors, and obligations.
+- **Reporting period:** exact start/end timestamps and timezone, avoiding vague "this month."
+- **Data cutoff:** when data freezes for reporting; how post-cutoff discoveries are handled.
+- **Metric dictionary:** metric definitions, units, cohorts, and aggregation formulas.
+- **Evidence standard:** rules for provenance, scope, freshness, integrity, and approvers.
+- **Unknowns policy:** how untested controls, lost logs, ownerless assets, and unclear applicability appear.
+- **Materiality threshold:** what requires highlighting, escalation, or out-of-cycle reporting.
+- **Approval chain:** who compiles, validates data, approves content, and owns decisions.
+- **Confidentiality:** access tiers for risks, customer data, and security configurations.
+- **Revision policy:** preserving version numbers and rationales when restating prior reports.
 
-### 4.2. Hai nguyên tắc quan trọng
+### 4.2. Two Foundational Principles
 
-**Không biết không có nghĩa là an toàn.** Khi một control chưa được kiểm hoặc log pipeline hỏng, báo cáo nên thể hiện `UNKNOWN` hoặc `NOT_TESTED`, không tự chuyển thành `PASS`.
+**Not knowing does not mean safe.** When a control is untested or a log pipeline is down, mark `UNKNOWN` or `NOT_TESTED`, never defaulting to `PASS`.
 
-**Có triển khai không đồng nghĩa có hiệu lực.** Một hệ thống “có MFA”, “có backup”, “có SIEM” chưa chứng minh những chức năng đó hoạt động trên đúng population trong kỳ và đáp ứng security objective.
+**Deployed does not mean effective.** Having "MFA," "backups," or "SIEM" does not prove those capabilities operated across the right population in-period to meet security objectives.
 
-## 5. Chuỗi truy vết từ rủi ro đến quyết định
+## 5. Traceability Chain from Risk to Decision
 
-Báo cáo lãnh đạo trong security assurance không được tách khỏi các security objectives và bằng chứng vận hành.
+Executive reporting in security assurance must stay anchored to security objectives and operational evidence.
 
 ```mermaid
 flowchart TD
     A["Business service / data / risk objective"] --> B["Threats, BIA, obligations, risk appetite"]
-    B --> C["Security requirements và control objectives"]
-    C --> D["Control instances và owners"]
+    B --> C["Security requirements and control objectives"]
+    C --> D["Control instances and owners"]
     D --> E["Test plans + telemetry sources"]
     E --> F["Evidence with scope, time, quality"]
     F --> G["Assessment: PASS / FAIL / UNKNOWN"]
@@ -126,533 +126,533 @@ flowchart TD
     K --> F
 ```
 
-### 5.1. Mỗi thông điệp cần một “đường chứng minh”
+### 5.1. Every Key Message Needs an "Evidence Path"
 
-Ví dụ kết luận:
+Example conclusion:
 
-> “Khả năng khôi phục dịch vụ đặt hàng chưa đạt mục tiêu.”
+> "Order service recoverability fails to meet targets."
 
-Cần truy ngược được:
+Must trace back to:
 
-- **Business service:** Checkout, định nghĩa minimum service.
-- **Objective:** RTO và RPO theo BIA có phiên bản.
-- **Scope:** môi trường, regions và các luồng giao dịch cần khôi phục.
-- **Control:** backup, restore, IAM/KMS, network, security recovery gates.
-- **Test:** DR exercise theo kịch bản và phương pháp đã duyệt.
-- **Observed:** thời gian khôi phục, dữ liệu mất, kết quả đối soát và log.
-- **Decision:** cần sửa gì, chủ sở hữu, hạn, cách chứng minh lại.
+- **Business service:** Checkout, defined minimum service.
+- **Objective:** versioned BIA RTO and RPO.
+- **Scope:** environments, regions, and transaction flows needing recovery.
+- **Controls:** backups, restores, IAM/KMS, networking, security recovery gates.
+- **Test:** DR exercise per approved scenario and method.
+- **Observed:** recovery duration, data loss, reconciliation results, and logs.
+- **Decision:** what needs fixing, owner, deadline, and re-verification criteria.
 
-Một ô đỏ không có đường truy vết chỉ làm người đọc lo ngại; một đường link dài tới raw logs mà không có kết luận cũng không hỗ trợ quyết định.
+A red box with no evidence trail merely alarms readers; a raw link dump with no synthesis fails to support decisions.
 
-### 5.2. Phân biệt evidence, inference và recommendation
+### 5.2. Separate Evidence, Inference, and Recommendation
 
-- **Observed fact:** “Bài diễn tập DR-04 mất 84 phút để xác minh minimum service.”
-- **Interpretation:** “Kết quả này vượt RTO mục tiêu 60 phút của dịch vụ trong phạm vi bài thử.”
-- **Risk implication:** “Nếu xảy ra gián đoạn tương tự và các điều kiện không thay đổi, có nguy cơ không đạt yêu cầu liên tục kinh doanh.”
-- **Recommendation:** “Ưu tiên sửa quyền KMS phục hồi và thử lại đường găng.”
-- **Decision requested:** “Phê duyệt phân bổ nhóm platform/data trong chu kỳ tới và mốc nghiệm thu theo bài test.”
+- **Observed fact:** "Exercise DR-04 took 84 minutes to verify minimum service."
+- **Interpretation:** "This exceeds the service's 60-minute target RTO within the exercise scope."
+- **Risk implication:** "If a similar disruption occurs under unchanged conditions, business continuity requirements risk failing."
+- **Recommendation:** "Prioritize fixing recovery KMS permissions and retest the critical path."
+- **Decision requested:** "Approve allocating platform/data teams next sprint and acceptance criteria based on retest."
 
-Không trình bày giả định thành fact hoặc dùng test staging để khẳng định chắc chắn production sẽ thất bại/đạt trong mọi tình huống.
+Never present assumptions as facts, nor use staging tests to assert production is guaranteed to fail or pass in all scenarios.
 
-## 6. KPI, KRI, KCI và chỉ số leading/lagging
+## 6. KPI, KRI, KCI, and Leading/Lagging Indicators
 
-Một report trưởng thành dùng các nhóm metric khác nhau; không nên gộp chúng thành một điểm “security score” tùy ý.
+Mature reports combine distinct metric types; avoid collapsing them into an arbitrary "security score."
 
-| Loại | Trả lời | Ví dụ | Giới hạn |
+| Type | Question Answered | Example | Limitation |
 |---|---|---|---|
-| **KPI – Key Performance Indicator** | Chương trình vận hành hiệu quả đến đâu? | Tỷ lệ bài kiểm thực hiện đúng kỳ, remediation lead time | Hoàn thành công việc chưa chắc giảm rủi ro |
-| **KRI – Key Risk Indicator** | Dấu hiệu nào cho thấy nguy cơ vượt appetite? | Số dịch vụ critical còn SPOF chưa xử lý, privileged access ngoài baseline | Cần giải thích liên hệ với rủi ro thực |
-| **KCI – Key Control Indicator** | Control cụ thể đang vận hành tốt không? | Tỷ lệ IAM grants có approval hợp lệ, audit source health | Chỉ có ý nghĩa theo scope/evidence |
-| **Leading indicator** | Dấu hiệu trước khi có hậu quả | Drift, missing control tests, tăng exposed admin permissions | Không tự dự đoán chính xác sự cố |
-| **Lagging indicator** | Kết quả đã xảy ra | Incidents, data loss, sự cố recovery, tổn thất đo được | Có thể bị ảnh hưởng bởi khả năng phát hiện |
-| **Assurance coverage indicator** | Đã kiểm được bao nhiêu của phạm vi cần kiểm? | 24/40 dịch vụ critical đã DR drill | Coverage không phải pass rate |
-| **Data-quality indicator** | Số liệu có đủ tin cậy không? | Telemetry missing, unknown owner, stale evidence | Không nên biến thành chỉ số trang trí |
+| **KPI – Key Performance Indicator** | How well is the program executing? | % tests run on schedule, remediation lead time | Task completion does not guarantee risk reduction |
+| **KRI – Key Risk Indicator** | What signals exposure nearing/exceeding appetite? | Critical services with unresolved SPOFs, out-of-baseline privileged access | Must explain connection to real risk |
+| **KCI – Key Control Indicator** | Is a specific control operating well? | % IAM grants with valid approval, audit source health | Meaningful only within scope/evidence |
+| **Leading indicator** | Early warning before impact occurs | Drift, missing control tests, rising exposed admin rights | Cannot reliably predict exact incidents |
+| **Lagging indicator** | Outcomes that already occurred | Incidents, data loss, recovery failures, measured losses | Influenced by detection capability |
+| **Assurance coverage indicator** | How much of the target scope was inspected? | 24/40 critical services completed DR drills | Coverage ≠ pass rate |
+| **Data-quality indicator** | Can the numbers be trusted? | Missing telemetry, unknown owners, stale evidence | Must never become a decorative metric |
 
-**KPI “số vulnerability đã đóng”** có thể tăng khi đội xử lý nhiều lỗi thấp, trong lúc một quyền cloud admin rộng tồn tại. KRI và bảng material findings phải phản ánh **tác động**, không chỉ năng suất xử lý.
+**"Vulnerabilities closed" KPIs** can climb as teams fix many low issues while one broad cloud admin role remains exposed. KRIs and material finding registers must reflect **impact**, not throughput alone.
 
-### 6.1. Không dùng một số làm đại diện cho “độ an toàn”
+### 6.1. Never Use One Number as a Proxy for "Safety"
 
-Có thể hữu ích khi lập một scorecard tổng quan, nhưng phải nêu:
-- Phương pháp đánh trọng số và cơ sở quyết định.
-- Những **hard gates** không thể được “bù điểm” bằng chỉ số khác.
-- Phần ngoài phạm vi hoặc UNKNOWN không bị bỏ qua.
-- Nhạy cảm của kết quả khi thay trọng số/cohort.
-- Lý do metric tương quan với security objectives.
+An overview scorecard can help if you explicitly document:
+- Weighting methodology and decision rationale.
+- **Hard gates** that cannot be "offset" by other scores.
+- Unscoped or UNKNOWN items kept visible.
+- Sensitivity to weight or cohort shifts.
+- Why metrics correlate with security objectives.
 
-Nếu một dịch vụ xử lý dữ liệu nhạy cảm chưa đạt IAM protection, số lượng policy documents khác không thể làm rủi ro đó biến mất qua phép cộng điểm.
+If a sensitive-data service fails IAM protection, stacks of other policy documents cannot erase that exposure via point averaging.
 
-## 7. Tách coverage, effectiveness và compliance conclusion
+## 7. Separate Coverage, Effectiveness, and Compliance Conclusions
 
-Ba câu hỏi thường bị gộp nhầm:
+Three questions frequently muddled together:
 
-1. **Có control được thiết kế/triển khai không?**
-2. **Control có được kiểm trong kỳ và có evidence đáng tin không?**
-3. **Control có đạt tiêu chí và đủ để kết luận yêu cầu liên quan được đáp ứng không?**
+1. **Is a control designed/deployed?**
+2. **Was the control tested in-period with reliable evidence?**
+3. **Did the control meet criteria sufficiently to conclude the related obligation is satisfied?**
 
-### 7.1. Ví dụ giả định: Chương trình DR cho 40 dịch vụ critical
+### 7.1. Hypothetical Example: DR Program Across 40 Critical Services
 
-| Trạng thái dịch vụ | Số lượng | Tỷ lệ trên 40 |
+| Service Status | Count | % of 40 |
 |---|---:|---:|
-| Có runbook được phê duyệt | 32 | 80% |
-| Đã diễn tập trong kỳ | 24 | 60% |
-| Diễn tập đạt toàn bộ gate áp dụng | 18 | 45% |
-| Diễn tập không đạt | 4 | 10% |
-| Đã thử nhưng thiếu bằng chứng/kết luận | 2 | 5% |
-| Chưa diễn tập trong kỳ | 16 | 40% |
+| Has approved runbook | 32 | 80% |
+| Drilled in period | 24 | 60% |
+| Drill passed all applicable gates | 18 | 45% |
+| Drill failed | 4 | 10% |
+| Tested but lacked sufficient evidence/conclusion | 2 | 5% |
+| Not drilled in period | 16 | 40% |
 
-Trong đó 18 + 4 + 2 = 24 dịch vụ đã diễn tập; 24 + 16 = 40 dịch vụ trong phạm vi. **Không được kết luận “75% dịch vụ critical đã sẵn sàng DR” chỉ vì 18/24 bài thử đạt**, vì 16 dịch vụ chưa được thử và 2 trường hợp còn thiếu bằng chứng.
+Here 18 + 4 + 2 = 24 drilled services; 24 + 16 = 40 in-scope services. **Never conclude "75% of critical services are DR-ready" just because 18/24 drills passed**, since 16 services were untested and 2 lacked sufficient evidence.
 
-Các cách diễn đạt khác nhau:
+Distinct accurate statements:
 
 - **Document coverage:** 32/40 = 80%.
 - **Test execution coverage:** 24/40 = 60%.
 - **Verified pass over total scope:** 18/40 = 45%.
-- **Conditional pass among tested services:** 18/24 = 75%, *không phải tổng mức sẵn sàng*.
-- **Fail among total scope:** 4/40 = 10%.
-- **Unknown after test:** 2/40 = 5%.
+- **Conditional pass among tested services:** 18/24 = 75%, *not overall readiness*.
+- **Fail over total scope:** 4/40 = 10%.
+- **Unknown post-test:** 2/40 = 5%.
 - **Untested:** 16/40 = 40%.
 
-Mỗi tỷ lệ phải ghi **tử số, mẫu số và đơn vị đếm**. Chưa diễn tập không phải tự động FAIL trong mọi chế độ đánh giá, nhưng rõ ràng **không được coi PASS**.
+State **numerator, denominator, and counting unit** for every ratio. Untested is not automatically FAIL under every scheme, yet clearly **never counts as PASS**.
 
-### 7.2. “Đã có chứng nhận” không bằng “đã kiểm các control instances”
+### 7.2. "Certified" Does Not Equal "Verified Control Instances"
 
-Một báo cáo assurance của cloud/vendor có thể hỗ trợ phần control thuộc nhà cung cấp theo **phạm vi và kỳ báo cáo cụ thể**. Nó không mặc nhiên chứng minh IAM tenant, application, data retention và DR runbook của tổ chức đã đúng. Báo cáo lãnh đạo phải giữ **shared responsibility**, không dùng tên chứng nhận để xóa các khoảng chưa được kiểm.
+A cloud/vendor assurance report supports vendor-side controls within a **specific scope and audit period**. It does not verify the organization's tenant IAM, applications, data retention, or DR runbooks. Executive reports must preserve **shared responsibility**, never hiding unverified areas behind a vendor badge.
 
-## 8. Định nghĩa chỉ số trước khi làm biểu đồ
+## 8. Define Metrics Before Making Charts
 
-Một dashboard có thể tính đúng toán học nhưng sai **nghĩa**. Trước khi báo cáo, mỗi metric cần một **data contract** rõ.
+A dashboard can be arithmetically right yet semantically wrong. Every metric needs a clear **data contract** before reporting.
 
-### 8.1. Metric definition card
+### 8.1. Metric Definition Card
 
-| Thuộc tính | Ví dụ |
+| Attribute | Example |
 |---|---|
 | `metric_id` | `ASSURANCE_CRITICAL_DR_PASS_COVERAGE` |
-| `business_question` | Có bao nhiêu dịch vụ critical được xác minh khả năng DR trong kỳ? |
+| `business_question` | How many critical services verified DR capability in-period? |
 | `decision_owner` | Head of Technology Risk |
-| `unit_of_analysis` | Một business service theo BIA, không phải một test run |
-| `population` | Các dịch vụ critical thuộc scope tại cutoff |
-| `numerator` | Dịch vụ có bài drill hợp lệ đạt mọi gate bắt buộc |
-| `denominator` | Tất cả dịch vụ critical thuộc scope |
-| `cohort_rule` | Danh sách baseline tại ngày cuối kỳ |
-| `period` | Tháng/quý với timezone và cutoff |
+| `unit_of_analysis` | One BIA business service, not one test run |
+| `population` | In-scope critical services at cutoff |
+| `numerator` | Services with valid drills passing all mandatory gates |
+| `denominator` | All in-scope critical services |
+| `cohort_rule` | Baseline list on final day of period |
+| `period` | Month/quarter with timezone and cutoff |
 | `source_systems` | BIA register, exercise records, security gate checks |
-| `unknown_policy` | Unknown/untested không tính PASS, báo tách |
-| `deduplication` | Dùng service ID ổn định, chọn assessment mới nhất đủ điều kiện |
-| `freshness_rule` | Re-test sau thay đổi ảnh hưởng hoặc khi quá hạn |
-| `thresholds` | Dựa risk appetite và kế hoạch phê duyệt, không bịa |
+| `unknown_policy` | Unknown/untested never count PASS; report separately |
+| `deduplication` | Stable service ID; pick newest eligible assessment |
+| `freshness_rule` | Retest after impactful changes or upon expiry |
+| `thresholds` | Grounded in risk appetite and approved plans, never invented |
 | `metric_owner` | BCM/assurance data owner |
-| `reviewer` | Assurance lead độc lập theo quy trình |
+| `reviewer` | Independent assurance lead per procedure |
 | `version` | `v1.2` |
-| `limitations` | Không tự suy rộng drill staging thành DR toàn production |
+| `limitations` | Never extrapolate staging drills to full production DR |
 
-### 8.2. Tại sao cần version?
+### 8.2. Why Version Definitions?
 
-Nếu kỳ trước tính “số dịch vụ có DR plan” và kỳ này tính “số dịch vụ đã chạy DR exercise thành công”, hai số không phải cùng KPI. Một cải thiện/giảm sút có thể đến từ **đổi định nghĩa**, chứ không phải thay đổi năng lực.
+If last period measured "services with a DR plan" and this period measures "services passing a DR drill," the two numbers are not the same KPI. Apparent gains or drops may reflect **redefinition** rather than capability shifts.
 
-Mỗi phiên bản phải lưu:
-- Ngày áp dụng và owner phê duyệt.
-- Thay đổi logic.
-- Ảnh hưởng tới chuỗi thời gian lịch sử.
-- Quy tắc restatement nếu tính lại.
-- Tương thích giữa các báo cáo cũ và mới.
+Every version must record:
+- Effective date and approving owner.
+- Logic changes.
+- Impact on historical time series.
+- Restatement rules if recalculating.
+- Compatibility across old and new reports.
 
-## 9. Mẫu số, cohort và thay đổi phạm vi
+## 9. Denominators, Cohorts, and Scope Shifts
 
-Một tổ chức có thể thêm cloud accounts, dịch vụ hoặc vendors giữa hai kỳ. Khi đó việc giữ nguyên mẫu số cũ có thể khiến dashboard đẹp giả; việc chỉ hiển thị % mà không nêu số lượng cũng che biến động.
+An organization adds cloud accounts, services, or vendors between periods. Holding onto an old denominator makes dashboards falsely pretty; showing % without counts hides growth.
 
-### 9.1. Ví dụ denominator drift
+### 9.1. Denominator Drift Example
 
-Giả sử:
+Suppose:
 
-- Quý A có **50** dịch vụ trong scope, **40** được kiểm đạt → **80%**.
-- Quý B thêm 20 dịch vụ mới; tổng **70**, trong đó **49** được kiểm đạt → **70%**.
+- Quarter A has **50** in-scope services, **40** pass checks → **80%**.
+- Quarter B adds 20 new services; total **70**, of which **49** pass checks → **70%**.
 
-Tỷ lệ giảm từ 80% xuống 70%, dù số dịch vụ đạt **tăng từ 40 lên 49**. Không nên kết luận ngay team làm kém đi; cần xem **scope expansion** và chất lượng onboard các dịch vụ mới.
+The rate fell from 80% to 70%, even as passing services **rose from 40 to 49**. Never conclude the team got worse; examine **scope expansion** and onboarding of new services.
 
-Ngược lại, nếu loại những dịch vụ có risk cao khỏi mẫu số mà không có lý do hợp lệ, tỷ lệ có thể tăng giả.
+Conversely, dropping high-risk services from the denominator without valid rationale makes rates climb artificially.
 
-### 9.2. Cách trình bày thay đổi công bằng
+### 9.2. Fair Change Presentation
 
-- Nêu **N tuyệt đối** và tỷ lệ mỗi kỳ.
-- Tách **like-for-like cohort** (tập dịch vụ giống nhau giữa kỳ A và B).
-- Tách **newly onboarded** và **retired services**.
-- Nếu mục tiêu áp dụng cho toàn phạm vi hiện hành, vẫn báo **current-scope number**.
-- Không âm thầm chuyển các dịch vụ mới sang nhóm ngoài scope chỉ để KPI đạt target.
-- Đối chiếu BIA/asset registry để đảm bảo population không bị thiếu.
+- Show **absolute N** and % for every period.
+- Separate **like-for-like cohort** (identical services across A and B).
+- Separate **newly onboarded** and **retired services**.
+- If targets apply to the full current scope, still report the **current-scope figure**.
+- Never silently move new services out of scope just to keep KPIs green.
+- Reconcile against BIA/asset registries to avoid missing population items.
 
-### 9.3. Nguyên tắc không suy rộng thống kê
+### 9.3. Do Not Extrapolate Statistically from Tiny Samples
 
-Một mẫu 5 dịch vụ hoặc 3 incidents có thể cho phần trăm trông chính xác tới một chữ số thập phân, nhưng thiếu độ ổn định và chưa đại diện toàn bộ hệ thống. Báo cáo nên ghi **N**, phương pháp chọn mẫu, thời kỳ và giới hạn suy rộng. Với dữ liệu ít, ưu tiên **case cụ thể và quyết định** thay vì điểm xếp hạng.
+A sample of 5 services or 3 incidents can yield percentages precise to one decimal place, yet lacks stability and fails to represent the whole system. Disclose **N**, sampling method, period, and generalization limits. With small data, prioritize **specific cases and decisions** over rankings.
 
-## 10. Báo cáo UNKNOWN, NOT_TESTED, EXCEPTION và dữ liệu thiếu
+## 10. Reporting UNKNOWN, NOT_TESTED, EXCEPTION, and Missing Data
 
-Phần chưa biết thường quan trọng bằng phần biết, đặc biệt trong security assurance.
+What you do not know often matters as much as what you know, especially in security assurance.
 
-### 10.1. Phân biệt các trạng thái
+### 10.1. Distinguishing Statuses
 
-| Trạng thái | Ý nghĩa | Cách trình bày |
+| Status | Meaning | How to Present |
 |---|---|---|
-| `PASS` | Control/requirement đã được kiểm đạt trong scope/kỳ cụ thể | Ghi bằng chứng và giới hạn |
-| `FAIL` | Có bằng chứng điều kiện bắt buộc không đạt | Gắn finding, tác động, owner, hạn |
-| `UNKNOWN` | Không đủ bằng chứng để kết luận | Nêu nguồn thiếu, phương án thu/kiểm |
-| `NOT_TESTED` | Chưa thực hiện phép kiểm trong kỳ | Tách coverage gap và lý do |
-| `NOT_APPLICABLE` | Điều kiện không áp dụng, có căn cứ và phê duyệt | Nêu quy tắc phạm vi và người duyệt |
-| `PENDING_VALIDATION` | Đã sửa/thực hiện nhưng chưa re-test | Không tính như PASS |
-| `EXCEPTION_APPROVED` | Rủi ro còn lại được chấp nhận có điều kiện và thẩm quyền | Hiển thị owner, expiry, compensating controls |
-| `STALE_EVIDENCE` | Bằng chứng không còn phù hợp thời gian/thay đổi | Yêu cầu kiểm mới, không dùng cho PASS hiện hành |
+| `PASS` | Control/requirement verified met in scope/period | State evidence and limits |
+| `FAIL` | Evidence shows mandatory condition unmet | Attach finding, impact, owner, deadline |
+| `UNKNOWN` | Insufficient evidence to conclude | State missing sources, collection/testing plan |
+| `NOT_TESTED` | Test not executed in period | Separate coverage gap and cause |
+| `NOT_APPLICABLE` | Condition does not apply, with rationale & approval | State scope rule and approver |
+| `PENDING_VALIDATION` | Fixed/executed but awaiting retest | Never count as PASS |
+| `EXCEPTION_APPROVED` | Conditional residual risk accepted with authority | Show owner, expiry, compensating controls |
+| `STALE_EVIDENCE` | Evidence outdated due to time/changes | Require fresh check; invalid for current PASS |
 
-Không chuyển `UNKNOWN` thành `NOT_APPLICABLE`; không chuyển `EXCEPTION_APPROVED` thành `PASS`; và không lấy việc ticket đóng làm bằng chứng control đã có hiệu lực.
+Never flip `UNKNOWN` to `NOT_APPLICABLE`; never flip `EXCEPTION_APPROVED` to `PASS`; never treat ticket closure as evidence of control effectiveness.
 
-### 10.2. Quy tắc tổng hợp an toàn
+### 10.2. Safe Aggregation Rules
 
-Với một dịch vụ phải đạt **ba security gates bắt buộc**, có thể dùng quy tắc:
+For a service needing **three mandatory security gates**, a sound rule is:
 
-- Nếu có gate `FAIL` → dịch vụ **không đạt yêu cầu tổng hợp**.
-- Nếu không có FAIL nhưng có gate `UNKNOWN`, `NOT_TESTED` hoặc `STALE_EVIDENCE` → **chưa đủ cơ sở PASS**.
-- Chỉ khi mọi gate áp dụng đã `PASS` → được kết luận PASS **trong phạm vi phép kiểm**.
-- Nếu có exception, phải xử lý theo **chính sách nguồn yêu cầu**; không giả định ngoại lệ nội bộ xóa nghĩa vụ pháp lý/hợp đồng.
+- Any gate `FAIL` → service **fails overall requirement**.
+- Zero FAILs yet any gate `UNKNOWN`, `NOT_TESTED`, or `STALE_EVIDENCE` → **insufficient basis for PASS**.
+- Only when all applicable gates `PASS` → conclude PASS **within test scope**.
+- Exceptions follow **the obligation's source policy**; never assume internal waivers erase legal/contractual duties.
 
-Đó là quy tắc ví dụ cho **hard-gate assurance assessment**, không phải một thuật toán áp dụng cho mọi hệ thống hoặc tiêu chuẩn.
+This is an example rule for **hard-gate assurance assessment**, not a universal algorithm for every system or standard.
 
-### 10.3. Data-quality degradation là một rủi ro báo cáo
+### 10.3. Data-Quality Degradation Is a Reporting Risk
 
-Nếu collector của 3/20 cloud accounts production không gửi audit, số “không phát hiện hành vi nguy hiểm” ở những accounts đó không thể được coi bằng chứng hệ thống an toàn. Cần đưa **telemetry health** vào báo cáo và đánh dấu kết luận phụ thuộc nguồn log đó là **limited hoặc UNKNOWN**.
+If collectors for 3/20 production cloud accounts stop sending audits, "zero detected threats" on those accounts cannot count as safety evidence. Surface **telemetry health** in reports and mark claims relying on those logs as **limited or UNKNOWN**.
 
-## 11. Ngưỡng rủi ro, materiality và cách diễn giải đèn trạng thái
+## 11. Risk Thresholds, Materiality, and Interpreting Status Lights
 
-Một dashboard thường dùng màu hoặc biểu tượng để giúp nhận diện mức ưu tiên. Nhưng **màu không phải sự thật**, mà là kết quả đánh giá theo ngưỡng đã được phê duyệt.
+Dashboards use colors or icons to highlight priority. Yet **colors are not facts**—they are evaluations against approved thresholds.
 
-### 11.1. Định nghĩa ngưỡng
+### 11.1. Defining Thresholds
 
-Cần phân biệt:
+Distinguish:
 
-- **Risk appetite:** loại/mức rủi ro tổ chức sẵn sàng chấp nhận để đạt mục tiêu.
-- **Risk tolerance:** độ dao động/giới hạn thực tế đối với một chỉ tiêu hay quy trình.
-- **Control threshold:** ngưỡng hoạt động hoặc mục tiêu phép kiểm.
-- **Materiality:** tác động/điều kiện đủ quan trọng để báo cáo/escalate lên cấp có thẩm quyền.
-- **Escalation threshold:** điều kiện yêu cầu thông báo hoặc quyết định ngoài chu kỳ.
-- **Evidence threshold:** điều kiện tối thiểu để coi một kết luận được kiểm chứng.
+- **Risk appetite:** level/type of risk the organization accepts pursuing objectives.
+- **Risk tolerance:** acceptable operational variance around a target or process.
+- **Control threshold:** operational or test-check target.
+- **Materiality:** impact/condition significant enough to report or escalate to leadership.
+- **Escalation threshold:** condition demanding immediate notice or out-of-cycle decisions.
+- **Evidence threshold:** minimum criteria to consider a conclusion verified.
 
-Các ngưỡng phải có **owner và phương pháp xác lập**. Không tự bịa “vulnerability critical phải sửa trong 7 ngày” hoặc “MTTD dưới 10 phút là an toàn” nếu tổ chức chưa xác nhận.
+Thresholds need **owners and derivation methods**. Never invent "critical vulns must be fixed in 7 days" or "MTTD under 10 min is safe" without organizational sign-off.
 
-### 11.2. Gợi ý nhóm trạng thái trên báo cáo
+### 11.2. Suggested Report Status Groups
 
-| Nhóm biểu thị | Ý nghĩa cần ghi | Chú ý |
+| Indicator Group | Meaning to State | Note |
 |---|---|---|
-| Đạt | Evidence xác nhận đáp ứng tiêu chí trong phạm vi | Có thể cần revalidation sau thay đổi |
-| Cần theo dõi | Có xu hướng xấu hoặc nguy cơ gần ngưỡng | Không đồng nhất với control failure |
-| Vượt ngưỡng | Có bằng chứng rủi ro/control không đáp ứng | Kèm owner, tác động và quyết định |
-| Chưa đủ dữ liệu | Missing/untested/stale hoặc scope bất định | Không làm trạng thái trông “tốt” hơn |
-| Ngoại lệ có phê duyệt | Sai lệch có thẩm quyền chấp thuận còn hiệu lực | Không xóa nghĩa vụ và residual risk |
+| Met | Evidence confirms criteria met in scope | May require revalidation post-change |
+| Watch | Worsening trend or nearing threshold | Distinct from control failure |
+| Breached | Evidence shows risk/control unmet | Pair with owner, impact, and decision |
+| Insufficient data | Missing/untested/stale or uncertain scope | Never make status look "better" |
+| Approved exception | Authorized temporary deviation in effect | Does not erase obligations or residual risk |
 
-**Một điểm đỏ cho control trọng yếu có thể quan trọng hơn 100 điểm xanh cho controls ít liên quan.** Bản báo cáo lãnh đạo phải có **material risks và hard gates**, không chỉ tổng số trạng thái.
+**One red dot on a critical control can outweigh 100 green dots on minor ones.** Executive reports must highlight **material risks and hard gates**, not just status totals.
 
-## 12. Chọn các chỉ số đáng đưa lên cấp lãnh đạo
+## 12. Selecting Metrics Worth Escalating to Leadership
 
-Không cần mang tất cả operational telemetry lên một trang. Chọn metric theo **mục tiêu rủi ro và quyết định**.
+Do not put all operational telemetry on page one. Select metrics by **risk objective and decision**.
 
-### 12.1. Scorecard mẫu theo các miền bảo đảm
+### 12.1. Sample Scorecard Across Assurance Domains
 
-| Miền | Chỉ số trọng tâm | Câu hỏi lãnh đạo |
+| Domain | Core Indicators | Leadership Question |
 |---|---|---|
-| Risk management | High/critical residual risks vượt tolerance; tuổi ngoại lệ | Rủi ro trọng yếu còn ai chịu và bao lâu? |
-| Security objectives | Dịch vụ critical có assurance claims đã kiểm | Chúng ta đã chứng minh bảo vệ được năng lực nào? |
-| Identity/access | Privileged grants ngoài approval; review coverage | Có đường chiếm quyền chưa được kiểm soát? |
-| Data protection | Encryption/key access test; data access exceptions | Dữ liệu quan trọng có được bảo vệ thực? |
-| Vulnerability/patch | Critical findings quá hạn theo policy và exposure | Điểm yếu nào đang có khả năng bị khai thác? |
-| Detection | Coverage, test detection rate, MTTD cùng N/missing | Những tình huống nguy hiểm có được nhìn thấy đủ sớm? |
-| Incident response | Time to contain, backlog, lessons re-tested | Tổ chức có giảm thiểu thiệt hại và học được từ sự cố? |
-| Business continuity/DR | Services có drill PASS, RTO/RPO gap, recovery dependencies | Năng lực nghiệp vụ có thể phục hồi trong mục tiêu? |
-| Third-party assurance | Critical vendors có review, gaps và exit readiness | Phụ thuộc bên ngoài nào vượt tolerance? |
-| Compliance assurance | Applicable requirements có evidence đủ, FAIL/UNKNOWN | Nghĩa vụ nào chưa được chứng minh? |
-| Secure delivery | Policy-as-code failures, drift, time to revalidation | Thay đổi hệ thống có làm mất assurance trước đó? |
-| Evidence/data quality | Source health, stale evidence, untested scope | Có đáng tin vào những số liệu trên trang này không? |
+| Risk management | High/critical residual risks over tolerance; exception age | Who holds material risk and for how long? |
+| Security objectives | Critical services with verified assurance claims | Which capabilities have proven protection? |
+| Identity/access | Privileged grants outside approval; review coverage | Are there uncontrolled takeover paths? |
+| Data protection | Encryption/key access tests; data access exceptions | Is critical data genuinely protected? |
+| Vulnerability/patching | Overdue critical findings by policy and exposure | Which weaknesses face likely exploitation? |
+| Detection | Coverage, test detection rate, MTTD with N/missing | Are dangerous scenarios spotted early enough? |
+| Incident response | Time to contain, backlogs, retested lessons | Does the org limit damage and learn from incidents? |
+| Business continuity/DR | Services passing drills, RTO/RPO gaps, recovery dependencies | Can business capabilities recover within targets? |
+| Third-party assurance | Critical vendors reviewed, gaps, exit readiness | Which external dependencies exceed tolerance? |
+| Compliance assurance | Applicable obligations with sufficient evidence, FAIL/UNKNOWN | Which obligations remain unproven? |
+| Secure delivery | Policy-as-code failures, drift, time to revalidation | Do system changes erode prior assurance? |
+| Evidence/data quality | Source health, stale evidence, untested scope | Can we trust the numbers on this page? |
 
-### 12.2. Giới hạn số chỉ số trên trang đầu
+### 12.2. Limit Page-One Metric Counts
 
-Trang đầu thường nên ưu tiên **vài thông điệp/metric thực sự gắn quyết định**, phần còn lại có thể đặt trong phụ lục có thể truy xuất. Không có số lượng KPI tối ưu áp dụng mọi doanh nghiệp; chất lượng dựa trên **sự liên quan, tính đúng và mức hành động**, không theo một quota về biểu đồ.
+Page one should prioritize **the few messages/metrics truly tied to decisions**, placing details in traceable appendices. There is no universal optimal KPI count; quality stems from **relevance, accuracy, and actionability**, not a chart quota.
 
-### 12.3. Leading và lagging phải đi cùng nhau
+### 12.3. Pair Leading and Lagging Indicators
 
-Ví dụ “đã triển khai thêm 20 detection rules” là **output**, không chắc là outcome. Có thể đi cùng:
-- 20 rules đã được kiểm **precision/recall**?
-- Threat coverage tăng ở các tài sản quan trọng?
-- False positives và MTTA có xấu đi?
-- Những incidents hoặc các kịch bản purple-team có được phát hiện sớm hơn không?
-- Đã giải quyết data gaps/telemetry health chưa?
+"Deployed 20 new detection rules" is an **output**, not necessarily an outcome. Pair with:
+- Were the 20 rules tested for **precision/recall**?
+- Did threat coverage rise on critical assets?
+- Did false positives and MTTA worsen?
+- Were incidents or purple-team scenarios detected earlier?
+- Were data gaps/telemetry health resolved?
 
-Một cải tiến đáng tin có **cơ chế nguyên nhân** và phép kiểm sau thay đổi, không chỉ số lượng cấu hình mới.
+Credible improvement shows a **causal mechanism** and post-change verification, not merely higher config counts.
 
-## 13. Báo cáo sự cố và detection ở mức lãnh đạo
+## 13. Executive Reporting on Incidents and Detection
 
-Sự cố là chủ đề nhạy cảm vì số lượng được quan sát phụ thuộc năng lực phát hiện và quy tắc phân loại.
+Incidents are sensitive because observed counts depend heavily on detection capability and classification rules.
 
-### 13.1. Những chỉ số nên gắn ngữ cảnh
+### 13.1. Indicators Requiring Context
 
-- Incidents theo mức ảnh hưởng nghiệp vụ đã xác nhận, không chỉ alert count.
-- Dữ liệu/tài sản chịu tác động theo phạm vi có chứng cứ.
-- Time to detect (MTTD) theo mốc định nghĩa và **N valid/unknown**.
-- Time to acknowledge/triage/contain theo nghĩa và mốc riêng.
-- Tỷ lệ kịch bản detection được kiểm phát hiện trong cửa sổ mục tiêu.
-- Telemetry coverage và những khoảng mất quan sát.
-- Repeat incidents, root-cause themes và chất lượng khắc phục sau re-test.
+- Incidents by confirmed business impact, not alert counts alone.
+- Affected data/assets within evidenced scope.
+- Time to detect (MTTD) per defined milestones and **N valid/unknown**.
+- Time to acknowledge/triage/contain by distinct meanings and milestones.
+- % tested detection scenarios caught within target window.
+- Telemetry coverage and unmonitored windows.
+- Repeat incidents, root-cause themes, and post-retest fix durability.
 
-### 13.2. Vì sao “số incident tăng” chưa đủ để kết luận xấu đi?
+### 13.2. Why "Rising Incidents" Does Not Automatically Mean Worse Security
 
-Số incident quan sát tăng có thể do:
-- Tấn công/sự kiện thực tăng.
-- Detection coverage tăng và phát hiện trước đây bị bỏ sót.
-- Quy tắc phân loại incident được mở rộng.
-- Asset scope và số người dùng tăng.
-- Alert deduplication hoặc reporting pipeline thay đổi.
+Observed incidents can increase because:
+- Real attacks/events increased.
+- Detection coverage expanded, catching previously missed activity.
+- Incident classification criteria broadened.
+- Asset scope and user counts grew.
+- Alert deduplication or reporting pipelines changed.
 
-Phải phân tích **điều gì thay đổi trong cohort và hệ thống đo** trước khi gắn xu hướng vào rủi ro thực.
+Analyze **what shifted in cohorts and measurement systems** before attributing trends to real risk.
 
-### 13.3. Tránh dùng MTTD thấp đơn độc
+### 13.3. Avoid Standalone Low MTTD
 
-Nếu rule mới chỉ phát hiện những kịch bản rất dễ, MTTD trên tập detected giảm nhưng **detection rate** cũng giảm, lãnh đạo có thể bị dẫn tới quyết định sai. Tập số liệu nên báo **mean/median/p90, sample size, coverage, test rate và source health**.
+If a new rule detects only easy scenarios, MTTD among detected cases drops while **detection rate** falls too—misleading executives. Reports should pair **mean/median/p90, sample size, coverage, test pass rate, and source health**.
 
-Một case critical chưa phát hiện trong bài test đã duyệt phải được làm nổi bật theo rủi ro, không bị làm lu mờ bởi MTTD trung bình tốt.
+An undetected critical test scenario must stand out by risk rather than hiding behind a pretty mean MTTD.
 
-## 14. Báo cáo findings, control gaps và rủi ro tồn dư
+## 14. Reporting Findings, Control Gaps, and Residual Risk
 
-Nhóm báo cáo này giúp lãnh đạo biết công việc nào **chưa được khắc phục có kiểm chứng**.
+This section tells leadership what remains **unremediated with verification**.
 
-### 14.1. Phân biệt những loại finding
+### 14.1. Distinguish Finding Types
 
-| Loại | Ví dụ | Điều phải thông báo |
+| Type | Example | What Must Be Communicated |
 |---|---|---|
-| **Design gap** | Control thiếu bước phê duyệt IAM | Rủi ro dù hệ thống đang chạy bình thường |
-| **Implementation gap** | Một cloud account thiếu audit collector | Phạm vi thiếu bảo vệ |
-| **Operating failure** | Permission review đã lên lịch nhưng không được thực hiện | Control không có hiệu lực trong kỳ |
-| **Evidence gap** | Không thể thu log cho một loại admin action | Chưa thể kết luận |
-| **Coverage gap** | Dịch vụ mới chưa được onboarding vào assurance | Mẫu số và scope thay đổi |
-| **Stale assessment** | Test trước release lớn không được re-run | Kết luận hiện tại có thể vô hiệu |
-| **Vendor gap** | Không có bằng chứng scope/notice từ nhà cung cấp | Mức phụ thuộc và unknowns |
-| **Remediation verification gap** | Ticket đóng nhưng quyền hiệu lực chưa được rechecked | Chưa đủ cơ sở đóng finding |
+| **Design gap** | Control lacks IAM approval step | Risk exists even if systems run normally |
+| **Implementation gap** | A cloud account lacks an audit collector | Missing protective scope |
+| **Operating failure** | Scheduled permission review never ran | Control ineffective in period |
+| **Evidence gap** | Cannot collect logs for an admin action | Cannot conclude yet |
+| **Coverage gap** | New service not yet onboarded to assurance | Denominator and scope shifted |
+| **Stale assessment** | Pre-release tests not rerun after major release | Current conclusion may be invalid |
+| **Vendor gap** | Missing scope/notice evidence from vendor | Dependency and unknown exposure |
+| **Remediation verification gap** | Ticket closed yet effective permissions unchecked | Insufficient basis to close finding |
 
-### 14.2. Finding register cho báo cáo lãnh đạo
+### 14.2. Finding Register for Executive Reporting
 
-| Finding | Tác động | Owner | Hạn | Trạng thái | Bằng chứng/điều kiện đóng |
+| Finding | Impact | Owner | Deadline | Status | Closure Evidence/Criteria |
 |---|---|---|---|---|---|
-| `F-001`: quyền admin vượt baseline | Privileged compromise path | IAM platform | Theo plan phê duyệt | OPEN | Effective permissions và negative test |
-| `F-002`: audit không bao phủ cluster mới | Mất khả năng phát hiện/điều tra | Platform logging | Theo plan | BLOCKED | End-to-end audit canary |
-| `F-003`: DR restore không đạt RTO | Không đáp ứng mục tiêu nghiệp vụ | Data/DR lead | Theo BIA priority | RETEST_PENDING | Integrated recovery exercise |
-| `F-004`: vendor contact đã lỗi thời | Thông báo sự cố có thể bị trễ | Vendor management | Theo risk tier | ACTION_TAKEN | Contact drill và acknowledgment |
+| `F-001`: over-baseline admin rights | Privileged compromise path | IAM platform | Per approved plan | OPEN | Effective permissions and negative tests |
+| `F-002`: audit misses new cluster | Loss of detection/investigation | Platform logging | Per plan | BLOCKED | End-to-end audit canary |
+| `F-003`: DR restore misses RTO | Fails business objectives | Data/DR lead | Per BIA priority | RETEST_PENDING | Integrated recovery exercise |
+| `F-004`: outdated vendor contact | Delayed incident notice | Vendor management | Per risk tier | ACTION_TAKEN | Contact drill and acknowledgement |
 
-Các trường là ví dụ. **Không dùng “FIXED” nếu mới merge cấu hình; phải ghi “PENDING_VALIDATION” cho tới khi kiểm runtime đạt**.
+Fields are examples. **Never use "FIXED" upon merging config; use "PENDING_VALIDATION" until runtime checks pass.**
 
-### 14.3. Aging không chỉ là số ngày
+### 14.3. Aging Is Not Just Day Counts
 
-Một finding tồn tại 10 ngày trên dịch vụ nhiều dữ liệu nhạy cảm có thể nghiêm trọng hơn finding 60 ngày trên tài sản ít tác động. Nên báo theo **materiality**, thời gian vượt hạn và mức phơi lộ, không ưu tiên chỉ dựa số ngày mở ticket.
+A 10-day-old finding on a sensitive-data service can outweigh a 60-day-old finding on a low-impact asset. Report by **materiality**, overdue duration, and exposure rather than prioritizing purely by ticket age.
 
-## 15. Báo cáo compliance: Yêu cầu, phạm vi và mức đủ bằng chứng
+## 15. Compliance Reporting: Obligations, Scope, and Evidence Sufficiency
 
-Security assurance có thể hỗ trợ compliance nhưng **kết quả mapping không phải chứng nhận tuân thủ**.
+Security assurance supports compliance, yet **mapping results are not compliance certifications**.
 
-### 15.1. Các trạng thái cần được phân biệt
+### 15.1. Statuses That Must Stay Distinct
 
-- Requirement có **áp dụng** hay chưa được đánh giá applicability?
-- Có mapping tới control hay còn **mapping gap**?
-- Control đã **triển khai** đúng asset scope?
-- Test có **bằng chứng hiện hành** và phù hợp kỳ đánh giá?
-- Requirement **đạt/chưa đạt/chưa đủ cơ sở kết luận** theo phương pháp?
-- Có ngoại lệ được chấp thuận đúng thẩm quyền và trong thời hạn?
-- Nguồn nghĩa vụ/phiên bản/hợp đồng có thay đổi không?
+- Is the requirement **applicable** or unassessed for applicability?
+- Is there a control mapping or a **mapping gap**?
+- Is the control **deployed** across the right asset scope?
+- Do tests have **current evidence** matching the assessment period?
+- Does the requirement **pass/fail/remain inconclusive** per methodology?
+- Are exceptions properly authorized and unexpired?
+- Did source obligations, versions, or contracts change?
 
-Không báo “100% compliant” chỉ vì đã map đủ 100/100 requirements sang controls. Báo đúng có thể là “mapping coverage 100%; operating effectiveness validated 72%; 12% failed; 16% insufficient evidence”, **nếu các tử số/mẫu số và trạng thái đã được kiểm**.
+Never report "100% compliant" simply because 100/100 requirements mapped to controls. Accurate wording: "mapping coverage 100%; operating effectiveness validated 72%; 12% failed; 16% insufficient evidence"—**provided numerators, denominators, and statuses were verified**.
 
-### 15.2. Ranh giới nhận định pháp lý
+### 15.2. Boundary of Legal Opinions
 
-Phạm vi của yêu cầu pháp lý, thời điểm thông báo, quyền của chủ thể dữ liệu và cách chấp nhận biện pháp bù trừ có thể phụ thuộc vào luật/hợp đồng/chủ thể. Đội kỹ thuật phải cung cấp evidence và nêu khoảng trống; **bộ phận có thẩm quyền** đánh giá kết luận pháp lý, không suy diễn từ điểm dashboard.
+Regulatory scope, notification clocks, data-subject rights, and acceptance of compensating measures depend on applicable laws, contracts, and regulators. Technical teams supply evidence and surface gaps; **authorized legal/compliance functions** render legal conclusions rather than inferring them from dashboard scores.
 
-## 16. Báo cáo third-party, cloud và dependency risk
+## 16. Reporting Third-Party, Cloud, and Dependency Risk
 
-Báo cáo lãnh đạo cần thể hiện **nguy cơ bên ngoài tổ chức vẫn ảnh hưởng dịch vụ và dữ liệu của mình**, đồng thời tránh coi mọi sự cố vendor đều là sự cố dữ liệu tại doanh nghiệp.
+Executive reports must highlight **external risks affecting internal services and data**, while avoiding equating every vendor outage with an internal data breach.
 
-### 16.1. Chỉ số và thông điệp phù hợp
+### 16.1. Appropriate Metrics and Messages
 
-- Dịch vụ critical phụ thuộc vendor có kiểm inventory/owner/contract.
-- Vendor có quyền đặc quyền, khả năng xử lý dữ liệu nhạy cảm hoặc liên quan quy trình trọng yếu.
-- Những nhà cung cấp thiếu evidence về controls trong scope của họ.
-- Cơ chế thông báo incident đã được thử, điểm liên hệ còn hiệu lực.
-- Vendor incident đang xảy ra, mức tác động **đã xác nhận**, **có thể**, **chưa xác định**.
-- Khả năng degraded mode, data export và exit/failover đã được kiểm.
-- Tập trung rủi ro vào cùng cloud, IdP, payment rail hoặc subprocessor.
+- Critical vendor-dependent services with verified inventories/owners/contracts.
+- Vendors holding privileged access, sensitive data, or supporting critical workflows.
+- Vendors lacking evidence for in-scope controls.
+- Tested incident-notification channels and valid contacts.
+- Ongoing vendor incidents, separating **confirmed**, **potential**, and **undetermined** impact.
+- Tested degraded-mode, data-export, and exit/failover capabilities.
+- Risk concentration on shared clouds, IdPs, payment rails, or subprocessors.
 
-### 16.2. Không hiểu sai assurance artifacts của provider
+### 16.2. Do Not Misread Provider Assurance Artifacts
 
-Một cloud security report hoặc chứng nhận chỉ có ý nghĩa trong **phạm vi, kỳ và criteria được đánh giá**. Các customer controls như tenant IAM, network, logging, backup key access và ứng dụng vẫn cần kiểm độc lập. Nếu báo cáo lãnh đạo nêu “cloud đã được chứng nhận”, phải giải thích nó **không thay thế** phần nghĩa vụ customer cần thực hiện.
+A cloud security report or certification applies strictly within its **evaluated scope, period, and criteria**. Customer controls—tenant IAM, networking, logging, backup key access, applications—still need independent testing. When citing "certified cloud," clarify it **does not replace** customer obligations.
 
-### 16.3. Ví dụ material supplier risk
+### 16.3. Example of Material Supplier Risk
 
-Tổ chức có hai nhà cung cấp thông báo độc lập trên hợp đồng nhưng cả hai cùng dựa vào một dịch vụ identity toàn cục. Một outage IdP có thể ảnh hưởng cả hai; **số lượng hợp đồng** không chứng minh tính độc lập phục hồi. Báo cáo nên nêu shared dependency, tác động tới BIA, evidence failover và quyết định về architecture hoặc degraded mode.
+An organization contracts two seemingly independent notification providers, yet both rely on the same global identity service. An IdP outage disrupts both; **contract counts** do not prove recovery independence. Reports should expose shared dependencies, BIA impact, failover evidence, and architectural or degraded-mode decisions.
 
-## 17. Báo cáo DR/BCP và khả năng phục hồi nghiệp vụ
+## 17. Reporting DR/BCP and Business Resilience
 
-Trong security assurance, resilience phải được kiểm bằng **nghiệp vụ và bảo mật**, không chỉ bằng khả năng bật server.
+In security assurance, resilience must be verified by **business and security criteria**, not just booting servers.
 
-### 17.1. Những câu hỏi lãnh đạo cần thấy
+### 17.1. Questions Leadership Must See
 
-- Dịch vụ trọng yếu nào có **RTO/RPO được phê duyệt và còn hiệu lực**?
-- Bao nhiêu dịch vụ có dependency map và recovery runbook?
-- Bao nhiêu đã diễn tập **end-to-end** trong kỳ?
-- Bao nhiêu đạt minimum service, data integrity và các security gates?
-- Có **single point of failure** hoặc shared identity/KMS/DNS chưa xử lý?
-- Backups có thể restore tại recovery region và có quyền giải mã?
-- Khả năng failover, failback và capacity đã được kiểm với tải nào?
-- Ngoại lệ vượt RTO/RPO được phê duyệt đúng thẩm quyền chưa?
+- Which critical services have **approved, valid RTO/RPO**?
+- How many services have dependency maps and recovery runbooks?
+- How many ran **end-to-end** drills in-period?
+- How many met minimum service, data integrity, and security gates?
+- Are there unaddressed **single points of failure** or shared identity/KMS/DNS risks?
+- Can backups restore in recovery regions with working decryption keys?
+- Under what load were failover, failback, and capacity tested?
+- Were RTO/RPO exceptions properly authorized?
 
-### 17.2. Mẫu kết luận có phạm vi
+### 17.2. Sample Scoped Conclusion
 
-> “Trong 40 dịch vụ critical thuộc scope BIA kỳ này, 24 dịch vụ có bài diễn tập DR trong kỳ. Có 18 dịch vụ đạt tất cả tiêu chí áp dụng, 4 không đạt và 2 chưa đủ bằng chứng; 16 dịch vụ chưa diễn tập. Kết quả hiện tại chưa chứng minh toàn bộ danh mục critical services đạt mục tiêu phục hồi. Rủi ro trọng yếu tập trung ở quyền KMS vùng dự phòng và thứ tự khôi phục dữ liệu.”
+> "Across 40 critical services in BIA scope this period, 24 executed DR drills. 18 services met all applicable criteria, 4 failed, and 2 lacked sufficient evidence; 16 services were untested. Current results do not prove the entire critical-service portfolio meets recovery goals. Material risks center on recovery-region KMS permissions and data restoration sequencing."
 
-Đó là ví dụ **đúng phạm vi số liệu giả định**, không phải kết quả của hệ thống thực.
+This is a **properly scoped hypothetical example**, not real system results.
 
-## 18. Một trang báo cáo điều hành: Cấu trúc khuyến nghị
+## 18. One-Page Executive Report: Recommended Structure
 
-Trang đầu nên cho phép người đọc nhận ra **rủi ro, bằng chứng và quyết định**, trước khi xem phụ lục.
+Page one should surface **risk, evidence, and decisions** before readers turn to appendices.
 
-### 18.1. Khung một trang
+### 18.1. One-Page Framework
 
-1. **Tiêu đề và phạm vi:** thời kỳ, các dịch vụ và cutoff.
-2. **Overall assessment có giới hạn:** trạng thái theo ngưỡng đã phê duyệt, không tự viết “secure”.
-3. **Ba thông điệp trọng yếu:** đã thay đổi gì, nguyên nhân nào quan trọng.
-4. **Top material risks:** tác động, khả năng, mức tin cậy, owner và kế hoạch.
-5. **KPI/KRI tối thiểu:** hiển thị N, % và chiều so sánh nhất quán.
-6. **Evidence confidence:** telemetry, coverage và phần unknown.
-7. **Decisions required:** ai quyết định, phương án, hạn và hệ quả nếu không quyết định.
-8. **Commitments:** actions đã nhận, mốc kiểm lại, người báo cáo tiếp.
-9. **References:** mã finding, source dashboard, evidence package và phụ lục.
+1. **Title and scope:** period, services, and cutoff.
+2. **Scoped overall assessment:** status against approved thresholds, never simply "secure."
+3. **Three key messages:** what changed and which drivers matter.
+4. **Top material risks:** impact, likelihood, confidence, owners, and plans.
+5. **Minimal KPIs/KRIs:** showing N, %, and consistent comparison direction.
+6. **Evidence confidence:** telemetry, coverage, and unknowns.
+7. **Decisions required:** decision-maker, options, deadline, and consequences of inaction.
+8. **Commitments:** accepted actions, retest milestones, next reporter.
+9. **References:** finding IDs, source dashboards, evidence packages, and appendices.
 
-### 18.2. Mẫu executive brief giả lập
+### 18.2. Simulated Executive Brief Template
 
 ```text
 SECURITY ASSURANCE — EXECUTIVE BRIEF
-Kỳ: 01–30/11/2026 UTC
-Phạm vi: 40 dịch vụ critical theo BIA (scope version: BIA-2026-Q4)
-Cutoff: 01/12/2026 06:00 UTC
-Trạng thái: CHƯA ĐỦ CƠ SỞ XÁC NHẬN TOÀN BỘ PHẠM VI ĐẠT
+Period: 01–30 Nov 2026 UTC
+Scope: 40 BIA-critical services (scope version: BIA-2026-Q4)
+Cutoff: 2026-12-01 06:00 UTC
+Status: INSUFFICIENT BASIS TO CONFIRM FULL-SCOPE COMPLIANCE
 
-Thông điệp 1 — DR:
-  24/40 dịch vụ đã diễn tập trong kỳ.
+Message 1 — DR:
+  24/40 services drilled in-period.
   18 PASS; 4 FAIL; 2 UNKNOWN; 16 NOT_TESTED.
-  2 FAIL liên quan tới KMS/restore; các nguyên nhân khác được theo dõi riêng.
+  2 FAILs relate to KMS/restore; other causes tracked separately.
 
-Thông điệp 2 — Identity:
-  Có 1 đường gán quyền production ngoài workflow được phát hiện.
-  Quyền đã được hạn chế theo biên bản thay đổi; re-test hiệu lực còn chờ.
+Message 2 — Identity:
+  1 out-of-workflow production privilege assignment detected.
+  Access restricted per change record; effectiveness retest pending.
   Finding: IAM-2026-041; owner: Identity Platform.
 
-Thông điệp 3 — Assurance coverage:
-  3 account production mới chưa hoàn tất audit source validation.
-  Những đánh giá phụ thuộc audit ở 3 account được gắn UNKNOWN.
-  Không đưa các account đó vào numerator PASS.
+Message 3 — Assurance coverage:
+  3 new production accounts have not completed audit source validation.
+  Assessments relying on audit logs for those 3 accounts are marked UNKNOWN.
+  Those accounts are excluded from the PASS numerator.
 
-Quyết định yêu cầu trước ngày đã được phê duyệt:
-  A. Ưu tiên nguồn lực platform/data sửa DR key access và chạy lại drill.
-  B. Ưu tiên audit onboarding các account mới trước khi mở rộng release.
-  C. Xác nhận owner và thời hạn cho các ngoại lệ còn mở.
+Decisions required by approved deadline:
+  A. Prioritize platform/data capacity to fix DR key access and rerun drill.
+  B. Prioritize audit onboarding for new accounts before expanding releases.
+  C. Confirm owners and deadlines for open exceptions.
 
-Độ tin cậy:
-  DR assessment dựa trên 24 bài thử đã ghi evidence.
-  Không suy rộng các kết quả này sang 16 dịch vụ chưa thử.
-  Những số liệu và mã finding trên đều minh họa, không phải dữ liệu thực.
+Confidence:
+  DR assessment rests on 24 evidenced drills.
+  Do not extrapolate these results to the 16 untested services.
+  Figures and finding IDs above are illustrative, not real data.
 ```
 
-Một executive brief **không cần nêu tên máy chủ, account ID thực, secrets hoặc thông tin làm tăng nguy cơ bị khai thác**. Phụ lục kỹ thuật chỉ dành cho người có quyền truy cập phù hợp.
+An executive brief **must not list server hostnames, real account IDs, secrets, or exploitation details**. Technical appendices stay restricted to authorized readers.
 
-### 18.3. So sánh cách viết tốt và chưa tốt
+### 18.3. Comparing Poor vs Better Phrasing
 
-| Chưa phù hợp | Phù hợp hơn |
+| Inappropriate | More Appropriate |
 |---|---|
-| “Hệ thống hiện an toàn 95%” | “95/100 control instances được kiểm đạt trong kỳ; 5 chưa đạt, theo scope X và policy Y” |
-| “Không có incident nên phòng vệ hiệu quả” | “Không ghi nhận incident được xác nhận trong dữ liệu hiện có; có nguồn audit thiếu tại 2 accounts” |
-| “Đã sửa toàn bộ lỗ hổng” | “Đã triển khai thay đổi cho 8/8 findings; 6/8 có re-test PASS, 2 đang chờ xác minh” |
-| “MTTD giảm 60%, rất tốt” | “Mean TTD giảm theo cohort đã đo; detection rate và missing cases được báo kèm” |
-| “DR đạt 75%” | “18/24 bài thử đạt, tương ứng 18/40 dịch vụ critical trong tổng phạm vi; 16 chưa thử” |
-| “Vendor bảo đảm không có rủi ro” | “Provider cung cấp assurance report trong scope/kỳ; controls phía customer và những phần không có evidence được đánh giá riêng” |
+| "System is currently 95% secure" | "95/100 control instances tested passing in-period; 5 failed, within scope X and policy Y" |
+| "Zero incidents so defenses work" | "Zero confirmed incidents recorded in available data; audit sources missing on 2 accounts" |
+| "All vulnerabilities fixed" | "Changes deployed for 8/8 findings; 6/8 passed retest, 2 await verification" |
+| "MTTD dropped 60%, great job" | "Mean TTD dropped across measured cohort; detection rate and missing cases reported alongside" |
+| "DR is 75% ready" | "18/24 drills passed, representing 18/40 critical services in full scope; 16 untested" |
+| "Vendor guarantees zero risk" | "Provider supplied scoped/dated assurance report; customer controls and unverified areas assessed separately" |
 
-## 19. Viết thông điệp theo mô hình What – So what – Now what
+## 19. Writing Messages with the What – So What – Now What Model
 
-Để tránh báo cáo thành danh sách metric, mỗi finding trọng yếu nên có ba tầng:
+To avoid turning reports into dry metric lists, structure each material finding in three layers:
 
-### 19.1. What — Điều đã quan sát
+### 19.1. What — What Was Observed
 
-> “Bài kiểm audit tại 3 cloud accounts production mới chưa có kết quả hợp lệ, vì sự kiện từ các accounts chưa được xác nhận đến central sink.”
+> "Audit checks across 3 new production cloud accounts lack valid results because events from those accounts have not been confirmed reaching the central sink."
 
-Đây là **fact về tình trạng kiểm chứng**, không nhất thiết khẳng định mọi audit event thực tế đều bị mất.
+This is a **fact about verification status**, not necessarily asserting all real audit events were lost.
 
-### 19.2. So what — Rủi ro và độ tin cậy
+### 19.2. So What — Risk and Confidence
 
-> “Do thiếu bằng chứng source coverage, chưa thể xác nhận detection controls có đầy đủ quan sát với các accounts đó. Các claim phụ thuộc nguồn log được đánh dấu UNKNOWN; tổ chức có nguy cơ phát hiện chậm các thay đổi IAM trái phép.”
+> "Due to missing source-coverage evidence, detection controls cannot be confirmed observable on those accounts. Claims dependent on those log sources are marked UNKNOWN; the organization faces delayed detection of unauthorized IAM changes."
 
-Đây là **suy luận rủi ro có điều kiện**, được tách khỏi quan sát.
+This is **conditional risk inference**, separated cleanly from observation.
 
-### 19.3. Now what — Quyết định và hành động
+### 19.3. Now What — Decision and Action
 
-> “Đề nghị ưu tiên onboard các accounts vào audit pipeline, kiểm bằng canary end-to-end có phê duyệt trước mốc release đã định. Owner: Cloud Platform; Security Assurance sẽ review lại evidence. Nếu không thể đạt, business risk owner cần đánh giá phương án giới hạn release hoặc ngoại lệ có điều kiện.”
+> "Recommend prioritizing onboarding those accounts to the audit pipeline and running approved end-to-end canaries prior to the target release milestone. Owner: Cloud Platform; Security Assurance will re-review evidence. If unachievable, the business risk owner must evaluate restricting releases or granting a bounded exception."
 
-Một yêu cầu quyết định tốt phải nêu **lựa chọn, người quyết định, deadline, hệ quả, người thực hiện và tiêu chí chứng minh hoàn thành**.
+A strong decision request names **options, decision-maker, deadline, consequences, executor, and completion criteria**.
 
-## 20. Cách thể hiện xu hướng và tránh ngụy kết luận
+## 20. Presenting Trends and Avoiding False Conclusions
 
-Xu hướng thường có tính thuyết phục cao, vì vậy càng cần kiểm phương pháp.
+Trends are persuasive, so verify methodology rigorously.
 
-### 20.1. Các loại thay đổi khác nhau
+### 20.1. Distinct Types of Change
 
-- **Real control improvement:** control được kiểm đạt trên cùng phạm vi và test tương thích.
-- **Population change:** thêm/bớt assets, vendors, users hoặc incidents.
-- **Metric definition change:** khác tử số, mẫu số, ngưỡng, kỳ, phương pháp percentile.
-- **Measurement coverage change:** onboarding nguồn log hoặc phát hiện thêm trước đây chưa thấy.
-- **Risk mix change:** cohort chuyển sang các tình huống dễ/khó hơn.
-- **Data restatement:** phát hiện bổ sung bằng chứng làm thay đổi số kỳ trước.
-- **Seasonality/operating mode:** cao điểm, migration, failover, incident response.
+- **Real control improvement:** controls re-verified passing over identical scope and compatible tests.
+- **Population change:** assets, vendors, users, or incidents added/removed.
+- **Metric definition change:** altered numerator, denominator, thresholds, period, percentile method.
+- **Measurement coverage change:** onboarding log sources or uncovering previously unseen issues.
+- **Risk mix change:** cohorts shifting toward easier or harder scenarios.
+- **Data restatement:** supplemental evidence updating prior period values.
+- **Seasonality/operating mode:** peak load, migrations, failovers, incident response.
 
-### 20.2. Ví dụ một xu hướng gây hiểu sai
+### 20.2. Misleading Trend Example
 
-Kỳ A có 10 sự cố được phát hiện, mean MTTD 30 phút. Kỳ B chỉ có 3 sự cố được phát hiện, mean MTTD 8 phút. Có thể rule mới tốt hơn, nhưng cũng có thể kỳ B đang **mất một nguồn telemetry** khiến những sự cố khó không được phát hiện. Muốn kết luận phải xem:
+Period A detected 10 incidents with mean MTTD of 30 minutes. Period B detected only 3 incidents with mean MTTD of 8 minutes. New rules might be better, or Period B **lost a telemetry source** causing hard incidents to go undetected. Check:
 - Asset coverage.
-- Detection tests và false negatives.
-- Số N và phân loại incident.
+- Detection tests and false negatives.
+- Sample N and incident types.
 - Rule/pipeline changes.
 - Timestamp semantics.
 - Telemetry health.
 
-### 20.3. Simpson's paradox dưới góc nhìn lãnh đạo
+### 20.3. Simpson's Paradox from an Executive Lens
 
-Một tổng KPI có thể cải thiện dù từng nhóm rủi ro chính không cải thiện, chỉ vì tỷ trọng nhóm thay đổi. Báo cáo nên tách **like-for-like cohort** và những nhóm high/critical material. Một đồ thị tổng chỉ có ý nghĩa khi mẫu số và mix đủ tương thích.
+An aggregate KPI can improve even when every major risk group stays flat or worsens, purely from shifting group proportions. Separate **like-for-like cohorts** and **material high/critical segments**. Summary charts hold value only when denominators and mixes remain compatible.
 
-### 20.4. Không tạo độ chính xác giả
+### 20.4. Avoid False Precision
 
-Một số “risk giảm 13,72%” có thể kém tin cậy hơn “2 trên 5 dịch vụ critical đã được re-test đạt”, nếu dữ liệu thiếu và phương pháp chấm risk mang tính định tính. Chỉ dùng độ chính xác số học phù hợp với **độ chính xác bằng chứng**, kèm các khoảng bất định nếu có.
+"Risk dropped 13.72%" is often less trustworthy than "2 of 5 critical services passed retest," if data is incomplete and risk ratings are qualitative. Use numerical precision matching **evidence precision**, noting uncertainty where relevant.
 
-## 21. Định lượng rủi ro: Khi nào nên và không nên gán tiền
+## 21. Quantifying Risk: When to Assign Monetary Values and When Not To
 
-Một số hội đồng quản trị muốn thấy tác động tài chính. Điều này có thể hữu ích **nếu có mô hình và giả định đủ minh bạch**, không phải yêu cầu phải ép mọi control finding thành chi phí tiền tệ.
+Some boards request financial impact estimates. This helps **when models and assumptions are transparent**, rather than forcing every control finding into dollar figures.
 
-### 21.1. Những thành phần cần khai báo
+### 21.1. Components Requiring Disclosure
 
-- Kịch bản tổn thất cụ thể: outage, dữ liệu bị lộ, gian lận, vi phạm hợp đồng.
-- Phạm vi tác động: khách hàng, dịch vụ, thời lượng, lượng dữ liệu.
-- Giả định về tần suất/khả năng xảy ra và nguồn ước lượng.
-- Phương pháp tính direct/indirect losses, độ phụ thuộc và phạm vi bất định.
-- Dữ liệu lịch sử và giới hạn khi ngoại suy.
-- Biện pháp kiểm soát hiện có, tác động dự kiến của đầu tư và những unknowns.
+- Concrete loss scenarios: outages, data breaches, fraud, contract breaches.
+- Impact scope: customers, services, duration, data volume.
+- Frequency/likelihood assumptions and estimation sources.
+- Direct/indirect loss calculation methods, dependencies, and uncertainty ranges.
+- Historical data and extrapolation limits.
+- Existing controls, expected investment effects, and unknowns.
 
-Ví dụ “mất khả năng checkout trong một giờ có thể ảnh hưởng khối lượng giao dịch của thời điểm tương ứng” là một định hướng hợp lý nếu có BIA. Nhưng **không tự bịa con số doanh thu hoặc xác suất tấn công**, và không coi giá trị ước tính là khoản lỗ đã xảy ra.
+Saying "losing checkout for one hour may affect transaction volume during that window" is a reasonable BIA-grounded framing. However, **never invent revenue figures or attack probabilities**, and never treat estimates as realized losses.
 
-### 21.2. Risk matrix và risk acceptance
+### 21.2. Risk Matrices and Risk Acceptance
 
-Một heatmap dựa trên impact/likelihood có thể hỗ trợ đối thoại nhưng phải có thang đo, owner và ngày đánh giá. **Risk acceptance** là một quyết định có thẩm quyền, không đồng nghĩa một control đáp ứng nghĩa vụ pháp lý/hợp đồng. Ngoại lệ còn hiệu lực phải có lý do, scope, compensating controls, thời hạn và điều kiện xem xét lại.
+An impact/likelihood heatmap can guide discussions yet needs defined scales, owners, and review dates. **Risk acceptance** is an authorized decision, not proof a control satisfies legal/contractual obligations. Active exceptions need rationales, scope, compensating controls, expiry, and re-review triggers.
 
-### 21.3. Không dùng điểm tổng hợp để che hard gates
+### 21.3. Never Use Composite Scores to Hide Hard Gates
 
-Nếu khôi phục database cần KMS nhưng key không dùng được ở recovery region, việc tăng điểm các security controls khác không tự khiến bài DR đạt RTO/RPO. Những điều kiện **bắt buộc** phải được giữ làm hard gates hoặc findings riêng trong báo cáo lãnh đạo.
+If database recovery requires KMS and keys fail in the recovery region, raising scores on other security controls will not make DR meet RTO/RPO. **Mandatory conditions** must remain hard gates or standalone findings in executive reporting.
 
-## 22. Kiến trúc dữ liệu cho báo cáo lãnh đạo
+## 22. Data Architecture for Executive Reporting
 
-Một executive dashboard tốt thường được xây từ nhiều nguồn nhưng **không trực tiếp phụ thuộc một truy vấn ad hoc duy nhất**.
+Strong executive dashboards integrate multiple sources rather than **relying on a single ad-hoc query**.
 
 ```mermaid
 flowchart TD
@@ -670,34 +670,34 @@ flowchart TD
     J --> E
 ```
 
-### 22.1. Các đối tượng dữ liệu quan trọng
+### 22.1. Critical Data Objects
 
-| Đối tượng | ID và trường chủ yếu | Vì sao cần |
+| Object | Key IDs and Fields | Why Needed |
 |---|---|---|
-| Business service | `service_id`, criticality, owner, BIA version | Phạm vi và ưu tiên kinh doanh |
-| Asset/control instance | `asset_id`, control ID, environment, scope | Tránh kết luận từ control name chung |
-| Assessment | `assessment_id`, expected/observed, test version, status | Phân biệt test đã chạy và có hiệu lực |
-| Evidence | `evidence_id`, provenance, timestamp, source health | Truy vết và đánh giá độ tin cậy |
-| Finding | `finding_id`, impact, owner, remediation state, recheck | Quản trị các lỗ hổng đã biết |
-| Risk | `risk_id`, scenario, current risk, appetite, approvals | Liên kết tác động và quyết định |
-| Exception | `exception_id`, scope, authority, expiry | Không che rủi ro còn mở |
-| Metric definition | `metric_id`, numerator, denominator, cohort, version | Tái lập phép tính |
-| Report snapshot | `report_id`, cutoff, source versions, reviewer | Kiểm toán và đối chiếu kỳ |
-| Decision record | `decision_id`, option, owner, due, rationale | Đảm bảo báo cáo dẫn tới hành động |
+| Business service | `service_id`, criticality, owner, BIA version | Business scope and priority |
+| Asset/control instance | `asset_id`, control ID, environment, scope | Avoids claims from generic control names |
+| Assessment | `assessment_id`, expected/observed, test version, status | Separates tests executed from effective tests |
+| Evidence | `evidence_id`, provenance, timestamp, source health | Traceability and reliability checks |
+| Finding | `finding_id`, impact, owner, remediation state, recheck | Governs known flaws |
+| Risk | `risk_id`, scenario, current risk, appetite, approvals | Links impact and decisions |
+| Exception | `exception_id`, scope, authority, expiry | Prevents hiding open risk |
+| Metric definition | `metric_id`, numerator, denominator, cohort, version | Reproduces calculations |
+| Report snapshot | `report_id`, cutoff, source versions, reviewer | Auditing and cross-period reconciliation |
+| Decision record | `decision_id`, option, owner, due, rationale | Ensures reports drive action |
 
-### 22.2. Yêu cầu bảo vệ dữ liệu báo cáo
+### 22.2. Securing Report Data
 
-Security report có thể chứa **thông tin tài sản trọng yếu, lỗ hổng chưa sửa, incident details, account IDs hoặc dữ liệu khách hàng**. Cần:
-- Phân quyền truy cập phù hợp người đọc.
-- Tách executive summary và technical appendix.
-- Redact/tokenize thông tin không cần cho quyết định.
-- Lưu audit người truy cập và thay đổi record.
-- Giữ data lineage và tính toàn vẹn theo quy định.
-- Không đưa plaintext secrets, token hoặc nội dung forensic nhạy cảm vào slide hoặc email đại trà.
+Security reports may contain **critical asset details, unpatched flaws, incident details, account IDs, or customer data**. Enforce:
+- Role-appropriate access controls.
+- Separation of executive summary from technical appendices.
+- Redaction/tokenization of details unneeded for decisions.
+- Access and edit audit logging.
+- Data lineage and integrity per policy.
+- Never include plaintext secrets, tokens, or sensitive forensic payloads in slides or mass emails.
 
-## 23. Mẫu dữ liệu cấu trúc cho executive report
+## 23. Structured Data Example for Executive Reports
 
-Đây là YAML **giả lập để minh họa data contract**, không phải schema chuẩn của một phần mềm GRC hoặc SIEM.
+This YAML is **simulated to illustrate a data contract**, not a standard schema for a specific GRC or SIEM product.
 
 ```yaml
 report_id: SEC-EXEC-2026-11
@@ -716,8 +716,8 @@ scope:
 overall_position:
   status: NOT_FULLY_ASSURED
   rationale: >
-    Chỉ một phần dịch vụ critical đã có bài DR drill
-    với bằng chứng đủ; còn failures, unknowns và untested scope.
+    Only a subset of critical services completed DR drills
+    with sufficient evidence; failures, unknowns, and untested scope remain.
 metrics:
   - id: DR_SERVICE_TEST_COVERAGE
     definition_version: "1.2"
@@ -752,13 +752,13 @@ material_findings:
     status: PENDING_VALIDATION
     risk: HIGH
 evidence_limitations:
-  - "16 dịch vụ critical chưa có DR drill trong kỳ"
-  - "2 bài diễn tập thiếu bằng chứng đủ để kết luận"
+  - "16 critical services had no DR drill in period"
+  - "2 exercises lacked sufficient evidence to conclude"
 decision_requests:
   - id: DEC-001
     authority: technology-risk-committee
-    subject: "Ưu tiên khắc phục DR KMS và thực hiện re-test"
-    options: ["Ưu tiên nguồn lực", "Chấp nhận trì hoãn có điều kiện"]
+    subject: "Prioritize fixing DR KMS and executing re-test"
+    options: ["Prioritize resources", "Accept conditional delay"]
     due_date: "2026-12-10"
     decision_status: REQUESTED
 review:
@@ -768,25 +768,25 @@ review:
   status: DRAFT_FOR_APPROVAL
 ```
 
-**Không có phép xác minh nào được thực thi chỉ nhờ dữ liệu này.** Các `evidence://` là tham chiếu mẫu, không chứng minh artifacts tồn tại. Báo cáo `DRAFT_FOR_APPROVAL` chưa được xem là đã phê duyệt.
+**No verification is executed merely by writing this data.** `evidence://` strings are sample references, not proof artifacts exist. A `DRAFT_FOR_APPROVAL` report is not yet approved.
 
-### 23.1. Phân biệt report snapshot và trạng thái live
+### 23.1. Distinguishing Report Snapshots from Live State
 
-- **Report snapshot:** số liệu ở cutoff nhất định, có version và evidence refs; cần giữ lịch sử.
-- **Live dashboard:** có thể thay đổi từng giờ, cần chỉ rõ `last_refreshed_at` và health.
-- **Restated historical report:** cập nhật số đã công bố do điều tra bổ sung, phải lưu revision và lý do.
+- **Report snapshot:** numbers at a fixed cutoff with version and evidence refs; preserve history.
+- **Live dashboard:** updates hourly, must show `last_refreshed_at` and health.
+- **Restated historical report:** updates published figures due to follow-up investigation, preserving revision and rationale.
 
-Không cập nhật ngầm báo cáo đã gửi để làm số kỳ cũ trông đẹp hơn; giữ **audit trail** về thay đổi.
+Never silently edit sent reports to make old periods look nicer; retain an **audit trail** of edits.
 
-## 24. Ví dụ SQL tổng hợp status đúng mẫu số
+## 24. SQL Example: Aggregating Status with the Right Denominator
 
-Giả định có bảng:
+Assume tables:
 
-- `expected_control_instances`: các control instances thuộc scope phải được đánh giá, mỗi dòng có `instance_id`, `service_id`, `in_scope`.
-- `control_test_results`: các lần test gồm `test_id`, `instance_id`, `checked_at`, `status`.
-- Các test statuses được chuẩn hóa `PASS`, `FAIL`, `UNKNOWN`; chưa có test trong kỳ là `NOT_TESTED`.
+- `expected_control_instances`: in-scope control instances needing evaluation, each row having `instance_id`, `service_id`, `in_scope`.
+- `control_test_results`: test runs containing `test_id`, `instance_id`, `checked_at`, `status`.
+- Test statuses normalized to `PASS`, `FAIL`, `UNKNOWN`; no in-period test becomes `NOT_TESTED`.
 
-Ví dụ PostgreSQL **read-only** sau đây tổng hợp theo instance, **không tự kết luận pháp lý hoặc toàn bộ security posture**:
+The **read-only** PostgreSQL example below aggregates per instance, **without automatically yielding legal or overall posture conclusions**:
 
 ```sql
 WITH required AS (
@@ -836,249 +836,249 @@ SELECT
 FROM latest;
 ```
 
-### 24.1. Giới hạn của truy vấn
+### 24.1. Query Limitations
 
-- Mẫu số dựa `expected_control_instances`: nếu registry bỏ sót account/asset, kết quả **không phản ánh toàn phạm vi thật**.
-- `in_scope` là thuộc tính đã được phê duyệt; không tự suy applicability từ số dòng hiện có.
-- Kết quả chỉ lấy **lần test mới nhất trong kỳ**. Nếu control cần nhiều test bắt buộc hoặc nhiều quan sát liên tục, cần mô hình khác; một test PASS gần nhất không xóa một FAIL quan trọng chưa khắc phục.
-- Query không tự kiểm **bằng chứng còn tin cậy**, phép thử có đúng assertions, reviewer đã duyệt và evidence đủ hay không.
-- `NULL`/status lạ được đưa UNKNOWN; dữ liệu thiếu phải được điều tra, không âm thầm bỏ.
-- Truy vấn ở **instance-level**. Muốn báo dịch vụ-level cần aggregation có hard-gate và tập instances bắt buộc cho từng service.
-- So sánh kỳ phải lưu registry snapshot/cutoff, nếu không mẫu số có thể đổi sau khi báo cáo.
-- Tỷ lệ `verified_pass_percent_of_scope` trong ví dụ chính xác hơn nên gọi **recorded latest-test PASS coverage** nếu chưa kiểm chất lượng evidence độc lập.
+- Denominator relies on `expected_control_instances`: if the registry omits accounts/assets, results **do not reflect true scope**.
+- `in_scope` is an approved attribute; never infer applicability from existing rows.
+- Takes only **the latest test in-period**. Controls needing multiple mandatory tests or continuous observation require a different model; a recent PASS does not erase an unaddressed critical FAIL.
+- SQL does not check **evidence reliability**, right test assertions, reviewer sign-off, or evidence sufficiency.
+- `NULL`/unexpected statuses map to UNKNOWN; investigate missing data rather than dropping silently.
+- Query operates at **instance-level**. Service-level reporting needs hard-gate aggregation over each service's mandatory instances.
+- Cross-period comparisons need frozen registry snapshots/cutoffs; otherwise denominators mutate retrospectively.
+- `verified_pass_percent_of_scope` is more accurately labeled **recorded latest-test PASS coverage** prior to independent evidence checks.
 
-### 24.2. Không lấy SQL success làm bằng chứng assurance
+### 24.2. Never Treat SQL Success as Assurance Evidence
 
-SQL có thể tính đúng những record được lưu nhưng các record vẫn có thể:
-- Không đủ data-source coverage.
-- Test status sai ngữ nghĩa.
-- Có duplicates hoặc stale approval.
-- Ghi tên asset đã đổi nhưng ID không khớp.
-- Thiếu records về thất bại chưa từng nhập hệ thống.
-- Có mapping requirement–control không chính xác.
+SQL can accurately compute over stored rows while those rows suffer:
+- Incomplete data-source coverage.
+- Semantically flawed test statuses.
+- Duplicates or stale approvals.
+- Renamed assets failing ID joins.
+- Unrecorded failures never entered into the system.
+- Wrong requirement–control mappings.
 
-Do đó phải có **data-quality checks** và review nghiệp vụ trước khi dùng kết quả để quyết định.
+Run **data-quality checks** and business reviews before making decisions from query outputs.
 
-## 25. Kiểm chất lượng báo cáo trước khi trình lãnh đạo
+## 25. Pre-Submission Quality Check for Executive Reports
 
-Một checklist chất lượng nên xem cả **logic nội dung** lẫn **nguồn số liệu**.
+A quality checklist inspects both **content logic** and **data provenance**.
 
-| Nhóm kiểm | Câu hỏi | Không đạt thì xử lý thế nào? |
+| Check Area | Question | If Failed, How to Handle? |
 |---|---|---|
-| Phạm vi | Có ghi rõ danh mục dịch vụ, owner, region, loại dữ liệu và cutoff? | Khóa scope và cập nhật denominator |
-| Định nghĩa metric | Tử số/mẫu số, unit, period, thresholds và version rõ? | Không công bố xu hướng chưa so sánh được |
-| Source integrity | Evidence có provenance, quyền và thời gian? | Gắn UNKNOWN hoặc tìm nguồn kiểm độc lập |
-| Coverage | Có account/asset chưa onboard, missing evidence, nguồn down? | Nêu data-quality limitations |
-| Arithmetic | Các trạng thái cộng lại bằng mẫu số? Các % có đúng? | Sửa trước khi trình duyệt |
-| Consistency | Executive summary, biểu đồ và appendix có cùng con số? | Truy ngược cùng snapshot/version |
-| Risk materiality | Findings critical có xuất hiện rõ dù KPI tổng xanh? | Làm nổi hard gates |
-| Language | Fact, assumption, estimate và recommendation được tách? | Viết lại kết luận có giới hạn |
-| Trend | Cohort, denominator, rule, policy có đổi? | Chú thích, like-for-like hoặc không so |
-| Ownership | Mỗi material finding có owner và due? | Escalate ownership gap |
-| Decisions | Có rõ người quyết định, lựa chọn, deadline và hậu quả? | Sửa action section |
-| Security/privacy | Báo cáo có lộ secrets, PII hoặc chi tiết exploit không cần thiết? | Redact và giới hạn phân phối |
-| Review | Control owner, risk reviewer và evidence reviewer đã kiểm? | Ghi draft, chưa xem approved |
-| Revalidation | Các finding “đã sửa” có re-test và evidence? | Giữ trạng thái PENDING_VALIDATION |
+| Scope | Are service lists, owners, regions, data types, and cutoffs explicit? | Lock scope and update denominator |
+| Metric definitions | Are numerators/denominators, units, periods, thresholds, and versions clear? | Withhold incomparable trends |
+| Source integrity | Do evidence items carry provenance, authority, and timestamps? | Flag UNKNOWN or seek independent checks |
+| Coverage | Are there un-onboarded accounts/assets, missing evidence, or down sources? | State data-quality limitations |
+| Arithmetic | Do statuses sum to denominator? Are % accurate? | Fix prior to review |
+| Consistency | Do executive summary, charts, and appendices match? | Trace back to shared snapshot/version |
+| Risk materiality | Do critical findings surface despite green aggregate KPIs? | Highlight hard gates |
+| Language | Are facts, assumptions, estimates, and recommendations separated? | Rewrite with bounded conclusions |
+| Trends | Did cohorts, denominators, rules, or policies shift? | Annotate, like-for-like, or avoid comparing |
+| Ownership | Does every material finding have an owner and due date? | Escalate ownership gaps |
+| Decisions | Are decision-maker, options, deadlines, and consequences clear? | Fix action section |
+| Security/privacy | Does the report leak secrets, PII, or unneeded exploit details? | Redact and restrict distribution |
+| Review | Have control owners, risk reviewers, and evidence reviewers inspected? | Keep marked draft until approved |
+| Revalidation | Do "fixed" findings have retests and evidence? | Hold status at PENDING_VALIDATION |
 
-### 25.1. Phân quyền kiểm soát số liệu
+### 25.1. Segregation of Metric Control
 
-- **Data owner:** đảm bảo nguồn, mapping và quality.
-- **Metric owner:** định nghĩa, logic và thay đổi phiên bản.
-- **Control owner:** xác nhận triển khai và phạm vi vận hành.
-- **Assurance reviewer:** đánh giá evidence và kết luận.
-- **Risk owner:** chấp nhận rủi ro hoặc ưu tiên xử lý đúng thẩm quyền.
-- **Executive report owner:** thống nhất narrative và decision requests.
+- **Data owner:** ensures sources, mappings, and quality.
+- **Metric owner:** definitions, logic, and versioning.
+- **Control owner:** confirms deployment and operational scope.
+- **Assurance reviewer:** evaluates evidence and conclusions.
+- **Risk owner:** accepts risk or prioritizes treatment per authority.
+- **Executive report owner:** aligns narrative and decision requests.
 
-Một người có thể đảm nhiệm nhiều vai trong tổ chức nhỏ, nhưng các khẳng định quan trọng cần có **quy trình review độc lập tương xứng rủi ro**.
+One person may fill multiple roles in a small organization, yet material claims need **independent review proportionate to risk**.
 
-## 26. Cadence, escalation và decision log
+## 26. Cadence, Escalation, and Decision Logs
 
-Lãnh đạo không nên chỉ nghe về một phát hiện nghiêm trọng vào kỳ họp hàng quý tiếp theo.
+Leadership should not first hear about a critical finding at next quarter's meeting.
 
-### 26.1. Phân tầng thông báo theo sự kiện
+### 26.1. Event-Driven Notification Tiers
 
-| Nhịp | Loại thông tin | Ví dụ |
+| Cadence | Information Type | Example |
 |---|---|---|
-| **Theo sự kiện/khẩn cấp** | Sự cố có tác động lớn, hard gate critical thất bại, nghĩa vụ có deadline sớm | Escalation theo incident/risk process được duyệt |
-| **Hằng ngày/tuần** | Kết quả vận hành cần ưu tiên hành động, source health, findings quá hạn | Control owners và security/platform leaders |
-| **Hằng tháng** | Trends, material risks, verified remediation và quyết định phân bổ ngắn hạn | Ban điều hành, CISO/CTO |
-| **Hằng quý hoặc theo lịch quản trị** | Risk appetite, sự phù hợp chiến lược, vendor concentration, resilience và đầu tư | Risk committee/board theo cơ cấu |
-| **Theo thay đổi quan trọng** | Scope/control/threat baseline thay đổi khiến kết luận cũ không còn phù hợp | Người chịu trách nhiệm quyết định và assurance owner |
+| **Event-driven / urgent** | High-impact incidents, failed critical hard gates, imminent obligation deadlines | Escalate per approved incident/risk process |
+| **Daily / weekly** | Operational items needing priority action, source health, overdue findings | Control owners and security/platform leaders |
+| **Monthly** | Trends, material risks, verified remediation, short-term allocation decisions | Executive team, CISO/CTO |
+| **Quarterly or per governance schedule** | Risk appetite, strategic alignment, vendor concentration, resilience, investments | Risk committee/board per structure |
+| **Upon material change** | Scope/control/threat baseline shifts invalidating prior conclusions | Decision-makers and assurance owner |
 
-Chu kỳ chỉ là **ví dụ**. Thời hạn thật cần theo chính sách tổ chức, nghĩa vụ cụ thể và mức độ tác động; không để một nhịp báo cáo chậm làm chậm escalation cần thiết.
+Cadences are **examples**. Actual SLAs depend on organizational policies, obligations, and impact; never let a slow reporting cycle delay urgent escalation.
 
-### 26.2. Decision log
+### 26.2. Decision Log
 
 ```yaml
 decision_id: SEC-DEC-2026-017
 report_ref: SEC-EXEC-2026-11
-subject: "Ưu tiên khôi phục security audit coverage cho cloud accounts mới"
+subject: "Prioritize restoring security audit coverage for new cloud accounts"
 decision_owner: technology-risk-committee
 requested_at: "2026-12-01T08:00:00Z"
 options:
   - id: A
-    description: "Ưu tiên resource platform để onboard và re-test trước release"
-    tradeoff: "Hoãn một số công việc nền tảng ít rủi ro hơn"
+    description: "Allocate platform resources to onboard and retest pre-release"
+    tradeoff: "Delays lower-risk platform tasks"
   - id: B
-    description: "Giữ kế hoạch release với exception có kiểm soát"
-    tradeoff: "Phải đánh giá residual risk và compensating controls"
+    description: "Keep release schedule with controlled exception"
+    tradeoff: "Requires assessing residual risk and compensating controls"
 decision: PENDING
 due_date: "2026-12-05"
 execution_owner: cloud-platform
 assurance_acceptance_criteria:
-  - "Audit canary thành công trên toàn bộ accounts thuộc scope"
-  - "Event đến protected sink và được kiểm trường bắt buộc"
-  - "Những findings liên quan có re-test evidence"
+  - "Audit canary succeeds across all in-scope accounts"
+  - "Events reach protected sink with mandatory fields verified"
+  - "Related findings carry retest evidence"
 evidence_refs: []
 ```
 
-**`decision: PENDING` không phải phê duyệt của hội đồng.** Khi có quyết định thật, ghi người phê duyệt, thời điểm, lựa chọn, rationale, điều kiện và evidence. Không tạo approval giả để khép kín workflow.
+**`decision: PENDING` is not board approval.** Once decided, log the approver, timestamp, chosen option, rationale, conditions, and evidence. Never fabricate approvals to close workflows.
 
-### 26.3. Theo dõi execution và outcome
+### 26.3. Tracking Execution and Outcomes
 
-Một quyết định được thông qua chỉ là **đầu vào của công việc**. Báo cáo kỳ sau phải cho biết:
-- Action có được thực thi không?
-- Có vượt deadline?
-- Risk exposure đã thay đổi?
-- Re-test có xác nhận control hoạt động?
-- Có ảnh hưởng không mong muốn và cần rollback?
-- Residual risk có được cập nhật hay phải chuyển cấp xử lý tiếp?
+An approved decision is merely an **input to execution**. Next period's report must show:
+- Was the action executed?
+- Were deadlines missed?
+- Did risk exposure change?
+- Did retesting confirm the control works?
+- Did unintended side effects require rollback?
+- Was residual risk updated or escalated further?
 
-Không chỉ báo “đã cấp ngân sách” hoặc “đã bổ sung nhân sự” mà bỏ trạng thái của objective sau đó.
+Never report only "budget granted" or "headcount added" while ignoring the objective's subsequent state.
 
-## 27. Case study: Dashboard xanh nhưng chưa đủ assurance
+## 27. Case Study: Green Dashboard Lacking Assurance
 
-**Bối cảnh giả định:** một nền tảng thương mại có 40 dịch vụ critical. Ban đầu đội security trình dashboard “75% DR successful” và “95% controls compliant” cho lãnh đạo. CTO chuẩn bị quyết định tăng tốc mở rộng sang region mới dựa vào các con số đó.
+**Hypothetical context:** a commerce platform runs 40 critical services. Initially, security presents a dashboard reading "75% DR successful" and "95% controls compliant" to leadership. The CTO prepares to accelerate multi-region expansion based on those figures.
 
-Review phát hiện:
+Review uncovers:
 
-- “75% DR successful” thực tế là **18 trên 24 bài diễn tập đã chạy**, trong khi tổng có 40 dịch vụ.
-- 16 dịch vụ chưa diễn tập; 2 bài đã thử thiếu evidence kết luận.
-- Trong 4 bài thất bại có một dịch vụ thanh toán và một dịch vụ order database có RTO vượt ngưỡng.
-- “95% controls compliant” được tính từ **số control IDs có cấu hình**, chưa kiểm hiệu lực runtime hoặc đủ asset scope.
-- Ba cloud accounts mới chưa gửi audit log tới security monitoring.
-- Báo cáo vendor đưa vào một slide chứng nhận nhưng không chỉ rõ thời kỳ và complementary customer controls.
-- Một finding privileged IAM grant đã sửa trong IaC, nhưng effective role trên production chưa được re-tested.
+- "75% DR successful" is actually **18 of 24 executed drills**, out of 40 total services.
+- 16 services were never drilled; 2 executed drills lacked conclusive evidence.
+- Among the 4 failed drills, one payment service and one order database breached RTO.
+- "95% controls compliant" counted **configured control IDs**, unverified for runtime effectiveness or asset completeness.
+- Three new cloud accounts were not sending audit logs to security monitoring.
+- A vendor report sat on a slide as a certification badge without specifying periods or complementary customer controls.
+- A privileged IAM grant finding was fixed in IaC, yet effective production roles were never retested.
 
-### 27.1. Điều sai trong báo cáo ban đầu
+### 27.1. What Was Wrong in the Initial Report
 
-| Cách trình bày | Sai ở đâu | Thông tin cần đưa vào |
+| Initial Framing | What Is Wrong | Information Required |
 |---|---|---|
-| “75% DR ready” | Chỉ dùng 18/24 tested; bỏ 16 chưa thử | 18 PASS / 4 FAIL / 2 UNKNOWN / 16 NOT_TESTED trên 40 |
-| “95% compliant” | Đếm configured controls thay vì assessed requirements | Tách mapping, deployment, testing và assessment |
-| Không có risk banner | RTO failure của dịch vụ high-impact bị chìm | Nêu material risk và owner |
-| Không có telemetry health | 3 accounts thiếu audit vẫn được xem như được bảo vệ | Source coverage và UNKNOWN |
-| Vendor badge màu xanh | Assurance artifact ngoài scope/kỳ có thể không đủ | Kiểm scope và customer responsibilities |
-| “Finding fixed” | Chưa có effective permissions recheck | PENDING_VALIDATION tới khi re-test đạt |
+| "75% DR ready" | Used only 18/24 tested; omitted 16 untested | 18 PASS / 4 FAIL / 2 UNKNOWN / 16 NOT_TESTED of 40 |
+| "95% compliant" | Counted configured controls instead of assessed obligations | Separate mapping, deployment, testing, and assessment |
+| No risk banner | High-impact service RTO failures buried | Highlight material risks and owners |
+| No telemetry health | 3 audit-missing accounts treated as protected | Source coverage and UNKNOWNs |
+| Green vendor badge | Out-of-scope/dated assurance artifact may fail coverage | Verify scope and customer responsibilities |
+| "Finding fixed" | No effective-permissions recheck | PENDING_VALIDATION until retest passes |
 
-### 27.2. Executive brief đã sửa
+### 27.2. Revised Executive Brief
 
-> **Đánh giá hiện tại:** chưa đủ bằng chứng xác nhận toàn bộ danh mục dịch vụ critical đạt recovery và security assurance objectives. Trong 40 dịch vụ, 24 đã được diễn tập DR; 18 đạt toàn bộ tiêu chí áp dụng, 4 không đạt, 2 chưa đủ kết luận và 16 chưa thử trong kỳ. Các failures trọng yếu liên quan tới phục hồi dữ liệu và mục tiêu RTO; ngoài ra ba cloud accounts mới chưa hoàn tất xác minh audit coverage. Các kết quả control deployment trước đây không được sử dụng như tỷ lệ compliance đã chứng minh. Đề xuất ưu tiên sửa đường phục hồi của dịch vụ trọng yếu, hoàn tất audit onboarding và re-test IAM permissions trước khi đưa ra quyết định mở rộng năng lực. Các vấn đề cần được gắn owner, hạn, impact và báo lại bằng bằng chứng sau khắc phục.
+> **Current assessment:** insufficient evidence to confirm the full critical-service portfolio meets recovery and security assurance goals. Among 40 services, 24 executed DR drills; 18 met all applicable criteria, 4 failed, 2 were inconclusive, and 16 were untested in-period. Material failures impact data recovery and RTO targets; additionally, three new cloud accounts lack completed audit-coverage verification. Prior control-deployment figures must not be treated as proven compliance rates. Recommend prioritizing recovery fixes for critical services, completing audit onboarding, and retesting IAM permissions prior to capacity-expansion decisions. Issues require assigned owners, deadlines, impacts, and post-fix evidenced reporting.
 
-### 27.3. Phương án ra quyết định
+### 27.3. Decision Options
 
-1. **Tạm giới hạn mở rộng rủi ro cao** cho tới khi các hard gates được xác minh, nếu đó là điều kiện đã được governance phê duyệt.
-2. **Ưu tiên remediation** của các dịch vụ critical có rủi ro lớn nhất, tránh tối ưu số lượng ticket đóng.
-3. **Phân bổ nguồn lực kiểm thử**, đặc biệt với 16 dịch vụ chưa diễn tập và các nguồn log thiếu.
-4. **Đánh giá rủi ro tồn dư** với những phần chưa thể sửa đúng hạn, theo quyền phê duyệt và nghĩa vụ.
-5. **Đo lại trên cùng tiêu chí**, cập nhật executive report bằng kết quả observed, không chỉ trạng thái “work in progress”.
+1. **Temporarily restrict high-risk expansion** until hard gates are verified, if aligned with approved governance criteria.
+2. **Prioritize remediation** on highest-risk critical services rather than maximizing closed-ticket counts.
+3. **Allocate testing capacity**, especially for the 16 untested services and missing log sources.
+4. **Assess residual risk** for items unable to be fixed on time, per approval authority and obligations.
+5. **Remeasure under identical criteria**, updating executive reports with observed outcomes rather than "work in progress."
 
-### 27.4. Bài học
+### 27.4. Lesson
 
-Một báo cáo dễ đọc nhưng **sai mẫu số hoặc gộp UNKNOWN vào PASS** có thể nguy hiểm hơn một báo cáo chưa đẹp. Mục tiêu của security assurance là **phản ánh trung thực điều đã chứng minh và điều chưa thể chứng minh để giúp quyết định đúng**.
+An easy-to-read report with a **wrong denominator or UNKNOWN folded into PASS** is far more dangerous than an unpolished report. Security assurance aims to **honestly reflect what is proven and what remains unproven so leaders make right decisions**.
 
-## 28. Bài tập thực hành: Thiết kế báo cáo lãnh đạo có thể kiểm chứng
+## 28. Hands-On Exercise: Designing an Auditable Executive Report
 
-**Tình huống:** công ty vận hành 60 dịch vụ, trong đó 20 critical và 40 non-critical. Đội security chuẩn bị báo cáo tháng cho CISO, CTO và ủy ban rủi ro.
+**Scenario:** a company operates 60 services: 20 critical and 40 non-critical. Security is preparing the monthly report for the CISO, CTO, and risk committee.
 
-Thông tin giả lập:
+Simulated observations:
 
-| Mã | Quan sát |
+| Code | Observation |
 |---|---|
-| A | Trong 20 dịch vụ critical, 16 có DR runbook; 12 đã diễn tập, 8 PASS, 3 FAIL, 1 UNKNOWN |
-| B | 8 dịch vụ critical chưa diễn tập trong kỳ, gồm 2 dịch vụ có PII nhạy cảm |
-| C | Có 120 privileged grants, 100 được review đầy đủ; 6 grant thiếu approval, 14 grant còn lại không có evidence hiện hành |
-| D | Detection rule mới làm mean MTTD giảm từ 25 xuống 10 phút trong các incidents đã phát hiện, nhưng testing recall giảm từ 90% xuống 70% |
-| E | 2/15 cloud accounts không gửi audit logs trong 48 giờ của kỳ |
-| F | Vendor xử lý dữ liệu khách hàng có assurance report của kỳ trước nhưng chưa có incident notification drill |
-| G | 12 findings critical/high còn mở; 4 đã được sửa cấu hình, nhưng chỉ 2 được re-tested PASS |
-| H | Security dashboard đang gắn 4 findings “closed” ngay sau khi PR merge |
-| I | Tháng này thêm 5 ứng dụng SaaS và 1 cloud account mới vào production |
-| J | Lãnh đạo cần quyết định ưu tiên năng lực platform cho DR hoặc cho tính năng sản phẩm mới trong quý tới |
+| A | Among 20 critical services, 16 have DR runbooks; 12 drilled: 8 PASS, 3 FAIL, 1 UNKNOWN |
+| B | 8 critical services went undrilled in-period, including 2 holding sensitive PII |
+| C | 120 privileged grants exist: 100 fully reviewed; 6 lack approval; remaining 14 lack current evidence |
+| D | A new detection rule cut mean MTTD from 25 to 10 minutes on detected incidents, while test recall dropped from 90% to 70% |
+| E | 2/15 cloud accounts failed to send audit logs for 48 hours in-period |
+| F | A customer-data vendor holds last period's assurance report but has run no incident-notification drill |
+| G | 12 critical/high findings remain open; 4 had config fixes applied, yet only 2 passed retest |
+| H | Security dashboard marks 4 findings "closed" immediately upon PR merge |
+| I | This month added 5 SaaS apps and 1 new cloud account to production |
+| J | Leadership must decide whether to prioritize platform capacity for DR or new product features next quarter |
 
-### 28.1. Yêu cầu bài làm
+### 28.1. Assignment Requirements
 
-1. Chỉ rõ **đối tượng nhận**, quyết định cần đưa ra và business/security objectives liên quan.
-2. Thiết kế **cấu trúc trang đầu** với ba thông điệp quan trọng, hạn chế từ chuyên môn không cần thiết.
-3. Tính đúng tỷ lệ **runbook coverage, drill coverage, PASS trên tổng critical services, FAIL, UNKNOWN và NOT_TESTED** từ A.
-4. Giải thích vì sao 8/12 DR PASS trong các bài thử không đồng nghĩa 2/3 toàn bộ dịch vụ critical đã sẵn sàng.
-5. Phân loại 120 privileged grants trong C và xác định các giá trị PASS/FAIL/UNKNOWN có thể kết luận, nêu giả định cần làm rõ.
-6. Với D, phân tích vì sao mean MTTD giảm không đủ kết luận năng lực phát hiện cải thiện.
-7. Với E, xác định cách thể hiện **telemetry health** và những claims phải giới hạn.
-8. Với F, phân biệt bằng chứng provider và customer-control validation.
-9. Với G–H, xây dựng finding lifecycle; không dùng PR merge làm bằng chứng re-test.
-10. Với I, chỉ ra **population/denominator drift** và thiết kế phép so sánh like-for-like.
-11. Viết **decision request** cho J gồm các phương án, tác động, rủi ro nếu trì hoãn, owner và acceptance criteria.
-12. Tạo **metric definition cards** cho ba metric quan trọng, gồm source, tử số/mẫu số, cutoff, threshold, confidence và quality checks.
-13. Viết một executive brief 250–400 từ với **fact → interpretation → action**, ít nhất hai limitation rõ.
-14. Thiết kế cấu trúc evidence references và owner để assessor độc lập có thể kiểm lại các con số.
-15. Lập dashboard có nhãn PASS/FAIL/UNKNOWN/NOT_TESTED nhưng không cộng chúng thành một điểm “an toàn” tùy ý.
+1. Identify **audience**, decisions needed, and related business/security objectives.
+2. Design a **page-one structure** with three key messages, minimizing unnecessary jargon.
+3. Calculate accurate **runbook coverage, drill coverage, PASS over total critical services, FAIL, UNKNOWN, and NOT_TESTED** from A.
+4. Explain why 8/12 DR PASS in executed drills does not mean 2/3 of all critical services are ready.
+5. Classify the 120 privileged grants in C and determine concludable PASS/FAIL/UNKNOWN counts, noting assumptions needing clarification.
+6. For D, analyze why lower mean MTTD does not prove improved detection capability.
+7. For E, specify how to present **telemetry health** and which claims must be bounded.
+8. For F, distinguish provider evidence from customer-control validation.
+9. For G–H, define the finding lifecycle; disallow PR merges as retest evidence.
+10. For I, identify **population/denominator drift** and design like-for-like comparisons.
+11. Write a **decision request** for J with options, impacts, delay risks, owners, and acceptance criteria.
+12. Create **metric definition cards** for three key metrics: sources, numerators/denominators, cutoffs, thresholds, confidence, and quality checks.
+13. Write a 250–400 word executive brief using **fact → interpretation → action**, with at least two explicit limitations.
+14. Design evidence references and owners enabling an independent assessor to verify the figures.
+15. Build a dashboard showing PASS/FAIL/UNKNOWN/NOT_TESTED without summing them into an arbitrary "security score."
 
-### 28.2. Gợi ý tự đánh giá và phép tính
+### 28.2. Self-Assessment Hints and Math
 
-Đối với A:
+For A:
 
 - Runbook coverage: `16/20 = 80%`.
 - Drill coverage: `12/20 = 60%`.
-- Verified DR PASS trên tổng dịch vụ critical: `8/20 = 40%`.
-- FAIL trên toàn scope: `3/20 = 15%`.
-- UNKNOWN sau drill: `1/20 = 5%`.
+- Verified DR PASS over total critical services: `8/20 = 40%`.
+- FAIL over full scope: `3/20 = 15%`.
+- UNKNOWN post-drill: `1/20 = 5%`.
 - NOT_TESTED: `8/20 = 40%`.
-- PASS trong tập đã thử: `8/12 = 66,7%`, nhưng **không phải mức bảo đảm toàn scope**.
+- PASS among tested subset: `8/12 = 66.7%`, **not full-scope assurance**.
 
-Đối với C: 120 grants được mô tả, 100 được review đầy đủ, 6 thiếu approval và 14 không có evidence hiện hành. Để tổng hợp **100 PASS, 6 FAIL, 14 UNKNOWN**, phải xác nhận 100 grants được review thực sự đạt tiêu chí, 6 vi phạm nằm **ngoài** 100 và 14 thiếu evidence **không trùng** hai nhóm khác. Nếu thông tin đầu vào chưa chứng minh các nhóm tách biệt, **không tự suy tỷ lệ PASS**; trước hết đối soát population và status.
+For C: 120 grants described—100 fully reviewed, 6 lacking approval, and 14 lacking current evidence. Concluding **100 PASS, 6 FAIL, 14 UNKNOWN** requires confirming the 100 reviewed grants actually met criteria, the 6 violations sit **outside** those 100, and the 14 missing-evidence cases **do not overlap** either group. If input data does not prove those sets disjoint, **do not infer PASS rates**; reconcile populations and statuses first.
 
-Đối với G: “4 đã sửa cấu hình” không đồng nghĩa “4 đã verified”. Chỉ những finding có **re-test kết quả đạt trong scope** và đầy đủ điều kiện đóng mới được xem là VERIFIED; phải phân biệt 2 đã kiểm và 2 còn chờ kiểm.
+For G: "4 config fixes applied" does not equal "4 verified." Only findings with **passing in-scope retests** and complete closure criteria are VERIFIED; separate 2 verified from 2 pending verification.
 
-Đối với D: so sánh theo cùng cohort, kết hợp detection recall, sample size, precision, coverage và telemetry health để tránh đưa ra kết luận ngược thực tế.
+For D: compare identical cohorts, pairing detection recall, sample size, precision, coverage, and telemetry health to avoid drawing conclusions opposite to reality.
 
-Một bài làm tốt phải cho lãnh đạo hiểu **rủi ro nào đáng quan tâm, nguồn số liệu nào còn chưa đủ, quyết định nào cần đưa ra và làm sao xác nhận sau khi thực hiện**.
+A strong submission helps leadership grasp **which risks matter, where data falls short, which decisions are required, and how execution will be verified**.
 
-## 29. Những sai lầm thường gặp khi báo cáo lãnh đạo
+## 29. Common Mistakes in Executive Reporting
 
-1. **Bắt đầu từ dashboard thay vì quyết định:** nhiều hình đẹp nhưng không rõ ai cần làm gì.
-2. **Biến số output thành outcome:** số policy/rule/ticket tăng được coi là bảo vệ tốt hơn.
-3. **Không ghi phạm vi và cutoff:** người đọc tưởng số liệu bao phủ production toàn cầu.
-4. **Chỉ đưa một phần trăm:** không biết N và denominator.
-5. **Thay mẫu số giữa các kỳ:** xu hướng không còn tương đương.
-6. **Gộp test PASS với control được triển khai:** làm đẹp assurance bằng cấu hình chưa kiểm.
-7. **Coi UNKNOWN và NOT_TESTED là PASS:** che những blind spots trọng yếu.
-8. **Dùng chứng nhận nhà cung cấp để kết luận customer tuân thủ:** bỏ shared responsibility.
-9. **Không thể truy về evidence:** số liệu không audit được khi bị hỏi.
-10. **Dùng dữ liệu stale sau release:** kết luận hôm nay dựa trên môi trường cũ.
-11. **Chỉ báo mean MTTD:** bỏ detection rate, false negatives và p90.
-12. **Số incident giảm = ít tấn công hơn:** không xét coverage/telemetry.
-13. **Cộng điểm các controls để che một hard gate thất bại:** quyết định rủi ro sai.
-14. **Đóng finding sau PR merge:** không kiểm runtime và hiệu lực.
-15. **Đếm exception được chấp nhận như compliance PASS:** nhầm risk acceptance và nghĩa vụ.
-16. **Không nêu material risk dù tổng thể xanh:** lãnh đạo bỏ qua tài sản trọng yếu.
-17. **Đánh đồng risk estimate với tổn thất thực tế:** tạo độ chính xác giả.
-18. **Không ghi assumption trong một mức risk:** người đọc tưởng xác suất là số quan sát.
-19. **So kết quả staging với kỳ production:** ngữ cảnh sai.
-20. **Trộn severity thay đổi với tốc độ cải thiện:** cohort mix làm lệch số liệu.
-21. **Dùng màu nhưng không có ngưỡng:** người đọc không biết “đỏ” do đâu.
-22. **Không có owner, due date, acceptance criteria:** action không thể theo dõi.
-23. **Không tách fact/interpretation/recommendation:** lời khuyên bị hiểu là bằng chứng.
-24. **Bỏ qua sự cố được xác minh muộn:** không có restatement policy cho incidents chỉ được xác nhận sau kỳ báo cáo.
-25. **Báo cáo quá nhiều chi tiết nhạy cảm:** tăng risk disclosure.
-26. **Không kiểm nguồn hoặc công thức:** dashboard trông chuyên nghiệp nhưng phép tính sai.
-27. **Không quản trị thay đổi metric definition:** số liệu giữa kỳ mất khả năng so sánh.
-28. **Không thông báo phát hiện trọng yếu trước kỳ họp:** escalation bị trì hoãn.
-29. **Chấp nhận rủi ro bằng lời nói nhưng không có record:** không rõ authority, expiry và compensating controls.
-30. **Không quay lại báo cáo kết quả sau quyết định:** thiếu closed-loop assurance và bằng chứng hiệu quả đầu tư.
+1. **Starting from dashboards instead of decisions:** pretty visuals with no clear owner actions.
+2. **Turning outputs into outcomes:** more policies/rules/tickets treated as stronger defense.
+3. **Omitting scope and cutoff:** readers assume numbers cover global production.
+4. **Showing a single percentage:** hides N and denominator.
+5. **Changing denominators across periods:** trends lose comparability.
+6. **Merging passing tests with deployed controls:** pads assurance using untested configs.
+7. **Treating UNKNOWN and NOT_TESTED as PASS:** hides material blind spots.
+8. **Using vendor certificates to conclude customer compliance:** ignores shared responsibility.
+9. **Unable to trace back to evidence:** numbers fail audit challenges.
+10. **Using stale post-release data:** today's conclusions rest on old environments.
+11. **Reporting mean MTTD alone:** drops detection rate, false negatives, and p90.
+12. **Fewer incidents = fewer attacks:** ignores coverage/telemetry losses.
+13. **Averaging control scores to mask a failed hard gate:** faulty risk decisions.
+14. **Closing findings on PR merge:** skips runtime and effectiveness checks.
+15. **Counting approved exceptions as compliance PASS:** confuses risk acceptance with meeting obligations.
+16. **Omitting material risks when overall status is green:** leaders overlook crown jewels.
+17. **Equating risk estimates with realized losses:** creates false precision.
+18. **Omitting assumptions inside risk ratings:** readers mistake ordinal scores for observed probabilities.
+19. **Comparing staging tests against production periods:** mismatched contexts.
+20. **Mixing severity shifts with improvement speed:** cohort mix distorts trends.
+21. **Using colors without thresholds:** readers cannot tell why something is "red."
+22. **Lacking owners, due dates, or acceptance criteria:** actions cannot be tracked.
+23. **Failing to separate facts, interpretations, and recommendations:** advice gets mistaken for evidence.
+24. **Ignoring late-confirmed incidents:** no restatement policy for incidents confirmed post-cutoff.
+25. **Exposing excessive sensitive details:** increases risk disclosure.
+26. **Failing to check sources or formulas:** polished dashboards built on broken math.
+27. **Not governing metric definition changes:** cross-period figures lose comparability.
+28. **Holding material findings until quarterly meetings:** delays urgent escalation.
+29. **Verbal risk acceptance without records:** unclear authority, expiry, and compensating controls.
+30. **Failing to report back post-decision outcomes:** lacks closed-loop assurance and proof of investment impact.
 
-## 30. Tổng kết
+## 30. Summary
 
-**Báo cáo lãnh đạo** trong security assurance là **cầu nối giữa bằng chứng kỹ thuật và quyết định quản trị rủi ro**. Báo cáo tốt không né tránh kết quả xấu và không tạo cảm giác an toàn giả từ phần trăm đẹp; nó trả lời **đã kiểm chứng được điều gì, phạm vi nào còn thiếu, nguy cơ tác động tới nghiệp vụ ra sao, có thay đổi gì và cần quyết định gì tiếp theo**.
+**Executive reporting** in security assurance is the **bridge between technical evidence and risk governance decisions**. Sound reporting never shies away from bad results or manufactures false safety from pretty percentages; it answers **what has been verified, which scope remains missing, how business operations are impacted, what changed, and what must be decided next**.
 
-Trong `SECURITY_SECURITY_ASSURANCE`, một thông điệp executive đáng tin phải truy vết được qua **business objective → risk/security requirement → control → implementation → test → evidence → assessment → finding → remediation → re-test**. Chỉ số phải có **tử số, mẫu số, kỳ đo, phương pháp, nguồn, trạng thái data quality và owner**; trạng thái `UNKNOWN`, `NOT_TESTED`, `FAIL` và ngoại lệ còn rủi ro phải hiển thị minh bạch. Sau cùng, giá trị của báo cáo được chứng minh không phải bằng số slide đã phát hành, mà bằng **quyết định có căn cứ, hành động đúng ưu tiên và bằng chứng rủi ro được giảm sau khi khắc phục**.
+In `SECURITY_SECURITY_ASSURANCE`, credible executive messaging traces through **business objective → risk/security requirement → control → implementation → test → evidence → assessment → finding → remediation → re-test**. Metrics require **numerators, denominators, measurement periods, methodologies, sources, data-quality statuses, and owners**; `UNKNOWN`, `NOT_TESTED`, `FAIL`, and risk-carrying exceptions must remain transparent. Ultimately, a report's value is proven not by slide counts published, but by **grounded decisions, right-prioritized actions, and evidence that risk decreased post-remediation**.

@@ -1,171 +1,171 @@
-# Cảnh báo brute force, lỗi IdP và gia tăng lỗi refresh token
+# Alerting on Brute Force, IdP Failures, and Refresh Token Error Spikes
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Nhiều lần đăng nhập thất bại có thể là người dùng gõ sai, client cấu hình lỗi, một IdP bên ngoài ngừng hoạt động hoặc một đợt dò credential. Tương tự, refresh token bị từ chối có thể là hành vi đúng khi phiên hết hạn, lỗi quản lý token ở client hoặc dấu hiệu replay. Nếu tất cả được gom thành một cảnh báo “Keycloak lỗi”, người trực khó chọn hành động phù hợp.
+Many failed logins could mean user typos, a misconfigured client, an external IdP outage, or a credential-guessing campaign. Likewise, rejected refresh tokens could be expected expiration behavior, client token-management bugs, or signs of replay. Collapsing all of them into a single “Keycloak error” alert makes it hard for on-call responders to choose the right action.
 
-Một cảnh báo hữu ích cần nêu **điều quan sát được, phạm vi ảnh hưởng, mức tin cậy của giả thuyết và bước kiểm tra tiếp theo**. Nó phải phân biệt tín hiệu an ninh với lỗi khả dụng, đồng thời tránh phản ứng làm mất quyền truy cập của người dùng hợp lệ.
+A useful alert must state **what was observed, blast radius, hypothesis confidence, and next verification steps**. It must separate security signals from availability failures while avoiding reactions that cut off legitimate user access.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Xây dựng nguồn tín hiệu cho ba nhóm cảnh báo.
-- Phân biệt loại audit event với nhãn user-event metric.
-- Nhận diện mẫu brute force, password spraying và lockout bất thường.
-- Phân tích lỗi IdP theo từng bước của luồng broker.
-- Đánh giá refresh errors theo timeout, client, rotation và khả năng replay.
-- Viết điều kiện có cửa sổ, mức tải tối thiểu, thời gian kéo dài và runbook.
+- Build signal sources for three alert categories.
+- Distinguish audit event types from user-event metric labels.
+- Recognize brute-force, password-spraying, and anomalous lockout patterns.
+- Analyze IdP errors step by step across the broker flow.
+- Evaluate refresh errors across timeouts, client bugs, rotation, and potential replay.
+- Write conditions with windows, minimum load floors, sustained duration, and runbooks.
 
-Nội dung thuộc chương **Quan sát và sự kiện**, áp dụng cho Keycloak làm nền tảng danh tính tập trung với OIDC/SAML, MFA, federation, quản trị phiên và nhiều tenant. Ví dụ độc lập ngôn ngữ/framework ứng dụng. Các ngưỡng được nêu chỉ để minh họa phương pháp, cần hiệu chỉnh bằng baseline và yêu cầu vận hành của tổ chức.
+This content belongs to the **Observability and Events** chapter, applying to Keycloak as a centralized identity platform with OIDC/SAML, MFA, federation, session management, and multiple tenants. Examples are independent of application languages/frameworks. Stated thresholds illustrate methodology only and must be tuned using organizational baselines and operational requirements.
 
-## 1. Thiết kế cảnh báo từ dữ liệu có thật
+## 1. Designing Alerts from Real Data
 
-### 1.1. Ba tầng tín hiệu
+### 1.1. Three Signal Tiers
 
-| Tầng | Nguồn | Vai trò |
+| Tier | Source | Role |
 |---|---|---|
-| Tổng hợp | User-event metrics, HTTP metrics, metric phụ thuộc | Phát hiện tốc độ/tỷ lệ thay đổi và phạm vi lớn |
-| Sự kiện chi tiết | User events, admin events, log được bảo vệ | Nhóm theo đối tượng, client, bước xử lý và thay đổi cấu hình |
-| Kiểm chứng | Luồng thử hợp lệ, dependency probe, trace/log có chọn lọc | Xác nhận ảnh hưởng và thu hẹp nguyên nhân |
+| Aggregated | User-event metrics, HTTP metrics, dependency metrics | Detect rate/ratio shifts and broad scope |
+| Detailed events | User events, admin events, protected logs | Group by target, client, processing step, and config changes |
+| Verification | Valid synthetic flows, dependency probes, selective traces/logs | Confirm impact and narrow root cause |
 
-Metrics phù hợp để báo login errors tăng theo realm. Muốn biết bao nhiêu tài khoản bị thử hoặc một tài khoản bị thử từ bao nhiêu nguồn, cần nguồn chi tiết phù hợp. Không có phép truy vấn PromQL nào tự phục hồi dữ liệu user/IP nếu metric không chứa chúng.
+Metrics suit alerting on rising login errors per realm. Knowing how many accounts were targeted or from how many sources one account was attacked requires an appropriate detailed source. No PromQL query can recover user/IP dimensions if the metric does not carry them.
 
-### 1.2. Audit event và event metric dùng tên khác nhau
+### 1.2. Audit Events and Event Metrics Use Different Names
 
-Metric `keycloak_user_events_total` sử dụng nhãn `event` và `error`; ví dụ chính thức dùng `event="login"`, error rỗng cho thành công và mã lỗi cho thất bại. Xem [Self-provided metrics](https://www.keycloak.org/observability/metrics-for-troubleshooting-keycloak).
+The `keycloak_user_events_total` metric uses `event` and `error` labels; official examples use `event="login"`, empty error for success, and an error code for failure. See [Self-provided metrics](https://www.keycloak.org/observability/metrics-for-troubleshooting-keycloak).
 
-Mẫu đối chiếu cần xác minh với release/flow đang dùng:
+Mappings to verify against your release/flow:
 
-| Audit event | Dạng metric tương ứng cần kiểm tra |
+| Audit event | Corresponding metric pattern to verify |
 |---|---|
-| `LOGIN`, `LOGIN_ERROR` | `event="login"`, phân biệt bằng `error` |
-| `REFRESH_TOKEN`, `REFRESH_TOKEN_ERROR` | `event="refresh_token"`, phân biệt bằng `error` |
-| `IDENTITY_PROVIDER_LOGIN`, loại lỗi tương ứng | `event="identity_provider_login"`, phân biệt bằng `error` |
+| `LOGIN`, `LOGIN_ERROR` | `event="login"`, distinguished by `error` |
+| `REFRESH_TOKEN`, `REFRESH_TOKEN_ERROR` | `event="refresh_token"`, distinguished by `error` |
+| `IDENTITY_PROVIDER_LOGIN`, matching error types | `event="identity_provider_login"`, distinguished by `error` |
 
-Không đặt `event="REFRESH_TOKEN_ERROR"` vào rule chỉ vì đã thấy tên đó trong log. Cũng không biến mọi lỗi ở token endpoint thành refresh error: endpoint còn xử lý các loại grant khác.
+Do not put `event="REFRESH_TOKEN_ERROR"` into a rule simply because you saw that name in logs. Nor should every token endpoint error be treated as a refresh error: the endpoint also serves other grant types.
 
-### 1.3. Điều kiện thu thập trước khi tin vào rule
+### 1.3. Collection Prerequisites Before Trusting Rules
 
-User-event metrics cần được bật, có thể giới hạn tập event và các chiều realm/client/IdP. Chúng là counter theo instance, reset khi instance restart; cần thu mọi instance rồi tổng hợp. Xem [Monitoring user activities with event metrics](https://www.keycloak.org/observability/event-metrics).
+User-event metrics must be enabled, and may restrict event sets and realm/client/IdP dimensions. They are per-instance counters that reset on restart; scrape every instance and aggregate properly. See [Monitoring user activities with event metrics](https://www.keycloak.org/observability/event-metrics).
 
-Trước khi triển khai cảnh báo, kiểm tra:
+Before deploying alerts, verify:
 
-- Tập event được đo có bao gồm login, refresh và các bước IdP cần dùng không?
-- Tập user events được lưu hoặc chuyển tiếp có phục vụ điều tra không?
-- Nhãn client/IdP có thật sự được bật, và chi phí cardinality có chấp nhận được không?
-- Collector có nhận đủ node và gắn môi trường/cluster chính xác không?
-- Timestamp, độ trễ nhận, trùng dữ liệu và thời hạn giữ có được hiểu rõ không?
-- Khi mất dữ liệu, có tín hiệu riêng thay vì hiển thị mọi thứ bình thường không?
+- Does the measured event set include login, refresh, and needed IdP steps?
+- Are user events stored or forwarded sufficiently for investigation?
+- Are client/IdP labels actually enabled, and is cardinality cost acceptable?
+- Do collectors scrape all nodes and attach environment/cluster labels accurately?
+- Are timestamps, ingest lag, deduplication, and retention well understood?
+- When data is missing, is there a separate signal rather than showing everything normal?
 
-Bật Save events trong một realm không đồng nghĩa mọi user-event metric và đường SIEM đã được cấu hình đúng.
+Enabling Save events in a realm does not guarantee user-event metrics and SIEM paths are properly configured.
 
-## 2. Cấu trúc một cảnh báo có thể hành động
+## 2. Structure of an Actionable Alert
 
-### 2.1. Điều kiện, ngữ cảnh và phản ứng
+### 2.1. Conditions, Context, and Response
 
-Mỗi cảnh báo nên có:
+Every alert should specify:
 
 ```text
-Tên mô tả điều quan sát được
-Môi trường/cluster/realm và client/IdP khi có
-Cửa sổ tính và ngưỡng đã hiệu chỉnh
-Mức tải tối thiểu hoặc điều kiện có dữ liệu
-Thời gian điều kiện phải kéo dài
-Mức độ và nhóm nhận
-Bằng chứng/dashboards có quyền truy cập phù hợp
-Runbook kiểm tra và giới hạn phản ứng
-Điều kiện đóng hoặc chuyển cấp
+Name describing what was observed
+Environment/cluster/realm and client/IdP if applicable
+Evaluation window and calibrated threshold
+Minimum load floor or data-presence condition
+Sustained duration before firing
+Severity and receiving team
+Evidence/dashboards with appropriate access controls
+Verification runbook and response bounds
+Closure or escalation criteria
 ```
 
-Tên “login failures tăng” chính xác hơn “đang bị brute force” khi chỉ có counter lỗi tổng hợp. Tên “refresh failure ratio cao” chính xác hơn “token bị đánh cắp” khi chưa có bằng chứng replay.
+Naming an alert “rising login failures” is more accurate than “brute force underway” when you only have aggregated error counters. Naming it “high refresh failure ratio” is more accurate than “tokens stolen” before replay evidence exists.
 
-### 2.2. Kết hợp tỷ lệ và khối lượng
+### 2.2. Combining Ratio and Volume
 
-Một failure trong một request cho tỷ lệ 100%, nhưng mức ảnh hưởng khác 10.000 failures trong 10.000 requests. Với traffic lớn, một tỷ lệ nhỏ cũng có thể ảnh hưởng nhiều người.
+One failure in one request is a 100% ratio, yet its impact differs from 10,000 failures in 10,000 requests. At high traffic, even a small ratio can impact many users.
 
-Thiết kế có thể dùng hai nhánh: nhánh tỷ lệ cao khi đủ traffic và nhánh khối lượng lỗi lớn bất thường. Thêm baseline theo giờ/ngày hoặc nhóm client khi cần, nhưng giữ điều kiện đủ rõ để người trực giải thích được.
+Designs can use two branches: a high-ratio branch when traffic exceeds a floor, and a high-absolute-error-volume branch. Add time-of-day/day-of-week baselines or client tiers when needed, keeping conditions clear enough for on-call engineers to explain.
 
-### 2.3. Cửa sổ tính khác thời gian chờ firing
+### 2.3. Evaluation Window Differs from `for` Duration
 
-Cửa sổ `5m` tính tình trạng trong năm phút vừa qua; `for: 3m` yêu cầu điều kiện tiếp tục đúng qua các lần đánh giá trong ba phút trước khi firing. Nó không có nghĩa chỉ tính ba phút dữ liệu. Xem [Prometheus Alerting rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/).
+A `5m` window computes conditions over the past five minutes; `for: 3m` requires the condition to remain true across evaluations for three minutes before firing. It does not mean computing over only three minutes of data. See [Prometheus Alerting rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/).
 
-Cửa sổ và thời gian chờ quá dài có thể phát hiện muộn; quá ngắn có thể tạo nhiễu. Chọn theo mục tiêu phát hiện và tính chất traffic, không sao chép mọi rule cùng một giá trị.
+Windows and hold times that are too long delay detection; too short creates noise. Choose based on detection goals and traffic traits rather than copying one value across every rule.
 
-## 3. Cảnh báo brute force: từ lỗi tổng hợp đến mẫu hành vi
+## 3. Brute-Force Alerts: From Aggregated Errors to Behavioral Patterns
 
-### 3.1. Những mẫu khác nhau cần quan sát
+### 3.1. Distinct Patterns to Observe
 
-| Mẫu | Dấu hiệu cần điều tra | Dữ liệu chi tiết cần có |
+| Pattern | Signals to investigate | Detailed data needed |
 |---|---|---|
-| Nhiều lần thử vào một tài khoản | Failure tập trung, có thể từ nhiều nguồn | Realm, tham chiếu tài khoản, nguồn và thời gian |
-| Một nguồn thử nhiều tài khoản | Số đối tượng bị thử tăng | Nguồn đã được nhận diện đáng tin và các target |
-| Password spraying | Số lần mỗi tài khoản ít nhưng trải rộng và có thể kéo dài | Cửa sổ đủ dài, số target, mẫu phân tán |
-| Credential stuffing | Nhiều cặp credential bị thử, có thể lẫn thành công | Failure/success, nguồn, đối tượng và ngữ cảnh rủi ro |
-| Lockout hàng loạt | Số tài khoản bị khóa tăng, ảnh hưởng người hợp lệ | Event/state lockout, policy và lịch sử thay đổi |
+| Repeated attempts against one account | Concentrated failures, possibly from many sources | Realm, account reference, source, and timestamps |
+| One source trying many accounts | Rising count of targeted accounts | Reliably identified source and targets |
+| Password spraying | Few attempts per account, spread widely and possibly slow | Long enough window, target count, dispersion pattern |
+| Credential stuffing | Many credential pairs tried, possibly mixed with successes | Failure/success, sources, targets, and risk context |
+| Mass lockouts | Rising locked accounts, impacting legitimate users | Lockout events/states, policy, and change history |
 
-Không cần và không được thu thập mật khẩu để phát hiện các mẫu này. Những gì người gửi khai báo về username cũng chưa chắc là định danh đã xác minh; phân biệt tài khoản xác định được với principal do request tự khai.
+Passwords are neither needed nor permitted to be collected to detect these patterns. Caller-claimed usernames are also not necessarily verified identities; distinguish identified accounts from request-claimed principals.
 
-### 3.2. Detector ở SIEM hoặc hệ thống phân tích sự kiện
+### 3.2. Detectors in a SIEM or Event Analytics System
 
-Logic minh họa, không phải cú pháp công cụ hay thuật toán có sẵn trong Keycloak:
+Illustrative logic, not tool syntax or built-in Keycloak algorithms:
 
 ```text
-Trong từng môi trường + cluster + realm:
-  Nhóm theo tài khoản/tham chiếu principal:
-    đếm login failures, số nguồn, lockout và success liên quan
-  Nhóm theo nguồn đã chuẩn hóa:
-    đếm failures, số target và số client bị chạm tới
-  Nhìn toàn realm trong cửa sổ ngắn và dài:
-    so baseline, mức phân tán và tỷ lệ failures/success
-  Kết hợp thay đổi cấu hình, proxy/WAF và trạng thái dependency
+Within each environment + cluster + realm:
+  Group by account/principal reference:
+    count login failures, distinct sources, lockouts, and related successes
+  Group by normalized source:
+    count failures, distinct targets, and touched clients
+  Inspect realm-wide across short and long windows:
+    compare baselines, dispersion, and failure/success ratios
+  Correlate with config changes, proxy/WAF, and dependency state
 ```
 
-Không đưa user ID, email hoặc IP làm nhãn Prometheus để có được detector này. Dùng nguồn sự kiện có quyền truy cập, retention và kiểm soát dữ liệu phù hợp.
+Never put user IDs, emails, or IPs into Prometheus labels just to build this detector there. Use an event source with proper access controls, retention, and data governance.
 
-Nếu có thiếu event hoặc ingest chậm, số đối tượng khác nhau có thể thấp hơn thực tế. Kết quả phải mang theo giới hạn dữ liệu đã biết.
+If events are missing or ingest lags, distinct target/source counts may undercount reality. Outputs must carry known data limitations.
 
-### 3.3. Bảo vệ brute force và cảnh báo là hai cơ chế khác nhau
+### 3.3. Brute-Force Protection and Alerting Are Different Mechanisms
 
-Keycloak có các chế độ khóa tạm thời/vĩnh viễn theo cấu hình brute force. Tài liệu cũng cảnh báo kẻ tấn công có thể cố tình làm tài khoản đã biết bị khóa để gây từ chối dịch vụ. Xem [Server Administration Guide: Brute force attacks](https://www.keycloak.org/docs/latest/server_admin/index.html#_brute_force_attacks).
+Keycloak provides temporary/permanent lockout modes per brute-force settings. Documentation also warns attackers may deliberately lock known accounts to cause denial of service. See [Server Administration Guide: Brute force attacks](https://www.keycloak.org/docs/latest/server_admin/index.html#_brute_force_attacks).
 
-Cảnh báo không tự chứng minh policy bảo vệ đã bật đúng. Policy khóa cũng không thay việc quan sát password spraying hoặc hoạt động phân tán ngoài điều kiện mà nó phát hiện.
+Alerts do not prove protection policies are configured right. Lockout policies also do not substitute for observing password spraying or distributed activity below lockout thresholds.
 
-Khi lockout tăng, cần phân biệt cơ chế đang chặn hành vi xấu với việc người dùng hợp lệ đang chịu tác động. Một tài khoản quản trị hoặc dịch vụ quan trọng bị khóa có thể cần mức ưu tiên khác tài khoản thử.
+When lockouts rise, distinguish protections blocking bad behavior from legitimate users suffering disruption. A critical admin or service account getting locked may require different priority than test accounts.
 
-### 3.4. Runbook khi login failures tăng
+### 3.4. Runbook When Login Failures Spike
 
-1. Xác minh dữ liệu và phạm vi realm/client/thời gian.
-2. Tách mã lỗi credential khỏi lỗi dependency hoặc cấu hình khác.
-3. Kiểm tra mức tập trung theo target và nguồn, cùng thành công bất thường sau thất bại.
-4. Kiểm tra lockout, thay đổi policy, deploy và trạng thái LDAP/IdP.
-5. Nếu có căn cứ tấn công, áp dụng biện pháp đã được thiết kế như kiểm soát tốc độ hoặc xử lý tài khoản có rủi ro theo phạm vi phù hợp.
-6. Đo ảnh hưởng tới người dùng hợp lệ và kiểm chứng sau hành động.
+1. Verify data integrity and realm/client/time scope.
+2. Separate credential error codes from dependency or configuration errors.
+3. Check concentration by target and source, plus unusual successes after failures.
+4. Check lockouts, policy changes, deployments, and LDAP/IdP status.
+5. If attack evidence is solid, apply designed controls such as rate limiting or scoped compromised-account handling.
+6. Measure impact on legitimate users and verify after actions.
 
-Không tự khóa toàn bộ IP từ một login failure. Một IP có thể là NAT/proxy dùng chung; nguồn còn phụ thuộc cấu hình proxy đáng tin. Không xóa mọi failure/lockout chỉ để biểu đồ giảm khi nguyên nhân chưa được xử lý.
+Do not block entire IPs on a single login failure. An IP may be a shared corporate NAT/proxy; source reliability also depends on trusted proxy configuration. Do not clear all failures/lockouts just to make graphs drop before addressing the cause.
 
-## 4. Cảnh báo lỗi IdP: phân biệt từng bước broker
+## 4. IdP Error Alerts: Separating Each Broker Step
 
-### 4.1. “Lỗi IdP” có nhiều lớp
+### 4.1. “IdP Error” Spans Multiple Layers
 
-Một broker flow có thể liên quan redirect tới IdP, người dùng xác thực ở đó, callback, xử lý response/code, lấy token/thông tin và liên kết tài khoản local. Keycloak có thể chỉ quan sát một phần của đường đó.
+A broker flow may involve redirecting to the IdP, user authentication there, callback, response/code processing, token/profile retrieval, and local account linking. Keycloak may observe only part of that path.
 
-| Nhóm nguyên nhân | Dấu hiệu bổ sung |
+| Cause category | Additional clues |
 |---|---|
-| DNS/network/TLS | Lỗi kết nối/bắt tay, độ trễ endpoint, thay chứng thư hoặc egress |
-| Registration/cấu hình | Client secret, redirect, issuer, metadata hoặc mapping vừa thay |
-| Chính sách IdP | User từ chối, tài khoản bị chặn, MFA/consent ở nguồn |
-| Giao thức/response | Callback hoặc nội dung response không hợp lệ |
-| Liên kết local | First login, mapper hoặc account linking không hoàn tất |
-| Sự cố diện rộng | Nhiều client/tenant bị ảnh hưởng, IdP hoặc đường mạng chung có vấn đề |
+| DNS/network/TLS | Connect/handshake errors, endpoint latency, cert or egress changes |
+| Registration/config | Client secret, redirect, issuer, metadata, or mappings changed recently |
+| IdP policy | User declined, account blocked, upstream MFA/consent failure |
+| Protocol/response | Invalid callback or response content |
+| Local linking | First login, mapper, or account linking failed to complete |
+| Broad outage | Multiple clients/tenants affected; shared IdP or network issue |
 
-Một lỗi broker không tự chứng minh IdP đã ngừng hoạt động. Ngược lại, metadata endpoint trả lời không chứng minh toàn bộ login flow còn hoạt động.
+A broker error does not prove the IdP is completely down. Conversely, a metadata endpoint responding does not prove the entire login flow works.
 
-### 4.2. Đo theo cùng một đơn vị
+### 4.2. Measure in Consistent Units
 
-Nếu dùng event metrics, chọn từng bước như `identity_provider_login`, `identity_provider_response` hoặc `identity_provider_retrieve_token` đã xác minh được phát sinh ở flow/release đó.
+If using event metrics, select individual steps such as `identity_provider_login`, `identity_provider_response`, or `identity_provider_retrieve_token` verified as emitted in that flow/release.
 
-Không cộng mọi event của nhiều bước rồi gọi là tổng số lần đăng nhập. Một lần login có thể tạo nhiều event, và một failure sớm có thể không đi đến bước sau.
+Do not sum events across multiple steps and call it total logins. One login can emit several events, and an early failure never reaches later steps.
 
-Ví dụ tốc độ lỗi theo bước và IdP, giả định nhãn cần thiết đã bật:
+Example error rate by step and IdP, assuming required labels are enabled:
 
 ```promql
 sum by (environment, cluster, realm, idp, event, error) (
@@ -177,95 +177,95 @@ sum by (environment, cluster, realm, idp, event, error) (
 )
 ```
 
-`environment`, `cluster` và `job` là nhãn thu thập giả định. Không có nhãn `idp` hoặc event không được thu thì query không cung cấp được kết luận theo IdP; cần sửa nguồn hoặc dùng nguồn chi tiết khác.
+`environment`, `cluster`, and `job` are assumed collection labels. Without an `idp` label or if events are not collected, the query cannot isolate by IdP; fix the source or use another detailed source.
 
-### 4.3. Kết hợp tỷ lệ, latency và phép thử
+### 4.3. Combine Ratios, Latency, and Probes
 
-Đặt lỗi theo bước cạnh số hoạt động tương ứng, thời gian phản hồi phụ thuộc và luồng thử hợp lệ qua IdP. Với một IdP ít được dùng, một probe phù hợp có thể phát hiện sớm hơn chờ đủ volume event.
+Place per-step errors alongside corresponding attempt counts, dependency response times, and valid synthetic broker flows. For a rarely used IdP, an appropriate probe can detect breakage faster than waiting for event volume.
 
-Probe cần giới hạn tần suất, dùng danh tính thử được quản lý và không vô hiệu hóa MFA/policy để tiện kiểm tra. Probe chỉ kiểm tra kết nối có phạm vi hẹp hơn probe hoàn tất đăng nhập; phải đặt tên đúng.
+Probes must be rate-limited, use managed test identities, and never disable MFA/policies for test convenience. A connectivity-only probe has narrower scope than a full login probe; name it accurately.
 
-Theo dõi cả traffic biến mất: nếu người dùng không quay lại callback vì IdP hoặc network lỗi, số event hoàn tất có thể giảm mà không tăng lỗi tại Keycloak theo cách rule đang chờ.
+Watch for disappearing traffic too: if users fail to return to the callback due to IdP or network faults, completion events may drop without Keycloak errors spiking as rules expect.
 
-### 4.4. Runbook lỗi IdP
+### 4.4. IdP Error Runbook
 
-1. Xác định IdP, bước, realm/client và phạm vi tenant.
-2. Đối chiếu sự kiện chi tiết với log kết nối/giao thức đã giảm dữ liệu nhạy cảm.
-3. Kiểm tra deploy, secret rotation, redirect, issuer/trust và mapping vừa đổi.
-4. Kiểm tra trạng thái dịch vụ nguồn, DNS/TLS/egress và phép thử từ đúng vùng mạng.
-5. Chọn xử lý tại nơi có nguyên nhân; phối hợp với chủ sở hữu IdP/client khi cần.
-6. Kiểm chứng login hợp lệ, liên kết tài khoản và các trường hợp phải bị từ chối.
+1. Identify the IdP, step, realm/client, and tenant scope.
+2. Cross-check detailed events with redacted connection/protocol logs.
+3. Check recent deployments, secret rotations, redirects, issuer/trust, and mappings.
+4. Check upstream service status, DNS/TLS/egress, and probes from the right network zone.
+5. Remediate at the root-cause owner; coordinate with IdP/client owners when needed.
+6. Verify valid logins, account linking, and cases that must be rejected.
 
-Không tắt kiểm tra issuer/chữ ký/TLS để làm cảnh báo hết lỗi. Một đường đăng nhập dự phòng chỉ được dùng nếu đã thiết kế và kiểm chứng với yêu cầu danh tính/phân quyền tương ứng.
+Do not disable issuer, signature, or TLS checks to silence alerts. Fallback login paths may only be used if designed and verified against corresponding identity/authorization requirements.
 
-## 5. Cảnh báo gia tăng lỗi refresh token
+## 5. Alerting on Refresh Token Error Spikes
 
-### 5.1. Refresh error không bằng server unavailable
+### 5.1. Refresh Errors Do Not Equal Server Unavailable
 
-Refresh token có thể hết hạn, bị thu hồi, không khớp client hoặc bị sử dụng không phù hợp policy. Mã OAuth `invalid_grant` bao phủ nhiều lý do, không chỉ hết hạn. Xem [RFC 6749: Error Response](https://datatracker.ietf.org/doc/html/rfc6749#section-5.2).
+Refresh tokens can expire, be revoked, mismatch clients, or violate policy. OAuth's `invalid_grant` covers many causes, not only expiration. See [RFC 6749: Error Response](https://datatracker.ietf.org/doc/html/rfc6749#section-5.2).
 
-Nhãn lỗi ở event Keycloak và lỗi OAuth trả cho client là hai biểu diễn cần đối chiếu. Không giả định có ánh xạ một-một hoặc parse một đoạn mô tả tự do như hợp đồng ổn định cho mọi release.
+Keycloak event error labels and OAuth errors returned to clients are two representations to reconcile. Do not assume a one-to-one mapping or parse free-form descriptions as a stable contract across releases.
 
-Các nhóm nguyên nhân cần xét:
+Cause categories to examine:
 
-| Nhóm | Ví dụ cần kiểm tra |
+| Category | Examples to check |
 |---|---|
-| Vòng đời hợp lệ | Session idle/max, logout, grant/session đã bị thu hồi theo policy |
-| Client authentication | Secret hoặc phương thức xác thực client không còn đúng |
-| Quản lý token ở client | Không lưu giá trị mới, dùng nhầm realm/client, dữ liệu cũ từ storage |
-| Đồng thời/rotation | Nhiều request refresh cạnh tranh, retry token cũ sau lần đã thành công |
-| Hạ tầng/trạng thái | Database, cluster, clock hoặc network theo bằng chứng cụ thể |
-| An ninh | Refresh token bị lộ hoặc hành vi replay đáng ngờ |
+| Legitimate lifecycle | Session idle/max expiration, logout, grant/session revoked per policy |
+| Client authentication | Client secret or auth method no longer valid |
+| Client token management | Failing to persist new token, wrong realm/client, stale storage reads |
+| Concurrency/rotation | Concurrent competing refreshes, retrying old token after a successful rotation |
+| Infrastructure/state | Database, cluster, clock, or network per concrete evidence |
+| Security | Compromised refresh token or suspected replay behavior |
 
-Không kết luận token bị đánh cắp chỉ từ một đợt invalid grant. Cũng không bỏ qua khả năng an ninh chỉ vì lỗi có thể do client.
+Do not conclude tokens were stolen solely from one `invalid_grant` spike. Equally, do not ignore security possibilities merely because client bugs are common.
 
-### 5.2. Đặt mẫu số là refresh attempts
+### 5.2. Set Refresh Attempts as the Denominator
 
-Điều kiện chính có thể dựa trên:
+The primary condition can be based on:
 
 ```text
 Refresh failure ratio
-= Số refresh event có error trong cửa sổ
-  / Tổng refresh event trong cùng cửa sổ và phạm vi
+= Refresh events with error in window
+  / Total refresh events in same window and scope
 ```
 
-Đặt cạnh số lỗi tuyệt đối, tổng attempts, client và realm. HTTP token endpoint RPS là mẫu số khác vì bao gồm các grant khác.
+Place it beside absolute error counts, total attempts, client, and realm. HTTP token endpoint RPS is a different denominator because it includes other grant types.
 
-Với client ít hoạt động, cần ngưỡng riêng hoặc một nhánh phát hiện theo người dùng bị ảnh hưởng từ events. Không hạ ngưỡng toàn hệ thống chỉ để bắt một client hiếm rồi khiến mọi client lớn tạo nhiễu.
+For low-volume clients, use separate thresholds or an affected-user detector from events. Do not lower global thresholds just to catch one rare client if it makes every large client noisy.
 
-### 5.3. Rotation cần client xử lý đúng
+### 5.3. Rotation Requires Proper Client Handling
 
-Khi policy Keycloak áp dụng rotation, client cần dùng refresh token mới theo phản hồi/thỏa thuận của cơ chế đó. Cấu hình và ngoại lệ phải được xác minh theo release/client policy; xem [Server Administration Guide: Refresh token grant](https://www.keycloak.org/docs/latest/server_admin/index.html#_refresh_token_grant).
+When Keycloak policy enforces rotation, clients must use the newly issued refresh token per that mechanism's contract. Configuration and exceptions must be verified per release/client policy; see [Server Administration Guide: Refresh token grant](https://www.keycloak.org/docs/latest/server_admin/index.html#_refresh_token_grant).
 
-Cần kiểm tra ở client:
+Check on the client side:
 
-- Có lưu/trao đổi token mới nhất một cách nhất quán không?
-- Có nhiều tab, worker hoặc request cùng refresh một trạng thái không?
-- Khi timeout, client có biết request trước đã được server xử lý hay chưa?
-- Có retry vô hạn một token đã bị từ chối không?
-- Có phân biệt lỗi transport tạm thời với lỗi xác thực/grant cần kết thúc luồng không?
+- Does it store/exchange the latest token consistently?
+- Are multiple tabs, workers, or requests refreshing the same state simultaneously?
+- On timeout, does the client know whether the prior request succeeded server-side?
+- Does it infinitely retry an already-rejected token?
+- Does it distinguish transient transport errors from auth/grant errors that must end the flow?
 
-Không ghi token thật vào log để so sánh. Dùng tham chiếu/correlation được thiết kế an toàn và chỉ giữ dữ liệu cần thiết trong phạm vi được cấp quyền.
+Never log real tokens to compare them. Use securely designed references/correlations and keep only needed data within authorized scope.
 
-### 5.4. Replay cần điều tra theo chính sách thật
+### 5.4. Replay Must Be Investigated Under Actual Policy
 
-RFC 9700 mô tả bảo vệ refresh token, trong đó có rotation hoặc ràng buộc bên gửi để phát hiện/chống replay theo điều kiện áp dụng. Cơ chế phát hiện không tự xác định được bên nào trong hai bên trình token là người hợp lệ; xem [RFC 9700: Refresh Token Protection](https://www.rfc-editor.org/rfc/rfc9700#section-4.14).
+RFC 9700 describes refresh token protection, including rotation or sender-constraining to detect/prevent replay where applicable. Detection mechanisms cannot by themselves determine which of two presenters is legitimate; see [RFC 9700: Refresh Token Protection](https://www.rfc-editor.org/rfc/rfc9700#section-4.14).
 
-Trong Keycloak, cần đọc cấu hình reuse/rotation và hành vi release cụ thể trước khi diễn giải một chuỗi lỗi. Đối chiếu client version, thời gian, vị trí/kết nối có độ tin cậy phù hợp và các thay đổi grant/session.
+In Keycloak, read reuse/rotation settings and release-specific behavior before interpreting an error sequence. Cross-check client versions, timestamps, reliably identified locations/connections, and grant/session changes.
 
-Nếu đủ bằng chứng xâm phạm, xử lý grant/session/credential liên quan theo runbook ứng cứu. Không tắt rotation hay kéo dài timeout toàn realm chỉ để che lỗi và làm tỷ lệ giảm.
+If compromise evidence is strong, handle associated grants/sessions/credentials per the incident response runbook. Do not turn off rotation or stretch timeouts realm-wide just to hide errors and lower the ratio.
 
-## 6. Ví dụ rule Prometheus cho refresh failures
+## 6. Example Prometheus Rules for Refresh Failures
 
-### 6.1. Giả định bắt buộc của ví dụ
+### 6.1. Mandatory Assumptions of the Example
 
-- Metric và nhãn `event`/`error` đã được xác minh từ endpoint thật.
-- Nhãn `client_id` đã bật; nhãn `environment`/`cluster` được collector gán nhất quán.
-- Mọi instance được thu và dữ liệu trùng giữa collector được xử lý phù hợp.
-- Event `refresh_token` nằm trong tập được đo.
-- Có kiểm tra sức khỏe thu thập riêng; mất metric không được xem là hết lỗi.
+- Metric and `event`/`error` labels were verified from a live endpoint.
+- `client_id` label is enabled; `environment`/`cluster` labels are applied consistently by collectors.
+- All instances are scraped and duplicates across collectors are handled properly.
+- `refresh_token` events are within the measured set.
+- Separate collection health checks exist; missing metrics are not treated as zero errors.
 
-Các ngưỡng 20%, 20 failures, 100 attempts và ba phút dưới đây chỉ là dữ liệu minh họa, không phải cấu hình sản xuất dùng chung.
+The thresholds 20%, 20 failures, 100 attempts, and three minutes below are illustrative data only, not universal production config.
 
 ```yaml
 groups:
@@ -302,131 +302,131 @@ groups:
           severity: warning
           team: identity
         annotations:
-          summary: "Refresh failures cao ở một client/realm"
+          summary: "High refresh failures in a client/realm"
           description: >-
-            Kiểm tra error breakdown, session policy, client deploy,
-            rotation/concurrency và sức khỏe phụ thuộc trước khi phản ứng.
+            Inspect error breakdown, session policy, client deploy,
+            rotation/concurrency, and dependency health before reacting.
 ```
 
-Rule dùng mức tăng của từng counter trước khi cộng theo phạm vi, tránh cộng counter thô rồi xử lý reset như một chuỗi duy nhất. `increase()` là ước lượng theo mẫu thu thập trong cửa sổ, không phải bản audit đếm chính xác từng request.
+The rule uses per-counter increases before summing by scope, avoiding summing raw counters and handling resets as a single series. `increase()` estimates counts over samples in the window, not an exact per-request audit tally.
 
-### 6.2. Giới hạn cần giữ trong hồ sơ rule
+### 6.2. Limitations to Keep in Rule Documentation
 
-Nếu không có series failures vì chưa phát sinh lỗi, điều kiện có thể không tạo alert. Nhưng nếu series thiếu vì pipeline hoặc cấu hình sai, kết quả cũng có thể im lặng; cần cảnh báo chất lượng dữ liệu độc lập.
+If no failure series exists because no errors have occurred, the condition may not fire. Yet if series are missing due to pipeline or config faults, the rule can stay silent too; maintain independent data-quality alerts.
 
-Nếu bỏ nhãn client, rule chỉ còn phạm vi realm và có thể che một client nhỏ lỗi hoàn toàn. Nếu gộp nhiều cluster/môi trường do thiếu nhãn, ngưỡng và routing cũng mất ý nghĩa.
+Dropping the client label leaves only realm scope and can hide a small client failing completely. Merging clusters/environments due to missing labels likewise breaks thresholds and routing.
 
-Rule chưa bao phủ mọi tình huống: một client tạo rất ít attempts nhưng toàn bộ thất bại có thể không đạt ngưỡng. Một đợt lỗi cực ngắn cũng có thể không tồn tại đủ `for`. Những giới hạn này phải là lựa chọn có chủ ý.
+The rule does not cover every scenario: a low-volume client failing 100% of attempts may stay below the floor. A very brief error burst may not persist for the `for` duration. These limitations must be deliberate choices.
 
-## 7. Các detector bổ sung cho ba nhóm
+## 7. Complementary Detectors Across the Three Groups
 
-### 7.1. Không ép mọi bài toán vào cùng một rule
+### 7.1. Do Not Force Every Problem into One Rule
 
-| Detector | Điều kiện có thể kết hợp | Đường điều tra |
+| Detector | Combinable conditions | Investigation path |
 |---|---|---|
-| Login failures tăng | Khối lượng/tỷ lệ theo realm/client và baseline | Events theo target/nguồn, lockout, dependency |
-| Mẫu brute force/spraying | Số target/nguồn, tốc độ và cửa sổ dài/ngắn | SIEM, proxy/WAF, credential/account risk |
-| Lockout bất thường | Số/loại tài khoản bị khóa và policy | Trạng thái bảo vệ, ảnh hưởng người hợp lệ |
-| IdP lỗi | Lỗi theo bước/IdP và attempt cùng bước | Broker events, kết nối, cấu hình/trust |
-| Luồng IdP không hoàn tất | Probe/traffic hoàn tất giảm và dữ liệu đầy đủ | Browser/network/IdP callback |
-| Refresh failures | Tỷ lệ/khối lượng theo realm/client/error | Session/grant, client storage/concurrency, replay |
-| Thu thập hỏng | Target thiếu, ingest chậm, parser lỗi | Collector, nhãn, allowlist, retention |
+| Rising login failures | Volume/ratio by realm/client and baseline | Events by target/source, lockouts, dependencies |
+| Brute-force/spraying patterns | Target/source counts, velocity, short/long windows | SIEM, proxy/WAF, credential/account risk |
+| Anomalous lockouts | Count/type of locked accounts and policy | Protection status, impact on legitimate users |
+| IdP errors | Errors by step/IdP and attempts at same step | Broker events, connectivity, config/trust |
+| Incomplete IdP flows | Probe/completion traffic drop with healthy collection | Browser/network/IdP callbacks |
+| Refresh failures | Ratio/volume by realm/client/error | Sessions/grants, client storage/concurrency, replay |
+| Broken collection | Missing targets, ingest lag, parser errors | Collectors, labels, allowlists, retention |
 
-Một detector tổng hợp không thay detector chi tiết. Chọn tập phù hợp phạm vi hệ thống, rồi kiểm chứng những tình huống mà mỗi detector được giao phát hiện.
+An aggregated detector does not replace detailed detectors. Choose a set matching system scope, then test scenarios each detector is tasked to catch.
 
-### 7.2. Cảnh báo phụ thuộc và cảnh báo an ninh cần liên kết
+### 7.2. Link Dependency Alerts and Security Alerts
 
-Nếu IdP lỗi diện rộng làm login failures tăng, nên có grouping để người trực nhìn thấy một sự cố với các triệu chứng liên quan. Nhưng không tự đóng mọi cảnh báo an ninh chỉ vì có incident khả dụng cùng thời điểm.
+If a broad IdP outage drives up login failures, grouping helps responders see one incident with related symptoms. Never automatically close all security alerts simply because an availability incident overlaps in time.
 
-Nếu brute force làm hệ thống chậm, lỗi khả dụng cũng không được bỏ qua như “chỉ là security”. Cần xem mức ảnh hưởng dịch vụ và hành vi tấn công song song.
+If brute force slows the system down, availability errors must also not be dismissed as “just security.” Evaluate service impact and attack behavior in parallel.
 
-## 8. Routing, dữ liệu nhạy cảm và quản trị cảnh báo
+## 8. Routing, Sensitive Data, and Alert Governance
 
-### 8.1. Gửi đủ ngữ cảnh
+### 8.1. Send Sufficient Context
 
-Thông báo nên chứa realm/client/IdP ở mức được phép, thời điểm, giá trị ngưỡng, phạm vi traffic và đường tới dashboard/runbook có quyền truy cập.
+Notifications should contain permitted realm/client/IdP scope, timestamps, threshold values, traffic scope, and links to authorized dashboards/runbooks.
 
-Không đưa username, email, IP đầy đủ, token hoặc representation nhạy cảm vào kênh thông báo rộng. Những dữ liệu chi tiết nên nằm trong nguồn điều tra có kiểm soát, với tham chiếu để người được quyền truy cập.
+Do not put usernames, emails, full IPs, tokens, or sensitive representations into broad notification channels. Detailed data belongs in access-controlled investigative sources, referenced so authorized staff can look it up.
 
-Không đưa user/session làm label cảnh báo để có thông báo riêng cho từng người trong Prometheus. Điều đó vừa gây cardinality cao vừa làm dữ liệu cá nhân lan sang hệ thống nhận cảnh báo.
+Do not make user/session alert labels in Prometheus just to get per-user alerts. That causes high cardinality and leaks personal data into the alerting system.
 
-### 8.2. Grouping và dedup
+### 8.2. Grouping and Deduplication
 
-Đặt khóa nhóm theo loại sự cố và môi trường/cluster/realm/client/IdP phù hợp. Một IdP chung hỏng không nên tạo hàng nghìn thông báo không liên kết; một client riêng lỗi cũng không nên bị giấu trong nhóm quá rộng.
+Set grouping keys by incident type and appropriate environment/cluster/realm/client/IdP. One shared broken IdP should not spawn thousands of unlinked pages; one failing client should not hide inside an overly broad group.
 
-Với pipeline nhiều node/collector, xác minh dedup. Hai thông báo giống nhau có thể do thu trùng, không phải hai sự cố độc lập.
+With multi-node/multi-collector pipelines, verify deduplication. Two identical notifications may come from duplicate scraping, not two independent incidents.
 
-### 8.3. Silence có phạm vi và thời hạn
+### 8.3. Scoped and Time-Bounded Silences
 
-Khi bảo trì hoặc diễn tập, silence chỉ các đối tượng liên quan trong thời gian phù hợp. Giữ bằng chứng về lý do/chủ sở hữu và không làm mất dữ liệu gốc.
+During maintenance or drills, silence only affected targets for an appropriate window. Keep records of reason/owner and avoid dropping underlying data.
 
-Nếu rule ồn vì thiếu baseline, sửa logic hoặc nguồn dữ liệu. Không để một silence toàn bộ cảnh báo danh tính tồn tại vô thời hạn.
+If a rule is noisy due to missing baselines, fix the logic or data source. Never leave a platform-wide identity alert silence active indefinitely.
 
-## 9. Runbook chung khi cảnh báo firing
+## 9. General Runbook When an Alert Fires
 
 ```mermaid
 flowchart TD
-    A[Cảnh báo firing] --> B[Xác minh dữ liệu và phạm vi]
-    B --> C[Phân loại login, IdP hoặc refresh]
-    C --> D[Đối chiếu events, cấu hình và dependency]
-    D --> E[Đánh giá ảnh hưởng và bằng chứng an ninh]
-    E --> F[Chọn hành động đúng phạm vi]
-    F --> G[Kiểm chứng luồng hợp lệ và kiểm soát truy cập]
-    G --> H[Theo dõi phục hồi và cập nhật detector]
+    A[Alert firing] --> B[Verify data and scope]
+    B --> C[Classify login, IdP, or refresh]
+    C --> D[Cross-check events, config, and dependencies]
+    D --> E[Assess impact and security evidence]
+    E --> F[Choose properly scoped action]
+    F --> G[Verify valid flows and access controls]
+    G --> H[Monitor recovery and update detectors]
 ```
 
-### 9.1. Thứ tự kiểm tra
+### 9.1. Check Order
 
-1. Xác minh collector, thời gian, nhãn và tập event.
-2. Xác định ảnh hưởng theo realm/client/tenant, tránh gộp tất cả thành lỗi toàn nền tảng.
-3. Đọc error breakdown và đối chiếu thay đổi gần đây qua admin events/revision triển khai.
-4. Kiểm tra phụ thuộc và hoạt động hợp lệ đại diện.
-5. Phân loại mức tin cậy của giả thuyết an ninh, giữ bằng chứng cần thiết.
-6. Chọn biện pháp theo runbook với phạm vi và thời hạn rõ.
-7. Kiểm chứng lại thành công lẫn các yêu cầu phải bị từ chối.
+1. Verify collector, timestamps, labels, and event sets.
+2. Determine impact by realm/client/tenant; avoid treating everything as platform-wide failure.
+3. Read error breakdowns and cross-check recent changes via admin events/deployment revisions.
+4. Check dependencies and representative valid operations.
+5. Classify confidence of security hypotheses; preserve needed evidence.
+6. Choose runbook measures with explicit scope and duration.
+7. Re-verify both successes and requests that must be rejected.
 
-### 9.2. Điều kiện đóng
+### 9.2. Closure Conditions
 
-Không chỉ đợi alert tự hết firing. Cần xác nhận nguồn dữ liệu còn hoạt động, traffic đại diện đã phục hồi, retry storm đã dừng và không có thay đổi quyền/bảo vệ bị nới ngoài ý định.
+Do not merely wait for alerts to stop firing. Confirm data sources remain active, representative traffic recovered, retry storms stopped, and no protections or permissions were left loosened unintentionally.
 
-Với nghi ngờ replay hoặc chiếm tài khoản, việc lỗi giảm không tự chứng minh đã loại bỏ truy cập của bên xấu. Cần hoàn thành các bước ứng cứu và xác minh tại những nơi thực sự chấp nhận token/quyền.
+For suspected replay or account compromise, falling error counts do not prove malicious access was eliminated. Complete response steps and verify at every place that actually accepts tokens/permissions.
 
-## 10. Ba tình huống phân tích
+## 10. Three Analysis Scenarios
 
-### 10.1. Failures tăng từ một IP của công ty
+### 10.1. Failures Rising from a Corporate IP
 
-SIEM thấy login failures từ một IP tăng và nhiều tài khoản bị chạm tới. Chưa thể kết luận đây là một máy tấn công: IP có thể là NAT doanh nghiệp, một ứng dụng cấu hình sai hoặc nguồn tự động xấu.
+The SIEM shows rising login failures from one IP touching multiple accounts. You cannot yet conclude it is an attacker machine: the IP may be corporate NAT, a misconfigured application, or a bad automated source.
 
-Kiểm tra độ tin cậy của IP, client/target distribution, mã lỗi và lockout. Dùng biện pháp kiểm soát có phạm vi sau khi có căn cứ, đồng thời quan sát người dùng hợp lệ. Không khóa toàn bộ đường công ty chỉ vì vượt ngưỡng đếm tổng.
+Check IP trustworthiness, client/target distribution, error codes, and lockouts. Apply scoped controls once evidence holds, while watching legitimate users. Do not block the entire corporate egress just because an aggregate counter crossed a threshold.
 
-### 10.2. IdP lỗi sau xoay secret
+### 10.2. IdP Failing After Secret Rotation
 
-Lỗi xuất hiện ở bước lấy token của một IdP sau thời điểm thay secret; network và TLS vẫn bình thường. Đây là giả thuyết cấu hình mạnh, nhưng vẫn cần đối chiếu registration hiện hành và log phản hồi đã giảm dữ liệu nhạy cảm.
+Errors appear at an IdP's token retrieval step right after secret rotation; network and TLS remain healthy. This is a strong configuration hypothesis, yet still cross-check current registration and redacted response logs.
 
-Sửa giá trị/tham chiếu phù hợp tại đúng nơi sở hữu, kiểm chứng broker flow và các client bị ảnh hưởng. Không phục hồi secret đã bị thu hồi chỉ vì nó còn trong backup.
+Fix the proper value/reference at the authoritative owner, then verify broker flows and affected clients. Do not restore a revoked secret just because it remains in backups.
 
-### 10.3. Refresh errors tăng sau deploy frontend
+### 10.3. Refresh Errors Rising After Frontend Deploy
 
-Chỉ một client tăng lỗi, tập trung ngay sau deploy; login mới vẫn thành công. Kiểm tra client có lưu token mới, có nhiều luồng refresh đồng thời hoặc dùng storage cũ không.
+Only one client sees rising errors, concentrated right after deploy; fresh logins still succeed. Check whether the client persists new tokens, runs concurrent refresh loops, or reads stale storage.
 
-Nếu xác nhận lỗi concurrency, sửa việc điều phối refresh và xử lý kết quả theo policy, kiểm chứng cả timeout và multi-tab. Nếu bằng chứng không phù hợp với lỗi client hoặc có dấu hiệu replay, mở hướng điều tra an ninh thay vì tắt rotation để job chạy tiếp.
+If concurrency bugs are confirmed, fix refresh coordination and result handling per policy, testing both timeouts and multi-tab behavior. If evidence contradicts client bugs or indicates replay, open a security investigation instead of disabling rotation to let jobs keep running.
 
-## 11. Bài thực hành và kiểm chứng detector
+## 11. Practice Lab and Detector Verification
 
-Thực hiện trong môi trường thử với danh tính, client và IdP thử được chuẩn bị. Không tạo dò mật khẩu hàng loạt hay gửi traffic gây khóa tài khoản thật.
+Execute in a test environment with prepared test identities, clients, and test IdP. Do not run mass password guessing or send traffic that locks real accounts.
 
-| Tình huống có kiểm soát | Điều cần xác nhận |
+| Controlled scenario | What to confirm |
 |---|---|
-| Một vài login failures bình thường | Không tạo mức báo động quá mức đã định |
-| Burst failures vào tài khoản thử | Detector phát hiện đúng phạm vi, có bằng chứng |
-| Mẫu trải nhiều tài khoản thử | Detector phân tán có khả năng nhìn thấy |
-| IdP thử lỗi kết nối hoặc cấu hình | Chỉ rõ bước/IdP và không nhầm thành brute force |
-| Refresh token thử hết hạn/không hợp lệ | Phân loại được lỗi hợp lệ theo vòng đời |
-| Client thử refresh đồng thời dưới policy rotation | Có dữ liệu để điều tra và phản ứng phù hợp |
-| Restart một node | Counter reset không làm tăng lỗi giả |
-| Tắt đường thu thập thử | Có tín hiệu thiếu dữ liệu, không đóng incident nhầm |
-| Khôi phục điều kiện bình thường | Alert, routing và runbook xác nhận phục hồi đúng |
+| A few normal login failures | Does not trigger excessive alerting |
+| Failure burst against a test account | Detector triggers in right scope with evidence |
+| Pattern spread across multiple test accounts | Distributed detector has visibility |
+| Test IdP connection or config error | Identifies step/IdP without misclassifying as brute force |
+| Expired/invalid test refresh token | Categorizes legitimate lifecycle errors properly |
+| Test client refreshing concurrently under rotation policy | Data supports investigation and proper response |
+| Restarting one node | Counter reset creates no false error spikes |
+| Disabling test collection path | Missing-data signal triggers; incident is not closed falsely |
+| Restoring normal conditions | Alerts, routing, and runbooks confirm proper recovery |
 
-Ghi thời gian phát hiện, thời gian firing, số thông báo, dữ liệu hỗ trợ và các trường hợp bỏ sót. Hiệu chỉnh ngưỡng từ kết quả thay vì chỉ chạy một tình huống vượt ngưỡng rồi kết luận mọi detector đã tốt.
+Record detection time, firing time, notification count, supporting data, and missed cases. Calibrate thresholds from results rather than running a single threshold-crossing case and declaring every detector sound.
 
-Kết quả cần bàn giao là bộ điều kiện cảnh báo, nguồn dữ liệu, giới hạn phát hiện và runbook cho từng nhóm. Khi bằng chứng và hành động được nối rõ, cảnh báo giúp bảo vệ nền tảng danh tính mà vẫn giữ khả năng phân biệt lỗi vận hành, hành vi bị từ chối đúng và nguy cơ an ninh cần ứng cứu.
+Deliverables should include alert conditions, data sources, detection bounds, and runbooks per category. When evidence and actions are clearly connected, alerts help protect the identity platform while preserving the distinction between operational errors, rightful rejections, and security incidents requiring response.

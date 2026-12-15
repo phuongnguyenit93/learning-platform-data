@@ -1,322 +1,322 @@
-# Đánh giá định kỳ rủi ro bảo mật trong Security Assurance
+# Periodic Security Risk Assessment in Security Assurance
 
-## 1. Đánh giá định kỳ là gì, và vì sao không thể chỉ đánh giá một lần?
+## 1. What is periodic assessment, and why is assessing once never enough?
 
-**Đánh giá định kỳ rủi ro bảo mật (periodic risk assessment / risk reassessment)** là hoạt động có kế hoạch nhằm xem lại các kịch bản rủi ro đã nhận diện, phát hiện rủi ro mới và xác định **mức rủi ro hiện tại** dựa trên bối cảnh cùng những bằng chứng mới nhất. Sau mỗi kỳ, tổ chức phải biết kịch bản nào **tăng, giảm, giữ nguyên hoặc chưa đủ dữ liệu để kết luận**, ai quyết định phương án xử lý và khi nào cần kiểm tra lại.
+**Periodic security risk assessment (risk reassessment)** is a scheduled review of previously identified risk scenarios, discovery of emerging risks, and determination of **current risk levels** using the latest context and evidence. After each cycle, the organization must know which scenarios **increased, decreased, held steady, or lack sufficient data to conclude**, who decides treatment, and when to inspect next.
 
-Trong chương **Đánh giá rủi ro**, từ “định kỳ” không có nghĩa là chép lại bảng chấm điểm của kỳ trước. Giả sử tháng trước API phân quyền theo tenant đã qua kiểm thử, nhưng hôm nay xuất hiện endpoint CSV mới; kết quả kiểm thử cũ không tự chứng minh endpoint mới cũng an toàn. Tương tự, sao lưu hoạt động mỗi ngày không chứng minh khả năng **khôi phục** sau khi chuyển sang nhà cung cấp lưu trữ mới.
+In the **Risk Assessment** chapter, "periodic" does not mean copying last cycle's scorecard. Suppose tenant authorization passed testing last month, yet a new CSV export endpoint arrived today; old test results do not prove the new endpoint is safe. Likewise, daily running backups do not prove **recoverability** after switching to a new storage vendor.
 
-Với module **SECURITY_SECURITY_ASSURANCE**, đánh giá định kỳ gắn trực tiếp với việc **cung cấp bằng chứng rằng hệ thống đáp ứng mục tiêu bảo mật**: từ nhận diện thay đổi và phân tích rủi ro, cập nhật yêu cầu và security controls, đến kiểm thử, audit, xử lý phát hiện, đánh giá rủi ro còn lại và cải tiến liên tục trong phát triển và vận hành.
+In the **SECURITY_SECURITY_ASSURANCE** module, periodic assessment directly supports **providing evidence that systems meet security objectives**: from identifying changes and analyzing risks, updating requirements and security controls, to testing, auditing, resolving findings, assessing residual risk, and continuously improving across development and operations.
 
-**Kết quả học tập:** sau bài này, người học có thể:
+**Learning outcomes:** after this lesson, learners will be able to:
 
-1. Lập lịch đánh giá lại theo mức rủi ro và nhận biết các sự kiện phải đánh giá ngoài lịch.
-2. Chọn phạm vi, chuẩn bị dữ liệu đầu vào và xác minh chất lượng bằng chứng.
-3. Đánh giá lại tác động, khả năng xảy ra và mức rủi ro còn lại dựa trên hiệu lực thực tế của kiểm soát.
-4. Giải thích rõ vì sao điểm hoặc mức ưu tiên thay đổi giữa hai kỳ, kể cả khi phương pháp, phạm vi hay độ tin cậy đã thay đổi.
-5. Lưu hồ sơ quyết định, giao hành động, retest và chuyển cấp đúng thẩm quyền, bảo đảm không bỏ sót rủi ro trọng yếu.
+1. Schedule reassessments proportionate to risk and recognize events requiring out-of-cycle review.
+2. Select scope, prepare input packages, and verify evidence quality.
+3. Re-evaluate impact, likelihood, and residual risk based on actual control effectiveness.
+4. Explain clearly why scores or priority tiers shift between cycles, including when methodology, scope, or confidence changed.
+5. Record decisions, assign actions, retest, and escalate under proper authority without dropping critical risks.
 
-## 2. Phân biệt các hoạt động có liên quan
+## 2. Distinguishing related activities
 
-| Hoạt động | Câu hỏi trọng tâm | Kết quả |
+| Activity | Core question | Output |
 | --- | --- | --- |
-| **Đánh giá rủi ro ban đầu** | Những kịch bản nào có thể làm tổn hại mục tiêu bảo mật và mức độ ra sao? | Risk register khởi tạo, giả định, ưu tiên, phương án xử lý. |
-| **Đánh giá lại định kỳ** | Rủi ro từ kỳ trước **có còn đúng**, kiểm soát hiện nay hiệu quả đến đâu, có rủi ro mới không? | Bản cập nhật có phiên bản, mức hiện tại, xu hướng, quyết định và mốc kiểm tra tiếp. |
-| **Đánh giá lại theo sự kiện** | Một thay đổi/sự cố vừa xảy ra có làm thay đổi giả định hoặc mức phơi nhiễm không? | Đánh giá bổ sung kịp thời, cập nhật mức rủi ro và hành động ngay. |
-| **Giám sát liên tục** | Có dấu hiệu kiểm soát suy giảm, sai cấu hình, phát hiện mới hoặc đe dọa bất thường không? | Cảnh báo, dữ liệu vận hành, trigger cho đánh giá lại. |
-| **Kiểm thử/đánh giá control** | Kiểm soát cụ thể có đáp ứng yêu cầu trong trường hợp, phiên bản và môi trường đã thử không? | Bằng chứng pass/fail, kết quả diễn tập, finding và giới hạn kiểm chứng. |
-| **Audit** | Hoạt động/kiểm soát có đáp ứng tiêu chí audit theo phạm vi không? | Phát hiện, kết luận kiểm toán, khuyến nghị hoặc yêu cầu khắc phục. |
-| **Rà soát quản trị** | Cấp quản lý cần quyết định gì về mục tiêu, rủi ro, nguồn lực và hiệu lực chương trình? | Quyết định có thẩm quyền, phân công, nguồn lực và theo dõi thực hiện. |
+| **Initial risk assessment** | Which scenarios can harm security objectives and to what extent? | Initial risk register, assumptions, priorities, treatment options. |
+| **Periodic reassessment** | Do prior risks **still hold**, how effective are controls today, and what new risks emerged? | Versioned update with current levels, trends, decisions, and next review milestone. |
+| **Event-driven reassessment** | Did a recent change or incident alter assumptions or exposure? | Timely supplemental assessment, updated risk levels, and immediate actions. |
+| **Continuous monitoring** | Are there signs of control degradation, misconfiguration, new findings, or anomalous threats? | Alerts, operational telemetry, reassessment triggers. |
+| **Control testing/assessment** | Does a specific control meet requirements in the tested cases, version, and environment? | Pass/fail evidence, drill outputs, findings, verification limits. |
+| **Audit** | Do operations/controls conform to audit criteria within scope? | Findings, audit opinions, recommendations, or corrective mandates. |
+| **Governance review** | What must leadership decide regarding objectives, risks, resources, and program efficacy? | Authorized decisions, assignments, funding, and execution tracking. |
 
-Các hoạt động liên kết nhưng không thay thế nhau. Chẳng hạn, đánh giá định kỳ sử dụng kết quả pentest, test phân quyền và audit để cập nhật rủi ro; nó **không phải** một lần pentest mới, cũng **không phải** giấy phê duyệt mặc định cho mọi rủi ro chưa xử lý.
+These activities connect yet do not replace each other. For instance, periodic assessment consumes pentest, authorization-test, and audit results to refresh risk posture; it is **not** a fresh pentest itself, nor a blanket sign-off for unresolved risks.
 
-Một chương trình trưởng thành thường kết hợp **lịch đánh giá định kỳ** với **giám sát và kích hoạt đánh giá theo sự kiện**. Đợi đến cuối quý để xử lý bằng chứng đang có về rò rỉ dữ liệu có thể khiến thiệt hại tiếp diễn.
+A mature program combines a **periodic assessment cadence** with **monitoring and event-driven triggers**. Waiting until quarter-end to act on active data-leak evidence allows harm to compound.
 
-## 3. Đối tượng và phạm vi phải được rà soát mỗi kỳ
+## 3. Targets and scope to review each cycle
 
-Đơn vị đánh giá nên là **kịch bản rủi ro gắn tài sản, mục tiêu, ngữ cảnh và chủ sở hữu**, thay vì nhận định chung “hệ thống an toàn”.
+The unit of assessment should be a **risk scenario tied to assets, objectives, context, and owners**, rather than a generic assertion like "the system is secure."
 
-Ví dụ, một nền tảng SaaS quản lý hồ sơ nhân viên có thể có:
+For example, an employee-records SaaS platform might have:
 
-- **Bí mật:** người dùng thuộc tenant A truy xuất được hồ sơ tenant B qua API export.
-- **Toàn vẹn:** người không đủ quyền sửa tài khoản nhận lương hoặc vượt bước phê duyệt.
-- **Sẵn sàng:** bản backup tồn tại nhưng không phục hồi kịp khi dịch vụ ngừng hoạt động.
-- **Truy vết:** thay đổi nhạy cảm không ghi đầy đủ danh tính, hành động và kết quả.
-- **Quyền riêng tư và nghĩa vụ dữ liệu:** dữ liệu bị chia sẻ vượt mục đích hoặc giữ quá thời hạn áp dụng.
+- **Confidentiality:** a tenant A user retrieves tenant B records via an export API.
+- **Integrity:** an unauthorized user edits payroll bank accounts or bypasses approval.
+- **Availability:** backups exist yet fail to restore in time during a service outage.
+- **Traceability:** sensitive edits omit full actor identity, action, and outcome.
+- **Privacy and data obligations:** data is shared beyond stated purpose or retained past allowed limits.
 
-Mỗi rủi ro cần liên kết đến nơi đang có thông tin mới: **asset inventory, data-flow diagram, threat model, risk register, requirement, control catalog, kết quả test, audit, incident, backlog khắc phục và các quyết định chấp nhận rủi ro**.
+Every risk links to where fresh data lives: **asset inventories, data-flow diagrams, threat models, risk registers, requirements, control catalogs, test results, audits, incidents, remediation backlogs, and risk-acceptance records**.
 
-### 3.1. Khi nào xem một rủi ro là “cùng kịch bản”?
+### 3.1. When is a risk considered "the same scenario"?
 
-Đối chiếu **tài sản, đường gây hại, hậu quả, phạm vi, chủ sở hữu và cách xử lý**. Một finding mới trên endpoint khác có thể thuộc kịch bản cũ nếu có cùng hậu quả và chủ sở hữu; lúc đó liên kết finding thay vì tạo nhiều bản ghi trùng. Nếu luồng mới mở rộng phạm vi từ một tenant thử nghiệm sang toàn bộ production, hoặc tạo ra hậu quả khác cần người ra quyết định khác, cần cập nhật hoặc tạo risk ID mới với lý do rõ ràng.
+Compare **assets, harmful paths, consequences, scope, owners, and treatment approaches**. A new finding on another endpoint may fit an existing scenario if it shares the same consequence and owner; in that case, link the finding instead of creating duplicate records. If a new flow widens scope from one test tenant to all of production, or introduces a distinct consequence needing a different decision-maker, update or create a new risk ID with clear rationale.
 
-Đánh giá định kỳ phải phát hiện cả **rủi ro không còn trong phạm vi**: tính năng đã dừng, dữ liệu đã được hủy có bằng chứng, nhà cung cấp đã rời hệ thống. Việc đưa risk ID vào trạng thái đóng/retired cần có căn cứ; chỉ vì không thấy sự cố mới không đủ để kết luận rủi ro biến mất.
+Periodic review must also spot **risks no longer in scope**: decommissioned features, evidenced data deletion, or offboarded vendors. Retiring a risk ID requires concrete justification; merely observing no new incidents never suffices to conclude a risk vanished.
 
-### 3.2. Không bỏ sót phần chưa được kiểm kê
+### 3.2. Do not overlook uninventoried items
 
-Nếu bảng tổng hợp báo “100% rủi ro đã đánh giá” nhưng không bao gồm API mới, kho backup mới và tích hợp đối tác mới thì tỷ lệ đó chỉ phản ánh **danh sách cũ**. Trong mỗi kỳ cần đối chiếu phạm vi với các nguồn cập nhật hệ thống:
+If a summary reports "100% of risks assessed" while omitting new APIs, new backup vaults, and new partner integrations, that rate reflects only the **stale catalog**. Each cycle, reconcile scope against system-change sources:
 
-| Nguồn thay đổi | Thông tin cần đối chiếu |
+| Change source | Information to reconcile |
 | --- | --- |
-| Danh mục tài sản, API, dữ liệu | Tài sản/luồng dữ liệu mới, đổi chủ sở hữu, tăng độ nhạy cảm hoặc số người bị ảnh hưởng. |
-| Sổ thay đổi/release và IaC | Endpoint, quyền, tài khoản dịch vụ, network, hạ tầng, công cụ giám sát mới. |
-| Quy trình nghiệp vụ và BIA | Thời điểm cao điểm, mức tác động khi gián đoạn, mục tiêu RTO/RPO. |
-| Nhà cung cấp và hợp đồng | Tích hợp, vị trí lưu trữ, SLA, phân định trách nhiệm và thay đổi nghĩa vụ. |
-| Threat intelligence, incident, audit | Đường tấn công mới, điểm yếu phát hiện, sai lệch của kiểm soát và hậu quả đã quan sát. |
+| Asset, API, data catalogs | New assets/data flows, ownership transfers, higher sensitivity or user reach. |
+| Change/release logs and IaC | New endpoints, permissions, service accounts, networks, infra, monitoring tools. |
+| Business processes and BIA | Peak windows, outage impact levels, RTO/RPO targets. |
+| Vendors and contracts | Integrations, storage locations, SLAs, responsibility splits, obligation shifts. |
+| Threat intel, incidents, audits | New attack paths, discovered weaknesses, control drift, observed harms. |
 
-## 4. Thiết kế lịch đánh giá dựa trên rủi ro
+## 4. Designing a risk-based assessment schedule
 
-### 4.1. Lịch định kỳ là quyết định quản trị
+### 4.1. Cadence is a governance decision
 
-Không có một lịch “mỗi tháng” hay “mỗi năm” phù hợp với mọi loại rủi ro. Chu kỳ nên dựa vào **mức tác động, mức rủi ro hiện tại, tốc độ thay đổi hệ thống, bề mặt phơi nhiễm, mức độ tin cậy của bằng chứng, nghĩa vụ và thời hạn quyết định chấp nhận rủi ro**.
+No single "monthly" or "annual" schedule fits every risk. Cadence should reflect **impact magnitude, current risk level, rate of system change, exposure surface, evidence confidence, obligations, and risk-acceptance expiry**.
 
-Ví dụ nội bộ **chỉ để minh họa**:
+Internal example **for illustration only**:
 
-| Nhóm rủi ro | Lịch rà soát ví dụ | Cơ chế bổ sung |
+| Risk group | Example review schedule | Supplemental mechanism |
 | --- | --- | --- |
-| Rủi ro cao, đường khai thác dễ mở rộng, bằng chứng thiếu | Xem trạng thái **hằng tuần**, đánh giá lại ngay sau thay đổi trọng yếu | Cảnh báo, biện pháp giảm phơi nhiễm và chuyển cấp khi vượt ngưỡng. |
-| Rủi ro trung bình có nhiều thay đổi kỹ thuật | Đánh giá lại **hằng tháng** | Cập nhật khi có kết quả test, incident hoặc thay quyền. |
-| Rủi ro thấp, dịch vụ ổn định và bằng chứng có hiệu lực | Đánh giá lại **hằng quý hoặc theo chu kỳ đã phê duyệt** | Theo dõi trigger; không bỏ qua nghĩa vụ kiểm tra theo hợp đồng/chính sách. |
-| Đánh giá phạm vi và khẩu vị rủi ro cấp chương trình | Theo kỳ quản trị đã phê duyệt, ví dụ **hằng năm** | Cập nhật khi thay đổi chiến lược, hợp đồng, pháp luật hoặc bối cảnh đe dọa. |
+| High risk, easily widened exploit paths, weak evidence | **Weekly** status check; immediate reassessment upon major changes | Alerts, exposure-reduction measures, threshold escalation. |
+| Medium risk in fast-changing systems | **Monthly** reassessment | Update upon test results, incidents, or permission shifts. |
+| Low risk, stable services, valid evidence | **Quarterly or per approved cadence** | Monitor triggers; honor contractual/policy testing duties. |
+| Program-level scope and risk appetite review | Per approved governance cycle, e.g., **annually** | Refresh on strategic, contractual, legal, or threat-landscape shifts. |
 
-Các tần suất trên **không phải tiêu chuẩn bắt buộc**. Chỉ ban hành lịch sau khi có chủ sở hữu chấp thuận và xác định cách xử lý trường hợp không thể hoàn tất đúng hạn. Một rủi ro cao không tự trở thành thấp khi đến hạn rà soát.
+These frequencies are **not mandatory standards**. Publish schedules only once owners accept them and define handling if reviews miss deadlines. A high risk does not turn low simply because its review date arrived.
 
-### 4.2. Đánh giá ngoài lịch khi có sự kiện kích hoạt
+### 4.2. Out-of-cycle assessment when triggers fire
 
-| Trigger | Câu hỏi phải đánh giá ngay | Ví dụ điều chỉnh |
+| Trigger | Question requiring immediate check | Example adjustment |
 | --- | --- | --- |
-| **Phát hiện lỗ hổng hoặc test thất bại** | Control nào bị chứng minh không đạt? Có cần cô lập đường gây hại? | Test export sai tenant thất bại → cập nhật rủi ro lộ dữ liệu và xử lý. |
-| **Sự cố hoặc near-miss** | Hậu quả/khả năng trước đây đã bị đánh giá thấp? | Có dấu hiệu khai thác thật → kích hoạt incident response và đánh giá lại. |
-| **Thay đổi kiến trúc, API, quyền** | Ranh giới tin cậy hoặc đường dữ liệu mới có nằm trong đánh giá cũ? | Thêm endpoint tải CSV → mở rộng threat model và test phân quyền. |
-| **Thay đổi kho dữ liệu/backup/nhà cung cấp** | Control có còn hiệu lực tại hệ thống mới không? | Di chuyển backup → yêu cầu diễn tập restore lại. |
-| **Bằng chứng hết hiệu lực hoặc thiếu** | Có thể tiếp tục dựa vào kết luận cũ không? | Chứng cứ test trên phiên bản cũ không còn đại diện build mới. |
-| **Thay đổi nghĩa vụ, SLA, mô hình kinh doanh** | Mức tác động hoặc tiêu chí chấp nhận có khác trước? | Mở rộng khách hàng và thời hạn trả lương → đánh giá lại tác động. |
-| **Risk acceptance sắp hết hạn** | Còn chấp nhận được không, ai có thẩm quyền gia hạn? | Trước ngày hết hạn, kiểm tra thực trạng và phê duyệt lại nếu đủ điều kiện. |
+| **Vulnerability found or test failed** | Which control failed? Must the harmful path be isolated? | Cross-tenant export test fails → update data-leak risk and remediate. |
+| **Incident or near-miss** | Were prior consequences/likelihood underestimated? | Active exploitation signals → trigger incident response and reassess. |
+| **Architecture, API, or permission changes** | Were new trust boundaries or data paths covered previously? | CSV download endpoint added → expand threat model and authZ tests. |
+| **Data store/backup/vendor change** | Do controls still hold on the new platform? | Backup migrated → require fresh restore drill. |
+| **Expired or missing evidence** | Can we still rely on old conclusions? | Tests on old versions no longer represent the new build. |
+| **Obligation, SLA, or business-model change** | Have impact levels or acceptance criteria shifted? | Customer growth and tighter payroll SLAs → reassess impact. |
+| **Expiring risk acceptance** | Is it still acceptable, and who holds renewal authority? | Before expiry, check live state and re-approve only if qualified. |
 
-**Lịch là ngưỡng tối đa để nhớ rà soát**, không phải lý do trì hoãn việc ngăn chặn sự cố. Khi có bằng chứng rò rỉ đang diễn ra hoặc vượt ngưỡng khẩn, đi theo playbook sự cố và quy trình chuyển cấp ngay; hồ sơ đánh giá sẽ ghi lại quyết định.
+**Schedules are maximum intervals to prompt reviews**, never excuses to delay stopping incidents. When live leaks or emergency breaches surface, follow incident playbooks and immediate escalation; assessment records capture the decision afterward.
 
-### 4.3. Thời hạn và trách nhiệm
+### 4.3. Deadlines and accountability
 
-Mỗi risk ID nên có `last_assessed_at`, `next_review_due`, `review_triggers`, `risk_owner`, trạng thái bằng chứng và liên kết đến review gần nhất. Nhóm security/GRC theo dõi việc đến hạn, nhưng **người sở hữu rủi ro** chịu trách nhiệm về quyết định xử lý trong phạm vi thẩm quyền. Một bản ghi quá hạn phải có owner và lộ trình xử lý, không được ẩn khỏi dashboard.
+Each risk ID should carry `last_assessed_at`, `next_review_due`, `review_triggers`, `risk_owner`, evidence status, and a link to the latest review. Security/GRC tracks due dates, while the **risk owner** bears accountability for treatment decisions within authority. Overdue records need explicit owners and remediation tracks—never hide them from dashboards.
 
-## 5. Bộ đầu vào và chất lượng bằng chứng cho phiên đánh giá
+## 5. Input package and evidence quality for a review cycle
 
-Trước khi chấm lại rủi ro, thu thập **bằng chứng thay đổi kể từ kỳ trước** và thông tin hiện tại. Một gói đầu vào khả dụng gồm:
+Before re-scoring risks, gather **evidence of changes since the prior cycle** plus current state. A practical input package includes:
 
-| Nhóm đầu vào | Điều cần kiểm tra | Loại bằng chứng |
+| Input group | What to verify | Evidence types |
 | --- | --- | --- |
-| **Baseline kỳ trước** | Risk ID, kịch bản, điểm, phương pháp chấm, giả định, chủ sở hữu, quyết định. | Risk register phiên bản đã chốt; lịch sử thay đổi. |
-| **Phạm vi hiện tại** | Asset inventory, luồng dữ liệu, API, tenant, phân loại dữ liệu, nhà cung cấp. | Data flow, asset snapshot, thay đổi thiết kế/release. |
-| **Yêu cầu và controls** | Security requirements còn phù hợp, control mới/đã bỏ, phân quyền và cấu hình thực tế. | Policy, IaC, bản cấu hình theo môi trường, code review. |
-| **Kiểm thử và diễn tập** | Phạm vi test âm, kiểm tra chéo tenant/vai trò, khôi phục dữ liệu, kiểm soát quyền. | Báo cáo theo build, môi trường, thời điểm, dữ liệu thử, kết quả. |
-| **Audit/finding/sự cố** | Sai lệch, kết quả điều tra, root cause, độ lặp, các đường gây hại chưa kiểm tra. | Audit report, finding, incident timeline và postmortem. |
-| **Tiến độ xử lý** | Action đến hạn, triển khai và retest; hiệu lực biện pháp tạm thời. | Ticket, commit, release record, kết quả xác minh độc lập khi cần. |
-| **Bối cảnh và nghĩa vụ** | Tác động nghiệp vụ, hợp đồng, chính sách, ngưỡng rủi ro, mức chấp nhận. | BIA, quyết định quản trị, hồ sơ tuân thủ có thẩm quyền. |
+| **Prior baseline** | Risk IDs, scenarios, ratings, scoring method, assumptions, owners, decisions. | Locked risk register version; change history. |
+| **Current scope** | Asset inventory, data flows, APIs, tenants, classification, vendors. | Data flows, asset snapshots, design/release changes. |
+| **Requirements and controls** | Security requirements remain fit; added/removed controls; live permissions/configs. | Policies, IaC, per-environment configs, code reviews. |
+| **Testing and drills** | Negative test scope, cross-tenant/role checks, data recovery, access checks. | Reports tied to build, environment, timestamp, test data, results. |
+| **Audits/findings/incidents** | Deviations, investigation outcomes, root causes, recurrence, untested paths. | Audit reports, findings, incident timelines, and postmortems. |
+| **Remediation progress** | Due actions, deployments and retests; interim measure effectiveness. | Tickets, commits, release records, independent verification where needed. |
+| **Context and obligations** | Business impact, contracts, policies, risk thresholds, acceptance limits. | BIA, governance decisions, authoritative compliance records. |
 
-### 5.1. Bằng chứng phải đúng phạm vi và thời điểm
+### 5.1. Evidence must match scope and time
 
-Không nên xem mọi tài liệu đều chứng minh được hiệu lực kiểm soát:
+Do not treat every artifact as proof of control effectiveness:
 
-- **Thiết kế phân quyền** chỉ chứng minh ý định; **test truy cập trái phép** mới quan sát hành vi trong phạm vi kiểm thử.
-- **Cấu hình “backup enabled”** chứng minh cơ chế sao lưu dự kiến; **báo cáo restore** mới cho thấy khả năng phục hồi trong điều kiện đã thử.
-- **Báo cáo test staging** có giá trị nhưng có thể không phản ánh policy hoặc dữ liệu production; cần đối chiếu các khác biệt đáng kể.
-- **Một lần pentest không có finding** không chứng minh mọi API, vai trò và trường dữ liệu đã được kiểm tra.
-- **Một ticket được đóng** không tự chứng minh bản sửa đã chạy ở môi trường cần bảo vệ.
+- **Authorization design docs** prove intent; **unauthorized-access tests** observe behavior within test scope.
+- **"Backup enabled" settings** prove intended scheduling; **restore reports** show actual recoverability under tested conditions.
+- **Staging test reports** add value yet may omit production policies or data differences; reconcile material gaps.
+- **One clean pentest** does not prove every API, role, and data field was tested.
+- **A closed ticket** does not prove the fix runs in the target environment.
 
-Mỗi evidence ref nên có **nguồn phát sinh, môi trường, phiên bản/commit hoặc cấu hình, thời điểm, phạm vi, kết quả, người kiểm tra và hạn chế**. Dữ liệu test và báo cáo cần tránh đưa token thật, khóa hay thông tin khách hàng vào tài liệu rà soát.
+Every evidence ref should specify **origin, environment, version/commit or config, timestamp, scope, outcome, verifier, and limitations**. Keep real tokens, keys, and customer data out of review test data and reports.
 
-### 5.2. Xử lý thiếu dữ liệu và bất định
+### 5.2. Handling missing data and uncertainty
 
-Nếu chưa thể khẳng định control hiệu quả, ghi `unverified` hoặc `unknown` và đánh dấu **độ tin cậy thấp**, kèm action xác minh. Không tự hạ rủi ro vì “không phát hiện sự cố” khi hệ thống chưa có logging hoặc test đủ phạm vi.
+If control effectiveness cannot be confirmed, mark `unverified` or `unknown` and assign **low confidence**, paired with a verification action. Never lower risk due to "no incidents detected" when logging or test coverage is incomplete.
 
-Một quy tắc thực hành: **control chỉ giúp giảm mức rủi ro hiện tại trong phạm vi có căn cứ**. Control đã lên kế hoạch hoặc mới merge chưa retest có thể ảnh hưởng **target residual risk** (mục tiêu sau xử lý), chưa đương nhiên ảnh hưởng **current residual risk**.
+Practical rule: **controls lower current risk only within substantiated scope**. Planned or merged-but-unretested controls can inform **target residual risk**, not automatically **current residual risk**.
 
-## 6. Quy trình đánh giá định kỳ từng bước
+## 6. Step-by-step periodic assessment workflow
 
 ```mermaid
 flowchart TD
-    A["Chốt kỳ, phạm vi và baseline"] --> B["Đối chiếu tài sản, thay đổi, rủi ro mới"]
-    B --> C["Thu thập và xác minh evidence"]
-    C --> D["Đánh giá lại impact, likelihood và control effectiveness"]
-    D --> E["So sánh mức hiện tại với kỳ trước và ngưỡng"]
-    E --> F{"Rủi ro vượt ngưỡng, nghĩa vụ bắt buộc hoặc sự cố?"}
-    F -->|"Có"| G["Kích hoạt giảm phơi nhiễm / chuyển cấp kịp thời"]
-    F -->|"Không"| H["Xây phương án xử lý và ưu tiên"]
-    G --> I["Risk owner/đúng cấp phê duyệt quyết định"]
+    A["Lock period, scope, and baseline"] --> B["Reconcile assets, changes, new risks"]
+    B --> C["Gather and verify evidence"]
+    C --> D["Re-evaluate impact, likelihood, and control effectiveness"]
+    D --> E["Compare current posture vs. prior cycle and thresholds"]
+    E --> F{"Breaches threshold, mandatory rule, or incident?"}
+    F -->|"Yes"| G["Trigger exposure reduction / timely escalation"]
+    F -->|"No"| H["Build treatment plan and priorities"]
+    G --> I["Risk owner / authorized approver decides"]
     H --> I
-    I --> J["Giao action, yêu cầu test và bằng chứng đóng"]
-    J --> K["Retest, cập nhật risk register và lịch sử"]
-    K --> L["Theo dõi đến kỳ hoặc trigger tiếp theo"]
+    I --> J["Assign actions, require tests and closure evidence"]
+    J --> K["Retest, update risk register and history"]
+    K --> L["Monitor until next cycle or trigger"]
     L --> B
 ```
 
-### Bước 1 — Chốt phạm vi và baseline
+### Step 1 — Lock scope and baseline
 
-Ghi rõ **kỳ đánh giá, ngày khóa số liệu, phiên bản risk register, danh mục sản phẩm/tài sản trong phạm vi, phương pháp chấm và ngưỡng chấp nhận**. Xác định những thay đổi lớn sẽ khiến dữ liệu kỳ trước không còn so sánh trực tiếp được. Ví dụ, quý trước chỉ bao gồm API đọc hồ sơ; quý này có cả export và download. Khi đó mẫu số, phạm vi test và mức phơi nhiễm đã đổi.
+Record **assessment cycle, data-cutoff date, risk register version, in-scope products/assets, scoring method, and acceptance thresholds**. Flag structural changes that make direct cycle-to-cycle comparison invalid. For instance, last quarter covered read APIs only, while this quarter adds export and download—changing denominators, test scope, and exposure.
 
-### Bước 2 — Rà soát kịch bản cũ và nhận diện kịch bản mới
+### Step 2 — Review existing scenarios and identify new ones
 
-Với từng bản ghi, đặt các câu hỏi:
+For each record, ask:
 
-1. Tài sản, người sử dụng, nhà cung cấp và luồng dữ liệu có thay đổi không?
-2. Mục tiêu bảo mật và hậu quả nghiệp vụ có còn như kỳ trước?
-3. Điều kiện/đường tấn công đã thay đổi thế nào? Có điểm yếu mới?
-4. Những control cũ còn tồn tại và có áp dụng đúng chỗ không?
-5. Phát hiện mới liên kết với risk ID cũ hay là kịch bản cần ID riêng?
+1. Did assets, users, vendors, or data flows change?
+2. Do security objectives and business consequences match last cycle?
+3. How did attack conditions/paths shift? Are there new weaknesses?
+4. Do legacy controls still exist and enforce properly everywhere?
+5. Do new findings belong under an existing risk ID or require a dedicated scenario?
 
-Không xóa dấu vết kịch bản cũ chỉ để làm bảng ngắn. Nếu đóng, lưu lý do, bằng chứng và quyền phê duyệt.
+Never delete old scenario history just to shorten tables. When closing an item, preserve rationale, evidence, and approval authority.
 
-### Bước 3 — Đánh giá hiệu lực thực tế của controls
+### Step 3 — Evaluate actual control effectiveness
 
-Đối chiếu **mỗi control với đúng rủi ro và yêu cầu** nó cần giảm. Ví dụ, mã hóa database có thể giảm nguy cơ lộ dữ liệu từ thiết bị lưu trữ nhưng không chữa lỗi API trả dữ liệu sau khi giải mã cho người không đủ quyền.
+Map **each control to the exact risk and requirement** it mitigates. For example, database encryption protects against storage-media theft yet does not stop an API from returning decrypted rows to an unauthorized caller.
 
-Phân loại control có thể dùng `verified_effective`, `partially_effective`, `implemented_unverified`, `failed` hoặc `unknown`. Khi một control thất bại, ghi finding, mức phơi nhiễm, biện pháp giảm rủi ro tức thời và điều kiện retest.
+Classify controls using statuses such as `verified_effective`, `partially_effective`, `implemented_unverified`, `failed`, or `unknown`. When a control fails, record the finding, exposure level, interim risk reduction, and retest conditions.
 
-### Bước 4 — Chấm lại tác động, khả năng và rủi ro còn lại
+### Step 4 — Re-score impact, likelihood, and residual risk
 
-Theo một phương pháp minh họa, tổ chức định nghĩa mức **impact** và **likelihood** từ 1 đến 5; có thể lấy tích làm **điểm ưu tiên tương đối**:
+In an illustrative approach, the organization defines **impact** and **likelihood** from 1 to 5 and uses their product as a **relative priority score**:
 
 ```text
-Risk score (minh họa) = Impact (1..5) × Likelihood (1..5)
+Risk score (illustrative) = Impact (1..5) × Likelihood (1..5)
 
-Inherent risk: mức kịch bản chưa tính control trong phạm vi giả định.
-Current residual risk: mức sau các control đang có và được chứng minh phù hợp.
-Target residual risk: mức dự kiến sau control còn trong kế hoạch.
+Inherent risk: scenario rating excluding controls in the assumed baseline.
+Current residual risk: rating after existing, appropriately evidenced controls.
+Target residual risk: projected rating after planned controls.
 ```
 
-**Điểm 20 không phải xác suất 20% và không có nghĩa rủi ro gấp đôi điểm 10.** Hai thang 1–5 là đánh giá thứ bậc; phép nhân chỉ giúp sắp thứ tự tương đối theo phương pháp nội bộ. Phải lưu định nghĩa thang, người đánh giá và căn cứ; không suy độ chính xác thống kê từ điểm số.
+**A score of 20 is not 20% probability, nor double the risk of 10.** Both 1–5 scales are ordinal; multiplication simply orders items relatively per internal rules. Save scale definitions, assessors, and rationale; never infer statistical precision from scores.
 
-Khi chấm lại, tách rõ:
+When re-scoring, separate:
 
-- **Thay đổi tác động:** tăng số khách hàng bị ảnh hưởng, thay đổi nghĩa vụ, dữ liệu nhạy cảm hơn, gián đoạn xảy ra đúng thời điểm nghiệp vụ trọng yếu.
-- **Thay đổi khả năng:** xuất hiện đường khai thác mới, control bị lỗi, quyền truy cập mở rộng, hoặc bằng chứng mới cho thấy control đã giảm khả năng xảy ra.
-- **Thay đổi độ tin cậy:** trước đây “giả định đạt”, nay test phát hiện chưa đúng; ngay cả khi điểm chưa đổi cũng phải ghi lại.
-- **Thay đổi phương pháp/phạm vi:** nếu thang điểm, tiêu chí hoặc tập tài sản đổi, không so sánh số cũ và mới như một xu hướng thuần túy.
+- **Impact changes:** more affected customers, altered duties, higher data sensitivity, outages falling during peak business events.
+- **Likelihood changes:** new exploit paths, broken controls, expanded access, or fresh evidence proving controls lowered occurrence.
+- **Confidence changes:** previously "assumed effective," now tests show gaps; record even if numeric scores stay flat.
+- **Method/scope changes:** if scales, criteria, or asset sets shifted, never present old and new scores as a pure trend.
 
-### Bước 5 — So sánh và xác định ưu tiên
+### Step 5 — Compare and prioritize
 
-Mỗi rủi ro nên có **kỳ trước → kỳ này**, **lý do**, **bằng chứng** và **mức tin cậy**. Bổ sung quy tắc quyết định: risk score cao, tác động không thể chấp nhận, phát hiện đang bị khai thác hoặc vi phạm nghĩa vụ bắt buộc có thể cần xử lý/chuyển cấp khác nhau. Một điểm thấp không làm mất hiệu lực của yêu cầu pháp lý, hợp đồng hoặc điều kiện an toàn bắt buộc.
+Each risk should display **prior cycle → current cycle**, **rationale**, **evidence**, and **confidence**. Pair with decision rules: high scores, unacceptable consequences, active exploitation, or mandatory-rule breaches may demand distinct handling/escalation. A low numeric score never voids legal, contractual, or mandatory safety duties.
 
-### Bước 6 — Phê duyệt và triển khai kế hoạch xử lý
+### Step 6 — Approve and execute treatment plans
 
-Risk owner đánh giá và chọn **giảm, tránh, chia sẻ/chuyển giao một phần hoặc chấp nhận rủi ro trong thẩm quyền**. Control owner triển khai, QA/assessor xác minh; cấp có thẩm quyền giải quyết trường hợp vượt ngưỡng. Quyết định cần có **người phê duyệt, ngày, phạm vi, điều kiện, hạn và rủi ro còn lại**. Rủi ro được chấp nhận hợp lệ vẫn phải theo dõi và đánh giá lại.
+The risk owner evaluates options: **mitigate, avoid, partially share/transfer, or accept within authority**. Control owners implement, QA/assessors verify; leadership handles items exceeding owner authority. Decisions require **approver, date, scope, conditions, due date, and residual risk**. Legitimately accepted risks still require monitoring and scheduled review.
 
-### Bước 7 — Đóng vòng bằng chứng
+### Step 7 — Close the evidence loop
 
-Sau sửa, **kiểm thử lại trên đường gây hại ban đầu và những đường liên quan**, cập nhật risk register dựa trên kết quả và lưu phiên bản. Đồng thời kiểm tra chương trình đánh giá định kỳ đã bỏ sót tài sản nào, thiếu bằng chứng nào và nên đổi lịch/trigger nào ở kỳ tiếp theo.
+Post-fix, **retest the original harmful path and related paths**, update the risk register from results, and save a new version. Also review whether the periodic program missed any assets, lacked evidence, or needs updated cadences/triggers next cycle.
 
-## 7. Ví dụ xuyên suốt: hai kỳ đánh giá nền tảng HR SaaS
+## 7. End-to-end example: two cycles of an HR SaaS platform
 
-**Giả định học tập:** hệ thống HR SaaS đa tenant có API đọc và xuất hồ sơ, dữ liệu trả lương, backup trên cloud và log tích hợp. Nhóm sử dụng thang impact/likelihood 1–5 và quy tắc nhóm **15–25 = cao**, **8–14 = trung bình**, **1–7 = thấp**. Đây là ngưỡng **minh họa**, không phải thang bắt buộc của tổ chức hoặc tiêu chuẩn.
+**Learning assumptions:** a multi-tenant HR SaaS system runs profile read/export APIs, payroll data, cloud backups, and integrated logging. The team uses 1–5 impact/likelihood scales with illustrative bands **15–25 = high**, **8–14 = medium**, **1–7 = low**. These thresholds are **illustrative**, not mandatory organizational or industry standards.
 
-### 7.1. Kết quả chốt kỳ trước
+### 7.1. Locked results from prior cycle
 
-| Risk ID | Kịch bản và mục tiêu | Current residual kỳ trước | Bằng chứng kỳ trước | Lưu ý |
+| Risk ID | Scenario and objective | Prior current residual | Prior evidence | Notes |
 | --- | --- | --- | --- | --- |
-| **R-01** | Lộ hồ sơ giữa tenant qua API export (**bí mật**). | Impact 5 × Likelihood 4 = **20**, cao | Test phân quyền endpoint detail; chưa bao phủ export. | Không hạ điểm dựa trên test detail. |
-| **R-02** | Backup không khôi phục được khi database lỗi (**sẵn sàng**). | 5 × 2 = **10**, trung bình | Restore drill đạt ở kho lưu trữ cũ. | Chỉ đại diện cấu hình và điều kiện kỳ trước. |
-| **R-03** | Tài khoản dịch vụ có quyền đọc dữ liệu vượt phạm vi (**bí mật**). | 4 × 3 = **12**, trung bình | Danh sách IAM cũ, chưa thử thao tác vượt quyền. | Mức tin cậy trung bình/thấp. |
-| **R-04** | Log tích hợp chứa dữ liệu hồ sơ nhạy cảm (**bí mật/truy vết**). | 4 × 3 = **12**, trung bình | Redaction áp dụng với một phần luồng log. | Luồng tích hợp mới chưa đánh giá. |
+| **R-01** | Cross-tenant profile exposure via export API (**confidentiality**). | Impact 5 × Likelihood 4 = **20**, high | Detail endpoint authZ tests; export uncovered. | Do not lower score from detail-API tests. |
+| **R-02** | Backups fail to restore after DB outage (**availability**). | 5 × 2 = **10**, medium | Passing restore drill on legacy storage vault. | Represents prior config and conditions only. |
+| **R-03** | Service account holds excessive read permissions (**confidentiality**). | 4 × 3 = **12**, medium | Outdated IAM list; over-privileged actions untested. | Medium/low confidence. |
+| **R-04** | Integration logs capture sensitive profile fields (**confidentiality/traceability**). | 4 × 3 = **12**, medium | Redaction applied to part of log pipeline. | New integration flow unassessed. |
 
-### 7.2. Bằng chứng trong kỳ mới
+### 7.2. Fresh evidence in the new cycle
 
-Trong kỳ tiếp theo xảy ra bốn thay đổi:
+Four changes happen in the next period:
 
-1. Endpoint export được sửa, **QA chạy test chéo tenant trên export, list, detail và download** ở bản build dự kiến triển khai; các ca bắt buộc đạt. Nếu production có cấu hình khác, cần xác minh phần khác biệt trước khi kết luận cho production.
-2. Dịch vụ backup chuyển sang kho mới. **Restore drill thất bại**: mục tiêu RTO do nghiệp vụ phê duyệt là 2 giờ, nhưng lần thử mất 5 giờ và không đáp ứng tiêu chí dữ liệu khôi phục. Cả mục tiêu và kết quả ở đây chỉ là dữ liệu minh họa.
-3. Quyền tài khoản dịch vụ được thu hẹp. Có **policy thực tế** cùng test bằng danh tính dịch vụ cho thấy thao tác đọc ngoài phạm vi bị từ chối.
-4. Công cụ giám sát mới ghi dữ liệu hồ sơ trong log; bài test với **dữ liệu giả định có dấu mốc** phát hiện dấu mốc xuất hiện không được che ở luồng log.
+1. The export endpoint is patched; **QA runs cross-tenant tests across export, list, detail, and download** on the target release build, passing mandatory cases. If production configuration differs, reconcile deltas before concluding for production.
+2. Backups migrate to a new vault. **The restore drill fails**: business-approved RTO is 2 hours, yet the trial takes 5 hours and fails recovered-data criteria. Both target and trial outcome here are illustrative data.
+3. Service account permissions are tightened. **Live policy snapshots** plus service-identity tests show out-of-scope reads fail.
+4. A new monitoring tool writes profile fields into logs; tests using **seeded synthetic canary data** reveal unmasked canary tokens appearing in the log pipeline.
 
-### 7.3. Bảng đánh giá lại có truy vết
+### 7.3. Traceable reassessment table
 
-| Risk ID | Kỳ trước | Kỳ mới (current residual) | Vì sao đổi? | Hành động/điều kiện |
+| Risk ID | Prior cycle | New cycle (current residual) | Why did it change? | Actions/conditions |
 | --- | ---: | ---: | --- | --- |
-| **R-01** | 5×4 = **20** | 5×2 = **10**, trung bình | Control phân quyền được kiểm chứng trên các đường API thuộc phạm vi, giảm ước lượng khả năng. | QA gắn report đúng build; owner xem đường mới và phạm vi production; tiếp tục theo dõi. |
-| **R-02** | 5×2 = **10** | 5×4 = **20**, cao | Bằng chứng restore cũ không còn đại diện; diễn tập kho mới không đạt. | SRE sửa nguyên nhân và thử lại; risk owner quyết định biện pháp giảm phơi nhiễm trước kỳ trả lương. |
-| **R-03** | 4×3 = **12** | 4×2 = **8**, trung bình | Policy IAM và test âm mới chứng minh quyền đã thu hẹp trong phạm vi đánh giá. | Tiếp tục giám sát drift quyền và đánh giá khi thay dịch vụ/role. |
-| **R-04** | 4×3 = **12** | 4×4 = **16**, cao | Test phát hiện log chứa dữ liệu nhạy cảm không cần thiết ở luồng mới. | Giới hạn quyền đọc log, redaction, retest; xem xét phạm vi lộ lọt thực tế. |
+| **R-01** | 5×4 = **20** | 5×2 = **10**, medium | Authorization controls verified across in-scope API paths, lowering likelihood estimate. | QA links report to build; owner checks new paths and production parity; monitor ongoing. |
+| **R-02** | 5×2 = **10** | 5×4 = **20**, high | Legacy restore evidence invalidated; new vault drill failed. | SRE fixes root cause and re-drills; risk owner sets interim exposure controls before payroll run. |
+| **R-03** | 4×3 = **12** | 4×2 = **8**, medium | Live IAM policy and new negative tests prove scope narrowed within assessed boundary. | Monitor permission drift and reassess on service/role changes. |
+| **R-04** | 4×3 = **12** | 4×4 = **16**, high | Tests exposed unnecessary sensitive data in new logging flow. | Restrict log read rights, add redaction, retest; evaluate real leak scope. |
 
-**Tại sao R-02 tăng rủi ro mặc dù backup vẫn chạy hằng ngày?** Vì backup job thành công không trả lời được liệu hệ thống có khôi phục trong thời gian và mức mất dữ liệu cho phép khi gặp sự cố hay không. Bằng chứng restore mới thay đổi đánh giá hiệu lực control.
+**Why did R-02 risk jump even though daily backups succeeded?** Successful backup jobs do not answer whether recovery finishes within allowable downtime and data loss during a real outage. Fresh restore evidence altered the control-effectiveness judgment.
 
-**Tại sao R-01 giảm, nhưng chưa thể “đóng” rủi ro?** Vì các ca test chỉ bao phủ phiên bản, vai trò, API và môi trường đã kiểm tra; rủi ro vẫn tồn tại ở mức còn lại, cần theo dõi và đánh giá khi xuất hiện endpoint hoặc quyền mới.
+**Why did R-01 drop yet cannot be "closed"?** Test cases cover only tested versions, roles, APIs, and environments; residual risk remains, requiring monitoring and reassessment whenever new endpoints or roles emerge.
 
-**Tại sao R-04 cần thêm xử lý ngoài bảng điểm?** Nếu có dấu hiệu dữ liệu cá nhân thật đã bị tiết lộ cho chủ thể trái phép, phải kích hoạt đánh giá sự cố và nghĩa vụ phản ứng phù hợp ngay; không chờ kỳ đánh giá kế tiếp.
+**Why does R-04 need action beyond the scorecard?** If real personal data shows signs of exposure to unauthorized parties, trigger incident evaluation and response obligations immediately—never wait for the next scheduled cycle.
 
-### 7.4. Trường hợp chỉ sửa code mà chưa có retest
+### 7.4. Case where code is fixed but not yet retested
 
-Nếu R-01 mới có commit sửa lỗi nhưng QA chưa kiểm tra, bảng phải thể hiện:
+If R-01 only has a fix commit awaiting QA, the register must show:
 
-| Trường | Giá trị minh họa trước retest |
+| Field | Illustrative pre-retest value |
 | --- | --- |
-| `current_residual` | **20**, theo đánh giá hiện tại và bằng chứng chưa đủ. |
-| `target_residual` | **10**, chỉ là ước lượng sau khi sửa đạt điều kiện. |
+| `current_residual` | **20**, per current evaluation and incomplete verification. |
+| `target_residual` | **10**, forecast only pending passing remediation. |
 | `control_effectiveness` | `implemented_unverified`. |
 | `finding_status` | `pending_verification`. |
-| `next_action` | QA chạy test âm chéo tenant và xác minh ở môi trường/bản triển khai liên quan. |
+| `next_action` | QA runs cross-tenant negative tests and verifies target environment/deployment. |
 
-Một báo cáo “đã merge/đã deploy” không tự làm giảm current residual nếu chưa có bằng chứng đủ phù hợp. Sau retest, assessor cập nhật giá trị và **lưu ngày, bằng chứng, phương pháp, lý do**, thay vì ghi đè xóa lịch sử cũ.
+A "merged/deployed" report never lowers current residual without sufficient evidence. Post-retest, the assessor updates values and **preserves date, evidence, method, and rationale** instead of overwriting history.
 
-## 8. So sánh hai kỳ mà không làm sai lệch kết luận
+## 8. Comparing two cycles without distorting conclusions
 
-### 8.1. Theo dõi nguyên nhân biến động
+### 8.1. Tracking change drivers
 
-Đề xuất mã nguyên nhân để mỗi dòng thay đổi có thể kiểm toán:
+Use cause codes so every row change is auditable:
 
-| Mã | Loại thay đổi | Ví dụ |
+| Code | Change category | Example |
 | --- | --- | --- |
-| **SCOPE** | Thay đổi tài sản/đường dữ liệu/phạm vi | Thêm API CSV hoặc tenant mới. |
-| **THREAT** | Thay đổi kịch bản đe dọa hoặc phơi nhiễm | Có khai thác mới với điều kiện dễ đạt hơn. |
-| **IMPACT** | Thay đổi tác động nghiệp vụ | Dịch vụ trở thành quy trình chi trả quan trọng. |
-| **CONTROL** | Kiểm soát mới/đã bỏ hoặc hiệu lực thay đổi | Retest đạt, restore drill thất bại, IAM bị drift. |
-| **EVIDENCE** | Cập nhật độ tin cậy của kết luận | Có test mới chứng minh giả định cũ sai. |
-| **METHOD** | Thang điểm/ngưỡng/phương pháp thay đổi | Đổi cách định nghĩa mức impact 4. |
-| **OBLIGATION** | Thay đổi nghĩa vụ bắt buộc | Hợp đồng mới yêu cầu mức phục hồi khác. |
+| **SCOPE** | Asset/data-flow/scope shift | New CSV API or tenant added. |
+| **THREAT** | Threat scenario or exposure shift | New exploit with easier preconditions. |
+| **IMPACT** | Business impact shift | Service becomes critical payroll workflow. |
+| **CONTROL** | Safeguard added/removed or efficacy shift | Passing retest, failed restore drill, IAM drift. |
+| **EVIDENCE** | Conclusion confidence update | Fresh tests disprove prior assumption. |
+| **METHOD** | Rating scale/threshold/method change | Redefining impact tier 4. |
+| **OBLIGATION** | Mandatory obligation shift | New contract mandates stricter recovery. |
 
-Nếu quy tắc chấm điểm đổi từ 1–5 sang 1–4, so sánh số điểm trực tiếp là sai. Nên ghi **phiên bản phương pháp**, nếu cần thì chấm lại các rủi ro kỳ trước theo cùng thang mới với giả định rõ ràng, hoặc chú thích rằng hai kỳ không so sánh bằng điểm số được.
+If scoring changes from 1–5 to 1–4, comparing raw numbers directly is invalid. Record the **methodology version**, re-score prior risks on the new scale under explicit assumptions if needed, or annotate that scores across periods are not directly comparable.
 
-### 8.2. Đừng nhầm chỉ số “ít rủi ro hơn” với “hệ thống an toàn hơn”
+### 8.2. Never confuse "fewer high risks" with "safer system"
 
-Số rủi ro “High” có thể giảm vì đóng các bản ghi mà không có retest, thay đổi phạm vi, đánh giá thấp hơn hoặc chuyển finding sang danh mục khác. Ngược lại, số rủi ro tăng có thể do kiểm kê tốt hơn. Mỗi xu hướng nên kèm:
+"High" risk counts can fall because records were closed without retests, scope shrank, ratings were softened, or findings moved elsewhere. Conversely, counts can rise due to better asset discovery. Pair every trend with:
 
-- Số tài sản và API được đưa vào phạm vi của từng kỳ.
-- Số rủi ro **mới phát hiện**, **được đóng với lý do**, **đổi mức do hiệu lực control**, **đổi do phương pháp**.
-- Tỷ lệ record chưa có evidence hoặc quá hạn đánh giá.
-- Phân bố rủi ro **theo chủ sở hữu và hậu quả**, không chỉ tổng số.
-- Danh sách rủi ro vượt ngưỡng, chấp nhận sắp hết hạn và action cần chuyển cấp.
+- Count of assets and APIs in scope each cycle.
+- Counts of risks **newly discovered**, **closed with rationale**, **changed via control efficacy**, and **changed via methodology**.
+- Share of records lacking evidence or overdue for review.
+- Risk distribution **by owner and consequence**, not total count alone.
+- List of above-threshold risks, expiring acceptances, and escalated actions.
 
-### 8.3. Kiểm tra độ nhạy với bất định
+### 8.3. Checking sensitivity to uncertainty
 
-Với R-03, nếu likelihood 2 chỉ dựa trên một test ở staging mà production chưa đối chiếu, mức tin cậy thấp có thể khiến người có thẩm quyền giữ nguyên ưu tiên xử lý. Thay vì lấy điểm trung bình để che sự khác biệt, ghi **khoảng hoặc các kịch bản đánh giá**, ví dụ “khả năng 2 nếu policy production tương đương staging; 4 nếu còn role cũ”, rồi tạo action xác minh.
+For R-03, if likelihood 2 rests solely on a staging test without production comparison, low confidence may lead authorities to keep remediation priority high. Instead of averaging away disagreement, document **ranges or conditional scenarios**—e.g., "likelihood 2 if production policy matches staging; 4 if legacy roles persist"—and create a verification task.
 
-Khi rủi ro có hậu quả đặc biệt lớn, khả năng không chắc chắn không tự trở thành lý do hạ ưu tiên; phải xem ngưỡng chịu đựng và nghĩa vụ bắt buộc.
+For extreme-consequence risks, uncertain likelihood never justifies lowering priority; examine tolerance thresholds and mandatory obligations.
 
-## 9. Hồ sơ đánh giá định kỳ và bằng chứng cần lưu
+## 9. Periodic assessment records and evidence to retain
 
-Một lần đánh giá phải tái dựng được: **ai đánh giá, dùng phương pháp gì, dựa trên bằng chứng nào, vì sao ra quyết định và tiếp theo ai phải làm gì**.
+An assessment must be reconstructible: **who assessed, which method, based on what evidence, why decided, and who acts next**.
 
-### 9.1. Các trường nên lưu
+### 9.1. Fields to retain
 
-| Nhóm | Trường và ý nghĩa |
+| Group | Fields and meaning |
 | --- | --- |
-| **Nhận diện** | `review_id`, `risk_id`, hệ thống, kỳ, ngày khóa dữ liệu, phạm vi. |
-| **Baseline** | Phiên bản và mức đánh giá kỳ trước, giả định, quyết định/ngoại lệ có hiệu lực. |
-| **Bối cảnh mới** | Thay đổi tài sản, luồng dữ liệu, đe dọa, nghĩa vụ, sự cố, finding. |
-| **Control/evidence** | Control ID, trạng thái hiệu lực, evidence ref, môi trường, build/phiên bản, kết quả và độ tin cậy. |
-| **Kết luận** | Tác động, khả năng, current/target residual, nhóm ưu tiên, lý do thay đổi, giới hạn dữ liệu. |
-| **Quyết định** | Phương án xử lý, risk owner, thẩm quyền phê duyệt, ngoại lệ, điều kiện và hạn. |
-| **Hành động tiếp** | Action owner, deadline, điều kiện retest/đóng, tình trạng chuyển cấp và trigger đánh giá lại. |
-| **Lịch sử** | Người chỉnh sửa, thời điểm và liên kết tới phiên bản trước. |
+| **Identification** | `review_id`, `risk_id`, system, period, data-cutoff date, scope. |
+| **Baseline** | Prior version and ratings, assumptions, active decisions/exceptions. |
+| **New context** | Changes to assets, data flows, threats, obligations, incidents, findings. |
+| **Controls/evidence** | Control IDs, effectiveness state, evidence refs, environment, build/version, results, confidence. |
+| **Conclusions** | Impact, likelihood, current/target residual, priority tier, change rationale, data limits. |
+| **Decisions** | Treatment choice, risk owner, approval authority, exceptions, conditions, expiry. |
+| **Follow-up** | Action owner, deadline, retest/closure criteria, escalation status, reassessment triggers. |
+| **History** | Editor, timestamp, link to prior version. |
 
-### 9.2. Mẫu record sau đánh giá
+### 9.2. Post-assessment record template
 
-Dưới đây là **YAML minh họa cấu trúc thông tin**, không phải schema bắt buộc. Mã và số liệu chỉ phục vụ học tập:
+Below is an **illustrative YAML structure**, not a mandatory schema. IDs and figures are for learning only:
 
 ```yaml
 review_id: "RA-2026-Q4-014"
 risk_id: "SEC-R-02"
 service: "HR SaaS - payroll"
 period: "2026-Q4"
-scope: "Backup và khả năng restore cho môi trường production"
+scope: "Backup and restore capability for production environment"
 method: "ImpactLikelihood-5x5-v1"
 reviewed_at: "2026-11-28"
 baseline:
@@ -324,171 +324,171 @@ baseline:
   current_residual: { impact: 5, likelihood: 2, score: 10 }
 new_evidence:
   - ref: "RESTORE-DRILL-2026-Q4"
-    scope: "Kho backup mới; bản phục hồi thử nghiệm"
-    result: "Không đạt tiêu chí restore đã phê duyệt"
+    scope: "New backup vault; trial restoration"
+    result: "Failed approved restore criteria"
   - ref: "CHANGE-BACKUP-PROVIDER-07"
-    scope: "Thay đổi nền tảng lưu trữ"
+    scope: "Storage platform migration"
 change_reasons: ["SCOPE", "CONTROL", "EVIDENCE"]
 current_assessment:
   inherent: { impact: 5, likelihood: 4, score: 20 }
   current_residual: { impact: 5, likelihood: 4, score: 20 }
   target_residual: { impact: 5, likelihood: 2, score: 10 }
   confidence: "medium"
-  explanation: "Diễn tập restore kho mới không đáp ứng tiêu chí"
+  explanation: "New vault restore drill failed criteria"
   priority: "high"
 treatment:
   decision: "mitigate"
-  risk_owner_role: "Chủ sở hữu dịch vụ trả lương"
+  risk_owner_role: "Payroll Service Owner"
   action_owner_role: "SRE lead"
-  actions: ["Sửa nguyên nhân restore thất bại", "Diễn tập lại"]
-  acceptance_criteria: "Restore drill đạt RTO/RPO đã phê duyệt"
+  actions: ["Fix restore failure root cause", "Re-run drill"]
+  acceptance_criteria: "Restore drill meets approved RTO/RPO"
   verifier_role: "QA/Security Assurance"
 approval:
-  authority_role: "Risk owner theo giới hạn phân cấp"
+  authority_role: "Risk owner within delegation limits"
   decision_ref: "DECISION-SEC-140"
 next_review:
-  due: "Theo thời hạn được cấp có thẩm quyền phê duyệt"
-  triggers: ["Kết quả retest", "Sự cố backup", "Đổi cấu hình lưu trữ"]
+  due: "Per date approved by proper authority"
+  triggers: ["Retest result", "Backup incident", "Storage config change"]
 ```
 
-Mẫu trên ghi cả `current_residual` và `target_residual`, liên kết evidence và thay đổi so với kỳ trước. Để dùng trong thực tế, bổ sung **người cụ thể**, ngày hạn có thể thực thi, link bằng chứng có quyền truy cập phù hợp, log phê duyệt và lịch sử phiên bản.
+The sample records both `current_residual` and `target_residual`, linking evidence and deltas from last cycle. For real use, add **named individuals**, actionable due dates, access-controlled evidence links, approval logs, and version history.
 
-### 9.3. Bảo vệ chính hồ sơ đánh giá
+### 9.3. Protecting the assessment records themselves
 
-Risk assessment có thể chứa điểm yếu chưa sửa, đường tấn công, sơ đồ kỹ thuật và thông tin khách hàng. Vì vậy cần phân loại tài liệu, giới hạn quyền theo nhu cầu, bảo vệ lịch sử thay đổi và **tham chiếu evidence** thay cho việc chép bí mật sản xuất vào biên bản. Auditor hoặc lãnh đạo có thể nhận bản tổng hợp đã che thông tin; người thẩm định được cấp quyền xem bằng chứng gốc theo quy trình.
+Risk assessments can hold unpatched weaknesses, attack paths, architecture maps, and customer info. Classify documents, enforce need-to-know access, protect edit history, and **reference evidence** instead of pasting production secrets into minutes. Auditors or executives can receive redacted summaries; authorized reviewers inspect raw evidence per policy.
 
-## 10. Trách nhiệm trong chu kỳ đánh giá
+## 10. Accountability across the assessment cycle
 
-Một quy trình ổn định cần người chủ trì đánh giá, người sở hữu rủi ro, người vận hành controls và người xác minh hiệu lực. Bảng RACI sau chỉ là **minh họa**, phải đối chiếu phân cấp của tổ chức:
+A steady process needs an assessment lead, risk owners, control operators, and effectiveness verifiers. The RACI below is **illustrative** and must match organizational delegation:
 
-| Hoạt động | Risk owner (RO) | Security/GRC (SEC) | Engineering (ENG) | QA/Assessor (QA) | Operations (OPS) | Lãnh đạo (LD) |
+| Activity | Risk owner (RO) | Security/GRC (SEC) | Engineering (ENG) | QA/Assessor (QA) | Operations (OPS) | Leadership (LD) |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Xác định kỳ, phương pháp và phạm vi đánh giá | C | **A/R** | C | C | C | I |
-| Đối chiếu thay đổi tài sản, API, dữ liệu | **A** | C | **R** | C | R | I |
-| Thu thập test, restore, audit và bằng chứng control | I | **A** | R | **R** | R | I |
-| Đánh giá tác động nghiệp vụ và mức rủi ro hiện tại | **A** | **R** | C | C | C | I |
-| Đề xuất biện pháp và ưu tiên xử lý trong phạm vi dịch vụ | **A** | **R** | R | C | R | I |
-| Triển khai biện pháp kỹ thuật | I | C | **A/R** | C | R | I |
-| Kiểm thử lại và xác minh control trong phạm vi test | I | C | R | **A/R** | C | I |
-| Chấp nhận rủi ro trong ngưỡng được ủy quyền | **A** | **R** | C | C | C | I |
-| Xử lý quyết định vượt thẩm quyền risk owner | **R** | **R** | C | C | C | **A** |
-| Rà soát xu hướng, nguồn lực và cải tiến chương trình | **R** | **R** | C | C | C | **A** |
+| Define review cadence, method, and scope | C | **A/R** | C | C | C | I |
+| Reconcile asset, API, and data changes | **A** | C | **R** | C | R | I |
+| Gather test, restore, audit, and control evidence | I | **A** | R | **R** | R | I |
+| Evaluate business impact and current risk level | **A** | **R** | C | C | C | I |
+| Propose treatments and service priorities | **A** | **R** | R | C | R | I |
+| Implement technical measures | I | C | **A/R** | C | R | I |
+| Retest and verify controls within test scope | I | C | R | **A/R** | C | I |
+| Accept risk within delegated thresholds | **A** | **R** | C | C | C | I |
+| Handle decisions exceeding risk owner authority | **R** | **R** | C | C | C | **A** |
+| Review trends, resources, and program improvements | **R** | **R** | C | C | C | **A** |
 
-**R** thực hiện, **A** chịu trách nhiệm giải trình cuối cùng của đúng hoạt động, **C** tham vấn, **I** thông báo. `A/R` nghĩa là cùng vai trò thực hiện và giải trình ở hàng đó; không có nghĩa người thực hiện kỹ thuật có quyền tự chấp nhận mọi rủi ro. **Một A cho mỗi hàng** giúp rõ người quyết định; khi quyền phê duyệt khác nhau, tách hàng hoặc quy định rõ cơ chế chuyển cấp.
+**R** executes, **A** holds final accountability for that row's activity, **C** is consulted, **I** is informed. `A/R` means the same role executes and accounts for that row—it does not mean technical implementers can unilaterally accept all risks. **One A per row** clarifies decision ownership; where approval levels split, split rows or specify escalation rules.
 
-Đối với rủi ro nghiêm trọng, người kiểm chứng nên đủ độc lập với người triển khai khi cần. Nếu đội nhỏ phải kiêm vai trò, dùng review bổ sung hoặc bằng chứng kiểm thử có thể tái lập để giảm nguy cơ tự đánh giá thiên lệch.
+For critical risks, verifiers should have appropriate independence from implementers. If small teams share roles, add peer reviews or reproducible test artifacts to curb self-assessment bias.
 
-## 11. Từ kết quả đánh giá đến quyết định có thể thực hiện
+## 11. From assessment results to actionable decisions
 
-### 11.1. Bốn hướng xử lý
+### 11.1. Four treatment paths
 
-| Phương án | Khi nào sử dụng | Điều kiện được chứng minh |
+| Option | When used | Conditions to prove |
 | --- | --- | --- |
-| **Mitigate – giảm** | Thiết kế/thêm controls nhằm giảm khả năng hoặc tác động. | Action, owner, hạn, kiểm thử, bằng chứng hiệu lực và mức rủi ro còn lại sau kiểm chứng. |
-| **Avoid – tránh** | Dừng/thay đổi hoạt động gây phơi nhiễm vượt ngưỡng. | Biên bản quyết định và bằng chứng đường rủi ro đã được ngăn. |
-| **Share/transfer – chia sẻ/chuyển giao một phần** | Hợp đồng/nhà cung cấp/bảo hiểm chia sẻ một số hậu quả. | Điều khoản, năng lực thực tế và trách nhiệm tổ chức vẫn phải quản lý. |
-| **Accept – chấp nhận** | Rủi ro còn lại trong giới hạn cho phép, có người đủ thẩm quyền. | Phê duyệt có căn cứ, thời hạn, giám sát và điều kiện đánh giá lại. |
+| **Mitigate** | Design/add controls to lower likelihood or impact. | Actions, owners, due dates, tests, efficacy evidence, post-check residual risk. |
+| **Avoid** | Halt/alter activity creating above-threshold exposure. | Decision record and proof the risk path is blocked. |
+| **Share/transfer partially** | Contracts/vendors/insurance share certain consequences. | Clauses, real capability, and residual organizational responsibility managed. |
+| **Accept** | Residual risk within allowed limits with proper authority. | Reasoned approval, expiry, monitoring, and reassessment conditions. |
 
-Không thể dùng quyết định “chấp nhận rủi ro” để làm hợp lệ một trường hợp không đáp ứng nghĩa vụ pháp lý, hợp đồng hoặc điều kiện bắt buộc đang áp dụng. Nếu vượt quyền, phải **chuyển cấp** hoặc giảm phơi nhiễm trong khi chờ quyết định.
+A "risk acceptance" decision cannot validate non-compliance with legal, contractual, or mandatory requirements. If exceeding authority, **escalate** or reduce exposure pending a ruling.
 
-### 11.2. Phát hiện thất bại cần có điều kiện đóng rõ
+### 11.2. Failed findings need explicit closure criteria
 
-Ví dụ R-02 khôi phục không đạt:
+Example R-02 restore failure:
 
-1. SRE tạo finding/action có mô tả môi trường, bước thử, kết quả đo, tác động và giả định.
-2. Risk owner cùng SEC quyết định cách giảm nguy cơ ngừng dịch vụ trước khi sửa xong.
-3. ENG/OPS sửa nguyên nhân: quyền truy cập bản sao, khóa giải mã, quy trình restore hoặc phụ thuộc hạ tầng.
-4. QA/assessor thực hiện **restore drill mới** đúng điều kiện; so sánh thời gian và dữ liệu thực tế với mục tiêu **đã được phê duyệt**.
-5. Sau khi đạt, SEC và risk owner đánh giá lại mức rủi ro hiện tại và ghi bằng chứng. Nếu vẫn chưa đạt, tiếp tục action/chuyển cấp.
-6. Đưa các bài học vào lịch và phạm vi diễn tập kỳ sau.
+1. SRE logs a finding/action detailing environment, test steps, measured outputs, impact, and assumptions.
+2. Risk owner and SEC set interim measures to cut outage risk until fixed.
+3. ENG/OPS fix root causes: backup permissions, decryption keys, restore scripts, or infra dependencies.
+4. QA/assessor executes a **fresh restore drill** under valid conditions, comparing actual time and data against **approved** targets.
+5. Upon pass, SEC and risk owner re-rate current risk and archive evidence. If still failing, continue remediation/escalation.
+6. Feed lessons into next cycle's drill schedule and scope.
 
-Không đóng rủi ro chỉ vì ticket sửa lỗi đã chuyển sang `Done`. Cũng không mặc định khi một lần thử đạt thì rủi ro bằng 0: phải xét phần chưa thử, lỗi có thể tái diễn và phụ thuộc còn lại.
+Never close a risk just because a fix ticket moved to `Done`. Nor assume one passing drill equals zero risk: check uncovered portions, regression possibilities, and remaining dependencies.
 
-### 11.3. Báo cáo đầu ra cho lãnh đạo
+### 11.3. Executive output summary
 
-Thay cho báo cáo chỉ có điểm số, bản tóm tắt phiên đánh giá nên trả lời:
+Instead of a table of bare numbers, a cycle summary should answer:
 
-- Rủi ro nào đang vượt ngưỡng, liên quan tài sản và hậu quả gì?
-- Mức nào tăng/giảm/không đổi, vì sao và bằng chứng đủ tin cậy không?
-- Rủi ro nào chưa có owner hoặc chưa được đánh giá đúng hạn?
-- Bao nhiêu control quan trọng còn `unverified` hoặc đã thất bại?
-- Những ngoại lệ nào sắp hết hạn; ai có thẩm quyền xử lý?
-- Quyết định nào cần phê duyệt, cần thêm nguồn lực hoặc cần dừng/giới hạn dịch vụ?
+- Which risks currently exceed thresholds, affecting which assets and consequences?
+- Which moved up/down/flat, why, and is supporting evidence trustworthy?
+- Which risks lack owners or missed review deadlines?
+- How many critical controls remain `unverified` or failed?
+- Which exceptions near expiration, and who holds authority to act?
+- Which decisions need approval, added resources, or service limits/halts?
 
-Mỗi câu trả lời phải liên kết được đến **risk ID, evidence ID, người sở hữu và action**. Không nhất thiết mở toàn bộ thông tin lỗ hổng cho tất cả người nhận báo cáo.
+Every answer must link to **risk ID, evidence ID, owner, and action**. Not all recipients need raw vulnerability details.
 
-## 12. Đo chất lượng chương trình đánh giá định kỳ
+## 12. Measuring periodic assessment program quality
 
-Đánh giá định kỳ cũng cần được đánh giá hiệu lực. Các chỉ số dưới đây nên có định nghĩa phạm vi, mẫu số, nguồn, kỳ và người chịu trách nhiệm:
+Periodic assessment itself needs effectiveness tracking. Metrics below need defined scope, denominators, sources, periods, and owners:
 
-| Chỉ số | Cách tính minh họa | Giới hạn |
+| Metric | Illustrative formula | Limitations |
 | --- | --- | --- |
-| **Tỷ lệ rủi ro được đánh giá đúng kỳ** | Risk ID đến hạn đã có review hợp lệ / tổng risk ID đến hạn. | Tỷ lệ cao có thể che tài sản chưa được kiểm kê. |
-| **Tỷ lệ rà soát có bằng chứng phù hợp** | Review có evidence đúng môi trường/phạm vi/phiên bản / số review được kiểm tra. | Cần đánh giá chất lượng, không chỉ có link. |
-| **Rủi ro cao chưa có phương án và chủ sở hữu** | Số rủi ro cao thiếu owner/decision. | Nên xem mức tác động và tuổi phát hiện, không chỉ tổng số. |
-| **Action quá hạn chưa retest** | Số action đến hạn chưa có bằng chứng xác minh / tổng action đến hạn. | Trạng thái “đã merge” không được tính là verified closed. |
-| **Thời gian từ trigger đến đánh giá lại** | Thời gian khi thay đổi/sự cố được nhận diện đến khi đánh giá có quyết định. | Cần phân nhóm khẩn/thông thường; không tối ưu tốc độ bằng cách bỏ chất lượng. |
-| **Risk acceptance hết hạn chưa rà soát** | Số ngoại lệ hết hạn chưa có quyết định mới hợp lệ. | Không cho phép gia hạn âm thầm. |
-| **Tỷ lệ kịch bản mới có owner và bằng chứng nguồn** | Kịch bản mới đủ thông tin / tổng kịch bản phát hiện. | Thấp có thể phản ánh đang phát hiện vấn đề nhanh hơn năng lực phân loại. |
+| **On-time risk review rate** | Due Risk IDs with valid reviews / total due Risk IDs. | High rates can mask uninventoried assets. |
+| **Evidenced review rate** | Reviews with matching environment/scope/version evidence / inspected reviews. | Must inspect quality, not merely presence of a link. |
+| **High risks lacking plans and owners** | Count of high risks missing owner/decision. | Inspect impact severity and finding age, not count alone. |
+| **Overdue actions awaiting retest** | Due actions lacking verification evidence / total due actions. | "Merged" status never counts as verified closed. |
+| **Trigger-to-reassessment lead time** | Elapsed time from change/incident detection to decided reassessment. | Separate emergency vs. routine; never trade quality for speed. |
+| **Expired unreviewed risk acceptances** | Expired exceptions lacking new valid decisions. | Silent auto-renewals forbidden. |
+| **New scenarios with owners and source evidence** | New scenarios with complete info / total new scenarios. | Low rates may reflect discovery outpacing triage capacity. |
 
-Một chỉ số “số rủi ro cao giảm” nên được kiểm tra cùng với **số tài sản, số rủi ro mới, mức tin cậy và thay đổi thang chấm**. Đếm ít finding có thể do giảm độ bao phủ test, không nhất thiết do hệ thống an toàn hơn.
+A metric showing "high risks decreased" must be checked alongside **asset counts, new risks, confidence levels, and scale changes**. Fewer findings can stem from narrower testing coverage rather than improved security.
 
-## 13. Những sai lầm phổ biến và cách khắc phục
+## 13. Common mistakes and remedies
 
-| Sai lầm | Vì sao nguy hiểm? | Cách thực hiện tốt hơn |
+| Mistake | Why dangerous? | Better practice |
 | --- | --- | --- |
-| Chép điểm kỳ trước, đổi ngày đánh giá. | Không phản ánh thay đổi và không chứng minh control hiện tại. | Đối chiếu bối cảnh, evidence, quyết định, lưu lý do giữ nguyên. |
-| Chỉ họp mỗi quý, bỏ qua sự cố mới. | Phơi nhiễm tiếp tục trong lúc chờ lịch. | Định nghĩa trigger và quy trình xử lý/chuyển cấp theo sự kiện. |
-| Lấy số lần backup thành công làm bằng chứng khôi phục. | Không biết khả năng đáp ứng RTO/RPO. | Diễn tập restore và đo kết quả theo tiêu chí đã duyệt. |
-| Hạ điểm khi code vừa merge. | Control chưa chứng minh hiệu lực. | Giữ current residual; dùng target residual đến khi retest. |
-| Xem công cụ quét “không có finding” là an toàn. | Có thể bỏ sót API, logic nghiệp vụ hoặc môi trường. | Đọc phạm vi và giới hạn test, bổ sung kiểm thử phù hợp. |
-| So sánh điểm giữa hai phương pháp khác nhau. | Tạo xu hướng sai. | Ghi phiên bản phương pháp và thuyết minh thay đổi. |
-| Risk owner chỉ là tên nhóm không có quyền quyết định. | Khó chuyển cấp, trì hoãn hành động. | Chỉ định người/nhóm nhận trách nhiệm cụ thể và thẩm quyền. |
-| Không có bằng chứng tại thời điểm quyết định. | Không thể audit vì sao được chấp nhận/phát hành. | Lưu evidence ref, phiên bản, người phê duyệt và lý do. |
-| Không rà soát ngoại lệ đã chấp nhận. | Ngoại lệ tồn tại lâu sau khi ngữ cảnh thay đổi. | Có hạn, trigger, owner và hồ sơ phê duyệt lại. |
-| Để risk register chứa dữ liệu khách hàng thật, token, bí mật. | Hồ sơ đánh giá trở thành nguồn rò rỉ. | Che dữ liệu, hạn chế truy cập, tham chiếu kho evidence bảo vệ. |
+| Copying last cycle's scores and updating dates. | Ignores changes and leaves current controls unproven. | Reconcile context, evidence, decisions; log rationale if unchanged. |
+| Meeting only quarterly while ignoring incidents. | Exposure persists while waiting for calendar dates. | Define event triggers and timely escalation workflows. |
+| Using backup job success counts as restore proof. | Leaves RTO/RPO conformance unknown. | Run restore drills and measure against approved criteria. |
+| Lowering scores as soon as code merges. | Control effectiveness remains unverified. | Hold current residual; track target residual until retest. |
+| Treating "zero scanner findings" as safe. | Can miss APIs, business logic, or environment flaws. | Read test scope and limits; add targeted testing. |
+| Comparing scores across different methods. | Produces false trends. | Track method versions and explain methodology changes. |
+| Naming a team without decision authority as risk owner. | Stalls escalations and delays action. | Assign a specific accountable person/role with authority. |
+| Missing evidence snapshots at decision time. | Makes past approvals/releases unauditable. | Store evidence refs, versions, approvers, and rationale. |
+| Leaving accepted exceptions unreviewed. | Exceptions linger long after context shifts. | Enforce expiry, triggers, owners, and re-approval records. |
+| Storing live customer data, tokens, or secrets in risk registers. | Assessment records become leak sources. | Redact data, restrict access, link to protected evidence vaults. |
 
-## 14. Bài tập thực hành: tổ chức một kỳ đánh giá rủi ro
+## 14. Practice exercise: organizing a risk review cycle
 
-**Tình huống:** Nền tảng đặt lịch khám đa cơ sở đang mở rộng API đặt lịch cho đối tác. Hệ thống xử lý dữ liệu bệnh nhân, lịch bác sĩ và thanh toán. Trong kỳ mới: (a) một endpoint đối tác chưa được test phân quyền theo từng bệnh viện; (b) một đợt diễn tập khôi phục không đạt mục tiêu; (c) policy IAM cho tài khoản tích hợp được thu hẹp nhưng chưa kiểm chứng ở production; (d) audit phát hiện một nguồn log có thể chứa thông tin bệnh nhân.
+**Scenario:** A multi-clinic appointment booking platform is opening its booking API to partners. It handles patient records, doctor schedules, and payments. In the new cycle: (a) one partner endpoint lacks per-hospital authorization tests; (b) a recovery drill missed targets; (c) integration-account IAM policies were tightened yet remain unverified in production; (d) an audit flagged a log stream possibly capturing patient details.
 
-Hãy soạn **gói đánh giá định kỳ có thể trình quản trị**, gồm:
+Prepare a **governance-ready periodic assessment package** covering:
 
-1. **Phạm vi và kỳ đánh giá:** danh mục tài sản, các mục tiêu bí mật/toàn vẹn/sẵn sàng/truy vết, kỳ baseline, người sở hữu và phương pháp chấm điểm.
-2. **Lịch và trigger:** xác lập chu kỳ đánh giá cho các nhóm rủi ro, điều kiện phải đánh giá ngay và ai nhận cảnh báo/chuyển cấp.
-3. **Bộ bằng chứng:** liệt kê tài liệu/test/audit/drill phải thu thập và cách xác nhận bản build, môi trường, thời điểm, phạm vi của từng bằng chứng.
-4. **Các bản ghi rủi ro:** viết ít nhất bốn kịch bản, chấm mức kỳ trước/kỳ này, tách current residual với target residual, ghi bất định và nguyên nhân tăng/giảm.
-5. **Quyết định:** xác định biện pháp giảm phơi nhiễm, chủ sở hữu action, người kiểm chứng, hạn, quyền phê duyệt phần rủi ro còn lại.
-6. **Một hồ sơ đánh giá chi tiết:** tạo record theo mẫu có `review_id`, `risk_id`, `evidence_refs`, mức trước/sau, lý do thay đổi, action và trigger kỳ sau.
-7. **Báo cáo quản trị:** giải thích rủi ro nào vượt ngưỡng, điểm nào còn thiếu chứng cứ, có được phát hành tính năng đối tác hay không và căn cứ ra quyết định.
+1. **Scope and period:** asset catalog, confidentiality/integrity/availability/traceability goals, baseline period, owners, and scoring method.
+2. **Cadence and triggers:** set review cycles by risk group, out-of-cycle triggers, and alert/escalation recipients.
+3. **Evidence set:** list docs/tests/audits/drills to gather and how to confirm build, environment, timestamp, and scope for each.
+4. **Risk records:** draft at least four scenarios, score prior/current cycles, separate current from target residual, note uncertainty and shift causes.
+5. **Decisions:** define exposure-reduction steps, action owners, verifiers, deadlines, and residual-risk approval authority.
+6. **One detailed review record:** build a record following the template with `review_id`, `risk_id`, `evidence_refs`, before/after ratings, shift rationale, actions, and next-cycle triggers.
+7. **Governance report:** explain which risks breach thresholds, where evidence lacks, whether to release the partner feature, and decision basis.
 
-**Tiêu chí tự kiểm tra:** một người không có mặt trong phiên đánh giá có thể truy lại đầy đủ **kịch bản → điểm trước → thay đổi → bằng chứng → mức hiện tại → quyết định → hành động → retest → mốc đánh giá tiếp**. Không hạ điểm chỉ bằng kế hoạch hoặc dữ liệu không cùng phạm vi.
+**Self-check criteria:** someone absent from the review session can trace **scenario → prior score → change → evidence → current level → decision → action → retest → next review milestone**. Never lower scores solely on plans or out-of-scope data.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-**1. Đánh giá định kỳ có nghĩa là tất cả rủi ro phải được chấm lại đúng cùng một ngày không?**  
-Không. Tổ chức chọn lịch theo rủi ro, nghĩa vụ và thay đổi; mỗi risk ID có thời hạn và trigger riêng. Có thể tổng hợp một kỳ quản trị nhưng vẫn phải xử lý kịp thời sự kiện khẩn.
+**1. Does periodic assessment mean all risks must be re-scored on the exact same date?**  
+No. Organizations tailor cadences to risk, obligations, and change; each risk ID carries its own deadline and triggers. Cycles can roll up to governance reviews while urgent events still receive immediate handling.
 
-**2. Test đã đạt ở quý trước có chứng minh hệ thống vẫn đạt sau khi thêm endpoint không?**  
-Không. Phải kiểm tra phạm vi của test cũ và đánh giá endpoint, quyền, dữ liệu, môi trường mới.
+**2. Do passing tests from last quarter prove the system still passes after adding a new endpoint?**  
+No. Inspect prior test scope and evaluate the new endpoint, permissions, data, and environment.
 
-**3. Nếu sửa lỗi đã deploy nhưng chưa retest, có thể hạ current residual không?**  
-Không mặc định. Có thể ghi mức mục tiêu sau sửa, nhưng mức hiện tại chỉ thay đổi khi có căn cứ về hiệu lực control phù hợp.
+**3. If a fix is deployed without retesting yet, can current residual risk drop?**  
+Not automatically. Record the post-fix target level, while updating current level only after suitable control-efficacy evidence arrives.
 
-**4. Khi điểm tăng do thay phương pháp chấm, có nên kết luận nguy cơ kỹ thuật tăng không?**  
-Chưa thể. Cần tách biến động phương pháp khỏi biến động mối đe dọa, tác động và hiệu lực kiểm soát.
+**4. When scores rise due to a scoring-scale change, should you conclude technical threat increased?**  
+Not without separation. Separate methodology changes from threat, impact, and control-efficacy changes.
 
-**5. Một risk acceptance đã được ký có cần đưa vào đánh giá định kỳ không?**  
-Có. Cần xem thời hạn, điều kiện chấp nhận và thay đổi bối cảnh; người có thẩm quyền phải quyết định tiếp tục, điều chỉnh hoặc xử lý.
+**5. Should a signed risk acceptance still enter periodic assessment?**  
+Yes. Check expiry, acceptance conditions, and context shifts; authorized owners decide whether to renew, adjust, or remediate.
 
-**6. Có thể coi “không có incident” là bằng chứng likelihood rất thấp không?**  
-Không tự động. Cần xét khả năng phát hiện, mức phủ giám sát, khoảng thời gian quan sát và các đường chưa được kiểm tra.
+**6. Can "zero incidents" prove likelihood is very low?**  
+Not automatically. Check detection capability, monitoring coverage, observation window, and untested paths.
 
-**7. Đầu ra tối thiểu của một lần đánh giá định kỳ có ý nghĩa là gì?**  
-Risk register được cập nhật có lưu phiên bản, mức hiện tại và căn cứ, đánh giá chất lượng bằng chứng, quyết định có thẩm quyền, hành động/điều kiện retest và thời điểm hoặc trigger đánh giá kế tiếp.
+**7. What is the minimum meaningful output of a periodic assessment cycle?**  
+A versioned updated risk register, current ratings with rationale, evidence quality assessments, authorized decisions, actions/retest criteria, and next review timing or triggers.
 
-## 16. Ghi nhớ
+## 16. Key takeaways
 
-**Đánh giá định kỳ không chỉ kiểm tra lịch hay thay ngày trên risk register.** Đây là cơ chế xác nhận lại điều kiện gây hại, tác động nghiệp vụ và **hiệu lực thực tế của các security controls** trong bối cảnh hệ thống hiện tại. Nó cần lịch được chọn theo rủi ro **và** những trigger cho sự kiện mới, sử dụng bằng chứng đúng phạm vi, phân biệt current với target residual, công bố mức bất định và lưu lịch sử mọi thay đổi.
+**Periodic assessment is not checking a calendar or refreshing dates on a risk register.** It re-validates harmful conditions, business impact, and **actual security control effectiveness** in the system's current state. It requires risk-calibrated schedules **plus** event triggers, in-scope evidence, separation of current vs. target residual, transparent uncertainty, and complete change history.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, một kỳ đánh giá chỉ hoàn tất về mặt quản trị khi có thể truy vết **rủi ro → yêu cầu → kiểm soát → kiểm thử/audit → kết luận → quyết định → khắc phục/retest → đánh giá lại**. Chuỗi đó cho phép tổ chức chứng minh không chỉ rằng đã nhìn lại bảng điểm, mà còn rằng những quyết định bảo mật đang được kiểm chứng và cải thiện liên tục trong phát triển và vận hành.
+Within **SECURITY_SECURITY_ASSURANCE**, a review cycle is governance-complete only when tracing **risk → requirement → control → test/audit → conclusion → decision → remediation/retest → reassessment**. That chain proves not just that someone glanced at a scorecard, but that security decisions stay continuously verified and improved across development and operations.

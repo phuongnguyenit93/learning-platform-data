@@ -1,211 +1,211 @@
-# Yêu cầu validation và encoding
+# Validation and Encoding Requirements
 
-## 1. Mục tiêu và phạm vi
+## 1. Objective and Scope
 
-Validation và encoding xử lý hai câu hỏi khác nhau:
+Validation and encoding address two distinct questions:
 
-- **Validation:** dữ liệu có thỏa hợp đồng của trường và thao tác không?
-- **Encoding theo ngữ cảnh:** khi dữ liệu được đưa tới một bộ diễn giải, nó có tiếp tục được hiểu là dữ liệu thay vì làm thay đổi cấu trúc hay mã không?
+- **Validation:** does the data satisfy the field and operation contract?
+- **Context-aware encoding:** when data reaches an interpreter, does it continue to be treated as data rather than altering structure or code?
 
-Trong chương Verification framework, mục tiêu là đặc tả được cả hai nhóm yêu cầu, xác định điểm cưỡng chế và tạo bằng chứng kiểm chứng.
+In the Verification framework chapter, the objective is to specify both requirement groups, pinpoint enforcement locations, and generate verification evidence.
 
-Một tên khách hàng hợp lệ có thể chứa dấu nháy. Một nội dung hỗ trợ hợp lệ có thể chứa ký tự nhỏ hơn, lớn hơn và dấu ampersand. Hệ thống cần lưu và hiển thị đúng nội dung đó mà không làm thay đổi truy vấn hoặc cấu trúc trang.
+A valid customer name can contain apostrophes. Valid support ticket text can contain less-than, greater-than, and ampersand characters. The system must store and display that exact content without altering queries or page structure.
 
-ASVS 5.0.0 phân biệt yêu cầu kiểm tra đầu vào với các kiểm soát tại nơi dữ liệu được sử dụng. [Yêu cầu validation và logic nghiệp vụ](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0_release/5.0/en/0x11-V2-Validation-and-Business-Logic.md)
+ASVS 5.0.0 separates input validation requirements from controls where data is used. [Validation and business logic requirements](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0_release/5.0/en/0x11-V2-Validation-and-Business-Logic.md)
 
-Bài học dùng hệ thống quản lý ticket làm ví dụ. Các độ dài, giới hạn và mã nội bộ là lựa chọn minh họa của sản phẩm, cần được điều chỉnh theo ngữ cảnh thực tế.
+This lesson uses a ticket management system as an example. Lengths, limits, and internal IDs are illustrative product choices needing adjustment for real contexts.
 
-## 2. Phân biệt các phép xử lý
+## 2. Distinguishing Processing Operations
 
-| Phép xử lý | Mục đích | Ví dụ |
+| Operation | Purpose | Example |
 | --- | --- | --- |
-| Parsing | Chuyển một biểu diễn thành cấu trúc dữ liệu | Đọc JSON thành object |
-| Decoding | Giải một dạng biểu diễn đã được hợp đồng cho phép | Giải mã thành phần URL ở đúng tầng |
-| Normalization | Đưa dữ liệu về dạng nhất quán theo quy tắc của trường | Chọn NFC để lưu và so sánh một trường văn bản |
-| Validation | Chấp nhận hoặc từ chối theo kiểu, cấu trúc và điều kiện | Limit phải là số nguyên từ 1 tới 100 |
-| Output encoding | Biểu diễn dữ liệu phù hợp với ngữ cảnh đầu ra | Encode cho một giá trị attribute HTML có dấu nháy bao quanh |
-| Sanitization | Loại bỏ hoặc biến đổi phần nội dung không được phép | Lọc HTML người dùng theo policy rich text |
-| Parameterization | Tách cấu trúc lệnh khỏi giá trị | Bind giá trị vào truy vấn SQL |
-| Authorization | Xác định chủ thể có được làm thao tác với tài nguyên không | Kiểm tra quyền đọc ticket đã có ID đúng định dạng |
+| Parsing | Convert a representation into a data structure | Read JSON into an object |
+| Decoding | Unpack a contract-permitted representation | Decode URL components at the right layer |
+| Normalization | Bring data to canonical form per field rules | Choose NFC for storing and comparing a text field |
+| Validation | Accept or reject by type, structure, and conditions | Limit must be an integer from 1 to 100 |
+| Output encoding | Represent data safely for the output context | Encode for a quoted HTML attribute value |
+| Sanitization | Strip or transform disallowed content | Filter user HTML per rich-text policy |
+| Parameterization | Separate command structure from values | Bind values into an SQL query |
+| Authorization | Determine if subject may perform action on resource | Check read rights for format-valid ticket ID |
 
-Một chuỗi đã parse được chưa chắc hợp lệ về nghiệp vụ. Một ID hợp lệ về định dạng chưa chứng minh người gọi có quyền truy cập.
+A parseable string is not necessarily valid business-wise. A format-valid ID does not prove the caller has access rights.
 
-Không nên dùng từ “làm sạch input” cho mọi phép xử lý. Cách gọi đó che mất câu hỏi quan trọng: phép xử lý bảo vệ thuộc tính nào và có hiệu lực ở đâu?
+Avoid using "sanitize input" as a catch-all phrase. That phrasing obscures key questions: which property does the operation protect and where does it take effect?
 
-Ví dụ, xóa dấu nháy khỏi tên người dùng làm mất dữ liệu hợp lệ và chưa chứng minh truy vấn đã an toàn. Encode HTML cho một chuỗi cũng không tạo hợp đồng an toàn chung cho SQL, URL hoặc JavaScript.
+For example, stripping apostrophes from usernames corrupts valid data without proving queries are safe. HTML-encoding a string also creates no general safety contract for SQL, URLs, or JavaScript.
 
-## 3. Chuyển rủi ro thành yêu cầu
+## 3. Turning Risks into Requirements
 
-| Rủi ro | Bất biến cần đặc tả | Điểm kiểm chứng |
+| Risk | Invariant to Specify | Verification Point |
 | --- | --- | --- |
-| Giá trị ngoài miền được chấp nhận | Mỗi trường thỏa kiểu, phạm vi và quy tắc đã công bố | API và lớp dịch vụ |
-| Hai trường riêng lẻ hợp lệ nhưng kết hợp sai | Quan hệ giữa trường được kiểm tra trước tác động | Service và trạng thái liên quan |
-| Decoder ở các tầng hiểu dữ liệu khác nhau | Biểu diễn dùng để kiểm tra khớp biểu diễn dùng để xử lý | Gateway, parser, service và worker |
-| Nội dung lưu được diễn giải thành HTML | Trường plain text tiếp tục hiển thị như văn bản | Trang người dùng, trang quản trị và email liên quan |
-| Dữ liệu tham gia cấu trúc truy vấn | Giá trị không được thay đổi cấu trúc lệnh | Repository và API truy vấn |
-| URL hoặc attribute chứa ngữ cảnh khác | Mỗi lớp cú pháp có kiểm soát phù hợp | Bộ tạo URL và renderer |
-| Log từ chối chứa bí mật hoặc tạo dòng giả | Đầu ra chẩn đoán tuân theo schema và giới hạn dữ liệu | Logger, audit và màn hình xem log |
+| Out-of-domain values accepted | Every field satisfies published type, range, and rules | API and service layer |
+| Two individually valid fields combine improperly | Cross-field relationships checked prior to side effects | Service and relevant state |
+| Decoders across layers interpret data differently | Checked representation matches processed representation | Gateway, parser, service, and worker |
+| Stored content interpreted as HTML | Plain-text fields keep rendering as literal text | User UI, admin UI, and related emails |
+| Data enters query structure | Values never alter command structure | Repository and query APIs |
+| URLs or attributes harbor nested contexts | Each syntax layer has appropriate controls | URL builders and renderers |
+| Rejection logs hold secrets or forge entries | Diagnostic outputs follow schema and data bounds | Loggers, audits, and log viewers |
 
-Một câu như “mọi input phải an toàn” chưa đủ. Có thể chuyển thành:
+Statements like "all input must be safe" are insufficient. Rewrite as:
 
-> API tìm ticket chỉ nhận các trường đã định nghĩa, kiểm tra dữ liệu ở lớp dịch vụ đáng tin cậy và từ chối dữ liệu sai trước khi thực hiện truy vấn. Summary được xử lý như plain text ở mọi nơi hiển thị thuộc phạm vi.
+> The ticket search API accepts only defined fields, validates data at a trusted service layer, and rejects invalid data before executing queries. Summaries are treated as plain text across all in-scope display sinks.
 
-Cần bổ sung hợp đồng từng trường, ngữ cảnh sử dụng và bằng chứng. Mỗi mệnh đề trong yêu cầu phải có nơi cưỡng chế cụ thể.
+Supplement with per-field contracts, usage contexts, and evidence. Every clause in a requirement needs a concrete enforcement location.
 
-## 4. Đặc tả validation theo trường và theo thao tác
+## 4. Specifying Validation per Field and Operation
 
-### 4.1. Hợp đồng dữ liệu minh họa
+### 4.1. Illustrative Data Contract
 
-Giả sử API nhận một request tìm hoặc hiển thị ticket:
+Suppose an API receives a request to search or display tickets:
 
-| Trường | Kiểu và điều kiện minh họa | Hành vi khi không đạt |
+| Field | Illustrative Type and Conditions | Behavior on Failure |
 | --- | --- | --- |
-| ticketId | Bắt buộc; đúng mẫu ASCII TCK- và 8 chữ số | Từ chối, không thực hiện thao tác đích |
-| summary | Bắt buộc; plain text; NFC; 1–120 Unicode code point; không rỗng toàn khoảng trắng | Từ chối theo mã lỗi ổn định |
-| limit | Bắt buộc; số nguyên từ 1 tới 100 | Không ép chuỗi hoặc giá trị sai sang mặc định |
-| sortBy | Nếu được hỗ trợ, thuộc tập lựa chọn đã công bố | Không đưa trực tiếp vào cấu trúc truy vấn |
-| trường không biết | Không được phép trong hợp đồng minh họa | Parser/binder từ chối trước xử lý nghiệp vụ |
+| `ticketId` | Required; exact ASCII pattern `TCK-` and 8 digits | Reject without running target operation |
+| `summary` | Required; plain text; NFC; 1–120 Unicode code points; not whitespace-only | Reject with stable error code |
+| `limit` | Required; integer from 1 to 100 | Never coerce strings or bad values to defaults |
+| `sortBy` | If supported, from published allowlist | Never interpolate directly into query structure |
+| unknown fields | Disallowed in illustrative contract | Parser/binder rejects prior to business handling |
 
-Ngoài ra, sản phẩm chọn:
+Additionally, the product chooses:
 
-- Request body tối đa 16 KiB trước khi parse.
-- Giới hạn độ sâu và số phần tử theo schema.
-- Không chấp nhận khóa JSON trùng trong cùng object.
-- Không bind payload trực tiếp vào entity chứa trường quyền hoặc tenant.
-- Dữ liệu sai không được làm thay đổi trạng thái nghiệp vụ.
+- Request body max 16 KiB before parsing.
+- Depth and element-count limits per schema.
+- Reject duplicate JSON keys within the same object.
+- Never bind payloads directly onto entities holding privilege or tenant fields.
+- Invalid data never mutates business state.
 
-Các giới hạn trên là ví dụ. Một API nhận file hoặc tài liệu lớn cần hợp đồng khác thay vì nới chung mọi endpoint.
+These limits are examples. File-upload or large-document APIs need dedicated contracts rather than loosening limits across all endpoints.
 
-### 4.2. Kiểu dữ liệu chưa đủ
+### 4.2. Data Types Are Insufficient
 
-Chuyển được một giá trị thành integer không chứng minh nó nằm trong khoảng được phép. Một ngày hợp lệ cũng chưa chứng minh ngày kết thúc không trước ngày bắt đầu.
+Parsing a value into an integer does not prove it falls in the allowed range. A valid date does not prove the end date is not before the start date.
 
-Cần xác định:
+Clarify:
 
-- Giá trị thiếu khác gì null?
-- Chuỗi rỗng có được chấp nhận không?
-- Có cho phép ép kiểu ngầm không?
-- Đơn vị của số là gì?
-- Số lớn quá khả năng biểu diễn được xử lý thế nào?
-- Array có giới hạn phần tử và kiểm tra từng phần tử không?
-- Object lồng có được áp cùng quy tắc không?
+- How does a missing value differ from null?
+- Is an empty string accepted?
+- Is implicit type coercion allowed?
+- What is the unit of numeric values?
+- How are numbers exceeding representable bounds handled?
+- Do arrays have element limits and per-element checks?
+- Do nested objects follow the same rules?
 
-Khi một input đã được cung cấp nhưng sai, không âm thầm thay bằng mặc định trừ khi hợp đồng chủ ý cho phép hành vi đó.
+When an input is provided but invalid, never silently replace it with a default unless the contract explicitly permits that behavior.
 
-### 4.3. Kiểm tra ở lớp đáng tin cậy
+### 4.3. Checking at a Trusted Layer
 
-Frontend có thể kiểm tra để phản hồi nhanh, nhưng server phải cưỡng chế hợp đồng. Dữ liệu từ queue, đối tác hoặc database cũng cần được đánh giá theo ranh giới tin cậy của bên nhận.
+Frontends can validate for quick feedback, yet the server must enforce the contract. Data arriving from queues, partners, or databases also needs assessment at the receiver's trust boundaries.
 
-Đối với quy tắc phụ thuộc trạng thái như quota hoặc trạng thái ticket, cần kiểm tra tại thời điểm tác động. Một lần kiểm tra trước đó không tự ngăn được hai thao tác đồng thời cùng vượt giới hạn.
+For state-dependent rules like quotas or ticket status, check at effect time. An earlier check alone does not prevent two concurrent operations from exceeding limits together.
 
-OWASP nhấn mạnh việc kiểm tra cấu trúc và ý nghĩa của dữ liệu, cùng giới hạn tài nguyên trước hoặc trong parsing. [Hướng dẫn kiểm tra đầu vào](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html)
+OWASP emphasizes structural and semantic validation plus resource limits prior to or during parsing. [Input validation guidance](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html)
 
-## 5. Giải mã, chuẩn hóa và biểu diễn dùng để kiểm tra
+## 5. Decoding, Normalization, and Checked Representations
 
-### 5.1. Xác định rõ đường biến đổi
+### 5.1. Clarifying Transformation Pipelines
 
-Một luồng tham khảo:
+A reference flow:
 
 ```mermaid
 flowchart LR
-    A[Byte đầu vào có giới hạn] --> B[Parse và decode theo giao thức]
-    B --> C[Chuẩn hóa theo hợp đồng trường]
-    C --> D[Validation cấu trúc và nghiệp vụ]
-    D --> E[Dữ liệu được sử dụng hoặc lưu]
-    E --> F[Kiểm soát tại ngữ cảnh đầu ra]
+    A[Bounded input bytes] --> B[Parse and decode per protocol]
+    B --> C[Normalize per field contract]
+    C --> D[Structural and business validation]
+    D --> E[Data used or stored]
+    E --> F[Controls at output context]
 ```
 
-Mỗi tầng cần biết dữ liệu đã ở dạng nào. Không decode lặp cho tới khi chuỗi “không còn ký tự escape”.
+Every layer must know which representation data is currently in. Never decode repeatedly until strings "contain no escape characters."
 
-Một request có thể hợp lệ cần xử lý cả biểu diễn URL và JSON ở các lớp khác nhau. Điều cần đặc tả là mỗi dạng biểu diễn được xử lý ở bước nào, tránh một lần decode ngoài hợp đồng sau khi validation đã hoàn tất.
+Valid requests may need URL and JSON decoding across distinct layers. Specify which representation is unpacked at which step, preventing out-of-contract decoding after validation finishes.
 
-Nếu field là plain text, chuỗi trông giống HTML entity vẫn có thể là nội dung người dùng muốn giữ nguyên. Không tự giải entity chỉ vì nó có hình thức quen thuộc.
+If a field is plain text, strings resembling HTML entities may be literal content users intend to keep. Never auto-decode entities just because they look familiar.
 
-### 5.2. Đồng thuận về ký tự và Unicode
+### 5.2. Agreement on Characters and Unicode
 
-Với ví dụ ticket:
+For the ticket example:
 
-- Các thành phần dùng UTF-8 theo hợp đồng giao tiếp.
-- Dữ liệu malformed bị từ chối theo quy tắc parser.
-- Summary được chuẩn hóa NFC trước validation và lưu.
-- Độ dài được tính bằng code point sau chuẩn hóa.
-- Trường này không chấp nhận ký tự điều khiển hoặc dấu phân cách dòng đã được liệt kê.
+- Components use UTF-8 per communication contract.
+- Malformed bytes are rejected per parser rules.
+- `summary` is normalized to NFC before validation and storage.
+- Length is counted in code points post-normalization.
+- The field rejects control characters and listed line separators.
 
-Byte, UTF-16 code unit, Unicode code point và ký tự người dùng cảm nhận không phải cùng đơn vị.
+Bytes, UTF-16 code units, Unicode code points, and user-perceived grapheme clusters are not the same unit.
 
-Với Java, `String.length()` đếm UTF-16 code unit. Nếu hợp đồng chọn code point, code kiểm tra phải dùng đúng đơn vị đó. Nếu nghiệp vụ muốn giới hạn cụm ký tự hiển thị, cần một chính sách và cơ chế đếm phù hợp khác.
+In Java, `String.length()` counts UTF-16 code units. If the contract chooses code points, validation code must count that exact unit. If business wants to bound display clusters, another policy and counting mechanism are required.
 
-Chuẩn hóa Unicode không tự giải quyết mọi vấn đề ký tự nhìn giống nhau. Không dùng summary hoặc display name thay cho một định danh bảo mật chỉ vì đã chuẩn hóa.
+Unicode normalization does not solve all visually similar character issues. Never treat `summary` or display names as security identifiers merely because they were normalized.
 
-### 5.3. Không áp biến đổi đồng loạt
+### 5.3. Do Not Apply Blanket Transformations
 
-Trim, đổi chữ thường hoặc chuẩn hóa tương thích có thể thay đổi ý nghĩa của dữ liệu.
+Trimming, lowercasing, or compatibility normalization can alter data meaning.
 
-Với mật khẩu, token, chữ ký hoặc trường có quy tắc byte chính xác, cần hợp đồng riêng. Không áp một bộ “normalize mọi string” cho toàn hệ thống.
+Passwords, tokens, signatures, or byte-exact fields need separate contracts. Never apply one "normalize every string" filter system-wide.
 
-Đối với cùng một trường, validation, storage, so sánh và các thành phần tích hợp cần thống nhất quy tắc. Nếu một tầng so sánh trước chuẩn hóa còn tầng khác so sánh sau chuẩn hóa, hệ thống có thể có hai cách hiểu về cùng dữ liệu.
+For the same field, validation, storage, comparison, and integrated components must agree on rules. If one layer compares pre-normalization while another compares post-normalization, the system can hold two interpretations of identical data.
 
-## 6. Đặc tả encoding theo nơi dữ liệu được sử dụng
+## 6. Specifying Encoding Where Data Is Consumed
 
-ASVS 5.0.0 đặt yêu cầu về thời điểm encoding và ngữ cảnh sử dụng trong nhóm xử lý dữ liệu. [Yêu cầu encoding và sanitization](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0_release/5.0/en/0x10-V1-Encoding-and-Sanitization.md)
+ASVS 5.0.0 places requirements on encoding timing and consumption contexts within the data-handling group. [Encoding and sanitization requirements](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0_release/5.0/en/0x10-V1-Encoding-and-Sanitization.md)
 
-Cần kiểm kê sink thay vì chỉ kiểm kê input. Một summary có thể đi tới trang chi tiết, trang quản trị, email, log và export; mỗi nơi có một hợp đồng khác nhau.
+Inventory sinks rather than only inventorying inputs. One `summary` may flow to detail pages, admin portals, emails, logs, and exports; each place carries a distinct contract.
 
-### 6.1. Ma trận ngữ cảnh
+### 6.1. Context Matrix
 
-| Ngữ cảnh | Hướng kiểm soát | Điều cần tránh |
+| Context | Control Direction | Pitfalls to Avoid |
 | --- | --- | --- |
-| Văn bản trong phần tử HTML thông thường | Template escape đúng hoặc DOM text node | Chèn chuỗi bằng HTML parser |
-| Attribute văn bản có tên cố định | Attribute encoding khi tạo HTML; giá trị có dấu nháy bao quanh | Tên attribute do input quyết định |
-| Thành phần URL | URL builder và kiểm soát giao thức/đích theo hợp đồng | Encode cả URL rồi coi mọi đích là hợp lệ |
-| URL trong attribute HTML | Xử lý URL rồi encoding lớp attribute | Dùng một encoder cho hai lớp cú pháp |
-| JSON response | Serializer và Content-Type phù hợp | Ghép JSON thủ công hoặc gửi như HTML |
-| Dữ liệu cho JavaScript | Kênh dữ liệu hoặc cơ chế nhúng được thiết kế cho đúng ngữ cảnh | Nội suy input thành mã hoặc biểu thức |
-| CSS động | Tên thuộc tính cố định và giá trị thuộc miền được phép | Ghép input vào source CSS tùy ý |
-| SQL | Bind giá trị và kiểm soát cấu trúc động | Dùng HTML escaping hoặc nối chuỗi |
+| Text inside standard HTML elements | Proper template escaping or DOM text nodes | Injecting strings through an HTML parser |
+| Fixed-name text attributes | Attribute encoding during HTML generation; quoted attribute values | Letting input choose attribute names |
+| URL components | URL builders and protocol/destination checks per contract | Encoding whole URLs and assuming any target is valid |
+| URL inside HTML attribute | Process URL then encode for attribute layer | Using one encoder for two syntax layers |
+| JSON responses | Proper serializer and Content-Type | Hand-concatenating JSON or serving as HTML |
+| Data for JavaScript | Dedicated data channels or context-specific embedding | Interpolating inputs into code or expressions |
+| Dynamic CSS | Fixed property names and allowlisted values | Concatenating input into arbitrary CSS source |
+| SQL | Bind parameters and restrict dynamic structures | Using HTML escaping or string concatenation |
 
-Các ngữ cảnh HTML, JavaScript, URL và CSS cần cách bảo vệ riêng; API DOM dùng dữ liệu như text có thể tránh việc diễn giải HTML. [Hướng dẫn phòng ngừa XSS](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html)
+HTML, JavaScript, URL, and CSS contexts require separate protections; DOM APIs treating data as text avoid HTML interpretation. [XSS prevention guidance](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html)
 
-### 6.2. Encoding gần điểm dùng
+### 6.2. Encode Near Point of Use
 
-Nên lưu giá trị miền nghiệp vụ theo hợp đồng của trường, không lưu sẵn HTML entity chỉ vì hiện tại có một trang HTML sử dụng nó.
+Store business-domain values per field contract rather than pre-storing HTML entities simply because an HTML page currently renders them.
 
-Ví dụ summary chứa `<b>Chờ xác nhận & kiểm tra</b>` có thể là plain text hợp lệ. Khi hiển thị trong một phần tử văn bản, người dùng phải thấy nội dung nguyên nghĩa, không xuất hiện một phần tử b mới do summary tạo ra.
+For example, a summary containing `<b>Pending confirmation & review</b>` may be valid plain text. When displayed inside a text element, users must see the literal text without creating a new `<b>` element.
 
-Nếu lưu bản đã encode HTML rồi encode lại, nội dung có thể hiển thị sai. Nếu dùng bản đó cho một ngữ cảnh khác, lớp bảo vệ cũ có thể không phù hợp.
+Storing pre-encoded HTML and encoding again corrupts display. Reusing pre-encoded values in another context leaves old protections mismatched.
 
-### 6.3. Ngữ cảnh không nên nhận mã động
+### 6.3. Contexts That Should Not Accept Dynamic Code
 
-Không đặc tả “encode rồi cho phép đặt ở mọi nơi”. Tên tag, tên attribute, đoạn script, handler hoặc cấu trúc template cần được kiểm soát theo thiết kế.
+Never specify "encode then place anywhere." Tag names, attribute names, script blocks, event handlers, or template structures must be design-controlled.
 
-Nếu chức năng chỉ cần một lựa chọn màu, nên ánh xạ lựa chọn sang token cố định đã được phép. Không cần cấp khả năng gửi một đoạn CSS tùy ý.
+If a feature only needs a color choice, map choices to fixed allowlisted tokens. Do not accept arbitrary CSS snippets.
 
-Nếu chức năng cần dữ liệu cho JavaScript, có thể dùng một response JSON riêng và xử lý bằng code ứng dụng đã kiểm soát, thay vì ghép dữ liệu vào source script.
+If a feature needs data for JavaScript, use a separate JSON response handled by controlled application code instead of injecting data into script sources.
 
-## 7. Ví dụ đầu ra: plain text, URL và JSON
+## 7. Output Examples: Plain Text, URLs, and JSON
 
-### 7.1. Hiển thị plain text bằng DOM
+### 7.1. Displaying Plain Text via DOM
 
-Giả sử trang có một phần tử cố định:
+Suppose a page has a fixed element:
 
 ```html
 <span id="ticket-summary"></span>
 ```
 
-Code phía client:
+Client-side code:
 
 ```javascript
 const summaryElement = document.querySelector("#ticket-summary");
 summaryElement.textContent = ticket.summary;
 ```
 
-Trong phần tử thông thường này, `textContent` tạo nội dung văn bản; nó không thực hiện HTML encoding. Truyền giá trị text gốc, không pre-encode thành HTML entity.
+In this standard element, `textContent` creates text content; it does not perform HTML encoding. Pass raw text values, never pre-encoded HTML entities.
 
-Không suy rộng cách dùng đó sang nội dung của phần tử script hoặc style, nơi dữ liệu có ngữ nghĩa khác.
+Do not generalize that usage to contents of `<script>` or `<style>` elements, where data carries different semantics.
 
-### 7.2. Tạo liên kết với cấu trúc cố định
+### 7.2. Building Links with Fixed Structure
 
-Ví dụ dùng DOM và URL API:
+Example using DOM and URL APIs:
 
 ```javascript
 const destination = new URL("/tickets", window.location.origin);
@@ -213,56 +213,56 @@ destination.searchParams.set("q", ticket.summary);
 
 const link = document.querySelector("#ticket-search-link");
 link.href = destination.href;
-link.textContent = "Mở kết quả";
+link.textContent = "Open results";
 ```
 
-Đường dẫn và origin ở đây đến từ cấu trúc ứng dụng đã chọn, còn summary chỉ là giá trị của một tham số.
+Here, path and origin come from chosen application structure, while `summary` is only one parameter's value.
 
-Nếu thay bằng một URL đầy đủ do người dùng cung cấp, cần hợp đồng kiểm tra giao thức và đích được phép. Nếu server dùng URL để gọi ra ngoài, cần thêm yêu cầu kiểm soát đích mạng theo rủi ro SSRF.
+If replaced with a full user-supplied URL, define contracts checking permitted protocols and destinations. If the server fetches that URL outbound, add network destination controls for SSRF risks.
 
-Khi tạo HTML từ server, một URL đã xây đúng vẫn cần được đưa vào attribute qua cơ chế encoding của lớp HTML. Khi gán property DOM như ví dụ, không cần tự tạo chuỗi markup.
+When rendering HTML server-side, a properly built URL still enters attributes via HTML-layer encoding. Assigning DOM properties as shown avoids manual markup string construction.
 
-### 7.3. JSON hợp lệ và HTML an toàn là hai hợp đồng khác nhau
+### 7.3. Valid JSON and Safe HTML Are Separate Contracts
 
-Serializer giúp tạo JSON đúng cú pháp. Response JSON cần được phục vụ với Content-Type phù hợp.
+Serializers produce syntactically valid JSON. JSON responses must be served with appropriate `Content-Type`.
 
-Một chuỗi hợp lệ trong JSON chưa tự an toàn khi chép nguyên response vào HTML hoặc inline script. Nếu có nhúng dữ liệu, phải dùng cơ chế dành riêng cho ngữ cảnh nhúng đó và kiểm tra với parser thực tế.
+A valid JSON string is not automatically safe when pasted verbatim into HTML or inline scripts. If embedding data, use mechanisms tailored to that embedding context and test with actual parsers.
 
-Client nhận JSON cũng phải giữ đúng sink. Nếu parse JSON rồi đưa một trường plain text vào HTML parser, lớp serialization trước đó không bảo vệ cho thao tác mới.
+Clients consuming JSON must also honor sink contracts. Parsing JSON and feeding a plain-text field into an HTML parser removes protections provided by prior serialization.
 
-### 7.4. SQL và các bộ diễn giải khác
+### 7.4. SQL and Other Interpreters
 
-Giá trị đi vào SQL phải được xử lý theo API truy vấn phù hợp. Validation tên người dùng không thay thế bind tham số.
+Values entering SQL must flow through proper query APIs. Validating usernames does not replace parameter binding.
 
-Tên cột hoặc cấu trúc sort động cần được ánh xạ từ lựa chọn được phép. Không dùng input làm một đoạn cấu trúc truy vấn chỉ vì đã qua một hàm escape tổng quát.
+Column names or dynamic sort structures must map from allowlisted options. Never drop inputs into query structures merely because they passed a generic escape helper.
 
-Tương tự, yêu cầu cho lệnh hệ điều hành, header hoặc format export phải nêu đúng bộ diễn giải và miền giá trị. CSV quoting đúng định dạng riêng lẻ chưa chứng minh dữ liệu không bị client bảng tính diễn giải thành công thức.
+Similarly, requirements for OS commands, headers, or export formats must state the exact interpreter and value domain. Valid CSV quoting alone does not prove spreadsheet clients will not evaluate values as formulas.
 
-## 8. Rich text cần hợp đồng sanitization riêng
+## 8. Rich Text Needs a Dedicated Sanitization Contract
 
-Nếu sản phẩm cho phép HTML có định dạng, cần xác định policy như:
+If the product allows formatted HTML, define policies covering:
 
-- Tag nào được phép.
-- Attribute nào được phép trên từng tag.
-- Giao thức và loại URL được phép.
-- Có cho phép ảnh hoặc tài nguyên ngoài không.
-- Giới hạn kích thước và độ phức tạp.
-- Nơi thực hiện sanitization và phiên bản policy.
-- Nơi được phép render kết quả như HTML.
+- Which tags are allowed.
+- Which attributes are allowed per tag.
+- Which protocols and URL types are allowed.
+- Whether external images or resources are allowed.
+- Size and complexity limits.
+- Where sanitization occurs and policy version.
+- Where results may be rendered as HTML.
 
-ASVS có yêu cầu dành cho HTML không tin cậy từ trình soạn thảo; nên dùng thư viện hoặc cơ chế chuyên dụng được duy trì. [Yêu cầu về HTML người dùng](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0_release/5.0/en/0x10-V1-Encoding-and-Sanitization.md)
+ASVS includes requirements for untrusted HTML from editors; use maintained specialized libraries or mechanisms. [User HTML requirements](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0_release/5.0/en/0x10-V1-Encoding-and-Sanitization.md)
 
-Ví dụ ticket hiện chỉ chấp nhận plain text. Vì vậy, không cần mở khả năng render HTML để giữ định dạng do người dùng gửi.
+The ticket example currently accepts only plain text. Thus, enabling HTML rendering to preserve user formatting is unnecessary.
 
-Nếu sau này bổ sung rich text, đó là thay đổi hợp đồng cần đánh giá rủi ro và kiểm chứng lại. Không đổi một sink text sang raw HTML chỉ để nội dung “trông đẹp hơn”.
+Adding rich text later is a contract change requiring risk assessment and re-verification. Never switch a plain-text sink to raw HTML just to make text "look nicer."
 
-Kết quả đã sanitize cần có nguồn gốc rõ và chỉ được sử dụng theo policy tương ứng. Việc ghép thêm markup không tin cậy sau bước sanitization có thể tạo nội dung chưa từng được kiểm tra.
+Sanitized output needs clear provenance and must be used only per matching policy. Appending untrusted markup post-sanitization introduces unchecked content.
 
-Một tên kiểu như `SafeHtml` chỉ có giá trị khi quyền tạo giá trị đó được kiểm soát. Không cho phép biến mọi string thành kiểu đó bằng một hàm bypass không có căn cứ.
+A type name like `SafeHtml` holds value only when creation authority is controlled. Never allow arbitrary strings to be wrapped via an unjustified bypass helper.
 
-## 9. Ví dụ Java: validation trường theo hợp đồng
+## 9. Java Example: Contract-Based Field Validation
 
-Đoạn mã dùng Java 17 trở lên và thư viện chuẩn. Nó minh họa validation ba trường của ví dụ, không thực hiện parsing HTTP hoặc output encoding.
+This snippet uses Java 17+ and the standard library. It illustrates validating three fields of the example without performing HTTP parsing or output encoding.
 
 ```java
 import java.text.Normalizer;
@@ -312,203 +312,203 @@ public record TicketSearchInput(
 }
 ```
 
-### 9.1. Những điều được kiểm tra
+### 9.1. What Is Checked
 
-- Ticket ID khớp toàn bộ mẫu đã công bố.
-- Summary có biểu diễn Unicode phù hợp với kiểm tra trong ví dụ.
-- Summary được chuẩn hóa trước khi đo.
-- Summary không rỗng toàn khoảng trắng, không vượt 120 code point.
-- Summary là một dòng theo tập ký tự bị cấm đã định nghĩa.
-- Limit không thiếu và nằm trong khoảng.
+- `ticketId` matches the entire published pattern.
+- `summary` has valid Unicode representation per example rules.
+- `summary` is normalized before measurement.
+- `summary` is non-blank and does not exceed 120 code points.
+- `summary` is single-line per the defined prohibited character set.
+- `limit` is non-null and within range.
 
-Dấu nháy, ký tự nhỏ hơn, lớn hơn và ampersand không bị cấm chung. Chúng được giữ như dữ liệu theo hợp đồng plain text.
+Apostrophes, less-than, greater-than, and ampersands are not globally banned. They stay as data under the plain-text contract.
 
-### 9.2. Những việc nằm ở lớp khác
+### 9.2. Responsibilities in Other Layers
 
-Adapter HTTP vẫn phải kiểm tra:
+HTTP adapters must still check:
 
-- Giới hạn body trước khi tạo object.
-- Kiểu JSON thực tế, không ép chuỗi thành số ngoài hợp đồng.
-- Trường bắt buộc, khóa trùng và trường không biết.
-- Lỗi parse và các giới hạn cấu trúc.
+- Body size limits prior to object creation.
+- Actual JSON types, rejecting out-of-contract string-to-number coercion.
+- Required fields, duplicate keys, and unknown fields.
+- Parse errors and structural limits.
 
-Sau constructor, service vẫn phải kiểm tra quyền truy cập ticket, quan hệ nghiệp vụ và trạng thái hiện tại. Renderer, repository và các sink vẫn áp kiểm soát của từng ngữ cảnh.
+After construction, the service still checks ticket access permissions, business relationships, and current state. Renderers, repositories, and sinks still apply their context-specific controls.
 
-Thông báo exception trong ví dụ chỉ có mã ổn định, không ghép input thô. Error handler cần chuyển thành phản hồi phù hợp và tránh lộ stack trace.
+Exception messages in the example carry stable codes only, never interpolating raw input. Error handlers must translate them into safe responses without leaking stack traces.
 
-Quy tắc Unicode của ví dụ phục vụ một summary một dòng. Không sao chép nguyên tập cấm đó cho comment nhiều dòng, mật khẩu hoặc định danh có hợp đồng khác.
+Unicode rules here serve a single-line summary. Do not copy the exact same ban list onto multi-line comments, passwords, or identifiers having different contracts.
 
-## 10. Viết yêu cầu có thể nghiệm thu
+## 10. Writing Verifiable Requirements
 
-| Mã nội bộ | Yêu cầu | Tiêu chí chấp nhận |
+| Internal ID | Requirement | Acceptance Criteria |
 | --- | --- | --- |
-| SEC-VE-01 | Mỗi trường phải có kiểu, độ dài, miền giá trị và ý nghĩa thiếu/null rõ | Có hợp đồng được triển khai và test các lớp biên |
-| SEC-VE-02 | Input phải được kiểm tra ở lớp dịch vụ đáng tin cậy | Bỏ qua frontend vẫn không chấp nhận dữ liệu sai |
-| SEC-VE-03 | Parsing và validation phải có giới hạn tài nguyên | Input quá giới hạn bị từ chối có kiểm soát trước xử lý nghiệp vụ |
-| SEC-VE-04 | Các tầng phải thống nhất decode và normalization | Biểu diễn được kiểm tra không bị thay nghĩa bởi bước decode ngoài hợp đồng |
-| SEC-VE-05 | Quan hệ giữa trường và trạng thái phải được kiểm tra | Tổ hợp sai không tạo tác động nghiệp vụ, kể cả các trường hợp đồng thời thuộc phạm vi |
-| SEC-VE-06 | Plain text phải được hiển thị như dữ liệu ở mọi sink thuộc phạm vi | Nội dung không tạo node hoặc mã ngoài cấu trúc được phép |
-| SEC-VE-07 | Mỗi ngữ cảnh đầu ra phải có API hoặc encoder phù hợp | Không dùng một encoder chung cho HTML, URL, JSON và SQL |
-| SEC-VE-08 | Rich HTML chỉ được render theo policy sanitization được quản lý | Nội dung và đường bypass được kiểm chứng theo tập tag/attribute/URL đã chọn |
-| SEC-VE-09 | Dữ liệu lưu và đọc lại phải giữ cùng hợp đồng | Trang quản trị và đường đọc lại không diễn giải plain text thành HTML |
-| SEC-VE-10 | Input sai không được làm lộ bí mật qua error hoặc log | Mã lỗi ổn định; không có token, nội dung nhạy cảm hoặc request đầy đủ ngoài policy |
-| SEC-VE-11 | Bằng chứng phải gắn với candidate và cấu hình xử lý | Có revision, artifact, schema, renderer hoặc policy liên quan |
-| SEC-VE-12 | Thay hợp đồng hoặc thêm sink phải kích hoạt đánh giá lại | Không dùng kết quả cũ để chấp nhận một ngữ cảnh mới chưa kiểm tra |
+| SEC-VE-01 | Each field must define type, length, value range, and missing/null semantics | Contract implemented with boundary tests |
+| SEC-VE-02 | Inputs must be validated at a trusted service layer | Bypassing frontend never admits invalid data |
+| SEC-VE-03 | Parsing and validation must enforce resource limits | Oversized inputs rejected safely before business processing |
+| SEC-VE-04 | Layers must align on decoding and normalization | Checked representations cannot be altered by out-of-contract decodes |
+| SEC-VE-05 | Cross-field relationships and states must be checked | Invalid combinations produce zero business effects, including in-scope concurrency |
+| SEC-VE-06 | Plain text must render as literal data in all in-scope sinks | Content never creates out-of-contract nodes or code |
+| SEC-VE-07 | Each output context must use an appropriate API or encoder | Never share one generic encoder across HTML, URLs, JSON, and SQL |
+| SEC-VE-08 | Rich HTML renders only under managed sanitization policies | Content and bypass paths verified against chosen tag/attribute/URL sets |
+| SEC-VE-09 | Stored and re-read data preserve the same contract | Admin pages and re-read paths never interpret plain text as HTML |
+| SEC-VE-10 | Invalid inputs must not leak secrets via errors or logs | Stable error codes; zero tokens, sensitive content, or full requests out of policy |
+| SEC-VE-11 | Evidence must tie to exact candidate and processing config | Linked to relevant revision, artifact, schema, renderer, or policy |
+| SEC-VE-12 | Contract changes or new sinks trigger re-evaluation | Old results never auto-approve an untested new context |
 
-Các tiêu chí cần chỉ rõ phạm vi. Ví dụ SEC-VE-06 áp dụng cho trang khách hàng, quản trị và email nào phải được liệt kê; một câu “mọi output” không thay thế inventory thực tế.
+Criteria must name exact scope. For example, list which customer, admin, and email views `SEC-VE-06` covers; saying "all outputs" does not substitute for a real inventory.
 
-Giá trị hợp lệ vẫn cần được phân quyền. SEC-VE-01 không được dùng làm bằng chứng rằng mọi ticket ID đúng mẫu đều được phép đọc.
+Valid values still require authorization. `SEC-VE-01` must never be cited as proof that any pattern-valid ticket ID is readable.
 
-## 11. Liên kết với ASVS 5.0.0
+## 11. Linking to ASVS 5.0.0
 
-Các mã sau là điểm tham chiếu cho việc xây baseline; diễn giải ngắn không thay thế toàn bộ nội dung yêu cầu nguồn.
+IDs below are reference pointers for building a baseline; brief summaries do not replace full source requirement text.
 
-| Mã | Vai trò trong đặc tả |
+| ID | Role in Specification |
 | --- | --- |
-| v5.0.0-2.1.1 | Ghi quy tắc kiểm tra cấu trúc dữ liệu |
-| v5.0.0-2.1.2 | Ghi quy tắc nhất quán logic và ngữ cảnh |
-| v5.0.0-2.2.1 | Cưỡng chế validation theo miền hoặc cấu trúc dự kiến |
-| v5.0.0-2.2.2 | Cưỡng chế ở lớp dịch vụ đáng tin cậy |
-| v5.0.0-2.2.3 | Kiểm tra tổ hợp dữ liệu |
-| v5.0.0-1.1.1 | Kiểm soát thời điểm decode |
-| v5.0.0-1.1.2 | Encoding tại bước phù hợp trước bộ diễn giải |
-| v5.0.0-1.2.1 | Encoding đầu ra theo ngữ cảnh |
-| v5.0.0-1.2.2 | Xử lý dữ liệu trong URL |
-| v5.0.0-1.2.3 | Xử lý dữ liệu trong JavaScript và JSON |
-| v5.0.0-1.2.4 | Bảo vệ truy vấn dữ liệu |
-| v5.0.0-1.3.1 | Sanitization HTML người dùng |
+| v5.0.0-2.1.1 | Document data-structure validation rules |
+| v5.0.0-2.1.2 | Document logic and contextual consistency rules |
+| v5.0.0-2.2.1 | Enforce validation per expected domain or structure |
+| v5.0.0-2.2.2 | Enforce at a trusted service layer |
+| v5.0.0-2.2.3 | Validate data combinations |
+| v5.0.0-1.1.1 | Control decoding timing |
+| v5.0.0-1.1.2 | Encode at appropriate step prior to interpreter |
+| v5.0.0-1.2.1 | Context-aware output encoding |
+| v5.0.0-1.2.2 | Handling data in URLs |
+| v5.0.0-1.2.3 | Handling data in JavaScript and JSON |
+| v5.0.0-1.2.4 | Protecting data queries |
+| v5.0.0-1.3.1 | Sanitizing user HTML |
 
-Nguồn đối chiếu: [V2 của bản 5.0.0](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0_release/5.0/en/0x11-V2-Validation-and-Business-Logic.md), [V1 của bản 5.0.0](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0_release/5.0/en/0x10-V1-Encoding-and-Sanitization.md).
+Reference sources: [V2 of 5.0.0](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0_release/5.0/en/0x11-V2-Validation-and-Business-Logic.md), [V1 of 5.0.0](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0_release/5.0/en/0x10-V1-Encoding-and-Sanitization.md).
 
-Khi dùng trong baseline, cần đọc điều kiện và level của từng yêu cầu. Một số điều kiện thay đổi theo level; không suy ra chỉ từ tên rút gọn.
+When adopting into a baseline, read each requirement's conditions and levels. Some conditions vary by level; never infer purely from short titles.
 
-Các giới hạn 16 KiB, 120 code point hoặc limit 100 trong bài là đặc tả của ví dụ, không phải con số chung của ASVS.
+Limits like 16 KiB, 120 code points, or `limit` 100 in this lesson are example specifications, not general ASVS mandates.
 
-## 12. Thiết kế kiểm thử theo dữ liệu và ngữ cảnh
+## 12. Designing Tests by Data and Context
 
-| Tình huống | Quan sát cần có | Kết quả mong đợi |
+| Scenario | What to Observe | Expected Outcome |
 | --- | --- | --- |
-| Thiếu trường, null hoặc chuỗi rỗng | Phản hồi và tác động nghiệp vụ | Đúng hợp đồng từng trường |
-| Limit là chuỗi, số ngoài miền hoặc không biểu diễn được | Parser, binder và service | Không ép kiểu hoặc wrap số ngoài chính sách |
-| Ticket ID chỉ khớp một phần mẫu | Kết quả validation | Bị từ chối |
-| Summary tại biên 120 và vượt biên | Đơn vị đo sau normalization | Chấp nhận hoặc từ chối đúng biên |
-| Ký tự ngoài BMP và tổ hợp dấu | Giá trị lưu, đọc và độ dài | Cùng quy tắc Unicode đã công bố |
-| Dữ liệu malformed hoặc surrogate không ghép cặp | Parser và validator | Bị từ chối theo hợp đồng |
-| Summary có dấu nháy và ký tự HTML hợp lệ với plain text | Storage và giao diện | Giữ nghĩa, không tự cắt bỏ |
-| Cùng nội dung qua gateway, API và worker | Biểu diễn trước điểm dùng | Không có decode lại ngoài hợp đồng |
-| Request có khóa trùng hoặc field không biết | Parser và binding | Không mất thông tin rồi âm thầm chọn một giá trị |
-| Object lồng hoặc array có phần tử sai | Validation từng phần | Không chỉ kiểm tra lớp ngoài |
-| Dữ liệu quá lớn hoặc quá sâu | Tài nguyên và lỗi | Từ chối có giới hạn, không tiếp tục xử lý |
-| Plain text đọc lại ở trang quản trị | DOM và dữ liệu hiển thị | Không sinh cấu trúc HTML do dữ liệu |
-| URL parameter chứa ký tự cần biểu diễn | URL được tạo và request đích | Giá trị vẫn là một tham số theo hợp đồng |
-| URL đầy đủ ngoài tập được phép | Quyết định sử dụng | Không được chấp nhận chỉ vì HTML đã encode |
-| JSON response chứa chuỗi có cú pháp nhạy cảm | Serializer, header và cách client sử dụng | Đúng JSON và đúng sink phía client |
-| Rich text có nội dung ngoài policy | Kết quả sanitizer và renderer | Không render phần bị cấm |
-| Thay serializer hoặc template engine | Các sink chịu tác động | Chạy lại bộ kiểm chứng liên quan |
-| Validation lỗi có canary đại diện bí mật | Log, telemetry và response | Không phát tán canary ngoài policy |
+| Missing field, null, or empty string | Response and business side effects | Matches per-field contract |
+| `limit` as string, out-of-range, or unrepresentable number | Parser, binder, and service | No coercion or numeric wrap out of policy |
+| `ticketId` matching only part of pattern | Validation outcome | Rejected |
+| `summary` at 120 boundary and over boundary | Post-normalization measurement unit | Accepted or rejected accurately at boundary |
+| Non-BMP characters and combining marks | Stored, read, and length values | Matches published Unicode rules |
+| Malformed bytes or unpaired surrogates | Parser and validator | Rejected per contract |
+| `summary` with apostrophes and HTML characters valid as plain text | Storage and UI | Preserves meaning, not stripped |
+| Same content across gateway, API, and worker | Representation prior to point of use | No out-of-contract re-decoding |
+| Request with duplicate keys or unknown fields | Parser and binding | No silent loss picking one value |
+| Nested objects or arrays with invalid elements | Element-wise validation | Does not check only outer layer |
+| Oversized or overly deep payloads | Resources and errors | Bounded rejection without further processing |
+| Plain text re-read in admin portal | DOM and rendered data | Generates zero data-driven HTML structure |
+| URL parameter containing special characters | Constructed URL and target request | Value stays a single parameter per contract |
+| Full URL outside permitted set | Usage decision | Not accepted merely because HTML-encoded |
+| JSON response with syntax-sensitive strings | Serializer, headers, and client usage | Valid JSON and proper client sink |
+| Rich text with out-of-policy content | Sanitizer and renderer outputs | Prohibited elements unrendered |
+| Changing serializer or template engine | Affected sinks | Rerun related verification suite |
+| Validation failure carrying secret canary | Logs, telemetry, and responses | Canary never leaks out of policy |
 
-### 12.1. Tiêu chí Given/When/Then cho plain text
-
-```text
-Given:
-  Summary được đặc tả là plain text.
-  Nội dung thử có ký tự <, >, &, dấu nháy
-  và một đoạn đánh dấu định dạng vô hại.
-  Ticket được lưu thành công.
-
-When:
-  Người có quyền xem ticket ở trang khách hàng và trang quản trị.
-
-Then:
-  Nội dung hiển thị giữ nghĩa của văn bản.
-  Dữ liệu không tạo phần tử HTML mới ngoài cấu trúc trang.
-  Không có đường render raw HTML cho trường này.
-  Kết quả được kiểm tra trên các sink thuộc phạm vi.
-```
-
-Phép thử cần quan sát DOM hoặc cơ chế render thực tế. Chỉ tìm một chuỗi entity trong HTTP response có thể không đủ để xác định hành vi phía client.
-
-### 12.2. Tiêu chí cho từ chối input
+### 12.1. Given/When/Then Criteria for Plain Text
 
 ```text
 Given:
-  Limit được đặc tả là integer từ 1 tới 100.
-  Một request đã xác thực gửi giá trị ngoài miền.
+  Summary is specified as plain text.
+  Test content includes <, >, &, apostrophes,
+  and a harmless markup snippet.
+  The ticket saves successfully.
 
 When:
-  API xử lý request.
+  An authorized user views the ticket on customer and admin pages.
 
 Then:
-  Trả lỗi validation theo hợp đồng.
-  Không tự thay bằng một giá trị mặc định.
-  Không thực hiện thao tác nghiệp vụ với giá trị sai.
-  Không ghi nguyên request vào log lỗi.
+  Displayed content preserves literal text meaning.
+  Data creates no new HTML elements outside page structure.
+  No raw-HTML rendering path exists for this field.
+  Results are checked across all in-scope sinks.
 ```
 
-Cần kiểm tra cả endpoint trực tiếp, không chỉ thao tác qua UI.
+Tests must observe the DOM or actual rendering mechanism. Finding an entity string inside an HTTP response may be insufficient to establish client-side behavior.
 
-### 12.3. Kết hợp các tầng kiểm tra
+### 12.2. Criteria for Rejecting Invalid Inputs
 
-- Unit test kiểm tra hợp đồng trường và quan hệ thuần.
-- Kiểm thử parser/binder xác nhận kiểu, duplicate key và giới hạn cấu trúc.
-- Review hoặc SAST hỗ trợ tìm đường dữ liệu tới sink.
-- Kiểm thử tích hợp xác nhận biến đổi qua các thành phần.
-- Kiểm thử browser xác nhận nội dung được diễn giải đúng.
-- Kiểm thử lỗi và tài nguyên xác nhận hành vi khi không thể xử lý.
+```text
+Given:
+  Limit is specified as an integer from 1 to 100.
+  An authenticated request sends an out-of-range value.
 
-Không dùng một loại bằng chứng để suy ra đã bao phủ mọi ngữ cảnh.
+When:
+  The API processes the request.
 
-## 13. Bằng chứng, lỗi và quyết định kiểm chứng
+Then:
+  Returns validation error per contract.
+  Does not silently substitute a default value.
+  Executes no business operation with invalid values.
+  Does not dump full request into error logs.
+```
 
-Một báo cáo đủ dùng cần nối:
+Test direct endpoints as well, not just UI interactions.
 
-- Rủi ro và mã yêu cầu.
-- Schema hoặc hợp đồng trường.
-- Các bước decode và normalization.
-- Tập sink và cơ chế bảo vệ.
-- Candidate, cấu hình và policy đang kiểm tra.
-- Kết quả biên, từ chối và đường đi thành công.
-- Các giới hạn còn lại.
+### 12.3. Combining Verification Layers
 
-Có thể phân biệt:
+- Unit tests verify field contracts and pure relationships.
+- Parser/binder tests confirm types, duplicate keys, and structural limits.
+- Reviews or SAST help trace data flows to sinks.
+- Integration tests confirm transformations across components.
+- Browser tests confirm content is interpreted accurately.
+- Fault and resource tests confirm behavior when data cannot be processed.
+
+Never extrapolate full multi-context coverage from a single evidence type.
+
+## 13. Evidence, Failures, and Verification Decisions
+
+An adequate report links:
+
+- Risks and requirement IDs.
+- Schemas or field contracts.
+- Decoding and normalization steps.
+- Sinks and protection mechanisms.
+- Candidate, configuration, and policy under test.
+- Boundary, rejection, and happy-path results.
+- Remaining limitations.
+
+Distinguish:
 
 ```text
 PASS:
-  Điều kiện được kiểm tra và bằng chứng đáp ứng hợp đồng.
+  Conditions tested and evidence satisfies the contract.
 
 FAIL:
-  Quan sát được vi phạm.
+  Violation observed.
 
 INCONCLUSIVE:
-  Chưa đủ dữ liệu hoặc môi trường/công cụ không cho kết luận.
+  Insufficient data or environment/tools prevent conclusion.
 
 NOT_TESTED:
-  Chưa thực hiện kiểm tra.
+  Checks not yet executed.
 ```
 
-Một renderer hoặc module không được kiểm tra không được tính PASS chỉ vì không có finding.
+An untested renderer or module must never count as PASS solely due to zero findings.
 
-Nếu lỗi xảy ra sau validation nhưng trước tác động, cần hành vi được xác định. Nếu thao tác có trạng thái hoặc nhiều bước, việc từ chối cần không để lại trạng thái nghiệp vụ ngoài hợp đồng.
+If errors happen post-validation yet pre-effect, define exact behavior. For stateful or multi-step ops, rejections must leave no out-of-contract business state.
 
-Bằng chứng có thể chứa source, request hoặc nội dung người dùng. Cần giới hạn dữ liệu, quyền đọc và thời gian lưu phù hợp; dùng dữ liệu tổng hợp và canary không có quyền thực cho các ca kiểm tra.
+Evidence may contain source, requests, or user content. Restrict data, read access, and retention appropriately; use synthetic data and unprivileged canaries for test cases.
 
-## 14. Lỗi thường gặp và duy trì yêu cầu
+## 14. Common Mistakes and Requirement Maintenance
 
-| Lỗi | Cách hoàn thiện |
+| Mistake | How to Improve |
 | --- | --- |
-| Cấm một danh sách ký tự để chống mọi injection | Viết hợp đồng theo trường và kiểm soát theo sink |
-| Tin frontend đã validation | Cưỡng chế ở server và ranh giới nhận dữ liệu |
-| Chỉ kiểm tra kiểu | Thêm miền, đơn vị, tổ hợp và trạng thái |
-| Encode HTML trước khi lưu mọi string | Lưu giá trị miền theo hợp đồng, xử lý tại ngữ cảnh dùng |
-| Decode sau validation | Đặc tả đường biến đổi và kiểm tra cùng biểu diễn sẽ sử dụng |
-| Dùng regex để parse hoặc sanitize rich HTML | Dùng parser và sanitizer phù hợp chức năng |
-| Dùng textContent nhưng truyền sẵn HTML entity | Truyền text gốc cho sink text thông thường |
-| Cho rằng JSON hợp lệ dùng được ở mọi chỗ | Kiểm tra ngữ cảnh nhúng và sink phía client |
-| Dùng HTML encoder để bảo vệ URL hoặc SQL | Dùng cơ chế của từng bộ diễn giải |
-| Tắt auto-escape để sửa lỗi hiển thị | Tìm nguyên nhân double encoding hoặc sai hợp đồng |
-| Coi ID hợp lệ là đủ quyền | Cưỡng chế authorization theo tài nguyên |
-| Chỉ kiểm tra dữ liệu lúc nhập | Kiểm kê và kiểm tra các đường đọc lại, export và quản trị |
+| Banning a character list to prevent all injection | Write field contracts and sink-specific controls |
+| Trusting frontend validation | Enforce at server and data-intake boundaries |
+| Checking only data types | Add ranges, units, combinations, and states |
+| HTML-encoding every string before storage | Store domain values per contract, handle at consumption context |
+| Decoding after validation | Specify transformation pipelines and validate exact consumed form |
+| Using regex to parse or sanitize rich HTML | Use parsers and sanitizers suited to the task |
+| Passing pre-encoded HTML entities to `textContent` | Pass literal text to plain-text sinks |
+| Assuming valid JSON works everywhere | Check embedding contexts and client sinks |
+| Using HTML encoders to protect URLs or SQL | Use mechanisms belonging to each interpreter |
+| Disabling auto-escaping to fix display bugs | Find root cause of double encoding or mismatched contracts |
+| Treating format-valid IDs as sufficient authorization | Enforce resource-level authorization |
+| Checking data only on intake | Inventory and test re-read, export, and admin paths |
 
-Khi thêm field, đổi kiểu dữ liệu, đổi parser, serializer, template engine hoặc rich-text policy, cần đánh giá lại yêu cầu và bằng chứng liên quan.
+When adding fields, altering data types, or swapping parsers, serializers, template engines, or rich-text policies, re-evaluate related requirements and evidence.
 
-Chuỗi truy vết cần duy trì là: rủi ro, hợp đồng dữ liệu, điểm kiểm tra, ngữ cảnh sử dụng, tiêu chí và bằng chứng. Validation giữ dữ liệu trong miền chức năng đã định; các kiểm soát tại điểm dùng giữ dữ liệu đúng vai trò trong từng bộ diễn giải. Khi cả hai được đặc tả rõ, đội ngũ có thể kiểm chứng hành vi bảo mật thay vì dựa vào một khái niệm mơ hồ rằng dữ liệu đã được “làm sạch”.
+The traceability chain to maintain is: risks, data contracts, checkpoints, consumption contexts, criteria, and evidence. Validation keeps data within defined functional domains; controls at point of use keep data playing its proper role inside every interpreter. When both are clearly specified, teams verify actual security behavior instead of relying on a vague notion that data has been "cleaned."

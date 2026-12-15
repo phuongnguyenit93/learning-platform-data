@@ -1,27 +1,27 @@
-# Bearer token context: từ access token đến quyết định phân quyền API
+# Bearer token context: from access token to API authorization decisions
 
-Trong một ứng dụng SaaS, Lan đăng nhập vào tenant `T1` và gọi `GET /tenants/T1/documents/D42` bằng access token trong HTTP header `Authorization: Bearer ...`. API có thể xác minh chữ ký của JWT và kết luận token hợp lệ, nhưng điều đó **không đồng nghĩa** Lan có quyền đọc tài liệu `D42`. Tài liệu có thể thuộc tenant `T2`, đã chuyển sang chủ sở hữu khác, được đánh dấu `restricted` hoặc role của Lan đã bị thu hồi từ sau khi token được phát hành.
+In a SaaS application, Lan logs into tenant `T1` and calls `GET /tenants/T1/documents/D42` using an access token in the HTTP `Authorization: Bearer ...` header. The API may verify the JWT's signature and conclude the token is valid, yet that **does not mean** Lan has permission to read document `D42`. The document might belong to tenant `T2`, have been transferred to another owner, be marked `restricted`, or Lan's role might have been revoked since the token was issued.
 
-**Bearer token context** là tập thông tin được API **xác minh và chuẩn hóa** từ bearer access token và các nguồn server đáng tin cậy để biết ai hoặc ứng dụng nào đang gọi, token cấp cho API nào, scope nào, ở tenant nào và còn điều kiện gì phải kiểm tra. Ngữ cảnh này là **đầu vào** của authorization, chứ không phải một tấm vé cho phép mọi thao tác mà client yêu cầu.
+**Bearer token context** is the set of information the API **verifies and normalizes** from a bearer access token and trusted server sources to determine which person or application is calling, which API the token was issued for, which scopes apply, which tenant is involved, and what other conditions must be checked. This context is an **input** to authorization, not a blank ticket allowing whatever operation the client requests.
 
-Bài thuộc chương **API authorization** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Ta vận dụng mô hình **subject – action – resource – context**, phân biệt authentication với quyết định cấp quyền, kết hợp RBAC, ABAC, quyền trên từng đối tượng và tenant; mọi quyết định được thực thi tại server, quản lý chính sách, kiểm toán và kiểm thử đường truy cập trái quyền.
+This lesson belongs to the **API authorization** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. We apply the **subject – action – resource – context** model, distinguish authentication from authorization decisions, combine RBAC, ABAC, object-level and tenant permissions; all decisions are server-enforced, policy-managed, audited, and tested against unauthorized access paths.
 
-> **Nguyên tắc:** Sở hữu một bearer token hợp lệ chỉ chứng minh request đang trình một **access credential** mà API có thể chấp nhận theo profile của nó. Quyền thực hiện operation phải xét **issuer, audience, token type, scope, principal hiện hành, action, tenant, resource, policy và ngữ cảnh**; không bao giờ dựa đơn độc vào một claim `role=admin` hoặc `tenantId=T1`.
+> **Principle:** Possessing a valid bearer token only proves the request presents an **access credential** that the API can accept under its profile. Permission to execute an operation must evaluate **issuer, audience, token type, scope, current principal, action, tenant, resource, policy, and context**; never rely solely on a `role=admin` or `tenantId=T1` claim.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cơ chế **bearer token**: ai sở hữu token đều có thể sử dụng token nếu không có ràng buộc bên gửi; nhận biết rủi ro lộ và phát lại token.
-2. Phân biệt **OAuth access token**, **ID token**, **refresh token** và **API key**; hiểu access token có thể là **JWT hoặc opaque token**.
-3. Kiểm tra token ở server theo **issuer, audience, signature hoặc introspection, expiration, not-before, token kind/profile, scope** và các ràng buộc được cấu hình.
-4. Xây dựng **request authorization context** đáng tin cậy cho **user token** và **service/client-credentials token**, không nhầm client với user hoặc platform admin với tenant admin.
-5. Kết hợp token scope với **RBAC/ABAC**, membership, resource owner/ACL và trạng thái tại server; chống BOLA/IDOR và BFLA.
-6. Viết ví dụ TypeScript/PEP cho API đa tenant, xác minh quyền trước side effect, xử lý thu hồi, cache, TOCTOU, audit và ma trận kiểm thử.
+1. Explain the **bearer token** mechanism: anyone holding the token can use it without sender constraints; recognize token leakage and replay risks.
+2. Distinguish **OAuth access token**, **ID token**, **refresh token**, and **API key**; understand that access tokens may be **JWTs or opaque tokens**.
+3. Validate tokens on the server by **issuer, audience, signature or introspection, expiration, not-before, token kind/profile, scope**, and configured constraints.
+4. Build a trusted **request authorization context** for **user tokens** and **service/client-credentials tokens**, avoiding confusing clients with users or platform admins with tenant admins.
+5. Combine token scopes with **RBAC/ABAC**, membership, resource owner/ACL, and server-side state; prevent BOLA/IDOR and BFLA.
+6. Write TypeScript/PEP examples for multi-tenant APIs, verify permissions before side effects, handle revocation, caching, TOCTOU, auditing, and test matrices.
 
-## 2. Bearer token là gì?
+## 2. What is a bearer token?
 
-HTTP thường truyền access token theo sơ đồ:
+HTTP commonly transmits access tokens as:
 
 ```http
 GET /tenants/T1/documents/D42 HTTP/1.1
@@ -29,58 +29,58 @@ Host: api.example.test
 Authorization: Bearer <access-token>
 ```
 
-Từ `Bearer` nêu **cách trình token**: theo cơ chế bearer thông thường, người nào lấy được giá trị token hợp lệ đều có thể **trình lại** nó mà không phải chứng minh thêm việc nắm một khóa riêng. Vì vậy, bảo mật token **khi lưu, khi truyền, khi ghi log và khi thu hồi** là một phần trực tiếp của bảo mật API.
+The word `Bearer` describes **how the token is presented**: under the standard bearer mechanism, anyone who obtains a valid token value can **replay** it without additionally proving possession of a private key. Consequently, securing tokens **at rest, in transit, in logs, and upon revocation** is a direct part of API security.
 
-### 2.1. Token không phải session thông thường, cũng không phải permission cuối
+### 2.1. A token is neither an ordinary session nor a final permission
 
-Một access token có thể giúp API xác minh **được phát bởi authority nào, cho resource server nào, đại diện user/client nào và với scope nào**. API sau đó phải đánh giá thêm permission nghiệp vụ.
+An access token helps the API verify **which authority issued it, for which resource server, representing which user/client, and with which scopes**. The API must then evaluate business permissions.
 
-| Thành phần | Trả lời câu hỏi | Không tự chứng minh |
+| Component | Question answered | What it does not prove alone |
 | --- | --- | --- |
-| **Authentication/token validation** | Access token hợp lệ cho API này không? | Subject được đọc mọi object |
-| **Token scope** | Client đã được trao khả năng API nào ở mức thô? | Có role/ACL trên một record cụ thể |
-| **User membership/role** | User giữ quyền gì ở tenant hiện hành? | Được truy cập đối tượng ngoài quan hệ owner/ACL |
-| **Object/field policy** | User được read/update/export đối tượng/trường nào? | Token còn chưa bị thu hồi |
-| **PEP server-side** | Có thực sự chặn nếu không đủ các điều kiện? | Client-side UI đã ẩn nút |
+| **Authentication/token validation** | Is the access token valid for this API? | Subject can read every object |
+| **Token scope** | Which coarse API capabilities was the client granted? | Has role/ACL on a specific record |
+| **User membership/role** | What rights does the user hold in the current tenant? | Can access objects outside owner/ACL relations |
+| **Object/field policy** | Which objects/fields may the user read/update/export? | Token has not been revoked |
+| **Server-side PEP** | Does it actually block if conditions fail? | Client-side UI hid the button |
 
-Ví dụ token có scope `documents:read` nhưng user không được đọc tài liệu `D99` của tenant khác. Đó là request **đủ scope token nhưng thiếu authorization trên object**.
+For example, a token carries scope `documents:read` yet the user cannot read document `D99` in another tenant. That request has **sufficient token scope but lacks object authorization**.
 
-### 2.2. Các loại token hoặc credential dễ bị nhầm
+### 2.2. Token or credential types easily confused
 
-| Loại | Mục đích chính | API nên làm gì? |
+| Type | Primary purpose | What should the API do? |
 | --- | --- | --- |
-| **OAuth access token** | Truy cập resource API được chỉ định, trong quyền/scope đã cấp | Kiểm tra theo access-token profile; tiếp tục kiểm tra authorization |
-| **OpenID Connect ID token** | Chứng thực sự kiện đăng nhập và danh tính cho client/RP | **Không chấp nhận thay access token** tại resource API |
-| **Refresh token** | Lấy access token mới tại authorization server | **Không dùng gọi business API** |
-| **API key** | Credential của ứng dụng/tích hợp theo thiết kế riêng | Không tự xử lý như OAuth bearer access token nếu không có contract |
-| **Delegation/support token** | Quyền ủy quyền/đại diện có phạm vi và thời hạn | Phải gắn actor, represented subject, grant, action và policy riêng |
+| **OAuth access token** | Access designated resource API within granted permissions/scopes | Validate per access-token profile; proceed to authorization checks |
+| **OpenID Connect ID token** | Attest login event and identity to the client/RP | **Do not accept in place of an access token** at resource APIs |
+| **Refresh token** | Obtain new access tokens from the authorization server | **Never use to call business APIs** |
+| **API key** | Application/integration credential under a separate design | Do not treat as an OAuth bearer access token without a contract |
+| **Delegation/support token** | Scoped and time-bounded delegated/impersonation access | Must bind actor, represented subject, grant, action, and dedicated policy |
 
-Một API **không** nên nhận mọi JWT chỉ vì chúng cùng có ba phần phân cách bằng dấu chấm. ID token thường có `aud` dành cho **client application**, còn access token dành cho **resource server/API**. Nhầm audience có thể tạo lỗi **token substitution**.
+An API **must not** accept every JWT merely because they share three dot-separated segments. ID tokens typically target the **client application** in `aud`, whereas access tokens target the **resource server/API**. Confusing audiences can cause **token substitution** bugs.
 
-### 2.3. JWT và opaque access token
+### 2.3. JWT and opaque access tokens
 
-Access token có hai cách biểu diễn thường gặp:
+Access tokens commonly take two forms:
 
-| Kiểu | API cần làm | Đặc điểm |
+| Form | What the API must do | Characteristics |
 | --- | --- | --- |
-| **JWT access token** | Xác minh chữ ký/cấu trúc, issuer, audience, thời gian, token profile và claims cần thiết | API có thể xác minh cục bộ, nhưng claim có thể **lỗi thời** cho tới khi token hết hạn hoặc có cơ chế revoke |
-| **Opaque access token** | Gọi introspection/tra token store đáng tin cậy để xác minh `active`, client, subject, scope, audience và expiry | Phụ thuộc nguồn tra cứu/độ tươi; không được xem chuỗi opaque như một ID user |
+| **JWT access token** | Verify signature/structure, issuer, audience, timestamps, token profile, and required claims | API can verify locally, yet claims can become **stale** until expiry or revocation checks run |
+| **Opaque access token** | Call introspection/look up in a trusted token store to verify `active`, client, subject, scope, audience, and expiry | Depends on lookup source/freshness; never treat an opaque string as a user ID |
 
-**Không phải OAuth access token nào cũng là JWT**; format của token phụ thuộc authorization server và hợp đồng với resource server. Client không nên dựa vào việc decode access token để quyết định hiển thị hay quyền.
+**Not every OAuth access token is a JWT**; token format depends on the authorization server and its contract with the resource server. Clients should not decode access tokens to drive display or authorization decisions.
 
-### 2.4. Token dạng JWT không phải dữ liệu được mã hóa mặc định
+### 2.4. JWTs are not encrypted data by default
 
-Một JWT có thể gồm:
+A JWT may have the structure:
 
 ```text
 BASE64URL(header).BASE64URL(payload).BASE64URL(signature)
 ```
 
-Phần payload của **JWS ký số** thường **có thể đọc** bằng cách giải mã Base64URL; chữ ký bảo vệ tính toàn vẹn/nguồn phát hành, **không bảo vệ bí mật nội dung**. Không nhét mật khẩu, access token khác, số tài khoản nhạy cảm hoặc dữ liệu cá nhân không cần thiết vào JWT. JWT cũng có thể được mã hóa ở profile khác (JWE), nhưng không được giả định token access thông thường của mình đã được mã hóa.
+The payload of a **signed JWS** is typically **readable** via Base64URL decoding; the signature protects integrity and issuer authenticity, **not payload confidentiality**. Never put passwords, other access tokens, sensitive account numbers, or unnecessary personal data inside a JWT. JWTs can also be encrypted under a different profile (JWE), yet you must never assume standard access tokens are encrypted.
 
-## 3. Thông tin nào tạo nên bearer token context?
+## 3. What information forms the bearer token context?
 
-Một token sau khi được xác minh có thể chứa:
+A verified token might contain:
 
 ```json
 {
@@ -97,99 +97,99 @@ Một token sau khi được xác minh có thể chứa:
 }
 ```
 
-**Đây là payload minh họa, không phải token thật.** Các claim như `client_id`, `scope` và `tenant_id` phụ thuộc profile của authorization server; không phải JWT nào cũng có chúng. Giá trị thời gian là **giây Unix**, không phải mili-giây JavaScript.
+**This is an illustrative payload, not a real token.** Claims like `client_id`, `scope`, and `tenant_id` depend on the authorization server's profile; not every JWT includes them. Time values are **Unix seconds**, not JavaScript milliseconds.
 
-### 3.1. Nhóm claim cốt lõi
+### 3.1. Core claim groups
 
-| Claim/trường | Ý nghĩa điển hình | Kiểm soát cần có |
+| Claim/field | Typical meaning | Required control |
 | --- | --- | --- |
-| `iss` | Issuer phát token | Khớp **issuer tin cậy, được cấu hình cố định** |
-| `aud` | Resource server/API được phép nhận token | **API hiện tại phải nằm trong audience** được chấp nhận |
-| `sub` | Subject của token | Xác định user/service theo token profile, không tự là role |
-| `exp` | Thời điểm token hết hạn | Chấp nhận trước hạn, không coi token hết hạn là permit |
-| `nbf` | Thời điểm token chưa được dùng trước mốc | Chặn token trước hiệu lực, trừ clock tolerance được kiểm soát |
-| `iat` | Thời điểm phát hành | Có thể giới hạn token age nếu policy yêu cầu; không thay expiry |
-| `jti` | ID token, nếu có | Phục vụ điều tra/revocation/replay theo thiết kế; không tự chống replay |
-| `client_id` / `azp` | Client/authorized party theo profile | Xác minh trong đúng ngữ nghĩa của token profile |
-| `scope` / `scp` | Phạm vi API mà token được trao | Parse theo profile; scope không thay object ACL |
-| `tenant_id` | Hint/ranh giới tenant trong token khi có | Chỉ tin sau validation; vẫn phải kiểm tra resource/membership |
+| `iss` | Token issuer | Match **fixed, configured trusted issuer** |
+| `aud` | Resource server/API permitted to accept the token | **Current API must be in accepted audience** |
+| `sub` | Subject of the token | Identifies user/service per token profile, not a role by itself |
+| `exp` | Token expiration timestamp | Accept before expiry, never permit expired tokens |
+| `nbf` | Not-before timestamp | Reject tokens before validity, except controlled clock tolerance |
+| `iat` | Issued-at timestamp | Can bound token age if policy requires; does not replace expiry |
+| `jti` | Token ID, if present | Supports investigation/revocation/replay per design; does not prevent replay on its own |
+| `client_id` / `azp` | Client/authorized party per profile | Verify under exact token-profile semantics |
+| `scope` / `scp` | API boundary granted to the token | Parse per profile; scope does not replace object ACLs |
+| `tenant_id` | Tenant hint/boundary in token when present | Trust only after validation; still check resource/membership |
 
-Một ứng dụng có thể cần thêm `auth_time`, `acr`, `amr`, `sid`, `act` hoặc thông tin sender constraint, nhưng ý nghĩa của chúng phải được **định nghĩa trong profile tin cậy**. API không được lấy một claim có tên giống nhau từ nhiều issuer mà mặc định semantics giống nhau.
+An application may also need `auth_time`, `acr`, `amr`, `sid`, `act`, or sender-constraint details, yet their meanings must be **defined in a trusted profile**. APIs must never take identically named claims from multiple issuers and assume identical semantics.
 
-### 3.2. Claim nào là chứng cứ, claim nào là dữ liệu kiểm tra bổ sung?
+### 3.2. Which claims are evidence vs. data needing extra checks?
 
-- **Issuer/audience/signature/expiry/token type** là căn cứ xác định API có thể **tiếp nhận token** hay không.
-- **Subject/client/scope/tenant binding** giúp thiết lập **ngữ cảnh request đã xác minh**.
-- **Role/membership/ACL/owner/classification/status** có thể nằm ở token hoặc ở hệ thống khác, nhưng permission cuối phải dựa trên **nguồn đang có thẩm quyền và mức độ tươi phù hợp**.
-- **Context rủi ro/MFA/session** có thể thay đổi sau khi phát hành token; claim cũ không tự chứng minh tình trạng thiết bị hay session hiện tại.
+- **Issuer/audience/signature/expiry/token type** determine whether the API may **accept the token**.
+- **Subject/client/scope/tenant binding** establish the **verified request context**.
+- **Role/membership/ACL/owner/classification/status** may live in the token or another system, yet final permissions must rely on **authoritative sources with appropriate freshness**.
+- **Risk/MFA/session context** can change after token issuance; old claims do not prove current device or session posture.
 
-Ví dụ token ký hợp lệ chứa `roles=["tenant_admin"]`, nhưng membership hiện hành của Lan ở `T1` đã bị thu hồi. API phải xử lý theo chính sách revocation; không cho claim cũ tự mở lại quyền.
+For instance, a validly signed token contains `roles=["tenant_admin"]`, yet Lan's current membership in `T1` was revoked. The API must act per its revocation policy; never let stale claims reopen access.
 
-### 3.3. Tenant trong token không tự cấp quyền mọi tài nguyên của tenant
+### 3.3. A tenant in the token does not grant all resources in that tenant
 
-Giả sử `tenant_id=T1` được ký và xác minh. Điều này có thể ràng buộc token dùng trong **T1**, nhưng **không** chứng minh user được đọc bất kỳ record T1 nào. Còn cần xét:
+Suppose `tenant_id=T1` is signed and verified. This may bind token usage to **T1**, yet **does not** prove the user may read any record in T1. You still must evaluate:
 
-1. User còn là member active của T1 không?
-2. Action của API có được scope token và role/permission nghiệp vụ cho phép không?
-3. Document thực có thuộc T1 không, và user có owner/ACL/relationship hợp lệ không?
-4. Classification, resource status, MFA/approval và deny rule có đang chặn không?
+1. Is the user still an active member of T1?
+2. Is the API action allowed by both token scope and business role/permission?
+3. Does the real document belong to T1, and does the user have valid owner/ACL/relationship rights?
+4. Are classification, resource status, MFA/approval, or deny rules blocking access?
 
-Với user được tham gia nhiều tenant, có hai mô hình:
+For users belonging to multiple tenants, two models exist:
 
-- **Tenant-bound token:** token gắn một tenant; đổi tenant cần một token hoặc bước chọn tenant có thẩm quyền phù hợp.
-- **Multi-tenant token:** token không khóa vào một tenant hoặc mang tập scope rộng được định nghĩa rõ; API phải chọn tenant bằng **server-confirmed membership** và policy từng object.
+- **Tenant-bound token:** token binds to one tenant; switching tenants requires a new token or an authoritative tenant-selection step.
+- **Multi-tenant token:** token is not locked to a single tenant or carries a well-defined broad scope; the API must select the tenant via **server-confirmed membership** and per-object policy.
 
-Trong cả hai mô hình, `X-Tenant-Id` hoặc đường dẫn `/tenants/T2` chỉ có thể đóng vai trò **tenant được yêu cầu**, **không phải bằng chứng được cấp quyền ở T2**.
+In either model, `X-Tenant-Id` or the path `/tenants/T2` serves only as the **requested tenant**, **not proof of access in T2**.
 
-## 4. Chuỗi xử lý: từ Authorization header đến PEP
+## 4. Processing chain: from Authorization header to PEP
 
 ```mermaid
 flowchart TD
-    C[Client gửi Authorization Bearer] --> E[API/Edge: TLS, parse token]
-    E --> V[Verifier/introspection theo API profile]
-    V --> K{Chữ ký/active, iss, aud, exp, nbf, type hợp lệ?}
-    K -->|Không hoặc lỗi| X[401 / chặn, không đọc tài nguyên]
-    K -->|Có| A[Context principal + client + scopes đã xác minh]
+    C[Client sends Authorization Bearer] --> E[API/Edge: TLS, parse token]
+    E --> V[Verifier/introspection per API profile]
+    V --> K{Valid signature/active, iss, aud, exp, nbf, type?}
+    K -->|No or error| X[401 / block, do not read resources]
+    K -->|Yes| A[Verified principal + client + scopes context]
     A --> R[PIP: role, membership, ACL, resource, session]
     R --> P[PDP: subject action resource context]
-    P --> D{PERMIT và nghĩa vụ đạt?}
-    D -->|Không| F[403/404 hoặc fail-closed]
-    D -->|Có| W[PEP thực thi read/write có scope và điều kiện]
-    W --> L[Audit kết quả thực]
+    P --> D{PERMIT and obligations met?}
+    D -->|No| F[403/404 or fail-closed]
+    D -->|Yes| W[PEP executes scoped and guarded read/write]
+    W --> L[Audit actual outcome]
 ```
 
-Đây là **hai ranh giới riêng**: xác minh **credential** rồi đánh giá **permission nghiệp vụ**. Middleware chỉ xác minh JWT nhưng cho mọi endpoint chạy tiếp là **authentication-only**, chưa phải API authorization.
+These are **two separate boundaries**: verifying the **credential** and then evaluating **business permissions**. Middleware that verifies JWTs and lets every endpoint proceed is **authentication-only**, not API authorization.
 
-### 4.1. Bước A: lấy bearer token đúng cách
+### 4.1. Step A: extracting the bearer token properly
 
-API thường nhận token trong header:
+APIs commonly receive tokens in a header:
 
 ```http
 Authorization: Bearer <access-token>
 ```
 
-Thực thi parser đúng hợp đồng: một authorization scheme được hỗ trợ, một token đúng định dạng, từ chối các header lặp hoặc mơ hồ, không lấy giá trị từ query string hoặc body nếu API không định nghĩa phương thức đó. Khi đi qua proxy/load balancer, xác minh header forwarding và loại bỏ header identity/client claims không đáng tin.
+Enforce a contract-strict parser: one supported authorization scheme, one well-formed token, reject duplicate or ambiguous headers, and never read values from query strings or bodies if the API does not define them there. Behind proxies/load balancers, verify header forwarding and strip untrusted identity/client claim headers.
 
-**Không** đặt access token trong URL như `GET /document?access_token=...`: URL có thể xuất hiện trong browser history, referer, access log, analytics hoặc link được chia sẻ. Luôn truyền token qua **HTTPS/TLS**; không ghi lại token nguyên văn trong log hay thông báo lỗi.
+**Never** place access tokens in URLs such as `GET /document?access_token=...`: URLs appear in browser history, referers, access logs, analytics, and shared links. Always transmit tokens over **HTTPS/TLS**; never log raw tokens verbatim in logs or error messages.
 
-### 4.2. Bước B: xác minh credential và token profile
+### 4.2. Step B: verifying credential and token profile
 
-Với **JWT access token**, tối thiểu:
+For **JWT access tokens**, at minimum:
 
-1. Chỉ tin **issuer cấu hình trước**; không tin `iss` chưa xác minh để tự cấp quyền hoặc chọn arbitrary JWKS.
-2. Dùng thư viện xác minh JWT đáng tin cậy, **khóa danh sách thuật toán** cho profile; từ chối `alg=none`/algorithm confusion và khóa sai loại.
-3. Lấy khóa ký từ JWKS/cấu hình **được tin cậy** của issuer; xử lý key rotation và cache có giới hạn, không tự tải URL `jku`/`x5u` attacker chỉ định.
-4. Bắt buộc token đúng `aud` của API, `iss`, `exp` và `nbf` theo profile; xác minh chữ ký trước khi tin các claim.
-5. Phân biệt **access-token profile** với ID token/refresh token; với JWT access token định dạng chuyên biệt, xác minh `typ`/token-use/required claims theo thỏa thuận của issuer.
-6. Kiểm tra `scope`/`scp`, client/authorized party và sender constraint nếu profile yêu cầu; không dùng claim lạ làm quyền business.
+1. Trust only **preconfigured issuers**; never trust an unverified `iss` to grant access or pick arbitrary JWKS.
+2. Use a reputable JWT verification library, **pin the allowed algorithm list** for the profile; reject `alg=none`/algorithm confusion and mismatched key types.
+3. Load signing keys from the issuer's **trusted** JWKS/configuration; handle key rotation and bounded caching, never fetching attacker-specified `jku`/`x5u` URLs.
+4. Require the token to match the API's `aud`, `iss`, `exp`, and `nbf` per profile; verify the signature before trusting any claim.
+5. Distinguish the **access-token profile** from ID tokens/refresh tokens; for dedicated JWT access token formats, verify `typ`/token-use/required claims per issuer agreement.
+6. Verify `scope`/`scp`, client/authorized party, and sender constraints if required by profile; never turn unknown claims into business permissions.
 
-Với **opaque token**, API gọi introspection/token store có xác thực server-to-server và kiểm tra `active`, `audience/resource`, client, subject, scope, expiry và những claim profile bắt buộc. Một response `active=true` không tự cấp quyền đọc document D42; API vẫn cần PDP.
+For **opaque tokens**, the API calls authenticated server-to-server introspection/token store and checks `active`, `audience/resource`, client, subject, scope, expiry, and profile-required claims. An `active=true` response does not grant permission to read document D42; the API still needs a PDP.
 
-**Clock skew:** một token verifier có thể cho phép một tolerance nhỏ với `exp`/`nbf` để xử lý đồng hồ lệch, nếu đã được đánh giá rủi ro. Tolerance **không phải** cơ chế gia hạn vô hạn cho delegation, approval hoặc tenant grant nghiệp vụ; các thời hạn này cần ngữ nghĩa riêng.
+**Clock skew:** a token verifier may allow a small tolerance on `exp`/`nbf` to handle clock drift after risk assessment. Tolerance is **not** a mechanism to indefinitely extend delegations, approvals, or business tenant grants; those lifetimes need their own semantics.
 
-### 4.3. Bước C: chuẩn hóa ngữ cảnh đã xác minh
+### 4.3. Step C: normalizing the verified context
 
-Sau khi xác minh token, ứng dụng có thể dựng một cấu trúc server-side:
+After verifying the token, the application can construct a server-side structure:
 
 ```ts
 type VerifiedTokenContext = Readonly<{
@@ -205,81 +205,81 @@ type VerifiedTokenContext = Readonly<{
 }>;
 ```
 
-**Quan trọng:** cấu trúc trên chỉ được tạo sau khi thư viện xác minh credential trả thành công theo profile. Không nhận JSON cùng cấu trúc từ frontend rồi coi là `VerifiedTokenContext`. Tên field `boundTenantId` diễn đạt một ràng buộc **đã xác minh**, không phải claim tenant tùy ý chưa có semantics.
+**Important:** this structure may be constructed only after the credential verification library returns success under the profile. Never accept JSON of the same shape from the frontend as `VerifiedTokenContext`. The field `boundTenantId` expresses a **verified binding**, not an arbitrary tenant claim lacking semantics.
 
-### 4.4. Bước D: bổ sung dữ liệu sống và quyết định permission
+### 4.4. Step D: enriching with live data and deciding permission
 
 ```text
 Verified token context
-  + principal hiện hành (active, membership, tenant scope)
-  + action cố định từ API route
-  + resource thật từ repository (tenant, owner, status, classification)
-  + ACL/relationship và field policy hiện hành
+  + current principal (active, membership, tenant scope)
+  + fixed action from API route
+  + authoritative resource from repository (tenant, owner, status, classification)
+  + current ACL/relationship and field policy
   + session/MFA/risk/policy epoch
-  -> PDP: PERMIT hoặc DENY
-  -> PEP: chặn hoặc thực thi đúng nghĩa vụ
+  -> PDP: PERMIT or DENY
+  -> PEP: block or execute with obligations
 ```
 
-Không để client chọn `action="read"` trong body rồi dùng nó để authorize endpoint `DELETE`. **Action phải được ánh xạ tại server** từ operation nghiệp vụ thực sự.
+Never let the client choose `action="read"` in the body and use it to authorize a `DELETE` endpoint. **Actions must be mapped on the server** from the real business operation.
 
-## 5. Token scope, RBAC, ABAC và object permission kết hợp thế nào?
+## 5. How do token scope, RBAC, ABAC, and object permissions combine?
 
-Một thiết kế rõ ràng dùng điều kiện dạng:
+A clear design uses conditions such as:
 
 ```text
-ALLOW(subject, action, resource, context) nếu:
-  accessToken hợp lệ cho API này
-  AND token scope bao phủ action
-  AND principal hiện hành active
-  AND membership + role/permission của principal đúng tenant
-  AND resource thuộc tenant scope được phép
-  AND object/field ACL hoặc quan hệ phù hợp
-  AND ABAC (status, classification, MFA, policy...) đạt
-  AND không có deny rule/obligation chưa đáp ứng
+ALLOW(subject, action, resource, context) if:
+  accessToken is valid for this API
+  AND token scope covers action
+  AND current principal is active
+  AND principal's membership + role/permission match tenant
+  AND resource belongs to permitted tenant scope
+  AND object/field ACL or relationship fits
+  AND ABAC (status, classification, MFA, policy...) passes
+  AND no deny rule or unmet obligation applies
 OTHERWISE DENY
 ```
 
-### 5.1. Scope của access token khác role của user
+### 5.1. Access token scope differs from user role
 
-| Tình huống | Token scope | Role/ACL hiện hành | Kết quả |
+| Situation | Token scope | Current role/ACL | Outcome |
 | --- | --- | --- | --- |
-| Lan đọc D42 được share | `documents:read` | Member T1, có read D42 | Có thể **PERMIT** |
-| Lan đọc D42, thiếu scope | Chỉ `documents:write` | Có read D42 | **DENY** do token thiếu scope đọc |
-| Lan đọc D99 thuộc T2 | `documents:read` | Chỉ có permission T1 | **DENY** cross-tenant |
-| Lan sửa D42 nhưng chỉ viewer | `documents:write` | Viewer, không có update permission | **DENY** |
-| Lan sửa D42 sau khi bị revoke editor | `documents:write` | Role/ACL đã thu hồi | **DENY** theo revocation contract |
-| Service token gọi API user-only | `documents:read` | Không có principal user | **DENY** nếu operation yêu cầu user |
+| Lan reads shared D42 | `documents:read` | T1 member, has read on D42 | May **PERMIT** |
+| Lan reads D42, missing scope | Only `documents:write` | Has read on D42 | **DENY** because token lacks read scope |
+| Lan reads D99 in T2 | `documents:read` | Has permissions only in T1 | **DENY** cross-tenant |
+| Lan edits D42 while only viewer | `documents:write` | Viewer, lacks update permission | **DENY** |
+| Lan edits D42 after editor revocation | `documents:write` | Role/ACL revoked | **DENY** per revocation contract |
+| Service token calls user-only API | `documents:read` | No user principal | **DENY** if operation requires a user |
 
-**Scope không phải permission object** và cũng không đồng nghĩa claim `role`. Scope phản ánh **khả năng token đã được trao** theo OAuth; role/ACL phản ánh **quyền nghiệp vụ của subject** tại tenant/resource. Cả hai phải đạt nếu policy yêu cầu.
+**Scope is not an object permission** and is not synonymous with a `role` claim. Scope reflects **the token capability granted** under OAuth; role/ACL reflects the **subject's business rights** on the tenant/resource. Both must pass when policy requires them.
 
-### 5.2. User token khác service token
+### 5.2. User tokens differ from service tokens
 
-**User-delegated access token** thường có user `sub` và thông tin client theo profile; API có thể đánh giá quyền user trên resource. **Client-credentials access token** thường đại diện cho **client/service** chứ không có user đang đăng nhập; `sub` có thể là client identity theo issuer profile.
+A **user-delegated access token** normally carries a user `sub` and client details per profile; the API can evaluate user rights on resources. A **client-credentials access token** typically represents a **client/service** with no logged-in user; `sub` may be the client identity per issuer profile.
 
-Không tự tạo một user giả `admin` cho mọi service token. Với service account cần một policy **machine principal** riêng: client được phép thực hiện action nào, tenant nào, resource nào, vì mục đích nào, có cần on-behalf-of/delegation không. mTLS xác minh service gọi nhau **không đồng nghĩa** có permission business của user cuối.
+Never invent a fake `admin` user for all service tokens. Service accounts require a separate **machine principal** policy: which actions, tenants, resources, and purposes the client is allowed, and whether on-behalf-of/delegation is needed. mTLS authenticating calling services **does not mean** possessing an end-user's business permissions.
 
-### 5.3. On-behalf-of và impersonation không được tráo actor
+### 5.3. On-behalf-of and impersonation must not swap actors
 
-Khi API trung gian gọi downstream thay người dùng, cần giữ **actor/client thực** và **subject được đại diện** theo profile token exchange/delegation được tin cậy. Không tự phát JWT có `sub=usr_lan` từ service nội bộ chỉ vì header `X-User-Id=usr_lan`. Downstream phải hiểu ai là caller, token audience nào, grant có scope gì và có cho hành động thay user hay không.
+When an intermediate API calls downstream on behalf of a user, it must preserve both the **real actor/client** and the **represented subject** under a trusted token exchange/delegation profile. Never let an internal service mint a JWT with `sub=usr_lan` solely from an `X-User-Id=usr_lan` header. Downstream must know who the caller is, what audience the token targets, which scopes the grant holds, and whether acting for the user is permitted.
 
-### 5.4. Multi-tenant: token hợp lệ ở T1 không phải vé vào T2
+### 5.4. Multi-tenant: a valid token in T1 is not a ticket into T2
 
 ```http
 GET /tenants/T2/documents/D99 HTTP/1.1
 Authorization: Bearer <valid-access-token-for-T1>
 ```
 
-Server phải so tenant token (nếu token được bound), membership thực và `document.tenantId`. Việc D99 tồn tại hoặc ID có thể đoán được không cho phép sử dụng scope `documents:read` của T1 để đọc nó. Cùng tenant cũng chưa đủ nếu tài liệu private đòi owner/ACL.
+The server must compare the token's tenant (if tenant-bound), actual membership, and `document.tenantId`. Whether D99 exists or its ID is guessable does not allow using T1's `documents:read` scope to read it. Even sharing a tenant is insufficient if a private document requires owner/ACL rights.
 
-## 6. TypeScript: xác minh bearer access token tại ranh giới API
+## 6. TypeScript: verifying bearer access tokens at the API boundary
 
-Ví dụ dùng cấu hình **JWT access token ký bất đối xứng** do một issuer tin cậy phát hành. Với hệ thống dùng opaque token, thay phần verify JWT bằng introspection, **không** tự thử parse opaque string như JWT. Library xác minh phải đáng tin cậy; **không tự viết lại thuật toán mật mã** hoặc chỉ gọi `decodeJwt()` để tin claims.
+The example configures **asymmetrically signed JWT access tokens** issued by a trusted issuer. For systems using opaque tokens, replace JWT verification with introspection; **never** try to parse opaque strings as JWTs. The verification library must be trustworthy; **never re-implement cryptographic algorithms** or merely call `decodeJwt()` to trust claims.
 
-### 6.1. Trích bearer header, chọn verifier theo profile
+### 6.1. Extracting the bearer header and verifying per profile
 
 ```ts
-// Pseudocode/TypeScript với jose; issuer/audience/JWKS được
-// cố định bằng cấu hình server (không lấy từ JWT hoặc query).
+// Pseudocode/TypeScript with jose; issuer/audience/JWKS are
+// pinned via server config (never read from the JWT or query).
 import { createRemoteJWKSet, jwtVerify } from "jose";
 
 const ISSUER = "https://identity.example.test/";
@@ -290,8 +290,8 @@ const JWKS = createRemoteJWKSet(
 
 function extractBearerAuthorization(header: unknown): string | null {
   if (typeof header !== "string") return null;
-  // Parser strict minh họa; production cần xử lý trùng header và
-  // ngữ pháp HTTP đúng tiêu chuẩn tại gateway/framework.
+  // Illustrative strict parser; production must handle duplicate headers and
+  // standard HTTP syntax at the gateway/framework.
   const result = /^Bearer ([A-Za-z0-9\-._~+/]+=*)$/i.exec(header);
   return result ? result[1] : null;
 }
@@ -322,8 +322,8 @@ async function verifyJwtBearerForApi(
     clockTolerance: "30s",
   });
 
-  // Chỉ chấp nhận profile JWT access token quy định cho API này.
-  // Nếu issuer dùng profile khác, thay điều kiện theo contract được duyệt.
+  // Accept only the JWT access-token profile specified for this API.
+  // If the issuer uses another profile, adapt per approved contract.
   if (protectedHeader.typ !== "at+jwt" &&
       protectedHeader.typ !== "application/at+jwt") {
     throw new Error("WRONG_TOKEN_TYPE");
@@ -336,8 +336,8 @@ async function verifyJwtBearerForApi(
     throw new Error("MISSING_REQUIRED_ACCESS_TOKEN_CLAIMS");
   }
 
-  // Token kind là thuộc tính được issuer contract xác định;
-  // không suy ra user chỉ vì có trường sub.
+  // Token kind is defined by the issuer contract;
+  // never infer user solely from presence of sub.
   const kind = payload.token_kind;
   if (kind !== "user" && kind !== "service") {
     throw new Error("UNSUPPORTED_TOKEN_KIND");
@@ -368,20 +368,20 @@ async function verifyJwtBearerForApi(
 }
 ```
 
-**Giới hạn của ví dụ:** `token_kind` là claim **tự định nghĩa trong profile giả định**, không phải claim tiêu chuẩn có mặt ở mọi OAuth issuer. Code minh họa một hợp đồng **chỉ** chấp nhận `scope` là chuỗi; nếu issuer dùng `scp` dạng mảng, cần một profile được review và parser riêng. Cấu hình `RS256` chỉ phù hợp khi issuer đã thỏa thuận dùng thuật toán ấy; không tùy tiện đổi sang bất kỳ `alg` nào token tự đề nghị.
+**Limitations of the example:** `token_kind` is a **custom claim in this hypothetical profile**, not a standard claim present in every OAuth issuer. The code demonstrates a contract accepting **only** `scope` as a string; if an issuer uses array `scp`, a reviewed profile and dedicated parser are needed. Configuring `RS256` applies only when the issuer agreed on that algorithm; never accept whatever `alg` the token proposes.
 
-Thư viện xác minh phải thực sự kiểm tra chữ ký và các điều kiện thời gian; API vẫn cần kiểm tra **issuer/audience/required claims/token type** theo profile. Trong production bổ sung: giới hạn kích thước token, bảo vệ header trùng, JWKS timeout/cache/key rotation, client allowlist khi cần, token revocation và log lỗi an toàn. Với `iss` lạ, `kid` không xác minh được hay verifier/JWKS lỗi, phải **không tạo VerifiedAccessContext**.
+The verification library must genuinely verify signatures and temporal claims; the API must still validate **issuer/audience/required claims/token type** per profile. In production add: token size limits, duplicate header protection, JWKS timeout/cache/key rotation, client allowlists when needed, token revocation, and safe error logging. On an unknown `iss`, unverifiable `kid`, or verifier/JWKS error, **never construct `VerifiedAccessContext`**.
 
-### 6.2. Không cho client quyết định loại token
+### 6.2. Do not let the client decide token type
 
-Nếu API cần hỗ trợ cả JWT và opaque token, hãy chọn cách phân loại theo **cấu hình issuer/endpoint hoặc cơ chế đã được thiết kế bảo mật**. Không dùng logic:
+If an API must support both JWT and opaque tokens, classify them by **issuer/endpoint configuration or a security-reviewed mechanism**. Never use logic like:
 
 ```ts
-// SAI: bỏ xác minh chữ ký nếu string decode được.
+// WRONG: skips signature verification whenever string decodes.
 const claims = decodeJwt(token);
 return { subjectId: claims.sub, scopes: claims.scope };
 
-// SAI: JWT verify lỗi thì thử một đường auth yếu hơn và vẫn PERMIT.
+// WRONG: when JWT verify fails, falls back to weaker auth and still PERMITs.
 try {
   return await verifyJwt(token);
 } catch {
@@ -389,11 +389,11 @@ try {
 }
 ```
 
-Đối với opaque token, introspection phải được gọi qua kênh có xác thực và có hợp đồng response rõ ràng; một token không được issuer nhận là `active` thì phải bị từ chối. Nếu hệ thống có nhiều issuer, phải tách trust configuration và profile để tránh token từ môi trường test/tenant khác bị dùng nhầm ở production.
+For opaque tokens, introspection must be called over an authenticated channel with a clear response contract; any token the issuer does not recognize as `active` must be rejected. In multi-issuer environments, segregate trust configuration and profiles so test/other-tenant tokens cannot be accepted in production.
 
-### 6.3. Mã trạng thái khi token chưa qua ranh giới xác thực
+### 6.3. Status codes when tokens fail authentication boundaries
 
-Nếu thiếu bearer header, token hỏng, token sai audience hoặc đã hết hạn, API thường trả `401 Unauthorized` với challenge theo hợp đồng, ví dụ:
+If the bearer header is missing, malformed, wrong audience, or expired, the API typically returns `401 Unauthorized` with a challenge per contract, for example:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -403,13 +403,13 @@ Content-Type: application/json
 {"error":"invalid_token"}
 ```
 
-Không trả nguyên JWT, danh sách claim hay chi tiết khóa ký trong response. `401` nói API **chưa chấp nhận credential**; `403` thường dùng khi access token hợp lệ nhưng principal **không đủ quyền** cho operation. Với object ngoài scope, có thể trả `404` để hạn chế lộ sự tồn tại theo một contract nhất quán.
+Never return raw JWTs, claim lists, or signing key details in responses. `401` states the API **has not accepted the credential**; `403` is typically used when the access token is valid yet the principal **lacks permission** for the operation. For out-of-scope objects, `404` may be returned under a consistent contract to limit existence disclosure.
 
-## 7. TypeScript: PDP kết hợp token context với quyền object hiện hành
+## 7. TypeScript: PDP combining token context with current object permissions
 
-Ví dụ tiếp theo chỉ xét **user access token**. API khác xử lý service token bằng policy dành cho machine principal; không giả user từ client credentials.
+The next example considers only **user access tokens**. Other APIs handle service tokens with machine-principal policies; never fabricate users from client credentials.
 
-### 7.1. Actor, tenant membership, tài liệu và quan hệ
+### 7.1. Actor, tenant membership, document, and relations
 
 ```ts
 type Action = "document:read" | "document:update" | "document:export";
@@ -473,9 +473,9 @@ function recentMfa(verifiedAt: number | null, now: number): boolean {
 }
 ```
 
-Ngữ cảnh token đã được xác minh được truyền vào PDP **không kèm bearer raw**. PIP phải nạp `User`, `Membership`, `Document` và `ObjectGrant` từ store có thẩm quyền, với cơ chế version/revocation đáp ứng yêu cầu nghiệp vụ.
+The verified token context is passed into the PDP **without the raw bearer token**. The PIP must load `User`, `Membership`, `Document`, and `ObjectGrant` from authoritative stores with version/revocation mechanisms meeting business requirements.
 
-### 7.2. Hàm quyết định theo token + user + action + tenant + resource
+### 7.2. Decision function by token + user + action + tenant + resource
 
 ```ts
 function authorizeDocumentRequest(
@@ -492,7 +492,7 @@ function authorizeDocumentRequest(
       !Number.isFinite(env.nowMs) || !env.policyVersion) {
     return deny("INVALID_USER_TOKEN_CONTEXT");
   }
-  // Check expiry như defense in depth; verifier đã kiểm tra token.
+  // Check expiry as defense in depth; verifier already checked token.
   if (!Number.isFinite(token.expiresAtMs) ||
       env.nowMs >= token.expiresAtMs) {
     return deny("ACCESS_TOKEN_EXPIRED");
@@ -506,7 +506,7 @@ function authorizeDocumentRequest(
   if (!token.scopes.includes(REQUIRED_SCOPE[action])) {
     return deny("TOKEN_SCOPE_MISSING");
   }
-  // Tenant-bound access token không được dùng ở tenant khác.
+  // Tenant-bound access tokens must not be used in another tenant.
   if (token.tenantBinding !== null &&
       token.tenantBinding !== document.tenantId) {
     return deny("TOKEN_TENANT_MISMATCH");
@@ -516,7 +516,7 @@ function authorizeDocumentRequest(
     return deny("NO_ACTIVE_TENANT_MEMBERSHIP");
   }
 
-  // ABAC bắt buộc áp cho tất cả các action.
+  // Mandatory ABAC applied to all actions.
   if (document.status === "archived") return deny("RESOURCE_ARCHIVED");
   if (document.classification === "restricted" &&
       !user.restrictedClearance) {
@@ -549,8 +549,8 @@ function authorizeDocumentRequest(
     return { effect: "PERMIT", basis: "update-policy" };
   }
   if (action === "document:export") {
-    // Ví dụ: xuất dữ liệu nhạy cảm hơn đọc, chỉ admin T1 có quyền
-    // đọc chính object và MFA mới được export.
+    // Example: export is more sensitive than read; only T1 admins who can
+    // read the exact object and have fresh MFA may export.
     if (!membership.roles.includes("tenant_admin") || !canRead) {
       return deny("EXPORT_ROLE_OR_OBJECT_PERMISSION_MISSING");
     }
@@ -564,17 +564,17 @@ function authorizeDocumentRequest(
 }
 ```
 
-**Điểm cần thấy:**
+**Key takeaways:**
 
-1. `scope=documents:read` trong token **không** vượt ACL/owner; role `editor` **không** vượt tenant; owner cũng bị chặn bởi resource state/classification.
-2. `token.tenantBinding` nếu có, phải khớp tenant của **resource đã tải**; membership cũng phải đúng user và tenant.
-3. `document:export` yêu cầu **scope riêng + quyền object + tenant admin + MFA mới**. Có read permission không suy ra export.
-4. API không sử dụng `role` từ request body hoặc giả định mọi `sub` đều là user.
-5. Claim token có thể đã cũ; membership/ACL và các thuộc tính có khả năng thay đổi phải được lấy từ nguồn có độ tươi thích hợp.
+1. `scope=documents:read` in the token **never** overrides ACL/owner; the `editor` role **never** crosses tenants; owners are also blocked by resource state/classification.
+2. `token.tenantBinding`, if present, must match the **loaded resource's tenant**; membership must also match user and tenant.
+3. `document:export` requires a **dedicated scope + object permission + tenant admin + fresh MFA**. Having read permission does not imply export.
+4. The API does not read `role` from the request body or assume every `sub` is a human user.
+5. Token claims can become stale; membership/ACLs and mutable attributes must be read from sources with appropriate freshness.
 
-**Giới hạn:** ví dụ không xử lý mọi loại policy (legal hold, department, field-level mask, deny rule riêng, service principals, external guests). Quy tắc owner/editor/tenant_admin chỉ là **chính sách minh họa**. Thời điểm token hết hạn ở PDP được kiểm tra nghiêm ngặt; token verifier có thể có clock tolerance nhỏ theo profile, nhưng permission nghiệp vụ vẫn phải đáp ứng thời hạn thực tế đã cam kết.
+**Limitations:** the example does not cover every policy type (legal holds, departments, field-level masking, separate deny rules, service principals, external guests). The owner/editor/tenant_admin rules are **illustrative policies**. Token expiration at the PDP is checked strictly; token verifiers may allow small clock tolerance per profile, yet business permissions must still satisfy their committed lifetimes.
 
-### 7.3. Thử token hợp lệ nhưng permission không đủ
+### 7.3. Testing valid tokens with insufficient permissions
 
 ```ts
 const now = Date.parse("2026-12-01T03:00:00Z");
@@ -610,19 +610,19 @@ const env: AuthzEnvironment = {
 authorizeDocumentRequest(
   tokenContext, lan, member, doc, null, "document:update", env
 );
-// PERMIT: token có scope write; Lan còn editor T1 và owner D42.
+// PERMIT: token has write scope; Lan is still T1 editor and owner of D42.
 
 authorizeDocumentRequest(
   tokenContext, lan, member, { ...doc, tenantId: "T2" },
   null, "document:read", env
 );
-// DENY: TOKEN_TENANT_MISMATCH, token T1 không được dùng tại T2.
+// DENY: TOKEN_TENANT_MISMATCH, T1 token cannot be used in T2.
 
 authorizeDocumentRequest(
   tokenContext, lan, { ...member, active: false }, doc,
   null, "document:read", env
 );
-// DENY: NO_ACTIVE_TENANT_MEMBERSHIP dù token chưa hết hạn.
+// DENY: NO_ACTIVE_TENANT_MEMBERSHIP even though token has not expired.
 
 authorizeDocumentRequest(
   tokenContext, lan, member, { ...doc, ownerId: "usr_binh" },
@@ -633,7 +633,7 @@ authorizeDocumentRequest(
 authorizeDocumentRequest(
   tokenContext, lan, member, doc, null, "document:export", env
 );
-// DENY: TOKEN_SCOPE_MISSING vì access token không có export scope.
+// DENY: TOKEN_SCOPE_MISSING because access token lacks export scope.
 
 authorizeDocumentRequest(
   tokenContext, lan, member, doc, null, "document:read",
@@ -642,19 +642,19 @@ authorizeDocumentRequest(
 // DENY: ACCESS_TOKEN_EXPIRED.
 ```
 
-Những snapshot TypeScript này **không tự chứng minh dữ liệu gốc đáng tin**. Trong API thực tế, `VerifiedAccessContext` chỉ được phát hành từ verifier/introspection, còn `User`, `Membership`, `Document` và ACL chỉ lấy từ PIP/repository đã xác minh.
+These TypeScript snapshots **do not prove the underlying data is trustworthy on their own**. In a real API, `VerifiedAccessContext` is emitted solely from the verifier/introspection, while `User`, `Membership`, `Document`, and ACLs are fetched solely from verified PIPs/repositories.
 
-## 8. Gắn bearer context vào HTTP API, không để bypass PEP
+## 8. Binding bearer context to HTTP APIs without bypassing the PEP
 
-### 8.1. Tách middleware xác thực token và authorization tài nguyên
+### 8.1. Separating token authentication middleware from resource authorization
 
 ```ts
-// Pseudocode minh họa pipeline; các service phải được ứng dụng triển khai.
+// Pseudocode illustrating the pipeline; services must be implemented by the app.
 app.get("/tenants/:tenantId/documents/:documentId",
   requireVerifiedBearerAccessToken, async (req, res) => {
     try {
-      // Middleware đã xác minh JWT hoặc introspection và đặt
-      // accessContext chỉ đọc trong request, không từ client body.
+      // Middleware already verified JWT or introspection and attached
+      // read-only accessContext to the request, never from client body.
       const token = req.auth.accessContext as VerifiedAccessContext;
       if (token.tokenKind !== "user") return res.sendStatus(403);
 
@@ -676,7 +676,7 @@ app.get("/tenants/:tenantId/documents/:documentId",
         "document:read", env
       );
 
-      // Audit obligation nếu cần phải được thực thi trước release.
+      // Audit obligation if required must execute before release.
       await audit.recordDecision({
         subjectId: token.subjectId,
         clientId: token.clientId,
@@ -687,21 +687,21 @@ app.get("/tenants/:tenantId/documents/:documentId",
       });
       if (decision.effect !== "PERMIT") return res.sendStatus(403);
 
-      // Field filtering: được đọc object chưa có nghĩa được xem mọi field.
+      // Field filtering: being allowed to read the object does not mean viewing all fields.
       return res.json(serializeAuthorizedDocumentFields(document, user));
     } catch (error) {
       reportAuthenticationOrPolicyDependencyFailure(error);
-      return res.sendStatus(503); // Không trả document khi PIP/PDP lỗi.
+      return res.sendStatus(503); // Never return document when PIP/PDP fails.
     }
   });
 ```
 
-**Đây là pseudocode**, không phải một ứng dụng chạy độc lập. `requireVerifiedBearerAccessToken` phải reject token không hợp lệ bằng `401` **trước khi handler được gọi**, trong khi lỗi authorization hoặc dependency sau đó được xử lý đúng contract; không để exception bị nuốt rồi `next()` tiếp tục.
+**This is pseudocode**, not a standalone runnable app. `requireVerifiedBearerAccessToken` must reject invalid tokens with `401` **before the handler runs**, while authorization or dependency errors afterward are handled per contract; never swallow exceptions and call `next()`.
 
-### 8.2. Route PATCH cần field policy và kiểm tra lúc commit
+### 8.2. PATCH routes require field policies and commit-time checks
 
 ```ts
-// Pseudocode cùng service; actor/resource được lấy từ server.
+// Pseudocode for the same service; actor/resource fetched on the server.
 app.patch("/tenants/:tenantId/documents/:documentId",
   requireVerifiedBearerAccessToken, async (req, res) => {
     try {
@@ -719,7 +719,7 @@ app.patch("/tenants/:tenantId/documents/:documentId",
       );
       if (decision.effect !== "PERMIT") return res.sendStatus(403);
 
-      // Parser và field allowlist phải từ chối unknown/forbidden fields.
+      // Parser and field allowlist must reject unknown/forbidden fields.
       const changes = parseStrictEditableFields(req.body);
       const expectedVersion = parseIfMatch(req.headers["if-match"]);
       if (expectedVersion === null) return res.sendStatus(400);
@@ -743,17 +743,17 @@ app.patch("/tenants/:tenantId/documents/:documentId",
   });
 ```
 
-**Cảnh báo:** Đoạn PATCH không định nghĩa sẵn parser, repository, DB transaction hay audit outbox. Trong production, phải:
+**Warning:** the PATCH snippet does not define the parser, repository, DB transaction, or audit outbox. In production, you must:
 
-- Không cho client gửi `tenantId`, `ownerId`, `acl`, `role`, `classification` như editable fields của operation này.
-- Không gọi `Object.assign(document, req.body)` rồi lưu; phải tạo map field đã được kiểm chứng.
-- Đảm bảo repository **thực sự** kiểm tra điều kiện role/ACL/tenant/state/policy tại điểm commit theo consistency contract; việc truyền `membershipVersion` vào một function có tên đẹp **không tự tạo rào chắn**.
-- Ghi audit theo nghĩa vụ và bảo toàn trạng thái thật của transaction nếu có retry/exception.
+- Disallow clients from sending `tenantId`, `ownerId`, `acl`, `role`, or `classification` as editable fields of this operation.
+- Never call `Object.assign(document, req.body)` and save; construct a map of verified fields.
+- Ensure the repository **genuinely** enforces role/ACL/tenant/state/policy conditions at commit per the consistency contract; passing `membershipVersion` to a nicely named function **does not create a guardrail on its own**.
+- Record audits per obligations and preserve true transaction state across retries/exceptions.
 
-### 8.3. Query SQL giới hạn tenant là lớp phòng vệ bổ sung
+### 8.3. Tenant-scoped SQL queries are an additional defense layer
 
 ```sql
--- Ví dụ cho owner sửa title của document draft:
+-- Example for owner editing title of a draft document:
 UPDATE documents
 SET title = :authorized_title,
     version = version + 1
@@ -765,54 +765,54 @@ WHERE id = :document_id
   AND version = :expected_version;
 ```
 
-Kiểm tra số hàng update; nếu bằng `0`, không báo thay đổi thành công. Đây chỉ là **một nhánh owner-update**, không thể dùng nguyên xi cho editor collaborator. SQL điều kiện tenant/status/version cũng **không tự kiểm chứng token scope hoặc role đã bị revoke** trong store khác.
+Check the updated row count; if `0`, do not report a successful change. This is only **one owner-update branch** and cannot be reused verbatim for editor collaborators. Tenant/status/version SQL conditions also **do not verify token scopes or roles revoked** in an external store.
 
-### 8.4. API gateway không thay authorization ở service
+### 8.4. API gateways do not replace service-level authorization
 
-Gateway có thể xác minh bearer token, áp rate limit và chặn route chung. Nhưng nó thường không biết `document.ownerId`, quan hệ collaborator hay version DB. Nếu downstream service có API gọi trực tiếp hoặc worker riêng, mỗi điểm thực thi phải kiểm tra business authorization phù hợp, không chỉ dựa vào header `X-Authenticated-User` từ mạng nội bộ.
+A gateway can verify bearer tokens, apply rate limits, and block coarse routes. Yet it usually does not know `document.ownerId`, collaborator relations, or DB versions. If downstream services expose direct APIs or have dedicated workers, each enforcement point must perform appropriate business authorization rather than trusting an `X-Authenticated-User` header from an internal network.
 
-Với mô hình proxy nhận token rồi truyền context nội bộ, cần **bảo vệ tính toàn vẹn và provenance** của context (mTLS/service auth, strip header giả, ký hoặc tái kiểm tra theo kiến trúc). Không cho request công khai tự gửi một JSON `verifiedClaims` và bỏ qua bước token verifier.
+In a proxy model that validates tokens and forwards internal context, you must **protect the integrity and provenance** of that context (mTLS/service auth, stripping forged headers, signing or re-checking per architecture). Never allow public requests to send JSON `verifiedClaims` and skip the token verifier.
 
-## 9. Bảo vệ bearer token khỏi mất cắp, lạm dụng và phát lại
+## 9. Protecting bearer tokens from theft, misuse, and replay
 
-Bearer token có tính chất nguy hiểm nhất ở chỗ **bất kỳ ai có được token hợp lệ đều có thể trình token ấy** nếu không có cơ chế ràng buộc bên gửi. Vì vậy **chấp nhận token đúng** và **bảo vệ token khỏi bị sao chép** là hai nhiệm vụ không thể tách rời.
+A bearer token's most dangerous trait is that **anyone holding a valid token can present it** unless sender constraints apply. Thus **accepting only valid tokens** and **protecting tokens from copying** are inseparable duties.
 
-### 9.1. Những đường token thường bị rò rỉ
+### 9.1. Common token leakage paths
 
-| Vị trí | Tình huống rủi ro | Cách phòng vệ |
+| Location | Risk scenario | Defense |
 | --- | --- | --- |
-| **URL/query string** | Token xuất hiện trong referer, history, access log | Không đặt bearer access token trong URL |
-| **Ứng dụng browser** | XSS đọc token JavaScript có thể truy cập | Giảm XSS, cân nhắc BFF/cookie bảo vệ và lifetime ngắn |
-| **Local storage** | Mã JavaScript độc hại trên cùng origin đọc token | Không xem localStorage là vùng giữ bí mật bảo mật trước XSS |
-| **Log/trace/error** | Middleware ghi nguyên `Authorization` header | Redact header/token, chỉ ghi metadata cần thiết |
-| **Proxy/CDN** | Chuyển header hoặc cache response sai cấu hình | TLS, cấu hình forwarding, không cache private response chung |
-| **Mobile/device** | Token lưu không bảo vệ hoặc lộ qua backup | Cơ chế lưu credential bảo mật theo nền tảng, lifecycle/revoke |
-| **Service-to-service** | Token xuất hiện trong queue/job/config bí mật lộ | Secret management, scope hẹp, không tái sử dụng tùy tiện |
-| **Dev/test** | Token production được dùng ở log test hoặc công cụ hỗ trợ | Tách issuer/audience/môi trường, credential và quyền |
+| **URL/query string** | Token appears in referer, history, access logs | Never place bearer access tokens in URLs |
+| **Browser apps** | XSS reads tokens accessible to JavaScript | Mitigate XSS, consider BFF/protected cookies and short lifetimes |
+| **Local storage** | Malicious JS on the same origin reads token | Never treat localStorage as secure secret storage against XSS |
+| **Logs/traces/errors** | Middleware logs raw `Authorization` header | Redact headers/tokens, log only needed metadata |
+| **Proxies/CDNs** | Forwarding headers or caching private responses improperly | TLS, forwarding config, never cache private responses in shared caches |
+| **Mobile/device** | Unprotected token storage or backup leaks | Platform secure credential storage, lifecycle/revocation |
+| **Service-to-service** | Token appears in queues/jobs/leaked secret configs | Secret management, narrow scopes, avoid arbitrary reuse |
+| **Dev/test** | Production tokens appear in test logs or support tools | Separate issuers/audiences/environments, credentials, and privileges |
 
-API không nên echo token trong exception, analytics, crash report hoặc message gửi qua queue. Khi cần tương quan sự kiện, có thể ghi token identifier **không phải credential** hoặc một tham chiếu/hash được thiết kế có kiểm soát truy cập; không log raw bearer string.
+APIs should not echo tokens in exceptions, analytics, crash reports, or queue messages. When event correlation is needed, record a **non-credential** token identifier or an access-controlled reference/hash; never log raw bearer strings.
 
-### 9.2. HTTPS là điều kiện cần, không đủ
+### 9.2. HTTPS is necessary, not sufficient
 
-TLS bảo vệ token trên đường truyền giữa các đầu kết nối được bảo vệ. Nó **không** ngăn XSS trong browser, token bị log sau khi TLS kết thúc ở proxy, tài khoản bị chiếm hoặc dữ liệu bị lưu không an toàn. Bảo vệ token cần đi qua toàn bộ vòng đời: cấp phát, lưu trữ, trình token, xác minh, thu hồi và hủy.
+TLS protects tokens in transit between secured endpoints. It **does not** prevent XSS in the browser, token logging after TLS termination at a proxy, account compromise, or insecure storage. Token protection must span the entire lifecycle: issuance, storage, presentation, verification, revocation, and disposal.
 
-### 9.3. BFF, cookie và CSRF
+### 9.3. BFF, cookies, and CSRF
 
-Trong ứng dụng web, mô hình **Backend for Frontend (BFF)** có thể giữ access token ở server và dùng cookie phiên được đặt `Secure`, `HttpOnly` và `SameSite` phù hợp. Điều này giảm việc JavaScript client trực tiếp thấy access token, nhưng **không tự loại bỏ XSS hay CSRF**: các thao tác dùng cookie tự gửi vẫn cần bảo vệ CSRF theo threat model và không cho XSS lạm dụng phiên.
+In web applications, a **Backend for Frontend (BFF)** pattern can keep access tokens on the server and use session cookies marked `Secure`, `HttpOnly`, and appropriate `SameSite`. This reduces direct exposure of access tokens to client JavaScript, yet **does not automatically eliminate XSS or CSRF**: operations relying on ambient cookies still require CSRF protection per the threat model and XSS prevention so sessions are not abused.
 
-Ngược lại, khi API chỉ chấp nhận bearer token ở **Authorization header** do JavaScript/client chủ động gửi, CSRF dựa trên cookie ambient có đặc tính khác; vẫn phải xem xét nguồn token, CORS, XSS và các cookie khác đi kèm. **CORS không phải authorization** và không bảo vệ API khỏi client không phải trình duyệt.
+Conversely, when an API accepts bearer tokens solely in an **Authorization header** actively attached by JavaScript/clients, ambient-cookie CSRF behaves differently; you must still review token provenance, CORS, XSS, and any accompanying cookies. **CORS is not authorization** and does not protect APIs from non-browser clients.
 
-### 9.4. Sender-constrained token giảm khả năng dùng lại token đánh cắp
+### 9.4. Sender-constrained tokens reduce stolen-token replay
 
-Một số hệ thống dùng **sender-constrained access tokens** như **DPoP** hoặc **mTLS certificate-bound access tokens** thay cho bearer token thuần. Khi đó resource server còn phải chứng minh người gọi **sở hữu khóa hoặc certificate** liên kết với token.
+Some systems use **sender-constrained access tokens** such as **DPoP** or **mTLS certificate-bound access tokens** instead of pure bearer tokens. The resource server must then verify that the caller **possesses the key or certificate** bound to the token.
 
-| Phương án | Ý tưởng | Kiểm tra bổ sung tại API |
+| Approach | Idea | Additional API checks |
 | --- | --- | --- |
-| **Bearer thông thường** | Chỉ cần trình giá trị token | Token hợp lệ, scope, policy và rủi ro phát lại |
-| **DPoP** | Token gắn với khóa công khai; request có signed DPoP proof | Verify proof, phương thức/URL, token hash, thời gian, replay protection và binding |
-| **mTLS-bound access token** | Token gắn với certificate client | Verify TLS client certificate và đối chiếu binding của token |
+| **Standard Bearer** | Simply present the token value | Valid token, scope, policy, and replay risk |
+| **DPoP** | Token bound to a public key; request carries signed DPoP proof | Verify proof, HTTP method/URL, token hash, timestamps, replay protection, and binding |
+| **mTLS-bound access token** | Token bound to client certificate | Verify TLS client certificate and match token confirmation binding |
 
-Ví dụ DPoP sử dụng một **authorization scheme/profile khác** với bearer thường:
+For example, DPoP uses a **different authorization scheme/profile** from standard bearer:
 
 ```http
 GET /tenants/T1/documents/D42 HTTP/1.1
@@ -820,58 +820,58 @@ Authorization: DPoP <sender-constrained-access-token>
 DPoP: <signed-proof-jwt>
 ```
 
-Chỉ có claim `cnf` trong token **chưa đủ** nếu API không xác thực proof hoặc certificate. DPoP phải kiểm tra method/URI, binding token, freshness và chống replay; mTLS phải kiểm tra đúng certificate-bound confirmation. Những giải pháp này giảm rủi ro sử dụng token bị sao chép **một mình**, nhưng **không thay thế RBAC/ABAC/object/tenant authorization** và không miễn nhiễm trước thiết bị hay ứng dụng client đã bị xâm nhập.
+Merely having a `cnf` claim in the token **is not enough** if the API fails to validate the proof or certificate. DPoP must validate method/URI, token binding, freshness, and replay prevention; mTLS must validate the exact certificate-bound confirmation. These measures reduce the risk of replaying a copied token **alone**, yet **do not replace RBAC/ABAC/object/tenant authorization** and are not immune to compromised client devices or apps.
 
-### 9.5. Scope tối thiểu và access token ngắn hạn
+### 9.5. Least-privilege scopes and short-lived access tokens
 
-Giảm tác hại nếu token bị lộ bằng cách:
+Limit blast radius if a token leaks by:
 
-- Cấp **scope tối thiểu**: chẳng hạn `documents:read` thay vì `documents:*` khi client chỉ đọc.
-- Ràng buộc **audience cụ thể**: token dành cho API A không tự được dùng ở API B.
-- Giới hạn **lifetime** và hạn dùng của delegation/support session; không phát hành token sống quá lâu mà không có cơ chế revoke.
-- Không nhét credential khác vào claim; không cho client tự cấp scope/role.
-- Với action nhạy cảm, đòi **MFA mới** và tái đánh giá quyền hiện hành trước thực thi.
+- Issuing **minimal scopes**: e.g., `documents:read` instead of `documents:*` when a client only reads.
+- Binding **specific audiences**: a token for API A cannot be used at API B.
+- Limiting **lifetimes** and expiration of delegation/support sessions; avoid issuing long-lived tokens without revocation mechanisms.
+- Never stuffing other credentials into claims; never letting clients self-grant scopes/roles.
+- Requiring **fresh MFA** and re-evaluating current permissions before sensitive actions.
 
-Không coi việc “token chỉ sống 5 phút” đủ thay thế kiểm tra ACL: một token hợp lệ trong 5 phút vẫn có thể gây rò rỉ ngay lập tức nếu API bỏ qua quyền object.
+Never treat "the token only lives 5 minutes" as a substitute for ACL checks: a token valid for 5 minutes still causes immediate leaks if the API skips object permissions.
 
-## 10. Thu hồi, token freshness, cache và TOCTOU
+## 10. Revocation, token freshness, caching, and TOCTOU
 
-### 10.1. Token còn hạn không đảm bảo quyền chưa bị thu hồi
+### 10.1. An unexpired token does not guarantee permissions were not revoked
 
-Một JWT được ký hợp lệ có thể mang role lúc phát hành. Khi user rời tenant hoặc mất role, token vẫn có thể hợp lệ về mặt mật mã cho tới `exp`. Hệ thống cần xác định **hợp đồng độ tươi authorization**:
+A validly signed JWT may carry roles from issuance time. When a user leaves a tenant or loses a role, the token can remain cryptographically valid until `exp`. The system must define an **authorization freshness contract**:
 
 ```text
-08:00  Authorization server phát access token của Lan.
-08:10  Lan được cấp quyền editor D42.
-08:20  Admin thu hồi editor role và object grant D42.
-08:21  Lan gửi PATCH D42 bằng access token còn hạn.
+08:00  Authorization server issues Lan's access token.
+08:10  Lan is granted editor permission on D42.
+08:20  Admin revokes editor role and D42 object grant.
+08:21  Lan sends PATCH D42 with the still-unexpired access token.
 
-Nếu revocation đã có hiệu lực: PDP phải DENY,
-dù token, chữ ký, iss, aud và exp đều hợp lệ.
+If revocation has taken effect: PDP must DENY,
+even though token, signature, iss, aud, and exp are all valid.
 ```
 
-Các lựa chọn kỹ thuật tùy yêu cầu gồm:
+Technical options depending on requirements include:
 
-1. **Tra role/membership/ACL hiện hành** tại PIP trước các thao tác nhạy cảm.
-2. **Permission/session epoch**: token hoặc context mang version, API so với version authoritative để phát hiện thu hồi.
-3. **Token introspection/active status**: với hệ thống có introspection và hợp đồng cache/revocation rõ.
-4. **JTI denylist/token revocation store** hoặc token status service nếu cần thu hồi từng token.
-5. **Short-lived access tokens** kết hợp cơ chế hạn chế refresh/token rotation và re-authorization khi cần.
+1. **Look up current role/membership/ACL** at the PIP before sensitive operations.
+2. **Permission/session epochs**: token or context carries a version checked against an authoritative version by the API to detect revocation.
+3. **Token introspection/active status**: for systems with introspection and clear cache/revocation contracts.
+4. **JTI denylist/token revocation store** or token status service if per-token revocation is needed.
+5. **Short-lived access tokens** combined with restricted refresh/token rotation and re-authorization when needed.
 
-Không có giải pháp duy nhất phù hợp mọi hệ thống. Điều bắt buộc là **không tuyên bố thu hồi tức thì** nếu PEP vẫn chấp nhận cached permit hoặc JWT role lỗi thời trong thời gian dài.
+No single solution fits every system. What is mandatory is **never claiming immediate revocation** while the PEP still honors cached permits or stale JWT roles for long intervals.
 
-### 10.2. Token cache và decision cache là hai lớp khác nhau
+### 10.2. Token cache and decision cache are two separate layers
 
-| Cache | Nội dung có thể cache | Khi nào nguy hiểm |
+| Cache | What may be cached | When dangerous |
 | --- | --- | --- |
-| **Key/JWKS cache** | Khóa public dùng để verify JWT | Tin key/issuer không đúng, xử lý rotation sai |
-| **Token validation/introspection cache** | Token có active/iss/aud/exp/scope hợp lệ không | Cache active lâu hơn token expiry hoặc không phản ánh revoke |
-| **Authorization decision cache** | `PERMIT` cho subject/action/resource/context cụ thể | Tái dùng permit ở tenant khác, role/ACL đã đổi, policy cũ |
-| **Response/data cache** | Dữ liệu API đã được phép trả | Rò rỉ dữ liệu giữa users/tenants hoặc field-level policy |
+| **Key/JWKS cache** | Public keys used to verify JWTs | Trusting wrong key/issuer, mishandling rotation |
+| **Token validation/introspection cache** | Whether token has valid active/iss/aud/exp/scope | Caching active past token expiry or ignoring revocation |
+| **Authorization decision cache** | `PERMIT` for specific subject/action/resource/context | Reusing permit in another tenant, after role/ACL change, or under old policy |
+| **Response/data cache** | API data already authorized to return | Leaking data across users/tenants or bypassing field-level policy |
 
-Một cache `isValidToken=true` **không** đồng nghĩa `canReadD42=true`. Và một cache `canReadD42=true` **không** đồng nghĩa `canExportD42=true` hoặc `canReadD99=true`.
+A cached `isValidToken=true` **does not** mean `canReadD42=true`. And a cached `canReadD42=true` **does not** mean `canExportD42=true` or `canReadD99=true`.
 
-Key/invalidation của decision cache phải phản ánh tối thiểu những yếu tố ảnh hưởng quyết định, chẳng hạn:
+Decision cache keys/invalidation must reflect at least the factors affecting the decision, such as:
 
 ```text
 issuer + audience + token/client/subject identity
@@ -880,39 +880,39 @@ issuer + audience + token/client/subject identity
 + resourceStateVersion + session/MFA context + expiry
 ```
 
-TTL không được vượt hạn token, grant hoặc session cần thiết; nếu role/ACL bị thu hồi sớm hơn, cần invalidation/version check hoặc cơ chế nhất quán phù hợp. Cache response private còn phải có phân vùng đúng user/tenant/authorization, không lấy public CDN cache làm mặc định.
+TTLs must not exceed token, grant, or required session lifetimes; if a role/ACL is revoked earlier, invalidation/version checks or matching consistency mechanisms are required. Private response caches must also partition properly by user/tenant/authorization rather than defaulting to public CDN caches.
 
-### 10.3. Time-of-check to time-of-use tại API
+### 10.3. Time-of-check to time-of-use in APIs
 
 ```text
-t1: JWT hợp lệ; Lan là editor D42 -> PDP PERMIT.
-t2: Admin gỡ ACL của Lan hoặc khóa D42.
-t3: Repository ghi thay đổi theo snapshot quyền từ t1.
+t1: JWT valid; Lan is editor of D42 -> PDP PERMIT.
+t2: Admin removes Lan's ACL or locks D42.
+t3: Repository writes changes based on the permission snapshot from t1.
 
-Nếu chính sách yêu cầu revoke có hiệu lực trước t3,
-thao tác ở t3 là TOCTOU và không được commit.
+If policy requires revocation to take effect before t3,
+the operation at t3 is TOCTOU and must not commit.
 ```
 
-Cần kết hợp **conditional update**, optimistic concurrency trên resource, transaction và/hoặc **authorization fence/version** trên membership, grant, policy. Chỉ kiểm tra `document.version` không đủ khi **role nằm trong bảng khác**. API phải bảo vệ các điều kiện tại điểm sử dụng tương ứng với hợp đồng consistency.
+Combine **conditional updates**, optimistic concurrency on resources, transactions, and/or **authorization fences/versions** across memberships, grants, and policies. Checking `document.version` alone is insufficient when **roles reside in another table**. The API must guard conditions at point of use in line with its consistency contract.
 
-### 10.4. Streaming, WebSocket và công việc bất đồng bộ
+### 10.4. Streaming, WebSockets, and asynchronous work
 
-Quyền token có thể thay đổi trong lúc **stream** hoặc kết nối WebSocket đang mở. Xác thực một lần khi handshake không mặc nhiên cho phép mọi subscription và message về sau. Với dữ liệu nhạy cảm, xác minh scope/action/tenant/resource khi subscribe và thiết kế tái đánh giá khi revoke.
+Token privileges can change while a **stream** or WebSocket connection stays open. Authenticating once at handshake does not implicitly permit all subsequent subscriptions and messages. For sensitive data, verify scope/action/tenant/resource upon subscribing and design re-evaluation on revocation.
 
-Một background export job được enqueue lúc `t1` khi token có scope/permission, nhưng worker chạy lúc `t2` khi quyền bị thu hồi. Worker phải **tái đánh giá tại thời điểm thực thi** hoặc dùng execution lease được phát hành rõ, có action/tenant/resource/expiry và cơ chế revoke. Không tin cờ `authorized=true` hay access token đã hết hạn gửi trong queue.
+A background export job is enqueued at `t1` when the token had scope/permission, yet the worker runs at `t2` after permissions were revoked. The worker must **re-evaluate at execution time** or use an explicitly issued execution lease carrying action/tenant/resource/expiry and revocation mechanisms. Never trust `authorized=true` flags or expired access tokens placed in queues.
 
-### 10.5. PDP/PIP hoặc issuer bị lỗi phải fail closed
+### 10.5. PDP/PIP or issuer failures must fail closed
 
-- Nếu verifier không lấy được JWKS đáng tin cậy và không có key đã xác minh còn hợp lệ, không chấp nhận token mới.
-- Nếu introspection timeout, không biến `active=unknown` thành `active=true`.
-- Nếu không xác minh được membership/object ACL, không dựa vào scope token để bỏ qua dữ liệu thiếu.
-- Nếu policy version không rõ, không tự fallback sang policy cũ rộng hơn quyền hiện tại.
+- If the verifier cannot fetch trusted JWKS and holds no valid verified key, reject new tokens.
+- If introspection times out, never turn `active=unknown` into `active=true`.
+- If membership/object ACL cannot be verified, never fall back to token scopes to overlook missing facts.
+- If the policy version is unclear, never fall back to an older, broader policy.
 
-**Fail closed** nghĩa là không gây lộ dữ liệu hay side effect trái quyền, dù response có thể là `401`, `403` hoặc `503` tùy failure point. Không sử dụng `catch { return true; }` trong middleware hoặc PDP.
+**Fail closed** means causing zero unauthorized data disclosures or side effects, whether the response is `401`, `403`, or `503` depending on the failure point. Never write `catch { return true; }` in middleware or a PDP.
 
-## 11. Audit và observability của bearer token context
+## 11. Auditing and observability of bearer token context
 
-Một audit event có thể ghi:
+An audit event might log:
 
 ```json
 {
@@ -934,123 +934,123 @@ Một audit event có thể ghi:
 }
 ```
 
-`tokenReference` trong ví dụ là **tham chiếu không dùng được như bearer credential**, không phải token raw. Chỉ ghi scope/metadata thực sự cần cho điều tra và tuân thủ retention; một số môi trường cần giới hạn cả việc log danh sách scope hoặc subject identifier. Không ghi bearer token, refresh token, ID token, cookie hoặc signed proof nguyên văn.
+`tokenReference` in the example is a **reference unusable as a bearer credential**, not the raw token. Log only the scopes/metadata genuinely needed for investigation and retention compliance; some environments restrict logging scope lists or subject identifiers too. Never log verbatim bearer tokens, refresh tokens, ID tokens, cookies, or signed proofs.
 
-Audit cần giúp phân biệt:
+Audits should distinguish:
 
-- **Token bị reject:** sai signature, issuer, audience, hết hạn, sai token type, introspection inactive.
-- **Token hợp lệ nhưng thiếu quyền:** scope thiếu, membership/ACL không còn, wrong tenant, object classification.
-- **PDP PERMIT nhưng execution thất bại:** resource version đổi, transaction conflict, grant revoked trước commit.
-- **Thực sự đã đọc/ghi:** dữ liệu nào được trả, side effect nào đã commit, có nghĩa vụ audit/filtering nào được áp.
+- **Token rejected:** invalid signature, issuer, audience, expired, wrong token type, introspection inactive.
+- **Token valid but lacking permission:** missing scope, inactive membership/ACL, wrong tenant, object classification.
+- **PDP PERMIT yet execution failed:** resource version changed, transaction conflict, grant revoked before commit.
+- **Actually read/written:** what data was returned, which side effects committed, and which audit/filtering obligations applied.
 
-Không báo “DENY, không có side effect” chỉ vì HTTP cuối trả lỗi nếu DB đã commit trước đó. Với nghĩa vụ audit bắt buộc, dùng transaction/outbox hoặc cơ chế bền vững tương đương và xử lý kết quả thật.
+Never report "DENY, no side effects" solely because the final HTTP response returned an error if the DB committed earlier. For mandatory audit obligations, use transactions/outboxes or equivalent durable mechanisms and handle real outcomes.
 
-### 11.1. Giám sát những tín hiệu bất thường
+### 11.1. Monitoring anomalous signals
 
-Theo dõi lượng token `invalid_audience`, `invalid_issuer`, `expired`, token reuse bất thường, client gọi API không thuộc audience, dùng scope rộng trái mục đích, tần suất truy cập chéo tenant, PDP/introspection timeout, cache stale, service token trên endpoint user-only và permission bị thu hồi nhưng request vẫn thử lại.
+Track counts of `invalid_audience`, `invalid_issuer`, `expired` tokens, unusual token reuse, clients calling APIs outside their audience, misuse of broad scopes, cross-tenant access rates, PDP/introspection timeouts, stale caches, service tokens hitting user-only endpoints, and retried requests after permission revocation.
 
-Metric và trace không được trở thành nguồn phát tán credential. Khi cần theo dõi cùng một token, chỉ dùng giá trị tham chiếu được thiết kế an toàn và giới hạn quyền đọc.
+Metrics and traces must never become a credential leak channel. When tracking the same token, use only safely engineered reference identifiers with restricted read access.
 
-## 12. Ma trận kiểm thử Bearer token context
+## 12. Bearer token context test matrix
 
-Test cần chia **hai lớp**:
+Tests should cover **two layers**:
 
-1. **Credential/token validation:** token có thực sự được API chấp nhận theo issuer, audience, loại token, chữ ký/introspection, thời gian và cấu hình không?
-2. **Business authorization:** với token đã hợp lệ, principal có scope, membership, role, object permission và context phù hợp trên **chính resource** đó không?
+1. **Credential/token validation:** does the API actually enforce issuer, audience, token type, signature/introspection, timestamps, and configuration?
+2. **Business authorization:** given a valid token, does the principal hold the right scope, membership, role, object permission, and context on that **exact resource**?
 
-Với request bị từ chối, không chỉ assert HTTP `401/403`. Cần kiểm tra **không lộ payload/metadata ngoài quyền, không có cập nhật database, không enqueue job, không phát artifact** và audit phản ánh đúng kết quả.
+For rejected requests, do not merely assert HTTP `401/403`. Verify **no unauthorized payloads/metadata leaked, no database updates occurred, no jobs were enqueued, no artifacts were emitted**, and audits reflect the true outcome.
 
-| Ca kiểm thử | Đầu vào/tình huống | Kết quả mong đợi |
+| Test case | Input/scenario | Expected outcome |
 | --- | --- | --- |
-| Thiếu header | Không có `Authorization` | **401**, không xử lý nghiệp vụ |
-| Sai scheme | `Authorization: Basic ...` vào route Bearer | **401** theo contract |
-| Header malformed | `Bearer` không có token, ký tự bất thường | **401**, không dùng principal giả |
-| Header trùng/mơ hồ | Nhiều Authorization header qua proxy | Từ chối hoặc chuẩn hóa an toàn, không chọn token tùy tiện |
-| JWT hợp lệ | Issuer/audience/loại/expiry đúng | Qua bước xác thực, **chưa tự PERMIT action** |
-| JWT payload chỉ decode | Payload có `sub=admin` nhưng signature sai | **401**, không tin claim |
-| Token sửa payload | Đổi `tenant_id` hoặc `scope` nhưng không ký lại | **401**, không dùng dữ liệu giả |
-| `alg=none` | JWT không được ký theo profile yêu cầu | **401** |
-| Algorithm confusion | Token dùng thuật toán khác allowlist | **401** |
-| Issuer lạ | Token có chữ ký hợp lệ từ hệ thống khác | **401**, không tin issuer lạ |
-| Issuer môi trường test | Token staging gọi production API | **401** nếu issuer không nằm trust config |
-| Audience sai | Token cho API A gọi API B | **401**, không nhận nhầm token |
-| ID token thay access token | OIDC ID token được gửi trong Bearer header | **401** theo access-token profile |
-| Refresh token thay access token | Gửi refresh token tới business API | **401**, không gọi được resource |
-| Token profile sai | JWT có `typ` không đúng với profile API | **401** theo contract |
-| Thiếu required claim | Không có `sub`/`exp`/`client_id` theo profile | **401** |
-| `exp` tới hạn | Thời điểm hiện tại bằng hoặc sau expiry | Không chấp nhận theo validation/tolerance contract |
-| `nbf` tương lai | Token chưa tới thời điểm hiệu lực | **401** ngoài tolerance được duyệt |
-| `iat` bất thường | Issued-at tương lai hoặc token quá cũ theo profile | Chặn nếu vi phạm policy tuổi token |
-| Unknown `kid`/JWKS lỗi | Không có khóa được tin để verify | **Fail closed**, không tự PERMIT |
-| JWT nhúng `jku` giả | URL khóa ký từ token trỏ sang attacker | Không tải/trust khóa từ token tùy ý |
-| Opaque token active | Introspection trả active và metadata đúng | Qua bước validation, tiếp tục PDP |
-| Opaque token inactive | Introspection trả `active=false` | **401** |
-| Introspection timeout | Không thể xác minh token opaque | **Fail closed**, không tiếp tục nghiệp vụ |
-| Token trong URL | `?access_token=...` với API chỉ nhận header | Không chấp nhận, không log token |
-| Token rò log | Middleware/trace ghi Authorization raw | Test phát hiện, phải redact |
-| Scope read hợp lệ | Token `documents:read`, user có ACL D42 | Có thể **PERMIT** read |
-| Thiếu scope read | User có ACL nhưng token chỉ có `documents:write` | **DENY** |
-| Scope write không đủ role | Token write, user viewer | **DENY** update |
-| Scope read không suy export | Token chỉ read, gọi export | **DENY** |
-| Service token gọi user-only API | Token `tokenKind=service`, không có user | **DENY** |
-| User token thành service admin | Client tự gắn `role=platform_admin` trong body | Không đổi principal và permission |
-| Token subject khác user | `sub` token là Lan nhưng PIP user Bình | **DENY** |
-| Tenant-bound T1 gọi T2 | `tenant_id=T1`, request document T2 | **DENY**, không lộ tài nguyên |
-| Header tenant giả | Client gửi `X-Tenant-Id:T1` cho object T2 | Không tạo quyền tenant |
-| Same tenant, wrong object | User editor D42 truy cập D99 private | **DENY** BOLA/IDOR |
-| Membership đã revoke | Token còn hạn, membership inactive | **DENY** theo revocation contract |
-| ACL đã revoke | Role editor nhưng document grant bị gỡ | **DENY** object update |
-| Document archived | Token và role đủ nhưng status archived | **DENY** theo policy mẫu |
-| Restricted classification | User thiếu clearance, token scope đủ | **DENY** |
-| MFA quá cũ | Token export + role đúng nhưng MFA hết freshness | **DENY/step-up** |
-| JWT claim role stale | Token chứa role cũ, store đã gỡ | Không cho claim cũ override PIP |
-| Token revoked theo jti/epoch | Chữ ký/exp đúng nhưng denylist/epoch mới | **DENY** theo revocation policy |
-| Cache đổi action | Cached permit read dùng lại cho update/export | **DENY**, không dùng nhầm key |
-| Cache đổi tenant | Response/permit T1 được dùng cho T2 | Không rò dữ liệu giữa tenant |
-| Cache token hết hạn | Cache còn `active=true` sau expiry | Không chấp nhận token ngoài hạn |
-| Role revoke trước commit | PDP PERMIT rồi role bị gỡ | Transaction/fence chặn ghi trái quyền |
-| Document đổi trạng thái trước commit | Draft chuyển archived sau check | Conditional update từ chối |
-| Route GraphQL bỏ PEP | Resolver khác trả document theo ID | Integration test phát hiện/chặn |
-| Batch trộn hai tenant | List gồm D42/T1 và D99/T2 | Không trả/sửa item ngoài scope |
-| WebSocket subscription sai scope | Handshake token hợp lệ nhưng topic private | **DENY** subscription |
-| Job chạy sau revoke | Enqueue lúc token hợp lệ, worker chạy khi quyền gỡ | Không thực hiện trái permission hiện hành |
-| DPoP thiếu proof | Sender-constrained token nhưng không có proof | **DENY** |
-| DPoP proof replay | Cùng proof/jti bị dùng lại ngoài policy | Chặn replay theo profile |
-| mTLS binding sai | Token bound certificate A, caller dùng B | **DENY** |
-| Audit bắt buộc lỗi | Không đảm bảo audit trước trả dữ liệu nhạy cảm | Chặn hoặc dùng cơ chế durable phù hợp |
-| PDP/PIP timeout | Token hợp lệ nhưng ACL không kiểm chứng được | **Fail closed**, không thực thi |
-| Client đổi action trong body | Gửi `action=read` tới route update | PEP dùng action từ server, không bị lừa |
-| Permission mới chưa mapping | Endpoint mới không khai policy | **DENY by default** |
+| Missing header | No `Authorization` header | **401**, no business processing |
+| Wrong scheme | `Authorization: Basic ...` on Bearer route | **401** per contract |
+| Malformed header | `Bearer` without token, invalid characters | **401**, no fallback principal |
+| Duplicate/ambiguous headers | Multiple Authorization headers via proxy | Reject or safely canonicalize, never pick arbitrarily |
+| Valid JWT | Matching issuer/audience/type/expiry | Passes authentication, **does not auto-PERMIT action** |
+| Decode-only JWT payload | Payload claims `sub=admin` with invalid signature | **401**, never trust claims |
+| Tampered payload | Modified `tenant_id` or `scope` without valid re-signing | **401**, ignore forged data |
+| `alg=none` | Unsigned JWT violating profile | **401** |
+| Algorithm confusion | Token uses algorithm outside allowlist | **401** |
+| Unknown issuer | Validly signed token from another system | **401**, do not trust unknown issuers |
+| Test environment issuer | Staging token calling production API | **401** if issuer not in trust config |
+| Wrong audience | Token for API A calling API B | **401**, reject mismatched token |
+| ID token as access token | OIDC ID token sent in Bearer header | **401** per access-token profile |
+| Refresh token as access token | Refresh token sent to business API | **401**, cannot invoke resources |
+| Wrong token profile | JWT `typ` mismatches API profile | **401** per contract |
+| Missing required claim | Missing `sub`/`exp`/`client_id` per profile | **401** |
+| `exp` reached | Current time equals or exceeds expiry | Reject per validation/tolerance contract |
+| Future `nbf` | Token not yet valid | **401** outside approved tolerance |
+| Anomalous `iat` | Future issued-at or overly old token per profile | Reject if violating token-age policy |
+| Unknown `kid`/JWKS failure | No trusted key available to verify | **Fail closed**, never auto-PERMIT |
+| Spoofed embedded `jku` | Token key URL points to attacker server | Never fetch/trust keys from arbitrary token claims |
+| Active opaque token | Introspection returns active and valid metadata | Passes validation, proceeds to PDP |
+| Inactive opaque token | Introspection returns `active=false` | **401** |
+| Introspection timeout | Cannot verify opaque token | **Fail closed**, do not proceed to business logic |
+| Token in URL | `?access_token=...` on header-only API | Reject, never log token |
+| Token leaked in logs | Middleware/trace logs raw Authorization | Test catches it; must redact |
+| Valid read scope | Token `documents:read`, user has D42 ACL | May **PERMIT** read |
+| Missing read scope | User has ACL yet token only has `documents:write` | **DENY** |
+| Write scope, insufficient role | Write token, viewer user | **DENY** update |
+| Read scope cannot imply export | Read-only token calls export | **DENY** |
+| Service token on user-only API | Token `tokenKind=service`, no user | **DENY** |
+| User token claiming service admin | Client injects `role=platform_admin` in body | Principal and permissions unchanged |
+| Token subject differs from user | Token `sub` is Lan while PIP user is Binh | **DENY** |
+| Tenant-bound T1 calls T2 | `tenant_id=T1`, requests T2 document | **DENY**, do not expose resource |
+| Forged tenant header | Client sends `X-Tenant-Id:T1` for T2 object | Does not grant tenant access |
+| Same tenant, wrong object | Editor of D42 accesses private D99 | **DENY** BOLA/IDOR |
+| Revoked membership | Token unexpired, inactive membership | **DENY** per revocation contract |
+| Revoked ACL | Editor role yet document grant removed | **DENY** object update |
+| Archived document | Valid token and role yet status archived | **DENY** per sample policy |
+| Restricted classification | User lacks clearance, valid token scope | **DENY** |
+| Stale MFA | Export token + valid role yet MFA expired freshness | **DENY/step-up** |
+| Stale JWT role claim | Token carries old role, store removed it | Do not let stale claim override PIP |
+| Token revoked via jti/epoch | Valid signature/exp yet denylist/newer epoch | **DENY** per revocation policy |
+| Cache across actions | Cached read permit reused for update/export | **DENY**, never collide keys |
+| Cache across tenants | T1 response/permit served for T2 | Never leak data across tenants |
+| Cached expired token | Cache still holds `active=true` after expiry | Reject expired token |
+| Role revoked before commit | PDP PERMIT then role removed | Transaction/fence blocks unauthorized write |
+| Document state changed before commit | Draft moves to archived after check | Conditional update rejects |
+| GraphQL route skips PEP | Alternate resolver returns document by ID | Integration test detects/blocks |
+| Batch mixing two tenants | List contains D42/T1 and D99/T2 | Never return/modify out-of-scope items |
+| WebSocket subscription wrong scope | Valid handshake token yet private topic | **DENY** subscription |
+| Job runs after revocation | Enqueued while token valid, worker runs after revocation | Do not execute outside current permissions |
+| DPoP missing proof | Sender-constrained token lacking proof | **DENY** |
+| DPoP proof replay | Same proof/jti reused outside policy | Reject replay per profile |
+| Wrong mTLS binding | Token bound to cert A, caller presents B | **DENY** |
+| Mandatory audit fails | Cannot guarantee audit before returning sensitive data | Block or use appropriate durable mechanism |
+| PDP/PIP timeout | Valid token yet ACL cannot be verified | **Fail closed**, do not execute |
+| Client changes action in body | Sends `action=read` to update route | PEP uses server action, not fooled |
+| Unmapped new permission | New endpoint lacks policy declaration | **DENY by default** |
 
-**Unit tests** kiểm tra parser/validator và hàm PDP ở những thời điểm/claim khác nhau. **Integration tests** cần đi qua HTTP gateway, verifier/introspection, PIP, DB, GraphQL, worker, cache và audit với các actor/tenant/tài nguyên khác nhau. Với action ghi, luôn xác minh DB **không bị thay đổi** sau một `DENY`.
+**Unit tests** exercise parsers/validators and PDP functions across timestamps and claims. **Integration tests** must traverse the HTTP gateway, verifier/introspection, PIP, DB, GraphQL, workers, caches, and audits across distinct actors/tenants/resources. For write actions, always verify the DB **remained unchanged** after a `DENY`.
 
-### 12.1. Kiểm thử ranh giới thời gian chính xác
+### 12.1. Testing exact time boundaries
 
-Đối với JWT `exp` và `nbf` là Unix seconds, ví dụ `exp=1_800_000_000`:
+For JWT `exp` and `nbf` in Unix seconds, e.g., `exp=1_800_000_000`:
 
 ```text
-now < exp          : token có thể còn thời hạn
-now == exp         : hết hạn, trừ tolerance được verifier cho phép rõ
-now > exp          : hết hạn
-now < nbf          : chưa có hiệu lực, trừ tolerance được phép rõ
-now >= nbf         : đạt điều kiện nbf
+now < exp          : token may still be within lifetime
+now == exp         : expired, unless explicitly allowed by verifier tolerance
+now > exp          : expired
+now < nbf          : not yet valid, unless explicitly allowed by tolerance
+now >= nbf         : satisfies nbf condition
 ```
 
-Kiểm thử **giữa giây và mili-giây** để tránh bug đổi đơn vị (nhân/chia `1000`), và kiểm thử time skew cùng ràng buộc session/role nghiệp vụ. Đừng dùng clock tolerance của JWT để âm thầm kéo dài một grant hỗ trợ đã hết hạn.
+Test **seconds vs. milliseconds** to avoid unit-conversion bugs (multiplying/dividing by `1000`), and test clock skew alongside business session/role bounds. Never use JWT clock tolerance to silently extend an expired support grant.
 
-### 12.2. Kiểm thử đúng nguyên nhân và đúng side effect
+### 12.2. Testing the right cause and right side effects
 
-Ví dụ token sai audience phải bị chặn **trước khi query document**; token đúng audience nhưng object khác tenant phải bị chặn **trước khi tiết lộ tài nguyên**; token và object hợp lệ nhưng role bị thu hồi phải bị chặn **trước khi commit**. Trong log nội bộ, reason code nên giúp phân biệt ba lỗi nhưng response public không được lộ thông tin nhạy cảm của object.
+For example, a wrong-audience token must be blocked **before querying documents**; a right-audience token targeting an out-of-tenant object must be blocked **before disclosing the resource**; a valid token and object whose role was revoked must be blocked **before commit**. In internal logs, reason codes should distinguish all three failures while public responses avoid revealing sensitive object details.
 
-## 13. Bài tập tình huống và lời giải
+## 13. Scenario exercise and solutions
 
-Ứng dụng SaaS có hai tenant:
+A SaaS application has two tenants:
 
-- `T1`: Lan là member active, có role `editor` và là owner của document private `D42` đang `draft`.
-- `T2`: Bình là owner của document private `D99`.
-- API chỉ chấp nhận access token có issuer `https://identity.example.test/`, audience `https://api.example.test/` và đúng access-token profile.
+- `T1`: Lan is an active member with role `editor` and owns private document `D42` in `draft`.
+- `T2`: Binh owns private document `D99`.
+- The API accepts only access tokens with issuer `https://identity.example.test/`, audience `https://api.example.test/`, and matching access-token profile.
 
-Lan có token `AT1` được xác minh hợp lệ:
+Lan holds a validly verified token `AT1`:
 
 ```json
 {
@@ -1063,56 +1063,56 @@ Lan có token `AT1` được xác minh hợp lệ:
 }
 ```
 
-**Giả định** issuer/signature/expiry/những claim bắt buộc khác đã được verifier kiểm tra thành công; JSON trên chỉ hiển thị các claim cần để giải bài, **không phải token đầy đủ**.
+**Assume** issuer/signature/expiry/other required claims have passed the verifier; the JSON above shows only the claims needed to solve the exercise, **not a full token**.
 
-Lan thực hiện các request:
+Lan makes these requests:
 
-1. `GET /tenants/T1/documents/D42` với AT1.
-2. `PATCH /tenants/T1/documents/D42`, cập nhật `title` qua field allowlist.
-3. `GET /tenants/T2/documents/D99` với AT1.
-4. `POST /tenants/T1/documents/D42/export` với AT1.
-5. Sau khi admin thu hồi role editor của Lan, Lan gọi PATCH D42 bằng **chính token AT1** còn hạn.
-6. Client thay access token bằng ID token đăng nhập có chữ ký hợp lệ của cùng issuer.
+1. `GET /tenants/T1/documents/D42` with AT1.
+2. `PATCH /tenants/T1/documents/D42`, updating `title` via a field allowlist.
+3. `GET /tenants/T2/documents/D99` with AT1.
+4. `POST /tenants/T1/documents/D42/export` with AT1.
+5. After an admin revokes Lan's editor role, Lan calls PATCH D42 using the **exact same unexpired token AT1**.
+6. Client replaces the access token with a validly signed login ID token from the same issuer.
 
-**Hỏi:** Request nào có thể được thực hiện và tại sao?
+**Question:** Which requests may execute and why?
 
-**Lời giải:**
+**Solutions:**
 
-| Request | Kết quả | Nguyên nhân |
+| Request | Result | Cause |
 | --- | --- | --- |
-| (1) Read D42 | Có thể **PERMIT** | Token có scope read, Lan còn member T1 và owner, resource hợp lệ |
-| (2) Update D42 | Có thể **PERMIT** | Token có scope write, Lan editor/owner, draft, payload đúng field; DB vẫn cần conditional update |
-| (3) Read D99/T2 | **DENY** | Token bound T1, không có quyền ở tenant/object T2; biết ID không cấp quyền |
-| (4) Export D42 | **DENY** | Thiếu scope `documents:export` và chưa chứng minh export permission khác |
-| (5) Update sau revoke | **DENY** theo revocation contract | JWT vẫn hợp lệ không chứng minh role/ACL hiện hành còn hiệu lực |
-| (6) Dùng ID token | **Reject ở validation** | ID token không phải access token dành cho API, dù cùng issuer |
+| (1) Read D42 | May **PERMIT** | Token has read scope, Lan is active T1 member and owner, valid resource |
+| (2) Update D42 | May **PERMIT** | Token has write scope, Lan is editor/owner, draft, valid payload fields; DB still needs conditional update |
+| (3) Read D99/T2 | **DENY** | Token bound to T1, lacks rights in T2 tenant/object; knowing ID grants nothing |
+| (4) Export D42 | **DENY** | Missing `documents:export` scope and no other export permission proved |
+| (5) Update after revocation | **DENY** per revocation contract | Still-valid JWT does not prove current role/ACL remains active |
+| (6) Use ID token | **Reject at validation** | ID token is not an API access token, even from the same issuer |
 
-### Tình huống bổ sung: service gọi thay user
+### Additional scenario: service acting on behalf of a user
 
-Một worker nhận client-credentials token của `report-service` với scope `documents:read`, sau đó nhận job từ Lan chứa `{"userId":"usr_lan","tenantId":"T2","documentId":"D99"}`. Service không được lấy `userId` trong queue làm bằng chứng user đã ủy quyền. Nó phải có **service authorization cho operation**, **tenant/resource scope** và một luồng on-behalf-of/ủy quyền được xác minh nếu cần dùng quyền Lan. Nếu job chạy sau khi grant hết hạn hoặc bị thu hồi, worker phải xử lý theo hợp đồng reevaluation/lease đã được quản trị.
+A worker holds a client-credentials token for `report-service` with scope `documents:read`, then receives a job from Lan containing `{"userId":"usr_lan","tenantId":"T2","documentId":"D99"}`. The service must not treat `userId` in the queue as proof of user delegation. It must enforce **service authorization for the operation**, **tenant/resource scope**, and a verified on-behalf-of/delegation flow if acting under Lan's permissions. If the job runs after the grant expires or is revoked, the worker must handle it under a governed re-evaluation/lease contract.
 
-## 14. Checklist triển khai và ghi nhớ
+## 14. Implementation checklist and key takeaways
 
-Trước khi đưa API bearer authentication/authorization vào production, hãy kiểm tra:
+Before shipping API bearer authentication/authorization to production, verify:
 
-1. **Token source:** chỉ chấp nhận Authorization header/scheme và profile đã định; chống header ambiguity, không dùng URL làm nơi chứa token.
-2. **Trust configuration:** issuer, JWKS/introspection, audience, thuật toán và token type đến từ cấu hình server được review.
-3. **Token validation:** chữ ký/active, `iss`, `aud`, `exp`/`nbf`, required claims, client và sender binding (nếu có) được xác minh; không chỉ decode JWT.
-4. **Context:** subject, client, token kind, scopes và tenant binding được chuẩn hóa **sau validation**, không nhận `verifiedClaims` do client khai.
-5. **Action:** route/service chọn action chính xác, không tin field `action` của client; token scope phải đủ cho action.
-6. **Live authorization:** kiểm tra principal active, membership/role, object/field ACL, tenant, status, policy/MFA theo độ tươi bắt buộc.
-7. **Server enforcement:** `DENY` hoặc dependency lỗi phải chặn **trước khi đọc dữ liệu/ghi DB/enqueue job**; không có nhánh fallback permit.
-8. **Consistency:** conditional update và version/revocation fence bảo vệ thay đổi giữa PDP check và commit.
-9. **Token hygiene:** TLS, redact header, giới hạn lifetime, lưu token an toàn, phòng replay và sender constraint phù hợp risk.
-10. **Every entry point:** REST, GraphQL, WebSocket, gRPC, worker, batch, search, file/signed URL đều áp cùng ranh giới.
-11. **Audit:** không ghi bearer raw; lưu actor/client/tenant/action/resource/policy và kết quả thực thi thật.
-12. **Tests:** token sai issuer/audience/type, token hết hạn, wrong tenant/object, role revoke, cache stale, replay và side effect khi bị từ chối.
+1. **Token source:** accept only the defined Authorization header/scheme and profile; prevent header ambiguity, never accept tokens in URLs.
+2. **Trust configuration:** issuer, JWKS/introspection, audience, algorithms, and token types come from reviewed server configuration.
+3. **Token validation:** signature/active, `iss`, `aud`, `exp`/`nbf`, required claims, client, and sender binding (if any) are verified; never just decode JWTs.
+4. **Context:** subject, client, token kind, scopes, and tenant binding are normalized **after validation**, never accepting client-supplied `verifiedClaims`.
+5. **Action:** route/service selects the exact action, never trusting a client `action` field; token scope must cover the action.
+6. **Live authorization:** verify active principal, membership/role, object/field ACLs, tenant, status, and policy/MFA with required freshness.
+7. **Server enforcement:** `DENY` or dependency failures block **before reading data/writing DB/enqueueing jobs**; no fallback permit branches.
+8. **Consistency:** conditional updates and version/revocation fences protect changes between PDP check and commit.
+9. **Token hygiene:** TLS, header redaction, bounded lifetimes, secure storage, replay protection, and risk-appropriate sender constraints.
+10. **Every entry point:** REST, GraphQL, WebSocket, gRPC, workers, batch, search, and files/signed URLs enforce the same boundaries.
+11. **Audit:** never log raw bearer tokens; store actor/client/tenant/action/resource/policy and real execution outcomes.
+12. **Tests:** wrong issuer/audience/type tokens, expired tokens, wrong tenant/object, role revocation, stale cache, replay, and zero side effects on denial.
 
-**Ghi nhớ trọng tâm:**
+**Core takeaways:**
 
-- **Bearer token là một access credential**, không phải một quyết định cấp quyền vĩnh viễn. Người lấy được bearer token có thể phát lại nếu hệ thống không có sender constraint và các phòng vệ khác.
-- **Access token khác ID token/refresh token**, access token có thể là **JWT hoặc opaque**; resource API phải verify theo **profile và audience của chính mình**.
-- **Scope, role và object permission là ba lớp khác nhau**. Một scope `documents:read` chỉ là điều kiện cần, không cấp quyền đọc mọi tài liệu của tenant.
-- **Token context phải do server xác minh**; không tin user ID, role, tenant, action, MFA hoặc trạng thái session từ client.
-- **User, client/service và represented actor phải được phân biệt**. Client-credentials token không tự có permission của một user, và impersonation/on-behalf-of phải có grant riêng.
-- **Revocation, cache, TOCTOU và mọi entry point ảnh hưởng quyền thực tế**. Khi không thể kiểm chứng credential hoặc policy, PEP phải **deny by default/fail closed** và không gây side effect trái quyền.
+- **A bearer token is an access credential**, not a permanent authorization decision. Anyone obtaining a bearer token can replay it unless sender constraints and additional defenses exist.
+- **Access tokens differ from ID tokens/refresh tokens**, and access tokens can be **JWTs or opaque**; resource APIs must verify against **their own profile and audience**.
+- **Scope, role, and object permission are three distinct layers**. A `documents:read` scope is only a necessary condition and does not grant reading every document in a tenant.
+- **Token context must be verified on the server**; never trust user ID, role, tenant, action, MFA, or session state from the client.
+- **Users, clients/services, and represented actors must be distinguished**. Client-credentials tokens do not inherit user permissions, and impersonation/on-behalf-of requires explicit grants.
+- **Revocation, caching, TOCTOU, and all entry points affect effective permissions**. Whenever credentials or policies cannot be verified, the PEP must **deny by default / fail closed** and cause zero unauthorized side effects.

@@ -1,287 +1,287 @@
 # Immutable backup
 
-## 1. Mục tiêu và bối cảnh trong PAM
+## 1. Objectives and context in PAM
 
-Immutable backup là bản sao lưu được bảo vệ để dữ liệu đã ghi không thể bị sửa hoặc xóa trước khi hết điều kiện lưu giữ đã đặt, trong phạm vi bảo đảm của cơ chế lưu trữ. Điểm quan trọng không chỉ là có một file backup, mà là kẻ đã chiếm quyền quản trị môi trường chính có còn phá được bản sao đó hay không.
+An immutable backup is a backup protected so that written data cannot be modified or deleted before its configured retention conditions expire, within the guarantees of the storage mechanism. What matters is not merely having a backup file, but whether an attacker who has compromised administrative privileges in the primary environment can still destroy that copy.
 
-Với hệ thống quản lý truy cập đặc quyền (Privileged Access Management — PAM), backup thường chứa những dữ liệu rất nhạy cảm: kho credential đã mã hóa, cấu hình quản lý tài khoản, chính sách cấp quyền, thông tin tích hợp, khóa hoặc tham chiếu khóa và bằng chứng hoạt động. Mất bản sao có thể làm doanh nghiệp không khôi phục được PAM. Lộ bản sao hoặc khôi phục thiếu kiểm soát có thể tạo thêm một đường truy cập đặc quyền ngoài quy trình.
+For Privileged Access Management (PAM) systems, backups typically hold highly sensitive data: encrypted credential vaults, account management configurations, authorization policies, integration details, keys or key references, and activity evidence. Losing backups can prevent an enterprise from recovering PAM. Exposed backups or uncontrolled restores can create an out-of-band privileged access path.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Phân biệt immutable backup với snapshot, replication, mã hóa và bản sao offline.
-- Xác định những quyền và phụ thuộc có thể vô hiệu hóa khả năng phục hồi dù dữ liệu backup chưa bị xóa.
-- Thiết kế quyền ghi, quyền quản lý retention và quyền restore theo nguyên tắc least privilege.
-- Khôi phục PAM từ một điểm phục hồi đã được kiểm tra, đồng thời xử lý credential và chính sách đã cũ.
-- Đánh giá tính bất biến bằng thử nghiệm và bằng chứng vận hành, thay vì chỉ dựa vào nhãn của sản phẩm.
+- Distinguish immutable backups from snapshots, replication, encryption, and offline copies.
+- Identify permissions and dependencies that can defeat recoverability even when backup data has not been deleted.
+- Design write permissions, retention management permissions, and restore permissions under least privilege.
+- Recover PAM from a verified recovery point while handling stale credentials and policies.
+- Evaluate immutability through testing and operational evidence rather than relying solely on product labels.
 
-Tình huống xuyên suốt: một tổ chức dùng PAM để quản lý tài khoản quản trị máy chủ, tài khoản dịch vụ và phiên truy cập vào hạ tầng quan trọng. Kẻ tấn công chiếm một tài khoản quản trị PAM, sau đó tìm cách mã hóa hệ thống chính, xóa bản sao lưu và làm mất log. Thiết kế backup phải giả định tài khoản này đã bị lộ.
+Running scenario: an organization uses PAM to manage server admin accounts, service accounts, and privileged sessions to critical infrastructure. An attacker compromises a PAM admin account and attempts to encrypt the primary system, delete backups, and destroy logs. Backup design must assume this account is compromised.
 
-## 2. Bốn thuộc tính cần tách biệt
+## 2. Four properties to separate
 
-Tính bất biến chỉ giải quyết một phần bài toán phục hồi.
+Immutability solves only part of the recovery problem.
 
-| Thuộc tính | Câu hỏi phải trả lời | Cơ chế thường hỗ trợ |
+| Property | Question to answer | Typical supporting mechanisms |
 |---|---|---|
-| Tính bất biến | Bản sao đã chốt có bị sửa hoặc xóa trước hạn không? | WORM, retention lock, cơ chế lưu giữ có thực thi độc lập |
-| Tính bí mật | Người lấy được bản sao có đọc được dữ liệu nhạy cảm không? | Mã hóa, quản lý khóa, kiểm soát quyền đọc |
-| Tính toàn vẹn và nguồn gốc | Dữ liệu có đúng bản đã tạo từ nguồn được chấp nhận không? | Checksum, manifest, chữ ký và chuỗi kiểm soát nguồn |
-| Khả năng phục hồi | Có giải mã, dựng lại và vận hành an toàn trong thời gian yêu cầu không? | Backup nhất quán, đủ phụ thuộc, runbook và restore drill |
+| Immutability | Can a locked copy be modified or deleted before expiration? | WORM, retention lock, independently enforced retention controls |
+| Confidentiality | Can someone who obtains the copy read sensitive data? | Encryption, key management, read access controls |
+| Integrity and provenance | Does the data match the copy created from an accepted source? | Checksums, manifests, signatures, and source control chains |
+| Recoverability | Can it be decrypted, rebuilt, and operated safely within required time? | Consistent backups, complete dependencies, runbooks, and restore drills |
 
-Một file mã hóa vẫn có thể bị xóa. Một file bất biến vẫn có thể bị đọc nếu quyền truy cập quá rộng. Một bản sao có checksum đúng vẫn có thể chứa cấu hình do kẻ tấn công sửa trước khi backup được tạo.
+An encrypted file can still be deleted. An immutable file can still be read if access permissions are overly broad. A backup with a valid checksum can still contain configurations altered by an attacker before the backup was created.
 
-Vì vậy, phát biểu “backup immutable nên đã an toàn” thiếu ít nhất ba câu hỏi: ai đọc được, có đủ khóa để phục hồi không và dữ liệu bên trong có đáng tin không.
+Therefore, the statement "the backup is immutable so it is safe" leaves at least three questions unanswered: who can read it, are sufficient keys available to recover, and is the data inside trustworthy?
 
-## 3. Bất biến được thực thi ở đâu?
+## 3. Where is immutability enforced?
 
-### 3.1. WORM và thời hạn lưu giữ
+### 3.1. WORM and retention periods
 
-WORM là viết một lần, đọc nhiều lần (Write Once, Read Many). Trong một thiết kế backup, dữ liệu hoặc phiên bản dữ liệu được chốt với thời điểm hết hạn lưu giữ. Trước thời điểm đó, hệ thống từ chối những thao tác bị cơ chế bảo vệ cấm.
+WORM stands for Write Once, Read Many. In a backup design, data or data versions are locked with a retention expiration timestamp. Prior to that time, the system rejects operations prohibited by the protection mechanism.
 
-Tùy nền tảng, bảo vệ có thể áp dụng cho object, phiên bản object, tập backup hoặc thiết bị lưu trữ. Không được suy ra rằng khóa một thư mục logic sẽ tự động bảo vệ mọi thành phần bên dưới.
+Depending on the platform, protection may apply to objects, object versions, backup sets, or storage appliances. Do not infer that locking a logical folder automatically protects every underlying component.
 
-Cần xác minh cụ thể:
+Specifically verify:
 
-- Thời hạn được gắn khi ghi dữ liệu hay qua một tác vụ chạy sau?
-- Khóa áp dụng cho mọi phiên bản cần phục hồi hay chỉ phiên bản hiện tại?
-- Quyền nào có thể rút ngắn thời hạn, bỏ khóa hoặc đi vòng cơ chế?
-- Bảo vệ đã có hiệu lực đối với bản sao hiện tại hay chỉ áp dụng cho các bản sao tương lai?
-- Điều gì xảy ra khi thay đổi policy, tài khoản lưu trữ, đồng hồ hoặc vòng đời object?
+- Is retention applied at write time or via a subsequent job?
+- Does the lock apply to every version needed for recovery or only the current version?
+- Which permissions can shorten retention, remove locks, or bypass the mechanism?
+- Is protection active for existing copies or only applied to future copies?
+- What happens when policies, storage accounts, clocks, or object lifecycles change?
 
-Khoảng thời gian từ khi upload xong đến khi retention thực sự có hiệu lực là một khoảng rủi ro. Nếu nền tảng hỗ trợ, nên gắn bảo vệ ngay trong đường ghi; nếu không, phải đo và kiểm soát khoảng trống này.
+The gap between upload completion and retention taking effect is a window of risk. If the platform supports it, apply protection in the write path; otherwise, measure and control this gap.
 
-### 3.2. Chế độ có quyền vượt qua và chế độ khóa chặt
+### 3.2. Overridable mode and strict lock mode
 
-Một số nền tảng cung cấp chế độ quản trị có thể cho phép một quyền đặc biệt bỏ qua retention. Chế độ khác hạn chế mạnh hơn việc sửa hoặc xóa trong thời hạn đã khóa. Tên gọi và bảo đảm cụ thể phụ thuộc sản phẩm.
+Some platforms offer a governance mode that may allow a special privilege to bypass retention. Another mode imposes stricter limits on modification or deletion during the lock period. Exact names and guarantees depend on the product.
 
-Điều cần kiểm tra không phải tên chế độ, mà là đường quyền thực tế:
+What must be verified is not the mode name, but the effective permission path:
 
-> Nếu kẻ tấn công chiếm tài khoản quản trị backup, tài khoản quản trị lưu trữ hoặc danh tính ở cấp cao hơn, họ có thể xóa dữ liệu đã khóa không?
+> If an attacker compromises the backup admin account, storage admin account, or a higher-level identity, can they delete locked data?
 
-Nếu một quyền bypass tồn tại và cùng người đang giữ quyền quản trị PAM có thể tự cấp quyền đó, tính bất biến chưa tạo được ranh giới đáng kể trước kịch bản đe dọa này.
+If a bypass privilege exists and whoever holds PAM admin privileges can grant that privilege to themselves, immutability does not create a meaningful boundary against this threat scenario.
 
-Chế độ khóa chặt cũng có hệ quả vận hành: dữ liệu đặt sai retention có thể phải được giữ đến hết hạn và tiếp tục phát sinh chi phí. Việc thử nghiệm phải dùng dữ liệu giả và dung lượng nhỏ trước khi áp dụng cho bản sao thật.
+Strict lock mode also carries operational consequences: data assigned the wrong retention may have to remain until expiration and continue incurring cost. Testing must use synthetic data and small sizes before applying to production copies.
 
-### 3.3. Legal hold không đồng nghĩa retention định kỳ
+### 3.3. Legal hold is not periodic retention
 
-Legal hold là cơ chế giữ dữ liệu theo một trạng thái giữ lại, thường dùng khi cần bảo toàn chứng cứ hoặc phục vụ yêu cầu pháp lý. Khả năng áp dụng và gỡ hold phụ thuộc nền tảng và quyền quản trị.
+Legal hold is a mechanism that retains data under a hold state, commonly used to preserve evidence or satisfy legal requirements. Applying and removing holds depends on the platform and administrative rights.
 
-Retention theo thời hạn phục vụ vòng đời backup có lịch. Hold phục vụ một nhu cầu giữ lại có thể chưa biết ngày kết thúc. Hai cơ chế có thể cùng tồn tại, nhưng không được coi là thay thế tự động cho nhau.
+Time-based retention serves scheduled backup lifecycles. Legal hold serves a preservation need whose end date may not yet be known. Both mechanisms can coexist, but neither automatically substitutes for the other.
 
-Không gỡ hold hoặc rút ngắn thời gian giữ chứng cứ chỉ vì muốn giảm dung lượng trong một sự cố. Quyết định đó phải qua đúng chủ sở hữu dữ liệu và quy trình liên quan.
+Do not remove a hold or shorten evidence retention merely to reclaim space during an incident. That decision must go through the proper data owner and governance process.
 
-## 4. So sánh với các cơ chế dễ bị nhầm
+## 4. Comparison with easily confused mechanisms
 
-| Cơ chế | Giá trị chính | Điều không thể tự suy ra |
+| Mechanism | Primary value | What cannot be assumed automatically |
 |---|---|---|
-| Snapshot thông thường | Quay lại trạng thái tại một thời điểm | Snapshot không nhất thiết chống xóa bởi quản trị viên |
-| Replication | Duy trì bản sao ở nơi khác | Xóa hoặc mã hóa ở nguồn có thể lan sang đích tùy thiết kế |
-| Versioning | Giữ các phiên bản dữ liệu | Người có quyền vẫn có thể xóa phiên bản nếu chưa có bảo vệ phù hợp |
-| Backup mã hóa | Giảm nguy cơ đọc dữ liệu khi không có khóa | Mã hóa không chặn xóa và không đảm bảo còn khóa để restore |
-| Backup offline | Tách bản sao khỏi đường truy cập online trong thời gian ngắt kết nối | Dữ liệu có thể bị sửa khi kết nối lại nếu thiếu kiểm soát |
-| Immutable backup | Chặn các thao tác thay đổi đã được cơ chế bảo vệ cấm trong thời hạn | Không tự chứng minh dữ liệu sạch, đủ phụ thuộc hoặc luôn sẵn sàng |
-| Bản sao được thử restore | Có bằng chứng về khả năng phục hồi tại lần thử | Không tự bảo vệ bản sao khỏi bị phá sau lần thử |
+| Standard snapshot | Return to state at a point in time | Snapshots do not necessarily prevent admin deletion |
+| Replication | Maintain copies elsewhere | Deletion or encryption at source may propagate to target depending on design |
+| Versioning | Keep data versions | Authorized users may still delete versions without proper protection |
+| Encrypted backup | Reduce risk of reading data without keys | Encryption does not block deletion and does not guarantee keys remain to restore |
+| Offline backup | Isolate copy from online access while disconnected | Data can still be altered upon reconnection without controls |
+| Immutable backup | Block prohibited modifications during retention | Does not by itself prove clean data, complete dependencies, or constant availability |
+| Restore-tested copy | Provides evidence of recoverability at test time | Does not protect the copy from destruction after the test |
 
-Một snapshot được triển khai cùng retention lock có thể là một phần của immutable backup. Một object store có versioning có thể hỗ trợ retention bất biến. Cần đánh giá cấu hình cụ thể; không gán tính chất chỉ từ tên công nghệ.
+A snapshot deployed with a retention lock can be part of an immutable backup. An object store with versioning may support immutable retention. Evaluate concrete configurations; do not assign properties based on technology names alone.
 
-Tương tự, “khác vùng” không nhất thiết là “khác miền quản trị”. Hai kho ở hai khu vực địa lý nhưng dùng cùng tài khoản có quyền xóa toàn bộ vẫn có thể bị cùng một danh tính phá hủy.
+Similarly, "different region" does not necessarily mean "different administrative domain". Two stores in two geographic regions sharing an account with full delete privileges can still be destroyed by the same identity.
 
-## 5. Mô hình đe dọa đối với backup PAM
+## 5. Threat model for PAM backups
 
-### 5.1. Các mục tiêu mà kẻ tấn công có thể chọn
+### 5.1. Targets an attacker may choose
 
-Sau khi chiếm quyền quản trị, kẻ tấn công không nhất thiết chỉ xóa file backup. Họ có thể:
+After compromising admin privileges, an attacker will not necessarily just delete backup files. They can:
 
-1. Dừng job để không xuất hiện bản sao mới.
-2. Thay nguồn dữ liệu khiến backup mới chứa cấu hình độc hại.
-3. Xóa catalog hoặc metadata khiến khó tìm và lắp ghép chuỗi phục hồi.
-4. Phá, vô hiệu hóa hoặc làm mất quyền truy cập khóa giải mã.
-5. Thay cấu hình retention cho các lần backup tiếp theo.
-6. Chiếm tài khoản restore để đọc kho credential.
-7. Làm đầy dung lượng hoặc gây vượt hạn mức, khiến job mới thất bại.
-8. Sửa log và báo cáo để che giấu việc hệ thống đã mất khả năng phục hồi.
+1. Stop jobs so no new backups appear.
+2. Alter source data so new backups contain malicious configurations.
+3. Delete catalogs or metadata, making it hard to find and assemble recovery chains.
+4. Destroy, disable, or revoke access to decryption keys.
+5. Change retention configurations for subsequent backups.
+6. Compromise restore accounts to read the credential vault.
+7. Exhaust storage capacity or trigger quota limits so new jobs fail.
+8. Alter logs and reports to conceal that the system has lost recoverability.
 
-Bản sao cũ có thể vẫn bất biến trong khi năng lực phục hồi tổng thể suy giảm từng ngày.
+Old backups may remain immutable while overall recovery capability degrades day by day.
 
-### 5.2. Ranh giới tin cậy cần tách
+### 5.2. Trust boundaries to separate
 
-Một thiết kế tham khảo có thể chia thành các miền sau:
+A reference design may divide into the following domains:
 
 ```text
-Miền vận hành PAM
-  | tạo bản sao nhất quán, truyền qua kênh được kiểm soát
+PAM operational domain
+  | creates consistent copy, transfers over controlled channel
   v
-Miền ghi backup
-  | chỉ tạo dữ liệu mới trong phạm vi được cấp
+Backup write domain
+  | creates only new data within granted scope
   v
-Kho lưu giữ bất biến
-  | đọc có phê duyệt để phục hồi
+Immutable retention repository
+  | read with approval for recovery
   v
-Miền phục hồi cô lập
+Isolated recovery domain
 
-Miền khóa phục hồi và danh tính khẩn cấp
-  -> có cơ chế truy cập riêng, được kiểm thử
-  -> không phụ thuộc duy nhất vào PAM đang bị sự cố
+Recovery key and emergency identity domain
+  -> has a separate, tested access mechanism
+  -> does not depend solely on the failing PAM instance
 
-Miền log giám sát độc lập
-  <- nhận sự kiện từ PAM, backup, lưu trữ và quản lý khóa
+Independent monitoring log domain
+  <- receives events from PAM, backup, storage, and key management
 ```
 
-Mục tiêu là giảm khả năng một danh tính bị lộ điều khiển đồng thời nguồn, bản sao, khóa và bằng chứng. Không phải hệ thống nào cũng cần tách thành từng tài khoản vật lý riêng, nhưng phải chứng minh được ranh giới quyền tương đương với mô hình đe dọa.
+The goal is to reduce the chance that one compromised identity simultaneously controls source, copies, keys, and evidence. Not every system needs separate physical accounts for each role, but effective permission boundaries must match the threat model.
 
-Một phụ thuộc vòng nguy hiểm là: cần PAM để lấy credential restore PAM; cần credential đó để mở backup PAM; trong khi PAM đã ngừng hoạt động. Cơ chế truy cập khẩn cấp phải phá được vòng này mà vẫn có kiểm soát và ghi nhận.
+A dangerous circular dependency is: needing PAM to fetch PAM restore credentials; needing those credentials to open the PAM backup; while PAM is down. Emergency access must break this loop while maintaining control and logging.
 
-## 6. Xác định đúng tập dữ liệu cần bảo vệ
+## 6. Identifying the right dataset to protect
 
-Không nên coi “export database thành công” là đã có backup đầy đủ cho PAM.
+Do not treat "database export succeeded" as having a complete PAM backup.
 
-| Nhóm dữ liệu | Vai trò trong khôi phục | Điểm cần chú ý |
+| Data group | Role in recovery | Points to note |
 |---|---|---|
-| Dữ liệu vault đã mã hóa | Khôi phục đối tượng tài khoản và credential do PAM quản lý | Phải có khả năng giải mã đúng định dạng và phiên bản |
-| Chính sách và phân quyền | Dựng lại luồng cấp quyền, JIT/JEA, phê duyệt | Policy cũ có thể cấp lại quyền đã bị thu hồi |
-| Cấu hình tích hợp | Kết nối directory, target, ticketing, giám sát | Không bật ngay kết nối ra production khi mới restore |
-| Catalog và manifest | Xác định tập file, chuỗi phụ thuộc và điểm phục hồi | Bảo vệ cùng mức cần thiết với dữ liệu backup |
-| Khóa, chứng thư và phụ thuộc mật mã | Mở được dữ liệu được mã hóa | Không phải khóa nào cũng được phép export; cần cơ chế recovery được hỗ trợ |
-| Log và bản ghi phiên | Điều tra và giữ bằng chứng | Có thể có lịch lưu giữ, dung lượng và quyền truy cập riêng |
-| Thông tin phiên bản và triển khai | Dựng môi trường tương thích | Gồm phiên bản phần mềm, sơ đồ phụ thuộc và cách phục hồi hợp lệ |
+| Encrypted vault data | Restores account and credential objects managed by PAM | Must be decryptable in the exact format and version |
+| Policies and authorizations | Rebuilds access, JIT/JEA, and approval flows | Old policies may reinstate revoked privileges |
+| Integration configurations | Connects directories, targets, ticketing, monitoring | Do not immediately enable production outbound connections on restore |
+| Catalog and manifest | Identifies file sets, dependency chains, and recovery points | Protect at a level commensurate with backup data |
+| Keys, certs, and cryptographic dependencies | Unlocks encrypted data | Not all keys are exportable; requires supported recovery mechanisms |
+| Logs and session recordings | Investigation and evidence preservation | May have separate retention schedules, capacity, and access controls |
+| Version and deployment info | Builds compatible environment | Includes software versions, dependency diagrams, and valid restore methods |
 
-“Bảo vệ khóa” không nhất thiết có nghĩa chép khóa thô vào cùng gói backup. Có hệ thống dùng HSM, KMS, cơ chế quorum hoặc khóa không thể export. Kế hoạch phải xác định đúng đường phục hồi được hỗ trợ, người được phép sử dụng và điều kiện để đường đó hoạt động khi môi trường chính bị mất.
+"Protecting keys" does not necessarily mean copying raw keys into the same backup package. Systems may use HSMs, KMS, quorum mechanisms, or non-exportable keys. The plan must specify supported recovery paths, authorized personnel, and conditions for those paths to work when the primary environment is lost.
 
-Backup nhất quán ở mức ứng dụng phải bảo toàn những quan hệ cần thiết giữa database, file, metadata và khóa. Một snapshot của từng thành phần ở các thời điểm khác nhau có thể tạo ra tập dữ liệu không dùng được, dù mọi file đều nguyên vẹn.
+Application-consistent backups must preserve required relationships across databases, files, metadata, and keys. Snapshots of individual components at different timestamps can produce an unusable dataset even if every file is intact.
 
-Nếu dùng backup tăng dần, một điểm phục hồi có thể cần bản đầy đủ nền và nhiều đoạn tăng dần. Retention của từng thành phần phải bảo đảm mọi phụ thuộc còn tồn tại khi điểm phục hồi đó còn được quảng bá là sử dụng được.
+If incremental backups are used, a recovery point may require a baseline full backup and multiple incremental segments. Component retention must ensure all dependencies survive as long as that recovery point is advertised as usable.
 
-## 7. Thiết kế quyền theo nhiệm vụ
+## 7. Designing permissions by duty
 
-Một tài khoản ghi backup không cần đồng thời có quyền xóa mọi backup, sửa retention và khôi phục vault vào một máy tùy ý.
+An account that writes backups does not need simultaneous privileges to delete all backups, alter retention, and restore the vault onto an arbitrary host.
 
-| Vai trò | Quyền cần có theo thiết kế | Quyền nên tách khỏi vai trò |
+| Role | Required permissions by design | Permissions to separate from the role |
 |---|---|---|
-| Danh tính thu thập backup | Đọc hoặc export nguồn qua cơ chế được hỗ trợ | Quản trị toàn bộ PAM, sửa policy cấp quyền nếu không cần |
-| Danh tính ghi backup | Tạo bản sao và metadata trong phạm vi xác định | Xóa phiên bản, bỏ retention, thay policy toàn kho |
-| Quản trị lưu giữ | Thiết lập retention cho dữ liệu phù hợp | Tự đọc hoặc restore toàn bộ credential nếu không cần |
-| Người vận hành restore | Đọc đúng tập phục hồi theo thời gian được duyệt | Xóa backup, thay khóa gốc hoặc tự phê duyệt yêu cầu |
-| Người quản lý khóa | Thực hiện thao tác khóa được phân công | Tự tải đầy đủ backup và dựng môi trường đọc bí mật |
-| Người kiểm tra | Đọc cấu hình, sự kiện và kết quả thử nghiệm | Thay dữ liệu, gỡ hold hoặc cấp quyền restore |
+| Backup collection identity | Read or export source via supported mechanism | Full PAM admin, editing access policies if unneeded |
+| Backup writer identity | Create backups and metadata in defined scope | Deleting versions, dropping retention, changing store-wide policies |
+| Retention administrator | Configure retention for appropriate data | Reading or restoring all credentials if unneeded |
+| Restore operator | Read exact approved recovery set within approved window | Deleting backups, changing root keys, or self-approving requests |
+| Key manager | Perform assigned key operations | Downloading full backups and building secret-reading environments |
+| Auditor / verifier | Read configs, events, and test results | Altering data, removing holds, or granting restore privileges |
 
-Bảng trên là mô hình phân tách trách nhiệm. Việc một nền tảng có hỗ trợ đúng từng quyền hay không phải được kiểm tra. Nếu thao tác backup bắt buộc dùng quyền rộng, cần ghi nhận ngoại lệ, giới hạn mạng, thời gian sử dụng, cách cấp credential và giám sát bổ sung.
+The table above is a separation-of-duties model. Whether a platform supports each granular permission must be verified. If backup operations require broad rights, document the exception, restrict network paths, bound usage duration, control credential issuance, and add monitoring.
 
-Quyền restore cần được xem là quyền truy cập đặc biệt. Người có thể đưa vault về một môi trường họ kiểm soát có thể tiếp cận các bí mật lịch sử hoặc hiện tại, tùy khả năng giải mã và trạng thái dữ liệu.
+Restore permissions must be treated as privileged access. Anyone able to bring a vault into an environment they control may gain access to historical or current secrets, depending on decryptability and data state.
 
-Có thể cấp quyền restore theo JIT, giới hạn vào một tập backup và một cửa sổ thời gian. Phê duyệt hai người giúp giảm nguy cơ tự thực hiện một thao tác nhạy cảm, nhưng chỉ có tác dụng khi một người không thể tự sửa cả luồng phê duyệt và log.
+Restore permissions can be granted via JIT, scoped to a specific backup set and time window. Two-person approval reduces the risk of unilateral execution of a sensitive action, but works only when one person cannot alter both the approval workflow and logs.
 
-Danh tính khẩn cấp phục vụ phục hồi cần được bảo vệ riêng, có cách xác thực khả dụng khi directory chính hoặc PAM ngừng hoạt động. Không đặt credential khẩn cấp trong runbook dạng rõ và không để mọi kiểm soát truy cập chỉ phụ thuộc vào hệ thống đang cần cứu.
+Emergency recovery identities must be separately protected with authentication usable when the primary directory or PAM is down. Never place emergency credentials in plaintext inside runbooks and never allow all access controls to depend solely on the system being rescued.
 
-## 8. Retention, RPO và RTO
+## 8. Retention, RPO, and RTO
 
-### 8.1. Chọn thời gian lưu giữ từ rủi ro phục hồi
+### 8.1. Choosing retention from recovery risk
 
-Retention quá ngắn có thể khiến mọi bản sao trước thời điểm xâm nhập đã hết hạn khi sự cố được phát hiện. Retention rất dài làm tăng dung lượng, chi phí và thời gian giữ dữ liệu nhạy cảm.
+Too short a retention can cause all backups predating an intrusion to expire before detection. Very long retention increases storage, cost, and exposure duration of sensitive data.
 
-Cần cân nhắc:
+Consider:
 
-- Khoảng thời gian có thể chưa phát hiện xâm nhập hoặc lỗi dữ liệu.
-- Thời gian điều tra và xác định điểm phục hồi thích hợp.
-- Số thế hệ backup và phụ thuộc của từng thế hệ.
-- Yêu cầu giữ bằng chứng và chính sách dữ liệu.
-- Khả năng giữ khóa giải mã và phần mềm tương thích trong toàn bộ thời hạn.
-- Dung lượng phát sinh từ database, bản ghi phiên và log.
+- Potential dwell time before an intrusion or data corruption is detected.
+- Time needed to investigate and choose an appropriate recovery point.
+- Number of backup generations and dependencies per generation.
+- Evidence retention requirements and data policies.
+- Ability to maintain decryption keys and compatible software over the entire period.
+- Storage growth from databases, session recordings, and logs.
 
-Ví dụ giả định: đội vận hành muốn có lịch sử tối thiểu đủ cho 35 ngày phát hiện chậm, 5 ngày lựa chọn điểm phục hồi và 10 ngày dự phòng. Họ có thể dùng 50 ngày làm một đầu vào lập kế hoạch, rồi kiểm tra cùng các yêu cầu khác.
+Hypothetical example: operations want enough history for 35 days of delayed detection, 5 days for recovery-point selection, and 10 days of buffer. They might use 50 days as a planning input and validate it against other requirements.
 
-Đây không phải công thức đảm bảo an toàn. Nếu nguồn đã bị sửa từ trước khoảng lịch sử được giữ lại, không có chính sách retention nào tự tạo ra một bản sạch. Tần suất backup và cách lựa chọn thế hệ cũng quyết định có những điểm phục hồi nào trong khoảng đó.
+This is not a formula guaranteeing safety. If the source was tampered with prior to the retained history, no retention policy can conjure a clean copy. Backup frequency and generation selection also determine which recovery points exist within that window.
 
-### 8.2. RPO phải phản ánh điểm phục hồi thực sự dùng được
+### 8.2. RPO must reflect actually usable recovery points
 
-Recovery Point Objective — RPO là mức mất dữ liệu theo thời gian mà nghiệp vụ chấp nhận theo định nghĩa đã thống nhất.
+Recovery Point Objective (RPO) is the time-based data loss accepted by the business under agreed definitions.
 
-Nếu job chạy mỗi 15 phút nhưng bản hợp lệ gần nhất đã cách sự cố 2 giờ, không thể báo RPO thực tế là 15 phút. Bản hợp lệ phải đủ dữ liệu, đủ phụ thuộc, đã được lưu giữ đúng cách và có thể phục hồi.
+If jobs run every 15 minutes but the latest valid backup is already 2 hours before the incident, actual RPO cannot be reported as 15 minutes. A valid backup must have complete data, complete dependencies, proper retention, and proven recoverability.
 
-Trong sự cố có xâm nhập, bản mới nhất có thể không phải bản nên sử dụng. Điểm phục hồi được chọn có thể cũ hơn, làm tăng lượng thay đổi phải đối soát sau restore. Tổ chức cần theo dõi cả độ mới của backup và mức mất dữ liệu theo điểm phục hồi an toàn đã chọn.
+In an intrusion incident, the newest backup may not be the right one to use. The chosen recovery point may be older, increasing the volume of changes requiring post-restore reconciliation. Organizations should track both backup freshness and data loss measured from the chosen safe recovery point.
 
-### 8.3. RTO phải tính cả việc đưa PAM trở lại trạng thái an toàn
+### 8.3. RTO must include returning PAM to a safe state
 
-Recovery Time Objective — RTO là mục tiêu thời gian khôi phục dịch vụ theo phạm vi và mốc bắt đầu đã thống nhất.
+Recovery Time Objective (RTO) is the target duration to restore service under an agreed scope and start time.
 
-Thời gian tải backup không phải toàn bộ RTO. Quá trình còn có thể bao gồm:
+Backup download time is not the entire RTO. The process may also include:
 
-1. Phê duyệt và mở quyền khẩn cấp.
-2. Dựng môi trường sạch.
-3. Khôi phục phụ thuộc khóa và dịch vụ.
-4. Tải, kiểm tra và giải mã bản sao.
-5. Khôi phục ứng dụng.
-6. Đối soát quyền, credential và trạng thái đã thay đổi.
-7. Kiểm thử truy cập có kiểm soát và chuyển dịch vụ.
+1. Approval and enabling emergency access.
+2. Standing up a clean environment.
+3. Restoring key and service dependencies.
+4. Downloading, verifying, and decrypting the backup.
+5. Restoring the application.
+6. Reconciling permissions, credentials, and changed state.
+7. Testing controlled access and cutting over service.
 
-Một phép thử restore mất 90 phút trong môi trường đã dựng sẵn không chứng minh RTO 90 phút khi sự cố thật còn phải phục hồi danh tính, mạng và khóa.
+A 90-minute restore test in a pre-built environment does not prove a 90-minute RTO when a real incident also requires restoring identities, networking, and keys.
 
-## 9. Khóa mã hóa là một phần của kế hoạch phục hồi
+## 9. Encryption keys are part of the recovery plan
 
-Bất biến dữ liệu và khả dụng khóa là hai việc riêng.
+Data immutability and key availability are two separate matters.
 
-Trong mô hình mã hóa theo lớp, dữ liệu có thể được mã hóa bằng khóa dữ liệu; khóa dữ liệu lại được bảo vệ bởi khóa bao bọc. Muốn giải mã cần đủ thành phần và đúng quyền sử dụng. Giữ file backup nhưng mất khóa bao bọc hoặc mất cơ chế mở khóa vẫn có thể khiến bản sao vô dụng.
+In a layered encryption model, data may be encrypted with a data key, which is protected by a wrapping key. Decryption requires all components and proper usage permissions. Keeping backup files while losing the wrapping key or unsealing mechanism can still render copies useless.
 
-Những tình huống cần thử gồm:
+Scenarios to test include:
 
-- Khóa cũ còn cần để đọc các backup trước lần đổi khóa.
-- Tài khoản dịch vụ backup bị thu hồi nhưng người phục hồi vẫn mở được tập được duyệt.
-- KMS hoặc HSM chính không khả dụng.
-- Quyền sử dụng khóa bị sửa ngoài dự kiến.
-- Cơ chế recovery cần nhiều người nhưng một người được chỉ định không có mặt.
-- Chứng thư hoặc vật liệu phụ trợ cần thiết không còn hợp lệ cho quy trình đang dùng.
+- Old keys remain needed to read backups prior to key rotation.
+- Backup service account is revoked yet recovery operators can still open approved sets.
+- Primary KMS or HSM is unavailable.
+- Key usage permissions are unexpectedly altered.
+- Recovery mechanism requires multiple people and one designated person is unavailable.
+- Required certificates or auxiliary material are no longer valid for the current procedure.
 
-Không mặc định việc đổi khóa hiện tại làm mọi backup cũ đọc được bằng khóa mới. Điều đó phụ thuộc cách dữ liệu và khóa được mã hóa, bao bọc lại hoặc migrate.
+Do not assume rotating the current key makes all older backups readable with the new key. That depends on how data and keys are encrypted, re-wrapped, or migrated.
 
-Cũng không mặc định việc dữ liệu còn retention sẽ ngăn được thao tác hủy khóa. Quyền hủy, vô hiệu hóa và thay policy khóa phải được kiểm soát, cảnh báo và thử riêng.
+Also do not assume data under retention prevents key destruction. Permissions to destroy, disable, or alter key policies must be controlled, alerted on, and tested separately.
 
-Quy trình kết thúc vòng đời cần xét đồng thời thời hạn giữ dữ liệu và thời hạn cần giữ khóa. Không hủy khóa đang cần cho bản sao phải lưu giữ; không giữ khả năng giải mã vô hạn nếu chính sách dữ liệu yêu cầu kết thúc có kiểm soát.
+End-of-life workflows must evaluate data retention and key retention together. Do not destroy keys needed for backups still under required retention; do not preserve decryption capability indefinitely if data policy mandates controlled disposal.
 
-## 10. Luồng tạo backup bất biến tham khảo
+## 10. Reference immutable backup flow
 
-Luồng dưới đây mô tả các cổng kiểm soát, không phải lệnh dùng cho một sản phẩm cụ thể.
+The flow below describes control gates, not commands for a specific product.
 
-### Bước 1: Tạo tập backup nhất quán
+### Step 1: Create a consistent backup set
 
-Dùng cơ chế backup hoặc export được hệ thống hỗ trợ. Ghi nhận điểm dữ liệu, phiên bản ứng dụng và những phụ thuộc cần cho phục hồi.
+Use a system-supported backup or export mechanism. Record data timestamp, application version, and recovery dependencies.
 
-Không lấy việc tiến trình kết thúc với mã thành công làm bằng chứng duy nhất. Cần xác nhận tập đầu ra tồn tại, không rỗng và đủ thành phần được kỳ vọng.
+Do not treat process exit code zero as sole proof. Confirm output exists, is non-empty, and includes all expected components.
 
-### Bước 2: Mã hóa và ghi sang miền lưu giữ
+### Step 2: Encrypt and write to the retention domain
 
-Truyền dữ liệu qua kênh được bảo vệ. Danh tính ghi chỉ có quyền cần thiết cho đường ghi và thao tác xác minh mà nền tảng yêu cầu.
+Transfer data over a protected channel. The writer identity holds only permissions needed for writing and platform-required verification.
 
-Không đặt khóa hoặc mật khẩu giải mã ở dạng rõ cạnh dữ liệu mã hóa. Nếu có vật liệu recovery đi kèm, nó phải được bảo vệ theo đúng mô hình khóa đã thiết kế.
+Never place decryption keys or passphrases in plaintext alongside encrypted data. If accompanying recovery material exists, protect it under the designed key model.
 
-### Bước 3: Chốt retention và xác nhận hiệu lực
+### Step 3: Lock retention and verify effectiveness
 
-Xác minh bằng trạng thái thực tế của tập dữ liệu hoặc phiên bản lưu trữ:
+Verify using the actual state of the stored dataset or version:
 
-- Retention nào đã được áp dụng?
-- Thời điểm bắt đầu và kết thúc là gì?
-- Chế độ bảo vệ nào đang có hiệu lực?
-- Ai có thể thực hiện ngoại lệ, nếu có?
-- Mọi thành phần của điểm phục hồi có cùng mức bảo vệ cần thiết chưa?
+- Which retention was applied?
+- What are the start and end timestamps?
+- Which protection mode is active?
+- Who, if anyone, can exercise exceptions?
+- Do all components of the recovery point have the required protection level?
 
-Cấu hình mặc định của kho chỉ là một đầu vào. Bằng chứng hoàn thành phải liên hệ được với bản sao cụ thể vừa tạo.
+Default store settings are only an input. Completion evidence must tie to the specific copy just created.
 
-### Bước 4: Bảo vệ manifest và catalog
+### Step 4: Protect the manifest and catalog
 
-Manifest có thể ghi mã tập backup, điểm dữ liệu, danh sách thành phần, kích thước, checksum và tham chiếu khóa. Nó không nên chứa credential rõ.
+The manifest may record backup set ID, data timestamp, component list, sizes, checksums, and key references. It must not contain plaintext credentials.
 
-Checksum giúp phát hiện thay đổi khi so với một giá trị tham chiếu đáng tin. Nếu kẻ tấn công sửa được cả file và manifest, việc so hai giá trị do cùng kẻ đó kiểm soát không chứng minh được nguồn gốc. Chữ ký, lưu giữ độc lập và kiểm soát quyền ghi có thể giúp tăng độ tin cậy.
+Checksums detect modification when compared against a trusted reference value. If an attacker can alter both the file and the manifest, comparing two values controlled by that attacker does not prove provenance. Signatures, independent storage, and write-access controls increase assurance.
 
-### Bước 5: Đưa sự kiện ra miền giám sát độc lập
+### Step 5: Emit events to an independent monitoring domain
 
-Ghi nhận kết quả job, trạng thái retention, các lỗi và độ mới của điểm phục hồi. Cảnh báo khi không có backup hợp lệ trong cửa sổ mong đợi.
+Log job outcomes, retention status, errors, and recovery-point freshness. Alert when no valid backup exists within the expected window.
 
-Không để tài khoản vận hành backup tự xóa được toàn bộ log chứng minh backup đã bị vô hiệu hóa.
+Do not let backup operational accounts delete the logs that would prove backups were disabled.
 
-### Bước 6: Định kỳ thử khả năng sử dụng
+### Step 6: Periodically test usability
 
-Thử đọc và phục hồi trong môi trường cô lập theo kế hoạch. Thử nghiệm phải bao gồm dữ liệu, khóa, quyền, thời gian và các bước vận hành cần thiết; chỉ kiểm tra checksum là chưa đủ.
+Test reading and restoring in an isolated environment as scheduled. Testing must cover data, keys, permissions, timing, and operational steps; verifying checksums alone is insufficient.
 
-## 11. Ví dụ yêu cầu kiểm soát dưới dạng dữ liệu
+## 11. Example control requirements expressed as data
 
-Ví dụ sau dùng để diễn đạt ý định thiết kế. Đây không phải cấu hình có thể đưa trực tiếp vào một nền tảng backup hay PAM.
+The example below illustrates design intent. It is not a configuration to load directly into a backup or PAM platform.
 
 ```yaml
 backup_design_example:
@@ -318,251 +318,251 @@ backup_design_example:
     record_restore_test_result: true
 ```
 
-Các giá trị 15 phút và 60 ngày chỉ là giả định của ví dụ. Chúng cần được thay bằng yêu cầu nghiệp vụ, khả năng hệ thống và kết quả đo.
+The values 15 minutes and 60 days are purely illustrative assumptions. Replace them with business requirements, system capabilities, and measured results.
 
-Một bản thiết kế không được coi là hoàn thành chỉ vì YAML thể hiện `denied`. Phải ánh xạ từng yêu cầu sang cơ chế thực thi của nền tảng, kiểm tra quyền hiệu lực và lưu kết quả thử.
+A design is not complete just because YAML says `denied`. Map every requirement to platform enforcement mechanisms, inspect effective permissions, and retain test results.
 
-## 12. Khôi phục PAM mà không đưa trạng thái nguy hiểm trở lại
+## 12. Recovering PAM without reintroducing dangerous state
 
-### 12.1. Chọn điểm phục hồi bằng nhiều nguồn bằng chứng
+### 12.1. Select a recovery point using multiple evidence sources
 
-Một bản sao tạo trước lúc phát hiện ransomware có thể đã chứa cửa hậu hoặc policy độc hại. Thời điểm phát hiện không nhất thiết là thời điểm xâm nhập.
+A backup created before ransomware detection may already contain backdoors or malicious policies. Detection time is not necessarily intrusion time.
 
-Việc lựa chọn cần kết hợp log độc lập, lịch sử thay đổi, kết quả điều tra và hiểu biết về tài sản bị ảnh hưởng. Bất biến giúp giữ lại những điểm dữ liệu để lựa chọn; nó không tự quyết định điểm nào sạch.
+Selection must combine independent logs, change history, forensic findings, and understanding of affected assets. Immutability preserves candidate data points; it does not decide which point is clean.
 
-### 12.2. Khôi phục vào vùng cô lập trước
+### 12.2. Restore into an isolated zone first
 
-Môi trường phục hồi ban đầu nên hạn chế kết nối ra các hệ thống thật. Đặc biệt cần kiểm soát:
+The initial recovery environment should restrict outbound connections to live systems. In particular, control:
 
-- Connector đến target production.
-- Job luân chuyển mật khẩu tự động.
-- Đồng bộ directory và cấp quyền.
-- Gửi thông báo hoặc cập nhật ticket.
-- Kết nối đến kho log và tích hợp có khả năng ghi dữ liệu.
+- Connectors to production targets.
+- Automated password rotation jobs.
+- Directory sync and privilege provisioning.
+- Sending notifications or updating tickets.
+- Connections to log stores and integrations capable of writing data.
 
-Nếu một bản PAM cũ tự chạy job rotation vào production ngay sau khi bật lên, nó có thể gây gián đoạn hoặc ghi đè trạng thái mà đội ứng cứu đang kiểm soát.
+If an old PAM copy immediately runs rotation jobs against production on startup, it can disrupt operations or overwrite state controlled by incident responders.
 
-Cô lập không có nghĩa môi trường không bao giờ được dùng phụ thuộc bên ngoài. Các kết nối cần thiết cho giải mã, kiểm thử hoặc lấy bản sao phải được cho phép có chủ đích và theo dõi, thay vì mở toàn bộ mạng.
+Isolation does not mean the environment can never reach external dependencies. Connections required for decryption, testing, or retrieving backups must be intentionally permitted and monitored rather than opening the whole network.
 
-### 12.3. Đối soát credential sau restore
+### 12.3. Reconcile credentials after restore
 
-Giả sử:
+Suppose:
 
 ```text
-Ngày D, 00:00: backup ghi credential phiên bản P1
-Ngày D, 09:00: PAM luân chuyển target sang P2
-Ngày D, 12:00: xảy ra sự cố
-Sau đó: restore backup lúc 00:00
+Day D, 00:00: backup records credential version P1
+Day D, 09:00: PAM rotates target to P2
+Day D, 12:00: incident occurs
+Later: restore 00:00 backup
 ```
 
-Vault được restore có thể biết P1, còn target đang chấp nhận P2. Dùng lại P1 có thể thất bại và gây khóa tài khoản. Nếu P1 từng bị lộ, việc khôi phục bản sao cũng không khiến P1 trở nên đáng tin.
+The restored vault may know P1, while the target accepts P2. Reusing P1 can fail and cause account lockouts. If P1 was previously exposed, restoring the backup does not make P1 trustworthy.
 
-Cần một quy trình đối soát cho từng nhóm tài khoản:
+A reconciliation workflow is needed per account group:
 
-1. Xác định trạng thái hiện tại của target qua đường truy cập được phê duyệt.
-2. Kiểm tra mối liên hệ giữa credential trong vault và target theo cách an toàn.
-3. Khôi phục quyền quản lý hoặc thực hiện đổi credential theo runbook.
-4. Cập nhật những ứng dụng phụ thuộc bằng luồng được hỗ trợ.
-5. Xác nhận truy cập và công việc dịch vụ hoạt động.
-6. Ghi bằng chứng, xử lý giá trị từng bị nghi lộ và kết thúc quyền khẩn cấp.
+1. Determine current target state via an approved access path.
+2. Safely verify the relationship between vault credentials and targets.
+3. Restore management control or perform credential change per runbook.
+4. Update dependent applications through supported flows.
+5. Confirm access and service tasks function.
+6. Record evidence, handle suspected exposed values, and terminate emergency rights.
 
-Không tự đặt lại credential target về giá trị có trong backup chỉ để làm cho hai bên khớp nhau. Cách đó có thể tái sử dụng bí mật cũ, làm mất dấu điều tra hoặc phá các dịch vụ đang sử dụng credential mới.
+Do not reset target credentials back to backup values just to make both sides match. That can reuse old secrets, erase forensic trails, or break services already using new credentials.
 
-### 12.4. Đối soát quyền và trạng thái thu hồi
+### 12.4. Reconcile permissions and revocation status
 
-PAM được phục hồi có thể đưa trở lại:
+Restored PAM may reintroduce:
 
-- Người dùng đã nghỉ việc.
-- Quyền quản trị thường trực đã bị loại bỏ.
-- Mapping nhóm đã thay đổi.
-- Token, chứng thư hoặc khóa SSH đã bị thu hồi.
-- Ngoại lệ truy cập và cấu hình MFA cũ.
-- Lịch hoặc trạng thái lease đã hết hạn.
+- Departed users.
+- Permanent admin rights that had been removed.
+- Changed group mappings.
+- Revoked tokens, certificates, or SSH keys.
+- Access exceptions and old MFA settings.
+- Expired lease schedules or states.
 
-Trước khi cho phép truy cập lại, phải đối chiếu với nguồn hiện hành đã được xác nhận: danh tính, phê duyệt quyền, danh sách thu hồi và quyết định ứng cứu.
+Before re-enabling access, reconcile against confirmed current authoritative sources: identities, access approvals, revocation lists, and incident-response decisions.
 
-Nguồn đối soát này cũng phải có phương án khả dụng trong sự cố. Nếu toàn bộ lịch sử thu hồi chỉ nằm trong chính bản database cũ, đội phục hồi có thể không biết những thay đổi nào cần áp lại.
+This reconciliation source must also have an availability plan during an incident. If the entire revocation history exists only inside the old database, the recovery team may not know which changes must be reapplied.
 
-### 12.5. Chuyển dịch vụ có kiểm soát
+### 12.5. Controlled service cutover
 
-Chỉ kết nối lại production sau khi đạt các cổng đã đặt: môi trường sạch, dữ liệu đọc được, quyền đã đối soát, credential quan trọng đã xử lý và log hoạt động.
+Reconnect production only after defined gates pass: clean environment, readable data, reconciled permissions, handled critical credentials, and active logging.
 
-Tránh để hai phiên bản PAM cùng điều khiển một target nếu hệ thống không hỗ trợ mô hình đó. Cần xác định phiên bản có thẩm quyền và chặn các job của bản còn lại trước khi chuyển.
+Avoid having two PAM instances manage the same target simultaneously unless the system explicitly supports it. Designate the authoritative instance and block jobs on the other before cutover.
 
-Bản backup nguyên gốc nên được giữ nguyên trong thời hạn lưu giữ. Các điều chỉnh phục hồi được thực hiện trên bản làm việc, có nhật ký và có thể truy vết về điểm phục hồi đã chọn.
+Original backup copies should remain unaltered through their retention period. Recovery adjustments are applied on the working copy, logged, and traceable to the selected recovery point.
 
-## 13. Kiểm thử tính bất biến và khả năng phục hồi
+## 13. Testing immutability and recoverability
 
-Thử nghiệm nên thực hiện trên tập dữ liệu giả, trong phạm vi được duyệt. Không thử xóa hoặc hủy khóa của backup production để chứng minh một giả định.
+Testing should run on synthetic datasets within an approved scope. Never attempt to delete backups or destroy keys of production data to prove an assumption.
 
-| Phép thử | Kết quả cần quan sát | Bằng chứng cần giữ |
+| Test | Observed outcome needed | Evidence to keep |
 |---|---|---|
-| Danh tính ghi thử xóa một phiên bản đang được bảo vệ | Bị từ chối đúng phạm vi thiết kế | Danh tính, tài nguyên thử, thời điểm, phản hồi và sự kiện audit |
-| Vai trò quản trị thử rút ngắn retention đang có hiệu lực | Bị chặn hoặc chỉ đi qua ngoại lệ đã được mô hình hóa | Quyền hiệu lực, chế độ khóa và kết quả thao tác |
-| Thay default retention cho bản sao tương lai trên môi trường thử | Không làm mất bảo vệ của bản sao đã khóa nếu nền tảng cam kết như vậy | Trạng thái trước và sau của chính phiên bản thử |
-| Mất môi trường PAM chính | Vẫn lấy được quyền phục hồi qua đường khẩn cấp hợp lệ | Các bước thực hiện, người tham gia và thời gian |
-| Mất đường truy cập khóa chính | Cơ chế recovery khóa hoạt động trong phạm vi thiết kế | Kết quả mở dữ liệu thử và những phụ thuộc đã dùng |
-| Khôi phục một điểm tăng dần | Có đủ bản nền và chuỗi phụ thuộc | Danh sách thành phần, kết quả ghép và kiểm tra ứng dụng |
-| Khôi phục credential cũ trong môi trường thử | Phát hiện chênh lệch và xử lý theo runbook | Trạng thái giả lập, quyết định đối soát và kết quả |
-| Job backup bị dừng | Có cảnh báo vì độ mới vượt ngưỡng | Thời điểm job dừng, cảnh báo và thời gian phản hồi |
+| Writer identity attempts to delete a protected version | Denied within designed scope | Identity, test resource, timestamp, response, and audit event |
+| Admin role attempts to shorten active retention | Blocked or allowed only via modeled exception | Effective permissions, lock mode, and operation outcome |
+| Change default retention for future copies in test env | Does not remove protection on already-locked copies if platform guarantees it | Before and after state of the specific test version |
+| Primary PAM environment lost | Recovery privileges still obtained via valid emergency path | Steps executed, participants, and timings |
+| Primary key access path lost | Key recovery mechanism works within designed scope | Result of opening test data and dependencies used |
+| Restore an incremental point | Baseline and dependency chain present | Component list, assembly result, and application checks |
+| Restore old credential in test environment | Drift detected and handled per runbook | Simulated state, reconciliation decision, and outcome |
+| Backup job halted | Alert fires because freshness exceeds threshold | Job halt time, alert, and response time |
 
-Một thao tác xóa bị từ chối vì tài khoản không có quyền IAM chưa tự chứng minh retention đang hoạt động. Nếu muốn kiểm tra cơ chế khóa lưu trữ, thiết kế phép thử phải phân biệt được nguyên nhân từ chối, trong môi trường an toàn.
+A delete rejected because an account lacks IAM permission does not by itself prove retention locks are working. To test storage lock mechanisms, the test must distinguish the cause of denial in a safe environment.
 
-Tương tự, thử bằng danh tính ghi không chứng minh quản trị viên cấp cao hơn cũng bị chặn. Ma trận thử phải bám theo những danh tính đã đưa vào mô hình đe dọa.
+Similarly, testing with the writer identity does not prove higher-level admins are blocked. The test matrix must follow the identities included in the threat model.
 
-Không cần cố phá mọi giới hạn của nền tảng trong mỗi lần diễn tập. Cần kiểm tra các bảo đảm quan trọng, quyền hiệu lực, tài liệu nền tảng áp dụng và những thay đổi cấu hình có thể làm kết quả cũ hết giá trị.
+It is unnecessary to test breaking every platform limit in every drill. Verify critical guarantees, effective permissions, applicable platform documentation, and configuration changes that could invalidate prior results.
 
-## 14. Giám sát những gì?
+## 14. What to monitor?
 
-Đừng chỉ theo dõi “job màu xanh”. Một dashboard hữu ích cần phản ánh ít nhất bốn lớp.
+Do not watch only "green jobs". A useful dashboard should reflect at least four layers.
 
-### Độ mới và mức bao phủ
+### Freshness and coverage
 
-- Tuổi của điểm phục hồi hợp lệ gần nhất.
-- Thành phần PAM nào chưa được backup.
-- Số thế hệ phục hồi còn đủ chuỗi phụ thuộc.
-- Tình trạng copy sang miền lưu giữ độc lập.
+- Age of the most recent valid recovery point.
+- Which PAM components are not yet backed up.
+- Number of recovery generations with intact dependency chains.
+- Status of copies to independent retention domains.
 
-### Bảo vệ lưu giữ
+### Retention protection
 
-- Bản sao mới thiếu retention hoặc sai thời hạn.
-- Thay đổi policy, quyền bypass, lifecycle và hold.
-- Các yêu cầu xóa hoặc sửa dữ liệu bị từ chối.
-- Sự khác biệt giữa thời hạn dự kiến và thời hạn thực tế.
+- New backups missing retention or having wrong duration.
+- Policy, bypass permission, lifecycle, and legal hold changes.
+- Denied delete or modification requests.
+- Discrepancies between expected and actual expiration times.
 
-### Khóa và danh tính
+### Keys and identities
 
-- Thao tác vô hiệu hóa, lên lịch hủy hoặc đổi quyền dùng khóa.
-- Cấp mới quyền đọc backup hoặc restore.
-- Sử dụng danh tính khẩn cấp.
-- Lỗi xác thực làm ngừng job hoặc ngăn đường phục hồi.
+- Disabling, scheduled deletion, or key-usage policy changes.
+- Newly granted backup-read or restore permissions.
+- Emergency identity usage.
+- Authentication errors stopping jobs or blocking recovery paths.
 
-### Khả năng thực thi phục hồi
+### Recovery executability
 
-- Thời gian từ lần restore drill thành công gần nhất.
-- Tổng thời gian khôi phục so với mục tiêu RTO.
-- Số lỗi đối soát credential và quyền sau restore.
-- Các bước runbook chưa thực hiện được khi thiếu hệ thống chính.
-- Dung lượng, hạn mức và dự báo chi phí ảnh hưởng đến các lần ghi tiếp theo.
+- Time since last successful restore drill.
+- Total recovery duration versus RTO target.
+- Count of post-restore credential and permission reconciliation errors.
+- Runbook steps blocked when primary systems are unavailable.
+- Capacity, quotas, and cost forecasts impacting future writes.
 
-Việc bị từ chối xóa một object có thể là thử nghiệm hợp lệ hoặc dấu hiệu tấn công. Cần liên hệ với người thực hiện, cửa sổ thay đổi và ticket thay vì mặc định mọi sự kiện đều có cùng mức nghiêm trọng.
+A denied object deletion may be a legitimate test or an attack indicator. Correlate with actor, change window, and ticket rather than assuming all events have equal severity.
 
-Log nên chứa định danh backup và tham chiếu khóa cần thiết, nhưng không chứa mật khẩu, token giải mã hay nội dung vault rõ.
+Logs should contain backup identifiers and necessary key references, never passwords, decryption tokens, or plaintext vault contents.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-### Lỗi 1: Cùng một tài khoản quản trị tất cả
+### Mistake 1: One account administers everything
 
-Quản trị PAM, backup, lưu trữ, khóa và log cùng phụ thuộc vào một danh tính. Khi danh tính đó bị chiếm, nhiều lớp bảo vệ có thể cùng mất tác dụng.
+PAM, backup, storage, keys, and logs all depend on one identity. When that identity is compromised, multiple protection layers fail together.
 
-Cách xử lý: phân tích đường quyền hiệu lực, tách những quyền có thể kết hợp để phá phục hồi và thử kịch bản mất danh tính chính.
+Remediation: analyze effective permission paths, separate permissions that can combine to destroy recovery, and test loss of the primary identity.
 
-### Lỗi 2: Gọi replication là backup bất biến
+### Mistake 2: Calling replication an immutable backup
 
-Một bản sao đồng bộ có thể truyền rất nhanh cả thay đổi không mong muốn. Nó phục vụ một mục tiêu khác nếu không có lịch sử và lưu giữ phù hợp.
+Synchronous replication can rapidly propagate unwanted changes. It serves a different goal unless paired with proper history and retention.
 
-Cách xử lý: xác định điểm phục hồi độc lập và kiểm tra hành vi khi nguồn bị xóa, sửa hoặc mã hóa.
+Remediation: define independent recovery points and test behavior when the source is deleted, altered, or encrypted.
 
-### Lỗi 3: Giữ dữ liệu lâu nhưng làm mất khóa sớm
+### Mistake 3: Long data retention but early key loss
 
-Object vẫn tồn tại đúng retention nhưng không còn đường giải mã.
+Objects remain intact under retention yet have no remaining decryption path.
 
-Cách xử lý: quản lý vòng đời khóa cùng vòng đời tập backup, bao gồm các bản sao cũ và cơ chế recovery được hỗ trợ.
+Remediation: manage key lifecycles alongside backup-set lifecycles, including old copies and supported recovery mechanisms.
 
-### Lỗi 4: Backup có retention nhưng catalog có thể mất
+### Mistake 4: Backups have retention but the catalog can be lost
 
-Dữ liệu nằm trong kho nhưng đội phục hồi không xác định được bản nền, các đoạn tăng dần hoặc phiên bản phần mềm cần dùng.
+Data sits in storage, yet the recovery team cannot identify the baseline, incremental segments, or software version needed.
 
-Cách xử lý: đưa metadata cần thiết vào phạm vi bảo vệ và thử khôi phục khi catalog vận hành chính không còn.
+Remediation: include necessary metadata in protection scope and test recovery when the primary operational catalog is gone.
 
-### Lỗi 5: Kiểm tra hash rồi kết luận dữ liệu sạch
+### Mistake 5: Checking hashes and concluding data is clean
 
-Hash khớp chỉ cho biết quan hệ với giá trị tham chiếu đã dùng. Nó không loại bỏ cấu hình độc hại đã nằm trong nguồn.
+Matching hashes only indicate agreement with the reference value used. They do not rule out malicious configurations already present in the source.
 
-Cách xử lý: tách kiểm tra toàn vẹn khỏi đánh giá điểm phục hồi và điều tra xâm nhập.
+Remediation: separate integrity checking from recovery-point evaluation and intrusion investigation.
 
-### Lỗi 6: Mở hết connector ngay khi PAM chạy lại
+### Mistake 6: Enabling all connectors as soon as PAM boots
 
-Bản cũ tác động vào target trước khi credential, quyền và trạng thái thu hồi được đối soát.
+Old state acts on targets before credentials, permissions, and revocations are reconciled.
 
-Cách xử lý: phục hồi cô lập, bật tích hợp theo thứ tự, có cổng nghiệm thu và xác định rõ bên nào đang quản lý target.
+Remediation: restore isolated, enable integrations sequentially with acceptance gates, and clearly establish which side manages targets.
 
-### Lỗi 7: Đặt retention dài mà không dự báo dung lượng
+### Mistake 7: Setting long retention without capacity forecasting
 
-Dữ liệu đã khóa có thể chưa được phép xóa để giải phóng chỗ. Job mới thất bại dù các bản cũ vẫn còn nguyên.
+Locked data cannot yet be deleted to free space. New jobs fail even though old copies remain intact.
 
-Cách xử lý: thử với quy mô nhỏ, đo tốc độ tăng dữ liệu, quản lý hạn mức và có kế hoạch dung lượng đáp ứng thời gian giữ bắt buộc.
+Remediation: test at small scale, measure growth rates, manage quotas, and plan capacity for mandatory retention durations.
 
-### Lỗi 8: Không thử hết hạn và kết thúc vòng đời
+### Mistake 8: Never testing expiration and end-of-life
 
-Thiết kế chỉ chứng minh giữ được dữ liệu, chưa chứng minh dữ liệu được loại bỏ đúng lúc khi mọi điều kiện cho phép.
+Design proves data is retained, not that data is removed on time when all conditions allow.
 
-Cách xử lý: trên dữ liệu thử, kiểm tra hành vi sau hết hạn, quan hệ với hold và quy trình tiêu hủy có phê duyệt. Không tự động coi hết retention là bắt buộc xóa ngay nếu còn yêu cầu giữ khác.
+Remediation: on test data, verify post-expiration behavior, interaction with holds, and approved disposal workflows. Do not treat retention expiration as mandatory immediate deletion if other hold requirements apply.
 
-## 16. Bài tập tình huống
+## 16. Case study exercise
 
-### Đề bài
+### Prompt
 
-Một tổ chức có cấu hình sau:
+An organization has the following setup:
 
-- Backup PAM mỗi giờ vào một kho có versioning.
-- Tài khoản quản trị PAM đồng thời quản lý IAM của kho.
-- Mỗi tối một job gắn retention 30 ngày cho dữ liệu đã upload trong ngày.
-- Khóa giải mã nằm trong một dịch vụ khóa cùng miền quản trị.
-- Runbook và credential restore chỉ truy cập được qua PAM.
-- Lần thử gần nhất mới kiểm tra tải file và so checksum.
-- Sau restore, mọi connector mặc định tự hoạt động.
+- PAM backs up hourly to a repository with versioning.
+- The PAM admin account also manages repository IAM.
+- Every night a job applies 30-day retention to backups uploaded that day.
+- Decryption keys reside in a key service within the same administrative domain.
+- Runbooks and restore credentials are accessible only through PAM.
+- The latest test checked only file download and checksum comparison.
+- After restore, all connectors start automatically by default.
 
-Hãy xác định những điểm chưa đủ bằng chứng để gọi đây là thiết kế phục hồi chống phá hoại.
+Identify gaps lacking evidence to call this a sabotage-resistant recovery design.
 
-### Hướng phân tích
+### Analysis direction
 
-**Thứ nhất, versioning chưa chứng minh bất biến.** Cần xem phiên bản nào đã có retention thực sự và quyền nào có thể xóa chúng.
+**First, versioning does not prove immutability.** Check which versions actually have retention applied and which permissions can delete them.
 
-**Thứ hai, có khoảng trống trước job ban đêm.** Các bản sao vừa tạo có thể chưa được bảo vệ. Nếu xảy ra tấn công trước lúc gắn retention, chúng có thể bị phá.
+**Second, there is a gap before the nightly job.** Newly created backups may lack protection. If an attack strikes before retention is applied, they can be destroyed.
 
-**Thứ ba, miền quyền chưa được tách.** Người quản trị PAM có thể thay IAM của kho và có thể tác động đến khóa. Cần kiểm tra những đường phá phục hồi còn tồn tại.
+**Third, privilege domains are unseparated.** The PAM admin can modify repository IAM and potentially affect keys. Inspect remaining recovery-destruction paths.
 
-**Thứ tư, đường khẩn cấp có phụ thuộc vòng.** Khi PAM mất, đội phục hồi có thể không lấy được credential hoặc runbook để phục hồi chính PAM.
+**Fourth, the emergency path has a circular dependency.** When PAM is lost, the recovery team may be unable to reach credentials or runbooks to restore PAM itself.
 
-**Thứ năm, chưa có bằng chứng ứng dụng phục hồi được.** Tải file và checksum chưa kiểm tra giải mã, tính nhất quán, chuỗi phụ thuộc, quyền hiện hành và RTO.
+**Fifth, there is no application-level recovery evidence.** File download and checksums did not verify decryption, consistency, dependency chains, current permissions, or RTO.
 
-**Thứ sáu, connector tự bật có thể tác động lên production quá sớm.** Cần một trạng thái khởi động phục hồi được kiểm soát.
+**Sixth, auto-starting connectors may impact production prematurely.** A controlled recovery startup state is needed.
 
-### Một phương án cải thiện
+### An improvement approach
 
-1. Xác định cơ chế lưu giữ được thực thi ở lớp lưu trữ và gắn bảo vệ ngay trong đường ghi nếu nền tảng hỗ trợ.
-2. Tách quyền ghi, thay retention, sử dụng khóa và restore theo mô hình đe dọa.
-3. Bổ sung đường phục hồi khẩn cấp không cần PAM chính đang hoạt động.
-4. Bảo vệ dữ liệu, catalog và phụ thuộc mật mã cần thiết.
-5. Thử restore trong vùng cô lập, bao gồm chênh lệch credential và quyền.
-6. Đặt cảnh báo cho backup thiếu bảo vệ, khóa bị thay đổi và điểm phục hồi quá cũ.
-7. Chọn lại retention, tần suất và dung lượng theo yêu cầu nghiệp vụ đã xác nhận.
+1. Identify storage-enforced retention mechanisms and apply protection in the write path if supported by the platform.
+2. Separate write, retention-modification, key-usage, and restore permissions per the threat model.
+3. Add an emergency recovery path that does not depend on primary PAM running.
+4. Protect required data, catalogs, and cryptographic dependencies.
+5. Test restores in an isolated zone, including credential and permission drift.
+6. Set alerts for unprotected backups, key modifications, and overly stale recovery points.
+7. Re-evaluate retention, frequency, and capacity against confirmed business requirements.
 
-Không thể khẳng định con số 30 ngày là đủ hoặc thiếu chỉ từ đề bài. Cần biết thời gian phát hiện chậm, lịch sử cần giữ, yêu cầu dữ liệu và khả năng vận hành.
+One cannot assert from the prompt alone whether 30 days is sufficient or insufficient. Dwell time, required history, data rules, and operational capabilities are needed.
 
-## 17. Tự kiểm tra mức hiểu
+## 17. Self-check questions
 
-**Nếu mọi object đều được khóa, vì sao vẫn có thể không restore được?**
+**If all objects are locked, why might restore still fail?**
 
-Có thể thiếu khóa giải mã, thiếu catalog, thiếu bản nền, sai phiên bản ứng dụng, mất quyền truy cập hoặc bản sao chứa dữ liệu không nhất quán. Bất biến object không bảo đảm đầy đủ những điều kiện đó.
+Decryption keys, catalogs, baselines, compatible application versions, or access rights might be missing, or the backup might hold inconsistent data. Object immutability does not guarantee all those conditions.
 
-**Người có quyền restore có nhất thiết cần quyền sửa retention không?**
+**Does someone with restore rights necessarily need permission to edit retention?**
 
-Không. Đây là hai nhiệm vụ khác nhau. Thiết kế nên tách chúng khi nền tảng cho phép và kiểm tra quyền hiệu lực thay vì chỉ kiểm tra tên vai trò.
+No. These are two distinct duties. Design should separate them when the platform allows and audit effective permissions rather than role names alone.
 
-**Bản sao mới nhất có phải luôn là điểm phục hồi tốt nhất không?**
+**Is the latest backup always the best recovery point?**
 
-Không. Nó có thể đã chứa thay đổi độc hại hoặc lỗi nguồn. Việc lựa chọn phải dựa trên điều tra, yêu cầu mất dữ liệu và khả năng đối soát sau phục hồi.
+No. It may already contain malicious edits or source corruption. Selection must weigh investigation findings, data-loss tolerance, and post-recovery reconciliation capability.
 
-**Có nên đổi target về mật khẩu trong backup để PAM đăng nhập lại được không?**
+**Should targets be reset to passwords in the backup so PAM can log back in?**
 
-Không nên coi đó là thao tác mặc định. Cần đối soát trạng thái hiện tại và phục hồi quyền quản lý theo runbook; bí mật cũ có thể đã bị thu hồi hoặc bị lộ.
+Do not treat that as a default action. Reconcile current state and restore management access per runbook; old secrets may have been revoked or compromised.
 
-**Một lần thử xóa thất bại đã đủ chưa?**
+**Is a single failed delete test enough?**
 
-Chưa. Phải biết danh tính thử có quyền gì, lớp nào từ chối, tài nguyên nào được bảo vệ và những vai trò trong mô hình đe dọa đã được kiểm tra đến đâu.
+Not yet. One must know what permissions the test identity held, which layer denied it, which resources are protected, and which threat-model roles were tested.
 
-**Khi nào có thể nói immutable backup đang đóng góp thực sự cho khả năng phục hồi PAM?**
+**When can we say immutable backup truly contributes to PAM recoverability?**
 
-Khi có bản sao cụ thể được bảo vệ đúng thời hạn, đường quyền phá phục hồi đã được đánh giá, dữ liệu và khóa đủ dùng, đường khẩn cấp hoạt động và phép thử restore cho thấy có thể đưa PAM về trạng thái vận hành an toàn trong mục tiêu đã đặt.
+When specific copies are properly protected for their duration, recovery-destruction paths have been evaluated, data and keys are usable, emergency paths work, and restore tests show PAM can return to safe operation within set objectives.

@@ -1,96 +1,96 @@
 # Telemetry sampling
 
-Trong chương **Logging và telemetry** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, **Telemetry sampling** là việc chọn có chủ đích một phần tín hiệu quan sát (*observability signals*) để thu thập, xử lý, chuyển đi hoặc lưu lại nhằm trả lời các câu hỏi về hiệu năng, độ ổn định và sự cố với mức dữ liệu và chi phí hợp lý. Trong phạm vi module về **phân loại và tối thiểu hóa dữ liệu**, sampling cần được đặt cạnh việc kiểm kê, gắn nhãn nhạy cảm, giới hạn mục đích, masking, retention, deletion và bảo vệ log/bản sao/test data trong toàn bộ vòng đời.
+In the **Logging and telemetry** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, **Telemetry sampling** is the deliberate selection of a subset of observability signals to collect, process, transmit, or retain in order to answer questions about performance, reliability, and incidents at a reasonable data volume and cost. Within a module on **data classification and minimization**, sampling must be paired with data inventory, sensitive-data labeling, purpose limitation, masking, retention, deletion, and protection of logs, copies, and test data across the entire lifecycle.
 
-Một dịch vụ giao hàng xử lý hàng triệu HTTP requests có thể chọn giữ một tỷ lệ nhỏ distributed traces thành công, nhưng ưu tiên những request có lỗi hoặc rất chậm. Cách đó tiết kiệm collector load, network egress và storage. Tuy nhiên, nếu ứng dụng đã gắn số điện thoại, địa chỉ giao hàng, raw request body hoặc access token vào span/log trước khi quyết định loại trace, dữ liệu nhạy cảm **đã có thể đi vào bộ nhớ, queue hoặc hệ thống khác**. **Sampling không phải masking, anonymization hay authorization** và không hợp thức hóa việc thu thập sai mục đích.
+A delivery service handling millions of HTTP requests may choose to keep a small percentage of successful distributed traces while prioritizing requests that fail or are very slow. That saves collector load, network egress, and storage. However, if the application has already attached phone numbers, delivery addresses, raw request bodies, or access tokens to spans/logs before deciding to drop a trace, sensitive data **may already have entered memory, queues, or other systems**. **Sampling is not masking, anonymization, or authorization**, and it does not legitimize out-of-purpose collection.
 
-Những con số, giới hạn và tên cấu hình trong bài là ví dụ phục vụ học tập, không phải mặc định an toàn cho mọi hệ thống. Data owner, Security/Privacy và các đội phụ trách observability phải xác định nghĩa vụ, mục đích, retention và nơi nhận phù hợp với bối cảnh thật.
+The numbers, limits, and configuration names in this lesson are illustrative examples for learning, not safe defaults for every system. Data owners, Security/Privacy, and observability teams must determine the obligations, purposes, retention periods, and recipients appropriate to the real context.
 
-> **Nguyên tắc:** **Không tạo telemetry chứa dữ liệu thừa → dùng field allowlist/sanitization sớm → chỉ lấy mẫu những signals được phép lấy mẫu → kiểm soát đường truyền, nơi nhận, truy cập, retention và xóa.** Đối với sự kiện audit/an ninh mà chính sách yêu cầu ghi đầy đủ, cần một cơ chế đáng tin cậy riêng, không loại ngẫu nhiên như traces chẩn đoán.
+> **Principle:** **Do not generate telemetry containing excess data → apply early field allowlists/sanitization → sample only eligible signals → control transport, recipients, access, retention, and deletion.** For security/audit events that policy requires to be recorded in full, a separate reliable mechanism is needed rather than dropping randomly like diagnostic traces.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt logs, metrics, traces, profiles, business events, audit events và session telemetry.
-2. So sánh **filtering, redaction, aggregation, sampling, rate limiting, retention và deletion**.
-3. Thiết kế **head sampling, tail sampling, probabilistic, deterministic/hash, rate-based, adaptive, stratified và priority sampling**.
-4. Xác định **điểm lấy mẫu trước/sau exporter** và nguy cơ dữ liệu đã rời trust boundary dù trace bị drop.
-5. Hiểu **trace context/parent propagation**, sampling decisions xuyên microservices, buffer và late spans.
-6. Phân biệt **mẫu thống kê đại diện** với tập traces ưu tiên lỗi, biết cách diễn giải sampling rate và bias.
-7. Thiết kế telemetry schema theo **purpose, C/I/A, label, tenant, field-level restrictions và obligations**.
-8. Tách security audit bắt buộc khỏi debug/observability sampling.
-9. Cấu hình minh họa bằng **YAML, Java/Spring Boot, SQL, JSON, pseudocode và Mermaid**.
-10. Hạn chế **high-cardinality labels, raw URL, headers, PII, credentials, tracing baggage và log bodies**.
-11. Quản lý buffer, exporter, telemetry vendor, logs, backup, test, TTL, deletion và incident mode.
-12. Kiểm thử sampling correctness, pipeline coverage, privacy regressions và hiệu quả vận hành.
+1. Distinguish logs, metrics, traces, profiles, business events, audit events, and session telemetry.
+2. Compare **filtering, redaction, aggregation, sampling, rate limiting, retention, and deletion**.
+3. Design **head sampling, tail sampling, probabilistic, deterministic/hash, rate-based, adaptive, stratified, and priority sampling**.
+4. Identify **sampling points before/after the exporter** and the risk that data has already crossed a trust boundary even when a trace is dropped.
+5. Understand **trace context/parent propagation**, sampling decisions across microservices, buffers, and late spans.
+6. Distinguish a **statistically representative sample** from error-prioritized trace sets, and know how to interpret sampling rates and bias.
+7. Design telemetry schemas according to **purpose, C/I/A, labels, tenant, field-level restrictions, and obligations**.
+8. Separate mandatory security audits from debug/observability sampling.
+9. Illustrate configurations using **YAML, Java/Spring Boot, SQL, JSON, pseudocode, and Mermaid**.
+10. Restrict **high-cardinality labels, raw URLs, headers, PII, credentials, tracing baggage, and log bodies**.
+11. Manage buffers, exporters, telemetry vendors, logs, backups, tests, TTL, deletion, and incident mode.
+12. Test sampling correctness, pipeline coverage, privacy regressions, and operational effectiveness.
 
-## 2. Bản chất telemetry và nguy cơ dữ liệu nhạy cảm
+## 2. Nature of telemetry and sensitive-data risks
 
-| Signal | Ví dụ | Bề mặt rủi ro |
+| Signal | Example | Risk surface |
 |---|---|---|
-| **Log** | Request failed, exception summary | Stack traces, SQL params, raw body và token |
-| **Distributed trace** | Spans HTTP → DB → Kafka | Headers, URL, baggage, attributes và links |
-| **Metric** | Request count, latency histogram | Labels chứa email, phone hoặc ID một người |
-| **Profile** | CPU/heap allocations | Stack/class/object strings có thể nhạy cảm |
-| **Business event** | Giao hàng thành công | Contact, time/location, tenant |
-| **Security audit** | Thay đổi quyền truy cập | Identity, resource, action, outcome cần bảo vệ |
-| **Session diagnostics** | Session replay/screenshots | Form fields, người dùng và nội dung ảnh |
-| **AI telemetry** | Prompt/tool/retrieval spans | Prompt/context, tài liệu nhạy cảm, provider recipient |
-| **Synthetic probes** | Health check/canary requests | Test headers, endpoints hoặc tokens |
+| **Log** | Request failed, exception summary | Stack traces, SQL params, raw body, and tokens |
+| **Distributed trace** | HTTP → DB → Kafka spans | Headers, URLs, baggage, attributes, and links |
+| **Metric** | Request count, latency histogram | Labels containing email, phone, or an individual's ID |
+| **Profile** | CPU/heap allocations | Stack/class/object strings that may be sensitive |
+| **Business event** | Delivery succeeded | Contact, time/location, tenant |
+| **Security audit** | Access permission change | Identity, resource, action, outcome requiring protection |
+| **Session diagnostics** | Session replay/screenshots | Form fields, users, and image content |
+| **AI telemetry** | Prompt/tool/retrieval spans | Prompts/context, sensitive documents, provider recipient |
+| **Synthetic probes** | Health check/canary requests | Test headers, endpoints, or tokens |
 
-### 2.1. Không đánh đồng mục đích các loại signal
+### 2.1. Do not conflate the purposes of different signal types
 
-Latency histogram có thể cần route template và status code, nhưng không cần full recipient_phone. Audit một thay đổi quyền có thể cần actorRef, resourceRef và decisionRef theo scope. Một business event có thể là nguồn giao dịch được giữ theo nghĩa vụ riêng. Cùng ghi vào “telemetry backend” không tạo cùng quyền lấy mẫu hoặc thời hạn giữ.
+A latency histogram may need a route template and status code, but does not need a full `recipient_phone`. An audit of a permission change may need `actorRef`, `resourceRef`, and `decisionRef` within scope. A business event may be a transaction record retained under separate obligations. Simply writing into a "telemetry backend" does not grant the same sampling rights or retention period.
 
-### 2.2. Identifier gián tiếp vẫn có thể nhạy cảm
+### 2.2. Indirect identifiers can still be sensitive
 
-Opaque orderRef, traceId, tenantId, IP address, location và correlation IDs có thể liên kết tới cá nhân. Hash hay masked values không tự là dữ liệu vô danh. Giữ classification/provenance thích hợp.
+Opaque `orderRef`, `traceId`, `tenantId`, IP addresses, locations, and correlation IDs can still link back to individuals. Hashed or masked values do not automatically become anonymous data. Maintain appropriate classification/provenance.
 
-### 2.3. Exception path thường khó kiểm soát
+### 2.3. Exception paths are often hard to control
 
-Một lỗi có thể tự đưa user input vào message, JDBC query string, HTTP query parameters hoặc APM breadcrumbs. Cần safe error categories và cố ý không log raw values; sample ít hơn không làm thông tin sai mục đích trở nên hợp lệ.
+An error can automatically pull user input into messages, JDBC query strings, HTTP query parameters, or APM breadcrumbs. Safe error categories and deliberate omission of raw values are required; sampling less does not make out-of-purpose information valid.
 
-## 3. Sampling khác gì so với các kỹ thuật tối thiểu hóa?
+## 3. How does sampling differ from other minimization techniques?
 
-| Cơ chế | Tác động | Không tự bảo đảm |
+| Mechanism | Effect | Does not automatically guarantee |
 |---|---|---|
-| Projection/allowlist | Chỉ tạo fields được duyệt | Fields còn lại không còn nhạy cảm |
-| Redaction/masking | Loại/che một phần raw content | Raw đã không vào upstream queues |
-| Filtering | Loại event/attribute theo predicate | Các kênh khác không ghi lại |
-| Sampling | Chọn một phần observations | Mẫu được giữ không chứa PII |
-| Aggregation | Tổng hợp counters/distributions | Không thể suy ngược nhóm nhỏ |
-| Rate limiting | Bảo vệ quota/throughput | Mẫu thống kê đại diện |
-| Deduplication | Giảm records trùng lặp | Giữ được mọi sự kiện hiếm |
-| Retention | Định thời hạn giữ | Không thu quá mục đích ban đầu |
-| Deletion | Xử lý bản sao hết quyền giữ | Bản đã gửi/backup tự biến mất |
-| Authorization | Quy định ai được làm gì | Giảm lượng raw được tạo tự động |
+| Projection/allowlist | Generates only approved fields | Remaining fields are no longer sensitive |
+| Redaction/masking | Removes/masks part of raw content | Raw did not already enter upstream queues |
+| Filtering | Drops events/attributes by predicate | Other channels did not record them |
+| Sampling | Selects a subset of observations | Retained samples contain no PII |
+| Aggregation | Summarizes counters/distributions | Small groups cannot be reverse-inferred |
+| Rate limiting | Protects quota/throughput | Statistically representative samples |
+| Deduplication | Reduces duplicate records | Every rare event is retained |
+| Retention | Sets retention periods | Not collecting beyond initial purpose |
+| Deletion | Disposes of copies past retention rights | Sent copies/backups vanish on their own |
+| Authorization | Governs who may do what | Automatically reducing raw data generated |
 
-### 3.1. Sampling không thay field-level protection
+### 3.1. Sampling does not replace field-level protection
 
-Một trace giữ lại trong 1% có raw phone vẫn cần bảo vệ như dữ liệu nhạy cảm. Nếu không được phép ghi phone vào telemetry thì phải **loại tại nguồn**, không chỉ giảm xác suất.
+A trace retained at 1% containing a raw phone number still requires protection as sensitive data. If telemetry is not permitted to record phone numbers, they must be **eliminated at the source**, not merely reduced in probability.
 
-### 3.2. Cơ chế kết hợp
+### 3.2. Combined mechanisms
 
-Luồng hợp lý thường là **không tạo raw body → allowlist attributes → sanitize → sample eligible diagnostics → batch/export → RBAC/ABAC → retention/deletion**. Những audit events phải đầy đủ có pipeline riêng, vẫn field-minimized và bảo vệ đầy đủ.
+A sound flow is typically **do not emit raw body → allowlist attributes → sanitize → sample eligible diagnostics → batch/export → RBAC/ABAC → retention/deletion**. Audit events that must be complete follow a dedicated pipeline that remains field-minimized and fully protected.
 
-## 4. Các câu hỏi trước khi chọn tỷ lệ sample
+## 4. Questions before choosing a sampling rate
 
-Không nên đặt tỷ lệ 10% theo cảm tính. Trước tiên định nghĩa:
+Do not pick a 10% rate by intuition. First define:
 
-- Mục đích: performance, fault diagnosis, capacity planning, security investigation hay mandatory audit?
-- Loại signal nào có thể sample? Loại nào cần đầy đủ?
-- Owner, reviewer, người nhận và nhà cung cấp xử lý là ai?
-- Những fields/labels nào cần? Những fields nào không được phép?
-- Cần tỷ lệ lỗi tổng thể hay các trace điển hình để debug?
-- Độ trễ phát hiện, acceptable loss và độ tin cậy dự kiến?
-- Phân chia theo service, route, environment, region, tenant scope?
-- Retention schedule, legal hold và dữ liệu backup áp dụng thế nào?
-- Khi sampler quá tải hoặc bị tắt, drop policy là gì?
-- Tracing SDK, collector và exporter nào có thể ghi raw vào nơi khác?
-- Cơ chế kiểm tra privacy, sampling fairness và thống kê nào được duyệt?
+- Purpose: performance, fault diagnosis, capacity planning, security investigation, or mandatory audit?
+- Which signal types may be sampled? Which require full capture?
+- Who are the owner, reviewer, recipients, and processing providers?
+- Which fields/labels are required? Which fields are prohibited?
+- Is an overall error rate needed, or representative traces for debugging?
+- Expected detection latency, acceptable loss, and confidence level?
+- Breakdown by service, route, environment, region, or tenant scope?
+- How do retention schedules, legal holds, and backup data apply?
+- When the sampler is overloaded or disabled, what is the drop policy?
+- Which tracing SDKs, collectors, and exporters might write raw data elsewhere?
+- What checks for privacy, sampling fairness, and statistics are approved?
 
-### 4.1. Ví dụ hợp đồng telemetry
+### 4.1. Example telemetry contract
 
 ~~~yaml
 telemetry_contract:
@@ -117,9 +117,9 @@ telemetry_contract:
   access_profile: operations_with_purpose
 ~~~
 
-Cấu hình trên là **policy mẫu**, không phải cú pháp chuẩn của một SDK hay vendor.
+The configuration above is an **illustrative policy**, not standard syntax for any particular SDK or vendor.
 
-## 5. Đặt sampler ở đâu trong telemetry pipeline?
+## 5. Where should the sampler sit in the telemetry pipeline?
 
 ~~~mermaid
 flowchart TD
@@ -141,489 +141,489 @@ flowchart TD
 
 ### 5.1. SDK head sampler
 
-Có thể giảm network/collector load từ nguồn nhưng vẫn có khả năng ứng dụng/instrumentation đã đọc fields trước khi quyết định. Kiểm tra nơi tạo attributes, span processor, log appenders và other exporters.
+Reduces network/collector load at the source, though the application/instrumentation may still read fields before making a decision. Inspect where attributes are created, span processors, log appenders, and other exporters.
 
 ### 5.2. Local/edge collector sampler
 
-Giảm dữ liệu gửi đi xa hơn, nhưng telemetry đã tới local agent/queue và có thể còn trên disk. Giữ local buffers có scope và retention.
+Further reduces outbound transmission, though telemetry has already reached the local agent/queue and may sit on disk. Keep local buffers scoped with defined retention.
 
 ### 5.3. Central tail sampler
 
-Có context của nhiều spans, nhưng raw spans thường đã rời service và được buffer trong collector. Nếu collector/vendor nằm ngoài approved data boundary, drop ở tail là **quá muộn** để ngăn chia sẻ dữ liệu thô.
+Has context across multiple spans, but raw spans have typically left the service and been buffered in the collector. If the collector/vendor lies outside the approved data boundary, dropping at the tail is **too late** to prevent sharing raw data.
 
 ### 5.4. Backend/query sampling
 
-Một dashboard chỉ hiển thị mẫu không ngăn backend đã ingest/index raw. Phân biệt reduction at source và reduction of presentation.
+A dashboard displaying only a sample does not prevent the backend from having ingested/indexed raw data. Distinguish reduction at source from reduction at presentation.
 
-### 5.5. Audit và security signals
+### 5.5. Audit and security signals
 
-Sự kiện audit cần đầy đủ theo policy không nên phụ thuộc trace sampled flag; đi qua pipeline độc lập có completeness monitoring, access, tamper controls và retention phù hợp.
+Audit events required to be complete by policy should not depend on a trace sampled flag; route them through an independent pipeline with completeness monitoring, access controls, tamper controls, and appropriate retention.
 
-## 6. Bảng so sánh các chiến lược sampling
+## 6. Comparison table of sampling strategies
 
-| Phương pháp | Khi quyết định | Lợi ích | Rủi ro/giới hạn |
+| Method | Decision point | Benefits | Risks/limitations |
 |---|---|---|---|
-| Bernoulli random | Theo xác suất mỗi eligible event | Dễ ước lượng nếu đúng giả định | Bỏ sót rare events |
-| Head-based | Khi trace bắt đầu | Giảm overhead sớm | Không biết kết quả cuối |
-| Tail-based | Sau một decision window | Ưu tiên lỗi/slow traces | Buffer, latency, raw collector exposure |
-| Deterministic/hash | Dựa trên trace ID/seed | Nhất quán giữa spans | Bias nếu ID kém chất lượng |
-| Rate-limit | Giới hạn N events/time | Chống overload | Tỉ lệ giữ phụ thuộc tải |
-| Reservoir | Chọn n samples từ stream/window | Bounded memory | Window và inclusion semantics quan trọng |
-| Stratified | Chia route/error/service groups | Giữ coverage nhóm hiếm | Cần trọng số |
-| Priority | Giữ event theo severity/risk | Debug tốt | Không đại diện tổng thể |
-| Adaptive | Tự thay p theo traffic | Linh hoạt chi phí | So sánh thời gian dễ sai |
-| Systematic every k-th | Theo thứ tự stream | Dễ cài | Có thể đồng pha chu kỳ |
-| Hybrid | Kết hợp nhiều chính sách | Cân bằng câu hỏi | Double sampling, khó tính xác suất |
+| Bernoulli random | By probability per eligible event | Easy to estimate if assumptions hold | Misses rare events |
+| Head-based | At trace start | Early overhead reduction | Final outcome unknown |
+| Tail-based | After a decision window | Prioritizes error/slow traces | Buffering, latency, raw collector exposure |
+| Deterministic/hash | Based on trace ID/seed | Consistent across spans | Bias if ID quality is poor |
+| Rate-limit | Caps at N events/time | Prevents overload | Retention ratio varies with load |
+| Reservoir | Selects n samples from stream/window | Bounded memory | Window and inclusion semantics matter |
+| Stratified | Groups by route/error/service | Preserves coverage of rare groups | Requires weights |
+| Priority | Keeps events by severity/risk | Good for debugging | Not representative of overall traffic |
+| Adaptive | Adjusts p automatically with traffic | Cost flexibility | Time-series comparisons easily distorted |
+| Systematic every k-th | By stream order | Simple to implement | Can phase-lock with periodic cycles |
+| Hybrid | Combines multiple policies | Balances questions | Double sampling, hard to compute probabilities |
 
-### 6.1. Chọn theo mục tiêu
+### 6.1. Choose by objective
 
-Muốn tính error rate tổng thể cần counters/denominators tin cậy hoặc một mẫu xác suất có trọng số. Muốn có trace để debug lỗi hiếm cần error-aware sampling. Muốn phục vụ điều tra truy cập privileged bắt buộc thì cần audit coverage theo policy, không lấy mẫu ngẫu nhiên và hy vọng bắt được sự kiện.
+To compute an overall error rate, you need reliable counters/denominators or a probability sample with weights. To capture traces for debugging rare failures, you need error-aware sampling. To support mandatory privileged-access investigations, you need audit coverage per policy—not random sampling hoping to catch the event.
 
 ## 7. Bernoulli probabilistic sampling
 
-Mỗi eligible event có biến chỉ thị giữ mẫu \(I_i\) với xác suất \(p_i\). Nếu tất cả cùng xác suất \(p\) và độc lập:
+Each eligible event has a retention indicator variable \(I_i\) with probability \(p_i\). If all share the same probability \(p\) and are independent:
 
 \[
 E[n]=Np
 \]
 
-\(N\) là tổng số eligible observations, \(n\) là số được giữ.
+where \(N\) is the total number of eligible observations and \(n\) is the number retained.
 
-### 7.1. Ví dụ
+### 7.1. Example
 
-Với 1.000.000 trace roots và \(p=0.05\), kỳ vọng giữ 50.000 root traces. Không đảm bảo chính xác 50.000; kích thước lưu thực còn phụ thuộc spans/bytes mỗi trace.
+With 1,000,000 trace roots and \(p=0.05\), the expected retention is 50,000 root traces. Exactly 50,000 is not guaranteed; actual storage size also depends on spans/bytes per trace.
 
 ### 7.2. Rare event miss probability
 
-Với \(k\) rare events độc lập, mỗi event giữ xác suất \(p\):
+With \(k\) independent rare events, each retained with probability \(p\):
 
 \[
-P(\text{không giữ event nào})=(1-p)^k
+P(\text{retain no events})=(1-p)^k
 \]
 
-Nếu chỉ có 10 lỗi và \(p=0.01\), khả năng không có một trace lỗi nào xấp xỉ 90,4%. Một trace sampler 1% **không thể là cơ chế bảo đảm phát hiện mọi lỗi**.
+If there are only 10 errors and \(p=0.01\), the probability of capturing zero error traces is approximately 90.4%. A 1% trace sampler **cannot serve as a guarantee of detecting every error**.
 
-### 7.3. Giả định independence
+### 7.3. Independence assumption
 
-TraceId-based sampling có cùng quyết định cho mọi spans của trace; tail sampling có điều kiện trên lỗi, latency. Không được áp công thức Bernoulli độc lập như thể mọi span đều random độc lập.
+TraceId-based sampling shares the same decision across all spans in a trace; tail sampling conditions on errors and latency. Never apply independent Bernoulli formulas as if every span were sampled independently at random.
 
-### 7.4. Sampling rate không là privacy guarantee
+### 7.4. Sampling rate is not a privacy guarantee
 
-Dù p rất nhỏ, mọi mẫu được giữ vẫn phải có purpose, label, access, retention và data minimization tương ứng.
+Even if \(p\) is very small, every retained sample must still have an appropriate purpose, label, access control, retention, and data minimization.
 
 ## 8. Head-based trace sampling
 
-Head sampling đưa ra quyết định ở đầu trace, dựa trên trace ID, parent decision hoặc metadata hợp lệ đã sẵn có.
+Head sampling makes its decision at the beginning of a trace, based on trace ID, parent decision, or valid metadata already available.
 
-### 8.1. Điểm mạnh
+### 8.1. Strengths
 
-- Giảm số spans xuống collector sớm.
-- Dễ dự tính load hơn tail sampling có buffer.
-- Có thể dùng parent-based trace consistency.
-- Hữu ích khi lượng traffic thành công rất cao.
+- Reduces span volume sent to the collector early.
+- Easier to predict load than buffered tail sampling.
+- Can use parent-based trace consistency.
+- Useful when successful traffic volume is very high.
 
-### 8.2. Điểm yếu
+### 8.2. Weaknesses
 
-- Chưa biết 500 error hoặc slow response sẽ xuất hiện sau đó.
-- Error hiếm có thể ở trace bị drop.
-- Instrumentation khác vẫn có thể log raw ở đường riêng.
-- Parent sampling có thể phụ thuộc upstream trust boundary.
-- Chỉ chọn trace root phù hợp; không nên tính mỗi span là independent sample.
+- Cannot yet know whether a 500 error or slow response will occur later.
+- Rare errors may fall into dropped traces.
+- Other instrumentation may still log raw data via separate paths.
+- Parent sampling may depend on an upstream trust boundary.
+- Applies properly at the trace-root level; do not treat each span as an independent sample.
 
 ### 8.3. Parent-based propagation
 
-Downstream có thể kế thừa sampled flag từ parent để trace có ngữ cảnh nhất quán. Nhưng **remote sampled flag không cấp quyền ghi raw fields** và không thay authorization. Cần sanitize và enforce policy khi crossing trust boundary.
+Downstream services can inherit the `sampled` flag from the parent to keep trace context consistent. However, **a remote `sampled` flag does not grant permission to record raw fields** and does not replace authorization. Sanitize and enforce policy when crossing a trust boundary.
 
-### 8.4. Sampling không đồng nghĩa instrumentation chưa đọc dữ liệu
+### 8.4. Sampling does not mean instrumentation never read the data
 
-Có SDK/appender/collector tạo thông tin trước khi biết flag; phải kiểm tra thực tế code/versions và đảm bảo trường cấm không được ghi ngay từ điểm sinh.
+Some SDKs/appenders/collectors construct attributes before checking the flag; verify actual code/library versions and ensure prohibited fields are never recorded at the point of emission.
 
 ## 9. Tail-based trace sampling
 
-Tail sampling ra quyết định sau khi đã thấy một phần/toàn bộ trace trong decision window: lỗi, latency, service hoặc approved attributes.
+Tail sampling makes a decision after observing part or all of a trace within a decision window: errors, latency, services, or approved attributes.
 
-### 9.1. Dùng khi nào?
+### 9.1. When to use it?
 
-- Cần nhiều trace 5xx hoặc exception categories.
-- Cần slow traces vượt ngưỡng.
-- Cần ưu tiên transaction quan trọng theo policy.
-- Muốn giữ một tỷ lệ nhỏ successful traces cho baseline.
+- Need broad capture of 5xx traces or exception categories.
+- Need slow traces exceeding a threshold.
+- Need to prioritize critical transactions per policy.
+- Want to retain a small percentage of successful traces as a baseline.
 
-### 9.2. Chi phí và giới hạn
+### 9.2. Costs and limitations
 
-- Collector phải nhận và buffer spans trước khi drop.
-- Memory/queue/disk buffers có thể giữ dữ liệu nhạy cảm.
-- Spans tới muộn có thể không có trong lúc quyết định.
-- Collector sharding không nhất quán có thể làm trace phân tán.
-- Khi collector quá tải, tail decisions thiếu coverage hoặc buffer eviction.
-- Tail output thiên về lỗi nếu ưu tiên lỗi; không tự là mẫu đại diện.
+- The collector must receive and buffer spans before dropping.
+- Memory/queue/disk buffers may temporarily hold sensitive data.
+- Late-arriving spans may be missing when the decision fires.
+- Inconsistent collector sharding can split traces across nodes.
+- Under collector overload, tail decisions lose coverage or suffer buffer eviction.
+- Tail output is skewed toward errors when errors are prioritized; it is not automatically a representative sample.
 
 ### 9.3. Privacy-first interpretation
 
-Nếu raw token đã được gửi tới vendor collector, tail drop không khiến token chưa từng vượt boundary. Cần allowlist/redaction tại instrumentation/edge trước truyền.
+If a raw token has already been sent to a vendor collector, tail dropping does not undo the boundary crossing. Apply allowlists/redaction at instrumentation or the edge prior to transmission.
 
-### 9.4. Không gán error rate từ tail sample count
+### 9.4. Do not derive error rate from tail sample counts
 
-Giữ 100% errors và 1% successes sẽ làm tỉ lệ lỗi trong traces giữ tăng mạnh so với traffic thật. Dùng metric counters/histograms đầy đủ hoặc tính trọng số từ inclusion probabilities đã biết.
+Keeping 100% of errors and 1% of successes sharply inflates the error proportion among retained traces relative to real traffic. Use full metric counters/histograms or compute weights from known inclusion probabilities.
 
-## 10. Deterministic sampling bằng hash
+## 10. Deterministic sampling via hashing
 
-Một cách là hash một trace ID đủ ngẫu nhiên thành số trong [0,1), giữ nếu nhỏ hơn \(p\).
+One approach hashes a sufficiently random trace ID into `[0,1)` and retains the trace if the value is less than \(p\).
 
-### 10.1. Lợi ích
+### 10.1. Benefits
 
-- Các spans có thể được chọn cùng một quyết định khi dùng cùng trace ID.
-- Tái hiện được sample decision phục vụ debug và rollout.
-- Giảm dependency vào random generator state giữa instances.
+- Spans sharing the same trace ID receive the same decision.
+- Sample decisions are reproducible for debugging and rollouts.
+- Reduces dependency on random generator state across instances.
 
-### 10.2. Điều kiện cần
+### 10.2. Prerequisites
 
-Trace IDs phải đủ entropy; thuật toán hash, seed, xử lý numeric unsigned và threshold phải nhất quán. Đừng tạo trace IDs trực tiếp từ phone/email/customer ID.
+Trace IDs must have sufficient entropy; the hash algorithm, seed, unsigned numeric handling, and threshold logic must be consistent. Do not derive trace IDs directly from phone numbers, emails, or customer IDs.
 
-### 10.3. Sampling theo user ID có thể gây bias
+### 10.3. Sampling by user ID can introduce bias
 
-Nếu lựa chọn một nhóm khách cố định, họ bị theo dõi lặp lại, làm tăng linkability và không đại diện cho các khách ngoài nhóm. Chỉ dùng khi có purpose/authority đặc biệt, ưu tiên root trace sampling nếu phù hợp.
+If a fixed group of users is repeatedly selected, they are monitored more heavily, increasing linkability and failing to represent users outside that group. Use only with specific purpose/authority; prefer root trace sampling where appropriate.
 
-### 10.4. Hash không thay confidentiality
+### 10.4. Hashing does not replace confidentiality
 
-Trace ID/seed, dù không phải raw phone, vẫn có thể liên kết qua dịch vụ. Tránh metrics labels ghi ID của từng cá nhân; retention và access vẫn áp dụng.
+A trace ID or seed, even without a raw phone number, can still correlate activity across services. Avoid metric labels containing individual IDs; retention and access controls still apply.
 
-## 11. Rate-based và reservoir sampling
+## 11. Rate-based and reservoir sampling
 
-Một rate limiter giới hạn số events gửi qua một kênh trong mỗi interval; reservoir giữ một lượng mẫu giới hạn trong một window.
+A rate limiter caps the number of events emitted over a channel per interval; a reservoir maintains a bounded sample count within a window.
 
 ### 11.1. Rate limiting
 
-Có thể giới hạn 100 debug events/s từ một category, bảo vệ CPU/network/queue khi error storm. Nhưng khi traffic tăng mạnh, inclusion probability giảm, vì vậy số log được giữ **không cho biết số sự kiện thật**.
+Capping at, say, 100 debug events/sec per category protects CPU, network, and queues during error storms. However, as traffic spikes, the inclusion probability shrinks, so retained log counts **do not indicate the true event count**.
 
 ### 11.2. Reservoir
 
-Reservoir có thể cho mẫu gần đồng đều trong stream hữu hạn nếu triển khai đúng, nhưng trên infinite stream phải xác định window/rotation. Không tự giữ đúng n mà không tính age/lifetime của buffer.
+A reservoir can yield a nearly uniform sample over a finite stream when implemented correctly, but over an infinite stream you must define windows/rotation. It will not naturally keep exactly `n` uniformly without accounting for buffer age/lifetime.
 
 ### 11.3. Resource guardrails
 
-Rate, memory, disk, retry queue và concurrent exporters cần bounded. Dừng debug sampling không được khiến mandatory audit bị drop theo cùng một budget.
+Rate, memory, disk, retry queues, and concurrent exporters must be bounded. Throttling debug sampling must never cause mandatory audit events to be dropped under the same budget.
 
-### 11.4. Không dùng raw identifiers làm key mặc định
+### 11.4. Do not use raw identifiers as default keys
 
-Per-tenant quotas có thể cần cho fairness nhưng identity/tenant vẫn phải được bảo vệ; không ghi customerId hoặc phone vào labels/logs chỉ để rate-limit.
+Per-tenant quotas may be needed for fairness, yet identity/tenant attributes still require protection; do not emit `customerId` or phone numbers into labels/logs merely to rate-limit.
 
-## 12. Stratified và priority sampling
+## 12. Stratified and priority sampling
 
-Stratified sampling chia các lớp như route, status, service, environment, tenant tier hoặc latency band; priority sampling giữ các trường hợp có diagnostic value cao.
+Stratified sampling divides traffic into strata such as route, status, service, environment, tenant tier, or latency band; priority sampling keeps cases with high diagnostic value.
 
-| Nhóm | Policy minh họa | Mục đích |
+| Group | Illustrative policy | Purpose |
 |---|---|---|
-| HTTP 2xx thông thường | Trace 1% | Baseline |
-| 5xx | Giữ nhiều hơn trong budget | Debug error |
-| Latency cao | Tail review | Outlier |
-| Health check | Bỏ hoặc sampling rất thấp | Giảm noise |
-| Business-critical route | Sampling plan riêng | Availability |
-| Authorization failure audit | Audit pipeline đầy đủ theo policy | Evidence |
-| Synthetic canary | Cấu hình được kiểm chứng | Coverage tests |
+| Normal HTTP 2xx | Trace 1% | Baseline |
+| 5xx | Keep higher share within budget | Error debugging |
+| High latency | Tail review | Outliers |
+| Health check | Drop or sample very low | Noise reduction |
+| Business-critical route | Dedicated sampling plan | Availability |
+| Authorization failure audit | Full audit pipeline per policy | Evidence |
+| Synthetic canary | Verified configuration | Coverage tests |
 
-### 12.1. Tỷ lệ chỉ là ví dụ
+### 12.1. Rates are examples only
 
-Số 1%, 10% hay 100% không phải mặc định. Risk, volume, SLO, vendor/data location và retention quyết định cấu hình.
+Values like 1%, 10%, or 100% are not defaults. Risk, volume, SLOs, vendor/data location, and retention govern the configuration.
 
-### 12.2. Event có thể nằm trong nhiều nhóm
+### 12.2. An event may fall into multiple groups
 
-Một slow 5xx ở business-critical route; cần rõ rule precedence và inclusion probability cuối. Không nhân ngẫu nhiên nhiều filters rồi tuyên bố một tỷ lệ không được kiểm chứng.
+Consider a slow 5xx on a business-critical route; rule precedence and final inclusion probability must be explicit. Never multiply multiple filters ad hoc and claim an unverified rate.
 
-### 12.3. Độ đại diện
+### 12.3. Representativeness
 
-Oversample lỗi làm dashboard trace count không phản ánh traffic distribution. Muốn ước lượng tổng thể, lưu sampling policy/stratum và probabilities hoặc dùng metrics độc lập.
+Oversampling errors makes trace count dashboards fail to reflect real traffic distribution. For population estimation, store the sampling policy/stratum and probabilities, or use independent metrics.
 
-### 12.4. Nhóm nhỏ có thể tiết lộ hành vi
+### 12.4. Small strata can reveal behavior
 
-Một stratum theo khách hay location rất hẹp có khả năng inference/linkability; tránh phân quyền dashboard rộng hoặc metric labels xác định người dùng.
+A very narrow stratum by customer or location creates inference/linkability risks; avoid broad dashboard access or user-identifying metric labels.
 
 ## 13. Adaptive sampling
 
-Adaptive sampler điều chỉnh tỷ lệ theo load, error patterns, backlog, memory hoặc incident status để giữ diagnostic value trong budget.
+An adaptive sampler adjusts rates according to load, error patterns, backlog, memory, or incident status to preserve diagnostic value within budget.
 
-### 13.1. Tín hiệu điều chỉnh
+### 13.1. Adjustment signals
 
-- Collector queue depth, memory and dropped spans.
-- Incoming traces/sec và bytes/sec.
-- Service error rate hoặc SLO burn từ counters an toàn.
-- Coverage từng route/error class.
-- Network/storage budget và provider quotas.
-- Ingestion latency và overload thresholds.
+- Collector queue depth, memory, and dropped spans.
+- Incoming traces/sec and bytes/sec.
+- Service error rate or SLO burn from safe counters.
+- Per-route/error-class coverage.
+- Network/storage budgets and provider quotas.
+- Ingestion latency and overload thresholds.
 
-### 13.2. Thay đổi rate phải được ghi lại
+### 13.2. Rate changes must be recorded
 
-Nếu hôm qua p=0.1 và hôm nay p=0.01, số traces giảm 10 lần không có nghĩa request traffic giảm. Lưu effective p, policy version, start/end time và sampling decision basis.
+If yesterday \(p=0.1\) and today \(p=0.01\), a 10x drop in traces does not mean request traffic dropped. Store effective `p`, policy version, start/end times, and sampling decision basis.
 
-### 13.3. Incident mode cũng có guardrails
+### 13.3. Incident mode also has guardrails
 
-Khi bật high sampling, không tự bật full HTTP bodies hoặc secrets vào traces. Giữ field allowlists, access/retention và scope, giới hạn thời gian, có approval và rollback.
+When enabling higher sampling, never automatically turn on full HTTP bodies or secrets in traces. Preserve field allowlists, access/retention, and scope; enforce time bounds, approval, and rollback.
 
-### 13.4. Tránh feedback loop
+### 13.4. Avoid feedback loops
 
-Nếu adaptive sampler giảm traces khi traffic cao, dashboard dựa trên traces có thể đánh giá traffic giảm rồi tăng sampling sai. Dùng unsampled aggregate counters/metrics hoặc independent control signals để điều khiển.
+If an adaptive sampler reduces traces under high load, a trace-based dashboard might misread traffic as dropping and erroneously raise sampling again. Use unsampled aggregate counters/metrics or independent control signals to drive adjustments.
 
-## 14. Logs sampling: chọn đúng loại log
+## 14. Log sampling: selecting the right log types
 
-Logs không có giá trị và nghĩa vụ giống nhau.
+Not all logs carry the same value or obligations.
 
-### 14.1. Có thể xem xét sampling
+### 14.1. Candidates for sampling
 
-- Repetitive debug from healthy requests.
-- Request summaries khi đã có counters đầy đủ.
-- Lặp lại health checks.
-- Noise warnings có safe category và alert counters.
+- Repetitive debug entries from healthy requests.
+- Request summaries when full counters already exist.
+- Repeated health checks.
+- Noisy warnings with safe categories and alert counters.
 
-### 14.2. Không nên loại ngẫu nhiên các sự kiện cần đầy đủ
+### 14.2. Events that must not be dropped randomly when required in full
 
 - Privileged access/permission changes.
-- Sensitive-data access audit theo nghĩa vụ cụ thể.
-- Legal hold hoặc retention policy changes.
-- Xác nhận deletion/disposition quan trọng.
+- Sensitive-data access audits under specific obligations.
+- Legal hold or retention policy changes.
+- Critical deletion/disposition confirmations.
 - Security configuration mutations.
-- Các hồ sơ nghiệp vụ cần toàn vẹn theo approved record schedule.
+- Business records requiring completeness under an approved record schedule.
 
-Sự kiện nào bắt buộc phụ thuộc chính sách/hợp đồng/quy định áp dụng, **không có một danh sách pháp lý chung**. Tách audit logs có schema tối thiểu và integrity controls khỏi debug stream.
+Which events are mandatory depends on applicable policies, contracts, and regulations—**there is no single universal legal list**. Separate audit logs with minimal schemas and integrity controls from debug streams.
 
 ### 14.3. Error storms
 
-Có thể giữ bounded error exemplars nhưng counters/alerts cần phản ánh số lỗi đầy đủ. Nếu chỉ giữ 1 lỗi/giây, dashboard phải biết đã drop/aggregate bao nhiêu.
+Bounded error exemplars can be retained while counters/alerts reflect full error counts. If keeping only 1 error/sec, dashboards must report how many were dropped/aggregated.
 
-### 14.4. Không lấy mẫu như một cách hợp thức hóa raw body
+### 14.4. Do not use sampling to legitimize raw bodies
 
-Nếu log raw authentication header trái policy, lấy mẫu 0,1% vẫn sai; phải sửa logging tại nguồn.
+If logging a raw `Authorization` header violates policy, sampling at 0.1% is still non-compliant; fix logging at the source.
 
-## 15. Metrics: aggregation không đồng nghĩa sampling
+## 15. Metrics: aggregation is not sampling
 
-Counters và histograms có thể cập nhật cho mọi request rồi phát aggregate theo chu kỳ. Điều này thường tốt cho SLO/error rate hơn extrapolate từ traces đã ưu tiên lỗi.
+Counters and histograms can update on every request and emit aggregates periodically. This is typically far better for SLOs/error rates than extrapolating from error-biased traces.
 
-### 15.1. Metrics an toàn
+### 15.1. Safe metrics
 
-- service.name, route template, bounded status category.
-- Environment, region ở độ hạt được duyệt.
-- Operation class và error code không chứa raw user input.
-- Aggregated request count và latency histogram.
+- `service.name`, route template, bounded status category.
+- Environment, region at approved granularity.
+- Operation class and error code without raw user input.
+- Aggregated request count and latency histogram.
 
 ### 15.2. High-cardinality labels
 
-Không gắn raw customer email, phone, full URL query, session token, orderRef vào metric dimensions không cần. Cardinality tăng chi phí và có thể biến backend metrics thành index người dùng. Ngay cả tenant ID đôi khi cần giới hạn quyền/aggregation.
+Do not attach raw customer email, phone, full URL query, session token, or `orderRef` to metric dimensions unnecessarily. High cardinality inflates costs and can turn a metrics backend into a user index. Even `tenantId` sometimes requires access restrictions or aggregation.
 
-### 15.3. Metric sampling và profiling
+### 15.3. Metric sampling and profiling
 
-Một số metric collectors có sampling interval, scrape/drop hoặc profiling periodic. Cần biết denominator/time window và phương pháp aggregation trước khi diễn giải.
+Some metric collectors use sampling intervals, scrape/drop rules, or periodic profiling. Know the denominator/time window and aggregation method before interpreting values.
 
 ### 15.4. Exemplars
 
-Histogram có thể liên kết một trace exemplar. Trace ID vẫn là correlation metadata; giao diện phải kiểm tra quyền, trạng thái hết hạn và không mở raw trace nếu người xem không có scope.
+Histograms may link to a trace exemplar. Trace IDs remain correlation metadata; UIs must enforce permissions, check expiration state, and deny opening raw traces if the viewer lacks scope.
 
-## 16. Audit completeness và data minimization đồng thời
+## 16. Audit completeness and data minimization together
 
-**Không sample audit bắt buộc** không có nghĩa ghi toàn bộ payload. Thiết kế audit phải **đầy đủ về events được quy định**, nhưng **tối thiểu về fields**.
+**Not sampling mandatory audits** does not mean logging entire payloads. Audit design must be **complete with respect to required events**, yet **minimal with respect to fields**.
 
-### 16.1. Audit schema an toàn
+### 16.1. Safe audit schema
 
-Một audit event có thể chứa actorRef, resourceRef, tenantRef, action, purposeRef, decision, policyVersion, eventAt và correlationRef. Tránh raw passwords, tokens, phone, full request body và nội dung tài liệu nếu không cần.
+An audit event may contain `actorRef`, `resourceRef`, `tenantRef`, `action`, `purposeRef`, `decision`, `policyVersion`, `eventAt`, and `correlationRef`. Avoid raw passwords, tokens, phone numbers, full request bodies, and document contents unless required.
 
-### 16.2. Tính toàn vẹn và sẵn sàng
+### 16.2. Integrity and availability
 
-Audit pipeline cần quản lý retry, durability, ordering khi cần, anti-tamper controls và alert mất events, độc lập với quotas của debug sampling. Có thể mất log do outages; việc "không sample" vẫn cần kiểm chứng completeness.
+The audit pipeline needs managed retries, durability, ordering where required, anti-tamper controls, and loss alerting, isolated from debug sampling quotas. Logs can still be lost during outages; "not sampling" still requires completeness verification.
 
-### 16.3. Audit không phải nơi chứa bản sao vô hạn
+### 16.3. Audits are not infinite copy stores
 
-Giữ theo retention/hold được duyệt, quyền hẹp, storage/backup controls và deletion, không dùng lý do “security” để giữ raw telemetry vô thời hạn.
+Retain per approved retention/hold schedules with narrow access, storage/backup controls, and deletion; do not invoke "security" to retain raw telemetry indefinitely.
 
-## 17. Trace context, baggage và liên kết xuyên dịch vụ
+## 17. Trace context, baggage, and cross-service correlation
 
-Một distributed trace có thể đi qua API gateway, Spring Boot service, database client, message broker và service downstream. Sampling decision muốn nhất quán phải hiểu **trace context**.
+A distributed trace may span an API gateway, Spring Boot service, database client, message broker, and downstream services. Consistent sampling decisions require understanding **trace context**.
 
-### 17.1. Trace ID, span ID và sampled flag
+### 17.1. Trace ID, span ID, and sampled flag
 
-Trace ID liên kết các spans của một request. Span ID xác định span cụ thể. Sampled flag trong trace context biểu thị quyết định/ý định lấy mẫu theo cơ chế propagation; **không phải permission hoặc classification**. Một request từ ngoài có sampled flag không làm mọi trường của request được phép đi vào telemetry.
+`Trace ID` links all spans of a request. `Span ID` identifies an individual span. The `sampled` flag in trace context expresses a propagation decision/intent; **it is not a permission or classification**. An incoming request carrying `sampled=true` does not authorize writing every request field into telemetry.
 
 ### 17.2. Parent-based policy
 
-Thông thường root sampler quyết định có sample trace không; downstream sử dụng parent context để giữ trace nhất quán. Tuy nhiên, khi crossing trust boundary có thể cần chính sách riêng cho remote parent, tránh việc client kiểm soát chi phí giám sát hoặc đưa raw attributes vào một collector không phù hợp.
+Normally the root sampler decides whether to sample a trace, and downstream services follow the parent context for consistency. However, when crossing a trust boundary, a separate policy for remote parents may be needed so external clients cannot drive monitoring costs or inject raw attributes into an inappropriate collector.
 
-### 17.3. Baggage không phải chỗ chứa mọi thông tin nghiệp vụ
+### 17.3. Baggage is not a dumping ground for business data
 
-Baggage có thể được lan truyền qua HTTP/gRPC/messaging và vượt nhiều services. Không đưa phone, email, address, token, credit data hoặc customer profile vào baggage. Có thể dùng một correlation reference được đánh giá, nhưng cũng phải xem linkability, exposure và TTL.
+Baggage propagates across HTTP/gRPC/messaging and across many services. Never place phone numbers, emails, addresses, tokens, credit data, or customer profiles into baggage. Evaluated correlation references may be used, but linkability, exposure, and TTL must still be assessed.
 
 ### 17.4. Async messaging
 
-Một message được publish từ sampled trace có thể được xử lý sau bởi nhiều consumers. Cần xác định linking semantics, parent extraction, queue delay, sampling decision tại consumer và thời hạn. Không coi một message có trace context là quyền đọc raw payload.
+A message published from a sampled trace may later be processed by multiple consumers. Define linking semantics, parent extraction, queue delay, consumer sampling decisions, and expiration. Never treat trace context on a message as permission to read the raw payload.
 
-### 17.5. Traces thiếu spans có thể do nhiều nguyên nhân
+### 17.5. Traces with missing spans have many causes
 
-Head drop, tail buffer timeout, late spans, network loss, exporter error và partial instrumentation đều dẫn tới trace incomplete. Không tự chẩn đoán “dịch vụ downstream không chạy” khi chỉ nhìn không có span.
+Head drops, tail buffer timeouts, late spans, network loss, exporter errors, and partial instrumentation all produce incomplete traces. Do not diagnose "downstream service did not run" solely from an absent span.
 
-## 18. Sampling quyết định trên root trace, span hay event?
+## 18. Should sampling decide at root trace, span, or event level?
 
-**Đơn vị lấy mẫu** thay đổi ý nghĩa thống kê và diagnostic quality.
+The **sampling unit** changes both statistical meaning and diagnostic quality.
 
-| Đơn vị | Mô tả | Điểm cần nhớ |
+| Unit | Description | Key consideration |
 |---|---|---|
-| Root trace | Giữ/bỏ cả trace theo root decision | Phù hợp trace context |
-| Span | Giữ từng span độc lập | Có thể làm đứt cấu trúc trace |
-| Log event | Mỗi log message có decision | Logs cùng request có thể không đồng bộ |
-| Request summary | Chỉ giữ một event cuối request | Không thay toàn distributed trace |
-| Session | Chọn một phiên dùng ứng dụng | Cần privacy/consent/context phù hợp |
-| Host profiling sample | Chọn theo time interval | Không đại diện number of requests |
-| Metric observation | Chọn measurement trước aggregate | Phải biết weights/denominator |
+| Root trace | Keeps/drops entire trace per root decision | Fits trace context |
+| Span | Keeps individual spans independently | Can fragment trace structure |
+| Log event | Each log message has its own decision | Logs for one request may be out of sync |
+| Request summary | Emits one summary event at request end | Does not replace full distributed trace |
+| Session | Selects an application session | Needs proper privacy/consent/context |
+| Host profiling sample | Samples by time interval | Does not represent number of requests |
+| Metric observation | Samples measurements before aggregation | Must know weights/denominator |
 
-### 18.1. Không nhân xác suất của spans như thể các spans độc lập
+### 18.1. Do not multiply span probabilities as if spans were independent
 
-Nếu trace giữ 10% và có 20 spans, không thể nói xác suất mỗi trace có đủ spans bằng \(0.1^{20}\) nếu spans cùng kế thừa quyết định của trace. Phải hiểu mechanism thực.
+If a trace is kept at 10% and has 20 spans, you cannot claim the probability of a complete trace is \(0.1^{20}\) if spans inherit the trace decision. Understand the actual mechanism.
 
-### 18.2. Trace root count khác span count
+### 18.2. Trace root count differs from span count
 
-Có thể một trace giữ 50 spans, một trace khác 2 spans. “Giữ 5% spans” không tương đương “giữ 5% requests”. Khi tính chi phí và coverage cần unit rõ.
+One trace may contain 50 spans while another has 2. "Keeping 5% of spans" is not equivalent to "keeping 5% of requests." Specify units clearly when calculating cost and coverage.
 
 ### 18.3. Logs-to-trace correlation
 
-Nếu log sample độc lập và trace sample độc lập, nhiều logs sẽ liên kết tới trace không được giữ. Có thể ghi traceId an toàn và sampling metadata để hiểu correlation, nhưng không tự tăng log sampling cho mọi event bắt buộc.
+If logs and traces are sampled independently, many logs will point to dropped traces. Safe `traceId` and sampling metadata can clarify correlation, without inflating log sampling for mandatory events.
 
-## 19. Trọng số thống kê và ước lượng tổng thể
+## 19. Statistical weights and population estimation
 
-Khi sample xác suất đúng và có biết inclusion probability \(p_i>0\) của mỗi eligible event, có thể ước lượng một số tổng theo **inverse probability weighting**.
+When probability sampling is executed properly and the inclusion probability \(p_i>0\) is known for every eligible event, certain totals can be estimated via **inverse probability weighting**.
 
 ### 19.1. Horvitz–Thompson estimator
 
-Với biến \(y_i\) của event \(i\), tổng được ước lượng:
+For variable \(y_i\) on event \(i\), the estimated total is:
 
 \[
 \widehat{Y}=\sum_{i\in S}\frac{y_i}{p_i}
 \]
 
-Nếu \(y_i=1\), có thể ước lượng tổng số events. Nếu chỉ có một tỷ lệ \(p\), \(\widehat{N}=n/p\). Đây là kết quả dựa trên sampling design; không tự hợp lệ cho rate limiting không biết xác suất hoặc tail decisions có bias.
+If \(y_i=1\), total event count can be estimated. With a uniform rate \(p\), \(\widehat{N}=n/p\). This follows from the sampling design; it is not automatically valid for rate limiting with unknown probabilities or biased tail decisions.
 
-### 19.2. Ví dụ
+### 19.2. Example
 
-100 sampled successful traces từ một stratum có \(p=0.02\) có thể đại diện kỳ vọng cho khoảng 5.000 eligible successful requests, **nếu** trace roots là population unit đúng, xác suất áp cho mọi root trong stratum và không có missing/exporter loss khác.
+100 sampled successful traces from a stratum with \(p=0.02\) represent in expectation about 5,000 eligible successful requests, **provided** trace roots are the proper population unit, the probability applies to all roots in the stratum, and there is no unrecorded exporter/collector loss.
 
-### 19.3. Ước lượng tỷ lệ
+### 19.3. Ratio estimation
 
-Một tỷ lệ như error rate cần numerator và denominator tương thích. Nếu errors sample 100% và successes sample 1%, không được tính errors/total_sampled. Có thể dùng weighted sums hoặc full request/error metric counters, với kiểm tra assumptions.
+A ratio like error rate needs compatible numerators and denominators. If errors are sampled at 100% and successes at 1%, never compute `errors / total_sampled`. Use weighted sums or full request/error metric counters, verifying assumptions.
 
-### 19.4. Công thức variance trong trường hợp đơn giản
+### 19.4. Variance formula in the simple case
 
-Với \(N\) biến độc lập Bernoulli(p) và total count estimator \(n/p\):
+For \(N\) independent `Bernoulli(p)` trials and total count estimator \(n/p\):
 
 \[
 \operatorname{Var}(n/p)=N\frac{1-p}{p}
 \]
 
-Nếu không biết \(N\), cần ước lượng variance phù hợp; với tail/stratified/cluster sampling dùng thiết kế riêng. Không coi formula này áp cho mọi hệ thống.
+If \(N\) is unknown, use an appropriate variance estimator; for tail/stratified/cluster sampling use design-specific estimators. Do not treat this formula as universal across all systems.
 
-### 19.5. Confidence intervals cần ghi rõ assumption
+### 19.5. Confidence intervals must state assumptions
 
-Một dashboard “P95 ước lượng từ traces sampled” có sai số phụ thuộc inclusion, trọng số, traffic burst và missing spans. Không tự hiển thị độ chính xác cao khi chỉ có vài samples.
+A dashboard showing "P95 estimated from sampled traces" carries uncertainty depending on inclusion, weights, traffic bursts, and missing spans. Do not present high precision when only a handful of samples exist.
 
-## 20. Bias trong tail/priority/adaptive sampling
+## 20. Bias in tail, priority, and adaptive sampling
 
-Sampling có điều kiện trên outcome tạo **selection bias**, đôi khi rất hữu ích để debug nhưng không phù hợp thống kê tổng thể.
+Outcome-conditional sampling creates **selection bias**, which is very helpful for debugging yet unsuitable for unweighted population statistics.
 
-### 20.1. Ví dụ oversample lỗi
+### 20.1. Error oversampling example
 
-Giả sử hệ thống có 100.000 requests, 1.000 lỗi (1%), 99.000 thành công. Nếu giữ toàn lỗi và 1% thành công, sample dự kiến gồm 1.000 lỗi + 990 thành công. Error fraction trong traces giữ xấp xỉ 50,3%, khác tỷ lệ thật 1%.
+Suppose a system handles 100,000 requests: 1,000 errors (1%) and 99,000 successes. Keeping all errors and 1% of successes yields an expected sample of 1,000 errors + 990 successes. The error fraction in retained traces is roughly 50.3%, very different from the true 1% rate.
 
-### 20.2. “Không thấy lỗi” không chứng minh không lỗi
+### 20.2. "No errors seen" does not prove zero errors
 
-Head sampler 1% có thể bỏ mọi rare error. Tail sampler nếu collector mất spans hoặc không có status cuối cũng có thể không giữ trace. Dùng counters/alerts độc lập có coverage đã kiểm chứng.
+A 1% head sampler can miss every rare error. A tail sampler that loses spans or lacks final status may also drop error traces. Rely on independent counters/alerts with verified coverage.
 
-### 20.3. Adaptive policy thay đổi theo thời gian
+### 20.3. Adaptive policies vary over time
 
-Nếu p thay theo load, count/p với một p trung bình có thể sai. Ghi effective p hoặc policy version/window/stratum trên sample metadata; không ghi quá nhiều raw identifying attributes để phục vụ thống kê.
+If `p` changes with load, dividing counts by a single average `p` can mislead. Record effective `p` or policy version/window/stratum in sample metadata—without logging excess raw identifying attributes just for statistics.
 
 ### 20.4. Missing-not-at-random
 
-Error storms có thể làm collector đầy queue, khiến dropped spans có xu hướng tập trung đúng lúc sự cố. Sample quan sát được không còn đại diện theo random mechanism. Phải theo dõi collector drop/eviction để biết giới hạn.
+Error storms can fill collector queues, causing dropped spans to cluster during the exact incident window. Observed samples no longer follow a uniform random mechanism. Monitor collector drops/evictions to know the limits.
 
-### 20.5. Dashboard gắn nhãn đúng
+### 20.5. Label dashboards accurately
 
-Hiển thị “sampled traces retained”, “estimated requests”, “full metric counters” thành các chỉ số khác nhau, không dùng cùng tên “requests” nếu nguồn/độ tin cậy khác.
+Display "sampled traces retained", "estimated requests", and "full metric counters" as distinct metrics; never reuse the same label "requests" across different sources and reliability levels.
 
-## 21. Sampling cho service-level objectives (SLO)
+## 21. Sampling for service-level objectives (SLO)
 
-SLO latency/error rate đòi dữ liệu có ý nghĩa về **eligible traffic và denominator**. Sampling traces thường hữu ích để chẩn đoán vì sao SLO xấu, nhưng không nhất thiết là nguồn chính tính SLI.
+Latency/error-rate SLOs require meaningful data on **eligible traffic and denominators**. Trace sampling is useful for diagnosing why an SLO degrades, but is not necessarily the primary SLI source.
 
-### 21.1. Metrics làm nền
+### 21.1. Metrics as the foundation
 
-Dùng counters/histograms an toàn và được thu đầy đủ hoặc method đo được kiểm chứng để tính availability, request error ratio và latency distribution. Loại health checks/non-user traffic theo SLI contract chứ không chỉ theo sampler.
+Use safe, fully captured or validated counters/histograms to compute availability, request error ratio, and latency distribution. Exclude health checks and non-user traffic per the SLI contract rather than solely via the sampler.
 
-### 21.2. Traces hỗ trợ explainability
+### 21.2. Traces support explainability
 
-Khi error rate tăng, sampled traces của error class giúp tìm slow dependency, exception category và span path. Không cần gắn full customer profile để debug latency.
+When error rate rises, sampled traces for that error class help pinpoint slow dependencies, exception categories, and span paths. Debugging latency does not require full customer profiles.
 
 ### 21.3. Low-volume routes
 
-Route ít traffic có thể không có trace nào với head sampling thấp. Dùng stratified/minimum coverage policy hoặc synthetic tests theo purpose, không tự tăng raw payload capture.
+Low-traffic routes may produce zero traces under low head sampling. Use stratified/minimum-coverage policies or purpose-bound synthetic tests rather than turning on raw payload capture.
 
-### 21.4. SLO và quota không mâu thuẫn nếu phân lớp
+### 21.4. SLOs and quotas do not conflict when tiered
 
-Không dùng một storage quota duy nhất làm mất cả metrics, traces và audit. Phân budget/priority theo functional requirement.
+Do not let a single storage quota wipe out metrics, traces, and audits together. Separate budgets and priorities by functional requirement.
 
-## 22. Sampling theo tenant, region và fairness
+## 22. Sampling by tenant, region, and fairness
 
-Một tenant traffic lớn có thể chiếm toàn collector budget khiến tenant nhỏ không được quan sát, trong khi dữ liệu tenant lớn bị lưu nhiều hơn.
+A high-traffic tenant can consume the entire collector budget, leaving smaller tenants unobserved while retaining disproportionate data from the large tenant.
 
 ### 22.1. Sampling fairness
 
-Có thể phân tầng theo tenant class, route hoặc workload, đặt quota tối thiểu/tối đa theo risk và data purpose. Tuy nhiên không bật arbitrary per-customer telemetry nếu không có thẩm quyền.
+Stratify by tenant class, route, or workload, setting minimum/maximum quotas aligned with risk and data purpose. Still, do not enable arbitrary per-customer telemetry without authority.
 
 ### 22.2. Multi-tenant isolation
 
-Từ instrumentation đến collector/backend cần tách tenant scope và quyền query. Sampling không thay tenant-level authorization. Một trace của tenant A không được xem bởi operator/tenant B chỉ vì chung backend.
+From instrumentation through collector/backend, isolate tenant scopes and query permissions. Sampling does not replace tenant-level authorization. Tenant A's trace must never be readable by Tenant B or unauthorized operators simply because they share a backend.
 
 ### 22.3. Key cardinality
 
-Không dùng raw tenant IDs như public metric labels nếu có thể dẫn tới leakage; dùng approved dimensions hoặc scoped labels. Với tracing có thể cần tenantRef để xác minh quyền, nhưng nó là controlled metadata.
+Do not expose raw tenant IDs as public metric labels where leakage could occur; use approved dimensions or scoped labels. Tracing may require `tenantRef` for authorization checks, treated as controlled metadata.
 
-### 22.4. Region/data residency
+### 22.4. Region and data residency
 
-Trước khi gửi telemetry sang centralized vendor phải đánh giá location/provider/recipient và classification. Tail sampling đặt ở vendor có thể đến quá muộn để hạn chế export sensitive raw attributes.
+Before shipping telemetry to a centralized vendor, assess location, provider, recipients, and classification. Tail sampling hosted at the vendor may occur too late to restrict export of sensitive raw attributes.
 
-## 23. Confidentiality và bảo vệ fields trước sampling
+## 23. Confidentiality and field protection before sampling
 
-Việc nên làm nhất là **giảm attributes tại instrumentation** trước khi sample.
+The most effective control is **reducing attributes at instrumentation** before sampling occurs.
 
-### 23.1. Những trường thường phải hạn chế nghiêm ngặt
+### 23.1. Fields that generally require strict restriction
 
-- Authorization, Cookie, Set-Cookie headers.
+- `Authorization`, `Cookie`, `Set-Cookie` headers.
 - Access tokens, API keys, client secrets, passwords.
-- Payment credential và thông tin tài chính nhạy cảm.
+- Payment credentials and sensitive financial details.
 - Recipient phone, email, full address, identity documents.
-- Raw JSON/body, multipart uploads, request/response attachments.
-- SQL bind values, database query literals chứa user input.
-- Full URLs có query parameters hoặc path chứa IDs.
-- Exception messages không kiểm soát.
-- AI prompts/retrieved docs/tool outputs có dữ liệu người dùng.
-- Session replay keystrokes, images, forms.
+- Raw JSON/bodies, multipart uploads, request/response attachments.
+- SQL bind values and database query literals containing user input.
+- Full URLs with query parameters or path-embedded IDs.
+- Uncontrolled exception messages.
+- AI prompts/retrieved documents/tool outputs containing user data.
+- Session replay keystrokes, images, and form entries.
 
-### 23.2. Thay bằng field an toàn hơn
+### 23.2. Replace with safer fields
 
-| Không nên ghi mặc định | Thay thế cho purpose chẩn đoán |
+| Avoid logging by default | Alternative for diagnostic purpose |
 |---|---|
-| Raw HTTP URL có phone/query | Route template được duyệt |
-| Authorization header | Auth decision category/status |
-| Full SQL query có literals | Sanitized statement category/query name |
-| Customer name/phone | Controlled opaque reference nếu thực sự cần |
+| Raw HTTP URL with phone/query | Approved route template |
+| `Authorization` header | Auth decision category/status |
+| Full SQL query with literals | Sanitized statement category/query name |
+| Customer name/phone | Controlled opaque reference if truly needed |
 | Raw request/response JSON | Payload size, schema version, error code |
-| Shipping address | Region coarse-grained nếu purpose cần |
+| Shipping address | Coarse-grained region if purpose requires |
 | Unbounded exception text | Bounded error category/class |
-| Prompt raw | Model operation category, duration, token counts |
-| Body of failed upload | File size/type và validation status |
+| Raw prompt | Model operation category, duration, token counts |
+| Body of failed upload | File size/type and validation status |
 
-### 23.3. Redaction phải có default deny cho trường mới
+### 23.3. Redaction must default-deny new fields
 
-Schema thay đổi có thể sinh field mới trong JSON auto-instrumentation. Nếu dùng blacklist, field mới dễ lọt. Ưu tiên allowlist và contract tests; Unknown labels được review trước khi phát hành.
+Schema changes can introduce new fields in JSON auto-instrumentation. Blacklists easily miss new fields. Prefer allowlists and contract tests; unknown labels must be reviewed prior to release.
 
-### 23.4. Không coi regex redaction là hoàn hảo
+### 23.4. Do not treat regex redaction as complete
 
-Regex có thể bỏ qua Unicode, encodings, nested JSON, images, encrypted files, secret formats hoặc rare cases. Redaction nên được thử với synthetic canaries và defense in depth, không thay source field omission.
+Regexes can miss Unicode variants, encodings, nested JSON, images, encrypted files, secret formats, or edge cases. Test redaction with synthetic canaries as defense-in-depth, never as a substitute for source field omission.
 
-## 24. Java/Spring Boot: instrumentation an toàn bằng structured fields
+## 24. Java/Spring Boot: safe instrumentation with structured fields
 
-Trong Spring Boot, code nên log **category và correlation reference đã đánh giá**, không stringify toàn request object.
+In Spring Boot, code should log **bounded categories and evaluated correlation references**, rather than stringifying entire request objects.
 
 ~~~java
 import org.slf4j.Logger;
@@ -675,21 +675,21 @@ public final class SafeOrderTelemetry {
 }
 ~~~
 
-### 24.1. Không xem masking ở UI là đủ
+### 24.1. UI masking is not sufficient
 
-Backend logs có thể chạy trước UI, thậm chí khi response không được hiển thị. DTO/tracing instrumentation phải có data contract riêng.
+Backend logs can run before the UI, or even when a response is never rendered. DTO and tracing instrumentation need their own data contract.
 
 ### 24.2. Bounded attributes
 
-Ngay cả trường được phép như operationCategory cũng cần bound/enum, không gắn user input vô hạn làm metrics labels hoặc trace attributes.
+Even allowed fields such as `operationCategory` must be bounded/enumerated—never attach unbounded user input as metric labels or trace attributes.
 
-### 24.3. Logging framework không tự bảo vệ data
+### 24.3. Logging frameworks do not automatically protect data
 
-Logback, SLF4J, APM agent hoặc OpenTelemetry đều có thể gửi dữ liệu tới nhiều appenders/exporters. Kiểm tra config, dependency auto-instrumentation và test output đã serialize.
+Logback, SLF4J, APM agents, or OpenTelemetry may dispatch data to multiple appenders/exporters. Audit configs, auto-instrumentation dependencies, and serialized output in tests.
 
-## 25. Java/OpenTelemetry: head sampling ở SDK
+## 25. Java/OpenTelemetry: SDK head sampling
 
-Ví dụ Java sau dùng **API quen thuộc của OpenTelemetry Java SDK** để minh họa ý tưởng parent-based trace ID ratio. Dependency, imports, cấu hình SDK và phiên bản thư viện cần kiểm chứng tại dự án thật.
+The following Java snippet uses **familiar OpenTelemetry Java SDK APIs** to illustrate parent-based trace ID ratio sampling. Dependencies, imports, SDK setup, and library versions must be verified against the real project.
 
 ~~~java
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
@@ -708,25 +708,25 @@ public final class TracingSamplingExample {
 }
 ~~~
 
-### 25.1. Điều gì được quyết định?
+### 25.1. What is being decided?
 
-Đây là tỷ lệ 5% cho root traces theo logic sampler, với behavior dành cho parent contexts. Nó không có nghĩa 5% logs, metrics, requests trong mọi dịch vụ, hay chỉ 5% dữ liệu nhạy cảm đi qua các thành phần.
+This sets a 5% rate for root traces per the sampler logic, with parent-aware behavior for incoming parent contexts. It does not mean 5% of all logs, metrics, or requests across every service, nor only 5% of sensitive data traversing components.
 
-### 25.2. Parent từ remote context
+### 25.2. Parents from remote contexts
 
-Cần xem chính sách tin cậy và chi phí nếu downstream nhận sampled=true từ client ngoài. Có thể điều chỉnh remote parent behavior theo khả năng và security review của SDK/otel setup; không tự áp đặt một cấu hình cho mọi phiên bản.
+Assess trust and cost policies if downstream receives `sampled=true` from external clients. Remote parent behavior can be tuned within your SDK/OTel security review capabilities; do not assume one configuration fits all versions.
 
-### 25.3. Exporter và resource chưa có trong snippet
+### 25.3. Exporter and resources are omitted from the snippet
 
-Code chỉ tạo provider với sampler. Một ứng dụng thực cần provider lifecycle, instrumentation, exporter, batching, limits, service resources và cleanup. Không tự xem snippet là cấu hình production.
+The snippet only constructs a provider with a sampler. Production code needs provider lifecycle management, instrumentation, exporters, batching, limits, service resources, and shutdown cleanup. Never treat this snippet as production configuration.
 
-### 25.4. Không tự gắn sensitive attributes
+### 25.4. Do not attach sensitive attributes speculatively
 
-Tuyệt đối không tạo span.setAttribute cho raw contact/token chỉ vì trace có xác suất bị drop. Giữ source sanitization và span limits.
+Never call `span.setAttribute` with raw contacts/tokens on the assumption the trace will probably be dropped. Maintain source sanitization and span limits.
 
-## 26. Java: sampling bằng xác suất có kiểm soát
+## 26. Java: controlled probabilistic event sampling
 
-Ví dụ thuần Java này minh họa **lấy mẫu diagnostic events độc lập** (không phải quyết định distributed trace nhất quán). Không sử dụng cho audit events bắt buộc.
+This plain Java example illustrates **independent diagnostic event sampling** (not consistent distributed trace decisions). Do not use it for mandatory audit events.
 
 ~~~java
 import java.util.concurrent.ThreadLocalRandom;
@@ -761,21 +761,21 @@ public final class DiagnosticEventSampler {
 }
 ~~~
 
-### 26.1. Khi quyết định ở trước tạo event
+### 26.1. Deciding before creating the event
 
-Ví dụ không tạo raw payload trước shouldKeep; nhưng thực tế code đã xử lý nghiệp vụ và attributes khác có thể tồn tại ở bộ nhớ. Không coi chọn mẫu là thay access control.
+The example avoids constructing a raw payload before `shouldKeep`; in practice, business logic has already run and other attributes may exist in memory. Sampling never replaces access control.
 
-### 26.2. Không dùng random sampler cho log security bắt buộc
+### 26.2. Never use random samplers for mandatory security logs
 
-Những sự kiện cần đầy đủ phải đi qua pipeline có durability và audit policy riêng.
+Events requiring completeness must flow through a durable pipeline governed by audit policy.
 
-### 26.3. Đây không phải trace sampler chuẩn
+### 26.3. This is not a standard trace sampler
 
-Mỗi lần gọi shouldKeep có quyết định độc lập; nếu gọi trên từng span, trace sẽ bị đứt. Với distributed traces dùng SDK/trace ID/parent propagation phù hợp.
+Each `shouldKeep` call makes an independent decision; calling it per span breaks trace continuity. For distributed traces, use the SDK, trace ID, and appropriate parent propagation.
 
-## 27. YAML sampling policy có phân loại và thời hạn
+## 27. YAML sampling policy with classification and retention
 
-Mẫu dưới đây là **schema minh họa để thảo luận thiết kế**, không phải cấu hình được một OpenTelemetry Collector tự động hiểu.
+The template below is an **illustrative schema for design discussion**, not configuration automatically understood by an OpenTelemetry Collector.
 
 ~~~yaml
 telemetry_sampling_policy:
@@ -878,21 +878,21 @@ telemetry_sampling_policy:
     - high_cardinality_or_queue_overflow
 ~~~
 
-### 27.1. Không có “5% thì được phép gửi PII”
+### 27.1. There is no "5% allows sending PII"
 
-Bất kể root_probability, danh sách forbidden_by_default vẫn được thực thi. Sampling giảm số records, không hạ classification.
+Regardless of `root_probability`, `forbidden_by_default` remains enforced. Sampling reduces record count; it does not downgrade classification.
 
-### 27.2. Thiết kế danh mục trường có version
+### 27.2. Versioned field catalogs
 
-Khi Spring Boot/SDK instrumentation mới thêm HTTP headers hoặc DB query fields, contract cần regression test và review; không để automatic capture nới scope.
+When a Spring Boot or SDK upgrade adds HTTP headers or DB query fields, contracts need regression tests and review; never let auto-instrumentation silently widen scope.
 
-### 27.3. Những nơi nhận mới là sharing
+### 27.3. New recipients constitute sharing
 
-Chuyển collector từ self-hosted sang vendor SaaS hay region khác là thay đổi recipient/processing, cần data map và controls, không chỉ đổi endpoint URL.
+Moving a collector from self-hosted to SaaS or another region changes the recipient/processing context and requires data mapping and controls, not just changing an endpoint URL.
 
-## 28. Collector pipeline và tail sampling: cấu trúc logic
+## 28. Collector pipeline and tail sampling: logical structure
 
-Một collector có thể có receivers, processors, exporters. Thứ tự quyết định **cái gì được giữ trong vùng nào**.
+A collector may contain receivers, processors, and exporters. Their ordering determines **what is held within which boundary**.
 
 ~~~mermaid
 flowchart LR
@@ -905,25 +905,25 @@ flowchart LR
     G --> H["Controlled telemetry storage"]
 ~~~
 
-### 28.1. Không giả định pipeline nêu trên luôn tối ưu
+### 28.1. Do not assume the pipeline above is always optimal
 
-Thứ tự processors, tail processor semantics, redaction features và queue behavior tùy product/version. Cần kiểm tra config và test. Quan trọng nhất: dữ liệu không được phép chia sẻ phải bị loại **trước khi vượt trust boundary**.
+Processor ordering, tail processor semantics, redaction features, and queue behavior depend on product and version. Inspect actual configs and test. Most importantly: data not permitted for sharing must be removed **before crossing a trust boundary**.
 
-### 28.2. Trace affinity trong tail sampling
+### 28.2. Trace affinity in tail sampling
 
-Nếu spans của cùng một trace được đưa tới nhiều collector replicas khác nhau, mỗi instance có thể quyết định từ trace không đầy đủ. Cần routing/affinity/collective design phù hợp và đo incomplete traces.
+If spans of the same trace land on different collector replicas, each instance decides on an incomplete trace. Use proper routing/affinity/collective design and measure incomplete traces.
 
-### 28.3. Bounded tail buffer
+### 28.3. Bounded tail buffers
 
-Decision window, maximum traces in memory, eviction và late span policy có thể làm thiếu dữ liệu đúng lúc tải cao. Telemetry của sampler phải có health metrics không tạo raw PII.
+Decision windows, max traces in memory, eviction, and late-span policies can drop data right during traffic peaks. Sampler telemetry must emit health metrics without creating raw PII.
 
-### 28.4. Early redaction không có nghĩa lưu raw an toàn ở receiver
+### 28.4. Early redaction does not make raw ingestion at the receiver safe
 
-Receiver có thể đọc serialized payload trước processor; nếu đây là một external vendor, raw đã vượt boundary. Trong trường nhạy cảm, đặt sanitization tại nguồn/edge trước transmission.
+A receiver may read serialized payloads before processors run; if the receiver belongs to an external vendor, raw data has already crossed the boundary. For sensitive fields, sanitize at the source/edge before transmission.
 
-## 29. SQL: ước lượng tổng và tỷ lệ từ probability samples
+## 29. SQL: estimating totals and rates from probability samples
 
-Giả sử một bảng reporting gồm **root trace samples đã được chuẩn hóa an toàn** và mỗi sample có inclusion_probability được ghi đúng theo sampling design.
+Assume a reporting table contains **safely normalized root trace samples**, each with `inclusion_probability` accurately recorded per the sampling design.
 
 ~~~sql
 SELECT
@@ -945,25 +945,25 @@ WHERE observed_at >= :window_start
 GROUP BY service_name, route_template;
 ~~~
 
-### 29.1. Các điều kiện trước khi diễn giải
+### 29.1. Prerequisites before interpretation
 
-- Mọi eligible event phải có xác suất inclusion được định nghĩa theo design.
-- Retained samples phải ghi chính xác probability cuối cùng.
-- Không có drop không được ghi nhận do exporter/queue khiến inclusion sai.
-- Các event ở cùng nhóm được xử lý đúng sampling unit.
-- Không dùng dữ liệu từ tail rules dựa trên outcome nếu không tính đúng inclusion.
+- Every eligible event has an inclusion probability defined by design.
+- Retained samples accurately record final inclusion probability.
+- No unrecorded exporter/queue drops skew actual inclusion.
+- Events within each group share a consistent sampling unit.
+- Do not use outcome-conditional tail rules without properly computing inclusion.
 
-### 29.2. Tỷ lệ ước lượng
+### 29.2. Estimated ratios
 
-Có thể tính estimated_errors/estimated_requests khi cả hai dùng cùng population/sampling design. Với data chất lượng cao, nên so với full metrics counters; không giả định ratio of estimates là không bias tuyệt đối.
+`estimated_errors / estimated_requests` can be computed when both share the same population and sampling design. For high-confidence metrics, compare against full metric counters; do not assume a ratio of estimates is strictly unbiased.
 
-### 29.3. Không in raw identifiers
+### 29.3. Do not output raw identifiers
 
-service_name và route_template cần allowlist, không dùng raw user URL hoặc query params làm grouping. Nếu output cho external recipient hoặc group quá nhỏ, review inference.
+`service_name` and `route_template` must be allowlisted; never group by raw user URLs or query parameters. If output goes to external recipients or groups are very small, review for inference risks.
 
-## 30. SQL: phân biệt full traffic counters với trace samples
+## 30. SQL: separating full traffic counters from trace samples
 
-Một dashboard có thể giữ nguồn metric counters/histogram và nguồn trace exemplars riêng.
+A dashboard may keep metric counter/histogram sources separate from trace exemplar sources.
 
 ~~~sql
 SELECT
@@ -978,672 +978,670 @@ WHERE minute_bucket >= :window_start
 GROUP BY minute_bucket, service_name, route_template;
 ~~~
 
-Không lấy COUNT(*) của governed_trace_samples thay total_requests khi traces đã sampled hoặc tail biased. Định nghĩa metrics aggregation period, reset semantics, missing scrape handling và source coverage trước khi dùng SLO.
+Never substitute `COUNT(*)` over `governed_trace_samples` for `total_requests` when traces are sampled or tail-biased. Define metric aggregation intervals, reset semantics, missing-scrape handling, and source coverage before using SLOs.
 
-### 30.1. Query này vẫn có giới hạn
+### 30.1. This query still has limits
 
-Nếu metric ingestion có gap hoặc labels không đầy đủ, counts cũng có bias. “Full counters” nghĩa instrumentation đo đủ population theo contract và hệ thống có giám sát drop/reset; không phải phép màu không thể lỗi.
+If metric ingestion has gaps or incomplete labels, counts are still biased. "Full counters" means instrumentation measures the full contract population and monitors drops/resets—not an infallible magic source.
 
-### 30.2. Số lượng samples cần đi cùng actual rate
+### 30.2. Sample counts must accompany actual rates
 
-Một bảng thêm columns sample_policy_version, effective_p, dropped_by_reason, collector_coverage để giải thích vì sao n thay đổi theo tuần.
+Add columns such as `sample_policy_version`, `effective_p`, `dropped_by_reason`, and `collector_coverage` to explain why `n` varies week over week.
 
-## 31. Tỷ lệ effective khi có nhiều tầng sample
+## 31. Effective rate across multi-tier sampling
 
-Nhiều systems có SDK head sampler rồi collector tiếp tục tail/drop.
+Many systems run an SDK head sampler followed by tail sampling or dropping at the collector.
 
-### 31.1. Hai phép chọn độc lập đơn giản
+### 31.1. Two simple independent selections
 
-Nếu mỗi root trace được giữ ở tầng A với p_A và tầng B độc lập với p_B trên những trace đến B, inclusion tổng gần bằng:
+If each root trace is kept at layer A with probability \(p_A\) and layer B independently samples arriving traces with \(p_B\), overall inclusion is approximately:
 
 \[
 p_{\mathrm{end}}=p_Ap_B
 \]
 
-Điều kiện độc lập và cùng population rất quan trọng. Nếu tầng B ưu tiên lỗi hoặc rate-limit theo load, không dùng một p_B cố định cho tất cả traces.
+Independence and identical population units are crucial. If layer B prioritizes errors or rate-limits under load, you cannot apply a single fixed \(p_B\) across all traces.
 
-### 31.2. Không thể phục hồi những trace đã bị head drop
+### 31.2. Head-dropped traces cannot be recovered
 
-Tail sampler không thấy traces bị SDK bỏ từ đầu; không thể giữ mọi lỗi bằng tail sampling nếu upstream head sampling đã drop những lỗi chưa biết. Thiết kế hybrid phải giải quyết tradeoff này bằng metrics/events khác hoặc cơ chế có coverage phù hợp.
+A tail sampler never sees traces dropped by the SDK upfront; tail sampling cannot retain every error if upstream head sampling already discarded unknown failures. Hybrid designs must address this tradeoff via separate metrics/events or targeted coverage mechanisms.
 
-### 31.3. Parent propagation làm probability khác giữa spans
+### 31.3. Parent propagation creates differing probabilities across spans
 
-Nếu parent từ external có quyết định sampled, inclusion phụ thuộc nguồn và trust boundary. Số root traces được sample và tổng spans được giữ có thể không tỷ lệ đơn giản.
+If an external parent supplies a `sampled` decision, inclusion depends on the source and trust boundary. Sampled root traces and total retained spans may not scale proportionally.
 
-### 31.4. Ghi version và decision reasons
+### 31.4. Record versions and decision reasons
 
-Để giải thích dashboard, lưu sampler path, effective policy version, stratum và decision outcomes dạng metadata an toàn. Không thêm raw identity chỉ để gỡ lỗi sampling.
+To keep dashboards explainable, store sampler path, effective policy version, stratum, and decision outcomes as safe metadata. Never add raw identity merely to debug sampling.
 
-## 32. Lấy mẫu logs, traces và metrics cùng lúc
+## 32. Sampling logs, traces, and metrics simultaneously
 
-Một request thành công có thể:
-- Ghi metric count 1 theo route/status.
-- Có trace được giữ 1% theo policy.
-- Có log debug được giữ bằng rate limit.
-- Có security audit event nếu xảy ra action thuộc danh mục bắt buộc.
+A successful request may:
+- Increment a metric count of 1 by route/status.
+- Have its trace kept at 1% per policy.
+- Have debug logs kept under a rate limit.
+- Emit a security audit event if a mandatory audited action occurred.
 
-### 32.1. Đa luồng telemetry không tự loại trùng
+### 32.1. Multiple telemetry streams do not deduplicate themselves
 
-Một tracing SDK có thể tự phát spans và application logger cũng ghi correlation ID; APM agent có thể nhận cả hai. Cần inventory producers/exporters để không giữ hai bản cùng raw data.
+A tracing SDK may emit spans while the application logger also writes a correlation ID, and an APM agent may capture both. Inventory producers/exporters to avoid retaining duplicate raw copies.
 
 ### 32.2. Cross-signal correlation
 
-Log có traceId nhưng trace bị dropped là hợp lệ nếu log schema/retention cho phép. UI cần thể hiện “trace not sampled/expired” thay vì báo hệ thống downstream không chạy.
+A log carrying a `traceId` whose trace was dropped is normal when schema/retention allows. UIs should display "trace not sampled/expired" rather than implying downstream services failed to execute.
 
-### 32.3. Error exemplar vs total error count
+### 32.3. Error exemplars vs. total error count
 
-Giữ một vài traces lỗi để debug và metric error_count đầy đủ trong budget. Không coi error trace sample count là số sự cố thực.
+Keep a bounded set of error traces for debugging while maintaining full `error_count` metrics within budget. Never treat error trace sample counts as actual incident counts.
 
-### 32.4. Quan sát sampler riêng
+### 32.4. Observe the sampler itself
 
-Sampler health metrics nên có input_events, eligible_events, sampled_events, dropped_by_sampler, dropped_by_overflow, buffer_evictions và unknown_count, với labels an toàn. Không phát raw content trong metrics.
+Sampler health metrics should track `input_events`, `eligible_events`, `sampled_events`, `dropped_by_sampler`, `dropped_by_overflow`, `buffer_evictions`, and `unknown_count` using safe labels. Never emit raw content in metrics.
 
-## 33. Profiling, session replay và synthetic telemetry
+## 33. Profiling, session replay, and synthetic telemetry
 
-Không phải tín hiệu nào cũng có cùng đơn vị sampling. CPU profiling thường lấy samples theo thời gian; session replay có thể lấy mẫu theo phiên; synthetic monitoring chủ động tạo requests.
+Not every signal shares the same sampling unit. CPU profiling samples by time; session replay samples by session; synthetic monitoring actively generates requests.
 
 ### 33.1. Profiling
 
-CPU/heap sampling có thể chọn một phần stack traces hoặc allocations để ước lượng điểm nóng. Điều đó không thay trace sampling; một profiler có thể đọc strings, class names hoặc heap snapshots chứa dữ liệu nhạy cảm tùy loại công cụ.
+CPU/heap sampling captures a subset of stack traces or allocations to find hotspots. It does not replace trace sampling; depending on the tool, a profiler may inspect strings, class names, or heap snapshots containing sensitive data.
 
 ### 33.2. Session replay
 
-Session replay có thể ghi keystrokes, text fields, màn hình, ảnh, form input hoặc network activity. Chọn 1% sessions mà không mask fields vẫn tạo bản ghi nhạy cảm trong sessions được chọn. Cần masking từ đầu, region/provider review, user transparency/quyền theo bối cảnh, TTL và không capture những screens/fields không cần.
+Session replay can capture keystrokes, text fields, screens, images, form inputs, or network activity. Sampling 1% of sessions without masking still records sensitive entries in the selected sessions. Apply early masking, region/provider reviews, contextual user transparency/consent, TTLs, and exclusion of unnecessary screens/fields.
 
 ### 33.3. Synthetic monitoring
 
-Một synthetic request có thể dùng fake account, canary field hoặc test credentials. Không dùng production secret trong synthetic telemetry. Đảm bảo test data và logs có owner/TTL, không vô tình báo động bảo mật hoặc gửi thông tin giả tới đối tác thật.
+Synthetic requests may use fake accounts, canary fields, or test credentials. Never use production secrets in synthetic telemetry. Ensure test data and logs have owners/TTLs and do not trigger false security alarms or leak fake payloads to real partners.
 
-### 33.4. Sampling theo người dùng có rủi ro fairness
+### 33.4. Per-user sampling carries fairness risks
 
-Nếu chọn cùng một nhóm người liên tục, hệ thống có thể quan sát họ nhiều hơn và tăng khả năng liên kết. Xem purpose, consent/legal basis khi áp dụng, session duration, retention và các alternative aggregate methods.
+Repeatedly selecting the same subset of users subjects them to disproportionate observation and increases linkability. Evaluate purpose, consent/legal basis where applicable, session duration, retention, and aggregate alternatives.
 
-### 33.5. Không nhầm profiler sample count với request rate
+### 33.5. Do not confuse profiler sample counts with request rates
 
-Một CPU profiler ghi 100 samples không có nghĩa 100 HTTP requests; phải đọc sampling frequency/time dimension và cách aggregation của tool thực.
+A CPU profiler recording 100 samples does not mean 100 HTTP requests; interpret sampling frequency, time dimensions, and tool-specific aggregation properly.
 
-## 34. An toàn dữ liệu trong telemetry pipelines và vendors
+## 34. Data security across telemetry pipelines and vendors
 
-Một telemetry pipeline có thể gồm ứng dụng, sidecar, collector, queue, data processor, cloud vendor, SIEM, data lake và dashboard. Mỗi thành phần có thể lưu **raw hoặc derived copies**.
+A telemetry pipeline may include applications, sidecars, collectors, queues, data processors, cloud vendors, SIEMs, data lakes, and dashboards. Each component may store **raw or derived copies**.
 
-### 34.1. Data map cần ghi gì?
+### 34.1. What must the data map record?
 
-- Producers/auto-instrumentation libraries.
-- Allowed fields và sensitive field labels.
-- Collector endpoints, region và processing authority.
-- Buffers, queue, retry storage, disk spool.
-- Exporter destinations và external vendors.
-- Transform/redact/sample stages và thứ tự thực.
-- Raw, masked, aggregated, sampled representations.
-- Access roles và tenant isolation.
-- Retention schedules, archive, backups, deletion.
-- Rehydration, query exports và incident evidence.
+- Producers and auto-instrumentation libraries.
+- Allowed fields and sensitive-field labels.
+- Collector endpoints, regions, and processing authority.
+- Buffers, queues, retry storage, and disk spools.
+- Exporter destinations and external vendors.
+- Transform/redact/sample stages and their execution order.
+- Raw, masked, aggregated, and sampled representations.
+- Access roles and tenant isolation.
+- Retention schedules, archives, backups, and deletion.
+- Rehydration, query exports, and incident evidence.
 
-### 34.2. Một vendor được dùng cho monitoring vẫn là recipient
+### 34.2. A monitoring vendor is still a recipient
 
-Nếu traces chứa dữ liệu cá nhân hoặc bí mật kinh doanh, việc gửi sang vendor là chia sẻ/xử lý có scope. Chọn sampling 1% không miễn trách nhiệm về data location, controls, access, subprocessor và retention.
+If traces contain personal data or business secrets, sending them to a vendor constitutes scoped sharing/processing. Sampling at 1% does not waive obligations around data location, controls, access, subprocessors, and retention.
 
 ### 34.3. Collector config drift
 
-Một lần upgrade instrumentation có thể tự bật HTTP headers, full URL hoặc SQL query values. Cần field allowlist tests, configuration diff review và runtime synthetic canary checks.
+An instrumentation upgrade can silently turn on HTTP headers, full URLs, or SQL query values. Enforce field allowlist tests, configuration diff reviews, and runtime synthetic canary checks.
 
 ### 34.4. Incident forensic copies
 
-Khi điều tra, có thể export traces vào ticket hoặc notebook. Đây là bản sao mới cần classification, owner, TTL và access. Không forward raw APM snapshots toàn tổ chức.
+During investigations, traces may be exported into tickets or notebooks. These are new copies requiring classification, owner, TTL, and access control. Never forward raw APM snapshots organization-wide.
 
-## 35. Collector buffers, queues và retry copies
+## 35. Collector buffers, queues, and retry copies
 
-Một telemetry signal có thể bị sample/drop sau khi đã được đặt vào buffer. Cần biết **dữ liệu đã tồn tại ở đâu, trong bao lâu, có bị copy sang disk không**.
+A telemetry signal may be sampled or dropped only after sitting in a buffer. Know **where data lived, for how long, and whether it spilled to disk**.
 
-### 35.1. Những nơi thường bị bỏ sót
+### 35.1. Commonly overlooked locations
 
-| Vị trí | Rủi ro | Kiểm soát |
+| Location | Risk | Control |
 |---|---|---|
-| SDK in-memory queue | Raw attributes tồn trong RAM | Limits, early sanitization |
-| Batch processor | Events chờ export | Max batch/age, scoped process memory |
-| Tail buffer | Traces chưa quyết định | Decision window, memory bounds |
-| Retry queue | Signal bị thất bại gửi đi | TTL, encryption/quota, cleanup |
-| Disk spool/WAL | Tạm lưu khi backend outage | Encryption, ACL, retention |
-| Kafka/topic | Payload telemetry lâu sống | Broker retention và tenant scope |
-| Collector logs | Debug in/out payloads | Không log raw batches |
+| SDK in-memory queue | Raw attributes sit in RAM | Limits, early sanitization |
+| Batch processor | Events queued for export | Max batch/age, scoped process memory |
+| Tail buffer | Undecided traces | Decision window, memory bounds |
+| Retry queue | Signals failing delivery | TTL, encryption/quota, cleanup |
+| Disk spool/WAL | Temporary storage during outages | Encryption, ACL, retention |
+| Kafka/topic | Long-lived telemetry payloads | Broker retention and tenant scope |
+| Collector logs | Debug in/out payloads | Do not log raw batches |
 | DLQ | Failed payload serialization | No raw by default, evidence controls |
-| Vendor ingress | Raw dữ liệu trước sampling backend | External recipient review |
-| Backup snapshots | Buffer/queue files đã backup | Backup scope và restore deletion gates |
+| Vendor ingress | Raw data prior to backend sampling | External recipient review |
+| Backup snapshots | Backed-up buffer/queue files | Backup scope and restore deletion gates |
 
-### 35.2. Dropping không luôn xóa memory ngay lập tức
+### 35.2. Dropping does not always wipe memory immediately
 
-Một sampler quyết định bỏ span không tự bảo đảm mọi reference/buffer đã bị xóa vật lý tức thời. Thiết kế ephemeral lifetime và tránh persistent copies không cần.
+A sampler dropping a span does not guarantee all memory references/buffers are zeroed instantaneously. Design for ephemeral lifetimes and avoid unnecessary persistent copies.
 
 ### 35.3. Resource pressure
 
-Một tail sampler có thể mất traces do buffer eviction, dẫn tới bias trùng đúng thời điểm incident. Monitoring phải phân biệt policy_drop và overload_drop, nếu không dashboard sẽ đánh giá sai độ tin cậy.
+A tail sampler can lose traces via buffer eviction, creating bias precisely during incidents. Monitoring must distinguish `policy_drop` from `overload_drop`, or dashboards will misjudge reliability.
 
-### 35.4. Encrypt không hợp thức hóa giữ lâu
+### 35.4. Encryption does not justify indefinite retention
 
-Một queue được mã hóa vẫn là kho dữ liệu có retention/ownership. Có policy cleanup, quyền và audit; không để spool giữ raw vô hạn do exporter fail.
+An encrypted queue is still a data store needing retention and ownership. Enforce cleanup policies, access controls, and audits; never let spools hold raw data indefinitely when exporters fail.
 
-## 36. Retention và xóa dữ liệu telemetry đã lấy mẫu
+## 36. Retention and deletion of sampled telemetry
 
-Khi telemetry đã được giữ, nó trở thành asset với lifecycle riêng. Sampling không tạo retention khác mặc định.
+Once telemetry is retained, it becomes an asset with its own lifecycle. Sampling does not automatically establish a different retention period.
 
-### 36.1. Các record families khác nhau
+### 36.1. Distinct record families
 
-- Debug traces có thể cần TTL khác security audit.
-- System logs có thể khác application exception logs.
-- Profiles, session replay và AI traces có thể nhạy cảm hơn metrics aggregates.
-- Incident evidence có thể có hold hợp lệ trong case cụ thể.
-- Searchable raw traces khác aggregated dashboards.
+- Debug traces may need a different TTL than security audits.
+- System logs may differ from application exception logs.
+- Profiles, session replays, and AI traces may be more sensitive than metric aggregates.
+- Incident evidence may carry a valid hold for a specific case.
+- Searchable raw traces differ from aggregated dashboards.
 
-Không áp một thời hạn do tên công cụ hoặc mức Confidential/Restricted tự quyết định.
+Never assign one blanket retention solely by tool name or a Confidential/Restricted tier.
 
-### 36.2. Khi purpose kết thúc
+### 36.2. When purpose ends
 
-Cần xác định log/trace export nào còn, dashboards/snapshots/indexes, collector spools, backups và partner/vendor copies. Disposition theo schedule/holds và actual provider support, không chỉ ẩn trace khỏi UI.
+Identify remaining log/trace exports, dashboards/snapshots/indexes, collector spools, backups, and partner/vendor copies. Execute disposition per schedules, holds, and actual provider support—not merely hiding traces in the UI.
 
-### 36.3. Khi có yêu cầu xóa hợp lệ
+### 36.3. When a valid deletion request arrives
 
-Nếu telemetry chứa dữ liệu của subject, cần controlled search/lineage, xem quyền và retention exceptions, xóa hoặc hạn chế xử lý các copies trong scope, theo dõi status và evidence. Không tạo index raw phone trong SIEM chỉ để tìm request deletion.
+If telemetry contains subject data, apply controlled search/lineage, evaluate permissions and retention exceptions, delete or restrict processing of in-scope copies, and track status and evidence. Do not index raw phone numbers in a SIEM just to search deletion requests.
 
-### 36.4. Deletion vs retention of backups
+### 36.4. Deletion vs. backup retention
 
-Một snapshot backup có thể chứa logs đã hết purpose nhưng không hỗ trợ sửa từng record. Cần rotation/access restrictions, restore tombstones và minh bạch về giới hạn vật lý theo chính sách; không tuyên bố erasure tức thì nếu chưa chứng minh.
+A backup snapshot may contain out-of-purpose logs without supporting per-record edits. Enforce rotation, access restrictions, restore tombstones, and policy transparency regarding physical limits; never claim instant erasure without verification.
 
-### 36.5. Sampling policy changes không cấp quyền hồi sinh data
+### 36.5. Sampling policy changes do not authorize resurrecting data
 
-Khi tăng p hôm nay, không được đọc lại raw request bodies lịch sử từ backup để “lấp trace thiếu” nếu không còn purpose/quyền. Historical reprocessing phải kiểm tra current obligations.
+Raising `p` today does not permit reading historical raw request bodies from backups to "fill missing traces" once purpose/authority has expired. Any historical reprocessing must check current obligations.
 
-## 37. Data subject protection, log redaction và xử lý sai sót
+## 37. Data subject protection, log redaction, and error remediation
 
-Telemetry thường có identifiers gián tiếp, nên privacy/data-protection work cần đánh giá khả năng nhận diện và quyền truy xuất.
+Telemetry frequently contains indirect identifiers, so privacy/data-protection workflows must assess identifiability and access controls.
 
-### 37.1. Finding nếu lộ raw PII
+### 37.1. Finding when raw PII leaks
 
-Nếu detector phát hiện recipient_phone trong traces, đặt finding kèm source service, attribute path, exporter, label/purpose và evidenceRef có quyền. Sửa instrumentation để không tạo attribute đó, rồi xử lý bản đã lưu theo policy.
+If a detector spots `recipient_phone` in traces, log a finding recording source service, attribute path, exporter, label/purpose, and an authorized `evidenceRef`. Fix instrumentation to stop emitting the attribute, then remediate stored copies per policy.
 
-### 37.2. Không phụ thuộc regex đơn độc
+### 37.2. Do not rely on regex alone
 
-Phone/email/secret có thể nằm trong nested JSON, URL-encoded query, Unicode, logs từ exception hoặc OCR ảnh. DLP detection là defense-in-depth; field allowlist và source minimization chính yếu hơn.
+Phone numbers, emails, or secrets can hide inside nested JSON, URL-encoded queries, Unicode, exception logs, or OCR images. DLP detection is defense-in-depth; field allowlists and source minimization remain primary.
 
-### 37.3. Tách incident evidence khỏi telemetry thông thường
+### 37.3. Separate incident evidence from routine telemetry
 
-Nếu một raw trace được lưu làm bằng chứng điều tra, cần case/hold scope, actor rights, retention schedule và minimal evidence, không copy full trace vào chat/ticket rộng.
+If a raw trace is preserved as investigation evidence, bind it to case/hold scope, actor rights, retention schedule, and minimal evidence—never paste full traces into broad chats/tickets.
 
-### 37.4. Không dùng sampling để làm giảm nghĩa vụ xử lý
+### 37.4. Do not use sampling to minimize remediation obligations
 
-Một việc thu thập trái purpose dù chỉ 10 records vẫn cần remediation phù hợp. Sampling ratio không làm data owner hết trách nhiệm đối với những records đó.
+Out-of-purpose collection of even 10 records still requires proper remediation. Sampling ratio does not absolve the data owner of responsibility for those records.
 
-## 38. Bảo mật trace correlation và truy vấn hậu kỳ
+## 38. Securing trace correlation and post-hoc queries
 
-Telemetry backend có thể cho phép truy vấn theo traceId, user attribute, URL hoặc request header. Query capabilities cũng là bề mặt rò.
+Telemetry backends often allow querying by `traceId`, user attributes, URLs, or request headers. Query capabilities are themselves a leakage surface.
 
-### 38.1. Need-to-know trên query
+### 38.1. Need-to-know on queries
 
-Operations có thể xem p95 và error category, nhưng không tự được đọc mọi raw attribute của những traces khác tenant. Áp resource/tenant scope, field-level masking và access audit trên backend nếu hỗ trợ.
+Operations may view P95 latency and error categories, without automatically reading every raw attribute of other tenants' traces. Enforce resource/tenant scoping, field-level masking, and backend access auditing where supported.
 
-### 38.2. Trace links và exemplars
+### 38.2. Trace links and exemplars
 
-Một metric exemplar link tới trace có thể đưa người xem sang dữ liệu nhạy cảm. Tránh bypass permissions bằng deep link/bearer URLs; trang chi tiết phải reauthorize user.
+A metric exemplar link to a trace can lead viewers into sensitive data. Prevent permission bypass via deep links or bearer URLs; detail views must reauthorize the user.
 
-### 38.3. Query exports và saved dashboards
+### 38.3. Query exports and saved dashboards
 
-Export CSV từ tracing backend, screenshot, notebook, email subscriptions và saved query results đều là bản sao mới với purpose/TTL. Đừng để các exports này vượt retention của nguồn mà không review.
+CSV exports from a tracing backend, screenshots, notebooks, email subscriptions, and saved query results are new copies requiring purpose and TTL. Do not let exports outlive the source retention without review.
 
 ### 38.4. Query inference
 
-Nếu dashboard cho phép drill-down tới nhóm rất nhỏ hoặc filter nhiều dimensions, người xem có thể suy ra một customer action dù không thấy raw ID. Cần kiểm tra output grain, low-count suppression và quyền.
+If a dashboard allows drilling down to very small groups or filtering across many dimensions, viewers can infer an individual customer's actions even without raw IDs. Enforce output granularity, low-count suppression, and access controls.
 
-## 39. Overload, failures và chế độ an toàn
+## 39. Overload, failures, and safe modes
 
-Sampler phải phản ứng với failures mà **không phá khả năng phát hiện sự cố hoặc mở quyền ghi raw**.
+Samplers must respond to failures **without breaking incident detection or opening raw logging**.
 
-### 39.1. Các failure modes
+### 39.1. Failure modes
 
-| Failure | Hiệu ứng | Hành động |
+| Failure | Effect | Action |
 |---|---|---|
-| SDK sampler misconfigured | Drop gần hết traces | Test config + health |
-| Collector queue full | Overload drop | Metrics/alerts và scoped capacity |
+| SDK sampler misconfigured | Drops nearly all traces | Config tests + health metrics |
+| Collector queue full | Overload drops | Metrics/alerts and scoped capacity |
 | Tail buffer evicted | Missing rare events | Bound/monitor trace decisions |
 | Trace sharding broken | Partial traces | Trace affinity/rebalancing |
-| Exporter retries long | Disk raw backlog | TTL, size, encryption, controlled cleanup |
-| Vendor outage | Missing observations | Fallback/backpressure theo signal policy |
-| Regex sanitizer misses field | Sensitive attribute escapes | Source allowlist, incident |
-| Metrics cardinality explosion | Cost/availability | Dimension constraints và alert |
-| Remote parent spam sampled=true | High collector load | Trust policy + rate limits |
+| Exporter retries stall long | Raw disk backlog | TTL, size limits, encryption, cleanup |
+| Vendor outage | Missing observations | Fallback/backpressure per signal policy |
+| Regex sanitizer misses field | Sensitive attribute escapes | Source allowlist, incident response |
+| Metrics cardinality explosion | Cost/availability hit | Dimension constraints and alerts |
+| Remote parent spams `sampled=true` | High collector load | Trust policy + rate limits |
 | Audit pipeline shares debug quota | Critical evidence lost | Separate budgets/durability |
 | Retention job fails | Old traces persist | Expired-not-disposed metrics |
-| Restore replays old telemetry | Old raw fields served again | Current access/deletion gate |
+| Restore replays old telemetry | Old raw fields re-exposed | Current access/deletion gates |
 
-### 39.2. Fail open vs fail closed
+### 39.2. Fail open vs. fail closed
 
-Không có một lựa chọn chung. Với optional debug traces có thể drop khi privacy control không xác minh được, trong khi mandatory audit có thể cần durable queue, alert/fail operation theo thiết kế nghiệp vụ và obligations. Quyết định cần threat model/availability tradeoff được phê duyệt; không tự bật raw logging như fallback.
+No single choice fits all cases. Optional debug traces can drop when privacy controls cannot be verified, whereas mandatory audits may need durable queues and alerting/fail-closed behavior per business design and obligations. Decisions require an approved threat model/availability tradeoff; never fall back to raw logging.
 
-### 39.3. Không che khoảng trống
+### 39.3. Do not mask data gaps
 
-Một dashboard mất metrics/trace do collector failure phải hiển thị gap/unknown, không gộp 0 samples thành 0 errors. Có independent health signals khi khả thi.
+A dashboard missing metrics/traces due to collector failure must display gap/unknown status rather than collapsing 0 samples into 0 errors. Maintain independent health signals where feasible.
 
-### 39.4. Không tự scale retention theo load
+### 39.4. Do not extend retention dynamically under load
 
-Để tránh quota, không tự chuyển raw traces lâu hạn sang bucket không được quản trị. Giảm fields, điều chỉnh sampling của dữ liệu eligible và retention đúng schedule.
+To save quota, never shunt raw traces into an unmanaged long-term bucket. Trim fields, adjust sampling on eligible data, and enforce scheduled retention.
 
-## 40. Incident mode: tăng sampling có trách nhiệm
+## 40. Incident mode: increasing sampling responsibly
 
-Khi sự cố xảy ra, đội vận hành thường muốn bật sampling 100%. Điều đó có thể hữu ích nhưng cũng nhân lượng bản telemetry.
+During incidents, operations teams often want 100% sampling. While helpful, it also multiplies telemetry records.
 
-### 40.1. Quy trình trước khi tăng
+### 40.1. Procedure before increasing sampling
 
-1. Xác định incidentRef, accountable operator và approved scope.
-2. Xem chính xác signal cần tăng: route, service, environment, status category.
-3. Xác minh field allowlist/sanitization vẫn hoạt động.
-4. Xem collector, storage/vendor egress, memory and quotas.
-5. Đặt time window, rollback trigger và owner.
-6. Ghi sampling policy version và effective p.
-7. Đảm bảo audit security pipeline không bị giảm coverage do quota.
-8. Kiểm tra trace completeness/health trong thời gian tăng.
-9. Kết thúc incident mode đúng hạn và cleanup extra copies.
-10. Review có cần thay instrumentation để tránh raw leakage.
+1. Identify `incidentRef`, accountable operator, and approved scope.
+2. Target exact signals needing elevation: route, service, environment, status category.
+3. Verify field allowlists/sanitization remain active.
+4. Check collector capacity, storage/vendor egress, memory, and quotas.
+5. Set a time window, rollback trigger, and owner.
+6. Record the sampling policy version and effective `p`.
+7. Ensure the security audit pipeline suffers no quota-induced loss.
+8. Monitor trace completeness/health while elevated.
+9. Terminate incident mode on schedule and clean up extra copies.
+10. Review whether instrumentation changes are needed to prevent raw leakage.
 
-### 40.2. Không phải mọi lỗi cần full body
+### 40.2. Not every failure requires full bodies
 
-Lỗi 500 có thể giải thích bằng error code, dependency timeout, method/route, status và sanitized exception type. Raw customer payload thường không thêm nhiều giá trị so với rủi ro.
+A 500 error can be diagnosed via error code, dependency timeout, method/route, status, and sanitized exception type. Raw customer payloads rarely justify their risk.
 
-### 40.3. Tail sampling có thể hữu ích trong incident
+### 40.3. Tail sampling can help during incidents
 
-Giữ nhiều slow/error traces giúp debug; nhưng collector đã nhận spans. Nếu provider không được phép xử lý dữ liệu thô, phải sanitize trước transport.
+Retaining more slow/error traces aids debugging, yet the collector still receives the spans. If the provider is not authorized to process raw data, sanitize before transport.
 
-### 40.4. Sau sự cố
+### 40.4. Post-incident
 
-Đối soát retention của high-volume incident traces, session captures, exports và ticket attachments. Không để “temporary debug mode” trở thành cấu hình vĩnh viễn.
+Reconcile retention for high-volume incident traces, session captures, exports, and ticket attachments. Never allow a "temporary debug mode" to become permanent configuration.
 
-## 41. Đo lường hiệu quả sampling và kiểm thử xác suất
+## 41. Measuring sampling effectiveness and probabilistic testing
 
-Một policy muốn dự báo chi phí/độ bao phủ cần có **telemetry của chính sampler** và test đúng sampling unit.
+A policy that accurately forecasts cost and coverage requires **telemetry on the sampler itself** and tests matching the true sampling unit.
 
-### 41.1. Các metrics quan trọng
+### 41.1. Key metrics
 
-- Number eligible root traces/events.
-- Number retained theo policy/stratum.
-- Effective p theo time window.
-- SDK drops vs collector drops/queue evictions.
+- Eligible root traces/events count.
+- Retained count by policy/stratum.
+- Effective `p` per time window.
+- SDK drops vs. collector drops/queue evictions.
 - Trace completeness and late spans.
-- Exporter success/failure, bytes in/out.
-- Collector memory/CPU/disk spool.
+- Exporter success/failure and bytes in/out.
+- Collector memory/CPU/disk spool usage.
 - High-cardinality attribute violations.
 - Sensitive synthetic canaries detected.
-- Required audit coverage và gaps.
-- Storage volume, retention lag, copy count.
+- Required audit coverage and gaps.
+- Storage volume, retention lag, and copy counts.
 
-### 41.2. Test tỷ lệ với khoảng chấp nhận
+### 41.2. Rate testing with acceptance intervals
 
-Với Bernoulli p=0.1 trên N=100.000 synthetic independent root trace IDs, kỳ vọng n=10.000, standard deviation:
+For Bernoulli \(p=0.1\) over \(N=100{,}000\) synthetic independent root trace IDs, expected \(n=10{,}000\) with standard deviation:
 
 \[
-\sigma=\sqrt{Np(1-p)}\approx94.9
+\sigma=\sqrt{Np(1-p)}\approx 94.9
 \]
 
-Có thể test tỉ lệ với tolerance có căn cứ thống kê; không assert phải đúng tuyệt đối 10.000. Tập mẫu test phải dùng trace IDs phù hợp và không tự ép distribution.
+Test observed rates within statistically grounded tolerances; do not assert an exact 10,000 match. Test inputs must use realistic trace IDs without artificially forcing the distribution.
 
-### 41.3. Test rare events
+### 41.3. Testing rare events
 
-Nếu policy cần giữ high-priority errors, tạo synthetic error traces ở các routes/sources để kiểm tra actual tail decisions khi buffer có tải và late spans. Không chỉ test bình thường 2xx.
+If policy requires keeping high-priority errors, generate synthetic error traces across routes/sources to verify actual tail decisions under buffer load and late spans—not only healthy 2xx paths.
 
-### 41.4. Test effective inclusion
+### 41.4. Testing effective inclusion
 
-Khi sampling nhiều tầng, test policy combinations và parent behavior. Không dựa vào p trong config mà bỏ qua exported/retained counts.
+In multi-tier sampling, test policy combinations and parent behavior. Never trust config `p` alone while ignoring exported/retained counts.
 
-### 41.5. Không đánh giá privacy bằng volume giảm
+### 41.5. Do not evaluate privacy by byte reduction
 
-Giảm 90% bytes không chứng minh không có PII. Test explicitly forbidden attributes ở output cuối và ở pre-export trust boundaries.
+Reducing bytes by 90% proves nothing about PII absence. Explicitly test forbidden attributes at final output and pre-export trust boundaries.
 
-## 42. Ma trận kiểm thử telemetry sampling
+## 42. Telemetry sampling test matrix
 
-| Trường hợp | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| HTTP 2xx lớn, ratio sampling | Retained rate gần design trong tolerance |
-| Trace 5xx hiếm và tail priority | Có coverage theo policy và quota |
-| Head sampler bỏ trace lỗi | Metrics vẫn ghi actual error count |
-| Trace có nhiều spans | Parent/trace decision nhất quán theo contract |
-| Remote sampled flag từ client lạ | Không cấp thêm quyền/raw fields |
-| TraceId kém ngẫu nhiên | Sampling distribution test phát hiện lệch |
-| Producer/consumer async link | Propagation/retention đúng scope |
-| Collector replicas chia spans cùng trace | Incomplete trace detection/routing |
-| Tail buffer timeout | Coverage/late span status đúng |
-| Collector overload | Drop/eviction được đo và cảnh báo |
-| Adaptive p thay mỗi giờ | Dashboard không nhầm traffic với sample count |
-| Error oversampling | SLI không dùng raw error fraction của sample |
-| Head 10%, downstream 20% | Effective rate được tính đúng khi assumptions thỏa |
-| Rate limiter giữ tối đa N logs | Counter phản ánh tất cả eligible errors nếu cần |
-| Reservoir trên window | Inclusion method và window được test |
-| Metrics có email trong label | Privacy regression FAIL |
-| Raw URL query chứa phone | Sanitized route template, không export raw |
-| Authorization header captured | Field forbidden, FAIL |
-| SQL bind parameter có token | Không log raw query literals |
-| Unknown field mới trong DTO | Không tự vào allowlist |
-| Exception message chứa customer data | Safe error category hoặc filter |
-| Trace ID được dùng như user key | Linkability review |
-| RAG prompt/context trong span | Không raw ngoài scope |
-| Session replay có form field nhạy cảm | Mask/exclude trước capture |
-| Profiling snapshot chứa raw string | Review source/tool/retention |
-| Collector disk spool raw quá TTL | Retention/cleanup FAIL |
-| Exporter retry queue bị đầy | Gap alert, không silently success |
-| Vendor mới ở region khác | Recipient/data map review |
-| Query dashboard cross-tenant | Authorization DENY |
-| Trace exemplar link bypass permissions | DENY |
-| Saved report/export chứa raw traces | Export lifecycle controls |
-| Debug logging tăng 100% khi incident | Time-boxing, no raw fields |
-| Mandatory audit bị sample bởi trace flag | FAIL |
-| Audit pipeline downtime | Completeness gap alerts |
-| Sampling config rollback | Policy version/metrics giải thích đúng |
-| Synthetic canary secret xuất trong backend | Privacy incident/regression FAIL |
-| Xóa trace rồi còn search index/cached export | Deletion propagation incomplete |
-| Vendor backend delete API accepted | Pending until actual outcome |
-| Backup restore hồi sinh trace đã disposed | Restore gate FAIL |
-| Log level DEBUG bị bật toàn app | Guardrails/approval bắt buộc |
-| Full metrics nhưng missing scrapes | SLI quality gap displayed |
-| Small group metric dimension | Inference/aggregation review |
-| Quarantine raw event trong SIEM | Evidence retention/owner kiểm soát |
-| No samples because sampler offline | Dashboard shows UNKNOWN, không “0 errors” |
+| High-volume HTTP 2xx, ratio sampling | Retained rate matches design within tolerance |
+| Rare 5xx trace and tail priority | Covered per policy and quota |
+| Head sampler drops error trace | Metrics still record actual error count |
+| Multi-span trace | Parent/trace decision consistent per contract |
+| Remote `sampled` flag from untrusted client | Grants no extra permissions/raw fields |
+| Low-entropy `traceId` | Sampling distribution test flags skew |
+| Async producer/consumer link | Propagation/retention stay within scope |
+| Collector replicas split spans of same trace | Incomplete trace detection/routing works |
+| Tail buffer timeout | Coverage/late-span status accurate |
+| Collector overload | Drops/evictions measured and alerted |
+| Adaptive `p` changes hourly | Dashboard distinguishes traffic from sample count |
+| Error oversampling | SLI ignores raw error fraction of sample |
+| Head 10%, downstream 20% | Effective rate computed accurately when independent |
+| Rate limiter caps at N logs | Counter reflects all eligible errors if required |
+| Windowed reservoir | Inclusion method and window verified |
+| Email appears in metric label | Privacy regression FAIL |
+| Raw URL query contains phone | Sanitized route template; raw not exported |
+| `Authorization` header captured | Forbidden field FAIL |
+| SQL bind parameter contains token | Raw query literals not logged |
+| Unknown new field in DTO | Not auto-added to allowlist |
+| Exception message contains customer data | Safe error category or filtered |
+| Trace ID used as user key | Linkability review triggered |
+| RAG prompt/context in span | No out-of-scope raw text |
+| Session replay has sensitive form field | Masked/excluded before capture |
+| Profiling snapshot contains raw string | Source/tool/retention reviewed |
+| Collector disk spool holds raw past TTL | Retention/cleanup FAIL |
+| Exporter retry queue fills up | Gap alert fired, no silent success |
+| New vendor in different region | Recipient/data map review triggered |
+| Cross-tenant dashboard query | Authorization DENY |
+| Trace exemplar link bypasses permissions | DENY |
+| Saved report/export holds raw traces | Export lifecycle controls applied |
+| Debug logging boosted to 100% in incident | Time-boxed, no raw fields |
+| Mandatory audit sampled by trace flag | FAIL |
+| Audit pipeline downtime | Completeness gap alerts fired |
+| Sampling config rollback | Policy version/metrics explain shift |
+| Synthetic canary secret appears in backend | Privacy incident/regression FAIL |
+| Trace deleted but search index/export remains | Deletion propagation incomplete |
+| Vendor backend delete API returns accepted | Tracked as pending until actual outcome |
+| Backup restore resurrects disposed trace | Restore gate FAIL |
+| `DEBUG` log level enabled app-wide | Guardrails/approval required |
+| Full metrics but missing scrapes | SLI quality gap displayed |
+| Small-group metric dimension | Inference/aggregation review |
+| Quarantined raw event in SIEM | Evidence retention/owner controlled |
+| Zero samples because sampler offline | Dashboard shows `UNKNOWN`, not "0 errors" |
 
-### 42.1. Unit test chưa đủ
+### 42.1. Unit tests are insufficient
 
-Một hàm random trả tỷ lệ gần p chưa chứng minh dữ liệu được sanitize trước exporter hoặc audit được bảo vệ. Cần integration test từ instrumentation → collector → backend.
+A random function returning near `p` does not prove data is sanitized before export or audits are protected. Run integration tests from instrumentation → collector → backend.
 
-### 42.2. Test negative và positive
+### 42.2. Negative and positive testing
 
-Cần chứng minh retained traces hữu ích cho mục đích debug, đồng thời raw credential/PII không lọt ra ngoài. Một sampler luôn drop tất cả traces có thể trông an toàn nhưng không đáp ứng observability requirement.
+Prove retained traces remain diagnostically useful while raw credentials/PII stay out. A sampler dropping 100% of traces looks safe on paper yet fails observability requirements.
 
-### 42.3. Test dùng dữ liệu giả
+### 42.3. Test with synthetic data
 
-Không đưa số thẻ/token production hoặc thông tin khách thật vào file test để kiểm tra scanner. Dùng synthetic canary đã được duyệt và môi trường kiểm soát.
+Never embed production card numbers, tokens, or real customer details in test fixtures to verify scanners. Use approved synthetic canaries in controlled environments.
 
-## 43. Case study: telemetry sampling cho hệ thống giao hàng
+## 43. Case study: telemetry sampling for a delivery system
 
-### 43.1. Bối cảnh
+### 43.1. Context
 
-Một hệ thống gồm API Gateway, Order Service (Spring Boot), Delivery Service, Payments Adapter, Kafka, Redis, PostgreSQL, OpenTelemetry Collector và observability backend. Dịch vụ xử lý nhiều request đọc trạng thái đơn, ít lỗi kết nối và một số workflow thanh toán quan trọng.
+A platform comprises an API Gateway, Order Service (Spring Boot), Delivery Service, Payments Adapter, Kafka, Redis, PostgreSQL, OpenTelemetry Collector, and an observability backend. It handles heavy order-status read traffic, occasional connectivity errors, and critical payment workflows.
 
-Nguồn dữ liệu nghiệp vụ có orderRef, recipient_phone, shipping_address, payment_credential và support_note ở các nhãn khác nhau. Theo purpose chẩn đoán API, telemetry **chỉ cần** route template, status category, duration, service/dependency names và error category.
+Business data includes `orderRef`, `recipient_phone`, `shipping_address`, `payment_credential`, and `support_note` under distinct classifications. For API diagnostic purposes, telemetry **only needs** route template, status category, duration, service/dependency names, and error category.
 
-### 43.2. Thiết kế sai
+### 43.2. Flawed design
 
-- Application logger serialize OrderEntity chứa phone/address.
-- HTTP instrumentation ghi full URL và Authorization header.
-- Mọi request ghi debug body; collector tail sampling 1%.
-- Team thấy backend chỉ lưu 1% nên cho rằng đã minimization.
-- Alert error rate tính bằng error traces / total retained traces.
-- Incident mode bật 100% sampling cả môi trường.
-- Stored raw traces được export sang ticket và backup lâu hạn.
+- Application logger serializes `OrderEntity` including phone/address.
+- HTTP instrumentation records full URLs and `Authorization` headers.
+- Every request logs debug bodies; collector tail-samples at 1%.
+- Team assumes 1% backend storage equals data minimization.
+- Error-rate alerts compute `error_traces / total_retained_traces`.
+- Incident mode flips to 100% sampling across the entire environment.
+- Stored raw traces are exported into tickets and long-term backups.
 
-Vấn đề: raw fields đã vượt boundary trước tail drop, retention và sharing sai, selection bias, không có audit pipeline riêng, số liệu lỗi không đáng tin.
+Issues: raw fields crossed trust boundaries before tail dropping, improper retention and sharing, selection bias, no dedicated audit pipeline, and unreliable error metrics.
 
-### 43.3. Thiết kế cải tiến
+### 43.3. Improved design
 
-1. Data owner và platform xác định approved telemetry schema/field profiles.
-2. Bỏ raw body, phone, address, credential, token khỏi instrumentation; dùng route template, status và bounded error types.
-3. Giữ metric counters/histograms đủ coverage cho SLI; labels có cardinality limits.
-4. Dùng SDK head sampler có tỷ lệ minh họa phù hợp traffic cho root traces; propagate parent theo policy.
-5. Nếu cần tail priority cho error/slow traces, tổ chức ingress/edge và buffer theo trust boundary, không kỳ vọng tail drop ngăn raw egress.
-6. Có separate mandatory audit channel cho sensitive access/right changes, với full event coverage theo contract và fields tối thiểu.
-7. Lưu sample probability/policy version cho dashboard; không tính error rate bằng raw sample fractions.
-8. Thiết lập per-service/route quotas, resource limits, dropping/eviction metrics và active coverage alerts.
-9. Retention khác nhau theo signal families; logs/traces/export/retry buffers có TTL và copy inventory.
-10. Khi incident tăng sampling có approval/time window; không mở raw capture.
-11. Chạy synthetic canary để xác nhận secret không lọt tới backend.
-12. Đối soát backups, saved reports, BI exports, traces cũ và provider deletion khi purpose hết.
+1. Data owner and platform team define approved telemetry schemas and field profiles.
+2. Remove raw bodies, phones, addresses, credentials, and tokens from instrumentation; emit route templates, status codes, and bounded error types.
+3. Maintain fully covered metric counters/histograms for SLIs with cardinality-bounded labels.
+4. Use an SDK head sampler at an illustrative rate suited to root-trace volume; propagate parent context per policy.
+5. Where tail priority is needed for error/slow traces, align ingress/edge and buffers with trust boundaries rather than relying on tail drops to stop raw egress.
+6. Operate a separate mandatory audit channel for sensitive access and permission changes with contract-complete events and minimal fields.
+7. Record sample probabilities/policy versions for dashboards; never compute error rates from raw sample fractions.
+8. Establish per-service/route quotas, resource caps, drop/eviction metrics, and active coverage alerts.
+9. Differentiate retention by signal family; enforce TTLs and copy inventories across logs, traces, exports, and retry buffers.
+10. Gate incident-mode sampling increases behind approval and time windows; keep raw capture disabled.
+11. Run synthetic canaries to verify secrets never reach the backend.
+12. Reconcile backups, saved reports, BI exports, old traces, and provider deletion when purpose ends.
 
-### 43.4. So sánh kỳ vọng sau cải tiến
+### 43.4. Expected outcomes after improvement
 
-| Nhu cầu | Nguồn đáp ứng | Cách kiểm chứng |
+| Need | Fulfilled by | Verification |
 |---|---|---|
-| Tỷ lệ lỗi chung | Metrics full counters | Denominator/error count nhất quán |
-| Điều tra slow requests | Tail/priority traces | Có representative slow examples |
-| Tối ưu lưu trữ | Head sampling/bounded buffers | Bytes/queue giảm theo kỳ vọng |
-| Không xuất raw contact | Source allowlist/sanitization | Synthetic canary và field scan |
-| Truy cập theo tenant | Backend RBAC/ABAC | Deny tests |
-| Bằng chứng thay quyền | Audit pipeline riêng | Coverage/integrity test |
-| Không giữ vô hạn | Retention/deletion plan | Expired assets và copies được đối soát |
-| Incident mode an toàn | Scoped/time-limited policy | Actual policy version và rollback |
+| Overall error rate | Full metric counters | Consistent denominator/error counts |
+| Slow-request investigation | Tail/priority traces | Representative slow examples present |
+| Storage optimization | Head sampling/bounded buffers | Bytes/queues shrink as expected |
+| No raw contact export | Source allowlist/sanitization | Synthetic canaries and field scans |
+| Tenant-scoped access | Backend RBAC/ABAC | Deny tests pass |
+| Permission-change evidence | Dedicated audit pipeline | Coverage/integrity tests pass |
+| No indefinite retention | Retention/deletion plan | Expired assets and copies reconciled |
+| Safe incident mode | Scoped/time-limited policy | Actual policy version and rollback verified |
 
-### 43.5. Bài học
+### 43.5. Takeaway
 
-Giảm volume có ích, nhưng **lượng dữ liệu ít hơn không tự là dữ liệu được phép thu**. Hệ thống tốt dùng telemetry cần thiết, sampling đúng câu hỏi, thống kê trung thực và lifecycle đầy đủ.
+Cutting volume helps, yet **less data does not automatically become authorized data**. Well-engineered systems emit only necessary telemetry, sample for the right questions, compute honest statistics, and enforce complete lifecycle governance.
 
-## 44. Metrics, cost và operational dashboard
+## 44. Metrics, cost, and operational dashboards
 
-Một dashboard cho sampling nên trả lời ít nhất bốn điều: **đã lấy mẫu bao nhiêu, đã bỏ vì policy hay overload, mẫu có đại diện không, và dữ liệu có đúng phạm vi không**.
+A sampling dashboard should answer at least four questions: **how much was sampled, whether drops came from policy or overload, whether samples are representative, and whether data stays within scope**.
 
-| KPI | Diễn giải |
+| KPI | Interpretation |
 |---|---|
-| Eligible root trace count | Population theo unit và contract |
-| Retained trace count | Kết quả sample thực |
-| Effective head/tail p | Theo window/stratum |
-| Dropped by policy | Giảm dữ liệu chủ động |
-| Dropped by overload/error | Khoảng trống quan sát |
-| Collector input/output bytes | Tải và chi phí |
-| Tail buffer evictions | Loss ở decision stage |
+| Eligible root trace count | Population per unit and contract |
+| Retained trace count | Actual sample output |
+| Effective head/tail `p` | By window/stratum |
+| Dropped by policy | Intentional data reduction |
+| Dropped by overload/error | Observability blind spots |
+| Collector input/output bytes | Load and cost |
+| Tail buffer evictions | Loss at decision stage |
 | Trace completeness | Diagnostic usefulness |
-| Metric scrape/counter gaps | Độ tin cậy SLI |
+| Metric scrape/counter gaps | SLI reliability |
 | Attribute cardinality budget violations | Cost/privacy risk |
 | Sensitive canary violations | Data minimization regression |
 | Unknown/unclassified fields | Governance backlog |
-| Audit event coverage | Bằng chứng bắt buộc |
+| Audit event coverage | Mandatory evidence |
 | Retention-expired-not-deleted | Lifecycle backlog |
 | Vendor/export copies tracked | Recipient/data map |
-| Incident mode active duration | Time-boxing |
+| Incident mode active duration | Time-boxing compliance |
 | Cross-tenant access attempts | Security monitoring |
 | Policy versions/rollbacks | Change control |
 
-### 44.1. Không đặt mức chi phí cố định
+### 44.1. Do not hardcode cost thresholds
 
-Vendor prices, ingestion limits, region và formats có thể thay đổi. Tính storage/network/processing TCO dựa trên dữ liệu và hợp đồng hiện hành, không lấy một con số giả định làm lý do bỏ audit.
+Vendor pricing, ingestion limits, regions, and formats evolve. Base storage/network/processing TCO on current data and contracts rather than using arbitrary numbers as an excuse to drop audits.
 
-### 44.2. p giảm có thể tăng bias
+### 44.2. Lowering `p` can worsen bias
 
-Một team có thể tối ưu cost bằng cách hạ p, nhưng giảm coverage tuyến ít traffic, rare errors và quality of sampling. Đánh giá tradeoffs cùng observability owner và data protection.
+Cutting `p` to save cost degrades coverage of low-traffic routes, rare errors, and sample quality. Evaluate tradeoffs jointly with the observability owner and data protection team.
 
-### 44.3. Không để dashboards hiển thị sensitive labels
+### 44.3. Keep sensitive labels off dashboards
 
-Even aggregated metrics có thể suy ngược khi group nhỏ. Áp access controls, aggregation granularity và field allowlist cho dashboards/exports.
+Even aggregated metrics can allow inference on small groups. Apply access controls, aggregation granularity, and field allowlists across dashboards and exports.
 
-## 45. Anti-patterns cần tránh
+## 45. Anti-patterns to avoid
 
-| Anti-pattern | Hậu quả | Cách cải thiện |
+| Anti-pattern | Consequence | Improvement |
 |---|---|---|
-| Sampling 1% nên cho phép log phone | Vẫn thu PII trái scope | Field omission trước sampler |
-| Tail sampling tại vendor rồi coi không chia sẻ | Raw đã rời trust boundary | Sanitization tại source/edge |
-| Mask ở dashboard | Raw vẫn nằm trong backend | Sanitize trước export |
-| Dùng SELECT * trong telemetry export | Sao dữ liệu thừa | Approved projections |
-| Dùng full URL làm metric label | Token/PII, cardinality | Route template |
-| Cho customerId vào baggage | Leak qua microservices | Controlled trace context |
-| Remote sampled flag cho phép raw span | Trust abuse | Separate field/auth policy |
-| Tính error rate trên tail sampled traces | Bias | Full counters hoặc weights |
-| Count spans = count requests | Sai đơn vị | Root trace unit |
-| Đặt p nhưng không đo effective p | Ảo giác kiểm soát | Runtime metrics |
-| Double sample không tính probability | Ước lượng sai | End-to-end inclusion |
-| Drop errors bằng random sampling | Bỏ rare incidents | Risk-aware trace plan |
-| Không có sample ở route ít traffic | Blind spot | Stratified/diagnostic plan |
-| Giữ 100% errors không quota | Overload và chi phí | Bounded policy + full counters |
-| Sampling audit permissions | Mất bằng chứng | Separate required audit |
-| Audit chứa raw request body | Overcollection | Minimal audit schema |
-| Collector buffer raw vô hạn | Tạo kho phụ | TTL, memory/disk controls |
-| Retry/queue drop không monitoring | Data gaps | Policy vs overload metrics |
-| Auto-instrumentation thêm fields | Dữ liệu mới lọt | Contract tests và review |
-| DLP regex được coi hoàn hảo | Bỏ encoded/complex data | Allowlist + tests |
-| Tăng 100% khi incident không thời hạn | Phơi nhiễm dài | Scoped approval/rollback |
-| Hash phone rồi cho vào trace | Linkability | Opaque controlled refs |
-| Tracing backend chung tenant không ACL | Cross-tenant leak | Resource/field authorization |
-| Export traces vào chat để debug | New copy | Controlled incident evidence |
-| Xóa UI record rồi báo data deleted | Cached/backups vẫn tồn tại | Data lineage + verification |
-| Backup restore telemetry cũ public | Hồi sinh data cũ | Current IAM/deletion gate |
-| 0 traces nghĩa 0 errors | Collector offline có thể | Unknown/coverage alerts |
-| Hardcode p theo chi phí hôm nay | Không theo SLO/incident | Governance/versioning |
-| Không biết sampling unit | Sai thống kê | Document design |
-| Sample rare group theo user cố định | Fairness/linkability | Trace-level/approved stratification |
+| "We sample 1%, so logging phone is fine" | Still collects out-of-scope PII | Omit fields before sampler |
+| Tail-sample at vendor and assume no sharing | Raw data crossed trust boundary | Sanitize at source/edge |
+| Mask only in the dashboard | Raw data persists in backend | Sanitize before export |
+| Use `SELECT *` in telemetry exports | Copies excess fields | Use approved projections |
+| Full URL as a metric label | Leaks tokens/PII, explodes cardinality | Use route templates |
+| Put `customerId` into baggage | Leaks across microservices | Use controlled trace context |
+| Let remote `sampled` flag allow raw spans | Trust abuse | Enforce separate field/auth policies |
+| Compute error rate from tail-sampled traces | Selection bias | Use full counters or proper weights |
+| Count spans = count requests | Wrong sampling unit | Use root trace unit |
+| Configure `p` without measuring effective `p` | Illusion of control | Track runtime metrics |
+| Double-sample without combined probability | Bad estimates | Track end-to-end inclusion |
+| Drop errors via random sampling | Misses rare incidents | Risk-aware trace plan |
+| Zero samples on low-traffic routes | Blind spots | Stratified/diagnostic plan |
+| Keep 100% of errors with no quota | Overload and cost spikes | Bounded policy + full counters |
+| Sample permission audits | Lost evidence | Dedicated required audit pipeline |
+| Put raw request bodies in audits | Overcollection | Minimal audit schema |
+| Unbounded raw collector buffers | Shadow data store | TTL, memory/disk controls |
+| Ignore retry/queue drops | Silent data gaps | Policy vs. overload metrics |
+| Auto-instrumentation adds new fields | Unreviewed data leaks | Contract tests and reviews |
+| Treat DLP regex as foolproof | Misses encoded/nested data | Allowlists + tests |
+| Leave 100% incident sampling on indefinitely | Prolonged exposure | Scoped approval/rollback |
+| Hash phone and attach to traces | Linkability | Controlled opaque refs |
+| Shared multi-tenant tracing backend without ACL | Cross-tenant leakage | Resource/field authorization |
+| Paste traces into chat to debug | Untracked copy | Controlled incident evidence |
+| Delete UI record and declare data gone | Caches/backups remain | Data lineage + verification |
+| Restore old telemetry publicly | Resurrects disposed data | Current IAM/deletion gates |
+| Assume 0 traces means 0 errors | Collector may be down | Unknown/coverage alerts |
+| Hardcode `p` solely from today's bill | Ignores SLO/incidents | Governance/versioning |
+| Unknown sampling unit | Broken statistics | Document sampling design |
+| Sample rare groups by fixed user ID | Fairness/linkability issues | Trace-level/approved stratification |
 
-## 46. Bài tập tình huống
+## 46. Case scenarios
 
-### Tình huống A — Tail sampler giữ 1% nhưng exporter nhận raw token
+### Scenario A — Tail sampler keeps 1% while exporter receives raw tokens
 
-**Câu hỏi:** Công ty có giảm được exposure trước vendor chưa?
+**Question:** Has the company reduced exposure before the vendor?
 
-**Gợi ý:** Chưa. Tail decision xảy ra sau receiver; bỏ token tại source/edge, kiểm tra retained data và incident.
+**Guidance:** No. Tail decisions occur after the receiver; remove tokens at source/edge, audit retained data, and handle as an exposure incident.
 
-### Tình huống B — Error rate 80% từ traces
+### Scenario B — 80% error rate reported from traces
 
-Collector giữ 100% lỗi và 2% thành công. Dashboard tính error traces / all retained traces.
+The collector keeps 100% of errors and 2% of successes. A dashboard computes `error_traces / all_retained_traces`.
 
-**Câu hỏi:** Tại sao 80% không phản ánh error rate thật?
+**Question:** Why does 80% not reflect the true error rate?
 
-**Gợi ý:** Selection bias. Dùng counters đầy đủ hoặc weighted estimator với known inclusion probabilities.
+**Guidance:** Selection bias. Use full counters or weighted estimators with known inclusion probabilities.
 
-### Tình huống C — Tất cả client set sampled=true
+### Scenario C — Every client sets `sampled=true`
 
-Một SDK phía ngoài gửi remote parent sampled flag, downstream cứ tăng trace volume.
+An external SDK sends a remote parent `sampled` flag, inflating downstream trace volume.
 
-**Câu hỏi:** Cần kiểm soát gì?
+**Question:** What controls are needed?
 
-**Gợi ý:** Remote trust policy, rate/resource guardrails, sanitization và không dùng sampled flag làm permission.
+**Guidance:** Remote trust policy, rate/resource guardrails, sanitization, and never treating `sampled` as an authorization grant.
 
-### Tình huống D — Một request 40 spans, sampler 10%
+### Scenario D — One request produces 40 spans with a 10% sampler
 
-Một engineer nói xác suất trace đầy đủ là 0.1 mũ 40.
+An engineer claims the probability of capturing a complete trace is `0.1` to the 40th power.
 
-**Câu hỏi:** Sai chỗ nào?
+**Question:** What is wrong with that claim?
 
-**Gợi ý:** Với root/parent-based sampling, spans cùng trace có thể kế thừa quyết định; không independent.
+**Guidance:** Under root/parent-based sampling, spans in the same trace inherit the decision; they are not independent.
 
-### Tình huống E — Metrics có customer_email
+### Scenario E — Metrics carry `customer_email`
 
-Team muốn chỉ giữ 1% metrics để giảm cardinality.
+The team proposes keeping only 1% of metrics to cut cardinality.
 
-**Câu hỏi:** Có giải quyết dữ liệu nhạy cảm không?
+**Question:** Does that solve the sensitive-data issue?
 
-**Gợi ý:** Không đầy đủ. Loại raw identity khỏi metric labels tại nguồn, dùng approved bounded dimensions.
+**Guidance:** Incompletely. Remove raw identity from metric labels at the source and use approved bounded dimensions.
 
-### Tình huống F — Collector mất spans lúc incident
+### Scenario F — Collector drops spans during an incident
 
-Error storms làm disk spool full, một số traces được giữ nhưng thiếu spans.
+Error storms fill the disk spool; some retained traces lack spans.
 
-**Câu hỏi:** Dashboard nên báo gì?
+**Question:** What should the dashboard communicate?
 
-**Gợi ý:** Queue/eviction loss và incomplete trace coverage; không coi mẫu đại diện.
+**Guidance:** Queue/eviction loss and incomplete trace coverage; do not treat the sample as representative.
 
-### Tình huống G — Audit event bị trace sampler drop
+### Scenario G — Audit event dropped by trace sampler
 
-Thay đổi quyền admin chỉ được ghi dưới dạng trace span với p=0.01.
+Admin permission changes are logged only as trace spans with `p=0.01`.
 
-**Câu hỏi:** Rủi ro?
+**Question:** What is the risk?
 
-**Gợi ý:** Mất bằng chứng security change. Tách mandatory audit với field-minimized schema và durable pipeline.
+**Guidance:** Loss of security-change evidence. Separate mandatory audits using a field-minimized schema and durable pipeline.
 
-### Tình huống H — Incident mode không reset
+### Scenario H — Incident mode never reset
 
-Debug traces 100% chạy nhiều tuần, thêm raw request body trong lúc điều tra.
+100% debug traces run for weeks with raw request bodies enabled during troubleshooting.
 
-**Câu hỏi:** Remediation?
+**Question:** What remediation is required?
 
-**Gợi ý:** Dừng raw capture, owner/incident scope, rollback, cleanup old copies, tests và time-boxed future policy.
+**Guidance:** Stop raw capture, establish owner/incident scope, roll back, clean up excess copies, add tests, and enforce time-boxed policies going forward.
 
-### Tình huống I — RAG prompt trong trace
+### Scenario I — RAG prompt inside a trace
 
-Một tracing agent auto capture full prompt và retrieved context rồi gửi third-party collector.
+A tracing agent auto-captures full prompts and retrieved context and exports to a third-party collector.
 
-**Câu hỏi:** Tail drop có đủ không?
+**Question:** Is tail dropping sufficient?
 
-**Gợi ý:** Không. Cần source omission, ACL trước retrieval, provider review và protected handling của bản đã gửi.
+**Guidance:** No. Apply source omission, pre-retrieval ACLs, provider review, and protected handling of already transmitted copies.
 
-### Tình huống J — p thay đổi nhưng báo traffic giảm
+### Scenario J — `p` drops and traffic is reported down
 
-Ngày đầu giữ 10%, hôm sau 1%. Raw trace count giảm 90%.
+Day one kept 10%, day two kept 1%. Raw trace count fell 90%.
 
-**Câu hỏi:** Có thể nói requests giảm 90% không?
+**Question:** Can you report that requests dropped 90%?
 
-**Gợi ý:** Không. So full metrics counters hoặc weighted estimates, ghi effective p theo window.
+**Guidance:** No. Check full metric counters or weighted estimates, and record effective `p` per window.
 
-### Tình huống K — Logs không có exception nhạy cảm khi thử đơn giản
+### Scenario K — Logs pass a simple sensitive-data check
 
-Scanner chỉ regex phone, không thấy secrets trong base64 query hoặc nested JSON.
+A scanner runs a phone-number regex and misses secrets inside base64 queries or nested JSON.
 
-**Câu hỏi:** Có thể coi logs an toàn?
+**Question:** Can the logs be deemed safe?
 
-**Gợi ý:** Không. Coverage hạn chế; source allowlist, parser/context tests, unknown fields.
+**Guidance:** No. Coverage is incomplete; use source allowlists, parser/context tests, and unknown-field checks.
 
-### Tình huống L — Traces đã xóa nhưng export dashboard còn
+### Scenario L — Traces deleted while dashboard exports linger
 
-Team xóa records trong tracing backend, nhưng CSV tải vào ticket và backups vẫn còn.
+A team deletes records in the tracing backend, yet ticket CSV attachments and backups remain.
 
-**Câu hỏi:** Đã hoàn thành deletion chưa?
+**Question:** Is deletion complete?
 
-**Gợi ý:** Chưa thể kết luận. Có data map/copy inventory, retention, audit và actual verification theo scope.
+**Guidance:** Not conclusively. Maintain data maps/copy inventories, retention controls, audits, and actual scoped verification.
 
-### Tình huống M — Session replay 1% có mật khẩu trong form
+### Scenario M — 1% session replay captures form passwords
 
-**Câu hỏi:** Sampling có giảm nhu cầu mask không?
+**Question:** Does sampling reduce the need for masking?
 
-**Gợi ý:** Không. Field masking/exclusion ở capture layer, access/retention và session policy.
+**Guidance:** No. Mask/exclude fields at the capture layer, enforce access/retention, and apply session policy.
 
-### Tình huống N — Zero samples từ service nhỏ
+### Scenario N — Zero samples from a small service
 
-Một low-volume route không có trace trong 24 giờ, nhưng metrics cho thấy có requests.
+A low-volume route shows no traces for 24 hours, though metrics confirm incoming requests.
 
-**Câu hỏi:** Có phải instrumentation hỏng?
+**Question:** Is instrumentation necessarily broken?
 
-**Gợi ý:** Chưa chắc; ước lượng probability no-sample, kiểm tra policy/health, cân nhắc stratified coverage.
+**Guidance:** Not necessarily; calculate zero-sample probability, check policy/health, and consider stratified coverage.
 
-## 47. Checklist triển khai Telemetry sampling
+## 47. Telemetry sampling implementation checklist
 
-### 47.1. Mục đích và data contract
+### 47.1. Purpose and data contract
 
-- [ ] Mỗi signal có owner, purpose, consumer/recipient và retention.
-- [ ] Có field-level classification và các fields bị cấm mặc định.
-- [ ] Không dùng sampling thay projection/masking hoặc authorization.
-- [ ] Có data map cho producers, SDKs, collectors, vendors, queues và backups.
-- [ ] Có source/edge sanitization trước external egress.
-- [ ] Có safe error categories, route templates, bounded labels.
-- [ ] Phân biệt metric counts, trace exemplars và audit events.
-- [ ] Tách audit đầy đủ theo policy khỏi optional debug sampling.
+- [ ] Every signal has an owner, purpose, consumer/recipient, and retention schedule.
+- [ ] Field-level classification and default-forbidden fields are defined.
+- [ ] Sampling never replaces projection/masking or authorization.
+- [ ] Data map covers producers, SDKs, collectors, vendors, queues, and backups.
+- [ ] Source/edge sanitization runs before external egress.
+- [ ] Safe error categories, route templates, and bounded labels are enforced.
+- [ ] Metric counts, trace exemplars, and audit events are kept distinct.
+- [ ] Policy-required complete audits are separated from optional debug sampling.
 
 ### 47.2. Sampling design
 
-- [ ] Xác định population unit: root trace, span, log event, session hay profiling sample.
-- [ ] Chọn head/tail/random/rate/stratified/adaptive theo mục đích.
-- [ ] Biết khi nào sampling xảy ra và dữ liệu đã đi qua đâu.
-- [ ] Có parent-context/trust propagation policy.
-- [ ] Dùng trace IDs đủ ngẫu nhiên, không tạo từ raw user identifiers.
-- [ ] Có rule precedence và quotas cho error/slow/critical routes.
-- [ ] Theo dõi effective p, policy version, time window và strata.
-- [ ] Không suy traffic/error rate trực tiếp từ prioritized samples.
-- [ ] Có khả năng giải thích statistical assumptions và bias.
-- [ ] Có plan cho rare events và low-volume routes.
+- [ ] Population unit defined: root trace, span, log event, session, or profiling sample.
+- [ ] Head/tail/random/rate/stratified/adaptive modes chosen to match objectives.
+- [ ] Sampling point and upstream data paths are understood.
+- [ ] Parent-context/trust propagation policy is defined.
+- [ ] Trace IDs have sufficient randomness and are never derived from raw user identifiers.
+- [ ] Rule precedence and quotas exist for error/slow/critical routes.
+- [ ] Effective `p`, policy version, time window, and strata are tracked.
+- [ ] Traffic/error rates are never inferred directly from prioritized samples.
+- [ ] Statistical assumptions and biases can be explained.
+- [ ] Plans exist for rare events and low-volume routes.
 
-### 47.3. Collector và dữ liệu nhạy cảm
+### 47.3. Collector and sensitive data
 
-- [ ] Collector buffers/retry queues có memory/disk bounds và TTL.
-- [ ] Tail buffers có health/incomplete trace metrics.
-- [ ] Không raw body/headers/SQL bind/prompt contents ngoài policy.
-- [ ] DLP/synthetic canary tests cho attributes tại source và backend.
-- [ ] Metrics labels có cardinality và privacy controls.
-- [ ] Baggage không chứa secrets hoặc full personal data.
-- [ ] Vendors/regions được đánh giá như recipients.
-- [ ] Dashboard/export có RBAC/ABAC và cross-tenant isolation.
-- [ ] Incident mode tăng sampling có approval, scope, rollback và no raw-capture mặc định.
+- [ ] Collector buffers/retry queues have memory/disk bounds and TTLs.
+- [ ] Tail buffers emit health and incomplete-trace metrics.
+- [ ] No raw bodies, headers, SQL binds, or prompt contents outside policy.
+- [ ] DLP/synthetic canary tests check attributes at source and backend.
+- [ ] Metric labels enforce cardinality and privacy controls.
+- [ ] Baggage contains no secrets or full personal data.
+- [ ] Vendors/regions are assessed as recipients.
+- [ ] Dashboards/exports enforce RBAC/ABAC and cross-tenant isolation.
+- [ ] Incident-mode sampling increases require approval, scope, rollback, and no default raw capture.
 
-### 47.4. Vòng đời và kiểm chứng
+### 47.4. Lifecycle and verification
 
-- [ ] Traces, diagnostic logs, audit logs, profiles và sessions có retention riêng.
-- [ ] Có data map cho queues, caches, SIEM, exports, backups và partner/provider copies.
-- [ ] Có quy trình deletion/correction và actual outcome evidence theo scope.
-- [ ] Restore/replay áp current labels, permissions và deletion state.
-- [ ] Có monitoring expired-not-deleted và temporary copies.
-- [ ] Có unit/integration/E2E tests cho sampling distribution và trace completeness.
-- [ ] Có tests với synthetic PII/secret canaries, không dùng production secrets.
-- [ ] Có alert collector outage/queue eviction/unknown coverage.
-- [ ] Có kiểm thử field schema drift khi instrumentation/SDK nâng phiên bản.
-- [ ] Dashboard luôn phân biệt sampled count, weighted estimate và full counter.
-- [ ] Có owner/review khi thay tỷ lệ, provider, retention hoặc data classification.
-- [ ] Không tuyên bố an toàn chỉ vì lượng telemetry đã giảm.
+- [ ] Traces, diagnostic logs, audit logs, profiles, and sessions have separate retention.
+- [ ] Data map tracks queues, caches, SIEMs, exports, backups, and partner/provider copies.
+- [ ] Deletion/correction workflows verify actual outcome evidence within scope.
+- [ ] Restore/replay enforces current labels, permissions, and deletion state.
+- [ ] Expired-not-deleted assets and temporary copies are monitored.
+- [ ] Unit/integration/E2E tests verify sampling distribution and trace completeness.
+- [ ] Tests use synthetic PII/secret canaries, never production secrets.
+- [ ] Alerts fire on collector outage, queue eviction, or unknown coverage.
+- [ ] Schema-drift tests run on instrumentation/SDK upgrades.
+- [ ] Dashboards always distinguish sampled counts, weighted estimates, and full counters.
+- [ ] Owners review changes to rates, providers, retention, or data classification.
+- [ ] Safety is never claimed merely because telemetry volume decreased.
 
 ---
 
-**Điểm cần ghi nhớ:** **Telemetry sampling** là công cụ lựa chọn mẫu để quan sát hệ thống với mức tài nguyên và dữ liệu hợp lý; không phải kỹ thuật xóa hoặc vô danh dữ liệu. **Head sampling** giảm truyền dữ liệu sớm nhưng không biết kết quả cuối; **tail sampling** ưu tiên trace lỗi/chậm nhưng phải nhận và buffer dữ liệu trước quyết định; **priority/stratified/adaptive sampling** hữu ích cho chẩn đoán song có thể tạo thiên lệch. Muốn dùng mẫu để ước lượng tổng thể phải hiểu **sampling unit, inclusion probability, bias, missing data và mẫu số**; đối với SLO nên ưu tiên nguồn aggregate metrics có coverage đã kiểm chứng. Trong module phân loại và tối thiểu hóa dữ liệu, nguyên tắc quan trọng nhất là **bỏ trường nhạy cảm tại nguồn, kiểm soát nơi nhận và bản sao, tách audit bắt buộc khỏi debug sampling, hạn quyền và thực thi retention/xóa trên toàn bộ telemetry lifecycle**.
-
-
+**Key takeaways:** **Telemetry sampling** selects representative or diagnostic samples to observe systems within reasonable resource and data budgets; it is not a technique for deleting or anonymizing data. **Head sampling** reduces transmission early without knowing final outcomes; **tail sampling** prioritizes error/slow traces after receiving and buffering spans; **priority/stratified/adaptive sampling** aids diagnostics while introducing selection bias. Using samples for population estimates requires understanding **sampling units, inclusion probabilities, bias, missing data, and denominators**, while SLOs should favor aggregate metrics with verified coverage. Within data classification and minimization, the core rule is to **omit sensitive fields at the source, govern recipients and copies, isolate mandatory audits from debug sampling, restrict access, and enforce retention and deletion across the entire telemetry lifecycle**.

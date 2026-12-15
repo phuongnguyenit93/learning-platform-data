@@ -1,28 +1,28 @@
-# Namespace handling trong XPath và XQuery: Truy vấn XML đúng ngữ nghĩa và an toàn trước injection
+# Namespace Handling in XPath and XQuery: Semantically Accurate XML Querying and Injection Prevention
 
-## 1. Vì sao namespace liên quan tới injection prevention?
+## 1. Why do namespaces matter for injection prevention?
 
-**Namespace handling** là quá trình phân giải tên phần tử và thuộc tính XML dựa trên **namespace URI**, **local name** và ánh xạ **prefix → namespace URI** trong ngữ cảnh tài liệu hoặc ngôn ngữ truy vấn. Khi sử dụng XPath/XQuery, việc xử lý sai namespace có thể dẫn tới kết quả rỗng, chọn nhầm đối tượng, bỏ qua kiểm tra quyền hoặc vô tình mở rộng tập dữ liệu được truy vấn.
+**Namespace handling** is the process of resolving XML element and attribute names based on their **namespace URI**, **local name**, and **prefix → namespace URI** mapping within the document or query language context. When using XPath/XQuery, mishandling namespaces can produce empty results, select the wrong object, bypass permission checks, or inadvertently broaden the queried dataset.
 
-Namespace **không tự gây XPath/XQuery injection**. Injection xảy ra khi dữ liệu không tin cậy bị nối vào **biểu thức XPath/XQuery** và được interpreter xem là cú pháp có thể thực thi. Nhưng namespace là một phần của **ngữ nghĩa truy vấn**: nếu client kiểm soát prefix mapping, QName hoặc một đoạn đường dẫn, họ có thể làm truy vấn hướng đến loại node/tài nguyên khác với ý định nghiệp vụ dù biểu thức vẫn hợp lệ.
+Namespaces **do not cause XPath/XQuery injection by themselves**. Injection occurs when untrusted data is concatenated into an **XPath/XQuery expression** and treated by the interpreter as executable syntax. However, namespaces are part of **query semantics**: if clients control prefix mappings, QNames, or path fragments, they can redirect the query toward different node types or resources than business logic intended—even while the expression remains syntactically valid.
 
-Bài này thuộc chương **XPath và XQuery** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**, nghiên cứu các dạng injection khi dữ liệu không tin cậy được diễn giải như lệnh, truy vấn hay cú pháp thực thi. Bối cảnh module gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng tham số hóa, output encoding, kiểm thử và phòng vệ đúng ngữ cảnh. Trong bài này, trọng tâm là **namespace resolution, static context, biến truy vấn, allowlist cấu trúc và phân quyền đối với XML**.
+This lesson belongs to the **XPath and XQuery** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module, which studies injection vulnerabilities where untrusted data is interpreted as commands, queries, or executable syntax. The module spans SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection, along with parameterization, output encoding, testing, and context-aware defense. Here, the focus is **namespace resolution, static context, query variables, structural allowlists, and XML authorization**.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **XML prefix**, **namespace URI**, **local name**, **expanded name** và **default namespace**.
-- Giải thích vì sao XPath 1.0 thường không tìm thấy phần tử XML thuộc default namespace khi viết đường dẫn không có prefix.
-- Cấu hình prefix mapping đúng trong XPath, kể cả khi prefix XML và prefix XPath khác nhau.
-- Nhận diện nguy cơ khi client tự chọn prefix, URI, local name, QName hoặc biểu thức XPath/XQuery.
-- Giữ giá trị tìm kiếm ở vai trò **variable binding**, còn tên node/namespace và query shape do server quyết định.
-- Thiết kế kiểm thử có **namespace collision**, prefix rebind, attribute và tài liệu XML không tin cậy.
-- Phân biệt lỗi namespace, XPath/XQuery injection, XXE và lỗi authorization.
+- Distinguish **XML prefix**, **namespace URI**, **local name**, **expanded name**, and **default namespace**.
+- Explain why XPath 1.0 often fails to match XML elements in a default namespace when paths omit prefixes.
+- Configure prefix mappings properly in XPath, even when the XML prefix and XPath prefix differ.
+- Identify risks when clients choose prefixes, URIs, local names, QNames, or XPath/XQuery expressions.
+- Keep search values in **variable bindings**, while node/namespace names and query shapes stay server-controlled.
+- Design tests featuring **namespace collisions**, prefix rebinding, attributes, and untrusted XML documents.
+- Distinguish namespace errors, XPath/XQuery injection, XXE, and authorization flaws.
 
-## 2. XML namespace: prefix chỉ là bí danh, URI mới xác định tên
+## 2. XML namespaces: prefixes are aliases, URIs define names
 
-Ví dụ một tài liệu XML:
+Consider an XML document:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -36,7 +36,7 @@ Ví dụ một tài liệu XML:
 </dir:directory>
 ~~~
 
-Phần tử `dir:user` được xác định bằng **expanded name**:
+The `dir:user` element is identified by its **expanded name**:
 
 ~~~text
 namespace URI = urn:example:directory:v1
@@ -44,7 +44,7 @@ local name    = user
 expanded name = {urn:example:directory:v1}user
 ~~~
 
-Prefix `dir` là một **bí danh cú pháp** trong tài liệu. Nếu một tài liệu khác dùng prefix `p` nhưng ánh xạ tới cùng URI, thì `p:user` và `dir:user` có **cùng expanded name**.
+The prefix `dir` is a **syntactic alias** inside the document. If another document uses prefix `p` mapped to the same URI, `p:user` and `dir:user` share the **same expanded name**.
 
 ~~~xml
 <p:user xmlns:p="urn:example:directory:v1" id="u-100">
@@ -52,7 +52,7 @@ Prefix `dir` là một **bí danh cú pháp** trong tài liệu. Nếu một tà
 </p:user>
 ~~~
 
-Ngược lại, hai phần tử cùng local name `user` nhưng thuộc **hai namespace URI khác nhau** là hai tên khác nhau:
+Conversely, two elements with the same local name `user` in **different namespace URIs** are distinct names:
 
 ~~~xml
 <record xmlns:a="urn:example:directory:v1"
@@ -62,22 +62,22 @@ Ngược lại, hai phần tử cùng local name `user` nhưng thuộc **hai nam
 </record>
 ~~~
 
-Một ứng dụng chỉ kiểm tra `local-name() = 'user'` có thể lấy nhầm `b:user`, dù nghiệp vụ chỉ cho phép phần tử ở `urn:example:directory:v1`.
+An application checking only `local-name() = 'user'` might pick `b:user` by mistake, even though business logic permits only elements in `urn:example:directory:v1`.
 
-| Khái niệm | Ví dụ | Ý nghĩa bảo mật |
+| Concept | Example | Security Significance |
 | --- | --- | --- |
-| **Prefix** | `dir`, `p` | Bí danh cục bộ; không phải danh tính đáng tin của loại phần tử. |
-| **Namespace URI** | `urn:example:directory:v1` | Phân biệt các namespace; thường được ứng dụng dùng như định danh, không nhất thiết là URL cần truy cập. |
-| **Local name** | `user` | Chỉ tên cục bộ, có thể trùng giữa nhiều namespace. |
-| **Expanded name** | `{urn:example:directory:v1}user` | Kết hợp namespace URI và local name để xác định node name. |
-| **Namespace declaration** | `xmlns:dir="..."` | Thiết lập mapping trong scope XML, có thể thay đổi ở phần tử con. |
-| **Query namespace mapping** | `{"p": "urn:example:directory:v1"}` | Static context của XPath/XQuery; cần được kiểm soát theo hợp đồng. |
+| **Prefix** | `dir`, `p` | Local alias; not a trustworthy identifier of element type. |
+| **Namespace URI** | `urn:example:directory:v1` | Distinguishes namespaces; typically used by applications as an identifier, not necessarily a URL to fetch. |
+| **Local name** | `user` | Local identifier only; can collide across multiple namespaces. |
+| **Expanded name** | `{urn:example:directory:v1}user` | Combines namespace URI and local name to uniquely identify a node name. |
+| **Namespace declaration** | `xmlns:dir="..."` | Establishes in-scope mapping in XML; can be overridden on child elements. |
+| **Query namespace mapping** | `{"p": "urn:example:directory:v1"}` | XPath/XQuery static context; must be controlled per contract. |
 
-**Namespace URI là định danh**, không phải lệnh phải truy cập địa chỉ trên mạng. Việc parser tự tải DTD/XSD hay tài nguyên ngoài phụ thuộc cấu hình khác; đó là một trust boundary riêng.
+**A namespace URI is an identifier**, not an instruction to fetch a network address. Whether a parser fetches DTDs, XSDs, or external resources depends on separate configuration—an independent trust boundary.
 
-## 3. Default namespace: nguồn gốc nhiều lỗi chọn sai node
+## 3. Default namespaces: a common cause of selecting the wrong nodes
 
-XML có thể sử dụng **default namespace** mà không gắn prefix vào từng element:
+XML can use a **default namespace** without attaching prefixes to every element:
 
 ~~~xml
 <directory xmlns="urn:example:directory:v1">
@@ -87,39 +87,39 @@ XML có thể sử dụng **default namespace** mà không gắn prefix vào t�
 </directory>
 ~~~
 
-Mặc dù tên phần tử được viết `<user>`, **expanded name** của nó là:
+Although written `<user>`, its **expanded name** is:
 
 ~~~text
 {urn:example:directory:v1}user
 ~~~
 
-Nếu bạn dùng **XPath 1.0**, biểu thức:
+In **XPath 1.0**, the expression:
 
 ~~~xpath
 /directory/user
 ~~~
 
-thường **không khớp** các phần tử trên, vì unprefixed element name test trong XPath 1.0 chọn phần tử **không có namespace**.
+usually **matches nothing** on the document above, because unprefixed element name tests in XPath 1.0 select elements **with no namespace**.
 
-Cách viết với prefix do **bộ thực thi XPath định nghĩa**, không cần trùng prefix trong XML:
+Write the expression using a prefix defined by the **XPath evaluator context**—it does not need to match the document's prefix:
 
 ~~~xpath
 /d:directory/d:user
 ~~~
 
-với mapping:
+with the mapping:
 
 ~~~text
 d -> urn:example:directory:v1
 ~~~
 
-**Điểm quan trọng:** Tài liệu XML dùng default namespace **không tự động** khiến XPath 1.0 lấy cùng default namespace cho tên không prefix. Phải cấu hình namespace context khi viết biểu thức.
+**Key point:** An XML document using a default namespace **does not automatically** cause XPath 1.0 to apply that default namespace to unprefixed names. You must configure a namespace context when writing expressions.
 
-### 3.1. Đừng áp quy tắc XPath 1.0 cho mọi phiên bản XQuery/XPath
+### 3.1. Do not apply XPath 1.0 rules blindly to every XPath/XQuery version
 
-Trong **XPath 2.0 trở lên**, static context có khái niệm **default element/type namespace**, và XQuery hỗ trợ khai báo tương ứng. Nếu default element/type namespace được cấu hình, các tên phần tử không có prefix trong một số biểu thức có thể được phân giải vào namespace đó. Đây là **khác biệt quan trọng với XPath 1.0**.
+In **XPath 2.0 and later**, the static context includes a **default element/type namespace**, and XQuery provides an explicit declaration for it. When a default element/type namespace is configured, unprefixed element names in certain expressions resolve to that namespace. This is an **important difference from XPath 1.0**.
 
-Ví dụ XQuery:
+XQuery example:
 
 ~~~xquery
 declare default element namespace "urn:example:directory:v1";
@@ -128,13 +128,13 @@ for $u in /directory/user
 return $u/login
 ~~~
 
-Trong ví dụ này, khai báo default element namespace giúp `directory`, `user` và `login` được hiểu thuộc namespace URI đã chỉ định, theo quy tắc static context của XQuery.
+Here, the default element namespace declaration resolves `directory`, `user`, and `login` into the specified namespace URI per XQuery static context rules.
 
-**Không suy luận** rằng bất kỳ engine nào cũng tự áp default namespace của tài liệu XML vào expression. Hãy xác định chính xác XPath/XQuery version, thư viện và cách cấu hình static context.
+**Do not assume** any engine automatically inherits the XML document's default namespace into queries. Verify the exact XPath/XQuery version, library, and static-context configuration.
 
-### 3.2. Default namespace không áp dụng cho unprefixed attribute trong XML
+### 3.2. Default namespaces do not apply to unprefixed XML attributes
 
-Xét:
+Consider:
 
 ~~~xml
 <user xmlns="urn:example:directory:v1"
@@ -144,12 +144,12 @@ Xét:
       sec:level="normal"/>
 ~~~
 
-- Element `user` thuộc `urn:example:directory:v1`.
-- Unprefixed attribute `id` **không có namespace**.
-- Attribute `xml:lang` thuộc XML namespace chuẩn `http://www.w3.org/XML/1998/namespace`.
-- Attribute `sec:level` thuộc `urn:example:security:v1`.
+- Element `user` belongs to `urn:example:directory:v1`.
+- Unprefixed attribute `id` **has no namespace**.
+- Attribute `xml:lang` belongs to the standard XML namespace `http://www.w3.org/XML/1998/namespace`.
+- Attribute `sec:level` belongs to `urn:example:security:v1`.
 
-XPath 1.0 thích hợp:
+Appropriate XPath 1.0 expressions:
 
 ~~~xpath
 /d:user/@id
@@ -157,17 +157,17 @@ XPath 1.0 thích hợp:
 /d:user/@sec:level
 ~~~
 
-Với mapping `d` và `sec` đúng URI, còn prefix `xml` là prefix được chuẩn XML dành riêng. Đừng tự ý ánh xạ `xml` sang một URI khác.
+Here `d` and `sec` map to their respective URIs, while `xml` is reserved by the XML specification. Never remap `xml` to another URI.
 
-## 4. Tại sao namespace handling là vấn đề bảo mật?
+## 4. Why is namespace handling a security issue?
 
-Có ba nhóm rủi ro nên tách riêng:
+Three risk groups should be kept distinct:
 
-1. **XPath/XQuery injection:** user input trở thành cú pháp của XPath/XQuery do ghép chuỗi.
-2. **Namespace confusion:** ứng dụng phân giải sai prefix/namespace URI, vô tình chọn node sai loại, bỏ qua phần tử hoặc chọn dữ liệu ngoài ý định.
-3. **Authorization failure:** truy vấn đúng ngữ pháp và đúng namespace nhưng vẫn trả entry hoặc field ngoài quyền của người gọi.
+1. **XPath/XQuery injection:** user input becomes XPath/XQuery syntax via string concatenation.
+2. **Namespace confusion:** the application resolves prefixes or namespace URIs improperly, matching the wrong node type, missing elements, or selecting unintended data.
+3. **Authorization failure:** a syntactically and namespace-correct query still returns entries or fields outside the caller's permissions.
 
-Ví dụ ứng dụng cần đọc tên người dùng tại namespace `urn:example:directory:v1`. Một XML từ bên ngoài cố ý chứa hai node cùng local name:
+Suppose an application needs to read usernames from `urn:example:directory:v1`. An external XML payload deliberately includes two nodes with the same local name:
 
 ~~~xml
 <root xmlns:d="urn:example:directory:v1"
@@ -177,35 +177,35 @@ Ví dụ ứng dụng cần đọc tên người dùng tại namespace `urn:exam
 </root>
 ~~~
 
-Nếu code dùng:
+If code executes:
 
 ~~~xpath
 //*[local-name() = 'user']
 ~~~
 
-nó có thể chọn **cả hai**. Đây là lỗi chọn node theo local name quá rộng, chưa chắc là XPath injection vì biểu thức có thể hoàn toàn cố định. **Khi có phân quyền theo loại node hoặc nguồn tài liệu, đây có thể làm sai ranh giới truy cập.**
+it can select **both**. That is an overly broad local-name selection bug—not necessarily XPath injection, since the expression itself can be static. **When authorization depends on node type or document source, this can break access boundaries.**
 
-Một truy vấn chính xác hơn chọn cả URI:
+A stricter query checks the URI too:
 
 ~~~xpath
 //*[local-name() = 'user'
    and namespace-uri() = 'urn:example:directory:v1']
 ~~~
 
-Nhưng nếu engine hỗ trợ namespace context, cách **đơn giản và rõ ràng hơn** là dùng QName đã cấu hình prefix:
+However, when the engine supports a namespace context, the **cleaner and clearer** approach is a prefix-configured QName:
 
 ~~~xpath
 //d:user
 ~~~
 
-với mapping server-side `d → urn:example:directory:v1`.
+with server-side mapping `d → urn:example:directory:v1`.
 
-## 5. Cơ chế injection khi trộn giá trị với XPath expression
+## 5. Injection mechanics when mixing values with XPath expressions
 
-Giả sử API tra cứu người dùng theo login. Nếu lập trình viên ghép `login` vào expression:
+Suppose an API looks up users by login. If a developer concatenates `login` into the expression:
 
 ~~~python
-# KHÔNG AN TOÀN: login đến từ nguồn chưa tin cậy.
+# UNSAFE: login comes from an untrusted source.
 query = (
     "/d:directory/d:user[d:login='"
     + login
@@ -217,9 +217,9 @@ matches = root.xpath(query, namespaces={
 })
 ~~~
 
-Giá trị `login` không được giữ riêng khỏi cú pháp XPath. Dấu nháy và các ký tự biểu thức do client gửi có thể làm thay đổi ý nghĩa predicate hoặc làm expression không hợp lệ.
+`login` is not kept separate from XPath syntax. Quotes and expression characters sent by a client can alter the predicate or render the expression invalid.
 
-**Khắc phục:** dùng **variable binding** qua API mà engine hỗ trợ, thay vì tự escape bằng phép thay chuỗi.
+**Fix:** use **variable binding** via an engine-supported API instead of manual string escaping.
 
 ~~~python
 matches = root.xpath(
@@ -229,43 +229,43 @@ matches = root.xpath(
 )
 ~~~
 
-Ở đây:
+Here:
 
-- Query shape cố định, do server viết.
-- Prefix `d` được ánh xạ tới URI cố định do ứng dụng quy định.
-- `$wanted` là biến XPath; `login` được truyền làm giá trị.
-- Nếu `login` chứa dấu nháy đơn hoặc một đoạn trông giống XPath, nó vẫn là string value.
+- The query shape is fixed and authored by the server.
+- Prefix `d` maps to an application-mandated constant URI.
+- `$wanted` is an XPath variable; `login` is passed strictly as a value.
+- Even if `login` contains single quotes or XPath-like fragments, it remains a string value.
 
-**Không nhầm:** variable binding bảo vệ **giá trị**, nhưng không tự cho phép dùng biến thay thế **tên element, attribute, axis hoặc operator**.
+**Do not confuse these:** variable binding protects **values**, yet does not automatically allow variables to substitute **element names, attributes, axes, or operators**.
 
 ~~~mermaid
 flowchart TD
     A["Input: login, field, namespace option"] --> B["Schema + authorization"]
-    B --> C{"Cách dựng biểu thức?"}
-    C -->|"Nối raw login"| D["Input vào XPath text"]
-    D --> E["XPath parser có thể hiểu như biểu thức"]
-    C -->|"Bind biến $wanted"| F["XPath text cố định"]
-    F --> G["Chỉ value được truyền riêng"]
-    B --> H{"Có field/namespace động?"}
-    H -->|"Raw QName/URI"| I["Nguy cơ chọn sai node hoặc đổi query"]
-    H -->|"Allowlist mapping"| J["Expanded name do server kiểm soát"]
+    B --> C{"How is the expression built?"}
+    C -->|"Concatenate raw login"| D["Input enters XPath text"]
+    D --> E["XPath parser may treat it as expression"]
+    C -->|"Bind variable $wanted"| F["Fixed XPath text"]
+    F --> G["Only value passed separately"]
+    B --> H{"Dynamic field/namespace?"}
+    H -->|"Raw QName/URI"| I["Risk of wrong node or altered query"]
+    H -->|"Allowlist mapping"| J["Server-controlled expanded name"]
     J --> F
 ~~~
 
-## 6. Namespace mapping là cấu trúc truy vấn, không phải dữ liệu tùy ý
+## 6. Namespace mapping is query structure, not arbitrary data
 
-Trong XPath 1.0, expression chứa prefix `d` và engine cần một ánh xạ namespace. Cấu hình:
+In XPath 1.0, expressions contain prefixes like `d`, and the engine requires a namespace map. Configuration:
 
 ~~~python
 NS = {"d": "urn:example:directory:v1"}
 ~~~
 
-không phải một “biến giá trị” như `$wanted`. Nó **thay đổi cách expression được phân giải**: `d:user` sẽ có nghĩa khác nếu URI trong `NS` khác.
+is not a "value variable" like `$wanted`. It **changes how the expression resolves**: `d:user` means something completely different if the URI in `NS` changes.
 
-Ví dụ phản mẫu:
+Anti-pattern example:
 
 ~~~python
-# RỦI RO về phạm vi truy vấn: client điều khiển URI.
+# Query-scope RISK: client controls the URI.
 ns_uri = request_body["namespace"]
 results = root.xpath(
     "//d:user",
@@ -273,13 +273,13 @@ results = root.xpath(
 )
 ~~~
 
-Nếu client đổi `ns_uri` thành namespace khác có node tên `user`, kết quả sẽ khác, **dù không nối ký tự vào XPath text**.
+If a client changes `ns_uri` to another namespace containing `user` nodes, the results change **without concatenating a single character into the XPath string**.
 
-Đây không nhất thiết là *XPath expression injection* theo nghĩa thay đổi cú pháp biểu thức, nhưng là **thao túng ngữ nghĩa/phạm vi truy vấn**. Nếu sự khác biệt namespace gắn với quyền, nó có thể là lỗi bảo mật nghiêm trọng.
+That is not necessarily *XPath expression injection* in the sense of altering expression syntax, yet it is **query semantics/scope manipulation**. When namespace distinctions carry privilege boundaries, it becomes a serious security flaw.
 
-### 6.1. Cố định namespace URI hoặc ánh xạ bằng allowlist
+### 6.1. Hardcode the namespace URI or map via allowlist
 
-Nếu nghiệp vụ chỉ có một schema:
+If business logic uses a single schema:
 
 ~~~python
 DIRECTORY_NS = "urn:example:directory:v1"
@@ -292,7 +292,7 @@ results = root.xpath(
 )
 ~~~
 
-Nếu hỗ trợ nhiều phiên bản schema, đừng nhận raw URI tùy ý. Cho client chọn một **khóa nghiệp vụ**:
+When supporting multiple schema versions, never accept arbitrary raw URIs. Let clients choose a **business key**:
 
 ~~~python
 ALLOWED_SCHEMAS = {
@@ -308,21 +308,21 @@ if schema_uri is None:
 NS = {"d": schema_uri}
 ~~~
 
-Đây là allowlist *trong phạm vi chức năng*. Nếu phiên bản v2 chứa dữ liệu nhạy cảm hơn hoặc thuộc tenant khác, vẫn phải xác minh **caller có quyền chọn schema đó**. Một URI có trong allowlist toàn hệ thống chưa chắc được phép dùng ở mọi endpoint.
+This is an allowlist *scoped to the feature*. If v2 holds more sensitive data or belongs to another tenant, you must still confirm **the caller is authorized to select that schema**. A URI present in a global allowlist is not automatically permitted on every endpoint.
 
-### 6.2. Tên prefix trong expression có thể tùy chọn, URI không tùy tiện
+### 6.2. Prefixes in expressions are arbitrary, URIs are not
 
-Trong XML nguồn, prefix có thể là `a`:
+In source XML, the prefix might be `a`:
 
 ~~~xml
 <a:user xmlns:a="urn:example:directory:v1"/>
 ~~~
 
-Nhưng XPath có thể dùng `d:user` nếu `d` được bind cùng URI. Không cần đọc prefix từ XML rồi chép vào expression. Cách **độc lập với prefix của tài liệu nguồn** giúp code ổn định trước các cách viết XML tương đương.
+Yet XPath can write `d:user` so long as `d` binds to the same URI. There is no need to inspect the XML's prefix and copy it into the expression. Staying **independent of source document prefixes** keeps code resilient across equivalent XML serializations.
 
-### 6.3. Prefix shadowing trong XML
+### 6.3. Prefix shadowing in XML
 
-Một prefix có thể được khai báo lại trên element con:
+A prefix can be redeclared on child elements:
 
 ~~~xml
 <root xmlns:p="urn:example:directory:v1">
@@ -333,15 +333,15 @@ Một prefix có thể được khai báo lại trên element con:
 </root>
 ~~~
 
-Hai element `p:user` trông tương tự về prefix nhưng **có expanded name khác nhau**. XPath với `{"d":"urn:example:directory:v1"}` và `//d:user` chỉ nhắm vào đúng namespace, không phụ thuộc việc XML đã dùng lại prefix `p`.
+The two `p:user` elements look alike by prefix **yet have different expanded names**. XPath configured with `{"d":"urn:example:directory:v1"}` and `//d:user` targets only the intended namespace regardless of prefix reuse in the XML.
 
-**Đừng so sánh tên node theo `element.prefix` hoặc chuỗi `"p:user"` rồi suy ra quyền.** Ưu tiên cặp namespace URI + local name.
+**Never compare node names via `element.prefix` or the string `"p:user"` to infer permissions.** Rely on the namespace URI + local name pair.
 
-## 7. Python lxml: parsing và XPath variables đúng cách
+## 7. Python lxml: proper parsing and XPath variables
 
-Thư viện `lxml` sử dụng XPath 1.0 trên nền libxml2 cho API `xpath`. Vì vậy, để truy vấn element ở default namespace hoặc namespace có prefix, cần mapping thích hợp.
+`lxml` uses `libxml2`'s XPath 1.0 engine for its `xpath` API. Accordingly, querying elements in a default namespace or prefixed namespace requires an explicit mapping.
 
-### 7.1. Ví dụ an toàn, tự chứa
+### 7.1. Safe, self-contained example
 
 ~~~python
 from lxml import etree
@@ -356,7 +356,7 @@ xml_bytes = b"""\
 </directory>
 """
 
-# Parser hạn chế tải DTD/entities qua mạng; xem phần parser hardening.
+# Parser restricts network/DTD/entity resolution; see parser hardening.
 parser = etree.XMLParser(
     resolve_entities=False,
     no_network=True,
@@ -376,14 +376,14 @@ assert len(users) == 1
 assert users[0].get("id") == "u-100"
 ~~~
 
-Ví dụ trên bảo vệ **đồng thời hai yếu tố**:
+This protects **two things simultaneously**:
 
-1. Tên node `directory`, `user`, `login` được phân giải bằng namespace URI cố định.
-2. Giá trị `wanted_login` được bind qua biến XPath, không nối vào expression text.
+1. Node names `directory`, `user`, and `login` resolve against a fixed namespace URI.
+2. `wanted_login` is bound via an XPath variable instead of concatenated into expression text.
 
-`XMLParser(resolve_entities=False, no_network=True, load_dtd=False, huge_tree=False)` thể hiện chủ ý giảm bề mặt parser. Tuy nhiên, an toàn toàn diện với XML không tin cậy còn phụ thuộc phiên bản libxml2/lxml, cách tải XInclude/XSLT, cấp quyền và các API parser khác. Các option này không thay thế giới hạn tài nguyên và kiểm soát nguồn tài liệu.
+`XMLParser(resolve_entities=False, no_network=True, load_dtd=False, huge_tree=False)` signals intent to shrink the parser surface. However, comprehensive safety for untrusted XML also depends on the `libxml2`/`lxml` version, XInclude/XSLT usage, privileges, and other parser APIs. These options do not replace resource limits and document-source controls.
 
-### 7.2. Dùng compiled XPath khi gọi nhiều lần
+### 7.2. Precompile XPath for repeated evaluation
 
 ~~~python
 query = etree.XPath(
@@ -398,17 +398,17 @@ assert alice[0].get("id") == "u-100"
 assert bob[0].get("id") == "u-101"
 ~~~
 
-`etree.XPath` giúp tái sử dụng expression có **namespace context cố định**, đồng thời truyền giá trị riêng ở từng lần thực thi. Chỉ compile những expression do ứng dụng kiểm soát; compile một chuỗi XPath chưa tin cậy không làm nó tự an toàn.
+`etree.XPath` reuses an expression with a **fixed namespace context** while passing distinct values per invocation. Only compile application-controlled expressions; compiling an untrusted XPath string does not make it safe.
 
-### 7.3. Đừng cố gắn prefix rỗng cho default namespace trong XPath 1.0 lxml
+### 7.3. Do not assign an empty prefix for default namespaces in lxml XPath 1.0
 
-Một lỗi dễ gặp là nghĩ có thể dùng namespace mapping dạng `{None: URI}` rồi viết `/directory/user` trong `root.xpath`. Với API XPath 1.0 của lxml, **không có default namespace cho unprefixed element name tests theo cách này**; hãy chọn prefix rõ ràng như `d` và viết `/d:directory/d:user`.
+A common mistake is passing `{None: URI}` and writing `/directory/user` in `root.xpath`. In `lxml`'s XPath 1.0 API, **there is no default namespace for unprefixed element name tests via that mapping**; pick an explicit prefix such as `d` and write `/d:directory/d:user`.
 
-Đây là khác biệt với một số API thao tác cây XML như `ElementTree.findall`, nơi **Clark notation** có thể được dùng để biểu diễn expanded name.
+This differs from some XML tree APIs like `ElementTree.findall`, where **Clark notation** represents expanded names.
 
-## 8. Python ElementTree: Clark notation cho tên cố định
+## 8. Python ElementTree: Clark notation for fixed names
 
-Với `xml.etree.ElementTree` trong Python, tên element sau parse có thể được biểu diễn dưới dạng `{URI}localname`:
+In Python's `xml.etree.ElementTree`, parsed element names can be queried as `{URI}localname`:
 
 ~~~python
 import xml.etree.ElementTree as ET
@@ -427,21 +427,21 @@ login = users[0].findtext(f"{{{uri}}}login")
 assert login == "alice"
 ~~~
 
-Đây là **ElementPath API**, chỉ hỗ trợ tập con cú pháp XPath, không đồng nhất với một XPath/XQuery interpreter đầy đủ. Ví dụ sử dụng URI do server định nghĩa. Không dùng format string với `uri` hoặc `localname` lấy tùy ý từ client để chọn node nhạy cảm. Nếu cần tìm theo giá trị từ người dùng, có thể tìm node qua đường dẫn **cố định** rồi so sánh value trong Python, hoặc dùng XPath API hỗ trợ variable binding.
+This is the **ElementPath API**, supporting only an XPath subset rather than a full XPath/XQuery interpreter. The example uses a server-defined URI. Never build format strings with client-supplied `uri` or `localname` to pick sensitive nodes. To match user-supplied values, locate nodes via a **fixed** path and compare values in Python, or use an XPath API with variable binding.
 
-### 8.1. Khi nào nên dùng Clark notation?
+### 8.1. When should Clark notation be used?
 
-- Bạn cần truy cập node có **expanded name cố định** trong cấu trúc XML đã biết.
-- Bạn sử dụng API tree traversal hỗ trợ dạng `{uri}local`.
-- Bạn muốn tránh phụ thuộc prefix trong tài liệu nguồn.
+- You need to access nodes with **fixed expanded names** in a known XML layout.
+- You are using tree-traversal APIs supporting `{uri}local` syntax.
+- You want to stay independent of prefixes used in the source document.
 
-Không coi Clark notation là cách escape mọi loại XPath string. Đây là **cách biểu diễn tên element**, không phải cơ chế bind giá trị vào một XPath expression tùy ý.
+Do not mistake Clark notation for a general XPath string escaper. It is a **notation for element names**, not a mechanism for binding values into arbitrary XPath expressions.
 
-## 9. Java JAXP: NamespaceContext và XPathVariableResolver
+## 9. Java JAXP: NamespaceContext and XPathVariableResolver
 
-Trong Java, `javax.xml.xpath.XPath` cung cấp `setNamespaceContext` để ánh xạ prefix dùng trong expression. Để giữ input ở vai trò dữ liệu, có thể sử dụng `setXPathVariableResolver` rồi đặt biến `$wanted` trong expression.
+In Java, `javax.xml.xpath.XPath` offers `setNamespaceContext` to map prefixes used in expressions. To keep input strictly as data, use `setXPathVariableResolver` with variables like `$wanted` in the expression.
 
-### 9.1. Thiết lập namespace context an toàn
+### 9.1. Configuring a safe namespace context
 
 ~~~java
 import java.util.Map;
@@ -491,11 +491,11 @@ NamespaceContext ns = new NamespaceContext() {
 };
 ~~~
 
-Map `allowedNamespaces` được định nghĩa trong ứng dụng, **không copy từ request**. Những prefix reserved như `xml` có quy tắc riêng; ứng dụng không nên cho client tái định nghĩa chúng.
+`allowedNamespaces` is defined by the application, **never copied from requests**. Reserved prefixes like `xml` follow XML spec rules; clients must never redefine them.
 
-**Ghi chú:** Đây là ví dụ cách triển khai `NamespaceContext`. Trong ứng dụng thực, có thể dùng utility được kiểm chứng của framework, và xử lý các trường hợp namespace chuẩn, default namespace và multiple prefixes đầy đủ theo hợp đồng.
+**Note:** This illustrates a `NamespaceContext` implementation. Production apps can use tested framework utilities and handle standard namespaces, default namespaces, and multiple prefixes fully per contract.
 
-### 9.2. Bind variable thay vì nối XPath text
+### 9.2. Bind variables instead of concatenating XPath text
 
 ~~~java
 import javax.xml.namespace.QName;
@@ -505,7 +505,7 @@ import javax.xml.xpath.XPathFactory;
 import org.w3c.dom.Document;
 import org.w3c.dom.NodeList;
 
-// doc là Document đã parse an toàn và namespace-aware.
+// doc is a safely parsed, namespace-aware Document.
 final String wanted = requestedLogin;
 
 XPath xpath = XPathFactory.newInstance().newXPath();
@@ -528,11 +528,11 @@ NodeList result = (NodeList) xpath.evaluate(
 );
 ~~~
 
-`NamespaceContext` dùng để phân giải `d:user` và `d:login`; `XPathVariableResolver` dùng cho **value** `$wanted`. Hai API giải quyết hai nhiệm vụ khác nhau. Nếu code phải hỗ trợ nhiều truy vấn song song, không chia sẻ một `XPath` mutable với resolver thay đổi giữa các request nếu chưa kiểm tra thread-safety của implementation.
+`NamespaceContext` resolves `d:user` and `d:login`; `XPathVariableResolver` supplies the **value** `$wanted`. Two APIs address two separate concerns. If running concurrent queries, never share a mutable `XPath` instance and changing resolver across requests unless implementation thread-safety is confirmed.
 
-Để tài liệu DOM có thông tin namespace đúng, parser phải được cấu hình **namespace-aware**. Việc xử lý external entities/DTD cần cấu hình bảo mật riêng, được bàn ở phần sau.
+For the DOM document to carry accurate namespace metadata, the parser must be **namespace-aware**. External entity/DTD protections require separate security configuration, covered later.
 
-### 9.3. Kiểm tra parser là namespace-aware
+### 9.3. Ensure the parser is namespace-aware
 
 ~~~java
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -540,17 +540,17 @@ import javax.xml.parsers.DocumentBuilderFactory;
 DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
 factory.setNamespaceAware(true);
 
-// Trong môi trường thực, cần áp dụng cấu hình chống XXE phù hợp
-// với parser provider/phiên bản trước khi parse XML chưa tin cậy.
+// In production, apply XXE protections matching your parser provider
+// and version before parsing untrusted XML.
 ~~~
 
-Nếu parser không namespace-aware, các thao tác theo `getNamespaceURI()`/expanded name có thể không hoạt động như mong muốn, làm sai quy tắc kiểm tra node. `setNamespaceAware(true)` chỉ bật xử lý namespace, **không tự phòng XXE**.
+If the parser is not namespace-aware, lookups relying on `getNamespaceURI()`/expanded names can misbehave, breaking node checks. `setNamespaceAware(true)` only enables namespace processing; **it does not prevent XXE**.
 
-## 10. XQuery: static namespace context và external variables
+## 10. XQuery: static namespace context and external variables
 
-**XQuery** hỗ trợ khai báo namespace trong phần prolog. Các prefix này thuộc **static context** của query và được dùng để phân giải tên phần tử hoặc thuộc tính trong đường dẫn.
+**XQuery** supports namespace declarations in its prolog. Those prefixes belong to the query's **static context** and resolve element or attribute names in paths.
 
-Ví dụ:
+Example:
 
 ~~~xquery
 xquery version "3.1";
@@ -566,59 +566,59 @@ return
   </result>
 ~~~
 
-Ứng dụng cung cấp giá trị `$wanted` bằng **API external-variable binding** của XQuery engine đang sử dụng. Không nên tự lấy string bên ngoài rồi thay đoạn `$wanted` trong source query bằng phép nối chuỗi.
+The application passes `$wanted` via the active XQuery engine's **external-variable binding API**. Never take an external string and replace `$wanted` in the query source by concatenation.
 
-Trong ví dụ:
+In this example:
 
-- Namespace `d` được khai báo ở query source do ứng dụng kiểm soát.
-- Đường dẫn `/d:directory/d:user` chọn element thuộc đúng namespace URI.
-- `$wanted` là **biến giá trị**, không phải một đoạn source XQuery được diễn giải lại.
-- Element `<result>` và `<login>` được tạo bởi query ở namespace mặc định của **direct element constructor** trong static context; không nên nhầm namespace của output với namespace của input.
+- Namespace `d` is declared in application-controlled query source.
+- `/d:directory/d:user` selects elements in the exact namespace URI.
+- `$wanted` is a **value variable**, not a re-parsed XQuery fragment.
+- `<result>` and `<login>` are created in the **direct element constructor**'s default namespace in static context; do not confuse output namespaces with input namespaces.
 
-**Ghi chú về phiên bản:** cú pháp và API gắn biến từ host code có khác biệt giữa Saxon, BaseX, eXist-db và các engine XQuery khác. Dạng khai báo ở đây minh họa nguyên tắc query cố định và value binding. Hãy kiểm tra compiler/execution API của engine thực tế thay vì giả định một lời gọi chung áp dụng cho mọi sản phẩm.
+**Version note:** Declaration syntax and host-code variable binding differ across Saxon, BaseX, eXist-db, and other XQuery engines. These declarations illustrate fixed queries and value binding. Check your actual engine's compiler/execution API rather than assuming one universal call works everywhere.
 
-### 10.1. Default element namespace và default function namespace
+### 10.1. Default element namespace and default function namespace
 
-XQuery có thể khai báo:
+XQuery can declare:
 
 ~~~xquery
 declare default element namespace "urn:example:directory:v1";
 ~~~
 
-Với khai báo này, tên **element** không prefix trong đường dẫn có thể trỏ vào namespace trên theo quy tắc của static context. Điều đó **không đồng nghĩa** unprefixed attribute dùng cùng default namespace, và cũng **không đồng nghĩa** mọi tên hàm đều thuộc namespace đó.
+With this declaration, unprefixed **element** names in paths resolve to that namespace per static-context rules. That **does not** put unprefixed attributes into the default namespace, nor does it place function names into that namespace.
 
-XQuery còn có khái niệm **default function namespace**, được xử lý riêng với element/type namespace. Khi viết query có function do ứng dụng định nghĩa, hãy giữ prefix/namespace hàm rõ ràng, tránh nhập nhằng giữa hàm chuẩn và hàm tùy biến.
+XQuery also defines a **default function namespace**, separate from the element/type namespace. When calling application-defined functions, keep function prefixes/namespaces explicit to avoid confusion between standard and custom functions.
 
-### 10.2. Không tạo namespace prolog từ request
+### 10.2. Never build namespace prologs from requests
 
-Một anti-pattern:
+Anti-pattern:
 
 ~~~text
-Client gửi:
+Client sends:
   prefix = "d"
   namespaceUri = "urn:example:admin:v1"
   expression = "/d:directory/d:user"
 
-Ứng dụng tạo source XQuery bằng cách ghép:
+Application constructs XQuery source via concatenation:
   declare namespace d = "<namespaceUri>";
   <expression>
 ~~~
 
-Ở đây cả URI và expression đều có thể bị client thay đổi; nguy cơ bao gồm **thay đổi query structure, chọn sai namespace, hoặc truy cập tính năng mà XQuery engine cung cấp ngoài nghiệp vụ**.
+Here both the URI and expression are client-modifiable; risks include **altering query structure, picking unauthorized namespaces, or invoking out-of-scope XQuery engine capabilities**.
 
-Cách an toàn hơn:
+Safer approach:
 
-1. Chọn một **query template cố định** dựa trên use case do server phê duyệt.
-2. Chọn namespace schema từ **allowlist** khi cần hỗ trợ nhiều phiên bản.
-3. Bind giá trị vào external variables.
-4. Giới hạn các chức năng được dùng từ engine, đặc biệt những hàm/extension liên quan đọc tài liệu ngoài.
-5. Kiểm tra authorization theo actor, tài liệu, node và thao tác trước khi trả kết quả.
+1. Pick a **fixed query template** for a server-approved use case.
+2. Select schema namespaces from an **allowlist** when versioning is required.
+3. Bind values into external variables.
+4. Restrict available engine features, especially external-document functions/extensions.
+5. Verify authorization for actor, document, node, and action before returning results.
 
-### 10.3. Nếu cần dynamic QName
+### 10.3. When dynamic QNames are needed
 
-XQuery/XPath nâng cao có kiểu dữ liệu `xs:QName` hoặc hàm liên quan QName. **QName là tên có cấu trúc**, không phải lời bảo đảm rằng một tên do client chọn được phép sử dụng.
+Advanced XQuery/XPath includes `xs:QName` and QName-related functions. **A QName is a structured name**, not a guarantee that a client-chosen name is authorized.
 
-Ví dụ một mô hình cấu hình:
+Example configuration payload:
 
 ~~~json
 {
@@ -628,7 +628,7 @@ Ví dụ một mô hình cấu hình:
 }
 ~~~
 
-Server có thể map:
+The server can map:
 
 ~~~text
 schema=directory-v1 -> namespace urn:example:directory:v1
@@ -636,19 +636,19 @@ field=email         -> local name email
 field=login         -> local name login
 ~~~
 
-Sau đó xây XPath/XQuery bằng một **nhánh được định nghĩa sẵn** hoặc API cấu trúc của engine. Nếu tính năng cho phép tạo tên phần tử động, phải xác minh cả **namespace URI và local name**, không chỉ kiểm tra tên có dạng QName hợp lệ. Tránh tự tạo một chuỗi `prefix:local` từ input rồi đưa vào expression.
+Then construct XPath/XQuery using a **predefined branch** or the engine's structural API. When dynamic element naming is allowed, verify both **namespace URI and local name**, rather than merely checking valid QName syntax. Avoid formatting raw `prefix:local` strings from input into expressions.
 
-## 11. Namespace URI và local-name(): tại sao wildcard fallback dễ sai?
+## 11. Namespace URI and `local-name()`: why wildcard fallbacks go wrong
 
-Khi gặp XPath không khớp do default namespace, một bản vá vội vàng là bỏ qua namespace:
+When an XPath misses due to a default namespace, a rushed workaround strips namespaces:
 
 ~~~xpath
 //*[local-name() = 'user']
 ~~~
 
-Đoạn này trả về mọi element có local name `user`, **bất kể namespace**. Trên tài liệu chỉ có một namespace, code có vẻ hoạt động. Nhưng khi có thêm phần tử cùng tên thuộc namespace khác, query có thể chọn nhầm đối tượng.
+This matches every element with local name `user`, **regardless of namespace**. On single-namespace documents it appears to work, yet once elements with the same name appear in another namespace, the query picks unintended objects.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <root xmlns:directory="urn:example:directory:v1"
@@ -662,13 +662,13 @@ Ví dụ:
 </root>
 ~~~
 
-**Sai phạm vi:**
+**Wrong scope:**
 
 ~~~xpath
 //*[local-name() = 'user']/*[local-name() = 'login']
 ~~~
 
-**Ràng buộc cả local name và namespace:**
+**Constraining both local name and namespace:**
 
 ~~~xpath
 //*[local-name() = 'user'
@@ -677,41 +677,41 @@ Ví dụ:
     and namespace-uri() = 'urn:example:directory:v1']
 ~~~
 
-**Ưu tiên khi engine hỗ trợ prefix mapping:**
+**Preferred when the engine supports prefix mapping:**
 
 ~~~xpath
 //d:user/d:login
 ~~~
 
-Điều kiện namespace là cần thiết nhưng **chưa đủ** nếu hệ thống có nhiều đường dẫn, tenant hoặc loại tài liệu cùng sử dụng namespace. Cần chọn đúng cấu trúc document và kiểm tra quyền trên node cuối cùng.
+The namespace constraint is necessary yet **not sufficient** when multiple paths, tenants, or document types share a namespace. Select the proper document structure and verify permissions on the final nodes.
 
-### 11.1. Các wildcard trong XPath cũng là lựa chọn cấu trúc
+### 11.1. Wildcards in XPath are also structural choices
 
-| Name test | Ý nghĩa | Rủi ro khi dùng thiếu suy nghĩ |
+| Name Test | Meaning | Risk When Used Carelessly |
 | --- | --- | --- |
-| `d:user` | Element `user` trong namespace bind tới `d` | Chỉ đúng nếu mapping `d` được kiểm soát. |
-| `*:user` | Element `user` trong nhiều namespace ở XPath hỗ trợ wildcard này | Có thể mở rộng sang namespace ngoài chức năng. |
-| `d:*` | Mọi element thuộc namespace `d` | Có thể lấy nhiều field hơn cần thiết. |
-| `*` | Mọi element phù hợp axis | Quá rộng nếu thay thế một đường dẫn chính xác. |
-| `local-name() = 'user'` | Chỉ kiểm tra local name | Không phân biệt namespace URI. |
-| `namespace-uri() = 'urn:...'` | Kiểm tra URI | Nên đi kèm local name và đường dẫn phù hợp. |
+| `d:user` | `user` element in namespace bound to `d` | Accurate only when `d` mapping is controlled. |
+| `*:user` | `user` element across namespaces (in supporting XPath versions) | Can expand into unintended namespaces. |
+| `d:*` | Any element in namespace `d` | Can return more fields than necessary. |
+| `*` | Any element along the axis | Far too broad compared to an exact path. |
+| `local-name() = 'user'` | Checks local name only | Fails to distinguish namespace URIs. |
+| `namespace-uri() = 'urn:...'` | Checks URI | Should accompany local name and proper path. |
 
-**Lưu ý phiên bản:** `*:user` là syntax theo các phiên bản XPath/XQuery hỗ trợ wildcard name test dạng này, không phải cú pháp XPath 1.0 tổng quát. Không sao chép cú pháp giữa engines mà chưa xác minh phiên bản.
+**Version note:** `*:user` is valid in XPath/XQuery versions supporting wildcard name tests of that form, not standard XPath 1.0. Never copy syntax across engines without checking version support.
 
-### 11.2. Khi không nhận diện được schema, fail closed
+### 11.2. Fail closed when the schema is unrecognized
 
-Nếu nhận tài liệu không thuộc namespace được hỗ trợ, đừng âm thầm chuyển từ query chính xác `//d:user` sang `//*[local-name()='user']` để “lấy cho có”. Tốt hơn:
+If an incoming document does not use a supported namespace, never silently fall back from strict `//d:user` to `//*[local-name()='user']` just to return something. Instead:
 
-- Xác định namespace gốc và phiên bản schema được ứng dụng hỗ trợ.
-- Từ chối tài liệu có namespace ngoài allowlist hoặc route sang parser tương ứng đã định nghĩa.
-- Log mã lỗi có kiểm soát, không log toàn bộ XML chứa PII/secrets.
-- Đảm bảo kết quả rỗng không vô tình được diễn giải là “đã xác thực/đủ quyền”.
+- Identify supported root namespaces and schema versions.
+- Reject documents with out-of-allowlist namespaces or route them explicitly to defined parsers.
+- Log controlled error codes without dumping full XML containing PII/secrets.
+- Ensure empty results are never misinterpreted as "authenticated/authorized."
 
-## 12. Phân biệt namespace XML với tên attribute, ID và type
+## 12. Distinguishing XML namespaces from attribute names, IDs, and types
 
-### 12.1. Unprefixed attribute vẫn không có namespace
+### 12.1. Unprefixed attributes still lack a namespace
 
-Trong:
+In:
 
 ~~~xml
 <d:user xmlns:d="urn:example:directory:v1"
@@ -726,11 +726,11 @@ XPath:
 //d:user/@d:status
 ~~~
 
-`@id` và `@d:status` **không cùng namespace**. Nếu ứng dụng dùng truy vấn `@d:id` để tìm attribute `id` không prefix, nó có thể nhận rỗng và gây quyết định sai.
+`@id` and `@d:status` **do not share a namespace**. Querying `@d:id` for an unprefixed `id` attribute returns empty and can trigger wrong decisions.
 
-### 12.2. Namespace của xsi:type và xml:lang
+### 12.2. Namespaces of `xsi:type` and `xml:lang`
 
-Một số XML dùng những attribute có namespace chuẩn:
+Some XML documents use standard namespaced attributes:
 
 ~~~xml
 <d:user xmlns:d="urn:example:directory:v1"
@@ -739,28 +739,28 @@ Một số XML dùng những attribute có namespace chuẩn:
         xml:lang="vi"/>
 ~~~
 
-- `xsi:type` là attribute trong namespace `http://www.w3.org/2001/XMLSchema-instance`.
-- `xml:lang` là attribute trong XML namespace đã định nghĩa.
-- Giá trị của `xsi:type` là một **lexical QName** mà việc phân giải còn phụ thuộc namespace context hiện tại.
+- `xsi:type` belongs to `http://www.w3.org/2001/XMLSchema-instance`.
+- `xml:lang` belongs to the defined XML namespace.
+- The value of `xsi:type` is a **lexical QName** whose resolution depends on the in-scope namespace context.
 
-Nếu ứng dụng dùng thông tin type/role từ XML để cấp quyền, không nên tin một attribute do nguồn chưa tin cậy tự khai là bằng chứng authorization. **Attribute có tên namespace hợp lệ không đồng nghĩa dữ liệu bên trong được xác thực**. Schema validation và XML signature validation (nếu được áp dụng) là những cơ chế riêng, có giới hạn và yêu cầu thiết kế của chúng.
+If the application uses XML type/role attributes for authorization, never trust self-asserted attributes from an untrusted source as authorization proof. **A valid namespaced attribute does not authenticate the data inside.** Schema validation and XML signature validation (if used) are separate mechanisms with their own constraints and design requirements.
 
-### 12.3. Namespace declaration không phải business attribute
+### 12.3. Namespace declarations are not business attributes
 
-`xmlns` và `xmlns:prefix` là các khai báo namespace; chúng có vai trò riêng trong XML data model, không nên coi là một field profile tùy ý. Nếu ứng dụng kiểm tra một chuỗi attribute name giống `xmlns` để ra quyết định nghiệp vụ, khả năng cao đang nhầm giữa cú pháp tài liệu và dữ liệu.
+`xmlns` and `xmlns:prefix` are namespace declarations; they play a structural role in the XML data model and must not be treated as arbitrary profile fields. Code inspecting attribute-like strings starting with `xmlns` for business decisions is likely confusing document syntax with data.
 
-## 13. Namespace mapping, dynamic field và authorization
+## 13. Namespace mapping, dynamic fields, and authorization
 
-Có trường hợp API cần hỗ trợ tìm theo `login`, `email` hoặc `status` trong XML. Không nên tạo expression theo công thức:
+Sometimes an API supports searching by `login`, `email`, or `status` in XML. Never build expressions like:
 
 ~~~python
-# KHÔNG AN TOÀN: raw field đi thẳng vào XPath text.
+# UNSAFE: raw field goes straight into XPath text.
 xpath_expr = "//d:user/d:" + request_body["field"]
 ~~~
 
-Dù đã cố định `d`, người gọi vẫn được chèn một đoạn cú pháp hoặc chọn field ngoài hợp đồng.
+Even with prefix `d` fixed, callers can inject syntax fragments or access out-of-contract fields.
 
-### 13.1. Ánh xạ field nghiệp vụ sang expression cố định
+### 13.1. Map business fields to fixed expressions
 
 ~~~python
 FIELDS = {
@@ -774,18 +774,18 @@ path = FIELDS.get(key)
 if path is None:
     raise ValueError("Unsupported field")
 
-# path chỉ là chuỗi hằng do ứng dụng khai báo.
+# path is strictly an application-declared constant string.
 nodes = user_element.xpath(
     path,
     namespaces={"d": "urn:example:directory:v1"},
 )
 ~~~
 
-Ánh xạ này cần được **giới hạn theo endpoint và role**, không nên công khai một allowlist toàn bộ XML schema rồi để mọi API truy xuất mọi trường.
+This mapping should be **scoped by endpoint and role** rather than exposing a single global schema allowlist allowing every API to read every field.
 
-### 13.2. Có thể dùng một template query cố định với nhiều điều kiện
+### 13.2. Fixed query templates with multiple conditions
 
-Ví dụ tìm user theo login và email:
+Example looking up a user by login and email:
 
 ~~~python
 matched = root.xpath(
@@ -799,11 +799,11 @@ matched = root.xpath(
 )
 ~~~
 
-Điều kiện `and`, các node test và namespace URI đều do server kiểm soát; chỉ **giá trị** được bind. Nếu có optional filters, ứng dụng có thể chọn một trong số các expression hằng hoặc dùng query-building API có cấu trúc. Không nối nguyên một predicate do client tự tạo.
+The `and` condition, node tests, and namespace URI are all server-controlled; only **values** are bound. For optional filters, select among constant expressions or use a structured query-building API. Never concatenate raw client predicates.
 
-### 13.3. Tránh nhầm “query đúng namespace” với “query đúng quyền”
+### 13.3. Do not confuse "right namespace" with "right permissions"
 
-Một query có thể vừa **không bị XPath injection**, vừa **đúng expanded name**, nhưng vẫn trả bản ghi của tenant khác. Ví dụ tài liệu chứa nhiều user `d:user`, code cần thêm ràng buộc tenant được lấy từ ngữ cảnh xác thực, không phải từ yêu cầu tự khai.
+A query can be **free of XPath injection** and **exact in expanded names** while still returning another tenant's records. If a document holds multiple `d:user` entries, add a tenant constraint sourced from the authenticated context rather than self-declared input.
 
 ~~~python
 matched = root.xpath(
@@ -817,25 +817,25 @@ matched = root.xpath(
 )
 ~~~
 
-Nếu danh tính tenant nằm ngoài XML hoặc cần quan hệ khác, có thể phải kiểm tra lại permission tại service. **Variable binding không tự làm dữ liệu có quyền**, cũng như correct namespace resolution không tự xác thực nguồn dữ liệu.
+If tenant identity resides outside the XML or involves complex relationships, verify permissions in the service layer. **Variable binding does not grant data permissions**, just as accurate namespace resolution does not authenticate the data source.
 
-## 14. XML parser hardening: namespace-aware khác với XXE prevention
+## 14. XML parser hardening: namespace-awareness vs. XXE prevention
 
-**Namespace handling** được cấu hình ở parser hoặc XPath engine. Nhưng XML parser còn có các tính năng xử lý **DOCTYPE, external entities, external DTD, XInclude, schema resolution** và giới hạn tài nguyên. Nếu ứng dụng nhận XML chưa tin cậy, các tính năng mở rộng tài liệu có thể tạo rủi ro **XXE**, đọc tài nguyên ngoài hoặc cạn kiệt tài nguyên tùy môi trường.
+**Namespace handling** is configured on the parser or XPath engine. Yet XML parsers also handle **DOCTYPE, external entities, external DTDs, XInclude, schema resolution**, and resource limits. When ingesting untrusted XML, permissive expansion features create **XXE**, unauthorized resource reads, or resource exhaustion risks depending on the environment.
 
-Phải phân biệt:
+Keep these distinct:
 
-| Vấn đề | Nguyên nhân | Phòng vệ chính |
+| Issue | Root Cause | Primary Defense |
 | --- | --- | --- |
-| XPath/XQuery injection | Giá trị trở thành expression source | Variable binding, query cố định. |
-| Namespace confusion | Prefix/URI/local name phân giải sai hoặc query quá rộng | Namespace context cố định, expanded-name checks, schema allowlist. |
-| XXE / external resource access | Parser/engine cho phép tham chiếu hoặc truy xuất tài nguyên ngoài không kiểm soát | Tắt/tách quyền external DTD/entities, resolver policy, network/file restrictions. |
-| XML resource exhaustion | Input quá lớn/sâu, entity expansion, query tốn tài nguyên | Size/depth/time limits, parser hardening, query limits. |
-| Broken authorization | Dùng query đúng nhưng chọn tài nguyên ngoài quyền | Tenant/actor/target/action authorization. |
+| XPath/XQuery injection | Values become expression source | Variable binding, fixed queries. |
+| Namespace confusion | Wrong prefix/URI/local-name resolution or overly broad query | Fixed namespace context, expanded-name checks, schema allowlists. |
+| XXE / external resource access | Parser/engine allows uncontrolled external references or fetches | Disable/isolate external DTDs/entities, resolver policies, network/file blocks. |
+| XML resource exhaustion | Oversized/deep inputs, entity expansion, costly queries | Size/depth/time limits, parser hardening, query limits. |
+| Broken authorization | Valid query selects out-of-scope resources | Tenant/actor/target/action authorization. |
 
-### 14.1. Java DOM parser cần cả namespace-aware và bảo vệ XML
+### 14.1. Java DOM parsers need both namespace-awareness and XML protections
 
-Ví dụ dưới đây minh họa cấu hình khi ứng dụng **không cần DTD/external entity**:
+The example below illustrates configuration when the application **does not need DTDs or external entities**:
 
 ~~~java
 import javax.xml.XMLConstants;
@@ -866,57 +866,57 @@ factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
 factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
 ~~~
 
-**Quan trọng:** Các feature có thể không được hỗ trợ bởi mọi parser provider hoặc JAXP version. Đừng âm thầm bắt lỗi cấu hình rồi parse dữ liệu không tin cậy với thiết lập mặc định; **fail closed** hoặc thay parser có hỗ trợ chính sách mong muốn. Kiểm tra toàn bộ đường xử lý XML, kể cả parse thứ hai, XSLT transform hoặc schema validator.
+**Important:** Feature support varies across parser providers and JAXP versions. Never silently catch configuration exceptions and parse untrusted XML with defaults; **fail closed** or switch to a parser supporting the required policy. Audit the entire XML pipeline, including secondary parses, XSLT transforms, and schema validators.
 
-### 14.2. XQuery và các hàm truy cập tài liệu ngoài
+### 14.2. XQuery and external-document access functions
 
-Một XQuery engine có thể hỗ trợ hàm `fn:doc()`, `fn:collection()`, `fn:unparsed-text()` hoặc extension/module tùy triển khai. Nếu client được gửi XQuery source tùy ý hoặc URI tài nguyên, câu chuyện không còn chỉ là injection tại một value: ứng dụng đang trao quyền **truy vấn/chọn tài nguyên** cho người gọi.
+An XQuery engine may expose `fn:doc()`, `fn:collection()`, `fn:unparsed-text()`, or implementation-specific extensions/modules. When clients can supply arbitrary XQuery source or resource URIs, the issue goes beyond single-value injection: the application is granting callers **query/resource-selection privileges**.
 
-Cần:
+You must:
 
-- Không thực thi raw XQuery expression do client cung cấp khi không phải chức năng quản trị có kiểm soát.
-- Cấu hình resolver/resource access, sandbox và quyền filesystem/network theo engine.
-- Cấp database identity ít quyền cho các collection/tài liệu mà query có thể truy cập.
-- Dùng query template đã duyệt và external-variable binding cho input.
-- Giới hạn thời gian, bộ nhớ, kích thước tài liệu và số kết quả.
+- Refuse raw client-supplied XQuery expressions outside tightly controlled administrative features.
+- Configure resolvers, resource access, sandboxing, and filesystem/network permissions per engine.
+- Assign a least-privilege database identity to collections/documents accessible to queries.
+- Use approved query templates and external-variable binding for inputs.
+- Enforce time, memory, document-size, and result-count caps.
 
-Việc một namespace URI có dạng `https://example.test/schema` **không tự có nghĩa** XQuery sẽ tải URL đó. External resource access chỉ xảy ra khi parser/engine dùng một tính năng hoặc resolver có khả năng truy xuất tài nguyên.
+Seeing a namespace URI shaped like `https://example.test/schema` **does not mean** XQuery will fetch that URL. External resource access occurs only when a parser, engine, or resolver explicitly supports and invokes resource retrieval.
 
-## 15. Second-order injection qua XML lưu trữ và dịch vụ trung gian
+## 15. Second-order injection via stored XML and intermediary services
 
-Giả sử hệ thống nhận XML từ đối tác, lưu vào database, rồi một batch job tìm kiếm user theo trường được cấu hình trong metadata của bản ghi. Dữ liệu lúc này đi qua:
+Suppose a system receives partner XML, stores it in a database, and later runs a batch job looking up users by a field recorded in the entry's metadata. Data flows through:
 
 ~~~text
 Partner XML / HTTP request
         |
         v
-Parse XML -> lưu XML + metadata
+Parse XML -> store XML + metadata
         |
         v
 Queue / database / cache
         |
         v
-Batch job xây XPath/XQuery
+Batch job builds XPath/XQuery
         |
         v
-XPath interpreter -> kết quả hoặc thay đổi
+XPath interpreter -> result or state change
 ~~~
 
-Một record đã lưu không tự trở nên đáng tin. Các rủi ro có thể gồm:
+A stored record does not automatically become trusted. Risks include:
 
-- Field lookup do record bên ngoài cung cấp được nối thành XPath axis/path.
-- Namespace mapping đọc từ metadata bên ngoài khiến `d:user` trỏ đến namespace khác.
-- Giá trị tìm kiếm được nối vào predicate thay vì bind.
-- Job không kiểm tra tenant/permission vì cho rằng dữ liệu đến từ workflow nội bộ.
-- Output được render sang HTML mà không output encoding, gây XSS ở một interpreter khác.
+- Lookup field names supplied by external records getting concatenated into XPath axes/paths.
+- Namespace mappings read from external metadata pointing `d:user` at another namespace.
+- Search values concatenated into predicates instead of bound.
+- Jobs skipping tenant/permission checks because data came from an "internal workflow."
+- Outputs rendered to HTML without output encoding, causing XSS in another interpreter.
 
-Biện pháp: lưu **khóa nghiệp vụ** như `schema=directory-v1` và `field=login`, map chúng sang namespace/path **do ứng dụng kiểm soát** ở thời điểm sử dụng, bind value vào query, và kiểm tra quyền tại service thực thi.
+Defense: store **business keys** such as `schema=directory-v1` and `field=login`, map them at evaluation time to **application-controlled** namespaces/paths, bind values into queries, and enforce permissions in the executing service.
 
-## 16. Namespace collision và kiểm thử bằng dữ liệu đối chứng
+## 16. Namespace collision and control-group testing
 
-Một bộ test tốt phải chứa **hai node có cùng local name nhưng khác namespace URI**. Nếu chỉ test một XML có duy nhất một namespace, lỗi chọn theo `local-name()` dễ bị bỏ qua.
+A solid test suite should include **two nodes with the same local name in different namespace URIs**. Testing only single-namespace XML lets `local-name()` bugs slip past undetected.
 
-### 16.1. Ví dụ test với lxml
+### 16.1. Test example with lxml
 
 ~~~python
 from lxml import etree
@@ -951,14 +951,14 @@ selected = root.xpath(
 
 assert [node.get("id") for node in selected] == ["public"]
 
-# Phản chứng: local-name() không phân biệt namespace.
+# Counter-example: local-name() fails to distinguish namespaces.
 too_broad = root.xpath("//*[local-name() = 'user']")
 assert len(too_broad) == 2
 ~~~
 
-Ở đây test cho thấy prefix `d` trong XPath không cần xuất hiện trong XML; nó chỉ cần map tới cùng URI với `pub`.
+This confirms that the XPath prefix `d` does not need to appear in the XML; it only needs to map to the same URI as `pub`.
 
-### 16.2. Test một giá trị có ký tự giống XPath
+### 16.2. Testing a value with XPath-like characters
 
 ~~~python
 user_controlled_value = "x' or '1'='1"
@@ -969,13 +969,13 @@ selected = root.xpath(
     wanted=user_controlled_value,
 )
 
-# Giá trị khác "alice", nên không chọn cả hai node.
+# Value differs from "alice", so neither node is selected.
 assert selected == []
 ~~~
 
-Ví dụ dùng một chuỗi biểu thức **chỉ để kiểm thử ranh giới dữ liệu/cú pháp trong môi trường cho phép**. Không dùng giá trị này như XPath source. Kết quả cho thấy biến được diễn giải như literal string, không như predicate bổ sung.
+This uses an expression-like string **strictly to test the data/syntax boundary in an authorized environment**. Never pass such values as XPath source. The outcome confirms the variable is interpreted as a string literal, not an additional predicate.
 
-### 16.3. Test prefix shadowing
+### 16.3. Testing prefix shadowing
 
 ~~~python
 SHADOWED = b"""\
@@ -995,134 +995,134 @@ selected2 = root2.xpath(
 assert [node.get("id") for node in selected2] == ["public"]
 ~~~
 
-Kết quả phải phụ thuộc **expanded name**, không phụ thuộc chuỗi prefix mà tài liệu nguồn sử dụng.
+Results must depend on **expanded names**, not on prefix strings used in the source document.
 
-## 17. Ma trận kiểm thử cho namespace handling
+## 17. Testing matrix for namespace handling
 
-| Ca thử | Dữ liệu/điều kiện | Kết quả an toàn mong đợi |
+| Test Case | Data / Condition | Expected Safe Outcome |
 | --- | --- | --- |
-| Default namespace | XML dùng `xmlns="urn:example:directory:v1"` | XPath 1.0 dùng prefix mapping, chọn đúng node. |
-| Prefix bất kỳ | XML dùng `pub:`, query dùng `d:` cùng URI | Query vẫn đúng theo expanded name. |
-| Prefix rebind | `p` trỏ sang URI khác ở node con | Không chọn node ngoài namespace cho phép. |
-| Cùng local name | `user` xuất hiện trong directory và admin namespace | Không trộn tập node giữa hai namespace. |
-| Unknown namespace URI | Root hoặc schema URI ngoài allowlist | Từ chối hoặc xử lý theo nhánh đã định, không fallback rộng. |
-| Client đổi namespace mapping | URI do client tự khai | Không chấp nhận raw URI; kiểm tra schema key/role. |
-| Client đổi local name/path | `field`, `path` hoặc `axis` tùy ý | Chỉ dùng mapping/nhánh query do server định nghĩa. |
-| XPath value có dấu nháy | Login string chứa `'`, `"`, ký tự toán tử | Không đổi predicate/query shape; dùng variable binding. |
-| Attribute không prefix | `id="u-100"` trong element thuộc default namespace | `@id` khớp, không nhầm `@d:id`. |
-| Attribute có prefix | `xml:lang`, `sec:level` | Phân giải đúng URI dành riêng và URI ứng dụng. |
-| XPath/XQuery version | XPath 1.0 so với XQuery có default element namespace | Không dựa vào giả định default namespace chung. |
-| Scope authorization | Tài liệu chứa node của tenant A và B | Không trả node B khi caller chỉ có quyền A. |
-| XML parser XXE | XML thử có DOCTYPE/external entity | Bị chặn theo chính sách parser, không truy xuất tài nguyên ngoài. |
-| Resource exhaustion | XML quá lớn/sâu hoặc query đắt đỏ | Có giới hạn và lỗi được kiểm soát. |
-| Stored XML/second-order | Prefix URI và field được đọc từ queue/database | Mapping và quyền được kiểm tra lại trước query. |
-| Multiple query engines | Một pipeline dùng XPath và XQuery ở các bước khác nhau | Static context/namespace/variable binding được kiểm chứng ở mỗi engine. |
+| Default namespace | XML uses `xmlns="urn:example:directory:v1"` | XPath 1.0 uses prefix mapping and selects the right node. |
+| Arbitrary prefix | XML uses `pub:`, query uses `d:` with same URI | Query still succeeds by expanded name. |
+| Prefix rebinding | `p` points to another URI on child node | Nodes outside the allowed namespace are excluded. |
+| Identical local names | `user` appears in directory and admin namespaces | Node sets from the two namespaces never mix. |
+| Unknown namespace URI | Root or schema URI outside allowlist | Rejected or handled by defined branch without broad fallback. |
+| Client alters namespace mapping | Client-declared URI | Raw URI rejected; schema key/role verified. |
+| Client alters local name/path | Arbitrary `field`, `path`, or `axis` | Uses only server-defined mappings/query branches. |
+| Quoted XPath value | Login string with `'`, `"`, operator chars | Predicate/query shape unchanged; uses variable binding. |
+| Unprefixed attribute | `id="u-100"` on element in default namespace | `@id` matches; not confused with `@d:id`. |
+| Prefixed attributes | `xml:lang`, `sec:level` | Resolves reserved and application URIs accurately. |
+| XPath/XQuery version | XPath 1.0 vs. XQuery with default element namespace | Never relies on a shared default-namespace assumption. |
+| Scope authorization | Document holds tenant A and B nodes | Never returns B when caller only has access to A. |
+| XML parser XXE | Test XML with DOCTYPE/external entity | Blocked per parser policy; no external resource fetch. |
+| Resource exhaustion | Oversized/deep XML or costly query | Bounded by limits and controlled error handling. |
+| Stored XML/second-order | Prefix URI and field read from queue/database | Mappings and permissions re-checked before querying. |
+| Multiple query engines | Pipeline uses both XPath and XQuery in stages | Static context/namespaces/variable bindings verified per engine. |
 
-### 17.1. Kiểm tra statement shape và side effect
+### 17.1. Check statement shape and side effects
 
-Đừng chỉ xác nhận rằng một XPath trả về danh sách rỗng. Với nghiệp vụ bảo mật, cần biết:
+Do not merely assert that an XPath returns an empty list. For security workflows, ask:
 
-- Truy vấn có **chọn sai namespace** nhưng trả rỗng, khiến code rơi vào nhánh “không có policy ⇒ cho phép” hay không?
-- Một request bị từ chối có tạo side effect trước khi authorization hoàn tất không?
-- XML payload có làm parser truy cập file/network ngoài dự kiến không?
-- Một query có trả lại **node hoặc thuộc tính không được quyền xuất** dù path đúng không?
-- Test có chạy đúng **phiên bản interpreter và parser** như production không?
+- Did the query **select the wrong namespace** and return empty, pushing code into a "no policy found ⇒ allow" branch?
+- Does a rejected request trigger side effects before authorization finishes?
+- Did the XML payload cause the parser to access unexpected files/network hosts?
+- Did a query return **unauthorized nodes or attributes** even though the path was right?
+- Do tests run on the **same interpreter and parser versions** as production?
 
-Nếu code dùng XPath để chọn policy hoặc role, nên đặt nguyên tắc **fail closed** khi không giải quyết được namespace/schema hoặc khi thiếu thông tin quyền.
+When code uses XPath to look up policies or roles, enforce **fail closed** behavior if namespaces/schemas fail to resolve or permission metadata is missing.
 
-## 18. Quy trình review đường dữ liệu XML/XPath/XQuery
+## 18. Review process for XML/XPath/XQuery data flows
 
-Một cách rà soát thực tế:
+A practical audit flow:
 
-1. **Nguồn dữ liệu:** liệt kê XML/JSON/HTTP/DB/queue có thể ảnh hưởng query hoặc namespace mapping.
-2. **Parser:** xác định parser nào, có namespace-aware không, có tải DTD/entity/URI ngoài không và giới hạn tài nguyên thế nào.
-3. **Static context:** liệt kê prefix, namespace URI, default element namespace và phiên bản XPath/XQuery.
-4. **Query shape:** tìm nơi nối chuỗi vào expression, dynamic path, QName hoặc XQuery prolog.
-5. **Value binding:** bảo đảm các scalar do người dùng cung cấp được truyền qua API biến mà engine hỗ trợ.
-6. **Structural allowlist:** giới hạn schema version, URI, local name, attribute, axis, field và sort lựa chọn từ bên ngoài.
-7. **Expanded-name checks:** kiểm tra nhầm prefix/local-name và khả năng cùng local name ở namespace khác.
-8. **Authorization:** xác minh actor, document, node, tenant, action và output projection.
-9. **External resource access:** kiểm tra XQuery document functions, schema resolver, XInclude/XSLT và quyền file/network.
-10. **Observability/tests:** test namespace collision, prefix rebind, giá trị có dấu nháy, XML không hợp lệ và side effect.
+1. **Data sources:** list XML/JSON/HTTP/DB/queue inputs that can affect queries or namespace mappings.
+2. **Parser:** identify the parser, whether it is namespace-aware, whether it loads DTDs/entities/external URIs, and what resource limits apply.
+3. **Static context:** list prefixes, namespace URIs, default element namespaces, and XPath/XQuery versions.
+4. **Query shape:** locate string concatenation into expressions, dynamic paths, QNames, or XQuery prologs.
+5. **Value binding:** verify user-supplied scalars travel via engine-supported variable APIs.
+6. **Structural allowlists:** constrain schema versions, URIs, local names, attributes, axes, fields, and sort choices.
+7. **Expanded-name checks:** check for prefix/local-name confusion and colliding local names across namespaces.
+8. **Authorization:** verify actor, document, node, tenant, action, and output projection.
+9. **External resource access:** check XQuery document functions, schema resolvers, XInclude/XSLT, and file/network privileges.
+10. **Observability/tests:** test namespace collisions, prefix rebinding, quoted values, malformed XML, and side effects.
 
-Các câu hỏi này áp dụng cả với query chạy trong API request và worker/batch job xử lý XML đã lưu.
+These checks apply equally to API-request queries and background workers processing stored XML.
 
-## 19. Những hiểu nhầm thường gặp
+## 19. Common misconceptions
 
-**“XML prefix là danh tính của node.”** Không. Prefix có thể thay đổi hoặc được khai báo lại; expanded name dựa trên namespace URI và local name.
+**"An XML prefix identifies a node."** No. Prefixes can change or be redeclared; expanded names rest on namespace URIs and local names.
 
-**“XML dùng default namespace nên XPath không prefix sẽ tự nhận ra.”** Không đúng với XPath 1.0 name test; cần prefix mapping rõ ràng. XPath 2+/XQuery có default element/type namespace tùy static context nên phải phân biệt phiên bản.
+**"Since XML uses a default namespace, unprefixed XPath will automatically match it."** False for XPath 1.0 name tests; explicit prefix mapping is required. XPath 2+/XQuery support a default element/type namespace in static context, so distinguish versions carefully.
 
-**“Chỉ cần dùng local-name() để tránh vấn đề namespace.”** Query có thể chọn node cùng tên ở namespace khác, gây sai phạm vi. Ưu tiên ràng buộc namespace URI và đường dẫn cụ thể.
+**"Just use `local-name()` to avoid namespace headaches."** That can select same-named nodes from different namespaces, breaking scope. Prefer explicit namespace URI constraints and exact paths.
 
-**“Variable binding cho login làm mọi thứ an toàn.”** Nó tách **giá trị**, nhưng tên node, namespace mapping, axis hoặc document URI do client quyết định vẫn có thể vượt phạm vi cho phép.
+**"Variable binding on `login` makes everything safe."** It isolates **values**, but client-controlled node names, namespace mappings, axes, or document URIs can still violate boundaries.
 
-**“Có QName hợp lệ là được chọn.”** QName đúng ngữ pháp không đồng nghĩa node/field thuộc chức năng hoặc được quyền truy cập; cần allowlist và authorization.
+**"A valid QName is safe to select."** Syntactic QName validity does not mean the node/field belongs to the feature or is authorized; allowlists and authorization remain required.
 
-**“Prefix trong XPath phải trùng prefix trong XML.”** Không. Hai prefix khác nhau vẫn trỏ cùng expanded name nếu được bind cùng namespace URI.
+**"The XPath prefix must match the XML prefix."** No. Different prefixes resolve to the same expanded name whenever bound to the same namespace URI.
 
-**“Default namespace áp dụng cho cả attribute không prefix.”** Không. Unprefixed attribute trong XML không tự được gán default namespace.
+**"A default namespace applies to unprefixed attributes too."** No. Unprefixed XML attributes do not inherit the element's default namespace.
 
-**“Namespace URI là URL nên XML parser luôn phải tải nó.”** Không. Namespace URI là định danh; tải tài nguyên ngoài là hành vi riêng của parser/engine/resolver.
+**"A namespace URI is a URL, so the parser always fetches it."** No. A namespace URI is an identifier; external fetching is a separate parser/engine/resolver behavior.
 
-**“Bật namespace-aware đồng nghĩa đã chống XXE.”** Không. Namespace processing và external entity/DTD policy là hai cấu hình độc lập.
+**"Enabling namespace-awareness prevents XXE."** No. Namespace processing and external entity/DTD policy are independent settings.
 
-**“XML đúng schema thì đã có quyền truy cập.”** Schema validation kiểm tra cấu trúc/kiểu theo hợp đồng; authorization của caller là lớp riêng.
+**"Schema-valid XML implies access permission."** Schema validation enforces structural/type contracts; caller authorization is a distinct layer.
 
-**“Dữ liệu XML trong DB đã đáng tin.”** Nó có thể bắt nguồn từ client/đối tác và bị diễn giải ở XPath/XQuery sink sau này; phải bind và chọn namespace/path an toàn mỗi lần.
+**"XML stored in the database is already trusted."** It may originate from clients or partners and be interpreted later at an XPath/XQuery sink; bind values and pick safe namespaces/paths on every evaluation.
 
-**“Chỉ cần lọc dấu nháy đơn là hết XPath injection.”** Lọc ký tự có thể phá dữ liệu hợp lệ và không xử lý mọi ngữ cảnh. Dùng variable binding và tránh raw query source.
+**"Filtering single quotes eliminates XPath injection."** Character filtering breaks valid data and misses non-quote contexts. Use variable binding and avoid dynamic query source.
 
-## 20. Checklist triển khai
+## 20. Implementation checklist
 
-1. **Namespace identity:** Code so sánh theo expanded name, không dựa vào prefix raw?
-2. **XPath version:** Đã biết XPath 1.0/2.0/3.x và XQuery version, default element namespace áp dụng ra sao?
-3. **Namespace mapping:** Các URI/prefix quan trọng do server định nghĩa hoặc được allowlist theo schema/role?
-4. **Default namespace:** Truy vấn XPath 1.0 có prefix rõ ràng cho element nằm trong default namespace?
-5. **Attribute:** Có phân biệt `@id` với namespaced attribute như `@d:id`?
-6. **Binding:** Mọi input scalar đi qua XPath variable hoặc XQuery external variable API, không nối chuỗi?
-7. **Dynamic structure:** Element/attribute path, axis, sort key, QName có mapping/nhánh cố định?
-8. **Wildcard:** Có tránh dùng `local-name()` hoặc `*` làm fallback bỏ qua namespace/authorization?
-9. **Schema version:** Tài liệu có namespace ngoài allowlist bị từ chối hoặc route theo một kế hoạch rõ?
-10. **Parser:** Namespace-aware được bật khi cần; DTD/entities/network/resource resolver được khóa theo policy?
-11. **XQuery resources:** Các hàm đọc tài liệu ngoài và module/extension được hạn chế theo quyền?
-12. **Authorization:** Actor/tenant/document/node/field/action được xác minh độc lập với XPath correctness?
-13. **Second-order:** Namespace metadata và field lưu ở DB/queue được kiểm tra lại khi tái sử dụng?
-14. **Tests:** Có default namespace, prefix alias, prefix rebind, URI collision, attribute và payload giá trị đặc biệt?
-15. **Monitoring:** Lỗi parser/query và truy cập bất thường được ghi nhận mà không lộ XML chứa secrets?
+1. **Namespace identity:** Does code match by expanded name rather than raw prefixes?
+2. **XPath version:** Are the XPath 1.0/2.0/3.x and XQuery versions known, along with how default element namespaces apply?
+3. **Namespace mapping:** Are critical URIs/prefixes server-defined or allowlisted by schema/role?
+4. **Default namespace:** Do XPath 1.0 queries use explicit prefixes for elements in a default namespace?
+5. **Attributes:** Does code distinguish `@id` from namespaced attributes like `@d:id`?
+6. **Binding:** Do all user-supplied scalars pass through XPath variable or XQuery external-variable APIs without concatenation?
+7. **Dynamic structure:** Do element/attribute paths, axes, sort keys, and QNames use fixed mappings/branches?
+8. **Wildcards:** Are `local-name()` and `*` avoided as lazy fallbacks bypassing namespaces or authorization?
+9. **Schema versioning:** Are documents with out-of-allowlist namespaces rejected or routed explicitly?
+10. **Parser:** Is namespace-awareness enabled where needed, and are DTDs/entities/network/resource resolvers locked down per policy?
+11. **XQuery resources:** Are external-document functions and modules/extensions restricted by privilege?
+12. **Authorization:** Are actor/tenant/document/node/field/action checks verified independently of XPath correctness?
+13. **Second-order:** Are namespace metadata and fields loaded from DB/queues re-validated before reuse?
+14. **Tests:** Do tests cover default namespaces, prefix aliases, prefix rebinding, URI collisions, attributes, and edge-case values?
+15. **Monitoring:** Are parser/query failures and anomalous access logged without leaking XML containing secrets?
 
-## 21. Câu hỏi tự đánh giá
+## 21. Self-assessment questions
 
-**Câu 1.** XML có `<directory xmlns="urn:example:directory:v1">`. Vì sao XPath 1.0 `/directory/user` không tìm được phần tử `user`?
+**Question 1.** XML has `<directory xmlns="urn:example:directory:v1">`. Why does XPath 1.0 `/directory/user` fail to find `user` elements?
 
-**Trả lời:** Phần tử `user` thuộc default namespace URI, trong khi unprefixed name test của XPath 1.0 khớp phần tử không có namespace. Phải bind một prefix như `d` vào URI và dùng `/d:directory/d:user`.
+**Answer:** `user` belongs to the default namespace URI, whereas unprefixed name tests in XPath 1.0 match elements with no namespace. Bind a prefix such as `d` to the URI and use `/d:directory/d:user`.
 
-**Câu 2.** XML dùng prefix `pub`, còn XPath dùng prefix `d`. Có sai không?
+**Question 2.** The XML uses prefix `pub`, while the XPath uses prefix `d`. Is that wrong?
 
-**Trả lời:** Không. Prefix trong query và XML không cần trùng; nếu cả hai cùng chỉ `urn:example:directory:v1` thì expanded name được phân giải đúng.
+**Answer:** No. Query and XML prefixes do not have to match; as long as both map to `urn:example:directory:v1`, expanded names resolve accurately.
 
-**Câu 3.** Hai element đều có local name `user`, một thuộc namespace directory và một thuộc namespace admin. Có thể dùng `//*[local-name()='user']` để chọn user công khai không?
+**Question 3.** Two elements share the local name `user`—one in the directory namespace and one in the admin namespace. Can `//*[local-name()='user']` safely select public users?
 
-**Trả lời:** Không nên. Biểu thức đó bỏ qua namespace nên có thể chọn cả hai. Dùng QName với prefix mapping cố định hoặc kiểm tra đồng thời local name, namespace URI và phạm vi đường dẫn.
+**Answer:** No. That expression ignores namespaces and selects both. Use a QName with fixed prefix mapping, or check local name, namespace URI, and path scope together.
 
-**Câu 4.** Bind `$login` rồi nhưng cho client tùy ý đổi mapping `d → namespace URI`. Đã an toàn chưa?
+**Question 4.** `$login` is bound, yet the client can arbitrarily change the mapping `d → namespace URI`. Is it safe?
 
-**Trả lời:** Chưa. Binding bảo vệ value, còn namespace mapping quyết định node `d:user` nghĩa là gì. Cần URI allowlist và authorization theo schema/tài liệu.
+**Answer:** Not yet. Binding protects values, whereas namespace mappings dictate what `d:user` resolves to. Enforce a URI allowlist and schema/document authorization.
 
-**Câu 5.** Một element thuộc default namespace có attribute `id` không prefix. XPath `@d:id` có đúng không?
+**Question 5.** An element in a default namespace has an unprefixed `id` attribute. Is XPath `@d:id` right?
 
-**Trả lời:** Không nếu attribute thực sự là `id` không prefix. Default namespace của XML áp dụng cho element, không tự áp cho unprefixed attribute. Phải dùng `@id`.
+**Answer:** No, if the attribute is truly unprefixed `id`. XML default namespaces apply to elements, not automatically to unprefixed attributes. Use `@id`.
 
-**Câu 6.** Lúc parser không chọn được node, có nên tự chuyển XPath sang `local-name()` để tránh lỗi không?
+**Question 6.** When a parser fails to match nodes, should code automatically fall back to `local-name()` to avoid errors?
 
-**Trả lời:** Không mặc định. Cách này có thể mở rộng truy vấn sang namespace nhạy cảm. Nên xác minh schema/namespace, xử lý tài liệu ngoài hợp đồng theo chính sách fail closed và test dữ liệu có cùng local name ở nhiều namespace.
+**Answer:** Not by default. That can widen the query into sensitive namespaces. Verify the schema/namespace, fail closed on out-of-contract documents, and test colliding local names across namespaces.
 
-**Câu 7.** Namespace-aware và chống XXE có phải cùng một cấu hình không?
+**Question 7.** Are namespace-awareness and XXE prevention the same setting?
 
-**Trả lời:** Không. Namespace-aware giúp parser gán đúng namespace URI/local name. Chống XXE liên quan DOCTYPE, entities, resolvers và truy cập file/network; phải được xử lý độc lập.
+**Answer:** No. Namespace-awareness tells the parser to track namespace URIs and local names. XXE prevention governs `DOCTYPE`, entities, resolvers, and file/network access and must be configured separately.
 
-## 22. Ghi nhớ
+## 22. Key takeaways
 
-**Namespace handling đúng nghĩa là phân giải tên XML theo namespace URI và local name, không dựa vào prefix bề mặt.** Trong XPath 1.0, element thuộc default namespace cần được truy vấn với prefix mapping rõ ràng; XQuery/XPath các phiên bản sau có static context cho default element/type namespace và cần hiểu đúng ngữ nghĩa của engine. Các prefix trong XML và XPath có thể khác nhau mà vẫn chỉ cùng expanded name.
+**Proper namespace handling resolves XML names by namespace URI and local name rather than surface prefixes.** In XPath 1.0, elements in a default namespace require explicit prefix mappings; later XPath/XQuery versions provide static-context default element/type namespaces whose exact engine semantics must be understood. Prefixes in XML and XPath can differ while referring to the exact same expanded name.
 
-**Chống XPath/XQuery injection cần giữ đồng thời hai ranh giới:** giá trị chưa tin cậy phải truyền qua **variable binding**, còn **query shape, namespace mapping, QName/field và tài nguyên được truy vấn** phải do ứng dụng kiểm soát hoặc được chọn qua allowlist có phân quyền. Kết hợp namespace-aware parsing, parser/XXE hardening, kiểm tra actor/tenant/node, giới hạn tài nguyên và bộ test có namespace collision để tránh cả injection lẫn chọn sai dữ liệu. Đây là một ứng dụng cụ thể của nguyên tắc chung trong module: **không để dữ liệu từ trust boundary thấp tự quyết định cú pháp hay quyền của interpreter**.
+**Preventing XPath/XQuery injection requires holding two boundaries at once:** untrusted values must pass through **variable binding**, while **query shape, namespace mappings, QNames/fields, and queried resources** must be server-controlled or selected through an authorization-aware allowlist. Combine namespace-aware parsing, parser/XXE hardening, actor/tenant/node checks, resource caps, and namespace-collision tests to avoid both injection and misdirected data selection. This applies the module's core principle directly: **never let data from a lower trust boundary dictate an interpreter's syntax or privileges**.

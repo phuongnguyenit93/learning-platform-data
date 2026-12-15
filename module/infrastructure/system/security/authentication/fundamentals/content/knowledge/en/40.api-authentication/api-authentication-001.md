@@ -1,63 +1,63 @@
 # API authentication boundary
 
-## 1. Ranh giới xác thực trong API là gì?
+## 1. What is the authentication boundary in an API?
 
-**API authentication boundary** là ranh giới tin cậy tại đó một API nhận request từ client hoặc service khác, xác minh danh tính của caller và quyết định bằng chứng nào đủ tin cậy để tiếp tục xử lý. Caller có thể là ứng dụng web, mobile app, backend service, automation job, partner integration hoặc một người dùng thông qua ứng dụng đại diện cho họ.
+An **API authentication boundary** is the trust boundary at which an API receives a request from a client or another service, verifies the caller's identity, and decides what evidence is trustworthy enough to continue processing. The caller may be a web application, mobile app, backend service, automation job, partner integration, or a user acting through an application on their behalf.
 
-Khi request đi qua mạng, API không thể mặc định tin những gì client tự khai. Một request có thể mang username, user ID, role, tenant ID, API key, cookie, access token, certificate hoặc chữ ký. API phải phân biệt dữ liệu nhận diện do caller cung cấp với credential đã được xác minh bởi một issuer hoặc trust anchor đáng tin cậy.
+When a request travels across a network, an API cannot trust what a client self-asserts by default. A request may carry a username, user ID, role, tenant ID, API key, cookie, access token, certificate, or signature. The API must distinguish identity data supplied by the caller from credentials verified by a trusted issuer or trust anchor.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, ranh giới xác thực API kết nối credential, token, certificate, session, service identity, authorization và replay protection. Một API an toàn cần biết ai đang gọi, họ đang đại diện cho ai, token hoặc credential được cấp cho audience nào, bằng chứng có còn hiệu lực không và quyền nào được phép thực hiện trên resource cụ thể.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, the API authentication boundary connects credentials, tokens, certificates, sessions, service identity, authorization, and replay protection. A secure API needs to know who is calling, who they are acting on behalf of, which audience a token or credential was issued for, whether the evidence is still valid, and what permissions are allowed on a specific resource.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định trust boundary giữa client, gateway, API và backend service.
-- Phân biệt user identity, client identity, service identity và delegated identity.
-- Phân biệt authentication với authorization.
-- Chọn phương thức phù hợp: session cookie, bearer token, API key, mTLS hoặc request signature.
-- Xác minh access token theo issuer, audience, thời hạn, chữ ký và profile.
-- Thiết kế ranh giới tin cậy giữa API gateway và backend.
-- Tránh tin header nhận diện do client tự gửi.
-- Áp dụng scope, object-level authorization, tenant isolation và least privilege.
-- Bảo vệ request khỏi token theft, replay, CSRF và confused deputy.
-- Kiểm thử các trường hợp token sai, quyền sai, credential bị lộ và trust propagation lỗi.
+- Identify trust boundaries across the client, gateway, API, and backend service.
+- Distinguish user identity, client identity, service identity, and delegated identity.
+- Distinguish authentication from authorization.
+- Choose an appropriate mechanism: session cookie, bearer token, API key, mTLS, or request signature.
+- Verify access tokens by issuer, audience, lifetime, signature, and profile.
+- Design the trust boundary between an API gateway and a backend.
+- Avoid trusting self-asserted identity headers sent by the client.
+- Apply scope, object-level authorization, tenant isolation, and least privilege.
+- Protect requests against token theft, replay, CSRF, and confused deputy attacks.
+- Test invalid tokens, missing permissions, leaked credentials, and broken trust propagation.
 
-## 2. API xác thực ai?
+## 2. Who does an API authenticate?
 
-Trước khi chọn credential, cần xác định chủ thể mà API cần xác minh. Một request có thể có nhiều lớp danh tính cùng lúc.
+Before choosing a credential, you need to identify the principal the API must verify. A single request may involve multiple identity layers at the same time.
 
-| Chủ thể | Ý nghĩa | Ví dụ |
+| Principal | Meaning | Example |
 | --- | --- | --- |
-| **End user** | Người đang sử dụng sản phẩm | Khách hàng mở trang đơn hàng |
-| **Client application** | Ứng dụng gửi request | Mobile app hoặc web frontend |
-| **Service principal** | Backend/workload gọi API | order-service gọi inventory API |
-| **Delegated actor** | Service hành động thay mặt user | Backend gọi API khác với quyền được ủy quyền |
-| **Device/workload** | Thiết bị hoặc môi trường chạy code | Managed laptop, Kubernetes workload |
-| **Tenant/organization** | Phạm vi tổ chức mà caller thuộc về | Công ty A trong SaaS đa tenant |
+| **End user** | Person using the product | Customer opening an orders page |
+| **Client application** | Application sending the request | Mobile app or web frontend |
+| **Service principal** | Backend/workload calling the API | order-service calling inventory API |
+| **Delegated actor** | Service acting on behalf of a user | Backend calling another API with delegated permissions |
+| **Device/workload** | Device or runtime environment executing code | Managed laptop, Kubernetes workload |
+| **Tenant/organization** | Organizational scope the caller belongs to | Company A in a multi-tenant SaaS |
 
-Không phải API nào cũng cần xác minh tất cả các chủ thể. API public có thể không yêu cầu authentication; API nội bộ có thể xác minh workload; API thao tác dữ liệu cá nhân thường cần user context cùng client/service context. Điều quan trọng là xác định đúng principal cần được tin cho từng loại hành động.
+Not every API needs to verify every principal. A public API may require no authentication; an internal API may verify workloads; an API operating on personal data typically requires user context alongside client/service context. What matters is identifying the exact principal that must be trusted for each kind of action.
 
-### 2.1. User identity và client identity khác nhau
+### 2.1. User identity and client identity are different
 
-Mobile app có thể có client ID được đăng ký với authorization server. Client ID nhận diện ứng dụng trong giao thức, nhưng không chứng minh request cụ thể đến từ người dùng nào hoặc ứng dụng đang chạy trên thiết bị đáng tin nào.
+A mobile app may have a client ID registered with an authorization server. The client ID identifies the application in the protocol, but it does not prove which user a specific request came from or that the application is running on a trusted device.
 
-Người dùng đăng nhập có thể nhận access token đại diện cho user và client. API cần hiểu token đó được phát hành cho ai, client nào, audience nào và scope nào. Không lấy client ID rồi coi đó là user identity.
+A signed-in user may receive an access token representing the user and the client. The API must understand who the token was issued to, which client, which audience, and which scope. Do not take a client ID and treat it as a user identity.
 
-### 2.2. Service identity và delegated identity
+### 2.2. Service identity and delegated identity
 
-Khi order-service gọi inventory API bằng Client Credentials, token đại diện cho order-service. Nó không tự chứng minh người dùng cuối đã yêu cầu hành động đó.
+When order-service calls the inventory API using Client Credentials, the token represents order-service. It does not by itself prove that an end user requested that action.
 
-Nếu service gọi API thay mặt user, hệ thống cần giữ rõ:
-- Subject là người dùng được ủy quyền.
-- Actor là service thực hiện request.
-- Client/workload identity là thành phần gửi request.
-- Audience và scope giới hạn API được gọi.
-- Delegation chain hoặc token exchange được xác minh theo giao thức.
+If a service calls an API on behalf of a user, the system must clearly preserve:
+- Subject is the user whose authority is delegated.
+- Actor is the service performing the request.
+- Client/workload identity is the component sending the request.
+- Audience and scope restrict which APIs may be called.
+- Delegation chain or token exchange is verified according to the protocol.
 
-Không tự thêm user ID vào header hoặc claim do service tự tạo rồi coi đó là bằng chứng user đã xác thực.
+Do not insert a user ID into a self-created header or claim and treat it as proof that the user authenticated.
 
-## 3. Trust boundary của một request API
+## 3. Trust boundaries of an API request
 
-Một request có thể đi qua browser/mobile client, CDN/WAF, API gateway, authentication service, backend API, message broker và database. Mỗi lần chuyển qua một thành phần là một ranh giới cần xác định dữ liệu nào được tin và ai chịu trách nhiệm xác minh.
+A request may pass through a browser/mobile client, CDN/WAF, API gateway, authentication service, backend API, message broker, and database. Every transition across a component is a boundary where you must define what data is trusted and who is responsible for verification.
 
 ~~~mermaid
 flowchart LR
@@ -71,166 +71,166 @@ flowchart LR
     H[Workload identity] -->|Service token or mTLS| C
 ~~~
 
-Một cách phân chia trách nhiệm:
+One way to divide responsibilities:
 
-- **Client:** giữ credential và gửi bằng chứng theo giao thức; không tự quyết định quyền.
-- **Edge/WAF:** lọc traffic, giới hạn request và chống một số kiểu automation; không mặc nhiên xác minh danh tính ứng dụng.
-- **API gateway:** xác minh credential/token theo cấu hình, áp dụng policy ở mức route và truyền context đã xác minh.
-- **Backend API:** kiểm tra resource, action, tenant và business authorization.
-- **Identity Provider/Authorization Server:** xác thực user/client và phát token theo policy.
-- **Resource server:** quyết định có chấp nhận token và cho phép request hay không.
-- **Data layer:** thực thi ràng buộc dữ liệu, tenant isolation và quyền ở mức cần thiết.
+- **Client:** holds credentials and sends proof according to the protocol; does not decide permissions itself.
+- **Edge/WAF:** filters traffic, rate-limits requests, and mitigates certain types of automation; does not by default verify application-level identity.
+- **API gateway:** verifies credentials/tokens per configuration, enforces route-level policy, and propagates verified context.
+- **Backend API:** checks resource, action, tenant, and business authorization.
+- **Identity Provider/Authorization Server:** authenticates users/clients and issues tokens according to policy.
+- **Resource server:** decides whether to accept a token and allow a request.
+- **Data layer:** enforces data constraints, tenant isolation, and permissions as required.
 
-Không mặc định request đã an toàn chỉ vì nó đến từ mạng nội bộ hoặc gateway. Trust phải dựa trên kênh, xác thực thành phần, integrity của context và policy cụ thể.
+Do not assume a request is safe simply because it came from an internal network or a gateway. Trust must be grounded in the channel, component authentication, context integrity, and explicit policy.
 
-### 3.1. External boundary và internal boundary
+### 3.1. External boundary and internal boundary
 
-External boundary nằm giữa caller không được kiểm soát hoàn toàn và hệ thống API. Internal boundary xuất hiện khi gateway chuyển request tới backend, hoặc một service gọi service khác.
+The external boundary sits between callers that are not fully controlled and the API system. The internal boundary appears when the gateway forwards a request to a backend, or when one service calls another.
 
-Một gateway có thể xác minh access token rồi chuyển user context tới backend. Backend chỉ nên tin context này nếu:
-- Kết nối gateway-backend được xác thực, ví dụ mTLS hoặc network/service identity.
-- Gateway loại bỏ header identity do caller bên ngoài tự gửi.
-- Context được truyền qua một cơ chế integrity-protected hoặc qua kênh nội bộ có trust rõ.
-- Backend chỉ nhận request từ gateway/service được phép.
-- Có contract về issuer, subject, audience, tenant và authentication context.
+A gateway may verify an access token and then forward user context to the backend. The backend should trust this context only if:
+- The gateway-backend connection is authenticated, for example via mTLS or network/service identity.
+- The gateway strips identity headers sent by external callers.
+- The context is transmitted via an integrity-protected mechanism or an internal channel with explicit trust.
+- The backend accepts requests only from authorized gateways/services.
+- There is a clear contract covering issuer, subject, audience, tenant, and authentication context.
 
-Nếu backend có thể bị gọi trực tiếp từ internet hoặc một workload không tin cậy, backend cần tự xác minh token hoặc context tương đương. Không để bypass gateway làm mất toàn bộ authentication.
+If the backend can be called directly from the internet or an untrusted workload, the backend must verify the token or equivalent context itself. Do not let a gateway bypass eliminate all authentication.
 
-### 3.2. Header identity không tự đáng tin
+### 3.2. Identity headers are not inherently trustworthy
 
-Các header như X-User-Id, X-Role, X-Tenant-Id hoặc X-Authenticated-User có thể hữu ích khi gateway đã xác minh và ghi đè chúng. Nhưng nếu API nhận trực tiếp header do client gửi, attacker có thể giả mạo danh tính hoặc nâng quyền.
+Headers such as X-User-Id, X-Role, X-Tenant-Id, or X-Authenticated-User can be useful when the gateway has verified the caller and overwritten them. However, if an API directly trusts headers sent by the client, an attacker can spoof an identity or escalate privileges.
 
-Gateway cần xóa header nhạy cảm từ request bên ngoài rồi tạo lại context từ nguồn đã xác minh. Backend cần xác thực gateway và kiểm tra integrity của context theo kiến trúc. Không dùng một header plain text như bằng chứng duy nhất cho quyền admin.
+The gateway must strip sensitive headers from external requests and reconstruct context from verified sources. The backend must authenticate the gateway and check context integrity according to the architecture. Do not rely on a plain-text header as the sole proof of admin privilege.
 
-## 4. Authentication khác authorization
+## 4. Authentication vs. authorization
 
-Authentication xác minh caller là principal nào. Authorization quyết định principal đó được làm gì trên resource cụ thể. Hai bước liên quan nhưng không thay thế nhau.
+Authentication verifies which principal the caller is. Authorization decides what that principal is permitted to do on a specific resource. The two steps are related, not interchangeable.
 
-| Câu hỏi | Authentication | Authorization |
+| Question | Authentication | Authorization |
 | --- | --- | --- |
-| Ai đang gọi? | Xác minh credential/token/certificate | Dùng principal đã xác minh |
-| Bằng chứng nào? | Password, passkey, token, mTLS, signature | Role, scope, policy, relationship, attributes |
-| Khi nào chạy? | Trước khi tin identity context | Sau khi identity context được xác minh |
-| Kết quả điển hình | Principal/session được xác lập | Allow, deny hoặc step-up |
-| Lỗi thường gặp | Chấp nhận token sai issuer hoặc hết hạn | User hợp lệ truy cập object không thuộc quyền |
+| Who is calling? | Verifies credential/token/certificate | Uses the verified principal |
+| What evidence? | Password, passkey, token, mTLS, signature | Role, scope, policy, relationship, attributes |
+| When does it run? | Before trusting identity context | After identity context is verified |
+| Typical outcome | Principal/session established | Allow, deny, or step-up |
+| Common mistake | Accepting a token with wrong issuer or expired | Valid user accessing an object they do not own |
 
-Một access token có chữ ký hợp lệ không có nghĩa mọi API action đều được phép. API vẫn phải kiểm tra scope, role, tenant, ownership, trạng thái resource và business rule.
+An access token with a valid signature does not mean every API action is allowed. The API must still check scope, role, tenant, ownership, resource state, and business rules.
 
-### 4.1. 401 và 403
+### 4.1. 401 and 403
 
-Theo semantics HTTP thông dụng:
-- **401 Unauthorized** biểu thị request thiếu credential hợp lệ hoặc authentication không thành công; response có thể kèm challenge phù hợp.
-- **403 Forbidden** biểu thị server hiểu request nhưng từ chối thực hiện do policy/quyền.
+Under standard HTTP semantics:
+- **401 Unauthorized** indicates the request lacks valid credentials or authentication failed; the response may include an appropriate challenge.
+- **403 Forbidden** indicates the server understood the request but refuses to fulfill it due to policy/permissions.
 
-Ứng dụng có thể chọn response an toàn để tránh tiết lộ resource existence. Ví dụ, API có thể trả 404 cho object không được phép nhìn thấy theo policy. Dù response bên ngoài được chọn thế nào, nội bộ vẫn cần reason code để audit.
+An application may choose a safe response to avoid disclosing resource existence. For example, an API may return 404 for an object the caller is not permitted to see under policy. Regardless of the external response chosen, internal logs still need a reason code for auditing.
 
-Không dùng 401/403 như một cơ chế thay thế rate limiting hoặc error handling. Response body không nên tiết lộ token validity chi tiết, user existence hay cấu hình nội bộ cho caller chưa được tin cậy.
+Do not use 401/403 as a substitute for rate limiting or error handling. The response body should not leak detailed token validity state, user existence, or internal configuration to untrusted callers.
 
-## 5. Các phương thức xác thực API
+## 5. API authentication methods
 
-Phương thức xác thực cần phù hợp với loại caller, threat model, khả năng rotation và mức độ tin cậy.
+The authentication method must match the caller type, threat model, rotation capability, and required level of trust.
 
-| Phương thức | Bằng chứng | Điểm cần lưu ý |
+| Method | Evidence | Key considerations |
 | --- | --- | --- |
-| **Session cookie** | Cookie tham chiếu session server-side | Cần Secure, HttpOnly, SameSite và CSRF defense |
-| **Bearer access token** | Người giữ token có thể sử dụng token | Bảo vệ như secret; TLS, audience, scope, expiry |
-| **Opaque token** | Token được introspect hoặc tra trạng thái tại AS | Cần availability và latency của introspection |
-| **JWT access token** | Token có chữ ký/MAC và claims | Phải validate profile đầy đủ, không chỉ decode |
-| **API key** | Giá trị bí mật nhận diện client/key | Thường bearer-like; scope, quota, expiry và rotation |
-| **HTTP Basic** | Username/password trong Authorization header | Chỉ qua TLS; tránh dùng cho hệ thống mới nếu có phương án tốt hơn |
-| **mTLS** | Client chứng minh giữ private key của certificate | PKI, SAN mapping, rotation và authorization |
-| **Request signing** | MAC/chữ ký ràng buộc request | Canonicalization, nonce, timestamp và key management |
+| **Session cookie** | Cookie referencing a server-side session | Requires Secure, HttpOnly, SameSite, and CSRF defense |
+| **Bearer access token** | Whoever holds the token can use it | Protect like a secret; TLS, audience, scope, expiry |
+| **Opaque token** | Token introspected or state-checked at the AS | Depends on introspection availability and latency |
+| **JWT access token** | Token with signature/MAC and claims | Must validate the full profile, not merely decode |
+| **API key** | Secret value identifying a client/key | Typically bearer-like; scope, quota, expiry, and rotation |
+| **HTTP Basic** | Username/password in the Authorization header | Over TLS only; avoid for new systems when better options exist |
+| **mTLS** | Client proves possession of certificate private key | PKI, SAN mapping, rotation, and authorization |
+| **Request signing** | MAC/signature binding request components | Canonicalization, nonce, timestamp, and key management |
 
-Không có một phương thức phù hợp cho mọi API. API browser có thể dùng cookie session; public/mobile API thường dùng OAuth access token; service-to-service có thể dùng workload identity, mTLS hoặc private_key_jwt; webhook có thể dùng request signature và event ID.
+No single method fits every API. Browser APIs may use session cookies; public/mobile APIs commonly use OAuth access tokens; service-to-service may use workload identity, mTLS, or private_key_jwt; webhooks may use request signatures and event IDs.
 
-### 5.1. API key không phải authorization hoàn chỉnh
+### 5.1. An API key is not complete authorization
 
-API key thường giúp nhận diện một integration hoặc client. Nếu key bị lộ, attacker có thể sử dụng trong phạm vi quyền gắn với key. Một API key không tự chứng minh danh tính người dùng cuối, không nhất thiết chống replay và không nên tự động có quyền truy cập mọi resource.
+An API key typically identifies an integration or client. If the key is leaked, an attacker can use it within the scope of permissions bound to that key. An API key does not by itself prove end-user identity, does not inherently prevent replay, and should not automatically grant access to every resource.
 
-Thiết kế API key cần:
-- Key riêng theo integration hoặc workload.
-- Scope và resource giới hạn.
-- Quota/rate limit.
+API key design requires:
+- Dedicated keys per integration or workload.
+- Restricted scopes and resources.
+- Quotas/rate limits.
 - Expiry/rotation/revocation.
-- Hiển thị key một lần khi tạo nếu phù hợp.
-- Lưu hash hoặc representation bảo vệ khi có thể.
-- Không đưa key vào URL query hoặc frontend code công khai.
-- Audit lần tạo, xem lại, rotate và sử dụng.
+- Displaying the key only once upon creation where appropriate.
+- Storing a hash or protected representation whenever possible.
+- Never placing keys in URL query strings or public frontend code.
+- Auditing creation, viewing, rotation, and usage.
 
-API key nằm trong JavaScript bundle hoặc mobile binary có thể bị trích xuất. Không dùng secret client-side như thể nó là bí mật lâu dài.
+API keys embedded in JavaScript bundles or mobile binaries can be extracted. Do not treat a client-side secret as if it were a long-lived confidential secret.
 
-### 5.2. Bearer token
+### 5.2. Bearer tokens
 
-Bearer token cho phép bất kỳ ai sở hữu token sử dụng token trong phạm vi được cấp. Vì vậy token cần được bảo vệ như credential:
-- Chỉ truyền qua TLS.
-- Không ghi vào URL, log, analytics hoặc error trace.
-- Không lưu ở nơi JavaScript không cần thiết có thể đọc nếu có phương án session cookie an toàn hơn.
-- Dùng audience và scope tối thiểu.
-- Đặt expiry phù hợp.
-- Có chiến lược revoke/rotation và xử lý compromise.
-- Không chia sẻ token giữa môi trường hoặc client không liên quan.
+A bearer token allows anyone in possession of the token to use it within its granted scope. Therefore, tokens must be protected like credentials:
+- Transmit only over TLS.
+- Do not write them to URLs, logs, analytics, or error traces.
+- Do not store them where JavaScript can unnecessarily read them if a safer session cookie option exists.
+- Use minimal audience and scope.
+- Set appropriate expiry.
+- Maintain a revocation/rotation strategy and compromise response.
+- Do not share tokens across unrelated environments or clients.
 
-Nếu token bị lộ, người tấn công có thể sử dụng nó cho tới khi token hết hạn hoặc resource server nhận biết trạng thái thu hồi. Với rủi ro cao, cân nhắc sender-constrained token như DPoP hoặc certificate-bound token theo khả năng hệ thống.
+If a token is leaked, an attacker can use it until it expires or the resource server learns of its revocation state. For high-risk scenarios, consider sender-constrained tokens such as DPoP or certificate-bound tokens where supported by the system.
 
-## 6. OAuth 2.0 và access token cho API
+## 6. OAuth 2.0 and access tokens for APIs
 
-OAuth 2.0 là framework ủy quyền. Access token được authorization server cấp để client truy cập resource server theo quyền đã cấp. OpenID Connect bổ sung lớp xác thực người dùng và ID token cho client; ID token không phải access token dành cho API.
+OAuth 2.0 is an authorization framework. An access token is issued by the authorization server for a client to access a resource server within granted permissions. OpenID Connect adds a user authentication layer and an ID token for the client; an ID token is not an access token for APIs.
 
-Các luồng phổ biến:
-- Authorization Code với PKCE cho public client và ứng dụng có user interaction.
-- Client Credentials cho confidential client/service truy cập dưới danh tính client.
-- Token Exchange hoặc flow delegated phù hợp khi cần chuyển tiếp quyền giữa service.
-- Device Authorization Grant cho thiết bị có trải nghiệm nhập liệu hạn chế theo use case được hỗ trợ.
+Common flows:
+- Authorization Code with PKCE for public clients and interactive user applications.
+- Client Credentials for confidential clients/services accessing resources under client identity.
+- Token Exchange or an appropriate delegated flow when authority must be forwarded between services.
+- Device Authorization Grant for input-constrained devices in supported use cases.
 
-Không dùng Resource Owner Password Credentials Grant cho ứng dụng mới; flow này buộc client thu thập password người dùng và làm suy yếu ranh giới giữa client và authorization server.
+Do not use the Resource Owner Password Credentials Grant for new applications; this flow forces the client to collect the user's password and weakens the boundary between client and authorization server.
 
-### 6.1. Access token khác ID token
+### 6.1. Access token vs. ID token
 
-| Token | Mục đích | Consumer |
+| Token | Purpose | Consumer |
 | --- | --- | --- |
-| **ID token** | Thông tin xác thực người dùng cho OIDC client | OIDC client đã đăng ký |
-| **Access token** | Quyền truy cập resource/API | Resource server |
-| **Refresh token** | Lấy access token mới theo policy | Authorization server |
-| **Client assertion** | Xác thực confidential client tại token endpoint | Authorization server |
+| **ID token** | User authentication information for an OIDC client | Registered OIDC client |
+| **Access token** | Permission to access resources/APIs | Resource server |
+| **Refresh token** | Obtain new access tokens per policy | Authorization server |
+| **Client assertion** | Authenticate a confidential client at the token endpoint | Authorization server |
 
-Không gửi ID token tới API rồi coi nó là access token chỉ vì cả hai đều là JWT. Resource server phải chấp nhận đúng token type/profile và audience được thiết kế cho nó.
+Do not send an ID token to an API and treat it as an access token merely because both are JWTs. A resource server must accept only the token type/profile and audience designed for it.
 
-### 6.2. Scope và audience
+### 6.2. Scope and audience
 
-Scope mô tả quyền hoặc nhóm thao tác mà client được cấp theo authorization server. Audience xác định resource server dự kiến nhận token. Hai khái niệm có liên quan nhưng không đồng nghĩa.
+Scope describes permissions or groups of operations granted to the client by the authorization server. Audience identifies the intended resource server for the token. The two concepts are related but not synonymous.
 
-Ví dụ:
+For example:
 - Audience: inventory API.
-- Scope: stock:read và stock:reserve.
+- Scope: stock:read and stock:reserve.
 - Client: order-service.
-- Subject: service principal của order-service hoặc user được ủy quyền theo flow.
+- Subject: order-service's service principal or the delegated user per the flow.
 
-Inventory API phải xác minh audience là chính nó và scope đủ cho action. Token dành cho reporting API không được chấp nhận tại inventory API dù chữ ký hợp lệ.
+The inventory API must verify that the audience is itself and that the scope suffices for the action. A token issued for the reporting API must not be accepted at the inventory API even if its signature is valid.
 
-### 6.3. Token opaque và JWT
+### 6.3. Opaque tokens and JWTs
 
-Opaque token không chứa claims có thể đọc trực tiếp; resource server thường gọi introspection hoặc một hệ thống trạng thái tin cậy. JWT access token có thể được xác minh cục bộ bằng khóa issuer, giảm phụ thuộc runtime vào introspection nhưng làm thu hồi tức thời khó hơn nếu không có denylist/event/status check.
+Opaque tokens do not contain directly readable claims; the resource server typically calls introspection or a trusted state store. JWT access tokens can be verified locally using the issuer's keys, reducing runtime dependency on introspection, but making immediate revocation harder without a denylist, event invalidation, or status check.
 
-Chọn theo yêu cầu về latency, availability, revocation, privacy và vận hành. Không mặc định JWT luôn tốt hơn opaque token.
+Choose based on latency, availability, revocation, privacy, and operational requirements. Do not assume JWTs are always superior to opaque tokens.
 
-## 7. Xác minh JWT access token
+## 7. Verifying JWT access tokens
 
-JWT chỉ là định dạng token. Việc decode payload không chứng minh token hợp lệ. Resource server cần xác minh chữ ký và toàn bộ claim/constraint theo profile token đã thỏa thuận.
+JWT is merely a token format. Decoding the payload does not prove the token is valid. The resource server must verify the signature and all claims/constraints according to the agreed token profile.
 
-Một quy trình kiểm tra thường gồm:
+A typical verification flow includes:
 
-1. Chọn issuer tin cậy từ cấu hình, không từ claim tùy ý.
-2. Lấy key từ JWKS URI đã gắn với issuer.
-3. Allowlist thuật toán được hỗ trợ; từ chối algorithm confusion.
-4. Xác minh chữ ký.
-5. Kiểm tra iss chính xác.
-6. Kiểm tra aud chứa API hiện tại.
-7. Kiểm tra exp và nbf; áp dụng clock skew nhỏ, có kiểm soát.
-8. Kiểm tra token type/profile để phân biệt access token với ID token.
-9. Kiểm tra scope/authorization claims theo contract.
-10. Kiểm tra tenant, client, subject và trạng thái cần thiết.
-11. Kiểm tra revocation/session status nếu policy yêu cầu.
-12. Chỉ sau đó mới dùng claims đã xác minh cho authorization.
+1. Select the trusted issuer from configuration, not from an arbitrary claim.
+2. Fetch keys from the JWKS URI bound to that issuer.
+3. Allowlist supported algorithms; reject algorithm confusion.
+4. Verify the signature.
+5. Check exact `iss` match.
+6. Check `aud` contains the current API.
+7. Check `exp` and `nbf`; apply a small, controlled clock skew.
+8. Check token type/profile to distinguish access tokens from ID tokens.
+9. Check scope/authorization claims per contract.
+10. Check tenant, client, subject, and required state.
+11. Check revocation/session status if required by policy.
+12. Only then use verified claims for authorization.
 
 ~~~text
 claims = verify_signature(token, trusted_issuer_keys)
@@ -246,129 +246,129 @@ principal = resolve_principal(claims.iss, claims.sub)
 authorize(principal, resource, action)
 ~~~
 
-Đây là pseudocode khái niệm. Dùng thư viện JWT/OAuth được duy trì và cấu hình profile cụ thể. Không tự viết parser hoặc xác minh chữ ký bằng code tùy tiện.
+This is conceptual pseudocode. Use maintained JWT/OAuth libraries and configure the specific profile. Do not write custom token parsers or ad-hoc signature verification code.
 
-### 7.1. JWKS và key rotation
+### 7.1. JWKS and key rotation
 
-JWKS cung cấp public keys để resource server xác minh token. Resource server nên:
-- Lấy JWKS URI từ metadata của issuer đã tin cậy.
-- Cache key với thời hạn hợp lý.
-- Hỗ trợ key rotation và refresh khi gặp kid mới theo policy.
-- Không tải key từ jku/x5u URL tùy ý trong token.
-- Không chấp nhận key do caller gửi.
-- Giám sát issuer metadata và TLS.
-- Có kế hoạch khi JWKS endpoint tạm thời lỗi.
+JWKS provides public keys for resource servers to verify tokens. Resource servers should:
+- Obtain the JWKS URI from trusted issuer metadata.
+- Cache keys with a reasonable TTL.
+- Support key rotation and refresh upon encountering a new `kid` according to policy.
+- Never fetch keys from arbitrary `jku`/`x5u` URLs inside the token.
+- Never accept keys supplied by the caller.
+- Monitor issuer metadata and TLS.
+- Have a plan when the JWKS endpoint temporarily fails.
 
-Không coi kid là bí mật hoặc là bằng chứng key đáng tin. kid chỉ giúp chọn key trong tập key đã được tin cậy.
+Do not treat `kid` as a secret or as proof that a key is trustworthy. `kid` merely selects a key from an already trusted key set.
 
-### 7.2. Issuer và audience confusion
+### 7.2. Issuer and audience confusion
 
-Nếu nhiều issuer phát hành token có cùng sub, không được trộn chúng thành một principal. Principal liên kết với issuer theo trust configuration. Audience sai có thể dẫn tới token được phát hành cho API A nhưng dùng tại API B.
+If multiple issuers issue tokens with the same `sub`, never merge them into a single principal. A principal is bound to its issuer per trust configuration. Wrong audience validation can allow a token issued for API A to be used at API B.
 
-Mỗi resource server cần có audience riêng hoặc một quy tắc audience rõ ràng. Không chấp nhận token chỉ vì chữ ký hợp lệ từ một issuer bất kỳ trong hệ thống.
+Each resource server needs its own audience or an explicit audience rule. Do not accept a token merely because it carries a valid signature from any issuer in the system.
 
-### 7.3. Claims không phải lúc nào cũng là sự thật hiện tại
+### 7.3. Claims are not always current truth
 
-Role hoặc group claim trong token có thể đã cũ nếu quyền vừa bị thu hồi. Với quyền nhạy cảm, cân nhắc token ngắn hạn, introspection, policy lookup hoặc revocation event. Không dùng claim snapshot cũ để cấp quyền lâu dài mà không có giới hạn.
+Role or group claims in a token may be stale if permissions were just revoked. For sensitive permissions, consider short-lived tokens, introspection, policy lookups, or revocation events. Do not use a stale claim snapshot to grant long-lived access without bounds.
 
-## 8. mTLS và xác thực service-to-service
+## 8. mTLS and service-to-service authentication
 
-mTLS cho phép client và server xác thực certificate trong TLS handshake. Nó phù hợp khi API cần xác định workload hoặc partner integration ở tầng kết nối.
+mTLS allows both client and server to verify certificates during the TLS handshake. It is well suited when an API needs to identify a workload or partner integration at the connection layer.
 
-Một certificate client cần được kiểm tra theo PKI policy:
-- Chain tới trust anchor đã cấu hình.
-- Validity period và trạng thái revoke.
-- SAN/identity mapping phù hợp.
-- Key Usage và Extended Key Usage cho client authentication.
-- Proof-of-possession private key trong handshake.
-- Tenant, environment và service identity tương ứng.
+A client certificate must be verified according to PKI policy:
+- Chain to a configured trust anchor.
+- Validity period and revocation status.
+- Appropriate SAN/identity mapping.
+- Key Usage and Extended Key Usage for client authentication.
+- Proof-of-possession of the private key during the handshake.
+- Corresponding tenant, environment, and service identity.
 
-mTLS xác minh client ở tầng transport. Nó không tự cấp quyền gọi mọi API. Resource server vẫn phải map certificate identity tới principal và kiểm tra scope/resource/action.
+mTLS authenticates the client at the transport layer. It does not automatically grant permission to call every API. The resource server must still map the certificate identity to a principal and check scope, resource, and action.
 
-### 8.1. mTLS qua reverse proxy
+### 8.1. mTLS behind a reverse proxy
 
-Nếu TLS kết thúc tại load balancer hoặc gateway, backend cần biết certificate identity đã được xác minh bởi thành phần nào. Không tin header certificate do client bên ngoài gửi.
+If TLS terminates at a load balancer or gateway, the backend needs to know which component verified the certificate identity. Never trust certificate headers sent by an external client.
 
-Gateway phải:
-- Xóa header identity/certificate từ caller.
-- Xác minh certificate và mapping.
-- Truyền context qua kết nối nội bộ được xác thực.
-- Giới hạn backend chỉ nhận request từ gateway đáng tin.
-- Ghi lại identity nguồn và quyết định xác minh.
+The gateway must:
+- Strip identity/certificate headers sent by the caller.
+- Verify the certificate and mapping.
+- Propagate context over an authenticated internal connection.
+- Restrict the backend to accept requests only from trusted gateways.
+- Log the source identity and verification decision.
 
-Nếu backend có thể bị gọi trực tiếp, phải có cơ chế bảo vệ tương đương tại backend.
+If the backend can be called directly, equivalent protection must exist at the backend.
 
-### 8.2. mTLS không thay user authentication
+### 8.2. mTLS does not replace user authentication
 
-Một mobile app có thể dùng certificate để xác thực thiết bị hoặc app instance, trong khi user vẫn cần đăng nhập bằng passkey/MFA. Hai bằng chứng có mục đích khác nhau. Certificate của thiết bị không tự chứng minh người đang cầm thiết bị là đúng user.
+A mobile app may use a certificate to authenticate the device or app instance while the user still needs to sign in with a passkey/MFA. The two pieces of evidence serve different purposes. A device certificate does not prove the person holding the device is the legitimate user.
 
-## 9. Session cookie và browser API
+## 9. Session cookies and browser APIs
 
-Browser thường tự gửi cookie theo domain/path và policy. Nếu API dùng cookie session, cần bảo vệ cookie và chống request giả mạo từ site khác.
+Browsers automatically send cookies based on domain/path and policy. If an API uses cookie sessions, you must protect the cookies and defend against forged cross-site requests.
 
-Cookie session nên cân nhắc:
-- Secure để chỉ gửi qua HTTPS.
-- HttpOnly để JavaScript không đọc trực tiếp.
-- SameSite phù hợp với luồng đăng nhập và cross-site.
-- Path/Domain giới hạn cần thiết.
-- Session ID ngẫu nhiên, không chứa dữ liệu nhạy cảm.
-- Rotation sau login hoặc privilege change.
-- Idle và absolute timeout.
-- Server-side invalidation khi logout/revoke.
+Session cookies should consider:
+- `Secure` so they are sent only over HTTPS.
+- `HttpOnly` so JavaScript cannot read them directly.
+- `SameSite` appropriate to login and cross-site flows.
+- Restricted `Path`/`Domain` as needed.
+- Random session IDs containing no sensitive data.
+- Rotation after login or privilege change.
+- Idle and absolute timeouts.
+- Server-side invalidation on logout/revocation.
 
 ### 9.1. CSRF
 
-Vì browser tự gửi cookie, attacker có thể dụ browser gửi request tới API nếu ứng dụng không có CSRF defense. Dùng CSRF token, Origin/Referer validation hoặc Fetch Metadata theo kiến trúc; cấu hình SameSite phù hợp là lớp bổ sung.
+Because browsers attach cookies automatically, an attacker can trick a browser into sending requests to an API if the application lacks CSRF defense. Use CSRF tokens, Origin/Referer validation, or Fetch Metadata per architecture; proper `SameSite` configuration serves as an additional layer.
 
-HttpOnly không ngăn XSS thực hiện request trong browser context. Cần output encoding, CSP và bảo vệ ứng dụng khỏi script injection.
+`HttpOnly` does not prevent XSS from issuing requests within the browser context. You still need output encoding, CSP, and protection against script injection.
 
-### 9.2. CORS không phải authentication
+### 9.2. CORS is not authentication
 
-CORS là chính sách browser kiểm soát JavaScript origin nào được đọc response cross-origin. Nó không xác minh caller ở tầng server và không ngăn curl, script hoặc server-to-server client gọi API.
+CORS is a browser policy controlling which JavaScript origins may read cross-origin responses. It does not authenticate the caller on the server side and does not stop `curl`, scripts, or server-to-server clients from calling the API.
 
-API vẫn phải xác minh credential và authorization cho mọi request. Không coi việc origin nằm trong allowlist CORS là bằng chứng người dùng hoặc ứng dụng hợp lệ.
+The API must still verify credentials and authorization on every request. Do not treat an origin being in a CORS allowlist as proof of a valid user or application.
 
-## 10. API gateway và backend enforcement
+## 10. API gateway and backend enforcement
 
-Gateway có thể tập trung token validation, route-level scope, rate limit và telemetry. Tuy nhiên, gateway không biết đầy đủ mọi business rule hoặc quyền trên object trong backend.
+A gateway can centralize token validation, route-level scopes, rate limits, and telemetry. However, the gateway does not know all business rules or object-level permissions inside the backend.
 
-Phân công hợp lý:
-- Gateway: TLS, client authentication, token validation, coarse scope, request size/rate limit và routing.
-- Backend: object-level authorization, tenant isolation, ownership, business state và transaction policy.
-- Data layer: ràng buộc tenant/resource và quyền truy cập khi cần.
-- Identity/authorization service: issuer, token issuance, policy và key lifecycle.
+A sound division of duties:
+- Gateway: TLS, client authentication, token validation, coarse scopes, request size/rate limits, and routing.
+- Backend: object-level authorization, tenant isolation, ownership, business state, and transaction policies.
+- Data layer: tenant/resource constraints and access controls where needed.
+- Identity/authorization service: issuer, token issuance, policies, and key lifecycle.
 
-Không chỉ kiểm tra role tại gateway rồi để backend tin mọi resource ID. Attacker có thể đổi object ID trong request để truy cập dữ liệu người khác (BOLA/IDOR).
+Do not check roles only at the gateway and let the backend trust any resource ID. An attacker can change an object ID in the request to access someone else's data (BOLA/IDOR).
 
 ### 10.1. Context propagation
 
-Nếu gateway truyền user context tới backend:
-- Xác thực gateway bằng mTLS hoặc workload identity.
-- Xóa các header tương ứng từ external request.
-- Tạo context từ token đã xác minh.
-- Giới hạn context theo service và audience.
-- Bảo vệ integrity của dữ liệu chuyển tiếp.
-- Backend kiểm tra tenant, resource và action.
-- Giữ correlation ID riêng với identity claims.
+If the gateway propagates user context to the backend:
+- Authenticate the gateway via mTLS or workload identity.
+- Strip corresponding headers from external requests.
+- Build context from verified tokens.
+- Scope context by service and audience.
+- Protect the integrity of forwarded data.
+- Backend verifies tenant, resource, and action.
+- Keep correlation IDs separate from identity claims.
 
-Không để backend nhận context từ bất kỳ workload nào trong private network. Network location không phải trust proof.
+Do not allow the backend to accept identity context from arbitrary workloads on a private network. Network location is not proof of trust.
 
-### 10.2. Gateway không phải điểm kiểm tra duy nhất
+### 10.2. The gateway is not the only checkpoint
 
-Nếu một API có nhiều đường truy cập, ví dụ gateway public, internal load balancer, message consumer và admin endpoint, mọi đường phải có authentication/authorization tương ứng. Tắt auth ở một route nội bộ vì “chỉ gateway gọi” có thể tạo đường bypass khi network rule thay đổi.
+If an API has multiple entry paths, such as a public gateway, internal load balancer, message consumer, and admin endpoint, every path must enforce corresponding authentication/authorization. Disabling auth on an internal route because "only the gateway calls it" creates a bypass path if network rules change.
 
-## 11. Tenant isolation và object-level authorization
+## 11. Tenant isolation and object-level authorization
 
-Trong SaaS đa tenant, token có thể chứa tenant context hoặc API xác định tenant từ membership đã xác minh. Không tin tenant ID do client tự gửi mà không kiểm tra caller có membership và quyền trong tenant đó.
+In a multi-tenant SaaS, a token may carry tenant context or the API resolves the tenant from verified membership. Do not trust a client-supplied tenant ID without checking that the caller has membership and permissions in that tenant.
 
-Một request đọc invoice cần kiểm tra:
-- Principal đã được xác minh.
-- Client/issuer phù hợp.
-- Tenant thuộc phạm vi principal.
-- Invoice thực sự thuộc tenant đó.
-- Principal có quyền đọc invoice.
-- Trạng thái invoice cho phép action.
-- Purpose hoặc workflow phù hợp nếu dữ liệu nhạy cảm.
+A request to read an invoice must verify:
+- The principal is verified.
+- The client/issuer is appropriate.
+- The tenant is within the principal's scope.
+- The invoice actually belongs to that tenant.
+- The principal has permission to read the invoice.
+- The invoice state permits the action.
+- Purpose or workflow matches if the data is sensitive.
 
 ~~~text
 allow =
@@ -380,138 +380,138 @@ allow =
     AND business_policy_allows(resource)
 ~~~
 
-Không chỉ kiểm tra token có scope invoice:read rồi trả mọi invoice theo ID. Scope là một phần của policy; object-level authorization vẫn cần thiết.
+Do not merely check that a token has scope `invoice:read` and return any invoice by ID. Scope is part of policy; object-level authorization is still required.
 
 ### 11.1. Least privilege
 
-Cấp scope nhỏ nhất cần cho API. Tách read, write, delete, export và admin. Với service-to-service, mỗi workload có principal riêng. Với user token, tránh scope quá rộng chỉ để frontend không cần xin thêm token.
+Issue the smallest scopes required by the API. Separate read, write, delete, export, and admin. For service-to-service calls, give each workload its own principal. For user tokens, avoid overly broad scopes simply to save the frontend from requesting additional tokens.
 
-### 11.2. Delegation và confused deputy
+### 11.2. Delegation and confused deputy
 
-Một backend có quyền cao có thể bị lợi dụng để truy cập tài nguyên thay cho caller không đủ quyền. Đây là confused deputy. API phải giữ rõ actor, subject, client và delegation context; kiểm tra quyền của người dùng cuối nếu hành động được thực hiện thay họ.
+A high-privilege backend can be tricked into accessing resources on behalf of an under-privileged caller. This is the confused deputy problem. APIs must explicitly track actor, subject, client, and delegation context, and verify the end user's permissions when an action is performed on their behalf.
 
-Không dùng service token quyền rộng để biến mọi request user thành hành động có quyền của service.
+Do not use a broad service token to elevate every user request into an action with full service privileges.
 
-## 12. Request signing, nonce và replay protection
+## 12. Request signing, nonces, and replay protection
 
-Một số API, webhook hoặc giao thức partner dùng HMAC/chữ ký để bảo vệ request. Chữ ký cần ràng buộc method, target URI, timestamp, nonce và body digest theo profile đã thống nhất.
+Some APIs, webhooks, or partner protocols use HMAC/signatures to protect requests. Signatures must bind method, target URI, timestamp, nonce, and body digest according to an agreed profile.
 
-Timestamp giới hạn freshness window nhưng không ngăn replay trong window. Cần nonce/request ID và replay cache có thao tác consume-once nguyên tử. Với nghiệp vụ có side effect, cần idempotency key riêng.
+Timestamps limit the freshness window but do not prevent replay within that window. You need a nonce/request ID and a replay cache with atomic consume-once semantics. Operations with side effects require a separate idempotency key.
 
-Các nguyên tắc:
-- Dùng TLS kể cả khi request đã được ký.
-- Ký đúng canonical representation.
-- Xác minh key thuộc đúng client.
-- Kiểm tra timestamp và clock skew.
-- Consume nonce trước side effect.
-- Lưu replay record đủ lâu.
-- Xử lý retry idempotent.
-- Rotate/revoke key khi compromise.
+Principles:
+- Use TLS even when requests are signed.
+- Sign the exact canonical representation.
+- Verify the key belongs to the expected client.
+- Check timestamps and clock skew.
+- Consume the nonce before performing side effects.
+- Retain replay records long enough.
+- Handle retries idempotently.
+- Rotate/revoke keys upon compromise.
 
-Không tự phát minh canonicalization không rõ ràng. Dùng chuẩn hoặc profile đã được review, có test vectors cho header, URI, body và encoding.
+Do not invent ambiguous custom canonicalization. Use an established standard or reviewed profile with test vectors for headers, URI, body, and encoding.
 
-## 13. Webhook và partner API
+## 13. Webhooks and partner APIs
 
-Webhook thường là request từ hệ thống bên ngoài tới endpoint của bạn. Receiver cần xác minh nguồn gửi và tính toàn vẹn của event, không chỉ tin IP hoặc JSON body.
+Webhooks are typically requests sent from external systems to your endpoint. The receiver must verify the sender and event integrity rather than trusting IP addresses or JSON bodies alone.
 
-Có thể dùng:
-- HMAC signature trên raw body và metadata theo giao thức.
-- Timestamp ký để giới hạn freshness.
-- Event ID để deduplicate.
-- TLS và secret riêng theo partner.
-- IP/network controls như lớp bổ sung, không phải bằng chứng duy nhất.
-- Rate limit, request size limit và schema validation.
-- Idempotent processing cho retry.
+Controls may include:
+- HMAC signature over raw body bytes and metadata per protocol.
+- Signed timestamp to limit freshness.
+- Event ID for deduplication.
+- TLS and per-partner secrets.
+- IP/network controls as an extra layer, not as sole proof.
+- Rate limits, request size limits, and schema validation.
+- Idempotent processing for retries.
 
-Webhook signature hợp lệ chỉ chứng minh request được tạo bởi bên giữ secret tương ứng theo thiết kế; nó không chứng minh nội dung nghiệp vụ là đúng hoặc partner có quyền trên mọi resource. Backend vẫn cần kiểm tra event type, tenant, resource và trạng thái.
+A valid webhook signature proves only that the request was generated by a party holding the corresponding secret per design; it does not prove the business payload is valid or that the partner is authorized for every resource. The backend still needs to verify event type, tenant, resource, and state.
 
-## 14. Error handling và information disclosure
+## 14. Error handling and information disclosure
 
-Authentication endpoint có thể trở thành oracle để attacker dò account, token validity, issuer hoặc trạng thái hệ thống. Response cần đủ thông tin cho client hợp lệ nhưng không tiết lộ dữ liệu nội bộ không cần thiết.
+Authentication endpoints can become oracles allowing attackers to probe accounts, token validity, issuers, or system state. Responses must give valid clients enough information to act without leaking unnecessary internal data.
 
-Nguyên tắc:
-- Dùng status code và error format nhất quán.
-- Không trả stack trace, key ID nhạy cảm hoặc chi tiết verifier.
-- Không phân biệt account không tồn tại với password sai nếu điều đó làm lộ account.
-- Không trả token hoặc credential trong error body.
-- Có correlation ID để support tra cứu nội bộ.
-- Ghi reason code chi tiết trong audit an toàn.
-- Rate limit login/token/introspection endpoint.
-- Tránh timing differences rõ ràng giữa các trường hợp account tồn tại và không tồn tại.
+Principles:
+- Use consistent status codes and error formats.
+- Never return stack traces, sensitive key IDs, or verifier internals.
+- Do not distinguish nonexistent accounts from wrong passwords where that enables account enumeration.
+- Never return tokens or credentials in error bodies.
+- Include a correlation ID for internal support lookup.
+- Log detailed reason codes in secure audit logs.
+- Rate-limit login/token/introspection endpoints.
+- Avoid obvious timing differences between existing and nonexistent account paths.
 
-Không che lỗi tới mức client không thể phục hồi. Có thể cung cấp error code tổng quát và hướng dẫn hành động an toàn như đăng nhập lại, refresh token hoặc liên hệ support.
+Do not obscure errors so much that legitimate clients cannot recover. You can provide a generic error code and safe actionable guidance such as signing in again, refreshing the token, or contacting support.
 
-## 15. Logging, monitoring và incident response
+## 15. Logging, monitoring, and incident response
 
-API authentication cần telemetry để phát hiện token theft, credential stuffing, client giả mạo và quyền bất thường.
+API authentication requires telemetry to detect token theft, credential stuffing, spoofed clients, and anomalous permissions.
 
-Nên ghi:
-- Thời điểm và endpoint.
-- Principal/client/service reference đã được bảo vệ.
-- Issuer, audience, client ID và scope cần thiết.
-- Authentication method/context ở mức phù hợp.
-- Kết quả authentication và authorization.
-- Reason code và correlation ID.
-- Resource/action reference đã giảm nhạy cảm.
-- Source/device/network signal theo policy.
-- Token ID hoặc keyed reference nếu cần tương quan.
+What to log:
+- Timestamp and endpoint.
+- Protected principal/client/service reference.
+- Issuer, audience, client ID, and required scope.
+- Authentication method/context at an appropriate level.
+- Authentication and authorization outcome.
+- Reason code and correlation ID.
+- Minimized resource/action reference.
+- Source/device/network signals per policy.
+- Token ID or keyed reference when correlation is needed.
 
-Không log:
-- Password, OTP, TOTP seed hoặc recovery code.
-- Client secret, private key, HMAC secret.
-- Raw access token/refresh token/ID token.
-- Session cookie hoặc Authorization header.
-- Toàn bộ request body nhạy cảm.
-- Certificate private material.
+Never log:
+- Passwords, OTPs, TOTP seeds, or recovery codes.
+- Client secrets, private keys, or HMAC secrets.
+- Raw access tokens/refresh tokens/ID tokens.
+- Session cookies or Authorization headers.
+- Full sensitive request bodies.
+- Certificate private key material.
 
-Khi nghi token bị lộ:
-1. Xác định issuer, client, subject, audience và token scope.
-2. Xác định API/resource đã bị gọi.
-3. Revoke token/grant hoặc disable client/credential theo khả năng.
-4. Thu hồi session liên quan khi cần.
-5. Rotate secret/key/certificate nếu compromise.
-6. Kiểm tra log và side effect.
-7. Thu hẹp scope/audience và sửa trust configuration.
-8. Thông báo owner và người dùng bị ảnh hưởng theo policy.
+When token compromise is suspected:
+1. Identify the issuer, client, subject, audience, and token scope.
+2. Identify which APIs/resources were called.
+3. Revoke tokens/grants or disable clients/credentials where possible.
+4. Revoke associated sessions as needed.
+5. Rotate secrets/keys/certificates if compromised.
+6. Inspect logs and side effects.
+7. Narrow scopes/audiences and fix trust configurations.
+8. Notify owners and affected users per policy.
 
-## 16. Threat model cho API authentication boundary
+## 16. Threat model for the API authentication boundary
 
-| Mối đe dọa | Cách xảy ra | Kiểm soát |
+| Threat | How it happens | Controls |
 | --- | --- | --- |
-| **Token theft** | Token lộ qua log, browser storage hoặc malware | TLS, secure storage, short lifetime, revoke và sender constraint |
-| **Token substitution** | Token của API/client khác được dùng | Issuer, audience, token type và client binding |
-| **JWT validation bypass** | Decode-only, alg confusion hoặc key không tin cậy | Library chuẩn, algorithm allowlist, issuer-bound JWKS |
-| **Header spoofing** | Caller tự gửi X-User-Id/X-Role | Strip external headers và signed/internal context |
-| **BOLA/IDOR** | Thay resource ID để đọc object khác | Object-level authorization tại backend |
-| **CSRF** | Browser tự gửi cookie tới API | CSRF token, SameSite, Origin/Fetch Metadata |
-| **CORS confusion** | Coi allow-origin là authentication | Server-side credential validation |
-| **Replay** | Request/token/signature bị gửi lại | Nonce, replay cache, sender constraint và idempotency |
-| **Confused deputy** | Service quyền rộng hành động thay caller | Delegation context và downstream authorization |
-| **mTLS identity confusion** | Certificate hợp lệ nhưng mapping sai service | SAN/issuer mapping, trust domain và scope |
-| **API key leakage** | Key nằm trong frontend, URL hoặc repository | Secret manager, key rotation và scope |
-| **Tenant confusion** | Client đổi tenant ID trong request | Membership và tenant binding phía server |
-| **Gateway bypass** | Backend bị gọi trực tiếp bỏ qua gateway | Network/service identity và backend validation |
-| **Webhook forgery** | Attacker gửi event giả | Signature, timestamp, event ID và schema validation |
-| **Enumeration** | Response tiết lộ account/token state | Error normalization, timing review và rate limit |
-| **Credential stuffing** | Credential bị lộ được thử trên API | Backoff, rate limit, MFA và breached password controls |
+| **Token theft** | Token leaked via logs, browser storage, or malware | TLS, secure storage, short lifetime, revocation, and sender constraints |
+| **Token substitution** | Token from another API/client is used | Issuer, audience, token type, and client binding |
+| **JWT validation bypass** | Decode-only, alg confusion, or untrusted keys | Standard library, algorithm allowlist, issuer-bound JWKS |
+| **Header spoofing** | Caller sends X-User-Id/X-Role directly | Strip external headers and use signed/internal context |
+| **BOLA/IDOR** | Changing resource ID to read another object | Object-level authorization in the backend |
+| **CSRF** | Browser automatically sends cookies to API | CSRF token, SameSite, Origin/Fetch Metadata |
+| **CORS confusion** | Treating allow-origin as authentication | Server-side credential validation |
+| **Replay** | Request/token/signature is re-sent | Nonce, replay cache, sender constraint, and idempotency |
+| **Confused deputy** | High-privilege service acts for an under-privileged caller | Delegation context and downstream authorization |
+| **mTLS identity confusion** | Valid certificate mapped to wrong service | SAN/issuer mapping, trust domain, and scope |
+| **API key leakage** | Key placed in frontend, URL, or repository | Secret manager, key rotation, and scope |
+| **Tenant confusion** | Client alters tenant ID in request | Server-side membership and tenant binding |
+| **Gateway bypass** | Backend called directly bypassing gateway | Network/service identity and backend validation |
+| **Webhook forgery** | Attacker sends forged event | Signature, timestamp, event ID, and schema validation |
+| **Enumeration** | Response reveals account/token state | Error normalization, timing review, and rate limits |
+| **Credential stuffing** | Leaked credentials tested against API | Backoff, rate limits, MFA, and breached-password controls |
 
-## 17. Ví dụ: API đọc hóa đơn trong SaaS đa tenant
+## 17. Example: Invoice reading API in a multi-tenant SaaS
 
-Một ứng dụng web gọi API để đọc hóa đơn. Người dùng thuộc tenant A, còn API chạy sau gateway và backend invoice-service.
+A web application calls an API to read invoices. The user belongs to tenant A, and the API sits behind a gateway and a backend invoice-service.
 
-Luồng:
-1. Người dùng đăng nhập qua OIDC Authorization Code với PKCE.
-2. Client nhận access token dành cho invoice API.
-3. Browser gửi request qua TLS.
-4. Gateway xác minh token signature/profile, issuer, audience, expiry và scope.
-5. Gateway xóa các header identity do caller tự gửi và tạo context từ claims đã xác minh.
-6. Backend xác thực kết nối gateway và nhận context tin cậy.
-7. Invoice-service resolve principal bằng issuer + subject.
-8. Service xác minh principal có membership tenant A.
-9. Service tải invoice và kiểm tra invoice thuộc tenant A.
-10. Service kiểm tra action invoice:read và business policy.
-11. API chỉ trả các trường caller được phép xem.
-12. Audit ghi principal, tenant, resource, action và kết quả mà không log token.
+Flow:
+1. The user signs in via OIDC Authorization Code with PKCE.
+2. The client receives an access token intended for the invoice API.
+3. The browser sends the request over TLS.
+4. The gateway verifies the token signature/profile, issuer, audience, expiry, and scope.
+5. The gateway strips caller-supplied identity headers and constructs context from verified claims.
+6. The backend authenticates the gateway connection and receives the trusted context.
+7. Invoice-service resolves the principal using issuer + subject.
+8. The service verifies the principal has membership in tenant A.
+9. The service loads the invoice and verifies the invoice belongs to tenant A.
+10. The service checks the `invoice:read` action and business policy.
+11. The API returns only the fields the caller is permitted to view.
+12. Audit records principal, tenant, resource, action, and outcome without logging the token.
 
 ~~~mermaid
 sequenceDiagram
@@ -520,103 +520,103 @@ sequenceDiagram
     participant ID as Identity Provider
     participant API as Invoice API
     participant DB as Invoice Store
-    U->>ID: Đăng nhập OIDC + PKCE
-    ID-->>U: Access token cho invoice API
+    U->>ID: OIDC + PKCE login
+    ID-->>U: Access token for invoice API
     U->>G: GET /invoices/123 + token
     G->>G: Verify signature, iss, aud, exp, scope
     G->>API: Request + trusted identity context
-    API->>API: Resolve principal và tenant membership
+    API->>API: Resolve principal and tenant membership
     API->>DB: Load invoice 123
     DB-->>API: Invoice + tenant_id
     API->>API: Check object-level authorization
-    API-->>U: Chỉ trả fields được phép
+    API-->>U: Return permitted fields only
 ~~~
 
-Nếu người dùng thay invoice ID thành một hóa đơn của tenant B, backend phải từ chối dù access token vẫn hợp lệ và có scope invoice:read. Authentication chứng minh principal; authorization kiểm tra resource cụ thể.
+If the user changes the invoice ID to an invoice belonging to tenant B, the backend must deny access even though the access token is valid and carries the `invoice:read` scope. Authentication proves the principal; authorization checks the specific resource.
 
-## 18. Kiểm thử API authentication boundary
+## 18. Testing the API authentication boundary
 
-| Test case | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Không có credential trên endpoint bảo vệ | 401 hoặc challenge phù hợp |
-| Token sai chữ ký | Từ chối |
-| Token issuer không được tin | Từ chối |
-| Token audience là API khác | Từ chối |
-| ID token gửi tới resource API | Từ chối theo token profile |
-| Token hết hạn hoặc chưa tới nbf | Từ chối |
-| Token thiếu scope | 403 hoặc response policy phù hợp |
-| Token hợp lệ nhưng user không có quyền object | Từ chối object-level |
-| Caller gửi X-User-Id/X-Role giả | Header bị strip/ignore |
-| Backend bị gọi trực tiếp | Không bypass trust boundary |
-| Token của tenant A truy cập tenant B | Từ chối |
-| API key bị revoke | Request bị từ chối theo trạng thái |
-| mTLS certificate không tin cậy | Handshake/authentication thất bại |
-| Certificate hợp lệ nhưng principal mapping sai | Từ chối |
-| Cookie session thiếu CSRF proof | Request thay đổi trạng thái bị từ chối |
-| CORS origin không được phép | Browser không được đọc response; API vẫn kiểm tra auth |
-| HMAC timestamp bị sửa | Signature verification thất bại |
-| Nonce bị replay | Request lặp bị từ chối |
-| Webhook event ID bị gửi lại | Không lặp side effect |
-| Token refresh sau revoke | Không được cấp quyền trái policy |
-| JWKS rotation | Token mới hợp lệ được xác minh; key cũ xử lý theo policy |
-| Error response | Không lộ user existence, token hoặc stack trace |
-| Log inspection | Không có secret, cookie hoặc bearer token thô |
+| No credential on protected endpoint | 401 or appropriate challenge |
+| Token with invalid signature | Rejected |
+| Token from untrusted issuer | Rejected |
+| Token audience is a different API | Rejected |
+| ID token sent to resource API | Rejected per token profile |
+| Token expired or before `nbf` | Rejected |
+| Token missing scope | 403 or appropriate policy response |
+| Valid token but user lacks object permission | Object-level denial |
+| Caller sends spoofed X-User-Id/X-Role | Header stripped/ignored |
+| Backend called directly | Trust boundary cannot be bypassed |
+| Tenant A token accessing tenant B | Rejected |
+| Revoked API key | Request rejected per state |
+| Untrusted mTLS certificate | Handshake/authentication fails |
+| Valid certificate with wrong principal mapping | Rejected |
+| Cookie session missing CSRF proof | State-changing request rejected |
+| Disallowed CORS origin | Browser cannot read response; API still enforces auth |
+| Tampered HMAC timestamp | Signature verification fails |
+| Replayed nonce | Duplicate request rejected |
+| Replayed webhook event ID | Side effect not repeated |
+| Token refresh after revocation | No unauthorized access granted |
+| JWKS rotation | Valid new tokens verified; old keys handled per policy |
+| Error response | No user existence, token, or stack trace disclosed |
+| Log inspection | No secrets, cookies, or raw bearer tokens |
 
-## 19. Checklist review
+## 19. Review checklist
 
-| Câu hỏi | Dấu hiệu thiết kế tốt |
+| Question | Sign of good design |
 | --- | --- |
-| Caller được xác định rõ? | User, client, service và delegated actor tách biệt |
-| Trust boundary được vẽ? | Client, gateway, backend, IdP và data layer có trách nhiệm rõ |
-| Authentication tách authorization? | Token hợp lệ không tự cấp quyền trên mọi resource |
-| Credential phù hợp loại client? | Cookie, OAuth token, mTLS, key hoặc signature theo threat model |
-| Token profile được xác minh? | Issuer, audience, expiry, signature, type và scope |
-| ID token có bị dùng nhầm? | Resource server chỉ nhận access token profile |
-| Header identity có được bảo vệ? | External headers bị strip; internal context có integrity |
-| Gateway bypass được ngăn? | Backend chỉ tin gateway/service đã xác thực |
-| Tenant isolation được kiểm tra? | Membership và resource tenant được xác minh |
-| Object-level authorization có? | Mỗi resource/action được kiểm tra tại backend |
-| Token/key có vòng đời? | Expiry, rotation, revocation và monitoring |
-| Cookie có CSRF defense? | Secure, HttpOnly, SameSite và anti-CSRF |
-| CORS có bị hiểu nhầm? | CORS không thay authentication |
-| Request signing có replay protection? | Timestamp, nonce, canonicalization và cache |
-| Delegation có rõ? | Actor/subject và token exchange đúng profile |
-| Webhook được xác minh? | Signature, event ID, timestamp và idempotency |
-| Logging có an toàn? | Không ghi credential hoặc token thô |
-| Có test negative cases? | Wrong issuer/audience, spoofed header, BOLA, replay và bypass |
+| Are callers clearly identified? | User, client, service, and delegated actor separated |
+| Are trust boundaries mapped? | Client, gateway, backend, IdP, and data layer have clear responsibilities |
+| Is authentication separated from authorization? | Valid token does not automatically grant access to every resource |
+| Do credentials match client types? | Cookies, OAuth tokens, mTLS, keys, or signatures match threat model |
+| Is the token profile verified? | Issuer, audience, expiry, signature, type, and scope checked |
+| Can ID tokens be misused? | Resource server accepts only the access token profile |
+| Are identity headers protected? | External headers stripped; internal context has integrity |
+| Is gateway bypass prevented? | Backend trusts only authenticated gateways/services |
+| Is tenant isolation enforced? | Membership and resource tenant verified |
+| Is object-level authorization present? | Every resource/action checked in the backend |
+| Do tokens/keys have a lifecycle? | Expiry, rotation, revocation, and monitoring |
+| Do cookies have CSRF defense? | Secure, HttpOnly, SameSite, and anti-CSRF |
+| Is CORS misunderstood? | CORS never replaces authentication |
+| Does request signing have replay protection? | Timestamp, nonce, canonicalization, and cache |
+| Is delegation clear? | Actor/subject and token exchange follow profile |
+| Are webhooks verified? | Signature, event ID, timestamp, and idempotency |
+| Is logging safe? | No raw credentials or tokens recorded |
+| Are negative cases tested? | Wrong issuer/audience, spoofed headers, BOLA, replay, and bypass |
 
-### Tình huống tự kiểm tra
+### Self-check scenarios
 
-**Tình huống 1:** Một JWT có chữ ký hợp lệ. API có thể chấp nhận token đó không cần kiểm tra audience không?
+**Scenario 1:** A JWT has a valid signature. Can the API accept that token without checking the audience?
 
-**Trả lời:** Không. Token có thể được phát hành cho API khác. Resource server phải xác minh audience của chính nó cùng issuer, thời hạn, token profile và các điều kiện khác.
+**Answer:** No. The token may have been issued for a different API. The resource server must verify its own audience along with issuer, lifetime, token profile, and other constraints.
 
-**Tình huống 2:** Client gửi header X-Role: admin. Gateway đã xác minh access token user thường. Backend có nên tin header này không?
+**Scenario 2:** The client sends header `X-Role: admin`. The gateway verified a regular user's access token. Should the backend trust this header?
 
-**Trả lời:** Không. Gateway phải xóa header do client gửi và tạo identity context từ claims đã xác minh. Backend chỉ tin context qua trust channel đã thiết lập.
+**Answer:** No. The gateway must strip headers sent by the client and construct identity context from verified claims. The backend trusts context only over an established trust channel.
 
-**Tình huống 3:** API gateway xác minh token rồi. Backend có thể bỏ object-level authorization không?
+**Scenario 3:** The API gateway already verified the token. Can the backend skip object-level authorization?
 
-**Trả lời:** Không. Gateway có thể xác minh danh tính và scope coarse-grained, nhưng backend phải kiểm tra quyền trên resource, tenant và action cụ thể.
+**Answer:** No. The gateway can verify identity and coarse-grained scopes, but the backend must check permissions on the specific resource, tenant, and action.
 
-**Tình huống 4:** API dùng CORS allowlist chỉ cho frontend chính thức. Có thể bỏ authentication vì browser lạ không đọc được response không?
+**Scenario 4:** An API uses a CORS allowlist limited to the official frontend. Can authentication be omitted because unknown browsers cannot read responses?
 
-**Trả lời:** Không. CORS là browser policy, không ngăn curl, script hoặc server-to-server caller. API phải xác minh credential ở server.
+**Answer:** No. CORS is a browser policy; it does not stop `curl`, scripts, or server-to-server callers. The API must verify credentials on the server.
 
-**Tình huống 5:** mTLS xác thực order-service. Có nghĩa request đó được phép xóa mọi đơn hàng không?
+**Scenario 5:** mTLS authenticates order-service. Does that mean the request is permitted to delete every order?
 
-**Trả lời:** Không. mTLS xác thực workload ở tầng kết nối; API vẫn phải kiểm tra scope, resource, action và business policy.
+**Answer:** No. mTLS authenticates the workload at the connection layer; the API must still check scope, resource, action, and business policies.
 
-**Tình huống 6:** Access token bị lộ nhưng còn hạn 30 phút. Chỉ xóa session cookie ở browser có đủ không?
+**Scenario 6:** An access token is leaked and has 30 minutes remaining. Is clearing the browser session cookie enough?
 
-**Trả lời:** Không. Bearer token bị lộ có thể được sử dụng độc lập với cookie. Cần revoke token/grant theo khả năng, xử lý session liên quan và kiểm tra API access.
+**Answer:** No. A leaked bearer token can be used independently of the cookie. You must revoke tokens/grants where possible, handle related sessions, and inspect API access.
 
-**Tình huống 7:** Một service gọi downstream bằng token Client Credentials nhưng thêm user ID vào header. Downstream có thể coi request là hành động của user đó không?
+**Scenario 7:** A service calls downstream using a Client Credentials token but adds a user ID in a header. Can the downstream service treat the request as that user's action?
 
-**Trả lời:** Không. Header tự khai không chứng minh delegation. Cần flow delegated/token exchange phù hợp, giữ actor/subject và xác minh context ở downstream.
+**Answer:** No. A self-asserted header does not prove delegation. You need a proper delegated/token exchange flow preserving actor/subject and verified downstream.
 
-## 20. Ghi nhớ
+## 20. Key takeaways
 
-**API authentication boundary xác định bằng chứng nào được API tin để nhận diện caller và nơi trust được chuyển giữa các thành phần.** API phải phân biệt user, client, service và delegated identity; xác minh credential/token/certificate theo đúng issuer, audience, thời hạn và profile; đồng thời giữ authentication tách biệt với authorization.
+**The API authentication boundary defines what evidence an API trusts to identify a caller and where trust is transferred across components.** APIs must distinguish user, client, service, and delegated identities; verify credentials/tokens/certificates against the proper issuer, audience, lifetime, and profile; and keep authentication separate from authorization.
 
-Gateway có thể kiểm tra token và áp dụng policy ở mức route, nhưng backend vẫn phải kiểm tra tenant, resource, action và business rule. Không tin header do client tự gửi, không coi CORS là authentication, không dùng ID token thay access token và không xem mTLS là quyền truy cập. Bảo vệ token/key, kiểm soát replay, CSRF, confused deputy, logging và vòng đời credential để giữ trust boundary nhất quán từ client tới data layer.
+A gateway can validate tokens and enforce route-level policies, yet the backend must still verify tenant, resource, action, and business rules. Never trust self-asserted client headers, never treat CORS as authentication, never use ID tokens as access tokens, and never treat mTLS as authorization. Protect tokens and keys, enforce replay protection, CSRF defense, confused-deputy prevention, safe logging, and credential lifecycles to keep the trust boundary consistent from client to data layer.

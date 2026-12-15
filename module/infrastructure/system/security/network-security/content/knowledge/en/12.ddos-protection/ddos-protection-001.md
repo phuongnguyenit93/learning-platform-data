@@ -1,152 +1,152 @@
 # Volumetric denial of service
 
-> **Chương:** DDoS  
-> **Mô-đun:** SECURITY_NETWORK_SECURITY  
-> **Bối cảnh:** Phòng vệ mạng từ phân đoạn, firewall, VPN, IDS/IPS và xác thực kết nối tới DNS, Wi-Fi, cloud, phân tích lưu lượng, giám sát xâm nhập và kiến trúc mạng an toàn.  
-> **Mục đích:** Hiểu và phòng chống các cuộc tấn công làm cạn năng lực truyền tải mạng, không phải hướng dẫn tạo lưu lượng tấn công.
+> **Chapter:** DDoS  
+> **Module:** SECURITY_NETWORK_SECURITY  
+> **Context:** Network defense spanning segmentation, firewalls, VPNs, IDS/IPS, and connection authentication to DNS, Wi-Fi, cloud, traffic analysis, intrusion monitoring, and secure network architecture.  
+> **Purpose:** Understand and defend against attacks that exhaust network transmission capacity, not provide instructions for generating attack traffic.
 
-## 1. Volumetric denial of service là gì?
+## 1. What is volumetric denial of service?
 
-**Volumetric denial of service (DoS theo lưu lượng)** là kiểu làm gián đoạn tính sẵn sàng của dịch vụ bằng cách đưa lượng traffic quá lớn tới một hoặc nhiều điểm trên đường truyền, khiến **băng thông, năng lực chuyển tiếp gói hoặc thiết bị trung gian bị quá tải**. Hậu quả là lưu lượng hợp lệ bị mất gói, xếp hàng lâu, timeout hoặc không tới được ứng dụng.
+**Volumetric denial of service (bandwidth/volume-based DoS)** is a pattern of disrupting service availability by sending an excessive volume of traffic to one or more points along a network path, causing **bandwidth, packet forwarding capacity, or intermediate devices to become overloaded**. As a result, legitimate traffic experiences packet loss, prolonged queuing, timeouts, or fails to reach the application.
 
-Nếu lưu lượng đến từ **nhiều nguồn phân tán** theo cách phối hợp, cuộc tấn công thường được gọi là **Distributed Denial of Service (DDoS)**. Tuy nhiên **volumetric** mô tả **cơ chế gây nghẽn**, còn **distributed** mô tả **mô hình nguồn phát**: một nguồn đủ mạnh cũng có thể tạo DoS volumetric; nhiều nguồn có thể phối hợp tấn công tầng ứng dụng mà không cần tạo băng thông cực lớn.
+When traffic originates from **multiple distributed sources** in a coordinated manner, the attack is commonly called a **Distributed Denial of Service (DDoS)**. However, **volumetric** describes the **congestion mechanism**, whereas **distributed** describes the **source model**: a single sufficiently powerful source can also cause a volumetric DoS, and multiple sources can coordinate an application-layer attack without generating massive bandwidth.
 
-Ví dụ, một doanh nghiệp có dịch vụ web đặt sau firewall tại văn phòng. Khi một lượng traffic không mong muốn vượt năng lực đường truyền Internet vào văn phòng, kết nối đã nghẽn **trước khi gói tin được firewall xem xét**. Firewall tại văn phòng dù chặn hoàn toàn các gói tấn công sau đó vẫn không thể lấy lại dung lượng đường truyền đã bị chiếm ở phía upstream.
+For example, an enterprise hosts a web service behind an on-premises firewall. When an unwanted traffic volume exceeds the capacity of the office Internet link, the connection is already congested **before packets are inspected by the firewall**. Even if the office firewall drops 100% of the attack packets afterward, it cannot reclaim the link capacity already consumed upstream.
 
-**Đặc điểm nhận diện:** sự cố chủ yếu liên quan đến **khả năng phục vụ của đường truyền hoặc thành phần chuyển tiếp mạng**, không nhất thiết do server lỗi mã nguồn hay database chậm. Dù vậy, nhiều cuộc tấn công thực tế là **đa vector**: vừa làm nghẽn băng thông, vừa làm cạn bảng trạng thái của firewall hoặc gây nhiều request HTTP ở ứng dụng.
+**Identifying characteristic:** the incident primarily involves the **serving capacity of the transmission link or network forwarding components**, not necessarily an application code bug or a slow database. Even so, many real-world attacks are **multi-vector**: simultaneously saturating bandwidth, exhausting firewall state tables, and generating high volumes of HTTP requests against the application.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt volumetric DoS, protocol/state exhaustion và application-layer DoS.
-2. Giải thích các khái niệm **bps, pps, packets dropped, link utilization, latency** và mối quan hệ với nút thắt cổ chai.
-3. Hiểu ở mức phòng vệ cơ chế lưu lượng từ nhiều nguồn, source spoofing, reflection và amplification.
-4. Lựa chọn lớp giảm thiểu thích hợp: ISP/upstream, scrubbing, Anycast, CDN, cloud DDoS protection, ACL, rate limiting và giám sát.
-5. Viết runbook phát hiện, phân loại, điều phối giảm thiểu, xác minh hồi phục và tổng kết sự cố.
-6. Xác định giới hạn của firewall, WAF, IDS/IPS, phân đoạn, DNS, VPN và cloud trong một sự cố bão hòa đường truyền.
+1. Distinguish between volumetric DoS, protocol/state exhaustion, and application-layer DoS.
+2. Explain the concepts of **bps, pps, packets dropped, link utilization, latency** and their relationship to bottlenecks.
+3. Understand at a defensive level the mechanisms of multi-source traffic, source spoofing, reflection, and amplification.
+4. Select appropriate mitigation layers: ISP/upstream, scrubbing, Anycast, CDN, cloud DDoS protection, ACLs, rate limiting, and monitoring.
+5. Write an incident runbook covering detection, triage, mitigation coordination, recovery verification, and post-incident review.
+6. Identify the limitations of firewalls, WAFs, IDS/IPS, segmentation, DNS, VPN, and cloud controls during a link saturation incident.
 
-## 2. Đặt volumetric DoS trong bức tranh các kiểu DoS
+## 2. Positioning volumetric DoS among DoS categories
 
-| Nhóm | Tài nguyên thường bị nhắm đến | Tín hiệu thường gặp | Biện pháp phòng vệ nổi bật |
+| Category | Commonly targeted resources | Typical signals | Prominent defensive controls |
 |---|---|---|---|
-| **Volumetric** | Đường truyền, upstream transit, băng thông/packet forwarding | bps/pps tăng mạnh, queue/drop, nhiều nguồn/luồng, link gần bão hòa | Lọc **trước nút nghẽn**, scrubbing, Anycast, CDN, ISP/cloud mitigation |
-| **Protocol/state exhaustion** | Bảng kết nối, firewall state, NAT table, TCP backlog, CPU xử lý gói | SYN/connection attempt bất thường, state gần đầy, handshake lỗi | Stateful protections, SYN cookies/proxy theo thiết kế, giới hạn kết nối, upstream mitigation |
-| **Application-layer (L7)** | Worker/thread, CPU app, database, cache, endpoint tốn tài nguyên | HTTP requests hoặc truy vấn nặng, độ trễ API tăng dù bps vừa phải | WAF, rate limit theo identity/path, cache, tối ưu ứng dụng, quota |
+| **Volumetric** | Links, upstream transit, bandwidth/packet forwarding | Sharp spike in bps/pps, queuing/drops, many sources/flows, link near saturation | Filtering **before the bottleneck**, scrubbing, Anycast, CDN, ISP/cloud mitigation |
+| **Protocol/state exhaustion** | Connection tables, firewall state, NAT tables, TCP backlog, packet-processing CPU | Abnormal SYN/connection attempts, state near capacity, handshake failures | Stateful protections, SYN cookies/proxy by design, connection limits, upstream mitigation |
+| **Application-layer (L7)** | Workers/threads, app CPU, database, cache, resource-intensive endpoints | Heavy HTTP requests or queries, rising API latency even at moderate bps | WAF, rate limiting by identity/path, caching, application optimization, quotas |
 
-Đây là **cách phân nhóm theo điểm nghẽn chính**, không phải danh mục loại trừ nhau. Ví dụ lượng TCP SYN rất lớn có thể vừa làm tăng băng thông/pps vừa khiến bảng kết nối cạn. Một request HTTP nhỏ có thể rất tốn tài nguyên backend nhưng không phải volumetric theo nghĩa bão hòa đường truyền.
+This is a **classification by primary bottleneck**, not mutually exclusive categories. For example, a massive volume of TCP SYN packets can both drive up bandwidth/pps and exhaust connection state tables. A small HTTP request can be very expensive on the backend without being volumetric in the sense of saturating a network link.
 
-**Điểm quyết định:** tìm **nút thắt cổ chai đầu tiên**. Nếu upstream đã nghẽn, một WAF hoặc firewall đặt sau đường truyền khó giúp lưu lượng hợp lệ đi vào; nếu đường truyền vẫn thông mà API quá tải, các kiểm soát tầng ứng dụng sẽ phù hợp hơn.
+**Decision point:** find the **first bottleneck**. If upstream is already congested, a WAF or firewall sitting behind the link can barely help legitimate traffic get through; if the link is still clear while the API is overloaded, application-layer controls are more appropriate.
 
-## 3. Cơ chế gây mất dịch vụ: từ nguồn tới nút nghẽn
+## 3. Mechanism of service disruption: from source to bottleneck
 
-Một request hợp lệ đi từ client qua ISP, edge, router, firewall, load balancer rồi đến ứng dụng. Lưu lượng lớn bất thường có thể khiến một trong các đoạn đó quá tải.
+A legitimate request travels from the client through the ISP, edge, router, firewall, and load balancer to the application. Abnormally high traffic can overload any one of those segments.
 
 ~~~mermaid
 flowchart LR
-    L[Người dùng hợp lệ] --> I[Internet / ISP]
-    M[Nhiều nguồn lưu lượng không mong muốn] --> I
-    I --> B{Upstream link / peering còn dung lượng?}
-    B -- Không --> X[Drop / queue trước firewall]
-    B -- Có --> R[Router / edge]
+    L[Legitimate users] --> I[Internet / ISP]
+    M[Multiple unwanted traffic sources] --> I
+    I --> B{Upstream link / peering has capacity?}
+    B -- No --> X[Drop / queue before firewall]
+    B -- Yes --> R[Router / edge]
     R --> F[Firewall / load balancer]
-    F --> A[Ứng dụng]
-    X -. Ảnh hưởng .-> L
+    F --> A[Application]
+    X -. Impacts .-> L
 ~~~
 
-**Ba mức tài nguyên** cần phân biệt:
+**Three resource levels** must be distinguished:
 
-- **Băng thông (bits/s):** tốc độ bit tới một link, cổng hoặc dịch vụ truyền tải. Một lượng byte lớn có thể lấp đầy năng lực truyền dẫn.
-- **Năng lực xử lý gói (packets/s):** thiết bị phải nhận, tra bảng và chuyển tiếp từng gói. Số lượng rất lớn các gói nhỏ có thể gây quá tải CPU/ASIC hoặc queue ngay cả khi bps chưa chạm trần lý thuyết.
-- **Năng lực xử lý luồng/trạng thái:** bảng kết nối, NAT, chống xâm nhập và các chức năng DPI có thể trở thành nút nghẽn trước khi cổng mạng đạt băng thông danh nghĩa.
+- **Bandwidth (bits/s):** the bit rate arriving at a link, port, or transit service. A large volume of bytes can fill transmission capacity.
+- **Packet forwarding capacity (packets/s):** a device must receive, look up, and forward each individual packet. A very large number of small packets can overload CPU/ASICs or queues even when bps has not reached the theoretical ceiling.
+- **Flow/state processing capacity:** connection tables, NAT, intrusion prevention, and DPI features can become a bottleneck before a network port reaches its nominal bandwidth.
 
-Một thiết bị quảng cáo thông lượng “cao” không bảo đảm xử lý được mọi hỗn hợp **gói nhỏ, tính năng IPS/TLS inspection, số kết nối hoặc chính sách phức tạp** ở tốc độ tương đương. Nên dựa trên thông số theo **workload và cấu hình thực** thay vì chỉ tốc độ cổng.
+A device advertised with "high" throughput is not guaranteed to handle every mix of **small packets, IPS/TLS inspection features, connection counts, or complex policies** at the same speed. Sizing should be based on specifications for the **actual workload and configuration** rather than port speed alone.
 
-### 3.1. Vì sao chặn sau điểm nghẽn không khôi phục được băng thông?
+### 3.1. Why dropping traffic after the bottleneck does not restore bandwidth
 
 ~~~text
-Nguồn traffic lớn
-    -> mạng nhà cung cấp / đường Internet vào doanh nghiệp [ĐÃ NGHẼN]
-    -> firewall tại doanh nghiệp [DROP]
-    -> ứng dụng
+High-volume traffic source
+    -> provider network / office Internet link [ALREADY CONGESTED]
+    -> enterprise firewall [DROP]
+    -> application
 ~~~
 
-Firewall có thể giảm tải cho **server phía sau**, nhưng lưu lượng đã dùng dung lượng của đoạn link trước firewall. Để khôi phục khả năng nhận traffic hợp lệ, cần **lọc, hấp thụ, hoặc chuyển hướng traffic** tại một điểm upstream có đủ năng lực và đường đi thích hợp.
+A firewall can offload the **backend servers**, but the traffic has already consumed capacity on the link segment ahead of the firewall. To restore the ability to receive legitimate traffic, traffic must be **filtered, absorbed, or diverted** at an upstream point with sufficient capacity and an appropriate routing path.
 
-### 3.2. Hệ quả với ứng dụng
+### 3.2. Consequences for applications
 
-- TCP handshake thất bại hoặc phải truyền lại nhiều lần.
-- UDP response thất lạc, các tác vụ thời gian thực gián đoạn.
-- DNS, VPN, API, email hoặc ứng dụng cùng dùng chung đường truyền bị ảnh hưởng dây chuyền.
-- Health checks thất bại khiến load balancer/routing thực hiện failover ngoài ý muốn.
-- Log và telemetry có thể đến chậm do chính tuyến mạng gửi log đang nghẽn.
+- TCP handshakes fail or require repeated retransmissions.
+- UDP responses are lost, disrupting real-time tasks.
+- DNS, VPN, APIs, email, or other applications sharing the same link suffer cascading impacts.
+- Health checks fail, causing load balancers or routing layers to trigger unintended failovers.
+- Logs and telemetry may arrive delayed because the very network path sending logs is congested.
 
-**Tính sẵn sàng** là mục tiêu trực tiếp bị tác động, nhưng việc thiếu kết nối tới hệ thống IAM, DNS, backup hoặc SOC có thể làm sự cố trở nên nghiêm trọng hơn.
+**Availability** is the directly impacted objective, but losing connectivity to IAM, DNS, backup, or SOC systems can make the incident substantially worse.
 
-## 4. Những dạng lưu lượng thường xuất hiện trong volumetric DoS
+## 4. Traffic patterns commonly seen in volumetric DoS
 
-Không nên quyết định loại sự cố chỉ từ một giao thức. Cần quan sát **hướng, bps, pps, số nguồn, trạng thái phản hồi, dịch vụ đích và tài nguyên bị quá tải**.
+Do not classify an incident from a single protocol alone. Observe **direction, bps, pps, source count, response state, target service, and overloaded resources**.
 
-| Dạng quan sát | Vì sao có thể gây nghẽn | Điểm cần xác minh |
+| Observed pattern | Why it can cause congestion | Points to verify |
 |---|---|---|
-| **UDP flood** | Lượng lớn datagram đi tới đích/đường truyền; có thể gồm nhiều cổng và nguồn | Bps, pps, port distribution, traffic được chấp nhận hay bị drop |
-| **ICMP flood** | Nhiều gói ICMP có thể tiêu tốn đường truyền hoặc khả năng xử lý gói | Type/code, lưu lượng hợp lệ cần cho chẩn đoán/PMTU |
-| **DNS reflection/amplification** | Nhiều phản hồi DNS đi tới địa chỉ bị giả làm nguồn yêu cầu | Response-heavy DNS traffic, hoạt động resolver, kiểm soát spoofing ở upstream |
-| **Reflection qua dịch vụ UDP khác** | Máy chủ trung gian gửi response tới nạn nhân theo thông tin nguồn giả mạo | Loại protocol, địa chỉ nguồn là reflector, điểm upstream có thể lọc |
-| **Traffic TCP cường độ cao** | Có thể gây tải bps/pps và bảng state; một số sự cố thiên về protocol exhaustion | SYN/ACK ratios, conntrack, retransmit, backlog và link utilization |
-| **Nhiều request HTTP tải dữ liệu lớn** | Có thể gây tải egress/origin và app; thường xếp vào tầng ứng dụng nhưng ảnh hưởng băng thông | CDN cache, origin egress, URL/path, HTTP status và request rate |
+| **UDP flood** | Large volume of datagrams toward a target/link; may span many ports and sources | Bps, pps, port distribution, whether traffic is accepted or dropped |
+| **ICMP flood** | High volume of ICMP packets can consume link capacity or packet processing | Type/code, legitimate traffic needed for diagnostics/PMTU |
+| **DNS reflection/amplification** | High volume of DNS responses sent to an address spoofed as the query source | Response-heavy DNS traffic, resolver activity, upstream spoofing controls |
+| **Reflection via other UDP services** | Intermediate servers send responses to the victim based on spoofed source info | Protocol type, source addresses being reflectors, upstream filtering points |
+| **High-intensity TCP traffic** | Can load bps/pps and state tables; some incidents lean toward protocol exhaustion | SYN/ACK ratios, conntrack, retransmits, backlog, and link utilization |
+| **Many HTTP requests downloading large payloads** | Can load egress/origin and app; typically L7 but affects bandwidth | CDN cache, origin egress, URL/path, HTTP status, and request rate |
 
-**Không chặn toàn bộ ICMP như một phản xạ tự động.** ICMPv4 Fragmentation Needed hoặc ICMPv6 Packet Too Big hỗ trợ Path MTU Discovery; Neighbor Discovery cần cho các liên kết IPv6. Lọc theo **type/code, nguồn/đích, vị trí và nhu cầu thực** để tránh phá mạng hợp lệ.
+**Do not drop all ICMP as a knee-jerk reaction.** ICMPv4 Fragmentation Needed or ICMPv6 Packet Too Big supports Path MTU Discovery; Neighbor Discovery is required for IPv6 links. Filter by **type/code, source/destination, placement, and actual operational need** to avoid breaking legitimate networking.
 
-## 5. Reflection, amplification và source-address spoofing
+## 5. Reflection, amplification, and source-address spoofing
 
-Đây là ba khái niệm cần hiểu ở **mức mô hình phòng vệ**, không phải công thức triển khai tấn công.
+These three concepts must be understood at a **defensive modeling level**, not as an attack-execution recipe.
 
-**Source-address spoofing** là việc gói IP mang địa chỉ nguồn không phải địa chỉ thực sự được phép sử dụng trên đường phát. Trong một số mạng cho phép traffic có IP nguồn giả rời đi, người gửi có thể khiến hệ thống khác phản hồi tới địa chỉ bị giả mạo.
+**Source-address spoofing** occurs when an IP packet carries a source address that is not actually authorized for use on the originating path. In networks that allow traffic with spoofed source IPs to egress, a sender can cause other systems to send replies to the spoofed address.
 
-**Reflection** là cách lưu lượng trả lời từ một dịch vụ trung gian hướng về địa chỉ nạn nhân, mặc dù nạn nhân không chủ động gửi yêu cầu tương ứng. **Amplification** xuất hiện khi khối lượng phản hồi do dịch vụ tạo ra **lớn hơn đáng kể** so với yêu cầu kích hoạt theo cách hoạt động của giao thức/dịch vụ.
+**Reflection** is the redirection of reply traffic from an intermediate service toward a victim address, even though the victim never initiated the corresponding request. **Amplification** occurs when the volume of response traffic generated by the service is **significantly larger** than the triggering request under normal protocol/service behavior.
 
 ~~~mermaid
 flowchart LR
-    A[Nguồn gửi lưu lượng với địa chỉ nguồn giả] -->|Yêu cầu tới dịch vụ trung gian| R[Dịch vụ phản hồi]
-    R -->|Phản hồi về địa chỉ đã bị giả| V[Nạn nhân / đường truyền của nạn nhân]
-    V --> X[Nguy cơ nghẽn đường nhận]
-    N[Biện pháp phòng vệ] -. Egress anti-spoofing .-> A
-    N -. Giới hạn dịch vụ phản hồi .-> R
-    N -. Lọc upstream / scrubbing .-> V
+    A[Source sending traffic with spoofed source IP] -->|Request to intermediate service| R[Responder service]
+    R -->|Response to spoofed address| V[Victim / victim link]
+    V --> X[Risk of ingress link congestion]
+    N[Defensive controls] -. Egress anti-spoofing .-> A
+    N -. Restrict responder service .-> R
+    N -. Upstream filtering / scrubbing .-> V
 ~~~
 
-**Dấu hiệu cần xem:** traffic nhiều response, nguồn thuộc nhiều máy chủ trung gian, protocol/cổng không đúng luồng ứng dụng mong đợi, thiếu tương ứng giữa outbound query và inbound response trong các dữ liệu quan sát được. Tuy nhiên **việc không thấy query không tự chứng minh reflection**: có thể log thiếu, đường đi bất đối xứng hoặc request đi qua nơi sensor không nhìn thấy.
+**Signals to inspect:** response-heavy traffic, sources belonging to many intermediate servers, protocols/ports inconsistent with expected application flows, and a lack of correspondence between outbound queries and inbound responses in observed telemetry. However, **not seeing a query does not automatically prove reflection**: logs may be incomplete, paths may be asymmetric, or requests may traverse a path unseen by the sensor.
 
-### 5.1. Phòng vệ ở nhiều phía
+### 5.1. Multi-party defense
 
-1. **Mạng nguồn:** triển khai **Source Address Validation / ingress filtering** để ngăn packet có IP nguồn giả mạo rời khỏi mạng theo RFC 2827 (BCP 38) và các biện pháp bổ sung của RFC 3704 (BCP 84).
-2. **Nhà vận hành dịch vụ có thể phản hồi:** hạn chế truy cập không cần thiết, không cung cấp dịch vụ mở cho mọi nguồn khi không có yêu cầu; cập nhật cấu hình và phần mềm.
-3. **Mạng đích/nạn nhân:** giám sát lưu lượng bất thường, phối hợp với upstream hoặc DDoS provider để lọc trước khi bão hòa link, giữ đường quản trị và liên lạc khẩn cấp.
+1. **Source network:** deploy **Source Address Validation / ingress filtering** to prevent packets with spoofed source IPs from leaving the network per RFC 2827 (BCP 38) and supplemental measures in RFC 3704 (BCP 84).
+2. **Operators of potential responder services:** restrict unnecessary access, avoid exposing open services to arbitrary sources when unrequired; keep configurations and software updated.
+3. **Target/victim network:** monitor abnormal traffic, coordinate with upstream or DDoS providers to filter before link saturation, and preserve out-of-band management and emergency communication paths.
 
-Đối với DNS, **resolver đệ quy (recursive resolver)** chỉ nên phục vụ tập client được phép; không nên vô tình vận hành open resolver có thể bị lạm dụng. DNS authoritative public cần phục vụ truy vấn công khai theo vai trò của nó và sử dụng các bảo vệ phù hợp với loại dịch vụ.
+For DNS, a **recursive resolver** should only serve authorized clients; never inadvertently operate an open resolver that can be abused. Public authoritative DNS must serve public queries according to its role and apply protections suited to that service type.
 
-### 5.2. Giới hạn phòng vệ bằng chặn IP
+### 5.2. Limitations of IP-based blocking
 
-Một IP nguồn quan sát được trong reflection có thể thuộc **máy chủ trung gian hợp pháp**, không phải kẻ điều khiển. Chặn mọi IP như vậy có thể chặn cả dịch vụ hợp lệ. Nếu IP spoofing hoặc botnet phân tán, danh sách IP ngắn hạn còn dễ bị thay đổi. Cần dựa vào **ngữ cảnh protocol, đặc điểm luồng, chính sách khách hàng và năng lực lọc của upstream**, không chỉ danh sách nguồn.
+A source IP observed in reflection traffic may belong to a **legitimate intermediate server**, not the party orchestrating the attack. Blocking all such IPs can block legitimate services. With IP spoofing or distributed botnets, short-lived IP lists also change rapidly. Decisions must rely on **protocol context, flow characteristics, customer policy, and upstream filtering capability**, not just source IP lists.
 
-## 6. Đo volumetric DoS: bps, pps, utilization và chất lượng dịch vụ
+## 6. Measuring volumetric DoS: bps, pps, utilization, and service quality
 
-### 6.1. Các chỉ số cơ bản
+### 6.1. Core metrics
 
-| Chỉ số | Đơn vị | Câu hỏi trả lời |
+| Metric | Unit | Question answered |
 |---|---|---|
-| **Ingress bitrate** | bits/s, Mbps, Gbps | Bao nhiêu dữ liệu đang vào link/thiết bị? |
-| **Packet rate** | packets/s, kpps, Mpps | Có bao nhiêu packet phải xử lý mỗi giây? |
-| **Utilization** | % dung lượng link đo tại đúng hướng | Đoạn truyền nào gần bão hòa? |
-| **Packet drop/discard** | packets/s hoặc số đếm tăng | Packet mất ở interface, queue, ACL hay pipeline nào? |
-| **Error/retransmission** | packet errors, retransmits | Có mất gói hoặc lỗi truyền làm TCP chậm? |
-| **Connection attempts** | connections/s, SYN/s khi phù hợp | Có áp lực lên state table hoặc TCP handshake? |
-| **Concurrent states** | số mục bảng state/NAT | Có nguy cơ cạn tài nguyên của firewall/load balancer? |
-| **Service success rate** | % request/transaction thành công | Người dùng có còn sử dụng dịch vụ được không? |
-| **Latency và jitter** | ms, p95/p99 | Truy cập hợp lệ đang chậm tới mức nào? |
+| **Ingress bitrate** | bits/s, Mbps, Gbps | How much data is entering the link/device? |
+| **Packet rate** | packets/s, kpps, Mpps | How many packets must be processed per second? |
+| **Utilization** | % of link capacity measured in the right direction | Which link segment is nearing saturation? |
+| **Packet drop/discard** | packets/s or increasing counter | At which interface, queue, ACL, or pipeline are packets dropped? |
+| **Error/retransmission** | packet errors, retransmits | Is packet loss or transmission error slowing TCP down? |
+| **Connection attempts** | connections/s, SYN/s where relevant | Is there pressure on state tables or TCP handshakes? |
+| **Concurrent states** | number of state/NAT table entries | Is firewall/load balancer capacity at risk of exhaustion? |
+| **Service success rate** | % of successful requests/transactions | Can users still use the service? |
+| **Latency and jitter** | ms, p95/p99 | How severely is legitimate access degraded? |
 
-Hai công thức đo lường:
+Two measurement formulas:
 
 ~~~text
 bitrate (bps) = delta(received_bytes) * 8 / observation_seconds
@@ -155,123 +155,123 @@ packet_rate (pps) = delta(received_packets) / observation_seconds
 utilization (%) = observed_bps / effective_link_capacity_bps * 100
 ~~~
 
-Đọc **counter delta**, không dùng tổng số byte kể từ khi thiết bị khởi động làm tốc độ. Cần lưu ý counter wrap/reset và dữ liệu lấy mẫu. Với link full-duplex, **hướng ingress và egress đo riêng**; không cộng mù quáng để kết luận một hướng đã bão hòa.
+Read **counter deltas**, not cumulative byte counts since device boot, to compute rates. Account for counter wraps/resets and sampled data. On full-duplex links, **measure ingress and egress separately**; do not blindly sum both directions to claim a single direction is saturated.
 
-### 6.2. Băng thông danh nghĩa không đồng nghĩa năng lực ứng dụng
+### 6.2. Nominal bandwidth is not equivalent to application capacity
 
-Một đường truyền có tốc độ danh nghĩa nhất định vẫn có thể gặp vấn đề sớm hơn vì shaping/policing, packet per second limit, queue, MTU, thiết bị firewall, IPS hoặc chính sách nhà cung cấp. Ngược lại, sử dụng link cao trong một đợt cập nhật hợp lệ **không tự chứng minh DDoS**.
+A link with a given nominal speed can still run into trouble earlier due to shaping/policing, packets-per-second limits, queues, MTU, firewalls, IPS, or provider policies. Conversely, high link utilization during a legitimate software update **does not by itself prove DDoS**.
 
-Để xác định **nút nghẽn**, so:
+To pinpoint the **bottleneck**, compare:
 
-- Traffic ở interface hoặc peer trước điểm nghi ngờ với traffic sau điểm đó.
-- Drop/discard, CPU, queue và session table của router/firewall.
-- SLI của dịch vụ: DNS resolution, TCP handshake, TLS handshake, API success.
-- Chỉ số do **ISP hoặc nhà cung cấp cloud nhìn thấy** trước khi traffic đến doanh nghiệp.
+- Traffic at an interface or peer ahead of the suspected point versus traffic behind it.
+- Drops/discards, CPU, queues, and session tables on routers/firewalls.
+- Service SLIs: DNS resolution, TCP handshake, TLS handshake, API success.
+- Metrics observed by the **ISP or cloud provider** before traffic reaches the enterprise.
 
-### 6.3. Ví dụ đánh giá dung lượng
+### 6.3. Capacity assessment example
 
-Giả sử đường truyền Internet vào văn phòng có năng lực hiệu dụng theo hợp đồng **500 Mbps** và thiết bị tại biên cho thấy inbound traffic tăng vượt mức này, cùng packet drop và tỷ lệ kết nối hợp lệ thất bại. Đó là dấu hiệu **nghẽn đường truyền**, không phải bằng chứng trực tiếp về nguồn gốc tấn công. Cần phối hợp với ISP kiểm tra thống kê phía upstream, xác minh traffic hợp lệ/không hợp lệ và áp biện pháp phù hợp ở phía có đủ năng lực.
+Suppose an office Internet link has a contracted effective capacity of **500 Mbps**, and the edge device shows inbound traffic rising past this level alongside packet drops and failing legitimate connections. That is a sign of **link congestion**, not direct proof of attack origin. Coordinate with the ISP to inspect upstream statistics, distinguish legitimate vs. unwanted traffic, and apply controls where sufficient capacity exists.
 
-Không nên kết luận rằng “firewall chặn 100% gói xấu thì dịch vụ sẽ tự hồi phục”: nếu link đã nghẽn trước firewall, lượng packet bị drop tại firewall **không giải quyết** nút nghẽn upstream.
+Do not conclude that "if the firewall drops 100% of bad packets, the service will recover on its own": if the link is already congested ahead of the firewall, packet drops at the firewall **do not resolve** the upstream bottleneck.
 
-## 7. Nhận diện sự cố: phân biệt DDoS với traffic hợp lệ tăng đột biến
+## 7. Incident identification: distinguishing DDoS from legitimate traffic spikes
 
-Một sự kiện **flash crowd** (người dùng hợp lệ truy cập đồng thời do tin tức, chiến dịch hoặc sự kiện) có thể tạo spike traffic rất giống biểu đồ DDoS. Ngoài ra còn có sự cố định tuyến, đứt tuyến, cấu hình firewall, deploy lỗi hoặc một batch job nội bộ dùng băng thông quá lớn.
+A **flash crowd** (legitimate users accessing concurrently due to news, a campaign, or an event) can produce a traffic spike looking very similar to a DDoS graph. Other causes include routing incidents, link cuts, firewall misconfigurations, faulty deployments, or an internal batch job consuming excessive bandwidth.
 
-| Tín hiệu | Có thể nghiêng về volumetric attack | Có thể do hoạt động hợp lệ / lỗi khác |
+| Signal | May lean toward volumetric attack | May result from legitimate activity / other faults |
 |---|---|---|
-| Inbound bps/pps tăng gấp nhiều lần baseline | Lưu lượng bất thường từ nhiều nguồn, tới IP/port ít sử dụng | Chiến dịch marketing, bản cập nhật, backup hoặc đợt phát hành |
-| Link/drop tăng | Băng thông hoặc packet forwarding bị đẩy tới giới hạn | Interface lỗi, QoS sai, nghẽn theo lịch |
-| Phân bố protocol/port bất thường | Nhiều packet đến dịch vụ không dùng | Ứng dụng mới hoặc cấu hình sai hướng |
-| Nhiều IP và ASN nguồn khác thường | Nguồn phân tán hoặc reflector | CDN/proxy, traffic khách hàng tăng theo địa lý |
-| Tỷ lệ request thành công giảm | Legitimate flows bị mất gói/timeout | Origin lỗi, DNS, TLS, database hoặc deploy |
-| WAF không ghi traffic tương ứng | Traffic ở dưới L7 hoặc bypass WAF | Logging thiếu, cache, TLS pass-through hoặc mất pipeline |
+| Inbound bps/pps several times above baseline | Unusual traffic from many sources to rarely used IPs/ports | Marketing campaign, update rollout, backup, or release |
+| Link/drops increasing | Bandwidth or packet forwarding pushed to limits | Faulty interface, misconfigured QoS, scheduled congestion |
+| Abnormal protocol/port distribution | Many packets hitting unused services | New application or misrouted configuration |
+| Unusually many source IPs and ASNs | Distributed sources or reflectors | CDN/proxy, regional customer growth |
+| Request success rate drops | Legitimate flows suffering packet loss/timeout | Origin error, DNS, TLS, database, or deployment |
+| WAF logs no corresponding traffic | Traffic is below L7 or bypassing WAF | Missing logging, caching, TLS pass-through, or broken pipeline |
 
-**Không dựa vào địa lý, IP reputation hoặc một mẫu thống kê đơn lẻ** để kết luận mọi request là độc hại. Xác thực với telemetry nhiều nguồn, thay đổi gần đây, lịch nghiệp vụ và tình trạng dịch vụ.
+**Do not rely on geography, IP reputation, or a single statistical pattern** to declare all requests malicious. Validate with multi-source telemetry, recent changes, business schedules, and service health.
 
-### 7.1. Tạo baseline
+### 7.1. Establishing a baseline
 
-Baseline cần có **nhịp theo giờ/ngày/tuần**, cao điểm khuyến mãi, traffic theo dịch vụ, theo zone/ASN, inbound/outbound và độ trễ bình thường. Ngưỡng cảnh báo nên kết hợp:
+A baseline should capture **hourly/daily/weekly rhythms**, promotional peaks, traffic by service, by zone/ASN, inbound/outbound splits, and normal latency. Alert thresholds should combine:
 
-1. **Giới hạn tài nguyên đã biết:** dung lượng link, pps forwarding, session table.
-2. **Biến động so baseline:** tăng đột biến hoặc kéo dài theo cửa sổ thời gian phù hợp.
-3. **Tác động thực:** lỗi kết nối, packet drop và user-facing SLI suy giảm.
+1. **Known resource limits:** link capacity, pps forwarding, session tables.
+2. **Deviation from baseline:** sudden spikes or sustained elevation over an appropriate time window.
+3. **Real impact:** connection errors, packet drops, and degraded user-facing SLIs.
 
-Chỉ dùng threshold “bps cao” sẽ tạo nhiều false positive; chỉ dùng “ứng dụng chậm” có thể phát hiện quá muộn khi upstream đã nghẽn.
+Alerting solely on "high bps" creates many false positives; alerting solely on "slow application" may detect too late once upstream is already congested.
 
-## 8. Nguồn telemetry và giới hạn quan sát
+## 8. Telemetry sources and observability limits
 
-### 8.1. Ở router và link
+### 8.1. On routers and links
 
-- **SNMP/interface counters** hoặc API thiết bị: tốc độ nhận/gửi byte/packet, discards, errors.
-- **NetFlow, IPFIX, sFlow**: đặc trưng flow, protocol, IP/port, phân bố traffic; sFlow có thể lấy mẫu.
+- **SNMP/interface counters** or device APIs: inbound/outbound byte/packet rates, discards, errors.
+- **NetFlow, IPFIX, sFlow**: flow characteristics, protocol, IP/port, traffic distribution; sFlow may be sampled.
 - **QoS/queue stats**: queue depth, shaping/policing drops, congestion counters.
-- **BGP/route status**: bất thường đường đi, sự cố peering, traffic engineering và tính nhất quán route.
+- **BGP/route status**: path anomalies, peering issues, traffic engineering, and route consistency.
 
-**Số liệu tại điểm sau upstream nghẽn có thể thấp hơn lưu lượng tấn công thực** vì một phần đã bị drop trước đó. Khi đó báo cáo chỉ của doanh nghiệp không đủ; cần số liệu của ISP/cloud/DDoS provider.
+**Metrics downstream of a congested upstream link may underreport actual attack volume** because part of the traffic was dropped earlier. In that situation, enterprise-only reports are insufficient; metrics from the ISP/cloud/DDoS provider are required.
 
-### 8.2. Ở firewall, WAF và IDS/IPS
+### 8.2. On firewalls, WAFs, and IDS/IPS
 
-- Firewall: allow/deny, conntrack usage, new connection rate, hardware drops.
-- WAF: HTTP request rate, rule matches, final action, 403/429, response latency; **không thấy toàn bộ UDP/ICMP flood**.
-- IDS/IPS/NDR: bất thường traffic ở nơi sensor quan sát được; nếu sensor đứng sau link nghẽn, có thể không thấy toàn bộ đợt traffic.
-- DNS: query/response rate, lỗi truy vấn, resolver saturation và khả năng phục vụ authoritative/recursive.
+- Firewall: allow/deny counts, conntrack usage, new connection rate, hardware drops.
+- WAF: HTTP request rate, rule matches, final action, 403/429 responses, response latency; **does not see UDP/ICMP floods**.
+- IDS/IPS/NDR: traffic anomalies where sensors have visibility; if a sensor sits behind a congested link, it may miss the full wave of traffic.
+- DNS: query/response rates, query errors, resolver saturation, and authoritative/recursive serving health.
 
-### 8.3. Ở hệ thống và trải nghiệm người dùng
+### 8.3. On hosts and user experience
 
-- OS network counters, application metrics, latency và error rate.
-- **Synthetic monitoring** từ nhiều mạng/vị trí được cấp quyền để kiểm tra dịch vụ thật.
-- Telemetry của client và tình trạng VPN/SSO nếu dịch vụ phụ thuộc.
+- OS network counters, application metrics, latency, and error rates.
+- **Synthetic monitoring** from multiple authorized networks/locations to test real service reachability.
+- Client telemetry and VPN/SSO health if the service depends on them.
 
-**Không chỉ nhìn “server CPU vẫn thấp” để kết luận không bị DDoS**: lưu lượng có thể bị rơi trước khi tới server.
+**Never look only at "server CPU is still low" to conclude there is no DDoS**: traffic may be dropping before reaching the server.
 
-## 9. Lệnh quan sát an toàn trên Linux và hệ giám sát
+## 9. Safe observation commands on Linux and monitoring systems
 
-Các lệnh sau dành cho **đo trạng thái và chẩn đoán có quyền trên tài sản của mình**. Chúng không tạo flood và không thay thế dashboard của ISP/upstream.
+The following commands are for **authorized state measurement and diagnostics on your own assets**. They do not generate flood traffic and do not replace ISP/upstream dashboards.
 
 ~~~bash
-# Xem lưu lượng và lỗi ở interface Linux (đổi eth0 theo môi trường)
+# Inspect traffic and errors on a Linux interface (adjust eth0 for your environment)
 ip -s link show dev eth0
 
-# Quan sát số kết nối, trạng thái socket tại host
+# Observe connection counts and socket states on the host
 ss -s
 
-# Xem các counter giao thức theo hệ điều hành
+# View OS protocol counters
 nstat -az
 
-# Xem bảng định tuyến và đường ra đến một địa chỉ được phép kiểm tra
+# View routing table and egress path to an authorized test destination
 ip route
 
-# Thu thập mẫu gói có giới hạn trên interface sở hữu,
-# chú ý quyền truy cập và dữ liệu nhạy cảm trong packet capture.
+# Collect a bounded packet sample on an owned interface,
+# paying attention to access rights and sensitive data in packet captures.
 sudo tcpdump -ni eth0 -c 100 'ip or ip6'
 ~~~
 
-Nếu máy có Prometheus Node Exporter, các truy vấn minh họa theo interface:
+If the host runs Prometheus Node Exporter, illustrative interface queries include:
 
 ~~~promql
-# Tốc độ inbound bit/s; thay device theo tên interface thực
+# Inbound bit/s rate; replace device with the actual interface name
 rate(node_network_receive_bytes_total{device="eth0"}[5m]) * 8
 
-# Tốc độ inbound packets/s
+# Inbound packets/s rate
 rate(node_network_receive_packets_total{device="eth0"}[5m])
 
-# Tốc độ tăng số packet bị drop ở interface
+# Rate of packets dropped at the interface
 rate(node_network_receive_drop_total{device="eth0"}[5m])
 ~~~
 
-Các metric trên **phụ thuộc exporter và tên thiết bị**; không mặc định mọi môi trường có metric hoặc quyền truy cập tương ứng. Một flow có thể được đếm ở nhiều hop, vì vậy không cộng tất cả interface rồi gọi là “lưu lượng độc nhất” của toàn hệ thống. Với cloud, có thể dùng các chỉ số traffic và DDoS mitigation của nhà cung cấp kèm flow logs khi được hỗ trợ.
+These metrics **depend on the exporter and device naming**; do not assume every environment exposes these exact metrics or permissions. A single flow can be counted across multiple hops, so do not sum all interfaces and call the total "unique system traffic." In cloud environments, use provider traffic and DDoS mitigation metrics along with flow logs where supported.
 
-**Lưu ý quyền riêng tư:** packet capture có thể chứa địa chỉ IP, nội dung không mã hóa hoặc metadata nhạy cảm. Chỉ thu ở phạm vi được phép, giới hạn số lượng/thời gian, bảo vệ file và thực hiện quy trình giữ/xóa chứng cứ.
+**Privacy note:** packet captures may contain IP addresses, unencrypted payloads, or sensitive metadata. Capture only within authorized scope, limit packet count/duration, protect captured files, and follow evidence retention/deletion procedures.
 
-## 10. Kiến trúc phòng thủ nhiều lớp trước volumetric DoS
+## 10. Multi-layered defense architecture against volumetric DoS
 
-Thứ tự phòng thủ nên bắt đầu ở **vị trí có thể hấp thụ/lọc traffic trước khi gây nghẽn**:
+The order of defense should start at a **location capable of absorbing/filtering traffic before it causes congestion**:
 
 ~~~mermaid
 flowchart LR
     I[Internet traffic] --> U[ISP / upstream mitigation]
-    U --> S[Scrubbing hoặc cloud DDoS protection]
+    U --> S[Scrubbing or cloud DDoS protection]
     S --> E[Anycast edge / CDN / load balancer]
     E --> F[Firewall / ACL / IPS]
     F --> A[Origin / API / DNS service]
@@ -281,120 +281,120 @@ flowchart LR
     U -. Traffic / mitigation telemetry .-> O
 ~~~
 
-| Lớp | Khả năng bảo vệ | Giới hạn / lưu ý |
+| Layer | Protective capability | Limitations / considerations |
 |---|---|---|
-| **ISP/upstream filtering** | Xử lý hoặc hạn chế lưu lượng trước đường vào doanh nghiệp | Cần quy trình phối hợp, chính sách và thỏa thuận dịch vụ |
-| **Scrubbing center / DDoS protection** | Phân tích, loại traffic không mong muốn rồi chuyển “clean traffic” về đích | Phụ thuộc năng lực xử lý, phương án chuyển hướng, latency và đường trả về |
-| **Anycast** | Phân tán traffic tới nhiều điểm hiện diện theo routing | Không bảo đảm mọi điểm có đủ năng lực; BGP/routing còn có bất đối xứng |
-| **CDN/cache** | Hấp thụ request và giảm tải origin cho nội dung có thể cache | Không xử lý mọi UDP/ICMP; API không cache và origin bypass vẫn có rủi ro |
-| **Network ACL/firewall** | Chặn traffic không được phép tới subnet/tài sản phía sau | Nếu đặt sau link nghẽn, không cứu được băng thông trước đó |
-| **WAF/rate limit** | Chặn request HTTP/API bất thường, abuse ở L7 | Không phải giải pháp chính cho volumetric UDP/ICMP flood hoặc nghẽn upstream |
-| **IDS/IPS/NDR** | Phát hiện mẫu bất thường và hỗ trợ phản ứng | Sensor có giới hạn throughput, visibility, false positive/negative |
-| **Hạ tầng ứng dụng** | Cache, quota, timeout, graceful degradation và scale | Không thay được bảo vệ đường mạng; scale có chi phí và giới hạn |
+| **ISP/upstream filtering** | Processes or restricts traffic ahead of the enterprise ingress | Requires coordination procedures, policies, and service agreements |
+| **Scrubbing center / DDoS protection** | Analyzes, drops unwanted traffic, and forwards "clean traffic" to the destination | Depends on capacity, diversion method, latency, and return path |
+| **Anycast** | Distributes traffic across multiple points of presence via routing | Does not guarantee every PoP has enough capacity; BGP/routing may be asymmetric |
+| **CDN/cache** | Absorbs requests and reduces origin load for cacheable content | Does not handle arbitrary UDP/ICMP; uncached APIs and origin bypass remain risks |
+| **Network ACL/firewall** | Blocks unauthorized traffic to downstream subnets/assets | Placed behind a congested link, it cannot save upstream bandwidth |
+| **WAF/rate limit** | Blocks abnormal HTTP/API requests and L7 abuse | Not the primary control for volumetric UDP/ICMP floods or upstream congestion |
+| **IDS/IPS/NDR** | Detects abnormal patterns and assists response | Sensors have throughput limits, visibility constraints, and false positives/negatives |
+| **Application infrastructure** | Caching, quotas, timeouts, graceful degradation, and scaling | Cannot substitute for network protection; scaling has cost and capacity limits |
 
-### 10.1. Defense in depth không có nghĩa mọi lớp đều làm cùng việc
+### 10.1. Defense in depth does not mean every layer does the same job
 
-WAF có thể thấy request HTTP đã qua TLS termination, trong khi firewall L3/L4 thấy IP/port/protocol. IDS/IPS quan sát vị trí được đặt. Các biện pháp segmentation, VPN và IAM giúp bảo vệ **origin và mặt phẳng quản trị** khỏi đường truy cập trái phép. Để xử lý volumetric DoS, phải ưu tiên **năng lực upstream** và sau đó sử dụng các lớp còn lại để giữ môi trường ổn định.
+A WAF may see HTTP requests after TLS termination, whereas an L3/L4 firewall sees IP/port/protocol. IDS/IPS observes its specific placement point. Segmentation, VPN, and IAM protect **origins and the management plane** from unauthorized access paths. To handle volumetric DoS, prioritize **upstream capacity** and then rely on the remaining layers to keep the environment stable.
 
-## 11. Scrubbing center và chuyển hướng lưu lượng
+## 11. Scrubbing centers and traffic diversion
 
-**Scrubbing** là quá trình đưa traffic qua một hạ tầng có năng lực lớn để phân loại, loại hoặc giảm traffic không mong muốn và gửi traffic còn lại tới dịch vụ đích.
+**Scrubbing** is the process of routing traffic through high-capacity infrastructure to classify, drop, or throttle unwanted traffic and forward the remaining traffic to the target service.
 
-Có hai mô hình điển hình:
+There are two typical models:
 
-- **Always-on:** traffic thường xuyên đi qua hệ thống bảo vệ; thuận lợi cho phát hiện/giảm thiểu liên tục, đổi lại là yêu cầu thiết kế tuyến, chi phí, latency và phụ thuộc nhà cung cấp.
-- **On-demand:** chỉ chuyển traffic khi được kích hoạt bởi ngưỡng/cảnh báo/quyết định vận hành; có thể giảm chi phí bình thường nhưng cần quản lý **thời gian kích hoạt, chuyển tuyến và trạng thái**.
+- **Always-on:** traffic continuously traverses the protection infrastructure; advantageous for continuous detection/mitigation, in exchange for routing design requirements, cost, latency, and provider dependency.
+- **On-demand:** traffic is diverted only when triggered by thresholds, alerts, or operational decisions; can lower normal-state costs, but requires managing **activation time, route convergence, and state**.
 
-### 11.1. Những vấn đề phải xác minh trước khi dùng
+### 11.1. Items to verify before relying on scrubbing
 
-1. **Đường chuyển hướng:** route/BGP, DNS hoặc cơ chế cloud-specific; phải biết traffic nào được chuyển và ai được quyền kích hoạt.
-2. **Đường “clean traffic”:** kết nối bảo vệ từ scrubbing về origin, có thể qua tunnel hoặc private link; cần kiểm tra MTU, route hai chiều, NAT và anti-spoofing.
-3. **Phạm vi IP/protocol:** nhà cung cấp bảo vệ toàn bộ prefix, từng IP/service, UDP/ICMP hay chỉ HTTP?
-4. **Nguồn và danh tính:** IP client thật có được giữ qua các proxy/tunnel không; rule rate limit có vô tình dùng IP của scrubbing provider?
-5. **Tác động ứng dụng:** health check, session affinity, TCP connection reset, TLS, API gateway hoặc VPN có thay đổi khi reroute?
-6. **Giới hạn và chi phí:** năng lực theo bps/pps, chính sách fair-use, cam kết thời gian kích hoạt, retention log và quyền truy cập telemetry.
-7. **Tình trạng khi lỗi:** scrubbing provider hoặc tunnel lỗi thì có phương án fallback nào được phê duyệt?
+1. **Diversion path:** route/BGP, DNS, or cloud-specific mechanisms; verify which traffic is diverted and who is authorized to trigger it.
+2. **"Clean traffic" path:** protected link from scrubbing back to origin, potentially over a tunnel or private link; verify MTU, bidirectional routing, NAT, and anti-spoofing.
+3. **IP/protocol scope:** does the provider protect the entire prefix, individual IPs/services, UDP/ICMP, or only HTTP?
+4. **Source and identity preservation:** is the real client IP preserved across proxies/tunnels; could rate-limit rules inadvertently key on the scrubbing provider's IP?
+5. **Application impact:** do health checks, session affinity, TCP connection resets, TLS, API gateways, or VPNs behave differently under rerouting?
+6. **Limits and cost:** bps/pps capacity, fair-use policies, activation SLA, log retention, and telemetry access rights.
+7. **Failure mode:** if the scrubbing provider or tunnel fails, is there an approved fallback plan?
 
-Không xem “có hợp đồng anti-DDoS” là bằng chứng đủ. Cần **diễn tập kích hoạt**, đo end-to-end, xác minh traffic hợp lệ và rollback.
+Never treat "we have an anti-DDoS contract" as sufficient proof. Conduct **activation drills**, measure end-to-end, and verify legitimate traffic and rollback.
 
-## 12. Các kỹ thuật điều phối mạng ở mức phòng vệ
+## 12. Defensive network traffic-engineering techniques
 
-### 12.1. Upstream ACL hoặc lọc theo đặc trưng traffic
+### 12.1. Upstream ACLs or traffic-characteristic filtering
 
-Khi nhận diện một loại traffic thực sự không thuộc dịch vụ được cung cấp, đội NOC/ISP có thể thiết kế **lọc giao thức, cổng, đích hoặc đặc trưng luồng** ở điểm đủ gần nguồn hoặc trước link nghẽn. Cần xác định chính xác scope, vì chặn một giao thức phổ biến có thể làm hỏng ứng dụng hợp lệ.
+When traffic clearly does not belong to any offered service, the NOC/ISP can design **filters by protocol, port, destination, or flow characteristics** close enough to the source or ahead of the congested link. Scope must be defined carefully, as blocking a common protocol can break legitimate applications.
 
-### 12.2. Rate limiting và traffic policing
+### 12.2. Rate limiting and traffic policing
 
-Giới hạn tốc độ có thể hữu ích khi lưu lượng không mong muốn tương đối rõ và **điểm policing còn đủ năng lực xử lý**. Tuy nhiên policing ngay sau link đã bão hòa vẫn không giải quyết congestion upstream; giới hạn quá thấp có thể ưu tiên nhầm kẻ tấn công hơn người dùng thật hoặc tạo false positive.
+Rate limiting can help when unwanted traffic is relatively distinct and the **policing point still has sufficient processing capacity**. However, policing immediately behind an already saturated link does not cure upstream congestion; thresholds set too low may favor attackers over real users or generate false positives.
 
-Không nên dùng một ngưỡng tĩnh cho mọi dịch vụ, vì lưu lượng DNS, VPN, API, streaming và tải cập nhật có profile rất khác.
+Do not apply one static threshold across all services, because DNS, VPN, API, streaming, and software-update traffic have very different profiles.
 
-### 12.3. BGP Flow Specification và các policy upstream
+### 12.3. BGP Flow Specification and upstream policies
 
-**BGP Flow Specification (FlowSpec)** có thể phân phối thông tin lọc traffic giữa các router/miền được phép theo RFC 8955 (IPv4) và các cơ chế liên quan. Đây là công cụ **vận hành của nhà mạng/đơn vị sở hữu mạng**, không phải một lệnh chặn tùy ý gửi ra Internet. Triển khai phải kiểm soát **nguồn chấp nhận policy, tính hợp lệ, phạm vi lan truyền, hành động và rollback**, vì policy sai có thể làm gián đoạn dịch vụ ở diện rộng.
+**BGP Flow Specification (FlowSpec)** can distribute traffic filtering rules across authorized routers/domains per RFC 8955 (IPv4) and related mechanisms. This is an **operational tool for network operators/owners**, not an arbitrary block command broadcast to the Internet. Deployment must control **policy acceptance sources, validation, propagation scope, actions, and rollback**, because an erroneous policy can cause widespread service disruption.
 
 ### 12.4. Remote Triggered Black Hole (RTBH)
 
-**Blackholing** chủ động làm rơi traffic tới một đích/prefix nhất định ở upstream hoặc tại điểm được cấu hình. Nó có thể bảo vệ **phần còn lại của hạ tầng** khi không thể tách traffic xấu khỏi tốt, nhưng **cũng chặn cả traffic hợp lệ tới đích bị blackhole**. Vì thế RTBH là biện pháp **giảm thiệt hại có đánh đổi lớn**, không phải cách khôi phục khả dụng cho dịch vụ đích.
+**Blackholing** intentionally drops traffic toward a specific destination/prefix upstream or at a configured point. It can protect the **rest of the infrastructure** when bad traffic cannot be separated from good traffic, but it **also drops legitimate traffic to the blackholed destination**. Thus RTBH is a **high-tradeoff damage-containment measure**, not a way to restore availability for the targeted service.
 
-Khi cân nhắc blackhole: xác định phạm vi IP, ảnh hưởng nghiệp vụ, người có quyền phê duyệt, điều kiện thu hồi, thời hạn và cách kiểm tra dịch vụ sau khi bỏ blackhole.
+When considering a blackhole: define the IP scope, business impact, approver, withdrawal criteria, time limit, and how service health will be verified after removing the blackhole.
 
-## 13. DNS, dịch vụ UDP và tính sẵn sàng của hạ tầng chung
+## 13. DNS, UDP services, and shared infrastructure availability
 
-### 13.1. DNS là cả phụ thuộc và mục tiêu
+### 13.1. DNS is both a dependency and a target
 
-Khi authoritative DNS hoặc recursive resolver bị quá tải, người dùng có thể không truy cập được hệ thống dù web origin vẫn chạy. DNS còn là một trong các giao thức có thể bị lạm dụng trong reflection/amplification nếu dịch vụ và mạng nguồn cấu hình thiếu an toàn.
+When authoritative DNS or recursive resolvers become overloaded, users may be unable to reach systems even while web origins remain healthy. DNS is also one of the protocols that can be abused in reflection/amplification if services and source networks are insecurely configured.
 
-Các biện pháp thích hợp có thể gồm:
+Appropriate measures may include:
 
-- **Authoritative DNS:** triển khai hạ tầng có khả năng phân tán/Anycast và bảo vệ upstream phù hợp; theo dõi response rate, error rate, độ trễ truy vấn, tính khả dụng từ nhiều khu vực.
-- **Recursive DNS:** giới hạn client được phép sử dụng; tránh open resolver không có nhu cầu, theo dõi bất thường.
-- **DNS Response Rate Limiting (RRL)** trên sản phẩm hỗ trợ và phù hợp với vai trò authoritative có thể giảm một số hành vi abuse; cần đánh giá false positive và traffic DNS hợp lệ.
-- **DNS security và thay đổi định tuyến:** quản lý bản ghi, TTL và quy trình chuyển DNS/CDN, nhưng **DNS failover không tự bảo đảm** traffic đã được lọc hoặc origin không còn public.
+- **Authoritative DNS:** deploy distributed/Anycast infrastructure with appropriate upstream protection; monitor response rate, error rate, query latency, and multi-region availability.
+- **Recursive DNS:** restrict authorized clients; avoid unintended open resolvers and monitor anomalies.
+- **DNS Response Rate Limiting (RRL)** on supporting products suited to authoritative roles can reduce certain abuse patterns; evaluate false positives and legitimate DNS traffic.
+- **DNS security and routing changes:** manage records, TTLs, and DNS/CDN migration procedures, keeping in mind that **DNS failover does not automatically ensure** traffic is filtered or the origin is no longer publicly exposed.
 
-### 13.2. Đừng làm hỏng giao thức điều khiển mạng khi lọc
+### 13.2. Do not break network control protocols while filtering
 
-Khi sự cố gắn với UDP/ICMP, đội vận hành có thể muốn chặn mọi UDP hoặc ICMP. Điều này có thể làm hỏng **DNS, VPN dùng UDP, ứng dụng thời gian thực, Path MTU Discovery và các chức năng IPv6**. Chính sách cần dựa vào dịch vụ, source/destination, interface, ICMP type/code và trạng thái, phối hợp với người phụ trách ứng dụng.
+During UDP/ICMP incidents, operators may be tempted to block all UDP or ICMP. That can break **DNS, UDP-based VPNs, real-time applications, Path MTU Discovery, and IPv6 functions**. Policies must be based on service, source/destination, interface, ICMP type/code, and state, coordinated with application owners.
 
-## 14. Cloud, CDN, VPN và phân đoạn mạng trong phòng chống DDoS
+## 14. Cloud, CDN, VPN, and network segmentation in DDoS defense
 
-### 14.1. Dịch vụ Internet-facing trên cloud
+### 14.1. Internet-facing services in the cloud
 
-Cloud có thể cung cấp edge phân tán, dịch vụ chống DDoS, load balancing và log. Nhưng **cần xác nhận đúng phạm vi bảo vệ**: public IP/hostname, protocol, region, network tier, loại resource và kịch bản traffic thực. Không suy rằng một tài nguyên “nằm trên cloud” đương nhiên có chống DDoS cho mọi đường đi.
+Cloud platforms can provide distributed edges, DDoS protection services, load balancing, and logs. However, **verify the exact protection scope**: public IP/hostname, protocol, region, network tier, resource type, and real traffic scenarios. Never assume a resource "in the cloud" automatically has DDoS protection across every path.
 
-Khi đưa website qua CDN/WAF:
+When placing a website behind a CDN/WAF:
 
-- Chặn **direct-to-origin traffic** bằng security group/ACL, private networking và xác thực edge-origin nếu khả thi.
-- Đảm bảo **mọi hostname và IPv4/IPv6 public** cần bảo vệ đều qua đúng điểm kiểm soát.
-- Đo **upstream traffic và origin traffic** riêng để phân biệt lượng được hấp thụ ở edge.
-- Xem lưu lượng không phải HTTP, như VPN, DNS, UDP service hoặc giao thức riêng, vì chúng có thể không đi qua CDN.
+- Block **direct-to-origin traffic** via security groups/ACLs, private networking, and edge-to-origin authentication where feasible.
+- Ensure **all public hostnames and IPv4/IPv6 addresses** requiring protection pass through the intended control point.
+- Measure **upstream traffic and origin traffic** separately to quantify how much is absorbed at the edge.
+- Account for non-HTTP traffic—such as VPN, DNS, UDP services, or proprietary protocols—since they may bypass the CDN.
 
-### 14.2. VPN và kết nối đối tác
+### 14.2. VPN and partner connections
 
-VPN gateway có thể chịu ảnh hưởng nếu public IP hoặc upstream link của gateway bị nghẽn. Đường truyền được mã hóa **không tự chống volumetric DoS**, và chỉ tăng số VPN client được cấp phép không giải quyết vấn đề upstream. Nên cân nhắc đường truy cập dự phòng, kiểm soát danh tính/MFA, giới hạn quyền tới subnet quản trị, khả năng chống DDoS của endpoint VPN và quy trình liên lạc ngoài băng.
+A VPN gateway can be impacted if its public IP or upstream link is congested. An encrypted tunnel **does not inherently protect against volumetric DoS**, and simply increasing licensed VPN client capacity will not fix an upstream link issue. Consider redundant access paths, identity/MFA controls, restricting access to management subnets, DDoS resilience of VPN endpoints, and out-of-band communication procedures.
 
-### 14.3. Phân đoạn, Wi-Fi và mạng nội bộ
+### 14.3. Segmentation, Wi-Fi, and internal networks
 
-Subnet segmentation, VLAN, ACL và microsegmentation giúp **giới hạn vùng ảnh hưởng** và ngăn lateral movement, nhưng **không giúp lấy lại băng thông Internet đã nghẽn**. Trong LAN, một nguồn traffic nội bộ lớn cũng có thể gây nghẽn uplink, Wi-Fi airtime hoặc switch; khi đó áp dụng NAC, QoS, phát hiện thiết bị nguồn và chính sách tại access/distribution layer.
+Subnet segmentation, VLANs, ACLs, and microsegmentation help **contain blast radius** and prevent lateral movement, but they **do not reclaim saturated Internet bandwidth**. Inside a LAN, a high-volume internal source can also congest uplinks, Wi-Fi airtime, or switches; apply NAC, QoS, source-device detection, and access/distribution-layer policies.
 
-Nếu dấu hiệu cho thấy nguồn nằm trong mạng nội bộ, cần điều tra endpoint/IoT, Wi-Fi guest và loop hoặc cấu hình broadcast sai trước khi mặc định đây là DDoS Internet.
+If evidence indicates the source lies inside the internal network, investigate endpoints/IoT, guest Wi-Fi, and switching loops or broadcast misconfigurations before assuming an Internet DDoS.
 
-## 15. Kiến trúc tham chiếu và ma trận trách nhiệm
+## 15. Reference architecture and responsibility matrix
 
-Giả sử doanh nghiệp có **website public, API, authoritative DNS và VPN quản trị**. Internet vào trung tâm dữ liệu giới hạn dung lượng, trong khi dịch vụ web có thể đặt sau CDN/WAF và VPN đi tới gateway riêng.
+Assume an enterprise operates a **public website, API, authoritative DNS, and administrative VPN**. Internet ingress to the data center has limited capacity, while web services can sit behind a CDN/WAF and VPN traffic goes to a dedicated gateway.
 
 ~~~mermaid
 flowchart TB
-    U[Người dùng Internet] --> I[ISP / Upstream]
-    T[Traffic bất thường] --> I
+    U[Internet users] --> I[ISP / Upstream]
+    T[Abnormal traffic] --> I
     I --> S[Upstream scrubbing / DDoS provider]
-    S --> C[Anycast CDN + WAF cho Web/API]
-    S --> G[Đường bảo vệ DNS/VPN phù hợp]
+    S --> C[Anycast CDN + WAF for Web/API]
+    S --> G[Appropriate DNS/VPN protection path]
     C --> F[Cloud / DC network policy]
     F --> W[Private Web/API origin]
     F --> D[(Private database)]
     G --> V[VPN gateway / Authoritative DNS]
-    V --> M[Management network với IAM / MFA]
+    V --> M[Management network with IAM / MFA]
     I -. Link metrics .-> N[NOC / SOC]
     S -. Mitigation event .-> N
     C -. WAF events .-> N
@@ -403,218 +403,218 @@ flowchart TB
     V -. Service metrics .-> N
 ~~~
 
-Sơ đồ là **minh họa kiến trúc**, không có nghĩa DNS và VPN sẽ dùng đúng cùng một hạ tầng lọc: mỗi dịch vụ cần được bảo vệ theo giao thức, địa chỉ và hợp đồng thực tế.
+This diagram is an **architectural illustration**, not an implication that DNS and VPN share the exact same filtering infrastructure: each service must be protected according to its protocol, addressing, and actual contracts.
 
-| Vùng / thành phần | Vai trò | Owner và dữ liệu cần có |
+| Zone / component | Role | Owner and required telemetry |
 |---|---|---|
-| **ISP/upstream** | Nhìn traffic trước đường vào và triển khai lọc/chuyển hướng theo thỏa thuận | NOC + ISP: bps/pps, peering, thời gian kích hoạt |
-| **Scrubbing / DDoS provider** | Hấp thụ/lọc, chuyển clean traffic | Network Security + provider: traffic trước/sau, mitigation action |
-| **CDN/WAF** | Phục vụ cache và giảm HTTP request abuse | AppSec/SRE: edge request, final WAF action, origin hit |
-| **Firewall/VPC/subnet** | Ngăn direct-origin access và kiểm soát network zones | Network/SecOps: route, ACL, flow log, NAT |
-| **Web/API/DNS/VPN** | Cung cấp chức năng hợp lệ, authn/authz và khả dụng | Service owner/SRE: error rate, latency, health, dependency |
-| **SOC/IR** | Tương quan tín hiệu, đưa ra quyết định sự cố, lưu bằng chứng | SOC/Incident commander: timeline, ticket, các quyết định |
+| **ISP/upstream** | Observes traffic ahead of ingress and applies filtering/diversion per agreement | NOC + ISP: bps/pps, peering, activation time |
+| **Scrubbing / DDoS provider** | Absorbs/filters traffic and forwards clean traffic | Network Security + provider: pre/post traffic, mitigation actions |
+| **CDN/WAF** | Serves cached content and mitigates HTTP request abuse | AppSec/SRE: edge requests, final WAF actions, origin hits |
+| **Firewall/VPC/subnet** | Prevents direct-origin access and enforces network zones | Network/SecOps: routes, ACLs, flow logs, NAT |
+| **Web/API/DNS/VPN** | Delivers legitimate functionality, authn/authz, and availability | Service owner/SRE: error rate, latency, health, dependencies |
+| **SOC/IR** | Correlates signals, drives incident decisions, preserves evidence | SOC/Incident commander: timeline, tickets, decisions |
 
-### 15.1. Mục tiêu thiết kế đo được
+### 15.1. Measurable design objectives
 
-Thay vì chỉ ghi “có chống DDoS”, nên mô tả:
+Instead of merely writing "has DDoS protection," specify:
 
-- Những **dịch vụ/public IP/hostname** nào nằm trong phạm vi bảo vệ.
-- Những loại traffic/protocol nào được bảo vệ và loại nào chưa được hỗ trợ.
-- Nút nghẽn dự kiến và **điểm đo** của doanh nghiệp lẫn nhà cung cấp.
-- Thời gian chuyển hướng/kích hoạt theo thỏa thuận (nếu có), tác động đến user SLI và đường rollback.
-- Người có quyền điều phối ISP, thay DNS/routing, thay policy WAF hoặc duyệt blackhole.
-- Ngưỡng cảnh báo và điều kiện kết thúc mitigation theo dữ liệu vận hành.
+- Which **services/public IPs/hostnames** are covered within protection scope.
+- Which **traffic types/protocols** are protected and which are unsupported.
+- Expected bottlenecks and **measurement points** for both enterprise and provider.
+- Contracted diversion/activation times (if any), impact on user SLIs, and rollback paths.
+- Who has authority to coordinate with the ISP, modify DNS/routing, alter WAF policies, or approve a blackhole.
+- Alert thresholds and criteria for ending mitigation based on operational data.
 
-## 16. Runbook ứng phó volumetric DDoS
+## 16. Volumetric DDoS response runbook
 
-### Giai đoạn 0 — Chuẩn bị trước sự cố
+### Phase 0 — Pre-incident preparation
 
-1. **Inventory:** public IP, ASN/prefix thuộc tổ chức, DNS, CDN, WAF, VPN, ISP, cloud resources, BGP/route, circuit và sơ đồ phụ thuộc.
-2. **Baseline và alert:** bps/pps/drop/error/SLI theo dịch vụ và link, kể cả giờ cao điểm hợp lệ.
-3. **Liên hệ khẩn:** SOC/NOC/SRE, ISP, DDoS provider, quản lý sự cố và người có quyền đổi tuyến/blackhole.
-4. **Chế độ bảo vệ:** xác nhận always-on hoặc on-demand, dịch vụ nào được bảo vệ, cách kích hoạt và lưu log.
-5. **Thử nghiệm an toàn:** diễn tập tabletop hoặc test được nhà cung cấp phê duyệt, không tự tạo lưu lượng gây nghẽn.
-6. **Phương án duy trì dịch vụ:** cache, status page, kênh liên lạc ngoài băng, ưu tiên tính năng trọng yếu và fallback đã kiểm thử.
+1. **Inventory:** public IPs, organization-owned ASNs/prefixes, DNS, CDN, WAF, VPN, ISPs, cloud resources, BGP/routes, circuits, and dependency maps.
+2. **Baselines and alerts:** bps/pps/drops/errors/SLIs per service and link, including legitimate peak hours.
+3. **Emergency contacts:** SOC/NOC/SRE, ISP, DDoS provider, incident management, and personnel authorized to change routing/blackhole.
+4. **Protection posture:** confirm always-on vs. on-demand, which services are covered, activation procedures, and log retention.
+5. **Safe testing:** tabletop exercises or provider-approved tests without self-generating congestion traffic.
+6. **Service continuity options:** caching, status page, out-of-band communication channels, critical-feature prioritization, and tested fallbacks.
 
-### Giai đoạn 1 — Phát hiện và xác nhận
+### Phase 1 — Detection and confirmation
 
-Xác minh **sự cố khả dụng** (người dùng timeout, DNS lỗi, VPN không kết nối), rồi kiểm tra dữ liệu **upstream + interface + service**. So giờ bắt đầu với thay đổi hệ thống, chiến dịch kinh doanh, sự kiện truyền thông hoặc lỗi ISP.
+Confirm an **availability incident** (user timeouts, DNS errors, VPN connection failures), then inspect **upstream + interface + service** data. Correlate start time with system changes, business campaigns, media events, or ISP faults.
 
-**Bằng chứng tối thiểu:** khoảng thời gian, IP/dịch vụ bị ảnh hưởng, inbound bps/pps ở các điểm đo, drop/latency, protocol distribution và tỷ lệ giao dịch hợp lệ thất bại. Nếu thiếu số liệu upstream, ghi rõ khoảng trống và yêu cầu provider hỗ trợ.
+**Minimum evidence:** timeframe, affected IPs/services, inbound bps/pps across measurement points, drops/latency, protocol distribution, and legitimate transaction failure rate. If upstream telemetry is missing, document the gap and request provider assistance.
 
-### Giai đoạn 2 — Phân loại và xác định nút nghẽn
+### Phase 2 — Triage and bottleneck identification
 
-| Câu hỏi | Nếu câu trả lời là “Có” | Hướng xử lý |
+| Question | If "Yes" | Response direction |
 |---|---|---|
-| Link/ISP bị bão hòa trước firewall? | bps/pps/drop cao và upstream xác nhận | Kích hoạt lọc/scrubbing **trước nút nghẽn** |
-| Link ổn nhưng bảng trạng thái firewall cạn? | conntrack/NAT/state metrics bất thường | Điều chỉnh bảo vệ state, giảm tải và phối hợp upstream |
-| Link ổn nhưng API quá tải? | HTTP request/CPU/database latency tăng | WAF/API rate limit, cache và tối ưu ứng dụng |
-| DNS không phản hồi? | authoritative/recursive DNS lỗi hoặc quá tải | Phối hợp DNS provider/Anycast, kiểm tra resolver và dependency |
-| Một subnet/Wi-Fi nội bộ nghẽn? | Uplink/airtime LAN bị dùng quá mức | Khoanh vùng nội bộ, NAC/QoS và xử lý nguồn |
+| Is the link/ISP saturated ahead of the firewall? | High bps/pps/drops confirmed upstream | Activate filtering/scrubbing **before the bottleneck** |
+| Is the link fine, but firewall state tables are exhausted? | Abnormal conntrack/NAT/state metrics | Adjust state protections, offload traffic, and coordinate upstream |
+| Is the link fine, but the API is overloaded? | HTTP request/CPU/database latency spikes | WAF/API rate limiting, caching, and application tuning |
+| Is DNS unresponsive? | Authoritative/recursive DNS failing or overloaded | Coordinate with DNS provider/Anycast, check resolvers and dependencies |
+| Is an internal subnet/Wi-Fi congested? | LAN uplink/airtime overused | Isolate internally, apply NAC/QoS, and address the source |
 
-**Lưu ý:** một sự cố có thể đồng thời thỏa nhiều hàng; khi đó ưu tiên hành động giảm điểm nghẽn tác động lớn nhất nhưng không bỏ qua các lớp còn lại.
+**Note:** a single incident may match multiple rows simultaneously; prioritize actions relieving the highest-impact bottleneck without neglecting other layers.
 
-### Giai đoạn 3 — Điều phối giảm thiểu
+### Phase 3 — Mitigation coordination
 
-1. Báo ISP/DDoS provider bằng **mốc thời gian, tài sản đích, chỉ số quan sát và mức tác động**, không chỉ thông báo “đang bị DDoS”.
-2. Kích hoạt hoặc điều chỉnh **scrubbing/edge filtering** theo runbook và thỏa thuận, đảm bảo traffic hợp lệ vẫn có đường đi.
-3. Nếu lọc theo protocol/đích, đánh giá **dịch vụ hợp lệ** bị ảnh hưởng (DNS, ICMP cần thiết, VPN UDP, API, health checks).
-4. Với dịch vụ web, dùng WAF/CDN/rate limit **nếu** traffic đã đến được edge HTTP; không coi đây là thay thế upstream filtering.
-5. Khi dùng kỹ thuật định tuyến hoặc blackhole, cần **phê duyệt đúng thẩm quyền**, scope tối thiểu và phương án hoàn tác.
-6. Duy trì đường quản trị và giám sát; cập nhật incident channel để các nhóm không đồng thời đưa ra thay đổi mâu thuẫn.
+1. Provide the ISP/DDoS provider with **timestamps, target assets, observed metrics, and impact level**, not just "we are under DDoS."
+2. Activate or tune **scrubbing/edge filtering** per runbook and contract, ensuring legitimate traffic retains a valid path.
+3. When filtering by protocol/destination, assess affected **legitimate services** (DNS, required ICMP, UDP VPN, APIs, health checks).
+4. For web services, use WAF/CDN/rate limiting **if** traffic reaches the HTTP edge; do not treat them as substitutes for upstream filtering.
+5. When applying routing changes or blackholing, require **proper authorization**, minimal scope, and a rollback plan.
+6. Preserve management paths and monitoring; keep the incident channel updated so teams do not push conflicting changes simultaneously.
 
-### Giai đoạn 4 — Đo kết quả và khôi phục
+### Phase 4 — Effectiveness verification and recovery
 
-So **traffic trước/sau mitigation**, hiệu quả lọc, packet drop, latency, error rate, DNS/VPN availability và trải nghiệm người dùng thực. Không tuyên bố xử lý xong chỉ vì bps ở interface doanh nghiệp giảm: có thể lưu lượng hợp lệ cũng đã bị chặn.
+Compare **pre/post-mitigation traffic**, filtering effectiveness, packet drops, latency, error rates, DNS/VPN availability, and real user experience. Do not declare the incident resolved simply because bps dropped on the enterprise interface: legitimate traffic might have been blocked too.
 
-Khi traffic ổn định theo cửa sổ quan sát phù hợp, lần lượt thu hồi policy khẩn, route thay đổi hoặc blackhole; tiếp tục giám sát **rebound**, bảo đảm route, DNS, ACL và log trở lại cấu hình mong muốn.
+Once traffic stabilizes over an appropriate observation window, progressively withdraw emergency policies, route changes, or blackholes; keep monitoring for **rebound**, ensuring routing, DNS, ACLs, and logging return to the desired baseline state.
 
-### Giai đoạn 5 — Hậu kiểm
+### Phase 5 — Post-incident review
 
-Lập timeline, nguồn bằng chứng, mức độ ảnh hưởng, quyết định đã đưa ra, các sai sót/false positive, chi phí và rủi ro còn lại. Cập nhật playbook, threat model, ngưỡng cảnh báo, capacity plan và diễn tập. Ghi **cấu hình khẩn cấp nào vẫn đang còn hiệu lực** để không tạo điểm yếu lâu dài.
+Document the timeline, evidence sources, impact scope, decisions made, mistakes/false positives, costs, and residual risks. Update playbooks, threat models, alert thresholds, capacity plans, and drills. Explicitly record **which emergency configurations remain active** so they do not become long-term weaknesses.
 
 ~~~mermaid
 flowchart TD
-    A[Cảnh báo về availability và traffic] --> B[Đối chiếu baseline và thay đổi gần đây]
-    B --> C{Nút nghẽn chính ở đâu?}
-    C -- Upstream / link --> D[ISP / scrubbing / filtering trước link]
-    C -- Firewall state --> E[State protections + kiểm soát nguồn hợp lệ]
-    C -- HTTP / API --> F[CDN / WAF / API quota]
-    C -- LAN --> G[NAC / QoS / xử lý nội bộ]
-    D --> H[Đo user SLI và traffic sau mitigation]
+    A[Availability and traffic alert] --> B[Compare baseline and recent changes]
+    B --> C{Where is the primary bottleneck?}
+    C -- Upstream / link --> D[ISP / scrubbing / pre-link filtering]
+    C -- Firewall state --> E[State protections + legitimate source controls]
+    C -- HTTP / API --> F[CDN / WAF / API quotas]
+    C -- LAN --> G[NAC / QoS / internal remediation]
+    D --> H[Measure user SLIs and post-mitigation traffic]
     E --> H
     F --> H
     G --> H
-    H --> I{Khả dụng phục hồi và không chặn nhầm?}
-    I -- Không --> C
-    I -- Có --> J[Thu hồi policy khẩn + hậu kiểm]
+    H --> I{Availability restored without collateral blocks?}
+    I -- No --> C
+    I -- Yes --> J[Withdraw emergency policies + postmortem]
 ~~~
 
-## 17. Hai tình huống phân tích điển hình
+## 17. Two classic analysis scenarios
 
-### Tình huống A — Website tại datacenter bị nghẽn trước firewall
+### Scenario A — Data center website congested ahead of the firewall
 
-**Hiện tượng:** website, DNS nội bộ và VPN cùng timeout; CPU application thấp; firewall log tăng nhưng interface của tổ chức chỉ đo một mức inbound bị giới hạn. ISP báo traffic tới public prefix tăng rất mạnh và có drop ở tuyến upstream.
+**Symptom:** website, internal DNS, and VPN all time out; application CPU is low; firewall logs rise, yet the enterprise interface only measures a capped inbound rate. The ISP reports a massive traffic spike toward the public prefix with drops on the upstream link.
 
-**Phân tích:** nhiều dịch vụ cùng bị ảnh hưởng và nút nghẽn nằm trước firewall. Đổi rule firewall tại datacenter có thể giảm tải server nhưng không giải phóng link. Điều phối với ISP/DDoS provider để lọc/chuyển hướng ở upstream; xác minh đường clean traffic về datacenter, đặc biệt route chiều về và MTU nếu dùng tunnel.
+**Analysis:** multiple services are impacted together and the bottleneck sits ahead of the firewall. Changing firewall rules at the data center may offload servers, but it will not free the link. Coordinate with the ISP/DDoS provider to filter/divert upstream; verify the clean-traffic return path to the data center, especially return routing and MTU if tunnels are used.
 
-**Tiêu chí phục hồi:** người dùng từ nhiều mạng khác nhau truy cập được; packet drop tại link giảm; DNS/VPN kiểm tra đạt; hệ thống không bị blackhole nhầm; service SLI phục hồi.
+**Recovery criteria:** users across different networks can reach the service; link packet drops subside; DNS/VPN checks pass; the system is not mistakenly blackholed; service SLIs recover.
 
-### Tình huống B — Đợt ra mắt sản phẩm bị nhầm với DDoS
+### Scenario B — Product launch mistaken for DDoS
 
-**Hiện tượng:** CDN và origin nhận nhiều traffic, request rate tăng theo sự kiện ra mắt, một số API chậm. Tuy nhiên link upstream còn dung lượng; tỷ lệ request được xác thực thành công cao và dữ liệu nghiệp vụ tăng tương ứng.
+**Symptom:** CDN and origin receive heavy traffic, request rates surge in line with a launch event, and some APIs slow down. However, upstream links still have headroom; authenticated request success rate is high, and business metrics grow proportionally.
 
-**Phân tích:** có khả năng là **flash crowd** kết hợp bottleneck của backend hơn là volumetric DDoS. Nên kiểm tra capacity origin, cache hit, connection pool và database; điều chỉnh cache/quota theo khách hàng, tránh chặn tất cả nguồn địa lý hoặc IP NAT đang có người dùng thật.
+**Analysis:** likely a **flash crowd** combined with a backend bottleneck rather than a volumetric DDoS. Inspect origin capacity, cache hit ratio, connection pools, and databases; adjust caching and customer quotas while avoiding broad blocks on geographic regions or NAT IPs serving real users.
 
-**Bài học:** ưu tiên **bằng chứng về nguồn, điểm nghẽn và tác động** thay vì một đường biểu đồ traffic đột biến.
+**Lesson:** prioritize **evidence of source, bottleneck, and impact** over a sudden spike on a traffic chart.
 
-### Tình huống C — WAF không báo bất thường nhưng DNS ngừng hoạt động
+### Scenario C — WAF reports no anomalies while DNS stops working
 
-**Hiện tượng:** API và website không truy cập được theo tên miền ở một số khu vực; WAF log ít request, origin và database khỏe. Authoritative DNS ghi nhận tăng mạnh lưu lượng truy vấn và lỗi.
+**Symptom:** API and website become unreachable by domain name in several regions; WAF logs show low request volumes, and the origin and database are healthy. Authoritative DNS records a sharp surge in query volume and errors.
 
-**Phân tích:** WAF HTTP không thấy mọi traffic DNS. Cần kiểm tra authoritative DNS, DNS provider/Anycast, hiệu quả rate limit đúng dịch vụ và upstream. Khi DNS được bảo vệ, xác minh cả IPv4/IPv6, nhiều khu vực và TTL/caching, tránh suy rằng WAF không ghi log nghĩa là không có sự cố.
+**Analysis:** an HTTP WAF does not see DNS traffic. Check authoritative DNS, DNS provider/Anycast, service-specific rate limiting, and upstream capacity. Once DNS is protected, verify both IPv4/IPv6, multiple regions, and TTL/caching rather than assuming silence in WAF logs means no incident exists.
 
-## 18. Kiểm thử và diễn tập mà không tạo tấn công thật
+## 18. Testing and drills without generating real attacks
 
-**Không tự gửi flood, không kiểm thử khuếch đại/phản xạ với dịch vụ công cộng, không “stress test” đường mạng của nhà cung cấp khi chưa có phê duyệt**. Kiểm chứng thiết kế phòng vệ có thể thực hiện bằng cách an toàn hơn:
+**Never self-generate floods, test amplification/reflection against public services, or "stress test" provider networks without explicit authorization.** Defensive designs can be validated far more safely:
 
-1. **Tabletop exercise:** giả lập số liệu bps/pps, cảnh báo và tình huống ISP yêu cầu quyết định blackhole.
-2. **Review cấu hình:** xác minh asset scope, route, hợp đồng scrubbing, ACL origin, nguồn log và contact list.
-3. **Failover ở môi trường test:** kiểm tra đường chuyển mạch đã được cấp phép, theo dõi DNS, tunnel, MTU, API latency và rollback.
-4. **Traffic replay giới hạn trong lab được cách ly:** chỉ dùng lưu lượng tổng hợp nhỏ/được phê duyệt để kiểm tra parser, dashboard, alert và rule; không cần tạo nghẽn thật.
-5. **Synthetic availability checks:** từ các vị trí do tổ chức kiểm soát, dùng tần suất an toàn để xác minh user path.
-6. **Kịch bản log pipeline lỗi:** kiểm tra NOC/SOC có nhận ra mất telemetry và có cách lấy số liệu từ ISP/provider khác.
+1. **Tabletop exercises:** simulate bps/pps telemetry, alerts, and scenarios where the ISP requests a blackhole decision.
+2. **Configuration reviews:** verify asset scope, routing, scrubbing contracts, origin ACLs, log sources, and contact lists.
+3. **Failover in test environments:** validate authorized failover paths, checking DNS, tunnels, MTU, API latency, and rollback.
+4. **Bounded traffic replay in an isolated lab:** use small, synthetic/approved traffic only to verify parsers, dashboards, alerts, and rules without creating real congestion.
+5. **Synthetic availability checks:** run from organization-controlled vantage points at safe frequencies to verify user paths.
+6. **Log-pipeline failure drills:** verify whether NOC/SOC detect telemetry loss and know how to obtain alternate metrics from the ISP/provider.
 
-### Ma trận xác minh phòng vệ
+### Defense verification matrix
 
-| Kiểm thử | Điều cần chứng minh | Bằng chứng |
+| Test | What must be proven | Evidence |
 |---|---|---|
-| T-01 | Đúng tài sản/public IP nằm trong phạm vi anti-DDoS | Provider scope, inventory, kiến trúc |
-| T-02 | Có thể liên lạc và kích hoạt mitigation đúng thẩm quyền | Contact list, ticket rehearsal, thời gian phản hồi |
-| T-03 | Dashboard có traffic trước/sau điểm lọc | Metrics của ISP/scrubbing và origin |
-| T-04 | Origin không bị truy cập trực tiếp ngoài đường hợp lệ | Route, firewall policy, reachability test có phép |
-| T-05 | Chặn một protocol nguy cơ không phá DNS/VPN/ICMP cần thiết | Danh sách ứng dụng phụ thuộc và bài thử allow/deny |
-| T-06 | Có kế hoạch rollback tuyến/policy khẩn | Biên bản diễn tập, cấu hình và owner |
-| T-07 | SOC phát hiện mất log/độ trễ ingest | Dashboard telemetry coverage, alert test |
-| T-08 | Sau mitigation, dịch vụ hợp lệ phục hồi | Synthetic availability, error rate, latency, DNS/VPN tests |
-| T-09 | Nhóm vận hành biết khi nào **không** nên blackhole | Kịch bản tác động nghiệp vụ và quyết định phê duyệt |
-| T-10 | Hậu kiểm tạo hành động cải tiến có thể theo dõi | Ticket cải tiến, owner, điều kiện hoàn thành |
+| T-01 | Correct assets/public IPs are within anti-DDoS scope | Provider scope, inventory, architecture |
+| T-02 | Mitigation contacts can be reached and activated by authorized staff | Contact list, ticket rehearsal, response time |
+| T-03 | Dashboards display pre- and post-filtering traffic | ISP/scrubbing and origin metrics |
+| T-04 | Origin cannot be reached directly bypassing intended paths | Routes, firewall policies, authorized reachability tests |
+| T-05 | Blocking a risky protocol does not break required DNS/VPN/ICMP | Dependent app list and allow/deny test results |
+| T-06 | Emergency route/policy rollback plan exists | Drill records, configs, and owners |
+| T-07 | SOC detects log loss or ingestion lag | Telemetry coverage dashboard, alert tests |
+| T-08 | After mitigation, legitimate services recover | Synthetic availability, error rates, latency, DNS/VPN tests |
+| T-09 | Operations team knows when **not** to blackhole | Business-impact scenarios and approval decisions |
+| T-10 | Post-incident review produces trackable improvement actions | Improvement tickets, owners, completion criteria |
 
-## 19. Những ngộ nhận thường gặp
+## 19. Common misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| “Có firewall mạnh thì không bị volumetric DoS.” | Nếu link upstream nghẽn trước firewall, cần lọc/hấp thụ **ở upstream**. |
-| “WAF là giải pháp cho mọi DDoS.” | WAF chủ yếu kiểm soát HTTP/L7; volumetric UDP/ICMP và nghẽn ISP cần năng lực mạng tương ứng. |
-| “Traffic tăng đột biến chắc chắn là tấn công.” | Có thể flash crowd, backup, batch job hoặc lỗi định tuyến; phải xem baseline và tác động. |
-| “Bps chưa đạt tốc độ cổng thì mạng không thể nghẽn.” | Thiết bị có thể hết năng lực pps, state, queue hoặc chịu QoS/policing. |
-| “Blackhole sẽ khôi phục dịch vụ.” | Blackhole làm rơi cả traffic hợp lệ tới đích; chỉ là quyết định đánh đổi để giới hạn thiệt hại. |
-| “Chặn mọi ICMP/UDP là an toàn hơn.” | Có thể phá DNS, VPN, PMTUD và IPv6; phải xét protocol/type theo nhu cầu. |
-| “Firewall log ít nghĩa là traffic tấn công ít.” | Upstream có thể drop trước điểm quan sát; phải lấy dữ liệu ISP/provider. |
-| “Tất cả IP nguồn trong sự cố reflection đều là attacker.” | Nhiều IP có thể thuộc reflector; cần hiểu mô hình source spoofing. |
-| “DNS trỏ về CDN thì origin chắc chắn được bảo vệ.” | IP/route/hostname origin có thể bị truy cập trực tiếp; cần network/origin policy. |
-| “DDoS được hấp thụ nghĩa là người dùng không còn lỗi.” | Cần đo tỷ lệ truy cập hợp lệ, false positive, latency và sự cố các phụ thuộc. |
-| “Có cloud là luôn được chống DDoS đầy đủ.” | Mức bảo vệ phụ thuộc resource, giao thức, gói dịch vụ và cấu hình đúng. |
-| “Rate limit tại server cứu được uplink Internet đã bão hòa.” | Giới hạn sau link không lấy lại dung lượng đã chiếm trước đó. |
+| "A strong firewall prevents volumetric DoS." | If the upstream link saturates before the firewall, filtering/absorption is needed **upstream**. |
+| "A WAF solves all DDoS." | WAFs mainly inspect HTTP/L7; volumetric UDP/ICMP and ISP congestion require corresponding network capacity. |
+| "A sudden traffic spike is definitely an attack." | It could be a flash crowd, backup, batch job, or routing issue; check baselines and impact. |
+| "If bps hasn't reached port speed, the network isn't congested." | Devices can exhaust pps, state, or queue limits, or hit QoS/policing caps. |
+| "Blackholing will restore the service." | Blackholing drops legitimate traffic to the target too; it is a damage-containment tradeoff. |
+| "Blocking all ICMP/UDP is safer." | Can break DNS, VPN, PMTUD, and IPv6; evaluate protocols/types by operational need. |
+| "Low firewall logs mean low attack traffic." | Upstream may drop traffic before the sensor; obtain ISP/provider telemetry. |
+| "Every source IP in a reflection incident is an attacker." | Many IPs belong to reflectors; understand source spoofing models. |
+| "If DNS points to a CDN, the origin is automatically protected." | Origin IPs/routes/hostnames can be reached directly; enforce network/origin policies. |
+| "DDoS absorbed means users have no errors." | Measure legitimate success rate, false positives, latency, and dependency health. |
+| "Being in the cloud guarantees full DDoS protection." | Protection level depends on resource type, protocols, service tier, and proper configuration. |
+| "Server-side rate limiting saves a saturated Internet uplink." | Limiting behind the link does not reclaim capacity already consumed upstream. |
 
-## 20. Checklist chuẩn bị và vận hành
+## 20. Readiness and operations checklist
 
-- [ ] Đã phân loại tài sản: website/API, DNS, VPN, public IP/prefix, ISP/circuit, cloud và các phụ thuộc.
-- [ ] Có sơ đồ traffic path và xác định **điểm nghẽn** trước/sau firewall, CDN, scrubbing.
-- [ ] Theo dõi **bps, pps, drop, state, errors và user-facing availability** theo dịch vụ.
-- [ ] Có baseline phù hợp với giờ cao điểm và sự kiện nghiệp vụ hợp lệ.
-- [ ] Có telemetry từ **ISP/upstream** chứ không chỉ từ máy chủ hoặc firewall nội bộ.
-- [ ] Có quy trình liên hệ và kích hoạt mitigation theo thỏa thuận nhà cung cấp.
-- [ ] Đã kiểm tra đúng phạm vi IP/protocol/region và năng lực DDoS provider.
-- [ ] Biết cơ chế lọc/chuyển hướng ở upstream, scrubbing, Anycast/CDN và điều kiện kích hoạt.
-- [ ] Có runbook BGP/policy do người đủ quyền thực hiện; blackhole chỉ dùng khi biết tác động.
-- [ ] Ngăn origin bypass bằng route, security group/ACL, xác thực kết nối và kiểm tra IPv4/IPv6.
-- [ ] Không làm hỏng DNS, VPN, ICMP/ICMPv6 cần thiết, health check và dịch vụ hỗ trợ.
-- [ ] Kết hợp WAF/rate limit cho HTTP abuse nhưng không coi chúng thay upstream mitigation.
-- [ ] Có giám sát DNS, IDS/IPS, firewall, VPN và cloud cùng dữ liệu trải nghiệm người dùng.
-- [ ] Có kế hoạch liên lạc ngoài băng, rollback và thời điểm thu hồi policy khẩn.
-- [ ] Có tiêu chí phục hồi dựa trên **lưu lượng hợp lệ thành công**, không chỉ traffic giảm.
-- [ ] Có đánh giá rủi ro còn lại, quyền phê duyệt và hành động hậu kiểm sau sự cố.
-- [ ] Diễn tập an toàn, không tạo traffic gây nghẽn thật hoặc sử dụng hệ thống người khác.
+- [ ] Assets classified: websites/APIs, DNS, VPN, public IPs/prefixes, ISPs/circuits, cloud, and dependencies.
+- [ ] Traffic path diagrammed with **bottlenecks** identified before/after firewalls, CDNs, and scrubbing.
+- [ ] **bps, pps, drops, state, errors, and user-facing availability** monitored per service.
+- [ ] Baselines established covering peak hours and legitimate business events.
+- [ ] Telemetry available from **ISP/upstream**, not solely internal servers or firewalls.
+- [ ] Provider contact and mitigation activation procedures aligned with contracts.
+- [ ] Correct IP/protocol/region scope and DDoS provider capacity verified.
+- [ ] Upstream filtering, scrubbing, Anycast/CDN mechanisms, and activation triggers documented.
+- [ ] BGP/policy runbooks maintained by authorized staff; blackholes used only with full impact awareness.
+- [ ] Origin bypass prevented via routing, security groups/ACLs, connection authentication, and IPv4/IPv6 checks.
+- [ ] Essential DNS, VPN, ICMP/ICMPv6, health checks, and support services preserved.
+- [ ] WAF/rate limiting combined for HTTP abuse without treating them as upstream mitigation replacements.
+- [ ] DNS, IDS/IPS, firewall, VPN, and cloud monitoring correlated with user experience metrics.
+- [ ] Out-of-band communication, rollback, and emergency policy withdrawal plans in place.
+- [ ] Recovery criteria based on **successful legitimate traffic**, not merely reduced traffic volume.
+- [ ] Residual risk assessment, approval authority, and post-incident actions defined.
+- [ ] Safe drills conducted without generating real congestion traffic or abusing third-party systems.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-check questions
 
-**1. Điều gì phân biệt volumetric DoS và application-layer DoS?**  
-Volumetric nhắm tới khả năng truyền/chuyển tiếp traffic (bps/pps) là nút nghẽn chính; application-layer có thể làm CPU, worker, database hoặc logic nghiệp vụ quá tải chỉ bằng lượng request không quá lớn.
+**1. What distinguishes volumetric DoS from application-layer DoS?**  
+Volumetric DoS targets traffic transmission/forwarding capacity (bps/pps) as the main bottleneck; application-layer DoS can overload CPUs, workers, databases, or business logic with relatively modest request rates.
 
-**2. Vì sao firewall đặt trong văn phòng không thể tự khôi phục một uplink Internet đã bị bão hòa?**  
-Vì traffic đã chiếm băng thông trên đoạn upstream trước khi tới firewall. Cần lọc/chuyển hướng hoặc hấp thụ traffic trước nút nghẽn.
+**2. Why can't an office firewall recover an already saturated Internet uplink on its own?**  
+Because unwanted traffic has already consumed bandwidth on the upstream segment before reaching the firewall. Traffic must be filtered, diverted, or absorbed ahead of the bottleneck.
 
-**3. bps và pps nói lên điều khác nhau như thế nào?**  
-bps đo tốc độ dữ liệu bit; pps đo số packet phải xử lý mỗi giây. Gói nhỏ với pps lớn có thể quá tải thiết bị dù bps chưa đạt trần danh nghĩa.
+**3. How do bps and pps convey different information?**  
+bps measures bit rate; pps measures how many packets must be processed per second. High pps of small packets can overload devices even before bps hits nominal limits.
 
-**4. Reflection và amplification liên quan gì đến spoofing?**  
-Khi địa chỉ nguồn giả mạo có thể rời mạng, dịch vụ trung gian có thể gửi phản hồi tới nạn nhân. Amplification có thể làm khối lượng phản hồi lớn hơn request. Phòng vệ gồm source-address validation, hạn chế dịch vụ có nguy cơ và lọc upstream.
+**4. How do reflection and amplification relate to spoofing?**  
+When packets with spoofed source addresses can leave a network, intermediate services send replies toward the victim. Amplification makes response volume larger than the request. Defenses include source-address validation, restricting abusable services, and upstream filtering.
 
-**5. Nếu WAF không ghi nhiều request nhưng người dùng không truy cập được dịch vụ, nên kiểm tra gì?**  
-Kiểm tra DNS, VPN, upstream link, packet drop, route, cloud/CDN, logging coverage và traffic không phải HTTP; WAF chỉ thấy những request đi qua và được nó ghi log.
+**5. If a WAF logs few requests while users cannot reach the service, what should you check?**  
+Check DNS, VPN, upstream links, packet drops, routing, cloud/CDN, logging coverage, and non-HTTP traffic; a WAF only sees requests that traverse and are logged by it.
 
-**6. RTBH nên được xem là giải pháp khôi phục dịch vụ hay giảm thiệt hại?**  
-Chủ yếu là **giảm thiệt hại**, vì blackhole làm mất cả traffic hợp lệ tới đích. Cần owner phê duyệt, giới hạn scope và kế hoạch hoàn tác.
+**6. Should RTBH be viewed as service recovery or damage containment?**  
+Primarily **damage containment**, because blackholing drops legitimate traffic to the target as well. It requires owner approval, minimal scope, and a withdrawal plan.
 
-**7. Một biểu đồ inbound traffic tăng mạnh đã đủ để kết luận DDoS chưa?**  
-Chưa. Cần xác minh thay đổi hợp lệ, baseline, phân bố traffic, điểm nghẽn, đường đi và tác động đến user SLI.
+**7. Is a sharp spike on an inbound traffic graph enough to conclude a DDoS attack?**  
+No. Verify legitimate changes, baselines, traffic distribution, bottlenecks, routing paths, and impact on user SLIs.
 
-**8. Vì sao không nên chặn toàn bộ ICMPv6 để chống volumetric traffic?**  
-ICMPv6 chứa thông điệp cần thiết cho IPv6 như Neighbor Discovery trên liên kết và Packet Too Big cho PMTU. Chặn quá mức có thể làm hỏng kết nối hợp lệ.
+**8. Why shouldn't all ICMPv6 be blocked to stop volumetric traffic?**  
+ICMPv6 carries messages essential to IPv6, such as on-link Neighbor Discovery and Packet Too Big for PMTU. Over-blocking breaks legitimate connectivity.
 
-**9. Biện pháp nào giúp tránh bị lợi dụng làm nguồn traffic giả địa chỉ trên mạng của mình?**  
-Source Address Validation/anti-spoofing tại biên mạng theo BCP 38/BCP 84 và quản lý chính sách định tuyến, prefix/nguồn được phép.
+**9. What measure helps prevent your own network from being abused as a source of spoofed-address traffic?**  
+Source Address Validation / anti-spoofing at the network edge per BCP 38/BCP 84, combined with proper routing and authorized prefix/source policies.
 
-## 22. Tài liệu tham khảo
+## 22. References
 
-- [RFC 4732 — Internet Denial-of-Service Considerations](https://www.rfc-editor.org/rfc/rfc4732): các đặc trưng và hướng suy nghĩ về khả năng phục vụ khi bị DoS.
-- [RFC 2827 / BCP 38 — Network Ingress Filtering](https://www.rfc-editor.org/rfc/rfc2827): phòng ngừa lưu lượng mang địa chỉ nguồn giả mạo.
-- [RFC 3704 / BCP 84 — Ingress Filtering for Multihomed Networks](https://www.rfc-editor.org/rfc/rfc3704): mở rộng source-address validation cho mạng có nhiều đường kết nối.
-- [RFC 5358 — Preventing Use of Recursive Nameservers in Reflector Attacks](https://www.rfc-editor.org/rfc/rfc5358): cấu hình giảm rủi ro open recursive DNS bị lạm dụng.
-- [RFC 8955 — Dissemination of Flow Specification Rules](https://www.rfc-editor.org/rfc/rfc8955): BGP FlowSpec cho IPv4 và điều kiện vận hành phù hợp.
-- [RFC 8201 — Path MTU Discovery for IPv6](https://www.rfc-editor.org/rfc/rfc8201): nhu cầu ICMPv6 Packet Too Big và PMTU.
-- [NIST SP 800-61 Rev. 3 — Incident Response Recommendations and Considerations](https://csrc.nist.gov/pubs/sp/800/61/r3/final): tổ chức hoạt động ứng phó sự cố và cải tiến liên tục.
-- [NIST Cybersecurity Framework 2.0](https://www.nist.gov/cyberframework): quản trị, bảo vệ, phát hiện, ứng phó và khôi phục rủi ro an ninh mạng.
+- [RFC 4732 — Internet Denial-of-Service Considerations](https://www.rfc-editor.org/rfc/rfc4732): characteristics and architectural considerations for maintaining service availability under DoS.
+- [RFC 2827 / BCP 38 — Network Ingress Filtering](https://www.rfc-editor.org/rfc/rfc2827): preventing traffic carrying spoofed source addresses.
+- [RFC 3704 / BCP 84 — Ingress Filtering for Multihomed Networks](https://www.rfc-editor.org/rfc/rfc3704): extending source-address validation for multihomed networks.
+- [RFC 5358 — Preventing Use of Recursive Nameservers in Reflector Attacks](https://www.rfc-editor.org/rfc/rfc5358): configurations reducing open recursive DNS abuse risk.
+- [RFC 8955 — Dissemination of Flow Specification Rules](https://www.rfc-editor.org/rfc/rfc8955): BGP FlowSpec for IPv4 and operational prerequisites.
+- [RFC 8201 — Path MTU Discovery for IPv6](https://www.rfc-editor.org/rfc/rfc8201): requirements for ICMPv6 Packet Too Big and PMTU.
+- [NIST SP 800-61 Rev. 3 — Incident Response Recommendations and Considerations](https://csrc.nist.gov/pubs/sp/800/61/r3/final): organizing incident response and continuous improvement.
+- [NIST Cybersecurity Framework 2.0](https://www.nist.gov/cyberframework): governing, protecting, detecting, responding to, and recovering from cybersecurity risks.
 
-**Ghi nhớ:** Volumetric DoS là bài toán **tính sẵn sàng của đường truyền và năng lực xử lý traffic**, không chỉ là một loại gói “xấu” có thể chặn ở firewall. Phòng vệ hiệu quả bắt đầu từ **xác định nút nghẽn**, đo **bps/pps và trải nghiệm người dùng**, phối hợp **ISP/upstream, scrubbing và cloud/edge**, kiểm soát những đường vòng vào origin và xác minh rằng **lưu lượng hợp lệ thực sự được phục hồi** sau mỗi quyết định giảm thiểu.
+**Key takeaway:** Volumetric DoS is a problem of **link availability and traffic-processing capacity**, not simply "bad" packets a firewall can drop. Effective defense starts by **identifying the bottleneck**, measuring **bps/pps and user experience**, coordinating **ISP/upstream, scrubbing, and cloud/edge**, closing bypass paths to the origin, and verifying that **legitimate traffic actually recovers** after every mitigation decision.

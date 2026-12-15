@@ -1,612 +1,612 @@
-# Mã độc trên thiết bị và việc mất tính độc lập giữa các yếu tố
+# Endpoint Malware and Loss of Independence Between Factors
 
-Xác thực đa yếu tố (MFA) được thiết kế để một bí mật bị lộ, chẳng hạn mật khẩu, không đủ cho kẻ tấn công đăng nhập. Tuy nhiên, nếu mã độc kiểm soát thiết bị nơi người dùng nhập mật khẩu, nhận mã OTP hoặc sử dụng bộ xác thực, **nhiều lớp bằng chứng có thể cùng bị ảnh hưởng bởi một điểm xâm nhập**. Một trường hợp khác còn khó nhận ra hơn: kẻ tấn công không cần phá cả hai yếu tố, mà chiếm **phiên đăng nhập đã được MFA xác thực**.
+Multi-factor authentication (MFA) is designed so that exposing one secret, such as a password, is not enough for an attacker to sign in. However, if malware controls the device where a user types passwords, receives OTPs, or operates an authenticator, **multiple layers of proof can be impacted by a single compromise point**. Another, even subtler case: the attacker does not need to break either factor at all, instead hijacking **the login session already authenticated by MFA**.
 
-Bài học thuộc chương **Mô hình đe dọa** của module xác thực đa yếu tố. Trọng tâm là nhận diện năng lực thực tế của mã độc trên thiết bị, đánh giá mức độc lập giữa các yếu tố và thiết kế phòng vệ nhiều lớp. Đây là kiến thức **an toàn thông tin tổng quát**, không gắn với bất kỳ ngôn ngữ lập trình, hệ điều hành hay sản phẩm thương mại nào.
+This lesson belongs to the **Threat Modeling** chapter of the multi-factor authentication module. It focuses on identifying realistic endpoint malware capabilities, assessing independence between factors, and designing defense in depth. This is **general information security** knowledge, independent of any programming language, operating system, or commercial product.
 
-> **Thông điệp chính:** Hai yếu tố thuộc hai nhóm khác nhau có thể vẫn là MFA về mặt phân loại, nhưng **không độc lập hoàn toàn trước một thiết bị hoặc một phiên bị chiếm quyền**. Phân loại yếu tố, mức bảo đảm xác thực và mức rủi ro sau khi thiết bị bị xâm nhập phải được đánh giá riêng.
+> **Key message:** Two factors from different categories may still qualify as MFA by taxonomy, yet **lack full independence against a compromised device or session**. Factor taxonomy, authentication assurance, and post-endpoint-compromise risk must be evaluated separately.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **mã độc trên endpoint** có thể làm suy yếu mật khẩu, TOTP, SMS, thông báo đẩy, khóa bảo mật và phiên sau đăng nhập theo những cách khác nhau.
-2. Phân biệt **lộ bí mật**, **sử dụng bộ xác thực trái phép**, **chuyển tiếp bằng chứng** và **chiếm phiên sau MFA**.
-3. Đánh giá **tính độc lập trước tấn công** của hai yếu tố khi chúng nằm cùng thiết bị, dùng chung kho đồng bộ hoặc cùng phụ thuộc một quy trình khôi phục.
-4. Lập mô hình đe dọa theo **tài sản – đường tấn công – ranh giới tin cậy – biện pháp kiểm soát – rủi ro còn lại**.
-5. Chọn biện pháp phòng vệ phù hợp: thiết bị được quản lý, bộ xác thực mật mã, xác minh người dùng, bảo vệ phiên và xác nhận giao dịch.
-6. Xây checklist phát hiện, ứng cứu và diễn tập bằng tài khoản mô phỏng **mà không phải triển khai mã độc thật**.
+1. Explain how **endpoint malware** can weaken passwords, TOTP, SMS, push notifications, security keys, and post-login sessions in distinct ways.
+2. Distinguish **secret disclosure**, **unauthorized authenticator use**, **proof relay**, and **post-MFA session hijacking**.
+3. Evaluate **attack independence** of two factors when they reside on the same device, share a sync vault, or depend on the same recovery workflow.
+4. Build a threat model structured around **assets – attack paths – trust boundaries – controls – residual risks**.
+5. Select fitting defenses: managed devices, cryptographic authenticators, user verification, session protection, and transaction confirmation.
+6. Build detection, response, and tabletop drill checklists using simulated accounts **without deploying real malware**.
 
-## 2. Những khái niệm cần tách bạch
+## 2. Concepts to Separate
 
-### 2.1. Yếu tố, thiết bị và phiên
+### 2.1. Factor, Device, and Session
 
-Trong MFA, ba nhóm yếu tố quen thuộc là:
+In MFA, the three familiar factor categories are:
 
-| Nhóm | Bằng chứng thường gặp | Ví dụ |
+| Category | Common Proof | Examples |
 | --- | --- | --- |
-| **Kiến thức** (*something you know*) | Bí mật mà người dùng biết | Mật khẩu, PIN được kiểm tra như bí mật ghi nhớ |
-| **Sở hữu/kiểm soát** (*something you have*) | Khả năng dùng authenticator đã đăng ký | Thiết bị TOTP, khóa bảo mật, bộ xác thực mật mã |
-| **Sinh trắc** (*something you are*) | Đặc điểm sinh trắc được kiểm tra | Vân tay, khuôn mặt theo cơ chế xác minh phù hợp |
+| **Knowledge** (*something you know*) | A secret the user knows | Password, PIN verified as a memorized secret |
+| **Possession / control** (*something you have*) | Ability to use an enrolled authenticator | TOTP device, security key, cryptographic authenticator |
+| **Biometric** (*something you are*) | Verified biometric characteristic | Fingerprint, face verified through a proper mechanism |
 
-**Thiết bị** là vật hoặc môi trường chứa bộ xác thực; **yếu tố** là loại bằng chứng; **phiên** là trạng thái cho phép tiếp tục truy cập sau xác thực. Một điện thoại có thể chứa cả trình quản lý mật khẩu và ứng dụng TOTP. Ngược lại, một khóa mật mã có thể dùng cùng máy tính mà private key vẫn không được xuất ra cho hệ điều hành.
+A **device** is the physical object or environment housing an authenticator; a **factor** is the category of evidence; a **session** is the state allowing continued access after authentication. One phone can hold both a password manager and a TOTP app. Conversely, a cryptographic key can be used alongside a computer without its private key ever being exportable to the operating system.
 
-**Không có quy tắc “hai yếu tố phải nằm trên hai thiết bị” áp dụng cho mọi MFA.** Câu hỏi quan trọng hơn là: nếu thiết bị A bị chiếm quyền, kẻ tấn công có thể đạt được những khả năng nào đối với từng bằng chứng và đối với phiên đang hoạt động?
+**There is no universal rule that "two factors must live on two separate devices" for all MFA.** The more critical question is: if device A is compromised, what capabilities can an attacker gain over each piece of proof and over active sessions?
 
-### 2.2. Độc lập về phân loại và độc lập trước xâm nhập
+### 2.2. Taxonomic Independence vs. Compromise Independence
 
-Giả sử tài khoản sử dụng mật khẩu và mã TOTP:
+Suppose an account uses a password and a TOTP code:
 
-- **Khác loại:** mật khẩu thuộc nhóm kiến thức; bộ tạo TOTP đã đăng ký thường biểu thị quyền kiểm soát authenticator. Hai nhóm khác nhau có thể đáp ứng cách phân loại MFA.
-- **Nguy cơ tương quan:** nếu mật khẩu và seed TOTP cùng có thể bị lấy từ một kho bí mật bị chiếm, một sự kiện xâm nhập có thể cung cấp cả hai.
-- **Bảo đảm toàn quy trình:** còn phụ thuộc vào đăng ký yếu tố, bảo vệ thiết bị, hạn chế thử mã, chống phishing, khôi phục và quản lý phiên.
+- **Different categories:** the password is a knowledge factor; an enrolled TOTP generator normally represents possession/control of an authenticator. Two distinct categories satisfy MFA taxonomy.
+- **Correlated risk:** if both the password and TOTP seed can be read from one compromised secrets vault, a single compromise event can expose both.
+- **End-to-end assurance:** also depends on factor enrollment, device protection, retry limits, phishing resistance, recovery, and session management.
 
-Vì vậy, không nên kết luận **“không phải MFA”** chỉ vì hai yếu tố ở cùng điện thoại; nhưng cũng không được kết luận **“đã có MFA nên mã độc trên điện thoại không còn đáng ngại”**.
+Therefore, do not conclude **"it is not MFA"** simply because two factors live on one phone; equally, never conclude **"we have MFA, so malware on the phone cannot matter."**
 
-### 2.3. Đầu cuối (*endpoint*) bị xâm nhập là gì?
+### 2.3. What Is a Compromised Endpoint?
 
-Trong bài này, **endpoint** có thể là máy tính cá nhân, điện thoại, máy tính bảng hoặc môi trường người dùng tương tác với dịch vụ. “Bị xâm nhập” là một tập trạng thái, không phải một công tắc bật/tắt: mã độc có thể chỉ đọc được một phần dữ liệu, quan sát giao diện, chiếm quyền trình duyệt hoặc có đặc quyền cao trên hệ điều hành. **Không được giả định mọi mã độc đều đọc được khóa phần cứng hay mọi cơ chế bảo vệ đều đã thất bại.**
+In this lesson, an **endpoint** can be a personal computer, phone, tablet, or environment where the user interacts with a service. "Compromised" is a spectrum of states, not an on/off switch: malware might only read partial data, observe UI screens, hijack browser context, or hold elevated OS privileges. **Never assume every piece of malware can extract hardware keys or that every defense has failed.**
 
-## 3. Mô hình tổng quát: một điểm xâm nhập, nhiều tài sản
+## 3. General Model: One Compromise Point, Multiple Assets
 
 ~~~text
-                           Người dùng
+                             User
                                |
-                         Thiết bị A
+                            Device A
               +----------------+----------------+
               |                |                |
-         Trình duyệt      Kho mật khẩu      Authenticator
+           Browser       Password Vault   Authenticator
               |                |           OTP/passkey/push
               |                |                |
-          Phiên truy cập    Mật khẩu       Seed/khóa hoặc
-          cookie/token                     quyền yêu cầu ký
+       Access session       Password       Seed/key or
+       cookie/token                        signing trigger
               +----------------+----------------+
                                |
-                        Thiết bị có mã độc?
+                        Device has malware?
                                |
           +--------------------+--------------------+
           |                    |                    |
-     Quan sát dữ liệu     Điều khiển thao tác    Chiếm phiên
-     nếu có quyền đọc     trong giao diện       đã xác thực
+     Observe data       Manipulate actions       Hijack already-
+     if readable         within interface     authenticated session
           |                    |                    |
           +--------------------+--------------------+
                                |
-                     Rủi ro truy cập trái phép
+                   Risk of unauthorized access
 ~~~
 
-Sơ đồ là **bản đồ tài sản và đường rủi ro**, không khẳng định tất cả nhánh đều khả thi trong cùng một thiết bị. Ví dụ, một khóa phần cứng không cho xuất private key có thể chống việc **sao chép khóa**, nhưng vẫn cần kiểm soát việc **yêu cầu ký** và **bảo vệ phiên đã đăng nhập**.
+This diagram is a **map of assets and risk paths**, not a claim that all branches are simultaneously feasible on one device. For instance, a hardware key prohibiting private-key export can defeat **key copying**, yet still requires controlling **signing requests** and protecting **authenticated sessions**.
 
-### 3.1. Tài sản cần bảo vệ
+### 3.1. Assets to Protect
 
-Trong threat model, liệt kê cả những tài sản không nằm trên màn hình MFA:
+In the threat model, list assets beyond what appears on the MFA prompt:
 
-1. **Thông tin xác thực:** mật khẩu, PIN, seed OTP, recovery codes.
-2. **Khóa mật mã:** private key, dữ liệu đồng bộ hoặc credential có thể xuất.
-3. **Kênh sử dụng authenticator:** quyền truy cập ứng dụng, thông báo push, giao diện xác nhận và hệ điều hành.
-4. **Phiên đăng nhập:** session cookie, access/refresh tokens và trạng thái “thiết bị đáng tin”.
-5. **Quy trình quản trị:** thêm/xóa yếu tố, thay số điện thoại, khôi phục tài khoản.
-6. **Tác vụ nhạy cảm:** chuyển tiền, thay địa chỉ nhận, cấp quyền quản trị, đổi mật khẩu.
+1. **Credentials:** passwords, PINs, OTP seeds, recovery codes.
+2. **Cryptographic keys:** private keys, synced data, or exportable credentials.
+3. **Authenticator usage channel:** app access, push notifications, confirmation UI, and OS.
+4. **Login sessions:** session cookies, access/refresh tokens, and "trusted device" state.
+5. **Administrative flows:** adding/removing factors, changing phone numbers, account recovery.
+6. **Sensitive actions:** money transfers, changing payout addresses, granting admin roles, changing passwords.
 
-Nếu chỉ bảo vệ seed OTP nhưng bỏ qua session token hoặc quyền đổi authenticator, đánh giá sẽ bỏ sót những đường đi vòng MFA.
+Protecting only the OTP seed while ignoring session tokens or factor-change permissions leaves MFA bypass paths overlooked.
 
-## 4. Phân cấp năng lực mã độc: tránh suy luận quá mức
+## 4. Tiering Malware Capabilities: Avoid Over-Inferring
 
-Mã độc có năng lực khác nhau tùy quyền truy cập, thời điểm hoạt động và cơ chế bảo vệ thiết bị.
+Malware capabilities vary by privilege level, active timing, and device protections.
 
-| Mức xâm nhập giả định | Khả năng cần đánh giá | Giới hạn cần kiểm chứng |
+| Assumed Compromise Level | Capabilities to Evaluate | Limits to Verify |
 | --- | --- | --- |
-| **Quan sát giao diện** | Nhìn nội dung màn hình, ô nhập, thông báo hiển thị | Không đồng nghĩa truy cập được seed hoặc private key |
-| **Chiếm bối cảnh trình duyệt** | Sửa giao diện, đọc dữ liệu mà ngữ cảnh đó được phép, tác động phiên | Không phải mặc nhiên đọc được mọi cookie `HttpOnly` hoặc vùng khóa phần cứng |
-| **Quyền truy cập dữ liệu ứng dụng** | Lấy tệp/cache/bí mật mà quyền đó cho phép, nếu không được bảo vệ tốt | Sandbox, mã hóa và kiểm soát của hệ điều hành có thể hạn chế |
-| **Điều khiển thiết bị/đặc quyền cao** | Tác động nhiều ứng dụng, quan sát/lạm dụng phiên, gọi dịch vụ hệ thống | Không mặc định xuất được khóa không cho xuất, phá mọi secure hardware hay vượt UV |
-| **Kiểm soát tài khoản đồng bộ hoặc recovery** | Thêm thiết bị, phục hồi dữ liệu/bộ xác thực theo cơ chế được cấp | Phụ thuộc bảo vệ đồng bộ, step-up và chính sách enrollment |
+| **UI observation** | Reads screen contents, input fields, displayed alerts | Does not equate to accessing seeds or private keys |
+| **Browser context hijack** | Alters UI, reads data allowed in that context, acts in session | Does not automatically read `HttpOnly` cookies or hardware key storage |
+| **App data access** | Reads files/caches/secrets accessible to that permission if unprotected | Sandboxing, encryption, and OS controls may restrict access |
+| **Device control / high privilege** | Affects multiple apps, observes/abuses sessions, calls system services | Does not automatically export non-exportable keys, break secure hardware, or bypass UV |
+| **Sync or recovery account control** | Adds devices, restores data/authenticators per supported mechanism | Depends on sync protections, step-up, and enrollment policy |
 
-Đây là **các mức năng lực để phân tích**, không phải cách phân loại chuẩn hóa mọi loại mã độc. Một tiện ích trình duyệt có thể nhìn thấy nội dung trang nhưng không đọc được dữ liệu của ứng dụng TOTP; một phần mềm độc hại ở thiết bị di động có thể lợi dụng quyền trợ năng/thông báo nhưng vẫn bị hạn chế bởi cơ chế bảo vệ khóa.
+These are **analytical capability tiers**, not a standardized malware taxonomy. A browser extension might see page content without reading a TOTP app's storage; mobile malware might abuse accessibility/notification permissions while still blocked by hardware key protection.
 
-**Cách viết kết luận tốt:** “Trong giả định kẻ tấn công có quyền X trên thiết bị Y, bí mật Z có thể bị đọc nếu không có lớp bảo vệ W.” Tránh câu khẳng định không điều kiện “mã độc luôn lấy được tất cả yếu tố”.
+**Good conclusion phrasing:** "Assuming an attacker holds capability X on device Y, secret Z could be read unless control W is present." Avoid blanket statements like "malware can always steal every factor."
 
-## 5. Bốn đường làm suy yếu MFA
+## 5. Four Paths That Weaken MFA
 
-| Đường rủi ro | Mã độc hoặc kẻ tấn công đạt được gì? | Điều bị ảnh hưởng |
+| Risk Path | What Malware or Attacker Gains | What Is Impacted |
 | --- | --- | --- |
-| **A – Lấy bí mật** | Mật khẩu, recovery code hoặc seed OTP nằm ở vùng có thể đọc | Có thể tái tạo bằng chứng ngoài thiết bị gốc |
-| **B – Dùng authenticator trái phép** | Yêu cầu tạo mã/chữ ký hoặc lợi dụng phiên ứng dụng đã được kích hoạt | Bằng chứng có thể hợp lệ dù người dùng không chủ ý |
-| **C – Chuyển tiếp/lừa xác nhận** | Người dùng nhập mã hoặc chấp thuận yêu cầu sai bối cảnh | Yếu tố có thật nhưng được dùng cho phiên khác |
-| **D – Chiếm phiên sau MFA** | Sử dụng quyền truy cập đã được thiết lập, không phải vượt lại hai yếu tố | Đường truy cập sau đăng nhập |
+| **A – Stealing secrets** | Passwords, recovery codes, or OTP seeds sit in readable locations | Proof can be regenerated outside the original device |
+| **B – Unauthorized authenticator use** | Requests codes/signatures or abuses an unlocked authenticator app | Proof may be valid even without user intent |
+| **C – Relay / tricked confirmation** | User enters a code or approves a prompt out of context | Genuine factor is consumed for a different session |
+| **D – Post-MFA session hijacking** | Uses already-established access without solving both factors again | Post-login access path |
 
-Một sự cố có thể liên quan nhiều đường, nhưng **đường D rất quan trọng**: nếu phiên đã được xác thực bị chiếm, việc bổ sung mã OTP vào bước đăng nhập **không tự ngăn** hành động trong phiên đó.
+An incident may involve multiple paths, yet **path D is critical**: if an authenticated session is hijacked, adding OTP checks at login **does not stop** actions inside that session.
 
-### 5.1. Đường A: sao chép bí mật
+### 5.1. Path A: Copying Secrets
 
-Một seed TOTP bị đọc từ bản sao lưu hoặc kho bí mật có thể cho phép thiết bị khác tạo mã hợp lệ. Tương tự, recovery code hoặc mật khẩu bị lộ có thể được sử dụng ngoài máy ban đầu. Rủi ro phụ thuộc cách lưu bí mật, quyền truy cập và cơ chế bảo vệ.
+A TOTP seed read from a backup or secrets vault allows another device to generate valid codes. Likewise, exposed recovery codes or passwords can be used outside the original machine. Risk depends on secret storage, access permissions, and protection mechanisms.
 
-**Lớp phòng vệ:** quản lý bí mật riêng biệt, hạn chế xuất seed, bảo vệ bản sao lưu, thu hồi/tái đăng ký khi nghi lộ và phân tách quyền khôi phục.
+**Defensive layers:** isolate secret storage, restrict seed export, protect backups, revoke/re-enroll upon suspected exposure, and separate recovery privileges.
 
-### 5.2. Đường B: sử dụng khóa mà không xuất khóa
+### 5.2. Path B: Using a Key Without Exporting It
 
-Một private key được giữ trong phần cứng và không cho xuất có thể chống được việc sao chép private key. Tuy nhiên, nếu mã độc có thể điều khiển một ứng dụng đã đăng nhập, thao tác giao diện hoặc kích hoạt một yêu cầu xác thực mà người dùng chấp thuận nhầm, **khả năng sử dụng khóa** vẫn cần được đánh giá.
+A non-exportable hardware private key prevents copying the key itself. However, if malware can drive a logged-in app, manipulate the UI, or trigger an auth request the user mistakenly approves, **key invocation** still requires evaluation.
 
-**Lớp phòng vệ:** yêu cầu xác minh người dùng đúng thời điểm, buộc thao tác nhạy cảm phải có phê duyệt có ngữ cảnh, bảo vệ đường gọi authenticator và quản lý quyền trên thiết bị.
+**Defensive layers:** enforce timely user verification, require context-rich approval for sensitive actions, protect authenticator invocation paths, and govern device permissions.
 
-### 5.3. Đường C: nhận nhầm yêu cầu
+### 5.3. Path C: Misinterpreting Requests
 
-Mã độc hoặc giao diện giả mạo có thể hiển thị một bối cảnh mà người dùng tưởng là yêu cầu hợp lệ. Với mã OTP nhập tay, việc mã có thời hạn không tự bảo vệ khỏi chuyển tiếp ngay. Với push, việc bấm Approve không có nghĩa người dùng đã xác nhận **đúng giao dịch**.
+Malware or a spoofed UI can display a context that tricks the user into believing a request is legitimate. For typed OTPs, short expiration does not prevent immediate relay. For push prompts, tapping Approve does not prove the user confirmed **the right transaction**.
 
-**Lớp phòng vệ:** ưu tiên xác thực mật mã ràng buộc dịch vụ; dùng số đối chiếu (*number matching*) và hiển thị ngữ cảnh trong các hệ thống push phù hợp, kèm giới hạn yêu cầu và xác nhận giao dịch độc lập khi rủi ro cao.
+**Defensive layers:** prefer service-bound cryptographic authentication; use *number matching* and clear context in applicable push systems, alongside request limits and independent transaction confirmation for high-risk actions.
 
-### 5.4. Đường D: tận dụng phiên đã xác thực
+### 5.4. Path D: Leveraging Authenticated Sessions
 
-Sau MFA, dịch vụ cấp phiên để người dùng không phải xác thực lại ở mỗi thao tác. Nếu mã độc có khả năng sử dụng phiên đang hoạt động hoặc lấy token theo điều kiện hệ thống cho phép, nó có thể thực hiện tác vụ **mà không phải giải lại MFA**.
+After MFA, services issue a session so users need not reauthenticate on every click. If malware can act inside an active session or steal tokens where system conditions allow, it can execute actions **without passing MFA again**.
 
-**Lớp phòng vệ:** bảo vệ phiên, thời hạn phù hợp, thu hồi token, kiểm soát thiết bị, xác thực lại cho tác vụ rủi ro cao và giám sát hoạt động bất thường. Đây là một vấn đề **quản lý phiên và thiết bị**, không chỉ là chất lượng thuật toán OTP.
+**Defensive layers:** session protection, appropriate lifetimes, token revocation, device controls, reauthentication for high-risk actions, and anomaly monitoring. This is a **session and device management** problem, not merely OTP algorithm quality.
 
-## 6. Mật khẩu và ứng dụng TOTP trên cùng thiết bị
+## 6. Passwords and TOTP App on the Same Device
 
-Một tình huống phổ biến là người dùng đăng nhập trên điện thoại có sẵn trình quản lý mật khẩu và ứng dụng TOTP. Hai bằng chứng có thể thuộc **hai nhóm yếu tố**, nhưng người đánh giá cần xem mức tách biệt thực tế.
+A common setup is logging in on a phone that holds both a password manager and a TOTP app. While these can belong to **two factor categories**, evaluators must check actual separation.
 
 ~~~text
-              Thiết bị người dùng
-                 /          \
-                v            v
-        Password manager   TOTP authenticator
-            password             seed
+                  User device
+                  /          \
+                 v            v
+       Password manager    TOTP authenticator
+           password               seed
                 \               /
                  \             /
-                  Có chung kho đồng bộ?
-                  Có chung phiên unlock?
-                  Mã độc có quyền đọc cả hai?
-                            |
-                            v
-                 Nguy cơ cùng bị chiếm
+                Shared sync vault?
+                Shared unlock session?
+                Malware can read both?
+                          |
+                          v
+             Risk of joint compromise
 ~~~
 
-### 6.1. Trường hợp rủi ro cao
+### 6.1. High-Risk Cases
 
-- Mật khẩu và seed TOTP được lưu cùng một nơi mà kẻ tấn công có thể giải mã sau **một lần chiếm quyền**.
-- Ảnh QR thiết lập OTP được đồng bộ vào kho ảnh ít được bảo vệ.
-- Recovery codes nằm chung tệp với mật khẩu.
-- Mã độc có quyền quan sát cả quá trình tự điền mật khẩu và nhập OTP trong phiên thật.
+- Password and TOTP seed are stored together where an attacker can decrypt both after **one compromise**.
+- Setup OTP QR screenshots sync into a weakly protected photo library.
+- Recovery codes sit in the same file as passwords.
+- Malware can observe both password autofill and OTP entry during live login.
 
-### 6.2. Trường hợp có ranh giới bảo vệ tốt hơn
+### 6.2. Cases with Stronger Protection Boundaries
 
-- Ứng dụng/khóa được cô lập bởi quyền hệ điều hành và lưu trữ có bảo vệ.
-- Bí mật hoặc khóa không cho xuất; thao tác nhạy cảm yêu cầu xác minh người dùng lại.
-- Kho mật khẩu và authenticator có cơ chế bảo vệ độc lập phù hợp.
-- Khóa mật mã ràng buộc với đúng dịch vụ và thử thách mới, thay vì mã OTP có thể chuyển tiếp.
+- Apps/keys are isolated by OS permissions and protected storage.
+- Secrets or keys are non-exportable; sensitive actions require fresh user verification.
+- Password vault and authenticator maintain independent protection mechanisms.
+- Cryptographic keys bind to the real service and fresh challenges rather than relayable OTP codes.
 
-**Không mặc định:** mọi ứng dụng TOTP cho phép đọc seed, hoặc mọi trình quản lý mật khẩu chứa TOTP đều không thể dùng an toàn. Kết luận phải dựa vào **khả năng đọc bí mật, cơ chế tách biệt và threat model**.
+**Do not assume by default:** that every TOTP app exposes seeds, or that no password manager containing TOTP can be used safely. Conclusions must rest on **secret readability, isolation mechanisms, and the threat model**.
 
-## 7. SMS OTP và thiết bị bị kiểm soát
+## 7. SMS OTP and a Controlled Device
 
-Nếu cùng điện thoại vừa mở ứng dụng đăng nhập vừa nhận SMS, mã độc có thể làm rủi ro tăng lên thông qua các quyền mà nó thực sự có, như quan sát thông báo, điều khiển giao diện hoặc truy cập dữ liệu tin nhắn trong những môi trường cho phép.
+If the same phone opens the login app and receives SMS, malware can raise risk through whatever permissions it genuinely holds, such as reading notifications, manipulating UI, or accessing SMS storage where platforms permit.
 
-Song song, SMS còn có những rủi ro **không cần mã độc trên thiết bị**, như chiếm số qua SIM swap hoặc chuyển tiếp mã qua phishing.
+In parallel, SMS carries risks **requiring no endpoint malware at all**, such as number hijacking via SIM swap or code relay via phishing.
 
-| Mối đe dọa | Có cần chiếm thiết bị không? | Cách phòng vệ chính |
+| Threat | Requires Device Compromise? | Primary Defenses |
 | --- | --- | --- |
-| Lộ mã qua thông báo/giao diện | Có thể cần quyền quan sát thiết bị | Giới hạn hiển thị nhạy cảm và bảo vệ endpoint |
-| SIM swap/chiếm quyền số | Không nhất thiết | Kiểm soát thay số, cảnh báo và hỗ trợ từ nhà mạng |
-| Nhập mã vào trang giả | Không | Xác thực ràng buộc dịch vụ và đào tạo nhận biết |
-| Chiếm phiên sau đăng nhập | Không nhất thiết phải đọc SMS | Quản lý phiên, thu hồi, step-up |
+| Code exposed via notifications/UI | May need device-observation permissions | Limit sensitive lock-screen previews and protect endpoints |
+| SIM swap / number hijacking | Not necessarily | Port/SIM-change controls, alerts, and carrier protections |
+| Code entered on fake page | No | Service-bound authentication and phishing awareness |
+| Post-login session hijacking | Does not require reading SMS | Session management, revocation, step-up |
 
-**Kết luận:** mật khẩu + SMS có thể cung cấp thêm một nhóm yếu tố trong một số triển khai, nhưng **không phải cơ chế kháng phishing mạnh**, và tính độc lập chịu ảnh hưởng từ thiết bị, nhà mạng và quy trình phục hồi.
+**Conclusion:** password + SMS can provide a second factor category in some setups, yet is **not strong phishing-resistant authentication**, and its independence is shaped by the device, carrier, and recovery workflow.
 
-## 8. Thông báo đẩy và nguy cơ chấp thuận nhầm
+## 8. Push Notifications and Accidental Approval Risk
 
-Thông báo đẩy từ ứng dụng xác thực đã đăng ký có thể tạo bằng chứng rằng thiết bị/người dùng đã phê duyệt yêu cầu. Tuy nhiên, thiết kế và mức bảo đảm của “push MFA” không đồng nhất giữa các sản phẩm.
+Push prompts from an enrolled authenticator app can prove a registered device/user approved a request. However, "push MFA" design and assurance vary widely across products.
 
-Các tình huống cần mô hình hóa:
+Scenarios to model:
 
-1. **Push fatigue:** người dùng nhận nhiều yêu cầu và bấm đồng ý để ngừng bị làm phiền.
-2. **Giao diện bị can thiệp:** mã độc hiển thị sai bối cảnh hoặc che thông tin thật của yêu cầu.
-3. **Phiên authenticator đã kích hoạt:** thiết bị/app có thể xử lý yêu cầu mà không đòi xác minh người dùng bổ sung theo thiết kế.
-4. **Đăng ký lại thiết bị:** kẻ tấn công đi qua recovery để nhận push trên thiết bị mới.
+1. **Push fatigue:** the user receives repeated unsolicited prompts and taps approve to make them stop.
+2. **UI interference:** malware falsifies context or hides real request details.
+3. **Unlocked authenticator session:** the device/app processes approvals without extra user verification by design.
+4. **Device re-enrollment:** an attacker uses recovery to receive pushes on a new device.
 
-Các biện pháp như **number matching**, hiển thị vị trí/thông tin đăng nhập và giới hạn tốc độ gửi giúp giảm phê duyệt nhầm; nhưng **không tự bảo đảm** người dùng nhìn thấy đúng giao dịch trên một thiết bị đã bị kiểm soát. Với giao dịch giá trị cao, cần cơ chế xác nhận có ngữ cảnh phù hợp và bên xác minh phải kiểm tra được sự ràng buộc đó.
+Controls like **number matching**, displaying location/login context, and rate limiting cut down accidental approvals; yet they **cannot guarantee** the user sees the true transaction on an already-controlled device. High-value transactions require appropriate contextual confirmation verified by the server.
 
-## 9. Passkey, khóa bảo mật và giới hạn của mã độc
+## 9. Passkeys, Security Keys, and Malware Limits
 
-Đối với WebAuthn/FIDO2, authenticator tạo bằng chứng mật mã gắn với **challenge** và **relying party (RP)**. Bên xác minh kiểm tra chữ ký, challenge, RP ID/origin cùng các thuộc tính như **user presence (UP)** và **user verification (UV)** theo chính sách.
+With WebAuthn/FIDO2, the authenticator generates cryptographic proof bound to a **challenge** and **relying party (RP)**. The verifier validates signature, challenge, RP ID/origin, and flags like **user presence (UP)** and **user verification (UV)** per policy.
 
-### 9.1. Điều được bảo vệ tốt hơn OTP nhập tay
+### 9.1. What Is Better Protected Than Typed OTPs
 
-- Private key không cần gửi tới verifier.
-- Assertion có ràng buộc mật mã với dịch vụ/challenge, giúp chống nhiều dạng phishing chuyển tiếp mã.
-- Một khóa phần cứng không cho xuất có thể làm việc **sao chép khóa** khó hơn.
-- **UV** có thể yêu cầu xác minh người dùng cục bộ trước khi authenticator sử dụng khóa.
+- Private keys are never sent to the verifier.
+- Assertions cryptographically bind to the service/challenge, resisting many code-relay phishing attacks.
+- Non-exportable hardware keys make **key cloning** much harder.
+- **UV** can require local user verification before the authenticator uses the key.
 
-### 9.2. Những rủi ro vẫn còn
+### 9.2. Remaining Risks
 
-- Mã độc trên thiết bị có thể **lợi dụng phiên đăng nhập** sau khi xác thực hoàn tất.
-- Giao diện bị can thiệp có thể làm người dùng hiểu sai tác vụ hoặc chấp thuận một yêu cầu không mong muốn.
-- Nếu chính sách cho phép **fallback yếu** hoặc khôi phục tài khoản không đủ mạnh, kẻ tấn công có thể không cần vượt qua passkey ban đầu.
-- Với credential có đồng bộ, việc bảo vệ **tài khoản đồng bộ, thiết bị được thêm và quy trình recovery** trở thành một phần của threat model.
-- Một số loại thiết bị có thể cho phần mềm yêu cầu **sử dụng** khóa dưới các điều kiện nhất định; điều này khác với việc **xuất** khóa.
+- Endpoint malware can **abuse the authenticated session** after login completes.
+- UI tampering can mislead the user about the operation or trick approval of an unintended request.
+- If policy permits **weak fallbacks** or insufficient account recovery, attackers may bypass the passkey altogether.
+- For synced credentials, securing **sync accounts, added devices, and recovery flows** becomes part of the threat model.
+- Some devices may allow software to trigger key **usage** under certain conditions; this differs from key **export**.
 
-**Điều không được kết luận:** “Mã độc chắc chắn trích xuất được private key FIDO”, hoặc ngược lại, “Có khóa FIDO thì mã độc trên endpoint không còn gây hại”. Hai câu đều bỏ qua năng lực thực tế của kẻ tấn công và ranh giới bảo vệ.
+**Never conclude:** "Malware can always extract FIDO private keys," or conversely, "With a FIDO key, endpoint malware can do no harm." Both ignore real attacker capabilities and protection boundaries.
 
-### 9.3. UP không đồng nghĩa UV
+### 9.3. UP Is Not UV
 
-| Tín hiệu | Ý nghĩa | Hạn chế |
+| Signal | Meaning | Limitation |
 | --- | --- | --- |
-| **UP** | Có thao tác/hiện diện theo cơ chế authenticator | Không chứng minh PIN/sinh trắc đã được kiểm tra |
-| **UV** | Authenticator đã xác minh người dùng cục bộ theo cơ chế hỗ trợ | Không chứng minh endpoint sạch mã độc hoặc phiên sau đó an toàn |
+| **UP** | Physical tap/presence per authenticator mechanism | Does not prove a PIN or biometric was checked |
+| **UV** | Authenticator verified the user locally via supported mechanism | Does not prove a malware-free endpoint or safe post-login session |
 
-Một khóa có UP nhưng không UV có thể là **một yếu tố sở hữu** được bảo vệ tốt. Khi chính sách yêu cầu bộ xác thực đa yếu tố, verifier cần yêu cầu/kiểm tra thuộc tính phù hợp thay vì chỉ thấy chữ ký hợp lệ.
+A key with UP but no UV can act as a well-protected **possession factor**. When policy demands a multi-factor authenticator, the verifier must require and check the appropriate flags rather than accepting any valid signature.
 
-## 10. Khi kẻ tấn công không cần phá MFA: chiếm phiên
+## 10. When Attackers Skip Breaking MFA: Session Hijacking
 
-Đây là nhánh quan trọng riêng biệt trong mọi mô hình đe dọa MFA.
+This is a distinct branch in every MFA threat model.
 
 ~~~text
-Người dùng thật
+Legitimate user
      |
-  Password + MFA thành công
-     |
-     v
-Dịch vụ cấp session cookie / token
+  Password + MFA succeed
      |
      v
-Trình duyệt và ứng dụng tiếp tục làm việc
+Service issues session cookie / token
+     |
+     v
+Browser and app continue operating
      |
      +-------------------------------+
      |                               |
      v                               v
-Người dùng hợp lệ                Mã độc sử dụng/
-                                chiếm quyền phiên
+Legitimate user             Malware uses /
+                           hijacks session
                                      |
                                      v
-                           Yêu cầu có thể được coi
-                           là đã xác thực trước đó
+                        Requests may be treated
+                        as previously verified
 ~~~
 
-**Chiếm phiên không chứng minh hai yếu tố đã bị phá.** Nó tận dụng quyền truy cập được cấp **sau khi** cả hai yếu tố đã được xác minh. Vì thế việc đánh giá chỉ hỏi “có bắt buộc nhập OTP không?” sẽ bỏ sót nguy cơ này.
+**Session hijacking does not prove both factors were broken.** It exploits access granted **after** both factors passed. Evaluating only "does it ask for an OTP?" completely misses this risk.
 
-### 10.1. Những lớp bảo vệ phiên cần đánh giá
+### 10.1. Session Protections to Evaluate
 
-- Cookie/token được bảo vệ theo cơ chế phù hợp với nền tảng, bao gồm những thuộc tính như `Secure`, `HttpOnly` và `SameSite` trong ứng dụng web khi thích hợp.
-- Không lưu token dài hạn ở vị trí không cần thiết hoặc dễ truy cập; giới hạn phạm vi và thời gian hiệu lực.
-- Có khả năng **thu hồi phiên**, chấm dứt mọi thiết bị hoặc khóa tài khoản khi phát hiện sự cố.
-- Xác thực lại/step-up cho tác vụ rủi ro cao, đặc biệt khi đổi authenticator hoặc cấp quyền nhạy cảm.
-- Phát hiện phiên mới bất thường, thay đổi thiết bị, địa điểm/ngữ cảnh và những thao tác không phù hợp hành vi thông thường.
-- Xác định liệu ứng dụng có hỗ trợ các cơ chế **ràng buộc token với client/thiết bị** phù hợp hay không, thay vì giả định cookie nào cũng có tính chất này.
+- Cookies/tokens protected appropriately for the platform, including `Secure`, `HttpOnly`, and `SameSite` flags in web apps where applicable.
+- Avoid storing long-lived tokens unnecessarily or in easily accessible locations; restrict scope and lifetime.
+- Ability to **revoke sessions**, terminate all devices, or lock the account when an incident is detected.
+- Reauthentication/step-up for high-risk actions, especially changing authenticators or granting sensitive privileges.
+- Detecting unusual new sessions, device shifts, location/context changes, and out-of-pattern actions.
+- Determining whether the app supports suitable **client/device token binding** rather than assuming all cookies have that property.
 
-Những thuộc tính cookie và kiểm soát XSS có thể giúp chống các đường tấn công web nhất định, **nhưng không phải bảo đảm tuyệt đối khi toàn bộ endpoint hoặc trình duyệt bị chiếm quyền**. Đánh giá cần bao gồm cả bảo vệ thiết bị.
+Cookie flags and XSS defenses help against specific web attacks, **but are not absolute guarantees when an entire endpoint or browser is compromised**. Evaluation must include endpoint protection.
 
-## 11. Dùng hai thiết bị có giải quyết triệt để không?
+## 11. Does Using Two Devices Solve It Completely?
 
-Đặt mật khẩu trên máy tính và TOTP trên điện thoại khác có thể giảm **một số rủi ro điểm lỗi chung**, nếu hai thiết bị thực sự được quản trị và bảo vệ riêng. Nhưng không thể coi khoảng cách vật lý là đủ.
+Keeping passwords on a computer and TOTP on a separate phone can reduce **some single-point-of-failure risks** if both devices are genuinely managed and secured independently. Yet physical separation alone is not enough.
 
-| Thiết kế | Lợi ích tiềm năng | Còn phải kiểm tra |
+| Design | Potential Benefit | Still Must Check |
 | --- | --- | --- |
-| Mật khẩu trên máy tính, TOTP trên điện thoại riêng | Mã độc chỉ ở máy tính khó truy cập seed trong điện thoại hơn | Máy tính có thể quan sát OTP người dùng nhập; phishing/session |
-| Khóa bảo mật phần cứng riêng với UV | Khó nhân bản khóa, có bước kích hoạt | User approval, endpoint compromise, session sau login |
-| Hai điện thoại cùng đồng bộ seed | Thuận tiện khi mất máy | Tài khoản đồng bộ chung, số bản sao seed |
-| Điện thoại riêng nhưng SMS chuyển tiếp lên máy tính | Tiện sử dụng | Mất lợi ích phân tách đường nhận mã |
-| Thiết bị riêng và quy trình recovery dùng một email yếu | Tách vật lý ở login | Một recovery path có thể thay cả yếu tố |
+| Password on PC, TOTP on separate phone | PC-only malware struggles to read phone seed | PC can observe typed OTPs; phishing/sessions |
+| Dedicated hardware key with UV | Hard to clone key, enforces activation step | User approval, endpoint compromise, post-login session |
+| Two phones syncing the same seed | Convenient if one phone is lost | Shared sync account, seed copy count |
+| Separate phone forwarding SMS to PC | Convenient | Loses separation of code-delivery paths |
+| Separate devices with weak email recovery | Physical separation at login | One recovery path can replace both factors |
 
-**Hai thiết bị chỉ giảm rủi ro tương quan nếu các ranh giới tin cậy giữa chúng thực sự tồn tại.** Trường hợp kẻ tấn công đã chiếm máy tính chứa phiên đăng nhập, điện thoại riêng có thể không ngăn được mọi thao tác trái phép trong phiên.
+**Two devices reduce correlated risk only when real trust boundaries exist between them.** If an attacker already compromised the PC holding an active session, a separate phone may not stop unauthorized actions inside that session.
 
-## 12. Mô hình cây tấn công để tìm điểm chung
+## 12. Attack-Tree Modeling to Find Shared Weaknesses
 
-Thay vì liệt kê “malware rất nguy hiểm”, hãy phân rã mục tiêu của kẻ tấn công thành đường hành động.
+Instead of merely stating "malware is dangerous," decompose the attacker's goal into action paths.
 
 ~~~text
-Mục tiêu: thao tác trái phép trong tài khoản
+Goal: unauthorized actions in account
 |
-+-- A. Đăng nhập mới
++-- A. New login
 |   |
-|   +-- Có mật khẩu hoặc vượt yếu tố kiến thức
+|   +-- Obtain password or bypass knowledge factor
 |   |
-|   +-- Có bằng chứng yếu tố thứ hai
+|   +-- Obtain second-factor proof
 |       |
-|       +-- Seed OTP bị sao chép nếu có quyền truy cập
-|       +-- Mã OTP bị quan sát/chuyển tiếp
-|       +-- Authenticator bị dùng trái phép
-|       +-- Bypass qua recovery/fallback yếu
+|       +-- OTP seed copied if readable
+|       +-- OTP observed/relayed
+|       +-- Authenticator invoked without authorization
+|       +-- Bypass via weak recovery/fallback
 |
-+-- B. Dùng phiên đã đăng nhập
++-- B. Use active logged-in session
 |   |
-|   +-- Truy cập phiên/browser đang hoạt động
-|   +-- Chiếm token/phiên trong phạm vi có thể
+|   +-- Access active browser/session
+|   +-- Capture token/session within accessible scope
 |
-+-- C. Thay cơ chế xác thực
++-- C. Alter authentication mechanisms
     |
-    +-- Đăng ký authenticator mới trái phép
-    +-- Xóa yếu tố hiện có
-    +-- Dùng đường khôi phục không đủ bảo vệ
+    +-- Enroll rogue authenticator
+    +-- Remove existing factor
+    +-- Abuse under-protected recovery path
 ~~~
 
-Cây này cho thấy một thay đổi như “dùng khóa bảo mật không cho xuất” có thể chặn mạnh **nhánh sao chép khóa**, nhưng không tự chặn toàn bộ nhánh **dùng phiên hiện có** hoặc **thay authenticator qua recovery**.
+This tree shows how a change like "use non-exportable hardware keys" strongly blocks the **key-copying branch**, yet does not automatically block **using an active session** or **replacing authenticators via recovery**.
 
-### 12.1. Nguyên tắc đánh giá rủi ro tương quan
+### 12.1. Correlated-Risk Principle
 
-Giả sử:
+Suppose:
 
-- \(P\) là sự kiện kẻ tấn công có mật khẩu.
-- \(O\) là sự kiện kẻ tấn công có khả năng vượt cơ chế sở hữu.
+- \(P\) is the event an attacker obtains the password.
+- \(O\) is the event an attacker can bypass the possession mechanism.
 
-Với một luồng đăng nhập thật sự cần cả hai:
+For a login flow genuinely requiring both:
 
 \[
 \Pr(P\cap O)=\Pr(P)\Pr(O\mid P)
 \]
 
-Nếu cùng một mã độc hoặc kho bí mật bị chiếm làm tăng khả năng có cả mật khẩu và OTP, không thể giả định \(\Pr(O\mid P)=\Pr(O)\). Không nên nhân hai tỷ lệ bảo mật ước đoán như thể các sự kiện độc lập. Công thức chỉ là **khung lập luận**, không phải công cụ dự báo xác suất chính xác cho hệ thống thực.
+If the same malware or compromised secrets vault raises the odds of getting both password and OTP, you cannot assume \(\Pr(O\mid P)=\Pr(O)\). Never multiply two guessed security percentages as if events were independent. This formula is an **analytical framework**, not an exact probability predictor for real systems.
 
-## 13. Thực hành threat modeling theo sáu bước
+## 13. Six-Step Threat Modeling Practice
 
-### Bước 1 — Chọn kịch bản và tài sản
+### Step 1 — Select Scenario and Assets
 
-Ví dụ: tài khoản nhân viên sử dụng mật khẩu và TOTP trên thiết bị cá nhân, truy cập hệ thống lưu dữ liệu nhạy cảm.
+Example: employee account using password and TOTP on a personal device to access sensitive data.
 
-Xác định tài sản: mật khẩu, seed, thiết bị, mã OTP đang có hiệu lực, session token, quyền truy cập dữ liệu, recovery codes, danh sách authenticator được đăng ký.
+Identify assets: password, seed, device, valid OTP codes, session tokens, data access rights, recovery codes, enrolled authenticator list.
 
-### Bước 2 — Vẽ đường dữ liệu và ranh giới tin cậy
+### Step 2 — Draw Data Flows and Trust Boundaries
 
 ~~~text
-Người dùng -> Thiết bị đăng nhập -> Dịch vụ xác thực
-                    |
-             Kho mật khẩu / TOTP
-                    |
-             Hệ điều hành, ứng dụng,
-             backup và tài khoản sync
+User -> Login device -> Authentication service
+              |
+       Password vault / TOTP
+              |
+       OS, apps, backups,
+       and sync accounts
 
-Dịch vụ xác thực -> Phiên ứng dụng -> Tác vụ nhạy cảm
+Authentication service -> App session -> Sensitive actions
 
-Helpdesk / Email recovery -> Đăng ký lại authenticator
+Helpdesk / Email recovery -> Re-enroll authenticator
 ~~~
 
-Đặt dấu hỏi ở chỗ dữ liệu đi qua **thiết bị không quản lý**, **kho đồng bộ**, **bên thứ ba** hoặc **đường hỗ trợ**.
+Flag points where data crosses **unmanaged devices**, **sync vaults**, **third parties**, or **support channels**.
 
-### Bước 3 — Xác định năng lực kẻ tấn công
+### Step 3 — Define Attacker Capabilities
 
-Viết rõ giả định, ví dụ:
+State assumptions explicitly, for example:
 
-- Kẻ tấn công chỉ điều khiển một tiện ích trình duyệt được cài sai quyền.
-- Hoặc họ có quyền đọc một kho bí mật đã mở khóa.
-- Hoặc họ có khả năng điều khiển giao diện của điện thoại.
-- Hoặc họ chiếm được phiên sau khi MFA thành công.
+- Attacker controls only a mis-permissioned browser extension.
+- Or can read an unlocked secrets vault.
+- Or can manipulate the phone's UI.
+- Or hijacks the session after MFA completes.
 
-Không gộp các giả định này thành câu “thiết bị bị hack” rồi suy mọi biện pháp đều vô dụng.
+Do not collapse these into "device hacked" and conclude all defenses are useless.
 
-### Bước 4 — Chỉ ra đường chiếm quyền
+### Step 4 — Identify Compromise Paths
 
-Đối với từng giả định, trả lời:
+For each assumption, answer:
 
-1. Bí mật nào có thể bị đọc, nếu có?
-2. Authenticator nào có thể bị sử dụng trái phép, nếu có?
-3. Có thể thao tác với phiên đã cấp mà không nhập MFA nữa không?
-4. Có thể đăng ký lại yếu tố qua recovery không?
-5. Người dùng hoặc verifier có nhìn thấy bằng chứng bất thường nào?
+1. Which secrets, if any, can be read?
+2. Which authenticators, if any, can be invoked unauthorized?
+3. Can active sessions be used without repeating MFA?
+4. Can new factors be enrolled through recovery?
+5. What anomalies can the user or verifier observe?
 
-### Bước 5 — Chọn kiểm soát có thể xác minh
+### Step 5 — Choose Verifiable Controls
 
-Ví dụ: từ tài khoản cá nhân không quản lý sang thiết bị được quản lý; thay OTP nhập tay bằng phương thức mật mã có ràng buộc origin; giới hạn session và step-up; dùng chính sách bảo vệ/thay authenticator.
+Examples: move from unmanaged personal accounts to managed devices; replace typed OTPs with origin-bound cryptographic methods; limit sessions and enforce step-up; apply factor-protection/replacement policies.
 
-### Bước 6 — Ghi rủi ro còn lại
+### Step 6 — Record Residual Risk
 
-Không chỉ ghi “đã bật MFA”. Phải chỉ ra **nhánh nào đã giảm**, **nhánh nào chưa có biện pháp** và **ai sở hữu việc cải thiện**.
+Do not just note "MFA enabled." State **which branches were reduced**, **which remain unmitigated**, and **who owns the improvements**.
 
-## 14. Ma trận kiểm soát: mỗi biện pháp giải quyết đường nào?
+## 14. Control Matrix: Which Path Does Each Control Address?
 
-| Biện pháp | Lợi ích chính | Không thể tự giải quyết |
+| Control | Primary Benefit | Cannot Solve Alone |
 | --- | --- | --- |
-| **Quản lý thiết bị, cập nhật, EDR/MDM khi phù hợp** | Giảm xác suất endpoint bị mã độc kiểm soát | Không chứng minh mọi endpoint luôn sạch |
-| **Phân tách kho mật khẩu và seed/khóa** | Giảm đường lấy cả hai bằng một lần truy cập | Không ngăn quan sát mã trong phiên |
-| **Authenticator bảo vệ khóa, hạn chế xuất** | Giảm nhân bản private key | Không loại bỏ mọi nguy cơ dùng khóa/chiếm phiên |
-| **WebAuthn/FIDO2 với xác minh đúng** | Chống nhiều kiểu phishing OTP | Không ngăn mọi tác động của mã độc trên endpoint |
-| **Yêu cầu UV/reauthentication phù hợp** | Giảm sử dụng credential khi thiếu xác minh người dùng | Không bảo đảm ứng dụng sau đăng nhập vô hại |
-| **Thiết bị riêng cho yếu tố thứ hai** | Có thể tách đường truy cập bí mật | Không ngăn trang giả lấy OTP hoặc phiên bị chiếm |
-| **Bảo vệ session và thu hồi nhanh** | Giảm cửa sổ khai thác phiên | Không chữa seed đã rò rỉ |
-| **Transaction binding/step-up cho giao dịch** | Tăng bảo vệ tác vụ rủi ro cao | Không hiệu quả nếu thông tin người dùng xác nhận cũng bị giả mạo mà không có kiểm chứng |
-| **Recovery được bảo vệ, audit thay đổi yếu tố** | Chặn đường bypass qua cấp lại authenticator | Không loại bỏ mã độc đang tồn tại |
-| **Giám sát bất thường và diễn tập** | Rút ngắn thời gian phát hiện/ứng cứu | Không thay thế biện pháp phòng ngừa |
+| **Device management, patching, EDR/MDM where appropriate** | Lowers odds of malware taking over endpoint | Does not prove every endpoint is always clean |
+| **Separating password vault and seeds/keys** | Reduces single-compromise exposure of both | Does not stop live session code observation |
+| **Key-protecting, non-exportable authenticators** | Reduces private-key cloning | Does not eliminate unauthorized invocation or session theft |
+| **Properly verified WebAuthn/FIDO2** | Defends against many OTP phishing attacks | Does not stop all endpoint malware impacts |
+| **Appropriate UV / reauthentication** | Reduces credential use without user verification | Does not make post-login apps harmless |
+| **Separate device for second factor** | Can isolate secret access paths | Does not stop fake-site OTP entry or session hijacking |
+| **Session protection and rapid revocation** | Shrinks session-abuse window | Does not fix already-leaked seeds |
+| **Transaction binding / step-up for transactions** | Strengthens high-risk actions | Fails if user-verified details are spoofed without verification |
+| **Protected recovery and factor-change auditing** | Blocks bypass via authenticator reissuance | Does not remove existing malware |
+| **Anomaly monitoring and drills** | Shortens detection and response time | Does not replace preventive controls |
 
-Biện pháp chỉ có ý nghĩa nếu được **triển khai đúng và kiểm thử tại đúng đường tấn công**. Ví dụ, một dịch vụ hỗ trợ passkey nhưng vẫn cho phép đăng nhập bằng mật khẩu + SMS không kiểm soát có thể giữ nguyên đường tấn công yếu cho cùng tài khoản.
+Controls only matter when **properly implemented and tested on the right attack path**. For instance, supporting passkeys while leaving unrestricted password + SMS login enabled can keep the weak attack path open for the same account.
 
-## 15. Phòng vệ theo thiết bị và danh tính
+## 15. Device and Identity Defenses
 
-### 15.1. Bảo vệ endpoint
+### 15.1. Endpoint Protection
 
-Những biện pháp phổ biến:
+Common measures:
 
-- Cập nhật hệ điều hành, trình duyệt và ứng dụng theo lịch quản trị rủi ro.
-- Giảm đặc quyền người dùng và phần mềm; quản trị tiện ích trình duyệt, ứng dụng sideload và quyền truy cập nhạy cảm.
-- Dùng giải pháp bảo vệ/giám sát endpoint phù hợp đối tượng, cùng cảnh báo thay đổi quyền, truy cập dữ liệu và hành vi bất thường.
-- Kiểm tra thiết bị trước khi cấp quyền truy cập tài nguyên nhạy cảm theo mô hình quản lý thiết bị được tổ chức chấp nhận.
-- Khuyến khích khóa màn hình, xác minh người dùng và bảo vệ bản sao lưu/dữ liệu đồng bộ.
+- Patch OS, browsers, and apps on a risk-managed schedule.
+- Reduce user and software privileges; govern browser extensions, sideloaded apps, and sensitive permissions.
+- Deploy appropriate endpoint protection/monitoring with alerts on permission changes, data access, and anomalous behavior.
+- Check device posture before granting access to sensitive resources per accepted device-management models.
+- Encourage screen locks, user verification, and protection of backups/synced data.
 
-**Giới hạn:** kiểm tra “device compliant” chỉ phản ánh điều kiện được đo ở thời điểm cụ thể; không phải chứng nhận thiết bị không thể bị xâm nhập.
+**Limitation:** a "device compliant" check reflects conditions measured at a point in time, not proof that the device cannot be compromised.
 
-### 15.2. Bảo vệ danh tính
+### 15.2. Identity Protection
 
-- Ưu tiên **authenticator mật mã kháng phishing** cho tài khoản nhạy cảm nếu triển khai được.
-- Kiểm tra đúng UP/UV, challenge và binding theo chính sách, không chỉ ghi nhận “người dùng đã chạm khóa”.
-- Giữ quyền quản lý authenticator và recovery ở mức chặt chẽ tương ứng rủi ro.
-- Yêu cầu xác thực lại khi thay yếu tố, cấp quyền, đổi thông tin nhạy cảm hoặc phát hiện ngữ cảnh bất thường.
-- Thu hồi session/token kịp thời khi có tín hiệu chiếm tài khoản hoặc thiết bị.
+- Prefer **phishing-resistant cryptographic authenticators** for sensitive accounts where deployable.
+- Validate UP/UV, challenges, and binding per policy, not merely "user tapped key."
+- Restrict authenticator management and recovery privileges proportionally to risk.
+- Require reauthentication on factor edits, privilege grants, sensitive info changes, or anomalous contexts.
+- Revoke sessions/tokens promptly on signals of account or device compromise.
 
-### 15.3. Bảo vệ tác vụ nhạy cảm
+### 15.3. Sensitive Action Protection
 
-Đối với giao dịch quan trọng, cần phân biệt **xác thực đăng nhập** và **xác nhận hành động**.
+For critical transactions, separate **login authentication** from **action confirmation**.
 
-Ví dụ người dùng đã đăng nhập bằng MFA nhưng muốn chuyển khoản hoặc cấp quyền quản trị. Chỉ bắt nhập một OTP chung không bảo đảm người dùng **đã xác nhận đúng người nhận, số tiền hoặc quyền được cấp**. Một cơ chế xác nhận giao dịch tốt cần gắn bằng chứng với các trường quan trọng và có đường hiển thị/kiểm chứng đáng tin cậy theo threat model.
+Suppose a user signed in with MFA and initiates a funds transfer or admin grant. Demanding a generic OTP does not prove the user **confirmed the exact recipient, amount, or granted privilege**. Sound transaction confirmation binds proof to critical fields and displays/verifies them through a channel trusted under the threat model.
 
-## 16. Khi cần xác nhận giao dịch độc lập
+## 16. When Independent Transaction Confirmation Is Needed
 
-Giả sử máy tính truy cập ứng dụng có thể bị mã độc thay đổi nội dung biểu mẫu. Người dùng nhìn thấy “Chuyển 100 đơn vị cho A”, trong khi yêu cầu gửi đi chứa người nhận B. Nếu thông báo xác nhận ở thiết bị thứ hai chỉ nói “Approve login”, nó **không cung cấp đủ bối cảnh** để xác minh giao dịch.
+Assume malware on the user's PC alters form contents. The user sees "Transfer 100 units to A," while the submitted request lists recipient B. If a second-device notification only reads "Approve login," it **provides insufficient context** to verify the transaction.
 
-Quy trình được thiết kế tốt hơn có thể:
+A stronger workflow can:
 
-1. Dịch vụ tạo **thử thách ràng buộc với giao dịch cụ thể**.
-2. Kênh xác nhận đáng tin hiển thị **người nhận, giá trị, loại hành động**.
-3. Người dùng xác nhận thông tin khớp với ý định của mình.
-4. Bên xác minh kiểm tra bằng chứng gắn với **đúng dữ liệu giao dịch**, còn hiệu lực và không bị phát lại.
+1. Service generates a **challenge bound to the specific transaction**.
+2. Trusted confirmation channel displays **recipient, amount, and action type**.
+3. User confirms the displayed details match their intent.
+4. Verifier checks proof bound to the **exact transaction data**, freshness, and non-replay.
 
-Tuy nhiên, ngay cả “xác nhận qua thiết bị thứ hai” cũng yếu nếu **cả hai giao diện hiển thị đều bị kiểm soát** hoặc người dùng không kiểm tra chi tiết. Đây là chỗ cần nêu rõ **ranh giới tin cậy của màn hình xác nhận**, không chỉ tuyên bố có out-of-band approval.
+However, even "second-device confirmation" weakens if **both display interfaces are compromised** or the user ignores the details. This is where you must state the **trust boundary of the confirmation screen**, rather than merely claiming out-of-band approval exists.
 
-## 17. Phát hiện sớm: tín hiệu cần theo dõi
+## 17. Early Detection: Signals to Monitor
 
-Một số chỉ báo **không tự chứng minh đã có mã độc**, nhưng đáng đưa vào điều tra khi xuất hiện cùng ngữ cảnh phù hợp:
+Certain indicators **do not prove malware alone**, yet warrant investigation when paired with context:
 
-| Tín hiệu | Có thể phản ánh | Cần đối chiếu |
+| Signal | What It May Reflect | What to Correlate |
 | --- | --- | --- |
-| Nhiều yêu cầu MFA/push bất thường | Password bị lộ, push fatigue, thử đăng nhập trái phép | IP/thiết bị/ngữ cảnh và lịch sử yêu cầu |
-| Một phiên mới xuất hiện không phù hợp lịch sử | Tài khoản/phiên có thể bị dùng trái phép | Phương thức login, thiết bị, nguồn mạng |
-| Thêm hoặc thu hồi authenticator ngoài ý muốn | Chiếm account management/recovery | Người thực hiện, xác thực lại, kênh thông báo |
-| Bất thường trên endpoint | Ứng dụng/quyền truy cập lạ, hành vi mã độc | Telemetry từ giải pháp bảo vệ và điều tra thiết bị |
-| Đăng nhập MFA thành công rồi thao tác trái quy luật | Lạm dụng phiên hoặc tài khoản | Lịch sử hành vi, quyền, tác vụ nhạy cảm |
-| Nhiều mã OTP sai hoặc thời gian lệch bất thường | Thử mã, đồng hồ sai, đồng bộ hoặc người dùng nhầm | Rate limiting, vận hành và chỉ báo khác |
-| Recovery codes được dùng bất ngờ | Mất authenticator hoặc kênh recovery bị lạm dụng | Danh tính người yêu cầu, nguồn tạo phiên mới |
+| Unusual burst of MFA/push requests | Exposed password, push fatigue, unauthorized login tries | IP/device/context and request history |
+| New session inconsistent with history | Account or session possibly used unauthorized | Login method, device, network source |
+| Unexpected authenticator add or revoke | Account-management or recovery compromise | Actor, reauthentication, notification channel |
+| Endpoint anomalies | Unusual apps/permissions, malware behavior | Endpoint protection telemetry and device forensics |
+| MFA login success followed by out-of-pattern actions | Session or account abuse | Behavior baseline, privileges, sensitive tasks |
+| Repeated wrong OTPs or abnormal clock drift | Guessing, wrong clock, sync issue, or user error | Rate limits, operations, other indicators |
+| Unexpected recovery code usage | Lost authenticator or abused recovery channel | Requester identity, source of new session |
 
-Nên giữ log **đủ để điều tra** nhưng không ghi seed OTP, private key, mã đang có hiệu lực, toàn bộ session token hoặc dữ liệu cá nhân không cần thiết. Quyền truy cập và thời gian lưu log phải tương ứng chính sách bảo mật/quyền riêng tư.
+Keep logs **sufficient for investigation** without recording OTP seeds, private keys, active codes, full session tokens, or unnecessary personal data. Log access and retention must align with security and privacy policies.
 
-## 18. Runbook ứng cứu khi nghi endpoint đã bị mã độc chiếm
+## 18. Response Runbook for Suspected Endpoint Malware Compromise
 
-Mục tiêu là **cắt đường truy cập trái phép, bảo vệ bằng chứng, khôi phục danh tính và thiết bị** theo quy trình của tổ chức.
+The goal is to **cut off unauthorized access, preserve evidence, and restore identity and device integrity** per organizational procedures.
 
-### Giai đoạn 1 — Khoanh vùng an toàn
+### Phase 1 — Safe Containment
 
-1. Ghi nhận thời điểm, tài khoản, thiết bị và hành vi bất thường đã quan sát.
-2. Sử dụng **một thiết bị/kênh quản trị đáng tin** để thực hiện thay đổi tài khoản; không tiếp tục nhập bí mật nhạy cảm trên thiết bị nghi bị chiếm.
-3. Phối hợp nhóm bảo mật/IT để cô lập hoặc xử lý thiết bị theo mức độ sự cố, tránh xóa chứng cứ không chủ đích.
-4. Đánh giá quyền truy cập dữ liệu/tác vụ quan trọng có thể đã bị ảnh hưởng.
+1. Record timestamps, accounts, devices, and observed anomalies.
+2. Use a **trusted administrative device/channel** for account changes; stop entering sensitive secrets on the suspected device.
+3. Coordinate with security/IT to isolate or handle the device per incident severity, avoiding accidental evidence destruction.
+4. Assess which sensitive data or critical actions may have been exposed.
 
-### Giai đoạn 2 — Thu hồi quyền truy cập
+### Phase 2 — Access Revocation
 
-5. Thu hồi các **phiên/token** liên quan theo khả năng hệ thống; kiểm tra trạng thái thiết bị được tin cậy.
-6. Đổi mật khẩu và thu hồi/đăng ký lại **seed hoặc authenticator bị nghi có thể sao chép** theo quy trình xác minh người dùng phù hợp.
-7. Kiểm tra danh sách authenticator, phương thức khôi phục và quyền được cấp; thu hồi những mục bất thường.
-8. Nếu có giao dịch hoặc quyền quan trọng đã bị thay đổi, xử lý theo runbook nghiệp vụ và quy trình ứng cứu riêng.
+5. Revoke relevant **sessions/tokens** per system capability; inspect trusted-device states.
+6. Change passwords and revoke/re-enroll **seeds or authenticators suspected of being copyable** using proper user verification.
+7. Review enrolled authenticators, recovery methods, and granted permissions; revoke anything anomalous.
+8. If critical transactions or privileges changed, follow business-specific runbooks and incident procedures.
 
-### Giai đoạn 3 — Phục hồi và xác minh
+### Phase 3 — Recovery and Verification
 
-9. Khôi phục hoặc thay thiết bị theo hướng dẫn bảo mật; không dựa vào giả định phần mềm độc hại đã biến mất chỉ vì đổi mật khẩu.
-10. Chỉ đăng ký bộ xác thực mới từ **thiết bị và kênh đã được xác minh an toàn**.
-11. Xác thực lại hoạt động tài khoản, phiên, MFA, recovery và giám sát chỉ báo tái diễn.
-12. Ghi bằng chứng, quyết định xử lý, người phê duyệt, rủi ro còn lại và bài học cải tiến.
+9. Rebuild or replace the device per security guidance; never assume malware vanished just because you changed a password.
+10. Enroll new authenticators only from **verified clean devices and channels**.
+11. Re-verify account activity, sessions, MFA, recovery, and watch for recurrence indicators.
+12. Document evidence, remediation decisions, approvers, residual risks, and lessons learned.
 
-**Phân biệt loại bí mật:** nếu mã độc chỉ quan sát một mã OTP đã hết hiệu lực, phương án xử lý có thể khác với trường hợp **seed TOTP đã bị lộ**. Nếu nghi private key không cho xuất bị lạm dụng nhưng không bị sao chép, vẫn cần đánh giá thiết bị, phiên và quyền sử dụng credential; không suy kết luận chỉ từ một log đăng nhập thành công.
+**Distinguish secret types:** if malware only saw an expired OTP code, response differs from a **compromised TOTP seed**. If a non-exportable private key is suspected of misuse rather than copying, still inspect the device, sessions, and credential-invocation rights instead of drawing conclusions from a single successful login log.
 
-## 19. Diễn tập an toàn không cần chạy mã độc thật
+## 19. Safe Drills Without Running Real Malware
 
-Một cuộc diễn tập bàn (*tabletop exercise*) có thể kiểm thử thiết kế MFA bằng **hồ sơ giả định, tài khoản thử nghiệm và log tổng hợp**, không tạo hoặc phát tán mã độc.
+A *tabletop exercise* can test MFA design using **hypothetical profiles, test accounts, and synthetic logs**, without creating or running malware.
 
-### 19.1. Tình huống A — Mật khẩu và seed cùng kho
+### 19.1. Scenario A — Password and Seed in the Same Vault
 
-**Giả định:** nhân viên lưu mật khẩu và seed TOTP của một tài khoản test trong cùng kho bí mật. Một sự cố khiến kho đó có nguy cơ bị truy cập trái phép.
+**Assumption:** an employee stores a test account's password and TOTP seed in the same secrets vault. An incident threatens unauthorized access to that vault.
 
-Yêu cầu nhóm học viên trả lời:
+Ask participants:
 
-- Đây có còn là hai nhóm yếu tố trên sơ đồ đăng nhập không?
-- Ranh giới bảo vệ chung là gì?
-- Việc chỉ đổi mật khẩu có đủ không?
-- Cần thu hồi phiên, seed và phương thức recovery nào?
-- Log nào giúp xác định có đăng ký authenticator mới bất thường?
+- Are these still two factor categories on the login diagram?
+- What is the shared protection boundary?
+- Is changing only the password enough?
+- Which sessions, seeds, and recovery methods must be revoked?
+- Which logs reveal whether a rogue authenticator was enrolled?
 
-**Kết luận mong đợi:** MFA có thể vẫn tồn tại theo phân loại, nhưng rủi ro bị chiếm **đồng thời** tăng; nếu nghi lộ seed, phải thu hồi/tái đăng ký đúng cách, không chỉ đổi mật khẩu.
+**Expected conclusion:** MFA may still hold taxonomically, yet **correlated compromise risk** rises; if seed exposure is suspected, revoke/re-enroll properly rather than changing only the password.
 
-### 19.2. Tình huống B — Khóa FIDO, nhưng phiên bị lạm dụng
+### 19.2. Scenario B — FIDO Key, Abused Session
 
-**Giả định:** nhân viên đã đăng nhập thành công bằng khóa bảo mật có UV, rồi phát hiện một hành động nhạy cảm không do mình thực hiện trong cùng phiên.
+**Assumption:** an employee signed in cleanly with a UV-enabled security key, then spotted an unauthorized sensitive action in the same session.
 
-Câu hỏi:
+Questions:
 
-- Có đủ bằng chứng để kết luận private key FIDO bị sao chép không?
-- Những nhánh threat model nào giải thích được sự cố?
-- Làm thế nào thu hồi phiên và bảo vệ thao tác nhạy cảm tiếp theo?
-- Nên kiểm tra thiết bị, ứng dụng, session events và quyền tài khoản ở đâu?
+- Is there enough evidence to conclude the FIDO private key was copied?
+- Which threat-model branches explain the incident?
+- How do we revoke the session and protect subsequent sensitive actions?
+- Where should we inspect device, application, session events, and account privileges?
 
-**Kết luận mong đợi:** cần điều tra **lạm dụng phiên hoặc endpoint** trước khi khẳng định thuật toán/chìa khóa FIDO bị phá. MFA mạnh ở login không tự bảo đảm toàn bộ phiên an toàn.
+**Expected conclusion:** investigate **session or endpoint abuse** before claiming FIDO keys or cryptography broke. Strong login MFA does not automatically secure the whole session.
 
-### 19.3. Tình huống C — Push trên thiết bị riêng
+### 19.3. Scenario C — Push on a Separate Device
 
-**Giả định:** người dùng nhận một thông báo push không rõ nguồn gốc trên điện thoại, trong khi máy tính đang sử dụng có dấu hiệu bị can thiệp giao diện.
+**Assumption:** a user receives an unexpected push prompt on their phone while their PC shows signs of UI interference.
 
-Câu hỏi:
+Questions:
 
-- Những thông tin nào người dùng cần kiểm tra trước khi chấp thuận?
-- Number matching giúp gì, và khi nào chưa đủ?
-- Nếu push chỉ ghi “Approve”, liệu có xác nhận đúng một giao dịch nhạy cảm không?
-- Hệ thống cần ghi nhận, giới hạn số lần gửi và cảnh báo thế nào?
+- What details should the user check before approving?
+- How does number matching help, and when is it insufficient?
+- If the push simply says "Approve," can it properly confirm a sensitive transaction?
+- How should the system log, rate-limit, and alert?
 
-**Kết luận mong đợi:** không chấp thuận yêu cầu không chủ ý; giảm push fatigue và yêu cầu **bằng chứng gắn với đúng ngữ cảnh** cho thao tác rủi ro.
+**Expected conclusion:** reject unintended prompts; reduce push fatigue and require **context-bound proof** for risky operations.
 
-## 20. Checklist đánh giá MFA trước nguy cơ mã độc
+## 20. Checklist for Assessing MFA Against Malware Risks
 
-### A. Yếu tố và vị trí bí mật
+### A. Factors and Secret Placement
 
-- [ ] Xác định từng yếu tố và bộ xác thực thật sự được verifier kiểm tra.
-- [ ] Liệt kê thiết bị, ứng dụng, kho bí mật và tài khoản đồng bộ liên quan.
-- [ ] Xác định seed/khóa có thể xuất, sao chép hoặc đồng bộ theo cơ chế nào.
-- [ ] Kiểm tra nguy cơ một điểm xâm nhập làm lộ cả mật khẩu và yếu tố thứ hai.
+- [ ] Identified every factor and authenticator actually checked by the verifier.
+- [ ] Inventoried devices, apps, secrets vaults, and linked sync accounts.
+- [ ] Determined how seeds/keys can be exported, copied, or synced.
+- [ ] Assessed the risk of one compromise exposing both password and second factor.
 
-### B. Bảo vệ thiết bị và sử dụng authenticator
+### B. Device Protection and Authenticator Usage
 
-- [ ] Mô tả năng lực mã độc trong threat model thay vì giả định “toàn quyền”.
-- [ ] Có biện pháp bảo vệ/giám sát thiết bị tương ứng mức độ rủi ro.
-- [ ] Khi sử dụng private key, biết khóa có được bảo vệ, yêu cầu UP/UV thế nào.
-- [ ] Không dựa vào kết luận “private key không xuất được” để bỏ qua bảo vệ phiên.
+- [ ] Modeled malware capabilities explicitly instead of assuming "full control."
+- [ ] Deployed device protection/monitoring commensurate with risk.
+- [ ] For private keys, documented key protection and UP/UV requirements.
+- [ ] Did not let "non-exportable private key" justify skipping session protection.
 
-### C. Luồng đăng nhập và thao tác
+### C. Login and Action Flows
 
-- [ ] Xác minh challenge, RP/origin hoặc ngữ cảnh theo giao thức đang dùng.
-- [ ] Chống đoán, phát lại và lạm dụng yêu cầu MFA theo cơ chế phù hợp.
-- [ ] Có cơ chế chống phishing đáp ứng rủi ro của tài khoản.
-- [ ] Tác vụ nhạy cảm có step-up/transaction binding khi cần.
-- [ ] Phiên/token có thời hạn, quyền thu hồi và giám sát phù hợp.
+- [ ] Verified challenges, RP/origin, or context per active protocol.
+- [ ] Protected against guessing, replay, and MFA prompt abuse.
+- [ ] Deployed phishing resistance commensurate with account risk.
+- [ ] Applied step-up/transaction binding to sensitive tasks where needed.
+- [ ] Configured appropriate lifetimes, revocation rights, and monitoring for sessions/tokens.
 
-### D. Vòng đời và ứng cứu
+### D. Lifecycle and Incident Response
 
-- [ ] Đăng ký/thay authenticator có bước xác thực lại an toàn.
-- [ ] Recovery, mã dự phòng và helpdesk không trở thành đường bypass dễ hơn đăng nhập.
-- [ ] Có cảnh báo khi thêm/xóa yếu tố và khi phiên bất thường xuất hiện.
-- [ ] Có runbook dùng thiết bị sạch, thu hồi phiên và tái đăng ký khi cần.
-- [ ] Có diễn tập định kỳ bằng môi trường/tình huống hợp lệ, không dùng mã độc thật.
+- [ ] Authenticator enrollment/replacement enforces server-checked reauthentication.
+- [ ] Recovery, backup codes, and helpdesk do not form an easier bypass than login.
+- [ ] Alerts fire on factor additions/removals and anomalous sessions.
+- [ ] Runbooks exist for clean-device recovery, session revocation, and re-enrollment.
+- [ ] Periodic drills use safe environments/scenarios without real malware.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Test Questions
 
-**Hỏi:** Mật khẩu và TOTP ở cùng điện thoại có tự động không còn là MFA không?
+**Q:** Do a password and TOTP on the same phone automatically stop being MFA?
 
-**Đáp:** Không. Chúng có thể thuộc hai nhóm yếu tố khác nhau. Tuy nhiên, phải đánh giá liệu một lần chiếm thiết bị/kho bí mật có thể làm lộ hoặc lạm dụng cả hai, và biện pháp bảo vệ tương ứng.
+**A:** No. They can still belong to two distinct factor categories. However, you must evaluate whether one device/vault compromise can expose or abuse both, and apply fitting protections.
 
-**Hỏi:** Mã độc trên máy tính có mặc nhiên lấy được private key từ khóa bảo mật phần cứng không?
+**Q:** Does malware on a PC automatically extract the private key from a hardware security key?
 
-**Đáp:** Không. Khả năng xuất khóa phụ thuộc bộ xác thực và cơ chế bảo vệ. Nhưng mã độc vẫn có thể lợi dụng **phiên đã xác thực**, giao diện hoặc những đường sử dụng credential mà policy cho phép.
+**A:** No. Key exportability depends on the authenticator and protection mechanisms. Still, malware can abuse **authenticated sessions**, UI flows, or policy-permitted credential usage.
 
-**Hỏi:** Vì sao “dùng hai thiết bị” chưa đủ chứng minh độc lập hoàn toàn?
+**Q:** Why does "using two devices" not prove complete independence?
 
-**Đáp:** Hai thiết bị có thể dùng chung kho đồng bộ, recovery path, cách chuyển tiếp mã hoặc cùng bị điều khiển. Thêm nữa, một phiên trên máy tính đã bị chiếm có thể bị lạm dụng sau khi MFA được xác minh.
+**A:** Two devices can share a sync vault, recovery path, code-forwarding channel, or joint control. Moreover, a session on a compromised PC can be abused after MFA succeeds.
 
-**Hỏi:** OTP còn hạn ngắn có ngăn phishing chuyển tiếp ngay không?
+**Q:** Do short-lived OTPs stop real-time relay phishing?
 
-**Đáp:** Không chắc. Mã có thể được sử dụng khi vẫn còn hiệu lực. Xác thực mật mã ràng buộc với đúng dịch vụ/origin giúp chống nhiều kiểu phishing này tốt hơn.
+**A:** Not reliably. Codes can be used while still valid. Cryptographic authentication bound to the true service/origin resists this phishing class much better.
 
-**Hỏi:** Điều gì khác nhau giữa mất seed OTP và chiếm một session token?
+**Q:** What is the difference between losing an OTP seed and losing a session token?
 
-**Đáp:** Seed có thể cho phép tạo những mã OTP hợp lệ trong tương lai đến khi bị thu hồi. Session token cho quyền truy cập trong phạm vi/thời gian của phiên hiện có; xử lý thường cần thu hồi phiên và xác minh điều kiện xâm nhập, đồng thời xem có lộ thêm bí mật không.
+**A:** A seed allows generating valid future OTPs until revoked. A session token grants access within the active session's scope and lifetime; remediation requires revoking the session, investigating compromise conditions, and checking for additional leaked secrets.
 
-**Hỏi:** WebAuthn có UV có loại bỏ mọi nguy cơ từ thiết bị nhiễm mã độc không?
+**Q:** Does WebAuthn with UV eliminate all risks from a malware-infected device?
 
-**Đáp:** Không. UV nâng mức kiểm soát khi dùng authenticator, nhưng thiết bị và phiên ứng dụng vẫn có thể là mục tiêu. Cần bảo vệ endpoint, recovery và các thao tác sau đăng nhập.
+**A:** No. UV strengthens control over authenticator use, yet the device and app session remain targets. Protect endpoints, recovery, and post-login actions.
 
-**Hỏi:** Vì sao cần threat model cho việc thay yếu tố và recovery?
+**Q:** Why must factor changes and recovery be threat-modeled?
 
-**Đáp:** Vì kẻ tấn công có thể đăng ký authenticator mới hoặc xóa MFA qua đường yếu mà không cần phá yếu tố ban đầu. Đây là đường đi vòng quan trọng của toàn bộ hệ thống xác thực.
+**A:** Because an attacker can enroll a new authenticator or strip MFA through weak paths without breaking the primary factor. This is a major bypass vector across the whole authentication system.
 
-**Hỏi:** Khi nghi thiết bị có mã độc, có nên chỉ đổi mật khẩu ngay trên thiết bị đó không?
+**Q:** When endpoint malware is suspected, should you simply change your password on that same device?
 
-**Đáp:** Không nên dựa vào thiết bị đang nghi bị kiểm soát để nhập bí mật mới. Cần theo quy trình ứng cứu, ưu tiên kênh/thiết bị đáng tin, thu hồi phiên và kiểm tra các authenticator hoặc secret có thể bị ảnh hưởng.
+**A:** Do not rely on a suspected compromised device to enter new secrets. Follow response procedures, prioritize clean channels/devices, revoke sessions, and inspect potentially affected authenticators or secrets.
 
-## 22. Tổng kết
+## 22. Summary
 
-**Mã độc trên thiết bị đe dọa tính độc lập thực tế của MFA theo nhiều cách khác nhau.** Nó có thể:
+**Endpoint malware threatens the practical independence of MFA in multiple ways.** It can:
 
-1. Làm lộ đồng thời nhiều bí mật nếu chúng nằm trong cùng vùng có thể truy cập.
-2. Lạm dụng quyền dùng bộ xác thực mà không nhất thiết trích xuất được khóa.
-3. Tác động giao diện khiến người dùng chuyển tiếp mã hoặc chấp thuận sai ngữ cảnh.
-4. Tận dụng **phiên đã được MFA xác thực**, bỏ qua nhu cầu vượt lại từng yếu tố.
-5. Khai thác đường thay authenticator hoặc khôi phục yếu.
+1. Expose multiple secrets together if they sit in the same accessible boundary.
+2. Abuse authenticator invocation rights without necessarily extracting keys.
+3. Manipulate interfaces so users relay codes or approve wrong contexts.
+4. Exploit **MFA-authenticated sessions**, bypassing the need to solve either factor again.
+5. Abuse weak authenticator-replacement or recovery paths.
 
-**Ghi nhớ:** **MFA không thay thế bảo vệ endpoint và session.** Hãy phân biệt nhóm yếu tố với ranh giới tin cậy thực tế, mô tả chính xác quyền của mã độc, bảo vệ bí mật/khóa, ưu tiên cơ chế kháng phishing khi phù hợp, bảo vệ tác vụ sau đăng nhập và diễn tập ứng cứu. Mục tiêu không phải chứng minh “mã độc khiến mọi MFA vô dụng”, mà là biết **lớp nào vẫn chống chịu được, lớp nào có thể bị vượt và cần bổ sung kiểm soát ở đâu**.
+**Remember:** **MFA does not replace endpoint and session security.** Distinguish factor taxonomy from real trust boundaries, describe malware capabilities accurately, protect secrets/keys, prefer phishing-resistant methods where suitable, guard post-login actions, and rehearse response. The goal is not to prove "malware makes MFA useless," but to know **which layers still hold, which can be bypassed, and where extra controls belong**.

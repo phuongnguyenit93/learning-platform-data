@@ -1,29 +1,29 @@
-# Phiên bản phiên hoặc người dùng để vô hiệu hóa một nhóm token
+# Session or User Versioning to Invalidate a Group of Tokens
 
-## 1. Vì sao cần phiên bản token?
+## 1. Why Are Token Versions Needed?
 
-JWT thường là credential tự chứa: resource server có thể kiểm tra chữ ký và các claim như exp, iss, aud mà không cần hỏi Authorization Server (AS) ở mọi request. Cách này giảm phụ thuộc vào kho phiên tập trung, nhưng tạo ra một vấn đề: sau khi phát hành, token đã ký vẫn có thể được chấp nhận cho tới khi hết hạn, kể cả khi người dùng đăng xuất, đổi mật khẩu hoặc bị khóa tài khoản.
+JWTs are typically self-contained credentials: resource servers can validate signatures and claims like `exp`, `iss`, and `aud` without querying the Authorization Server (AS) on every request. While this reduces dependence on a centralized session store, it creates a problem: once issued, signed tokens remain accepted until expiration, even if the user logs out, changes their password, or has their account locked.
 
-Nếu cần vô hiệu hóa nhiều token cùng lúc, hệ thống có thể dùng một **phiên bản token (token version)** hoặc **phiên bản phiên (session version)**. Mỗi token mang giá trị phiên bản tại thời điểm phát hành. Khi cần thu hồi một nhóm token, server tăng phiên bản hiện tại trong kho dữ liệu có thẩm quyền. Những token cũ mang phiên bản thấp hơn sẽ không còn khớp và bị từ chối.
+When many tokens need to be invalidated at once, a system can use a **token version** or **session version**. Each token carries the version value active at issuance. To revoke a group of tokens, the server increments the current version in the authoritative datastore. Older tokens carrying a lower version no longer match and are rejected.
 
-Ví dụ:
+Example:
 
-- Alice đang có ba access token và hai refresh token được phát hành với token_version = 4.
-- Alice đổi mật khẩu và hệ thống tăng phiên bản tài khoản lên 5.
-- Các token mang phiên bản 4 bị từ chối ở lần kiểm tra tiếp theo.
-- Token mới chỉ được phát hành với phiên bản 5 sau khi quy trình xác thực/ủy quyền cho phép.
+- Alice holds three access tokens and two refresh tokens issued with `token_version = 4`.
+- Alice changes her password, and the system increments her account version to `5`.
+- Tokens carrying version `4` are rejected on their next verification check.
+- New tokens are issued with version `5` only after authentication/authorization allows it.
 
-Pattern này giúp thu hồi theo nhóm mà không phải lưu riêng từng jti của mọi token. Đổi lại, mỗi lần xác minh cần đọc hoặc kiểm tra một trạng thái phiên bản hiện tại, trực tiếp hoặc qua cache. Vì vậy, JWT sử dụng version check không còn hoàn toàn stateless.
+This pattern enables group revocation without storing a separate `jti` for every token. In return, each verification must read or check current version state, directly or via cache. Consequently, JWTs using version checks are no longer purely stateless.
 
-## 2. Hai phạm vi phiên bản thường dùng
+## 2. Two Commonly Used Version Scopes
 
-Không có một claim JWT chuẩn chung tên token_version hoặc session_version được mọi hệ thống dùng giống nhau. Đây thường là claim riêng của profile ứng dụng. Cần định nghĩa rõ phạm vi, kiểu dữ liệu và nơi lưu giá trị hiện tại.
+There is no universal standard JWT claim named `token_version` or `session_version` shared across all systems. These are typically private application profile claims. Clearly define scope, data type, and where the authoritative value is stored.
 
-### Phiên bản cấp người dùng/tài khoản
+### User/Account-Level Version
 
-Một trường như token_version được lưu trên bản ghi người dùng. Tất cả token của người dùng đều mang cùng giá trị tại thời điểm phát hành.
+A field like `token_version` is persisted on the user record. All tokens for that user carry the same value at the time of issuance.
 
-Ví dụ payload:
+Example payload:
 
 ~~~json
 {
@@ -36,22 +36,22 @@ Ví dụ payload:
 }
 ~~~
 
-Khi server tăng token_version từ 4 lên 5, mọi token của user có phiên bản 4 đều không còn hợp lệ theo policy kiểm tra version.
+When the server increments `token_version` from `4` to `5`, every user token with version `4` becomes invalid under the version-checking policy.
 
-Phạm vi này phù hợp khi muốn thu hồi tất cả phiên đăng nhập của một tài khoản, ví dụ:
+This scope fits when revoking all login sessions of an account, such as when:
 
-- Người dùng đổi hoặc đặt lại mật khẩu.
-- Tài khoản bị khóa, vô hiệu hóa hoặc nghi bị xâm phạm.
-- Quản trị viên buộc đăng xuất mọi thiết bị.
-- Quyền hoặc trạng thái bảo mật của tài khoản thay đổi theo chính sách yêu cầu thu hồi credential cũ.
+- The user changes or resets their password.
+- The account is locked, disabled, or suspected of compromise.
+- An administrator forces a global logout across all devices.
+- Account privileges or security posture change under a policy requiring revocation of old credentials.
 
-Nhược điểm là người dùng không thể giữ phiên trên thiết bị A trong khi chỉ đăng xuất thiết bị B nếu chỉ có một version toàn tài khoản.
+The drawback is that the user cannot keep an active session on Device A while logging out only Device B if only an account-wide version exists.
 
-### Phiên bản cấp phiên đăng nhập
+### Login-Session-Level Version
 
-Nếu cần thu hồi một phiên hoặc một nhóm token thuộc một lần đăng nhập, có thể tạo bản ghi phiên riêng. Mỗi token mang định danh phiên và version của phiên đó.
+If a single session or the group of tokens from one login must be revocable independently, create a dedicated session record. Each token carries that session's identifier and version.
 
-Ví dụ payload:
+Example payload:
 
 ~~~json
 {
@@ -65,7 +65,7 @@ Ví dụ payload:
 }
 ~~~
 
-Server lưu trạng thái tương ứng:
+The server persists matching state:
 
 ~~~json
 {
@@ -76,24 +76,24 @@ Server lưu trạng thái tương ứng:
 }
 ~~~
 
-Khi người dùng đăng xuất một thiết bị, server tăng session_version hoặc đánh dấu session là revoked. Các access token và refresh token thuộc session đó sẽ bị từ chối, trong khi phiên ở thiết bị khác vẫn có thể tiếp tục.
+When the user logs out one device, the server increments `session_version` or marks the session revoked. Access tokens and refresh tokens bound to that session are rejected, while sessions on other devices can continue.
 
-session_id phải là định danh khó đoán, duy nhất trong phạm vi hệ thống và không được dùng như bí mật thay cho xác thực. Giá trị này chỉ giúp tra cứu đúng bản ghi phiên; chữ ký token và các kiểm tra khác vẫn bắt buộc.
+`session_id` must be an unpredictable, system-wide unique identifier and must never be used as a secret replacing authentication. It merely locates the right session record; token signatures and other validations remain mandatory.
 
-### So sánh phạm vi
+### Scope Comparison
 
-| Cơ chế | Trạng thái hiện tại được lưu ở đâu? | Khi tăng/thu hồi | Phạm vi token bị ảnh hưởng |
+| Mechanism | Where is current state stored? | On increment/revocation | Affected token scope |
 | --- | --- | --- | --- |
-| User token version | Bản ghi user/account | Tăng version của user | Tất cả token của user |
-| Session version | Bản ghi của từng session | Tăng version hoặc revoke session | Token thuộc một session |
-| Token family state | Bản ghi refresh-token family | Revoke family hoặc đánh dấu reuse | Token thuộc một chuỗi refresh cụ thể |
-| jti denylist | Danh sách token ID bị thu hồi | Thêm một jti | Một token cụ thể |
+| User token version | User/account record | Increment user's version | All tokens of that user |
+| Session version | Per-session record | Increment version or revoke session | Tokens belonging to one session |
+| Token family state | Refresh-token family record | Revoke family or mark reuse | Tokens in a specific refresh chain |
+| `jti` denylist | List of revoked token IDs | Add one `jti` | One specific token |
 
-Các cơ chế có thể kết hợp. Ví dụ, kiểm tra user version để thu hồi toàn tài khoản, session version để đăng xuất một thiết bị và refresh-token family để phát hiện việc sử dụng lại refresh token.
+These mechanisms can be combined. For example, check user version for account-wide revocation, session version for single-device logout, and refresh-token families to detect refresh token reuse.
 
-## 3. Mô hình dữ liệu và claim
+## 3. Data Model and Claims
 
-Một thiết kế đơn giản có thể dùng hai loại bản ghi:
+A simple design can use two record types:
 
 ~~~sql
 CREATE TABLE user_security_state (
@@ -114,9 +114,9 @@ CREATE TABLE login_session (
 );
 ~~~
 
-Đây là schema minh họa. Một hệ thống có thể dùng database khác, key-value store hoặc session service; điều quan trọng là dữ liệu phiên bản phải được cập nhật nguyên tử và tra cứu theo đúng user/session.
+This is an illustrative schema. A system may use a different database, key-value store, or session service; what matters is updating version state atomically and looking it up for the exact user/session.
 
-Khi phát hành JWT, AS đọc trạng thái hiện tại rồi đưa version vào claim:
+When issuing a JWT, the AS reads current state and embeds the version into claims:
 
 ~~~text
 userState = loadCurrentUserSecurityState(userId)
@@ -136,69 +136,69 @@ claims = {
 return signJwt(claims, configuredSigningKey)
 ~~~
 
-Tên claim trong ví dụ là private application claims. Các bên phát hành và xác minh phải thống nhất tên, kiểu dữ liệu và ngữ nghĩa trong token profile. Không dùng một claim version với ý nghĩa khác nhau giữa các API.
+The claim names above are private application claims. Issuers and verifiers must agree on names, data types, and semantics in the token profile. Never use a single version claim with inconsistent meanings across APIs.
 
-### Kiểu dữ liệu và giá trị
+### Data Types and Values
 
-- Version nên là số nguyên không âm, có miền giá trị được xác định rõ.
-- Không chấp nhận string "4", số thực 4.0, boolean hoặc object thay cho integer nếu profile yêu cầu integer.
-- Không tự mặc định claim bị thiếu thành 0 khi profile yêu cầu version.
-- Không để client tự chọn hoặc tự tăng version.
-- Không giảm version, tái sử dụng giá trị cũ hoặc reset về 0 khi xóa/tạo lại tài khoản.
-- Version không phải secret và không thay thế chữ ký, session identifier hoặc credential.
+- Versions should be non-negative integers with a well-defined range.
+- Reject string `"4"`, float `4.0`, booleans, or objects where the profile requires an integer.
+- Never default a missing claim to `0` when the profile mandates a version.
+- Never allow clients to supply or increment versions.
+- Never decrement versions, reuse old values, or reset to `0` when deleting and recreating an account.
+- Versions are not secrets and do not replace signatures, session identifiers, or credentials.
 
-Nếu cần hỗ trợ token được phát hành trước khi triển khai versioning, phải có chính sách migration riêng với thời điểm cắt chuyển rõ ràng. Không âm thầm coi mọi token thiếu version là phiên bản hiện tại.
+If tokens issued prior to rolling out versioning must be supported, define an explicit migration policy with a clear cutoff timestamp. Never silently treat missing-version tokens as matching the current version.
 
-## 4. Quy trình xác minh token có version
+## 4. Workflow for Verifying Versioned Tokens
 
-Version trong JWT chỉ đáng tin sau khi token đã qua xác minh chữ ký bằng khóa thuộc nguồn tin cậy. Không được đọc sub, token_version hoặc session_id từ token chưa xác minh rồi dùng các giá trị đó để quyết định phiên nào được chấp nhận.
+The version inside a JWT is trustworthy only after the token passes signature verification using a trusted key. Never read `sub`, `token_version`, or `session_id` from an unverified token to decide which session is accepted.
 
-Quy trình cho một access token:
+Workflow for an access token:
 
-1. Parse token theo profile và giới hạn kích thước.
-2. Xác minh chữ ký bằng thuật toán allowlist và khóa tin cậy.
-3. Kiểm tra iss, aud, exp, nbf, loại token và các claim bắt buộc.
-4. Đọc sub và token_version từ claims đã xác minh.
-5. Tải trạng thái bảo mật hiện tại của đúng user.
-6. Từ chối nếu user không tồn tại, bị khóa hoặc trạng thái không cho phép đăng nhập.
-7. So sánh version trong token với version hiện tại theo đúng quy tắc profile.
-8. Nếu dùng session version, tra cứu session, xác minh session thuộc đúng user, còn active/chưa hết hạn và version khớp.
-9. Chỉ tạo authenticated context và thực hiện authorization sau khi mọi bước đều thành công.
+1. Parse the token per profile and size limits.
+2. Verify the signature using an allowlisted algorithm and trusted key.
+3. Validate `iss`, `aud`, `exp`, `nbf`, token type, and mandatory claims.
+4. Read `sub` and `token_version` from verified claims.
+5. Load current security state for that exact user.
+6. Reject if the user does not exist, is locked, or has a status disallowing login.
+7. Compare the token's version with the current version per exact profile rules.
+8. If using session versioning, look up the session, verify it belongs to the right user, confirm it is active/unexpired, and match its version.
+9. Create the authenticated context and perform authorization only after every step passes.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận JWT"] --> B["Xác minh chữ ký và token profile"]
-    B --> C{"Token và claims hợp lệ?"}
-    C -- Không --> X["Từ chối"]
-    C -- Có --> D["Đọc sub và token_version đã xác minh"]
-    D --> E["Đọc trạng thái user hiện tại"]
-    E --> F{"Tài khoản active và version khớp?"}
-    F -- Không --> X
-    F -- Có --> G{"Profile có yêu cầu session version?"}
-    G -- Không --> H["Tiếp tục authorization"]
-    G -- Có --> I["Đọc session theo session_id"]
-    I --> J{"Session active, thuộc user và version khớp?"}
-    J -- Không --> X
-    J -- Có --> H
-    H --> K["Cho phép xử lý request theo scope/role"]
+    A["Receive JWT"] --> B["Verify signature and token profile"]
+    B --> C{"Token and claims valid?"}
+    C -- No --> X["Reject"]
+    C -- Yes --> D["Read verified sub and token_version"]
+    D --> E["Read current user state"]
+    E --> F{"Account active and version matches?"}
+    F -- No --> X
+    F -- Yes --> G{"Profile requires session version?"}
+    G -- No --> H["Proceed to authorization"]
+    G -- Yes --> I["Read session by session_id"]
+    I --> J{"Session active, owned by user, and version matches?"}
+    J -- No --> X
+    J -- Yes --> H
+    H --> K["Allow request processing per scope/role"]
 ~~~
 
-### So sánh bằng hay nhỏ hơn?
+### Exact Match or Less-Than Comparison?
 
-Có hai quy ước phổ biến:
+Two common conventions exist:
 
-- **Exact match:** chấp nhận khi token_version == current_token_version.
-- **Minimum version:** chấp nhận khi token_version >= minimum_accepted_version, với quy tắc phát hành bảo đảm không thể có token mang version tương lai tùy ý.
+- **Exact match:** accept when `token_version == current_token_version`.
+- **Minimum version:** accept when `token_version >= minimum_accepted_version`, with issuance rules guaranteeing no arbitrary future-version tokens can be minted.
 
-Exact match thường dễ hiểu và phù hợp với một bộ đếm epoch được tăng mỗi khi thu hồi. Minimum version hữu ích trong một số mô hình migration hoặc phát hành phân tán nhưng cần policy chặt chẽ để tránh token có version cao bất thường.
+Exact match is generally simpler to reason about and fits an epoch counter incremented on every revocation. Minimum version can help in certain migration or distributed issuance models, but requires strict policies to prevent abnormally high-versioned tokens.
 
-Không dùng phép so sánh token_version >= current_version một cách tùy tiện nếu token được ký bởi issuer nhưng issuer có thể phát hành version tương lai do cache stale hoặc lỗi đồng bộ. Với pattern thông thường, nên dùng exact match.
+Never use `token_version >= current_version` casually if an issuer could mint future versions due to stale caches or synchronization bugs. For typical patterns, prefer exact match.
 
-## 5. Vô hiệu hóa tất cả token của một người dùng
+## 5. Invalidating All Tokens of a User
 
-Khi cần đăng xuất toàn bộ thiết bị hoặc xử lý sự cố tài khoản, server tăng version cấp user bằng thao tác nguyên tử.
+When logging out all devices or responding to an account incident, the server increments the user-level version atomically.
 
-Ví dụ:
+Example:
 
 ~~~sql
 UPDATE user_security_state
@@ -207,33 +207,33 @@ SET token_version = token_version + 1,
 WHERE user_id = :user_id;
 ~~~
 
-Các bước nghiệp vụ:
+Operational steps:
 
-1. Xác thực người thực hiện hành động (người dùng, quản trị viên hoặc quy trình bảo mật).
-2. Cập nhật version trong kho trạng thái có thẩm quyền bằng transaction/atomic operation.
-3. Commit thay đổi trước khi báo thao tác thu hồi đã hoàn tất.
-4. Phát sự kiện invalidate cache tới các resource server/region nếu có cache.
-5. Thu hồi refresh-token family/session theo policy nếu chúng có trạng thái riêng.
-6. Ghi audit event gồm user, lý do, thời điểm và actor thực hiện; không ghi token thô.
-7. Những token cũ bị từ chối ở lần kiểm tra version tiếp theo.
+1. Authenticate the actor performing the action (user, administrator, or security workflow).
+2. Update the version in the authoritative state store via an atomic operation/transaction.
+3. Commit the change before reporting revocation complete.
+4. Broadcast cache-invalidation events to resource servers/regions if caching is used.
+5. Revoke refresh-token families/sessions per policy if they track separate state.
+6. Log an audit event with user, reason, timestamp, and actor; never log raw tokens.
+7. Older tokens are rejected at the next version check.
 
-Ví dụ:
+Example:
 
-| Thời điểm | Version tài khoản | Token | Kết quả |
+| Time | Account version | Token | Outcome |
 | --- | ---: | --- | --- |
-| Trước thu hồi | 4 | Token A: version 4 | Hợp lệ nếu các kiểm tra khác đạt |
-| Trước thu hồi | 4 | Token B: version 4 | Hợp lệ nếu các kiểm tra khác đạt |
-| Sau thu hồi | 5 | Token A: version 4 | Từ chối |
-| Sau thu hồi | 5 | Token B: version 4 | Từ chối |
-| Sau thu hồi và xác thực lại | 5 | Token C: version 5 | Có thể hợp lệ nếu được phát hành đúng policy |
+| Before revocation | 4 | Token A: version 4 | Valid if other checks pass |
+| Before revocation | 4 | Token B: version 4 | Valid if other checks pass |
+| After revocation | 5 | Token A: version 4 | Rejected |
+| After revocation | 5 | Token B: version 4 | Rejected |
+| After revocation and re-auth | 5 | Token C: version 5 | Valid if issued per policy |
 
-Việc tăng version không tự làm token mới trở nên hợp lệ. Người dùng vẫn phải vượt qua quy trình xác thực và authorization để nhận token mới.
+Incrementing the version does not automatically make new tokens valid. The user must still pass authentication and authorization to obtain new tokens.
 
-## 6. Vô hiệu hóa token của một phiên hoặc thiết bị
+## 6. Invalidating Tokens of One Session or Device
 
-Khi người dùng chọn "đăng xuất thiết bị này" hoặc quản trị viên cần thu hồi một phiên cụ thể, không nên tăng version toàn user nếu muốn các thiết bị khác tiếp tục hoạt động.
+When a user selects "log out this device" or an administrator needs to revoke a specific session, avoid incrementing the user-wide version if other devices should keep working.
 
-Một cách là tăng version của session:
+One approach is incrementing the session's version:
 
 ~~~sql
 UPDATE login_session
@@ -244,7 +244,7 @@ WHERE session_id = :session_id
   AND status = 'active';
 ~~~
 
-Một cách khác là đánh dấu session revoked:
+Another approach is marking the session revoked:
 
 ~~~sql
 UPDATE login_session
@@ -256,19 +256,19 @@ WHERE session_id = :session_id
   AND status = 'active';
 ~~~
 
-Khi kiểm tra token, server phải xác minh session thuộc đúng sub. Không chỉ tra cứu session_id rồi chấp nhận; nếu một session ID bị ghép với user khác do lỗi mapping, có thể tạo nhầm quyền.
+When checking a token, the server must verify that the session belongs to the exact `sub`. Never look up `session_id` alone and accept; if a session ID were mapped to another user due to a bug, wrong privileges could be granted.
 
-Session version hữu ích khi một session có nhiều access token hoặc refresh token qua các lần làm mới. Tăng version sẽ thu hồi cả nhóm token của session mà không cần biết từng jti.
+Session versioning is helpful when a single session spans multiple access tokens or refresh tokens across renewals. Incrementing the version revokes the entire session's token group without tracking every individual `jti`.
 
-## 7. Kết hợp user version và session version
+## 7. Combining User Version and Session Version
 
-Hệ thống có thể kiểm tra cả hai:
+A system can enforce both:
 
-- token_version đại diện epoch bảo mật cấp tài khoản.
-- session_id xác định một lần đăng nhập.
-- session_version đại diện epoch của session.
+- `token_version` represents the account-level security epoch.
+- `session_id` identifies a specific login instance.
+- `session_version` represents that session's epoch.
 
-Một token chỉ được chấp nhận khi:
+A token is accepted only when:
 
 ~~~text
 token.token_version == user.current_token_version
@@ -282,27 +282,27 @@ AND
 token.session_version == session.current_session_version
 ~~~
 
-Nhờ đó:
+As a result:
 
-- Tăng user version: thu hồi token trên mọi thiết bị.
-- Tăng session version hoặc revoke một session: thu hồi token của một thiết bị/phiên.
-- Revoke refresh-token family: chặn một chuỗi refresh cụ thể nếu phát hiện reuse hoặc compromise.
+- Incrementing user version revokes tokens across all devices.
+- Incrementing session version or revoking a session revokes tokens for one device/session.
+- Revoking a refresh-token family stops a specific refresh chain upon detected reuse or compromise.
 
-Không bắt buộc mọi hệ thống phải dùng cả ba lớp. Chọn mức chi tiết phù hợp với yêu cầu thu hồi, chi phí đọc trạng thái và độ phức tạp vận hành.
+Not every system needs all three layers. Pick the granularity matching revocation needs, state-lookup cost, and operational complexity.
 
-## 8. Refresh token phải tuân theo version hiện tại
+## 8. Refresh Tokens Must Respect Current Versions
 
-Nếu access token có version nhưng refresh endpoint không kiểm tra version, người dùng có thể tiếp tục dùng refresh token cũ để nhận access token mới. Điều đó vô hiệu hóa mục tiêu thu hồi theo nhóm.
+If access tokens carry a version but the refresh endpoint ignores versions, a user can keep exchanging an old refresh token for new access tokens. That defeats group revocation.
 
-Khi refresh:
+During refresh:
 
-1. Xác minh refresh token bằng cơ chế tương ứng; không coi việc decode là đủ.
-2. Kiểm tra issuer, audience/token type, expiration và trạng thái refresh-token family.
-3. Đọc user version hiện tại và so sánh với version trong refresh token.
-4. Nếu có session binding, kiểm tra session active và session version khớp.
-5. Nếu version không khớp hoặc session đã bị revoke, từ chối refresh và xử lý family theo policy.
-6. Nếu hợp lệ, phát hành access token mới mang version hiện tại; áp dụng refresh token rotation nếu profile yêu cầu.
-7. Lưu trạng thái refresh token mới và vô hiệu hóa token cũ theo quy tắc rotation.
+1. Verify the refresh token via its appropriate mechanism; decoding alone is insufficient.
+2. Validate issuer, audience/token type, expiration, and refresh-token family status.
+3. Read the current user version and compare it against the refresh token's version.
+4. If session-bound, verify the session is active and `session_version` matches.
+5. If versions mismatch or the session is revoked, reject the refresh and handle the family per policy.
+6. If valid, issue a new access token bearing the current version; apply refresh token rotation if required by the profile.
+7. Persist the new refresh token state and invalidate the old token per rotation rules.
 
 ~~~mermaid
 sequenceDiagram
@@ -322,173 +322,173 @@ sequenceDiagram
     end
 ~~~
 
-Không cho refresh token tự khai version mới. Giá trị version trong token đầu vào phải được xác minh, sau đó đối chiếu với trạng thái hiện tại do server quản lý.
+Never let a refresh request self-declare a new version. The incoming token's version must be verified and compared against server-managed current state.
 
-## 9. So sánh versioning với jti denylist và token introspection
+## 9. Comparing Versioning With `jti` Denylists and Token Introspection
 
-Versioning là một cách thu hồi theo nhóm; nó không thay thế mọi cơ chế thu hồi.
+Versioning is a group-revocation technique; it does not replace every revocation mechanism.
 
-| Cơ chế | Độ hạt thu hồi | Trạng thái online cần kiểm tra? | Điểm mạnh | Giới hạn |
+| Mechanism | Revocation Granularity | Requires Online State Check? | Strengths | Limitations |
 | --- | --- | --- | --- | --- |
-| User token version | Toàn bộ token của user | Có, hoặc cache | Thu hồi toàn tài khoản đơn giản | Không thu hồi riêng một thiết bị |
-| Session version/status | Token thuộc một session | Có, hoặc cache | Đăng xuất riêng thiết bị/phiên | Cần session record và lookup |
-| jti denylist | Một token cụ thể | Có, hoặc cache | Thu hồi chính xác từng token | Tăng số bản ghi theo số token bị thu hồi |
-| Token introspection | Theo trạng thái token tại AS | Có request tới AS hoặc cache response | AS có thể trả trạng thái và metadata tập trung | Tăng phụ thuộc mạng/AS |
-| Access token lifetime ngắn | Tự hết hiệu lực theo thời gian | Không cần lookup nếu chỉ dùng chữ ký/claims | Giảm cửa sổ rủi ro và chi phí trạng thái | Không thu hồi ngay lập tức |
+| User token version | All tokens of a user | Yes, or cached | Simple account-wide revocation | Cannot revoke one device independently |
+| Session version/status | Tokens of one session | Yes, or cached | Per-device/per-session logout | Requires session records and lookups |
+| `jti` denylist | One specific token | Yes, or cached | Precise per-token revocation | Record count grows with number of revoked tokens |
+| Token introspection | Token status at the AS | Request to AS or cached response | AS returns centralized status and metadata | Increases network/AS dependency |
+| Short access token lifetime | Natural expiration over time | No lookup if signature/claims-only | Shrinks risk window and state overhead | Does not revoke immediately |
 
-Một hệ thống có thể kết hợp:
+A system can combine these:
 
-- Access token ngắn hạn để giới hạn thời gian lạm dụng.
-- User version cho sự kiện bảo mật ảnh hưởng toàn tài khoản.
-- Session version để đăng xuất một thiết bị.
-- jti denylist cho token bị lộ cần thu hồi riêng.
-- Introspection hoặc centralized authorization cho resource có yêu cầu thu hồi gần như tức thời.
+- Short-lived access tokens to limit exposure windows.
+- User version for account-wide security events.
+- Session version for single-device logout.
+- `jti` denylist for individual compromised tokens needing targeted revocation.
+- Introspection or centralized authorization for resources demanding near-instant revocation.
 
-## 10. Cache, tính nhất quán và độ trễ thu hồi
+## 10. Caching, Consistency, and Revocation Latency
 
-Nếu mọi request đều đọc database để so sánh version, chi phí và tải hệ thống có thể tăng. Cache version giúp giảm tải nhưng tạo ra khoảng trễ: resource server có thể tiếp tục thấy version cũ sau khi server đã tăng version.
+Querying the database on every request to compare versions can increase cost and load. Caching versions lowers load, but introduces a lag window: resource servers may keep seeing an old version after the server has incremented it.
 
-Ví dụ:
+Example:
 
-1. Database đổi version từ 4 lên 5.
-2. Resource Server A đã cache version 4 trong 60 giây.
-3. Token cũ mang version 4 vẫn có thể được chấp nhận ở A trong thời gian cache chưa hết hạn.
-4. Sau khi cache hết hạn hoặc nhận sự kiện invalidate, A đọc version 5 và từ chối token cũ.
+1. Database updates version from `4` to `5`.
+2. Resource Server A cached version `4` for 60 seconds.
+3. Old tokens with version `4` may still be accepted by A until that cache expires.
+4. Once the cache expires or receives an invalidation event, A reads version `5` and rejects the old token.
 
-Vì vậy, thời gian cache là một phần của **revocation latency**, không chỉ là tối ưu hiệu năng.
+Therefore, cache duration is part of **revocation latency**, not merely a performance tuning knob.
 
-Các lựa chọn:
+Options:
 
-- **Strongly consistent lookup:** đọc trạng thái hiện tại từ kho dữ liệu có consistency phù hợp ở mỗi lần xác minh. Độ trễ thu hồi thấp hơn nhưng tăng tải và phụ thuộc hạ tầng.
-- **Short-lived cache:** cache version trong thời gian ngắn. Thu hồi có độ trễ tối đa gần với TTL cộng độ trễ phân phối.
-- **Event-driven invalidation:** phát sự kiện khi version thay đổi để xóa cache trên các node. Nên kết hợp TTL làm cơ chế dự phòng vì sự kiện có thể thất lạc.
-- **Hybrid:** dùng cache ngắn, event invalidation và authoritative lookup cho thao tác rủi ro cao.
+- **Strongly consistent lookup:** read current state from a suitably consistent store on each verification. Lower revocation latency, higher load and infrastructure coupling.
+- **Short-lived cache:** cache versions briefly. Maximum revocation delay approximates TTL plus propagation delay.
+- **Event-driven invalidation:** emit events on version changes to evict node caches. Always pair with a fallback TTL in case events are lost.
+- **Hybrid:** short cache plus event invalidation, plus authoritative lookups for high-risk actions.
 
-### Multi-region và replica lag
+### Multi-Region and Replica Lag
 
-Nếu version được ghi ở region A nhưng resource server ở region B đọc replica chưa đồng bộ, region B có thể tiếp tục chấp nhận token cũ. Cần xác định:
+If a version write occurs in Region A while a resource server in Region B reads an out-of-sync replica, Region B may continue accepting old tokens. Define:
 
-- Nơi nào là nguồn dữ liệu có thẩm quyền.
-- Mức consistency cần thiết cho thao tác thu hồi.
-- Cách phân phối sự kiện invalidate qua region.
-- Cách xử lý khi một region mất kết nối với nguồn trạng thái.
-- Thời gian tối đa token cũ còn được chấp nhận sau khi revoke.
+- Where the authoritative data source lives.
+- What consistency level revocation operations require.
+- How invalidation events propagate across regions.
+- How to behave if a region loses connectivity to the state source.
+- Maximum duration old tokens may still be accepted post-revocation.
 
-Không tuyên bố "logout tức thời" nếu cache, replica hoặc request đang xử lý vẫn có thể dùng trạng thái cũ. Hãy định nghĩa và đo revocation latency thực tế.
+Never advertise "instant logout" if caches, replicas, or in-flight requests can still observe stale state. Define and measure real revocation latency.
 
-## 11. Race condition khi phát hành và thu hồi
+## 11. Race Conditions During Issuance and Revocation
 
-Versioning cần xử lý các thao tác đồng thời:
+Versioning must account for concurrent operations:
 
-### Phát hành token cùng lúc với tăng version
+### Token Issuance Concurrent With Version Increment
 
-Giả sử AS đọc version 4, sau đó quản trị viên tăng lên 5, rồi AS mới ký token chứa version 4. Token đó sẽ bị từ chối ở lần kiểm tra tiếp theo nếu resource server đã thấy version 5. Điều này an toàn nhưng có thể khiến client vừa đăng nhập nhận token không dùng được.
+Suppose the AS reads version `4`, then an admin increments it to `5`, and then the AS signs a token containing version `4`. That token will fail on the next check once resource servers observe version `5`. This is safe, though a freshly logged-in client might receive an unusable token.
 
-Để giảm lỗi:
+To reduce errors:
 
-- Đọc version và tạo session trong transaction hoặc qua thao tác nhất quán phù hợp.
-- Có thể kiểm tra lại version ngay trước khi hoàn tất phát hành nếu quy trình yêu cầu.
-- Đảm bảo token không được phát hành từ cache version cũ sau một sự kiện revoke đã commit.
-- Chấp nhận rằng token được phát hành đồng thời với revoke có thể bị từ chối; client cần xử lý yêu cầu xác thực lại.
+- Read the version and create the session inside a transaction or suitably consistent operation.
+- Optionally re-check the version right before completing issuance if workflows require.
+- Ensure tokens are never minted from stale cached versions after a committed revocation event.
+- Accept that tokens issued concurrently with a revocation may be rejected; clients must handle re-authentication requests.
 
-### Request đang xử lý khi version thay đổi
+### In-Flight Requests When Version Changes
 
-Một request có thể đã kiểm tra version 4 ngay trước khi server tăng lên 5, rồi tiếp tục xử lý sau thời điểm revoke. Version check không tự hủy một request đã qua bước xác minh.
+A request may pass a version `4` check moments before the server increments to `5`, continuing execution past the revocation timestamp. Version checks do not automatically abort an already verified request.
 
-Với thao tác rủi ro cao, có thể cần kiểm tra trạng thái trong transaction nghiệp vụ hoặc kiểm tra lại quyền ngay trước khi commit thay đổi. Không phải mọi request đều có thể bị thu hồi giữa chừng.
+For high-risk actions, re-check state inside the business transaction or right before commit. Not every request can be aborted mid-flight.
 
-### Tăng version phải nguyên tử
+### Version Increments Must Be Atomic
 
-Tránh mô hình read-modify-write không khóa:
+Avoid unlocked read-modify-write patterns:
 
 ~~~text
 current = readVersion(user)
 writeVersion(user, current + 1)
 ~~~
 
-Hai request đồng thời có thể cùng đọc 4 và cùng ghi 5, làm mất một lần tăng. Dùng atomic increment, optimistic locking có retry hoặc transaction/row lock phù hợp.
+Two concurrent requests can both read `4` and both write `5`, losing an increment. Use atomic increments, optimistic locking with retries, or transactions/row locks.
 
-Version phải tăng đơn điệu. Không reset hoặc tái sử dụng version khi xóa rồi tạo lại tài khoản; dùng định danh user bất biến và trạng thái bảo mật mới có epoch riêng để tránh token cũ vô tình khớp lại.
+Versions must increase monotonically. Never reset or reuse versions when deleting and recreating accounts; use immutable user IDs and fresh security state epochs so old tokens can never accidentally match again.
 
-## 12. Các trường hợp nên tăng version hoặc revoke session
+## 12. Events That Should Increment Versions or Revoke Sessions
 
-| Sự kiện | Phạm vi thường phù hợp | Ghi chú |
+| Event | Typical Appropriate Scope | Notes |
 | --- | --- | --- |
-| Đổi mật khẩu theo yêu cầu người dùng | User version hoặc các session khác theo policy | Một số hệ thống giữ phiên hiện tại; phải quy định rõ |
-| Đặt lại mật khẩu do nghi bị chiếm quyền | User version và revoke mọi session/refresh family | Thường cần thu hồi toàn bộ credential cũ |
-| Tài khoản bị khóa/vô hiệu hóa | User status + user version | Không chỉ dựa vào version nếu account inactive |
-| Đăng xuất một thiết bị | Session status/version | Giữ các thiết bị khác hoạt động |
-| Đăng xuất mọi thiết bị | User version và revoke toàn bộ session | Cần đồng bộ trạng thái cache |
-| Phát hiện refresh token reuse | Revoke token family hoặc session; có thể tăng user version tùy mức độ | Phụ thuộc chính sách AS |
-| Vai trò/quyền quan trọng thay đổi | Tăng user version nếu token chứa quyền cũ không được phép tiếp tục | Hoặc đọc quyền hiện tại ở authorization layer |
-| Khóa ký JWT bị compromise | Xử lý theo key/issuer-wide policy | User version không đủ để thu hồi token của mọi user ký bằng khóa đó |
-| Người dùng đóng một session cụ thể | Revoke session | Không cần tăng toàn user version |
+| User-initiated password change | User version or other sessions per policy | Some systems preserve the current session; must be explicitly specified |
+| Password reset due to suspected compromise | User version and revoke all sessions/refresh families | Usually requires revoking all old credentials |
+| Account locked/disabled | User status + user version | Do not rely solely on version if account is inactive |
+| Single-device logout | Session status/version | Keeps other devices active |
+| All-device logout | User version and revoke all sessions | Requires cache state synchronization |
+| Refresh token reuse detected | Revoke token family or session; optionally increment user version depending on severity | Depends on AS policy |
+| Critical role/permission change | Increment user version if tokens hold stale disallowed privileges | Or evaluate current permissions at the authorization layer |
+| JWT signing key compromised | Handle per key/issuer-wide policy | User version cannot revoke tokens of all users signed by that key |
+| User closes a specific session | Revoke session | No need to increment user-wide version |
 
-Không phải mọi thay đổi profile đều bắt buộc tăng version. Cần đánh giá liệu token cũ có còn được phép giữ quyền đã cấp hay không và chọn phạm vi thu hồi nhỏ nhất đáp ứng yêu cầu bảo mật.
+Not every profile change warrants a version bump. Assess whether old tokens may keep previously granted claims and pick the narrowest revocation scope that satisfies security requirements.
 
-## 13. Các lỗi bảo mật thường gặp
+## 13. Common Security Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ tăng version nhưng không kiểm tra ở resource server | Token cũ vẫn được chấp nhận tới exp | Kiểm tra version trong mọi luồng xác minh cần thu hồi theo nhóm |
-| Kiểm tra version trước khi xác minh chữ ký | Token giả có thể điều khiển user/session lookup | Chỉ dùng claims sau khi chữ ký và profile hợp lệ |
-| Chỉ kiểm tra access token, bỏ qua refresh token | Refresh token cũ tiếp tục cấp access token mới | Kiểm tra version và trạng thái family ở refresh endpoint |
-| Dùng một user version cho đăng xuất riêng thiết bị | Thu hồi cả các thiết bị khác ngoài ý muốn | Dùng session version/status |
-| Dùng session version nhưng không ràng buộc session với sub | Token có thể tham chiếu session của user khác | Kiểm tra session.user_id bằng subject đã xác minh |
-| Mặc định claim thiếu bằng 0 | Token cũ hoặc token sai profile có thể được chấp nhận | Bắt buộc claim theo profile hoặc xử lý migration rõ ràng |
-| Cho client tự gửi version mong muốn | Client có thể cố vượt trạng thái revoke | Version chỉ do server quản lý |
-| Dùng >= không có policy | Token version tương lai có thể được chấp nhận | Ưu tiên exact match hoặc định nghĩa minimum-version semantics chặt chẽ |
-| Cache version quá lâu | Token cũ còn được chấp nhận sau revoke | Đặt revocation-latency objective và TTL tương ứng |
-| Không invalidate cache giữa các node/region | Một số node tiếp tục dùng version cũ | Event invalidation, TTL dự phòng và consistency policy |
-| Tăng version bằng read-modify-write không nguyên tử | Mất lần tăng khi có concurrency | Atomic increment hoặc transaction có concurrency control |
-| Reset version khi xóa/tạo lại user | Token cũ có thể khớp lại nếu định danh bị tái sử dụng | Giữ ID bất biến/epoch riêng, không tái sử dụng trạng thái |
-| Xem versioning là thay thế hoàn toàn jti/introspection | Không đáp ứng nhu cầu thu hồi riêng lẻ hoặc tức thời | Kết hợp cơ chế theo độ hạt cần thiết |
-| Tuyên bố logout tức thời dù có cache/request đang chạy | Kỳ vọng bảo mật sai | Công bố và đo revocation latency thực tế |
+| Incrementing version without checking it at resource servers | Old tokens stay accepted until `exp` | Check versions in every verification path requiring group revocation |
+| Checking version before verifying signature | Forged tokens can drive user/session lookups | Use claims only after signature and profile validation |
+| Checking access tokens only, ignoring refresh tokens | Old refresh tokens keep minting new access tokens | Verify version and family state at the refresh endpoint |
+| Using a user-wide version for single-device logout | Unintentionally logs out other devices | Use session version/status |
+| Using session version without binding session to `sub` | Token could reference another user's session | Verify `session.user_id` matches verified subject |
+| Defaulting missing version claims to `0` | Legacy or wrong-profile tokens might pass | Require claims per profile or handle migration explicitly |
+| Letting clients submit desired versions | Clients could attempt to bypass revocation | Versions are strictly server-managed |
+| Using `>=` without policy constraints | Future-versioned tokens might be accepted | Prefer exact match or strictly define minimum-version semantics |
+| Caching versions too long | Old tokens stay accepted after revocation | Define revocation-latency objectives and matching TTLs |
+| Not invalidating caches across nodes/regions | Some nodes keep using stale versions | Event invalidation, fallback TTLs, and consistency policies |
+| Non-atomic read-modify-write increments | Lost updates under concurrency | Atomic increments or concurrency-controlled transactions |
+| Resetting version when deleting/recreating users | Old tokens might match again if IDs are reused | Keep immutable IDs/fresh epochs; never reuse state |
+| Treating versioning as a complete substitute for `jti`/introspection | Fails per-token or near-instant revocation needs | Combine mechanisms per required granularity |
+| Claiming instant logout despite caches/in-flight requests | Mismatched security expectations | Publish and measure real revocation latency |
 
-## 14. Bộ ca kiểm thử
+## 14. Test Suite
 
-Giả sử user user-4821 có token_version = 4, session sess-A và sess-B đều active với session_version = 1.
+Suppose user `user-4821` has `token_version = 4`, and sessions `sess-A` and `sess-B` are both active with `session_version = 1`.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| Token user version 4, session A version 1, mọi kiểm tra khác hợp lệ | **Chấp nhận** |
-| Tăng user version lên 5, dùng token cũ version 4 | **Từ chối** |
-| Tăng user version lên 5, phát hành token mới version 5 sau xác thực | **Có thể chấp nhận** |
-| Tăng session A version lên 2, token session A version 1 | **Từ chối** |
-| Revoke session A, token session B còn active và version khớp | **Chấp nhận** nếu các kiểm tra khác đạt |
-| Token thiếu token_version trong profile bắt buộc claim này | **Từ chối** |
-| token_version là string "4" thay vì integer | **Từ chối** |
-| Token version cao hơn current version trong profile exact-match | **Từ chối** |
-| Token có chữ ký không hợp lệ nhưng chứa version khớp | **Từ chối trước khi tin claim** |
-| Token có subject A nhưng session thuộc user B | **Từ chối** |
-| Session đã hết hạn hoặc status revoked | **Từ chối** |
-| Refresh token version cũ sau khi user version tăng | **Từ chối refresh** |
-| Refresh token version đúng nhưng family đã revoked/reuse detected | **Từ chối refresh** |
-| Cache còn version cũ trong TTL sau revoke | Hành vi phải khớp revocation-latency policy; test xác nhận thời gian tối đa |
-| Invalidation event thất lạc | TTL/authoritative refresh vẫn phải đưa cache về version mới trong giới hạn |
-| Hai yêu cầu revoke đồng thời | Atomic increment không được làm mất lần cập nhật |
-| Token được phát hành đồng thời với revoke | Không được tạo token có version cũ được chấp nhận sau khi trạng thái mới có hiệu lực |
-| User bị disabled nhưng version vẫn khớp | **Từ chối** do account status |
-| Version bị reset về giá trị cũ sau khi tái tạo user | Test phải ngăn ID/version reuse làm token cũ hợp lệ lại |
+| User version 4 token, session A version 1, all other checks valid | **Accept** |
+| Increment user version to 5, present old version 4 token | **Reject** |
+| Increment user version to 5, issue new version 5 token after auth | **Acceptable** |
+| Increment session A version to 2, present session A version 1 token | **Reject** |
+| Revoke session A; session B token remains active and version matches | **Accept** if other checks pass |
+| Token missing `token_version` in profile requiring it | **Reject** |
+| `token_version` is string `"4"` instead of integer | **Reject** |
+| Token version higher than current version in exact-match profile | **Reject** |
+| Token with invalid signature carrying matching version | **Reject before trusting claims** |
+| Token with subject A referencing user B's session | **Reject** |
+| Expired or `revoked` session | **Reject** |
+| Stale-version refresh token after user version bump | **Reject refresh** |
+| Matching-version refresh token whose family is revoked/reuse detected | **Reject refresh** |
+| Cache still holds old version within TTL post-revoke | Behavior must match revocation-latency policy; test verifies upper bound |
+| Lost invalidation event | TTL/authoritative refresh still updates cache within bound |
+| Two concurrent revocation requests | Atomic increment loses no updates |
+| Token issued concurrently with revocation | No old-version token accepted once new state takes effect |
+| Disabled user even though version matches | **Reject** due to account status |
+| Version reset to prior value after user recreation | Test prevents ID/version reuse from reviving old tokens |
 
-Kiểm thử nên bao gồm cả nhiều node và nhiều region nếu hệ thống phân tán. Đo thời gian từ lúc commit revoke tới lúc mọi resource server từ chối token cũ; đây là bằng chứng thực tế cho mục tiêu thu hồi.
+Tests should cover multiple nodes and multiple regions in distributed deployments. Measure the elapsed time from committing a revocation until every resource server rejects the old token—this is the real evidence for your revocation objective.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- Token version là epoch do server quản lý; JWT mang version tại thời điểm phát hành để server so sánh với trạng thái hiện tại.
-- User token version tăng sẽ vô hiệu hóa nhóm token của toàn tài khoản; session version/status cho phép thu hồi riêng một phiên hoặc thiết bị.
-- Version claim là dữ liệu đáng tin chỉ sau khi chữ ký và token profile được xác minh.
-- Refresh endpoint cũng phải kiểm tra version và session/family state; nếu không, refresh token cũ có thể tạo access token mới.
-- Version check cần trạng thái online hoặc cache; TTL và replica lag quyết định độ trễ thu hồi.
-- Unknown/missing version, user không tồn tại/disabled hoặc session không active phải được xử lý theo policy rõ ràng, thường là từ chối.
-- Tăng version phải nguyên tử, đơn điệu và không được reset/reuse.
-- Versioning không thay thế mọi cơ chế: jti denylist phù hợp thu hồi từng token, introspection phù hợp kiểm tra trạng thái tập trung, còn access token ngắn hạn giới hạn cửa sổ rủi ro.
-- Không thể bảo đảm thu hồi tức thời nếu cache, replica hoặc request đang xử lý vẫn dùng trạng thái cũ; cần định nghĩa và đo revocation latency.
+- Token version is a server-managed epoch; JWTs embed the version active at issuance for comparison against current state.
+- Incrementing user token version invalidates a user's entire token group; session version/status enables revoking a single session or device.
+- Version claims are trustworthy only after signature and token profile validation.
+- The refresh endpoint must also verify versions and session/family state; otherwise old refresh tokens can mint new access tokens.
+- Version checks require online state or caching; TTLs and replica lag govern revocation latency.
+- Unknown/missing versions, nonexistent/disabled users, or inactive sessions must be handled under clear policies, typically rejection.
+- Version increments must be atomic, monotonic, and never reset or reused.
+- Versioning does not replace every mechanism: `jti` denylists fit per-token revocation, introspection fits centralized checks, and short-lived access tokens cap exposure windows.
+- Immediate revocation cannot be guaranteed if caches, replicas, or in-flight requests still observe stale state; define and measure revocation latency.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): claim, thời hạn và cấu trúc JWT; token version/session version là quy ước riêng của profile ứng dụng.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): thu hồi token tại Authorization Server.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): truy vấn trạng thái và metadata của token.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): bảo vệ refresh token, rotation và phát hiện reuse.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): xác minh JWT theo issuer, thuật toán và ngữ cảnh.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT claims, lifetimes, and structure; `token_version`/`session_version` are private application profile conventions.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): token revocation at the Authorization Server.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): querying token status and metadata.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): refresh token protection, rotation, and reuse detection.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): verifying JWTs by issuer, algorithm, and context.

@@ -1,101 +1,101 @@
 # Credential storage
 
-**Credential storage** là cách hệ thống tạo, lưu, truy xuất, bảo vệ, luân chuyển và thu hồi các dữ liệu dùng để chứng minh danh tính hoặc quyền truy cập. Credential có thể là password verifier, refresh token, API key, TOTP seed, recovery code, private key hoặc khóa/certificate gắn với thiết bị. Mỗi loại có đặc tính khác nhau: có loại chỉ cần lưu giá trị để so sánh khi xác minh; có loại phải khôi phục được để ký, giải mã hoặc tạo mã xác thực; có loại nên nằm trong phần cứng bảo mật và không bao giờ xuất ra dạng rõ.
+**Credential storage** is how a system creates, stores, retrieves, protects, rotates, and revokes data used to prove identity or access rights. Credentials can be password verifiers, refresh tokens, API keys, TOTP seeds, recovery codes, private keys, or device-bound keys/certificates. Each type has different characteristics: some only need to be stored for comparison during verification; others must be recoverable for signing, decryption, or generating authentication codes; and others should reside in secure hardware and never be exported in plaintext.
 
-Một thiết kế lưu trữ credential an toàn bắt đầu bằng câu hỏi: **hệ thống cần làm gì với credential sau khi nhận nó?** Nếu chỉ cần kiểm tra password, hãy lưu password hash có salt thay vì password có thể giải mã. Nếu cần dùng lại TOTP seed hoặc client secret, hãy mã hóa bằng khóa được quản lý riêng. Nếu cần ký bằng private key, ưu tiên giữ khóa trong HSM, Secure Enclave hoặc Android Keystore. Nếu credential có entropy cao và chỉ cần đối chiếu, có thể lưu hash/fingerprint thay vì raw value.
+Secure credential storage design begins with the question: **what does the system need to do with the credential after receiving it?** If it only needs to verify a password, store a salted password hash rather than a decryptable password. If it needs to reuse a TOTP seed or client secret, encrypt it with a separately managed key. If it needs to sign with a private key, prefer keeping the key in an HSM, Secure Enclave, or Android Keystore. If a credential has high entropy and only needs matching, store a hash/fingerprint instead of the raw value.
 
-Bài học thuộc module **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Module giúp người học hiểu xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản; đồng thời mô hình hóa ranh giới tin cậy, phòng chống phishing, replay và lạm dụng đăng nhập. Trong chương **Lưu trữ credential**, bài này trình bày nguyên tắc lựa chọn cách lưu theo loại credential, threat model và vòng đời vận hành.
+This lesson belongs to the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module. The module helps learners understand identity authentication from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity linking, and account recovery, while also modeling trust boundaries and preventing phishing, replay, and login abuse. In the **Credential Storage** chapter, this lesson presents principles for selecting storage mechanisms based on credential type, threat model, and operational lifecycle.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt password verifier, bearer token, shared secret, private key, public key và certificate.
-2. Chọn giữa hashing, encryption, secure hardware storage và secret manager dựa trên cách credential được sử dụng.
-3. Giải thích salt, password hashing, pepper và vì sao không lưu password dạng rõ hoặc mã hóa có thể giải mã.
-4. Thiết kế nơi lưu refresh token, API key, client secret, TOTP seed, recovery code và session ID.
-5. Mô tả envelope encryption, KMS/HSM, key hierarchy và rotation.
-6. Áp dụng least privilege, workload identity, separation of duties và audit cho việc đọc secret.
-7. Bảo vệ credential trong log, crash dump, backup, CI/CD, môi trường runtime và thiết bị mobile.
-8. Xây dựng quy trình phát hành, phân phối, sử dụng, rotate, revoke và hủy credential.
-9. Xử lý sự cố khi database, secret manager, thiết bị hoặc private key bị lộ.
-10. Thiết kế kiểm thử chứng minh credential không bị lưu hoặc sử dụng sai ranh giới tin cậy.
+1. Distinguish among password verifiers, bearer tokens, shared secrets, private keys, public keys, and certificates.
+2. Choose between hashing, encryption, secure hardware storage, and a secret manager based on how the credential is used.
+3. Explain salts, password hashing, peppers, and why passwords must not be stored in plaintext or reversible encryption.
+4. Design storage for refresh tokens, API keys, client secrets, TOTP seeds, recovery codes, and session IDs.
+5. Describe envelope encryption, KMS/HSM, key hierarchy, and rotation.
+6. Apply least privilege, workload identity, separation of duties, and auditing to secret reads.
+7. Protect credentials in logs, crash dumps, backups, CI/CD, runtime environments, and mobile devices.
+8. Build processes to provision, distribute, use, rotate, revoke, and destroy credentials.
+9. Handle incidents when a database, secret manager, device, or private key is compromised.
+10. Design tests proving credentials are not stored or used across improper trust boundaries.
 
-## 2. Credential không phải một loại dữ liệu duy nhất
+## 2. A credential is not a single data type
 
-Từ credential thường được dùng cho nhiều loại thông tin. Cách lưu đúng phụ thuộc vào việc hệ thống cần xác minh, gửi đi, ký, giải mã hay chỉ tra cứu credential đó.
+The term credential is often used for many kinds of information. Proper storage depends on whether the system needs to verify, send, sign, decrypt, or simply look up that credential.
 
-| Loại credential | Ví dụ | Cách lưu thường phù hợp | Vì sao |
+| Credential type | Examples | Typically appropriate storage | Why |
 | --- | --- | --- | --- |
-| Password | Mật khẩu đăng nhập | Password hashing chuyên dụng, salt riêng từng tài khoản | Server chỉ cần xác minh password; không cần khôi phục password gốc. |
-| High-entropy bearer token | Refresh token, session ID ngẫu nhiên | Hash hoặc keyed fingerprint nếu chỉ cần đối chiếu; mã hóa nếu cần gửi lại nguyên vẹn | Giảm rủi ro khi kho dữ liệu bị đọc. |
-| API key | Key tích hợp đối tác | Lưu hash của phần secret; hiển thị secret một lần | Server cần xác minh key, không cần đọc lại secret. |
-| Shared secret cần dùng lại | TOTP seed, OAuth client secret | Mã hóa có xác thực bằng khóa được quản lý riêng | Server cần lấy lại secret để tính mã hoặc xác thực client. |
-| Private key | Khóa ký, khóa DPoP, khóa thiết bị | HSM, Secure Enclave, Keychain/Keystore; ưu tiên non-exportable | Cần thực hiện phép ký nhưng thường không cần xuất key ra ngoài. |
-| Public key | WebAuthn credential public key | Lưu trực tiếp cùng metadata | Public key không phải secret; dùng để xác minh chữ ký. |
-| Certificate | X.509 public certificate | Lưu trực tiếp; bảo vệ tính toàn vẹn và chain metadata | Certificate thường chứa public key và thông tin định danh, không chứa private key. |
-| Recovery code | Mã khôi phục một lần | Hash từng mã, đánh dấu đã sử dụng | Chỉ cần xác minh mã nhập vào; mỗi mã chỉ được dùng một lần. |
-| Biometric template | Mẫu vân tay/khuôn mặt | Để hệ điều hành hoặc authenticator quản lý | Ứng dụng không nên thu thập hoặc tự lưu mẫu sinh trắc học. |
+| Password | Login password | Dedicated password hashing with a unique per-account salt | The server only needs to verify the password; it does not need to recover the original password. |
+| High-entropy bearer token | Refresh token, random session ID | Hash or keyed fingerprint if only matching is needed; encryption if it must be resent verbatim | Reduces risk if the data store is read. |
+| API key | Partner integration key | Store hash of the secret portion; display the secret once | The server needs to verify the key, not read the secret back. |
+| Reusable shared secret | TOTP seed, OAuth client secret | Authenticated encryption using a separately managed key | The server must retrieve the secret to compute codes or authenticate the client. |
+| Private key | Signing key, DPoP key, device key | HSM, Secure Enclave, Keychain/Keystore; prefer non-exportable | Needs to perform signing operations, usually without exporting the key externally. |
+| Public key | WebAuthn credential public key | Store directly alongside metadata | A public key is not a secret; it is used to verify signatures. |
+| Certificate | X.509 public certificate | Store directly; protect integrity and chain metadata | A certificate typically contains a public key and identity info, not a private key. |
+| Recovery code | One-time recovery code | Hash each code and mark as consumed | Only needs to verify the submitted code; each code can be used only once. |
+| Biometric template | Fingerprint/face template | Managed by the OS or authenticator | Applications should not collect or store biometric templates themselves. |
 
-Không áp dụng một quy tắc duy nhất như “mã hóa mọi thứ” hoặc “hash mọi thứ”. Hash password cần thuật toán chậm, có salt và cấu hình phù hợp. Hash token ngẫu nhiên có thể dùng thuật toán hash mật mã nhanh vì token có entropy cao. TOTP seed cần mã hóa vì server phải dùng lại seed để xác minh mã. Private key nên được giữ trong vùng thực thi an toàn nếu kiến trúc hỗ trợ.
+Do not apply a single rule like "encrypt everything" or "hash everything." Password hashing requires a slow algorithm, a salt, and proper configuration. Random token hashing can use a fast cryptographic hash because tokens have high entropy. TOTP seeds require encryption because the server must reuse the seed to verify codes. Private keys should remain in a secure execution boundary when supported by the architecture.
 
-## 3. Mô hình hóa ranh giới tin cậy
+## 3. Modeling trust boundaries
 
-Trước khi chọn công nghệ, hãy vẽ đường đi của credential và xác định nơi nào có thể nhìn thấy plaintext.
+Before choosing a technology, map the credential's path and identify where plaintext can be observed.
 
 ~~~mermaid
 flowchart TD
-    U[Người dùng / Thiết bị] -->|Nhập hoặc tạo credential| C[Client / Mobile App]
-    C -->|TLS, credential cần thiết| A[Authentication Service]
-    A -->|Hash hoặc encrypted secret| D[(Credential Database)]
-    A -->|Yêu cầu mã hóa / giải mã| K[KMS / HSM]
-    A -->|Audit metadata, không có raw secret| L[Audit / Security Monitoring]
+    U[User / Device] -->|Enters or generates credential| C[Client / Mobile App]
+    C -->|TLS, required credential| A[Authentication Service]
+    A -->|Hash or encrypted secret| D[(Credential Database)]
+    A -->|Encryption / decryption request| K[KMS / HSM]
+    A -->|Audit metadata, no raw secret| L[Audit / Security Monitoring]
     K -->|Key operation| A
-    D -->|Backup đã mã hóa| B[(Encrypted Backup)]
-    S[Secret Manager] -->|Secret ngắn hạn / workload identity| A
+    D -->|Encrypted backup| B[(Encrypted Backup)]
+    S[Secret Manager] -->|Short-lived secret / workload identity| A
     A -->|Access token| R[Resource Server]
 ~~~
 
-Các vùng tin cậy cần xem xét:
+Trust boundaries to evaluate:
 
-- **Client/device:** có thể bị mất, root/jailbreak, malware, debug build hoặc backup ngoài ý muốn.
-- **Network:** có thể bị nghe lén, thay đổi hoặc chuyển hướng nếu TLS, certificate validation hay endpoint trust sai.
-- **Application runtime:** process có thể có plaintext credential trong memory trong lúc sử dụng.
-- **Credential database:** có thể bị đọc, sửa, xóa hoặc khôi phục từ backup bởi người có quyền quá rộng.
-- **KMS/HSM/Keystore:** bảo vệ key material và thao tác mật mã; vẫn cần kiểm soát ai được gọi operation.
-- **Secret manager:** nơi lưu và cấp secret cho workload; bản thân nó là hệ thống đặc quyền cao.
-- **Logs/telemetry/analytics:** thường có nhiều người và hệ thống truy cập; tuyệt đối không biến chúng thành kho credential.
-- **Build/deploy pipeline:** source code, artifact, CI variables và deployment configuration có thể làm lộ secret.
+- **Client/device:** may be lost, rooted/jailbroken, infected with malware, running a debug build, or backed up unintentionally.
+- **Network:** may be eavesdropped on, modified, or redirected if TLS, certificate validation, or endpoint trust is misconfigured.
+- **Application runtime:** processes may hold plaintext credentials in memory during use.
+- **Credential database:** may be read, modified, deleted, or restored from backup by users with overly broad permissions.
+- **KMS/HSM/Keystore:** protects key material and cryptographic operations; still requires controlling who can invoke operations.
+- **Secret manager:** stores and issues secrets to workloads; it is itself a high-privilege system.
+- **Logs/telemetry/analytics:** often accessible to many people and systems; never turn them into a credential store.
+- **Build/deploy pipeline:** source code, artifacts, CI variables, and deployment configurations can leak secrets.
 
-Hãy ghi rõ:
-1. Ai tạo credential?
-2. Ai được phép đọc hoặc sử dụng credential?
-3. Credential có cần xuất ra plaintext không?
-4. Plaintext tồn tại ở đâu và trong bao lâu?
-5. Khi credential bị lộ, có thể thu hồi ở đâu?
-6. Backup, replica và log có chứa credential hay bản sao của nó không?
-7. Quyền quản trị database có đồng thời cho phép giải mã secret không?
+Explicitly document:
+1. Who creates the credential?
+2. Who is permitted to read or use the credential?
+3. Does the credential ever need to be output in plaintext?
+4. Where does plaintext exist, and for how long?
+5. When a credential is compromised, where can it be revoked?
+6. Do backups, replicas, and logs contain the credential or a copy of it?
+7. Does database administrative access simultaneously grant permission to decrypt secrets?
 
-Mục tiêu là giảm số thành phần có thể nhìn thấy raw secret và giảm thời gian credential tồn tại ở dạng có thể sử dụng.
+The goal is to minimize the number of components that can see raw secrets and reduce how long credentials exist in a usable form.
 
-## 4. Password storage: lưu verifier, không lưu password
+## 4. Password storage: store verifiers, not passwords
 
-Khi người dùng đăng ký hoặc đổi password, server cần lưu một password verifier. Khi đăng nhập, server nhận password qua kênh bảo mật, chạy cùng quy trình hashing và so sánh với verifier đã lưu.
+When a user registers or changes a password, the server needs to store a password verifier. Upon login, the server receives the password over a secure channel, runs the same hashing procedure, and compares it against the stored verifier.
 
-### 4.1. Password hashing chuyên dụng
+### 4.1. Dedicated password hashing
 
-Dùng password hashing function được thiết kế để chống dò password offline, ví dụ Argon2id. Các lựa chọn khác có thể gồm scrypt, bcrypt hoặc PBKDF2 trong môi trường có yêu cầu tương thích/compliance. Chọn thuật toán theo hướng dẫn bảo mật hiện hành, khả năng thư viện và yêu cầu hệ thống; không tự viết hàm hash.
+Use a password hashing function designed to resist offline password guessing, such as Argon2id. Other options may include scrypt, bcrypt, or PBKDF2 in environments with compatibility/compliance requirements. Select an algorithm according to current security guidance, library capabilities, and system requirements; never write your own hash function.
 
-Password hash cần có:
-- **Salt ngẫu nhiên, riêng cho mỗi password:** ngăn hai tài khoản cùng password có cùng verifier và làm giảm hiệu quả precomputed lookup.
-- **Work factor/cost:** khiến mỗi lần thử password tốn tài nguyên đáng kể; với Argon2id còn có memory cost và parallelism.
-- **Thông tin thuật toán và tham số:** lưu cùng verifier để có thể nâng cấp cấu hình trong tương lai.
-- **So sánh an toàn:** dùng API xác minh của thư viện; tránh tự viết so sánh dễ mắc lỗi.
-- **Rehash khi cần:** sau khi xác minh password thành công, có thể nâng tham số nếu verifier dùng cấu hình cũ.
+A password hash must include:
+- **Random, per-password salt:** prevents two accounts with the same password from having the same verifier and reduces the effectiveness of precomputed lookups.
+- **Work factor/cost:** makes each password guess consume significant resources; Argon2id also includes memory cost and parallelism.
+- **Algorithm and parameter metadata:** stored alongside the verifier so configuration can be upgraded in the future.
+- **Safe comparison:** use the library's verification API; avoid writing custom comparisons that are prone to bugs.
+- **Rehash when needed:** after successful password verification, upgrade parameters if the verifier uses an outdated configuration.
 
-Salt không phải bí mật. Nó có thể lưu cùng password hash. Salt phải được tạo bằng CSPRNG và không tái sử dụng tùy tiện giữa các password.
+A salt is not a secret. It can be stored alongside the password hash. Salts must be generated using a CSPRNG and never arbitrarily reused across passwords.
 
-Ví dụ định dạng lưu password verifier:
+Example password verifier storage format:
 
 ~~~text
 account_id
@@ -104,107 +104,107 @@ password_changed_at
 password_hash_updated_at
 ~~~
 
-Định dạng encoded verifier thường bao gồm tên thuật toán, tham số, salt và kết quả. Hãy dùng thư viện có khả năng parse và verify format đó; không tự cắt chuỗi để đoán tham số.
+The encoded verifier format typically includes the algorithm name, parameters, salt, and digest. Use a library capable of parsing and verifying that format; do not manually split strings to guess parameters.
 
-### 4.2. Vì sao không dùng SHA-256 đơn thuần cho password?
+### 4.2. Why not use plain SHA-256 for passwords?
 
-SHA-256 là hash mật mã nhanh, phù hợp cho nhiều mục đích toàn vẹn và fingerprint, nhưng quá nhanh khi dùng trực tiếp để lưu password. Kẻ tấn công có bản sao database có thể thử số lượng password lớn với tốc độ cao. Password hashing function chuyên dụng làm mỗi lần thử tốn thời gian và/hoặc bộ nhớ hơn, nâng chi phí dò offline.
+SHA-256 is a fast cryptographic hash suitable for many integrity and fingerprinting purposes, but it is far too fast when used directly for storing passwords. An attacker with a copy of the database can test massive numbers of passwords at high speed. Dedicated password hashing functions make each guess cost more time and/or memory, raising the cost of offline cracking.
 
-Không dùng:
-- SHA-256(password) đơn thuần.
-- MD5 hoặc SHA-1 để lưu password.
-- Password + salt tự ghép rồi hash bằng một vòng nhanh.
-- Một salt cố định dùng cho mọi tài khoản.
-- Mã hóa reversible password để “có thể gửi lại password cho người dùng”.
+Do not use:
+- Plain SHA-256(password).
+- MD5 or SHA-1 for storing passwords.
+- Password + salt concatenated and hashed in a single fast pass.
+- A single static salt shared across all accounts.
+- Reversible password encryption "so passwords can be emailed back to users."
 
-Nếu người dùng quên password, dùng quy trình reset/recovery đã xác minh. Không có lý do hợp lệ để support staff đọc lại password gốc.
+If a user forgets their password, use a verified reset/recovery workflow. There is no legitimate reason for support staff to read back a user's original password.
 
 ### 4.3. Pepper
 
-Pepper là secret bổ sung dùng trong quy trình password verification, được giữ tách khỏi password database, ví dụ trong KMS/HSM hoặc secret manager. Nếu triển khai pepper:
-- Không lưu pepper trong cùng database với verifier.
-- Hạn chế service identity được phép dùng pepper.
-- Có kế hoạch versioning và rotation.
-- Hiểu cách xử lý password verifier cũ trong thời gian chuyển pepper.
-- Không tự thiết kế scheme mật mã; dùng hướng dẫn của thư viện/kiến trúc đã được đánh giá.
+A pepper is an additional secret used during password verification, kept separate from the password database, such as in a KMS/HSM or secret manager. If implementing a pepper:
+- Do not store the pepper in the same database as the verifiers.
+- Restrict which service identities are allowed to use the pepper.
+- Have a versioning and rotation plan.
+- Understand how to handle old password verifiers during pepper transitions.
+- Do not invent a custom cryptographic scheme; follow guidance from a vetted library or architecture.
 
-Pepper không thay thế salt, password hashing function, rate limiting hay MFA. Nếu pepper bị lộ cùng database, lợi ích bổ sung có thể mất.
+A pepper does not replace salts, password hashing functions, rate limiting, or MFA. If the pepper is exposed alongside the database, its added benefit may be lost.
 
-### 4.4. Cấu hình cost và nâng cấp
+### 4.4. Cost configuration and upgrades
 
-Không có một con số tham số phù hợp cho mọi hệ thống. Hãy benchmark trên production-like hardware, chọn mức cost phù hợp latency và capacity, rồi kiểm tra khả năng chống DoS khi nhiều login request đồng thời. Đặt giới hạn kích thước input và rate limit trước hoặc quanh thao tác hashing để tránh attacker làm cạn CPU/RAM.
+There is no single parameter set suitable for every system. Benchmark on production-like hardware, choose a cost level that fits latency and capacity budgets, and test DoS resilience under high concurrent login traffic. Enforce input length limits and rate limits before or around hashing operations to prevent attackers from exhausting CPU/RAM.
 
-Khi cấu hình hash được nâng cấp:
-1. Người dùng đăng nhập bằng password.
-2. Server verify bằng tham số đã lưu.
-3. Nếu tham số cũ yếu hơn policy hiện tại, server hash lại password với cấu hình mới.
-4. Cập nhật verifier nguyên tử.
-5. Ghi metadata version, không ghi password.
+When upgrading hash configurations:
+1. The user logs in with their password.
+2. The server verifies using the stored parameters.
+3. If the old parameters are weaker than the current policy, the server rehashes the password with the new configuration.
+4. Atomically update the verifier.
+5. Record version metadata without logging the password.
 
-## 5. Lưu bearer token, session ID và API key
+## 5. Storing bearer tokens, session IDs, and API keys
 
-Token ngẫu nhiên có entropy cao khác password. Nếu server chỉ cần xác minh token được client gửi, có thể lưu hash/fingerprint thay vì raw token.
+Random high-entropy tokens differ from passwords. If the server only needs to verify a token submitted by a client, it can store a hash/fingerprint instead of the raw token.
 
-### 5.1. Refresh token và session ID
+### 5.1. Refresh tokens and session IDs
 
-Một thiết kế thường dùng:
-- Sinh token bằng CSPRNG với entropy cao.
-- Chỉ hiển thị/cấp raw token cho client đúng một lần.
-- Lưu hash hoặc keyed fingerprint cùng metadata cần thiết.
-- Khi nhận token, tính fingerprint rồi tra record.
-- Kiểm tra issuer/client/subject/scope/expiry/revoked state và token family.
-- Khi rotate, đánh dấu token cũ đã dùng hoặc revoked; cấp token mới và cập nhật lineage.
-- Không ghi raw token vào log, audit hoặc exception.
+A common design:
+- Generate tokens using a CSPRNG with high entropy.
+- Display/issue the raw token to the client only once.
+- Store a hash or keyed fingerprint along with necessary metadata.
+- When receiving a token, compute its fingerprint and look up the record.
+- Verify issuer/client/subject/scope/expiry/revoked state and token family.
+- When rotating, mark the old token as used or revoked; issue a new token and update lineage.
+- Never write raw tokens to logs, audits, or exceptions.
 
-Nếu hệ thống cần gửi lại token cho một thành phần khác sau khi cấp, hash-only không đủ; hãy đánh giá liệu có thể chuyển token trực tiếp trong transaction hay cần mã hóa secret ở server-side vault.
+If the system needs to resend the token to another component after issuance, hash-only storage is insufficient; evaluate whether the token can be passed directly within the transaction or must be stored encrypted in a server-side vault.
 
-### 5.2. API key
+### 5.2. API keys
 
-API key thường có phần prefix/public identifier và phần secret ngẫu nhiên. Prefix giúp tìm record mà không phải thử hash mọi key; secret dùng làm bearer credential.
+An API key often has a prefix/public identifier part and a random secret part. The prefix enables record lookup without hashing against every key; the secret serves as the bearer credential.
 
-Ví dụ định dạng minh họa:
+Illustrative format example:
 
 ~~~text
 sh_live_<public-prefix>.<random-secret>
 ~~~
 
-Database có thể lưu:
-- key ID hoặc prefix.
+The database can store:
+- key ID or prefix.
 - owner/service account.
-- hash của secret.
+- hash of the secret.
 - scopes/permissions.
 - created_at, expires_at, last_used_at, revoked_at.
-- allowed environment hoặc metadata ràng buộc nếu có.
+- allowed environment or binding metadata if applicable.
 
-Chỉ hiển thị raw API key lúc tạo. Nếu người dùng mất key, tạo key mới và thu hồi key cũ; không cung cấp nút xem lại secret đã lưu hash. Mỗi integration nên có key riêng để thu hồi và audit độc lập. Tránh dùng chung một key cho nhiều service, người dùng hoặc môi trường.
+Display the raw API key only at creation time. If a user loses a key, generate a new key and revoke the old one; do not provide a button to reveal a hashed secret. Each integration should have its own key for independent revocation and auditing. Avoid sharing a single key across multiple services, users, or environments.
 
-### 5.3. Hash hay HMAC fingerprint?
+### 5.3. Hash or HMAC fingerprint?
 
-Với token đủ ngẫu nhiên, hash mật mã chuẩn thường đủ để lưu verifier. HMAC với pepper/key ngoài database có thể giảm khả năng đối chiếu khi database bị lộ, nhưng thêm phụ thuộc key management. Chọn một phương án nhất quán, có version và khả năng rotation. Không dùng hash nhanh cho password; không dùng password hash chậm cho token ngẫu nhiên trừ khi có lý do cụ thể.
+For sufficiently random tokens, a standard cryptographic hash is typically sufficient to store a verifier. HMAC with an out-of-database pepper/key can reduce lookup matching if the database is compromised, but adds key management dependencies. Choose one consistent approach with versioning and rotation capability. Do not use fast hashes for passwords; do not use slow password hashes for random tokens unless there is a specific reason.
 
-## 6. Secret cần dùng lại: mã hóa có xác thực
+## 6. Reusable secrets: authenticated encryption
 
-Một số secret phải được khôi phục để server sử dụng: TOTP seed, OAuth client secret, shared key hoặc private configuration. Với các trường hợp này, lưu hash không đáp ứng được yêu cầu. Cần mã hóa bằng thuật toán authenticated encryption qua thư viện đã được kiểm chứng, và quản lý encryption key tách khỏi database.
+Some secrets must be recoverable for server use: TOTP seeds, OAuth client secrets, shared keys, or sensitive private configuration. In these cases, storing a hash does not meet requirements. Encrypt them using an authenticated encryption algorithm via a vetted library, and manage the encryption key separately from the database.
 
-### 6.1. Encryption at rest và authenticated encryption
+### 6.1. Encryption at rest and authenticated encryption
 
-Mã hóa có xác thực cung cấp cả confidentiality và integrity. Nếu ciphertext bị sửa, thao tác giải mã phải thất bại thay vì trả dữ liệu không đáng tin cậy.
+Authenticated encryption provides both confidentiality and integrity. If ciphertext is tampered with, decryption must fail rather than return untrusted data.
 
-Dùng thư viện chuẩn với thuật toán authenticated encryption hiện hành như AES-GCM hoặc ChaCha20-Poly1305 theo môi trường và hướng dẫn triển khai. Không tự chế mode mã hóa, padding, nonce generation hay key derivation. Nonce/IV phải tuân thủ yêu cầu duy nhất theo từng key và giới hạn của thuật toán.
+Use a standard library with a current authenticated encryption algorithm such as AES-GCM or ChaCha20-Poly1305 according to your environment and implementation guidelines. Do not roll your own encryption modes, padding, nonce generation, or key derivation. Nonces/IVs must obey per-key uniqueness requirements and algorithm limits.
 
-Mỗi encrypted record nên lưu metadata cần để giải mã:
+Each encrypted record should store the metadata needed for decryption:
 - ciphertext.
 - nonce/IV.
-- authentication tag nếu format không gộp chung.
-- key ID hoặc key version.
+- authentication tag if not bundled into the format.
+- key ID or key version.
 - algorithm/version identifier.
-- associated data reference nếu có.
+- associated data reference if applicable.
 
-Không lưu encryption key cạnh ciphertext trong cùng database hoặc cùng backup. Nếu attacker lấy được cả hai, mã hóa at rest không còn bảo vệ dữ liệu.
+Never store the encryption key alongside the ciphertext in the same database or the same backup. If an attacker obtains both, encryption at rest no longer protects the data.
 
 ### 6.2. Envelope encryption
 
-Envelope encryption dùng một Data Encryption Key (DEK) để mã hóa dữ liệu; DEK được mã hóa/wrap bởi Key Encryption Key (KEK) do KMS/HSM quản lý.
+Envelope encryption uses a Data Encryption Key (DEK) to encrypt data; the DEK is encrypted/wrapped by a Key Encryption Key (KEK) managed by a KMS/HSM.
 
 ~~~mermaid
 flowchart LR
@@ -218,234 +218,234 @@ flowchart LR
     F -. unwrap only for authorized workload .-> E
 ~~~
 
-Luồng tổng quát:
-1. Workload được cấp quyền yêu cầu KMS tạo hoặc dùng DEK.
-2. DEK mã hóa secret bằng authenticated encryption.
-3. DEK được wrap bằng KEK.
-4. Database lưu ciphertext, nonce/tag, wrapped DEK và key version.
-5. Khi cần sử dụng, workload có identity hợp lệ yêu cầu KMS unwrap DEK.
-6. Workload giải mã trong memory, dùng secret và loại bỏ plaintext khi không còn cần.
+General flow:
+1. An authorized workload requests the KMS to generate or use a DEK.
+2. The DEK encrypts the secret using authenticated encryption.
+3. The DEK is wrapped using the KEK.
+4. The database stores the ciphertext, nonce/tag, wrapped DEK, and key version.
+5. When needed, a workload with a valid identity requests the KMS to unwrap the DEK.
+6. The workload decrypts in memory, uses the secret, and clears plaintext when no longer needed.
 
-Lợi ích: có thể rotate KEK bằng cách rewrap DEK mà không phải mã hóa lại mọi payload, tùy khả năng KMS. Nhưng plaintext vẫn xuất hiện trong memory của workload trong lúc sử dụng; quyền truy cập runtime phải được bảo vệ.
+Benefit: KEK rotation can rewrap DEKs without re-encrypting every payload, depending on KMS capabilities. However, plaintext still appears in the workload's memory during use; runtime access must be protected.
 
 ### 6.3. Associated data
 
-Authenticated encryption có thể gắn associated data (AAD) không được mã hóa nhưng được xác thực, ví dụ credential ID, tenant ID, secret type hoặc schema version. Khi giải mã, AAD phải giống dữ liệu lúc mã hóa; nếu record bị chuyển sang tenant khác hoặc bị thay metadata, authentication sẽ thất bại.
+Authenticated encryption can bind unencrypted but authenticated associated data (AAD), such as credential ID, tenant ID, secret type, or schema version. During decryption, the AAD must match what was used during encryption; if a record is moved to another tenant or its metadata is altered, authentication will fail.
 
-Không đưa secret hoặc PII nhạy cảm vào AAD với kỳ vọng nó được mã hóa. AAD thường có thể nhìn thấy trong storage hoặc protocol.
+Do not put secrets or sensitive PII into AAD expecting it to be encrypted. AAD is generally visible in storage or protocols.
 
-## 7. KMS, HSM và quản lý khóa
+## 7. KMS, HSM, and key management
 
-KMS/HSM quản lý key material và thực hiện một số thao tác mật mã theo policy. Chúng không tự động làm hệ thống an toàn nếu mọi service đều có quyền decrypt mọi secret.
+A KMS/HSM manages key material and performs certain cryptographic operations according to policy. They do not automatically make a system secure if every service has permission to decrypt every secret.
 
-### 7.1. Phân biệt
+### 7.1. Distinctions
 
-- **KMS:** dịch vụ quản lý khóa, policy, key version, audit và thao tác mã hóa/giải mã/signing.
-- **HSM:** phần cứng bảo mật được thiết kế để bảo vệ key material và thực hiện thao tác mật mã trong ranh giới phần cứng.
-- **Secret manager:** kho lưu trữ và phân phối secret như database password, API credential, certificate hoặc config nhạy cảm.
-- **Secure Enclave/Android Keystore:** cơ chế nền tảng thiết bị bảo vệ key và có thể cung cấp thao tác mật mã gắn với thiết bị.
+- **KMS:** a service managing keys, policies, key versions, auditing, and encryption/decryption/signing operations.
+- **HSM:** secure hardware designed to protect key material and perform cryptographic operations within a hardware boundary.
+- **Secret manager:** a store for managing and distributing secrets such as database passwords, API credentials, certificates, or sensitive config.
+- **Secure Enclave/Android Keystore:** device platform mechanisms that protect keys and may provide device-bound cryptographic operations.
 
-Một sản phẩm có thể kết hợp nhiều vai trò. Cần đọc mô hình bảo mật và giới hạn của dịch vụ cụ thể, không chỉ dựa tên sản phẩm.
+A single product may combine several roles. Read the security model and limitations of the specific service rather than relying solely on product names.
 
-### 7.2. Key hierarchy và tách quyền
+### 7.2. Key hierarchy and separation of duties
 
-Thiết kế key hierarchy rõ:
-- Root/master key được bảo vệ trong KMS/HSM.
-- KEK dùng wrap DEK.
-- DEK dùng mã hóa dữ liệu hoặc nhóm record.
-- Key dùng ký token/certificate có purpose và scope riêng.
-- Key development, staging và production tách biệt.
+Design a clear key hierarchy:
+- Root/master keys protected inside a KMS/HSM.
+- KEKs used to wrap DEKs.
+- DEKs used to encrypt data or record groups.
+- Token/certificate signing keys with dedicated purposes and scopes.
+- Strict separation across development, staging, and production keys.
 
-Áp dụng separation of duties:
-- Database operator không mặc nhiên có quyền decrypt.
-- Application runtime chỉ được gọi key operation cần thiết.
-- Nhóm quản trị key không cần quyền đọc dữ liệu nghiệp vụ.
-- Break-glass access phải có phê duyệt, thời hạn và audit.
-- Không chia sẻ một key cho encryption, signing và mọi môi trường nếu có thể tách purpose.
+Apply separation of duties:
+- Database operators do not automatically have permission to decrypt.
+- Application runtimes are only permitted to invoke necessary key operations.
+- Key administrators do not need permission to read business data.
+- Break-glass access requires approval, time bounds, and auditing.
+- Do not share a single key across encryption, signing, and all environments if purposes can be separated.
 
 ### 7.3. Key lifecycle
 
-Key có vòng đời:
-1. Generate hoặc import theo quy trình được kiểm soát.
-2. Activate và gắn purpose, owner, environment, algorithm và policy.
-3. Distribute qua KMS/identity mechanism; hạn chế export.
-4. Use với least privilege và audit.
-5. Rotate theo lịch hoặc sự kiện compromise.
-6. Disable/deactivate khi không còn cấp mới.
-7. Re-encrypt/rewrap dữ liệu cần thiết.
-8. Revoke/destroy theo retention và recovery policy.
+Keys have a lifecycle:
+1. Generate or import under a controlled process.
+2. Activate and attach purpose, owner, environment, algorithm, and policy.
+3. Distribute via KMS/identity mechanisms; restrict export.
+4. Use with least privilege and auditing.
+5. Rotate on schedule or upon compromise events.
+6. Disable/deactivate when no longer used for new issuance.
+7. Re-encrypt/rewrap necessary data.
+8. Revoke/destroy according to retention and recovery policies.
 
-Không xóa key cũ trước khi biết dữ liệu nào còn cần giải mã. Nếu phá hủy key trước thời hạn, backup có thể trở thành dữ liệu không thể khôi phục. Ngược lại, giữ key vô thời hạn làm tăng hậu quả nếu key bị lộ. Cần quy trình retention, legal hold và destruction được phê duyệt.
+Do not delete an old key before knowing which data still requires decryption. Prematurely destroying a key can render backups unrecoverable. Conversely, keeping keys indefinitely increases the impact if a key is compromised. Establish approved retention, legal hold, and destruction workflows.
 
-## 8. Lưu TOTP seed, recovery code và MFA credential
+## 8. Storing TOTP seeds, recovery codes, and MFA credentials
 
-TOTP verifier cần shared secret để tính mã theo thời gian, vì vậy server phải bảo vệ seed theo cách có thể sử dụng lại. Không lưu seed dạng rõ trong database.
+A TOTP verifier requires the shared secret to compute time-based codes, so the server must protect the seed in a reusable way. Never store seeds in plaintext in the database.
 
-### 8.1. TOTP seed
+### 8.1. TOTP seeds
 
-Khi người dùng enroll TOTP:
-1. Server sinh seed bằng CSPRNG.
-2. Chỉ hiển thị QR/provisioning URI trong flow enrollment được xác thực.
-3. Người dùng quét bằng authenticator app.
-4. Server xác minh một mã TOTP hợp lệ trước khi kích hoạt MFA.
-5. Server mã hóa seed bằng envelope encryption và lưu key version.
-6. Server hạn chế service identity được phép giải mã seed.
-7. Khi người dùng thay MFA device hoặc account recovery, áp dụng quy trình revoke/rotate seed.
+When a user enrolls in TOTP:
+1. The server generates a seed using a CSPRNG.
+2. Display the QR/provisioning URI only within an authenticated enrollment flow.
+3. The user scans it with an authenticator app.
+4. The server verifies a valid TOTP code before activating MFA.
+5. The server encrypts the seed using envelope encryption and stores the key version.
+6. The server restricts which service identities can decrypt the seed.
+7. When the user replaces an MFA device or performs account recovery, enforce a seed revocation/rotation workflow.
 
-TOTP seed là shared secret; nếu attacker lấy được seed, họ có thể tự tạo mã trong cửa sổ thời gian hợp lệ. Không ghi QR code, provisioning URI hoặc seed vào log, analytics, support ticket hay screenshot. Không hiển thị seed lại sau khi enrollment hoàn tất trừ khi có quy trình re-enrollment an toàn.
+A TOTP seed is a shared secret; if an attacker obtains the seed, they can generate valid codes within the active time window. Never put QR codes, provisioning URIs, or seeds into logs, analytics, support tickets, or screenshots. Never redisplay the seed after enrollment completes unless through a secure re-enrollment flow.
 
-### 8.2. Recovery code
+### 8.2. Recovery codes
 
-Recovery code nên:
-- Có entropy đủ cao, tạo ngẫu nhiên bằng CSPRNG.
-- Được hiển thị một lần khi tạo.
-- Lưu verifier dạng hash; không cần lưu raw code.
-- Dùng một lần và đánh dấu consumed nguyên tử.
-- Có khả năng rotate cả bộ khi người dùng yêu cầu hoặc có nghi ngờ lộ.
-- Gửi thông báo khi recovery code được sử dụng nếu policy cho phép.
+Recovery codes should:
+- Have sufficiently high entropy, generated randomly via CSPRNG.
+- Be displayed only once upon creation.
+- Store verifiers as hashes; raw codes do not need to be stored.
+- Be single-use and marked consumed atomically.
+- Support rotating the entire set upon user request or suspected exposure.
+- Trigger notifications when a recovery code is used if policy permits.
 
-Không dùng recovery code ngắn, tuần tự hoặc dựa trên thông tin cá nhân. Rate limit và giám sát việc thử mã.
+Do not use short, sequential, or personal-info-based recovery codes. Rate-limit and monitor code attempts.
 
-### 8.3. WebAuthn/passkey
+### 8.3. WebAuthn/passkeys
 
-Trong WebAuthn, server lưu credential ID, public key, sign counter/metadata và liên kết tài khoản theo protocol. Private key được giữ bởi authenticator/platform authenticator; server không nhận và không lưu private key của passkey.
+In WebAuthn, the server stores the credential ID, public key, sign counter/metadata, and account binding according to the protocol. The private key is held by the authenticator/platform authenticator; the server never receives or stores passkey private keys.
 
-Điều này là ví dụ rõ về nguyên tắc **lưu đúng phía**:
-- Server lưu public key để xác minh assertion.
-- Authenticator giữ private key để ký.
-- Client không tự xuất private key chỉ để server lưu.
-- Biometric hoặc PIN mở khóa authenticator theo cơ chế nền tảng; server nhận assertion, không nhận biometric template.
+This clearly illustrates the principle of **storing on the right side**:
+- The server stores the public key to verify assertions.
+- The authenticator keeps the private key for signing.
+- The client does not export the private key merely for server storage.
+- Biometrics or PINs unlock the authenticator per platform mechanisms; the server receives assertions, not biometric templates.
 
-## 9. Private key và certificate
+## 9. Private keys and certificates
 
-Private key và certificate thường đi cùng nhau nhưng có vai trò khác nhau:
-- Private key là bí mật dùng ký hoặc giải mã.
-- Public key có thể chia sẻ.
-- Certificate là cấu trúc được CA ký để ràng buộc public key với danh tính/thuộc tính theo policy.
+Private keys and certificates often go together, but serve different roles:
+- A private key is a secret used for signing or decryption.
+- A public key can be shared.
+- A certificate is a CA-signed structure binding a public key to an identity/attributes under policy.
 
-### 9.1. Lưu private key
+### 9.1. Storing private keys
 
-Ưu tiên:
-- HSM hoặc cloud KMS signing operation cho server-side key.
-- Secure Enclave/Keychain hoặc Android Keystore cho key gắn với thiết bị.
-- Non-exportable key khi ứng dụng chỉ cần ký và nền tảng hỗ trợ.
-- Key purpose tách riêng, không dùng chung key signing và encryption nếu không có thiết kế rõ.
-- Access control, user presence hoặc biometric gating cho thao tác nhạy cảm khi phù hợp.
+Prefer:
+- HSM or cloud KMS signing operations for server-side keys.
+- Secure Enclave/Keychain or Android Keystore for device-bound keys.
+- Non-exportable keys when the application only needs to sign and the platform supports it.
+- Separate key purposes; do not share signing and encryption keys without an explicit design.
+- Access control, user presence, or biometric gating for sensitive operations where appropriate.
 
-Nếu private key phải export để backup/migration, cần quy trình mã hóa, kiểm soát người nhận, retention và audit. Không gửi private key qua email/chat hoặc lưu vào source repository.
+If a private key must be exported for backup/migration, require an encrypted workflow, recipient controls, retention, and auditing. Never send private keys over email/chat or commit them to a source repository.
 
 ### 9.2. Certificate storage
 
-Certificate public có thể lưu trong database hoặc filesystem vì bản thân certificate không phải secret. Tuy vậy, cần:
-- Kiểm tra chain, issuer, validity, key usage và extended key usage.
-- Theo dõi expiry và renewal.
-- Liên kết certificate với private key reference đúng.
-- Kiểm tra revocation/status theo policy và khả năng hệ thống.
-- Không coi certificate còn hạn là đủ để xác minh mọi request; vẫn phải kiểm tra trust chain, purpose, identity mapping và authorization.
+Public certificates can be stored in a database or filesystem because certificates themselves are not secrets. However, you must:
+- Validate the chain, issuer, validity, key usage, and extended key usage.
+- Track expiry and renewal.
+- Bind the certificate to the correct private key reference.
+- Check revocation/status per policy and system capabilities.
+- Never treat an unexpired certificate alone as sufficient to authenticate every request; still verify trust chain, purpose, identity mapping, and authorization.
 
-Không nhầm certificate với private key file. Một bundle/container có thể chứa cả certificate và private key; cần xác định nội dung trước khi lưu hoặc phân phối.
+Do not confuse a certificate with a private key file. A bundle/container may hold both a certificate and a private key; inspect its contents before storing or distributing it.
 
-## 10. Credential storage trên mobile và browser
+## 10. Credential storage on mobile and browser
 
 ### 10.1. iOS
 
-Dùng Keychain Services để lưu credential/secret phù hợp. Chọn accessibility class theo yêu cầu khóa thiết bị, background access và UX. Cân nhắc non-synchronizable item cho credential gắn với thiết bị. Với key pair, ưu tiên Secure Enclave nếu loại key và API hỗ trợ.
+Use Keychain Services to store appropriate credentials/secrets. Choose the accessibility class based on device lock requirements, background access, and UX. Consider non-synchronizable items for device-bound credentials. For key pairs, prefer Secure Enclave when supported by key type and API.
 
-Không lưu token dạng rõ trong UserDefaults, plist, file log, cache không bảo vệ hoặc pasteboard. Không giả định gỡ app chắc chắn xóa Keychain item; thiết kế account removal và credential cleanup riêng.
+Never store plaintext tokens in UserDefaults, plists, log files, unprotected caches, or the pasteboard. Do not assume uninstalling the app guarantees Keychain item removal; implement dedicated account removal and credential cleanup.
 
 ### 10.2. Android
 
-Dùng Android Keystore để bảo vệ key material. Ứng dụng có thể tạo key trong Keystore rồi dùng key mã hóa secret lưu trong app-private storage. Ưu tiên hardware-backed/StrongBox khi thiết bị hỗ trợ và policy cần. Cấu hình backup/data extraction để credential không bị sao chép ngoài ý muốn; kiểm tra hành vi restore khi cài lại hoặc đổi thiết bị.
+Use Android Keystore to protect key material. Applications can generate keys in Keystore and use them to encrypt secrets stored in app-private storage. Prefer hardware-backed/StrongBox keys when supported by the device and required by policy. Configure backup/data extraction rules so credentials are not copied unintentionally; test restore behavior on reinstall or device migration.
 
-Keystore bảo vệ key, không tự động làm mọi dữ liệu app trở thành hardware-protected. Plaintext token vẫn có thể xuất hiện trong process memory khi app cần sử dụng.
+Keystore protects keys; it does not automatically make all app data hardware-protected. Plaintext tokens can still appear in process memory when the app needs to use them.
 
-### 10.3. Browser và web application
+### 10.3. Browsers and web applications
 
-Với session-based web app:
-- Dùng cookie xác thực HttpOnly, Secure và SameSite phù hợp.
-- Lưu session state ở server-side store nếu cần revoke tập trung.
-- Không đặt long-lived bearer token vào localStorage chỉ vì dễ truy cập từ JavaScript.
-- Nếu dùng BFF, browser giữ cookie session; backend giữ OAuth token và quản lý server-side.
-- Bảo vệ CSRF, XSS, cookie scope và logout.
-- Không gửi credential trong URL query string.
+For session-based web apps:
+- Use authentication cookies with appropriate HttpOnly, Secure, and SameSite flags.
+- Store session state in a server-side store if centralized revocation is required.
+- Do not place long-lived bearer tokens in localStorage merely for JavaScript convenience.
+- If using a BFF, the browser holds the session cookie; the backend holds OAuth tokens and manages them server-side.
+- Protect against CSRF, XSS, cookie scope issues, and logout gaps.
+- Never send credentials in URL query strings.
 
-Nếu kiến trúc buộc browser giữ token, cần threat model cụ thể, thời hạn ngắn, kiểm soát XSS, rotation và storage phù hợp. Không có một storage API browser nào biến bearer token thành không thể bị sử dụng bởi script độc hại đang chạy cùng origin.
+If the architecture forces the browser to hold tokens, require a concrete threat model, short lifetimes, XSS defenses, rotation, and appropriate storage. No browser storage API can make a bearer token unusable by malicious script running in the same origin.
 
-## 11. Secret manager và runtime configuration
+## 11. Secret managers and runtime configuration
 
-Secret manager giúp tách secret khỏi source code và artifact. Workload nên lấy secret bằng identity ngắn hạn hoặc cơ chế workload identity thay vì dùng một master credential cố định.
+A secret manager separates secrets from source code and artifacts. Workloads should fetch secrets using short-lived identities or workload identity mechanisms rather than a single static master credential.
 
-### 11.1. Nguyên tắc
+### 11.1. Principles
 
-- Không hardcode secret trong source, test fixture, Docker image hoặc package.
-- Không commit file .env thật vào repository.
-- Tách secret theo service, environment, tenant và purpose.
-- Dùng workload identity/short-lived credential khi có thể.
-- Cấp secret đúng runtime, đúng service và đúng thời gian cần thiết.
-- Không cấp quyền list/read toàn bộ secret store cho mọi developer hoặc workload.
-- Rotate secret khi nhân sự, service, môi trường hoặc threat model thay đổi.
-- Có audit cho read, write, version, disable và delete.
-- Tránh truyền secret qua command line argument vì có thể lộ trong process listing/history.
-- Không in secret vào build output hoặc deployment logs.
+- Never hardcode secrets in source code, test fixtures, Docker images, or packages.
+- Never commit real `.env` files to a repository.
+- Segregate secrets by service, environment, tenant, and purpose.
+- Use workload identity/short-lived credentials wherever possible.
+- Deliver secrets to the right runtime, right service, and right timeframe needed.
+- Do not grant all developers or workloads list/read permissions across the entire secret store.
+- Rotate secrets when personnel, services, environments, or threat models change.
+- Audit reads, writes, versions, disables, and deletions.
+- Avoid passing secrets via command-line arguments, which can leak in process listings/history.
+- Never print secrets in build output or deployment logs.
 
-### 11.2. Environment variable có đủ an toàn không?
+### 11.2. Are environment variables secure enough?
 
-Environment variable có thể hữu ích trong một số runtime nhưng không phải secret manager. Giá trị có thể bị lộ qua process inspection, crash dump, diagnostics, child process hoặc cấu hình deploy. Nếu dùng:
-- Giới hạn ai được xem process/config.
-- Tránh dump environment vào log.
-- Hạn chế lifetime và scope.
-- Ưu tiên file mount có permission chặt hoặc secret retrieval qua workload identity nếu nền tảng hỗ trợ.
-- Không để secret tồn tại trong build artifact hoặc image layer.
+Environment variables can be useful in certain runtimes, but they are not a secret manager. Values can leak via process inspection, crash dumps, diagnostics, child processes, or deployment configs. If used:
+- Restrict who can inspect processes/configurations.
+- Avoid dumping the environment into logs.
+- Limit lifetime and scope.
+- Prefer tightly permissioned file mounts or secret retrieval via workload identity if supported by the platform.
+- Never leave secrets inside build artifacts or image layers.
 
-Không có cách phân phối secret tuyệt đối an toàn cho process cần dùng secret. Mục tiêu là thu hẹp quyền, giảm lifetime, audit và có khả năng rotate/revoke.
+No secret distribution method is completely immune once a process must use the secret. The goal is to narrow permissions, shorten lifetimes, audit access, and maintain rotation/revocation capabilities.
 
 ### 11.3. CI/CD
 
-Pipeline cần:
-- Lấy secret từ secret manager bằng identity được cấp theo job/repository/environment.
-- Ưu tiên short-lived federation/OIDC thay cho static cloud access key.
-- Không chạy job untrusted pull request với quyền đọc production secret.
-- Mask/redact output nhưng không dựa vào masking như biện pháp duy nhất.
-- Tách deployment approval và secret access theo môi trường.
-- Thu hồi credential của runner/job sau khi hoàn tất.
-- Scan repository/history và artifact để phát hiện secret lỡ commit.
+Pipelines must:
+- Retrieve secrets from a secret manager using an identity scoped to the job/repository/environment.
+- Prefer short-lived federation/OIDC over static cloud access keys.
+- Never run untrusted pull request jobs with permissions to read production secrets.
+- Mask/redact output, but never rely on masking as the sole control.
+- Separate deployment approvals and secret access by environment.
+- Revoke runner/job credentials upon completion.
+- Scan repositories/history and artifacts for accidentally committed secrets.
 
-Nếu phát hiện secret đã commit, xóa dòng khỏi source không đủ: phải revoke/rotate secret và đánh giá lịch sử Git, fork, cache, artifact và log đã bị lộ.
+If an already-committed secret is discovered, removing the line from source is insufficient: revoke/rotate the secret and assess exposed Git history, forks, caches, artifacts, and logs.
 
-## 12. Access control, audit và data minimization
+## 12. Access control, auditing, and data minimization
 
-Một kho credential an toàn phải kiểm soát cả dữ liệu lẫn thao tác:
-- **Least privilege:** service chỉ đọc hoặc sử dụng đúng credential cần thiết.
-- **Separation of duties:** người vận hành database không mặc nhiên có quyền giải mã secret.
-- **Tenant isolation:** credential của tenant này không thể tra cứu hoặc sử dụng cho tenant khác.
-- **Purpose binding:** key dùng signing không được dùng để encrypt tùy tiện.
-- **Short-lived access:** workload identity và credential truy cập kho nên có thời hạn ngắn.
-- **Audit:** ghi actor/workload, secret reference, operation, thời điểm, kết quả và policy; không ghi raw secret.
-- **Alerting:** phát hiện truy cập hàng loạt, bất thường theo service, giờ hoặc vùng.
-- **Data minimization:** chỉ lưu credential và metadata thực sự cần thiết.
+A secure credential store must control both data and operations:
+- **Least privilege:** services read or use only the exact credentials they require.
+- **Separation of duties:** database operators do not implicitly hold permission to decrypt secrets.
+- **Tenant isolation:** one tenant's credentials cannot be looked up or used for another tenant.
+- **Purpose binding:** signing keys must not be arbitrarily used for encryption.
+- **Short-lived access:** workload identities and store access credentials should be short-lived.
+- **Audit:** record actor/workload, secret reference, operation, timestamp, outcome, and policy; never log raw secrets.
+- **Alerting:** detect bulk access or anomalies by service, time, or region.
+- **Data minimization:** store only genuinely necessary credentials and metadata.
 
-Audit event nên dùng secret ID/fingerprint không thể đảo ngược thành raw credential. Cần bảo vệ audit log khỏi sửa/xóa trái phép, giới hạn quyền truy vấn và đặt retention phù hợp.
+Audit events should use a secret ID/fingerprint that cannot be reversed into a raw credential. Protect audit logs from unauthorized modification/deletion, restrict query access, and set appropriate retention.
 
-## 13. Backup, replication và disaster recovery
+## 13. Backups, replication, and disaster recovery
 
-Backup có thể trở thành đường rò rỉ credential bị bỏ quên. Nếu database mã hóa secret nhưng backup chứa snapshot plaintext, mục tiêu bảo mật đã thất bại.
+Backups can become an overlooked credential leak vector. If a database encrypts secrets but backups contain plaintext snapshots, the security objective fails.
 
-Thiết kế cần:
-1. Mã hóa backup bằng key riêng hoặc policy KMS phù hợp.
-2. Giới hạn quyền tạo, tải, restore và xóa backup.
-3. Tách quyền database và quyền decrypt backup.
-4. Mã hóa replica và log shipping nếu chứa dữ liệu credential.
-5. Quản lý key version để dữ liệu cũ vẫn giải mã được trong retention period.
-6. Kiểm thử restore trong môi trường cách ly.
-7. Sau restore, kiểm tra revoked credential không bị hồi sinh.
-8. Không dùng dữ liệu production chứa secret thật trong môi trường dev/test nếu không có quy trình masking/rotation.
-9. Đặt retention và destruction cho cả backup, replica, export và archive.
+Design requirements:
+1. Encrypt backups with a dedicated key or appropriate KMS policy.
+2. Restrict permissions to create, download, restore, and delete backups.
+3. Separate database access from backup decryption permissions.
+4. Encrypt replicas and log shipping if they carry credential data.
+5. Manage key versions so older data remains decryptable within the retention period.
+6. Test restores in an isolated environment.
+7. After a restore, verify that revoked credentials are not resurrected.
+8. Do not use production data containing real secrets in dev/test environments without masking/rotation workflows.
+9. Enforce retention and destruction across backups, replicas, exports, and archives.
 
-Điểm quan trọng: restore một snapshot cũ có thể đưa token đã revoke hoặc recovery code đã dùng trở lại trạng thái active nếu state revocation không được đồng bộ. Cần thiết kế tombstone/revocation ledger hoặc đối soát với nguồn trạng thái hiện hành sau restore.
+Critical point: restoring an old snapshot can return revoked tokens or consumed recovery codes to an active state if revocation state is not synchronized. Design a tombstone/revocation ledger or post-restore reconciliation against the authoritative current state.
 
-## 14. Rotation, revocation và destruction
+## 14. Rotation, revocation, and destruction
 
-Credential lifecycle nên được mô hình hóa rõ:
+The credential lifecycle should be explicitly modeled:
 
 ~~~mermaid
 stateDiagram-v2
@@ -462,70 +462,70 @@ stateDiagram-v2
 
 ### 14.1. Rotation
 
-Rotation có thể xảy ra:
-- Theo lịch dựa trên risk và policy.
-- Khi nghi ngờ hoặc xác nhận credential bị lộ.
-- Khi nhân sự/service owner rời vai trò.
-- Khi thay đổi tenant, client, environment hoặc quyền.
-- Khi key algorithm/parameter không còn phù hợp.
-- Khi certificate sắp hết hạn.
+Rotation can occur:
+- On a schedule based on risk and policy.
+- Upon suspected or confirmed credential compromise.
+- When personnel/service owners leave a role.
+- When changing tenants, clients, environments, or permissions.
+- When key algorithms/parameters are no longer adequate.
+- When a certificate approaches expiration.
 
-Rotation an toàn cần overlap có kiểm soát:
-1. Tạo credential mới.
-2. Phân phối cho workload được phép.
-3. Xác minh credential mới hoạt động.
-4. Chuyển workload sang credential mới.
-5. Theo dõi việc sử dụng credential cũ.
-6. Revoke credential cũ.
-7. Xóa bản sao cũ theo retention policy.
+Safe rotation requires controlled overlap:
+1. Generate the new credential.
+2. Distribute it to authorized workloads.
+3. Verify the new credential works.
+4. Shift workloads to the new credential.
+5. Monitor usage of the old credential.
+6. Revoke the old credential.
+7. Delete old copies per retention policy.
 
-Không rotate tất cả secret cùng lúc nếu điều đó có thể gây outage; cần rollout theo service/tenant và có rollback an toàn. Tuy nhiên, khi có compromise thực sự, ưu tiên containment và revoke nhanh hơn tính liên tục nếu threat model yêu cầu.
+Do not rotate all secrets simultaneously if doing so could cause an outage; roll out by service/tenant with a safe rollback plan. However, during an active compromise, prioritize containment and rapid revocation over continuity if dictated by the threat model.
 
 ### 14.2. Revocation
 
-Revocation phải được kiểm tra ở điểm sử dụng. Việc đánh dấu credential revoked trong database không đủ nếu service cache trạng thái vô thời hạn. Xác định:
-- Thời gian propagation tới mọi verifier/resource server.
-- TTL cache tối đa.
-- Hành vi khi kho credential hoặc KMS unavailable.
-- Cơ chế invalidate cache/event.
-- Cách xử lý request đang chạy.
-- Cách ngăn refresh/session cũ tái kích hoạt credential.
+Revocation must be checked at the point of use. Marking a credential revoked in a database is insufficient if services cache state indefinitely. Define:
+- Propagation time to all verifiers/resource servers.
+- Maximum cache TTL.
+- Behavior when the credential store or KMS is unavailable.
+- Cache/event invalidation mechanisms.
+- How in-flight requests are handled.
+- How to prevent old refresh tokens/sessions from re-activating credentials.
 
 ### 14.3. Destruction
 
-Khi hết retention, xóa ciphertext, wrapped key, replicas, exports và bản backup theo policy. Với envelope encryption, crypto-shredding bằng cách hủy key có thể làm dữ liệu không thể giải mã, nhưng phải chắc chắn không còn bản key/backup hợp lệ và đã xử lý nghĩa vụ retention. Hủy key không thay thế xóa metadata hoặc kiểm tra bản sao ngoài hệ thống.
+When retention expires, delete ciphertexts, wrapped keys, replicas, exports, and backups according to policy. With envelope encryption, crypto-shredding by destroying the key can render data undecryptable, provided you ensure no valid key/backup copies remain and retention obligations are met. Key destruction does not replace deleting metadata or checking external copies.
 
-## 15. Threat model: các kiểu lộ credential thường gặp
+## 15. Threat model: common credential exposure patterns
 
-| Mối đe dọa | Tác động | Biện pháp chính |
+| Threat | Impact | Primary controls |
 | --- | --- | --- |
-| Database dump bị đánh cắp | Password hash, token verifier hoặc encrypted secret bị lộ | Password hashing đúng; hash token entropy cao; envelope encryption; tách KMS và DB permission. |
-| Secret commit trong Git | Credential có thể bị sao chép lâu dài | Secret scanning, short-lived credential, revoke/rotate ngay, rà soát history/artifact. |
-| Log/crash dump chứa token | Người có quyền đọc log có thể replay token | Redaction ở nguồn, không log header/body, hạn chế dump và truy cập telemetry. |
-| Backup không mã hóa | Credential có thể lộ ngoài production | Backup encryption, access separation, restore test và retention. |
-| Workload có quyền đọc mọi secret | Lateral movement và blast radius lớn | Workload identity, per-service secret scope, least privilege. |
-| Key manager policy quá rộng | Có thể decrypt/sign hàng loạt | Tách key, policy theo operation/resource, approval và audit. |
-| Mobile device mất hoặc root | Token/secret trên thiết bị có nguy cơ bị lấy hoặc sử dụng | Keychain/Keystore, non-exportable key, device revoke, short lifetime và risk controls. |
-| Insider misuse | Credential bị đọc hoặc sử dụng sai mục đích | Separation of duties, JIT access, audit độc lập và alert. |
-| Restore backup cũ | Token revoked hoặc recovery code used có thể sống lại | Revocation ledger, post-restore reconciliation và version/state check. |
-| Rotation không đồng bộ | Outage hoặc credential cũ vẫn hoạt động | Staged rollout, overlap có thời hạn, verify và revoke có kiểm soát. |
-| Plaintext trong memory | Process compromise có thể lấy credential đang dùng | Giảm lifetime, giảm quyền process, tránh copy thừa, isolate workload. |
-| TOTP seed hoặc QR lộ | Attacker tạo được OTP hợp lệ | Encrypt seed, enrollment one-time, không log/hiển thị lại, re-enroll và revoke. |
+| Stolen database dump | Password hashes, token verifiers, or encrypted secrets exposed | Proper password hashing; hash high-entropy tokens; envelope encryption; separate KMS and DB permissions. |
+| Secret committed to Git | Credential may be copied persistently | Secret scanning, short-lived credentials, immediate revoke/rotate, audit history/artifacts. |
+| Logs/crash dumps containing tokens | Anyone with log access can replay tokens | Source redaction, avoid logging headers/bodies, restrict dumps and telemetry access. |
+| Unencrypted backups | Credentials exposed outside production | Backup encryption, access separation, restore testing, and retention. |
+| Workload allowed to read all secrets | Lateral movement and large blast radius | Workload identity, per-service secret scope, least privilege. |
+| Overly broad key manager policy | Mass decryption/signing possible | Key separation, operation/resource-scoped policies, approvals, and auditing. |
+| Lost or rooted mobile device | On-device tokens/secrets risk extraction or misuse | Keychain/Keystore, non-exportable keys, device revocation, short lifetimes, and risk controls. |
+| Insider misuse | Credentials read or misused improperly | Separation of duties, JIT access, independent auditing, and alerting. |
+| Restoring an old backup | Revoked tokens or used recovery codes may revive | Revocation ledger, post-restore reconciliation, and version/state checks. |
+| Unsynchronized rotation | Outage or old credentials remain active | Staged rollout, time-bounded overlap, controlled verification and revocation. |
+| Plaintext in memory | Process compromise can extract active credentials | Minimize lifetime, reduce process privileges, avoid extra copies, isolate workloads. |
+| TOTP seed or QR exposed | Attackers can generate valid OTPs | Encrypt seeds, one-time enrollment, avoid logging/re-displaying, re-enroll and revoke. |
 
-### 15.1. Credential stuffing và password database theft
+### 15.1. Credential stuffing and password database theft
 
-Credential stuffing dùng password đã lộ từ dịch vụ khác để thử đăng nhập. Đây là vấn đề xác thực và kiểm soát lạm dụng, nhưng credential storage cũng ảnh hưởng hậu quả nếu database bị lấy:
-- Password hashing chậm làm tăng chi phí dò offline.
-- MFA và passkey giảm phụ thuộc vào password đơn lẻ.
-- Rate limiting và breached-password screening giảm lạm dụng online.
-- Không lưu password gốc hoặc password reversible.
-- Reset/recovery cần chống takeover và không tiết lộ trạng thái tài khoản.
+Credential stuffing uses passwords leaked from other services to attempt logins. This is an authentication and abuse-control issue, yet credential storage still affects the blast radius if a database is stolen:
+- Slow password hashing raises the cost of offline cracking.
+- MFA and passkeys reduce reliance on passwords alone.
+- Rate limiting and breached-password screening curb online abuse.
+- Never store plaintext or reversible passwords.
+- Reset/recovery flows must resist takeover and avoid leaking account state.
 
-## 16. Pseudocode và schema minh họa
+## 16. Illustrative pseudocode and schemas
 
-Các ví dụ sau chỉ mô tả luồng. Dùng thư viện password hashing, crypto provider, KMS SDK và secret manager đã được kiểm chứng; không tự viết primitive mật mã.
+The following examples illustrate the flow only. Use vetted password hashing libraries, crypto providers, KMS SDKs, and secret managers; never write custom cryptographic primitives.
 
-### 16.1. Lưu password verifier
+### 16.1. Storing a password verifier
 
 ~~~text
 registerPassword(accountId, password):
@@ -543,7 +543,7 @@ registerPassword(accountId, password):
     )
 ~~~
 
-Khi đăng nhập:
+Upon login:
 
 ~~~text
 verifyPassword(accountId, candidate):
@@ -567,9 +567,9 @@ verifyPassword(accountId, candidate):
     acceptAuthentication
 ~~~
 
-Không lưu candidate, raw password hoặc encoded verifier vào application log. Generic failure giúp giảm account enumeration; rate limit và risk detection vẫn cần thiết.
+Never write candidates, raw passwords, or encoded verifiers to application logs. Generic failures help reduce account enumeration; rate limiting and risk detection remain essential.
 
-### 16.2. Lưu shared secret bằng envelope encryption
+### 16.2. Storing a shared secret with envelope encryption
 
 ~~~text
 storeReusableSecret(secretId, plaintext, purpose, tenantId):
@@ -609,7 +609,7 @@ storeReusableSecret(secretId, plaintext, purpose, tenantId):
     clearSensitiveMemoryBestEffort(dataKey, plaintext)
 ~~~
 
-Khi sử dụng:
+When used:
 
 ~~~text
 useReusableSecret(secretId, requestedOperation):
@@ -636,180 +636,180 @@ useReusableSecret(secretId, requestedOperation):
     return result
 ~~~
 
-Việc xóa plaintext khỏi memory chỉ là best effort trong managed runtime; garbage collector, copy-on-write, crash dump hoặc runtime internals có thể giữ bản sao. Tốt hơn là giảm số lần copy, giới hạn process access và dùng thao tác KMS/HSM trực tiếp nếu không cần export private key.
+Clearing plaintext from memory is only best-effort in managed runtimes; garbage collectors, copy-on-write, crash dumps, or runtime internals may retain copies. It is better to minimize copies, restrict process access, and use direct KMS/HSM operations when private key export is unnecessary.
 
-### 16.3. Schema metadata gợi ý
+### 16.3. Suggested metadata schema
 
-| Field | Ý nghĩa | Có phải secret? |
+| Field | Meaning | Is it a secret? |
 | --- | --- | --- |
-| credential_id | ID nội bộ | Không, nhưng cần kiểm soát truy cập. |
-| subject_id / owner_id | Chủ sở hữu credential | Dữ liệu định danh, cần bảo vệ. |
-| credential_type | password_verifier, refresh_token, totp_seed, api_key... | Không. |
-| verifier_hash | Hash token/password verifier | Không phải raw secret; vẫn nhạy cảm. |
-| ciphertext | Secret đã mã hóa | Có giá trị nhạy cảm. |
-| nonce / tag | Metadata authenticated encryption | Không phải key; cần integrity và format đúng. |
-| wrapped_dek | DEK đã được wrap | Nhạy cảm, chỉ dùng cùng KMS policy. |
-| key_version | Phiên bản KEK | Không. |
-| scopes / purpose | Quyền và mục đích sử dụng | Không, nhưng quan trọng với authorization. |
-| created_at / expires_at | Vòng đời | Không. |
-| last_used_at | Theo dõi sử dụng | Không. |
-| revoked_at / status | Trạng thái | Không. |
-| version / generation | Chống ghi đè/race | Không. |
+| credential_id | Internal ID | No, but requires access control. |
+| subject_id / owner_id | Credential owner | Identity data, requires protection. |
+| credential_type | password_verifier, refresh_token, totp_seed, api_key... | No. |
+| verifier_hash | Token/password verifier hash | Not a raw secret; still sensitive. |
+| ciphertext | Encrypted secret | Holds sensitive value. |
+| nonce / tag | Authenticated encryption metadata | Not a key; requires integrity and valid format. |
+| wrapped_dek | Wrapped DEK | Sensitive, usable only with KMS policy. |
+| key_version | KEK version | No. |
+| scopes / purpose | Permissions and intended usage | No, but critical for authorization. |
+| created_at / expires_at | Lifecycle timestamps | No. |
+| last_used_at | Usage tracking | No. |
+| revoked_at / status | Status | No. |
+| version / generation | Prevents overwrites/race conditions | No. |
 
-Không tạo một bảng generic cho mọi credential nếu điều đó làm lẫn semantics. Password verifier, encrypted shared secret, public key và token verifier có thể cần schema, index, access policy và lifecycle khác nhau.
+Do not create a single generic table for all credentials if doing so muddles semantics. Password verifiers, encrypted shared secrets, public keys, and token verifiers may require different schemas, indexes, access policies, and lifecycles.
 
-## 17. Bài thực hành: thiết kế Credential storage cho StudyHub
+## 17. Lab exercise: designing Credential Storage for StudyHub
 
-**Bối cảnh:** StudyHub có web app, mobile app, Course API và trang quản trị. Người dùng đăng nhập bằng password hoặc passkey; một số tài khoản dùng TOTP MFA. Mobile app dùng refresh token. Một số đối tác tích hợp qua API key. Backend có OAuth client secret và private key dùng ký một số assertion. Dữ liệu credential nằm trong database dùng chung, workload chạy trên nhiều instance và có backup định kỳ.
+**Context:** StudyHub has a web app, a mobile app, a Course API, and an admin portal. Users log in with passwords or passkeys; some accounts use TOTP MFA. The mobile app uses refresh tokens. Some partners integrate via API keys. The backend holds an OAuth client secret and a private key used to sign certain assertions. Credential data resides in a shared database, workloads run across multiple instances, and periodic backups are taken.
 
-Hãy thiết kế storage đáp ứng:
-1. Password chỉ được lưu dưới dạng password verifier bằng thuật toán chuyên dụng.
-2. Refresh token và API key được lưu verifier/hash khi server chỉ cần xác minh.
-3. TOTP seed và OAuth client secret được mã hóa bằng envelope encryption.
-4. Private key được giữ trong KMS/HSM hoặc vùng bảo vệ phù hợp, không export nếu không cần.
-5. Passkey server-side chỉ lưu public key và credential metadata.
-6. Mobile refresh token được lưu trong secure storage của hệ điều hành.
-7. Mỗi service chỉ có quyền đọc/giải mã credential đúng purpose.
-8. Database operator không mặc nhiên có quyền decrypt.
-9. Backup, log, CI/CD và telemetry không chứa raw credential.
-10. Rotation/revocation có thể lan truyền tới mọi instance và không hồi sinh credential cũ khi restore.
-11. Có quy trình xử lý credential bị lộ và audit.
-12. Có thể thay đổi password hashing parameters hoặc KEK mà không làm mất khả năng xác minh/giải mã dữ liệu còn hợp lệ.
+Design storage that satisfies:
+1. Passwords are stored only as password verifiers using a dedicated algorithm.
+2. Refresh tokens and API keys are stored as verifiers/hashes when the server only needs to verify them.
+3. TOTP seeds and OAuth client secrets are encrypted using envelope encryption.
+4. Private keys are kept in a KMS/HSM or appropriate secure boundary, non-exportable unless required.
+5. Passkey server-side storage keeps only public keys and credential metadata.
+6. Mobile refresh tokens are stored in OS-managed secure storage.
+7. Each service is authorized to read/decrypt only credentials matching its purpose.
+8. Database operators do not implicitly have permission to decrypt.
+9. Backups, logs, CI/CD, and telemetry contain no raw credentials.
+10. Rotation/revocation can propagate to all instances and does not resurrect old credentials upon restore.
+11. Processes exist for handling compromised credentials and auditing.
+12. Password hashing parameters or KEKs can be updated without losing the ability to verify/decrypt still-valid data.
 
-### 17.1. Quyết định thiết kế cần ghi lại
+### 17.1. Design decisions to document
 
-- Danh mục credential và cách sử dụng của từng loại.
-- Cách lưu verifier, hash, ciphertext hoặc key reference.
-- Password hashing algorithm, salt, cost và rehash policy.
-- Token entropy, hash/HMAC strategy và token family reference.
-- TOTP seed encryption, enrollment và recovery flow.
-- Key hierarchy, KMS/HSM policy, DEK/KEK version và rotation.
-- Workload identity, service-to-secret mapping và least privilege.
-- Mobile Keychain/Keystore, backup và device revocation.
-- Log redaction, audit schema và retention.
-- Backup/restore, revocation ledger và disaster recovery.
-- Incident response cho password DB dump, token leak, client secret leak và private key compromise.
+- Credential inventory and how each type is used.
+- How verifiers, hashes, ciphertexts, or key references are stored.
+- Password hashing algorithm, salt, cost, and rehash policy.
+- Token entropy, hash/HMAC strategy, and token family reference.
+- TOTP seed encryption, enrollment, and recovery flow.
+- Key hierarchy, KMS/HSM policy, DEK/KEK versions, and rotation.
+- Workload identity, service-to-secret mapping, and least privilege.
+- Mobile Keychain/Keystore, backups, and device revocation.
+- Log redaction, audit schema, and retention.
+- Backup/restore, revocation ledger, and disaster recovery.
+- Incident response for password DB dumps, token leaks, client secret leaks, and private key compromises.
 
-### 17.2. Bộ ca kiểm thử chấp nhận
+### 17.2. Acceptance test suite
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 | --- | --- |
-| Đăng ký password | Database chỉ chứa password verifier; không có password gốc. |
-| Hai tài khoản dùng cùng password | Salt riêng làm verifier khác nhau. |
-| Password hash dùng SHA-256 đơn thuần | Security test từ chối cấu hình. |
-| Password verifier cũ dùng cost thấp | Đăng nhập thành công có thể trigger rehash theo policy. |
-| Password nhập sai | Không lộ password, verifier hoặc account enumeration qua lỗi chi tiết. |
-| Password database dump | Không có raw password; verifier dùng algorithm/parameters đã phê duyệt. |
-| Pepper bị thiếu hoặc KMS unavailable | Hệ thống xử lý lỗi an toàn, không fallback sang scheme yếu. |
-| Refresh token được lưu | Chỉ verifier/hash hoặc encrypted form theo nhu cầu thực; raw token không xuất hiện trong DB/log ngoài policy. |
-| API key tạo mới | Secret chỉ hiển thị một lần; database lưu verifier và metadata. |
-| API key đã revoke | Mọi verifier/resource server từ chối trong SLA đã xác định. |
-| TOTP enrollment | Seed chỉ hiển thị trong enrollment flow; server lưu ciphertext. |
-| TOTP seed ciphertext bị sửa | Authenticated decryption thất bại. |
-| TOTP seed bị lộ | Có thể revoke/rotate MFA credential và yêu cầu re-enrollment. |
-| Recovery code dùng lần hai | Lần thứ hai bị từ chối; consumed state được commit nguyên tử. |
-| Passkey registration | Server lưu public key/credential ID; không nhận private key hoặc biometric template. |
-| Private key signing | Workload được phép gọi signing operation; không thể export key nếu policy non-exportable. |
-| Certificate hết hạn | Renewal/alert được kích hoạt; certificate không được tin chỉ vì còn trong store. |
-| DB operator đọc ciphertext | Không thể tự decrypt nếu không có quyền KMS riêng. |
-| Workload service A đọc secret của service B | Authorization bị từ chối và có audit event. |
-| Secret xuất hiện trong Git hoặc build log | Secret scanning phát hiện; quy trình revoke/rotate được kích hoạt. |
-| Secret xuất hiện trong crash report | Test thất bại; redaction/diagnostics phải loại bỏ. |
-| Backup chứa credential | Backup được mã hóa, access tách biệt và restore test thành công. |
-| Restore snapshot cũ | Revoked token/recovery code không được hồi sinh. |
-| Rotate KEK | DEK được rewrap hoặc dữ liệu được migrate; secret hợp lệ vẫn dùng được. |
-| Revoke credential trong cache | Tất cả instance từ chối theo SLA propagation. |
-| KMS outage | Hệ thống không fallback sang plaintext hoặc key hardcoded. |
-| CI job từ pull request không tin cậy | Không đọc được production secret. |
-| Device mất | Session/token/device key được revoke theo đúng phạm vi. |
-| Audit event | Có reference, actor, operation và kết quả; không có raw credential. |
-| Log redaction | Authorization header, Cookie, token body, password và private key không xuất hiện. |
+| Password registration | Database contains only the password verifier; no original password. |
+| Two accounts with same password | Distinct salts produce different verifiers. |
+| Password hash using plain SHA-256 | Security tests reject the configuration. |
+| Old password verifier with low cost | Successful login can trigger a rehash per policy. |
+| Incorrect password submitted | No leakage of password, verifier, or account enumeration via detailed errors. |
+| Password database dump | No raw passwords; verifiers use approved algorithm/parameters. |
+| Missing pepper or KMS unavailable | System fails safely without falling back to a weak scheme. |
+| Stored refresh token | Only verifier/hash or encrypted form as truly needed; raw token does not appear in DB/logs outside policy. |
+| Newly created API key | Secret displayed only once; database stores verifier and metadata. |
+| Revoked API key | All verifiers/resource servers reject within defined SLA. |
+| TOTP enrollment | Seed displayed only during enrollment flow; server stores ciphertext. |
+| Tampered TOTP seed ciphertext | Authenticated decryption fails. |
+| Compromised TOTP seed | MFA credential can be revoked/rotated and re-enrollment required. |
+| Recovery code used a second time | Second attempt rejected; consumed state committed atomically. |
+| Passkey registration | Server stores public key/credential ID; receives no private key or biometric template. |
+| Private key signing | Authorized workload invokes signing operation; cannot export key if policy is non-exportable. |
+| Expired certificate | Renewal/alert triggered; certificate not trusted merely for being in the store. |
+| DB operator reads ciphertext | Cannot decrypt on their own without separate KMS permissions. |
+| Workload service A reads service B's secret | Authorization denied and audit event recorded. |
+| Secret appears in Git or build logs | Secret scanning detects it; revoke/rotate workflow triggered. |
+| Secret appears in crash report | Test fails; redaction/diagnostics must strip it. |
+| Backup containing credentials | Backup encrypted, access separated, and restore test succeeds. |
+| Restoring an old snapshot | Revoked tokens/recovery codes are not resurrected. |
+| KEK rotation | DEKs rewrapped or data migrated; valid secrets remain usable. |
+| Revoking cached credentials | All instances reject within propagation SLA. |
+| KMS outage | System does not fall back to plaintext or hardcoded keys. |
+| CI job from untrusted pull request | Cannot read production secrets. |
+| Lost device | Sessions/tokens/device keys revoked within proper scope. |
+| Audit event | Contains reference, actor, operation, and outcome; no raw credentials. |
+| Log redaction | Authorization headers, Cookies, token bodies, passwords, and private keys do not appear. |
 
-### 17.3. Câu hỏi tự đánh giá
+### 17.3. Self-assessment questions
 
-1. Khi nào nên hash credential và khi nào cần mã hóa?
-2. Vì sao password verifier cần salt và password hashing function chuyên dụng?
-3. Pepper khác salt như thế nào và nên lưu ở đâu?
-4. Vì sao refresh token ngẫu nhiên có thể lưu hash trong khi TOTP seed thường phải mã hóa?
-5. Vì sao private key nên được giữ trong HSM/Keystore nếu chỉ cần ký?
-6. Certificate và private key khác nhau thế nào?
-7. Passkey server-side lưu public key hay private key?
-8. Envelope encryption dùng DEK và KEK ra sao?
-9. Database encryption at rest có đủ nếu database operator cũng có quyền decrypt không?
-10. Vì sao log, backup và CI/CD cần nằm trong threat model?
-11. Restore backup cũ có thể làm sống lại credential revoked như thế nào?
-12. Rotation khác revocation và destruction ở điểm nào?
-13. Vì sao environment variable không phải secret manager?
-14. Khi một API key bị lộ, cần làm gì ngoài xóa dòng key khỏi source?
-15. Làm sao chứng minh mỗi workload chỉ có thể dùng credential đúng purpose?
+1. When should a credential be hashed versus encrypted?
+2. Why do password verifiers need a salt and a dedicated password hashing function?
+3. How does a pepper differ from a salt, and where should it be stored?
+4. Why can random refresh tokens be stored as hashes while TOTP seeds usually must be encrypted?
+5. Why should private keys be kept in an HSM/Keystore if only signing is needed?
+6. How do certificates and private keys differ?
+7. Does passkey server-side storage keep the public key or the private key?
+8. How does envelope encryption use DEKs and KEKs?
+9. Is database encryption at rest sufficient if the database operator also has decryption permissions?
+10. Why must logs, backups, and CI/CD be included in the threat model?
+11. How can restoring an old backup resurrect revoked credentials?
+12. How does rotation differ from revocation and destruction?
+13. Why are environment variables not a secret manager?
+14. When an API key is exposed, what must be done beyond deleting the key line from source code?
+15. How can you prove each workload can only use credentials for its intended purpose?
 
-**Tiêu chí hoàn thành:** Người học có thể phân loại credential theo nhu cầu xác minh hoặc sử dụng lại, chọn hashing/encryption/secure hardware đúng trường hợp, mô hình hóa key hierarchy và access policy, thiết kế rotation/revocation/backup, và chứng minh bằng test rằng raw secret không rò rỉ qua database, log, CI/CD hoặc thiết bị.
+**Completion criteria:** Learners can classify credentials based on verification or reuse requirements, select hashing/encryption/secure hardware appropriately, model key hierarchies and access policies, design rotation/revocation/backups, and verify via tests that raw secrets do not leak through databases, logs, CI/CD, or devices.
 
-## 18. Giám sát và ứng phó sự cố
+## 18. Monitoring and incident response
 
-Các chỉ số nên theo dõi:
-- Số credential active theo loại, owner, service và environment.
-- Tỷ lệ credential sắp hết hạn hoặc đã quá hạn.
-- Số lần đọc/giải mã secret theo workload, purpose và key version.
-- Số lần KMS/HSM operation thất bại hoặc bất thường.
-- Số lần password rehash và tỷ lệ verifier dùng cấu hình cũ.
-- Số token/API key bị revoke và thời gian propagation.
-- Số lần reuse/replay hoặc credential bị từ chối sau revoke.
-- Số secret scanning alert trong repository, artifact và CI output.
-- Số lần backup restore và kết quả đối soát revocation.
-- Số access request bị policy từ chối.
+Metrics to monitor:
+- Active credentials by type, owner, service, and environment.
+- Percentage of credentials nearing expiration or already expired.
+- Secret read/decrypt counts by workload, purpose, and key version.
+- Failed or anomalous KMS/HSM operations.
+- Password rehash counts and percentage of verifiers using legacy parameters.
+- Revoked token/API key counts and propagation latency.
+- Reuse/replay attempts or rejections after revocation.
+- Secret scanning alerts in repositories, artifacts, and CI output.
+- Backup restore counts and revocation reconciliation outcomes.
+- Access requests denied by policy.
 
-Khi nghi ngờ credential bị lộ:
-1. Xác định loại credential, owner, scope, issuer, service và môi trường bị ảnh hưởng.
-2. Chặn đường truy cập đang bị lạm dụng; disable hoặc revoke credential theo phạm vi.
-3. Rotate secret/key liên quan và cập nhật workload được phép.
-4. Revoke token family/session/certificate/device binding nếu phù hợp.
-5. Kiểm tra audit, API activity, logs và backup access trong khoảng thời gian liên quan.
-6. Xác định nguồn lộ: Git, log, database, backup, endpoint, device, CI/CD hoặc insider.
-7. Loại bỏ bản sao secret khỏi nguồn gây lộ nhưng không coi đó là thay thế cho revoke.
-8. Thông báo người dùng/đối tác qua kênh đã xác minh khi dữ liệu hoặc tài khoản bị ảnh hưởng.
-9. Kiểm tra cache, replica và restore path không còn chấp nhận credential cũ.
-10. Ghi nhận timeline, tác động, quyết định và biện pháp phòng ngừa.
+When credential exposure is suspected:
+1. Identify the affected credential type, owner, scope, issuer, service, and environment.
+2. Block the abused access path; disable or revoke the credential according to scope.
+3. Rotate related secrets/keys and update authorized workloads.
+4. Revoke token families/sessions/certificates/device bindings as appropriate.
+5. Inspect audits, API activity, logs, and backup access across the relevant timeframe.
+6. Identify the leak source: Git, logs, database, backup, endpoint, device, CI/CD, or insider.
+7. Remove secret copies from the leak source, without treating that as a substitute for revocation.
+8. Notify users/partners via verified channels when data or accounts are affected.
+9. Verify caches, replicas, and restore paths no longer accept the old credential.
+10. Document timeline, impact, decisions, and preventive measures.
 
-Không xóa audit evidence khi xử lý incident. Hạn chế quyền truy cập evidence và tuân thủ retention. Nếu private signing key bị compromise, cần xem xét các token/assertion/certificate đã ký bằng key đó, rotate trust configuration và thông báo cho bên xác minh theo quy trình.
+Never delete audit evidence during incident handling. Restrict access to evidence and comply with retention rules. If a private signing key is compromised, review tokens/assertions/certificates signed by that key, rotate trust configurations, and notify relying parties according to procedure.
 
-## 19. Các lỗi thiết kế phổ biến
+## 19. Common design mistakes
 
-- **Lưu password dạng rõ hoặc reversible encryption:** tạo khả năng đọc lại password người dùng.
-- **Hash password bằng hàm nhanh:** làm dò offline rẻ hơn đáng kể.
-- **Dùng chung salt:** giảm tác dụng chống precomputation và correlation.
-- **Lưu pepper cùng database:** mất lợi ích tách secret.
-- **Hash TOTP seed hoặc client secret:** server không thể sử dụng lại shared secret để xác minh.
-- **Mã hóa token có entropy cao dù chỉ cần verify:** tăng phức tạp và quyền decrypt không cần thiết.
-- **Lưu API key raw để có thể hiển thị lại:** biến database thành kho bearer credential.
-- **Đặt ciphertext và encryption key cạnh nhau:** attacker lấy được cả hai.
-- **Một key cho mọi purpose/environment:** tăng blast radius và làm rotation khó.
-- **Service có quyền đọc mọi secret:** tạo đường lateral movement.
-- **Tin rằng KMS tự giải quyết authorization:** workload vẫn cần policy least privilege.
-- **Lưu private key exportable khi không cần:** tăng bề mặt trích xuất.
-- **Nhầm certificate với private key:** có thể phân phối nhầm secret.
-- **Lưu passkey private key hoặc biometric template phía server:** sai mô hình WebAuthn và tăng rủi ro dữ liệu nhạy cảm.
-- **Log request/response để debug:** có thể lộ password, token, seed và key.
-- **Không bảo vệ backup/replica:** secret bị lộ ngoài production.
-- **Không đồng bộ revocation:** credential đã thu hồi vẫn có thể được chấp nhận.
-- **Rotate mà không kiểm tra:** có thể outage hoặc để credential cũ hoạt động vô hạn.
-- **Chỉ xóa secret khỏi Git:** secret đã commit vẫn có thể tồn tại trong history, fork, artifact và cache.
-- **Không kiểm thử restore:** credential revoked có thể sống lại từ snapshot cũ.
+- **Storing passwords in plaintext or reversible encryption:** creates the ability to read back user passwords.
+- **Hashing passwords with fast functions:** makes offline brute-forcing drastically cheaper.
+- **Reusing a shared salt:** undermines precomputation resistance and enables correlation.
+- **Storing the pepper in the same database:** nullifies the benefit of secret separation.
+- **Hashing TOTP seeds or client secrets:** the server cannot reuse the shared secret for verification.
+- **Encrypting high-entropy tokens when only verification is needed:** adds unnecessary complexity and decryption privileges.
+- **Storing raw API keys to redisplay them:** turns the database into a bearer credential store.
+- **Placing ciphertext and encryption keys side by side:** attackers can obtain both together.
+- **One key for all purposes/environments:** expands blast radius and complicates rotation.
+- **Services permitted to read all secrets:** enables lateral movement.
+- **Assuming KMS solves authorization on its own:** workloads still require least-privilege policies.
+- **Storing exportable private keys unnecessarily:** widens the extraction surface.
+- **Confusing certificates with private keys:** risks accidentally distributing secrets.
+- **Storing passkey private keys or biometric templates server-side:** breaks the WebAuthn model and increases sensitive data risk.
+- **Logging requests/responses for debugging:** risks exposing passwords, tokens, seeds, and keys.
+- **Failing to protect backups/replicas:** exposes secrets outside production.
+- **Failing to synchronize revocation:** revoked credentials may still be accepted.
+- **Rotating without verification:** risks outages or leaving old credentials active indefinitely.
+- **Only deleting secrets from Git:** committed secrets still persist in history, forks, artifacts, and caches.
+- **Not testing restores:** revoked credentials can resurrect from old snapshots.
 
-## 20. Tài liệu tham khảo và hướng đọc tiếp
+## 20. References and further reading
 
-- **NIST SP 800-63B — Digital Identity Guidelines: Authentication and Lifecycle Management:** yêu cầu về password, authenticator và lifecycle.
-- **OWASP Password Storage Cheat Sheet:** thuật toán password hashing, salt, pepper và work factor.
-- **OWASP Secrets Management Cheat Sheet:** lưu trữ, cấp phát, rotation, access control và audit.
-- **OWASP Cryptographic Storage Cheat Sheet:** lựa chọn thuật toán, key management và encryption at rest.
-- **OWASP MASVS — Storage:** bảo vệ dữ liệu nhạy cảm trên ứng dụng mobile.
-- **RFC 9106 — Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications:** đặc tả Argon2.
-- **RFC 6749 / RFC 9700:** OAuth token lifecycle và bảo vệ refresh token.
-- **WebAuthn specification:** lưu public key credential và xác minh assertion.
-- **Apple Keychain Services documentation:** quản lý credential/key trên iOS.
-- **Android Keystore documentation:** tạo và sử dụng key được bảo vệ bởi hệ điều hành/phần cứng.
-- **Cloud KMS/HSM documentation của nền tảng triển khai:** key hierarchy, access policy, rotation và audit.
+- **NIST SP 800-63B — Digital Identity Guidelines: Authentication and Lifecycle Management:** requirements for passwords, authenticators, and lifecycles.
+- **OWASP Password Storage Cheat Sheet:** password hashing algorithms, salts, peppers, and work factors.
+- **OWASP Secrets Management Cheat Sheet:** storage, provisioning, rotation, access control, and auditing.
+- **OWASP Cryptographic Storage Cheat Sheet:** algorithm selection, key management, and encryption at rest.
+- **OWASP MASVS — Storage:** protecting sensitive data in mobile applications.
+- **RFC 9106 — Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications:** Argon2 specification.
+- **RFC 6749 / RFC 9700:** OAuth token lifecycle and refresh token protection.
+- **WebAuthn specification:** storing public key credentials and verifying assertions.
+- **Apple Keychain Services documentation:** managing credentials/keys on iOS.
+- **Android Keystore documentation:** generating and using OS/hardware-protected keys.
+- **Deployment platform's Cloud KMS/HSM documentation:** key hierarchy, access policy, rotation, and auditing.
 
-Khi triển khai thật, hãy đối chiếu phiên bản tiêu chuẩn, thư viện và tài liệu nền tảng đang sử dụng. Tham số password hashing, key policy, retention và thời gian rotation phải được benchmark và phê duyệt theo threat model; không sao chép một cấu hình minh họa thành policy production mà không kiểm chứng.
+In real deployments, cross-check the exact versions of standards, libraries, and platform documentation in use. Password hashing parameters, key policies, retention periods, and rotation schedules must be benchmarked and approved against your threat model; never copy an illustrative configuration into a production policy without verification.
 
-**Kết luận:** Credential storage an toàn bắt đầu từ phân loại đúng credential và chỉ lưu thứ hệ thống thực sự cần. Password được lưu dưới dạng verifier bằng password hashing chuyên dụng; token ngẫu nhiên có thể lưu hash khi chỉ cần xác minh; shared secret phải mã hóa và quản lý khóa tách biệt; private key nên ở vùng bảo vệ không export khi có thể; public key/certificate được lưu theo vai trò xác minh. Least privilege, audit, backup, rotation, revocation và incident response hoàn thiện vòng đời. Bảo vệ database đơn lẻ là chưa đủ nếu credential vẫn có thể rò qua runtime, log, CI/CD, thiết bị hoặc bản sao lưu.
+**Conclusion:** Secure credential storage starts by properly classifying credentials and storing only what the system actually needs. Passwords are stored as verifiers using dedicated password hashing; random tokens can be stored as hashes when only verification is needed; shared secrets must be encrypted with separated key management; private keys should reside in non-exportable protected boundaries whenever possible; and public keys/certificates are stored according to their verification role. Least privilege, auditing, backups, rotation, revocation, and incident response complete the lifecycle. Protecting the database alone is insufficient if credentials can still leak through runtimes, logs, CI/CD, devices, or backups.

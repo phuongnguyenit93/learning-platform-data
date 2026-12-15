@@ -1,135 +1,135 @@
-# SNI và lựa chọn virtual host trong TLS
+# SNI and Virtual Host Selection in TLS
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **Server Name Indication (SNI)** nằm ở đâu trong TLS handshake, nó cung cấp thông tin gì và **không** xác thực hay bảo đảm điều gì.
-2. Phân biệt **tên miền trong URL, DNS resolution, SNI, certificate SAN, HTTP `Host`/HTTP/2 `:authority` và virtual host**, không nhầm một trường với trường khác.
-3. Mô tả cách **một IP:port phục vụ nhiều website HTTPS** qua virtual hosting, lựa chọn cấu hình TLS/chứng thư theo SNI và lựa chọn ứng dụng theo HTTP authority.
-4. Thiết kế hành vi **default virtual host, client thiếu SNI, tên không khớp, HTTP/2 connection coalescing, HTTP/3/QUIC** và chứng thư wildcard/multi-SAN cho nhiều dịch vụ.
-5. Phân biệt **TLS termination**, **TLS passthrough**, **TLS re-encryption** và giới hạn của routing dựa trên SNI, nhất là khi có **Encrypted ClientHello (ECH)**.
-6. Nhận diện rủi ro như **domain fronting, Host-header confusion, backend certificate verification sai, thiếu IPv6 listener, log thiếu ngữ cảnh** và phân quyền theo danh tính không đúng.
-7. Thực hiện kiểm tra có kiểm soát bằng **OpenSSL và curl trong lab**, giải thích kết quả chứng thư, SNI/authority mismatch và xây dựng ma trận nghiệm thu an toàn.
+1. Explain where **Server Name Indication (SNI)** sits in the TLS handshake, what information it conveys, and what it **does not** authenticate or guarantee.
+2. Distinguish **URL domain name, DNS resolution, SNI, certificate SAN, HTTP `Host`/HTTP/2 `:authority`, and virtual host**, without conflating one field with another.
+3. Describe how **one IP:port serves multiple HTTPS websites** via virtual hosting, TLS/certificate selection by SNI, and application selection by HTTP authority.
+4. Design behavior for **default virtual hosts, clients missing SNI, mismatched names, HTTP/2 connection coalescing, HTTP/3/QUIC**, and wildcard/multi-SAN certificates across services.
+5. Distinguish **TLS termination**, **TLS passthrough**, **TLS re-encryption**, and limits of SNI-based routing, especially with **Encrypted ClientHello (ECH)**.
+6. Recognize risks such as **domain fronting, Host-header confusion, faulty backend certificate verification, missing IPv6 listeners, context-poor logs**, and flawed identity-based authorization.
+7. Execute controlled tests using **OpenSSL and curl in a lab**, interpret certificate and SNI/authority mismatch results, and build a safe acceptance matrix.
 
-## 1. Đặt vấn đề: nhiều website, một địa chỉ IP
+## 1. Problem Statement: Multiple Websites, One IP Address
 
-Giả sử một reverse proxy phục vụ:
+Suppose a reverse proxy serves:
 
-- `app-a.lab.example.test` — cổng ứng dụng A.
-- `app-b.lab.example.test` — cổng ứng dụng B.
-- `admin.lab.example.test` — ứng dụng quản trị có mức bảo vệ cao.
+- `app-a.lab.example.test` — application A portal.
+- `app-b.lab.example.test` — application B portal.
+- `admin.lab.example.test` — high-protection administrative app.
 
-Cả ba tên cùng phân giải tới **một địa chỉ IP** và cùng cổng **TCP/443**. Trước khi nhận được HTTP request, server phải thực hiện **TLS handshake**. Làm thế nào gateway biết nên gửi **chứng thư TLS của tên nào** cho client?
+All three names resolve to **a single IP address** and the same **TCP/443** port. Before receiving any HTTP request, the server must run the **TLS handshake**. How does the gateway know **which name's TLS certificate** to send to the client?
 
-**SNI** cho phép client khai báo **tên DNS của server mà nó muốn kết nối** trong TLS `ClientHello`. Server có thể dùng giá trị này để lựa chọn **TLS virtual host**, chứng thư, chính sách TLS hoặc backend phù hợp **trước khi** nhận HTTP request đã mã hóa.
+**SNI** lets the client declare the **DNS name of the server it wishes to reach** inside TLS `ClientHello`. The server can use this value to select the **TLS virtual host**, certificate, TLS policy, or appropriate backend **before** receiving the encrypted HTTP request.
 
-Sau khi TLS handshake hoàn tất, HTTP request có thể chứa:
+Once the TLS handshake completes, the HTTP request may contain:
 
-- HTTP/1.1: trường `Host: app-a.lab.example.test`.
-- HTTP/2 và HTTP/3: pseudo-header `:authority` (đại diện authority của request).
+- HTTP/1.1: the `Host: app-a.lab.example.test` field.
+- HTTP/2 and HTTP/3: the `:authority` pseudo-header (representing the request's authority).
 
-Hai bước phục vụ **hai lớp**: SNI giúp lựa chọn ngữ cảnh TLS; HTTP authority giúp lựa chọn tài nguyên/virtual host của ứng dụng. Chúng thường **trùng nhau trong request trình duyệt thông thường**, nhưng không mặc nhiên trùng về mặt giao thức.
+These two steps serve **two layers**: SNI helps pick the TLS context; HTTP authority helps pick the application resource/virtual host. They usually **match in normal browser requests**, yet are not guaranteed to match by protocol mechanics.
 
-### 1.1. Sơ đồ tổng quan
+### 1.1. Overview Diagram
 
 ```mermaid
 flowchart LR
-    U["Trình duyệt\\nURL app-a.lab.example.test"] --> D["DNS resolution"]
-    D --> C["Kết nối tới IP:443"]
+    U["Browser\\nURL app-a.lab.example.test"] --> D["DNS resolution"]
+    D --> C["Connect to IP:443"]
     C --> H["TLS ClientHello\\nSNI = app-a.lab.example.test"]
-    H --> T["TLS terminator\\nchọn TLS context + certificate"]
-    T --> V["Verify certificate\\nSAN phù hợp tên URL"]
-    V --> Q["HTTP request đã mã hóa\\nHost / :authority"]
+    H --> T["TLS terminator\\nselects TLS context + certificate"]
+    T --> V["Verify certificate\\nSAN matches URL name"]
+    V --> Q["Encrypted HTTP request\\nHost / :authority"]
     Q --> R["HTTP virtual host / route"]
-    R --> A["Ứng dụng A"]
-    R --> B["Ứng dụng B"]
+    R --> A["Application A"]
+    R --> B["Application B"]
 ```
 
-Sơ đồ giản lược: việc **xác minh chứng thư được client thực hiện trong quá trình TLS handshake**, không phải server tự chứng minh danh tính chỉ vì có SNI. Application routing có thể diễn ra trên cùng terminator hoặc proxy/backend riêng.
+Simplified diagram: **certificate verification is performed by the client during the TLS handshake**, rather than the server proving its identity merely because SNI is present. Application routing can occur on the same terminator or a separate proxy/backend.
 
-### 1.2. Tại sao chủ đề này thuộc network security?
+### 1.2. Why Does This Topic Belong in Network Security?
 
-Trong module `SECURITY_NETWORK_SECURITY`, SNI và virtual hosting giao nhau với:
+In the `SECURITY_NETWORK_SECURITY` module, SNI and virtual hosting intersect with:
 
-- **Firewall/segmentation:** phân biệt điểm vào HTTPS và quyền truy cập ứng dụng đích.
-- **IDS/IPS/NDR:** SNI có thể là một phần metadata phục vụ phát hiện, nhưng không được coi là nguồn xác thực đáng tin.
-- **DNS security:** tên miền được phân giải có thể khác tập IP dịch vụ, SNI không thay thế DNS integrity.
-- **VPN/ZTNA:** gateway có thể định tuyến theo tên ứng dụng, song vẫn cần user/device authorization.
-- **Cloud security:** load balancer, ingress controller, CDN và edge gateway thường quản lý chứng thư cho nhiều tenant.
-- **Threat modeling:** lỗi mapping tên/chứng thư/virtual host có thể tạo cross-tenant routing hoặc phơi bày ứng dụng quản trị.
+- **Firewalls/segmentation:** separating HTTPS entry points from target application access controls.
+- **IDS/IPS/NDR:** SNI can serve as partial metadata for detection, yet must not be treated as a trusted authentication source.
+- **DNS security:** resolved domains may map to different service IP pools; SNI does not replace DNS integrity.
+- **VPN/ZTNA:** gateways may route by application name, yet still require user/device authorization.
+- **Cloud security:** load balancers, ingress controllers, CDNs, and edge gateways often manage certificates across multiple tenants.
+- **Threat modeling:** name/certificate/virtual host mapping bugs can cause cross-tenant routing or expose administrative applications.
 
-> **Nguyên tắc:** SNI là **gợi ý tên miền từ client trong TLS ClientHello**, không phải bằng chứng rằng client được quyền vào virtual host, không phải danh tính người dùng, và không đủ để xác định URL/path của HTTP.
+> **Principle:** SNI is a **client-supplied domain hint in TLS ClientHello**, not proof that the client is authorized for the virtual host, not a user identity, and insufficient to determine the HTTP URL/path.
 
-## 2. Thuật ngữ và các lớp cần tách bạch
+## 2. Terminology and Layers to Keep Separate
 
-| Khái niệm | Thuộc lớp/bước nào? | Dùng để làm gì? | Không chứng minh điều gì? |
+| Concept | Layer/Step? | What Is It For? | What Does It Not Prove? |
 |---|---|---|---|
-| **FQDN** | Tên DNS/ứng dụng | Định danh tên server đích | IP duy nhất hoặc dịch vụ an toàn |
-| **DNS A/AAAA** | DNS | Phân giải tên sang IPv4/IPv6 | Server tại IP có quyền phục vụ tên đó |
-| **Socket IP:port** | L3/L4 | Xác định đích truyền tải | Tên virtual host cuối cùng |
-| **TLS SNI** | ClientHello của TLS | Gợi ý tên server để chọn TLS context/route | Người dùng đã xác thực hoặc Host HTTP trùng |
-| **Certificate SAN** | Chứng thư X.509 | Liệt kê tên/địa chỉ mà chứng thư được cấp để xác thực | Chứng thư là của website an toàn về nội dung |
-| **Trust chain** | Xác minh PKI | Xác thực chuỗi chứng thư, tin CA theo chính sách | Máy chủ hoặc ứng dụng không bị xâm nhập |
-| **ALPN** | TLS handshake | Thỏa thuận protocol ứng dụng như `h2` hay `http/1.1` | Định danh tên miền hoặc quyền truy cập |
-| **HTTP Host** | HTTP/1.1 | Chỉ định authority của request | Server đã gửi chứng thư phù hợp Host |
-| **HTTP :authority** | HTTP/2, HTTP/3 | Authority ở tầng HTTP | SNI bắt buộc bằng authority |
-| **Virtual host** | Web server/proxy | Chọn site/backend/config theo tên, địa chỉ hoặc rule | Phân đoạn mạng hay authorization đã đúng |
-| **Default server** | TLS/server config | Hành vi khi thiếu/không khớp tên | Luôn an toàn nếu chưa kiểm tra cấu hình |
-| **mTLS client certificate** | Xác thực TLS hai chiều | Xác thực client theo PKI | Quyền ứng dụng đã được xác định đầy đủ |
+| **FQDN** | DNS/application name | Identifies target server name | Unique IP or safe service |
+| **DNS A/AAAA** | DNS | Resolves name to IPv4/IPv6 | That the server at that IP is authorized for the name |
+| **Socket IP:port** | L3/L4 | Identifies transport destination | Final virtual host name |
+| **TLS SNI** | TLS ClientHello | Hints server name to pick TLS context/route | Authenticated user or matching HTTP Host |
+| **Certificate SAN** | X.509 certificate | Lists names/addresses the certificate is issued to authenticate | That the website's content is safe |
+| **Trust chain** | PKI verification | Verifies certificate chain, trusting CA per policy | That the server or app isn't compromised |
+| **ALPN** | TLS handshake | Negotiates application protocol like `h2` or `http/1.1` | Domain identity or access rights |
+| **HTTP Host** | HTTP/1.1 | Specifies request authority | That server sent a Host-matching certificate |
+| **HTTP :authority** | HTTP/2, HTTP/3 | HTTP-layer authority | That SNI necessarily equals authority |
+| **Virtual host** | Web server/proxy | Selects site/backend/config by name, address, or rule | That segmentation or authorization is sound |
+| **Default server** | TLS/server config | Behavior when name is missing/unmatched | Inherently safe unless config is inspected |
+| **mTLS client certificate** | Mutual TLS auth | Authenticates client via PKI | That full application permissions are determined |
 
-**Định danh tên không giống định danh người dùng hoặc thiết bị.** SNI và HTTP authority thường **được client cung cấp**; không dùng chúng thay thế MFA, OAuth/OIDC, mTLS identity, firewall hoặc authorization phía ứng dụng.
+**Name identity is not user or device identity.** SNI and HTTP authority are typically **client-supplied**; never use them in place of MFA, OAuth/OIDC, mTLS identity, firewalls, or application-side authorization.
 
-## 3. TLS handshake và vị trí của SNI
+## 3. TLS Handshake and Where SNI Fits
 
-### 3.1. Trình tự TLS 1.3 đơn giản
+### 3.1. Simplified TLS 1.3 Sequence
 
 ```mermaid
 sequenceDiagram
     participant C as TLS Client
     participant S as TLS Server / Edge
     C->>S: ClientHello (SNI, supported versions, key share, ALPN...)
-    Note over S: Chọn TLS context và chứng thư dựa trên cấu hình/SNI
+    Note over S: Select TLS context and certificate based on config/SNI
     S-->>C: ServerHello
-    S-->>C: EncryptedExtensions (ALPN đã chọn nếu có)
+    S-->>C: EncryptedExtensions (selected ALPN if any)
     S-->>C: Certificate + CertificateVerify
     S-->>C: Finished
-    Note over C: Xác minh chain, tên máy chủ và handshake
+    Note over C: Verify chain, server name, and handshake
     C->>S: Finished
     C->>S: Application Data (HTTPS request)
     S-->>C: Application Data (HTTPS response)
 ```
 
-Sơ đồ bỏ qua các tùy chọn, thứ tự phụ thuộc tình huống và chi tiết xác thực client. Trong **TLS 1.3**, phần lớn thông điệp sau ServerHello được mã hóa; thông thường **ClientHello/SNI vẫn hiện trong bản bắt gói thụ động nếu không có ECH**. TLS 1.3 **không tự mã hóa SNI theo mặc định**.
+The diagram omits options, conditional ordering, and client authentication details. In **TLS 1.3**, most messages after ServerHello are encrypted; normally **ClientHello/SNI still appears in passive packet captures without ECH**. TLS 1.3 **does not automatically encrypt SNI by default**.
 
-Server thường phải lựa chọn TLS parameters/certificate dựa trên thông tin có trong hoặc suy ra từ ClientHello. Tên SNI có thể ảnh hưởng đến certificate selection và một số chính sách TLS, nhưng **không tạo quyền ứng dụng**.
+The server typically must pick TLS parameters/certificates based on information inside or inferred from ClientHello. The SNI name can influence certificate selection and certain TLS policies, yet **grants no application permissions**.
 
-### 3.2. TLS 1.2 và TLS 1.3 khác nhau ở đâu đối với SNI?
+### 3.2. How Do TLS 1.2 and TLS 1.3 Differ Regarding SNI?
 
-| Điểm | TLS 1.2 | TLS 1.3 |
+| Point | TLS 1.2 | TLS 1.3 |
 |---|---|---|
-| SNI extension | Trong ClientHello nếu client gửi | Trong ClientHello nếu client gửi; ECH có thể bảo vệ tên đích bên trong |
-| Chọn chứng thư bằng SNI | Có | Có |
-| Bảo vệ certificate handshake | Certificate truyền không được mã hóa theo handshake TLS 1.2 điển hình | Certificate handshake được mã hóa sau khi khóa bắt tay được thiết lập |
-| Forward secrecy | Phụ thuộc key exchange/cấu hình | Bắt tay chuẩn dùng cơ chế sinh khóa bảo mật tiến về phía trước; resumption có đặc điểm riêng |
-| ALPN | Có thể được dùng | Có thể được dùng |
-| HTTP Host | Chỉ có sau khi HTTP bắt đầu | Chỉ có sau khi HTTP bắt đầu |
+| SNI extension | In ClientHello when sent by client | In ClientHello when sent by client; ECH can protect inner target name |
+| Selecting cert via SNI | Yes | Yes |
+| Handshake cert protection | Certificate sent unencrypted in typical TLS 1.2 handshake | Handshake certificate encrypted after handshake keys are derived |
+| Forward secrecy | Depends on key exchange/config | Standard handshake uses forward-secret key derivation; resumption has specific traits |
+| ALPN | Can be used | Can be used |
+| HTTP Host | Only present after HTTP begins | Only present after HTTP begins |
 
-**Không khuyến khích dùng TLS 1.2 với cấu hình cũ/yếu chỉ vì muốn làm rõ SNI trong lab.** Khi triển khai, ưu tiên phiên bản và cipher theo tiêu chuẩn bảo mật hiện hành của tổ chức; TLS 1.3 là lựa chọn nên ưu tiên khi tương thích.
+**Do not encourage legacy/weak TLS 1.2 configs just to observe SNI clearly in a lab.** In deployments, prioritize protocol versions and ciphers meeting current organizational security standards; TLS 1.3 is preferred where compatible.
 
-### 3.3. SNI host_name là tên DNS, không phải IP literal
+### 3.3. SNI `host_name` Is a DNS Name, Not an IP Literal
 
-Trong RFC 6066, trường `host_name` của SNI là tên server dạng DNS; **địa chỉ IPv4/IPv6 literal không được biểu diễn như HostName của SNI**. Vì vậy khi client truy cập `https://192.0.2.10/`, có thể **không gửi SNI** dù kết nối TLS vẫn có thể thiết lập.
+In RFC 6066, the `host_name` field of SNI is a DNS server name; **IPv4/IPv6 literal addresses are not represented as an SNI HostName**. Thus when a client visits `https://192.0.2.10/`, it may **omit SNI** even though a TLS connection still establishes.
 
-Nếu HTTPS dùng URL với IP literal, chứng thư vẫn cần **IP address SAN hợp lệ** để client xác minh tên đích là IP. Chứng thư chỉ có DNS SAN `app.example.test` không tự hợp lệ cho URL IP.
+If HTTPS uses a URL with an IP literal, the certificate still requires a **valid IP address SAN** for the client to verify the target IP. A certificate with only a DNS SAN `app.example.test` is not automatically valid for an IP URL.
 
-**Không dùng Host HTTP để “sửa” xác minh chứng thư thiếu SNI.** Chứng thư được kiểm tra ở giai đoạn handshake trước khi client gửi request HTTP.
+**Do not use HTTP Host to “fix” certificate verification lacking SNI.** Certificates are verified during the handshake before the client sends the HTTP request.
 
-## 4. Từ SNI đến TLS virtual host
+## 4. From SNI to TLS Virtual Host
 
-### 4.1. Một socket, nhiều tên
+### 4.1. One Socket, Multiple Names
 
-Máy chủ có thể nhận kết nối tại một địa chỉ và chọn các cấu hình:
+A server can receive connections on one address and select among configurations:
 
 ```text
 Inbound: 192.0.2.10:443
@@ -142,57 +142,57 @@ TLS ClientHello SNI = app-b.lab.example.test
   -> TLS context B
   -> certificate SAN: app-b.lab.example.test
 
-TLS ClientHello không có SNI hoặc không match
+TLS ClientHello missing SNI or unmatched
   -> default TLS context / reject handshake
 ```
 
-Cách server quyết định default và ưu tiên matching tùy implementation, cấu hình listener, IP family, exact/wildcard/regex names và phiên bản sản phẩm.
+How a server determines defaults and matching precedence depends on implementation, listener config, IP family, exact/wildcard/regex names, and product version.
 
-### 4.2. TLS virtual host không nhất thiết là HTTP virtual host
+### 4.2. A TLS Virtual Host Is Not Necessarily an HTTP Virtual Host
 
-Một web server có thể tách:
+A web server can separate:
 
-- **TLS selection:** chọn chứng thư và các thông số TLS trước khi HTTP xuất hiện.
-- **HTTP routing:** chọn website/application theo `Host`, `:authority`, path, method và rule.
-- **Application authorization:** kiểm tra user, session, role, scope, resource access.
-- **Backend identity:** khi proxy kết nối upstream qua TLS, phải xác minh tên/chứng thư của upstream riêng.
+- **TLS selection:** choosing certificate and TLS parameters before HTTP appears.
+- **HTTP routing:** choosing website/application via `Host`, `:authority`, path, method, and rules.
+- **Application authorization:** checking user, session, role, scope, and resource access.
+- **Backend identity:** when a proxy connects upstream over TLS, verifying the upstream name/certificate separately.
 
-Nếu những lớp này không đồng bộ, request có thể đi tới **backend sai**, client nhận **chứng thư sai**, hoặc một tenant có thể tác động tới tenant khác.
+If these layers fall out of sync, requests can reach the **wrong backend**, clients can receive the **wrong certificate**, or one tenant can impact another.
 
-### 4.3. Default virtual host và unknown SNI
+### 4.3. Default Virtual Host and Unknown SNI
 
-Khi client không có SNI hoặc SNI không nằm trong danh sách phục vụ, server có thể:
+When a client omits SNI or sends an unlisted SNI, the server can:
 
-1. Dùng **default certificate/site** theo listener.
-2. **Từ chối TLS handshake** bằng chính sách tại điểm vào.
-3. Cấp chứng thư chung cho tên hợp lệ trong phạm vi đã quản lý.
-4. Tùy sản phẩm, chọn backend mặc định và tiếp tục xử lý HTTP.
+1. Serve the listener's **default certificate/site**.
+2. **Reject the TLS handshake** via ingress policy.
+3. Serve a shared certificate covering valid managed names.
+4. Depending on the product, pick a default backend and continue HTTP processing.
 
-Mặc định **không được route unknown SNI đến cổng quản trị hoặc một tenant bất kỳ**. Ưu tiên default deny/reject cho môi trường nhạy cảm, ghi log vừa đủ để điều tra, và giữ lộ trình phục hồi cho các client hợp lệ cũ không hỗ trợ SNI nếu thật sự cần.
+By default, **never route unknown SNI to an administrative portal or an arbitrary tenant**. Prefer default deny/reject for sensitive environments, log enough detail for investigation, and maintain a controlled migration path for legitimate legacy clients lacking SNI if truly required.
 
-## 5. SNI và HTTP Host/:authority: hai tên khác vai trò
+## 5. SNI and HTTP `Host`/`:authority`: Two Names, Different Roles
 
-### 5.1. Client thông thường
+### 5.1. Typical Client
 
-Khi trình duyệt mở:
+When a browser opens:
 
 ```text
 https://app-a.lab.example.test/dashboard
 ```
 
-Trong trường hợp HTTPS trực tiếp phổ biến:
+In a common direct HTTPS flow:
 
-- Client phân giải `app-a.lab.example.test` ra địa chỉ IP.
-- TLS ClientHello gửi `SNI = app-a.lab.example.test`.
-- Server chọn chứng thư phù hợp, client xác minh SAN với tên trong URL.
-- HTTP/1.1 gửi `Host: app-a.lab.example.test`, hoặc HTTP/2/3 gửi `:authority=app-a.lab.example.test`.
-- HTTP router chọn đường ứng dụng và kiểm tra authorization.
+- Client resolves `app-a.lab.example.test` to an IP address.
+- TLS ClientHello sends `SNI = app-a.lab.example.test`.
+- Server picks matching certificate; client validates SAN against URL hostname.
+- HTTP/1.1 sends `Host: app-a.lab.example.test`, or HTTP/2/3 sends `:authority=app-a.lab.example.test`.
+- HTTP router picks the application path and checks authorization.
 
-**URL path `/dashboard` không nằm trong SNI.** Thiết bị chỉ thấy SNI không biết người dùng yêu cầu path nào, không biết cookie/session, cũng không thể suy ra dữ liệu HTTP đã mã hóa.
+**The URL path `/dashboard` is not inside SNI.** A device seeing only SNI does not know which path the user requested, does not know cookies/sessions, and cannot infer encrypted HTTP payloads.
 
-### 5.2. Khi SNI khác HTTP authority
+### 5.2. When SNI Differs from HTTP Authority
 
-Một client hoặc proxy có thể tạo tình huống:
+A client or proxy can produce a situation like:
 
 ```text
 TLS SNI:     app-a.lab.example.test
@@ -200,34 +200,34 @@ HTTP Host:   admin.lab.example.test
 Socket:      192.0.2.10:443
 ```
 
-Đây là **hai trường khác nhau**. Nếu certificate của `app-a` được client tin cậy, TLS layer có thể hoàn tất, nhưng HTTP router có thể nhìn thấy authority `admin` và chuyển request tới backend không được mong đợi nếu cấu hình thiếu ràng buộc.
+These are **two distinct fields**. If `app-a`'s certificate is trusted by the client, the TLS layer can finish cleanly, yet the HTTP router may read authority `admin` and forward the request to an unintended backend if bindings are missing.
 
-Các hệ thống cần tách biệt tenant nên có **policy authority/origin rõ ràng** tại điểm HTTP termination; ví dụ từ chối authority không được phục vụ bởi connection/context thích hợp. Đừng mặc định rằng có SNI thì tầng HTTP sẽ không bị route khác.
+Multi-tenant systems needing isolation should enforce **clear authority/origin policies** at the HTTP termination point—for example, rejecting authorities not served under the active connection/context. Never assume SNI presence prevents the HTTP layer from routing elsewhere.
 
-### 5.3. Domain fronting và Host confusion
+### 5.3. Domain Fronting and Host Confusion
 
-**Domain fronting** là một mô hình dùng tên ở bề mặt TLS và authority HTTP khác nhau để che hoặc chuyển hướng đích phía sau một hạ tầng trung gian. Một số kiến trúc CDN/proxy từng cho phép hành vi này; nhiều dịch vụ áp chính sách từ chối hoặc hạn chế.
+**Domain fronting** is a pattern using different names on the TLS surface and HTTP authority to mask or steer destinations behind intermediate infrastructure. Some CDN/proxy architectures used to permit this behavior; many services now enforce policies rejecting or restricting it.
 
-Về phòng vệ:
+Defensively:
 
-- Dùng **allowlist authority** cho từng ingress/app/tenant.
-- Ràng buộc SNI và HTTP authority với tập origin được phép theo ngữ cảnh; không chỉ so chuỗi một cách mù quáng.
-- Đảm bảo backend không tin **Host/X-Forwarded-Host/Forwarded** chưa được reverse proxy xác thực/ghi lại.
-- Kiểm tra đường đi proxy, CDN, HTTP/2/3 và hệ thống có hỗ trợ **connection coalescing**.
-- Ghi lỗi/mismatch theo chính sách nhưng tránh log thông tin nhạy cảm hoặc quá tải.
+- Enforce **authority allowlists** per ingress/app/tenant.
+- Bind SNI and HTTP authority to permitted origin sets per context rather than naive string matching.
+- Ensure backends do not trust **Host/X-Forwarded-Host/Forwarded** headers not validated/overwritten by the reverse proxy.
+- Inspect paths across proxies, CDNs, HTTP/2/3, and systems supporting **connection coalescing**.
+- Log errors/mismatches per policy while avoiding sensitive data leaks or log flooding.
 
-**Lưu ý:** SNI khác authority **không luôn là tấn công**; với HTTP/2, một kết nối TLS có thể được tái sử dụng có điều kiện cho nhiều origin mà client coi là phù hợp. Vì vậy chính sách “SNI luôn phải bằng :authority” chỉ phù hợp khi **đã loại trừ hoặc chủ động không hỗ trợ các tình huống hợp lệ đó**.
+**Note:** SNI differing from authority **is not always an attack**; in HTTP/2, a single TLS connection can conditionally be reused for multiple origins deemed eligible by the client. Thus a rule “SNI must always equal :authority” is only safe when **those legitimate cases have been ruled out or intentionally disabled**.
 
-## 6. HTTP/2 connection coalescing và 421 Misdirected Request
+## 6. HTTP/2 Connection Coalescing and 421 Misdirected Request
 
-### 6.1. Vì sao một TLS connection có thể phục vụ nhiều origin?
+### 6.1. Why Can One TLS Connection Serve Multiple Origins?
 
-HTTP/2 có cơ chế **connection reuse/coalescing** khi các điều kiện về authority, chứng thư, endpoint và các quy định giao thức được thỏa mãn. Ví dụ một chứng thư có SAN cho cả `app-a` và `app-b`, client có thể tận dụng kết nối đã thiết lập thay vì mở một kết nối TLS mới cho mỗi origin khi đủ điều kiện.
+HTTP/2 includes **connection reuse/coalescing** when authority, certificate, endpoint, and protocol criteria are satisfied. For example, if one certificate holds SANs for both `app-a` and `app-b`, a client can reuse the established connection instead of opening a fresh TLS connection per origin when conditions hold.
 
-Khi đó:
+In that case:
 
 ```text
-TLS connection được thiết lập với:
+TLS connection established with:
   SNI = app-a.lab.example.test
   certificate SAN = [app-a.lab.example.test, app-b.lab.example.test]
 
@@ -238,61 +238,61 @@ HTTP/2 stream #3:
   :authority = app-b.lab.example.test
 ```
 
-Mô hình này **không mặc định cho phép mọi server/backend** tiếp nhận stream thứ hai. Server phải có quyền/cấu hình phục vụ origin tương ứng. Không chỉ dựa vào “chứng thư có SAN” để quyết định mọi request app được phép.
+This model **does not automatically permit every server/backend** to accept the second stream. The server must actually be authorized/configured to serve the corresponding origin. Never rely solely on “the certificate has the SAN” to decide every app request is allowed.
 
-### 6.2. Khi nào trả HTTP 421?
+### 6.2. When to Return HTTP 421?
 
-**421 Misdirected Request** giúp server báo rằng request được gửi trên connection không thích hợp để trả lời origin đó. Đối với hạ tầng multi-tenant, 421 có thể là phản hồi hợp lý khi connection/context không được phép phục vụ authority trong request.
+**421 Misdirected Request** lets a server signal that a request arrived on a connection unsuitable for answering that origin. For multi-tenant infrastructure, 421 can be an appropriate response when the connection/context is not permitted to serve the requested authority.
 
-Không nhất thiết mọi mismatch đều phải 421; chính sách có thể từ chối request theo cách phù hợp sản phẩm và kiến trúc. Điều quan trọng là:
+Not every mismatch must return 421; policy can reject requests in ways appropriate to the product and architecture. What matters is:
 
-- Không âm thầm chuyển request sai sang tenant khác.
-- Không tạo bypass authorization.
-- Không gây loop khi proxy retry hoặc client cố coalesce lại.
-- Có log/mapping rõ để analyst phân biệt lỗi cấu hình với hành vi đáng ngờ.
+- Never silently route a misdirected request to another tenant.
+- Never introduce authorization bypasses.
+- Avoid proxy retry loops or repeated client coalescing attempts.
+- Maintain clear logs/mappings so analysts distinguish misconfiguration from suspicious behavior.
 
-### 6.3. Không bỏ qua HTTP/3
+### 6.3. Do Not Overlook HTTP/3
 
-HTTP/3 chạy trên **QUIC**, tích hợp TLS 1.3 theo cơ chế transport của QUIC. Khái niệm SNI/chứng thư/authority vẫn liên quan, nhưng **không phải TLS record thông thường trên TCP/443**.
+HTTP/3 runs over **QUIC**, integrating TLS 1.3 into QUIC's transport mechanisms. SNI/certificate/authority concepts still apply, **but it is not conventional TLS records over TCP/443**.
 
-Do đó một middlebox chỉ kiểm tra **TCP ClientHello** không thể mặc định có cùng khả năng quan sát hay định tuyến lưu lượng **UDP/443 QUIC**. Cần gateway/edge hỗ trợ QUIC/HTTP/3 và chính sách authority ở nơi đã giải mã HTTP hợp lệ.
+Hence a middlebox inspecting only **TCP ClientHello** cannot be assumed to possess equivalent visibility or routing over **UDP/443 QUIC** traffic. Gateways/edges must support QUIC/HTTP/3 and enforce authority policies where HTTP is legitimately decrypted.
 
-## 7. SNI và ALPN không phải cùng một thứ
+## 7. SNI and ALPN Are Not the Same Thing
 
-**ALPN (Application-Layer Protocol Negotiation)** cho phép client/server thương lượng giao thức ứng dụng sẽ chạy trên kết nối TLS, ví dụ `http/1.1` hoặc `h2`; với QUIC/HTTP/3 có định danh ALPN tương ứng như `h3`.
+**ALPN (Application-Layer Protocol Negotiation)** lets client/server negotiate which application protocol runs atop the TLS connection, e.g., `http/1.1` or `h2`; with QUIC/HTTP/3, an ALPN identifier such as `h3` applies.
 
-| Thuộc tính | SNI | ALPN |
+| Property | SNI | ALPN |
 |---|---|---|
-| Trả lời | “Tên server nào đang được nhắm đến?” | “Giao thức ứng dụng nào dùng trên connection?” |
-| Trong ClientHello | Có thể có server_name | Có thể có danh sách protocol được hỗ trợ |
-| Tác động | Chọn TLS context/certificate/virtual server | Chọn cách diễn giải application bytes |
-| Bằng chứng identity | Không | Không |
-| Thay thế HTTP Host? | Không | Không |
-| Trong ECH | Inner SNI có thể được bảo vệ | Các thông tin trong inner ClientHello có thể được bảo vệ tùy ECH |
+| Answers | “Which server name is targeted?” | “Which application protocol runs on this connection?” |
+| In ClientHello | May carry `server_name` | May carry list of supported protocols |
+| Effect | Selects TLS context/certificate/virtual server | Selects how application bytes are parsed |
+| Proof of identity | No | No |
+| Replaces HTTP Host? | No | No |
+| Under ECH | Inner SNI can be protected | Inner ClientHello info can be protected depending on ECH |
 
-Một tên miền có thể phục vụ HTTP/1.1 và HTTP/2 trên cùng TLS listener. **ALPN chọn protocol**, sau đó HTTP layer vẫn cần kiểm tra authority, path và authorization.
+One domain can serve HTTP/1.1 and HTTP/2 on the same TLS listener. **ALPN picks the protocol**, after which the HTTP layer must still validate authority, path, and authorization.
 
-**Không suy “ALPN = h2” là request chắc chắn đến application A**; một HTTP/2 connection có thể mang nhiều stream với authority khác nhau theo điều kiện giao thức.
+**Never infer “ALPN = h2” means requests definitely hit application A**; a single HTTP/2 connection can carry streams with different authorities under protocol rules.
 
-## 8. Chứng thư TLS được chọn và được xác minh như thế nào?
+## 8. How Are TLS Certificates Selected and Verified?
 
-### 8.1. Server chọn chứng thư; client xác minh danh tính
+### 8.1. Server Selects the Certificate; Client Verifies Identity
 
-Quy trình phổ biến:
+Typical process:
 
-1. Client gửi ClientHello kèm SNI khi hỗ trợ.
-2. Server chọn certificate chain/key của TLS context tương ứng.
-3. Server chứng minh sở hữu khóa riêng trong handshake.
-4. Client xác thực **đường chứng thư đến trust anchor**, thời hạn, thuật toán, mục đích sử dụng và tên endpoint mong đợi.
-5. Client chỉ gửi HTTP traffic sau khi xác thực thành công theo chính sách của mình.
+1. Client sends ClientHello with SNI when supported.
+2. Server picks the certificate chain/key of the matching TLS context.
+3. Server proves private key possession during the handshake.
+4. Client validates **certificate chain to trust anchor**, validity period, algorithms, usage purpose, and expected endpoint name.
+5. Client sends HTTP traffic only after verification passes per its policy.
 
-**SNI không phải chứng thư.** Một server có thể trả chứng thư sai tên; client chuẩn phải báo lỗi name mismatch thay vì coi SNI gửi đi là đủ để tin cậy.
+**SNI is not a certificate.** A server can return a certificate with the wrong name; standard clients must raise a name-mismatch error rather than treating the sent SNI as proof of trust.
 
 ### 8.2. Subject Alternative Name (SAN)
 
-Các HTTPS client hiện đại kiểm tra tên trong **SAN**, không nên dựa vào Common Name (CN) làm phương thức chính.
+Modern HTTPS clients verify names against **SAN**, rather than relying on Common Name (CN) as the primary method.
 
-Ví dụ:
+Examples:
 
 ```text
 Certificate A:
@@ -302,140 +302,140 @@ Certificate B:
   DNS SAN: app-b.lab.example.test
            admin.lab.example.test
 
-Certificate wildcard:
+Wildcard certificate:
   DNS SAN: *.lab.example.test
 ```
 
-Chứng thư `*.lab.example.test` thường bao phủ **một nhãn con** như `app-a.lab.example.test`, **không tự bao phủ** `deep.api.lab.example.test` hay zone apex `lab.example.test`. Cần kiểm tra các quy tắc matching theo chuẩn client, không tự mở rộng wildcard.
+A `*.lab.example.test` certificate typically covers **a single subdomain label** like `app-a.lab.example.test`, **not automatically covering** `deep.api.lab.example.test` or the zone apex `lab.example.test`. Check client matching standards rather than manually expanding wildcards.
 
-**Chứng thư có thể có nhiều SAN**, nhưng việc gom cả ứng dụng nhạy cảm và ứng dụng công khai vào cùng private key cần cân nhắc blast radius, rotation, key protection và ownership.
+**A certificate can hold multiple SANs**, yet bundling sensitive apps and public apps under one private key warrants weighing blast radius, rotation, key protection, and ownership.
 
-### 8.3. Cấp phát và rotation
+### 8.3. Issuance and Rotation
 
-Trong môi trường multi-vhost:
+In multi-vhost environments:
 
-- Có inventory **FQDN → owner → TLS listener → certificate ID → backend**.
-- Kiểm soát ACME/CA enrollment để không cấp chứng thư ngoài phạm vi quản lý.
-- Giữ private key trong vùng/quyền thích hợp; hạn chế chia sẻ giữa tenant.
-- Theo dõi expiry, chain validity, EKU và trust.
-- Khi rotation, kiểm tra **mọi SNI name** trên IPv4/IPv6 và ở tất cả edge node.
-- Với CDN/cloud gateway, xác nhận certificate đã được triển khai **đồng bộ tại những PoP/region cần**.
-- Kiểm tra session resumption/connection reuse khi có thay đổi tên, certificate hoặc policy.
+- Maintain an inventory of **FQDN → owner → TLS listener → certificate ID → backend**.
+- Govern ACME/CA enrollment so certificates aren't issued outside managed scope.
+- Store private keys within proper zones/permissions; limit cross-tenant sharing.
+- Monitor expiry, chain validity, EKU, and trust.
+- During rotation, test **all SNI names** across IPv4/IPv6 and every edge node.
+- For CDNs/cloud gateways, verify certificates deployed **consistently across required PoPs/regions**.
+- Check session resumption/connection reuse when names, certificates, or policies change.
 
-**Cert hết hạn** không nhất thiết khiến DNS lỗi; TLS handshake hoặc client verification sẽ lỗi. Đừng chữa bằng cách tắt hostname verification/đánh dấu `insecure` trên client.
+**An expired cert** does not make DNS fail; the TLS handshake or client verification will fail. Never fix it by disabling hostname verification or marking `insecure` on clients.
 
-### 8.4. Wildcard không giải quyết thiếu authorization
+### 8.4. Wildcards Do Not Fix Missing Authorization
 
-Một wildcard certificate cho `*.lab.example.test` có thể làm nhiều origin xác minh TLS thành công, **nhưng không có nghĩa người dùng được phép vào `admin.lab.example.test`**. Vẫn cần app auth, network policy, access gateway và host/authority routing đúng.
+A wildcard certificate for `*.lab.example.test` lets multiple origins pass TLS verification, **but does not mean a user is allowed into `admin.lab.example.test`**. Application auth, network policy, access gateways, and proper host/authority routing are still required.
 
-## 9. TLS termination, passthrough và re-encryption
+## 9. TLS Termination, Passthrough, and Re-Encryption
 
-### 9.1. TLS termination tại edge
+### 9.1. TLS Termination at the Edge
 
 ```text
 Client -- TLS --> [Reverse proxy / WAF / Load balancer] -- HTTP/TLS --> Backend
                     |
                SNI cert selection
                HTTP Host/:authority routing
-               WAF/auth/rate policy khi được cấu hình
+               WAF/auth/rate policy when configured
 ```
 
-Khi TLS được terminate tại edge, proxy có thể thấy HTTP metadata và thực thi route, WAF, rate limit hoặc xác thực. Nếu proxy đến backend qua **HTTP cleartext**, traffic trên đoạn nội bộ không được TLS mã hóa; cần quyết định theo risk và vùng tin cậy.
+When TLS terminates at the edge, the proxy sees HTTP metadata and enforces routing, WAF rules, rate limits, or authentication. If the proxy connects to the backend over **cleartext HTTP**, internal hop traffic is unencrypted by TLS; decide based on risk and trust zones.
 
-Nếu dùng TLS tới backend, phải **bảo vệ và xác minh TLS ở kết nối upstream** thay vì cho rằng kết nối đầu đã bảo đảm toàn đường.
+If using TLS to the backend, **protect and verify TLS on the upstream connection** rather than assuming the client-facing connection secures the entire path.
 
-### 9.2. TLS passthrough
+### 9.2. TLS Passthrough
 
 ```text
 Client -- TLS intact --> [TCP/TLS-aware load balancer] --> Backend TLS Server
                          |
-                   Có thể phân loại qua SNI ClientHello
-                   khi tên hiện rõ và parser hỗ trợ
+                   Can classify via ClientHello SNI
+                   when visible and parser supports it
 ```
 
-Trong passthrough, điểm vào không giải mã HTTP. Nó thường chỉ có thể dựa vào các tín hiệu transport/ClientHello mà nó đọc được, chẳng hạn địa chỉ/cổng đích hoặc SNI **nếu có thể nhìn thấy**.
+In passthrough, the entry point does not decrypt HTTP. It usually can rely only on transport/ClientHello signals it can read, such as destination address/port or SNI **if visible**.
 
-Hệ quả:
+Consequences:
 
-- Không thể đọc HTTP `Host`, `:authority` hoặc path khi traffic vẫn mã hóa.
-- Không thể áp WAF/path-based rule thực sự ở lớp passthrough chỉ nhờ SNI.
-- Cần xử lý client **không gửi SNI** và unknown names.
-- Phải tính **ECH**: inner SNI có thể bị ẩn; route theo cleartext SNI không còn đơn giản.
-- Dùng TCP/443 inspection không mặc định hỗ trợ QUIC/HTTP/3.
-- Nếu các hostname khác nhau nhưng cùng outer ECH public name, frontend có thể không đủ thông tin để route từng origin riêng trước khi giải mã ECH ở backend phù hợp.
+- Cannot inspect HTTP `Host`, `:authority`, or path while traffic stays encrypted.
+- Cannot enforce genuine WAF/path-based rules at the passthrough layer via SNI alone.
+- Must handle clients **omitting SNI** and unknown names.
+- Must account for **ECH**: inner SNI can be concealed, so routing on cleartext SNI is no longer straightforward.
+- TCP/443 inspection does not cover QUIC/HTTP/3 by default.
+- If distinct hostnames share the same outer ECH public name, the frontend may lack info to route individual origins prior to ECH decryption at the proper backend.
 
-### 9.3. TLS re-encryption (bridge)
+### 9.3. TLS Re-Encryption (Bridge)
 
 ```text
 Client -- TLS #1 --> Edge/WAF -- TLS #2 --> Backend
                         |                       |
                  Verify client side?       Verify backend cert
-                 Chọn HTTP route           SNI upstream phù hợp
+                 Select HTTP route         Appropriate upstream SNI
 ```
 
-Hai phiên TLS **độc lập**. Edge nên:
+The two TLS sessions are **independent**. The edge should:
 
-- Chọn backend bằng policy đáng tin, không lấy Host tự khai làm quyết định duy nhất.
-- **Bật xác minh chứng thư backend** với trust store và tên đúng.
-- Gửi **SNI upstream** phù hợp backend khi cần, nhưng **SNI một mình không đủ**.
-- Nếu dùng mTLS tới backend, cấp/xác thực chứng thư dịch vụ theo chính sách.
-- Giới hạn tin tưởng các header định danh (ví dụ `X-Forwarded-For`, `Forwarded`, `X-Forwarded-Client-Cert`) chỉ khi proxy đã xác thực và kiểm soát hop tạo header.
+- Pick backends via trusted policy, not treating client-supplied Host as the sole decision.
+- **Enable backend certificate verification** with the right trust store and expected name.
+- Send an **upstream SNI** suited to the backend when needed, though **SNI alone is insufficient**.
+- If using mTLS to the backend, issue/authenticate service certificates per policy.
+- Trust identity headers (e.g., `X-Forwarded-For`, `Forwarded`, `X-Forwarded-Client-Cert`) only when authenticated proxies overwrite them and control header-generating hops.
 
-Một cấu hình kiểu “proxy_pass https nhưng tắt verify upstream” vẫn có thể bị tấn công trên hop backend dù client thấy biểu tượng khóa HTTPS.
+A setup with `proxy_pass https` but upstream verification disabled remains vulnerable on the backend hop even though the client sees an HTTPS padlock.
 
-## 10. ECH: khi SNI không còn hiển thị như trước
+## 10. ECH: When SNI Is No Longer Visible as Before
 
-### 10.1. SNI truyền thống có hạn chế quyền riêng tư
+### 10.1. Traditional SNI Privacy Limitations
 
-Với TLS thông thường **không dùng ECH**, một observer trên đường truyền có thể thường thấy **tên SNI trong ClientHello** dù payload HTTPS đã được mã hóa. Điều này có thể tiết lộ website/service mà client định truy cập; không phải luôn phản ánh đầy đủ URL hoặc nội dung.
+With standard TLS **without ECH**, an on-path observer can typically see the **SNI name in ClientHello** even though the HTTPS payload is encrypted. This can reveal which website/service the client aims to visit, though not always the full URL or content.
 
-**Encrypted ClientHello (ECH)** là cơ chế bảo vệ một phần thông tin ClientHello, trong đó có **tên server đích ở inner ClientHello** khi ECH được sử dụng thành công theo cấu hình hỗ trợ.
+**Encrypted ClientHello (ECH)** protects parts of ClientHello info, including the **real target server name in the inner ClientHello** when ECH is successfully negotiated under supported configurations.
 
-### 10.2. Inner và outer ClientHello
+### 10.2. Inner and Outer ClientHello
 
 ```text
 ClientHelloOuter:
-  Có thể chứa public name dùng cho ECH gateway/provider
-  Chứa thông tin cần thiết để định tuyến/giải mã ECH theo thiết kế
+  May carry public name for the ECH gateway/provider
+  Carries info needed to route/decrypt ECH by design
 
-ClientHelloInner (được ECH bảo vệ):
-  Tên đích thực tế muốn truy cập
-  Những extension khác được bảo vệ theo giao thức
+ClientHelloInner (ECH-protected):
+  Actual target name intended to visit
+  Other extensions protected per protocol
 
 Server/backend:
-  Cần có khóa/cấu hình ECH và cơ chế xử lý thích hợp
+  Needs ECH keys/config and appropriate handling
 ```
 
-**Không coi outer SNI là hostname thật của origin.** Khi ECH thành công, middlebox chỉ thấy outer ClientHello thường không thể lấy inner SNI chỉ bằng cách đọc packet. Việc ECH có được sử dụng thành công phụ thuộc client/server/edge, DNS HTTPS/SVCB/ECH configuration và chính sách thực tế.
+**Never treat outer SNI as the origin's real hostname.** When ECH succeeds, a middlebox seeing only ClientHelloOuter normally cannot recover the inner SNI from packet inspection alone. Whether ECH succeeds depends on client/server/edge, DNS HTTPS/SVCB/ECH records, and active policy.
 
-### 10.3. Tác động đến thiết kế network security
+### 10.3. Impact on Network Security Design
 
-| Cách làm cũ | Rủi ro khi có ECH | Phương án kiến trúc |
+| Legacy Practice | Risk Under ECH | Architectural Approach |
 |---|---|---|
-| Firewall allow/deny chỉ theo cleartext SNI | Có thể không thấy tên đích thực | Identity-aware proxy, endpoint/managed resolver, app controls |
-| TCP load balancer chia backend theo SNI lộ rõ | Không phân biệt được inner origin | ECH-aware terminator/gateway hoặc routing theo public name hợp lệ |
-| NDR kết luận “không có domain X vì không thấy SNI” | Thiếu visibility, false negative | Correlate DNS/endpoint/flow, ghi telemetry coverage |
-| Dùng outer SNI để quy kết người dùng đã vào origin cụ thể | Outer name không nhất thiết là origin | App logs / endpoint / gateway được phép |
-| Cố tắt TLS bảo vệ để lấy metadata | Gây rủi ro privacy/security | Thiết kế policy ở điểm có quyền giải mã hoặc nguồn tin cậy |
+| Firewall allow/deny solely by cleartext SNI | Real target name may be hidden | Identity-aware proxies, endpoint/managed resolvers, app controls |
+| TCP load balancer splits backends by exposed SNI | Cannot distinguish inner origins | ECH-aware terminator/gateway or routing by valid public name |
+| NDR concludes “no domain X because no SNI seen” | Blind spots, false negatives | Correlate DNS/endpoint/flows; document telemetry coverage |
+| Using outer SNI to attribute specific origin visit | Outer name isn't necessarily the origin | Authorized app logs / endpoint / gateway telemetry |
+| Trying to strip TLS protections to harvest metadata | Creates privacy/security risks | Enforce policies at authorized decryption or trusted sources |
 
-**ECH không đồng nghĩa mọi metadata đều biến mất.** Observer vẫn có thể thấy IP/port, lưu lượng, thời gian, kích thước packet và một số tín hiệu công khai; nhưng không nên suy ra inner hostname từ các tín hiệu đó khi thiếu chứng cứ.
+**ECH does not erase all metadata.** Observers still see IPs/ports, volume, timing, packet sizes, and some public signals, yet must not infer inner hostnames from those signals without evidence.
 
-## 11. Thiết kế reverse proxy bằng Nginx: ví dụ lab
+## 11. Reverse Proxy Design with Nginx: Lab Example
 
-Mục này minh họa **TLS termination** với nhiều HTTPS virtual host. Cấu hình là **ví dụ cho lab cô lập**, không phải tệp production có thể sao chép nguyên xi.
+This section illustrates **TLS termination** with multiple HTTPS virtual hosts. The config is an **example for an isolated lab**, not a production file to copy verbatim.
 
-### 11.1. Tiền đề
+### 11.1. Prerequisites
 
-- Máy lab có Nginx phiên bản hỗ trợ `ssl_reject_handshake` (tính năng này xuất hiện trong các phiên bản Nginx hiện đại; cần kiểm tra phiên bản thực tế).
-- Hai FQDN test `app-a.lab.example.test` và `app-b.lab.example.test` được ánh xạ tới loopback hoặc IP của lab qua resolver/hosts test phù hợp.
-- Có hai bộ **chứng thư và private key dành riêng cho lab**, có SAN đúng mỗi tên và được ký bởi **CA lab** mà client kiểm thử tin cậy.
-- File private key chỉ đọc được bởi account/service thích hợp; không đưa private key vào tài liệu, Git hay log.
+- Lab host runs an Nginx version supporting `ssl_reject_handshake` (available in modern Nginx versions; verify your installed version).
+- Two test FQDNs `app-a.lab.example.test` and `app-b.lab.example.test` map to loopback or lab IP via an appropriate test resolver/hosts file.
+- Two **lab-dedicated certificate and private key pairs**, with matching SANs for each name and signed by a **lab CA** trusted by test clients.
+- Private key files readable only by the appropriate account/service; never commit private keys to docs, Git, or logs.
 
-### 11.2. Nginx HTTPS virtual hosts tối giản
+### 11.2. Minimal Nginx HTTPS Virtual Hosts
 
 ```nginx
-# LAB CONFIG: tùy chỉnh đường dẫn chứng thư, listen và chính sách.
-# Default listener: từ chối handshake khi không xác định đúng TLS vhost.
+# LAB CONFIG: adjust certificate paths, listeners, and policies.
+# Default listener: reject handshake when TLS vhost is not properly identified.
 server {
     listen 443 ssl default_server;
     listen [::]:443 ssl default_server;
@@ -451,8 +451,8 @@ server {
     ssl_certificate     /etc/nginx/lab-certs/app-a-chain.pem;
     ssl_certificate_key /etc/nginx/lab-certs/app-a-key.pem;
 
-    # Lab chủ động KHÔNG phục vụ yêu cầu HTTP authority khác SNI.
-    # Nếu triển khai HTTP/2 coalescing nhiều origin, phải thiết kế lại chính sách.
+    # Lab intentionally DISALLOWS HTTP authority differing from SNI.
+    # If deploying multi-origin HTTP/2 coalescing, redesign policy accordingly.
     if ($ssl_server_name != "app-a.lab.example.test") {
         return 421;
     }
@@ -478,22 +478,22 @@ server {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-1. **SNI được dùng khi TLS handshake** để chọn TLS vhost/chứng thư cho `app-a` hoặc `app-b`.
-2. **Default listener** từ chối handshake thiếu/không khớp SNI thay vì lộ site bất kỳ.
-3. **HTTP routing** dựa vào tên server được chọn từ authority khi Nginx xử lý request.
-4. Điều kiện `$ssl_server_name` trong mỗi virtual host **cố ý yêu cầu hostname của TLS connection khớp hostname được phục vụ trong lab**; nó hữu ích khi muốn cấm cross-origin routing, nhưng **không phải policy đa tenant phổ quát**. Cần xem HTTP/2/3 coalescing, ECH, proxy chaining và sản phẩm trước khi áp.
-5. Khi request không khớp policy, ứng dụng có thể trả **421**. Điều đó thể hiện quyết định ở tầng HTTP, khác với lỗi TLS handshake.
+1. **SNI is used during the TLS handshake** to pick the TLS vhost/certificate for `app-a` or `app-b`.
+2. **Default listener** rejects handshakes missing/mismatching SNI instead of exposing an arbitrary site.
+3. **HTTP routing** selects the server block from authority when Nginx processes the request.
+4. The `$ssl_server_name` check in each virtual host **intentionally requires the TLS connection hostname to match the served hostname in the lab**; this is useful to forbid cross-origin routing, yet **is not a universal multi-tenant policy**. Account for HTTP/2/3 coalescing, ECH, proxy chaining, and product behavior before applying.
+5. When a request violates policy, the server can return **421**. That reflects an HTTP-layer decision, distinct from a TLS handshake failure.
 
-**Đặc biệt:** `server_name _;` không phải wildcard firewall magic; default server được chọn nhờ `default_server` trên mỗi listener. Nếu Nginx version không hỗ trợ `ssl_reject_handshake`, cần một default TLS context hợp lệ để từ chối có kiểm soát sau handshake hoặc dùng tính năng reject phù hợp ở edge; không tự giả định syntax sẽ hoạt động.
+**Specifically:** `server_name _;` is not magic firewall syntax; the default server is selected by `default_server` on each listener. If your Nginx version lacks `ssl_reject_handshake`, use a valid default TLS context to reject cleanly post-handshake or use an appropriate edge rejection feature; never assume syntax works untested.
 
-### 11.3. Khác biệt khi dùng reverse proxy tới backend
+### 11.3. Differences When Reverse-Proxying to a Backend
 
-Một site thật thường dùng:
+A real site often uses:
 
 ```nginx
-# Ví dụ PHẦN CẤU HÌNH cho location trong virtual host đã kiểm chứng.
+# PARTIAL CONFIG example for a location inside a verified virtual host.
 location / {
     proxy_pass http://127.0.0.1:8081;
     proxy_set_header Host $host;
@@ -501,20 +501,20 @@ location / {
 }
 ```
 
-Dòng này **không tự bảo vệ header trust hoặc backend**. Production cần thiết kế rõ:
+These lines **do not by themselves protect header trust or the backend**. Production requires clear design for:
 
-- Host/authority allowlist ở edge.
-- Chỉ những client hợp lệ mới tới được backend theo network policy.
-- Header danh tính/forwarded phải được **proxy ghi đè và bảo vệ chuỗi tin cậy**.
-- Khi backend chứa dữ liệu nhạy cảm, cân nhắc **TLS/mTLS cho upstream** thay vì HTTP.
-- Backend phải kiểm tra **authorization** riêng, không chỉ dựa `Host` hay IP proxy.
-- Có chính sách request size, timeout, rate limit, logging và WAF khi phù hợp.
+- Host/authority allowlists at the edge.
+- Network policies ensuring only authorized clients reach the backend.
+- Identity/forwarded headers **overwritten by the proxy with a protected trust chain**.
+- When backends handle sensitive data, consider **TLS/mTLS upstream** instead of HTTP.
+- Backends must enforce independent **authorization**, not just trust `Host` or proxy IP.
+- Request size limits, timeouts, rate limits, logging, and WAF rules where applicable.
 
-## 12. TLS upstream: SNI tới backend khác SNI từ client
+## 12. Upstream TLS: Backend SNI Differs from Client SNI
 
-Một lỗi thực tế là edge TLS terminate đúng nhưng khi tạo phiên TLS tới backend lại dùng **SNI hoặc hostname verification sai**.
+A real-world mistake is terminating edge TLS properly yet using the **wrong SNI or hostname verification** when opening TLS to the backend.
 
-### 12.1. Ví dụ logic
+### 12.1. Logic Example
 
 ```text
 Client:
@@ -522,93 +522,93 @@ Client:
   SNI client -> edge = app-a.lab.example.test
 
 Edge:
-  Backend được chọn theo policy = backend-a.service.lab.example.test
+  Backend chosen by policy = backend-a.service.lab.example.test
   TLS upstream SNI = backend-a.service.lab.example.test
   Verify backend cert DNS SAN = backend-a.service.lab.example.test
 
 Backend:
-  Chỉ nhận request từ proxy đáng tin
-  App authorization vẫn hoạt động
+  Accepts requests only from trusted proxies
+  App authorization remains active
 ```
 
-**Không nhất thiết dùng cùng một tên ở hai hop.** Tên public và tên backend có thể khác. Điều cần giữ là **upstream SNI, hostname verification, service identity và HTTP Host/authority** nhất quán với thiết kế cụ thể.
+**Both hops do not have to use the same name.** Public and backend names can differ. What must stay consistent is **upstream SNI, hostname verification, service identity, and HTTP Host/authority** with the intended design.
 
-### 12.2. Ví dụ Nginx upstream HTTPS trong lab
+### 12.2. Lab Nginx Upstream HTTPS Example
 
 ```nginx
-# Ví dụ location cần được đặt trong server block TLS hợp lệ.
+# Example location to place inside a valid TLS server block.
 location / {
     proxy_pass https://backend-a.service.lab.example.test:8443;
 
     proxy_ssl_server_name on;
     proxy_ssl_name backend-a.service.lab.example.test;
 
-    # Bật xác minh upstream; trust anchor là CA backend của lab.
+    # Enable upstream verification; trust anchor is the lab backend CA.
     proxy_ssl_verify on;
     proxy_ssl_trusted_certificate /etc/nginx/lab-certs/backend-ca.pem;
     proxy_ssl_verify_depth 2;
 
-    # Host HTTP được kiểm soát theo application routing.
+    # HTTP Host controlled per application routing.
     proxy_set_header Host app-a.lab.example.test;
     proxy_set_header X-Forwarded-Proto https;
 }
 ```
 
-Cần bảo đảm resolver/DNS của proxy giải được backend, certificate chain đúng CA, TLS policy phù hợp và không có đường bypass. `proxy_ssl_verify_depth 2` chỉ là ví dụ cho chain lab; phải chỉnh theo kiến trúc PKI.
+Ensure the proxy resolver/DNS resolves the backend, certificate chain matches the CA, TLS policy aligns, and no bypass paths exist. `proxy_ssl_verify_depth 2` is merely an example for the lab chain; adjust per your PKI depth.
 
-**Không đặt `proxy_ssl_verify off` để giải quyết lỗi chứng thư production.** Lỗi có thể do upstream certificate SAN sai, CA thiếu, SNI sai, đồng hồ lệch, chain lỗi hoặc route nhầm.
+**Never set `proxy_ssl_verify off` to silence production certificate errors.** Errors may indicate wrong upstream certificate SAN, missing CA, wrong SNI, clock skew, broken chain, or misrouting.
 
-## 13. TLS passthrough, SNI-based routing và rủi ro quan sát
+## 13. TLS Passthrough, SNI-Based Routing, and Visibility Risks
 
-### 13.1. Sơ đồ decision trên TLS ClientHello
+### 13.1. Decision Diagram on TLS ClientHello
 
 ```text
-L4 gateway nhận TCP connection :443
+L4 gateway receives TCP connection :443
       |
-Đọc ClientHello nếu thực tế có thể
+Read ClientHello if practically possible
       |
 SNI = app-a.lab.example.test -> TCP backend A
 SNI = app-b.lab.example.test -> TCP backend B
-SNI = unknown/absent        -> reject/default action
+SNI = unknown/absent         -> reject/default action
       |
-Backend thực hiện TLS handshake và HTTP policy
+Backend runs TLS handshake and HTTP policy
 ```
 
-SNI-based passthrough routing **không đảm bảo backend an toàn**. Mỗi backend vẫn phải sở hữu đúng chứng thư, xác thực request và không route unknown authority sang tenant khác.
+SNI-based passthrough routing **does not make the backend secure on its own**. Each backend must still possess the right certificate, authenticate requests, and avoid routing unknown authorities to other tenants.
 
-### 13.2. Khi nào không nên dựa duy nhất vào SNI?
+### 13.2. When Should You Not Rely Solely on SNI?
 
-- **ECH được sử dụng:** outer SNI có thể chỉ đại diện public name.
-- **HTTP/2 coalescing:** request authority có thể khác SNI của connection theo điều kiện hợp lệ.
-- **Client cũ không có SNI:** không thể phân biệt tên ngay từ ClientHello.
-- **IP literal:** SNI host_name chuẩn không gửi IP.
-- **HTTP/3/QUIC:** cần gateway hiểu QUIC thay vì parser TLS/TCP thông thường.
-- **ClientHello bị phân mảnh/đến nhiều packet:** implementation phải tái lắp đúng, không đọc một packet rồi khẳng định thiếu SNI.
-- **SNI giả mạo/tùy ý:** client có thể gửi hostname không chứng minh quyền kiểm soát tên hoặc danh tính người dùng.
-- **Nhiều ứng dụng cùng origin:** cần route theo URL path, cookie, token hoặc HTTP logic mà passthrough không đọc được.
+- **ECH is active:** outer SNI may represent only the public name.
+- **HTTP/2 coalescing:** request authority can legitimately differ from connection SNI.
+- **Legacy clients without SNI:** cannot distinguish target name from ClientHello.
+- **IP literals:** standard SNI `host_name` does not carry IP literals.
+- **HTTP/3/QUIC:** requires a QUIC-aware gateway instead of a standard TLS/TCP parser.
+- **Fragmented ClientHello across packets:** implementation must reassemble properly rather than reading one packet and falsely declaring SNI absent.
+- **Spoofed/arbitrary SNI:** clients can send any hostname without proving control over it or user identity.
+- **Multiple apps on one origin:** requires routing by URL path, cookies, tokens, or HTTP logic unreadable in passthrough.
 
-**Nếu security policy phải kiểm tra Host/path/header/token**, thực thi tại **HTTP-aware terminator** hoặc ứng dụng phía sau, không đặt kỳ vọng đó vào TCP SNI inspection.
+**If security policy must inspect Host/path/headers/tokens**, enforce it at an **HTTP-aware terminator** or downstream application, never expecting TCP SNI inspection to do it.
 
-## 14. SNI và các kiến trúc cloud/CDN/Kubernetes
+## 14. SNI in Cloud/CDN/Kubernetes Architectures
 
-### 14.1. Cloud load balancer
+### 14.1. Cloud Load Balancers
 
-Một HTTPS load balancer có thể:
+An HTTPS load balancer may:
 
-- Sở hữu danh sách certificate gắn với listener.
-- Chọn certificate theo SNI phù hợp.
-- Kết thúc TLS rồi route theo `Host`/path tới backend.
-- Thực thi WAF, authentication hoặc identity-aware policy nếu dịch vụ hỗ trợ.
-- Re-encrypt traffic tới backend và xác minh chứng thư upstream nếu có cấu hình.
+- Hold a list of certificates bound to a listener.
+- Select certificates by matching SNI.
+- Terminate TLS and route by `Host`/path to backends.
+- Enforce WAF, authentication, or identity-aware policies if supported.
+- Re-encrypt traffic to backends and verify upstream certificates when configured.
 
-**Đừng mặc định CDN/cloud LB luôn tắt hoặc bật verification upstream giống nhau.** Phải đọc setting thực tế cho đường client → edge và edge → origin.
+**Do not assume CDNs/cloud LBs all enable or disable upstream verification alike.** Check actual settings for both client → edge and edge → origin paths.
 
 ### 14.2. Kubernetes Ingress/Gateway
 
-Một Ingress/Gateway có thể có:
+An Ingress/Gateway might look like:
 
 ```yaml
-# MINH HỌA cấu trúc khai báo; tên/namespace/tlsSecret phải tồn tại trong lab.
+# ILLUSTRATIVE declaration structure; names/namespace/tlsSecret must exist in lab.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -632,33 +632,33 @@ spec:
                   number: 8080
 ```
 
-Điểm cần phân biệt:
+Points to distinguish:
 
-- `spec.tls.hosts` và `secretName` diễn tả **TLS certificate configuration** theo controller hỗ trợ.
-- `rules.host` diễn tả **HTTP host matching** cho route.
-- DNS cần trỏ tới gateway IP/load balancer thích hợp, nhưng **DNS không làm thay điều kiện của Ingress**.
-- Secret chứng thư phải có SAN phù hợp; không tạo bảo đảm bằng cách chỉ ghi tên trong YAML.
-- Behavior khi host không match, default backend, nhiều controller, regex/wildcard và TLS passthrough **phụ thuộc Ingress/Gateway implementation**.
+- `spec.tls.hosts` and `secretName` describe **TLS certificate configuration** as supported by the controller.
+- `rules.host` describes **HTTP host matching** for routing.
+- DNS must point to the appropriate gateway IP/load balancer, yet **DNS does not enforce Ingress rules**.
+- The certificate Secret must contain a matching SAN; writing a name in YAML grants no trust on its own.
+- Unmatched host behavior, default backends, multiple controllers, regex/wildcards, and TLS passthrough **depend on the specific Ingress/Gateway implementation**.
 
-**Kubernetes NetworkPolicy** không phải công cụ xác minh SNI hoặc certificate. Cần kết hợp ingress policy, workload isolation, network policy và identity-aware auth.
+**Kubernetes NetworkPolicy** is not an SNI or certificate verification tool. Combine ingress policies, workload isolation, network policies, and identity-aware auth.
 
-### 14.3. SaaS và multi-tenant domains
+### 14.3. SaaS and Multi-Tenant Domains
 
-Với nhiều tenant, cấu hình nên lưu:
+With multiple tenants, configurations should track:
 
-- Tenant ID, FQDN/custom domain, trạng thái xác minh quyền sở hữu tên.
-- Certificate được cấp đúng tên và vòng đời renewal.
-- Mapping `SNI/authority → tenant → backend` rõ ràng, có audit.
-- **Unknown domain/default host → deny**, không tự chọn tenant đầu tiên.
-- Hạn chế request mang Host tùy ý đi vào backend có quyền quản trị.
-- Có test **cross-tenant authority**, misdirected request, HTTP/2 coalescing và cache key.
-- Cấu hình routing/certificate nhất quán ở mọi edge region và IPv4/IPv6.
+- Tenant ID, FQDN/custom domain, and domain ownership verification status.
+- Properly issued certificates and renewal lifecycles.
+- Explicit, audited `SNI/authority → tenant → backend` mappings.
+- **Unknown domain/default host → deny**, never falling back to the first tenant.
+- Blocking requests carrying arbitrary `Host` headers from reaching privileged backends.
+- Tests for **cross-tenant authority**, misdirected requests, HTTP/2 coalescing, and cache keys.
+- Consistent routing/certificate state across all edge regions and IPv4/IPv6.
 
-**Không dùng chỉ `Host` chưa xác thực để tạo link đặt lại mật khẩu, redirect OAuth hoặc quyết định tenant quyền cao**; cần danh mục host được duyệt và cơ chế xác định origin đáng tin.
+**Never rely solely on an unverified `Host` header to generate password-reset links, OAuth redirects, or privileged tenant selection**; require an approved host list and trusted origin resolution.
 
-## 15. DNS và SNI: liên hệ nhưng không thay thế
+## 15. DNS and SNI: Related, Not Substitutes
 
-### 15.1. DNS A/AAAA và TLS name
+### 15.1. DNS A/AAAA and TLS Name
 
 ```text
 DNS: app-a.lab.example.test -> 192.0.2.10
@@ -668,113 +668,113 @@ Certificate: DNS SAN = app-a.lab.example.test
 HTTP: Host / :authority = app-a.lab.example.test
 ```
 
-**DNS answer không tự xác thực TLS endpoint.** Ngay cả khi DNS bị chuyển hướng tới IP khác, TLS client xác minh đúng tên và trust chain có thể phát hiện trường hợp certificate không hợp lệ; nhưng nếu endpoint có chứng thư hợp lệ hoặc client tắt verification thì vẫn có rủi ro.
+**A DNS answer does not authenticate a TLS endpoint.** Even if DNS redirects to another IP, a TLS client properly verifying name and trust chain can catch an invalid certificate; however, if the endpoint holds a valid certificate or the client disables verification, risk remains.
 
-DNSSEC tăng tính xác thực/toàn vẹn của dữ liệu DNS trong phạm vi triển khai, **không thay thế** TLS identity verification. Ngược lại, TLS không cho biết DNS record có được ký DNSSEC.
+DNSSEC strengthens authenticity/integrity of DNS data within deployment scope, **without replacing** TLS identity verification. Conversely, TLS does not tell you whether a DNS record was DNSSEC-signed.
 
-### 15.2. Mô hình với proxy và CDN
+### 15.2. Proxy and CDN Models
 
-Client có thể phân giải `app-a` tới CDN PoP; edge CDN dùng certificate của `app-a`, rồi gửi request tới origin với **hostname khác**. Không nên buộc cùng SNI/Host cho mọi hop khi thiết kế có chủ đích sử dụng hai identity khác nhau.
+A client may resolve `app-a` to a CDN PoP; the CDN edge serves `app-a`'s certificate, then forwards requests to the origin under **a different hostname**. Do not force identical SNI/Host across every hop when the architecture intentionally assigns distinct identities.
 
-Nhưng phải có **ràng buộc rõ ở từng hop**:
+However, maintain **clear bindings at every hop**:
 
-- Client xác minh public hostname.
-- Edge xác định tenant/origin đúng và cho phép authority hợp lệ.
-- Edge xác minh origin certificate bằng **tên upstream thực tế**.
-- Origin chỉ tin các header proxy có nguồn được xác thực.
-- Firewall/segmentation ngăn direct origin bypass khi ứng dụng yêu cầu đi qua WAF/CDN.
+- Client verifies the public hostname.
+- Edge identifies the right tenant/origin and permits only valid authorities.
+- Edge verifies the origin certificate against **the actual upstream name**.
+- Origin trusts proxy headers solely from authenticated sources.
+- Firewalls/segmentation block direct origin bypass when traffic must traverse the WAF/CDN.
 
-### 15.3. HTTPS/SVCB và ECH
+### 15.3. HTTPS/SVCB and ECH
 
-DNS `HTTPS`/`SVCB` có thể quảng bá các tham số liên quan endpoint/dịch vụ, trong đó có thông tin hỗ trợ ECH khi triển khai. Tuy nhiên:
+DNS `HTTPS`/`SVCB` records can advertise endpoint/service parameters, including ECH support details when deployed. However:
 
-- Resolver/endpoint và TLS client phải hỗ trợ/đồng ý sử dụng.
-- Đường từ DNS tới TLS cần bảo vệ chống thay đổi chính sách/giả mạo phù hợp.
-- Không suy chỉ vì có HTTPS RR là client chắc chắn đã dùng ECH.
-- Không suy chỉ vì client gửi outer SNI là tên origin được bảo vệ đã lộ.
+- Resolvers/endpoints and TLS clients must support and agree to use them.
+- The path from DNS to TLS requires protection against tampering/downgrade.
+- Never infer from an HTTPS RR alone that a client definitely used ECH.
+- Never assume an outer SNI reveals a protected origin's name.
 
-## 16. Threat modeling: lỗi chọn virtual host tạo rủi ro nào?
+## 16. Threat Modeling: What Risks Do Virtual Host Selection Errors Create?
 
-| Mối đe dọa hoặc lỗi | Biểu hiện | Ảnh hưởng | Phòng vệ |
+| Threat or Bug | Symptom | Impact | Defense |
 |---|---|---|---|
-| **Default vhost trả app nhạy cảm** | Unknown/no SNI được gán tenant admin | Lộ endpoint hoặc tăng attack surface | Reject default/deny và test thiếu SNI |
-| **Chọn certificate sai tên** | Browser báo name mismatch | Mất truy cập hợp lệ, nguy cơ người dùng bỏ qua cảnh báo | Mapping SNI → cert chính xác; monitoring |
-| **Host header confusion** | TLS SNI A nhưng HTTP Host B route sai | Cross-tenant request hoặc dữ liệu lẫn | HTTP authority allowlist, origin/tenant binding |
-| **Domain fronting không chủ đích** | Front domain khác backend thực | Bypass một số chính sách egress/WAF | Policy SNI/authority khi phù hợp, auth tại app |
-| **Wildcard cert quá rộng** | Cùng private key trên nhiều dịch vụ | Tăng phạm vi rủi ro khi key bị lộ | Phân vùng cert/key, HSM/KMS, rotation |
-| **Reverse proxy không verify backend** | TLS upstream encrypted nhưng không xác thực | Dễ định tuyến nhầm hoặc MITM upstream | Verify CA, SAN/hostname và SNI backend |
-| **mTLS identity trong header chưa tin** | Client tự gửi X-Forwarded-Client-Cert | Mạo danh client tại backend | Strip/overwrite, protected proxy hops, token signing |
-| **SNI được coi là user identity** | Rule chỉ dựa hostname | Bypass authorization | MFA/OIDC/mTLS và policy tài nguyên |
-| **IPv6 listener thiếu policy** | IPv4 default deny, IPv6 default allow | Bypass virtual host/management restrictions | Test cả IPv4 và IPv6 |
-| **ECH làm mất inner SNI visibility** | Middlebox không nhận diện tên cần chặn | False negative/SNI routing lỗi | ECH-aware gateway, managed DNS/endpoint/app policy |
-| **HTTP/3 không được kiểm soát** | UDP/443 đi đường khác HTTP/1.1/2 | Policy parity kém | QUIC-aware gateway, H3 tests |
-| **HTTP/2 coalescing không được xử lý** | Authority khác SNI trên connection | 421 sai hoặc route nhầm | Thiết kế per-origin authority phù hợp |
-| **SNI/HTTP cache key không thống nhất** | Response của tenant này đến tenant khác | Rò dữ liệu/cache poisoning | Cache key gắn origin và auth context |
-| **Private key/cert hết hạn ở một PoP** | Một số region lỗi handshake | Sự cố khó tái hiện | Inventory cert per edge, canary testing |
-| **Fallback khi controller down mở route** | Default listener/route quá rộng | Phơi ứng dụng | Fail-safe policy và HA/rollback |
-| **Log mọi tên/identity quá mức** | SNI/Host xuất hiện trong logs rộng rãi | Rủi ro riêng tư | Retention, RBAC, purpose limitation |
+| **Default vhost serves sensitive app** | Unknown/missing SNI lands on admin tenant | Exposed endpoints or widened attack surface | Default reject/deny and test missing SNI |
+| **Wrong certificate selected** | Browser throws name mismatch | Lost legitimate access, risk users click past warnings | Accurate SNI → cert mapping; monitoring |
+| **Host header confusion** | TLS SNI A yet HTTP Host B misroutes | Cross-tenant requests or data bleed | HTTP authority allowlists, origin/tenant binding |
+| **Unintended domain fronting** | Front domain differs from real backend | Bypasses certain egress/WAF policies | SNI/authority policies where fitting, app-level auth |
+| **Overly broad wildcard cert** | Same private key spans multiple services | Larger blast radius on key compromise | Scope certs/keys, HSM/KMS, rotation |
+| **Reverse proxy skips backend verify** | Encrypted upstream TLS lacking auth | Prone to misrouting or upstream MITM | Verify backend CA, SAN/hostname, and SNI |
+| **Untrusted mTLS header** | Client injects `X-Forwarded-Client-Cert` | Client impersonation at backend | Strip/overwrite, protected proxy hops, token signing |
+| **SNI treated as user identity** | Rules check hostname only | Authorization bypass | MFA/OIDC/mTLS and resource policies |
+| **IPv6 listener lacks policy** | IPv4 default deny, IPv6 default allow | Bypass of virtual host/admin controls | Test both IPv4 and IPv6 |
+| **ECH removes inner SNI visibility** | Middlebox cannot spot blocked names | False negatives/broken SNI routing | ECH-aware gateways, managed DNS/endpoint/app policy |
+| **HTTP/3 unmonitored** | UDP/443 takes a separate path from HTTP/1.1/2 | Poor policy parity | QUIC-aware gateways, H3 testing |
+| **HTTP/2 coalescing mishandled** | Authority differs from connection SNI | Improper 421s or misrouting | Proper per-origin authority design |
+| **Inconsistent SNI/HTTP cache keys** | Tenant A response served to Tenant B | Data leak/cache poisoning | Bind cache keys to origin and auth context |
+| **Expired key/cert at one PoP** | Regional handshake failures | Hard-to-reproduce outages | Per-edge cert inventory, canary checks |
+| **Controller-down fallback opens routes** | Overly broad default listener/route | Application exposure | Fail-safe policy and HA/rollback |
+| **Over-logging names/identities** | SNI/Host logged broadly | Privacy risks | Retention, RBAC, purpose limitation |
 
-**Cảnh báo:** SNI chỉ là trường handshake do client gửi. Đừng gắn cờ “server độc hại” chỉ vì một client thử SNI lạ; có thể là scanner hợp lệ, lỗi client, URL chưa được cấu hình, coalescing hoặc hoạt động bất thường cần xác minh.
+**Warning:** SNI is simply a client-sent handshake field. Do not flag a “malicious server” just because a client sends an odd SNI; it might be a legitimate scanner, client bug, unconfigured URL, coalescing, or an anomaly needing verification.
 
-## 17. mTLS và chọn virtual host
+## 17. mTLS and Virtual Host Selection
 
-### 17.1. mTLS làm gì?
+### 17.1. What Does mTLS Do?
 
-**Mutual TLS (mTLS)** yêu cầu client chứng minh một identity bằng chứng thư bên cạnh việc client xác minh server. mTLS thích hợp cho một số **service-to-service, admin API hoặc kết nối nội bộ nhạy cảm**, nhưng không tự quyết định ứng dụng user được làm gì.
+**Mutual TLS (mTLS)** requires the client to prove an identity via certificate in addition to the client verifying the server. mTLS fits **service-to-service, admin APIs, or sensitive internal connections**, yet does not determine what the application user may do.
 
-Ví dụ policy:
+Example policy:
 
 ```text
 TLS SNI = admin.lab.example.test
-  -> Chọn certificate server admin
-  -> Yêu cầu client certificate từ CA admin được tin
-  -> Lấy device/service identity đã xác thực
-  -> Kiểm tra role, endpoint, operation và session policy
-  -> Chỉ allow action được cấp
+  -> Select admin server certificate
+  -> Request client certificate from trusted admin CA
+  -> Extract authenticated device/service identity
+  -> Check role, endpoint, operation, and session policy
+  -> Allow only granted actions
 ```
 
-Một client có thể yêu cầu đúng SNI nhưng **không có certificate hợp lệ**; server phải từ chối hoặc giới hạn đúng theo chính sách. Ngược lại, một client certificate hợp lệ nhưng user thiếu role vẫn không được thao tác quản trị.
+A client might send the right SNI yet **lack a valid certificate**; the server must reject or restrict per policy. Conversely, a valid client certificate without the required role still cannot perform admin actions.
 
-### 17.2. Tách policy theo virtual host
+### 17.2. Separating Policies by Virtual Host
 
-Khi các virtual host có yêu cầu mTLS khác nhau:
+When virtual hosts have differing mTLS requirements:
 
-- Kiểm tra server/terminator có hỗ trợ policy TLS/mTLS **per SNI context** không.
-- Tránh để một request `Host: admin` chạy qua connection được thiết lập theo TLS context công khai không yêu cầu client certificate.
-- Nếu cần cô lập chặt và middleware không bảo đảm, cân nhắc **listener/port/IP riêng hoặc gateway riêng** cho đường quản trị.
-- Xem HTTP/2 coalescing và TLS session reuse để không đánh đồng “certificate của origin A” với quyền origin B.
-- Khi proxy chuyển client identity đến backend, cần **signed assertion hoặc header bảo vệ trong trusted network path**, không chấp nhận header do Internet client cung cấp.
+- Verify whether your server/terminator supports TLS/mTLS policies **per SNI context**.
+- Prevent `Host: admin` requests from riding a connection established under a public TLS context that did not require a client certificate.
+- If strict isolation is needed and middleware cannot guarantee it, consider **dedicated listeners/ports/IPs or separate gateways** for admin paths.
+- Account for HTTP/2 coalescing and TLS session reuse so “origin A's certificate” is never equated with origin B privileges.
+- When a proxy forwards client identity to a backend, use **signed assertions or headers protected over a trusted network path**, never trusting headers supplied by Internet clients.
 
-**Bài học kiến trúc:** Host-based HTTP routing và TLS handshake authentication có thể có thứ tự và phạm vi **khác nhau**; chính sách bảo mật phải nhất quán qua cả hai.
+**Architecture lesson:** Host-based HTTP routing and TLS handshake authentication can operate in **different orders and scopes**; security policy must stay consistent across both.
 
-## 18. Lab an toàn: kiểm chứng TLS SNI bằng OpenSSL và curl
+## 18. Safe Lab: Verifying TLS SNI with OpenSSL and curl
 
-Lab này chỉ dùng **dịch vụ do bạn hoặc nhóm được cấp phép quản lý**. Không cần thử kết nối tới tên miền ngoài phạm vi, không thực hiện scanning hoặc làm gián đoạn hạ tầng production.
+This lab uses only **services managed by you or authorized for your group**. Never test domains out of scope, run unauthorized scans, or disrupt production.
 
-### 18.1. Topology và điều kiện
+### 18.1. Topology and Prerequisites
 
 ```text
 Lab reverse proxy:
-  127.0.0.1:443 (hoặc IP dành riêng cho mạng lab)
+  127.0.0.1:443 (or dedicated lab network IP)
 
 Virtual hosts:
   app-a.lab.example.test -> cert A -> response "lab-app-a"
   app-b.lab.example.test -> cert B -> response "lab-app-b"
 
 Local CA:
-  ./lab-ca.pem  (chứng thư CA công khai cho lab)
+  ./lab-ca.pem  (public lab CA certificate)
 Private keys:
-  Trên máy phục vụ lab, không copy vào tài liệu/report
+  Stored on lab server only; never copy into docs/reports
 ```
 
-Nếu không có môi trường TLS lab, vẫn có thể phân tích trên giấy và thực hiện **bảng logic** ở mục 19. Không tạo hoặc truy cập endpoint ngoài phạm vi.
+Without a live TLS lab environment, you can still analyze on paper and run the **logic table** in Section 19. Do not target out-of-scope endpoints.
 
-### 18.2. Quan sát chứng thư theo SNI
+### 18.2. Observing Certificates by SNI
 
-Trên shell POSIX của máy lab (điều chỉnh nếu dùng PowerShell):
+In a POSIX shell on the lab machine (adjust syntax if using PowerShell):
 
 ```bash
-# SNI app-a, buộc kiểm tra hostname và CA lab.
+# SNI app-a, enforce hostname and lab CA verification.
 openssl s_client \
   -connect 127.0.0.1:443 \
   -servername app-a.lab.example.test \
@@ -783,7 +783,7 @@ openssl s_client \
   -verify_return_error \
   -showcerts < /dev/null
 
-# SNI app-b: mong đợi chứng thư hợp lệ cho app-b.
+# SNI app-b: expect valid certificate for app-b.
 openssl s_client \
   -connect 127.0.0.1:443 \
   -servername app-b.lab.example.test \
@@ -792,21 +792,21 @@ openssl s_client \
   -verify_return_error < /dev/null
 ```
 
-Đọc kết quả:
+Reading results:
 
-- **Verification OK** khi chain và hostname phù hợp CA lab, thời gian đúng và điều kiện xác minh đạt.
-- **Certificate name mismatch** nếu server trả chứng thư không chứa tên cần xác minh.
-- **Handshake failure/alert** nếu server từ chối unknown SNI, cipher/protocol không tương thích hoặc policy TLS khác.
-- **Unknown CA** nếu client chưa tin CA lab, hoặc chain không đầy đủ.
-- **Connection refused/timeout** phản ánh listener/route/firewall, không thể tự quy thành lỗi SNI.
+- **Verification OK** when chain and hostname match the lab CA, clock is accurate, and verification criteria pass.
+- **Certificate name mismatch** if server returns a certificate lacking the verified name.
+- **Handshake failure/alert** if server rejects unknown SNI, incompatible cipher/protocol, or TLS policy.
+- **Unknown CA** if client does not trust the lab CA, or the chain is incomplete.
+- **Connection refused/timeout** reflects listener/route/firewall issues, not automatically an SNI bug.
 
-Không dùng `-verify_return_error` như phép xác minh toàn bộ cấu hình server; cần xem kết quả verification, chain, giao thức, SAN và vị trí proxy.
+Do not rely solely on `-verify_return_error` as full server verification; examine verification status, chain, protocol, SAN, and proxy placement.
 
-### 18.3. Dùng curl không tắt certificate verification
+### 18.3. Using curl Without Disabling Certificate Verification
 
 ```bash
-# --resolve chỉ ép tên URL tới IP lab; URL hostname vẫn làm
-# cơ sở SNI và kiểm tra certificate của curl.
+# --resolve only pins the URL name to the lab IP; the URL hostname still
+# drives curl's SNI and certificate verification.
 curl --verbose \
   --cacert ./lab-ca.pem \
   --resolve app-a.lab.example.test:443:127.0.0.1 \
@@ -818,17 +818,17 @@ curl --verbose \
   https://app-b.lab.example.test/
 ```
 
-Kỳ vọng:
+Expectations:
 
-- Request thứ nhất tới `app-a` và trả `lab-app-a`.
-- Request thứ hai tới `app-b` và trả `lab-app-b`.
-- Cả hai được **xác minh chứng thư** bằng CA lab, không cần `-k`/`--insecure`.
-- Khi dùng proxy môi trường, `curl` có thể không đi thẳng đến loopback như dự định; cần cấu hình bypass proxy riêng cho test lab nếu có.
+- First request reaches `app-a` and returns `lab-app-a`.
+- Second request reaches `app-b` and returns `lab-app-b`.
+- Both undergo **certificate verification** against the lab CA, without `-k`/`--insecure`.
+- With environment proxies set, `curl` might not hit loopback directly as intended; configure proxy bypass for lab tests if needed.
 
-### 18.4. Thử SNI và Host mismatch có kiểm soát
+### 18.4. Controlled SNI and Host Mismatch Test
 
 ```bash
-# Chỉ thực hiện với lab. URL/SNI là app-a, nhưng Host HTTP là app-b.
+# Lab only. URL/SNI is app-a, while HTTP Host is app-b.
 curl --http1.1 --verbose \
   --cacert ./lab-ca.pem \
   --resolve app-a.lab.example.test:443:127.0.0.1 \
@@ -836,13 +836,13 @@ curl --http1.1 --verbose \
   https://app-a.lab.example.test/
 ```
 
-Với cấu hình lab ở mục 11 **chủ động không cho cross-origin**, kỳ vọng request bị từ chối ở tầng HTTP (ví dụ `421`). Nếu server trả nội dung `app-b`, đó là dấu hiệu phải **xem lại ràng buộc SNI/authority** so với chính sách mong đợi, chứ không phải kết luận TLS encryption thất bại.
+With Section 11's lab config **intentionally blocking cross-origin requests**, the request is expected to be rejected at the HTTP layer (e.g., `421`). If the server returns `app-b` content, that signals **SNI/authority binding needs review** against desired policy—not that TLS encryption failed.
 
-**Không áp yêu cầu mismatch fail cho mọi HTTP/2/3 connection** mà không xem các điều kiện coalescing và cấu hình origin. Lab dùng `--http1.1` để giảm biến số khi muốn kiểm tra phân biệt hai trường.
+**Do not blindly enforce mismatch failures across all HTTP/2/3 connections** without inspecting coalescing conditions and origin setup. The lab uses `--http1.1` to isolate variables when testing the distinction between the two fields.
 
-### 18.5. Kiểm tra client không có SNI
+### 18.5. Testing Clients Without SNI
 
-Nếu bản OpenSSL sử dụng hỗ trợ tùy chọn `-noservername`:
+If your OpenSSL build supports `-noservername`:
 
 ```bash
 openssl s_client \
@@ -851,38 +851,38 @@ openssl s_client \
   -CAfile ./lab-ca.pem < /dev/null
 ```
 
-Với default listener `ssl_reject_handshake on`, handshake dự kiến bị từ chối. Nếu sử dụng phiên bản OpenSSL khác, kiểm tra capability trước khi dùng; **đừng suy không thấy `-servername` trong lệnh là không có SNI nếu công cụ tự suy tên từ host**.
+With a default listener running `ssl_reject_handshake on`, the handshake should be rejected. Check capabilities of other OpenSSL versions first; **never assume omitting `-servername` suppresses SNI if the tool auto-infers it from the host**.
 
-### 18.6. Những điều cần ghi trong biên bản
+### 18.6. What to Record in Test Reports
 
 ```text
 Test ID / UTC timestamp:
 Client tool + version:
-Target IP:port và IPv4/IPv6:
+Target IP:port and IPv4/IPv6:
 URL authority:
 Sent SNI / absent SNI:
 Negotiated TLS version + ALPN:
 Received certificate SAN / trust chain result:
-HTTP Host hoặc :authority:
+HTTP Host or :authority:
 Expected virtual host:
 Observed backend/response:
 Policy rule ID + status:
 Result: PASS / FAIL / INCONCLUSIVE
 ```
 
-**Không lưu private key, access token, cookies hoặc secrets** vào log kiểm thử. Nếu chỉ có timeout mà không biết listener health, kết luận nên là **INCONCLUSIVE** thay vì PASS do “không truy cập được”.
+**Never save private keys, access tokens, cookies, or secrets** in test logs. If you only observe a timeout without knowing listener health, record **INCONCLUSIVE** instead of PASS based on “unreachable.”
 
-## 19. Lab offline: mô hình hóa lựa chọn TLS và HTTP route
+## 19. Offline Lab: Modeling TLS Selection and HTTP Routing
 
-Đây là bài tập Python chỉ chạy trên dữ liệu cố định trong bộ nhớ; **không mở socket, không tạo TLS connection**.
+This is a self-contained Python exercise operating purely on fixed in-memory data; **no sockets are opened and no TLS connections are made**.
 
-### 19.1. Quy tắc giả lập
+### 19.1. Simulation Rules
 
-- Chỉ hai tên được phục vụ: `app-a.lab.example.test` và `app-b.lab.example.test`.
-- Thiếu hoặc unknown SNI → reject.
-- Giả định chính sách lab **không cho HTTP authority khác SNI**.
-- TLS certificate name phải match tên expected, và HTTP request phải được authorize.
-- Mô hình không bao gồm HTTP/2 coalescing, ECH hay wildcard certificate matching.
+- Only two names are served: `app-a.lab.example.test` and `app-b.lab.example.test`.
+- Missing or unknown SNI → reject.
+- Lab policy assumes **HTTP authority cannot differ from SNI**.
+- TLS certificate name must match expected name, and HTTP request must be authorized.
+- Model excludes HTTP/2 coalescing, ECH, and wildcard certificate matching.
 
 ```python
 CERT_SAN = {
@@ -902,7 +902,7 @@ def simulate(sni, http_authority, client_trusts_cert=True):
     if not client_trusts_cert or sni not in cert_names:
         return "TLS_CERT_VERIFY_FAIL"
 
-    # Lab minh họa policy bảo thủ cho hai origin riêng biệt.
+    # Lab illustrates a strict policy for two separate origins.
     if http_authority != sni:
         return "HTTP_421_MISDIRECTED"
 
@@ -932,284 +932,284 @@ for sni, authority, trusted, expected in tests:
     print(f"SNI={sni!r} authority={authority!r} -> {observed}")
 ```
 
-Kết quả kỳ vọng: sáu assertion đều thành công; case mismatch từ chối ở tầng HTTP, còn unknown SNI từ chối ở giai đoạn TLS.
+Expected output: all six assertions pass; the mismatch case rejects at HTTP, while unknown SNI rejects at TLS.
 
-**Giới hạn của ví dụ:** mọi `client_trusts_cert` được giả định đã xác thực từ nguồn đáng tin, SAN matching chỉ là set membership, không xử lý wildcard/IDNA/port/CA/expiration/revocation, không mô phỏng cơ chế TLS thực hoặc HTTP/2/3. Không thể lấy kết quả Python làm bằng chứng một reverse proxy production đã chống domain fronting.
+**Model limitations:** `client_trusts_cert` is assumed pre-validated from a trusted source, SAN matching is simple set membership, and wildcards/IDNA/ports/CAs/expiration/revocation, real TLS mechanics, and HTTP/2/3 are not simulated. Never cite this Python output as proof a production reverse proxy resists domain fronting.
 
-### 19.2. Bài tập mở rộng
+### 19.2. Extension Exercises
 
-1. Thêm `admin.lab.example.test` có policy mTLS riêng. Điều gì xảy ra nếu client vào qua TLS context public?
-2. Cho certificate SAN chứa cả `app-a` và `app-b`. Mô hình cần thay thế nào để hỗ trợ HTTP/2 coalescing hợp lệ?
-3. Thêm `ECH accepted`. Outer SNI là public name, inner SNI được bảo vệ; điểm nào có quyền lựa chọn app thật?
-4. Thêm backend TLS identity `backend-a.service.lab.example.test`. Kiểm tra upstream SNI và hostname verification riêng.
-5. Thêm IPv6 listener thiếu default deny. Test nào phát hiện khác biệt IPv4/IPv6?
-6. Thêm một FQDN mới chưa được CA cấp chứng thư. Hệ thống phải báo lỗi ở bước nào?
-7. Mô phỏng edge policy cache chưa cập nhật khi certificate rotation; làm sao tránh chỉ một PoP lỗi?
+1. Add `admin.lab.example.test` with a separate mTLS policy. What happens if a client enters through the public TLS context?
+2. Make a certificate SAN include both `app-a` and `app-b`. How must the model change to support valid HTTP/2 coalescing?
+3. Add `ECH accepted`. Outer SNI is a public name while inner SNI is protected; which component holds authority to pick the real app?
+4. Add backend TLS identity `backend-a.service.lab.example.test`. Verify upstream SNI and hostname verification separately.
+5. Add an IPv6 listener missing default deny. Which test catches the IPv4/IPv6 discrepancy?
+6. Add a new FQDN not yet issued a certificate by the CA. At which step must the system fail?
+7. Simulate an edge policy cache failing to refresh during certificate rotation; how do you prevent single-PoP failures?
 
-## 20. Ma trận nghiệm thu toàn diện
+## 20. Comprehensive Acceptance Matrix
 
-| Test case | Đầu vào/đường kiểm tra | Kỳ vọng |
+| Test Case | Input / Verification Path | Expectation |
 |---|---|---|
-| SNI A | ClientHello SNI `app-a` trên IPv4 | Certificate A hợp lệ, route A |
-| SNI B | ClientHello SNI `app-b` trên IPv4 | Certificate B hợp lệ, route B |
-| IPv6 SNI A | Client kết nối listener IPv6 của edge | Cùng policy/certificate phù hợp như IPv4 |
-| No SNI | Client kết nối IP literal/không gửi SNI | Default reject hoặc chính sách fallback đã định |
-| Unknown SNI | SNI chưa được đăng ký | Không route tới admin/tenant khác |
-| Cert SAN mismatch | SNI A nhưng cert chỉ có SAN B | Client verification FAIL |
-| Untrusted CA | Certificate chưa thuộc trust store client | Client verification FAIL |
-| Expired cert | Cert hết hạn tại một edge | Alert và fail theo client validation |
-| HTTP Host ≠ SNI (HTTP/1.1) | SNI A, Host B | Theo policy lab: reject/misdirected, không route lẫn tenant |
-| HTTP/2 coalescing hợp lệ | Cert và origin cho phép chung connection | Không chặn sai; route đúng authority được phép |
-| HTTP/2 coalescing không hợp lệ | Request cho origin không được phép | 421/reject, không leak cross-tenant |
-| HTTP/3/QUIC | UDP/443 đến edge hỗ trợ HTTP/3 | Certificate/authority/security policy tương đương |
-| ECH-capable path | Client dùng ECH thành công trong môi trường hỗ trợ | Không lệ thuộc inner SNI ở middlebox không giải mã |
-| ECH không được chấp nhận | Client/server không hỗ trợ hoặc lỗi | Fallback theo chuẩn/cấu hình; không suy tất cả tên đã ẩn |
-| TLS passthrough | Frontend SNI route; backend terminate | Backend cert đúng, unknown SNI không lộ tenant |
-| HTTP termination | Edge route theo authority | Đúng app, auth/WAF theo rule |
-| Upstream re-encryption | Edge → backend HTTPS | Upstream cert verify + SNI đúng |
-| Backend cert wrong name | Backend trả SAN sai | Proxy không tắt verify để bỏ qua |
-| Redirect URL | Request Host lạ | Không tạo open redirect hoặc link dùng Host giả |
-| mTLS admin | Client certificate không hợp lệ | Không vào admin dù gửi đúng SNI |
-| mTLS bypass via Host | TLS public SNI, HTTP admin Host | Không bypass yêu cầu client identity |
-| HSTS/HTTP redirect | HTTP/80 → HTTPS | Redirect đúng authority đã duyệt, không lộ internal host |
-| Default listener 443 | Không có matching host | Fail-safe, không serve app quản trị |
-| IPv4/IPv6 parity | Cùng name ở A và AAAA | Cả hai đường đi áp đúng rule |
-| HA/failover | Một edge node bị lỗi | Certificate/host mapping vẫn đồng nhất |
-| Secret rotation | Cert A được thay mới | Tất cả PoP cập nhật đúng chain, không lỗi lẻ |
-| Log correlation | TLS handshake và HTTP request | Có trace ID/edge ID, authority context và privacy |
-| Unexpected traffic | Scanner thử tên lạ | Rate/log phù hợp, không tự xem là user có quyền |
-| Rollback | Config mới route sai | Có khả năng quay lại config/cert phù hợp, kiểm tra lại |
+| SNI A | ClientHello SNI `app-a` on IPv4 | Valid Certificate A, route A |
+| SNI B | ClientHello SNI `app-b` on IPv4 | Valid Certificate B, route B |
+| IPv6 SNI A | Client connects to edge IPv6 listener | Same matching policy/certificate as IPv4 |
+| No SNI | Client uses IP literal/omits SNI | Default reject or defined fallback policy |
+| Unknown SNI | Unregistered SNI | Never routed to admin/other tenants |
+| Cert SAN mismatch | SNI A yet cert only holds SAN B | Client verification FAILS |
+| Untrusted CA | Certificate outside client trust store | Client verification FAILS |
+| Expired cert | Cert expired at one edge | Alerts and fails per client validation |
+| HTTP Host ≠ SNI (HTTP/1.1) | SNI A, Host B | Per lab policy: reject/misdirected, no cross-tenant leak |
+| Valid HTTP/2 coalescing | Cert and origins allow shared connection | Not falsely blocked; routes authorized authority cleanly |
+| Invalid HTTP/2 coalescing | Request for unauthorized origin | 421/reject, no cross-tenant leak |
+| HTTP/3/QUIC | UDP/443 to HTTP/3-capable edge | Equivalent certificate/authority/security policy |
+| ECH-capable path | Client uses ECH cleanly in supported setup | Middlebox without decryption does not rely on inner SNI |
+| ECH rejected/unsupported | Client/server unsupported or fails | Standard/configured fallback; don't assume all names hidden |
+| TLS passthrough | Frontend SNI routes; backend terminates | Valid backend cert, unknown SNI leaks no tenant |
+| HTTP termination | Edge routes by authority | Right app, auth/WAF rules enforced |
+| Upstream re-encryption | Edge → backend HTTPS | Upstream cert verify + right SNI |
+| Wrong backend cert name | Backend serves wrong SAN | Proxy never disables verify to bypass |
+| Redirect URL | Rogue request Host | No open redirect or spoofed-Host link generation |
+| mTLS admin | Invalid client certificate | Blocked from admin despite right SNI |
+| mTLS bypass via Host | Public TLS SNI, admin HTTP Host | Does not bypass client identity requirement |
+| HSTS/HTTP redirect | HTTP/80 → HTTPS | Redirects only to approved authorities, no internal host leak |
+| Default listener 443 | Unmatched host | Fail-safe, never serves admin app |
+| IPv4/IPv6 parity | Same name in A and AAAA | Both paths enforce identical rules |
+| HA/failover | One edge node fails | Certificate/host mappings stay uniform |
+| Secret rotation | Cert A rotated | All PoPs update full chain, zero partial outages |
+| Log correlation | TLS handshake and HTTP request | Trace ID/edge ID, authority context, and privacy preserved |
+| Unexpected traffic | Scanner probes odd names | Rate-limited/logged appropriately, never treated as authorized user |
+| Rollback | New config misroutes | Clean rollback to approved config/cert, re-verified |
 
-**Kiểm tra phải có cả positive và negative case.** Một request bị timeout chưa chứng minh default-deny đúng; có thể listener đang down. Cần xác minh bằng **đường allow khỏe mạnh, log PEP, certificate, HTTP status và route thực tế**.
+**Testing must cover both positive and negative cases.** A timed-out request does not prove default-deny works; the listener might just be down. Verify via **healthy allow paths, PEP logs, certificates, HTTP status codes, and actual routing**.
 
-## 21. Quan sát, logging và điều tra sự cố
+## 21. Monitoring, Logging, and Incident Investigation
 
-### 21.1. Trường telemetry hữu ích
+### 21.1. Useful Telemetry Fields
 
-| Nguồn | Trường nên ghi | Lưu ý |
+| Source | Fields to Log | Notes |
 |---|---|---|
-| TLS terminator | Timestamp, listener, client IP theo chính sách, SNI observed, TLS version, ALPN, certificate ID, handshake result | Nếu ECH, outer SNI không phải inner origin; không suy sai |
-| HTTP reverse proxy | HTTP authority, route/tenant ID, backend ID, response code, request ID | Tránh log cookies/tokens, query chứa secrets |
-| WAF/identity gateway | Policy ID, user/session ID theo quyền, action, detection reason | Không lấy SNI thay user auth |
-| Certificate management | SAN list, expiry, deployment revision, CA chain, private-key storage ID | Không log/export private key |
-| DNS resolver | FQDN, response, time, resolver/view | DNS query không luôn tương ứng một TLS connection |
-| Load balancer/Ingress | Route match, default backend, HTTP 421, upstream errors | Phân biệt TLS errors với HTTP errors |
-| Backend service | Authenticated tenant/user, origin, API path class, request ID | Không tin Host hoặc proxy identity headers khi chưa kiểm chứng |
-| NDR/IDS | Flow, port, TLS metadata có thể thấy, coverage | ECH/QUIC làm giảm những gì middlebox đọc được |
-| Audit/change system | Ai thêm host/certificate/route, version và thời gian | Giúp phân tích lỗi khi deploy hoặc rotation |
+| TLS terminator | Timestamp, listener, policy-permitted client IP, observed SNI, TLS version, ALPN, certificate ID, handshake result | Under ECH, outer SNI is not inner origin; avoid false inferences |
+| HTTP reverse proxy | HTTP authority, route/tenant ID, backend ID, response code, request ID | Avoid logging cookies/tokens or secret-bearing query strings |
+| WAF/identity gateway | Policy ID, authorized user/session ID, action, detection reason | Never substitute SNI for user auth |
+| Certificate management | SAN list, expiry, deployment revision, CA chain, private-key storage ID | Never log/export private keys |
+| DNS resolver | FQDN, response, timestamp, resolver/view | DNS queries do not map 1:1 to TLS connections |
+| Load balancer/Ingress | Route match, default backend, HTTP 421, upstream errors | Separate TLS errors from HTTP errors |
+| Backend service | Authenticated tenant/user, origin, API path class, request ID | Never trust Host or proxy identity headers unverified |
+| NDR/IDS | Flows, ports, visible TLS metadata, coverage | ECH/QUIC reduce what middleboxes can read |
+| Audit/change system | Who added host/certificate/route, version, timestamp | Helps diagnose deployment or rotation incidents |
 
-**SNI có thể là thông tin riêng tư về nơi người dùng truy cập.** Thu thập đúng mục đích, giới hạn retention và quyền đọc, không dùng hostname logs để theo dõi cá nhân ngoài thẩm quyền.
+**SNI can constitute sensitive privacy data about destinations visited.** Collect only for valid purposes, limit retention and read permissions, and never use hostname logs for unauthorized individual tracking.
 
-### 21.2. Các chỉ số giám sát
+### 21.2. Monitoring Metrics
 
-- **TLS handshake success/failure** theo hostname/listener/region, phân nhóm lỗi nếu có.
-- **Certificate mismatch/expiry** và số ngày còn hạn theo FQDN.
-- **Unknown/no SNI** theo điểm vào, nhưng không gộp mọi scanner vào một incident.
-- **HTTP 421 rate** theo origin, ALPN/h2/h3 và client type.
-- **Host/SNI mismatch** theo policy, tránh false positive do coalescing.
-- **Default virtual host hit** — phải có ngưỡng phát hiện cấu hình route lạ.
-- **Backend verification failure** khi dùng re-encryption.
-- **IPv4/IPv6 parity** và chênh lệch error rate theo network path.
-- **Configuration drift** giữa edge nodes, cloud regions hoặc ingress controllers.
-- **ECH visibility/coverage** khi tính năng được triển khai; không coi thiếu inner SNI là không có traffic.
-- **User-facing success** qua synthetic probes được cấp phép.
+- **TLS handshake success/failure** by hostname/listener/region, grouped by failure category.
+- **Certificate mismatch/expiry** and days remaining per FQDN.
+- **Unknown/no SNI** per entry point, without merging all scanners into one incident.
+- **HTTP 421 rate** by origin, ALPN/h2/h3, and client type.
+- **Host/SNI mismatch** per policy, avoiding false positives from coalescing.
+- **Default virtual host hits** — set thresholds to catch routing anomalies.
+- **Backend verification failures** when re-encryption is active.
+- **IPv4/IPv6 parity** and error-rate deltas across network paths.
+- **Configuration drift** across edge nodes, cloud regions, or ingress controllers.
+- **ECH visibility/coverage** when deployed; never equate absent inner SNI with zero traffic.
+- **User-facing success** via authorized synthetic probes.
 
-### 21.3. Đọc lỗi theo lớp
+### 21.3. Reading Errors by Layer
 
 ```text
 Connection refused / timeout
-  -> TCP/UDP listener, route, ACL, firewall, service down.
+  -> TCP/UDP listener, routing, ACL, firewall, service down.
 
 TLS handshake alert
-  -> TLS protocol/cipher/policy, no-SNI reject, mTLS, cert chain tùy tình huống.
+  -> TLS protocol/cipher/policy, no-SNI reject, mTLS, cert chain depending on case.
 
 Certificate verify failure
   -> CA/SAN/expiry/chain/hostname/clock/client policy.
 
-HTTP 421/400/404 sau khi TLS OK
-  -> Authority/origin routing hoặc application policy.
+HTTP 421/400/404 after TLS OK
+  -> Authority/origin routing or application policy.
 
-HTTP 401/403 sau TLS OK
-  -> Authentication/authorization ứng dụng.
+HTTP 401/403 after TLS OK
+  -> Application authentication/authorization.
 
 HTTP 502/503/504
-  -> Backend/upstream health, upstream TLS, route hoặc availability.
+  -> Backend/upstream health, upstream TLS, routing, or availability.
 ```
 
-**Không đồng nhất tất cả `502` với lỗi SNI**: upstream down, timeout hoặc DNS backend cũng có thể tạo gateway error.
+**Do not equate every `502` with an SNI failure**: upstream downtime, timeouts, or backend DNS can also produce gateway errors.
 
-## 22. Runbook: sai chứng thư hoặc route nhầm virtual host
+## 22. Runbook: Wrong Certificate or Misrouted Virtual Host
 
-### Giai đoạn 1 — Xác nhận sự cố
+### Phase 1 — Confirm the Incident
 
-1. Ghi **FQDN, URL/authority, đích IP:port, IPv4/IPv6, thời điểm UTC, edge/PoP**.
-2. Xác định client lỗi ở **TCP, TLS handshake, certificate validation hay HTTP layer**.
-3. Tái hiện trong **lab/synthetic probe được phép** với SNI và CA xác minh đúng; không tắt certificate check.
-4. Kiểm tra certificate SAN/expiry/chain, listener/default server và route table của edge.
-5. Xem sự cố chỉ xảy ra với một hostname/region/client version hay tất cả.
+1. Record **FQDN, URL/authority, destination IP:port, IPv4/IPv6, UTC timestamp, edge/PoP**.
+2. Isolate whether the client fails at **TCP, TLS handshake, certificate validation, or HTTP layer**.
+3. Reproduce in an **authorized lab/synthetic probe** with proper SNI and CA verification; never disable cert checks.
+4. Inspect certificate SAN/expiry/chain, listener/default server, and edge routing tables.
+5. Check whether the issue affects one hostname/region/client version or all of them.
 
-### Giai đoạn 2 — Kiểm tra ranh giới bảo mật
+### Phase 2 — Check Security Boundaries
 
-6. Nếu nghi Host/SNI mismatch, kiểm tra **HTTP authority routing, allowed-origin policy, HTTP/2 coalescing** và CDN/proxy chain.
-7. Nếu ảnh hưởng quản trị/mTLS, xác minh không có đường bypass qua **default/public TLS context**.
-8. Nếu lỗi upstream, đối chiếu **proxy upstream SNI, CA verify, backend SAN và session**.
-9. Kiểm tra bản cấu hình mới, certificate rotation, cloud ingress controller, IPv6 listener và QUIC path.
-10. Thu thập log/correlation ID, tránh ghi token hoặc private key.
+6. If Host/SNI mismatch is suspected, verify **HTTP authority routing, allowed-origin policies, HTTP/2 coalescing**, and CDN/proxy chains.
+7. If admin/mTLS paths are affected, verify no bypass exists through a **default/public TLS context**.
+8. If upstream fails, check **proxy upstream SNI, CA verification, backend SAN, and session state**.
+9. Audit recent config pushes, certificate rotations, cloud ingress controllers, IPv6 listeners, and QUIC paths.
+10. Gather logs/correlation IDs, avoiding tokens or private keys.
 
-### Giai đoạn 3 — Giảm thiểu và khôi phục
+### Phase 3 — Mitigate and Recover
 
-11. Đưa unknown/default host về **deny/reject có kiểm soát** nếu nó đang route tới tenant sai.
-12. Khôi phục mapping SNI→cert→virtual host và HTTP authority→backend theo config được duyệt.
-13. Nếu nghi private key bị lộ, xử lý theo PKI incident: rotate/reissue, revoke khi phù hợp, tìm phạm vi sử dụng.
-14. Test **allow + deny**, no-SNI, mismatch, IPv4/IPv6, HTTP/1.1/2/3 và mTLS nếu có.
-15. Kiểm tra health của backend và kết quả từ người dùng, không chỉ TLS success.
-16. Lưu timeline, rule version, nguyên nhân, ảnh hưởng và cơ chế ngăn tái diễn.
+11. Restore unknown/default hosts to **controlled deny/reject** if currently routing to the wrong tenant.
+12. Restore approved `SNI→cert→virtual host` and `HTTP authority→backend` mappings.
+13. If private key compromise is suspected, follow PKI incident response: rotate/reissue, revoke as needed, and scope exposure.
+14. Test **allow + deny**, no-SNI, mismatches, IPv4/IPv6, HTTP/1.1/2/3, and mTLS if present.
+15. Confirm backend health and user outcomes, not merely TLS success.
+16. Document timeline, rule versions, root cause, impact, and recurrence prevention.
 
-**Tránh chữa lỗi bằng cách gửi mọi unknown host sang cùng backend hoặc tắt upstream certificate verification.** Cách đó có thể làm dịch vụ “chạy được” nhưng xóa bỏ ranh giới bảo mật.
+**Avoid “fixing” errors by dumping all unknown hosts into one backend or turning off upstream certificate verification.** That may get traffic flowing while erasing security boundaries.
 
-## 23. Những hiểu nhầm thường gặp
+## 23. Common Misconceptions
 
-| Hiểu nhầm | Thực tế | Hướng xử lý |
+| Misconception | Reality | Remedy |
 |---|---|---|
-| **“SNI là tên đã được xác thực”** | SNI do client gửi, không phải user identity | Xác minh server certificate, user/device auth riêng |
-| **“SNI là HTTP Host”** | Hai lớp, hai thời điểm | Kiểm tra ràng buộc SNI/authority theo thiết kế |
-| **“DNS A/AAAA quyết định certificate”** | Cert thường được chọn tại TLS server nhờ SNI/config | Test hostname và listener thực |
-| **“TLS 1.3 luôn giấu SNI”** | Không, cần ECH để bảo vệ inner SNI khi hỗ trợ | Đánh giá ECH capability và visibility |
-| **“ECH outer SNI là origin thực”** | Outer name có thể là public name | Dùng gateway/endpoint/app context |
-| **“Một IP = một chứng thư”** | Nhiều SNI names có thể chung IP | Mapping nhiều virtual hosts an toàn |
-| **“Có wildcard cert là mọi subdomain hợp lệ”** | Wildcard matching có giới hạn và không cấp app auth | Kiểm tra SAN, role và ownership |
-| **“HTTP/2 Host luôn bằng SNI”** | Coalescing có thể tạo nhiều authorities | Hỗ trợ hoặc từ chối theo chính sách đúng |
-| **“SNI và ALPN là một”** | SNI chọn tên, ALPN chọn giao thức | Log/route theo đúng field |
-| **“TLS passthrough đọc được URL path”** | Không giải mã HTTP | Terminate ở điểm được phép để dùng L7 policy |
-| **“Có HTTPS bên ngoài là end-to-end encrypted”** | Edge có thể dùng HTTP tới backend | TLS/mTLS và verify backend khi cần |
-| **“proxy_pass https luôn verify origin cert”** | Tùy cấu hình proxy, có thể bị tắt | Bật hostname/CA verification thực tế |
-| **“Unknown SNI đưa vào default site nào cũng được”** | Default site có thể lộ admin/tenant | Reject hoặc fallback giới hạn có audit |
-| **“SNI filtering thay authorization”** | Hostname không chứng minh user/resource permission | App RBAC/ABAC và identity-aware PEP |
-| **“Chặn toàn bộ mismatch là luôn đúng”** | HTTP/2 coalescing, ECH và proxy chain có trường hợp khác | Policy theo authority/origin; 421 khi thích hợp |
-| **“SNI inspection ở TCP cũng áp cho QUIC”** | QUIC/TLS có framing khác | Edge hỗ trợ HTTP/3 và QUIC-aware policy |
-| **“Tắt verify để debug”** | Che lỗi CA/SAN và tạo bypass | Dùng CA lab và công cụ verify |
-| **“Chỉ test IPv4 là đủ”** | IPv6 listener có thể khác default/policy | Test IPv4, IPv6 và các PoP |
-| **“HTTP 403 là handshake TLS lỗi”** | 403 thuộc tầng HTTP sau khi vào app | Phân loại lỗi theo lớp |
-| **“Log SNI đủ để biết URL”** | Không thấy path/content, ECH có thể giấu tên | Chỉ quy kết khi có bằng chứng phù hợp |
+| **“SNI is a verified name”** | SNI is client-supplied, not user identity | Verify server certificate and user/device auth separately |
+| **“SNI equals HTTP Host”** | Different layers, different timing | Enforce SNI/authority bindings per design |
+| **“DNS A/AAAA picks the certificate”** | Certs are typically chosen at the TLS server via SNI/config | Test real hostnames and listeners |
+| **“TLS 1.3 always hides SNI”** | No; ECH is needed to protect inner SNI where supported | Assess ECH capability and visibility |
+| **“ECH outer SNI is the real origin”** | Outer name may be a shared public name | Use gateway/endpoint/app context |
+| **“One IP = one certificate”** | Multiple SNI names can share one IP | Map multiple virtual hosts securely |
+| **“Wildcard cert validates every subdomain”** | Wildcard matching is bounded and grants no app auth | Verify SAN, roles, and ownership |
+| **“HTTP/2 Host always equals SNI”** | Coalescing allows multiple authorities | Support or reject explicitly per policy |
+| **“SNI and ALPN are the same”** | SNI picks name, ALPN picks protocol | Log/route using the right fields |
+| **“TLS passthrough can read URL paths”** | Does not decrypt HTTP | Terminate at an authorized point for L7 policy |
+| **“External HTTPS means end-to-end encrypted”** | Edge may use HTTP to backend | Use TLS/mTLS and verify backend when needed |
+| **“`proxy_pass https` always verifies origin cert”** | Depends on proxy settings; may be off | Explicitly enable hostname/CA verification |
+| **“Unknown SNI can go to any default site”** | Default site might expose admin/tenants | Reject or restrict fallback with auditing |
+| **“SNI filtering replaces authorization”** | Hostname proves neither user nor resource permission | Enforce app RBAC/ABAC and identity-aware PEPs |
+| **“Blocking all mismatches is always right”** | HTTP/2 coalescing, ECH, and proxy chains have valid exceptions | Enforce authority/origin policy; 421 where right |
+| **“TCP SNI inspection covers QUIC too”** | QUIC/TLS has different framing | Use HTTP/3-capable edges and QUIC-aware policy |
+| **“Disable verify to debug”** | Hides CA/SAN bugs and creates bypasses | Use lab CA and proper verification flags |
+| **“Testing IPv4 alone is enough”** | IPv6 listeners can differ in defaults/policies | Test IPv4, IPv6, and all PoPs |
+| **“HTTP 403 means TLS handshake failed”** | 403 comes from HTTP/app layer | Classify failures by layer |
+| **“SNI logs reveal the full URL”** | Path/content invisible, and ECH can hide name | Attribute only with solid evidence |
 
-## 24. Bài tập và đáp án
+## 24. Exercises and Answers
 
-**Câu 1 — Chọn chứng thư.** Hai website dùng chung IP:443 với SNI `a.example.test` và `b.example.test`. Server có thể trả hai chứng thư khác nhau không?
+**Q1 — Selecting a certificate.** Two websites share IP:443 with SNI `a.example.test` and `b.example.test`. Can the server return two different certificates?
 
-**Đáp án:** Có, khi TLS server hỗ trợ SNI và được cấu hình map SNI tới TLS context/certificate tương ứng. Client vẫn phải kiểm tra chứng thư đối với hostname trong URL.
+**Answer:** Yes, when the TLS server supports SNI and maps each SNI to its corresponding TLS context/certificate. The client must still validate the certificate against the URL hostname.
 
-**Câu 2 — Không gửi SNI.** Client dùng IP literal, không có SNI. TLS server sẽ chọn gì?
+**Q2 — Omitting SNI.** A client connects using an IP literal without SNI. What will the TLS server choose?
 
-**Đáp án:** Tùy listener/config: default TLS context/certificate hoặc từ chối handshake. Không được mặc định client sẽ được đưa tới đúng site; nên thiết kế default behavior rõ ràng.
+**Answer:** Depends on listener/config: default TLS context/certificate or handshake rejection. Never assume the client lands on the right site; configure explicit default behavior.
 
-**Câu 3 — SNI khác Host.** TLS SNI = `app-a`, HTTP/1.1 Host = `admin`. Đây có chắc là lỗi TLS certificate?
+**Q3 — SNI differs from Host.** TLS SNI = `app-a`, HTTP/1.1 Host = `admin`. Is this definitely a TLS certificate error?
 
-**Đáp án:** Chưa chắc. Handshake TLS cho `app-a` có thể hợp lệ. Rủi ro nằm ở **HTTP authority routing**; gateway phải quyết định có được phép phục vụ `admin` trong connection đó không.
+**Answer:** Not necessarily. The TLS handshake for `app-a` may succeed cleanly. The risk lies in **HTTP authority routing**; the gateway must decide whether `admin` is permitted on that connection.
 
-**Câu 4 — TLS 1.3.** Khi dùng TLS 1.3, observer có đọc được SNI không?
+**Q4 — TLS 1.3.** Under TLS 1.3, can an observer read SNI?
 
-**Đáp án:** Thông thường có nếu không dùng ECH và SNI được gửi trong ClientHello. TLS 1.3 không tự giấu SNI; ECH bảo vệ inner ClientHello khi triển khai và chấp nhận thành công.
+**Answer:** Usually yes if ECH is not used and SNI was sent in ClientHello. TLS 1.3 does not automatically hide SNI; ECH protects inner ClientHello when deployed and negotiated cleanly.
 
-**Câu 5 — Chứng thư wildcard.** `*.example.test` có tự xác thực `api.internal.example.test` không?
+**Q5 — Wildcard certificate.** Does `*.example.test` automatically validate `api.internal.example.test`?
 
-**Đáp án:** Không theo quy tắc wildcard một nhãn thông thường. Cần SAN phù hợp với hostname cụ thể hoặc wildcard ở cấp thích hợp.
+**Answer:** No under standard single-label wildcard rules. A SAN matching the specific hostname or appropriate subdomain tier is needed.
 
-**Câu 6 — ALPN.** Server nhận ALPN `h2`. Có biết người dùng đang đến `app-a` không?
+**Q6 — ALPN.** The server receives ALPN `h2`. Does it know the user is visiting `app-a`?
 
-**Đáp án:** Không. ALPN cho biết giao thức ứng dụng HTTP/2, không phải tên/tenant. Cần SNI và HTTP authority cùng policy.
+**Answer:** No. ALPN specifies the HTTP/2 application protocol, not the name/tenant. SNI, HTTP authority, and policies are required.
 
-**Câu 7 — HTTP/2 coalescing.** Một connection SNI A có thể mang stream cho B không?
+**Q7 — HTTP/2 coalescing.** Can a connection with SNI A carry a stream for B?
 
-**Đáp án:** Có thể, nếu các điều kiện HTTP/2 cho phép và server thực sự có quyền phục vụ origin B. Không thể mặc định đây là tấn công hoặc luôn cho phép; server có thể dùng 421 khi connection không thích hợp.
+**Answer:** Yes, if HTTP/2 criteria hold and the server is genuinely authorized to serve origin B. Neither assume it is always an attack nor always allowed; the server may return 421 if inappropriate.
 
-**Câu 8 — Passthrough.** TCP load balancer chưa terminate TLS có thể route theo URL path không?
+**Q8 — Passthrough.** Can a TCP load balancer that does not terminate TLS route by URL path?
 
-**Đáp án:** Không nếu nó không giải mã HTTP. Nó chỉ có thể dựa trên metadata/ClientHello mà nó có quyền quan sát và khả năng hỗ trợ. Path-based routing cần HTTP-aware terminator hoặc backend.
+**Answer:** No, if it does not decrypt HTTP. It can only inspect visible metadata/ClientHello fields it is capable of parsing. Path-based routing needs an HTTP-aware terminator or backend.
 
-**Câu 9 — HTTPS tới backend.** Edge terminate TLS và mở TLS mới tới origin nhưng tắt verify chứng thư. Có đủ bảo mật end-to-end không?
+**Q9 — HTTPS to backend.** The edge terminates TLS and opens new TLS to the origin, yet turns off certificate verification. Is security end-to-end adequate?
 
-**Đáp án:** Không. Đoạn edge→backend thiếu bước xác minh identity; phải bật CA/hostname verification hoặc mTLS phù hợp.
+**Answer:** No. The edge→backend hop lacks identity verification; enable CA/hostname verification or proper mTLS.
 
-**Câu 10 — ECH.** Khi ECH thành công, middlebox chỉ thấy outer SNI. Có thể coi nó là tên origin thật không?
+**Q10 — ECH.** When ECH succeeds, a middlebox sees only outer SNI. Can it treat that as the real origin name?
 
-**Đáp án:** Không. Outer public name không nhất thiết là tên đích trong inner ClientHello. Cần giải pháp ECH-aware hoặc telemetry được phép ở điểm tin cậy.
+**Answer:** No. The outer public name is not necessarily the inner ClientHello destination. An ECH-aware design or authorized telemetry at a trusted point is needed.
 
-**Câu 11 — DNS.** `app.example.test` phân giải đúng IP nhưng browser báo certificate mismatch. DNS đã đúng có loại trừ cấu hình server sai không?
+**Q11 — DNS.** `app.example.test` resolves to the right IP yet the browser reports certificate mismatch. Does accurate DNS rule out server misconfiguration?
 
-**Đáp án:** Không. IP có thể đúng nhưng SNI mapping, default certificate, certificate SAN, edge node hoặc listener bị cấu hình sai. Phải kiểm tra TLS handshake thực.
+**Answer:** No. The IP can be right while SNI mapping, default certificate, certificate SAN, edge node, or listener is misconfigured. Inspect the live TLS handshake.
 
-**Câu 12 — Virtual host và bảo mật.** SNI chọn đúng vhost admin, vậy user đã được quyền admin chưa?
+**Q12 — Virtual hosts and security.** SNI selects the admin vhost—does that give the user admin privileges?
 
-**Đáp án:** Không. Vẫn cần user/device authentication, authorization, mTLS nếu bắt buộc, network segmentation và kiểm tra thao tác ở application.
+**Answer:** No. User/device authentication, authorization, mTLS if mandated, network segmentation, and application checks remain essential.
 
-**Câu 13 — HTTP/3.** Vì sao parser TCP/443 SNI truyền thống có thể không áp chính sách cho HTTP/3?
+**Q13 — HTTP/3.** Why might traditional TCP/443 SNI parsers fail to enforce policies on HTTP/3?
 
-**Đáp án:** HTTP/3 chạy trên QUIC/UDP; framing và TLS integration khác TLS-over-TCP. Thiết bị cần QUIC-aware support và chính sách tại HTTP/3 terminator phù hợp.
+**Answer:** HTTP/3 runs over QUIC/UDP; framing and TLS integration differ from TLS-over-TCP. Devices need QUIC-aware support and policy enforcement at an HTTP/3 terminator.
 
-**Câu 14 — Mất SNI trong log.** SOC không thấy hostname trong flow của client. Có thể kết luận client không dùng HTTPS tới tên đó không?
+**Q14 — Missing SNI in logs.** The SOC sees no hostname in a client flow. Can it conclude the client did not use HTTPS to that name?
 
-**Đáp án:** Không. Telemetry có thể thiếu/mất, client dùng ECH, QUIC, proxy hoặc kết nối không gửi SNI. Cần đối chiếu DNS, endpoint, gateway và ứng dụng.
+**Answer:** No. Telemetry could be missing/dropped, or the client used ECH, QUIC, a proxy, or omitted SNI. Correlate DNS, endpoints, gateways, and applications.
 
-**Câu 15 — Default vhost.** Unknown SNI được cấu hình trả app quản trị “để khỏi lỗi”. Có đúng không?
+**Q15 — Default vhost.** Unknown SNI is routed to an admin app “to prevent errors.” Is this right?
 
-**Đáp án:** Không. Có thể phơi bày điểm vào nhạy cảm và cross-tenant routing. Nên reject/default deny phù hợp, có log và test no-SNI.
+**Answer:** No. It risks exposing sensitive entry points and cross-tenant routing. Enforce default reject/deny with logging and no-SNI tests.
 
-**Câu 16 — TLS client verification.** Lệnh curl dùng `--insecure` và nhận HTTP 200. Có được coi là kiểm tra certificate PASS không?
+**Q16 — TLS client verification.** `curl --insecure` returns HTTP 200. Does that count as passing certificate verification?
 
-**Đáp án:** Không. `--insecure` bỏ bước xác minh chứng thư; dùng `--cacert` CA lab và hostname verification đúng.
+**Answer:** No. `--insecure` skips certificate verification; use `--cacert` with the lab CA and proper hostname verification.
 
-**Câu 17 — mTLS admin.** Client có SNI admin nhưng không có client certificate và gateway yêu cầu mTLS. Có được phép không?
+**Q17 — mTLS admin.** Client sends the admin SNI without a client certificate when the gateway requires mTLS. Is access permitted?
 
-**Đáp án:** Không. SNI không thay thế client authentication; chính sách phải từ chối hoặc hạn quyền đúng và kiểm tra user authorization riêng.
+**Answer:** No. SNI never replaces client authentication; policy must deny/restrict properly alongside separate user authorization.
 
-**Câu 18 — Certificate rotation.** Cert mới hoạt động tại IPv4 nhưng IPv6 vẫn trả cert cũ. Nguyên nhân có thể?
+**Q18 — Certificate rotation.** New cert works on IPv4 while IPv6 still returns the old cert. Likely cause?
 
-**Đáp án:** Listener/default vhost IPv6 chưa được cập nhật, edge region drift hoặc deployment chưa đồng bộ. Cần test A/AAAA và tất cả listener/PoP.
+**Answer:** Stale IPv6 listener/default vhost, edge region drift, or incomplete deployment rollout. Test both A/AAAA records and every listener/PoP.
 
-## 25. Checklist thiết kế và triển khai
+## 25. Design and Deployment Checklist
 
-- [ ] Có inventory **FQDN → owner → DNS/IP:port → TLS virtual host → certificate → HTTP route/backend**.
-- [ ] Phân biệt rõ DNS resolution, SNI, cert SAN, HTTP `Host`/`:authority` và app authorization.
-- [ ] TLS versions/cipher phù hợp; client xác minh CA chain, SAN, thời hạn và tên URL.
-- [ ] Chứng thư và private key được cấp/phân phối/rotate theo quyền hạn, có giám sát expiration.
-- [ ] Unknown/no-SNI có default deny/reject hoặc fallback đã được đánh giá rủi ro.
-- [ ] Không route unknown host vào admin hoặc tenant mặc định không phù hợp.
-- [ ] HTTP authority được allowlist/bind với tenant và TLS context theo chính sách.
-- [ ] Có xử lý hợp lệ với **HTTP/2 connection coalescing** hoặc chủ động không hỗ trợ cross-origin reuse.
-- [ ] Có policy tương đương khi hỗ trợ **HTTP/3/QUIC**; không chỉ kiểm tra TCP.
-- [ ] ECH được tính đến trong khả năng quan sát và architecture routing.
-- [ ] TLS termination/passthrough/re-encryption được ghi rõ theo hop và failure domain.
-- [ ] Với TLS tới backend, **verify upstream certificate + hostname** và kiểm soát SNI phù hợp.
-- [ ] Nếu dùng mTLS, client identity và authorization được kiểm tra ở đúng PEP/hop.
-- [ ] Các forwarded identity headers không được tin từ Internet client.
-- [ ] HTTP cache/redirect/OAuth/tenant mapping không dùng Host tùy ý chưa kiểm soát.
-- [ ] Có firewall/segmentation; SNI không dùng thay user/device authorization.
-- [ ] IPv4/IPv6 listener, multi-region/CDN/PoP và HA config có policy/cert parity.
-- [ ] Có positive/negative tests cho SNI A/B, no-SNI, unknown SNI, SAN mismatch, untrusted CA.
-- [ ] Có test Host mismatch, HTTP 421, HTTP/2 coalescing và request đi nhầm tenant.
-- [ ] Có test mTLS admin và authority bypass qua TLS context public.
-- [ ] Dùng `openssl`/`curl` với CA lab, **không tắt verification** để nghiệm thu.
-- [ ] Đo TLS handshake errors, certificate expiry, unknown hosts, 421 rate và backend verification failures.
-- [ ] TLS/HTTP log có trace ID, edge node, UTC timestamp, policy version và RBAC/retention hợp lý.
-- [ ] Có runbook phục hồi route/cert đúng, xử lý key leak và rollback an toàn.
-- [ ] Định kỳ rà soát asset ownership, unused vhosts, stale certificates và default server.
+- [ ] Maintain inventory of **FQDN → owner → DNS/IP:port → TLS virtual host → certificate → HTTP route/backend**.
+- [ ] Clearly separate DNS resolution, SNI, cert SAN, HTTP `Host`/`:authority`, and app authorization.
+- [ ] Proper TLS versions/ciphers; clients verify CA chain, SAN, validity, and URL name.
+- [ ] Certificates and private keys issued/distributed/rotated under least privilege with expiry monitoring.
+- [ ] Unknown/no-SNI configured with default deny/reject or risk-reviewed fallback.
+- [ ] Unknown hosts never routed into admin or unintended default tenants.
+- [ ] HTTP authorities allowlisted/bound to tenants and TLS contexts per policy.
+- [ ] Valid handling of **HTTP/2 connection coalescing**, or explicit rejection of cross-origin reuse.
+- [ ] Equivalent policy coverage for **HTTP/3/QUIC**; never test TCP alone.
+- [ ] Account for ECH in visibility and architectural routing.
+- [ ] Document TLS termination/passthrough/re-encryption per hop and failure domain.
+- [ ] For backend TLS, **verify upstream certificate + hostname** and set proper upstream SNI.
+- [ ] If using mTLS, enforce client identity and authorization at the right PEP/hop.
+- [ ] Never trust forwarded identity headers supplied by Internet clients.
+- [ ] HTTP caches/redirects/OAuth/tenant mappings never rely on unchecked `Host` headers.
+- [ ] Maintain firewalls/segmentation; never use SNI in place of user/device authorization.
+- [ ] IPv4/IPv6 listeners, multi-region/CDN/PoP, and HA configs maintain policy/cert parity.
+- [ ] Positive/negative tests cover SNI A/B, no-SNI, unknown SNI, SAN mismatch, and untrusted CAs.
+- [ ] Tests cover Host mismatch, HTTP 421, HTTP/2 coalescing, and cross-tenant misrouting.
+- [ ] Tests cover mTLS admin access and authority bypass attempts via public TLS contexts.
+- [ ] Validate with `openssl`/`curl` using a lab CA; **never disable verification** for sign-off.
+- [ ] Measure TLS handshake errors, cert expiry, unknown hosts, 421 rates, and backend verification failures.
+- [ ] TLS/HTTP logs record trace IDs, edge nodes, UTC timestamps, and policy versions with proper RBAC/retention.
+- [ ] Runbooks exist to restore route/cert mappings, handle key leaks, and execute safe rollbacks.
+- [ ] Periodically review asset ownership, unused vhosts, stale certificates, and default servers.
 
-## 26. Tài liệu tham khảo
+## 26. References
 
-- [RFC 6066 — Transport Layer Security (TLS) Extensions: Extension Definitions](https://www.rfc-editor.org/rfc/rfc6066): định nghĩa SNI/server_name extension và cách mang tên server trong TLS ClientHello.
-- [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446): TLS 1.3 handshake, certificate authentication và bảo vệ dữ liệu.
-- [RFC 9325 — Recommendations for Secure Use of TLS and DTLS](https://www.rfc-editor.org/rfc/rfc9325): hướng dẫn cấu hình TLS/DTLS an toàn.
-- [RFC 9525 — Service Identity in TLS](https://www.rfc-editor.org/rfc/rfc9525): xác minh tên máy chủ/service identity bằng chứng thư, SAN và wildcard.
-- [RFC 7301 — TLS Application-Layer Protocol Negotiation Extension](https://www.rfc-editor.org/rfc/rfc7301): ALPN và cách chọn protocol trên TLS.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): authority/target URI, trạng thái HTTP và 421 Misdirected Request.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): HTTP/2, stream, connection reuse và `:authority`.
-- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP/3 chạy trên QUIC và request semantics.
-- [RFC 9001 — Using TLS to Secure QUIC](https://www.rfc-editor.org/rfc/rfc9001): tích hợp TLS với QUIC.
-- [RFC 9460 — Service Binding and Parameter Specification via the DNS (SVCB and HTTPS Resource Records)](https://www.rfc-editor.org/rfc/rfc9460): bản ghi SVCB/HTTPS và tham số endpoint.
-- [RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280): cấu trúc và xác minh X.509 certificate.
-- [RFC 8555 — Automatic Certificate Management Environment (ACME)](https://www.rfc-editor.org/rfc/rfc8555): quy trình tự động cấp/gia hạn chứng thư.
-- [NIST SP 800-52 Rev. 2 — Guidelines for the Selection, Configuration, and Use of TLS Implementations](https://csrc.nist.gov/pubs/sp/800/52/r2/final): cấu hình TLS cho môi trường tổ chức.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): phân quyền theo tài nguyên, danh tính và ranh giới tin cậy thay vì chỉ tin IP hoặc mạng.
-- **Tài liệu sản phẩm Nginx, HAProxy, Kubernetes Ingress/Gateway và cloud load balancer đang sử dụng:** đối chiếu với phiên bản sản phẩm thực tế trước khi áp configuration examples.
+- [RFC 6066 — Transport Layer Security (TLS) Extensions: Extension Definitions](https://www.rfc-editor.org/rfc/rfc6066): defines the SNI/`server_name` extension and carrying server names in TLS ClientHello.
+- [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446): TLS 1.3 handshake, certificate authentication, and record protection.
+- [RFC 9325 — Recommendations for Secure Use of TLS and DTLS](https://www.rfc-editor.org/rfc/rfc9325): secure TLS/DTLS configuration guidelines.
+- [RFC 9525 — Service Identity in TLS](https://www.rfc-editor.org/rfc/rfc9525): verifying server/service identity via certificates, SANs, and wildcards.
+- [RFC 7301 — TLS Application-Layer Protocol Negotiation Extension](https://www.rfc-editor.org/rfc/rfc7301): ALPN and selecting application protocols over TLS.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): authority/target URI, HTTP status codes, and 421 Misdirected Request.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): HTTP/2, streams, connection reuse, and `:authority`.
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP/3 over QUIC and request semantics.
+- [RFC 9001 — Using TLS to Secure QUIC](https://www.rfc-editor.org/rfc/rfc9001): integrating TLS with QUIC.
+- [RFC 9460 — Service Binding and Parameter Specification via the DNS (SVCB and HTTPS Resource Records)](https://www.rfc-editor.org/rfc/rfc9460): SVCB/HTTPS records and endpoint parameters.
+- [RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280): X.509 certificate structure and validation.
+- [RFC 8555 — Automatic Certificate Management Environment (ACME)](https://www.rfc-editor.org/rfc/rfc8555): automated certificate issuance and renewal workflows.
+- [NIST SP 800-52 Rev. 2 — Guidelines for the Selection, Configuration, and Use of TLS Implementations](https://csrc.nist.gov/pubs/sp/800/52/r2/final): TLS configuration guidance for enterprise environments.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): authorizing by resource, identity, and trust boundaries rather than trusting IPs or network location alone.
+- **Product documentation for your deployed Nginx, HAProxy, Kubernetes Ingress/Gateway, and cloud load balancers:** cross-check against exact installed product versions before applying configuration examples.
 
-**Ghi nhớ:** **SNI cho TLS server biết tên được client nhắm đến khi handshake; certificate SAN giúp client xác minh danh tính tên đó; HTTP `Host`/`:authority` giúp chọn origin ứng dụng; authorization quyết định người dùng được làm gì.** Bốn chức năng này **không thay thế nhau**. Một kiến trúc virtual hosting an toàn cần **default-deny rõ ràng, mapping tên/chứng thư/route nhất quán, upstream TLS verification, xử lý ECH và HTTP/2/3 phù hợp, kiểm thử IPv4/IPv6, kiểm soát cross-tenant routing và logging có ngữ cảnh**.
+**Remember:** **SNI tells the TLS server which name the client targets during the handshake; certificate SAN lets the client verify that name's identity; HTTP `Host`/`:authority` selects the application origin; authorization decides what the user may do.** These four functions **do not substitute for one another**. A secure virtual hosting architecture requires **explicit default-deny, consistent name/certificate/route mapping, upstream TLS verification, proper handling of ECH and HTTP/2/3, IPv4/IPv6 testing, cross-tenant routing controls, and context-aware logging**.

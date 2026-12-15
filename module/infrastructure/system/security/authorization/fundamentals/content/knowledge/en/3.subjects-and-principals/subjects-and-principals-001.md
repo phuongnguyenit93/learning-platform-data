@@ -1,29 +1,29 @@
-# User principal — Chủ thể người dùng trong hệ thống phân quyền
+# User Principal — User Subjects in Authorization Systems
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Subject và principal** của học phần nền tảng phân quyền, bài này tập trung vào **user principal**: cách một người dùng được biểu diễn, xác minh, gắn ngữ cảnh và đưa vào quyết định cấp quyền. Sau bài học, bạn có thể:
+In the **Subject and principal** chapter of the authorization fundamentals module, this lesson focuses on the **user principal**: how a user is represented, verified, bound to context, and fed into authorization decisions. After this lesson, you will be able to:
 
-1. Giải thích user principal và phân biệt nó với người dùng ngoài đời thực, tài khoản, phiên đăng nhập, thông tin xác thực, role và service principal.
-2. Xây dựng mô hình user principal có định danh ổn định, trạng thái tài khoản và quyền theo phạm vi tenant.
-3. Mô tả luồng server lấy user principal từ danh tính đã xác thực, sau đó ra quyết định phân quyền với **principal – action – resource – context**.
-4. Sử dụng user principal trong RBAC, ABAC, quyền sở hữu đối tượng và chính sách nhiều tenant mà không tin vào dữ liệu client tự khai.
-5. Kiểm thử các lỗi giả mạo user ID, truy cập sai đối tượng (BOLA/IDOR), sai tenant, quyền hết hiệu lực và ủy quyền thay mặt người khác.
+1. Explain what a user principal is and distinguish it from a real-world person, user account, login session, credential, role, and service principal.
+2. Design a user principal model with a stable identifier, account status, and tenant-scoped permissions.
+3. Describe the flow in which the server derives the user principal from a verified identity, then makes authorization decisions using **principal – action – resource – context**.
+4. Use the user principal in RBAC, ABAC, object-level ownership, and multi-tenant policies without trusting client-declared data.
+5. Test for user ID spoofing, improper object access (BOLA/IDOR), cross-tenant access, stale/revoked permissions, and on-behalf-of delegation bugs.
 
-## 1. User principal là gì?
+## 1. What Is a User Principal?
 
-**User principal** là biểu diễn của **một chủ thể người dùng** mà ứng dụng hoặc hệ thống phân quyền có thể nhận diện và đánh giá quyền truy cập. Trong một request đã xác thực, user principal thường được liên kết đến một tài khoản người dùng nội bộ thông qua bằng chứng danh tính hợp lệ.
+A **user principal** is the representation of **a human subject** that an application or authorization system can recognize and evaluate for access control. In an authenticated request, the user principal is typically linked to an internal user account through valid identity proof.
 
-Ví dụ, khi người dùng Mai đăng nhập vào ứng dụng quản lý tài liệu, server xây dựng ngữ cảnh chủ thể có ID nội bộ `usr_105`. Mai gửi yêu cầu đọc tài liệu `doc_801`. Một mô hình quyết định cấp quyền sẽ cần:
+For example, when user Mai signs in to a document management application, the server constructs a subject context with internal ID `usr_105`. Mai sends a request to read document `doc_801`. An authorization decision model needs:
 
-| Thành phần | Giá trị ví dụ | Ý nghĩa |
+| Component | Example Value | Meaning |
 | --- | --- | --- |
-| **Principal** | User `usr_105` | Chủ thể đang xin quyền |
-| **Action** | `document.read` | Hành động được yêu cầu |
-| **Resource** | `doc_801` | Đối tượng cần truy cập |
-| **Context** | Tenant `team-a`, thời điểm, mức xác thực | Điều kiện áp dụng cho quyết định |
+| **Principal** | User `usr_105` | The subject requesting access |
+| **Action** | `document.read` | The requested operation |
+| **Resource** | `doc_801` | The target object to access |
+| **Context** | Tenant `team-a`, timestamp, authentication level | Conditions applied to the decision |
 
-Một user principal đã được xác thực **không đồng nghĩa** với việc người đó được đọc mọi tài liệu. Việc xác thực trả lời câu hỏi *“Đây là ai?”*; phân quyền trả lời câu hỏi *“Chủ thể này có được thực hiện hành động này trên tài nguyên này, trong ngữ cảnh này không?”*
+An authenticated user principal **does not mean** that person is allowed to read every document. Authentication answers *“Who is this?”*; authorization answers *“Is this subject allowed to perform this action on this resource in this context?”*
 
 ```text
 authenticate(credential) -> verified identity
@@ -31,28 +31,28 @@ resolveUserPrincipal(verified identity) -> user principal
 authorize(user principal, action, resource, context) -> ALLOW / DENY
 ```
 
-Đây là ba bước logic. Một framework có thể gộp chúng vào middleware hoặc nhiều dịch vụ, nhưng trách nhiệm của từng bước vẫn cần rõ ràng.
+These are three logical steps. A framework may combine them into middleware or distribute them across multiple services, but the responsibility of each step must remain clear.
 
-## 2. Phân biệt user principal với các đối tượng liên quan
+## 2. Distinguishing a User Principal from Related Entities
 
-| Khái niệm | Bản chất | Khác biệt chính |
+| Concept | Nature | Key Difference |
 | --- | --- | --- |
-| **Con người** | Cá nhân thực tế sử dụng phần mềm | Một người có thể có nhiều tài khoản ở các hệ thống khác nhau |
-| **User account** | Bản ghi tài khoản được lưu trữ, có trạng thái và thuộc tính | Là thực thể quản lý; user principal là đại diện được sử dụng trong ngữ cảnh xét quyền |
-| **Identity/subject** | Định danh do nhà cung cấp danh tính gán (ví dụ cặp `iss` và `sub` của OIDC) | Dùng để ánh xạ đến tài khoản hoặc principal; chưa phải toàn bộ chính sách quyền |
-| **Credential** | Mật khẩu, passkey, khóa, chứng chỉ hoặc token | Là dữ liệu dùng để chứng minh danh tính hoặc quyền được ủy nhiệm, không phải bản thân user principal |
-| **Session** | Một phiên đăng nhập có thời hạn và trạng thái riêng | Có thể bị thu hồi; nhiều session có thể cùng trỏ đến một user principal |
-| **User principal** | Đại diện chủ thể người dùng dùng cho quyết định quyền | Có ID và tập thuộc tính/quan hệ đã được xác minh ở thời điểm xử lý |
-| **Role/group** | Quan hệ gán quyền, tập quyền hoặc nhóm thành viên | Là dữ liệu chính sách gắn với user principal trong một phạm vi |
-| **Service principal** | Danh tính của ứng dụng, dịch vụ hoặc workload | Đại diện máy/dịch vụ, không được coi tự động như một người dùng |
+| **Human being** | The actual person using the software | One person can hold multiple accounts across different systems |
+| **User account** | Stored account record with status and attributes | A managed entity; the user principal is the representation used in the authorization evaluation context |
+| **Identity/subject** | Identifier assigned by an identity provider (e.g., an OIDC `iss` and `sub` pair) | Used to map to an account or principal; not the entire permission policy |
+| **Credential** | Password, passkey, key, certificate, or token | Data used to prove identity or delegated authority, not the user principal itself |
+| **Session** | A login session with its own lifetime and state | Can be revoked; multiple sessions can point to the same user principal |
+| **User principal** | Representation of a user subject used for authorization decisions | Has an ID and a set of attributes/relationships verified at processing time |
+| **Role/group** | Permission assignment relationship, permission set, or membership group | Policy data attached to a user principal within a scope |
+| **Service principal** | Identity of an application, service, or workload | Represents a machine/service; must not be automatically treated as a human user |
 
-Ví dụ: Một người là quản trị viên của tenant A nhưng chỉ là người xem của tenant B. **User principal vẫn đại diện cho cùng tài khoản người dùng**, trong khi quyền hiệu lực cần được xác định theo tenant mà request đang xử lý. Nếu coi chuỗi `admin` là role toàn cục, ứng dụng có thể vô tình cho phép quản trị ở cả hai tenant.
+Example: One person is an administrator of tenant A but only a viewer of tenant B. **The user principal still represents the same user account**, while effective permissions must be determined according to the tenant the request is operating on. Treating the string `admin` as a global role can cause the application to accidentally allow administrative access in both tenants.
 
-Trong một số hệ thống, **subject** và **principal** được dùng gần nghĩa. Khi trao đổi thiết kế, nên ghi rõ *authentication subject* (định danh được xác thực) và *authorization principal* (chủ thể được dùng để quyết định quyền) để tránh nhầm lẫn khi các hệ thống phải ánh xạ danh tính.
+In some systems, **subject** and **principal** are used nearly interchangeably. In design discussions, explicitly specify *authentication subject* (the authenticated identifier) and *authorization principal* (the subject used to evaluate access) to avoid confusion when systems must map identities.
 
-## 3. Một user principal nên chứa những gì?
+## 3. What Should a User Principal Contain?
 
-Không có một cấu trúc bắt buộc cho mọi hệ thống. Tuy nhiên, nên phân biệt các trường phục vụ nhận diện chủ thể, phạm vi quyền và thông tin phiên.
+There is no single mandatory structure for all systems. However, fields for subject identification, permission scope, and session information should be clearly distinguished.
 
 ```json
 {
@@ -72,51 +72,51 @@ Không có một cấu trúc bắt buộc cho mọi hệ thống. Tuy nhiên, n�
 }
 ```
 
-Đây là **một đối tượng nội bộ mang tính minh họa**. Không được chấp nhận JSON tương tự do trình duyệt gửi rồi mặc nhiên tin các giá trị `principalId`, `rolesInActiveTenant` hoặc `accountStatus`.
+This is **an illustrative internal object**. Do not accept similar JSON sent by a browser and implicitly trust values such as `principalId`, `rolesInActiveTenant`, or `accountStatus`.
 
-### 3.1. Định danh ổn định, không dựa vào tên hiển thị
+### 3.1. Stable Identifiers, Not Display Names
 
-- `principalId`: ID nội bộ ổn định, ví dụ `usr_105`. Phù hợp để tham chiếu trong bảng quyền sở hữu, thành viên tenant và audit.
-- `identity.issuer` + `identity.subject`: cặp định danh do nhà cung cấp danh tính phát hành và đã được xác minh. Với OIDC, `sub` có phạm vi ý nghĩa theo issuer; chỉ so sánh `sub` đơn lẻ giữa các issuer khác nhau là không an toàn.
-- `email`, `displayName`, `username`: hữu ích cho hiển thị và liên hệ, nhưng có thể thay đổi, trùng hoặc được tái sử dụng; không nên làm khóa phân quyền lâu dài.
+- `principalId`: a stable internal ID, such as `usr_105`. Suitable for referencing in ownership tables, tenant memberships, and audit logs.
+- `identity.issuer` + `identity.subject`: an identifier pair issued by an identity provider and verified. In OIDC, `sub` is scoped to the issuer; comparing bare `sub` values across different issuers is unsafe.
+- `email`, `displayName`, `username`: useful for display and contact, but they can change, collide, or be reused; they should not serve as long-term authorization keys.
 
-Nếu liên kết nhiều nhà cung cấp danh tính với một tài khoản nội bộ, việc liên kết cần quy trình có kiểm chứng. Không tự động hợp nhất hai tài khoản chỉ vì email mà chúng khai báo trùng nhau.
+If multiple identity providers are linked to a single internal account, linking requires a verified workflow. Never automatically merge two accounts solely because they declare the same email address.
 
-### 3.2. Trạng thái và hiệu lực của tài khoản
+### 3.2. Account Status and Validity
 
-User principal cần phản ánh hoặc được kiểm tra với trạng thái người dùng hiện hành: đang hoạt động, bị khóa, bị vô hiệu hóa hay bị xóa. Nếu tài khoản bị khóa sau khi token đã cấp, chính sách cho những API quan trọng phải tính đến **độ mới** của dữ liệu và cơ chế thu hồi quyền.
+The user principal must reflect or be checked against the current user state: active, locked, disabled, or deleted. If an account is locked after a token was issued, policies for sensitive APIs must account for data **freshness** and permission revocation mechanisms.
 
-### 3.3. Vai trò, nhóm và thuộc tính
+### 3.3. Roles, Groups, and Attributes
 
-Ví dụ các thuộc tính hỗ trợ quyết định: `department`, `employmentStatus`, nhóm dự án, vai trò theo tenant, mức xác thực và phạm vi được ủy quyền. Những trường này cần nguồn có thẩm quyền. Dữ liệu trong access token có thể đã cũ; không nên giả định role nhúng trong token luôn phản ánh ngay việc thay đổi quyền ở cơ sở dữ liệu.
+Examples of decision-supporting attributes include `department`, `employmentStatus`, project groups, tenant-scoped roles, authentication level, and delegated scopes. These fields require an authoritative source. Data inside an access token may be stale; never assume roles embedded in a token always reflect immediate permission changes in the database.
 
-**Nguyên tắc tối thiểu hóa dữ liệu:** chỉ đưa vào ngữ cảnh principal các trường cần cho xử lý hiện tại và các chính sách tương ứng. Không sao chép thông tin cá nhân nhạy cảm vào mọi request hoặc log nếu không có mục đích rõ ràng.
+**Data minimization principle:** include in the principal context only the fields needed for the current operation and its applicable policies. Do not copy sensitive personal data into every request or log without a clear purpose.
 
-## 4. Hình thành user principal ở ranh giới tin cậy
+## 4. Constructing the User Principal at the Trust Boundary
 
-Với API dùng session cookie hoặc access token, server thường thực hiện các bước:
+For APIs using session cookies or access tokens, the server typically performs these steps:
 
 ```mermaid
 flowchart TD
-    A[Request từ client] --> B[Kiểm tra session hoặc access token]
-    B -->|Sai hoặc thiếu| U[401 Unauthorized]
-    B -->|Hợp lệ| C[Lấy danh tính được xác minh]
-    C --> D[Ánh xạ danh tính sang tài khoản nội bộ]
-    D --> E[Kiểm tra trạng thái tài khoản]
-    E -->|Không hợp lệ| X[Từ chối truy cập]
-    E -->|Hợp lệ| F[Xác minh membership và tenant hiện hành]
-    F -->|Không được phép| Y[403 Forbidden]
-    F -->|Hợp lệ| G[Tạo user principal đáng tin cho request]
-    G --> H[Tải resource và đánh giá action/context]
+    A[Request from client] --> B[Validate session or access token]
+    B -->|Invalid or missing| U[401 Unauthorized]
+    B -->|Valid| C[Extract verified identity]
+    C --> D[Map identity to internal account]
+    D --> E[Check account status]
+    E -->|Invalid| X[Deny access]
+    E -->|Valid| F[Verify membership and active tenant]
+    F -->|Not permitted| Y[403 Forbidden]
+    F -->|Valid| G[Create trusted user principal for request]
+    G --> H[Load resource and evaluate action/context]
     H -->|DENY| Y
-    H -->|ALLOW| I[Thực hiện thao tác]
+    H -->|ALLOW| I[Execute operation]
 ```
 
-**Khi dùng JWT:** bước kiểm tra phải xác minh chữ ký và thuật toán được chấp nhận, issuer (`iss`), audience (`aud`), thời điểm hết hạn (`exp`) cùng những điều kiện khác phù hợp giao thức. Chỉ giải mã payload JWT bằng Base64 không phải là xác minh token. Cũng cần phân biệt **ID token** dùng để mô tả đăng nhập của client với **access token** được cấp để gọi API; API phải xác thực đúng loại token mà nó được thiết kế để chấp nhận.
+**When using JWTs:** the validation step must verify the signature and allowed algorithms, issuer (`iss`), audience (`aud`), expiration time (`exp`), and other protocol-appropriate conditions. Simply Base64-decoding a JWT payload is not token verification. Also distinguish an **ID token** (used to describe client login) from an **access token** (issued to call an API); the API must validate the exact token type it is designed to accept.
 
-**Khi dùng cookie phiên:** kiểm tra phiên còn hiệu lực, được phát hành hợp lệ và gắn với tài khoản đúng; dùng cấu hình bảo vệ cookie và chống CSRF cho request có thay đổi trạng thái khi mô hình xác thực có rủi ro CSRF.
+**When using session cookies:** verify that the session is still valid, legitimately issued, and bound to the right account; apply cookie protection settings and CSRF defenses for state-changing requests when the authentication model carries CSRF risk.
 
-Các giá trị sau từ request **không phải bằng chứng** về user principal hoặc đặc quyền:
+The following values from a request are **not proof** of a user principal or privileges:
 
 ```http
 POST /api/tenants/team-a/documents/doc_801/share HTTP/1.1
@@ -128,49 +128,49 @@ Content-Type: application/json
 {"actorId":"usr_admin","role":"owner","targetUserId":"usr_207"}
 ```
 
-Đường dẫn, header và body có thể chứa dữ liệu nghiệp vụ, nhưng `X-User-Id`, `actorId` và `role` do client tự đặt không được quyết định ai đang thực hiện request. Server phải lấy user principal từ bằng chứng đã được kiểm chứng và các quan hệ quyền phía server. `targetUserId` có thể chỉ người nhận chia sẻ, nhưng vẫn cần kiểm tra người gọi có quyền chia sẻ tài liệu cho người đó.
+Paths, headers, and bodies may carry business parameters, but client-supplied `X-User-Id`, `actorId`, and `role` must not determine who is making the request. The server must derive the user principal from verified proof and server-side permission relationships. `targetUserId` may designate the share recipient, but the server must still check whether the caller has permission to share the document with that user.
 
-## 5. User principal trong hệ thống nhiều tenant
+## 5. User Principals in Multi-Tenant Systems
 
-Một ứng dụng SaaS có thể cho phép một người dùng tham gia nhiều tổ chức. Nên mô hình hóa **membership** giữa principal và tenant, thay vì gán một role vĩnh viễn cho toàn bộ người dùng.
+A SaaS application may allow one user to belong to multiple organizations. You should model **membership** between a principal and a tenant rather than assigning a single permanent role across the entire user.
 
-| principalId | tenantId | role | Trạng thái membership |
+| principalId | tenantId | role | Membership Status |
 | --- | --- | --- | --- |
 | `usr_105` | `team-a` | `document_editor` | active |
 | `usr_105` | `team-b` | `document_reader` | active |
 | `usr_207` | `team-b` | `tenant_admin` | active |
 
-Nếu `usr_105` đổi từ `team-a` sang `team-b`, hệ thống phải kiểm tra có membership đang hoạt động ở `team-b` rồi mới tính quyền của principal trong tenant đó. Không dùng role `document_editor` của `team-a` khi xử lý tài nguyên `team-b`.
+If `usr_105` switches from `team-a` to `team-b`, the system must verify an active membership in `team-b` before computing the principal's permissions in that tenant. Never apply `team-a`'s `document_editor` role when processing `team-b` resources.
 
-**Tenant được chọn** (ví dụ `/tenants/team-b/...` hay `X-Tenant-Id`) chỉ là thông tin đầu vào. **Tenant được phép sử dụng** phải được server xác nhận bằng membership và chính sách. **Tenant thực tế của tài nguyên** phải lấy từ nguồn dữ liệu có thẩm quyền, không đoán theo ID mà client gửi.
+The **selected tenant** (e.g., `/tenants/team-b/...` or `X-Tenant-Id`) is only an input parameter. The **permitted tenant** must be confirmed by the server via membership and policy. The **actual tenant of the resource** must come from an authoritative data source, not inferred from a client-supplied ID.
 
-Một request được phép thực hiện hành động trên đối tượng cụ thể thường cần đồng thời thỏa:
+Allowing a request to perform an action on a specific object typically requires satisfying all of the following simultaneously:
 
-1. User principal hợp lệ và tài khoản được phép hoạt động.
-2. Principal có quyền hoạt động trong tenant tương ứng.
-3. Resource thực sự thuộc tenant được xét.
-4. Principal được thực hiện **action** trên resource theo RBAC, ABAC hoặc quan hệ cấp đối tượng.
-5. Những điều kiện context bổ sung (nếu có) cũng được đáp ứng.
+1. A valid user principal with an active, permitted account.
+2. The principal is authorized to operate within the corresponding tenant.
+3. The resource actually belongs to the tenant under evaluation.
+4. The principal is permitted to perform the **action** on the resource according to RBAC, ABAC, or object-level relationships.
+5. Any additional context conditions (if applicable) are also satisfied.
 
-## 6. Áp dụng RBAC, ABAC và quyền cấp đối tượng
+## 6. Applying RBAC, ABAC, and Object-Level Authorization
 
-**RBAC** (*Role-Based Access Control*) sử dụng role được gán cho user principal theo phạm vi cụ thể. Ví dụ role `document_reader` trong `team-b` cấp quyền `document.read` đối với những tài nguyên mà chính sách xác định là thuộc tenant đó.
+**RBAC** (*Role-Based Access Control*) uses roles assigned to a user principal within a specific scope. For example, the `document_reader` role in `team-b` grants `document.read` on resources that policy identifies as belonging to that tenant.
 
-**ABAC** (*Attribute-Based Access Control*) dựa trên thuộc tính đáng tin cậy của user principal, tài nguyên, hành động và ngữ cảnh. Ví dụ chỉ cho phép nhân viên thuộc `finance`, đang hoạt động và đã thực hiện MFA xem dữ liệu tài chính nhạy cảm.
+**ABAC** (*Attribute-Based Access Control*) relies on trusted attributes of the user principal, resource, action, and context. For example, only employees in `finance` who are active and have completed MFA may view sensitive financial data.
 
-**Quyền cấp đối tượng** kiểm tra quan hệ với một tài nguyên riêng lẻ: là người tạo, chủ sở hữu, thành viên dự án hoặc người được chia sẻ. Việc đã đăng nhập hoặc sở hữu một tài liệu không suy ra quyền trên tất cả tài liệu khác.
+**Object-level authorization** checks the relationship to an individual resource: creator, owner, project member, or explicit share recipient. Being logged in or owning one document does not imply access to all other documents.
 
-Ba cơ chế có thể kết hợp. Ví dụ quy tắc đọc tài liệu: chỉ trong cùng tenant, sau đó cho phép nếu user có role `document_reader` hoặc có quan hệ `owner`/`reader` với tài liệu. Một rule khác có thể yêu cầu MFA cho thao tác `document.delete` ngay cả khi user có role phù hợp.
+All three mechanisms can be combined. For instance, a document read rule may require the same tenant, then allow access if the user has the `document_reader` role or an `owner`/`reader` relationship with the document. Another rule may require MFA for `document.delete` even if the user holds the appropriate role.
 
-### Ví dụ TypeScript: xây dựng principal và kiểm tra quyền ở server
+### TypeScript Example: Resolving the Principal and Checking Permissions on the Server
 
-Ví dụ sau sử dụng hai bước tách biệt: (1) ánh xạ **verified identity** thành user principal trong một tenant hợp lệ; (2) đánh giá quyền trên tài liệu được server tải. Các hàm repository chỉ là giao diện minh họa, không bao gồm logic xác thực chữ ký token.
+The following example uses two separate steps: (1) mapping a **verified identity** to a user principal in a valid tenant; (2) evaluating permissions on a server-loaded document. Repository functions are illustrative interfaces and omit token signature verification logic.
 
 ```ts
 type VerifiedIdentity = {
   issuer: string;
   subject: string;
-}; // Chỉ được tạo sau bước xác thực token/phiên đáng tin cậy.
+}; // Created only after a trusted token/session authentication step.
 
 type UserAccount = { id: string; status: "active" | "disabled" };
 type Membership = {
@@ -216,7 +216,7 @@ async function resolveUserPrincipal(
 }
 
 function canReadDocument(principal: UserPrincipal, doc: Document): boolean {
-  // Từ chối mặc định. Không cho rule owner vượt qua ranh giới tenant.
+  // Deny by default. Do not let owner rules cross tenant boundaries.
   if (principal.tenantId !== doc.tenantId) return false;
 
   const roleAllowsRead = [
@@ -231,15 +231,15 @@ function canReadDocument(principal: UserPrincipal, doc: Document): boolean {
 }
 ```
 
-Để sử dụng ví dụ này an toàn trong API thực tế, route handler phải kiểm tra session/token trước khi tạo `VerifiedIdentity`, chỉ lấy tenant do client chọn làm **đề nghị phạm vi**, tải `Document` từ cơ sở dữ liệu và gọi `canReadDocument` trước khi trả dữ liệu. Với endpoint liệt kê tài liệu, truy vấn dữ liệu cần giới hạn theo tenant và quyền liên quan. Với thao tác ghi, nên đặt kiểm tra quyền gần điểm cập nhật dữ liệu, quản lý đồng thời để tránh thay đổi quyền/tài nguyên giữa lúc kiểm tra và lúc ghi (*time-of-check to time-of-use*).
+To use this example safely in a real API, the route handler must validate the session/token before creating `VerifiedIdentity`, treat the client-selected tenant only as a **scope proposal**, load `Document` from the database, and call `canReadDocument` before returning data. For list endpoints, database queries must filter by tenant and relevant permissions. For write operations, place authorization checks close to the data mutation point and manage concurrency to prevent permission/resource changes between check and write (*time-of-check to time-of-use*).
 
-**Phạm vi của chính sách minh họa:** role `document_reader` được phép đọc mọi tài liệu trong tenant. Nếu yêu cầu nghiệp vụ chỉ cho đọc tài liệu được chia sẻ, phải sửa rule để role này không tự động mở toàn tenant. Không nên sao chép ví dụ vào sản phẩm mà chưa định nghĩa ma trận quyền rõ ràng.
+**Scope of the illustrative policy:** the `document_reader` role is permitted to read every document in the tenant. If business requirements allow reading only shared documents, adjust the rule so this role does not automatically grant tenant-wide read access. Do not copy examples into production without defining an explicit permission matrix.
 
-## 7. User principal và quyền thay mặt người khác
+## 7. User Principals and Acting on Behalf of Others
 
-Trong request thông thường, **actor** (bên thực sự gọi) và **effective principal** (chủ thể có quyền được sử dụng để đánh giá) thường cùng là một user. Nhưng chúng có thể khác nhau khi dịch vụ trung gian hành động thay mặt người dùng hoặc khi quản trị viên được phép hỗ trợ bằng tính năng giả lập người dùng.
+In a normal request, the **actor** (the party actually making the call) and the **effective principal** (the subject whose permissions are evaluated) are usually the same user. However, they can differ when an intermediary service acts on a user's behalf or when an administrator is authorized to provide support via user impersonation.
 
-Ví dụ một dịch vụ xuất báo cáo gọi API thay mặt `usr_105`:
+For example, a report-export service calling an API on behalf of `usr_105`:
 
 ```json
 {
@@ -250,64 +250,64 @@ Ví dụ một dịch vụ xuất báo cáo gọi API thay mặt `usr_105`:
 }
 ```
 
-Đây là ngữ cảnh **sau khi server đã kiểm chứng ủy quyền**, không phải một body mà bất kỳ client nào cũng được tự gửi để nhận quyền. Phải kiểm tra dịch vụ được phép sử dụng ủy quyền, user còn được phép đọc báo cáo, tenant hợp lệ và scope được cấp chỉ cho hành động `report.read`. Dịch vụ không được tự động có quyền `report.delete` chỉ vì người dùng có quyền đó. Giữ lại actor và effective user principal để audit truy vết được hành động thực tế.
+This is the context **after the server has verified delegation**, not a request body that any client may send to gain privileges. The server must verify that the service is allowed to use delegation, the user still has permission to read reports, the tenant is valid, and the granted scope permits only `report.read`. The service must not automatically receive `report.delete` simply because the user has that permission. Retain both the actor and effective user principal so audit logs can trace the actual action.
 
-Nếu tính năng *impersonation* cho phép nhân viên hỗ trợ xem hệ thống theo quyền người dùng, cần giới hạn người được thực hiện, lý do, thời hạn, đối tượng, hành động và nhật ký. Không ghi đè hoàn toàn dấu vết actor thật bằng ID của người được giả lập.
+If an *impersonation* feature allows support staff to view the system with a user's permissions, restrict who may perform it, the reason, duration, target subjects, allowed actions, and logging. Never completely overwrite the real actor's trace with the impersonated user's ID.
 
-## 8. Các lỗi truy cập phổ biến liên quan đến user principal
+## 8. Common Access Control Bugs Related to User Principals
 
-| Lỗi | Ví dụ | Cách phòng tránh |
+| Bug | Example | Prevention |
 | --- | --- | --- |
-| Giả mạo ID người dùng | Thay `X-User-Id: usr_105` thành `usr_1` | Không tin user ID do client tự khai; lấy principal từ bằng chứng server đã xác thực |
-| Tin role tự gửi | Body có `"role":"admin"` | Gắn role từ nguồn chính sách có thẩm quyền trong phạm vi tenant |
-| Dùng ID token như access token | API nhận ID token cấp cho client khác | Xác minh loại token được hỗ trợ, audience, issuer và các điều kiện phù hợp |
-| Sai tenant | Admin ở `team-a` truy cập tài liệu `team-b` | Kiểm tra membership và tenant thực của tài nguyên |
-| BOLA/IDOR | Đổi `/documents/doc_801` sang `/documents/doc_802` để đọc của người khác | Kiểm tra quyền trên từng đối tượng, không dựa vào việc đã đăng nhập |
-| Quyền cũ còn hiệu lực | Role bị thu hồi nhưng session/token vẫn mang claim cũ | Áp dụng chính sách làm mới/thu hồi phù hợp với độ nhạy nghiệp vụ |
-| Bỏ qua trạng thái tài khoản | Tài khoản disabled vẫn gọi API được | Kiểm tra account và session/token theo chính sách hiện hành |
-| Nhầm actor và user được đại diện | Dịch vụ ghi audit như thể người dùng trực tiếp gọi | Ghi đầy đủ actor, effective principal, scope ủy quyền và nguồn quyết định |
+| User ID spoofing | Changing `X-User-Id: usr_105` to `usr_1` | Never trust client-declared user IDs; derive the principal from server-verified proof |
+| Trusting client-sent roles | Body contains `"role":"admin"` | Attach roles from an authoritative policy source within tenant scope |
+| Using an ID token as an access token | API accepts an ID token issued to another client | Verify the supported token type, audience, issuer, and applicable constraints |
+| Cross-tenant access | Admin in `team-a` accesses a `team-b` document | Verify membership and the resource's actual tenant |
+| BOLA/IDOR | Changing `/documents/doc_801` to `/documents/doc_802` to read another user's file | Enforce object-level authorization rather than relying on login state alone |
+| Stale permissions remaining active | Role is revoked, but the session/token still carries old claims | Apply refresh/revocation policies commensurate with business sensitivity |
+| Ignoring account status | Disabled account can still call APIs | Check account and session/token against current policy |
+| Confusing actor and represented user | Service logs audit entries as if the user called directly | Record actor, effective principal, delegated scopes, and decision source |
 
-**Fail closed** nghĩa là từ chối khi thiếu bằng chứng hoặc thuộc tính cần thiết để cho phép. **Deny by default** nghĩa là nếu không có rule `ALLOW` rõ ràng thì yêu cầu bị từ chối. Đối với API, trả `401 Unauthorized` khi request chưa được xác thực hợp lệ; sau khi đã xác thực, trường hợp không đủ quyền thường trả `403 Forbidden`. Có thể trả `404 Not Found` để che giấu sự tồn tại của tài nguyên theo chính sách nhất quán và không tiết lộ nội dung nhạy cảm.
+**Fail closed** means denying access when proof or attributes required to allow it are missing. **Deny by default** means denying a request unless an explicit `ALLOW` rule matches. For APIs, return `401 Unauthorized` when the request is not validly authenticated; once authenticated, insufficient permission typically returns `403 Forbidden`. Returning `404 Not Found` may be used to conceal resource existence under a consistent policy without leaking sensitive details.
 
-## 9. Audit và kiểm thử
+## 9. Auditing and Testing
 
-Một bản ghi audit cho kiểm tra quyền nên lưu tối thiểu những dữ liệu cần truy vết: thời điểm, request/correlation ID, principal ID, actor thực tế nếu khác, tenant, action, resource type/ID, quyết định `ALLOW`/`DENY` và mã chính sách hoặc phiên bản chính sách khi phù hợp. Tránh ghi nguyên token, cookie, mật khẩu hoặc dữ liệu cá nhân không cần thiết.
+An audit record for an authorization check should store at minimum the data needed for traceability: timestamp, request/correlation ID, principal ID, actual actor if different, tenant, action, resource type/ID, `ALLOW`/`DENY` decision, and policy ID or policy version where appropriate. Avoid logging raw tokens, cookies, passwords, or unnecessary personal data.
 
-Để kiểm thử, hãy chuẩn bị ít nhất **hai user, hai tenant, hai tài liệu**, với membership và quan hệ sở hữu khác nhau. Những tình huống sau cần kiểm tra ở **backend**:
+For testing, prepare at least **two users, two tenants, and two documents** with different memberships and ownership relationships. Test the following scenarios on the **backend**:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Request không có session/token hợp lệ | Không hình thành authenticated user principal; từ chối |
-| User có role đúng trong tenant và tài liệu thuộc tenant đó | `ALLOW` nếu thỏa mọi điều kiện liên quan |
-| Cùng user gọi tài liệu ở tenant khác | `DENY` |
-| User đổi resource ID sang tài liệu của người khác mà không có quyền | `DENY` |
-| User tự thay `actorId`, `userId`, `role` hoặc `X-Tenant-Id` | Không được tự tăng quyền |
-| User bị khóa hoặc bị thu hồi membership | Yêu cầu bị từ chối theo chính sách hiệu lực/thu hồi đã định |
-| User được cấp `document.read`, gọi `document.delete` | `DENY` trừ khi có quyền xóa độc lập |
-| Dịch vụ chỉ được ủy quyền đọc lại gửi yêu cầu xóa | `DENY`; audit vẫn nhận diện actor dịch vụ và user được đại diện |
+| Request without a valid session/token | No authenticated user principal is constructed; access denied |
+| User has the right role in the tenant and the document belongs to that tenant | `ALLOW` if all relevant conditions are satisfied |
+| Same user requests a document in another tenant | `DENY` |
+| User changes the resource ID to someone else's document without permission | `DENY` |
+| User alters `actorId`, `userId`, `role`, or `X-Tenant-Id` | No privilege escalation occurs |
+| User is locked or membership is revoked | Request is denied according to the defined validity/revocation policy |
+| User granted `document.read` calls `document.delete` | `DENY` unless independent delete permission exists |
+| Service delegated only read access sends a delete request | `DENY`; audit still identifies both the service actor and the represented user |
 
-Kiểm thử thêm các đường truy cập ít thấy: lấy danh sách, tải file đính kèm, xem bản xem trước, xuất báo cáo, truy vấn GraphQL, tác vụ bất đồng bộ và endpoint nội bộ. Quyền trên trang giao diện chỉ là trải nghiệm hiển thị; bảo vệ thực chất phải ở server hoặc tầng thực thi đáng tin cậy.
+Also test less obvious access paths: list endpoints, attachment downloads, previews, report exports, GraphQL queries, asynchronous jobs, and internal endpoints. UI-level permission checks are only for display experience; real enforcement must reside on the server or a trusted enforcement layer.
 
-## 10. Bài tập tình huống: một người dùng, hai vai trò
+## 10. Scenario Exercise: One User, Two Roles
 
-**Bối cảnh:** Huy có user principal nội bộ `usr_300`. Huy là `document_editor` tại tenant `alpha` và `document_reader` tại tenant `beta`. Tài liệu `doc_alpha_7` thuộc `alpha`, tài liệu `doc_beta_9` thuộc `beta`. Chính sách cho phép editor đọc/sửa tài liệu của tenant mình, reader chỉ đọc. API được bảo vệ bằng access token đã xác thực.
+**Context:** Huy has internal user principal `usr_300`. Huy is a `document_editor` in tenant `alpha` and a `document_reader` in tenant `beta`. Document `doc_alpha_7` belongs to `alpha`, and document `doc_beta_9` belongs to `beta`. Policy allows editors to read/edit documents in their tenant and readers only to read. The API is protected by verified access tokens.
 
-**Yêu cầu:**
+**Questions:**
 
-1. Huy gửi `PATCH /tenants/alpha/documents/doc_alpha_7`. Kết quả kỳ vọng là gì?
-2. Huy gửi `PATCH /tenants/beta/documents/doc_beta_9`. Role `document_editor` ở `alpha` có giúp yêu cầu được phép không?
-3. Huy gửi `GET /tenants/alpha/documents/doc_beta_9`. Dù Huy là thành viên cả hai tenant, server nên quyết định ra sao?
-4. Huy gửi `X-User-Id: usr_1` và `role: tenant_admin` trong request. Server nên lấy ID và role hiệu lực từ đâu?
-5. Quản trị viên thu hồi membership của Huy ở `beta` sau khi access token được phát hành. Hệ thống cần cân nhắc điều gì?
+1. Huy sends `PATCH /tenants/alpha/documents/doc_alpha_7`. What is the expected result?
+2. Huy sends `PATCH /tenants/beta/documents/doc_beta_9`. Does the `document_editor` role in `alpha` permit the request?
+3. Huy sends `GET /tenants/alpha/documents/doc_beta_9`. Even though Huy is a member of both tenants, how should the server decide?
+4. Huy sends `X-User-Id: usr_1` and `role: tenant_admin` in the request. Where should the server obtain the effective ID and role?
+5. An administrator revokes Huy's membership in `beta` after the access token was issued. What must the system consider?
 
-**Gợi ý giải:**
+**Suggested Answers:**
 
-1. `ALLOW` nếu tài khoản, membership, tài nguyên và các điều kiện phụ vẫn hợp lệ; `document_editor` ở `alpha` có quyền cập nhật tài liệu `alpha` theo chính sách đề bài.
-2. `DENY`: quyền editor ở `alpha` không có hiệu lực trong `beta`, nơi Huy chỉ là reader.
-3. `DENY`: tenant trên request không khớp tenant thực của `doc_beta_9`. Không được tự lách qua ranh giới tenant bằng ID tài liệu.
-4. Từ định danh đã xác thực và nguồn quyền phía server; bỏ qua các giá trị client tự khai như bằng chứng về user principal và đặc quyền.
-5. Chính sách cần quy định thời điểm thu hồi có hiệu lực và cơ chế kiểm tra lại membership hoặc vô hiệu hóa phiên/token/cached permissions cho phù hợp. Không giả định token còn hạn thì quyền phải tiếp tục tồn tại.
+1. `ALLOW` if the account, membership, resource, and secondary conditions remain valid; `document_editor` in `alpha` has permission to update `alpha` documents under the scenario policy.
+2. `DENY`: editor permissions in `alpha` do not apply in `beta`, where Huy is only a reader.
+3. `DENY`: the tenant in the request does not match the actual tenant of `doc_beta_9`. Tenant boundaries must not be bypassed via document IDs.
+4. From the verified identity and server-side authorization sources; ignore client-declared values as proof of user principal or privileges.
+5. The policy must define when revocation takes effect and provide mechanisms to re-check membership or invalidate sessions/tokens/cached permissions accordingly. Do not assume that an unexpired token guarantees permissions remain valid.
 
-## Tổng kết
+## Summary
 
-**User principal là chủ thể người dùng được hệ thống nhận diện để xét quyền**, có định danh ổn định và những quan hệ, thuộc tính đáng tin cậy ở thời điểm thực hiện request. Việc người dùng đăng nhập thành công chỉ mở đầu quá trình kiểm tra: server vẫn phải xét **action**, **resource**, **tenant** và **context**. Mô hình an toàn giữ tách biệt danh tính với quyền, phân phạm vi role theo tenant, kiểm tra quyền cấp đối tượng, kiểm soát việc ủy quyền thay mặt và lưu audit đủ để truy vết hành động.
+**A user principal is the human subject recognized by the system for authorization evaluation**, carrying a stable identifier and trusted relationships and attributes at request execution time. A successful user login is only the start of the check: the server must still evaluate **action**, **resource**, **tenant**, and **context**. A secure model keeps identity separate from permissions, scopes roles by tenant, enforces object-level authorization, controls on-behalf-of delegation, and records sufficient audit data to trace actions.

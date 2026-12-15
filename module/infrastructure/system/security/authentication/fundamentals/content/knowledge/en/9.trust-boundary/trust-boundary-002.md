@@ -1,136 +1,136 @@
-# Client và server
+# Client and Server
 
-## 1. Ranh giới tin cậy client–server là gì?
+## 1. What Is the Client–Server Trust Boundary?
 
-Trong một hệ thống xác thực, **trust boundary** (ranh giới tin cậy) là nơi dữ liệu hoặc yêu cầu chuyển từ một miền mà hệ thống không thể kiểm soát hoàn toàn sang miền có quy tắc xác minh và thẩm quyền riêng. Ranh giới phổ biến nhất là **client ↔ server**: trình duyệt, ứng dụng di động hoặc CLI gửi credential, assertion, cookie và yêu cầu nghiệp vụ tới một máy chủ xác thực hoặc API.
+In an authentication system, a **trust boundary** is where data or requests cross from a domain that the system cannot fully control into a domain with its own verification rules and authority. The most common boundary is **client ↔ server**: a browser, mobile app, or CLI sends credentials, assertions, cookies, and business requests to an authentication server or API.
 
-**Nguyên tắc nền tảng:** server không được coi dữ liệu do client tự khai là sự thật chỉ vì nó đến từ ứng dụng do chính nhóm phát triển viết. Người dùng có thể sửa JavaScript, gọi API trực tiếp, chỉnh request, chạy phiên bản app cũ, dùng công cụ tự động hoặc bị phần mềm độc hại điều khiển. Các lớp kiểm tra trên giao diện hữu ích cho trải nghiệm nhưng không có thẩm quyền thay thế xác minh phía server.
+**Foundational principle:** The server must never treat client-asserted data as truth merely because it originated from an application written by the same engineering team. Users can modify JavaScript, call APIs directly, tamper with requests, run outdated app versions, use automated tools, or have their machines controlled by malware. UI-level checks are helpful for user experience, but they have no authority to replace server-side verification.
 
-Ví dụ, frontend có thể ẩn nút “Xóa tài khoản” với tài khoản không có quyền. Một client tùy chỉnh vẫn có thể gửi lệnh xóa trực tiếp. Server phải xác minh **ai đang gọi**, **phiên/token có hợp lệ không**, **đã xác thực đủ mạnh chưa** và **người đó có quyền thực hiện thao tác với tài nguyên cụ thể không**.
+For example, the frontend may hide a “Delete Account” button for unauthorized accounts. A custom client can still send the delete request directly. The server must verify **who is calling**, **whether the session/token is valid**, **whether authentication is sufficiently strong**, and **whether that user has permission to perform the operation on the specific resource**.
 
-Trong phạm vi module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, ranh giới client–server xuyên suốt các phần credential, mật khẩu, MFA, passkey, chứng chỉ, token, session, liên kết danh tính và khôi phục tài khoản. Hiểu đúng ranh giới này giúp phòng phishing, replay, lạm dụng đăng nhập, chiếm phiên và lỗi ủy quyền.
+Within the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, the client–server boundary spans credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity federation, and account recovery. Understanding this boundary properly helps prevent phishing, replay, login abuse, session hijacking, and authorization flaws.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định nguồn dữ liệu **không đáng tin theo mặc định** ở từng bước đăng nhập và gọi API.
-- Phân biệt kiểm tra trải nghiệm trên client với **xác minh và quyết định bảo mật** trên server.
-- Mô hình hóa luồng mật khẩu + MFA, WebAuthn/passkey, cookie session và OAuth/OIDC qua các ranh giới.
-- Thiết kế phương thức bảo vệ chống CSRF, XSS, replay, session fixation, phishing và giả mạo header.
-- Kiểm thử việc vượt qua giao diện, sửa request, thay đổi principal và gọi endpoint trực tiếp.
+- Identify data sources that are **untrusted by default** at every step of login and API calls.
+- Distinguish client-side UX checks from server-side **verification and security decisions**.
+- Model password + MFA, WebAuthn/passkey, cookie session, and OAuth/OIDC flows across boundaries.
+- Design defenses against CSRF, XSS, replay, session fixation, phishing, and header spoofing.
+- Test UI bypasses, request tampering, principal manipulation, and direct endpoint calls.
 
-## 2. Client nằm ngoài miền kiểm soát của server
+## 2. Clients Operate Outside the Server's Control
 
-“Client” có thể là nhiều thành phần khác nhau; mức bảo vệ kỹ thuật không giống nhau, nhưng **không nên mặc định client có thẩm quyền quyết định danh tính hoặc quyền**.
+“Client” encompasses many different components; technical protections vary, but **clients must never be assumed to have authority over identity or permissions**.
 
-| Loại client | Có thể làm gì hợp lệ? | Điều server không được tự tin |
+| Client Type | What Can It Legitimately Do? | What the Server Must Not Blindly Trust |
 | --- | --- | --- |
-| **Trình duyệt web** | Hiển thị UI, nhận thao tác, thực thi WebAuthn và gửi request | DOM, JavaScript, hidden input, localStorage, trạng thái đăng nhập do UI tính |
-| **Ứng dụng di động** | Gọi API, dùng kho khóa của hệ điều hành, kích hoạt sinh trắc cục bộ | Mọi bản app đều nguyên vẹn; device flag/root flag gửi lên là sự thật |
-| **Ứng dụng desktop/CLI** | Mở luồng ủy quyền, dùng token/credential đã được cấp | Bí mật hard-code bên trong binary luôn giữ bí mật |
-| **Máy khách bên thứ ba** | Gọi endpoint theo giao thức công khai | Sẽ tuân thủ ràng buộc UI hoặc logic của ứng dụng chính |
-| **Bot/script** | Tạo request phù hợp cú pháp HTTP | Có tương tác con người thật; đã hoàn thành CAPTCHA hoặc bước MFA chỉ vì gửi một cờ |
-| **Service client** | Gọi API bằng mTLS, client assertion hoặc token được cấp | Header tự khai về service identity hoặc certificate text trong payload là chứng minh sở hữu private key |
+| **Web browser** | Render UI, accept input, execute WebAuthn, and send requests | DOM, JavaScript, hidden inputs, `localStorage`, UI-computed login state |
+| **Mobile app** | Call APIs, use OS keystores, trigger local biometrics | That every app instance is untampered; that submitted device/root flags are truthful |
+| **Desktop/CLI app** | Initiate authorization flows, use issued tokens/credentials | That secrets hardcoded inside the binary remain confidential |
+| **Third-party client** | Call endpoints per public protocol | That it obeys primary application UI constraints or business logic |
+| **Bot/script** | Construct syntactically valid HTTP requests | Real human interaction; that CAPTCHA or MFA steps passed merely because a flag was sent |
+| **Service client** | Call APIs using mTLS, client assertions, or issued tokens | Self-asserted service identity headers or certificate text in payload as proof of private key possession |
 
-Một trình duyệt có *same-origin policy* và một điện thoại có phần cứng bảo mật không có nghĩa rằng toàn bộ nội dung request đáng tin. Các cơ chế này bảo vệ một phần môi trường và giao thức, nhưng server vẫn phải kiểm tra **bằng chứng xác thực** và **chính sách truy cập**.
+A browser having a *same-origin policy* and a phone having secure hardware do not make the entire request payload trustworthy. These mechanisms partially protect the environment and protocol, yet the server must still verify **authentication evidence** and **access policies**.
 
-### 2.1. Phân biệt “client kiểm soát” và “server có thẩm quyền”
+### 2.1. Distinguishing “Client-Controlled” from “Server-Authoritative”
 
-| Dữ liệu/hành vi | Client có thể đề xuất hoặc gửi | Bên có thẩm quyền xác minh/quyết định |
+| Data/Behavior | What the Client Can Propose or Send | Who Has Authority to Verify/Decide |
 | --- | --- | --- |
-| Username/email đăng nhập | Giá trị nhập | Server giải quyết danh tính, không mặc định tài khoản tồn tại |
-| Mật khẩu/OTP | Bằng chứng ứng viên | Verifier kiểm tra bí mật, số lần thử, thời hạn và trạng thái flow |
-| Challenge ID, nonce | Tham chiếu trong request | Server kiểm tra tính mới, binding, thời hạn và điều kiện tiêu thụ |
-| User ID trong URL hoặc JSON | Đối tượng được yêu cầu | Server kiểm tra session/principal và quyền trên đối tượng đó |
-| Trường role, isAdmin, mfaPassed | Có thể gửi tùy ý nếu API chấp nhận | Server phải bỏ qua hoặc so với dữ liệu có thẩm quyền |
-| WebAuthn assertion | Chữ ký và dữ liệu authenticator | Server kiểm tra public key đăng ký, challenge, origin, RP ID và chính sách |
-| Session cookie | Trình duyệt tự động gửi giá trị đã được cấp | Server tra cứu/kiểm tra phiên, TTL, rotation, revoke và ngữ cảnh |
-| Access token | Client trình token với API | API xác minh issuer, audience, signature/introspection, thời hạn, scope và quyền |
-| CAPTCHA/risk score | Một số tín hiệu từ widget/SDK | Server xác minh bằng chứng với bên phát hành và đánh giá chính sách |
-| Redirect URI/callback | Client có thể đề xuất trong một số flow | Authorization Server chỉ chấp nhận giá trị phù hợp đăng ký và giao thức |
+| Login username/email | Input value | Server resolves identity without assuming account existence |
+| Password/OTP | Candidate proof | Verifier checks secret, attempt limits, expiration, and flow state |
+| Challenge ID, nonce | Reference in request | Server checks freshness, binding, expiration, and consumption rules |
+| User ID in URL or JSON | Target object requested | Server checks session/principal and permission on that object |
+| `role`, `isAdmin`, `mfaPassed` fields | Arbitrarily sendable if API accepts them | Server must ignore or compare against authoritative data |
+| WebAuthn assertion | Signature and authenticator data | Server verifies registered public key, challenge, origin, RP ID, and policy |
+| Session cookie | Browser automatically sends issued value | Server looks up/verifies session, TTL, rotation, revocation, and context |
+| Access token | Client presents token to API | API verifies issuer, audience, signature/introspection, expiration, scope, and permissions |
+| CAPTCHA/risk score | Signals from widget/SDK | Server verifies proof with the issuer and evaluates policy |
+| Redirect URI/callback | Client may propose in some flows | Authorization Server accepts only values matching registration and protocol |
 
-**Một kiểm tra bị bỏ qua ở server không thể được bù bằng một nút đã ẩn ở frontend.**
+**A skipped server check can never be compensated by a hidden frontend button.**
 
-## 3. Hình dung luồng và các ranh giới tin cậy
+## 3. Visualizing Flows and Trust Boundaries
 
 ~~~mermaid
 flowchart LR
-    subgraph UNTRUSTED[Client và môi trường do người dùng kiểm soát]
-        U[Người dùng hoặc chương trình]
+    subgraph UNTRUSTED[Client and user-controlled environment]
+        U[User or program]
         B[Browser / Mobile / CLI]
         U --> B
     end
-    subgraph SERVER[Hệ thống có thẩm quyền]
+    subgraph SERVER[Authoritative system]
         G[Gateway / Reverse Proxy]
         A[Authentication Server]
         S[Session Store / Key Store]
         R[Resource Server / API]
-        P[Policy và dữ liệu quyền]
+        P[Policy and permission data]
         G --> A
         A <--> S
         G --> R
         R <--> P
     end
     B -->|TLS: request, credential, cookie, token| G
-    A -->|Session, challenge, kết quả xác thực| B
-    R -->|Response đã kiểm soát quyền| B
+    A -->|Session, challenge, auth result| B
+    R -->|Authorization-checked response| B
 ~~~
 
-Sơ đồ giản lược hai miền. Trong hệ thống thật, còn có ranh giới phụ: **gateway → backend**, **backend → database**, **ứng dụng → IdP**, **authorization server → API**, và **thiết bị → authenticator**. Những thành phần nằm trong cùng trung tâm dữ liệu vẫn có thể thuộc các miền tin cậy khác nhau nếu quyền vận hành, khóa hoặc danh tính dịch vụ khác nhau.
+This is a simplified two-domain diagram. In real systems, there are also sub-boundaries: **gateway → backend**, **backend → database**, **application → IdP**, **authorization server → API**, and **device → authenticator**. Components inside the same data center can still belong to different trust domains if operational privileges, keys, or service identities differ.
 
-Một giao dịch đi qua ranh giới nên tuân theo quy tắc **kiểm chứng tại điểm sử dụng**:
+A transaction crossing a boundary should follow the rule of **verify at the point of use**:
 
-1. Dữ liệu vào được kiểm tra kiểu, kích thước, định dạng và ngữ nghĩa.
-2. Credential hoặc token được kiểm chứng theo giao thức bởi bên có thẩm quyền.
-3. Principal được lấy từ **kết quả đã xác minh**, không từ trường client tự khai.
-4. Chính sách xác thực (MFA, freshness, step-up) được kiểm tra theo thao tác.
-5. Authorization được thực thi tại API/server nơi tài nguyên được sử dụng.
-6. Chỉ trả về dữ liệu được phép; mọi thông tin nhạy cảm cần được bảo vệ khi truyền và ghi log.
+1. Input data is validated for type, size, format, and semantics.
+2. Credentials or tokens are verified per protocol by the authoritative component.
+3. The principal is derived from **verified results**, never from self-asserted client fields.
+4. Authentication policies (MFA, freshness, step-up) are checked per operation.
+5. Authorization is enforced at the API/server where the resource is accessed.
+6. Only permitted data is returned; sensitive information is protected in transit and logging.
 
-## 4. Ba loại niềm tin khác nhau
+## 4. Three Distinct Kinds of Trust
 
-### 4.1. Tin rằng kênh truyền đúng
+### 4.1. Trust That the Transport Channel Is Authentic
 
-**TLS/HTTPS** giúp bảo vệ tính bí mật và toàn vẹn khi dữ liệu đi qua mạng và cho client cơ sở xác thực server theo chứng chỉ được kiểm tra đúng. HSTS có thể giúp giảm rủi ro hạ cấp HTTP đối với trình duyệt khi được cấu hình phù hợp.
+**TLS/HTTPS** protects confidentiality and integrity of data over the network and gives the client a basis to authenticate the server via properly validated certificates. HSTS can help mitigate HTTP downgrade risks in browsers when configured appropriately.
 
-Nhưng HTTPS **không chứng minh** người ở đầu client là chủ tài khoản. Một kẻ tấn công dùng cURL vẫn có thể gửi request HTTPS hợp lệ. Tương tự, TLS không ngăn JavaScript bị XSS, phần mềm độc hại trên máy khách hoặc người dùng tự sửa payload.
+However, HTTPS **does not prove** the party on the client side is the account owner. An attacker using `cURL` can still send valid HTTPS requests. Similarly, TLS does not stop XSS-compromised JavaScript, malware on the client host, or a user modifying the payload directly.
 
-### 4.2. Tin rằng credential/token có giá trị
+### 4.2. Trust That Credentials/Tokens Are Valid
 
-Server xác minh mật khẩu, TOTP, WebAuthn, certificate hoặc token theo giao thức tương ứng. Kết quả có thể xác nhận **quyền kiểm soát một authenticator đã đăng ký** hay rằng **một issuer tin cậy đã phát hành assertion** cho bên nhận cụ thể.
+The server verifies passwords, TOTP, WebAuthn, certificates, or tokens according to their protocols. Results may confirm **control of a registered authenticator** or that **a trusted issuer issued an assertion** for a specific recipient.
 
-Độ tin cậy phụ thuộc việc kiểm tra đủ thông tin, chẳng hạn thời hạn, nonce/challenge, chữ ký, trạng thái thu hồi, subject và audience. Một chuỗi JWT giải mã được hoặc một certificate gửi dưới dạng văn bản **không đủ** để xác nhận danh tính.
+Trust depends on verifying all required attributes, such as expiration, nonce/challenge, signature, revocation state, subject, and audience. A base64-decodable JWT string or a certificate submitted as plain text is **insufficient** to establish identity.
 
-### 4.3. Tin rằng thao tác được phép
+### 4.3. Trust That the Operation Is Permitted
 
-Sau khi xác thực, server cần kiểm tra người dùng có quyền đối với **tài nguyên và hành động cụ thể**. Đây là authorization, khác authentication.
+After authentication, the server must verify the user has permission for the **specific resource and action**. This is authorization, which differs from authentication.
 
-Ví dụ, session của người dùng A có thể đọc hồ sơ A. Nếu client đổi đường dẫn sang hồ sơ B, backend phải kiểm tra quyền trên B và từ chối khi không được phép. Lỗi tin vào userId trong request có thể tạo **IDOR/BOLA** (*Insecure Direct Object Reference / Broken Object Level Authorization*).
+For example, user A's session can read profile A. If the client changes the path to profile B, the backend must verify permission on B and deny if unauthorized. Trusting `userId` from a request can lead to **IDOR/BOLA** (*Insecure Direct Object Reference / Broken Object Level Authorization*).
 
-## 5. Mật khẩu và MFA: client chỉ cung cấp bằng chứng ứng viên
+## 5. Passwords and MFA: The Client Only Supplies Candidate Proof
 
-Xét flow đăng nhập mật khẩu + TOTP:
+Consider a password + TOTP login flow:
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant A as Auth Server
     participant D as Credential/Session Store
-    C->>A: 1. Username + password qua HTTPS
-    A->>D: 2. Kiểm chứng password hash và trạng thái account
-    D-->>A: Kết quả kiểm tra
-    A-->>C: 3. Challenge MFA (flowId, expiry)
+    C->>A: 1. Username + password over HTTPS
+    A->>D: 2. Verify password hash and account status
+    D-->>A: Verification result
+    A-->>C: 3. MFA challenge (flowId, expiry)
     C->>A: 4. flowId + TOTP
-    A->>D: 5. Kiểm tra binding, TOTP, rate limit, replay
+    A->>D: 5. Verify binding, TOTP, rate limit, replay
     D-->>A: MFA result
-    A->>D: 6. Tạo/rotate session, lưu auth context
-    A-->>C: 7. Cookie session an toàn
-    C->>A: 8. Request tiếp theo kèm cookie
-    A->>D: 9. Kiểm tra session và policy
+    A->>D: 6. Create/rotate session, store auth context
+    A-->>C: 7. Secure session cookie
+    C->>A: 8. Subsequent request with cookie
+    A->>D: 9. Verify session and policy
 ~~~
 
-**Điểm quyết định:** Sau khi mật khẩu đúng nhưng MFA chưa hoàn tất, server phải giữ **trạng thái flow đang chờ** có phạm vi hạn chế. Không được cấp phiên có quyền truy cập đầy đủ chỉ vì giao diện đang hiển thị màn hình nhập OTP.
+**Decision point:** After the password succeeds but MFA is not yet complete, the server must maintain a **pending flow state** with restricted scope. Never issue a full-access session simply because the UI is displaying an OTP prompt.
 
-Một thiết kế sai:
+A flawed design:
 
 ~~~text
 Client:
@@ -146,9 +146,9 @@ Server:
         executeTransfer()
 ~~~
 
-Kẻ tấn công có thể gọi trực tiếp endpoint và gửi cờ *mfaPassed = true*. Dữ liệu đó không chứng minh OTP đã được verifier kiểm tra.
+An attacker can call the endpoint directly with `mfaPassed = true`. That field proves nothing about whether an OTP was verified by the verifier.
 
-Thay bằng cách thiết kế theo thẩm quyền:
+Replace it with an authoritative server-side design:
 
 ~~~text
 Server:
@@ -169,34 +169,34 @@ Server:
     executeTransferWithinBusinessRules()
 ~~~
 
-Đây là **pseudocode**. Quyết định xác thực và quyền phải dùng trạng thái do server kiểm soát. Tham số số tiền, account ID, loại thao tác vẫn phải kiểm tra dữ liệu và quy tắc nghiệp vụ.
+This is **pseudocode**. Authentication and permission decisions must use server-controlled state. Amount, account ID, and operation type parameters still require input validation and business rule checks.
 
-### 5.1. Ràng buộc thử thách với giao dịch
+### 5.1. Binding Challenges to Transactions
 
-MFA challenge cần được gắn với **đúng flow, đúng principal, đúng hành động khi cần**, có thời hạn và giới hạn thử. Không chỉ kiểm tra “OTP khớp với tài khoản này” rồi chấp nhận nó cho mọi flow không liên quan.
+An MFA challenge must be bound to the **correct flow, principal, and action when needed**, with expiration and attempt limits. Do not merely verify “this OTP matches this account” and accept it for unrelated flows.
 
-TOTP cần chính sách chống đoán mã và sử dụng lại trong cửa sổ thời gian theo tiêu chuẩn áp dụng. WebAuthn yêu cầu kiểm tra challenge không bị dùng lại và các ràng buộc của relying party. Với thao tác quan trọng, có thể bổ sung xác nhận chi tiết giao dịch bằng cơ chế phù hợp để giảm rủi ro bị chuyển tiếp hoặc người dùng phê duyệt nhầm.
+TOTP requires policies preventing brute-force guessing and code reuse within the time window per applicable standards. WebAuthn requires verifying non-reuse of challenges and relying party constraints. For critical actions, transaction details may be confirmed through appropriate mechanisms to mitigate relay risks or unintended user approvals.
 
-## 6. Passkey/WebAuthn: chứng minh từ client được xác minh ở server
+## 6. Passkey/WebAuthn: Client-Submitted Proof Verified Server-Side
 
-Passkey sử dụng mô hình mật mã khóa công khai. Authenticator giữ private key, relying party lưu public key đã đăng ký. Browser và authenticator phối hợp tạo **assertion** cho challenge; server phải xác minh trước khi chấp nhận.
+Passkeys use a public-key cryptography model. The authenticator holds the private key; the relying party stores the registered public key. The browser and authenticator cooperate to generate an **assertion** over a challenge; the server must verify it before acceptance.
 
-Một flow đăng nhập khái niệm:
+A conceptual login flow:
 
-1. Client yêu cầu bắt đầu flow cho tài khoản hoặc cơ chế khám phá credential thích hợp.
-2. Server phát hành challenge ngẫu nhiên đủ mạnh; lưu trạng thái flow, thời hạn và ngữ cảnh relying party.
-3. Browser gọi WebAuthn API; authenticator tạo chữ ký bằng private key đã đăng ký, kèm dữ liệu authenticator và client data.
-4. Client gửi response về server. Response vẫn là **dữ liệu đến từ client** cho tới khi verifier kiểm tra.
-5. Server xác minh challenge, origin, RP ID hash, credential ID/public key, chữ ký và các cờ **User Presence (UP)**, **User Verification (UV)** theo yêu cầu.
-6. Chỉ khi đạt policy, server mới gắn principal với sự kiện xác thực và phát hành session/token phù hợp.
+1. The client requests to start a flow for an account or an appropriate credential discovery mechanism.
+2. The server issues a sufficiently strong random challenge; stores flow state, expiration, and relying party context.
+3. The browser calls the WebAuthn API; the authenticator creates a signature using the registered private key, along with authenticator data and client data.
+4. The client sends the response to the server. The response remains **untrusted client data** until checked by the verifier.
+5. The server verifies the challenge, origin, RP ID hash, credential ID/public key, signature, and **User Presence (UP)** / **User Verification (UV)** flags as required.
+6. Only when policy is satisfied does the server bind the principal to the authentication event and issue the appropriate session/token.
 
-**Vì sao có khả năng chống phishing?** WebAuthn ràng buộc ceremony với relying party/origin. Một trang giả ở origin khác không thể tạo assertion hợp lệ cho relying party thật theo quy tắc chuẩn nếu phía server xác minh đúng. Trái lại, mật khẩu và TOTP có thể bị lừa nhập vào trang giả rồi chuyển tiếp.
+**Why is it phishing-resistant?** WebAuthn binds the ceremony to the relying party/origin. A spoofed site on a different origin cannot produce a valid assertion for the legitimate relying party under standard rules when the server verifies properly. In contrast, passwords and TOTP can be tricked into a spoofed page and relayed.
 
-**Vì sao vẫn cần ranh giới client–server?** Không được tin chuỗi JSON kiểu “webauthnSuccess: true” hoặc coi popup sinh trắc trên thiết bị là bằng chứng đã hoàn thành. Server phải xác minh chữ ký và các ràng buộc. Khả năng chống phishing cũng không tự xác lập quyền truy cập hay chứng minh tên pháp lý của người dùng.
+**Why is the client–server boundary still required?** Never trust a JSON string like `webauthnSuccess: true` or treat a device biometric prompt as completion proof. The server must verify the cryptographic signature and constraints. Phishing resistance also does not establish authorization or prove a user's legal name.
 
-## 7. Cookie session: phương tiện duy trì trạng thái sau xác thực
+## 7. Cookie Sessions: Maintaining Post-Authentication State
 
-Trong ứng dụng web, server có thể tạo **session ID khó đoán** và lưu trạng thái tương ứng ở backend, rồi gửi cookie cho trình duyệt.
+In web applications, the server can generate an **unpredictable session ID**, store corresponding state in the backend, and send a cookie to the browser.
 
 ~~~http
 HTTP/1.1 302 Found
@@ -205,86 +205,86 @@ Location: /account
 Cache-Control: no-store
 ~~~
 
-- **Secure:** cookie chỉ được gửi trên kết nối bảo mật theo cơ chế trình duyệt.
-- **HttpOnly:** giảm khả năng JavaScript đọc trực tiếp cookie; **không ngăn hoàn toàn XSS** thay mặt người dùng gọi API.
-- **SameSite:** hạn chế một số tình huống cookie được đính kèm trong request cross-site; chọn *Lax* hoặc *Strict* theo luồng sử dụng.
-- **Tiền tố __Host-:** trình duyệt hỗ trợ sẽ yêu cầu Secure, Path=/ và không có Domain, hạn chế một số rủi ro do phạm vi cookie.
-- **Session ID:** cần đủ ngẫu nhiên, không chứa mật khẩu hoặc dữ liệu nghiệp vụ nhạy cảm dễ đọc.
+- **Secure:** The cookie is sent only over secure connections per browser rules.
+- **HttpOnly:** Reduces direct JavaScript access to reading the cookie; **does not completely stop XSS** from calling APIs on the user's behalf.
+- **SameSite:** Restricts certain cases where cookies are attached to cross-site requests; choose `Lax` or `Strict` depending on usage flows.
+- **`__Host-` prefix:** Supporting browsers enforce `Secure`, `Path=/`, and no `Domain` attribute, mitigating certain cookie-scoping risks.
+- **Session ID:** Must have sufficient randomness and must not contain passwords or readable sensitive business data.
 
-### 7.1. Mọi request cần kiểm tra phiên và quyền
+### 7.1. Every Request Must Verify Session and Permissions
 
-Backend không được coi cookie có mặt là đủ. Mỗi request bảo vệ tài nguyên phải xác minh session:
+The backend must not treat the mere presence of a cookie as sufficient. Every request protecting a resource must verify the session:
 
-- Có được phát hành bởi hệ thống và còn tồn tại?
-- Chưa hết hạn idle/absolute timeout, chưa bị thu hồi?
-- Principal là ai? Tenant nào? Có thay đổi credential/recovery ảnh hưởng phiên không?
-- Thao tác yêu cầu MFA gần đây hay authentication assurance khác không?
-- Principal có quyền đối với tài nguyên cụ thể không?
+- Was it issued by the system and does it still exist?
+- Has it neither exceeded idle/absolute timeouts nor been revoked?
+- Who is the principal? Which tenant? Did a credential/recovery change affect the session?
+- Does the operation require recent MFA or a higher authentication assurance level?
+- Is the principal authorized for the specific resource?
 
-Khi người dùng hoàn thành đăng nhập hoặc nâng mức xác thực, **rotate/regenerate session ID** giúp chống *session fixation*. Đăng xuất, phát hiện chiếm đoạt hoặc thay đổi credential có thể yêu cầu thu hồi session theo chính sách.
+When the user completes login or steps up authentication, **rotating/regenerating the session ID** prevents *session fixation*. Logout, suspected compromise, or credential changes may require revoking sessions per policy.
 
-### 7.2. Vì sao vẫn có CSRF khi dùng cookie?
+### 7.2. Why Does CSRF Still Exist with Cookies?
 
-Trình duyệt có thể tự đính kèm cookie vào request phù hợp phạm vi. Kẻ tấn công có thể dụ người dùng mở trang chứa form hoặc request hướng tới ứng dụng thật. Nếu endpoint thay đổi trạng thái chỉ dựa vào cookie, có nguy cơ **Cross-Site Request Forgery (CSRF)**.
+Browsers may automatically attach cookies to requests matching their scope. An attacker can lure a user to a page containing a form or request targeting the legitimate application. If state-changing endpoints rely solely on cookies, **Cross-Site Request Forgery (CSRF)** risk arises.
 
-Biện pháp thường gồm token CSRF có ràng buộc phù hợp với session, kiểm tra Origin/Referer hoặc Fetch Metadata theo thiết kế, quy tắc SameSite hợp lý, tránh thay đổi trạng thái qua GET và xác thực lại ở thao tác nhạy cảm. **SameSite không thay thế mọi lớp phòng CSRF**, nhất là khi còn các tình huống cùng site hoặc luồng tích hợp đặc biệt.
+Defenses typically include session-bound CSRF tokens, `Origin`/`Referer` or Fetch Metadata checks per design, sensible `SameSite` rules, avoiding state changes via `GET`, and re-authentication for sensitive actions. **`SameSite` does not replace all CSRF defenses**, especially in same-site scenarios or specialized integration flows.
 
-XSS và CSRF có mối quan hệ khác nhau: XSS cho phép mã độc chạy trong origin hợp lệ; một token CSRF có thể bị sử dụng thông qua mã độc trong chính origin đó. Vì vậy cũng cần phòng XSS bằng xử lý output đúng ngữ cảnh, CSP khi thích hợp và giới hạn mã không đáng tin.
+XSS and CSRF have distinct relationships: XSS allows malicious code to run inside the valid origin; a CSRF token can be read or leveraged by malicious code executing in that same origin. Thus XSS prevention via context-aware output encoding, CSP where appropriate, and restricting untrusted scripts is also necessary.
 
-## 8. Access token, ID token và refresh token qua client–server
+## 8. Access Tokens, ID Tokens, and Refresh Tokens Across Client–Server
 
-Không phải hệ thống nào cũng sử dụng session cookie. Ứng dụng API hoặc SSO có thể sử dụng token; mỗi loại token có bên nhận và mục đích riêng.
+Not every system uses session cookies. APIs or SSO applications may use tokens; each token type has its own audience and purpose.
 
-| Loại artefact | Bên nhận chính | Client có thể làm gì? | Server phải làm gì? |
+| Artifact Type | Primary Recipient | What Can the Client Do? | What Must the Server Do? |
 | --- | --- | --- | --- |
-| **Authorization code** | Token endpoint | Nhận từ redirect rồi đổi theo giao thức | Kiểm tra redirect URI, thời hạn, trạng thái flow, PKCE/client authentication khi áp dụng |
-| **ID token (OIDC)** | OIDC client/relying party | Xác minh hoặc chuyển cho backend theo kiến trúc | Kiểm tra issuer, audience, chữ ký, thời hạn, nonce/flow; không dùng làm access token cho API |
-| **Access token** | Resource server/API | Gửi để truy cập API | Xác minh token đúng issuer, audience, hạn, scope/quyền và dạng token được chấp nhận |
-| **Refresh token** | Token endpoint | Dùng theo chính sách để xin token mới | Kiểm soát vòng đời, binding/rotation/reuse detection khi phù hợp |
-| **Session cookie** | Backend quản lý phiên | Gửi tự động qua trình duyệt | Tra cứu/kiểm chứng trạng thái phiên, CSRF, authorization và step-up |
+| **Authorization code** | Token endpoint | Receive from redirect and exchange per protocol | Verify redirect URI, expiration, flow state, PKCE/client auth as applicable |
+| **ID token (OIDC)** | OIDC client/relying party | Verify or pass to backend per architecture | Verify issuer, audience, signature, expiration, nonce/flow; do not use as API access token |
+| **Access token** | Resource server/API | Present to access API | Verify token issuer, audience, expiration, scope/permissions, and accepted token type |
+| **Refresh token** | Token endpoint | Use per policy to obtain new tokens | Control lifecycle, binding/rotation/reuse detection as appropriate |
+| **Session cookie** | Session-managing backend | Sent automatically by browser | Look up/verify session state, CSRF, authorization, and step-up |
 
-**JWT là định dạng, không phải cơ chế bảo đảm tự thân.** Việc có thể base64-decode payload hoặc đọc chữ ký trong header không làm claim trở nên đáng tin. API chỉ nhận token thuộc loại và đối tượng mình chấp nhận; phải kiểm tra chính xác thuật toán/khóa tin cậy và policy, tránh nhầm **ID token dành cho client** với **access token dành cho resource server**.
+**JWT is a format, not a security guarantee on its own.** Being able to base64-decode a payload or read header fields does not make claims trustworthy. APIs must accept only tokens of the expected type and intended target; verify exact trusted algorithms/keys and policy, and avoid confusing **client-bound ID tokens** with **resource-server access tokens**.
 
-### 8.1. Bearer token và ranh giới thiết bị
+### 8.1. Bearer Tokens and Device Boundaries
 
-Với **bearer token**, bên nào nắm token có thể thử sử dụng nó trong thời hạn/phạm vi hợp lệ. Vì vậy token có giá trị cao khi bị lấy cắp từ bộ nhớ, log, URL hoặc nơi lưu thiếu bảo vệ. Các kiểm soát có thể gồm:
+With a **bearer token**, whoever holds the token can attempt to use it within its validity period and scope. Consequently, tokens are high-value targets if stolen from memory, logs, URLs, or unprotected storage. Controls may include:
 
-- Access token có thời hạn ngắn và phạm vi/audience tối thiểu.
-- Không đặt token trong URL hoặc log; cân nhắc rủi ro nếu token nằm trong JavaScript-accessible storage.
-- Sử dụng backend-for-frontend (BFF) hoặc thiết kế lưu token phía server khi phù hợp, để trình duyệt chỉ giữ cookie phiên được bảo vệ.
-- Với public client, áp dụng PKCE và các biện pháp bắt buộc theo flow; không tin rằng secret nhúng vào JavaScript/mobile binary có thể giữ bí mật.
-- Cân nhắc token ràng buộc người giữ khóa như DPoP hoặc mTLS trong bối cảnh hỗ trợ để giảm giá trị sử dụng lại của token bị đánh cắp.
-- Thiết kế thu hồi, rotate refresh token và phát hiện tái sử dụng khi chính sách/giao thức yêu cầu.
+- Short-lived access tokens with minimal scope and audience.
+- Never placing tokens in URLs or logs; weigh risks of storing tokens in JavaScript-accessible storage.
+- Using a Backend-for-Frontend (BFF) or server-side token storage where appropriate so the browser only holds a protected session cookie.
+- For public clients, enforcing PKCE and required flow protections; never assuming secrets embedded in JavaScript or mobile binaries remain confidential.
+- Considering sender-constrained tokens such as DPoP or mTLS where supported to reduce the replay value of stolen tokens.
+- Designing revocation, refresh token rotation, and reuse detection when required by policy/protocol.
 
-**Không có lựa chọn lưu token nào tự bảo vệ mọi rủi ro.** Cookie HttpOnly giúp hạn chế đánh cắp qua đọc trực tiếp từ JavaScript nhưng đòi hỏi kiểm soát CSRF; token trong JavaScript tránh mô hình cookie tự gửi ở một số kiến trúc nhưng dễ bị lấy khi có XSS. Cần chọn kiến trúc theo threat model và mục tiêu ứng dụng.
+**No single token storage choice protects against every risk on its own.** `HttpOnly` cookies limit direct JavaScript theft but require CSRF controls; tokens in JavaScript avoid automatic cookie attachment in some architectures but are exposed if XSS occurs. Choose the architecture based on the threat model and application goals.
 
 ### 8.2. OIDC Authorization Code + PKCE
 
-Một luồng chuẩn thường gồm:
+A standard flow typically includes:
 
-1. Client tạo yêu cầu ủy quyền với **state** chống nhầm giao dịch/CSRF trong OAuth, **PKCE code_challenge** và các tham số OIDC phù hợp như **nonce** khi cần.
-2. Trình duyệt đến Authorization Server/IdP trên HTTPS; IdP xác thực người dùng và thu thập chấp thuận khi áp dụng.
-3. IdP redirect với **authorization code** về redirect URI đã đăng ký.
-4. Client hoặc backend đổi code tại token endpoint, xuất trình **code_verifier** và thông tin client authentication nếu là confidential client.
-5. Bên nhận ID token kiểm tra **iss, aud, exp, signature và nonce khi áp dụng**; API kiểm tra access token theo hợp đồng với Authorization Server.
-6. Ứng dụng tạo phiên hoặc dùng token trong phạm vi được cấp, không tin vào tham số request do browser tự khai như “roles” hay “aal”.
+1. Client initiates an authorization request with **`state`** to prevent transaction confusion/OAuth CSRF, **PKCE `code_challenge`**, and appropriate OIDC parameters such as **`nonce`** when needed.
+2. Browser navigates to the Authorization Server/IdP over HTTPS; the IdP authenticates the user and collects consent when applicable.
+3. IdP redirects with an **authorization code** to the registered redirect URI.
+4. Client or backend exchanges the code at the token endpoint, presenting **`code_verifier`** and client authentication credentials if confidential.
+5. ID token recipient verifies **`iss`, `aud`, `exp`, signature, and `nonce` as applicable**; APIs verify access tokens per their contract with the Authorization Server.
+6. Application establishes a session or uses tokens within granted scope, ignoring browser-asserted request parameters such as `roles` or `aal`.
 
-**PKCE** ràng buộc việc đổi authorization code với bên khởi tạo code challenge, nhưng không thay thế kiểm tra issuer, audience, state, redirect URI và quyền truy cập API. **state** và **nonce** có mục đích khác nhau; không dùng tên gọi chung “một token chống mọi tấn công”.
+**PKCE** binds authorization code exchange to the party that created the code challenge, but it does not replace verifying issuer, audience, state, redirect URI, or API access permissions. **`state`** and **`nonce`** serve different purposes; avoid calling them a single generic “anti-everything token.”
 
-## 9. API authorization: ranh giới tài nguyên
+## 9. API Authorization: Resource Boundaries
 
-Một lỗi thường thấy là kiểm tra quyền trên client hoặc chỉ kiểm tra **đã đăng nhập**, bỏ qua **quyền trên object**.
+A common mistake is enforcing permissions on the client or checking only **is logged in**, while omitting **object-level permissions**.
 
-Ví dụ endpoint:
+Example endpoint:
 
 ~~~http
 GET /api/users/user_b/invoices
 Authorization: Bearer <access-token-of-user-a>
 ~~~
 
-API phải xác minh token, xác lập principal *user_a* và kiểm tra user_a có quyền xem hóa đơn của *user_b* hay không. Nếu không, trả kết quả từ chối phù hợp chính sách. Không được sử dụng đường dẫn user_b để tự tạo principal.
+The API must verify the token, establish principal `user_a`, and check whether `user_a` is allowed to view `user_b`'s invoices. If not, return a denial response per policy. Never use `user_b` from the path to construct the principal.
 
-Một endpoint cập nhật cũng cần kiểm tra các trường do client gửi. Nếu JSON chứa role, tenantId, ownerId hoặc isVerified, server cần có quy tắc rõ trường nào được phép sửa; tránh **mass assignment** đưa dữ liệu tự khai vào những thuộc tính có thẩm quyền.
+Update endpoints must also validate client-submitted fields. If JSON contains `role`, `tenantId`, `ownerId`, or `isVerified`, the server needs explicit rules on which fields are mutable; avoid **mass assignment** copying untrusted input into authoritative attributes.
 
 ~~~text
 function getInvoices(request):
@@ -301,40 +301,40 @@ function getInvoices(request):
     return invoices.fetchFor(targetUser)
 ~~~
 
-Nếu cần che giấu sự tồn tại của tài nguyên, ứng dụng có thể áp dụng cách trả lỗi khác theo chính sách. Điều quan trọng là **không để lộ dữ liệu** và quyết định được đưa ra phía server.
+If resource existence must be concealed, the application may return a different error status per policy. What matters is **never leaking data** and ensuring decisions are made server-side.
 
-### 9.1. Kiểm soát tenant và đối tượng liên kết
+### 9.1. Tenant and Linked Object Controls
 
-Trong hệ thống đa tenant, ranh giới tin cậy còn liên quan tới *tenantId*. Client chọn tenant trong UI không chứng minh tài khoản thuộc tenant đó. Backend phải xác minh tenant hiện hành được phép cho principal rồi áp dụng lọc quyền tới mọi truy vấn.
+In multi-tenant systems, the trust boundary also involves `tenantId`. Selecting a tenant in the UI does not prove the account belongs to that tenant. The backend must verify the current tenant is permitted for the principal and apply authorization filters to every query.
 
-Tương tự, việc liên kết tài khoản qua OIDC/SAML cần dựa trên **issuer và subject đã được kiểm chứng**, cùng flow account linking có đủ xác thực. Hai IdP gửi cùng email không có nghĩa là có thể gộp tự động hai chủ thể.
+Similarly, linking accounts across OIDC/SAML must rely on **verified issuer and subject**, combined with a properly authenticated account linking flow. Two IdPs asserting the same email address does not mean the two subjects can be merged automatically.
 
-## 10. CORS, CSP, Same-Origin Policy và CSRF khác nhau thế nào?
+## 10. How Do CORS, CSP, Same-Origin Policy, and CSRF Differ?
 
-Những cơ chế này hay bị nhầm với xác thực hoặc phân quyền:
+These mechanisms are often mistaken for authentication or authorization:
 
-| Cơ chế | Mục tiêu | Giới hạn đáng nhớ |
+| Mechanism | Purpose | Key Limitation to Remember |
 | --- | --- | --- |
-| **Same-Origin Policy (SOP)** | Hạn chế script của origin này đọc/tương tác với tài nguyên origin khác theo quy tắc trình duyệt | Không chặn công cụ ngoài trình duyệt gọi API, không kiểm tra quyền nghiệp vụ |
-| **CORS** | Cho server quy định origin nào được script trên browser đọc response cross-origin | Không phải authentication/authorization; cURL/bot không bị CORS chặn |
-| **CSRF defense** | Chống request không mong muốn được thực hiện với credential được trình duyệt tự gửi | Cần thiết khi phương thức xác thực và endpoint có nguy cơ CSRF |
-| **CSP** | Hạn chế một số nguồn script/tài nguyên để giảm rủi ro khai thác XSS và tải mã không tin cậy | Cần cấu hình đúng, không thay sanitization/output encoding hay authorization |
-| **TLS/HTTPS** | Bảo vệ kết nối và nhận dạng server theo kiểm tra chứng chỉ | Không chứng minh request từ người dùng hợp pháp hoặc client không bị can thiệp |
-| **Input validation** | Giảm request sai và khai thác parser/dữ liệu | Không thay việc kiểm tra principal và quyền truy cập |
+| **Same-Origin Policy (SOP)** | Restricts scripts from one origin reading/interacting with resources from another origin under browser rules | Does not stop non-browser tools from calling APIs; does not check business permissions |
+| **CORS** | Lets servers specify which origins' browser scripts may read cross-origin responses | Not authentication/authorization; `cURL`/bots are not blocked by CORS |
+| **CSRF defense** | Prevents unwanted requests executed using browser-auto-attached credentials | Needed whenever auth method and endpoint carry CSRF risk |
+| **CSP** | Restricts script/resource sources to reduce XSS exploitation and untrusted code loading | Must be configured properly; does not replace sanitization/output encoding or authorization |
+| **TLS/HTTPS** | Protects transport connection and identifies server via certificate checks | Does not prove the request comes from a legitimate user or untampered client |
+| **Input validation** | Reduces malformed requests and parser/data exploits | Does not replace principal and access permission checks |
 
-### 10.1. Tình huống CORS sai vai trò
+### 10.1. Misusing CORS
 
-Giả sử API cấu hình chỉ cho phép origin *https://app.example.test*. Đó là chính sách dành cho cách browser script truy cập tài nguyên. Kẻ tấn công vẫn có thể chạy script server-side hoặc dòng lệnh gửi HTTPS trực tiếp tới API. Nếu API thiếu xác thực hoặc authorization, CORS **không ngăn truy cập trái phép**.
+Suppose an API configures CORS to allow only origin `https://app.example.test`. That is a policy for how browser scripts access responses. An attacker can still run a server-side script or CLI tool to send HTTPS requests directly to the API. If the API lacks authentication or authorization, CORS **does not stop unauthorized access**.
 
-Một cấu hình CORS “chỉ cho domain của tôi” vì vậy không bảo vệ endpoint quên kiểm tra token. Ngược lại, cấu hình CORS quá rộng với credential có thể làm tăng rủi ro lộ dữ liệu cho origin ngoài dự kiến. Cần áp dụng cả CORS chính xác lẫn xác thực và quyền trên API.
+A “allow only my domain” CORS policy therefore fails to protect an endpoint that forgot to check tokens. Conversely, overly permissive CORS with credentials increases the risk of exposing data to unintended origins. Both accurate CORS and API-level authentication/authorization are required.
 
-## 11. Reverse proxy, gateway và header giả mạo
+## 11. Reverse Proxies, Gateways, and Spoofed Headers
 
-Trong nhiều kiến trúc, client không kết nối trực tiếp tới ứng dụng. TLS có thể kết thúc tại load balancer, reverse proxy hoặc API gateway. Backend có thể nhận header biểu diễn user ID, tenant hoặc kết quả xác thực do gateway gửi.
+In many architectures, clients do not connect directly to the application. TLS may terminate at a load balancer, reverse proxy, or API gateway. The backend may receive headers representing user ID, tenant, or authentication results sent by the gateway.
 
-**Ranh giới mới:** khi proxy chuyển danh tính cho backend, backend phải có cách phân biệt **header đáng tin do proxy cấp** với **header client tự chèn**.
+**New boundary:** When a proxy forwards identity to the backend, the backend must be able to distinguish **trusted proxy-issued headers** from **client-injected headers**.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~http
 GET /admin
@@ -342,72 +342,72 @@ X-Authenticated-User: admin
 X-User-Role: administrator
 ~~~
 
-Nếu backend tin trực tiếp những header này từ request Internet, ai cũng có thể tự khai thành quản trị viên.
+If the backend blindly trusts these headers on Internet-facing requests, anyone can self-assert administrator status.
 
-Thiết kế đúng có thể áp dụng tổ hợp:
+A sound design applies a combination of controls:
 
-1. Chỉ cho phép backend nhận kết nối từ gateway được quản lý qua mạng và cơ chế chứng thực phù hợp (mTLS/service identity khi cần).
-2. Gateway **loại bỏ hoặc ghi đè** mọi header danh tính đến từ client trước khi thêm header chính thức.
-3. Backend kiểm tra nguồn đáng tin; trong mô hình phù hợp, dùng assertion nội bộ có chữ ký, audience, TTL và quyền kiểm soát rõ ràng.
-4. Định danh dịch vụ và người dùng được ánh xạ tới principal và policy; header không có quyền tự cấp role ngoài giới hạn.
-5. Backend không thể bị truy cập trực tiếp bỏ qua gateway trong các đường kết nối khác.
+1. Allow the backend to accept connections only from managed gateways over controlled networks and appropriate authentication (mTLS/service identity where needed).
+2. Have the gateway **strip or overwrite** any client-supplied identity headers before adding official ones.
+3. Have the backend verify the trusted source; in appropriate architectures, use signed internal assertions with clear audience, TTL, and constraints.
+4. Map service and user identities to principals and policies; headers must never unilaterally grant out-of-bounds roles.
+5. Ensure the backend cannot be reached directly bypassing the gateway over alternate paths.
 
-Header như *X-Forwarded-For*, *Forwarded*, *X-Forwarded-Proto* cũng phải được xử lý theo danh sách proxy tin cậy. Nếu tin client tự khai IP hoặc giao thức, hệ thống có thể tính sai URL redirect, rate limit, nhật ký bảo mật hoặc quyết định policy.
+Headers such as `X-Forwarded-For`, `Forwarded`, and `X-Forwarded-Proto` must also be processed against a trusted proxy list. Trusting client-supplied IP or protocol headers can corrupt redirect URLs, rate limits, security logs, or policy decisions.
 
-## 12. Ứng dụng mobile và public client
+## 12. Mobile Apps and Public Clients
 
-Ứng dụng mobile có thể sử dụng secure enclave, keychain/keystore và device attestation. Đây là các biện pháp tăng bảo đảm cho một số đặc tính thiết bị, nhưng server vẫn phải đánh giá đúng **bằng chứng nào đã được xác minh**.
+Mobile applications can use secure enclaves, keychains/keystores, and device attestation. These raise assurance for certain device properties, yet the server must still evaluate **what evidence has actually been verified**.
 
-- **Không nhúng client secret và coi đó là bí mật bền vững:** binary có thể bị phân tích, sao chép và sửa đổi.
-- **Dùng Authorization Code + PKCE** cho luồng OAuth công khai theo hướng dẫn của giao thức, với redirect URI và state phù hợp.
-- **Lưu token trong cơ chế bảo vệ của hệ điều hành** khi cần; giảm phạm vi token, hỗ trợ hết hạn và thu hồi.
-- **Không xem cờ thiết bị không root là quyết định tuyệt đối:** dữ liệu có thể bị giả hoặc môi trường có thể thay đổi; attestation cần kiểm chứng phía server và phụ thuộc nhà phát hành.
-- **Sinh trắc cục bộ không tự thay credential server-side:** màn hình mở khóa bằng vân tay có thể dùng để giải phóng private key trong authenticator, nhưng server cần thấy bằng chứng mật mã hợp lệ nếu muốn dựa vào nó.
-- **Tránh ràng buộc bảo mật vào phiên bản UI:** client cũ, giả lập hoặc ứng dụng khác vẫn có thể gọi API; policy phải được kiểm soát tại server.
+- **Do not embed a client secret and assume lasting confidentiality:** binaries can be reverse-engineered, cloned, and modified.
+- **Use Authorization Code + PKCE** for public OAuth flows per protocol guidance, with proper redirect URIs and `state`.
+- **Store tokens in OS-protected storage** when needed; minimize token scope, support expiration and revocation.
+- **Do not treat non-root device flags as absolute decisions:** data can be spoofed or environments altered; attestation must be verified server-side and depends on issuer guarantees.
+- **Local biometrics do not replace server-side credentials:** a fingerprint prompt may unlock a private key in an authenticator, yet the server still needs valid cryptographic proof to rely on it.
+- **Avoid coupling security to UI versions:** old clients, emulators, or custom apps can still call APIs; policies must be enforced server-side.
 
-Mobile và browser có những đặc tính lưu trữ khác nhau, nhưng điểm chung là **không dùng sự hiện diện của ứng dụng chính hãng thay cho xác thực và phân quyền**.
+Mobile and browser environments have different storage characteristics, yet share the core rule: **never substitute the presence of an official app for authentication and authorization**.
 
-## 13. Khôi phục tài khoản và thay đổi yếu tố xác thực
+## 13. Account Recovery and Changing Authentication Factors
 
-Ranh giới client–server dễ bị vượt qua ở những luồng “phụ” như reset mật khẩu, đăng ký passkey mới, liên kết IdP hoặc đổi email khôi phục.
+The client–server boundary is frequently bypassed through “secondary” flows such as password resets, enrolling a new passkey, linking an IdP, or changing recovery email.
 
-Ví dụ, chỉ cần nhấp email reset đã được gửi tới tài khoản là có bằng chứng **quyền kiểm soát kênh email tại thời điểm đó**. Nó chưa chứng minh người dùng vừa hoàn tất MFA mạnh đã đăng ký trước đây. Server cần có chính sách riêng đối với quyền mà trạng thái recovery có thể thực hiện.
+For instance, clicking a reset email sent to an account proves **control of the email channel at that time**. It does not prove the user recently completed previously enrolled strong MFA. The server needs an explicit policy governing what permissions a recovery state grants.
 
-| Bước | Client cung cấp | Server quyết định |
+| Step | Client Supplies | Server Decides |
 | --- | --- | --- |
-| Yêu cầu reset | Email hoặc định danh khai báo | Phản hồi chống enumeration, giới hạn tần suất, tạo challenge thích hợp |
-| Mở reset link | Token/challenge từ URL | Kiểm tra entropy, TTL, ràng buộc, sử dụng một lần và đúng tài khoản |
-| Đặt mật khẩu mới | Mật khẩu mới | Chính sách bí mật, hash, cập nhật credential và thu hồi phiên theo rủi ro |
-| Thêm passkey | Public key/attestation và WebAuthn data | Kiểm tra đăng ký, account binding, step-up, policy |
-| Liên kết IdP | Authorization response/assertion | Xác minh issuer, subject, token, consent/binding và account linking |
-| Đổi email khôi phục | Email mới và xác nhận liên quan | Kiểm tra session, reauthentication, email mới, thông báo kênh cũ khi phù hợp |
+| Reset request | Email or claimed identifier | Anti-enumeration response, rate limiting, generating appropriate challenge |
+| Open reset link | Token/challenge from URL | Check entropy, TTL, binding, single-use, and target account |
+| Set new password | New password | Secret policy, hashing, credential update, and risk-based session revocation |
+| Add passkey | Public key/attestation and WebAuthn data | Verify registration, account binding, step-up, policy |
+| Link IdP | Authorization response/assertion | Verify issuer, subject, token, consent/binding, and account linking |
+| Change recovery email | New email and related confirmation | Verify session, reauthentication, new email, notify old channel when appropriate |
 
-Không được cho phép client đặt trường *verified = true*, *mfaCompleted = true* hoặc *recoveryApproved = true* để bỏ qua kiểm tra. Một flow recovery được phép làm gì phải được mô tả theo **quyền hạn cụ thể và thời hạn ngắn**, rồi tái xác lập session/credential theo chính sách.
+Never let the client submit `verified = true`, `mfaCompleted = true`, or `recoveryApproved = true` to skip checks. What a recovery flow is permitted to do must be defined with **explicit, short-lived privileges**, followed by re-establishing sessions/credentials per policy.
 
-Đường yếu nhất thường quyết định nguy cơ chiếm tài khoản: xác thực bằng security key rất mạnh cũng không giúp nhiều nếu attacker có thể thay key qua endpoint không cần kiểm tra quyền.
+The weakest path often dictates account takeover risk: strong security-key authentication helps little if an attacker can swap the key via an unguarded endpoint.
 
-## 14. Phishing, replay và lạm dụng: rủi ro qua ranh giới
+## 14. Phishing, Replay, and Abuse: Risks Across the Boundary
 
-| Mối đe dọa | Cách vượt ranh giới | Phòng thủ trọng tâm |
+| Threat | How the Boundary Is Crossed | Core Defense |
 | --- | --- | --- |
-| **Phishing** | Trang giả lấy mật khẩu/OTP rồi relay tới server thật | WebAuthn/passkey có kiểm tra origin/RP ID; quản lý MFA và cảnh báo phù hợp |
-| **Replay** | Gửi lại OTP, challenge response, authorization code hoặc recovery token | Nonce, TTL, binding phiên/giao dịch, tiêu thụ một lần khi cần |
-| **Credential stuffing** | Bot gọi API login trực tiếp với mật khẩu lộ | Rate limit đa tín hiệu, MFA, bảo vệ mật khẩu, giám sát và phản ứng |
-| **CSRF** | Trang ngoài kích hoạt request dùng cookie của nạn nhân | CSRF token, Origin/Fetch Metadata, SameSite, thiết kế phương thức HTTP phù hợp |
-| **XSS** | Script không tin cậy chạy trong origin thật, gửi request hoặc lấy token dễ đọc | Output encoding, CSP khi phù hợp, hạn chế script, bảo vệ token và API |
-| **Session fixation** | Đối thủ ép nạn nhân dùng session ID đã biết | Regenerate session ID khi đăng nhập/nâng assurance |
-| **Session hijacking** | Token/cookie bị đánh cắp sau xác thực | TLS, bảo vệ lưu trữ, TTL, rotate/revoke, step-up thao tác nhạy cảm |
-| **IDOR/BOLA** | Sửa object ID hoặc tenant trong request | Object-level authorization ở API và data layer |
-| **Forged identity header** | Client gửi header giả chủ thể qua proxy/backend | Strip/overwrite ở gateway, chứng thực nội bộ, giới hạn đường tới backend |
-| **Token confusion** | Gửi ID token tới API hoặc access token sai audience | Kiểm tra token type, issuer, audience, scope và chính sách |
-| **MFA bypass** | Client gửi cờ đã xác thực hoặc gọi endpoint phụ trước MFA | State machine và auth context phía server, kiểm tra ở mọi endpoint |
-| **Abuse của flow reset** | Đoán mã hoặc dùng lại token, enumerate email | Token đủ ngẫu nhiên, TTL, một lần, rate limit, thông báo trung tính |
+| **Phishing** | Spoofed site captures password/OTP and relays to real server | Origin/RP-ID-verified WebAuthn/passkeys; MFA governance and alerts |
+| **Replay** | Resubmitting OTP, challenge response, authorization code, or recovery token | Nonces, TTL, session/transaction binding, single-use consumption as needed |
+| **Credential stuffing** | Bots call login API directly with leaked passwords | Multi-signal rate limiting, MFA, password protection, monitoring and response |
+| **CSRF** | External site triggers requests using victim's cookies | CSRF tokens, `Origin`/Fetch Metadata, `SameSite`, safe HTTP method design |
+| **XSS** | Untrusted script runs in real origin, sends requests or reads accessible tokens | Output encoding, CSP when appropriate, script restrictions, token and API protection |
+| **Session fixation** | Adversary forces victim to use a known session ID | Regenerate session ID on login/assurance step-up |
+| **Session hijacking** | Token/cookie stolen post-authentication | TLS, storage protection, TTL, rotation/revocation, step-up for sensitive actions |
+| **IDOR/BOLA** | Tampering with object ID or tenant in request | Object-level authorization in API and data layers |
+| **Forged identity header** | Client sends spoofed principal headers to proxy/backend | Strip/overwrite at gateway, internal auth, restrict backend routes |
+| **Token confusion** | Sending ID token to API or access token with wrong audience | Check token type, issuer, audience, scope, and policy |
+| **MFA bypass** | Client submits verified flag or calls secondary endpoint before MFA | Server-side state machine and auth context checked at every endpoint |
+| **Reset flow abuse** | Guessing codes or reusing tokens, email enumeration | High-entropy tokens, TTL, single-use, rate limiting, neutral messages |
 
-Những kiểm soát này hoạt động cùng nhau. Một hệ thống dùng passkey có thể chống phishing tốt nhưng vẫn mắc IDOR; một API kiểm tra authorization đúng vẫn có thể gặp replay nếu nhận token/challenge không đúng ngữ cảnh.
+These controls work together. A passkey system can resist phishing well yet still suffer from IDOR; an API with proper authorization can still face replay if it accepts out-of-context tokens or challenges.
 
-## 15. Thiết kế hợp đồng API an toàn
+## 15. Designing Secure API Contracts
 
-Một API xác thực có thể phân biệt các trạng thái **chưa hoàn thành**, **đã hoàn thành** và **bị từ chối**. Ví dụ dưới đây là hợp đồng tham khảo:
+An authentication API can distinguish **incomplete**, **completed**, and **rejected** states. Below is a reference contract:
 
 ~~~ts
 type LoginOutcome =
@@ -429,108 +429,108 @@ type LoginOutcome =
     };
 ~~~
 
-Các trường *principal*, *authenticatedAt*, *completedMethods* trong response là thông tin hiển thị cho client. **Server phải lưu hoặc suy ra trạng thái xác thực từ kết quả verifier được tin cậy**; lần request sau không được tin client gửi lại response này dưới dạng JSON.
+Fields such as `principal`, `authenticatedAt`, and `completedMethods` in the response are display information for the client. **The server must store or derive authentication state from trusted verifier outcomes**; subsequent requests must never trust the client to echo back this JSON response as proof.
 
-Với web session cookie, credential duy trì phiên thường được chuyển qua **Set-Cookie**, và các thông tin không nhạy cảm có thể trả qua JSON. Với API token, cần xem bên nhận, thời gian sống, cách lưu và rủi ro browser trước khi chọn vị trí token. Không đưa mật khẩu, OTP, recovery code, private key hoặc toàn bộ token vào payload trả về chỉ để thuận tiện debug.
+With web session cookies, session-maintaining credentials are typically delivered via `Set-Cookie`, while non-sensitive metadata may be returned in JSON. For API tokens, consider audience, lifetime, storage, and browser risks before deciding token placement. Never include passwords, OTPs, recovery codes, private keys, or raw tokens in response payloads simply for debugging convenience.
 
-### 15.1. Nguyên tắc xử lý lỗi
+### 15.1. Error Handling Principles
 
-- Đối với login/forgot-password, giới hạn thông tin làm lộ việc tài khoản tồn tại hoặc bước bảo mật chính xác đã thành công.
-- Phân biệt lỗi cú pháp request, lỗi xác thực và lỗi phân quyền trong API contract khi an toàn; **401** thường cho thiếu/sai xác thực, **403** cho có danh tính nhưng thiếu quyền.
-- Kiểm soát số lần thử và trả thời gian chờ thích hợp mà không tiết lộ chi tiết chiến lược chống gian lận.
-- Ghi correlation ID và audit event phía server, nhưng không log credential, OTP, session ID hoặc raw token.
+- For login/forgot-password, limit information that reveals account existence or which exact security step succeeded.
+- Distinguish syntax errors, authentication errors, and authorization errors in the API contract when safe; **401** usually indicates missing/invalid authentication, while **403** indicates an authenticated identity lacking permission.
+- Throttle attempts and return appropriate retry delays without exposing anti-fraud strategy internals.
+- Log correlation IDs and audit events server-side, without logging credentials, OTPs, session IDs, or raw tokens.
 
-### 15.2. Dữ liệu trong response cũng cần giới hạn
+### 15.2. Response Data Must Also Be Scoped
 
-Nếu backend xác định đúng principal nhưng trả về toàn bộ profile, secret hoặc dữ liệu thuộc tenant khác, hệ thống vẫn vi phạm ranh giới tin cậy. Phân quyền và lọc dữ liệu cần diễn ra trước khi serialize response. Các trường chỉ phục vụ quản trị (ví dụ hash mật khẩu, nội dung reset token, seed MFA) không nên xuất hiện trong response thông thường.
+If the backend identifies the right principal yet returns full profiles, secrets, or cross-tenant records, it still violates the trust boundary. Authorization and field filtering must occur before serializing responses. Administrative-only fields (e.g., password hashes, reset token contents, MFA seeds) must never appear in standard responses.
 
-## 16. Quy trình thiết kế từ một user story
+## 16. Designing from a User Story
 
-Giả sử yêu cầu nghiệp vụ là: **“Người dùng đăng nhập được xem danh sách thiết bị đã đăng ký; muốn xóa passkey thì phải xác thực lại bằng một phương thức còn được phép.”**
+Suppose the business requirement is: **“Logged-in users may view their registered devices; deleting a passkey requires reauthentication using a permitted method.”**
 
-Thiết kế theo ranh giới:
+Boundary-driven design:
 
-1. **Xác định actor và tài nguyên:** principal đã xác thực, danh sách passkey thuộc tài khoản nội bộ, thao tác xóa có độ nhạy cao.
-2. **Liệt kê dữ liệu client gửi:** credential ID cần xóa, phiên/cookie, các bước reauthentication. Không tin principalId hoặc isReauthenticated do client đặt.
-3. **Xác định bằng chứng cần kiểm tra:** session hợp lệ; tái xác thực gần đây bằng phương thức phù hợp; credential mục tiêu thuộc principal.
-4. **Xác định state machine:** chưa xác thực → phiên cơ bản → challenge reauthentication → phiên đủ chính sách → xóa credential; mỗi bước cần TTL và kiểm soát trạng thái.
-5. **Tách authorization khỏi authentication:** xác thực lại xác minh chủ thể; authorization quyết định chủ thể có quyền xóa credential đó.
-6. **Bảo vệ side effect:** chặn race/double-submit theo logic; ghi audit, thông báo, bảo vệ khả năng khôi phục nếu xóa credential cuối cùng.
-7. **Kiểm thử bypass:** gọi DELETE trực tiếp, đổi credentialId, thử replay challenge, dùng session cũ, gửi cờ reauthenticated giả.
+1. **Identify actor and resource:** Authenticated principal, passkey list owned by internal account, high-sensitivity deletion action.
+2. **Enumerate client-sent data:** Target credential ID to delete, session/cookie, reauthentication responses. Never trust client-supplied `principalId` or `isReauthenticated`.
+3. **Define required evidence:** Valid session; recent reauthentication via an approved method; target credential belongs to principal.
+4. **Define state machine:** Unauthenticated → base session → reauthentication challenge → policy-compliant session → delete credential; each step has TTL and state checks.
+5. **Separate authorization from authentication:** Reauthentication verifies the subject; authorization determines whether the subject may delete that credential.
+6. **Protect side effects:** Prevent race/double-submit logically; write audit logs, send notifications, and guard recovery if deleting the last credential.
+7. **Test bypasses:** Call `DELETE` directly, swap `credentialId`, replay challenges, reuse old sessions, send forged `reauthenticated` flags.
 
 ~~~mermaid
 flowchart TD
-    A[DELETE passkey request từ client] --> B{Session hợp lệ?}
-    B -- Không --> X[401 / yêu cầu đăng nhập]
-    B -- Có --> C{Credential thuộc principal?}
-    C -- Không --> Y[403/404 theo chính sách]
-    C -- Có --> D{Reauthentication đủ mức và đủ mới?}
-    D -- Không --> E[Challenge step-up qua verifier]
-    E --> F{Kết quả đã xác minh?}
-    F -- Không --> Z[Từ chối hoặc giới hạn thử]
-    F -- Có --> G[Backend cập nhật auth context]
+    A[DELETE passkey request from client] --> B{Session valid?}
+    B -- No --> X[401 / require login]
+    B -- Yes --> C{Credential belongs to principal?}
+    C -- No --> Y[403/404 per policy]
+    C -- Yes --> D{Reauthentication strong and fresh enough?}
+    D -- No --> E[Step-up challenge via verifier]
+    E --> F{Verified result?}
+    F -- No --> Z[Deny or rate limit]
+    F -- Yes --> G[Backend updates auth context]
     G --> D
-    D -- Có --> H[Thực hiện xóa credential trong transaction]
-    H --> I[Audit + thông báo + bảo vệ recovery]
+    D -- Yes --> H[Delete credential inside transaction]
+    H --> I[Audit + notify + protect recovery]
 ~~~
 
-Trong ví dụ này, client được quyết định **credential nào muốn xóa**, nhưng không được quyết định **có quyền xóa hay đã reauthenticate thành công hay chưa**.
+In this example, the client decides **which credential it wants to delete**, but never decides **whether it has permission to delete it or whether reauthentication succeeded**.
 
-## 17. Checklist kiểm thử ranh giới client–server
+## 17. Client–Server Boundary Testing Checklist
 
-| Thử nghiệm | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Ẩn nút trên UI rồi gọi endpoint trực tiếp | API vẫn yêu cầu xác thực và quyền độc lập |
-| Sửa userId, tenantId hoặc objectId trong request | Server xác minh quyền đối tượng, không lộ dữ liệu khác |
-| Thêm role=admin hoặc mfaPassed=true vào JSON/header | Server không nâng quyền hoặc đánh dấu hoàn tất MFA |
-| Gửi OTP trước bước password hoặc bằng flowId khác | State machine từ chối thao tác không đúng trạng thái |
-| Dùng lại mã/challenge đã tiêu thụ | Verifier từ chối theo quy tắc chống replay |
-| Gửi WebAuthn assertion với origin/RP ID sai | Server từ chối dù các trường khác có vẻ hợp lệ |
-| Gửi access token sai issuer/audience/hết hạn | API từ chối trước khi truy cập tài nguyên |
-| Gửi ID token tới API thay access token | API từ chối token sai mục đích |
-| Gửi cross-site POST có cookie nhưng thiếu bảo vệ CSRF | Side effect bị chặn |
-| Gửi request cURL không có Origin được CORS cho phép | Endpoint vẫn phải kiểm tra authentication/authorization |
-| Đặt X-Authenticated-User trong request Internet | Gateway/backend không tin header do client tự khai |
-| Đăng nhập lại với session ID trước đó | Server rotate ID và tránh session fixation |
-| Dùng session/token đã logout hoặc revoke | Server/API xử lý theo chính sách thu hồi, không vô điều kiện cho phép |
-| Đổi email khôi phục từ session cũ | Yêu cầu step-up/freshness theo policy |
-| Thêm authenticator bằng recovery flow chưa đủ yêu cầu | Từ chối, không tạo đường vòng so với chính sách bảo mật |
-| Chạy client cũ hoặc sửa JavaScript trên browser | Không vượt được các kiểm tra phía server |
-| Gây lỗi cấu hình IdP/issuer hoặc nhầm tenant | Assertion bị từ chối hoặc yêu cầu flow đáng tin |
-| Log thử lỗi đăng nhập liên tục | Có audit/correlation an toàn; không ghi mật khẩu/OTP/token |
+| Hide UI button then call endpoint directly | API still enforces authentication and permissions independently |
+| Modify `userId`, `tenantId`, or `objectId` in request | Server verifies object-level permissions, leaks no other data |
+| Add `role=admin` or `mfaPassed=true` to JSON/header | Server does not escalate privileges or mark MFA complete |
+| Submit OTP before password step or with another `flowId` | State machine rejects out-of-state operation |
+| Reuse consumed code/challenge | Verifier rejects per anti-replay rules |
+| Submit WebAuthn assertion with wrong origin/RP ID | Server rejects even if other fields appear valid |
+| Submit access token with wrong issuer/audience/expired | API rejects before accessing resources |
+| Submit ID token to API instead of access token | API rejects wrong token purpose |
+| Send cross-site `POST` with cookie but missing CSRF defense | Side effect is blocked |
+| Send `cURL` request without CORS-allowed `Origin` | Endpoint still enforces authentication/authorization |
+| Set `X-Authenticated-User` on Internet request | Gateway/backend ignores client-asserted header |
+| Re-login with prior session ID | Server rotates ID and prevents session fixation |
+| Use logged-out or revoked session/token | Server/API enforces revocation policy, never unconditionally allows |
+| Change recovery email from an old session | Requires step-up/freshness per policy |
+| Add authenticator via insufficient recovery flow | Rejected, creating no bypass around security policy |
+| Run old client or tamper with browser JavaScript | Cannot bypass server-side checks |
+| Misconfigure IdP/issuer or confuse tenant | Assertion rejected or requires trusted flow |
+| Log repeated login failures | Safe audit/correlation recorded; no passwords/OTPs/tokens logged |
 
-### 17.1. Những câu hỏi bắt buộc khi review
+### 17.1. Mandatory Review Questions
 
-- **Ai đang khẳng định thông tin này?** Client, authenticator, IdP, gateway hay server?
-- **Bằng chứng nào khiến bên nhận có thể tin?** Chữ ký, challenge, session lookup, nguồn đáng tin, kênh được chứng thực hay chỉ là một header?
-- **Đã kiểm tra đối tượng nhận và phạm vi chưa?** Audience, origin, RP ID, tenant, resource, action, thời hạn và tình trạng thu hồi.
-- **Điểm quyết định bảo mật ở đâu?** Có một nơi có thẩm quyền và được gọi từ mọi đường đi không?
-- **Nếu bỏ qua toàn bộ UI thì API vẫn an toàn không?** Đây là phép kiểm tra thực dụng của ranh giới client–server.
+- **Who is asserting this information?** Client, authenticator, IdP, gateway, or server?
+- **What proof allows the recipient to trust it?** Signature, challenge, session lookup, trusted source, authenticated channel, or just a header?
+- **Have target recipient and scope been checked?** Audience, origin, RP ID, tenant, resource, action, expiration, and revocation status.
+- **Where is the security decision point?** Is there a single authoritative place invoked on every path?
+- **If the entire UI is bypassed, is the API still secure?** This is the pragmatic test of the client–server boundary.
 
-## 18. Tình huống tự đánh giá
+## 18. Self-Assessment Scenarios
 
-**Tình huống 1:** Frontend lưu localStorage.isAdmin=true sau khi người dùng nhập mã quản trị. Backend chỉ dựa vào trường này trong request. Điều gì sai?
+**Scenario 1:** The frontend stores `localStorage.isAdmin=true` after the user enters an admin code. The backend relies solely on this field in the request. What is wrong?
 
-**Trả lời:** localStorage và payload do client kiểm soát, không phải bằng chứng xác thực hoặc authorization. Backend phải kiểm tra vai trò/quyền từ session hoặc token đã xác minh và dữ liệu chính sách có thẩm quyền, đồng thời bảo vệ flow nâng quyền.
+**Answer:** `localStorage` and client payloads are client-controlled, not proof of authentication or authorization. The backend must verify roles/permissions from a verified session or token and authoritative policy data, while also protecting privilege elevation flows.
 
-**Tình huống 2:** Một API đặt CORS chỉ chấp nhận domain ứng dụng, nhưng không xác minh access token. API đã an toàn chưa?
+**Scenario 2:** An API sets CORS to accept only the application domain, but does not verify access tokens. Is the API secure?
 
-**Trả lời:** chưa. CORS kiểm soát khả năng browser script đọc response cross-origin, không phải cơ chế xác thực. Client ngoài browser vẫn có thể gọi API; server cần xác thực và phân quyền độc lập.
+**Answer:** No. CORS governs whether browser scripts can read cross-origin responses; it is not an authentication mechanism. Non-browser clients can still call the API; the server needs independent authentication and authorization.
 
-**Tình huống 3:** Server kiểm tra chữ ký của WebAuthn assertion nhưng bỏ qua challenge đã phát hành. Có rủi ro gì?
+**Scenario 3:** The server verifies the WebAuthn assertion signature but ignores the previously issued challenge. What is the risk?
 
-**Trả lời:** thiếu ràng buộc với giao dịch hiện tại, tạo điều kiện replay hoặc dùng response sai flow. Server phải kiểm tra challenge, thời hạn, origin, RP ID và chính sách chứng thực liên quan.
+**Answer:** It lacks binding to the current transaction, enabling replay or cross-flow assertion reuse. The server must verify the challenge, expiration, origin, RP ID, and related authentication policies.
 
-**Tình huống 4:** Browser đang có cookie session HttpOnly. Điều đó có bảo đảm không có CSRF hoặc XSS không?
+**Scenario 4:** A browser holds an `HttpOnly` session cookie. Does that guarantee immunity to CSRF or XSS?
 
-**Trả lời:** không. HttpOnly hạn chế JavaScript đọc cookie, nhưng cookie vẫn có thể được trình duyệt tự gửi; CSRF cần kiểm soát riêng. XSS trong origin hợp lệ vẫn có thể gửi request với credential đi kèm.
+**Answer:** No. `HttpOnly` limits JavaScript from reading the cookie, yet the browser can still send it automatically; CSRF needs dedicated controls. XSS within the legitimate origin can still issue authenticated requests with attached credentials.
 
-**Tình huống 5:** API gateway đã xác thực user và thêm header định danh. Backend được tin mọi header cùng tên do request đưa đến không?
+**Scenario 5:** The API gateway has authenticated the user and added an identity header. Can the backend trust all headers of that name arriving in requests?
 
-**Trả lời:** không. Phải có biện pháp loại bỏ/ghi đè header do client gửi, chứng thực đường kết nối từ gateway và giới hạn backend chỉ nhận danh tính từ nguồn đáng tin.
+**Answer:** No. Client-sent headers must be stripped/overwritten, the gateway-to-backend connection must be authenticated, and the backend must accept identity only from trusted sources.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-**Client là nơi thu thập thao tác và trình bằng chứng, còn server/verifier là nơi kiểm chứng bằng chứng và đưa ra quyết định bảo mật.** Một request được gửi qua HTTPS, từ app chính hãng hoặc từ browser có cùng origin vẫn không tự chứng minh người gửi đã đăng nhập hay có quyền.
+**The client collects user actions and presents proof, whereas the server/verifier validates proof and makes security decisions.** A request arriving over HTTPS, from an official app, or from a same-origin browser still does not prove on its own that the sender is logged in or authorized.
 
-Để giữ ranh giới tin cậy trong hệ thống xác thực, cần bảo vệ các khâu: **thu thập credential → kiểm chứng challenge/MFA/passkey → cấp session/token → xác minh mỗi request → authorization theo tài nguyên → tái xác thực/khôi phục theo rủi ro**. Mỗi lần dữ liệu đi qua browser, IdP, gateway hoặc API phải đặt câu hỏi: **“Ai khẳng định điều này, bằng chứng gì đã được kiểm tra, và bên nhận có được phép tin đến mức nào?”**
+To uphold trust boundaries in authentication systems, protect every stage: **credential collection → challenge/MFA/passkey verification → session/token issuance → per-request verification → resource authorization → risk-based reauthentication/recovery**. Whenever data crosses a browser, IdP, gateway, or API, ask: **“Who is asserting this, what proof has been verified, and how far is the recipient permitted to trust it?”**

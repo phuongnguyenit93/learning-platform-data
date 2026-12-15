@@ -1,87 +1,87 @@
-# Mạng vật lý và mạng logic
+# Physical network and logical network
 
-Một doanh nghiệp có thể sử dụng cùng một hệ thống cáp quang, switch và điểm truy cập Wi-Fi để cung cấp mạng cho nhân viên, khách, ứng dụng nội bộ và máy chủ dữ liệu. Các thiết bị chia sẻ hạ tầng **vật lý** nhưng được tổ chức thành nhiều mạng **logic** với đường đi, địa chỉ và chính sách truy cập khác nhau. Hiểu hai góc nhìn này là điều kiện để thiết kế phân đoạn mạng đúng, phân tích lưu lượng thực tế và xác định nơi cần đặt các lớp phòng vệ.
+An enterprise may use the same fiber cabling, switches, and Wi-Fi access points to serve employees, guests, internal applications, and database servers. Devices share **physical** infrastructure yet are organized into multiple **logical** networks with different paths, addressing, and access policies. Understanding both views is essential for designing proper network segmentation, analyzing real traffic, and deciding where to place defensive layers.
 
-Trong chương **Mô hình mạng** của **SECURITY_NETWORK_SECURITY**, bài học giải thích cách liên hệ topology vật lý với topology logic; từ đó áp dụng firewall, VPN, IDS/IPS, xác thực kết nối, DNS, Wi-Fi và các cơ chế bảo vệ mạng trên hạ tầng vật lý, ảo hóa và đám mây. Mục tiêu không phải chỉ gọi tên hai mô hình, mà là có thể trả lời: *một gói tin thật sự đi qua đâu, được phép đi tới đâu và ai đang thực thi giới hạn đó?*
+Within the **Network Models** chapter of **SECURITY_NETWORK_SECURITY**, this lesson explains how physical topology relates to logical topology, and how firewalls, VPNs, IDS/IPS, connection authentication, DNS, Wi-Fi, and network defenses apply across physical, virtualized, and cloud infrastructure. The goal is not merely naming the two models, but being able to answer: *where does a packet actually travel, where is it allowed to go, and what enforces that boundary?*
 
-## 1. Kết quả học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **physical network/topology** và **logical network/topology** bằng thành phần, mục đích và cách quan sát.
-2. Vẽ hai sơ đồ cho cùng một hệ thống, nhận diện các thiết bị dùng chung và các miền kết nối được tách riêng.
-3. Giải thích quan hệ giữa switch port, VLAN, subnet, routing, firewall zone, VRF, VPN, VXLAN và mạng ảo trên cloud.
-4. Phân tích một luồng truy cập từ người dùng tới service theo cả đường truyền vật lý lẫn đường đi logic.
-5. Thiết kế ma trận kết nối tối thiểu và kiểm chứng việc phân đoạn mạng, kể cả đường đi ngang (*east–west*).
-6. Chẩn đoán sự cố theo lớp, tránh nhầm lỗi cáp/cổng với lỗi route, DNS, firewall, xác thực hoặc phân quyền.
+1. Distinguish **physical network/topology** from **logical network/topology** by components, purpose, and observation methods.
+2. Draw both diagrams for the same system, identifying shared hardware and logically separated connectivity domains.
+3. Explain the relationships among switch ports, VLANs, subnets, routing, firewall zones, VRFs, VPNs, VXLAN, and cloud virtual networks.
+4. Trace a user-to-service access flow along both its physical transport path and its logical path.
+5. Design a minimal connectivity matrix and verify network segmentation, including lateral (*east–west*) paths.
+6. Troubleshoot by layer, avoiding mistaking cable/port faults for routing, DNS, firewall, authentication, or authorization failures.
 
-## 2. Hai cách nhìn cùng một hệ thống
+## 2. Two views of the same system
 
-### 2.1. Mạng vật lý là gì?
+### 2.1. What is a physical network?
 
-**Mạng vật lý** mô tả các tài nguyên và liên kết thực: cáp đồng, cáp quang, sóng vô tuyến, patch panel, switch, router, firewall appliance, access point, NIC, server, máy chủ ảo hóa, rack, nguồn điện và các điểm kết nối đến nhà mạng. **Topology vật lý** trả lời những câu hỏi như:
+A **physical network** describes real hardware and transmission media: copper cables, fiber optics, radio waves, patch panels, switches, routers, firewall appliances, access points, NICs, servers, virtualization hosts, racks, power feeds, and carrier circuits. **Physical topology** answers questions such as:
 
-- Máy tính cắm vào cổng nào trên access switch? Switch nối lên distribution/core bằng các uplink nào?
-- Đường đi có dây hay vô tuyến? Chạy qua cáp quang, bộ chuyển đổi quang điện, thiết bị trung gian hay đường truyền WAN nào?
-- Những thành phần nào chia sẻ cùng một thiết bị, đường truyền, nguồn điện hoặc vị trí địa lý?
-- Nếu đứt một sợi cáp, hỏng switch hoặc mất điện rack, các dịch vụ nào bị ảnh hưởng?
+- Which port on which access switch is a computer plugged into? Which uplinks connect the switch to distribution/core?
+- Is the link wired or wireless? Does it run over fiber, media converters, intermediate gear, or a specific WAN circuit?
+- Which components share the same appliance, cable, power source, or physical location?
+- If one fiber cut, switch failure, or rack power loss occurs, which services go down?
 
-Mạng vật lý bao gồm cả mạng không dây: Wi-Fi dùng sóng vô tuyến, kênh tần số, vị trí AP, công suất phát và vùng phủ sóng. Nó không nhất thiết có hình dạng một đồ thị cáp hoàn toàn hữu hình.
+Physical networking includes wireless media: Wi-Fi relies on radio frequencies, channels, AP placement, transmit power, and coverage zones. It does not always look like a purely cabled graph.
 
-### 2.2. Mạng logic là gì?
+### 2.2. What is a logical network?
 
-**Mạng logic** mô tả cách thiết bị và workload được nhóm, định địa chỉ, định tuyến và cho phép kết nối với nhau. **Topology logic** thể hiện các miền quảng bá hoặc định tuyến, các kết nối ảo và các ranh giới chính sách, bất kể tài nguyên nằm trên phần cứng cụ thể nào.
+A **logical network** describes how devices and workloads are grouped, addressed, routed, and permitted to communicate. **Logical topology** shows broadcast or routing domains, virtual links, and policy boundaries regardless of which physical hardware hosts the resources.
 
-Ví dụ: hai laptop cùng kết nối một access point nhưng thuộc hai SSID được ánh xạ tới hai VLAN khác nhau; hai VM cùng một hypervisor nhưng nằm ở hai mạng ảo khác nhau; một microservice ở hai máy vật lý khác nhau có thể thuộc cùng overlay network. Những trường hợp đó có **liên kết vật lý dùng chung** nhưng **tổ chức logic khác nhau**.
+For example: two laptops connected to the same access point may belong to two SSIDs mapped to two different VLANs; two VMs on the same hypervisor may sit in two separate virtual networks; a microservice across two physical hosts may belong to the same overlay network. Those cases share **physical links** while having **distinct logical organization**.
 
-Thành phần logic thường gặp: MAC address và miền Ethernet ở lớp liên kết, VLAN, IP address/subnet, bảng định tuyến, VRF, virtual switch, VXLAN/overlay, VPN tunnel, VPC/VNet, route table, security group, ACL, Kubernetes pod/service network và chính sách phân đoạn.
+Common logical elements include: MAC addresses and link-layer Ethernet domains, VLANs, IP addresses/subnets, routing tables, VRFs, virtual switches, VXLAN/overlays, VPN tunnels, VPCs/VNets, route tables, security groups, ACLs, Kubernetes pod/service networks, and segmentation policies.
 
-### 2.3. Logical topology khác security boundary
+### 2.3. Logical topology differs from a security boundary
 
-Việc hai đối tượng được đặt ở **hai subnet** hoặc **hai VLAN** giúp định nghĩa miền kết nối và nơi có thể áp chính sách; điều đó **chưa bảo đảm** chúng không truy cập nhau. Nếu router cho phép định tuyến giữa hai subnet mà không lọc, chúng vẫn có thể giao tiếp. Ngược lại, hai ứng dụng cùng subnet có thể bị kiểm soát bằng host firewall hoặc chính sách workload.
+Placing two systems in **two subnets** or **two VLANs** defines connectivity domains and potential enforcement points; it **does not guarantee** they cannot reach each other. If a router routes between two subnets without filtering, they can still communicate. Conversely, two applications in the same subnet can be isolated using host firewalls or workload policies.
 
-Do đó cần phân biệt:
+Therefore, distinguish:
 
-- **Phân chia logic:** hệ thống được chia thành những miền địa chỉ và đường truyền nào?
-- **Ranh giới tin cậy:** từ miền nào sang miền nào xuất hiện thay đổi về danh tính, đặc quyền hoặc dữ liệu?
-- **Điểm thực thi:** firewall, switch ACL, cloud security group, host firewall, service mesh policy hoặc ứng dụng nào thực sự chặn truy cập trái phép?
+- **Logical partitioning:** which address spaces and transport domains is the system divided into?
+- **Trust boundary:** between which domains do assumptions about identity, privilege, or data sensitivity change?
+- **Enforcement point:** which firewall, switch ACL, cloud security group, host firewall, service mesh policy, or application actually blocks unauthorized access?
 
-Một thiết kế mạng an toàn phải chỉ rõ cả ba.
+A secure network design must explicitly define all three.
 
-## 3. So sánh nhanh
+## 3. Quick comparison
 
-| Tiêu chí | Mạng vật lý | Mạng logic |
+| Criterion | Physical network | Logical network |
 |---|---|---|
-| Đối tượng biểu diễn | Thiết bị, cổng, đường cáp, liên kết vô tuyến, vị trí | VLAN, subnet, tuyến đường, zone, tunnel, mạng ảo, policy |
-| Câu hỏi chính | “Đã cắm/nối qua đâu?” | “Ai có thể truyền đến ai và qua đường nào?” |
-| Đơn vị thường thấy | Switch, router, AP, NIC, fiber, rack, uplink | L2 broadcast domain, L3 network, VRF, VPC, overlay, security policy |
-| Thay đổi điển hình | Chuyển cáp, thay switch, bổ sung uplink | Đổi VLAN, route, IP, ACL, virtual network hoặc tunnel |
-| Sự cố đặc trưng | Mất link, hỏng transceiver, nhiễu Wi-Fi, mất nguồn | Sai VLAN, route thiếu, DNS lỗi, firewall chặn, policy mở quá rộng |
-| Bảo mật đặc trưng | Khóa rack, bảo vệ cổng, chống cắm thiết bị lạ, dự phòng | Least privilege, segmentation, IAM, ACL, TLS/mTLS, logging |
-| Khả năng quan sát | Sơ đồ rack/cáp, LLDP, trạng thái interface, đo quang, RF survey | MAC/ARP/ND, bảng VLAN, FIB/route, flow log, firewall log, service policy |
-| Rủi ro khi đọc sai | Bỏ sót điểm hỏng chung, đường cáp/đường phát sóng thực | Tưởng “cùng switch là cùng quyền”, hoặc “khác subnet là đã an toàn” |
+| Objects represented | Devices, ports, cables, radio links, locations | VLANs, subnets, routes, zones, tunnels, virtual networks, policies |
+| Core question | "Where is it plugged in / linked?" | "Who can talk to whom and via what path?" |
+| Typical units | Switch, router, AP, NIC, fiber, rack, uplink | L2 broadcast domain, L3 network, VRF, VPC, overlay, security policy |
+| Typical changes | Moving cables, replacing switches, adding uplinks | Changing VLANs, routes, IPs, ACLs, virtual networks, or tunnels |
+| Characteristic faults | Link down, bad transceiver, Wi-Fi interference, power loss | Wrong VLAN, missing route, DNS error, firewall drop, overly broad policy |
+| Characteristic security | Locked racks, port security, rogue-device blocking, redundancy | Least privilege, segmentation, IAM, ACLs, TLS/mTLS, logging |
+| Observability | Rack/cable diagrams, LLDP, interface status, optical levels, RF surveys | MAC/ARP/ND tables, VLAN tables, FIB/routes, flow logs, firewall logs, service policies |
+| Risk when misread | Missing shared failure points, real cables, or wireless paths | Assuming "same switch = same privilege" or "different subnet = already secure" |
 
-Hai mô hình **không loại trừ** nhau; cùng một thiết kế cần cả hai để vận hành và kiểm chứng bảo mật.
+The two models are **not mutually exclusive**; every design needs both for operations and security verification.
 
-## 4. Ví dụ: hai sơ đồ của cùng một văn phòng
+## 4. Example: two diagrams of the same office
 
-Giả sử doanh nghiệp có kết nối Internet, firewall, một distribution switch, một access switch, hai access point và hai máy chủ chạy ứng dụng, cơ sở dữ liệu. Nhân viên và khách truy cập Wi-Fi, nhưng khách không được truy cập mạng máy chủ nội bộ.
+Suppose an enterprise has an Internet link, a firewall, one distribution switch, one access switch, two access points, and two servers running applications and a database. Employees and guests connect via Wi-Fi, while guests must not reach internal server networks.
 
-### 4.1. Sơ đồ vật lý
+### 4.1. Physical diagram
 
 ```mermaid
 flowchart TB
-    I["Đường truyền ISP"]
+    I["ISP circuit"]
     F["Firewall / router"]
     D["Distribution switch"]
     A["Access switch"]
     AP1["Access point 1"]
     AP2["Access point 2"]
-    PC["Máy nhân viên (Ethernet)"]
+    PC["Employee desktop (Ethernet)"]
     H1["Host / hypervisor A"]
     H2["Host / hypervisor B"]
-    M["Laptop nhân viên (Wi-Fi)"]
-    G["Điện thoại khách (Wi-Fi)"]
+    M["Employee laptop (Wi-Fi)"]
+    G["Guest phone (Wi-Fi)"]
 
     I --- F
     F ---|"Uplink"| D
@@ -91,23 +91,23 @@ flowchart TB
     A --- PC
     A --- AP1
     A --- AP2
-    AP1 -. "Vô tuyến" .- M
-    AP1 -. "Vô tuyến" .- G
+    AP1 -. "Radio" .- M
+    AP1 -. "Radio" .- G
 ```
 
-Sơ đồ cho thấy AP có thể phục vụ cả hai nhóm người dùng, còn máy chủ được nối về cùng distribution switch. Nó cho biết các **điểm hỏng chung** và đường truyền cần dự phòng, nhưng chưa nói ai được truy cập cơ sở dữ liệu.
+The diagram shows that one AP serves both user groups and both servers attach to the same distribution switch. It highlights **shared failure points** and links needing redundancy, but does not tell us who may access the database.
 
-### 4.2. Sơ đồ logic
+### 4.2. Logical diagram
 
-Giả sử nhóm mạng được phân chia như sau (địa chỉ thuộc dải ví dụ riêng tư, cần thay bằng quy hoạch thực tế):
+Suppose the network is divided into the following zones (addresses are private illustrative examples; replace with real addressing plans):
 
-| Zone logic | VLAN | Subnet minh họa | Mục đích |
+| Logical zone | VLAN | Illustrative subnet | Purpose |
 |---|---:|---|---|
-| Employee | 10 | `10.20.10.0/24` | Thiết bị nhân viên đã được xác thực |
-| Guest | 20 | `10.20.20.0/24` | Internet cho khách, không vào tài nguyên nội bộ |
-| Application | 30 | `10.20.30.0/24` | API và dịch vụ ứng dụng |
-| Database | 40 | `10.20.40.0/24` | Cơ sở dữ liệu; chỉ nhận kết nối cần thiết |
-| Management | 99 | `10.20.99.0/24` | Quản trị hạ tầng có kiểm soát |
+| Employee | 10 | `10.20.10.0/24` | Authenticated employee devices |
+| Guest | 20 | `10.20.20.0/24` | Guest Internet access, blocked from internal resources |
+| Application | 30 | `10.20.30.0/24` | APIs and application services |
+| Database | 40 | `10.20.40.0/24` | Databases; accept only necessary connections |
+| Management | 99 | `10.20.99.0/24` | Controlled infrastructure management |
 
 ```mermaid
 flowchart LR
@@ -119,314 +119,314 @@ flowchart LR
     DB["VLAN 40: Database"]
     MGMT["VLAN 99: Management"]
 
-    G -->|"DNS/HTTPS đi Internet"| FW
-    E -->|"HTTPS ứng dụng"| FW
-    FW -->|"HTTPS được phép"| APP
-    APP -->|"TCP 5432 được phép"| FW
+    G -->|"DNS/HTTPS to Internet"| FW
+    E -->|"App HTTPS"| FW
+    FW -->|"Permitted HTTPS"| APP
+    APP -->|"Permitted TCP 5432"| FW
     FW --> DB
-    MGMT -->|"Đường quản trị được phép"| FW
+    MGMT -->|"Permitted admin path"| FW
     FW --> NET
 ```
 
-Các mũi tên mô tả **luồng dự kiến** chứ không khẳng định mọi packet luôn đi qua cùng một firewall: đường đi thực tế tùy vị trí default gateway, SVI, route và policy trong hạ tầng. Nếu định tuyến giữa VLAN nằm ngay trên L3 switch, cần triển khai ACL hoặc policy tương đương tại chính thiết bị đó, hoặc chuyển các luồng nhạy cảm qua firewall để kiểm tra.
+Arrows show **intended flows**, not a guarantee that every packet passes through the same firewall: actual paths depend on default gateways, SVIs, routes, and policies in the infrastructure. If inter-VLAN routing occurs directly on an L3 switch, ACLs or equivalent policies must be enforced on that switch, or sensitive flows steered through a firewall for inspection.
 
-Một switch vật lý có thể đồng thời chuyển tiếp lưu lượng của cả năm VLAN. Về mặt logic, đây là năm nhóm cần chính sách riêng. Chia VLAN không tự động có nghĩa là “đã có firewall” giữa các VLAN.
+A single physical switch can forward traffic for all five VLANs concurrently. Logically, these are five groups requiring distinct policies. Creating VLANs does not automatically mean "a firewall exists" between them.
 
-### 4.3. Ánh xạ vật lý ↔ logic
+### 4.3. Physical ↔ logical mapping
 
-| Tài nguyên vật lý | Cấu hình logic | Nhận xét bảo mật |
+| Physical resource | Logical configuration | Security notes |
 |---|---|---|
-| Port nối máy nhân viên | Access port VLAN 10 | Khóa cấu hình port; cân nhắc 802.1X/NAC |
-| Port nối AP | Trunk/ánh xạ VLAN 10 và 20 nếu thiết kế hỗ trợ | SSID Employee và Guest phải đi về đúng miền riêng |
-| Uplink access ↔ distribution switch | Trunk mang các VLAN được phép | Giới hạn danh sách VLAN; kiểm tra native VLAN và cấu hình hai đầu |
-| NIC vật lý của hypervisor | Virtual switch/uplink phục vụ mạng VM | Quản lý port group, VLAN tag, uplink và quyền thay cấu hình |
-| NIC máy chủ ứng dụng | VLAN 30; IP thuộc subnet ứng dụng | Chỉ mở cổng cần thiết từ nguồn phù hợp |
-| NIC máy chủ dữ liệu | VLAN 40; IP thuộc subnet dữ liệu | Không mở public ingress; DB dùng tài khoản tối thiểu |
-| Cổng quản trị switch/firewall/hypervisor | Management VLAN 99 hoặc mạng quản trị riêng | Hạn chế thiết bị, người dùng, giao thức và audit |
+| Port connecting employee desktop | Access port VLAN 10 | Lock down port config; consider 802.1X/NAC |
+| Port connecting AP | Trunk/mapping VLANs 10 and 20 if supported | Employee and Guest SSIDs must map to separate domains |
+| Access ↔ distribution switch uplink | Trunk carrying permitted VLANs | Prune VLAN list; check native VLAN and both ends |
+| Hypervisor physical NIC | Virtual switch/uplink serving VM networks | Govern port groups, VLAN tags, uplinks, and change rights |
+| App server NIC | VLAN 30; IP in application subnet | Open only required ports from matching sources |
+| Data server NIC | VLAN 40; IP in data subnet | No public ingress; DB uses least-privilege accounts |
+| Switch/firewall/hypervisor mgmt port | Management VLAN 99 or dedicated mgmt network | Restrict devices, users, protocols, and auditing |
 
-Khi triển khai, hãy ghi lại **chủ sở hữu chính sách** cho từng luồng: firewall trung tâm, ACL trên switch, cloud security group hay host firewall. Không thể kết luận một luồng bị chặn chỉ bằng cách nhìn tên VLAN.
+When implementing, document the **policy owner** for each flow: central firewall, switch ACL, cloud security group, or host firewall. Never assume a flow is blocked just by looking at VLAN names.
 
-## 5. VLAN, subnet và routing: ba khái niệm dễ nhầm
+## 5. VLAN, subnet, and routing: three easily confused concepts
 
-### 5.1. VLAN: phân nhóm ở lớp liên kết dữ liệu
+### 5.1. VLAN: grouping at the data link layer
 
-**VLAN (Virtual LAN)** thường tạo các miền Ethernet logic riêng trên một hoặc nhiều switch. Trong Ethernet 802.1Q, frame có thể mang thông tin VLAN tag khi đi qua đường trunk. Port dạng **access** thường gắn các frame chưa tag của một thiết bị với VLAN xác định; port dạng **trunk** mang nhiều VLAN theo cấu hình.
+A **VLAN (Virtual LAN)** normally creates separate logical Ethernet domains across one or more switches. In 802.1Q Ethernet, frames carry a VLAN tag over trunk links. An **access** port normally binds untagged frames from one device to a fixed VLAN; a **trunk** port carries multiple configured VLANs.
 
-Trong mô hình thông thường, các frame broadcast lớp 2 thuộc VLAN này không tự được chuyển vào VLAN khác. Tuy nhiên, thiết bị có chức năng định tuyến hoặc bridge đặc biệt có thể kết nối các miền, và cấu hình sai trunk/port sẽ làm mất khả năng cô lập mong muốn.
+In standard operation, Layer 2 broadcast frames in one VLAN are not forwarded into another VLAN. However, routing devices or special bridging can connect domains, and misconfigured trunks/ports break intended isolation.
 
-Các điểm cần kiểm tra: VLAN nào được phép trên trunk, mapping port/SSID/VM tới VLAN, cấu hình native/untagged VLAN, cơ chế chống loop như STP khi phù hợp, và quyền thay đổi cấu hình switch. **VLAN tag không phải danh tính bảo mật của người dùng**.
+Check: which VLANs are allowed on trunks, port/SSID/VM-to-VLAN mappings, native/untagged VLAN settings, loop prevention such as STP where appropriate, and switch admin permissions. **A VLAN tag is not a user's security identity.**
 
-### 5.2. Subnet: phân vùng địa chỉ IP
+### 5.2. Subnet: partitioning IP addresses
 
-**IP subnet** mô tả tập địa chỉ và tiền tố mạng, ví dụ `10.20.30.0/24`. Thiết bị dựa vào địa chỉ, tiền tố và bảng định tuyến để quyết định đích được coi là trực tiếp hay cần đi qua gateway. Trong triển khai Ethernet thông thường, một VLAN hay đi với một IP subnet để dễ quản lý, **nhưng hai khái niệm không đồng nhất**.
+An **IP subnet** defines a set of addresses and network prefix, such as `10.20.30.0/24`. Devices use addresses, prefixes, and routing tables to decide whether a destination is on-link or requires a gateway. In typical Ethernet deployments, one VLAN maps to one IP subnet for manageability, **but the two concepts are not identical**.
 
-- Một VLAN có thể chứa nhiều IP subnet (dù không phải lúc nào cũng là thiết kế nên chọn).
-- Một mạng IP có thể được kéo qua nhiều liên kết vật lý nhờ cơ chế L2/overlay phù hợp.
-- Cùng tiền tố IP ở hai VRF khác nhau có thể được sử dụng độc lập vì VRF có bảng route riêng.
-- Chỉ cùng `/24` trên giấy không chứng minh hai thiết bị thực sự cùng miền L2; còn phải kiểm tra đường đi và cấu hình thực tế.
+- One VLAN can hold multiple IP subnets (though rarely a recommended design).
+- One IP network can span multiple physical links via suitable L2/overlay mechanisms.
+- Identical IP prefixes in two different VRFs can operate independently because each VRF holds its own routing table.
+- Matching `/24` masks on paper does not prove two devices share an L2 domain; verify the actual path and configuration.
 
-Subnet không tự ngăn việc một máy ở subnet khác truy cập vào máy đích. Quyết định này nằm ở routing và security policy.
+A subnet does not by itself prevent a host in another subnet from reaching a target. That decision belongs to routing and security policy.
 
-### 5.3. Routing: nối các miền IP logic
+### 5.3. Routing: connecting logical IP domains
 
-**Router** hoặc **Layer-3 switch** chuyển tiếp gói giữa các mạng IP theo bảng định tuyến và các quy tắc liên quan. **Inter-VLAN routing** cho phép host ở VLAN 10 truy cập một dịch vụ ở VLAN 30 nếu có route và policy cho phép. Vì vậy:
+A **router** or **Layer 3 switch** forwards packets between IP networks according to routing tables and applicable rules. **Inter-VLAN routing** lets a host in VLAN 10 reach a service in VLAN 30 if both a route and an allowing policy exist. Thus:
 
-1. **VLAN** trả lời “frame thuộc miền L2 nào?”.
-2. **Subnet/route** trả lời “gói IP đi tới mạng đích qua đâu?”.
-3. **Firewall/ACL/IAM** trả lời “nguồn đó có được giao tiếp với đích và chức năng đó không?”.
+1. **VLAN** answers "which L2 domain does this frame belong to?"
+2. **Subnet/route** answers "where does an IP packet go to reach the destination network?"
+3. **Firewall/ACL/IAM** answers "is that source permitted to access that destination and function?"
 
-**NAT** thay đổi cách ánh xạ địa chỉ/cổng trong một luồng; NAT không phải cơ chế phân quyền hoàn chỉnh và cũng không đồng nghĩa với firewall. Đừng suy từ “không có public IP” rằng hệ thống không thể bị truy cập qua peering, VPN, proxy, NAT/forwarding hoặc một workload bị xâm nhập.
+**NAT** changes address/port mappings in a flow; NAT is not a complete authorization mechanism and is not synonymous with a firewall. Never infer from "no public IP" that a system cannot be reached via peering, VPN, proxy, NAT/forwarding, or a compromised workload.
 
-### 5.4. VRF: tách miền định tuyến
+### 5.4. VRF: separating routing domains
 
-**VRF (Virtual Routing and Forwarding)** cho phép tạo nhiều bảng định tuyến logic trên cùng router/switch. Hai tenant có thể dùng cùng không gian địa chỉ private trong các VRF khác nhau, tùy thiết kế. Muốn trao đổi giữa hai VRF cần cơ chế liên kết/route leaking hoặc thiết bị trung gian phù hợp. Cấu hình route leaking không kiểm soát có thể làm mất mục đích phân tách.
+**VRF (Virtual Routing and Forwarding)** creates multiple logical routing tables on the same router/switch. Two tenants can use identical private address spaces in separate VRFs depending on design. Communication between two VRFs requires route leaking or an intermediate device. Uncontrolled route leaking defeats separation.
 
-VRF là phân tách **mạng và đường định tuyến**; yêu cầu xác thực, mã hóa và phân quyền ứng dụng vẫn tồn tại.
+VRF separates **networks and routing paths**; requirements for authentication, encryption, and application authorization still stand.
 
-## 6. Underlay và overlay: mạng ảo nằm trên hạ tầng vật lý
+## 6. Underlay and overlay: virtual networks atop physical infrastructure
 
-Trong trung tâm dữ liệu và cloud, một **underlay network** thường cung cấp khả năng IP reachability giữa các thiết bị vật lý hoặc các điểm kết thúc tunnel. **Overlay network** tạo kết nối logic trên underlay bằng cơ chế đóng gói. Ví dụ, VXLAN có thể mang frame Ethernet của một mạng logic qua hạ tầng IP và dùng VNI để nhận diện các segment overlay.
+In data centers and clouds, an **underlay network** typically provides IP reachability between physical devices or tunnel endpoints. An **overlay network** creates logical connectivity atop the underlay via encapsulation. For instance, VXLAN carries Ethernet frames of a logical network over IP infrastructure and uses VNIs to identify overlay segments.
 
 ```mermaid
 flowchart TB
-    subgraph OVERLAY["Overlay: mạng logic ứng dụng"]
+    subgraph OVERLAY["Overlay: logical application network"]
         V1["VM A / segment X"]
         V2["VM B / segment X"]
     end
-    subgraph UNDERLAY["Underlay: hạ tầng IP vật lý"]
-        T1["VTEP tại Host A"]
-        R1["Switch / router underlay"]
-        R2["Switch / router underlay"]
-        T2["VTEP tại Host B"]
+    subgraph UNDERLAY["Underlay: physical IP infrastructure"]
+        T1["VTEP on Host A"]
+        R1["Underlay switch / router"]
+        R2["Underlay switch / router"]
+        T2["VTEP on Host B"]
     end
     V1 --> T1
-    T1 -->|"VXLAN tunnel qua IP"| R1
+    T1 -->|"VXLAN tunnel over IP"| R1
     R1 --> R2
     R2 --> T2
     T2 --> V2
 ```
 
-Trong triển khai hiện đại, EVPN có thể được dùng làm control plane phân phối thông tin reachability/endpoint cho VXLAN. Đó là cơ chế hoạt động khác với policy bảo mật: **có VNI riêng không thay thế firewall, ACL hoặc kiểm soát danh tính**.
+In modern deployments, EVPN can serve as a control plane distributing endpoint reachability for VXLAN. That is an operational mechanism distinct from security policy: **having a separate VNI does not replace firewalls, ACLs, or identity checks**.
 
-**Vấn đề vận hành thường gặp:**
+**Common operational issues:**
 
-- MTU không đủ cho phần header đóng gói, khiến một số luồng lớn gặp lỗi dù ping nhỏ vẫn thành công.
-- Underlay vẫn có route nhưng overlay lỗi do VTEP, control plane, mapping VNI hoặc policy.
-- Một cấu hình overlay sai có thể làm hai tenant lộ traffic hoặc reachability ngoài dự kiến.
-- Một lỗi ở switch/uplink vật lý có thể làm gián đoạn nhiều mạng logic chạy trên nó.
-- Telemetry của underlay và overlay cần được đối chiếu; chỉ quan sát một lớp sẽ thiếu bối cảnh.
+- Insufficient MTU for encapsulation headers, causing large flows to fail while small pings pass.
+- Underlay routes exist while overlay fails due to VTEPs, control plane, VNI mapping, or policy.
+- Overlay misconfiguration leaks traffic or reachability across tenants unexpectedly.
+- A single physical switch/uplink fault disrupts multiple logical networks riding on it.
+- Underlay and overlay telemetry must be correlated; inspecting only one layer misses context.
 
-**VPN** cũng tạo một dạng đường truyền logic qua hạ tầng khác: tunnel IPsec/WireGuard hoặc giải pháp phù hợp nối các điểm ở xa. Mục tiêu, bảo đảm mật mã và chính sách định tuyến của từng VPN khác nhau. Có tunnel hoạt động không đồng nghĩa mọi người dùng hoặc thiết bị bên trong đã được cấp quyền truy cập toàn bộ mạng đích.
+**VPNs** also build logical paths over other infrastructure: IPsec/WireGuard tunnels or similar solutions link remote sites. Goals, cryptographic guarantees, and routing policies vary by VPN. An active tunnel does not mean every user or device inside is authorized to reach the entire target network.
 
-## 7. Mạng logic trong Wi-Fi, cloud và Kubernetes
+## 7. Logical networks in Wi-Fi, cloud, and Kubernetes
 
-### 7.1. Wi-Fi: một AP, nhiều miền logic
+### 7.1. Wi-Fi: one AP, multiple logical domains
 
-Một AP có thể phát hai SSID, ví dụ `Corp` và `Guest`, trên cùng phần cứng, băng tần và liên kết uplink. Mỗi SSID có thể được ánh xạ tới VLAN, policy hoặc tunnel khác nhau. Nhân viên có thể dùng WPA2/WPA3-Enterprise với 802.1X/EAP và RADIUS; khách có thể dùng mạng tách biệt với client isolation và chính sách chỉ ra Internet.
+One AP can broadcast two SSIDs, such as `Corp` and `Guest`, using the same radio hardware, band, and uplink. Each SSID can map to a different VLAN, policy, or tunnel. Employees may use WPA2/WPA3-Enterprise with 802.1X/EAP and RADIUS; guests may join an isolated network with client isolation and Internet-only policy.
 
-Tuy nhiên **SSID không tự là security boundary mạnh**. Phải kiểm tra cách AP/controller bridge hoặc tunnel traffic, VLAN gắn vào uplink, ACL/firewall giữa các mạng, quyền truy cập từ thiết bị khách tới tài nguyên nội bộ và từ khách này tới khách khác. Về vật lý, hai nhóm vẫn chia sẻ phổ vô tuyến và năng lực AP, nên nhiễu hoặc quá tải có thể ảnh hưởng cả hai.
+However, **an SSID is not a strong security boundary by itself**. Inspect how the AP/controller bridges or tunnels traffic, which VLANs sit on the uplink, inter-network ACLs/firewalls, and whether guests can reach internal assets or peer guests. Physically, both groups still share RF spectrum and AP capacity, so interference or overload can affect both.
 
-### 7.2. Cloud: VPC/VNet trên hạ tầng do nhà cung cấp quản lý
+### 7.2. Cloud: VPC/VNet atop provider-managed physical infrastructure
 
-Trong cloud, người dùng ít nhìn thấy switch/cáp bên dưới; họ thiết kế VPC/VNet, subnet, route table, internet/NAT gateway, peering, transit gateway, firewall, security group và network ACL theo dịch vụ của nhà cung cấp. VPC hoặc VNet là **miền mạng logic** trên hạ tầng vật lý dùng chung có cơ chế cô lập của nhà cung cấp.
+In the cloud, users rarely see underlying switches or cables; they design VPCs/VNets, subnets, route tables, internet/NAT gateways, peering, transit gateways, firewalls, security groups, and network ACLs using provider services. A VPC or VNet is a **logical network domain** atop shared physical infrastructure isolated by the provider.
 
-Ví dụ một kiến trúc ứng dụng phổ biến:
+Example of a common application architecture:
 
-| Nhóm tài nguyên | Network placement | Đường truy cập dự kiến |
+| Resource group | Network placement | Expected access path |
 |---|---|---|
-| Public load balancer | Subnet/điểm truy cập public theo thiết kế | Nhận HTTPS từ Internet |
-| Application service | Subnet private | Chỉ nhận từ load balancer và các service được phép |
-| Database | Subnet private riêng | Chỉ nhận kết nối DB từ application service |
-| Quản trị | Đường quản trị có danh tính và quyền được kiểm soát | Không mở SSH/RDP tùy ý từ Internet |
+| Public load balancer | Public subnet/entry point per design | Receives HTTPS from Internet |
+| Application service | Private subnet | Accepts traffic only from load balancer and permitted services |
+| Database | Dedicated private subnet | Accepts DB connections only from application service |
+| Management | Identity- and privilege-controlled admin path | No arbitrary SSH/RDP from Internet |
 
-Một subnet được gọi là “private” chủ yếu mô tả đường định tuyến/khả năng công khai trong thiết kế, **không thay thế** security group, IAM, chính sách DB và xác minh ứng dụng. Peering, VPN site-to-site, gateway khác hoặc kết nối outbound có thể tạo thêm đường đi cần kiểm tra. Các tính năng và quy tắc cụ thể khác nhau giữa AWS, Azure, GCP và từng dịch vụ: phải xác minh trên nền tảng đang dùng.
+Calling a subnet "private" mostly describes routing/public exposure in design; it **does not replace** security groups, IAM, DB policies, and application verification. Peering, site-to-site VPNs, other gateways, or outbound paths can introduce extra paths to review. Features and rules differ across AWS, Azure, GCP, and individual services: verify against the active platform.
 
-### 7.3. Kubernetes: pod network và service abstraction
+### 7.3. Kubernetes: pod networks and service abstraction
 
-Pod có thể nhận địa chỉ IP theo CNI, được phân bố trên nhiều node vật lý, còn **Service** cung cấp địa chỉ/tên ổn định ở mức logic và chuyển tiếp tới endpoint phù hợp. Kubernetes namespace là phạm vi tổ chức và quản lý đối tượng; **không tự là hàng rào mạng**. `NetworkPolicy` mô tả các luồng được phép giữa pod/namespace/IP, nhưng khả năng thực thi phụ thuộc CNI và các policy khác.
+Pods receive IP addresses via the CNI and can be scheduled across many physical nodes, while a **Service** provides a stable logical address/name forwarding to healthy endpoints. A Kubernetes namespace is an object organization and scoping unit; **it is not a network barrier**. `NetworkPolicy` defines permitted flows among pods/namespaces/IPs, though enforcement depends on the CNI and other active policies.
 
-Ví dụ hai pod cùng node vẫn có thể nằm ở các nhóm quyền khác nhau; hai pod ở hai node có thể giao tiếp qua overlay trên underlay. Ngược lại, cấu hình `hostNetwork`, host-level access, egress và các đường đi ngoài CNI có thể cần kiểm soát bổ sung. Cần kiểm tra cả bảo mật service-to-service (mTLS, identity và authorization), không chỉ network reachability.
+For example, two pods on the same node can belong to different privilege tiers; two pods on different nodes can communicate over an overlay on top of the underlay. Conversely, `hostNetwork`, host-level access, egress, and non-CNI paths may require extra controls. Verify service-to-service security (mTLS, identity, authorization) alongside network reachability.
 
-## 8. Theo dấu một luồng qua cả hai mô hình
+## 8. Tracing one flow through both models
 
-Hãy xem một nhân viên trên Wi-Fi truy cập `https://orders.example.test` để xem đơn hàng. Hệ thống có DNS resolver, gateway HTTPS, Order API và PostgreSQL.
+Consider an employee on Wi-Fi accessing `https://orders.example.test` to check an order. The system includes a DNS resolver, HTTPS gateway, Order API, and PostgreSQL.
 
-**Giai đoạn 1 – Kết nối vật lý:** laptop liên lạc qua sóng Wi-Fi tới AP. Frame đi qua uplink Ethernet và switch đến thiết bị thực hiện routing/firewall. Nếu Wi-Fi nhiễu, AP mất nguồn hoặc trunk bị đứt, kết nối thất bại ngay cả khi mọi route và policy logic đều đúng.
+**Phase 1 – Physical link:** the laptop communicates over Wi-Fi radio to an AP. Frames travel over Ethernet uplinks and switches to the routing/firewall device. RF interference, a powered-off AP, or a severed trunk breaks connectivity even if every logical route and policy is right.
 
-**Giai đoạn 2 – Gia nhập mạng logic:** xác thực mạng 802.1X thành công có thể khiến client được gán vào VLAN Employee theo policy. Client nhận thông số IP/gateway/DNS qua DHCP hoặc cấu hình khác. Nếu bị gán nhầm VLAN Guest, truy cập ứng dụng nội bộ có thể bị chặn một cách đúng đắn.
+**Phase 2 – Joining the logical network:** successful 802.1X authentication assigns the client to the Employee VLAN per policy. The client obtains IP/gateway/DNS via DHCP or another config method. If assigned to the Guest VLAN instead, internal app access should be legitimately blocked.
 
-**Giai đoạn 3 – Phân giải tên:** client hỏi DNS về `orders.example.test`. Kết quả và đường truy cập DNS phụ thuộc thiết kế (DNS nội bộ, split-horizon, resolver bảo mật, DNS over HTTPS...). Phân giải thành công chỉ chứng minh tên đã được ánh xạ thành địa chỉ theo resolver hiện dùng, **không chứng minh** endpoint là dịch vụ đáng tin.
+**Phase 3 – Name resolution:** the client queries DNS for `orders.example.test`. Answers and DNS paths depend on design (internal DNS, split-horizon, secure resolver, DNS over HTTPS, etc.). Successful resolution proves only that the name mapped to an address via the active resolver; **it does not prove** the endpoint is a trusted service.
 
-**Giai đoạn 4 – Định tuyến và kết nối:** client tra route, gửi gói qua gateway nếu đích không thuộc phạm vi trực tiếp; gateway/firewall kiểm tra nguồn, đích, cổng và trạng thái kết nối. Tùy topology, HTTPS có thể đi qua Internet hoặc đường private tới reverse proxy/load balancer. Kiểm tra đường thực tế, không suy đoán từ tên zone.
+**Phase 4 – Routing and connectivity:** the client checks routes and sends packets via its gateway if the target is off-link; the gateway/firewall checks source, destination, port, and connection state. Depending on topology, HTTPS traverses the Internet or a private path to the reverse proxy/load balancer. Verify the real path rather than guessing from zone names.
 
-**Giai đoạn 5 – TLS và danh tính:** TLS bảo vệ lưu lượng trên đường truyền và giúp client xác minh máy chủ qua chứng chỉ theo cấu hình. Gateway/API xác thực người dùng hoặc token. Một kết nối được mã hóa và có IP nhân viên vẫn có thể chứa request độc hại, nên kiểm tra input và phân quyền phải được duy trì.
+**Phase 5 – TLS and identity:** TLS protects data in transit and lets the client verify the server via its certificate per configuration. The gateway/API authenticates the user or token. An encrypted connection from an employee IP can still carry malicious requests, so input validation and authorization remain mandatory.
 
-**Giai đoạn 6 – Lưu lượng ngang tới backend:** gateway chuyển request tới Order API theo policy của application zone. API dùng kết nối DB có quyền cần thiết để đọc đơn hàng. Mỗi chặng có thể chạy trên VM khác host, container, overlay hoặc cùng máy vật lý; cần bảo vệ cả traffic east–west.
+**Phase 6 – East–west to backend:** the gateway forwards requests to the Order API per application-zone policy. The API uses a scoped DB connection to read the order. Each hop may run on different VM hosts, containers, overlays, or the same physical server; protect east–west traffic at every hop.
 
-**Giai đoạn 7 – Quyết định truy cập dữ liệu:** API xác định người dùng có quyền đọc đơn hàng cụ thể hay không. Đây là **ranh giới logic ở tầng ứng dụng**; VLAN/subnet không thể tự đảm nhiệm logic sở hữu bản ghi.
+**Phase 7 – Data access decision:** the API checks whether the user is authorized to read that specific order. This is an **application-layer logical boundary**; VLANs and subnets cannot enforce record-ownership logic.
 
-**Giai đoạn 8 – Quan sát:** kết hợp Wi-Fi/AP telemetry, switch interface counters, routing table, firewall logs, DNS logs, flow logs và application traces theo thời gian/request ID. Một lỗi người dùng thấy là “không mở được trang” có thể nằm ở nhiều lớp khác nhau.
+**Phase 8 – Observability:** correlate Wi-Fi/AP telemetry, switch interface counters, routing tables, firewall logs, DNS logs, flow logs, and application traces by timestamp and request ID. A user-reported "page won't load" error can originate at any of these layers.
 
-### Ma trận minh họa cho luồng hợp lệ
+### Illustrative matrix for valid flows
 
-| Nguồn | Đích | Cổng/giao thức minh họa | Chính sách mong muốn | Nơi xác minh |
+| Source | Destination | Illustrative port/protocol | Desired policy | Where to verify |
 |---|---|---|---|---|
-| Employee VLAN | DNS resolver được phép | UDP/TCP 53 hoặc DNS bảo mật theo thiết kế | Chỉ tới resolver đã chọn | ACL/firewall, DNS logs |
-| Employee VLAN | HTTPS gateway | TCP 443 | Cho phép; cần TLS và kiểm soát user | Firewall, gateway, ứng dụng |
-| Guest VLAN | HTTPS gateway nội bộ | TCP 443 | Từ chối nếu là ứng dụng chỉ dành cho nhân viên | Firewall/ACL và xác thực ứng dụng |
-| Guest VLAN | Internet | HTTPS/DNS theo policy | Cho phép có kiểm soát | Edge firewall/NAT/DNS |
-| Gateway | Order API | TCP 8443 | Chỉ nguồn gateway được gọi; TLS/mTLS khi phù hợp | SG/ACL và xác thực service |
-| Order API | PostgreSQL | TCP 5432 | Chỉ API được kết nối; DB auth/role riêng | Network policy + DB |
-| Employee VLAN | PostgreSQL | TCP 5432 | Từ chối trực tiếp | Firewall/ACL |
-| Management zone | Thiết bị quản trị | SSH/HTTPS theo nhu cầu | MFA, RBAC, audit, nguồn được phép | IAM/ZTNA/bastion, host ACL |
+| Employee VLAN | Approved DNS resolver | UDP/TCP 53 or secure DNS per design | Only to chosen resolver | ACL/firewall, DNS logs |
+| Employee VLAN | HTTPS gateway | TCP 443 | Allow; require TLS and user auth | Firewall, gateway, app |
+| Guest VLAN | Internal HTTPS gateway | TCP 443 | Deny if employee-only app | Firewall/ACL and app auth |
+| Guest VLAN | Internet | HTTPS/DNS per policy | Controlled allow | Edge firewall/NAT/DNS |
+| Gateway | Order API | TCP 8443 | Gateway source only; TLS/mTLS where suitable | SG/ACL and service auth |
+| Order API | PostgreSQL | TCP 5432 | API only; dedicated DB auth/role | Network policy + DB |
+| Employee VLAN | PostgreSQL | TCP 5432 | Deny direct access | Firewall/ACL |
+| Management zone | Managed devices | SSH/HTTPS as needed | MFA, RBAC, audit, approved sources | IAM/ZTNA/bastion, host ACL |
 
-Các cổng chỉ dùng để minh họa; hãy thay bằng cổng và giao thức thực tế. Mỗi dòng cần chủ sở hữu policy, nguồn/đích rõ ràng và kiểm thử cho cả luồng được phép lẫn luồng bị chặn.
+Ports are illustrative only; substitute real ports and protocols. Each row needs a policy owner, unambiguous source/destination, and tests for both permitted and blocked flows.
 
-## 9. Liên hệ với an toàn mạng: đe dọa ở từng lớp
+## 9. Connecting to network security: threats at each layer
 
-Một mô hình mạng chỉ hữu ích cho bảo mật khi ta biết kẻ tấn công có thể kiểm soát thành phần nào và hậu quả khi một ranh giới không được thực thi.
+A network model helps security only when you know what an attacker can control and what happens when a boundary is not enforced.
 
-| Tình huống | Góc nhìn vật lý | Góc nhìn logic / hành vi | Kiểm soát, bằng chứng cần có |
+| Scenario | Physical perspective | Logical / behavioral perspective | Controls and evidence needed |
 |---|---|---|---|
-| Cắm thiết bị trái phép vào ổ mạng | Ổ cắm, access switch, cổng đang hoạt động | Thiết bị bị gán mạng nào, có quyền truy cập gì? | 802.1X/NAC, quản lý port, logging |
-| Guest truy cập được file server | Dùng cùng AP/uplink | VLAN/ACL/gateway bị cấu hình rộng hoặc thiếu policy | SSID→VLAN mapping, route/ACL, negative test |
-| Từ một VM bị xâm nhập quét các VM khác | VM có thể cùng hoặc khác host | East–west reachability quá rộng | Microsegmentation, host firewall, IDS/flow log |
-| Mất Internet toàn văn phòng | Đường ISP, firewall hoặc nguồn mất | Route failover, DNS và policy có hoạt động sau chuyển tuyến? | Redundancy, theo dõi interface/BGP/health |
-| Truy cập dữ liệu chéo tenant | Tenant có thể dùng chung hạ tầng | Routing/segmentation sai hoặc API thiếu phân quyền | VRF/VNI/SG phù hợp; authz theo tenant |
-| Mất kết nối khi tăng MTU payload | Liên kết vật lý vẫn up | Overlay/tunnel đóng gói làm vượt MTU/PMTUD không hoạt động | Kiểm tra MTU end-to-end, counters, capture |
-| Workload gửi request tới metadata cloud | Không có đường cáp mới | Egress route/policy cho phép vượt boundary không mong muốn | Chặn đích nhạy cảm, kiểm soát SSRF, egress log |
-| Tấn công vào DNS resolver | Máy nguồn vẫn kết nối Wi-Fi/Ethernet | Kết quả phân giải bị giả mạo/sửa đổi hoặc policy resolver sai | DNS policy, xác minh nguồn, DNSSEC nơi phù hợp, logging |
+| Plugging a rogue device into a wall jack | Jack, access switch, live port | Which network is it assigned to and what can it reach? | 802.1X/NAC, port management, logging |
+| Guest accesses a file server | Shares the same AP/uplink | VLAN/ACL/gateway misconfigured wide or missing policy | SSID→VLAN mapping, routes/ACLs, negative tests |
+| Compromised VM scans other VMs | VMs may share or sit on different hosts | Overly broad east–west reachability | Microsegmentation, host firewalls, IDS/flow logs |
+| Office-wide Internet outage | ISP link, firewall, or power lost | Do route failover, DNS, and policies work after failover? | Redundancy, interface/BGP/health monitoring |
+| Cross-tenant data access | Tenants may share physical hardware | Wrong routing/segmentation or missing API authorization | Proper VRF/VNI/SG; tenant-scoped authz |
+| Connections drop as payload size grows | Physical link stays up | Overlay/tunnel encapsulation exceeds MTU / broken PMTUD | End-to-end MTU checks, counters, captures |
+| Workload requests cloud metadata | No physical cable changed | Egress route/policy permits crossing unintended boundary | Block sensitive targets, anti-SSRF, egress logs |
+| Attack against DNS resolver | Source stays on Wi-Fi/Ethernet | Forged/altered answers or weak resolver policy | DNS policy, source checks, DNSSEC where suitable, logging |
 
-**STRIDE** giúp đặt câu hỏi có hệ thống trên từng đường đi: giả mạo danh tính (*Spoofing*), sửa đổi (*Tampering*), chối bỏ (*Repudiation*), lộ thông tin (*Information disclosure*), từ chối dịch vụ (*Denial of service*) và leo thang quyền (*Elevation of privilege*). Ví dụ, việc thiết bị khách ở cùng AP không trực tiếp cho phép giả mạo nhân viên; rủi ro cụ thể xuất hiện nếu ánh xạ SSID/VLAN, xác thực thiết bị, route và policy cho phép truy cập trái phép.
+**STRIDE** prompts systematic questions along every path: *Spoofing*, *Tampering*, *Repudiation*, *Information disclosure*, *Denial of service*, and *Elevation of privilege*. For instance, a guest device on the same AP cannot directly impersonate an employee; the concrete risk arises if SSID/VLAN mapping, device auth, routing, and policies fail to enforce isolation.
 
-### Phòng vệ nhiều lớp theo topology
+### Defense in depth aligned to topology
 
-- **Lớp vật lý:** kiểm soát truy cập phòng máy/rack, bảo vệ cáp và cổng, điện dự phòng, thiết bị và liên kết dự phòng, giám sát tình trạng AP/switch.
-- **Lớp liên kết:** xác thực 802.1X/NAC, VLAN assignment, giới hạn trunk, bảo vệ chống loop và các tấn công L2 phù hợp khả năng switch.
-- **Lớp mạng:** subnet/routing/VRF, firewall, ACL, phân đoạn nội bộ, kiểm soát VPN và egress, IPsec nếu cần.
-- **Lớp transport/ứng dụng:** TLS/mTLS, xác thực chủ thể, phân quyền tài nguyên, xác thực input, chính sách API và log/audit.
-- **Lớp quan sát và phản ứng:** IDS/IPS, flow logs, anomaly detection, inventory và kiểm thử định kỳ các đường đi.
+- **Physical layer:** room/rack access controls, cable and port protection, backup power, redundant gear/links, AP/switch health monitoring.
+- **Link layer:** 802.1X/NAC authentication, VLAN assignment, trunk pruning, loop protection, and L2 attack mitigations supported by switches.
+- **Network layer:** subnets/routing/VRFs, firewalls, ACLs, internal segmentation, VPN and egress controls, IPsec where needed.
+- **Transport/application layer:** TLS/mTLS, principal authentication, resource authorization, input validation, API policies, and audit logs.
+- **Detection and response layer:** IDS/IPS, flow logs, anomaly detection, asset inventory, and regular path testing.
 
-Không lớp nào bù được mọi cấu hình sai ở lớp khác. Ví dụ, mã hóa TLS bảo vệ nội dung lưu lượng nhưng không ngăn dịch vụ gọi sai đích; VLAN giới hạn phạm vi L2 nhưng không tự xác minh người dùng có quyền xem một bản ghi.
+No layer compensates for every misconfiguration at another layer. For example, TLS encryption protects traffic contents but does not stop a service from calling the wrong target; VLANs constrain L2 broadcast scope but do not verify whether a user may view a record.
 
-## 10. Quan sát và gỡ lỗi theo thứ tự
+## 10. Observing and debugging in order
 
-Khi người dùng báo “mạng không vào được API”, hãy kiểm tra vấn đề theo hai sơ đồ và ghi kết quả có thể đối chiếu.
+When users report "the network can't reach the API," inspect across both diagrams and record verifiable findings.
 
-### 10.1. Trình tự đề xuất
+### 10.1. Recommended sequence
 
-1. **Tài sản và thời điểm:** xác định client, SSID/cổng, hostname/IP đích, giao thức/cổng, thời gian, thay đổi gần nhất.
-2. **Physical/link:** kiểm tra nguồn, trạng thái NIC/interface, Wi-Fi RSSI/chất lượng kết nối, lỗi CRC, uplink và trạng thái thiết bị trung gian.
-3. **L2/logical membership:** client được gán vào VLAN nào? Access/trunk đúng chưa? AP map SSID tới VLAN nào? Có MAC học trên cổng kỳ vọng không?
-4. **L3/routing:** địa chỉ IP, subnet mask/prefix, gateway, route, VRF, route table, đường trở về có đúng không? Có thay đổi NAT không?
-5. **Name resolution:** tên được phân giải thành địa chỉ nào, resolver nào trả lời, có dùng split DNS hoặc proxy không?
-6. **L4/network policy:** thử TCP đến đúng cổng; xem firewall/ACL/SG/NetworkPolicy/host firewall và trạng thái phiên. Lưu ý bất đối xứng định tuyến có thể làm stateful firewall chặn.
-7. **TLS/auth/application:** kiểm tra chứng chỉ, hostname, TLS handshake, mã HTTP, log xác thực/phân quyền, health của service và DB.
-8. **Đối chiếu telemetry:** dùng timestamp và correlation ID để xác định chính xác chặng lỗi; không tùy tiện nới ACL toàn mạng để “thử cho nhanh”.
+1. **Asset and timestamp:** identify client, SSID/port, target hostname/IP, protocol/port, time, and recent changes.
+2. **Physical/link:** check power, NIC/interface state, Wi-Fi RSSI/link quality, CRC errors, uplinks, and intermediate gear health.
+3. **L2/logical membership:** which VLAN was the client placed in? Are access/trunk configs right? How does the AP map SSID to VLAN? Is the MAC learned on the expected port?
+4. **L3/routing:** IP address, subnet mask/prefix, gateway, routes, VRF, route tables, return paths? Any NAT changes?
+5. **Name resolution:** what IP did the name resolve to, which resolver answered, is split DNS or a proxy involved?
+6. **L4/network policy:** test TCP to the exact port; check firewall/ACL/SG/NetworkPolicy/host firewall and session state. Remember asymmetric routing can trigger stateful firewall drops.
+7. **TLS/auth/application:** check certificates, hostname, TLS handshake, HTTP status codes, auth/authz logs, service and DB health.
+8. **Correlate telemetry:** use timestamps and correlation IDs to isolate the exact failing hop; never loosen network-wide ACLs just "to test quickly."
 
-### 10.2. Một số lệnh quan sát (Linux, chạy trên hệ thống được phép)
+### 10.2. Observation commands (Linux, run on authorized systems)
 
 ```bash
-# Xem interface, địa chỉ và bảng định tuyến ở host hiện tại
+# View interfaces, addresses, and routing tables on the current host
 ip -br link
 ip -br addr
 ip route
 ip -6 route
 
-# Kiểm tra phân giải DNS và đường kết nối ứng dụng
+# Check DNS resolution and application connectivity
 getent ahosts orders.example.test
 curl -v --connect-timeout 5 https://orders.example.test/health
 
-# Kiểm tra cổng TCP bằng công cụ phù hợp có sẵn ở máy
+# Check TCP port with an available host tool
 nc -vz -w 3 orders.example.test 443
 
-# Nếu trên Linux bridge có VLAN filtering, kiểm tra VLAN port mapping
+# If a Linux bridge uses VLAN filtering, inspect VLAN port mappings
 bridge vlan show
 ```
 
-Kết quả `curl` có TLS/HTTP response chứng minh đã qua được một số lớp tương ứng, nhưng không tự chứng minh tất cả đường khác đều an toàn. `ping` không thành công cũng chưa đủ kết luận host mất kết nối: ICMP có thể bị chặn trong khi HTTPS hoạt động. Một route hiển thị trên máy nguồn không chứng minh policy ở mọi hop cho phép packet đi tới đích.
+A `curl` result showing a TLS/HTTP response proves traffic passed through the corresponding layers, yet does not prove other paths are secure. A failed `ping` does not prove a host is down: ICMP may be blocked while HTTPS works. A route visible on the source host does not prove policies at every intermediate hop permit packets to reach the target.
 
-Trên switch quản lý, quan sát interface status, MAC address table, VLAN membership, LLDP neighbors và counters theo cú pháp của nhà sản xuất. Trên cloud, xem VPC flow logs, route tables, security group và network ACL. Với overlay, thêm trạng thái tunnel/VTEP, VNI, MTU và các policy workload; với Wi-Fi, thêm kết quả 802.1X/RADIUS và VLAN assignment. Việc đọc gói tin (packet capture) chỉ nên làm tại điểm quan sát được cấp quyền, đồng thời hạn chế thu thập thông tin nhạy cảm.
+On managed switches, inspect interface status, MAC address tables, VLAN membership, LLDP neighbors, and counters per vendor syntax. In the cloud, inspect VPC flow logs, route tables, security groups, and network ACLs. For overlays, also check tunnel/VTEP state, VNIs, MTU, and workload policies; for Wi-Fi, inspect 802.1X/RADIUS outcomes and VLAN assignment. Packet captures should run only at authorized vantage points while minimizing collection of sensitive data.
 
-### 10.3. Phân biệt nhanh các biểu hiện
+### 10.3. Quickly distinguishing symptoms
 
-| Dấu hiệu | Giả thuyết nên kiểm tra trước | Không nên suy diễn |
+| Symptom | Hypothesis to check first | Do not jump to |
 |---|---|---|
-| Interface `DOWN`, không thấy sóng AP | Cáp, nguồn, transceiver, RF/SSID | “Firewall đang chặn” |
-| Có Wi-Fi nhưng sai dải IP | VLAN assignment, DHCP, 802.1X policy | “AP đã ổn nên mạng đúng” |
-| DNS trả địa chỉ sai | Resolver, record, split-horizon/cache | “TCP 443 ở server bị lỗi” |
-| DNS đúng, TCP timeout | Route, ACL, SG, service listener, đường về | “API đã từ chối quyền” |
-| TCP thành công, TLS lỗi | Certificate/hostname, TLS policy, proxy | “Subnet không thông” |
-| HTTP 401/403 | Xác thực, token, phân quyền, gateway policy | “Mất uplink” |
-| Chỉ packet lớn thất bại | MTU/PMTUD, tunnel, fragmentation/encapsulation | “Ứng dụng hoàn toàn không reachable” |
+| Interface `DOWN`, no AP signal | Cable, power, transceiver, RF/SSID | "The firewall is blocking it" |
+| Connected to Wi-Fi but wrong IP range | VLAN assignment, DHCP, 802.1X policy | "AP is fine so the network is right" |
+| DNS returns wrong IP | Resolver, records, split-horizon/cache | "TCP 443 on the server is broken" |
+| DNS right, TCP times out | Route, ACL, SG, service listener, return path | "The API denied permission" |
+| TCP succeeds, TLS fails | Certificate/hostname, TLS policy, proxy | "Subnets aren't routing" |
+| HTTP 401/403 | Authentication, token, authorization, gateway policy | "Uplink is down" |
+| Only large packets fail | MTU/PMTUD, tunnel, fragmentation/encapsulation | "The app is completely unreachable" |
 
-## 11. Thiết kế phân đoạn: từ sơ đồ đến chính sách
+## 11. Designing segmentation: from diagrams to policy
 
-Quy trình làm việc có thể áp dụng với LAN, trung tâm dữ liệu hoặc cloud:
+This workflow applies to LANs, data centers, or the cloud:
 
-**Bước 1 – Kiểm kê và gắn nhãn tài sản.** Liệt kê client, thiết bị mạng, workload, dữ liệu, môi trường, owner và mức nhạy cảm. Ghi cả IP/hostname, VLAN/VPC, vị trí vật lý, phụ thuộc DNS/NTP và đường quản trị.
+**Step 1 – Inventory and label assets.** List clients, network gear, workloads, data stores, environments, owners, and sensitivity levels. Include IPs/hostnames, VLANs/VPCs, physical locations, DNS/NTP dependencies, and admin paths.
 
-**Bước 2 – Vẽ physical topology.** Đánh dấu ISP, cáp/uplink, switch/router/firewall, AP, host, nguồn điện và đường dự phòng. Nhận diện những thành phần mà nhiều zone cùng phụ thuộc.
+**Step 2 – Draw the physical topology.** Mark ISPs, cables/uplinks, switches/routers/firewalls, APs, hosts, power feeds, and redundant paths. Identify shared components across multiple zones.
 
-**Bước 3 – Vẽ logical topology.** Đánh dấu VLAN/subnet, VRF, route tables, security zones, overlay/tunnel, network identities, gateway, DNS và các đường kết nối giữa service. Đừng quên luồng outbound và east–west.
+**Step 3 – Draw the logical topology.** Mark VLANs/subnets, VRFs, route tables, security zones, overlays/tunnels, network identities, gateways, DNS, and service-to-service paths. Include outbound and east–west flows.
 
-**Bước 4 – Tạo ma trận kết nối.** Mỗi dòng ghi nguồn, đích, protocol/port, mục đích nghiệp vụ, danh tính, policy thực thi và cách kiểm thử. Mặc định từ chối các kết nối không có nhu cầu rõ ràng.
+**Step 4 – Build a connectivity matrix.** Each row specifies source, destination, protocol/port, business purpose, identity, enforcing policy, and test case. Default-deny connections lacking clear justification.
 
-**Bước 5 – Đặt policy tại đúng điểm.** Nếu inter-VLAN routing trên L3 switch thì phải kiểm soát tại đó hoặc bắt buộc đi qua firewall thích hợp. Nếu microservice giao tiếp trực tiếp trong cluster, thêm network policy/identity tương ứng. Nếu dùng cloud, rà soát tất cả peering, gateway và route không hiển thị rõ ở sơ đồ đơn giản.
+**Step 5 – Place policies at the right points.** If inter-VLAN routing runs on an L3 switch, enforce controls there or force traffic through a suitable firewall. If microservices communicate directly in a cluster, add network policies and workload identity. In cloud, audit all peering, gateways, and routes omitted from simplified diagrams.
 
-**Bước 6 – Kiểm tra thực tế.** Thực hiện cả positive test (luồng hợp lệ hoạt động) và negative test (luồng trái phép bị chặn). Thử từ nhiều điểm nguồn, cả IPv4/IPv6 nếu triển khai, và kiểm tra đường dự phòng khi có chuyển tuyến.
+**Step 6 – Test in reality.** Run both positive tests (valid flows succeed) and negative tests (unauthorized flows fail). Test from multiple sources, across IPv4/IPv6 if deployed, and across failover paths.
 
-**Bước 7 – Theo dõi drift.** Sau thay đổi VLAN, SSID, router, firewall rule, hạ tầng ảo hoặc topology cloud, đối chiếu cấu hình thực tế với sơ đồ và kết quả kiểm thử; lưu bằng chứng thay đổi và log.
+**Step 7 – Monitor drift.** After changes to VLANs, SSIDs, routers, firewall rules, virtual infra, or cloud topology, reconcile live config with diagrams and test outcomes; retain change evidence and logs.
 
-### Hai phép thử minh họa
+### Two illustrative tests
 
-**Positive test:** máy của nhân viên sau khi xác thực 802.1X vào Employee VLAN, có IP/DNS/gateway đúng, truy cập HTTPS gateway thành công; gateway gọi Order API; Order API kết nối DB với đúng quyền và trả kết quả cho tài khoản có quyền.
+**Positive test:** an employee laptop authenticates via 802.1X into the Employee VLAN, gets the right IP/DNS/gateway, reaches the HTTPS gateway, the gateway calls the Order API, the Order API queries the DB with scoped privileges, and data returns to an authorized account.
 
-**Negative test:** máy khách thuộc Guest VLAN hoặc một pod không được phép thử mở TCP tới DB; kết nối bị chặn ở policy mạng. Nếu máy khách vẫn mở được TCP tới DB nhưng bị DB từ chối đăng nhập, nghĩa là **lớp xác thực DB có hoạt động nhưng policy phân đoạn chưa đạt yêu cầu**.
+**Negative test:** a guest device in the Guest VLAN or an unauthorized pod tries opening a TCP connection to the DB; the connection is blocked by network policy. If the guest can still open TCP to the DB and only gets rejected by a DB login failure, then **DB authentication worked, but network segmentation policy failed**.
 
-Đây là lý do phải kiểm thử kết quả ở từng lớp thay vì chỉ dựa vào việc “đăng nhập không thành công”.
+This is why every layer must be verified independently rather than relying on "login failed."
 
-## 12. Những hiểu lầm thường gặp
+## 12. Common misconceptions
 
-**“Cùng switch là cùng mạng.”** Một switch có thể mang nhiều VLAN hoặc VRF/virtual network ở các mức khác nhau. Muốn biết hai máy có chung miền L2 hay không cần xem port membership và cấu hình chuyển tiếp.
+**"Same switch means same network."** A switch can carry many VLANs or VRFs/virtual networks at different layers. To know if two hosts share an L2 domain, inspect port membership and forwarding config.
 
-**“Khác VLAN là không giao tiếp được.”** Router/L3 switch có thể định tuyến giữa VLAN. Phải xem route và ACL/firewall để biết giao tiếp có được cho phép hay không.
+**"Different VLANs cannot communicate."** Routers/L3 switches can route between VLANs. Check routes and ACLs/firewalls to know whether communication is permitted.
 
-**“Cùng subnet thì không có ranh giới bảo mật.”** Host firewall, network policy, IAM và phân quyền ứng dụng vẫn có thể phân tách mức truy cập, dù cùng subnet. Ngược lại, cùng subnet không bảo đảm hai host có reachability thực tế.
+**"Same subnet means no security boundary exists."** Host firewalls, network policies, IAM, and application authorization can still isolate access within the same subnet. Conversely, being in the same subnet does not guarantee reachability.
 
-**“Mạng cloud không có topology vật lý.”** Cloud vẫn chạy trên thiết bị, đường truyền và vùng lỗi vật lý; nhà cung cấp trừu tượng hóa nhiều chi tiết. Thiết kế cần xét availability zone, vùng địa lý, đường kết nối riêng và giới hạn chung của hạ tầng.
+**"Cloud networks have no physical topology."** Cloud still runs on physical hardware, links, and fault domains; providers abstract away details. Designs must account for availability zones, regions, private circuits, and shared infrastructure limits.
 
-**“VPN đã tạo mạng riêng nên mọi thiết bị trong đó đều đáng tin.”** VPN cung cấp kết nối logic với mức bảo vệ kênh tùy giải pháp. Danh tính người dùng, tình trạng thiết bị, phân quyền từng service và audit vẫn phải được thực thi.
+**"VPN created a private network, so everything inside is trusted."** A VPN supplies logical connectivity with channel protection per solution. User identity, device posture, per-service authorization, and auditing must still be enforced.
 
-**“Có VLAN/NetworkPolicy là đã xử lý toàn bộ bảo mật.”** Phân đoạn giảm phạm vi kết nối và khả năng di chuyển ngang nhưng không tự ngăn lỗi dữ liệu, API thiếu phân quyền, token bị lộ, DNS bị lạm dụng hoặc quyền quản trị quá rộng.
+**"Having VLANs/NetworkPolicies handles all security."** Segmentation narrows connectivity and lateral movement, but does not prevent data bugs, missing API authorization, leaked tokens, DNS abuse, or excessive admin privileges.
 
-## 13. Bài tập tình huống
+## 13. Scenario exercise
 
-**Đề bài:** một công ty có 60 nhân viên, Wi-Fi cho khách, hai host chạy sáu VM ứng dụng, một máy DB và một VPN cho nhân viên làm từ xa. Tất cả hiện cùng một subnet; các VM trên hai host dùng chung switch. Một số máy nhân viên có thể kết nối trực tiếp tới DB. Công ty cần mở thêm môi trường staging nhưng không muốn staging truy cập production DB.
+**Prompt:** a company has 60 employees, guest Wi-Fi, two hosts running six app VMs, one DB server, and a VPN for remote staff. Everything currently shares one subnet; VMs on both hosts share a switch. Some employee machines can connect directly to the DB. The company needs a new staging environment without allowing staging to reach the production DB.
 
-Hãy:
+Complete:
 
-1. Vẽ **một sơ đồ vật lý** chỉ rõ access point, switch, uplink, firewall, hai host, DB và đường VPN.
-2. Vẽ **một sơ đồ logic** có ít nhất Employee, Guest, Application Production, Database Production, Staging và Management. Chọn VLAN/subnet hoặc mạng ảo phù hợp và ghi nơi routing giữa các zone diễn ra.
-3. Lập **ma trận allowlist** giữa các zone, gồm ít nhất HTTPS tới application, kết nối DB từ production API, DNS cần thiết và truy cập quản trị có xác thực.
-4. Chỉ ra ba đường phải chặn: Guest → Production DB, Employee → Production DB trực tiếp, Staging → Production DB.
-5. Trình bày hai phép kiểm thử: một positive và một negative; giải thích vì sao kiểm thử “DB từ chối mật khẩu” chưa đủ chứng minh network isolation.
+1. Draw **a physical diagram** showing the access point, switches, uplinks, firewall, two hosts, DB, and VPN path.
+2. Draw **a logical diagram** with at least Employee, Guest, Application Production, Database Production, Staging, and Management. Choose suitable VLANs/subnets or virtual networks and note where inter-zone routing happens.
+3. Build an **allowlist matrix** across zones covering at least HTTPS to the application, DB access from the production API, required DNS, and authenticated admin access.
+4. Identify three paths that must be blocked: Guest → Production DB, Employee → Production DB direct, Staging → Production DB.
+5. Describe two tests — one positive and one negative — and explain why testing "the DB rejects the password" does not prove network isolation.
 
-**Gợi ý cách giải:** hạ tầng switch/uplink có thể vẫn dùng chung nhưng tách VLAN/port group và subnet cho từng nhóm. Default gateway/inter-VLAN routing phải có policy thực thi, không chỉ có route. Guest chỉ đi Internet theo nhu cầu; production API được kết nối production DB trên cổng DB cần thiết; staging không có route/policy truy cập production DB; quản trị đi qua identity-aware access/VPN cộng MFA và role. Kiểm tra kết nối TCP bị chặn ở lớp mạng từ nguồn trái phép, sau đó kiểm tra xác thực và phân quyền ở lớp ứng dụng/DB từ nguồn được phép.
+**Suggested solution:** physical switch/uplink infrastructure can remain shared while separating VLANs/port groups and subnets per group. Default gateways/inter-VLAN routing must enforce policy, not merely route. Guest reaches only Internet per need; production API connects to production DB on the required DB port; staging has no route/policy to production DB; management traverses identity-aware access/VPN plus MFA and roles. Verify TCP connections are blocked at the network layer from unauthorized sources, then verify app/DB auth and authorization from authorized sources.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Hai VM cùng một hypervisor nhưng thuộc hai VLAN khác nhau có nhất thiết giao tiếp được không? **Không.** Khả năng giao tiếp phụ thuộc virtual switch, routing và policy.
-2. Một VLAN có thể kéo qua nhiều switch vật lý không? **Có**, nếu hạ tầng L2/overlay và trunk được cấu hình phù hợp.
-3. Hai VLAN khác nhau có thể truy cập nhau không? **Có**, nếu có inter-VLAN routing và policy cho phép.
-4. VLAN khác subnet ở đâu? **VLAN** là phân đoạn logic L2; **subnet** là phân đoạn địa chỉ IP L3; chúng thường được ánh xạ 1-1 nhưng là hai khái niệm khác nhau.
-5. Chuyển một service sang private subnet đã bảo đảm dữ liệu an toàn chưa? **Chưa.** Cần xem mọi đường route, security policy, service identity, phân quyền, egress và giám sát.
-6. Vì sao cần giữ cả physical topology và logical topology? **Vì** một mô hình cho biết điểm kết nối/hỏng chung, mô hình kia cho biết reachability và ranh giới chính sách; hai mô hình cùng cần để giải thích và kiểm chứng một luồng thực tế.
+1. Must two VMs on the same hypervisor in different VLANs be able to communicate? **No.** Communication depends on virtual switches, routing, and policy.
+2. Can one VLAN span multiple physical switches? **Yes**, when L2/overlay infrastructure and trunks are configured accordingly.
+3. Can two different VLANs reach each other? **Yes**, if inter-VLAN routing and allowing policies exist.
+4. How does a VLAN differ from a subnet? A **VLAN** is an L2 logical domain; a **subnet** is an L3 IP address partition; they commonly map 1-to-1 yet are distinct concepts.
+5. Does moving a service to a private subnet guarantee data security? **No.** Inspect all routes, security policies, service identities, authorization, egress, and monitoring.
+6. Why maintain both physical topology and logical topology? **Because** one reveals connectivity/shared failure points while the other reveals reachability and policy boundaries; both are needed to explain and verify a real flow.
 
-## 14. Tổng kết kiến thức
+## 14. Knowledge summary
 
-**Mạng vật lý** nói về thiết bị và phương tiện thật mang lưu lượng. **Mạng logic** nói về phân nhóm, định địa chỉ, định tuyến và quy tắc để lưu lượng đi qua hạ tầng đó. Một topology vật lý có thể phục vụ nhiều topology logic; một mạng logic có thể trải qua nhiều switch, host hoặc vùng địa lý. 
+**Physical networks** describe the real gear and media carrying traffic. **Logical networks** describe how traffic is grouped, addressed, routed, and governed across that infrastructure. One physical topology can serve many logical topologies; one logical network can span many switches, hosts, or geographic regions.
 
-Để xây dựng kiến trúc mạng an toàn, hãy luôn nối ba câu hỏi: **thiết bị được kết nối vật lý ở đâu → gói tin đi theo miền/route logic nào → chính sách nào thực sự chặn hoặc cho phép nó?** Khi câu trả lời được thể hiện thành sơ đồ, ma trận luồng, cấu hình có thể kiểm tra và kết quả kiểm thử, phân đoạn mạng mới trở thành một biện pháp phòng vệ có thể tin cậy và vận hành lâu dài.
+To build secure network architectures, always connect three questions: **where is the device physically connected → which logical domain and route does the packet follow → which policy actually blocks or permits it?** Only when those answers are captured in diagrams, flow matrices, inspectable configs, and test results does network segmentation become a reliable, maintainable defense.
 
-**Thuật ngữ cần nhớ:** physical topology, logical topology, VLAN, subnet, routing, inter-VLAN routing, VRF, underlay, overlay, VXLAN, VTEP, VPC/VNet, security zone, firewall/ACL, microsegmentation, ingress/egress, east–west traffic và trust boundary.
+**Key terms to remember:** physical topology, logical topology, VLAN, subnet, routing, inter-VLAN routing, VRF, underlay, overlay, VXLAN, VTEP, VPC/VNet, security zone, firewall/ACL, microsegmentation, ingress/egress, east–west traffic, and trust boundary.

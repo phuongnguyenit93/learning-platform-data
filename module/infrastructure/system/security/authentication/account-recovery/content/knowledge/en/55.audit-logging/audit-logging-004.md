@@ -1,99 +1,99 @@
-# Audit event integrity — Tính toàn vẹn của sự kiện audit trong khôi phục tài khoản
+# Audit event integrity — Integrity of audit events in account recovery
 
-## 1. Tính toàn vẹn cần bảo vệ điều gì?
+## 1. What does integrity need to protect?
 
-**Audit event integrity** là khả năng bảo vệ và kiểm chứng rằng những sự kiện audit trong một phạm vi xác định không bị thay đổi trái phép, tráo đối tượng, chèn giả, xóa hoặc sắp xếp lại mà không được phát hiện theo mô hình tin cậy đã chọn.
+**Audit event integrity** is the ability to protect and verify that audit events within a defined scope have not been unauthorizedly modified, swapped across targets, forged, deleted, or reordered undetected under the chosen trust model.
 
-Trong khôi phục tài khoản, audit có thể ghi nhận việc tạo request, kiểm tra token, xem xét bằng chứng, cấp quyền đặt lại mật khẩu, thay MFA, đăng ký passkey hoặc thu hồi session. Nếu lịch sử bị sửa từ “bị từ chối” thành “đã cho phép”, hoặc mất sự kiện nhân viên thay yếu tố xác thực, quá trình điều tra có thể đi tới kết luận sai.
+In account recovery, audit may record request creation, token verification, evidence review, password reset authorization, MFA replacement, passkey enrollment, or session revocation. If history is altered from "denied" to "allowed", or an event showing staff replacing an authentication factor goes missing, an investigation can reach the wrong conclusion.
 
-Một bản ghi còn nguyên byte không tự chứng minh nội dung của nó đúng. Cần tách các thuộc tính:
+A byte-intact record does not by itself prove its content is truthful. Properties must be separated:
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Property | Question to answer |
 | --- | --- |
-| Toàn vẹn nội dung | Nội dung được bảo vệ có bị thay đổi sau mốc tin cậy không? |
-| Xác thực nguồn | Thành phần nào được xác nhận đã phát sinh hoặc ký dữ liệu? |
-| Tính đầy đủ trong phạm vi | Có đủ những sự kiện mà phạm vi kiểm chứng yêu cầu không? |
-| Thứ tự | Các sự kiện trong một stream có còn đúng thứ tự đã được xác lập không? |
-| Độ mới | Lịch sử được xem có bị thay bằng một bản cũ từng hợp lệ không? |
-| Đúng ngữ nghĩa nghiệp vụ | Sự kiện có thực sự phản ánh thao tác và kết quả giao dịch không? |
-| Tính bí mật | Ai có quyền đọc dữ liệu audit? |
+| Content integrity | Was the protected content modified after the trust milestone? |
+| Source authentication | Which component is confirmed to have generated or signed the data? |
+| Completeness within scope | Are all events required by the verification scope present? |
+| Ordering | Are events in a stream still in their established order? |
+| Freshness | Was the viewed history replaced by an older, once-valid copy? |
+| Business semantic accuracy | Does the event actually reflect the operation and transaction outcome? |
+| Confidentiality | Who is authorized to read the audit data? |
 
-Băm hoặc ký hỗ trợ một số thuộc tính trên, không giải quyết tất cả. Một dịch vụ đã bị chiếm quyền có thể ký một lời khai sai; một bản sao cũ có chữ ký hợp lệ vẫn có thể thiếu hoạt động mới nhất.
+Hashing or signing supports some of the properties above, not all. A compromised service can sign a false statement; a validly signed stale copy can still omit the latest activity.
 
-Bài này trình bày một thiết kế minh họa cho audit của khôi phục tài khoản. Các trường, stream và cách niêm phong bên dưới cần được điều chỉnh theo kiến trúc thực tế; chúng không phải giao thức mật mã mới để tự triển khai thay cho thư viện và cơ chế đã được kiểm chứng.
+This article presents an illustrative design for account recovery audit. The fields, streams, and sealing methods below must be adapted to real architectures; they are not a new cryptographic protocol to hand-roll in place of vetted libraries and mechanisms.
 
-## 2. Bắt đầu từ mô hình đe dọa và ranh giới tin cậy
+## 2. Starting from the threat model and trust boundaries
 
-Trước khi chọn hash hay chữ ký, cần xác định đối thủ có thể điều khiển thành phần nào:
+Before choosing hashes or signatures, identify which components an adversary might control:
 
-- Người chưa đăng nhập có thể gửi đầu vào để giả nội dung log hoặc gây quá tải.
-- Một tài khoản ứng dụng có thể bị lộ và được dùng để chèn sự kiện không hợp lệ.
-- Người có quyền ghi cơ sở dữ liệu có thể sửa cả payload và cột hash.
-- Quản trị viên kho lưu trữ có thể xóa dữ liệu, thay bản sao hoặc thay đổi cấu hình giữ liệu.
-- Một dịch vụ phát sinh sự kiện có thể bị chiếm quyền trước khi dữ liệu tới collector.
-- Một người điều tra có thể chỉ nhận một phần lịch sử rồi nhầm đó là toàn bộ lịch sử.
+- An unauthenticated person may send inputs to spoof log content or cause overload.
+- An application account may be compromised and used to inject invalid events.
+- Someone with database write access may modify both the payload and the hash column.
+- A storage administrator may delete data, swap copies, or alter retention configurations.
+- An event-emitting service may be compromised before data reaches the collector.
+- An investigator may receive only a subset of history and mistake it for the entire history.
 
-[OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) đề cập bảo vệ log khi truyền và lưu, phát hiện sửa hoặc xóa trái phép, cùng giám sát việc logging bị dừng. Trong bài này, những yêu cầu đó được cụ thể hóa thành nhiều lớp bảo vệ có ranh giới riêng.
+The [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) addresses protecting logs in transit and at rest, detecting unauthorized modification or deletion, and monitoring for logging stoppage. In this article, those requirements are concretized into multiple defensive layers with distinct boundaries.
 
-Một cách phân chia trách nhiệm:
+One separation of responsibilities:
 
-| Thành phần | Trách nhiệm | Quyền nên hạn chế |
+| Component | Responsibility | Permissions to restrict |
 | --- | --- | --- |
-| Recovery Service | Tạo sự kiện có ngữ nghĩa đúng từ kết quả xử lý | Không tự sửa lịch sử đã tiếp nhận |
-| Collector | Xác thực nguồn, kiểm tra hợp đồng và tiếp nhận | Không tự cấp quyền khôi phục |
-| Kho audit | Lưu dữ liệu và bằng chứng toàn vẹn | Không để writer thường xuyên có quyền xóa lịch sử |
-| Dịch vụ niêm phong | Ký phạm vi dữ liệu đã xác định | Không dùng khóa ký chung với tài khoản quản trị kho |
-| Nơi giữ điểm neo độc lập | Lưu bằng chứng về phạm vi đã tồn tại | Không cùng chịu mọi quyền sửa với kho chính |
-| Verifier | Kiểm chứng dữ liệu và nêu giới hạn kết luận | Không cần nắm khóa ký bí mật |
+| Recovery Service | Generate semantically accurate events from processing outcomes | Cannot directly edit already-ingested history |
+| Collector | Authenticate sources, validate contracts, and ingest | Cannot self-grant recovery privileges |
+| Audit store | Store data and integrity evidence | Routine writers must not have history deletion privileges |
+| Sealing service | Sign defined data ranges | Do not share signing keys with storage admin accounts |
+| Independent anchor holder | Store evidence that a range existed | Do not share all modification privileges with the primary store |
+| Verifier | Verify data and state conclusion limits | Does not need to hold secret signing keys |
 
-Nếu cùng một principal có thể sửa dữ liệu, tạo lại chuỗi hash, ký lại điểm cuối và thay bản sao đối chiếu, cơ chế đó không bảo vệ được trước chính principal ấy.
+If the same principal can modify data, recompute the hash chain, re-sign the endpoint, and replace the reference copy, that mechanism does not protect against that principal.
 
-## 3. Sự kiện phải đúng trước khi được niêm phong
+## 3. Events must be accurate before being sealed
 
-Mật mã chỉ bảo vệ dữ liệu đã được đưa vào cơ chế bảo vệ. Vì vậy, bước đầu tiên là tạo đúng sự kiện.
+Cryptography only protects data that has been fed into the protection mechanism. Therefore, the first step is generating accurate events.
 
-Ví dụ, một sự kiện PASSWORD_REPLACEMENT_COMPLETED phải tương ứng với việc thay mật khẩu đã commit thành công. Không ghi “hoàn tất” chỉ vì code đã đi tới trước lời gọi cập nhật, hoặc nhà cung cấp đã nhận một công việc xử lý.
+For example, a `PASSWORD_REPLACEMENT_COMPLETED` event must correspond to a password change that committed successfully. Do not log "completed" just because execution reached the line before the update call, or because a provider accepted a background job.
 
-Một giao dịch minh họa khi nghiệp vụ và audit cục bộ cùng cơ sở dữ liệu:
+An illustrative transaction when business state and local audit share a database:
 
 ~~~text
 BEGIN
-  Kiểm tra quyền tác vụ, thời hạn, scope và trạng thái request
-  Thực hiện thay đổi credential hoặc trạng thái được bảo vệ
-  Tiêu thụ quyền dùng một lần theo cơ chế đồng thời phù hợp
-  Lưu sự kiện audit cục bộ của kết quả thành công
-  Lưu công việc chuyển tiếp nếu cần
+  Validate operation authorization, expiry, scope, and request state
+  Execute credential change or protected state transition
+  Consume one-time grant using appropriate concurrency control
+  Persist local audit event for the success outcome
+  Persist forwarding job if needed
 COMMIT
 ~~~
 
-Nếu không lưu được dấu vết bền vững bắt buộc, tác vụ nhạy cảm không nên âm thầm commit rồi trông chờ log từ xa sẽ xuất hiện sau. Tuy nhiên, không nhất thiết phải chờ kho phân tích nhận xong mới được commit: dấu vết audit cục bộ cùng công việc chuyển tiếp bền vững có thể là ranh giới giao dịch ban đầu.
+If mandatory durable trails cannot be saved, sensitive operations should not silently commit while hoping remote logs show up later. However, it is not always necessary to wait for the analytics store to finish receiving before committing: a local audit trail together with a durable forwarding job can serve as the initial transaction boundary.
 
-Sự kiện bị từ chối hoặc lỗi cần cách ghi phù hợp. Chèn một sự kiện từ chối rồi rollback toàn bộ giao dịch sẽ làm mất chính sự kiện đó. Có thể ghi bằng giao dịch khác sau rollback, với ngữ nghĩa chính xác về điều đã quan sát.
+Denied or failed events need appropriate recording. Inserting a denial event and then rolling back the entire transaction will lose that event itself. It can be recorded in a separate transaction after rollback, with accurate semantics about what was observed.
 
-Không gán actor bằng account ID chỉ vì người gửi nhập đúng email. Thông tin nhận dạng người yêu cầu, tài khoản bị tác động và thành phần thực thi phải được phân biệt. Một chữ ký hợp lệ trên actor được gán sai vẫn là dữ liệu sai được bảo vệ tốt.
+Do not assign the actor as the account ID merely because the sender entered the right email. Requester identification, affected account, and executing component must be separated. A valid signature over a misattributed actor is still well-protected false data.
 
-## 4. Xác thực nguồn và chống giả bản ghi
+## 4. Source authentication and anti-forgery
 
-Collector cần nhận biết producer nào được phép gửi loại sự kiện nào cho phạm vi tài khoản hoặc tenant nào. Một kết nối được bảo vệ khi truyền chưa đủ nếu mọi dịch vụ đều có quyền khai báo mọi event type.
+The collector must recognize which producer is allowed to send which event types for which account or tenant scope. Transport encryption alone is insufficient if every service is allowed to declare any event type.
 
-Ví dụ:
+For example:
 
-- Dịch vụ gửi thông báo có thể phát sinh DELIVERY_ACCEPTED.
-- Nó không tự được phát sinh MFA_REPLACEMENT_COMPLETED.
-- Một công cụ hỗ trợ chỉ được ghi quyết định có trong quyền công việc của actor đã được xác thực.
-- Client không được tự cung cấp actor type, kết quả thành công và policy version rồi yêu cầu collector tin nguyên dữ liệu đó.
+- The notification service can emit `DELIVERY_ACCEPTED`.
+- It cannot unilaterally emit `MFA_REPLACEMENT_COMPLETED`.
+- A support tool can only record decisions within the job permissions of an authenticated actor.
+- Clients must not supply actor type, success outcome, and policy version and expect the collector to trust that raw data.
 
-Thông tin về nguồn kết nối phải được đối chiếu với producer trong payload. Nếu payload tự khai sourceService là một dịch vụ khác, cần xử lý như vi phạm hợp đồng thay vì coi chuỗi đó là bằng chứng nguồn gốc.
+Connection source identity must be cross-checked against `producer` in the payload. If the payload claims `sourceService` is a different service, treat it as a contract violation rather than trusting that string as proof of origin.
 
-Mỗi sự kiện cần một event ID ổn định. Khi gửi lại cùng một sự kiện, giữ nguyên ID và nội dung được bảo vệ. Nếu ID đã tồn tại nhưng payload khác, đó là xung đột cần xử lý; không ghi đè bằng một UPSERT tùy tiện.
+Each event needs a stable event ID. When resending the same event, keep the ID and protected content unchanged. If the ID already exists with a different payload, that is a conflict to handle; do not overwrite with an arbitrary UPSERT.
 
-Đầu vào phải có cấu trúc, giới hạn kích thước và được mã hóa đúng khi hiển thị. Một chuỗi chứa xuống dòng như “mã sai\nADMIN APPROVED” không được biến thành hai bản ghi hợp lệ. Việc hash chuỗi đó không làm cách hiển thị nguy hiểm trở nên an toàn.
+Inputs must be structured, size-limited, and properly encoded upon display. A string containing a newline like `"invalid code\nADMIN APPROVED"` must not turn into two valid records. Hashing that string does not make dangerous rendering safe.
 
-## 5. Chỉ bảo vệ được nội dung đã được định nghĩa rõ
+## 5. Only well-defined content can be protected
 
-Trước khi băm hoặc ký, cần xác định chính xác tập trường thuộc nội dung được bảo vệ. Nếu chỉ băm message nhưng bỏ account ID, outcome hoặc actor, kẻ có quyền ghi có thể thay những trường quyết định ngữ nghĩa mà kiểm tra hash vẫn thành công.
+Before hashing or signing, define the exact set of fields belonging to the protected content. If only `message` is hashed while omitting account ID, outcome, or actor, someone with write access can alter the semantically decisive fields while hash checks still pass.
 
-Một payload minh họa:
+An illustrative payload:
 
 ~~~json
 {
@@ -116,64 +116,64 @@ Một payload minh họa:
 }
 ~~~
 
-Các ID và thời điểm trên là dữ liệu minh họa. Payload không chứa OTP, token, khóa riêng, cookie, mật khẩu hay hồ sơ xác minh.
+The IDs and timestamps above are illustrative data. The payload contains no OTPs, tokens, private keys, cookies, passwords, or verification dossiers.
 
-Một quy tắc thực tế là giữ phần sự kiện được bảo vệ riêng với trạng thái vận hành có thể thay đổi:
+A practical rule is to keep the protected event separate from mutable operational state:
 
-- Số lần worker thử gửi.
-- Thời điểm export gần nhất.
-- Trạng thái lập chỉ mục.
-- Ghi chú điều tra bổ sung.
-- Trạng thái lưu trữ hoặc phục hồi bản sao.
+- Number of worker delivery attempts.
+- Latest export timestamp.
+- Indexing status.
+- Supplemental investigation notes.
+- Archive or replica restoration status.
 
-Thay đổi các trạng thái này không nên đòi sửa payload lịch sử. Ghi chú đính chính cần là bản ghi bổ sung có liên kết, actor và lý do, không phải sửa âm thầm sự kiện gốc.
+Changing these states should not require modifying the historical payload. Correction notes should be appended records with links, actor, and reason, rather than silently editing the original event.
 
-## 6. Canonicalization: cùng dữ liệu phải ra cùng byte
+## 6. Canonicalization: same data must yield same bytes
 
-Hai chuỗi JSON có thể biểu diễn cùng một object nhưng khác khoảng trắng hoặc thứ tự thuộc tính. Nếu producer và verifier băm các chuỗi tự serialize theo cách khác nhau, kết quả có thể không khớp dù ngữ nghĩa dự kiến giống nhau.
+Two JSON strings can represent the same object while differing in whitespace or property ordering. If producer and verifier hash strings serialized differently, results may mismatch even when intended semantics match.
 
-Cần chọn một hợp đồng rõ:
+A clear contract must be chosen:
 
-1. Bảo vệ chính xác byte gốc và giữ nguyên chúng; hoặc
-2. Chuyển object hợp lệ thành byte theo một cơ chế canonicalization được xác định rồi bảo vệ byte đó.
+1. Protect the exact original bytes and store them verbatim; or
+2. Transform the valid object into bytes via a defined canonicalization mechanism and protect those bytes.
 
-[RFC 8785 — JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785.html) mô tả một cách tạo biểu diễn JSON ổn định cho hashing và signing. Nếu chọn JCS, phải dùng triển khai tuân thủ hợp đồng đó; việc chỉ sắp xếp key chưa đủ để tự gọi là JCS.
+[RFC 8785 — JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785.html) describes a method to produce a stable JSON representation for hashing and signing. If JCS is chosen, an implementation compliant with that specification must be used; merely sorting keys is not enough to claim JCS compliance.
 
-Hợp đồng sự kiện vẫn cần định nghĩa các khác biệt về nghiệp vụ:
+The event contract must still define business-level distinctions:
 
-- Trường bị thiếu và trường có giá trị null có cùng nghĩa hay không.
-- Timestamp phải dùng biểu diễn nào.
-- Giá trị enum được chấp nhận là gì.
-- Kiểu dữ liệu nào được dùng cho sequence lớn.
-- Metadata của mỗi event type có những trường nào.
+- Whether missing fields and null-valued fields have the same meaning.
+- Which representation timestamps must use.
+- Which enum values are accepted.
+- Which data type is used for large sequence numbers.
+- Which fields each event type's metadata contains.
 
-Ví dụ, có thể quy định timestamp UTC ở một định dạng cố định và sequence là chuỗi số thập phân. Đây là quyết định schema trước khi canonicalize, không phải để verifier tự sửa dữ liệu lịch sử cho “đẹp”.
+For instance, UTC timestamps can be specified in a fixed format and sequences as decimal strings. These are schema decisions made prior to canonicalization, not for the verifier to rewrite historical data to look "pretty".
 
-Không trim chuỗi, đổi chữ hoa, chuẩn hóa Unicode hoặc đổi kiểu số sau khi ký rồi kỳ vọng chữ ký vẫn kiểm chứng được. Muốn có quy tắc chuyển đổi phải xác định nó trong hợp đồng trước khi tạo byte được bảo vệ.
+Do not trim strings, change case, normalize Unicode, or alter numeric types after signing and expect signatures to verify. Any transformation rules must be defined in the contract before generating the protected bytes.
 
-Khi đổi schema hoặc cơ chế canonicalization, lưu phiên bản đủ để verifier biết phải dùng cách nào. Không diễn giải lại toàn bộ sự kiện cũ bằng quy tắc mới mà không có dấu hiệu phân biệt.
+When changing schemas or canonicalization mechanisms, store sufficient version information so verifiers know which method to apply. Do not reinterpret all old events under new rules without a distinguishing marker.
 
-## 7. Hash, MAC và chữ ký bảo vệ những gì?
+## 7. What do hashes, MACs, and signatures protect?
 
-| Cơ chế | Có thể hỗ trợ | Giới hạn cần nhớ |
+| Mechanism | What it can support | Limitations to remember |
 | --- | --- | --- |
-| Hash của payload | So sánh nội dung với một digest đáng tin cậy | Người sửa được cả payload và digest có thể tạo lại hash |
-| HMAC | Kiểm tra nội dung với khóa bí mật dùng chung | Bên nắm khóa kiểm tra cũng có thể tạo MAC mới |
-| Chữ ký số | Bên có public key tin cậy kiểm tra dữ liệu do khóa ký tương ứng ký | Không chứng minh nội dung nghiệp vụ đúng hoặc khóa ký chưa từng bị lạm dụng |
-| Chuỗi hash | Ràng buộc nội dung và thứ tự trong một stream | Cần điểm neo tin cậy để chống tính lại hoặc cắt đuôi |
-| Kho hạn chế ghi/xóa | Giảm khả năng sửa lịch sử trong phạm vi cấu hình | Không chứng minh producer đã ghi đủ và đúng từ đầu |
+| Payload hash | Compare content against a trusted digest | Anyone able to edit both payload and digest can recompute the hash |
+| HMAC | Verify content with a shared secret key | Parties holding the verification key can also forge new MACs |
+| Digital signature | Parties with trusted public key verify data signed by corresponding key | Does not prove business content is truthful or the signing key was never abused |
+| Hash chain | Bind content and order within a stream | Needs a trusted anchor to resist recomputation or tail truncation |
+| Write/delete-restricted store | Reduce ability to alter history within configured scope | Does not prove producers recorded completely and accurately from the start |
 
-Một cột SHA-256 đặt ngay cạnh payload chỉ là bằng chứng hữu ích khi giá trị đối chiếu được bảo vệ khỏi cùng khả năng sửa. Nó không tự làm bảng dữ liệu bất biến.
+A SHA-256 column sitting right next to the payload is only useful evidence if the reference value is protected from the same modification capabilities. It does not automatically make a table immutable.
 
-Với HMAC, không phát khóa cho mọi công cụ điều tra chỉ để họ tự kiểm tra. Nếu cần nhiều bên kiểm chứng độc lập mà không có khả năng tạo chữ ký mới, chữ ký bất đối xứng có thể phù hợp hơn. Khóa ký cần được bảo vệ và quyền gọi dịch vụ ký cũng phải được giới hạn.
+With HMAC, do not distribute the key to every investigative tool just so they can self-verify. If multiple independent verifiers are needed without granting signing capability, asymmetric signatures may be more suitable. Signing keys must be protected, and permission to call the signing service must also be restricted.
 
-Mã hóa dữ liệu khi lưu nhằm bảo vệ bí mật theo mô hình tương ứng. Không mặc định “đã mã hóa” đồng nghĩa “không thể sửa” hoặc “đã ghi đủ”. Nếu dùng cơ chế mã hóa có xác thực, nó vẫn không tự giải quyết việc xóa cả bản ghi hoặc thay bằng một phiên bản cũ hợp lệ.
+Encryption at rest protects confidentiality under its corresponding model. Do not assume "encrypted" means "tamper-proof" or "completely logged". Even authenticated encryption does not solve deleting entire records or replacing them with a valid older version.
 
-## 8. Chuỗi hash theo một stream có phạm vi rõ
+## 8. Hash chaining within a clearly scoped stream
 
-Một chuỗi minh họa có thể bảo vệ thứ tự tiếp nhận của collector. Stream có thể được phân chia theo tenant và phân vùng vận hành phù hợp. Không nhất thiết tạo một thứ tự toàn cục cho toàn bộ hệ thống.
+An illustrative chain can protect collector ingestion order. Streams can be partitioned by tenant and appropriate operational shards. A single global ordering across the entire system is not strictly required.
 
-Với sự kiện thứ i:
+For the i-th event:
 
 ~~~text
 eventBytes_i = Canonicalize(event_i)
@@ -198,39 +198,39 @@ chainHash_i = SHA256(
 )
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- sequence là thứ tự tiếp nhận trong stream, được biểu diễn theo schema đã quy định.
-- previousHash bằng chainHash của bản ghi trước.
-- Bản ghi đầu liên kết tới giá trị khởi đầu nằm trong mô tả stream được bảo vệ.
-- streamEpoch phân biệt các lần mở một đoạn stream mới theo quy trình.
-- EncodeFields phải có cách phân tách không mơ hồ, chẳng hạn mã hóa độ dài trường theo hợp đồng.
-- chainHash và chữ ký không nằm trong chính dữ liệu đang được dùng để tính chúng.
+- `sequence` is the ingestion order within the stream, represented per the defined schema.
+- `previousHash` equals `chainHash` of the preceding record.
+- The first record links to an initial seed value contained in the protected stream descriptor.
+- `streamEpoch` distinguishes newly opened stream segments per procedure.
+- `EncodeFields` must provide unambiguous framing, such as length-prefixed field encoding per contract.
+- `chainHash` and signatures are excluded from the very data used to compute them.
 
-Không nối các chuỗi có độ dài tùy ý mà không có framing. Hai bộ trường khác nhau có thể tạo cùng chuỗi đầu vào khi ranh giới trường không được xác định.
+Do not concatenate arbitrary-length strings without framing. Two different sets of fields can produce the identical input string when field boundaries are ambiguous.
 
-Việc thêm bản ghi và cập nhật đầu stream cần nguyên tử theo cơ chế đồng thời phù hợp. Nếu hai worker cùng đọc một previousHash rồi cùng ghi sự kiện tiếp theo, có thể xuất hiện hai nhánh.
+Appending records and updating the stream head must be atomic under suitable concurrency controls. If two workers simultaneously read the same `previousHash` and write the next event, a fork can occur.
 
 ~~~text
-Đọc đầu stream với quyền cập nhật độc quyền hoặc cơ chế tương đương
-Kiểm tra phiên bản đầu stream
-Cấp sequence tiếp theo
-Lưu sự kiện, envelope và chainHash
-Cập nhật đầu stream
+Read stream head with exclusive update lock or equivalent mechanism
+Check stream head version
+Allocate next sequence
+Persist event, envelope, and chainHash
+Update stream head
 Commit
 ~~~
 
-Đây là mã giả mô tả một đơn vị ghi, không phải lời khuyên dùng một khóa toàn cục cho mọi tài khoản. Khi cần phân vùng, mỗi stream cần có danh tính và phạm vi riêng.
+This pseudocode describes one write unit, not advice to use a single global lock across all accounts. When sharding is needed, each stream needs its own identity and scope.
 
-Nếu hợp đồng đòi sequence liên tục, không dùng một bộ cấp số có thể bỏ số khi rollback rồi coi mọi khoảng trống là bị xóa dữ liệu. Cơ chế cấp số và ý nghĩa khoảng trống phải thống nhất. Thứ tự tiếp nhận tại collector cũng không tự chứng minh thứ tự nhân quả tại các producer.
+If the contract demands contiguous sequences, do not use a sequence generator that skips numbers on rollback and then treat every gap as deleted data. The sequence allocation mechanism and meaning of gaps must align. Ingestion order at the collector also does not by itself prove causal order across producers.
 
-## 9. Điểm neo độc lập mới giúp phát hiện cắt ngắn lịch sử
+## 9. Independent anchors enable detection of history truncation
 
-Giả sử stream đã có 100 sự kiện. Người có quyền quản trị xóa các sự kiện 96–100 và thay đầu stream thành hash của sự kiện 95. Phần còn lại vẫn có thể nối hash đúng.
+Suppose a stream has 100 events. Someone with administrative privileges deletes events 96–100 and resets the stream head to the hash of event 95. The remaining records still chain together cleanly.
 
-Nếu verifier chỉ được đưa dữ liệu tới sự kiện 95 và không có bằng chứng rằng sự kiện 100 từng tồn tại, nó không thể tự biết phần đuôi đã bị cắt.
+If the verifier is only given data up to event 95 and has no proof that event 100 ever existed, it cannot tell on its own that the tail was truncated.
 
-Một điểm neo được niêm phong có thể chứa:
+A sealed anchor can contain:
 
 ~~~text
 streamId
@@ -246,130 +246,130 @@ signatureAlgorithm
 signingKeyId
 ~~~
 
-Chữ ký bảo vệ biểu diễn đã được xác định của các trường đó. Metadata chọn thuật toán và khóa phải nằm trong phần được bảo vệ, đồng thời được verifier đối chiếu với danh sách tin cậy. Không tin một public key chỉ vì nó được đính kèm trong gói dữ liệu cần kiểm tra.
+The signature protects the defined representation of those fields. Algorithm and key selection metadata must reside inside the protected portion and be checked by the verifier against a trusted list. Do not trust a public key merely because it is bundled inside the data package under inspection.
 
-Bản niêm phong cần được đưa tới một nơi độc lập về quyền sửa hoặc có cơ chế đối chiếu đáng tin cậy. Nếu verifier biết một điểm neo hợp lệ có lastSequence = 100 nhưng chỉ nhận tới 95, nó có căn cứ kết luận bộ dữ liệu được cung cấp chưa đủ phạm vi đó.
+The seal must be delivered to a location independent in modification privileges or backed by a reliable reconciliation mechanism. If the verifier knows of a valid anchor with `lastSequence = 100` but only receives up to 95, it has grounds to conclude the supplied dataset does not cover that scope.
 
-Cơ chế liên kết các bản niêm phong giúp phát hiện lịch sử các đoạn bị thay đổi, nhưng vẫn cần biết bản nào mới nhất được kỳ vọng. Một bản niêm phong cũ có chữ ký hợp lệ không tự chứng minh không có đoạn mới hơn.
+Chaining seals helps detect historical segments being swapped, but it is still necessary to know which seal is expected to be the latest. An old seal with a valid signature does not prove no newer segments exist.
 
-Có một cửa sổ trước lần neo độc lập tiếp theo. Trong cửa sổ đó, dữ liệu mới có thể chưa được bảo vệ trước mọi khả năng xóa hoặc rollback của kho chính. Tần suất niêm phong và đối chiếu phải phản ánh giới hạn này.
+There is a window before the next independent anchor. During that window, new data may not yet be protected against all deletion or rollback capabilities in the primary store. Sealing and reconciliation frequency must reflect this limitation.
 
-[AWS CloudTrail — Log file integrity validation](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-validation-intro.html) là một ví dụ thực tế dùng hash của log và digest được ký để hỗ trợ kiểm tra thay đổi sau chuyển phát. Tài liệu cũng phân biệt việc tạo bằng chứng với việc thực sự chạy kiểm chứng; có digest không đồng nghĩa mọi tệp đã được kiểm tra.
+[AWS CloudTrail — Log file integrity validation](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-validation-intro.html) is a practical example using log hashes and signed digests to support detecting modifications after delivery. The documentation also distinguishes creating the proof from actually running validation; having digests does not mean all files have been verified.
 
-## 10. Chống thiếu sự kiện trước collector và chống phát lại
+## 10. Detecting missing events before the collector and replay attacks
 
-Một chuỗi tiếp nhận liên tục vẫn có thể thiếu sự kiện nghiệp vụ nếu producer chưa từng chuyển chúng tới collector. Sequence của collector chỉ mô tả những gì nó đã tiếp nhận.
+A contiguous ingestion chain can still miss business events if the producer never forwarded them to the collector. Collector sequences only describe what it ingested.
 
-Cần các tín hiệu bổ sung phù hợp:
+Appropriate supplementary signals are needed:
 
-- Hàng đợi hoặc outbox còn tồn đọng.
-- Dấu vết giao dịch nhạy cảm đã commit nhưng chưa được xác nhận tiếp nhận.
-- Đối soát phạm vi nguồn với phạm vi collector.
-- Sự kiện thay đổi cấu hình logging hoặc quyền phát sự kiện.
-- Cảnh báo về producer ngừng hoạt động khi đang có công việc được kỳ vọng.
+- Pending queues or backlogged outboxes.
+- Committed sensitive transaction trails not yet acknowledged as ingested.
+- Reconciling source scope with collector scope.
+- Events changing logging configuration or event emission permissions.
+- Alerts when producers stop emitting during expected activity.
 
-Không kết luận “không có sự kiện khôi phục” chỉ vì truy vấn audit không trả dòng nào. Có thể đó là giai đoạn không có hoạt động, lỗi thu thập, độ trễ lập chỉ mục hoặc một phạm vi truy vấn sai.
+Do not conclude "no recovery events occurred" simply because an audit query returns zero rows. It could be a period of inactivity, collection failure, indexing delay, or a wrong query scope.
 
-Phát lại một sự kiện đã được tiếp nhận cần được nhận biết bằng event ID và nội dung tương ứng. Nếu ID và nội dung khớp, có thể xác nhận lại thay vì thêm một lần nghiệp vụ mới. Nếu không khớp, cần giữ bằng chứng xung đột và xử lý theo policy.
+Replaying an already-ingested event must be recognized by matching event ID and content. If ID and content match, it can be acknowledged again rather than adding a new business occurrence. If they mismatch, preserve conflict evidence and handle per policy.
 
-Phát lại một bản sao lịch sử cũ là vấn đề khác. Để phát hiện, verifier cần phạm vi kỳ vọng, bằng chứng về đầu stream hoặc bản niêm phong mới nhất từ nguồn tin cậy. Chữ ký hợp lệ trên một bản cũ chỉ chứng minh bản cũ đó đã được ký.
+Replaying an old historical snapshot is a different issue. To detect it, the verifier needs the expected range, evidence of the stream head, or the latest seal from a trusted source. A valid signature on an old copy only proves that old copy was once signed.
 
-Timestamp do producer khai báo không tự là đồng hồ tin cậy. Chữ ký bảo vệ giá trị timestamp đã được ghi, không chứng minh thời gian thực tế chính xác hoặc mọi đồng hồ đã đồng bộ.
+Producer-declared timestamps are not themselves a trusted clock. A signature protects the recorded timestamp value; it does not prove real-world wall time accuracy or that all clocks were synchronized.
 
-## 11. Verifier phải đưa ra kết luận có phạm vi
+## 11. Verifiers must return scoped conclusions
 
-Quy trình kiểm chứng cần biết nó đang kiểm tra toàn stream, một đoạn hay chỉ một sự kiện. Một bản export đã lọc theo account ID thường không có đủ các bản ghi xen giữa để kiểm tra nguyên chuỗi của stream dùng chung.
+The verification process needs to know whether it is checking an entire stream, a segment, or a single event. An export filtered by account ID typically lacks the intervening records needed to verify the full chain of a shared stream.
 
-Mã giả cho một đoạn có bằng chứng đầu và cuối phù hợp:
+Pseudocode for a segment with appropriate start and end evidence:
 
 ~~~text
-Nhận phạm vi kỳ vọng và trust material từ nguồn tin cậy
-Kiểm tra phiên bản định dạng và thuật toán được cho phép
-Kiểm tra chữ ký của bản niêm phong và liên kết niêm phong cần thiết
-Xác định điểm bắt đầu, điểm kết thúc và số lượng kỳ vọng
+Obtain expected range and trust material from trusted sources
+Check allowed format version and algorithms
+Verify seal signature and required seal links
+Determine expected start point, end point, and count
 
-Với từng bản ghi theo thứ tự đã quy định:
-  Kiểm tra stream, epoch và sequence
-  Tạo lại canonical bytes của sự kiện
-  So sánh eventHash
-  Kiểm tra previousHash và tính lại chainHash
-  Kiểm tra nội dung envelope thuộc phạm vi được bảo vệ
+For each record in the defined order:
+  Verify stream, epoch, and sequence
+  Reconstruct canonical bytes of the event
+  Compare eventHash
+  Verify previousHash and recompute chainHash
+  Verify envelope contents match protected scope
 
-Đối chiếu hash cuối, số lượng và biên phạm vi với bằng chứng tin cậy
-Trả kết quả cùng phần chưa thể kết luận
+Compare final hash, count, and range boundaries against trusted evidence
+Return result along with what could not be concluded
 ~~~
 
-Không nên chỉ trả một cờ valid chung. Có thể phân biệt:
+Do not return only a generic `valid` boolean. Outcomes can be distinguished:
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 | --- | --- |
-| VERIFIED_FOR_RANGE | Dữ liệu đáp ứng các kiểm tra cho phạm vi và nguồn tin cậy đã nêu |
-| CONTENT_MISMATCH | Nội dung không khớp digest được bảo vệ |
-| CHAIN_LINK_MISMATCH | Liên kết hoặc thứ tự không khớp hợp đồng |
-| MISSING_EXPECTED_RECORD | Thiếu dữ liệu mà bằng chứng phạm vi yêu cầu |
-| SIGNATURE_INVALID | Chữ ký không kiểm chứng được theo khóa và thuật toán hợp lệ |
-| TRUST_MATERIAL_UNAVAILABLE | Chưa có đủ khóa hoặc điểm neo tin cậy |
-| RANGE_INCOMPLETE | Bộ dữ liệu được cung cấp chưa đủ để kiểm chứng phạm vi yêu cầu |
+| VERIFIED_FOR_RANGE | Data passed checks for the stated scope and trust sources |
+| CONTENT_MISMATCH | Content does not match protected digest |
+| CHAIN_LINK_MISMATCH | Link or order does not match contract |
+| MISSING_EXPECTED_RECORD | Missing data required by range proof |
+| SIGNATURE_INVALID | Signature fails verification under valid key and algorithm |
+| TRUST_MATERIAL_UNAVAILABLE | Insufficient keys or trusted anchors available |
+| RANGE_INCOMPLETE | Supplied dataset is insufficient to verify the requested range |
 
-Thiếu public key không đồng nghĩa đã chứng minh dữ liệu bị sửa. Ngược lại, không thấy mismatch trong một tập con không đồng nghĩa toàn bộ lịch sử đầy đủ.
+Missing a public key does not mean tampering is proven. Conversely, seeing no mismatches in a subset does not mean the full history is complete.
 
-Nếu cần kiểm tra một bản export có lọc, phải cung cấp bằng chứng phù hợp hoặc giới hạn kết luận vào nội dung từng bản ghi. Không bỏ qua những khoảng trống do lọc rồi gọi đó là kiểm chứng toàn stream.
+If a filtered export must be checked, provide appropriate proofs or limit the conclusion to individual record contents. Do not ignore gaps caused by filtering and call it full-stream verification.
 
-## 12. Quản lý khóa, quyền ghi và thay đổi hợp lệ
+## 12. Key management, write permissions, and valid corrections
 
-Khóa ký hoặc khóa MAC không nên được lưu cùng quyền quản trị đầy đủ của kho audit. Cần kiểm soát quyền sử dụng khóa, việc đổi chính sách ký và việc truy cập công cụ xác minh.
+Signing or MAC keys should not be stored alongside full administrative privileges for the audit store. Key usage permissions, signing policy changes, and verification tool access must be controlled.
 
-Khi xoay khóa:
+When rotating keys:
 
-- Bản ghi hoặc bản niêm phong chỉ rõ key ID và định dạng chữ ký.
-- Verifier có nguồn public key hoặc trust configuration được xác thực.
-- Giữ được khả năng kiểm tra dữ liệu cũ theo chính sách lưu giữ.
-- Việc chuyển khóa có dấu vết và liên kết tin cậy phù hợp.
+- Records or seals clearly identify the key ID and signature format.
+- Verifiers have an authenticated source of public keys or trust configuration.
+- Preserve the ability to verify older data per retention policy.
+- Key transitions have appropriate audit trails and trust linkage.
 
-Không xóa khả năng kiểm chứng lịch sử chỉ vì đã ngừng dùng khóa cũ để ký mới. Nếu khóa bị lộ, cần xác định khoảng thời gian và phạm vi bị ảnh hưởng. Một chữ ký có thể còn đúng về toán học nhưng nguồn gốc đáng tin của nó đã bị nghi ngờ.
+Do not destroy historical verification capability simply because an old key was retired from signing new events. If a key is compromised, determine the affected time window and scope. A signature may still be mathematically valid while its trusted origin is in doubt.
 
-Ký lại toàn bộ lịch sử bằng khóa mới không tự phục hồi tính đúng đắn của dữ liệu sau sự cố. Cần căn cứ đối chiếu độc lập và ghi rõ điều gì đã được xác nhận.
+Re-signing all history with a new key does not by itself restore data correctness after an incident. Independent reconciliation and explicit documentation of what was confirmed are required.
 
-Ở lớp lưu trữ, có thể hạn chế writer thường xuyên vào quyền thêm mới, tách quyền đọc và quyền bảo trì, lưu bản sao có chính sách chống sửa phù hợp. Quyền owner, quyền quản trị, khả năng đổi policy và việc phục hồi backup đều phải nằm trong mô hình đe dọa.
+At the storage layer, routine writers can be restricted to append-only permissions, read and maintenance privileges separated, and copies stored under appropriate tamper-resistant policies. Owner privileges, admin privileges, policy modification capabilities, and backup restoration must all be included in the threat model.
 
-Đính chính nghiệp vụ cần thêm sự kiện tham chiếu bản gốc. Ví dụ, phát hiện actorRef được gán sai thì ghi một bản đính chính có thẩm quyền; không đổi trực tiếp sự kiện cũ rồi tính lại hash để lịch sử trông như chưa có lỗi.
+Business corrections should append an event referencing the original record. For instance, discovering an `actorRef` was misassigned warrants recording an authoritative correction; do not directly edit the old event and recompute hashes to make history look error-free.
 
-## 13. Lưu giữ, xóa dữ liệu và phản ứng khi kiểm chứng thất bại
+## 13. Retention, deletion, and responding to verification failure
 
-Tính toàn vẹn không phải lý do để giữ bí mật hoặc dữ liệu cá nhân vô thời hạn. Ngay từ lúc tạo sự kiện, chỉ đưa vào phần cần thiết. Không lưu token, OTP hoặc mật khẩu dưới dạng rõ; cũng không cho rằng hash của một mã ít khả năng là cách che giấu an toàn.
+Integrity is no reason to keep secrets or personal data indefinitely. From the moment of event creation, include only what is necessary. Do not store tokens, OTPs, or passwords in plaintext; nor assume hashing a low-entropy code provides safe obfuscation.
 
-Nếu payload chứa dữ liệu nhạy cảm rồi bị neo vào nhiều kho, việc xử lý sau đó sẽ phức tạp hơn. Có thể tách dữ liệu chi tiết có quyền đọc và vòng đời riêng khỏi lõi audit tối thiểu, nhưng tham chiếu và digest vẫn cần được đánh giá về khả năng nhận dạng.
+If payloads contain sensitive data and get anchored across multiple stores, subsequent handling becomes far more complex. Detailed data with distinct read permissions and lifecycles can be separated from the minimal audit core, though references and digests still need assessment for identifiability.
 
-Khi xóa theo chính sách:
+When deleting per policy:
 
-- Xác định rõ phạm vi, thời điểm và chủ thể có quyền.
-- Giữ bằng chứng tối thiểu về quyết định xóa nếu policy cho phép.
-- Phân biệt dữ liệu đã được xóa hợp lệ với dữ liệu chưa tìm thấy do lỗi.
-- Không báo “đã kiểm chứng toàn bộ nội dung” khi nội dung cần kiểm tra không còn.
+- Clearly define the scope, timing, and authorized subject.
+- Retain minimal proof of the deletion decision if policy permits.
+- Distinguish legitimately deleted data from data missing due to error.
+- Do not report "verified all content" when the content to check no longer exists.
 
-Một manifest có chữ ký về việc xóa có thể giúp giải thích quyết định, nhưng không thay thế được nội dung đã xóa để kiểm tra lại toàn bộ hash. Việc giữ điểm neo cũng cần chính sách lưu giữ phù hợp.
+A signed deletion manifest can help explain the decision, but cannot replace deleted content to re-verify full hashes. Retention of anchors themselves also requires an appropriate retention policy.
 
-Khi gặp mismatch, không tự sửa chuỗi bằng cách tính lại mọi hash rồi xóa cảnh báo. Cần giữ bản sao và kết quả kiểm chứng, xác định phạm vi, đối chiếu nguồn độc lập và xử lý sự cố theo quyền được cấp.
+When encountering a mismatch, do not fix the chain by recomputing all hashes and clearing alerts. Preserve copies and verification results, determine the scope, cross-check independent sources, and handle the incident under granted permissions.
 
-Không dùng audit bị nghi ngờ làm nguồn duy nhất để cấp quyền khôi phục hoặc kết luận một người đã phê duyệt. Dữ liệu nghiệp vụ hiện tại, bằng chứng giao dịch và lịch sử độc lập cần được đánh giá theo vai trò riêng.
+Do not use suspected audit records as the sole source to grant recovery or conclude someone approved an action. Current business state, transaction evidence, and independent history must be evaluated according to their respective roles.
 
-## 14. Tình huống vận dụng
+## 14. Applied scenario
 
-Một dịch vụ hoàn tất thay MFA cho một request đã đủ điều kiện. Tác vụ, sự kiện audit cục bộ và công việc chuyển tiếp được commit cùng nhau. Collector tiếp nhận sự kiện vào một stream, sau đó một đoạn lịch sử được niêm phong và neo độc lập.
+A service completes MFA replacement for an eligible request. The operation, local audit event, and forwarding job are committed together. The collector ingests the event into a stream, after which a segment of history is sealed and anchored independently.
 
-Sau sự cố, nhóm điều tra phát hiện bản sao trong kho chính có ba dấu hiệu:
+Following an incident, investigators find three signs in the primary store copy:
 
-1. Outcome của một sự kiện đã đổi từ DENIED thành SUCCESS.
-2. Bản ghi cuối của đoạn đã biến mất.
-3. Một bản export chỉ gồm các sự kiện còn lại được trình bày như lịch sử đầy đủ.
+1. An event's outcome changed from `DENIED` to `SUCCESS`.
+2. The last record of the segment disappeared.
+3. An export containing only remaining events was presented as the full history.
 
-Cách đánh giá phù hợp:
+Appropriate assessment steps:
 
-- Tính lại event hash và kiểm tra chuỗi dựa trên điểm neo tin cậy để nhận diện nội dung bị thay.
-- Đối chiếu biên đoạn và số lượng kỳ vọng để phát hiện thiếu bản ghi cuối.
-- Giới hạn kết luận của bản export nếu thiếu dữ liệu hoặc bằng chứng phạm vi.
-- Đối soát với giao dịch nghiệp vụ và nguồn audit cục bộ để xác định tác vụ nào thực sự đã commit.
-- Không coi chữ ký hợp lệ của một đoạn cũ là bằng chứng rằng không có sự kiện mới hơn.
-- Giữ bằng chứng ban đầu trước khi phục hồi hoặc thay bản sao bị lỗi.
+- Recompute event hashes and verify the chain against the trusted anchor to identify altered content.
+- Reconcile segment boundaries and expected counts to detect the missing final record.
+- Restrict conclusions drawn from the export if data or range proofs are missing.
+- Cross-check with business transactions and local audit sources to determine which operations actually committed.
+- Do not treat a valid signature on an older segment as proof that no newer events existed.
+- Preserve initial evidence before restoring or replacing the corrupted copy.
 
-Một thiết kế toàn vẹn hữu ích phải trả lời được **dữ liệu nào được bảo vệ, từ thời điểm nào, trước những quyền can thiệp nào, và phạm vi nào đã thực sự được kiểm chứng**. Những câu trả lời đó quyết định giá trị của lịch sử audit khi điều tra một vụ khôi phục tài khoản đáng ngờ.
+A useful integrity design must answer **which data is protected, from what point in time, against which tampering capabilities, and what scope has actually been verified**. Those answers determine the value of audit history when investigating a suspicious account recovery.

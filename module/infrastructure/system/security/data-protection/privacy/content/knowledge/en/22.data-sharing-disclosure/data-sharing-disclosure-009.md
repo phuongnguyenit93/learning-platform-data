@@ -1,235 +1,235 @@
-# Ghi nhận bằng chứng chia sẻ
+# Recording Sharing Evidence
 
-Trong chương **Chia sẻ và tiết lộ dữ liệu** của học phần **SECURITY_DATA_PROTECTION_PRIVACY**, ghi nhận bằng chứng chia sẻ là khả năng **giải thích, đối chiếu và xác minh một hoạt động cung cấp dữ liệu cá nhân cho bên nhận**: vì sao chia sẻ, dữ liệu nào, cho ai, theo phạm vi nào, qua kênh nào, đã thực sự xảy ra tới đâu và việc gì cần thực hiện sau đó.
+Within the **Data Sharing and Disclosure** chapter of module **SECURITY_DATA_PROTECTION_PRIVACY**, recording sharing evidence is the capability to **explain, reconcile, and verify an activity providing personal data to a recipient**: why it was shared, which data, to whom, under what scope, via which channel, how far it actually progressed, and what actions are required afterward.
 
-Ví dụ, một nền tảng học tập cần gửi danh sách học viên đủ điều kiện tới đơn vị in chứng chỉ. Sau sáu tháng, học viên hỏi: “Dữ liệu của tôi từng được chuyển cho ai?”. Một hợp đồng đã ký hoặc câu “chúng tôi có sử dụng nhà cung cấp in chứng chỉ” **không chứng minh một lô chứa dữ liệu cá nhân đó đã được gửi**. Ngược lại, giữ nguyên mọi file, payload và email chỉ để có bằng chứng có thể tạo **kho dữ liệu cá nhân thứ cấp** khó kiểm soát. Bài học hướng dẫn thiết kế bằng chứng **đủ mạnh nhưng tối thiểu**, gắn với Privacy by Design trong toàn vòng đời dữ liệu.
+For example, a learning platform needs to send a list of eligible learners to a certificate-printing vendor. Six months later, a learner asks: "Who was my data ever transferred to?" A signed contract or saying "we use a certificate-printing provider" **does not prove a batch containing that individual's personal data was actually sent**. Conversely, keeping every raw file, payload, and email solely as evidence can build a **secondary personal data store** that is hard to govern. This lesson guides designing **sufficient yet minimal** evidence tied to Privacy by Design across the entire data lifecycle.
 
-> **Nguyên tắc trung tâm:** Phê duyệt chia sẻ, chuẩn bị file, thử truyền, hệ thống đích chấp nhận, bên nhận xác nhận, người dùng mở và đối tác xóa là **những sự kiện khác nhau**. Bằng chứng chỉ hỗ trợ kết luận ở mức được xác minh; không được suy “đã nhận và xử lý đúng” chỉ từ một HTTP 200 hoặc thư trong hộp Sent.
+> **Core Principle:** Approving sharing, preparing a file, attempting transmission, target system acceptance, recipient acknowledgement, user opening, and partner deletion are **distinct events**. Evidence only supports conclusions up to what was verified; never infer "received and properly processed" from an HTTP 200 or an item in a Sent folder.
 
-Đây là mô hình thực hành kết nối **giới hạn mục đích, tối thiểu hóa, thông báo minh bạch, quyền của chủ thể, quản lý chia sẻ, lưu giữ/xóa và đánh giá tác động quyền riêng tư**. Các điều kiện pháp lý, quyền cụ thể, vai trò bên nhận, chuyển giao xuyên biên giới và thời hạn lưu bằng chứng **phụ thuộc luật áp dụng và bối cảnh**; bài không tự đặt quy tắc phổ quát.
+This practical model connects **purpose limitation, minimization, transparent notice, data subject rights, sharing governance, retention/deletion, and privacy impact assessments**. Specific legal conditions, rights, recipient roles, cross-border transfers, and evidence retention periods **depend on applicable law and context**; this lesson sets no universal rule.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **bằng chứng chia sẻ** khác gì với hợp đồng, phiếu phê duyệt, danh mục hoạt động xử lý và log.
-2. Phân biệt **requested, approved, prepared, attempted, accepted, acknowledged, accessed, failed, deleted** theo bằng chứng thực tế.
-3. Thiết kế **sharing register** có mục đích, bên nhận, phạm vi, dữ liệu, thời điểm, quyết định, trạng thái và người chịu trách nhiệm.
-4. Xác định bằng chứng cho **API, webhook, tệp, email, portal, SFTP, đối tác SaaS, AI và chia sẻ thủ công**.
-5. Liên kết **phê duyệt → data contract → manifest → attempt → xác nhận → xử lý vòng đời**.
-6. Áp dụng minimization để tránh **log nguyên dữ liệu cá nhân, token, file và email riêng tư** vào kho chứng cứ.
-7. Hiểu khả năng và giới hạn của **checksum/hash, chữ ký, đồng hồ, correlation ID, append-only và biên nhận**.
-8. Kiểm soát **retry, gửi trùng, thành công một phần, thiếu xác nhận, thay người nhận và chia sẻ tiếp**.
-9. Sử dụng bằng chứng khi hỗ trợ **quyền được biết, truy cập, đính chính, xóa/hạn chế, DSAR và xử lý sự cố**.
-10. Xây dựng **policy, YAML, mã giả, kịch bản kiểm thử, đối soát, KPI và checklist** cho từng hoạt động chia sẻ.
+1. Explain how **sharing evidence** differs from contracts, approval tickets, records of processing activities, and logs.
+2. Distinguish **requested, approved, prepared, attempted, accepted, acknowledged, accessed, failed, and deleted** using actual evidence.
+3. Design a **sharing register** tracking purpose, recipients, scope, data, timestamps, decisions, statuses, and accountable owners.
+4. Identify evidence for **APIs, webhooks, files, emails, portals, SFTP, SaaS partners, AI, and manual sharing**.
+5. Link **approval → data contract → manifest → attempt → confirmation → lifecycle handling**.
+6. Apply minimization to avoid **logging raw personal data, tokens, files, and private emails** into evidence stores.
+7. Understand the capabilities and limits of **checksums/hashes, signatures, clocks, correlation IDs, append-only logs, and receipts**.
+8. Handle **retries, duplicates, partial successes, missing confirmations, recipient changes, and onward sharing**.
+9. Use evidence to support **rights to be informed, access, rectification, erasure/restriction, DSARs, and incident response**.
+10. Build **policies, YAML, pseudocode, test scenarios, reconciliations, KPIs, and checklists** for every sharing activity.
 
-## 2. Chia sẻ, tiết lộ và chuyển dữ liệu
+## 2. Sharing, Disclosure, and Data Transfers
 
-**Chia sẻ** là việc cung cấp hoặc cho phép một bên khác tiếp cận dữ liệu trong quan hệ và phạm vi xác định. **Tiết lộ** nhấn mạnh việc dữ liệu được làm cho bên khác biết hoặc có thể tiếp cận; định nghĩa pháp lý cụ thể có thể khác nhau.
+**Sharing** means providing or permitting another party to access data within a defined relationship and scope. **Disclosure** emphasizes making data known or accessible to another party; exact legal definitions may vary.
 
-Những hoạt động có thể cần quản trị bằng chứng:
+Activities likely requiring evidence governance:
 
-- Chuyển danh sách chứng chỉ cho nhà cung cấp in ấn.
-- Cho đối tác truy cập API tiến độ được phê duyệt.
-- Gửi thông tin người học qua dịch vụ email, SMS hoặc hỗ trợ.
-- Cấp quyền tới bucket, folder hoặc báo cáo có dữ liệu cá nhân.
-- Chuyển dữ liệu giữa đơn vị trực thuộc hoặc công ty liên kết.
-- Cung cấp thông tin theo yêu cầu hợp lệ của cơ quan có thẩm quyền.
-- Trả bản sao dữ liệu cho chính chủ thể hoặc đại diện đủ thẩm quyền.
-- Đưa dữ liệu cá nhân vào công cụ phân tích, AI hoặc nhà cung cấp bên ngoài.
-- Tiết lộ sai phạm vi khi nhân viên gửi nhầm người hoặc cho xem không đúng quyền.
+- Transferring certificate rosters to a printing vendor.
+- Granting a partner access to an approved progress API.
+- Sending learner details via email, SMS, or support services.
+- Granting access to buckets, folders, or reports holding personal data.
+- Transferring data between internal units or affiliated companies.
+- Supplying information upon a valid request from a competent authority.
+- Returning data copies to the data subject or an authorized representative.
+- Feeding personal data into analytics tools, AI, or external vendors.
+- Out-of-scope disclosure when staff send to the wrong person or grant wrong viewing permissions.
 
-**Không phải mọi lời gọi giữa các microservice đều là một hoạt động chia sẻ pháp lý độc lập**; nhưng luồng kỹ thuật cần được kiểm kê và kiểm soát. Ngược lại, một thư mục có tên “internal” vẫn có thể thuộc bên nhận SaaS ngoài tổ chức. Phải nhìn **thực tế vai trò, mục đích, quyền và người nhận**, không chỉ tên hệ thống.
+**Not every call between microservices is an independent legal sharing activity**; still, technical flows must be inventoried and controlled. Conversely, a folder labeled "internal" may sit inside an external SaaS recipient. Look at **actual roles, purposes, permissions, and recipients**, not just system names.
 
-## 3. Bằng chứng chia sẻ không phải một loại tài liệu duy nhất
+## 3. Sharing Evidence Is Not One Single Document Type
 
-| Thành phần | Nó trả lời câu hỏi gì? | Giới hạn |
+| Component | Question It Answers | Limitation |
 | --- | --- | --- |
-| Chính sách chia sẻ | Khi nào, ai được quyết định và kiểm soát nào cần có? | Không chứng minh một lần truyền đã xảy ra. |
-| Danh mục hoạt động xử lý | Dữ liệu được xử lý cho mục đích và nhóm nhận nào? | Thường không có chi tiết từng lần giao. |
-| Hợp đồng với bên nhận | Nghĩa vụ và phạm vi đã cam kết là gì? | Hợp đồng không xác nhận đã gửi file. |
-| Yêu cầu/phê duyệt | Ai đã xét duyệt phạm vi nào? | Có thể chưa thực thi. |
-| Sharing register | Hoạt động và sự kiện liên quan được liên kết ra sao? | Cần đối chiếu nguồn chứng cứ. |
-| Data contract | Những trường, người nhận và luồng nào được phép? | Không xác nhận payload thực tế đúng. |
-| Manifest/bản kê | Một lô được chuẩn bị gồm phạm vi nào? | Không tự chứng minh đã đến đầu nhận. |
-| Log truyền/ACK | Có attempt, phản hồi hoặc biên nhận nào? | Tùy nguồn, không tự chứng minh đọc hoặc xóa. |
-| Audit truy cập | Tài khoản nào truy cập hệ thống/tệp lúc nào? | Không tự chứng minh mục đích thực tế. |
-| Xác nhận xử lý/xóa | Bên nhận tuyên bố đã thực hiện hành động gì? | Có thể cần kiểm chứng độc lập. |
+| Sharing policy | When, who decides, and which controls are required? | Does not prove a transfer occurred. |
+| Record of processing activities | Which purposes and recipient groups receive processed data? | Usually lacks per-delivery details. |
+| Recipient contract | What obligations and scope were committed to? | Contracts do not confirm files were sent. |
+| Request/approval | Who reviewed and approved which scope? | May not have executed yet. |
+| Sharing register | How are activities and related events linked? | Must reconcile against evidence sources. |
+| Data contract | Which fields, recipients, and flows are allowed? | Does not confirm live payloads matched. |
+| Manifest | Which scope was prepared for a given batch? | Does not prove arrival at destination. |
+| Transmission/ACK logs | Were there attempts, responses, or receipts? | Source-dependent; proves neither reading nor deletion. |
+| Access audits | Which account accessed which system/file when? | Does not prove actual business purpose. |
+| Processing/deletion confirmations | What action did the recipient state they performed? | May require independent verification. |
 
-Một hệ thống giải trình tốt cần phân biệt **sự kiện được ghi**, **điều có thể kết luận**, **nguồn bằng chứng** và **những giới hạn chưa thể kiểm chứng**.
+A sound accountability system distinguishes **recorded events**, **supportable conclusions**, **evidence sources**, and **unverified gaps**.
 
-## 4. Câu hỏi căn bản phải trả lời được
+## 4. Foundational Questions Evidence Must Answer
 
-Đối với một hoạt động chia sẻ có dữ liệu cá nhân, cần biết:
+For a sharing activity involving personal data, you must know:
 
-1. **Mục đích gì?** Kết quả nghiệp vụ và giới hạn của nó.
-2. **Ai yêu cầu, ai phê duyệt, ai thực thi?**
-3. **Bên nhận thực tế là ai?** Tổ chức, hệ thống, tài khoản và vai trò.
-4. **Dữ liệu gì?** Loại, nguồn, trường, đối tượng, quy mô và độ chi tiết.
-5. **Căn cứ/điều kiện nào** đã được xác định theo quy định áp dụng?
-6. **Khi nào** có yêu cầu, quyết định, chuẩn bị, gửi, xác nhận?
-7. **Qua đường nào**: API, file, SFTP, email, portal, webhook?
-8. **Nơi nhận ở đâu?** Endpoint, workspace, vùng xử lý, đơn vị phụ khi liên quan.
-9. **Kết quả gì?** Thành công, thất bại, một phần hay chưa xác định?
-10. **Phạm vi và bảo vệ:** quyền, minimization, mã hóa, retention và người nhận phụ.
-11. **Có gửi trùng hoặc chuyển tiếp** cần đối soát không?
-12. **Dữ liệu sẽ kết thúc vòng đời thế nào?** Hết hạn, xóa/hoàn trả/hạn chế.
-13. **Có sự cố, khiếu nại, yêu cầu quyền** hoặc hành động khắc phục không?
-14. **Những nguồn nào** hỗ trợ các kết luận trên?
+1. **What purpose?** Business outcome and its limits.
+2. **Who requested, who approved, who executed?**
+3. **Who is the actual recipient?** Organization, system, account, and role.
+4. **Which data?** Categories, sources, fields, subjects, volume, and granularity.
+5. **Which lawful basis/conditions** were determined under applicable rules?
+6. **When** were the request, decision, preparation, transmission, and confirmation made?
+7. **Through which channel**: API, file, SFTP, email, portal, webhook?
+8. **Where received?** Endpoint, workspace, processing region, sub-units where relevant.
+9. **What outcome?** Success, failure, partial, or undetermined?
+10. **Scope and safeguards:** permissions, minimization, encryption, retention, onward recipients.
+11. **Are there duplicates or onward transfers** needing reconciliation?
+12. **How will the data lifecycle end?** Expiry, deletion/return/restriction.
+13. **Were there incidents, complaints, rights requests**, or remediations?
+14. **Which sources** support the conclusions above?
 
-Mức chi tiết phải tương xứng với rủi ro. Không cần chép nguyên hồ sơ cá nhân vào mỗi dòng sharing register.
+Granularity must be proportionate to risk. Never copy full personal profiles into every row of the sharing register.
 
-## 5. Vòng đời bằng chứng: từ quyết định tới đóng hoạt động
+## 5. Evidence Lifecycle: From Decision to Activity Closure
 
-Một workflow tham khảo gồm:
+A reference workflow includes:
 
-1. **Requested:** đề xuất mục đích, dữ liệu và bên nhận.
-2. **UnderReview:** kiểm tra nhu cầu, mục đích, điều kiện và rủi ro.
-3. **ApprovedScoped:** quyết định phạm vi cụ thể, có hiệu lực và điều kiện.
-4. **Prepared:** tạo lô dữ liệu, kiểm tra data contract và manifest.
-5. **Attempted:** một lần thử gửi hoặc cấp quyền đã xảy ra.
-6. **TransportAccepted:** cổng đích hoặc giao thức phản hồi đã chấp nhận.
-7. **RecipientAcknowledged:** bên nhận xác nhận lô hoặc nội dung theo cơ chế phù hợp.
-8. **AccessObserved:** có sự kiện truy cập trong hệ thống được quan sát, nếu cần.
-9. **OutcomeReconciled:** đối soát các nguồn để xác định kết quả.
-10. **Retention/Deletion:** quản lý sử dụng, bản sao, xóa, hoàn trả, ngoại lệ.
-11. **Closed:** có kết luận, owner và bằng chứng trong phạm vi phù hợp.
+1. **Requested:** propose purpose, data, and recipient.
+2. **UnderReview:** verify necessity, purpose, conditions, and risks.
+3. **ApprovedScoped:** decision on exact scope, validity window, and conditions.
+4. **Prepared:** batch generated; data contract and manifest verified.
+5. **Attempted:** a send attempt or permission grant occurred.
+6. **TransportAccepted:** target gateway or protocol responded accepting transmission.
+7. **RecipientAcknowledged:** recipient confirmed batch or content via appropriate mechanism.
+8. **AccessObserved:** an access event in the system was observed, if needed.
+9. **OutcomeReconciled:** reconcile sources to determine final outcome.
+10. **Retention/Deletion:** govern usage, copies, deletion, return, and exceptions.
+11. **Closed:** conclusions, owners, and evidence complete within appropriate scope.
 
-**Một trạng thái không tự bao trùm những trạng thái sau.** File được chuẩn bị nhưng chưa phát không phải đã chuyển. Một gateway trả 202 có thể chỉ xếp hàng. Email đã gửi không tự nghĩa người nhận đã đọc. Xác nhận xóa từ đối tác là một sự kiện cần ghi **nguồn và phạm vi xác nhận**, không mặc định được kiểm toán độc lập.
+**One state does not imply subsequent states.** A prepared file not yet dispatched was not transferred. A gateway returning 202 may merely have queued it. A sent email does not mean the recipient read it. A partner's deletion confirmation is an event recording **confirmation source and scope**, not automatic independent audit proof.
 
-## 6. Phân loại bằng chứng theo kênh
+## 6. Classifying Evidence by Channel
 
-| Kênh | Bằng chứng có thể ghi | Không được suy quá mức |
+| Channel | Recordable Evidence | Do Not Over-Infer |
 | --- | --- | --- |
-| API | Request ID, endpoint, schema, status, ACK. | HTTP 200 không chứng minh đã xử lý nghiệp vụ sau đó. |
-| Webhook | Event ID, consumer, attempt, ack/retry. | ACK không chứng minh không có xử lý trùng. |
-| SFTP | File ID, đường giao có kiểm soát, checksum, xác nhận. | Tệp hiện diện không tự nghĩa đối tác đã dùng đúng. |
-| Email | Nhận gửi từ server, bounce/delivery nếu có. | Sent không nghĩa tới đúng cá nhân hay đã mở. |
-| Portal | Công bố file, cấp quyền, sự kiện tải. | Download không chứng minh xóa sau mục đích. |
-| Object storage | Version, ACL, upload, access logs. | Có quyền đọc không nghĩa chắc chắn đã đọc. |
-| BI/SaaS | Export log, workspace/recipient, truy cập. | Tên “nội bộ” không quyết định vai trò pháp lý. |
-| Cấp bản sao DSAR | Hồ sơ xác minh, phạm vi, kênh và delivery. | Không được tự coi mọi thông tin trong bản sao là của một chủ thể. |
-| Biên bản thủ công | Người ký nhận, phạm vi, thời điểm, hình thức giao. | Không biết bản sao được xử lý tiếp thế nào nếu chưa có bằng chứng. |
+| API | Request ID, endpoint, schema, status, ACK. | HTTP 200 does not prove downstream business processing. |
+| Webhook | Event ID, consumer, attempt, ACK/retry. | ACK does not prove absence of duplicate execution. |
+| SFTP | File ID, controlled delivery path, checksum, confirmation. | File presence does not prove partner used it properly. |
+| Email | Server send acceptance, bounce/delivery if available. | Sent does not mean exact individual received or opened. |
+| Portal | File published, permission granted, download event. | Download does not prove deletion after purpose. |
+| Object storage | Versions, ACLs, uploads, access logs. | Read permission does not guarantee reading occurred. |
+| BI/SaaS | Export logs, workspace/recipient, accesses. | "Internal" label does not determine legal role. |
+| DSAR copy delivery | Verification record, scope, channel, delivery. | Never assume all data inside copy belongs to one subject. |
+| Manual log | Signatory, scope, timestamp, delivery method. | Unknown how copies are handled further without evidence. |
 
-### 6.1. Chia sẻ nội bộ cũng cần nguyên tắc
+### 6.1. Internal Sharing Needs Discipline Too
 
-Một nhóm hỗ trợ có thể được biết trạng thái tài khoản để giải quyết ticket, nhưng không nhất thiết được thấy ghi chú nhạy cảm hoặc xuất nhiều người. Quy mô evidence nội bộ có thể theo mức rủi ro và policy riêng.
+Support may view account status to resolve a ticket, without needing sensitive notes or bulk exports. Internal evidence scope can scale with risk and dedicated policies.
 
-## 7. Ai chịu trách nhiệm?
+## 7. Who Is Accountable?
 
-| Vai trò | Trách nhiệm về bằng chứng |
+| Role | Evidence Responsibility |
 | --- | --- |
-| Business requester | Nêu mục đích, đối tượng, người nhận và kết quả cần. |
-| Data owner | Xác nhận nguồn, trường, phạm vi và các hạn chế. |
-| Privacy/Legal/DPO theo vai trò thực tế | Đánh giá điều kiện chia sẻ, minh bạch, quyền, vai trò pháp lý, PIA/DPIA khi liên quan. |
-| Security | Kênh, IAM, toàn vẹn bằng chứng, chống sửa, điều tra. |
-| Engineering/Data | Sinh manifest, ID, event, enforcement và kiểm thử. |
-| Vendor management | Hợp đồng, bên xử lý phụ, thay đổi bên nhận và xác nhận. |
-| Operations/SRE | Delivery, retry, storage, audit, retention và đối soát. |
-| DSAR/Support | Tra cứu phù hợp cho yêu cầu quyền và bảo vệ bên thứ ba. |
-| Approver | Quyết định có phạm vi và điều kiện trong thẩm quyền. |
-| Recipient/Custodian | Xác nhận giao nhận và xử lý tiếp theo thỏa thuận khi cần. |
+| Business requester | State purpose, subjects, recipients, and needed outputs. |
+| Data owner | Confirm sources, fields, scope, and constraints. |
+| Privacy/Legal/DPO per actual role | Assess sharing conditions, transparency, rights, legal roles, PIA/DPIA where relevant. |
+| Security | Channels, IAM, evidence integrity, tamper resistance, investigations. |
+| Engineering/Data | Generate manifests, IDs, events, enforcement, and tests. |
+| Vendor management | Contracts, subprocessors, recipient changes, confirmations. |
+| Operations/SRE | Deliveries, retries, storage, audits, retention, reconciliations. |
+| DSAR/Support | Appropriate lookups for rights requests and third-party protections. |
+| Approver | Scoped, conditioned decisions within authority. |
+| Recipient/Custodian | Delivery confirmations and post-receipt handling per agreements where needed. |
 
-Với chia sẻ rủi ro cao, nên xem **phân tách người đề xuất, phê duyệt, thực thi và xác nhận**. Một bản ghi do chính người gửi đánh dấu “mọi bên đã xóa” không nhất thiết có cùng độ tin cậy với xác nhận từ bên nhận và bằng chứng kiểm tra.
+For high-risk sharing, consider **separating proposer, approver, executor, and verifier**. A record marked "all parties deleted" solely by the sender carries less assurance than recipient confirmations plus inspection evidence.
 
-## 8. Mục đích và điều kiện đi trước bằng chứng
+## 8. Purpose and Conditions Precede Evidence
 
-Bằng chứng tốt không hợp thức hóa một hoạt động vốn thiếu điều kiện. Trước khi bật chia sẻ dữ liệu thật, cần xem:
+Good evidence does not legitimize an unconditioned activity. Before enabling live personal data sharing, verify:
 
-- Mục đích đã được xác định đủ cụ thể chưa?
-- Dữ liệu và nhóm chủ thể có cần thiết cho mục đích không?
-- Mục đích mới có vượt phạm vi thu thập và thông báo trước đó không?
-- Bên nhận có vai trò, quyền dùng tiếp và nghĩa vụ được xác định không?
-- Căn cứ/điều kiện xử lý, thông báo, consent/lựa chọn khi áp dụng đã được đánh giá?
-- Có bên nhận phụ hoặc chuyển giao xuyên khu vực cần rà soát?
-- Dữ liệu nhạy cảm, trẻ em, suy diễn hoặc tác động đáng kể có đòi hỏi kiểm soát bổ sung?
-- Hợp đồng, retention, xóa/hoàn trả và hỗ trợ quyền đã có?
-- Phê duyệt và rủi ro còn lại do đúng thẩm quyền quyết định?
-- Hệ thống có thể kiểm soát phạm vi và cung cấp evidence đáng tin?
+- Is the purpose defined concretely enough?
+- Are the data and subject groups necessary for the purpose?
+- Does the new purpose exceed prior collection and notice scope?
+- Does the recipient have defined roles, reuse limits, and obligations?
+- Have lawful bases/conditions, notices, and consent/choices (where applicable) been assessed?
+- Are there onward recipients or cross-region transfers needing review?
+- Do sensitive data, children, inferences, or major impacts require extra safeguards?
+- Are contracts, retention, deletion/return, and rights support ready?
+- Were approvals and residual risks decided by proper authority?
+- Can systems enforce scope and emit trustworthy evidence?
 
-Nếu chưa đủ thông tin, **đặt trạng thái chờ/hoãn và không xử lý ngoài phạm vi**, không tự ghi approved dựa trên một flag.
+If details are incomplete, **hold/pause and never process out of scope**—never self-mark approved via a flag.
 
-## 9. Sharing register là gì?
+## 9. What Is a Sharing Register?
 
-**Sharing register** là hồ sơ chỉ mục các hoạt động chia sẻ, cho phép truy vết từ một yêu cầu nghiệp vụ tới dữ liệu, bên nhận và sự kiện thực tế. Nó có thể lưu trong công cụ governance hoặc hệ thống audit; không bắt buộc là spreadsheet.
+A **sharing register** is an index of sharing activities enabling traceability from a business request to data, recipients, and real events. It can live in governance tools or audit systems; it need not be a spreadsheet.
 
-### 9.1. Nhóm trường nên có
+### 9.1. Recommended Field Groups
 
-| Nhóm | Trường tham khảo | Mục tiêu |
+| Group | Reference Fields | Objective |
 | --- | --- | --- |
-| Nhận diện | sharing_id, request_id, batch_id, version. | Phân biệt lô, yêu cầu và lần gửi. |
-| Mục đích | purpose_id, approval_ref, policy_version. | Truy ngược điều kiện và quyết định. |
-| Chủ thể vận hành | business_owner, data_owner, service_id. | Quy trách nhiệm. |
-| Bên nhận | recipient_id, recipient_role, destination_ref, config_version. | Biết ai/ở đâu thực sự được nhận. |
-| Dữ liệu | dataset_id, schema_version, field_set_ref, subject_scope_ref. | Phạm vi được chuẩn bị/chia sẻ. |
-| Độ lớn | record_count, distinct_subject_count nếu được xác minh. | Không nhầm số hàng với số người. |
-| Thời gian | requested_at, prepared_at, sent_at, ack_at, observed_at. | Đối soát sự kiện theo nguồn. |
-| Kết quả | event_type, attempt, status, ack_ref, partial/unknown. | Không gộp nhiều trạng thái thành success. |
-| Toàn vẹn | manifest_id, digest_ref, algorithm_version. | Đối chiếu bản được gửi/nhận. |
-| Vòng đời | retention_ref, deletion_ref, exception_ref, incident_ref. | Truy vết xử lý về sau. |
+| Identification | `sharing_id`, `request_id`, `batch_id`, `version`. | Distinguish batches, requests, and deliveries. |
+| Purpose | `purpose_id`, `approval_ref`, `policy_version`. | Trace back to conditions and decisions. |
+| Operational actors | `business_owner`, `data_owner`, `service_id`. | Establish accountability. |
+| Recipient | `recipient_id`, `recipient_role`, `destination_ref`, `config_version`. | Know who/where actually received. |
+| Data | `dataset_id`, `schema_version`, `field_set_ref`, `subject_scope_ref`. | Scope prepared/shared. |
+| Scale | `record_count`, `distinct_subject_count` if verified. | Do not confuse row count with person count. |
+| Timestamps | `requested_at`, `prepared_at`, `sent_at`, `ack_at`, `observed_at`. | Reconcile events by source. |
+| Outcome | `event_type`, `attempt`, `status`, `ack_ref`, `partial`/`unknown`. | Never collapse multiple states into success. |
+| Integrity | `manifest_id`, `digest_ref`, `algorithm_version`. | Verify sent/received artifacts. |
+| Lifecycle | `retention_ref`, `deletion_ref`, `exception_ref`, `incident_ref`. | Trace downstream handling. |
 
-### 9.2. Dữ liệu nào không nên lưu mặc định?
+### 9.2. Data Not to Store by Default
 
-- Bản gốc toàn bộ file hoặc request body.
-- Danh sách họ tên, email và ghi chú riêng của mọi người nếu chỉ cần metadata.
-- Mật khẩu, token, Authorization header, URL tải còn hiệu lực.
-- Bản sao tài liệu nhạy cảm hoặc ảnh người dùng trong event audit.
-- Thông tin người thứ ba không phục vụ giải trình.
-- Các bản log debug không có owner và thời hạn.
+- Original full files or request bodies.
+- Full lists of names, emails, and private notes when metadata suffices.
+- Passwords, tokens, `Authorization` headers, active download URLs.
+- Copies of sensitive documents or user photos inside audit events.
+- Third-party info serving no accountability need.
+- Debug logs lacking owners and TTLs.
 
-**Audit là một hoạt động xử lý dữ liệu**, nên cũng phải tuân thủ minimization, phân quyền, thời hạn và các quyền liên quan.
+**Auditing is a data-processing activity**, so it must also obey minimization, access control, retention, and relevant rights.
 
-## 10. Danh mục bên nhận và quản lý phiên bản
+## 10. Recipient Catalog and Version Management
 
-Tên đối tác trong hợp đồng không đủ nếu bên nhận có nhiều dịch vụ, endpoint, tài khoản hoặc nơi lưu.
+A partner name in a contract is insufficient if the recipient has multiple services, endpoints, accounts, or storage locations.
 
-### 10.1. Thuộc tính cần xác định
+### 10.1. Attributes to Define
 
-- Recipient ID ổn định và đơn vị pháp lý.
-- Vai trò xử lý dữ liệu theo đánh giá thực tế.
-- Mục đích và phạm vi được nhận.
-- Hợp đồng/thỏa thuận, subprocessor và phiên bản.
-- Endpoint, workspace, service account và vùng xử lý.
-- Loại trường/dataset được phép.
-- Retention, hỗ trợ quyền, sự cố và kênh liên hệ.
-- Ngày bắt đầu/kết thúc hoặc tạm dừng.
-- Lịch sử thay đổi cấu hình và người nhận thứ cấp.
+- Stable recipient ID and legal entity.
+- Data processing role per actual assessment.
+- Permitted receiving purposes and scope.
+- Contracts/agreements, subprocessors, and versions.
+- Endpoints, workspaces, service accounts, and processing regions.
+- Permitted field/dataset categories.
+- Retention, rights support, incidents, and contact channels.
+- Start/end or suspension dates.
+- Configuration and secondary-recipient change history.
 
-### 10.2. Lịch sử không nên bị ghi đè
+### 10.2. History Must Not Be Overwritten
 
-Nếu vendor đổi endpoint, record của lô cũ phải giữ liên kết tới **cấu hình lúc giao**. Không join mọi bản ghi quá khứ với cấu hình hiện tại rồi kết luận dữ liệu ngày xưa tới địa điểm mới.
+If a vendor changes endpoints, historical batch records must stay linked to **the configuration active at delivery time**. Never join past records with current config and misstate that legacy data went to the new location.
 
-### 10.3. Người nhận thực tế khác người nhận dự kiến
+### 10.3. Actual Destination Differs from Expected Recipient
 
-Một approval cho vendor A không đủ nếu file vô tình được gửi đến địa chỉ B. Sharing register cần phân biệt **approved_recipient** và **actual_destination**, và phát hiện sai lệch.
+An approval for Vendor A does not cover a file accidentally emailed to Address B. The sharing register must separate **approved_recipient** and **actual_destination**, flagging discrepancies.
 
-## 11. Data contract và manifest
+## 11. Data Contracts and Manifests
 
-**Data contract** định nghĩa bên nhận được phép nhận những trường và sự kiện nào. **Manifest** mô tả một lô cụ thể đã được chuẩn bị, theo schema và phạm vi thực tế.
+**Data contracts** define which fields and events a recipient may receive. **Manifests** describe one concrete prepared batch with its actual schema and scope.
 
-Ví dụ đối tác in chứng chỉ có thể cần mã tham chiếu, tên hiển thị trên chứng chỉ, tên khóa và ngày cấp. Họ có thể **không cần** ghi chú hỗ trợ, lịch sử truy cập, điểm chi tiết hoặc nội dung bài tập.
+For instance, a certificate-printing partner may need reference IDs, display names for certificates, course titles, and issue dates. They likely **do not need** support notes, access histories, granular scores, or assignment contents.
 
-### 11.1. Manifest nên chứa
+### 11.1. What Manifests Should Contain
 
-- ID lô và phiên bản nội dung.
-- Source dataset, thời kỳ và scope khóa/lớp.
-- Schema/version, danh mục các trường thực tế.
-- Tổng bản ghi, số tệp, số chủ thể nếu có cách tính đáng tin.
-- Kết quả kiểm tra row/column-level scope.
-- Đích và recipient version được phép.
-- Hash/checksum, đối tượng được băm và thuật toán khi phù hợp.
-- Liên kết tới file/payload có kiểm soát, không công khai secret.
-- Thời điểm chuẩn bị và owner.
+- Batch ID and content version.
+- Source dataset, timeframe, and course/class scope.
+- Schema/version and exact list of included fields.
+- Total records, file count, and subject count if reliably computable.
+- Results of row/column-level scope checks.
+- Permitted destination and recipient version.
+- Hash/checksum, hashed target, and algorithm where applicable.
+- Controlled links to files/payloads without exposing secrets.
+- Preparation timestamp and owner.
 
-### 11.2. Prepared khác disclosed
+### 11.2. Prepared Differs from Disclosed
 
-Nếu file đã sinh đúng nhưng job gửi bị chặn, trạng thái **Prepared** không biến thành đã chia sẻ. Nếu một batch có ba attempt, cần ba sự kiện gửi riêng, kể cả chúng cùng tham chiếu một manifest.
+If a file builds cleanly yet dispatch is blocked, **Prepared** never becomes disclosed. If a batch takes three attempts, log three distinct send events, even if all reference one manifest.
 
-### 11.3. Theo dõi membership một cách tối thiểu
+### 11.3. Tracking Membership Minimally
 
-Một yêu cầu quyền cá nhân có thể cần biết lô nào có dữ liệu của họ. Có thể tạo **bảng ánh xạ có phân quyền** hoặc query lại nguồn dữ liệu theo phạm vi. Không nhất thiết chép toàn bộ danh sách chủ thể vào mỗi dòng audit rộng quyền.
+An individual rights request may require identifying which batches contained their data. Use a **permissioned mapping table** or scoped source re-queries rather than copying full subject lists into broad-access audit lines.
 
-## 12. Ví dụ YAML cho một sharing evidence record
+## 12. YAML Example for a Sharing Evidence Record
 
 ~~~yaml
 sharing_evidence:
@@ -278,490 +278,489 @@ sharing_evidence:
     incident_ref: null
 ~~~
 
-**Đây là hồ sơ giả lập, không phải chứng cứ thật.** Giá trị pending cần được giải quyết hoặc giữ trạng thái chưa xác nhận. Một phản hồi của gateway chỉ chứng minh điều gateway đã xác nhận theo giao thức, **không tự chứng minh đối tác đã sử dụng hoặc xóa đúng**.
+**This is a synthetic record, not real evidence.** `pending` values must be resolved or kept explicitly unconfirmed. A gateway reply proves only what the gateway confirmed per protocol; **it never proves the partner used or deleted data properly**.
 
-## 13. Mã định danh và truy vết hai chiều
+## 13. Identifiers and Bidirectional Traceability
 
-Có thể phân biệt:
+Distinguish:
 
-- **request_id:** nhu cầu và bên đề xuất.
-- **approval_id:** quyết định/điều kiện.
-- **sharing_id:** hoạt động chia sẻ.
-- **batch_id:** nhóm dữ liệu được chuẩn bị.
-- **manifest_id:** mô tả nội dung cụ thể.
-- **attempt_id:** từng lần thử gửi.
-- **ack_id:** xác nhận kỹ thuật/nghiệp vụ.
-- **recipient_id:** bên nhận theo phiên bản.
-- **incident_id:** sai lệch/sự cố.
-- **deletion_ref:** hành động xử lý vòng đời.
+- **request_id:** business need and proposer.
+- **approval_id:** decision/conditions.
+- **sharing_id:** sharing activity.
+- **batch_id:** prepared dataset group.
+- **manifest_id:** description of concrete content.
+- **attempt_id:** each specific send attempt.
+- **ack_id:** technical/business confirmation.
+- **recipient_id:** versioned recipient.
+- **incident_id:** discrepancies/incidents.
+- **deletion_ref:** lifecycle disposal action.
 
-### 13.1. Từ mục đích tới thực thi
+### 13.1. From Purpose to Execution
 
-Từ yêu cầu in chứng chỉ lớp X, tìm ra **quyết định, các batch đã tạo, số lần gửi, người nhận và kết luận cuối có nguồn**.
+Starting from a request to print certificates for Class X, trace **decisions, generated batches, send counts, recipients, and source-backed final outcomes**.
 
-### 13.2. Từ file về quyết định
+### 13.2. From File Back to Decision
 
-Khi tìm thấy một file trong bucket, phải xác định **nó thuộc batch và manifest nào, được tạo vì sao, ai có quyền và khi nào phải dọn**. Một file không có lineage là khoảng trống quản trị.
+Finding a file in a bucket must trace to **which batch and manifest it belongs to, why it was created, who has access, and when it must be cleaned up**. An unlinked file is a governance gap.
 
-### 13.3. Từ một chủ thể tới danh sách bên nhận
+### 13.3. From Subject to Recipient List
 
-Khi có yêu cầu quyền hợp lệ, hệ thống phải tra những hoạt động chứa dữ liệu liên quan qua **membership mapping có kiểm soát**. Không trả về toàn bộ danh sách học viên của batch để đáp ứng yêu cầu của một người.
+Upon a valid rights request, trace activities holding relevant data via **controlled membership mappings**. Never return a whole batch's learner roster to answer one individual's request.
 
-## 14. Dấu thời gian và nguồn sự kiện
+## 14. Timestamps and Event Origins
 
-Các mốc khác nhau có ý nghĩa khác nhau:
+Different timestamps carry distinct meanings:
 
-- **requested_at:** nhận đề xuất.
-- **approved_at:** phê duyệt phạm vi.
-- **prepared_at:** hoàn thành manifest/file.
-- **sent_at:** producer bắt đầu/hoàn tất thử gửi.
-- **accepted_at:** hệ thống đích phản hồi chấp nhận.
-- **acknowledged_at:** bên nhận xác nhận theo quy trình.
-- **observed_at:** audit collector nhận record.
-- **accessed_at:** truy cập trong phạm vi hệ thống quan sát.
-- **deleted_at:** hành động xử lý ở nơi tương ứng.
-- **closed_at:** quyết định đóng hồ sơ.
+- **requested_at:** proposal received.
+- **approved_at:** scope approved.
+- **prepared_at:** manifest/file finalized.
+- **sent_at:** producer starts/finishes send attempt.
+- **accepted_at:** target system replies accepting.
+- **acknowledged_at:** recipient confirms per workflow.
+- **observed_at:** audit collector ingests record.
+- **accessed_at:** access within observed system scope.
+- **deleted_at:** disposal action at corresponding location.
+- **closed_at:** decision to close record.
 
-### 14.1. Thời gian sự kiện không phải thời gian ingest
+### 14.1. Event Time Differs from Ingestion Time
 
-Một event có thể vào audit chậm do queue. **Event time** và **ingestion time** cần phân biệt. Khi sắp xếp dấu vết, kết hợp **correlation ID, thứ tự nhân quả và nguồn thời gian**, không chỉ timestamp.
+Events may reach audit collectors late due to queues. Separate **event time** and **ingestion time**. When reconstructing timelines, rely on **correlation IDs, causal order, and clock sources**, not raw timestamps alone.
 
-### 14.2. Timezone và clock skew
+### 14.2. Timezones and Clock Skew
 
-Nên dùng mốc có timezone/UTC và nguồn đồng hồ được quản lý. Một timestamp có mili giây không chứng minh đồng hồ chính xác đến mili giây hoặc dữ liệu không bị chỉnh sửa.
+Use UTC/timezone-aware timestamps and managed clock sources. Millisecond precision does not prove millisecond clock accuracy or tamper-free records.
 
-### 14.3. Chính xác về trạng thái
+### 14.3. Precision About Unknown States
 
-Nếu ACK đến muộn hoặc không đến, không nên tự thay **unknown** thành “không gửi”. Nếu hệ thống nhận báo lỗi sau khi đã lưu một phần, cần kết quả **partial** và kiểm tra dữ liệu thực tế.
+If ACKs arrive late or never arrive, never replace **unknown** with "not sent." If a receiver errors after partial persistence, record **partial** and inspect live data.
 
-## 15. Hash, checksum và chứng minh toàn vẹn
+## 15. Hashes, Checksums, and Integrity Proofs
 
-Một hash có thể giúp xác minh **chuỗi byte cụ thể** của file/manifest không đổi giữa các điểm, với giả định thuật toán phù hợp và nguồn đo đáng tin.
+Hashes verify that a **specific byte sequence** of a file/manifest stayed unchanged between points, assuming sound algorithms and trusted measurement sources.
 
-### 15.1. Điều hash hỗ trợ
+### 15.1. What Hashes Support
 
-Nếu producer và recipient tính hash cho cùng file và kết quả trùng, đó là bằng chứng hỗ trợ rằng **file được so sánh có cùng nội dung byte**. Không tự chứng minh **bên nhận được phép nhận, file chỉ chứa dữ liệu cần, hoặc đã được đọc/xóa đúng**.
+If producer and recipient compute matching hashes for a file, that supports concluding **the compared files have identical bytes**. It does not prove **the recipient was authorized, the file held only needed data, or it was read/deleted properly**.
 
-### 15.2. Hash không tự xác thực nguồn
+### 15.2. Hashes Do Not Authenticate Origin Alone
 
-Một người có quyền sửa cả file và hash có thể thay cả hai. Nếu cần chống giả mạo, xem **chữ ký số, MAC, lưu trữ chống sửa trái phép, đối chiếu nguồn độc lập và phân quyền** tùy rủi ro.
+Someone able to edit both file and hash can alter both. Where tamper resistance is needed, consider **digital signatures, MACs, append-only/tamper-resistant storage, independent cross-checks, and access controls** per risk.
 
-### 15.3. Quy tắc canonicalization
+### 15.3. Canonicalization Rules
 
-Hai CSV chứa cùng dòng nhưng khác thứ tự cột, xuống dòng, encoding hoặc thứ tự record có thể có hash khác. Nếu dùng hash của **manifest logic**, phải định nghĩa phiên bản quy tắc về **schema, thứ tự, định dạng thời gian, null, Unicode và thuật toán chuẩn hóa**.
+Two CSVs with identical rows yet different column ordering, line endings, encodings, or row ordering yield different hashes. When hashing **logical manifests**, version rules covering **schemas, ordering, time formats, nulls, Unicode, and canonicalization algorithms**.
 
-### 15.4. Không băm email để coi là ẩn danh
+### 15.4. Never Hash Emails Calling It Anonymous
 
-Hash định danh dễ đoán có thể bị dò bằng danh sách ứng viên. Một digest ổn định còn cho phép liên kết hoạt động. Khi cần membership an toàn, xem **keyed digest hoặc token theo phạm vi**, giữ khóa có kiểm soát, không tự tuyên bố dữ liệu đã ẩn danh.
+Predictable identifier hashes can be brute-forced against candidate lists. Stable digests also allow cross-activity tracking. When safe membership matching is needed, consider **keyed digests or scoped tokens** with controlled keys, never calling data anonymous.
 
-## 16. Chống sửa trái phép và nguồn gốc bằng chứng
+## 16. Tamper Resistance and Evidence Provenance
 
-Bằng chứng phải có khả năng giải thích **ai đã tạo, hệ thống nào phát ra và việc sửa/xóa có được kiểm soát**.
+Evidence must explain **who created it, which system emitted it, and how edits/deletions are controlled**.
 
-### 16.1. Các lớp có thể cân nhắc
+### 16.1. Layers to Consider
 
-- Phân quyền ghi/xóa và least privilege cho kho audit.
-- Append-only event log hoặc lưu trữ có chính sách immutability.
-- Đồng bộ tới kho audit độc lập với producer.
-- Chữ ký/MAC/hash chain khi mức rủi ro cần.
-- Schema version, nguồn hệ thống và cấu hình tạo event.
-- Event correction riêng thay vì âm thầm ghi đè lịch sử.
-- Giám sát việc thay retention, xóa log và quyền quản trị.
-- Đối soát định kỳ log phía gửi, cổng và phía nhận.
-- Sao lưu/phục hồi bằng chứng phù hợp.
+- Least privilege write/delete permissions for audit stores.
+- Append-only event logs or immutable-policy storage.
+- Syncing to audit stores independent from producers.
+- Signatures/MACs/hash chains when risk requires.
+- Schema version, origin system, and emitter config.
+- Separate correction events rather than silently overwriting history.
+- Monitoring changes to retention, log deletions, and admin rights.
+- Periodic reconciliation across sender, gateway, and receiver logs.
+- Appropriate backup/recovery of evidence.
 
-### 16.2. Immutability có giới hạn
+### 16.2. Immutability Has Limits
 
-Kho được quảng cáo “immutable” vẫn có thể phụ thuộc **quyền quản trị, thời hạn, khóa, version, khả năng phục hồi và hợp đồng dịch vụ**. Không tuyên bố chống sửa tuyệt đối khi chưa kiểm thử.
+Storage marketed as "immutable" still depends on **admin privileges, retention periods, keys, versions, recovery capabilities, and service terms**. Never claim absolute tamper-proofing untested.
 
-### 16.3. Toàn vẹn khác chính xác
+### 16.3. Integrity Differs from Accuracy
 
-Log hash chain không bị sửa có thể vẫn ghi sai do bug producer. Cần **xác minh logic và đối chiếu với dữ liệu nguồn**; integrity không thay thế accuracy.
+An untampered hash-chained log can still record wrong facts due to producer bugs. **Verify logic and reconcile against source data**; integrity does not replace accuracy.
 
-## 17. Biên nhận và xác nhận bên nhận
+## 17. Receipts and Recipient Confirmations
 
-Một biên nhận đáng dùng phải nêu **bên nào xác nhận điều gì về bản/lô nào, theo quy trình nào và tại thời điểm nào**.
+A usable receipt must state **who confirmed what about which batch/artifact, under what process, and when**.
 
-### 17.1. Hai lớp xác nhận
+### 17.1. Two Confirmation Layers
 
-**Transport ACK:** bên đích hoặc gateway chấp nhận message/file theo giao thức.
+**Transport ACK:** target or gateway accepts the message/file per protocol.
 
-**Business ACK:** hệ thống nghiệp vụ xác nhận đã kiểm tra/nhận tập dữ liệu, có thể nêu số bản ghi hợp lệ, số bị từ chối hoặc kết quả khác.
+**Business ACK:** business system confirms validating/ingesting the dataset, potentially stating accepted counts, rejected counts, or other outcomes.
 
-Hai lớp **không đồng nghĩa**. HTTP 202 thường chỉ xác nhận chấp nhận xử lý, không chắc downstream đã lưu hoặc sử dụng.
+These layers **are not equivalent**. HTTP 202 usually confirms queueing only, not downstream storage or usage.
 
-### 17.2. Biên nhận thiếu hoặc mơ hồ
+### 17.2. Missing or Ambiguous Receipts
 
-Ghi **ack_not_received** hoặc **pending_reconciliation**, kèm attempt ID và kế hoạch đối soát. Không mặc định “thành công” vì không thấy thông báo lỗi.
+Record **ack_not_received** or **pending_reconciliation** with attempt ID and reconciliation plan. Never assume "success" just because no error appeared.
 
-### 17.3. Xác thực nguồn biên nhận
+### 17.3. Authenticating Receipt Origins
 
-Nếu sử dụng ACK để quyết định đã chia sẻ, phải biết ACK đến từ **bên nhận đã được đánh giá**, không từ một endpoint hay client bất kỳ. Cách xác thực/cam kết dữ liệu tùy mức rủi ro và kênh truyền.
+If using ACKs to determine sharing occurred, ensure ACKs originate from the **vetted recipient**, not an arbitrary client or endpoint. Authentication/non-repudiation methods depend on risk and channel.
 
-## 18. Retry, gửi trùng và thành công một phần
+## 18. Retries, Duplicates, and Partial Successes
 
-Một lô có thể được gửi nhiều lần do timeout hoặc retry. Đừng ghi mỗi sự kiện gửi thành một lô dữ liệu hoàn toàn khác hoặc gộp mọi attempt để mất dấu vết.
+A batch may transmit multiple times due to timeouts or retries. Never log each attempt as a brand-new dataset or collapse all attempts hiding trails.
 
-### 18.1. Cấu trúc phân biệt
+### 18.1. Distinguishing Structure
 
-- **Sharing ID:** quyết định/hoạt động.
-- **Batch ID:** nội dung được chuẩn bị.
-- **Attempt ID:** từng lần gửi cụ thể.
-- **Idempotency key:** cơ chế xử lý thao tác lặp khi hỗ trợ.
-- **Recipient ACK:** phản hồi theo lần gửi hoặc batch.
-- **Reconciliation result:** kết luận sau đối soát nhiều nguồn.
+- **Sharing ID:** decision/activity.
+- **Batch ID:** prepared content.
+- **Attempt ID:** each concrete send attempt.
+- **Idempotency key:** mechanism handling repeats where supported.
+- **Recipient ACK:** reply per attempt or batch.
+- **Reconciliation result:** conclusion after multi-source check.
 
-### 18.2. Timeout không đồng nghĩa không nhận
+### 18.2. Timeouts Do Not Mean Unreceived
 
-Producer timeout nhưng recipient có thể đã lưu dữ liệu. Trạng thái đúng có thể là **outcome_unknown**; cần đối soát với đích và kiểm soát retry tránh tạo thêm bản sao ngoài dự kiến.
+The producer timed out while the recipient may have saved data. True status can be **outcome_unknown**; reconcile with the target and guard retries against unintended duplicates.
 
-### 18.3. Thành công một phần
+### 18.3. Partial Success
 
-Nếu 100 bản ghi được gửi nhưng chỉ 97 được chấp nhận, cần ghi **phạm vi thành công và thất bại**, không mặc định “100 người đã được chia sẻ” hoặc “không ai được chia sẻ”. Tách **record count** với **số chủ thể** nếu một người có nhiều bản ghi.
+If 100 records go out and 97 accept, record **exact succeeded and failed scopes**, never stating "100 people shared" or "nobody shared." Separate **record count** from **distinct subject count** when individuals hold multiple rows.
 
+## 19. Recording Evidence for APIs and Event Streaming
 
-## 19. Ghi bằng chứng cho API và event streaming
+API or event-stream sharing generates massive transaction volumes. **Storing full payloads for every call** is rarely needed and turns audits into leakage targets.
 
-Chia sẻ qua API hoặc event stream có thể tạo lượng giao dịch rất lớn. **Lưu nguyên payload cho mọi giao dịch** thường không cần thiết và có thể khiến hệ thống audit trở thành nguồn lộ dữ liệu.
+### 19.1. Tiered Granularity
 
-### 19.1. Phân tầng mức chi tiết
+- **Policy layer:** recipients, purposes, data contracts, versions, and processing conditions.
+- **Batch/window layer:** event types, data scope, call counts, record counts, and reconciliation outcomes.
+- **Transaction layer where needed:** request/attempt IDs, recipient endpoints, statuses, timestamps, and manifest references.
+- **Controlled individual layer:** membership mappings to trace affected subjects during rights fulfillment or investigations.
 
-- **Tầng chính sách:** bên nhận, mục đích, data contract, phiên bản và điều kiện xử lý.
-- **Tầng lô/khoảng thời gian:** loại sự kiện, phạm vi dữ liệu, số lần, số bản ghi và kết quả đối soát.
-- **Tầng giao dịch khi cần:** request/attempt ID, recipient endpoint, trạng thái, thời điểm và một manifest reference.
-- **Tầng cá nhân có kiểm soát:** membership mapping để tra cứu người bị ảnh hưởng khi thực hiện quyền hoặc điều tra.
+### 19.2. Controls at Producer and Consumer
 
-### 19.2. Kiểm soát tại producer và consumer
+Producers should verify **purpose, permissions, fields, and recipients** before emitting data. Consumers should process only under **accepted schemas and purposes**. Link evidence across both sides where needed without duplicating learner details.
 
-Producer nên xác minh **mục đích, quyền, trường và bên nhận** trước khi phát dữ liệu. Consumer chỉ nên xử lý theo **schema và mục đích đã được chấp nhận**. Bằng chứng cần liên kết hai phía khi cần, nhưng không tự tạo bản sao thông tin người học.
+### 19.3. Event IDs Do Not Tell the Whole Story
 
-### 19.3. Event ID không nói tất cả
+An event may be published, queued, consumed, retried, or dead-lettered. Each system defines "success" differently; document **producer committed**, **broker accepted**, **consumer acknowledged**, and **business processed** explicitly.
 
-Một event có thể được phát, giữ trong queue, nhận bởi consumer, retry hoặc dead-letter. Mỗi hệ thống có thể hiểu “thành công” khác nhau; định nghĩa **producer committed**, **broker accepted**, **consumer acknowledged** và **business processed** trong hồ sơ.
+### 19.4. Adding New Consumers
 
-### 19.4. Thêm consumer mới
+If a new AI system subscribes to a progress stream, that may create a **new recipient/purpose**. Never treat an existing event stream as open to all consumers. Review data contracts, permissions, retention, and record change evidence.
 
-Nếu một hệ thống AI mới đăng ký nhận luồng tiến độ, đó có thể là **bên nhận/mục đích mới**. Không tự xem event đã tồn tại là cho phép mọi consumer sử dụng. Cần review data contract, quyền, retention và record bằng chứng thay đổi.
+### 19.5. Individual Traceability
 
-### 19.5. Khả năng tra cứu cá nhân
+When answering whether Learner A's data flowed to Consumer X, aggregate event counts **do not suffice**. Controlled per-case membership indexes may be needed, without building broad individual surveillance tools exceeding accountability needs.
 
-Khi phải xác định dữ liệu học viên A có được phát cho consumer X, một bản báo cáo tổng số event **không tự đủ**. Có thể cần membership index có kiểm soát theo từng trường hợp, nhưng không nên tạo công cụ theo dõi hành vi cá nhân rộng hơn nhu cầu giải trình.
+## 20. Recording Evidence for Files, Reports, and Email
 
-## 20. Ghi bằng chứng cho tệp, báo cáo và email
+Sending files generates multiple evidence points: approvals, manifests, file versions, storage permissions, attempts, link deliveries, downloads, receipts, and deletions.
 
-Một hoạt động gửi file có thể tạo nhiều loại bằng chứng: phê duyệt, manifest, file version, quyền lưu trữ, attempt, link delivery, download, biên nhận và quá trình xóa.
+### 20.1. Filenames Should Avoid Sensitive Data
 
-### 20.1. Tên file không nên chứa dữ liệu nhạy cảm
+Filenames, paths, and email subjects get logged and displayed broadly. Never embed **full names, emails, health conditions, download tokens, or ID numbers** when unnecessary. Use neutral references paired with permissions and expirations.
 
-Tên file, đường dẫn và subject email có thể bị log hoặc hiển thị rộng. Không đặt tên theo **họ tên, email, tình trạng sức khỏe, token tải hoặc số giấy tờ** nếu không cần. Dùng mã tham chiếu trung tính đã có quyền và thời hạn.
+### 20.2. Files in Buckets Are Not Automatically Received
 
-### 20.2. File trong bucket chưa chắc đã được nhận
+Uploading to storage proves only placement there with proper evidence. When recipients fetch from portals, separate **published**, **accessible**, **downloaded**, and **acknowledged**.
 
-Upload vào vùng lưu chỉ chứng minh hệ thống đã đặt file ở đó nếu có bằng chứng phù hợp. Khi bên nhận cần tải từ portal, nên phân biệt **published**, **accessible**, **downloaded** và **acknowledged**.
+### 20.3. Sending Links Is Not Delivering Files
 
-### 20.3. Link được gửi không thay bản giao
+Links can be revoked, expire, or be hit by under-privileged accounts. Track **recipients, ACLs, expiry, download status, and forwarding potential**. Never store active signed URLs in audits or wide-access tickets.
 
-Một link có thể bị thu hồi, hết hạn hoặc truy cập từ tài khoản không đủ quyền. Cần xác định **recipient, ACL, expiry, trạng thái tải và khả năng chuyển tiếp** phù hợp. Không lưu nguyên signed URL còn hiệu lực vào audit hoặc ticket rộng quyền.
+### 20.4. Email Has Multi-Level Outcomes
 
-### 20.4. Email có nhiều cấp kết quả
+A mail server returning "accepted" only means SMTP/gateway queued it. Deliveries can still fail or bounce. Never infer **a human opened/read or deleted data** from Sent status.
 
-Một hệ thống gửi trả “accepted” có thể chỉ nghĩa SMTP/gateway nhận để tiếp tục xử lý. Delivery có thể fail hoặc bounce. Không suy **người thật đã mở/đọc hoặc xóa dữ liệu** từ trạng thái Sent.
+### 20.5. CSV, XLSX, and PDF
 
-### 20.5. CSV, XLSX và PDF
+Manifests must bind to **actual emitted file bytes or canonical content**, not just filenames and row counts. For spreadsheets, inspect hidden fields, hidden sheets, metadata, and executable formula content as needed. For PDFs, check metadata, extractable text, and attachments.
 
-Manifest cần gắn đúng **file bytes hoặc canonical content** được thực tế phát hành, không chỉ tên và số dòng. Với bảng tính, kiểm tra trường ẩn, sheet ẩn, metadata và nội dung có thể thực thi như công thức khi cần. Với PDF, lưu ý metadata, text có thể trích và attachment.
+### 20.6. Exporting One File to Multiple People
 
-### 20.6. Xuất file cho nhiều người
+If a file holding 200 learners goes to 10 recipients, that is **one data scope and multiple recipients/deliveries**. Trace actual recipients rather than logging a vague `sent_to_staff` line.
 
-Nếu một file chứa dữ liệu 200 học viên được gửi tới 10 recipient, đây là **một phạm vi dữ liệu và nhiều bên nhận/lần giao**. Cần truy vết người nhận thật; không chỉ ghi một hàng “sent_to_staff” mơ hồ.
+## 21. Sharing via Access Permissions Instead of Sending Copies
 
-## 21. Chia sẻ qua quyền truy cập thay vì gửi bản sao
+Organizations may grant access to **dashboards, folders, buckets, portals, or BI tables** instead of pushing copies.
 
-Một tổ chức có thể cấp quyền tới **dashboard, folder, bucket, portal hoặc bảng BI** thay vì gửi dữ liệu.
+### 21.1. Granting Access and Actual Access Are Distinct Events
 
-### 21.1. Cấp quyền và truy cập là hai sự kiện
+- **Grant:** permission assigned to actor/group.
+- **Permission effective:** permission actively enforced in the system.
+- **Access observed:** recorded access event.
+- **Export/download:** data copied outside controlled boundaries.
+- **Revoke:** future access removed.
+- **Existing copies:** already-downloaded copies may persist.
 
-- **Grant:** quyền được cấp cho actor/group.
-- **Permission effective:** quyền thực sự áp dụng trong hệ thống.
-- **Access observed:** truy cập được ghi nhận.
-- **Export/download:** dữ liệu được sao chép ra ngoài điểm kiểm soát.
-- **Revoke:** quyền tiếp tục bị thu hồi.
-- **Existing copies:** bản đã tải có thể vẫn tồn tại.
+### 21.2. Sharing via Dynamic Groups
 
-### 21.2. Chia sẻ theo group động
+When permissions target groups, membership shifts over time. Evidence must track **point-in-time group membership** or support historical reconstruction—never assume today's group roster reflects who held access last month.
 
-Khi quyền cấp cho group, thành viên có thể thay đổi. Bằng chứng cần xem **group membership theo thời điểm** hoặc có cách đối chiếu lịch sử, không mặc định danh sách thành viên hôm nay đại diện chính xác danh sách đã có quyền tháng trước.
+### 21.3. "Public Link" Warning
 
-### 21.3. Cảnh báo “link công khai”
+If a personal-data report becomes accessible to anyone with the link, **opening accessibility** can already pose issues even before download events appear. Inspect configurations and exposure potential rather than claiming "no leak because zero downloads" when logs are incomplete.
 
-Nếu báo cáo có dữ liệu cá nhân được đặt ở chế độ ai có link cũng truy cập, việc **mở khả năng tiếp cận** có thể là vấn đề ngay cả trước khi thấy event tải. Cần kiểm tra cấu hình và khả năng đã được tiếp cận, tránh kết luận “chưa lộ vì chưa ai tải” khi log thiếu hoặc không bao phủ.
+### 21.4. Limits of Revocation
 
-### 21.4. Revoke có giới hạn
+Revoking ACLs/links curbs future access; it **does not delete downloaded files, forwarded emails, or recipient copies**. Evidence must distinguish both scopes honestly.
 
-Thu hồi ACL/link giúp hạn chế truy cập trong tương lai; nó **không tự xóa file đã tải, email đã forward hoặc bản sao tại recipient**. Bằng chứng cần nói đúng hai phạm vi.
+## 22. Recipients, Subprocessors, and Onward Sharing
 
-## 22. Bên nhận, subprocessor và chia sẻ tiếp
+Partners may rely on **subprocessors, shipping partners, cloud providers, or other analytics systems**. Depending on law and relationships, organizations may need to govern onward sharing.
 
-Một đối tác có thể có **bên xử lý phụ, đối tác giao nhận, nhà cung cấp cloud hoặc hệ thống phân tích khác**. Tùy luật và quan hệ, tổ chức có thể cần quản trị việc chia sẻ tiếp.
+### 22.1. Questions to Record
 
-### 22.1. Câu hỏi cần ghi nhận
+1. Who is the initial recipient and their role?
+2. For what **specific purpose** may they use data?
+3. Is data passed to subprocessors or other units?
+4. Which fields do secondary parties receive, and where?
+5. Do subprocessor/region changes trigger reviews?
+6. Does onward sharing carry notice/approval terms per contract or law?
+7. Do subject rights and erasure/rectification requests flow down required chains?
+8. Is there evidence of notices, commitments, audits, or recipient confirmations?
 
-1. Bên nhận ban đầu là ai và vai trò gì?
-2. Họ được dùng dữ liệu cho **mục đích cụ thể nào**?
-3. Có chuyển tới bên xử lý phụ hoặc đơn vị khác không?
-4. Bên thứ cấp nhận những trường nào, tại nơi nào?
-5. Thay đổi subprocessor/region có trigger review không?
-6. Việc chia sẻ tiếp có thông báo/phê duyệt theo hợp đồng hoặc luật áp dụng không?
-7. Quyền của chủ thể và yêu cầu xóa/đính chính có đi theo luồng cần thiết không?
-8. Có bằng chứng về thông tin, cam kết, kiểm toán hoặc xác nhận của bên nhận không?
+### 22.2. Commitments Differ from Observation
 
-### 22.2. Cam kết khác quan sát
+A "no onward sharing" clause is a **commitment**, not technical proof no sub-system receives data. For high risk, inspect configurations, reconcile subprocessor lists, review periodic reports, or run proportionate audits.
 
-Một điều khoản “không chia sẻ tiếp” là **cam kết**; không phải bằng chứng kỹ thuật rằng không có hệ thống phụ nào nhận. Khi mức rủi ro cao, có thể cần đánh giá cấu hình, đối chiếu danh sách subprocessor, báo cáo định kỳ hoặc kiểm toán phù hợp.
+### 22.3. Historical Versioning
 
-### 22.3. Phiên bản lịch sử
+If a vendor switches legal entities, endpoints, or processing regions after six months, past batch records must stay tied to the **recipient version active at sharing time**. Never rewrite history to reflect new configs.
 
-Nếu một vendor đổi công ty pháp lý, endpoint hoặc vùng xử lý sau sáu tháng, hồ sơ cũ cần liên kết tới **recipient version tại thời điểm chia sẻ**. Không sửa lịch sử thành cấu hình mới.
+### 22.4. Cross-Border Transfers
 
-### 22.4. Chuyển giao xuyên biên giới
+Storage/receipt regions impact processing conditions and transfer duties. Sharing registers should capture facts identifying flows yet **never declare legality solely from country codes or checkboxes**; conclusions require authorized assessment.
 
-Vùng lưu/nhận có thể tác động điều kiện xử lý và nghĩa vụ chuyển giao. Sharing register nên có dữ liệu giúp xác định luồng nhưng **không tự kết luận hợp pháp chỉ bằng mã quốc gia hoặc một checkbox**; kết luận phải từ đánh giá có thẩm quyền.
+## 23. Transparency, Consent, and Subject Choices
 
-## 23. Minh bạch, consent và các lựa chọn của chủ thể
+### 23.1. Right to Be Informed
 
-### 23.1. Quyền được biết
+Transparent notices must reflect **actual activities and recipient categories** per applicable duties. Sharing registers aid traceability without replacing timely, substantive user notices.
 
-Thông báo minh bạch cần phản ánh **hoạt động và nhóm bên nhận thực tế** theo nghĩa vụ áp dụng. Sharing register giúp tra soát điều đã xảy ra nhưng không thay thế việc thông tin đúng thời điểm hoặc nội dung cần thiết.
+### 23.2. Consent Where Applicable
 
-### 23.2. Consent khi áp dụng
+When a specific purpose genuinely relies on valid consent, evidence may need to link:
 
-Nếu một mục đích cụ thể dựa trên consent hợp lệ, bằng chứng có thể cần liên kết tới:
+- Purpose and version explained.
+- Choice/consent record active at the moment.
+- Grant/decline/withdraw state where relevant.
+- Timestamp of state change.
+- Evidence that systems enforced the condition pre-sharing.
 
-- Mục đích và version được giải thích.
-- Bản lựa chọn/consent được áp dụng trong thời điểm.
-- Trạng thái đồng ý/từ chối/rút lại khi liên quan.
-- Thời điểm thay đổi trạng thái.
-- Bằng chứng hệ thống thực thi điều kiện trước khi chia sẻ.
+Never use a blanket `consent=true` flag for all purposes. Nor **assume every sharing activity relies on consent**; lawful conditions vary by context and law.
 
-Không dùng cờ **consent=true** chung cho mọi mục đích. Cũng **không mặc định mọi hoạt động chia sẻ phải dựa vào consent**; các điều kiện xử lý tùy bối cảnh và luật.
+### 23.3. Objection or Restriction of Processing
 
-### 23.3. Phản đối hoặc hạn chế xử lý
+When a subject holds rights to object/restrict a specific activity, systems must **halt ongoing activity, log the change, and coordinate existing recipients** per approved decisions.
 
-Nếu một chủ thể có quyền phản đối/hạn chế trong hoạt động cụ thể, hệ thống phải xem cách **ngăn hoạt động tiếp tục, ghi nhận thay đổi và xử lý các bên nhận đã có** theo quyết định được phê duyệt.
+### 23.4. Versioning Notices
 
-### 23.4. Lưu version của thông báo
+Where reconciliation is required, link **notice_version, locale, and applicable scope** at processing time. Never assume past users saw today's updated notice.
 
-Khi cần đối chiếu, có thể liên kết **notice_version, locale và phạm vi áp dụng** tại thời điểm xử lý. Không tự suy bản thông báo hiện tại đã được tất cả người dùng trước đó nhìn thấy.
+### 23.5. Recipients Are Not Always "Vague Categories"
 
-### 23.5. Người nhận dữ liệu không chỉ là “nhóm chung chung”
+When answering rights requests, detail on recipients or categories must obey law and context. Internal metadata should not be exposed raw if revealing operational secrets or unneeded third-party details; present information **accurately, clearly, and in scope**.
 
-Khi trả lời yêu cầu quyền, mức độ chi tiết về bên nhận hoặc nhóm bên nhận phải theo luật và hoàn cảnh. Metadata nội bộ không nên bị công bố nguyên nếu chứa bí mật vận hành hoặc thông tin người thứ ba không cần thiết; cần **trình bày chính xác, dễ hiểu và đúng phạm vi**.
+## 24. Using Evidence to Fulfill Data Subject Rights (DSAR)
 
-## 24. Dùng bằng chứng để xử lý quyền chủ thể (DSAR)
+A learner asks which parties received their progress/certificate data during a period.
 
-Một học viên yêu cầu biết dữ liệu tiến độ/chứng chỉ của mình đã được chia sẻ với những bên nào trong một giai đoạn.
+### Step 1 — Proportionate Verification of Identity and Authority
 
-### Bước 1 — Xác minh danh tính và thẩm quyền tương xứng
+Use trusted authenticated sessions where suitable, verify representation/proxies if applicable, and avoid collecting excessive ID documents.
 
-Dùng phiên xác thực đáng tin khi phù hợp, kiểm tra đại diện/ủy quyền nếu có; tránh thu giấy tờ bổ sung quá mức.
+### Step 2 — Identify Linked Identifiers and Records
 
-### Bước 2 — Xác định các định danh và bản ghi liên quan
+Locate exact subject IDs, aliases, and modified attributes. Never merge people loosely by matching names or overlapping emails.
 
-Tìm đúng subject ID, các alias và thông tin đã thay đổi. Không ghép nhầm người bằng tên hoặc email trùng.
+### Step 3 — Query Batches and Sharing Activities
 
-### Bước 3 — Tra các lô và hoạt động chia sẻ
+Use controlled membership mappings or source queries to find **batches actually containing the requester's data**, not merely listing all contracted vendors.
 
-Dùng membership mapping hoặc dữ liệu nguồn có kiểm soát để tìm **batch thực sự chứa dữ liệu của người yêu cầu**, không chỉ liệt kê đối tác ký hợp đồng.
+### Step 4 — Distinguish Statuses
 
-### Bước 4 — Phân biệt trạng thái
+Clarify which batches were only **approved**, which were **sent**, which have **undetermined outcomes**, and which carry **recipient ACKs**. Never assume everything in a broad dataset transferred.
 
-Ghi rõ lô nào chỉ **được phê duyệt**, lô nào **đã gửi**, lô nào **chưa xác định kết quả**, lô nào có **ACK của bên nhận**. Không suy mọi dữ liệu trong dataset rộng đều đã được chuyển.
+### Step 5 — Check Rights Scope and Exceptions
 
-### Bước 5 — Xem phạm vi quyền và ngoại lệ
+DSAR/Privacy teams determine required disclosures, limits, and third-party data protection under applicable law. Never hand a multi-person manifest or raw audit log to one requester.
 
-DSAR/Privacy team xác định nội dung phải cung cấp, giới hạn và bảo vệ dữ liệu người thứ ba theo luật áp dụng. Không gửi nguyên manifest nhiều người hoặc raw audit log cho một người.
+### Step 6 — Respond via Protected Channels
 
-### Bước 6 — Trả lời bằng kênh được bảo vệ
+State timestamps, search scope, sources, certainty levels, and supplied details. Where evidence lacks, **clearly state what remains unverifiable**.
 
-Ghi thời điểm, phạm vi tra soát, nguồn, mức chắc chắn và thông tin đã cung cấp. Nếu bằng chứng thiếu, **nói rõ phần chưa thể xác minh**.
+### Step 7 — Execute Follow-Up Actions If Needed
 
-### Bước 7 — Thực hiện hành động tiếp theo nếu cần
+For rectification, erasure, restriction, or related rights, use the recipient list to trigger notices/actions within applicable legal and contractual bounds.
 
-Khi yêu cầu đính chính, xóa, hạn chế hoặc liên quan quyền khác, dùng danh sách bên nhận để xác định việc cần thông báo/xử lý trong phạm vi pháp luật và hợp đồng áp dụng.
+**Evidence serving DSARs justifies designing traceability, not granting all staff open access to audit stores.**
 
-**Bằng chứng phục vụ DSAR là mục đích chính đáng để thiết kế traceability, nhưng không cho phép mở quyền truy cập kho audit cho mọi nhân viên.**
+## 25. Rectification, Erasure, Restriction, and Recipient Confirmations
 
-## 25. Đính chính, xóa, hạn chế và xác nhận bên nhận
+### 25.1. Rectification
 
-### 25.1. Đính chính
+If a learner's certificate name is corrected, the organization must know **which partners received the prior version**, determining whether to send updates, revoke, or restrict usage.
 
-Nếu tên trên chứng chỉ của học viên được sửa, tổ chức cần biết **đối tác nào đã nhận phiên bản cũ**, từ đó xác định có cần gửi bản sửa, thu hồi hoặc hạn chế sử dụng không.
+### 25.2. Erasure/Restriction
 
-### 25.2. Xóa/hạn chế
+Valid requests can impact recipient data and copies. Evidence should log:
 
-Một yêu cầu có căn cứ có thể ảnh hưởng dữ liệu ở bên nhận và các bản sao. Bằng chứng nên ghi:
+- Request or decision ID.
+- In-scope recipients/batches.
+- Notices/commands/processing requests sent to recipients as needed.
+- Confirmation of request receipt.
+- Recipient-reported execution outcomes and timestamps.
+- Exceptions, validly retained data, and unverifiable parts.
+- Owners and follow-up schedules for pending items.
 
-- Yêu cầu hoặc decision ID.
-- Những recipient/batch nằm trong phạm vi.
-- Thông báo/lệnh hoặc yêu cầu xử lý gửi cho bên nhận khi cần.
-- Xác nhận đã nhận yêu cầu.
-- Kết quả bên nhận báo thực hiện và thời điểm.
-- Ngoại lệ, dữ liệu giữ lại hợp lệ, phần chưa thể kiểm chứng.
-- Owner và lịch theo dõi những mục đang chờ.
+### 25.3. Never Confuse "Deletion Requested" with "Deleted"
 
-### 25.3. Không nhầm “đã yêu cầu xóa” với “đã xóa”
+A delete API returning `Accepted` may only mean a job queued. Partner deletion certificates may be **attestations** rather than proof all backups or secondary exports cleared. Record exact statuses and reconcile where needed.
 
-Một API delete trả Accepted có thể chỉ nghĩa job đã được xếp hàng. Biên nhận xóa từ đối tác có thể mới là **lời xác nhận**, chưa chứng minh mọi backup hoặc bản xuất phụ được xử lý. Ghi trạng thái đúng, đối soát khi cần.
+### 25.4. Handling Audits Around Erasure Rights
 
-### 25.4. Xử lý audit liên quan tới quyền xóa
+Evidence may require retention for legal/governance purposes while still containing personal data. Assess **retention basis, metadata types, retention periods, access controls, de-identification options, and exceptions**—never assume "all audit logs stay forever."
 
-Bằng chứng có thể phải được giữ cho mục đích pháp lý/quản trị nhất định nhưng cũng có thể chứa dữ liệu cá nhân. Cần đánh giá **căn cứ giữ, loại metadata, retention, phân quyền, khả năng giảm định danh và ngoại lệ**; không mặc định “mọi audit log luôn được giữ vĩnh viễn”.
+## 26. Retention of Shared Data vs. Retention of Evidence
 
-## 26. Retention của dữ liệu chia sẻ và retention của bằng chứng
+These are **two distinct lifecycles** with potentially different purposes and retention schedules.
 
-Đây là **hai đối tượng vòng đời** có thể có mục đích và lịch giữ khác nhau.
-
-| Đối tượng | Câu hỏi quản trị | Ví dụ xử lý |
+| Artifact | Governance Question | Example Handling |
 | --- | --- | --- |
-| Dữ liệu nguồn | Còn cần cho dịch vụ học tập không? | Theo retention nghiệp vụ và nghĩa vụ áp dụng. |
-| File tạm khi xuất | Có cần sau khi giao thành công không? | TTL/cleanup theo thiết kế được duyệt. |
-| File/bản sao tại recipient | Giữ đến khi nào, cho mục đích gì? | Theo thỏa thuận/điều kiện và xác minh khi cần. |
-| Dữ liệu phái sinh | Có được tạo và giữ từ file chia sẻ? | Đánh giá mục đích, lineage và quyền. |
-| Manifest và metadata audit | Cần để giải trình hoặc đối soát bao lâu? | Lịch chứng cứ riêng, tối thiểu dữ liệu. |
-| Bằng chứng chi tiết được giữ đặc biệt | Có phục vụ điều tra/ngoại lệ hợp lệ? | Phân quyền hẹp, owner và thời hạn kiểm tra. |
-| Backup | Khi restore có thể tái xuất hiện thông tin? | Chính sách phục hồi và tái áp dụng trạng thái. |
-| Biên nhận/xác nhận bên nhận | Chứng minh điều gì và giữ bao lâu? | Chỉ các trường/bản cần theo chính sách. |
+| Source data | Still needed for learning services? | Per business retention and applicable duties. |
+| Temp export files | Needed after successful delivery? | TTL/cleanup per approved design. |
+| Files/copies at recipient | Retained until when, for what purpose? | Per agreements/conditions and verified where needed. |
+| Derived data | Created and kept from shared files? | Assess purpose, lineage, and rights. |
+| Manifests and audit metadata | Needed for accountability/reconciliation how long? | Dedicated minimal-data evidence schedule. |
+| Specially retained detailed evidence | Serving investigations/valid exceptions? | Tight permissions, owner, review deadlines. |
+| Backups | Could restores resurface data? | Recovery policies and re-application of state. |
+| Recipient receipts/confirmations | What do they prove and how long kept? | Retain only needed fields/records per policy. |
 
-### 26.1. Không đặt thời hạn chung từ ví dụ
+### 26.1. Never Derive Universal Deadlines from Examples
 
-Bài không quy định phải giữ chứng cứ 90 ngày, 3 năm hay một số cố định. Thời hạn cần căn cứ **mục đích, nghĩa vụ, thời hiệu, rủi ro, quy trình và luật áp dụng**, có người phê duyệt.
+This lesson does not mandate retaining evidence for 90 days, 3 years, or any fixed number. Deadlines must ground in **purpose, obligations, limitation periods, risks, processes, and applicable law**, signed off by approvers.
 
-### 26.2. Xóa nhầm chứng cứ quá sớm
+### 26.2. Deleting Evidence Prematurely
 
-Nếu xóa manifest trước khi hoàn thành đối soát hoặc giải quyết quyền hợp lệ, tổ chức có thể mất khả năng chứng minh phạm vi chia sẻ. Cần quản lý **lịch giữ chứng cứ có mục đích**, không đơn giản gắn TTL ngắn nhất cho mọi trường.
+Wiping manifests before reconciliation or valid rights resolution strips the organization's ability to prove sharing scope. Maintain **purpose-bound evidence schedules** rather than blindly slapping the shortest TTL on everything.
 
-### 26.3. Giữ quá lâu gây rủi ro riêng
+### 26.3. Retaining Too Long Creates Separate Risks
 
-Nếu mọi audit event lưu full payload vô hạn, các bản sao trở thành mục tiêu tấn công và cản trở xử lý quyền. Ưu tiên **metadata đủ dùng và cơ chế xóa/hạn chế phù hợp**.
+Storing full payloads in every audit event forever creates attacker targets and obstructs rights fulfillment. Prefer **sufficient metadata paired with appropriate deletion/restriction mechanisms**.
 
-### 26.4. Retention khi đóng một quan hệ nhà cung cấp
+### 26.4. Retention Upon Ending Vendor Relationships
 
-Hết hợp đồng không tự có nghĩa mọi dữ liệu và chứng cứ ở bên nhận biến mất. Cần xem **quy trình return/delete, ngoại lệ, chứng nhận, bản sao và trạng thái đối soát**.
+Contract expiry does not automatically clear recipient data and evidence. Govern **return/deletion workflows, exceptions, attestations, copies, and reconciliation states**.
 
-## 27. Phát hiện sai phạm vi và quản lý ngoại lệ
+## 27. Detecting Out-of-Scope Sharing and Managing Exceptions
 
-Bằng chứng không chỉ ghi các giao dịch thành công. **Sự kiện bị chặn và sai lệch** có thể là dữ liệu quan trọng để chứng minh kiểm soát hoạt động.
+Evidence covers more than successful transfers. **Blocked events and discrepancies** prove controls actively operate.
 
-### 27.1. Những dấu hiệu cần đối chiếu
+### 27.1. Signals Requiring Reconciliation
 
-- Bên nhận thực tế khác approval.
-- File chứa thêm cột ngoài data contract.
-- Số bản ghi vượt phạm vi dự kiến.
-- Scope gồm tenant/lớp không được duyệt.
-- SDK/vendor tự thu hoặc chuyển thêm dữ liệu.
-- Destination đổi sau khi approval cũ.
-- ACK thiếu, sai batch hoặc trùng.
-- File được công bố với ACL rộng hơn dự kiến.
-- Trạng thái consent/quyền hiện hành không phù hợp với hoạt động cần điều kiện đó.
-- Lô bị gửi sau khi mục đích đã suspended.
-- Yêu cầu xóa gửi tới recipient nhưng không có phản hồi.
+- Actual destination differs from approval.
+- Files carry columns outside the data contract.
+- Record counts exceed expected scope.
+- Scope includes unapproved tenants/classes.
+- SDKs/vendors auto-collect or forward extra data.
+- Destinations change after legacy approvals.
+- ACKs missing, batch-mismatched, or duplicated.
+- Files published with broader ACLs than planned.
+- Live consent/rights status conflicts with condition-dependent activities.
+- Batches sent after purpose suspension.
+- Erasure requests sent to recipients receive no response.
 
-### 27.2. Status của ngoại lệ
+### 27.2. Exception Statuses
 
-Một danh mục có thể gồm **Detected, Triaged, Contained, UnderReview, Remediating, Reconciled, Closed**; tên chính xác tùy tổ chức. Mỗi trạng thái cần **owner, thời điểm, phạm vi, bằng chứng và bước tiếp**.
+A lifecycle may track **Detected, Triaged, Contained, UnderReview, Remediating, Reconciled, Closed**; exact labels vary by organization. Each state needs **an owner, timestamp, scope, evidence, and next step**.
 
-### 27.3. Không sửa sổ để “khớp” hoạt động sai
+### 27.3. Never Edit Books to "Match" Wrongful Activity
 
-Nếu phát hiện file đã gửi tới recipient ngoài phạm vi, không chỉ thêm recipient vào hợp đồng hoặc register rồi đánh dấu success. Cần đánh giá **tính phù hợp, tác động, nghĩa vụ, xử lý bản sao và nguyên nhân**, sau đó lưu correction record có truy vết.
+If a file hit an out-of-scope recipient, never simply add that recipient to the contract or register and mark success. Assess **appropriateness, impact, obligations, copy handling, and root cause**, then log traceable correction records.
 
-### 27.4. Sự kiện bị chặn cũng phải tối thiểu
+### 27.4. Blocked Events Must Also Stay Minimal
 
-Một request bị policy từ chối có thể ghi mã loại lỗi, actor/service, mục đích và field-set reference; **không log nguyên nội dung dữ liệu nhạy cảm bị từ chối**.
+A policy-denied request may record error category, actor/service, purpose, and field-set reference; **never log raw rejected sensitive data**.
 
-## 28. Bằng chứng khi xảy ra sự cố tiết lộ
+## 28. Evidence During Disclosure Incidents
 
-Ví dụ, một nhân viên gửi file chứng chỉ của khóa A sang nhóm email rộng thay vì đối tác được duyệt. Bằng chứng cần giúp xác định **phạm vi thực tế**, không chỉ ghi “sent by mistake”.
+For example, an employee emails Class A's certificate file to a wide mailing list instead of the approved partner. Evidence must establish **actual scope**, not merely "sent by mistake."
 
-### Bước 1 — Ghi nhận tối thiểu, đúng kênh
+### Step 1 — Log Minimally in the Right Channel
 
-Tạo incident reference, loại dữ liệu, số bản ghi/nhóm chủ thể ước tính, người nhận dự kiến/thực tế và mốc thời gian. **Không đính kèm nguyên file nhạy cảm vào ticket chung**.
+Create an incident reference with data categories, estimated subject/record counts, expected/actual recipients, and timestamps. **Never attach raw sensitive files to general tickets.**
 
-### Bước 2 — Hạn chế lan truyền
+### Step 2 — Contain Spread
 
-Tùy thẩm quyền, thu hồi link, dừng job, sửa ACL, ngăn lượt gửi tiếp hoặc yêu cầu bên nhận hạn chế sử dụng. Cần bảo toàn bằng chứng hợp lệ khi điều tra.
+Per authority, revoke links, stop jobs, fix ACLs, halt further sends, or request recipient use restrictions. Preserve valid evidence during investigation.
 
-### Bước 3 — Lập bản đồ dữ liệu và bên nhận
+### Step 3 — Map Data and Recipients
 
-Đối chiếu manifest, approval, danh sách gửi, ACK, download, nhóm email tại thời điểm gửi, bucket, cache và các bản sao liên quan. Ghi những phần chưa thể xác minh.
+Reconcile manifests, approvals, send lists, ACKs, downloads, group membership at send time, buckets, caches, and related copies. Mark unverifiable gaps explicitly.
 
-### Bước 4 — Đánh giá tác động và nghĩa vụ
+### Step 4 — Assess Impact and Obligations
 
-Security/Privacy/Legal và owner xem loại dữ liệu, số người, khả năng truy cập và hậu quả; xác định nghĩa vụ thông báo/báo cáo nếu có. **Không mặc định mọi lỗi gửi đều có cùng nghĩa vụ**, cũng không mặc định “nội bộ nên không sao”.
+Security/Privacy/Legal and owners examine data categories, headcounts, accessibility, and harms; assess notification/reporting duties if applicable. **Never assume all misdeliveries carry identical duties**, nor assume "internal means harmless."
 
-### Bước 5 — Khắc phục dữ liệu đã phát sinh
+### Step 5 — Remediate Emitted Data
 
-Theo quyết định, yêu cầu xóa/hạn chế, xác minh người nhận, xử lý bản sao có thể kiểm soát, theo dõi trường hợp chưa có xác nhận.
+Per decision, request deletion/restriction, verify recipients, handle controllable copies, and track unconfirmed cases.
 
-### Bước 6 — Sửa nguyên nhân
+### Step 6 — Fix Root Cause
 
-Kiểm tra recipient mapping, ACL, phê duyệt, export schema, xác thực bên nhận, retry, lookup email group và kiểm thử trước gửi.
+Audit recipient mappings, ACLs, approvals, export schemas, recipient verification, retries, group lookups, and pre-send tests.
 
-### Bước 7 — Đối soát và đóng
+### Step 7 — Reconcile and Close
 
-Ghi kết luận, evidence refs, phần đã xử lý, phần còn lại và owner. **Không đóng chỉ vì đã sửa code hoặc đã bấm revoke link**.
+Record conclusions, evidence refs, resolved parts, residual parts, and owners. **Never close merely because code was patched or a link was revoked.**
 
-## 29. Đánh giá rủi ro bằng chứng chia sẻ và PIA/DPIA
+## 29. Risk Assessment for Sharing Evidence and PIA/DPIA
 
-Bằng chứng giúp giảm nguy cơ mất khả năng giải trình, nhưng bản thân việc ghi evidence cũng có thể tạo **rủi ro riêng tư mới**.
+Evidence reduces accountability gaps, yet recording evidence itself can introduce **new privacy risks**.
 
-### 29.1. Rủi ro của chia sẻ
+### 29.1. Sharing Risks
 
-- Dữ liệu ngoài mục đích hoặc quá mức.
-- Recipient không có thẩm quyền.
-- Dữ liệu nhạy cảm/trẻ em đến người không cần biết.
-- Bên nhận tiếp tục dùng dữ liệu cho mục đích khác.
-- Sai lệch khi chuyển, file bị thay đổi, mất hoặc gửi trùng.
-- Không biết bản sao đã tới đâu hoặc có thể thực hiện quyền.
-- Chia sẻ xuyên biên giới hoặc qua subprocessor chưa được đánh giá.
-- Retention vượt thời gian cần thiết.
+- Out-of-purpose or excessive data.
+- Unauthorized recipients.
+- Sensitive/children's data reaching people without need-to-know.
+- Recipients reusing data for other purposes.
+- Transit discrepancies, altered, lost, or duplicated files.
+- Unknown copy locations or inability to fulfill rights.
+- Unassessed cross-border sharing or subprocessors.
+- Retention beyond need.
 
-### 29.2. Rủi ro của kho chứng cứ
+### 29.2. Evidence Store Risks
 
-- Full payload hoặc token bị log lại.
-- Audit có membership index theo từng người quá rộng.
-- Correlation ID ổn định cho phép theo dõi chéo mục đích.
-- Log bất biến nhưng không có lịch xử lý quyền/retention.
-- Người xem audit có quyền lớn hơn người xem dữ liệu nguồn.
-- Thay đổi log/clock khiến kết luận không tin cậy.
-- Biên nhận giả hoặc nguồn thiếu xác thực.
-- Truy vấn phục vụ DSAR làm lộ dữ liệu người thứ ba.
+- Full payloads or tokens logged.
+- Overly broad per-person audit membership indexes.
+- Persistent correlation IDs enabling cross-purpose tracking.
+- Immutable logs lacking rights-handling or retention schedules.
+- Audit viewers holding broader access than source-data viewers.
+- Tampered logs/clocks breaking conclusion reliability.
+- Spoofed receipts or unauthenticated origins.
+- DSAR queries exposing third-party data.
 
-### 29.3. PIA/DPIA như công cụ thiết kế
+### 29.3. PIA/DPIA as a Design Tool
 
-Khi hoạt động chia sẻ có quy mô, loại dữ liệu, AI/profiling, nhóm dễ chịu tác động hoặc rủi ro đáng kể, cần sàng lọc PIA/DPIA theo **luật và chương trình quản trị áp dụng**. Kết quả có thể yêu cầu đổi kênh, giảm cột, hạn chế recipient, kiểm soát onward sharing hoặc thiết kế evidence ít dữ liệu hơn.
+When sharing involves scale, sensitive categories, AI/profiling, vulnerable groups, or notable risk, screen for PIA/DPIA under **applicable laws and governance programs**. Outcomes may require switching channels, dropping columns, restricting recipients, controlling onward sharing, or designing leaner evidence.
 
-### 29.4. Rủi ro còn lại phải có bằng chứng
+### 29.4. Residual Risk Requires Evidence
 
-Một task “implement audit immutability” chưa hoàn thành không đủ để hạ điểm rủi ro. Phải xác nhận kiểm soát được **triển khai, thử nghiệm và vận hành**.
+An uncompleted "implement audit immutability" task cannot lower risk ratings. Verify controls are **implemented, tested, and operating**.
 
-## 30. Mô hình dữ liệu: tách quyết định, lô và sự kiện
+## 30. Data Model: Separating Decisions, Batches, and Events
 
-Không nên thiết kế một bảng duy nhất có cột status thay đổi liên tục khiến mất lịch sử.
+Avoid a single table overwriting one status column and erasing history.
 
-### 30.1. Các thực thể tham khảo
+### 30.1. Reference Entities
 
-- **SharingRequest:** mục đích, phạm vi, owner, người nhận đề xuất.
-- **SharingDecision:** approver, policy version, điều kiện, outcome.
+- **SharingRequest:** purpose, scope, owner, proposed recipient.
+- **SharingDecision:** approver, policy version, conditions, outcome.
 - **DataManifest:** dataset, schema, field set, scope, digest, file ref.
-- **SharingBatch:** liên kết request/decision/manifest và recipient version.
-- **SharingAttempt:** mỗi lần thực thi gửi hoặc cấp quyền.
-- **RecipientReceipt:** ACK theo batch/attempt, nguồn và điều được xác nhận.
-- **SharingEvidenceEvent:** event append-only với timestamp và nguồn.
-- **SubjectMembershipIndex:** mapping có phân quyền để phục vụ quyền/điều tra.
-- **DeletionOrReturnRecord:** yêu cầu xử lý, bên nhận, xác nhận, ngoại lệ.
-- **IncidentOrCorrection:** sai lệch, nguồn, bản điều chỉnh và quyết định.
+- **SharingBatch:** binds request/decision/manifest and recipient version.
+- **SharingAttempt:** each send or access-grant execution.
+- **RecipientReceipt:** ACK per batch/attempt, source, and confirmed scope.
+- **SharingEvidenceEvent:** append-only event with timestamps and origin.
+- **SubjectMembershipIndex:** permissioned mapping serving rights/investigations.
+- **DeletionOrReturnRecord:** processing request, recipient, confirmation, exceptions.
+- **IncidentOrCorrection:** discrepancies, sources, correction records, and decisions.
 
-### 30.2. Ví dụ event JSON minh họa
+### 30.2. Illustrative Event JSON Example
 
 ~~~json
 {
@@ -783,37 +782,37 @@ Không nên thiết kế một bảng duy nhất có cột status thay đổi li
 }
 ~~~
 
-JSON chỉ có dữ liệu giả. Giá trị **assertion** phải phản ánh đúng ACK thật; không dùng tên sự kiện “recipient_ack_received” để khẳng định con người đã đọc nội dung nếu chỉ có xác nhận gateway.
+JSON uses synthetic data. **assertion** must match the true ACK; never use an event named `recipient_ack_received` to claim human reading when only a gateway confirmed receipt.
 
-### 30.3. Event correction
+### 30.3. Correction Events
 
-Khi phát hiện số record hoặc recipient sai, tạo **event điều chỉnh** liên kết bản cũ và nêu lý do/người xác minh. Không âm thầm thay lịch sử rồi làm mất khả năng kiểm toán.
+When detecting wrong record counts or recipients, emit a **correction event** linking the prior record with rationale and verifier. Never silently alter history and destroy auditability.
 
-## 31. Kiến trúc tham khảo cho chuỗi bằng chứng
+## 31. Reference Architecture for the Evidence Chain
 
 ~~~mermaid
 flowchart TD
-    A["Business request: mục đích và bên nhận"] --> B["Review: Privacy/Data/Security/Vendor"]
-    B --> C{"Phê duyệt đúng phạm vi?"}
-    C -- "Không/chưa đủ" --> X["Giữ trạng thái chờ hoặc từ chối"]
-    C -- "Có" --> D["Export/Data service thực thi row-column policy"]
+    A["Business request: purpose and recipient"] --> B["Review: Privacy/Data/Security/Vendor"]
+    B --> C{"Approved within exact scope?"}
+    C -- "No/incomplete" --> X["Hold pending or deny"]
+    C -- "Yes" --> D["Export/Data service enforces row-column policy"]
     D --> E["Manifest + data contract version"]
-    E --> F["Đối chiếu recipient và cấu hình kênh"]
-    F --> G["Thử gửi: attempt ID"]
+    E --> F["Verify recipient and channel config"]
+    F --> G["Send attempt: attempt ID"]
     G --> H["Gateway/Recipient"]
     G --> I["Audit event metadata"]
     H --> J["ACK/rejection/partial result"]
     J --> I
     E --> I
-    I --> K["Sharing register / evidence store có phân quyền"]
-    K --> L["Reconcile status và ngoại lệ"]
+    I --> K["Permissioned sharing register / evidence store"]
+    K --> L["Reconcile statuses and exceptions"]
     L --> M["DSAR, audit, incident, retention/deletion"]
-    M --> N["Xác nhận/đối soát và đóng phạm vi"]
+    M --> N["Confirm/reconcile and close scope"]
 ~~~
 
-**Quan trọng:** Sơ đồ không có nghĩa mọi dữ liệu đi qua kho audit. Kho evidence chủ yếu giữ **metadata, chứng thực và liên kết**, còn file/payload được bảo vệ trong các hệ thống phục vụ mục đích chính.
+**Important:** This diagram does not mean all data flows through the audit store. The evidence store holds primarily **metadata, attestations, and links**, while files/payloads stay protected in systems serving core business purposes.
 
-## 32. Mã giả: ghi bằng chứng ở đúng điểm thực thi
+## 32. Pseudocode: Recording Evidence at Exact Execution Points
 
 ~~~text
 function executeApprovedSharing(request, actor):
@@ -867,447 +866,445 @@ function executeApprovedSharing(request, actor):
         return HOLD_FOR_RECONCILIATION
 ~~~
 
-### 32.1. Mã giả không phải quyết định pháp lý
+### 32.1. Pseudocode Is Not a Legal Decision
 
-Hàm kiểm tra scope cần dựa trên **quyết định có thẩm quyền, role, mục đích và data contract thực**, không đọc một cờ do client tự đặt. Cần thêm xác thực, đồng thời, idempotency, transaction, bảo mật dữ liệu, xử lý lỗi và kiểm thử phù hợp.
+Scope checks must rely on **authorized decisions, roles, purposes, and live data contracts**—never a client-set boolean. Production requires authentication, concurrency handling, idempotency, transactions, data protection, error handling, and thorough testing.
 
-### 32.2. Không ghi “success” trước khi gửi
+### 32.2. Never Record "Success" Before Sending
 
-Trình tự quan trọng: một event **Prepared** được ghi sau khi tạo manifest; **Attempt** sau khi phát sinh lần truyền; **ACK** khi có nguồn thật; **Reconciled** khi đối soát. Nếu crash giữa các bước, hệ thống phải giữ trạng thái chưa xác minh, không tự ghi hoàn tất.
+Sequence matters: **Prepared** logs after manifest creation; **Attempt** after a send attempt occurs; **ACK** upon real origin confirmation; **Reconciled** upon verification. If crashes happen mid-flow, retain unverified states rather than auto-marking complete.
 
-### 32.3. Không log nguyên payload khi gặp exception
+### 32.3. Never Log Full Payloads on Exceptions
 
-Exception có thể chứa query, file path có token hoặc dữ liệu cá nhân. Chỉ log **mã lỗi, reference có phạm vi, attempt ID, nguồn và trạng thái cần thiết**, trong khi bằng chứng chi tiết có điều kiện được bảo vệ theo quy trình riêng.
+Exceptions can hold queries, tokenized file paths, or personal data. Log only **error codes, scoped references, attempt IDs, origins, and required statuses**, while keeping conditional detailed evidence protected via dedicated procedures.
 
+## 33. Gherkin: Testing Evidence at Each Stage
 
-## 33. Gherkin: kiểm thử bằng chứng trong từng giai đoạn
-
-Các kịch bản dưới đây sử dụng **bên nhận và dữ liệu giả lập đã được ủy quyền**. Chúng kiểm tra sự chính xác của **trạng thái và bằng chứng**, không chỉ kết quả HTTP.
+Scenarios below use **authorized synthetic recipients and data**. They verify **state and evidence accuracy**, not merely HTTP status.
 
 ~~~gherkin
-Feature: Ghi nhận bằng chứng chia sẻ dữ liệu có kiểm soát
+Feature: Controlled data-sharing evidence recording
 
-  Scenario: Có phê duyệt nhưng chưa gửi dữ liệu
-    Given yêu cầu in chứng chỉ giả lập đã được phê duyệt đúng phạm vi
-    And chưa có hành động truyền dữ liệu
-    When người quản lý xem sharing register
-    Then bản ghi thể hiện trạng thái ApprovedScoped hoặc Prepared nếu có manifest
-    And không có khẳng định rằng bên nhận đã nhận dữ liệu
-    And không có sự kiện TransportAccepted giả tạo
+  Scenario: Approved but data not yet sent
+    Given a synthetic certificate-print request is approved within exact scope
+    And no transmission action has occurred
+    When a manager views the sharing register
+    Then the record shows ApprovedScoped or Prepared if a manifest exists
+    And there is no claim that the recipient received the data
+    And no fabricated TransportAccepted event exists
 
-  Scenario: Trường dữ liệu ngoài hợp đồng
-    Given data contract chỉ cho phép tên hiển thị và mã chứng chỉ
-    When job đề xuất gửi thêm ghi chú hỗ trợ giả lập
-    Then hệ thống chặn hoặc xử lý theo policy đã duyệt trước truyền
-    And audit ghi metadata của việc từ chối mà không log nội dung ghi chú
-    And không tạo bằng chứng thành công chia sẻ ngoài phạm vi
+  Scenario: Out-of-contract data field
+    Given the data contract allows only display name and certificate code
+    When the job attempts to include a synthetic support note
+    Then the system blocks or handles per approved policy pre-transmission
+    And the audit records denial metadata without logging the note content
+    And no in-scope sharing success evidence is created
 
-  Scenario: Gateway trả accepted nhưng nghiệp vụ chưa xác nhận
-    Given một manifest có phiên bản và hash đã được tạo
-    When gateway bên nhận chấp nhận file
-    Then ghi sự kiện TransportAccepted cùng attempt ID
-    And không tự tạo sự kiện RecipientBusinessAcknowledged
-    And trạng thái đối soát vẫn chờ xác nhận nếu chính sách yêu cầu
+  Scenario: Gateway returns accepted while business confirmation is pending
+    Given a versioned and hashed manifest was created
+    When the recipient gateway accepts the file
+    Then a TransportAccepted event is logged with the attempt ID
+    And no RecipientBusinessAcknowledged event is auto-generated
+    And reconciliation status remains pending if policy requires
 
-  Scenario: Timeout sau khi phát dữ liệu
-    Given producer đang gửi một batch giả lập
-    When phản hồi thất bại do timeout
-    Then kết quả được ghi là chưa xác định nếu chưa có bằng chứng không nhận
-    And không suy rằng bên nhận chắc chắn chưa tiếp cận
-    And retry có attempt ID và cơ chế đối soát/idempotency thích hợp
+  Scenario: Timeout after sending data
+    Given the producer is sending a synthetic batch
+    When the response fails due to timeout
+    Then the outcome is recorded as undetermined absent proof of non-receipt
+    And the system does not assume the recipient never accessed it
+    And retries carry attempt IDs and appropriate reconciliation/idempotency
 
-  Scenario: Một phần bản ghi được xử lý
-    Given batch giả lập có 100 record
-    When bên nhận xác nhận chấp nhận 97 và từ chối 3 record
-    Then bằng chứng ghi kết quả một phần cùng manifest và ACK liên quan
-    And hệ thống không khẳng định toàn bộ 100 record đã xử lý thành công
-    And các record bị từ chối được theo dõi theo phạm vi được phép
+  Scenario: Partial records processed
+    Given a synthetic batch has 100 records
+    When the recipient confirms accepting 97 and rejecting 3 records
+    Then evidence records partial outcome linked to manifest and ACK
+    And the system does not claim all 100 records succeeded
+    And rejected records are tracked within permitted scope
 
-  Scenario: Chia sẻ nhầm bên nhận
-    Given approval chỉ cho phép recipient A
-    When cấu hình truyền dữ liệu chuyển sang recipient B
-    Then policy gate từ chối trước gửi khi có thể
-    And bằng chứng ghi actual destination khác expected recipient nếu có attempt
-    And trường hợp đã phát dữ liệu được xử lý theo quy trình sự cố
+  Scenario: Misdirected to wrong recipient
+    Given approval permits only recipient A
+    When transmission config switches to recipient B
+    Then the policy gate denies before sending where feasible
+    And evidence records actual destination differs from expected recipient if an attempt occurred
+    And any already-dispatched case follows incident procedures
 
-  Scenario: DSAR tra cứu lịch sử chia sẻ
-    Given một học viên A có quyền yêu cầu thông tin theo phạm vi thích hợp
-    And tồn tại manifest chứa dữ liệu giả của A và B
-    When đội DSAR tra cứu các bên nhận liên quan A
-    Then hệ thống không tiết lộ dữ liệu riêng của B
-    And phân biệt bản ghi phê duyệt với bản đã gửi thực tế
-    And nêu phần kết quả chưa thể xác minh khi không có ACK
+  Scenario: DSAR lookup of sharing history
+    Given learner A holds a valid request within appropriate scope
+    And a manifest exists holding synthetic data of A and B
+    When the DSAR team looks up recipients tied to A
+    Then the system does not disclose B's private data
+    And distinguishes approved records from actually sent deliveries
+    And states unverifiable parts where ACKs are absent
 
-  Scenario: Quyền tải file đã bị thu hồi
-    Given một file đã xuất và đã cấp quyền cho người nhận
-    When quyền tải được thu hồi
-    Then sự kiện revoke được ghi với thời điểm và phạm vi
-    And không tự ghi rằng bản sao đã tải từ trước đã được xóa
+  Scenario: File download permission revoked
+    Given an exported file had permissions granted to a recipient
+    When download permission is revoked
+    Then a revocation event records timestamp and scope
+    And the system does not claim previously downloaded copies were deleted
 ~~~
 
-### 33.1. Kiểm thử trạng thái, không chỉ đường giao
+### 33.1. Test States, Not Only Delivery Paths
 
-Test cần đối chiếu **request, quyết định, file/manifest, từng attempt, ACK, kho bằng chứng và kết quả query**. Một API trả success không chứng minh event audit hợp lệ hay đồng nhất.
+Tests must reconcile **requests, decisions, files/manifests, individual attempts, ACKs, evidence stores, and query results**. An API returning success does not prove audit events are valid or consistent.
 
-### 33.2. Dữ liệu giả cho phép kiểm tra kết quả
+### 33.2. Synthetic Data Enables Verifying Results
 
-Dùng mã học viên giả và marker phân biệt lô, trường hoặc bên nhận; không cần tên, điểm hoặc hồ sơ cá nhân thật.
+Use synthetic learner IDs and markers distinguishing batches, fields, or recipients; real names, grades, or profiles are unnecessary.
 
-## 34. Ma trận kiểm thử kỹ thuật theo đường chia sẻ
+## 34. Technical Test Matrix by Sharing Path
 
-| Thành phần | Kịch bản test | Điều phải chứng minh |
+| Component | Test Scenario | What Must Be Proven |
 | --- | --- | --- |
-| Approval gate | Không có quyết định hoặc quyết định hết phạm vi. | Không phát dữ liệu thật ngoài scope. |
-| Field allowlist | Schema mới thêm trường nhạy cảm. | Contract không tự cho truyền và ghi event phù hợp. |
-| Recipient validation | Đổi endpoint hoặc account đích. | Phát hiện đích khác quyết định, yêu cầu review. |
-| Manifest | Nhiều phiên bản file/batch. | Nội dung, field set và version khớp đúng lần gửi. |
-| Hash | File bị thay đổi trong quá trình giao. | Có thể phát hiện sai byte/manifest theo quy tắc. |
-| Log authenticity | Producer gửi event không được xác thực. | Không tự nhận là bằng chứng đáng tin. |
-| Timestamp | Clock skew/late event. | Giữ event time và observed time, đối soát nhân quả. |
-| Retry | Timeout rồi gửi lại. | Mỗi attempt có ID, không gộp sai kết quả. |
-| Partial failure | Một phần record được chấp nhận. | Ghi trạng thái partial và phạm vi theo ACK. |
-| File delivery | File có quyền nhưng chưa tải. | Không nhầm grant với download. |
-| Email | SMTP accepted hoặc bounce. | Không suy thư đã được đọc. |
-| API streaming | Consumer mới được thêm. | Policy/recipient review và sự kiện đúng version. |
-| Onward sharing | Vendor thông báo subprocessor mới. | Có change review và lịch sử recipient version. |
-| Retention | File/bằng chứng quá hạn. | Xử lý theo lịch riêng, có ngoại lệ hợp lệ. |
-| DSAR | Tra cứu theo cá nhân, lô có nhiều người. | Không tiết lộ người thứ ba, mô tả mức chắc chắn. |
-| Incident | Gửi sai người hoặc file public. | Truy đúng phạm vi, owner và hành động xử lý. |
-| Restore | Bằng chứng cũ được khôi phục. | Không ghi đè event mới hoặc tái kích hoạt quyền. |
-| Logging | Exception chứa payload. | Không chép dữ liệu nhạy cảm hoặc token vào audit. |
+| Approval gate | Missing or out-of-scope decision. | Live data cannot transmit out of scope. |
+| Field allowlist | Source schema adds sensitive field. | Contract blocks transmission and logs appropriate event. |
+| Recipient validation | Endpoint or target account changed. | Detects destination mismatch against decision; requires review. |
+| Manifest | Multiple file/batch versions. | Contents, field sets, and versions match exact delivery. |
+| Hash | File altered during delivery. | Byte/manifest mismatch detected per rules. |
+| Log authenticity | Producer sends unauthenticated event. | Rejected as untrusted evidence. |
+| Timestamps | Clock skew/late events. | Preserves event time and observed time; causal reconciliation. |
+| Retries | Timeout then resend. | Each attempt has its own ID; outcomes never merged inaccurately. |
+| Partial failures | Subset of records accepted. | Records partial state and exact scope per ACK. |
+| File delivery | File permission granted, undownloaded. | Does not confuse grant with download. |
+| Email | SMTP accepted or bounced. | Does not infer message was read. |
+| Streaming API | New consumer subscribed. | Policy/recipient review and versioned events enforced. |
+| Onward sharing | Vendor announces new subprocessor. | Change review and historical recipient versioning hold. |
+| Retention | Files/evidence past expiry. | Handled per separate schedules with valid exceptions. |
+| DSAR | Individual lookup across multi-person batch. | Protects third parties; states certainty levels. |
+| Incidents | Misdirected email or public file. | Traces exact scope, owners, and response actions. |
+| Restores | Old evidence restored. | Never overwrites newer events or reactivates permissions. |
+| Logging | Exceptions contain payloads. | Sensitive data and tokens excluded from audits. |
 
-### 34.1. Negative-path rất quan trọng
+### 34.1. Negative Paths Are Crucial
 
-Một hệ thống chỉ test gửi thành công dễ bỏ qua trường hợp **đã gửi nhưng không biết kết quả**, **phản hồi giả**, **bị chặn trước gửi**, **gửi trùng**, **đúng dữ liệu sai bên nhận**, và **đúng bên nhận nhưng sai trường**.
+Testing only happy-path delivery overlooks **sent with unknown outcome**, **spoofed replies**, **blocked pre-send**, **duplicates**, **right data to wrong recipient**, and **right recipient with wrong fields**.
 
-### 34.2. Kiểm thử tương thích với vận hành
+### 34.2. Testing Operational Consistency
 
-Nếu hệ thống dùng queue có eventual consistency, test cần đợi hoặc mô phỏng **eventual reconciliation** theo cách xác định, tránh những assertion dựa vào thời gian ngẫu nhiên.
+When systems use eventually consistent queues, tests should wait or simulate **eventual reconciliation** deterministically, avoiding flaky timing assertions.
 
-## 35. Case study: gửi chứng chỉ cho đối tác in
+## 35. Case Study: Sending Certificates to a Printing Partner
 
-**Bối cảnh giả định:** Nền tảng học tập có 240 học viên đã hoàn thành khóa đào tạo. Đơn vị in chứng chỉ chỉ cần tên hiển thị, tên khóa, mã chứng chỉ và ngày cấp.
+**Hypothetical context:** A learning platform has 240 learners who completed training. The certificate printer needs only display names, course titles, certificate codes, and issue dates.
 
-### 35.1. Đề xuất ban đầu
+### 35.1. Initial Proposal
 
-Một nhân viên đề xuất tải Excel với **toàn bộ thông tin hồ sơ**, bao gồm email, số điện thoại, điểm từng bài và ghi chú hỗ trợ, vì “file xuất tổng là nhanh nhất”. Đây là khoảng trống về **minimization và phạm vi**, trước cả câu hỏi bằng chứng.
+A staff member suggests downloading Excel with **all profile data**, including emails, phone numbers, per-lesson grades, and support notes, because "full export is fastest." This violates **minimization and scope** even before evidence questions arise.
 
-### 35.2. Thiết kế lại lô chia sẻ
+### 35.2. Redesigning the Sharing Batch
 
-- Review mục đích **in và giao chứng chỉ**.
-- Xác định đơn vị in, hợp đồng và người/đầu nhận thực tế.
-- Giới hạn field set cần thiết theo nhiệm vụ được duyệt.
-- Lọc chỉ học viên đủ điều kiện và giai đoạn cần.
-- Kiểm tra quyền của service account tạo file.
-- Tạo manifest có schema/version, record count và dấu vết phạm vi.
-- Sinh file trong kho được bảo vệ, không gửi qua email rộng quyền nếu có kênh tốt hơn.
-- Ghi từng attempt và kết quả gateway/recipient.
-- Theo dõi retention, hoàn trả/xóa và xác nhận theo điều kiện đã đánh giá.
+- Review the **printing and delivering certificates** purpose.
+- Identify the printer, contracts, and actual receiving contacts/endpoints.
+- Restrict field set to what the approved task needs.
+- Filter strictly eligible learners and target cohort.
+- Verify privileges of the file-generating service account.
+- Create a manifest with schema/version, record count, and scope trails.
+- Generate files in protected storage rather than broad-access email if better channels exist.
+- Log each attempt and gateway/recipient result.
+- Track retention, return/deletion, and confirmations per evaluated conditions.
 
-### 35.3. Những gì có thể khẳng định theo từng mốc
+### 35.3. What Can Be Asserted at Each Milestone
 
-| Quan sát | Kết luận có cơ sở | Điều chưa thể khẳng định |
+| Observation | Grounded Conclusion | What Cannot Yet Be Claimed |
 | --- | --- | --- |
-| Approval tồn tại | Phạm vi đã được phê duyệt theo hồ sơ. | Dữ liệu đã được gửi. |
-| Manifest tạo thành công | Đã chuẩn bị tập dữ liệu theo mô tả. | Tệp đã tới nơi. |
-| Gateway báo accepted | Cổng nhận đã chấp nhận theo giao thức. | Đơn vị in đã xử lý đủ record. |
-| Đối tác xác nhận 238/240 | Đã xác nhận xử lý 238 record theo nội dung ACK. | 2 record còn lại hoàn tất. |
-| Một user mở portal | Có sự kiện mở portal trong phạm vi quan sát. | Tất cả file đã được xóa. |
-| Đối tác ký xác nhận xóa | Có xác nhận theo phạm vi và thời điểm. | Mọi backup được kiểm tra độc lập nếu chưa có bằng chứng. |
+| Approval exists | Scope approved in governance record. | Data was sent. |
+| Manifest generated | Dataset prepared per description. | File arrived. |
+| Gateway reports accepted | Receiving gateway accepted per protocol. | Printer processed all records. |
+| Partner confirms 238/240 | Confirmed processing 238 records per ACK. | Remaining 2 completed. |
+| A user opens portal | Portal open event observed in scope. | All files were deleted. |
+| Partner signs deletion attestation | Attestation exists per scope and timestamp. | Backups verified independently without evidence. |
 
-### 35.4. Trường hợp một học viên đính chính tên
+### 35.4. When a Learner Rectifies Their Name
 
-Nếu người học đã sửa tên chứng chỉ sau khi gửi, dùng sharing_id và manifest membership để tìm **batch/recipient nhận bản cũ**, xác định cần xử lý dữ liệu sửa theo điều kiện và ghi lô cập nhật riêng. Không tự thay manifest lịch sử rồi làm như chưa từng có bản sai.
+If a learner corrects their certificate name post-send, use `sharing_id` and manifest membership to locate **which batch/recipient received the old version**, determine correction handling per conditions, and record a separate update batch. Never alter historical manifests pretending the wrong version never left.
 
-### 35.5. Giá trị học được
+### 35.5. Value Learned
 
-Hồ sơ bằng chứng hữu ích không phải **chỉ là file Excel cũ**, mà là **tập dấu vết có liên kết giữa quyết định, scope, người nhận, kết quả thực tế, hành động tiếp theo và những giới hạn chưa thể xác minh**.
+Useful evidence is not **merely an old Excel file**, but a **linked trail connecting decisions, scope, recipients, live outcomes, follow-up actions, and unverifiable limits**.
 
-## 36. Case study: tiết lộ ngoài phạm vi qua folder chia sẻ
+## 36. Case Study: Out-of-Scope Disclosure via Shared Folder
 
-**Bối cảnh:** Một nhân viên đưa báo cáo chứa dữ liệu học tập của lớp A vào thư mục vốn dành cho nhóm vận hành, nhưng group quyền đã mở rộng đến cả một nhà thầu phụ không liên quan.
+**Context:** An employee places a Class A learning report in a folder intended for operations, yet the permission group expanded to include an unrelated subcontractor.
 
-### 36.1. Các sự kiện cần tách
+### 36.1. Events to Separate
 
-1. File được tạo từ nguồn lúc nào và chứa trường/bản ghi nào?
-2. Thư mục được cấp quyền cho group nào, thành viên tại thời điểm đó là ai?
-3. File xuất hiện trong thư mục từ khi nào?
-4. Nhà thầu có quyền đọc từ lúc nào?
-5. Có log truy cập/tải không, phạm vi log có đầy đủ không?
-6. Có bản sao email, cache hoặc sync không?
-7. Quyền đã được thu hồi khi nào và bên nhận đã xác nhận gì?
-8. Có nghĩa vụ báo cáo, thông báo hoặc hành động khắc phục nào theo bối cảnh?
+1. When was the file generated from source, and which fields/records did it hold?
+2. Which group held folder access, and who were its members at that time?
+3. When did the file appear in the folder?
+4. From when did the subcontractor hold read access?
+5. Do access/download logs exist, and how complete is log coverage?
+6. Were there email copies, caches, or local syncs?
+7. When was access revoked, and what did the recipient confirm?
+8. What reporting, notification, or remediation obligations apply in context?
 
-### 36.2. Không dựa vào thiếu download log để kết luận không lộ
+### 36.2. Never Use Missing Download Logs to Conclude Non-Exposure
 
-Nếu logging không đủ bao phủ hoặc thư mục được đồng bộ tự động, **không thấy một sự kiện download** chưa chứng minh không ai tiếp cận. Cần ghi rõ **độ tin cậy và giới hạn nguồn quan sát**.
+If logging lacks full coverage or folders auto-sync, **seeing zero download events** does not prove nobody accessed it. Explicitly document **observation reliability and blind spots**.
 
-### 36.3. Ghi nhận nguyên nhân và khắc phục
+### 36.3. Recording Root Cause and Remediation
 
-Có thể xác định group membership drift, thiếu rà soát ACL hoặc cơ chế tạo link quá rộng. Cập nhật **người chịu trách nhiệm, quyền, cảnh báo, test và quy trình review**, không chỉ di chuyển file đi nơi khác rồi coi đã hoàn thành.
+Identify group membership drift, missing ACL reviews, or overly broad link generation. Update **owners, permissions, alerts, tests, and review cycles**—never merely move the file elsewhere and mark resolved.
 
-## 37. Những tình huống thực hành
+## 37. Practical Scenarios
 
-### Tình huống A — HTTP 202 nhưng chưa có ACK nghiệp vụ
+### Scenario A — HTTP 202 Without Business ACK
 
-Một API gửi danh sách học viên nhận HTTP 202. Nhóm vận hành đánh dấu “đã xử lý 100%”.
+An API sending a learner roster receives HTTP 202. Ops marks "100% processed."
 
-**Câu hỏi:** Kết luận này đã có đủ bằng chứng chưa?
+**Question:** Is this conclusion backed by sufficient evidence?
 
-**Gợi ý:** Chưa. 202 có thể chỉ xác nhận được nhận/xếp hàng. Cần định nghĩa ACK nghiệp vụ, đối soát và ghi trạng thái đúng.
+**Hint:** No. 202 may confirm receipt/queueing only. Define business ACKs, reconcile, and record exact state.
 
-### Tình huống B — Phê duyệt có nhưng không phát sinh gửi
+### Scenario B — Approval Exists Without Any Transmission
 
-Đối tác được phê duyệt nhận dữ liệu khóa X, song job bị chặn vì thiếu contract.
+A partner is approved to receive Course X data, yet the job is blocked for lacking a contract.
 
-**Gợi ý:** Record thể hiện approved/prepared nếu có, không tạo transport success. Khi hỏi quyền, không coi approval là sự kiện disclosure thực tế.
+**Hint:** Records reflect approved/prepared if manifested, without creating transport success. For rights inquiries, never treat approval as actual disclosure.
 
-### Tình huống C — Gửi lại sau timeout
+### Scenario C — Resend After Timeout
 
-Producer báo timeout, retry cùng lô, sau đó bên nhận báo đã nhận hai file.
+Producer hits timeout, retries the same batch, and the recipient later reports receiving two files.
 
-**Gợi ý:** Tách attempt ID, manifest và ACK; xử lý hai bản nhận, idempotency, retention và phạm vi thực tế.
+**Hint:** Separate attempt IDs, manifests, and ACKs; handle the duplicate copy, idempotency, retention, and actual scope.
 
-### Tình huống D — Sai cột trong file
+### Scenario D — Wrong Columns in File
 
-File in chứng chỉ chứa cả ghi chú hỗ trợ do exporter chọn tất cả cột.
+Certificate print file includes support notes because the exporter selected all columns.
 
-**Gợi ý:** Cần chặn bằng data contract trước gửi, ghi sai lệch không log dữ liệu thô và xử lý các bản đã chuyển nếu có.
+**Hint:** Enforce data contracts pre-send, log discrepancies without raw data, and remediate already-transferred copies if any.
 
-### Tình huống E — Có hash nhưng không biết ai nhận
+### Scenario E — Hash Exists Without Knowing Recipient
 
-Hệ thống giữ SHA-256 của file nhưng thiếu recipient ID và attempt.
+The system stores SHA-256 of a file yet lacks recipient ID and attempt records.
 
-**Gợi ý:** Hash chỉ hỗ trợ toàn vẹn của nội dung tương ứng; không chứng minh người nhận hay quyết định chia sẻ.
+**Hint:** Hashes only support content integrity; they prove neither recipient nor sharing decision.
 
-### Tình huống F — Bên nhận xác nhận xóa nhưng chưa nêu phạm vi
+### Scenario F — Recipient Confirms Deletion Without Scope
 
-Đối tác trả email “Đã xóa dữ liệu” mà không có batch hoặc hệ thống liên quan.
+Partner replies "Data deleted" with no batch or system specifics.
 
-**Gợi ý:** Cần xác nhận phạm vi, thời điểm, loại dữ liệu, bản sao/ngoại lệ và mức kiểm chứng theo nghĩa vụ; ghi chưa rõ thay vì tự khẳng định mọi nơi đã xóa.
+**Hint:** Require confirming scope, timestamps, data types, copies/exceptions, and verification level per obligations; mark unclear rather than asserting deleted everywhere.
 
-### Tình huống G — Vendor thêm subprocessor
+### Scenario G — Vendor Adds Subprocessor
 
-Nhà cung cấp in chuyển một bước xử lý sang công ty khác mà không cập nhật danh sách bên nhận.
+The print vendor offloads a processing step to another company without updating recipient catalogs.
 
-**Gợi ý:** Trigger review hợp đồng, mục đích, dữ liệu, vùng xử lý, nghĩa vụ thông tin và bằng chứng thay đổi theo luật áp dụng.
+**Hint:** Trigger reviews of contracts, purposes, data, processing regions, transparency duties, and change evidence under applicable law.
 
-### Tình huống H — Email sent nhưng bounce
+### Scenario H — Email Sent Then Bounced
 
-Nhân viên gửi file cho đại diện hợp lệ, mail server nhận rồi trả bounce.
+Staff sends a file to a valid representative; the mail server accepts then bounces it.
 
-**Gợi ý:** Ghi attempt, delivery failure và thông tin kết quả; không tự trả lời rằng người nhận đã nhận file.
+**Hint:** Record attempt, delivery failure, and outcome details; never tell requesters the recipient received the file.
 
-### Tình huống I — Nhóm nhỏ trong báo cáo tổng hợp
+### Scenario I — Small Cohort in Aggregate Report
 
-Một báo cáo được chia sẻ cho đối tác chỉ có một học viên của một khóa đặc biệt.
+A partner report holds only one learner in a specialized course.
 
-**Gợi ý:** Xem nguy cơ nhận diện lại dù không có tên, đánh giá người nhận và phương án giảm chi tiết.
+**Hint:** Assess re-identification risk despite absent names; evaluate recipient context and granularity-reduction options.
 
-### Tình huống J — Cần tìm lần chia sẻ của một cá nhân
+### Scenario J — Tracing One Individual's Shares
 
-Học viên hỏi dữ liệu mình đã được gửi tới ai, nhưng register chỉ lưu tổng số record mỗi ngày.
+A learner asks who received their data, yet the register only keeps daily total record counts.
 
-**Gợi ý:** Đánh giá có cần membership mapping có kiểm soát hoặc truy vết nguồn; không tự đoán tất cả lô đều có người đó.
+**Hint:** Evaluate controlled membership mappings or source tracing; never guess that every batch included that person.
 
-### Tình huống K — Audit log lưu token tải file
+### Scenario K — Audit Logs Store File Download Tokens
 
-Một logger ghi nguyên signed URL còn hiệu lực để “lưu chứng cứ”.
+A logger records full active signed URLs to "preserve evidence."
 
-**Gợi ý:** Đây là rủi ro mới. Dùng mã tham chiếu, thời hạn và metadata, không để bí mật cấp quyền trong audit.
+**Hint:** This creates a new risk. Use reference IDs, expirations, and metadata; keep authorization secrets out of audits.
 
-### Tình huống L — Dữ liệu cũ đã được sửa nhưng bằng chứng bị ghi đè
+### Scenario L — Old Data Fixed by Overwriting Evidence
 
-Sau khi sửa danh sách chứng chỉ, kỹ thuật sửa manifest lịch sử và xóa bản cũ.
+After fixing certificate rosters, engineering edits historical manifests and deletes old versions.
 
-**Gợi ý:** Giữ liên kết phiên bản, correction event, lý do và kết quả; không sửa lịch sử đến mức mất khả năng chứng minh bản từng chia sẻ.
+**Hint:** Keep version links, correction events, reasons, and outcomes; never overwrite history to obscure what was previously shared.
 
-### Tình huống M — Một nhóm email nội bộ có vendor mới
+### Scenario M — Internal Email Group Adds External Vendor
 
-Nhóm nhận báo cáo vốn gồm nhân viên; một đối tác được thêm vào group nhưng tên group không đổi.
+A report mailing list held employees; a partner was added while the group name stayed unchanged.
 
-**Gợi ý:** Cần xác định recipient membership theo thời điểm, quyền và điều kiện chia sẻ, không mặc định “group nội bộ” giữ mãi cùng phạm vi.
+**Hint:** Track point-in-time recipient membership, permissions, and sharing conditions—never assume "internal group" retains its scope forever.
 
-### Tình huống N — Xóa ở nguồn nhưng bản xuất tiếp tục tồn tại
+### Scenario N — Source Deleted While Export Persists
 
-Sau một yêu cầu xóa hợp lệ, bản ghi nguồn đã được xử lý nhưng file chia sẻ vẫn trong workspace đối tác.
+After a valid erasure request, source DB records are handled while the shared file sits in a partner workspace.
 
-**Gợi ý:** Tra sharing_id/batch/recipient, đánh giá yêu cầu và ngoại lệ, gửi xử lý phù hợp, ghi xác nhận và giới hạn của việc kiểm chứng.
+**Hint:** Trace `sharing_id`/batch/recipient, assess requests and exceptions, issue appropriate disposal instructions, and record confirmations alongside verification limits.
 
-## 38. Đánh giá chất lượng bằng chứng theo cấp độ
+## 38. Grading Evidence Quality by Assurance Level
 
-Một bản ghi có thể cung cấp **mức tin cậy khác nhau**, tùy nguồn và cơ chế xác minh.
+Records provide **varying confidence levels** depending on origin and verification mechanisms.
 
-| Cấp minh họa | Đặc điểm | Ví dụ |
+| Illustrative Level | Characteristics | Example |
 | --- | --- | --- |
-| **Tuyên bố đơn lẻ** | Con người hoặc hệ thống tự ghi kết quả, chưa đối chiếu. | “Đã gửi” trên ticket không có request ID. |
-| **Có log nguồn** | Có record hệ thống, nguồn và mốc thời gian. | Gateway log đã nhận file. |
-| **Có liên kết nhiều dấu vết** | Request, approval, manifest, attempt và response liên kết. | Batch cụ thể, endpoint và ACK. |
-| **Có xác minh đối chiếu** | Producer, recipient hoặc kiểm soát độc lập đối chiếu kết quả. | Hash/manifest và biên nhận khớp trong phạm vi. |
-| **Được kiểm toán trong phạm vi** | Kiểm tra độc lập phù hợp với yêu cầu và rủi ro. | Kết luận đã xác minh nhưng nêu rõ giới hạn. |
+| **Single assertion** | Human or system self-reports outcome without reconciliation. | "Sent" on ticket with no request ID. |
+| **Source logged** | System record exists with origin and timestamps. | Gateway log accepted file. |
+| **Multi-trail correlated** | Request, approval, manifest, attempts, and responses linked. | Specific batch, endpoint, and ACK. |
+| **Cross-verified** | Producer, recipient, or independent checks reconcile outcomes. | Matching hashes/manifests and receipts in scope. |
+| **Scoped audited** | Independent verification matching requirements and risks. | Verified conclusion explicitly stating bounds. |
 
-**Đây không phải thang chứng nhận hay bằng chứng pháp lý tự động.** Một kiểm toán tốt vẫn phải nêu phạm vi và phương pháp; mức cao không chứng minh mọi hoạt động ở mọi thời điểm.
+**This is not a certification ladder or automatic legal proof.** Even thorough audits state scope and methodology; higher levels do not prove every activity at all times.
 
-### 38.1. Không tạo bằng chứng giả bằng nhãn
+### 38.1. Never Fabricate Assurance via Labels
 
-Đổi trường **verification_level** thành audited không làm một sự kiện có kiểm toán thật. Cần có liên kết tới việc kiểm tra, người thực hiện và kết quả.
+Flipping `verification_level` to `audited` does not create a real audit. Link to actual inspection records, verifiers, and outcomes.
 
-### 38.2. Xác nhận độc lập không phải lúc nào cũng cần
+### 38.2. Independent Verification Is Not Always Needed
 
-Một sự kiện nhỏ và ít rủi ro có thể cần metadata vừa đủ. Đừng áp mọi kỹ thuật đắt đỏ cho mọi lệnh gọi; chọn mức chứng cứ **tương xứng với nghĩa vụ và rủi ro**.
+Low-risk minor events may need proportionate metadata only. Avoid applying expensive verification to every API call; match evidence rigor to **obligations and risk**.
 
-## 39. Đo lường hiệu quả hệ thống bằng chứng
+## 39. Measuring Effectiveness of the Evidence System
 
-| Chỉ số | Cách đo tham khảo | Cảnh báo diễn giải |
+| Metric | Reference Measurement | Interpretation Caution |
 | --- | --- | --- |
-| **Tỷ lệ hoạt động có purpose/owner** | Sharing events có mapping hợp lệ / phạm vi đã kiểm kê. | Không bỏ qua job, vendor, SaaS hoặc API. |
-| **Tỷ lệ có recipient rõ ràng** | Lô có actual recipient và version phù hợp. | Tên nhóm rộng không đủ cho mọi trường hợp. |
-| **Độ bao phủ manifest** | Lô cần manifest và có manifest hợp lệ. | Manifest đúng định dạng chưa bảo đảm field set đúng. |
-| **Tỷ lệ đối soát trạng thái** | Batch có kết luận theo nguồn / batch cần đối soát. | Không tự đánh dấu thiếu ACK thành success. |
-| **Số outcome unknown quá hạn** | Giao dịch cần truy xét chưa có kết luận. | Quy tắc quá hạn tùy loại luồng. |
-| **Tỷ lệ sai lệch contract** | File/event ngoài field/recipient đã duyệt. | Số tăng có thể vì detection tốt hơn. |
-| **Tỷ lệ evidence có version** | Decision, schema, recipient và policy version có thể truy vết. | ID không còn dữ liệu lịch sử không đủ. |
-| **Độ bao phủ quyền cá nhân** | DSAR có thể tra lô chia sẻ liên quan. | Không vì thế giữ membership rộng vô hạn. |
-| **Tỷ lệ hoàn thành xử lý vòng đời** | Bản nhận/xuất được xử lý theo lịch và ngoại lệ. | Có lời xác nhận không đồng nghĩa mọi nơi được kiểm toán. |
-| **Tỷ lệ kiểm thử đường lỗi** | Retry, partial, timeout, wrong recipient được test. | Không chỉ đo số case mà phải đo mức bao phủ luồng. |
-| **Số phát hiện dữ liệu nhạy cảm trong audit** | Bằng chứng ghi thừa payload/secret được ngăn. | Không biến công cụ phát hiện thành kho raw PII mới. |
+| **% activities with purpose/owner** | Sharing events mapped cleanly / inventoried scope. | Do not omit jobs, vendors, SaaS, or APIs. |
+| **% with clear recipients** | Batches with actual recipients and matching versions. | Broad group names fail many cases. |
+| **Manifest coverage** | Batches needing manifests with valid manifests. | Well-formed manifests do not guarantee right field sets. |
+| **Status reconciliation rate** | Batches with source-backed conclusions / batches needing checks. | Never auto-mark missing ACKs as success. |
+| **Overdue unknown outcomes** | Transactions needing resolution lacking conclusions. | Overdue thresholds vary by flow type. |
+| **Contract mismatch rate** | Files/events outside approved fields/recipients. | Rising counts may reflect better detection. |
+| **% versioned evidence** | Decisions, schemas, recipients, and policy versions traceable. | IDs lacking historical snapshots are insufficient. |
+| **Subject-rights coverage** | DSARs able to trace relevant sharing batches. | Never keep overly broad memberships indefinitely. |
+| **Lifecycle completion rate** | Received/exported copies handled per schedules and exceptions. | Attestations do not equal audited clearance everywhere. |
+| **Failure-path test coverage** | Retries, partials, timeouts, wrong recipients tested. | Measure flow coverage, not raw test counts. |
+| **Sensitive-data detections in audits** | Excess payloads/secrets blocked from evidence stores. | Never turn scanners into new raw PII stores. |
 
-Mỗi chỉ số phải có **owner, mẫu số rõ ràng, chu kỳ kiểm tra và hành động khi sai lệch**. Không nên tối ưu bằng cách tăng lượng dữ liệu cá nhân bị giám sát ngoài nhu cầu.
+Every metric requires an **owner, clear denominator, review cadence, and action on drift**. Never game metrics by monitoring extra personal data beyond need.
 
-## 40. Những ngộ nhận thường gặp
+## 40. Common Misconceptions
 
-| Ngộ nhận | Vấn đề | Cách tiếp cận phù hợp |
+| Misconception | Issue | Appropriate Approach |
 | --- | --- | --- |
-| “Có hợp đồng là đã chứng minh từng lần gửi.” | Hợp đồng chỉ quy định quan hệ, không phải giao dịch. | Gắn approval, manifest, attempt và ACK. |
-| “HTTP 200 nghĩa đối tác đã xử lý xong.” | Có thể chỉ là phản hồi gateway. | Tách transport và business ACK. |
-| “Đã gửi email nghĩa người nhận đã mở.” | SMTP/Inbox không chứng minh đọc. | Ghi chính xác mức được quan sát. |
-| “Chỉ cần lưu file gốc mãi mãi.” | Tạo kho PII thứ cấp và retention dài. | Metadata tối thiểu, lưu chi tiết khi có căn cứ. |
-| “Hash của file chứng minh mọi thứ.” | Không xác định bên nhận, quyền hay mục đích. | Hash + nguồn tin cậy + manifest + recipient/decision. |
-| “Hash email là ẩn danh.” | Có thể dò hoặc liên kết người. | Đánh giá khả năng nhận diện, keyed digest khi phù hợp. |
-| “Một batch chỉ có một lần gửi.” | Retry có thể tạo nhiều attempt/bản nhận. | ID riêng và reconciliation. |
-| “Timeout là không ai nhận dữ liệu.” | Đích có thể đã chấp nhận. | Unknown và đối soát. |
-| “Ghi audit log có nghĩa đã chặn rò rỉ.” | Audit ghi vết, không phải enforcement. | Policy gate trước khi chia sẻ. |
-| “Folder nội bộ không cần quản trị bên nhận.” | Quyền group và vendor có thể thay đổi. | Lịch sử ACL và recipient. |
-| “Revoke link là xóa mọi bản sao.” | File tải trước vẫn có thể còn. | Quản trị recipient, retention và xác nhận. |
-| “Bên nhận xác nhận xóa là đã kiểm toán độc lập.” | Chứng nhận và kiểm toán khác nhau. | Ghi phạm vi và độ tin cậy đúng. |
-| “Mục đích hợp lý thì được chia sẻ mọi cột.” | Data minimization vẫn áp dụng. | Field allowlist và kiểm tra thực tế. |
-| “DSAR chỉ cần liệt kê tất cả vendor từng ký hợp đồng.” | Người hỏi cần phạm vi liên quan theo quyền. | Tra lô/membership và mức chắc chắn. |
-| “Bằng chứng bất biến chắc chắn chính xác.” | Log nguồn có thể sai. | Đối chiếu logic và dữ liệu nguồn. |
-| “Không có log download là chưa ai truy cập.” | Log có thể thiếu hoặc dữ liệu tự sync. | Nêu giới hạn và đánh giá rủi ro. |
+| "Having a contract proves every delivery." | Contracts govern relationships, not transactions. | Link approvals, manifests, attempts, and ACKs. |
+| "HTTP 200 means partner finished processing." | May only be a gateway response. | Separate transport and business ACKs. |
+| "Sent email means recipient opened it." | SMTP/Inbox does not prove reading. | Record exact observed assurance level. |
+| "Just keep original files forever." | Creates secondary PII stores and long retention. | Minimal metadata; retain details only with basis. |
+| "File hash proves everything." | Identifies neither recipient, permission, nor purpose. | Hash + trusted origin + manifest + recipient/decision. |
+| "Hashed email is anonymous." | Guessable or linkable to individuals. | Assess identifiability; use keyed digests where suitable. |
+| "One batch equals one send." | Retries create multiple attempts/receipts. | Separate IDs and reconciliation. |
+| "Timeout means nobody received data." | Target may have accepted it. | Mark unknown and reconcile. |
+| "Audit logging prevents leaks." | Audits record trails, not enforcement. | Enforce policy gates pre-sharing. |
+| "Internal folders need no recipient governance." | Group memberships and vendors shift. | Track ACL and recipient history. |
+| "Revoking link deletes all copies." | Prior downloads persist. | Govern recipients, retention, and confirmations. |
+| "Recipient deletion attestation equals independent audit." | Attestations and audits differ. | Record exact scope and confidence level. |
+| "Valid purpose permits sharing all columns." | Data minimization still applies. | Field allowlists and live checks. |
+| "DSARs just list every contracted vendor." | Requesters need relevant scope per rights. | Trace batches/memberships and certainty levels. |
+| "Immutable evidence is guaranteed accurate." | Source logs can carry bugs. | Reconcile logic and source data. |
+| "Zero download logs means zero access." | Logs may miss syncs or lack coverage. | State limits and assess risk. |
 
-## 41. Câu hỏi tự kiểm tra
+## 41. Self-Check Questions
 
-**Câu 1.** Vì sao một approval không đủ để kết luận dữ liệu đã được tiết lộ?
+**Q1.** Why is an approval insufficient to conclude data was disclosed?
 
-*Gợi ý:* Phê duyệt có thể không được thực thi. Cần sự kiện chuẩn bị/gửi/nhận có căn cứ.
+*Hint:* Approvals may never execute. Require grounded preparation/send/receipt events.
 
-**Câu 2.** Bằng chứng transport accepted khác business acknowledged thế nào?
+**Q2.** How does `transport accepted` evidence differ from `business acknowledged`?
 
-*Gợi ý:* Cổng nhận chấp nhận thông điệp khác việc hệ thống nghiệp vụ đã kiểm tra hoặc xử lý xong.
+*Hint:* Gateways accepting messages differ from business systems validating or finishing processing.
 
-**Câu 3.** Vì sao không nên log nguyên file dữ liệu cá nhân vào audit?
+**Q3.** Why avoid logging full personal data files into audit stores?
 
-*Gợi ý:* Tạo bản sao phụ, tăng người nhận/retention và rủi ro xâm phạm.
+*Hint:* Creates secondary copies, expands viewers/retention, and raises breach risks.
 
-**Câu 4.** Một hash SHA-256 có chứng minh bên nhận đã xóa file không?
+**Q4.** Does a SHA-256 hash prove the recipient deleted a file?
 
-*Gợi ý:* Không. Hash chỉ hỗ trợ so nội dung của đối tượng được băm.
+*Hint:** No. Hashes only verify byte equality of hashed objects.
 
-**Câu 5.** Timeout sau khi producer gửi phải ghi failed hay unknown?
+**Q5.** Should a timeout after producer dispatch be marked `failed` or `unknown`?
 
-*Gợi ý:* Nếu không biết bên nhận đã chấp nhận hay chưa, cần ghi chưa xác định và đối soát.
+*Hint:* Absent confirmation of non-receipt, record `unknown` and reconcile.
 
-**Câu 6.** Tại sao record cần recipient/config version?
+**Q6.** Why do records require recipient/config versions?
 
-*Gợi ý:* Để biết endpoint, đơn vị và cấu hình đúng thời điểm lịch sử, không dùng cấu hình hiện tại thay thế.
+*Hint:* To preserve exact historical endpoints, entities, and configs rather than misreading current configs backward.
 
-**Câu 7.** Một lô 100 hàng có chắc chứa 100 chủ thể không?
+**Q7.** Does a 100-row batch guarantee 100 data subjects?
 
-*Gợi ý:* Không. Một người có nhiều hàng; phải phân biệt record count với distinct subject count.
+*Hint:* No. One person can have multiple rows; separate record counts from distinct subject counts.
 
-**Câu 8.** Khi trả lời DSAR về bên nhận, có thể gửi nguyên manifest của lớp không?
+**Q8.** When answering DSARs about recipients, can a class's full manifest be sent verbatim?
 
-*Gợi ý:* Không mặc định; cần bảo vệ người thứ ba và phạm vi quyền của người yêu cầu.
+*Hint:* Not by default; protect third parties and requester's exact rights scope.
 
-**Câu 9.** Revoke quyền portal có chứng minh file từng tải đã biến mất không?
+**Q9.** Does revoking portal access prove previously downloaded files vanished?
 
-*Gợi ý:* Không. Bản sao ngoài vùng quản lý vẫn có thể tồn tại.
+*Hint:* No. Out-of-control copies can persist.
 
-**Câu 10.** Khi vendor đổi subprocessor, có cần cập nhật evidence lịch sử không?
+**Q10.** When a vendor changes subprocessors, should historical evidence be overwritten?
 
-*Gợi ý:* Giữ lịch sử cũ đúng phiên bản, mở review và ghi thay đổi; không ghi đè thông tin năm trước.
+*Hint:* Keep historical versions intact, open reviews, and log changes rather than overwriting last year's facts.
 
-**Câu 11.** Audit hash-chain nguyên vẹn có đủ để bảo đảm log đúng không?
+**Q11.** Is an intact audit hash-chain enough to guarantee accurate logs?
 
-*Gợi ý:* Không. Producer có thể ghi sai; phải đối chiếu dữ liệu nguồn và logic.
+*Hint:* No. Producers can emit bugs; reconcile against source data and logic.
 
-**Câu 12.** Khi bằng chứng không đủ, nên trả lời thế nào?
+**Q12.** When evidence is incomplete, how should responses be phrased?
 
-*Gợi ý:* Ghi rõ điều đã xác minh và điều chưa, mở điều tra phù hợp; không suy đoán để lấp chỗ trống.
+*Hint:* State clearly what is verified and what is not, open proper investigation, and never guess to fill gaps.
 
-## 42. Checklist thực hành ghi nhận bằng chứng chia sẻ
+## 42. Practical Checklist for Recording Sharing Evidence
 
-### 42.1. Trước khi chia sẻ
+### 42.1. Before Sharing
 
-- [ ] Có mục đích cụ thể và người chịu trách nhiệm.
-- [ ] Đã xác định căn cứ/điều kiện xử lý và phạm vi được phép theo luật/chính sách áp dụng.
-- [ ] Data owner đã xác định dataset, nhóm chủ thể, trường và nguồn.
-- [ ] Đã xem phương án không chia sẻ hoặc chia sẻ dữ liệu ít hơn.
-- [ ] Bên nhận, vai trò, địa chỉ/kênh và cấu hình được xác minh.
-- [ ] Có review bên xử lý phụ, vùng xử lý/chuyển giao nếu liên quan.
-- [ ] Có thông báo hoặc lựa chọn/consent khi áp dụng.
-- [ ] Đã xem retention, quyền chủ thể và kế hoạch xóa/hoàn trả.
-- [ ] Có PIA/DPIA/risk review khi cần.
-- [ ] Quyết định có phiên bản, điều kiện và cấp phê duyệt phù hợp.
+- [ ] Concrete purpose and accountable owner established.
+- [ ] Lawful basis/processing conditions and permitted scope determined under applicable law/policy.
+- [ ] Data owner verified dataset, subject groups, fields, and sources.
+- [ ] Evaluated no-share or lower-data options.
+- [ ] Recipients, roles, addresses/channels, and configurations verified.
+- [ ] Reviewed subprocessors, processing regions/transfers where relevant.
+- [ ] Notices or choices/consent ready where applicable.
+- [ ] Retention, subject rights, and deletion/return plans reviewed.
+- [ ] PIA/DPIA/risk review completed where needed.
+- [ ] Decision holds version, conditions, and appropriate approval level.
 
-### 42.2. Khi chuẩn bị và gửi
+### 42.2. During Preparation and Delivery
 
-- [ ] Data contract có field allowlist và phạm vi hàng/đối tượng.
-- [ ] Manifest xác định rõ lô, schema version, record count và scope.
-- [ ] File/payload đã được kiểm tra đúng scope trước khi phát.
-- [ ] Bên nhận thực tế khớp quyết định và recipient version.
-- [ ] Mỗi attempt có ID, mốc thời gian và kết quả riêng.
-- [ ] Timeout được ghi unknown khi chưa thể kết luận.
-- [ ] Có cơ chế đối soát gửi trùng, partial và retry.
-- [ ] Nếu dùng hash/checksum, có đối tượng, thuật toán và quy tắc chuẩn hóa rõ.
-- [ ] ACK được phân biệt giữa gateway và xử lý nghiệp vụ.
-- [ ] Không log raw payload, bí mật hoặc link tải còn quyền.
-- [ ] Kho audit có phân quyền, nguồn sự kiện và chống sửa trái phép tương xứng.
+- [ ] Data contract enforces field allowlists and row/subject scope.
+- [ ] Manifest specifies batch, schema version, record count, and scope.
+- [ ] Files/payloads validated against scope before emission.
+- [ ] Actual destination matches decision and recipient version.
+- [ ] Each attempt logs unique ID, timestamps, and outcome.
+- [ ] Timeouts logged as `unknown` pending verification.
+- [ ] Reconciliation handles duplicates, partials, and retries.
+- [ ] If hashes/checksums are used, target, algorithm, and canonicalization rules are explicit.
+- [ ] ACKs distinguish gateway acceptance from business execution.
+- [ ] Raw payloads, secrets, and active download links excluded from logs.
+- [ ] Audit store enforces permissions, origin authentication, and proportionate tamper resistance.
 
-### 42.3. Sau chia sẻ
+### 42.3. Post-Sharing
 
-- [ ] Sharing register liên kết request, approval, manifest, attempt và recipient.
-- [ ] Có thể truy vết theo lô/recipient và theo chủ thể khi thực sự cần.
-- [ ] Không suy “đã đọc/xóa” từ accepted hoặc email sent.
-- [ ] Có lịch đối soát trạng thái chờ, lỗi một phần và thiếu biên nhận.
-- [ ] Có theo dõi thay đổi vendor, subprocessor hoặc vùng xử lý.
-- [ ] Có retention riêng cho dữ liệu đã chia sẻ và bằng chứng.
-- [ ] Có quy trình quyền truy cập/đính chính/xóa/hạn chế theo luật áp dụng.
-- [ ] Có khả năng xác định và xử lý bản sao/recipient đã nhận dữ liệu sai phạm vi.
-- [ ] Event correction được lưu thay vì âm thầm sửa lịch sử.
-- [ ] Có runbook sự cố và owner liên hệ từng bên nhận.
-- [ ] Đã test backup/restore, TTL, ACL và khả năng truy vết sau đổi hệ thống.
-- [ ] Có báo cáo định kỳ về evidence completeness và dữ liệu thừa trong audit.
+- [ ] Sharing register links requests, approvals, manifests, attempts, and recipients.
+- [ ] Traceable by batch/recipient and by subject when genuinely needed.
+- [ ] Never infer "read/deleted" from `accepted` or `email sent`.
+- [ ] Scheduled reconciliation checks pending states, partial errors, and missing receipts.
+- [ ] Monitors changes to vendors, subprocessors, or processing regions.
+- [ ] Separate retention rules for shared data and evidence.
+- [ ] Workflows fulfill access/rectification/erasure/restriction rights per applicable law.
+- [ ] Able to locate and remediate copies/recipients holding out-of-scope data.
+- [ ] Correction events logged instead of silently altering history.
+- [ ] Incident runbooks and contacts maintained per recipient.
+- [ ] Tested backup/restores, TTLs, ACLs, and post-change traceability.
+- [ ] Periodic reports monitor evidence completeness and excess data in audits.
 
-### 42.4. Kiểm thử và quản trị
+### 42.4. Testing and Governance
 
-- [ ] Dùng tài khoản và dữ liệu giả được ủy quyền; không truy xuất hồ sơ thật để thử tùy tiện.
-- [ ] Có positive test và negative-path test.
-- [ ] Có test mismatch data contract/recipient và thao tác bị chặn.
-- [ ] Có test timeout, retry, ACK sai, partial và late event.
-- [ ] Có test quyền tra sharing register và DSAR không lộ người thứ ba.
-- [ ] Có test sự kiện xóa/hoàn trả và trạng thái còn chờ.
-- [ ] Mỗi kết luận có nguồn và mức chắc chắn.
-- [ ] Khi thiếu nguồn, hệ thống ghi chưa xác minh thay vì tự hoàn tất.
-- [ ] Không coi STEP kỹ thuật hoàn tất là kết luận về nghĩa vụ pháp lý hay nội dung đã qua QA.
+- [ ] Uses authorized synthetic accounts/data; never queries real profiles casually for tests.
+- [ ] Includes positive and negative-path tests.
+- [ ] Tests data contract/recipient mismatches and blocked operations.
+- [ ] Tests timeouts, retries, bad ACKs, partials, and late events.
+- [ ] Tests sharing register lookup permissions and DSARs without third-party leaks.
+- [ ] Tests deletion/return events and pending states.
+- [ ] Every conclusion carries its source and certainty level.
+- [ ] Missing sources record `unverified` rather than auto-completing.
+- [ ] Never treat technical STEP completion as legal compliance or content QA sign-off.
 
-## 43. Tổng kết
+## 43. Summary
 
-**Ghi nhận bằng chứng chia sẻ** giúp tổ chức trả lời không chỉ câu hỏi **“chúng tôi có quy trình chia sẻ hay không?”**, mà cả **“một hoạt động cụ thể đã được cho phép và thực thi tới đâu, với dữ liệu nào, qua bên nhận nào, trong giới hạn gì và kết quả nào được xác minh?”**.
+**Recording sharing evidence** enables organizations to answer not only **"do we have a sharing process?"**, but also **"to what extent was a specific activity authorized and executed, with which data, through which recipient, within what bounds, and with what verified outcomes?"**
 
-Một cơ chế hiệu quả phải liên kết **mục đích, quyết định, data contract, manifest, attempt, recipient ACK, sự kiện truy cập khi có, trạng thái đối soát và vòng đời xóa/hoàn trả**. Nó cũng phải trung thực về **sự khác nhau giữa phê duyệt và gửi, accepted và xử lý, thu hồi quyền và xử lý bản sao**, đặc biệt khi timeout, retry, partial failure, vendor/subprocessor hoặc quyền chủ thể thay đổi.
+An effective mechanism links **purpose, decision, data contract, manifest, attempts, recipient ACKs, access events where applicable, reconciliation status, and deletion/return lifecycles**. It stays honest about **differences between approval and sending, acceptance and processing, access revocation and copy handling**—especially across timeouts, retries, partial failures, vendor/subprocessor shifts, or changing subject rights.
 
-Trong học phần **SECURITY_DATA_PROTECTION_PRIVACY**, đây là nền tảng giải trình của **Privacy by Design** trong toàn bộ vòng đời dữ liệu: **thu đúng mục đích, giảm dữ liệu trước chia sẻ, minh bạch, hỗ trợ quyền, quản lý bên nhận, lưu giữ/xóa và đánh giá tác động phù hợp**.
+Within **SECURITY_DATA_PROTECTION_PRIVACY**, this is the accountability backbone of **Privacy by Design** across the data lifecycle: **collecting for valid purposes, minimizing pre-share, maintaining transparency, supporting rights, governing recipients, managing retention/deletion, and conducting appropriate impact assessments**.
 
-**Kết luận cuối:** Bằng chứng tốt không phải tập file và log lớn nhất, mà là **chuỗi dấu vết chính xác, đủ phạm vi, có nguồn tin cậy và được bảo vệ, giúp chứng minh điều thật sự đã xảy ra—đồng thời nói rõ điều chưa biết và không tự tạo thêm rủi ro quyền riêng tư**.
-
+**Final conclusion:** Great evidence is not the biggest pile of files and logs, but an **accurate, properly scoped, source-trusted, and protected trail proving what truly occurred—while stating unknowns clearly and creating no new privacy risks**.

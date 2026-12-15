@@ -1,244 +1,244 @@
 # IAL3
 
-## 1. IAL3 bảo đảm điều gì?
+## 1. What Does IAL3 Assure?
 
-**Identity Assurance Level 3 — IAL3** là mức bảo đảm danh tính cao nhất trong bộ ba IAL của NIST, tập trung vào quy trình liên hệ người đăng ký với danh tính thực được khai báo. Quy trình tăng cường bảo vệ trước mạo danh, sử dụng bằng chứng bị đánh cắp hoặc làm giả và các hình thức thao túng người thực hiện xác minh.
+**Identity Assurance Level 3 — IAL3** is the highest identity assurance level in NIST's IAL triad, focusing on the process of binding an applicant to a claimed real-world identity. The process strengthens protection against impersonation, use of stolen or forged evidence, and forms of coercion or manipulation against the person performing verification.
 
-Bài học sử dụng **NIST SP 800-63A-4, bản final tháng 7/2025**, làm mốc thuật ngữ và yêu cầu. Đây là phần hướng dẫn về identity proofing và enrollment, tức chứng minh danh tính và ghi danh tài khoản để sử dụng dịch vụ danh tính. [Thông tin xuất bản chính thức](https://csrc.nist.gov/pubs/sp/800/63/A/4/final)
+This lesson uses **NIST SP 800-63A-4, final release July 2025**, as the baseline for terminology and requirements. This is the guidance covering identity proofing and enrollment—proving identity and enrolling an account to use identity services. [Official publication information](https://csrc.nist.gov/pubs/sp/800/63/A/4/final)
 
-IAL3 trả lời câu hỏi: **hệ thống có căn cứ mạnh đến đâu để cho rằng người được ghi danh chính là người mang danh tính đã khai báo?** Nó không tự trả lời người đó được làm gì trong ứng dụng hoặc lần đăng nhập hiện tại được bảo vệ ra sao.
+IAL3 answers the question: **how strong a basis does the system have to believe the enrolled person is indeed the bearer of the claimed identity?** It does not by itself answer what that person is allowed to do in an application or how the current login session is protected.
 
-Ví dụ, một tổ chức chọn quy trình IAL3 cho một nhóm người có khả năng tác động đến hạ tầng quan trọng. Sau khi hoàn tất chứng minh danh tính, việc cấp vai trò vận hành, giới hạn môi trường và phê duyệt đặc quyền vẫn phải đi qua các quy trình riêng.
+For example, an organization chooses an IAL3 process for a group of people capable of impacting critical infrastructure. After completing identity proofing, granting operational roles, restricting environments, and approving privileges must still go through separate processes.
 
-Sau bài học, bạn có thể phân biệt IAL3 với AAL3 và FAL3, mô tả các bước chính của quy trình, nhận diện yêu cầu về bằng chứng và sinh trắc học, đồng thời đánh giá những điểm có thể làm mất liên kết giữa người được xác minh với tài khoản được cấp.
+After this lesson, you will be able to distinguish IAL3 from AAL3 and FAL3, describe the main steps of the process, identify evidence and biometric requirements, and evaluate points where the link between the verified person and the provisioned account could be lost.
 
-## 2. Phân biệt IAL3 với AAL3, FAL3 và quyền quản trị
+## 2. Distinguishing IAL3 from AAL3, FAL3, and Administrative Permissions
 
-| Khái niệm | Trọng tâm | Không được tự suy ra |
+| Concept | Focus | Must Not Automatically Infer |
 |---|---|---|
-| IAL3 | Căn cứ liên hệ người đăng ký với danh tính thực | Người này đã có mọi quyền trong hệ thống |
-| AAL3 | Mức bảo đảm của cơ chế xác thực bằng authenticator | Quy trình chứng minh danh tính trước đó đạt IAL3 |
-| FAL3 | Mức bảo đảm của giao dịch liên kết danh tính | Mọi tài khoản sử dụng giao dịch đó đều đã được chứng minh ở IAL3 |
-| Vai trò quản trị | Tập quyền trên tài nguyên và hành động | Danh tính hoặc phương thức xác thực tự đáp ứng một mức bảo đảm cụ thể |
+| IAL3 | Basis binding the applicant to a real-world identity | This person already has all permissions in the system |
+| AAL3 | Assurance level of the authenticator-based authentication mechanism | The prior identity proofing process achieved IAL3 |
+| FAL3 | Assurance level of the identity federation transaction | All accounts using that transaction were proofed at IAL3 |
+| Administrative role | Set of permissions over resources and actions | Identity or authentication method automatically meets a specific assurance level |
 
-Các trục bảo đảm được lựa chọn theo rủi ro, không bắt buộc có cùng con số. Một quy trình có thể cần cải thiện cách chứng minh danh tính dù người dùng đã có authenticator mạnh; trường hợp khác cần tăng cường xác thực dù hồ sơ danh tính đã được chứng minh chặt chẽ. [NIST: Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63/dirm/)
+Assurance axes are selected based on risk and do not have to share the same number. A process may need stronger identity proofing even if the user already has a strong authenticator; another case may need stronger authentication even when the identity record was rigorously proofed. [NIST: Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63/dirm/)
 
-Trong mô hình này, IAL dành cho **con người**. Không tự gán IAL3 cho service account, container hoặc pipeline vì workload có chứng thư hoặc khóa được bảo vệ tốt. Danh tính workload cần được đánh giá theo bằng chứng về phần mềm, môi trường thực thi và quan hệ tin cậy thích hợp. Phạm vi natural person của hướng dẫn được nêu trong phần mở đầu SP 800-63A-4. [NIST: Introduction](https://pages.nist.gov/800-63-4/sp800-63a.html#introduction)
+In this model, IAL is for **natural persons**. Do not automatically assign IAL3 to service accounts, containers, or pipelines just because a workload has well-protected certificates or keys. Workload identities must be evaluated using evidence regarding software, execution environment, and appropriate trust relationships. The natural person scope of the guidance is stated in the introduction of SP 800-63A-4. [NIST: Introduction](https://pages.nist.gov/800-63-4/sp800-63a.html#introduction)
 
-## 3. Các bước phải phân biệt trong identity proofing
+## 3. Steps That Must Be Distinguished in Identity Proofing
 
-Một quy trình không thể chỉ có thao tác chụp giấy tờ rồi đặt `verified=true`. Cần hiểu ít nhất các trách nhiệm sau:
+A process cannot simply photograph a document and set `verified=true`. At least the following responsibilities must be understood:
 
-| Bước | Câu hỏi cần giải quyết | Ví dụ kết quả |
+| Step | Question to Resolve | Example Outcome |
 |---|---|---|
-| Resolution — phân giải danh tính | Danh tính được khai báo có thể được phân biệt trong tập người mà dịch vụ quản lý không? | Tìm đúng hồ sơ, phát hiện ứng viên trùng hoặc mâu thuẫn |
-| Evidence validation — kiểm tra bằng chứng | Bằng chứng có thật, đúng nguồn và đáp ứng chất lượng cần thiết không? | Kết quả kiểm tra đặc tính bảo vệ hoặc chữ ký của bên phát hành |
-| Attribute validation — kiểm tra thuộc tính | Các thuộc tính cốt lõi có được xác nhận về độ chính xác không? | Đối chiếu với nguồn có thẩm quyền hoặc dữ liệu ký số phù hợp |
-| Verification — xác minh quan hệ với người đăng ký | Người đang tham gia có phải chủ thể của bằng chứng không? | So sánh người tham gia với ảnh hoặc dữ liệu sinh trắc liên quan |
-| Enrollment và binding | Tài khoản và authenticator có được gắn đúng với người đã chứng minh không? | Tài khoản được ghi danh, authenticator được gắn theo quy trình |
+| Resolution | Can the claimed identity be distinguished within the population managed by the service? | Finding the right record, detecting duplicate or conflicting candidates |
+| Evidence validation | Is the evidence genuine, from the right source, and meeting necessary quality? | Results checking security features or issuer digital signatures |
+| Attribute validation | Are core attributes confirmed for accuracy? | Cross-checking against authoritative sources or suitable signed data |
+| Verification | Is the participating person the subject of the evidence? | Comparing the participant against photos or relevant biometric data |
+| Enrollment and binding | Are the account and authenticator bound accurately to the proofed person? | Account enrolled, authenticator bound per process |
 
-Đây là các trách nhiệm khác nhau dù một công cụ có thể hỗ trợ nhiều bước. Giấy tờ thật vẫn có thể được người khác mang đến; người thật đứng trước camera vẫn có thể khai danh tính không thuộc về mình. [NIST: Identity Proofing Overview](https://pages.nist.gov/800-63-4/sp800-63a/proofing/)
+These are distinct responsibilities even if a single tool assists with multiple steps. Genuine documents can still be presented by someone else; a real person standing before a camera can still claim an identity that does not belong to them. [NIST: Identity Proofing Overview](https://pages.nist.gov/800-63-4/sp800-63a/proofing/)
 
-Ví dụ, đầu đọc kiểm tra được dữ liệu ký số của một bằng chứng. Kết quả đó hỗ trợ tính xác thực của bằng chứng, nhưng chưa tự chứng minh người đứng trước đầu đọc là người được ghi trên bằng chứng. Nếu giao diện chỉ hiển thị một dấu tích xanh chung, người vận hành dễ nhầm hai kết luận này.
+For example, a reader verifies digitally signed data on an evidence item. That result supports evidence authenticity, yet does not automatically prove the person standing before the reader is the person named on the evidence. If the UI only shows a generic green checkmark, operators easily confuse these two conclusions.
 
-## 4. Những yêu cầu nổi bật của IAL3 theo Revision 4
+## 4. Notable Requirements of IAL3 Under Revision 4
 
-### 4.1. Bảng định hướng
+### 4.1. Orientation Table
 
-| Khía cạnh | Điểm chính |
+| Aspect | Key Points |
 |---|---|
-| Hình thức | On-site attended; có proofing agent tham gia |
-| Bằng chứng | 1 FAIR + 1 STRONG, hoặc 2 STRONG, hoặc 1 SUPERIOR |
-| Thuộc tính | Thu thập các core attributes, gồm ít nhất một government identifier |
-| Sinh trắc học | Thu thập và lưu mẫu từ người đăng ký theo yêu cầu áp dụng |
-| Xác minh | Xác minh quan hệ với bằng chứng mạnh nhất bằng phương pháp được chấp nhận |
-| Gắn authenticator ban đầu | Phát hoặc đăng ký trong tương tác on-site attended với proofing agent |
-| Thông báo | Gửi thông báo proofing theo quy định về địa chỉ đã được xác nhận |
+| Mode | On-site attended; a proofing agent participates |
+| Evidence | 1 FAIR + 1 STRONG, or 2 STRONG, or 1 SUPERIOR |
+| Attributes | Collect core attributes, including at least one government identifier |
+| Biometrics | Collect and store sample from applicant per applicable requirements |
+| Verification | Verify binding to the strongest piece of evidence via an accepted method |
+| Initial authenticator binding | Issued or enrolled during an on-site attended interaction with a proofing agent |
+| Notification | Send proofing notification as required to a confirmed address |
 
-Bảng chỉ định hướng; kết luận đáp ứng phải xét các yêu cầu chung và các điều khoản chi tiết. Các tổ hợp bằng chứng đầu vào của IAL2 và IAL3 giống nhau trong bản này; không thể phân biệt hai mức chỉ bằng cách đếm giấy tờ. [NIST: IAL3, mục 4.3](https://pages.nist.gov/800-63-4/sp800-63a/ial/#identity-assurance-level-3)
+This table is for orientation; a compliance conclusion must consider general requirements and detailed clauses. Input evidence combinations for IAL2 and IAL3 are identical in this revision; the two levels cannot be distinguished simply by counting documents. [NIST: IAL3, Section 4.3](https://pages.nist.gov/800-63-4/sp800-63a/ial/#identity-assurance-level-3)
 
-### 4.2. On-site attended có nghĩa gì?
+### 4.2. What Does On-Site Attended Mean?
 
-Người đăng ký tham gia tại địa điểm và trên thiết bị được CSP kiểm soát. **CSP — Credential Service Provider** là bên chịu trách nhiệm đối với dịch vụ chứng minh và quản lý tài khoản danh tính trong phạm vi liên quan.
+The applicant participates at a location and on a device controlled by the CSP. **CSP — Credential Service Provider** is the party responsible for the identity proofing and account management service within the relevant scope.
 
-Proofing agent có thể cùng vị trí với người đăng ký hoặc tương tác qua kiosk, thiết bị do CSP kiểm soát. Vì vậy, “agent không ở cùng phòng” không tự làm quy trình trở thành cuộc gọi video thông thường từ xa.
+The proofing agent may be physically co-located with the applicant or interact via a kiosk or device controlled by the CSP. Therefore, "the agent is not in the same room" does not automatically turn the process into an ordinary remote video call.
 
-Ngược lại, người đăng ký dùng điện thoại cá nhân ở nhà để gọi video không tự đáp ứng hình thức này. Cần phân biệt quyền kiểm soát địa điểm, thiết bị và sự tham gia của agent, thay vì chỉ nhìn việc có camera và có người hướng dẫn. [NIST: Proofing Types](https://pages.nist.gov/800-63-4/sp800-63a/proofing/#identity-proofing-types)
+Conversely, an applicant using a personal phone at home for a video call does not automatically satisfy this mode. One must distinguish control over location, device, and agent participation, rather than merely looking at the presence of a camera and a human guide. [NIST: Proofing Types](https://pages.nist.gov/800-63-4/sp800-63a/proofing/#identity-proofing-types)
 
-### 4.3. Nhãn mức phải đi cùng phiên bản và quy trình
+### 4.3. Level Labels Must Accompany Version and Process
 
-Một hợp đồng hoặc màn hình chỉ ghi “IAL3 verified” sẽ thiếu ngữ cảnh nếu không biết ai thực hiện, theo phiên bản nào và bằng quy trình nào. Khi tiếp nhận kết quả từ nhà cung cấp, RP cần đủ thông tin và hồ sơ dịch vụ để đánh giá việc sử dụng kết quả đó.
+A contract or screen stating only "IAL3 verified" lacks context without knowing who performed it, under which revision, and using which process. When accepting results from a provider, the RP needs sufficient information and service records to evaluate relying on that result.
 
-Không nên trộn danh sách bằng chứng từ bản cũ với hình thức proofing của bản mới rồi coi đó là một quy trình đã đáp ứng đầy đủ. Từng quyết định về thiết kế và đánh giá cần có mốc tham chiếu thống nhất.
+Do not mix evidence lists from an old revision with proofing modes from a new revision and treat it as a fully compliant process. Every design and evaluation decision needs a consistent baseline.
 
-## 5. Đánh giá bằng chứng và thuộc tính
+## 5. Evaluating Evidence and Attributes
 
-### 5.1. FAIR, STRONG và SUPERIOR là phân loại theo yêu cầu
+### 5.1. FAIR, STRONG, and SUPERIOR Are Requirement-Based Classifications
 
-Các mức chất lượng bằng chứng phụ thuộc vào đặc điểm phát hành, nội dung, cơ chế bảo vệ và khả năng kiểm tra. Không thể suy ra mức chỉ từ tên giấy tờ, việc có mã QR hoặc hình thức trông hiện đại.
+Evidence quality tiers depend on issuance characteristics, content, security features, and verifiability. Levels cannot be inferred solely from a document's name, the presence of a QR code, or a modern appearance.
 
-Ví dụ, một chip có thể chứa dữ liệu hữu ích, nhưng khả năng đọc dữ liệu chưa chứng minh nguồn phát hành. Với bằng chứng được xử lý như SUPERIOR, cần có việc kiểm tra mật mã phù hợp đối với dữ liệu và nguồn, gồm chuỗi tin cậy khi áp dụng. [NIST: Identity Evidence](https://pages.nist.gov/800-63-4/sp800-63a/proofing/#identity-evidence)
+For example, a chip may contain useful data, yet reading that data does not prove the issuer. For evidence treated as SUPERIOR, appropriate cryptographic verification of the data and source is required, including trust chains where applicable. [NIST: Identity Evidence](https://pages.nist.gov/800-63-4/sp800-63a/proofing/#identity-evidence)
 
-Khi thiết kế, CSP cần ghi rõ loại bằng chứng nào được chấp nhận, vì sao đạt chất lượng tương ứng và phương pháp kiểm tra thực sự có thể thực hiện. Không tự gán một loại giấy tờ cụ thể ở mọi quốc gia vào cùng mức chỉ vì cùng được gọi là giấy tờ nhà nước.
+When designing, the CSP must document which evidence types are accepted, why they achieve the corresponding quality, and which verification methods can actually be executed. Do not automatically assign a specific document type across all countries to the same tier just because it is called a government ID.
 
-### 5.2. Kiểm tra mọi bằng chứng được dùng trong tổ hợp
+### 5.2. Checking Every Piece of Evidence Used in a Combination
 
-Nếu quy trình dùng hai bằng chứng, không nên chỉ kiểm tra bằng chứng thứ nhất rồi coi bằng chứng thứ hai là phần trang trí để đủ số lượng. Mỗi bằng chứng có vai trò trong quyết định phải được xử lý theo yêu cầu chất lượng tương ứng.
+If a process uses two pieces of evidence, do not check only the first piece and treat the second as decoration to satisfy count. Each piece of evidence playing a role in the decision must be processed per its corresponding quality requirements.
 
-Một tình huống minh họa: CSP dự kiến dùng một bằng chứng SUPERIOR, nhưng hệ thống không kiểm tra được chữ ký của nguồn phát hành. Không được báo kiểm tra thành công chỉ vì màn hình vẫn đọc ra tên và ngày sinh.
+Illustrative scenario: a CSP plans to use a SUPERIOR piece of evidence, yet the system fails to verify the issuer's signature. Do not report verification success just because the screen still reads out a name and birth date.
 
-Quy trình có thể xem xét phương án đánh giá lại chất lượng hoặc dùng tổ hợp thay thế nếu các yêu cầu cho phép và đã được thực hiện đầy đủ. Không được tự hạ tiêu chí kỹ thuật rồi giữ nguyên kết luận cũ.
+The process may consider re-evaluating quality or using an alternative combination if requirements permit and are fully executed. Do not lower technical criteria silently while retaining the old conclusion.
 
-### 5.3. Thuộc tính tự khai không tự trở thành thuộc tính đã xác nhận
+### 5.3. Self-Asserted Attributes Do Not Automatically Become Confirmed Attributes
 
-CSP xác định và tài liệu hóa tập core attributes cần thiết. Dữ liệu do người đăng ký bổ sung có thể là đầu vào, nhưng trạng thái “đã nhập” và “đã kiểm tra” phải được phân biệt.
+The CSP defines and documents the required set of core attributes. Data supplemented by the applicant can serve as input, yet "entered" and "checked" states must be kept distinct.
 
-Ví dụ, nếu thông tin địa chỉ trên các nguồn khác nhau chưa thống nhất, hệ thống cần ghi nhận và xử lý theo quy trình. Không âm thầm sửa nguồn đối chiếu cho khớp với bản tự khai để làm hồ sơ vượt qua kiểm tra.
+For example, if address information across sources is inconsistent, the system must record and handle it per process. Do not silently alter the reference source to match the self-asserted input just to pass checks.
 
-Các bước kiểm tra bằng chứng, thuộc tính và quan hệ với người đăng ký cần có dấu vết riêng. Cách tổ chức này giúp điều tra lỗi nguồn mà không phải suy đoán từ một cờ xác minh chung.
+Evidence checks, attribute checks, and applicant verification steps need separate audit trails. This structure helps investigate source errors without guessing from a single generic verification flag.
 
-## 6. Sinh trắc học trong IAL3
+## 6. Biometrics in IAL3
 
-### 6.1. Không chỉ là chụp một ảnh selfie
+### 6.1. Not Just Taking a Selfie
 
-IAL3 có yêu cầu thu thập và lưu mẫu sinh trắc trong quá trình proofing. Mẫu hỗ trợ liên hệ người tham gia giữa các giai đoạn và những mục đích được quy định. Điều này khác với việc một thư viện xác thực ảnh trả về một điểm tương đồng rồi ứng dụng tự đánh dấu hoàn tất.
+IAL3 includes requirements to collect and retain biometric samples during proofing. Samples support linking the participant across stages and specified purposes. This differs from a photo-verification library returning a similarity score and the application automatically marking completion.
 
-Cần xác định rõ mẫu nào được thu, mẫu tham chiếu ở đâu, ai kiểm soát thiết bị và kết quả được dùng cho bước nào. Kết quả đối sánh không thay thế việc kiểm tra nguồn gốc của bằng chứng danh tính.
+It must be clearly defined which sample is collected, where the reference sample is, who controls the device, and for which step the result is used. A comparison score does not replace checking the provenance of identity evidence.
 
-### 6.2. Hiệu năng và chống giả mạo
+### 6.2. Performance and Presentation Attack Detection
 
-Nếu dùng thuật toán đối sánh, cần đánh giá sai khớp, bỏ sót người đúng và tác động đến các nhóm người dùng trong điều kiện vận hành. NIST có các yêu cầu về hiệu năng và đánh giá độc lập; một tỷ lệ thành công quảng cáo chung không đủ mô tả chất lượng toàn bộ quy trình. [NIST: Requirements for the Use of Biometrics](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#requirements-for-the-use-of-biometrics)
+If using comparison algorithms, false matches, false rejections, and impacts across user groups under operational conditions must be evaluated. NIST has requirements for performance and independent testing; a generic advertised success rate does not adequately describe full process quality. [NIST: Requirements for the Use of Biometrics](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#requirements-for-the-use-of-biometrics)
 
-Ví dụ, thuật toán cho điểm thấp có thể do ánh sáng, cảm biến hoặc chất lượng mẫu; không nên tự coi mọi thất bại là bằng chứng gian lận. Trường hợp cần hỗ trợ phải đi vào quy trình được phép, vẫn giữ tiêu chí và dấu vết quyết định.
+For example, an algorithm returning a low score may result from lighting, sensor, or sample quality; not every failure should automatically be treated as fraud evidence. Cases needing assistance must route into a permitted process while preserving criteria and decision trails.
 
-Ngược lại, điểm đối sánh cao cũng không chứng minh dữ liệu được thu từ đúng nguồn trong phiên. Nếu mẫu bị thay thế trước khi đến bộ so sánh, điểm số chỉ mô tả hai đầu vào mà công cụ đã nhận.
+Conversely, a high match score does not prove data was collected from the right source in the session. If a sample was injected before reaching the comparator, the score only describes the two inputs the tool received.
 
-### 6.3. Thông báo, đồng ý và bảo vệ dữ liệu
+### 6.3. Notice, Consent, and Data Protection
 
-CSP cần công khai cách sử dụng sinh trắc, thu sự đồng ý có hiểu biết, quản lý hồ sơ đồng ý, thời hạn lưu và quy trình xóa theo yêu cầu áp dụng. Tập dữ liệu nhạy cảm này không nên trở thành dữ liệu tiện dụng để chia sẻ cho mọi ứng dụng.
+The CSP must disclose how biometrics are used, obtain informed consent, manage consent records, retention limits, and deletion processes per applicable requirements. This sensitive dataset should not become convenient data shared with every application.
 
-Ảnh giấy tờ, mẫu sinh trắc, kết quả đối sánh và video phiên làm việc là các đối tượng khác nhau. Yêu cầu lưu mẫu không tự đồng nghĩa phải ghi hình và lưu vô thời hạn mọi phiên. Khi ghi hình, phải xử lý các điều kiện thông báo, đồng ý và lưu giữ tương ứng. [NIST: Privacy Considerations](https://pages.nist.gov/800-63-4/sp800-63a/privacy/)
+Document photos, biometric templates, comparison results, and session videos are different objects. Storing templates does not automatically mean recording and retaining full videos of every session indefinitely. When recording video, corresponding notice, consent, and retention conditions must be addressed. [NIST: Privacy Considerations](https://pages.nist.gov/800-63-4/sp800-63a/privacy/)
 
-Trong triển khai, cần tách quyền truy cập dữ liệu gốc với quyền xem trạng thái hồ sơ. Nhân viên hỗ trợ có thể cần biết “chờ xử lý tại bước thu mẫu” mà không cần tải mẫu sinh trắc của người đăng ký.
+In implementation, access to raw data must be separated from permission to view case status. Support staff might need to know "pending at sample capture step" without needing to download the applicant's biometric templates.
 
-## 7. Môi trường on-site và trách nhiệm proofing agent
+## 7. On-Site Environment and Proofing Agent Responsibilities
 
-### 7.1. Có con người tham gia vẫn cần kiểm soát
+### 7.1. Human Participation Still Requires Controls
 
-Proofing agent phải có năng lực phù hợp để kiểm tra bằng chứng, so sánh hình ảnh khi sử dụng phương pháp đó và nhận diện dấu hiệu thao túng, cưỡng ép hoặc social engineering. Cần cơ chế chuyển xử lý nghi vấn thay vì buộc agent luôn chọn thành công hoặc thất bại ngay tại quầy.
+The proofing agent must have appropriate competence to inspect evidence, perform visual photo comparisons when that method is used, and recognize signs of tampering, coercion, or social engineering. An escalation mechanism for suspect cases is needed rather than forcing the agent to always choose pass or fail immediately at the counter.
 
-Ví dụ, một người đi cùng có thể cố gắng trả lời thay hoặc gây áp lực yêu cầu bỏ qua bước kiểm tra. Agent cần biết giới hạn vai trò của người hỗ trợ và cách xử lý tình huống mà không tự thay tiêu chí của quy trình.
+For example, an accompanying person may try to answer on the applicant's behalf or pressure the agent to skip a check. Agents must understand the boundaries of an assistant's role and how to handle situations without altering process criteria.
 
-Một người được quyền tiếp nhận giấy tờ không mặc nhiên được quyền sửa kết quả, xóa dấu vết hoặc cấp vai trò quản trị sau proofing. Tách trách nhiệm giúp giảm tác động khi tài khoản hoặc người vận hành bị lạm dụng.
+Someone authorized to intake documents is not implicitly authorized to alter results, delete audit trails, or grant administrative roles post-proofing. Separation of duties reduces impact if an operator account or staff member abuses access.
 
-### 7.2. Kiosk không phải webcam bất kỳ
+### 7.2. A Kiosk Is Not Just Any Webcam
 
-Với mô hình kiosk, phải xét thiết bị thu nhận tích hợp, khả năng quan sát của agent, chống can thiệp và bảo vệ hệ thống. Ví dụ thiết kế cần kiểm tra: agent có nhìn được thao tác quan trọng không, đầu đọc có gắn đúng phiên không và mẫu có đến từ người đang tham gia không?
+For the kiosk model, one must inspect integrated capture hardware, agent visibility, tamper resistance, and system protection. Design questions to verify: can the agent observe critical actions, is the reader bound to the right session, and does the sample come from the active participant?
 
-Việc đặt một laptop ở văn phòng chưa tự chứng minh môi trường đã được kiểm soát đầy đủ. Một nhãn “kiosk” không giải thích cấu hình thiết bị, quyền quản trị, lịch kiểm tra và khả năng phát hiện bị thay đổi.
+Placing a laptop in an office does not by itself prove the environment is adequately controlled. A "kiosk" label does not explain device configuration, administrative privileges, inspection schedules, and tamper detection capabilities.
 
-### 7.3. Quy trình và hồ sơ dịch vụ
+### 7.3. Process and Service Documentation
 
-CSP cần có tài liệu về quy trình, bằng chứng được chấp nhận, nguồn xác nhận, công nghệ sử dụng, xử lý ngoại lệ và điều kiện kiểm tra lại. Các thay đổi như thay nhà cung cấp cảm biến hoặc nguồn dữ liệu có thể làm thay đổi cơ sở đánh giá của quy trình. [NIST: Identity Service Documentation and Records](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#identity-service-documentation-and-records)
+The CSP must maintain documentation on processes, accepted evidence, validation sources, technologies used, exception handling, and re-verification conditions. Changes such as swapping sensor vendors or data sources can alter the evaluation basis of the process. [NIST: Identity Service Documentation and Records](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#identity-service-documentation-and-records)
 
-Vì vậy, hồ sơ đáp ứng cần gắn với phiên bản quy trình thực tế. Không nên dựa vào một kết quả đánh giá cũ nếu những thành phần quan trọng đã thay đổi mà chưa được xem xét.
+Therefore, compliance records must tie to the actual process version. One should not rely on an old evaluation result if key components changed without review.
 
-## 8. Ghi danh và gắn authenticator đúng người
+## 8. Enrollment and Binding the Authenticator to the Right Person
 
-### 8.1. Không để mất liên kết ở bước cuối
+### 8.1. Do Not Lose the Binding at the Final Step
 
-Một hồ sơ có thể được kiểm tra chặt chẽ nhưng vẫn thất bại về mục tiêu nếu authenticator cuối cùng được giao cho người khác hoặc gắn vào tài khoản khác.
+A record can be rigorously checked yet still fail its goal if the final authenticator is handed to someone else or bound to another account.
 
-Ví dụ, agent chứng minh danh tính của người A, nhưng ứng dụng lấy tài khoản đích từ một tham số do trình duyệt tự gửi. Nếu tham số bị thay thành tài khoản B, quy trình có thể gắn kết quả hoặc authenticator sai chủ thể.
+For example, an agent proofs person A's identity, yet the application takes the target account from a parameter self-submitted by the browser. If the parameter is altered to account B, the process may bind the result or authenticator to the wrong subject.
 
-Cần bảo toàn quan hệ giữa mã hồ sơ, người tham gia, tài khoản được tạo và authenticator được đăng ký. Nếu liên kết với tài khoản đã tồn tại, phải xác minh đúng quan hệ sở hữu, không tự động hợp nhất theo tên hoặc email giống nhau.
+The relationship between record ID, participant, created account, and enrolled authenticator must be preserved. When linking to an existing account, ownership must be properly verified—do not auto-merge based on identical names or emails.
 
-### 8.2. Yêu cầu riêng cho authenticator ban đầu
+### 8.2. Specific Requirements for Initial Authenticators
 
-Theo mục 4.3.10 của SP 800-63A-4, CSP phát hoặc đăng ký authenticator ban đầu trong tương tác on-site attended với proofing agent. Nếu việc này diễn ra ngoài một phiên được bảo vệ liên tục với subscriber, phải so sánh mẫu sinh trắc mới với mẫu lúc proofing trước khi đăng ký authenticator. [NIST: Initial Authenticator Binding tại IAL3](https://pages.nist.gov/800-63-4/sp800-63a/ial/#initial-authenticator-binding-2)
+Under Section 4.3.10 of SP 800-63A-4, the CSP issues or registers the initial authenticator during an on-site attended interaction with the proofing agent. If this occurs outside a continuously protected session with the subscriber, a new biometric sample must be compared against the sample captured during proofing prior to authenticator registration. [NIST: Initial Authenticator Binding at IAL3](https://pages.nist.gov/800-63-4/sp800-63a/ial/#initial-authenticator-binding-2)
 
-Do đó, một mã lịch hẹn hoặc một email xác nhận không tự thay thế phần liên kết người nhận authenticator với người đã được chứng minh. Quy trình phải chỉ rõ trường hợp hoàn tất trong cùng phiên và trường hợp cần quay lại hoàn tất.
+Thus, an appointment code or confirmation email does not replace binding the authenticator recipient to the proofed person. The process must specify cases completed in the same session and cases requiring return to complete.
 
-IAL3 cũng không tự quyết định rằng authenticator được gắn sẽ đạt AAL3. Loại authenticator, cơ chế bảo vệ khóa và giao thức đăng nhập phải được đánh giá theo yêu cầu xác thực tương ứng.
+IAL3 also does not automatically dictate that the bound authenticator achieves AAL3. Authenticator type, key protection, and login protocol must be evaluated against corresponding authentication requirements.
 
-### 8.3. Luồng minh họa
+### 8.3. Illustrative Flow
 
 ```mermaid
 sequenceDiagram
-    actor Applicant as Người đăng ký
+    actor Applicant as Applicant
     participant Agent as Proofing agent
-    participant CSP as Dịch vụ proofing của CSP
-    participant Source as Nguồn kiểm tra tin cậy
-    participant Bind as Quản lý tài khoản và authenticator
-    Applicant->>Agent: Tham gia tại môi trường on-site được kiểm soát
-    Agent->>CSP: Tiếp nhận bằng chứng và thuộc tính theo hồ sơ
-    CSP->>Source: Kiểm tra bằng chứng và thuộc tính cần thiết
-    Source-->>CSP: Kết quả và dữ liệu tham chiếu
-    Agent->>CSP: Xác minh người tham gia và thu mẫu theo quy trình
-    CSP->>CSP: Kiểm tra các điều kiện và ngoại lệ
-    alt Đủ điều kiện ghi danh
-        CSP->>Bind: Xác lập đúng tài khoản cho hồ sơ
-        Applicant->>Agent: Tham gia bước nhận hoặc đăng ký authenticator
-        Agent->>Bind: Hoàn tất binding theo điều kiện IAL3
-        Bind-->>CSP: Kết quả gắn authenticator
-        CSP-->>Applicant: Thông báo proofing theo kênh đã xác nhận
-    else Thiếu điều kiện hoặc có nghi vấn
-        CSP-->>Agent: Giữ hồ sơ chờ xử lý hoặc kết thúc theo quy trình
-        Agent-->>Applicant: Hướng dẫn bước tiếp theo được phép
+    participant CSP as CSP proofing service
+    participant Source as Trusted verification source
+    participant Bind as Account & authenticator management
+    Applicant->>Agent: Participate in controlled on-site environment
+    Agent->>CSP: Intake evidence and attributes per record
+    CSP->>Source: Validate required evidence and attributes
+    Source-->>CSP: Results and reference data
+    Agent->>CSP: Verify participant and capture sample per process
+    CSP->>CSP: Check conditions and exceptions
+    alt Eligible for enrollment
+        CSP->>Bind: Establish exact account for record
+        Applicant->>Agent: Participate in authenticator issuance or registration
+        Agent->>Bind: Complete binding per IAL3 conditions
+        Bind-->>CSP: Authenticator binding result
+        CSP-->>Applicant: Proofing notification via confirmed channel
+    else Missing conditions or suspect
+        CSP-->>Agent: Hold record pending or terminate per process
+        Agent-->>Applicant: Guide permitted next steps
     end
 ```
 
-Sơ đồ thể hiện trách nhiệm ở mức khái niệm. Nó không thay thế các điều khoản về loại bằng chứng, phương pháp kiểm tra và thu nhận sinh trắc. Trong mô hình kiosk, tương tác của agent phải được thực hiện qua cơ chế được kiểm soát tương ứng.
+The diagram shows responsibilities at a conceptual level. It does not replace clauses on evidence types, validation methods, and biometric capture. In a kiosk model, agent interaction must occur through correspondingly controlled mechanisms.
 
-## 9. Thông báo proofing và khả năng phản đối ghi danh
+## 9. Proofing Notification and Ability to Contest Enrollment
 
-Thông báo proofing giúp người nhận biết có một sự kiện chứng minh và ghi danh diễn ra dưới danh tính của họ. Nó cũng cần chỉ dẫn cách báo nếu họ không tham gia sự kiện đó.
+Proofing notifications inform the recipient that a proofing and enrollment event occurred under their identity. It must also instruct how to report if they did not participate in that event.
 
-Ở IAL3, quy định chung yêu cầu thông báo đến địa chỉ bưu chính hoặc số điện thoại đã được xác nhận; email đơn lẻ không phải kênh thay thế tương đương cho yêu cầu này. Phần IAL3 khuyến nghị dùng địa chỉ bưu chính. Cần phân biệt điều bắt buộc với khuyến nghị khi lập quy trình. [NIST: Notifications of Identity Proofing](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#requirements-for-notifications-of-identity-proofing)
+At IAL3, general rules require notification to a confirmed postal address or phone number; email alone is not an equivalent substitute for this requirement. The IAL3 section recommends using a postal address. Mandatory vs. recommended rules must be distinguished when drafting procedures. [NIST: Notifications of Identity Proofing](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#requirements-for-notifications-of-identity-proofing)
 
-Một thông báo không nên chứa toàn bộ dữ liệu bằng chứng hoặc mẫu sinh trắc. Mục tiêu là cho người nhận hiểu sự kiện, biết đơn vị thực hiện và có đường phản hồi rõ ràng.
+A notification should not contain full evidence data or biometric templates. The goal is for the recipient to understand the event, know which entity performed it, and have a clear response channel.
 
-Ví dụ, nếu người nhận báo không tham gia, hệ thống cần đưa hồ sơ vào quy trình điều tra và xử lý tài khoản liên quan. Không nên chỉ đóng ticket hỗ trợ vì bản ghi trước đó đã có trạng thái thành công.
+For example, if the recipient reports non-participation, the system must route the record into investigation and handle the related account. Support tickets should not simply be closed just because the earlier record had a successful status.
 
-## 10. Ví dụ: ghi danh kỹ sư vận hành hạ tầng quan trọng
+## 10. Example: Enrolling Critical Infrastructure Operations Engineers
 
-Giả sử một tổ chức lựa chọn IAL3 cho nhóm kỹ sư có trách nhiệm vận hành một hạ tầng nhạy cảm. Đây là ví dụ về quyết định thiết kế sau đánh giá rủi ro, không phải quy định rằng mọi người có chức danh kỹ sư đều cần cùng mức.
+Suppose an organization selects IAL3 for a group of engineers responsible for operating sensitive infrastructure. This is an example of a design decision after risk assessment, not a rule that everyone with an engineer title needs the same level.
 
-### 10.1. Chuẩn bị trước buổi làm việc
+### 10.1. Preparing Before the Session
 
-Tổ chức thông báo địa điểm, cách đặt lịch, loại bằng chứng được chấp nhận và thông tin cần chuẩn bị. Người đăng ký được biết mẫu sinh trắc nào sẽ thu, mục đích sử dụng và cách nhận hỗ trợ.
+The organization communicates the location, scheduling process, accepted evidence types, and required preparations. The applicant is informed which biometric samples will be collected, their usage purpose, and how to receive support.
 
-Hướng dẫn cho người dùng nên nói bằng ngôn ngữ cụ thể như “mang bằng chứng thuộc danh sách được chấp nhận”, thay vì buộc họ tự hiểu FAIR hoặc SUPERIOR. Việc giúp người dùng chuẩn bị đầy đủ làm giảm trường hợp phải quay lại mà không hạ tiêu chí kiểm tra. [NIST: Customer Experience Considerations](https://pages.nist.gov/800-63-4/sp800-63a/customer/)
+User instructions should use concrete language like "bring evidence from the accepted list", rather than forcing them to understand FAIR or SUPERIOR. Helping users prepare thoroughly reduces repeat visits without lowering verification criteria. [NIST: Customer Experience Considerations](https://pages.nist.gov/800-63-4/sp800-63a/customer/)
 
-### 10.2. Thực hiện kiểm tra
+### 10.2. Performing Checks
 
-Tại điểm tiếp nhận, agent xác nhận đúng hồ sơ, kiểm tra bằng chứng, đối chiếu thuộc tính và xác minh quan hệ với người tham gia. Mẫu sinh trắc được thu bằng phương tiện nằm trong quy trình đã xác định.
+At the intake point, the agent confirms the right record, checks evidence, cross-checks attributes, and verifies binding to the participant. Biometric samples are captured using equipment specified in the defined process.
 
-Giả sử người đăng ký mang một bằng chứng mà CSP đã xác định có thể được xử lý ở mức SUPERIOR. Nếu bộ kiểm tra mật mã không xác nhận được dữ liệu và nguồn, hồ sơ chưa thể đi tiếp chỉ nhờ đọc được nội dung.
+Suppose the applicant brings a piece of evidence the CSP designated as potentially eligible for SUPERIOR processing. If the cryptographic checker cannot validate the data and source, the record cannot proceed merely because content is readable.
 
-Agent ghi rõ bước chưa hoàn tất và sử dụng quy trình xử lý phù hợp. Nếu xem xét tổ hợp bằng chứng khác, phải thực hiện đầy đủ các kiểm tra của phương án đó. Không sửa thủ công kết quả bộ kiểm tra thành “passed” để hoàn thành lịch hẹn.
+The agent records the incomplete step clearly and follows the appropriate handling procedure. If considering an alternative evidence combination, all checks for that option must be executed in full. Do not manually flip the checker result to "passed" to finish the appointment.
 
-### 10.3. Gắn tài khoản và authenticator
+### 10.3. Binding the Account and Authenticator
 
-Sau khi đáp ứng các điều kiện, hệ thống xác lập tài khoản nội bộ ổn định cho đúng người. Authenticator được đăng ký trong tương tác được yêu cầu; kết quả được liên kết với cùng hồ sơ proofing.
+Once conditions are met, the system establishes a stable internal account for the right person. The authenticator is enrolled in the required interaction; the result is linked to the same proofing record.
 
-Nếu việc nhận authenticator phải diễn ra trong một buổi khác, quy trình áp dụng bước liên hệ lại bằng sinh trắc trước khi đăng ký theo yêu cầu IAL3. Không chỉ tìm một tên giống nhau trong danh sách rồi giao thiết bị.
+If receiving the authenticator must occur in a separate session, the process applies biometric re-verification prior to registration per IAL3 requirements. Do not simply find a matching name on a list and hand over the device.
 
-### 10.4. Cấp quyền vận hành bằng quy trình riêng
+### 10.4. Granting Operational Permissions via a Separate Process
 
-Sau ghi danh, kỹ sư vẫn cần được phê duyệt vai trò, phạm vi môi trường và thời hạn truy cập. Tài khoản có thể được ghi danh thành công mà chưa có quyền production.
+After enrollment, the engineer still needs approval for roles, environment scopes, and access durations. An account can be successfully enrolled without yet having production permissions.
 
-Các điều kiện MFA, xác thực lại, truy cập đặc quyền tạm thời và phân tách nhiệm vụ được quản lý riêng. Việc gắn hồ sơ IAL3 vào tài khoản không tự biến mọi phiên của tài khoản đó thành phiên đặc quyền.
+Conditions for MFA, reauthentication, temporary privileged access, and separation of duties are managed separately. Attaching an IAL3 record to an account does not automatically turn every session of that account into a privileged session.
 
-Nếu kỹ sư quản lý một workload, workload sử dụng danh tính riêng. Quyền quản lý workload của kỹ sư được cấp và thu hồi theo nhiệm vụ, không được suy ra trực tiếp từ mức IAL.
+If an engineer manages a workload, the workload uses its own identity. The engineer's permission to manage the workload is granted and revoked per duty, not inferred directly from the IAL level.
 
-## 11. Lưu kết quả và chia sẻ với ứng dụng
+## 11. Storing Results and Sharing with Applications
 
-### 11.1. Kết quả phải có nguồn và ngữ cảnh
+### 11.1. Results Must Have Provenance and Context
 
-Một cờ `identity_verified=true` không đủ giải thích quy trình đã thực hiện. Hệ thống cần biết bên chịu trách nhiệm, phiên bản khuôn khổ, lần proofing và trạng thái kết quả.
+An `identity_verified=true` flag is insufficient to explain the process performed. The system needs to know the responsible party, framework version, proofing instance, and outcome status.
 
-Ví dụ bản ghi nội bộ sau khi các điều kiện của quy trình đã được hoàn tất:
+Example internal record after process conditions have been completed:
 
 ```json
 {
@@ -256,104 +256,104 @@ Ví dụ bản ghi nội bộ sau khi các điều kiện của quy trình đã 
 }
 ```
 
-Đây là ví dụ về dữ liệu quản trị, không phải tập claim chuẩn bắt buộc của OIDC hay SAML. Nó cũng không thay thế hồ sơ bằng chứng được bảo vệ ở phía CSP.
+This is an example of administrative data, not a mandatory standard OIDC or SAML claim set. It also does not replace the protected evidence record on the CSP side.
 
-Ứng dụng nhận thông tin bảo đảm phải xác định nguồn được phép đưa ra kết luận và ý nghĩa của thông tin. Người dùng không được tự sửa trường mức bảo đảm trong hồ sơ hoặc gửi một giá trị IAL3 để hệ thống tin theo.
+Applications receiving assurance information must identify which sources are authorized to make conclusions and what the information means. Users must not self-edit assurance level fields in profiles or send an IAL3 value for the system to trust.
 
-### 11.2. Chỉ chia sẻ phần cần thiết
+### 11.2. Share Only What Is Needed
 
-Một ứng dụng có thể chỉ cần biết danh tính đã đạt mức yêu cầu từ nguồn được chấp nhận. Nó không mặc nhiên cần bản chụp giấy tờ hoặc mẫu sinh trắc của người dùng.
+An application might only need to know that the identity achieved the required level from an accepted source. It does not implicitly need copies of user documents or biometric templates.
 
-Cần phân biệt quyền đọc kết quả với quyền truy cập bằng chứng gốc. Mã hồ sơ giúp tham chiếu khi kiểm toán, nhưng việc biết mã đó không được trở thành quyền tải toàn bộ hồ sơ.
+Permission to read outcomes must be separated from access to raw evidence. Record IDs aid audit referencing, yet knowing that ID must not become permission to download the entire dossier.
 
-Ví dụ, hệ thống cấp quyền nhận kết quả và định danh ổn định; bộ phận điều tra có thể truy cập bằng chứng qua quy trình riêng. Thiết kế như vậy giữ trách nhiệm ở đúng nơi và giảm việc nhân bản dữ liệu nhạy cảm không cần thiết.
+For example, the system grants permission to receive outcomes and a stable identifier; investigators can access evidence via a separate workflow. This design keeps responsibilities in the right place and reduces unnecessary replication of sensitive data.
 
-### 11.3. Giữ lịch sử và điều kiện kiểm tra lại
+### 11.3. Retaining History and Re-Verification Conditions
 
-Một sự kiện proofing là kết quả tại thời điểm thực hiện. Tổ chức vẫn cần xác định các tình huống phải kiểm tra lại, sửa sai hoặc thu hồi việc dựa vào kết quả đó.
+A proofing event is a point-in-time result. The organization still needs to define situations requiring re-verification, error correction, or revoking reliance on that result.
 
-Thay đổi tên không tự đồng nghĩa đổi người; phát hiện bằng chứng bị cấp sai hoặc tài khoản bị gắn nhầm có thể đòi hỏi điều tra sâu hơn. Cần giữ lịch sử để biết thuộc tính, liên kết hoặc trạng thái nào đã thay đổi, thay vì ghi đè âm thầm.
+A name change does not automatically mean a different person; discovering mis-issued evidence or mis-bound accounts may require deeper investigation. History must be kept to know which attributes, links, or statuses changed, rather than overwriting silently.
 
-Khi người dùng mất authenticator, khôi phục phải tuân theo cơ chế áp dụng cho tài khoản và phương thức xác thực. Không nên coi việc từng đạt IAL3 là lý do cho phép hỗ trợ bỏ qua mọi kiểm tra sau này.
+When a user loses an authenticator, recovery must follow mechanisms applicable to the account and authentication method. Prior IAL3 attainment should not be treated as grounds allowing support to bypass all future checks.
 
-## 12. Ngoại lệ, khả năng tiếp cận và chất lượng dịch vụ
+## 12. Exceptions, Accessibility, and Service Quality
 
-### 12.1. Hỗ trợ người đúng hoàn tất quy trình
+### 12.1. Helping Legitimate Users Complete the Process
 
-Người đăng ký có thể thiếu một loại bằng chứng, thay đổi thông tin gần đây, gặp khó khăn khi thu mẫu hoặc cần hỗ trợ ngôn ngữ và khả năng tiếp cận. Những tình huống đó cần đường xử lý rõ ràng.
+Applicants may lack a certain evidence type, have recent information changes, encounter capture difficulties, or need language and accessibility support. Such situations require clear handling paths.
 
-Đường hỗ trợ phải nêu ai được quyết định, phương án nào được phép và điều kiện nào vẫn cần đáp ứng. Không tự gắn nhãn IAL3 nếu một yêu cầu bắt buộc chưa được hoàn tất; cũng không mặc định người gặp khó khăn là người gian lận.
+Support paths must state who decides, which options are allowed, and which conditions still must be met. Do not assign an IAL3 label if a mandatory requirement remains incomplete; also do not assume users facing difficulties are fraudsters.
 
-Ví dụ, nếu thiết bị thu mẫu không sử dụng được với một người, agent cần có hướng dẫn chuyển xử lý. Tự bỏ bước thu mẫu để tránh làm phiền người dùng sẽ tạo kết luận khác với quy trình đã công bố.
+For example, if capture equipment does not work for a person, the agent needs escalation instructions. Skipping sample capture just to avoid inconveniencing the user produces a conclusion differing from the published process.
 
-### 12.2. Không đánh giá bằng mỗi tỷ lệ hoàn tất
+### 12.2. Do Not Evaluate Solely by Completion Rate
 
-Tăng số hồ sơ thành công bằng cách nới lỏng tùy tiện sẽ làm giảm chất lượng. Ngược lại, một quy trình từ chối quá nhiều người đúng cũng có vấn đề cần điều tra.
+Increasing completed cases by arbitrarily relaxing rules degrades quality. Conversely, a process rejecting too many legitimate people also indicates issues needing investigation.
 
-Các dữ liệu hữu ích gồm:
+Useful operational metrics include:
 
-| Dữ liệu | Câu hỏi vận hành |
+| Data | Operational Question |
 |---|---|
-| Hồ sơ chờ theo từng bước | Điểm nghẽn nằm ở nguồn dữ liệu, thiết bị hay thao tác nào? |
-| Lỗi kiểm tra bằng chứng | Công cụ có hỗ trợ đúng loại bằng chứng đã công bố không? |
-| Lỗi thu mẫu và sai khớp | Điều kiện thu, cảm biến hoặc quy trình có làm người đúng thất bại không? |
-| Ngoại lệ và thay đổi quyết định | Ai quyết định và dựa trên căn cứ nào? |
-| Binding chưa hoàn tất | Có trường hợp proofing xong nhưng chưa gắn authenticator đúng quy trình không? |
-| Khiếu nại và sự kiện nghi mạo danh | Người nhận có đường báo và việc xử lý có đến nơi không? |
+| Pending records by step | Is the bottleneck at a data source, device, or specific operation? |
+| Evidence validation errors | Do tools support the exact published evidence types? |
+| Capture errors and false mismatches | Are capture conditions, sensors, or processes failing legitimate users? |
+| Exceptions and overridden decisions | Who decided and on what basis? |
+| Incomplete bindings | Are cases finishing proofing without binding authenticators per process? |
+| Disputes and suspected impersonation events | Do recipients have a reporting path and is handling followed through? |
 
-Không diễn giải một chỉ số thuật toán thành xác suất toàn bộ danh tính chắc chắn đúng. Quy trình còn phụ thuộc bằng chứng đầu vào, môi trường thu nhận, người vận hành và bước gắn tài khoản.
+Do not interpret an algorithm metric as the probability that the entire identity is guaranteed right. The process also depends on input evidence, capture environment, operators, and the account binding step.
 
-### 12.3. Điều kiện lựa chọn IAL3
+### 12.3. Conditions for Selecting IAL3
 
-Quyết định cần phản ánh hậu quả nếu đăng ký nhầm người, tác động tới các bên và chi phí vận hành đối với nhóm người dùng. Việc thu thập thêm dữ liệu cũng tạo rủi ro phải quản lý.
+The decision must reflect the consequences of enrolling the wrong person, impacts on parties, and operational costs for the user group. Collecting additional data also introduces risks that must be managed.
 
-Một chức năng ít rủi ro không mặc nhiên cần IAL3 chỉ vì nền tảng có khả năng cung cấp. Tổ chức cần xác định mức phù hợp với mục đích và ghi nhận cơ sở lựa chọn, cùng những điều kiện bổ sung liên quan. [NIST: Lựa chọn mức bảo đảm theo rủi ro](https://pages.nist.gov/800-63-4/sp800-63/dirm/)
+A low-risk feature does not implicitly need IAL3 merely because the platform has the capability to provide it. The organization must select a level fit for purpose and document the selection rationale, along with relevant additional conditions. [NIST: Selecting Assurance Levels Based on Risk](https://pages.nist.gov/800-63-4/sp800-63/dirm/)
 
-## 13. Những hiểu nhầm thường gặp
+## 13. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| “IAL3 nghĩa là có ba yếu tố đăng nhập.” | IAL đánh giá proofing; số mức không phải số yếu tố xác thực. |
-| “Bật MFA mạnh là đạt IAL3.” | Cần đánh giá riêng bằng chứng và quá trình liên hệ với người đăng ký. |
-| “IAL3 luôn cần nhiều giấy tờ hơn IAL2.” | Các tổ hợp đầu vào giống nhau trong Revision 4; còn có yêu cầu về quy trình và môi trường. |
-| “Agent phải ở cùng phòng trong mọi trường hợp.” | Có thể dùng mô hình kiosk do CSP kiểm soát với agent tham gia theo yêu cầu. |
-| “Cuộc gọi video từ nhà tự động là on-site attended.” | Phải xét địa điểm, thiết bị và quyền kiểm soát của CSP. |
-| “Có chip hoặc QR là bằng chứng SUPERIOR.” | Phải đánh giá đặc điểm và thực hiện cách kiểm tra được yêu cầu. |
-| “Giấy tờ thật chứng minh người mang là chủ.” | Cần xác minh quan hệ giữa người đăng ký với bằng chứng. |
-| “Thu sinh trắc đồng nghĩa phải lưu toàn bộ video mãi mãi.” | Mẫu, video và hồ sơ có mục đích và yêu cầu quản lý riêng. |
-| “Proofing xong có thể giao authenticator cho ai đọc đúng mã hẹn.” | Phải giữ liên kết với người đã được chứng minh theo quy trình binding. |
-| “IAL3 cho phép cấp quyền quản trị mặc định.” | Quyền phải được cấp theo nhiệm vụ và nguyên tắc ít quyền nhất. |
-| “Từng đạt IAL3 thì sau này khôi phục bằng cách nào cũng được.” | Khôi phục và thay phương thức xác thực vẫn là các đường nhạy cảm cần kiểm soát. |
+| "IAL3 means having three login factors." | IAL evaluates proofing; the level number is not the count of authentication factors. |
+| "Enabling strong MFA achieves IAL3." | Evidence and the process binding the applicant must be evaluated separately. |
+| "IAL3 always requires more documents than IAL2." | Input combinations are identical in Revision 4; process and environment requirements also apply. |
+| "The agent must be in the same room in every case." | A CSP-controlled kiosk model with agent participation per requirements can be used. |
+| "A video call from home is automatically on-site attended." | CSP control over location, device, and environment must be evaluated. |
+| "Having a chip or QR code makes evidence SUPERIOR." | Characteristics must be evaluated and required verification checks executed. |
+| "Genuine documents prove the bearer is the owner." | The relationship between the applicant and the evidence must be verified. |
+| "Capturing biometrics means storing full video forever." | Templates, videos, and records have separate purposes and management rules. |
+| "After proofing, an authenticator can be handed to anyone reciting the appointment code." | Binding to the proofed person must be preserved per the binding process. |
+| "IAL3 permits default administrative privileges." | Permissions must be granted by duty and least privilege. |
+| "Having achieved IAL3 once means later recovery can use any method." | Recovery and changing authentication methods remain sensitive paths requiring control. |
 
-## 14. Tự kiểm tra qua tình huống
+## 14. Self-Check Scenarios
 
-**Tình huống 1:** Người dùng gửi ảnh giấy tờ và selfie từ điện thoại tại nhà. Một nhân viên xem qua video rồi đặt trạng thái IAL3. Có đủ căn cứ không?
+**Scenario 1:** A user submits document photos and a selfie from a phone at home. A staff member watches via video and sets status to IAL3. Is there sufficient basis?
 
-Chưa đủ. Cần đánh giá hình thức proofing, môi trường, bằng chứng, các bước kiểm tra và yêu cầu ghi danh. Việc có agent qua video không tự biến thiết bị và địa điểm cá nhân thành môi trường on-site được CSP kiểm soát.
+Not sufficient. Proofing mode, environment, evidence, verification steps, and enrollment requirements must be evaluated. Having an agent over video does not automatically turn personal devices and locations into a CSP-controlled on-site environment.
 
-**Tình huống 2:** CSP dùng một bằng chứng dự kiến thuộc SUPERIOR, nhưng không kiểm tra được chữ ký. Có thể bỏ qua vì ảnh và tên vẫn khớp không?
+**Scenario 2:** A CSP uses an evidence item intended as SUPERIOR, yet fails to verify the signature. Can it be skipped because the photo and name still match?
 
-Không được coi phần kiểm tra đó đã đạt. Cần xử lý lỗi hoặc dùng phương án bằng chứng khác đáp ứng đầy đủ yêu cầu được phép. Nội dung đọc được không tự chứng minh nguồn phát hành.
+That check cannot be considered passed. The error must be handled or another evidence option meeting all permitted requirements must be used. Readable content does not by itself prove the issuer.
 
-**Tình huống 3:** Người đã hoàn tất proofing quay lại nhận authenticator ở phiên khác. Họ đọc đúng mã hồ sơ. Bước đó có tự thay thế việc liên hệ lại với người đã proofing không?
+**Scenario 3:** Someone who completed proofing returns to receive an authenticator in another session. They recite the exact record ID. Does that step replace re-linking to the proofed person?
 
-Không. Quy trình IAL3 có yêu cầu cụ thể khi phát hoặc đăng ký authenticator ngoài phiên được bảo vệ liên tục, gồm so sánh mẫu sinh trắc trước khi đăng ký. Mã hồ sơ chủ yếu giúp tìm đúng hồ sơ, không tự chứng minh đúng người nhận.
+No. The IAL3 process has specific requirements when issuing or registering an authenticator outside a continuously protected session, including biometric comparison prior to registration. The record ID mainly helps locate the right record, not prove the right recipient.
 
-**Tình huống 4:** Một tài khoản đạt IAL3 nhưng chưa được chủ sở hữu tài nguyên phê duyệt quyền production. Hệ thống có nên cho truy cập ngay không?
+**Scenario 4:** An account achieves IAL3 but has not been approved for production permissions by the resource owner. Should the system grant immediate access?
 
-Không. Mức bảo đảm danh tính và quyền truy cập là hai phần khác nhau. Cần hoàn tất quy trình cấp quyền và kiểm tra phạm vi tài nguyên.
+No. Identity assurance level and access permissions are two different things. The authorization workflow and resource scope checks must still be completed.
 
-**Tình huống 5:** Một ứng dụng chỉ cần biết người dùng đã đáp ứng mức proofing yêu cầu. Có cần nhận toàn bộ mẫu sinh trắc để lưu cùng hồ sơ ứng dụng không?
+**Scenario 5:** An application only needs to know the user met the required proofing level. Must it receive all biometric templates to store alongside the application profile?
 
-Không mặc định. Cần xác định mục đích và dữ liệu tối thiểu. Kết quả đáng tin cậy cùng tham chiếu phù hợp có thể đáp ứng nhu cầu mà không sao chép bằng chứng nhạy cảm sang mọi hệ thống.
+Not by default. Purpose and minimum necessary data must be determined. A trusted outcome plus an appropriate reference can meet the need without copying sensitive evidence across every system.
 
-## 15. Những điểm cần ghi nhớ
+## 15. Key Takeaways
 
-- IAL3 tập trung vào độ bảo đảm liên hệ người đăng ký với danh tính thực; không đồng nhất với AAL3, FAL3 hoặc quyền quản trị.
-- Phải ghi rõ phiên bản tiêu chuẩn và quy trình khi mô tả kết quả.
-- Trong Revision 4, IAL3 dùng on-site attended; mô hình kiosk có agent tham gia phải nằm trong điều kiện kiểm soát tương ứng.
-- Chất lượng bằng chứng, kiểm tra thuộc tính và xác minh đúng chủ thể là các trách nhiệm cần phân biệt.
-- Sinh trắc học là phần của quy trình, cần quản lý nguồn thu, chất lượng, quyền truy cập và vòng đời dữ liệu.
-- Phải giữ liên kết đến đúng tài khoản và authenticator, kể cả khi proofing và phát authenticator diễn ra ở các phiên khác nhau.
-- Kết quả cần có nguồn, dấu vết và khả năng xử lý sai sót; không được dựa vào một cờ tự khai.
-- Cấp quyền, quản lý phiên, khôi phục và thu hồi truy cập tiếp tục được thực hiện theo thiết kế IAM riêng.
+- IAL3 focuses on assurance binding the applicant to a real-world identity; it is not synonymous with AAL3, FAL3, or administrative permissions.
+- Standard version and process must always be stated when describing outcomes.
+- In Revision 4, IAL3 uses on-site attended proofing; kiosk models with agent participation must operate under corresponding control conditions.
+- Evidence quality, attribute validation, and verifying the right subject are responsibilities that must be kept distinct.
+- Biometrics are part of the process, requiring management of capture source, quality, access rights, and data lifecycle.
+- Binding to the exact account and authenticator must be preserved, even when proofing and authenticator issuance occur in different sessions.
+- Results require provenance, audit trails, and error-handling capability; they must not rely on a self-asserted flag.
+- Authorization, session management, recovery, and access revocation continue to follow separate IAM designs.

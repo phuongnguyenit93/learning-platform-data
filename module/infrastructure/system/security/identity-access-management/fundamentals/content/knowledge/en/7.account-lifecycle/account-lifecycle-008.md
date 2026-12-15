@@ -1,296 +1,296 @@
-# Dormant account: quản lý tài khoản không hoạt động
+# Dormant account: managing inactive accounts
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tài khoản không hoạt động với tài khoản bị khóa, tài khoản mồ côi và tài khoản đã hết nhu cầu sử dụng.
-- Chọn tín hiệu hoạt động và điều kiện phát hiện phù hợp cho tài khoản người dùng, tài khoản đặc quyền và danh tính workload.
-- Thiết kế quy trình phát hiện, xác minh, cảnh báo, vô hiệu hóa, thu hồi quyền truy cập và khôi phục tài khoản.
-- Giải thích vì sao vô hiệu hóa ở hệ thống danh tính chưa đủ để chấm dứt phiên, token và quyền truy cập tại mọi ứng dụng.
+- Distinguish inactive accounts from locked accounts, orphaned accounts, and accounts no longer needed.
+- Select appropriate activity signals and detection conditions for user accounts, privileged accounts, and workload identities.
+- Design workflows for detection, verification, alerting, disabling, access revocation, and account recovery.
+- Explain why disabling in the identity system is insufficient to terminate sessions, tokens, and access across every application.
 
-Bài học thuộc chương **Account lifecycle** của nền tảng IAM. Dormancy là một phần của quản lý vòng đời tài khoản và quyền: danh tính vẫn tồn tại trong hệ thống, nhưng tổ chức cần xác định liệu quyền truy cập của danh tính đó còn cần thiết hay không.
+This lesson belongs to the **Account lifecycle** chapter of the IAM platform. Dormancy is part of account and permission lifecycle management: the identity still exists in the system, yet the organization must determine whether that identity's access permissions remain necessary.
 
-## 1. Dormant account là gì?
+## 1. What is a dormant account?
 
-**Dormant account** là tài khoản không có hoạt động được chính sách công nhận trong một khoảng thời gian xác định. Khi phát hiện một tài khoản dormant, tổ chức cần xem xét nhu cầu giữ tài khoản, quyền hiện có và biện pháp xử lý phù hợp.
+A **dormant account** is an account with no policy-recognized activity within a defined timeframe. Upon detecting a dormant account, the organization must review the need to retain the account, existing permissions, and appropriate handling measures.
 
-Ví dụ, một doanh nghiệp quy định tài khoản nhân viên không có hoạt động hợp lệ trong 60 ngày sẽ được đưa vào danh sách rà soát. Một nhân viên có tài khoản vẫn được bật, còn thuộc nhóm truy cập kho mã nguồn, nhưng không có hoạt động hợp lệ trong 75 ngày. Tài khoản này là ứng viên dormant theo chính sách đó.
+For example, an enterprise specifies that employee accounts without valid activity for 60 days enter a review list. An employee's account remains enabled and still belongs to a source-repository access group, yet has no valid activity for 75 days. That account is a dormancy candidate under that policy.
 
-Con số 60 ngày ở đây chỉ là giả định minh họa. Thời hạn thực tế phụ thuộc loại tài khoản, chu kỳ công việc, mức rủi ro, chất lượng dữ liệu và chính sách của tổ chức.
+The 60-day figure here is an illustrative assumption. Actual thresholds depend on account type, work cycles, risk level, data quality, and organizational policy.
 
-Dormancy không tự trả lời được các câu hỏi sau:
+Dormancy alone does not answer the following questions:
 
-- Chủ tài khoản còn làm việc hoặc còn hợp đồng không?
-- Họ đang nghỉ dài hạn hay chỉ sử dụng hệ thống theo mùa?
-- Tài khoản có đang được một chương trình sử dụng bằng API key không?
-- Có phiên ứng dụng còn sống mà hệ thống đăng nhập trung tâm không quan sát được không?
-- Quyền quản trị của tài khoản có còn cần thiết, dù tài khoản vẫn có hoạt động?
+- Is the account owner still employed or under contract?
+- Are they on extended leave or only using the system seasonally?
+- Is the account being used by a program via an API key?
+- Are there live application sessions unseen by the central sign-in system?
+- Are the account's admin privileges still needed, even if the account has activity?
 
-Vì vậy, cần phân biệt **tín hiệu không hoạt động**, **kết luận về nhu cầu nghiệp vụ** và **quyết định xử lý quyền truy cập**.
+Therefore, distinguish **inactivity signals**, **conclusions about business need**, and **access-handling decisions**.
 
-### Những khái niệm dễ nhầm
+### Easily confused concepts
 
-| Khái niệm | Ý nghĩa | Quan hệ với dormant account |
+| Concept | Meaning | Relationship to dormant accounts |
 |---|---|---|
-| Dormant account | Không có hoạt động hợp lệ trong thời gian theo chính sách | Là kết quả đánh giá hoạt động, chưa phải kết luận phải xóa |
-| Disabled account | Tài khoản đã bị chặn theo cơ chế của một hệ thống | Là trạng thái thực thi; tài khoản bị vô hiệu hóa có thể vẫn còn bản ghi và quyền ở nơi khác |
-| Locked account | Tài khoản bị khóa, thường do một điều kiện bảo vệ như nhiều lần xác thực thất bại | Có thể chỉ là khóa tạm thời; không chứng minh tài khoản dormant |
-| Orphaned account | Không còn gắn được với chủ thể hoặc đơn vị chịu trách nhiệm hợp lệ | Có thể vẫn phát sinh hoạt động, ví dụ một job tiếp tục dùng credential của nhân viên đã nghỉ |
-| Never-used account | Đã được cấp nhưng chưa có bằng chứng sử dụng | Cần chính sách riêng cho thời gian chờ kích hoạt và chất lượng dữ liệu |
-| Expired account | Đã đến ngày hết hạn được ấn định | Cần xử lý theo hạn sử dụng, kể cả khi vẫn đang có hoạt động |
+| Dormant account | No valid activity within the policy window | An activity evaluation result, not yet a conclusion to delete |
+| Disabled account | Account blocked by a system's mechanism | An enforcement state; a disabled account may still have records and permissions elsewhere |
+| Locked account | Account locked, typically by a protective condition like repeated auth failures | May be only a temporary lock; does not prove dormancy |
+| Orphaned account | No longer tied to a valid principal or accountable unit | May still generate activity, e.g., a job reusing a departed employee's credentials |
+| Never-used account | Provisioned but with no evidence of use | Requires dedicated policy for activation wait time and data quality |
+| Expired account | Reached an assigned expiration date | Must be processed per expiration, even if activity is occurring |
 
-Một tài khoản có thể đồng thời thuộc nhiều nhóm. Tài khoản nhà thầu đã hết hợp đồng, không có người bảo trợ và không đăng nhập nhiều tháng vừa có thể expired, orphaned, vừa dormant.
+An account may belong to multiple categories simultaneously. A contractor account whose contract ended, lacking a sponsor, and with no logins for months can be expired, orphaned, and dormant at once.
 
-**Sự kiện nghỉ việc hoặc kết thúc hợp đồng đã được xác nhận phải đi theo quy trình thu hồi tương ứng, không chờ đủ ngưỡng dormant.** Dormancy bổ sung một lớp kiểm soát cho những tài khoản bị bỏ sót hoặc không còn nhu cầu sử dụng rõ ràng.
+**Confirmed offboarding or contract-end events must follow corresponding revocation workflows, not wait for dormancy thresholds.** Dormancy adds a control layer for overlooked accounts or accounts lacking clear ongoing need.
 
-## 2. Vì sao tài khoản không hoạt động vẫn tạo rủi ro?
+## 2. Why do inactive accounts still pose risks?
 
-Một tài khoản không dùng tới vẫn có thể giữ mật khẩu, phương thức khôi phục, khóa API, nhóm truy cập, vai trò và phiên ứng dụng. Nếu tài khoản còn khả năng xác thực hoặc còn credential hiệu lực, nó vẫn là một đường truy cập.
+An unused account can still hold passwords, recovery methods, API keys, access groups, roles, and application sessions. If the account can still authenticate or holds valid credentials, it remains an access path.
 
-Ví dụ, tài khoản của một cộng tác viên đã lâu không sử dụng còn thuộc nhóm đọc dữ liệu khách hàng. Nếu credential bị lộ, kẻ tấn công có thể sử dụng quyền đó. Việc chủ tài khoản không đăng nhập trong nhiều tháng không làm quyền truy cập tự biến mất.
+For example, a long-unused collaborator account still belongs to a customer-data reader group. If credentials leak, attackers can use those permissions. The owner not signing in for months does not make access rights disappear.
 
-Các rủi ro thường gặp gồm:
+Common risks include:
 
-- **Quyền tồn dư:** quyền của dự án cũ hoặc vai trò cũ tiếp tục tồn tại dù nhu cầu đã kết thúc.
-- **Credential ít được giám sát:** chủ tài khoản không thường xuyên kiểm tra cảnh báo hoặc phát hiện hoạt động bất thường.
-- **Đường truy cập bị bỏ quên:** tài khoản SSO đã bị chặn nhưng tài khoản cục bộ, phiên SaaS hoặc personal access token vẫn dùng được.
-- **Khó xác định trách nhiệm:** tài khoản không có người sở hữu rõ ràng làm chậm xác minh và xử lý sự cố.
-- **Đặc quyền vượt nhu cầu:** tài khoản thỉnh thoảng dùng để đọc tài liệu vẫn giữ vai trò quản trị không còn cần thiết.
+- **Lingering permissions:** rights from old projects or roles persist after the need has ended.
+- **Lightly monitored credentials:** owners rarely check alerts or notice anomalous activity.
+- **Forgotten access paths:** SSO accounts were blocked, yet local accounts, SaaS sessions, or personal access tokens remain usable.
+- **Unclear accountability:** accounts lacking clear owners slow verification and incident response.
+- **Excess privileges:** accounts used occasionally to read documents still keep unnecessary admin roles.
 
-MFA làm giảm một số nguy cơ chiếm đoạt tài khoản, nhưng không trả lời câu hỏi tài khoản có nên tiếp tục được cấp quyền hay không. Một tài khoản dormant có MFA vẫn cần được rà soát.
+MFA reduces certain account-takeover risks, yet does not answer whether an account should keep its permissions. A dormant account with MFA still requires review.
 
-Nguyên tắc ít quyền nhất áp dụng cả về **phạm vi quyền** lẫn **thời gian giữ quyền**. Không nên giữ một quyền vô thời hạn chỉ vì nó từng được cấp hợp lệ.
+The principle of least privilege applies to both **permission scope** and **permission duration**. Never retain a permission indefinitely merely because it was once validly granted.
 
-## 3. Định nghĩa hoạt động trước khi đặt ngưỡng
+## 3. Define activity before setting thresholds
 
-Sai lầm phổ biến là lấy một cột mang tên `last_login` rồi coi đó là toàn bộ sự thật. Trước hết phải hiểu cột này ghi nhận điều gì, ở hệ thống nào và với độ trễ bao lâu.
+A common mistake is grabbing a column named `last_login` and treating it as the whole truth. First understand what that column records, in which system, and with what lag.
 
-### 3.1. Hoạt động nào có ý nghĩa?
+### 3.1. Which activity is meaningful?
 
-| Tín hiệu | Có thể cho biết | Điều chưa thể kết luận |
+| Signal | May indicate | What cannot be concluded yet |
 |---|---|---|
-| Đăng nhập tương tác thành công | Có một lần xác thực người dùng thành công | Người đó còn nhu cầu nghiệp vụ, hoặc mọi quyền hiện tại đều cần thiết |
-| Đăng nhập thất bại | Có ai đó hoặc một client đang thử xác thực | Chủ tài khoản đang sử dụng hợp lệ |
-| Yêu cầu nghiệp vụ thành công trong ứng dụng | Có việc sử dụng tài nguyên dưới danh tính đó | Hoạt động chắc chắn do chủ tài khoản thực hiện, thay vì tự động hóa hoặc kẻ tấn công |
-| Làm mới token tự động | Một client còn duy trì khả năng truy cập | Người dùng còn chủ động làm việc với ứng dụng |
-| Lần dùng API key hoặc credential workload | Credential đang được dùng cho một yêu cầu | Người sở hữu còn làm việc hoặc mọi credential khác của cùng danh tính đều cần giữ |
-| Quản trị viên sửa hồ sơ hoặc đặt lại mật khẩu | Có thao tác quản trị trên đối tượng tài khoản | Chủ tài khoản đã quay lại sử dụng |
-| Hồ sơ nhân sự hoặc hợp đồng | Tình trạng quan hệ với tổ chức và thời hạn liên quan | Hoạt động truy cập thực tế tại từng ứng dụng |
+| Successful interactive login | One successful user authentication occurred | That the person still has business need, or all current rights are required |
+| Failed login | Someone or a client tried authenticating | That the owner is legitimately using it |
+| Successful business request in app | Resource usage occurred under that identity | That activity was definitely by the owner rather than automation or an attacker |
+| Automated token refresh | A client maintains access capability | That the user is actively working with the app |
+| API key or workload credential use | Credential was used for a request | That the owner is still employed or all other credentials of that identity are needed |
+| Admin profile edit or password reset | Administrative operation occurred on the account object | That the owner resumed using it |
+| HR or contract record | Organizational relationship status and relevant dates | Actual access activity in individual apps |
 
-**Đăng nhập thất bại không được tự động đặt lại bộ đếm hoạt động hợp lệ.** Nếu làm như vậy, một luồng thử mật khẩu từ bên ngoài có thể giữ tài khoản dormant ở trạng thái “đang hoạt động”.
+**Failed logins must never auto-reset the valid-activity counter.** Doing so lets external password-guessing traffic keep a dormant account marked "active."
 
-Đăng nhập thành công cũng không đồng nghĩa hoạt động hợp pháp. Khi có tín hiệu chiếm đoạt, việc xử lý phải chuyển sang quy trình ứng phó sự cố; không tự động đưa tài khoản về trạng thái bình thường chỉ vì có sự kiện mới.
+Successful logins also do not mean legitimate activity. When compromise signals appear, shift to incident response; never auto-restore an account to normal simply because new events arrived.
 
-Một ví dụ về ý nghĩa trường dữ liệu: Microsoft Graph mô tả `lastSignInDateTime` là lần thử đăng nhập tương tác gần nhất, có thể thành công hoặc thất bại; `lastSuccessfulSignInDateTime` ghi nhận đăng nhập thành công, gồm tương tác và không tương tác. Không được suy luận loại hoạt động chỉ từ tên trường. Xem [tài liệu signInActivity của Microsoft Graph](https://learn.microsoft.com/en-us/graph/api/resources/signinactivity?view=graph-rest-1.0).
+An example of field semantics: Microsoft Graph documents `lastSignInDateTime` as the most recent interactive sign-in attempt, whether successful or failed; `lastSuccessfulSignInDateTime` records successful sign-ins, including interactive and non-interactive. Never infer activity types from field names alone. See [Microsoft Graph signInActivity documentation](https://learn.microsoft.com/en-us/graph/api/resources/signinactivity?view=graph-rest-1.0).
 
-### 3.2. Tách hoạt động của người dùng và hoạt động nền
+### 3.2. Separate user activity from background activity
 
-Giả sử ứng dụng thư điện tử tự làm mới token mỗi ngày, nhưng nhân viên không mở ứng dụng trong ba tháng. Nếu chính sách lấy mọi lần làm mới token làm bằng chứng người dùng còn hoạt động, tài khoản có thể không bao giờ vào diện rà soát.
+Suppose an email app auto-refreshes tokens daily, yet the employee has not opened the app in three months. If policy treats every token refresh as proof the user is active, the account may never enter review.
 
-Ở chiều ngược lại, người dùng có phiên SSO dài và vẫn thao tác hợp lệ trong ứng dụng. Nếu chỉ nhìn lần nhập mật khẩu gần nhất, hệ thống có thể nhận diện nhầm họ là dormant.
+Conversely, a user holds a long SSO session and still works legitimately inside the app. Looking only at the last password entry might misidentify them as dormant.
 
-Một mô hình dữ liệu tốt nên phân biệt:
+A good data model should distinguish:
 
-- `last_interactive_success_at`: lần xác thực tương tác thành công gần nhất.
-- `last_noninteractive_success_at`: hoạt động xác thực thành công không tương tác gần nhất.
-- `last_business_activity_at`: thao tác nghiệp vụ được chấp nhận theo chính sách.
-- `last_failed_auth_at`: lần xác thực thất bại, dùng cho điều tra và phát hiện tấn công.
-- `last_credential_use_at`: hoạt động của một credential cụ thể, nếu nguồn dữ liệu hỗ trợ.
+- `last_interactive_success_at`: most recent successful interactive authentication.
+- `last_noninteractive_success_at`: most recent successful non-interactive authentication activity.
+- `last_business_activity_at`: policy-accepted business actions.
+- `last_failed_auth_at`: failed authentication, for investigation and attack detection.
+- `last_credential_use_at`: activity of a specific credential, if data sources support it.
 
-Chính sách chọn các tín hiệu phù hợp cho từng nhóm tài khoản. Không nên gộp chúng vào một timestamp rồi làm mất nguồn gốc của sự kiện.
+Policy selects appropriate signals per account group. Never collapse them into one timestamp that erases event provenance.
 
-### 3.3. Thiếu dữ liệu khác với không có hoạt động
+### 3.3. Missing data differs from no activity
 
-Một giá trị `null` có thể có nhiều nghĩa: tài khoản chưa từng dùng, hệ thống chưa thu thập loại sự kiện đó, dữ liệu lịch sử không được nhập lại, hoặc kết nối thu thập đang lỗi.
+A `null` value can mean many things: the account was never used, the system did not collect that event type, historical data was not backfilled, or the collection connector is failing.
 
-Trước khi kết luận không hoạt động trong 60 ngày, cần biết dữ liệu có bao phủ đủ khoảng 60 ngày đó không. Nếu mới kết nối ứng dụng được 10 ngày và không có lịch sử đáng tin cậy, không thể suy ra người dùng đã vắng mặt trong 60 ngày.
+Before concluding 60 days of inactivity, verify whether data covers those full 60 days. If an app was connected 10 days ago without reliable history, you cannot deduce the user was absent for 60 days.
 
-Có thể phân loại chất lượng bằng chứng như sau:
+Evidence quality can be categorized as:
 
-| Chất lượng | Ví dụ | Hướng xử lý |
+| Quality | Example | Handling direction |
 |---|---|---|
-| Đủ để đánh giá | Có dữ liệu từ nguồn cần thiết, đủ cửa sổ quan sát, độ trễ trong giới hạn | Áp dụng quy tắc phát hiện |
-| Chưa đủ lịch sử | Tài khoản được nhập từ hệ thống cũ, timestamp không rõ nghĩa | Xác minh hoặc bổ sung lịch sử |
-| Nguồn đang gián đoạn | Connector ngừng nhận sự kiện | Hoãn kết luận tự động về dormancy và cảnh báo vận hành |
-| Không có chủ sở hữu | Không tìm được người chịu trách nhiệm | Đưa vào luồng xác minh tài khoản mồ côi, không miễn trừ mặc định |
+| Sufficient to evaluate | Data from required sources, full observation window, lag within limits | Apply detection rules |
+| Insufficient history | Account imported from legacy system, ambiguous timestamp | Verify or supplement history |
+| Source interrupted | Connector stopped receiving events | Pause automated dormancy conclusions and alert operations |
+| No owner | Unable to locate accountable person | Route into orphan-account verification, do not auto-exempt |
 
-Không nên dùng `created_at` thay cho lần hoạt động cuối của mọi tài khoản có timestamp rỗng. Mốc tạo tài khoản chỉ hữu ích cho chính sách “chưa từng kích hoạt” khi có đủ bằng chứng rằng hệ thống đã quan sát tài khoản từ khi cấp phát.
+Do not substitute `created_at` for last activity on every account with a blank timestamp. Creation time is only useful for "never-activated" policies when sufficient evidence shows the system observed the account since provisioning.
 
-## 4. Xây dựng chính sách theo nhóm danh tính
+## 4. Building policies by identity group
 
-Một chính sách có thể thực thi được phải trả lời ít nhất:
+An enforceable policy must answer at least:
 
-1. Áp dụng cho loại tài khoản và phạm vi hệ thống nào?
-2. Tín hiệu nào được tính là hoạt động hợp lệ?
-3. Bao lâu không hoạt động thì bắt đầu rà soát?
-4. Cần bằng chứng và độ tươi dữ liệu ở mức nào?
-5. Ai xác minh nhu cầu, nhận thông báo và chịu trách nhiệm xử lý?
-6. Khi nào hạn chế quyền, vô hiệu hóa, thu hồi credential hoặc xóa?
-7. Ngoại lệ có hiệu lực đến khi nào và được rà soát ra sao?
-8. Điều kiện khôi phục là gì?
+1. Which account types and system scopes does it apply to?
+2. Which signals count as valid activity?
+3. How long without activity before review begins?
+4. What level of evidence and data freshness is required?
+5. Who verifies need, receives notices, and owns remediation?
+6. When are permissions restricted, accounts disabled, credentials revoked, or records deleted?
+7. Until when are exceptions valid, and how are they reviewed?
+8. What are recovery conditions?
 
-### Ví dụ chính sách nội bộ giả định
+### Illustrative internal policy example
 
-Giả sử một tổ chức chọn chính sách sau cho **tài khoản nhân viên thông thường**:
+Suppose an organization selects this policy for **standard employee accounts**:
 
-- Sau 60 ngày không có hoạt động hợp lệ, tạo hồ sơ rà soát.
-- Chỉ tự động phát hiện khi các nguồn bắt buộc đủ lịch sử và còn hoạt động.
-- Gửi thông báo tới người dùng và người quản lý qua kênh đã xác minh.
-- Cho 14 ngày để xác minh nhu cầu; trước khi hành động phải kiểm tra lại dữ liệu.
-- Nếu không có căn cứ tiếp tục cấp quyền và không có ngoại lệ hợp lệ, vô hiệu hóa rồi thực hiện kế hoạch thu hồi truy cập.
-- Việc xóa tài khoản hoặc dữ liệu chỉ xảy ra sau một quyết định lưu giữ và xử lý riêng.
+- After 60 days without valid activity, create a review case.
+- Auto-detect only when mandatory sources have sufficient history and are healthy.
+- Send notices to the user and manager via verified channels.
+- Allow 14 days to verify need; re-check data before acting.
+- If no basis to retain permissions and no valid exception exists, disable and execute the access-revocation plan.
+- Account or data deletion happens only after a separate retention and disposition decision.
 
-Như vậy, trong ví dụ này, mốc phát hiện và mốc vô hiệu hóa là hai mốc khác nhau. Không được diễn giải “60 ngày” thành “ngày thứ 60 xóa tài khoản”.
+Thus, in this example, the detection milestone and disable milestone are distinct. Never interpret "60 days" as "delete the account on day 60."
 
-Các số 60 và 14 chỉ dùng để minh họa thiết kế, không phải ngưỡng bắt buộc hoặc phù hợp với mọi tổ chức.
+The numbers 60 and 14 only illustrate design, not mandatory or universally fitting thresholds.
 
-### Các nhóm cần quy tắc khác
+### Groups needing different rules
 
-| Nhóm danh tính | Điều cần xem xét |
+| Identity group | Factors to consider |
 |---|---|
-| Nhân viên thông thường | Nhu cầu công việc, hoạt động ứng dụng, nghỉ dài hạn |
-| Nhà thầu hoặc tài khoản khách | Người bảo trợ, ngày kết thúc hợp đồng, thời hạn truy cập dự án |
-| Tài khoản quản trị | Nhu cầu giữ đặc quyền, lịch trực, hoạt động quản trị và cách cấp quyền tạm thời |
-| Danh tính workload | Lần dùng credential, lịch chạy tác vụ, phụ thuộc hệ thống, người sở hữu dịch vụ |
-| Tài khoản khẩn cấp | Thiết kế dự phòng, kiểm tra có kiểm soát, giám sát sử dụng và quy trình ngoại lệ |
-| Tài khoản mới chưa kích hoạt | Ngày cấp phát, ngày bắt đầu công việc, thời hạn chờ kích hoạt và tình trạng bàn giao |
+| Standard employees | Job need, app activity, extended leave |
+| Contractors or guest accounts | Sponsor, contract end date, project access duration |
+| Admin accounts | Need to retain privilege, on-call rotation, admin activity, temporary elevation models |
+| Workload identities | Credential usage, job schedule, system dependencies, service owner |
+| Emergency accounts | Backup design, controlled testing, usage monitoring, exception workflows |
+| Unactivated new accounts | Provisioning date, start date, activation window, onboarding status |
 
-Tài khoản cho job chạy cuối quý có thể không có hoạt động trong nhiều tuần mà vẫn cần thiết. Tài khoản khẩn cấp được dự kiến ít sử dụng. Cả hai trường hợp đều cần cơ chế quản lý riêng, có người chịu trách nhiệm và bằng chứng rà soát; không phải ngoại lệ vô thời hạn chỉ dựa vào tên tài khoản.
+An account for a quarter-end batch job may show zero activity for weeks and still be required. Emergency accounts are expected to see rare use. Both require dedicated governance with accountable owners and review evidence—not indefinite exemptions based solely on account name.
 
-Một ngoại lệ nên lưu lý do, người phê duyệt, ngày hết hạn, biện pháp kiểm soát bổ sung và lần rà soát tiếp theo. Việc nhân viên nghỉ dài hạn có thể là căn cứ giữ đối tượng tài khoản, nhưng không tự động là căn cứ giữ mọi đặc quyền.
+An exception should record justification, approver, expiration date, compensating controls, and next review. Extended employee leave may justify retaining the account object, yet does not automatically justify keeping all privileges.
 
-## 5. Quy trình xử lý từ phát hiện đến chấm dứt truy cập
+## 5. Processing workflow from detection to access termination
 
-Nên coi xử lý tài khoản dormant là một workflow có trạng thái, bằng chứng và người chịu trách nhiệm.
+Treat dormant-account handling as a stateful workflow with evidence and owners.
 
 ```mermaid
 flowchart TD
-    A["Tài khoản trong phạm vi chính sách"] --> B{"Bằng chứng đủ và đáng tin cậy?"}
-    B -->|Không| C["Bổ sung dữ liệu hoặc xác minh thủ công"]
-    B -->|Có| D{"Đạt ngưỡng không hoạt động?"}
-    D -->|Không| E["Tiếp tục theo dõi"]
-    D -->|Có| F["Tạo hồ sơ nghi vấn dormant"]
-    F --> G["Xác minh nhu cầu, chủ sở hữu và ngoại lệ"]
-    G --> H{"Còn nhu cầu hợp lệ?"}
-    H -->|Có| I["Ghi quyết định và hạn rà soát tiếp"]
-    H -->|Chưa rõ| J["Thông báo và chờ theo chính sách"]
-    H -->|Không| K["Kiểm tra lại rồi vô hiệu hóa"]
-    J --> L{"Đến hạn và đủ căn cứ xử lý?"}
-    L -->|Chưa| G
-    L -->|Có| K
-    K --> M["Thu hồi phiên, token, credential và quyền liên quan"]
-    M --> N["Xác minh kết quả tại từng hệ thống"]
-    N --> O["Lưu bằng chứng; áp dụng quyết định lưu giữ"]
+    A["Account in policy scope"] --> B{"Evidence sufficient and reliable?"}
+    B -->|No| C["Supplement data or verify manually"]
+    B -->|Yes| D{"Inactivity threshold met?"}
+    D -->|No| E["Continue monitoring"]
+    D -->|Yes| F["Create suspected dormancy case"]
+    F --> G["Verify need, owner, and exceptions"]
+    G --> H{"Valid need remains?"}
+    H -->|Yes| I["Record decision and next review due"]
+    H -->|Unclear| J["Notify and wait per policy"]
+    H -->|No| K["Re-check then disable"]
+    J --> L{"Due and sufficient basis to act?"}
+    L -->|Not yet| G
+    L -->|Yes| K
+    K --> M["Revoke related sessions, tokens, credentials, and permissions"]
+    M --> N["Verify outcomes per system"]
+    N --> O["Store evidence; apply retention decision"]
 ```
 
-### Bước 1: Phát hiện và tạo hồ sơ
+### Step 1: Detect and create case
 
-Tạo danh sách ứng viên cùng lý do: chính sách nào áp dụng, lần hoạt động hợp lệ gần nhất, cửa sổ quan sát, độ tươi nguồn dữ liệu, các hệ thống và quyền liên quan.
+Generate a candidate list with rationale: which policy applied, last valid activity, observation window, source freshness, and related systems and permissions.
 
-Phát hiện chỉ tạo một **ứng viên cần xử lý**. Không nên vừa thấy vượt ngưỡng đã xóa ngay đối tượng tài khoản.
+Detection creates only a **candidate for processing**. Do not immediately delete an account object simply upon crossing a threshold.
 
-### Bước 2: Đối chiếu chủ sở hữu và nhu cầu
+### Step 2: Cross-check owner and need
 
-Đối chiếu với hệ thống nhân sự, hồ sơ hợp đồng, chủ ứng dụng hoặc người bảo trợ phù hợp. Với workload, cần biết dịch vụ nào phụ thuộc vào danh tính đó và ai chịu trách nhiệm vận hành.
+Check against HR, contract records, app owners, or appropriate sponsors. For workloads, know which services depend on that identity and who owns operations.
 
-Nếu phát hiện chủ tài khoản đã nghỉ việc, chuyển sang quy trình offboarding theo chính sách. Nếu có dấu hiệu bị chiếm đoạt, chuyển sang xử lý sự cố. Hai tình huống này không cần chờ hết thời gian nhắc dormant.
+If the owner has departed, route to offboarding per policy. If compromise signs appear, route to incident response. Neither scenario should wait for dormancy reminder periods to expire.
 
-### Bước 3: Thông báo và ghi nhận ngoại lệ
+### Step 3: Notify and record exceptions
 
-Thông báo cần nêu tài khoản nào bị ảnh hưởng, lý do rà soát, hạn phản hồi, hành động dự kiến và cách xác minh nhu cầu qua kênh hợp lệ.
+Notifications must state the affected account, review reason, response deadline, planned action, and how to verify need via a valid channel.
 
-Không gửi mật khẩu, token hoặc liên kết tự động mở lại tài khoản chỉ cần một cú nhấp. Phản hồi từ một hộp thư chưa được xác minh cũng không đủ để cấp lại đặc quyền.
+Never send passwords, tokens, or one-click auto-reopen links. Replies from an unverified mailbox are also insufficient to re-grant privileges.
 
-Nếu người dùng còn nhu cầu, lưu bằng chứng và điều chỉnh quyền theo công việc hiện tại. Một câu trả lời “vẫn cần” không thay thế việc xác minh khi tài khoản có rủi ro cao.
+If need remains, store evidence and adjust permissions to current duties. A reply saying "still needed" does not replace verification for high-risk accounts.
 
-### Bước 4: Kiểm tra lại trước khi thực thi
+### Step 4: Re-check before executing
 
-Danh sách rà soát có thể đã cũ. Trong thời gian chờ, người dùng có thể quay lại, người quản lý có thể phê duyệt ngoại lệ hoặc một sự cố thu thập log có thể được phát hiện.
+Review lists can go stale. During the wait window, the user may return, a manager may approve an exception, or a log-collection outage may be discovered.
 
-Trước khi vô hiệu hóa, cần kiểm tra lại:
+Before disabling, re-check:
 
-- Trạng thái hiện tại và định danh bất biến của tài khoản.
-- Hoạt động mới đã được tiếp nhận, cùng độ trễ của nguồn dữ liệu.
-- Thời hạn thông báo và ngoại lệ còn hiệu lực.
-- Tình trạng quan hệ với tổ chức.
-- Các điều kiện dừng của chính sách và phạm vi được phép tác động.
+- Current state and immutable account identifier.
+- Newly ingested activity, accounting for data source lag.
+- Notice deadlines and active exceptions.
+- Organizational relationship status.
+- Policy stop conditions and authorized impact scope.
 
-Nếu có xung đột chưa giải quyết được, ghi nhận và đưa sang xác minh. Với sự kiện rủi ro đã được xác nhận như nghỉ việc hoặc bị chiếm đoạt, áp dụng luồng xử lý tương ứng.
+If unresolved conflicts exist, record them and route to verification. For confirmed risk events like departure or compromise, apply the corresponding workflow.
 
-### Bước 5: Vô hiệu hóa và thu hồi quyền truy cập
+### Step 5: Disable and revoke access
 
-Chặn khả năng đăng nhập mới, sau đó thực hiện các hành động cần thiết đối với phiên, credential và ứng dụng liên quan. Mỗi hành động phải có kết quả riêng.
+Block new sign-in capability, then take required actions on sessions, credentials, and dependent apps. Each action must have its own outcome.
 
-Một hệ thống đích trả lỗi không được làm hồ sơ trông như đã hoàn tất. Tài khoản có thể đang bị chặn ở IdP nhưng còn truy cập được ở một SaaS; đây là trạng thái thu hồi chưa đầy đủ.
+A target returning errors must not make the record look complete. An account may be blocked at the IdP yet still accessible in a SaaS app; that is a partial revocation state.
 
-### Bước 6: Xác minh và quyết định lưu giữ
+### Step 6: Verify and decide retention
 
-Xác minh trạng thái thực tế ở các hệ thống có liên quan, thay vì chỉ ghi nhận đã gửi lệnh. Lưu bằng chứng để giải thích tài khoản bị xử lý vì lý do gì và truy cập đã được thu hồi đến đâu.
+Verify actual state in relevant systems rather than merely recording command dispatch. Store evidence explaining why the account was processed and how far access was revoked.
 
-Quyết định xóa cần xem xét chủ sở hữu dữ liệu, tài nguyên đang thuộc tài khoản, quy trình chuyển giao và yêu cầu lưu giữ của tổ chức. Không suy ra “được xóa dữ liệu” chỉ từ trạng thái dormant.
+Deletion decisions must weigh data owners, resources held by the account, handoff flows, and organizational retention requirements. Never deduce "data may be deleted" solely from dormancy status.
 
-## 6. Vô hiệu hóa tài khoản chưa đủ để chấm dứt mọi truy cập
+## 6. Disabling the account is not enough to end all access
 
-IAM phân tán thường có nhiều lớp: nguồn danh tính, IdP, ứng dụng, hệ thống phân quyền và credential riêng. Biện pháp ở một lớp không tự động có cùng tác dụng ở mọi lớp còn lại.
+Distributed IAM spans multiple layers: identity sources, IdPs, applications, authorization systems, and standalone credentials. Actions at one layer do not automatically carry the same effect across all remaining layers.
 
-| Lớp truy cập | Cần kiểm tra hoặc xử lý | Điểm dễ bỏ sót |
+| Access layer | What to check or handle | Easy-to-miss points |
 |---|---|---|
-| Xác thực tại IdP | Chặn đăng nhập mới theo chính sách | Ứng dụng có thể còn phiên riêng |
-| Phiên của ứng dụng | Kết thúc hoặc vô hiệu hóa phiên khi ứng dụng hỗ trợ | Cookie ứng dụng có thể không phụ thuộc lại vào IdP ở mỗi yêu cầu |
-| OAuth refresh token | Thu hồi hoặc ngăn tiếp tục cấp token theo khả năng hệ thống | Việc thu hồi không nhất thiết làm mọi access token đã phát hành mất hiệu lực ngay |
-| Access token | Cơ chế kiểm tra trạng thái, thu hồi hoặc giới hạn thời gian hiệu lực phù hợp | Token tự chứa được kiểm tra ngoại tuyến có thể còn được chấp nhận đến khi hết hạn |
-| API key, PAT, SSH key hoặc credential khác | Kiểm kê, thu hồi và xác minh ở nơi thực thi | Chúng có thể độc lập với mật khẩu và phiên SSO |
-| Tài khoản tại ứng dụng đích | Vô hiệu hóa hoặc gỡ quyền theo kế hoạch | Provisioning có thể trễ, lỗi hoặc không bao phủ toàn bộ ứng dụng |
-| RBAC/ABAC | Loại bỏ quyền không còn cần và bảo đảm trạng thái tài khoản được thực thi | Một vai trò còn lưu hoặc thuộc tính bị cache có thể tiếp tục cho phép truy cập |
+| IdP authentication | Block new sign-ins per policy | Apps may retain separate sessions |
+| App sessions | End or invalidate sessions where app supports | App cookies may not re-check the IdP on every request |
+| OAuth refresh tokens | Revoke or stop further token issuance per system capability | Revocation does not necessarily invalidate all issued access tokens immediately |
+| Access tokens | Status checks, revocation, or suitable lifetime limits | Offline-checked self-contained tokens may stay accepted until expiration |
+| API keys, PATs, SSH keys, other credentials | Inventory, revoke, and verify at enforcement points | They may be independent of passwords and SSO sessions |
+| Target app accounts | Disable or remove permissions per plan | Provisioning may lag, fail, or miss some apps |
+| RBAC/ABAC | Remove unneeded rights and ensure account status is enforced | Retained roles or cached attributes may keep permitting access |
 
-**SSO** tập trung trải nghiệm đăng nhập nhưng không đồng nghĩa mọi phiên ứng dụng kết thúc ngay khi tài khoản IdP bị tắt.
+**SSO** centralizes login experience yet does not mean every app session terminates immediately when the IdP account is turned off.
 
-**OIDC ID token** mang thông tin xác thực danh tính cho client; nó không nên bị coi là công cụ thu hồi mọi quyền truy cập API. Trong hệ thống dùng OAuth, cần xử lý credential và token theo cơ chế của authorization server và resource server.
+**OIDC ID tokens** carry identity authentication info to the client; they should not be treated as tools for revoking all API access. In OAuth systems, handle credentials and tokens via authorization server and resource server mechanisms.
 
-Với **JWT tự chứa**, resource server có thể chỉ kiểm tra chữ ký, đối tượng nhận và thời hạn. Nếu không có cách nhận biết tài khoản đã bị vô hiệu hóa, một token chưa hết hạn vẫn có thể được chấp nhận. Cần biết rõ cơ chế thực thi và khoảng thời gian truy cập còn lại, thay vì tuyên bố thu hồi tức thời.
+With **self-contained JWTs**, resource servers may only check signature, audience, and expiration. Without a way to detect disabled accounts, unexpired tokens may still be accepted. Understand exact enforcement mechanisms and remaining access windows instead of claiming instant revocation.
 
-**SCIM hoặc connector provisioning** có thể chuyển thay đổi trạng thái sang ứng dụng, nhưng việc gửi yêu cầu thành công không chứng minh mọi phiên và token đã bị thu hồi. Phải xác minh chức năng mà từng ứng dụng thực sự hỗ trợ.
+**SCIM or provisioning connectors** can push status changes to apps, yet a successful request does not prove all sessions and tokens were revoked. Verify what features each app genuinely supports.
 
-Trong hệ thống dùng **ABAC**, trạng thái tài khoản có thể là một thuộc tính được kiểm tra khi ra quyết định cho phép. Cơ chế này chỉ có tác dụng nếu điểm thực thi thực sự kiểm tra nó và cập nhật trạng thái đủ nhanh.
+In **ABAC** systems, account status can be an attribute evaluated during authorization decisions. This works only if enforcement points actually check it and update state fast enough.
 
-### Tài khoản vẫn hoạt động nhưng một quyền đã không còn cần
+### Account active yet a specific permission is unused
 
-Một người dùng đăng nhập hệ thống hằng ngày để đọc tài liệu, nhưng không thực hiện công việc quản trị trong nhiều tháng. Chính sách dormancy ở cấp tài khoản có thể không phát hiện vấn đề này.
+A user signs in daily to read documents, yet performs no administrative work for months. Account-level dormancy policies will miss this issue.
 
-Cần phân biệt ba phạm vi:
+Distinguish three scopes:
 
-- **Tài khoản không hoạt động:** xem xét toàn bộ khả năng truy cập của danh tính.
-- **Quyền ít hoặc không sử dụng:** xem xét một vai trò, nhóm hoặc entitlement cụ thể.
-- **Credential không sử dụng:** xem xét một khóa hoặc token cụ thể trong khi danh tính vẫn có credential khác đang dùng.
+- **Inactive account:** review the identity's entire access capability.
+- **Rarely or never used permission:** review a specific role, group, or entitlement.
+- **Unused credential:** review a specific key or token while the identity uses other credentials.
 
-Một tài khoản đang hoạt động không phải lý do giữ tất cả đặc quyền. Rà soát quyền và cấp đặc quyền có thời hạn giúp xử lý phần rủi ro mà kiểm soát dormant account không bao phủ.
+An active account is no reason to retain all privileges. Access reviews and time-bound privilege elevation cover risks missed by dormant-account controls.
 
-## 7. Dữ liệu tối thiểu để tự động hóa có kiểm soát
+## 7. Minimal data for controlled automation
 
-Một hồ sơ xử lý nên kết nối được danh tính, chính sách, bằng chứng và kết quả thực thi.
+A processing record should connect identity, policy, evidence, and execution results.
 
-| Nhóm dữ liệu | Ví dụ |
+| Data group | Examples |
 |---|---|
-| Định danh | ID bất biến, tenant hoặc miền, loại danh tính, ID tương ứng tại ứng dụng |
-| Chủ sở hữu | Nhân viên, người quản lý, người bảo trợ hoặc chủ dịch vụ |
-| Trạng thái | Quan hệ với tổ chức, tài khoản được bật hay tắt, ngày hết hạn |
-| Hoạt động | Loại sự kiện, thời điểm xảy ra, nguồn, kết quả, mức tin cậy |
-| Chất lượng dữ liệu | Khoảng lịch sử được bao phủ, lần nhận dữ liệu cuối, độ trễ ước tính |
-| Chính sách | Mã và phiên bản chính sách, ngưỡng áp dụng, phạm vi ứng dụng |
-| Xác minh | Người quyết định, lý do, ngoại lệ và thời hạn |
-| Thực thi | ID hành động, hệ thống đích, trạng thái từng bước, lỗi và lần thử lại |
-| Kiểm toán | Thời điểm, tác nhân thực hiện, bằng chứng trước và sau thay đổi |
+| Identity | Immutable ID, tenant or domain, identity kind, corresponding app IDs |
+| Owner | Employee, manager, sponsor, or service owner |
+| State | Organizational relationship, account enabled/disabled, expiration date |
+| Activity | Event type, occurred timestamp, source, outcome, trust level |
+| Data quality | Covered history window, last data receipt, estimated lag |
+| Policy | Policy ID and version, applied thresholds, app scope |
+| Verification | Decision maker, reason, exceptions, and deadlines |
+| Execution | Action ID, target system, per-step state, errors, and retries |
+| Audit | Timestamp, acting principal, before and after evidence |
 
-Nên dùng ID bất biến để nối tài khoản giữa các hệ thống. Địa chỉ email và tên đăng nhập có thể thay đổi hoặc được tái sử dụng; dùng chúng làm khóa duy nhất có thể khiến workflow tác động nhầm người.
+Use immutable IDs to correlate accounts across systems. Emails and usernames can change or be recycled; using them as sole keys can cause workflows to hit the wrong person.
 
-Thời điểm sự kiện xảy ra và thời điểm hệ thống nhận được sự kiện là hai giá trị khác nhau. Chuẩn hóa timestamp về một hệ quy chiếu như UTC để tính ngưỡng, đồng thời giữ thông tin nguồn và độ trễ.
+Event occurrence time and system ingestion time are two distinct values. Normalize timestamps to a single reference like UTC for threshold math, while keeping source and lag metadata.
 
-Không ghi mật khẩu, khóa bí mật hoặc token vào hồ sơ rà soát. Nhật ký cần đủ để truy vết quyết định mà không trở thành một kho credential mới.
+Never store passwords, secret keys, or tokens in review records. Logs must trace decisions without becoming a new credential store.
 
-### Không gộp trạng thái tài khoản với trạng thái thu hồi
+### Do not merge account state with revocation state
 
-Ví dụ một hồ sơ có thể biểu diễn:
+A record may represent:
 
 ```text
 account_id: user-742
@@ -306,13 +306,13 @@ revocation:
 workflow_result: PARTIAL_REVOCATION
 ```
 
-Ở đây, tài khoản đã bị vô hiệu hóa nhưng workflow chưa hoàn tất vì PAT ở hệ thống mã nguồn chưa được thu hồi. Không nên đổi kết quả thành “hoàn tất” chỉ vì bước đầu tiên thành công.
+Here, the account is already disabled, yet the workflow is unfinished because the source-repo PAT has not been revoked. Do not flip the result to "completed" simply because the first step succeeded.
 
-## 8. Pseudocode cho hai pha phát hiện và thực thi
+## 8. Pseudocode for detection and execution phases
 
-Đoạn dưới là mã giả mô tả thiết kế, không phải API có thể chạy trực tiếp. Các hàm đại diện cho kiểm tra và hành động cần được hiện thực trong hệ thống IAM cụ thể.
+Below is design-level pseudocode, not runnable API code. Functions represent checks and actions to implement in a concrete IAM system.
 
-### Pha phát hiện
+### Detection phase
 
 ```text
 function evaluateDormancy(accountId, evaluationTime):
@@ -365,9 +365,9 @@ function evaluateDormancy(accountId, evaluationTime):
     return CANDIDATE_FOR_REVIEW
 ```
 
-Tài khoản chưa từng dùng được đánh giá theo nhánh riêng. Không thay `activity.isUnknown` bằng một ngày rất xa trong quá khứ để ép mọi trường hợp thiếu dữ liệu thành dormant.
+Never-used accounts follow a separate branch. Never replace `activity.isUnknown` with a distant past date to force every missing-data case into dormancy.
 
-### Pha thực thi
+### Execution phase
 
 ```text
 function executeApprovedDormancyAction(caseId, executionTime):
@@ -417,122 +417,122 @@ function executeApprovedDormancyAction(caseId, executionTime):
         return PARTIAL_REVOCATION
 ```
 
-Thiết kế trên cần thêm các nguyên tắc vận hành:
+This design needs additional operational principles:
 
-- **Chạy thử:** tạo danh sách và hành động dự kiến để kiểm tra phạm vi trước khi bật thực thi.
-- **Idempotency:** chạy lại cùng một hành động không tạo quyết định mới hoặc tự khôi phục tài khoản.
-- **Kiểm soát xung đột:** đọc lại và dùng điều kiện phiên bản ở nơi hỗ trợ để tránh xử lý dựa trên trạng thái cũ.
-- **Xử lý độ trễ:** phiên bản dữ liệu cục bộ không bảo đảm sự kiện từ hệ thống ngoài đã đến hết; vẫn cần kiểm tra độ tươi và giới hạn của nguồn.
-- **Giới hạn tác động:** đặt giới hạn số tài khoản trong một lần chạy và dừng khi số lượng lệch bất thường so với dự kiến.
-- **Quyền tối thiểu cho automation:** chỉ cấp khả năng đọc và thay đổi trong phạm vi cần thiết, tách quyền xóa dữ liệu khỏi quyền vô hiệu hóa nếu thiết kế cho phép.
-- **Thử lại có theo dõi:** lỗi ở một ứng dụng phải được ghi nhận, cảnh báo và xử lý tiếp; không tự mở lại tài khoản chỉ để đồng nhất trạng thái.
-- **Bảo vệ dữ liệu quan sát:** tài khoản bị đánh giá không được tự sửa timestamp hoặc ngoại lệ để tránh chính sách.
+- **Dry run:** generate candidate lists and planned actions to verify scope before enabling execution.
+- **Idempotency:** rerunning the same action creates no new decisions or accidental account recovery.
+- **Conflict control:** re-read and use version conditions where supported to avoid acting on stale state.
+- **Lag handling:** local data versions do not guarantee all external events have arrived; still verify source freshness and limits.
+- **Blast-radius caps:** cap the number of accounts per run and halt if counts deviate abnormally from expectations.
+- **Least privilege for automation:** grant read/write capabilities only within required scope, separating data deletion from disabling if design allows.
+- **Tracked retries:** target app errors must be recorded, alerted, and followed up; never reopen accounts just for state uniformity.
+- **Protect observed data:** evaluated accounts must not self-modify timestamps or exceptions to evade policy.
 
-Mục tiêu của kiểm soát xung đột là giảm quyết định sai khi có thay đổi đồng thời. Nó không biến workflow liên hệ thống thành một giao dịch nguyên tử và không loại bỏ nhu cầu xác minh sau thực thi.
+Conflict control aims to reduce wrong decisions during concurrency. It does not turn cross-system workflows into atomic transactions or remove the need for post-execution verification.
 
-## 9. Ba ví dụ áp dụng
+## 9. Three application examples
 
-### Ví dụ 1: Nhân viên nghỉ dài hạn
+### Example 1: Employee on extended leave
 
-Lan không có hoạt động trong 75 ngày. Tài khoản còn được bật và có quyền truy cập nhiều ứng dụng. Hệ thống nhân sự xác nhận Lan đang nghỉ dài hạn, người quản lý xác nhận dự kiến quay lại.
+Lan has had no activity for 75 days. The account remains enabled with access to multiple apps. HR confirms Lan is on extended leave, and the manager confirms expected return.
 
-Kết luận “không hoạt động” có thể đúng, nhưng chưa đủ để xóa danh tính. Tổ chức cần quyết định quyền nào nên tạm dừng, quyền nào được giữ theo chính sách, và ngày rà soát tiếp theo. Nếu có ngoại lệ, phải ghi người phê duyệt và ngày hết hạn.
+The "inactive" finding may be accurate, yet insufficient to delete the identity. The organization must decide which rights to pause, which to retain per policy, and the next review date. Any exception must record approver and expiration.
 
-Khi Lan quay lại, việc khôi phục phải dựa trên vai trò hiện tại. Không tự động cấp lại một quyền quản trị của dự án cũ chỉ vì quyền đó từng tồn tại.
+When Lan returns, restoration must follow current role. Do not auto-regrant an old project's admin role simply because it used to exist.
 
-### Ví dụ 2: Workload chỉ chạy cuối quý
+### Example 2: Workload running only at quarter-end
 
-Một danh tính chạy tác vụ tổng hợp cuối quý không phát sinh đăng nhập tương tác và đã 80 ngày chưa gọi API. Nếu áp chính sách nhân viên 60 ngày, automation có thể làm hỏng kỳ xử lý tiếp theo.
+An identity running quarter-end aggregation produces no interactive logins and has made no API calls for 80 days. Applying the 60-day employee policy could break the next cycle.
 
-Cần kiểm tra lịch chạy, chủ dịch vụ, phụ thuộc và lần dùng từng credential. Nếu workload còn cần thiết, nó thuộc chính sách riêng có lịch rà soát phù hợp. Nếu không còn chủ sở hữu hoặc tác vụ đã bị thay thế, việc “đã từng chạy cuối quý” không đủ để giữ credential mãi mãi.
+Check job schedules, service owner, dependencies, and per-credential usage. If the workload remains needed, it belongs under a dedicated policy with an appropriate review schedule. If it lacks an owner or the job was replaced, "used to run at quarter-end" is insufficient to keep credentials forever.
 
-Nếu job đang dùng tài khoản cá nhân của người đã nghỉ việc, hoạt động của job không làm tài khoản cá nhân trở nên hợp lệ. Cần chuyển sang danh tính workload có người chịu trách nhiệm và xử lý tài khoản cũ theo quy trình tương ứng.
+If a job uses a departed employee's personal account, job activity does not make the personal account valid. Migrate to an owned workload identity and process the old account appropriately.
 
-### Ví dụ 3: Tài khoản quản trị dự phòng
+### Example 3: Standby administrative account
 
-Một kỹ sư có tài khoản làm việc hằng ngày và một tài khoản quản trị riêng. Tài khoản quản trị không được dùng trong nhiều tháng.
+An engineer holds a daily work account and a separate admin account. The admin account goes unused for months.
 
-Việc tài khoản hằng ngày còn hoạt động không chứng minh cần giữ đặc quyền của tài khoản quản trị. Cần xác nhận nhiệm vụ hiện tại, lịch trực và mô hình cấp quyền. Có thể thu hồi vai trò thường trực, chuyển sang cấp đặc quyền tạm thời hoặc vô hiệu hóa tài khoản theo chính sách.
+Daily account activity does not prove the admin account's privileges remain needed. Confirm current duties, on-call schedule, and provisioning model. Standing roles may be revoked in favor of temporary elevation or disabling the account per policy.
 
-Nếu đó là tài khoản khẩn cấp được thiết kế riêng, cần rà soát theo quy trình khẩn cấp: có người sở hữu, kiểm tra có kiểm soát và giám sát mọi lần sử dụng. Không yêu cầu đăng nhập tùy tiện chỉ để “làm mới ngày hoạt động”.
+If it is a dedicated emergency account, review under emergency procedures: clear owner, controlled testing, and monitoring of every use. Never require arbitrary logins merely to "refresh the activity date."
 
-Ba ví dụ cho thấy cùng một khoảng thời gian im lặng có thể dẫn đến các quyết định khác nhau. Sự khác biệt nằm ở loại danh tính, bằng chứng và nhu cầu được xác minh.
+All three examples show that identical silence windows can lead to different decisions. The difference lies in identity type, evidence, and verified need.
 
-## 10. Khôi phục tài khoản dormant
+## 10. Recovering a dormant account
 
-**Reactivation** là quyết định cấp lại khả năng truy cập. Quy trình này cần kiểm tra danh tính và nhu cầu hiện tại, đặc biệt khi tài khoản đã lâu không được chủ sở hữu sử dụng.
+**Reactivation** is the decision to restore access capability. This workflow must verify current identity and need, especially when the account has long gone unused by its owner.
 
-Một quy trình khôi phục có thể gồm:
+A recovery flow may include:
 
-1. **Xác minh người yêu cầu:** sử dụng quy trình phù hợp với mức rủi ro, không chỉ dựa vào thông tin hồ sơ dễ biết hoặc một email chưa xác minh.
-2. **Xác nhận quan hệ và nhu cầu:** kiểm tra tình trạng nhân sự, hợp đồng, người bảo trợ hoặc chủ dịch vụ.
-3. **Rà soát nguyên nhân bị chặn:** phân biệt dormant, nghỉ việc, sự cố bảo mật và vi phạm chính sách. Không cho luồng dormant tự gỡ chặn của luồng khác.
-4. **Rà soát credential và MFA:** xác minh phương thức xác thực, phương thức khôi phục; thay hoặc thu hồi credential khi có căn cứ rủi ro và theo chính sách.
-5. **Cấp lại quyền cần thiết:** đánh giá RBAC, thuộc tính ABAC, nhóm truy cập và đặc quyền theo công việc hiện tại.
-6. **Tạo phiên mới có kiểm soát:** phiên và token đã thu hồi không được coi là tự sống lại khi bật tài khoản.
-7. **Ghi quyết định và theo dõi:** lưu người phê duyệt, phạm vi khôi phục, thời điểm và hoạt động ban đầu nếu chính sách yêu cầu.
+1. **Verify requester:** use a risk-appropriate process, not solely easily known profile info or an unverified email.
+2. **Confirm relationship and need:** check HR status, contracts, sponsors, or service owners.
+3. **Review blocking causes:** distinguish dormancy, offboarding, security incidents, and policy violations. Never let dormancy flows clear blocks set by other flows.
+4. **Review credentials and MFA:** verify authentication and recovery methods; rotate or revoke credentials when risk warrants and per policy.
+5. **Re-grant needed permissions:** evaluate RBAC, ABAC attributes, access groups, and privileges for current work.
+6. **Create controlled new sessions:** revoked sessions and tokens must never revive upon enabling the account.
+7. **Record decision and monitor:** save approver, recovery scope, timestamp, and initial activity if policy requires.
 
-Không nên lưu một bản sao quyền cũ rồi tự động phục hồi toàn bộ. Trong thời gian tài khoản bị tắt, người dùng có thể đã chuyển bộ phận, dự án đã kết thúc hoặc mô hình phân quyền đã thay đổi.
+Do not save a snapshot of old rights and auto-restore everything. While disabled, the user may have changed teams, projects may have ended, or authorization models may have changed.
 
-Nếu tài khoản đã bị xóa, việc tạo đối tượng mới cùng email không nhất thiết khôi phục cùng danh tính. Cần đối chiếu ID, ánh xạ ứng dụng, quyền sở hữu tài nguyên và dữ liệu liên quan trước khi nối lại truy cập.
+If the account was deleted, creating a new object with the same email does not necessarily restore the same identity. Reconcile IDs, app mappings, resource ownership, and related data before reconnecting access.
 
-Đối với workload, việc khôi phục còn cần chủ dịch vụ xác nhận, đánh giá phụ thuộc và cấp credential phù hợp. Tránh bật lại khóa cũ một cách tự động chỉ để tác vụ chạy trở lại.
+For workloads, recovery also requires service owner confirmation, dependency review, and appropriate credential issuance. Avoid auto-enabling old keys just to restart a job.
 
-## 11. Kiểm toán và đo hiệu quả
+## 11. Auditing and measuring effectiveness
 
-Một hồ sơ kiểm toán hữu ích phải trả lời được:
+A useful audit record must answer:
 
-- Tài khoản nào bị xử lý và được định danh như thế nào?
-- Chính sách và phiên bản nào áp dụng?
-- Bằng chứng không hoạt động đến từ đâu, bao phủ thời gian nào?
-- Ai xác nhận nhu cầu hoặc phê duyệt ngoại lệ?
-- Thông báo đã gửi đến đâu và thời hạn xử lý là gì?
-- Những hành động nào đã thực hiện, kết quả tại từng hệ thống ra sao?
-- Khi nào khả năng truy cập thực tế được chặn đến mức chính sách yêu cầu?
-- Nếu khôi phục, ai phê duyệt và những quyền nào được cấp lại?
+- Which account was handled and how was it identified?
+- Which policy and version applied?
+- Where did inactivity evidence come from, and what period did it cover?
+- Who confirmed need or approved exceptions?
+- Where were notices sent, and what was the deadline?
+- Which actions ran, and what were per-system outcomes?
+- When was actual access blocked to the policy-required level?
+- If recovered, who approved and which permissions were re-granted?
 
-Không cần sao chép toàn bộ nhật ký người dùng vào hồ sơ. Có thể giữ tham chiếu đến bằng chứng trong hệ thống được bảo vệ, cùng thông tin cần thiết để truy vết và áp dụng thời hạn lưu giữ phù hợp.
+Do not copy entire user activity logs into cases. Store references to evidence in protected systems along with traceability details, applying appropriate retention limits.
 
-### Những chỉ số có ích
+### Useful metrics
 
-| Chỉ số | Điều cần quan sát |
+| Metric | What to observe |
 |---|---|
-| Số tài khoản nghi vấn dormant theo nhóm | Quy mô tồn đọng và vị trí cần ưu tiên |
-| Tỷ lệ tài khoản có dữ liệu đủ để đánh giá | Mức bao phủ của quan sát, tránh báo cáo đẹp do bỏ sót nguồn |
-| Thời gian từ xác nhận đến vô hiệu hóa | Tốc độ xử lý khi đã đủ căn cứ |
-| Số hồ sơ thu hồi chưa hoàn tất | Truy cập còn sót ở ứng dụng, phiên hoặc credential |
-| Số ngoại lệ quá hạn | Ngoại lệ có trở thành cách bỏ qua chính sách hay không |
-| Số trường hợp nhận diện nhầm đã xác minh | Chất lượng quy tắc và ảnh hưởng tới công việc |
-| Tài khoản dormant còn đặc quyền | Mức tồn dư có tác động cao |
-| Tỷ lệ lần chạy automation lỗi hoặc bị dừng | Độ tin cậy vận hành của chính kiểm soát |
+| Suspected dormant accounts by group | Backlog size and prioritization areas |
+| Share of accounts with sufficient evaluation data | Observability coverage, avoiding inflated reports from missing sources |
+| Time from confirmation to disable | Processing speed once sufficient basis exists |
+| Incomplete revocation cases | Lingering access in apps, sessions, or credentials |
+| Overdue exceptions | Whether exceptions have become policy bypasses |
+| Confirmed false positives | Rule quality and business impact |
+| Dormant accounts still holding privileges | High-impact lingering risk |
+| Automation run failure or halt rate | Operational reliability of the control itself |
 
-Khi báo cáo tỷ lệ, phải nêu rõ mẫu số và thời điểm. Ví dụ, “24 trên 600 tài khoản nhân viên đang bật thuộc phạm vi đánh giá tại thời điểm chốt” có nghĩa khác với “24 trên toàn bộ danh tính”, vì tổng sau có thể gồm workload và tài khoản đã vô hiệu hóa.
+When reporting rates, state denominator and timestamp clearly. For instance, "24 of 600 active employee accounts in evaluation scope at cutoff" means something different from "24 of all identities," as the latter may include workloads and already-disabled accounts.
 
-Số trường hợp được mở lại không tự động là số nhận diện nhầm. Có người thực sự đã ngừng sử dụng rồi phát sinh nhu cầu mới. Cần điều tra nguyên nhân trước khi dùng số đó để đánh giá chất lượng phát hiện.
+Reopened cases do not automatically equal false positives. People genuinely stop using systems and later develop new needs. Investigate causes before using that figure to judge detection quality.
 
-Không nên lấy số tài khoản đã xóa làm thước đo duy nhất. Việc xóa nhiều nhưng còn PAT hoạt động, thiếu dữ liệu hoặc làm gián đoạn workload không cho thấy kiểm soát hiệu quả.
+Never treat deleted account counts as the sole metric. High deletion counts alongside active PATs, missing data, or broken workloads do not show effective control.
 
-## 12. Các lỗi thiết kế thường gặp
+## 12. Common design mistakes
 
-| Lỗi | Hậu quả | Cách xử lý phù hợp |
+| Mistake | Consequence | Appropriate handling |
 |---|---|---|
-| Dùng cùng ngưỡng cho mọi danh tính | Khóa nhầm workload hoặc giữ đặc quyền quá lâu | Phân nhóm theo mục đích, lịch sử dụng và rủi ro |
-| Tính mọi lần thử đăng nhập là hoạt động | Tấn công thất bại giữ tài khoản ngoài diện dormant | Phân biệt thành công, thất bại và loại hoạt động |
-| Coi timestamp rỗng là chưa từng dùng | Xử lý nhầm tài khoản bị thiếu lịch sử | Kiểm tra phạm vi dữ liệu và chính sách never-used |
-| Chỉ nhìn IdP | Bỏ sót hoạt động hoặc truy cập cục bộ tại ứng dụng | Đối chiếu nguồn cần thiết và kiểm kê đường truy cập |
-| Coi refresh tự động là bằng chứng người còn làm việc | Tài khoản bị bỏ quên luôn có vẻ hoạt động | Tách hoạt động nền và bằng chứng nhu cầu nghiệp vụ |
-| Chỉ gửi lệnh disable rồi đóng hồ sơ | Phiên, token hoặc credential vẫn dùng được | Xác minh kết quả theo từng hệ thống |
-| Cho ngoại lệ không hết hạn | Quyền tồn tại vô thời hạn ngoài kiểm soát | Gắn chủ sở hữu, hạn hiệu lực và lịch rà soát |
-| Xử lý danh sách cũ mà không kiểm tra lại | Vô hiệu hóa người vừa hoạt động hoặc vừa được phê duyệt | Đọc lại trạng thái, bằng chứng và kiểm soát xung đột |
-| Tự động phục hồi mọi quyền cũ | Mang trở lại quyền vượt nhu cầu hiện tại | Xét cấp quyền theo vai trò và nhu cầu hiện tại |
-| Chờ đủ ngưỡng dormant sau khi biết người đã nghỉ | Kéo dài quyền không còn hợp lệ | Thực hiện quy trình offboarding tương ứng |
-| Gửi nhắc nhở “đăng nhập để giữ tài khoản” mà không xác minh nhu cầu | Tạo hoạt động đối phó thay vì loại bỏ quyền dư thừa | Yêu cầu xác nhận nhu cầu và rà soát quyền khi cần |
-| Xóa ngay sau phát hiện | Có thể mất ánh xạ hoặc ảnh hưởng tài nguyên còn cần | Tách phát hiện, chặn truy cập và quyết định xóa |
+| Using the same threshold for all identities | Mistakenly locks workloads or keeps privileges too long | Segment by purpose, usage schedule, and risk |
+| Counting any login attempt as activity | Failed attacks keep accounts out of dormancy | Separate successes, failures, and activity types |
+| Treating null timestamps as never-used | Mishandles accounts lacking history | Check data coverage and never-used policies |
+| Looking only at the IdP | Misses local app activity or access | Cross-check needed sources and inventory access paths |
+| Treating auto-refreshes as proof of work | Abandoned accounts always look active | Separate background activity from business need proof |
+| Sending disable command and closing case | Sessions, tokens, or credentials remain usable | Verify outcomes per system |
+| Allowing non-expiring exceptions | Permissions persist indefinitely uncontrolled | Attach owner, expiration, and review schedule |
+| Acting on stale lists without re-checking | Disables recently active or approved users | Re-read state, evidence, and enforce conflict checks |
+| Auto-restoring all old permissions | Brings back rights beyond current needs | Evaluate grants by current roles and needs |
+| Waiting for dormancy threshold after departure | Extends invalid access | Execute corresponding offboarding workflows |
+| Sending "sign in to keep account" reminders without need checks | Triggers gaming logins instead of removing excess rights | Require need verification and permission reviews |
+| Deleting immediately upon detection | May break mappings or needed resources | Separate detection, access blocking, and deletion decisions |
 
-## 13. Những điểm cần ghi nhớ
+## 13. Key takeaways
 
-Dormant account là một tín hiệu cần quản lý trong vòng đời IAM. Để xử lý đúng, phải biết **tài khoản thuộc loại nào, hoạt động nào được tính, dữ liệu có đủ không và nhu cầu hiện tại đã được xác minh ra sao**.
+Dormant accounts are a lifecycle signal requiring management in IAM. Handling them properly requires knowing **what kind of account it is, which activity counts, whether data suffices, and how current need was verified**.
 
-Quy trình đầy đủ nối được phát hiện với quyết định nghiệp vụ, thực thi quyền truy cập và bằng chứng kiểm toán. Vô hiệu hóa tại một nơi chỉ là một phần của công việc; phiên, token, credential và tài khoản ở các hệ thống khác cũng cần được xử lý theo cơ chế thực tế.
+A complete workflow connects detection with business decisions, access enforcement, and audit evidence. Disabling in one place is only part of the work; sessions, tokens, credentials, and accounts in other systems must also be handled per actual mechanisms.
 
-Khôi phục tài khoản là thời điểm đánh giá lại quyền theo nguyên tắc ít quyền nhất. Một danh tính quay lại sử dụng không có nghĩa mọi quyền từng được cấp đều nên quay lại cùng nó.
+Account recovery is the moment to re-evaluate permissions under least privilege. An identity returning to use does not mean every previously granted permission should return with it.

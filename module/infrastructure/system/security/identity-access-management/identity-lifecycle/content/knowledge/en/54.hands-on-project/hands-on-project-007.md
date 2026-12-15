@@ -1,93 +1,93 @@
-# Dự án thực hành: Tạo access request trong IAM
+# Hands-on Project: Creating an Access Request in IAM
 
-> **Chương:** Dự án thực hành  
-> **Đề bài:** Tạo access request  
-> **Phạm vi:** Thiết kế và triển khai quy trình **yêu cầu cấp quyền truy cập (access request)** cho người dùng hoặc workload trong Identity and Access Management (IAM), gắn với **Joiner–Mover–Leaver (JML)**. Dự án nối yêu cầu, xác minh danh tính, phê duyệt, RBAC/ABAC, IdP/SSO, SCIM/API, rà soát, hết hạn và thu hồi quyền, kiểm toán, kiểm soát quyền truy cập tồn dư.
+> **Chapter:** Hands-on Project  
+> **Topic:** Create Access Request  
+> **Scope:** Design and implement an **access request** workflow for users or workloads in Identity and Access Management (IAM), tied to **Joiner–Mover–Leaver (JML)**. The project connects requests, identity verification, approvals, RBAC/ABAC, IdP/SSO, SCIM/API, reviews, expiration and permission revocation, auditing, and residual access control.
 
-## 1. Mục tiêu và tư duy của dự án
+## 1. Objectives and Project Mindset
 
-Một **access request** là hồ sơ yêu cầu được cấp, điều chỉnh hoặc thu hồi khả năng thực hiện một hành động trên tài nguyên. Nó **không phải** quyền đã được cấp: giữa thao tác gửi đơn và trạng thái truy cập thực tế còn có xác minh danh tính, đánh giá chính sách, kiểm tra xung đột, phê duyệt, cấp phát và đọc lại quyền.
+An **access request** is a record requesting the grant, modification, or revocation of the ability to perform an action on a resource. It is **not** the granted permission itself: between submitting a form and actual access state lie identity verification, policy evaluation, conflict checks, approval, provisioning, and permission readback.
 
-Người học sẽ tạo một dịch vụ lab tiếp nhận yêu cầu cấp quyền, tính ai có thẩm quyền phê duyệt, điều phối việc cấp quyền có thời hạn và chứng minh trạng thái cuối. Sau đó kiểm tra hệ thống vẫn an toàn khi người dùng **chuyển vai trò**, **rời công ty**, khi yêu cầu trùng lặp, khi người phê duyệt không đủ thẩm quyền hoặc khi connector tới ứng dụng thất bại.
+Learners will build a lab service that accepts access requests, determines who has approval authority, orchestrates time-bound provisioning, and verifies the final state. Afterward, test that the system stays safe when a user **changes roles**, **leaves the company**, when requests are duplicated, when an approver lacks authority, or when an application connector fails.
 
-### 1.1. Năng lực cần chứng minh
+### 1.1. Capabilities to Demonstrate
 
-1. **Mô hình hóa yêu cầu:** lưu subjectId ổn định, resource, entitlement, mục đích, thời gian, nguồn yêu cầu, owner, trạng thái và bằng chứng.
-2. **Xác minh trước phê duyệt:** chỉ người/thiết bị đã xác thực qua kênh tin cậy mới gửi được request; không tin subjectId và managerId do client khai mà không kiểm tra.
-3. **Áp dụng policy:** role catalog theo RBAC, điều kiện ABAC, đặc quyền tối thiểu, kiểm tra SoD và hạn quyền.
-4. **Tách quyết định và thực thi:** chỉ một quyết định hợp lệ mới cho phép provisioning; API thành công chưa có nghĩa quyền hiệu lực đã đúng.
-5. **Thiết kế phê duyệt:** có chủ dữ liệu, chủ hệ thống và approver độc lập cho quyền nhạy cảm; chống tự phê duyệt.
-6. **Tích hợp:** phân biệt IdP, SSO và SCIM/API; ánh xạ tài khoản ứng dụng và kiểm tra quyền thực tế tại hệ đích.
-7. **Vòng đời:** quyền tạm thời hết hạn phải thu hồi; Mover có thể làm quyền trở nên không hợp lệ; Leaver không được tiếp tục cấp quyền từ request còn chờ.
-8. **Độ tin cậy:** yêu cầu trùng không cấp quyền hai lần; lỗi connector để lại trạng thái chưa hoàn tất rõ ràng và có owner.
-9. **Kiểm toán:** truy vết yêu cầu, phê duyệt, policy version, lệnh cấp phát, kết quả và thời gian xác minh.
+1. **Request modeling:** store a stable `subjectId`, resource, entitlement, purpose, duration, request source, owner, status, and evidence.
+2. **Pre-approval verification:** only principals/devices authenticated through a trusted channel can submit requests; do not trust client-supplied `subjectId` and `managerId` without verification.
+3. **Policy enforcement:** RBAC role catalog, ABAC conditions, least privilege, SoD checks, and access expiration.
+4. **Separating decision and execution:** only a valid decision permits provisioning; an API success response does not mean effective permissions are correct.
+5. **Approval design:** data owners, system owners, and independent approvers for sensitive permissions; self-approval prevention.
+6. **Integration:** distinguish IdP, SSO, and SCIM/API; map application accounts and verify actual permissions in target systems.
+7. **Lifecycle:** expired temporary access must be revoked; Mover may invalidate permissions; Leaver must not continue provisioning from pending requests.
+8. **Reliability:** duplicate requests do not grant permissions twice; connector failures leave an explicit incomplete status with an owner.
+9. **Auditing:** trace request, approval, policy version, provisioning command, result, and verification timestamp.
 
-### 1.2. Sản phẩm cần bàn giao
+### 1.2. Deliverables
 
-| Sản phẩm | Yêu cầu tối thiểu | Bằng chứng |
+| Deliverable | Minimum Requirement | Evidence |
 | --- | --- | --- |
-| Mô hình access request | Schema + trạng thái + quy tắc chuyển trạng thái | Ví dụ JSON và bảng chuyển trạng thái |
-| Entitlement catalog | Role, hành động, tài nguyên, mức nhạy cảm, owner, expiry | Ma trận quyền và policy có phiên bản |
-| Approval workflow | Manager/app owner, SoD, chống tự phê duyệt | Hồ sơ approver, quyết định, lý do |
-| Provisioning workflow | IdP group hoặc SCIM/API/mock adapter có readback | Ảnh chụp trạng thái hoặc log thử nghiệm |
-| Lifecycle hooks | Joiner, Mover, Leaver, quyền tạm thời hết hạn | Kịch bản trạng thái trước/sau |
-| Mã mẫu | Một chương trình Java 17 mô phỏng end-to-end | Kết quả chạy được từ dữ liệu giả |
-| Bộ kiểm thử | Tình huống hợp lệ, bị từ chối, đồng bộ lỗi và quyền tồn dư | Expected/Actual, PASS/FAIL, evidence |
-| Runbook và kiểm toán | Cách khắc phục lỗi, ngoại lệ, chủ trách nhiệm | Audit trail + mẫu báo cáo |
+| Access request model | Schema + states + state transition rules | JSON example and state transition table |
+| Entitlement catalog | Role, action, resource, sensitivity tier, owner, expiry | Permission matrix and versioned policy |
+| Approval workflow | Manager/app owner, SoD, anti-self-approval | Approver record, decision, reason |
+| Provisioning workflow | IdP group or SCIM/API/mock adapter with readback | State screenshots or test logs |
+| Lifecycle hooks | Joiner, Mover, Leaver, temporary access expiration | Before/after state scenarios |
+| Sample code | A Java 17 program simulating end-to-end | Runnable output on dummy data |
+| Test suite | Valid, rejected, sync failure, and residual access cases | Expected/Actual, PASS/FAIL, evidence |
+| Runbook and audit | Failure remediation, exceptions, responsible owners | Audit trail + report template |
 
-**Giới hạn an toàn:** dùng dữ liệu và account **giả lập** trong môi trường được phép. Không thử cấp đặc quyền production, khóa tài khoản người khác hoặc sử dụng token thật. Dự án này tập trung vào quy trình IAM, không hướng dẫn né kiểm soát của hệ thống.
+**Safety boundaries:** use **simulated** data and accounts in an authorized environment. Never attempt to grant production privileges, lock real accounts, or use real tokens. This project focuses on IAM workflows, not bypassing system controls.
 
-## 2. Đề bài nghiệp vụ DemoCo
+## 2. DemoCo Business Case
 
-Doanh nghiệp giả lập DemoCo dùng một **HRIS** làm nguồn trạng thái nhân viên, một **IdP** hỗ trợ SSO, một ứng dụng **CRM** quản lý ticket, một **Finance Portal** cho báo cáo và một kho mã phục vụ CI/CD. Có cả nhân viên, nhà thầu có sponsor và danh tính máy.
+Simulated enterprise DemoCo uses an **HRIS** as its employee status source, an **IdP** supporting SSO, a **CRM** app for tickets, a **Finance Portal** for reporting, and a code repository for CI/CD. It has employees, sponsored contractors, and machine identities.
 
-**Nhân vật:** An, mã **EMP-LAB-017**, được HR xác nhận là nhân viên Support đang hoạt động. An cần tạm thời **xuất báo cáo CRM** để làm một nhiệm vụ được giao. Đây là quyền nhạy cảm hơn quyền đọc/sửa ticket bình thường và cần chủ dữ liệu phê duyệt.
+**Persona:** An, ID **EMP-LAB-017**, is confirmed by HR as an active Support employee. An temporarily needs to **export CRM reports** for an assigned task. This is more sensitive than regular ticket read/update permissions and requires data owner approval.
 
-Các role/entitlement giả định:
+Assumed roles/entitlements:
 
-| Entitlement | Tài nguyên/hành động | Ai có thể yêu cầu | Người quyết định | Giới hạn |
+| Entitlement | Resource / Action | Who Can Request | Decision Maker | Constraints |
 | --- | --- | --- | --- | --- |
-| **CRM-Ticket-Reader** | tickets:read trong team | Nhân viên Support hợp lệ | Có thể theo role chuẩn | Chỉ team/tenant được giao |
-| **CRM-Ticket-Editor** | tickets:update trong team | Nhân viên Support hợp lệ | Theo role catalog | Không xóa hoặc export dữ liệu |
-| **CRM-Data-Export** | customers:export | Người được giao nhiệm vụ | **Chủ dữ liệu CRM** | Lý do rõ, scope hẹp, thời hạn |
-| **Finance-Report-Viewer** | finance:reports:read | Nhân viên Finance | Quản lý/chủ hệ thống tùy policy | Chỉ tenant/phạm vi liên quan |
-| **Finance-Payment-Approver** | payments:approve | Người được ủy quyền | Chủ hệ thống và kiểm soát SoD | Không tự duyệt giao dịch mình tạo |
-| **Deploy-Production** | deploy:production | Workload/đội vận hành phù hợp | Chủ nền tảng + kiểm soát rủi ro | JIT/thời hạn, scope dịch vụ |
+| **CRM-Ticket-Reader** | `tickets:read` within team | Valid Support staff | Can follow standard role | Assigned team/tenant only |
+| **CRM-Ticket-Editor** | `tickets:update` within team | Valid Support staff | Per role catalog | No deleting or exporting data |
+| **CRM-Data-Export** | `customers:export` | Assigned personnel | **CRM Data Owner** | Clear justification, narrow scope, time limit |
+| **Finance-Report-Viewer** | `finance:reports:read` | Finance staff | Manager/system owner per policy | Relevant tenant/scope only |
+| **Finance-Payment-Approver** | `payments:approve` | Authorized personnel | System owner + SoD control | Cannot approve own transactions |
+| **Deploy-Production** | `deploy:production` | Appropriate workload/ops team | Platform owner + risk control | JIT/time-bound, service scope |
 
-**Yêu cầu chính của bài lab:** An tự yêu cầu quyền **CRM-Data-Export** trong bảy ngày, chọn phạm vi dự án thử nghiệm và nêu mục đích nghiệp vụ. Hệ thống phải xác minh An còn active và thuộc phạm vi dự án, lấy danh tính người phê duyệt từ cấu hình owner được tin cậy, chống tự phê duyệt, kiểm tra SoD và chỉ sau khi được duyệt mới gọi adapter cấp quyền.
+**Primary lab requirement:** An requests **CRM-Data-Export** for seven days, selects the test project scope, and states the business purpose. The system must verify An is still active and assigned to the project, retrieve the approver identity from trusted owner config, block self-approval, check SoD, and call the provisioning adapter only after approval.
 
-### 2.1. Ba biến thể bắt buộc
+### 2.1. Three Mandatory Variants
 
-1. **Joiner:** An mới gia nhập, chưa đến ngày bắt đầu. Request có thể được ghi nhận theo quy trình nhưng không được mở quyền dữ liệu trước thời điểm chính sách cho phép.
-2. **Mover:** An chuyển từ Support sang Finance trong lúc request còn chờ hoặc quyền export đang có hiệu lực. Policy phải đánh giá lại căn cứ; không tích lũy quyền cũ.
-3. **Leaver:** HR phát sự kiện nghỉ việc. Request đang chờ không được cấp quyền về sau; quyền đã cấp phải đi vào luồng thu hồi và được xác minh tại hệ đích.
+1. **Joiner:** An just joined and has not reached the start date. The request may be recorded by the workflow, but data permissions must not open before policy permits.
+2. **Mover:** An transfers from Support to Finance while the request is pending or export access is active. Policy must re-evaluate eligibility; old permissions must not accumulate.
+3. **Leaver:** HR emits a termination event. Pending requests must not provision later; granted access must enter revocation and be verified at the target.
 
-### 2.2. Tiêu chí hoàn tất nghiệp vụ
+### 2.2. Business Completion Criteria
 
-Yêu cầu **APPROVED** chỉ có nghĩa quyết định phê duyệt đã hợp lệ. Yêu cầu **FULFILLED/VERIFIED** chỉ khi entitlement thực tế khớp chính sách và giới hạn đã duyệt. Hết hạn hoặc mất căn cứ truy cập phải chuyển tới thu hồi; trạng thái **REVOKED** chỉ được ghi khi đã kiểm chứng ở đích. Nếu connector chưa xác minh xong, phải giữ **PENDING_VERIFICATION/PARTIAL/FAILED** với người xử lý.
+An **APPROVED** request only means the approval decision is valid. **FULFILLED/VERIFIED** applies only when actual target entitlements match the approved policy and boundaries. Expiration or loss of access basis must trigger revocation; **REVOKED** is recorded only after verification at the target. If the connector has not finished verifying, maintain **PENDING_VERIFICATION/PARTIAL/FAILED** with an assigned owner.
 
-Đừng đánh đồng **quy trình tạo yêu cầu** với **nút nhấn cấp quyền**. Một người dùng có thể được xác thực thành công bởi SSO nhưng không có quyền yêu cầu bất kỳ entitlement nào; người có quyền tạo request cũng không tự động có quyền phê duyệt hoặc provision.
+Do not equate **a request creation workflow** with **a grant-permission button**. A user may successfully authenticate via SSO yet lack permission to request any entitlement; someone allowed to create a request also does not automatically gain approval or provisioning authority.
 
-## 3. Kiến trúc dự án
+## 3. Project Architecture
 
 ~~~mermaid
 flowchart TD
-    USER["Người dùng / Manager / Sponsor"] --> PORTAL["Access Request Portal<br/>Authentication + Input Validation"]
+    USER["User / Manager / Sponsor"] --> PORTAL["Access Request Portal<br/>Authentication + Input Validation"]
     HR["HRIS / Contractor Registry"] --> POLICY["Policy + Identity State"]
     CATALOG["Entitlement Catalog<br/>Owner / Risk / TTL / SoD"] --> POLICY
     PORTAL --> REQUEST["Access Request Service<br/>Request ID + State"]
     REQUEST --> POLICY
-    POLICY -->|Từ chối| REJECT["REJECTED / Audit"]
-    POLICY -->|Cần duyệt| APPROVAL["Approval Engine<br/>Owner + SoD + Delegation"]
+    POLICY -->|Deny| REJECT["REJECTED / Audit"]
+    POLICY -->|Needs approval| APPROVAL["Approval Engine<br/>Owner + SoD + Delegation"]
     APPROVAL -->|Approved| PROVISION["Provisioning Orchestrator"]
     APPROVAL -->|Rejected| REJECT
-    POLICY -->|Quyền chuẩn hợp lệ| PROVISION
+    POLICY -->|Valid standard role| PROVISION
     PROVISION --> IDP["IdP Groups / User State"]
     PROVISION --> SCIM["SCIM / App APIs / Manual Tasks"]
     IDP --> RECON["Readback / Reconciliation"]
     SCIM --> RECON
-    RECON -->|Khớp| FULFILLED["FULFILLED + Audit"]
-    RECON -->|Chưa khớp| EX["PENDING / FAILED + Owner"]
+    RECON -->|Matches| FULFILLED["FULFILLED + Audit"]
+    RECON -->|Mismatch| EX["PENDING / FAILED + Owner"]
     FULFILLED --> EXPIRY["TTL / Mover / Leaver / Access Review"]
     EXPIRY --> REVOKE["Revoke + Readback"]
     REQUEST --> AUDIT["Append-only Audit Events"]
@@ -96,25 +96,25 @@ flowchart TD
     REVOKE --> AUDIT
 ~~~
 
-**Không phải mọi hệ thống cần tách thành từng microservice.** Sơ đồ nhấn mạnh trách nhiệm logic: request không tự cấp quyền, approval không phải readback, và thu hồi có lifecycle riêng. Có thể triển khai tất cả trong một chương trình lab nhưng vẫn tách interface và trạng thái để dễ kiểm thử.
+**Not every system must be split into microservices.** The diagram highlights logical responsibilities: requests do not self-provision, approvals are not readback, and revocation has its own lifecycle. Everything can run in a single lab program while separating interfaces and states for testability.
 
-### 3.1. Các vai trò và ranh giới tin cậy
+### 3.1. Roles and Trust Boundaries
 
-| Vai trò | Được làm gì? | Không được mặc nhiên làm gì? |
+| Role | What Can They Do? | What Must They Not Do by Default? |
 | --- | --- | --- |
-| Requester | Tạo, xem yêu cầu thuộc phạm vi của mình; hủy trước khi xử lý nếu policy cho phép | Tự phê duyệt hoặc sửa trạng thái provisioning |
-| Manager/Sponsor | Xác nhận nhu cầu công việc/hợp đồng trong phạm vi | Duyệt quyền dữ liệu nhạy cảm nếu không phải owner có thẩm quyền |
-| Resource Owner | Quyết định quyền truy cập tài nguyên và giới hạn scope | Bỏ qua kiểm tra tình trạng nhân sự/SoD |
-| IAM Policy Engine | Kiểm tra policy, phiên bản, SoD, trạng thái | Tin mọi thuộc tính client gửi là sự thật |
-| IAM Orchestrator | Gọi adapter sau quyết định hợp lệ, kiểm chứng target | Tự cấp thêm quyền nằm ngoài quyết định |
-| App Owner | Quản lý connector/role mapping, hỗ trợ sự cố | Thay đổi quyền mà không có audit hoặc quy trình ngoại lệ |
-| Auditor | Xem bằng chứng, đánh giá tuân thủ và sai lệch | Chỉnh log hoặc tự dùng quyền quản trị ngoài thẩm quyền |
+| Requester | Create, view requests within their scope; cancel before processing if policy allows | Self-approve or alter provisioning status |
+| Manager/Sponsor | Confirm business/contract need within scope | Approve sensitive data permissions unless an authorized owner |
+| Resource Owner | Decide resource access and restrict scope | Bypass HR status or SoD checks |
+| IAM Policy Engine | Check policy, version, SoD, state | Blindly trust all client-sent attributes as truth |
+| IAM Orchestrator | Call adapters after valid decisions, verify target | Grant extra permissions outside the decision |
+| App Owner | Manage connectors/role mappings, assist incidents | Modify permissions without audit or exception process |
+| Auditor | View evidence, assess compliance and drift | Alter logs or exercise admin privileges outside scope |
 
-Danh tính **người gửi yêu cầu** đến từ session đã xác thực. Danh tính **người hưởng quyền** có thể là requester hoặc người khác khi nghiệp vụ cho phép (ví dụ manager yêu cầu cho thành viên), nhưng phải được xác thực ủy quyền. **Approver** phải lấy từ cấu hình owner/đơn vị và chính sách, không lấy giá trị mà requester tự gửi để có thể tự phê duyệt.
+The **requester's** identity comes from the authenticated session. The **beneficiary's** identity may be the requester or someone else when business rules allow (e.g., a manager requesting for a report), but delegation must be verified. **Approvers** must be resolved from owner/org registries and policy, never from a value submitted by the requester to enable self-approval.
 
-## 4. Đặc tả access request
+## 4. Access Request Specification
 
-### 4.1. JSON mẫu cho yêu cầu cấp quyền có hạn
+### 4.1. Sample JSON for a Time-Bound Access Request
 
 ~~~json
 {
@@ -128,7 +128,7 @@ Danh tính **người gửi yêu cầu** đến từ session đã xác thực. D
     "tenantId": "TENANT-LAB-01",
     "projectId": "PROJECT-LAB-07"
   },
-  "businessJustification": "Xuất báo cáo dự án tuần",
+  "businessJustification": "Export weekly project report",
   "requestedAt": "2026-11-23T09:00:00+07:00",
   "effectiveAt": "2026-11-24T09:00:00+07:00",
   "expiresAt": "2026-12-01T09:00:00+07:00",
@@ -137,89 +137,89 @@ Danh tính **người gửi yêu cầu** đến từ session đã xác thực. D
 }
 ~~~
 
-Đây là **schema nghiệp vụ minh họa**, không phải chuẩn SCIM hay một payload chuẩn của IdP. Trong một API thật, server phải tự phát sinh **requestId, requesterId, requestedAt** và các trường audit đáng tin. Thông tin như **owner, approver, identitySourceVersion, policyVersion** do server tra nguồn đáng tin, không cho client tùy ý ghi để vượt kiểm soát.
+This is an **illustrative business schema**, not a SCIM standard or IdP payload. In a real API, the server must generate **requestId, requesterId, requestedAt**, and trusted audit fields. Fields like **owner, approver, identitySourceVersion, policyVersion** are resolved by the server from trusted sources, never freely writable by clients to bypass controls.
 
-### 4.2. Bộ trường và nguồn dữ liệu
+### 4.2. Field Set and Authoritative Sources
 
-| Trường | Nguồn tin cậy | Kiểm tra |
+| Field | Authoritative Source | Validation |
 | --- | --- | --- |
-| requestId / createdAt | Access Request Service | Duy nhất; hỗ trợ idempotency |
-| requesterId | Authenticated principal | Có quyền tạo request cho subjectId mục tiêu |
-| subjectId | HRIS/sponsor/workload registry | Tồn tại, trạng thái hợp lệ, ID ổn định |
-| targetSystem / entitlementId | Entitlement catalog | Có owner, mapping và khả năng cấp/thu hồi |
-| resourceScope | Catalog + thuộc tính tài nguyên | Thuộc tenant, project, team hợp lệ |
-| businessJustification | Người yêu cầu | Có nội dung hữu ích; không thay thế phê duyệt |
-| effectiveAt / expiresAt | Người yêu cầu + policy | Thời hạn hợp lý, không vượt TTL tối đa |
-| approvers | Policy/owner registry | Không do requester tự chọn tùy ý |
-| policyVersion | Chính sách IAM | Xác định quy tắc đã quyết định |
-| decision / decidedAt | Approval Engine | Gắn danh tính approver đáng tin |
-| targetAccountId | Provisioning connector | Mapping với account thực tế của app |
-| verifiedAt / actualEntitlements | Target readback | Chứng minh quyền thực tế ở đích |
+| `requestId` / `createdAt` | Access Request Service | Unique; supports idempotency |
+| `requesterId` | Authenticated principal | Authorized to create requests for target `subjectId` |
+| `subjectId` | HRIS/sponsor/workload registry | Exists, valid state, stable ID |
+| `targetSystem` / `entitlementId` | Entitlement catalog | Has owner, mapping, and grant/revoke capability |
+| `resourceScope` | Catalog + resource attributes | Belongs to valid tenant, project, team |
+| `businessJustification` | Requester | Meaningful text; never store secrets/tokens here |
+| `effectiveAt` / `expiresAt` | Requester + policy | Reasonable timeframe, within max TTL |
+| `approvers` | Policy/owner registry | Not arbitrarily chosen by requester |
+| `policyVersion` | IAM policy | Identifies rules applied to decision |
+| `decision` / `decidedAt` | Approval Engine | Bound to trusted approver identity |
+| `targetAccountId` | Provisioning connector | Mapped to actual app account |
+| `verifiedAt` / `actualEntitlements` | Target readback | Proves actual permission at target |
 
-### 4.3. Quy tắc validation tối thiểu
+### 4.3. Minimum Validation Rules
 
-- [ ] Requester đã xác thực; server lấy identity và quyền gửi yêu cầu từ session tin cậy.
-- [ ] Subject tồn tại và còn quan hệ hợp lệ khi yêu cầu được quyết định/thực thi.
-- [ ] Entitlement thuộc catalog đang hỗ trợ, có owner và policy version.
-- [ ] Scope nằm trong phạm vi được yêu cầu và quyền requester được phép đề xuất.
-- [ ] Mục đích rõ; không ghi secret/token trong trường justification.
-- [ ] Thời hạn nằm trong policy; không chấp nhận expiresAt trước effectiveAt.
-- [ ] Yêu cầu quyền đặc biệt được đánh dấu cần phê duyệt độc lập.
-- [ ] Các cặp quyền xung đột SoD bị chặn hoặc chuyển xử lý ngoại lệ được ủy quyền.
-- [ ] Không chấp nhận client tự cung cấp trường “approved=true” hoặc “status=FULFILLED”.
-- [ ] Cùng idempotency key và cùng payload không tạo nhiều yêu cầu; cùng key với payload khác bị từ chối.
+- [ ] Requester is authenticated; server derives identity and submission rights from a trusted session.
+- [ ] Subject exists and maintains a valid relationship when the request is decided/executed.
+- [ ] Entitlement belongs to an active catalog entry with owner and policy version.
+- [ ] Scope falls within requested bounds and what the requester is allowed to propose.
+- [ ] Purpose is clear; no secrets/tokens written into justification fields.
+- [ ] Duration complies with policy; reject `expiresAt` before `effectiveAt`.
+- [ ] Special/privileged requests are flagged for independent approval.
+- [ ] SoD-conflicting permission pairs are blocked or routed through authorized exception handling.
+- [ ] Reject client-supplied `"approved=true"` or `"status=FULFILLED"` fields.
+- [ ] Same idempotency key and payload do not create duplicate requests; same key with different payload is rejected.
 
-### 4.4. Các trạng thái và chuyển trạng thái
+### 4.4. States and State Transitions
 
-| Trạng thái | Ý nghĩa | Chuyển hợp lệ tiếp theo |
+| State | Meaning | Valid Next Transitions |
 | --- | --- | --- |
-| DRAFT | Yêu cầu chưa gửi, chưa có ý nghĩa quyết định | SUBMITTED, CANCELLED |
-| SUBMITTED | Đã nhận; chờ validation/policy | PENDING_APPROVAL, APPROVED, REJECTED |
-| PENDING_APPROVAL | Chờ người duyệt có thẩm quyền | APPROVED, REJECTED, CANCELLED, EXPIRED |
-| APPROVED | Quyết định hợp lệ, chưa chắc đã cấp | PROVISIONING, CANCELLED, EXPIRED |
-| PROVISIONING | Đang gọi adapter/SCIM/API | PENDING_VERIFICATION, FAILED |
-| PENDING_VERIFICATION | Đã gửi lệnh, chờ actual readback | FULFILLED, FAILED |
-| FULFILLED | Quyền đã có đúng scope, expiry và kiểm chứng | REVOKING, EXPIRED_PENDING_REVOKE |
-| REVOKING | Đang thu hồi theo expiry/Mover/Leaver/review | REVOKED, FAILED |
-| REVOKED | Thu hồi được xác minh ở target | Trạng thái kết thúc |
-| REJECTED / CANCELLED | Không có quyền mới được cấp theo yêu cầu | Trạng thái kết thúc; vẫn ghi audit |
-| FAILED | Connector/policy/readback không thể hoàn tất | Retry có kiểm soát hoặc escalation |
-| EXPIRED_PENDING_REVOKE | Đã hết hạn nhưng chưa xác minh hết quyền | REVOKING hoặc xử lý ngoại lệ |
+| DRAFT | Request unsent, no decision significance | SUBMITTED, CANCELLED |
+| SUBMITTED | Received; awaiting validation/policy | PENDING_APPROVAL, APPROVED, REJECTED |
+| PENDING_APPROVAL | Awaiting authorized approver | APPROVED, REJECTED, CANCELLED, EXPIRED |
+| APPROVED | Valid decision, not yet necessarily provisioned | PROVISIONING, CANCELLED, EXPIRED |
+| PROVISIONING | Calling adapter/SCIM/API | PENDING_VERIFICATION, FAILED |
+| PENDING_VERIFICATION | Command sent, awaiting actual readback | FULFILLED, FAILED |
+| FULFILLED | Access confirmed with exact scope, expiry, and verification | REVOKING, EXPIRED_PENDING_REVOKE |
+| REVOKING | Revoking due to expiry/Mover/Leaver/review | REVOKED, FAILED |
+| REVOKED | Revocation verified at target | Terminal state |
+| REJECTED / CANCELLED | No new permission granted by this request | Terminal state; still audited |
+| FAILED | Connector/policy/readback could not complete | Controlled retry or escalation |
+| EXPIRED_PENDING_REVOKE | Expired but permission removal not yet verified | REVOKING or exception handling |
 
-**Không cho phép:** requester tự đổi SUBMITTED → FULFILLED; request REJECTED chạy lại provisioning; request APPROVED tiếp tục provision sau khi HR đã ghi Leaver có hiệu lực; expiry được ghi EXPIRED nhưng quyền thực tế vẫn còn mà không có bước REVOKE. Workflow phải theo dõi hai khái niệm riêng: **decision status** và **fulfillment status** nếu một chuỗi enum duy nhất khó biểu diễn trạng thái thực tế.
+**Disallowed transitions:** requester changing SUBMITTED → FULFILLED; REJECTED request re-entering provisioning; APPROVED request provisioning after HR recorded an effective Leaver; expiry marked EXPIRED while actual access persists without a REVOKE step. Workflows should track **decision status** and **fulfillment status** separately if a single enum cannot cleanly represent real state.
 
-### 4.5. Sơ đồ vòng đời request
+### 4.5. Request Lifecycle Diagram
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> SUBMITTED
-    SUBMITTED --> PENDING_APPROVAL: policy cần duyệt
-    SUBMITTED --> APPROVED: quyền chuẩn tự động theo policy
-    SUBMITTED --> REJECTED: thiếu điều kiện / policy deny
-    PENDING_APPROVAL --> APPROVED: duyệt hợp lệ
-    PENDING_APPROVAL --> REJECTED: từ chối
-    APPROVED --> PROVISIONING: đúng thời điểm + identity hợp lệ
-    PROVISIONING --> PENDING_VERIFICATION: adapter đã xử lý
-    PENDING_VERIFICATION --> FULFILLED: readback đúng mục tiêu
-    PENDING_VERIFICATION --> FAILED: không khớp / timeout
-    FAILED --> PENDING_VERIFICATION: retry an toàn
+    SUBMITTED --> PENDING_APPROVAL: policy requires approval
+    SUBMITTED --> APPROVED: auto-approved standard access per policy
+    SUBMITTED --> REJECTED: missing criteria / policy deny
+    PENDING_APPROVAL --> APPROVED: valid approval
+    PENDING_APPROVAL --> REJECTED: denied
+    APPROVED --> PROVISIONING: effective time + valid identity
+    PROVISIONING --> PENDING_VERIFICATION: adapter processed
+    PENDING_VERIFICATION --> FULFILLED: readback matches target
+    PENDING_VERIFICATION --> FAILED: mismatch / timeout
+    FAILED --> PENDING_VERIFICATION: safe retry
     FULFILLED --> REVOKING: expiry / Mover / Leaver
-    REVOKING --> REVOKED: readback mất quyền
-    REVOKING --> FAILED: chưa thể xác minh
+    REVOKING --> REVOKED: readback confirms removal
+    REVOKING --> FAILED: unable to verify
     REJECTED --> [*]
     REVOKED --> [*]
 ~~~
 
-Sơ đồ cố ý giản lược một số nhánh **CANCELLED**, **SCHEDULED** và trường hợp đã được phê duyệt nhưng chưa đến effectiveAt. Khi tự triển khai hãy thêm nhánh này, đồng thời xác định hành vi khi trạng thái HR thay đổi **sau approval nhưng trước provisioning**.
+The diagram intentionally omits branches for **CANCELLED**, **SCHEDULED**, and approved requests before `effectiveAt`. Add these branches when implementing, and define behavior when HR state changes **after approval but before provisioning**.
 
-## 5. Entitlement catalog và chính sách quyết định
+## 5. Entitlement Catalog and Decision Policy
 
-### 5.1. Mỗi quyền phải có một bản ghi có thể kiểm toán
+### 5.1. Every Permission Must Have an Auditable Record
 
 ~~~yaml
 entitlementId: CRM-Data-Export
 targetSystem: crm-lab
-description: "Xuất báo cáo khách hàng thuộc dự án được giao"
+description: "Export customer reports belonging to assigned project"
 actions: [customers:export]
 scopeAttributes: [tenantId, projectId]
 eligibleDepartments: [Support, Analytics]
@@ -232,24 +232,24 @@ revocationMethod: APP_API_AND_VERIFICATION
 policyVersion: iam-lab-v3
 ~~~
 
-Đây là catalog minh họa: các giới hạn, chủ sở hữu và SLA trong hệ thống thật phải được quyết định theo rủi ro của tổ chức. **MaxDurationHours=168** là giới hạn giả định bảy ngày cho lab, không phải khuyến nghị chung cho mọi quyền xuất dữ liệu.
+This is an illustrative catalog: limits, owners, and SLAs in real systems must be decided by organizational risk. **MaxDurationHours=168** is a seven-day lab assumption, not a universal recommendation for all data export permissions.
 
-### 5.2. RBAC để xác định quyền cơ bản
+### 5.2. RBAC for Baseline Permissions
 
-**RBAC (Role-Based Access Control)** ánh xạ vị trí công việc sang quyền phổ biến. Chẳng hạn Support-Agent có quyền đọc và sửa ticket trong team; Finance-Analyst có quyền đọc báo cáo tài chính theo phạm vi; không role cơ bản nào mặc nhiên có quyền xuất toàn bộ dữ liệu khách hàng.
+**RBAC (Role-Based Access Control)** maps job positions to common permissions. For instance, `Support-Agent` can read and update team tickets; `Finance-Analyst` can read scoped financial reports; no baseline role grants exporting all customer data by default.
 
-| Role | Entitlement cơ bản | Cần request riêng |
+| Role | Baseline Entitlements | Requires Separate Request |
 | --- | --- | --- |
 | Support-Agent | CRM-Ticket-Reader, CRM-Ticket-Editor | CRM-Data-Export |
 | Finance-Analyst | Finance-Report-Viewer | Finance-Payment-Approver |
 | Engineer | Repo-Read, CI-View | Deploy-Production |
-| Contractor-Support | CRM-Ticket-Reader có thời hạn | Sửa ticket hoặc export nếu được phép theo hợp đồng |
+| Contractor-Support | Time-bound CRM-Ticket-Reader | Ticket editing or export if contractually permitted |
 
-Role catalog cần có phiên bản và người chịu trách nhiệm. Không nên cho requester gõ tự do một chuỗi như **SuperAdmin** để adapter tự cấp nếu catalog không định nghĩa quyền đó.
+The role catalog needs versioning and accountable owners. Never allow a requester to type an arbitrary string like **SuperAdmin** for the adapter to provision if the catalog does not define it.
 
-### 5.3. ABAC để giới hạn theo ngữ cảnh
+### 5.3. ABAC for Contextual Restrictions
 
-**ABAC (Attribute-Based Access Control)** đánh giá thuộc tính của **chủ thể, tài nguyên, hành động, bối cảnh**. Ví dụ giả mã:
+**ABAC (Attribute-Based Access Control)** evaluates attributes of **subject, resource, action, and context**. Example pseudocode:
 
 ~~~text
 canRequestExport(subject, resource, context):
@@ -261,158 +261,158 @@ canRequestExport(subject, resource, context):
   AND context.authenticatedRequester == true
 ~~~
 
-**Quan trọng:** ABAC chỉ hoạt động đúng khi thuộc tính có nguồn đáng tin và được cập nhật. Không cho client tự gửi department hoặc assignedProjects để vượt kiểm soát; thông tin tenant và dự án phải được xác minh ở dữ liệu phía server.
+**Important:** ABAC works properly only when attributes come from trusted, up-to-date sources. Never allow clients to supply `department` or `assignedProjects` to bypass controls; tenant and project assignments must be verified from server-side data.
 
 ### 5.4. Segregation of Duties (SoD)
 
-Xung đột phân nhiệm có thể là **tĩnh** (không nên cùng giữ hai role) hoặc **động** (một người được phép có role nhưng không được tự duyệt giao dịch do mình tạo). Ví dụ trong Finance:
+Duty conflicts may be **static** (never hold two roles simultaneously) or **dynamic** (allowed to hold a role, but forbidden from approving one's own transaction). Finance examples:
 
-- Người tạo lệnh thanh toán không được tự phê duyệt **cùng lệnh** nếu chính sách cấm.
-- Người yêu cầu một đặc quyền nhạy cảm không được tự phê duyệt chính request đó.
-- Một người vừa quản lý role catalog vừa trực tiếp xét quyền của bản thân có thể cần approver độc lập.
+- The payment creator must not self-approve **the same payment** if prohibited by policy.
+- A requester of a sensitive privilege must not self-approve that request.
+- Someone who both manages the role catalog and reviews their own access may require an independent approver.
 
-| SoD check | Kết quả cần có |
+| SoD Check | Required Outcome |
 | --- | --- |
-| Người duyệt trùng requester hoặc beneficiary | Từ chối quyết định hoặc định tuyến approver khác theo chính sách |
-| Role hiện có xung đột role mới | Chặn grant hoặc yêu cầu thay đổi quyền/ngoại lệ hợp lệ |
-| Thao tác tạo và duyệt giao dịch bởi cùng người | Backend chặn dựa trên từng giao dịch khi áp dụng SoD động |
-| Người duyệt không còn owner hợp lệ | Không chấp nhận phê duyệt; định tuyến lại theo owner registry |
-| Phê duyệt đã hết hạn trước khi provision | Yêu cầu đánh giá lại, không thực thi quyết định cũ |
+| Approver matches requester or beneficiary | Reject decision or route to another approver per policy |
+| Existing role conflicts with new role | Block grant or require role change / valid exception |
+| Same person creates and approves transaction | Backend blocks per transaction when dynamic SoD applies |
+| Approver is no longer a valid owner | Reject approval; reroute per owner registry |
+| Approval expired before provisioning | Require re-evaluation, do not execute stale decision |
 
-Không gộp **override khẩn cấp** vào một cờ do requester tự đặt. Nếu tổ chức cho phép ngoại lệ SoD, cần người có thẩm quyền, biện pháp bù trừ, thời hạn và hậu kiểm.
+Do not bundle an **emergency override** into a requester-set flag. If an organization allows SoD exceptions, require an authorized approver, compensating controls, expiration, and post-review.
 
-### 5.5. Chính sách phê duyệt theo mức rủi ro
+### 5.5. Risk-Based Approval Policy
 
-| Mức rủi ro | Ví dụ | Duyệt tối thiểu gợi ý | Kiểm soát hậu kiểm |
+| Risk Tier | Example | Suggested Minimum Approval | Post-Grant Controls |
 | --- | --- | --- | --- |
-| LOW | Quyền xem tài liệu công việc theo role chuẩn | Tự động nếu policy cho phép | Audit và access review |
-| MEDIUM | Quyền cập nhật ticket trong team | Manager hoặc role catalog theo quy trình | Rà soát khi Mover |
-| HIGH | Quyền export dữ liệu khách hàng | Chủ dữ liệu có thẩm quyền | Time-bound, log export, expiry |
-| PRIVILEGED | Quyền deploy/admin production | Chủ hệ thống + kiểm soát độc lập theo policy | JIT/PAM, MFA mạnh, session log |
+| LOW | Standard role work document viewing | Automatic if policy allows | Auditing and access reviews |
+| MEDIUM | Team ticket updates | Manager or role catalog per process | Review on Mover |
+| HIGH | Customer data export | Authorized data owner | Time-bound, export logs, expiry |
+| PRIVILEGED | Production deploy/admin access | System owner + independent control per policy | JIT/PAM, strong MFA, session logs |
 
-Đây chỉ là **ma trận lab**, không phải yêu cầu pháp lý chung. Khi triển khai thật, phân loại dựa trên dữ liệu, môi trường, SoD, khả năng lạm dụng và quy định cụ thể.
+This is a **lab matrix** only, not universal regulatory compliance. In real deployments, classify based on data, environment, SoD, abuse potential, and specific regulations.
 
-## 6. Luồng tạo access request từng bước
+## 6. Step-by-Step Access Request Flow
 
-### Bước 1 — Xác thực người gửi và xác định beneficiary
+### Step 1 — Authenticate Sender and Identify Beneficiary
 
-Người dùng vào portal qua cơ chế xác thực phù hợp như **IdP/SSO**, có MFA theo yêu cầu. Portal lấy requesterId từ session đã xác minh. Nếu một manager yêu cầu thay cho thành viên, hệ thống kiểm tra quan hệ manager–nhân viên trong nguồn đáng tin; chỉ cho yêu cầu đúng phạm vi được ủy quyền.
+Users enter the portal via appropriate authentication such as **IdP/SSO**, with MFA as required. The portal retrieves `requesterId` from the verified session. If a manager requests on behalf of a report, the system verifies the manager–employee relationship in an authoritative source, allowing requests only within delegated bounds.
 
-**Kỳ vọng:** không được tạo request cho một subjectId bất kỳ chỉ bằng cách sửa ID trong body hoặc URL. Đây là kiểm soát object-level authorization ngay tại portal.
+**Expectation:** users must not be able to create a request for an arbitrary `subjectId` merely by editing an ID in the request body or URL. This is object-level authorization right at the portal.
 
-### Bước 2 — Chọn quyền từ catalog và giải thích nhu cầu
+### Step 2 — Select Permission from Catalog and Explain Need
 
-Người dùng chọn hệ đích, entitlement, scope, ngày bắt đầu, thời hạn và lý do. Form cần cho thấy **ý nghĩa quyền**, độ nhạy cảm, owner, mức phê duyệt và hạn tối đa để tránh lựa chọn role rộng vì không hiểu.
+The user selects target system, entitlement, scope, start date, duration, and justification. The form should show **permission meaning**, sensitivity, owner, approval level, and maximum duration to discourage choosing overly broad roles out of confusion.
 
-**Kỳ vọng:** không xuất hiện lựa chọn SuperAdmin tùy tiện; quyền CRM-Data-Export phải yêu cầu scope dự án và expiry.
+**Expectation:** no arbitrary `SuperAdmin` option appears; `CRM-Data-Export` requires project scope and expiration.
 
-### Bước 3 — Kiểm tra chính sách trước khi tạo yêu cầu
+### Step 3 — Pre-Creation Policy Checks
 
-Hệ thống xác định:
+The system verifies:
 
-1. Subject còn quan hệ làm việc/hợp đồng hợp lệ tại thời điểm cần cấp?
-2. Requester có quyền yêu cầu cho subject này?
-3. Resource, tenant, project có thuộc phạm vi được phép?
-4. Quyền yêu cầu có trong catalog còn hiệu lực?
-5. Có cần phê duyệt, kiểm tra SoD hoặc kiểm tra quyền đã có?
-6. Có grant tương đương đang hoạt động hoặc request trùng cần hợp nhất?
-7. EffectiveAt/expiresAt hợp lệ so với trạng thái nguồn và policy?
+1. Does the subject still have a valid employment/contract relationship at the needed time?
+2. Is the requester authorized to request for this subject?
+3. Are the resource, tenant, and project within allowed scope?
+4. Is the requested permission active in the catalog?
+5. Is approval, SoD checking, or existing-grant checking required?
+6. Is there an equivalent active grant or duplicate request to merge?
+7. Are `effectiveAt`/`expiresAt` valid relative to source status and policy?
 
-Nếu thiếu thuộc tính nguồn đáng tin, **không tự cấp quyền**. Từ chối hoặc cách ly để bổ sung thông tin, tùy chính sách. Lưu lý do quyết định mà không lộ chi tiết dữ liệu nhạy cảm cho requester không có quyền.
+If authoritative source attributes are missing, **do not grant access**. Deny or quarantine for data completion per policy. Record the denial reason without leaking sensitive details to unauthorized requesters.
 
-### Bước 4 — Tạo request ở trạng thái SUBMITTED/PENDING_APPROVAL
+### Step 4 — Create Request in SUBMITTED/PENDING_APPROVAL
 
-Tạo mã request duy nhất, lưu bản chụp các giá trị đã xác minh và nguồn tham chiếu. Nếu yêu cầu thuộc quyền chuẩn **được policy phê duyệt trước**, có thể chuyển sang APPROVED tự động; nếu nhạy cảm, tạo nhiệm vụ cho approver hợp lệ từ owner registry. Đã tạo ticket không có nghĩa entitlement có hiệu lực.
+Generate a unique request ID and snapshot verified values and reference sources. If the request covers standard **policy-preapproved** access, it can auto-transition to APPROVED; if sensitive, assign a task to the valid approver from the owner registry. Creating a ticket does not mean the entitlement is active.
 
-### Bước 5 — Quyết định của approver
+### Step 5 — Approver Decision
 
-Approver đăng nhập độc lập, được kiểm tra thẩm quyền **tại thời điểm quyết định**, xem rõ subject, quyền, scope, lý do, thời hạn, xung đột và rủi ro.
+The approver logs in independently, has authority verified **at decision time**, and reviews subject, permission, scope, justification, duration, conflicts, and risk.
 
-Quyết định có thể **APPROVE**, **REJECT**, **REQUEST_MORE_INFO** hoặc **APPROVE_REDUCED_SCOPE** nếu workflow hỗ trợ. Nếu giảm scope, cần lưu scope cuối cùng được duyệt; không cấp theo scope rộng của request ban đầu.
+Decisions may be **APPROVE**, **REJECT**, **REQUEST_MORE_INFO**, or **APPROVE_REDUCED_SCOPE** if supported. If scope is reduced, store the final approved scope; never provision the original broader scope.
 
-**Chống tự phê duyệt:** requester không thể đổi approverId trong API hay gửi quyết định cho chính mình. Với trường hợp manager cũng là beneficiary, áp dụng cơ chế approver độc lập được quy định.
+**Anti-self-approval:** requesters cannot modify `approverId` in the API or submit decisions for themselves. Where a manager is also the beneficiary, apply the designated independent approver rule.
 
-### Bước 6 — Kiểm tra lại trạng thái trước provision
+### Step 6 — Re-Check State Before Provisioning
 
-Đây là chặng dễ bị bỏ sót: **giữa lúc được duyệt và lúc cấp quyền**, nhân viên có thể Mover, Leaver, hợp đồng hết hạn hoặc policy thay đổi. Trình điều phối phải lấy **trạng thái nguồn mới nhất** và so version/effectiveAt trước thao tác grant. Một quyết định duyệt cũ không được bật quyền cho người đã nghỉ.
+This step is frequently missed: **between approval and provisioning**, an employee might Mover, Leaver, reach contract end, or see policy changes. The orchestrator must fetch the **latest source state** and compare version/`effectiveAt` before granting. An old approval must never enable access for a departed employee.
 
-Nếu quyền mới xung đột với role đang có, hệ thống phải chặn hoặc xử lý theo workflow Mover/SoD, không âm thầm bổ sung.
+If the new permission conflicts with existing roles, the system must block or process via Mover/SoD workflows rather than silently adding it.
 
-### Bước 7 — Cấp quyền qua IdP, SCIM hoặc API ứng dụng
+### Step 7 — Provision via IdP, SCIM, or Application API
 
-| Kênh | Có thể làm gì? | Phải xác minh gì? |
+| Channel | What Can It Do? | What Must Be Verified? |
 | --- | --- | --- |
-| **IdP groups** | Thêm user vào group làm đầu vào quyền | Group đã đồng bộ, role hiệu lực ở app có đúng không |
-| **SCIM User/Group** | Tạo/cập nhật user, membership ở app hỗ trợ | User, group/membership và entitlement ở hệ đích |
-| **API ứng dụng** | Cấp role, ACL, scope hoặc grant trực tiếp | Quyền hiệu lực đúng subject, scope, TTL |
-| **PAM/JIT** | Bật đặc quyền tạm thời | Quyền, phiên và giới hạn thời gian |
-| **Manual task** | Admin app thực hiện với sản phẩm không có API phù hợp | Người thực hiện, trạng thái thật, bằng chứng |
+| **IdP groups** | Add user to group as permission input | Did the group sync, and is the effective role right in the app? |
+| **SCIM User/Group** | Create/update user and membership in supporting apps | User, group/membership, and entitlement at target |
+| **Application API** | Directly grant role, ACL, scope, or entitlement | Effective permission for exact subject, scope, TTL |
+| **PAM/JIT** | Enable temporary privileged access | Permissions, sessions, and time bounds |
+| **Manual task** | App admin acts on products lacking suitable APIs | Performer, actual state, and evidence |
 
-Không dùng **SSO login thành công** làm bằng chứng đã có quyền. SSO hỗ trợ xác thực liên kết; quyền thực tế có thể nằm trong role/ACL riêng của ứng dụng. SCIM giúp provision account/group nhưng không tự quyết định quyền nghiệp vụ.
+Do not treat **successful SSO login** as proof of permission. SSO handles federated authentication; actual permissions may reside in application-specific roles/ACLs. SCIM provisions accounts/groups but does not decide business authorization.
 
-### Bước 8 — Đọc lại và đối soát effective access
+### Step 8 — Readback and Effective Access Reconciliation
 
-Sau lệnh cấp quyền, query tại hệ đích để xác nhận:
+After the grant command, query the target system to confirm:
 
-- Account đúng beneficiary và còn trạng thái cho phép theo chính sách?
-- Đúng entitlement/scope được duyệt, không có grant rộng hơn?
-- TTL/expiry đã được cấu hình hoặc workflow theo dõi thực thi thu hồi?
-- Có thể dùng quyền trong phạm vi hợp lệ và **không thể** dùng ngoài phạm vi?
-- Quyền có đến từ nhiều đường grant, tạo nguy cơ khó thu hồi về sau?
+- Does the account belong to the right beneficiary and remain in a policy-allowed state?
+- Are the entitlement/scope exact as approved, with no broader grant?
+- Is TTL/expiry configured or tracked by revocation workflows?
+- Can the permission be used within valid scope and **cannot** be used outside scope?
+- Did the permission arrive through multiple grant paths, risking incomplete future revocation?
 
-Khi đã có bằng chứng, đánh dấu **FULFILLED/VERIFIED** và thông báo requester. Nếu provisioning hoặc readback lỗi, trạng thái phải chỉ rõ **PENDING_VERIFICATION/FAILED** và owner, không gửi thông báo sai rằng đã có quyền.
+Once evidence exists, mark **FULFILLED/VERIFIED** and notify the requester. If provisioning or readback fails, status must explicitly show **PENDING_VERIFICATION/FAILED** and owner—never falsely notify that access is active.
 
-### Bước 9 — Hết hạn, Mover, Leaver và access review
+### Step 9 — Expiration, Mover, Leaver, and Access Review
 
-Từ khi được cấp, entitlement còn chịu các trigger:
+Once granted, entitlements remain subject to triggers:
 
-- **ExpiresAt:** quyền tạm thời phải bị revoke; **EXPIRED_PENDING_REVOKE** khác **REVOKED**.
-- **Mover:** tính lại quyền mục tiêu; quyền export không còn căn cứ phải được thu hồi dù expiry chưa đến.
-- **Leaver:** chặn grant đang chờ, thu hồi quyền đã cấp theo luồng offboarding, xử lý session/token độc lập khi liên quan.
-- **Access review:** owner có thể giữ, giảm scope hoặc yêu cầu thu hồi; quyết định review chưa hoàn tất cho đến khi quyền thật được sửa.
-- **Compromise/incident:** quyền hoặc credential có thể cần bị chặn sớm theo quy trình ứng cứu được ủy quyền.
+- **ExpiresAt:** temporary access must be revoked; **EXPIRED_PENDING_REVOKE** differs from **REVOKED**.
+- **Mover:** recompute target permissions; export permissions lacking basis must be revoked even before `expiresAt`.
+- **Leaver:** block pending grants, revoke granted access via offboarding, handle independent sessions/tokens where relevant.
+- **Access review:** owners may keep, reduce scope, or revoke; a review decision is incomplete until actual access is updated.
+- **Compromise/incident:** permissions or credentials may need early termination under authorized incident response.
 
-## 7. Một kịch bản end-to-end có thể tái hiện
+## 7. Reproducible End-to-End Scenario
 
-### 7.1. Trước request
+### 7.1. Before Request
 
-An thuộc Support, trạng thái ACTIVE, tenant TENANT-LAB-01, dự án PROJECT-LAB-07. CRM có account hợp lệ nhưng **không** có customers:export. IdP có thể cho An đăng nhập CRM bằng SSO; đây không phải bằng chứng An có quyền xuất dữ liệu.
+An is in Support, ACTIVE, tenant `TENANT-LAB-01`, project `PROJECT-LAB-07`. CRM has a valid account but **no** `customers:export`. The IdP may let An log into CRM via SSO; that is not proof An can export data.
 
 ### 7.2. Submit
 
-An gửi access request có thời hạn bảy ngày. Policy xác minh dự án được giao, trạng thái ACTIVE, scope giới hạn, quyền thuộc catalog và yêu cầu phê duyệt của chủ dữ liệu CRM. Request chuyển **PENDING_APPROVAL**.
+An submits a seven-day access request. Policy verifies project assignment, ACTIVE state, narrow scope, catalog membership, and CRM data owner approval requirement. The request moves to **PENDING_APPROVAL**.
 
 ### 7.3. Approval
 
-Người có ID **OWNER-CRM-LAB** là chủ dữ liệu theo owner registry, không trùng requester và có thẩm quyền quyết định quyền export. Quyết định được ghi **APPROVED** với scope, thời hạn và phiên bản policy.
+**OWNER-CRM-LAB** is the data owner per the owner registry, differs from the requester, and holds authority over export permissions. The decision is recorded as **APPROVED** with scope, duration, and policy version.
 
 ### 7.4. Fulfillment
 
-Adapter thêm grant CRM-Data-Export với scope tenant/project. CRM nhận yêu cầu nhưng xử lý bất đồng bộ; trạng thái request là **PENDING_VERIFICATION** cho tới khi đọc lại thấy grant thực tế. Sau readback và kiểm thử âm tính ngoài tenant, request là **FULFILLED**.
+The adapter adds the `CRM-Data-Export` grant scoped to tenant/project. CRM accepts the request asynchronously; request status stays **PENDING_VERIFICATION** until readback sees the actual grant. After readback and negative cross-tenant testing, the request becomes **FULFILLED**.
 
-### 7.5. Expiry hoặc Mover/Leaver
+### 7.5. Expiry or Mover/Leaver
 
-Sau bảy ngày, workflow thu hồi grant, kiểm tra quyền xuất không còn hiệu lực và đánh dấu **REVOKED**. Nếu An Mover khỏi Support trước đó, quyền có thể bị thu hồi sớm. Nếu An Leaver khi đang chờ duyệt, request bị hủy hoặc chặn cấp phát; không có retry cũ được cấp lại.
+After seven days, the workflow revokes the grant, verifies export is no longer active, and marks **REVOKED**. If An Movers out of Support earlier, access can be revoked early. If An Leavers while pending approval, the request is cancelled or blocked; no stale retry will re-grant it.
 
-| Chặng | Trạng thái quyền thực tế | Trạng thái request | Điều cần ghi |
+| Stage | Actual Permission State | Request State | What to Record |
 | --- | --- | --- | --- |
-| Trước yêu cầu | Không có quyền export | Chưa có request | Snapshot actual |
-| Sau submit | Vẫn không có quyền | PENDING_APPROVAL | Requester, lý do, scope |
-| Sau approve | Vẫn chưa chắc có quyền | APPROVED | Approver, policy version |
-| Đang cấp | Có thể chưa đồng bộ | PROVISIONING/PENDING_VERIFICATION | Connector result |
-| Đã đọc lại | Có đúng scope | FULFILLED | Target grant và verifiedAt |
-| Đến hạn | Có thể vẫn còn nếu revoke lỗi | EXPIRED_PENDING_REVOKE | Owner và retry |
-| Sau readback revoke | Không còn quyền export | REVOKED | Evidence thu hồi |
+| Before request | No export permission | No request yet | Snapshot actual |
+| After submit | Still no permission | PENDING_APPROVAL | Requester, justification, scope |
+| After approve | Still not guaranteed active | APPROVED | Approver, policy version |
+| Provisioning | May not have synced yet | PROVISIONING/PENDING_VERIFICATION | Connector result |
+| After readback | Exact scope active | FULFILLED | Target grant and `verifiedAt` |
+| At expiry | May linger if revoke fails | EXPIRED_PENDING_REVOKE | Owner and retry |
+| After revoke readback | Export permission gone | REVOKED | Revocation evidence |
 
-## 8. Lab Java 17: tạo request, phê duyệt, cấp quyền và thu hồi
+## 8. Java 17 Lab: Request Creation, Approval, Provisioning, and Revocation
 
-Để quan sát toàn bộ vòng đời, chương này dùng **một chương trình Java thuần**, không cần IdP hoặc CRM thật. MockTarget đại diện cho **một entitlement tại một hệ đích**, còn HrisSource đóng vai nguồn có thẩm quyền. Mọi nhân vật, tenant, resource và ID đều là giả.
+To observe the full lifecycle, this section uses **a pure Java program** without needing a real IdP or CRM. `MockTarget` represents **one entitlement on one target system**, and `HrisSource` acts as the authoritative source. All personas, tenants, resources, and IDs are dummy data.
 
-**Mục tiêu chạy:** submit đúng yêu cầu, ngăn tự phê duyệt, phê duyệt bằng owner hợp lệ, mô phỏng connector lỗi một lần, retry an toàn, đọc lại quyền, hết hạn tự thu hồi và chặn request đang chờ khi Leaver.
+**Execution goals:** submit valid request, block self-approval, approve via valid owner, simulate single connector failure, safe retry, readback permissions, auto-revoke on expiration, and block pending requests on Leaver.
 
-### 8.1. Mã Java 17 tự chứa
+### 8.1. Self-Contained Java 17 Code
 
-Lưu thành file **AccessRequestLab.java** trong môi trường thực hành cá nhân nếu muốn chạy. Không cần thêm thư viện bên ngoài.
+Save as **AccessRequestLab.java** in your personal lab environment if you wish to run it. No external libraries needed.
 
 ~~~java
 import java.time.Duration;
@@ -475,11 +475,11 @@ public class AccessRequestLab {
                 failGrantOnce = false;
                 throw new IllegalStateException("Lab connector timeout");
             }
-            grants.add(key(input)); // Idempotent theo desired entitlement.
+            grants.add(key(input)); // Idempotent by desired entitlement.
         }
 
         boolean hasGrant(AccessInput input) {
-            return grants.contains(key(input)); // Readback giả lập.
+            return grants.contains(key(input)); // Simulated readback.
         }
 
         void revoke(AccessInput input) {
@@ -589,7 +589,7 @@ public class AccessRequestLab {
             Subject current = subjects.get(request.input.subjectId());
             if (current == null || current.employment() != Employment.ACTIVE
                     || current.version() != request.sourceVersionAtApproval) {
-                // Một grant từ lần thử trước có thể đã áp dụng dù ACK bị mất.
+                // A grant from a prior attempt might have applied even if ACK was lost.
                 if (target.hasGrant(request.input)) {
                     request.status = Status.REVOKING;
                     target.revoke(request.input);
@@ -600,9 +600,9 @@ public class AccessRequestLab {
                 }
                 return request.status;
             }
-            requireEligible(request.input); // Đánh giá policy lần nữa.
+            requireEligible(request.input); // Re-evaluate policy.
             if (!now.isBefore(request.input.expiresAt())) {
-                // Hết hạn có thể xảy ra sau một grant chưa xác minh.
+                // Expiration may occur after an unverified grant.
                 request.status = Status.REVOKING;
                 target.revoke(request.input);
                 request.status = target.hasGrant(request.input)
@@ -679,7 +679,7 @@ public class AccessRequestLab {
         AccessInput input = new AccessInput(
                 "FORM-REQUEST-001", "EMP-LAB-017",
                 "CRM-Data-Export", "TENANT-LAB-01", "PROJECT-LAB-07",
-                "Xuất báo cáo dự án tuần", start, start.plus(Duration.ofDays(7))
+                "Export weekly project report", start, start.plus(Duration.ofDays(7))
         );
         Request request = service.submit("EMP-LAB-017", input);
         System.out.println("Submit: " + request.status);
@@ -708,7 +708,7 @@ public class AccessRequestLab {
         AccessInput pendingInput = new AccessInput(
                 "FORM-REQUEST-002", "EMP-LAB-017",
                 "CRM-Data-Export", "TENANT-LAB-01", "PROJECT-LAB-07",
-                "Yêu cầu công việc mới",
+                "New task request",
                 start.plus(Duration.ofDays(8)),
                 start.plus(Duration.ofDays(9))
         );
@@ -719,7 +719,7 @@ public class AccessRequestLab {
 }
 ~~~
 
-### 8.2. Kết quả dự kiến
+### 8.2. Expected Output
 
 ~~~text
 Submit: PENDING_APPROVAL
@@ -734,39 +734,39 @@ Actual access: false
 Pending after Leaver: CANCELLED
 ~~~
 
-Chương trình có một số **giới hạn có chủ ý** để tập trung vào workflow: giả định requester đã được lớp authentication bên ngoài xác thực; approver cố định trong lab; một target/entitlement; lưu trạng thái trong bộ nhớ; đọc lại quyền tức thời; không xử lý giao dịch đồng thời, đa role hay token thật. **Không dùng nguyên trạng chương trình làm dịch vụ IAM production.**
+The program has several **intentional limitations** to keep focus on the workflow: it assumes the requester was verified by an external authentication layer; hardcoded approver in the lab; single target/entitlement; in-memory state; instant readback; no concurrent transactions, multi-role handling, or real tokens. **Do not deploy this code as-is as a production IAM service.**
 
-### 8.3. Nhiệm vụ sửa mã
+### 8.3. Code Extension Tasks
 
-1. Thay owner cố định bằng **EntitlementCatalog** có owner, mức nhạy cảm, maxDuration, mapping app và policyVersion.
-2. Thêm **PENDING_VERIFICATION** thật: mock adapter nhận lệnh nhưng readback chưa thấy grant; chỉ FULFILLED khi quyền xuất hiện thực tế.
-3. Thêm **revoke failure once**, giữ EXPIRED_PENDING_REVOKE/FAILED thay vì tự đặt REVOKED khi chưa chắc quyền mất.
-4. Thêm trạng thái **MOVER** thay department Support → Finance. Các request đang chờ phải bị đánh giá lại; grant xuất dữ liệu cũ phải thu hồi nếu policy không còn cho phép.
-5. Mô phỏng **service account** gửi request với sponsor, owner và quyền deploy có scope, không giả định workload thuộc HRIS như nhân viên.
-6. Chống hai worker cùng xử lý request bằng optimistic locking/state version trong kho dữ liệu bền vững hoặc mô phỏng compare-and-set.
-7. Thêm audit events cho SUBMITTED, APPROVED, PROVISIONING, FULFILLED, FAILED và REVOKED.
-8. Thêm một quyền được cấp qua **hai đường** (group và direct ACL). Chứng minh việc gỡ một đường không đủ để thu hồi effective permission.
+1. Replace the hardcoded owner with an **EntitlementCatalog** storing owner, sensitivity tier, `maxDuration`, app mapping, and `policyVersion`.
+2. Add genuine **PENDING_VERIFICATION**: the mock adapter accepts the command, yet readback does not initially show the grant; transition to FULFILLED only once the permission actually appears.
+3. Add **revoke failure once**, keeping `EXPIRED_PENDING_REVOKE`/`FAILED` rather than prematurely setting `REVOKED` before confirming removal.
+4. Add a **MOVER** transition changing department Support → Finance. Pending requests must be re-evaluated; active export grants must be revoked if policy no longer permits them.
+5. Simulate a **service account** submitting a request with sponsor, owner, and scoped deploy access, without assuming workloads belong in HRIS like employees.
+6. Prevent two workers from processing the same request simultaneously via optimistic locking/state versioning in durable storage or simulated compare-and-set.
+7. Add audit events for SUBMITTED, APPROVED, PROVISIONING, FULFILLED, FAILED, and REVOKED.
+8. Add a permission granted via **two paths** (group and direct ACL). Prove that removing one path alone is insufficient to revoke effective permission.
 
-## 9. Gắn access request với IdP, SSO, SCIM và authorization
+## 9. Connecting Access Requests to IdP, SSO, SCIM, and Authorization
 
-### 9.1. Tách rõ chức năng từng thành phần
+### 9.1. Separating Component Responsibilities
 
-| Thành phần | Vai trò trong bài lab | Sai lầm cần tránh |
+| Component | Role in This Lab | Mistake to Avoid |
 | --- | --- | --- |
-| **IdP** | Xác thực principal, trạng thái danh tính, group, MFA | Tưởng rằng có account IdP là đã có mọi role SaaS |
-| **SSO (SAML/OIDC)** | Liên kết đăng nhập vào portal/app | Tưởng SSO login thành công là entitlement đã cấp |
-| **SCIM User/Group** | Tạo/sửa user và membership khi ứng dụng hỗ trợ | Tưởng SCIM tự quyết định policy nghiệp vụ hoặc xóa mọi token |
-| **RBAC** | Quyền cơ sở theo role | Dùng role quá rộng thay cho entitlement có scope |
-| **ABAC** | Điều kiện status, tenant, project, bối cảnh | Tin thuộc tính từ client hoặc cache quá cũ |
-| **IGA/approval** | Quy trình yêu cầu, phê duyệt, SoD, review | Tưởng approval đồng nghĩa provisioning hoàn tất |
-| **Application API/ACL** | Thực thi entitlement cụ thể | Bỏ quên direct grant nằm ngoài IdP group |
-| **PAM/JIT** | Đặc quyền ngắn hạn có kiểm soát | Cấp admin thường trực cho nhu cầu tạm thời |
+| **IdP** | Principal authentication, identity state, groups, MFA | Assuming an IdP account grants all SaaS roles |
+| **SSO (SAML/OIDC)** | Federated login into portal/apps | Assuming successful SSO login means entitlement is provisioned |
+| **SCIM User/Group** | Create/update users and memberships where supported | Assuming SCIM decides business policy or deletes all tokens |
+| **RBAC** | Baseline permissions by role | Using overly broad roles instead of scoped entitlements |
+| **ABAC** | Status, tenant, project, contextual rules | Trusting client attributes or stale caches |
+| **IGA/approval** | Request, approval, SoD, review workflows | Assuming approval equals completed provisioning |
+| **Application API/ACL** | Enforces specific entitlements | Overlooking direct grants outside IdP groups |
+| **PAM/JIT** | Controlled short-lived privilege | Granting permanent admin rights for temporary needs |
 
-### 9.2. Ví dụ SCIM Group là một bước, không phải kết luận
+### 9.2. Example: SCIM Group Is a Step, Not the Conclusion
 
-Nếu CRM cấu hình **CRM-Data-Export** thông qua một Group, adapter có thể thêm thành viên vào SCIM Group. Tuy nhiên, **SCIM Group ID, User ID, mapping group→role và khả năng ứng dụng hỗ trợ** phải được xác minh từ tài liệu và dữ liệu hệ đích.
+If CRM configures **CRM-Data-Export** via a Group, the adapter can add the member to the SCIM Group. However, **SCIM Group ID, User ID, group→role mapping, and app capabilities** must be verified against target documentation and data.
 
-Ví dụ payload minh họa việc thêm một thành viên bằng SCIM PatchOp:
+Illustrative payload showing member addition via SCIM PatchOp:
 
 ~~~http
 PATCH /scim/v2/Groups/CRM-G-EXPORT HTTP/1.1
@@ -789,164 +789,164 @@ Authorization: Bearer <CONNECTOR_CREDENTIAL>
 }
 ~~~
 
-Đây là **ví dụ giao thức**, không phải lệnh sẵn để chạy ở hệ thống thật. Quyền cuối cùng do CRM quyết định. Nếu CRM không hỗ trợ SCIM Group hoặc role export được gán qua API riêng, adapter phải dùng đường khác. Sau thao tác, đọc lại Group membership **và** quyền customers:export thực tế tại app.
+This is a **protocol example**, not a ready-to-run production command. CRM decides final permissions. If CRM does not support SCIM Groups or export roles are assigned via a separate API, the adapter must use the appropriate path. Afterward, read back both Group membership **and** actual `customers:export` access in the app.
 
-### 9.3. Thu hồi quyền SCIM và direct ACL
+### 9.3. Revoking SCIM Permissions and Direct ACLs
 
-Khi quyền hết hạn, có thể cần **gỡ membership SCIM Group**, **thu hồi role qua API ứng dụng**, **xóa direct ACL**, và kiểm tra **token/session** còn quyền export hay không. Không dùng thành công của một lệnh gỡ Group làm bằng chứng toàn bộ effective access đã bị chặn.
+When access expires, you may need to **remove SCIM Group membership**, **revoke roles via app APIs**, **delete direct ACLs**, and check whether **tokens/sessions** still carry export rights. Do not treat a single Group-removal success response as proof that all effective access is blocked.
 
-Với app không thể liệt kê mọi entitlement, cần **biện pháp xác minh thay thế** có owner và ghi rõ giới hạn. Không đánh dấu VERIFIED chỉ vì một ticket thủ công đã được tạo.
+For apps unable to enumerate all entitlements, establish an **alternative verification method** with an owner and document the limitation. Never mark VERIFIED just because a manual ticket was opened.
 
-### 9.4. Quyền tạm thời và token còn hiệu lực
+### 9.4. Temporary Access and Unexpired Tokens
 
-Một access token đã phát hành có scope export có thể tiếp tục được resource server chấp nhận cho tới khi hết hạn nếu không có cơ chế kiểm tra trạng thái mới hoặc thu hồi. Nếu yêu cầu là **thu hồi ngay**, cần xác định cơ chế cụ thể: token revocation, introspection/deny-list, policy check tại resource server, session termination hoặc containment khác theo hệ đích. Ghi rõ giới hạn kỹ thuật và thời điểm mất quyền thực tế.
+An already issued access token carrying an export scope may continue being accepted by resource servers until expiry unless fresh state checks or revocation mechanisms exist. If **immediate revocation** is required, define the concrete mechanism: token revocation, introspection/deny-list, resource-server policy checks, session termination, or other target-supported containment. Document technical limits and actual time-to-revoke.
 
-## 10. Threat modeling và kiểm tra bảo mật của access request
+## 10. Threat Modeling and Security Testing of Access Requests
 
-Access request là một bề mặt đặc biệt nhạy cảm vì nó **có thể tạo ra đặc quyền mới**. Sai sót ở bước xác thực requester, chọn approver hoặc xử lý trạng thái có thể biến portal thành đường leo thang quyền.
+Access requests are an especially sensitive surface because they **can create new privileges**. Flaws in requester authentication, approver selection, or state handling can turn the portal into a privilege escalation path.
 
-### 10.1. Các tài sản cần bảo vệ
+### 10.1. Assets to Protect
 
-- **Danh tính và trạng thái nhân sự:** không được cho phép requester giả mạo người khác hoặc tự khai đang active.
-- **Entitlement catalog:** không để client tự đặt role/permission tùy ý vượt danh mục.
-- **Approval records:** không để requester tự sửa approvedBy hoặc trạng thái APPROVED.
-- **Provisioning credential:** secret kết nối IdP/SCIM/API được giữ trong secret manager và có quyền tối thiểu.
-- **Target account mapping:** không để thay subjectId/targetAccountId để cấp quyền cho người khác.
-- **Audit trail:** không cho người không có quyền sửa hoặc xóa bằng chứng phê duyệt và fulfillment.
-- **TTL và revoke jobs:** không để đổi expiresAt sau phê duyệt mà không được xét lại.
+- **Identity and HR state:** prevent requesters from impersonating others or self-declaring active status.
+- **Entitlement catalog:** prevent clients from injecting arbitrary roles/permissions outside the catalog.
+- **Approval records:** prevent requesters from modifying `approvedBy` or `APPROVED` state.
+- **Provisioning credentials:** secrets for IdP/SCIM/APIs kept in a secret manager with least privilege.
+- **Target account mappings:** prevent altering `subjectId`/`targetAccountId` to provision someone else.
+- **Audit trail:** prevent unauthorized users from editing or deleting approval and fulfillment evidence.
+- **TTL and revocation jobs:** prevent extending `expiresAt` post-approval without re-review.
 
-### 10.2. Ma trận mối đe dọa và kiểm soát
+### 10.2. Threat and Control Matrix
 
-| Nguy cơ | Kịch bản lỗi | Kiểm soát |
+| Threat | Failure Scenario | Control |
 | --- | --- | --- |
-| **Self-approval** | Requester giả approverId trong body | Server xác định approver từ registry, kiểm tra authenticated principal |
-| **IDOR/BOLA** | Đổi subjectId trong request để xin quyền cho người khác | Kiểm tra quan hệ requester–beneficiary và quyền hành động |
-| **Role injection** | Client gửi entitlement SuperAdmin không có trong catalog | Allowlist entitlement + policy engine |
-| **Scope escalation** | Duyệt tenant A nhưng adapter cấp toàn bộ tenant | Lưu scope được duyệt bất biến; readback chính xác scope |
-| **Time manipulation** | Thay expiresAt để giữ quyền vô thời hạn | Max TTL, review khi sửa, expiry job có kiểm chứng |
-| **Approval replay** | Reuse quyết định đã duyệt cho request mới | Approval gắn requestId, subject, scope, expiry, policy version |
-| **Stale identity** | Leaver sau approval, job grant vẫn chạy | Kiểm tra trạng thái nguồn mới nhất trước thực thi/retry |
-| **SoD bypass** | Tự tạo và duyệt payment bằng hai role | SoD tĩnh và động ở cấp nghiệp vụ |
-| **Target drift** | Admin app cấp direct ACL ngoài portal | Đối soát ngược từ hệ đích và access review |
-| **Connector compromise** | Credential provision có quyền admin rộng | Least privilege, secret rotation, audit, cảnh báo |
-| **Audit tampering** | Sửa bản ghi approvedBy hoặc verifiedAt | Phân quyền, lưu log chống sửa trái phép, correlation ID |
-| **Information disclosure** | Portal cho xem request của người khác | Object-level authorization trên API xem danh sách/chi tiết |
+| **Self-approval** | Requester spoofs `approverId` in body | Server resolves approver from registry, checks authenticated principal |
+| **IDOR/BOLA** | Changing `subjectId` in request to ask for another user | Verify requester–beneficiary relationship and delegation rights |
+| **Role injection** | Client submits unlisted `SuperAdmin` entitlement | Entitlement allowlist + policy engine |
+| **Scope escalation** | Approved for tenant A, adapter grants all tenants | Immutable approved scope; exact-scope readback |
+| **Time manipulation** | Modifying `expiresAt` for indefinite access | Max TTL, re-review on edit, verified expiry jobs |
+| **Approval replay** | Reusing an approved decision for a new request | Bind approval to `requestId`, subject, scope, expiry, policy version |
+| **Stale identity** | Leaver after approval, grant job still runs | Re-check latest source state before execution/retry |
+| **SoD bypass** | Creating and approving payments across two roles | Static and dynamic SoD at business layer |
+| **Target drift** | App admin grants direct ACL outside portal | Reverse reconciliation from target and access reviews |
+| **Connector compromise** | Provisioning credential holds broad admin rights | Least privilege, secret rotation, auditing, alerting |
+| **Audit tampering** | Editing `approvedBy` or `verifiedAt` records | Access control, tamper-resistant logs, correlation IDs |
+| **Information disclosure** | Portal exposes others' requests | Object-level authorization on list/detail APIs |
 
-### 10.3. Checklist bảo mật endpoint
+### 10.3. Endpoint Security Checklist
 
-- [ ] API tạo request lấy requester từ authenticated context, không tin requesterId do client đưa lên.
-- [ ] API xem/sửa/hủy request kiểm tra quyền theo object và vai trò, không chỉ login.
-- [ ] API quyết định approval yêu cầu approver có thẩm quyền **ngay khi quyết định**.
-- [ ] Không chấp nhận client tự đặt requestStatus, approvedBy, fulfillmentResult hay verifiedAt.
-- [ ] Input entitlement, resource, scope được đối chiếu allowlist/catalog và nguồn đáng tin.
-- [ ] Tham số thời gian có timezone, được xác minh theo chính sách TTL.
-- [ ] Không bật quyền khi policy engine lỗi, thiếu dữ liệu thiết yếu hoặc kết quả không rõ.
-- [ ] API phải phân biệt việc cấp quyền cho bản thân và **thay mặt người khác** có ủy quyền.
-- [ ] Các thao tác grant/revoke có idempotency và kiểm tra quyền trước khi retry.
-- [ ] Log không chứa password, raw access token, private key, thông tin cá nhân không cần thiết.
+- [ ] Request creation API takes requester from authenticated context, ignoring client-supplied `requesterId`.
+- [ ] Request view/edit/cancel APIs enforce object- and role-level authorization, not just login.
+- [ ] Approval API verifies the approver holds authority **at decision time**.
+- [ ] Reject client-supplied `requestStatus`, `approvedBy`, `fulfillmentResult`, or `verifiedAt`.
+- [ ] Input entitlement, resource, and scope are validated against allowlist/catalog and trusted sources.
+- [ ] Time parameters include timezones and are validated against TTL policies.
+- [ ] Fail closed if the policy engine errors, lacks essential data, or returns ambiguous results.
+- [ ] API distinguishes self-service requests from authorized **on-behalf-of** requests.
+- [ ] Grant/revoke operations use idempotency and pre-retry authorization checks.
+- [ ] Logs exclude passwords, raw access tokens, private keys, and unnecessary PII.
 
-### 10.4. Tình huống kiểm thử vượt quyền
+### 10.4. Privilege Bypass Test Scenario
 
-**Bài toán:** An đang yêu cầu CRM-Data-Export. Một người khác là Bình đổi subjectId của API tạo request thành EMP-LAB-017 và cố gửi request cho An.
+**Scenario:** An is requesting `CRM-Data-Export`. Another user, Binh, changes `subjectId` in the request API to `EMP-LAB-017` and tries submitting for An.
 
-Nếu chính sách của portal chỉ cho self-service, API phải trả kết quả **không được phép**, dù Bình đã đăng nhập hợp lệ. Nếu nghiệp vụ cho phép manager yêu cầu thay người khác, server phải xác minh **Bình thực sự là manager/sponsor được ủy quyền của An** từ nguồn đáng tin, không chỉ tin rằng Bình gửi trường managerId.
+If portal policy is self-service only, the API must return **unauthorized**, even though Binh is legitimately logged in. If business rules allow managers to request for reports, the server must verify **Binh is actually An's authorized manager/sponsor** from a trusted source rather than trusting a `managerId` field sent by Binh.
 
-## 11. Liên kết access request với Joiner–Mover–Leaver
+## 11. Linking Access Requests to Joiner–Mover–Leaver
 
-Mỗi request đều có **vòng đời phụ thuộc trạng thái identity**. Hệ thống nên re-evaluate chính sách tại các thời điểm quyết định và thực thi, thay vì chỉ xem tình trạng lúc submit.
+Every request has a **lifecycle dependent on identity state**. Systems should re-evaluate policy at decision and execution times rather than relying solely on state at submission time.
 
-### 11.1. Joiner: quyền cơ bản và quyền bổ sung
+### 11.1. Joiner: Baseline vs. Additional Access
 
-| Bước | Trạng thái người mới | Quy tắc access request |
+| Stage | New Hire State | Access Request Rule |
 | --- | --- | --- |
-| HR xác minh người mới | Có subjectId, startAt, manager | Có thể chuẩn bị account/request theo chính sách |
-| Trước effectiveAt | Chưa được truy cập dữ liệu thực | Không provision trước thời điểm cho phép |
-| Tới effectiveAt | ACTIVE theo nguồn có thẩm quyền | Cấp role chuẩn; request quyền bổ sung vẫn qua approval |
-| Joiner bị hủy | Không còn quan hệ hợp lệ | Hủy request pending, revoke quyền provision nhầm, đối soát |
+| HR verifies new hire | Has `subjectId`, `startAt`, manager | Accounts/requests may be staged per policy |
+| Before `effectiveAt` | Not yet allowed real data access | Do not provision before permitted time |
+| At `effectiveAt` | ACTIVE per authoritative source | Grant standard roles; extra requests still need approval |
+| Joiner cancelled | Valid relationship revoked | Cancel pending requests, revoke any mis-provisioned access, reconcile |
 
-Điều quan trọng là **Joiner không mặc nhiên được mọi quyền phục vụ công việc chỉ từ một role mơ hồ**. Quyền nhạy cảm như export, thanh toán hoặc deploy production có thể cần access request riêng, approval và expiry.
+Critically, **Joiners do not inherit every work permission from a vague role**. Sensitive rights like export, payments, or production deploy require dedicated access requests, approvals, and expirations.
 
-### 11.2. Mover: quyền mới không được tích lũy với quyền cũ
+### 11.2. Mover: New Access Must Not Accumulate with Old Access
 
-Khi An chuyển Support → Finance:
+When An transfers Support → Finance:
 
-1. HRIS phát Mover có **sourceVersion** mới, thời điểm hiệu lực và thuộc tính mới.
-2. Policy tính lại **desiredEntitlements** theo role/ABAC.
-3. Request CRM-Data-Export còn pending phải được kiểm tra lại; nếu An không còn eligible, hủy hoặc từ chối.
-4. Quyền export đã cấp trước Mover phải đi vào luồng thu hồi nếu không còn căn cứ, **không chờ hết expiresAt**.
-5. Request Finance-Report-Viewer mới được xét theo policy hiện hành; xung đột SoD được kiểm tra.
-6. Đối soát quyền hiệu lực ở CRM và Finance, bao gồm direct grant và token nếu cần.
+1. HRIS emits Mover with a new **sourceVersion**, effective timestamp, and updated attributes.
+2. Policy recomputes **desiredEntitlements** via RBAC/ABAC.
+3. Pending `CRM-Data-Export` requests are re-evaluated; if An is no longer eligible, cancel or reject.
+4. Active export permissions granted before Mover enter revocation if no longer justified—**do not wait for expiresAt**.
+5. New `Finance-Report-Viewer` requests are evaluated under current policy; SoD conflicts are checked.
+6. Reconcile effective access in CRM and Finance, including direct grants and tokens if needed.
 
-### 11.3. Leaver: ngăn grant mới và thu hồi grant cũ
+### 11.3. Leaver: Block New Grants and Revoke Existing Grants
 
-Khi HRIS xác nhận Leaver có hiệu lực:
+When HRIS confirms an effective Leaver:
 
-- **Pending/Approved chưa provision:** hủy hoặc đặt trạng thái chặn; mọi job grant retry phải kiểm tra nguồn mới nhất trước khi chạy.
-- **Provisioning đang chạy:** theo dõi những job chưa kết thúc, chặn/cancel nếu có thể và đối soát sau các job cạnh tranh.
-- **FULFILLED:** phát sự kiện revoke; disable app account hoặc gỡ entitlement/ACL, xử lý token/phiên theo khả năng hệ đích và readback.
-- **Tài khoản dịch vụ:** chuyển owner hoặc ngừng workload hợp lệ; không giữ token cá nhân Leaver làm đường truy cập cho pipeline.
-- **Audit:** ghi thời điểm cần chặn, thời điểm thực sự mất quyền và target còn PARTIAL/UNKNOWN.
+- **Pending/Approved unprovisioned:** cancel or block; every grant retry job must inspect latest source state before running.
+- **Provisioning in flight:** track unfinished jobs, cancel/halt if possible, and reconcile after racing jobs.
+- **FULFILLED:** trigger revocation; disable app account or remove entitlements/ACLs, handle tokens/sessions per target capability, and read back.
+- **Service accounts:** transfer owner or decommission valid workloads; do not leave a Leaver's personal PAT as pipeline access.
+- **Audit:** record required block time, actual time access ceased, and any targets remaining PARTIAL/UNKNOWN.
 
-**Nguyên tắc:** request được APPROVED hôm qua không có quyền ưu tiên cao hơn trạng thái Leaver có hiệu lực hôm nay.
+**Principle:** a request APPROVED yesterday does not override a LEAVER state effective today.
 
-### 11.4. Quyền tự hết hạn và kết quả access review
+### 11.4. Auto-Expiration and Access Review Outcomes
 
-Mỗi quyền tạm thời cần một trigger thu hồi được thực thi:
+Every temporary permission requires an enforced revocation trigger:
 
 ~~~mermaid
 flowchart LR
     GRANTED["Access FULFILLED"] --> TRIGGER{"Expiry / Mover / Leaver / Review"}
-    TRIGGER --> REVOKE["Revoke qua group / ACL / API"]
-    REVOKE --> READBACK["Đọc lại effective permission"]
-    READBACK -->|Mất quyền đúng scope| VERIFIED["REVOKED"]
-    READBACK -->|Quyền còn hoặc chưa rõ| EX["FAILED/UNKNOWN + Owner"]
+    TRIGGER --> REVOKE["Revoke via group / ACL / API"]
+    REVOKE --> READBACK["Read back effective permission"]
+    READBACK -->|Scope access gone| VERIFIED["REVOKED"]
+    READBACK -->|Still active or unclear| EX["FAILED/UNKNOWN + Owner"]
     EX --> REVOKE
 ~~~
 
-Một quyền đã “hết hạn trên giấy” nhưng vẫn có hiệu lực trong ứng dụng là **quyền tồn dư**. Nếu policy yêu cầu thu hồi tức thời mà hệ đích không hỗ trợ, cần nêu độ trễ, cơ chế chặn và người chấp nhận rủi ro, không tự báo REVOKED.
+A permission that has "expired on paper" yet still works in the application is **residual access**. If policy demands immediate revocation but the target does not support it, state the lag, containment mechanism, and risk acceptor—never falsely report REVOKED.
 
-### 11.5. Quyền của service account/workload
+### 11.5. Service Account / Workload Access
 
-Với **workload identity**, requester có thể là một kỹ sư hoặc nền tảng tự động được ủy quyền, beneficiary là **service principal**, không phải nhân viên. Chính sách xác định owner, scope, môi trường, project, TTL và đường thu hồi. Nếu chủ sở hữu rời tổ chức, cần thay owner và rà soát credential; không mặc định xóa workload đang phục vụ hệ thống, nhưng cũng không giữ PAT cá nhân đã mất căn cứ.
+For **workload identities**, the requester may be an authorized engineer or automation platform, while the beneficiary is a **service principal**, not an employee. Policy defines owner, scope, environment, project, TTL, and revocation path. If the owner departs, reassign ownership and review credentials; do not blindly delete production workloads, nor leave orphaned personal PATs active.
 
-## 12. Ma trận kiểm thử dự án
+## 12. Project Test Matrix
 
-Tạo test data giả cho An, Bình, chủ dữ liệu CRM và một workload. Mỗi ca cần ghi **Input, Expected, Actual, PASS/FAIL, evidence reference**. Khi readback không có dữ liệu, ghi **UNKNOWN** thay vì coi việc gọi API đã thành công.
+Create dummy test data for An, Binh, the CRM data owner, and a workload. Each case must record **Input, Expected, Actual, PASS/FAIL, and evidence reference**. When readback returns no data, record **UNKNOWN** rather than treating an API call success as verification.
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expected |
 | --- | --- | --- |
-| **AR-01** | An ACTIVE, gửi yêu cầu export đúng tenant/project/7 ngày | PENDING_APPROVAL; chưa có quyền trước approval |
-| **AR-02** | An gửi lại cùng idempotency key và payload | Trả cùng request, không tạo trùng |
-| **AR-03** | Cùng key nhưng payload khác | Từ chối reuse idempotency key |
-| **AR-04** | An không thuộc project được đề nghị | Từ chối theo ABAC |
-| **AR-05** | User đã đăng nhập nhưng đòi entitlement không có trong catalog | Từ chối; không provision |
-| **AR-06** | Quyền có hạn vượt max TTL | Từ chối hoặc yêu cầu giảm hạn |
-| **AR-07** | expiresAt không sau effectiveAt | Không chấp nhận request |
-| **AR-08** | An tự bấm approve request của mình | Từ chối self-approval |
-| **AR-09** | Bình không phải owner CRM nhưng cố approve | Từ chối vì không đủ thẩm quyền |
-| **AR-10** | Chủ dữ liệu hợp lệ duyệt đúng scope | APPROVED, audit approver/policy |
-| **AR-11** | Request mới APPROVED nhưng chưa provision | Quyền vẫn chưa hiệu lực; không báo FULFILLED |
-| **AR-12** | Connector grant lỗi lần đầu | FAILED/PENDING, có retry/owner |
-| **AR-13** | Retry connector sau lỗi tạm thời | FULFILLED khi readback khớp |
-| **AR-14** | SCIM nhận request nhưng app chưa có role | PENDING_VERIFICATION |
-| **AR-15** | App cấp role rộng hơn scope đã duyệt | Không FULFILLED, phát hiện drift |
-| **AR-16** | Client sửa subjectId để xin cho người khác | Bị chặn nếu không có ủy quyền |
-| **AR-17** | Client gửi approvedBy/status giả | Server bỏ qua/từ chối, không cấp |
-| **AR-18** | Viewer cố gọi export endpoint | Backend DENY |
-| **AR-19** | An export trong tenant đúng nhưng project sai | Backend DENY theo object/ABAC |
-| **AR-20** | Quyền đã hết hạn | Revoke và readback, trạng thái REVOKED |
-| **AR-21** | Revoke lỗi, direct ACL vẫn còn | EXPIRED_PENDING_REVOKE/FAILED, không REVOKED |
-| **AR-22** | HR phát Mover sang Finance khi pending | Re-evaluate; hủy quyền CRM không còn hợp lệ |
-| **AR-23** | Mover khi quyền export đang active | Revoke nếu không còn căn cứ, kiểm chứng |
-| **AR-24** | Leaver sau approval nhưng trước provision | Không cấp quyền; request bị hủy/chặn |
-| **AR-25** | Grant retry sau Leaver v18 từ request v17 | Không kích hoạt quyền; đối soát target |
-| **AR-26** | Leaver nhưng app token export còn hiệu lực | Không khẳng định offboarding hoàn tất |
-| **AR-27** | Admin cấp direct grant ngoài portal | Reconciler phát hiện drift |
-| **AR-28** | Quyền tài chính xung đột SoD | Chặn hoặc xử lý ngoại lệ được duyệt |
-| **AR-29** | Workload yêu cầu Deploy-Production quá rộng | Chặn theo scope và owner |
-| **AR-30** | Manual task được tạo nhưng app chưa sửa quyền | Chưa VERIFIED; cần owner xác nhận |
+| **AR-01** | An ACTIVE, requests export for valid tenant/project/7 days | PENDING_APPROVAL; no access before approval |
+| **AR-02** | An resends same idempotency key and payload | Returns same request, no duplicate created |
+| **AR-03** | Same key with different payload | Reject idempotency key reuse |
+| **AR-04** | An does not belong to requested project | Denied by ABAC |
+| **AR-05** | Logged-in user requests unlisted catalog entitlement | Denied; no provisioning |
+| **AR-06** | Requested duration exceeds max TTL | Denied or requires duration reduction |
+| **AR-07** | `expiresAt` not after `effectiveAt` | Request rejected |
+| **AR-08** | An attempts to approve own request | Self-approval denied |
+| **AR-09** | Binh (not CRM owner) attempts to approve | Denied for lack of authority |
+| **AR-10** | Valid data owner approves exact scope | APPROVED, approver/policy audited |
+| **AR-11** | Newly APPROVED request not yet provisioned | Access still inactive; not FULFILLED |
+| **AR-12** | Connector grant fails on first attempt | FAILED/PENDING, retry/owner tracked |
+| **AR-13** | Connector retry after transient error | FULFILLED when readback matches |
+| **AR-14** | SCIM accepts request but app lacks role | PENDING_VERIFICATION |
+| **AR-15** | App grants broader role than approved scope | Not FULFILLED, drift detected |
+| **AR-16** | Client edits `subjectId` to request for someone else | Blocked without delegation authority |
+| **AR-17** | Client sends fake `approvedBy`/status | Server ignores/rejects, no grant |
+| **AR-18** | Viewer attempts to call export endpoint | Backend DENY |
+| **AR-19** | An exports in right tenant but wrong project | Backend DENY per object/ABAC |
+| **AR-20** | Access expires | Revoked and read back, status REVOKED |
+| **AR-21** | Revoke fails, direct ACL remains | EXPIRED_PENDING_REVOKE/FAILED, not REVOKED |
+| **AR-22** | HR emits Mover to Finance while pending | Re-evaluated; invalid CRM access cancelled |
+| **AR-23** | Mover while export access is active | Revoked if no longer justified, verified |
+| **AR-24** | Leaver after approval but before provisioning | No grant; request cancelled/blocked |
+| **AR-25** | Grant retry after Leaver v18 from request v17 | Not activated; target reconciled |
+| **AR-26** | Leaver done but app export token still valid | Offboarding not claimed complete |
+| **AR-27** | Admin grants direct ACL outside portal | Reconciler detects drift |
+| **AR-28** | Finance privilege conflicts with SoD | Blocked or routed to approved exception |
+| **AR-29** | Workload requests overly broad Deploy-Production | Blocked by scope and owner |
+| **AR-30** | Manual task created but app unchanged | Not VERIFIED; awaits owner confirmation |
 
-### 12.1. Ví dụ báo cáo hai ca
+### 12.1. Example Report for Two Cases
 
 ~~~yaml
 testCase: AR-08
@@ -969,45 +969,45 @@ exceptionOwner: "crm-application-owner"
 evidenceRef: "lab://audit/AR-21"
 ~~~
 
-Các trường **actual/result/evidenceRef** ở trên là ví dụ minh họa để người học biết cần ghi gì, **không phải xác nhận đã chạy test**. Khi thực hành, phải thay bằng quan sát thật trong lab được phép.
+The **actual/result/evidenceRef** fields above are illustrative examples showing what to document, **not proof that tests were executed**. In practice, replace them with real observations from your authorized lab.
 
-## 13. Runbook: xử lý yêu cầu chưa hoàn tất
+## 13. Runbook: Handling Incomplete Requests
 
-Khi một access request không thể chuyển trạng thái theo dự kiến, đừng chỉ bấm retry nhiều lần. Cần biết **quyền thực tế đã tồn tại chưa** để tránh cấp vượt, xóa nhầm hoặc đóng sai yêu cầu.
+When an access request fails to transition as expected, do not blindly click retry repeatedly. You must know **whether actual permissions already exist** to avoid over-provisioning, accidental deletions, or prematurely closing requests.
 
-### 13.1. Quy trình xử lý chung
+### 13.1. General Handling Procedure
 
-1. **Xác định yêu cầu:** requestId, subjectId, entitlement, target, scope, status, effectiveAt/expiresAt, approver.
-2. **Kiểm tra nguồn:** identity vẫn active? Có Mover/Leaver mới? Hợp đồng hoặc sponsor còn hiệu lực không?
-3. **Kiểm tra quyết định:** approval đúng owner, không vi phạm SoD, policy version có còn áp dụng?
-4. **Đọc lại target:** entitlement có thực sự tồn tại, scope/TTL có đúng không? Có đường cấp khác không?
-5. **Phân loại lỗi:** tạm thời, sai mapping, thiếu quyền connector, target offline, approval không hợp lệ, policy stale hay quyền bị cấp ngoài workflow?
-6. **Containment:** nếu đã cấp quá phạm vi, ưu tiên giảm/chặn quyền sai theo quy trình có thẩm quyền.
-7. **Khắc phục:** retry idempotent, sửa mapping, phê duyệt lại, thu hồi grant sai hoặc giao manual task.
-8. **Xác minh và đóng:** chỉ FULFILLED/REVOKED sau readback; các lỗi chưa rõ giữ trạng thái ngoại lệ có owner, hạn xử lý và bằng chứng.
+1. **Identify request:** `requestId`, `subjectId`, entitlement, target, scope, status, `effectiveAt`/`expiresAt`, approver.
+2. **Check source:** is identity still active? Are there newer Mover/Leaver events? Is the contract or sponsor still valid?
+3. **Check decision:** valid owner approval, no SoD violation, policy version still applicable?
+4. **Read back target:** does the entitlement actually exist with the right scope/TTL? Are there other grant paths?
+5. **Classify failure:** transient error, bad mapping, missing connector privilege, offline target, invalid approval, stale policy, or out-of-band grant?
+6. **Containment:** if over-privileged, prioritize narrowing/blocking erroneous access under authorized procedures.
+7. **Remediation:** idempotent retry, fix mapping, re-approve, revoke erroneous grant, or assign manual task.
+8. **Verify and close:** mark FULFILLED/REVOKED only after readback; unresolved issues remain in exception status with owner, deadline, and evidence.
 
-### 13.2. Bảng xử lý sự cố thường gặp
+### 13.2. Common Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân có thể | Đọc lại gì? | Hành động |
+| Symptom | Possible Cause | What to Read Back? | Action |
 | --- | --- | --- | --- |
-| Request APPROVED nhưng chưa có quyền | Job chưa chạy, lỗi SCIM/API, sai mapping | App user, role, group, target job | PENDING/FAILED; retry an toàn hoặc app owner |
-| Adapter trả 200 nhưng role chưa xuất hiện | App bất đồng bộ hoặc gắn sai account | User ID/entitlement thực tế | PENDING_VERIFICATION, đối soát lại |
-| Có role nhưng sai tenant/project | Mapping scope rộng hoặc lỗi policy | Effective entitlement và resource scope | Revoke/thu hẹp ngay theo rủi ro, điều tra |
-| Requester tự duyệt được | Lỗi authorization hoặc owner registry | Audit authenticated principal và decision | Chặn đường approval, thu hồi grant sai, sửa kiểm soát |
-| Request bị REJECTED nhưng quyền xuất hiện | Grant thủ công hoặc event cũ | Direct ACL, group, token scope | Điều tra grant path và revoke quyền không có căn cứ |
-| Quyền hết hạn vẫn hoạt động | Scheduler lỗi, target revoke chưa xong, token cũ | Role, ACL, session/token | EXPIRED_PENDING_REVOKE và remediation |
-| Mover xong nhưng quyền cũ còn | Role cũ/direct grant chưa gỡ | Effective permissions ở app cũ | Thu hồi và xác minh, không chỉ sửa HRIS |
-| Leaver xong nhưng job cấp cũ retry | Lỗi kiểm tra sourceVersion/đồng thời | Job queue, nguồn HR, actual grant | Ngăn grant cũ, revoke lại, bổ sung kiểm thử |
-| Manual task đã đóng nhưng app chưa đổi | Thiếu bằng chứng thực thi | Console/app API hoặc xác minh độc lập | Mở lại/escalate, không coi VERIFIED |
-| App offline lúc cần revoke | Không có readback/đường thu hồi | Biện pháp chặn đang còn hiệu lực | Giữ PARTIAL/UNKNOWN và owner, containment khi cần |
+| Request APPROVED but no access | Job hasn't run, SCIM/API error, bad mapping | App user, role, group, target job | PENDING/FAILED; safe retry or app owner |
+| Adapter returns 200 but role missing | Async app processing or wrong account mapped | Actual user ID/entitlement | PENDING_VERIFICATION, reconcile again |
+| Role active but wrong tenant/project | Broad scope mapping or policy bug | Effective entitlement and resource scope | Revoke/narrow immediately per risk, investigate |
+| Requester could self-approve | Authorization or owner registry bug | Audit authenticated principal and decision | Block approval path, revoke bad grant, fix control |
+| Request REJECTED yet access exists | Manual grant or stale event | Direct ACL, group, token scope | Investigate grant path and revoke unjustified access |
+| Expired permission still works | Scheduler failure, incomplete revoke, old token | Role, ACL, session/token | EXPIRED_PENDING_REVOKE and remediation |
+| Mover done but old access remains | Old role/direct grant not removed | Effective permissions in old app | Revoke and verify, don't just edit HRIS |
+| Leaver done but old grant job retries | Missing `sourceVersion`/concurrency check | Job queue, HR source, actual grant | Block stale grant, re-revoke, add tests |
+| Manual task closed but app unchanged | Missing execution evidence | Console/app API or independent verification | Reopen/escalate, do not mark VERIFIED |
+| App offline during revocation | No readback/revocation path | Existing containment controls | Hold PARTIAL/UNKNOWN with owner, contain as needed |
 
-### 13.3. Hai trạng thái cần phân biệt
+### 13.3. Two States to Distinguish
 
-**PENDING_VERIFICATION:** điều phối đã yêu cầu thay đổi, nhưng chưa biết trạng thái cuối. Không suy ra thất bại hay thành công nếu readback chưa có.
+**PENDING_VERIFICATION:** orchestration requested the change, but the final state is unknown. Never infer success or failure before readback completes.
 
-**FAILED/PARTIAL:** biết bước nào lỗi hoặc chỉ một phần target hoàn thành. Nếu một access package chứa cả CRM và Finance, một target VERIFIED không biến toàn request thành FULFILLED khi target kia còn FAIL. Lưu trạng thái **theo từng target**, không chỉ một cờ boolean toàn workflow.
+**FAILED/PARTIAL:** pinpoints which step failed or partially succeeded across targets. If an access package spans both CRM and Finance, one VERIFIED target does not make the whole request FULFILLED while the other stays FAILED. Track status **per target**, not via a single workflow-wide boolean.
 
-### 13.4. Ví dụ phiếu ngoại lệ
+### 13.4. Example Exception Ticket
 
 ~~~yaml
 exceptionId: AR-EX-LAB-07
@@ -1025,29 +1025,29 @@ dueAt: "2026-11-24T10:00:00+07:00"
 verifiedAt: null
 ~~~
 
-Đây chỉ là phiếu ví dụ. Khi sai lệch là **cấp quá quyền**, người trực cần ưu tiên chặn hoặc giảm scope theo runbook, thay vì chờ retry tự nhiên.
+This is an example ticket only. When the discrepancy is **excess access**, on-call staff must prioritize blocking or reducing scope per runbook rather than waiting passively for retries.
 
-## 14. Audit trail, access review và chỉ số
+## 14. Audit Trail, Access Review, and Metrics
 
-Một access request có thể được xét lại nhiều tháng sau. Khi đó phải chứng minh: **ai yêu cầu, ai duyệt, quyền được duyệt cụ thể là gì, phiên bản chính sách nào áp dụng, lúc nào cấp, lúc nào đọc lại, khi nào hết hạn và ai thu hồi**.
+An access request may be audited months later. You must be able to prove: **who requested, who approved, exact approved scope, which policy version applied, when it was provisioned, when read back, when expired, and who revoked it**.
 
-### 14.1. Event audit tối thiểu
+### 14.1. Minimum Audit Events
 
-| Event | Dữ liệu quan trọng |
+| Event | Key Data |
 | --- | --- |
-| REQUEST_SUBMITTED | requestId, requester, beneficiary, entitlement, scope, createdAt |
-| POLICY_EVALUATED | sourceVersion, policyVersion, rule, result |
-| APPROVAL_REQUESTED | approver role/owner, deadline, quyền và scope |
-| APPROVAL_DECIDED | authenticated approver, decision, reason, decidedAt |
-| PROVISION_REQUESTED | targetAccountId, action, correlationId, desired scope |
-| PROVISION_ACKNOWLEDGED | API response class, retry count, time |
-| ENTITLEMENT_VERIFIED | actual role/ACL/expiry, target, verifiedAt |
-| EXPIRY_TRIGGERED | expiresAt, reason, target grants cần thu hồi |
-| REVOCATION_VERIFIED | trạng thái hiệu lực cuối, verifiedAt |
-| LIFECYCLE_CHANGED | JML eventId, sourceVersion, hành động hủy/thu hồi |
-| EXCEPTION_OPENED/RESOLVED | target, owner, risk, deadline, closure evidence |
+| `REQUEST_SUBMITTED` | `requestId`, requester, beneficiary, entitlement, scope, `createdAt` |
+| `POLICY_EVALUATED` | `sourceVersion`, `policyVersion`, rule, result |
+| `APPROVAL_REQUESTED` | Approver role/owner, deadline, requested permission and scope |
+| `APPROVAL_DECIDED` | Authenticated approver, decision, reason, `decidedAt` |
+| `PROVISION_REQUESTED` | `targetAccountId`, action, `correlationId`, desired scope |
+| `PROVISION_ACKNOWLEDGED` | API response class, retry count, timestamp |
+| `ENTITLEMENT_VERIFIED` | Actual role/ACL/expiry, target, `verifiedAt` |
+| `EXPIRY_TRIGGERED` | `expiresAt`, reason, target grants to revoke |
+| `REVOCATION_VERIFIED` | Final effective state, `verifiedAt` |
+| `LIFECYCLE_CHANGED` | JML `eventId`, `sourceVersion`, cancel/revoke actions |
+| `EXCEPTION_OPENED/RESOLVED` | Target, owner, risk, deadline, closure evidence |
 
-### 14.2. Ví dụ audit chuỗi sự kiện
+### 14.2. Example Event Sequence Audit
 
 ~~~json
 {
@@ -1077,127 +1077,127 @@ Một access request có thể được xét lại nhiều tháng sau. Khi đó 
 }
 ~~~
 
-Đây là **bản ghi minh họa**, không phải kết quả đã chạy. Trong thực tế cần event log hoặc hệ lưu bằng chứng bảo vệ khỏi sửa trái phép và truy được **trạng thái trước/sau**; hạn chế lưu PII và không lưu password, raw PAT, access token, private key hoặc session cookie.
+This is an **illustrative record**, not output from an actual run. Production requires tamper-protected event logs or evidence stores tracking **before/after states**; minimize PII and never store passwords, raw PATs, access tokens, private keys, or session cookies.
 
-### 14.3. Access review không chỉ là nhấn nút xác nhận
+### 14.3. Access Review Is More Than Clicking Confirm
 
-Một đợt access review có thể kết luận:
+An access review campaign may conclude:
 
-- **KEEP:** quyền còn hợp lệ, tiếp tục tới lần rà soát sau.
-- **REVOKE:** quyền không cần nữa; phải thực thi và readback.
-- **REDUCE_SCOPE:** thu hẹp tenant/project, cập nhật grant thực tế.
-- **REQUEST_EVIDENCE:** thiếu owner, business justification hoặc dữ liệu sử dụng quyền.
+- **KEEP:** access remains justified, continue until next review.
+- **REVOKE:** access is no longer needed; execute revocation and readback.
+- **REDUCE_SCOPE:** narrow tenant/project, update actual grant.
+- **REQUEST_EVIDENCE:** missing owner, business justification, or usage data.
 
-Đối với mọi quyết định **REVOKE**, cần nối từ reviewer decision tới **revocation job** và **verifiedAt**. Nếu reviewer đã từ chối quyền nhưng app vẫn cho phép sử dụng, chương trình access review chưa khắc phục được sai lệch.
+For every **REVOKE** decision, link the reviewer decision to the **revocation job** and **verifiedAt**. If the reviewer revoked access yet the app still permits usage, the review campaign failed to remediate the drift.
 
-### 14.4. Chỉ số theo dõi
+### 14.4. Metrics to Track
 
-| Chỉ số | Định nghĩa thực hành | Điểm cần chú ý |
+| Metric | Operational Definition | Caveat |
 | --- | --- | --- |
-| **Request approval latency** | Thời gian từ SUBMITTED đến quyết định hợp lệ | Không gộp với thời gian provision |
-| **Grant fulfillment latency** | Từ khi approved/đến mốc hiệu lực tới khi verified tại target | HTTP ACK chưa đủ |
-| **Approval rejection rate** | Tỷ lệ yêu cầu bị từ chối theo policy/người duyệt | Nên phân nhóm lý do |
-| **Excessive access rate** | Tỷ lệ target có quyền vượt scope/role được duyệt | Cần effective entitlement thực tế |
-| **Expired grant count** | Quyền còn hiệu lực sau expiresAt | Không chỉ đếm ngày hết hạn trên request |
-| **Mover stale entitlement** | Quyền cũ còn hiệu lực sau Mover và hạn xử lý | Kiểm tra cả direct grant |
-| **Leaver outstanding requests** | Request pending/approved/provisioning chưa hủy hoặc đang cấp | Cần ngăn các job cũ |
-| **Reconciliation drift** | Số sai lệch desired vs actual ở IdP/app | Phân biệt thiếu và thừa quyền |
-| **Manual task overdue** | Task do app owner xử lý quá hạn | Đo cả khả năng đọc lại |
-| **Exception remediation** | Tỷ lệ sai lệch đã thực sự xác minh khắc phục | Đóng ticket không thay verifiedAt |
+| **Request approval latency** | Time from SUBMITTED to valid decision | Do not merge with provisioning time |
+| **Grant fulfillment latency** | From approved/effective time to target verification | HTTP ACK alone is insufficient |
+| **Approval rejection rate** | Share of requests denied by policy/approvers | Break down by reason |
+| **Excessive access rate** | Share of targets holding rights beyond approved scope/role | Requires actual effective entitlements |
+| **Expired grant count** | Grants still active past `expiresAt` | Do not count request expiry dates alone |
+| **Mover stale entitlement** | Old rights still active after Mover and SLA | Check direct grants too |
+| **Leaver outstanding requests** | Pending/approved/provisioning requests uncancelled or granting | Must block stale jobs |
+| **Reconciliation drift** | Desired vs. actual mismatches in IdP/apps | Distinguish missing vs. excess access |
+| **Manual task overdue** | App-owner tasks past deadline | Track readback capability too |
+| **Exception remediation** | Share of discrepancies verified remediated | Closing ticket does not replace `verifiedAt` |
 
-Thiết kế mẫu số, thời điểm đo, phạm vi ứng dụng và SLA theo rủi ro. **Không có SLA chung** đúng cho mọi quyền, tổ chức hoặc ứng dụng.
+Design denominators, measurement points, app scope, and SLAs by risk. **No single SLA** fits every permission, organization, or application.
 
-## 15. Rubric chấm dự án và checklist bàn giao
+## 15. Project Grading Rubric and Handover Checklist
 
-Tự đánh giá theo thang **0–3**: **0** chưa có; **1** mới mô tả; **2** đã hiện thực nhưng chưa có kiểm chứng đầy đủ; **3** có kết quả, kiểm thử âm tính và bằng chứng rõ.
+Self-score on a **0–3** scale: **0** missing; **1** described only; **2** implemented without full verification; **3** verified results, negative tests, and clear evidence.
 
-| Tiêu chí | Dấu hiệu đạt 3 điểm |
+| Criterion | Indicator for 3 Points |
 | --- | --- |
-| **Request schema** | Trường có nguồn tin cậy, subjectId ổn định, scope, thời gian, idempotency |
-| **Authentication/authorization portal** | Chặn gửi yêu cầu cho subject ngoài quyền; không tin client tự nhận vai trò |
-| **Entitlement catalog** | Có role, owner, risk tier, TTL, policyVersion và đường revoke |
-| **RBAC/ABAC** | Tính đúng quyền và giới hạn tenant/project; thiếu attribute thì không cấp |
-| **Approval và SoD** | Chặn tự phê duyệt, owner sai, role xung đột và approval stale |
-| **Provisioning** | Adapter thực thi đúng quyền, scope; có idempotency và readback |
-| **JML hooks** | Joiner pre-hire, Mover reevaluate, Leaver chặn request và revoke |
-| **Expiry/revocation** | Thu hồi thật, xử lý direct ACL/token và xác minh |
-| **Lỗi phân tán** | Connector timeout/ACK chưa đồng bộ không tạo trạng thái FULFILLED giả |
-| **Security tests** | Có ca từ chối IDOR, role injection, self-approval và cross-tenant |
-| **Auditability** | Truy được request → decision → target → actual → revoke |
-| **Tài liệu bàn giao** | Người khác có thể chạy dữ liệu giả và lặp lại bài test |
+| **Request schema** | Authoritative fields, stable `subjectId`, scope, timestamps, idempotency |
+| **Authentication/authorization portal** | Blocks unauthorized on-behalf-of requests; ignores client-asserted roles |
+| **Entitlement catalog** | Roles, owners, risk tiers, TTL, `policyVersion`, and revocation paths |
+| **RBAC/ABAC** | Accurate permission and tenant/project enforcement; fail closed on missing attributes |
+| **Approval and SoD** | Blocks self-approval, wrong owners, conflicting roles, and stale approvals |
+| **Provisioning** | Adapter enforces exact rights and scope; idempotent with readback |
+| **JML hooks** | Joiner pre-hire, Mover re-evaluation, Leaver request cancellation and revocation |
+| **Expiry/revocation** | Real revocation, handles direct ACLs/tokens, and verifies removal |
+| **Distributed failures** | Connector timeout/async ACKs do not produce fake FULFILLED states |
+| **Security tests** | Negative tests for IDOR, role injection, self-approval, and cross-tenant |
+| **Auditability** | Traceable request → decision → target → actual → revoke |
+| **Handover docs** | Others can run dummy data and reproduce tests |
 
-**Tổng tối đa minh họa: 36 điểm.** Đây là rubric tự học, không phải thước đo/chứng chỉ chính thức.
+**Illustrative max score: 36 points.** This is a self-study rubric, not a formal certification standard.
 
-### 15.1. Checklist trước khi báo cáo hoàn thành
+### 15.1. Pre-Completion Checklist
 
-- [ ] Chỉ sử dụng dữ liệu giả và môi trường được phép.
-- [ ] Requester lấy từ authenticated principal và được phép yêu cầu cho beneficiary.
-- [ ] Client không thể tự đặt approver, approvalStatus, policyVersion hoặc verifiedAt.
-- [ ] Entitlement được chọn từ catalog, đúng scope và TTL.
-- [ ] RBAC/ABAC dựa trên nguồn có thẩm quyền, kiểm tra SoD.
-- [ ] Quyền nhạy cảm được người có thẩm quyền **độc lập** duyệt.
-- [ ] Trước khi grant hoặc retry, kiểm tra lại identity, sourceVersion và effectiveAt.
-- [ ] Không provision khi request rejected, cancelled hoặc hết hạn.
-- [ ] IdP/SSO không bị nhầm là nơi giữ mọi quyền ứng dụng.
-- [ ] SCIM/API có mapping đúng user/group và kiểm tra role hiệu lực tại app.
-- [ ] Có readback thực tế; API ACK không tự biến thành FULFILLED.
-- [ ] Quyền chỉ có hiệu lực đúng scope/tenant/project; test ngoài phạm vi bị DENY.
-- [ ] Expiry, Mover, Leaver và access review đều có trigger revoke.
-- [ ] Thu hồi quyền từ mọi đường grant thuộc phạm vi, kể cả direct ACL.
-- [ ] Token/session còn hiệu lực được kiểm tra theo khả năng ứng dụng.
-- [ ] Retry/trùng request không tạo role hoặc account ngoài ý muốn.
-- [ ] Leaver mới hơn chặn được grant từ request/Mover cũ.
-- [ ] Lỗi connector hoặc manual task còn mở được gắn owner và deadline.
-- [ ] Audit trail không chứa secret; có policy version, approver và verifiedAt.
-- [ ] Có bộ test dương tính/âm tính và tài liệu giới hạn của mô phỏng.
+- [ ] Uses only dummy data and authorized environments.
+- [ ] Requester derived from authenticated principal and authorized for the beneficiary.
+- [ ] Client cannot set `approver`, `approvalStatus`, `policyVersion`, or `verifiedAt`.
+- [ ] Entitlement selected from catalog with valid scope and TTL.
+- [ ] RBAC/ABAC relies on authoritative sources and checks SoD.
+- [ ] Sensitive permissions are approved by an **independent** authorized owner.
+- [ ] Before granting or retrying, re-verify identity, `sourceVersion`, and `effectiveAt`.
+- [ ] Never provision rejected, cancelled, or expired requests.
+- [ ] IdP/SSO is not mistaken for holding all application permissions.
+- [ ] SCIM/API maps users/groups accurately and verifies effective app roles.
+- [ ] Real readback performed; API ACK alone never becomes FULFILLED.
+- [ ] Access works only within scope/tenant/project; out-of-scope tests return DENY.
+- [ ] Expiry, Mover, Leaver, and access reviews all trigger revocation.
+- [ ] Access revoked across all in-scope grant paths, including direct ACLs.
+- [ ] Active tokens/sessions checked within application capabilities.
+- [ ] Retries/duplicate requests create no extra roles or accounts.
+- [ ] Newer Leaver blocks grants from older requests/Movers.
+- [ ] Connector errors or open manual tasks have owners and deadlines.
+- [ ] Audit trail contains no secrets; includes policy version, approver, and `verifiedAt`.
+- [ ] Includes positive/negative test suite and documented simulation limitations.
 
-### 15.2. Lỗi thiết kế thường gặp và cách sửa
+### 15.2. Common Design Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Request tạo là cấp quyền ngay | Bỏ qua approval/SoD | State machine và quyền thực thi riêng |
-| Approver ID do client gửi | Self-approval / leo thang quyền | Owner registry và authenticated approver |
-| Lưu role mà không lưu resource scope | Vượt tenant/project | Entitlement + resource + action + context |
-| Chỉ dùng nhóm IdP | Bỏ sót direct ACL và token | Reconciliation hai chiều ở app |
-| APPROVED được ghi như hoàn tất | Cấp quyền có thể chưa chạy | Tách approval với verified fulfillment |
-| Expiry chỉ là một cột trong database | Quyền vẫn còn sau hạn | Scheduler/revoker và readback |
-| Request retry sau Leaver | Cấp lại cho người đã nghỉ | Source version check và điều phối an toàn |
-| Mọi grant cùng entitlement là một cờ | Thu hồi request A làm mất quyền hợp lệ của request B | Theo dõi grant provenance và tính desired state hợp nhất |
-| Thực thi kiểm tra quyền chỉ tại UI | API có thể bị gọi trực tiếp để vượt quyền | PEP/authorization tại backend |
+| Request creation provisions immediately | Bypasses approval/SoD | Separate state machine and execution privilege |
+| Client-supplied approver ID | Self-approval / privilege escalation | Owner registry and authenticated approver |
+| Storing roles without resource scope | Cross-tenant/project bypass | Entitlement + resource + action + context |
+| Relying only on IdP groups | Misses direct ACLs and tokens | Two-way reconciliation at applications |
+| Recording APPROVED as complete | Provisioning may not have run | Separate approval from verified fulfillment |
+| Expiry is just a DB column | Access lingers past deadline | Scheduler/revoker and readback |
+| Request retries after Leaver | Re-grants access to departed user | `sourceVersion` checks and safe orchestration |
+| Treating all grants of an entitlement as one flag | Revoking request A strips valid access from request B | Track grant provenance and compute merged desired state |
+| Enforcing permissions only in UI | APIs can be called directly to bypass | Backend PEP/authorization |
 
-**Điểm mở rộng quan trọng:** chương trình Java ở phần 8 coi một entitlement có một grant tương ứng. Nếu có **hai access request hợp lệ cùng cấp một entitlement**, khi request A hết hạn không được xóa quyền của request B nếu B vẫn còn căn cứ. Thiết kế production phải lưu **grant provenance** và tính quyền mục tiêu hợp nhất từ tất cả căn cứ còn hiệu lực, sau đó chỉ revoke đường grant khi không còn căn cứ nào phù hợp.
+**Key extension point:** the Java program in Section 8 assumes one entitlement corresponds to one grant. If **two valid access requests grant the same entitlement**, expiring request A must not strip request B's valid access while B remains justified. Production designs must track **grant provenance**, compute merged desired state from all active justifications, and revoke the target grant only when no valid basis remains.
 
-## 16. Bước mở rộng và tổng kết
+## 16. Next Steps and Summary
 
-Sau khi hoàn tất lab một entitlement, thử các yêu cầu nâng cao:
+After completing the single-entitlement lab, try these advanced challenges:
 
-1. **Access package:** một request gồm CRM-Viewer và Finance-Report-Viewer, có trạng thái target riêng. Một target lỗi làm request PARTIAL, không FULFILLED toàn phần.
-2. **Multi-stage approval:** manager xác nhận nhu cầu, chủ dữ liệu quyết định phạm vi, Security kiểm tra SoD; không cho requester can thiệp trình tự.
-3. **Delegated request:** manager yêu cầu cho nhân viên, sponsor yêu cầu cho nhà thầu, Platform Owner yêu cầu cho workload; từng quan hệ được kiểm chứng từ nguồn tin cậy.
-4. **Temporal policy:** quyền chỉ được mở sau effectiveAt và thu hồi sau expiresAt; xử lý scheduler trễ, dịch vụ restart và thời điểm có timezone.
-5. **Grant provenance:** nhiều request cho cùng quyền, phân biệt quyền giữ hợp lệ với quyền cần thu hồi.
-6. **Provisioning phân tán:** IdP group thành công nhưng SaaS role lỗi; retry/backoff, rate limit, idempotency và đối soát.
-7. **Approver thay đổi:** owner chuyển bộ phận hoặc nghỉ việc trong lúc request chờ, workflow phải định tuyến lại người đủ thẩm quyền.
-8. **JML race conditions:** event Mover cũ tới sau Leaver; approval cũ không làm sống lại quyền.
-9. **Access review:** định kỳ chứng nhận quyền, chạy remediation khi owner yêu cầu revoke và kiểm tra verifiedAt.
-10. **Service identity:** thay PAT cá nhân bằng workload identity có owner, scope/TTL và đường decommission.
+1. **Access package:** one request bundling CRM-Viewer and Finance-Report-Viewer with per-target state. One failing target makes the request PARTIAL, not fully FULFILLED.
+2. **Multi-stage approval:** manager confirms need, data owner sets scope, Security checks SoD; prevent requesters from altering sequence.
+3. **Delegated requests:** managers request for staff, sponsors for contractors, Platform Owners for workloads; each relationship verified from trusted sources.
+4. **Temporal policy:** permissions open only after `effectiveAt` and revoke after `expiresAt`; handle delayed schedulers, restarts, and timezone-aware timestamps.
+5. **Grant provenance:** multiple requests for the same permission, distinguishing retained valid rights from revocable ones.
+6. **Distributed provisioning:** IdP group succeeds while SaaS role fails; retry/backoff, rate limits, idempotency, and reconciliation.
+7. **Approver changes:** owner transfers or leaves while request is pending; workflow reroutes to a qualified approver.
+8. **JML race conditions:** stale Mover arrives after Leaver; old approvals never resurrect access.
+9. **Access review:** periodic certification, remediation when owners choose revoke, and `verifiedAt` verification.
+10. **Service identity:** replace personal PATs with workload identities having owners, scope/TTL, and decommissioning paths.
 
-### 16.1. Câu hỏi cuối dự án
+### 16.1. End-of-Project Questions
 
-Hãy tự trả lời:
+Answer for yourself:
 
-- Một access request **được phê duyệt** khác gì với một entitlement **đã có hiệu lực**?
-- Vì sao người tạo request không được tự đặt approver hoặc beneficiary tùy ý?
-- Khi group SCIM đã được thêm nhưng app chưa thấy role, trạng thái đúng là gì?
-- Nếu quyền hết hạn mà app vẫn còn direct ACL, bạn có thể ghi REVOKED không?
-- Một người Mover hoặc Leaver khi request đang chờ, hệ thống phải làm gì trước retry?
-- Nếu hai request cùng cấp một quyền, thu hồi một request có thể ảnh hưởng tới quyền hợp lệ còn lại thế nào?
-- Bằng chứng nào đủ để người kiểm toán nối được requester, approver, policy, target và quyền thực tế?
+- How does an **approved** access request differ from an **effective** entitlement?
+- Why must requesters never arbitrarily specify approvers or beneficiaries?
+- When the SCIM group is updated but the app does not yet show the role, what is the proper status?
+- If access expired yet a direct ACL remains in the app, may you record REVOKED?
+- When a user Movers or Leavers while a request is pending, what must the system check before retrying?
+- If two requests grant the same permission, how can revoking one affect the remaining valid access?
+- What evidence lets an auditor link requester, approver, policy, target, and actual effective access?
 
-### 16.2. Kết luận
+### 16.2. Conclusion
 
-Dự án **Tạo access request** cho thấy quản lý quyền không phải thao tác “thêm user vào group” đơn lẻ. Một luồng đáng tin phải giữ được quan hệ:
+The **Create Access Request** project shows that access management is not a standalone "add user to group" action. A reliable workflow preserves the chain:
 
-**Danh tính đáng tin → Nhu cầu và scope rõ → Policy RBAC/ABAC/SoD → Phê duyệt có thẩm quyền → Provision đúng target → Readback effective access → Thu hồi khi hết căn cứ → Kiểm toán.**
+**Trusted identity → Clear need and scope → RBAC/ABAC/SoD policy → Authorized approval → Scoped target provisioning → Effective access readback → Revocation upon lost basis → Auditing.**
 
-Trong IAM lifecycle, **Joiner** chuẩn bị quyền tối thiểu đúng thời điểm, **Mover** khiến các request và grant cũ phải được đánh giá lại, **Leaver** chặn request đang chờ và thu hồi quyền đã cấp. IdP/SSO hỗ trợ xác thực, SCIM/API hỗ trợ đồng bộ tài khoản và entitlement, còn đối soát giúp thấy **quyền thực tế** khác gì quyền được duyệt. Khi người học có thể minh họa cả **request thành công, bị từ chối, connector lỗi, quyền hết hạn và Leaver tới giữa quy trình** với bằng chứng xác minh, họ đã hoàn thành năng lực quan trọng nhất: **không chỉ tạo yêu cầu cấp quyền, mà còn kiểm soát được quyền từ lúc phát sinh đến lúc hết hiệu lực**.
+Within the IAM lifecycle, **Joiner** stages least-privilege rights on time, **Mover** forces re-evaluation of pending requests and old grants, and **Leaver** blocks pending requests while revoking existing access. IdP/SSO provides authentication, SCIM/APIs sync accounts and entitlements, and reconciliation reveals how **actual permissions** differ from approved ones. When you can demonstrate **successful requests, rejections, connector failures, expirations, and mid-flight Leavers** with verified evidence, you have mastered the core capability: **not just requesting access, but governing permissions from creation through termination**.

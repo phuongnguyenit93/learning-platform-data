@@ -1,86 +1,86 @@
-# Service principal — Chủ thể dịch vụ trong hệ thống phân quyền
+# Service Principal — Service Subjects in Authorization Systems
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Subject và principal**, bên cạnh người dùng còn có những thành phần phần mềm tự thực hiện công việc: API, worker, scheduler, pipeline triển khai và các ứng dụng tích hợp. Bài này giải thích cách nhận diện và phân quyền cho các thành phần đó qua **service principal**. Sau bài học, bạn có thể:
+In the **Subject and principal** chapter, alongside human users there are software components that perform work autonomously: APIs, workers, schedulers, deployment pipelines, and integration apps. This lesson explains how to identify and authorize those components through a **service principal**. After this lesson, you will be able to:
 
-1. Giải thích service principal là gì và phân biệt nó với user principal, service account, credential, role và workload instance.
-2. Mô tả cách dịch vụ chứng minh danh tính khi gọi API thông qua token, mTLS hoặc workload identity; phân biệt **xác thực dịch vụ** với **quyết định cấp quyền**.
-3. Thiết kế chính sách **quyền tối thiểu** theo hành động, tài nguyên, tenant và ngữ cảnh; phối hợp RBAC, ABAC và kiểm tra quyền cấp đối tượng.
-4. Xử lý trường hợp dịch vụ hoạt động độc lập hoặc thay mặt người dùng mà vẫn giữ đúng danh tính và phạm vi ủy quyền.
-5. Xây dựng kiểm thử và nhật ký audit để phát hiện giả mạo danh tính dịch vụ, sử dụng sai token, vượt tenant và leo thang đặc quyền.
+1. Explain what a service principal is and distinguish it from a user principal, service account, credential, role, and workload instance.
+2. Describe how a service proves its identity when calling an API via tokens, mTLS, or workload identity; distinguish **service authentication** from **authorization decisions**.
+3. Design **least-privilege** policies scoped by action, resource, tenant, and context; combine RBAC, ABAC, and object-level checks.
+4. Handle cases where a service operates independently or on behalf of a user while preserving accurate identity and delegation scope.
+5. Build tests and audit logs to detect service identity spoofing, token misuse, cross-tenant access, and privilege escalation.
 
-## 1. Service principal là gì?
+## 1. What Is a Service Principal?
 
-**Service principal** là **chủ thể đại diện cho một ứng dụng, dịch vụ hoặc workload** khi hệ thống cần xác thực danh tính và đưa ra quyết định phân quyền. Trong ngữ cảnh này, workload là phần mềm thực thi công việc, chẳng hạn một tiến trình chạy nền hoặc một tác vụ trong hệ thống điều phối container.
+A **service principal** is **the subject representing an application, service, or workload** when the system needs to authenticate identity and make authorization decisions. In this context, a workload is software executing work, such as a background process or a task in a container orchestration system.
 
-Ví dụ: Dịch vụ `billing-exporter` gọi API của `invoice-service` để đọc các hóa đơn dùng cho một tác vụ xuất báo cáo. API đích cần xác định:
+Example: The `billing-exporter` service calls the `invoice-service` API to read invoices for a report-export job. The target API must determine:
 
-| Yếu tố trong quyết định quyền | Giá trị minh họa | Câu hỏi cần trả lời |
+| Authorization Decision Factor | Illustrative Value | Question to Answer |
 | --- | --- | --- |
-| **Principal** | `service:billing-exporter-prod` | Dịch vụ nào đang gọi? |
-| **Action** | `invoice.read` | Dịch vụ đang muốn làm gì? |
-| **Resource** | Hóa đơn `inv-501` | Muốn truy cập bản ghi nào? |
-| **Context** | Tenant `org-a`, môi trường production, job `export-28` | Những điều kiện nào phải thỏa? |
+| **Principal** | `service:billing-exporter-prod` | Which service is calling? |
+| **Action** | `invoice.read` | What is the service trying to do? |
+| **Resource** | Invoice `inv-501` | Which record does it want to access? |
+| **Context** | Tenant `org-a`, production environment, job `export-28` | Which conditions must be satisfied? |
 
 ```text
 authorize(servicePrincipal, action, resource, context)
     -> ALLOW | DENY
 ```
 
-API có thể **xác thực thành công** `billing-exporter` nhưng vẫn phải từ chối nếu principal đó không có quyền `invoice.read` tại `org-a`, hoặc hóa đơn không thuộc phạm vi của job. Nhận diện được danh tính không đồng nghĩa với việc cấp mọi quyền.
+The API may **successfully authenticate** `billing-exporter` yet still deny the request if that principal lacks `invoice.read` permission in `org-a`, or if the invoice does not belong to the job's scope. Identifying who is calling does not mean granting every permission.
 
-**Service principal không nhất thiết tương ứng một máy chủ hoặc một tiến trình duy nhất.** Nhiều bản sao của cùng một ứng dụng có thể dùng một danh tính workload chung nếu chính sách cho phép. Ngược lại, các môi trường production, staging hoặc các thành phần có mức đặc quyền khác nhau nên có danh tính riêng để giảm phạm vi ảnh hưởng khi một workload bị xâm nhập.
+**A service principal does not necessarily correspond to a single server or a single process.** Multiple replicas of the same application can share one workload identity if policy allows. Conversely, production and staging environments, or components with different privilege levels, should have separate identities to limit blast radius if one workload is compromised.
 
-## 2. So sánh các khái niệm liên quan
+## 2. Comparing Related Concepts
 
-| Khái niệm | Đại diện cho | Quan hệ với service principal |
+| Concept | Represents | Relationship to Service Principal |
 | --- | --- | --- |
-| **User principal** | Người dùng được hệ thống nhận diện để xét quyền | Chủ thể là người dùng; có thể được dịch vụ đại diện khi được ủy quyền |
-| **Service principal** | Ứng dụng, dịch vụ hoặc workload được xét quyền | Chủ thể mà chính sách machine-to-machine đánh giá |
-| **Service account** | Tài khoản dùng cho tác vụ tự động | Có thể là cách nền tảng lưu và quản lý danh tính của service principal; thuật ngữ khác nhau theo hệ thống |
-| **Workload identity** | Danh tính gắn với workload chạy trong một môi trường | Cơ chế nhận diện service principal mà không nhất thiết lưu khóa dài hạn trong ứng dụng |
-| **Credential** | Khóa riêng, client secret, certificate, token, v.v. | Bằng chứng để xác thực; credential **không phải** bản thân principal |
-| **Role / permission** | Tập quyền hoặc hành động được cho phép | Được cấp cho principal theo phạm vi cụ thể; không tự chứng minh danh tính |
-| **Workload instance** | Một pod, container, VM hay process đang chạy | Có thể dùng principal riêng hoặc chia sẻ danh tính được quản lý với các instance cùng workload |
+| **User principal** | A human user recognized by the system for authorization | Subject is a human; may be represented by a service when delegated |
+| **Service principal** | An application, service, or workload evaluated for authorization | The subject evaluated by machine-to-machine policies |
+| **Service account** | An account used for automated tasks | May be how a platform stores and manages a service principal's identity; terminology varies across systems |
+| **Workload identity** | Identity attached to a workload running in an environment | Mechanism to identify a service principal without necessarily storing long-lived keys in the application |
+| **Credential** | Private key, client secret, certificate, token, etc. | Proof for authentication; a credential is **not** the principal itself |
+| **Role / permission** | Set of privileges or allowed actions | Granted to a principal within a specific scope; does not prove identity on its own |
+| **Workload instance** | A running pod, container, VM, or process | May use its own principal or share a managed identity with other instances of the same workload |
 
-Tên như `scheduler`, `SYSTEM` hoặc một HTTP header `X-Service-Name: billing-exporter` chỉ là **chuỗi được khai báo**. Chúng không chứng minh được phía gọi thực sự là dịch vụ nào. Server cần dựa trên cơ chế xác thực đáng tin cậy để hình thành service principal.
+Names like `scheduler`, `SYSTEM`, or an HTTP header `X-Service-Name: billing-exporter` are merely **declared strings**. They do not prove which service the caller actually is. The server must rely on trusted authentication mechanisms to construct the service principal.
 
-Một lưu ý về thuật ngữ: các nền tảng quản lý danh tính dùng từ *service principal*, *application identity*, *managed identity* hay *service account* với chi tiết khác nhau. Khi thiết kế kiến trúc, nên nói rõ **định danh nào**, **ai phát hành/xác minh**, **chính sách nào gán quyền**, thay vì giả định mọi nền tảng dùng cùng một mô hình đối tượng.
+A note on terminology: identity management platforms use *service principal*, *application identity*, *managed identity*, or *service account* with differing details. When designing architecture, state explicitly **which identifier**, **who issues/verifies it**, and **which policy grants permissions**, rather than assuming every platform uses the same object model.
 
-## 3. Khi nào cần service principal?
+## 3. When Is a Service Principal Needed?
 
-| Kịch bản | Ví dụ | Nhu cầu phân quyền |
+| Scenario | Example | Authorization Need |
 | --- | --- | --- |
-| **Service-to-service** | `orders-api` gọi `inventory-api` | Chỉ cho phép đọc/giữ hàng theo API cần thiết |
-| **Background worker** | `billing-exporter` đọc hóa đơn để tạo tệp | Chỉ truy cập tenant và job được giao |
-| **Scheduled task** | `cleanup-job` xóa dữ liệu đã hết hạn | Giới hạn loại dữ liệu, thời điểm và thao tác xóa |
-| **CI/CD pipeline** | Pipeline cập nhật cấu hình triển khai | Giới hạn theo môi trường, repository, nhánh hoặc điều kiện phát hành |
-| **Ứng dụng tích hợp** | Kết nối kế toán gọi API hóa đơn | Scope và tenant được cấp riêng cho từng bên tích hợp |
+| **Service-to-service** | `orders-api` calls `inventory-api` | Allow only reading/reserving inventory via required APIs |
+| **Background worker** | `billing-exporter` reads invoices to generate files | Access only the assigned tenant and job |
+| **Scheduled task** | `cleanup-job` deletes expired data | Restrict data types, timing, and delete operations |
+| **CI/CD pipeline** | Pipeline updates deployment configuration | Restrict by environment, repository, branch, or release conditions |
+| **Integration app** | Accounting connector calls invoice API | Scopes and tenants granted separately per integration partner |
 
-Tác vụ không có người dùng trực tiếp vẫn phải có chủ thể chịu trách nhiệm. Dùng một tài khoản quản trị chung cho tất cả các job khiến việc thu hồi quyền, phát hiện lạm dụng và điều tra sự cố rất khó khăn.
+Tasks without a direct human user must still have an accountable subject. Using a single shared admin account for all jobs makes permission revocation, abuse detection, and incident investigation very difficult.
 
-Với mỗi workload, nên trả lời: **Ai sở hữu danh tính này? Nó được phép gọi những tài nguyên nào? Quyền được cấp trong bao lâu và thu hồi bằng cách nào?**
+For every workload, answer: **Who owns this identity? Which resources may it call? How long are permissions granted, and how are they revoked?**
 
-## 4. Service principal được hình thành từ bằng chứng nào?
+## 4. What Proof Establishes a Service Principal?
 
-Một request nội bộ không đáng tin chỉ vì nó đi qua mạng nội bộ hoặc chứa tên dịch vụ quen thuộc. Cần xác minh danh tính của phía gọi tại ranh giới tin cậy.
+An internal request is not trustworthy merely because it traverses a private network or carries a familiar service name. Caller identity must be verified at the trust boundary.
 
-### 4.1. Những cơ chế thường gặp
+### 4.1. Common Mechanisms
 
-| Cơ chế | Cách chứng minh danh tính | Đặc điểm cần lưu ý |
+| Mechanism | How Identity Is Proven | Key Considerations |
 | --- | --- | --- |
-| **OAuth 2.0 client credentials** | Client đã đăng ký xác thực với authorization server để nhận access token | Phù hợp luồng ứng dụng hành động bằng quyền của chính nó; API đích vẫn phải xác minh token và xét quyền |
-| **Workload identity / managed identity** | Môi trường thực thi cấp bằng chứng danh tính hoặc token cho workload đã đăng ký | Giảm nhu cầu lưu client secret dài hạn; phải bảo vệ cấu hình liên kết workload với danh tính |
-| **Mutual TLS (mTLS)** | Hai đầu kết nối chứng minh quyền sở hữu khóa riêng qua chứng chỉ TLS | Cần xác minh chuỗi tin cậy và ánh xạ đúng định danh trên chứng chỉ với principal được phép |
-| **API key hoặc client secret** | Dịch vụ trình bí mật đã được cấp | Phải lưu, truyền, xoay vòng và thu hồi an toàn; hạn chế khóa dùng chung hoặc tồn tại quá lâu |
-| **Signed assertion / JWT** | Bên tin cậy kiểm tra chữ ký và các claim ràng buộc danh tính | Phải kiểm tra issuer, audience, hiệu lực thời gian và thuật toán; không tin payload chỉ vì đọc được |
+| **OAuth 2.0 client credentials** | Registered client authenticates with an authorization server to obtain an access token | Fits flows where an app acts with its own authority; target API must still verify the token and enforce authorization |
+| **Workload identity / managed identity** | Runtime environment issues identity proof or token to a registered workload | Reduces need to store long-lived client secrets; must protect the configuration binding workloads to identities |
+| **Mutual TLS (mTLS)** | Both connection endpoints prove possession of private keys via TLS certificates | Must verify the trust chain and map the certificate identity accurately to an authorized principal |
+| **API key or client secret** | Service presents an issued secret | Must be stored, transmitted, rotated, and revoked securely; avoid shared or overly long-lived keys |
+| **Signed assertion / JWT** | Trusted party verifies signature and identity-binding claims | Must validate issuer, audience, time validity, and algorithm; never trust a payload merely because it is readable |
 
-Trong thực tế, các cơ chế có thể kết hợp: workload dùng mTLS để nhận dạng ở lớp kết nối và gửi access token có scope để API kiểm tra quyền ở lớp ứng dụng. Không có một cơ chế phù hợp tuyệt đối cho mọi hạ tầng.
+In practice, mechanisms can be combined: a workload uses mTLS for connection-layer identification and sends a scoped access token for application-layer permission checks. No single mechanism fits every infrastructure unconditionally.
 
-**Phân biệt access token và định danh:** token là bằng chứng có thời hạn, thường được cấp cho một audience hoặc tài nguyên cụ thể. Service principal là chủ thể nội bộ được ánh xạ từ bằng chứng đã xác thực. Không nên lấy toàn bộ nội dung token làm đối tượng quyền rồi tin vĩnh viễn các claim trong đó.
+**Distinguishing an access token from an identity:** a token is time-bounded proof, typically issued for a specific audience or resource. A service principal is the internal subject mapped from verified proof. Do not treat the entire token payload as the permission object and trust its claims indefinitely.
 
-### 4.2. Một luồng gọi API bằng access token
+### 4.2. An API Call Flow Using an Access Token
 
 ```mermaid
 sequenceDiagram
@@ -88,27 +88,27 @@ sequenceDiagram
     participant I as Identity provider
     participant A as invoice-service
     participant P as Policy/data store
-    W->>I: Chứng minh workload identity
-    I-->>W: Access token có issuer, audience, hạn dùng
+    W->>I: Prove workload identity
+    I-->>W: Access token with issuer, audience, expiry
     W->>A: GET /invoices/inv-501 + access token
-    A->>A: Xác minh token và danh tính workload
-    A->>P: Tải service principal, grant, invoice và ngữ cảnh
-    P-->>A: Dữ liệu đã kiểm soát
-    A->>A: Đánh giá action + resource + tenant + policy
-    alt Được phép
-        A-->>W: 200 và dữ liệu được phép
-    else Không được phép
-        A-->>W: 403 (hoặc phản hồi theo chính sách)
+    A->>A: Verify token and workload identity
+    A->>P: Load service principal, grant, invoice, and context
+    P-->>A: Controlled data
+    A->>A: Evaluate action + resource + tenant + policy
+    alt Permitted
+        A-->>W: 200 and permitted data
+    else Denied
+        A-->>W: 403 (or policy-defined response)
     end
 ```
 
-API phải xác minh những điều kiện phù hợp với loại token đã chấp nhận: chữ ký và thuật toán, issuer (`iss`), audience (`aud`), thời điểm hết hạn (`exp`), thời điểm có hiệu lực nếu áp dụng (`nbf`), và các ràng buộc chính sách như scope. Token dành cho dịch vụ A không mặc nhiên hợp lệ ở dịch vụ B. Việc **decode** phần payload Base64 không có nghĩa token đã được xác minh.
+The API must verify conditions appropriate to the accepted token type: signature and algorithm, issuer (`iss`), audience (`aud`), expiration (`exp`), not-before time if applicable (`nbf`), and policy constraints such as scopes. A token issued for service A is not automatically valid at service B. **Decoding** the Base64 payload does not mean the token has been verified.
 
-Nếu một dịch vụ bị giới hạn trong mạng private, mạng đó vẫn là **lớp bảo vệ bổ sung**, không thay thế danh tính đã xác thực và quyết định phân quyền. Tương tự, lưu một secret trong biến môi trường không tự đảm bảo secret không bị lộ; cần giới hạn quyền đọc, xoay vòng và bảo vệ quy trình cấp phát.
+If a service is confined to a private network, that network remains an **additional defense layer**, not a replacement for authenticated identity and authorization decisions. Likewise, storing a secret in an environment variable does not guarantee it cannot leak; read permissions, rotation, and provisioning workflows must be protected.
 
-## 5. Thiết kế dữ liệu service principal
+## 5. Designing Service Principal Data
 
-Một đối tượng service principal nội bộ có thể được biểu diễn như sau:
+An internal service principal object can be represented as follows:
 
 ```json
 {
@@ -125,9 +125,9 @@ Một đối tượng service principal nội bộ có thể được biểu di�
 }
 ```
 
-Đây là **mẫu dữ liệu minh họa**, không phải cấu trúc mà client được phép tự khai để nhận đặc quyền. `principalId` là ID nội bộ ổn định; `issuer + subject` ánh xạ bằng chứng danh tính bên ngoài sang principal nội bộ; `status`, `ownerTeam` và `environment` giúp quản lý vòng đời và phạm vi truy cập.
+This is **an illustrative data model**, not a structure clients are allowed to self-declare to gain privileges. `principalId` is a stable internal ID; `issuer + subject` maps external identity proof to the internal principal; `status`, `ownerTeam`, and `environment` aid lifecycle and access-scope management.
 
-Quyền nên được cấp dưới dạng grant có phạm vi rõ ràng. Ví dụ:
+Permissions should be issued as explicitly scoped grants. For example:
 
 ```json
 {
@@ -139,54 +139,54 @@ Quyền nên được cấp dưới dạng grant có phạm vi rõ ràng. Ví d�
 }
 ```
 
-Grant mô tả **service principal có thể làm gì, tại đâu và dưới điều kiện nào**. `resourceScope` trong ví dụ là quy ước chính sách nội bộ, không phải trường được OAuth hay một nền tảng xác thực tự định nghĩa. Server phải thực sự thực thi điều kiện đó khi tải và xử lý resource.
+A grant describes **what the service principal can do, where, and under what conditions**. `resourceScope` in the example is an internal policy convention, not a field automatically defined by OAuth or an authentication platform. The server must actually enforce that condition when loading and processing resources.
 
-Không nên dựa vào `displayName` để làm khóa phân quyền: tên có thể đổi hoặc trùng. Nếu sử dụng nhiều identity provider, định danh như `sub` phải được xét trong không gian tên issuer tương ứng. Quy trình tạo danh tính, liên kết danh tính và cấp quyền cần được phân tách theo trách nhiệm.
+Do not rely on `displayName` as an authorization key: names can change or collide. If multiple identity providers are used, identifiers such as `sub` must be evaluated within their corresponding issuer namespace. Identity creation, identity binding, and permission granting workflows should have separated responsibilities.
 
-### 5.1. Danh tính có phạm vi cụ thể
+### 5.1. Scoped Identities
 
-Thay vì một danh tính `automation-admin` dùng cho mọi nơi, nên tách theo **ứng dụng, môi trường và quyền cần thiết**:
+Instead of a single `automation-admin` identity used everywhere, separate by **application, environment, and required permissions**:
 
-- `svc_billing_exporter_prod`: chỉ đọc dữ liệu hóa đơn và ghi kết quả xuất ở production.
-- `svc_billing_exporter_staging`: chỉ truy cập dữ liệu thử nghiệm ở staging.
-- `svc_invoice_cleanup_prod`: chỉ xóa những bản ghi đáp ứng chính sách lưu trữ.
+- `svc_billing_exporter_prod`: only reads invoice data and writes export results in production.
+- `svc_billing_exporter_staging`: only accesses test data in staging.
+- `svc_invoice_cleanup_prod`: only deletes records meeting retention policy criteria.
 
-Không phải lúc nào cũng cần một principal cho mỗi pod; mục tiêu là không để workload có trách nhiệm hoặc rủi ro khác nhau vô tình dùng chung đặc quyền. Cũng cần tránh chia sẻ cùng credential giữa các danh tính tưởng như đã tách rời.
+A separate principal per pod is not always necessary; the goal is to prevent workloads with different responsibilities or risk profiles from accidentally sharing privileges. Also avoid sharing the same credential across ostensibly separate identities.
 
-### 5.2. Độ mới của quyền
+### 5.2. Permission Freshness
 
-Nếu quyền hoặc trạng thái principal bị thu hồi, token đã phát hành có thể còn hiệu lực đến khi hết hạn. Cần thiết kế thời gian sống của token, cách thu hồi/khóa danh tính, bộ nhớ đệm chính sách và kiểm tra lại trạng thái phù hợp với độ nhạy của thao tác. Trên API nguy cơ cao, có thể yêu cầu tra grant hiện hành trước khi thực thi.
+If a permission or principal status is revoked, previously issued tokens may remain valid until they expire. Design token lifetimes, identity revocation/locking, policy caching, and state re-validation to match the sensitivity of the operation. High-risk APIs may require querying the current grant prior to execution.
 
-## 6. Phân quyền cho service principal bằng RBAC, ABAC và quyền cấp đối tượng
+## 6. Authorizing Service Principals with RBAC, ABAC, and Object-Level Access
 
-Service principal vẫn là **principal** trong bài toán phân quyền. Việc là máy hay ứng dụng không làm thay đổi bốn yếu tố cơ bản: chủ thể, hành động, tài nguyên và ngữ cảnh.
+A service principal is still a **principal** in the authorization problem. Being a machine or application does not alter the four fundamental elements: subject, action, resource, and context.
 
-### RBAC: vai trò dịch vụ
+### RBAC: Service Roles
 
-Ví dụ role `invoice_exporter` tại tenant `org-a` có các permission `invoice.read` và `export.create`; role `invoice_archiver` có `invoice.archive`. Không nên gán chung role `tenant_admin` chỉ vì dịch vụ cần một trong các API quản trị.
+For example, the `invoice_exporter` role in tenant `org-a` has permissions `invoice.read` and `export.create`; the `invoice_archiver` role has `invoice.archive`. Avoid assigning a broad `tenant_admin` role simply because the service needs one administrative API.
 
-### ABAC: điều kiện dựa trên thuộc tính
+### ABAC: Attribute-Based Conditions
 
-Chính sách có thể yêu cầu `principal.environment == "production"`, trạng thái service là `active`, loại dữ liệu là `non-sensitive`, job chưa hết hạn hoặc nguồn yêu cầu nằm trong phạm vi triển khai được tin cậy. Các thuộc tính này phải có nguồn đáng tin cậy và được cập nhật; một trường `environment: production` do bên gọi tự gửi không đủ để cho phép.
+Policies may require `principal.environment == "production"`, service status `active`, data classification `non-sensitive`, an unexpired job, or a request origin within a trusted deployment boundary. These attributes must come from trusted, up-to-date sources; a caller-sent `environment: production` field is insufficient to grant access.
 
-### Quyền cấp đối tượng và tenant
+### Object-Level and Tenant Permissions
 
-Service có thể được cấp quyền đọc một số invoice ID gắn với job đã phê duyệt, thay vì mọi hóa đơn trong tenant. Một quyền ở `org-a` không cho phép truy cập tài nguyên của `org-b`. Mỗi request cần xác nhận:
+A service may be granted read access to specific invoice IDs attached to an approved job, rather than all invoices in the tenant. A grant in `org-a` does not permit accessing `org-b` resources. Every request must verify:
 
-1. Danh tính service đã được kiểm chứng, chưa bị vô hiệu hóa.
-2. Grant tồn tại, còn hiệu lực, thuộc đúng service principal và tenant.
-3. Action được grant cho phép.
-4. Resource thực tế thuộc tenant và phạm vi đối tượng của grant/job.
-5. Những điều kiện ngữ cảnh bổ sung đều thỏa.
+1. The service identity is verified and not disabled.
+2. The grant exists, is active, and belongs to the right service principal and tenant.
+3. The action is allowed by the grant.
+4. The resource actually belongs to the tenant and object scope of the grant/job.
+5. All additional contextual conditions are met.
 
-Trong hệ thống đa tenant, path `/tenants/org-a/...`, header `X-Tenant-Id: org-a` hoặc `tenantId` trong body chỉ là **thông tin client đề nghị**. Server phải kiểm tra grant và tenant thực của tài nguyên từ nguồn có thẩm quyền. Đặc biệt, không suy rằng vì service có quyền đọc một hóa đơn của `org-a` thì nó cũng được đọc toàn bộ dữ liệu `org-a`.
+In a multi-tenant system, the path `/tenants/org-a/...`, header `X-Tenant-Id: org-a`, or `tenantId` in the body are only **client-proposed inputs**. The server must verify the grant and the resource's actual tenant from authoritative sources. In particular, never infer that because a service can read one `org-a` invoice, it can read all `org-a` data.
 
-## 7. Ví dụ triển khai kiểm tra quyền ở server
+## 7. Server-Side Authorization Implementation Example
 
-Tình huống: worker `billing-exporter` được phép đọc hóa đơn của `org-a` cho một job đã phê duyệt. Job giới hạn tập hóa đơn được xuất; hóa đơn có nhãn `restricted` cần quy trình khác và không được xuất qua job này.
+Scenario: The `billing-exporter` worker is permitted to read `org-a` invoices for an approved job. The job restricts the set of invoices to export; invoices labeled `restricted` require a separate workflow and must not be exported via this job.
 
 ```ts
-// Identity này chỉ có thể được tạo bởi tầng middleware xác thực đáng tin cậy.
+// This identity may only be created by a trusted authentication middleware layer.
 type VerifiedWorkloadIdentity = {
   issuer: string;
   subject: string;
@@ -251,15 +251,15 @@ function canReadInvoiceForExport(
 }
 ```
 
-Code này là **hàm chính sách minh họa**. Server thực tế còn phải:
+This code is an **illustrative policy function**. A real server must also:
 
-- Xác minh access token, certificate hoặc session machine trước khi tạo `VerifiedWorkloadIdentity`.
-- Tra service principal và `ServiceGrant` từ nguồn có thẩm quyền; không nhận `grant` hay `principal` tự khai từ request body.
-- Lấy `ApprovedExportJob` và `Invoice` từ hệ thống lưu trữ tin cậy; xác nhận quan hệ giữa job, principal và invoice.
-- Giới hạn truy vấn dữ liệu theo tenant và phạm vi được phép; kiểm tra quyền gần nơi thực hiện hành động để tránh thay đổi dữ liệu giữa thời điểm kiểm tra và ghi (*TOCTOU*).
-- Ghi audit và trả phản hồi từ chối khi không có điều kiện `ALLOW` rõ ràng.
+- Verify the access token, certificate, or machine session before constructing `VerifiedWorkloadIdentity`.
+- Look up the service principal and `ServiceGrant` from authoritative sources; never accept self-declared `grant` or `principal` values from the request body.
+- Load `ApprovedExportJob` and `Invoice` from trusted storage; verify the relationship among job, principal, and invoice.
+- Scope data queries by tenant and permitted range; check permissions close to the point of action to avoid data changes between check time and write time (*TOCTOU*).
+- Record audit logs and return a denial response when no explicit `ALLOW` condition holds.
 
-Một API minh họa:
+An illustrative API request:
 
 ```http
 GET /api/tenants/org-a/export-jobs/job-28/invoices/inv-501 HTTP/1.1
@@ -267,24 +267,24 @@ Authorization: Bearer <service-access-token>
 X-Service-Name: billing-exporter
 ```
 
-Header `X-Service-Name` chỉ có thể phục vụ mục đích chẩn đoán sau khi đã được kiểm soát; **không dùng nó để xác thực principal**. Giá trị job ID và invoice ID trong URL cũng không chứng minh yêu cầu được phép. Bộ kiểm tra quyền ở server phải lấy thông tin thực tế của chúng rồi đối chiếu với service principal và grant.
+The `X-Service-Name` header can only serve diagnostic purposes once controlled; **do not use it to authenticate the principal**. The job ID and invoice ID in the URL also do not prove the request is authorized. The server's authorization checker must retrieve their actual records and compare them against the service principal and grant.
 
-## 8. Dịch vụ độc lập và dịch vụ hành động thay mặt người dùng
+## 8. Independent Services vs. Services Acting on Behalf of Users
 
-Hai kiểu hoạt động có ý nghĩa phân quyền khác nhau:
+The two operating modes carry different authorization semantics:
 
-| Kiểu gọi | Actor thực sự | Chủ thể/quyền cần xét | Ví dụ |
+| Call Pattern | Actual Actor | Subjects/Permissions to Evaluate | Example |
 | --- | --- | --- | --- |
-| **Service tự thực hiện công việc** | `billing-exporter` | Quyền của chính service principal | Job cuối ngày xuất số liệu theo lịch |
-| **Service thay mặt người dùng** | `report-api` hoặc `report-worker` | Quyền dịch vụ, quyền người dùng và phạm vi ủy quyền đã được xác minh | Người dùng nhấn “Xuất báo cáo” rồi worker xử lý |
+| **Service performing its own work** | `billing-exporter` | Permissions of the service principal itself | End-of-day scheduled job exporting metrics |
+| **Service on behalf of a user** | `report-api` or `report-worker` | Service permissions, user permissions, and verified delegation scope | User clicks “Export report” and a worker processes it |
 
-Trong luồng thay mặt người dùng, hãy phân biệt:
+In an on-behalf-of flow, distinguish:
 
-- **Actor principal:** dịch vụ nào thực sự gửi request hoặc thực thi hành động.
-- **Effective user principal:** người dùng có quyền đang được sử dụng để ra quyết định thay mặt.
-- **Delegated scope:** phạm vi cụ thể mà dịch vụ được cấp phép sử dụng thay mặt người dùng.
+- **Actor principal:** which service is actually sending the request or executing the action.
+- **Effective user principal:** the user whose permissions are being used to make decisions on their behalf.
+- **Delegated scope:** the specific scope the service is authorized to exercise on the user's behalf.
 
-Ví dụ ngữ cảnh nội bộ sau khi cơ chế ủy quyền đã xác minh:
+Example internal context after the delegation mechanism has verified authorization:
 
 ```json
 {
@@ -296,87 +296,87 @@ Ví dụ ngữ cảnh nội bộ sau khi cơ chế ủy quyền đã xác minh:
 }
 ```
 
-**Không** chấp nhận những giá trị này như một tuyên bố tùy ý từ client. Một ủy quyền hợp lệ cần bằng chứng đã được phát hành và kiểm tra đúng mục đích; thông thường quyết định phải thỏa **quyền của người dùng**, **quyền của dịch vụ** và **scope được ủy quyền**. Người dùng có quyền `report.delete` không có nghĩa worker mang scope `report.read` được phép xóa báo cáo.
+**Do not** accept these values as arbitrary claims from a client. Valid delegation requires issued proof verified for the intended purpose; typically the decision must satisfy **the user's permissions**, **the service's permissions**, and **the delegated scope**. A user having `report.delete` does not mean a worker holding the `report.read` scope may delete reports.
 
-Nếu chỉ kiểm tra quyền rộng của một dịch vụ trung gian mà bỏ qua quyền người dùng gây ra nguy cơ **confused deputy**: dịch vụ có đặc quyền cao bị lợi dụng để làm việc thay người không được phép. Nếu chỉ ghi effective user ID mà bỏ actor, audit không còn chỉ ra dịch vụ nào thực sự thực thi.
+Checking only the broad permissions of an intermediary service while ignoring user permissions creates a **confused deputy** risk: a highly privileged service is tricked into acting for an unauthorized caller. Recording only the effective user ID while omitting the actor leaves audit logs unable to identify which service actually executed the action.
 
-## 9. Vòng đời và vận hành service principal an toàn
+## 9. Lifecycle and Secure Operations for Service Principals
 
-### 9.1. Tạo và cấp quyền
+### 9.1. Creation and Provisioning
 
-Mỗi service principal cần được gắn với workload cụ thể, nhóm sở hữu, môi trường và mục đích nghiệp vụ. Tạo grant theo **least privilege**: chỉ action, resource, tenant và thời hạn cần dùng. Việc phê duyệt quyền nhạy cảm nên có trách nhiệm và người rà soát được xác định.
+Every service principal must be tied to a specific workload, owning team, environment, and business purpose. Create grants under **least privilege**: only the required actions, resources, tenants, and duration. Approvals for sensitive permissions should have defined accountability and reviewers.
 
-### 9.2. Quản lý credential và token
+### 9.2. Credential and Token Management
 
-Ưu tiên cơ chế có thời hạn ngắn và được quản lý tự động khi hạ tầng hỗ trợ. Nếu phải dùng secret hoặc khóa riêng, lưu trong hệ thống quản lý bí mật, giới hạn chủ thể được đọc, xoay vòng định kỳ hoặc khi có sự cố, tránh commit vào repository hay ghi vào log. Với mTLS, cần kiểm soát cấp phát, gia hạn và thu hồi chứng chỉ, kể cả việc ánh xạ danh tính trên certificate.
+Prefer short-lived, automatically managed mechanisms when infrastructure supports them. If secrets or private keys are necessary, store them in a secrets management system, restrict which principals can read them, rotate them periodically or on incident, and avoid committing them to repositories or logging them. With mTLS, control certificate issuance, renewal, and revocation, including how identities on certificates are mapped.
 
-Token cần có audience và thời hạn phù hợp. Không chuyển tiếp bừa access token dùng cho API khác; tránh để token xuất hiện trong URL, log hoặc thông báo lỗi. Quyền token có thể được biểu diễn bằng scope, nhưng scope chỉ là một phần của quyết định: API còn phải kiểm tra tenant, quyền trên đối tượng và điều kiện nghiệp vụ.
+Tokens must carry an appropriate audience and lifetime. Do not blindly forward access tokens intended for another API; prevent tokens from appearing in URLs, logs, or error messages. Token permissions may be expressed as scopes, but scopes are only one part of the decision: the API must still verify tenant, object-level access, and business conditions.
 
-### 9.3. Đổi quyền, thu hồi và xóa danh tính
+### 9.3. Permission Changes, Revocation, and Decommissioning
 
-Khi ứng dụng được thay thế hoặc ngừng chạy, vô hiệu hóa grant và credential liên quan; không để lại những “tài khoản máy” không còn chủ sở hữu. Nếu quyền bị thu hồi, rà soát ảnh hưởng của token còn hạn, cache quyết định quyền và tiến trình đang chạy. Tài nguyên đặc biệt nhạy cảm có thể cần kiểm tra trạng thái/grant hiện hành tại thời điểm thực thi.
+When an application is replaced or decommissioned, disable associated grants and credentials; do not leave unowned “machine accounts” behind. When permissions are revoked, assess the impact of unexpired tokens, policy decision caches, and in-flight processes. Particularly sensitive resources may require checking current status/grants at execution time.
 
-### 9.4. Audit và giám sát
+### 9.4. Auditing and Monitoring
 
-Nhật ký quyết định quyền nên cho biết: `timestamp`, `requestId`, `actorPrincipalId`, `effectiveUserPrincipalId` (nếu có), `tenantId`, `action`, loại và ID tài nguyên, `decision`, lý do hoặc phiên bản chính sách, và danh tính/nguồn triển khai đáng tin cậy khi cần. Không ghi nguyên access token, API key hoặc private key. Theo dõi truy cập bất thường: service production gọi tài nguyên staging, thao tác ngoài permission thường dùng, tăng đột ngột số lần `DENY`, hoặc danh tính cũ tiếp tục được sử dụng.
+Authorization decision logs should capture: `timestamp`, `requestId`, `actorPrincipalId`, `effectiveUserPrincipalId` (if applicable), `tenantId`, `action`, resource type and ID, `decision`, reason or policy version, and trusted deployment identity/origin where needed. Never log raw access tokens, API keys, or private keys. Monitor for anomalous access: a production service calling staging resources, operations outside normal permissions, sudden spikes in `DENY` outcomes, or continued use of retired identities.
 
-## 10. Lỗi phổ biến và các tình huống kiểm thử
+## 10. Common Pitfalls and Test Scenarios
 
-| Lỗi | Hậu quả | Biện pháp và kiểm thử |
+| Pitfall | Consequence | Mitigation and Testing |
 | --- | --- | --- |
-| Tin `X-Service-Name` hay `serviceId` trong body | Bên gọi giả mạo danh tính dịch vụ | Thay header/body nhưng giữ credential cũ; principal hiệu lực không đổi |
-| API chỉ decode JWT mà không verify | Chấp nhận token bị sửa claim hoặc giả mạo | Kiểm thử token sai chữ ký, sai issuer, sai audience, hết hạn |
-| Dùng cùng credential cho staging và production | Rò rỉ một môi trường ảnh hưởng môi trường khác | Kiểm thử token staging không được truy cập API production |
-| Cấp role quản trị cho mọi worker | Một tác vụ bị xâm nhập có thể sửa/xóa dữ liệu diện rộng | Kiểm thử worker chỉ có quyền đọc không gọi được API xóa |
-| Tin tenant từ URL/header | Truy cập chéo tenant | Giữ token, đổi `/tenants/org-a` thành `/tenants/org-b`; kỳ vọng từ chối nếu không có grant |
-| Chỉ kiểm tra role mà bỏ qua đối tượng | Đọc tài nguyên ngoài job hoặc ngoài phạm vi được cấp | Đổi invoice ID sang bản ghi khác trong cùng tenant; kỳ vọng từ chối khi ngoài scope |
-| Dịch vụ thay mặt người dùng nhưng bỏ kiểm tra quyền người dùng | Confused deputy, leo thang đặc quyền | Thử dùng token ủy quyền chỉ đọc để gọi hành động xóa |
-| Không quản lý thu hồi token/grant | Dịch vụ đã bị khóa vẫn truy cập được | Thu hồi grant và xác nhận hiệu lực theo chính sách đã thiết kế |
-| Ghi đè actor bằng người dùng được đại diện | Không truy vết được workload thực thi | Kiểm tra log có đủ actor và effective user khi được ủy quyền |
+| Trusting `X-Service-Name` or `serviceId` in body | Caller spoofs another service's identity | Change header/body while keeping old credential; effective principal must not change |
+| API only decodes JWT without verifying | Accepts tampered claims or forged tokens | Test tokens with invalid signature, wrong issuer, wrong audience, or expired time |
+| Sharing the same credential across staging and production | Compromise in one environment affects the other | Test that staging tokens cannot access production APIs |
+| Granting admin roles to every worker | One compromised task can modify/delete data broadly | Test that a read-only worker cannot invoke delete APIs |
+| Trusting tenant from URL/header | Cross-tenant access | Keep token, change `/tenants/org-a` to `/tenants/org-b`; expect denial without a grant |
+| Checking only role while skipping object checks | Reading resources outside the job or granted scope | Change invoice ID to another record in the same tenant; expect denial when out of scope |
+| Service acts for user without checking user permissions | Confused deputy, privilege escalation | Attempt to use a read-only delegated token to invoke a delete action |
+| Not managing token/grant revocation | Disabled service retains access | Revoke grant and verify enforcement per the designed policy |
+| Overwriting actor with represented user | Cannot trace which workload executed the action | Verify logs contain both actor and effective user during delegation |
 
-### Ma trận thử nghiệm cụ thể
+### Concrete Test Matrix
 
-Giả sử `billing-exporter` có grant `invoice.read` tại `org-a` cho job `job-28`; job chỉ chứa `inv-501` và `inv-502`. Tenant `org-b` có hóa đơn `inv-601`.
+Suppose `billing-exporter` has an `invoice.read` grant in `org-a` for job `job-28`; the job contains only `inv-501` and `inv-502`. Tenant `org-b` owns invoice `inv-601`.
 
-| Request / trạng thái | Kết quả mong đợi | Lý do |
+| Request / State | Expected Outcome | Reason |
 | --- | --- | --- |
-| Token service hợp lệ, đọc `inv-501` thuộc `job-28` | `ALLOW` nếu mọi điều kiện còn hợp lệ | Principal, action, tenant, job, resource khớp |
-| Cùng token đọc `inv-601` thuộc `org-b` | `DENY` | Không có grant đúng tenant |
-| Cùng token đọc `inv-599` thuộc `org-a` nhưng ngoài job | `DENY` | Không có quyền trên đối tượng cụ thể |
-| Cùng token yêu cầu `invoice.delete` | `DENY` | Grant chỉ có `invoice.read` |
-| Token hết hạn, giả mạo hoặc cấp cho API khác | Từ chối xác thực, thường trả `401` | Không thể hình thành verified service identity |
-| Grant đã bị tắt hoặc job đã bị thu hồi | `DENY` theo chính sách hiệu lực | Điều kiện hiện hành không hợp lệ |
-| Service sửa header `X-Service-Name` thành `admin` | Không tăng quyền | Principal xác định từ bằng chứng tin cậy |
-| Service hành động thay user có scope `report.read` để gọi `report.delete` | `DENY` | Hành động vượt phạm vi ủy quyền |
+| Valid service token reading `inv-501` in `job-28` | `ALLOW` if all other conditions remain valid | Principal, action, tenant, job, and resource match |
+| Same token reading `inv-601` in `org-b` | `DENY` | No grant for the target tenant |
+| Same token reading `inv-599` in `org-a`, outside the job | `DENY` | No permission on that specific object |
+| Same token requesting `invoice.delete` | `DENY` | Grant only includes `invoice.read` |
+| Expired, forged, or wrong-API token | Authentication failure, typically `401` | Cannot construct a verified service identity |
+| Grant disabled or job revoked | `DENY` per validity policy | Current state is invalid |
+| Service changes `X-Service-Name` header to `admin` | No privilege increase | Principal derived from trusted proof |
+| Service acting for user with `report.read` scope calls `report.delete` | `DENY` | Action exceeds delegated scope |
 
-Với resource không được phép hiển thị sự tồn tại, API có thể trả `404 Not Found` thay vì `403 Forbidden` theo chính sách nhất quán. Dù dùng mã nào, tuyệt đối không trả nội dung trái phép. Nếu thiếu dữ liệu chính sách cần thiết, **fail closed**; nếu không có rule `ALLOW` rõ ràng, áp dụng **deny by default**.
+For resources whose existence must not be revealed, the API may return `404 Not Found` instead of `403 Forbidden` under a consistent policy. Regardless of status code, never return unauthorized content. If required policy data is missing, **fail closed**; if no explicit `ALLOW` rule matches, apply **deny by default**.
 
-## 11. Bài tập tình huống
+## 11. Scenario Exercise
 
-**Bối cảnh:** Một nền tảng thương mại có ba dịch vụ:
+**Context:** A commerce platform has three services:
 
-- `orders-api`: đọc trạng thái hàng tồn khi tạo đơn.
-- `inventory-api`: cung cấp API kiểm tra tồn kho và điều chỉnh số lượng.
-- `nightly-cleanup`: job xóa dữ liệu đơn hàng đã hết thời hạn lưu trữ.
+- `orders-api`: reads inventory status when creating orders.
+- `inventory-api`: provides APIs to check stock and adjust quantities.
+- `nightly-cleanup`: job that deletes order data past its retention period.
 
-Nền tảng vận hành tenant `shop-a` và `shop-b`. `orders-api` chỉ được `inventory.read` cho các tenant đang phục vụ. `nightly-cleanup` chỉ được `order.delete-expired` đối với dữ liệu đúng điều kiện lưu trữ.
+The platform operates tenants `shop-a` and `shop-b`. `orders-api` is only allowed `inventory.read` for tenants it serves. `nightly-cleanup` is only allowed `order.delete-expired` for data meeting retention conditions.
 
-Hãy trả lời các câu hỏi:
+Answer the following questions:
 
-1. Tại sao không nên để cả `orders-api` và `nightly-cleanup` dùng chung một service principal có quyền quản trị toàn hệ thống?
-2. `orders-api` gửi `X-Service-Name: nightly-cleanup` rồi gọi API xóa đơn hết hạn. Server phải dựa vào đâu để xác định principal thực sự?
-3. `orders-api` có token hợp lệ, nhưng gọi `inventory.read` của `shop-b` trong khi chỉ được cấp grant cho `shop-a`. Việc đã xác thực thành công có đủ để `ALLOW` không?
-4. `nightly-cleanup` có quyền `order.delete-expired`; liệu nó có thể xóa bất kỳ đơn hàng nào chỉ vì action chứa từ `delete`?
-5. Nếu một worker xuất báo cáo thay mặt người dùng, log và chính sách cần xem xét những danh tính/phạm vi nào?
+1. Why shouldn't `orders-api` and `nightly-cleanup` share a single service principal with system-wide admin privileges?
+2. `orders-api` sends `X-Service-Name: nightly-cleanup` and calls the expired-order deletion API. What should the server rely on to determine the true principal?
+3. `orders-api` has a valid token, yet calls `inventory.read` for `shop-b` while only holding a grant for `shop-a`. Is successful authentication enough to `ALLOW`?
+4. `nightly-cleanup` holds `order.delete-expired`; can it delete any order merely because the action contains the word `delete`?
+5. If a report-export worker runs on behalf of a user, which identities and scopes must logs and policies consider?
 
-**Gợi ý đáp án:**
+**Suggested Answers:**
 
-1. Quyền chung quá rộng mở rộng phạm vi thiệt hại, khiến khó thu hồi quyền theo workload, khó ghi audit và khó xác định nhóm chịu trách nhiệm. Cần danh tính riêng và grant theo đúng nhiệm vụ.
-2. Từ token, chứng chỉ hoặc bằng chứng workload identity đã được kiểm chứng và được ánh xạ sang principal nội bộ; không dựa vào header do client tự đặt.
-3. Không. Cần kiểm tra quyền theo tenant và tài nguyên; nếu chỉ có grant ở `shop-a` thì yêu cầu đối với `shop-b` phải bị từ chối.
-4. Không. API phải xác minh đơn thực sự quá hạn, thuộc tenant và phạm vi grant tương ứng, đồng thời thỏa các điều kiện ngữ cảnh của chính sách.
-5. Ghi được **actor service principal**, **effective user principal** (nếu có), scope ủy quyền, tenant, resource, action và kết quả; không cấp quyền vượt quá quyền user, quyền service hoặc ủy quyền hợp lệ.
+1. Overly broad shared privileges expand blast radius, make per-workload permission revocation difficult, hinder auditing, and obscure team accountability. Separate identities and task-specific grants are required.
+2. Verified tokens, certificates, or workload identity proof mapped to an internal principal; never rely on client-set headers.
+3. No. Permissions must be checked by tenant and resource; holding a grant only in `shop-a` means requests for `shop-b` must be denied.
+4. No. The API must verify that the order is genuinely expired, belongs to the corresponding tenant and grant scope, and satisfies all contextual policy conditions.
+5. Record the **actor service principal**, **effective user principal** (if applicable), delegated scope, tenant, resource, action, and decision; never grant privileges exceeding the user's permissions, the service's permissions, or valid delegation.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Service principal là danh tính chủ thể của phần mềm khi yêu cầu quyền**, không phải một tên tùy ý, một secret hay một role. Danh tính phải được xác thực trước, rồi server mới đánh giá **action**, **resource** và **context** trên cơ sở các grant có phạm vi. Hệ thống an toàn tách quyền giữa các workload, môi trường và tenant; thực thi quyền trên từng đối tượng; kiểm soát ủy quyền thay mặt người dùng; và có cơ chế quản lý vòng đời, thu hồi, kiểm toán cùng kiểm thử xuyên suốt.
+**A service principal is the subject identity of software when requesting access**, not an arbitrary name, a secret, or a role. Identity must be authenticated first, and only then does the server evaluate **action**, **resource**, and **context** against scoped grants. Secure systems separate permissions across workloads, environments, and tenants; enforce object-level authorization; control on-behalf-of delegation; and maintain lifecycle management, revocation, auditing, and end-to-end testing.

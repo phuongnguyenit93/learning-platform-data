@@ -1,81 +1,81 @@
 # Permissions-Policy
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Permissions Policy là cơ chế để một website giới hạn những tính năng trình duyệt mà tài liệu và nội dung nhúng được phép sử dụng. Chính sách thường được chuyển bằng HTTP response header `Permissions-Policy`, kết hợp với thuộc tính `allow` của iframe khi cần ủy quyền tính năng cho nội dung nhúng. [W3C: Permissions Policy](https://www.w3.org/TR/permissions-policy/)
+Permissions Policy is a mechanism for a website to restrict which browser features a document and embedded content are permitted to use. Policies are typically delivered via the `Permissions-Policy` HTTP response header, combined with the iframe `allow` attribute when delegating features to embedded content. [W3C: Permissions Policy](https://www.w3.org/TR/permissions-policy/)
 
-Ví dụ, một cổng quản lý yêu cầu bảo mật không cần camera, microphone hay vị trí địa lý trên các trang xem tài liệu. Việc chặn các khả năng đó giúp biến nguyên tắc “chỉ có quyền cần thiết” thành điều kiện mà trình duyệt có thể thực thi trong phạm vi tính năng được hỗ trợ.
+For example, a security requirements portal does not need camera, microphone, or geolocation on document-viewing pages. Blocking those capabilities turns the "least privilege" principle into a condition browsers can enforce within supported feature scope.
 
-Trong thiết kế yêu cầu bảo mật, mục tiêu không phải thêm càng nhiều tên directive càng tốt. Cần xác định tính năng nào thực sự cần, tài liệu nào được phép dùng, origin nào được ủy quyền và cách chứng minh chính sách có hiệu lực trên các trình duyệt thuộc phạm vi hỗ trợ.
+In security requirements design, the goal is not adding as many directive names as possible. Which features are genuinely needed, which documents are permitted to use them, which origins are delegated to, and how to prove the policy is active across supported browsers must be determined.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt Permissions Policy với quyền do người dùng cấp và quyền truy cập API phía máy chủ.
-- Viết đúng cú pháp header và phân biệt nó với cú pháp `iframe allow`.
-- Đặc tả ranh giới giữa trang cha, iframe cùng origin và iframe khác origin.
-- Thiết kế profile cho trang thông thường và trang cần một khả năng nhạy cảm.
-- Xác định bằng chứng từ response cuối cùng, cấu trúc frame và hành vi của tính năng.
+- Distinguish Permissions Policy from user-granted permissions and server-side API authorization.
+- Write correct header syntax and distinguish it from `iframe allow` syntax.
+- Specify boundaries between parent pages, same-origin iframes, and cross-origin iframes.
+- Design profiles for standard pages and pages needing a sensitive capability.
+- Define evidence from final responses, frame trees, and feature behavior.
 
-Bài sử dụng camera, microphone và geolocation để minh họa. Đây là một tập tính năng có chủ ý của ví dụ, không phải danh sách đầy đủ mọi khả năng mà trình duyệt hoặc mọi phiên bản của cơ chế này kiểm soát.
+This lesson uses camera, microphone, and geolocation for illustration. This is an intentional example set, not an exhaustive list of every capability controlled by browsers or all versions of this mechanism.
 
-## 2. Mục tiêu bảo vệ và giới hạn của cơ chế
+## 2. Protection objectives and mechanism limits
 
-### 2.1. Giới hạn khả năng của tài liệu
+### 2.1. Restricting document capabilities
 
-Giả sử trang quản lý yêu cầu có một iframe hỗ trợ và một widget thống kê. Không có nhu cầu nghiệp vụ nào yêu cầu chúng sử dụng microphone. Một chính sách chặn microphone tạo ranh giới rõ hơn so với việc chỉ kỳ vọng mã hiện tại sẽ không gọi API đó.
+Suppose the requirements management page has a support iframe and an analytics widget. No business need requires them to use the microphone. A policy blocking microphone creates a clearer boundary than merely hoping current code will not call that API.
 
-Điều kiện cần đặc tả là “tài liệu này không được sử dụng khả năng microphone trong các trình duyệt được hỗ trợ”, không chỉ “giao diện không có nút ghi âm”. Việc ẩn nút không ngăn một đoạn mã khác thử gọi API.
+The condition to specify is "this document must not use microphone capability in supported browsers", not merely "the UI has no record button". Hiding a button does not stop another script from attempting to call the API.
 
-### 2.2. Được policy cho phép không đồng nghĩa đã có quyền của người dùng
+### 2.2. Policy permission does not equal user permission
 
-Camera và microphone còn chịu các điều kiện của API, quyền người dùng, quyền hệ điều hành và tình trạng thiết bị. Một allowlist cho phép origin chỉ mở khả năng được xét theo policy; nó không tự cấp quyền ghi hình hoặc ghi âm thay người dùng. [W3C: Media Capture and Streams, tích hợp Permissions Policy](https://www.w3.org/TR/mediacapture-streams/#permissions-policy-integration)
+Camera and microphone are also subject to API conditions, user permissions, OS permissions, and device availability. An allowlist permitting an origin only opens the capability for policy consideration; it does not grant recording rights on the user's behalf. [W3C: Media Capture and Streams, Permissions Policy integration](https://www.w3.org/TR/mediacapture-streams/#permissions-policy-integration)
 
-Cần tách hai câu hỏi:
+Two questions must be separated:
 
 ```text
-Tài liệu có được policy cho phép sử dụng tính năng không?
+Is the document permitted by policy to use the feature?
 
-Nếu có, các điều kiện khác để sử dụng tính năng đã được đáp ứng chưa?
+If yes, are the remaining conditions to use the feature satisfied?
 ```
 
-Ví dụ, một widget được ủy quyền camera vẫn cần xử lý tình huống người dùng từ chối hoặc không có thiết bị phù hợp. Ngược lại, việc người dùng từng cho phép camera không có nghĩa tài liệu hiện tại được vượt qua một policy đang chặn.
+For example, a camera-delegated widget must still handle the user declining or lacking a suitable device. Conversely, a user having previously allowed camera does not mean the current document can bypass a blocking policy.
 
-### 2.3. Không phải authorization của API
+### 2.3. Not API authorization
 
-Permissions Policy được trình duyệt thực thi đối với khả năng của tài liệu. Nó không thay kiểm tra đăng nhập, tenant, quyền đối tượng hoặc quyền tải dữ liệu ở máy chủ.
+Permissions Policy is enforced by the browser on document capabilities. It does not replace login checks, tenant checks, object permissions, or server-side data download permissions.
 
-Một client HTTP tự viết không phải tuân theo các giới hạn giao diện theo cách trình duyệt thực thi. Máy chủ vẫn phải tự bảo vệ API. Header chặn camera cũng không ngăn việc tải lên một tệp hình ảnh có sẵn nếu chức năng upload cho phép hành vi đó.
+A custom HTTP client does not have to obey UI restrictions the way browsers enforce them. The server must still protect its APIs itself. A header blocking camera also does not prevent uploading an existing image file if the upload feature allows that action.
 
-### 2.4. Không phải bộ lọc toàn bộ mã độc hoặc dữ liệu
+### 2.4. Not a filter for all malicious code or data
 
-Chặn một tính năng không loại bỏ mọi rủi ro từ script, không sửa XSS và không thu hồi dữ liệu đã được chia sẻ bằng một luồng khác. Nó chỉ đặt giới hạn cho những khả năng thuộc chính sách có hiệu lực.
+Blocking a feature does not eliminate all script risks, does not fix XSS, and does not retract data already shared via another flow. It only places limits on capabilities covered by the active policy.
 
-Vì vậy, cần mô tả mục tiêu đủ hẹp để kiểm chứng, đồng thời kết hợp các yêu cầu độc lập về nội dung, sandbox, quyền máy chủ và quản lý dữ liệu khi kiến trúc cần chúng.
+Therefore, objectives must be described narrowly enough to test, while combining independent requirements for content, sandboxing, server permissions, and data management when the architecture requires them.
 
-## 3. Cú pháp header và allowlist
+## 3. Header syntax and allowlists
 
-### 3.1. Các dạng thường dùng
+### 3.1. Common forms
 
-Header có dạng directive gắn với allowlist. Nhiều directive được phân cách bằng dấu phẩy; origin cụ thể trong danh sách được đặt trong dấu nháy kép. [MDN: Permissions-Policy header](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy)
+The header consists of directives paired with allowlists. Multiple directives are comma-separated; specific origins in a list are enclosed in double quotes. [MDN: Permissions-Policy header](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy)
 
 ```http
 Permissions-Policy: camera=(), microphone=(), geolocation=()
 ```
 
-Các ví dụ minh họa:
+Illustrative examples:
 
-| Giá trị | Ý nghĩa chính sách mong muốn |
+| Value | Intended policy meaning |
 | --- | --- |
-| `camera=()` | Không cấp khả năng camera cho tài liệu và các frame bị ràng buộc bởi chính sách này |
-| `camera=(self)` | Giới hạn allowlist của camera vào origin của tài liệu khai báo |
-| `camera=(self "https://capture.example.test")` | Cho phép xét camera trong phạm vi origin hiện tại và origin được liệt kê, cùng các điều kiện ủy quyền liên quan |
-| `camera=*` | Allowlist rộng, không phải lựa chọn tối thiểu quyền của ví dụ này |
+| `camera=()` | Grants no camera capability to the document or frames bound by this policy |
+| `camera=(self)` | Limits camera allowlist to the declaring document's origin |
+| `camera=(self "https://capture.example.test")` | Allows camera consideration within current origin and listed origin, subject to related delegation conditions |
+| `camera=*` | Broad allowlist, not the least-privilege choice of this example |
 
-Các dòng trong bảng là ví dụ chính sách, không phải các header cần gửi đồng thời. Một profile phải chọn giá trị có chủ ý cho từng tính năng thuộc phạm vi của nó.
+Rows in the table are policy examples, not headers to send simultaneously. A profile must choose intentional values for each feature in its scope.
 
-### 3.2. Origin không phải đường dẫn
+### 3.2. Origin is not path
 
-Origin được xác định bởi scheme, host và port theo mô hình origin của web. Quyết định cho một origin không phải là quyết định riêng cho một đường dẫn như `/capture` trên origin đó.
+Origins are defined by scheme, host, and port under the web origin model. A decision for an origin is not a separate decision for a path like `/capture` on that origin.
 
 ```text
 https://capture.example.test
@@ -83,123 +83,123 @@ https://capture.example.test:8443
 https://other.example.test
 ```
 
-Không nên coi các giá trị trên là cùng một đích chỉ vì tên miền có phần giống nhau. Ngược lại, hai đường dẫn trên cùng origin không tạo một ranh giới origin mới.
+Do not treat the values above as the same target simply because their domain names look similar. Conversely, two paths on the same origin do not create a new origin boundary.
 
-Nếu chỉ một widget nên có khả năng nhạy cảm, việc đặt widget trên một origin riêng có thể giúp diễn đạt ranh giới rõ hơn. Thiết kế này vẫn cần kiểm soát nội dung và các script chạy trong origin đó.
+If only one widget should hold a sensitive capability, placing it on a separate origin can help express the boundary clearly. That design still needs content controls and controls over scripts running in that origin.
 
-### 3.3. Không sao chép cú pháp iframe vào header
+### 3.3. Do not copy iframe syntax into the header
 
-Cú pháp của `iframe allow` khác header. Ví dụ chặn camera cho một iframe có thể dùng:
+`iframe allow` syntax differs from header syntax. For example, blocking camera for an iframe can use:
 
 ```html
 <iframe
   src="https://help.example.test/widget"
-  title="Trợ giúp"
+  title="Help"
   allow="camera 'none'; microphone 'none'; geolocation 'none'">
 </iframe>
 ```
 
-Ở thuộc tính `allow`, các nhóm tính năng được ngăn bằng dấu chấm phẩy và có các token như `'none'`. Không chuyển nguyên chuỗi này thành giá trị header. [MDN: hướng dẫn Permissions Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Permissions_Policy)
+In the `allow` attribute, feature groups are semicolon-separated and use tokens like `'none'`. Do not move this string verbatim into the header value. [MDN: Permissions Policy guide](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Permissions_Policy)
 
-Ví dụ sau không phải cách viết header được dùng trong bài:
+The following example is not the header syntax used in this lesson:
 
 ```text
 Permissions-Policy: camera 'none'; microphone 'none'
 ```
 
-Một cấu hình có tên header đúng nhưng giá trị sai không tạo bằng chứng rằng trình duyệt đã áp dụng điều kiện bảo vệ mong muốn.
+A configuration with the right header name but wrong value provides no evidence that browsers applied the desired protection condition.
 
-### 3.4. Không khai báo không đồng nghĩa từ chối
+### 3.4. Omitting a declaration does not mean denying
 
-Mỗi tính năng có mặc định riêng. Không nên suy ra các tính năng bị bỏ khỏi header đều tự động bị chặn. Camera và microphone có default allowlist là `self` theo đặc tả tương ứng. [W3C: Media Capture and Streams, mục 14](https://www.w3.org/TR/mediacapture-streams/#permissions-policy-integration)
+Each feature has its own default. Do not infer that features omitted from the header are automatically blocked. Camera and microphone have a default allowlist of `self` per the relevant specification. [W3C: Media Capture and Streams, section 14](https://www.w3.org/TR/mediacapture-streams/#permissions-policy-integration)
 
-Yêu cầu nên liệt kê những tính năng đã được đánh giá là không cần thiết và cần chặn. Khi bổ sung một khả năng mới vào sản phẩm, cần đánh giá lại profile thay vì dựa vào một danh sách cũ không có phạm vi rõ.
+Requirements should list features evaluated as unnecessary and needing blocking. When adding a new capability to the product, re-evaluate the profile rather than relying on an old list without clear scope.
 
-## 4. Trang cha, iframe và chính sách kế thừa
+## 4. Parent page, iframe, and inherited policy
 
-### 4.1. Header và allow phối hợp với nhau
+### 4.1. Header and allow work together
 
-Đối với một iframe khác origin cần camera, thiết kế phải phối hợp allowlist của trang cha với việc ủy quyền ở iframe. Ví dụ của Chrome nêu rõ việc thêm origin khác vào header không tự thay cho thuộc tính `allow` cần thiết trên iframe khác origin. [Chrome for Developers: Permissions Policy](https://developer.chrome.com/docs/privacy-security/permissions-policy)
+For a cross-origin iframe needing camera, design must coordinate the parent page's allowlist with delegation on the iframe. Chrome's examples explicitly state that adding another origin to the header does not replace the `allow` attribute required on a cross-origin iframe. [Chrome for Developers: Permissions Policy](https://developer.chrome.com/docs/privacy-security/permissions-policy)
 
-Trang cha tại `https://portal.example.test` có thể trả:
+The parent page at `https://portal.example.test` can return:
 
 ```http
 Permissions-Policy: camera=(self "https://capture.example.test"), microphone=(), geolocation=()
 ```
 
-Và nhúng widget bằng:
+And embed the widget with:
 
 ```html
 <iframe
   src="https://capture.example.test/widget"
-  title="Chụp ảnh minh chứng"
+  title="Capture evidence photo"
   allow="camera https://capture.example.test; microphone 'none'; geolocation 'none'">
 </iframe>
 ```
 
-Các origin trong ví dụ là địa chỉ minh họa. Origin thực tế phải được phê duyệt từ danh mục tích hợp của hệ thống, không lấy nguyên giá trị do caller tùy ý cung cấp để ghép vào header.
+Origins in the example are illustrative addresses. Actual origins must be approved from the system's integration catalog, not concatenated verbatim from caller-supplied values.
 
-### 4.2. Frame con không tự mở lại quyền cha đã chặn
+### 4.2. Child frames cannot re-open permissions blocked by parents
 
-Nếu camera bị chặn trong chính sách kế thừa từ cha, thêm `allow` ở frame con hoặc một header rộng hơn tại con không tự gỡ được giới hạn đó. Thuộc tính `allow` bổ sung ràng buộc trong phạm vi chính sách cha, không phải một lệnh bỏ qua cha. [W3C: Permissions Policy, inherited policies](https://www.w3.org/TR/permissions-policy/), [MDN: HTMLIFrameElement.allow](https://developer.mozilla.org/en-US/docs/Web/API/HTMLIFrameElement/allow)
+If camera is blocked in the inherited policy from the parent, adding `allow` on the child frame or a broader header in the child cannot remove that restriction. The `allow` attribute adds constraints within parent policy scope, not a parent-override command. [W3C: Permissions Policy, inherited policies](https://www.w3.org/TR/permissions-policy/), [MDN: HTMLIFrameElement.allow](https://developer.mozilla.org/en-US/docs/Web/API/HTMLIFrameElement/allow)
 
-Do đó, không thể vừa đặt `camera=()` ở shell cha rồi kỳ vọng một iframe bên trong sẽ dùng camera bằng cách thêm `allow="camera"`. Nếu nghiệp vụ cần widget đó, phải có profile cha cho phép đường ủy quyền cần thiết và kiểm soát giới hạn còn lại.
+Thus, you cannot set `camera=()` on the parent shell and expect an inner iframe to use camera by adding `allow="camera"`. If business logic needs that widget, a parent profile allowing the necessary delegation path and controlling remaining limits is required.
 
-### 4.3. Frame con vẫn có thể thu hẹp chính nó
+### 4.3. Child frames can still narrow themselves
 
-Một widget có thể trả policy riêng để chặn microphone và geolocation, hoặc chặn thêm camera nếu nó không cần dùng trong một trang cụ thể. Kết quả hiệu lực phụ thuộc toàn bộ đường kế thừa và cấu hình của tài liệu đích, không chỉ một thẻ iframe ở trang trên cùng.
+A widget can return its own policy blocking microphone and geolocation, or further block camera if unneeded on a specific page. Effective results depend on the entire inheritance chain and target document configuration, not just a single iframe tag on the top page.
 
-Với chuỗi frame nhiều cấp, cần xác định từng cạnh nhúng. Quyền được thiết kế cho một widget không nên vô tình trở thành quyền cho mọi nội dung mà widget có thể nhúng tiếp.
+With multi-level frame chains, each embedding edge must be identified. Permissions designed for one widget should not accidentally become permissions for everything that widget might embed next.
 
-### 4.4. Điều hướng iframe là một tình huống cần kiểm chứng
+### 4.4. Iframe navigation is a scenario requiring verification
 
-Iframe có thể tải một origin rồi điều hướng sang origin khác. Hồ sơ ủy quyền cần xác định origin nào được phép ở tài liệu thực tế, không chỉ chuỗi `src` ban đầu.
+An iframe can load one origin and then navigate to another origin. Delegation profiles must specify which origins are permitted in the actual document, not just the initial `src` string.
 
-Trong profile mẫu, origin ngoài allowlist không được nhận camera chỉ vì frame trước đó từng tải widget được phép. Tiêu chí nghiệm thu cần bao gồm điều hướng và các frame lồng nhau nếu chức năng có những hành vi này.
+In the sample profile, out-of-allowlist origins must not receive camera just because the frame previously loaded an authorized widget. Acceptance criteria must include navigations and nested frames if the feature supports such behaviors.
 
-## 5. Script và những ranh giới không nên hiểu nhầm
+## 5. Scripts and boundaries that must not be misunderstood
 
-### 5.1. Script ngoài được nạp vào trang vẫn chạy trong ngữ cảnh trang
+### 5.1. External scripts loaded into a page still run in the page context
 
-Một script được tải từ origin bên ngoài nhưng thực thi trực tiếp trong tài liệu sẽ chịu policy của tài liệu đang chứa nó; policy không tách quyền theo nơi lưu tệp JavaScript. [MDN: kế thừa policy cho nội dung nhúng](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Permissions_Policy#inheritance_of_policies_for_embedded_content)
+A script loaded from an external origin yet executing directly in the document is subject to the containing document's policy; policies do not partition permissions by where JavaScript files are hosted. [MDN: inheritance of policies for embedded content](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Permissions_Policy#inheritance_of_policies_for_embedded_content)
 
-Vì vậy, `camera=(self)` không có nghĩa chỉ mã do tổ chức tự viết mới có khả năng camera. Mã bên thứ ba chạy trong trang cũng cần được xem xét theo mức tin cậy của trang đó.
+Hence, `camera=(self)` does not mean only organization-authored code has camera capability. Third-party code running inside the page must also be evaluated according to that page's trust level.
 
-Trong profile shell dùng để ủy quyền camera, `self` được giữ trong allowlist để đường ủy quyền không bị chặn ở cha. Điều này cũng có nghĩa shell cần được bảo vệ tương xứng; không nên mô tả nó là một trang đã bị cấm camera nhưng vẫn ủy quyền được camera xuống con.
+In a shell profile used to delegate camera, `self` is retained in the allowlist so the delegation path is not blocked at the parent. This also means the shell must be protected commensurately; it should not be described as a page forbidden from camera yet still delegating camera to children.
 
-### 5.2. Các cơ chế liên quan có mục tiêu khác nhau
+### 5.2. Related mechanisms have different objectives
 
-| Cơ chế | Mục tiêu cần phân biệt |
+| Mechanism | Objective to distinguish |
 | --- | --- |
-| Permissions Policy | Giới hạn một số khả năng trình duyệt của tài liệu và frame |
-| Quyền của người dùng/hệ điều hành | Quyết định quyền truy cập thiết bị hoặc khả năng theo cơ chế của nền tảng |
-| CSP | Kiểm soát các nguồn và hành vi nội dung theo directive tương ứng |
-| `iframe sandbox` | Áp dụng các giới hạn cho ngữ cảnh nhúng theo cấu hình sandbox |
-| CORS | Điều khiển việc chia sẻ response giữa origin theo cơ chế trình duyệt |
-| Authorization phía máy chủ | Quyết định caller có được thực hiện hành động hoặc truy cập dữ liệu không |
+| Permissions Policy | Restricts certain browser capabilities of documents and frames |
+| User/OS permissions | Decides device or capability access per platform mechanisms |
+| CSP | Controls content sources and behaviors per corresponding directives |
+| `iframe sandbox` | Applies restrictions to embedded contexts per sandbox configuration |
+| CORS | Controls sharing responses across origins per browser mechanisms |
+| Server-side authorization | Decides whether a caller may perform an action or access data |
 
-Không dùng một header thay cho tất cả các mục tiêu này. Khi một iframe không hoạt động, nguyên nhân cũng có thể nằm ở sandbox, quyền thiết bị hoặc cấu hình nội dung, thay vì Permissions Policy.
+Do not use one header in place of all these objectives. When an iframe fails to work, the cause can also lie in sandbox, device permissions, or content configuration, rather than Permissions Policy.
 
-## 6. Chuyển nhu cầu nghiệp vụ thành profile
+## 6. Translating business needs into profiles
 
-### 6.1. Kiểm kê trước khi chặn
+### 6.1. Inventory before blocking
 
-Giả sử cổng yêu cầu bảo mật có hai nhóm trang:
+Suppose the security requirements portal has two page groups:
 
-- Trang thông thường chỉ đọc, tìm kiếm và soạn nội dung văn bản.
-- Trang đính kèm ảnh minh chứng nhúng một widget chụp ảnh từ origin được kiểm soát.
+- Standard pages that only read, search, and author text content.
+- Evidence-attachment pages embedding a photo-capture widget from a controlled origin.
 
-Ma trận thiết kế có thể là:
+The design matrix can be:
 
-| Khả năng | Trang thông thường | Shell chụp ảnh | Widget được phê duyệt |
+| Capability | Standard pages | Capture shell | Approved widget |
 | --- | --- | --- | --- |
-| Camera | Chặn | Cho phép trong đường ủy quyền đã xác định | Được xét sử dụng khi cả policy và các điều kiện khác cho phép |
-| Microphone | Chặn | Chặn | Chặn |
-| Geolocation | Chặn | Chặn | Chặn |
+| Camera | Blocked | Allowed along defined delegation path | Considered for use when both policy and other conditions permit |
+| Microphone | Blocked | Blocked | Blocked |
+| Geolocation | Blocked | Blocked | Blocked |
 
-Việc chụp ảnh không tự tạo nhu cầu ghi âm hoặc lấy vị trí. Mỗi khả năng phải có căn cứ riêng; không mở rộng mọi directive chỉ để một chức năng thử nghiệm hoạt động.
+Taking a photo does not create a need to record audio or retrieve location. Each capability needs its own rationale; do not open every directive just to make a pilot feature work.
 
-### 6.2. Profile có thể ánh xạ sang header
+### 6.2. Profiles map to headers
 
 ```text
 STANDARD_DOCUMENT
@@ -212,60 +212,60 @@ CAPTURE_WIDGET
   camera=(self), microphone=(), geolocation=()
 ```
 
-Profile widget không tự tạo quyền nếu một tổ tiên đã chặn. Nó chỉ mô tả phần chính sách mà tài liệu widget mong muốn trong phạm vi được kế thừa.
+The widget profile does not create permission on its own if an ancestor blocked it. It only describes the policy portion the widget document intends within inherited bounds.
 
-Các profile trên là lựa chọn của hệ thống mẫu. Nếu sản phẩm cần microphone hoặc geolocation, phải bổ sung điều kiện nghiệp vụ và bằng chứng cho chính khả năng đó.
+These profiles are choices of the sample system. If the product needs microphone or geolocation, business conditions and evidence for that specific capability must be added.
 
-### 6.3. Chọn profile từ cấu hình được kiểm soát
+### 6.3. Select profiles from controlled configuration
 
-Không để query parameter như `?camera=true` hoặc một role tự khai trong request quyết định mở policy. Việc chọn profile cần gắn với route tài liệu và cấu hình chức năng do hệ thống kiểm soát.
+Do not let query parameters like `?camera=true` or a self-declared role in requests decide to open policies. Profile selection must tie to document routes and system-controlled feature configurations.
 
-Nếu một chức năng cần phân quyền người dùng, máy chủ vẫn phải kiểm tra quyền truy cập chức năng và API liên quan. Profile trình duyệt không phải bằng chứng caller được phép tải hoặc ghi minh chứng của một tài nguyên cụ thể.
+If a feature requires user authorization, the server must still check feature and API permissions. A browser profile is not evidence that a caller is permitted to upload or record evidence for a specific resource.
 
-## 7. Đặc tả yêu cầu bảo mật có thể nghiệm thu
+## 7. Specifying testable security requirements
 
-### 7.1. Yêu cầu còn thiếu
-
-```text
-Ứng dụng phải có Permissions-Policy để an toàn.
-```
-
-Câu này không xác định tài liệu nào, tính năng nào, trình duyệt nào, có iframe được ủy quyền hay không và phải quan sát kết quả gì. Chỉ kiểm tra có tên header sẽ bỏ qua phần lớn điều kiện cần thực thi.
-
-### 7.2. Yêu cầu nền tảng cho trang thông thường
+### 7.1. An incomplete requirement
 
 ```text
-REQ-PP-01 — Giới hạn khả năng của tài liệu thông thường
-
-Mọi response tạo tài liệu HTML thuộc profile STANDARD_DOCUMENT phải có
-policy hiệu lực chặn camera, microphone và geolocation trên tài liệu đó
-và các nội dung nhúng bị ràng buộc bởi đường kế thừa tương ứng.
-
-Trên tập trình duyệt và directive được hệ thống hỗ trợ, việc thử sử dụng
-những khả năng này không được vượt qua giới hạn do policy đặt ra, kể cả
-khi môi trường người dùng đã cho phép khả năng đó ở mức khác.
-
-Bằng chứng phải bao gồm response cuối cùng tới trình duyệt, cấu trúc frame
-và hành vi thực thi của từng khả năng trong điều kiện kiểm chứng hợp lệ.
+The application must have Permissions-Policy to be safe.
 ```
 
-### 7.3. Các yêu cầu bổ sung
+This sentence fails to state which documents, which features, which browsers, whether any iframes are delegated, and what results must be observed. Checking only for the header name skips most enforcement conditions.
 
-| Mã | Nội dung | Bằng chứng nghiệm thu |
+### 7.2. Baseline requirement for standard pages
+
+```text
+REQ-PP-01 — Restricting capabilities of standard documents
+
+Every response producing an HTML document under the STANDARD_DOCUMENT profile
+must have an effective policy blocking camera, microphone, and geolocation on
+that document and embedded contents bound by the corresponding inheritance path.
+
+Across browsers and directives supported by the system, attempts to use these
+capabilities must not bypass policy-set limits, even when the user's environment
+has permitted the capability at another level.
+
+Evidence must include the final response to the browser, frame structure, and
+execution behavior of each capability under valid verification conditions.
+```
+
+### 7.3. Additional requirements
+
+| ID | Content | Acceptance evidence |
 | --- | --- | --- |
-| REQ-PP-02 | Mỗi khả năng được mở phải có tài liệu, origin và nhu cầu nghiệp vụ được phê duyệt | Ma trận khả năng và danh mục origin |
-| REQ-PP-03 | Cross-origin iframe được ủy quyền phải đáp ứng đồng thời policy cha, cấu hình container và policy con | Response và DOM của toàn chuỗi frame |
-| REQ-PP-04 | Origin ngoài allowlist và frame không được ủy quyền không được nhận khả năng ngoài profile | Các tình huống frame không tin cậy và điều hướng |
-| REQ-PP-05 | Hệ thống phải kiểm soát cú pháp và giá trị policy có hiệu lực sau các lớp gateway, CDN và ứng dụng | Response thực tế trên các đường phục vụ |
-| REQ-PP-06 | Profile không được mở rộng từ dữ liệu do caller tùy ý cung cấp | Luồng chọn profile và request thay dữ liệu tự khai |
-| REQ-PP-07 | Tập trình duyệt được hỗ trợ phải được đối chiếu theo từng directive và tình huống frame cần dùng | Ma trận tương thích và kết quả hành vi |
-| REQ-PP-08 | Lỗi hoặc thiếu hỗ trợ của cơ chế này không được dùng làm lý do bỏ quyền máy chủ hoặc tự mở mọi khả năng | Luồng xử lý lỗi và yêu cầu authorization độc lập |
+| REQ-PP-02 | Every opened capability must have an approved document, origin, and business need | Capability matrix and origin catalog |
+| REQ-PP-03 | Delegated cross-origin iframes must satisfy parent policy, container config, and child policy simultaneously | Responses and DOM across entire frame chain |
+| REQ-PP-04 | Out-of-allowlist origins and non-delegated frames must not receive capabilities outside profile | Untrusted frame and navigation scenarios |
+| REQ-PP-05 | System must control syntax and effective policy values after gateway, CDN, and app layers | Actual responses across serving paths |
+| REQ-PP-06 | Profiles must not be expanded from caller-supplied arbitrary data | Profile selection flow and requests altering self-declared data |
+| REQ-PP-07 | Supported browser set must be cross-checked per directive and frame scenario needed | Compatibility matrix and behavioral results |
+| REQ-PP-08 | Errors or lack of support in this mechanism must not be used to skip server permissions or open all capabilities | Error-handling flows and independent authorization requirements |
 
-Một ngoại lệ cần camera phải nêu đúng phạm vi, không chỉ ghi “trang đặc biệt bỏ header”. Bỏ toàn bộ policy có thể mở thêm những khả năng không liên quan tới nhu cầu chụp ảnh.
+An exception needing camera must state the exact scope, rather than merely writing "special page omits header". Dropping the entire policy can open unrelated capabilities beyond photo capture.
 
-## 8. Ví dụ Java: profile được chọn từ một tập hữu hạn
+## 8. Java example: profiles selected from a finite set
 
-Ví dụ sau chỉ tạo giá trị header từ những profile đã định nghĩa. Nó không phụ thuộc một framework web cụ thể và không cấu hình trực tiếp response của ứng dụng:
+The following example only generates header values from defined profiles. It does not depend on a specific web framework and does not directly configure application responses:
 
 ```java
 import java.util.Objects;
@@ -302,77 +302,77 @@ public final class PermissionsPolicyProfiles {
 }
 ```
 
-Giá trị trả về cần được lớp web gắn vào HTTP response header `Permissions-Policy` trước khi response tạo tài liệu được gửi. Route và chức năng đã được hệ thống xác định sẽ chọn profile, không phải một chuỗi tùy ý từ request.
+The returned value must be attached by the web layer to the `Permissions-Policy` HTTP response header before the document-creating response is sent. System-identified routes and features select the profile, not an arbitrary string from the request.
 
-Những điểm cần giữ khi tích hợp:
+Points to maintain during integration:
 
-- Không tạo allowlist bằng cách nối trực tiếp origin chưa được phê duyệt.
-- Không chuyển sang một chuỗi rỗng hoặc policy mở khi việc chọn profile gặp lỗi.
-- Không mặc định header do ứng dụng tạo sẽ được giữ nguyên qua CDN hoặc gateway.
-- Không chỉ áp dụng ở controller thành công rồi bỏ sót các trang HTML do lớp khác tạo.
-- Không coi các profile trên là quyền được cấp cho một tài khoản; quyền chức năng vẫn do máy chủ kiểm tra.
+- Do not construct allowlists by directly concatenating unapproved origins.
+- Do not fall back to an empty string or open policy when profile selection errors.
+- Do not assume application-generated headers survive unchanged through CDNs or gateways.
+- Do not apply only on successful controllers while missing HTML pages generated by other layers.
+- Do not treat these profiles as permissions granted to an account; functional permissions remain server-checked.
 
-Một lớp thuần tạo chuỗi giúp quản lý cấu hình tập trung, nhưng kiểm tra chuỗi đó không đủ để nghiệm thu. Vẫn cần chứng minh response thực tế và hành vi trình duyệt phù hợp.
+A pure string-producing class helps centralize configuration management, yet checking that string is insufficient for acceptance. Actual responses and appropriate browser behavior must still be proven.
 
-## 9. Đặt policy ở đúng response và đúng tài liệu
+## 9. Placing policy on the right responses and documents
 
-### 9.1. Header thuộc response tạo tài liệu
+### 9.1. Headers belong on document-creating responses
 
-Nếu frontend được phát từ CDN còn backend Java chỉ trả JSON, thêm header vào response JSON không tự cấu hình policy của trang HTML đã được tải trước đó. Cần xác định thành phần nào tạo tài liệu và gắn profile tại đúng ranh giới đó.
+If the frontend is served from a CDN while the Java backend only returns JSON, adding the header to JSON responses does not configure the policy of the previously loaded HTML page. Identify which component produces the document and attach the profile at that exact boundary.
 
-Tương tự, một trang lỗi do gateway tạo không nhất thiết đi qua bộ lọc header của ứng dụng. Nếu trang đó thuộc phạm vi yêu cầu, phải có profile được áp dụng ở thành phần thực sự phát response.
+Similarly, a gateway-generated error page does not necessarily traverse the application's header filter. If that page is in requirement scope, the profile must be applied at the component actually emitting the response.
 
-### 9.2. Không giả định mọi lớp xử lý header giống nhau
+### 9.2. Do not assume all layers handle headers identically
 
-Ứng dụng, reverse proxy và CDN có thể thêm, thay hoặc loại header. Yêu cầu tích hợp nên chỉ rõ thành phần sở hữu giá trị có hiệu lực và cách tránh các khai báo trùng hoặc mâu thuẫn.
+Applications, reverse proxies, and CDNs can add, replace, or remove headers. Integration requirements should specify which component owns the effective value and how duplicate or conflicting declarations are avoided.
 
-Không nghiệm thu bằng một file cấu hình ở backend nếu người dùng nhận một giá trị khác. Cần quan sát response cuối cùng trên các đường phục vụ có liên quan, bao gồm trường hợp cache được dùng hoặc trang được tạo bởi một đường xử lý riêng.
+Do not pass acceptance using a backend config file if users receive a different value. Observe final responses on relevant serving paths, including cases where caches are used or pages are generated by separate handling paths.
 
-### 9.3. Chính sách thay đổi theo tài liệu, không theo tên màn hình trong SPA
+### 9.3. Policy changes by document, not by screen name in an SPA
 
-Một ứng dụng một trang có thể đổi màn hình mà không tải tài liệu HTML mới. Việc đổi route phía client hoặc tải một JSON mới không đồng nghĩa browser đã nhận một policy mới cho tài liệu hiện tại.
+A single-page application can switch screens without loading a new HTML document. Client-side route transitions or loading fresh JSON does not mean the browser received a new policy for the current document.
 
-Nếu thiết kế cần một vùng có quyền camera khác với vùng thông thường, phải chọn mô hình tài liệu hoặc frame phù hợp rồi kiểm chứng vòng đời của nó. Không nên dựa vào việc UI đã điều hướng sang màn hình khác để kết luận quyền của tài liệu cũ tự biến mất.
+If design requires an area with different camera permissions than standard areas, an appropriate document or frame model must be chosen and its lifecycle verified. Do not rely on UI navigation to another screen to conclude the old document's permissions automatically disappeared.
 
-Khi máy chủ thay profile, cũng cần xác định hành vi đối với trang đang mở. Không tuyên bố thay cấu hình HTTP đã ngay lập tức cập nhật mọi tài liệu đã tải ở trình duyệt.
+When the server changes profiles, behavior for already-open pages must also be defined. Do not claim updating HTTP config immediately updates all documents already loaded in browsers.
 
-### 9.4. Cache phải giữ đúng biến thể tài liệu
+### 9.4. Caches must preserve exact document variants
 
-Nếu response HTML có nhiều profile, cơ chế cache cần phân biệt đúng những biến thể đã được thiết kế. Không để một shell có khả năng camera bị phục vụ nhầm cho trang đáng lẽ dùng profile chặn camera.
+If HTML responses have multiple profiles, caching mechanisms must properly distinguish designed variants. Do not let a shell with camera capability be mistakenly served for a page supposed to use a camera-blocking profile.
 
-Ngược lại, một bản cache của profile chặn có thể làm chức năng được phê duyệt không hoạt động. Tiêu chí cần kiểm tra cả tính bảo vệ và tính đúng đắn của việc phân phối profile, không chỉ một lần tải không qua cache.
+Conversely, a cached copy of a blocking profile can break an approved feature. Criteria must test both protection and correctness of profile delivery, not just a single uncached load.
 
-## 10. Kiểm chứng hành vi của khả năng
+## 10. Verifying capability behavior
 
-### 10.1. Header có mặt chưa chứng minh đã được thực thi
+### 10.1. Header presence does not prove enforcement
 
-Mức hỗ trợ của header và từng directive không đồng nhất giữa các trình duyệt. Tài liệu tham chiếu của MDN đánh dấu những giới hạn tương thích cần được kiểm tra trước khi áp dụng. Do đó, yêu cầu phải có tập browser/version mục tiêu và bằng chứng theo từng tính năng, thay vì suy ra một header bảo đảm hành vi trên mọi client. [MDN: Permissions-Policy, tương thích trình duyệt](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy#browser_compatibility)
+Support levels for the header and individual directives vary across browsers. MDN reference documentation flags compatibility limits that must be checked prior to adoption. Therefore, requirements must state target browser/version sets and per-feature evidence, rather than inferring a header guarantees behavior across all clients. [MDN: Permissions-Policy, browser compatibility](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy#browser_compatibility)
 
-Nếu directive không được thực thi trong một browser, kết quả cần được báo đúng là thiếu bảo đảm của lớp này. Không coi việc máy chủ đã gửi chuỗi cấu hình là bằng chứng browser đã chặn.
+If a directive is not enforced in a browser, the result must be accurately reported as a lack of assurance from this layer. Do not treat the server sending a config string as proof the browser blocked it.
 
-### 10.2. Thiết lập điều kiện để kết quả có ý nghĩa
+### 10.2. Set up conditions for meaningful results
 
-Đối với camera, môi trường phải có secure context phù hợp và cơ chế thiết bị/quyền kiểm thử được xác định. `getUserMedia()` có thể thất bại vì người dùng từ chối, không có thiết bị hoặc các điều kiện khác, nên một lần thất bại đơn lẻ chưa chỉ ra nguyên nhân policy. [MDN: MediaDevices.getUserMedia](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia)
+For camera, the environment must have an appropriate secure context and defined test device/permission mechanisms. `getUserMedia()` can fail due to user denial, missing device, or other conditions, so a single failure alone does not indicate policy as the cause. [MDN: MediaDevices.getUserMedia](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia)
 
-Một thiết kế kiểm chứng đáng tin có thể dùng hai trường hợp đối chứng:
+A reliable verification design can use two control cases:
 
 ```text
-Đối chứng cho phép:
-  Môi trường và quyền thiết bị đã được chuẩn bị.
-  Profile cho phép đúng khả năng trong đúng tài liệu.
-  Thao tác có thể thành công trong điều kiện kiểm thử.
+Allow control:
+  Environment and device permissions are prepared.
+  Profile permits exact capability in exact document.
+  Operation can succeed under test conditions.
 
-Trường hợp chặn:
-  Giữ các điều kiện môi trường thích hợp.
-  Tải tài liệu với profile chặn khả năng đó.
-  Thao tác không sử dụng được khả năng do ràng buộc cần kiểm chứng.
+Block case:
+  Maintain suitable environment conditions.
+  Load document with capability-blocking profile.
+  Operation cannot use capability due to constraint under test.
 ```
 
-Với môi trường tự động, có thể dùng thiết bị kiểm thử hoặc mô phỏng do công cụ hỗ trợ theo chính sách của nhóm. Không cần ghi hoặc lưu media của người thật để chứng minh một profile chặn camera.
+For automated environments, test devices or tool-supported emulators can be used per team policy. There is no need to record or store real people's media to prove a profile blocks camera.
 
-### 10.3. Đoạn kiểm chứng camera minh họa
+### 10.3. Illustrative camera verification snippet
 
-Đoạn JavaScript sau chỉ dành cho một trang kiểm thử được phép. Nó trả trạng thái quan sát và dừng các track ngay nếu có được stream:
+The following JavaScript snippet is for an authorized test page only. It returns observed status and stops tracks immediately if a stream is obtained:
 
 ```javascript
 async function probeCameraForAuthorizedTest() {
@@ -409,115 +409,115 @@ async function probeCameraForAuthorizedTest() {
 }
 ```
 
-Trên browser có hỗ trợ directive camera, policy chặn có thể khiến lời gọi bị từ chối với `NotAllowedError`. Tên lỗi này là một phần bằng chứng, không phải bằng chứng độc lập duy nhất về nguyên nhân. [MDN: Permissions-Policy camera](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy/camera)
+On browsers supporting the `camera` directive, a blocking policy can cause the call to reject with `NotAllowedError`. This error name is part of the evidence, not the sole independent proof of cause. [MDN: Permissions-Policy camera](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy/camera)
 
-Đoạn code không tự kết luận PASS cho yêu cầu bảo mật. Người kiểm chứng vẫn phải biết profile đã nhận, vị trí trong frame tree, khả năng hỗ trợ của browser và trạng thái quyền của môi trường. Nếu người dùng không phản hồi prompt, harness cần phân loại kết quả chờ theo thiết kế thay vì tự coi đó là đã chặn thành công.
+The code snippet does not automatically mark PASS for a security requirement. Verifiers still need to know the received profile, position in the frame tree, browser support, and environment permission state. If the user does not respond to a prompt, the harness must classify the pending outcome by design rather than treating it as a successful block.
 
-Camera và microphone cần được kiểm tra riêng nếu yêu cầu chặn cả hai. Một lời gọi yêu cầu đồng thời audio và video rồi thất bại không tự chứng minh cả hai khả năng đều bị chặn đúng.
+Camera and microphone must be tested separately if requirements block both. A single call requesting audio and video together that fails does not prove both capabilities are properly blocked.
 
-### 10.4. Ma trận tình huống cho hệ thống mẫu
+### 10.4. Scenario matrix for the sample system
 
-| Tình huống | Kỳ vọng theo profile | Bằng chứng chính |
+| Scenario | Expectation per profile | Primary evidence |
 | --- | --- | --- |
-| Trang STANDARD thử camera | Không sử dụng được camera do policy hiệu lực | Header, ngữ cảnh tài liệu và kết quả API có đối chứng |
-| Trang STANDARD thử microphone | Không sử dụng được microphone do policy hiệu lực | Kiểm tra riêng khả năng audio |
-| Trang STANDARD thử geolocation | Không lấy được vị trí qua khả năng bị chặn | Điều kiện và hành vi của API tương ứng |
-| Shell chụp ảnh nhúng đúng widget, có `allow` phù hợp | Widget có thể tiếp tục bước xin quyền hoặc dùng camera khi các điều kiện khác đạt | Header cha/con, DOM iframe và kết quả đối chứng |
-| Iframe khác origin không được ủy quyền | Không nhận được khả năng camera ngoài profile | Tình huống không có hoặc không khớp ủy quyền |
-| Frame con cố mở camera sau khi cha đã chặn | Không vượt được giới hạn cha | Toàn bộ chuỗi policy và hành vi của con |
-| Widget điều hướng sang origin ngoài allowlist | Không mang theo quyền camera ngoài phạm vi đã cấp | Origin tài liệu sau điều hướng và kết quả API |
-| Frame lồng thêm một nội dung khác | Chỉ có khả năng nếu toàn đường ủy quyền cho phép theo thiết kế | Chính sách ở từng cạnh nhúng |
-| Browser không thực thi directive thuộc yêu cầu | Ghi nhận thiếu bảo đảm hoặc ngoài phạm vi hỗ trợ đã chốt | Phiên bản browser, directive và kết quả quan sát |
+| STANDARD page attempts camera | Cannot use camera due to effective policy | Header, document context, and controlled API result |
+| STANDARD page attempts microphone | Cannot use microphone due to effective policy | Separate audio capability check |
+| STANDARD page attempts geolocation | Cannot obtain location via blocked capability | Corresponding API conditions and behavior |
+| Capture shell embeds right widget with suitable `allow` | Widget can proceed to permission prompt or use camera when other conditions pass | Parent/child headers, iframe DOM, and control results |
+| Un-delegated cross-origin iframe | Does not receive camera capability outside profile | Missing or mismatched delegation scenario |
+| Child frame tries opening camera after parent blocked | Cannot bypass parent restriction | Full policy chain and child behavior |
+| Widget navigates to out-of-allowlist origin | Does not carry camera permission beyond granted scope | Post-navigation document origin and API result |
+| Nested frame embeds another document | Capable only if full delegation path permits by design | Policies at each embedding edge |
+| Browser does not enforce required directive | Record lack of assurance or out-of-finalized-support-scope | Browser version, directive, and observed result |
 
-Các kỳ vọng về khả năng đều nằm trong tập browser và điều kiện đã được xác định. Không biến hàng “có thể dùng camera” thành yêu cầu bỏ qua sự từ chối của người dùng hoặc bỏ các kiểm tra quyền khác.
+Capability expectations all sit within defined browsers and conditions. Do not turn the row "can use camera" into a requirement to bypass user refusal or skip other permission checks.
 
-## 11. Vòng đời policy và quan sát vận hành
+## 11. Policy lifecycle and operational observability
 
-### 11.1. Giữ ma trận khả năng cùng với thiết kế tính năng
+### 11.1. Keep the capability matrix aligned with feature design
 
-Khi thêm cuộc gọi âm thanh, bản đồ hoặc một widget mới, cần cập nhật ma trận nhu cầu. Không chỉ sửa header để loại bỏ lỗi console mà không biết khả năng đó có thực sự được sản phẩm phê duyệt hay chưa.
+When adding audio calls, maps, or a new widget, update the needs matrix. Do not merely edit headers to clear console errors without knowing whether that capability is genuinely product-approved.
 
-Một thay đổi origin của nhà cung cấp cũng cần được xem như thay đổi ranh giới tin cậy. Nhu cầu cho phép một host cụ thể không tự tạo nhu cầu cho phép mọi subdomain hoặc mọi origin.
+A vendor origin change must also be treated as a trust boundary change. Needing to allow one specific host does not create a need to allow all subdomains or all origins.
 
-### 11.2. Không coi thiếu báo cáo là bằng chứng không có vi phạm
+### 11.2. Do not treat missing reports as proof of zero violations
 
-Console, công cụ đọc policy hoặc cơ chế báo cáo có thể hỗ trợ điều tra khi môi trường triển khai hỗ trợ chúng. Tập bằng chứng vẫn phải dựa trên khả năng thực tế của browser và luồng kiểm chứng được kiểm soát.
+Consoles, policy inspection tools, or reporting mechanisms can aid investigation when deployment environments support them. Evidence suites must still rely on actual browser capabilities and controlled verification flows.
 
-Không có cảnh báo không chứng minh tính năng bị chặn, và không có sự kiện telemetry không chứng minh không ai thử dùng tính năng. Hệ thống quan sát có thể không được hỗ trợ, bị tắt hoặc không thu thập đường đi đang xét.
+Zero alerts does not prove a feature is blocked, and zero telemetry events does not prove nobody attempted to use the feature. Observability systems may be unsupported, disabled, or not collecting the path under review.
 
-### 11.3. Phân công trách nhiệm
+### 11.3. Responsibility assignment
 
-| Thành phần | Trách nhiệm điển hình |
+| Component | Typical responsibility |
 | --- | --- |
-| Nhóm sản phẩm và bảo mật | Xác định khả năng cần thiết, profile và ngoại lệ |
-| Nhóm web hoặc ứng dụng | Chọn profile đúng cho tài liệu và cấu hình iframe |
-| Nhóm hạ tầng/CDN | Bảo toàn policy trên response cuối và các trang họ tạo |
-| Nhóm tích hợp widget | Xác nhận origin, frame tree và nhu cầu của nội dung nhúng |
-| Nhóm kiểm chứng | Kiểm tra cú pháp, biến thể response và hành vi trên browser mục tiêu |
+| Product and security teams | Define required capabilities, profiles, and exceptions |
+| Web or application team | Select right profiles for documents and configure iframes |
+| Infrastructure/CDN team | Preserve policy on final responses and pages they generate |
+| Widget integration team | Confirm origins, frame trees, and embedded content needs |
+| Verification team | Check syntax, response variants, and behavior on target browsers |
 
-Nếu hai nhóm cùng thêm header, cần thống nhất nơi sở hữu cấu hình thay vì để kết quả phụ thuộc thứ tự proxy. Nếu widget nằm trên một hệ thống riêng, bên đó cần biết policy con của họ là một phần của hợp đồng tích hợp.
+If two teams both add the header, agree on who owns configuration rather than letting results depend on proxy ordering. If a widget lives on a separate system, that party needs to know their child policy is part of the integration contract.
 
-### 11.4. Quản lý ngoại lệ có thời hạn
+### 11.4. Managing time-bound exceptions
 
-Ngoại lệ nên ghi rõ tài liệu nào, khả năng nào, origin nào, chủ sở hữu và lý do. Nếu có thời hạn hoặc sự kiện kết thúc, phải xác định cách bỏ ủy quyền và kiểm chứng lại profile sau đó.
+Exceptions should record which document, which capability, which origin, owner, and rationale. If there is an expiration date or ending event, define how delegation is removed and how the profile is re-verified afterward.
 
-Một cấu hình mở cho giai đoạn phát triển không nên trở thành mặc định production chỉ vì chức năng đã chạy được. Cần nghiệm thu chính sách cần đạt, không chỉ nghiệm thu việc widget xuất hiện trên màn hình.
+A configuration opened for development should not become a production default simply because the feature works. Accept the intended policy, not merely the widget appearing on screen.
 
-## 12. Các sai lầm thường gặp
+## 12. Common mistakes
 
-### 12.1. Chặn tất cả ở cha rồi mở ở con
+### 12.1. Block everything at parent then open at child
 
-Đây là hiểu sai đường kế thừa. Cần thiết kế lại profile của đường ủy quyền; frame con không có quyền tự đảo một giới hạn mà nó đã kế thừa từ cha.
+This misunderstands the inheritance path. The delegation path profile must be redesigned; child frames lack authority to reverse a restriction inherited from the parent.
 
-### 12.2. Mở wildcard để chữa mọi lỗi tương thích
+### 12.2. Open wildcards to fix all compatibility errors
 
-Cho phép mọi origin làm mất ranh giới cần bảo vệ. Cần xác định tính năng, origin và cạnh nhúng nào đang thiếu cấu hình hoặc browser nào chưa hỗ trợ, rồi sửa đúng phần đó.
+Allowing all origins erases the boundary needing protection. Identify which feature, origin, and embedding edge lacks configuration or which browser lacks support, then fix that exact piece.
 
-### 12.3. Dùng cú pháp Feature-Policy cũ cho header mới
+### 12.3. Using old Feature-Policy syntax for the new header
 
-Việc cơ chế từng có tên Feature Policy không có nghĩa chỉ cần đổi tên header và giữ nguyên cú pháp. Cần dùng grammar tương ứng với header thực tế và kiểm chứng trên tập browser hỗ trợ.
+The mechanism previously being named Feature Policy does not mean you only rename the header and keep the old syntax. Use the grammar corresponding to the actual header and verify on supported browsers.
 
-### 12.4. Cho rằng allowlist origin là allowlist script
+### 12.4. Assuming origin allowlists are script allowlists
 
-Policy áp dụng theo tài liệu và đường nhúng, không phân biệt từng tệp JavaScript được tải vào cùng ngữ cảnh. Mức tin cậy của script chạy trong trang cần được kiểm soát bằng thiết kế phù hợp.
+Policies apply per document and embedding path, without distinguishing individual JavaScript files loaded into the same context. Trust levels of scripts running in the page must be controlled by appropriate design.
 
-### 12.5. Chỉ kiểm tra tên header
+### 12.5. Checking only header names
 
-Header có thể sai cú pháp, bị thay ở proxy, nằm trên response không tạo tài liệu hoặc không được browser thực thi. Nghiệm thu cần quan sát cả cấu hình cuối cùng lẫn hành vi trong điều kiện có ý nghĩa.
+Headers can have invalid syntax, be altered at proxies, sit on non-document responses, or go unenforced by browsers. Acceptance requires observing both final config and behavior under meaningful conditions.
 
-### 12.6. Dùng lỗi thiết bị làm bằng chứng policy
+### 12.6. Using device errors as policy evidence
 
-Không có camera, người dùng từ chối hoặc môi trường không đủ điều kiện đều có thể khiến lời gọi thất bại. Cần đối chứng để xác định giới hạn do policy thực sự là nguyên nhân cần kiểm chứng.
+Missing cameras, user refusals, or insufficient environment conditions can all cause calls to fail. Controls are needed to confirm policy limits are genuinely the cause under test.
 
-## 13. Hồ sơ yêu cầu mẫu
+## 13. Sample requirement record
 
-Một hồ sơ gọn cho cổng tài liệu có thể viết:
+A concise record for a document portal can be written as:
 
 ```text
-Tài sản và mục tiêu:
-  Giới hạn khả năng trình duyệt không cần thiết của các tài liệu thuộc cổng.
+Assets and objective:
+  Restrict unnecessary browser capabilities of portal documents.
 
-Profile mặc định:
-  STANDARD_DOCUMENT chặn camera, microphone và geolocation.
+Default profile:
+  STANDARD_DOCUMENT blocks camera, microphone, and geolocation.
 
-Ngoại lệ nghiệp vụ:
-  CAPTURE_SHELL chỉ mở đường camera cho widget tại origin đã phê duyệt.
-  Microphone và geolocation vẫn bị chặn.
-  Shell được xem là ngữ cảnh có khả năng camera và phải được bảo vệ tương ứng.
+Business exception:
+  CAPTURE_SHELL opens camera path only for widget at approved origin.
+  Microphone and geolocation remain blocked.
+  Shell is treated as a camera-capable context and must be protected accordingly.
 
-Thực thi:
-  Header trên response tạo tài liệu, allow trên iframe và policy con phù hợp.
-  Origin được chọn từ cấu hình được kiểm soát.
-  Quyền chức năng và quyền dữ liệu phía máy chủ vẫn có hiệu lực độc lập.
+Enforcement:
+  Header on document-creating responses, allow on iframes, and matching child policy.
+  Origins selected from controlled configuration.
+  Server-side functional and data permissions remain independently active.
 
-Nghiệm thu:
-  Kiểm tra response cuối, frame tree, điều hướng và các biến thể cache.
-  Dùng đối chứng về môi trường, quyền và thiết bị cho từng khả năng.
-  Ghi rõ browser/version và directive đã được chứng minh có hiệu lực.
+Acceptance:
+  Check final responses, frame trees, navigations, and cache variants.
+  Use environment, permission, and device controls for each capability.
+  Record exact browsers/versions and directives proven effective.
 
-Vòng đời:
-  Tính năng hoặc origin mới phải cập nhật ma trận và bằng chứng.
-  Ngoại lệ có chủ sở hữu; thay đổi profile phải xét tài liệu đang tồn tại.
+Lifecycle:
+  New features or origins must update matrix and evidence.
+  Exceptions have owners; profile changes must consider existing documents.
 ```
 
-Permissions-Policy đạt mục tiêu khi khả năng của mỗi tài liệu và nội dung nhúng không vượt phạm vi nghiệp vụ được phê duyệt trên tập browser hỗ trợ. Yêu cầu bảo mật cần nối được tính năng, origin, đường kế thừa, response thực tế và bằng chứng hành vi, đồng thời giữ độc lập các kiểm tra quyền người dùng và quyền máy chủ.
+Permissions-Policy achieves its goal when the capabilities of each document and embedded content stay within approved business scope across supported browsers. Security requirements must connect features, origins, inheritance paths, actual responses, and behavioral evidence, while keeping user permission and server authorization checks independent.

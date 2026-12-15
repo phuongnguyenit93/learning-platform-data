@@ -1,173 +1,173 @@
-# Service account: bảo vệ danh tính và credential của tài khoản máy
+# Service account: securing machine account identities and credentials
 
-## 1. Service account là gì?
+## 1. What is a service account?
 
-**Service account** là danh tính được cấp cho một ứng dụng, tiến trình nền, workload, agent, job hoặc thành phần hạ tầng để nó có thể xác thực với một hệ thống khác và thực hiện công việc được giao. Khác với tài khoản người dùng, service account thường được sử dụng **tự động, không có người ngồi nhập mật khẩu ở mỗi lần chạy**.
+A **service account** is an identity assigned to an application, background process, workload, agent, job, or infrastructure component so it can authenticate with another system and perform its designated tasks. Unlike human user accounts, service accounts are typically used **automatically, without a person typing a password on every run**.
 
-Ví dụ:
+Examples:
 
-- Một backend gọi dịch vụ thanh toán;
-- Một worker đọc message từ queue và ghi kết quả vào database;
-- Một cron job tạo báo cáo và lưu vào object storage;
-- Một workload Kubernetes gọi API nội bộ;
-- Một CI/CD runner triển khai ứng dụng;
-- Một agent giám sát gửi metric tới hệ thống monitoring.
+- A backend calling a payment service;
+- A worker consuming messages from a queue and writing results to a database;
+- A cron job generating reports and saving them to object storage;
+- A Kubernetes workload calling internal APIs;
+- A CI/CD runner deploying an application;
+- A monitoring agent shipping metrics to a monitoring system.
 
-Bài **“Service account”** thuộc chương **Account security** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Module giúp hiểu cách lưu và xác minh mật khẩu an toàn trước **dò đoán ngoại tuyến**, phân biệt password hashing với mã hóa thông thường, so sánh **Argon2id, bcrypt, scrypt, PBKDF2**, thực hành salt, điều chỉnh chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập.
+The **“Service account”** lesson belongs to the **Account security** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. The module explains how to store and verify passwords securely against **offline guessing**, distinguish password hashing from general-purpose encryption, compare **Argon2id, bcrypt, scrypt, and PBKDF2**, apply salts, tune computational costs, upgrade hashes, and protect login flows.
 
-Trong bối cảnh này, service account là một trường hợp quan trọng của **credential lifecycle**: hệ thống phải biết danh tính nào đang kết nối, credential nào được dùng, credential được xác minh ra sao, ai sở hữu nó, nó được cấp quyền gì và khi nào cần thu hồi.
+In this context, service accounts are an important case of the **credential lifecycle**: the system must know which identity is connecting, which credential is used, how that credential is verified, who owns it, what permissions it holds, and when it must be revoked.
 
-> **Nguyên tắc:** Mỗi workload có danh tính riêng, quyền tối thiểu và credential có vòng đời rõ ràng. Ưu tiên danh tính workload/federation và credential ngắn hạn; nếu bắt buộc dùng secret tĩnh, tạo secret ngẫu nhiên có entropy cao, lưu và phân phối qua secret manager, giới hạn phạm vi và xoay vòng có kiểm soát.
+> **Principle:** Each workload has its own identity, least privilege, and credentials with an explicit lifecycle. Prefer workload identities/federation and short-lived credentials; when static secrets are unavoidable, generate high-entropy random secrets, store and distribute them through a secret manager, restrict scope, and rotate under control.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **human account**, **service account**, **service principal**, **workload identity** và **API client**.
-2. Chọn giữa workload identity/federation, OAuth client credentials, mTLS, API key và password dựa trên môi trường triển khai.
-3. Phân biệt password KDF dành cho mật khẩu con người với cách lưu **token ngẫu nhiên có entropy cao**.
-4. Tạo và xác minh API key an toàn; không lưu plaintext token và so sánh digest theo cách phù hợp.
-5. Thiết kế schema credential, secret storage, quyền truy cập và audit cho service identity.
-6. Quản lý provision, rotation, overlap, revocation, expiration và decommission.
-7. Bảo vệ credential trong CI/CD, container, Kubernetes, log, trace và message queue.
-8. Phòng credential stuffing, secret leakage, privilege escalation, replay và lateral movement.
-9. Xây dựng kiểm thử, giám sát và runbook xử lý khi service account bị lộ.
+1. Distinguish **human accounts**, **service accounts**, **service principals**, **workload identities**, and **API clients**.
+2. Choose among workload identity/federation, OAuth client credentials, mTLS, API keys, and passwords based on the deployment environment.
+3. Distinguish password KDFs meant for human passwords from storing **high-entropy random tokens**.
+4. Generate and verify API keys securely; never store plaintext tokens and compare digests properly.
+5. Design credential schemas, secret storage, access controls, and audits for service identities.
+6. Manage provisioning, rotation, overlap, revocation, expiration, and decommissioning.
+7. Protect credentials in CI/CD, containers, Kubernetes, logs, traces, and message queues.
+8. Defend against credential stuffing, secret leakage, privilege escalation, replay, and lateral movement.
+9. Build tests, monitoring, and incident runbooks when a service account is exposed.
 
-## 2. Phân biệt tài khoản người dùng và tài khoản dịch vụ
+## 2. Distinguishing human user accounts and service accounts
 
-| Đặc điểm | Human account | Service account |
+| Characteristic | Human account | Service account |
 | --- | --- | --- |
-| Chủ thể | Một người | Một ứng dụng, workload, job hoặc thành phần máy |
-| Cách đăng nhập | Người dùng tương tác | Tự động qua protocol/API |
-| Credential thường gặp | Password, passkey, MFA authenticator | Workload identity, certificate, OAuth client credential, API token, private key |
-| Độ dài phiên | Theo phiên làm việc | Theo job, workload hoặc policy máy |
-| Vòng đời | Joiner/mover/leaver | Provision/deploy/rotate/revoke/decommission |
-| Quyền | Theo vai trò của người | Theo đúng tác vụ và resource cần truy cập |
-| Phục hồi | Self-service/account recovery | Re-provision, rotate hoặc cấp lại identity qua owner |
-| Giám sát | Login, MFA, hành vi người dùng | Workload, issuer, audience, source, scope và hành vi máy |
+| Principal | A person | An application, workload, job, or machine component |
+| Sign-in method | Interactive user | Automated via protocol/API |
+| Typical credentials | Password, passkey, MFA authenticator | Workload identity, certificate, OAuth client credential, API token, private key |
+| Session duration | Per working session | Per job, workload, or machine policy |
+| Lifecycle | Joiner/mover/leaver | Provision/deploy/rotate/revoke/decommission |
+| Permissions | By human role | Strictly tasks and resources required |
+| Recovery | Self-service/account recovery | Re-provision, rotate, or re-issue identity via owner |
+| Monitoring | Logins, MFA, user behavior | Workload, issuer, audience, source, scope, and machine behavior |
 
-Không nên tạo một tài khoản người dùng chung tên `admin` rồi nhúng mật khẩu vào nhiều service để dùng như service account. Khi nhiều workload chia sẻ cùng một credential, log không thể xác định chính xác workload nào đã hành động, thu hồi một workload sẽ ảnh hưởng tất cả và secret bị lộ ở một nơi có thể mở rộng sang nhiều hệ thống.
+Never create one shared user account named `admin` and embed its password into multiple services as a service account. When multiple workloads share one credential, logs cannot pinpoint which workload acted, revoking one breaks all, and a secret leak in one place expands across systems.
 
-### 2.1. Service account không phải một mật khẩu dùng chung
+### 2.1. A service account is not a shared password
 
-Một service account cần có:
+A service account needs:
 
-- **Danh tính duy nhất:** ví dụ `orders-worker-prod`, không dùng chung với `billing-api-prod`.
-- **Owner rõ ràng:** team chịu trách nhiệm, kênh liên hệ, ứng dụng và mục đích.
-- **Environment tách biệt:** dev, staging, production có identity/credential khác nhau.
-- **Quyền cụ thể:** chỉ resource và operation cần thiết.
-- **Credential riêng:** không copy cùng secret giữa các môi trường hoặc workload không liên quan.
-- **Vòng đời:** ngày tạo, expiration, lần dùng gần nhất, rotation/revocation state.
+- **Unique identity:** e.g., `orders-worker-prod`, never shared with `billing-api-prod`.
+- **Clear owner:** responsible team, contact channel, application, and purpose.
+- **Separated environments:** dev, staging, and production have distinct identities/credentials.
+- **Specific permissions:** only required resources and operations.
+- **Dedicated credentials:** never copy the same secret across environments or unrelated workloads.
+- **Lifecycle:** creation date, expiration, last use, rotation/revocation state.
 
-### 2.2. Service account, service principal và workload identity
+### 2.2. Service accounts, service principals, and workload identities
 
-Các nền tảng dùng tên khác nhau:
+Platforms use different terminology:
 
-- **Service account:** danh tính máy trong ứng dụng, hệ điều hành, cloud hoặc Kubernetes.
-- **Service principal/client:** đại diện một ứng dụng trong hệ thống identity/OAuth.
-- **Workload identity:** danh tính được cấp cho workload đang chạy, thường được chứng minh bằng token/certificate do platform phát hành.
-- **Machine identity:** thuật ngữ rộng cho danh tính của máy, service, thiết bị hoặc workload.
+- **Service account:** machine identity in an application, OS, cloud, or Kubernetes.
+- **Service principal/client:** representation of an app within an identity/OAuth system.
+- **Workload identity:** identity issued to a running workload, typically proven with platform-issued tokens/certificates.
+- **Machine identity:** broad term for identities of machines, services, devices, or workloads.
 
-Tên gọi không quan trọng bằng các câu hỏi: **ai phát hành identity, ai chứng minh identity, credential có thể bị đánh cắp ở đâu và server dựa vào claim nào để cấp quyền?**
+The label matters less than the questions: **who issues the identity, who proves it, where can the credential be stolen, and which claims does the server rely on to authorize?**
 
-## 3. Chọn phương thức xác thực cho workload
+## 3. Choosing an authentication method for workloads
 
-Không phải service account nào cũng nên có password. Với workload hiện đại, có những phương thức tránh lưu secret dài hạn trong ứng dụng.
+Not every service account should have a password. Modern workloads have methods that avoid storing long-lived secrets in applications.
 
-| Phương thức | Cách hoạt động | Phù hợp khi | Điểm cần kiểm soát |
+| Method | How it works | Fits when | What to control |
 | --- | --- | --- | --- |
-| **Workload identity/federation** | Platform cấp identity/token ngắn hạn dựa trên workload/runtime | Cloud, Kubernetes, CI/CD hỗ trợ federation | Issuer, subject, audience, trust policy, TTL và token audience |
-| **OAuth 2.0 client credentials** | Client dùng credential để xin access token theo scope | Service-to-service API | Client authentication, scope, audience, expiry và rotation |
-| **mTLS** | Hai đầu xác minh certificate trong TLS handshake | Hạ tầng nội bộ, service mesh, hệ thống cần mutual authentication | Private key, CA, certificate expiry, SAN/identity mapping |
-| **API key/bearer token** | Client gửi secret token trong header | Tích hợp đơn giản hoặc API chưa có federation | Entropy, storage, scope, expiry, TLS, rate limit và revoke |
-| **Service password** | Workload gửi username/password tới auth endpoint | Hệ thống legacy hoặc protocol buộc dùng password | Password ngẫu nhiên, KDF nếu entropy thấp, secret manager, rotation |
-| **Asymmetric client assertion** | Workload ký assertion bằng private key; server xác minh public key | OAuth client hoặc hệ thống hỗ trợ signed authentication | Private key storage, algorithm allowlist, audience, expiry, key rotation |
+| **Workload identity/federation** | Platform issues short-lived identity/token based on runtime/workload | Cloud, Kubernetes, CI/CD supporting federation | Issuer, subject, audience, trust policy, TTL, and token audience |
+| **OAuth 2.0 client credentials** | Client uses credentials to request scoped access tokens | Service-to-service APIs | Client authentication, scope, audience, expiry, and rotation |
+| **mTLS** | Both sides verify certificates during TLS handshake | Internal infra, service mesh, systems needing mutual auth | Private keys, CA, certificate expiry, SAN/identity mapping |
+| **API key/bearer token** | Client sends secret token in header | Simple integrations or APIs lacking federation | Entropy, storage, scope, expiry, TLS, rate limits, and revocation |
+| **Service password** | Workload sends username/password to auth endpoint | Legacy systems or protocols requiring passwords | Random password, KDF if low entropy, secret manager, rotation |
+| **Asymmetric client assertion** | Workload signs assertion with private key; server verifies public key | OAuth clients or systems supporting signed auth | Private key storage, algorithm allowlist, audience, expiry, key rotation |
 
-### 3.1. Ưu tiên credential ngắn hạn khi nền tảng hỗ trợ
+### 3.1. Prefer short-lived credentials when the platform supports them
 
-Nếu workload có thể lấy token ngắn hạn từ cloud metadata service, Kubernetes projected service account token, SPIFFE/SPIRE hoặc cơ chế federation của CI/CD, hãy cân nhắc phương án này trước khi tạo một API key sống nhiều năm.
+If a workload can obtain short-lived tokens from a cloud metadata service, Kubernetes projected service account tokens, SPIFFE/SPIRE, or CI/CD federation, consider these before creating a multi-year API key.
 
-Lợi ích:
+Benefits:
 
-- Secret không cần nằm lâu trong source code hoặc config;
-- Token có thời hạn ngắn, giới hạn audience và scope;
-- Credential có thể được cấp theo workload identity đang chạy;
-- Thu hồi hoặc thay đổi trust policy có thể giảm phạm vi ảnh hưởng;
-- Không cần một người vận hành copy secret thủ công tới nhiều nơi.
+- Secrets do not linger in source code or configs;
+- Tokens are short-lived, audience-restricted, and scoped;
+- Credentials can be issued to the exact running workload identity;
+- Revoking or updating trust policies limits blast radius;
+- Operators do not manually copy secrets to many places.
 
-**Token ngắn hạn không tự động an toàn.** Nếu attacker chiếm workload đang chạy, họ có thể lấy token hoặc gọi API bằng quyền của workload. Cần bảo vệ runtime, giới hạn TTL/scope, kiểm tra audience và giám sát hành vi.
+**Short-lived tokens are not automatically safe.** If an attacker compromises the running workload, they can fetch tokens or call APIs with the workload's rights. Protect the runtime, bound TTL/scopes, check audiences, and monitor behavior.
 
-### 3.2. Khi nào vẫn cần static secret?
+### 3.2. When are static secrets still needed?
 
-Một dịch vụ bên thứ ba có thể chỉ hỗ trợ API key; một hệ thống cũ có thể chỉ nhận password; một môi trường on-prem chưa có federation. Khi đó:
+A third-party service may only support API keys; a legacy system may only accept passwords; an on-prem setup may lack federation. In those cases:
 
-1. Sinh secret bằng CSPRNG với entropy cao;
-2. Gắn secret với một identity và scope cụ thể;
-3. Chỉ lưu secret trong secret manager hoặc kho credential được phê duyệt;
-4. Nếu server cần xác minh bearer token, lưu verifier digest/HMAC thay vì plaintext;
-5. Có expiration, rotation, revoke và owner;
-6. Không ghi secret vào repo, image, log, ticket hoặc tài liệu.
+1. Generate secrets via CSPRNG with high entropy;
+2. Bind each secret to one specific identity and scope;
+3. Store secrets only in a secret manager or approved credential vault;
+4. If the server verifies bearer tokens, store a verifier digest/HMAC instead of plaintext;
+5. Maintain expirations, rotation, revocation, and owners;
+6. Never write secrets to repos, images, logs, tickets, or docs.
 
-## 4. Service account password khác API token như thế nào?
+## 4. How do service account passwords differ from API tokens?
 
-Hai loại secret có thể đều là chuỗi ký tự, nhưng threat model và cách lưu có thể khác.
+Both secrets may look like strings, yet their threat models and storage differ.
 
-### 4.1. Password do con người đặt
+### 4.1. Human-chosen passwords
 
-Password do con người chọn thường có **entropy thấp hơn đáng kể** so với chuỗi ngẫu nhiên dài. Nếu DB bị đánh cắp, attacker có thể thử từ điển và biến thể. Vì vậy cần password KDF chuyên dụng:
+Human-chosen passwords have **significantly lower entropy** than long random strings. If the DB is stolen, attackers can run dictionary attacks and mangling rules. Thus, a dedicated password KDF is required:
 
-- Ưu tiên **Argon2id** khi thư viện và môi trường hỗ trợ;
-- **scrypt** là lựa chọn memory-hard phù hợp khi được phê duyệt;
-- **bcrypt** có thể dùng cho hệ thống tương thích legacy, lưu ý giới hạn input 72 byte và behavior của thư viện;
-- **PBKDF2** có thể cần trong môi trường có yêu cầu tương thích/tuân thủ cụ thể, với PRF và iterations theo policy.
+- Prefer **Argon2id** where supported by libraries and environments;
+- **scrypt** is a suitable memory-hard option when approved;
+- **bcrypt** works for legacy compatibility, noting the 72-byte input cap and library behavior;
+- **PBKDF2** may be needed for specific compatibility/compliance requirements, with PRF and iterations per policy.
 
-Mỗi verifier có salt ngẫu nhiên riêng, tham số cost được lưu cùng record/encoded format và được benchmark trên hạ tầng thực.
+Each verifier has its own random salt, cost parameters stored alongside the record/encoded format, and benchmarks on real infrastructure.
 
-### 4.2. API token hoặc client secret ngẫu nhiên
+### 4.2. Random API tokens or client secrets
 
-API token nên được sinh từ **nguồn ngẫu nhiên mật mã**, có entropy cao, ví dụ 32 byte ngẫu nhiên. Với token 256-bit được tạo đúng, tấn công dò đoán không gian token không giống tấn công password con người. Server thường có thể lưu **SHA-256 digest** hoặc **HMAC-SHA-256** của secret token thay vì dùng Argon2id/bcrypt.
+API tokens should be generated from a **cryptographic random source** with high entropy—e.g., 32 random bytes. For properly generated 256-bit tokens, brute-forcing the token space is unlike attacking human passwords. Servers can typically store a **SHA-256 digest** or **HMAC-SHA-256** of the secret token instead of Argon2id/bcrypt.
 
-Lý do:
+Reasons:
 
-- Token ngẫu nhiên đủ entropy nên không cần KDF chậm để bù cho thói quen chọn mật khẩu;
-- Mỗi request có thể cần kiểm tra token; KDF memory-hard trên mọi API request gây tốn CPU/RAM và tạo nguy cơ DoS;
-- Digest/HMAC vẫn cho phép so khớp token mà server không lưu plaintext;
-- HMAC có thể bổ sung bảo vệ khi DB bị đọc nhưng key HMAC nằm trong KMS/secret manager tách biệt.
+- High-entropy random tokens do not need slow KDFs to compensate for human password habits;
+- Every API request may validate the token; a memory-hard KDF on every API call wastes CPU/RAM and creates DoS risk;
+- Digest/HMAC still allows matching tokens without storing plaintext on the server;
+- HMAC adds protection if the DB is read while the HMAC key resides in a separate KMS/secret manager.
 
-**Không áp dụng quy tắc này cho password do con người tự chọn.** Nếu secret có thể đoán được, ngắn hoặc được tái sử dụng, phải xem nó như password và dùng password KDF theo policy.
+**Never apply this rule to human-chosen passwords.** If a secret can be guessed, is short, or is reused, treat it as a password and use a password KDF per policy.
 
-### 4.3. Bảng chọn cách lưu
+### 4.3. Storage selection table
 
-| Credential | Nguồn entropy | Cách lưu verifier thường phù hợp | Vì sao |
+| Credential | Entropy source | Usually suitable verifier storage | Why |
 | --- | --- | --- | --- |
-| Human password | Người dùng tự chọn | Argon2id/scrypt/bcrypt/PBKDF2 theo policy | Cần chống dò đoán offline |
-| Password service legacy do người đặt | Thường thấp/không chắc chắn | Password KDF như credential người dùng | Không được giả định là random |
-| API key random 256-bit | CSPRNG | SHA-256 digest hoặc HMAC-SHA-256 | Entropy cao; kiểm tra nhanh |
-| OAuth client secret random | CSPRNG từ authorization server | Hash/HMAC verifier theo thiết kế server | Không cần lưu plaintext nếu server chỉ cần verify |
-| Private key mTLS/signing | Key pair bất đối xứng | Không lưu private key như password hash; giữ trong HSM/secret manager | Cần dùng key để ký/handshake, không phải so sánh password |
-| Short-lived workload token | Issuer tin cậy | Verify chữ ký/issuer/audience/expiry theo protocol | Token có claims và chữ ký, không phải password verifier |
+| Human password | User-chosen | Argon2id/scrypt/bcrypt/PBKDF2 per policy | Needs offline guessing resistance |
+| Legacy human-set service password | Often low/uncertain | Password KDF like human credentials | Must not assume randomness |
+| Random 256-bit API key | CSPRNG | SHA-256 digest or HMAC-SHA-256 | High entropy; fast verification |
+| Random OAuth client secret | CSPRNG from authorization server | Hash/HMAC verifier per server design | No need for plaintext if server only verifies |
+| mTLS/signing private key | Asymmetric key pair | Do not store private keys like password hashes; keep in HSM/secret manager | Key is needed to sign/handshake, not compare |
+| Short-lived workload token | Trusted issuer | Verify signature/issuer/audience/expiry per protocol | Token has claims and signature, not a password verifier |
 
-## 5. Sinh API token có entropy cao
+## 5. Generating high-entropy API tokens
 
-Một API key nên có phần **public identifier/prefix** và phần **secret ngẫu nhiên**:
+An API key should have a **public identifier/prefix** and a **random secret** portion:
 
 ```text
 key-id.secret-value
 ```
 
-Ví dụ minh họa cấu trúc, không phải credential thật:
+Illustrative structure, not a real credential:
 
 ```text
 svc_live_<public-prefix>.<high-entropy-secret>
 ```
 
-- Prefix giúp tìm đúng record mà không cần scan toàn bộ bảng;
-- Secret là phần bearer credential cần bảo vệ;
-- Prefix không được xem là bí mật hoặc dùng làm bằng chứng xác thực;
-- Mỗi key gắn một service principal, scope, environment và expiration;
-- Không chứa email/password hay dữ liệu dễ đoán trong secret.
+- The prefix helps look up the right record without scanning the entire table;
+- The secret is the bearer credential requiring protection;
+- The prefix must never be treated as secret or authentication proof;
+- Each key binds to one service principal, scope, environment, and expiration;
+- Never embed emails/passwords or guessable data inside the secret.
 
-### 5.1. Ví dụ Python tạo token và digest
+### 5.1. Python example creating a token and digest
 
 ```python
 import hashlib
@@ -175,7 +175,7 @@ import secrets
 
 
 def issue_api_secret() -> tuple[str, bytes]:
-    # 32 byte từ CSPRNG = 256 bit entropy trước encoding.
+    # 32 bytes from CSPRNG = 256 bits of entropy before encoding.
     secret = secrets.token_urlsafe(32)
     verifier = hashlib.sha256(secret.encode("ascii")).digest()
     return secret, verifier
@@ -183,14 +183,14 @@ def issue_api_secret() -> tuple[str, bytes]:
 
 secret_once, verifier_digest = issue_api_secret()
 
-# Lưu verifier_digest vào credential store.
-# Chỉ trả secret_once cho quy trình cấp credential một lần.
-# Không log, không ghi plaintext secret vào DB.
+# Store verifier_digest in the credential store.
+# Return secret_once to the provisioning flow exactly once.
+# Never log or write the plaintext secret to the DB.
 ```
 
-Đây là ví dụ cho **token ngẫu nhiên có entropy cao**. Nó không phải cách lưu password do con người tự đặt. Trong ứng dụng thật, token còn cần prefix/key ID, scope, owner, expiration, status và audit; secret chỉ được hiển thị/chuyển tới secret manager đúng một lần qua kênh an toàn.
+This illustrates **high-entropy random tokens**. It is not how to store human-chosen passwords. In real applications, tokens also need prefixes/key IDs, scopes, owners, expirations, statuses, and audits; secrets should only be displayed/transferred to a secret manager once over a secure channel.
 
-### 5.2. Xác minh token với digest
+### 5.2. Verifying tokens with digests
 
 ```python
 import hashlib
@@ -202,11 +202,11 @@ def verify_api_secret(candidate: str, stored_digest: bytes) -> bool:
     return hmac.compare_digest(candidate_digest, stored_digest)
 ```
 
-`hmac.compare_digest` hỗ trợ so sánh digest theo cách giảm rò rỉ timing so với so sánh chuỗi thông thường. Hệ thống vẫn phải xử lý input malformed, độ dài, lookup prefix, rate limit và phản hồi lỗi an toàn.
+`hmac.compare_digest` compares digests in a way that reduces timing leaks compared to regular string equality. The system still needs handling for malformed input, length bounds, prefix lookups, rate limits, and safe error responses.
 
-### 5.3. Khi nào dùng HMAC thay SHA-256?
+### 5.3. When to use HMAC instead of SHA-256?
 
-Nếu chỉ lưu SHA-256 của một token ngẫu nhiên 256-bit, attacker có DB vẫn phải đoán một giá trị có entropy rất cao. HMAC thêm một khóa bí mật tách khỏi DB:
+If storing only SHA-256 of a random 256-bit token, an attacker with the DB still faces guessing a very high-entropy value. HMAC adds a secret key kept separate from the DB:
 
 ```python
 import hashlib
@@ -221,34 +221,34 @@ def token_verifier(secret: str, verifier_key: bytes) -> bytes:
     ).digest()
 ```
 
-**Verifier key** phải ở KMS/HSM hoặc secret manager, không nằm trong cùng DB backup. Record cần lưu **key version/ID không bí mật** để biết dùng khóa nào xác minh. Rotation HMAC key cần hỗ trợ key cũ trong thời gian overlap hoặc buộc cấp lại token; không hủy key cũ trước khi token phụ thuộc nó đã được xử lý.
+The **verifier key** must live in KMS/HSM or a secret manager, never in the same DB backup. Records must store a **non-secret key version/ID** to know which key to verify with. Rotating the HMAC key must support old keys during overlap or force re-issuance; never destroy old keys before tokens depending on them are handled.
 
-HMAC không thay thế entropy. Nếu token ngắn/yếu, HMAC có thể hạn chế khả năng kiểm tra offline khi DB-only compromise, nhưng server compromise hoặc key compromise vẫn có thể làm lộ secret. Hãy sinh token đủ ngẫu nhiên ngay từ đầu.
+HMAC does not replace entropy. If tokens are short/weak, HMAC limits offline checking during a DB-only compromise, yet server or key compromise can still expose secrets. Generate sufficiently random tokens from the start.
 
-## 6. Nếu service account bắt buộc dùng password
+## 6. When a service account must use a password
 
-Một số hệ thống legacy dùng `username/password` cho kết nối database, SMTP, LDAP hoặc API nội bộ. Khi không thể thay ngay, áp dụng các biện pháp:
+Some legacy systems use `username/password` for database, SMTP, LDAP, or internal API connections. When this cannot be replaced immediately, apply:
 
-1. Password do hệ thống sinh bằng CSPRNG, dài và không tái sử dụng;
-2. Credential riêng cho từng workload/environment;
-3. Lưu trong secret manager, không nhúng vào source code, container image hoặc file cấu hình được commit;
-4. Nếu hệ thống nhận password và lưu verifier, dùng password KDF phù hợp; nếu chỉ lưu client-side để kết nối, cần quản lý secret như bearer credential và mã hóa at rest;
-5. Tắt interactive login/shell nếu không cần;
-6. Hạn chế quyền DB/API và network source;
-7. Xoay vòng theo lịch hoặc khi có sự kiện compromise;
-8. Có thời hạn chuyển sang workload identity hoặc credential ngắn hạn.
+1. System-generated passwords via CSPRNG, long and never reused;
+2. Distinct credentials per workload and environment;
+3. Store in a secret manager—never hardcode in source code, container images, or committed config files;
+4. If the server accepts passwords and stores verifiers, use an appropriate password KDF; if stored client-side only for connecting, manage the secret as a bearer credential encrypted at rest;
+5. Disable interactive login/shell if unneeded;
+6. Restrict DB/API permissions and network sources;
+7. Rotate on schedule or upon compromise events;
+8. Set a deadline to migrate to workload identity or short-lived credentials.
 
-**Phân biệt hai phía:** Service client thường cần secret gốc để gửi tới server, nên không thể chỉ giữ hash nếu nó phải chứng minh bằng password protocol. Client cần lấy secret từ secret manager khi runtime. Server, nếu tự xác minh password, lưu password verifier theo KDF. Đừng nhầm **mã hóa secret phía client để sử dụng lại** với **password hashing phía server**.
+**Distinguish both sides:** Service clients usually need the original secret to send to the server, so they cannot hold only a hash when authenticating via a password protocol. Clients fetch the secret from a secret manager at runtime. Servers verifying passwords store KDF password verifiers. Never confuse **client-side secret encryption for reuse** with **server-side password hashing**.
 
-### 6.1. Không dùng human password của nhân viên cho workload
+### 6.1. Never use an employee's human password for workloads
 
-Không gắn service account vào mật khẩu của một nhân viên hoặc tài khoản admin. Khi nhân viên nghỉ việc, đổi mật khẩu hoặc bị khóa, workload có thể ngừng hoạt động; ngược lại, secret có thể tồn tại sau khi nhân viên không còn trách nhiệm. Tạo danh tính máy độc lập, owner là team/service và credential lifecycle riêng.
+Never tie a service account to an employee's or admin's password. When the employee leaves, changes their password, or gets locked out, workloads can break; conversely, secrets may outlive the employee's tenure. Create independent machine identities with team/service owners and separate credential lifecycles.
 
-## 7. Thiết kế dữ liệu cho service principal và credentials
+## 7. Data model for service principals and credentials
 
-Nên tách **danh tính workload** khỏi **các credential** của nó. Một service có thể có hai API key luân phiên, nhiều certificate hoặc nhiều credential version cùng lúc.
+Separate the **workload identity** from its **credentials**. One service can hold two rotating API keys, multiple certificates, or multiple credential versions concurrently.
 
-### 7.1. Mô hình quan hệ minh họa
+### 7.1. Illustrative relational model
 
 ```sql
 CREATE TABLE service_principals (
@@ -288,95 +288,95 @@ CREATE TABLE service_credentials (
 );
 ```
 
-Đây là schema minh họa, cần điều chỉnh theo DB và protocol thực tế. Với từng `credential_type`, ứng dụng cần constraint kiểm tra trường bắt buộc: API token phải có prefix và verifier digest; mTLS/public key phải có fingerprint/key metadata; workload federation phải ràng buộc issuer, subject, audience. **Không lưu private key hoặc plaintext client secret trong bảng này.**
+This is an illustrative schema; adapt to your actual DB and protocols. Enforce constraints checking required fields per `credential_type`: API tokens need prefixes and verifier digests; mTLS/public keys need fingerprints/key metadata; workload federation must bind issuer, subject, and audience. **Never store private keys or plaintext client secrets in this table.**
 
-### 7.2. Metadata nên quản lý
+### 7.2. Metadata to manage
 
-| Field/thuộc tính | Mục đích |
+| Field/attribute | Purpose |
 | --- | --- |
-| `principal_id` | Danh tính máy ổn định |
-| `owner_team` | Team chịu trách nhiệm |
-| `environment` | Tách dev/staging/prod |
-| `credential_id` | ID của từng key/certificate/secret |
-| `public_prefix` | Lookup token mà không lộ phần secret |
-| `verifier_digest` | Digest/HMAC của token ngẫu nhiên |
-| `verifier_key_id` | Phiên bản HMAC key nếu dùng |
-| `scopes` | Quyền được cấp |
-| `not_before/expires_at` | Cửa sổ hiệu lực |
-| `revoked_at` | Thời điểm thu hồi |
-| `last_used_at` | Phát hiện credential không còn dùng |
-| `credential_revision` | CAS khi rotate/revoke |
+| `principal_id` | Stable machine identity |
+| `owner_team` | Responsible team |
+| `environment` | Isolate dev/staging/prod |
+| `credential_id` | ID of each key/certificate/secret |
+| `public_prefix` | Look up token without exposing secret portion |
+| `verifier_digest` | Digest/HMAC of random token |
+| `verifier_key_id` | HMAC key version if used |
+| `scopes` | Granted permissions |
+| `not_before/expires_at` | Validity window |
+| `revoked_at` | Revocation timestamp |
+| `last_used_at` | Detect unused credentials |
+| `credential_revision` | CAS during rotate/revoke |
 
-Không đưa token plaintext, password, private key hoặc HMAC key vào audit metadata. `last_used_at` và metrics nên tránh làm lộ dữ liệu cá nhân không cần thiết.
+Never put plaintext tokens, passwords, private keys, or HMAC keys in audit metadata. `last_used_at` and metrics should avoid leaking unnecessary personal data.
 
-### 7.3. Một principal, nhiều credential có overlap
+### 7.3. One principal, multiple credentials with overlap
 
-Trong rotation, principal có thể tạm thời có:
+During rotation, a principal may temporarily hold:
 
-- Credential A đang được workload dùng;
-- Credential B mới được cấp và đang rollout;
-- Credential A sẽ hết hiệu lực sau khi xác nhận B hoạt động.
+- Credential A actively used by workloads;
+- Credential B newly issued and rolling out;
+- Credential A expiring once B is confirmed working.
 
-Điều này cho phép zero-downtime rotation, nhưng overlap phải **ngắn, có deadline và được audit**. Không để hàng chục key cũ cùng active vô thời hạn.
+This enables zero-downtime rotation, but overlap must be **short, deadline-bound, and audited**. Never leave dozens of old keys active indefinitely.
 
-## 8. Lưu và phân phối secret an toàn
+## 8. Storing and distributing secrets securely
 
-### 8.1. Secret manager/Vault/KMS
+### 8.1. Secret managers / Vault / KMS
 
-Secret manager giúp:
+Secret managers help:
 
-- Phân quyền theo workload identity;
-- Phát hành secret theo environment/scope;
-- Version hóa và audit việc đọc secret;
-- Rotation/revoke và hạn chế truy cập người dùng;
-- Cung cấp secret runtime thay vì nhúng vào image;
-- Tách quyền đọc secret khỏi quyền deploy hoặc đọc log.
+- Authorize by workload identity;
+- Issue secrets scoped by environment/purpose;
+- Version and audit secret reads;
+- Rotate/revoke secrets and limit human access;
+- Inject secrets at runtime instead of baking into images;
+- Separate secret-read permissions from deploy or log-read permissions.
 
-Secret manager **không tự động giải quyết mọi rủi ro**. Nếu workload bị chiếm quyền, attacker có thể gọi API lấy secret bằng quyền của workload. Cần giới hạn identity, network, TTL, secret scope, runtime và audit.
+Secret managers **do not automatically solve every risk**. If a workload is compromised, an attacker can call the API to read secrets using the workload's identity. Restrict identities, networks, TTLs, secret scopes, runtimes, and audits.
 
-### 8.2. Tránh hard-code và commit secret
+### 8.2. Avoid hardcoding and committing secrets
 
-Không đặt API key/password trong:
+Never place API keys/passwords in:
 
-- Source code, Git commit, pull request hoặc issue;
-- Dockerfile, image layer, build argument hoặc artifact;
-- File `.env` được commit hoặc đồng bộ cloud drive;
-- Helm values, Terraform state hoặc CI variable không được bảo vệ;
-- Command-line argument có thể xuất hiện trong process list/log;
-- Shell history, notebook, debug output, crash report;
-- URL query string hoặc HTTP header bị log toàn bộ.
+- Source code, Git commits, pull requests, or issues;
+- Dockerfiles, image layers, build arguments, or artifacts;
+- Committed `.env` files or synced cloud drives;
+- Helm values, Terraform state, or unprotected CI variables;
+- Command-line arguments visible in process lists/logs;
+- Shell histories, notebooks, debug outputs, or crash reports;
+- URL query strings or HTTP headers logged verbatim.
 
-Nếu secret đã commit vào Git, **xóa file hoặc sửa commit không thu hồi secret**. Cần revoke/rotate credential ngay, sau đó xử lý history/cache/artifacts theo incident policy.
+If a secret is committed to Git, **deleting the file or amending the commit does not revoke the secret**. Immediately revoke/rotate the credential, then clean up history/caches/artifacts per incident policy.
 
-### 8.3. Environment variable không phải secret manager
+### 8.3. Environment variables are not a secret manager
 
-Environment variable có thể tiện để inject secret vào process, nhưng secret có thể bị lộ qua process inspection, crash dump, debug endpoints, child process inheritance hoặc cấu hình deployment. Nếu dùng:
+Environment variables can be convenient for injecting secrets into processes, yet secrets can leak via process inspection, crash dumps, debug endpoints, child-process inheritance, or deployment configs. If used:
 
-- Giới hạn quyền đọc process và host;
-- Không bật debug/config dump có chứa env;
-- Không truyền secret qua command line;
-- Ưu tiên mounted secret file hoặc SDK lấy secret theo workload identity khi phù hợp;
-- Rotate và restart/reload workload theo quy trình có kiểm soát.
+- Restrict process and host read permissions;
+- Disable debug/config dumps containing environment variables;
+- Never pass secrets on command lines;
+- Prefer mounted secret files or workload-identity SDK fetches where appropriate;
+- Rotate and restart/reload workloads through controlled workflows.
 
 ### 8.4. Kubernetes
 
-Khi chạy trên Kubernetes:
+When running on Kubernetes:
 
-- Dùng **projected service account token** có audience và expiration phù hợp khi workload identity hỗ trợ;
-- Tắt auto-mount service account token cho Pod không cần gọi Kubernetes API;
-- Không dùng một Kubernetes service account quyền cluster-admin cho mọi namespace;
-- Giới hạn RBAC theo namespace/resource/verb;
-- Bảo vệ Kubernetes Secret bằng encryption at rest cho etcd và RBAC tối thiểu;
-- Không coi base64 trong manifest là mã hóa;
-- Tránh ghi Secret vào Helm chart, Git hoặc Pod logs;
-- Dùng CSI driver/external secret integration theo policy, đồng thời bảo vệ quyền đọc nguồn secret;
-- Khi Pod/service account bị compromise, thu hồi token, rotate secret liên quan và kiểm tra lateral movement.
+- Use **projected service account tokens** with appropriate audiences and expirations where workload identity is supported;
+- Disable service account token automounting for Pods that do not call the Kubernetes API;
+- Never grant one Kubernetes service account `cluster-admin` across all namespaces;
+- Scope RBAC by namespace/resource/verb;
+- Protect Kubernetes Secrets with etcd encryption at rest and least-privilege RBAC;
+- Never treat base64 in manifests as encryption;
+- Avoid writing Secrets into Helm charts, Git, or Pod logs;
+- Use CSI drivers/external secret integrations per policy while securing access to the underlying secret source;
+- When a Pod/service account is compromised, revoke tokens, rotate related secrets, and check for lateral movement.
 
-## 9. OAuth 2.0 client credentials và token ngắn hạn
+## 9. OAuth 2.0 client credentials and short-lived tokens
 
-Với service-to-service API, OAuth 2.0 **client credentials grant** là một phương án phổ biến cho confidential client. Workload xác thực với authorization server bằng client secret, private key hoặc phương thức được hỗ trợ, rồi nhận access token có scope/audience/expiry.
+For service-to-service APIs, the OAuth 2.0 **client credentials grant** is a common choice for confidential clients. The workload authenticates to the authorization server using a client secret, private key, or supported method and receives a scoped, audience-bound, expiring access token.
 
-### 9.1. Luồng tổng quát
+### 9.1. General flow
 
 ```mermaid
 sequenceDiagram
@@ -391,272 +391,272 @@ sequenceDiagram
     API-->>W: Authorized response
 ```
 
-### 9.2. Claims cần kiểm tra
+### 9.2. Claims to verify
 
-Nếu access token là JWT, resource server cần kiểm tra:
+If the access token is a JWT, the resource server must check:
 
-- Chữ ký bằng key thuộc issuer tin cậy;
-- `iss` (issuer) đúng;
-- `aud` (audience) dành cho API này;
-- `exp` và `nbf` trong cửa sổ thời gian cho phép;
-- `sub` hoặc client identity được ánh xạ đúng;
-- Scope/role đủ cho operation;
-- `kid` chỉ chọn key thuộc key set tin cậy;
-- Thuật toán chữ ký thuộc allowlist; không tin `alg` tùy ý từ token.
+- Signature using a key from a trusted issuer;
+- Exact `iss` (issuer);
+- `aud` (audience) targeting this API;
+- `exp` and `nbf` within allowed time bounds;
+- `sub` or client identity mapped correctly;
+- Scope/role sufficient for the operation;
+- `kid` selects only keys within the trusted key set;
+- Signature algorithm is in an allowlist; never trust arbitrary `alg` from the token.
 
-Nếu dùng opaque token, resource server có thể introspect qua authorization server theo protocol. Token bearer bị đánh cắp vẫn có thể bị replay trong thời hạn; TLS, TTL ngắn, audience restriction và sender-constrained tokens (ví dụ mTLS/DPoP khi hệ thống hỗ trợ) giúp giảm rủi ro.
+If using opaque tokens, the resource server can introspect via the authorization server per protocol. Stolen bearer tokens can still be replayed within their lifetime; TLS, short TTLs, audience restrictions, and sender-constrained tokens (such as mTLS/DPoP when supported) reduce risk.
 
-### 9.3. Client secret không phải access token
+### 9.3. A client secret is not an access token
 
-**Client secret** dùng để chứng minh client với authorization server; **access token** cho phép gọi resource API. Không dùng client secret làm bearer token gọi mọi API. Cấp token với scope/audience tối thiểu và thời hạn ngắn.
+A **client secret** authenticates the client to the authorization server; an **access token** authorizes calling resource APIs. Never send client secrets as bearer tokens to every API. Issue tokens with minimal scopes/audiences and short lifetimes.
 
 ### 9.4. Workload federation
 
-Thay vì cấp static client secret, authorization server có thể tin một identity provider/workload issuer đã được cấu hình. Workload chứng minh các claim như issuer, subject, audience, namespace, service account hoặc job identity để đổi lấy access token.
+Instead of static client secrets, the authorization server can trust a configured identity provider/workload issuer. The workload presents claims such as issuer, subject, audience, namespace, service account, or job identity to exchange for an access token.
 
-Trust policy cần ràng buộc **đúng issuer + subject + audience**, không chỉ tin mọi token do một issuer phát hành. Nếu claim quá rộng, một workload không liên quan trong cùng cluster/CI tenant có thể giả danh identity được phép.
+Trust policies must bind the **exact issuer + subject + audience**, not blindly trust every token issued by an issuer. Overly broad claims allow an unrelated workload in the same cluster/CI tenant to impersonate the allowed identity.
 
-## 10. mTLS và certificate cho service account
+## 10. mTLS and certificates for service accounts
 
-Với mTLS, mỗi workload có certificate và private key riêng. Trong handshake TLS, client chứng minh sở hữu private key tương ứng với certificate; server kiểm tra chain/issuer, validity, revocation và ánh xạ SAN/identity tới service principal.
+With mTLS, each workload holds its own certificate and private key. During the TLS handshake, the client proves possession of the private key matching the certificate; the server checks chain/issuer, validity, revocation, and maps SAN/identity to a service principal.
 
-### 10.1. Quy tắc quản lý certificate
+### 10.1. Certificate management rules
 
-- Private key được sinh và giữ trong HSM/TPM/secret manager hoặc runtime được bảo vệ theo threat model;
-- Không lưu private key plaintext trong DB, repo hoặc container image;
-- Certificate có SAN/identity mapping rõ, không dùng một wildcard identity cho mọi service;
-- CA/trust bundle được quản lý và cập nhật an toàn;
-- Certificate có thời hạn hữu hạn và quy trình renew tự động;
-- Khi workload bị thu hồi, certificate/revocation state và trust mapping phải được cập nhật;
-- Kiểm tra hostname/identity; không tắt TLS verification để “fix” lỗi kết nối.
+- Private keys are generated and kept in HSM/TPM/secret managers or protected runtimes per threat model;
+- Never store plaintext private keys in DBs, repos, or container images;
+- Certificates must have explicit SAN/identity mappings—never share one wildcard identity across all services;
+- CA/trust bundles must be managed and updated safely;
+- Certificates have finite lifetimes and automated renewal workflows;
+- When a workload is revoked, update certificate/revocation state and trust mappings;
+- Verify hostnames/identities; never disable TLS verification to “fix” connection errors.
 
-### 10.2. Certificate không phải password hash
+### 10.2. Certificates are not password hashes
 
-Private key dùng để ký/chứng minh quyền sở hữu, nên server cần public key/certificate và cơ chế xác minh chữ ký/handshake. Không chạy Argon2id trên private key rồi kỳ vọng có thể sử dụng nó để ký. **Password KDF, token digest và asymmetric key management là ba cách xử lý credential khác nhau.**
+Private keys are used to sign and prove possession, so servers need public keys/certificates and signature/handshake verification. You cannot run Argon2id on a private key and still expect to sign with it. **Password KDFs, token digests, and asymmetric key management are three distinct credential mechanisms.**
 
-## 11. Least privilege và phạm vi quyền
+## 11. Least privilege and permission scope
 
-Service account thường chạy tự động và có thể hoạt động liên tục. Nếu được cấp quyền quá rộng, một credential bị lộ có thể cho attacker di chuyển ngang qua nhiều hệ thống.
+Service accounts run automatically and often continuously. Overly broad rights allow an attacker with one leaked credential to move laterally across many systems.
 
-### 11.1. Cấp quyền theo tác vụ
+### 11.1. Scope permissions by task
 
-Ví dụ:
+Examples:
 
-| Service principal | Công việc | Quyền nên có | Không nên có |
+| Service principal | Task | Should have | Should not have |
 | --- | --- | --- | --- |
-| `orders-worker-prod` | Đọc queue đơn hàng, ghi kết quả | Consume queue cụ thể, ghi một schema | Quản lý user, đọc mọi DB |
-| `report-job-prod` | Tạo báo cáo | Read-only trên bảng được phép, write vào bucket report | Ghi dữ liệu tài chính gốc |
-| `billing-api-prod` | Gọi payment provider | Secret/token của payment scope, network egress cần thiết | Quyền admin cluster |
-| `deploy-runner-staging` | Deploy staging | Deploy namespace staging | Đọc secret production |
-| `metrics-agent-prod` | Gửi metrics | Write metrics endpoint | Đọc credential DB |
+| `orders-worker-prod` | Read order queue, write results | Consume specific queue, write to one schema | Manage users, read all DBs |
+| `report-job-prod` | Generate reports | Read-only on allowed tables, write to report bucket | Modify source financial records |
+| `billing-api-prod` | Call payment provider | Payment-scope secret/token, needed network egress | Cluster admin rights |
+| `deploy-runner-staging` | Deploy staging | Deploy staging namespace | Read production secrets |
+| `metrics-agent-prod` | Ship metrics | Write metrics endpoint | Read DB credentials |
 
-### 11.2. Tách environment và tenant
+### 11.2. Separate environments and tenants
 
-Một key dev không được gọi production API. Một service account của tenant A không được đọc dữ liệu tenant B chỉ vì hai tenant dùng chung API. Cần ràng buộc:
+A dev key must never call production APIs. A service account for tenant A must never read tenant B's data just because both tenants share an API. Bind:
 
 - Environment (dev/staging/prod);
 - Tenant/account/project;
 - Audience/resource server;
-- Scope/role và action;
+- Scope/role and action;
 - Network/cluster/workload identity;
-- Expiry và risk policy.
+- Expiry and risk policy.
 
-### 11.3. Không dùng quyền của service account làm quyền con người
+### 11.3. Never use a service account's privileges as human privileges
 
-Nếu developer cần truy cập production, dùng danh tính người, MFA, approval/JIT access và audit. Không mượn service account có quyền cao vì “script đã có key”. Service account không được trở thành tài khoản admin ẩn dùng chung cho thao tác thủ công.
+If a developer needs production access, use a human identity, MFA, approval/JIT access, and audits. Never borrow a high-privilege service account because “the script already has a key.” Service accounts must never become hidden shared admin accounts for manual actions.
 
-## 12. Provisioning và vòng đời service identity
+## 12. Provisioning and service identity lifecycle
 
-### 12.1. Trước khi tạo identity
+### 12.1. Before creating an identity
 
-Ghi rõ:
+Document:
 
-1. Tên service principal duy nhất;
-2. Owner/team và người thay thế khi owner rời dự án;
-3. Mục đích kỹ thuật và resource cần truy cập;
+1. Unique service principal name;
+2. Owner/team and backup contact if the owner leaves the project;
+3. Technical purpose and target resources;
 4. Environment/tenant;
-5. Auth method và issuer;
-6. Scope/role, network policy và audience;
+5. Auth method and issuer;
+6. Scope/role, network policy, and audience;
 7. Expiry/rotation policy;
-8. Logging/audit và quy trình incident;
-9. Cách decommission khi workload kết thúc.
+8. Logging/auditing and incident procedures;
+9. Decommissioning plan when the workload retires.
 
-Không tạo service account chỉ vì một ứng dụng muốn tránh quản lý user; identity phải có **mục đích và owner**.
+Never create a service account merely so an app can skip user management; identities must have a **purpose and owner**.
 
-### 12.2. Cấp credential
+### 12.2. Issuing credentials
 
-- Ưu tiên federation hoặc certificate/token ngắn hạn;
-- Nếu dùng API key, sinh ngẫu nhiên bằng CSPRNG;
-- Chỉ trả secret một lần qua quy trình an toàn;
-- Lưu verifier ở server và secret ở nơi workload có quyền đọc;
-- Đặt scope/expiry và credential ID;
-- Kiểm tra authentication + authorization ngay sau khi cấp;
-- Ghi audit metadata, không ghi secret.
+- Prefer federation or short-lived certificates/tokens;
+- If using API keys, generate randomly via CSPRNG;
+- Return the secret once via a secure workflow;
+- Store the verifier server-side and the secret where only authorized workloads can read it;
+- Set scope/expiry and credential ID;
+- Test authentication + authorization immediately after issuance;
+- Log audit metadata without secrets.
 
-### 12.3. Decommission
+### 12.3. Decommissioning
 
-Khi service bị xóa hoặc thay thế:
+When a service is deleted or replaced:
 
-- Disable/revoke principal và mọi credential;
-- Thu hồi certificate, token, API key và trust binding;
-- Xóa quyền IAM/RBAC, DB grants, queue permissions và network rules;
-- Dọn secret manager versions theo retention;
-- Tìm credential cũ trong repo, CI variables, image và backup;
-- Kiểm tra log/audit cho hành vi sau thời điểm retire;
-- Ghi nhận owner và bằng chứng decommission.
+- Disable/revoke the principal and all credentials;
+- Revoke certificates, tokens, API keys, and trust bindings;
+- Remove IAM/RBAC roles, DB grants, queue permissions, and network rules;
+- Clean up secret manager versions per retention;
+- Hunt for old credentials in repos, CI variables, images, and backups;
+- Check logs/audits for post-retirement activity;
+- Record owner and decommissioning evidence.
 
-Chỉ xóa row service principal khỏi DB mà không thu hồi secret hoặc quyền ở hệ thống khác là **decommission chưa hoàn tất**.
+Merely deleting the `service_principals` row from the DB without revoking secrets or external permissions is an **incomplete decommission**.
 
-## 13. Rotation không gây downtime
+## 13. Zero-downtime rotation
 
-Rotation là thay credential cũ bằng credential mới. Với API key hoặc certificate, có thể dùng **overlap ngắn**:
+Rotation replaces old credentials with new ones. For API keys or certificates, use a **short overlap**:
 
-1. Tạo credential B trong khi A vẫn còn hiệu lực;
-2. Cấp B vào secret manager cho workload;
-3. Deploy/reload workload để dùng B;
-4. Xác nhận request thực tế đã xác thực bằng B;
-5. Theo dõi lỗi và lượng dùng A/B;
-6. Thu hồi A sau khi hết thời gian overlap được duyệt;
-7. Xác nhận A bị từ chối và không còn workload phụ thuộc;
-8. Cập nhật inventory/owner/rotation record.
+1. Issue credential B while A remains valid;
+2. Provision B into the secret manager for the workload;
+3. Deploy/reload the workload to use B;
+4. Confirm live requests are authenticating with B;
+5. Monitor errors and A/B traffic volume;
+6. Revoke A once the approved overlap window ends;
+7. Confirm A is rejected and no workload still depends on it;
+8. Update inventory/owner/rotation records.
 
-### 13.1. Sơ đồ rotation
+### 13.1. Rotation diagram
 
 ```mermaid
 flowchart TD
-    A["Credential A đang hoạt động"] --> B["Phát hành B và lưu secret manager"]
-    B --> C["Deploy workload dùng B"]
-    C --> D{"B xác thực thành công trên traffic thật?"}
-    D -- "Chưa" --> E["Giữ A trong overlap có deadline; sửa rollout"]
+    A["Credential A active"] --> B["Issue B and save in secret manager"]
+    B --> C["Deploy workload using B"]
+    C --> D{"B authenticating cleanly on live traffic?"}
+    D -- "Not yet" --> E["Keep A within deadline overlap; fix rollout"]
     E --> C
-    D -- "Rồi" --> F["Đo A không còn request hợp lệ"]
+    D -- "Yes" --> F["Verify zero valid requests left on A"]
     F --> G["Revoke A"]
-    G --> H["Test A bị từ chối, B vẫn hoạt động"]
-    H --> I["Cập nhật inventory và audit"]
+    G --> H["Test A rejected, B works"]
+    H --> I["Update inventory and audit"]
 ```
 
-### 13.2. Overlap phải có giới hạn
+### 13.2. Overlap must be bounded
 
-Giữ A và B active vô thời hạn làm tăng số credential có thể bị đánh cắp. Đặt:
+Keeping A and B active forever increases the number of stealable credentials. Define:
 
-- Ngày bắt đầu và deadline overlap;
-- Owner phê duyệt;
-- Số lần dùng A sau khi deploy B;
-- Cách xử lý workload offline/cron job lâu chạy;
-- Alert nếu A tiếp tục được dùng sau deadline;
-- Quy trình force revoke khi A bị compromise.
+- Overlap start date and deadline;
+- Approving owner;
+- Count of A uses after deploying B;
+- Handling for offline workloads / long-period cron jobs;
+- Alerts if A is still used past deadline;
+- Force-revoke workflow if A is compromised.
 
-Nếu A bị lộ, **không giữ overlap để chờ rollout bình thường**. Cần incident response: revoke nhanh, cấp B qua kênh sạch, xác minh workload và đánh giá quyền đã bị sử dụng.
+If A leaks, **never preserve normal rollout overlap**. Trigger incident response: revoke rapidly, issue B over a clean channel, verify the workload, and audit accessed privileges.
 
-### 13.3. Rotation HMAC verifier key
+### 13.3. Rotating HMAC verifier keys
 
-Nếu API token được lưu bằng HMAC key K1, khi đổi sang K2:
+If API tokens use HMAC key K1 when rotating to K2:
 
-- Record cần biết `verifier_key_id=K1`;
-- Server có thể xác minh token cũ bằng K1 trong thời gian được phép;
-- Token mới chỉ tạo bằng K2;
-- Client nhận token mới và chuyển sang sử dụng;
-- Thu hồi token cũ, sau đó retire K1 khi không còn verifier cần K1;
-- Nếu K1 bị compromise, overlap thông thường có thể không phù hợp; cần đánh giá và buộc cấp lại token.
+- Records must track `verifier_key_id=K1`;
+- Server can verify old tokens with K1 during the permitted window;
+- New tokens are issued solely with K2;
+- Clients receive new tokens and switch over;
+- Revoke old tokens, then retire K1 when no verifiers need K1;
+- If K1 is compromised, normal overlap may be unsafe; assess and force token re-issuance.
 
-## 14. Revocation, expiry và token cache
+## 14. Revocation, expiry, and token caches
 
-Một service account bị thu hồi cần mất khả năng xác thực theo **guarantee được thiết kế**, không chỉ cập nhật trạng thái trong một DB mà các node không đọc.
+A revoked service account must lose authentication ability according to a **designed guarantee**, not merely updating a DB row that nodes ignore.
 
-### 14.1. Expiry và revocation khác nhau
+### 14.1. Expiry and revocation differ
 
-- **Expiry:** credential tự hết hiệu lực sau một thời điểm.
-- **Revocation:** credential bị vô hiệu trước thời điểm hết hạn vì compromise, owner request hoặc policy.
-- **Suspension:** principal tạm ngưng; có thể giữ credential metadata để điều tra.
-- **Retirement:** identity không còn được phép dùng, credentials và grants cần được thu hồi.
+- **Expiry:** credential naturally stops working after a set time.
+- **Revocation:** credential is invalidated before expiry due to compromise, owner request, or policy.
+- **Suspension:** principal paused; credential metadata may be kept for investigation.
+- **Retirement:** identity permanently disallowed; credentials and grants must be revoked.
 
-Access token JWT có thể tự xác minh chữ ký và `exp` mà không hỏi DB mỗi request. Vì vậy revocation tức thì thường cần denylist/introspection/epoch check hoặc TTL ngắn. Nếu chỉ chờ JWT hết hạn, phải nêu rõ **cửa sổ truy cập còn hiệu lực**.
+JWT access tokens can self-verify signatures and `exp` without hitting the DB per request. Therefore, immediate revocation generally requires denylists/introspection/epoch checks or short TTLs. If relying on JWT expiry, explicitly document the **remaining access window**.
 
-### 14.2. Cache không được làm sống lại credential cũ
+### 14.2. Caches must not resurrect old credentials
 
-Nếu một API gateway cache kết quả xác thực hoặc service credential state:
+If an API gateway caches authentication outcomes or service credential states:
 
-- TTL phải phù hợp với rủi ro;
-- Có invalidation/reconciliation khi revoke;
-- Không cho event cũ ghi đè trạng thái mới;
-- Kiểm tra epoch/revision hoặc trạng thái authoritative khi operation nhạy cảm;
-- Có alert nếu credential bị revoke nhưng vẫn xuất hiện request thành công.
+- TTL must match risk tolerance;
+- Implement invalidation/reconciliation on revocation;
+- Never let stale events overwrite newer state;
+- Check epoch/revision or authoritative state on sensitive operations;
+- Alert if revoked credentials still produce successful requests.
 
-Không tuyên bố “revoke tức thì toàn hệ thống” nếu một số resource server chỉ kiểm tra JWT offline tới khi hết hạn.
+Never claim “system-wide instant revocation” if some resource servers validate JWTs offline until expiration.
 
-## 15. Service account và luồng xác thực password
+## 15. Service accounts and password authentication flows
 
-Nếu hệ thống vẫn dùng password cho service account, không được bỏ các nguyên tắc password hashing chỉ vì chủ thể là máy.
+If a system still uses passwords for service accounts, never abandon password hashing principles just because the principal is a machine.
 
 ### 15.1. Server-side password verification
 
-Một flow hợp lệ:
+A sound flow:
 
-1. Service lấy password từ secret manager theo workload identity;
-2. Gửi qua TLS tới endpoint xác thực đúng audience;
-3. Server tìm credential record theo service principal;
-4. Server verify bằng **stored KDF format/cost**;
-5. Kiểm tra account status, scope, source policy và credential expiry;
-6. Cấp token/connection context có TTL phù hợp;
-7. Ghi audit metadata.
+1. Service fetches password from secret manager using workload identity;
+2. Sends over TLS to an audience-verified auth endpoint;
+3. Server looks up credential record by service principal;
+4. Server verifies using **stored KDF format/cost**;
+5. Checks account status, scope, source policy, and credential expiry;
+6. Issues token/connection context with appropriate TTL;
+7. Records audit metadata.
 
-Nếu password là chuỗi random high entropy, có thể thiết kế nó như một machine secret/token và lưu verifier tương ứng. Nếu password do con người đặt hoặc entropy không chắc, dùng Argon2id/scrypt/bcrypt/PBKDF2 theo password policy. Không dùng SHA-256 trực tiếp cho human password chỉ vì nó thuộc service account.
+If the password is a high-entropy random string, it can be designed as a machine secret/token with a matching verifier. If human-set or uncertain entropy, use Argon2id/scrypt/bcrypt/PBKDF2 per password policy. Never use raw SHA-256 for human passwords simply because it is a service account.
 
-### 15.2. Tắt interactive login nếu không cần
+### 15.2. Disable interactive login when unneeded
 
-Service account không nên có khả năng đăng nhập web console, shell, SSH hoặc remote desktop theo mặc định. Tùy nền tảng:
+Service accounts should not default to web console, shell, SSH, or remote desktop access. Depending on platform:
 
-- Tắt interactive login/shell;
-- Không cấp mailbox hoặc recovery email của con người nếu không cần;
-- Chặn password reset tự phục vụ kiểu người dùng;
-- Giới hạn logon type, host, namespace hoặc network;
-- Yêu cầu workload identity/step-up approval cho hành động quản trị;
-- Có break-glass riêng cho vận hành, không tái sử dụng service credential.
+- Disable interactive login/shells;
+- Do not provision human mailboxes or recovery emails unnecessarily;
+- Block user-style self-service password resets;
+- Restrict logon types, hosts, namespaces, or networks;
+- Require workload identity/step-up approval for administrative actions;
+- Maintain separate operational break-glass accounts; never reuse service credentials.
 
-### 15.3. Tránh MFA giả và bypass rộng
+### 15.3. Avoid fake MFA and broad bypasses
 
-Máy không thể nhập OTP như người, nhưng điều đó không có nghĩa được bỏ toàn bộ kiểm soát bổ sung. Dùng **workload attestation, mTLS, signed client assertion, source policy, short-lived token và least privilege**. Nếu endpoint có `skip_mfa=true` cho service account, phải xác định identity/protocol cụ thể và giới hạn chính xác; không để client tùy ý tự khai báo loại account.
+Machines cannot type OTPs like humans, yet that does not justify dropping all secondary controls. Use **workload attestation, mTLS, signed client assertions, source policies, short-lived tokens, and least privilege**. If an endpoint has `skip_mfa=true` for service accounts, tightly bind specific identities/protocols; never let clients self-declare account type.
 
-## 16. Bảo vệ service account trước tấn công
+## 16. Protecting service accounts against attacks
 
 ### 16.1. Credential leakage
 
-Nguồn rò rỉ thường gặp:
+Common leak sources:
 
-- Git history, package registry và container image;
-- CI/CD logs, build artifacts và deployment variables;
+- Git history, package registries, and container images;
+- CI/CD logs, build artifacts, and deployment variables;
 - Shell history, process arguments, debug dumps;
-- Kubernetes manifests, etcd snapshot và Pod environment;
+- Kubernetes manifests, etcd snapshots, and Pod environments;
 - APM/tracing/HTTP body/header logs;
-- Ticket, chat, wiki và file chia sẻ;
-- Backup, export, crash dump và local developer machine.
+- Tickets, chats, wikis, and shared files;
+- Backups, exports, crash dumps, and local developer machines.
 
-Nếu secret lộ, hành động đầu tiên là **revoke/rotate credential**, không chỉ xóa dòng log hoặc commit. Sau đó xác định quyền của principal và các tài nguyên có thể đã bị truy cập.
+When a secret leaks, the first action is **revoking/rotating the credential**, not merely deleting the log line or commit. Next, identify the principal's permissions and potentially accessed resources.
 
-### 16.2. Credential stuffing và replay
+### 16.2. Credential stuffing and replay
 
-Không tái sử dụng API key/password giữa các service hoặc môi trường. Nếu một key bị lộ, attacker sẽ thử ở nhiều endpoint. Dùng audience/scope riêng, token TTL, sender-constrained token khi phù hợp và phát hiện cùng credential xuất hiện từ vị trí/behavior bất thường.
+Never reuse API keys/passwords across services or environments. If one key leaks, attackers will try it across endpoints. Use distinct audiences/scopes, token TTLs, sender-constrained tokens where suitable, and detection for identical credentials appearing from anomalous sources/behaviors.
 
-### 16.3. Brute force và rate limiting
+### 16.3. Brute force and rate limiting
 
-- Rate limit token/password authentication theo principal, source, endpoint và risk;
-- Giới hạn KDF concurrency nếu password KDF được sử dụng;
-- Theo dõi nhiều lần token prefix không hợp lệ;
-- Không tạo account lockout dễ bị dùng để DoS một workload;
-- Dùng backoff/challenge hoặc revoke policy theo risk;
-- Phản hồi lỗi không tiết lộ secret, token prefix có hợp lệ hay identity có tồn tại.
+- Rate limit token/password auth by principal, source, endpoint, and risk;
+- Bound KDF concurrency if password KDFs are used;
+- Monitor repeated invalid token prefixes;
+- Avoid lockouts that easily let attackers DoS a workload;
+- Use backoff/challenges or risk-based revocation policies;
+- Error responses must not reveal secrets, prefix validity, or identity existence.
 
-### 16.4. Privilege escalation và lateral movement
+### 16.4. Privilege escalation and lateral movement
 
-Một worker chỉ cần consume queue nhưng nếu credential cho phép đọc toàn bộ database, attacker có thể mở rộng từ một workload sang cả hệ thống. Áp dụng scope hẹp, network egress allowlist, resource policy và tách service account theo workload.
+A worker only needs to consume a queue, yet if its credential can read the entire database, an attacker can pivot from one workload to the whole system. Enforce narrow scopes, network egress allowlists, resource policies, and per-workload service accounts.
 
-## 17. Audit và observability
+## 17. Auditing and observability
 
-Log cần trả lời **service nào đã xác thực, dùng credential nào, truy cập resource gì và kết quả ra sao**, nhưng không được lưu secret.
+Logs must answer **which service authenticated, using which credential, accessing which resource, and with what outcome**, without storing secrets.
 
-### 17.1. Audit event gợi ý
+### 17.1. Suggested audit events
 
-| Event | Trường hữu ích | Không ghi |
+| Event | Useful fields | Never record |
 | --- | --- | --- |
 | `service_credential.issued` | principal ID, credential ID, type, owner, expiry | Plaintext key/password |
 | `service_credential.used` | principal ID, credential ID, resource, scope, outcome, timestamp | Bearer token |
@@ -668,99 +668,99 @@ Log cần trả lời **service nào đã xác thực, dùng credential nào, tr
 
 ### 17.2. Metrics
 
-- Active credentials theo type/environment;
-- Credential hết hạn nhưng vẫn có request;
-- Key cũ còn được dùng sau rotation;
-- Token verification failures và rate-limit events;
-- Workload token exchange failures theo issuer/audience;
-- Certificate expiry sắp tới và renewal failures;
-- Principal không có owner hoặc quá hạn review;
-- Credential không được dùng trong thời gian dài;
+- Active credentials by type/environment;
+- Expired credentials still receiving requests;
+- Old keys still used post-rotation;
+- Token verification failures and rate-limit events;
+- Workload token exchange failures by issuer/audience;
+- Upcoming certificate expirations and renewal failures;
+- Principals without owners or overdue for review;
+- Credentials unused for long periods;
 - Revocation propagation lag;
-- API scope denial và hành vi vượt baseline.
+- API scope denials and baseline-exceeding behavior.
 
-Không dùng raw `credential_id`/user identifier làm label không giới hạn nếu gây cardinality hoặc lộ thông tin; dùng aggregate và audit store có phân quyền.
+Never use raw `credential_id`/user identifiers as unbounded labels if doing so causes cardinality explosions or leaks information; use aggregates and permissioned audit stores.
 
-### 17.3. Last-used không chứng minh secret an toàn
+### 17.3. Last-used does not prove a secret is safe
 
-Một credential có `last_used_at` gần đây vẫn có thể đã bị sao chép. Ngược lại, một key không dùng 90 ngày có thể thuộc job hàng quý. Dùng last-used làm tín hiệu inventory/review, không tự động xóa hoặc kết luận compromise nếu chưa hiểu lịch workload.
+A credential with a recent `last_used_at` could still have been copied. Conversely, a key unused for 90 days could belong to a quarterly job. Use last-used as an inventory/review signal, not to blindly delete or infer compromise without understanding workload schedules.
 
-## 18. Xử lý sự cố service account bị lộ
+## 18. Handling a compromised service account
 
-Khi phát hiện secret bị commit, log, image hoặc backup:
+When a secret is found in a commit, log, image, or backup:
 
-1. **Xác định principal/credential** bị ảnh hưởng bằng ID/prefix và inventory; không chia sẻ secret lộ trong ticket.
-2. **Revoke/rotate** credential theo mức độ khẩn cấp; nếu cần, tạm suspend principal hoặc chặn network.
-3. Cấp credential mới qua kênh tin cậy, cập nhật workload và kiểm tra xác thực.
-4. Thu hồi token/session phát hành từ credential cũ theo khả năng hệ thống.
-5. Rà soát log truy cập: resource, scope, thời gian, IP/workload, API operations và dữ liệu bị đọc/ghi.
-6. Kiểm tra lateral movement: DB, object storage, queue, KMS, cluster, CI/CD và các service khác.
-7. Dọn secret khỏi repo/artifact/log/cache theo quy trình, nhưng không coi việc xóa bản sao là thay thế rotation.
-8. Cập nhật owner, audit, incident record và kiểm soát ngăn tái diễn.
+1. **Identify affected principal/credential** by ID/prefix and inventory; never paste the leaked secret into tickets.
+2. **Revoke/rotate** the credential per urgency; temporarily suspend the principal or block network paths if needed.
+3. Provision a new credential via trusted channels, update the workload, and verify auth.
+4. Revoke tokens/sessions minted from the old credential per system capabilities.
+5. Audit access logs: resources, scopes, timestamps, IPs/workloads, API operations, and read/written data.
+6. Check lateral movement: DBs, object storage, queues, KMS, clusters, CI/CD, and peer services.
+7. Scrub the secret from repos/artifacts/logs/caches per process, without treating scrubbing as a replacement for rotation.
+8. Update owners, audits, incident records, and preventive controls.
 
-### 18.1. Phân biệt lộ API key với lộ password verifier
+### 18.1. Distinguishing API key exposure from password verifier exposure
 
-| Sự cố | Rủi ro | Phản ứng |
+| Incident | Risk | Response |
 | --- | --- | --- |
-| Lộ plaintext API token | Có thể dùng ngay như bearer credential | Revoke/rotate, audit usage, kiểm tra scope |
-| Lộ SHA-256 digest của token random 256-bit | Không trực tiếp cung cấp token; brute force không thực tế nếu token sinh đúng | Bảo vệ DB, đánh giá entropy/source, rotate nếu nghi key/token compromise |
-| Lộ HMAC verifier và HMAC key | Có thể kiểm tra/tạo verifier và giả mạo token tùy scheme | Revoke key/credential, cấp lại, đánh giá toàn bộ record phụ thuộc key |
-| Lộ password verifier Argon2id | Cho phép dò password offline | Đánh giá cost/password reuse, reset theo risk, bảo vệ backup/DB |
-| Lộ service private key | Có thể ký hoặc mTLS dưới identity đó | Revoke certificate/key trust, tạo key mới, kiểm tra token/assertion |
-| Lộ workload token còn hiệu lực | Replay trong phạm vi audience/expiry | Revoke/introspection/denylist nếu có, giảm TTL, điều tra workload |
+| Plaintext API token exposed | Immediately usable as bearer credential | Revoke/rotate, audit usage, check scope |
+| SHA-256 digest of random 256-bit token exposed | Does not directly reveal token; brute force impractical if properly generated | Secure DB, verify entropy/source, rotate if key/token compromise suspected |
+| Both HMAC verifier and HMAC key exposed | Allows checking/forging verifiers/tokens depending on scheme | Revoke keys/credentials, re-issue, evaluate all key-dependent records |
+| Argon2id password verifier exposed | Enables offline password guessing | Assess cost/password reuse, reset by risk, protect backups/DB |
+| Service private key exposed | Can sign or perform mTLS under that identity | Revoke certificate/key trust, generate new key, audit tokens/assertions |
+| Active workload token exposed | Replay within audience/expiry | Revoke/introspect/denylist if available, shorten TTL, inspect workload |
 
-## 19. Kiểm thử service account security
+## 19. Testing service account security
 
 ### 19.1. Test matrix
 
-| Kịch bản | Kết quả mong muốn |
+| Scenario | Expected outcome |
 | --- | --- |
-| Workload A dùng credential của B | Bị từ chối do identity/scope mismatch |
-| Dev key gọi production API | Bị từ chối theo environment/audience policy |
-| Token hết hạn | Bị từ chối |
-| Token sai issuer/audience | Bị từ chối |
-| JWT dùng algorithm ngoài allowlist | Bị từ chối |
-| API token secret đúng | Xác thực thành công, chỉ đúng scope |
-| API token secret sai | Mismatch; không lộ prefix/identity status |
-| Token prefix không tồn tại | Lỗi công khai trung tính và rate limit |
-| API token bị revoke | Bị từ chối trong thời gian guarantee được công bố |
-| Key A bị rotate sang B | B hoạt động; A bị từ chối sau overlap |
-| HMAC key K1 được retire quá sớm | Readiness test phát hiện token cũ không còn verify |
-| Credential không có owner/expiry | Inventory/policy cảnh báo |
-| Workload identity subject quá rộng | Trust policy test từ chối |
-| mTLS certificate hết hạn | Handshake bị từ chối, renewal alert |
-| Service account thử interactive login | Bị chặn nếu policy không cho phép |
-| Secret xuất hiện trong logs | Secret scanning/redaction test phát hiện |
-| Secret có trong Git history | Incident flow yêu cầu revoke/rotate, không chỉ xóa file |
-| Service account bị disable | Không còn cấp token/quyền mới |
-| Secret manager/KMS unavailable | Fail-safe, không fallback plaintext hoặc credential yếu |
-| Workload bị compromise | Có thể revoke identity/credential và giới hạn blast radius |
+| Workload A uses B's credential | Rejected for identity/scope mismatch |
+| Dev key calls production API | Rejected by environment/audience policy |
+| Expired token | Rejected |
+| Token with wrong issuer/audience | Rejected |
+| JWT using non-allowlisted algorithm | Rejected |
+| Valid API token secret | Authenticates cleanly, scoped strictly |
+| Wrong API token secret | Mismatch; does not leak prefix/identity status |
+| Non-existent token prefix | Neutral public error and rate limit |
+| Revoked API token | Rejected within published guarantee window |
+| Key A rotated to B | B works; A rejected post-overlap |
+| HMAC key K1 retired too early | Readiness test detects old tokens no longer verify |
+| Credential missing owner/expiry | Inventory/policy alert fires |
+| Overly broad workload identity subject | Trust policy test rejects |
+| Expired mTLS certificate | Handshake rejected, renewal alert fires |
+| Service account attempts interactive login | Blocked unless explicitly permitted by policy |
+| Secret appears in logs | Secret scanning/redaction test catches it |
+| Secret in Git history | Incident flow requires revoke/rotate, not just file deletion |
+| Disabled service account | No new tokens/permissions issued |
+| Secret manager/KMS unavailable | Fail-safe, no plaintext or weak-credential fallback |
+| Compromised workload | Can revoke identity/credential and bound blast radius |
 
-### 19.2. Test rotation không downtime
+### 19.2. Zero-downtime rotation testing
 
-1. Tạo credential B trong test environment;
-2. Cấp B vào secret manager và triển khai workload;
-3. Chạy request kiểm chứng B;
+1. Create credential B in test environment;
+2. Provision B in secret manager and deploy workload;
+3. Run requests verifying B;
 4. Revoke A;
-5. Kiểm tra A bị từ chối, B vẫn hoạt động;
-6. Xác nhận cache/replica không tiếp tục chấp nhận A;
-7. Kiểm tra audit không chứa plaintext;
-8. Thử rollback workload và xác nhận không cần bật A vô thời hạn.
+5. Verify A is rejected while B keeps working;
+6. Confirm caches/replicas do not keep accepting A;
+7. Confirm audits contain no plaintext;
+8. Test workload rollback and confirm A need not stay on indefinitely.
 
-### 19.3. Test password KDF nếu còn service password
+### 19.3. Password KDF testing if service passwords remain
 
-- Password sai/đúng được xác minh bằng stored algorithm và cost;
-- Salt khác nhau cho cùng một password tạo verifier khác nhau;
-- Cost vượt resource bounds không được chạy KDF;
-- Rehash chỉ sau MATCH và CAS;
-- Password change/revoke làm credential epoch cập nhật theo policy;
-- Không dùng SHA-256 nhanh cho human password;
-- Bcrypt input dài được xử lý đúng behavior legacy đã lưu;
-- KDF outage/pepper unavailable trả lỗi an toàn, không bypass.
+- Valid/invalid passwords verified using stored algorithm and cost;
+- Distinct salts produce distinct verifiers for the same password;
+- Costs exceeding resource bounds are rejected prior to KDF;
+- Rehashing happens only after MATCH and CAS;
+- Password change/revocation advances credential epoch per policy;
+- Fast SHA-256 never used for human passwords;
+- Long bcrypt inputs follow exact stored legacy behavior;
+- KDF outages/pepper unavailability fail safely without bypassing.
 
-## 20. Ví dụ pseudocode xác thực API token
+## 20. API token verification pseudocode example
 
-Đây là flow tham khảo cho **token random có entropy cao**, không phải password con người:
+Reference flow for **high-entropy random tokens**, not human passwords:
 
 ```text
 PSEUDOCODE — service API authentication:
@@ -804,162 +804,162 @@ Never:
        issue a broad session because token matched
 ```
 
-**Lưu ý:** Trong triển khai thực, `verifier_key_id` phải lấy từ record tin cậy sau lookup; client không được chọn key. Nếu dùng SHA-256 digest, kiểm tra input encoding/canonicalization thống nhất. Nếu dùng HMAC, key version cũ cần được quản lý theo rotation. Authorization phải kiểm tra scope/resource sau authentication.
+**Note:** In real implementations, `verifier_key_id` must come from the trusted record after lookup; clients never choose keys. If using SHA-256 digests, enforce consistent input encoding/canonicalization. If using HMAC, old key versions must be managed per rotation. Authorization must verify scope/resource after authentication.
 
-## 21. Những lỗi thiết kế thường gặp
+## 21. Common design mistakes
 
-| Sai lầm | Vì sao nguy hiểm? | Cách làm đúng |
+| Mistake | Why it is dangerous? | Right approach |
 | --- | --- | --- |
-| Dùng một service account cho mọi workload | Khó quy trách nhiệm, blast radius lớn | Identity riêng theo workload/environment |
-| Dùng password admin của nhân viên cho job | Phụ thuộc người, khó rotate, quyền cao | Service principal độc lập |
-| Nhúng API key trong Git/Docker image | Secret tồn tại trong history/layer/artifact | Secret manager, rotate khi lộ |
-| Lưu plaintext API token trong DB | DB read có thể dùng token ngay | Lưu digest/HMAC của token random |
-| Dùng SHA-256 cho password do người đặt | Dễ dò offline | Argon2id/scrypt/bcrypt/PBKDF2 theo policy |
-| Dùng Argon2id cho mọi random API request | KDF memory-hard gây tốn tài nguyên và DoS | Digest/HMAC cho token entropy cao |
-| Dùng API key ngắn, dễ đoán | Offline/online guessing dễ hơn | CSPRNG, entropy cao, prefix riêng |
-| Coi prefix là secret | Lookup/telemetry bị nhầm thành auth | Secret portion mới là bearer credential |
-| Gửi client secret làm access token | Mở rộng phạm vi credential | Đổi client credential lấy token scope hẹp |
-| JWT chỉ kiểm tra chữ ký, bỏ audience | Token của service khác có thể dùng chéo | Verify iss/aud/exp/nbf/scope/algorithm |
-| Không rotate certificate/key | Credential cũ tích tụ, blast radius tăng | Lifecycle, expiry và automated renewal |
-| Overlap key vô thời hạn | Nhiều credential cùng active | Deadline và revoke có kiểm chứng |
-| KMS lỗi thì dùng secret hard-coded | Downgrade và rò rỉ | Fail-safe, xử lý outage |
-| Cho service account interactive login | Tạo đường dùng credential máy như user | Disable nếu không có nhu cầu rõ |
-| Cấp cluster-admin cho mọi Pod | Một Pod bị chiếm có thể kiểm soát cluster | RBAC least privilege |
-| Tin mọi workload token cùng issuer | Subject/audience quá rộng | Trust policy ràng buộc issuer + subject + audience |
-| Revoke DB row nhưng cache còn accept | Credential vẫn dùng được ở node stale | Invalidation, TTL, introspection/epoch |
-| Log Authorization header để debug | Bearer token bị lộ trong logs | Redaction tại nguồn, safe audit fields |
-| Chỉ xóa secret khỏi Git mà không rotate | Attacker vẫn có bản secret cũ | Revoke/rotate trước, cleanup sau |
-| Không có owner/last-used inventory | Credential mồ côi tồn tại lâu | Owner, expiry, periodic review |
+| One service account for all workloads | Poor attribution, large blast radius | Distinct identity per workload/environment |
+| Using an employee's admin password for jobs | Person-dependent, hard to rotate, overprivileged | Independent service principal |
+| Embedding API keys in Git/Docker images | Secrets linger in history/layers/artifacts | Secret manager, rotate on leak |
+| Storing plaintext API tokens in DB | DB read immediately leaks usable tokens | Store digest/HMAC of random tokens |
+| Using SHA-256 for human-set passwords | Easy offline guessing | Argon2id/scrypt/bcrypt/PBKDF2 per policy |
+| Running Argon2id on every random API request | Memory-hard KDF wastes resources and causes DoS | Digest/HMAC for high-entropy tokens |
+| Using short, guessable API keys | Easier offline/online guessing | CSPRNG, high entropy, separate prefix |
+| Treating prefix as secret | Lookup/telemetry mistaken for auth | Secret portion is the bearer credential |
+| Sending client secrets as access tokens | Widens credential exposure | Exchange client creds for tightly scoped tokens |
+| JWT verifies signature only, skips audience | Other services' tokens accepted cross-service | Verify `iss`/`aud`/`exp`/`nbf`/scope/algorithm allowlist |
+| Never rotating certificates/keys | Stale credentials accumulate, larger blast radius | Lifecycles, expiry, automated renewal |
+| Indefinite key overlap | Many credentials active simultaneously | Deadlines and verified revocation |
+| Hardcoding fallback secret on KMS error | Downgrade and exposure | Fail-safe, handle outage properly |
+| Allowing interactive login on service accounts | Enables using machine creds as human logins | Disable unless clearly required |
+| Granting `cluster-admin` to every Pod | One compromised Pod controls the cluster | Least-privilege RBAC |
+| Trusting all workload tokens from an issuer | Overly broad subject/audience | Trust policy binds issuer + subject + audience |
+| Revoking DB row while cache still accepts | Stale nodes keep accepting credentials | Invalidation, TTL, introspection/epoch |
+| Logging `Authorization` headers to debug | Bearer tokens leak in logs | Redact at source, safe audit fields |
+| Only deleting secret from Git without rotating | Attackers still hold old secret copy | Revoke/rotate first, clean up second |
+| Missing owner/last-used inventory | Orphaned credentials persist long-term | Owners, expiry, periodic reviews |
 
-## 22. Bài tập tình huống kèm lời giải
+## 22. Practical scenarios with solutions
 
-### Bài 1 — Một key cho mọi service
+### Exercise 1 — One key for every service
 
-**Đề:** `backend`, `worker` và `report-job` dùng cùng API key production. Worker bị compromise. Có thể chỉ rotate worker mà không ảnh hưởng hai service kia không?
+**Prompt:** `backend`, `worker`, and `report-job` share the same production API key. `worker` is compromised. Can we rotate just `worker` without affecting the other two?
 
-**Lời giải:** Không. Credential dùng chung nên không phân biệt được workload. Phải tách identity/key theo workload, cấp scope riêng, rồi rotate credential dùng chung và điều tra các nơi từng nhận secret.
+**Solution:** No. Shared credentials prevent workload isolation. Split identities/keys per workload with dedicated scopes, rotate the shared credential, and audit every place that received the secret.
 
-### Bài 2 — API key random có cần Argon2id?
+### Exercise 2 — Does a random API key need Argon2id?
 
-**Đề:** API key được sinh từ 32 byte CSPRNG, mỗi request dùng để xác thực. Team định chạy Argon2id với memory cost lớn trên mỗi request. Hợp lý không?
+**Prompt:** An API key is generated from 32 CSPRNG bytes and checked on every request. The team plans to run Argon2id with high memory cost on every request. Reasonable?
 
-**Lời giải:** Thường không cần. Token có entropy cao nên SHA-256 digest hoặc HMAC-SHA-256 verifier phù hợp hơn; Argon2id được thiết kế để tăng cost đoán password entropy thấp và có thể tạo KDF DoS ở API throughput cao. Nếu token không thực sự random/đủ entropy, phải sửa cách phát hành.
+**Solution:** Usually unnecessary. High-entropy tokens fit SHA-256 digests or HMAC-SHA-256 verifiers; Argon2id is built to raise guessing cost on low-entropy passwords and can cause KDF DoS under high API throughput. If tokens are not genuinely random/high-entropy, fix issuance instead.
 
-### Bài 3 — Password do con người đặt cho service
+### Exercise 3 — Human-set password for a service
 
-**Đề:** Một operator tự đặt password cho service account rồi DB lưu SHA-256(password). Có an toàn không?
+**Prompt:** An operator sets a password manually for a service account and the DB stores `SHA-256(password)`. Is this secure?
 
-**Lời giải:** Không. Đây vẫn là password entropy thấp. Dùng Argon2id hoặc KDF được duyệt, salt riêng, cost phù hợp; tốt hơn là chuyển sang workload identity hoặc secret random được quản lý.
+**Solution:** No. That is still a low-entropy password. Use Argon2id or an approved KDF with unique salt and appropriate cost; better yet, migrate to workload identity or a managed random secret.
 
-### Bài 4 — Xóa secret khỏi Git
+### Exercise 4 — Deleting a secret from Git
 
-**Đề:** Một API key bị commit vào repo riêng tư. Developer xóa file và force-push để xóa history. Có đủ không?
+**Prompt:** An API key is committed to a private repo. A developer deletes the file and force-pushes to rewrite history. Sufficient?
 
-**Lời giải:** Không. Secret có thể đã được clone, cache, CI logs hoặc artifact. Revoke/rotate ngay, audit usage, rồi cleanup history/artifacts theo incident process.
+**Solution:** No. The secret may already be cloned, cached, or captured in CI logs/artifacts. Revoke/rotate immediately, audit usage, then clean history/artifacts per incident process.
 
-### Bài 5 — Prefix token
+### Exercise 5 — Token prefix
 
-**Đề:** Server lưu prefix để lookup và dùng prefix làm bằng chứng xác thực. Rủi ro?
+**Prompt:** A server stores the prefix for lookup and uses the prefix as authentication proof. Risk?
 
-**Lời giải:** Prefix không bí mật và có thể lộ qua log/URL/metrics. Server phải xác minh phần secret ngẫu nhiên bằng digest/HMAC constant-time; prefix chỉ là lookup identifier.
+**Solution:** Prefixes are non-secret and can leak via logs/URLs/metrics. Servers must verify the random secret portion via constant-time digest/HMAC comparison; prefixes are lookup identifiers only.
 
-### Bài 6 — Hai key rotation
+### Exercise 6 — Two-key rotation
 
-**Đề:** Credential A được thay bằng B nhưng một cron job chạy mỗi quý vẫn dùng A. Có thể revoke A sau 24 giờ không?
+**Prompt:** Credential A is replaced by B, yet a quarterly cron job still uses A. Can A be revoked after 24 hours?
 
-**Lời giải:** Chưa nếu chưa kiểm kê workload. Cần xác định job lịch dài, cấp B và test, overlap có deadline; nếu A bị compromise thì ưu tiên revoke và xử lý job qua incident, không kéo dài key lộ.
+**Solution:** Not without first inventorying workloads. Identify long-cadence jobs, provision B and test, use a deadline-bound overlap; if A is compromised, prioritize revocation and handle the job via incident procedures rather than keeping a leaked key alive.
 
-### Bài 7 — JWT của service khác
+### Exercise 7 — Another service's JWT
 
-**Đề:** API B kiểm tra JWT signature hợp lệ nhưng không kiểm tra `aud`. Token phát cho API A có thể gọi API B. Sửa?
+**Prompt:** API B checks that a JWT signature is valid but omits checking `aud`. Tokens issued for API A can call API B. Fix?
 
-**Lời giải:** Kiểm tra issuer, audience, expiry, subject/client identity, scope và thuật toán ký theo allowlist. Chữ ký hợp lệ không đồng nghĩa token được phát cho API này.
+**Solution:** Verify issuer, audience, expiry, subject/client identity, scope, and allowlisted signing algorithm. A valid signature does not mean the token was issued for this API.
 
-### Bài 8 — Workload federation trust quá rộng
+### Exercise 8 — Overly broad workload federation trust
 
-**Đề:** Trust policy tin mọi token có issuer của cluster production. Một Pod không liên quan có thể đổi token thành access token. Nguyên nhân?
+**Prompt:** A trust policy trusts any token bearing the production cluster's issuer. An unrelated Pod can exchange its token for an access token. Root cause?
 
-**Lời giải:** Chỉ kiểm issuer là chưa đủ. Ràng buộc cả subject/workload identity, audience, namespace/service account hoặc claim tương ứng và điều kiện attestation.
+**Solution:** Checking only the issuer is insufficient. Bind subject/workload identity, audience, namespace/service account or equivalent claims, and attestation conditions.
 
-### Bài 9 — mTLS private key trong DB
+### Exercise 9 — mTLS private key in DB
 
-**Đề:** Để tiện backup, team lưu private key mTLS plaintext trong bảng service_credentials. Có nên?
+**Prompt:** For easy backups, a team stores plaintext mTLS private keys in `service_credentials`. Advisable?
 
-**Lời giải:** Không. Lưu public certificate/fingerprint/metadata; private key ở HSM/TPM/secret manager hoặc runtime được bảo vệ. Backup DB không nên trở thành kho private key.
+**Solution:** No. Store public certificates/fingerprints/metadata; keep private keys in HSM/TPM/secret managers or protected runtimes. DB backups must not become private-key stores.
 
-### Bài 10 — Revocation nhưng cache stale
+### Exercise 10 — Revocation with stale cache
 
-**Đề:** API key đã revoke trong DB nhưng gateway cache trạng thái active thêm 30 phút. API vẫn chấp nhận key. Đã revoke tức thì chưa?
+**Prompt:** An API key is revoked in the DB, yet the gateway caches active status for 30 minutes and keeps accepting it. Was it revoked immediately?
 
-**Lời giải:** Chưa. Phải định nghĩa revocation guarantee, giảm TTL, push invalidation, introspection/epoch check cho operation nhạy cảm và kiểm thử cache stale.
+**Solution:** No. Define revocation guarantees, shorten TTLs, push invalidations, enforce introspection/epoch checks for sensitive operations, and test stale cache handling.
 
-### Bài 11 — Kubernetes Secret base64
+### Exercise 11 — Base64 Kubernetes Secrets
 
-**Đề:** Team cho rằng secret trong YAML Kubernetes an toàn vì giá trị đã Base64. Nhận định?
+**Prompt:** A team claims secrets in Kubernetes YAML are safe because values are Base64-encoded. Assessment?
 
-**Lời giải:** Sai. Base64 chỉ encoding, không phải encryption. Cần encryption at rest cho etcd, RBAC least privilege, secret external manager, tránh commit manifest và giới hạn Pod được mount.
+**Solution:** False. Base64 is encoding, not encryption. Enable etcd encryption at rest, least-privilege RBAC, external secret managers, avoid committing manifests, and restrict Pod mounts.
 
-### Bài 12 — Secret manager bị outage
+### Exercise 12 — Secret manager outage
 
-**Đề:** Workload không lấy được secret nên developer nhúng key dự phòng vào image. Có chấp nhận không?
+**Prompt:** A workload cannot reach the secret manager, so a developer embeds a backup key in the container image. Acceptable?
 
-**Lời giải:** Không nên. Đây là đường fallback khó thu hồi và tạo secret tồn tại lâu. Thiết kế availability/DR cho secret manager, short-lived identity, fail-safe và quy trình cấp credential khẩn cấp có audit.
+**Solution:** No. That creates a hard-to-revoke fallback and long-lived exposed secret. Design HA/DR for the secret manager, short-lived identities, fail-safe handling, and audited emergency issuance.
 
-### Bài 13 — Dùng service account làm admin
+### Exercise 13 — Using a service account as admin
 
-**Đề:** Developer dùng key của `deploy-runner-prod` để chạy SQL thủ công vì key có quyền admin DB. Rủi ro?
+**Prompt:** A developer uses `deploy-runner-prod`'s key to run manual SQL because it holds DB admin rights. Risk?
 
-**Lời giải:** Service account đang kiêm quyền người. Tạo human JIT access có MFA/approval/audit và giảm quyền deploy runner về đúng tác vụ deploy.
+**Solution:** A service account is acting as a human admin. Establish human JIT access with MFA/approvals/audits and trim the deploy runner down to deployment-only permissions.
 
-### Bài 14 — HMAC key rotation
+### Exercise 14 — HMAC key rotation
 
-**Đề:** Token verifier dùng HMAC K1. Team hủy K1 ngay khi tạo K2, nhưng nhiều token chưa được thay. Hậu quả?
+**Prompt:** Token verifiers use HMAC K1. The team destroys K1 as soon as K2 is created while many tokens remain unrotated. Consequence?
 
-**Lời giải:** Server không thể xác minh token cũ. Cần lưu key ID, overlap K1/K2 có deadline hoặc force reissue/revoke; nếu K1 compromise thì áp incident plan, không giữ key lộ chỉ để tiện.
+**Solution:** The server can no longer verify older tokens. Store key IDs, maintain a deadline-bound K1/K2 overlap or force reissue/revoke; if K1 was compromised, apply incident response rather than keeping a leaked key for convenience.
 
-### Bài 15 — Service account không có owner
+### Exercise 15 — Ownerless service account
 
-**Đề:** Một credential được tạo 3 năm trước, last-used gần đây nhưng không có team owner. Có nên xóa ngay?
+**Prompt:** A credential created 3 years ago shows recent `last_used_at` but has no team owner. Delete immediately?
 
-**Lời giải:** Không xóa mù quáng vì có thể là workload quan trọng. Đưa vào inventory review, xác định source/workload/permissions, gán owner hoặc decommission có kiểm chứng; nếu có dấu hiệu compromise thì suspend/revoke theo incident.
+**Solution:** Do not delete blindly, as it may power a critical workload. Put it into inventory review, trace source/workload/permissions, assign an owner or decommission with verification; if compromise is suspected, suspend/revoke via incident procedures.
 
-## 23. Checklist triển khai service account
+## 23. Service account implementation checklist
 
-- [ ] Mỗi workload có principal riêng, owner/team, purpose và environment rõ.
-- [ ] Không dùng tài khoản admin hoặc mật khẩu nhân viên cho job/service.
-- [ ] Đã đánh giá workload identity/federation, OAuth client credentials hoặc mTLS trước static secret.
-- [ ] Nếu dùng API key/client secret, secret được tạo từ CSPRNG và có entropy cao.
-- [ ] Phân biệt human password cần KDF với token random có thể lưu SHA-256/HMAC verifier.
-- [ ] Password service do con người đặt được lưu bằng Argon2id/scrypt/bcrypt/PBKDF2 theo policy, không SHA-256 nhanh.
-- [ ] Token verifier dùng digest/HMAC đúng scheme; key HMAC tách DB, có key ID và rotation plan.
-- [ ] Prefix chỉ để lookup; secret không xuất hiện trong DB/log/trace/URL.
-- [ ] Private key không nằm plaintext trong database, source code hoặc image.
-- [ ] Secret manager/KMS có workload identity, least privilege, audit và DR.
-- [ ] CI/CD, container image, Helm/Terraform, environment và debug logs không chứa secret hard-coded.
-- [ ] Kubernetes service account token/RBAC được giới hạn; tắt automount nếu Pod không cần.
-- [ ] OAuth/JWT kiểm tra issuer, subject, audience, expiry, scope và algorithm allowlist.
-- [ ] mTLS certificate có identity mapping, renewal, expiry và revoke.
-- [ ] Scope/resource/network access được cấp tối thiểu; tách tenant và environment.
-- [ ] Interactive login bị tắt nếu service account không cần đăng nhập tương tác.
-- [ ] Rotation có overlap ngắn, deadline, đo traffic và revoke credential cũ.
-- [ ] Revocation/expiry được áp dụng qua cache, gateway, resource server và token/session policy.
-- [ ] Audit ghi principal/credential ID/outcome nhưng không lưu token, password hoặc private key.
-- [ ] Có alert cho credential hết hạn, key cũ còn dùng, principal không owner và hành vi bất thường.
-- [ ] Có incident runbook cho secret leak, token replay, key compromise và lateral movement.
-- [ ] Có test cross-environment, wrong audience, expired/revoked token, rotation, stale cache, KMS outage và password KDF.
-- [ ] Có quy trình review/decommission định kỳ, xóa grants và credential trên mọi hệ thống phụ thuộc.
+- [ ] Every workload has its own principal, owner/team, purpose, and clear environment.
+- [ ] No shared admin accounts or employee passwords used for jobs/services.
+- [ ] Evaluated workload identity/federation, OAuth client credentials, or mTLS before static secrets.
+- [ ] When using API keys/client secrets, secrets are CSPRNG-generated with high entropy.
+- [ ] Distinguished human passwords requiring KDFs from random tokens stored as SHA-256/HMAC verifiers.
+- [ ] Human-set service passwords stored with Argon2id/scrypt/bcrypt/PBKDF2 per policy—never fast SHA-256.
+- [ ] Token verifiers use proper digest/HMAC schemes; HMAC keys stay outside DB with key IDs and a rotation plan.
+- [ ] Prefixes used strictly for lookup; secrets never appear in DB/logs/traces/URLs.
+- [ ] Private keys never stored plaintext in databases, source code, or images.
+- [ ] Secret manager/KMS enforces workload identity, least privilege, audits, and DR.
+- [ ] CI/CD, container images, Helm/Terraform, environments, and debug logs contain no hardcoded secrets.
+- [ ] Kubernetes service account tokens/RBAC restricted; token automounting disabled when Pods do not need it.
+- [ ] OAuth/JWT checks issuer, subject, audience, expiry, scope, and algorithm allowlist.
+- [ ] mTLS certificates enforce identity mapping, renewal, expiry, and revocation.
+- [ ] Scopes/resources/network access follow least privilege; tenants and environments isolated.
+- [ ] Interactive login disabled unless the service account explicitly needs interactive access.
+- [ ] Rotation uses short overlap, deadlines, traffic tracking, and revocation of old credentials.
+- [ ] Revocation/expiry enforced across caches, gateways, resource servers, and token/session policies.
+- [ ] Audits log principal/credential ID/outcome without storing tokens, passwords, or private keys.
+- [ ] Alerts configured for expired credentials, old keys still in use, ownerless principals, and anomalous behavior.
+- [ ] Incident runbooks exist for secret leaks, token replay, key compromise, and lateral movement.
+- [ ] Tests cover cross-environment calls, wrong audiences, expired/revoked tokens, rotation, stale caches, KMS outages, and password KDFs.
+- [ ] Periodic review/decommissioning removes grants and credentials across all dependent systems.
 
-**Tiêu chí hoàn thành:** Bạn thiết kế được **service account security** cho workload mà không biến credential máy thành một mật khẩu dùng chung: danh tính riêng và owner rõ, ưu tiên workload identity/credential ngắn hạn, chọn đúng cách xác minh cho human password hay token entropy cao, lưu secret an toàn, cấp quyền tối thiểu, rotation/revocation có kiểm chứng, bảo vệ CI/CD/runtime và giám sát hành vi. Khi buộc phải dùng service password, các nguyên tắc password hashing của module vẫn được áp dụng đầy đủ.
+**Completion criteria:** You can design **service account security** for workloads without turning machine credentials into a shared password: distinct identities with clear owners, preferring workload identities/short-lived credentials, picking the right verification for human passwords vs. high-entropy tokens, storing secrets safely, applying least privilege, executing verifiable rotation/revocation, securing CI/CD/runtimes, and monitoring behavior. Whenever service passwords remain necessary, every password hashing principle from the module applies in full.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): tạo, lưu, phân phối, rotation và thu hồi secret.
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): Argon2id, bcrypt, scrypt, PBKDF2, salt và pepper.
-- [OWASP API Security Top 10](https://owasp.org/API-Security/): rủi ro xác thực, authorization và quản lý API.
-- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): xác thực và kiểm soát truy cập.
-- [RFC 6749 — OAuth 2.0](https://www.rfc-editor.org/rfc/rfc6749): client credentials grant và authorization framework.
-- [RFC 9700 — OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700): thực hành bảo mật OAuth hiện hành.
-- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): mTLS cho client authentication và sender-constrained tokens.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): cấu trúc claim và thời hạn JWT.
-- [Kubernetes — Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/): danh tính workload, token và quyền của service account.
-- [SPIFFE — Concepts](https://spiffe.io/docs/latest/spiffe-about/overview/): workload identity và trust domain.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): generating, storing, distributing, rotating, and revoking secrets.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): Argon2id, bcrypt, scrypt, PBKDF2, salts, and peppers.
+- [OWASP API Security Top 10](https://owasp.org/API-Security/): authentication, authorization, and API management risks.
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): authentication and access controls.
+- [RFC 6749 — OAuth 2.0](https://www.rfc-editor.org/rfc/rfc6749): client credentials grant and authorization framework.
+- [RFC 9700 — OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700): current OAuth security best practices.
+- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): mTLS for client authentication and sender-constrained tokens.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT claims structure and lifetimes.
+- [Kubernetes — Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/): workload identities, tokens, and service account permissions.
+- [SPIFFE — Concepts](https://spiffe.io/docs/latest/spiffe-about/overview/): workload identities and trust domains.

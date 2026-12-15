@@ -1,12 +1,12 @@
-# Disable DTD: Vô hiệu hóa DOCTYPE để phòng chống XXE và entity expansion
+# Disable DTD: Disabling DOCTYPE to Prevent XXE and Entity Expansion
 
-## 1. Vì sao cần tắt DTD khi xử lý XML không tin cậy?
+## 1. Why Should DTDs Be Disabled When Processing Untrusted XML?
 
-**XML (Extensible Markup Language)** được dùng trong SOAP, cấu hình, trao đổi dữ liệu doanh nghiệp, tài liệu, feed, ứng dụng tích hợp và nhiều định dạng dựa trên XML. Khi server nhận XML từ HTTP request, upload hoặc hệ thống bên ngoài, nội dung đó có thể chứa không chỉ các phần tử và thuộc tính, mà còn **DOCTYPE** cùng **DTD (Document Type Definition)**.
+**XML (Extensible Markup Language)** is used in SOAP, configurations, enterprise data exchange, documents, feeds, integration applications, and many XML-based formats. When a server receives XML from an HTTP request, upload, or external system, that content may contain not only elements and attributes, but also a **DOCTYPE** and a **DTD (Document Type Definition)**.
 
-DTD là cơ chế khai báo cấu trúc và **entities** của tài liệu XML. Ở một số XML parser, việc xử lý DTD có thể dẫn tới đọc tài nguyên từ **filesystem hoặc network** theo địa chỉ do tài liệu khai báo, hoặc mở rộng một lượng lớn entities. Nếu input đến từ nguồn không đáng tin, đây là một ranh giới nguy hiểm: **dữ liệu XML được trao quyền tác động lên bộ phân giải tài nguyên của tiến trình**.
+A DTD is a mechanism for declaring the structure and **entities** of an XML document. In some XML parsers, processing a DTD can lead to reading resources from the **filesystem or network** at locations declared by the document, or expanding a huge number of entities. If the input comes from an untrusted source, this is a dangerous boundary: **XML data is granted the ability to influence the process's resource resolver**.
 
-Ví dụ một tài liệu XML bình thường:
+Example of a normal XML document:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -16,27 +16,27 @@ Ví dụ một tài liệu XML bình thường:
 </ticket>
 ```
 
-Ứng dụng chỉ cần đọc `id` và `status` để xử lý yêu cầu. Nó **không cần DTD** để hoàn thành nghiệp vụ. Vì vậy, nếu parser được cấu hình chấp nhận DTD, ứng dụng đã mở thêm một tập tính năng không cần thiết cho attacker.
+The application only needs to read `id` and `status` to process the request. It **does not need a DTD** to fulfill the business logic. Therefore, if the parser is configured to accept DTDs, the application exposes an unnecessary feature set to attackers.
 
-**Disable DTD** là cách cấu hình parser để **không cho tài liệu khai báo và/hoặc sử dụng DTD**, ưu tiên **từ chối tài liệu có DOCTYPE** khi hệ thống không có nhu cầu thực tế về DTD. Đây là lớp phòng vệ mạnh trước nhiều biến thể **XML External Entity (XXE)** và **entity expansion denial of service**.
+**Disable DTD** refers to configuring the parser so that documents **cannot declare and/or use DTDs**, preferring to **reject documents containing DOCTYPE** when the system has no genuine need for DTDs. This is a strong defensive layer against many variants of **XML External Entity (XXE)** and **entity expansion denial of service**.
 
-Bài thuộc chương **XML và XXE** của module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Module giới thiệu injection khi dữ liệu chưa tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi; phạm vi gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection cùng phương pháp tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Trong bài này, **sink** là XML parser và những bộ xử lý XML liên quan. Trọng tâm không phải “lọc vài ký tự XML”, mà là **không cấp quyền cho DOCTYPE/DTD khi ứng dụng không cần tính năng đó**.
+This lesson belongs to the **XML and XXE** chapter of the `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` module. The module introduces injection vulnerabilities where untrusted data is interpreted as commands, queries, or executable syntax; its scope covers SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection alongside parameterization, output encoding, testing, and context-specific defenses. In this lesson, the **sink** is the XML parser and related XML processors. The focus is not on "filtering a few XML characters", but on **denying DOCTYPE/DTD capabilities when the application does not need that feature**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, the reader will be able to:
 
-1. Giải thích DTD, DOCTYPE, general entities, parameter entities, internal/external subsets.
-2. Phân biệt **từ chối DTD** với **chỉ tắt external entity resolution** và với **tắt network**.
-3. Nhận diện XXE, truy cập file, SSRF, entity expansion DoS và những bề mặt XML parser thứ hai.
-4. Cấu hình parser an toàn trong **Java DOM/SAX/StAX**, **Python defusedxml** và **.NET XmlReader**.
-5. Hiểu giới hạn của `resolve_entities=False`, `no_network=True`, `XmlResolver=null` và các cờ bảo mật khác khi sử dụng đơn lẻ.
-6. Thiết kế XML API theo **fail-closed**, giới hạn kích thước/tài nguyên, và không cấp network/filesystem không cần thiết cho process.
-7. Viết test với DOCTYPE, external/internal entities và các bước Schema/XSLT để chứng minh chính sách thực sự được cưỡng chế.
+1. Explain DTD, DOCTYPE, general entities, parameter entities, and internal/external subsets.
+2. Distinguish **rejecting DTDs** from **disabling external entity resolution only** and from **disabling networking**.
+3. Identify XXE, file access, SSRF, entity expansion DoS, and secondary XML parser surfaces.
+4. Configure parsers safely in **Java DOM/SAX/StAX**, **Python `defusedxml`**, and **.NET `XmlReader`**.
+5. Understand the limitations of `resolve_entities=False`, `no_network=True`, `XmlResolver=null`, and other security flags when used alone.
+6. Design XML APIs to **fail closed**, limit size/resources, and avoid granting unnecessary network/filesystem privileges to the process.
+7. Write tests with DOCTYPE, external/internal entities, and Schema/XSLT steps to prove the policy is genuinely enforced.
 
-## 2. DTD và DOCTYPE là gì?
+## 2. What Are DTD and DOCTYPE?
 
-Một tài liệu XML có thể khai báo **Document Type Definition** thông qua `<!DOCTYPE ...>`:
+An XML document can declare a **Document Type Definition** via `<!DOCTYPE ...>`:
 
 ```xml
 <?xml version="1.0"?>
@@ -51,26 +51,26 @@ Một tài liệu XML có thể khai báo **Document Type Definition** thông qu
 </ticket>
 ```
 
-DTD có thể mô tả tên phần tử, nội dung hợp lệ, attributes và entities. Phần trong cặp dấu ngoặc vuông là **internal subset** nằm ngay trong tài liệu. Một DOCTYPE cũng có thể tham chiếu **external subset** ở một tài nguyên riêng.
+A DTD can describe element names, valid content, attributes, and entities. The section inside square brackets is the **internal subset** located directly within the document. A DOCTYPE can also reference an **external subset** at a separate resource.
 
-Những khái niệm cần tách biệt:
+Concepts to keep distinct:
 
-| Thuật ngữ | Vai trò | Liên quan bảo mật |
+| Term | Role | Security Relevance |
 | --- | --- | --- |
-| **DOCTYPE** | Khai báo loại tài liệu và vị trí DTD | Dấu hiệu ứng dụng nên từ chối nếu không cần DTD |
-| **DTD internal subset** | Các khai báo nằm trong XML | Có thể chứa entity declarations và gây mở rộng quá mức |
-| **DTD external subset** | Khai báo được lấy từ URI bên ngoài | Có thể dẫn tới truy cập file/network nếu resolver cho phép |
-| **General entity** | Entity được tham chiếu trong nội dung XML | Có thể nội suy text, hoặc dữ liệu ngoài nếu là external entity |
-| **Parameter entity** | Entity dùng trong phạm vi DTD | Có thể tham gia xử lý DTD và các chuỗi khai báo phức tạp |
-| **Predefined entities** | Các entity XML dựng sẵn như `&amp;`, `&lt;` | Không cần DTD tự khai báo để hoạt động |
-| **Numeric character reference** | Ví dụ `&#65;` hoặc `&#x41;` | Cơ chế ký tự XML, khác custom DTD entity |
-| **Entity resolver** | Thành phần ánh xạ external identifier tới tài nguyên | Nếu có quyền quá rộng có thể chạm network/filesystem |
+| **DOCTYPE** | Declares document type and DTD location | Signal the application should reject if DTDs are unneeded |
+| **DTD internal subset** | Declarations embedded inside the XML | Can contain entity declarations and cause excessive expansion |
+| **DTD external subset** | Declarations fetched from an external URI | Can lead to file/network access if permitted by the resolver |
+| **General entity** | Entity referenced in XML content | Can interpolate text, or external data if it is an external entity |
+| **Parameter entity** | Entity used within DTD scope | Can participate in DTD processing and complex declaration chains |
+| **Predefined entities** | Built-in XML entities like `&amp;`, `&lt;` | Do not require declaring a custom DTD to function |
+| **Numeric character reference** | E.g., `&#65;` or `&#x41;` | XML character mechanism, distinct from custom DTD entities |
+| **Entity resolver** | Component mapping external identifiers to resources | If overly privileged, can touch the network/filesystem |
 
-**Tắt DTD không đồng nghĩa cấm mọi XML entity cú pháp.** XML cơ bản vẫn cần những ký tự escape hợp lệ như `&amp;`, `&lt;` và character references. Mục tiêu là **không cho tài liệu input định nghĩa các entities mới hoặc yêu cầu parser đọc DTD** khi nghiệp vụ không cần.
+**Disabling DTDs does not mean forbidding all syntactic XML entities.** Basic XML still requires valid escape characters such as `&amp;`, `&lt;`, and character references. The goal is to **prevent input documents from defining new entities or instructing the parser to read a DTD** when business logic does not need it.
 
-### 2.1. Internal DTD có thể chứa entity
+### 2.1. Internal DTDs Can Contain Entities
 
-Ví dụ vô hại minh họa khái niệm:
+Harmless illustrative example:
 
 ```xml
 <?xml version="1.0"?>
@@ -82,13 +82,13 @@ Ví dụ vô hại minh họa khái niệm:
 </ticket>
 ```
 
-Nếu parser hỗ trợ xử lý internal DTD và entity expansion, `&display;` có thể trở thành text `High priority`. Với các khai báo tham chiếu lẫn nhau hoặc lặp lại nhiều lần, entity expansion có thể tiêu tốn CPU/bộ nhớ. Điều này **không cần external URL**.
+If the parser supports internal DTD processing and entity expansion, `&display;` can become the text `High priority`. With mutually referencing or heavily repeated declarations, entity expansion can consume CPU/memory. This **requires no external URL**.
 
-Vì vậy, chỉ cấu hình “không truy cập Internet” **không chặn được mọi DoS từ DTD nội bộ**.
+Therefore, configuring only "no Internet access" **cannot block all DoS from internal DTDs**.
 
-### 2.2. External subset và external entity
+### 2.2. External Subsets and External Entities
 
-DOCTYPE có thể trỏ đến một tài nguyên được khai báo qua `SYSTEM` hoặc `PUBLIC`:
+DOCTYPE can point to a resource declared via `SYSTEM` or `PUBLIC`:
 
 ```xml
 <?xml version="1.0"?>
@@ -98,9 +98,9 @@ DOCTYPE có thể trỏ đến một tài nguyên được khai báo qua `SYSTEM
 </ticket>
 ```
 
-Đây chỉ là **mẫu thử trong môi trường cô lập**, dùng đường dẫn file giả định ở thư mục test. Nếu parser được phép đọc external DTD, nó có thể truy xuất tệp được khai báo. Tài liệu XML từ client không nên được quyền quyết định tài nguyên đó có được đọc hay không.
+This is only a **test sample in an isolated environment**, using a dummy file path in a test directory. If the parser is allowed to read external DTDs, it may fetch the declared file. Client XML documents should not have the privilege to decide whether that resource is read.
 
-External general entity có thể được khai báo trong internal subset:
+An external general entity can be declared in an internal subset:
 
 ```xml
 <?xml version="1.0"?>
@@ -112,110 +112,110 @@ External general entity có thể được khai báo trong internal subset:
 </ticket>
 ```
 
-Nếu parser xử lý khai báo và resolve external entity, một giá trị trong XML có thể được lấy từ một file thay vì đến từ request. Trong hệ thống thật, rủi ro là **đọc file ngoài ý định, gửi request tới endpoint nội bộ hoặc để lộ dữ liệu qua kết quả/exception/log**.
+If the parser processes the declaration and resolves the external entity, a value inside the XML may come from a file instead of the request. In a real system, the risk is **unintended file reading, sending requests to internal endpoints, or leaking data via results/exceptions/logs**.
 
-Không cần thử đọc tài nguyên nhạy cảm thật: test bảo mật có thể tạo một file canary trong thư mục tạm thuộc quyền bộ test để xem parser có từ chối tài liệu ngay từ DOCTYPE hay không.
+There is no need to attempt reading real sensitive resources: security tests can create a canary file in a temporary directory owned by the test suite to verify whether the parser rejects the document immediately at DOCTYPE.
 
-## 3. Những rủi ro mà Disable DTD nhằm giảm
+## 3. Risks Mitigated by Disabling DTDs
 
-### 3.1. XXE và truy cập file không mong muốn
+### 3.1. XXE and Unintended File Access
 
-Một XML parser có external entity resolver có thể truy xuất tài nguyên file theo một URI được khai báo trong XML. Nếu tài liệu do client kiểm soát và parser chạy bằng service account có quyền đọc nhiều file hơn client, ranh giới **ủy quyền đối với file** bị phá vỡ.
+An XML parser with an external entity resolver can access file resources specified by a URI declared in XML. If the document is client-controlled and the parser runs under a service account permitted to read more files than the client, the **file authorization** boundary is broken.
 
-Kết quả không nhất thiết xuất trực tiếp: dữ liệu có thể xuất hiện ở response, báo cáo, exception, output của bước chuyển đổi hoặc log.
+Results do not have to appear directly: data can surface in responses, reports, exceptions, transformation outputs, or logs.
 
-### 3.2. XXE và Server-Side Request Forgery (SSRF)
+### 3.2. XXE and Server-Side Request Forgery (SSRF)
 
-External DTD/entity references có thể dùng URI có scheme mạng. Nếu parser được cấp network egress, một tài liệu không đáng tin có thể khiến backend tạo request ngoài luồng nghiệp vụ.
+External DTD/entity references can use URIs with network schemes. If the parser has network egress, an untrusted document can cause the backend to issue requests outside the business flow.
 
-Một yêu cầu parse XML **không phải ủy quyền** để quét hoặc truy cập các dịch vụ nội bộ. Chặn DTD giúp loại bỏ một đường tạo request, còn **network isolation/egress policy** vẫn cần để giảm tác động của các lỗ hổng khác.
+An XML parse request **is not authorization** to scan or access internal services. Blocking DTDs eliminates one request-originating path, while **network isolation/egress policies** remain necessary to reduce the impact of other vulnerabilities.
 
-### 3.3. Entity expansion DoS
+### 3.3. Entity Expansion DoS
 
-DTD nội bộ có thể định nghĩa entities theo chuỗi tham chiếu và khiến quá trình expansion tạo text lớn hơn nhiều so với input. Một số kiểu lạm dụng entity expansion thường được gọi là **Billion Laughs** hoặc **quadratic blowup**.
+An internal DTD can define entities in reference chains and cause expansion to produce much larger text than the input. Certain entity-expansion abuse patterns are commonly known as **Billion Laughs** or **quadratic blowup**.
 
-Ở đây không cần thực thi lệnh hệ điều hành và không cần external file. Nếu parser nhận DTD, giải quyết những entity đó có thể tiêu tốn tài nguyên đáng kể. **Disable DOCTYPE** giảm bề mặt nguy cơ này; giới hạn bytes, độ sâu XML và CPU/RAM vẫn cần vì không phải mọi XML DoS đều dựa vào DTD.
+No OS command execution or external files are needed here. If the parser accepts DTDs, resolving those entities can consume substantial resources. **Disabling DOCTYPE** reduces this attack surface; byte limits, XML depth limits, and CPU/RAM limits remain necessary because not every XML DoS relies on DTDs.
 
-### 3.4. Lỗi logic và dữ liệu không được phép
+### 3.4. Logic Bugs and Unauthorized Data
 
-Nếu tài liệu XML được phép khai báo entities mới, nội dung một field có thể được quyết định bởi nguồn ngoài hoặc biến đổi trong quá trình parse. Điều đó có thể làm validation ở tầng ứng dụng không đồng nhất với dữ liệu thực tế mà parser chuyển lên.
+If an XML document is allowed to declare new entities, a field's content may be decided by an external source or transformed during parsing. That can cause application-layer validation to diverge from the actual data the parser passes upward.
 
-Một tài liệu XML có giá trị `<tenantId>...` hợp lệ về mặt cú pháp **không tự có quyền** thực hiện hành động với tenant đó. Disable DTD là kiểm soát parser, không thay thế authorization.
+An XML document with a syntactically valid `<tenantId>...` value **does not automatically have permission** to perform actions on that tenant. Disabling DTDs is a parser control, not a substitute for authorization.
 
-### Ma trận tác động
+### Impact Matrix
 
-| Rủi ro | Vai trò của DTD | Phòng vệ chính |
+| Risk | Role of DTD | Primary Defense |
 | --- | --- | --- |
-| Đọc file qua external entity | DTD khai báo external reference | Từ chối DOCTYPE/DTD; cấm external resolution |
-| SSRF qua XML parser | DTD khai báo URI tài nguyên ngoài | Từ chối DTD; deny network egress |
-| Entity expansion DoS | Internal entity definitions | Từ chối DTD, đặt parser/resource limits |
-| Lộ dữ liệu qua lỗi/log | Parser hoặc pipeline có quyền đọc dữ liệu | Giảm quyền parser, không log nội dung nhạy cảm |
-| XML parser khác đọc lại dữ liệu | Chính sách parser không đồng nhất | Áp dụng an toàn ở **mọi** parser/sink |
-| Path/file ngoài quyền | Parser hoặc nghiệp vụ truy cập sai tài nguyên | Authorization và filesystem isolation |
-| XPath injection | Input bị ghép thành XPath source | Parameterization/allowlist XPath, độc lập với DTD |
-| XSLT injection | Template transform hoặc external document lookup | Trusted stylesheets và chính sách external access riêng |
+| File read via external entity | DTD declares external reference | Reject DOCTYPE/DTD; prohibit external resolution |
+| SSRF via XML parser | DTD declares external resource URI | Reject DTD; deny network egress |
+| Entity expansion DoS | Internal entity definitions | Reject DTD; enforce parser/resource limits |
+| Data leak via errors/logs | Parser or pipeline has read access to data | Reduce parser privileges; avoid logging sensitive content |
+| Another XML parser re-reads data | Inconsistent parser policies | Enforce safely at **every** parser/sink |
+| Unauthorized path/file | Parser or business logic accesses wrong resource | Authorization and filesystem isolation |
+| XPath injection | Input concatenated into XPath source | Parameterization/allowlist XPath, independent of DTD |
+| XSLT injection | Transform template or external document lookup | Trusted stylesheets and dedicated external access policy |
 
-## 4. Disable DTD khác gì với chỉ tắt external entities?
+## 4. How Does Disabling DTDs Differ from Disabling Only External Entities?
 
-Đây là phần quan trọng nhất của bài.
+This is the most important part of the lesson.
 
-**Cấp độ A — Từ chối mọi DOCTYPE (ưu tiên nếu không cần DTD).**
+**Level A — Reject all DOCTYPEs (preferred if DTDs are unneeded).**
 
-Nếu XML payload có `<!DOCTYPE ...>`, parser báo lỗi và ứng dụng không tiếp tục xử lý tài liệu. Nhờ vậy internal và external DTD đều không được sử dụng trong luồng nghiệp vụ.
+If an XML payload contains `<!DOCTYPE ...>`, the parser raises an error and the application stops processing the document. Both internal and external DTDs are excluded from the business flow.
 
-**Cấp độ B — Không resolve external entities nhưng vẫn chấp nhận DOCTYPE.**
+**Level B — Do not resolve external entities, but still accept DOCTYPE.**
 
-Parser có thể không đọc file hoặc mạng từ `SYSTEM` references, nhưng vẫn có thể phân tích internal subset hoặc entity declarations. Tùy parser/configuration, các rủi ro như entity expansion hoặc nội dung biến đổi vẫn cần kiểm soát.
+The parser may refrain from reading files or network resources from `SYSTEM` references, yet still parse internal subsets or entity declarations. Depending on the parser/configuration, risks such as entity expansion or altered content still require control.
 
-**Cấp độ C — Chỉ tắt network hoặc thiết lập resolver từ chối URL ngoài.**
+**Level C — Disable only networking or configure a resolver rejecting external URLs.**
 
-Có thể chặn truy cập HTTP nhưng còn khả năng file access hoặc internal entity expansion. Đây không phải thay thế cho cấm DTD.
+May block HTTP access while leaving file access or internal entity expansion possible. This is not a replacement for prohibiting DTDs.
 
-**Cấp độ D — Chỉ giới hạn entity expansion.**
+**Level D — Limit only entity expansion.**
 
-Một parser có budget để tránh DoS vẫn có thể tải tài nguyên không được phép nếu external resolution được bật. Giới hạn độ dài/kích thước không phải chính sách truy cập file/network.
+A parser with a budget to prevent DoS can still fetch unauthorized resources if external resolution is enabled. Length/size caps are not a file/network access policy.
 
-| Chính sách | Internal DTD | External DTD/entity | Ý nghĩa |
+| Policy | Internal DTD | External DTD/Entity | Meaning |
 | --- | --- | --- | --- |
-| **Reject DOCTYPE** | Bị từ chối | Bị từ chối cùng tài liệu | Phù hợp khi ứng dụng không cần DTD |
-| **Disable external entities** | Có thể còn | External references bị chặn theo cấu hình | Không đủ nếu muốn cấm mọi DTD |
-| **No network** | Có thể còn | Network bị chặn, file chưa chắc | Lớp giảm tác động, không phải parser policy |
-| **Entity expansion limit** | Có thể còn với ngân sách | Chưa chắc bị chặn | Chủ yếu giới hạn tài nguyên |
-| **Parser default** | Phụ thuộc runtime | Phụ thuộc parser/phiên bản | Không dựa vào mặc định khi nhận XML ngoài |
+| **Reject DOCTYPE** | Rejected | Rejected along with the document | Appropriate when the app does not need DTDs |
+| **Disable external entities** | May remain | External references blocked per config | Insufficient if all DTDs should be prohibited |
+| **No network** | May remain | Network blocked; files uncertain | Impact-reduction layer, not a parser policy |
+| **Entity expansion limit** | May remain within budget | Not necessarily blocked | Primarily a resource limit |
+| **Parser default** | Runtime-dependent | Parser/version-dependent | Do not rely on defaults for external XML |
 
-**Quy tắc:** nếu nghiệp vụ không cần DTD, chọn **reject DOCTYPE** làm ràng buộc cụ thể và kiểm thử bằng XML có cả internal lẫn external subset. Không chỉ tìm xem “có thực hiện request mạng không”.
+**Rule:** if business logic does not require DTDs, choose **reject DOCTYPE** as a concrete constraint and test with XML containing both internal and external subsets. Do not merely check "whether a network request was made".
 
-## 5. Mô hình dữ liệu và điểm tin cậy trong XML pipeline
+## 5. Data Model and Trust Points in an XML Pipeline
 
 ```mermaid
 flowchart TD
-    A["Request/upload/XML từ đối tác"] --> B["Kiểm tra auth, size, content type"]
-    B --> C["XML parser có policy từ chối DOCTYPE"]
-    C --> D{"Có DTD hoặc XML sai policy?"}
-    D -->|"Có"| E["Từ chối và ghi log tối thiểu"]
-    D -->|"Không"| F["DOM/SAX/stream events"]
-    F --> G["Schema/semantic validation có giới hạn"]
-    G --> H["Kiểm tra tenant/owner/action"]
-    H --> I["Xử lý nghiệp vụ"]
-    I --> J["Output encode/serialize theo sink"]
-    K["Network/FS isolation và parser limits"] --> C
+    A["Request/upload/XML from partner"] --> B["Check auth, size, content type"]
+    B --> C["XML parser with DOCTYPE rejection policy"]
+    C --> D{"Contains DTD or policy-violating XML?"}
+    D -->|"Yes"| E["Reject and log minimal metadata"]
+    D -->|"No"| F["DOM/SAX/stream events"]
+    F --> G["Bounded schema/semantic validation"]
+    G --> H["Check tenant/owner/action"]
+    H --> I["Business processing"]
+    I --> J["Output encode/serialize per sink"]
+    K["Network/FS isolation and parser limits"] --> C
     K --> G
 ```
 
-Bất biến nên kiểm chứng:
+Invariants to verify:
 
-1. **Trước khi parse:** giới hạn input và xác thực người gửi/tính hợp lệ loại request.
-2. **Khi parse:** parser không chấp nhận DOCTYPE; không có resolver được cấp quyền đọc file/network tự do.
-3. **Khi validate:** schema hoặc stylesheet đáng tin không tải tài nguyên ngoài ngoài chính sách.
-4. **Khi xử lý:** giá trị trong XML chỉ là dữ liệu, không tự cấp quyền truy cập hoặc lệnh.
-5. **Khi phát output:** không trả secret hoặc raw parser diagnostics ra ngoài; encode theo HTML/SQL/shell/JSON sink.
-6. **Khi vận hành:** timeout, RAM/CPU quota, log size và concurrency được quản lý.
+1. **Before parsing:** bound input and verify sender authentication and request-type validity.
+2. **During parsing:** parser refuses DOCTYPE; no resolver is granted unrestricted file/network read privileges.
+3. **During validation:** trusted schemas or stylesheets do not load external resources outside policy.
+4. **During processing:** values in XML are strictly data, never granting access rights or acting as commands.
+5. **On output:** do not return secrets or raw parser diagnostics externally; encode per HTML/SQL/shell/JSON sink.
+6. **In operations:** timeouts, RAM/CPU quotas, log sizes, and concurrency are managed.
 
-Cấm DTD là một phần của **defense in depth**, không phải lời hứa rằng mọi bước xử lý XML khác đều vô hại.
+Prohibiting DTDs is one part of **defense in depth**, not a guarantee that all other XML processing steps are harmless.
 
-## 6. Java DOM: chặn DOCTYPE tại `DocumentBuilderFactory`
+## 6. Java DOM: Blocking DOCTYPE at `DocumentBuilderFactory`
 
-Java dùng JAXP để cung cấp nhiều API XML. Với **DOM**, `DocumentBuilderFactory` chịu trách nhiệm cấu hình parser. Một mẫu bảo vệ mạnh khi sử dụng JAXP provider hỗ trợ tính năng Xerces:
+Java uses JAXP to provide several XML APIs. For **DOM**, `DocumentBuilderFactory` is responsible for configuring the parser. A strong defensive pattern when using a JAXP provider supporting Xerces features:
 
 ```java
 import java.io.StringReader;
@@ -239,13 +239,13 @@ public final class SecureDomXml {
 
         factory.setNamespaceAware(true);
 
-        // Quy tắc chính: từ chối mọi khai báo DOCTYPE.
+        // Primary rule: reject all DOCTYPE declarations.
         factory.setFeature(
             "http://apache.org/xml/features/disallow-doctype-decl",
             true
         );
 
-        // Defense in depth cho các provider hỗ trợ features này.
+        // Defense in depth for providers supporting these features.
         factory.setFeature(
             "http://xml.org/sax/features/external-general-entities",
             false
@@ -263,7 +263,7 @@ public final class SecureDomXml {
         factory.setXIncludeAware(false);
         factory.setExpandEntityReferences(false);
 
-        // JAXP external access restrictions, nếu provider hỗ trợ.
+        // JAXP external access restrictions, if supported by provider.
         factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
         factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
 
@@ -273,41 +273,41 @@ public final class SecureDomXml {
 }
 ```
 
-**Giải thích và phạm vi:**
+**Explanation and scope:**
 
-- `disallow-doctype-decl=true` là **yêu cầu từ chối DOCTYPE** trên các parser hỗ trợ feature URI đó. Đây là tính năng thường gặp ở Xerces, **không phải mọi JAXP provider đều hỗ trợ**.
-- `external-general-entities=false` và `external-parameter-entities=false` là lớp giảm rủi ro external entity nếu cấu hình engine thay đổi.
-- `load-external-dtd=false` ngăn một đường nạp DTD ngoài trong những parser hỗ trợ.
-- `FEATURE_SECURE_PROCESSING` yêu cầu các giới hạn xử lý bảo mật theo khả năng implementation; **không thay thế từ chối DOCTYPE**.
-- `setXIncludeAware(false)` giảm một bề mặt include khác nếu ứng dụng không cần XInclude.
-- `setExpandEntityReferences(false)` **không phải phương án chống XXE độc lập**; nó không chứng minh parser không đọc DTD hoặc resource ngoài.
-- `ACCESS_EXTERNAL_DTD=""` và `ACCESS_EXTERNAL_SCHEMA=""` yêu cầu hạn chế protocol truy cập DTD/schema ngoài ở các JAXP providers tương thích.
+- `disallow-doctype-decl=true` **requires rejecting DOCTYPE** on parsers supporting that feature URI. This is common in Xerces, **not guaranteed across all JAXP providers**.
+- `external-general-entities=false` and `external-parameter-entities=false` reduce external entity risks if engine settings change.
+- `load-external-dtd=false` prevents an external DTD loading path in supporting parsers.
+- `FEATURE_SECURE_PROCESSING` requests implementation-supported security processing limits; **does not replace rejecting DOCTYPE**.
+- `setXIncludeAware(false)` reduces another inclusion surface if the application does not need XInclude.
+- `setExpandEntityReferences(false)` **is not a standalone anti-XXE control**; it does not prove the parser will not read DTDs or external resources.
+- `ACCESS_EXTERNAL_DTD=""` and `ACCESS_EXTERNAL_SCHEMA=""` request restricting external access protocols for DTD/schema in compatible JAXP providers.
 
-Mẫu này cố tình **không nuốt exception khi cài đặt feature/attribute**. Nếu provider không hỗ trợ một cờ bắt buộc, việc cấu hình thất bại và request không được parse là lựa chọn **fail-closed**. Trong sản phẩm thật, hãy chọn/kiểm thử provider hỗ trợ policy mong muốn, thay vì âm thầm bỏ qua lỗi rồi chạy parser với mặc định.
+This pattern intentionally **does not swallow exceptions when setting features/attributes**. If the provider does not support a mandatory flag, having configuration fail and refusing to parse the request is the **fail-closed** choice. In production, select and test a provider that supports your desired policy, rather than silently ignoring errors and running the parser with defaults.
 
-### 6.1. Vì sao không chỉ làm `setExpandEntityReferences(false)`?
+### 6.1. Why Not Just Use `setExpandEntityReferences(false)`?
 
-Một số người đọc tên API rồi cho rằng “không expand entities” nghĩa là đã chống mọi XXE. Nhưng ở các implementation khác nhau, parser vẫn có thể **xử lý DTD hoặc truy cập tài nguyên ngoài** trong quá trình parse dù cách DOM biểu diễn entity references thay đổi.
+Some developers read the API name and assume "not expanding entities" prevents all XXE. Across different implementations, however, the parser may still **process DTDs or access external resources** during parsing even if how DOM represents entity references changes.
 
-Vì vậy, mục tiêu chính là **không cho DTD tồn tại trong input** nếu nghiệp vụ không cần. Các cờ giảm external entity là lớp bổ sung, không phải bằng chứng thay thế.
+Therefore, the primary goal is **disallowing DTDs in the input** if not required by business logic. Flags disabling external entities are an additional layer, not a replacement proof.
 
-### 6.2. Kiểm tra provider và phiên bản
+### 6.2. Verify Provider and Version
 
-JAXP là một API, còn engine cụ thể có thể do JDK, dependency hoặc framework quyết định. Khi dùng nhiều runtime, cần:
+JAXP is an API, while the concrete engine may be determined by the JDK, dependencies, or framework. When running across multiple runtimes:
 
-1. Xác minh provider thật sự được chọn.
-2. Đọc tài liệu cấu hình đúng provider/phiên bản.
-3. Đảm bảo tất cả cờ cần thiết được nhận; **lỗi cấu hình phải làm hệ thống không xử lý XML**.
-4. Chạy test DOM có DOCTYPE nội bộ và bên ngoài.
-5. Kiểm tra dependency overrides có thể thay provider không.
-6. Kiểm tra lại khi nâng JDK, thư viện XML hoặc framework.
-7. Không dùng cùng một global factory rồi thay đổi policy theo từng request không tin cậy.
+1. Verify the actual provider selected.
+2. Read the configuration documentation for that exact provider/version.
+3. Ensure all required flags are accepted; **configuration errors must prevent XML processing**.
+4. Run DOM tests with both internal and external DOCTYPEs.
+5. Check whether dependency overrides could swap the provider.
+6. Re-test when upgrading the JDK, XML libraries, or framework.
+7. Do not share a single global factory and mutate policy per untrusted request.
 
-Một secure factory được khởi tạo nhất quán giúp tránh tình huống một code path giữ lại parser không an toàn.
+A consistently initialized secure factory helps prevent a code path from retaining an insecure parser.
 
-## 7. Java SAX: cấu hình riêng cho `SAXParserFactory`
+## 7. Java SAX: Dedicated Configuration for `SAXParserFactory`
 
-SAX xử lý XML theo luồng sự kiện thay vì dựng toàn bộ cây DOM. **Việc dùng SAX không tự tắt DTD**.
+SAX processes XML as an event stream instead of constructing an entire DOM tree. **Using SAX does not automatically disable DTDs.**
 
 ```java
 import java.io.StringReader;
@@ -349,7 +349,7 @@ public final class SecureSaxXml {
 
         XMLReader reader = factory.newSAXParser().getXMLReader();
 
-        // Lớp từ chối external resource nếu parser hỏi tới resolver.
+        // Layer rejecting external resources if the parser consults the resolver.
         reader.setEntityResolver((publicId, systemId) -> {
             throw new SAXException("External entity is prohibited");
         });
@@ -360,24 +360,24 @@ public final class SecureSaxXml {
 }
 ```
 
-Ở ví dụ trên, `disallow-doctype-decl` mới là cơ chế chính để từ chối DOCTYPE. `EntityResolver` từ chối external lookup là lớp phụ, không ngăn **internal DTD declarations** nếu parser cho chúng vào. Nếu ứng dụng có resolver tùy biến, không được dùng một hàm **fetch URL tùy ý** làm resolver cho XML bên ngoài.
+In the example above, `disallow-doctype-decl` is the primary mechanism for rejecting DOCTYPE. An `EntityResolver` rejecting external lookups is a secondary layer and does not prevent **internal DTD declarations** if the parser admits them. If an application uses a custom resolver, never use a function that **fetches arbitrary URLs** for external XML.
 
-Những cờ URI kiểu Apache/Xerces cũng có thể không được nhận bởi provider khác; **không catch rồi tiếp tục parse** nếu không bảo đảm chính sách.
+Apache/Xerces-style feature URIs may also be unrecognized by another provider; **never catch and continue parsing** without guaranteeing the policy.
 
-### 7.1. SAX có thể giảm nhu cầu RAM nhưng không tự hết DoS
+### 7.1. SAX May Reduce RAM Usage, But Does Not Eliminate DoS
 
-SAX hỗ trợ stream events, giúp ứng dụng không phải giữ toàn bộ DOM. Tuy nhiên, handler có thể:
-- Tích lũy string rất dài.
-- Tạo object/DB writes quá nhiều.
-- Chấp nhận XML quá sâu hoặc quá nhiều phần tử.
-- Gọi dịch vụ phụ cho từng event.
-- Xử lý quá chậm trước một input lớn.
+SAX supports event streaming, sparing the application from holding a full DOM. However, a handler can still:
+- Accumulate very long strings.
+- Perform excessive object allocations/DB writes.
+- Accept overly deep XML or too many elements.
+- Call auxiliary services on every event.
+- Process large inputs too slowly.
 
-Cần giới hạn bytes, depth, number of elements, text length và thời gian xử lý. **Parser stream không thay thế resource budgeting**.
+You must cap bytes, depth, element count, text length, and processing time. **Streaming parsers do not replace resource budgeting.**
 
-## 8. Java StAX: `SUPPORT_DTD=false` và điểm cần kiểm thử
+## 8. Java StAX: `SUPPORT_DTD=false` and What to Test
 
-StAX dùng `XMLInputFactory` để tạo stream reader:
+StAX uses `XMLInputFactory` to create a stream reader:
 
 ```java
 import java.io.StringReader;
@@ -412,7 +412,7 @@ public final class SecureStaxXml {
                 if (event == XMLStreamConstants.DTD) {
                     throw new XMLStreamException("DOCTYPE is forbidden");
                 }
-                // Chỉ xử lý các event cần thiết theo schema.
+                // Process only required events per schema.
             }
         } finally {
             reader.close();
@@ -421,25 +421,25 @@ public final class SecureStaxXml {
 }
 ```
 
-**Khác biệt quan trọng:** tùy StAX provider, `SUPPORT_DTD=false` có thể làm parser **không xử lý DTD**, nhưng một tài liệu có DOCTYPE có thể được **từ chối**, **bỏ qua** hoặc được thể hiện bằng event khác theo implementation. Kiểm tra sự kiện `DTD` là defense in depth, **không chứng minh** mọi provider sẽ phát event nếu DOCTYPE đã bị bỏ qua.
+**Important difference:** depending on the StAX provider, `SUPPORT_DTD=false` may prevent the parser from **processing DTDs**, yet a document containing DOCTYPE might be **rejected**, **ignored**, or represented by a different event depending on implementation. Checking the `DTD` event is defense in depth, **not proof** that every provider emits the event if DOCTYPE is skipped.
 
-Nếu hợp đồng ứng dụng yêu cầu **“mọi XML có DOCTYPE phải bị từ chối”**, hãy sử dụng parser/provider thực sự có cơ chế từ chối DOCTYPE và **negative tests chứng minh hành vi**. Không khẳng định “đã set `SUPPORT_DTD=false` nên chắc chắn parse sẽ throw” trên mọi StAX implementation.
+If the application contract requires **"all XML containing DOCTYPE must be rejected"**, use a parser/provider that genuinely enforces DOCTYPE rejection and **negative tests proving that behavior**. Do not claim "setting `SUPPORT_DTD=false` guarantees parsing will throw" across all StAX implementations.
 
-Một số provider không hỗ trợ property `ACCESS_EXTERNAL_DTD` hoặc có giới hạn khác nhau. Lỗi set property phải làm cấu hình thất bại; hoặc chọn provider khác đã được kiểm chứng. Không tự xóa `<!DOCTYPE` bằng regex trước khi đưa dữ liệu vào StAX.
+Some providers do not support `ACCESS_EXTERNAL_DTD` or have different limits. Failing to set a property must cause configuration to fail; otherwise select another verified provider. Do not strip `<!DOCTYPE` with regex before feeding data into StAX.
 
-### 8.1. Tắt feature và từ chối syntax là hai chính sách khác nhau
+### 8.1. Disabling a Feature and Rejecting Syntax Are Two Different Policies
 
-Trong tài liệu kỹ thuật, từ “disable DTD” đôi khi được dùng cho hai kết quả:
-- Parser **không xử lý DTD** nhưng vẫn chấp nhận tài liệu có DOCTYPE.
-- Parser **reject tài liệu có DOCTYPE**.
+In technical literature, "disable DTD" is sometimes used to mean two outcomes:
+- The parser **does not process DTDs** while still accepting documents with DOCTYPE.
+- The parser **rejects documents containing DOCTYPE**.
 
-Đối với endpoint không có lý do nhận DTD, lựa chọn thứ hai **dễ xác minh và ít nhập nhằng** hơn. Unit/integration tests nên yêu cầu trả lỗi rõ ràng khi có DOCTYPE, không chỉ xác nhận external file không bị đọc.
+For endpoints with no reason to accept DTDs, the second option is **easier to verify and less ambiguous**. Unit/integration tests should require an explicit error when DOCTYPE is present, not merely verify that an external file was not read.
 
-## 9. Python: dùng `defusedxml` để từ chối DTD
+## 9. Python: Using `defusedxml` to Reject DTDs
 
-Python có một số XML parser khác nhau. **Không nên coi tất cả thư viện đều có cùng default**, hoặc cho rằng parser không mở network thì tự an toàn trước mọi entity expansion.
+Python has several XML parsers. **Do not assume all libraries share the same defaults**, or that a parser that does not open network connections is automatically safe against all entity expansion.
 
-Với XML chưa tin cậy và nhu cầu xử lý đơn giản, gói **`defusedxml`** có API phù hợp để chủ động cấm DTD/entities:
+For untrusted XML and straightforward processing needs, the **`defusedxml`** package offers suitable APIs to actively prohibit DTDs/entities:
 
 ```python
 from defusedxml.ElementTree import fromstring
@@ -478,33 +478,33 @@ def parse_untrusted_ticket(raw: object) -> tuple[str, str]:
     return identifier, status
 ```
 
-Điểm đáng chú ý:
+Notable points:
 
-- `forbid_dtd=True` yêu cầu từ chối tài liệu khai báo DTD, thay vì chỉ không mở entity ngoài.
-- `forbid_entities=True` và `forbid_external=True` thể hiện chính sách cấm entity declarations và external references.
-- Kiểm tra input byte size **trước** parse.
-- Sau parse, ứng dụng tiếp tục kiểm tra root, trường, kiểu dữ liệu và giá trị; parser có cấu hình đúng **không thay thế schema/semantic validation**.
-- Ví dụ chỉ nhận root và hai field; production còn cần kiểm tra namespace, thuộc tính thừa, số lượng phần tử, cấu trúc lặp và khoảng trắng theo hợp đồng XML API.
+- `forbid_dtd=True` requires rejecting documents declaring a DTD, rather than merely not opening external entities.
+- `forbid_entities=True` and `forbid_external=True` express a policy banning entity declarations and external references.
+- Check input byte size **before** parsing.
+- After parsing, the application continues validating root, fields, types, and values; a properly configured parser **does not replace schema/semantic validation**.
+- The example checks only the root and two fields; production code also needs to check namespaces, extra attributes, element counts, repeating structures, and whitespace per the XML API contract.
 
-**Lưu ý:** `defusedxml` là dependency cần được quản lý phiên bản và test. Ví dụ tập trung vào chống DTD/XXE và input size, chưa thực thi đầy đủ giới hạn CPU, RAM, depth hoặc quyền xử lý ticket.
+**Note:** `defusedxml` is a dependency whose version must be managed and tested. The example focuses on anti-DTD/XXE and input size, and does not yet enforce full CPU, RAM, depth, or ticket-authorization limits.
 
-### 9.1. Vì sao không chỉ dùng `xml.etree.ElementTree` mặc định?
+### 9.1. Why Not Just Use Default `xml.etree.ElementTree`?
 
-Các API Python có **khác biệt về external entities, khai báo entities và giới hạn tài nguyên** giữa thư viện/phiên bản. `ElementTree` trong thư viện chuẩn không có cùng giao diện chính sách `forbid_dtd=True` như `defusedxml`. Không nên kết luận “thư viện tôi test không đọc `file://` nên chắc chắn từ chối DTD”.
+Python APIs have **differences in external entities, entity declarations, and resource limits** across libraries and versions. The standard library's `ElementTree` does not expose the same `forbid_dtd=True` policy interface as `defusedxml`. Do not conclude "the library I tested did not read `file://`, so it definitely rejects DTDs".
 
-Nếu ứng dụng yêu cầu **không chấp nhận DOCTYPE**, dùng API có khả năng cưỡng chế và test điều kiện đó. Cũng không nên tự làm:
+If the application requires **disallowing DOCTYPE**, use an API capable of enforcing it and test that condition. Also avoid writing:
 
 ```python
-# KHÔNG NÊN: lọc một chuỗi để giả vờ tắt DTD.
+# DO NOT: search a string to simulate disabling DTDs.
 if b"<!DOCTYPE" in raw_xml:
     raise ValueError("Forbidden")
 ```
 
-Một phép tìm bytes có thể bị ảnh hưởng bởi encoding, cấu trúc XML và ranh giới parser; nó không thay thế một XML parser được cấu hình đúng. **Quyền giải thích XML phải nằm trong bộ phân tích XML an toàn**, không dựa vào prefilter thủ công.
+A byte search can be affected by encoding, XML structure, and parser boundaries; it cannot replace a properly configured XML parser. **Authority over XML interpretation must reside in a secure XML parser**, not in manual prefilters.
 
-## 10. Python lxml/libxml2: không nhầm “không resolve” với “cấm DTD”
+## 10. Python `lxml`/libxml2: Do Not Confuse "Do Not Resolve" with "Prohibit DTD"
 
-`lxml` dựa trên `libxml2` và hỗ trợ nhiều lựa chọn parser. Một cấu hình giới hạn external resolution thường thấy:
+`lxml` is based on `libxml2` and supports multiple parser options. A commonly seen configuration restricting external resolution:
 
 ```python
 from lxml import etree
@@ -519,29 +519,29 @@ parser = etree.XMLParser(
 root = etree.fromstring(xml_bytes, parser=parser)
 ```
 
-Nhưng cần phân biệt:
+However, distinguish carefully:
 
-- `resolve_entities=False` yêu cầu không thay entity references bằng nội dung đã mở rộng theo cơ chế parser, **không có nghĩa DOCTYPE luôn bị từ chối**.
-- `load_dtd=False` không chủ động tải external DTD theo cách thông thường, nhưng không phải một policy “mọi DOCTYPE đều báo lỗi”.
-- `no_network=True` giới hạn network access của parser, **không phải lời bảo đảm không có mọi truy cập local file trong mọi cấu hình**.
-- `huge_tree=False` không mở chế độ bỏ các giới hạn bảo vệ của libxml2, nhưng không thay thế quota CPU/RAM/bytes.
-- Hành vi và default của `lxml` có thể đổi theo version, XML parsing flags và API khác như XSLT/schema.
+- `resolve_entities=False` asks not to replace entity references with expanded content via the parser mechanism; **it does not mean DOCTYPE is always rejected**.
+- `load_dtd=False` refrains from actively loading external DTDs in the usual way, but is not a "raise an error on any DOCTYPE" policy.
+- `no_network=True` restricts the parser's network access; **it is not a guarantee against all local file access in every configuration**.
+- `huge_tree=False` does not enable bypassing libxml2's safety limits, but does not replace CPU/RAM/byte quotas.
+- `lxml` behavior and defaults can change across versions, XML parsing flags, and other APIs such as XSLT/schema.
 
-Nếu API phải **cấm DOCTYPE**, không nên lấy cấu hình ở trên rồi tuyên bố đã đạt yêu cầu chỉ vì test external entity không được expand. Hãy sử dụng một parser/API có cơ chế từ chối DTD được hỗ trợ và test, hoặc chuyển sang một thư viện từ chối DTD cho đầu vào này. Không dùng parse một lần với DTD rồi mới kiểm tra `root.getroottree().docinfo.doctype` để tuyên bố không có side effect: **parser có thể đã xử lý một phần DTD trước khi kiểm tra**.
+If the API must **prohibit DOCTYPE**, do not use the configuration above and declare compliance solely because a test external entity did not expand. Use a parser/API with supported and tested DTD rejection, or switch to a library that forbids DTDs for this input. Do not parse once with a DTD and only afterward inspect `root.getroottree().docinfo.doctype` to claim there were no side effects: **the parser may have already processed part of the DTD before that check**.
 
-### 10.1. Lưu ý khi dùng XSLT hoặc XPath sau parse
+### 10.1. Note When Using XSLT or XPath After Parsing
 
-Cấm DTD ở đầu vào giúp chặn một đường XXE. Nhưng nếu ứng dụng tiếp tục:
-- Biên dịch một **XSLT stylesheet từ người dùng**.
-- Cho phép XSLT gọi `document()` hoặc mở tài nguyên ngoài.
-- Dựng XPath bằng string concatenation từ input.
-- Nạp XML thứ hai trong một helper.
+Prohibiting DTDs on input blocks one XXE vector. However, if the application subsequently:
+- Compiles a **user-supplied XSLT stylesheet**.
+- Allows XSLT to call `document()` or open external resources.
+- Builds XPath via string concatenation from input.
+- Loads a second XML inside a helper.
 
-thì đó là **những sink khác cần chính sách riêng**. XPath injection cần selector allowlist/variable binding, còn XSLT resource access cần hạn chế stylesheet và quyền đọc file/network.
+then those are **separate sinks requiring their own policies**. XPath injection requires selector allowlists/variable binding, while XSLT resource access requires restricting stylesheets and file/network permissions.
 
 ## 11. .NET: `XmlReaderSettings.DtdProcessing = Prohibit`
 
-Trong .NET, `XmlReader` cung cấp cấu hình rõ ràng để xử lý DTD. Nếu ứng dụng không cần DTD, chọn **`DtdProcessing.Prohibit`**:
+In .NET, `XmlReader` provides explicit configuration for DTD handling. If the application does not need DTDs, choose **`DtdProcessing.Prohibit`**:
 
 ```csharp
 using System;
@@ -579,42 +579,42 @@ public static class SecureXml
 }
 ```
 
-Các điểm bảo vệ:
+Defensive points:
 
-1. `DtdProcessing.Prohibit`: **từ chối DOCTYPE** thay vì âm thầm bỏ qua.
-2. `XmlResolver = null`: ngăn parser sử dụng resolver mặc định cho nguồn XML ngoài trong ngữ cảnh này.
-3. `MaxCharactersInDocument`: đặt một giới hạn tổng số ký tự tài liệu để giảm rủi ro tài nguyên.
-4. `XmlDocument.Load(reader)`: DOM được dựng qua **XmlReader đã cấu hình an toàn**.
-5. Không nhận đường dẫn file trực tiếp từ request để truyền vào `Load(...)` hoặc API tương đương.
+1. `DtdProcessing.Prohibit`: **rejects DOCTYPE** instead of silently ignoring it.
+2. `XmlResolver = null`: prevents the parser from using a default resolver for external XML sources in this context.
+3. `MaxCharactersInDocument`: sets an upper bound on total document characters to reduce resource risk.
+4. `XmlDocument.Load(reader)`: builds the DOM via the **safely configured `XmlReader`**.
+5. Never accept a file path directly from a request to pass to `Load(...)` or an equivalent API.
 
-**Phân biệt các enum:**
-- `DtdProcessing.Prohibit`: không chấp nhận DTD; phù hợp khi nghiệp vụ không cần.
-- `DtdProcessing.Ignore`: không xử lý DTD nhưng **có thể chấp nhận tài liệu chứa DOCTYPE** theo hành vi parser.
-- `DtdProcessing.Parse`: cho phép xử lý DTD, cần chính sách và giới hạn bổ sung rất chặt nếu được dùng.
+**Distinguish the enum values:**
+- `DtdProcessing.Prohibit`: rejects DTDs; appropriate when business logic does not need them.
+- `DtdProcessing.Ignore`: skips DTD processing but **may accept documents containing DOCTYPE** depending on parser behavior.
+- `DtdProcessing.Parse`: allows DTD processing; requires very strict additional policies and limits if used.
 
-Không giả định mọi API XML cũ, `XmlTextReader` hoặc thư viện dùng `XmlDocument` trực tiếp có cùng defaults như đoạn `XmlReaderSettings` trên. Chính sách phải được áp dụng tại **điểm parse thực tế**, kèm test.
+Do not assume legacy XML APIs, `XmlTextReader`, or libraries using `XmlDocument` directly share the same defaults as `XmlReaderSettings` above. Policies must be enforced at the **actual parse point**, accompanied by tests.
 
-### 11.1. `XmlResolver=null` không thay thế `Prohibit`
+### 11.1. `XmlResolver=null` Does Not Replace `Prohibit`
 
-`XmlResolver=null` hữu ích để ngăn truy cập tài nguyên ngoài, nhưng **DTD nội bộ** vẫn có thể được xử lý nếu `DtdProcessing.Parse` được chọn. DoS qua expansion nội bộ có thể còn tồn tại. Vì thế khi không cần DTD, đặt **Prohibit** làm ranh giới chính.
+`XmlResolver=null` helps prevent external resource fetches, yet **internal DTDs** can still be processed if `DtdProcessing.Parse` is chosen. DoS via internal expansion can still exist. Hence, when DTDs are unneeded, set **`Prohibit`** as the primary boundary.
 
-### 11.2. ASP.NET upload XML
+### 11.2. ASP.NET XML Uploads
 
-Một endpoint ASP.NET nhận XML file cần thêm:
-- Content length/stream size limit trước parse.
-- Authentication và quyền upload.
-- Validate schema, root/namespace và field hợp lệ.
-- Không cho path/URI trong XML tự quyết định file/network access.
-- Không log toàn bộ XML hay exception có dữ liệu riêng.
-- Quota số lượng request và CPU/RAM xử lý.
+An ASP.NET endpoint accepting XML files also needs:
+- Content length/stream size limit before parsing.
+- Authentication and upload authorization.
+- Schema, root/namespace, and field validation.
+- Preventing paths/URIs inside XML from deciding file/network access.
+- Avoiding logging entire XML payloads or exceptions containing private data.
+- Request count and CPU/RAM processing quotas.
 
-**Disable DTD là parser policy, không phải toàn bộ upload policy.**
+**Disabling DTDs is a parser policy, not an entire upload policy.**
 
-## 12. Go `encoding/xml` và các parser khác: đừng suy ra cùng API
+## 12. Go `encoding/xml` and Other Parsers: Do Not Assume Identical APIs
 
-Go có package `encoding/xml` cho XML. Nó **không cung cấp cơ chế DTD expansion giống các XML parsers đầy đủ**, và các declaration như `<!DOCTYPE ...>` có thể được biểu diễn qua token directive. Nếu hợp đồng cần **từ chối sự xuất hiện của DOCTYPE**, không nên chỉ suy từ việc parser không giải quyết external entities.
+Go provides the `encoding/xml` package for XML. It **does not provide DTD expansion mechanisms like full DTD-capable XML parsers**, and declarations such as `<!DOCTYPE ...>` can appear as directive tokens. If the contract requires **rejecting the presence of DOCTYPE**, do not merely infer safety from the parser not resolving external entities.
 
-Một thiết kế nghiêm có thể đọc token, chủ động từ chối **directive không nằm trong grammar được phép**, rồi chỉ xử lý những XML tokens cần thiết. Ví dụ định hướng:
+A strict design can read tokens, actively reject **directives outside the allowed grammar**, and process only the required XML tokens. Illustrative example:
 
 ```go
 package securexml
@@ -644,39 +644,39 @@ func ParseStrict(input []byte) error {
         }
         switch tok.(type) {
         case xml.Directive:
-            // Policy rất hẹp: từ chối mọi directive,
-            // trong đó có DOCTYPE.
+            // Very narrow policy: reject all directives,
+            // including DOCTYPE.
             return errors.New("XML directive forbidden")
         }
-        // Giới hạn depth/element count/text và validate schema ở đây.
+        // Enforce depth/element count/text limits and schema validation here.
     }
 }
 ```
 
-Đoạn trên chỉ minh họa **một chính sách từ chối directives theo token**, không phải toàn bộ XML schema validator. Nó cần được test với parser thực tế, XML có DOCTYPE, comments và XML declaration. Việc từ chối **mọi directive** có thể nghiêm hơn “cấm DTD” và cần được ghi vào hợp đồng API. Một số ứng dụng cần processing instructions, namespace, attributes; quy tắc phải được định nghĩa rõ.
+The snippet above illustrates only **a token-level directive-rejection policy**, not a complete XML schema validator. It must be tested against the actual parser with XML containing DOCTYPE, comments, and XML declarations. Rejecting **all directives** may be stricter than "prohibiting DTDs" and should be documented in the API contract. Some applications require processing instructions, namespaces, or attributes; rules must be clearly defined.
 
-**Không copy cờ của Java sang Go** hoặc giả định mọi parser JavaScript/Node.js/PHP giống JAXP. Hãy dùng API bảo mật thực sự được thư viện/phiên bản hỗ trợ và test.
+**Do not copy Java flags into Go** or assume every JavaScript/Node.js/PHP parser mirrors JAXP. Use the security APIs genuinely supported by the library/version and test them.
 
-## 13. Những lớp XML khác: Schema, XSLT, XInclude và parser thứ hai
+## 13. Other XML Layers: Schema, XSLT, XInclude, and Secondary Parsers
 
-Một hệ thống không chỉ “parse XML một lần”. XML có thể tiếp tục đi qua:
+A system does not simply "parse XML once". XML may continue through:
 - Schema validation (XSD).
 - XSLT transformation.
 - XML Signature/SAML processing.
 - SOAP envelope/deserialization.
 - XPath extraction.
-- XML include và template engines.
-- Parser của một thư viện import/export hoặc trình xử lý tài liệu.
+- XML includes and template engines.
+- Parsers inside import/export libraries or document processors.
 
-Nếu mỗi bước tạo **một parser mới với default khác nhau**, một tài liệu có thể vượt qua kiểm tra ban đầu rồi được xử lý với quyền rộng hơn ở bước sau.
+If each step creates **a new parser with different defaults**, a document can pass initial checks only to be processed with broader privileges in a later step.
 
-### 13.1. XML Schema (XSD) không phải DTD, nhưng có truy cập ngoài
+### 13.1. XML Schema (XSD) Is Not a DTD, Yet Has External Access
 
-XML Schema thường có các tham chiếu `xs:include` hoặc `xs:import`. Đây **không phải DOCTYPE**, nên việc tắt DTD ở XML input **không tự hạn chế mọi external schema lookup**.
+XML Schema often uses `xs:include` or `xs:import` references. These are **not DOCTYPE**, so disabling DTDs on the XML input **does not automatically restrict all external schema lookups**.
 
-Nếu schema do server quản lý, nên dùng một bản XSD **đáng tin, đã kiểm tra dependencies**, không tải schema từ `xsi:schemaLocation` do XML ngoài chỉ định.
+If schemas are server-managed, use a **trusted XSD whose dependencies have been verified**, rather than fetching schemas from `xsi:schemaLocation` specified by external XML.
 
-Ví dụ Java JAXP:
+Java JAXP example:
 
 ```java
 import javax.xml.XMLConstants;
@@ -692,20 +692,20 @@ schemaFactory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
 schemaFactory.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
 schemaFactory.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
 
-// Schema phải nằm tại đường dẫn cố định, do deployment đáng tin quản lý.
-// Nếu schema cần include/import, phải thiết kế resolver allowlist rõ ràng.
+// Schema must reside at a fixed path managed by trusted deployment.
+// If the schema needs include/import, design an explicit allowlist resolver.
 Schema schema = schemaFactory.newSchema(
     new StreamSource(new File("/srv/app/schemas/ticket.xsd"))
 );
 ```
 
-Khi dùng `Validator` hoặc API validation ở bước khác, cần kiểm tra các property và resource resolver liên quan. Cấu hình này có thể chặn includes/imports hợp lệ của XSD nếu chúng cần external resources; hãy giải quyết bằng **schema packaging/resolver đáng tin có allowlist**, không mở toàn bộ network.
+When using a `Validator` or validation API at another step, inspect the relevant properties and resource resolvers. This configuration may block valid XSD includes/imports if they require external resources; solve that with **trusted schema packaging/an allowlist resolver**, not by opening the entire network.
 
-### 13.2. XSLT: stylesheet là một chương trình xử lý tài liệu
+### 13.2. XSLT: A Stylesheet Is a Document-Processing Program
 
-Một stylesheet XSLT có thể có khả năng nạp tài liệu, import/include stylesheet hoặc dùng extensions, tùy engine. Không cho user tự cung cấp XSLT source rồi mặc định an toàn vì XML input đã bị cấm DTD.
+An XSLT stylesheet may have capabilities to load documents, import/include stylesheets, or invoke extensions depending on the engine. Never allow users to supply arbitrary XSLT source and assume safety just because input XML prohibits DTDs.
 
-Ví dụ một phần cấu hình Java:
+Partial Java configuration example:
 
 ```java
 import javax.xml.XMLConstants;
@@ -725,67 +725,67 @@ transformerFactory.setAttribute(
 );
 ```
 
-Phải kết hợp với **stylesheet do server kiểm soát**, extension restrictions, quyền filesystem/network và test. Provider có thể không hỗ trợ một property; không bỏ qua lỗi rồi tiếp tục xử lý input không tin cậy.
+Combine this with **server-controlled stylesheets**, extension restrictions, filesystem/network permissions, and tests. A provider might not support a property; never ignore errors and proceed to process untrusted input.
 
 ### 13.3. XInclude
 
-**XInclude** là cơ chế XML include khác DTD. Nếu một parser/processing pipeline bật XInclude, tài liệu có thể chỉ định tài nguyên cần kết hợp theo cơ chế đó. Vì vậy trong những ứng dụng không cần include, hãy **tắt XInclude** và kiểm tra các thư viện phía sau không xử lý lại theo cấu hình khác.
+**XInclude** is an XML inclusion mechanism separate from DTDs. If a parser/processing pipeline enables XInclude, documents can specify resources to merge via that mechanism. Therefore, in applications not needing includes, **disable XInclude** and check that downstream libraries do not process it under a different configuration.
 
-### 13.4. XPath injection là vấn đề riêng
+### 13.4. XPath Injection Is a Separate Problem
 
-Một XML document không có DTD vẫn có thể được tìm kiếm bằng XPath expression do ứng dụng tạo sai:
+An XML document without a DTD can still be queried using a badly constructed XPath expression:
 
 ```java
-// KHÔNG NÊN: tạo XPath source từ giá trị người dùng bằng nối chuỗi.
+// DO NOT: build XPath source from user values via string concatenation.
 String xpath = "//ticket[id='" + userInput + "']";
 ```
 
-Nếu input được nội suy vào XPath syntax, vẫn có thể xảy ra **XPath injection**. Disable DTD chỉ bảo vệ **XML parser**, không thay thế XPath variable binding/selector allowlist và authorization.
+If input is interpolated into XPath syntax, **XPath injection** can still occur. Disabling DTDs protects only the **XML parser**; it does not replace XPath variable binding/selector allowlists and authorization.
 
-### 13.5. XML Signature và nội dung đã ký
+### 13.5. XML Signatures and Signed Content
 
-Một tài liệu XML có chữ ký số không mặc nhiên an toàn để parse tùy ý. Hệ thống còn phải kiểm tra trust chain, đúng thành phần được ký, thuật toán/chính sách và tránh các nhầm lẫn về node selection. DTD disable không thay thế **signature validation** hoặc kiểm soát dữ liệu được ủy quyền.
+A digitally signed XML document is not automatically safe to parse arbitrarily. The system must also verify the trust chain, the exact signed components, algorithms/policies, and avoid node-selection ambiguities. Disabling DTDs does not replace **signature validation** or authorized data controls.
 
-## 14. Cấm DTD có thể làm hỏng tài liệu hợp lệ: thiết kế migration
+## 14. Prohibiting DTDs May Break Valid Documents: Designing Migration
 
-Một số định dạng XML đời cũ thực sự dùng DTD để:
-- Khai báo entity tùy chỉnh.
-- Cung cấp default attributes.
-- Ràng buộc cấu trúc phần tử.
-- Phục vụ mục đích tương thích với quy trình cũ.
+Some legacy XML formats genuinely use DTDs to:
+- Declare custom entities.
+- Provide default attributes.
+- Constrain element structures.
+- Maintain compatibility with legacy workflows.
 
-Nếu một API đã chấp nhận chúng từ trước, bật chế độ **reject DOCTYPE** có thể khiến tài liệu cũ bị từ chối. Đây là **thay đổi giao thức có chủ đích**, không phải lý do để âm thầm tắt chính sách.
+If an API previously accepted them, enabling **reject DOCTYPE** mode may cause legacy documents to be rejected. That is an **intentional protocol change**, not a reason to silently turn off the policy.
 
-Cách xử lý phù hợp:
+Appropriate handling steps:
 
-1. **Kiểm kê nguồn XML:** đối tác nào gửi DOCTYPE, cần khai báo nào, có phụ thuộc external DTD không?
-2. **Đánh giá nhu cầu:** nhiều hệ thống hiện đại có thể bỏ DTD mà vẫn giữ các trường dữ liệu cần thiết.
-3. **Chuyển schema:** dùng XSD do server quản lý hoặc hợp đồng JSON/schema phù hợp.
-4. **Chuẩn hóa đầu vào:** yêu cầu đối tác gửi XML không chứa DTD.
-5. **Kiểm thử tương thích:** xem liệu việc bỏ DTD làm đổi default values hoặc entity content không.
-6. **Phân biệt client lỗi và security policy:** trả thông báo ngắn gọn “DOCTYPE is not allowed”.
-7. **Đặt giới hạn:** có migration deadline, telemetry về tỷ lệ tài liệu bị từ chối.
-8. **Không tạo bypass:** không để một endpoint/worker “legacy” bí mật parse cùng input bằng cấu hình mặc định.
-9. **Chỉ khi không thể bỏ DTD:** cô lập pipeline riêng, allowlist DTD cục bộ, resolver không network/file tùy ý, limits và quyền tối thiểu; ghi nhận exception security.
+1. **Inventory XML sources:** which partners send DOCTYPE, what declarations are needed, and do they depend on external DTDs?
+2. **Assess necessity:** many modern systems can drop DTDs while retaining all necessary data fields.
+3. **Migrate schemas:** adopt server-managed XSDs or appropriate JSON/schema contracts.
+4. **Normalize input:** require partners to send XML without DTDs.
+5. **Compatibility testing:** verify whether dropping DTDs alters default values or entity content.
+6. **Distinguish client errors from security policy:** return a concise message such as `"DOCTYPE is not allowed"`.
+7. **Set boundaries:** establish migration deadlines and telemetry on rejection rates.
+8. **Create no bypasses:** never leave a "legacy" endpoint/worker secretly parsing the same input with default settings.
+9. **Only when DTDs cannot be removed:** isolate a dedicated pipeline, allowlist local DTDs, use a resolver with no arbitrary network/file access, enforce limits and least privilege, and record a security exception.
 
-**Không dùng validate XML “DTD-free” rồi đưa original XML có DTD cho một consumer khác**. Bước tiêu thụ cuối vẫn phải nhận chính dữ liệu đã được xét policy.
+**Never validate XML as "DTD-free" and then pass original XML containing a DTD to another consumer.** The final consumer must receive only the policy-compliant data.
 
-### Nếu buộc phải hỗ trợ DTD
+### If DTD Support Is Unavoidable
 
-Trường hợp ngoại lệ phải nêu rõ:
-- Ai được gửi tài liệu và nguồn nào đã xác thực?
-- DTD cụ thể nào được phép, nằm ở đâu?
-- Resolver có chỉ đọc một số DTD đã đóng gói và có integrity không?
-- Có cấm user khai báo external entity tùy ý không?
-- Giới hạn entity expansion/CPU/RAM đã được cưỡng chế chưa?
-- Có một parser với mức quyền OS/FS/network riêng không?
-- Ai chịu trách nhiệm test, audit và loại bỏ ngoại lệ?
+An exception record must clearly state:
+- Who may submit documents and which sources are authenticated?
+- Which exact DTDs are permitted and where do they reside?
+- Does the resolver read only packaged DTDs with integrity verification?
+- Are users prohibited from declaring arbitrary external entities?
+- Are entity expansion/CPU/RAM limits enforced?
+- Does the parser run under dedicated OS/FS/network privilege levels?
+- Who is responsible for testing, auditing, and retiring the exception?
 
-**“Tôi cần DTD” không có nghĩa “tôi phải cho phép tải mọi URI trong DTD”.** Nhưng nếu không có yêu cầu rõ ràng, **cấm toàn bộ DOCTYPE** đơn giản và mạnh hơn nhiều.
+**"I need DTDs" does not mean "I must allow fetching any URI inside a DTD".** Still, absent an explicit requirement, **prohibiting all DOCTYPEs** is far simpler and stronger.
 
-## 15. Fail-closed: lỗi cấu hình parser không được bị bỏ qua
+## 15. Fail-Closed: Parser Configuration Errors Must Never Be Ignored
 
-Một anti-pattern trong Java:
+An anti-pattern in Java:
 
 ```java
 try {
@@ -794,13 +794,13 @@ try {
         true
     );
 } catch (Exception ignored) {
-    // KHÔNG AN TOÀN: vẫn parse với provider chưa được cấu hình.
+    // UNSAFE: continues parsing with an unconfigured provider.
 }
 ```
 
-Nếu runtime thay provider hoặc URI tính năng không được hỗ trợ, đoạn catch khiến parser **tiếp tục chạy với chính sách không xác định**. Đây là một kiểu fail-open.
+If the runtime swaps providers or the feature URI is unsupported, that catch block causes the parser to **continue running under an undefined policy**. That is a fail-open pattern.
 
-Mẫu đúng về nguyên tắc:
+Proper principle pattern:
 
 ```java
 try {
@@ -816,58 +816,58 @@ try {
 }
 ```
 
-Nếu provider ném exception loại khác khi cấu hình, ứng dụng cũng phải xử lý bằng **không bắt đầu parse**, ghi lỗi cấu hình và alert/khắc phục; không “thử lại với defaults”.
+If the provider throws another exception type during configuration, the application must similarly respond by **not starting parsing**, logging the configuration failure, and alerting/remediating; never "retry with defaults".
 
-### 15.1. Đừng fallback giữa parser an toàn và parser mặc định
+### 15.1. Do Not Fall Back Between a Secure Parser and a Default Parser
 
-Ví dụ sai về logic:
+Broken logic example:
 
 ```text
 Try SecureParser
-  -> nếu parse lỗi hoặc unsupported feature
-  -> retry bằng DefaultParser
+  -> if parse error or unsupported feature
+  -> retry with DefaultParser
 ```
 
-Khi parser an toàn từ chối một tài liệu có DOCTYPE, fallback có thể vô tình **chấp nhận chính input không hợp lệ đó**. Lỗi cấu hình hoặc dữ liệu bị từ chối phải được trả về một cách rõ ràng.
+When the secure parser rejects a document containing DOCTYPE, falling back can inadvertently **accept that very invalid input**. Configuration errors or rejected data must be returned explicitly.
 
-### 15.2. Không chỉ kiểm tra một cờ ở một nơi
+### 15.2. Do Not Check Only One Flag in One Place
 
-Một ứng dụng có thể dùng DOM ở endpoint A, SAX ở import job, StAX ở SOAP adapter và lxml ở worker Python. Mỗi điểm đọc XML là một **security boundary riêng**. Cần tập trung policy vào helper/factory chung theo từng runtime, và test đường đi thực tế.
+An application may use DOM in endpoint A, SAX in an import job, StAX in a SOAP adapter, and `lxml` in a Python worker. Every XML read point is a **separate security boundary**. Centralize policies in shared helpers/factories per runtime and test actual execution paths.
 
-## 16. Giới hạn tài nguyên ngay cả khi đã cấm DTD
+## 16. Resource Limits Even When DTDs Are Disabled
 
-Từ chối DOCTYPE giúp loại bỏ cơ chế entity expansion dựa trên DTD, nhưng XML **không có DTD** vẫn có thể là input rất lớn hoặc phức tạp:
+Rejecting DOCTYPE eliminates DTD-based entity expansion mechanisms, yet XML **without DTDs** can still be massive or complex:
 
-- Hàng triệu phần tử nhỏ.
-- Cấu trúc lồng sâu bất thường.
-- Text/attribute có độ dài rất lớn.
-- Namespace hoặc số lượng attributes quá nhiều.
-- Upload được nén cực mạnh trước khi giải nén.
-- Trường không hợp lệ gây xử lý tốn kém ở business logic.
-- Handler tạo log hoặc DB writes cho từng phần tử.
-- Nhiều request parse đồng thời làm cạn worker.
+- Millions of small elements.
+- Unusually deeply nested structures.
+- Extremely long text/attribute values.
+- Excessive namespaces or attributes.
+- Highly compressed uploads before decompression.
+- Invalid fields triggering expensive business-logic processing.
+- Handlers generating logs or DB writes for every element.
+- High concurrency of parse requests exhausting workers.
 
-### Ngân sách cần có
+### Required Budgets
 
-| Tài nguyên | Ví dụ giới hạn | Vì sao cần |
+| Resource | Limit Example | Why Needed |
 | --- | --- | --- |
-| Request body | Số bytes tối đa trước parse | Không để input khổng lồ chiếm RAM/network |
-| Decompressed size | Trần bytes sau giải nén | Giảm decompression bomb |
-| Document characters | Parser setting nếu hỗ trợ | Giới hạn lượng ký tự xử lý |
-| Element depth | Trần độ sâu | Tránh recursion/stack exhaustion |
-| Element count | Trần số node/event | Hạn chế DOM growth và handler work |
-| Attributes/element | Trần theo schema | Không xử lý map vô hạn |
-| Text per field | Max length theo nghiệp vụ | Không giữ string cực lớn |
-| CPU/wall time | Timeout/worker quota | Ngăn job kéo dài |
-| RAM | Memory limit/worker isolation | Không ảnh hưởng toàn bộ service |
-| Concurrency | Số jobs/requests theo tenant | Chống flood |
-| Output/log | Giới hạn bytes và redaction | Giảm leakage và log amplification |
+| Request body | Max bytes before parsing | Prevents giant input from exhausting RAM/network |
+| Decompressed size | Byte ceiling after decompression | Mitigates decompression bombs |
+| Document characters | Parser setting if supported | Bounds total processed characters |
+| Element depth | Depth ceiling | Prevents recursion/stack exhaustion |
+| Element count | Node/event ceiling | Limits DOM growth and handler work |
+| Attributes/element | Schema-based ceiling | Prevents unbounded map processing |
+| Text per field | Business-rule max length | Avoids holding huge strings |
+| CPU/wall time | Timeout/worker quota | Stops runaway jobs |
+| RAM | Memory limit/worker isolation | Prevents affecting the entire service |
+| Concurrency | Jobs/requests per tenant | Resists floods |
+| Output/logs | Byte limits and redaction | Reduces leakage and log amplification |
 
-**Chỉ đặt `MAX_XML_BYTES=200_000` trong code ví dụ không đủ** cho mọi tình huống. Với input stream, cần giới hạn **trong lúc đọc**, không chỉ sau khi đã buffer toàn bộ body. Với compressed uploads, giới hạn cả compressed và decompressed sizes.
+**Setting `MAX_XML_BYTES=200_000` in example code alone is insufficient** for every scenario. For input streams, enforce limits **while reading**, not only after buffering the entire body. For compressed uploads, cap both compressed and decompressed sizes.
 
-### 16.1. Không trao các đường dẫn từ XML cho OS/HTTP client
+### 16.1. Do Not Hand Paths from XML to OS/HTTP Clients
 
-Ngay cả sau khi parse an toàn, XML có thể chứa:
+Even after safe parsing, XML can contain:
 
 ```xml
 <report>
@@ -876,11 +876,11 @@ Ngay cả sau khi parse an toàn, XML có thể chứa:
 </report>
 ```
 
-Những giá trị này vẫn **chưa tin cậy**. Nếu backend sử dụng `sourceUrl` để fetch, phải có SSRF policy; nếu dùng `filePath` để mở file, phải có path validation và authorization. Cấm DTD chỉ ngăn **parser tự đọc thêm tài nguyên từ DTD**; không thay thế kiểm soát thao tác mà **application code** quyết định thực hiện.
+These values remain **untrusted**. If the backend uses `sourceUrl` to fetch, an SSRF policy is required; if it uses `filePath` to open a file, path validation and authorization are required. Prohibiting DTDs only prevents **the parser from reading extra resources from DTDs**; it does not replace controls over operations that **application code** chooses to execute.
 
-## 17. Tách DTD protection khỏi input validation và output encoding
+## 17. Separate DTD Protection from Input Validation and Output Encoding
 
-Một XML parser an toàn có thể trả về:
+A secure XML parser can return:
 
 ```xml
 <ticket>
@@ -889,34 +889,34 @@ Một XML parser an toàn có thể trả về:
 </ticket>
 ```
 
-Phần description trở thành chuỗi chứa ký tự `<` và `>` khi được đọc dưới dạng text. Nếu ứng dụng sau đó đưa chuỗi này vào HTML bằng `innerHTML`, có thể tạo ra **HTML injection**. Parser XML không có DTD **không tự HTML-escape output**.
+When read as text, `description` becomes a string containing `<` and `>` characters. If the application later injects this string into HTML via `innerHTML`, it can create **HTML injection**. An XML parser without DTDs **does not automatically HTML-escape output**.
 
-Tương tự:
-- Đưa text từ XML vào SQL cần **parameterized queries**, không nối string query.
-- Dùng giá trị XML trong XPath source cần **variable binding/allowlist**, không ghép biểu thức.
-- Đưa text vào shell command cần **argument list**, không shell string.
-- Dùng giá trị XML làm template source cần chính sách chống template injection.
-- Dùng URL trong XML để điều hướng/fetch cần URL scheme/host policy và authorization.
-- Dùng nội dung XML trong LLM prompt không biến nó thành chỉ thị đáng tin.
+Similarly:
+- Passing XML text into SQL requires **parameterized queries**, not string concatenation.
+- Using XML values in XPath source requires **variable binding/allowlists**, not expression concatenation.
+- Passing text into shell commands requires **argument lists**, not shell strings.
+- Using XML values as template source requires anti-template-injection policies.
+- Using URLs in XML for navigation/fetching requires URL scheme/host policies and authorization.
+- Using XML content in LLM prompts must not turn it into trusted instructions.
 
-**Phòng vệ phải áp dụng tại đúng sink tiếp theo.** Disable DTD bảo vệ biên giới XML parsing, không biến mọi giá trị đã parse thành dữ liệu an toàn cho mọi bộ diễn giải.
+**Defenses must be applied at each downstream sink.** Disabling DTDs secures the XML parsing boundary; it does not make parsed values safe for every interpreter.
 
-## 18. Kiểm thử: “DTD phải bị từ chối”, không chỉ “không thấy request ra mạng”
+## 18. Testing: "DTD Must Be Rejected", Not Just "No Outbound Network Request Observed"
 
-Một test chỉ xác nhận external entity không đọc được file vẫn có thể bỏ sót việc parser **chấp nhận internal DTD**. Với endpoint quy định không có DTD, acceptance criterion nên là:
+A test that only verifies an external entity could not read a file can still miss that the parser **accepted an internal DTD**. For endpoints specifying no DTDs, the acceptance criterion should be:
 
-> **Mọi tài liệu có khai báo DOCTYPE bị từ chối trước khi được xử lý nghiệp vụ**, bất kể DOCTYPE chỉ có internal subset, có external subset hoặc không khai báo entity nào.
+> **Every document containing a DOCTYPE declaration is rejected before business processing**, regardless of whether the DOCTYPE has only an internal subset, an external subset, or declares no entities at all.
 
-### 18.1. Bộ dữ liệu thử nghiệm không cần tài nguyên nhạy cảm
+### 18.1. Test Dataset Requiring No Sensitive Resources
 
-**Tài liệu A — XML thông thường, phải nhận:**
+**Document A — Ordinary XML, must be accepted:**
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <ticket><id>T-42</id><status>open</status></ticket>
 ```
 
-**Tài liệu B — internal DTD đơn giản, phải từ chối:**
+**Document B — Simple internal DTD, must be rejected:**
 
 ```xml
 <?xml version="1.0"?>
@@ -926,7 +926,7 @@ Một test chỉ xác nhận external entity không đọc được file vẫn c
 <ticket><id>T-42</id><status>open</status></ticket>
 ```
 
-**Tài liệu C — external DTD trỏ tới file giả định, phải từ chối:**
+**Document C — External DTD pointing to a dummy file, must be rejected:**
 
 ```xml
 <?xml version="1.0"?>
@@ -934,7 +934,7 @@ Một test chỉ xác nhận external entity không đọc được file vẫn c
 <ticket><id>T-42</id><status>open</status></ticket>
 ```
 
-**Tài liệu D — external entity nhưng không cần file thật, phải từ chối:**
+**Document D — External entity requiring no real file, must be rejected:**
 
 ```xml
 <?xml version="1.0"?>
@@ -944,16 +944,16 @@ Một test chỉ xác nhận external entity không đọc được file vẫn c
 <ticket><id>T-42</id><status>open</status></ticket>
 ```
 
-**Tài liệu E — DOCTYPE không có subset, cũng phải từ chối:**
+**Document E — DOCTYPE without a subset, must also be rejected:**
 
 ```xml
 <!DOCTYPE ticket>
 <ticket><id>T-42</id><status>open</status></ticket>
 ```
 
-Các ví dụ này chỉ nên chạy trong **môi trường test có quyền**. Không cần cấu hình parser để truy cập file nhạy cảm hay thực hiện network fetch thật. Với policy từ chối DOCTYPE, tất cả các tài liệu từ B đến E đều phải bị từ chối **dù file trong `SYSTEM` không tồn tại**.
+These examples should only be run in an **authorized test environment**. There is no need to configure the parser to access sensitive files or perform real network fetches. With a DOCTYPE-rejection policy, all documents B through E must be rejected **even when the file in `SYSTEM` does not exist**.
 
-### 18.2. Unit tests Python `defusedxml`
+### 18.2. Python `defusedxml` Unit Tests
 
 ```python
 import pytest
@@ -994,17 +994,17 @@ def test_predefined_xml_entities_still_work():
     assert root.text == "A & B"
 ```
 
-**Ý nghĩa:**
-- Test nhận XML bình thường.
-- Test **DOCTYPE không entity**, internal DTD và external DTD đều bị từ chối.
-- Test predefined `&amp;` vẫn hoạt động; không đánh đồng cấm DTD với cấm XML escaping.
-- Không cần tạo file thật để chứng minh parser từ chối DOCTYPE.
+**Meaning:**
+- Tests that normal XML is accepted.
+- Tests that **DOCTYPE without entities**, internal DTDs, and external DTDs are all rejected.
+- Tests that predefined `&amp;` still works; do not equate banning DTDs with banning XML escaping.
+- No real file is needed to prove the parser rejects DOCTYPE.
 
-Ở production, nếu một parser báo lỗi parse khác subtype `DTDForbidden` theo phiên bản hoặc adapter, cần test **đúng hợp đồng reject** và log lỗi nội bộ, không phụ thuộc duy nhất vào thông điệp lỗi.
+In production, if a parser raises a different parse error subtype than `DTDForbidden` across versions or adapters, test the **exact rejection contract** and internal error logging rather than relying solely on exception message text.
 
-### 18.3. JUnit test Java DOM
+### 18.3. Java DOM JUnit Tests
 
-Với `SecureDomXml.parse` ở mục 6:
+For `SecureDomXml.parse` in Section 6:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1053,74 +1053,74 @@ class SecureDomXmlTest {
 }
 ```
 
-Trong bài học, `assertThrows(Exception.class, ...)` minh họa acceptance criterion rộng. Bộ test sản phẩm nên kiểm tra **loại lỗi rõ ràng phù hợp parser** và bảo đảm không nhầm một lỗi cấu hình chung với “DTD đã được chặn”. Đặc biệt, cần có **positive test** hoạt động trên provider thực tế để chắc chắn parser không “chết hoàn toàn” vì cấu hình sai.
+In this lesson, `assertThrows(Exception.class, ...)` illustrates a broad acceptance criterion. Production test suites should assert **the specific parser-appropriate error type** and ensure a generic configuration error is not mistaken for "DTD was blocked". In particular, include a **positive test** running against the real provider to verify the parser is not "completely broken" due to misconfiguration.
 
-### 18.4. Negative test tài nguyên ngoài bằng file canary
+### 18.4. Negative Test for External Resources Using a Canary File
 
-Nếu cần chứng minh không có external resource access:
-1. Tạo file canary tạm chứa dữ liệu giả.
-2. Tạo một XML test có external DTD/entity trỏ đến file đó.
-3. Gọi parser trong môi trường test bị cô lập, không trao credential thật.
-4. Xác nhận input bị từ chối và không có data canary xuất hiện trong output/log.
-5. Dọn file và artifact test sau khi kết thúc.
+If you need to prove zero external resource access:
+1. Create a temporary canary file containing dummy data.
+2. Create a test XML containing an external DTD/entity pointing to that file.
+3. Invoke the parser in an isolated test environment with no real credentials.
+4. Confirm input is rejected and no canary data appears in outputs/logs.
+5. Clean up test files and artifacts afterward.
 
-Với policy **reject DOCTYPE**, thực tế không cần file tồn tại để test điều kiện đầu vào. Test canary chỉ hữu ích khi đang đánh giá một parser có nhiều đường nạp resource hoặc muốn kiểm tra lớp defense in depth.
+With a **reject DOCTYPE** policy, the file does not actually need to exist to test the input condition. Canary tests are mainly useful when evaluating a parser with multiple resource-loading paths or verifying defense-in-depth layers.
 
-## 19. Ma trận kiểm thử tổng hợp
+## 19. Comprehensive Test Matrix
 
-| Tình huống | Ranh giới cần kiểm tra | Kỳ vọng |
+| Scenario | Boundary to Test | Expectation |
 | --- | --- | --- |
-| XML không DOCTYPE | XML parser | Parse thành công nếu schema hợp lệ |
-| `<!DOCTYPE ticket>` | Reject DTD | Từ chối |
-| DTD nội bộ với entity đơn | Reject DTD | Từ chối, không expand |
-| DOCTYPE external subset | Reject DTD | Từ chối |
-| External general entity | XXE file/network | Từ chối trước khi resolve |
-| External parameter entity | XXE trong DTD | Từ chối |
-| XML chứa `&amp;` | Predefined XML entity | Hoạt động bình thường |
-| XML chứa numeric reference | Character reference | Hoạt động theo XML chuẩn |
-| XML rất sâu nhưng không DTD | Resource quota | Bị giới hạn |
-| XML nhiều attributes/nodes | Parser/business budget | Bị giới hạn |
-| Upload nén có decompression lớn | Decode boundary | Từ chối theo quota |
-| Parser không hỗ trợ feature | Secure configuration | Fail-closed, không fallback |
-| DOM an toàn, worker dùng parser khác | Consistency | Worker cũng từ chối DTD |
-| XSD từ `schemaLocation` ngoài | Schema resolution | Không tải tùy ý |
-| XSLT có external document lookup | Transform boundary | Không truy xuất ngoài policy |
-| XInclude trong pipeline | Include mechanism | Tắt nếu không cần |
-| Value từ XML đi vào HTML | Output XSS | Encode theo HTML context |
-| Value từ XML đi vào SQL | SQL injection | Prepared statement |
-| Value từ XML đi vào XPath | XPath injection | Variable binding/selector allowlist |
-| XML từ DB/queue được parse lại | Second-order XML handling | Cùng parser policy |
-| User A gửi XML chứa ID của B | Authorization | Không xử lý tài nguyên B |
-| Lỗi parse xuất thông tin file nội bộ | Information leakage | Trả lỗi chung, log tối thiểu |
-| Tăng JDK/parser version | Regression | Chạy lại tests chính sách |
-| Parser bật debug/tracing | Logging hygiene | Không ghi XML/secret không cần |
-| Network bị cắt | Defense in depth | Không tạo request ngoài ngay cả khi cấu hình sai |
+| XML without DOCTYPE | XML parser | Parses successfully if schema is valid |
+| `<!DOCTYPE ticket>` | Reject DTD | Rejected |
+| Internal DTD with simple entity | Reject DTD | Rejected, not expanded |
+| DOCTYPE external subset | Reject DTD | Rejected |
+| External general entity | File/network XXE | Rejected prior to resolution |
+| External parameter entity | XXE inside DTD | Rejected |
+| XML containing `&amp;` | Predefined XML entity | Works normally |
+| XML containing numeric reference | Character reference | Works per standard XML |
+| Very deep XML without DTD | Resource quota | Bounded |
+| XML with many attributes/nodes | Parser/business budget | Bounded |
+| Compressed upload with large decompression | Decode boundary | Rejected by quota |
+| Parser does not support feature | Secure configuration | Fail-closed, no fallback |
+| Secure DOM, worker uses different parser | Consistency | Worker also rejects DTD |
+| XSD from external `schemaLocation` | Schema resolution | Not fetched arbitrarily |
+| XSLT with external document lookup | Transform boundary | No access outside policy |
+| XInclude in pipeline | Include mechanism | Disabled if unneeded |
+| Value from XML entering HTML | Output XSS | Encoded per HTML context |
+| Value from XML entering SQL | SQL injection | Prepared statement |
+| Value from XML entering XPath | XPath injection | Variable binding/selector allowlist |
+| XML from DB/queue re-parsed | Second-order XML handling | Same parser policy |
+| User A sends XML containing B's ID | Authorization | B's resource is not processed |
+| Parse error outputs internal file info | Information leakage | Generic error returned, minimal logging |
+| JDK/parser version upgrade | Regression | Re-run policy tests |
+| Parser debug/tracing enabled | Logging hygiene | Avoid recording unnecessary XML/secrets |
+| Network disabled | Defense in depth | No outbound requests even if misconfigured |
 
-### 19.1. Fuzz/property-based tests
+### 19.1. Fuzz/Property-Based Tests
 
-Bên cạnh test cụ thể, sinh những tài liệu XML có:
-- Phần prolog và XML declaration hợp lệ/không hợp lệ.
-- Namespace, comments, processing instructions.
-- Các biến thể DOCTYPE với internal/external subset.
-- Nhiều attributes và phần tử lồng nhau.
-- Dữ liệu UTF-8 và các encoding XML được API hỗ trợ.
-- Character references và text chứa ký tự XML đặc biệt.
-- Cấu trúc độ sâu/độ dài sát giới hạn.
-- Field trùng lặp, thiếu field hoặc sai thứ tự theo schema.
-- XML bị cắt giữa chừng, sai tag hoặc namespace lạ.
+Alongside targeted tests, generate XML documents with:
+- Valid/invalid prologs and XML declarations.
+- Namespaces, comments, and processing instructions.
+- DOCTYPE variants with internal/external subsets.
+- Many attributes and nested elements.
+- UTF-8 data and other XML encodings supported by the API.
+- Character references and text containing special XML characters.
+- Structures near depth/length limits.
+- Duplicate fields, missing fields, or out-of-order schema elements.
+- Truncated XML, mismatched tags, or unknown namespaces.
 
-Bất biến cần chứng minh: **tài liệu có DOCTYPE luôn bị từ chối; tài liệu bình thường chỉ được xử lý khi thỏa schema, quyền và ngân sách tài nguyên**. Fuzz trong môi trường riêng, không chạy trên dữ liệu thật hoặc hạ tầng quan trọng.
+Invariant to prove: **documents containing DOCTYPE are always rejected; ordinary documents are processed only when satisfying schema, authorization, and resource budgets**. Fuzz in an isolated environment, never against real data or critical infrastructure.
 
-## 20. Logging và xử lý lỗi: không tạo lỗ rò mới
+## 20. Logging and Error Handling: Do Not Create New Leaks
 
-Một XML parser có thể tạo exception chứa:
-- URI external DTD đã khai báo.
-- Tên file hoặc system identifier.
-- Đoạn nội dung gần vị trí lỗi.
-- Vị trí dòng/cột và thông tin parser.
-- Stack trace của ứng dụng.
+An XML parser can raise exceptions containing:
+- Declared external DTD URIs.
+- Filenames or system identifiers.
+- Excerpts of content near the error location.
+- Line/column positions and parser details.
+- Application stack traces.
 
-Nếu ứng dụng trả nguyên exception cho client hoặc ghi nguyên XML vào log, có thể lộ dữ liệu nội bộ hoặc tạo log amplification. Hướng phù hợp:
+If the application returns raw exceptions to the client or writes raw XML to logs, internal data can leak or cause log amplification. Appropriate approach:
 
 ```python
 try:
@@ -1134,16 +1134,16 @@ except ValueError:
     raise InvalidRequest("XML document is not accepted")
 ```
 
-Đoạn `InvalidRequest` là exception nghiệp vụ minh họa. Thực tế nên:
-- Không log toàn XML, DOCTYPE payload hoặc dữ liệu riêng.
-- Log event code, request ID giả/đã validate, tổng bytes và parser policy reason.
-- Không phản hồi đường dẫn filesystem hoặc chi tiết service nội bộ.
-- Phân biệt user input sai, thiếu quyền và lỗi cấu hình parser ở tầng giám sát.
-- Không để hành vi log tạo thêm một sink template/HTML/SQL injection.
+`InvalidRequest` is an illustrative business exception. In practice:
+- Do not log full XML, DOCTYPE payloads, or private data.
+- Log event codes, server-generated/validated request IDs, total bytes, and parser policy reason.
+- Do not return filesystem paths or internal service details.
+- Distinguish bad user input, missing permissions, and parser configuration errors in monitoring.
+- Ensure logging behavior does not create another template/HTML/SQL injection sink.
 
-## 21. Tình huống thực tế: import XML đơn hàng từ đối tác
+## 21. Real-World Scenario: Partner Order XML Import
 
-Một ứng dụng nhận XML đơn hàng:
+An application receives order XML:
 
 ```xml
 <?xml version="1.0"?>
@@ -1154,86 +1154,86 @@ Một ứng dụng nhận XML đơn hàng:
 </order>
 ```
 
-Đối tác gửi file qua HTTPS hoặc message queue. Backend phân tích XML rồi cập nhật đơn hàng.
+Partners send files over HTTPS or a message queue. The backend parses the XML and updates orders.
 
-### 21.1. Thiết kế dễ mắc lỗi
+### 21.1. Error-Prone Design
 
 ```java
 DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
 DocumentBuilder parser = f.newDocumentBuilder();
 
-// RỦI RO: không có cấu hình DOCTYPE/DTD rõ ràng.
+// RISK: no explicit DOCTYPE/DTD configuration.
 Document doc = parser.parse(inputStream);
 ```
 
-Vấn đề:
-- Parser policy phụ thuộc vào provider/default.
-- Dữ liệu ngoài có thể chứa DOCTYPE/DTD mà nghiệp vụ không cần.
-- Process chạy với quyền DB/FS/network có thể cấp bề mặt tác động lớn nếu XXE tồn tại.
-- Một đường import khác có thể dùng SAX/StAX với cấu hình không giống nhau.
-- `tenantId` trong XML có thể bị sử dụng như bằng chứng quyền, trong khi đó chỉ là dữ liệu đối tác gửi.
+Issues:
+- Parser policy depends on provider/defaults.
+- External data may contain DOCTYPE/DTD unneeded by business logic.
+- Process running with DB/FS/network privileges offers a large impact surface if XXE exists.
+- Another import path may use SAX/StAX with inconsistent settings.
+- `tenantId` inside the XML may be treated as proof of permission, when it is merely partner-submitted data.
 
-### 21.2. Thiết kế đề xuất
+### 21.2. Recommended Design
 
-1. **Xác thực đối tác:** mTLS, chữ ký request hoặc cơ chế xác thực được triển khai đúng, kèm giới hạn số request.
-2. **Kiểm tra quyền:** đối tác nào được import cho tenant nào; không tin `tenantId` tự khai báo.
-3. **Giới hạn input:** bytes trước parse, số file, kích thước sau giải nén.
-4. **Parser policy:** dùng secure factory bắt buộc từ chối DOCTYPE; không fallback.
-5. **Schema validation:** XSD local đáng tin, không tải resource từ `schemaLocation` ngoài.
-6. **Semantic validation:** `orderId`, `total`, currency, field cardinality và tính toàn vẹn dữ liệu theo hợp đồng.
-7. **Data authorization:** mapping tenant/đối tác và quyền tạo/cập nhật order.
-8. **Persistence:** prepared statements hoặc ORM parameterization, không nối SQL từ giá trị XML.
-9. **Output:** trả mã lỗi chung; log metadata tối thiểu, không chứa toàn XML.
-10. **Deployment:** process ít quyền, network egress tối thiểu, timeout/CPU/RAM quota.
-11. **Consistency:** mọi worker/retry/batch imports dùng cùng parser security policy.
-12. **Testing:** DTD nội bộ, external entity, XSD includes, malformed XML, dữ liệu vượt quyền và quá size.
+1. **Partner authentication:** mTLS, request signatures, or properly implemented authentication, plus request rate limits.
+2. **Permission checks:** which partner is authorized to import for which tenant; never trust self-declared `tenantId`.
+3. **Input limits:** bytes before parsing, file count, decompressed size.
+4. **Parser policy:** use a secure factory that enforces rejecting DOCTYPE; no fallback.
+5. **Schema validation:** trusted local XSD, never fetching resources from external `schemaLocation`.
+6. **Semantic validation:** `orderId`, `total`, currency, field cardinality, and data integrity per contract.
+7. **Data authorization:** partner-to-tenant mapping and create/update order permissions.
+8. **Persistence:** prepared statements or ORM parameterization; never concatenate SQL from XML values.
+9. **Output:** return generic error codes; log minimal metadata without full XML.
+10. **Deployment:** least-privilege process, minimal network egress, timeout/CPU/RAM quotas.
+11. **Consistency:** all workers/retries/batch imports use the same parser security policy.
+12. **Testing:** internal DTD, external entity, XSD includes, malformed XML, unauthorized tenant data, and oversized payloads.
 
-### 21.3. Những câu hỏi cần trả lời khi review
+### 21.3. Questions to Answer During Review
 
-- Vì sao đơn hàng không cần DTD? Nếu đối tác vẫn gửi DTD, ta nên xử lý thay đổi giao thức thế nào?
-- Tại sao tắt external entities nhưng cho internal DTD chưa đủ cho trường hợp này?
-- Nếu một provider không hỗ trợ `disallow-doctype-decl`, hệ thống nên làm gì?
-- Vì sao `setExpandEntityReferences(false)` không phải bằng chứng chống XXE?
-- Nếu XSD validator tự tải import từ mạng, việc DOM parser đã tắt DTD có bảo vệ không?
-- Nếu XML chứa `tenantId=tenant-b`, đâu là nơi xác định quyền import?
-- Tại sao log raw parser exception hoặc toàn XML có thể tạo lộ thông tin?
-- Nếu XML đã parse an toàn nhưng `notes` được đưa vào HTML, cần lớp phòng vệ nào?
-- Nếu ứng dụng chuyển DOM qua một thư viện XSLT, còn phải review những resource access nào?
-- Test nào chứng minh **từ chối DOCTYPE**, thay vì chỉ không đọc được một file canary?
+- Why do orders not require DTDs? If a partner still sends DTDs, how should the protocol change be handled?
+- Why is disabling external entities while allowing internal DTDs insufficient here?
+- If a provider does not support `disallow-doctype-decl`, what should the system do?
+- Why is `setExpandEntityReferences(false)` not proof against XXE?
+- If the XSD validator fetches imports over the network, does disabling DTDs on the DOM parser protect against it?
+- If XML contains `tenantId=tenant-b`, where should import authorization be determined?
+- Why can logging raw parser exceptions or full XML cause information disclosure?
+- If XML is parsed safely but `notes` is inserted into HTML, what defense is still required?
+- If the application passes the DOM to an XSLT library, what additional resource accesses must be reviewed?
+- Which test proves **DOCTYPE rejection**, rather than merely failing to read a canary file?
 
-## 22. Checklist code review: Disable DTD
+## 22. Code Review Checklist: Disable DTD
 
-Khi gặp một đường xử lý XML chưa tin cậy:
+When reviewing any untrusted XML processing path:
 
-1. **Nguồn XML là gì?** HTTP, SOAP, upload, queue, file, DB, webhook, tài liệu đối tác?
-2. **Nghiệp vụ có thực sự cần DOCTYPE/DTD không?** Nếu không, hợp đồng phải cấm nó.
-3. **Parser cụ thể và version/provider nào?** DOM/SAX/StAX/lxml/XmlReader/khác?
-4. **Có cơ chế từ chối DOCTYPE thật không?** Đã test với internal DTD không chứa external URI?
-5. **External general/parameter entities và external DTD loading** có bị tắt phù hợp không?
-6. **Resolver** có thể mở file, network, catalog hoặc URI ngoài allowlist không?
-7. **Nếu không hỗ trợ security flag**, ứng dụng có fail-closed hay âm thầm bỏ qua?
-8. **Có fallback parser hoặc retry** bằng cấu hình mặc định không?
-9. **Có XInclude, XSD import/include, XSLT document()/stylesheet load** cần policy riêng không?
-10. **XML từ một parser có bị parse lại** ở worker, transformation, schema validation hay framework adapter không?
-11. **Input size/decompression, depth, nodes, attributes, text, CPU/RAM/time** có giới hạn không?
-12. **Process/worker** có quyền file/network/secret tối thiểu không?
-13. **Những giá trị XML** có được schema/semantic validate trước business action không?
-14. **Authorization** có kiểm tra principal/tenant/action/resource thay vì tin field XML không?
-15. **Lỗi/log/tracing** có tránh raw XML, file path và secret không?
-16. **Kết quả XML** có đi vào HTML/SQL/XPath/shell/template/LLM sink khác không?
-17. **Có test tích cực** rằng XML hợp lệ không DTD parse được không?
-18. **Có test tiêu cực** với DOCTYPE trống, internal DTD, external subset, external entity không?
-19. **Có audit phụ thuộc và kiểm thử regression** khi nâng cấp XML engine không?
-20. **Có tài liệu migration/exception** khi đối tác cũ buộc dùng DTD không?
+1. **What is the XML source?** HTTP, SOAP, upload, queue, file, DB, webhook, partner document?
+2. **Does business logic truly need DOCTYPE/DTD?** If not, the contract must forbid it.
+3. **Which exact parser and version/provider?** DOM/SAX/StAX/lxml/XmlReader/other?
+4. **Is DOCTYPE genuinely rejected?** Tested with an internal DTD containing no external URIs?
+5. **Are external general/parameter entities and external DTD loading** appropriately disabled?
+6. **Can the resolver** open files, network connections, catalogs, or URIs outside an allowlist?
+7. **If a security flag is unsupported**, does the application fail closed or silently ignore it?
+8. **Is there a parser fallback or retry** using default settings?
+9. **Are there XInclude, XSD import/include, or XSLT `document()`/stylesheet loads** requiring separate policies?
+10. **Is XML from one parser re-parsed** in a worker, transformation, schema validation, or framework adapter?
+11. **Are input size/decompression, depth, nodes, attributes, text, CPU/RAM/time** bounded?
+12. **Does the process/worker** have least-privilege file/network/secret access?
+13. **Are XML values** schema/semantically validated before business actions?
+14. **Does authorization** verify principal/tenant/action/resource instead of trusting XML fields?
+15. **Do errors/logs/tracing** avoid raw XML, file paths, and secrets?
+16. **Does XML output** flow into HTML/SQL/XPath/shell/template/LLM sinks?
+17. **Are there positive tests** verifying valid XML without DTDs parses?
+18. **Are there negative tests** with empty DOCTYPE, internal DTD, external subset, and external entity?
+19. **Are dependencies audited and regression tests run** when upgrading XML engines?
+20. **Are migration/exception records documented** when legacy partners must use DTDs?
 
-**Không nên đánh dấu “XXE fixed” chỉ vì một request thử không đọc được file ngoài.** Điều cần chứng minh ở endpoint không dùng DTD là **bất kỳ DOCTYPE nào cũng bị từ chối**, và mọi đường xử lý XML sau đó tuân cùng chính sách.
+**Do not mark "XXE fixed" just because one test request failed to read an external file.** What must be proven on endpoints not using DTDs is that **any DOCTYPE is rejected**, and every downstream XML path enforces the same policy.
 
-## 23. Tổng kết
+## 23. Summary
 
-**Disable DTD** là một phòng vệ ưu tiên khi ứng dụng xử lý XML từ nguồn chưa tin cậy nhưng **không cần Document Type Definition**. Từ chối `<!DOCTYPE ...>` loại bỏ khả năng tài liệu sử dụng internal/external DTD trong luồng parse, qua đó giảm nhiều đường XXE và entity expansion DoS.
+**Disable DTD** is a priority defense when an application processes untrusted XML **without needing Document Type Definitions**. Rejecting `<!DOCTYPE ...>` eliminates a document's ability to use internal or external DTDs during parsing, thereby preventing many XXE and entity expansion DoS vectors.
 
-Cần phân biệt **reject DOCTYPE** với **disable external entities**, **no-network** và **entity expansion limits**. Những lựa chọn sau có giá trị phòng vệ bổ sung nhưng không đồng nghĩa cấm toàn bộ DTD. Trên từng hệ sinh thái, cần chọn API thật sự hỗ trợ ranh giới đó: chẳng hạn **Java DOM/SAX `disallow-doctype-decl`**, **Python `defusedxml` với `forbid_dtd=True`**, **.NET `DtdProcessing.Prohibit`**; với StAX và parser khác, kiểm tra chính sách theo provider và **test hành vi từ chối**.
+Distinguish **reject DOCTYPE** from **disable external entities**, **no-network**, and **entity expansion limits**. The latter options provide supplementary defensive value but do not equate to banning all DTDs. Across ecosystems, select APIs that genuinely enforce that boundary: such as **Java DOM/SAX `disallow-doctype-decl`**, **Python `defusedxml` with `forbid_dtd=True`**, **.NET `DtdProcessing.Prohibit`**; for StAX and other parsers, verify provider policies and **test rejection behavior**.
 
-Cuối cùng, **một XML parser an toàn không tự biến dữ liệu XML thành đáng tin**. Vẫn cần authorization, schema/semantic validation, giới hạn CPU/RAM/bytes, chính sách XSD/XSLT/XInclude và output encoding ở những sink tiếp theo.
+Finally, **a secure XML parser does not automatically make XML data trustworthy**. Authorization, schema/semantic validation, CPU/RAM/byte limits, XSD/XSLT/XInclude policies, and output encoding at downstream sinks remain essential.
 
-Câu hỏi quan trọng nhất khi review: **“Nếu client gửi bất kỳ XML nào có DOCTYPE, liệu toàn bộ pipeline sẽ từ chối tài liệu đó trước khi mở tài nguyên hoặc xử lý nghiệp vụ — và chúng ta đã kiểm chứng điều đó trên đúng parser/phiên bản đang triển khai chưa?”**
+The key review question: **"If a client sends any XML containing a DOCTYPE, will the entire pipeline reject that document before opening resources or running business logic — and have we verified that on the exact deployed parser/version?"**

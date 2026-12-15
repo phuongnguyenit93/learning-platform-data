@@ -1,49 +1,49 @@
-# Mục tiêu của network monitoring: nhìn thấy, đánh giá và bảo vệ hệ thống mạng
+# Objectives of Network Monitoring: Seeing, Evaluating, and Protecting Network Systems
 
-Một cửa hàng trực tuyến có website vẫn mở được nhưng khách hàng không thanh toán được. Dashboard CPU máy chủ bình thường, firewall không báo lỗi, còn nhân viên hỗ trợ nhận phản ánh “trang rất chậm”. Lỗi có thể nằm ở DNS, tuyến đường Internet, kết nối tới dịch vụ thanh toán, mất gói giữa các node, TLS handshake, proxy, database hoặc chính ứng dụng. Nếu chỉ có chỉ số thiết bị “đang bật”, đội vận hành **không biết người dùng thực sự có đang sử dụng được dịch vụ hay không**.
+An online store has a website that still opens, yet customers cannot complete checkout. The server CPU dashboard looks normal, the firewall reports no errors, and support staff receive complaints that "the site is very slow." The fault could lie in DNS, the Internet path, connectivity to the payment service, packet loss between nodes, the TLS handshake, a proxy, the database, or the application itself. If operations only has a metric showing the device is "up," the team **does not know whether users can actually use the service**.
 
-**Network monitoring (giám sát mạng)** là quá trình thu thập, phân tích, đối chiếu và sử dụng dữ liệu về hạ tầng, đường truyền, kết nối, dịch vụ và lưu lượng để trả lời những câu hỏi có giá trị vận hành và bảo mật. Giám sát không chỉ vẽ biểu đồ băng thông hoặc kiểm tra một IP có trả lời `ping`: mục tiêu là **phát hiện sớm vấn đề, đánh giá mức ảnh hưởng, hỗ trợ khôi phục, giảm rủi ro xâm nhập và cải thiện kiến trúc theo bằng chứng**.
+**Network monitoring** is the process of collecting, analyzing, correlating, and using data about infrastructure, links, connections, services, and traffic to answer operationally and security-relevant questions. Monitoring is not just drawing bandwidth graphs or checking whether an IP responds to `ping`: the goal is to **detect problems early, assess blast radius, support recovery, reduce intrusion risk, and improve architecture based on evidence**.
 
-Bài học thuộc chương **Giám sát mạng và telemetry** của module **SECURITY_NETWORK_SECURITY**. Nội dung liên kết kiến thức về phân đoạn mạng, firewall, VPN, IDS/IPS, xác thực kết nối, DNS, mạng không dây, cloud và container với khả năng phân tích lưu lượng, nhận diện mối đe dọa, giám sát xâm nhập và xây dựng kiến trúc mạng an toàn.
+This lesson belongs to the **Network Monitoring and Telemetry** chapter of the **SECURITY_NETWORK_SECURITY** module. The content connects knowledge of network segmentation, firewalls, VPNs, IDS/IPS, connection authentication, DNS, wireless networks, cloud, and containers with the ability to analyze traffic, identify threats, monitor intrusions, and build secure network architectures.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Trình bày các **mục tiêu cốt lõi của network monitoring**: tính sẵn sàng, chất lượng, hiệu năng, an ninh, khắc phục sự cố, năng lực, thay đổi và kiểm chứng tuân thủ.
-2. Phân biệt **monitoring**, **telemetry**, **observability**, **troubleshooting**, **detection** và **incident response**.
-3. Chuyển mục tiêu nghiệp vụ thành **SLI/SLO, chỉ số, nguồn dữ liệu và ngưỡng cảnh báo** có thể kiểm chứng.
-4. Chọn đúng góc nhìn: thiết bị, interface, route, flow, DNS/TLS, ứng dụng, người dùng và hệ thống bảo mật.
-5. Giải thích khi nào sử dụng metrics, logs, traces, flow records, packet capture, synthetic probes và passive observation.
-6. Nhận biết các điểm mù của SNMP, NetFlow/IPFIX, sFlow, SPAN/TAP, cloud flow logs và telemetry trong Kubernetes.
-7. Thiết kế pipeline thu thập, lưu trữ, tương quan và cảnh báo với chính sách bảo mật và quản lý chi phí dữ liệu.
-8. Phân biệt sự cố mạng với sự cố DNS, TLS, application, identity hoặc database bằng quy trình điều tra.
-9. Lập bài thực hành có positive/negative controls, đánh giá độ tin cậy của dữ liệu và xây dựng runbook.
+1. Explain the **core objectives of network monitoring**: availability, quality, performance, security, troubleshooting, capacity, change validation, and compliance verification.
+2. Distinguish between **monitoring**, **telemetry**, **observability**, **troubleshooting**, **detection**, and **incident response**.
+3. Translate business objectives into verifiable **SLIs/SLOs, metrics, data sources, and alert thresholds**.
+4. Choose the right vantage point: device, interface, route, flow, DNS/TLS, application, user, and security systems.
+5. Explain when to use metrics, logs, traces, flow records, packet captures, synthetic probes, and passive observation.
+6. Recognize blind spots in SNMP, NetFlow/IPFIX, sFlow, SPAN/TAP, cloud flow logs, and Kubernetes telemetry.
+7. Design collection, storage, correlation, and alerting pipelines with security policies and data cost management.
+8. Distinguish network incidents from DNS, TLS, application, identity, or database incidents through an investigation workflow.
+9. Design lab exercises with positive/negative controls, assess data reliability, and build runbooks.
 
-> **Quy ước:** Toàn bộ tên mạng, IP, hostname, bản ghi log và số liệu minh họa trong bài là giả định; không phải dữ liệu đo được từ hệ thống thực. Các câu lệnh có thể quan sát thông tin nhạy cảm, chỉ sử dụng trong lab hoặc môi trường được cấp phép. Không chạy scans, capture payload hay thay cấu hình monitoring trên production khi chưa có phê duyệt và giới hạn dữ liệu.
+> **Convention:** All network names, IPs, hostnames, log entries, and illustrative figures in this lesson are hypothetical; they are not measurements from a real system. Commands may observe sensitive information and must only be used in a lab or authorized environment. Do not run scans, capture payloads, or modify monitoring configurations in production without approval and data scoping.
 
-## 1. Network monitoring trả lời những câu hỏi nào?
+## 1. What Questions Does Network Monitoring Answer?
 
-Một chương trình giám sát hữu ích bắt đầu từ **câu hỏi và hành động**, không bắt đầu từ việc cài phần mềm vẽ dashboard.
+A useful monitoring program starts with **questions and actions**, not with installing software to draw dashboards.
 
-### 1.1. Tám nhóm mục tiêu
+### 1.1. Eight Objective Groups
 
-| Mục tiêu | Câu hỏi cần trả lời | Kết quả mong muốn |
+| Objective | Question to Answer | Desired Outcome |
 |---|---|---|
-| **Availability** | Người dùng/ứng dụng có đi đến dịch vụ được không? | Phát hiện mất kết nối và khôi phục đúng ưu tiên |
-| **Performance** | Độ trễ, jitter, loss, throughput có đáp ứng nhu cầu không? | Chất lượng ổn định và biết nơi suy giảm |
-| **Reliability** | Kết nối có chập chờn, timeout, retry hoặc phụ thuộc một đường không? | Nhận biết lỗi gián đoạn và single point of failure |
-| **Security** | Có lưu lượng trái chính sách, dò quét, lateral movement hoặc exfiltration không? | Phát hiện hành vi đáng ngờ và hỗ trợ containment |
-| **Troubleshooting/IR** | Lỗi bắt đầu từ đâu, lúc nào, ảnh hưởng gì, do thay đổi nào? | Giảm thời gian phát hiện/chẩn đoán/khôi phục |
-| **Capacity** | Đường truyền, firewall, NAT, DNS, proxy có sắp quá tải không? | Lập kế hoạch nâng cấp đúng lúc |
-| **Change validation** | Sau deploy/đổi route/policy, các luồng hợp lệ và bị cấm còn đúng không? | Phát hiện regression nhanh |
-| **Evidence/governance** | Có bằng chứng về kết nối, chính sách và sự kiện cần thiết không? | Audit, tuân thủ, điều tra và cải tiến |
+| **Availability** | Can users/applications reach the service? | Detect connectivity loss and restore with proper priority |
+| **Performance** | Do latency, jitter, loss, and throughput meet requirements? | Stable quality and visibility into where degradation occurs |
+| **Reliability** | Are connections flaky, timing out, retrying, or dependent on a single path? | Identify intermittent failures and single points of failure |
+| **Security** | Is there policy-violating traffic, scanning, lateral movement, or exfiltration? | Detect suspicious behavior and support containment |
+| **Troubleshooting/IR** | Where did the fault start, when, what is affected, and due to which change? | Reduce detection/diagnosis/recovery time |
+| **Capacity** | Are links, firewalls, NAT, DNS, or proxies approaching overload? | Plan upgrades in a timely manner |
+| **Change validation** | After a deploy/route/policy change, do allowed and forbidden flows still behave properly? | Detect regressions quickly |
+| **Evidence/governance** | Is there evidence of connections, policies, and required events? | Audit, compliance, investigation, and improvement |
 
-Các nhóm có liên quan nhưng không thay thế nhau. Một đường mạng **còn hoạt động** có thể có độ trễ cao; một kết nối **nhanh** có thể đang mang dữ liệu trái phép; nhiều flow **bị từ chối** có thể chứng minh firewall hoạt động đúng, không nhất thiết hệ thống đang lỗi.
+These groups are related but do not replace each other. A network link that is **still up** can have high latency; a **fast** connection can be carrying unauthorized data; many **denied** flows can prove a firewall is working properly, not necessarily that the system is failing.
 
-### 1.2. Kịch bản thương mại điện tử
+### 1.2. E-Commerce Scenario
 
 ```mermaid
 flowchart LR
-    U["Khách hàng"] --> DNS["DNS resolver"]
+    U["Customer"] --> DNS["DNS resolver"]
     U --> CDN["CDN / WAF / LB"]
     CDN --> WEB["Frontend"]
     WEB --> API["Orders API"]
@@ -52,19 +52,19 @@ flowchart LR
     WEB --> ID["Identity Service"]
 ```
 
-Một câu hỏi **“Website có hoạt động?”** đòi nhiều quan sát:
+Answering **"Is the website working?"** requires multiple observations:
 
-- Domain có phân giải đúng ở nhiều resolver và vị trí người dùng?
-- HTTPS handshake hợp lệ, certificate còn hạn?
-- CDN/LB/WAF có đưa request tới frontend đúng endpoint?
-- `frontend` có gọi `orders-api` được không?
-- API có quyền và đường kết nối tới database/payment partner?
-- Tỷ lệ lỗi, độ trễ và retry đang thay đổi thế nào?
-- Firewall/NetworkPolicy có chặn **luồng không được phép**, đồng thời cho luồng nghiệp vụ?
+- Does the domain resolve properly across multiple resolvers and user locations?
+- Is the HTTPS handshake valid, and is the certificate unexpired?
+- Do the CDN/LB/WAF forward requests to the frontend at the right endpoint?
+- Can `frontend` call `orders-api`?
+- Does the API have permission and network connectivity to the database/payment partner?
+- How are error rates, latency, and retries changing?
+- Do Firewalls/NetworkPolicies block **unauthorized flows** while permitting business flows?
 
-Chỉ báo `router uptime = 100%` không đủ kết luận toàn bộ chuỗi này khỏe.
+An indicator like `router uptime = 100%` is not enough to conclude this entire chain is healthy.
 
-### 1.3. Quan sát phải dẫn đến quyết định
+### 1.3. Observation Must Lead to Decisions
 
 ```text
 Business outcome
@@ -82,80 +82,80 @@ Alert, investigation or capacity decision
 Action and post-action validation
 ```
 
-Nếu một metric không dẫn tới quyết định, hành động hoặc giải thích cụ thể, nên xem lại chi phí thu thập/lưu trữ của nó trước khi thêm vào dashboard.
+If a metric does not lead to a specific decision, action, or explanation, review its collection/storage cost before adding it to a dashboard.
 
-## 2. Monitoring, telemetry, observability và security detection
+## 2. Monitoring, Telemetry, Observability, and Security Detection
 
-### 2.1. Các khái niệm gần nhau
+### 2.1. Closely Related Concepts
 
-| Thuật ngữ | Trọng tâm | Ví dụ |
+| Term | Focus | Example |
 |---|---|---|
-| **Telemetry** | Dữ liệu được đo/phát ra từ hệ thống | Interface counters, flow records, DNS logs, traces |
-| **Monitoring** | Theo dõi trạng thái và so với điều kiện quan tâm | Cảnh báo packet loss > ngưỡng trong một khoảng |
-| **Observability** | Khả năng suy luận trạng thái nội bộ từ dữ liệu bên ngoài | Tìm nguyên nhân latency qua route, gateway, app và DB |
-| **Troubleshooting** | Quá trình chẩn đoán và loại trừ giả thuyết | So DNS, TCP handshake, TLS và application response |
-| **Security detection** | Phát hiện hành vi đáng ngờ/threat patterns | Pod web đột nhiên gọi nhiều host management ports |
-| **Incident response** | Tổ chức điều tra, containment, remediation, recovery | Cô lập workload, thu hồi token, giữ flow evidence |
+| **Telemetry** | Data measured/emitted by the system | Interface counters, flow records, DNS logs, traces |
+| **Monitoring** | Tracking state and comparing against conditions of interest | Alerting when packet loss > threshold over a window |
+| **Observability** | Ability to infer internal state from external data | Finding latency root cause across route, gateway, app, and DB |
+| **Troubleshooting** | Process of diagnosing and ruling out hypotheses | Comparing DNS, TCP handshake, TLS, and application response |
+| **Security detection** | Detecting suspicious behavior/threat patterns | A web Pod suddenly calling many host management ports |
+| **Incident response** | Organizing investigation, containment, remediation, and recovery | Isolating workload, revoking tokens, preserving flow evidence |
 
-Telemetry là **nguyên liệu**; monitoring là **cách sử dụng thường xuyên**; observability nhấn mạnh **khả năng giải thích cả những tình huống chưa dự đoán trước**. Không có bảo đảm rằng cứ thu thật nhiều logs là có observability tốt: dữ liệu thiếu identity, timestamp hoặc coverage vẫn có thể không trả lời được nguyên nhân.
+Telemetry is the **raw material**; monitoring is the **routine way of using it**; observability emphasizes **the ability to explain even unanticipated situations**. There is no guarantee that collecting lots of logs gives good observability: data lacking identity, timestamps, or coverage may still fail to answer the root cause.
 
-### 2.2. Monitoring có thể chủ động và thụ động
+### 2.2. Monitoring Can Be Active and Passive
 
-- **Active monitoring:** hệ thống chủ động tạo một lượng nhỏ traffic thử nghiệm như DNS lookup, HTTP request, TCP handshake, synthetic transaction, kiểm tra route hoặc đo latency có kiểm soát.
-- **Passive monitoring:** quan sát traffic và events thật từ interfaces, flow exports, logs, packet captures, proxies, IDS/IPS hoặc application instrumentation.
+- **Active monitoring:** the system proactively generates a small amount of test traffic such as DNS lookups, HTTP requests, TCP handshakes, synthetic transactions, route checks, or controlled latency measurements.
+- **Passive monitoring:** observing real traffic and events from interfaces, flow exports, logs, packet captures, proxies, IDS/IPS, or application instrumentation.
 
-Hai loại bổ sung cho nhau:
+The two approaches complement each other:
 
-| Phương pháp | Điểm mạnh | Giới hạn |
+| Method | Strengths | Limitations |
 |---|---|---|
-| Active probe | Kiểm tra trải nghiệm ngay cả khi traffic thật ít; phù hợp SLO ở một điểm đo | Probe không đại diện mọi users/path/IPv4/IPv6; có thể bị rate-limit |
-| Passive flows/logs | Phản ánh workload và đường traffic thật | Không thấy một đường **không có traffic**; có sampling và điểm mù |
-| Phối hợp | Probe phát hiện giảm chất lượng, flows/traces giúp truy nguyên | Cần đồng bộ thời gian, identity và dữ liệu |
+| Active probe | Checks experience even when real traffic is low; suits SLOs at a measurement point | Probes do not represent all users/paths/IPv4/IPv6; may be rate-limited |
+| Passive flows/logs | Reflects real workloads and traffic paths | Cannot see a path with **no traffic**; subject to sampling and blind spots |
+| Combined | Probes detect degradation; flows/traces help trace root cause | Requires synchronized time, identity, and data alignment |
 
-### 2.3. Bốn câu hỏi giám sát khác nhau
+### 2.3. Four Distinct Monitoring Questions
 
-Một website trả `200 OK` ở synthetic probe **không tự chứng minh**:
+A website returning `200 OK` on a synthetic probe **does not automatically prove**:
 
-1. Mọi người dùng đều truy cập được từ các ISP/quốc gia.
-2. Mọi chức năng nghiệp vụ như checkout đều thành công.
-3. Mọi workload được phép gọi đúng đối tượng.
-4. Các nguồn trái phép đã bị từ chối.
+1. Every user can access it across all ISPs/countries.
+2. Every business function such as checkout succeeds.
+3. Every workload is permitted to call its intended targets.
+4. Unauthorized sources are denied.
 
-Do đó, monitoring phải kết hợp **positive checks** cho đường hợp lệ, **negative checks** cho security policy và telemetry phục vụ điều tra.
+Therefore, monitoring must combine **positive checks** for valid paths, **negative checks** for security policies, and telemetry for investigation.
 
-## 3. Mục tiêu availability: không chỉ kiểm tra thiết bị “up”
+## 3. Availability Objective: Not Just Checking Whether a Device Is "Up"
 
-### 3.1. Ba mức tính sẵn sàng
+### 3.1. Three Levels of Availability
 
-| Cấp quan sát | Câu hỏi | Ví dụ tín hiệu |
+| Observation Level | Question | Example Signals |
 |---|---|---|
-| **Thiết bị/interface** | Thiết bị, link, tunnel, BGP neighbor còn hoạt động? | Interface oper status, tunnel session, routing adjacency |
-| **Đường kết nối** | Source A còn tới được destination B bằng protocol cần thiết? | TCP connect, DNS lookup, mTLS handshake |
-| **Dịch vụ/người dùng** | Chức năng cuối cùng có hoạt động? | Login, search, checkout, success/latency SLI |
+| **Device/interface** | Are the device, link, tunnel, and BGP neighbor still up? | Interface oper status, tunnel session, routing adjacency |
+| **Connection path** | Can source A still reach destination B over the required protocol? | TCP connect, DNS lookup, mTLS handshake |
+| **Service/user** | Is the end function working? | Login, search, checkout, success/latency SLI |
 
-Thiết bị `up` nhưng application `down` là tình huống hoàn toàn có thể xảy ra. Ngược lại, một switch port xuống có thể không gây gián đoạn người dùng nếu lưu lượng đã chuyển qua link dự phòng.
+A device being `up` while the application is `down` is entirely possible. Conversely, a switch port going down may not cause user disruption if traffic has shifted to a redundant link.
 
-### 3.2. Monitoring cần nhìn từ đúng vị trí
+### 3.2. Monitoring Must Observe from the Right Vantage Points
 
 ```mermaid
 flowchart TB
-    C1["User ở mạng di động"] --> S["Dịch vụ HTTPS"]
+    C1["Mobile network user"] --> S["HTTPS service"]
     C2["Office / VPN user"] --> S
-    C3["Pod nội bộ"] --> S
-    C4["Monitoring agent trong DC"] --> S
+    C3["Internal Pod"] --> S
+    C4["Monitoring agent in DC"] --> S
 ```
 
-Nếu probe đặt ngay trong datacenter vẫn thành công nhưng người dùng di động lỗi do DNS/CDN/ISP, một dashboard từ DC sẽ báo xanh. Nên chọn **vantage points** theo những nhóm người dùng và đường truy cập quan trọng:
+If a probe placed inside the datacenter succeeds while mobile users fail due to DNS/CDN/ISP, a DC-only dashboard will show green. Choose **vantage points** aligned with important user groups and access paths:
 
 - External/public Internet.
-- Văn phòng/chi nhánh, VPN hoặc ZTNA.
-- Region/AZ/cloud VPC khác nhau.
-- Kubernetes nodes/pods và ứng dụng nội bộ.
-- Đường dự phòng và DR site.
+- Offices/branches, VPN, or ZTNA.
+- Different regions/AZs/cloud VPCs.
+- Kubernetes nodes/pods and internal applications.
+- Backup paths and DR sites.
 
-Không cần probe mọi địa điểm trên thế giới; chọn các điểm có **ý nghĩa rủi ro** và đánh dấu phạm vi chưa bao phủ.
+You do not need to probe every location on Earth; pick **risk-meaningful** vantage points and mark uncovered scope.
 
-### 3.3. Health checks ở nhiều tầng
+### 3.3. Health Checks Across Layers
 
 ```text
 Ping / ICMP reply
@@ -165,68 +165,68 @@ Ping / ICMP reply
     ≠ Business transaction succeeded
 ```
 
-ICMP có thể bị chặn hoặc rate-limited, nên **ping fail không luôn là dịch vụ down**; ping thành công cũng không chứng minh HTTPS hợp lệ. Một synthetic checkout được kiểm soát có giá trị hơn `ping` khi cần đánh giá trải nghiệm thanh toán, nhưng phải dùng **giao dịch giả, không phát sinh thanh toán thật**.
+ICMP may be blocked or rate-limited, so **a failed ping does not always mean the service is down**; a successful ping does not prove HTTPS is valid either. A controlled synthetic checkout is more valuable than `ping` for evaluating payment experience, but it must use **dummy transactions that do not generate real charges**.
 
-### 3.4. SLI availability
+### 3.4. Availability SLI
 
-Ví dụ định nghĩa cho dịch vụ API:
+Example definition for an API service:
 
 \[
 \text{Availability SLI}
-= \frac{\text{số request hợp lệ có kết quả thành công}}
-{\text{tổng số request hợp lệ thuộc phạm vi SLI}}
+= \frac{\text{number of eligible requests with successful outcome}}
+{\text{total number of eligible requests within SLI scope}}
 \times 100\%.
 \]
 
-Phải định nghĩa rõ **request hợp lệ**: request nào bị loại, cách xử lý user-cancelled, bot, health checks, retry, các lỗi 4xx do user gây ra và lỗi upstream. Không lấy một tỷ lệ từ hệ thống A rồi so với SLO của hệ thống B có denominator khác.
+Clearly define **eligible requests**: which requests are excluded, and how user-cancelled requests, bots, health checks, retries, user-caused 4xx errors, and upstream errors are handled. Do not take a ratio from system A and compare it against system B's SLO with a different denominator.
 
-Ví dụ: 99.900 requests được đánh giá thành công trên 100.000 requests thuộc phạm vi ⇒ availability SLI = **99,9%**. Đây là phép tính minh họa, **không phải chỉ số thực tế**.
+Example: 99,900 requests evaluated as successful out of 100,000 in-scope requests ⇒ availability SLI = **99.9%**. This is an illustrative calculation, **not a real measurement**.
 
-### 3.5. Thời gian gián đoạn và error budget
+### 3.5. Downtime and Error Budget
 
-Nếu đặt SLO availability 99,9% trong một cửa sổ 30 ngày với cách đo dựa theo thời gian:
+If an availability SLO of 99.9% is set over a 30-day window using time-based measurement:
 
 \[
-30 \times 24 \times 60 \times (1 - 0{,}999) = 43{,}2\text{ phút}.
+30 \times 24 \times 60 \times (1 - 0{,}999) = 43{,}2\text{ minutes}.
 \]
 
-Số 43,2 phút là **error budget lý thuyết theo thời gian của cửa sổ 30 ngày**, không tự tương đương budget request-based SLO và không tính các ngoại lệ đo lường khác. Monitoring phải hỗ trợ đánh giá **budget consumption/burn rate** theo định nghĩa SLO thực tế.
+The figure of 43.2 minutes is the **theoretical time-based error budget over a 30-day window**; it is not automatically equivalent to a request-based SLO budget and does not account for other measurement exclusions. Monitoring must support evaluating **budget consumption/burn rate** according to the actual SLO definition.
 
-### 3.6. Reliability của failover
+### 3.6. Failover Reliability
 
-Một mạng có hai đường Internet, hai BGP peers hoặc hai VPN tunnels chưa chắc tự chuyển tuyến nhanh/đúng:
+A network with two Internet links, two BGP peers, or two VPN tunnels does not automatically fail over quickly or correctly:
 
-- Theo dõi trạng thái từng đường và thời gian failover.
-- Kiểm tra routing convergence và packet loss trong chuyển đổi.
-- Đo khả năng của đường dự phòng khi đường chính mất.
-- Xác định lỗi chung: cùng nhà mạng, nguồn điện, route controller, firewall state.
+- Track the state of each path and failover duration.
+- Verify routing convergence and packet loss during transition.
+- Measure backup path capacity when the primary path is lost.
+- Identify shared failure modes: same ISP, power source, route controller, or firewall state.
 
-**Khả dụng do dự phòng phải được kiểm chứng bằng thử nghiệm được phê duyệt**, không chỉ bằng sơ đồ có hai mũi tên.
+**Availability through redundancy must be verified by approved testing**, not merely by a diagram with two arrows.
 
-## 4. Mục tiêu performance: chất lượng kết nối có đủ cho ứng dụng?
+## 4. Performance Objective: Is Connection Quality Sufficient for the Application?
 
-### 4.1. Những chỉ số cốt lõi
+### 4.1. Core Metrics
 
-| Metric | Ý nghĩa | Sai lầm cần tránh |
+| Metric | Meaning | Pitfall to Avoid |
 |---|---|---|
-| **Latency** | Thời gian một packet/request đi đến nơi hoặc hoàn tất | Nhầm RTT với one-way delay |
-| **Jitter** | Biến thiên độ trễ theo thời gian | Coi ping trung bình là đủ cho thoại/video |
-| **Packet loss** | Tỷ lệ packet không tới/không được phản hồi theo phép đo | Suy mất gói từ ICMP rate-limit |
-| **Throughput** | Lượng dữ liệu truyền thực tế trong một đơn vị thời gian | Nhầm throughput với link capacity |
-| **Utilization** | Mức tải so với tốc độ interface được định nghĩa | Dùng một giá trị 5 phút để bỏ qua microburst |
-| **Errors/discards** | Frame errors, queue drops, buffer exhaustion | Gộp tất cả counter vào “network down” |
-| **Retransmissions** | TCP gửi lại segments do ACK/timeout/fast recovery | Mọi retransmission đều là do congestion |
-| **Connection setup** | DNS + TCP + TLS và app negotiation delay | Đổ lỗi cho mạng khi chính auth/server chậm |
+| **Latency** | Time for a packet/request to arrive or complete | Confusing RTT with one-way delay |
+| **Jitter** | Variation in latency over time | Treating average ping as sufficient for voice/video |
+| **Packet loss** | Ratio of packets not arriving/not responded to under the measurement method | Inferring packet loss from ICMP rate-limiting |
+| **Throughput** | Actual data transferred per unit of time | Confusing throughput with link capacity |
+| **Utilization** | Load relative to defined interface speed | Using a 5-minute average and missing microbursts |
+| **Errors/discards** | Frame errors, queue drops, buffer exhaustion | Lumping all counters into "network down" |
+| **Retransmissions** | TCP re-sending segments due to ACK/timeout/fast recovery | Assuming every retransmission is due to congestion |
+| **Connection setup** | DNS + TCP + TLS and app negotiation delay | Blaming the network when auth/server itself is slow |
 
-### 4.2. Ví dụ VoIP/video vs API
+### 4.2. VoIP/Video vs. API Example
 
-VoIP có thể nhạy với **jitter, one-way delay và packet loss**. API giao dịch có thể nhạy với **p95/p99 request latency, timeout, retries, TLS handshake**. Bulk backup lại chủ yếu quan tâm **throughput, congestion và completion window**.
+VoIP can be sensitive to **jitter, one-way delay, and packet loss**. Transactional APIs can be sensitive to **p95/p99 request latency, timeouts, retries, and TLS handshakes**. Bulk backups care primarily about **throughput, congestion, and completion windows**.
 
-Không dùng một ngưỡng `latency > 100 ms` chung cho mọi hệ thống. Cần xác định **business SLO**, protocol, path và baseline.
+Do not use a single `latency > 100 ms` threshold across all systems. Define **business SLOs**, protocols, paths, and baselines.
 
-### 4.3. Đọc percentiles đúng
+### 4.3. Reading Percentiles Correctly
 
-Một API có:
+An API has:
 
 ```text
 Median latency (p50):   25 ms
@@ -235,64 +235,64 @@ p99:                   650 ms
 Mean:                   80 ms
 ```
 
-Thì median đẹp không loại trừ các requests rất chậm ở đuôi phân phối. Khi người dùng phản ánh “thỉnh thoảng bị treo”, phân phối p95/p99 và correlated retries/timeouts có thể quan trọng hơn average.
+A good median does not rule out very slow requests in the distribution tail. When users report "intermittent freezes," p95/p99 distributions and correlated retries/timeouts can matter more than the average.
 
-**Không tính trung bình các p95/p99 của nhiều instance như thể đó là percentile toàn hệ thống.** Muốn percentile tổng hợp cần histogram/distribution có cùng đơn vị và bucket/schema phù hợp; còn client-side và server-side latency có thể khác.
+**Do not average the p95/p99 values of multiple instances as if that yields the system-wide percentile.** Aggregated percentiles require histograms/distributions with matching units and compatible buckets/schemas; also, client-side and server-side latencies can differ.
 
-### 4.4. Throughput và capacity
+### 4.4. Throughput and Capacity
 
-Với interface 1 Gbit/s, traffic vào trung bình 600 Mbit/s:
+With a 1 Gbit/s interface and average inbound traffic of 600 Mbit/s:
 
 \[
 \text{Utilization}_{\text{avg}}
 = \frac{600}{1000}\times100\%=60\%.
 \]
 
-Tuy nhiên 60% trung bình có thể vẫn kèm **microbursts** làm đầy buffers/drop packets. Các thiết bị/exporter lấy mẫu 1–5 phút có thể không thể nhìn thấy những đỉnh ngắn. Cần kết hợp queue drops, fine-grained telemetry khi hỗ trợ và application symptoms.
+However, 60% average utilization can still include **microbursts** that fill buffers and drop packets. Devices/exporters sampling at 1–5 minutes may fail to see short spikes. Combine queue drops, fine-grained telemetry when supported, and application symptoms.
 
-### 4.5. RTT khác one-way latency
+### 4.5. RTT Differs from One-Way Latency
 
-`ping` thường đo **round-trip time (RTT)**. Không chia đôi RTT rồi tuyên bố đó là độ trễ một chiều thực tế khi hai chiều có route hoặc queue khác nhau. Đo one-way delay cần đồng bộ thời gian và công cụ đo phù hợp; vẫn phải tính clock error và path asymmetry.
+`ping` typically measures **round-trip time (RTT)**. Do not divide RTT by two and claim that as the actual one-way delay when the two directions have different routes or queues. Measuring one-way delay requires time synchronization and appropriate measurement tools; clock error and path asymmetry must still be accounted for.
 
-### 4.6. TCP, UDP và QUIC
+### 4.6. TCP, UDP, and QUIC
 
-- **TCP:** quan sát handshake, retransmits, RTO, resets, congestion window (nếu có), connection setup và server latency.
-- **UDP:** không có TCP handshake; ứng dụng phải tự thể hiện loss/jitter/sequence hoặc dùng phép đo phù hợp.
-- **QUIC/HTTP/3:** thường chạy trên UDP/443 với phần lớn thông tin transport được mã hóa; network flow records không đọc được đầy đủ HTTP semantics.
+- **TCP:** observe handshakes, retransmits, RTOs, resets, congestion window (if available), connection setup, and server latency.
+- **UDP:** has no TCP handshake; the application must expose loss/jitter/sequence itself or use suitable measurements.
+- **QUIC/HTTP/3:** typically runs over UDP/443 with most transport information encrypted; network flow records cannot read full HTTP semantics.
 
-Một firewall thấy UDP/443 tăng không đủ kết luận đó là tấn công hoặc data exfiltration; cần service identity, endpoint, traffic profile và các tín hiệu bổ sung.
+A firewall seeing increased UDP/443 traffic is not enough to conclude it is an attack or data exfiltration; service identity, endpoint, traffic profile, and additional signals are needed.
 
-## 5. Mục tiêu security: nhìn thấy hành vi trái kỳ vọng và hỗ trợ phản ứng
+## 5. Security Objective: Seeing Unexpected Behavior and Supporting Response
 
-Security monitoring không đơn giản là “bật IDS để có alert”. Cần mô tả **tài sản cần bảo vệ, những hành vi cần phát hiện, nguồn bằng chứng và hành động tương ứng**.
+Security monitoring is not simply "turn on IDS to get alerts." It requires describing **assets to protect, behaviors to detect, evidence sources, and corresponding actions**.
 
-### 5.1. Những mục tiêu bảo mật cụ thể
+### 5.1. Specific Security Objectives
 
-| Mục tiêu | Dấu hiệu/telemetry hữu ích | Hành động có thể hỗ trợ |
+| Objective | Useful Signals/Telemetry | Actions Supported |
 |---|---|---|
-| Phát hiện quét/lateral movement | Nhiều đích/ports bất thường từ cùng workload | Điều tra process, identity và phạm vi |
-| Phát hiện exfiltration | Egress tới destination chưa duyệt, data volume/pattern đổi đột ngột | So endpoint, proxy/IAM/app logs |
-| Kiểm chứng segmentation | Expected DENY và CNI/firewall rule verdict | Xác nhận policy thực thi hoặc tìm bypass |
-| Phát hiện DNS abuse | Truy vấn bất thường, domains lạ, NXDOMAIN/entropy tăng | DNS/EDR correlation, review resolver |
-| Phát hiện authentication anomalies | VPN/ZTNA failures, mTLS errors, token misuse | Xác minh danh tính/session/issuer |
-| Phát hiện thay đổi hạ tầng trái phép | BGP route changes, firewall allow-all, public LB mới | Audit, risk assessment, rollback |
-| Cảnh báo giám sát bị suy giảm | IDS agent offline, flow export mất, log pipeline stale | Khôi phục telemetry, đánh giá exposure |
+| Detect scanning/lateral movement | Unusually many targets/ports from the same workload | Investigate process, identity, and scope |
+| Detect exfiltration | Egress to unapproved destinations, sudden data volume/pattern shift | Cross-check endpoint, proxy/IAM/app logs |
+| Verify segmentation | Expected DENY and CNI/firewall rule verdicts | Confirm policy enforcement or find bypasses |
+| Detect DNS abuse | Unusual queries, unfamiliar domains, rising NXDOMAIN/entropy | DNS/EDR correlation, review resolver |
+| Detect authentication anomalies | VPN/ZTNA failures, mTLS errors, token misuse | Verify identity/session/issuer |
+| Detect unauthorized infra changes | BGP route changes, allow-all firewall rules, new public LBs | Audit, risk assessment, rollback |
+| Alert on degraded monitoring | IDS agent offline, missing flow exports, stale log pipeline | Restore telemetry, assess exposure |
 
-**Không suy một kết nối lạ là độc hại chỉ từ IP hoặc port.** Một ứng dụng mới deploy hoặc backup job cũng có thể sinh traffic khác baseline. Detection cần context, độ tin cậy của tín hiệu và xác minh.
+**Do not infer an unfamiliar connection is malicious from IP or port alone.** A newly deployed application or backup job can also generate traffic outside baseline. Detection needs context, signal confidence, and verification.
 
-### 5.2. Monitoring vs IDS/IPS/NDR/SIEM
+### 5.2. Monitoring vs. IDS/IPS/NDR/SIEM
 
-- **Network monitoring:** đánh giá trạng thái, chất lượng, hành vi, reachability và rủi ro.
-- **IDS:** phát hiện patterns/tín hiệu xâm nhập; có thể dựa signature, protocol anomalies hoặc hành vi.
-- **IPS:** ngoài phát hiện còn có thể thực thi blocking tại điểm được triển khai.
-- **NDR:** phân tích network telemetry để tìm hành vi bất thường, lateral movement, C2/exfiltration theo khả năng sản phẩm.
-- **SIEM:** tập trung/tương quan events/logs từ nhiều nguồn, hỗ trợ rule/alert/incident workflow.
+- **Network monitoring:** evaluates state, quality, behavior, reachability, and risk.
+- **IDS:** detects intrusion patterns/signals; may rely on signatures, protocol anomalies, or behavior.
+- **IPS:** in addition to detection, can enforce blocking at the deployment point.
+- **NDR:** analyzes network telemetry to find anomalous behavior, lateral movement, or C2/exfiltration according to product capabilities.
+- **SIEM:** centralizes/correlates events/logs from multiple sources, supporting rules/alerts/incident workflows.
 
-Chúng có thể chia sẻ cùng telemetry, nhưng **monitoring tốt không đồng nghĩa IDS/IPS bao phủ mọi luồng**. Đặc biệt traffic TLS/QUIC mã hóa làm giảm khả năng inspect payload nếu không có decryption và quyền phù hợp.
+They may share the same telemetry, but **good monitoring does not mean IDS/IPS covers every flow**. In particular, encrypted TLS/QUIC traffic reduces payload inspection capability without decryption and proper authorization.
 
-### 5.3. Security monitoring phải biết điều gì là được phép
+### 5.3. Security Monitoring Must Know What Is Allowed
 
-Một flow từ `frontend` tới `database:5432` có thể bất thường dù chỉ gồm một connection. Ngược lại, một worker đọc DB hàng nghìn lần có thể là hành vi hợp lệ.
+A flow from `frontend` to `database:5432` can be anomalous even if it is just a single connection. Conversely, a worker reading the DB thousands of times can be legitimate behavior.
 
 ```text
 Asset inventory + allowed-flow matrix
@@ -306,97 +306,97 @@ Context (deploy, maintenance, business)
 Detection / investigation / action
 ```
 
-Không tự động huấn luyện danh sách allow chỉ từ **mọi observed traffic**: nếu traffic lúc baseline đã bao gồm một cuộc dò quét, hệ thống sẽ hợp thức hóa nó.
+Do not automatically train an allowlist purely from **all observed traffic**: if baseline traffic already included a scan, the system would legitimize it.
 
-### 5.4. Chặn đúng cũng cần được giám sát
+### 5.4. Proper Blocking Also Needs Monitoring
 
-Một `NetworkPolicy` hoặc firewall block từ source không được phép là **tín hiệu kiểm soát đang hoạt động**, không nhất thiết một incident. Cần nhận diện:
+A `NetworkPolicy` or firewall block from an unauthorized source is a **signal that the control is working**, not necessarily an incident. Identify:
 
-- Expected denies trong positive/negative test.
-- Unexpected denies gây gián đoạn ứng dụng.
-- Unexpected allows do policy broad hoặc đường bypass.
-- Một source tăng tần suất thử các forbidden destinations.
+- Expected denies in positive/negative tests.
+- Unexpected denies disrupting applications.
+- Unexpected allows caused by broad policies or bypass paths.
+- A source increasing its frequency of probing forbidden destinations.
 
-**Cảnh báo về failure of detection** quan trọng không kém alert detection: nếu CNI flow exporter/IDS sensor ngừng hoạt động, không có alert không có nghĩa mạng đang an toàn.
+**Alerting on failure of detection** is just as important as detection alerts: if a CNI flow exporter or IDS sensor stops working, zero alerts does not mean the network is safe.
 
-## 6. Mục tiêu troubleshooting: rút ngắn thời gian xác định nguyên nhân
+## 6. Troubleshooting Objective: Shortening Time to Root Cause
 
-### 6.1. Phân biệt triệu chứng và nguyên nhân
+### 6.1. Distinguishing Symptoms from Root Causes
 
-Khi người dùng báo “vào web rất chậm”, đừng mặc định network bandwidth không đủ. Những tình huống có thể cho triệu chứng giống nhau:
+When users report "the website is very slow," do not assume insufficient network bandwidth by default. Different conditions can produce identical symptoms:
 
-| Triệu chứng | Nguyên nhân có thể | Tín hiệu phân biệt |
+| Symptom | Possible Root Causes | Distinguishing Signals |
 |---|---|---|
-| DNS lookup timeout | Resolver unreachable, policy chặn DNS, server quá tải | DNS request/response, resolver health, egress policy |
-| TCP connection timeout | Route, firewall drop, packet loss, listener không phản hồi | SYN/SYN-ACK, flow verdict, route, listener |
-| TCP refused/reset | Service không listen, proxy/host trả RST, port sai | TCP flags, service/host logs |
+| DNS lookup timeout | Resolver unreachable, policy blocking DNS, server overloaded | DNS request/response, resolver health, egress policy |
+| TCP connection timeout | Route, firewall drop, packet loss, unresponsive listener | SYN/SYN-ACK, flow verdict, route, listener |
+| TCP refused/reset | Service not listening, proxy/host returning RST, wrong port | TCP flags, service/host logs |
 | TLS handshake failure | Certificate/CA/SNI/version/mTLS identity | TLS alert, proxy logs, certificate metadata |
-| HTTP 502/503 | Gateway không tới upstream, endpoints unready, backend lỗi | Gateway logs, EndpointSlice, upstream health |
-| HTTP 401/403 | Authentication/authorization hoặc WAF | Identity logs, gateway/app reason |
-| HTTP 200 nhưng chậm | DB query, app lock, congestion, connection pool | Distributed trace, DB latency, network RTT |
-| Chỉ một khu vực lỗi | ISP/path/CDN/DNS/geography | Multi-vantage probes, traceroute/routing, CDN logs |
+| HTTP 502/503 | Gateway cannot reach upstream, endpoints unready, backend error | Gateway logs, EndpointSlice, upstream health |
+| HTTP 401/403 | Authentication/authorization or WAF | Identity logs, gateway/app reason |
+| HTTP 200 but slow | DB query, app lock, congestion, connection pool | Distributed trace, DB latency, network RTT |
+| Failure in one region only | ISP/path/CDN/DNS/geography | Multi-vantage probes, traceroute/routing, CDN logs |
 
-Giám sát giúp thu hẹp giả thuyết và xác định **bước đầu tiên thất bại**, thay vì đổi nhiều thứ cùng lúc rồi không biết thay đổi nào thực sự sửa được lỗi.
+Monitoring helps narrow hypotheses and identify **the first failing step**, rather than changing multiple things at once and not knowing which change actually fixed the issue.
 
-### 6.2. “Mạng” có nhiều lớp
+### 6.2. "The Network" Has Many Layers
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng báo timeout"] --> B{"Tên đích phân giải được?"}
-    B -- Không --> D["DNS, resolver, policy, TTL/cache"]
-    B -- Có --> C{"Có route và reachability?"}
-    C -- Không --> E["Interface, IP, route, firewall, NAT"]
-    C -- Có --> F{"TCP/QUIC/TLS thiết lập được?"}
-    F -- Không --> G["Handshake, port, cert, MTU, conntrack"]
-    F -- Có --> H{"App response và authorization đúng?"}
-    H -- Không --> I["Proxy/app/DB/IAM logs, trace"]
-    H -- Có --> J["Latency distribution và intermittent failure"]
+    A["Application reports timeout"] --> B{"Does target name resolve?"}
+    B -- No --> D["DNS, resolver, policy, TTL/cache"]
+    B -- Yes --> C{"Are route and reachability present?"}
+    C -- No --> E["Interface, IP, route, firewall, NAT"]
+    C -- Yes --> F{"Can TCP/QUIC/TLS be established?"}
+    F -- No --> G["Handshake, port, cert, MTU, conntrack"]
+    F -- Yes --> H{"Are app response and authorization correct?"}
+    H -- No --> I["Proxy/app/DB/IAM logs, trace"]
+    H -- Yes --> J["Latency distribution and intermittent failure"]
 ```
 
-Mỗi nhánh gợi ý nguồn dữ liệu; không nhất thiết phép thử nào cũng áp dụng được cho mọi giao thức. Ví dụ UDP/QUIC không dùng TCP three-way handshake.
+Each branch suggests data sources; not every test applies to every protocol. For example, UDP/QUIC does not use a TCP three-way handshake.
 
-### 6.3. Giảm MTTR là kết quả, không phải số lượng dashboard
+### 6.3. Reducing MTTR Is the Outcome, Not Dashboard Count
 
-Các mốc có thể đo:
+Measurable milestones:
 
-- **Detection time:** từ khi tác động bắt đầu đến lúc tín hiệu giám sát nhận thấy.
-- **Triage time:** từ cảnh báo đến khi xác định phạm vi và ưu tiên.
-- **Diagnosis time:** đến khi có giả thuyết đủ bằng chứng và phạm vi nguyên nhân.
-- **Containment/recovery time:** đến khi giảm hoặc chấm dứt ảnh hưởng.
-- **Verification time:** xác nhận dịch vụ phục hồi và không tạo lỗ hổng.
+- **Detection time:** from impact start until monitoring signals detect it.
+- **Triage time:** from alert until scope and priority are determined.
+- **Diagnosis time:** until a hypothesis has sufficient evidence and root-cause scope.
+- **Containment/recovery time:** until impact is reduced or ended.
+- **Verification time:** confirming service recovery and that no vulnerability was introduced.
 
-MTTD/MTTR có nhiều định nghĩa trong tổ chức; cần công bố **start/end timestamps và điều kiện đo**. Không so chỉ số của hai đội khi một đội tính MTTR từ alert, đội khác từ khi người dùng đầu tiên bị ảnh hưởng.
+MTTD/MTTR have different definitions across organizations; publish **start/end timestamps and measurement conditions**. Do not compare metrics between two teams when one measures MTTR from alert time and the other from first impacted user.
 
-### 6.4. Monitoring phải lưu được trạng thái trước sự cố
+### 6.4. Monitoring Must Preserve Pre-Incident State
 
-Một incident có thể chỉ xảy ra vài phút. Nếu:
+An incident may last only a few minutes. If:
 
-- Metrics chỉ được tổng hợp mỗi 15 phút,
-- Logs đã bị xoay,
-- Flow exporter gửi bản ghi trễ hoặc bị drop,
-- Không có topology/route/policy version trước change,
+- Metrics are only aggregated every 15 minutes,
+- Logs have already rotated out,
+- Flow exporters send records late or drop them,
+- There is no pre-change topology/route/policy version,
 
-thì đội vận hành rất khó truy nguyên. Cần lựa chọn **sampling interval, retention, timestamp, labels, change events và aggregation** theo tốc độ xảy ra sự cố và yêu cầu điều tra, trong giới hạn chi phí và quyền riêng tư.
+then operations will struggle to trace the cause. Choose **sampling intervals, retention, timestamps, labels, change events, and aggregation** according to incident speed and investigation needs, within cost and privacy limits.
 
-## 7. Mục tiêu capacity: dự đoán điểm nghẽn trước khi ảnh hưởng người dùng
+## 7. Capacity Objective: Predicting Bottlenecks Before Users Are Impacted
 
-### 7.1. Không chỉ theo dõi bandwidth
+### 7.1. Do Not Monitor Bandwidth Alone
 
-Một firewall/proxy/VPN concentrator có thể bị giới hạn bởi:
+A firewall/proxy/VPN concentrator can be constrained by:
 
-- Concurrent connections và connection setup rate.
+- Concurrent connections and connection setup rate.
 - NAT/conntrack table capacity.
-- CPU cho TLS/IPsec encryption.
-- Packet-per-second, small packet overhead.
+- CPU for TLS/IPsec encryption.
+- Packets per second and small-packet overhead.
 - Memory/queue/buffer limits.
 - Session/license/tunnel limits.
 - Logging/export throughput.
-- DNS requests per second và cache hit ratio.
-- Control-plane capacity như BGP routes, policy updates hoặc CNI endpoint count.
+- DNS requests per second and cache hit ratio.
+- Control-plane capacity such as BGP routes, policy updates, or CNI endpoint count.
 
-Một interface mới chạy 40% băng thông vẫn có thể overload CPU vì xử lý TLS connections nhỏ.
+An interface at only 40% bandwidth can still overload CPU processing small TLS connections.
 
-### 7.2. Một ví dụ capacity planning
+### 7.2. A Capacity Planning Example
 
 ```text
 Link nominal capacity:            1 Gbit/s
@@ -405,59 +405,59 @@ Growth estimate:                 10% / month
 Business threshold for review:  80% sustained utilization
 ```
 
-Nếu growth thực sự gần 10%/tháng và không thay đổi kiến trúc, dự đoán tháng kế tiếp:
+If growth is actually near 10%/month with no architectural change, next month's forecast is:
 
 \[
 700 \times 1{,}10 = 770 \text{ Mbit/s}.
 \]
 
-Sau hai tháng:
+After two months:
 
 \[
 700 \times 1{,}10^2 = 847 \text{ Mbit/s}.
 \]
 
-Như vậy ngưỡng review 800 Mbit/s có thể bị vượt trong khoảng **hai tháng** theo giả định minh họa. Nhưng capacity planning không chỉ tuyến tính: traffic seasonality, traffic mix, compression, burst, CDN caching và thay đổi ứng dụng có thể làm dự báo sai.
+Thus the 800 Mbit/s review threshold could be exceeded in about **two months** under these illustrative assumptions. However, capacity planning is not purely linear: traffic seasonality, traffic mix, compression, bursts, CDN caching, and application changes can make forecasts inaccurate.
 
-### 7.3. Planning cho failover
+### 7.3. Planning for Failover
 
-Hai đường WAN mỗi đường 1 Gbit/s và mỗi đường chịu 700 Mbit/s ở thời điểm cao điểm không nhất thiết đáp ứng được **mất một đường**: 1,4 Gbit/s tổng tải không thể tự chuyển hết sang 1 Gbit/s nếu không có giảm tải hoặc giới hạn.
+Two 1 Gbit/s WAN links each carrying 700 Mbit/s at peak cannot necessarily survive **losing one link**: 1.4 Gbit/s of combined load cannot simply shift onto 1 Gbit/s without shedding or rate-limiting traffic.
 
-Giám sát capacity cần đo:
+Capacity monitoring should measure:
 
-1. Tải bình thường và tải đỉnh.
-2. Headroom sau khi mất một thành phần (N-1) theo thiết kế.
-3. Độ trễ/packet loss và ứng dụng ở trạng thái degraded.
-4. Thời gian khôi phục, ưu tiên QoS và rate limiting.
+1. Normal load and peak load.
+2. Headroom after losing one component (N-1) per design.
+3. Latency/packet loss and application behavior in degraded state.
+4. Recovery time, QoS prioritization, and rate limiting.
 
-### 7.4. Phát hiện trend và saturation
+### 7.4. Detecting Trends and Saturation
 
-Biểu đồ dài hạn hữu ích cho:
+Long-term graphs are useful for:
 
-- Ngày/giờ cao điểm, mùa vụ.
-- Trạng thái đủ/thiếu headroom qua từng region.
-- Dự đoán port/link/firewall/NAT session exhaustion.
-- So sánh sau thay đổi routing, CDN, compression hoặc network policies.
-- Lựa chọn nâng cấp đúng thành phần thay vì nâng cấp mọi thiết bị.
+- Peak days/hours and seasonality.
+- Sufficient/insufficient headroom across regions.
+- Predicting port/link/firewall/NAT session exhaustion.
+- Comparing before and after routing, CDN, compression, or network policy changes.
+- Choosing to upgrade the right component instead of upgrading every device.
 
-Không chỉ dựa vào throughput trung bình; khi user complaints xuất hiện, cần **p95/p99, burst windows và drop metrics** theo khả năng exporter.
+Do not rely solely on average throughput; when user complaints appear, check **p95/p99, burst windows, and drop metrics** as supported by exporters.
 
-## 8. Bản đồ nguồn dữ liệu: mỗi loại telemetry nói được gì?
+## 8. Data Source Map: What Can Each Telemetry Type Tell Us?
 
-### 8.1. Sáu họ dữ liệu quan trọng
+### 8.1. Six Key Data Families
 
-| Loại | Dữ liệu điển hình | Giỏi trả lời | Không đủ để trả lời |
+| Type | Typical Data | Good at Answering | Insufficient to Answer |
 |---|---|---|---|
-| **Metrics** | Time series counters, gauges, histograms | Tình trạng và xu hướng, SLO, capacity | Ai đã gửi một request cụ thể nếu thiếu labels/logs |
-| **Logs/events** | Syslog, firewall decisions, auth events | Điều gì xảy ra, lỗi gì, policy change | Toàn bộ packet path nếu không thu tại đủ điểm |
-| **Flow records** | Source/dest IP, port, protocol, bytes, timestamps | Ai nói chuyện với ai, bao nhiêu, khi nào | Full payload, HTTP URL/JWT do TLS mã hóa |
-| **Traces** | Spans/calls giữa dịch vụ | Request chậm tại hop nào | Mọi packet bị drop trước instrumentation |
-| **Packets/PCAP** | Headers và payload tại capture point | Protocol-level timing/retransmission/handshake | Toàn topology hoặc plaintext khi traffic mã hóa |
-| **Synthetic probes** | DNS/TCP/TLS/HTTP/transaction test | Đường nào còn hoạt động từ điểm đo | Full user population và root cause chỉ từ pass/fail |
+| **Metrics** | Time-series counters, gauges, histograms | State and trends, SLOs, capacity | Who sent a specific request if labels/logs are missing |
+| **Logs/events** | Syslog, firewall decisions, auth events | What happened, what error, policy changes | Full packet path if not collected at enough points |
+| **Flow records** | Source/dest IP, port, protocol, bytes, timestamps | Who talked to whom, how much, when | Full payload, HTTP URL/JWT due to TLS encryption |
+| **Traces** | Spans/calls across services | Which hop slowed the request down | Any packet dropped before instrumentation |
+| **Packets/PCAP** | Headers and payload at capture point | Protocol-level timing/retransmission/handshake | Whole topology or plaintext when traffic is encrypted |
+| **Synthetic probes** | DNS/TCP/TLS/HTTP/transaction tests | Which paths work from measurement vantage | Full user population and root cause from pass/fail alone |
 
-**Không có nguồn nào là “nguồn sự thật duy nhất” cho mọi câu hỏi.** Nên kết hợp ít nhất hai loại độc lập ở những services có độ quan trọng cao.
+**No single source is the "single source of truth" for every question.** Combine at least two independent types for high-criticality services.
 
-### 8.2. Góc nhìn endpoint, network và application
+### 8.2. Endpoint, Network, and Application Perspectives
 
 ```mermaid
 flowchart LR
@@ -467,85 +467,85 @@ flowchart LR
     D -->|"Trace, DB/query logs"| E["Database"]
 ```
 
-Một gateway thấy request vào nhưng backend không ghi log:
+If a gateway sees an incoming request but the backend logs nothing:
 
-- Gateway có thể đã reject trước khi forward.
-- Route/NetworkPolicy có thể drop giữa gateway và Pod.
-- App có thể không có endpoint hoặc instrumentation.
+- The gateway may have rejected it before forwarding.
+- A route/NetworkPolicy may have dropped it between the gateway and the Pod.
+- The app may lack the endpoint or instrumentation.
 
-Phải xác định **điểm đặt sensor** và xem missing events là do **không có traffic** hay do sensor không nhìn thấy.
+Determine **sensor placement** and distinguish whether missing events mean **no traffic occurred** or the sensor could not observe it.
 
-## 9. Metrics: từ interface counters tới SLI và cảnh báo
+## 9. Metrics: From Interface Counters to SLIs and Alerts
 
-### 9.1. Counter, gauge và histogram
+### 9.1. Counter, Gauge, and Histogram
 
-| Kiểu | Mô tả | Ví dụ |
+| Type | Description | Example |
 |---|---|---|
-| **Counter** | Giá trị thường tăng, reset khi process/thiết bị restart | Octets received, packets dropped, request errors |
-| **Gauge** | Giá trị hiện thời có thể tăng hoặc giảm | Active connections, CPU%, current BGP peers |
-| **Histogram/distribution** | Phân bố số quan sát theo buckets/series | Request latency, packet size, connection setup time |
+| **Counter** | Monotonically increasing value, resets on process/device restart | Octets received, packets dropped, request errors |
+| **Gauge** | Current value that can go up or down | Active connections, CPU%, current BGP peers |
+| **Histogram/distribution** | Distribution of observations across buckets/series | Request latency, packet size, connection setup time |
 
-Đối với counters, không nên chỉ lấy `counter_t2 - counter_t1` mà bỏ qua **reset/wrap/counter discontinuity**. Sử dụng công cụ hiểu reset/wrap và quan sát exporter uptime. Đối với histogram, bucket boundaries, sample count và label cardinality phải được quản lý.
+For counters, do not simply compute `counter_t2 - counter_t1` while ignoring **resets/wraps/counter discontinuities**. Use tools that handle resets/wraps and monitor exporter uptime. For histograms, bucket boundaries, sample counts, and label cardinality must be managed.
 
-### 9.2. Ví dụ chuyển byte counter thành băng thông
+### 9.2. Example Converting Byte Counter to Bandwidth
 
-Giả sử counter octets tăng 75.000.000 octets trong 10 giây:
+Suppose the octet counter increases by 75,000,000 octets in 10 seconds:
 
 \[
 \text{bps} = \frac{75{,}000{,}000 \times 8}{10}
   = 60{,}000{,}000 \text{ bit/s} = 60 \text{ Mbit/s}.
 \]
 
-Đây là mức **trung bình trong cửa sổ 10 giây**, không phải peak tức thời. Nếu counter reset, đổi interface, wrap hoặc có missing samples thì phép tính cần được xử lý tương ứng.
+This is the **average over the 10-second window**, not an instantaneous peak. If the counter resets, the interface changes, wraps, or samples are missing, the calculation must handle those conditions appropriately.
 
-### 9.3. Mẫu truy vấn time-series dạng PromQL
+### 9.3. PromQL-Style Time-Series Query Patterns
 
-Trong một hệ thống Prometheus có sẵn metric tương thích:
+In a Prometheus system with compatible metrics available:
 
 ```promql
-# Ví dụ rate trung bình của octets inbound (đơn vị bit/s).
+# Example average rate of inbound octets (in bit/s).
 rate(ifHCInOctets[5m]) * 8
 ```
 
-Tuy nhiên `ifHCInOctets` là tên **SNMP MIB object**, không đảm bảo exporter đặt metric đúng như vậy hay có đủ labels trong môi trường thật. Có thể cần dùng exporter-specific metric như `ifHCInOctets{...}` hoặc transform phù hợp. Truy vấn trên chỉ minh họa nguyên tắc lấy `rate` của counter rồi đổi octets → bits.
+However, `ifHCInOctets` is an **SNMP MIB object** name; there is no guarantee an exporter names the metric identically or provides sufficient labels in a real environment. You may need an exporter-specific metric such as `ifHCInOctets{...}` or an appropriate transform. The query above only illustrates the principle of taking `rate` of a counter and converting octets → bits.
 
-Với tỷ lệ HTTP errors, nếu đã có counters theo service:
+For HTTP error ratio, if per-service counters exist:
 
 ```promql
-# Ví dụ logic; tên metric và labels phải thay theo instrumentation thật.
+# Logic example; metric names and labels must match actual instrumentation.
 sum(rate(http_requests_total{service="orders-api",status=~"5.."}[5m]))
 /
 sum(rate(http_requests_total{service="orders-api"}[5m]))
 ```
 
-**Cần bảo vệ trường hợp mẫu số bằng 0**, thiếu data hoặc một metric có cardinality/sampling khác. Một HTTP 5xx ratio không tự là mạng lỗi; phải liên kết gateway/DB/network telemetry.
+**Protect against zero denominators**, missing data, or mismatched cardinality/sampling between metrics. An HTTP 5xx ratio alone does not mean a network failure; correlate gateway/DB/network telemetry.
 
-### 9.4. Missing metrics cũng là tín hiệu
+### 9.4. Missing Metrics Are Also a Signal
 
-Khi một exporter ngừng gửi metric, một số dashboard có thể:
+When an exporter stops sending metrics, some dashboards may:
 
-- Hiển thị giá trị cuối cùng và trông “ổn”.
-- Hiển thị khoảng trống hoặc `no data`.
-- Tính trung bình chỉ trên các instances còn báo cáo.
-- Không kích hoạt ngưỡng vì series đã biến mất.
+- Display the last value and look "fine."
+- Display gaps or `no data`.
+- Average only over still-reporting instances.
+- Fail to trigger thresholds because the series vanished.
 
-Monitoring cần cảnh báo **`up`/scrape errors, missing expected targets, exporter queue drops, stale heartbeats**, và phân biệt *thiết bị thật sự không hoạt động* với *hệ thống giám sát không còn quan sát được*.
+Monitoring should alert on **`up`/scrape errors, missing expected targets, exporter queue drops, and stale heartbeats**, distinguishing *a device truly down* from *the monitoring system losing visibility*.
 
-### 9.5. Label cardinality và chi phí
+### 9.5. Label Cardinality and Cost
 
-Không nên dùng `source_ip`, `request_id`, `user_id` hoặc `pod_uid` không giới hạn làm labels cho mọi time series: cardinality tăng rất nhanh, gây tốn RAM/storage và giảm độ tin cậy của Prometheus-like backends.
+Do not use unbounded `source_ip`, `request_id`, `user_id`, or `pod_uid` as labels on every time series: cardinality grows rapidly, consuming RAM/storage and degrading the reliability of Prometheus-like backends.
 
-Giữ labels có tính phân nhóm ổn định như `service`, `cluster`, `region`, `interface`, `policy_action`; đưa high-cardinality identifiers vào logs/traces/flow storage có index/retention phù hợp.
+Keep stable grouping labels like `service`, `cluster`, `region`, `interface`, `policy_action`; place high-cardinality identifiers in logs/traces/flow storage with appropriate indexing and retention.
 
-### 9.6. Đồng bộ thời gian
+### 9.6. Time Synchronization
 
-Metrics, logs và flow records chỉ tương quan tốt khi **clocks có độ lệch được biết và đủ nhỏ** cho mục tiêu phân tích. Dùng NTP/chrony/PTP theo yêu cầu; lưu timestamp kèm timezone/UTC và nhận biết event-time vs ingestion-time.
+Metrics, logs, and flow records only correlate well when **clock skew is known and small enough** for the analysis goal. Use NTP/chrony/PTP as required; store timestamps with timezone/UTC and distinguish event-time vs. ingestion-time.
 
-Ví dụ một firewall gửi log chậm 90 giây không có nghĩa request của ứng dụng xảy ra muộn 90 giây. Nếu không phân biệt event timestamp và collector receipt timestamp, timeline incident sẽ sai.
+For example, a firewall delivering logs 90 seconds late does not mean the application request happened 90 seconds later. Failing to distinguish event timestamp from collector receipt timestamp produces an incorrect incident timeline.
 
-## 10. Logs, syslog, events và cấu hình thay đổi
+## 10. Logs, Syslog, Events, and Configuration Changes
 
-### 10.1. Một log hữu ích nên chứa gì?
+### 10.1. What Should a Useful Log Contain?
 
 ```json
 {
@@ -562,24 +562,24 @@ Ví dụ một firewall gửi log chậm 90 giây không có nghĩa request củ
 }
 ```
 
-Đây là **schema minh họa** do bài viết tạo, không phải định dạng mặc định của một firewall cụ thể. Nhiều thiết bị không ghi `policy_id`, không giữ source workload identity, có NAT hoặc timestamp resolution khác.
+This is an **illustrative schema** created for this article, not the default format of a specific firewall. Many devices do not log `policy_id`, do not retain source workload identity, or have NAT or different timestamp resolution.
 
-### 10.2. Syslog và structured logs
+### 10.2. Syslog and Structured Logs
 
-Syslog được dùng rộng rãi để xuất events từ routers, firewalls, switches, Linux services; định dạng, severities và transport có nhiều biến thể. Chất lượng phụ thuộc:
+Syslog is widely used to export events from routers, firewalls, switches, and Linux services; formats, severities, and transports vary widely. Quality depends on:
 
-- Thiết bị có phát events cần thiết?
-- Collector có nhận với transport bảo vệ phù hợp?
-- Đã chuẩn hóa timestamp, device identity, event fields?
-- Có log loss/dropped messages khi collector quá tải?
-- Event severity có nghĩa nhất quán giữa vendors?
-- Retention, access control, encryption và audit exports?
+- Does the device emit the required events?
+- Does the collector receive them over an appropriately protected transport?
+- Are timestamps, device identity, and event fields normalized?
+- Is there log loss/dropped messages when the collector is overloaded?
+- Do event severities have consistent meaning across vendors?
+- Retention, access control, encryption, and audit exports?
 
-Không mặc định **UDP syslog** đảm bảo delivery hoặc confidentiality. Khi cần độ tin cậy/bảo mật cao, cân nhắc transport có xác thực/mã hóa theo khả năng nguồn và collector, queue buffering và test mất kết nối.
+Do not assume **UDP syslog** guarantees delivery or confidentiality. When high reliability/security is needed, consider authenticated/encrypted transport as supported by source and collector, queue buffering, and disconnect testing.
 
-### 10.3. Sự kiện thay đổi quan trọng không kém packet events
+### 10.3. Change Events Are as Important as Packet Events
 
-Trong troubleshooting:
+In troubleshooting:
 
 ```text
 09:00 new firewall policy applied
@@ -588,9 +588,9 @@ Trong troubleshooting:
 09:04 HTTP 502 spike
 ```
 
-Timeline này chỉ là **một giả thuyết nhân quả**; cùng lúc xảy ra không tự chứng minh firewall change gây BGP flap. Cần đối chiếu config diff, affected path, event logs và phép thử khẳng định.
+This timeline is only a **causal hypothesis**; occurring around the same time does not prove the firewall change caused the BGP flap. Cross-check config diffs, affected paths, event logs, and confirming tests.
 
-Thu:
+Collect:
 
 - Firewall/ACL/NetworkPolicy changes.
 - Route/BGP/SD-WAN changes.
@@ -599,21 +599,21 @@ Thu:
 - Kubernetes Deployment/Service/Ingress/EndpointSlice changes.
 - Cloud SG/NSG/IAM/network attachment updates.
 
-### 10.4. Không ghi dữ liệu bí mật để “có đủ logs”
+### 10.4. Do Not Log Secrets Just to "Have Enough Logs"
 
-Không log:
+Do not log:
 
 - Passwords, API keys, full bearer tokens, VPN pre-shared keys.
 - Private certificates/keys, session cookies.
-- Đầy đủ application payload hoặc PII ngoài nhu cầu.
+- Full application payloads or unnecessary PII.
 
-Thay bằng verified identity reference, token issuer/audience metadata theo chính sách, request ID, decision reason và policy version. Bảo vệ cả logs backup và quyền truy cập SIEM/observability platform.
+Replace with verified identity references, policy-approved token issuer/audience metadata, request IDs, decision reasons, and policy versions. Also protect log backups and access to the SIEM/observability platform.
 
-## 11. Flow telemetry: NetFlow, IPFIX, sFlow và cloud flow logs
+## 11. Flow Telemetry: NetFlow, IPFIX, sFlow, and Cloud Flow Logs
 
-### 11.1. Flow record là gì?
+### 11.1. What Is a Flow Record?
 
-Một network flow thường được nhóm theo các thuộc tính như **source IP, destination IP, source/destination port, protocol** và có thể thêm interface, VRF, direction, NAT, sampling metadata hoặc observation domain.
+A network flow is typically grouped by attributes such as **source IP, destination IP, source/destination port, protocol**, and may include interface, VRF, direction, NAT, sampling metadata, or observation domain.
 
 ```text
 Flow:
@@ -628,34 +628,34 @@ Flow:
   bytes: 2380
 ```
 
-Flow records **không mặc định cho biết process, user, JWT principal hoặc nội dung SQL**. Trong cloud/Kubernetes, cần enrich với Pod UID, service account, ENI/instance và địa chỉ trước/sau NAT khi dữ liệu có thể thu được.
+Flow records **do not by default reveal the process, user, JWT principal, or SQL content**. In cloud/Kubernetes, enrich with Pod UID, service account, ENI/instance, and pre/post-NAT addresses where data can be obtained.
 
-### 11.2. Phân biệt các công nghệ
+### 11.2. Distinguishing the Technologies
 
-| Công nghệ | Tính chất chính | Lưu ý |
+| Technology | Key Characteristics | Notes |
 |---|---|---|
-| **NetFlow** | Xuất thống kê luồng từ exporter | Phiên bản và fields khác nhau, không nhất thiết có payload |
-| **IPFIX** | Chuẩn mở dạng template/information elements | Phụ thuộc fields do exporter hỗ trợ |
-| **sFlow** | Thường sampling packets cùng interface counters | Phải hiểu sampling rate, không coi mẫu là toàn bộ traffic |
-| **Cloud VPC/VNet flow logs** | Dữ liệu network được cloud provider cung cấp | Aggregation, action field và visibility khác theo provider |
-| **CNI flow visibility** | Flow metadata gắn Pod/namespace/policy verdict khi CNI hỗ trợ | Không phải mặc định mọi Kubernetes cluster |
+| **NetFlow** | Exports flow statistics from an exporter | Versions and fields vary; does not necessarily include payload |
+| **IPFIX** | Open standard using templates/information elements | Depends on fields supported by exporter |
+| **sFlow** | Typically samples packets alongside interface counters | Must understand sampling rate; do not treat samples as all traffic |
+| **Cloud VPC/VNet flow logs** | Network data provided by cloud provider | Aggregation, action fields, and visibility vary by provider |
+| **CNI flow visibility** | Flow metadata tagged with Pod/namespace/policy verdict when supported by CNI | Not enabled by default in every Kubernetes cluster |
 
-**Flow export ≠ packet capture.** Với flow export, khó phân tích chính xác từng retransmission/TLS alert nếu fields không chứa chúng. Ngược lại, packet capture có thể quá chi tiết và nhạy cảm cho nhu cầu trend/capacity.
+**Flow export ≠ packet capture.** With flow export, it is difficult to analyze exact retransmissions/TLS alerts if fields do not contain them. Conversely, packet capture can be overly detailed and sensitive for trend/capacity needs.
 
-### 11.3. Sampling và mất dữ liệu
+### 11.3. Sampling and Data Loss
 
-Một sFlow exporter sample 1/1000 packets không đảm bảo **một kết nối ngắn 5 packets sẽ được nhìn thấy**. Các flow exporters cũng có active/inactive timeouts, resource limits và khả năng bị drop export khi hệ thống quá tải.
+An sFlow exporter sampling 1 in 1,000 packets is not guaranteed to **observe a short 5-packet connection**. Flow exporters also have active/inactive timeouts, resource limits, and the risk of dropping exports under overload.
 
-Khi hỏi “có chắc không có traffic từ Pod A đến DB?”:
+When asked "are we sure there is no traffic from Pod A to DB?":
 
-- Không thấy flow trong **sampled flow data** không chứng minh tuyệt đối không có traffic.
-- Một flow được chính sách chặn trước điểm export có thể không xuất hiện ở sensor phía sau.
-- Exporter/collector failure tạo điểm mù.
-- NAT/encapsulation có thể làm source/destination khác kỳ vọng.
+- Not seeing a flow in **sampled flow data** does not conclusively prove zero traffic.
+- A flow blocked by policy before the export point may not appear at a downstream sensor.
+- Exporter/collector failure creates blind spots.
+- NAT/encapsulation can make source/destination look different from expectations.
 
-Muốn chứng minh một forbidden path được chặn, cần **test có kiểm soát tại điểm enforcement và bằng chứng phù hợp**, không chỉ thiếu flow record.
+To prove a forbidden path is blocked, perform **controlled testing at the enforcement point with appropriate evidence**, not just rely on an absent flow record.
 
-### 11.4. Một ví dụ correlation
+### 11.4. A Correlation Example
 
 ```text
 09:10:01Z  CNI flow: frontend Pod UID=A → database Pod UID=B
@@ -664,30 +664,30 @@ Muốn chứng minh một forbidden path được chặn, cần **test có kiể
 09:10:02Z  Application log: connection timeout
 ```
 
-Đây là **sơ đồ dữ liệu giả lập**. Nó giúp nhận ra timeout **đúng do policy** thay vì DB chết, nhưng chỉ nếu Pod UID/time/policy verdict được thu thật và chính xác.
+This is a **simulated data diagram**. It helps identify that the timeout is **indeed due to policy** rather than DB failure, but only if Pod UID/time/policy verdict are actually and accurately collected.
 
-### 11.5. Gắn flow với response business
+### 11.5. Attributing Flows to Workload Ownership
 
-Một IP có thể bị tái cấp cho Pod khác. Flow tại 09:10 phải được map với Pod UID sở hữu IP **tại 09:10**, không phải Pod hiện giữ IP. Khi có NAT, mapping còn cần node/NAT session/egress gateway state; khi truy cập qua gateway, application caller có thể là khác network source IP.
+An IP can be reassigned to another Pod. A flow at 09:10 must be mapped to the Pod UID owning that IP **at 09:10**, not the Pod currently holding the IP. When NAT is present, mapping also needs node/NAT session/egress gateway state; when accessed through a gateway, the application caller may differ from the network source IP.
 
-**Thời gian, identity và điểm đo quan trọng hơn số lượng flow records.**
+**Time, identity, and vantage point matter more than raw flow record volume.**
 
-## 12. Packet capture và protocol analysis: dùng khi thật sự cần
+## 12. Packet Capture and Protocol Analysis: Use Only When Truly Needed
 
-### 12.1. Khi nào PCAP giúp ích?
+### 12.1. When Does PCAP Help?
 
-Packet capture có thể hỗ trợ phân tích:
+Packet capture can assist in analyzing:
 
 - TCP SYN/SYN-ACK/ACK, resets, retransmissions.
-- DNS queries/responses khi DNS không mã hóa và capture point thấy được.
-- TLS handshake metadata/certificates theo phiên bản và khả năng thấy thông tin.
+- DNS queries/responses when DNS is unencrypted and visible at the capture point.
+- TLS handshake metadata/certificates depending on protocol version and visibility.
 - ICMP errors, fragmentation, MTU/PMTUD issues.
 - VLAN, tunnel encapsulation, routing/forwarding behavior.
-- Giao thức custom bị lỗi hoặc thiết bị trả frame bất thường.
+- Broken custom protocols or devices returning malformed frames.
 
-Nhưng **traffic được mã hóa** thường không để lộ application payload cho người chỉ có PCAP; với TLS 1.3 và QUIC, nhiều trường từng thấy được ở các phiên bản cũ đã được mã hóa.
+However, **encrypted traffic** generally does not expose application payload to someone with only a PCAP; with TLS 1.3 and QUIC, many fields previously visible in older versions are encrypted.
 
-### 12.2. Capture đặt ở đâu?
+### 12.2. Where Should Captures Be Placed?
 
 ```text
 Client ──[Capture A]──> Gateway ──[Capture B]──> Pod
@@ -695,48 +695,48 @@ Client ──[Capture A]──> Gateway ──[Capture B]──> Pod
                          +──[Capture C]──> External service
 ```
 
-Capture A thấy client-side flow; Capture B thấy flow sau proxy/NAT; Capture C có thể thấy gateway identity khác client ban đầu. Nếu underlay dùng VXLAN, capture tại switch có thể thấy **outer node IPs/UDP tunnel** thay vì Pod headers ở bên trong.
+Capture A sees the client-side flow; Capture B sees the flow after proxy/NAT; Capture C may see the gateway identity rather than the original client. If the underlay uses VXLAN, capturing at a switch may show **outer node IPs/UDP tunnel** instead of inner Pod headers.
 
-Một PCAP đơn lẻ không chứng minh hop nào đã drop packet nếu capture point không bao phủ đường đó. Phải kết hợp timestamps, route/NAT state và logs.
+A single PCAP does not prove which hop dropped a packet if the capture point does not cover that path. Combine timestamps, route/NAT state, and logs.
 
-### 12.3. Ví dụ lệnh đọc/troubleshooting trong lab
+### 12.3. Example Read-Only/Troubleshooting Commands in Lab
 
 ```bash
-# Chỉ chạy trong máy/namespace được phép với traffic thử cụ thể.
-# Hiển thị interface/address/routing trước, không thay đổi cấu hình.
+# Run only on an authorized machine/namespace with specific test traffic.
+# Display interfaces/addresses/routing first without changing configuration.
 ip -br address
 ip route
 ss -ltn
 
-# Ví dụ CAPTURE có giới hạn trong lab; thay IFACE và peer IP thật.
-# -c dừng sau 20 packets, -s 96 giới hạn snaplen để giảm thu payload.
-# Vẫn có thể thấy metadata nhạy cảm, cần quyền/phê duyệt.
+# Example bounded capture in lab; replace IFACE and real peer IP.
+# -c stops after 20 packets, -s 96 limits snaplen to reduce payload capture.
+# Can still expose sensitive metadata; requires authorization/approval.
 sudo tcpdump -i IFACE -nn -c 20 -s 96 \
   'host 192.0.2.10 and tcp port 443'
 ```
 
-**Lưu ý:** Đây là command minh họa với documentation IP; nó sẽ không giúp nếu không có traffic lab phù hợp. Bản thân `tcpdump` cũng có thể cần root/capabilities và bị giới hạn trong container. Không capture traffic của người dùng ngoài quyền, không thu full payload/credentials để kiểm tra một lỗi L3/L4 đơn giản.
+**Note:** This is an illustrative command with a documentation IP; it will not help without appropriate lab traffic. `tcpdump` itself may require root/capabilities and be restricted in containers. Do not capture unauthorized user traffic, and do not capture full payloads/credentials to debug a simple L3/L4 fault.
 
-### 12.4. SPAN/TAP, offload và encrypted overlays
+### 12.4. SPAN/TAP, Offload, and Encrypted Overlays
 
-SPAN/mirror ports có thể:
+SPAN/mirror ports can:
 
-- Drop mirrored packets khi lưu lượng mirror vượt capacity.
-- Không thấy traffic khác virtual switch/host path.
-- Ghi packet khác với packet app nhận do NIC offload/segmentation.
-- Thấy only outer tunnel traffic, không giải mã overlays.
+- Drop mirrored packets when mirrored traffic exceeds capacity.
+- Miss traffic on other virtual switch/host paths.
+- Record packets differing from what the app receives due to NIC offload/segmentation.
+- See only outer tunnel traffic, without decrypting overlays.
 
-TAP phù hợp một số bài toán nhưng cũng chỉ quan sát **đường vật lý nó được đặt**. Cần ghi capture coverage/quality, packet loss và privacy controls, tránh coi PCAP là toàn cảnh mạng.
+A TAP suits certain tasks but also only observes **the physical link where it is placed**. Record capture coverage/quality, packet loss, and privacy controls instead of treating PCAP as the whole network picture.
 
-### 12.5. Khi nào không nên dùng PCAP?
+### 12.5. When Not to Use PCAP
 
-Nếu mục tiêu là tính weekly bandwidth trend, SNMP/interface metrics hoặc flow records thường phù hợp hơn. Nếu cần xác minh ai sửa firewall rule, **configuration audit logs** hữu ích hơn packet payload. Nếu cần biết user không có quyền đọc order, **application authorization logs** có ích hơn L3 capture.
+If the goal is calculating weekly bandwidth trends, SNMP/interface metrics or flow records are usually better suited. If you need to verify who edited a firewall rule, **configuration audit logs** are more useful than packet payloads. If you need to know whether an unauthorized user read an order, **application authorization logs** are more useful than L3 capture.
 
-Chọn **nguồn dữ liệu tối thiểu nhưng đủ trả lời câu hỏi**, giảm overhead và rủi ro riêng tư.
+Choose **the minimal data source sufficient to answer the question**, reducing overhead and privacy risk.
 
-## 13. Kiến trúc thu thập telemetry: từ nguồn tới hành động
+## 13. Telemetry Collection Architecture: From Source to Action
 
-### 13.1. Các thành phần điển hình
+### 13.1. Typical Components
 
 ```mermaid
 flowchart LR
@@ -754,162 +754,162 @@ flowchart LR
     I --> F["Incident + Improvement Feedback"]
 ```
 
-Không phải sản phẩm nào cũng đòi tất cả thành phần; có môi trường dùng managed services hoặc collector trực tiếp. Sơ đồ nhấn mạnh các bước trách nhiệm:
+Not every product requires all components; some environments use managed services or direct collectors. The diagram highlights the stages of responsibility:
 
-1. **Instrumentation/source:** ai tạo ra dữ liệu và ở đâu?
-2. **Collection:** pull/scrape, push/export, agent, gateway, cloud service hay span instrumentation?
-3. **Transport:** dữ liệu có bảo mật và delivery controls đủ cho mục tiêu không?
-4. **Processing:** normalize units, timestamp, identity, redaction, enrichment, sampling.
+1. **Instrumentation/source:** who generates the data and where?
+2. **Collection:** pull/scrape, push/export, agent, gateway, cloud service, or span instrumentation?
+3. **Transport:** does the data have security and delivery controls sufficient for the objective?
+4. **Processing:** normalize units, timestamps, identity, redaction, enrichment, sampling.
 5. **Storage:** retention, cost, query performance, access control.
-6. **Analysis:** SLO, dashboards, detections, anomaly/correlation.
-7. **Action:** alert, ticket, on-call, incident response, change validation.
+6. **Analysis:** SLOs, dashboards, detections, anomaly/correlation.
+7. **Action:** alerts, tickets, on-call, incident response, change validation.
 
-**Một pipeline hiện đầy đủ trên sơ đồ nhưng không có ai chịu trách nhiệm xử lý alert vẫn chưa đạt mục tiêu monitoring.**
+**A pipeline that looks complete on a diagram but has no one responsible for handling alerts still fails the monitoring objective.**
 
-### 13.2. Push, pull và streaming
+### 13.2. Push, Pull, and Streaming
 
-| Hình thức | Ví dụ | Đánh đổi |
+| Mode | Example | Trade-offs |
 |---|---|---|
-| **Pull/scrape** | Prometheus scrape exporter endpoint | Dễ biết target nào không scrape được; cần network reachability tới targets |
-| **Push/export** | Syslog, NetFlow/IPFIX, OTLP export | Phù hợp nơi collector không pull được; cần buffering và queue metrics |
-| **Streaming telemetry** | Device gNMI/subscription hoặc event stream | Độ trễ thấp hơn polling trong các tình huống phù hợp; phụ thuộc vendor/transport |
-| **Cloud managed export** | Flow logs/audit events đổ vào log/storage service | Có thể trễ/aggregate, cấu hình riêng theo platform |
+| **Pull/scrape** | Prometheus scraping exporter endpoints | Easy to know which target failed to scrape; requires network reachability to targets |
+| **Push/export** | Syslog, NetFlow/IPFIX, OTLP export | Fits where collector cannot pull; requires buffering and queue metrics |
+| **Streaming telemetry** | Device gNMI/subscription or event stream | Lower latency than polling in suitable cases; depends on vendor/transport |
+| **Cloud managed export** | Flow logs/audit events delivered to log/storage service | Can be delayed/aggregated; platform-specific configuration |
 
-Monitoring cần đánh giá **data freshness**: dữ liệu có thể đến sau incident vài phút, hoặc metrics từ thiết bị bị mất khi thiết bị offline. Cần phân biệt *thời gian sự kiện* với *thời gian nhận dữ liệu*.
+Monitoring needs to evaluate **data freshness**: data may arrive minutes after an incident, or metrics from a device may be lost while the device is offline. Distinguish *event time* from *data receipt time*.
 
-### 13.3. Polling và streaming có giới hạn khác nhau
+### 13.3. Polling and Streaming Have Different Limitations
 
-Poll SNMP/interface counters mỗi 60 giây có thể đủ cho trend nhưng không thấy chính xác microburst vài mili-giây. Streaming/event-driven dữ liệu nhanh hơn có thể giúp, nhưng tăng traffic, cardinality/storage và yêu cầu xử lý.
+Polling SNMP/interface counters every 60 seconds may suffice for trends but will not accurately show millisecond microbursts. Faster streaming/event-driven data can help, but increases traffic, cardinality/storage, and processing demands.
 
-Chọn interval theo:
+Choose intervals based on:
 
-- Thời gian phát hiện yêu cầu.
-- Tốc độ biến đổi tín hiệu.
-- Khả năng exporter/device và mạng quản trị.
-- Chi phí lưu trữ.
-- Độ nhạy của dữ liệu.
-- Các giới hạn có thể đo thật về sampling/drops.
+- Required detection time.
+- Rate of signal change.
+- Exporter/device and management network capacity.
+- Storage cost.
+- Data sensitivity.
+- Measurable real limits on sampling/drops.
 
-Không giảm scrape interval cho tất cả interfaces xuống một giây nếu không biết collector/device có chịu nổi.
+Do not reduce scrape intervals for all interfaces to one second without knowing whether collectors/devices can handle the load.
 
-### 13.4. Resilience của hệ thống giám sát
+### 13.4. Resilience of the Monitoring System
 
-Nếu mạng gặp outage, giám sát có thể **mất cùng đường truyền mà nó đang quan sát**. Cần xem:
+If the network suffers an outage, monitoring can **lose the very link it is observing**. Consider:
 
-- Collector có nằm cùng failure domain với đối tượng giám sát?
-- Có local buffering/spooling và backpressure khi upstream mất?
-- Queue có thể đầy và drop events?
-- Có collector/receiver dự phòng cho các critical sites?
-- Có out-of-band management/monitoring cho thiết bị biên?
-- Có phát hiện exporter/sensor ngừng gửi?
+- Is the collector in the same failure domain as the monitored target?
+- Is there local buffering/spooling and backpressure when upstream is lost?
+- Can queues fill up and drop events?
+- Are there redundant collectors/receivers for critical sites?
+- Is there out-of-band management/monitoring for edge devices?
+- Is there detection when an exporter/sensor stops sending?
 
-Không đặt **toàn bộ giám sát và cảnh báo chỉ trong cùng cluster** nếu mất cluster đồng thời khiến cảnh báo cũng không gửi được. Có thể dùng external synthetic monitoring/managed endpoint và monitoring plane riêng ở mức độ phù hợp.
+Do not place **all monitoring and alerting solely inside the same cluster** if losing the cluster simultaneously prevents alerts from being sent. Use external synthetic monitoring/managed endpoints and a separate monitoring plane as appropriate.
 
-### 13.5. Dữ liệu định danh và topology
+### 13.5. Identity and Topology Data
 
-Một collector ghi `source_ip=10.244.1.15` sẽ có giá trị điều tra cao hơn khi enrich:
+A collector recording `source_ip=10.244.1.15` has much higher investigative value when enriched:
 
 ```text
 time → Kubernetes Pod UID → namespace → service account
      → node/AZ → service owner → policy version
 ```
 
-Nhưng enrichment chỉ đáng tin nếu **đúng thời điểm** và nguồn dữ liệu được bảo vệ. Pod IP tái sử dụng, cloud ENI đổi attach, NAT và proxies có thể tạo mapping sai khi chỉ dùng snapshot hiện tại.
+However, enrichment is only reliable if **accurate at the event timestamp** and from protected data sources. Pod IP reuse, cloud ENI reattachment, NAT, and proxies can create wrong mappings if only current snapshots are used.
 
-### 13.6. Sampling, aggregation và storage tiering
+### 13.6. Sampling, Aggregation, and Storage Tiering
 
-Một thiết kế thường cân nhắc:
+A design typically balances:
 
-- Metrics high resolution trong cửa sổ ngắn để troubleshooting.
-- Metrics downsampled cho trend dài hạn.
-- Flow records lưu theo độ chi tiết và thời hạn liên quan điều tra.
-- Structured logs đủ phân biệt security/operational events.
-- Trace sampling điều chỉnh theo lỗi, latency hoặc service importance.
-- PCAP chỉ lưu có mục tiêu, thời gian ngắn và quyền truy cập chặt.
+- High-resolution metrics over a short window for troubleshooting.
+- Downsampled metrics for long-term trends.
+- Flow records stored at granularity and retention suited for investigation.
+- Structured logs sufficient to distinguish security/operational events.
+- Trace sampling tuned by errors, latency, or service importance.
+- PCAP stored only on a targeted basis, for short durations, with strict access control.
 
-Khi downsample/aggregate, đừng tuyên bố vẫn có thể trả lời chính xác “mỗi packet” hoặc “request nào” nếu dữ liệu thô đã bị loại bỏ.
+Once downsampled/aggregated, do not claim you can still accurately answer "every packet" or "which exact request" when raw data has been discarded.
 
-## 14. Monitoring theo tầng: Layer 1 đến Layer 7 và control plane
+## 14. Layer-by-Layer Monitoring: Layer 1 to Layer 7 and Control Plane
 
-### 14.1. OSI/TCP-IP là bản đồ chẩn đoán, không phải phân loại cứng mọi lỗi
+### 14.1. OSI/TCP-IP Is a Diagnostic Map, Not a Rigid Taxonomy for Every Fault
 
-| Tầng/phạm vi | Điểm giám sát | Metric/event ví dụ |
+| Layer/Scope | Monitoring Points | Example Metrics/Events |
 |---|---|---|
 | Physical/link | Optical, Ethernet, Wi-Fi radio, interface | Link up/down, CRC/errors, signal quality, retransmissions |
 | L2 switching | VLAN, STP, MAC/ARP/ND | MAC flaps, loops, broadcast storms, ARP anomalies |
 | L3 routing | IP, routes, BGP/OSPF, VRF, VPN tunnel | Adjacency changes, route withdrawals, reachability |
 | L4 transport | TCP/UDP/QUIC, NAT/firewall sessions | SYN failures, RTT, retransmits, session exhaustion |
 | L5–L7 service | DNS, TLS, HTTP, gRPC, application | Lookup time, cert errors, 4xx/5xx, p95 latency |
-| Control plane | Config, IAM, policies, CNI controllers | Route/policy change, certificate rotation, controller health |
+| Control plane | Config, IAM, policies, CNI controllers | Route/policy changes, certificate rotation, controller health |
 
-Một sự cố có thể xuất hiện ở nhiều tầng: ví dụ route thay đổi làm TCP timeout, gateway trả HTTP 503 và application SLO giảm. Monitoring tốt nối được các bằng chứng thay vì mở ba incident tách rời.
+A single incident can manifest across multiple layers: for example, a route change causes TCP timeouts, the gateway returns HTTP 503, and the application SLO drops. Good monitoring connects these pieces of evidence instead of opening three separate incidents.
 
-### 14.2. Đặc điểm của BGP/OSPF/VPN
+### 14.2. Characteristics of BGP/OSPF/VPN
 
-Theo dõi:
+Monitor:
 
-- Neighbor/adjacency state changes, flapping và thời điểm reset.
-- Prefix counts, received/advertised routes và bất thường route changes.
-- Next hop/reachability, route selection và route convergence.
+- Neighbor/adjacency state changes, flapping, and reset times.
+- Prefix counts, received/advertised routes, and anomalous route changes.
+- Next hop/reachability, route selection, and route convergence.
 - VPN tunnel establishment, rekey failures, latency/loss.
-- BGP policy/filtering và thay đổi advertised prefixes khi có quy trình quan sát.
+- BGP policy/filtering and changes to advertised prefixes where observable.
 
-**BGP session `Established` không chứng minh traffic được định tuyến đúng tới mọi application.** Có thể route không được import, next hop không reachable, prefix bị leak hoặc firewall chặn. Phải kiểm tra route/path cùng synthetic service tests.
+**A BGP session being `Established` does not prove traffic is routed properly to every application.** A prefix might not be imported, the next hop may be unreachable, a prefix may be leaked, or a firewall may be blocking it. Verify routes/paths alongside synthetic service tests.
 
-### 14.3. Cân bằng tải và proxy
+### 14.3. Load Balancers and Proxies
 
-Giám sát load balancer cần:
+Load balancer monitoring requires:
 
 - Healthy/unhealthy upstream endpoints.
 - Queued/active connections, retries, backend selection.
-- TLS handshake success/failures.
-- HTTP 502/503/504, backend error rate.
-- Latency tách **client → gateway** và **gateway → backend**.
-- Policy/WAF decisions và certificate expiry.
+- TLS handshake successes/failures.
+- HTTP 502/503/504 and backend error rates.
+- Latency split between **client → gateway** and **gateway → backend**.
+- Policy/WAF decisions and certificate expiry.
 
-Một HTTP `503` ở load balancer có thể do **không có backend khỏe**; không nhất thiết do Internet path. Cần backend health và Service/EndpointSlice evidence.
+An HTTP `503` at a load balancer may be due to **zero healthy backends**; it is not necessarily an Internet path issue. Check backend health and Service/EndpointSlice evidence.
 
-### 14.4. DNS, DHCP và IP address management
+### 14.4. DNS, DHCP, and IP Address Management
 
-Các mục tiêu:
+Objectives:
 
-- DNS response success/latency, SERVFAIL/NXDOMAIN theo domain và source.
-- Recursive resolver health, upstream dependencies, DNSSEC validation status khi có.
+- DNS response success/latency, SERVFAIL/NXDOMAIN by domain and source.
+- Recursive resolver health, upstream dependencies, DNSSEC validation status where available.
 - DHCP lease allocation success/failure, exhausted address pools.
-- Duplicate IP, ARP/ND anomalies, IP conflict và address churn.
-- Resolver policy changes và unusual query destinations.
+- Duplicate IPs, ARP/ND anomalies, IP conflicts, and address churn.
+- Resolver policy changes and unusual query destinations.
 
-**NXDOMAIN không mặc nhiên là lỗi hoặc tấn công**: một application có thể hỏi tên không tồn tại do lỗi cấu hình, search suffix hoặc probing hợp lệ. Đánh giá tần suất/baseline, source và critical services.
+**NXDOMAIN is not inherently an error or an attack**: an application may query a nonexistent name due to misconfiguration, search suffixes, or legitimate probing. Evaluate frequency/baseline, source, and critical services.
 
-### 14.5. Network access control và Wi-Fi
+### 14.5. Network Access Control and Wi-Fi
 
-Wi-Fi monitoring cần nhìn nhiều hơn “AP vẫn online”:
+Wi-Fi monitoring needs to look beyond "the AP is still online":
 
 - Client association/authentication failures, RADIUS/802.1X/EAP outcomes.
 - Signal strength (RSSI), SNR, airtime utilization, channel interference.
-- Retransmission rate, roaming/handoff time và client disconnects.
-- DHCP/DNS từ client sau khi association.
-- SSID/VLAN segmentation, guest isolation và rogue AP alerts theo hệ thống.
+- Retransmission rate, roaming/handoff time, and client disconnects.
+- DHCP/DNS from the client after association.
+- SSID/VLAN segmentation, guest isolation, and rogue AP alerts per system.
 
-Chỉ số RSSI tốt nhưng client không lấy được DHCP lease sẽ gây cảm nhận “Wi-Fi không hoạt động”. Giám sát cần nối **radio → 802.1X → DHCP → DNS → ứng dụng**.
+Good RSSI when a client cannot obtain a DHCP lease will make users feel "Wi-Fi isn't working." Monitoring must connect **radio → 802.1X → DHCP → DNS → application**.
 
-### 14.6. Firewall, IDS/IPS và WAF
+### 14.6. Firewall, IDS/IPS, and WAF
 
-Quan sát:
+Observe:
 
-- Allow/deny theo chính sách, source/destination/workload.
-- Session table/NAT capacity, packet drops, CPU và failover.
+- Allow/deny by policy, source/destination/workload.
+- Session table/NAT capacity, packet drops, CPU, and failover.
 - IPS signature/anomaly alerts, false positives, rule tuning.
 - WAF rule triggers, block/challenge rates, backend impact.
-- Thay đổi rule, policy disable/override, certificate và logging gaps.
+- Rule changes, policy disable/override, certificates, and logging gaps.
 
-**Một lượng lớn firewall deny không đồng nghĩa hệ thống bị compromise.** Có thể là scanners ngoài Internet, malformed retries hoặc legitimate traffic bị chặn do change; cần phân biệt theo path, source identity, asset criticality và bằng chứng tầng ứng dụng.
+**A high volume of firewall denies does not mean the system is compromised.** It may be Internet scanners, malformed retries, or legitimate traffic blocked due to a change; distinguish by path, source identity, asset criticality, and application-layer evidence.
 
-## 15. Hybrid, cloud và Kubernetes: monitoring trong môi trường phân tán
+## 15. Hybrid, Cloud, and Kubernetes: Monitoring in Distributed Environments
 
-### 15.1. Data plane được phân tán hơn
+### 15.1. The Data Plane Is More Distributed
 
-Một request có thể đi qua:
+A request may traverse:
 
 ```text
 Branch Wi-Fi
@@ -921,25 +921,25 @@ Branch Wi-Fi
    → Application / managed database
 ```
 
-Mỗi hop có owner, công nghệ và nguồn telemetry khác nhau. Để tìm một lỗi end-to-end, cần **bản đồ topology phụ thuộc dịch vụ**, không chỉ topology mạng vật lý.
+Each hop has a different owner, technology, and telemetry source. To locate an end-to-end fault, you need a **service dependency topology map**, not just a physical network diagram.
 
-### 15.2. Cloud networking
+### 15.2. Cloud Networking
 
-Trong AWS/Azure/GCP hoặc nền tảng tương đương, nguồn thường là:
+In AWS/Azure/GCP or equivalent platforms, sources typically include:
 
-- VPC/VNet flow logs theo khả năng và phạm vi provider.
-- Cloud firewall/SG/NSG policy config + events.
+- VPC/VNet flow logs according to provider capabilities and scope.
+- Cloud firewall/SG/NSG policy configs + events.
 - Transit/peering/VPN route and connection health.
 - Managed Load Balancer metrics/logs.
-- IAM/control-plane audit logs cho network changes.
+- IAM/control-plane audit logs for network changes.
 - Private endpoint/managed database connection metrics.
-- Synthetic probes từ nhiều regions và network paths.
+- Synthetic probes across multiple regions and network paths.
 
-Không giả định các cloud flow log products có **cùng fields, sampling, aggregation, delivery latency hoặc nghĩa của `ACCEPT/REJECT`**. Đọc semantics của provider và đối chiếu với packet/connection tests khi cần.
+Do not assume cloud flow log products share **the same fields, sampling, aggregation, delivery latency, or meaning of `ACCEPT/REJECT`**. Read provider semantics and cross-check with packet/connection tests when needed.
 
-### 15.3. Kubernetes monitoring
+### 15.3. Kubernetes Monitoring
 
-Với Kubernetes:
+For Kubernetes:
 
 ```text
 Kubernetes API:
@@ -958,51 +958,51 @@ Application:
   Business SLI, traces, logs, IAM/DB errors
 ```
 
-**Pod IP thay đổi thường xuyên.** Khi truy một flow từ 08:05 cần map IP → Pod UID tại **08:05**, không phải Pod hiện đang dùng địa chỉ đó. Service VIP và NAT có thể khiến một observer thấy node IP thay vì Pod IP.
+**Pod IPs change frequently.** When tracing a flow from 08:05, map IP → Pod UID **at 08:05**, not whichever Pod currently uses that address. Service VIPs and NAT can also cause an observer to see the node IP instead of the Pod IP.
 
-### 15.4. NetworkPolicy có thực sự chặn?
+### 15.4. Is NetworkPolicy Actually Blocking?
 
-Một policy `default-deny-all` có mặt trong Kubernetes API chỉ nói rằng object đã được lưu. Nếu CNI không enforce hoặc một policy khác allow rộng, source trái quyền vẫn có thể kết nối.
+A `default-deny-all` policy existing in the Kubernetes API only states that the object was stored. If the CNI does not enforce it or another policy broadly allows traffic, an unauthorized source can still connect.
 
-Monitoring mục tiêu ở đây là:
+Monitoring objectives here:
 
-1. **Coverage:** CNI nodes/endpoints nào đang có policy enforcement?
-2. **Intended ALLOW:** frontend → orders có hoạt động?
-3. **Intended DENY:** frontend → database bị chặn **tại policy**?
-4. **Bypass:** direct Pod IP/hostNetwork/NodePort/IPv6/public route có mở ngoài ý định?
-5. **Availability:** DNS, metrics, ingress và mTLS có bị ảnh hưởng khi siết policy?
+1. **Coverage:** which CNI nodes/endpoints have policy enforcement active?
+2. **Intended ALLOW:** does frontend → orders work?
+3. **Intended DENY:** is frontend → database blocked **at the policy**?
+4. **Bypass:** are direct Pod IPs/hostNetwork/NodePort/IPv6/public routes unexpectedly open?
+5. **Availability:** are DNS, metrics, ingress, and mTLS affected when tightening policies?
 
-Không kết luận chính sách tốt chỉ vì negative `curl` timeout; đích có thể không listen hoặc DNS sai. Cần **positive control và CNI verdict** khi hệ thống hỗ trợ.
+Do not conclude a policy is working just because a negative `curl` times out; the target may not be listening or DNS may be wrong. Require a **positive control and CNI verdict** when supported.
 
-### 15.5. Service mesh và identity
+### 15.5. Service Mesh and Identity
 
-Service mesh có thể xuất:
+A service mesh can emit:
 
 - Source/destination service/namespace.
 - mTLS peer principal/trust domain.
-- HTTP status, latency, retry và request routing.
+- HTTP status, latency, retries, and request routing.
 - AuthorizationPolicy decisions.
-- Certificate expiration, issuance/rotation problems.
+- Certificate expiration and issuance/rotation issues.
 
-Nhưng chỉ thấy các flows **qua datapath được mesh xử lý**. Một Pod không sidecar/waypoint hoặc một host/NodePort direct path có thể không xuất hiện trong L7 mesh logs. Kết hợp CNI/host/cloud logs và kiểm tra coverage.
+However, it only sees flows **passing through the mesh-managed datapath**. A Pod without a sidecar/waypoint or a direct host/NodePort path may not appear in L7 mesh logs. Combine CNI/host/cloud logs and verify coverage.
 
-### 15.6. Dịch vụ managed và giới hạn trách nhiệm
+### 15.6. Managed Services and Responsibility Boundaries
 
-Với managed database hoặc SaaS API, đội vận hành có thể không có packet capture phía trong nhà cung cấp. Hãy dùng:
+With a managed database or SaaS API, operations may not have packet captures inside the provider. Use:
 
 - Client-side connection/DNS/TLS metrics.
-- Managed service status, connection error logs và service metrics.
-- Cloud network flow/endpoint logs khi có.
-- Synthetic transaction và app traces.
-- Provider incident status và support evidence nếu cần.
+- Managed service status, connection error logs, and service metrics.
+- Cloud network flow/endpoint logs when available.
+- Synthetic transactions and app traces.
+- Provider incident status and support evidence if needed.
 
-Không tự kết luận **nhà cung cấp lỗi** từ một timeout khi chưa loại trừ route, SG/NSG, DNS và client configuration.
+Do not conclude **the provider is at fault** from a single timeout before ruling out routes, SG/NSG, DNS, and client configuration.
 
-## 16. Từ metric đến cảnh báo: ngưỡng, baseline và độ ưu tiên
+## 16. From Metrics to Alerts: Thresholds, Baselines, and Prioritization
 
-### 16.1. Một cảnh báo tốt cần hành động rõ
+### 16.1. A Good Alert Requires Clear Actionability
 
-Một rule không chỉ có threshold mà còn có:
+A rule needs more than a threshold:
 
 ```text
 What:            symptom / SLI / policy condition
@@ -1016,73 +1016,73 @@ Escalation:      when/who if unresolved
 Recovery:        when to close and what to re-test
 ```
 
-Nếu alert chỉ nói `interface utilization 80%`, on-call không biết nên làm gì. Có thể alert quan trọng hơn là “primary + backup WAN không còn đủ failover capacity cho checkout SLO”.
+If an alert only says `interface utilization 80%`, on-call does not know what to do. A better alert is "primary + backup WAN no longer have enough failover capacity for checkout SLO."
 
-### 16.2. Static thresholds và dynamic baselines
+### 16.2. Static Thresholds vs. Dynamic Baselines
 
-| Cách | Khi dùng | Rủi ro |
+| Approach | When to Use | Risk |
 |---|---|---|
-| Static threshold | Giới hạn kỹ thuật rõ: interface down, cert sắp hết hạn | Không phù hợp traffic seasonality |
-| Baseline theo giờ/ngày | Traffic có mùa vụ/định kỳ | Baseline có thể học cả hành vi độc hại |
-| Rate-of-change | Sudden spike/drop trong vài phút | Deploy/backup có thể tạo false positives |
-| SLO/error budget | Liên hệ trực tiếp tác động người dùng | Phải có SLI/denominator chính xác |
-| Correlated signals | Ví dụ loss + errors + user latency | Phức tạp, cần time/identity alignment |
+| Static threshold | Clear technical limits: interface down, cert nearing expiry | Poor fit for traffic seasonality |
+| Time-of-day/week baseline | Traffic with seasonal/periodic patterns | Baseline can learn malicious behavior |
+| Rate-of-change | Sudden spike/drop over a few minutes | Deploys/backups can cause false positives |
+| SLO/error budget | Tied directly to user impact | Requires accurate SLI/denominator |
+| Correlated signals | E.g., loss + errors + user latency | Complex; requires time/identity alignment |
 
-Đối với security, một kết nối duy nhất tới endpoint admin rất nhạy cảm có thể đáng cảnh báo dù chưa vượt ngưỡng thống kê. Ngược lại, nhiều denied port scans từ Internet chưa chắc cần đánh thức on-call mỗi lần.
+For security, a single connection to a highly sensitive admin endpoint may warrant an alert even without crossing a statistical threshold. Conversely, many denied port scans from the Internet do not necessarily need to wake on-call every time.
 
-### 16.3. Ngưỡng nhiều cửa sổ thời gian
+### 16.3. Multi-Window Thresholds
 
-Một thiết kế thường dùng:
+A common design uses:
 
-- **Fast burn**: suy giảm nghiêm trọng trong cửa sổ ngắn.
-- **Slow burn**: lỗi nhỏ nhưng kéo dài.
-- **Capacity trend**: dự báo vượt ngưỡng trong tương lai.
-- **Sudden anomaly**: route/policy change hoặc traffic tăng đột biến.
+- **Fast burn:** severe degradation over a short window.
+- **Slow burn:** small errors persisting over time.
+- **Capacity trend:** forecasting future threshold breach.
+- **Sudden anomaly:** route/policy change or sudden traffic surge.
 
-Các cửa sổ phải phù hợp SLO, business impact và tốc độ hành động. Không dùng mọi alert một cửa sổ cố định 5 phút.
+Windows must match SLOs, business impact, and response speed. Do not use a fixed 5-minute window for every alert.
 
-### 16.4. Tránh alert fatigue
+### 16.4. Avoiding Alert Fatigue
 
-Những nguồn noise thường gặp:
+Common noise sources:
 
-- Cùng một router down tạo 200 interface/device alerts.
-- Link dự phòng fail nhưng user không bị tác động, lại page toàn công ty.
-- DNS NXDOMAIN tăng do benign search suffix behavior.
-- Firewall deny từ Internet scanners được ghi mỗi lần.
-- Exporter mất data tạm thời làm threshold được đánh giá sai.
-- Đội triển khai maintenance không có change context.
+- One router going down generates 200 interface/device alerts.
+- A backup link fails without user impact, yet pages the whole company.
+- DNS NXDOMAIN increases due to benign search suffix behavior.
+- Firewall denies from Internet scanners trigger individual pages.
+- Temporary exporter data loss causes thresholds to evaluate incorrectly.
+- Teams run maintenance without change context.
 
-Giảm noise bằng **deduplication, dependency-aware grouping, severity routing, maintenance windows, hysteresis, suitable `for` duration và incident ownership**. Tuy vậy không suppress alert bảo mật nghiêm trọng chỉ vì nó xảy ra trong maintenance window; cần rule phê duyệt và audit.
+Reduce noise using **deduplication, dependency-aware grouping, severity routing, maintenance windows, hysteresis, suitable `for` durations, and incident ownership**. However, do not suppress critical security alerts solely because they occur during a maintenance window; require approval and audit rules.
 
-### 16.5. Phân loại severity theo tác động
+### 16.5. Impact-Based Severity Classification
 
-Ví dụ:
+Example:
 
-| Tình huống | Severity gợi ý | Vì sao |
+| Scenario | Suggested Severity | Why |
 |---|---|---|
-| Checkout unreachable ở đa số regions | Critical | User-facing business function down |
-| Primary WAN mất nhưng backup ổn định | Warning/High tùy headroom | Mất redundancy, chưa chắc outage |
-| Database management port mở từ Internet | Critical security | Exposed high-value control surface |
-| Một interface unused có errors | Low | Chưa có service impact |
-| Security flow telemetry mất ở production | High | Mất khả năng phát hiện và điều tra |
-| TLS certificate dự kiến hết hạn sau 14 ngày | Warning/Planning | Còn thời gian xử lý trước impact |
+| Checkout unreachable in most regions | Critical | User-facing business function down |
+| Primary WAN lost but backup stable | Warning/High depending on headroom | Loss of redundancy, not necessarily an outage |
+| Database management port exposed to Internet | Critical security | Exposed high-value control surface |
+| An unused interface has errors | Low | No service impact |
+| Security flow telemetry lost in production | High | Loss of detection and investigation capability |
+| TLS certificate due to expire in 14 days | Warning/Planning | Time remaining to remediate before impact |
 
-Đây là **minh họa**, không phải thang severity chuẩn. Cần dùng impact, urgency, exposure, SLO và mô hình rủi ro của tổ chức.
+This is **illustrative**, not a universal severity scale. Use the organization's impact, urgency, exposure, SLO, and risk model.
 
-### 16.6. Alert phải tự xác nhận khi hồi phục
+### 16.6. Alerts Must Self-Verify on Recovery
 
-Recovery không chỉ là metric rơi xuống dưới ngưỡng. Cần kiểm tra:
+Recovery is not merely a metric dropping below threshold. Verify:
 
-1. User-facing SLI/transactions hoạt động.
-2. Những links/routes/peers quan trọng đã ổn định.
-3. Failover/headroom vẫn đạt kỳ vọng.
-4. Logs/metrics đã trở lại; không phải dashboard xanh do mất dữ liệu.
-5. Security negative tests không bị mở rộng sau remediation.
+1. User-facing SLIs/transactions are working.
+2. Critical links/routes/peers have stabilized.
+3. Failover/headroom still meets expectations.
+4. Logs/metrics have returned; the dashboard is not green due to missing data.
+5. Security negative tests were not opened up during remediation.
 
-### 16.7. Một ví dụ cảnh báo có ngữ cảnh
+### 16.7. A Contextual Alert Example
 
 ```yaml
-# PSEUDOCODE GIẢ LẬP, không phải schema Alertmanager/Prometheus hợp lệ.
+# HYPOTHETICAL PSEUDOCODE, not a valid Alertmanager/Prometheus schema.
 alert_name: checkout_connectivity_degraded
 service: checkout
 condition:
@@ -1098,30 +1098,30 @@ notify: oncall-checkout
 runbook: "Identify first failed layer and compare last network change"
 ```
 
-Không dùng một ví dụ pseudo-code để tạo alert thật mà chưa chuyển nó sang tool/schema hiện hữu và kiểm thử bằng dữ liệu. `minimum_samples` quan trọng vì một tỷ lệ 50% tính từ 2 requests có mức tin cậy vận hành khác 50% từ 10.000 requests.
+Do not use pseudocode to create real alerts without translating it to your actual tool/schema and testing it with data. `minimum_samples` matters because a 50% rate from 2 requests has very different operational confidence than 50% from 10,000 requests.
 
-## 17. Dashboard thiết kế theo đối tượng ra quyết định
+## 17. Designing Dashboards for Decision-Makers
 
-### 17.1. Các lớp dashboard
+### 17.1. Dashboard Tiers
 
-| Đối tượng | Câu hỏi | Widget/metric hữu ích |
+| Audience | Question | Useful Widgets/Metrics |
 |---|---|---|
-| Business/SRE | Dịch vụ của người dùng có khỏe không? | Success rate, p95/p99, regional synthetic SLO |
-| Network team | Lỗi nằm trên path/link/routing nào? | Interface drops, BGP/VPN, path tests, queue utilization |
-| Security/SOC | Có hành vi trái chính sách không? | Unexpected egress, deny anomalies, IAM/policy changes |
-| Platform/Kubernetes | Node/CNI/service networking có khỏe không? | CNI health, EndpointSlices, DNS, pod flows |
-| Capacity planners | Khi nào vượt headroom hoặc N-1? | Peaks, percentiles, growth, sessions, forecast |
-| Incident commander | Ai bị ảnh hưởng, khi nào, thay đổi gì? | Incident timeline, affected services, status/owner |
+| Business/SRE | Is the user's service healthy? | Success rate, p95/p99, regional synthetic SLO |
+| Network team | Which path/link/routing is failing? | Interface drops, BGP/VPN, path tests, queue utilization |
+| Security/SOC | Is there policy-violating behavior? | Unexpected egress, deny anomalies, IAM/policy changes |
+| Platform/Kubernetes | Are node/CNI/service networking healthy? | CNI health, EndpointSlices, DNS, pod flows |
+| Capacity planners | When will headroom or N-1 be exceeded? | Peaks, percentiles, growth, sessions, forecast |
+| Incident commander | Who is impacted, when, what changed? | Incident timeline, affected services, status/owner |
 
-### 17.2. Tránh “dashboard nhiều biểu đồ nhưng ít câu trả lời”
+### 17.2. Avoiding "Many Charts, Few Answers" Dashboards
 
-Một dashboard chỉ có:
+A dashboard containing only:
 
 ```text
 Router CPU | Link Mbps | Ping RTT | Generic error count
 ```
 
-không cho biết **checkout thất bại ở đâu**. Nên thêm:
+does not reveal **where checkout is failing**. Add:
 
 ```text
 Checkout success + regional probes
@@ -1133,182 +1133,182 @@ Network drop/policy verdict on affected path
 Recent route/SG/NetworkPolicy changes
 ```
 
-Nếu nhiều nguồn phải dùng dashboard khác nhau, cần link theo **service identity, time range và incident ID**.
+If multiple sources require separate dashboards, link them by **service identity, time range, and incident ID**.
 
-### 17.3. “Golden signals” có cần áp đúng nguyên mẫu?
+### 17.3. Should "Golden Signals" Be Applied Literally?
 
-Bốn tín hiệu thường được nhắc tới là **latency, traffic, errors, saturation**. Chúng là khởi đầu tốt cho dịch vụ, nhưng network security còn cần:
+The four commonly cited signals are **latency, traffic, errors, saturation**. They are a good starting point for services, but network security also needs:
 
-- Policy allow/deny, forbidden-path tests.
-- Route/peer changes và exposure.
+- Policy allow/deny and forbidden-path tests.
+- Route/peer changes and exposure.
 - Identity/TLS/mTLS failures.
 - Flow export and sensor coverage.
 - Unexpected east–west destinations.
 - Incident evidence completeness.
 
-**Không dùng bốn golden signals như một checklist bảo mật đầy đủ**.
+**Do not treat the four golden signals as a complete security checklist.**
 
-### 17.4. Topology và service dependency graph
+### 17.4. Topology and Service Dependency Graph
 
-Một bản đồ hiệu quả nên phân biệt:
+An effective map should distinguish:
 
 - **Physical topology:** ports, optics, switches, WAN links, data centers.
-- **Logical network topology:** subnets, VLAN, VRF, VPC/VNet, routes, VPN, SG.
+- **Logical network topology:** subnets, VLANs, VRFs, VPCs/VNets, routes, VPNs, SGs.
 - **Service topology:** frontend → API → DB/partner identity.
-- **Policy topology:** traffic đi qua firewall/NetworkPolicy/mesh/gateway ở đâu.
+- **Policy topology:** where traffic passes through firewalls/NetworkPolicies/mesh/gateways.
 
-Nếu chỉ có topology vật lý, không thể biết một HTTP request bị kẹt ở JWT authentication. Nếu chỉ có service map, không thể thấy một WAN link đang saturation. Kết hợp theo mục đích điều tra.
+With physical topology alone, you cannot see an HTTP request stuck at JWT authentication. With a service map alone, you cannot see a saturated WAN link. Combine them according to investigative needs.
 
-## 18. Mười hai tình huống cho thấy mỗi mục tiêu giám sát cần dữ liệu khác nhau
+## 18. Twelve Scenarios Showing Different Monitoring Objectives Need Different Data
 
-### Tình huống A — Ping thành công nhưng website không truy cập được
+### Scenario A — Ping Succeeds but Website Is Unreachable
 
-**Bối cảnh:** NOC thấy ICMP RTT 10 ms, switch/router interface không lỗi; người dùng báo HTTPS timeout.
+**Context:** NOC sees 10 ms ICMP RTT and zero switch/router interface errors; users report HTTPS timeouts.
 
-**Giả thuyết:** DNS lỗi, TCP/443 bị chặn, TLS certificate hết hạn, ingress gateway không có healthy endpoints hoặc backend quá tải. ICMP path có thể khác HTTPS path.
+**Hypotheses:** DNS failure, TCP/443 blocked, expired TLS certificate, ingress gateway has no healthy endpoints, or backend overloaded. ICMP path may also differ from HTTPS path.
 
-**Nguồn cần xem:** DNS probe theo domain; TCP connect success; TLS validation; gateway response codes; backend health; route/firewall/NAT logs.
+**Sources to inspect:** Domain DNS probes; TCP connect success; TLS validation; gateway response codes; backend health; route/firewall/NAT logs.
 
-**Mục tiêu:** Phát hiện **service availability**, không chỉ device availability. Sửa nguyên nhân ở bước đầu tiên thất bại, không nâng cấp link khi chưa có bằng chứng bottleneck.
+**Objective:** Detect **service availability**, not just device availability. Fix the root cause at the first failing step rather than upgrading links without bottleneck evidence.
 
-### Tình huống B — Video call giật dù băng thông trung bình thấp
+### Scenario B — Video Call Stutters Despite Low Average Bandwidth
 
-**Bối cảnh:** WAN utilization trung bình 35%, nhưng cuộc gọi có tiếng giật và video đứng hình.
+**Context:** Average WAN utilization is 35%, yet calls experience audio jitter and frozen video.
 
-**Giả thuyết:** Jitter, packet loss, microburst, Wi-Fi contention, roaming hoặc QoS mismatch; cũng có thể lỗi ứng dụng/video codec.
+**Hypotheses:** Jitter, packet loss, microbursts, Wi-Fi contention, roaming, or QoS mismatch; could also be an app/video codec bug.
 
-**Nguồn cần xem:** RTP/RTCP/ứng dụng QoE metrics nếu có, queue drops, wireless retries/RSSI/SNR, probe jitter/loss theo điểm đo, interface bursts.
+**Sources to inspect:** RTP/RTCP/app QoE metrics if available, queue drops, wireless retries/RSSI/SNR, probe jitter/loss by vantage, interface bursts.
 
-**Mục tiêu:** Đo **performance theo nhu cầu ứng dụng**. Không xem 35% bandwidth là bằng chứng đường truyền tốt.
+**Objective:** Measure **performance according to application needs**. Do not treat 35% bandwidth as proof of a healthy link.
 
-### Tình huống C — BGP Established nhưng một dịch vụ mất kết nối
+### Scenario C — BGP Established Yet a Service Loses Connectivity
 
-**Bối cảnh:** VPN và BGP neighbor báo healthy, nhưng chi nhánh không gọi được một API nội bộ.
+**Context:** VPN and BGP neighbors report healthy, but a branch office cannot reach an internal API.
 
-**Giả thuyết:** Một prefix bị filter/withdraw, next-hop sai, asymmetric route, firewall chặn hoặc DNS hướng sai VPC.
+**Hypotheses:** A prefix was filtered/withdrawn, wrong next hop, asymmetric route, firewall block, or DNS pointing to the wrong VPC.
 
-**Nguồn cần xem:** Routing table/effective route, advertised/received prefixes, BGP changes, per-destination synthetic TCP/TLS tests, firewall denies.
+**Sources to inspect:** Routing tables/effective routes, advertised/received prefixes, BGP changes, per-destination synthetic TCP/TLS tests, firewall denies.
 
-**Mục tiêu:** Giám sát **actual path availability**, không dừng tại trạng thái control-plane.
+**Objective:** Monitor **actual path availability**, not just control-plane state.
 
-### Tình huống D — DNS query timeout sau bật default-deny
+### Scenario D — DNS Query Timeouts After Enabling Default-Deny
 
-**Bối cảnh:** Kubernetes namespace được áp egress default-deny, ứng dụng bắt đầu `lookup timeout`.
+**Context:** A Kubernetes namespace receives a default-deny egress policy, and applications start hitting `lookup timeout`.
 
-**Giả thuyết:** Thiếu allow UDP/TCP 53, resolver là NodeLocal DNSCache thay vì CoreDNS Pod hoặc CNI không xử lý đúng đường DNS đã giả định.
+**Hypotheses:** Missing allow for UDP/TCP 53, resolver is NodeLocal DNSCache instead of CoreDNS Pod, or CNI handles the assumed DNS path differently.
 
-**Nguồn cần xem:** Source Pod `/etc/resolv.conf`, resolver IP, DNS query logs, CNI flow verdict, NetworkPolicy changes, Service endpoints.
+**Sources to inspect:** Source Pod `/etc/resolv.conf`, resolver IP, DNS query logs, CNI flow verdicts, NetworkPolicy changes, Service endpoints.
 
-**Mục tiêu:** Monitoring phục vụ **change validation** và giảm MTTR. Không gỡ mọi deny rule khi chỉ cần mở resolver được phê duyệt.
+**Objective:** Monitoring supports **change validation** and lowers MTTR. Do not remove all deny rules when only the approved resolver needs to be permitted.
 
-### Tình huống E — Firewall logs đầy “DENY” nhưng checkout vẫn ổn
+### Scenario E — Firewall Logs Full of "DENY" Yet Checkout Is Healthy
 
-**Bối cảnh:** Các flow bị chặn tăng mạnh vào database; không có tăng 5xx của checkout.
+**Context:** Blocked flows toward the database spike sharply; checkout 5xx does not rise.
 
-**Giả thuyết:** Negative security tests được lịch chạy, một workload bị lỗi retry hoặc có scan/lateral movement thật.
+**Hypotheses:** Scheduled negative security tests, a misbehaving workload in a retry loop, or genuine scanning/lateral movement.
 
-**Nguồn cần xem:** Source Pod UID/process, expected test schedule, destination DB identity, flow verdict, EDR/runtime events và application logs.
+**Sources to inspect:** Source Pod UID/process, expected test schedule, destination DB identity, flow verdict, EDR/runtime events, and application logs.
 
-**Mục tiêu:** Phân biệt **security control success** với threat hoặc availability incident; không đánh thức mọi on-call chỉ vì deny count tăng.
+**Objective:** Distinguish **security control success** from threats or availability incidents; do not page every on-call engineer solely because deny counts increased.
 
-### Tình huống F — Một node trong cluster không có flow logs
+### Scenario F — One Cluster Node Has No Flow Logs
 
-**Bối cảnh:** Dashboard flow count giảm sau khi node autoscale; user-facing metrics vẫn ổn.
+**Context:** Dashboard flow counts drop after node autoscale; user-facing metrics remain healthy.
 
-**Giả thuyết:** CNI/flow exporter chưa enroll, không có permissions, agent crash hoặc log pipeline queue đầy.
+**Hypotheses:** CNI/flow exporter not yet enrolled, missing permissions, agent crash, or full log pipeline queue.
 
-**Nguồn cần xem:** Node inventory, DaemonSet/CNI endpoint coverage, exporter health, collector ingestion counts, queue/drop metrics.
+**Sources to inspect:** Node inventory, DaemonSet/CNI endpoint coverage, exporter health, collector ingestion counts, queue/drop metrics.
 
-**Mục tiêu:** Giám sát **chính hệ thống giám sát**. Không xem flow count giảm là lưu lượng tấn công đã biến mất.
+**Objective:** Monitor **the monitoring system itself**. Do not treat a drop in flow count as attack traffic disappearing.
 
-### Tình huống G — API chậm nhưng network RTT bình thường
+### Scenario G — API Is Slow While Network RTT Is Normal
 
-**Bối cảnh:** Synthetic TCP RTT 8 ms, trong khi HTTP p99 tới 2 giây.
+**Context:** Synthetic TCP RTT is 8 ms, while HTTP p99 reaches 2 seconds.
 
-**Giả thuyết:** DB slow query, thread pool/connection pool, upstream retry, JWT issuer call, GC/CPU hoặc server queue.
+**Hypotheses:** Slow DB query, thread pool/connection pool exhaustion, upstream retries, JWT issuer call, GC/CPU, or server queue.
 
-**Nguồn cần xem:** Request traces, HTTP latency histograms, DB metrics, proxy upstream timing, runtime logs và network loss.
+**Sources to inspect:** Request traces, HTTP latency histograms, DB metrics, proxy upstream timing, runtime logs, and network loss.
 
-**Mục tiêu:** Network monitoring phải hỗ trợ **loại trừ hợp lý lỗi mạng**, không quy mọi chậm thành packet loss.
+**Objective:** Network monitoring must help **reasonably rule out network faults**, rather than blaming every slowdown on packet loss.
 
-### Tình huống H — Một client Wi-Fi có sóng khỏe nhưng không vào được mạng
+### Scenario H — A Wi-Fi Client Has Strong Signal but Cannot Access the Network
 
-**Bối cảnh:** AP thấy RSSI tốt, nhưng một số thiết bị không có Internet.
+**Context:** The AP shows good RSSI, yet several devices have no Internet access.
 
-**Giả thuyết:** 802.1X/EAP authentication failure, RADIUS reject, DHCP exhaustion, captive portal, DNS hoặc VLAN ACL.
+**Hypotheses:** 802.1X/EAP authentication failure, RADIUS reject, DHCP exhaustion, captive portal, DNS, or VLAN ACL.
 
-**Nguồn cần xem:** AP association states, RADIUS logs, DHCP pool/lease events, gateway route/DNS tests từ client VLAN.
+**Sources to inspect:** AP association states, RADIUS logs, DHCP pool/lease events, gateway route/DNS tests from the client VLAN.
 
-**Mục tiêu:** Theo dõi **trải nghiệm truy cập đầu-cuối**, không chỉ radio signal.
+**Objective:** Track **end-to-end access experience**, not just radio signal strength.
 
-### Tình huống I — Firewall NAT sessions cạn nhưng interface chưa bão hòa
+### Scenario I — Firewall NAT Sessions Exhausted Before Interface Saturates
 
-**Bối cảnh:** Throughput ~40% nominal capacity, người dùng bắt đầu lỗi thiết lập TCP connections.
+**Context:** Throughput is ~40% of nominal capacity, yet users begin failing TCP connection setup.
 
-**Giả thuyết:** Conntrack/session limit, port exhaustion, excessive short-lived requests, DDoS hoặc leaked connections.
+**Hypotheses:** Conntrack/session limit, port exhaustion, excessive short-lived requests, DDoS, or leaked connections.
 
-**Nguồn cần xem:** Active sessions, session setup rate, NAT pool metrics, drop reason, TCP SYN failures, source patterns.
+**Sources to inspect:** Active sessions, session setup rate, NAT pool metrics, drop reasons, TCP SYN failures, source patterns.
 
-**Mục tiêu:** Capacity monitoring phải bao gồm **stateful resources**, không chỉ Mbps.
+**Objective:** Capacity monitoring must cover **stateful resources**, not just Mbps.
 
-### Tình huống J — Thay SG làm mở database từ một môi trường khác
+### Scenario J — SG Change Exposes Database to Another Environment
 
-**Bối cảnh:** Terraform change mở inbound TCP/5432 cho một CIDR rộng. Application health không đổi.
+**Context:** A Terraform change opens inbound TCP/5432 to a broad CIDR. Application health does not change.
 
-**Nguy cơ:** Hệ thống vẫn available nhưng **security posture suy giảm**.
+**Risk:** The system remains available, yet **security posture degrades**.
 
-**Nguồn cần xem:** Cloud IAM/config audit, effective SG/NSG rules, flow tests Dev → Prod DB và DB authorization logs.
+**Sources to inspect:** Cloud IAM/config audit, effective SG/NSG rules, Dev → Prod DB flow tests, and DB authorization logs.
 
-**Mục tiêu:** Phát hiện **unintended reachability** và xác minh policy bằng negative tests, không đợi ứng dụng thất bại mới cảnh báo.
+**Objective:** Detect **unintended reachability** and verify policies with negative tests instead of waiting for an application failure to alert.
 
-### Tình huống K — Người dùng ở một region lỗi, synthetic probe nội bộ báo xanh
+### Scenario K — Users in One Region Fail While Internal Synthetic Probe Is Green
 
-**Bối cảnh:** Office và internal probes bình thường, người dùng từ một ISP/region gặp HTTPS handshake timeout.
+**Context:** Office and internal probes are normal, while users on a particular ISP/region hit HTTPS handshake timeouts.
 
-**Giả thuyết:** CDN/edge route, DNS resolver difference, peering issue, Internet path packet loss hoặc certificate chain từ một edge node.
+**Hypotheses:** CDN/edge route, DNS resolver differences, peering issue, Internet path packet loss, or certificate chain from a specific edge node.
 
-**Nguồn cần xem:** Synthetic probes từ region/ISP khác nhau, DNS answers, TLS certificates, CDN access logs, external BGP/route state khi quan sát được.
+**Sources to inspect:** Synthetic probes from different regions/ISPs, DNS answers, TLS certificates, CDN access logs, external BGP/route state where observable.
 
-**Mục tiêu:** Availability monitoring phải đặt vantage points tương ứng **những đối tượng sử dụng dịch vụ**.
+**Objective:** Availability monitoring must place vantage points corresponding to **who actually uses the service**.
 
-### Tình huống L — Nhiều request bị trả 403 sau chuyển gateway nhưng mạng vẫn thông
+### Scenario L — Many Requests Return 403 After Gateway Migration While Network Is Reachable
 
-**Bối cảnh:** TCP/TLS và mesh mTLS thành công; các clients nhận HTTP 403 khi gọi API.
+**Context:** TCP/TLS and mesh mTLS succeed; clients receive HTTP 403 when calling the API.
 
-**Giả thuyết:** JWT audience/scope sai, AuthorizationPolicy quá chặt, source principal đổi sang gateway, ứng dụng đúng khi từ chối user không có quyền.
+**Hypotheses:** Wrong JWT audience/scope, overly strict AuthorizationPolicy, source principal shifted to gateway, or app rightly rejecting unauthorized users.
 
-**Nguồn cần xem:** Gateway/proxy authorization decision, peer principal, JWT verification outcome **đã được xác minh**, request path/method, application audit.
+**Sources to inspect:** Gateway/proxy authorization decisions, peer principal, **verified** JWT verification outcome, request path/method, application audit.
 
-**Mục tiêu:** Tách **network connectivity** khỏi authentication/authorization; không tắt TLS hoặc firewall để sửa lỗi phân quyền.
+**Objective:** Separate **network connectivity** from authentication/authorization; do not disable TLS or firewalls to fix authorization errors.
 
-### 18.13. Bảng quy đổi tình huống thành câu hỏi
+### 18.13. Mapping Scenarios to Questions
 
-| Tình huống | Mục tiêu chính | Tín hiệu ưu tiên |
+| Scenario | Primary Objective | Priority Signals |
 |---|---|---|
-| A, K | Service availability / regional coverage | DNS/TCP/TLS/HTTP probes đa vantage |
-| B, G | Quality of experience | Jitter/loss, app latency histogram, traces |
-| C, D | Path/change validation | BGP/route/policy change + targeted probes |
-| E, J, L | Security and authorization | Flow verdict, IAM/config audit, auth logs |
+| A, K | Service availability / regional coverage | Multi-vantage DNS/TCP/TLS/HTTP probes |
+| B, G | Quality of experience | Jitter/loss, app latency histograms, traces |
+| C, D | Path/change validation | BGP/route/policy changes + targeted probes |
+| E, J, L | Security and authorization | Flow verdicts, IAM/config audit, auth logs |
 | F | Telemetry reliability | Exporter/collector health, missing targets |
 | H | User access experience | Wi-Fi/RADIUS/DHCP/DNS chain |
 | I | Capacity planning | NAT sessions, connection setup, drop reasons |
 
-**Bài học rút ra:** “Mục tiêu giám sát” quyết định **phương pháp đo và ngữ cảnh**, chứ không phải chỉ loại thiết bị được cài exporter.
+**Key takeaway:** The "monitoring objective" determines **measurement methods and context**, not merely which device has an exporter installed.
 
-## 19. Lab: thiết kế giám sát một dịch vụ và kiểm chứng phát hiện sự cố
+## 19. Lab: Designing Service Monitoring and Verifying Incident Detection
 
-### 19.1. Mục tiêu thực hành
+### 19.1. Practical Objectives
 
-Lab minh họa hệ thống gồm một client thử nghiệm, DNS resolver lab, HTTP API lab, một gateway/firewall mô phỏng và một hệ thống thu logs/metrics. Có thể dùng môi trường sandbox được cho phép, không cần tạo service công khai.
+The lab illustrates a system with a test client, lab DNS resolver, lab HTTP API, simulated gateway/firewall, and a log/metric collection system. An authorized sandbox environment may be used without creating a public service.
 
-Khi hoàn thành, người học phải có:
+Upon completion, the learner should produce:
 
-- Danh sách **business/network/security questions** cần trả lời.
-- Mỗi câu hỏi có **SLI/metric, source, vantage point, expected healthy behavior**.
-- Biên bản thử nghiệm **ALLOW và DENY**, cùng negative control cho việc sensor mất dữ liệu.
-- Một dashboard/runbook mô tả khả năng khôi phục.
+- A list of **business/network/security questions** to answer.
+- For each question: **SLI/metric, source, vantage point, and expected healthy behavior**.
+- A test report covering **ALLOW and DENY**, plus a negative control for sensor data loss.
+- A dashboard/runbook describing recovery capability.
 
-### 19.2. Mô hình
+### 19.2. Model
 
 ```text
             [Client lab]
@@ -1329,51 +1329,51 @@ Monitoring:
   telemetry collector health
 ```
 
-**Mock database** chỉ cần là test listener trong isolated lab. Không dùng database, payment service hay bearer credentials production.
+The **Mock database** only needs to be a test listener in an isolated lab. Do not use production databases, payment services, or production bearer credentials.
 
-### 19.3. Bảng định nghĩa SLI
+### 19.3. SLI Definition Table
 
-| ID | Câu hỏi | Cách đo | Ngưỡng/phạm vi minh họa |
+| ID | Question | Measurement | Illustrative Threshold/Scope |
 |---|---|---|---|
-| AV-01 | API còn gọi được? | `GET /ready` từ client lab | >=99% synthetic success trong lab window |
-| AV-02 | DNS còn phân giải? | Query hostname API tại approved resolver | Response success theo test records |
-| AV-03 | TLS identity có đúng? | Verified HTTPS handshake | Cert/hostname/trust chain hợp lệ |
-| PF-01 | API có nhanh? | Request latency histogram | p95 <= 300 ms cho lab baseline |
-| PF-02 | Network path ổn? | Latency/loss probe từ client lab | Theo baseline đã xác minh |
-| SEC-01 | Client trái quyền tới DB? | Test TCP connection có giới hạn | Expected DENY tại enforcement |
-| SEC-02 | Gateway thay policy? | Config/IAM audit log | Alert có owner/policy diff |
-| TEL-01 | Telemetry có còn hoạt động? | Exporter heartbeat + ingest freshness | Không mất expected updates |
+| AV-01 | Is the API callable? | `GET /ready` from lab client | >=99% synthetic success in lab window |
+| AV-02 | Does DNS still resolve? | Query API hostname at approved resolver | Response success per test records |
+| AV-03 | Is TLS identity valid? | Verified HTTPS handshake | Valid cert/hostname/trust chain |
+| PF-01 | Is the API fast? | Request latency histogram | p95 <= 300 ms for lab baseline |
+| PF-02 | Is the network path stable? | Latency/loss probe from lab client | Matches verified baseline |
+| SEC-01 | Can unauthorized client reach DB? | Restricted TCP connection test | Expected DENY at enforcement |
+| SEC-02 | Did gateway change policy? | Config/IAM audit log | Alert with owner/policy diff |
+| TEL-01 | Is telemetry still working? | Exporter heartbeat + ingest freshness | No missing expected updates |
 
-Ngưỡng AV-01/p95 là **giá trị lab minh họa**, không phải chuẩn khuyến nghị cho mọi ứng dụng. Thực tế phải thống nhất SLI definition, denominator, sampling interval và error budget.
+Thresholds like AV-01/p95 are **illustrative lab values**, not recommended standards for all applications. In practice, agree on SLI definitions, denominators, sampling intervals, and error budgets.
 
-### 19.4. Commands kiểm tra không thay đổi hệ thống
+### 19.4. Non-Modifying Verification Commands
 
-Chỉ chạy trong lab đã cấp phép với hostname/IP thực, không trên hệ thống khác:
+Run only in an authorized lab with real hostnames/IPs, never on unauthorized systems:
 
 ```bash
-# 1. Xác định routes và DNS resolver hiện tại.
+# 1. Identify current routes and DNS resolver.
 ip -br address
 ip route
 cat /etc/resolv.conf
 
-# 2. Query record lab; thay hostname theo môi trường thử.
+# 2. Query lab record; replace hostname with test environment's hostname.
 dig orders.lab.example.test A +time=2 +tries=1
 
-# 3. Đo các giai đoạn cơ bản của HTTPS.
-# Thay FQDN thật, TLS trust chain phải hợp lệ; không dùng -k.
+# 3. Measure basic HTTPS phases.
+# Replace with real FQDN; TLS trust chain must be valid; do not use -k.
 curl --max-time 8 --silent --show-error \
   --output /dev/null \
   --write-out 'dns=%{time_namelookup} tcp=%{time_connect} tls=%{time_appconnect} total=%{time_total} status=%{http_code}\n' \
   https://orders.lab.example.test/ready
 ```
 
-Các biến `%{time_*}` trong `curl` là **mốc tính từ khi bắt đầu request**, không phải mỗi trường tự là độ dài giai đoạn riêng. Ví dụ để ước lượng TLS handshake interval, cần xét chênh lệch `time_appconnect - time_connect` trong bối cảnh request/connection được thiết lập mới và có yếu tố như proxy/QUIC; không diễn giải chúng như absolute one-way latency.
+`%{time_*}` variables in `curl` are **timestamps measured from request start**, not individual stage durations on their own. For example, to estimate TLS handshake interval, inspect the difference `time_appconnect - time_connect` in the context of a newly established request/connection and factors like proxies/QUIC; do not interpret them as absolute one-way latency.
 
-`orders.lab.example.test` là **hostname ví dụ**; bài không tạo DNS record/API thật. Nếu không có lab, không thực thi command rồi suy tên không resolve là “network down”.
+`orders.lab.example.test` is an **example hostname**; this lesson does not create real DNS records/APIs. Without a lab, do not execute the command and conclude an unresolved name means "network down."
 
-### 19.5. Flow tests và sensors
+### 19.5. Flow Tests and Sensors
 
-Nếu môi trường có segmentation policy thật:
+If the environment has real segmentation policies:
 
 ```text
 Positive control:
@@ -1388,40 +1388,40 @@ Sensor control:
   Exporter status and collector freshness are healthy
 ```
 
-Nếu **không thấy negative flow** ở collector, đó không nhất thiết là PASS: packet có thể bị chặn trước sensor, hoặc exporter đang mất dữ liệu. Muốn chứng minh DENY phải kiểm tra **enforcement event/flow verdict** ở điểm phù hợp và **positive test** tới cùng destination/port từ source được phép.
+If you **do not see the negative flow** at the collector, that is not automatically a PASS: packets could be blocked before the sensor, or the exporter could be dropping data. Proving DENY requires checking **enforcement events/flow verdicts** at the proper point and a **positive test** to the same destination/port from an authorized source.
 
-### 19.6. Ma trận 24 phép kiểm thử
+### 19.6. 24-Case Test Matrix
 
-| Mã | Tình huống | Kết quả hoặc bằng chứng mong đợi |
+| Code | Scenario | Expected Outcome or Evidence |
 |---|---|---|
-| **NM-01** | API HTTPS valid request | Success, latency log và request ID |
-| **NM-02** | DNS lookup approved name | Resolver response được ghi |
-| **NM-03** | DNS lookup tên không tồn tại trong zone lab | NXDOMAIN được phân biệt với timeout |
-| **NM-04** | API test server tắt trong lab | Alert availability, backend unready có evidence |
-| **NM-05** | TLS certificate mismatch ở test endpoint | Handshake fail, không tắt verification |
-| **NM-06** | TCP port chưa listen trong lab | Phân biệt refused/reset với policy drop |
-| **NM-07** | Test authorized flow qua gateway | ALLOW log và response hợp lệ |
-| **NM-08** | Test forbidden flow tới mock DB | DENY evidence và positive control |
-| **NM-09** | Thay policy để cho flow trái quyền trong lab | Detection of unexpected ALLOW |
-| **NM-10** | Packet loss/jitter được mô phỏng có kiểm soát | Quality SLI phản ánh suy giảm |
-| **NM-11** | HTTP latency tăng do app sleep trong lab | App trace cho thấy server delay, không đổ cho link |
-| **NM-12** | DNS resolver thay record/TTL trong lab | Probe phát hiện thay đổi endpoint khi phù hợp |
-| **NM-13** | Interface octet counter reset ở thiết bị mô phỏng | Rate computation không báo traffic âm |
-| **NM-14** | Exporter ngừng gửi trong lab | Monitoring báo missing telemetry, không báo khỏe |
-| **NM-15** | Collector queue đầy được mô phỏng | Drop/lag alert, không giả rằng logs đã thu đủ |
-| **NM-16** | Flow exporter sampling thấp | Biên bản ghi limitation về short flows |
-| **NM-17** | Long-running TCP connection trong lab | Phân biệt active/inactive flow export delays |
-| **NM-18** | Pod IP bị tái cấp sau restart trong lab | Historical UID/IP map đúng event timestamp |
-| **NM-19** | Thay route trong sandbox với approval | Route change xuất hiện trong timeline, path tests phản ánh |
-| **NM-20** | Synthetic probe tại hai vantage points | Nhận diện local vs shared-path failure |
-| **NM-21** | IPv4 works nhưng IPv6 failed trong dual-stack lab | Giám sát báo coverage khác nhau |
-| **NM-22** | Wi-Fi test client 802.1X auth failure trong lab | Phân biệt radio from RADIUS/DHCP |
-| **NM-23** | Security flow từ source bất thường (synthetic approved event) | Detection correlated với owner/context, không auto-block sai |
-| **NM-24** | Runbook incident drill, rollback và phục hồi | SLO + policy DENY + telemetry đều được xác minh |
+| **NM-01** | Valid API HTTPS request | Success, latency log, and request ID |
+| **NM-02** | DNS lookup of approved name | Resolver response recorded |
+| **NM-03** | DNS lookup of nonexistent name in lab zone | NXDOMAIN distinguished from timeout |
+| **NM-04** | API test server shut down in lab | Availability alert, unready backend evidence |
+| **NM-05** | TLS certificate mismatch on test endpoint | Handshake fails; verification not disabled |
+| **NM-06** | Unlistened TCP port in lab | Refused/reset distinguished from policy drop |
+| **NM-07** | Test authorized flow through gateway | ALLOW log and valid response |
+| **NM-08** | Test forbidden flow to mock DB | DENY evidence and positive control |
+| **NM-09** | Change policy to permit unauthorized flow in lab | Detection of unexpected ALLOW |
+| **NM-10** | Controlled simulated packet loss/jitter | Quality SLI reflects degradation |
+| **NM-11** | HTTP latency increase via app sleep in lab | App trace shows server delay, not blamed on link |
+| **NM-12** | DNS resolver changes record/TTL in lab | Probe detects endpoint change as appropriate |
+| **NM-13** | Interface octet counter reset on simulated device | Rate computation does not report negative traffic |
+| **NM-14** | Exporter stops sending in lab | Monitoring reports missing telemetry, not healthy |
+| **NM-15** | Simulated collector queue full | Drop/lag alert, not pretending all logs arrived |
+| **NM-16** | Low-rate flow exporter sampling | Report notes limitation on short flows |
+| **NM-17** | Long-running TCP connection in lab | Distinguish active/inactive flow export delays |
+| **NM-18** | Pod IP reassigned after restart in lab | Historical UID/IP maps to exact event timestamp |
+| **NM-19** | Route change in sandbox with approval | Route change appears in timeline; path tests reflect it |
+| **NM-20** | Synthetic probes at two vantage points | Identify local vs. shared-path failure |
+| **NM-21** | IPv4 works but IPv6 fails in dual-stack lab | Monitoring reports distinct coverage |
+| **NM-22** | Wi-Fi test client 802.1X auth failure in lab | Distinguish radio from RADIUS/DHCP |
+| **NM-23** | Security flow from unusual source (approved synthetic event) | Detection correlated with owner/context, no wrong auto-block |
+| **NM-24** | Runbook incident drill, rollback, and recovery | SLO + policy DENY + telemetry all verified |
 
-**NM-04, NM-09–NM-12, NM-14–NM-24** có thể yêu cầu fault injection hoặc quyền đặc biệt. Chỉ thực hiện trong isolated lab được phê duyệt, không cố tạo outage/capture người dùng thật. Nếu không có khả năng, ghi `NOT RUN`, không tô PASS bằng suy đoán.
+**NM-04, NM-09–NM-12, NM-14–NM-24** may require fault injection or special privileges. Execute only in an approved isolated lab; never cause real outages or capture real user traffic. If not feasible, record `NOT RUN`; never mark PASS by assumption.
 
-### 19.7. Mẫu biên bản kiểm tra
+### 19.7. Test Report Template
 
 ```text
 Test ID: NM-08
@@ -1448,59 +1448,59 @@ Observations:
 Cleanup:
 ```
 
-### 19.8. Một báo cáo tổng kết lab có giá trị
+### 19.8. What Makes a Lab Summary Report Valuable
 
-Báo cáo nên trả lời:
+The report should answer:
 
-1. Những mục tiêu monitoring nào đã được đo?
-2. Những luồng hợp lệ nào đã chứng minh hoạt động?
-3. Những luồng trái chính sách nào đã chứng minh bị chặn?
-4. Có sensor/metric nào không đủ coverage hoặc data freshness?
-5. Dashboard/alert nào thực sự giúp phân biệt lỗi network với app/auth?
-6. Cần cải thiện ngưỡng, logs, identity enrichment hay runbook ở đâu?
+1. Which monitoring objectives were measured?
+2. Which legitimate flows were proven to work?
+3. Which policy-violating flows were proven to be blocked?
+4. Did any sensor/metric lack sufficient coverage or data freshness?
+5. Which dashboards/alerts actually helped distinguish network faults from app/auth faults?
+6. Where do thresholds, logs, identity enrichment, or runbooks need improvement?
 
-Mục tiêu cuối cùng không phải “có 24 phép thử” mà là **một chuỗi bằng chứng lặp lại được** từ giả thuyết tới quyết định và hành động.
+The ultimate goal is not "having 24 tests," but **a repeatable chain of evidence** from hypothesis to decision and action.
 
-## 20. Runbook: phản ứng khi network monitoring phát hiện sự cố
+## 20. Runbook: Responding When Network Monitoring Detects an Incident
 
-### 20.1. Không bắt đầu bằng việc thay cấu hình
+### 20.1. Do Not Start by Changing Configuration
 
-Khi alert xuất hiện, một quy trình đơn giản có thể là:
+When an alert fires, a simple workflow can be:
 
-1. **Xác minh tín hiệu:** alert xuất phát từ metric/log nào? Dữ liệu còn mới và collector còn khỏe không?
-2. **Định phạm vi:** service, user group, location, region/AZ, site, namespace và những dependencies nào bị ảnh hưởng?
-3. **Đánh giá mức độ:** availability/SLO, security exposure, dữ liệu nhạy cảm và thời gian cần xử lý.
-4. **Dựng timeline:** lỗi bắt đầu lúc nào, có deploy/route/policy/CA/JWKS/IAM changes không?
-5. **Định vị bước đầu tiên thất bại:** DNS, route, TCP/TLS, gateway, application, DB hoặc auth.
-6. **Kiểm chứng giả thuyết:** dùng synthetic probes, flow verdict, logs, traces và positive controls phù hợp.
-7. **Contain/restore:** thay đổi nhỏ nhất được phê duyệt, có kế hoạch rollback và evidence.
-8. **Xác nhận phục hồi:** user SLO + security negative tests + collector health.
-9. **Hậu kiểm:** root cause, missing signals, alert tuning, policy/design improvements.
+1. **Verify the signal:** which metric/log triggered the alert? Is the data fresh and the collector healthy?
+2. **Determine scope:** which services, user groups, locations, regions/AZs, sites, namespaces, and dependencies are affected?
+3. **Assess severity:** availability/SLO, security exposure, sensitive data, and urgency.
+4. **Build timeline:** when did errors start; were there deploy/route/policy/CA/JWKS/IAM changes?
+5. **Locate first failing step:** DNS, route, TCP/TLS, gateway, application, DB, or auth.
+6. **Verify hypothesis:** use synthetic probes, flow verdicts, logs, traces, and appropriate positive controls.
+7. **Contain/restore:** smallest approved change, with rollback plan and evidence.
+8. **Verify recovery:** user SLO + security negative tests + collector health.
+9. **Postmortem:** root cause, missing signals, alert tuning, policy/design improvements.
 
-Đối với security event có nghi vấn xâm nhập, bảo toàn bằng chứng và quyền IR có thể được ưu tiên trước một thay đổi làm mất logs. Đối với outage nghiêm trọng, khôi phục dịch vụ theo runbook có thể cần thực hiện song song với điều tra.
+For security events with suspected intrusion, evidence preservation and IR authority may take priority before changes that erase logs. For severe outages, runbook-guided service restoration may need to proceed in parallel with investigation.
 
-### 20.2. Sơ đồ xử lý
+### 20.2. Handling Flowchart
 
 ```mermaid
 flowchart TD
     A["Network / service alert"] --> B{"Telemetry fresh, sensor healthy?"}
-    B -- Không --> C["Investigate monitoring pipeline + independent probes"]
-    B -- Có --> D["Assess user impact and security risk"]
+    B -- No --> C["Investigate monitoring pipeline + independent probes"]
+    B -- Yes --> D["Assess user impact and security risk"]
     C --> D
     D --> E{"Expected / maintenance / test?"}
-    E -- Có --> F["Validate owner, scope, then tune alert with audit"]
-    E -- Không --> G["Locate first failing layer, correlate change"]
+    E -- Yes --> F["Validate owner, scope, then tune alert with audit"]
+    E -- No --> G["Locate first failing layer, correlate change"]
     G --> H{"Network, security policy, TLS, or app?"}
     H --> I["Collect evidence and use targeted runbook"]
     I --> J["Approved containment / recovery"]
     J --> K{"Positive + negative + telemetry tests pass?"}
-    K -- Không --> G
-    K -- Có --> L["Close incident, review detection gap"]
+    K -- No --> G
+    K -- Yes --> L["Close incident, review detection gap"]
 ```
 
-Đây là sơ đồ quyết định tổng quát. Một số events khẩn cấp như lộ public admin port có thể cần containment **ngay** theo quyền và runbook đã được phê duyệt, trước khi xác định toàn bộ root cause.
+This is a general decision diagram. Some urgent events like an exposed public admin port may require **immediate** containment under approved authority and runbooks before full root cause is established.
 
-### 20.3. Runbook A — Network path outage
+### 20.3. Runbook A — Network Path Outage
 
 ```text
 Signal:
@@ -1523,7 +1523,7 @@ Recovery:
   Security DENY tests still pass.
 ```
 
-### 20.4. Runbook B — Suspected lateral movement
+### 20.4. Runbook B — Suspected Lateral Movement
 
 ```text
 Signal:
@@ -1547,9 +1547,9 @@ Recovery:
   Logs and detections remain operational.
 ```
 
-Không tự động suy một anomaly là incident nghiêm trọng mà không xác minh, nhưng cũng không đợi đủ packet payload nếu evidence có nguy cơ khai thác rõ ràng. Security response phải phù hợp mức rủi ro, thời gian và quyền của đội ứng phó.
+Do not automatically treat an anomaly as a severe incident without verification, but do not wait for full packet payloads either if evidence indicates clear exploitation risk. Security response must match risk, timing, and responder authority.
 
-### 20.5. Runbook C — Telemetry mất dữ liệu
+### 20.5. Runbook C — Telemetry Data Loss
 
 ```text
 Signal:
@@ -1573,7 +1573,7 @@ Recovery:
   Gaps in security visibility are documented.
 ```
 
-### 20.6. Runbook D — Alert bùng nổ sau thay đổi
+### 20.6. Runbook D — Alert Storm After Change
 
 ```text
 Signal:
@@ -1594,7 +1594,7 @@ Recovery:
   Alert grouping tuned without suppressing future real incidents.
 ```
 
-### 20.7. Runbook E — Capacity risk
+### 20.7. Runbook E — Capacity Risk
 
 ```text
 Signal:
@@ -1615,19 +1615,19 @@ Recovery:
   fallback capacity validated.
 ```
 
-### 20.8. Sự cố security và availability có thể đối nghịch
+### 20.8. Security and Availability Incidents Can Conflict
 
-Ví dụ egress firewall vừa chặn một API partner hợp lệ do policy sai, trong khi cũng đang chặn nhiều destinations trái phép. Một thao tác **mở toàn Internet TCP/443** có thể khôi phục business traffic nhưng làm mất phân đoạn.
+For example, an egress firewall blocks a legitimate partner API due to a faulty policy while also blocking many unauthorized destinations. Opening **the entire Internet on TCP/443** might restore business traffic, but destroys segmentation.
 
-Runbook cần:
+The runbook should:
 
-- Xác định đúng approved partner endpoint và identity.
-- Chọn allow rule tối thiểu hoặc egress proxy được giám sát.
-- Ghi thời hạn/owner/audit của ngoại lệ.
-- Chạy lại **positive test** tới partner và **negative test** tới destinations trái quyền.
-- Theo dõi user-facing SLI và policy telemetry sau thay đổi.
+- Identify the exact approved partner endpoint and identity.
+- Choose the minimal allow rule or monitored egress proxy.
+- Record expiration/owner/audit for any exception.
+- Re-run the **positive test** to the partner and **negative tests** to unauthorized destinations.
+- Monitor user-facing SLIs and policy telemetry after the change.
 
-### 20.9. Mẫu incident note
+### 20.9. Incident Note Template
 
 ```text
 Incident ID:
@@ -1646,339 +1646,339 @@ Telemetry health after recovery:
 Outstanding issues / owners / due dates:
 ```
 
-Một báo cáo “cảnh báo đã hết” chưa đủ nếu nguyên nhân là **exporter không còn gửi data**, hoặc app hoạt động lại do ai đó mở một rule allow-all không được phê duyệt.
+Reporting "alerts have cleared" is insufficient if the cause was **the exporter stopping data delivery**, or the app resumed working because someone added an unapproved allow-all rule.
 
-## 21. Chất lượng dữ liệu, bảo mật telemetry và những sai lầm phổ biến
+## 21. Data Quality, Telemetry Security, and Common Pitfalls
 
-### 21.1. Monitoring cũng là một hệ thống cần được bảo vệ
+### 21.1. Monitoring Is Also a System That Must Be Protected
 
-Collectors, dashboards, log stores và alert rules có thể tiết lộ:
+Collectors, dashboards, log stores, and alert rules can expose:
 
-- IP nội bộ, topology, security group/rule IDs.
+- Internal IPs, topology, security group/rule IDs.
 - Usernames, service accounts, application paths.
-- Dữ liệu cá nhân trong request URLs hoặc payload.
-- Indicators về vị trí/số lượng asset.
-- Evidence liên quan incidents/credentials.
+- Personal data in request URLs or payloads.
+- Indicators of asset locations/counts.
+- Evidence related to incidents/credentials.
 
-Cần:
+Requirements:
 
-- RBAC/service accounts theo least privilege.
-- TLS hoặc cơ chế transport protection tương ứng.
-- Secrets management cho SNMPv3, exporter credentials, cloud IAM, collector tokens.
-- Encryption at rest và audit truy cập log.
-- Retention/data minimization, redaction và deletion policies.
-- Phân tách quyền xem dashboard tổng hợp và raw packet/security logs.
+- Least-privilege RBAC/service accounts.
+- TLS or equivalent transport protection.
+- Secrets management for SNMPv3, exporter credentials, cloud IAM, collector tokens.
+- Encryption at rest and log access auditing.
+- Retention/data minimization, redaction, and deletion policies.
+- Separation of access between aggregate dashboards and raw packet/security logs.
 
-Không lưu toàn bộ traffic payload chỉ để có biểu đồ băng thông.
+Do not store full traffic payloads just to draw bandwidth charts.
 
-### 21.2. SNMP security
+### 21.2. SNMP Security
 
-Với SNMP, dùng authentication và encryption khi môi trường hỗ trợ, điển hình **SNMPv3 authPriv** trong mạng quản trị đáng tin. SNMPv1/v2c community strings không cung cấp bảo mật như credential có xác thực/mã hóa; không công bố community strings hoặc mở SNMP tới Internet.
+For SNMP, use authentication and encryption where supported by the environment, typically **SNMPv3 authPriv** within a trusted management network. SNMPv1/v2c community strings do not provide the security of authenticated/encrypted credentials; never publish community strings or expose SNMP to the Internet.
 
-Giám sát:
+Monitor:
 
-- Ai có quyền query/export?
-- Đường collector ↔ device và ACL management.
-- Có device CPU/resource impact do polling không?
-- Có exporter/authentication failure và mất dữ liệu không?
+- Who has permission to query/export?
+- Collector ↔ device paths and management ACLs.
+- Any device CPU/resource impact from polling?
+- Any exporter/authentication failures and data loss?
 
-### 21.3. Data quality là một metric
+### 21.3. Data Quality Is a Metric
 
-| Khía cạnh | Câu hỏi cần theo dõi |
+| Aspect | Question to Track |
 |---|---|
-| **Completeness** | Bao nhiêu assets/interfaces/workloads có sensor? |
-| **Freshness** | Events đến sau thực tế bao lâu? |
-| **Accuracy** | Units/timestamps/counters đã được normalize đúng? |
-| **Coverage** | Sensor thấy đúng path hay chỉ một phần traffic? |
-| **Identity** | Flow có map đúng source workload tại event time? |
-| **Consistency** | Các systems dùng cùng service/region labels không? |
-| **Integrity** | Events có bị sửa/xóa hoặc mất khi truyền/lưu không? |
-| **Privacy** | Có thu thập dữ liệu nhạy cảm ngoài nhu cầu không? |
+| **Completeness** | How many assets/interfaces/workloads have sensors? |
+| **Freshness** | How long after real-time do events arrive? |
+| **Accuracy** | Are units/timestamps/counters normalized properly? |
+| **Coverage** | Does the sensor see the full path or only part of the traffic? |
+| **Identity** | Are flows mapped to the right source workload at event time? |
+| **Consistency** | Do systems use the same service/region labels? |
+| **Integrity** | Can events be modified/deleted or lost in transit/storage? |
+| **Privacy** | Is sensitive data collected beyond what is needed? |
 
-Dashboard không thể đáng tin hơn nguồn dữ liệu và các transformations tạo ra nó.
+A dashboard cannot be more trustworthy than the data sources and transformations that feed it.
 
-### 21.4. Hai ví dụ lỗi diễn giải dữ liệu
+### 21.4. Two Examples of Data Misinterpretation
 
-**Ví dụ 1:** `0 denied flows` sau khi thay firewall → “không ai cố truy cập trái quyền”.
+**Example 1:** `0 denied flows` after a firewall change → "nobody is trying unauthorized access."
 
-Sai nếu sensor đang offline, export sampling mạnh hoặc drop nằm trước điểm quan sát.
+Wrong if the sensor is offline, export sampling is aggressive, or drops happen before the observation point.
 
-**Ví dụ 2:** “RTT ping trung bình 5 ms” → “website load time 5 ms”.
+**Example 2:** "Average ping RTT is 5 ms" → "website load time is 5 ms."
 
-Sai vì DNS, TCP/TLS, HTTP, gateway, application, DB và content size chưa được tính.
+Wrong because DNS, TCP/TLS, HTTP, gateway, application, DB, and content size have not been accounted for.
 
-### 21.5. Các sai lầm vận hành thường gặp
+### 21.5. Common Operational Mistakes
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 |---|---|
-| “Monitoring = ping” | Ping chỉ là một signal L3/ICMP từ một vantage. |
-| “Thiết bị up nên dịch vụ up” | Service có thể lỗi DNS/TLS/backend/auth. |
-| “Không có alert = không có incident” | Sensor coverage/freshness và rule logic có thể thiếu. |
-| “Nhiều metrics hơn luôn tốt hơn” | Cardinality, cost và noise có thể làm độ tin cậy giảm. |
-| “Đo băng thông là đủ cho performance” | Phải xem loss/jitter/latency/queue/pps/sessions. |
-| “p95 trung bình của các instances = p95 tổng” | Percentiles không thể cộng/trung bình tùy tiện. |
-| “NetFlow cho biết payload HTTP” | Flow metadata thường không có application payload. |
-| “Không thấy sample nghĩa không có packet” | Sampling/collection gaps làm mất visibility. |
-| “PCAP tại một interface cho thấy cả network path” | Chỉ có vantage point và encapsulation nhất định. |
-| “Cloud ACCEPT nghĩa user được app cho phép” | Network permission khác IAM/app authorization. |
-| “Một HTTP 403 luôn do firewall” | 403 thường là L7 auth/policy, cần component source. |
-| “DNS NXDOMAIN luôn là tấn công” | Có nhiều nguyên nhân hợp lệ/cấu hình lỗi. |
-| “BGP Established nghĩa route đúng hết” | Prefix/next hop/filtering vẫn có thể sai. |
-| “Mất IPv4 là dịch vụ down hoàn toàn” | Dual-stack có thể hoạt động khác theo address family. |
-| “Private subnet không cần giám sát egress” | NAT/proxy/private endpoint/IPv6 vẫn tạo đường đi. |
-| “Kubernetes có NetworkPolicy nghĩa policy enforce” | CNI support và đường traffic phải được kiểm chứng. |
-| “Một timeout chứng minh security DENY” | Có thể là DNS/route/listener; cần positive control. |
-| “Mất exporter chỉ làm dashboard trống” | Còn tạo blind spot cho detection/incident evidence. |
-| “Severity = mức cao nhất của counter” | Phải căn cứ business/security impact và response urgency. |
-| “Tắt log để tăng performance là xong” | Có thể làm mất khả năng phát hiện/điều tra; cần tối ưu/guardrails. |
+| "Monitoring = ping" | Ping is just one L3/ICMP signal from one vantage point. |
+| "Device is up so service is up" | Service may fail on DNS/TLS/backend/auth. |
+| "No alerts = no incidents" | Sensor coverage/freshness and rule logic may be lacking. |
+| "More metrics is always better" | Cardinality, cost, and noise can reduce reliability. |
+| "Measuring bandwidth is enough for performance" | Must examine loss/jitter/latency/queue/pps/sessions. |
+| "Average of instance p95s = fleet p95" | Percentiles cannot be arbitrarily added or averaged. |
+| "NetFlow tells you the HTTP payload" | Flow metadata generally lacks application payload. |
+| "No sample seen means no packet existed" | Sampling/collection gaps lose visibility. |
+| "PCAP on one interface shows the whole network path" | Covers only a specific vantage point and encapsulation. |
+| "Cloud ACCEPT means user is allowed by the app" | Network permission differs from IAM/app authorization. |
+| "An HTTP 403 is always the firewall" | 403 is often L7 auth/policy; verify the component source. |
+| "DNS NXDOMAIN is always an attack" | Many legitimate/misconfiguration causes exist. |
+| "BGP Established means all routes are right" | Prefixes/next hops/filtering can still be wrong. |
+| "Losing IPv4 means total service outage" | Dual-stack can behave differently by address family. |
+| "Private subnets don't need egress monitoring" | NAT/proxies/private endpoints/IPv6 still create paths. |
+| "Having a Kubernetes NetworkPolicy means it enforces" | CNI support and traffic paths must be verified. |
+| "A timeout proves a security DENY" | Could be DNS/route/listener; requires a positive control. |
+| "Losing an exporter just leaves an empty dashboard" | Also creates a blind spot for detection/incident evidence. |
+| "Severity = highest counter value" | Must base on business/security impact and response urgency. |
+| "Turn off logs to boost performance" | Can blind detection/investigation; use optimization/guardrails instead. |
 
-### 21.6. Data minimization và forensic readiness không mâu thuẫn
+### 21.6. Data Minimization and Forensic Readiness Do Not Conflict
 
-Có thể bảo đảm forensic readiness bằng **metadata đúng và đủ**: timestamp, workload identity, flow action, service endpoints, policy/version, request ID và protected audit. Không phải mọi incident đều cần payload capture. Khi cần PCAP sâu, phải có phê duyệt, giới hạn target/time/snaplen và bảo vệ chain of custody theo quy trình.
+Forensic readiness can be achieved with **right and sufficient metadata**: timestamps, workload identity, flow actions, service endpoints, policy/version, request IDs, and protected audits. Not every incident needs payload capture. When deep PCAP is needed, obtain approval, restrict target/time/snaplen, and protect chain of custody per process.
 
-### 21.7. Không tự động sửa network trên một alert mơ hồ
+### 21.7. Do Not Auto-Remediate the Network on an Ambiguous Alert
 
-Một số automation có ích:
+Useful automation includes:
 
-- Tạo ticket với evidence/context.
-- Chạy thêm approved low-rate synthetic probes.
-- Tương quan change logs và topology.
-- Gợi ý rollback đã kiểm thử.
+- Creating tickets with evidence/context.
+- Running additional approved low-rate synthetic probes.
+- Correlating change logs and topology.
+- Suggesting tested rollbacks.
 
-Nhưng auto-block nguồn, flush routes, restart CNI hoặc mở firewall dựa trên một anomaly không chắc chắn có thể gây outage hoặc tạo lỗ hổng mới. Hành động thay policy/routing/credentials nên có **nguồn dữ liệu đáng tin, scope, quyền và rollback** tương xứng với rủi ro.
+However, auto-blocking sources, flushing routes, restarting CNI, or opening firewalls based on an uncertain anomaly can cause outages or new vulnerabilities. Actions changing policies/routing/credentials must have **trusted data sources, scope, authorization, and rollback** commensurate with the risk.
 
-## 22. Câu hỏi ôn tập và đáp án định hướng
+## 22. Review Questions and Guided Answers
 
-### Câu 1. Mục tiêu cốt lõi của network monitoring là gì?
+### Question 1. What is the core objective of network monitoring?
 
-**Định hướng:** Biết dịch vụ/mạng có sẵn sàng, đạt chất lượng, hoạt động đúng chính sách, có rủi ro bất thường và có đủ bằng chứng để phát hiện, khôi phục, lập kế hoạch và cải tiến. Không chỉ kiểm tra IP có trả lời ping.
+**Guidance:** Know whether services/networks are available, meeting quality targets, operating according to policy, exhibiting anomalous risk, and preserving sufficient evidence to detect, recover, plan, and improve—not just checking whether an IP answers ping.
 
-### Câu 2. Telemetry khác monitoring và observability ở đâu?
+### Question 2. How does telemetry differ from monitoring and observability?
 
-**Định hướng:** Telemetry là dữ liệu đo; monitoring sử dụng tín hiệu để theo dõi điều kiện đã quan tâm; observability giúp suy luận tình trạng và nguyên nhân từ dữ liệu kết hợp, kể cả vấn đề chưa có alert riêng.
+**Guidance:** Telemetry is measured data; monitoring uses signals to track conditions of interest; observability enables inferring state and root causes from combined data, including issues without a dedicated pre-written alert.
 
-### Câu 3. Vì sao router và switch đều up mà ứng dụng có thể down?
+### Question 3. Why can routers and switches all be up while an application is down?
 
-**Định hướng:** DNS, route cụ thể, firewall, TLS certificate, load balancer upstream, app/DB authorization hoặc backend có thể lỗi dù interface up.
+**Guidance:** DNS, specific routes, firewalls, TLS certificates, load balancer upstreams, app/DB authorization, or backends can fail even when interfaces are up.
 
-### Câu 4. Tại sao cần synthetic probe ở nhiều vantage points?
+### Question 4. Why are synthetic probes needed at multiple vantage points?
 
-**Định hướng:** Vì người dùng có đường Internet/ISP/CDN/region/VPN khác nhau; một probe nội bộ không đại diện tất cả đường.
+**Guidance:** Because users traverse different Internet paths/ISPs/CDNs/regions/VPNs; an internal probe does not represent all paths.
 
-### Câu 5. SLI availability 99,9% có mặc định bằng 43,2 phút downtime trong 30 ngày không?
+### Question 5. Does a 99.9% availability SLI automatically equal 43.2 minutes of downtime in 30 days?
 
-**Định hướng:** Chỉ tương đương nếu SLO được định nghĩa theo tỷ lệ thời gian trong 30 ngày và giả định tương ứng. Với request-based SLI, cách tính và denominator khác.
+**Guidance:** Only equivalent if the SLO is defined on a time-based ratio over 30 days under matching assumptions. For request-based SLIs, the formula and denominator differ.
 
-### Câu 6. Packet loss khác RTT và jitter ra sao?
+### Question 6. How do packet loss, RTT, and jitter differ?
 
-**Định hướng:** Loss là mất/không phản hồi gói theo phép đo; RTT là thời gian đi và về; jitter phản ánh biến thiên delay. Cách đo và ảnh hưởng từng ứng dụng khác nhau.
+**Guidance:** Loss is packets dropped/unanswered per the measurement; RTT is round-trip time; jitter reflects delay variation. Measurement methods and impact vary by application.
 
-### Câu 7. Một ping RTT 10 ms có chứng minh HTTPS request chỉ mất 10 ms không?
+### Question 7. Does a 10 ms ping RTT prove an HTTPS request takes only 10 ms?
 
-**Định hướng:** Không. HTTPS còn DNS, TCP/TLS, proxy, backend processing và response transmission; ping cũng có thể đi đường khác.
+**Guidance:** No. HTTPS also includes DNS, TCP/TLS, proxies, backend processing, and response transmission; ping may also take a different path.
 
-### Câu 8. Tại sao utilization trung bình 35% vẫn có thể gây chậm?
+### Question 8. Why can 35% average utilization still cause slowness?
 
-**Định hướng:** Microbursts, queue drops, congestion, PPS/session capacity, Wi-Fi retransmissions hoặc application issues có thể làm trải nghiệm kém.
+**Guidance:** Microbursts, queue drops, congestion, PPS/session limits, Wi-Fi retransmissions, or application issues can degrade experience.
 
-### Câu 9. Tại sao trung bình p99 của hai instance không phải p99 toàn hệ thống?
+### Question 9. Why is the average of two instances' p99 not the system-wide p99?
 
-**Định hướng:** Percentile dựa trên phân phối các quan sát; cần gom histograms/samples tương thích, không cộng trung bình các percentiles.
+**Guidance:** Percentiles depend on the distribution of observations; combine compatible histograms/samples rather than averaging percentiles.
 
-### Câu 10. SNMP interface counter nên được xử lý thế nào để tính bps?
+### Question 10. How should an SNMP interface counter be processed to compute bps?
 
-**Định hướng:** Dùng chênh lệch octets theo thời gian rồi nhân 8; xử lý counter reset/wrap, missing samples và time interval. Không dùng giá trị octets tuyệt đối làm throughput.
+**Guidance:** Take the octet delta over time and multiply by 8; handle counter resets/wraps, missing samples, and time intervals. Never use absolute octet values as throughput.
 
-### Câu 11. Metrics, logs và flows có trả lời giống nhau không?
+### Question 11. Do metrics, logs, and flows answer the same questions?
 
-**Định hướng:** Metrics tốt cho trend/SLO; logs tốt cho events/decisions; flows cho ai kết nối ai, volumes/time. Cần phối hợp với traces/PCAP theo câu hỏi.
+**Guidance:** Metrics excel at trends/SLOs; logs excel at events/decisions; flows show who connected to whom, volumes, and timing. Combine with traces/PCAP depending on the question.
 
-### Câu 12. NetFlow/IPFIX và packet capture khác gì?
+### Question 12. How do NetFlow/IPFIX and packet capture differ?
 
-**Định hướng:** Flow records thường là metadata/counters/timestamps của nhóm kết nối; PCAP chứa packet bytes tại capture point. Flow không cho full payload mặc định, PCAP cũng không tự giải mã TLS/QUIC.
+**Guidance:** Flow records are generally metadata/counters/timestamps of grouped connections; PCAP contains packet bytes at the capture point. Flows do not provide full payload by default, and PCAP does not automatically decrypt TLS/QUIC.
 
-### Câu 13. Vì sao không nhìn thấy một flow trong sampled sFlow chưa chứng minh flow không tồn tại?
+### Question 13. Why does not seeing a flow in sampled sFlow fail to prove the flow didn't exist?
 
-**Định hướng:** Sampling có thể bỏ qua toàn bộ gói của short flow; exporter/collector còn có gaps và packet path khác sensor.
+**Guidance:** Sampling can skip every packet of a short flow; exporters/collectors can also have gaps, and packet paths can bypass the sensor.
 
-### Câu 14. Một PCAP ở underlay VXLAN có chắc thấy Pod IPs không?
+### Question 14. Will a PCAP on a VXLAN underlay definitely show Pod IPs?
 
-**Định hướng:** Không. Có thể chỉ thấy outer node IP/UDP tunnel; cần chọn đúng capture point và hiểu encapsulation/visibility.
+**Guidance:** No. It may only show outer node IP/UDP tunnels; pick the right capture point and understand encapsulation/visibility.
 
-### Câu 15. Tại sao cần đồng bộ thời gian cho firewall, DNS, app và CNI logs?
+### Question 15. Why is time synchronization needed across firewall, DNS, app, and CNI logs?
 
-**Định hướng:** Để dựng timeline nguyên nhân/chuyển biến và map IP/Pod UID tại event time; clock skew hoặc ingestion delay có thể dẫn tới kết luận sai.
+**Guidance:** To reconstruct causal/transition timelines and map IP/Pod UID at event time; clock skew or ingestion delay can lead to wrong conclusions.
 
-### Câu 16. “Không có security alerts” có đủ chứng minh không bị xâm nhập không?
+### Question 16. Does "zero security alerts" suffice to prove no intrusion occurred?
 
-**Định hướng:** Không. Sensor có thể offline, policies không cover traffic, rules bỏ sót hành vi hoặc collector mất data. Cần coverage/freshness monitoring.
+**Guidance:** No. Sensors may be offline, policies may not cover the traffic, rules may miss the behavior, or collectors may drop data. Coverage/freshness monitoring is required.
 
-### Câu 17. Firewall có 10.000 denied flows mỗi phút có phải luôn là incident không?
+### Question 17. Is a firewall logging 10,000 denied flows per minute always an incident?
 
-**Định hướng:** Không. Có thể là Internet scans hoặc negative tests. Đánh giá source, destination, asset criticality, pattern, identity và context.
+**Guidance:** No. It could be Internet scans or negative tests. Assess source, destination, asset criticality, pattern, identity, and context.
 
-### Câu 18. Tại sao monitoring capacity phải đo NAT sessions và PPS ngoài Mbps?
+### Question 18. Why must capacity monitoring measure NAT sessions and PPS in addition to Mbps?
 
-**Định hướng:** Stateful devices có thể cạn session table/ports hoặc CPU packet processing trước khi link bandwidth đầy.
+**Guidance:** Stateful devices can exhaust session tables/ports or packet-processing CPU before link bandwidth fills.
 
-### Câu 19. BGP peer `Established` có bảo đảm API reachability không?
+### Question 19. Does a BGP peer in `Established` state guarantee API reachability?
 
-**Định hướng:** Không. Prefix filtering, next hop, route specificity, firewall hoặc DNS/app vẫn có thể gây lỗi; cần targeted path/service probes.
+**Guidance:** No. Prefix filtering, next hops, route specificity, firewalls, or DNS/apps can still fail; targeted path/service probes are needed.
 
-### Câu 20. Khi Wi-Fi RSSI tốt nhưng client không vào mạng, nên xem gì?
+### Question 20. When Wi-Fi RSSI is strong but a client cannot access the network, what should you check?
 
-**Định hướng:** RADIUS/802.1X, DHCP lease, VLAN segmentation, DNS và gateway path; chỉ nhìn signal strength chưa đủ.
+**Guidance:** RADIUS/802.1X, DHCP leases, VLAN segmentation, DNS, and gateway paths; signal strength alone is insufficient.
 
-### Câu 21. `RequestAuthentication`/mTLS hay NetworkPolicy có phải dữ liệu giống flow logs không?
+### Question 21. Are `RequestAuthentication`/mTLS or NetworkPolicy data the same as flow logs?
 
-**Định hướng:** Không. CNI NetworkPolicy kiểm soát L3/L4; mesh mTLS xác thực peer và L7 authorization quyết định HTTP requests; flow log thường không biết JWT/user nếu không được enrich.
+**Guidance:** No. CNI NetworkPolicy controls L3/L4; mesh mTLS authenticates peers and L7 authorization decides HTTP requests; flow logs generally do not know JWTs/users unless enriched.
 
-### Câu 22. Vì sao một HTTP 403 không nên bị coi là network timeout?
+### Question 22. Why should an HTTP 403 not be treated as a network timeout?
 
-**Định hướng:** 403 là response L7 thường thể hiện authorization/policy decision; network transport đã đến component phản hồi. Cần xác định gateway/proxy/app nào tạo response.
+**Guidance:** 403 is an L7 response typically reflecting an authorization/policy decision; network transport reached the responding component. Identify which gateway/proxy/app generated the response.
 
-### Câu 23. Mất flow exporter mà biểu đồ dropped connections giảm về 0 nghĩa là gì?
+### Question 23. What does it mean when a flow exporter drops offline and the dropped-connections chart falls to 0?
 
-**Định hướng:** Có thể là data missing chứ không phải an toàn hơn; cần alert health/freshness và independent probes.
+**Guidance:** It may indicate missing data rather than improved security; health/freshness alerts and independent probes are required.
 
-### Câu 24. Tại sao source IP sau NAT có thể gây hiểu sai khi điều tra?
+### Question 24. Why can a post-NAT source IP be misleading during investigation?
 
-**Định hướng:** Nhiều workloads dùng chung NAT IP, Pod IP còn được tái cấp. Cần map identity/UID, NAT session và timestamp.
+**Guidance:** Many workloads share one NAT IP, and Pod IPs are reused. Identity/UID, NAT sessions, and timestamps must be mapped.
 
-### Câu 25. Có thể dùng một cửa sổ đo 5 phút để biết mọi microburst không?
+### Question 25. Can a 5-minute measurement window detect every microburst?
 
-**Định hướng:** Không. Cửa sổ dài có thể che những đỉnh rất ngắn; theo dõi queue drops, high-frequency telemetry nếu thực sự cần và device có thể xuất.
+**Guidance:** No. Long windows can mask very short peaks; track queue drops and higher-frequency telemetry if genuinely needed and supported by the device.
 
-### Câu 26. Khi nào nên dùng packet capture thay vì chỉ flow logs?
+### Question 26. When should packet capture be used instead of flow logs alone?
 
-**Định hướng:** Khi phải xem protocol handshake/packet ordering/retransmissions/MTU ở một điểm đo cụ thể; cần giới hạn time/target/metadata vì privacy và overhead.
+**Guidance:** When inspecting protocol handshakes/packet ordering/retransmissions/MTU at a specific measurement point; bound time/targets/metadata for privacy and overhead.
 
-### Câu 27. Những chỉ số nào giúp theo dõi chính telemetry pipeline?
+### Question 27. Which metrics help monitor the telemetry pipeline itself?
 
-**Định hướng:** Collector/exporter health, missing targets, queue depth, drops, ingest lag, freshness, clock skew, data quality và storage quota.
+**Guidance:** Collector/exporter health, missing targets, queue depth, drops, ingest lag, freshness, clock skew, data quality, and storage quotas.
 
-### Câu 28. Vì sao negative security test cần positive control?
+### Question 28. Why does a negative security test need a positive control?
 
-**Định hướng:** Một kết nối tới destination timeout vì server không listen không chứng minh firewall deny. Phải xác nhận destination hoạt động từ nguồn được phép và xem policy verdict khi có.
+**Guidance:** A connection timing out because the server is not listening does not prove a firewall deny. Confirm the destination works from an authorized source and inspect the policy verdict where available.
 
-### Câu 29. Giám sát một link dự phòng đang down nhưng traffic vẫn chuyển tốt có cần alert không?
+### Question 29. If a backup link goes down while traffic fails over cleanly, should an alert fire?
 
-**Định hướng:** Có thể cần cảnh báo mất redundancy/capacity N-1 dù chưa là outage; severity phụ thuộc headroom và rủi ro business.
+**Guidance:** Alerting on loss of redundancy/N-1 capacity may be warranted even without an outage; severity depends on headroom and business risk.
 
-### Câu 30. Để nhận biết policy change gây sự cố, ngoài flow logs cần gì?
+### Question 30. Besides flow logs, what is needed to identify whether a policy change caused an incident?
 
-**Định hướng:** Change/audit timeline, effective routes, policy version, deployment metadata, service SLI và traffic tests trước/sau. Tương quan thời gian không tự chứng minh nguyên nhân.
+**Guidance:** Change/audit timeline, effective routes, policy versions, deployment metadata, service SLIs, and before/after traffic tests. Temporal correlation alone does not prove causation.
 
-### Câu 31. Tại sao TLS 1.3/QUIC làm packet monitoring khó hơn?
+### Question 31. Why do TLS 1.3/QUIC make packet monitoring harder?
 
-**Định hướng:** Nhiều thông tin handshake/application được mã hóa, đặc biệt QUIC trên UDP; cần endpoint/proxy traces, connection metadata và identity-aware telemetry.
+**Guidance:** Much handshake/application information is encrypted, especially QUIC over UDP; endpoint/proxy traces, connection metadata, and identity-aware telemetry are needed.
 
-### Câu 32. Khi capacity planning, N-1 headroom có nghĩa gì?
+### Question 32. In capacity planning, what does N-1 headroom mean?
 
-**Định hướng:** Hệ thống vẫn có đủ năng lực khi mất một thành phần quan trọng theo failure scenario đã định; tính cả sessions, CPU, QoS và business SLO, không chỉ throughput danh nghĩa.
+**Guidance:** The system retains sufficient capacity when losing one critical component under the defined failure scenario; this includes sessions, CPU, QoS, and business SLOs, not just nominal throughput.
 
-### Câu 33. Tại sao không nên dùng request ID làm Prometheus label cho mọi request?
+### Question 33. Why shouldn't request ID be used as a Prometheus label for every request?
 
-**Định hướng:** High-cardinality series làm tăng tài nguyên và có thể suy giảm monitoring; đặt request IDs trong logs/traces, dùng labels theo nhóm ổn định cho metrics.
+**Guidance:** High-cardinality series consume excessive resources and can degrade monitoring; put request IDs in logs/traces and use stable grouping labels for metrics.
 
-### Câu 34. Muốn đánh giá network monitoring thành công, cần chứng minh điều gì?
+### Question 34. To evaluate whether network monitoring is successful, what must be demonstrated?
 
-**Định hướng:** Các tín hiệu phù hợp mục tiêu nghiệp vụ/bảo mật, có coverage/freshness, phát hiện/suy luận sự cố đúng, hỗ trợ khôi phục, capacity planning và cả ALLOW/DENY tests; alert có owner/runbook và phản hồi giúp cải tiến.
+**Guidance:** Signals align with business/security goals, have coverage/freshness, accurately detect/infer incidents, support recovery, capacity planning, and both ALLOW/DENY tests; alerts have owners/runbooks and feedback drives improvement.
 
-## 23. Checklist xây dựng chương trình network monitoring hiệu quả
+## 23. Checklist for Building an Effective Network Monitoring Program
 
-### 23.1. Mục tiêu và rủi ro
+### 23.1. Objectives and Risk
 
-- [ ] Mỗi dịch vụ quan trọng có owner, user journeys và business SLO phù hợp.
-- [ ] Đã xác định mục tiêu availability, performance, security, incident response, capacity và change validation.
-- [ ] Có SLI và denominator rõ ràng; biết dữ liệu được đo theo thời gian, request hay kết nối.
-- [ ] Đã phân biệt thiết bị “up”, path reachable và business transaction thực sự thành công.
-- [ ] Có danh sách assets, data classification và critical paths cần giám sát.
-- [ ] Có threat model cho lateral movement, unexpected egress, DNS abuse, public exposure và credential misuse.
-- [ ] Security monitoring xem **policy effectiveness** chứ không chỉ số alert IDS.
+- [ ] Every critical service has an owner, user journeys, and appropriate business SLOs.
+- [ ] Availability, performance, security, incident response, capacity, and change-validation objectives are defined.
+- [ ] SLIs and denominators are clear; it is known whether data is measured by time, requests, or connections.
+- [ ] Device "up," path reachability, and actual business transaction success are distinguished.
+- [ ] Asset inventory, data classification, and critical paths to monitor exist.
+- [ ] Threat models cover lateral movement, unexpected egress, DNS abuse, public exposure, and credential misuse.
+- [ ] Security monitoring evaluates **policy effectiveness**, not just IDS alert counts.
 
-### 23.2. Coverage và vantage points
+### 23.2. Coverage and Vantage Points
 
-- [ ] Có topology physical, logical network và service dependency với owner rõ ràng.
-- [ ] Đặt probes từ Internet/ISP/chi nhánh/VPN/ZTNA/region/AZ/Kubernetes paths quan trọng.
-- [ ] Thiết kế quan sát north–south và east–west, không chỉ Internet gateway.
-- [ ] Đã xác định sensor đặt trước/sau NAT, LB, CNI, tunnel/overlay và service mesh.
-- [ ] Có monitoring cả IPv4 và IPv6 khi hệ thống dual-stack.
-- [ ] DNS, TLS, TCP/UDP/QUIC, routing/BGP/VPN, Wi-Fi và application layers có tín hiệu tương ứng với nhu cầu.
-- [ ] Biết những đường nào traffic không đi qua sensor/proxy đang dùng.
-- [ ] Cloud managed services/private endpoints và external partner APIs có monitoring phía client/endpoint phù hợp.
+- [ ] Physical, logical network, and service dependency topologies exist with clear owners.
+- [ ] Probes are placed from key Internet/ISP/branch/VPN/ZTNA/region/AZ/Kubernetes paths.
+- [ ] North–south and east–west observation is designed, not just Internet gateways.
+- [ ] Sensor placement relative to NAT, LB, CNI, tunnels/overlays, and service mesh is identified.
+- [ ] Both IPv4 and IPv6 are monitored in dual-stack systems.
+- [ ] DNS, TLS, TCP/UDP/QUIC, routing/BGP/VPN, Wi-Fi, and application layers have signals matching needs.
+- [ ] Paths bypassing current sensors/proxies are known.
+- [ ] Cloud managed services/private endpoints and external partner APIs have appropriate client/endpoint monitoring.
 
-### 23.3. Telemetry và chất lượng dữ liệu
+### 23.3. Telemetry and Data Quality
 
-- [ ] Đã chọn đúng metrics, logs, flows, traces, packet capture và synthetic probes theo câu hỏi.
-- [ ] Interface counters được chuyển thành rates đúng, xử lý reset/wrap/missing samples.
-- [ ] Histogram/percentile được tổng hợp đúng, không lấy trung bình p95/p99 tùy tiện.
-- [ ] Sampling/flow export timeouts và packet drops được ghi nhận như coverage limitations.
-- [ ] Có exporter/collector health, scrape success, ingestion lag/freshness và queue/drop alerts.
-- [ ] Đồng bộ thời gian, lưu cả event time và ingestion time khi cần.
-- [ ] Có lịch sử Pod UID/IP, node/VM/NAT bindings để correlation đúng thời điểm.
-- [ ] Log normalization giữ source/destination identity, protocol/port, action, policy version và error classification nếu nguồn hỗ trợ.
-- [ ] Data retention, downsampling, storage cost và query performance được kiểm soát.
-- [ ] Không coi “không có logs” là “không có traffic” khi sensor có thể mất dữ liệu.
+- [ ] Correct metrics, logs, flows, traces, packet captures, and synthetic probes are chosen per question.
+- [ ] Interface counters are properly converted to rates, handling resets/wraps/missing samples.
+- [ ] Histograms/percentiles are aggregated properly without arbitrarily averaging p95/p99.
+- [ ] Sampling/flow export timeouts and packet drops are documented as coverage limitations.
+- [ ] Exporter/collector health, scrape success, ingestion lag/freshness, and queue/drop alerts exist.
+- [ ] Time is synchronized, storing both event time and ingestion time where needed.
+- [ ] Pod UID/IP, node/VM/NAT binding history exists for accurate point-in-time correlation.
+- [ ] Log normalization preserves source/destination identity, protocol/port, action, policy version, and error classification where supported.
+- [ ] Data retention, downsampling, storage cost, and query performance are controlled.
+- [ ] "No logs" is never assumed to mean "no traffic" when sensors may drop data.
 
-### 23.4. Availability và performance
+### 23.4. Availability and Performance
 
-- [ ] Theo dõi DNS lookup, TCP connection, TLS handshake, HTTP/gRPC và business success theo đúng user path.
-- [ ] Có per-region/per-vantage availability và latency checks cho critical user groups.
-- [ ] Theo dõi p50/p95/p99, timeouts, retries, queue drops, loss và jitter phù hợp ứng dụng.
-- [ ] Theo dõi throughput, link utilization, pps, concurrent sessions, NAT capacity và CPU TLS/IPsec.
-- [ ] Biết headroom trong normal và failover/N-1 scenarios.
-- [ ] Theo dõi BGP neighbor, prefixes/next hops và actual service reachability, không chỉ session state.
-- [ ] Có cảnh báo cert expiry, DNS resolver failure và backend healthy endpoint count.
-- [ ] Có capacity trends và dự báo rõ giả định, không bỏ qua seasonality/microbursts.
+- [ ] DNS lookup, TCP connection, TLS handshake, HTTP/gRPC, and business success are tracked along real user paths.
+- [ ] Per-region/per-vantage availability and latency checks cover critical user groups.
+- [ ] p50/p95/p99, timeouts, retries, queue drops, loss, and jitter are tracked as suited to the application.
+- [ ] Throughput, link utilization, pps, concurrent sessions, NAT capacity, and TLS/IPsec CPU are tracked.
+- [ ] Headroom is known under normal and failover/N-1 scenarios.
+- [ ] BGP neighbors, prefixes/next hops, and actual service reachability are tracked, not just session state.
+- [ ] Alerts exist for cert expiry, DNS resolver failures, and healthy backend endpoint counts.
+- [ ] Capacity trends and forecasts state assumptions clearly without ignoring seasonality/microbursts.
 
-### 23.5. Security, segmentation và identity
+### 23.5. Security, Segmentation, and Identity
 
-- [ ] Có approved flow matrix để phân biệt unexpected east–west/egress với traffic hợp lệ.
-- [ ] Firewall/CNI/NetworkPolicy/SG/WAF/IDS events được liên kết tới service/workload identity khi khả thi.
-- [ ] Có positive traffic tests cho luồng được phép và negative tests cho luồng phải bị chặn.
-- [ ] Negative test có positive control và policy enforcement verdict khi hệ thống hỗ trợ.
-- [ ] Có cảnh báo thay policy allow-all, mở public origin, hostNetwork/NodePort hoặc routing/peering bất thường.
-- [ ] Theo dõi mTLS peer identity, JWT/auth policy failures ở đúng L7 point khi có service mesh.
-- [ ] Không giả nguồn IP sau NAT là user/workload identity đầy đủ.
-- [ ] Kiểm soát quyền IAM/RBAC sửa network/policy và audit thay đổi.
-- [ ] Có IR process cho credential compromise, lateral movement và exfiltration qua allowed flows.
+- [ ] An approved flow matrix exists to distinguish unexpected east–west/egress from valid traffic.
+- [ ] Firewall/CNI/NetworkPolicy/SG/WAF/IDS events are linked to service/workload identity where feasible.
+- [ ] Positive traffic tests verify allowed flows and negative tests verify flows that must be blocked.
+- [ ] Negative tests include positive controls and policy enforcement verdicts where supported.
+- [ ] Alerts cover allow-all policy changes, exposed public origins, hostNetwork/NodePort, or anomalous routing/peering.
+- [ ] mTLS peer identity and JWT/auth policy failures are tracked at the proper L7 point when using a service mesh.
+- [ ] Post-NAT source IPs are not assumed to be full user/workload identities.
+- [ ] IAM/RBAC permissions to modify network/policies are controlled and changes are audited.
+- [ ] An IR process exists for credential compromise, lateral movement, and exfiltration over allowed flows.
 
-### 23.6. Alerting và vận hành
+### 23.6. Alerting and Operations
 
-- [ ] Mỗi cảnh báo quan trọng có owner, severity, impact, runbook và escalation.
-- [ ] Alert rules phân biệt user-impacting failure với degraded redundancy và expected denies.
-- [ ] Có static/dynamic thresholds, multi-window evaluation và min sample size phù hợp.
-- [ ] Dedup/group related alarms để giảm noise nhưng không suppress tín hiệu bảo mật nghiêm trọng.
-- [ ] Có maintenance/change context và post-deploy validation tự động trong phạm vi được duyệt.
-- [ ] Biết MTTD/MTTR tính từ mốc nào, theo dõi cải thiện trên incidents thật.
-- [ ] Khi remediation hoàn thành, xác minh SLO **và security negative regressions**.
-- [ ] Có alternative/out-of-band telemetry path khi network/site chính gặp outage.
-- [ ] Có thử nghiệm collector/agent failure và quy trình phát hiện monitoring blind spot.
+- [ ] Each critical alert has an owner, severity, impact, runbook, and escalation path.
+- [ ] Alert rules distinguish user-impacting failures from degraded redundancy and expected denies.
+- [ ] Static/dynamic thresholds, multi-window evaluation, and minimum sample sizes are configured appropriately.
+- [ ] Related alarms are deduplicated/grouped to reduce noise without suppressing critical security signals.
+- [ ] Maintenance/change context and authorized post-deploy validation are integrated.
+- [ ] MTTD/MTTR measurement start points are defined and tracked across real incidents.
+- [ ] Upon remediation completion, SLOs **and security negative regressions** are verified.
+- [ ] Alternative/out-of-band telemetry paths exist during primary network/site outages.
+- [ ] Collector/agent failure tests and blind-spot detection procedures exist.
 
-### 23.7. Quyền riêng tư và an toàn hệ thống giám sát
+### 23.7. Privacy and Security of the Monitoring System
 
-- [ ] SNMPv3/authenticated+encrypted management transport được sử dụng khi phù hợp; SNMP access giới hạn theo mạng quản trị.
-- [ ] Collector/exporter/API credentials được quản lý an toàn, rotate và audit.
-- [ ] Logs/traces không chứa raw bearer tokens, passwords, private keys hoặc PII không cần thiết.
-- [ ] PCAP có phê duyệt, giới hạn time/target/snaplen và quyền truy cập.
-- [ ] Storage/transport bảo vệ dữ liệu bằng encryption/RBAC/retention phù hợp.
-- [ ] Không để dashboards/log APIs public hoặc cấp truy cập vượt trách nhiệm.
-- [ ] Monitoring changes được versioned/reviewed; mất log/export không được coi là an toàn.
+- [ ] SNMPv3/authenticated+encrypted management transport is used where appropriate; SNMP access is restricted to management networks.
+- [ ] Collector/exporter/API credentials are securely managed, rotated, and audited.
+- [ ] Logs/traces do not contain raw bearer tokens, passwords, private keys, or unnecessary PII.
+- [ ] PCAPs require approval and are bounded by time/target/snaplen and access control.
+- [ ] Storage/transport protect data via appropriate encryption/RBAC/retention.
+- [ ] Dashboards/log APIs are never left public or granted excessive access.
+- [ ] Monitoring changes are versioned/reviewed; lost logs/exports are never treated as safe.
 
-### 23.8. Quyết định nhanh: cần đo gì?
+### 23.8. Quick Decision Table: What to Measure?
 
-| Câu hỏi thực tế | Đo đầu tiên | Bằng chứng bổ sung |
+| Practical Question | Measure First | Supporting Evidence |
 |---|---|---|
-| “Website có hoạt động?” | Multi-vantage HTTPS/business probes | DNS/TLS/LB/backend logs |
-| “Tại sao app chậm?” | End-to-end p95/p99 và traces | RTT/loss/queue/DB/proxy metrics |
-| “Wi-Fi báo connected nhưng không vào mạng?” | Association + 802.1X + DHCP + DNS | Client-path probes và gateway logs |
-| “Tuyến dự phòng còn tốt không?” | Route/peer state + failover SLI | Capacity N-1, synthetic traffic |
-| “Có lateral movement?” | Unexpected source→destination flows | Runtime, identity, policy verdict, app audit |
-| “Egress bị mở rộng trái phép?” | Policy/config audit + negative tests | NAT/proxy/IPv6 path monitoring |
-| “Đã bật default deny có hiệu lực chưa?” | CNI policy state + denied test | Positive control và alternate path checks |
-| “Đã mất telemetry chưa?” | Collector/exporter freshness | Independent probes và expected target inventory |
-| “Khi nào phải nâng cấp link/firewall?” | Trend saturation, pps, session headroom | Peak/failover forecast, user SLI |
-| “Sự cố có khôi phục hoàn toàn không?” | Business SLO recovered | Security negative tests, monitoring health |
+| "Is the website working?" | Multi-vantage HTTPS/business probes | DNS/TLS/LB/backend logs |
+| "Why is the app slow?" | End-to-end p95/p99 and traces | RTT/loss/queue/DB/proxy metrics |
+| "Wi-Fi shows connected but no network?" | Association + 802.1X + DHCP + DNS | Client-path probes and gateway logs |
+| "Is the backup path still healthy?" | Route/peer state + failover SLI | N-1 capacity, synthetic traffic |
+| "Is there lateral movement?" | Unexpected source→destination flows | Runtime, identity, policy verdict, app audit |
+| "Was egress widened without authorization?" | Policy/config audit + negative tests | NAT/proxy/IPv6 path monitoring |
+| "Is enabled default-deny taking effect?" | CNI policy state + denied test | Positive control and alternate path checks |
+| "Did we lose telemetry?" | Collector/exporter freshness | Independent probes and expected target inventory |
+| "When must we upgrade links/firewalls?" | Saturation trends, pps, session headroom | Peak/failover forecast, user SLI |
+| "Has the incident fully recovered?" | Business SLO recovered | Security negative tests, monitoring health |
 
-**Ghi nhớ:** Mục tiêu của network monitoring không phải tạo ra càng nhiều biểu đồ càng tốt. Một chương trình hiệu quả cần **đo được tính sẵn sàng và chất lượng từ góc nhìn người dùng, phát hiện rủi ro bảo mật, hỗ trợ tìm nguyên nhân, dự báo năng lực và kiểm chứng thay đổi**. Dữ liệu phải có phạm vi quan sát rõ, đủ mới, gắn được với danh tính và đường truyền đúng, được bảo vệ và dẫn tới hành động. Khi biết **điều gì phải hoạt động, điều gì phải bị chặn, ai chịu trách nhiệm và bằng chứng nào chứng minh kết quả**, network monitoring trở thành nền tảng cho vận hành và kiến trúc mạng an toàn.
+**Remember:** The goal of network monitoring is not to produce as many charts as possible. An effective program must **measure availability and quality from the user's perspective, detect security risks, support root-cause analysis, forecast capacity, and validate changes**. Data must have clear observation scope, sufficient freshness, accurate binding to identity and network paths, proper protection, and lead to action. Knowing **what must work, what must be blocked, who is responsible, and what evidence proves the outcome** turns network monitoring into the foundation of operations and secure network architecture.

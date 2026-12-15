@@ -1,41 +1,41 @@
-# Điều phối giữa network, platform và application team khi ứng phó sự cố mạng
+# Coordinating Network, Platform, and Application Teams During Network Incident Response
 
-## 1. Vì sao sự cố mạng hiếm khi thuộc riêng một nhóm?
+## 1. Why Do Network Incidents Rarely Belong to a Single Team?
 
-Một khách hàng báo rằng ứng dụng thanh toán chậm, đôi lúc trả **HTTP 502**, trong khi dashboard của load balancer vẫn hiển thị tình trạng healthy. Network team kiểm tra thấy đường TCP đến Kubernetes ingress hoạt động. Platform team thấy Pods đang ở trạng thái Running. Application team lại phát hiện kết nối tới cơ sở dữ liệu bị timeout sau một đợt triển khai. Cả ba nhóm đều có thể báo **“phần của tôi vẫn ổn”**, nhưng người dùng vẫn không thanh toán được.
+A customer reports that the checkout application is slow and occasionally returns **HTTP 502**, while the load balancer dashboard still shows healthy. The network team checks and sees TCP paths to Kubernetes ingress working. The platform team sees Pods in Running state. The application team finds database connections timing out after a rollout. All three teams can accurately report **"my layer looks fine,"** yet users still cannot pay.
 
-Sự cố mạng hiện đại thường trải qua nhiều ranh giới:
+Modern network incidents cross multiple boundaries:
 
-- **Network:** định tuyến, địa chỉ IP, DNS network path, firewall, NAT, VPN, load balancer, IDS/IPS, WAF và khả năng kết nối giữa các vùng.
-- **Platform:** cloud VPC/VNet, Kubernetes, container networking, ingress/service mesh, node health, runtime, secrets/certificates và hệ thống cung cấp tài nguyên cho ứng dụng.
-- **Application:** HTTP/API semantics, application authentication/authorization, dependencies, database pools, retries, timeouts, feature flags, business transactions và tính đúng đắn dữ liệu.
+- **Network:** routing, IP addressing, DNS network paths, firewalls, NAT, VPNs, load balancers, IDS/IPS, WAFs, and connectivity across zones.
+- **Platform:** cloud VPCs/VNets, Kubernetes, container networking, ingress/service mesh, node health, runtime, secrets/certificates, and workload provisioning systems.
+- **Application:** HTTP/API semantics, application authentication/authorization, dependencies, database pools, retries, timeouts, feature flags, business transactions, and data correctness.
 
-Để ứng phó nhanh và an toàn, cần **một quy trình điều phối chung** thay vì ba cuộc điều tra tách biệt. Mỗi nhóm chịu trách nhiệm xác minh những điều mình có thể chứng minh, cung cấp bằng chứng có thời điểm/điểm đo, thực hiện thay đổi trong phạm vi quyền được giao và nhận biết hậu quả của thay đổi đối với các nhóm còn lại.
+To respond rapidly and safely, teams need **one unified coordination workflow** rather than three isolated investigations. Each team is responsible for verifying what it can prove, supplying evidence with timestamps and measurement points, making changes strictly within delegated authority, and understanding how its changes affect the other teams.
 
-Bài **Điều phối giữa network, platform và application team** thuộc chương **Ứng phó sự cố mạng** của học phần **SECURITY_NETWORK_SECURITY**. Kiến thức được kết nối với **firewall, VPN, IDS/IPS, phân đoạn, DNS, PKI/mTLS, telemetry, network threat modeling, Kubernetes/cloud network và packet analysis**. Mục tiêu là xây năng lực **cùng phát hiện, cùng khoanh vùng, cùng ra quyết định, phục hồi có kiểm chứng và cải tiến sau sự cố**.
+This lesson **Coordinating Network, Platform, and Application Teams** belongs to the **Network Incident Response** chapter of the **SECURITY_NETWORK_SECURITY** module. Its concepts connect with **firewalls, VPNs, IDS/IPS, segmentation, DNS, PKI/mTLS, telemetry, network threat modeling, Kubernetes/cloud networking, and packet analysis**. The goal is to build joint capability to **detect together, scope together, decide together, verify recovery together, and drive post-incident improvements**.
 
-### 1.1. Năng lực đạt được
+### 1.1. Competencies Gained
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **trách nhiệm kỹ thuật** của network, platform và application team theo từng hop và thành phần.
-2. Dựng cấu trúc chỉ huy gồm **Incident Commander (IC), technical leads, communications lead, scribe và security lead** khi cần.
-3. Lập **RACI/DRI** cho triage, containment, thay đổi mạng, rollback ứng dụng, thu thập bằng chứng và kết thúc sự cố.
-4. Thiết lập **một timeline chung** dùng UTC, correlation IDs, flow/trace IDs, deployment revisions, DNS answers và trạng thái cảnh báo.
-5. Thực hiện **triage theo hướng từ client tới ứng dụng** và ngược lại, tránh đổ lỗi qua ranh giới đội.
-6. Phân biệt **routing/TCP/TLS/DNS/WAF/ingress/service mesh/application/database** bằng chứng từ từng nhóm.
-7. Đánh giá lựa chọn **isolate host, block IP/domain, rate limit, failover, rollback, rotate credential** theo blast radius và tác động nghiệp vụ.
-8. Thực hành giao tiếp nội bộ/đối ngoại, tabletop drill, checklist phục hồi, post-incident review và cải tiến có chủ sở hữu.
+1. Distinguish the **technical responsibilities** of network, platform, and application teams across each hop and component.
+2. Stand up an incident command structure consisting of **Incident Commander (IC), technical leads, communications lead, scribe, and security lead** when needed.
+3. Establish **RACI/DRI** ownership for triage, containment, network changes, application rollback, evidence collection, and incident closure.
+4. Maintain **a single shared timeline** using UTC timestamps, correlation IDs, flow/trace IDs, deployment revisions, DNS answers, and alert states.
+5. Run **client-to-application and reverse triage** without finger-pointing across team boundaries.
+6. Separate **routing/TCP/TLS/DNS/WAF/ingress/service mesh/application/database** faults using evidence from each team.
+7. Evaluate options—**host isolation, IP/domain blocking, rate limiting, failover, rollback, credential rotation**—by blast radius and business impact.
+8. Practice internal/external communication, tabletop drills, recovery checklists, blameless post-incident reviews, and owner-tracked follow-ups.
 
-### 1.2. Một nguyên tắc thống nhất
+### 1.2. One Unifying Principle
 
-**Người dùng không quan tâm đường lỗi thuộc đội nào; họ quan tâm dịch vụ có an toàn và hoạt động đúng không.** Vì vậy trong thời gian xử lý sự cố, “owner của một tầng” không đồng nghĩa “chủ sở hữu duy nhất của sự cố”. Các nhóm cần chung **mục tiêu phục hồi, tiêu chí an toàn, bằng chứng, trách nhiệm và cách ra quyết định**.
+**Users do not care which team owns a broken path; they care whether the service is safe and working properly.** Therefore, during incident response, "owner of a layer" does not mean "sole owner of the incident." Teams must share **recovery goals, safety criteria, evidence, accountability, and decision processes**.
 
-Không được nhầm **phối hợp khẩn cấp** với cho phép mọi người tự do sửa production. Trong khẩn cấp, thay đổi vẫn cần **người có quyền thực hiện, phê duyệt theo runbook, ghi dấu vết và cách rollback**.
+Never confuse **emergency coordination** with letting everyone freely modify production. Under emergencies, changes still require **authorized executors, runbook approvals, audit trails, and rollback plans**.
 
-## 2. Bản đồ ranh giới trách nhiệm theo luồng request
+## 2. Responsibility Boundary Map Across the Request Flow
 
-### 2.1. Vẽ đường dữ liệu trước khi quy trách nhiệm
+### 2.1. Map the Data Path Before Assigning Blame
 
 ~~~mermaid
 flowchart LR
@@ -54,144 +54,144 @@ flowchart LR
     APPTEAM -. "Data semantics" .-> DB
 ~~~
 
-Sơ đồ là mô hình **logic**, không áp đặt ranh giới sở hữu cho mọi tổ chức. Ví dụ một doanh nghiệp có thể để platform quản lý cloud load balancer, network quản lý private DNS và application team quản lý database schema. **Ownership thực tế phải được ghi ở service catalog/runbook**, không đoán từ tên sản phẩm.
+This diagram is a **logical** model and does not impose ownership boundaries on every organization. For example, one company may assign cloud load balancers to Platform, private DNS to Network, and database schemas to Application. **Actual ownership must live in the service catalog/runbook**, never guessed from product names.
 
-### 2.2. Các hop và nguồn bằng chứng
+### 2.2. Hops and Evidence Sources
 
-| Hop | Câu hỏi xác minh | Nguồn bằng chứng thường cần | Nhóm chủ trì theo mô hình điển hình |
+| Hop | Verification Question | Typical Evidence Needed | Typical Lead Team |
 | --- | --- | --- | --- |
-| **Client / VPN / ZTNA** | User có đường đi và danh tính được cấp phép? | VPN/ZTNA logs, client path, auth signals | Network + Identity/Security |
-| **DNS** | Client nhận bản ghi nào, từ resolver nào, tại thời điểm nào? | Resolver query logs, answer TTL, DNS policy | Network/Platform theo sở hữu |
-| **Internet edge / WAF** | Request bị rate-limit, challenge hay deny ở edge? | WAF actions, LB status, edge request ID | Network + Security |
-| **Routing / NAT / firewall** | Packet được forward hay drop, route qua đâu? | Flow verdicts, effective routes, NAT state | Network |
-| **L4/L7 load balancer** | Target nào được chọn, upstream có healthy? | LB health, target status, 4xx/5xx origin attribution | Network/Platform |
-| **Kubernetes ingress** | Route/host/path/cert/endpoint có đúng? | Controller logs, Ingress/Gateway config, endpoints | Platform |
-| **CNI / service mesh** | Pod-to-Pod route, mTLS, policy có cho kết nối? | CNI flows, mesh control/data plane logs, cert status | Platform + Network |
-| **Application API** | Request được parse, auth, xử lý và trả gì? | Structured app logs, traces, error codes | Application |
-| **Data stores / queues** | Latency, quota, pool và transaction state có đúng? | DB/queue metrics, app instrumentation | Application + DBA/Platform |
-| **External provider** | Có lỗi từ nhà cung cấp hay egress path? | Provider status, proxy logs, retries, contract | Application + Network |
+| **Client / VPN / ZTNA** | Does the user have an authorized path and identity? | VPN/ZTNA logs, client path, auth signals | Network + Identity/Security |
+| **DNS** | Which record did the client get, from which resolver, and when? | Resolver query logs, answer TTL, DNS policy | Network/Platform per ownership |
+| **Internet edge / WAF** | Was the request rate-limited, challenged, or denied at the edge? | WAF actions, LB status, edge request ID | Network + Security |
+| **Routing / NAT / firewall** | Was the packet forwarded or dropped, and via which route? | Flow verdicts, effective routes, NAT state | Network |
+| **L4/L7 load balancer** | Which target was selected, and is upstream healthy? | LB health, target status, 4xx/5xx origin attribution | Network/Platform |
+| **Kubernetes ingress** | Are route/host/path/cert/endpoints correct? | Controller logs, Ingress/Gateway config, endpoints | Platform |
+| **CNI / service mesh** | Do Pod-to-Pod routes, mTLS, and policies allow traffic? | CNI flows, mesh control/data plane logs, cert status | Platform + Network |
+| **Application API** | How was the request parsed, authed, processed, and answered? | Structured app logs, traces, error codes | Application |
+| **Data stores / queues** | Are latency, quotas, pools, and transaction states healthy? | DB/queue metrics, app instrumentation | Application + DBA/Platform |
+| **External provider** | Is the fault at a vendor or along the egress path? | Provider status, proxy logs, retries, contract | Application + Network |
 
-**HTTP 502 trả về ở edge** không mặc định chứng minh network fault: 502 là response do một gateway/proxy phát hiện vấn đề khi giao tiếp upstream; upstream có thể không ready, timeout, TLS mTLS sai hoặc trả response không hợp lệ. Phải xác định **đúng hop tạo status**.
+**An HTTP 502 returned at the edge** does not automatically prove a network fault: 502 means a gateway/proxy encountered an issue communicating with upstream; upstream might be unready, timing out, misconfigured for TLS/mTLS, or returning an invalid response. Always pinpoint **the exact hop generating the status**.
 
-### 2.3. Control plane khác data plane
+### 2.3. Control Plane Differs from Data Plane
 
-Trong sự cố cloud/Kubernetes, cần phân biệt:
+In cloud/Kubernetes incidents, distinguish:
 
-- **Control plane:** trạng thái API/config/route/Ingress/NetworkPolicy khai báo, health controller, certificate issuance, deployment revision.
-- **Data plane:** gói thực tế tới đâu, bị chặn/chuyển tiếp như thế nào, proxy chọn target nào và ứng dụng có xử lý request không.
+- **Control plane:** declared API/config/route/Ingress/NetworkPolicy states, controller health, certificate issuance, deployment revisions.
+- **Data plane:** where packets actually travel, how they are dropped/forwarded, which target the proxy selects, and whether the application processes requests.
 
-Ví dụ một NetworkPolicy tồn tại trong Kubernetes API **không tự chứng minh CNI đã áp policy**. Một ingress object đúng **không tự chứng minh controller đã cập nhật listener**. Một load balancer target healthy **không bảo đảm API nghiệp vụ hợp lệ**. Phải ghép desired state với observed behavior.
+For example, a NetworkPolicy existing in the Kubernetes API **does not by itself prove the CNI enforced it**. A valid Ingress object **does not prove the controller updated listeners**. A healthy load balancer target **does not guarantee valid business API logic**. Always pair desired state with observed behavior.
 
-### 2.4. Shared responsibility không có nghĩa “không ai chịu trách nhiệm”
+### 2.4. Shared Responsibility Does Not Mean "Nobody Is Accountable"
 
-Một incident có thể ảnh hưởng nhiều tầng nhưng phải có:
+An incident may span multiple layers, yet must still have:
 
-- **Một Incident Commander** chịu trách nhiệm điều phối quyết định và nhịp xử lý.
-- **Một DRI (Directly Responsible Individual)** cho mỗi hành động/nhánh điều tra.
-- **Một owner kỹ thuật** cho cấu hình được thay.
-- **Một người ghi timeline** hoặc công cụ ghi nhận tương đương.
-- **Một đầu mối truyền thông**, nhất quán nội dung cho người dùng/stakeholders.
+- **One Incident Commander** responsible for coordinating decisions and response cadence.
+- **One DRI (Directly Responsible Individual)** for each action item or investigation branch.
+- **One technical owner** for each modified configuration.
+- **One scribe** (or equivalent recording tool) maintaining the timeline.
+- **One communications lead** keeping internal/external messaging consistent.
 
-Nếu đội nhỏ, một người có thể kiêm vai, nhưng cần ghi rõ và tách **quyền phê duyệt thay đổi rủi ro cao** khi có thể.
+In small teams, one person may wear multiple hats, but roles should be recorded explicitly and **high-risk change approvals** separated whenever possible.
 
-## 3. Cấu trúc điều phối sự cố và vai trò
+## 3. Incident Command Structure and Roles
 
 ### 3.1. Incident Commander (IC)
 
-IC tập trung vào **mục tiêu, ưu tiên, thời gian và quyết định**, không nhất thiết là chuyên gia sâu nhất về DNS/TLS/Kubernetes. Nhiệm vụ:
+The IC focuses on **goals, priorities, timing, and decisions**, and does not need to be the deepest DNS/TLS/Kubernetes specialist. Responsibilities:
 
-1. Xác nhận có sự cố, mở mã/tên incident và severity ban đầu.
-2. Chỉ định người chịu trách nhiệm từng nhánh.
-3. Thiết lập **nhịp cập nhật (cadence)** và một kênh tập trung.
-4. Yêu cầu các nhóm nêu **facts, hypotheses, confidence, next test**.
-5. Kiểm soát **thay đổi đồng thời** dễ làm nhiễu kết quả.
-6. Chọn hướng containment/restore theo rủi ro với các owner có quyền.
-7. Quyết định điều kiện chuyển sang monitoring/closure theo chính sách.
-8. Bảo đảm có post-incident review và action owners.
+1. Confirm the incident, open the incident ID/title, and set initial severity.
+2. Assign accountable owners to each branch.
+3. Establish an **update cadence** and a single central channel.
+4. Require teams to report **facts, hypotheses, confidence, and next test**.
+5. Control **concurrent changes** that could muddy results.
+6. Select risk-informed containment/restoration paths with authorized owners.
+7. Decide when to move to monitoring/closure per policy.
+8. Ensure a post-incident review and action owners follow.
 
-**IC không nên ép một đội triển khai thay đổi vượt quyền hoặc trái chính sách chỉ để tăng tốc.** Nếu cần quyền bổ sung, gọi đúng change approver/on-call/incident response authority.
+**The IC must never pressure a team into making unauthorized or policy-violating changes just to go faster.** When broader authority is needed, engage the designated change approver, on-call lead, or IR authority.
 
-### 3.2. Network lead
+### 3.2. Network Lead
 
-Chịu trách nhiệm dẫn dắt **path analysis**:
+Leads **path analysis**:
 
-- DNS reachability/resolution khi thuộc phạm vi network.
+- DNS reachability/resolution where owned by Network.
 - IPv4/IPv6 routes, NAT, peering, VPN, zero-trust access.
 - Firewall/ACL/SG/NSG, WAF/LB policies, DDoS mitigation.
-- Packet capture/NetFlow/flow verdict và network timeouts.
-- Tác động của thay route, chặn source/dest, rate limit hoặc isolate segment.
+- Packet captures, NetFlow/flow verdicts, and network timeouts.
+- Impact analysis of reroutes, source/destination blocks, rate limits, or segment isolation.
 
-Network lead phải trả lời **“đường kết nối thực từ nguồn nào qua hop nào, rule nào tác động, bằng chứng ở đâu?”**, không chỉ báo “ping OK”.
+The Network lead must answer **"which exact source travels through which hops, which rules apply, and where is the evidence?"**—not simply report "ping OK."
 
-### 3.3. Platform lead
+### 3.3. Platform Lead
 
-Phụ trách **runtime/cluster/cloud middleware**:
+Owns **runtime/cluster/cloud middleware**:
 
 - Node/Pod readiness, restarts, rollout status, resource pressure.
-- Ingress/Gateway API, Service/EndpointSlice, DNS trong cluster.
-- CNI policies, overlay, service mesh mTLS và gateway.
-- Cloud controllers, certificates/secrets và policy propagation.
-- Autoscaling, stateful service placement, capacity/availability.
+- Ingress/Gateway API, Service/EndpointSlice, in-cluster DNS.
+- CNI policies, overlays, service mesh mTLS, and gateways.
+- Cloud controllers, certificates/secrets, and policy propagation.
+- Autoscaling, stateful workload placement, capacity/availability.
 
-Platform lead trả lời **“manifest và runtime có khớp không, service có endpoints khỏe không, policy đã chạy vào data plane chưa?”**.
+The Platform lead answers **"do manifests match runtime, do services have healthy endpoints, and has policy propagated to the data plane?"**
 
-### 3.4. Application lead
+### 3.4. Application Lead
 
-Phụ trách **hành vi ứng dụng và giao dịch nghiệp vụ**:
+Owns **application behavior and business transactions**:
 
 - Error codes, correlation IDs, release/feature flags.
-- Authentication/authorization, session và API contracts.
-- Dependency timeouts, connection pool, retries/circuit breaker.
-- Database/queue failures và nhất quán dữ liệu.
-- Business impact, khả năng read-only/degraded mode và rollback ứng dụng.
+- Authentication/authorization, sessions, and API contracts.
+- Dependency timeouts, connection pools, retries/circuit breakers.
+- Database/queue failures and data consistency.
+- Business impact, read-only/degraded modes, and application rollback.
 
-Application lead trả lời **“request có tới app và xử lý tới bước nào, dữ liệu nào bị ảnh hưởng, người dùng có thể giao dịch an toàn không?”**.
+The Application lead answers **"did requests reach the app and how far did processing get, what data is affected, and can users transact safely?"**
 
-### 3.5. Security/IR lead, scribe và communications lead
+### 3.5. Security/IR Lead, Scribe, and Communications Lead
 
-Với incident có nghi vấn xâm nhập hoặc thất thoát dữ liệu:
+For incidents involving suspected intrusion or data exposure:
 
-- **Security/IR lead:** đánh giá threat, evidence preservation, containment, phạm vi compromise, credential response, liên hệ pháp lý/đơn vị chịu trách nhiệm thông báo nếu cần.
-- **Scribe:** ghi **UTC timeline, evidence links, owner, quyết định, hành động và trạng thái**; tách observation khỏi hypothesis.
-- **Communications lead:** phát **internal/external updates** theo mức độ xác minh và quy định; không tiết lộ chi tiết tấn công/bí mật hay khẳng định nguyên nhân chưa được kiểm chứng.
+- **Security/IR lead:** assesses threats, evidence preservation, containment, compromise scope, credential response, and legal/notification contacts when needed.
+- **Scribe:** logs **UTC timeline, evidence links, owners, decisions, actions, and status**; separates observations from hypotheses.
+- **Communications lead:** issues **internal/external updates** matching verified facts and policy; avoids leaking attack details, secrets, or unverified causal claims.
 
-Không phải mọi incident availability đều cần một full security war room. Ngược lại, có dấu hiệu attack thì **đừng chỉ khởi động lại Pods** rồi bỏ qua việc bảo toàn bằng chứng.
+Not every availability incident needs a full security war room. Conversely, whenever attack signs appear, **do not simply restart Pods** and destroy volatile evidence.
 
-### 3.6. Vai trò có thể thay đổi khi biết thêm dữ liệu
+### 3.6. Roles Can Shift as New Evidence Emerges
 
-Ví dụ ban đầu network lead chủ trì vì nhìn thấy packet loss. Sau khi xác định packet drops là **CNI policy do platform rollout**, platform có thể trở thành technical owner cho fix, trong khi network vẫn giữ vai trò xác minh egress/return path. **IC duy trì đầu mối xuyên suốt**, cập nhật ownership rõ trong timeline; không chuyển sự cố qua nhiều nhóm bằng cách đóng ticket và mở ticket mới không liên kết.
+For example, Network initially leads because packet loss is observed. Once drops are traced to a **CNI policy rolled out by Platform**, Platform becomes the technical owner of the fix while Network keeps verifying egress/return paths. **The IC maintains continuity throughout**, updating ownership clearly in the timeline—never pass incidents across teams by closing tickets and opening unlinked new ones.
 
-## 4. Phân loại tác động, ưu tiên và khởi động incident
+## 4. Impact Classification, Prioritization, and Incident Activation
 
-### 4.1. Severity dựa vào hậu quả, không dựa vào đội bị nghi
+### 4.1. Severity Depends on Impact, Not on Which Team Is Suspected
 
-Một hệ thống có thể dùng **SEV1/SEV2/SEV3** hoặc mức khác theo quy định nội bộ. Tiêu chí có thể gồm:
+Organizations may use **SEV1/SEV2/SEV3** or another internal scale. Criteria typically include:
 
-- Mức độ ảnh hưởng **khách hàng/giao dịch cốt lõi**.
-- **Tính khả dụng** trên nhiều region/service.
-- **Tính toàn vẹn dữ liệu** hoặc nguy cơ xử lý giao dịch trùng.
-- **Tính bí mật** và khả năng lộ credentials/data.
-- Blast radius, thời gian tồn tại và tính cấp bách của khôi phục.
-- Rủi ro an toàn người dùng, pháp lý hoặc yêu cầu hợp đồng.
+- Severity of impact to **customers/core transactions**.
+- **Availability** across regions or critical services.
+- **Data integrity** or risk of duplicate transaction processing.
+- **Confidentiality** and likelihood of credential/data exposure.
+- Blast radius, duration, and urgency of recovery.
+- User safety, regulatory, or contractual obligations.
 
-Không sử dụng ví dụ dưới đây như policy severity chính thức:
+Do not treat the table below as official severity policy:
 
-| Mức minh họa | Điều kiện gợi ý | Điều phối tối thiểu |
+| Illustrative Level | Suggested Conditions | Minimum Coordination |
 | --- | --- | --- |
-| **SEV1 — rất nghiêm trọng** | Dịch vụ cốt lõi ngừng diện rộng, nghi dữ liệu nhạy cảm bị rò, sự cố đang lan | IC + leads + security/comms thích hợp, cập nhật thường xuyên |
-| **SEV2 — nghiêm trọng** | Một chức năng/region quan trọng suy giảm đáng kể hoặc risk tăng | IC/DRI, các team liên quan, ưu tiên phục hồi |
-| **SEV3 — hạn chế** | Ảnh hưởng hẹp, workaround an toàn, không nghi breach | Owner trực tiếp, escalation nếu vượt ngưỡng |
+| **SEV1 — Critical** | Widespread outage of core service, suspected sensitive data leak, actively spreading incident | IC + leads + appropriate security/comms, frequent updates |
+| **SEV2 — High** | Major degradation of an important function/region or rising risk | IC/DRI, involved teams, prioritized recovery |
+| **SEV3 — Limited** | Narrow impact, safe workaround exists, no breach suspected | Direct owner, escalate if thresholds cross |
 
-**Nhịp cập nhật và thời hạn phản hồi phải theo runbook/SLO đã phê duyệt của tổ chức**, không có một số phút mặc định áp cho mọi mô hình.
+**Update cadences and response SLAs must follow the organization's approved runbooks/SLOs**, not a one-size-fits-all minute count.
 
-### 4.2. Khởi tạo incident record
+### 4.2. Initializing the Incident Record
 
-Ngay khi đủ căn cứ:
+As soon as sufficient grounds exist:
 
 ~~~text
 Incident ID:       INC-LAB-2026-008
 Opened at UTC:     2026-11-28T09:00:00Z
-Severity:          SEV2 (minh họa, có thể điều chỉnh)
+Severity:          SEV2 (illustrative, adjustable)
 Affected service:  checkout-api (staging lab)
 Customer impact:   35% synthetic checkout requests return 502
 First detected by: synthetic probe + ingress 5xx
@@ -205,126 +205,126 @@ Next checkpoint:   agreed by IC, noted in UTC
 Current hypothesis: UNCONFIRMED
 ~~~
 
-Đây là **record minh họa**, không phải sự cố thực. Tỷ lệ lỗi của synthetic probe không đồng nghĩa 35% toàn bộ traffic khách hàng; phải ghi rõ **mẫu số và nguồn đo**.
+This is an **illustrative record**, not a real incident. A synthetic probe failure rate does not automatically equal 35% of real customer traffic; always state the **denominator and measurement source**.
 
-### 4.3. Điều phối theo hai dòng công việc
+### 4.3. Dual-Track Coordination
 
-Trong incident nghiêm trọng, IC thường tách:
+In severe incidents, the IC often separates:
 
-- **Mitigation/restoration stream:** tìm cách giảm impact ngay nhưng an toàn, ví dụ chuyển traffic khỏi backend không khỏe, feature flag hoặc rollback có kiểm soát.
-- **Investigation/evidence stream:** xác định nguyên nhân, phạm vi ảnh hưởng và giữ dữ liệu để không lặp lại hoặc bỏ sót dấu hiệu tấn công.
+- **Mitigation/restoration stream:** safely reduces immediate impact—e.g., draining traffic from unhealthy backends, toggling feature flags, or controlled rollbacks.
+- **Investigation/evidence stream:** identifies root cause, impact scope, and preserves artifacts to prevent recurrence or missing attack traces.
 
-Hai dòng việc phải trao đổi liên tục. **Mitigation làm thay đổi hệ thống**, có thể xóa dấu vết như conntrack, ephemeral Pod logs hoặc nội dung memory. Nếu có nghi xâm nhập, security lead cần tham gia quyết định bảo toàn bằng chứng phù hợp; điều này không có nghĩa trì hoãn mọi biện pháp bảo vệ khách hàng trong tình huống khẩn cấp.
+Both streams must sync continuously. **Mitigation alters system state**, potentially erasing conntrack tables, ephemeral Pod logs, or memory contents. When compromise is suspected, the Security lead helps decide appropriate evidence preservation—though preservation must not paralyze urgent customer protection in emergencies.
 
-### 4.4. Điều chỉnh severity và scope theo bằng chứng
+### 4.4. Adjusting Severity and Scope With Evidence
 
-Không cố giữ mức SEV ban đầu khi impact thay đổi. Khi phát hiện dấu hiệu **data exposure, lateral movement, credential compromise hoặc ảnh hưởng nhiều vùng**, cần đánh giá lại severity/escalation. Khi hoạt động ổn định, severity có thể được giảm theo policy, nhưng **closure cần tiêu chí nghiệm thu riêng**; dashboard xanh vài phút chưa chứng minh mọi transactions và queues đã phục hồi.
+Never cling to the initial SEV tier if impact shifts. Whenever **data exposure, lateral movement, credential compromise, or multi-region impact** appears, re-evaluate severity/escalation. Once operations stabilize, severity may step down per policy, yet **closure requires separate acceptance criteria**—a few minutes of green dashboards does not prove all transactions and queues recovered.
 
-## 5. Ma trận trách nhiệm RACI cho ba đội
+## 5. Three-Team RACI Matrix
 
-### 5.1. RACI là gì và khi nào có ích?
+### 5.1. What Is RACI and When Does It Help?
 
-RACI phân vai cho **một công việc/quyết định cụ thể**:
+RACI assigns roles for **a specific task or decision**:
 
-- **R — Responsible:** người/nhóm thực hiện hành động.
-- **A — Accountable:** người chịu trách nhiệm cuối cho kết quả/quyết định theo quy trình.
-- **C — Consulted:** người cần tham vấn hai chiều trước quyết định.
-- **I — Informed:** người cần được cập nhật kết quả.
+- **R — Responsible:** team/person executing the work.
+- **A — Accountable:** ultimate decision/outcome owner under policy.
+- **C — Consulted:** two-way input prior to decision.
+- **I — Informed:** kept updated on outcomes.
 
-Nguyên tắc thực hành: **mỗi dòng quyết định nên có một A rõ ràng**; có thể có nhiều R nếu cùng thực hiện, nhưng phải chỉ định **DRI riêng cho đầu việc**. Một bảng toàn chữ R/A cho mọi nhóm làm mờ ownership.
+Practical rule: **every decision row must have one clear A**; multiple R entries are fine when teams execute jointly, provided each sub-task has an explicit **DRI**. A table full of R/A across every column blurs ownership.
 
-### 5.2. RACI tham khảo cho incident mạng có yếu tố ứng dụng
+### 5.2. Reference RACI for Network Incidents With Application Impact
 
-| Hoạt động | IC | Network | Platform | Application | Security/IR |
+| Activity | IC | Network | Platform | Application | Security/IR |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| Khai báo incident, severity và nhịp cập nhật | **A/R** | C | C | C | C nếu cần |
-| Xác minh routing/ACL/NAT/firewall/LB paths | I | **A/R** | C | I | C nếu nghi tấn công |
-| Xác minh Kubernetes ingress/CNI/node/service endpoints | I | C | **A/R** | C | C |
-| Xác minh app traces, API errors, DB dependencies | I | I | C | **A/R** | C |
-| Đánh giá incident có phải xâm nhập/data exposure | I | C | C | C | **A/R** |
-| Phê duyệt thay đổi phục hồi liên đội | **A** | R theo phần sở hữu | R theo phần sở hữu | R theo phần sở hữu | C nếu ảnh hưởng security |
-| Thực thi thay rule firewall cụ thể | I | **A/R** | C | C | C |
-| Rollback Deployment/Ingress config | I | C | **A/R** | C | C nếu có nguy cơ |
-| Rollback logic/feature flag ứng dụng | I | I | C | **A/R** | C |
-| Đánh giá giữ bằng chứng khi nghi compromise | I | C | C | C | **A/R** |
-| Kiểm thử end-to-end nghiệp vụ sau phục hồi | I | C | C | **A/R** | C |
-| Quyết định kết thúc điều phối incident | **A/R** | C | C | C | C nếu security incident |
+| Declare incident, severity, and update cadence | **A/R** | C | C | C | C if needed |
+| Verify routing/ACL/NAT/firewall/LB paths | I | **A/R** | C | I | C if attack suspected |
+| Verify Kubernetes ingress/CNI/node/service endpoints | I | C | **A/R** | C | C |
+| Verify app traces, API errors, DB dependencies | I | I | C | **A/R** | C |
+| Assess whether incident involves intrusion/data exposure | I | C | C | C | **A/R** |
+| Approve cross-team recovery changes | **A** | R per owned layer | R per owned layer | R per owned layer | C if security affected |
+| Execute targeted firewall rule change | I | **A/R** | C | C | C |
+| Roll back Deployment/Ingress configuration | I | C | **A/R** | C | C if risky |
+| Roll back application logic/feature flag | I | I | C | **A/R** | C |
+| Decide evidence preservation on suspected compromise | I | C | C | C | **A/R** |
+| Run post-recovery end-to-end business tests | I | C | C | **A/R** | C |
+| Decide closure of incident coordination | **A/R** | C | C | C | C if security incident |
 
-**Đây là RACI minh họa, không tự ghi đè authority thật.** Một tổ chức có thể yêu cầu change manager, legal/privacy officer, business owner hoặc CISO phê duyệt hành động đặc biệt. IC điều phối không đồng nghĩa có quyền vô hiệu hóa firewall hoặc xóa forensic evidence. Khi thay đổi liên quan bảo mật cao, phải áp **approval path** được quy định.
+**This RACI is illustrative and does not override real organizational authority.** Organizations may require sign-off from a change manager, legal/privacy officer, business owner, or CISO for high-risk actions. Acting as IC does not authorize disabling firewalls or deleting forensic evidence. Follow prescribed **approval paths** for high-sensitivity changes.
 
-### 5.3. Cách tránh RACI trở thành bảng treo tường
+### 5.3. Preventing RACI From Becoming Shelfware
 
-Trong cuộc gọi incident, không cần đọc lại toàn bảng. IC nói rõ:
+During an incident call, nobody reads the matrix line by line. Instead, the IC states clearly:
 
-> Network DRI xác minh flow drop tại edge, Platform DRI xác minh ingress endpoints và Application DRI xác minh lỗi DB pool. Mỗi người gửi bằng chứng, time range và next step trước checkpoint tiếp theo; **chưa ai thay đổi production ngoài hành động đã được duyệt**.
+> Network DRI checks edge flow drops, Platform DRI checks ingress endpoints, and Application DRI checks DB pool errors. Each posts evidence, time window, and next step before the next checkpoint; **nobody alters production outside approved actions**.
 
-Sau mỗi kết luận, chỉ định **action owner + deadline/checkpoint + verification owner + rollback condition**. Nếu một việc không có người thực hiện, RACI trên wiki không giải quyết được gì.
+After every conclusion, assign **action owner + deadline/checkpoint + verification owner + rollback condition**. Without an explicit executor, a wiki RACI solves nothing.
 
-### 5.4. Ownership theo tài sản thay vì công nghệ
+### 5.4. Asset-Based Ownership Over Technology Labels
 
-Cùng một công nghệ có thể được quản trị ở nhiều nơi:
+The same technology can be managed in multiple places:
 
-- Cloud security group do platform IaC kiểm soát, network phải tham vấn.
-- Private DNS zones do application service owner đề xuất nhưng network/DNS team triển khai.
-- Service mesh mTLS CA do platform quản lý, còn workload certificate identity do security policy quy định.
-- Edge CDN/WAF rules do security team sở hữu, network vận hành route.
-- Database cluster do DBA sở hữu, application team chịu trách nhiệm query behavior.
+- Cloud security groups controlled via Platform IaC, with Network consulted.
+- Private DNS zones requested by app owners but implemented by Network/DNS.
+- Service mesh mTLS CA managed by Platform, with workload certificate identities governed by Security policy.
+- Edge CDN/WAF rules owned by Security, with Network operating routing.
+- Database clusters owned by DBAs, with Application owning query behavior.
 
-Cần ghi **thực thể và owner cụ thể**, ví dụ **edge-lb-prod-eu**, **cluster-a/namespace-payment** và **checkout-api**, không chỉ viết “K8s = platform”, “TCP = network”.
+Record **specific entities and owners**—such as **edge-lb-prod-eu**, **cluster-a/namespace-payment**, and **checkout-api**—rather than vague labels like "K8s = platform" or "TCP = network."
 
-## 6. Chu trình ứng phó liên đội: Từ detect tới post-incident review
+## 6. Cross-Team Response Lifecycle: From Detection to Post-Incident Review
 
-### 6.1. Các pha cần kết nối
+### 6.1. Connected Phases
 
 ~~~mermaid
 flowchart TD
     DET["Detect: Alert / user report"] --> TRI["Triage: Impact + evidence + incident severity"]
     TRI --> COM["Command: IC, leads, owners, communication"]
-    COM --> CON{"Có nguy cơ an ninh ngay?"}
-    CON -->|Có| SEC["Security-led containment + evidence protection"]
-    CON -->|Chưa rõ / Không| REST["Mitigation + safe rollback/failover"]
+    COM --> CON{"Immediate security threat?"}
+    CON -->|Yes| SEC["Security-led containment + evidence protection"]
+    CON -->|Unclear / No| REST["Mitigation + safe rollback/failover"]
     SEC --> REST
     REST --> VER["Verify: technical + business + security"]
-    VER --> STABLE{"Ổn định trong observation window?"}
-    STABLE -->|Không| TRI
-    STABLE -->|Có| CLOSE["Closure + stakeholder update"]
+    VER --> STABLE{"Stable over observation window?"}
+    STABLE -->|No| TRI
+    STABLE -->|Yes| CLOSE["Closure + stakeholder update"]
     CLOSE --> PIR["Post-incident review + prevention actions"]
 ~~~
 
-Đây là luồng tổng quát. **Containment và restoration có thể diễn ra song song**, không nhất thiết hoàn toàn tuần tự. Khi có nguy cơ data loss đang tiếp diễn, containment thường cần quyết định khẩn cấp; khi chỉ có availability fault, rollback có thể là lựa chọn ưu tiên. Các bước nên phù hợp với quy trình IR của tổ chức và không được phép xóa evidence không cần thiết.
+This is a general flow. **Containment and restoration often run in parallel**, not strictly sequentially. Ongoing data loss prioritizes rapid containment; pure availability faults may prioritize safe rollback. All steps must align with organizational IR policy and avoid unnecessary evidence destruction.
 
-### 6.2. Pha Detect: Tạo tín hiệu đáng tin
+### 6.2. Detect Phase: Producing Reliable Signals
 
-Nguồn kích hoạt:
+Trigger sources include:
 
-- Synthetic monitoring hoặc external user report.
+- Synthetic monitoring or external user reports.
 - SLO burn-rate alerts, p95/p99 latency, error-budget exhaustion.
-- WAF/IDS/IPS/NDR alerts về traffic bất thường.
-- Cloud firewall denies, route changes, VPC flow anomalies.
-- Kubernetes readiness/error budget và crash loops.
-- Application 4xx/5xx, DB pool saturation, queue backlog.
-- DNS errors hoặc TLS certificate verification failures.
-- Thông báo từ đối tác/provider về outage, maintenance hoặc threat.
+- WAF/IDS/IPS/NDR alerts for anomalous traffic.
+- Cloud firewall denies, route shifts, VPC flow anomalies.
+- Kubernetes readiness/error budgets and crash loops.
+- Application 4xx/5xx spikes, DB pool saturation, queue backlogs.
+- DNS failures or TLS certificate verification errors.
+- Partner/provider notices of outages, maintenance, or threats.
 
-**Một alert không tự là nguyên nhân gốc.** Các nguồn cần được đưa vào cùng timeline và có phân biệt **observed symptom** với **possible cause**.
+**A single alert is never the root cause by itself.** Place signals onto one timeline and distinguish **observed symptom** from **possible cause**.
 
-### 6.3. Pha Triage: Đo đúng ảnh hưởng
+### 6.3. Triage Phase: Measuring True Impact
 
-Ghi:
+Capture:
 
-1. Dịch vụ/chức năng nào bị ảnh hưởng, **đối tượng nào**, trong thời gian nào?
-2. Ảnh hưởng ở vùng, tenant, user role hay network path nào?
-3. Mẫu số đo là **tổng request, synthetic probe hay users thực**?
-4. Có chứng cứ **data integrity, confidentiality hoặc safety** bị ảnh hưởng?
-5. Khi nào bắt đầu so với recent deployments, firewall/WAF policy, certificate, DNS hoặc cloud changes?
-6. Có workaround hợp lệ mà không làm tăng quyền truy cập?
-7. Có **traffic hay logs mất** gây sai lệch tỷ lệ lỗi?
+1. Which services/functions are impacted, **who is affected**, and over what time window?
+2. Which regions, tenants, user roles, or network paths are impacted?
+3. What is the denominator: **total requests, synthetic probes, or real users**?
+4. Is there evidence of **data integrity, confidentiality, or safety** impact?
+5. When did it start relative to recent deployments, firewall/WAF policy edits, certificates, DNS, or cloud changes?
+6. Does a safe workaround exist without broadening access privileges?
+7. Is **missing traffic or dropped logging** skewing error percentages?
 
-Nếu một proxy trả 502, cần xác nhận **502 ở edge, ingress hay app**. Nếu một client báo timeout, cần phân biệt **DNS failure, TCP connect timeout, TLS handshake timeout và application response timeout**.
+If a proxy returns 502, identify **whether 502 originated at edge, ingress, or app**. If clients report timeouts, distinguish **DNS failure, TCP connect timeout, TLS handshake timeout, and application response timeout**.
 
-### 6.4. Pha Contain/Mitigate: Một thay đổi có kiểm soát tại một thời điểm
+### 6.4. Contain/Mitigate Phase: One Controlled Change at a Time
 
-Các nhóm nên thống nhất **thứ tự thay đổi** để dễ xác minh hiệu quả:
+Teams should agree on **change ordering** so effectiveness stays verifiable:
 
 ~~~text
 Change proposal:
@@ -340,134 +340,134 @@ Change proposal:
   start/end UTC:
 ~~~
 
-Ví dụ nếu nghi WAF rule chặn nhầm callback thanh toán, thay đổi an toàn hơn có thể là **narrow exception theo route/signed identity/method** so với vô hiệu hóa toàn bộ WAF. Nếu database cluster bị lỗi, rollback ứng dụng có thể không giúp; cần xác minh đúng điểm nghẽn.
+For example, if a WAF rule appears to block payment callbacks falsely, a safer change is a **narrow exception scoped by route, signed identity, and HTTP method** rather than disabling the entire WAF. If a database cluster is failing, rolling back the application may not help; verify the actual bottleneck first.
 
-### 6.5. Pha Restore: Khôi phục chức năng, không chỉ đèn xanh
+### 6.5. Restore Phase: Restoring Business Function, Not Just Green Lights
 
-Phục hồi phải kiểm tra:
+Verification must check:
 
-- Network reachability đúng nguồn/đích/port.
-- DNS/TLS/mTLS/identity policy vẫn đúng.
-- Ingress routes, healthy endpoints và connection drains.
-- Application error rate, latency, queue length, DB health.
-- **Business transactions** có được xử lý đúng, không lặp/thiếu?
-- Người dùng ở các vùng/tenant bị ảnh hưởng có truy cập lại được?
-- Đường mạng không cần thiết vẫn bị chặn; không có bypass vừa mở để chữa lỗi.
+- Network reachability for exact source/destination/port tuples.
+- DNS/TLS/mTLS/identity policies remain intact.
+- Ingress routes, healthy endpoints, and clean connection draining.
+- Application error rates, latency, queue depth, DB health.
+- **Business transactions** succeed cleanly without duplicates or dropped state.
+- Affected regional/tenant users regain normal access.
+- Non-essential paths remain blocked; no temporary diagnostic bypasses stay open.
 
-**Một Pod Running/Ready không chứng minh checkout hoàn thành hoặc dữ liệu đã nhất quán.** Application team phải cung cấp business-level checks.
+**A Running/Ready Pod does not prove checkout succeeds or data stays consistent.** The Application team must provide business-level validation checks.
 
-### 6.6. Pha Observe và Close
+### 6.6. Observe and Close Phase
 
-IC chỉ đề xuất kết thúc khi:
+The IC proposes closure only when:
 
-1. Điều kiện phục hồi được các owner xác nhận bằng **metrics và synthetic/business tests**.
-2. Những counter/hệ thống có thể bị trễ đã hồi phục trong **observation window** phù hợp.
-3. Các biện pháp tạm thời có **owner, expiry hoặc change ticket**.
-4. Không còn nghi vấn threat chưa được giao IR xử lý.
-5. Có stakeholder update cuối và action items đã được ghi.
+1. Recovery criteria are confirmed by owners using **metrics and synthetic/business checks**.
+2. Lagging counters or asynchronous queues settle during an appropriate **observation window**.
+3. Temporary workarounds have documented **owners, expirations, or follow-up change tickets**.
+4. No unresolved threat suspicions remain unassigned to IR.
+5. Final stakeholder updates and action items are recorded.
 
-**Closure điều phối** không đồng nghĩa mọi phân tích nguyên nhân gốc đã xong. Một investigation theo sau có thể tiếp tục nhưng phải có owner, thời hạn và bằng chứng bảo tồn.
+**Operational coordination closure** does not mean every root-cause thread is exhausted. Follow-up investigation may continue under explicit ownership, due dates, and preserved evidence.
 
-## 7. Một nguồn thông tin chung: Incident room, timeline và evidence board
+## 7. Single Source of Truth: Incident Room, Timeline, and Evidence Board
 
-### 7.1. Tránh “ba dashboard, ba sự thật”
+### 7.1. Avoiding "Three Dashboards, Three Realities"
 
-Network dashboard có thể thấy **packet forwarded**, platform dashboard thấy **Pod Running**, còn application dashboard ghi **HTTP 503**. Những observations không mâu thuẫn: packet có thể tới Pod nhưng app không đáp ứng contract, hoặc metric của platform thiếu health check nghiệp vụ.
+The network dashboard shows **packets forwarded**, platform shows **Pods Running**, and application shows **HTTP 503**. These observations do not contradict each other: packets may reach the Pod while the app fails contract checks, or platform probes miss business health.
 
-Thiết lập **single source of truth** dưới dạng incident record/kênh điều phối có:
+Establish a **single source of truth** in the incident record/channel containing:
 
-- Impact summary và severity hiện tại.
-- IC, leads, on-call schedule, escalation contact.
+- Current impact summary and severity.
+- IC, leads, on-call contacts, escalation paths.
 - UTC timeline of observations and actions.
-- Hypotheses với evidence và confidence.
-- Các thay đổi đang diễn ra và owner.
-- Những câu hỏi mở/nhánh điều tra.
-- Next checkpoint và external communication status.
+- Ranked hypotheses with evidence and confidence.
+- Active changes and owners.
+- Open questions and investigation threads.
+- Next checkpoint and external comms status.
 
-Đây là **nguồn phối hợp**, không thay các log stores có phân quyền và dữ liệu nhạy cảm.
+This serves as the **coordination record**, not a replacement for access-controlled log stores holding sensitive data.
 
-### 7.2. Phân loại Fact / Hypothesis / Action / Decision
+### 7.2. Separating Fact / Hypothesis / Action / Decision
 
-| Loại ghi chú | Ví dụ đúng | Cách viết không nên |
+| Entry Type | Good Example | Avoid Writing |
 | --- | --- | --- |
-| **FACT** | “09:02 UTC, ingress log báo 502 ở request ID r-1042, upstream timeout 30 s.” | “Network đang lỗi.” |
-| **HYPOTHESIS** | “Nghi kết nối từ ingress→backend bị CNI deny sau policy rollout.” | “Platform chắc chắn gây lỗi.” |
-| **ACTION** | “Platform DRI kiểm tra CNI flow verdict cho Pod UID P tại 09:02.” | “Kiểm tra lại hệ thống.” |
-| **DECISION** | “IC phê duyệt rollback policy revision 8 sang revision 7 trong namespace X, rollback nếu baseline vẫn lỗi.” | “Đã quyết định rollback tất cả.” |
-| **UNKNOWN** | “Không có capture upstream ở AZ-B; chưa xác minh tuyến này.” | “Các AZ khác chắc giống nhau.” |
+| **FACT** | "09:02 UTC, ingress log shows 502 for request ID r-1042, upstream timeout 30 s." | "Network is broken." |
+| **HYPOTHESIS** | "Suspect ingress→backend connections denied by CNI after policy rollout." | "Platform definitely caused it." |
+| **ACTION** | "Platform DRI checking CNI flow verdict for Pod UID P at 09:02." | "Re-check the system." |
+| **DECISION** | "IC approves rollback of policy rev 8 to rev 7 in namespace X, reverting if errors persist." | "Decided to roll everything back." |
+| **UNKNOWN** | "No upstream capture in AZ-B; that path remains unverified." | "Other AZs are probably the same." |
 
-Mỗi note nên có **author, event time/ingest time nếu có, evidence link và confidence**; đặc biệt khi chuyển ca.
+Include **author, event/ingest timestamps where available, evidence links, and confidence**, especially across shift handovers.
 
-### 7.3. Timeline chuẩn hóa UTC
+### 7.3. Standardized UTC Timeline
 
 ~~~text
-09:00:04Z  FACT      Synthetic checkout p95 vượt SLO
-09:00:31Z  FACT      Edge 502 count tăng tại region east
-09:01:12Z  FACT      Ingress rollout revision 42 hoàn tất (Kubernetes API)
-09:02:07Z  HYPOTHESIS  CNI policy propagation ảnh hưởng backend
-09:02:30Z  ACTION    Network DRI kiểm tra flow verdict; Platform DRI kiểm tra Pod UIDs
+09:00:04Z  FACT      Synthetic checkout p95 breached SLO
+09:00:31Z  FACT      Edge 502 count surged in region east
+09:01:12Z  FACT      Ingress rollout revision 42 completed (Kubernetes API)
+09:02:07Z  HYPOTHESIS  CNI policy propagation impacting backend
+09:02:30Z  ACTION    Network DRI inspecting flow verdicts; Platform DRI checking Pod UIDs
 09:03:18Z  FACT      CNI log: ingress Pod -> backend Pod TCP/8443 DROPPED
-09:04:00Z  DECISION  Rollback narrow NetworkPolicy theo authorized runbook
+09:04:00Z  DECISION  Roll back narrow NetworkPolicy per authorized runbook
 09:05:20Z  FACT      Egress path test PASS; synthetic checkout 200 OK
-09:06:00Z  UNKNOWN   User transactions vừa timeout có bị retry trùng không?
-09:06:30Z  ACTION    Application DRI kiểm tra idempotency key và queue state
+09:06:00Z  UNKNOWN   Did timed-out user transactions generate duplicate retries?
+09:06:30Z  ACTION    Application DRI inspecting idempotency keys and queue state
 ~~~
 
-Tất cả thông tin **giả lập**. Lưu cả **thời điểm sự kiện** lẫn **thời điểm được biết** khi có độ trễ logs; đừng ngầm sắp xếp sự kiện dựa hoàn toàn vào timestamp của một thiết bị chưa đồng bộ đồng hồ.
+All entries are **simulated**. Record both **event time** and **observed time** when log ingestion lags; never blindly order events using timestamps from an unsynchronized clock.
 
-### 7.4. Evidence board và tính chất nguồn
+### 7.4. Evidence Board and Source Limits
 
-| Evidence | Hỗ trợ kết luận gì? | Không chứng minh |
+| Evidence | What It Supports | What It Does Not Prove |
 | --- | --- | --- |
-| **Flow verdict DROPPED** | Packet/flow bị chặn tại enforcement point | Mọi đường khác đều bị chặn |
-| **TCP handshake complete** | Kết nối TCP thiết lập ở nơi đo | TLS/app authorization thành công |
-| **TLS ServerHello** | Server đáp lại/đề xuất lựa chọn TLS | Certificate được client tin hoặc HTTP thành công |
-| **HTTP 502 tại ingress** | Ingress có upstream problem theo logs | Root cause là network |
-| **Pod Ready** | Readiness probe đạt theo thiết kế | Mọi business operation khỏe |
-| **App trace 5xx** | Request qua một số spans trả lỗi | Traffic chưa được instrument không có lỗi |
-| **DNS NOERROR** | Resolver trả response phù hợp tên/QTYPE theo context | Client đã dùng answer đó |
-| **DB pool exhausted** | Ứng dụng không lấy được connection từ pool | Database server chắc chắn down |
-| **WAF challenge/deny event** | Edge đã xử lý policy với request đó | Client khác/region khác bị cùng rule |
-| **Cloud audit change** | Ai sửa một cấu hình và khi nào | Data plane áp change ngay lập tức |
+| **Flow verdict DROPPED** | Packet/flow blocked at that enforcement point | All alternate paths are blocked |
+| **TCP handshake complete** | TCP established at measurement point | TLS/app authorization succeeded |
+| **TLS ServerHello** | Server replied/proposed TLS parameters | Client trusts cert or HTTP succeeded |
+| **HTTP 502 at ingress** | Ingress hit an upstream failure per logs | Network is root cause |
+| **Pod Ready** | Readiness probe passed per spec | Every business workflow is healthy |
+| **App trace 5xx** | Requests through traced spans errored | Untraced traffic is error-free |
+| **DNS NOERROR** | Resolver returned an answer for name/QTYPE | Client actually used that answer |
+| **DB pool exhausted** | App couldn't acquire a pool connection | Database server is necessarily down |
+| **WAF challenge/deny event** | Edge applied policy to that request | Other clients/regions hit the same rule |
+| **Cloud audit change** | Who modified a setting and when | Data plane immediately enforced it |
 
-**Bằng chứng cần có sensor/hop và phạm vi quan sát**, nhất là khi nhiều proxy/NAT/caches làm một request đi qua nhiều lớp.
+**Always tag evidence with sensor/hop and observation scope**, especially when proxies, NAT, and caches add layers.
 
-### 7.5. Correlation IDs và dữ liệu không nên đưa vào war room
+### 7.5. Correlation IDs and What Must Stay Out of the War Room
 
-Các hệ thống nên chuyển tiếp **trace ID, request ID, connection ID, policy ID và workload identity** theo cách đáng tin, với retention phù hợp. Không dùng **session token, password, API secret, private key hoặc raw personal data** làm correlation ID.
+Systems should propagate **trace IDs, request IDs, connection IDs, policy IDs, and workload identities** reliably with appropriate retention. Never use **session tokens, passwords, API secrets, private keys, or raw personal data** as correlation IDs.
 
-Với các proxy:
+Watch out for proxies and ephemeral addressing:
 
-- **Client-generated request ID** có thể bị spoof hoặc lặp; gateway cần validate/generate trusted identifier khi dùng làm audit key.
-- **Traceparent** của distributed tracing hữu ích, nhưng không tự bảo đảm identity.
-- **NAT source IP** không luôn là user/workload gốc.
-- **TLS session** có thể phục vụ nhiều HTTP/2 requests.
-- **Kubernetes Pod IP** có thể tái sử dụng; dùng Pod UID và timestamp.
+- **Client-generated request IDs** can be spoofed or duplicated; gateways must validate or generate trusted audit IDs.
+- Distributed tracing **`traceparent`** is helpful for path tracking but does not guarantee identity.
+- **NAT source IPs** do not always map to the original user/workload.
+- One **TLS session** can carry many HTTP/2 requests.
+- **Kubernetes Pod IPs** get recycled; correlate via Pod UID and timestamp.
 
-Những điểm không chắc phải ghi rõ trước khi đưa ra quyết định containment.
+Note ambiguities explicitly before ordering containment.
 
-## 8. Protocol chung để triage theo tầng
+## 8. Shared Protocol for Layered Triage
 
-### 8.1. Bắt đầu từ triệu chứng người dùng
+### 8.1. Start From the User Symptom
 
-Một cách đi từ ngoài vào trong:
+An outside-in approach:
 
 ~~~mermaid
 flowchart TD
-    A["Khách hàng báo lỗi API/network"] --> B{"DNS resolution đúng?"}
-    B -->|Không| C["DNS resolver, split horizon, cache, zone policy"]
-    B -->|Có| D{"TCP/QUIC/transport tới đúng điểm?"}
-    D -->|Không| E["Routes, firewall, NAT, VPN, LB listener, packet loss"]
-    D -->|Có| F{"TLS/mTLS handshake thành công?"}
-    F -->|Không| G["Cert trust, SNI, ALPN, client cert, mesh/ingress"]
-    F -->|Có| H{"HTTP request tới đúng route/upstream?"}
-    H -->|Không| I["WAF, ingress, URL/Host, Service endpoints"]
-    H -->|Có| J{"Ứng dụng xử lý request?"}
-    J -->|Không| K["App errors, dependency timeouts, DB/queue"]
-    J -->|Có| L{"Giao dịch nghiệp vụ đúng?"}
-    L -->|Không| M["Data integrity, authz, idempotency, business logic"]
-    L -->|Có| N["Ghi nhận recovered path + coverage"]
-    C --> O["Tổng hợp evidence + owners + next test"]
+    A["Customer reports API/network error"] --> B{"DNS resolution accurate?"}
+    B -->|No| C["DNS resolver, split horizon, cache, zone policy"]
+    B -->|Yes| D{"TCP/QUIC/transport reaches target?"}
+    D -->|No| E["Routes, firewall, NAT, VPN, LB listener, packet loss"]
+    D -->|Yes| F{"TLS/mTLS handshake succeeds?"}
+    F -->|No| G["Cert trust, SNI, ALPN, client cert, mesh/ingress"]
+    F -->|Yes| H{"HTTP request reaches route/upstream?"}
+    H -->|No| I["WAF, ingress, URL/Host, Service endpoints"]
+    H -->|Yes| J{"Application processes request?"}
+    J -->|No| K["App errors, dependency timeouts, DB/queue"]
+    J -->|Yes| L{"Business transaction succeeds?"}
+    L -->|No| M["Data integrity, authz, idempotency, business logic"]
+    L -->|Yes| N["Record recovered path + coverage"]
+    C --> O["Synthesize evidence + owners + next test"]
     E --> O
     G --> O
     I --> O
@@ -476,128 +476,128 @@ flowchart TD
     N --> O
 ~~~
 
-Không có bước nào cho phép kết luận chỉ từ **một ping**. IC cần định hướng từng nhóm đưa **quan sát, giả thuyết, phép kiểm chứng và kết quả** vào một timeline.
+No step allows concluding from **a single ping**. The IC guides teams to feed **observations, hypotheses, verification tests, and outputs** into one timeline.
 
-### 8.2. Phân biệt các lỗi thường trông giống nhau
+### 8.2. Distinguishing Commonly Confused Failures
 
-| Quan sát | Hướng điều tra đầu tiên | Không vội kết luận |
+| Observation | First Investigation Lead | Avoid Jumping To |
 | --- | --- | --- |
-| **NXDOMAIN** | DNS zone/hostname, search suffix, split DNS | Firewall chặn TCP |
-| **SERVFAIL** | Recursive resolver, upstream/DNSSEC, policy | Domain chắc chắn không tồn tại |
-| **TCP SYN timeout** | Route/ACL/SG/VPN/LB listener | TLS certificate hết hạn |
-| **TCP RST** | Host/app close, firewall/proxy reset, state | Ai đã reset nếu chỉ có một capture |
-| **TLS unknown_ca** | Client truststore, chain, đúng TLS hop | Máy chủ bị xâm nhập |
-| **TLS handshake_failure** | Versions/ciphers/groups, client cert, policies | Một nguyên nhân duy nhất |
-| **HTTP 401** | Authentication/token/identity | Đường mạng down |
-| **HTTP 403** | Application/WAF/authorization policy | User chỉ cần thêm VPN route |
-| **HTTP 429** | Quota/rate limit ở app/gateway/WAF | Chắc là DDoS |
-| **HTTP 502** | Proxy/ingress upstream connection/protocol | Tất cả Pods chết |
-| **HTTP 503** | Unavailable origin/target/capacity | Chắc do DNS |
-| **HTTP 504** | Proxy upstream timeout hoặc xử lý chậm | Chắc do firewall |
-| **Pod CrashLoopBackOff** | Process/image/config/dependency | Chắc do network |
-| **Readiness PASS + synthetic fail** | Business route not covered by probe | Ứng dụng khỏe |
+| **NXDOMAIN** | DNS zone/hostname, search suffix, split DNS | Firewall blocking TCP |
+| **SERVFAIL** | Recursive resolver, upstream/DNSSEC, policy | Domain definitely doesn't exist |
+| **TCP SYN timeout** | Route/ACL/SG/VPN/LB listener | Expired TLS certificate |
+| **TCP RST** | Host/app close, firewall/proxy reset, state | Who sent the RST from one capture alone |
+| **TLS unknown_ca** | Client truststore, chain, right TLS hop | Server was compromised |
+| **TLS handshake_failure** | Versions/ciphers/groups, client cert, policies | Single universal cause |
+| **HTTP 401** | Authentication/token/identity | Network link is down |
+| **HTTP 403** | Application/WAF/authorization policy | User just needs a VPN route |
+| **HTTP 429** | Quota/rate limit at app/gateway/WAF | Definitely a DDoS attack |
+| **HTTP 502** | Proxy/ingress upstream connection/protocol | All Pods are dead |
+| **HTTP 503** | Unavailable origin/target/capacity | Definitely DNS |
+| **HTTP 504** | Proxy upstream timeout or slow backend | Definitely firewall |
+| **Pod CrashLoopBackOff** | Process/image/config/dependency | Definitely network |
+| **Readiness PASS + synthetic fail** | Business path uncovered by health probe | Application is healthy |
 
-### 8.3. Hai phép kiểm chứng độc lập tốt hơn một giả định
+### 8.3. Two Independent Checks Beat One Assumption
 
-Nếu nghi firewall drop giữa ingress và backend:
+When suspecting firewall drops between ingress and backend:
 
-1. **Platform:** xác định ingress Pod UID, backend endpoint IP/port, Service/EndpointSlice và CNI policy revision đúng thời điểm.
-2. **Network:** kiểm tra flow verdict và tuyến/SG/NSG tại source/dest; ghi observation point.
-3. **Application:** xác minh backend có nhận request ID không; nếu không nhận, tập trung mạng/proxy; nếu có nhận và trả lỗi, điều tra app/dependencies.
+1. **Platform:** confirm ingress Pod UID, backend endpoint IP/port, Service/EndpointSlice, and CNI policy revision at event time.
+2. **Network:** check flow verdicts and routes/SGs/NSGs at source and destination; note observation points.
+3. **Application:** verify whether backend saw the request ID; if absent, focus on network/proxy; if received and errored, inspect app/dependencies.
 
-Một phép **synthetic request nhỏ được phê duyệt** có thể giúp tạo correlation ID; không flood hệ thống đang quá tải. Khi nghi breach, hành động probing cần phối hợp IR để không phá bằng chứng.
+A **small, approved synthetic request** helps generate clean correlation IDs—do not flood an overloaded system. If a breach is suspected, coordinate probing with IR to preserve evidence.
 
-### 8.4. Mỗi bên ghi phạm vi lời khẳng định
+### 8.4. Every Team Bounds Its Claims
 
-Thay vì:
+Instead of:
 
-> “Network OK, không liên quan chúng tôi.”
+> "Network is OK, not our issue."
 
-Hãy ghi:
+Write:
 
-> “Tại 10:15 UTC, 20/20 TCP connection attempts từ subnet client-test tới edge-LB TCP/443 hoàn tất trong 80 ms; **chưa xác minh edge→backend hoặc HTTP business flow**.”
+> "At 10:15 UTC, 20/20 TCP connection attempts from subnet client-test to edge-LB TCP/443 completed within 80 ms; **edge→backend and HTTP business flow remain unverified**."
 
-Đây là cách nói **có bằng chứng, có mẫu số và có giới hạn**. Một bộ 20 synthetic tests chỉ minh họa kỹ thuật, không tự đại diện cho mọi users/regions và không nên chạy khi gây tăng tải không phù hợp.
+This statement is **evidenced, has a denominator, and states its limits**. A 20-request synthetic check is illustrative and does not automatically represent all users/regions, nor should it run if load risk exists.
 
-## 9. Network team: Thu thập bằng chứng kết nối và chính sách
+## 9. Network Team: Gathering Connectivity and Policy Evidence
 
-### 9.1. Bộ câu hỏi network phải trả lời
+### 9.1. Questions Network Must Answer
 
-1. **Source identity:** client subnet, VPN address, Pod/node/egress gateway hay NAT IP nào là nguồn thực?
-2. **Destination:** IP/port nào được truy cập ở thời điểm incident? DNS có trỏ đúng region/LB không?
-3. **Route:** lưu lượng đi qua default gateway, transit, peering, tunnel hay firewall nào?
-4. **Enforcement:** SG/NSG/ACL/firewall/WAF/IDS/IPS rule nào permit/deny?
-5. **State:** TCP handshake hoàn tất? Có RST, retransmission, zero window, timeout hoặc packet loss?
-6. **Return path:** route hai chiều có đối xứng, stateful firewall/conntrack xử lý đúng?
-7. **Scope:** lỗi theo một site/region/subnet/IPv4/IPv6 hay một phần workload?
-8. **Recent changes:** ACL, route, NAT, VPN, certificate ở edge, WAF rules hoặc load balancer targets?
+1. **Source identity:** which client subnet, VPN address, Pod/node/egress gateway, or NAT IP is the true source?
+2. **Destination:** which IP/port was targeted at event time? Did DNS point to the right region/LB?
+3. **Route:** did traffic traverse the expected default gateway, transit, peering, tunnel, or firewall?
+4. **Enforcement:** which SG/NSG/ACL/firewall/WAF/IDS/IPS rule permitted or denied it?
+5. **State:** did TCP handshake complete? Any RSTs, retransmissions, zero windows, timeouts, or packet loss?
+6. **Return path:** is routing symmetric, and did stateful firewall/conntrack handle return packets?
+7. **Scope:** is failure isolated to one site/region/subnet/IPv4/IPv6 or a subset of workloads?
+8. **Recent changes:** ACLs, routes, NAT, VPNs, edge certificates, WAF rules, or LB targets?
 
-**Network lead không chỉ thông báo “cổng 443 mở”.** Cần chứng minh **đúng nguồn→đúng đích→đúng hop→đúng thời điểm** và chỉ ra những đoạn chưa đo.
+**The Network lead never stops at "port 443 is open."** Prove **exact source → exact destination → exact hop → exact timestamp**, and declare unmeasured segments.
 
-### 9.2. Evidence matrix tại network
+### 9.2. Network Evidence Matrix
 
-| Nguồn | Dữ kiện hữu ích | Điểm mù |
+| Source | Useful Facts | Blind Spots |
 | --- | --- | --- |
-| **Firewall flow verdict** | ACL/policy ID, src/dst, allow/drop, timestamp | Một hop cho phép chưa chứng minh các hop khác |
-| **Effective routes** | Next hop, subnet route, peering/VPN | Control plane có thể khác thực thi nhất thời |
-| **NAT state/translation** | Original→translated tuple, egress gateway | NAT IP dùng chung che source gốc |
-| **VPC/VNet flow logs** | Tuples, bytes, time window | Có thể sampling/aggregate, không có L7 request |
-| **LB/WAF edge logs** | Rule action, target, status origin, rate limiting | Không phản ánh đầy đủ backend business errors |
-| **Packet capture** | SYN/ACK, TLS ClientHello, fragmentation, loss | Capture có thể thiếu một chiều hoặc chứa PII |
-| **DNS resolver** | QNAME/QTYPE/response/TTL/source | Client cache, DoH ngoài sensor, direct IP |
-| **VPN/ZTNA logs** | Session/identity, tunnel routes, posture policy | Tunnel active chưa chắc app reachable |
+| **Firewall flow verdict** | ACL/policy ID, src/dst, allow/drop, timestamp | One hop allowing traffic doesn't prove downstream hops allow it |
+| **Effective routes** | Next hop, subnet routes, peering/VPN | Control plane can briefly lag data plane |
+| **NAT state/translation** | Original→translated tuple, egress gateway | Shared NAT IP hides original client |
+| **VPC/VNet flow logs** | Tuples, bytes, time window | May sample/aggregate; no L7 payloads |
+| **LB/WAF edge logs** | Rule actions, targets, status origin, rate limits | Doesn't expose internal backend business failures |
+| **Packet capture** | SYN/ACK, TLS ClientHello, fragmentation, drops | May capture one direction only or contain PII |
+| **DNS resolver** | QNAME/QTYPE/response/TTL/source | Client caches, external DoH, direct IP access |
+| **VPN/ZTNA logs** | Session/identity, tunnel routes, posture checks | Active tunnel doesn't prove app reachability |
 
-### 9.3. Các lệnh chỉ đọc trên Linux lab
+### 9.3. Read-Only Commands on a Linux Lab Host
 
-Trong **VM/máy lab có quyền**, những lệnh sau giúp kiểm tra trạng thái mạng mà không sửa cấu hình:
+On an **authorized VM/lab host**, inspect network state safely without altering configuration:
 
 ~~~bash
-# Địa chỉ và interfaces.
+# Interfaces and addresses.
 ip -br address
 
-# Bảng route IPv4/IPv6.
+# IPv4/IPv6 routing tables.
 ip -4 route show
 ip -6 route show
 
-# Trạng thái socket TCP.
+# TCP socket states.
 ss -tn
 
-# Ví dụ một đường tới IP tài liệu; đổi thành IP lab thật khi kiểm chứng.
+# Example path check to documentation IP; substitute real lab IP when testing.
 ip route get 192.0.2.20
 ~~~
 
-**ip route get** chỉ trả quyết định định tuyến hiện tại theo context tham số; nó **không gửi packet** và không chứng minh firewall cho traffic qua. Linux namespaces, policy routing, VPN và container network có thể làm route trong host khác route trong Pod.
+**`ip route get`** only queries the kernel's current routing decision for those parameters; it **sends no packets** and does not verify firewall acceptance. Linux namespaces, policy routing, VPNs, and container networking mean host routes may differ from Pod routes.
 
-Không chạy các lệnh thay firewall/routing như **iptables -F**, **nft flush ruleset** hoặc xóa default route trong incident khi chưa có phê duyệt: chúng có thể mở quyền mạng hoặc cắt dịch vụ ngoài phạm vi.
+Never run destructive commands like **`iptables -F`**, **`nft flush ruleset`**, or default-route deletions unapproved during an incident: they can expose networks or sever unintended services.
 
-### 9.4. Packet capture phải có phạm vi
+### 9.4. Packet Captures Must Be Scoped
 
-Khi cần PCAP, ưu tiên:
+When PCAP is needed, prefer:
 
-- Chỉ capture **source/destination/port** được ủy quyền trong khoảng thời gian ngắn.
-- Giới hạn bytes/packet count theo nhu cầu.
-- Đánh dấu **capture point** và clock status.
-- Không thu session secrets hoặc decrypted content nếu không thật cần thiết.
-- Khi so sánh client/server, cân nhắc NAT/proxy làm đổi 5-tuple và TLS termination.
+- Capturing strictly authorized **source/destination/port** filters for brief intervals.
+- Bounding byte snaplen/packet counts to what is necessary.
+- Recording the **capture point** and clock status.
+- Avoiding session secrets or decrypted payloads unless strictly required.
+- Accounting for NAT/proxies altering 5-tuples and TLS termination when comparing client vs. server captures.
 
-**Một PCAP không có response** chưa chứng minh server không trả lời: có thể một chiều bị chặn, sensor bỏ gói hoặc capture sai interface.
+**A PCAP showing no server response** does not prove the server didn't reply: one direction could be dropped, the sensor could drop packets, or the wrong interface was tapped.
 
-### 9.5. DDoS và volumetric pressure
+### 9.5. DDoS and Volumetric Pressure
 
-Khi nghi DDoS, network lead cần:
+When suspecting DDoS, the Network lead must:
 
-1. Xác định **PPS/BPS/connections/rate** tại edge và capacity, không chỉ 5xx.
-2. Phân biệt spike lưu lượng hợp lệ (campaign/batch) với patterns đáng ngờ.
-3. Cùng security đánh giá rate limiting/WAF/upstream scrubbing.
-4. Cùng platform xem LB/ingress/node CPU/memory/queue.
-5. Cùng app xem endpoint cost, expensive queries, retry storms và business traffic.
-6. Chọn mitigation **ít ảnh hưởng traffic hợp lệ nhất**; ghi chính xác rule scope/expiry.
+1. Measure **PPS/BPS/connections/request rates** at edge and capacity limits—not just 5xx counts.
+2. Distinguish legitimate traffic surges (campaigns/batches) from abusive patterns.
+3. Evaluate rate limiting/WAF/upstream scrubbing alongside Security.
+4. Inspect LB/ingress/node CPU/memory/queues alongside Platform.
+5. Inspect expensive endpoints, heavy queries, retry storms, and real traffic alongside Application.
+6. Choose the mitigation with **minimal collateral impact on legitimate traffic**; record exact rule scope and expiry.
 
-Không block toàn bộ ASN/country/IP range chỉ vì một dashboard chỉ ra lưu lượng cao nếu không có bằng chứng và đánh giá tác động. CDN/shared NAT có thể khiến rất nhiều user hợp lệ dùng chung source IP.
+Never block entire ASNs, countries, or wide IP ranges simply because traffic surged without evidence and impact analysis. CDNs and carrier NAT cause vast numbers of legitimate users to share source IPs.
 
-### 9.6. Trách nhiệm bàn giao network → platform/application
+### 9.6. Network → Platform/Application Handoff Example
 
-Một handoff tốt:
+A clear handoff:
 
 ~~~text
 Network finding:
@@ -613,28 +613,28 @@ Network finding:
     Application confirm backend request ID absent for these tests.
 ~~~
 
-Địa chỉ và dữ liệu trong ví dụ **giả lập**. CNI verdict ở một hook không chứng minh mọi đường egress của Pod đều bị chặn; cần gắn observation point rõ ràng.
+Addresses and data above are **simulated**. A CNI drop verdict at one hook does not prove every egress path of the Pod is blocked; attach exact observation points.
 
-## 10. Platform team: Kiểm tra runtime, controllers và đường kết nối nội bộ
+## 10. Platform Team: Checking Runtime, Controllers, and Internal Paths
 
-### 10.1. Tách “desired state” khỏi “actual runtime”
+### 10.1. Separating "Desired State" From "Actual Runtime"
 
-Platform cần xác minh:
+Platform must verify:
 
-- Kubernetes objects được khai báo đúng (Deployment, Service, Ingress/Gateway, NetworkPolicy, Secret, ConfigMap).
-- Controller đã reconcile và data plane nhận cấu hình mới.
-- Pod/Node có healthy, endpoint readiness và tài nguyên đủ?
-- Service/EndpointSlice có trỏ **đúng Pods, đúng port, đúng region/zone**?
-- CNI/firewall/mesh sidecar/enforcement agent có áp policy mới?
-- Certificates/identity của workloads có hợp lệ, expiry, trust chain đúng?
-- Recent rollout/rollback, autoscaling, node replacement có tương quan thời điểm lỗi?
+- Kubernetes manifests are accurately declared (Deployment, Service, Ingress/Gateway, NetworkPolicy, Secret, ConfigMap).
+- Controllers reconciled cleanly and data planes received the update.
+- Pods/Nodes are healthy with active endpoint readiness and sufficient resources.
+- Services/EndpointSlices point to **the right Pods, ports, and regions/zones**.
+- CNI, firewall, mesh sidecar, and enforcement agents actually applied new policies.
+- Workload certificates/identities are valid with proper expiry and trust chains.
+- Recent rollouts/rollbacks, autoscaling, or node replacements correlate with error onset.
 
-**Một Deployment Ready không chứng minh Service route đúng**; readiness probe có thể chỉ kiểm tra health endpoint đơn giản.
+**A Ready Deployment does not prove Service routing works**; readiness probes often hit lightweight local health endpoints.
 
-### 10.2. Lệnh Kubernetes chỉ đọc dùng trong cluster lab được cấp RBAC
+### 10.2. Read-Only Kubernetes Commands in an RBAC-Authorized Lab Cluster
 
 ~~~bash
-# Chỉ với namespace và workload mà bạn được phép xem.
+# Strictly within namespaces and workloads you are authorized to inspect.
 kubectl get deployments -n incident-lab
 kubectl get pods -n incident-lab -o wide
 kubectl get services -n incident-lab
@@ -642,56 +642,56 @@ kubectl get endpointslices -n incident-lab
 kubectl get ingress -n incident-lab
 kubectl get networkpolicies -n incident-lab
 
-# Thay các placeholder bằng tên object đã được owner cấp.
+# Replace placeholders with object names provided by the owner.
 kubectl describe deployment checkout-api -n incident-lab
 kubectl describe service checkout-api -n incident-lab
 kubectl describe pod checkout-pod-lab -n incident-lab
 ~~~
 
-Các lệnh này xem **trạng thái API/resources**, chưa chứng minh packet/HTTP chạy qua data plane thành công. Trong cluster thật, quyền **list/watch** có thể bị giới hạn; một kết quả **Forbidden** là RBAC, không chứng minh object không tồn tại. Đừng tự dùng kubeconfig của người khác để vượt quyền.
+These commands read **API/control-plane state**, not data-plane packet or HTTP success. In real clusters, **list/watch** scopes may be restricted; a **Forbidden** error reflects RBAC, not missing objects. Never borrow another user's kubeconfig to bypass permissions.
 
-### 10.3. Kubernetes NetworkPolicy và hiệu lực thực
+### 10.3. Kubernetes NetworkPolicy vs. Actual Enforcement
 
-Một NetworkPolicy chuẩn khi chọn Pods và quy định ingress/egress sẽ phụ thuộc **CNI hỗ trợ thực thi**. Khi điều tra:
+Standard NetworkPolicies selecting Pods and restricting ingress/egress rely on **CNI enforcement**. When investigating:
 
-1. Xác định namespace, **label selectors và Pod UIDs tại event time**.
-2. Xem Pod đang bị ingress/egress isolation từ những policies nào.
-3. Xem **source/destination, ports, namespaceSelectors, podSelectors**.
-4. Đối chiếu CNI flow verdicts với **policy revision** đã apply.
-5. Xác định có hostNetwork, NodeLocal DNSCache, secondary interface, SR-IOV hoặc service mesh khác đường hay không.
-6. Phân biệt Kubernetes API object với **cloud security groups** có thể cùng chặn.
+1. Verify namespace, **label selectors, and Pod UIDs at event time**.
+2. Check which policies isolate ingress/egress for the Pod.
+3. Inspect **sources/destinations, ports, namespaceSelectors, podSelectors**.
+4. Correlate CNI flow verdicts with the active **policy revision**.
+5. Check for `hostNetwork`, NodeLocal DNSCache, secondary interfaces, SR-IOV, or service mesh bypassing standard CNI paths.
+6. Distinguish Kubernetes API policies from **cloud security groups** that may block at another layer.
 
-Một **NetworkPolicy allow mới** không mặc nhiên ghi đè một **cloud firewall deny** ở lớp khác. Tùy CNI, product-specific policies cũng có precedence riêng; không suy từ ngữ nghĩa API chuẩn sang mọi extension.
+A **newly added allow NetworkPolicy** does not automatically override a **cloud firewall deny** below it. CNI-specific extensions also carry custom precedence rules; never assume standard semantics cover vendor extensions.
 
-### 10.4. Service mesh và mTLS
+### 10.4. Service Mesh and mTLS
 
-Nếu ingress gọi backend qua service mesh:
+When ingress calls backend through a service mesh:
 
-- Network có thể thấy **TCP connectivity** thành công.
-- Platform mesh control plane có thể báo **certificate trust, workload identity hoặc authorization policy** thất bại.
-- Application có thể **không nhận request** nếu sidecar/gateway từ chối trước khi tới process.
-- Một proxy có thể terminate/re-originate TLS, tạo nhiều TLS hops và logs khác nhau.
+- Network may report **TCP connectivity** succeeding.
+- Mesh control plane may report failures in **certificate trust, workload identity, or authorization policies**.
+- The application process may **never see requests** if the sidecar/gateway rejects them beforehand.
+- Proxies can terminate and re-originate TLS, creating multiple distinct TLS hops and log streams.
 
-Phân biệt **mTLS handshake error** với HTTP **RBAC deny** ở mesh và **app-level 403**. Chỉ có TCP connect success không đủ nói traffic được mesh cho phép.
+Distinguish an **mTLS handshake error**, a mesh **HTTP RBAC deny**, and an **app-level 403**. TCP connect success alone never proves mesh authorization passed.
 
-### 10.5. Rollout và lỗi cấu hình lan theo thời gian
+### 10.5. Rollouts and Configuration Drift Over Time
 
-Trong incident sau deploy, platform lead cần biết:
+In post-deploy incidents, the Platform lead must examine:
 
-| Thuộc tính | Vì sao quan trọng |
+| Attribute | Why It Matters |
 | --- | --- |
-| **Deployment revision/image digest** | Xác định code/runtime version thật |
-| **ReplicaSet/Pod UID history** | Không gán log cũ cho Pod mới trùng IP |
-| **Ingress/Gateway revision** | Route/host/path/certificate đã đổi? |
-| **NetworkPolicy/CNI version** | Policy intent và enforcement đã thay? |
-| **Secret/CA rotation** | mTLS trust và expired cert có thể khác giữa pods |
-| **HPA/node scaling** | New pods/nodes có khác network policy hoặc endpoints |
-| **DNS/CoreDNS updates** | Search suffix, resolver timeout, NXDOMAIN changes |
-| **Cloud LB target health** | L4/L7 health check có khớp business service không |
+| **Deployment revision / image digest** | Identifies actual code/runtime version |
+| **ReplicaSet / Pod UID history** | Prevents attributing old logs to new Pods sharing an IP |
+| **Ingress / Gateway revision** | Did routes, hosts, paths, or certificates change? |
+| **NetworkPolicy / CNI version** | Did policy intent or enforcement change? |
+| **Secret / CA rotation** | mTLS trust and cert expiration may vary across Pods |
+| **HPA / node scaling** | New Pods/nodes may differ in network policies or endpoints |
+| **DNS / CoreDNS updates** | Search suffixes, resolver timeouts, NXDOMAIN shifts |
+| **Cloud LB target health** | Do L4/L7 probes match true business readiness? |
 
-Nếu chỉ lỗi một AZ/node, có thể có **stale CNI state, node-local DNS/conntrack, certificate secret hoặc route drift**; không mở toàn bộ network rules trước khi xác định phạm vi.
+If errors appear only in one AZ or node, check for **stale CNI state, node-local DNS/conntrack issues, certificate secrets, or route drift**—do not open cluster-wide rules before bounding the scope.
 
-### 10.6. Handoff platform → application/network
+### 10.6. Platform → Application/Network Handoff Example
 
 ~~~text
 Platform finding (lab):
@@ -707,40 +707,40 @@ Platform finding (lab):
     Application validate synthetic transaction after narrow fix.
 ~~~
 
-Thông tin **Ready** ở đây không thay business readiness; Application DRI phải thực hiện end-to-end verification.
+**Ready** status here does not replace business readiness; the Application DRI must execute end-to-end verification.
 
-## 11. Application team: Chứng minh tác động nghiệp vụ và lỗi dependency
+## 11. Application Team: Proving Business Impact and Dependency Faults
 
-### 11.1. Không chỉ nhìn status code
+### 11.1. Look Beyond Status Codes
 
-Application cần cung cấp:
+Application must supply:
 
 - **Affected operations:** login, checkout, upload, webhook, payment capture, order confirmation?
-- **Request correlation:** trace ID/request ID, tenant/service identity có quyền.
-- **Error class:** timeout, 5xx, authn/authz, database deadlock, rate limiting, business validation.
-- **Dependency graph:** DB, queue, cache, third-party API, token issuer, feature flag provider.
-- **Retries/idempotency:** hành vi retry có gây xử lý trùng, dead-letter queue hoặc backlog?
-- **Data integrity:** giao dịch đang pending, committed, rolled back hay cần đối soát?
-- **Release/change:** code revision, config/feature flag, library/SDK changes.
+- **Request correlation:** trace/request IDs, authorized tenant/service identities.
+- **Error class:** timeouts, 5xx, authn/authz, database deadlocks, rate limiting, business validation.
+- **Dependency graph:** DBs, queues, caches, third-party APIs, token issuers, feature flag services.
+- **Retries / idempotency:** do retries risk duplicate processing, dead-letter queues, or backlogs?
+- **Data integrity:** are transactions pending, committed, rolled back, or needing reconciliation?
+- **Release / change:** code revisions, config/feature flags, library/SDK updates.
 
-**Một API trả HTTP 200 không chứng minh giao dịch đúng** nếu kết quả nghiệp vụ sai hoặc side effects chưa hoàn tất. Với thanh toán, cần kiểm tra **transaction state và duplicate prevention**, không phát lại request bằng tay khi chưa hiểu idempotency.
+**An HTTP 200 response does not prove a valid transaction** if business state is wrong or side effects failed. For payments, check **transaction state and deduplication**—never replay failed requests manually without confirming idempotency.
 
-### 11.2. Từ dấu hiệu tới giả thuyết
+### 11.2. From Symptoms to Hypotheses
 
-| Quan sát ứng dụng | Giả thuyết | Dữ liệu đối chiếu |
+| Application Observation | Hypothesis | Corroborating Data |
 | --- | --- | --- |
-| **Request không có trong app logs** | Bị chặn trước process hoặc logging gap | Ingress/WAF/CNI, trace coverage |
-| **Request nhận nhưng DB connect timeout** | Route/SG, pool exhaustion, DB overload | Platform/network flows + DB metrics |
-| **Một API route trả 403** | App authz hoặc gateway policy | Auth decision logs, WAF/mesh policy |
-| **Callbacks không về sau DNS change** | Wrong public DNS/region/partner allowlist | Resolver, edge/LB logs, partner status |
-| **Client timeout sau release** | App processing slow, retry storm hoặc infra bottleneck | Traces, heap/CPU, dependencies |
-| **502 chỉ với upload lớn** | Proxy request-body limit/timeout hoặc app streaming | Edge/ingress config, app body handling |
-| **Giao dịch bị nhân đôi sau failover** | Retry/idempotency bug, queue re-delivery | Business transaction log, outbox/queue state |
-| **Tất cả application logs bỗng ngừng** | Logging pipeline outage hoặc app process down | Collector health, node logs, synthetic checks |
+| **Requests absent in app logs** | Blocked upstream of process or logging outage | Ingress/WAF/CNI logs, trace coverage |
+| **Request arrives but DB connects time out** | Route/SG block, pool exhaustion, DB overload | Platform/network flows + DB metrics |
+| **Specific API route returns 403** | App authz or gateway policy | Auth decision logs, WAF/mesh policies |
+| **Callbacks fail to return after DNS shift** | Wrong public DNS/region/partner allowlist | Resolver, edge/LB logs, partner status |
+| **Client timeouts after release** | Slow app processing, retry storm, or infra bottleneck | Traces, heap/CPU, dependency timings |
+| **502 only on large uploads** | Proxy request-body limit/timeout or app streaming | Edge/ingress configs, app body handling |
+| **Duplicate transactions post-failover** | Retry/idempotency bug, queue redelivery | Business transaction logs, outbox/queue state |
+| **All application logs suddenly stop** | Logging pipeline failure or app process crash | Collector health, node logs, synthetic probes |
 
-### 11.3. Tracing giúp xác định hop cuối có xử lý
+### 11.3. Tracing Identifies Whether the Final Hop Executed
 
-Trong distributed tracing có thể có các spans:
+Distributed traces may show spans such as:
 
 ~~~text
 edge.request (traceID=T1)
@@ -751,39 +751,39 @@ edge.request (traceID=T1)
        -> payment-provider.request
 ~~~
 
-Nếu trace dừng ở **ingress.forward**, đó là một tín hiệu cần xem ingress→app nhưng **không tuyệt đối chứng minh app không nhận**: instrumentation, sampling, header propagation hoặc exporter có thể lỗi. Application team cần đối chiếu **app logs và independent metrics**.
+If a trace ends at **`ingress.forward`**, that suggests focusing on ingress→app, yet **does not conclusively prove the app missed the request**: instrumentation, sampling, header propagation, or trace exporters might fail. Always cross-check **app logs and independent metrics**.
 
-**Không đưa user passwords, bearer tokens hoặc thẻ thanh toán vào trace attributes** chỉ để gắn correlation. Nếu cần nhận diện tenant, dùng identifier/role phù hợp chính sách và quyền xem log.
+**Never insert user passwords, bearer tokens, or payment cards into trace attributes** just for correlation. Use policy-compliant tenant/role identifiers suited to log access controls.
 
-### 11.4. Timeout budget và retry amplification
+### 11.4. Timeout Budgets and Retry Amplification
 
-Một request có thể qua:
+A request passes through nested timers:
 
 ~~~text
-Browser timeout:          30s (ví dụ)
+Browser timeout:          30s (example)
 Edge proxy timeout:       25s
 Ingress upstream timeout: 20s
 App DB request timeout:   15s
 Payment SDK retry policy:  3 attempts
 ~~~
 
-Các số chỉ là **ví dụ**, không phải giá trị khuyên dùng. Các timers lệch có thể khiến edge trả **504** trong khi backend vẫn xử lý, dẫn đến **retry trùng**. Khi một dependency chậm, retries không có jitter/backoff có thể tạo **thundering herd**, làm mạng, CPU, connection pools và provider tệ hơn.
+These values are **illustrative only**, not recommended defaults. Misaligned timers can cause the edge to return **504** while backends continue processing, leading to **duplicate retries**. When dependencies slow down, retries lacking jitter/backoff trigger a **thundering herd** that worsens network, CPU, pool, and provider saturation.
 
-Application team cần:
+Application teams should:
 
-- Biết **end-to-end deadline** và timeouts từng hop.
-- Xác định retry có an toàn/idempotent không.
-- Giảm fanout/concurrency khi phục hồi nếu cần.
-- Dùng circuit breaker/degraded mode theo thiết kế.
-- Không tăng timeout vô hạn khi backend đang quá tải.
+- Know the **end-to-end deadline** and per-hop timeouts.
+- Verify whether retries are safe/idempotent.
+- Throttle fan-out/concurrency during recovery if needed.
+- Engage circuit breakers or degraded modes per design.
+- Never raise timeouts indefinitely while backends are overloaded.
 
-### 11.5. Application authorization khác network reachability
+### 11.5. Application Authorization Differs From Network Reachability
 
-Một HTTP 403 có thể phát từ WAF, gateway, service mesh hoặc backend application. Nếu backend nhận request và từ chối **tenant/resource ownership**, mở firewall **không sửa được** và có thể làm tăng bề mặt tấn công.
+An HTTP 403 can originate from WAF, gateway, service mesh, or application code. If the backend received the request and rejected **tenant/resource ownership**, opening firewall ports **will not fix it** and enlarges the attack surface.
 
-Ngược lại, một gateway chặn policy khiến app không có request log; app team cần cung cấp **expected route/identity/operation** để network/platform xác minh grant hẹp đúng mục tiêu.
+Conversely, when a gateway policy blocks traffic before reaching app logs, Application must specify the **expected route/identity/operation** so Network/Platform can verify a narrowly scoped grant.
 
-### 11.6. Application handoff với kết luận có giới hạn
+### 11.6. Bounded Application Handoff Example
 
 ~~~text
 Application finding (lab):
@@ -799,40 +799,40 @@ Application finding (lab):
   Business risk: retries may create duplicate orders; hold uncontrolled replay
 ~~~
 
-**Không chỉ dùng việc không tìm thấy trace** như bằng chứng duy nhất handler không chạy. Kết luận mạnh hơn khi **logging pipeline có heartbeat, ingress có request ID và các peer requests vẫn được ghi**.
+**Never rely solely on a missing trace** as proof the handler never ran. Confidence rises substantially when **logging shows active heartbeats, ingress holds the request ID, and peer requests log normally**.
 
-## 12. Quyết định containment, mitigation và rollback không được tách khỏi nhau
+## 12. Containment, Mitigation, and Rollback Decisions Stay Connected
 
-### 12.1. Phân biệt ba loại hành động
+### 12.1. Distinguishing Three Action Types
 
-| Loại | Mục tiêu | Ví dụ | Rủi ro nếu làm sai |
+| Action Type | Goal | Examples | Risk If Done Poorly |
 | --- | --- | --- | --- |
-| **Containment** | Giảm khả năng gây hại/lan rộng của threat đang hoạt động | Cô lập một compromised workload, thu hồi token, chặn egress đích cụ thể | Mất bằng chứng hoặc cắt luồng business hợp lệ |
-| **Mitigation** | Giảm hậu quả trước khi tìm root cause | Rate limiting một route, giảm rollout traffic, tạm chuyển vùng | Che dấu root cause hoặc gây bottleneck mới |
-| **Rollback/recovery** | Khôi phục trạng thái được biết là hoạt động | Revert Ingress/CNI/WAF policy revision, rollback app release | Quay lại phiên bản có lỗ hổng hoặc dữ liệu schema không tương thích |
+| **Containment** | Halt harm or spread of an active threat | Isolate compromised workload, revoke tokens, block specific egress destination | Destroying evidence or severing legitimate business flows |
+| **Mitigation** | Reduce symptoms before root cause is finalized | Rate-limit a route, throttle rollout traffic, temporary regional shift | Masking root cause or creating new bottlenecks |
+| **Rollback / recovery** | Restore a known-working state | Revert Ingress/CNI/WAF policy revision, roll back app release | Re-introducing prior vulnerabilities or schema incompatibility |
 
-Một hành động có thể thuộc nhiều nhóm, nhưng **mục đích và tiêu chí thành công** phải rõ. Ví dụ rollback một NetworkPolicy sai phục hồi availability, nhưng có thể mở lại quyền egress trái chính sách nếu revision cũ không còn an toàn.
+One change may span multiple categories, yet its **purpose and pass criteria** must stay clear. For example, rolling back a faulty NetworkPolicy restores availability, but could re-open out-of-policy egress if the prior revision lacked safeguards.
 
-### 12.2. Thẩm quyền thay đổi không đồng nhất thẩm quyền điều tra
+### 12.2. Change Authority Differs From Investigation Authority
 
-IC quyết định ưu tiên và điều phối; owner của thành phần phải thực hiện theo **runbook, IAM/RBAC và quy trình phê duyệt**. Đối với thay đổi lớn:
+The IC coordinates priorities; component owners execute within **runbooks, IAM/RBAC, and approval gates**. For major changes:
 
-1. Ghi **current state, policy revision, owner**.
-2. Nêu **những người cần tham vấn**, nhất là security khi ảnh hưởng network trust boundaries.
-3. Xác định **blast radius**, cả tenant/region/cluster/port/protocol.
-4. Đề xuất **thay đổi nhỏ nhất có thể đảo ngược**.
-5. Ghi **positive và negative verification tests**.
-6. Gắn **rollback trigger** dựa trên metric và thời gian.
-7. Chỉ thực thi khi có **authority và người canh**.
-8. Cập nhật timeline ngay sau thay đổi, ghi revision actually deployed.
+1. Record **current state, policy revision, and owner**.
+2. List **consulted roles**, especially Security when network trust boundaries shift.
+3. Define **blast radius** across tenants, regions, clusters, ports, and protocols.
+4. Propose the **smallest reversible change**.
+5. Specify **positive and negative verification tests**.
+6. Set a metric- and time-bound **rollback trigger**.
+7. Execute only with proper **authority and live monitoring**.
+8. Update the timeline immediately with the exact deployed revision.
 
-**Không tự ý tắt WAF, mở 0.0.0.0/0, dỡ mTLS hay disable toàn bộ NetworkPolicy** chỉ để xem lỗi có biến mất. Nếu phải dùng ngoại lệ khẩn cấp, phạm vi, thời hạn và audit phải được xác lập.
+**Never unilaterally disable WAFs, open `0.0.0.0/0`, turn off mTLS, or wipe all NetworkPolicies** just to see if errors vanish. If an emergency exception is required, bind it with scope, expiration, and audit tracking.
 
-### 12.3. Change window khẩn cấp phải có tính đồng bộ
+### 12.3. Emergency Change Windows Require Sequencing
 
-Trong một incident, **hai thay đổi cùng lúc** có thể khiến kết quả không thể quy nguyên nhân. Ví dụ network nới ACL, platform restart Pods và application rollback code trong cùng phút: khi ứng dụng hồi phục, không thể biết thay đổi nào có tác dụng hay đã mở rủi ro mới.
+During an incident, **simultaneous uncoordinated changes** make causal attribution impossible. If Network loosens ACLs, Platform restarts Pods, and Application rolls back code in the same minute, recovery reveals neither what fixed it nor what new exposure opened.
 
-Thực hành:
+Practice template:
 
 ~~~text
 Decision ID: DEC-07
@@ -849,74 +849,74 @@ Abort/rollback trigger: new errors or security invariant fails
 Verification owner: Network + Application DRI
 ~~~
 
-Đây là template; không phải lệnh áp policy. Với **controlling incident** nghi breach, có thể cần hành động đồng thời để hạn chế nguy cơ ngay lập tức, nhưng IC phải ghi sự phụ thuộc và mốc của từng thay đổi.
+This is a template, not an executable command. For **active compromise containment**, urgent parallel actions may be unavoidable to stop imminent harm, provided the IC records dependencies and timestamps for each change.
 
-### 12.4. Containment có thể làm mất chứng cứ
+### 12.4. Containment Can Destroy Volatile Evidence
 
-Những hành động như **reboot host, delete Pod, flush conntrack, rotate secret, isolate subnet, scale-to-zero** có thể thay đổi hoặc xóa volatile state. Khi có nghi xâm nhập:
+Actions like **rebooting hosts, deleting Pods, flushing conntrack, rotating secrets, isolating subnets, or scaling to zero** alter or erase volatile state. Whenever compromise is suspected:
 
-- Security/IR lead xác định **điểm nào cần giữ log/memory/flow/cloud audit**.
-- Platform/Network xác định **điểm có thể cô lập** mà giảm hại và giữ được evidence theo khả năng.
-- Application team bảo vệ **transaction logs, data access audit, message queues và consistency state**.
-- Quyết định cân bằng **bảo vệ dịch vụ/người dùng** với forensic needs.
+- **Security/IR lead** identifies which logs, memory, flows, or cloud audits need preservation.
+- **Platform/Network** selects isolation points that curb harm while preserving accessible evidence.
+- **Application** protects **transaction logs, data-access audits, queues, and consistency state**.
+- Decisions weigh **user/service protection** against forensic needs.
 
-**Không trì hoãn containment nguy hiểm chỉ vì muốn bảo toàn mọi byte log**; phải dùng risk-based incident policy, ghi rõ điều có thể mất và điều đã thu.
+**Do not delay urgent protective containment just to preserve every single byte of logs**; follow risk-based policy and log explicitly what could be lost versus captured.
 
-### 12.5. Phục hồi nhưng không mở lối tấn công cũ
+### 12.5. Recover Without Reopening Old Attack Paths
 
-Một số workaround dễ tạo rủi ro:
+Tempting shortcuts create risk:
 
-| Workaround hấp dẫn | Nguy cơ | Thay thế nên ưu tiên |
+| Tempting Workaround | Hidden Risk | Safer Alternative |
 | --- | --- | --- |
-| Allow all outbound từ app server | Bỏ egress/DLP control | Narrow allow theo workload/destination/protocol |
-| Disable WAF toàn domain | Mất protection nhiều routes | Exception ngắn hạn theo route/rule/identity |
-| Turn off mTLS giữa services | Mất peer authentication | Sửa cert/trust/identity đúng hop, HA cert rotation |
-| Bật public origin trực tiếp | Bỏ qua edge policy/logging | Restore proxy/LB hoặc failover sanctioned route |
-| Rollback toàn cluster | Blast radius rất lớn | Rollback revision/object/namespace bị ảnh hưởng |
-| Bỏ kiểm tra TLS certificate | Chấp nhận MITM/sai đích | Sửa SAN, CA, truststore và routing |
-| Xóa queue để giảm backlog | Mất giao dịch/dữ liệu | Drain/replay có kiểm soát, idempotency |
-| Tăng retries vô hạn | Khuếch đại overload | Bounded retries, backoff, circuit breaker |
+| Allow all outbound from app servers | Drops egress/DLP controls | Narrow allow scoped by workload/destination/protocol |
+| Disable WAF across whole domain | Exposes unrelated routes | Time-boxed exception scoped by route/rule/identity |
+| Turn off inter-service mTLS | Drops peer authentication | Fix cert/trust/identity at exact hop; HA cert rotation |
+| Expose private origin directly | Bypasses edge policy/logging | Restore proxy/LB or failover to sanctioned route |
+| Roll back whole cluster | Massive blast radius | Roll back exact affected revision/object/namespace |
+| Skip TLS certificate validation | Opens MITM/misrouting risk | Fix SANs, CA, truststore, and routing |
+| Purge queues to clear backlog | Loses transactions/data | Controlled drain/replay with idempotency |
+| Set unbounded retries | Amplifies overload | Bounded retries, backoff, circuit breakers |
 
-### 12.6. Ai kiểm tra sau thay đổi?
+### 12.6. Independent Post-Change Verification
 
-Không nên để chỉ người triển khai tự tuyên bố PASS. Một cơ chế **cross-team verification**:
+Never let only the executor declare PASS. Apply **cross-team verification**:
 
-- **Network** xác minh đường đi được cho đúng nguồn, **unauthorized paths vẫn bị chặn**.
-- **Platform** xác minh data plane/controllers/runtime áp revision và health.
-- **Application** xác minh business action và data integrity, không chỉ HTTP status.
-- **Security** xác minh containment/identity policies còn hiệu lực nếu có threat.
-- **IC** tổng hợp pass/fail và quyết định tiếp tục hoặc rollback.
+- **Network** confirms allowed source→destination flows work and **unauthorized paths remain blocked**.
+- **Platform** confirms data planes, controllers, and runtimes apply the target revision cleanly.
+- **Application** confirms business actions and data integrity, beyond HTTP status codes.
+- **Security** confirms containment/identity invariants hold when threat risk exists.
+- **IC** synthesizes pass/fail outcomes and decides whether to proceed or roll back.
 
-## 13. Khi sự cố là an ninh mạng: Phối hợp IR, quyền và bằng chứng
+## 13. When the Incident Involves Network Security: IR, Authority, and Evidence
 
-### 13.1. Phân biệt incident availability với security incident
+### 13.1. Distinguishing Availability Incidents From Security Incidents
 
-Các sự kiện có thể bắt đầu giống nhau:
+Incidents often look identical at first glance:
 
-- DNS anomalies do resolver outage **hoặc** cấu hình bị sửa trái phép.
-- WAF/IDS alerts do traffic marketing campaign **hoặc** exploit/abuse.
-- CNI egress deny bursts do app config lỗi **hoặc** compromised workload.
-- VPN login failures do MFA provider outage **hoặc** credential stuffing.
-- TLS errors do certificate rotation lỗi **hoặc** một proxy/certificate không được phê duyệt.
+- DNS anomalies from resolver outage **or** unauthorized config tampering.
+- WAF/IDS alerts from marketing campaign surges **or** exploitation/abuse.
+- CNI egress deny spikes from misconfigured app **or** compromised workload.
+- VPN login failures from MFA provider outage **or** credential stuffing.
+- TLS errors from botched cert rotation **or** unauthorized proxy/certificate injection.
 
-Phân loại phải dựa vào **các sự kiện cụ thể và ranh giới tin cậy**, không dùng một chỉ số đơn lẻ để kết luận tấn công.
+Classification must rely on **corroborated events and trust boundaries**, never on one isolated metric.
 
-### 13.2. Dựng threat hypothesis cùng nhau
+### 13.2. Building a Shared Threat Hypothesis
 
-Ví dụ security lead đưa giả thuyết: **một workload có thể đã bị chiếm và cố gửi dữ liệu tới đích ngoài allowlist**.
+Suppose Security hypothesizes: **a workload may be compromised and attempting outbound transfer to an unapproved destination**.
 
-| Nhóm | Bằng chứng hỗ trợ | Điều cần bảo vệ |
+| Team | Supporting Evidence | Must Protect |
 | --- | --- | --- |
-| **Network** | Egress flows, DNS/Proxy logs, IDS/IPS hits, firewall verdicts | Route/ACL state, NAT mappings, packet evidence |
-| **Platform** | Pod UID, image digest, runtime events, service account, Node/CNI logs | Ephemeral runtime/container state và audit |
-| **Application** | Data read/export audit, request IDs, service identity scopes | Transaction/data integrity và app logs |
-| **Security/IR** | Timeline, indicators, identity compromise evidence, containment priority | Evidence custody, incident classification và coordination |
+| **Network** | Egress flows, DNS/Proxy logs, IDS/IPS hits, firewall verdicts | Route/ACL state, NAT mappings, packet artifacts |
+| **Platform** | Pod UID, image digest, runtime events, service account, Node/CNI logs | Ephemeral runtime/container state and audits |
+| **Application** | Data read/export audits, request IDs, service identity scopes | Transaction/data integrity and app logs |
+| **Security/IR** | Timeline, indicators, identity compromise proof, containment priority | Evidence custody, incident tiering, coordination |
 
-Một **large outbound byte count** không tự chứng minh có exfiltration; nó có thể là backup hoặc batch export. Ngược lại, **đích nằm trong allowlist** không tự chứng minh dữ liệu được phép chia sẻ: application authorization và DLP còn quyết định mục đích/nội dung.
+A **large outbound byte count** does not by itself prove exfiltration; it could be a legitimate backup or batch export. Conversely, **an allowlisted destination** does not guarantee authorized data sharing: app authorization and DLP still govern intent and payload.
 
-### 13.3. Không đánh mất định danh nguồn do NAT hoặc Pod IP reuse
+### 13.3. Never Lose Source Attribution to NAT or Recycled Pod IPs
 
-Ở Kubernetes/cloud, public NAT IP hoặc source Pod IP **không phải danh tính bền vững**. Để quy luồng:
+In Kubernetes/cloud, a public NAT IP or Pod IP **is not a durable identity**. Trace attribution across:
 
 ~~~text
 Flow event time (UTC)
@@ -930,24 +930,24 @@ Associated app access/export event
 Confidence and gaps
 ~~~
 
-Không dùng một **Pod hiện tại có IP giống log cũ** để quy một hành vi mạng xảy ra trước khi Pod đó được tạo. Network và Platform phải trao đổi **historical assignment mappings**; Application/Security kiểm chứng tác động dữ liệu.
+Never blame a **currently running Pod sharing an old IP** for network behavior recorded before that Pod started. Network and Platform must exchange **historical assignment mappings**; Application/Security validate data impact.
 
-### 13.4. Hướng containment có khả năng đảo ngược
+### 13.4. Reversible Containment Options
 
-Một số lựa chọn theo mức rủi ro:
+Risk-tiered options include:
 
-- Giới hạn egress của **một workload/Pod group** tới đích không được phê duyệt.
-- Thu hồi/rotate **workload token, service account permissions hoặc credential** theo kế hoạch đã được duyệt.
-- Chặn **một destination/domain** có xác minh, tránh làm hỏng CDN/shared services.
-- Cô lập endpoint/host ở network zone đã chuẩn bị sẵn.
-- Tạm hạn chế **sensitive API export functionality** nếu nghi data loss.
-- Đưa workload về **known-good immutable image** sau khi có evidence và owner approval.
+- Restricting egress of **a single workload/Pod group** toward unapproved destinations.
+- Revoking/rotating **workload tokens, service-account permissions, or credentials** per approved plan.
+- Blocking a verified **destination/domain** while avoiding shared CDNs/services.
+- Moving the endpoint/host into a prepared quarantine zone.
+- Temporarily throttling **sensitive API export functions** if data loss is suspected.
+- Rebuilding the workload from a **known-good immutable image** after evidence capture and owner sign-off.
 
-**Không dùng một IP/hostname trên public Internet làm target để thử nghiệm tấn công.** Mọi kiểm thử containment trong bài nên dùng test endpoints do tổ chức kiểm soát.
+**Never use real public Internet IPs/hostnames as targets for attack testing.** Run containment checks solely against organization-controlled test endpoints.
 
-### 13.5. Evidence preservation và chain of custody
+### 13.5. Evidence Preservation and Chain of Custody
 
-Một record evidence:
+Example evidence manifest record:
 
 ~~~text
 Evidence ID: E-INC-LAB-008-04
@@ -964,43 +964,43 @@ Retention/handling classification:
 Known gaps / sensor loss:
 ~~~
 
-Khi chuyển hồ sơ giữa các đội, chỉ chia sẻ **tham chiếu tới kho bằng chứng có phân quyền**, tránh gửi raw PCAP chứa credentials hoặc PII lên kênh trò chuyện chung.
+When sharing across teams, pass **references to access-controlled evidence repositories**—avoid dropping raw PCAPs containing credentials or PII into general chat channels.
 
-### 13.6. Không để containment chặn khả năng xử lý sự cố
+### 13.6. Do Not Let Containment Blind Your Response
 
-Chặn toàn bộ network của một cluster/region có thể cắt:
+Severing all network traffic for a cluster or region can cut off:
 
-- Log shipping/telemetry.
-- Identity/PKI/certificate refresh.
-- Control-plane access phục vụ khôi phục.
-- Health checking và disaster recovery.
-- Các giao dịch đang cần hoàn tất để giữ tính toàn vẹn dữ liệu.
+- Log shipping and telemetry.
+- Identity/PKI/certificate renewals.
+- Control-plane recovery access.
+- Health checks and disaster recovery.
+- In-flight transactions needed to preserve data consistency.
 
-Network/Platform phải cùng security xác định **management plane và forensic visibility** có còn hoạt động hay không sau containment. Nếu không, cần kế hoạch độc lập được phê duyệt, **không tự mở lại untrusted egress** chỉ vì chưa truy cập được log.
+Network/Platform and Security must confirm **management planes and forensic visibility** survive containment. If cut off, use an approved out-of-band path—**never silently reopen untrusted egress** just to retrieve logs.
 
-### 13.7. Lưu ý truyền thông về dữ liệu và pháp lý
+### 13.7. Data Exposure and Legal Communication Caution
 
-Nếu có khả năng data breach, **Security/Privacy/Legal** cần đánh giá nghĩa vụ thông báo theo phạm vi pháp luật/hợp đồng áp dụng. Đội kỹ thuật không nên tự khẳng định “không có dữ liệu bị lộ” chỉ vì chưa tìm thấy anomaly trong logs có điểm mù. Đồng thời, không được công bố “đã bị đánh cắp” khi mới có flow indicators.
+When a breach is possible, **Security/Privacy/Legal** assess regulatory or contractual notification duties. Engineers must never state "no data was exposed" merely because logs with known blind spots showed nothing. Likewise, never declare "data was stolen" based solely on network flow counters.
 
-Mẫu định tính đúng:
+Accurate phrasing:
 
-> “Chúng tôi xác nhận có kết nối bất thường từ workload X tới đích Y. Hiện chưa đủ bằng chứng để kết luận dữ liệu nào, nếu có, đã rời hệ thống; việc đối chiếu application data-access logs đang diễn ra.”
+> "We confirmed anomalous outbound connections from workload X to destination Y. There is currently insufficient evidence to conclude what data, if any, left the environment; correlation of application data-access logs is underway."
 
-## 14. Giao tiếp trong incident: Nhịp, thuật ngữ và bàn giao
+## 14. Incident Communication: Cadence, Precision, and Handovers
 
-### 14.1. Mỗi cuộc cập nhật trả lời năm câu
+### 14.1. Every Update Answers Five Questions
 
-Một cập nhật nhanh cần:
+Keep updates crisp:
 
-1. **Impact:** ai/chức năng nào bị ảnh hưởng, mức độ và phạm vi?
-2. **Observed facts:** bằng chứng nào đã xác minh, nguồn nào?
-3. **Current hypothesis:** chúng ta nghi gì, độ tin cậy bao nhiêu?
-4. **Actions:** ai đang làm gì, có thay đổi production nào?
-5. **Next checkpoint:** khi nào có cập nhật tiếp và điều kiện thay đổi ưu tiên?
+1. **Impact:** who/what is affected, severity, and scope?
+2. **Observed facts:** what evidence is confirmed and from which source?
+3. **Current hypothesis:** what is suspected and at what confidence?
+4. **Actions:** who is doing what, and are production changes active?
+5. **Next checkpoint:** when is the next update and what triggers priority shifts?
 
-**Không biến update thành cuộc tranh luận xem lỗi thuộc nhóm nào**. Những giả thuyết chưa chứng minh có thể tồn tại song song, nhưng mỗi nhánh phải có owner và phép kiểm tra.
+**Do not turn status updates into debates over which team owns blame.** Competing unproven hypotheses can coexist temporarily, provided each has an owner and a discriminating test.
 
-### 14.2. Mẫu cập nhật nội bộ ngắn
+### 14.2. Concise Internal Update Template
 
 ~~~text
 [INC-LAB-008] Update at 09:15 UTC
@@ -1015,37 +1015,37 @@ Risk: Broad policy rollback could reopen egress; negative tests required.
 Next checkpoint: agreed UTC time in incident channel.
 ~~~
 
-Các tỷ lệ là **minh họa**, không dùng thay số thật trong báo cáo. Nếu nguồn là synthetic probes, phải ghi rõ như ví dụ.
+Percentages above are **illustrative**; never reuse placeholders in real reports. When numbers come from synthetic probes, state that explicitly.
 
-### 14.3. Mẫu truyền thông khách hàng
+### 14.3. Customer Communication Template
 
-Truyền thông bên ngoài nên tập trung vào **triệu chứng xác minh, phạm vi, cách ứng phó và kênh cập nhật**, không nêu nguyên nhân/tấn công khi chưa có bằng chứng:
+External comms should emphasize **confirmed symptoms, scope, active mitigation, and update channels**—never speculate about causes or attacks prematurely:
 
 ~~~text
-Chúng tôi đang xử lý sự cố làm một số yêu cầu thanh toán chậm
-hoặc thất bại tại một khu vực dịch vụ. Nhóm vận hành đang giảm
-ảnh hưởng và kiểm tra tính toàn vẹn giao dịch. Chúng tôi sẽ cập nhật
-trên kênh trạng thái chính thức khi có thông tin đã xác minh.
-Người dùng không nên gửi lại giao dịch nhiều lần nếu hệ thống
-đang thông báo kết quả chưa xác định; hãy kiểm tra trạng thái đơn hàng.
+We are investigating an issue causing slowness or failures for some
+checkout requests in one service region. Operations teams are working to
+mitigate impact and verify transaction integrity. We will post verified
+updates on our official status channel as more information is confirmed.
+Users should avoid repeatedly resubmitting transactions if an outcome is
+uncertain, and instead check order status first.
 ~~~
 
-Đây là **mẫu giao tiếp minh họa**, phải được điều chỉnh theo dịch vụ, chính sách truyền thông và tình trạng giao dịch thực. Không hứa thời điểm phục hồi nếu chưa có dự báo đáng tin.
+This is an **illustrative template**; adapt it to the actual service, comms policy, and transaction state. Never promise a recovery ETA without credible backing.
 
-### 14.4. Nghiêm cấm đưa giả thuyết thành phát ngôn chắc chắn
+### 14.4. Never State Hypotheses as Facts
 
-| Câu dễ gây hiểu nhầm | Cách viết có trách nhiệm |
+| Misleading Statement | Accountable Phrasing |
 | --- | --- |
-| “Network đã sạch.” | “Không thấy flow deny tại hai hooks đã kiểm tra; chưa bao phủ AZ-C.” |
-| “Kubernetes OK.” | “6/6 Pods Ready, nhưng synthetic checkout vẫn lỗi.” |
-| “Không bị rò dữ liệu.” | “Chưa có bằng chứng xác nhận data loss; còn gaps X/Y cần kiểm tra.” |
-| “DDoS từ quốc gia Z.” | “Edge ghi lưu lượng tăng từ một số nguồn, chưa xác minh tính chất và quy mô.” |
-| “Lỗi do deploy.” | “Thời điểm bắt đầu tương quan với deploy revision 42; đang xác minh causal link.” |
-| “Đã xử lý xong.” | “Mitigation áp dụng, business tests PASS trong observation window, đang theo dõi.” |
+| "Network is clean." | "Zero flow denies observed at two checked hooks; AZ-C remains uncovered." |
+| "Kubernetes is OK." | "6/6 Pods Ready, though synthetic checkout still fails." |
+| "No data leaked." | "No evidence confirming data loss yet; gaps X/Y under check." |
+| "DDoS from country Z." | "Edge sees elevated traffic from multiple sources; nature and scale unverified." |
+| "Deploy broke it." | "Onset correlates with deploy rev 42; causal link under verification." |
+| "Issue completely resolved." | "Mitigation applied, business tests PASS in observation window, monitoring continues." |
 
-### 14.5. Handoff giữa các ca trực
+### 14.5. Shift Handovers
 
-Khi thay ca, cần tóm tắt:
+At shift change, summarize:
 
 ~~~text
 Incident ID and current SEV:
@@ -1061,29 +1061,29 @@ Next checkpoint and external communication owner:
 Temporary exception expiry / follow-up ticket:
 ~~~
 
-Handoff không hoàn tất chỉ bằng nhắn “đã bàn giao”. Người nhận nên xác nhận **đã hiểu active mitigations, credentials/permissions cần dùng, các lệnh bị cấm và hành động sắp tới**. Nếu còn tình huống nguy hiểm, IC giữ command cho tới khi transfer rõ.
+Handover is not complete with a bare "handed over" message. Incoming leads must confirm **understanding of active mitigations, needed permissions/credentials, restricted actions, and next steps**. During critical instability, the outgoing IC retains command until transfer is explicit.
 
-### 14.6. Ghi quyết định khi có bất đồng
+### 14.6. Logging Disagreements Objectively
 
-Network có thể muốn rollback firewall, Security phản đối vì rule cũ từng chặn đường rò dữ liệu. Không nên tự tranh luận bằng cảm tính; IC cần:
+Network may favor rolling back a firewall change while Security objects because the prior rule blocked a data-leak path. Resolve through evidence, not emotion:
 
-1. Ghi **hai mục tiêu đang xung đột**: availability và exposure.
-2. Yêu cầu **evidence/impact/scope** từ mỗi nhóm.
-3. Liệt kê phương án hẹp hơn và tác dụng phụ.
-4. Gọi đúng **risk/authority owner** nếu vượt quyền IC.
-5. Ghi **quyết định, lý do, owner, expiry và verification**.
+1. Record the **two competing goals**: availability vs. exposure.
+2. Require **evidence, impact, and scope** from each side.
+3. Identify narrower options and side effects.
+4. Escalate to the proper **risk/authority owner** if beyond IC authority.
+5. Record **decision, rationale, owner, expiry, and verification**.
 
-**Cộng tác tốt không có nghĩa mọi người phải đồng ý ngay; nghĩa là bất đồng được giải quyết bằng bằng chứng và thẩm quyền rõ ràng.**
+**Good collaboration doesn't mean instant consensus; it means resolving disagreements through evidence and clear authority.**
 
-## 15. Case study A — HTTP 502 sau rollout NetworkPolicy
+## 15. Case Study A — HTTP 502 After NetworkPolicy Rollout
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-Ứng dụng **checkout-api** chạy trong Kubernetes sau một CDN/WAF, load balancer và ingress controller. Hệ thống vừa cập nhật **NetworkPolicy** để hạn chế kết nối ingress→backend. Khách hàng thấy checkout trả HTTP 502 tại edge; dashboard application lại thiếu request traces.
+**checkout-api** runs in Kubernetes behind a CDN/WAF, load balancer, and ingress controller. A **NetworkPolicy** update was just applied to restrict ingress→backend traffic. Customers hit HTTP 502 at the edge; application dashboards show zero request traces.
 
-Đây là **kịch bản giả lập**. Tên namespace, IP và số liệu chỉ nhằm minh họa cách phối hợp, không đề cập sự cố công ty cụ thể.
+This is a **simulated scenario**. Namespaces, IPs, and figures illustrate coordination only and do not refer to any specific real incident.
 
-### 15.2. Topology và dấu hiệu ban đầu
+### 15.2. Topology and Initial Signals
 
 ~~~mermaid
 flowchart LR
@@ -1097,64 +1097,64 @@ flowchart LR
     A["Application"] -. "Trace/transaction state" .-> S
 ~~~
 
-### 15.3. Timeline quan sát
+### 15.3. Observation Timeline
 
-| UTC giả lập | Observation/action | Đội xác minh |
+| Simulated UTC | Observation / Action | Verifying Team |
 | --- | --- | --- |
-| **08:55** | Change record đã phê duyệt áp NetworkPolicy revision 8 | Platform |
-| **08:57** | Error rate synthetic checkout tăng | Application/SRE |
-| **08:58** | Edge nhận request, trả 502 vì upstream fail | Network/Edge owner |
-| **08:59** | Ingress controller có route hợp lệ; backend EndpointSlices có Pods | Platform |
-| **09:00** | CNI ghi DENY ingress Pod→backend/8443 tại policy hook | Network/Platform |
-| **09:01** | Application không nhận request ID đã thử, các log pipelines vẫn hoạt động | Application |
-| **09:02** | IC duyệt rollback hẹp cho rule sai với verification plan | IC/Change owner |
-| **09:04** | Policy revision 7 được reconcile theo platform | Platform |
-| **09:05** | Test kết nối ingress→backend PASS, ngoài quyền vẫn DENY | Network |
-| **09:07** | Checkout synthetic PASS và business state đúng | Application |
-| **09:10** | Chuyển sang observation window và kiểm tra các AZ khác | IC |
+| **08:55** | Approved change applies NetworkPolicy revision 8 | Platform |
+| **08:57** | Synthetic checkout error rate spikes | Application/SRE |
+| **08:58** | Edge receives requests, returns 502 on upstream failure | Network/Edge owner |
+| **08:59** | Ingress controller has valid route; backend EndpointSlices hold Pods | Platform |
+| **09:00** | CNI logs DENY ingress Pod→backend/8443 at policy hook | Network/Platform |
+| **09:01** | App sees zero test request IDs; logging pipelines show normal heartbeat | Application |
+| **09:02** | IC approves narrow rollback of faulty rule with verification plan | IC/Change owner |
+| **09:04** | Policy revision 7 reconciled per Platform | Platform |
+| **09:05** | Ingress→backend connectivity PASS; out-of-scope paths remain DENY | Network |
+| **09:07** | Synthetic checkout PASS and business state verified | Application |
+| **09:10** | Enter observation window and check remaining AZs | IC |
 
-### 15.4. Phân tích vì sao các dashboard không mâu thuẫn
+### 15.4. Why the Dashboards Never Contradicted One Another
 
-- **Edge healthy**: người dùng vẫn tới được listener; upstream đã lỗi.
-- **Ingress route tồn tại**: control plane có cấu hình, nhưng data plane ở CNI chặn kết nối.
-- **Pod Ready**: readiness có thể kiểm tra tại node/Pod nhưng không chứng minh ingress có quyền vào Pod.
-- **Application không có trace**: request bị chặn trước process (theo correlated evidence), không phải app code nhất thiết gây ra 502.
-- **CNI DENY**: là bằng chứng tại enforcement point đó, cần network/platform xác nhận rule owner và mọi hop khác.
+- **Edge healthy:** users reached edge listeners; upstream failed.
+- **Ingress route present:** control plane held config, while CNI data plane dropped packets.
+- **Pods Ready:** local node/Pod readiness passed yet couldn't verify ingress→Pod policy.
+- **No app traces:** traffic was blocked prior to reaching app processes (corroborated across hops), rather than app crashes causing 502.
+- **CNI DENY:** confirmed block at that hook, prompting verification of policy owner and alternate hops.
 
-### 15.5. Quyết định sửa đổi có giới hạn
+### 15.5. Scoped Remediation Decision
 
-Thay vì cho **allow all egress** từ ingress namespace, Platform DRI đề xuất phục hồi rule **chỉ ingress source identities→backend selected Pods:8443** đã được duyệt trước đó, trong khi policy giới hạn traffic sang admin/database zones vẫn giữ nguyên.
+Instead of opening **allow all egress** from the ingress namespace, Platform DRI restores the prior approved rule strictly allowing **ingress source identities → selected backend Pods:8443**, leaving restrictions to admin/database zones intact.
 
-Trước khi áp:
+Before applying:
 
-1. Network đối chiếu route/firewall ngoài CNI.
-2. Platform xác nhận revision 7 không có các lỗ hổng đã bị loại ở revision 8.
-3. Application xác định nghiệp vụ cần test.
-4. IC phê duyệt theo change authority.
-5. Ghi rollback/monitoring criteria.
+1. Network cross-checks routing/firewalls outside CNI.
+2. Platform verifies revision 7 doesn't re-introduce flaws removed in revision 8.
+3. Application defines business verification cases.
+4. IC signs off per change authority.
+5. Rollback/monitoring triggers are documented.
 
-Sau khi áp, network negative test cần chứng minh **management TCP/22 hoặc DB destinations ngoài quyền vẫn bị từ chối**; application kiểm tra **checkout thực sự xử lý đúng và không tạo order trùng do retry**.
+Afterwards, Network negative tests prove **unauthorized management TCP/22 and DB access stay denied**; Application proves **real checkout succeeds with zero duplicate orders from retries**.
 
-### 15.6. Kết luận và hành động sau sự cố
+### 15.6. Findings and Post-Incident Actions
 
-Root cause trong kịch bản: policy selector/egress rule không bao phủ đúng backend target/port sau một thay đổi kiến trúc. Nhưng postmortem cần ghi rõ **tại sao review/test không bắt được**:
+Technical root cause in the scenario: policy selectors/egress rules missed the updated backend target/port after an architectural change. The postmortem also records **why review/testing missed it**:
 
-- Không có **end-to-end negative/positive canary** khi deploy NetworkPolicy.
-- Người áp policy chỉ xem object đã apply, không xem CNI verdict.
-- Probe readiness không đi qua ingress path.
-- Không có tiêu chí abort rõ cho network policy deployment.
+- No **end-to-end positive/negative canary** for NetworkPolicy deployments.
+- Policy verification checked API object existence, not CNI flow verdicts.
+- Readiness probes bypassed the ingress path.
+- Network policy rollouts lacked clear abort criteria.
 
-Action items có thể: thêm **policy integration test**, canary rollout theo namespace, owner mapping ingress/backend, request ID tracing, và diễn tập rollback hẹp.
+Follow-up action items: add **policy integration tests**, namespace-scoped canary rollouts, ingress/backend owner mapping, request-ID tracing, and practiced narrow rollback drills.
 
-## 16. Case study B — DNS và mTLS sau khi rotate certificate
+## 16. Case Study B — DNS and mTLS After Certificate Rotation
 
-### 16.1. Bối cảnh
+### 16.1. Context
 
-Một cluster có **service mesh mTLS** và dùng private DNS để tìm service. Sau khi rotate certificate/trust bundle, một số yêu cầu **billing-api → ledger-service** thất bại. Người dùng chỉ thấy 503; network team nói TCP/8443 tới một số backend vẫn thành công.
+A cluster uses **service mesh mTLS** and private DNS for discovery. After rotating certificates/trust bundles, some **billing-api → ledger-service** calls fail. Users see 503; Network reports TCP/8443 succeeds to some backends.
 
-Mục tiêu là **phân biệt lỗi DNS, kết nối TCP, handshake mTLS và application authorization**.
+The objective is **separating DNS errors, TCP reachability, mTLS handshakes, and application authorization**.
 
-### 16.2. Bốn lớp có thể thất bại
+### 16.2. Four Layers That Can Fail
 
 ~~~text
 billing-api
@@ -1165,19 +1165,19 @@ billing-api
   5. HTTP/gRPC authorization and ledger business logic
 ~~~
 
-Những tầng này có thể cho kết quả khác nhau theo Pod/node/zone. Chẳng hạn DNS trả **NOERROR** không có nghĩa TLS chain đúng; TCP established không có nghĩa peer certificate được tin; một **gRPC status PERMISSION_DENIED** không mặc định do firewall.
+Outcomes can vary by Pod, node, or zone. For example, DNS **`NOERROR`** does not prove a valid TLS chain; TCP established does not mean peer certs are trusted; and **`gRPC PERMISSION_DENIED`** does not automatically mean a firewall block.
 
-### 16.3. Phân phối nhiệm vụ
+### 16.3. Division of Verification Tasks
 
-| Đội | Câu hỏi | Dữ kiện cần gửi |
+| Team | Question | Data to Share |
 | --- | --- | --- |
-| **Network** | Có packet drop hoặc reset ở TCP/8443 giữa source/dest? | CNI/cloud flow verdict, route, NAT/MTU theo Pod UID |
-| **Platform** | Secret/trust bundle CA có đồng bộ trên mọi sidecars? | Mesh policy, cert expiry, serial/issuer, SDS/control plane status |
-| **Application** | Request nào tới được ledger handler, operation nào lỗi? | Trace IDs, gRPC/HTTP status, business impact |
-| **Security/PKI** | CA rotation có hợp lệ, có credential compromise hoặc policy regression? | PKI change record và validation policy |
-| **IC** | Có rollback an toàn hay cần certificate repair? | Impact, blast radius, risk decision |
+| **Network** | Any packet drops or resets on TCP/8443 between source/dest? | CNI/cloud flow verdicts, routes, NAT/MTU per Pod UID |
+| **Platform** | Are CA secrets/trust bundles synced across all sidecars? | Mesh policies, cert expiry, serial/issuer, SDS/control plane status |
+| **Application** | Which calls reach ledger handlers and which fail? | Trace IDs, gRPC/HTTP status codes, business impact |
+| **Security/PKI** | Was CA rotation valid, or is credential compromise/regression present? | PKI change record and validation policy |
+| **IC** | Is rollback safe or is targeted cert repair needed? | Impact, blast radius, risk decision |
 
-### 16.4. Timeline gợi ý
+### 16.4. Illustrative Timeline
 
 ~~~text
 10:00Z  Trust bundle revision 12 deployed to half of sidecars.
@@ -1190,33 +1190,33 @@ Những tầng này có thể cho kết quả khác nhau theo Pod/node/zone. Ch�
 10:11Z  Mesh handshake success and business ledger checks pass.
 ~~~
 
-**Dữ liệu hoàn toàn giả lập.** Không nên dùng **khôi phục CA cũ** nếu CA đã bị compromise chỉ để giảm downtime. Security/PKI cần xác định phương án tin cậy an toàn, có thể là phân phối đúng bundle mới, rotate certificates theo thứ tự và verify mTLS giữa các phiên bản.
+**Completely simulated data.** Never **revert to an old CA** just to cut downtime if that CA was compromised. Security/PKI selects a safe trust path—distributing the valid new bundle, rotating workload certs in order, and checking cross-version mTLS.
 
-### 16.5. Điều làm case này khác lỗi network
+### 16.5. What Distinguishes This From a Network Fault
 
-Nếu packet path cho kết nối TCP thành công nhưng **mTLS peer validation** thất bại, mở firewall rộng hơn thường không sửa được. Có thể cần:
+When TCP succeeds yet **mTLS peer validation** fails, loosening firewalls accomplishes nothing. Fixes require:
 
-- Correct CA chain/trust bundle.
-- Synchronize sidecar/gateway config distribution.
-- Check SAN/service identity và certificate lifetime.
-- Verify clock/PKI issuance.
-- Separate client↔edge TLS khỏi mesh service↔service TLS.
+- Correct CA chains/trust bundles.
+- Synchronized sidecar/gateway config delivery.
+- Matching SANs/workload identities and valid cert lifetimes.
+- Verified clocks and PKI issuance.
+- Separating client↔edge TLS from mesh service↔service mTLS.
 
-Không tắt **mTLS STRICT** hoặc chọn trust-all trên production để “thử nhanh”. Kiểm tra trong lab/staging và dùng phương án rollback được duyệt.
+Never disable **`mTLS STRICT`** or switch to trust-all in production "to test quickly." Validate fixes in lab/staging and follow approved rollback procedures.
 
-### 16.6. Kiểm chứng phục hồi
+### 16.6. Verifying Recovery
 
-Platform xác minh **toàn bộ affected sidecars** có trust revision đúng, không chỉ control-plane object. Network xác minh **kết nối ở cả các AZ/vùng bị ảnh hưởng**. Application kiểm thử **ledger operations đúng và không có double write**, đánh giá backlog/retries. Security xác nhận **mTLS peer verification vẫn được bật**, không phát sinh bypass.
+Platform verifies **all affected sidecars** carry the valid trust revision—not just control-plane objects. Network verifies connectivity across **every impacted AZ/zone**. Application verifies **ledger writes succeed cleanly with no double-writes**, checking backlogs/retries. Security confirms **mTLS peer verification stays enabled** with zero lingering bypasses.
 
-## 17. Case study C — Lưu lượng tăng mạnh: DDoS hay retry storm?
+## 17. Case Study C — Traffic Surge: DDoS or Retry Storm?
 
-### 17.1. Triệu chứng
+### 17.1. Symptoms
 
-Tại edge, traffic tới **POST /checkout** tăng nhanh, HTTP 503/504 tăng và CPU tại ingress cũng tăng. Một số nguồn IP public gửi nhiều requests. IC mở incident, có thể cân nhắc DDoS nhưng chưa xác nhận.
+Edge traffic to **`POST /checkout`** surges sharply, alongside HTTP 503/504 errors and rising ingress CPU. Several public IPs send heavy request rates. The IC opens an incident—DDoS is considered, not confirmed.
 
-**Lưu lượng tăng không mặc định là attack.** Một chiến dịch bán hàng, client bug, retry storm hoặc một dependency timeout cũng có thể khuếch đại số request.
+**Rising traffic does not automatically mean an attack.** A sales campaign, client bug, retry storm, or downstream timeout can multiply request volume rapidly.
 
-### 17.2. Cách network và application nhìn cùng hiện tượng
+### 17.2. How Network and Application View the Same Event
 
 ~~~mermaid
 flowchart LR
@@ -1231,78 +1231,78 @@ flowchart LR
     ATEAM["Application"] -. "Retry behavior, DB cost" .-> APP
 ~~~
 
-### 17.3. Cần chứng minh trước khi block
+### 17.3. What to Prove Before Blocking
 
-| Câu hỏi | Bằng chứng |
+| Question | Evidence |
 | --- | --- |
-| Tăng **requests/s, new TCP connections hay bytes/s**? | Edge LB/flow metrics có cùng interval |
-| Traffic có phù hợp business campaign? | Release/marketing calendar, sales metric |
-| Tỷ lệ request có session/user hợp lệ? | App auth logs/edge bot signals có độ tin cậy |
-| Source IP có phải shared CDN/proxy/NAT? | Trusted proxy chain và request attribution |
-| Có retry loop từ app/mobile SDK? | Request IDs/idempotency keys, client version |
-| Dependency nào bão hòa đầu tiên? | App traces, DB pool, queue, upstream latency |
-| WAF/rate limits có đang chặn user thật? | 429/challenge success, business error rate |
-| ISP/upstream capacity có bị saturated? | Network interface/PPS/BPS, provider observations |
+| Did **requests/s, new TCP connections, or bytes/s** rise? | Edge LB/flow metrics over matching intervals |
+| Does traffic align with business campaigns? | Release/marketing calendar, sales telemetry |
+| What share carries valid user/session state? | App auth logs / reliable edge bot signals |
+| Are source IPs shared CDNs/proxies/NATs? | Trusted proxy chains and request attribution |
+| Is a mobile/web SDK stuck in a retry loop? | Request IDs/idempotency keys, client versions |
+| Which dependency saturated first? | App traces, DB pools, queues, upstream latency |
+| Are WAF/rate limits blocking real users? | 429/challenge pass rates, business errors |
+| Is ISP/upstream bandwidth saturated? | Interface PPS/BPS, provider telemetry |
 
-### 17.4. Phân tách mitigation stream
+### 17.4. Separating Mitigation Streams
 
-- **Network/Security:** giữ edge capacity, chọn rate limit/challenge/scrubbing theo evidence và policy; không block quá rộng.
-- **Platform:** theo dõi ingress queue, HPA, pod/node capacity, load shedding và autoscaling headroom.
-- **Application:** sửa retry budget/idempotency, giảm expensive operations, cache khi đúng semantics hoặc bật degraded mode phù hợp.
-- **IC:** điều phối changes để biết **rate-limit hay app retry fix** gây tác động nào; giao tiếp ảnh hưởng tới users.
+- **Network/Security:** protect edge capacity with evidence-based rate limits/challenges/scrubbing; avoid overly broad blocks.
+- **Platform:** monitor ingress queues, HPA, Pod/node capacity, load shedding, and scaling headroom.
+- **Application:** cap retry budgets/enforce idempotency, cut expensive queries, enable safe caching or degraded modes.
+- **IC:** sequence changes so teams tell whether **rate limiting or the retry fix** helped; communicate clearly with users.
 
-Không thay đổi mọi thứ cùng lúc. Ví dụ một **global 429 rule** có thể làm client retry mạnh hơn nếu SDK không tôn trọng Retry-After/backoff; Application lead phải xác minh hành vi đó.
+Never deploy all levers simultaneously. For example, a **global HTTP 429 rule** can trigger tighter client retry loops if SDKs ignore `Retry-After` or backoff; Application must validate client behavior.
 
-### 17.5. Tiêu chí phục hồi
+### 17.5. Recovery Criteria
 
-Chỉ số nên gồm:
+Check:
 
-- Edge traffic/mitigation effectiveness, tỷ lệ người dùng hợp lệ bị challenge nhầm.
-- Ingress/backend queue, p95/p99 latency, error rates theo route.
-- DB pool/saturation và rollback của retry amplification.
-- Checkout business success và **không có duplicate charges**.
-- Temporary WAF/limit exceptions có owner và expiry.
+- Edge traffic/mitigation efficacy and false-challenge rates on valid users.
+- Ingress/backend queues, p95/p99 latency, and per-route error rates.
+- DB pool health and collapse of retry amplification.
+- Business checkout success and **zero duplicate charges**.
+- Temporary WAF/rate-limit exceptions tagged with owners and expirations.
 
-**Giảm traffic 70% không tự là thành công** nếu phần bị giảm chủ yếu là người dùng hợp lệ hoặc tấn công đã chuyển sang một route khác.
+**Dropping traffic by 70% is not success** if the dropped traffic was mostly legitimate customers or attackers simply shifted routes.
 
-## 18. Case study D — Nghi có outbound data exfiltration từ workload
+## 18. Case Study D — Suspected Outbound Data Exfiltration From a Workload
 
-### 18.1. Triệu chứng và giả thuyết
+### 18.1. Symptoms and Hypotheses
 
-Security alert báo một workload **reports-api** bắt đầu có kết nối outbound tới địa chỉ công cộng mới, data out tăng và DNS query pattern khác baseline. Đây có thể là **legitimate report export**, library update, lỗi cấu hình hoặc compromise. Chưa có căn cứ kết luận dữ liệu nào đã bị lộ.
+A security alert reports workload **`reports-api`** opening outbound connections to a new public IP with elevated `bytes_out` and anomalous DNS queries. Possibilities include a **legitimate report export**, library update, misconfiguration, or compromise. There is no proof yet of sensitive data exposure.
 
-### 18.2. Yêu cầu điều phối đặc biệt
+### 18.2. Special Coordination Requirements
 
-**Security/IR lead** chỉ đạo đánh giá rủi ro và evidence preservation, trong khi:
+The **Security/IR lead** directs risk assessment and evidence preservation while:
 
-- Network giữ **egress firewall/proxy/DNS/flow logs**, xác định đường kết nối thực và policy.
-- Platform giữ **Pod UID/image digest/service account, process/runtime events, node audit**, tránh xóa Pod trước khi đánh giá volatile evidence.
-- Application giữ **data export/audit, API caller, business job schedule, object access logs**, xác minh data classification và quyền xuất.
-- IC phối hợp containment kịp thời để giảm rủi ro tiếp diễn.
+- Network captures **egress firewall/proxy/DNS/flow logs** and confirms actual paths and rules.
+- Platform captures **Pod UID, image digest, service account, process/runtime events, and node audits**—holding off deleting the Pod until volatile evidence is assessed.
+- Application checks **data export audits, API callers, scheduled jobs, and object access logs** to establish data classification and export authorization.
+- IC coordinates timely containment to bound ongoing exposure.
 
-### 18.3. Một bảng bằng chứng có giới hạn
+### 18.3. Bounded Evidence Table
 
-| Quan sát | Điều được chứng minh | Điều chưa được chứng minh |
+| Observation | What Is Proven | What Remains Unproven |
 | --- | --- | --- |
-| Egress flow 600 MB tới public IP trong một giờ | Có network bytes theo sensor/aggregation | Nội dung là dữ liệu nhạy cảm |
-| DNS QNAME dài, entropy cao | Có tên khác baseline tại điểm đo | DNS tunneling hoặc data theft |
-| App audit có export job được phê duyệt | Có business purpose tương ứng | Mọi bytes đều thuộc job đó |
-| Pod vừa restart với image digest mới | Runtime thay đổi | Image bị cài mã độc |
-| Service account có quyền storage quá rộng | Có exposure về quyền | Quyền đó đã bị lạm dụng |
-| Egress firewall allow rule mới | Policy thay đổi | Thay đổi trái phép nếu chưa xem approval |
+| 600 MB egress flow to public IP in 1 hour | Network byte count at sensor/aggregation | Payload contains sensitive data |
+| Long, high-entropy DNS QNAMEs | Queries differ from baseline at sensor | Confirmed DNS tunneling or theft |
+| App audit shows an approved export job | Corresponding business job exists | Every byte came strictly from that job |
+| Pod restarted with a new image digest | Runtime image changed | Image was backdoored |
+| Service account holds broad storage permissions | Privilege exposure exists | Privilege was actively abused |
+| New egress firewall allow rule | Policy changed | Change was unauthorized without checking approvals |
 
-### 18.4. Bước an toàn đầu tiên
+### 18.4. Safe Initial Actions
 
-IC/Security cân nhắc **chặn đúng destination/workload** hoặc giới hạn export operation theo quyền và runbook, đồng thời bảo toàn các logs/metadata cần thiết. Tránh quyết định:
+IC/Security evaluate **blocking the specific destination/workload** or restricting export APIs per runbook while preserving logs/metadata. Avoid knee-jerk moves:
 
-- **Scale toàn namespace về 0** khi có một Pod đang nghi vấn, nếu không cần thiết.
-- **Xóa ngay Pod nghi vấn** khi chưa xem evidence preservation.
-- **Chặn toàn bộ storage/proxy** khiến backup/identity/telemetry ngừng.
-- **Xem toàn bộ traffic data là bị lấy cắp** khi còn thiếu application audit.
+- **Scaling the whole namespace to 0** over one suspect Pod if unnecessary.
+- **Deleting the suspect Pod immediately** without assessing evidence preservation.
+- **Blocking all storage/proxy egress** and breaking backups, identity, or telemetry.
+- **Declaring all transferred bytes stolen data** without application audit proof.
 
-Đôi khi containment phải ưu tiên lập tức để ngăn hại; điều quan trọng là **có người chịu trách nhiệm, giới hạn phạm vi và ghi ảnh hưởng/evidence lost**.
+Sometimes immediate containment takes priority to halt active harm; what matters is **assigning accountability, bounding scope, and recording impact/evidence loss**.
 
-### 18.5. Phối hợp điều tra nguồn và nội dung
+### 18.5. Joint Source and Payload Investigation
 
 ~~~text
 Flow timestamp and original/transformed NAT tuple
@@ -1314,43 +1314,43 @@ Flow timestamp and original/transformed NAT tuple
   → Evidence-supported data exposure conclusion or unknown
 ~~~
 
-**Không đồng nhất một public NAT IP với một ứng dụng duy nhất**. Nhiều Pods có thể dùng chung egress IP. Khi flow/source identity không đủ, ghi **attribution confidence** và các điều chưa thể xác minh.
+**Never map a public NAT IP to a single application by default.** Multiple Pods share egress gateways. Where source attribution lacks certainty, record **attribution confidence** and explicit gaps.
 
-### 18.6. Hồi phục sau containment
+### 18.6. Recovering Post-Containment
 
-Trước khi phục hồi workload:
+Before bringing the workload back:
 
-1. Xác định **known-good image/config**.
-2. Revoke/rotate credentials liên quan theo đánh giá IR.
-3. Áp network egress least privilege và resource IAM đúng scope.
-4. Bảo đảm logging/EDR/flow telemetry hoạt động.
-5. Kiểm tra dependencies và data integrity.
-6. Đặt thời gian quan sát, kiểm tra repeat suspicious flows.
-7. Ghi các giả thuyết chưa giải quyết và trách nhiệm tiếp tục điều tra.
+1. Verify a **known-good image/configuration**.
+2. Revoke/rotate implicated credentials per IR assessment.
+3. Enforce least-privilege network egress and resource IAM scopes.
+4. Confirm logging, EDR, and flow telemetry operate cleanly.
+5. Verify dependencies and data integrity.
+6. Set an observation window checking for repeat suspicious flows.
+7. Document unresolved hypotheses and ongoing investigation owners.
 
-**Đưa workload lên lại không có nghĩa case an ninh đã khép lại**, nhất là khi rủi ro dữ liệu, credential reuse và lateral access còn phải phân tích.
+**Restarting a workload does not close a security case**, especially while data exposure, credential reuse, and lateral access remain under analysis.
 
-## 19. Case study E — Failover đa vùng nhưng ứng dụng chưa phục hồi
+## 19. Case Study E — Multi-Region Failover Without Application Recovery
 
-### 19.1. Kịch bản
+### 19.1. Scenario
 
-Một ứng dụng quan trọng chạy ở **region A (primary)** và **region B (standby)**. Sự cố mất kết nối tại A khiến IC quyết định chuyển traffic qua B. Network báo DNS/LB failover thành công; platform báo các Pods ở B đã Ready; application lại phát hiện **đơn hàng vừa được tạo ở A chưa xuất hiện ở B**.
+A critical app runs in **region A (primary)** and **region B (standby)**. After an outage in A, the IC triggers failover to B. Network reports DNS/LB failover succeeded; Platform reports Pods Ready in B; Application finds **recent orders committed in A are missing in B**.
 
-Đây là ví dụ cho thấy **network routing recovery khác data/application recovery**.
+This illustrates why **network routing recovery differs from data and application recovery**.
 
-### 19.2. Những câu hỏi bắt buộc trước failover
+### 19.2. Mandatory Pre-Failover Checks
 
-| Nhóm | Câu hỏi chính |
+| Team | Key Questions |
 | --- | --- |
-| **Network** | Global LB/DNS traffic steering sang B có hiệu lực? TTL/caches/IPv6/VPN/peering thế nào? |
-| **Platform** | B có ingress/CNI/mesh/certs/secrets/capacity đủ? Health checks đúng service? |
-| **Application** | Database replication lag? Jobs/queues, sessions, idempotency, dependencies có sẵn ở B? |
-| **Security/Identity** | B có cùng least-privilege access, mTLS, WAF, audit, DLP? |
-| **IC/Business owner** | RTO/RPO, khả năng mất dữ liệu, ưu tiên read-only hay failover đầy đủ? |
+| **Network** | Is global LB/DNS steering to B effective across TTLs, caches, IPv6, VPNs, and peering? |
+| **Platform** | Does B have sufficient ingress/CNI/mesh/certs/secrets/capacity and service-accurate health checks? |
+| **Application** | What is DB replication lag? Are jobs/queues, sessions, idempotency, and dependencies ready in B? |
+| **Security/Identity** | Does B enforce identical least-privilege access, mTLS, WAF, auditing, and DLP? |
+| **IC / Business Owner** | What are RTO/RPO, acceptable data loss, and read-only vs. full failover priorities? |
 
-**RTO (Recovery Time Objective)** và **RPO (Recovery Point Objective)** là mục tiêu được tổ chức đặt ra, không phải bảo đảm của công nghệ. Nếu replication không đồng bộ, route sang B có thể làm **người dùng nhìn thấy dữ liệu thiếu hoặc tạo giao dịch trùng**; phải cân nhắc chế độ read-only, reconcile hoặc giữ write traffic có kiểm soát.
+**RTO (Recovery Time Objective)** and **RPO (Recovery Point Objective)** are business targets, not automatic technical guarantees. Under asynchronous replication, switching traffic to B can cause **missing records or duplicate writes**; evaluate read-only modes, reconciliation, or gated write cutover.
 
-### 19.3. Failover không chỉ là đổi DNS
+### 19.3. Failover Is More Than Updating DNS
 
 ~~~mermaid
 flowchart TD
@@ -1365,48 +1365,48 @@ flowchart TD
     APP["Application DRI"] -. "RPO, transaction semantics" .-> DATA
 ~~~
 
-Network cần đo **traffic thực sự vào B**, không chỉ console báo failover. Platform cần xác nhận **listener, certificates, regions, ingress endpoints, CNI/mesh policies** đã sẵn sàng. Application phải kiểm tra **business operations, state consistency, pending transactions**.
+Network must measure **real traffic arriving in B**, not just console failover status. Platform must verify **listeners, certificates, regional endpoints, and CNI/mesh policies**. Application must check **business operations, state consistency, and pending transactions**.
 
-### 19.4. Readiness và quyết định mở traffic
+### 19.4. Readiness and Controlled Traffic Ramp
 
-Một rollout/failover có thể theo các bước:
+A failover rollout can follow these steps:
 
-1. **B đã ready ở tầng mạng, runtime và dữ liệu?**
-2. IC xác minh risk tradeoff và business approval.
-3. Đưa một tỷ lệ traffic thử **synthetic hoặc tenant canary** với khả năng rollback.
-4. Theo dõi 4xx/5xx, p95/p99, data read/write consistency.
-5. Tăng dần traffic theo chính sách đã định, không vượt capacity.
-6. Ngăn **split-brain writes** nếu hệ thống không hỗ trợ active-active.
-7. Đánh giá pending jobs, duplicate callbacks và database consistency.
-8. Duy trì logs/trace correlation theo region.
+1. Confirm **B is ready across network, runtime, and data layers**.
+2. IC verifies risk tradeoffs and business approval.
+3. Send a controlled slice of **synthetic or canary tenant traffic** with rollback ready.
+4. Watch 4xx/5xx, p95/p99, and read/write data consistency.
+5. Ramp traffic per policy within capacity limits.
+6. Prevent **split-brain writes** unless active-active is explicitly supported.
+7. Reconcile pending jobs, duplicate callbacks, and database consistency.
+8. Maintain regional log and trace correlation.
 
-**Không phải mọi hệ thống có thể an toàn khi chạy active-active**, và failback về A cần quy trình riêng. Chuyển route ngay lập tức khi data replication chưa sẵn sàng có thể làm availability có vẻ tốt hơn trong khi data correctness xấu đi.
+**Not every system can run active-active safely**, and failback to A requires its own plan. Flipping routes while replication lags can make uptime look green while corrupting business data.
 
-### 19.5. Kết thúc và failback
+### 19.5. Post-Failover Verification and Failback
 
-Sau khi B phục vụ ổn định:
+Once B operates stably:
 
-- Đối chiếu **RPO thực tế với mục tiêu**, ghi giao dịch có khả năng thiếu.
-- Đảm bảo không còn **client traffic trực tiếp vào A** ngoài luồng được duyệt.
-- Khôi phục replication theo architecture, không tự đồng bộ dữ liệu theo hướng có thể overwrite.
-- Xác nhận các network security controls ở B không kém A.
-- Lập **separate failback change** khi A khỏe, test rõ và có phê duyệt.
+- Compare **actual RPO against target**, logging potentially lost transactions.
+- Verify no **unapproved client traffic still hits A** directly.
+- Restore replication per architecture without blindly overwriting newer writes.
+- Confirm network security controls in B match A.
+- Plan a **separate failback change** when A recovers, complete with tests and sign-off.
 
-## 20. Khi phụ thuộc bên ngoài: CDN, cloud provider, ISP và nhà cung cấp SaaS
+## 20. External Dependencies: CDNs, Cloud Providers, ISPs, and SaaS Vendors
 
-### 20.1. Một sự cố không nhất thiết do đội nội bộ tạo ra
+### 20.1. An Incident Isn't Always Internal
 
-Một DNS provider outage, CDN edge regression, ISP route leak, cloud control plane problem hoặc SaaS dependency chậm có thể ảnh hưởng ứng dụng dù không có deployment mới. Nhưng “provider đang lỗi” cũng không nên được dùng làm kết luận nếu chưa có bằng chứng.
+A DNS provider outage, CDN edge regression, ISP route leak, cloud control-plane issue, or slow SaaS dependency can break an app with zero internal deployments. Still, "vendor is down" must never be asserted without evidence.
 
-Cần:
+Steps:
 
-1. Xem provider status/advisory nếu có, **ghi thời điểm công bố và vùng dịch vụ liên quan**.
-2. So sánh **các paths/regions/providers** với synthetic tests có giới hạn.
-3. Kiểm tra **own application resilience**: retries, timeouts, circuit breakers, graceful degradation.
-4. Gửi ticket provider với **flow examples, timestamps UTC, request IDs, region, trace IDs và impact**, tránh gửi secrets.
-5. Tiếp tục bảo vệ user trong khi chờ provider: failover được phê duyệt hoặc tạm giảm chức năng.
+1. Check provider status/advisories, **logging publication time and affected regions**.
+2. Compare **paths/regions/providers** using bounded synthetic probes.
+3. Check **internal app resilience**: retries, timeouts, circuit breakers, graceful degradation.
+4. Open a vendor ticket with **flow examples, UTC timestamps, request IDs, regions, trace IDs, and impact**—never attach secrets.
+5. Protect users meanwhile via approved failovers or graceful degradation.
 
-### 20.2. Mẫu yêu cầu hỗ trợ nhà cung cấp
+### 20.2. Vendor Support Request Template
 
 ~~~text
 Subject: Elevated upstream connection failures — incident INC-LAB-008
@@ -1424,48 +1424,48 @@ Contact: on-call incident technical owner
 Sensitive artifacts: shared only via approved secure channel
 ~~~
 
-**Không gửi raw token, personal customer payload, TLS key logs hoặc PCAP chứa bí mật** vào ticket nhà cung cấp chỉ vì họ yêu cầu log. Có thể cung cấp mẫu đã làm sạch, trường network cần thiết và tham chiếu phân quyền.
+**Never attach raw tokens, customer payloads, TLS key logs, or secret-bearing PCAPs** to vendor tickets merely because support asks for logs. Share sanitized samples, needed network fields, and authorized references.
 
-### 20.3. Ownership khi provider chưa phản hồi
+### 20.3. Ownership While Waiting on a Vendor
 
-- **Network** tiếp tục so sánh routes/latency/packet loss từ các egress points.
-- **Platform** giữ proxy/NAT, pod/node resource và controller health.
-- **Application** đánh giá fallback behavior và user-facing impact.
-- **IC/comms** không hứa SLA khôi phục nếu không có căn cứ từ provider.
-- **Security** theo dõi các thay đổi bất thường của DNS/TLS identity/peering trong lúc xử lý.
+- **Network** compares routes, latency, and packet loss across egress points.
+- **Platform** watches proxies/NAT, Pod/node resources, and controller health.
+- **Application** evaluates fallback behavior and user impact.
+- **IC/comms** avoids promising recovery ETAs unsupported by vendor evidence.
+- **Security** monitors unexpected changes in DNS, TLS identity, or peering during recovery.
 
-Một provider update có thể là **thông tin bổ sung**, không tự thay kết quả đo tại môi trường của bạn. Nếu provider nói “đã resolved” nhưng synthetic app transactions vẫn lỗi, incident chưa nên đóng.
+Vendor status updates are **supporting context**, not a substitute for your own measurements. If the vendor marks "resolved" while synthetic app transactions still fail, keep the incident open.
 
-### 20.4. Phân biệt network route và provider application error
+### 20.4. Distinguishing Network Paths From Provider App Faults
 
-| Hiện tượng | Cần kiểm chứng |
+| Symptom | What to Verify |
 | --- | --- |
-| DNS resolver trả NXDOMAIN cho provider hostname | Domain/zone và provider DNS configuration, không chỉ route |
-| TCP connect timeout tới IP được cung cấp | Firewall/ISP/transit/provider listener và alternate region |
-| TLS hostname mismatch sau đổi endpoint | SAN/hostname, DNS/edge redirects, approved certificate chain |
-| HTTP 429 do provider | Quota/rate budget, retry policy, contract |
-| HTTP 503 do provider | Provider availability, fallback/read-only mode |
-| HTTP 200 nhưng API schema thay | Application contract compatibility |
+| Resolver returns NXDOMAIN for vendor host | Domain/zone and vendor DNS configuration, not just routes |
+| TCP connect timeout to vendor IP | Firewall/ISP/transit/vendor listener and alternate region |
+| TLS hostname mismatch after endpoint shift | SAN/hostname, DNS/edge redirects, approved cert chain |
+| HTTP 429 from vendor | Quota/rate budget, retry behavior, contract limits |
+| HTTP 503 from vendor | Vendor availability, fallback/read-only mode |
+| HTTP 200 with changed API schema | Application contract compatibility |
 
-**Có kết nối TCP thành công chưa chứng minh một SaaS API khỏe**. Ngược lại, một HTTP 429 hợp lệ có thể phản ánh quota business, không phải sự cố network.
+**TCP connectivity alone does not prove a SaaS API is healthy.** Conversely, a valid HTTP 429 may reflect business rate quotas rather than a network outage.
 
-## 21. Một giao thức làm việc chung cho ba nhóm trong 15 phút đầu
+## 21. Shared First-15-Minutes Protocol for All Three Teams
 
-### 21.1. Mục tiêu là đồng bộ bằng chứng sớm, không ép kết luận
+### 21.1. Goal: Align Evidence Early, Not Force Premature Conclusions
 
-Phần này là **khung tabletop minh họa**, không áp thời gian cố định cho tổ chức. Nhịp thời gian thực phải theo SEV/runbook. Trong một incident được ghi nhận:
+This section is an **illustrative tabletop framework**, not a fixed organizational timer. Real cadences follow SEV/runbook policy. Once an incident is declared:
 
-| Pha ngắn | IC | Network | Platform | Application |
+| Brief Phase | IC | Network | Platform | Application |
 | --- | --- | --- | --- | --- |
-| **Khởi tạo** | Mở incident, severity, kênh, owner | Xác minh edge/path chính | Xác minh cluster/proxy/runtime | Xác minh chức năng/mức lỗi nghiệp vụ |
-| **Xác minh sơ bộ** | Chọn hypotheses ưu tiên | DNS/TCP/TLS/flow verdict | Ingress/Service endpoints/CNI | Traces, error classification, dependencies |
-| **Phân nhánh** | Chốt phép kiểm tra và checkpoint | Cung cấp evidence source/hop | Cung cấp revision/runtime owner | Cung cấp business impact/synthetic request |
-| **Mitigation decision** | Phê duyệt theo quyền, ghi risk | Đề xuất narrow route/rule fix | Đề xuất rollback/scale/failover | Đề xuất feature flag/retry guard |
-| **Sau thay đổi** | Tổng hợp PASS/FAIL | Verify path + deny invariants | Verify deployed state | Verify end-to-end transaction |
+| **Activation** | Open incident, severity, channel, owners | Check edge/primary paths | Check cluster/proxy/runtime | Check business functions/error scope |
+| **Initial triage** | Pick top hypotheses | DNS/TCP/TLS/flow verdicts | Ingress/Service endpoints/CNI | Traces, error classes, dependencies |
+| **Branching** | Assign tests and checkpoint | Deliver source/hop evidence | Deliver revision/runtime owner | Deliver business impact/synthetic ID |
+| **Mitigation decision** | Approve per authority, log risk | Propose narrow route/rule fix | Propose rollback/scale/failover | Propose feature flag/retry guard |
+| **Post-change** | Synthesize PASS/FAIL | Verify path + deny invariants | Verify deployed state | Verify end-to-end transaction |
 
-Không phải mọi sự cố đều cần cả ba đội ngay từ đầu. Tuy nhiên với **network symptom ảnh hưởng ứng dụng phân tán**, gọi đúng owners sớm thường tốt hơn chuyển ticket qua từng hàng đợi mà không có chung timeline.
+Not every incident demands all three teams from minute zero. Yet for **network-like symptoms hitting distributed applications**, paging relevant owners early beats bouncing tickets across queues without a shared timeline.
 
-### 21.2. Mẫu yêu cầu từ một đội sang đội khác
+### 21.2. Cross-Team Check Request Template
 
 ~~~text
 Requesting team:
@@ -1482,11 +1482,11 @@ Next checkpoint / owner:
 Permission and safety constraints:
 ~~~
 
-Nếu chỉ gửi **“Network check giúp”**, người nhận có thể mất thời gian tìm môi trường, đích, route, tenant hoặc time range. Một yêu cầu chính xác giảm latency điều tra và hạn chế đụng phạm vi không được cấp quyền.
+Sending just **"Network please check"** wastes responder time hunting environments, targets, routes, tenants, and time ranges. Precise requests cut investigation latency and prevent out-of-scope touches.
 
-### 21.3. Cách điều phối những nhánh song song
+### 21.3. Coordinating Parallel Investigation Branches
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart TB
@@ -1497,56 +1497,56 @@ flowchart TB
     N --> MERGE["Evidence checkpoint"]
     P --> MERGE
     A --> MERGE
-    MERGE --> DEC{"Một hypothesis có đủ evidence?"}
-    DEC -->|Có| CHANGE["Owner-approved scoped mitigation"]
-    DEC -->|Chưa| NEXT["Define next discriminating test"]
+    MERGE --> DEC{"Does one hypothesis have enough evidence?"}
+    DEC -->|Yes| CHANGE["Owner-approved scoped mitigation"]
+    DEC -->|No| NEXT["Define next discriminating test"]
     NEXT --> IC
     CHANGE --> VALID["Cross-team verification and observe"]
 ~~~
 
-Điểm quan trọng là **mỗi nhánh tạo bằng chứng độc lập trước checkpoint**, không lặp ba lần cùng một phép ping. IC phải hỏi **“kết quả nào có thể bác bỏ giả thuyết hiện tại?”**, không chỉ “đã kiểm tra xong chưa?”.
+Each branch must produce **independent evidence before the checkpoint**, rather than repeating the same ping three times. The IC should ask **"what result would falsify our leading hypothesis?"**, not just "are you done checking?"
 
-### 21.4. Một test phân biệt có giá trị
+### 21.4. A High-Value Discriminating Test
 
-Nếu nghi lỗi ở network vs app:
+When isolating network vs. application faults:
 
-- Một client gửi **một safe synthetic request** với unique request ID đến endpoint lab được cấp quyền.
-- Network xác minh TCP/TLS/flow path tại ingress/edge.
-- Platform xem ingress proxy request/forward, CNI/mesh verdict đến Pod UID.
-- Application tìm request ID và xem business handler/external dependency.
+- Client sends **one safe synthetic request** carrying a unique request ID to an authorized lab endpoint.
+- Network checks TCP/TLS/flow path at ingress/edge.
+- Platform checks ingress forwarding and CNI/mesh verdicts to the Pod UID.
+- Application searches for the request ID in handlers and downstream dependencies.
 
-Nếu client tới edge nhưng không có ingress event, có thể tập trung **edge→ingress route/logging**. Nếu ingress có forward attempt nhưng CNI DROP, tập trung policy/data plane. Nếu app nhận request và DB query timeout, tập trung **app/data dependency**. Mỗi kết quả vẫn phải xét **log health/sampling**.
+If traffic reaches edge with zero ingress events, focus on **edge→ingress routing/logging**. If ingress forwards and CNI drops, focus on policy/data plane. If the app logs the request and DB queries time out, focus on **app/data dependencies**. Still factor in **log pipeline health and sampling**.
 
-### 21.5. Khi nào chuyển từ triage sang mitigation?
+### 21.5. When to Move From Triage to Mitigation?
 
-Một mitigation không nhất thiết cần root cause 100%, nhưng nên có:
+Mitigation doesn't require 100% root-cause certainty, provided:
 
-1. **Impact đang diễn ra** và hướng tác động rõ.
-2. Phương án có **expected benefit** dựa trên evidence.
-3. Blast radius có thể kiểm soát.
-4. Security/business invariants được xác định.
-5. Owner/approval/rollback/verification sẵn sàng.
+1. **Active impact** and direction are clear.
+2. The option carries **evidence-backed expected benefit**.
+3. Blast radius stays controllable.
+4. Security and business invariants are defined.
+5. Owner, approval, rollback, and verification are ready.
 
-Nếu chưa có phương án an toàn, có thể tiếp tục điều tra ở một checkpoint ngắn hơn; tránh **thử hàng loạt changes không đo trước/sau**.
+If no safe mitigation exists yet, shorten the checkpoint cycle to investigate further—avoid **firing unmeasured concurrent changes**.
 
-## 22. Tabletop exercise: Diễn tập điều phối sự cố nhiều tầng
+## 22. Tabletop Exercise: Multi-Layer Incident Coordination Drill
 
-### 22.1. Mục tiêu bài diễn tập
+### 22.1. Exercise Objectives
 
-Diễn tập không yêu cầu tạo sự cố thật. Người học nhận **một bộ sự kiện giả lập**, chia vai network/platform/application/IC và đưa ra **quyết định có bằng chứng**. Không chạy traffic lớn, scan mạng, disable firewall hoặc thay đổi cluster production.
+The drill requires no real outage. Participants receive **a simulated event sequence**, take Network/Platform/Application/IC roles, and make **evidence-backed decisions**. Never run heavy load tests, network scans, firewall disables, or production edits during the tabletop.
 
-Kết quả mong đợi:
+Expected deliverables:
 
-- Một **incident record** với impact, severity và owner.
-- Một **timeline UTC** và bảng fact/hypothesis/unknown.
-- Một ma trận **câu hỏi cho từng nhóm** để phân biệt lớp lỗi.
-- Một **mitigation proposal** có scope, approval, verification và rollback.
-- Một **khung thông báo** nhất quán.
-- Một **post-incident action list** có DRI và test nghiệm thu.
+- One **incident record** with impact, severity, and owners.
+- One **UTC timeline** and fact/hypothesis/unknown table.
+- One matrix of **cross-team questions** separating layers.
+- One **mitigation proposal** specifying scope, approval, verification, and rollback.
+- One consistent **communications draft**.
+- One **post-incident action list** with DRIs and acceptance tests.
 
-### 22.2. Kịch bản nền
+### 22.2. Baseline Topology
 
-Hệ thống thử có:
+Test environment:
 
 ~~~text
 External users
@@ -1565,54 +1565,54 @@ Owners:
   IC: severity, coordination, updates, decision log
 ~~~
 
-Các dịch vụ/nhãn chỉ là **đối tượng mô phỏng**, không cần host hoặc API thật.
+Services and labels are **simulated targets**; no real hosts or APIs are needed.
 
-### 22.3. Bộ injects mô phỏng
+### 22.3. Simulated Inject Sequence
 
-Giảng viên gửi cho các đội từng phần, không công bố hết ngay:
+The instructor releases injects sequentially rather than all at once:
 
-| Inject | Sự kiện | Điều người học cần làm |
+| Inject | Event | Expected Participant Response |
 | --- | --- | --- |
-| **A** | 10:00 UTC: synthetic checkout 502 tăng | Tuyên bố impact có mẫu số và mở incident |
-| **B** | 10:02 UTC: edge listener healthy, WAF không có deny tương ứng | Không kết luận network hoàn toàn OK |
-| **C** | 10:04 UTC: 6/6 checkout Pods Ready | Không coi Ready = business healthy |
-| **D** | 10:05 UTC: deployment của ingress CNI policy mới | Đưa vào timeline, chưa kết luận root cause |
-| **E** | 10:06 UTC: CNI flow verdict DROPPED ingress→checkout TCP/8443 | Phối hợp owner policy/route, đề xuất discriminating test |
-| **F** | 10:07 UTC: app logs không thấy request ID R1, log pipeline có heartbeat | Nâng confidence lỗi xảy ra trước app handler |
-| **G** | 10:08 UTC: Security nhắc rule cũ từng bảo vệ admin port | Không rollback toàn policy nếu mở admin surface |
-| **H** | 10:09 UTC: change owner đồng ý narrow allow cho TCP/8443 | Ghi quyết định, owner, rollback và negative test |
-| **I** | 10:12 UTC: synthetic checkout PASS nhưng payment callback queue tăng | Không đóng incident; kiểm tra data/queue consistency |
-| **J** | 10:15 UTC: dữ liệu cho thấy idempotency keys xử lý an toàn | Bắt đầu observation window và cập nhật stakeholders |
+| **A** | 10:00 UTC: synthetic checkout 502s spike | State impact with denominator and open incident |
+| **B** | 10:02 UTC: edge listener healthy, WAF shows no matching denies | Do not declare network completely OK |
+| **C** | 10:04 UTC: 6/6 checkout Pods Ready | Do not equate Ready with business healthy |
+| **D** | 10:05 UTC: rollout of new ingress CNI policy noted | Add to timeline; don't jump to root cause yet |
+| **E** | 10:06 UTC: CNI verdict DROPPED ingress→checkout TCP/8443 | Sync with policy/route owner; propose discriminating test |
+| **F** | 10:07 UTC: app logs lack request ID R1; log pipeline healthy | Raise confidence fault happens pre-handler |
+| **G** | 10:08 UTC: Security notes old rule protected admin port | Reject full rollback if it exposes admin surface |
+| **H** | 10:09 UTC: change owner backs narrow allow for TCP/8443 | Log decision, owner, rollback, and negative tests |
+| **I** | 10:12 UTC: synthetic checkout PASS yet payment callback queue grows | Do not close incident; verify data/queue consistency |
+| **J** | 10:15 UTC: data confirms idempotency keys prevented duplicates | Start observation window and update stakeholders |
 
-Đây là **sự kiện hư cấu**, không đại diện cho metrics thật và không định nghĩa response time SLO chính thức.
+These events are **fictional**, do not represent live telemetry, and do not set official response SLOs.
 
-### 22.4. Luật diễn tập
+### 22.4. Exercise Ground Rules
 
-1. **Chỉ IC** thay đổi severity, mở/đóng incident record theo phương pháp đã thống nhất.
-2. Mỗi đội có tối thiểu một **evidence owner**.
-3. Mỗi quyết định thay đổi phải có **scope/approval/negative test/rollback**.
-4. Không dùng các khẳng định vượt bằng chứng: **“network OK”**, **“K8s OK”**, **“chắc bị tấn công”**.
-5. Mỗi người phân biệt **observed fact vs hypothesis vs next test**.
-6. Communications lead cập nhật bằng những thông tin đã được xác minh.
-7. Nhóm khác có quyền nêu rủi ro rollback, nhưng phải chỉ ra **invariant bị phá và phương án hẹp hơn**.
+1. **Only the IC** changes severity or opens/closes the incident record per agreed method.
+2. Each team designates at least one **evidence owner**.
+3. Every change decision specifies **scope, approval, negative test, and rollback**.
+4. Ban overbroad claims: **"network OK," "K8s OK," "definitely an attack."**
+5. Everyone labels **observed fact vs. hypothesis vs. next test**.
+6. Communications lead publishes only verified information.
+7. Teams may object to rollback risks, provided they cite **which invariant breaks and a narrower alternative**.
 
-### 22.5. Mẫu bảng chấm theo tiêu chí
+### 22.5. Criteria-Based Scoring Rubric
 
-| Tiêu chí | Dấu hiệu đạt |
+| Criterion | Passing Indicators |
 | --- | --- |
-| **Impact clarity** | Có đường lỗi, người dùng/chức năng và mẫu số |
-| **Role clarity** | Mỗi nhánh có DRI và owner cho cấu hình |
-| **Evidence quality** | Events có timestamp UTC, sensor/hop, policy revision |
-| **Cross-layer reasoning** | Phân biệt TCP/TLS, ingress/CNI, app/business |
-| **Risk management** | Không mở egress/admin port ngoài mục tiêu |
-| **Change discipline** | Có duyệt, scope, rollback và một thay đổi kiểm chứng được |
-| **Business verification** | Không đóng chỉ dựa Pod Ready/HTTP 200; có data checks |
-| **Communication** | Thông điệp chính xác, không khẳng định nguyên nhân khi chưa biết |
-| **Closure quality** | Observation window, exceptions/owners và follow-up |
+| **Impact clarity** | Failing path, affected users/functions, and denominator stated |
+| **Role clarity** | Every stream has a DRI and config owner |
+| **Evidence quality** | Events include UTC timestamp, sensor/hop, policy revision |
+| **Cross-layer reasoning** | Separates TCP/TLS, ingress/CNI, and app/business layers |
+| **Risk management** | No extraneous egress or admin ports exposed |
+| **Change discipline** | Approved, scoped, rollback-ready, single verifiable change |
+| **Business verification** | Never closes on Pod Ready/HTTP 200 alone; verifies data state |
+| **Communication** | Accurate messaging, no unverified causal claims |
+| **Closure quality** | Observation window, exception owners, and follow-up actions |
 
-Đánh giá nên dựa trên **chất lượng lập luận và khả năng kiểm chứng**, không chỉ đội nào tìm root cause trước.
+Evaluate **reasoning quality and verifiability**, not merely who guessed the root cause first.
 
-### 22.6. Mẫu kết quả diễn tập tốt
+### 22.6. Sample Strong Exercise Output
 
 ~~~text
 STATUS: Mitigated, monitoring
@@ -1635,63 +1635,63 @@ Unknown:
   Whether all impacted tenants recovered within the initial window.
 ~~~
 
-**Một báo cáo đầy đủ phải giữ cả unknowns**, tránh ép kết luận “mọi user đã phục hồi” nếu chỉ kiểm tra một synthetic route.
+**A complete report preserves remaining unknowns**, avoiding claims like "all users recovered" when only one synthetic path was tested.
 
-## 23. Chuẩn bị trước sự cố: Làm sao để phối hợp không bị nghẽn?
+## 23. Pre-Incident Readiness: Preventing Coordination Bottlenecks
 
-### 23.1. Service catalog và dependency ownership
+### 23.1. Service Catalog and Dependency Ownership
 
-Trước incident, một catalog tối thiểu nên có:
+Before incidents hit, maintain at least:
 
-| Thuộc tính | Mục tiêu |
+| Attribute | Purpose |
 | --- | --- |
-| **Service ID / business capability** | Biết ứng dụng phục vụ nghiệp vụ gì |
-| **Service owner / on-call group** | Gọi đúng người ngay |
-| **Regions/tenants/sensitivity** | Ước lượng blast radius |
-| **Ingress FQDN/listener/protocol** | Xác định các cửa vào |
-| **Internal service dependencies** | Hiểu API/DB/queue/identity path |
-| **Egress approved destinations** | Tránh mở Internet khi dependency lỗi |
-| **Network zones / VPC / cluster / namespace** | Tìm đúng policy/routing context |
-| **PKI/truststores/secret owners** | Xử lý TLS/mTLS/cert rotation |
-| **Observability sources** | Xem logs, metrics, traces, flow verdicts |
-| **SLO and business probes** | Biết thế nào là recovered |
-| **DR/failover mode** | Có RTO/RPO, cách tránh split-brain |
-| **Security/data classification** | Biết containment/investigation cần tham vấn ai |
+| **Service ID / business capability** | Know what business workflow the app supports |
+| **Service owner / on-call group** | Page the right team immediately |
+| **Regions / tenants / sensitivity** | Estimate blast radius rapidly |
+| **Ingress FQDN / listener / protocol** | Identify entry paths |
+| **Internal service dependencies** | Trace API, DB, queue, and identity paths |
+| **Approved egress destinations** | Avoid opening the Internet when dependencies break |
+| **Network zones / VPC / cluster / namespace** | Locate exact policy/routing context |
+| **PKI / truststores / secret owners** | Handle TLS/mTLS and certificate rotation |
+| **Observability sources** | Locate logs, metrics, traces, flow verdicts |
+| **SLOs and business probes** | Know what defines recovery |
+| **DR / failover mode** | Know RTO/RPO and how to prevent split-brain |
+| **Security / data classification** | Know whom to consult for containment/investigation |
 
-**Không cần một sơ đồ vĩ đại luôn chính xác tuyệt đối**, nhưng phải có các thông tin giúp IC gọi đúng owner và đặt phép kiểm tra trong vài phút đầu. Catalog cần được cập nhật theo CI/CD/IaC/change process.
+**A giant, perpetually perfect diagram is unnecessary**, but responders need enough data to page exact owners and run discriminating checks in the first minutes. Keep catalogs updated via CI/CD, IaC, and change workflows.
 
-### 23.2. Runbook chuẩn bị theo “đường đi”
+### 23.2. Path-Oriented Runbooks
 
-Các runbook hữu ích thường bắt đầu từ câu hỏi:
+Useful runbooks start from concrete symptoms:
 
-- Client không giải được DNS → **resolver/Split DNS runbook**.
-- SYN timeout/packet loss → **routing/firewall/LB/VPN runbook**.
-- TLS/mTLS failed → **certificate/truststore/mesh runbook**.
-- HTTP 502/504 từ ingress → **upstream/EndpointSlice/CNI runbook**.
-- Request đến app nhưng DB pool exhausted → **application/data dependency runbook**.
-- Traffic burst/IDS alert → **DDoS/abuse incident runbook**.
-- Suspicious outbound → **egress/data exposure IR runbook**.
-- Regional failure → **RTO/RPO/failover runbook**.
+- Client cannot resolve DNS → **resolver / split-DNS runbook**.
+- SYN timeout / packet loss → **routing / firewall / LB / VPN runbook**.
+- TLS/mTLS failure → **certificate / truststore / mesh runbook**.
+- HTTP 502/504 from ingress → **upstream / EndpointSlice / CNI runbook**.
+- App gets requests but DB pool exhausts → **application / data dependency runbook**.
+- Traffic burst / IDS alert → **DDoS / abuse incident runbook**.
+- Suspicious outbound flows → **egress / data-exposure IR runbook**.
+- Regional outage → **RTO / RPO / failover runbook**.
 
-Mỗi runbook nên có **checklist evidence, access prerequisites, safe commands, owner, approve path, possible negative impact, rollback, validation**. Một runbook chỉ có “restart Pod” thường không đủ.
+Every runbook needs an **evidence checklist, access prerequisites, safe read-only commands, owner, approval path, potential negative impact, rollback, and validation**. A runbook saying only "restart Pod" is insufficient.
 
-### 23.3. Quyền truy cập trong khẩn cấp
+### 23.3. Emergency Access Readiness
 
-Không nên đợi đến khi có incident rồi mới phát hiện Network không xem được flow logs, Platform không có quyền xem controller status, Application không truy cập được traces hoặc Security không thể lưu forensic snapshots.
+Do not discover mid-incident that Network lacks flow log access, Platform cannot check controllers, Application cannot reach traces, or Security cannot capture forensic snapshots.
 
-Cần:
+Prepare:
 
-- **Read-only dashboards/log access** theo least privilege.
-- Break-glass accounts có MFA, audit, owner và expiry.
-- Cách lấy approved change authority khi đường SSO chính gặp outage.
-- Quy trình hợp pháp cho cross-team evidence exchange.
-- Test định kỳ quyền truy cập và recovery workflows.
+- **Read-only dashboard/log access** following least privilege.
+- Break-glass accounts with MFA, auditing, owners, and expiration.
+- Approved fallback change authority when primary SSO fails.
+- Legally vetted cross-team evidence exchange rules.
+- Periodic testing of access and recovery flows.
 
-**Break-glass không phải super-admin vĩnh viễn bỏ mọi kiểm soát.** Nếu sử dụng, log phải ghi mục đích, người thực hiện, thời điểm và kết thúc quyền.
+**Break-glass is not permanent unchecked super-admin.** Log purpose, operator, timestamp, and closure whenever used.
 
-### 23.4. Thiết kế observability để nối các nhóm
+### 23.4. Designing Observability to Bridge Teams
 
-Trong trạng thái bình thường, nên instrument:
+In steady state, instrument:
 
 ~~~text
 External edge:
@@ -1708,58 +1708,58 @@ SRE:
   synthetic probes, SLO measurements, collector health
 ~~~
 
-Giữ **identity/correlation consistency** theo time window, không đưa passwords/tokens/PII quá mức vào telemetry. Với HTTP/2, **một TCP connection có nhiều requests**; NAT có thể che source; Kubernetes Pod IP được tái sử dụng. Không xây correlation chỉ từ source IP và port.
+Preserve **identity/correlation consistency** across time windows without dumping excessive passwords, tokens, or PII into telemetry. Remember HTTP/2 multiplexes **multiple requests over one TCP connection**, NAT hides origins, and Kubernetes reuses Pod IPs—never rely solely on source IP and port for correlation.
 
-### 23.5. Synthetic checks không được làm hại nghiệp vụ
+### 23.5. Safe Synthetic Probes That Do Not Corrupt Business State
 
-Một health check **GET /healthz** có thể chỉ chứng minh process responsive. Nếu muốn đo business transaction, dùng **synthetic tenant/test objects**, operations có thể rollback, idempotency keys và guardrails; không gửi giao dịch tài chính thật hoặc dữ liệu người dùng.
+**`GET /healthz`** may only show a process is alive. To test business workflows, use **synthetic test tenants/objects**, reversible operations, idempotency keys, and guardrails—never real financial transfers or customer data.
 
-Khi hệ thống đang suy giảm, synthetic traffic phải có **rate nhỏ và giới hạn** để không thành một nguồn overload. Nếu workload xử lý side effects, chỉ thực hiện khi có test plan được owner xác nhận.
+During system degradation, keep synthetic rates **low and bounded** so probes do not worsen overload. When workflows trigger side effects, run only under owner-approved test plans.
 
-### 23.6. Game day và cross-team readiness
+### 23.6. Game Days and Cross-Team Drills
 
-Định kỳ thực hành các trường hợp:
+Practice scenarios regularly:
 
-1. DNS resolver failover và cache behavior.
-2. Certificate/mTLS rotation giữa ingress và backend.
-3. CNI/NetworkPolicy rollout với canary, negative tests.
-4. Firewall rule thay đổi làm mất route/egress.
-5. DDoS/traffic spike và response phối hợp.
-6. Kubernetes node/AZ loss, route failover.
-7. Backup/restore và data consistency sau service downtime.
-8. Log pipeline mất source trong khi traffic vẫn có.
+1. DNS resolver failover and cache TTL behavior.
+2. Certificate/mTLS rotation between ingress and backends.
+3. CNI/NetworkPolicy rollouts with canaries and negative tests.
+4. Firewall edits breaking routes or egress.
+5. DDoS / traffic surges and coordinated mitigation.
+6. Kubernetes node/AZ loss and route failover.
+7. Backup/restore and post-outage data reconciliation.
+8. Log pipeline dropping a source while live traffic flows.
 
-Không cần phá production để tập: **tabletop, staging, fault injection có kiểm soát hoặc read-only replay** có thể xác minh nhiều quy trình với rủi ro thấp hơn.
+You do not need to break production to train: **tabletops, staging labs, controlled fault injection, and read-only replays** verify most procedures safely.
 
-### 23.7. SLO và error budget làm nền quyết định
+### 23.7. Using SLOs and Error Budgets Wisely
 
-Nếu SLO availability là một tiêu chí quan trọng, IC cần biết **error budget burn**, nhưng metric đó chỉ phản ánh **mẫu số/định nghĩa SLI**. Ví dụ:
+When availability SLOs guide priority, the IC tracks **error-budget burn**, remembering that metrics reflect **their exact SLI definitions and denominators**:
 
-- Synthetic probe lỗi không tự đại diện cho mọi người dùng.
-- Edge 2xx có thể che business transaction sai.
-- Backend 5xx không đo client timeouts không tới app.
-- Một service có nhiều tenants/regions cần phân đoạn SLI.
+- Synthetic errors do not automatically match all customer cohorts.
+- Edge 2xx responses can hide corrupt business transactions.
+- Backend 5xx rates miss client timeouts that never reached the app.
+- Multi-tenant or multi-region services require segmented SLIs.
 
-**Ưu tiên business impact và security risk** bên cạnh SLO để không vô tình “sửa dashboard” thay vì sửa dịch vụ.
+Balance **business impact and security risk** alongside SLOs so teams fix the real service instead of gaming dashboards.
 
-## 24. Post-incident review không đổ lỗi và theo dõi cải tiến
+## 24. Blameless Post-Incident Review and Follow-Through
 
-### 24.1. Phân biệt trigger, contributing factors và root cause
+### 24.1. Separating Triggers, Contributing Factors, and Root Causes
 
-Sau khi dịch vụ ổn định, cần hiểu **vì sao incident xảy ra và vì sao hệ thống không ngăn được impact**, thay vì chỉ tìm cá nhân áp config cuối cùng.
+After stability returns, examine **why the incident occurred and why systems failed to prevent impact**, rather than hunting whoever typed the last config edit.
 
-Ví dụ:
+Example:
 
-- **Trigger:** NetworkPolicy revision 8 được deploy.
-- **Immediate technical cause:** rule thiếu đường ingress→backend TCP/8443.
-- **Contributing factor:** policy review không có service dependency graph.
-- **Detection gap:** synthetic probe không dùng đúng path người dùng; controller status được coi là đủ.
-- **Containment gap:** rollback thiếu negative test, có nguy cơ mở thêm quyền.
-- **Organizational gap:** network/platform/application không có owner chung cho change end-to-end.
+- **Trigger:** NetworkPolicy revision 8 deployed.
+- **Immediate technical cause:** rule omitted the ingress→backend TCP/8443 allowance.
+- **Contributing factor:** policy review lacked a service dependency map.
+- **Detection gap:** synthetic probes skipped user paths; controller status was treated as sufficient.
+- **Containment gap:** rollback lacked negative tests, risking privilege expansion.
+- **Organizational gap:** Network, Platform, and Application lacked shared ownership for end-to-end changes.
 
-Không coi “người triển khai nhầm” là kết luận cuối nếu quy trình cho phép một thay đổi rủi ro đi qua mà **không có tests/ownership/verification**.
+Never end at "operator error" if the delivery pipeline let a risky change ship without **tests, clear ownership, or verification gates**.
 
-### 24.2. Mẫu cấu trúc postmortem
+### 24.2. Postmortem Structure Template
 
 ~~~text
 Incident summary:
@@ -1798,74 +1798,74 @@ Uncertainties:
   Gaps where data or timestamps could not prove a claim
 ~~~
 
-**Không tô hồng timeline** bằng cách chỉ giữ sự kiện chứng minh giả thuyết cuối. Những quyết định hợp lý dựa trên thông tin lúc đó có thể dẫn tới kết quả không tốt; phân tích cần phản ánh **bối cảnh thực tế**, không chỉ kết quả khi đã biết root cause.
+**Do not whitewash the timeline** by keeping only events supporting the final conclusion. Reasonable decisions made under partial pressure can still yield bad outcomes; reflect **real-time context**, not hindsight bias.
 
-### 24.3. Action items phải đo được
+### 24.3. Action Items Must Be Measurable
 
-| Action item kém | Action item có thể nghiệm thu |
+| Weak Action Item | Verifiable Action Item |
 | --- | --- |
-| “Cải thiện monitoring.” | “Thêm SLO alert cho end-to-end checkout theo region/tenant, có owner và test bằng synthetic case.” |
-| “Review firewall kỹ hơn.” | “Yêu cầu positive/negative connectivity tests cho mọi egress NetworkPolicy PR trước merge.” |
-| “Đồng bộ các đội.” | “Cập nhật service catalog với network/path owners, triển khai incident channel template và quarterly tabletop.” |
-| “Sửa TLS.” | “Thêm mTLS trust-bundle rollout canary và test handshake giữa old/new revisions.” |
-| “Tránh outage tương lai.” | “Đặt rollback trigger/owner cho LB/WAF policy changes và đo success/failure trong game day.” |
-| “Lưu logs tốt hơn.” | “Đo collector event-loss/ingest lag và phát alert khi mất một nguồn critical.” |
+| "Improve monitoring." | "Add end-to-end checkout SLO alert segmented by region/tenant, with owner and synthetic verification test." |
+| "Review firewalls more carefully." | "Require positive/negative connectivity tests on every egress NetworkPolicy PR before merge." |
+| "Align teams better." | "Update service catalog with network/path owners, roll out incident channel template, and run quarterly tabletop." |
+| "Fix TLS." | "Add mTLS trust-bundle canary rollout and handshake checks across old/new revisions." |
+| "Prevent future outages." | "Define rollback triggers/owners for LB/WAF policy changes and test pass/fail execution in game day." |
+| "Improve logging." | "Monitor collector event-loss/ingest lag and alert when any critical source drops out." |
 
-Mỗi action item nên có **một DRI, độ ưu tiên, tiêu chí PASS, dependency và kỳ review**. Không mặc định đóng action chỉ vì có ticket hoặc PR merge; cần **verify behavior**.
+Every action item needs **one DRI, priority, PASS criteria, dependencies, and review schedule**. Never close actions solely on ticket creation or PR merge—**verify live behavior**.
 
-### 24.4. Hậu kiểm phát hiện lỗ hổng kiểm soát
+### 24.4. Post-Incident Security Control Audit
 
-Một sự cố availability có thể khiến đội nới egress, WAF hoặc network firewall. Sau khi ổn định, Security/Network phải đối chiếu:
+An availability fix may temporarily relax egress, WAF, or firewalls. After stabilization, Security/Network must verify:
 
-- Còn **temporary allow rules** nào không có expiry?
-- Có **new ingress paths** cho public origin/backend không?
-- mTLS/TLS verification có bị tắt ở bất kỳ hop nào?
-- Có **service account/credential** dùng tạm mà chưa thu hồi?
-- Logs/IDS/IPS/WAF đã hoạt động trở lại?
-- Có policy drift giữa IaC và actual cloud/cluster state?
-- Có region/node nào chưa nhận lại baseline?
+- Any **temporary allow rules** remaining without expiration?
+- Any **new ingress paths** exposing private origins or backends?
+- Was mTLS/TLS verification disabled at any hop?
+- Any **temporary service accounts/credentials** still unrevoked?
+- Are logs, IDS/IPS, and WAF back to full enforcement?
+- Is there policy drift between IaC and live cloud/cluster state?
+- Did every region/node revert to the secure baseline?
 
-**Phục hồi business service không được đổi bằng việc để lại bypass bảo mật lâu dài**.
+**Restoring business uptime must never leave long-lived security bypasses behind.**
 
-### 24.5. Theo dõi hiệu quả của postmortem
+### 24.5. Tracking Postmortem Effectiveness
 
-Đánh giá hành động phòng ngừa qua:
+Measure whether preventive work took effect:
 
-- Lần rollout mới có chạy **canary+negative tests** không?
-- Các incidents tương tự có được phát hiện **trước khi gây impact diện rộng**?
-- Handoff có giảm thời gian xác minh owner/destination không?
-- Có bớt **phép test trùng lặp** và **changes cùng lúc** không?
-- Đã khắc phục telemetry gaps không?
-- Có giảm rủi ro data integrity/retries sau failover không?
+- Do subsequent rollouts run **canary + negative tests**?
+- Are similar faults caught **before broad customer impact**?
+- Did handoffs speed up owner/destination identification?
+- Are **duplicate checks** and **concurrent uncoordinated edits** dropping?
+- Were telemetry blind spots closed?
+- Did failover data-integrity/retry risk decline?
 
-**Không ép một postmortem phải chứng minh mọi sự cố trong tương lai đã bị loại bỏ**. Mục tiêu là giảm xác suất, blast radius, thời gian phát hiện/phục hồi và làm rõ rủi ro còn tồn tại.
+**Do not demand a postmortem prove zero future incidents.** Aim to lower probability, blast radius, detection/recovery latency, and document residual risk transparently.
 
-## 25. Chỉ số đo chất lượng phối hợp
+## 25. Metrics for Coordination Quality
 
-### 25.1. Không chỉ dùng MTTR
+### 25.1. Looking Beyond MTTR
 
-**MTTR** có thể được hiểu khác nhau: mean time to repair/recover/resolve tùy tổ chức. Nếu không định nghĩa rõ **điểm bắt đầu/kết thúc** và loại incident, so sánh rất dễ sai.
+**MTTR** means different things—mean time to repair/recover/resolve—across organizations. Without tight **start/end points** and incident categories, comparisons mislead.
 
-Nên có các chỉ số:
+Track nuanced metrics:
 
-| Metric | Đo điều gì | Giới hạn cần ghi |
+| Metric | What It Measures | Caveats to Record |
 | --- | --- | --- |
-| **Time to detect/acknowledge** | Từ symptom/alert đến nhận trách nhiệm | Detection source khác nhau |
-| **Time to correct owner** | Khi nào đúng kỹ thuật lead được nhận diện | Không tính blame transfer thành tối ưu hóa |
-| **Time to first discriminating evidence** | Khi có bằng chứng loại trừ một hypothesis | Phụ thuộc telemetry coverage |
-| **Time to mitigate** | Khi impact được giảm đến mức đã định | Khác full recovery |
-| **Time to recover service** | Khi end-to-end business SLI đạt tiêu chí | Cần observation window |
-| **Time to establish business consistency** | Khi data/queues/transactions được đối soát | Có thể dài hơn network recovery |
-| **Unauthorized policy exceptions** | Còn rule tạm/quyền rộng nào sau incident | Cần audit toàn môi trường |
-| **Concurrent change count** | Bao nhiêu thay đổi chồng lên nhau khi điều tra | Không quy kết lỗi tự động |
-| **Evidence completeness** | Tỷ lệ cases có UTC/owner/hop/IDs | Không có log có thể do sensor gap |
-| **Handoff quality** | Người nhận có đủ impact, unknowns, next actions | Cần đánh giá định tính |
-| **Alert precision/coverage** | Dữ liệu có giúp đúng đội phản ứng? | Unknown cases và false negatives |
-| **Action item closure verified** | Các biện pháp phòng ngừa đã được kiểm thử? | Merge PR chưa đủ |
+| **Time to detect / acknowledge** | Symptom/alert to ownership pickup | Detection channels vary |
+| **Time to correct owner** | How quickly true technical leads engage | Don't reward shifting blame prematurely |
+| **Time to first discriminating evidence** | When evidence eliminates a hypothesis | Depends on telemetry coverage |
+| **Time to mitigate** | When impact drops below target threshold | Distinct from full recovery |
+| **Time to recover service** | When end-to-end business SLI passes criteria | Requires observation window |
+| **Time to establish business consistency** | When data/queues/transactions reconcile | Often lags network recovery |
+| **Unauthorized policy exceptions** | Lingering temporary rules/wide grants post-incident | Requires full environment audit |
+| **Concurrent change count** | Overlapping edits during triage | Avoid automatic fault attribution |
+| **Evidence completeness** | Share of cases with UTC/owner/hop/IDs | Missing logs may reflect sensor gaps |
+| **Handoff quality** | Do recipients get full impact, unknowns, and next steps? | Requires qualitative review |
+| **Alert precision / coverage** | Did data route the right team cleanly? | Unknowns and false negatives |
+| **Action item closure verified** | Were preventive controls tested end-to-end? | PR merge alone is insufficient |
 
-### 25.2. Phân biệt thời gian kỹ thuật và thời gian giao tiếp
+### 25.2. Separating Technical and Communication Milestones
 
-Ví dụ:
+Example:
 
 ~~~text
 10:00  User impact begins
@@ -1879,90 +1879,90 @@ Ví dụ:
 10:40  Observation criteria satisfied
 ~~~
 
-Đây là timeline giả lập. Nếu chỉ tính **10:12→10:15** là MTTR, báo cáo sẽ bỏ qua thời gian phát hiện và vấn đề dữ liệu tới 10:27. Nên trình bày **mốc riêng**: impact start, detect, mitigate, business recovery, verified closure.
+Simulated timeline. Reporting **10:12→10:15** alone as MTTR erases detection lag and transaction reconciliation lasting until 10:27. Report **distinct milestones**: impact start, detect, mitigate, business recovery, and verified closure.
 
-### 25.3. Tỷ lệ error và kiểm chứng vùng ảnh hưởng
+### 25.3. Error Rates and Scoping Affected Areas
 
-Một phép tính đơn giản:
+A simple formula:
 
 \[
 \text{error rate} =
-\frac{\text{requests được xác minh lỗi trong cửa sổ}}
-{\text{requests trong cùng cửa sổ, cùng nguồn đo}}
+\frac{\text{verified failed requests in window}}
+{\text{total requests in identical window and measurement source}}
 \]
 
-Điều kiện: nguồn đo phải rõ và **mẫu số cùng phạm vi**; không lấy **5xx từ ingress A** chia cho **total requests từ CDN ở cả ba regions**. Sự khác nhau về **sampling, retries, cache hits và synthetic/user traffic** cần được ghi rõ.
+Conditions: measurement source must be clear and **numerator/denominator must share exact scope**—never divide **5xx from ingress A** by **total CDN requests across three regions**. Account explicitly for **sampling, retries, cache hits, and synthetic vs. user traffic**.
 
-Với sự cố bảo mật, **việc không thấy data exfil logs** không tự tính được “0% breach probability”: nếu coverage thiếu hoặc data encrypted ngoài sensor, đó là **unknown**, không là negative evidence chắc chắn.
+In security incidents, **zero observed exfiltration logs** never yields "0% breach probability": if sensors lacked coverage or encrypted traffic bypassed inspection, it stays **unknown**, not proof of safety.
 
-### 25.4. KPI không nên biến thành công cụ phạt nhóm
+### 25.4. KPIs Must Never Become Weapons Against Teams
 
-Nếu nhóm bị đánh giá chỉ bằng **time-to-close ticket**, họ có động cơ đóng sớm, đẩy ticket sang người khác hoặc xóa unknowns. Chỉ số tốt cần khuyến khích:
+If teams are judged purely on **time-to-close tickets**, incentives shift toward premature closure, ticket hot-potatoes, and hiding unknowns. Good metrics reward:
 
-- Gọi đúng owner sớm.
-- Ghi chứng cứ có ranh giới.
-- Mitigation nhanh nhưng không nới security quá mức.
-- Business recovery đúng, kể cả data consistency.
-- Postmortem thẳng thắn về gaps.
+- Engaging the right owners early.
+- Recording bounded, accurate evidence.
+- Mitigating rapidly without weakening security controls.
+- Validating full business recovery, including data integrity.
+- Writing candid postmortems on system gaps.
 
-**Đo để cải thiện hệ thống và quy trình, không tìm người chịu lỗi bằng một con số.**
+**Measure to improve systems and workflows, never to punish individuals with a single metric.**
 
-## 26. Checklist điều phối: Trước, trong và sau sự cố
+## 26. Coordination Checklists: Before, During, and After Incidents
 
-### 26.1. Trước incident: Sẵn sàng
+### 26.1. Pre-Incident: Readiness
 
-| Kiểm tra | Câu hỏi | Bằng chứng mong đợi |
+| Check | Question | Expected Evidence |
 | --- | --- | --- |
-| **Service ownership** | Có business owner, on-call, network/platform/app owners? | Service catalog và escalation list |
-| **Dependency map** | Có FQDN, route, ingress, internal APIs, DB/queue/egress? | Architecture và change history |
-| **Trust boundaries** | TLS/mTLS/WAF/VPN/ZTNA/PKI ở hop nào? | Data path và cert/identity inventory |
-| **Control plane** | Ai sở hữu route, firewall, Kubernetes NetworkPolicy, Ingress? | IaC repo owners/change records |
-| **Runbooks** | Có DNS, TCP, TLS, 502, DDoS, egress, failover procedures? | Runbook links có reviewer |
-| **Observability** | Có log/flow/trace/request IDs và UTC time? | Synthetic tests và collector health |
-| **Permissions** | On-call có read-only evidence access? | RBAC/test run logs |
-| **Emergency changes** | Có approval/break-glass/rollback policy? | Change authority và drill |
-| **Data integrity** | Có business-level checks/idempotency/reconciliation? | Test tenant, synthetic transaction |
-| **Recovery objectives** | Có RTO/RPO và plan theo service/region? | DR plan được duyệt |
-| **Privacy/evidence** | PCAP, logs, tokens được phân quyền/retention? | Handling rules |
-| **Tabletop** | Đã tập giao tiếp liên đội và chuyển ca? | Exercise review/action items |
+| **Service ownership** | Business owners, on-call, and network/platform/app owners listed? | Service catalog and escalation roster |
+| **Dependency map** | FQDNs, routes, ingress, internal APIs, DB/queues/egress mapped? | Architecture docs and change history |
+| **Trust boundaries** | TLS/mTLS/WAF/VPN/ZTNA/PKI mapped per hop? | Data path and cert/identity inventory |
+| **Control plane** | Who owns routes, firewalls, K8s NetworkPolicies, Ingress? | IaC repo owners/change records |
+| **Runbooks** | Procedures ready for DNS, TCP, TLS, 502, DDoS, egress, failover? | Reviewed runbook links |
+| **Observability** | Logs/flows/traces/request IDs and UTC clocks active? | Synthetic checks and collector health |
+| **Permissions** | Does on-call hold read-only evidence access? | RBAC / audit test logs |
+| **Emergency changes** | Approvals, break-glass, and rollback rules set? | Change policy and drills |
+| **Data integrity** | Business checks, idempotency, and reconciliation ready? | Test tenant, synthetic transactions |
+| **Recovery targets** | RTO/RPO and regional plans documented? | Approved DR plans |
+| **Privacy / evidence** | PCAP/log/token access and retention controlled? | Handling rules |
+| **Tabletops** | Practiced cross-team comms and shift handovers? | Exercise reviews / action items |
 
-### 26.2. Trong incident: Điều phối và chứng minh
+### 26.2. During Incident: Coordination and Proof
 
-| Hạng mục | Điều kiện PASS |
+| Item | Pass Condition |
 | --- | --- |
-| **Incident declared** | Có ID, severity theo impact và IC |
-| **Named technical leads** | Network/Platform/Application có DRI khi liên quan |
-| **Scope** | Dịch vụ, users/regions/tenants, time window, SLI source rõ |
-| **Shared timeline** | Fact/hypothesis/action/decision có timestamps và evidence |
-| **Correct hop** | Có sơ đồ/request path và không trộn các TLS/ingress legs |
-| **Source attribution** | NAT/Pod UID/VPN/identity theo đúng thời điểm |
-| **Network evidence** | DNS/flow/route/TCP/TLS/WAF theo tầng |
-| **Platform evidence** | Resource/controller/runtime/CNI/mesh effective state |
-| **Application evidence** | Request/trace/dependency/business transaction state |
-| **Security assessment** | Nghi threat thì gọi IR và bảo toàn evidence đúng mức |
-| **Change control** | Mọi thay đổi có scope, approver, owner, verification, rollback |
-| **Narrow mitigation** | Không nới allow all, không bỏ TLS auth hoặc xóa data tùy tiện |
-| **Cross-team verification** | Positive test nghiệp vụ và negative security tests khi phù hợp |
-| **Communication** | Update đúng fact/unknown, có người chịu trách nhiệm |
-| **Telemetry gaps** | Mất logs/sampling/clock skew được ghi rõ |
+| **Incident declared** | ID, impact-driven severity, and IC assigned |
+| **Named technical leads** | Network/Platform/Application DRIs assigned as relevant |
+| **Scope** | Services, users/regions/tenants, time window, SLI source specified |
+| **Shared timeline** | Facts/hypotheses/actions/decisions logged with timestamps and evidence |
+| **Correct hop** | Path diagram clear; distinct TLS/ingress legs not mixed up |
+| **Source attribution** | NAT/Pod UID/VPN/identity resolved for event timestamps |
+| **Network evidence** | DNS/flow/route/TCP/TLS/WAF evidence layered cleanly |
+| **Platform evidence** | Resources, controllers, runtime, CNI/mesh effective state checked |
+| **Application evidence** | Requests, traces, dependencies, business transaction state checked |
+| **Security assessment** | IR engaged and evidence protected whenever threat suspected |
+| **Change control** | Every edit has scope, approver, owner, verification, rollback |
+| **Narrow mitigation** | No allow-all openings, disabled TLS auth, or arbitrary data wipes |
+| **Cross-team checks** | Business positive tests and security negative tests run where fit |
+| **Communication** | Updates state facts/unknowns accurately with accountable owners |
+| **Telemetry gaps** | Dropped logs, sampling, and clock skew explicitly noted |
 
-### 26.3. Sau mitigation: Chưa đóng vội
+### 26.3. Post-Mitigation: Do Not Close Too Early
 
-| Hạng mục | Điều kiện nghiệm thu |
+| Item | Acceptance Condition |
 | --- | --- |
-| **Technical recovery** | Network route/TLS/ingress/Pod health được xác minh |
-| **Business recovery** | Real/synthetic workflow và data integrity đạt yêu cầu |
-| **Security invariants** | WAF/firewall/mTLS/egress/private origin vẫn theo policy |
-| **Regional coverage** | Những zones/regions/tenants bị ảnh hưởng đã được đo |
-| **Queue/retry reconciliation** | Pending jobs/duplicate operations được xử lý an toàn |
-| **Observation window** | SLO và errors ổn định theo điều kiện IC/business owner |
-| **Exception lifecycle** | Temporary rules/tokens có expiry và owner |
-| **Stakeholder update** | Không còn thông tin trái nhau hoặc hứa hẹn không có bằng chứng |
-| **Evidence retention** | Logs/PCAP/case artifacts bảo vệ theo chính sách |
-| **Postmortem** | Có timeline, nguyên nhân/contributing factors/unknowns |
-| **Action plan** | DRI + priority + verification test cho follow-up |
+| **Technical recovery** | Network routes/TLS/ingress/Pod health verified |
+| **Business recovery** | Real/synthetic workflows and data integrity pass |
+| **Security invariants** | WAF/firewalls/mTLS/egress/private origins match policy |
+| **Regional coverage** | Every impacted zone/region/tenant measured |
+| **Queue / retry reconciliation** | Pending jobs/duplicates resolved safely |
+| **Observation window** | SLOs and errors stable per IC/business owner criteria |
+| **Exception lifecycle** | Temporary rules/tokens have expirations and owners |
+| **Stakeholder update** | No conflicting messages or unsupported promises remain |
+| **Evidence retention** | Logs/PCAPs/artifacts stored under retention policy |
+| **Postmortem** | Timeline, causes/contributing factors, and unknowns documented |
+| **Action plan** | DRIs, priorities, and verification tests assigned |
 
-### 26.4. Mẫu biên bản bàn giao cuối ca
+### 26.4. End-of-Shift Handover Template
 
 ~~~text
 INCIDENT:
@@ -1997,262 +1997,262 @@ NEXT:
   task owner, checkpoint UTC, communication owner, pending approval
 ~~~
 
-Không điền **token, customer secrets hay private key** vào biên bản. Nếu evidence cần quyền cao, để **link/ref tới kho đã phân quyền**.
+Never put **tokens, customer secrets, or private keys** into handover notes. For restricted evidence, paste **links/references to the access-controlled store**.
 
-### 26.5. Những câu hỏi IC nên hỏi ở mỗi checkpoint
+### 26.5. Questions the IC Should Ask at Every Checkpoint
 
-1. **Điều gì đã thay đổi trong impact so với checkpoint trước?**
-2. **Thông tin nào là fact, hypothesis, unknown?**
-3. **Bằng chứng nào giúp loại trừ hoặc xác nhận hypothesis ưu tiên?**
-4. **Có thao tác nào đang làm khác với change plan không?**
-5. **Thay đổi nào vừa được triển khai, và ai đã kiểm chứng nó ở data plane?**
-6. **Có rủi ro bảo mật hoặc dữ liệu nào mới xuất hiện?**
-7. **Có cần mời owner mới hoặc escalation sang provider/IR không?**
-8. **Next action/owner/checkpoint là gì?**
+1. **What changed in user impact since the last checkpoint?**
+2. **Which points are facts, hypotheses, or unknowns?**
+3. **Which evidence rules out or confirms our top hypothesis?**
+4. **Is any work deviating from the agreed change plan?**
+5. **What change just landed, and who verified it on the data plane?**
+6. **Have any new security or data integrity risks surfaced?**
+7. **Do we need another owner or escalation to a vendor/IR?**
+8. **What are the next action, owner, and checkpoint time?**
 
-Nếu không có bằng chứng mới, **đừng lặp vô hạn “mọi người đang kiểm tra”**. IC cần chuyển sang một test phân biệt tốt hơn, bổ sung sensor/owner hoặc đánh giá mitigation được kiểm soát.
+When no fresh evidence arrives, **do not loop endlessly on "everyone is checking."** Shift to a sharper discriminating test, add missing visibility/owners, or weigh a controlled mitigation.
 
-## 27. Câu hỏi tự kiểm tra và đáp án
+## 27. Knowledge Check Questions and Answers
 
-**1. Vì sao sự cố HTTP 502 không thể tự gán cho Network team?**
+**1. Why can't an HTTP 502 incident automatically be assigned solely to Network?**
 
-502 có thể do gateway không kết nối/nhận được response hợp lệ từ upstream vì **CNI policy, backend unavailable, TLS upstream sai, timeout hoặc app behavior**. Cần xác định hop phát status, flow và app logs.
+502 means a gateway failed connecting to or reading a valid response from upstream, which can stem from **CNI policy, unavailable backends, broken upstream TLS, timeouts, or app behavior**. Always check which hop issued the status alongside flow and app logs.
 
-**2. Incident Commander có cần là người hiểu TCP/TLS sâu nhất không?**
+**2. Must the Incident Commander be the deepest expert in TCP/TLS?**
 
-Không nhất thiết. IC chịu trách nhiệm **mục tiêu, owner, quyết định, nhịp cập nhật và phối hợp**, huy động technical leads cho phân tích chuyên sâu.
+Not necessarily. The IC owns **goals, owners, decisions, update cadence, and coordination**, mobilizing technical leads for deep domain diagnostics.
 
-**3. Network lead nên cung cấp gì ngoài “ping thành công”?**
+**3. What must the Network lead supply beyond "ping works"?**
 
-Source/destination, routes, ports, firewall/NAT verdicts, TCP/TLS observations, time window, sensor point và phạm vi chưa đo.
+Source/destination, routes, ports, firewall/NAT verdicts, TCP/TLS observations, time window, sensor points, and unmeasured segments.
 
-**4. Pod Ready có chứng minh ứng dụng nhận được request từ ingress không?**
+**4. Does Pod Ready prove the application receives requests from ingress?**
 
-Không. Readiness có thể PASS ngay cả khi NetworkPolicy/Service endpoints/mesh chặn đường từ ingress tới Pod.
+No. Readiness can pass even when a NetworkPolicy, Service endpoint mismatch, or service mesh blocks traffic between ingress and the Pod.
 
-**5. Application team cần xác minh gì sau khi network route được khôi phục?**
+**5. What must Application verify once network routing is restored?**
 
-Business transaction success, idempotency, queue backlog, data integrity, application authorization và tenant/region coverage.
+Business transaction success, idempotency, queue backlogs, data integrity, application authorization, and full tenant/region coverage.
 
-**6. RACI có nghĩa A và R phải luôn là cùng người?**
+**6. Does RACI require A and R to always be the same person?**
 
-Không. A chịu trách nhiệm cuối; R thực hiện. Trong bảng minh họa có thể cùng một nhóm A/R, nhưng mỗi quyết định nên có **một A rõ**.
+No. A holds final accountability; R executes the work. Illustrative tables may pair A/R for one team, yet every decision needs **one clear A**.
 
-**7. DRI dùng để làm gì?**
+**7. What is a DRI for?**
 
-Chỉ rõ một người chịu trách nhiệm **đầu việc cụ thể** và báo kết quả, tránh công việc treo giữa các nhóm.
+Assigning one accountable individual to **a specific task** and reporting outcomes so work never falls between teams.
 
-**8. Fact khác hypothesis như thế nào?**
+**8. How does a fact differ from a hypothesis?**
 
-Fact là observation có nguồn và thời gian; hypothesis là giải thích chưa xác minh. Ví dụ CNI **DROPPED** là fact tại hook; “do revision mới gây ra” cần tương quan thêm.
+A fact is an observation tied to source and timestamp; a hypothesis is an unverified explanation. CNI **DROPPED** at a hook is a fact; "caused by the new revision" requires correlation.
 
-**9. Tại sao không nên thay firewall, restart Pods và rollback app cùng một phút nếu không bắt buộc?**
+**9. Why avoid changing firewalls, restarting Pods, and rolling back apps in the same minute unless forced?**
 
-Các thay đổi đồng thời làm khó xác định tác dụng, có thể phá evidence và tăng blast radius. Cần kế hoạch, owner, verification và ghi chronology.
+Concurrent changes obscure what worked, destroy forensic state, and enlarge blast radius. Sequence changes with owners, verification, and chronology.
 
-**10. Security lead cần tham gia khi nào?**
+**10. When must Security lead join?**
 
-Khi có nghi **compromise, data exposure, identity misuse, policy bypass hoặc containment** ảnh hưởng bảo mật; security cũng có thể tham vấn về các thay đổi rủi ro cao.
+Whenever **compromise, data exposure, identity misuse, policy bypass, or security-impacting containment** is suspected; also consult on high-risk boundary changes.
 
-**11. NetworkPolicy object có tự chứng minh traffic bị chặn không?**
+**11. Does a NetworkPolicy object prove traffic is blocked?**
 
-Không. CNI phải thực thi ở data plane; cần flow verdict và negative/positive test đúng source/dest.
+No. The CNI must enforce it on the data plane; inspect flow verdicts and positive/negative tests on exact source/destination pairs.
 
-**12. Vì sao cần Pod UID thay vì chỉ IP?**
+**12. Why track Pod UIDs instead of just Pod IPs?**
 
-Pod IP có thể được tái sử dụng; phải gắn identity theo event time và owner/revision.
+Pod IPs get reused; tie behavior to event-time identity, workload owner, and revision.
 
-**13. Vì sao không lấy một public NAT IP làm bằng chứng một user cụ thể?**
+**13. Why never treat one public NAT IP as proof of a single user?**
 
-Nhiều workloads/endpoints có thể chia sẻ địa chỉ qua NAT; cần original tuple, mapping và identity tương ứng thời điểm.
+Many workloads/clients share NAT gateways; correlate original tuples, translation logs, and event-time identity.
 
-**14. SNI và TCP handshake thành công có chứng minh HTTP request đến app không?**
+**14. Do SNI and a completed TCP handshake prove HTTP reached the app?**
 
-Không. TLS có thể chưa hoàn tất, proxy/mesh có thể chặn, và SNI chỉ là hostname đề xuất.
+No. TLS may fail afterward, proxies/meshes may block traffic, and SNI is only the requested hostname.
 
-**15. HTTP 403 sau TLS handshake có nhất thiết là firewall deny không?**
+**15. Does HTTP 403 after a TLS handshake always mean a firewall deny?**
 
-Không. Nó có thể do WAF, gateway, mesh hoặc application authorization; phải xác định nơi phát ra.
+No. WAFs, gateways, meshes, or application authorization can emit 403; identify the emitting hop.
 
-**16. Sự khác nhau giữa mitigation và recovery?**
+**16. What separates mitigation from recovery?**
 
-Mitigation giảm hậu quả, có thể chưa xử lý hết nguyên nhân/data backlog; recovery xác minh dịch vụ và giao dịch trở lại mức chấp nhận theo tiêu chí.
+Mitigation reduces harm without necessarily clearing root causes or backlogs; recovery proves service and transactions meet criteria reliably.
 
-**17. Vì sao rollback NetworkPolicy cần negative test?**
+**17. Why must rolling back a NetworkPolicy include negative tests?**
 
-Để chắc không mở lại admin/egress path trái chính sách trong khi khôi phục kết nối hợp lệ.
+To guarantee restoring valid connectivity didn't inadvertently reopen restricted admin or egress paths.
 
-**18. Có nên disable toàn bộ mTLS để chữa certificate lỗi trong production không?**
+**18. Should production mTLS be disabled entirely to fix a certificate outage?**
 
-Không. Cần xác minh CA/cert/trust/identity đúng hop và dùng repair hoặc rollback được phê duyệt, giữ peer authentication.
+No. Diagnose the CA/cert/trust/identity mismatch at the exact hop and apply targeted repair or approved rollback while retaining peer authentication.
 
-**19. Vì sao một certificate error cần phân biệt client→ingress và ingress→backend?**
+**19. Why separate client→ingress from ingress→backend on certificate errors?**
 
-Đó là các TLS sessions khác nhau với certificates/truststores/owners khác nhau. Sửa sai hop không khắc phục sự cố.
+They are distinct TLS legs with separate certificates, truststores, and owners. Fixing the wrong leg wastes time.
 
-**20. Một flow DROPPED có chứng minh mọi đường ra của workload đều bị chặn không?**
+**20. Does one DROPPED flow prove all outbound paths from a workload are blocked?**
 
-Không. Nó chỉ là verdict tại observation point; còn IPv6, alternate NIC, NAT/peering và routes khác.
+No. It covers only one observation point; IPv6, secondary NICs, NAT/peering, or alternate routes may still allow traffic.
 
-**21. DDoS và retry storm có thể tạo dashboard giống nhau thế nào?**
+**21. How can a DDoS and a retry storm look alike on dashboards?**
 
-Cùng tăng request rate, latency, errors và pressure. Cần xem user/session context, client retries, backend dependency, edge mitigation và business traffic.
+Both spike request rates, latency, errors, and resource pressure. Separate them via session/user validity, client retry patterns, backend bottlenecks, edge signals, and business campaigns.
 
-**22. Khi suspect exfiltration, outbound bytes lớn có phải bằng chứng dữ liệu nhạy cảm bị lấy không?**
+**22. When exfiltration is suspected, do large `bytes_out` prove sensitive data left?**
 
-Không. Có thể là backup/job hợp lệ; cần app data-access logs, DLP, destination resource audit, source attribution và evidence preservation.
+No. It could be a valid backup or export job; correlate app data-access logs, DLP, target audits, source identity, and preserve evidence.
 
-**23. Vì sao IC cần phân biệt hành động containment với restoration?**
+**23. Why must the IC separate containment actions from restoration actions?**
 
-Containment giảm khả năng gây hại, restoration phục hồi dịch vụ; một số cách phục hồi có thể mở lại đường tấn công, còn containment có thể giảm availability.
+Containment curbs threats, while restoration restores availability; some restorations reopen attack paths, whereas containment can reduce availability.
 
-**24. Khi provider báo sự cố đã kết thúc, có nên đóng incident ngay?**
+**24. When a vendor marks an outage resolved, should you close your incident right away?**
 
-Không. Cần đo **synthetic/business tests, error rates và data queues** tại môi trường của mình, không chỉ dựa provider status.
+No. Validate **synthetic/business tests, error rates, and queues** in your own environment first.
 
-**25. Failover sang region B có được coi thành công chỉ vì DNS trỏ sang B?**
+**25. Is failover to region B successful as soon as DNS points to B?**
 
-Không. Phải xác minh traffic đến B, platform capacity, cert/identity, dữ liệu replication state, RTO/RPO và business operations.
+No. Verify traffic reaching B, platform capacity, certs/identities, replication lag, RTO/RPO, and live business transactions.
 
-**26. Vì sao RPO quan trọng trong network failover?**
+**26. Why does RPO matter during network failover?**
 
-Vì đường mạng đã phục hồi ở B có thể vẫn không có dữ liệu mới nhất, dẫn đến mất hoặc lệch trạng thái giao dịch; cần chiến lược consistency.
+Restoring network paths to B may still expose stale or incomplete data, causing lost or conflicting transactions; manage consistency intentionally.
 
-**27. Khi traces không có request ID, có kết luận request không tới application không?**
+**27. When traces lack a request ID, can you conclude the request never reached the app?**
 
-Chưa chắc. Instrumentation/log pipeline có thể mất/sampling; cần xác minh logging health và bằng chứng ở các hop khác.
+Not reliably. Sampling, instrumentation, or log pipeline issues can hide traces; verify logging health and upstream/downstream hops.
 
-**28. Vì sao một incident cần timeline UTC?**
+**28. Why keep timelines in UTC?**
 
-Để tương quan logs giữa edge, Kubernetes, endpoints và app. Còn phải kiểm tra clock sync/ingest lag, không chỉ đổi timezone nhãn.
+To correlate edge, Kubernetes, endpoint, and app logs cleanly—still verifying clock sync and ingest lag rather than just converting labels.
 
-**29. Tại sao không dùng client request ID tùy ý làm identity tin cậy?**
+**29. Why never trust arbitrary client request IDs as authoritative identity?**
 
-Client có thể gửi ID giả hoặc trùng; gateway/telemetry phải xác minh hoặc tạo trusted correlation identifier nếu dùng cho audit.
+Clients can spoof or collide IDs; gateways must validate or mint trusted correlation IDs for auditing.
 
-**30. Security invariant là gì trong rollout khẩn cấp?**
+**30. What is a security invariant during emergency rollouts?**
 
-Là điều kiện bảo mật không được đánh đổi, ví dụ chỉ cho ingress→backend/8443 nhưng admin zone vẫn denied và origin không public.
+A non-negotiable security boundary—for example, allowing ingress→backend/8443 while keeping admin zones denied and origins private.
 
-**31. Khi nào có thể kết thúc incident nếu root cause chưa được tìm đầy đủ?**
+**31. When can an incident close before root cause is 100% finished?**
 
-Khi service ổn định theo tiêu chí, data/security risk được kiểm soát, còn investigation/follow-up có owner rõ; closure phối hợp khác kết thúc mọi nghiên cứu.
+When service meets recovery criteria, data/security risks are controlled, and follow-up investigation has an explicit owner; coordination closure differs from ending all deep research.
 
-**32. Postmortem nên tránh điều gì?**
+**32. What should a postmortem avoid?**
 
-Tránh quy trách nhiệm con người dựa trên hậu nghiệm, bỏ qua evidence trái chiều, hoặc đóng action items chỉ vì đã có PR; cần nhìn system/process gaps.
+Blaming individuals using hindsight, ignoring counter-evidence, or closing actions on PR merges; inspect systemic and process gaps instead.
 
-**33. Vì sao đo MTTR không đủ đánh giá phối hợp?**
+**33. Why is MTTR alone inadequate for grading coordination?**
 
-Vì MTTR có nhiều định nghĩa và có thể bỏ qua detection, business consistency, security exceptions và chất lượng handoff.
+Definitions vary and MTTR misses detection gaps, data reconciliation, lingering security exceptions, and handover quality.
 
-**34. Bằng chứng nào chứng minh phục hồi end-to-end tốt hơn một lệnh ping?**
+**34. What proves end-to-end recovery better than ping?**
 
-Network/TLS verification, ingress/backend request correlation, application business synthetic transaction, data integrity check và observation window.
+Network/TLS verification, ingress/backend request correlation, synthetic business transactions, data integrity checks, and a clean observation window.
 
-**35. Tại sao cùng một sự cố có thể cần Security, DBA, PKI hoặc provider ngoài ba đội?**
+**35. Why might one incident require Security, DBAs, PKI, or vendors beyond the three core teams?**
 
-Vì ranh giới sở hữu có thể ở **identity, dữ liệu, certificate trust, external service**; IC cần gọi owner thực thay vì ép ba đội xử lý mọi thứ.
+Ownership often sits across **identity, data stores, certificate trust, or external services**; the IC engages real owners rather than forcing three teams to guess.
 
-**36. Cần gửi gì khi handoff ca trực?**
+**36. What belongs in a shift handover?**
 
-Incident ID/severity, current impact, facts/hypotheses, changes and revisions, owners, pending tests, known gaps, rollback triggers và next checkpoint.
+Incident ID/severity, current impact, facts/hypotheses, deployed changes/revisions, owners, pending tests, known gaps, rollback triggers, and next checkpoint.
 
-**37. Vì sao không nên coi “log không có sự kiện” là bằng chứng không có tấn công?**
+**37. Why never treat "no events in logs" as proof of zero attack?**
 
-Sensor có thể không phủ, logs có thể bị sampling/mất, routing có thể bypass; phải ghi coverage và confidence.
+Sensors may lack coverage, sample, drop traffic, or miss alternate routes; document coverage and confidence.
 
-**38. Mỗi change trong incident nên có những thành phần nào?**
+**38. What elements belong in every incident change?**
 
-Owner, approval, exact scope, expected benefit, security/business risks, rollback condition, positive/negative tests và applied revision.
+Owner, approval, exact scope, expected benefit, security/business risks, rollback trigger, positive/negative tests, and deployed revision.
 
-**39. Một service hoàn toàn hết 5xx có chắc không còn hậu quả?**
+**39. Once HTTP 5xx drops to zero, is all impact over?**
 
-Không. Queue backlog, retries, pending payments, data loss hoặc security bypass tạm thời có thể tồn tại.
+No. Queue backlogs, duplicate retries, pending payments, data inconsistencies, or temporary security bypasses may linger.
 
-**40. Thế nào là điều phối liên đội tốt?**
+**40. What defines strong cross-team coordination?**
 
-Có **một IC, owners rõ, dữ kiện có điểm đo và thời gian, phép thử phân biệt, thay đổi hẹp có kiểm chứng, phục hồi nghiệp vụ và postmortem có trách nhiệm**; không phải số cuộc gọi hay số ticket được chuyển.
+**One IC, clear owners, location- and time-bound facts, discriminating tests, scoped verified changes, real business recovery, and accountable postmortems**—not call count or ticket bounces.
 
-## 28. Những hiểu lầm cần tránh
+## 28. Misconceptions to Avoid
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Reality |
 | --- | --- |
-| “Có HTTP 502 nghĩa Network team phải sửa.” | 502 có thể phát từ proxy khi upstream lỗi vì route, mTLS, CNI, backend hoặc app. |
-| “Network ping OK là network không có vấn đề.” | ICMP reachability không xác minh TCP port/TLS/HTTP/identity. |
-| “Application logs không có request nên chắc không liên quan app.” | Có thể do proxy/CNI chặn hoặc logging thiếu; cần correlation và business dependency. |
-| “Pod Running/Ready là business healthy.” | Readiness chỉ theo probe, không bảo đảm end-to-end transaction. |
-| “Có NetworkPolicy object là packet bị chặn.” | CNI/host/network datapath phải thực thi, cần flow verdict và tests. |
-| “Control plane báo healthy nghĩa data plane healthy.” | Config/API status có thể khác packet forwarding thực. |
-| “IP source trong cloud log luôn là user/workload gốc.” | NAT, forwarder, proxy và Pod IP reuse có thể che identity. |
-| “Một TCP connection = một HTTP request.” | HTTP/2 multiplexing và keep-alive có thể dùng chung connection. |
-| “TLS ServerHello nghĩa client đã tin certificate.” | Certificate verification xảy ra theo client profile và các bước sau. |
-| “HTTP 403 chắc do firewall.” | Có thể do WAF, gateway, mesh hoặc app authorization. |
-| “Một nhóm phải tìm root cause trước khi gọi nhóm khác.” | Gọi đúng owner sớm giúp tạo evidence song song và giảm blind spots. |
-| “IC phải tự chạy mọi lệnh.” | IC điều phối, owners thực thi trong phạm vi quyền. |
-| “IC có quyền xóa mọi firewall rule khi khẩn cấp.” | Authorization/change controls vẫn áp dụng; cần thẩm quyền phù hợp. |
-| “Ai khai báo incident thì phải sửa tận gốc.” | Reporter khác technical owner; IC và DRIs phân vai theo evidence. |
-| “Có RACI rồi không cần trao đổi.” | RACI phải được dùng thành action owner/checkpoint/verification thật. |
-| “Càng nhiều người cùng sửa càng nhanh.” | Concurrent uncontrolled changes tăng blast radius và mất causal evidence. |
-| “Rollback policy cũ luôn an toàn.” | Revision cũ có thể mở lại quyền không cần thiết hoặc lỗi bảo mật. |
-| “Tắt WAF/mTLS là cách debug hợp lý nhất.” | Làm giảm security; ưu tiên sửa route/cert/policy hẹp, có lab/approval. |
-| “Nới 0.0.0.0/0 cho xong incident, sau sửa.” | Một bypass rộng có thể tồn tại lâu; cần least privilege, expiry và audit. |
-| “Containment và recovery luôn cùng mục tiêu.” | Containment giảm threat, recovery tăng availability; phải cân bằng risk. |
-| “Restart Pods không ảnh hưởng forensic evidence.” | Có thể xóa ephemeral state, logs hoặc active connections. |
-| “Giữ evidence nghĩa không được khôi phục dịch vụ.” | Cần cân bằng bảo vệ khách hàng và bảo toàn bằng chứng theo incident authority. |
-| “Một flow DROPPED chứng minh mọi luồng đều bị deny.” | Chỉ chứng minh verdict tại một observation point. |
-| “Bytes out tăng nghĩa đã có exfiltration.” | Cần data audit, process/identity, destination và content evidence. |
-| “Provider status xanh là ứng dụng mình đã recovered.” | Phải xác minh route, API business tests và queue/data state nội bộ. |
-| “Đổi DNS sang region B nghĩa đã hoàn tất failover.” | Cần kiểm chứng traffic steering, cert, workload capacity và RPO/RTO. |
-| “HTTP 200 nghĩa giao dịch thanh toán hoàn tất đúng.” | Business integrity, queue events, idempotency và đối soát có thể vẫn lỗi. |
-| “Mọi retry sẽ giúp hệ thống hồi phục.” | Retry storms có thể tăng overload và gây xử lý trùng. |
-| “Giảm DDoS traffic 70% tức mitigation thành công.” | Cần kiểm tra legitimate-user errors và business availability. |
-| “Không thấy log chứng tỏ không có request/attack.” | Log pipeline/sampling/coverage gaps có thể che events. |
-| “Sửa tất cả faults cùng lúc giúp nhanh hơn.” | Khó phân biệt tác dụng, làm khó rollback và điều tra root cause. |
-| “Một thông báo incident phải đoán đúng nguyên nhân.” | Chỉ thông báo facts, scope, unknowns và actions được xác minh. |
-| “Chuyển ticket là đã handoff.” | Người nhận cần đủ owner, impact, timeline, changes, unknowns và checkpoint. |
-| “Đóng incident nghĩa không còn investigation.” | Follow-up có owner vẫn có thể tiếp tục sau business recovery. |
-| “Postmortem là tìm ai cấu hình sai.” | Phân tích cần tìm cả guardrail, detection, review và process gaps. |
-| “Merge PR là action item đã được kiểm chứng.” | Cần validate behavior ở môi trường đúng. |
-| “MTTR thấp luôn chứng minh IR tốt.” | Có thể bỏ qua data consistency, security bypass và false closure. |
-| “Một chuẩn runbook áp được mọi tổ chức.” | Roles, assets, SLO, legal/privacy và change authority phải theo tổ chức. |
+| "HTTP 502 means Network must fix it." | 502 comes from a proxy seeing upstream failure due to routes, mTLS, CNI, backend state, or app issues. |
+| "Ping OK proves the network is fine." | ICMP reachability doesn't validate TCP ports, TLS, HTTP, or identity. |
+| "App logs lack the request, so app is unrelated." | Upstream proxies/CNI may have blocked it or logging dropped it; correlate and verify business dependencies. |
+| "Pods Running/Ready means business healthy." | Readiness checks a probe, not end-to-end business transactions. |
+| "A NetworkPolicy object proves packets drop." | CNI/host/network data planes must enforce it; check flow verdicts and tests. |
+| "Healthy control plane means healthy data plane." | API config state can diverge from live packet forwarding. |
+| "Cloud source IP always identifies the real caller." | NAT, forwarders, proxies, and recycled Pod IPs mask identity. |
+| "One TCP connection equals one HTTP request." | HTTP/2 multiplexing and keep-alive reuse connections. |
+| "TLS ServerHello means the client trusts the cert." | Certificate validation occurs in client verification steps afterward. |
+| "HTTP 403 is definitely the firewall." | It may come from WAF, gateway, mesh, or app authorization. |
+| "One team must solve root cause before paging others." | Engaging owners early creates parallel evidence and closes blind spots. |
+| "The IC runs every diagnostic command personally." | The IC coordinates while authorized owners execute in their domains. |
+| "The IC can delete any firewall rule in an emergency." | Change/security authorization still holds; escalate for high-risk approvals. |
+| "Whoever filed the incident must fix root cause." | Reporters differ from technical owners; IC and DRIs route by evidence. |
+| "Having a RACI eliminates talking." | RACI must translate into live action owners, checkpoints, and verifications. |
+| "More hands changing things simultaneously goes faster." | Concurrent uncoordinated edits widen blast radius and destroy causal proof. |
+| "Rolling back to an older policy is always safe." | Older revisions may re-expose security gaps or outdated permissions. |
+| "Disabling WAF/mTLS is the fastest debug step." | It weakens security; fix narrow routes/certs/policies under approval. |
+| "Open `0.0.0.0/0` now and clean up later." | Broad bypasses tend to linger; uphold least privilege, expiry, and audit. |
+| "Containment and recovery share identical goals." | Containment curbs threat while recovery restores availability; balance risks carefully. |
+| "Restarting Pods won't hurt forensic evidence." | Restarts wipe ephemeral state, logs, and active sockets. |
+| "Preserving evidence forbids recovering services." | Balance customer protection and evidence preservation per incident authority. |
+| "One DROPPED flow proves all egress is blocked." | It reflects only one observation point. |
+| "High `bytes_out` proves exfiltration." | Verify data audits, process/identity, destinations, and payload clues. |
+| "Green vendor status means our app recovered." | Verify internal paths, business API tests, and queues/data consistency. |
+| "Flipping DNS to region B completes failover." | Verify traffic arrival, certs, capacity, and RPO/RTO state. |
+| "HTTP 200 proves payment completed cleanly." | Business integrity, queue events, idempotency, and reconciliation may still be broken. |
+| "More retries help systems recover." | Retry storms amplify overload and trigger duplicates. |
+| "Cutting DDoS volume 70% means mitigation worked." | Check legitimate user errors and real business availability. |
+| "No logs means no requests or attacks happened." | Pipeline gaps, sampling, or blind spots may hide activity. |
+| "Fixing every suspected flaw at once saves time." | Obscures causality, complicates rollback, and slows true root-cause clarity. |
+| "Incident comms must guess the cause early." | Share strictly verified facts, scope, unknowns, and active steps. |
+| "Reassigning a ticket equals handover." | Recipients need owners, impact, timeline, changes, unknowns, and checkpoints. |
+| "Closing the incident stops investigation." | Follow-up tracks with owners continue after business recovery. |
+| "Postmortems exist to find who misconfigured it." | Look at guardrails, detection, review gates, and process gaps. |
+| "Merging a PR closes the action item." | Verify actual behavior in target environments. |
+| "Low MTTR always proves strong IR." | It can mask data corruption, security bypasses, and premature closure. |
+| "One runbook template fits all companies." | Roles, assets, SLOs, legal duties, and approvals must match your organization. |
 
-## 29. Tổng kết
+## 29. Summary
 
-**Điều phối giữa network, platform và application team** là năng lực xử lý **một incident xuyên nhiều tầng** mà không làm mất dấu bằng chứng hoặc mở thêm rủi ro bảo mật trong khi phục hồi. Mục tiêu của ba nhóm không phải chứng minh tầng của mình “không lỗi”, mà là cùng trả lời:
+**Coordinating network, platform, and application teams** means resolving **cross-layer incidents** without losing forensic trails or introducing new security gaps while restoring service. The three teams' goal is not proving their layer is "blameless," but jointly answering:
 
-> **Dịch vụ bị ảnh hưởng thế nào, packet/request dừng ở đâu, chính sách hay dependency nào tác động, thay đổi nào an toàn nhất và bằng chứng nào xác nhận người dùng cùng dữ liệu đã phục hồi?**
+> **How is the service impacted, where do packets/requests stop, which policy or dependency broke it, what is the safest fix, and what evidence proves users and data have recovered?**
 
-Các nguyên tắc cốt lõi:
+Core principles:
 
-1. **Một đầu mối điều phối:** IC quản lý severity, ưu tiên, owners, timeline và quyết định; technical leads chịu trách nhiệm chuyên môn theo phạm vi.
-2. **RACI và DRI rõ ràng:** mỗi thay đổi/hypothesis có người chịu trách nhiệm, quyền thao tác, checkpoint và bằng chứng cần gửi.
-3. **Bản đồ luồng end-to-end:** DNS, VPN/ZTNA, firewall/NAT, WAF/LB, Kubernetes ingress/CNI, mesh mTLS, API và database là các hop khác nhau.
-4. **Không kết luận vượt dữ liệu:** TCP ACK không chứng minh TLS, Pod Ready không chứng minh business khỏe, HTTP 502 không mặc định do network.
-5. **Một timeline và nguồn phối hợp chung:** sự kiện UTC, source/hop, policy/deployment revision, fact/hypothesis/unknown, evidence refs và correlation IDs.
-6. **Phép thử phân biệt thay vì đổ lỗi:** network tìm flow/path, platform tìm runtime/enforcement, application tìm request/transaction và cùng xác minh.
-7. **Containment/rollback có giới hạn:** mỗi production change cần thẩm quyền, scope, security invariants, positive/negative tests và rollback condition.
-8. **Bảo vệ bằng chứng và dữ liệu:** khi nghi xâm nhập, phối hợp IR/PKI/Identity/Legal thích hợp; không coi log gap hoặc traffic bytes là kết luận data breach.
-9. **Phục hồi thật:** kiểm tra ứng dụng end-to-end, quyền truy cập, tính toàn vẹn giao dịch, queues, replication, không chỉ trạng thái network hay Pod.
-10. **Cải tiến dựa trên bằng chứng:** postmortem không đổ lỗi, action items có DRI và test, tabletop và service catalog được duy trì.
+1. **One command focal point:** IC manages severity, priorities, owners, timeline, and decisions; technical leads execute domain analysis.
+2. **Clear RACI and DRIs:** every change or hypothesis has an accountable owner, authority, checkpoint, and required evidence.
+3. **End-to-end flow map:** DNS, VPN/ZTNA, firewall/NAT, WAF/LB, Kubernetes ingress/CNI, mesh mTLS, APIs, and databases are distinct hops.
+4. **Never claim beyond your data:** TCP ACK doesn't prove TLS, Pod Ready doesn't prove business health, and HTTP 502 isn't automatically network.
+5. **One shared timeline and source of truth:** UTC timestamps, sensor/hop, policy/deployment revisions, fact/hypothesis/unknown, evidence refs, and correlation IDs.
+6. **Discriminating tests over blame:** Network checks flows/paths, Platform checks runtime/enforcement, Application checks requests/transactions, and everyone cross-verifies.
+7. **Bounded containment and rollback:** every production change requires authority, scope, security invariants, positive/negative tests, and rollback triggers.
+8. **Protect evidence and data:** engage IR/PKI/Identity/Legal when compromise is suspected; never equate log gaps or byte counters with confirmed breach conclusions.
+9. **True business recovery:** test end-to-end flows, authorization, transaction integrity, queues, and replication—beyond network or Pod green lights.
+10. **Evidence-backed improvement:** blameless postmortems, tested action items with DRIs, regular tabletops, and accurate service catalogs.
 
-Trong học phần **SECURITY_NETWORK_SECURITY**, kỹ năng này kết nối **network segmentation, firewall, VPN, IDS/IPS, DNS, TLS/PKI, packet capture, cloud/Kubernetes networking, telemetry và network incident response** thành một quy trình vận hành thống nhất. Một đội vận hành trưởng thành không đo thành công bằng số người có mặt trong war room, mà bằng **mức độ rõ ràng của trách nhiệm, thời gian tìm đúng bằng chứng, khả năng giảm thiểu an toàn, phục hồi đúng nghiệp vụ và việc loại bỏ các điều kiện khiến sự cố lặp lại**.
+In **SECURITY_NETWORK_SECURITY**, this discipline integrates **network segmentation, firewalls, VPNs, IDS/IPS, DNS, TLS/PKI, packet capture, cloud/Kubernetes networking, telemetry, and network incident response** into one operational workflow. A mature organization does not measure incident response by how many engineers fill a war room, but by **clear accountability, speed to discriminating evidence, safe bounded mitigation, accurate business recovery, and eliminating the conditions that let failures repeat**.
 
-### Tài liệu tham khảo và hướng đọc thêm
+### References and Further Reading
 
-- **NIST SP 800-61 — Computer Security Incident Handling / Incident Response Recommendations:** mô hình chuẩn bị, phân tích, phản ứng, khôi phục và cải tiến sau sự cố; khi triển khai đối chiếu ấn bản hiện hành.
-- **NIST Cybersecurity Framework (CSF) 2.0:** các chức năng Govern, Identify, Protect, Detect, Respond và Recover; dùng để kết nối trách nhiệm kinh doanh/bảo mật/vận hành.
-- **NIST SP 800-207 — Zero Trust Architecture:** phân biệt policy decision/enforcement và ứng dụng các nguyên tắc zero trust trong điều tra/quyền truy cập.
-- **NIST SP 800-53 — Security and Privacy Controls:** logging/audit, incident response, access control và configuration management theo policy tổ chức.
-- **NIST SP 800-41 — Guidelines on Firewalls and Firewall Policy:** quản lý quy tắc firewall và ranh giới kiểm soát mạng.
-- **Google SRE Book / SRE Workbook — Managing Incidents, Monitoring Distributed Systems, Postmortem Culture:** tổ chức incident command, observability và hậu kiểm không đổ lỗi.
-- **ITIL / ISO/IEC 20000 Service Management:** vai trò quản lý incident, escalation và sự phối hợp với change management.
-- **RFC 9110 — HTTP Semantics:** ý nghĩa HTTP status code và hành vi gateway/proxy.
-- **RFC 8446 — TLS 1.3:** handshake, alerts, xác thực peer và giới hạn quan sát trên packet capture.
-- **RFC 1034/RFC 1035 — DNS:** nguyên tắc phân giải tên và những điểm có thể lỗi khi truy cập dịch vụ.
-- **RFC 5737 — IPv4 Address Blocks Reserved for Documentation:** dải IP dùng trong ví dụ không đại diện máy chủ thật.
-- **Kubernetes Documentation — Deployments, Services, EndpointSlices, Ingress/Gateway API, NetworkPolicy:** desired state, runtime endpoints, routing và data-plane isolation.
-- **Cloud networking documentation của nhà cung cấp đang dùng (AWS, Azure, Google Cloud hoặc khác):** effective routes, flow logs, security groups/NSGs, NAT/LB, DNS, private endpoints và audit semantics.
-- **OpenTelemetry Specification/Documentation:** trace context, logs/metrics/trace correlation và resource attributes.
-- **OWASP Incident Response và Logging/Monitoring hướng dẫn liên quan:** tránh ghi secrets, bảo vệ logs và gắn evidence với application-layer risks.
-- **Tài liệu nội bộ được phê duyệt về severity, escalation, authorization, privacy, legal notification, retention và disaster recovery:** đây mới là nguồn quy định ai có quyền thay gì, khi nào gửi thông báo và điều kiện nào cho phép đóng incident thực tế.
+- **NIST SP 800-61 — Computer Security Incident Handling / Incident Response Recommendations:** lifecycle of preparation, analysis, response, recovery, and post-incident learning; consult current edition when implementing.
+- **NIST Cybersecurity Framework (CSF) 2.0:** Govern, Identify, Protect, Detect, Respond, and Recover functions linking business, security, and operational duties.
+- **NIST SP 800-207 — Zero Trust Architecture:** separating policy decision/enforcement and applying zero-trust principles in investigations and access control.
+- **NIST SP 800-53 — Security and Privacy Controls:** logging/auditing, incident response, access control, and configuration management aligned with policy.
+- **NIST SP 800-41 — Guidelines on Firewalls and Firewall Policy:** firewall rule hygiene and network boundary controls.
+- **Google SRE Book / SRE Workbook — Managing Incidents, Monitoring Distributed Systems, Postmortem Culture:** incident command, observability, and blameless postmortems.
+- **ITIL / ISO/IEC 20000 Service Management:** incident, escalation, and change-management coordination.
+- **RFC 9110 — HTTP Semantics:** HTTP status code semantics and proxy/gateway behavior.
+- **RFC 8446 — TLS 1.3:** handshake, alerts, peer authentication, and packet-capture visibility limits.
+- **RFC 1034 / RFC 1035 — DNS:** domain resolution rules and potential failure points.
+- **RFC 5737 — IPv4 Address Blocks Reserved for Documentation:** documentation IP blocks representing non-production examples.
+- **Kubernetes Documentation — Deployments, Services, EndpointSlices, Ingress/Gateway API, NetworkPolicy:** desired state, runtime endpoints, routing, and data-plane isolation.
+- **Cloud Provider Networking Docs (AWS, Azure, Google Cloud, or equivalent):** effective routes, flow logs, security groups/NSGs, NAT/LB, DNS, private endpoints, and audit semantics.
+- **OpenTelemetry Specification / Documentation:** trace context, logs/metrics/trace correlation, and resource attributes.
+- **OWASP Incident Response and Logging/Monitoring Guidance:** avoiding secret leakage, securing logs, and linking evidence to application-layer risks.
+- **Approved internal policies on severity, escalation, authorization, privacy, legal notification, retention, and disaster recovery:** the authoritative source defining who may change what, notification rules, and incident closure criteria.

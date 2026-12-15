@@ -1,75 +1,75 @@
-# Recovery notification entity: mô hình thực thể thông báo khôi phục tài khoản
+# Recovery Notification Entity: Account Recovery Notification Entity Model
 
-Khi tài khoản được khôi phục, hệ thống có thể cần gửi hướng dẫn, mã dùng một lần hoặc cảnh báo rằng một phương thức xác thực đã thay đổi. Nếu chỉ lưu `emailSent = true`, ứng dụng không biết thư nào được gửi, gửi đến phiên bản địa chỉ nào, nhà cung cấp đã tiếp nhận hay đã giao, và lần gửi lại có tạo trùng hay không.
+When an account is recovered, the system may need to send instructions, a one-time code, or an alert that an authentication method has changed. If it only stores `emailSent = true`, the application does not know which message was sent, which address version it was sent to, whether the provider accepted or delivered it, and whether a retry will create duplicates.
 
-**Recovery notification entity** là thực thể quản lý một thông báo có mục đích xác định, gắn với sự kiện khôi phục và một đích nhận được chính sách cho phép. Nó theo dõi ý định thông báo, cách gửi và kết quả vận chuyển; nó không tự chứng minh người dùng đã kiểm soát tài khoản.
+A **recovery notification entity** is an entity that manages a notification with a defined purpose, bound to a recovery event and a policy-permitted destination. It tracks notification intent, dispatch method, and delivery outcome; it does not by itself prove the user controls the account.
 
-Trong SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY, mô hình cần hỗ trợ khôi phục mật khẩu, MFA, passkey và thiết bị, đồng thời tránh làm lộ bí mật hoặc biến kênh thông báo thành đường chiếm đoạt tài khoản.
+In SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY, the model must support password, MFA, passkey, and device recovery, while avoiding leaking secrets or turning notification channels into an account takeover path.
 
-## 1. Xác định một bản ghi thông báo đại diện cho điều gì
+## 1. Defining What a Notification Record Represents
 
-Một cách định nghĩa rõ ràng là:
+A clear definition is:
 
-> Một notification đại diện cho một thông điệp của một sự kiện, với một mục đích, một kênh và một phiên bản đích nhận cụ thể.
+> A notification represents a message for one event, with one purpose, one channel, and one specific recipient destination version.
 
-Ví dụ, cùng một sự kiện hoàn tất khôi phục có thể tạo:
+For example, the same recovery completion event may generate:
 
-- Một cảnh báo email đến địa chỉ thông báo đã đăng ký.
-- Một cảnh báo push đến thiết bị đủ điều kiện nhận.
-- Một thông báo khác đến một địa chỉ đã được chính sách yêu cầu.
+- An email alert to a registered notification address.
+- A push alert to an eligible receiving device.
+- Another notification to an address required by policy.
 
-Đó là các notification khác nhau, có thể thành công hoặc thất bại độc lập.
+Those are separate notifications that can succeed or fail independently.
 
-Ngược lại, ba lần thử gửi cùng một email do lỗi tạm thời là ba delivery attempt của cùng notification. Không nên tạo ba sự kiện “khôi phục hoàn tất” để hợp thức hóa ba lần retry.
+Conversely, three attempts to send the same email due to transient errors are three delivery attempts of the same notification. Do not create three "recovery completed" events just to justify three retries.
 
-Cần phân biệt các thực thể:
+These entities must be distinguished:
 
-| Thực thể | Trách nhiệm |
+| Entity | Responsibility |
 | --- | --- |
-| Recovery event | Ghi nhận một sự kiện nghiệp vụ đã xảy ra |
-| Recovery notification | Ý định gửi một thông điệp cụ thể cho một đích |
-| Notification attempt | Một lần tương tác với hệ thống gửi |
-| Provider receipt | Phản hồi hoặc callback từ nhà cung cấp |
-| Recovery challenge | Bằng chứng được yêu cầu và quy tắc xác minh |
-| Recovery transaction | Trạng thái của toàn bộ lần khôi phục |
+| Recovery event | Records a business event that occurred |
+| Recovery notification | Intent to send a specific message to a destination |
+| Notification attempt | A single interaction with the delivery system |
+| Provider receipt | Response or callback from the provider |
+| Recovery challenge | Required evidence and verification rules |
+| Recovery transaction | State of the entire recovery attempt |
 
-Nếu email có chứa mã, mã thuộc cơ chế challenge. Notification chỉ là phương tiện vận chuyển nội dung được phép gửi.
+If an email contains a code, the code belongs to the challenge mechanism. The notification is only the transport vehicle for content permitted to be sent.
 
-## 2. Phân biệt hướng dẫn khôi phục và cảnh báo bảo mật
+## 2. Distinguishing Recovery Instructions from Security Alerts
 
-Hai loại thông điệp thường dùng cùng hạ tầng nhưng có mục đích khác nhau.
+Both message types often share infrastructure but serve different purposes.
 
-| Mục đích | Ví dụ | Điều cần tránh |
+| Purpose | Example | What to Avoid |
 | --- | --- | --- |
-| `RECOVERY_CHALLENGE` | Gửi mã hoặc liên kết dùng cho một bước xác minh | Gửi lại nội dung đã hết hạn hoặc gửi đến đích chưa được phép |
-| `RECOVERY_STARTED_NOTICE` | Cảnh báo về một lần khôi phục khi chính sách yêu cầu | Tạo thư hàng loạt từ yêu cầu công khai không kiểm soát |
-| `RECOVERY_COMPLETED_NOTICE` | Thông báo tài khoản vừa được khôi phục | Diễn đạt như người nhận đã chấp thuận sự kiện |
-| `FACTOR_CHANGED_NOTICE` | Cảnh báo phương thức khôi phục hoặc MFA thay đổi | Chỉ báo cho một đích mới do chính người thay đổi vừa cung cấp |
-| `RECOVERY_REVIEW_NOTICE` | Thông tin về bước xử lý thủ công | Tiết lộ hồ sơ hoặc dữ liệu nhận dạng không cần thiết |
+| `RECOVERY_CHALLENGE` | Sending a code or link used for a verification step | Resending expired content or sending to an unpermitted destination |
+| `RECOVERY_STARTED_NOTICE` | Alerting about a recovery attempt when required by policy | Generating mass mail from uncontrolled public requests |
+| `RECOVERY_COMPLETED_NOTICE` | Notifying that the account was just recovered | Phrasing as if the recipient approved the event |
+| `FACTOR_CHANGED_NOTICE` | Alerting that a recovery method or MFA changed | Notifying only a new destination just supplied by the changer |
+| `RECOVERY_REVIEW_NOTICE` | Information about a manual handling step | Exposing dossiers or unnecessary identifying data |
 
-Danh sách là ví dụ của một sản phẩm, không phải bộ loại thông báo bắt buộc cho mọi hệ thống.
+The list is a product example, not a mandatory set of notification types for every system.
 
-[NIST SP 800-63B-4 về sự kiện tài khoản](https://pages.nist.gov/800-63-4/sp800-63b/events/) mô tả vai trò thông báo độc lập khi khôi phục tài khoản và các sự kiện liên quan, nhằm giúp chủ tài khoản phát hiện gian lận. Mô hình ứng dụng cần giữ được mối liên hệ giữa sự kiện thật và thông báo tương ứng.
+[NIST SP 800-63B-4 on Account Events](https://pages.nist.gov/800-63-4/sp800-63b/events/) describes the role of independent notifications during account recovery and related events to help the account owner detect fraud. The application model must preserve the link between real events and corresponding notifications.
 
-Một cảnh báo bảo mật không nên chứa mật khẩu mới hoặc mã dự phòng. Nếu cần cung cấp cách báo cáo sự kiện không được nhận ra, hành động đó phải có thiết kế quyền và phạm vi riêng; không coi việc mở email là đủ để đảo ngược mọi thay đổi tài khoản.
+A security alert should not contain a new password or backup codes. If providing a way to report an unrecognized event, that action must have its own permission and scope design; do not treat opening an email as sufficient to reverse all account changes.
 
-## 3. Đích nhận phải có nguồn gốc và phiên bản
+## 3. Destinations Must Have Provenance and Versioning
 
-### 3.1. Không lấy địa chỉ tùy ý từ request
+### 3.1. Do Not Take Arbitrary Addresses from Requests
 
-Một endpoint khôi phục công khai không được nhận trường `notificationEmail` rồi dùng địa chỉ đó để gửi thông tin nhạy cảm của tài khoản.
+A public recovery endpoint must not accept a `notificationEmail` field and use that address to send sensitive account information.
 
-Đích nhận cần được xác định từ nguồn mà chính sách cho phép, chẳng hạn địa chỉ thông báo đã đăng ký, liên kết khôi phục đã xác minh hoặc thiết bị đã được ràng buộc phù hợp.
+The destination must be determined from a policy-permitted source, such as a registered notification address, a verified recovery binding, or an appropriately bound device.
 
-Với thay đổi email hoặc MFA, cần xác định các kênh nhận cảnh báo dựa trên trạng thái và chính sách của sự kiện, thay vì chỉ nhìn đích mới sau thay đổi.
+For email or MFA changes, alert channels must be determined based on event state and policy, rather than looking solely at the new destination after the change.
 
-Một phương tiện bị nghi đã xâm nhập có thể cần cách xử lý riêng. Không mặc định mọi kênh cũ đều an toàn, nhưng cũng không cho người gửi yêu cầu tự loại bỏ cảnh báo đến các kênh đã thiết lập.
+A factor suspected of compromise may require special handling. Do not assume all old channels are safe, but also do not let the requester opt out of alerts to established channels.
 
-### 3.2. Snapshot đích nhận
+### 3.2. Destination Snapshot
 
-Giả sử thông báo được tạo lúc tài khoản dùng địa chỉ A. Trước khi worker gửi, tài khoản đổi sang B. Nếu worker luôn đọc “email hiện tại”, thông điệp có thể đi đến một đích khác với quyết định ban đầu.
+Suppose a notification is created while the account uses address A. Before the worker sends it, the account changes to B. If the worker always reads "current email," the message may go to a different destination than originally decided.
 
-Mô hình nên lưu:
+The model should store:
 
 ```text
 recipientBindingId
@@ -78,50 +78,50 @@ recipientSnapshotRef
 recipientPolicyVersion
 ```
 
-`recipientSnapshotRef` tham chiếu đến dữ liệu đích nhận được bảo vệ, ổn định cho notification đó. Nó không nhất thiết chứa địa chỉ rõ trong bảng chung.
+`recipientSnapshotRef` references protected destination data, stable for that notification. It does not necessarily store the plaintext address in the shared table.
 
-Snapshot không có nghĩa phải gửi bất chấp mọi sự kiện mới. Trước khi gửi, chính sách có thể yêu cầu hủy một challenge nếu giao dịch hoặc đích liên quan đã bị thu hồi. Khi cần thông báo khác, tạo ý định mới có căn cứ; không âm thầm đổi người nhận của bản ghi cũ.
+A snapshot does not mean sending blindly regardless of new events. Before dispatching, policy may require cancelling a challenge if the related transaction or binding has been revoked. When a different notification is needed, create a new substantiated intent; do not silently change the recipient on the old record.
 
-Không dùng địa chỉ đã che làm đích gửi hoặc khóa định danh. Chuỗi như `m***@example.com` chỉ phục vụ trình bày.
+Do not use masked addresses such as `m***@example.com` as delivery targets or lookup keys. Strings like `m***@example.com` are solely for presentation.
 
-## 4. Các nhóm thuộc tính của notification
+## 4. Notification Attribute Groups
 
-| Nhóm | Thuộc tính minh họa | Ý nghĩa |
+| Group | Illustrative Attributes | Meaning |
 | --- | --- | --- |
-| Danh tính | `tenantId`, `notificationId`, `accountId` | Gắn thông báo với đúng phạm vi |
-| Nguồn nghiệp vụ | `eventId`, `recoveryTransactionId`, `purpose` | Giải thích vì sao thông báo tồn tại |
-| Người nhận | `recipientBindingId`, `recipientBindingVersion`, `recipientSnapshotRef` | Giữ quyết định đích nhận |
-| Nội dung | `templateKey`, `templateVersion`, `locale`, `contentContextRef` | Dựng thông điệp nhất quán |
-| Lịch gửi | `createdAt`, `nextAttemptAt`, `sendNotAfter` | Kiểm soát thời điểm thử gửi |
-| Điều phối | `dispatchState`, `leaseOwner`, `leaseUntil`, `leaseGeneration` | Phối hợp worker |
-| Kết quả vận chuyển | `deliveryState`, `providerMessageRef` | Theo dõi những gì nhà cung cấp đã xác nhận |
-| Đồng thời | `rowVersion` | Phát hiện cập nhật trên dữ liệu cũ |
+| Identity | `tenantId`, `notificationId`, `accountId` | Bind notification to exact scope |
+| Business origin | `eventId`, `recoveryTransactionId`, `purpose` | Explain why the notification exists |
+| Recipient | `recipientBindingId`, `recipientBindingVersion`, `recipientSnapshotRef` | Preserve the recipient decision |
+| Content | `templateKey`, `templateVersion`, `locale`, `contentContextRef` | Render message consistently |
+| Schedule | `createdAt`, `nextAttemptAt`, `sendNotAfter` | Control dispatch attempt timing |
+| Orchestration | `dispatchState`, `leaseOwner`, `leaseUntil`, `leaseGeneration` | Coordinate workers |
+| Transport outcome | `deliveryState`, `providerMessageRef` | Track what the provider confirmed |
+| Concurrency | `rowVersion` | Detect updates against stale data |
 
-`contentContextRef` không nên là một JSON công khai chứa token thô, số điện thoại và thông tin thiết bị đầy đủ. Nếu phải giữ nội dung nhạy cảm để gửi hoặc retry, cần kho lưu trữ được bảo vệ, phạm vi đọc tối thiểu và thời hạn lưu phù hợp.
+`contentContextRef` should not be an open JSON blob containing raw tokens, phone numbers, and full device info. If sensitive content must be held for sending or retrying, a protected store with minimal read scope and appropriate retention is required.
 
-Template và locale nên được chốt theo lần thông báo. Retry vận chuyển không tự đổi loại thông điệp hoặc tính lại một thời hạn khác.
+Template and locale should be locked per notification. Delivery retries do not automatically switch message types or recalculate a different expiration.
 
-Nếu lưu thời điểm hết hạn của challenge để trình bày, đó là dữ liệu từ cơ chế challenge. Notification không được tự gia hạn challenge vì email gửi chậm.
+If storing a challenge expiration time for display, that data comes from the challenge mechanism. A notification must not automatically extend a challenge because an email was delayed.
 
-## 5. Tách trạng thái gửi khỏi trạng thái giao nhận
+## 5. Separate Dispatch State from Delivery State
 
-Một cột `status = SENT` quá mơ hồ. Có thể tách hai chiều trạng thái.
+A single `status = SENT` column is too ambiguous. Two status dimensions can be separated.
 
-### 5.1. Dispatch state
+### 5.1. Dispatch State
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| `READY` | Có thể được worker nhận để xử lý |
-| `LEASED` | Một worker đang giữ quyền xử lý có thời hạn |
-| `RETRY_WAIT` | Lỗi tạm thời đã biết; chờ lần thử tiếp theo |
-| `UNKNOWN_OUTCOME` | Chưa biết hệ thống gửi đã tiếp nhận hay chưa |
-| `ACCEPTED` | Nhà cung cấp đã xác nhận tiếp nhận yêu cầu |
-| `FAILED` | Không còn thử theo chính sách hiện tại |
-| `CANCELLED` | Ý định gửi đã bị hủy trước khi hoàn tất gửi |
+| `READY` | Available for a worker to claim and process |
+| `LEASED` | A worker holds a time-bounded processing lease |
+| `RETRY_WAIT` | Known transient error; waiting for next attempt |
+| `UNKNOWN_OUTCOME` | Unknown whether the delivery system accepted it or not |
+| `ACCEPTED` | Provider confirmed acceptance of the request |
+| `FAILED` | No longer retrying under current policy |
+| `CANCELLED` | Dispatch intent was cancelled before dispatch completed |
 
-### 5.2. Delivery state
+### 5.2. Delivery State
 
-Một mô hình đơn giản có thể có:
+A simple model can have:
 
 ```text
 UNKNOWN
@@ -129,23 +129,23 @@ DELIVERED
 UNDELIVERABLE
 ```
 
-Đây là trạng thái theo bằng chứng vận chuyển mà hệ thống nhận được. Từng kênh có mức xác nhận khác nhau; không phải nhà cung cấp nào cũng có biên nhận giao nhận đáng tin cậy.
+This is the state according to transport evidence the system has received. Each channel has different confirmation fidelity; not every provider offers reliable delivery receipts.
 
-Các phân biệt quan trọng:
+Important distinctions:
 
-- Provider accepted không đồng nghĩa đã đến hộp thư.
-- Delivered không đồng nghĩa người dùng đã đọc.
-- Đã đọc không đồng nghĩa đúng chủ tài khoản đọc.
-- Đã mở liên kết không đồng nghĩa giao dịch khôi phục đã hoàn tất.
-- Một callback vận chuyển không phải bằng chứng xác minh MFA.
+- Provider accepted does not mean it reached the inbox.
+- Delivered does not mean the user read it.
+- Read does not mean the rightful account owner read it.
+- Link opened does not mean the recovery transaction completed.
+- A delivery callback is not MFA verification evidence.
 
-Với email mở ảnh hoặc liên kết bị phần mềm quét truy cập, dữ liệu “open” và “click” còn có thể phản ánh hoạt động tự động. Không dùng chúng để đặt `identityVerified = true`.
+With email tracking pixels or links accessed by security scanners, "open" and "click" data may also reflect automated activity. Do not use them to set `identityVerified = true`.
 
-Một thông báo được tiếp nhận rồi bị bounce có thể giữ `dispatchState = ACCEPTED` và chuyển `deliveryState = UNDELIVERABLE`. Không sửa lịch sử thành “chưa từng được tiếp nhận”.
+A notification that was accepted and later bounced can keep `dispatchState = ACCEPTED` and transition `deliveryState = UNDELIVERABLE`. Do not rewrite history to say "never accepted."
 
-## 6. Ví dụ bảng quan hệ
+## 6. Relational Table Example
 
-Đoạn SQL theo cú pháp PostgreSQL dưới đây minh họa phần dữ liệu chung. Nó chưa bao gồm đầy đủ các bảng tham chiếu, kho nội dung và quy tắc chuyển trạng thái của một triển khai thực tế.
+The PostgreSQL-syntax SQL below illustrates the shared data portion. It does not yet include all reference tables, content stores, and state transition rules of a production implementation.
 
 ```sql
 CREATE TABLE recovery_notification (
@@ -231,17 +231,17 @@ CREATE TABLE recovery_notification (
 );
 ```
 
-Ví dụ giới hạn ba kênh để dễ trình bày; danh sách thật cần theo chính sách sản phẩm. `purpose` cũng cần được kiểm soát bằng enum, bảng danh mục hoặc ràng buộc tương ứng.
+The example restricts to three channels for clarity; the real list must follow product policy. `purpose` must also be controlled via an enum, lookup table, or corresponding constraint.
 
-Trong schema đầy đủ, các khóa ngoại và kiểm tra phạm vi phải bảo đảm tài khoản, sự kiện, giao dịch và snapshot người nhận cùng thuộc đúng tenant và tài khoản. Chỉ lưu các UUID cạnh nhau không tạo ra bảo đảm đó.
+In the full schema, foreign keys and scope checks must ensure the account, event, transaction, and recipient snapshot belong to the exact tenant and account. Merely storing UUIDs side by side does not create that guarantee.
 
-Khóa unique minh họa quy tắc “một thông báo cho một sự kiện, mục đích, kênh và phiên bản đích”. Nếu sản phẩm có yêu cầu khác, cần định nghĩa khóa nghiệp vụ tương ứng. Không đổi `eventId` ngẫu nhiên mỗi lần retry để vượt cơ chế chống trùng.
+The unique key illustrates the rule "one notification per event, purpose, channel, and recipient version." If the product has different requirements, define the corresponding business key. Do not randomize `eventId` on every retry to bypass deduplication.
 
-`sendNotAfter` là hạn bắt đầu một lần gửi theo chính sách, không phải bằng chứng rằng token còn hợp lệ khi người nhận mở thư. Giới hạn này còn phải được kiểm tra tại lúc dispatch.
+`sendNotAfter` is the policy deadline to initiate a send, not proof that a token remains valid when the recipient opens the message. This limit must also be checked at dispatch time.
 
-## 7. Từng lần thử gửi là bản ghi riêng
+## 7. Each Send Attempt Is a Separate Record
 
-Một notification có thể có nhiều attempt:
+One notification can have multiple attempts:
 
 ```text
 NotificationAttempt
@@ -257,46 +257,46 @@ NotificationAttempt
   sanitizedErrorCode
 ```
 
-Có thể đặt ràng buộc duy nhất cho `tenantId + notificationId + attemptNumber` và khóa ngoại đến notification.
+A unique constraint can be placed on `tenantId + notificationId + attemptNumber` along with a foreign key to the notification.
 
-`outcome` nên phân biệt ít nhất:
+`outcome` should distinguish at least:
 
-- Được tiếp nhận.
-- Bị từ chối tạm thời và biết chắc chưa tiếp nhận.
-- Bị từ chối vĩnh viễn.
-- Không biết kết quả do timeout hoặc mất kết nối.
+- Accepted.
+- Temporarily rejected and known for sure not accepted.
+- Permanently rejected.
+- Unknown outcome due to timeout or connection loss.
 
-Không lưu toàn bộ lỗi nhà cung cấp mà chưa lọc. Một thông báo lỗi có thể chứa địa chỉ nhận, URL hoặc nội dung đã gửi.
+Do not store raw provider errors without filtering. An error message may contain the recipient address, URL, or sent payload.
 
-Số attempt là thông tin vận hành gửi tin, không phải số lần nhập sai mã. Retry email không được đặt lại giới hạn thử challenge.
+Attempt count is operational delivery metadata, not the code entry error count. Email retries must not reset challenge attempt limits.
 
-## 8. Gắn thông báo với thay đổi nghiệp vụ bằng outbox
+## 8. Binding Notifications to Business Changes with an Outbox
 
-Một lỗi thường gặp:
+A common mistake:
 
 ```text
-Lưu thay đổi tài khoản
-Gọi nhà cung cấp gửi thông báo
+Save account change
+Call provider to send notification
 ```
 
-Nếu tiến trình dừng sau bước đầu, thay đổi đã có nhưng thông báo bị mất. Đảo thứ tự cũng không giải quyết được: thư có thể được gửi dù thay đổi cuối cùng bị rollback.
+If the process stops after the first step, the change occurred but the notification is lost. Reversing the order does not solve it either: a message could be sent even though the final change rolled back.
 
-Một cách thiết kế là ghi trong cùng giao dịch cơ sở dữ liệu:
+One design approach is writing within the same database transaction:
 
 ```text
 BEGIN
-  Áp dụng thay đổi nghiệp vụ được phép
-  Ghi sự kiện tài khoản
-  Tạo các recovery notification cần thiết
-  Tạo outbox record tham chiếu notification
+  Apply permitted business change
+  Record account event
+  Create required recovery notifications
+  Create outbox record referencing notification
 COMMIT
 ```
 
-Sau commit, bộ phận điều phối đọc outbox và chuyển việc đến worker gửi. Outbox không cần chứa token thô; có thể chỉ giữ định danh notification và thông tin điều phối tối thiểu.
+After commit, the dispatcher reads the outbox and hands work to delivery workers. The outbox does not need to hold raw tokens; it can hold just the notification identifier and minimal orchestration info.
 
-[AWS Prescriptive Guidance về transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html) giải thích việc giải quyết lỗi ghi kép giữa cơ sở dữ liệu và hệ thống thông điệp, đồng thời lưu ý rằng bên nhận cần xử lý thông điệp trùng.
+[AWS Prescriptive Guidance on Transactional Outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html) explains solving dual-write failures between the database and messaging system, while noting that consumers must handle duplicate messages.
 
-Một thiết kế có thể dùng:
+A usable design:
 
 ```text
 NotificationOutbox
@@ -307,66 +307,66 @@ NotificationOutbox
   publishedAt
 ```
 
-Cần phân biệt `publishedAt` của outbox với `ACCEPTED` của notification. Đẩy một công việc vào hàng đợi chưa có nghĩa nhà cung cấp email đã nhận yêu cầu gửi.
+Distinguish the outbox's `publishedAt` from the notification's `ACCEPTED`. Pushing a job onto a queue does not mean the email provider received the send request.
 
-Outbox bảo đảm ý định được lưu cùng thay đổi trong phạm vi giao dịch cơ sở dữ liệu. Nó không tạo ra một giao dịch nguyên tử bao trùm nhà cung cấp bên ngoài.
+An outbox guarantees the intent is saved together with the change within the database transaction scope. It does not create an atomic transaction spanning external providers.
 
-Nếu chính sách yêu cầu một điều kiện thông báo trước khi cho phép bước tiếp theo, điều kiện đó cần được mô hình hóa rõ. Không đánh dấu đã đạt điều kiện chỉ vì một outbox record tồn tại.
+If policy requires a notification condition before allowing the next step, that condition must be explicitly modeled. Do not mark the condition satisfied merely because an outbox record exists.
 
-## 9. Worker, lease và kết quả không xác định
+## 9. Workers, Leases, and Unknown Outcomes
 
-### 9.1. Quyền xử lý có thời hạn
+### 9.1. Time-Bounded Processing Leases
 
-Worker cần nhận notification bằng thao tác nguyên tử theo trạng thái và thời điểm đủ điều kiện, rồi ghi:
+A worker must claim a notification via an atomic operation matching eligible state and timing, and write:
 
 ```text
 dispatchState = LEASED
-leaseOwner = worker hiện tại
-leaseUntil = hạn quyền xử lý
-leaseGeneration = giá trị tăng mới
+leaseOwner = current worker
+leaseUntil = processing lease deadline
+leaseGeneration = newly incremented value
 ```
 
-Sau đó commit quyền nhận việc trước khi gọi mạng, thay vì giữ khóa cơ sở dữ liệu suốt thời gian chờ nhà cung cấp.
+Then commit the claim before making network calls, rather than holding database locks while waiting on the provider.
 
-Khi ghi kết quả, worker phải đối chiếu đúng thế hệ lease. Một worker cũ không được ghi đè kết quả của lượt xử lý mới.
+When writing the outcome, the worker must match the exact lease generation. A stale worker must not overwrite the outcome of a newer processing turn.
 
-Tuy nhiên, số thế hệ chỉ bảo vệ cập nhật nội bộ. Nó không tự ngăn nhà cung cấp nhận hai yêu cầu nếu worker cũ vẫn đang gọi mạng sau khi lease đã hết hạn.
+However, the generation number only protects internal updates. It does not prevent the provider from receiving two requests if an old worker is still making a network call after its lease expired.
 
-### 9.2. Timeout không phải từ chối
+### 9.2. Timeout Is Not Rejection
 
-Nếu worker gặp timeout sau khi gửi request, nhà cung cấp có thể đã tiếp nhận thông điệp. Chuyển ngay về `READY` rồi gửi tiếp có thể gây trùng.
+If a worker hits a timeout after sending a request, the provider may have already accepted the message. Immediately flipping back to `READY` and sending again can cause duplicates.
 
-Cách xử lý phụ thuộc vào contract nhà cung cấp:
+Handling depends on the provider contract:
 
-- Dùng cùng khóa idempotency ổn định nếu dịch vụ hỗ trợ với điều kiện phù hợp.
-- Tra cứu theo mã tham chiếu mà provider cho phép.
-- Chờ callback có thể đối soát.
-- Đưa về `UNKNOWN_OUTCOME` và áp dụng chính sách đối soát nếu chưa biết kết quả.
+- Use the same stable idempotency key if the service supports it under suitable conditions.
+- Query by a reference ID supported by the provider.
+- Wait for reconcilable callbacks.
+- Move to `UNKNOWN_OUTCOME` and apply reconciliation policy if the outcome remains unknown.
 
-Không tự tuyên bố “exactly once” chỉ vì bảng có unique key. Ràng buộc nội bộ không kiểm soát toàn bộ tác dụng phụ ở hệ thống bên ngoài.
+Do not claim "exactly once" simply because a table has a unique key. Internal constraints do not control all side effects in external systems.
 
-Lease hết hạn cũng cần được xử lý cùng trạng thái attempt. Nếu không chứng minh được lần trước chưa gửi, cần xử lý khả năng kết quả không xác định, thay vì luôn gửi lại.
+Expired leases must also be handled alongside attempt states. Unless it can be proven the previous attempt never sent, handle the possibility of an unknown outcome rather than always resending.
 
-### 9.3. Retry giữ nguyên ý nghĩa thông báo
+### 9.3. Retries Preserve Notification Semantics
 
-Một lần retry vận chuyển phải giữ:
+A transport retry must preserve:
 
-- Notification identity và khóa chống trùng phù hợp.
-- Đích nhận theo quyết định đã chốt.
-- Mục đích và phiên bản nội dung.
-- Challenge hoặc token tương ứng nếu còn được phép sử dụng.
+- Notification identity and appropriate deduplication key.
+- Recipient destination per the locked decision.
+- Purpose and content version.
+- Corresponding challenge or token if still permitted for use.
 
-Worker gửi không tự sinh mã mới, kéo dài token hoặc đổi sang một địa chỉ khác để “cứu” thông báo thất bại.
+Delivery workers must not generate new codes, extend tokens, or switch to a different address to "rescue" a failed notification.
 
-Trước khi gửi challenge, cần kiểm tra hạn gửi và hiệu lực theo chính sách. Một cảnh báo về sự kiện đã xảy ra có thể vẫn cần gửi sau khi token liên quan hết hạn; vì vậy, không áp dụng chung một quy tắc hết hạn cho mọi purpose.
+Before sending a challenge, check send deadlines and validity per policy. An alert about an event that already occurred may still need to be sent after the related token expires; therefore, do not apply a single expiration rule to every purpose.
 
-Hủy notification chưa gửi không thu hồi một email đã được provider tiếp nhận. Thu hồi token là trách nhiệm riêng của cơ chế khôi phục.
+Cancelling an unsent notification does not revoke an email already accepted by the provider. Token revocation is a separate responsibility of the recovery mechanism.
 
-## 10. Callback, biên nhận và thứ tự sự kiện
+## 10. Callbacks, Receipts, and Event Ordering
 
-Nhà cung cấp có thể gửi callback trùng, đến muộn hoặc khác thứ tự.
+Providers may send duplicate, delayed, or out-of-order callbacks.
 
-Một bảng biên nhận có thể ghi:
+A receipt table can record:
 
 ```text
 ProviderReceipt
@@ -378,55 +378,55 @@ ProviderReceipt
   mappedDeliveryState
 ```
 
-Cần kiểm tra tính xác thực của callback theo cơ chế nhà cung cấp, chống xử lý lặp bằng định danh sự kiện phù hợp, rồi đối chiếu với bản ghi gửi mà hệ thống đã biết.
+Callback authenticity must be verified per provider mechanism, duplicate processing prevented using appropriate event identifiers, and correlated against send records known to the system.
 
-Không tin trực tiếp `accountId` hoặc `tenantId` trong một payload chưa được xác minh. Mối liên hệ tài khoản cần đi qua dữ liệu tương quan đã lưu và phạm vi provider được cấu hình.
+Do not directly trust `accountId` or `tenantId` inside an unverified payload. Account linkage must go through stored correlation data and configured provider scope.
 
-Cũng không sắp thứ tự mọi cập nhật chỉ theo thời điểm callback đến. Một sự kiện cũ không nên hạ trạng thái mới một cách vô điều kiện. Quy tắc hợp nhất cần dựa trên loại sự kiện và ý nghĩa thật của từng kênh.
+Nor should all updates be ordered solely by callback arrival time. An older event should not unconditionally downgrade a newer state. Merge rules must be based on event type and the real semantics of each channel.
 
-Biên nhận vận chuyển không được gọi thẳng thao tác hoàn tất khôi phục. Nếu nhận được “delivered”, hệ thống chỉ cập nhật bằng chứng giao nhận mà nó thực sự có.
+Delivery receipts must not directly invoke recovery completion operations. Upon receiving "delivered," the system only updates the transport evidence it actually has.
 
-## 11. Bảo vệ bí mật, tránh dò tài khoản và lạm dụng
+## 11. Protecting Secrets, Preventing Enumeration, and Abuse Control
 
-Notification thường kết hợp thông tin tài khoản, địa chỉ nhận và nội dung có độ nhạy cảm cao. Cần phân tách:
+Notifications often combine account info, recipient addresses, and highly sensitive content. Separation is needed:
 
-| Dữ liệu | Cách xử lý |
+| Data | Handling |
 | --- | --- |
-| Token hoặc mã dùng một lần | Hạn chế nơi xuất hiện, bảo vệ khi cần lưu để vận chuyển, không ghi log |
-| Địa chỉ nhận đầy đủ | Bảo vệ theo quyền truy cập và thời gian lưu |
-| Nội dung template công khai | Quản lý phiên bản, không coi là bí mật |
-| Ngữ cảnh dựng thư | Chỉ chứa dữ liệu cần thiết hoặc tham chiếu được bảo vệ |
-| Mã lỗi vận hành | Chuẩn hóa và loại bỏ dữ liệu nhạy cảm |
-| DTO trả cho giao diện | Chỉ công khai thông tin phù hợp với mức xác minh |
+| Token or one-time code | Limit where it appears, protect when stored for transport, never log |
+| Full recipient address | Protect via access control and retention periods |
+| Public template content | Version-controlled, not treated as secret |
+| Message rendering context | Contain only necessary data or protected references |
+| Operational error codes | Normalized and stripped of sensitive data |
+| UI response DTO | Expose only information matching verification level |
 
-Không trả entity lưu trữ trực tiếp qua JSON. Các trường snapshot, provider reference hoặc nội dung có token không nên xuất hiện chỉ vì frontend yêu cầu trạng thái gửi.
+Do not return storage entities directly as JSON. Snapshot fields, provider references, or content with tokens must not appear simply because the frontend asks for delivery status.
 
-[OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) khuyến nghị phản hồi nhất quán cho tài khoản tồn tại và không tồn tại. API công khai không nên phá nguyên tắc đó bằng một endpoint phụ cho biết thư đã được tạo hoặc giao đến tài khoản nào.
+[OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) recommends consistent responses for existing and non-existing accounts. Public APIs must not break that principle with a side endpoint revealing whether a message was created or delivered for a given account.
 
-Các giới hạn gửi cần áp dụng cho yêu cầu mới và retry theo phạm vi phù hợp. Không cho client yêu cầu vô hạn thông báo cảnh báo đến một nạn nhân, cũng không cho retry nội bộ vượt mọi ngân sách vận chuyển.
+Sending limits must apply to new requests and retries within appropriate scopes. Do not allow clients to request unlimited alert messages to a victim, nor allow internal retries to exceed overall transport budgets.
 
-Với cảnh báo bảo mật quan trọng, chính sách hạn chế lạm dụng cần tránh làm mất dấu các sự kiện độc lập. Gộp thông báo, thay kênh hoặc xử lý vận hành phải có quy tắc rõ ràng, không xóa sự kiện nguồn chỉ để giảm số thư.
+For critical security alerts, anti-abuse policies must avoid losing track of independent events. Coalescing alerts, switching channels, or operational handling must follow clear rules without deleting source events merely to reduce email volume.
 
-## 12. Quan sát và lưu giữ
+## 12. Observability and Retention
 
-Có thể theo dõi tuổi của notification chưa xử lý, số kết quả không xác định, tỷ lệ provider từ chối và độ trễ từ sự kiện đến tiếp nhận.
+Metrics can track the age of pending notifications, count of unknown outcomes, provider rejection rates, and latency from event to acceptance.
 
-Các số liệu cần có tên chính xác. “Provider acceptance rate” không nên được báo cáo như “tỷ lệ người dùng đã được cảnh báo”.
+Metrics must be named accurately. "Provider acceptance rate" should not be reported as "rate of users alerted."
 
-Nhật ký nên dùng định danh notification, event và attempt. Không ghi nguyên nội dung email hoặc địa chỉ đầy đủ trong mọi dòng log để tiện tìm kiếm.
+Logs should use notification, event, and attempt identifiers. Do not log full email bodies or full addresses on every log line for search convenience.
 
-Dữ liệu nhạy cảm dùng để dựng challenge có thể cần xóa sớm hơn metadata vận hành. Khi xóa, cần tính đến giới hạn retry và đối soát; không giữ token vô hạn chỉ vì notification chưa có callback cuối cùng.
+Sensitive data used to render challenges may need to be purged earlier than operational metadata. When purging, account for retry limits and reconciliation; do not keep tokens indefinitely merely because a notification lacks a final callback.
 
-Nếu thông báo thất bại sau khi thay đổi tài khoản đã commit, cần xử lý theo chính sách sự cố hoặc kênh thay thế được phép. Không tự hoàn nguyên mật khẩu hay MFA chỉ từ một lỗi gửi thư.
+If a notification fails after an account change has committed, handle it per incident policy or allowed alternate channels. Do not automatically revert a password or MFA change solely from an email delivery failure.
 
-## 13. Ví dụ diễn tiến
+## 13. Progression Example
 
-Tài khoản hoàn tất một quy trình khôi phục MFA hợp lệ. Trong cùng giao dịch, hệ thống ghi sự kiện thay đổi, tạo notification đến các đích mà chính sách yêu cầu và ghi outbox.
+An account completes a valid MFA recovery workflow. In the same transaction, the system records the change event, creates notifications to policy-required destinations, and writes to the outbox.
 
-Worker nhận một notification email, nhưng lần gọi provider bị timeout. Attempt được ghi là chưa biết kết quả; notification không bị tạo lại với một định danh ngẫu nhiên khác.
+A worker picks up an email notification, but the provider call times out. The attempt is recorded as unknown outcome; the notification is not recreated with another random identifier.
 
-Sau đó, một callback hợp lệ cho biết provider đã tiếp nhận và giao thư. Hệ thống đối soát đúng notification, cập nhật kết quả vận chuyển và giữ lịch sử attempt trước đó. Nó không coi callback là một bước xác minh MFA bổ sung.
+Later, a valid callback reports the provider accepted and delivered the email. The system correlates the exact notification, updates the delivery result, and retains the prior attempt history. It does not treat the callback as an additional MFA verification step.
 
-Một notification khác qua kênh push thất bại vĩnh viễn. Trạng thái đó được theo dõi riêng và xử lý theo chính sách. Nó không làm email đã giao trở thành thất bại, cũng không tự đảo ngược giao dịch khôi phục.
+Another notification over the push channel fails permanently. That state is tracked separately and handled per policy. It does not make the delivered email a failure, nor does it automatically reverse the recovery transaction.
 
-Mô hình lúc này trả lời được thông báo nào được yêu cầu, đích nào được chọn, đã thử gửi ra sao và biết chắc đến đâu về kết quả. Những câu trả lời đó giúp vận hành cơ chế khôi phục an toàn mà không trộn lẫn thông báo với quyền truy cập tài khoản.
+The model now answers which notifications were requested, which destination was chosen, how delivery was attempted, and how much is known for certain about the outcome. Those answers enable operating recovery mechanisms safely without conflating notifications with account access permissions.

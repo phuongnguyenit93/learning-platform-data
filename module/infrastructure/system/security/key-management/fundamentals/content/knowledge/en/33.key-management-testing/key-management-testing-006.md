@@ -1,430 +1,430 @@
 # Test key rotation
 
-Test key rotation là hoạt động kiểm thử toàn bộ quy trình thay thế khóa mật mã đang được sử dụng bằng khóa hoặc phiên bản khóa mới. Kiểm thử phải xác nhận khóa mới được tạo và kích hoạt đúng policy, ứng dụng chuyển sang dùng khóa mới cho thao tác phát sinh, dữ liệu cũ vẫn có thể được xử lý theo chính sách, quyền truy cập được giữ đúng phạm vi và hệ thống có thể phục hồi khi một bước rotation thất bại.
+Test key rotation is the activity of testing the entire process of replacing an active cryptographic key with a new key or key version. Testing must confirm that the new key is generated and activated according to policy, applications transition to the new key for new operations, old data can still be processed per policy, access permissions remain properly scoped, and the system can recover if any rotation step fails.
 
-Trong quản lý khóa mật mã, rotation ảnh hưởng trực tiếp đến khả năng bảo mật và tính sẵn sàng. Một lần chuyển đổi sai có thể làm dữ liệu không thể giải mã, chữ ký không thể xác minh, dịch vụ mất kết nối hoặc khóa cũ tiếp tục được dùng ngoài dự kiến. Vì vậy, test key rotation cần bao phủ cả thuật toán mật mã, metadata, KMS/HSM, ứng dụng, backup, audit và quy trình vận hành.
+In cryptographic key management, rotation directly affects both security and availability. A faulty transition can render data undecryptable, signatures unverifiable, services unavailable, or allow old keys to remain in use unintentionally. Therefore, key rotation tests must cover cryptographic algorithms, metadata, KMS/HSM, applications, backups, auditing, and operational procedures.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích mục đích và các kiểu key rotation trong vòng đời khóa.
-- Phân biệt rotation của DEK, KEK, khóa ký, khóa HMAC và khóa riêng TLS.
-- Xác định các invariant bảo mật và tính toàn vẹn cần giữ trong suốt quá trình chuyển đổi.
-- Thiết kế test case cho tạo khóa, chuyển phiên bản hiện hành, đọc dữ liệu cũ và ghi dữ liệu mới.
-- Kiểm thử rewrap, re-encrypt, dual-read, cutover, rollback và xử lý lỗi.
-- Kiểm tra quyền, audit event, backup/restore và hoạt động KMS/HSM.
-- Xây dựng kiểm thử tự động có thể chạy lặp lại mà không làm lộ key material.
+- Explain the purpose and types of key rotation in the key lifecycle.
+- Distinguish rotation for DEKs, KEKs, signing keys, HMAC keys, and TLS private keys.
+- Identify security and integrity invariants that must hold throughout the transition.
+- Design test cases for key creation, switching the current version, reading old data, and writing new data.
+- Test rewrap, re-encrypt, dual-read, cutover, rollback, and error handling.
+- Verify permissions, audit events, backup/restore, and KMS/HSM behavior.
+- Build repeatable automated tests without exposing key material.
 
-## 2. Key rotation là gì?
+## 2. What is key rotation?
 
-Key rotation là quá trình thay khóa đang được dùng bằng key material mới hoặc chuyển sang một phiên bản mới của cùng một key resource. Rotation làm giảm thời gian một khóa được sử dụng, giới hạn ảnh hưởng khi khóa bị lộ và hỗ trợ đáp ứng chính sách mật mã.
+Key rotation is the process of replacing a key in active use with new key material or switching to a new version of the same key resource. Rotation shortens the duration a single key is used, limits the blast radius if a key is exposed, and supports compliance with cryptographic policies.
 
-Một khóa logic có thể có nhiều version:
+A logical key may have multiple versions:
 
-- Version cũ đã được dùng để mã hóa hoặc ký trong quá khứ.
-- Version mới được chọn cho các thao tác tạo dữ liệu hoặc chữ ký mới.
-- Version cũ có thể tiếp tục được giữ để giải mã dữ liệu lịch sử hoặc xác minh chữ ký cũ.
-- Một version có thể bị disable, scheduled for destruction hoặc destroyed theo policy.
+- An older version previously used for encryption or signing.
+- A newer version selected for operations generating new data or signatures.
+- Older versions potentially retained to decrypt historical data or verify old signatures.
+- Versions that may be disabled, scheduled for destruction, or destroyed per policy.
 
-Rotation không nhất thiết đồng nghĩa với việc mã hóa lại mọi dữ liệu ngay lập tức. Với KEK trong envelope encryption, hệ thống có thể rewrap encrypted DEK bằng KEK version mới mà giữ nguyên ciphertext dữ liệu. Với DEK bị thay thế, dữ liệu đã mã hóa bằng DEK cũ thường cần được giải mã rồi mã hóa lại nếu mục tiêu là chuyển dữ liệu sang DEK mới.
+Rotation does not necessarily mean re-encrypting all data immediately. For KEKs in envelope encryption, the system can rewrap encrypted DEKs with the new KEK version while leaving data ciphertext untouched. When a DEK is replaced, data encrypted under the old DEK typically needs to be decrypted and re-encrypted if the goal is migrating data to the new DEK.
 
-Kiểm thử phải bắt đầu từ chính sách rotation: loại khóa nào được xoay, chu kỳ hoặc trigger nào áp dụng, version cũ được giữ bao lâu và consumer được phép sử dụng version nào cho từng thao tác.
+Testing must start from the rotation policy: which key types rotate, what schedule or trigger applies, how long old versions are retained, and which versions consumers are permitted to use for each operation.
 
-## 3. Vì sao phải kiểm thử rotation?
+## 3. Why test rotation?
 
-Rotation là thay đổi có tác động xuyên suốt nhiều thành phần. Một unit test xác nhận hàm tạo khóa trả về kết quả không đủ chứng minh hệ thống đã chuyển đổi an toàn.
+Rotation is a cross-cutting change affecting multiple components. A unit test verifying that a key generation function returns a result is insufficient to prove the system transitions safely.
 
-Kiểm thử giúp phát hiện:
+Testing helps detect:
 
-1. Khóa mới được tạo sai thuật toán, độ dài, purpose hoặc protection level.
-2. Metadata đánh dấu nhầm version hiện hành hoặc cập nhật không nguyên tử.
-3. Ứng dụng tiếp tục mã hóa bằng version cũ sau cutover.
-4. Dữ liệu lịch sử không thể giải mã vì version cũ bị xóa hoặc mất metadata.
-5. Encrypted DEK không được rewrap hoặc ciphertext bị ghi đè sai.
-6. Hai worker rotation chạy đồng thời tạo ra trạng thái không nhất quán.
-7. Retry tạo nhiều version hoặc triển khai lặp không idempotent.
-8. Rollback đưa hệ thống về khóa đã bị compromise hoặc không tương thích.
-9. Backup không chứa đủ key reference để khôi phục dữ liệu.
-10. Audit log thiếu sự kiện hoặc ghi nhầm principal, key ID và version.
+1. New keys generated with wrong algorithm, length, purpose, or protection level.
+2. Metadata mislabeling the current version or updating non-atomically.
+3. Applications continuing to encrypt with the old version after cutover.
+4. Historical data becoming undecryptable because the old version was deleted or metadata was lost.
+5. Encrypted DEKs not being rewrapped or ciphertexts being overwritten incorrectly.
+6. Two concurrent rotation workers creating inconsistent states.
+7. Retries creating multiple versions or non-idempotent repeated runs.
+8. Rollbacks reverting the system to a compromised or incompatible key.
+9. Backups lacking sufficient key references to recover data.
+10. Audit logs missing events or recording the wrong principal, key ID, and version.
 
-Mục tiêu là chứng minh hệ thống chuyển đổi có kiểm soát, giữ được khả năng truy cập dữ liệu hợp lệ và ngăn việc sử dụng khóa ngoài policy.
+The objective is to prove the system transitions under control, preserves valid data access, and prevents out-of-policy key usage.
 
-## 4. Phân biệt các kiểu rotation cần kiểm thử
+## 4. Distinguishing rotation types to test
 
-| Loại rotation | Điều được thay thế | Điều cần kiểm thử |
+| Rotation type | What is replaced | What to test |
 |---|---|---|
-| DEK rotation | Khóa trực tiếp mã hóa dữ liệu | Ciphertext mới dùng DEK mới; dữ liệu cũ vẫn đọc được hoặc được re-encrypt |
-| KEK rotation | Khóa bọc các DEK | Encrypted DEK được rewrap; ứng dụng mở được DEK bằng KEK version mới |
-| Signing key rotation | Private key tạo chữ ký | Signer dùng key mới; verifier chấp nhận chữ ký hợp lệ từ key cũ trong thời gian chuyển tiếp |
-| HMAC key rotation | Secret dùng tạo và xác minh MAC | Producer và verifier chuyển version đồng bộ; MAC sai bị từ chối |
-| TLS key rotation | Key pair gắn với chứng thư | Endpoint trình certificate mới và private key tương ứng; client/server xác thực được |
-| KMS automatic rotation | KMS tạo version mới theo policy | Lịch rotation, trạng thái version, API encryption/decryption và audit event |
-| Manual rotation | Operator hoặc workflow yêu cầu version mới | Phê duyệt, quyền, cutover, theo dõi và xử lý lỗi |
+| DEK rotation | Key directly encrypting data | New ciphertext uses new DEK; old data remains readable or is re-encrypted |
+| KEK rotation | Key wrapping DEKs | Encrypted DEKs are rewrapped; application unwraps DEK using new KEK version |
+| Signing key rotation | Private key generating signatures | Signer uses new key; verifier accepts valid signatures from old key during transition |
+| HMAC key rotation | Secret used to create and verify MACs | Producer and verifier switch versions in sync; invalid MACs are rejected |
+| TLS key rotation | Key pair bound to a certificate | Endpoint presents new certificate and matching private key; client/server authenticate |
+| KMS automatic rotation | KMS creates new versions per policy | Rotation schedule, version states, encryption/decryption APIs, and audit events |
+| Manual rotation | Operator or workflow requests a new version | Approvals, permissions, cutover, monitoring, and error handling |
 
-Không dùng một bộ test duy nhất cho mọi loại khóa. Chẳng hạn, test dữ liệu cũ sau DEK rotation khác với test xác minh chữ ký được tạo bởi signing key version cũ.
+Do not use a single test suite for every key type. For instance, testing old data after DEK rotation differs from testing verification of signatures produced by an old signing key version.
 
-## 5. Các invariant phải được giữ
+## 5. Invariants that must hold
 
-Invariant là điều kiện phải luôn đúng trước, trong và sau rotation. Xác định invariant trước khi viết test giúp tập trung vào hành vi bảo mật thay vì chỉ kiểm tra workflow có chạy hết bước.
+An invariant is a condition that must remain true before, during, and after rotation. Defining invariants before writing tests keeps the focus on security behavior rather than merely checking that workflow steps run to completion.
 
-Các invariant phổ biến:
+Common invariants:
 
-- **Không mất khả năng giải mã hợp lệ:** dữ liệu được tạo trước rotation vẫn đọc được trong thời gian retention yêu cầu.
-- **Ghi mới bằng version hiện hành:** mọi thao tác mã hóa mới sau cutover dùng version được policy chỉ định.
-- **Không hạ cấp âm thầm:** lỗi khi dùng version mới không được tự động khiến ứng dụng quay lại version cũ để ghi mới nếu policy không cho phép.
-- **Không dùng sai mục đích:** key version chỉ được dùng cho purpose và thuật toán được cấu hình.
-- **Không lộ key material:** test, log, report và fixture không chứa plaintext private key hoặc secret.
-- **Không mở rộng quyền:** rotation không tự cấp thêm quyền cho principal không liên quan.
-- **Không phá vỡ tính toàn vẹn:** dữ liệu, authentication tag, MAC và chữ ký được kiểm tra đúng.
-- **Trạng thái có thể truy vết:** mỗi version và thao tác chuyển đổi có ID, timestamp, actor và kết quả.
-- **Không hủy quá sớm:** version cũ chỉ bị destroy khi đã đáp ứng điều kiện retention, backup và phụ thuộc dữ liệu.
-- **Tính nhất quán phân tán:** mọi consumer được cập nhật theo trạng thái đã xác minh, không dựa vào giả định rằng một node đại diện cho toàn hệ thống.
+- **No loss of valid decryption:** data created before rotation remains readable throughout the required retention period.
+- **New writes use current version:** all new encryption operations after cutover use the policy-designated version.
+- **No silent downgrade:** failures using the new version must not automatically revert the application to writing with the old version unless permitted by policy.
+- **No purpose misuse:** key versions are used only for their configured purpose and algorithm.
+- **No key material leakage:** tests, logs, reports, and fixtures contain no plaintext private keys or secrets.
+- **No privilege escalation:** rotation does not grant extra permissions to unrelated principals.
+- **No integrity breakage:** data, authentication tags, MACs, and signatures are verified properly.
+- **Traceable state:** every version and transition has an ID, timestamp, actor, and outcome.
+- **No premature destruction:** old versions are destroyed only after retention, backup, and data dependency conditions are met.
+- **Distributed consistency:** all consumers update to verified state rather than assuming one node represents the entire fleet.
 
-## 6. Xây dựng test strategy
+## 6. Building a test strategy
 
-Một chiến lược kiểm thử hoàn chỉnh nên chia thành nhiều lớp:
+A complete testing strategy should span multiple layers:
 
-| Lớp kiểm thử | Phạm vi | Ví dụ |
+| Test layer | Scope | Example |
 |---|---|---|
-| Unit test | Logic quản lý version, policy và metadata | Chọn đúng current version, từ chối version disabled |
-| Component test | Adapter KMS/HSM, secret store và repository | Tạo version, lấy metadata, kiểm tra quyền |
-| Integration test | Ứng dụng với KMS/HSM và database | Encrypt bằng version mới, decrypt dữ liệu cũ |
-| Workflow test | Toàn bộ rotation pipeline | Create, validate, cutover, verify và retire |
-| Failure injection | Lỗi mạng, timeout, quota, worker crash | Retry không tạo trạng thái sai |
-| Security test | Authorization, isolation và audit | Principal không được phép không thể rotate hoặc decrypt |
-| Recovery test | Backup, restore và rollback | Khôi phục dữ liệu cần key version cũ |
-| Performance test | Latency, throughput và tải KMS | Rotation không làm quá tải KMS hoặc dịch vụ |
+| Unit test | Version management logic, policy, and metadata | Select right current version, reject disabled versions |
+| Component test | KMS/HSM adapters, secret stores, and repositories | Create version, fetch metadata, verify permissions |
+| Integration test | Application with KMS/HSM and database | Encrypt with new version, decrypt old data |
+| Workflow test | End-to-end rotation pipeline | Create, validate, cutover, verify, and retire |
+| Failure injection | Network errors, timeouts, quotas, worker crashes | Retries do not leave invalid state |
+| Security test | Authorization, isolation, and audit | Unauthorized principal cannot rotate or decrypt |
+| Recovery test | Backup, restore, and rollback | Recover data requiring old key versions |
+| Performance test | Latency, throughput, and KMS load | Rotation does not overload KMS or services |
 
-Unit test nên dùng interface hoặc fake KMS để kiểm tra logic nhanh. Integration test phải chạy với KMS/HSM test resource có policy và quyền gần với production. Không thay thế toàn bộ integration test bằng mock vì mock không kiểm tra được hành vi thực tế của provider, versioning hoặc authorization.
+Unit tests should use interfaces or fake KMS implementations to test logic quickly. Integration tests must run against KMS/HSM test resources with policies and permissions close to production. Do not replace all integration tests with mocks, as mocks do not verify actual provider behavior, versioning, or authorization.
 
-## 7. Chuẩn bị môi trường và dữ liệu kiểm thử
+## 7. Preparing the test environment and data
 
-Trước khi chạy test:
+Before running tests:
 
-1. Dùng project, account, key ring hoặc HSM partition dành riêng cho test.
-2. Tạo key có purpose, thuật toán và policy tương tự production nhưng không chứa dữ liệu production.
-3. Tạo bộ dữ liệu giả lập có thể xác minh tính toàn vẹn sau encrypt/decrypt.
-4. Ghi nhận key ID, version ban đầu và trạng thái trước test.
-5. Cấu hình quyền riêng cho test runner và operator.
-6. Bật audit log và xác định nơi truy vấn event.
-7. Chuẩn bị cách cleanup tài nguyên test theo retention của môi trường.
+1. Use dedicated test projects, accounts, key rings, or HSM partitions.
+2. Create keys with purpose, algorithm, and policy matching production, without production data.
+3. Create synthetic datasets whose integrity can be verified after encrypt/decrypt.
+4. Record initial key ID, version, and state prior to testing.
+5. Configure dedicated permissions for test runners and operators.
+6. Enable audit logging and identify where to query events.
+7. Prepare test resource cleanup procedures aligned with environment retention.
 
-Không dùng key production chỉ để kiểm tra rotation. Không đưa private key, DEK plaintext hoặc secret thật vào fixture, snapshot, test report hay repository. Nếu cần dữ liệu giống production, tạo dữ liệu tổng hợp và khóa test độc lập.
+Never use production keys just to test rotation. Never include private keys, plaintext DEKs, or real secrets in fixtures, snapshots, test reports, or repositories. If production-like data is needed, create synthetic data and independent test keys.
 
-Đồng hồ trong môi trường test cần được đồng bộ nếu test dựa trên thời điểm hiệu lực, expiry hoặc lịch rotation. Với test time-based, ưu tiên clock abstraction hoặc thời gian mô phỏng thay vì chờ đến ngày thực tế.
+Clocks in the test environment must be synchronized if tests depend on effective dates, expiries, or rotation schedules. For time-based tests, prefer clock abstractions or simulated time instead of waiting for real calendar days.
 
-## 8. Kiểm thử tạo key version mới
+## 8. Testing new key version creation
 
-Khi rotation bắt đầu, hệ thống cần tạo hoặc yêu cầu KMS tạo key material/version mới theo policy.
+When rotation starts, the system must generate or request KMS to create new key material/versions per policy.
 
-Các kiểm tra cần có:
+Required checks:
 
-- Version mới có ID khác version cũ.
-- Key algorithm, size, curve, purpose và protection level đúng cấu hình.
-- Key mới nằm trong đúng project, key ring, HSM partition hoặc security domain.
-- Exportability và policy được đặt đúng.
-- Key state ban đầu và trạng thái sau khi tạo phù hợp với workflow.
-- Metadata liên kết version mới với logical key chính xác.
-- Principal tạo version có quyền phù hợp và audit event được ghi nhận.
+- The new version has an ID distinct from the old version.
+- Key algorithm, size, curve, purpose, and protection level match configuration.
+- The new key resides in the right project, key ring, HSM partition, or security domain.
+- Exportability and policy are set accurately.
+- Initial key state and post-creation state fit the workflow.
+- Metadata accurately links the new version to the logical key.
+- The creating principal holds appropriate permissions and an audit event is recorded.
 
-Không kiểm thử chất lượng ngẫu nhiên bằng cách yêu cầu hai khóa liên tiếp phải khác nhau trong một số lượng mẫu nhỏ rồi coi đó là chứng minh entropy. Việc đánh giá CSPRNG và entropy cần phương pháp chuyên biệt. Trong kiểm thử ứng dụng, xác nhận provider đã dùng cơ chế sinh khóa được phê duyệt và không có code tự tạo khóa từ timestamp hoặc dữ liệu dễ đoán.
+Do not test randomness quality by demanding two consecutive keys differ across a small sample and treating that as proof of entropy. CSPRNG and entropy evaluation require specialized methodologies. In application testing, verify that the provider used an approved key generation mechanism and no code derives keys from timestamps or predictable data.
 
-## 9. Kiểm thử chuyển current version
+## 9. Testing switching the current version
 
-Tạo version mới không đồng nghĩa ứng dụng đã dùng version đó. Hệ thống cần một bước cutover rõ ràng để xác định version nào dùng cho thao tác mới.
+Creating a new version does not mean applications are using it yet. The system needs an explicit cutover step to determine which version is used for new operations.
 
-Test nên xác minh:
+Tests should verify:
 
-1. Trước cutover, thao tác mã hóa mới dùng version cũ.
-2. Sau cutover thành công, thao tác mã hóa mới dùng version mới.
-3. Metadata current version được cập nhật đúng key ID và version ID.
-4. Consumer đọc được metadata mới sau khi cache được refresh theo policy.
-5. Không có khoảng thời gian mà ứng dụng không tìm được version hợp lệ.
-6. Nếu cutover thất bại, current version không bị cập nhật một phần.
-7. Các node khác nhau hội tụ về cùng trạng thái sau thời gian đồng bộ cho phép.
+1. Before cutover, new encryption operations use the old version.
+2. After successful cutover, new encryption operations use the new version.
+3. Current version metadata updates with the exact key ID and version ID.
+4. Consumers observe updated metadata once caches refresh per policy.
+5. There is no window where applications fail to find a valid version.
+6. If cutover fails, the current version is not partially updated.
+7. Different nodes converge on the same state within the allowed synchronization window.
 
-Nếu hệ thống dùng alias hoặc key reference trỏ đến version hiện hành, cần test alias update và cache invalidation. Không giả định alias đổi là mọi process lập tức nhìn thấy thay đổi nếu ứng dụng có cache cục bộ.
+If the system uses an alias or key reference pointing to the current version, test alias updates and cache invalidation. Do not assume changing an alias makes every process immediately observe the change if applications cache locally.
 
-## 10. Kiểm thử dữ liệu cũ và dữ liệu mới
+## 10. Testing old data and new data
 
-Đây là nhóm test quan trọng nhất đối với khóa mã hóa.
+This is the most critical test group for encryption keys.
 
-Tạo dữ liệu trước rotation:
+Creating data before rotation:
 
-1. Sinh plaintext giả lập.
-2. Mã hóa bằng version cũ.
-3. Lưu ciphertext cùng key ID, version, nonce/IV và encryption context cần thiết.
-4. Chạy rotation và chuyển current version.
-5. Đọc lại dữ liệu cũ bằng cơ chế version-aware.
-6. Xác minh plaintext thu được khớp dữ liệu ban đầu.
+1. Generate synthetic plaintext.
+2. Encrypt with the old version.
+3. Store ciphertext along with key ID, version, nonce/IV, and required encryption context.
+4. Execute rotation and switch current version.
+5. Read back old data using the version-aware mechanism.
+6. Verify recovered plaintext matches the original data.
 
-Tạo dữ liệu sau rotation:
+Creating data after rotation:
 
-1. Gửi request mã hóa mới sau cutover.
-2. Xác nhận metadata của ciphertext trỏ đến version mới.
-3. Giải mã dữ liệu mới bằng version mới.
-4. Xác minh plaintext khớp và authentication tag hợp lệ.
-5. Xác nhận không có fallback sang version cũ khi version mới gặp lỗi.
+1. Send a new encryption request after cutover.
+2. Verify ciphertext metadata points to the new version.
+3. Decrypt new data with the new version.
+4. Verify plaintext matches and the authentication tag is valid.
+5. Verify there is no fallback to the old version when the new version encounters an error.
 
-Ví dụ ma trận:
+Example matrix:
 
-| Dữ liệu | Version tạo ciphertext | Kết quả mong đợi |
+| Data | Version creating ciphertext | Expected outcome |
 |---|---|---|
-| Record A trước rotation | v1 | Đọc được bằng v1 theo policy |
-| Record B sau rotation | v2 | Đọc được bằng v2 |
-| Record A sau migration | v2 nếu đã re-encrypt | Đọc được bằng v2; metadata cập nhật nhất quán |
-| Ciphertext bị sửa | v1 hoặc v2 | Decrypt thất bại do kiểm tra integrity |
-| Ciphertext thiếu version metadata | Không xác định | Xử lý theo policy rõ ràng; không đoán version hoặc mở rộng quyền |
+| Record A before rotation | v1 | Readable with v1 per policy |
+| Record B after rotation | v2 | Readable with v2 |
+| Record A after migration | v2 if re-encrypted | Readable with v2; metadata updated consistently |
+| Modified ciphertext | v1 or v2 | Decryption fails due to integrity check |
+| Ciphertext missing version metadata | Unknown | Handled per explicit policy; no version guessing or privilege widening |
 
-Nếu ứng dụng cần hỗ trợ nhiều version khi đọc, test phải xác nhận version được lấy từ metadata đáng tin cậy của ciphertext hoặc record. Không thử tuần tự mọi khóa trong key ring để “tìm khóa giải mã được”, vì cách này làm rộng quyền và che giấu lỗi metadata.
+If the application must support multiple versions on read, tests must verify that the version is read from trusted ciphertext or record metadata. Never iterate sequentially through every key in a key ring to "find whichever key decrypts," as this widens access and masks metadata bugs.
 
-## 11. Kiểm thử DEK rotation
+## 11. Testing DEK rotation
 
-DEK trực tiếp mã hóa dữ liệu nên rotation có thể yêu cầu chuyển đổi ciphertext.
+Since a DEK directly encrypts data, rotation may require transforming ciphertexts.
 
-Hai cách triển khai thường gặp:
+Two common implementations:
 
-- **Lazy migration:** dữ liệu cũ tiếp tục dùng DEK version cũ khi đọc; dữ liệu mới dùng DEK mới. Dữ liệu cũ được re-encrypt khi có truy cập hoặc theo batch.
-- **Bulk re-encryption:** worker đọc ciphertext cũ, giải mã bằng DEK cũ, mã hóa bằng DEK mới và cập nhật metadata.
+- **Lazy migration:** old data continues using the old DEK version on read; new data uses the new DEK. Old data is re-encrypted upon access or in batches.
+- **Bulk re-encryption:** a worker reads old ciphertext, decrypts with the old DEK, encrypts with the new DEK, and updates metadata.
 
-Test lazy migration:
+Testing lazy migration:
 
-- Dữ liệu cũ đọc được sau cutover.
-- Lần ghi mới dùng DEK mới.
-- Khi một record cũ được cập nhật, hệ thống có chuyển nó sang DEK mới theo policy hay không.
-- Metadata không bị thay đổi trước khi ciphertext mới được lưu thành công.
+- Old data remains readable after cutover.
+- New writes use the new DEK.
+- When an old record is updated, verify whether the system migrates it to the new DEK per policy.
+- Metadata is not altered before the new ciphertext is successfully persisted.
 
-Test bulk re-encryption:
+Testing bulk re-encryption:
 
-- Tất cả record trong tập mục tiêu được xử lý hoặc có trạng thái lỗi rõ ràng.
-- Retry không làm hỏng record đã chuyển đổi.
-- Concurrent write không bị ghi đè bởi dữ liệu cũ hơn.
-- Checkpoint cho phép tiếp tục sau worker crash.
-- Record lỗi được cách ly và có thể xử lý lại.
-- Hash/checksum hoặc authentication tag được xác minh sau chuyển đổi.
+- All records in the target set are processed or have an explicit error state.
+- Retries do not corrupt already-converted records.
+- Concurrent writes are not overwritten by older data.
+- Checkpoints allow resuming after worker crashes.
+- Failed records are isolated and can be reprocessed.
+- Hashes/checksums or authentication tags are verified after conversion.
 
-Không xóa DEK cũ trước khi mọi ciphertext, backup, replica và archive cần giữ đã được chuyển đổi hoặc có phương án giải mã được phê duyệt.
+Do not delete old DEKs before all retained ciphertexts, backups, replicas, and archives have been converted or have an approved decryption plan.
 
-## 12. Kiểm thử KEK rotation và rewrap
+## 12. Testing KEK rotation and rewrap
 
-KEK thường bảo vệ DEK bằng envelope encryption. Khi thay KEK, có thể rewrap DEK mà không phải mã hóa lại toàn bộ dữ liệu.
+KEKs typically protect DEKs via envelope encryption. When replacing a KEK, DEKs can be rewrapped without re-encrypting all data.
 
-Test rewrap nên xác nhận:
+Rewrap tests should confirm:
 
-1. Encrypted DEK ban đầu được mở bằng KEK version cũ theo quyền được cấp.
-2. DEK plaintext chỉ tồn tại trong vùng xử lý được bảo vệ và không bị ghi log.
-3. DEK được bọc bằng KEK version mới.
-4. Encrypted DEK mới cùng key reference/version được ghi nguyên tử.
-5. Ứng dụng lấy DEK mới và giải mã được ciphertext dữ liệu ban đầu.
-6. Các record chưa rewrap vẫn đọc được bằng version cũ trong thời gian chuyển tiếp.
-7. Khi hoàn tất, không còn object trong phạm vi migration tham chiếu KEK cũ ngoài ngoại lệ được phê duyệt.
+1. The original encrypted DEK is unwrapped using the old KEK version with granted permissions.
+2. Plaintext DEK exists only within protected processing memory and is not logged.
+3. The DEK is wrapped using the new KEK version.
+4. The new encrypted DEK and key reference/version are persisted atomically.
+5. Applications retrieve the new DEK and decrypt the original data ciphertext.
+6. Unrewrapped records remain readable with the old version during transition.
+7. Upon completion, no objects in the migration scope reference the old KEK outside approved exceptions.
 
-Test trường hợp rewrap thất bại giữa chừng. Hệ thống phải giữ bản encrypted DEK cũ còn hợp lệ hoặc có transaction/backup để khôi phục. Không ghi đè encrypted DEK cũ bằng một giá trị mới chưa được xác minh.
+Test mid-process rewrap failures. The system must retain the valid old encrypted DEK or have transaction/backup mechanisms to recover. Never overwrite the old encrypted DEK with an unverified new value.
 
-Nếu KEK cũ bị compromise, rewrap chỉ phù hợp khi DEK được đánh giá vẫn an toàn. Nếu attacker có thể đã mở hoặc lấy DEK, cần xem xét tạo DEK mới và re-encrypt dữ liệu.
+If the old KEK was compromised, rewrapping is appropriate only if DEKs are assessed as still safe. If an attacker could have unwrapped or obtained DEKs, consider generating new DEKs and re-encrypting data.
 
-## 13. Kiểm thử signing key rotation
+## 13. Testing signing key rotation
 
-Với khóa ký bất đối xứng, rotation cần phối hợp signer và verifier.
+With asymmetric signing keys, rotation requires coordination between signers and verifiers.
 
-Test cần bao gồm:
+Tests must cover:
 
-- Signer sử dụng private key version mới sau cutover.
-- Chữ ký mới xác minh được bằng public key version mới.
-- Chữ ký được tạo trước rotation vẫn xác minh được trong khoảng tương thích được policy cho phép.
-- Verifier từ chối chữ ký sai, chữ ký bị sửa hoặc chữ ký từ key ID không được tin cậy.
-- Key ID trong token, signature envelope hoặc metadata trỏ đúng public key.
-- JWKS hoặc key registry cập nhật public key mới và có chiến lược cache refresh.
-- Sau thời điểm retire, verifier không còn tin cậy key cũ cho chữ ký mới hoặc token mới theo policy.
+- Signer uses the new private key version after cutover.
+- New signatures verify with the new public key version.
+- Signatures created prior to rotation continue verifying during the policy-permitted compatibility window.
+- Verifier rejects invalid signatures, altered signatures, or signatures from untrusted key IDs.
+- Key ID in tokens, signature envelopes, or metadata points to the right public key.
+- JWKS or key registry updates with the new public key and has a cache refresh strategy.
+- After retirement, the verifier no longer trusts the old key for new signatures or tokens per policy.
 
-Nếu hệ thống phát hành JWT, test kid và JWKS rotation. Một verifier có thể cache JWKS; cần kiểm tra thời gian cache, hành vi khi gặp kid mới và cách xử lý khi endpoint JWKS tạm thời không khả dụng.
+If the system issues JWTs, test kid and JWKS rotation. A verifier may cache JWKS; test cache duration, behavior upon seeing a new kid, and handling when the JWKS endpoint is temporarily unavailable.
 
-Không xóa public key cũ ngay nếu vẫn cần xác minh token hoặc artifact hợp lệ được phát hành trước rotation. Thời gian giữ phụ thuộc thời hạn token, retention và chính sách xác minh.
+Do not delete old public keys immediately if valid tokens or artifacts issued before rotation still need verification. Retention depends on token lifetimes, data retention, and verification policies.
 
-## 14. Kiểm thử HMAC rotation
+## 14. Testing HMAC rotation
 
-HMAC sử dụng cùng một secret ở phía tạo và xác minh MAC. Vì vậy, hai phía phải có chiến lược chuyển đổi đồng bộ.
+HMAC uses the same secret on both generation and verification sides. Therefore, both sides need a synchronized transition strategy.
 
-Một mô hình phổ biến dùng key ID:
+A common pattern uses key IDs:
 
-1. Producer bắt đầu ký thông điệp mới bằng key version mới.
-2. Consumer nhận key ID và chọn secret tương ứng từ kho được bảo vệ.
-3. Trong thời gian chuyển tiếp, consumer có thể xác minh MAC bằng version cũ và mới theo policy.
-4. Sau khi mọi producer đã chuyển đổi và thời hạn thông điệp cũ kết thúc, retire key cũ.
+1. Producers begin signing new messages with the new key version.
+2. Consumers receive the key ID and look up the corresponding secret from a protected store.
+3. During transition, consumers can verify MACs using old and new versions per policy.
+4. Once all producers have switched and old message lifetimes expire, retire the old key.
 
-Test:
+Tests:
 
-- MAC mới hợp lệ với key mới.
-- MAC cũ chỉ được chấp nhận trong khoảng chuyển tiếp được quy định.
-- MAC sai hoặc key ID không tồn tại bị từ chối.
-- Consumer không thử mọi secret nếu key ID không hợp lệ.
-- Producer không phát hành message mới với key ID cũ sau cutover.
-- Cache secret được cập nhật và không giữ version đã bị thu hồi ngoài giới hạn.
+- New MACs validate with the new key.
+- Old MACs are accepted only during the defined transition window.
+- Invalid MACs or non-existent key IDs are rejected.
+- Consumers do not try all secrets when a key ID is invalid.
+- Producers do not emit new messages with the old key ID after cutover.
+- Secret caches are updated and do not retain revoked versions beyond limits.
 
-Không gửi HMAC secret qua message. Message chỉ nên mang key ID hoặc phiên bản công khai; secret được lấy từ kho quản lý an toàn.
+Do not send HMAC secrets inside messages. Messages should carry only the public key ID or version; secrets are retrieved from a securely managed store.
 
-## 15. Kiểm thử quyền và phân tách nhiệm vụ
+## 15. Testing permissions and separation of duties
 
-Rotation thường yêu cầu các quyền khác nhau: tạo version, cập nhật alias, đọc metadata, sử dụng khóa, rewrap và disable version cũ. Test phải xác nhận đúng principal được thực hiện từng bước.
+Rotation typically requires distinct permissions: creating versions, updating aliases, reading metadata, using keys, rewrapping, and disabling old versions. Tests must confirm the right principals perform each step.
 
-| Principal | Hành động được phép | Hành động phải bị từ chối |
+| Principal | Allowed actions | Actions that must be denied |
 |---|---|---|
-| Rotation service | Tạo version mới và cập nhật current version trong scope được giao | Export key material hoặc thay policy toàn tổ chức |
-| Application workload | Encrypt bằng current version; decrypt version được phép | Tạo key, rotate hoặc destroy key |
-| Migration worker | Decrypt dữ liệu nguồn và encrypt/rewrap đích trong phạm vi migration | Đọc khóa ngoài project hoặc tenant |
-| Auditor | Đọc metadata, version và audit event | Decrypt, sign, export hoặc sửa policy |
-| Key administrator | Quản trị cấu hình theo phê duyệt | Tự ý bỏ qua dual control nếu policy yêu cầu |
+| Rotation service | Create new version and update current version within assigned scope | Export key material or alter org-wide policies |
+| Application workload | Encrypt with current version; decrypt permitted versions | Create keys, rotate, or destroy keys |
+| Migration worker | Decrypt source data and encrypt/rewrap target within migration scope | Read keys outside project or tenant |
+| Auditor | Read metadata, versions, and audit events | Decrypt, sign, export, or modify policies |
+| Key administrator | Administer configuration per approval | Bypass dual control if required by policy |
 
-Kiểm thử cả positive và negative authorization. Một rotation thành công không đủ nếu workload ứng dụng vô tình nhận thêm quyền quản trị.
+Test both positive and negative authorization. A successful rotation is insufficient if application workloads inadvertently gain administrative privileges.
 
-Nếu policy yêu cầu dual control, test phải xác minh một người không thể tự khởi tạo và tự phê duyệt thao tác nhạy cảm. Kiểm tra cả quyền kế thừa từ project, group và service account.
+If policy requires dual control, tests must verify a single person cannot initiate and self-approve sensitive operations. Check inherited permissions from projects, groups, and service accounts as well.
 
-## 16. Kiểm thử concurrency và phân tán
+## 16. Testing concurrency and distribution
 
-Nhiều node hoặc worker có thể cùng phát hiện đến hạn rotation. Nếu không có điều phối, chúng có thể tạo nhiều version, ghi đè current version hoặc thực hiện migration song song trên cùng dữ liệu.
+Multiple nodes or workers may simultaneously detect that rotation is due. Without coordination, they can create multiple versions, overwrite current versions, or run parallel migrations on the same data.
 
-Các tình huống cần thử:
+Scenarios to test:
 
-- Hai rotation request cùng logical key đến gần như đồng thời.
-- Worker restart sau khi tạo version nhưng trước khi cập nhật metadata.
-- Worker mất kết nối sau khi KMS đã hoàn tất request nhưng trước khi nhận response.
-- Alias update thành công ở control plane nhưng một số node còn cache version cũ.
-- Migration worker và ứng dụng cùng cập nhật một record.
-- Event đến muộn hoặc retry khiến trạng thái workflow bị xử lý lại.
+- Two rotation requests for the same logical key arriving nearly simultaneously.
+- Worker restart after creating a version but before updating metadata.
+- Worker losing connection after KMS completes the request but before receiving the response.
+- Alias update succeeding in the control plane while some nodes still cache the old version.
+- Migration worker and application updating the same record concurrently.
+- Late or retried events causing workflow state reprocessing.
 
-Kết quả mong đợi:
+Expected outcomes:
 
-- Chỉ một rotation workflow được coi là chủ sở hữu tại một thời điểm hoặc các workflow được điều phối an toàn.
-- Request lặp không tạo version ngoài dự kiến.
-- Metadata không trỏ đến version chưa được xác minh.
-- Record không bị mất update do race condition.
-- Các node hội tụ về current version trong giới hạn thời gian đã thiết kế.
-- Audit trail phân biệt được attempt, retry và kết quả cuối.
+- Only one rotation workflow holds ownership at a time, or workflows are safely coordinated.
+- Duplicate requests do not spawn unintended versions.
+- Metadata does not point to an unverified version.
+- Records do not suffer lost updates from race conditions.
+- Nodes converge on the current version within the designed timeframe.
+- Audit trails distinguish attempts, retries, and final outcome.
 
-## 17. Kiểm thử idempotency và retry
+## 17. Testing idempotency and retries
 
-Một thao tác có thể thành công tại KMS nhưng client timeout trước khi nhận response. Nếu retry tạo version mới lần nữa, hệ thống có thể phát sinh nhiều version không cần thiết.
+An operation may succeed at KMS while the client times out before receiving the response. If a retry creates another new version, the system may produce unnecessary versions.
 
-Test nên mô phỏng:
+Tests should simulate:
 
-- Timeout trước khi request đến KMS.
-- Timeout sau khi KMS xử lý nhưng trước khi client nhận response.
-- Lỗi tạm thời khi cập nhật metadata.
-- Lỗi ghi encrypted DEK mới.
-- Worker bị dừng sau mỗi bước của workflow.
-- Retry sau khi trạng thái đã chuyển sang completed.
+- Timeout before the request reaches KMS.
+- Timeout after KMS processes it but before the client receives the response.
+- Transient error while updating metadata.
+- Error writing the new encrypted DEK.
+- Worker termination after each workflow step.
+- Retry after state has already transitioned to completed.
 
-Hệ thống cần dùng operation ID, idempotency token hoặc cơ chế tra cứu trạng thái provider nếu được hỗ trợ. Trước khi lặp lại mutation, kiểm tra trạng thái thực tế và tiếp tục workflow từ checkpoint.
+The system must use operation IDs, idempotency tokens, or provider status lookup mechanisms where supported. Before repeating a mutation, inspect actual state and resume the workflow from a checkpoint.
 
-Retry cần có backoff, jitter, giới hạn số lần và phân loại lỗi. Không retry vô hạn với lỗi authorization, policy hoặc cấu hình.
+Retries need backoff, jitter, retry limits, and error classification. Never retry infinitely on authorization, policy, or configuration errors.
 
-## 18. Kiểm thử rollback và phục hồi
+## 18. Testing rollback and recovery
 
-Rollback trong rotation không phải lúc nào cũng có nghĩa quay lại dùng khóa cũ cho mọi thao tác. Nếu rotation được thực hiện do nghi ngờ compromise, không được khôi phục việc sử dụng khóa đã bị xác nhận lộ.
+Rollback during rotation does not always mean reverting to the old key for every operation. If rotation was triggered by suspected compromise, do not restore use of a confirmed compromised key.
 
-Test rollback nên chia theo tình huống:
+Rollback tests should be split by scenario:
 
-- Cutover chưa xảy ra: giữ current version cũ, bỏ version mới chưa kích hoạt theo policy.
-- Version mới đã active nhưng deploy ứng dụng lỗi: khôi phục cấu hình ứng dụng tương thích mà vẫn tuân thủ trạng thái an toàn của khóa.
-- Re-encryption dở dang: tiếp tục từ checkpoint hoặc khôi phục record từ bản sao hợp lệ.
-- Rewrap dở dang: record chưa chuyển đổi vẫn đọc được bằng encrypted DEK cũ trong thời gian cho phép.
-- Backup restore: metadata và key version cần thiết vẫn tồn tại, có thể giải mã dữ liệu khôi phục.
+- Cutover not yet occurred: keep old current version, discard unactivated new version per policy.
+- New version active but app deployment failed: restore compatible app configuration while preserving safe key states.
+- Incomplete re-encryption: resume from checkpoint or restore records from a valid copy.
+- Incomplete rewrap: unconverted records remain readable via old encrypted DEKs during the permitted window.
+- Backup restore: required metadata and key versions remain intact, enabling decryption of restored data.
 
-Không destroy version cũ trong cùng bước cutover. Việc retire và destroy cần có điều kiện riêng, bằng chứng migration hoàn tất và phê duyệt theo policy.
+Do not destroy the old version in the same step as cutover. Retirement and destruction require separate conditions, proof of migration completion, and policy approval.
 
-## 19. Kiểm thử backup và restore sau rotation
+## 19. Testing backup and restore after rotation
 
-Backup có thể chứa ciphertext được mã hóa bằng version cũ, metadata key reference và encrypted DEK. Nếu chỉ backup dữ liệu mà không giữ khả năng truy cập version khóa cần thiết, restore có thể thất bại.
+Backups may contain ciphertext encrypted with older versions, key reference metadata, and encrypted DEKs. Backing up data alone without retaining access to needed key versions can cause restores to fail.
 
-Test restore:
+Restore tests:
 
-1. Tạo dữ liệu test và backup trước rotation.
-2. Thực hiện rotation theo quy trình.
-3. Khôi phục backup vào môi trường test cô lập.
-4. Xác minh metadata chỉ ra đúng key ID/version.
-5. Kiểm tra KMS/HSM còn giữ version cần thiết và policy cho phép restore workload sử dụng.
-6. Giải mã dữ liệu và xác minh checksum hoặc nội dung.
-7. Kiểm tra audit event ghi nhận thao tác restore/decrypt.
+1. Create test data and take a backup prior to rotation.
+2. Execute rotation per procedure.
+3. Restore the backup into an isolated test environment.
+4. Verify metadata points to the right key ID/version.
+5. Verify KMS/HSM retains the required version and policy permits the restore workload to use it.
+6. Decrypt data and verify checksums or contents.
+7. Verify audit events record restore/decrypt operations.
 
-Thử cả backup cũ và backup được tạo sau rotation. Xác định rõ thời hạn cần giữ version cũ dựa trên retention của backup, archive và yêu cầu phục hồi.
+Test both older backups and backups created after rotation. Clearly define how long old versions must be retained based on backup retention, archives, and recovery requirements.
 
-## 20. Kiểm thử trạng thái version và vòng đời
+## 20. Testing version states and lifecycle
 
-KMS có thể quản lý trạng thái version như enabled, disabled, primary, pending destruction hoặc destroyed. Tên trạng thái và khả năng thao tác khác nhau giữa provider.
+KMS may manage version states such as enabled, disabled, primary, pending destruction, or destroyed. Exact state names and capabilities vary across providers.
 
-Test cần xác minh:
+Tests must verify:
 
-- Version mới được tạo ở trạng thái mong đợi.
-- Chỉ một version được đánh dấu primary/current nếu mô hình yêu cầu.
-- Version cũ không còn được dùng để mã hóa mới sau cutover.
-- Version cũ vẫn được dùng để decrypt hoặc verify nếu policy cho phép.
-- Version disabled bị từ chối đúng với các thao tác bị cấm.
-- Scheduled destruction không xảy ra trước retention hoặc approval.
-- Version destroyed không thể được khôi phục hoặc sử dụng như thể còn tồn tại.
+- The new version is created in the expected state.
+- Only one version is marked primary/current if the model requires it.
+- Old versions are no longer used for new encryption after cutover.
+- Old versions remain usable for decrypt or verify if permitted by policy.
+- Disabled versions are rejected properly for prohibited operations.
+- Scheduled destruction does not occur prior to retention or approval.
+- Destroyed versions cannot be restored or used as if still present.
 
-Không giả định mọi provider cho phép cùng một tập thao tác trên version disabled. Test phải theo hợp đồng API và policy thực tế của KMS/HSM.
+Do not assume every provider permits the exact same set of operations on a disabled version. Tests must match the actual API contract and policies of the KMS/HSM.
 
-## 21. Kiểm thử audit và monitoring
+## 21. Testing auditing and monitoring
 
-Rotation cần tạo được audit trail có thể truy vết:
+Rotation must produce a traceable audit trail:
 
-- Ai hoặc workload nào khởi tạo rotation?
-- Key ID và version cũ/mới là gì?
-- Ai phê duyệt và policy nào được áp dụng?
-- Khi nào version mới được tạo, validate, đặt current và dùng lần đầu?
-- Có bao nhiêu consumer đã chuyển đổi?
-- Khi nào version cũ bị disable, retire hoặc schedule destruction?
-- Có lỗi, retry hoặc rollback nào xảy ra?
+- Who or which workload initiated rotation?
+- What are the key ID and old/new versions?
+- Who approved and which policy applied?
+- When was the new version created, validated, set current, and first used?
+- How many consumers have switched over?
+- When was the old version disabled, retired, or scheduled for destruction?
+- Did any errors, retries, or rollbacks occur?
 
-Test nên xác minh event có principal, operation, key ID/version, timestamp, request ID và outcome theo khả năng nguồn. Không ghi plaintext key material, DEK, private key hoặc secret vào log.
+Tests should verify events contain principal, operation, key ID/version, timestamp, request ID, and outcome per source capabilities. Never log plaintext key material, DEKs, private keys, or secrets.
 
-Monitoring cần cảnh báo:
+Monitoring should alert on:
 
-- Rotation đến hạn nhưng workflow chưa bắt đầu.
-- Rotation thất bại hoặc bị treo ở trạng thái pending.
-- Version cũ tiếp tục được dùng để encrypt/sign sau cutover.
-- Version mới không có hoạt động dự kiến sau triển khai.
-- Một consumer chưa cập nhật.
-- Audit event bị thiếu hoặc ingestion lag vượt ngưỡng.
-- Có thao tác disable, export hoặc destroy ngoài change record.
+- Rotation due but workflow has not started.
+- Rotation failed or stuck in pending state.
+- Old version still used for encrypt/sign after cutover.
+- New version showing no expected activity after deployment.
+- A consumer that has not updated.
+- Missing audit events or ingestion lag exceeding thresholds.
+- Disable, export, or destroy operations occurring outside a change record.
 
-## 22. Kiểm thử KMS/HSM integration
+## 22. Testing KMS/HSM integration
 
-KMS/HSM là thành phần thực thi policy và thao tác mật mã. Integration test cần xác minh hành vi provider thực tế:
+KMS/HSM is the component enforcing policies and cryptographic operations. Integration tests must verify real provider behavior:
 
-- Key version được tạo trong đúng resource và security boundary.
-- API trả đúng key ID/version và metadata.
-- Quyền encrypt/decrypt/sign/verify được áp dụng theo policy.
-- Key material không exportable nếu policy yêu cầu.
-- Rotation API hoặc scheduler hoạt động theo lịch.
-- HSM partition và quorum/dual control được áp dụng khi có.
-- Provider error, quota, throttling và service outage được xử lý đúng.
-- Audit event được phát ra và có thể truy vấn.
+- Key versions are created in the right resource and security boundary.
+- API returns exact key ID/version and metadata.
+- Encrypt/decrypt/sign/verify permissions are enforced per policy.
+- Key material is non-exportable if required by policy.
+- Rotation APIs or schedulers execute on schedule.
+- HSM partitions and quorum/dual control are enforced where applicable.
+- Provider errors, quotas, throttling, and service outages are handled properly.
+- Audit events are emitted and queryable.
 
-Mock có thể mô phỏng lỗi để kiểm tra retry logic, nhưng cần ít nhất một nhóm integration test với môi trường test của provider để xác nhận semantics của versioning, alias, disable và rotation.
+Mocks can simulate errors to test retry logic, but at least one integration test group against the provider's test environment is necessary to confirm semantics for versioning, aliases, disabling, and rotation.
 
-Không dùng thao tác destroy trên khóa production làm test. Nếu cần kiểm tra destruction workflow, dùng resource test có dữ liệu giả lập và xác nhận trước khi thực hiện.
+Do not run destroy operations on production keys for tests. If destruction workflows need testing, use test resources with synthetic data and confirm before executing.
 
-## 23. Kiểm thử hiệu năng và khả năng mở rộng
+## 23. Testing performance and scalability
 
-Rotation có thể tạo tải lớn lên KMS/HSM và hệ thống lưu trữ khi nhiều khóa đến hạn cùng lúc. Test cần đo:
+Rotation can place heavy load on KMS/HSM and storage systems when many keys come due simultaneously. Tests must measure:
 
-- Thời gian tạo version mới.
-- Latency encrypt/decrypt/sign trước và sau rotation.
-- Throughput KMS/HSM khi chạy nhiều rotation song song.
-- Số lần retry và tỷ lệ throttling.
-- Thời gian cập nhật metadata và cache propagation.
-- Thời gian rewrap hoặc re-encrypt toàn bộ tập dữ liệu.
-- Ảnh hưởng đến request nghiệp vụ và p95/p99 latency.
+- Time to create a new version.
+- Encrypt/decrypt/sign latency before and after rotation.
+- KMS/HSM throughput when running multiple rotations concurrently.
+- Retry counts and throttling rates.
+- Metadata update and cache propagation time.
+- Total time to rewrap or re-encrypt the full dataset.
+- Impact on business requests and p95/p99 latency.
 
-Thử tải theo các kịch bản có kiểm soát: nhiều key cùng đến hạn, migration chạy song song với traffic bình thường và một vùng KMS chậm. Xác định concurrency limit, batch size, rate limit và lịch phân tán để không gây quá tải.
+Load-test controlled scenarios: many keys due concurrently, migration running alongside normal traffic, and a slow KMS region. Define concurrency limits, batch sizes, rate limits, and staggered schedules to prevent overload.
 
-Không chạy load test bằng khóa hoặc dữ liệu production nếu chưa có kế hoạch được phê duyệt. Dùng tài nguyên test và giới hạn chi phí/quota.
+Do not run load tests using production keys or production data without an approved plan. Use test resources and enforce cost/quota limits.
 
-## 24. Ví dụ kiểm thử tích hợp bằng Java
+## 24. Java integration testing example
 
-Ví dụ sau minh họa cách kiểm tra dữ liệu được mã hóa trước rotation vẫn đọc được và dữ liệu mới sử dụng version hiện hành. Interface là mô hình giả định; adapter thực tế cần triển khai theo KMS hoặc key service đang sử dụng.
+The example below illustrates verifying that data encrypted before rotation remains readable and new data uses the current version. The interfaces are hypothetical models; actual adapters must implement against your KMS or key service.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -457,11 +457,11 @@ class KeyRotationIntegrationTest {
 }
 ~~~
 
-Test này cần chạy trong môi trường cô lập. TestKeyService và TestEncryptedRepository là abstraction minh họa, không phải API của một nhà cung cấp. Test thực tế nên bổ sung assertion về audit event, authorization, ciphertext integrity và cleanup tài nguyên.
+This test must run in an isolated environment. TestKeyService and TestEncryptedRepository are illustrative abstractions, not a vendor API. Production tests should add assertions on audit events, authorization, ciphertext integrity, and resource cleanup.
 
-## 25. Ví dụ test lỗi khi cutover
+## 25. Example test for cutover failures
 
-Một tình huống quan trọng là tạo version mới thành công nhưng cập nhật current version thất bại. Hệ thống không được để metadata ở trạng thái nửa cũ nửa mới.
+A critical scenario is when creating a new version succeeds but updating the current version fails. The system must not leave metadata half-old and half-new.
 
 ~~~text
 given:
@@ -479,86 +479,86 @@ then:
   audit records the failed attempt and final result
 ~~~
 
-Test thêm trường hợp activation đã thành công tại provider nhưng response bị timeout. Khi retry, workflow cần đọc trạng thái provider và nhận ra v5 đã active thay vì tạo v6 không cần thiết.
+Also test when activation succeeded at the provider but the response timed out. On retry, the workflow must query provider state and recognize v5 is already active instead of creating an unnecessary v6.
 
-## 26. Test matrix tổng hợp
+## 26. Comprehensive test matrix
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 |---|---|---|
-| KR-001 | Tạo version mới hợp lệ | Version ID mới và metadata đúng |
-| KR-002 | Sai algorithm hoặc purpose | Rotation bị từ chối trước cutover |
-| KR-003 | Cutover thành công | Ghi mới dùng version mới |
-| KR-004 | Đọc ciphertext cũ | Decrypt thành công theo policy |
-| KR-005 | Đọc ciphertext mới | Decrypt thành công bằng version mới |
-| KR-006 | Version cũ bị disable | Thao tác bị từ chối theo policy |
-| KR-007 | Hai rotation request đồng thời | Không tạo trạng thái current version xung đột |
-| KR-008 | Timeout sau khi provider xử lý | Retry không tạo rotation trùng |
-| KR-009 | Rewrap DEK | DEK mở được bằng KEK mới và dữ liệu cũ vẫn đọc được |
-| KR-010 | Re-encrypt DEK | Ciphertext mới dùng DEK mới và integrity hợp lệ |
-| KR-011 | Signing key rotation | Chữ ký mới xác minh bằng public key mới |
-| KR-012 | HMAC key rotation | Producer và verifier chuyển version đúng |
-| KR-013 | Principal không có quyền | Rotation hoặc decrypt bị deny |
-| KR-014 | Backup trước rotation | Restore và decrypt thành công |
-| KR-015 | Worker crash giữa migration | Tiếp tục từ checkpoint, không mất dữ liệu |
-| KR-016 | Version cũ còn consumer | Không destroy trước khi dependency được xử lý |
-| KR-017 | Audit event | Ghi đúng actor, key ID, version và outcome |
-| KR-018 | KMS throttling | Backoff và giới hạn concurrency hoạt động |
-| KR-019 | Current version chưa propagate | Consumer hội tụ hoặc báo lỗi rõ ràng |
-| KR-020 | Ciphertext bị sửa | Integrity verification thất bại |
+| KR-001 | Create valid new version | New version ID and accurate metadata |
+| KR-002 | Wrong algorithm or purpose | Rotation rejected before cutover |
+| KR-003 | Cutover succeeds | New writes use new version |
+| KR-004 | Read old ciphertext | Decryption succeeds per policy |
+| KR-005 | Read new ciphertext | Decryption succeeds using new version |
+| KR-006 | Old version disabled | Operation denied per policy |
+| KR-007 | Two concurrent rotation requests | No conflicting current version state |
+| KR-008 | Timeout after provider processed | Retry does not create duplicate rotation |
+| KR-009 | Rewrap DEK | DEK unwraps with new KEK and old data stays readable |
+| KR-010 | Re-encrypt DEK | New ciphertext uses new DEK with valid integrity |
+| KR-011 | Signing key rotation | New signatures verify with new public key |
+| KR-012 | HMAC key rotation | Producer and verifier switch versions properly |
+| KR-013 | Unauthorized principal | Rotation or decryption denied |
+| KR-014 | Pre-rotation backup | Restore and decryption succeed |
+| KR-015 | Worker crashes mid-migration | Resumes from checkpoint with no data loss |
+| KR-016 | Old version still has consumers | Not destroyed before dependencies are handled |
+| KR-017 | Audit event | Records accurate actor, key ID, version, and outcome |
+| KR-018 | KMS throttling | Backoff and concurrency limits operate properly |
+| KR-019 | Current version not yet propagated | Consumers converge or report clear errors |
+| KR-020 | Tampered ciphertext | Integrity verification fails |
 
-Test matrix cần gắn với requirement và mức độ rủi ro. Không phải mọi hệ thống đều dùng tất cả loại khóa, nhưng các kịch bản liên quan phải có kết quả mong đợi và bằng chứng kiểm thử.
+The test matrix should map to requirements and risk levels. Not every system uses all key types, but relevant scenarios must have expected outcomes and test evidence.
 
-## 27. Tiêu chí hoàn tất rotation
+## 27. Rotation completion criteria
 
-Một workflow chỉ nên được đánh dấu hoàn tất khi các điều kiện áp dụng đều đạt:
+A workflow should only be marked complete when all applicable conditions hold:
 
-- Version mới đã được tạo, xác minh và active.
-- Consumer ghi mới đã dùng version mới.
-- Dữ liệu cũ vẫn đọc được hoặc migration đã hoàn tất theo phạm vi.
-- Không còn consumer ngoài dự kiến dùng version cũ cho thao tác mới.
-- Backup/restore và dữ liệu lịch sử vẫn đáp ứng retention.
-- Quyền của rotation service và application không bị mở rộng ngoài policy.
-- Audit trail ghi đủ các bước và kết quả.
-- Monitoring không còn cảnh báo migration hoặc version mismatch chưa xử lý.
-- Version cũ được giữ, disable hoặc schedule destruction theo quyết định có phê duyệt.
+- The new version has been created, verified, and activated.
+- Write consumers are already using the new version.
+- Old data remains readable or migration has completed within scope.
+- No unintended consumers continue using the old version for new operations.
+- Backup/restore and historical data still satisfy retention.
+- Permissions of rotation services and applications have not broadened outside policy.
+- Audit trails capture all steps and outcomes.
+- Monitoring shows no unresolved migration or version mismatch alerts.
+- The old version is retained, disabled, or scheduled for destruction per approved decision.
 
-Nếu một số dữ liệu chưa chuyển đổi nhưng vẫn có kế hoạch xử lý, workflow phải thể hiện trạng thái partial hoặc pending thay vì báo completed.
+If some data remains unconverted with a plan to process later, the workflow must reflect a partial or pending status instead of reporting completed.
 
-## 28. Những sai lầm thường gặp
+## 28. Common mistakes
 
-- Chỉ kiểm tra KMS trả về version mới mà không kiểm tra ứng dụng đã dùng version đó.
-- Xóa version cũ ngay sau cutover khiến dữ liệu hoặc backup lịch sử không thể giải mã.
-- Giả định KEK rotation luôn yêu cầu re-encrypt toàn bộ dữ liệu hoặc ngược lại, giả định rewrap luôn đủ khi DEK đã lộ.
-- Không lưu key version cùng ciphertext hoặc metadata record.
-- Dùng mock cho toàn bộ test và bỏ qua hành vi thực tế của KMS/HSM.
-- Không kiểm thử timeout sau khi provider đã hoàn tất thao tác.
-- Cho phép nhiều worker rotation chạy đồng thời mà không có điều phối.
-- Retry không idempotent làm tạo nhiều version hoặc ghi đè metadata.
-- Rollback về khóa đã bị compromise.
-- Không kiểm tra quyền deny và quyền kế thừa.
-- Không thử backup/restore sau khi thay key version.
-- Không kiểm tra audit event, cache propagation và consumer chưa cập nhật.
-- Đưa key material thật vào test fixture hoặc log.
+- Checking only that KMS returned a new version without verifying applications use it.
+- Deleting the old version immediately after cutover, making historical data or backups undecryptable.
+- Assuming KEK rotation always requires re-encrypting all data or conversely assuming rewrap always suffices when a DEK was exposed.
+- Failing to store key version alongside ciphertext or record metadata.
+- Using mocks for all tests and overlooking real KMS/HSM behavior.
+- Failing to test timeouts occurring after the provider completed the operation.
+- Allowing multiple rotation workers to run concurrently without coordination.
+- Non-idempotent retries creating multiple versions or overwriting metadata.
+- Rolling back to a compromised key.
+- Failing to test deny permissions and inherited permissions.
+- Failing to test backup/restore after changing key versions.
+- Failing to check audit events, cache propagation, and un-updated consumers.
+- Putting real key material into test fixtures or logs.
 
-## 29. Checklist trước khi release rotation workflow
+## 29. Pre-release checklist for rotation workflows
 
-- [ ] Có policy xác định trigger, chu kỳ, loại khóa và cách giữ version cũ.
-- [ ] Đã xác định invariant về đọc dữ liệu cũ, ghi dữ liệu mới và quyền truy cập.
-- [ ] Test chạy trên KMS/HSM test resource riêng.
-- [ ] Key version mới đúng algorithm, purpose, scope và protection level.
-- [ ] Current version chỉ được cập nhật sau khi version mới được xác minh.
-- [ ] Ciphertext mới tham chiếu đúng key ID/version.
-- [ ] Dữ liệu cũ vẫn giải mã hoặc đã được re-encrypt và xác minh.
-- [ ] Rewrap và re-encrypt được phân biệt theo tình trạng DEK.
-- [ ] Signing key/HMAC rotation đã kiểm tra producer và verifier.
-- [ ] Concurrency, retry, timeout và worker crash đã được kiểm thử.
-- [ ] Authorization positive/negative và separation of duties đạt yêu cầu.
-- [ ] Backup/restore hoạt động với version cũ và mới.
-- [ ] Audit event và monitoring phản ánh đúng trạng thái.
-- [ ] Rollback không đưa hệ thống về khóa đã bị compromise.
-- [ ] Có tiêu chí rõ ràng trước khi disable hoặc destroy version cũ.
-- [ ] Không có key material hoặc secret thật trong test artifact.
+- [ ] Policy defines triggers, schedules, key types, and old version retention.
+- [ ] Invariants defined for reading old data, writing new data, and access permissions.
+- [ ] Tests run against dedicated KMS/HSM test resources.
+- [ ] New key version has right algorithm, purpose, scope, and protection level.
+- [ ] Current version updates only after the new version is verified.
+- [ ] New ciphertexts reference the exact key ID/version.
+- [ ] Old data remains decryptable or has been re-encrypted and verified.
+- [ ] Rewrap and re-encryption are distinguished based on DEK exposure status.
+- [ ] Signing key/HMAC rotation tested across producers and verifiers.
+- [ ] Concurrency, retries, timeouts, and worker crashes tested.
+- [ ] Positive/negative authorization and separation of duties pass.
+- [ ] Backup/restore works with both old and new versions.
+- [ ] Audit events and monitoring reflect accurate states.
+- [ ] Rollback cannot revert the system to a compromised key.
+- [ ] Explicit criteria met before disabling or destroying old versions.
+- [ ] No real key material or secrets in test artifacts.
 
-## Kết luận
+## Conclusion
 
-Test key rotation phải chứng minh hệ thống thay khóa mà vẫn giữ được tính bí mật, toàn vẹn và khả năng truy cập dữ liệu hợp lệ. Kiểm thử cần xác nhận version mới được tạo đúng policy, được kích hoạt nhất quán và được dùng cho thao tác mới; đồng thời version cũ tiếp tục phục vụ dữ liệu lịch sử trong thời gian được phép. Với envelope encryption, cần phân biệt rewrap KEK với re-encrypt dữ liệu khi DEK bị ảnh hưởng. Các test phải bao gồm quyền truy cập, concurrency, retry, rollback, backup/restore, audit và hiệu năng của KMS/HSM. Chỉ retire hoặc destroy version cũ sau khi consumer, dữ liệu, backup và yêu cầu retention đã được xác minh. Một bộ test tốt giúp rotation trở thành thay đổi có thể dự đoán, quan sát và phục hồi thay vì một thao tác rủi ro trong production.
+Test key rotation must prove the system replaces keys while preserving confidentiality, integrity, and access to valid data. Tests must confirm new versions are generated per policy, activated consistently, and used for new operations, while old versions continue serving historical data during the permitted window. For envelope encryption, distinguish KEK rewrap from data re-encryption when DEKs are affected. Tests must cover access control, concurrency, retries, rollbacks, backup/restore, audits, and KMS/HSM performance. Only retire or destroy old versions after consumers, data, backups, and retention requirements have been verified. A strong test suite makes rotation a predictable, observable, and recoverable change rather than a risky operation in production.

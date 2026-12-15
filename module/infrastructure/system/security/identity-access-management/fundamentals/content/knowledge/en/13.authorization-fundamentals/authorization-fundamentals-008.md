@@ -1,132 +1,132 @@
-# Subject-resource-action
+# Subject-Resource-Action
 
-## 1. Đặt đúng câu hỏi khi kiểm tra quyền
+## 1. Asking the right question when checking permissions
 
-Trong một hệ thống quản lý danh tính và quyền truy cập, biết người gọi là ai chưa đủ để cho phép họ thực hiện nghiệp vụ. Một nhân viên đăng nhập thành công vẫn có thể không được xem hồ sơ của đồng nghiệp, sửa hóa đơn đã chốt hoặc cấp quyền quản trị cho người khác.
+In an identity and access management system, knowing who the caller is does not suffice to allow them to perform a business operation. An employee who has logged in successfully may still be barred from viewing a colleague's profile, editing a finalized invoice, or granting administrative rights to someone else.
 
-Đơn vị cơ bản để diễn đạt một yêu cầu truy cập là bộ ba **subject — resource — action**:
+The basic unit for expressing an access request is the **subject — resource — action** triple:
 
-> Chủ thể nào muốn thực hiện hành động gì trên tài nguyên nào?
+> Which subject wants to perform which action on which resource?
 
-Ví dụ: “Người dùng Lan muốn sửa tài liệu kế hoạch ngân sách của phòng Kế toán”. Khi tách câu này thành dữ liệu, ta có:
+Example: “User Lan wants to edit the Finance department's budget plan document.” Breaking this sentence into data gives:
 
-| Thành phần | Giá trị minh họa | Câu hỏi cần trả lời |
+| Component | Illustrative value | Question to answer |
 |---|---|---|
-| Subject | Danh tính đã xác thực của Lan | Ai đang yêu cầu thực hiện? |
-| Resource | Tài liệu `doc-752` trong tổ chức `org-a` | Đối tượng cụ thể nào bị truy cập hoặc thay đổi? |
-| Action | `document.update` | Nghiệp vụ nào được yêu cầu? |
+| Subject | Lan's authenticated identity | Who is requesting execution? |
+| Resource | Document `doc-752` in organization `org-a` | Which specific object is being accessed or modified? |
+| Action | `document.update` | Which business operation is requested? |
 
-Hệ thống đưa bộ ba này vào chính sách phân quyền, kết hợp những điều kiện cần thiết như trạng thái tài khoản, quan hệ sở hữu, tổ chức và trạng thái tài liệu. Kết quả có thể là cho phép hoặc từ chối; một số cơ chế còn trả về nghĩa vụ phải thực thi, chẳng hạn che trường nhạy cảm.
+The system feeds this triple into the authorization policy, combining necessary conditions such as account status, ownership relationships, organization, and document state. The outcome can be allow or deny; some mechanisms also return obligations to enforce, such as masking sensitive fields.
 
-Tài liệu này dùng “resource” để gọi tài nguyên được bảo vệ. Trong tài liệu kiểm soát truy cập, “object” cũng thường được dùng với nghĩa tương ứng. NIST mô tả ABAC bằng việc đánh giá thuộc tính của chủ thể, đối tượng, thao tác và điều kiện môi trường theo chính sách. Đây là một cách triển khai quyết định dựa trên bộ ba, chứ bộ ba không chỉ dành riêng cho ABAC. [Nguồn: NIST SP 800-162](https://csrc.nist.gov/pubs/sp/800/162/upd2/final).
+This document uses “resource” to refer to the protected resource. In access control literature, “object” is also commonly used with the same meaning. NIST describes ABAC as evaluating attributes of subjects, objects, operations, and environmental conditions against policy. That is one way to implement decisions based on the triple, rather than the triple belonging exclusively to ABAC. [Source: NIST SP 800-162](https://csrc.nist.gov/pubs/sp/800/162/upd2/final).
 
-## 2. Subject: danh tính đang yêu cầu hành động
+## 2. Subject: the identity requesting the action
 
-### 2.1. Subject có thể là người hoặc workload
+### 2.1. A subject can be a person or a workload
 
-Subject là thực thể mà quyết định phân quyền đang xét đến. Tùy hệ thống, đó có thể là:
+The subject is the entity the authorization decision evaluates. Depending on the system, this may be:
 
-- Người dùng tương tác qua trình duyệt hoặc ứng dụng di động.
-- Tài khoản dịch vụ chạy tác vụ định kỳ.
-- Workload như một service, pod hoặc tiến trình xử lý hàng đợi.
-- Danh tính đại diện cho một bên gọi thay mặt người dùng, nếu mô hình ủy quyền có phân biệt rõ các bên.
+- An interactive user via a browser or mobile app.
+- A service account running scheduled tasks.
+- A workload such as a service, pod, or queue-processing worker.
+- An identity representing a party calling on behalf of a user, if the authorization model clearly distinguishes those parties.
 
-Không nên ngầm đồng nhất subject với một bản ghi `users` dành cho con người. Ví dụ, service xuất báo cáo có thể được đọc tập dữ liệu được cấp riêng nhưng không có quyền đổi mật khẩu nhân viên hay thêm quản trị viên.
+Do not implicitly equate a subject with a `users` record meant for humans. For example, a report-export service may read a specifically granted dataset without having rights to change employee passwords or add administrators.
 
-### 2.2. Danh tính cần ổn định và có phạm vi
+### 2.2. Identities must be stable and scoped
 
-Tên hiển thị hoặc địa chỉ email không phải lúc nào cũng là khóa thích hợp để xác định chủ thể. Chúng có thể thay đổi, được tái sử dụng hoặc xuất hiện ở nhiều hệ thống phát hành danh tính.
+Display names or email addresses are not always suitable keys for identifying subjects. They can change, be reused, or appear across multiple identity issuers.
 
-Với một hệ thống tiếp nhận nhiều nhà cung cấp danh tính, cách mô hình hóa hữu ích là giữ riêng cặp:
+For a system accepting multiple identity providers, a useful modeling approach keeps the pair distinct:
 
 ```text
 SubjectIdentity = (trustedIssuer, subjectIdWithinIssuer)
 ```
 
-Ví dụ, `subjectId=42` do hệ thống A phát hành không tự động chỉ cùng một người với `subjectId=42` do hệ thống B phát hành. Việc liên kết hai danh tính phải là một quy trình có chủ đích, không phải so sánh trùng chuỗi hoặc trùng email rồi tự gộp.
+For example, `subjectId=42` issued by system A does not automatically refer to the same person as `subjectId=42` issued by system B. Linking two identities must be an intentional process, not matching identical strings or emails and merging them automatically.
 
-Sau xác thực, ứng dụng có thể ánh xạ cặp danh tính bên ngoài sang một ID nội bộ ổn định. Khi đó các quan hệ như chủ sở hữu tài liệu tham chiếu ID nội bộ ấy. Điều cần giữ là không làm mất ranh giới giữa các miền danh tính.
+After authentication, the application can map the external identity pair to a stable internal ID. Relationships such as document owner then reference that internal ID. What must be preserved is the boundary between identity domains.
 
-### 2.3. Phân biệt danh tính và các thuộc tính quyền
+### 2.3. Distinguish identity from permission attributes
 
-Một subject có thể đi kèm nhiều dữ kiện:
+A subject can carry several facts:
 
 ```text
-identity       = người dùng nội bộ u-27
+identity       = internal user u-27
 accountState   = ACTIVE
-membership     = thành viên org-a
+membership     = member of org-a
 department     = finance
 roles          = [editor]
-authentication = phiên đã qua bước xác thực cần thiết
+authentication = session that passed required auth steps
 ```
 
-Các dữ kiện này có nguồn và vòng đời khác nhau. Định danh người dùng có thể ổn định lâu dài, trong khi membership hoặc vai trò có thể vừa bị thu hồi. Có một token chưa hết hạn không có nghĩa mọi quyền chứa trong đó vẫn phản ánh trạng thái hiện tại.
+These facts have different sources and lifecycles. A user identifier may be long-term stable, while membership or roles may have just been revoked. Holding an unexpired token does not mean every permission inside it still reflects current state.
 
-Đối với quyền nhạy cảm, thiết kế phải xác định rõ khi nào tra cứu dữ liệu quyền hiện hành, khi nào chấp nhận dữ liệu được lưu tạm và thời gian tối đa mà một quyền đã thu hồi còn có thể có hiệu lực.
+For sensitive permissions, the design must define clearly when current permission data is looked up, when cached data is acceptable, and the maximum time a revoked permission may remain effective.
 
-### 2.4. Không lấy subject từ một trường tùy ý của request
+### 2.4. Do not take the subject from an arbitrary request field
 
-Ví dụ sau không đủ để xác định người dùng hiện tại:
+The following example is insufficient to establish the current user:
 
 ```http
 PATCH /documents/doc-752
 X-User-Id: u-27
 Content-Type: application/json
 
-{"title":"Ngân sách mới"}
+{"title":"New budget"}
 ```
 
-Nếu người gọi có thể tự đặt `X-User-Id`, giá trị đó chỉ là dữ liệu chưa đáng tin cậy. Subject phải xuất phát từ cơ chế xác thực đã kiểm tra hoặc một kênh nội bộ được bảo vệ và có hợp đồng tin cậy rõ ràng. Không thể biến một header do client gửi thành bằng chứng danh tính chỉ bằng cách đổi tên nó thành `trustedUserId`.
+If callers can set `X-User-Id` themselves, that value is merely untrusted data. The subject must come from a verified authentication mechanism or a protected internal channel with an explicit trust contract. A client-sent header cannot become proof of identity merely by renaming it `trustedUserId`.
 
-## 3. Resource: đối tượng cụ thể được bảo vệ
+## 3. Resource: the specific protected object
 
-### 3.1. Loại tài nguyên và một tài nguyên cụ thể
+### 3.1. Resource type vs. a specific resource
 
-`Document` là loại tài nguyên. `doc-752` là một thực thể cụ thể của loại đó. Kiểm tra “được dùng chức năng sửa tài liệu” có thể là điều kiện cần, nhưng chưa trả lời được người gọi có quyền sửa chính `doc-752` hay không.
+`Document` is a resource type. `doc-752` is a specific instance of that type. Checking “allowed to use the document-editing feature” may be a necessary condition, yet fails to answer whether the caller may edit `doc-752` specifically.
 
-Một mô hình tài nguyên phục vụ phân quyền có thể gồm:
+A resource model for authorization might include:
 
 ```text
-type         = document
-id           = doc-752
-tenantId     = org-a
-ownerId      = u-27
-projectId    = project-19
-state        = DRAFT
+type           = document
+id             = doc-752
+tenantId       = org-a
+ownerId        = u-27
+projectId      = project-19
+state          = DRAFT
 classification = INTERNAL
 ```
 
-Không phải mọi bài toán đều cần tất cả trường này. Chỉ đưa vào quyết định những dữ kiện phục vụ chính sách, đồng thời xác định hệ thống nào có thẩm quyền cung cấp từng dữ kiện.
+Not every problem requires all these fields. Include in decisions only the facts that serve policy, while specifying which system is authoritative for each fact.
 
-### 3.2. Resource không chỉ là một hàng trong cơ sở dữ liệu
+### 3.2. A resource is not just a database row
 
-Những đối tượng sau cũng có thể cần kiểm soát truy cập:
+The following objects may also require access control:
 
-- Một collection như danh sách giao dịch của tài khoản.
-- Một trường nhạy cảm như lương hoặc số định danh cá nhân.
-- Một tệp tải xuống, bản sao lưu hoặc báo cáo đã xuất.
-- Một hàng đợi, secret, khóa mã hóa hoặc chức năng quản trị.
-- Một đối tượng chưa tồn tại, chẳng hạn tài liệu đang được tạo trong một thư mục.
+- A collection such as an account's transaction list.
+- A sensitive field such as salary or national identification number.
+- A downloadable file, backup, or exported report.
+- A queue, secret, encryption key, or administrative function.
+- An object that does not yet exist, such as a document being created inside a folder.
 
-Với thao tác tạo mới, không thể bắt buộc kiểm tra ID của đối tượng chưa được tạo. Thay vào đó, kiểm tra quyền tạo trong tài nguyên chứa nó, ví dụ:
+For creation operations, you cannot require checking the ID of an object not yet created. Instead, check creation permission on its containing resource, for example:
 
 ```text
 subject  = u-27
-resource = folder-19 thuộc org-a
+resource = folder-19 belonging to org-a
 action   = document.create
 ```
 
-Sau đó server xác lập các thuộc tính được bảo vệ của tài liệu mới, như tổ chức và chủ sở hữu, theo quy tắc nghiệp vụ. Client không được tự gán một tổ chức khác hoặc một chủ sở hữu đặc quyền nếu chưa có quyền tương ứng.
+The server then establishes protected attributes of the new document, such as organization and owner, per business rules. Clients must not self-assign a different organization or privileged owner without corresponding permissions.
 
-### 3.3. ID giúp tìm đối tượng, không chứng minh quyền
+### 3.3. IDs help locate objects, not prove permissions
 
-Khi người dùng cung cấp `doc-752`, hệ thống mới chỉ biết họ muốn tham chiếu tài liệu nào. ID dễ đoán, UUID khó đoán hay đường dẫn dài đều không thay thế kiểm tra quyền trên tài liệu được tìm thấy.
+When a user supplies `doc-752`, the system only knows which document they want to reference. Predictable IDs, hard-to-guess UUIDs, or long paths do not replace permission checks on the located document.
 
-Một lỗi thường gặp là kiểm tra người dùng đã đăng nhập, sau đó gọi `findById(id)` và trả toàn bộ dữ liệu. Người gọi có thể đổi ID để tham chiếu tài liệu của người khác. Vấn đề cốt lõi là thiếu mối ràng buộc giữa subject, resource cụ thể và action, không phải chỉ ở cách sinh ID.
+A common flaw is checking that the user is logged in, then calling `findById(id)` and returning all data. Callers can swap IDs to reference someone else's document. The core issue is the missing binding between subject, specific resource, and action, not merely how IDs are generated.
 
-### 3.4. Thuộc tính tài nguyên phải lấy từ nguồn đáng tin cậy
+### 3.4. Resource attributes must come from trustworthy sources
 
-Giả sử body gửi lên chứa:
+Suppose the submitted body contains:
 
 ```json
 {
@@ -136,15 +136,15 @@ Giả sử body gửi lên chứa:
 }
 ```
 
-Không được kết luận tài liệu thuộc `org-a` và do `u-27` sở hữu chỉ từ body đó. Server cần tra cứu metadata có thẩm quyền của `doc-752`. Nếu endpoint cho phép thay chủ sở hữu, chính sự thay đổi ấy phải có hành động và chính sách riêng.
+Do not conclude from that body alone that the document belongs to `org-a` and is owned by `u-27`. The server must look up authoritative metadata for `doc-752`. If an endpoint allows changing the owner, that change itself must have its own action and policy.
 
-Quyền cập nhật nội dung thông thường cũng không nên tự động bao gồm quyền sửa mọi thuộc tính điều khiển truy cập. Một tài khoản được sửa `title` không vì thế được sửa `tenantId`, `ownerId` hoặc danh sách người được chia sẻ.
+Routine content-update permission should also not automatically include editing access-control attributes. An account permitted to edit `title` is not thereby permitted to edit `tenantId`, `ownerId`, or the share list.
 
-## 4. Action: hành động nghiệp vụ được yêu cầu
+## 4. Action: the requested business action
 
-### 4.1. Dùng hành động đủ rõ để chính sách diễn đạt đúng ý định
+### 4.1. Use actions clear enough for policy to express intent accurately
 
-Các hành động như `read`, `write`, `delete` hữu ích nhưng có thể quá rộng. Với một số hệ thống, cần tách:
+Actions such as `read`, `write`, and `delete` are useful but can be too coarse. In some systems, split them further:
 
 ```text
 document.read
@@ -155,125 +155,125 @@ document.archive
 document.export
 ```
 
-Đọc một tài liệu trên giao diện và xuất hàng nghìn tài liệu ra tệp có thể tạo ra mức ảnh hưởng khác nhau. Tách action giúp áp dụng quyền, xác thực bổ sung và kiểm toán theo đúng nghiệp vụ.
+Reading one document in the UI and exporting thousands of documents to a file can have very different impacts. Splitting actions helps apply permissions, additional authentication, and auditing appropriately per business semantics.
 
-Tuy nhiên, không cần biến mọi chi tiết kỹ thuật thành một permission mới. Ranh giới action nên bám vào sự khác biệt có ý nghĩa về dữ liệu, tác động và thẩm quyền.
+However, do not turn every technical detail into a new permission. Action boundaries should align with meaningful differences in data, impact, and authority.
 
-### 4.2. HTTP method không phải toàn bộ ngữ nghĩa quyền
+### 4.2. HTTP methods are not the entire permission semantics
 
-Một endpoint `POST /documents/doc-752/share` thực hiện chia sẻ, không chỉ là một thao tác “POST”. Một endpoint `GET /documents/export` có thể tiết lộ tập dữ liệu lớn. Chính sách cần ánh xạ route và nghiệp vụ sang action ổn định.
+An endpoint `POST /documents/doc-752/share` performs sharing, not merely a “POST” operation. An endpoint `GET /documents/export` can disclose a large dataset. Policies must map routes and business operations to stable actions.
 
-Action được kiểm tra phải khớp thao tác server thực sự thực hiện. Không để client gửi `action=document.read` trong body rồi dùng giá trị đó để xin phép cho một nhánh code đang xóa tài liệu.
+The checked action must match the operation the server actually executes. Do not let a client send `action=document.read` in the body and use that value to authorize a code branch that deletes the document.
 
-### 4.3. Không tự suy ra quan hệ giữa các hành động
+### 4.3. Do not infer relationships between actions implicitly
 
-Quyền `document.update` không mặc nhiên suy ra quyền `document.share`. Quyền `document.read` không mặc nhiên bao gồm `document.export`. Nếu hệ thống có kế thừa quyền, quan hệ ấy phải được khai báo và kiểm tra rõ ràng.
+`document.update` does not implicitly imply `document.share`. `document.read` does not implicitly include `document.export`. If a system supports permission inheritance, that relationship must be explicitly declared and tested.
 
-Tương tự, vai trò có tên `admin` chưa xác định được phạm vi. Một quản trị viên của `org-a` có thể được quản lý tài liệu trong tổ chức ấy mà không có bất kỳ quyền nào trên `org-b`.
+Similarly, a role named `admin` does not specify scope. An administrator of `org-a` may manage documents in that organization while holding no rights whatsoever in `org-b`.
 
-## 5. Bộ ba kết hợp với context và policy
+## 5. The triple combined with context and policy
 
-Mô hình quyết định có thể viết dưới dạng:
+The decision model can be written as:
 
 ```text
 decision = authorize(subject, resource, action, context, policy)
 ```
 
-Context bổ sung những yếu tố của lần truy cập hiện tại, chẳng hạn thời điểm, mức xác thực đã đạt, thiết bị hoặc mục đích sử dụng. Context không làm mất vai trò của bộ ba; nó trả lời điều kiện nào phải đúng khi chủ thể thực hiện hành động trên đối tượng ấy.
+Context adds factors of the current access attempt, such as timestamp, achieved authentication level, device, or intended purpose. Context does not replace the triple; it answers which conditions must hold when the subject performs the action on that object.
 
-Ví dụ chính sách cho một hệ thống tài liệu nội bộ:
+Example policy for an internal document system:
 
 ```text
-Cho phép document.update khi đồng thời:
-  tài khoản subject đang hoạt động;
-  subject có membership đang hiệu lực trong tổ chức của resource;
-  subject có quyền document.update trong tổ chức ấy;
-  subject là chủ sở hữu resource;
-  resource chưa bị đóng băng.
+Allow document.update when simultaneously:
+  subject account is active;
+  subject has active membership in the resource's organization;
+  subject holds document.update permission in that organization;
+  subject is the resource owner;
+  resource is not frozen.
 
-Những trường hợp còn lại bị từ chối.
+All other cases are denied.
 ```
 
-Đây là chính sách minh họa được chọn cho bài học. Một sản phẩm khác có thể cho phép thành viên nhóm biên tập sửa tài liệu của nhau. Khi đó thay điều kiện quan hệ bằng quy tắc phù hợp; không xem “phải là chủ sở hữu” như một quy luật chung cho mọi ứng dụng.
+This is an illustrative policy chosen for the lesson. Another product might allow editorial team members to edit each other's documents. In that case, swap the relationship condition for the appropriate rule; never treat “must be owner” as a universal law for every application.
 
-Những giá trị context cũng cần nguồn đáng tin cậy. Thời gian do server xác định khác với trường `currentTime` do client gửi. Một cờ `mfaCompleted=true` trong body không chứng minh phiên đã xác thực đa yếu tố.
+Context values also need trustworthy sources. Server-determined time differs from a `currentTime` field sent by the client. A `mfaCompleted=true` flag in the body does not prove the session completed multi-factor authentication.
 
-### Bảng quyết định cho cùng một tài liệu
+### Decision table for the same document
 
-Giả sử `doc-752` thuộc `org-a`, do Lan sở hữu và đang được phép chỉnh sửa:
+Suppose `doc-752` belongs to `org-a`, is owned by Lan, and is editable:
 
-| Subject và dữ kiện hiện hành | Action | Kết quả theo chính sách minh họa | Điều kiện quyết định |
+| Subject and current facts | Action | Result under illustrative policy | Deciding condition |
 |---|---|---|---|
-| Lan, thành viên `org-a`, có quyền cập nhật | `document.update` | Cho phép | Đủ quyền, đúng tổ chức, đúng chủ sở hữu |
-| Minh, thành viên `org-a`, có quyền cập nhật | `document.update` | Từ chối | Không phải chủ sở hữu |
-| Lan, membership `org-a` đã bị thu hồi | `document.update` | Từ chối | Không còn membership hợp lệ |
-| Lan, đủ quyền cập nhật nhưng tài liệu đã đóng băng | `document.update` | Từ chối | Trạng thái tài nguyên không cho phép |
-| Lan, đủ quyền cập nhật nhưng chưa có quyền chia sẻ | `document.share` | Từ chối | Quyền cập nhật không bao gồm chia sẻ |
-| Quản trị viên `org-b` | `document.update` | Từ chối | Quyền ở tổ chức khác không áp dụng |
+| Lan, `org-a` member, has update permission | `document.update` | Allow | Sufficient permission, right org, right owner |
+| Minh, `org-a` member, has update permission | `document.update` | Deny | Not the owner |
+| Lan, `org-a` membership revoked | `document.update` | Deny | No longer holds valid membership |
+| Lan, has update permission but document frozen | `document.update` | Deny | Resource state does not permit |
+| Lan, has update permission but lacks share permission | `document.share` | Deny | Update permission does not include sharing |
+| `org-b` administrator | `document.update` | Deny | Permissions in another organization do not apply |
 
-Bảng này cho thấy kết luận có thể đổi khi thay một thành phần hoặc một thuộc tính liên quan. Không thể rút gọn toàn bộ thành “đã đăng nhập và có một role”.
+This table shows that the outcome can flip when a single component or relevant attribute changes. Everything cannot be reduced to “logged in and has a role.”
 
-## 6. Bộ ba xuất hiện thế nào trong RBAC, ABAC và quan hệ
+## 6. How the triple appears in RBAC, ABAC, and relationship-based models
 
-Subject-resource-action là cách mô tả yêu cầu truy cập. RBAC, ABAC và mô hình dựa trên quan hệ là những cách tổ chức dữ liệu và chính sách để trả lời yêu cầu ấy.
+Subject-resource-action is a way to describe an access request. RBAC, ABAC, and relationship-based models are ways to organize data and policies to answer that request.
 
-| Cách tổ chức quyền | Dữ liệu nổi bật | Cách áp dụng vào yêu cầu |
+| Permission organization | Prominent data | How it applies to the request |
 |---|---|---|
-| RBAC | Role của subject và permission gắn với role | Role `editor` cung cấp `document.update` trong phạm vi được cấp |
-| ABAC | Thuộc tính subject, resource và context | Cùng tổ chức, đúng phòng ban, tài liệu chưa đóng băng |
-| Dựa trên quan hệ | Quan hệ giữa subject và resource hoặc nhóm liên quan | Subject là chủ sở hữu hoặc thành viên nhóm biên tập của tài liệu |
+| RBAC | Subject's roles and permissions tied to roles | `editor` role supplies `document.update` within granted scope |
+| ABAC | Attributes of subject, resource, and context | Same organization, matching department, document unfrozen |
+| Relationship-based | Relationships between subject and resource or related groups | Subject is owner or member of document's editorial group |
 
-Các cách này có thể kết hợp. Một ứng dụng có thể dùng role để cấp hành động cơ bản, membership để giới hạn tổ chức và quan hệ sở hữu để giới hạn đối tượng cụ thể.
+These approaches can be combined. An application might use roles to grant basic actions, membership to scope organizations, and ownership to scope specific objects.
 
-Điều cần kiểm tra khi kết hợp là cấu trúc logic. Ví dụ:
-
-```text
-cùng_tổ_chức AND có_quyền_cập_nhật AND là_chủ_sở_hữu
-```
-
-khác hoàn toàn với:
+What must be checked when combining them is the logical structure. For example:
 
 ```text
-cùng_tổ_chức OR có_quyền_cập_nhật OR là_chủ_sở_hữu
+same_organization AND has_update_permission AND is_owner
 ```
 
-Ở biểu thức thứ hai, chỉ cần cùng tổ chức đã đủ để vượt qua mọi điều kiện còn lại. Tên các điều kiện có vẻ hợp lý không bảo đảm phép kết hợp của chúng đúng với nghiệp vụ.
+differs completely from:
 
-## 7. Luồng thực thi: kiểm tra phải gắn với thao tác thật
+```text
+same_organization OR has_update_permission OR is_owner
+```
 
-Một luồng xử lý có thể gồm các bước sau:
+In the second expression, merely sharing the organization suffices to bypass every remaining condition. Plausible-sounding condition names do not guarantee their logical combination matches business intent.
+
+## 7. Execution flow: checks must attach to the real operation
+
+A processing flow may include the following steps:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
-    participant S as Service thực thi
-    participant I as Ngữ cảnh danh tính đã xác thực
-    participant R as Kho metadata tài nguyên
-    participant P as Bộ đánh giá policy
-    C->>S: Yêu cầu cập nhật doc-752
-    S->>I: Lấy subject và tổ chức đã được xác nhận
-    S->>R: Tải dữ kiện có thẩm quyền của doc-752
+    participant S as Executing service
+    participant I as Verified identity context
+    participant R as Resource metadata store
+    participant P as Policy evaluator
+    C->>S: Request to update doc-752
+    S->>I: Obtain verified subject and organization
+    S->>R: Load authoritative facts for doc-752
     S->>P: Subject + resource + document.update + context
-    P-->>S: Cho phép hoặc từ chối
-    alt Cho phép và trạng thái liên quan còn hợp lệ
-        S->>R: Thực hiện cập nhật có bảo vệ đồng thời
-        S-->>C: Kết quả được phép trả về
-    else Bị từ chối hoặc không thể xác nhận quyền
-        S-->>C: Từ chối thao tác
+    P-->>S: Allow or deny
+    alt Allowed and relevant state remains valid
+        S->>R: Perform concurrency-protected update
+        S-->>C: Return permitted result
+    else Denied or unable to confirm permission
+        S-->>C: Deny operation
     end
 ```
 
-Nơi chặn hoặc cho thao tác tiếp tục thường được gọi là điểm thực thi chính sách. Phần tính toán quyết định có thể là một hàm trong ứng dụng hoặc một thành phần riêng. Điều quan trọng là mọi đường vào nghiệp vụ đều đi qua việc thực thi thích hợp.
+The place that blocks or allows the operation to proceed is commonly called the policy enforcement point. The decision computation part can be a function inside the application or a separate component. What matters is that every business entry point passes through appropriate enforcement.
 
-Ẩn nút “Sửa” trên giao diện chỉ hỗ trợ trải nghiệm. Người gọi vẫn có thể gửi request trực tiếp. Chỉ bảo vệ controller cũng chưa chắc đủ nếu cùng nghiệp vụ còn được gọi qua consumer, tác vụ nền hoặc một endpoint khác.
+Hiding the “Edit” button in the UI only supports UX. Callers can still send requests directly. Protecting only the controller may also be insufficient if the same business logic is invoked via consumers, background tasks, or another endpoint.
 
-Ứng dụng nên từ chối khi chưa có quy tắc cho phép và kiểm tra quyền trên mọi yêu cầu truy cập cần được bảo vệ. OWASP nhấn mạnh hai nguyên tắc này trong hướng dẫn phân quyền. [Nguồn: OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+Applications should deny when no allow rule exists and check permissions on every access request that needs protection. OWASP emphasizes these two principles in its authorization guidance. [Source: OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-Nếu một lần kiểm tra không lấy được dữ liệu cần thiết hoặc bộ đánh giá policy gặp lỗi, không chuyển lỗi đó thành “cho phép”. Hệ thống có thể phân biệt lỗi vận hành và từ chối do chính sách trong log nội bộ, trong khi vẫn bảo đảm thao tác chưa được cấp quyền không diễn ra.
+If a check cannot retrieve required data or the policy evaluator errors, never convert that error into “allow.” The system can distinguish operational errors from policy denials in internal logs while still ensuring unauthorized operations do not run.
 
-## 8. Minh họa bằng Java: đánh giá trên dữ kiện đã được xác nhận
+## 8. Java illustration: evaluating on verified facts
 
-Ví dụ dưới đây dùng cú pháp Java 17 và mô hình đơn giản: mọi quyền trong `tenantPermissions` chỉ có hiệu lực đối với `tenantId` của subject. Hệ thống cho thành viên có quyền đọc xem tài liệu cùng tổ chức; cập nhật còn yêu cầu là chủ sở hữu và tài liệu chưa đóng băng.
+The example below uses Java 17 syntax and a simple model: all permissions in `tenantPermissions` apply only to the subject's `tenantId`. The system lets members with read permission view documents in the same organization; updating further requires being the owner and the document not being frozen.
 
 ```java
 import java.util.Objects;
@@ -349,91 +349,91 @@ public final class DocumentAuthorization {
 }
 ```
 
-Hàm này làm rõ ba thành phần mà không phụ thuộc framework. `Subject` chứa dữ kiện về bên gọi; `DocumentFacts` chứa dữ kiện của đối tượng đã được tra cứu; `Action` diễn tả nghiệp vụ server muốn thực hiện.
+This function clarifies the three components without framework dependencies. `Subject` holds facts about the caller; `DocumentFacts` holds looked-up facts of the object; `Action` expresses the business operation the server intends to run.
 
-Các record chỉ giữ dữ liệu; chúng không tự chứng minh dữ liệu đúng. Việc tạo `Subject` phải do phần server đã xác thực và giải quyết membership thực hiện. Việc tạo `DocumentFacts` phải dựa vào kho tài nguyên có thẩm quyền. Không nhận trực tiếp hai record này từ JSON của client rồi gọi `decide`.
+The records only hold data; they do not prove the data is accurate. Constructing `Subject` must be done by server code that authenticated the caller and resolved membership. Constructing `DocumentFacts` must rely on an authoritative resource store. Never deserialize these two records straight from client JSON and call `decide`.
 
-Ví dụ cũng cố ý không có nhánh “admin được làm mọi thứ”. Nếu cần quyền quản trị, phải mô hình hóa đúng loại quản trị, phạm vi và hành động được cấp. Một nhãn rộng không nên vô tình vô hiệu hóa ranh giới tổ chức.
+The example also intentionally omits an “admin can do everything” branch. If administrative rights are needed, model the exact admin type, scope, and granted actions. A broad label should not accidentally disable organizational boundaries.
 
-Khi tích hợp vào nghiệp vụ, chỉ `Decision.PERMIT` mới cho phép tiếp tục. Kết quả `DENY`, lỗi dựng dữ kiện hoặc lỗi lấy policy đều phải chặn thao tác. Code minh họa phần quyết định, chưa bao gồm xác thực, truy vấn dữ liệu, xử lý HTTP, giao dịch và cơ chế thu hồi quyền.
+When integrating into business logic, only `Decision.PERMIT` allows proceeding. `DENY`, fact-construction errors, or policy-retrieval errors must all block the operation. The code illustrates the decision part and does not yet include authentication, data queries, HTTP handling, transactions, or permission revocation.
 
-## 9. Các tình huống đòi hỏi xác định resource cẩn thận
+## 9. Scenarios requiring careful resource identification
 
-### 9.1. Chuyển tài liệu giữa hai thư mục
+### 9.1. Moving a document between two folders
 
-Chuyển `doc-752` từ `folder-a` sang `folder-b` có thể tác động nhiều tài nguyên. Chính sách có thể cần đồng thời quyền di chuyển tài liệu, quyền lấy khỏi thư mục nguồn và quyền thêm vào thư mục đích.
+Moving `doc-752` from `folder-a` to `folder-b` can affect multiple resources. Policy may simultaneously require permission to move the document, permission to remove from the source folder, and permission to add to the target folder.
 
-Không thể chỉ kiểm tra quyền trên thư mục nguồn rồi cho phép chuyển vào một thư mục mà subject không được sử dụng. Tương tự, nếu việc di chuyển làm thay đổi tổ chức hoặc quyền thừa kế, phải kiểm tra hệ quả đó như một phần của nghiệp vụ.
+You cannot check only the source folder and allow moving into a folder the subject cannot use. Similarly, if the move changes the organization or inherited permissions, check those consequences as part of the business operation.
 
-### 9.2. Danh sách, tìm kiếm và phân trang
+### 9.2. Lists, search, and pagination
 
-`document.list` không nhất thiết có nghĩa được đọc mọi tài liệu trong cơ sở dữ liệu. Một collection có thể cần ràng buộc bởi tổ chức và tập đối tượng được phép xem.
+`document.list` does not necessarily mean reading every document in the database. A collection may need to be constrained by organization and the set of viewable objects.
 
-Nếu lấy một trang toàn cục rồi lọc trong bộ nhớ, số lượng kết quả, tổng bản ghi hoặc cách phân trang có thể tiết lộ dữ liệu ngoài quyền và cho trải nghiệm sai. Khi có thể, chuyển điều kiện quyền phù hợp xuống truy vấn hoặc dùng một cơ chế liệt kê đã biểu diễn đúng tập đối tượng được phép.
+If a global page is fetched and filtered in memory, result counts, total records, or pagination can leak out-of-scope data and give broken UX. When possible, push appropriate permission conditions down into the query or use a listing mechanism that accurately represents the permitted object set.
 
-Lọc truy vấn phải tương đương với chính sách thực tế. Điều kiện `tenant_id = ?` bảo vệ ranh giới tổ chức nhưng chưa đủ nếu trong một tổ chức vẫn có tài liệu riêng tư theo người hoặc dự án.
+Query filtering must be equivalent to the actual policy. `tenant_id = ?` protects organizational boundaries, but is insufficient if private documents by user or project still exist within an organization.
 
-### 9.3. Thao tác hàng loạt
+### 9.3. Bulk operations
 
-Với yêu cầu cập nhật 100 tài liệu, không lấy một tài liệu mẫu để quyết định cho cả lô. Có thể có 99 đối tượng hợp lệ và một đối tượng thuộc tổ chức khác.
+For a request to update 100 documents, do not sample one document to decide for the whole batch. There may be 99 valid objects and one belonging to another organization.
 
-Nghiệp vụ cần xác định rõ một trong hai cách: toàn bộ lô chỉ chạy khi mọi đối tượng đều được phép, hoặc xử lý từng đối tượng với kết quả riêng. Cả hai đều phải bảo đảm đối tượng không được cấp quyền không bị thay đổi và phản hồi không tiết lộ thông tin trái phép.
+Business logic must clearly pick one of two approaches: the entire batch runs only if every object is allowed, or process each object with its own outcome. Both must ensure unauthorized objects are not modified and responses do not leak unauthorized information.
 
-### 9.4. Trường dữ liệu và thao tác đặc quyền
+### 9.4. Data fields and privileged operations
 
-Một endpoint cập nhật hồ sơ thường nhận nhiều trường. Quyền `profile.update` đối với tên hiển thị không tự động cho phép cập nhật `salary`, `role`, `accountState` hay thông tin dùng để khôi phục tài khoản.
+A profile-update endpoint often receives many fields. `profile.update` for display name does not automatically allow updating `salary`, `role`, `accountState`, or account-recovery details.
 
-Có thể cần kiểm tra quyền ở cấp trường, chia command theo nghiệp vụ hoặc tách endpoint. Chọn cách nào cũng phải tránh ánh xạ toàn bộ body vào entity làm thay đổi cả những trường người gọi không được sửa.
+Field-level checks, splitting commands by business action, or splitting endpoints may be needed. Whichever approach is chosen, avoid mapping the entire body onto entities and altering fields the caller may not edit.
 
-## 10. Ủy quyền, SSO và danh tính workload
+## 10. Delegation, SSO, and workload identities
 
-SSO giúp ứng dụng xác lập danh tính từ một cơ chế đăng nhập dùng chung. Sau khi đăng nhập, ứng dụng vẫn cần giải quyết quyền đối với tài nguyên và hành động của mình. Danh tính liên kết chỉ cung cấp đầu vào cho quyết định, không tự cấp toàn quyền nghiệp vụ.
+SSO helps an application establish identity from a shared login mechanism. After logging in, the application must still resolve permissions for its own resources and actions. Federated identity supplies an input to the decision, not automatic full business permissions.
 
-Trong luồng gọi thay mặt người dùng, nên làm rõ ít nhất hai vai trò:
+In flows acting on behalf of a user, clarify at least two roles:
 
 ```text
-người dùng được đại diện = Lan
-workload đang gọi       = reporting-service
-resource                = báo cáo doanh thu org-a
-action                  = report.export
+represented user  = Lan
+calling workload  = reporting-service
+resource          = org-a revenue report
+action            = report.export
 ```
 
-Một chính sách minh họa có thể yêu cầu người dùng được phép xuất báo cáo, workload được phép gọi API xuất và sự ủy quyền còn hiệu lực với đúng mục đích. Đây là lựa chọn thiết kế cho ví dụ; cách kết hợp quyền thực tế phải theo hợp đồng ủy quyền của hệ thống.
+An illustrative policy may require the user to be allowed to export reports, the workload to be allowed to call the export API, and the delegation to remain valid for that exact purpose. This is a design choice for the example; actual permission combining must follow the system's delegation contract.
 
-Nếu service chỉ dùng tài khoản mạnh của mình và bỏ qua người dùng được đại diện, nó có thể trở thành bên thực thi đặc quyền cho yêu cầu mà người dùng không được phép thực hiện. Vì vậy, log và quyết định nên giữ đủ thông tin bên gọi thực tế cùng chủ thể được đại diện khi cần.
+If a service simply uses its own powerful account and ignores the represented user, it can become a privileged deputy performing requests the user is not allowed to run. Therefore, logs and decisions should retain enough information on both the actual caller and the represented subject when needed.
 
-Một scope hoặc claim trong token cũng phải được hiểu theo tài nguyên đích và hợp đồng của API. Claim chỉ là dữ kiện đã được phát hành; policy của ứng dụng mới xác định dữ kiện ấy cho phép hành động nào trên đối tượng nào.
+A token scope or claim must also be interpreted relative to the target resource and API contract. A claim is merely an issued fact; the application's policy determines which actions on which objects that fact allows.
 
-## 11. Thời điểm kiểm tra, thay đổi đồng thời và tác vụ nền
+## 11. Check timing, concurrent changes, and background tasks
 
-### 11.1. Quyền đúng lúc kiểm tra có thể khác lúc sử dụng
+### 11.1. Permissions valid at check time may differ at use time
 
-Giả sử service đọc `doc-752` với `frozen=false`, cho phép cập nhật, rồi một tiến trình khác đóng băng tài liệu trước khi bản cập nhật được ghi. Nếu không có cơ chế phối hợp, thao tác có thể chạy trên trạng thái không còn thỏa chính sách.
+Suppose the service reads `doc-752` with `frozen=false`, allows the update, and then another process freezes the document before the update is written. Without coordination, the operation can run on a state no longer satisfying policy.
 
-Tùy kiến trúc, có thể dùng cập nhật có điều kiện với phiên bản bản ghi, khóa thích hợp hoặc kiểm tra lại dữ kiện liên quan trước khi ghi. Một giao dịch chỉ hữu ích nếu mức cô lập và cách truy vấn thực sự bảo vệ những điều kiện cần giữ; đặt hai lệnh vào cùng giao dịch không tự loại bỏ mọi thay đổi đồng thời.
+Depending on architecture, use conditional updates with record versions, appropriate locks, or re-check relevant facts before writing. A transaction helps only if the isolation level and query pattern actually protect the invariants needed; putting two statements in one transaction does not automatically eliminate all concurrent changes.
 
-Nếu policy và dữ liệu tài nguyên ở nhiều hệ thống, cần xác định rõ những điều kiện nào có thể bảo đảm nguyên tử, những thay đổi nào có độ trễ và cách xử lý khi không thể lấy dữ liệu đủ tin cậy. Không hứa rằng một kết quả `PERMIT` cũ có giá trị vô thời hạn.
+If policy and resource data live across multiple systems, define clearly which conditions can be guaranteed atomically, which changes have propagation lag, and how to proceed when sufficiently trustworthy data cannot be fetched. Never promise an old `PERMIT` remains valid indefinitely.
 
-### 11.2. Cache phải gắn với đủ dữ kiện
+### 11.2. Caches must bind sufficient facts
 
-Lưu tạm kết quả theo `subjectId` đơn lẻ sẽ nhầm quyền đọc với quyền sửa, hoặc nhầm tài liệu của hai tổ chức. Khóa và cơ chế làm mới cần phản ánh resource, action, phạm vi, phiên bản policy và những thuộc tính có thể làm đổi quyết định.
+Caching solely by `subjectId` confuses read with edit permissions, or confuses documents of two organizations. Keys and refresh mechanisms must reflect resource, action, scope, policy version, and attributes capable of flipping the decision.
 
-Không có một thời gian sống cache phù hợp cho mọi quyền. Với thao tác rủi ro cao, cần thiết kế mục tiêu thu hồi quyền cụ thể và chọn cơ chế đáp ứng mục tiêu đó.
+There is no single cache TTL suitable for every permission. For high-risk operations, design explicit permission-revocation targets and choose mechanisms meeting those targets.
 
-### 11.3. Hàng đợi và lịch chạy không xóa bỏ bài toán quyền
+### 11.3. Queues and schedules do not erase permission problems
 
-Một yêu cầu xuất báo cáo được đưa vào hàng đợi lúc 09:00 nhưng thực thi lúc 10:00. Trong khoảng đó, người yêu cầu có thể đã rời tổ chức hoặc mất quyền xuất.
+A report-export request is queued at 09:00 but runs at 10:00. In between, the requester may have left the organization or lost export rights.
 
-Hệ thống phải định nghĩa tác vụ thực thi theo quyền hiện tại hay theo một ủy quyền được chụp tại thời điểm tiếp nhận. Nếu dùng ủy quyền có thời hạn, cần ghi nhận phạm vi và hạn dùng; nếu dùng quyền hiện tại, worker thực thi phải kiểm tra lại bằng dữ kiện hiện hành. Không mặc định “đã được thêm vào hàng đợi” tương đương được phép chạy mãi về sau.
+The system must define whether tasks run under current permissions or an authorization snapshot captured at intake time. If using time-bounded delegation, record scope and expiration; if using current permissions, the executing worker must re-check using current facts. Never assume “already queued” equals permitted to run forever after.
 
-## 12. Quan sát quyết định và kiểm chứng chính sách
+## 12. Observing decisions and verifying policies
 
-Một bản ghi kiểm toán hữu ích có thể chứa:
+A useful audit record might contain:
 
 ```text
 requestId     = req-918
 subjectId     = u-27
-actorId       = reporting-service, nếu có
+actorId       = reporting-service, if applicable
 tenantId      = org-a
 resourceType  = document
 resourceId    = doc-752
@@ -443,40 +443,40 @@ reasonCode    = RESOURCE_FROZEN
 policyVersion = document-policy-v3
 ```
 
-Không ghi access token, mật khẩu hay toàn bộ nội dung tài liệu vào log chỉ để giải thích quyền. Log cũng cần phân quyền truy cập và chính sách lưu giữ phù hợp.
+Do not log access tokens, passwords, or entire document contents just to explain permissions. Logs also require access control and appropriate retention policies.
 
-Lý do chi tiết giúp người vận hành phân tích quyết định nhưng không nhất thiết được trả nguyên văn cho client. Một thông báo kiểu “tài liệu mật của phòng Tài chính tồn tại nhưng bạn không có quyền” có thể tiết lộ chính thông tin cần bảo vệ. Hợp đồng phản hồi nên xác định khi nào dùng lỗi thiếu quyền, khi nào che sự tồn tại của đối tượng, đồng thời giữ dấu vết nội bộ để điều tra.
+Detailed reasons help operators analyze decisions, though they need not be returned verbatim to clients. A message like “Finance department confidential document exists, but you lack permission” can disclose the very information needing protection. Response contracts should specify when to use permission-denied errors, when to hide object existence, and still preserve internal traces for investigation.
 
-Để kiểm chứng chính sách, bắt đầu từ một yêu cầu được phép rồi lần lượt thay một dữ kiện:
+To verify a policy, start from a permitted request and vary one fact at a time:
 
-| Thay đổi so với ca hợp lệ | Kết quả mong đợi trong ví dụ |
+| Change from valid case | Expected result in the example |
 |---|---|
-| Đổi subject sang người khác cùng tổ chức | Cập nhật bị từ chối nếu thiếu quan hệ sở hữu |
-| Đổi resource sang tài liệu của tổ chức khác | Bị từ chối dù action và role giữ nguyên |
-| Đổi action từ đọc sang chia sẻ | Không kế thừa quyền đọc hoặc cập nhật |
-| Thu hồi membership nhưng vẫn giữ phiên đăng nhập | Bị chặn theo cơ chế cập nhật quyền đã thiết kế |
-| Giả mạo `ownerId` hoặc `tenantId` trong body | Không làm đổi dữ kiện có thẩm quyền dùng để quyết định |
-| Gọi cùng nghiệp vụ qua consumer hoặc endpoint khác | Vẫn chịu chính sách tương ứng |
-| Không lấy được dữ kiện quyền bắt buộc | Thao tác chưa được cho phép không diễn ra |
+| Change subject to someone else in same org | Update denied if ownership relationship is missing |
+| Change resource to document in another org | Denied even if action and role remain unchanged |
+| Change action from read to share | Does not inherit read or update permissions |
+| Revoke membership while keeping login session | Blocked per designed permission-update mechanism |
+| Spoof `ownerId` or `tenantId` in body | Does not alter authoritative facts used to decide |
+| Invoke same business logic via consumer or other endpoint | Still subject to corresponding policy |
+| Unable to retrieve mandatory permission fact | Unauthorized operation does not run |
 
-Đây là các tình huống kiểm chứng để người học áp dụng khi triển khai. Chúng không thay cho việc xác định chính sách nghiệp vụ: muốn kiểm tra đúng, trước hết phải thống nhất ai được làm gì trên tài nguyên nào và trong điều kiện nào.
+These are verification scenarios for learners to apply during implementation. They do not replace defining the business policy: to test accurately, first agree on who can do what, on which resources, and under which conditions.
 
-## 13. Bài tập vận dụng
+## 13. Applied exercise
 
-Một ứng dụng có ba tổ chức. Mỗi dự án thuộc một tổ chức, mỗi tài liệu thuộc một dự án. Thành viên dự án có thể đọc tài liệu, người biên tập được cập nhật nội dung và chỉ người quản lý dự án mới được chia sẻ tài liệu ra ngoài.
+An application has three organizations. Each project belongs to one organization, and each document belongs to one project. Project members can read documents, editors can update content, and only project managers can share documents externally.
 
-Hãy mô hình hóa ba yêu cầu sau bằng subject, resource và action:
+Model the following three requests using subject, resource, and action:
 
-1. Lan đọc một tài liệu trong dự án mà Lan là thành viên.
-2. Lan cập nhật tài liệu của dự án khác trong cùng tổ chức.
-3. Tác vụ nền xuất tài liệu thay mặt Lan sau khi Lan đã rời dự án.
+1. Lan reads a document in a project where Lan is a member.
+2. Lan updates a document of another project within the same organization.
+3. A background task exports a document on Lan's behalf after Lan has left the project.
 
-Với mỗi yêu cầu, xác định dữ kiện nào lấy từ danh tính đã xác thực, dữ kiện nào tra cứu từ tài nguyên và dữ kiện nào có thể thay đổi trước thời điểm thực thi.
+For each request, identify which facts come from authenticated identity, which facts are looked up from the resource, and which facts can change before execution time.
 
-Gợi ý phân tích:
+Analysis hints:
 
-- Yêu cầu thứ nhất cần quan hệ thành viên của đúng dự án và quyền đọc, không chỉ so sánh tổ chức.
-- Yêu cầu thứ hai cần kiểm tra quyền biên tập đối với đúng dự án chứa tài liệu; cùng tổ chức chưa đủ theo chính sách đã nêu.
-- Yêu cầu thứ ba cần làm rõ hợp đồng ủy quyền của tác vụ và thời điểm đánh giá quyền. Quyền kỹ thuật của tác vụ nền không tự thay thế quyền của Lan.
+- The first request requires membership in the exact project and read permission, not merely comparing organizations.
+- The second request requires checking editor permission for the exact project containing the document; sharing an organization is insufficient under the stated policy.
+- The third request requires clarifying the task's delegation contract and when permissions are evaluated. The background task's technical privileges do not replace Lan's permissions.
 
-Khi mô hình đã rõ, hãy diễn đạt mỗi policy thành điều kiện có thể kiểm chứng và chỉ ra điểm trong service nơi thao tác phải bị chặn nếu điều kiện không đạt. Việc này nối mô hình danh tính, vòng đời quyền, kiểm toán và nguyên tắc ít quyền nhất vào cùng một quyết định truy cập cụ thể.
+Once the model is clear, express each policy as verifiable conditions and point out where in the service the operation must be blocked if conditions are not met. This ties identity modeling, entitlement lifecycles, auditing, and least privilege into a single concrete access decision.

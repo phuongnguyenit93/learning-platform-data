@@ -1,121 +1,121 @@
-# Lưu mật khẩu bằng SHA-1: vì sao lỗi thời và cách chuyển đổi an toàn
+# Storing Passwords with SHA-1: Why It Is Deprecated and How to Migrate Safely
 
-> **Chương:** Thuật toán lỗi thời
+> **Chapter:** Deprecated Algorithms
 >
-> **Học phần:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — hiểu cách lưu và xác minh mật khẩu trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa, so sánh Argon2id, bcrypt, scrypt, PBKDF2; thực hành salt, chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập.
+> **Module:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — understand how to store and verify passwords against offline guessing, distinguish password hashing from encryption, compare Argon2id, bcrypt, scrypt, and PBKDF2; practice salting, computational cost tuning, hash upgrades, and login flow protection.
 >
-> **Mục tiêu:** Nhận diện những hệ thống còn lưu mật khẩu bằng SHA-1, giải thích chính xác vì sao phương án này không phù hợp, phân biệt vấn đề tốc độ hash với tấn công va chạm SHA-1, và thiết kế lộ trình thay thế bằng Argon2id mà không làm mất tài khoản hiện hữu.
+> **Objective:** Identify systems still storing passwords with SHA-1, accurately explain why this approach is unsuitable, distinguish hash speed issues from SHA-1 collision attacks, and design a migration path to Argon2id without losing existing accounts.
 
-## 1. SHA-1 là gì và vì sao từng được dùng để lưu mật khẩu?
+## 1. What Is SHA-1 and Why Was It Used for Password Storage?
 
-**SHA-1 (Secure Hash Algorithm 1)** là hàm băm mật mã tạo ra kết quả dài 160 bit (20 byte) từ dữ liệu đầu vào có độ dài thay đổi. Kết quả thường được hiển thị dưới dạng 40 ký tự thập lục phân. SHA-1 được thiết kế để xử lý dữ liệu **nhanh và có tính xác định**: cùng đầu vào luôn cho cùng kết quả.
+**SHA-1 (Secure Hash Algorithm 1)** is a cryptographic hash function that produces a 160-bit (20-byte) output from variable-length input data. The output is typically displayed as 40 hexadecimal characters. SHA-1 was designed to process data **quickly and deterministically**: the same input always yields the same output.
 
-Trong các hệ thống cũ, lập trình viên có thể từng lưu mật khẩu theo một trong các cách:
+In legacy systems, developers may have stored passwords using one of these patterns:
 
 ~~~text
 SHA1(password)
 SHA1(salt || password)
 SHA1(password || salt)
 SHA1(SHA1(password))
-SHA1(SHA1(...SHA1(password)...))  # Tự lặp nhiều vòng
+SHA1(SHA1(...SHA1(password)...))  # Custom multi-round loop
 ~~~
 
-Dấu **||** ở đây chỉ phép nối dữ liệu theo một thứ tự cụ thể. Các biểu thức là **mẫu triển khai cần nhận diện để sửa**, không phải hướng dẫn dùng cho tài khoản mới.
+Here, **||** denotes byte concatenation in a specific order. These expressions are **implementation patterns to recognize and remediate**, not instructions for new accounts.
 
-SHA-1 xuất hiện trong hệ thống cũ vì dễ gọi qua thư viện có sẵn, nhanh và tạo chuỗi cố định thuận tiện lưu vào database. Nhưng các ưu điểm đó **không đủ để làm password hashing an toàn**. Khi xác minh mật khẩu, ứng dụng cần một phép tính đủ tốn tài nguyên để hạn chế người tấn công thử hàng loạt mật khẩu dự đoán được.
+SHA-1 appeared in legacy systems because it was easy to call via built-in libraries, fast, and produced a fixed-length string convenient for database columns. However, those traits **are not enough for secure password hashing**. When verifying passwords, an application needs a computation expensive enough to limit an attacker from testing large numbers of predictable passwords.
 
-**Kết luận thiết kế hiện nay:** Không tạo password hash mới bằng SHA-1 đơn thuần, dù có thêm salt, nối chuỗi bí mật hoặc tự băm lặp. Dùng thư viện password hashing chuyên dụng với thuật toán và thông số chi phí phù hợp; **Argon2id** thường là lựa chọn ưu tiên cho hệ thống mới nếu không có ràng buộc triển khai đặc biệt.
+**Current design conclusion:** Do not create new password hashes with plain SHA-1, even with an added salt, appended secret string, or custom repeated hashing. Use a dedicated password hashing library with an approved algorithm and cost parameters; **Argon2id** is generally preferred for new systems unless specific deployment constraints dictate otherwise.
 
-## 2. Vì sao SHA-1 không phù hợp với password hashing?
+## 2. Why Is SHA-1 Unsuitable for Password Hashing?
 
-### 2.1. SHA-1 quá nhanh để chống dò đoán ngoại tuyến
+### 2.1. SHA-1 Is Too Fast to Resist Offline Guessing
 
-Giả sử kẻ tấn công đánh cắp bảng tài khoản gồm tên đăng nhập và giá trị SHA-1 của mật khẩu. Họ có thể lấy một danh sách mật khẩu phổ biến, tính SHA-1 trên các ứng viên bằng phần cứng của mình rồi đối chiếu với database đã lấy. Đây là **offline password guessing**: quá trình thử đoán không đi qua API đăng nhập, vì vậy rate limiting của website không thể trực tiếp ngăn chặn.
+Suppose an attacker steals an account table containing usernames and SHA-1 password values. They can take a list of common passwords, compute SHA-1 across the candidates on their own hardware, and match against the stolen database. This is **offline password guessing**: the guesses do not go through the login API, so website rate limiting cannot directly stop them.
 
-SHA-1 được tối ưu để xử lý dữ liệu hiệu quả. Trên phần cứng hiện đại, các phép SHA-1 có thể được thực hiện với thông lượng rất cao so với password hashing chuyên dụng. Kẻ tấn công có thể thử nhiều mật khẩu thông dụng và những biến thể dự đoán được với chi phí tương đối thấp.
+SHA-1 is optimized for efficient data processing. On modern hardware, SHA-1 operations can be executed at very high throughput compared to dedicated password hashing. An attacker can test many common passwords and predictable variations at relatively low cost.
 
-**Độ dài 160 bit của SHA-1 không có nghĩa mật khẩu có 160 bit entropy.** Nếu người dùng đặt mật khẩu yếu hoặc thông dụng, tập ứng viên cần thử vẫn nhỏ. Mật khẩu có thể bị đoán được dù biểu diễn hash trông dài và ngẫu nhiên.
+**SHA-1's 160-bit output length does not mean the password has 160 bits of entropy.** If users choose weak or common passwords, the candidate set to search remains small. A password can be guessed even though its hash representation looks long and random.
 
-### 2.2. Bản chất một chiều không đủ
+### 2.2. One-Wayness Alone Is Not Enough
 
-Một hàm băm không được thiết kế để có thao tác giải mã ngược trực tiếp. Nhưng **không giải mã được hash** khác với **không đoán được mật khẩu**. Kẻ tấn công chỉ cần tạo hash của mật khẩu ứng viên rồi so với hash đã biết.
+A hash function is not designed to have a direct inverse decryption operation. Yet **inability to decrypt a hash** is different from **inability to guess the password**. An attacker simply hashes candidate passwords and compares them against the known hash.
 
-Password hashing an toàn không dựa vào việc giấu thuật toán. Thuật toán, salt và tham số cost thường nằm trong định dạng lưu trữ; khả năng chống dò đoán đến từ độ mạnh mật khẩu và **chi phí CPU/RAM cho từng phép thử**.
+Secure password hashing does not rely on hiding the algorithm. The algorithm, salt, and cost parameters are normally included in the stored format; resistance to guessing comes from password strength and the **CPU/RAM cost per guess**.
 
-### 2.3. Không nhầm với các tấn công va chạm SHA-1
+### 2.3. Do Not Confuse This with SHA-1 Collision Attacks
 
-SHA-1 còn không đáp ứng các yêu cầu an toàn hiện đại về **chống va chạm**: các tấn công thực tế đã tạo được hai dữ liệu khác nhau có cùng digest SHA-1 trong những bối cảnh nhất định. Điều này đặc biệt quan trọng với chữ ký số, chứng thực tài liệu và các hệ thống dựa vào tính chống va chạm.
+SHA-1 also fails modern security requirements for **collision resistance**: practical attacks have produced two different inputs with the same SHA-1 digest in certain contexts. This is critical for digital signatures, document certification, and systems relying on collision resistance.
 
-Tuy vậy, **vấn đề trực tiếp nhất khi lưu mật khẩu bằng SHA-1 là tốc độ dò đoán quá cao**, không phải kẻ tấn công cần tạo một va chạm SHA-1. Khi đoán mật khẩu, đối thủ thường tìm một ứng viên có hash đúng với giá trị của tài khoản mục tiêu, dựa trên mật khẩu con người hay chọn; việc đó khác với bài toán tìm *hai* thông điệp tùy ý va chạm.
+Nevertheless, **the most direct problem with storing passwords using SHA-1 is excessive guessing speed**, not that an attacker needs to construct a SHA-1 collision. When guessing passwords, an adversary looks for a candidate whose hash matches the target account's value based on likely human-chosen passwords; that differs from finding *two* arbitrary colliding messages.
 
-| Khái niệm | Bài toán | Liên quan tới lưu mật khẩu SHA-1 |
+| Concept | Problem | Relevance to SHA-1 Password Storage |
 | --- | --- | --- |
-| **Collision** | Tìm hai đầu vào khác nhau có cùng hash. | Một lý do SHA-1 bị loại bỏ ở nhiều ứng dụng mật mã, nhưng không giải thích đầy đủ tấn công đoán mật khẩu. |
-| **Preimage** | Cho một hash, tìm một đầu vào tạo ra hash đó. | Khả năng chống preimage của hash dài không cứu được mật khẩu có entropy thấp. |
-| **Offline password guessing** | Thử các mật khẩu ứng viên từ danh sách/định dạng dự đoán được. | **Mối đe dọa cốt lõi**: mỗi phép SHA-1 quá rẻ để cản số lượng lớn lần thử. |
+| **Collision** | Finding two different inputs with the same hash. | One reason SHA-1 was retired across many cryptographic applications, though it does not fully explain password guessing attacks. |
+| **Preimage** | Given a hash, finding an input that produces it. | Preimage resistance of a long hash does not rescue a low-entropy password. |
+| **Offline password guessing** | Testing candidate passwords from predictable lists/patterns. | **Core threat:** each SHA-1 evaluation is too cheap to deter massive numbers of guesses. |
 
-Không nên mô tả đơn giản rằng “SHA-1 có collision nên mọi password hash SHA-1 có thể giải ngược ngay”. Cách diễn đạt đó sai về cơ chế và dễ dẫn đến lựa chọn sửa chữa không phù hợp.
+Avoid oversimplifying this as "SHA-1 has collisions so every SHA-1 password hash can be immediately reversed." That phrasing is mechanically inaccurate and can lead to wrong remediation choices.
 
-## 3. Thêm salt có khiến SHA-1 đủ an toàn không?
+## 3. Does Adding a Salt Make SHA-1 Secure Enough?
 
-**Không.** Salt ngẫu nhiên, riêng cho từng bản ghi là thành phần cần thiết của thiết kế password hashing, nhưng salt không biến một hàm băm nhanh thành thuật toán password hashing có chi phí cao.
+**No.** A unique, per-record random salt is a necessary component of password hashing design, but a salt does not turn a fast hash function into a high-cost password hashing algorithm.
 
-Nếu hệ thống lưu **SHA1(salt || password)** với salt riêng:
+If a system stores **SHA1(salt || password)** with a unique salt:
 
-1. Hai tài khoản có cùng mật khẩu thường sẽ có hash khác nhau.
-2. Bảng hash tính sẵn dùng chung không thể áp dụng trực tiếp cho mọi salt.
-3. Đối thủ có bản sao database thường **đã có salt**, vì salt được lưu cùng hash. Họ vẫn có thể tính SHA-1 trên từng mật khẩu ứng viên kết hợp đúng salt.
-4. Mỗi phép thử vẫn rất nhanh; một mật khẩu yếu có thể bị đoán chỉ sau số ít ứng viên.
+1. Two accounts with the same password will generally have different hashes.
+2. Shared precomputed hash tables cannot be applied directly across all salts.
+3. An adversary with a database copy usually **already has the salt**, because salts are stored with hashes. They can still compute SHA-1 on each candidate password combined with the right salt.
+4. Every guess remains very fast; a weak password can be guessed after only a small number of candidates.
 
-| Thiết kế | Salt riêng | Chi phí tính toán có điều chỉnh | Mức phù hợp cho password storage |
+| Design | Unique Salt | Tunable Computational Cost | Suitability for Password Storage |
 | --- | --- | --- | --- |
-| SHA1(password) | Không | Không | **Không chấp nhận cho thiết kế mới.** |
-| SHA1(salt || password) | Có | Không | **Vẫn không phù hợp.** |
-| SHA1 lặp thủ công nhiều vòng | Có thể | Tự chế, khó đánh giá | **Không nên triển khai.** |
-| Argon2id(password, salt, m, t, p) | Có | CPU và RAM | **Ưu tiên khi thư viện và môi trường hỗ trợ.** |
-| scrypt(password, salt, N, r, p) | Có | CPU và RAM | Lựa chọn memory-hard có giá trị khi phù hợp. |
-| bcrypt(password, cost) | Salt tích hợp | CPU, theo cost | Có thể tiếp tục dùng cho hệ thống hiện hữu; lưu ý giới hạn đầu vào ở nhiều triển khai. |
-| PBKDF2-HMAC(password, salt, iterations) | Có | Số vòng PRF | Phù hợp một số yêu cầu tương thích/tuân thủ, cần tham số mạnh và PRF phù hợp. |
+| SHA1(password) | No | No | **Unacceptable for new designs.** |
+| SHA1(salt || password) | Yes | No | **Still unsuitable.** |
+| Custom multi-round SHA1 loop | Possible | Ad-hoc, hard to evaluate | **Should not be deployed.** |
+| Argon2id(password, salt, m, t, p) | Yes | CPU and RAM | **Preferred when library and environment support it.** |
+| scrypt(password, salt, N, r, p) | Yes | CPU and RAM | Valuable memory-hard option where appropriate. |
+| bcrypt(password, cost) | Built-in salt | CPU, via cost | Can remain usable for existing systems; mind input length limits in many implementations. |
+| PBKDF2-HMAC(password, salt, iterations) | Yes | PRF iterations | Suitable for some compliance/compatibility needs; requires strong parameters and an appropriate PRF. |
 
-**Pepper** cũng không làm cho SHA-1 trở thành lựa chọn mặc định an toàn. Pepper là một bí mật bổ sung nằm ngoài cơ sở dữ liệu, có thể giúp khi chỉ bảng hash bị lộ; nhưng nếu pepper bị lộ hoặc hệ thống xử lý không đúng, hash SHA-1 vẫn quá nhanh. Pepper **không thay thế** salt và một thuật toán password hashing có cost.
+A **pepper** likewise does not make SHA-1 a safe default choice. A pepper is an additional secret stored outside the database that can help if only the hash table is leaked; however, if the pepper leaks or the system mishandles it, SHA-1 hashes remain too fast. A pepper **does not replace** a salt and a cost-based password hashing algorithm.
 
-## 4. Phân biệt SHA-1 trực tiếp với PBKDF2-HMAC-SHA1
+## 4. Distinguishing Direct SHA-1 from PBKDF2-HMAC-SHA1
 
-Tên SHA-1 có thể xuất hiện trong một thuật toán dẫn xuất khóa khác. Cần phân biệt **SHA-1 trực tiếp trên mật khẩu** với **PBKDF2-HMAC-SHA1**:
+The name SHA-1 can appear inside another key derivation algorithm. Distinguish **direct SHA-1 on a password** from **PBKDF2-HMAC-SHA1**:
 
-- **SHA1(password)** là một phép hash nhanh và không có work factor; không dùng làm password hash.
-- **PBKDF2-HMAC-SHA1** dùng HMAC-SHA1 làm hàm giả ngẫu nhiên bên trong PBKDF2, có salt và số vòng lặp. Đây **không phải** cùng cơ chế với SHA1(password).
-- PBKDF2 có thể tăng công việc CPU theo số vòng lặp nhưng thường không memory-hard như Argon2id/scrypt. Khi thiết kế mới và không có yêu cầu tương thích đặc biệt, ưu tiên PRF hiện đại như **HMAC-SHA256** trong PBKDF2 với số vòng lặp theo hướng dẫn hiện hành.
-- Việc SHA-1 không còn phù hợp cho các ứng dụng cần chống va chạm không có nghĩa mọi cấu trúc **HMAC-SHA1** lập tức có cùng kiểu phá vỡ như SHA-1 độc lập; cần đánh giá đúng cấu trúc và mục đích sử dụng. Tuy vậy, các hồ sơ triển khai mới thường ưu tiên thuật toán và cấu hình cập nhật hơn.
+- **SHA1(password)** is a fast hash with no work factor; do not use it as a password hash.
+- **PBKDF2-HMAC-SHA1** uses HMAC-SHA1 as the pseudorandom function inside PBKDF2, with a salt and iteration count. This is **not** the same mechanism as SHA1(password).
+- PBKDF2 increases CPU work via its iteration count, though it is generally not memory-hard like Argon2id/scrypt. For new designs without special compatibility requirements, prefer a modern PRF such as **HMAC-SHA256** in PBKDF2 with iteration counts following current guidance.
+- The fact that SHA-1 is no longer suitable for collision-resistant applications does not mean every **HMAC-SHA1** construction immediately suffers the same break as standalone SHA-1; evaluate the exact construction and purpose. Still, newer deployment profiles typically favor updated algorithms and configurations.
 
-Nếu trong database có bản ghi khai báo **pbkdf2_sha1**, đừng định tuyến nó qua hàm xác minh SHA-1 trực tiếp hoặc cho rằng digest dài 20 byte nghĩa là SHA1(password). Bộ xác minh phải đọc đúng **thuật toán, salt, iterations, PRF, encoding và định dạng lưu trữ** của bản ghi thực tế.
+If a database record declares **pbkdf2_sha1**, do not route it through a direct SHA-1 verifier or assume a 20-byte digest means SHA1(password). The verifier must read the exact **algorithm, salt, iterations, PRF, encoding, and storage format** of the actual record.
 
-## 5. Nhận diện mật khẩu SHA-1 trong hệ thống cũ
+## 5. Identifying SHA-1 Passwords in Legacy Systems
 
-Một đợt kiểm tra hệ thống nên bắt đầu từ **quy trình tạo và xác minh hash**, metadata và lịch sử triển khai, không chỉ tìm chuỗi dài 40 ký tự trong database.
+A system audit should start from the **hash creation and verification code paths**, metadata, and deployment history—not merely searching the database for 40-character strings.
 
-| Dấu hiệu | Có thể gợi ý điều gì? | Vì sao chưa đủ để kết luận? |
+| Indicator | What Might It Suggest? | Why Not Conclusive Alone? |
 | --- | --- | --- |
-| Trường hash chứa 40 ký tự hex | Có thể là SHA-1 digest biểu diễn hex. | Có nhiều giá trị khác cũng dài 40 ký tự; có thể là token, ID hoặc một định dạng tự chế. |
-| Tên cột là password_sha1 | Cho biết ý định của một phiên bản schema. | Dữ liệu có thể đã thay thuật toán ở những lần migration trước. |
-| Mã cũ gọi SHA1(password) | Gợi ý đường lưu trữ mật khẩu không an toàn. | Cần biết có salt, pepper hoặc tiền xử lý ở các tầng khác hay không. |
-| SHA1(salt + password) | Có salt, vẫn dùng thuật toán quá nhanh. | Cần xác định byte order, encoding và cách biểu diễn salt để verify đúng. |
-| Một số tài khoản có nhiều dạng hash | Có nhiều thế hệ thuật toán. | Cần lưu/đối chiếu scheme riêng thay vì thử tùy ý các thuật toán. |
+| Hash field holds 40 hex chars | Could be a hex-encoded SHA-1 digest. | Many other values are also 40 chars long; could be tokens, IDs, or a custom format. |
+| Column named password_sha1 | Shows the intent of a schema version. | Data may have been migrated to another algorithm in earlier migrations. |
+| Legacy code calls SHA1(password) | Suggests an insecure password storage path. | Must check whether salts, peppers, or preprocessing happen in other layers. |
+| SHA1(salt + password) | Salted, yet still uses an overly fast algorithm. | Must verify byte order, encoding, and salt representation to verify accurately. |
+| Accounts show multiple hash shapes | Multiple algorithm generations coexist. | Must store/match explicit scheme metadata rather than arbitrarily trying algorithms. |
 
-Những chi tiết bắt buộc xác minh trước khi viết migration:
+Details that must be verified before writing a migration:
 
-1. **Hàm thực tế:** SHA-1 một lần, nhiều lần, HMAC, hay PBKDF2-HMAC-SHA1?
-2. **Salt:** không có, cùng một salt hay salt riêng? Salt lưu dạng byte, hex, Base64 hay text? Nối trước hay sau mật khẩu?
-3. **Mã hóa đầu vào:** UTF-8, UTF-16, encoding cũ, chữ hoa/thường, chuẩn hóa Unicode hoặc cắt khoảng trắng?
-4. **Cách lưu digest:** hex chữ thường/chữ hoa, Base64, byte nhị phân; có cắt ngắn hoặc ghép phiên bản?
-5. **Pepper hoặc khóa bí mật:** có được dùng hay không, đang lưu ở secret manager nào, có còn khả năng truy cập không?
-6. **Tính toàn vẹn dữ liệu:** tài khoản nào có hash lỗi, thiếu salt hoặc chưa biết nguồn tạo?
+1. **Actual function:** single SHA-1, iterated SHA-1, HMAC, or PBKDF2-HMAC-SHA1?
+2. **Salt:** none, global salt, or per-record salt? Stored as raw bytes, hex, Base64, or text? Prepended or appended to the password?
+3. **Input encoding:** UTF-8, UTF-16, legacy codepage, case folding, Unicode normalization, or whitespace trimming?
+4. **Digest representation:** lowercase/uppercase hex, Base64, raw binary bytes; any truncation or version prefix?
+5. **Pepper or secret key:** is one used, which secret manager holds it, and is it still accessible?
+6. **Data integrity:** which accounts have malformed hashes, missing salts, or unknown provenance?
 
-Sai một byte trong đầu vào hoặc thứ tự nối salt có thể khiến người dùng bị từ chối đăng nhập dù mật khẩu họ nhập là đúng theo hệ thống cũ. Vì vậy không nên “đoán” scheme từ độ dài digest hoặc thử một danh sách biến thể SHA-1 đến khi khớp.
+Being off by a single byte in input encoding or salt concatenation order can reject legitimate logins even when users enter the right legacy password. Therefore, never "guess" a scheme from digest length or try a list of SHA-1 variants until one matches.
 
-## 6. Thực hành kiểm tra một bản ghi SHA-1 legacy
+## 6. Practicing Verification on a Legacy SHA-1 Record
 
-Mã minh họa dưới đây dành **riêng cho xác minh một định dạng cũ đã được xác nhận**: SHA1(salt_bytes || UTF8(password)), trong đó salt lưu dạng hex và digest lưu 40 ký tự hex. Nó **không** dùng SHA-1 để tạo tài khoản mới. Hệ thống sản xuất chỉ nên dùng trình xác minh legacy trong thời gian chuyển đổi có kiểm soát.
+The sample code below is **strictly for verifying a confirmed legacy format**: SHA1(salt_bytes || UTF8(password)), where the salt is stored as hex and the digest as 40 hex characters. It **does not** use SHA-1 to create new accounts. Production systems should only keep legacy verifiers during a controlled transition window.
 
 ~~~python
 import hashlib
@@ -124,7 +124,7 @@ import re
 
 
 class InvalidLegacyHash(Exception):
-    """Dữ liệu hash/salt cũ không có định dạng đã được phê duyệt."""
+    """Legacy hash/salt data does not match an approved format."""
 
 
 def verify_legacy_sha1(
@@ -133,8 +133,8 @@ def verify_legacy_sha1(
     digest_hex: str,
 ) -> bool:
     """
-    CHỈ dùng để xác minh bản ghi legacy đã kiểm chứng:
-    SHA1(salt_bytes || password_utf8), digest lưu dạng hex.
+    ONLY for verifying a verified legacy record:
+    SHA1(salt_bytes || password_utf8), digest stored as hex.
     """
     if re.fullmatch(r"[0-9a-fA-F]{40}", digest_hex) is None:
         raise InvalidLegacyHash("Legacy digest format invalid")
@@ -148,56 +148,56 @@ def verify_legacy_sha1(
         salt + candidate_password.encode("utf-8")
     ).digest()
 
-    # Tránh so sánh digest bằng toán tử == thông thường.
+    # Avoid comparing digests with the standard == operator.
     return hmac.compare_digest(candidate_digest, expected_digest)
 ~~~
 
-**Giới hạn của ví dụ:**
+**Limitations of this example:**
 
-- Hàm chỉ tương thích với **một** quy tắc legacy đã xác nhận. Nếu hệ thống cũ lưu SHA1(password) không có salt, nối salt ở cuối, dùng một encoding khác hoặc tiền xử lý password, phải thiết kế verifier **đúng quy tắc có thật**.
-- Mã không sinh hash SHA-1 mới và không chứng minh SHA-1 an toàn. Nó chỉ giúp một người dùng có bản ghi cũ chứng minh mật khẩu để sau đó được nâng cấp.
-- Hàm mã hóa password bằng UTF-8 vì giả định legacy nói rõ như vậy; không tự động chuyển lowercase, trim khoảng trắng hay gộp ký tự Unicode trong những hệ thống chưa có quy tắc chuẩn hóa nhất quán.
-- **hmac.compare_digest** hỗ trợ so sánh digest mà không dựa vào so khớp ký tự dừng sớm, nhưng không giải quyết account enumeration, rate limiting hoặc tấn công đoán ngoại tuyến.
-- Mã production cần xử lý thêm kích thước input, các kiểu dữ liệu sai, giới hạn tác vụ hash đồng thời, lỗi truy xuất secret và logging không tiết lộ password/hash. Nếu bản ghi thiếu salt hoặc định dạng không được hỗ trợ, **không** tự tạo salt mới để xác minh.
+- This function only matches **one** confirmed legacy rule. If the legacy system stored unsalted SHA1(password), appended the salt at the end, used a different encoding, or preprocessed passwords, the verifier must match the **real rule**.
+- The code neither generates new SHA-1 hashes nor proves SHA-1 safe. It solely lets a user with an old record prove their password so it can be upgraded.
+- The function encodes passwords as UTF-8 because the legacy spec explicitly states so; do not silently lowercase, trim whitespace, or fold Unicode characters in systems without a consistent historical normalization rule.
+- **hmac.compare_digest** avoids early-exit character-by-character digest comparison, but it does not solve account enumeration, rate limiting, or offline guessing attacks.
+- Production code must also handle input size bounds, invalid types, concurrent hashing limits, secret retrieval failures, and logging that never leaks passwords/hashes. If a record lacks a salt or has an unsupported format, **do not** invent a new salt during verification.
 
-Một bài kiểm thử phù hợp có thể dùng các **test vector từ chính thuật toán lưu trữ cũ**, được tạo với mật khẩu giả lập. Tránh kiểm thử bằng mật khẩu thật hoặc chép dump hash sản xuất vào repository, báo cáo và log.
+An appropriate test suite can use **test vectors from the actual legacy storage algorithm**, generated with synthetic passwords. Avoid testing with real passwords or copying production hash dumps into repositories, reports, or logs.
 
-## 7. Chuyển từ SHA-1 sang Argon2id theo luồng đăng nhập
+## 7. Migrating from SHA-1 to Argon2id via the Login Flow
 
-**Không thể chuyển tất cả SHA-1 hash thành Argon2id hash đúng nghĩa chỉ bằng một lệnh cập nhật database**, vì mật khẩu gốc không được lưu. Quy trình thông dụng là verify theo thuật toán cũ rồi rehash từ **mật khẩu người dùng vừa nhập**.
+**You cannot convert all SHA-1 hashes into true Argon2id hashes via a single database update**, because the original passwords are not stored. The standard workflow verifies under the legacy algorithm and rehashes from the **password the user just entered**.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng đăng nhập qua TLS"] --> B["Rate limiting và giới hạn tài nguyên"]
-    B --> C["Tải user, password_scheme, hash, salt legacy"]
-    C --> D{"Scheme của bản ghi?"}
-    D -- "legacy_sha1" --> E["Verify đúng quy tắc SHA-1 legacy"]
-    D -- "argon2id" --> F["Verify bằng Argon2id theo salt/cost đã lưu"]
-    D -- "không rõ/hỏng" --> X["Không cấp phiên; hướng dẫn reset mật khẩu"]
-    E --> G{"Mật khẩu đúng?"}
+    A["User logs in over TLS"] --> B["Rate limiting and resource caps"]
+    B --> C["Load user, password_scheme, legacy hash, salt"]
+    C --> D{"Record scheme?"}
+    D -- "legacy_sha1" --> E["Verify using exact legacy SHA-1 rule"]
+    D -- "argon2id" --> F["Verify with Argon2id using stored salt/cost"]
+    D -- "unknown/corrupt" --> X["Do not issue session; guide to password reset"]
+    E --> G{"Password correct?"}
     F --> G
-    G -- "Không" --> H["Lỗi xác thực chung"]
-    G -- "Có" --> I["Kiểm tra MFA và chính sách tài khoản"]
-    I --> J{"Scheme/cost cần nâng cấp?"}
-    J -- "Có" --> K["Argon2id hash mật khẩu vừa nhập với salt mới"]
-    K --> L["Cập nhật bằng compare-and-swap"]
-    L --> M["Xử lý cập nhật đồng thời trước khi tạo phiên"]
-    J -- "Không" --> N["Thiết lập session an toàn"]
+    G -- "No" --> H["Generic authentication error"]
+    G -- "Yes" --> I["Check MFA and account policy"]
+    I --> J{"Scheme/cost needs upgrade?"}
+    J -- "Yes" --> K["Argon2id-hash submitted password with new salt"]
+    K --> L["Update using compare-and-swap"]
+    L --> M["Handle concurrent updates before creating session"]
+    J -- "No" --> N["Establish secure session"]
     M --> N
 ~~~
 
-Các bước triển khai:
+Implementation steps:
 
-1. **Tạo schema chứa metadata:** phân biệt rõ **legacy_sha1** và **argon2id**, lưu phiên bản bản ghi nếu cần. Đối với legacy có salt riêng, tiếp tục giữ salt cho đến khi nâng cấp xong.
-2. **Phát hành khả năng đọc cả hai scheme:** mọi instance xác thực phải có thể verify Argon2id **trước khi** bất kỳ instance nào ghi hash mới bằng Argon2id.
-3. **Chuyển đường ghi mới sang Argon2id:** đăng ký, đổi và đặt lại mật khẩu đều tạo hash chuyên dụng với salt mới, cost hiện hành; tuyệt đối không tạo thêm SHA-1 password hash.
-4. **Khi đăng nhập:** dùng đúng verifier của scheme đã lưu. Chỉ sau khi xác minh thành công và đáp ứng các bước xác thực bắt buộc, hash lại **mật khẩu vừa nhập** bằng Argon2id.
-5. **Cập nhật có điều kiện:** so sánh scheme/hash/phiên bản cũ để không ghi đè một lần đổi hoặc reset mật khẩu vừa xảy ra đồng thời.
-6. **Theo dõi số bản ghi legacy**, lỗi verify, nhu cầu reset, hiệu năng và áp dụng thời hạn ngừng hỗ trợ SHA-1.
+1. **Create schema with metadata:** clearly separate **legacy_sha1** and **argon2id**, storing a record version if needed. For legacy records with individual salts, retain the salt until the upgrade completes.
+2. **Deploy dual-scheme read capability:** every auth instance must be able to verify Argon2id **before** any instance writes new Argon2id hashes.
+3. **Switch new writes to Argon2id:** registration, password changes, and resets must generate dedicated hashes with fresh salts and current costs; never create new SHA-1 password hashes.
+4. **At login:** invoke the exact verifier for the stored scheme. Only after successful verification and satisfying mandatory auth checks, rehash the **submitted password** with Argon2id.
+5. **Conditional update:** match old scheme/hash/version so you do not overwrite a concurrent password change or reset.
+6. **Monitor legacy record count**, verification errors, reset volume, and performance, and enforce a retirement date for SHA-1 support.
 
-### Ví dụ tạo hash Argon2id mới
+### Example: Creating a New Argon2id Hash
 
-Ví dụ dùng thư viện Python **argon2-cffi**:
+Example using the Python **argon2-cffi** library:
 
 ~~~bash
 pip install argon2-cffi
@@ -206,10 +206,10 @@ pip install argon2-cffi
 ~~~python
 from argon2 import PasswordHasher, Type
 
-# Tham số minh họa, phải đối chiếu hướng dẫn bảo mật và benchmark thực tế.
+# Illustrative parameters; must be validated against security guidance and real benchmarks.
 argon2 = PasswordHasher(
     time_cost=3,
-    memory_cost=65536,  # 64 MiB, đơn vị KiB
+    memory_cost=65536,  # 64 MiB, in KiB
     parallelism=1,
     salt_len=16,
     hash_len=32,
@@ -218,22 +218,22 @@ argon2 = PasswordHasher(
 
 
 def hash_password_for_new_record(password: str) -> str:
-    # Thư viện tự tạo salt ngẫu nhiên mới cho từng lần hash.
+    # The library generates a fresh random salt for each hash call.
     return argon2.hash(password)
 
 
 def upgrade_after_verified_legacy(password: str) -> tuple[str, str]:
-    # Chỉ gọi SAU KHI verify legacy và các kiểm tra bắt buộc thành công.
+    # Call ONLY AFTER legacy verification and mandatory checks succeed.
     return "argon2id", hash_password_for_new_record(password)
 ~~~
 
-**Không** lưu mật khẩu gốc trong database hoặc log để phục vụ migration. Hash mới chứa metadata thuật toán, salt và tham số chi phí theo định dạng PHC. Thư viện Argon2id cần được dùng thông qua API **verify**, thay vì tự tính hash với salt mới rồi so hai chuỗi hash.
+**Do not** store plaintext passwords in databases or logs for migration purposes. The new hash encodes the algorithm metadata, salt, and cost parameters in PHC format. Use the Argon2id library via its **verify** API rather than hashing again with a new salt and comparing two hash strings.
 
-Khi di chuyển sang Argon2id, nên benchmark **m, t, p** theo tải thực. Với **m = 64 MiB**, 40 phép verify đồng thời có thể dùng khoảng **2,5 GiB vùng nhớ hashing**, chưa tính overhead; phải giới hạn concurrency, kích thước đầu vào và rate limit.
+When moving to Argon2id, benchmark **m, t, p** under realistic load. With **m = 64 MiB**, 40 concurrent verifications can consume roughly **2.5 GiB of hashing memory**, excluding overhead; enforce concurrency caps, input size limits, and rate limits.
 
-### Ghi dữ liệu nguyên tử
+### Atomic Writes
 
-Giả sử bản ghi legacy có cột **password_scheme**, **password_hash**, **password_salt** và **password_version**. Pseudocode SQL cho bước nâng cấp:
+Suppose a legacy record has columns **password_scheme**, **password_hash**, **password_salt**, and **password_version**. SQL pseudocode for the upgrade step:
 
 ~~~sql
 UPDATE users
@@ -248,80 +248,80 @@ WHERE id = :user_id
   AND password_version = :old_version;
 ~~~
 
-Nếu cập nhật ảnh hưởng **0 dòng**, có thể một yêu cầu khác đã đổi/reset mật khẩu hoặc đã nâng cấp bản ghi. Không retry bằng lệnh ghi đè không điều kiện; tải lại trạng thái và xác minh lại khi chính sách yêu cầu, không cấp phiên dựa trên thông tin xác thực đã bị thay thế.
+If the update affects **0 rows**, another request may have changed/reset the password or already upgraded the record. Do not retry with an unconditional overwrite; reload state and re-verify if policy dictates, and never issue a session based on superseded credentials.
 
-Trong thực tế, hệ thống cần bảo đảm cách xử lý **MFA** và phiên đăng nhập trước/sau rehash được nhất quán. Đường rehash phải có quyền ghi giới hạn và metric tổng hợp, không log mật khẩu, hash cũ, hash mới hoặc pepper.
+In practice, ensure **MFA** handling and login session state remain consistent before and after rehashing. The rehash path should have restricted write permissions and emit aggregate metrics without logging passwords, old hashes, new hashes, or peppers.
 
-## 8. Khi nào cần buộc đặt lại mật khẩu thay vì chờ đăng nhập?
+## 8. When Should You Force Password Resets Instead of Waiting for Login?
 
-Rehash khi đăng nhập là lộ trình hữu ích với những tài khoản hoạt động thường xuyên, nhưng không chuyển được các tài khoản **không đăng nhập trong thời gian dài**. Hơn nữa, vì SHA-1 quá nhanh, tiếp tục giữ các hash cũ có thể tạo rủi ro đáng kể nếu dữ liệu bị lộ.
+Rehash-on-login works well for active accounts, but it does not migrate accounts that **do not log in for long periods**. Moreover, because SHA-1 is so fast, keeping legacy hashes around creates significant risk if data is exposed.
 
-| Tình huống | Hướng xử lý hợp lý |
+| Situation | Reasonable Action |
 | --- | --- |
-| Hệ thống legacy SHA-1 vẫn hoạt động, chưa có bằng chứng lộ dữ liệu | Hỗ trợ verify legacy trong **thời hạn xác định**, rehash khi đăng nhập, thông báo kế hoạch reset cho tài khoản chưa chuyển. |
-| SHA-1 không salt hoặc salt cố định dùng chung | Đánh giá mức rủi ro cao hơn; ưu tiên chuyển sớm, có thể yêu cầu reset theo chính sách. |
-| Hash SHA-1 bị lộ hoặc nghi đã bị đánh cắp | Kích hoạt quy trình ứng phó sự cố: đánh giá phạm vi, cân nhắc buộc đổi mật khẩu, thu hồi phiên và theo dõi đăng nhập bất thường. |
-| Không còn verifier legacy đáng tin hoặc mất pepper/định dạng | Không đoán quy tắc và không bỏ qua kiểm tra; **khôi phục danh tính rồi reset**. |
-| Tài khoản chưa quay lại khi kết thúc thời hạn migration | Không tiếp tục phụ thuộc SHA-1 vô hạn; chuyển sang luồng reset khi người dùng quay lại. |
+| Legacy SHA-1 system still running, no evidence of data exposure | Support legacy verify for a **defined deadline**, rehash on login, announce planned reset for unmigrated accounts. |
+| Unsalted SHA-1 or shared static salt | Assess higher risk; prioritize early migration, potentially requiring resets per policy. |
+| SHA-1 hashes leaked or suspected stolen | Trigger incident response: assess scope, consider forced password resets, revoke sessions, and monitor anomalous logins. |
+| No reliable legacy verifier or lost pepper/format | Do not guess rules or skip checks; **verify identity and reset**. |
+| Accounts not returning by the migration deadline | Do not rely on SHA-1 indefinitely; route users to password reset when they return. |
 
-**Điểm giới hạn:** Việc rehash thành Argon2id ở server mới không làm biến mất những bản sao SHA-1 hash đã bị kẻ khác đánh cắp trước đó. Nếu một mật khẩu cũ đã bị đoán, nó có thể tiếp tục gây nguy hiểm ở nơi khác khi người dùng dùng lại mật khẩu. Phản ứng sự cố và hướng dẫn người dùng thay mật khẩu là nhiệm vụ riêng của migration.
+**Key limitation:** Rehashing to Argon2id on the new server does not invalidate copies of SHA-1 hashes already stolen by others. If an old password was cracked, it can still pose risks elsewhere when users reuse passwords. Incident response and advising users to change passwords are tasks separate from migration.
 
-Quy trình đặt lại mật khẩu phải dùng **token ngẫu nhiên, thời hạn ngắn và sử dụng một lần**, bảo vệ khỏi lộ trong log/URL ngoài ý muốn, kiểm tra danh tính đúng quy trình. Mật khẩu mới được hash trực tiếp bằng Argon2id với salt mới; không gửi mật khẩu gốc qua email hoặc cho nhân viên hỗ trợ tra cứu.
+The password reset flow must use **random, short-lived, single-use tokens**, protected from leaking in logs/URLs inadvertently, with proper identity verification. New passwords are hashed directly with Argon2id and a fresh salt; never email old passwords or allow support staff to look them up.
 
-## 9. Những lỗi thường gặp khi sửa hệ thống SHA-1
+## 9. Common Mistakes When Fixing SHA-1 Systems
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| “SHA-1 có 160 bit nên mật khẩu đã an toàn.” | Đánh đồng độ dài digest với entropy mật khẩu. | Đánh giá khả năng dò đoán của mật khẩu yếu và chi phí mỗi phép thử. |
-| “Thêm salt là đủ, tiếp tục SHA-1.” | SHA-1 vẫn rất nhanh sau khi đối thủ có salt. | Dùng Argon2id hoặc thuật toán password hashing chuyên dụng. |
-| “Thêm thật nhiều vòng SHA-1 tự viết.” | Chi phí và tính an toàn khó chuẩn hóa/kiểm toán. | Dùng KDF có thiết kế được phân tích, salt và work factor phù hợp. |
-| “SHA-1 đã có collision nên có thể giải ngược mọi mật khẩu.” | Sai cơ chế, dẫn tới giải thích và đối sách thiếu chính xác. | Phân biệt collision với password guessing. |
-| “Cứ thấy digest dài 40 hex thì gọi SHA-1 verifier.” | Có thể chọn sai scheme hoặc xử lý dữ liệu không phải mật khẩu. | Xác định scheme từ metadata/nguồn dữ liệu đáng tin. |
-| “Đổi hàm tạo hash mới sang Argon2id rồi xóa verifier cũ ngay.” | Người dùng còn hash SHA-1 không thể đăng nhập. | Phát hành khả năng đọc cả hai định dạng trước khi chuyển ghi và đặt mốc gỡ legacy. |
-| “Chạy batch Argon2id(hash_SHA1) sẽ chuyển toàn bộ tài khoản.” | Không tạo được hash Argon2id của mật khẩu gốc, thay đổi ngữ nghĩa verify. | Rehash **từ mật khẩu vừa được xác minh** hoặc dùng quy trình reset. |
-| “Đăng ký giữ mật khẩu nguyên vẹn, đăng nhập trim để hợp legacy.” | Một số chuỗi được đối chiếu không nhất quán hoặc bị sửa bí mật. | Duy trì đúng quy tắc cũ cho verify; thiết kế chuyển đổi minh bạch, không âm thầm đoán input. |
-| “Đổi toàn bộ instance về bản chỉ biết SHA-1 nếu rollback.” | Không verify được những tài khoản đã chuyển sang Argon2id. | Rollback phải **tiếp tục đọc được Argon2id**. |
-| “Rate limit ngăn được attacker đã đánh cắp bảng SHA-1.” | Dò đoán offline không cần gửi yêu cầu đến server. | Kết hợp thuật toán hash mạnh, salt, mật khẩu khó đoán và phản ứng sự cố. |
+| "SHA-1 has 160 bits so passwords are secure." | Conflates digest length with password entropy. | Evaluate guessability of weak passwords and cost per guess. |
+| "Adding a salt is enough; keep SHA-1." | SHA-1 remains very fast once the adversary has the salt. | Use Argon2id or a dedicated password hashing algorithm. |
+| "Add lots of custom SHA-1 rounds." | Cost and security are hard to standardize/audit. | Use a well-analyzed KDF with salt and appropriate work factor. |
+| "SHA-1 has collisions so every password can be reversed." | Wrong mechanism, leading to inaccurate explanations and countermeasures. | Distinguish collisions from password guessing. |
+| "Any 40-hex digest goes to the SHA-1 verifier." | May pick the wrong scheme or process non-password data. | Determine scheme from trusted metadata/data source. |
+| "Switch new hashes to Argon2id and delete the old verifier immediately." | Users still on SHA-1 hashes cannot log in. | Ship readers for both formats before switching writes, and set a legacy removal date. |
+| "Run a batch Argon2id(hash_SHA1) job to migrate everyone." | Does not hash the original password; changes verification semantics. | Rehash **from the verified password** or run a reset flow. |
+| "Keep registration passwords intact, trim on login for legacy." | Strings may match inconsistently or be silently altered. | Preserve exact legacy rules for verification; design a transparent transition without silent input guessing. |
+| "Roll back all instances to SHA-1-only code." | Accounts already upgraded to Argon2id cannot verify. | Rollbacks must **still be able to read Argon2id**. |
+| "Rate limits stop attackers who stole the SHA-1 table." | Offline guessing needs no requests to the server. | Combine a strong hash algorithm, salt, hard-to-guess passwords, and incident response. |
 
-## 10. Kịch bản triển khai và kiểm thử
+## 10. Deployment and Testing Scenario
 
-Một ứng dụng cũ lưu **SHA1(salt || password)** cho 50.000 tài khoản. Nhóm muốn chuyển sang Argon2id mà không yêu cầu mọi người đổi mật khẩu cùng lúc.
+A legacy application stores **SHA1(salt || password)** for 50,000 accounts. The team wants to move to Argon2id without forcing everyone to change passwords simultaneously.
 
-**Lộ trình khả thi:**
+**Feasible roadmap:**
 
-1. Kiểm kê định dạng SHA-1 và salt trong dữ liệu thật; xác định byte encoding/chuẩn hóa, so sánh được với **test vector giả lập** của hệ thống cũ.
-2. Thêm metadata **password_scheme**, triển khai verifier SHA-1 legacy có phạm vi hẹp và verifier Argon2id, cùng cơ chế cập nhật có điều kiện.
-3. Thử đăng nhập SHA-1 đúng/sai, Unicode, khoảng trắng, salt thiếu hoặc hash lỗi; không cho các trường hợp lỗi trở thành bypass.
-4. Benchmark Argon2id trên hạ tầng đích, giới hạn tài nguyên xác minh; bật **ghi mới chỉ bằng Argon2id**.
-5. Rehash khi hoàn tất xác thực bằng mật khẩu hợp lệ; theo dõi số tài khoản còn SHA-1 qua chỉ số tổng hợp không chứa hash.
-6. Lập thời hạn kết thúc verifier legacy; đưa tài khoản chưa chuyển vào luồng reset, rồi loại bỏ mã SHA-1 dành cho password storage.
+1. Inventory SHA-1 and salt formats in real data; confirm byte encoding/normalization, validated against **synthetic test vectors** of the legacy system.
+2. Add **password_scheme** metadata, deploy a narrowly scoped legacy SHA-1 verifier and an Argon2id verifier, along with conditional update logic.
+3. Test valid/invalid SHA-1 logins, Unicode, whitespace, missing salts, and malformed hashes; ensure errors never become bypasses.
+4. Benchmark Argon2id on target infrastructure, enforce verification resource limits; enable **Argon2id-only for new writes**.
+5. Rehash after full authentication with a valid password; monitor remaining SHA-1 accounts via aggregate metrics containing no hashes.
+6. Set a sunset date for the legacy verifier; move unmigrated accounts into a reset flow, then remove SHA-1 password-storage code.
 
-### Ma trận kiểm thử tối thiểu
+### Minimum Test Matrix
 
-| Trường hợp | Kết quả mong đợi |
+| Test Case | Expected Outcome |
 | --- | --- |
-| Tài khoản SHA-1 legacy, mật khẩu đúng | Verify đúng quy tắc cũ, tạo hash Argon2id với salt mới, cập nhật CAS rồi hoàn tất đăng nhập. |
-| Tài khoản SHA-1 legacy, mật khẩu sai | Thất bại; không đổi hash, không rehash. |
-| Tài khoản Argon2id, mật khẩu đúng | Verify Argon2id; chỉ nâng cost khi chính sách yêu cầu. |
-| Tài khoản Argon2id, mật khẩu sai | Lỗi chung; không tiết lộ tài khoản, không thay đổi dữ liệu. |
-| SHA-1 hash lỗi/thiếu salt/bản ghi không rõ scheme | Fail closed, cảnh báo nội bộ, hướng dẫn reset thích hợp. |
-| Hai yêu cầu đăng nhập/đổi mật khẩu đồng thời | CAS ngăn ghi đè, trạng thái phiên được xác minh nhất quán. |
-| Client nhập mật khẩu có khoảng trắng hoặc Unicode | Legacy verify theo chính sách gốc đã kiểm chứng; hash mới có quy tắc đầu vào rõ ràng. |
-| Tài khoản không tồn tại | Phản hồi chung và biện pháp hạn chế account enumeration qua thời gian/response. |
-| Endpoint bị nhiều yêu cầu hash đồng thời | Rate limit, giới hạn concurrency và RAM giữ dịch vụ trong ngân sách. |
-| Rollback sau khi đã tạo hash Argon2id | Bản rollback vẫn đọc được Argon2id, không ép trở lại SHA-1. |
+| Legacy SHA-1 account, correct password | Verifies per legacy rule, computes Argon2id hash with fresh salt, CAS-updates, then completes login. |
+| Legacy SHA-1 account, wrong password | Fails; no hash change, no rehash. |
+| Argon2id account, correct password | Verifies Argon2id; upgrades cost only when policy requires. |
+| Argon2id account, wrong password | Generic error; no account disclosure, no data change. |
+| Corrupted SHA-1 hash / missing salt / unknown scheme | Fail closed, internal alert, appropriate reset guidance. |
+| Two concurrent login/password-change requests | CAS prevents overwrite; session state verified consistently. |
+| Client enters whitespace or Unicode password | Legacy verifies per verified historical policy; new hash follows clear input rules. |
+| Non-existent account | Generic response and mitigations to limit account enumeration via timing/response. |
+| Endpoint receives burst of concurrent hash requests | Rate limits, concurrency caps, and RAM bounds keep service within budget. |
+| Rollback after Argon2id hashes were created | Rollback version still reads Argon2id, does not force revert to SHA-1. |
 
-### Checklist chốt bài
+### Closing Checklist
 
-- **Không** dùng SHA-1 trực tiếp, salted SHA-1 hoặc các vòng SHA-1 tự chế cho password hash mới.
-- Hiểu **SHA-1 collision** là vấn đề mật mã riêng; với password storage, trọng tâm là **offline guessing nhanh**.
-- Xác minh SHA-1 legacy đúng định dạng thật và giới hạn phạm vi; không phỏng đoán thuật toán từ độ dài digest.
-- Dùng Argon2id với salt ngẫu nhiên riêng, cost được benchmark; cân nhắc scrypt, bcrypt, PBKDF2 theo ràng buộc phù hợp.
-- Phát hành verifier Argon2id tới mọi instance trước khi bắt đầu ghi mới; hỗ trợ migration có thời hạn.
-- Chỉ rehash từ **mật khẩu đã được xác minh**, cập nhật dữ liệu bằng điều kiện so khớp và xử lý tài khoản lâu không đăng nhập.
-- Duy trì TLS, rate limiting, chống account enumeration, MFA nếu phù hợp, bảo vệ phiên và giám sát tài nguyên.
-- Có phương án phản ứng sự cố nếu SHA-1 hash cũ đã bị lộ; bảo vệ người dùng kể cả sau migration.
+- **Do not** use direct SHA-1, salted SHA-1, or custom SHA-1 loops for new password hashes.
+- Understand that **SHA-1 collisions** are a separate cryptographic issue; for password storage, the core issue is **fast offline guessing**.
+- Verify legacy SHA-1 strictly against the real format with narrow scope; do not infer algorithms from digest length.
+- Use Argon2id with a unique random salt and benchmarked cost; consider scrypt, bcrypt, or PBKDF2 under appropriate constraints.
+- Deploy the Argon2id verifier to all instances before starting new writes; support time-bounded migration.
+- Only rehash from **verified passwords**, update records conditionally, and handle long-inactive accounts.
+- Maintain TLS, rate limiting, anti-enumeration, MFA where appropriate, session protection, and resource monitoring.
+- Have an incident response plan if legacy SHA-1 hashes were exposed; protect users even after migration.
 
-**Ghi nhớ:** SHA-1 là hàm hash nhanh, không phải cơ chế lưu mật khẩu phù hợp. Salt giúp ngăn tái sử dụng kết quả tính trước nhưng không làm SHA-1 chậm. Chuyển đổi an toàn đòi hỏi xác minh đúng bản ghi legacy, tạo Argon2id hash mới từ mật khẩu vừa nhập hợp lệ, và xử lý những tài khoản không thể chuyển bằng quy trình đặt lại mật khẩu.
+**Key takeaway:** SHA-1 is a fast hash function, not a suitable password storage mechanism. A salt prevents reusing precomputed results but does not slow SHA-1 down. Safe migration requires verifying legacy records accurately, creating new Argon2id hashes from valid submitted passwords, and handling unmigrated accounts through a password reset flow.
 
-**Tài liệu tham khảo:** [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html), [RFC 3174 — US Secure Hash Algorithm 1 (SHA1)](https://www.rfc-editor.org/rfc/rfc3174), [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) và [argon2-cffi API](https://argon2-cffi.readthedocs.io/en/stable/api.html). Khi triển khai, đối chiếu khuyến nghị và phiên bản thư viện hiện hành với chính sách vận hành của tổ chức.
+**References:** [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html), [RFC 3174 — US Secure Hash Algorithm 1 (SHA1)](https://www.rfc-editor.org/rfc/rfc3174), [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106), and [argon2-cffi API](https://argon2-cffi.readthedocs.io/en/stable/api.html). When implementing, verify current recommendations and library versions against organizational operating policy.

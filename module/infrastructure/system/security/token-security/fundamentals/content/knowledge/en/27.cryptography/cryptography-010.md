@@ -1,25 +1,25 @@
 # Key compromise
 
-## 1. Một khóa bị lộ có thể phá vỡ mô hình tin cậy token như thế nào?
+## 1. How can a compromised key break the token trust model?
 
-Trong chương **Cryptography** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, **key compromise** là tình huống bí mật mật mã hoặc khả năng sử dụng khóa bị một chủ thể không có thẩm quyền chiếm được. Với token security, sự cố này không chỉ là “mất một chuỗi bí mật”: nó có thể khiến một **Authorization Server (AS)/OpenID Provider (OP)** bị giả mạo, một **client** không hợp lệ được chấp nhận, hoặc một **Resource Server (RS)** tiếp tục tin những token do kẻ tấn công tạo ra.
+In the **Cryptography** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, **key compromise** refers to a situation where a cryptographic secret or the capability to use a key is obtained by an unauthorized party. In token security, this incident is more than "losing a secret string": it can allow an **Authorization Server (AS) / OpenID Provider (OP)** to be impersonated, an unauthorized **client** to be accepted, or a **Resource Server (RS)** to keep trusting tokens minted by an attacker.
 
-Hãy xét hệ thống Shop:
+Consider the Shop system:
 
 ~~~text
-                          Ký JWT bằng private key K1
+                          Sign JWT with private key K1
 Authorization Server  -----------------------------------+
                                                         |
                                                         v
                                              JWT Access Token T1
                                                         |
                                                         v
-Orders API / Billing API  <-- JWKS chứa public key K1 để kiểm chữ ký
+Orders API / Billing API  <-- JWKS contains public key K1 to verify signatures
 ~~~
 
-Khi khóa **private K1** bị đánh cắp, attacker có thể tạo JWT mới có chữ ký hợp lệ tương ứng với public key K1. Nếu API chỉ kiểm chữ ký, issuer, audience, `exp` và scope mà chưa nhận thông báo ngừng tin K1, nó có thể chấp nhận token giả.
+When **private key K1** is stolen, an attacker can forge new JWTs with valid signatures matching public key K1. If the API only verifies signature, issuer, audience, `exp`, and scope without having been told to stop trusting K1, it may accept forged tokens.
 
-Ví dụ payload JWT do attacker **có khả năng tự chọn** sau khi chiếm khóa ký:
+Example of a JWT payload an attacker **could arbitrarily choose** after stealing the signing key:
 
 ~~~json
 {
@@ -33,137 +33,137 @@ Ví dụ payload JWT do attacker **có khả năng tự chọn** sau khi chiếm
 }
 ~~~
 
-Đây chỉ là payload minh họa, **không phải một JWT hoàn chỉnh**. Điểm nguy hiểm là với signing key thực bị compromise, attacker có thể tạo chữ ký mà RS thông thường xem là hợp lệ, kể cả khi AS **chưa từng phát hành** token với các claims trên.
+This is merely an illustrative payload, **not a complete JWT**. The danger is that with a compromised real signing key, an attacker can create signatures that an ordinary RS treats as valid, even though the AS **never issued** a token with those claims.
 
-**Một chữ ký mật mã hợp lệ chứng minh token được ký bằng khóa tương ứng, không chứng minh khóa đó vẫn do đúng issuer kiểm soát.** Khi signing key đã bị compromise, **trust anchor** đã mất, nên chỉ kiểm chữ ký không còn đủ.
+**A valid cryptographic signature proves a token was signed with the matching key, not that the key is still controlled exclusively by the legitimate issuer.** Once a signing key is compromised, the **trust anchor** is broken, so checking the signature alone is no longer enough.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **khóa ký (signing)**, **khóa xác minh (verification)**, **khóa mã hóa (encryption)**, **HMAC shared secret**, khóa **client authentication**, **DPoP**, **mTLS** và các loại secrets khác.
-2. Giải thích vì sao lộ **public verification key** bình thường không giống lộ **private signing key**.
-3. Xác định blast radius của khóa JWT/ID token, opaque token, refresh token, client assertion và sender-constrained token theo từng kiến trúc.
-4. Phân biệt **planned key rotation** với **emergency compromise response**.
-5. Xử lý JWKS, `kid`, algorithm allowlist, RS cache và revocation propagation an toàn.
-6. Thiết kế key lifecycle với KMS/HSM, least privilege, audit, backup, rotation, separation of duties và khôi phục sau sự cố.
-7. Hiểu vì sao token vẫn có thể được API chấp nhận **sau khi AS xóa khóa khỏi JWKS**.
-8. Đề xuất ví dụ Java/Spring Security và kiểm thử incident nhiều node/region.
+1. Distinguish **signing keys**, **verification keys**, **encryption keys**, **HMAC shared secrets**, **client authentication keys**, **DPoP**, **mTLS**, and other secrets.
+2. Explain why exposing a **public verification key** is fundamentally different from exposing a **private signing key**.
+3. Determine the blast radius of keys for JWTs/ID tokens, opaque tokens, refresh tokens, client assertions, and sender-constrained tokens across architectures.
+4. Distinguish **planned key rotation** from **emergency compromise response**.
+5. Handle JWKS, `kid`, algorithm allowlists, RS caching, and revocation propagation safely.
+6. Design key lifecycles using KMS/HSM, least privilege, auditing, backups, rotation, separation of duties, and post-incident recovery.
+7. Understand why tokens can still be accepted by APIs **even after the AS removes the key from JWKS**.
+8. Propose Java/Spring Security implementations and multi-node/multi-region incident testing.
 
-## 2. Mô hình khóa và ba ranh giới tin cậy
+## 2. Key models and three trust boundaries
 
-### 2.1. Authentication, authorization và cryptography là ba lớp khác nhau
+### 2.1. Authentication, authorization, and cryptography are three distinct layers
 
-Đối với một JWT access token, RS thường cần:
+For a JWT access token, an RS typically needs:
 
 ~~~text
 Cryptographic verification:
-    Chữ ký/thuật toán/khóa có hợp lệ?
+    Are signature, algorithm, and key valid?
 
 Token validation:
-    iss, aud, exp, nbf, token type, scope và profile đúng?
+    Are iss, aud, exp, nbf, token type, scope, and profile correct?
 
 Business authorization:
-    Principal có thể làm action này trên resource/tenant này không?
+    May this principal perform this action on this resource/tenant?
 ~~~
 
-Lộ signing key làm hỏng **cryptographic verification trust**. Các lớp issuer/audience/role nằm **bên trong JWT mà attacker có thể ký giả** có thể không cứu được hệ thống nếu chúng chỉ dựa trên chính token giả.
+Signing key compromise breaks **cryptographic verification trust**. Issuer, audience, and role checks inside a **JWT that the attacker can forge signatures on** may fail to protect the system if those checks rely solely on claims inside the forged token itself.
 
-Tuy nhiên business policy **dựa trên nguồn độc lập đáng tin**—ví dụ owner/tenant được kiểm tại database—vẫn có thể giới hạn một số hành vi. Đây là defense in depth, **không phải** lý do giữ tin khóa đã lộ.
+However, business policies **backed by independent trusted sources**—such as checking resource owner/tenant in a database—can still limit certain actions. That is defense in depth, **not** an excuse to keep trusting a compromised key.
 
-### 2.2. JWS, JWE, JWT và opaque token
+### 2.2. JWS, JWE, JWT, and opaque tokens
 
-| Khái niệm | Vai trò | Rủi ro key compromise điển hình |
+| Concept | Role | Typical key compromise risk |
 |---|---|---|
-| **JWS** | Chữ ký/MAC bảo vệ tính toàn vẹn và nguồn của claims | Lộ khóa ký/MAC có thể cho phép tạo chữ ký/token giả |
-| **JWT** | Định dạng claims; thường được bảo vệ bằng JWS, có thể là JWE | Phụ thuộc khóa/thuật toán/profile được sử dụng |
-| **JWE** | Mã hóa nội dung token | Lộ khóa giải mã có thể khiến claims bí mật bị lộ; không tự suy ra khả năng ký giả |
-| **Opaque access token** | Chuỗi không tự mô tả đối với RS | Rủi ro tùy token store, token generator, introspection và secrets |
-| **Refresh token** | Credential xin token mới tại AS | Rủi ro khi token bị đánh cắp hoặc secret dùng kiểm/chấp nhận bị lộ |
-| **ID token OIDC** | Khẳng định xác thực dành cho Relying Party | Lộ khóa ký OP có thể cho phép giả ID token nếu RP còn tin khóa |
+| **JWS** | Signature/MAC protecting integrity and claim origin | Compromised signing/MAC key can allow forging signatures/tokens |
+| **JWT** | Claims format; usually protected by JWS, optionally by JWE | Depends on the keys, algorithms, and profiles used |
+| **JWE** | Encrypts token contents | Compromised decryption key can expose secret claims; does not automatically grant signature forgery |
+| **Opaque access token** | Non-self-describing string for the RS | Risk depends on token store, generator, introspection, and secrets |
+| **Refresh token** | Credential used to request new tokens at the AS | Risk from token theft or compromise of verification/acceptance secrets |
+| **OIDC ID token** | Authentication assertion for a Relying Party | Compromised OP signing key can allow forging ID tokens if RPs still trust the key |
 
-**JWT không tự đồng nghĩa với mã hóa.** Payload của một JWS compact JWT thường có thể đọc được qua Base64url; việc chữ ký hợp lệ không bảo đảm tính bí mật.
+**JWT does not automatically mean encryption.** A JWS compact JWT's payload is normally readable via Base64url decoding; a valid signature never guarantees confidentiality.
 
-### 2.3. Signing key và verification key
+### 2.3. Signing keys vs. verification keys
 
-Với thuật toán bất đối xứng:
+With asymmetric algorithms:
 
 ~~~text
 AS / OP:
-    private signing key K1_private    => phải giữ bí mật.
+    private signing key K1_private    => must remain secret.
 
 RS / RP:
-    public verification key K1_public => được phân phối qua JWKS.
+    public verification key K1_public => distributed via JWKS.
 ~~~
 
-Một public key được công bố trong JWKS là **chủ đích thiết kế**, không phải sự cố “lộ khóa” chỉ vì ai cũng tải được. Attacker có public key **không vì thế tạo được chữ ký RS256/ES256/EdDSA hợp lệ**.
+Publishing a public key in JWKS is **by design**, not a "key leak" merely because anyone can download it. Possessing the public key **does not enable an attacker to forge valid RS256/ES256/EdDSA signatures**.
 
-Ngược lại, khi **private signing key** bị lộ, mọi verifier đang tin public key tương ứng có thể bị tấn công bằng token giả.
+Conversely, when the **private signing key** is compromised, every verifier still trusting the corresponding public key is exposed to forged tokens.
 
-### 2.4. HMAC khác bất đối xứng
+### 2.4. HMAC differs from asymmetric signing
 
-Với `HS256`, cùng một bí mật HMAC được dùng để **ký và xác minh**. Nếu RS nào cũng giữ secret này để validate, việc một RS bị xâm nhập có thể khiến attacker có năng lực **tạo token mới**.
+With `HS256`, the exact same HMAC secret is used to **sign and verify**. If every RS holds this secret to validate tokens, compromising a single RS gives an attacker the ability to **mint new tokens**.
 
 ~~~text
 Asymmetric signing (RS256 / ES256 / EdDSA):
-    AS giữ private key.
-    RS giữ public key.
+    AS holds private key.
+    RS holds public key.
 
 Symmetric MAC (HS256):
-    AS và RS cùng biết secret.
-    Bất kỳ bên giữ secret bị compromise đều có thể tạo MAC.
+    AS and RS both know the secret.
+    Any secret holder that is compromised can mint MACs.
 ~~~
 
-Trong kiến trúc nhiều Resource Servers thuộc các trust domains khác nhau, dùng asymmetric signing thường giúp **giảm phạm vi bí mật cần chia sẻ**. Đừng dùng secret HS256 yếu, hardcode trong source, hoặc gửi cho các đối tác chỉ để họ tự verify access token.
+In multi-Resource-Server architectures spanning trust domains, asymmetric signing helps **minimize shared secrets**. Never use weak HS256 secrets, hardcode them in source code, or distribute them to third-party partners just so they can verify access tokens.
 
-## 3. Những loại khóa có thể bị compromise trong OAuth 2.0/OIDC
+## 3. Types of keys that can be compromised in OAuth 2.0/OIDC
 
-Không phải mọi “key compromise” đều có cùng tác động; trước khi ứng cứu phải xác định **khóa nào, mục đích gì, nằm ở đâu và được tin bởi ai**.
+Not every "key compromise" carries identical impact; before responding, identify **which key, what purpose, where it lives, and who trusts it**.
 
-| Loại khóa/bí mật | Ai thường giữ | Nếu bị lộ/chiếm quyền sử dụng |
+| Key / secret type | Typical holder | Impact if leaked / abused |
 |---|---|---|
-| **AS JWT signing private key** | AS/KMS/HSM | Có thể ký JWT/ID token giả cho những verifiers tin khóa |
-| **HS256 shared secret** | AS và các verifiers được cấp secret | Bất kỳ bên giữ secret có thể tạo MAC hợp lệ |
-| **JWE encryption/decryption key** | Bên mã hóa/giải mã theo profile | Có thể giải mã claims hoặc giả token mã hóa tùy cấu trúc khóa/chế độ |
-| **OAuth client secret** | Confidential client/AS | Có thể giả mạo client ở những endpoints dùng secret; không phải AS signing key |
-| **`private_key_jwt` client private key** | Confidential client | Có thể tạo client assertions giả cho client đó |
-| **DPoP holder private key** | Client/thiết bị | Có thể tạo DPoP proofs; tăng rủi ro dùng token ràng buộc với khóa |
-| **mTLS client private key** | Client/thiết bị hoặc HSM | Có thể giả mạo client nếu cert còn được chấp nhận và có khả năng sử dụng khóa |
-| **TLS server private key** | Reverse proxy/service endpoint | Có thể cho phép giả server trong điều kiện thích hợp; không mặc định giải mã mọi traffic TLS lịch sử |
-| **Session signing/encryption secret** | RP/BFF | Có thể giả/đọc cookie hoặc state theo cách framework dùng secret |
-| **Opaque token MAC/derivation secret** | AS/issuer | Tác động tùy opaque token format; có thể cho phép tạo/kiểm token giả nếu token tự xác thực bằng MAC |
-| **Refresh token storage/verifier secret** | AS/token store | Có thể gây rủi ro xác minh hoặc liên kết token; không tự suy mọi random token đều bị khôi phục |
-| **KMS credential/IAM role** | Service principal | Có thể có quyền ký/giải mã qua KMS dù private key không export được |
+| **AS JWT signing private key** | AS/KMS/HSM | Can sign forged JWTs/ID tokens accepted by verifiers trusting the key |
+| **HS256 shared secret** | AS and configured verifiers | Any party holding the secret can produce valid MACs |
+| **JWE encryption/decryption key** | Encrypting/decrypting parties per profile | Can decrypt claims or forge encrypted tokens depending on key mode |
+| **OAuth client secret** | Confidential client/AS | Can impersonate that client on secret-authenticated endpoints; not an AS signing key |
+| **`private_key_jwt` client private key** | Confidential client | Can sign forged client assertions for that specific client |
+| **DPoP holder private key** | Client/device | Can sign DPoP proofs; raises abuse risk for tokens bound to that key |
+| **mTLS client private key** | Client/device or HSM | Can impersonate client while certificate stays trusted and key access holds |
+| **TLS server private key** | Reverse proxy / service endpoint | Can enable server impersonation under certain conditions; does not automatically decrypt all past TLS traffic |
+| **Session signing/encryption secret** | RP/BFF | Can forge or read cookies/state depending on framework secret usage |
+| **Opaque token MAC/derivation secret** | AS/issuer | Impact depends on opaque format; may allow forging/verifying tokens if self-authenticated by MAC |
+| **Refresh token storage/verifier secret** | AS/token store | Can threaten verification or correlation; does not automatically recover random tokens |
+| **KMS credential / IAM role** | Service principal | Can call KMS Sign/Decrypt even if the private key is non-exportable |
 
-### 3.1. Compromise về *khả năng ký* không nhất thiết là lấy được private key
+### 3.1. Compromise of *signing capability* does not require exporting the private key
 
-Attacker có thể chiếm:
+An attacker may obtain:
 
-- Một bản sao **private key** trên đĩa/backup hoặc secret store.
-- Credential/IAM cho phép gọi **KMS Sign** bằng khóa không export được.
-- Pipeline deploy để thay **JWKS public key** hoặc trust configuration.
-- Máy chủ AS để ký token qua API nội bộ.
-- Admin console cho phép phát hành grant/claim bất hợp lệ mà không cần truy cập trực tiếp key bytes.
+- A copy of the **private key** on disk, in backups, or in a secret store.
+- Credentials/IAM permissions to call **KMS Sign** on a non-exportable key.
+- Deployment pipeline access to alter the **JWKS public key** or trust configuration.
+- Access to an AS host to mint tokens through internal APIs.
+- Admin console access to issue invalid grants or claims without touching raw key bytes.
 
-Các trường hợp có tác động gần nhau ở RS nhưng **đường khắc phục khác nhau**. Chỉ rotate file private key sẽ không đủ nếu attacker vẫn có IAM permission ký hoặc quyền chỉnh trust metadata.
+These scenarios produce similar damage at the RS yet require **different containment paths**. Rotating a private key file alone fails if the attacker retains IAM `Sign` permissions or can modify trust metadata.
 
-### 3.2. Tác động phụ thuộc *khóa dùng ở đâu*, không chỉ nhãn `kid`
+### 3.2. Blast radius depends on *where the key is used*, not just the `kid` label
 
-Một signing key có thể đã bị tái sử dụng cho:
+One signing key might have been reused across:
 
 ~~~text
 Key K1:
     issuer A access tokens
     issuer A ID tokens
-    issuer B tokens (sai isolation)
-    client assertions (sai key separation)
+    issuer B tokens (broken isolation)
+    client assertions (broken key separation)
 ~~~
 
-Blast radius có thể lớn hơn những gì JWKS hiện tại hiển thị. Cần điều tra **key fingerprint/material**, issuers, audiences, environments, services và lịch sử version; không chỉ tìm token có `kid="K1"`.
+The blast radius can exceed what the current JWKS shows. Investigate **key fingerprint/material**, issuers, audiences, environments, services, and historical versions—never search solely for tokens with `kid="K1"`.
 
-### 3.3. `kid` là tham chiếu, không phải bằng chứng đáng tin
+### 3.3. `kid` is a lookup hint, not trusted proof
 
-Trong JWS header:
+In a JWS header:
 
 ~~~json
 {
@@ -173,80 +173,80 @@ Trong JWS header:
 }
 ~~~
 
-`kid` giúp verifier chọn khóa trong **trusted key set**. Attacker có thể tự đặt `kid` trong header JWT giả; vì vậy:
+`kid` helps the verifier pick a key from the **trusted key set**. Because an attacker can place any `kid` inside a forged JWT header:
 
-- Không tự động fetch bất kỳ URL `jku`, `x5u` do JWT chưa xác minh khai báo.
-- Không chọn issuer/trust root dựa trên `kid` của token không tin cậy.
-- Không coi `kid` duy nhất toàn internet; namespace theo issuer/key set.
-- Không cho `alg` của token tùy ý chuyển từ RS256 sang HS256/`none`.
-- Không sử dụng `kid` làm cách duy nhất xác định khóa bị lộ nếu cùng key material tồn tại dưới nhiều ID.
+- Never auto-fetch arbitrary `jku` or `x5u` URLs declared in an unverified JWT.
+- Never select an issuer or trust root based on an untrusted token's `kid`.
+- Never treat `kid` as globally unique across the internet; scope it per issuer/key set.
+- Never let a token header switch `alg` from RS256 to HS256 or `none`.
+- Never rely on blocking `kid` alone if the same key material exists under multiple key IDs.
 
-**Thu hồi trust phải nhắm tới đúng key material/issuer/key versions**, kết hợp `kid` khi thích hợp, không chỉ blacklist một chuỗi header có thể bị đặt lại.
+**Revoking trust must target the exact key material, issuer, and key versions**, optionally supplemented by `kid`, never just blacklisting a mutable header string.
 
-## 4. Khả năng tấn công khi signing key của issuer bị lộ
+## 4. Attacker capabilities when an issuer's signing key is compromised
 
-### 4.1. Token forgery khác token theft
+### 4.1. Token forgery differs from token theft
 
-**Token theft**: attacker lấy một access token T1 đã phát hành rồi sử dụng lại trong thời hạn/phạm vi của T1. **Key compromise**: attacker có thể **tạo nhiều token mới**, tự chọn `sub`, `scope`, `aud`, `iat`, `exp`, `jti`, nếu các điều kiện cryptographic và claims verification của RS không có bảo vệ độc lập.
+**Token theft**: an attacker steals an already-issued access token T1 and reuses it within T1's existing lifetime and scope. **Key compromise**: an attacker can **mint arbitrarily many fresh tokens**, choosing `sub`, `scope`, `aud`, `iat`, `exp`, and `jti`, unless the RS enforces independent checks outside cryptographic and token claims verification.
 
 ~~~text
 Theft:
-    Attacker giữ bản sao T1.
-    Hành vi thường bị giới hạn bởi claims/TTL của T1.
+    Attacker holds a copy of T1.
+    Capabilities are generally bounded by T1's claims and TTL.
 
 Signing key compromise:
-    Attacker có năng lực ký token T2, T3, T4...
-    Có thể giả claims trong trust domain của key K1.
+    Attacker gains signing capability to mint T2, T3, T4...
+    Can fabricate claims within K1's trust domain.
 ~~~
 
-Với signing key đã bị compromise, **không thể phân biệt chắc token do AS ký hay attacker ký chỉ bằng cách kiểm chữ ký K1**. Những log phát hành của AS có thể giúp đối chiếu, nhưng chỉ nên được dùng như **nguồn chứng cứ độc lập** khi chúng đáng tin cậy và đầy đủ.
+Once a signing key is compromised, **checking K1's signature cannot reliably distinguish AS-issued tokens from attacker-forged tokens**. AS issuance logs can help correlate, yet should only serve as **independent forensic evidence** when complete and tamper-resistant.
 
-### 4.2. Vì sao kiểm `iss`, `aud`, `exp` vẫn chưa đủ?
+### 4.2. Why checking `iss`, `aud`, and `exp` is still insufficient
 
-Khi RS chỉ kiểm các claims được ký bằng K1, attacker có thể điền các giá trị hợp lệ:
+When an RS validates only claims signed by K1, an attacker fills in compliant values:
 
 ~~~text
-iss = issuer mà RS tin.
+iss = issuer trusted by the RS.
 aud = Orders API.
 scope = orders:write.
-exp = thời điểm còn hạn.
-sub = nạn nhân hoặc service principal bị giả.
+exp = future unexpired timestamp.
+sub = victim user or impersonated service principal.
 ~~~
 
-RS thấy claims “đúng dạng” và chữ ký K1 “đúng”, nhưng **nguồn ký K1 không còn độc quyền của AS**.
+The RS sees well-formed claims and a mathematically valid K1 signature, yet **K1 is no longer exclusively controlled by the AS**.
 
-Một kiểm soát **độc lập** như đối chiếu grant/token ID với state issuer được bảo vệ có thể giúp phát hiện token chưa từng phát hành; tuy nhiên nó cần được thiết kế để chống giả ID, stale cache và mất tính toàn vẹn của state store.
+An **independent control** such as cross-checking grant/token IDs against protected issuer state can catch unissued tokens, though it must be engineered to resist forged IDs, stale caches, and state-store compromise.
 
-### 4.3. `iat` không chứng minh token có trước thời điểm compromise
+### 4.3. `iat` does not prove a token predates the compromise
 
-Giả sử phát hiện K1 bị lộ lúc 10:00 và RS định chặn JWT với:
+Suppose K1 exposure is discovered at 10:00 and the RS tries blocking JWTs with:
 
 ~~~text
 iat >= 10:00 => DENY.
 iat <  10:00 => ALLOW.
 ~~~
 
-**Sai** nếu `iat` chỉ là claim do K1 ký: attacker có private K1 có thể **ký token mới với `iat=09:00`**. Tương tự, `jti` tự khai không chứng minh token đã được AS phát hành.
+**Wrong** when `iat` is merely a claim signed by K1: an attacker holding private K1 can **sign a fresh token backdated to `iat=09:00`**. Likewise, a self-asserted `jti` proves nothing about AS issuance.
 
-Chỉ có thể dùng ranh giới thời điểm khi kết hợp **issuance provenance độc lập/authoritative allowlist** hoặc một cơ chế xác minh state không thể bị attacker tự tạo claims vượt qua.
+A time cutoff only helps when backed by **independent issuance provenance / an authoritative allowlist** or state checks an attacker cannot bypass via forged claims.
 
-### 4.4. Giới hạn token lifetime và current policy vẫn có ích
+### 4.4. Token lifetime caps and active policies still matter
 
-RS vẫn cần kiểm:
+The RS must continue enforcing:
 
-- `exp`, `nbf`, `iat` hợp lệ theo profile/clock skew.
-- Maximum acceptable token lifetime nếu security policy có quy định.
-- `iss`, expected `aud`, `typ`, `alg` và scope grammar.
-- Business authorization trên từng resource/tenant/action.
-- Revocation/key trust state hiện tại.
+- Valid `exp`, `nbf`, and `iat` per profile and clock skew.
+- Maximum accepted token lifetime where mandated by security policy.
+- `iss`, expected `aud`, `typ`, `alg`, and strict scope grammar.
+- Business authorization per resource, tenant, and action.
+- Current revocation and key trust state.
 
-Các điều kiện này giảm blast radius của nhiều lỗ hổng, **nhưng không thay việc loại bỏ khóa K1 bị compromise khỏi tập khóa đáng tin**.
+These controls contain many failure modes, **yet never replace removing compromised key K1 from trusted keys**.
 
-## 5. Phân biệt lộ public key, lộ private key và key substitution
+## 5. Distinguishing public key exposure, private key exposure, and key substitution
 
-### 5.1. Public key xuất hiện trên JWKS là bình thường
+### 5.1. Public keys in JWKS are normal
 
-Ví dụ rút gọn một JSON Web Key Set:
+Abbreviated example of a JSON Web Key Set:
 
 ~~~json
 {
@@ -263,9 +263,9 @@ Ví dụ rút gọn một JSON Web Key Set:
 }
 ~~~
 
-`n` và `e` là thành phần **public**. Không có `d`, `p`, `q` hay private key bytes. Việc một API tải tài liệu JWKS này **không phải sự cố an ninh**.
+`n` and `e` are **public components**. There are no `d`, `p`, `q`, or private key bytes. Downloading this JWKS document at an API **is not a security incident**.
 
-Ngược lại, tài liệu như sau **không được phân phối** cho các Resource Servers như key set xác minh công khai:
+By contrast, a document like the following **must never be distributed** to Resource Servers as a public verification key set:
 
 ~~~json
 {
@@ -279,38 +279,38 @@ Ngược lại, tài liệu như sau **không được phân phối** cho các R
 }
 ~~~
 
-Đây là ví dụ nhấn mạnh secret fields, không chứa khóa thực. Nếu một JWK private key bị đăng nhầm lên public JWKS, cần coi là compromise, dừng tin vật liệu khóa và điều tra phạm vi phân phối.
+This example merely names secret fields without real keys. If a private JWK is ever accidentally published on a public JWKS endpoint, treat it as a full compromise, distrust the key material immediately, and investigate exposure scope.
 
-### 5.2. Public JWKS bị sửa trái phép cũng nguy hiểm
+### 5.2. Unauthorized tampering with public JWKS is equally dangerous
 
-Giả sử attacker **không có K1_private** nhưng chiếm được nơi phục vụ JWKS hoặc pipeline cập nhật metadata, thay public K1 bằng **public key của attacker KX**. Nếu RS tải và tin key set giả đó, attacker có thể ký token bằng KX_private rồi được RS chấp nhận.
+Suppose an attacker **lacks K1_private** yet compromises the JWKS host or metadata publishing pipeline and replaces public K1 with **the attacker's public key KX**. Once RSs fetch and trust that tampered key set, the attacker signs tokens with KX_private and RSs accept them.
 
-Đây là **trust-source/key substitution compromise**, khác **private key disclosure**, nhưng có thể có kết quả giống nhau ở verifier.
+That is a **trust-source / key substitution compromise**, distinct from **private key disclosure**, though producing equivalent impact at the verifier.
 
-Vì vậy cần bảo vệ:
+Therefore protect:
 
-- OIDC/OAuth issuer discovery và `jwks_uri` qua TLS và nguồn cấu hình đáng tin.
-- Quyền publish JWKS/metadata, CI/CD, DNS và reverse proxies.
-- Algorithm allowlist và issuer binding tại RS.
-- Quy tắc thay đổi key set, log audit và giám sát bất thường.
-- Key trust distribution/cache; nếu cần trust pinning theo chính sách phải có quy trình rotation an toàn.
+- OIDC/OAuth issuer discovery and `jwks_uri` over TLS from trusted config sources.
+- Permissions controlling JWKS/metadata publishing, CI/CD, DNS, and reverse proxies.
+- Algorithm allowlists and issuer binding at the RS.
+- Key-set change approvals, audit logs, and anomaly alerts.
+- Key trust distribution/caches; if trust pinning is used by policy, pair it with safe rotation procedures.
 
-### 5.3. Không fetch khóa từ JWT header chưa xác minh
+### 5.3. Never fetch keys from an unverified JWT header
 
 Anti-pattern:
 
 ~~~java
-// SAI: pseudocode, tuyệt đối không làm trong JWT verifier.
+// WRONG pseudocode: NEVER do this in a JWT verifier.
 String arbitraryJwksUrl = untrustedJwtHeader.get("jku");
 PublicKey key = httpGet(arbitraryJwksUrl);
 return verifyWith(key, token);
 ~~~
 
-Attacker có thể trỏ `jku` tới server của họ hoặc địa chỉ nội bộ để gây SSRF. Verifier phải chọn **trusted issuer/configured JWKS** độc lập với URL do token tự khai, rồi giới hạn `kid`/`alg` trong trust set đó.
+An attacker can point `jku` to their own server or internal addresses to trigger SSRF. The verifier must select the **trusted issuer / configured JWKS** independently of any URL declared by the token, then match `kid`/`alg` strictly inside that trust set.
 
-### 5.4. Algorithm confusion và key-type confusion
+### 5.4. Algorithm confusion and key-type confusion
 
-Đừng để JWT tự nói:
+Never let a JWT declare:
 
 ~~~json
 {
@@ -319,63 +319,63 @@ Attacker có thể trỏ `jku` tới server của họ hoặc địa chỉ nội
 }
 ~~~
 
-rồi verifier bỏ chữ ký vì thấy `"none"`; cũng đừng tự đổi từ `RS256` sang `HS256` và dùng **public RSA key** như HMAC secret. Security libraries hiện đại thường ngăn các trường hợp này khi cấu hình đúng, nhưng custom parser/compatibility code vẫn có thể sai.
+and cause the verifier to skip signatures; likewise never accept switching `RS256` to `HS256` and passing the **public RSA key** as an HMAC secret. Modern security libraries block these attacks when configured right, though custom parsers or legacy compatibility code can still misbehave.
 
-An toàn hơn là:
+Safer configuration:
 
 ~~~text
 Trusted issuer:
-    allowed algorithms = RS256 (hoặc tập được phê duyệt).
-    key set = JWKS HTTPS trusted của issuer đó.
-    expected token type = at+jwt khi dùng RFC 9068.
+    allowed algorithms = RS256 (or approved list).
+    key set = that issuer's trusted HTTPS JWKS.
+    expected token type = at+jwt when using RFC 9068.
     expected audience = https://orders.example.com.
 
 JWT header:
-    chỉ gợi ý chọn một key phù hợp từ trust set,
-    KHÔNG quyết định trust policy.
+    only hints which key to pick from the trust set,
+    NEVER defines trust policy.
 ~~~
 
-## 6. Phát hiện key compromise: bằng chứng, dấu hiệu và giới hạn
+## 6. Detecting key compromise: evidence, indicators, and limits
 
-Không phải sự cố nào cũng bắt đầu từ “private key xuất hiện trên GitHub”. Có thể nhận tín hiệu từ hạ tầng, logs, token verification hoặc hành vi API.
+Not every incident starts with "a private key appeared on GitHub." Signals also come from infrastructure, logs, token verification, or API behavior.
 
-### 6.1. Một số dấu hiệu cần điều tra
+### 6.1. Indicators warranting investigation
 
-| Tín hiệu | Điều cần kiểm tra |
+| Signal | What to inspect |
 |---|---|
-| Private key/secret có trong repo, build artifact, ticket, chat hoặc log | Đường phân phối, lịch sử commit/artifact, quyền đọc, thời gian phơi lộ |
-| KMS Sign calls từ IAM role hoặc region bất thường | Principal, key version, thời gian, target/thuật toán và audit completeness |
-| Signed JWT không có record issuance tương ứng | Issuance logs/store có đầy đủ và đáng tin không; có AS nodes khác không |
-| Token có `aud`, `sub`, `scope`, `exp` bất thường | AS policy, token profile, key identifier và quyền đã dùng |
-| JWKS/key metadata đổi ngoài change request | Publisher/deployment/DNS/trust-store compromise |
-| Một client có private_key_jwt assertion phát từ IP/service khác | Client key/credential access và certificate/registered key |
-| DPoP proofs từ thiết bị/đường mạng bất thường | Holder key theft, attacker control, replay detection |
-| Certificates/private key bị export trái policy | HSM/KMS/PKI audit, device compromise |
-| Algorithm/key-type fallback bất ngờ | JWT verifier config regression hoặc malicious token |
+| Private key/secret found in repo, build artifact, ticket, chat, or logs | Distribution path, commit/artifact history, read access, exposure window |
+| KMS `Sign` calls from unexpected IAM role or region | Caller principal, key version, timestamps, target/algorithm, audit completeness |
+| Validly signed JWT lacks a matching issuance record | Are issuance logs/stores authoritative and complete? Are other AS nodes active? |
+| Token shows unusual `aud`, `sub`, `scope`, or `exp` | AS policy, token profile, key ID, and exercised permissions |
+| JWKS/key metadata changed outside an approved change request | Compromise of publisher, deployment pipeline, DNS, or trust store |
+| `private_key_jwt` assertions sent from an unexpected IP/service | Client key access, certificate/registered key, client environment |
+| DPoP proofs originating from unexpected devices/networks | Holder key theft, attacker control, replay telemetry |
+| Certificates/private keys exported against policy | HSM/KMS/PKI audit logs, host/device compromise |
+| Sudden algorithm/key-type fallback | JWT verifier config regression or malicious probe tokens |
 
-Một token được ký hợp lệ nhưng không có issuance log có thể là **dấu hiệu mạnh cần điều tra**, nhưng log có thể thiếu do sampling, outage, batch issuance hoặc retention. Không dùng “không thấy log” làm cơ sở kết luận duy nhất.
+A validly signed token missing an issuance log entry is a **strong indicator worth investigating**, yet logs can omit entries due to sampling, outages, batch issuance, or retention limits. Never treat "missing log" as the sole proof on its own.
 
-### 6.2. Cần xác định thời điểm sớm nhất có thể bị chiếm
+### 6.2. Establish the earliest possible compromise window
 
-Sự kiện được phát hiện ở `T_detect` **không phải** thời điểm attacker bắt đầu có khóa. Ví dụ:
+The detection timestamp `T_detect` **is not** when the attacker first gained access. For example:
 
 ~~~text
-T_exposure_start?   Private key nằm trong backup có quyền quá rộng.
-T_compromise?       Attacker có thể đã truy cập từ tuần trước.
-T_detect            Security nhận cảnh báo hôm nay.
-T_contain           Khóa K1 bị ngừng tin ở AS/RS.
-T_recover           Hệ thống chỉ dùng key K2 đã được kiểm soát.
+T_exposure_start?   Private key sat in an overly broad backup.
+T_compromise?       Attacker may have read it last week.
+T_detect            Security receives an alert today.
+T_contain           Key K1 is distrusted across AS and RSs.
+T_recover           System relies exclusively on controlled key K2.
 ~~~
 
-Trong incident, nên ghi **khoảng bất định** cho thời điểm exposure/compromise; không tự coi `T_detect` là ranh giới an toàn của các token đã ký.
+During an incident, track an **uncertainty interval** for exposure/compromise time; never assume `T_detect` safely separates valid tokens from forged ones.
 
-### 6.3. Inventory key là điều kiện của phạm vi ứng cứu
+### 6.3. A key inventory is essential for incident scoping
 
-Một **key registry** tối thiểu có thể lưu:
+A minimal **key registry** tracks:
 
 ~~~text
 keyReference / KMS key ARN
-publicKeyFingerprint (ví dụ JWK thumbprint phù hợp)
+publicKeyFingerprint (e.g., appropriate JWK thumbprint)
 issuerId
 purpose = SIGN_JWT_AT / SIGN_OIDC_ID / CLIENT_AUTH / ENCRYPT_JWE ...
 algorithmAllowlist
@@ -388,196 +388,196 @@ lastKnownUsage
 revocationOrDisableStatus
 ~~~
 
-Không lưu private key trong inventory. Fingerprint giúp tìm cùng key material được dùng với nhiều `kid`, nhưng phải phân biệt thumbprint public key và secret fingerprint. Một inventory thiếu sẽ khiến scope incident bị đánh giá thấp.
+Never store private keys inside the inventory. Fingerprints reveal where the same key material appears under multiple `kid` values, though public-key thumbprints must stay separate from secret fingerprints. An incomplete inventory leads to underestimating incident scope.
 
-### 6.4. Phân biệt key compromise thật và tín hiệu giả
+### 6.4. Separating true key compromise from false positives
 
-Nếu team thấy **public JWK** trong logs, thường chưa đủ để coi signing key bị lộ. Nếu leak là **private key/JWK `d`**, KMS Signing IAM privilege, HMAC secret hoặc khả năng publish JWKS đáng tin, đó là rủi ro nghiêm trọng.
+Seeing a **public JWK** in logs generally does not mean a signing key leaked. By contrast, exposing a **private key / JWK `d`**, KMS signing IAM access, an HMAC secret, or trusted JWKS publishing control is critical.
 
-Đừng chia sẻ raw key thêm với đội điều tra qua chat/email để “xác nhận”. Dùng cơ chế kiểm tra fingerprint/metadata phù hợp và bảo vệ chain of custody; giảm tối đa số người và hệ thống tiếp xúc secret.
+Never forward raw keys over chat or email to investigators "to double-check". Use fingerprints/metadata and protect chain of custody while minimizing how many people and systems handle secrets.
 
-## 7. Đánh giá blast radius theo issuer, audience và key reuse
+## 7. Assessing blast radius by issuer, audience, and key reuse
 
-Một private signing key bị lộ có thể ảnh hưởng **nhiều hơn một JWT** vì attacker có thể ký các claims phù hợp với bất kỳ token mà verifier tin key đó theo trust policy.
+A compromised private signing key puts **more than a single JWT** at risk because an attacker can sign arbitrary claims accepted by any verifier trusting that key under its policy.
 
-### 7.1. Mô hình xác định blast radius
+### 7.1. Blast-radius analysis model
 
 ~~~text
 Compromised capability:
     key material / KMS Sign authority / JWKS publisher control
 
 Affected trust domains:
-    issuers và key sets đã dùng capability đó
+    all issuers and key sets using that capability
 
 Potentially forgeable token types:
-    access token, ID token, client assertion ... tùy key reuse
+    access tokens, ID tokens, client assertions... depending on key reuse
 
 Affected verifiers:
     Resource Servers, Relying Parties, token endpoint,
-    introspection/custom services ...
+    introspection/custom services...
 
 Affected operations:
-    login, API access, client auth, account linking, token exchange...
+    logins, API calls, client auth, account linking, token exchange...
 ~~~
 
-Không thể suy “chỉ `orders:read` bị ảnh hưởng” chỉ vì token hợp lệ gần nhất mang scope đó. Attacker có thể tạo claims **rộng hơn** nếu RS không có kiểm soát độc lập.
+Never assume "only `orders:read` is affected" simply because the latest legitimate token had that scope. An attacker can mint claims **broader than that** unless the RS enforces independent controls.
 
-### 7.2. Signing key dùng cho ID token
+### 7.2. Signing key used for ID tokens
 
-Nếu OP ID token signing key bị lộ, một RP tiếp tục tin key có thể chấp nhận **ID token giả** với `sub` của user khác, nếu các kiểm tra OIDC khác cũng bị attacker vượt qua trong flow/implementation cụ thể.
+If an OP's ID token signing key is compromised, any RP still trusting that key might accept a **forged ID token** naming another user's `sub`, if other OIDC flow checks can also be bypassed in that RP's flow/implementation.
 
-Tuy nhiên **không đồng nhất** “có private key ký ID token” với “tự đăng nhập qua mọi OAuth login callback”: RP vẫn cần kiểm issuer, audience, nonce/state, Authorization Code + PKCE và response binding. Key compromise là nghiêm trọng, nhưng thành công tấn công phụ thuộc đường token được sử dụng.
+Even so, **do not equate** "holding the ID token signing private key" with "automatically logging into every OAuth callback": the RP still enforces issuer, audience, nonce/state, Authorization Code + PKCE, and response binding. Key compromise is severe, though actual exploitation depends on how tokens enter the flow.
 
-### 7.3. Signing key dùng cho JWT access token
+### 7.3. Signing key used for JWT access tokens
 
-Nếu Orders API xác minh offline bằng public K1 và tin các claims trong JWT:
+If Orders API validates offline with public K1 and trusts JWT claims:
 
 ~~~text
 Potentially forgeable:
-    sub / client_id / scope / aud / exp / role custom claims.
+    sub / client_id / scope / aud / exp / custom role claims.
 
 Potential independent controls:
-    current account active state
-    resource ownership/tenant membership
+    current account active status
+    resource ownership / tenant membership
     token issuance allowlist / grant state
-    server-side transaction and approval policy
+    server-side transaction and approval policies
 ~~~
 
-Đừng coi independent controls là đủ nếu token vẫn được RS chấp nhận từ khóa đã bị compromise; đó chỉ là các lớp hạn chế tác động.
+Never regard independent controls as sufficient while RSs still accept tokens signed by a compromised key; they are damage-limiting layers, not containment.
 
-### 7.4. Client auth key khác issuer signing key
+### 7.4. Client auth keys vs. issuer signing keys
 
-Nếu client `expense-sync` dùng `private_key_jwt` để xác thực tại AS:
+Suppose client `expense-sync` uses `private_key_jwt` to authenticate at the AS:
 
 ~~~text
 Client holds C1_private.
 AS trusts C1_public for client_id=expense-sync.
 ~~~
 
-Lộ C1_private có thể khiến attacker tạo **client assertion** để giả client này theo constraints của token endpoint, nhưng **không tự** có quyền ký access token như OP key K1. Cần thu hồi client key C1, client registration/JWKS binding, đánh giá grants/tokens được cấp qua client giả mạo.
+Leaking `C1_private` lets an attacker mint **client assertions** impersonating that client within token-endpoint limits, yet **does not grant permission to sign access tokens** like OP key K1. Revoke client key C1, update client registration/JWKS bindings, and audit grants/tokens issued to the impersonated client.
 
-### 7.5. TLS server key không mặc nhiên giải mã traffic TLS lịch sử
+### 7.5. TLS server key compromise does not automatically decrypt recorded TLS history
 
-Với TLS hiện đại có **forward secrecy** (ví dụ TLS 1.3), lộ lâu dài server private key **không tự** giải mã toàn bộ các phiên đã ghi lại từ trước. Nhưng nó vẫn có thể hỗ trợ impersonation hoặc các tình huống khác tùy certificate, key exchange, private key usage và trạng thái chứng chỉ.
+With modern TLS supporting **forward secrecy** (such as TLS 1.3), compromising a long-term server private key **does not automatically decrypt previously recorded sessions**. Still, it can enable active impersonation or other weaknesses depending on certificates, key exchange, key usage, and revocation state.
 
-Không đưa ra kết luận “lộ TLS key = đọc được tất cả lịch sử HTTPS” hoặc “TLS 1.3 nên không có vấn đề”. Cần điều tra cấu hình thực tế, certificate revocation, key replacement và các phiên/endpoint có thể bị ảnh hưởng.
+Avoid sweeping claims like "TLS key leak = all historical HTTPS decrypted" or "TLS 1.3 makes it harmless". Audit actual configuration, certificate revocation, key replacement, and exposed sessions/endpoints.
 
-## 8. Chiến lược ứng cứu: kiểm soát khả năng ký trước, rồi thay trust
+## 8. Response strategy: stop signing abuse first, then revoke trust
 
-Khi **tin rằng signing private key đã bị compromise**, việc ưu tiên là **ngừng cho attacker tiếp tục sử dụng capability** và **ngăn verifiers tin chữ ký từ capability đó**.
+When a **signing private key is believed compromised**, priorities are **cutting off the attacker's signing capability** and **stopping verifiers from trusting signatures from that capability**.
 
-### 8.1. Một playbook ở mức cao
+### 8.1. High-level response playbook
 
-1. **Tuyên bố incident và khoanh vùng:** loại key, fingerprints, issuers, verifiers, owners, thời điểm và mức độ chắc chắn.
-2. **Bảo vệ chứng cứ:** audit KMS/IAM, deploys, key registry, sự kiện đăng nhập/API; không nhân bản secret qua kênh không an toàn.
-3. **Chặn khả năng ký bị chiếm:** vô hiệu/giới hạn KMS key hoặc IAM signer, thu hồi credential, cô lập host/pipeline bị xâm nhập.
-4. **Tạo key K2 mới** bằng CSPRNG/KMS/HSM đáng tin, với quyền truy cập mới và môi trường đã được kiểm soát.
-5. **Chuyển signing sang K2** sau khi các thành phần cần thiết có đường xác minh khóa mới; kiểm soát rủi ro gián đoạn.
-6. **Ngừng trust K1 tại toàn bộ verifiers** đúng trust domain, kể cả RS JWKS caches, pinned key sets và regions.
-7. **Kiểm tra mọi token/grant/session bị ảnh hưởng**, revoke/force reauthentication khi policy yêu cầu; không hứa giữ an toàn các token K1 chỉ nhờ `exp`.
-8. **Giám sát convergence và abuse**, xác nhận mọi API cần thiết từ chối token ký K1.
-9. **Phục hồi và hardening:** sửa nguồn lộ, IAM, secret distribution, key separation, retention và CI checks.
-10. **Rà soát tác động:** audit dữ liệu đã truy cập/hành động API, người dùng/tenant/partners và nghĩa vụ thông báo khi phù hợp.
+1. **Declare the incident and scope it:** key type, fingerprints, issuers, verifiers, owners, timeline, and confidence level.
+2. **Preserve evidence:** audit KMS/IAM, deploys, key registry, login/API telemetry; never copy secrets across insecure channels.
+3. **Contain the signing capability:** disable/restrict the KMS key or IAM signer, revoke credentials, isolate compromised hosts/pipelines.
+4. **Generate fresh key K2** via trusted CSPRNG/KMS/HSM with clean access controls and verified environments.
+5. **Cut over signing to K2** once required verifiers can retrieve the new key; manage disruption risks explicitly.
+6. **Distrust K1 across all verifiers** in that trust domain, including RS JWKS caches, pinned key sets, and all regions.
+7. **Audit affected tokens, grants, and sessions**, revoking and forcing reauthentication per policy; never rely on `exp` alone for K1 tokens.
+8. **Monitor convergence and abuse**, confirming every relevant API rejects K1-signed tokens.
+9. **Remediate and harden:** fix the leak root cause, IAM, secret delivery, key separation, retention, and CI checks.
+10. **Assess impact:** review accessed data, executed API actions, impacted users/tenants/partners, and notification obligations.
 
-### 8.2. Vì sao chỉ rotate secret trong AS là chưa đủ?
+### 8.2. Why rotating keys inside the AS alone is not enough
 
 ~~~text
-AS đã bắt đầu ký token mới bằng K2.
-JWKS ở AS không còn K1.
-Orders API vẫn cache K1 public trong 30 phút.
-Attacker vẫn có K1 private.
+AS starts signing new tokens with K2.
+AS JWKS drops K1.
+Orders API still caches public K1 for 30 minutes.
+Attacker still holds private K1.
 
-=> Orders API có thể tiếp tục chấp nhận JWT giả ký K1.
+=> Orders API can continue accepting forged K1 JWTs.
 ~~~
 
-**Đổi khóa phát hành** và **loại bỏ khóa xác minh khỏi tập tin cậy của RS** là **hai hành động riêng**. Trong emergency, phải xử lý cả hai và đo thời gian hội tụ ở từng RS.
+**Switching the signing key** and **removing the verification key from every RS's trust set** are **two separate operations**. During an emergency, execute both and measure convergence across every RS.
 
-### 8.3. Không giữ K1 để “tránh logout người dùng” khi đã compromise
+### 8.3. Never keep trusting compromised K1 just to "avoid logging users out"
 
-Trong planned rotation, giữ public K1 trên JWKS cho tới khi các token hợp lệ cũ hết hạn thường hữu ích để tránh outage. Nhưng trong **known/suspected signing key compromise**, giữ K1 được tin đồng nghĩa vẫn cho attacker sử dụng quyền ký.
+During planned rotation, keeping public K1 in JWKS until older valid tokens expire prevents outages. During **known or suspected signing key compromise**, keeping K1 trusted leaves signing power in the attacker's hands.
 
-Tổ chức phải đánh giá mức độ chắc chắn, blast radius và business continuity, nhưng không nên gắn nhãn **“emergency rotation hoàn tất”** khi các RS còn chấp nhận K1 trong cửa sổ không được chấp thuận.
+Organizations weigh certainty, blast radius, and business continuity, yet must never declare **"emergency rotation complete"** while RSs still accept K1 beyond approved risk tolerances.
 
-### 8.4. Không cần công bố private key để chứng minh đã thu hồi
+### 8.4. Never publish a private key to prove revocation
 
-Các verifiers chỉ cần key ID/fingerprint/public key trust state đã xác thực, cùng metadata issuer/algorithm. Không đưa private key hay HMAC secret vào security event, ticket, monitoring hoặc notification gửi downstream.
+Verifiers need only verified key IDs, fingerprints, public-key trust state, and issuer/algorithm metadata. Never embed private keys or HMAC secrets in security events, tickets, dashboards, or downstream notifications.
 
-## 9. Planned rotation và emergency compromise rotation là hai quy trình khác nhau
+## 9. Planned rotation vs. emergency compromise rotation
 
-Một hệ thống token thường có chính sách **key rotation** định kỳ. Khi không có dấu hiệu compromise, rotation được thực hiện theo giai đoạn để tránh từ chối token còn hạn. Khi signing key đã lộ, mục tiêu chuyển từ **tương thích** sang **loại bỏ niềm tin đối với khóa bị chiếm**.
+Token systems run periodic **key rotation**. Without compromise, rotation proceeds in overlapping stages so unexpired valid tokens stay valid. Under signing key compromise, priority shifts from **backward compatibility** to **eliminating trust in the compromised key**.
 
-### 9.1. Planned rotation: chồng lấn key để không gián đoạn
+### 9.1. Planned rotation: overlapping keys for zero disruption
 
 ~~~text
-Thời gian  ----------------------------------------------->
+Time  --------------------------------------------------->
 
-Giai đoạn A:    K1 ký, K1 public có trong JWKS.
-Giai đoạn B:    K1 ký, K1 + K2 public có trong JWKS.
-Giai đoạn C:    K2 ký, K1 + K2 public có trong JWKS.
-Giai đoạn D:    K2 ký, chỉ K2 public còn được tin
-               sau khi token K1 hợp lệ đã hết hạn,
-               tính cả cache, clock skew và policy.
+Phase A:    K1 signs; K1 public published in JWKS.
+Phase B:    K1 signs; K1 + K2 public published in JWKS.
+Phase C:    K2 signs; K1 + K2 public published in JWKS.
+Phase D:    K2 signs; only K2 public remains trusted
+            after valid K1 tokens expire, accounting
+            for caches, clock skew, and policy.
 ~~~
 
-Quy tắc chung:
+General rules:
 
-- Publish K2 public tới JWKS và để verifiers cập nhật trước khi AS bắt đầu ký K2.
-- Dùng `kid` ổn định, key material/algorithm phù hợp và metadata trusted.
-- Chuyển issuance sang K2 theo rollout có giám sát.
-- Giữ K1 public trong khoảng các token K1 hợp lệ có thể còn được chấp nhận.
-- Sau đó retire K1 theo retention/audit/backup policy.
+- Publish public K2 to JWKS and allow verifiers to refresh before the AS begins signing with K2.
+- Use stable `kid` identifiers, matching key material/algorithms, and trusted metadata.
+- Shift issuance to K2 under close monitoring.
+- Retain public K1 while legitimately issued K1 tokens remain valid.
+- Retire K1 afterward per retention, audit, and backup policies.
 
-### 9.2. Emergency compromise: chặn trust ngay theo risk policy
+### 9.2. Emergency compromise: block trust immediately per risk policy
 
 ~~~text
-K1 private bị lộ!
+K1 private exposed!
     |
-    +--> Disable/contain K1 Sign capability.
-    +--> Tạo, kiểm soát và activate K2.
-    +--> Emergency distrust K1 tại RS/RP.
-    +--> Purge/override JWKS caches và pinned key sets.
-    +--> Xác nhận tokens K1 bị từ chối trong tất cả vùng.
-    +--> Revoke grants/sessions theo mức độ rủi ro.
+    +--> Disable/contain K1 signing capability.
+    +--> Generate, protect, and activate K2.
+    +--> Emergency-distrust K1 at RS/RP.
+    +--> Purge/override JWKS caches and pinned key sets.
+    +--> Verify K1 tokens are rejected across all regions.
+    +--> Revoke grants/sessions commensurate with risk.
 ~~~
 
-Không chờ token K1 “tự hết hạn” nếu điều đó vượt security incident objective. Attacker có khóa K1 có thể tự chọn `exp` giả; chỉ TTL policy độc lập của RS và current key trust controls mới giới hạn điều đó.
+Do not wait for K1 tokens to "expire naturally" if doing so violates incident objectives. An attacker holding K1 can choose arbitrary forged `exp` claims; only independent RS TTL policies and active key-trust blocks limit that.
 
-### 9.3. Nếu K2 chưa được phân phối, phải xử lý availability ra sao?
+### 9.3. Managing availability if K2 has not propagated everywhere
 
-Trong sự cố thật, có thể xảy ra:
+Real incidents can hit an awkward state:
 
 ~~~text
-AS đã vô hiệu K1.
-Một số RS chưa biết K2.
+AS already disabled K1.
+Some RSs have not received K2 yet.
 ~~~
 
-Nếu phải ưu tiên **ngăn token giả**, các RS đó có thể phải **fail closed** tạm thời thay vì quay về chấp nhận K1. Phương án có thể là:
+When **blocking forged tokens** takes priority, those RSs should temporarily **fail closed** rather than reverting to accepting K1. Options include:
 
-1. Phân phối K2 và trust policy qua kênh cấu hình khẩn cấp được xác thực.
-2. Sử dụng introspection/authoritative token state cho các endpoints hỗ trợ.
-3. Giới hạn/đóng tạm những đường nhạy cảm nếu chưa xác minh key trust mới.
-4. Khôi phục traffic khi validators đã nhận đúng K2 và reject K1.
+1. Pushing K2 and trust policy over an authenticated emergency config channel.
+2. Routing through introspection / authoritative token state on endpoints that support it.
+3. Throttling or temporarily halting sensitive endpoints until new key trust is confirmed.
+4. Restoring full traffic once validators accept K2 and reject K1.
 
-Đây là quyết định tradeoff security/availability; cần playbook và authority xác định trước. Không dùng một public key tải từ URL tự khai của caller làm “giải pháp cứu hỏa”.
+This is a deliberate security/availability tradeoff requiring pre-approved runbooks and decision authority. Never "fix" availability by fetching a public key from a caller-supplied URL.
 
-### 9.4. Không tái sử dụng key material trong K2
+### 9.4. Never reuse key material inside K2
 
-“Đổi `kid` từ `K1` sang `K2`” mà vẫn dùng cùng private key bytes **không phải rotation**. Tương tự, cùng key material xuất hiện trong một KMS alias khác vẫn là compromised capability.
+"Changing `kid` from `K1` to `K2`" while keeping identical private key bytes **is not rotation**. Likewise, placing the exact same key material behind another KMS alias leaves the compromised capability intact.
 
 ~~~text
 K1 (kid=old)  -> modulus/fingerprint F1
 K2 (kid=new)  -> modulus/fingerprint F1
 
-=> Cùng key material; attacker giữ K1_private vẫn ký được.
+=> Identical key material; attacker holding K1_private can still sign.
 ~~~
 
-K2 phải là khóa **mới được sinh an toàn**, không có quan hệ tái sử dụng key material, và phải kiểm chứng không rò qua cùng nguồn build/secret pipeline bị xâm nhập.
+K2 must be **newly and securely generated**, share zero private key material with K1, and be verified clean of the compromised build or secret pipeline.
 
-## 10. JWKS propagation: xóa một khóa khỏi endpoint chưa đủ
+## 10. JWKS propagation: removing a key from one endpoint is not enough
 
-Trong OIDC/OAuth JWT, RS/RP thường lấy public keys từ `jwks_uri` đáng tin. Để bảo đảm emergency distrust, phải hiểu **các lớp cache và trust stores**.
+In OIDC/OAuth JWT setups, RSs and RPs commonly pull public keys from a trusted `jwks_uri`. Effective emergency distrust requires tracing **every cache and trust store layer**.
 
-### 10.1. Các nơi có thể lưu K1 public
+### 10.1. Where public K1 might still live
 
 ~~~text
 Authorization Server
@@ -589,33 +589,33 @@ Authorization Server
    |
    +--> Resource Server A local JWKS cache
    +--> Resource Server B local JWKS cache
-   +--> Mobile/partner app embedded public key
+   +--> Embedded public key in mobile/partner app
    +--> API Gateway verifier key store
    +--> Cloud function / batch worker JWT verifier
    +--> Multi-region edge authorizer
 ~~~
 
-Một JWKS response mới không **tự xóa** bản copy K1 ở mọi nơi. Ngay cả khi AS ngừng phát K1, một RS vẫn có K1 public trong memory và tiếp tục xác minh chữ ký do attacker tạo bằng K1 private.
+Updating the origin JWKS response does not **erase cached copies of K1** everywhere else. Even after the AS removes K1, an RS holding public K1 in memory continues validating signatures forged with private K1.
 
-### 10.2. Cache-Control và key refresh
+### 10.2. Cache-Control and key refresh
 
-JWKS endpoint thường có cache headers/ETag; các JWT libraries cũng có **cache nội bộ**. Trong planned rotation, cache giúp giảm request. Trong emergency:
+JWKS endpoints emit cache headers/ETags, and JWT libraries keep **in-memory caches**. During planned rotation, caching reduces load. During an emergency:
 
-- Invalidate CDN/proxy cache nếu được.
-- Có cơ chế **push security trust state** hoặc emergency config refresh tới RS.
-- Xác định và kiểm soát **maximum stale duration** của từng verifier.
-- Phân biệt local JWKS cache với token/introspection cache.
-- Không phụ thuộc hoàn toàn việc JWT có `kid` mới để kích hoạt refresh; token giả ký K1 vẫn yêu cầu loại K1 cũ.
-- Kiểm tra sau restart/rolling deploy: một node mới có thể đọc trust store cũ từ image/sidecar/config.
+- Purge CDN/proxy caches where applicable.
+- Provide a **security trust-state push** or emergency config refresh channel to RSs.
+- Bound and enforce **maximum stale duration** on every verifier.
+- Separate local JWKS caches from token/introspection caches.
+- Never rely solely on seeing a new `kid` to trigger cache refresh; forged tokens keep presenting the old cached `kid` K1.
+- Verify rolling deploys and restarts: newly launched nodes may load stale trust stores baked into container images, sidecars, or static configs.
 
-**Cache refresh khi gặp `kid` lạ** không giải quyết trường hợp attacker tiếp tục ký bằng `kid` cũ mà cache đã biết.
+**Refreshing JWKS only on unknown `kid`** misses attacks where the adversary keeps signing with the already-cached `kid` K1.
 
-### 10.3. Key trust policy phải ràng buộc issuer + algorithm
+### 10.3. Key trust policy must bind issuer + algorithm
 
-Một RS bảo vệ Orders API nên có trust config kiểu:
+An RS protecting Orders API should hold trust configuration shaped like:
 
 ~~~yaml
-# Schema ứng dụng minh họa, không phải cấu hình Spring mặc định.
+# Illustrative application schema, not default Spring config.
 trusted_issuers:
   - issuer: https://login.example.com
     jwks_uri: https://login.example.com/.well-known/jwks.json
@@ -627,61 +627,61 @@ trusted_issuers:
     policy_version: 18
 ~~~
 
-`emergency_blocked_key_fingerprints` phải là policy **đến từ nguồn tin cậy**, không lấy từ JWT header. `policy_version` giúp ngăn một cấu hình cũ ghi đè phiên bản mới; production có thể dùng cơ chế khác nhưng vẫn cần monotonic trust decisions.
+`emergency_blocked_key_fingerprints` must originate from a **trusted source**, never from JWT headers. `policy_version` stops stale configs from overwriting newer policies; production implementations can vary while still guaranteeing monotonic trust decisions.
 
-### 10.4. Chặn `kid` đơn lẻ có thể không đủ
+### 10.4. Blocking `kid` alone can fall short
 
-Attacker có K1_private có thể:
+An attacker holding `K1_private` can:
 
-- Tiếp tục dùng `kid=K1` nếu RS còn tin key.
-- Phát token tự đặt `kid=K2` nhưng chữ ký vẫn K1; verifier đúng sẽ từ chối nếu K2 là key material khác.
-- Lợi dụng verifier cấu hình sai dùng một khóa mặc định bất kể `kid`.
-- Lợi dụng cùng K1 public được đăng dưới **một `kid` khác**.
+- Keep sending `kid=K1` if RSs still trust the key.
+- Mint tokens with `kid=K2` signed by K1; a sound verifier rejects them if K2 holds different key material.
+- Exploit misconfigured verifiers that fall back to a default key regardless of `kid`.
+- Exploit setups where the same K1 public key is also published under **another `kid`**.
 
-Vì vậy emergency response nên xác định **public-key thumbprint/key material** và nơi khóa đó được trusted, kết hợp block `kid` nếu hữu ích. Không tin claim/header chưa xác minh như nguồn duy nhất cho status.
+Emergency containment should therefore target **public-key thumbprints / key material** wherever trusted, optionally paired with blocking `kid`. Never rely on an unverified token header alone to govern trust status.
 
-### 10.5. `jti` denylist không tự đủ khi khóa ký đã bị chiếm
+### 10.5. `jti` denylists are insufficient once a signing key is compromised
 
-Thông thường, thu hồi một access token bằng cách lưu `iss+jti` vào denylist có ích. Nhưng sau khi attacker có signing key:
+Normally, revoking an access token by recording `iss+jti` in a denylist works well. After signing-key compromise:
 
 ~~~text
-Attacker tạo T_fake_1, jti=randomA.
-RS denylist không có randomA.
-Attacker tạo T_fake_2, jti=randomB.
-RS denylist không có randomB.
+Attacker mints T_fake_1, jti=randomA.
+RS denylist does not contain randomA.
+Attacker mints T_fake_2, jti=randomB.
+RS denylist does not contain randomB.
 ~~~
 
-**Không thể denylist từng `jti` chưa biết như cách bảo vệ duy nhất.** Cần distrust signing key hoặc một **issuance allowlist / token authorization state độc lập** mà attacker không thể giả mạo bằng claims của chính JWT.
+**You cannot denylist unknown future `jti` values one by one as your sole defense.** You need key distrust or an **independent issuance allowlist / token authorization state** that forged JWT claims cannot fabricate.
 
-### 10.6. Issuance allowlist là một hướng phòng vệ bổ sung
+### 10.6. Issuance allowlists as a supplemental defense
 
-Một thiết kế có thể gắn token với **server-side issuance record** đáng tin (hoặc opaque reference), rồi RS kiểm token đó tồn tại, có issuer/client/scope/audience đúng và chưa revoke.
+A system may tie issued tokens to **authoritative server-side issuance records** (or opaque references), having RSs check that the record exists with matching issuer/client/scope/audience and active status.
 
-Tuy nhiên cần xác định:
+Key questions to verify first:
 
-- Issuance store được bảo vệ khỏi cùng kẻ tấn công không?
-- RS lookup online/cache với freshness budget nào?
-- Token giả với `jti` trùng token thật có thể vượt không? Phải ràng buộc đầy đủ token identity/claims hoặc token digest theo policy.
-- Quyền ghi store có độc lập với signing capability bị lộ không?
+- Is the issuance store isolated from the same compromised actor?
+- What is the online lookup / stale-cache freshness budget at the RS?
+- Can forged tokens reuse the `jti` of a legitimate token? Full token identity/claims or token digests must be bound per policy.
+- Are write permissions to the issuance store separated from the compromised signing capability?
 
-Một allowlist thiết kế sai chỉ kiểm `jti` mà attacker có thể đoán hoặc sao chép vẫn có thể bị bypass. **Trust removal** thường là biện pháp căn bản với signing key đã compromise.
+A weak allowlist checking only a guessable or copyable `jti` can still be bypassed. **Removing trust in the key** remains fundamental after signing-key compromise.
 
-## 11. Key compromise và revocation propagation
+## 11. Key compromise and revocation propagation
 
-Thu hồi một access token, refresh token hoặc grant đã khó trong hệ thống phân tán; thu hồi **trust với signing key** còn có blast radius rộng hơn.
+Revoking a single access token, refresh token, or grant across distributed nodes is hard enough; revoking **trust in a signing key** carries an even wider blast radius.
 
-### 11.1. Phân biệt các bước và bằng chứng hoàn tất
+### 11.1. Milestones and what each does *not* prove yet
 
-| Mốc | Hành động | Chưa chứng minh điều gì |
+| Milestone | Action | What it does **not** prove yet |
 |---|---|---|
-| `T_detect` | Security phát hiện dấu hiệu lộ K1 | Chưa biết thời điểm compromise thật |
-| `T_kms_disable` | Vô hiệu KMS Sign/IAM với K1 | Bản private key đã export không còn tồn tại |
-| `T_as_switch` | AS phát token bằng K2 | RS đã ngừng tin K1 |
-| `T_jwks_publish` | Public JWKS không còn K1 | CDN/RS caches đã hết K1 |
-| `T_rs_apply` | Một RS áp trust policy chặn K1 | Mọi regions/instances đã áp |
-| `T_all_verifiers_reject` | Tất cả verifier thuộc phạm vi từ chối K1 | Dữ liệu đã bị đọc trước đó được hoàn tác |
+| `T_detect` | Security detects K1 exposure signal | True earliest compromise timestamp |
+| `T_kms_disable` | KMS Sign / IAM disabled for K1 | That exported private key copies are gone |
+| `T_as_switch` | AS begins signing with K2 | That RSs stopped trusting K1 |
+| `T_jwks_publish` | Public JWKS drops K1 | That CDN/RS caches purged K1 |
+| `T_rs_apply` | One RS applies K1 block policy | That all regions/instances applied it |
+| `T_all_verifiers_reject` | All in-scope verifiers reject K1 | That previously read data was recovered |
 
-### 11.2. Kiến trúc phát sự kiện key distrust
+### 11.2. Architecture for broadcasting key-distrust events
 
 ~~~mermaid
 sequenceDiagram
@@ -701,26 +701,26 @@ sequenceDiagram
     R2->>R2: Persist block, evict key cache, verify readiness
     R1-->>I: Enforcement applied
     R2-->>I: Enforcement applied
-    Note over I,R2: Phải kiểm thực tế các token ký K1 bị từ chối
+    Note over I,R2: Must actively test that K1-signed tokens are rejected
 ~~~
 
-Sơ đồ mô tả một **security control plane nội bộ** có thể xây dựng, không phải một cơ chế chuẩn tự động của JWKS hay OIDC. Không giả định broker ack nghĩa là RS đã áp trust policy.
+This depicts a custom **internal security control plane**, not an automatic feature of JWKS or OIDC. Never equate a message broker ACK with verified enforcement at the RS.
 
-### 11.3. Outbox, idempotency, version và snapshot
+### 11.3. Outbox, idempotency, versioning, and snapshots
 
-Nếu dùng event-driven invalidation:
+When using event-driven invalidation:
 
-- Ghi quyết định K1 `COMPROMISED`/`BLOCKED` và outbox event trong transaction thích hợp.
-- Phân phối bền vững (retry, consumer checkpoint, replay).
-- **Idempotent**: nhận event nhiều lần không làm đổi trạng thái sai.
-- **Monotonic**: policy v17 `K1 trusted` đến sau v18 `K1 blocked` không được hồi sinh K1.
-- **Bootstrap**: RS mới phải tải trust snapshot hiện tại trước khi nhận traffic nhạy cảm.
-- **Reconciliation**: định kỳ đối chiếu local security policy với authoritative registry.
-- **Fail mode**: khi trust state quá cũ, RS không âm thầm tiếp tục tin K1.
+- Persist the `COMPROMISED`/`BLOCKED` decision and outbox event atomically in the same transaction.
+- Deliver durably (retries, consumer checkpoints, replay).
+- Make consumers **idempotent**: duplicate deliveries never corrupt trust state.
+- Enforce **monotonicity**: stale policy v17 (`K1 trusted`) arriving after v18 (`K1 blocked`) never revives K1.
+- **Bootstrap cleanly**: newly scaled RS instances load the latest trust snapshot before handling sensitive traffic.
+- **Reconcile periodically**: compare local security policy against the authoritative registry.
+- **Define fail modes**: when local trust state goes stale, RSs do not silently keep trusting K1 forever.
 
-Không đưa private key vào event. Chỉ gửi issuer/key fingerprint, policy version, reason code và metadata cần thiết với producer được xác thực.
+Never put private keys inside security events. Publish only issuer/key fingerprint, policy version, reason code, and required metadata from authenticated producers.
 
-### 11.4. Cửa sổ rủi ro cần đo ở RS
+### 11.4. Measuring the RS exposure window
 
 ~~~text
 Key compromise known at T_detect.
@@ -731,173 +731,173 @@ Billing API rejects K1 at T_billing.
 Enforcement lag for Billing = T_billing - T_as_switch.
 ~~~
 
-Hệ thống có thể đặt emergency SLO—ví dụ ngừng tin key bị compromise trong một số giây/phút theo risk policy. Đây là **mục tiêu nội bộ**, không phải guarantee của RFC. Cần đo P99 và node/region chậm nhất; một dịch vụ có traffic thấp có thể cần synthetic probe để kiểm enforcement.
+Systems can target an emergency propagation SLO—for example blocking compromised keys within seconds or minutes per risk policy. That is an **internal SLA/SLO**, not an RFC guarantee. Measure P99 and the slowest node/region; low-traffic services may need synthetic probes to confirm enforcement.
 
-### 11.5. Network partition và fail-closed
+### 11.5. Network partitions and fail-closed behavior
 
 ~~~text
 Region A:
     Security policy v18: K1 BLOCKED.
 
-Region B mất kết nối:
+Region B partitioned:
     Security policy v17: K1 TRUSTED.
-    JWT ký K1 vẫn có chữ ký hợp lệ.
+    JWT signed with K1 still verifies mathematically.
 ~~~
 
-Nếu policy chặn key khẩn cấp yêu cầu hiệu lực gần thời gian thực, region B phải có **freshness deadline**. Khi quá hạn mà không fetch được policy mới, có thể cần **fail closed** cho endpoints cần JWT trust. Việc “serve last known key forever” có thể phá cam kết emergency revocation.
+If emergency key blocking mandates near-real-time convergence, Region B needs a **freshness deadline**. Once expired without policy updates, sensitive JWT-protected endpoints should **fail closed**. Serving "last known keys indefinitely" breaks emergency revocation commitments.
 
-Hành vi cụ thể cần được phê duyệt trước vì fail closed ảnh hưởng availability. Nhưng **không tuyên bố ứng cứu đã hoàn tất** khi còn một region ALLOW token ký K1.
+Fail-closed thresholds must be pre-approved because they trade availability for security. Above all, **never declare incident response complete** while any region still ALLOWs K1-signed tokens.
 
-## 12. KMS/HSM và thiết kế key lifecycle giảm thiểu compromise
+## 12. KMS/HSM and key lifecycle design to reduce compromise impact
 
-Mục tiêu của key management là **hạn chế người có thể nhìn thấy key material, giới hạn nơi có thể sử dụng khóa và phát hiện hành vi sai**, chứ không phải chỉ đổi mật khẩu mỗi tháng.
+Key management exists to **restrict who sees key material, constrain where keys run, and detect misuse**, not just to rotate secrets on a monthly calendar.
 
-### 12.1. Sinh khóa an toàn và tách mục đích
+### 12.1. Safe key generation and purpose separation
 
-Một khóa dùng để ký JWT access tokens không nên tự động được tái sử dụng cho:
+A key used to sign JWT access tokens should not blindly be reused for:
 
-- JWT ID tokens của nhiều issuer không có cùng trust policy.
-- Client assertion `private_key_jwt` của một OAuth client.
-- Mã hóa JWE hoặc database encryption.
-- Cookie signing, CSRF secret hoặc password-reset token.
-- Dev/test/staging và production.
+- JWT ID tokens across issuers with different trust policies.
+- `private_key_jwt` client assertions of an OAuth client.
+- JWE payload encryption or database encryption.
+- Cookie signing, CSRF secrets, or password-reset tokens.
+- Shared dev/test/staging and production environments.
 
-Tách khóa giảm **blast radius** và tránh confusion giữa các mục đích. Tùy profile, một issuer có thể dùng cùng signing key cho các loại token đã phân biệt chặt bằng `typ`, audience và validators; nhưng cần lựa chọn có ý thức, không tái sử dụng vì tiện triển khai.
+Key separation shrinks the **blast radius** and prevents cross-purpose confusion. Depending on profile, one issuer may sign multiple token types with the same key when strictly isolated by `typ`, `aud`, and validators—make that a deliberate choice, never an accidental shortcut.
 
-### 12.2. Non-exportable KMS/HSM không đồng nghĩa không thể bị lạm dụng
+### 12.2. Non-exportable KMS/HSM keys can still be abused
 
 ~~~text
 KMS key K1 = non-exportable.
-AS role có quyền kms:Sign.
+AS role holds kms:Sign permission.
 
-Attacker chiếm AS role/credential.
-    -> Có thể yêu cầu KMS ký payload mà họ kiểm soát.
+Attacker compromises AS role/credentials.
+    -> Can call KMS to sign attacker-controlled payloads.
 ~~~
 
-Private key bytes không lộ, nhưng **signing capability đã bị chiếm**. Cần IAM least privilege, các điều kiện key usage, service identity, network/region restrictions, key policy, anomaly detection và audit trên operation `Sign`.
+Private key bytes never leave the HSM, yet **signing capability is compromised**. Enforce IAM least privilege, key-usage conditions, service identity binding, network/region bounds, key policies, anomaly detection, and `Sign` audit trails.
 
-Điều tra phải phân biệt:
+Investigations must distinguish:
 
-- **Key material disclosure**: có bản copy private bytes bên ngoài trust boundary.
-- **Sign oracle abuse**: kẻ xấu được gọi API ký.
-- **Policy/publisher control**: kẻ xấu thay public trust state hoặc key alias.
-- **Root/host compromise**: attacker điều khiển ứng dụng phát hành token và claims.
+- **Key material disclosure**: private bytes copied outside the trust boundary.
+- **Sign oracle abuse**: unauthorized calls to signing APIs.
+- **Policy/publisher compromise**: attacker alters public trust state or key aliases.
+- **Host/application compromise**: attacker controls the token-issuing app and claims logic.
 
-Các trường hợp đều đáng nghiêm trọng nhưng biện pháp containment khác nhau.
+All are severe, yet require distinct containment actions.
 
-### 12.3. Những thực hành phòng ngừa
+### 12.3. Preventive controls
 
-| Kiểm soát | Tác dụng |
+| Control | Security benefit |
 |---|---|
-| CSPRNG/KMS/HSM khi sinh key | Tránh private key yếu/dự đoán được |
-| Không export key material khi không cần | Giảm bản sao bí mật có thể bị lộ |
-| IAM least privilege và separation of duties | Giới hạn ai ký/đổi key policy |
-| Tách key theo issuer, môi trường, mục đích | Giảm blast radius và cross-environment trust |
-| Không hardcode secret trong source/artifact | Giảm lộ qua repo, build logs, binary |
-| Secret scanning + prevention hook | Phát hiện leakage trong commit/CI và artifacts |
-| Key usage audit và alert | Phát hiện ký bất thường hoặc thay JWKS |
-| Key version + rotation playbook | Hỗ trợ planned/emergency migration |
-| Trusted JWKS publisher change control | Chống key substitution |
-| Encrypted backup + access/retention control | Giảm lộ từ bản sao dự phòng |
-| Incident exercises/chaos probes | Đo khả năng loại bỏ trust K1 ở toàn hệ thống |
+| CSPRNG/KMS/HSM key generation | Avoids weak or predictable private keys |
+| Keep key material non-exportable when unnecessary | Eliminates extractable secret copies |
+| IAM least privilege and separation of duties | Restricts who can sign vs. alter key policy |
+| Separate keys per issuer, environment, and purpose | Shrinks blast radius and cross-env leakage |
+| Zero hardcoded secrets in source or artifacts | Prevents leaks via repos, build logs, binaries |
+| Secret scanning + pre-commit/CI blocks | Catches accidental commits and build artifacts |
+| Key-usage auditing and alerting | Spots abnormal signing rates or JWKS edits |
+| Key versioning + rotation runbooks | Enables safe planned and emergency transitions |
+| Controlled JWKS publishing | Prevents key substitution attacks |
+| Encrypted backups + strict access/retention | Prevents leaks from old backups |
+| Chaos drills and incident exercises | Measures system-wide K1 distrust convergence |
 
-### 12.4. Vì sao không đưa HMAC secret vào mọi Resource Server?
+### 12.4. Why not distribute HMAC secrets to every Resource Server?
 
-Với HS256, mỗi RS được cấp secret để xác minh cũng có khả năng **ký**. Trong hệ thống có nhiều đội, vendor hoặc multi-tenant runtime, đây là trust expansion đáng kể.
+With HS256, every RS holding the verification secret can also **sign tokens**. Across multi-team, vendor, or multi-tenant environments, that massively expands trust boundaries.
 
-Khi vẫn cần HMAC theo profile:
+When HMAC is genuinely required by profile:
 
-- Sinh secret ngẫu nhiên có entropy phù hợp.
-- Giữ trong secret manager/KMS, không log, không commit.
-- Không dùng cùng secret cho môi trường khác hoặc purpose khác.
-- Có cơ chế rotate và chặn secret cũ trên mọi verifiers.
-- Giới hạn bên nào thực sự phải giữ secret.
+- Generate secrets with sufficient CSPRNG entropy.
+- Store them in a secret manager/KMS—never commit or log them.
+- Isolate secrets per environment and purpose.
+- Maintain rotation mechanisms to revoke old secrets across all verifiers.
+- Minimize which services ever receive the secret.
 
-Đừng tự chuyển JWT verifier từ RS256 sang HS256 chỉ để dễ cấu hình; cần threat model cho việc trao khả năng ký cho các thành phần giữ secret.
+Never switch JWT verification from RS256 to HS256 purely for config convenience without threat-modeling the added signing exposure.
 
-### 12.5. Backup/restore có thể hồi sinh khóa đã ngừng tin
+### 12.5. Backups and restores can resurrect distrusted keys
 
-Sau emergency distrust, một restore từ snapshot cũ có thể:
+After emergency distrust, restoring an older backup snapshot can cause:
 
 ~~~text
-Trạng thái hiện tại:
+Current state:
     K1 = COMPROMISED, BLOCKED.
 
-Restore snapshot hôm qua:
+Restoring yesterday's snapshot:
     K1 = ACTIVE.
 ~~~
 
-Nếu khôi phục state mà không replay **security revocation events/policy versions**, AS hoặc RS có thể lại chấp nhận K1. Cần **monotonic security tombstone**, authoritative high-watermark và kiểm trust status khi restore.
+If state recovers without replaying **security revocation events / policy versions**, the AS or RS might accept K1 again. Use **monotonic security tombstones**, authoritative high-watermarks, and trust verification on restore.
 
-## 13. DPoP holder key và mTLS certificate-bound tokens
+## 13. DPoP holder keys and mTLS certificate-bound tokens
 
-**Sender-constrained tokens** ràng buộc việc sử dụng token với một private key/certificate, giảm nguy cơ attacker **chỉ đánh cắp bearer token string** rồi dùng lại.
+**Sender-constrained tokens** bind token usage to a client private key or certificate, mitigating the risk of an attacker **stealing just the bearer token string** and replaying it.
 
-Nhưng **khi holder key cũng bị compromise**, token có thể bị sử dụng trái phép nếu attacker nắm token và có khả năng tạo proof phù hợp.
+However, **if the holder key itself is compromised**, an attacker possessing both the token and signing capability can generate compliant proofs.
 
-### 13.1. DPoP ràng buộc token với khóa của client
+### 13.1. DPoP binds tokens to a client's key
 
-Trong OAuth DPoP (RFC 9449):
+In OAuth DPoP (RFC 9449):
 
 ~~~text
 Client:
-    giữ DPoP private key D1.
-    chứng minh sở hữu D1 bằng JWT DPoP proof.
+    holds DPoP private key D1.
+    proves possession of D1 via DPoP proof JWTs.
 
 AS:
-    có thể phát access token ràng buộc thumbprint của D1 public.
+    binds issued access token to public D1's thumbprint.
 
 RS:
-    kiểm DPoP proof, key binding, method, URI, freshness, replay.
+    validates DPoP proof, key binding, method, URI, freshness, and replay.
 ~~~
 
-Khi attacker chỉ có token T1 nhưng không có D1_private, việc replay bị hạn chế nếu AS/RS kiểm đúng. Khi **D1_private bị lộ**, yếu tố ràng buộc giảm hiệu lực. Nếu attacker cũng có token, attacker có thể tạo các proof trông hợp lệ, trừ các kiểm soát bổ sung.
+When an attacker steals only token T1 without `D1_private`, sound AS/RS verification limits replay. Once **`D1_private` leaks**, key binding loses its barrier—an attacker holding both token and key can craft valid proofs unless additional defenses intervene.
 
-### 13.2. DPoP proof checks không được bỏ
+### 13.2. Mandatory DPoP proof validations
 
-Một DPoP-aware RS cần kiểm profile như:
+A DPoP-aware RS must validate profile constraints including:
 
-- HTTP method `htm` và URI `htu` đúng request/normalization.
-- `iat` trong cửa sổ được phép; `jti` chống replay.
-- `ath` ràng buộc proof với access token theo quy tắc tương ứng.
-- JWK public trong proof đúng thumbprint token binding (`cnf.jkt`) khi áp dụng.
-- Nonce nếu server yêu cầu theo DPoP nonce policy.
-- Thuật toán ký proof được hỗ trợ và an toàn; không chấp nhận `alg=none`.
+- HTTP method `htm` and normalized target URI `htu` match the request.
+- `iat` sits inside the acceptable window; `jti` checked against replay.
+- `ath` binds the proof to the presented access token as required.
+- Public JWK inside proof matches the token's `cnf.jkt` thumbprint when bound.
+- Server-provided `nonce` matches DPoP nonce policy if required.
+- Supported, secure proof signing algorithm; reject `alg=none`.
 
-**DPoP key compromise không giống issuer signing key compromise.** Lộ D1 cho phép giả proof của client D1, **không tự** cho phép phát hành arbitrary issuer-signed access tokens. Cần revoke access/refresh tokens ràng buộc D1 theo chính sách và cấp binding mới bằng key D2.
+**DPoP key compromise differs from issuer signing key compromise.** Exposing D1 lets an attacker forge proofs for client D1, **not** mint arbitrary issuer-signed access tokens. Revoke D1-bound access/refresh tokens per policy and re-bind future issuances to a new key D2.
 
-### 13.3. mTLS client authentication và certificate-bound access token
+### 13.3. mTLS client authentication and certificate-bound access tokens
 
-Với mTLS-bound access token, certificate/private key giúp chứng minh sender tại endpoint hỗ trợ. Nếu private key bị lộ:
+For mTLS-bound access tokens, the client certificate/private key proves sender identity on mTLS endpoints. If the client private key leaks:
 
-- Khả năng giả client phụ thuộc cert validity, PKI/trust, handshake và endpoint verification.
-- Cần rotate cert/key, vô hiệu client key trust theo policy và đánh giá active tokens bị ràng buộc.
-- Certificate revocation qua CRL/OCSP có hiệu lực thực tế phụ thuộc verifier/cache và hành vi fail mode.
-- Có thể cần revoke/bind lại token `cnf` gắn certificate fingerprint.
+- Impersonation risk depends on cert validity, PKI trust, TLS handshakes, and endpoint checks.
+- Rotate certificates/keys, revoke trust for the client key per policy, and review active bound tokens.
+- Practical effectiveness of CRL/OCSP revocation depends on verifier freshness, caching, and fail mode.
+- Revoke or rebind `cnf`-bound tokens carrying that certificate fingerprint.
 
-Không nói “đã revoke certificate” đồng nghĩa mọi microservice lập tức từ chối mọi token; **certificate trust propagation** cũng là hệ thống phân tán.
+Never assume "we revoked the certificate" means every microservice immediately rejects bound tokens; **certificate trust propagation** is itself distributed.
 
-### 13.4. Một key bị lộ ở đâu cần rotate ở đó
+### 13.4. Rotate the exact layer where the leak happened
 
-| Sự cố | Nơi sửa trước | Đừng nhầm là |
+| Incident | Fix first here | Do not mistake for |
 |---|---|---|
-| AS signing private key K1 lộ | AS/KMS + mọi RS/RP tin K1 | Chỉ một refresh token bị lộ |
-| DPoP private key D1 lộ | Client/device key + AS token binding + RS policy | AS signing key K1 lộ |
-| mTLS client key C1 lộ | Client certificate/private key, PKI, AS/mTLS trust | Chỉ cần xóa browser cookie |
-| `private_key_jwt` client key lộ | Client registration public key + AS client auth | OP ID token verification key lộ |
-| Browser session cookie lộ | RP session store, cookie controls, session revocation | Signing key JWT của AS lộ |
+| AS signing private key K1 leaked | AS/KMS + all RSs/RPs trusting K1 | Merely one stolen refresh token |
+| DPoP private key D1 leaked | Client/device key + AS token binding + RS policy | Compromised AS signing key K1 |
+| mTLS client key C1 leaked | Client cert/key, PKI, AS/mTLS trust | Merely clearing browser cookies |
+| `private_key_jwt` client key leaked | Client registration public key + AS client auth | Compromised OP ID token key |
+| Browser session cookie leaked | RP session store, cookie security, session revocation | Compromised AS JWT signing key |
 
-### 13.5. Không dùng sender constraint thay token revocation
+### 13.5. Never substitute sender constraints for token revocation
 
-Khi user bị khóa, client đã rời tổ chức hoặc thiết bị có private key bị mất, vẫn cần **revoke grant/tokens**. Sender constraint là một lớp bảo vệ chống replay khi chỉ token string bị lộ, không phải “khóa không thể bị chiếm” hay bằng chứng user còn quyền.
+When a user is disabled, a client is decommissioned, or a device holding private keys is lost, **revoke grants and tokens** too. Sender constraints mitigate token-string theft in transit/storage, rather than guaranteeing keys are unstealable or users remain authorized.
 
-## 14. JWE encryption key compromise khác signing key compromise
+## 14. JWE encryption key compromise differs from signing key compromise
 
-JWT có thể được **ký bằng JWS**, **mã hóa bằng JWE**, hoặc kết hợp (nested JWT). Cần phân biệt **confidentiality** với **authenticity/integrity**.
+JWTs may be **signed (JWS)**, **encrypted (JWE)**, or both (nested JWT). Separate **confidentiality** from **authenticity/integrity**.
 
-### 14.1. Chữ ký không che claims
+### 14.1. Signatures do not hide claims
 
-Một JWS access token chứa:
+A JWS access token carrying:
 
 ~~~json
 {
@@ -907,79 +907,79 @@ Một JWS access token chứa:
 }
 ~~~
 
-thường có payload có thể đọc sau Base64url decode. JWS không bảo mật email khỏi người cầm token. Nếu dữ liệu nhạy cảm không cần đưa cho RS, **không đưa vào token**, thay vì nghĩ “JWT đã ký nên được mã hóa”.
+has a Base64url-readable payload. JWS does not conceal the email address from anyone holding the token. If an RS does not need sensitive fields, **leave them out of the token** instead of assuming "it's signed so it's encrypted".
 
-### 14.2. JWE bảo vệ bí mật nội dung
+### 14.2. JWE protects confidentiality
 
-Nếu JWE encryption/decryption key bị lộ, attacker có thể:
+If a JWE encryption/decryption key leaks, an attacker can:
 
-- Giải mã những JWE ciphertext họ có và key đủ để giải mã, tùy thuật toán và key management.
-- Giả mạo một số dạng ciphertext/được chấp nhận như token mã hóa nếu hệ thống chỉ dùng symmetric authenticated encryption mà không có xác thực issuer/binding độc lập.
-- Khai thác thiếu kiểm token type, issuer, audience hoặc key usage.
+- Decrypt intercepted JWE ciphertexts protected by that key, depending on algorithm and key management.
+- Potentially forge certain encrypted tokens if the system relies purely on symmetric AEAD without independent issuer/binding checks.
+- Exploit missing checks for token type, issuer, audience, or key usage.
 
-Nhưng **không tự kết luận** lộ một decryption key cho phép ký JWS bằng AS signing private key **khác**. Nếu nested JWT được cấu hình **sign-then-encrypt** với kiểm inner signature đúng, việc có thể giải mã JWE không tự tạo inner JWS signature hợp lệ.
+Still, **do not conclude** losing a decryption key automatically lets an attacker sign JWSs using a separate **AS signing private key**. In a properly validated **sign-then-encrypt** nested JWT, decrypting JWE still leaves the inner JWS signature intact against forgery.
 
-### 14.3. Encryption-key rotation ảnh hưởng ciphertext cũ
+### 14.3. Encryption-key rotation impacts older ciphertexts
 
-Khi rotate JWE key cần xác định:
+Before rotating JWE keys, determine:
 
-1. Nội dung còn được lưu/tra cứu dưới key cũ không?
-2. Có cần re-encrypt dữ liệu tại rest hoặc loại bỏ ciphertext cũ không?
-3. Recipient nào giữ decryption key và có bao nhiêu bản sao?
-4. Ciphertext từ thời điểm trước khi key bị lộ có thể bị giải mã không?
-5. Có authenticated encryption, integrity checks và algorithm allowlist không?
-6. Khi loại key cũ, dữ liệu/những thông điệp hợp lệ cũ có trở nên không thể đọc không?
+1. Are ciphertexts stored or looked up later under the old key?
+2. Must data at rest be re-encrypted or old ciphertexts retired?
+3. Which recipients hold decryption keys and how many copies exist?
+4. Could previously captured ciphertexts now be decrypted?
+5. Are AEAD integrity checks and strict algorithm allowlists enforced?
+6. Will removing the old key break valid in-flight messages?
 
-Emergency key compromise của **confidentiality** có thể đòi hỏi xử lý **dữ liệu đã lộ**, không chỉ hủy sessions.
+Confidentiality compromises require **exposure assessment over past ciphertexts**, not just killing active sessions.
 
-### 14.4. Đừng tái sử dụng một khóa cho ký và mã hóa
+### 14.4. Never reuse a key across signing and encryption
 
-Tách key purpose (`sig` vs `enc`), key use và allowed algorithms theo profile. Tùy key material, các chuẩn/hệ thống có yêu cầu riêng; không “dùng chung cho gọn” hay tin field `use` do nguồn không xác minh gửi.
+Separate `sig` vs. `enc` key purposes, usage flags, and allowed algorithms per profile. Standards enforce distinct constraints per key type; never "share one key to keep things simple" or blindly trust an unverified `use` field.
 
-## 15. Opaque token và refresh token: không phải mọi compromise đều mint JWT
+## 15. Opaque tokens and refresh tokens: not every compromise mints JWTs
 
-Một opaque access token thường là **chuỗi ngẫu nhiên tham chiếu tới server-side state** hoặc có cấu trúc mà chỉ AS hiểu. Nếu AS sinh opaque token bằng CSPRNG và kiểm lookup server-side, **lộ JWT signing key K1 không tự tạo opaque token hợp lệ**.
+An opaque access token is typically a **random reference pointing to server-side state** or an internal format opaque to RSs. If the AS generates opaque tokens with a CSPRNG and validates via server-side lookup, **losing JWT signing key K1 does not automatically let attackers mint valid opaque tokens**.
 
-### 15.1. Rủi ro phụ thuộc cách opaque token được tạo/kiểm
+### 15.1. Risks depend on how opaque tokens are generated and validated
 
-| Thiết kế | Nếu một key/secret bị lộ |
+| Design | Impact if a key/secret leaks |
 |---|---|
-| Opaque random reference + authoritative DB lookup | Lộ JWT signing key không tự làm giả random reference; nhưng DB/token store compromise nghiêm trọng |
-| Self-contained opaque token dùng MAC | Lộ MAC key có thể cho phép tạo token giả nếu format/state checks cho phép |
-| Opaque token được AS lưu hash/fingerprint | Lộ hash key không nhất thiết khôi phục random token; đánh giá entropy và cách xác minh |
-| Introspection endpoint bị chiếm | RS có thể bị đánh lừa `active=true`/claims tùy trust channel |
-| Refresh token random bị lộ trực tiếp | Attacker có credential để thử refresh, chịu client binding/rotation/sender constraint |
+| Opaque random reference + authoritative DB lookup | Leaking JWT signing key cannot forge random handles; compromising the DB/token store is critical |
+| Self-contained MAC-protected opaque token | Leaking MAC key can allow token forgery if format/state checks permit |
+| Opaque token stored as AS hash/fingerprint | Leaking hash pepper does not trivially invert CSPRNG tokens; review entropy and verification |
+| Introspection endpoint compromised | RS can be tricked by `active=true` responses depending on channel trust |
+| Random refresh token directly leaked | Attacker holds credential to attempt refresh, bounded by client binding, rotation, and sender constraints |
 
-Không nói “opaque token luôn revoke ngay” nếu RS cache introspection `active=true`; phải đo cache TTL và state propagation.
+Never say "opaque tokens revoke instantaneously" if RSs cache `active=true` introspection results; measure cache TTL and propagation lag.
 
-### 15.2. Thu hồi key khác thu hồi grant/refresh family
+### 15.2. Revoking keys vs. revoking grants/refresh families
 
-Một JWT signing key bị lộ cần distrust key ở RS/RP. Một refresh token bị lộ cần:
+A leaked JWT signing key requires distrusting the key across RSs/RPs. A leaked refresh token requires:
 
-- Revoke token/family/grant tại AS.
-- Phát hiện reuse trong rotation nếu có.
-- Chặn cấp access token mới.
-- Đánh giá access tokens còn hạn và propagation.
-- Phòng bearer token theft bằng storage/sender constraint và TTL.
+- Revoking the token, token family, or grant at the AS.
+- Enforcing rotation reuse detection where implemented.
+- Blocking issuance of new access tokens.
+- Evaluating still-active access tokens and revocation propagation.
+- Hardening storage, sender constraints, and TTLs against bearer theft.
 
-Nếu cả signing key và refresh token đều bị compromise, phải ứng cứu **hai ranh giới**. Không dùng rotation K1 để hy vọng refresh token R1 tự mất hiệu lực, trừ khi có cơ chế state thực sự làm điều đó.
+If both signing key and refresh tokens are compromised, contain **both boundaries**. Rotating K1 does not revoke refresh token R1 unless state policies link them.
 
-### 15.3. Key compromise có thể kéo theo subject/client impersonation
+### 15.3. Key compromise can threaten both APIs and logins
 
-Nếu AS dùng cùng signing key cho access token và ID token, attacker có thể nhắm tới cả:
+If an AS signs both access tokens and ID tokens with the same key, attackers may target:
 
-- API authorization (forged JWT access tokens), và
-- RP login/account linking (forged ID tokens nếu đường xác thực/profile bị vượt qua).
+- API authorization (forged JWT access tokens), and
+- RP logins/account linking (forged ID tokens if authentication/profile validation has gaps).
 
-Phải đánh giá từng **token type và audience** cụ thể, không chỉ một Endpoint `/userinfo` hay Orders API.
+Evaluate every **token type and audience**, not merely `/userinfo` or Orders API.
 
-## 16. Java/Spring Security: khóa JWT phải được tin theo cấu hình, không theo token
+## 16. Java/Spring Security: pin JWT keys via configuration, never via token hints
 
-Ứng dụng Spring Security OAuth2 Resource Server có thể dùng JWT decoder xác minh JWT từ **một issuer đáng tin**. Để ứng cứu key compromise, cần phối hợp **JWKS trust state, algorithm allowlist và security policy freshness**, ngoài các validators `iss`, `aud`, `exp`.
+A Spring Security OAuth2 Resource Server verifies JWTs from a **trusted issuer**. Responding to key compromise requires aligning **JWKS trust state, algorithm allowlists, and policy freshness** alongside `iss`, `aud`, and `exp` validators.
 
-### 16.1. Cấu hình issuer và audience
+### 16.1. Configuring issuer and audience
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ~~~yaml
 spring:
@@ -990,9 +990,9 @@ spring:
           issuer-uri: https://login.example.com
 ~~~
 
-**Không coi `issuer-uri` đơn lẻ là chứng minh audience, business authorization hoặc early key distrust đã được hoàn tất.** Framework có thể tự discover JWKS/issuer metadata và cache public keys theo cấu hình; hãy biết cache policy thật.
+**Never treat `issuer-uri` alone as enforcing audience, business authorization, or rapid key distrust.** Frameworks cache discovered JWKS keys according to internal cache settings—understand the exact refresh and stale behavior in use.
 
-Một API Orders cần kiểm:
+Orders API must verify:
 
 ~~~text
 Allowed issuer:
@@ -1002,19 +1002,19 @@ Expected audience:
     https://orders.example.com
 
 Allowed signing algorithms:
-    RS256 theo hợp đồng issuer
+    RS256 per issuer contract
 
 Key trust:
-    chỉ các public keys issuer còn được tin
-    và không nằm trong emergency blocked state
+    only currently trusted issuer public keys
+    not marked in emergency blocked state
 
 Business policy:
-    subject/action/order/tenant được phép
+    authorized subject, action, order, and tenant
 ~~~
 
-### 16.2. Custom validator chỉ là **một lớp**
+### 16.2. A custom validator is only **one layer**
 
-Đoạn Java dưới đây minh họa chặn `kid` bị cảnh báo **sau khi JWT decoder xác minh chữ ký**. Nó không tự phát hiện attacker đổi alias `kid`, không tự xóa JWKS cache và **không thay việc loại bỏ key material K1**.
+The Java snippet below blocks flagged `kid` values **after JWT decoder signature verification**. It cannot catch an attacker changing `kid` aliases, does not flush JWKS caches itself, and **cannot substitute for removing key material K1**.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -1056,8 +1056,8 @@ public class OrdersJwtSecurityConfig {
         OAuth2TokenValidator<Jwt> emergencyKidGuard = jwt -> {
             Object kid = jwt.getHeaders().get("kid");
 
-            // Đây chỉ là lớp phụ trợ bằng key ID; production còn phải
-            // distrust key material K1 trong trusted JWKS / key resolver.
+            // Secondary key-ID guard only; production must also distrust
+            // K1 key material inside trusted JWKS / key resolution.
             if (!(kid instanceof String)
                     || keyPolicy.isBlocked(ISSUER, (String) kid)
                     || !keyPolicy.isFreshEnough()) {
@@ -1082,31 +1082,31 @@ public class OrdersJwtSecurityConfig {
 }
 ~~~
 
-`EmergencyKeyPolicy` là **interface ứng dụng tự xây**, không phải Spring Security API. Cần kiểm soát nguồn chính sách, TTL, consistency và fail mode. Ví dụ này minh họa rõ:
+`EmergencyKeyPolicy` is a **custom application interface**, not a Spring Security class. Control its policy source, TTL, consistency, and fail mode carefully. This snippet shows:
 
-1. Decoder chỉ chấp nhận thuật toán **RS256** đã phê duyệt.
-2. Expected issuer được kiểm qua default validator.
-3. Audience Orders API được kiểm riêng.
-4. Emergency key policy được hỏi trước khi chấp nhận JWT.
-5. **Điều cốt yếu vẫn là trust set của decoder phải thực sự loại bỏ compromised public key material** và cập nhật mọi cache.
+1. Decoder allows only approved **RS256**.
+2. Expected issuer is validated via the default issuer validator.
+3. Orders API audience is checked explicitly.
+4. Emergency key policy is consulted before accepting the JWT.
+5. **Crucially, the decoder's trust set itself must purge compromised public key material** and refresh caches.
 
-Một blocklist chỉ theo `kid` là **defense in depth**, không phải giải pháp hoàn chỉnh. Nếu K1 được publish lại dưới alias khác hoặc một verifier tự fallback sang khóa mặc định, cần khóa trust ở **public key fingerprint/key resolver layer**.
+A `kid`-only blocklist is **defense in depth**, not a full fix. If K1 is republished under another alias or a verifier falls back to a default key, anchor blocks at the **public-key fingerprint / key resolver layer**.
 
-### 16.3. Không cho token tự chọn nguồn khóa
+### 16.3. Never let tokens dictate key sources
 
-Sai:
+Wrong:
 
 ~~~java
-// Pseudocode SAI: không dùng trong hệ thống thật.
+// WRONG pseudocode: NEVER use in production.
 String url = parseUnverifiedJwtHeader(rawToken).jku();
 JWKSet keys = downloadAnyUrl(url);
 verify(rawToken, keys);
 ~~~
 
-Đúng hướng:
+Right direction:
 
 ~~~java
-// Pseudocode kiến trúc:
+// Architectural pseudocode:
 TrustedIssuer issuer =
     trustedIssuerRegistry.getExpectedIssuerForApi("orders-api");
 
@@ -1123,16 +1123,16 @@ authorizationService.requireAudience(jwt, "orders-api");
 authorizationService.requireActionOnResource(jwt, action, resource);
 ~~~
 
-`TrustedIssuer`, `KeyTrustSnapshot`, `VerifiedJwt`, `jwtVerifier` là **pseudocode**, không phải Spring classes. Trong implementation thật, key resolver và signature verification phải liên kết khóa thực tế đã được dùng với fingerprint đáng tin; không lấy trust từ JWT chưa xác minh.
+`TrustedIssuer`, `KeyTrustSnapshot`, `VerifiedJwt`, and `jwtVerifier` are **pseudocode types**, not Spring classes. In production implementations, the key resolver and verifier must bind the actual cryptographic key used against trusted fingerprints—never sourcing trust from an unverified JWT.
 
-### 16.4. Cấu hình public keys không đồng nghĩa phát hành credential
+### 16.4. Configuring public keys is not issuing credentials
 
-Resource Server chỉ cần public verification keys; **không cần biết AS private key** để kiểm chữ ký. Nếu ứng dụng yêu cầu đưa KMS signing credential cho Orders API để “verify JWT”, đó là dấu hiệu sai kiến trúc.
+A Resource Server needs only public verification keys; it **never needs the AS private key** to verify signatures. Asking to grant KMS signing permissions to Orders API "so it can verify JWTs" signals a broken architecture.
 
-### 16.5. `scope` và quyền nghiệp vụ vẫn cần kiểm
+### 16.5. `scope` and business permissions still apply
 
 ~~~java
-// Pseudocode Spring MVC + method security, chưa phải full production app.
+// Spring MVC + method security pseudocode, not a complete production app.
 @PreAuthorize("hasAuthority('SCOPE_orders:read')")
 @GetMapping("/api/orders/{orderId}")
 public OrderDto read(
@@ -1145,25 +1145,25 @@ public OrderDto read(
 }
 ~~~
 
-Kể cả JWT ký K2 và không bị revoke, API vẫn phải kiểm subject/tenant/owner. Key rotation không sửa BOLA/IDOR.
+Even with a clean K2-signed, unrevoked JWT, the API must still verify subject/tenant/owner. Key rotation never fixes BOLA/IDOR.
 
-### 16.6. Khi state service lỗi phải có fail mode rõ
+### 16.6. Define clear fail modes when state services fail
 
-Nếu `EmergencyKeyPolicy.isFreshEnough()` không truy cập được key registry:
+If `EmergencyKeyPolicy.isFreshEnough()` loses contact with the key registry:
 
-- Không mặc định `true` vô hạn.
-- Có thể dùng local **signed/trusted snapshot** trong hard freshness deadline.
-- Với endpoints nhạy cảm, khi quá deadline nên **fail closed** hoặc tạm không phục vụ.
-- Phân biệt “JWT có chữ ký sai” với “key trust service outage” trong audit/telemetry, tránh gây hiểu nhầm.
+- Never default to `true` indefinitely.
+- You may accept a local **signed/trusted snapshot** inside a strict freshness deadline.
+- Past that deadline on sensitive endpoints, **fail closed** or shed traffic cleanly.
+- Separate "JWT signature invalid" from "key trust service unavailable" in telemetry to avoid misleading diagnostics.
 
-HTTP 401/503 cụ thể cần phù hợp policy/hợp đồng API; điều bắt buộc là **không ALLOW khi không đủ chứng cứ trust theo security requirement**.
+HTTP 401 vs. 503 should align with API contracts; the non-negotiable rule is **never ALLOW when required trust evidence is missing**.
 
-## 17. Java pseudocode: phát token bằng KMS mà không đưa private key cho ứng dụng
+## 17. Java pseudocode: issuing tokens with KMS without exposing private keys
 
-Một phương án thực tế là AS request KMS ký dữ liệu JWT theo **purpose và issuer được phê duyệt** thay vì tải raw private key vào container.
+A sound pattern lets the AS ask KMS to sign JWT bytes under **an approved purpose and issuer** instead of loading raw private keys into container memory.
 
 ~~~java
-// Pseudocode kiến trúc; KHÔNG phải AWS/GCP/Azure KMS SDK cụ thể.
+// Architectural pseudocode; NOT a specific AWS/GCP/Azure KMS SDK.
 SignedToken issueAccessToken(
         VerifiedGrant grant,
         TrustedIssuer issuer,
@@ -1184,8 +1184,8 @@ SignedToken issueAccessToken(
     byte[] signingInput = jwtEncoder.encodeSigningInput(
         header, claims);
 
-    // Service chỉ có quyền ký bằng đúng key/purpose,
-    // không có quyền export hay thay issuer trust policy.
+    // Service can sign only under this specific key/purpose,
+    // without export permission or authority over issuer trust policy.
     byte[] signature = kms.sign(
         active.kmsReference(),
         signingInput,
@@ -1195,21 +1195,21 @@ SignedToken issueAccessToken(
 }
 ~~~
 
-**Quan trọng:** `JwtHeader`, `JwtClaims`, `KmsSigner` và các helpers là type **minh họa**, không phải implementation hoàn chỉnh. Trong KMS thật, thuật toán ký, hash/prehashed data và JWS encoding phải khớp chính xác contract KMS và JOSE. Với RSA-PSS/EC/EdDSA, không được tự áp encoding của RS256.
+**Important:** `JwtHeader`, `JwtClaims`, `KmsSigner`, and helpers are **illustrative types**, not complete implementations. With real KMS APIs, signing algorithms, digest/prehashed inputs, and JWS signature encodings must match both KMS and JOSE specs exactly. For RSA-PSS, EC, or EdDSA, never reuse RS256 encodings.
 
-### 17.1. Nếu IAM của AS bị compromise?
+### 17.1. What if the AS's IAM identity is compromised?
 
-Kể cả KMS non-exportable, attacker có quyền gọi `Sign` có thể ký payload giả. Vì vậy cần:
+Even with non-exportable KMS keys, an attacker holding `Sign` permissions can forge payloads. Mitigate this with:
 
-- IAM role chỉ được ký key đúng purpose/issuer, giới hạn nơi gọi khi khả thi.
-- Phân tách quyền **Sign** và **Disable/Rotate/Publish JWKS**.
-- Audit logs được gửi ra hệ thống độc lập, chống xóa/sửa bởi service principal ký.
-- Giám sát request rate, principal, region, key version và anomaly.
-- Với signing of arbitrary bytes, cân nhắc tầng token issuance policy tin cậy trước KMS, không trao API ký tùy ý cho consumer.
+- IAM roles restricted to keys matching the exact purpose/issuer and network/origin constraints where supported.
+- Separation of duties between **Sign** and **Disable/Rotate/Publish JWKS**.
+- Immutable audit logs shipped to an isolated account the signing role cannot alter or delete.
+- Alerts on request spikes, unexpected principals, regions, or key versions.
+- Putting a trusted token-issuance policy tier ahead of KMS rather than exposing raw arbitrary-byte signing to broad callers.
 
-### 17.2. Tái cấp khóa mới sau compromise
+### 17.2. Re-issuing keys cleanly after compromise
 
-Pseudocode workflow:
+Workflow pseudocode:
 
 ~~~text
 Incident declares K1 compromised.
@@ -1234,9 +1234,9 @@ Test tokens signed K2 => ACCEPT (with valid claims).
 Close incident only after enforcement evidence.
 ~~~
 
-Không dùng một `kid` mới nhưng key bytes cũ. Không khôi phục K1 từ backup sau khi đã đánh dấu compromised.
+Never reuse old key bytes behind a new `kid`. Never restore K1 from backups once marked compromised.
 
-### 17.3. Sơ đồ bảo vệ khóa
+### 17.3. Key-protection flow
 
 ~~~mermaid
 flowchart TD
@@ -1256,16 +1256,16 @@ flowchart TD
     M --> G
 ~~~
 
-Sơ đồ cho thấy **key trust** và **business authorization** là hai cổng riêng, cả hai phải vượt qua.
+This diagram underscores that **key trust** and **business authorization** are two separate gates—requests must pass both.
 
-## 18. Dữ liệu, audit và event-driven distrust trong hệ thống phân tán
+## 18. Data, auditing, and event-driven distrust in distributed systems
 
-Một incident không kết thúc khi người vận hành đổi cấu hình tại một AS node. Mọi verifier cần nhìn cùng **security policy** và không được bị snapshot/replica cũ ghi đè.
+An incident does not end when an operator updates config on one AS node. Every verifier must converge on the same **security policy** without older snapshots or replicas rolling it back.
 
-### 18.1. Schema key registry minh họa
+### 18.1. Illustrative key registry schema
 
 ~~~sql
--- Khái niệm cho nội bộ; không phải schema chuẩn JOSE/OAuth.
+-- Conceptual internal schema; not a JOSE/OAuth standard table.
 CREATE TABLE signing_keys (
     issuer_id VARCHAR(256) NOT NULL,
     key_fingerprint VARCHAR(256) NOT NULL,
@@ -1291,7 +1291,7 @@ CREATE TABLE security_events_outbox (
 );
 ~~~
 
-Các giá trị status có thể được định nghĩa như:
+Status values may be defined as:
 
 ~~~text
 PENDING
@@ -1302,12 +1302,12 @@ COMPROMISED
 BLOCKED
 ~~~
 
-**Không tự cho phép `BLOCKED -> ACTIVE`** vì một bản backup/management API gửi giá trị `ACTIVE` cũ. Để phục hồi hệ thống, phát **khóa/generation mới**, không hồi sinh key material K1 đã compromise.
+**Never allow `BLOCKED -> ACTIVE`** merely because an older backup or management API replays `ACTIVE`. To recover, provision a **new key generation**, never resurrect compromised key material K1.
 
-### 18.2. Transaction ghi policy và outbox
+### 18.2. Policy and outbox transaction
 
 ~~~sql
--- Pseudocode transaction; cần authorization, version locking, kiểm rows.
+-- Transaction pseudocode; requires authz, version locking, row-count check.
 BEGIN;
 
 UPDATE signing_keys
@@ -1338,9 +1338,9 @@ INSERT INTO security_events_outbox (
 COMMIT;
 ~~~
 
-Trong production, **không insert event cho một UPDATE không thực sự đổi state** nếu nghiệp vụ yêu cầu exactly-once logical transition. Dùng transaction, unique event IDs và optimistic locking/row locks hoặc cơ chế kiểm soát đồng thời phù hợp.
+In production, **avoid inserting an event when the `UPDATE` modified zero rows** if exact state transitions matter. Rely on transactions, unique event IDs, optimistic locking/row locks, or equivalent concurrency control.
 
-### 18.3. Event schema không chứa secret
+### 18.3. Secret-free event schema
 
 ~~~json
 {
@@ -1355,12 +1355,12 @@ Trong production, **không insert event cho một UPDATE không thực sự đ�
 }
 ~~~
 
-Đây là event nội bộ minh họa, **không phải RFC standard event**. Event producer cần được xác thực và được ủy quyền thay issuer trust policy. Verifiers cần phân biệt event **ngừng tin** với event **bổ sung khóa public mới**; không cho attacker tự đăng “KX trusted” bằng quyền publish không kiểm soát.
+This is an illustrative internal event, **not an RFC standard event**. Producers must be authenticated and authorized to modify issuer trust policies. Verifiers must separate **distrust events** from **key-addition events** so unauthorized publishers cannot inject `"KX trusted"`.
 
-### 18.4. Consumer xử lý version và idempotency
+### 18.4. Consumer version and idempotency handling
 
 ~~~java
-// Pseudocode: Store, EventVerifier, BrokerOffset là helpers.
+// Pseudocode: Store, EventVerifier, BrokerOffset are helpers.
 void applyEmergencyKeyEvent(SecurityEvent event) {
     eventVerifier.requireTrustedPublisher(event);
     eventVerifier.requireValidSchemaAndIssuer(event);
@@ -1369,7 +1369,7 @@ void applyEmergencyKeyEvent(SecurityEvent event) {
         TrustState current = trustPolicyStore.lockIssuer(event.issuerId());
 
         if (event.policyVersion() <= current.version()) {
-            return; // duplicate hoặc stale event
+            return; // duplicate or stale event
         }
 
         if (!"SIGNING_KEY_DISTRUST".equals(event.type())) {
@@ -1381,7 +1381,7 @@ void applyEmergencyKeyEvent(SecurityEvent event) {
             event.publicKeyThumbprint(),
             event.policyVersion());
 
-        // Phải chặn stale trust ngay, không chỉ gửi cache-evict.
+        // Block stale trust immediately rather than relying only on cache eviction.
         trustedJwksCache.invalidateIssuer(event.issuerId());
     });
 
@@ -1389,64 +1389,64 @@ void applyEmergencyKeyEvent(SecurityEvent event) {
 }
 ~~~
 
-**Tính nguyên tử** giữa durable state, cache invalidation và broker ack phụ thuộc implementation. Nếu `invalidateIssuer` không thể transaction cùng DB, cần đảm bảo **mọi request tới verifier kiểm policy version/fingerprint** hoặc có replay/reconciliation trước khi allow. Không tuyên bố exactly-once chỉ vì broker có một config tùy chọn.
+**Atomicity** across durable state, cache eviction, and broker acks depends on implementation details. When `invalidateIssuer` cannot join the DB transaction, enforce **policy-version/fingerprint checks on every verification request** or reconcile before allowing traffic. Never declare "exactly-once" solely from a broker flag.
 
-### 18.5. Chống trust cache fill race
+### 18.5. Preventing trust cache fill races
 
 ~~~text
-t0: RS bắt đầu fetch JWKS cũ chứa K1.
-t1: Event v18 BLOCKED K1 đến, RS xóa cache.
-t2: Fetch t0 về muộn, ghi JWKS cũ có K1 vào cache.
-t3: Attacker gửi token ký K1.
+t0: RS begins fetching old JWKS containing K1.
+t1: Event v18 BLOCKED K1 arrives; RS clears cache.
+t2: Slow fetch from t0 finishes and writes old JWKS with K1 into cache.
+t3: Attacker submits token signed with K1.
 ~~~
 
-Nếu trust resolver chỉ dựa vào cache cũ, đây là lỗ hổng **stale cache fill**. Cần:
+Resolvers trusting raw caches suffer a **stale cache fill** race. Prevent this by:
 
-- Trust snapshot mang version/checkpoint.
-- Tách **deny/block state monotonic** khỏi cache JWKS có thể stale.
-- Không cho cache với version cũ ghi đè security policy v18.
-- Kiểm policy ngay tại verifier hoặc đã kết hợp vào trusted key resolver.
-- Fail closed nếu không thể chứng minh trust state đủ mới theo action.
+- Versioning trust snapshots with high-watermarks.
+- Isolating **monotonic deny/block state** from potentially stale JWKS caches.
+- Rejecting cache writes carrying older versions than security policy v18.
+- Checking deny policies directly inside verifiers or trusted key resolvers.
+- Failing closed whenever policy freshness cannot be confirmed.
 
-### 18.6. Bootstrap một RS mới
+### 18.6. Bootstrapping a new RS instance
 
-Node mới scale-out từ image cũ có thể chứa public K1 trong local trust cache. Trước khi đưa node vào load balancer:
+Autoscaled instances launched from older images may hold public K1 in bundled caches. Before joining the load balancer:
 
-1. Tải **trusted security policy snapshot** với high-watermark hiện tại.
-2. Đồng bộ JWKS từ issuer tin cậy.
-3. Chứng minh fingerprint K1 bị chặn dù key còn có ở local artifact.
-4. Chỉ đặt readiness `true` nếu policy freshness đạt.
-5. Theo dõi consumer events/replay sau snapshot, không subscribe `latest` rồi bỏ qua history.
+1. Load the **trusted security policy snapshot** with the current high-watermark.
+2. Sync JWKS from the trusted issuer.
+3. Confirm K1's fingerprint is blocked even if present in local artifacts.
+4. Set readiness `true` only once policy freshness meets thresholds.
+5. Consume/replay events starting from the snapshot watermark—never subscribe at `latest` and skip prior blocks.
 
-Một node “cache rỗng nên mọi key đều hợp lệ” là cấu hình fail-open nguy hiểm.
+An instance treating "empty cache = every key is fine" creates a dangerous fail-open gap.
 
-## 19. Observability, chỉ số và dữ liệu cần bảo vệ
+## 19. Observability, metrics, and data protection
 
-### 19.1. Chỉ số quan trọng
+### 19.1. Key metrics
 
-| Chỉ số | Câu hỏi trả lời |
+| Metric | Question answered |
 |---|---|
-| `kms_sign_calls_by_key_principal` | Ai đang gọi sign, từ đâu, nhiều bao nhiêu? |
-| `jwt_signer_key_version` | AS đang ký bằng key/version nào? |
-| `jwks_publication_version` | Key set công khai thuộc phiên bản nào? |
-| `rs_key_trust_policy_version` | RS đã áp emergency policy mới nhất chưa? |
-| `compromised_key_rejections` | Các verifiers có từ chối token khóa K1 không? |
-| `last_trust_sync_age` | State của node hiện đã stale bao lâu? |
-| `key_event_consumer_lag` | Event bus/consumer có bị chậm? |
-| `jwt_signature_or_alg_errors` | Có surge token giả hoặc config mismatch? |
-| `access_token_minted_without_issuance_record` | Có dấu hiệu issuer signing abuse không, khi issuance record đáng tin? |
-| `sensitive_actions_by_claimed_subject` | Có hành động API bất thường theo actor/tenant không? |
+| `kms_sign_calls_by_key_principal` | Who calls sign, from where, at what rate? |
+| `jwt_signer_key_version` | Which key/version is the AS signing with? |
+| `jwks_publication_version` | What version is the public JWKS serving? |
+| `rs_key_trust_policy_version` | Have RSs applied the latest emergency policy? |
+| `compromised_key_rejections` | Are verifiers actively rejecting K1 tokens? |
+| `last_trust_sync_age` | How stale is a node's current trust state? |
+| `key_event_consumer_lag` | Is the event bus or consumer lagging? |
+| `jwt_signature_or_alg_errors` | Are forged tokens or config mismatches spiking? |
+| `access_token_minted_without_issuance_record` | Are there signs of issuer signing abuse where issuance logs are authoritative? |
+| `sensitive_actions_by_claimed_subject` | Are anomalous API actions occurring per actor/tenant? |
 
-Không dùng **average propagation 100 ms** để tuyên bố đã an toàn nếu một RS ở region xa vẫn ALLOW K1 trong nhiều phút. Theo dõi **P95/P99/outliers và max stale age**.
+Never report **"average propagation 100 ms" as proof of safety** if an RS in a distant region still ALLOWs K1 for minutes. Track **P95/P99, outliers, and maximum stale age**.
 
-### 19.2. Log những gì và tránh những gì?
+### 19.2. What to log vs. what to exclude
 
-Có thể ghi theo policy:
+Acceptable fields per policy:
 
 ~~~text
 traceId
 trustedIssuerId
-keyReference hoặc publicKeyFingerprint
+keyReference or publicKeyFingerprint
 clientRegistrationId
 tokenType
 resourceServerId / region
@@ -1454,10 +1454,10 @@ policyVersion
 validationDecision=ALLOW|REJECT
 rejectionCategory=KEY_BLOCKED|UNKNOWN_KID|ALGORITHM_REJECTED
 securityEventId
-issuedAt/expiry category khi được phép
+issuedAt/expiry category where allowed
 ~~~
 
-Không ghi:
+Never log:
 
 ~~~text
 privateSigningKey
@@ -1471,92 +1471,92 @@ IDToken=<SIGNED_JWT_WITH_PII>
 KMS credential
 ~~~
 
-Public key fingerprint, `kid`, issuer, subject, IP và clientId cũng có thể là metadata nhạy cảm. Dùng retention, access controls và data minimization; không gửi raw JWT vào crash traces.
+Even public key fingerprints, `kid`, issuer, subject, IP, and `clientId` can be sensitive metadata. Enforce retention limits, access controls, and minimization; keep raw JWTs out of crash dumps and stack traces.
 
-### 19.3. Tránh ghi raw JWT làm chứng cứ
+### 19.3. Avoid logging raw JWTs as forensic evidence
 
-Raw JWT có thể chứa thông tin cá nhân và là bearer credential nếu là access token. Khi điều tra:
+Raw JWTs often contain personal data and double as bearer credentials when they are access tokens. During investigations:
 
-- Dùng token ID đáng tin hoặc **HMAC token fingerprint** với khóa quản lý riêng.
-- Có thể lưu metadata của signature verification result, public key fingerprint và claims categories.
-- Nếu bắt buộc lưu mẫu độc hại để phân tích, đặt trong evidence vault hạn chế, retention ngắn và kiểm soát truy cập nghiêm ngặt.
-- Không paste token hoặc private key vào issue tracker để mọi người xem.
+- Reference tokens via trusted token IDs or **HMAC token fingerprints** keyed by a dedicated audit key.
+- Log signature verification metadata, public key fingerprints, and claim categories.
+- When malicious samples must be retained for analysis, isolate them in restricted evidence vaults with tight retention and access control.
+- Never paste raw tokens or private keys into shared issue trackers.
 
-Không xem **SHA-256 không khóa của token** là ẩn danh hoàn toàn; tùy loại token và khả năng đoán, có thể liên kết dữ liệu. HMAC với secret riêng thường phù hợp hơn cho correlation logs.
+Never treat an **unkeyed SHA-256 hash of a token** as anonymous; depending on token type and entropy, correlation attacks may still apply. Keyed HMACs work better for log correlation.
 
-### 19.4. Không thể kết luận “đã an toàn” chỉ từ một dashboard
+### 19.4. A single dashboard never proves containment
 
-Một metric:
+Seeing this metric:
 
 ~~~text
 AS signing_key = K2
 ~~~
 
-chỉ chứng minh AS node báo đang phát hành K2; không cho biết:
+only shows an AS instance reports issuing under K2; it does not verify:
 
-- Có AS instance khác vẫn ký K1 hay không.
-- KMS Sign của K1 đã bị chặn với attacker chưa.
-- RS caches có còn tin K1 không.
-- RP đã từ chối ID token K1 không.
-- Dữ liệu nào đã bị tấn công trước đó.
+- Whether another AS instance still signs with K1.
+- Whether KMS Sign access for K1 is blocked against attackers.
+- Whether RS caches still accept K1.
+- Whether RPs reject K1 ID tokens.
+- Which data was already accessed prior to containment.
 
-Chỉ có **enforcement evidence** và phạm vi inventory đầy đủ mới hỗ trợ kết luận sự cố đã được khống chế.
+Only **direct enforcement evidence** backed by a complete inventory proves an incident is contained.
 
-## 20. Threat model: những lỗi khiến key compromise lan rộng
+## 20. Threat model: mistakes that amplify key compromise
 
-| Mối đe dọa / sai lầm | Điều có thể xảy ra | Kiểm soát quan trọng |
+| Threat / mistake | Consequence | Essential control |
 |---|---|---|
-| **Lộ private signing key** | Attacker tạo JWT/ID token có chữ ký hợp lệ | Emergency distrust key ở mọi verifier |
-| **HMAC secret dùng chung nhiều RS** | Compromise một RS biến thành khả năng ký token | Asymmetric signatures hoặc giới hạn secret scope |
-| **KMS Sign IAM bị chiếm** | Ký giả dù key không export được | Constrained IAM, key policy, KMS usage audit |
-| **JWKS publisher bị chiếm** | Attacker thay public key được các RS tin | Protect publication, issuer binding, review/audit |
-| **Issuer discovery bị thay** | Verifier nhận JWKS từ issuer lạ | Trusted issuer metadata, TLS, config integrity |
-| **JWT `jku`/`x5u` tùy ý** | Fetch khóa attacker hoặc SSRF | Không trust header URL, use configured key set |
-| **`alg=none`** | JWT được chấp nhận không chữ ký | Hard algorithm allowlist, proper JWT library |
-| **HS/RS algorithm confusion** | Dùng public key như HMAC secret | Enforce key type và approved algorithm |
-| **Nhầm `kid` là key trust** | Key giả với `kid` bất kỳ được chấp nhận | Bind to trusted issuer/public key fingerprint |
-| **Đổi `kid` nhưng giữ key material** | Attacker vẫn ký được bằng K1 private | Sinh K2 mới, kiểm fingerprint |
-| **Sử dụng key chung dev/prod** | Leak staging ảnh hưởng production | Separate environments and purposes |
-| **Lộ JWE decryption key** | Lộ claims bí mật trong ciphertext | Data breach response, re-encryption/key renewal |
-| **Lộ DPoP holder key** | Attacker có thể tạo proof cho token binding | Revoke bound tokens/key, device response |
-| **Lộ mTLS client key** | Giả client/certificate holder | Cert replacement, trust revocation, token rebinding |
-| **Lộ `private_key_jwt` client key** | Giả OAuth client tại token endpoint | Rotate client key, block client assertions |
-| **Signing key trong Docker image** | Mọi ai có image/registry access có thể lấy khóa | Non-exportable KMS/HSM, image scanning |
-| **Secret xuất hiện trong logs** | Thêm nhiều bản sao secret tại SIEM/analytics | Redaction, access control, key rotation |
-| **Private key trong backup cũ** | Leak/restore làm key bị giữ quá lâu | Encrypted backups, retention và emergency purge |
-| **JWKS cache còn K1** | RS tiếp tục nhận token giả sau AS rotate | Emergency invalidation và trust policy freshness |
-| **CDN cache JWKS stale** | Một số verifiers cập nhật muộn | Cache purge và propagation metrics |
-| **RS subscribe event từ latest** | Không biết K1 đã bị blocked trước khi khởi động | Snapshot/replay/high-watermark readiness |
-| **Out-of-order trust event** | `ACTIVE` v17 ghi đè `BLOCKED` v18 | Monotonic versions/tombstones |
-| **Cache fill race** | K1 quay lại cache sau invalidation | Version-aware cache writes và block state riêng |
-| **Network partition fail-open** | Một region vẫn tin K1 vô hạn | Freshness deadline/fail closed risk policy |
-| **Chỉ denylist một `jti`** | Attacker đổi jti và ký JWT khác | Distrust signer, hoặc authoritative issuance check |
-| **Chỉ lọc `iat > T_detect`** | Attacker backdate iat trên JWT giả | Không dùng claims tự khai làm bằng chứng issuance |
-| **Chỉ revoke refresh token** | JWT giả vẫn có thể được RS chấp nhận | Xử lý signing key trust độc lập với grant |
-| **Business policy chỉ tin role claim** | Token giả có role admin được dùng | Token trust + current role/resource policy |
-| **OP và AS dùng chung signing key** | Rủi ro login và API cùng lúc | Key separation hoặc đánh giá cả hai profiles |
-| **Emergency đổi khóa gây outage** | RS không biết K2 và từ chối mọi token | Preplanned distribution, rollback an toàn không re-trust K1 |
+| **Private signing key leaked** | Attacker mints validly signed JWTs/ID tokens | Emergency distrust across all verifiers |
+| **HMAC secret shared across RSs** | Compromising one RS grants token-minting power | Asymmetric signatures or strict secret scoping |
+| **KMS `Sign` IAM compromised** | Attacker signs without exporting key bytes | Least-privilege IAM, key policy, KMS audit |
+| **JWKS publisher compromised** | Attacker swaps public keys trusted by RSs | Secure publishing, issuer binding, change review |
+| **Issuer discovery hijacked** | Verifier pulls JWKS from rogue source | Trusted issuer metadata, TLS, config integrity |
+| **Arbitrary `jku`/`x5u` honored** | Loads attacker key or triggers SSRF | Ignore untrusted URL headers; pin key sets |
+| **`alg=none` accepted** | Unsigned tokens treated as valid | Strict algorithm allowlist, vetted library |
+| **HS/RS algorithm confusion** | Public key used as HMAC secret | Pin key type and approved algorithms |
+| **Confusing `kid` with trust** | Untrusted keys accepted under matching `kid` | Bind to trusted issuer / key fingerprint |
+| **Rotating `kid` without new key bytes** | Attacker keeps signing with K1 private | Generate fresh K2, verify distinct fingerprint |
+| **Sharing keys across dev/prod** | Staging leak breaks production | Strict per-environment and per-purpose keys |
+| **JWE decryption key leaked** | Confidentiality of encrypted claims lost | Data breach response, re-encryption/key renewal |
+| **DPoP holder key leaked** | Attacker forges DPoP proofs for bound tokens | Revoke bound tokens/keys, device containment |
+| **mTLS client key leaked** | Attacker impersonates client cert holder | Cert rotation, revocation, token rebinding |
+| **`private_key_jwt` client key leaked** | Client impersonation at token endpoint | Rotate client key, block old assertions |
+| **Signing keys inside Docker images** | Registry/image readers extract keys | Non-exportable KMS/HSM, image scanning |
+| **Secrets leaked into logs** | Secrets replicated across SIEM/analytics | Redaction, strict ACLs, key rotation |
+| **Private keys inside old backups** | Leaks/restores keep old keys exposed | Encrypted backups, retention, emergency purge |
+| **Stale JWKS caches holding K1** | RSs keep trusting forged tokens after AS rotation | Emergency invalidation and policy freshness |
+| **Stale CDN JWKS cache** | Delayed propagation across verifiers | CDN purge + propagation telemetry |
+| **New RS consumes events from `latest`** | Misses pre-startup K1 blocklist | Snapshot/replay/high-watermark readiness |
+| **Out-of-order trust events** | `ACTIVE` v17 overwrites `BLOCKED` v18 | Monotonic versioning and tombstones |
+| **Cache-fill race** | Stale fetch puts K1 back after eviction | Version-checked cache writes + separate deny state |
+| **Network partition fails open** | Partitioned region trusts K1 indefinitely | Freshness deadlines / fail-closed policy |
+| **Denylisting a single `jti`** | Attacker mints new tokens with fresh `jti`s | Distrust signing key or enforce issuance state |
+| **Filtering only `iat > T_detect`** | Attacker backdates `iat` on forged JWTs | Never trust self-asserted claims as provenance |
+| **Revoking refresh tokens only** | Forged K1 JWTs remain accepted at RSs | Manage signing key trust independently of grants |
+| **Authorizing solely from JWT role claims** | Forged admin role grants resource access | Token trust + live server-side resource/role policy |
+| **OP and AS share one signing key** | Login and API security collapse together | Key separation or cross-profile incident response |
+| **Emergency rotation causes outage** | RSs reject all traffic before receiving K2 | Pre-tested push/fallback without re-trusting K1 |
 
-### 20.1. Đừng dùng một phản hồi “401” làm kết luận tổng thể
+### 20.1. Never draw conclusions from a single generic "401"
 
-Một token giả bị từ chối tại Orders API có thể do **audience sai**, không phải vì Orders API đã ngừng tin K1. Để kiểm emergency distrust, cần test có kiểm soát so sánh:
+A forged token might fail at Orders API because of **wrong audience**, not because Orders API blocked K1. Verifying emergency distrust requires controlled comparison tests:
 
 ~~~text
 T_K1:
-    claims hợp lệ cho Orders API, chữ ký K1 -> REJECT do K1 blocked.
+    valid claims for Orders API, signed by K1 -> REJECT because K1 is blocked.
 
 T_K2:
-    claims tương ứng, chữ ký K2 -> ACCEPT nếu grant/policy hợp lệ.
+    matching claims, signed by K2 -> ACCEPT if grant/policy passes.
 
 T_wrong_aud:
-    chữ ký K2, aud sai -> REJECT do audience.
+    signed by K2, wrong aud -> REJECT due to audience mismatch.
 ~~~
 
-Chỉ khi biết nguyên nhân và token profile được xây đúng mới có thể kết luận **key trust đã được cập nhật**.
+Only once failure reasons and fixtures are verified can you confirm **key trust converged**.
 
-### 20.2. Không để policy `unknown key` mặc định trust
+### 20.2. Never fall back to trusting unknown keys
 
-Một custom verifier không được xử lý:
+A custom verifier must never do:
 
 ~~~text
 if kid not found:
@@ -1565,506 +1565,506 @@ if kid not found:
     or try every HMAC secret
 ~~~
 
-Đúng là **reject** nếu không có khóa phù hợp trong **trust set được phép**; chỉ refresh JWKS theo một issuer/URL đã cấu hình và algorithm policy, không do JWT chưa tin quyết định.
+Always **reject** if no matching key exists in the **allowed trust set**; refresh JWKS only against configured issuer URLs and algorithm policies, never under direction from an untrusted JWT.
 
-## 21. Ma trận kiểm thử key compromise, rotation và propagation
+## 21. Test matrix for key compromise, rotation, and propagation
 
-Một unit test chỉ xác nhận JWT K2 verify thành công không đủ. Cần kiểm cả **đường ký**, **đường xác minh**, **key distribution** và **security incident lifecycle**.
+A single unit test passing for K2 JWT verification is not enough. Test **signing paths**, **verification paths**, **key distribution**, and **incident lifecycles**.
 
 ### 21.1. JWT/JWS verification
 
-| Test | Kết quả mong muốn |
+| Test case | Expected result |
 |---|---|
-| JWT K2 còn hiệu lực, issuer/audience đúng | Có thể qua token validation, tiếp tục business authorization |
-| JWT K1 trước emergency, K1 bị BLOCKED | RS từ chối theo key trust policy |
-| JWT K1 attacker ký sau emergency, `exp` tương lai | RS từ chối dù claims/time hợp lệ |
-| JWT K1 với `iat` trước thời điểm phát hiện | RS từ chối; không trust backdated iat |
-| JWT K1 đổi `kid` nhưng key material vẫn K1 | RS từ chối dựa trust resolver/key fingerprint |
-| JWT có `alg=none` | Từ chối |
-| JWT `alg=HS256` khi RS chỉ cho RS256 | Từ chối, không HS/RS confusion |
-| JWT `jku` trỏ tới attacker URL | Không fetch arbitrary URL hoặc tin key đó |
-| JWT `x5u` trỏ internal metadata service | Không SSRF/tin key ngoài configured trust |
-| JWT không có key match trong trust set | Từ chối |
-| JWT K2 chữ ký đúng nhưng sai `iss` | Từ chối |
-| JWT K2 chữ ký đúng nhưng sai `aud` | Từ chối |
-| JWT K2 hết `exp` hoặc `nbf` tương lai | Từ chối |
-| JWT ID token gửi làm access token | RS từ chối sai token type/audience |
-| JWT access token gửi tới OIDC client như ID token | Client từ chối sai token type/profile |
-| Token ký từ issuer A dùng `kid` giống issuer B | Không trộn key sets giữa issuers |
-| Key K1 xuất hiện dưới hai `kid` trong JWKS | Tất cả references tới K1 đều bị chặn |
-| Token có `scope=admin` từ key K2 hợp lệ nhưng principal thiếu quyền resource | Business policy từ chối |
+| Valid K2 JWT with matching issuer/audience | Passes token validation, proceeds to business authorization |
+| Pre-incident K1 JWT after K1 marked BLOCKED | RS rejects per key trust policy |
+| Attacker-signed K1 JWT with future `exp` post-emergency | RS rejects despite valid claims and timestamps |
+| K1 JWT with backdated `iat` prior to detection | RS rejects; refuses to trust backdated `iat` |
+| K1 JWT carrying swapped `kid` yet identical K1 bytes | RS rejects via trust resolver / key fingerprint |
+| JWT with `alg=none` | Rejected |
+| JWT with `alg=HS256` on RS256-only RS | Rejected without HS/RS confusion |
+| JWT `jku` pointing to attacker URL | Never fetches or trusts arbitrary URL |
+| JWT `x5u` pointing to internal metadata service | No SSRF; rejects untrusted key source |
+| JWT matching no key in trust set | Rejected |
+| Validly signed K2 JWT with wrong `iss` | Rejected |
+| Validly signed K2 JWT with wrong `aud` | Rejected |
+| Expired K2 JWT or future `nbf` | Rejected |
+| JWT ID token sent as access token | RS rejects wrong token type/audience |
+| JWT access token sent to OIDC client as ID token | Client rejects wrong token type/profile |
+| Issuer A token using `kid` identical to Issuer B | Never mixes key sets across issuers |
+| Key K1 listed under two `kid` aliases in JWKS | Every reference to K1 material is blocked |
+| Valid K2 token with `scope=admin` lacking resource permission | Denied by business policy |
 
-### 21.2. KMS, CI/CD và key lifecycle
+### 21.2. KMS, CI/CD, and key lifecycle
 
-| Test | Kết quả mong muốn |
+| Test case | Expected result |
 |---|---|
-| App AS cần `KMS Sign` cho đúng issuer/purpose | Chỉ được ký bằng key được cấp |
-| RS thử gọi KMS Sign | Từ chối; RS chỉ có public verification keys |
-| IAM role không thuộc AS thử export/sign K1 | Từ chối và cảnh báo |
-| KMS key non-exportable | Không có API export raw private key |
-| KMS Sign từ region/role bất thường | Alert và containment process |
-| Build artifact chứa private key/secret | Pipeline security check fail |
-| Secret scanner tìm private JWK trong repo | Alert; xử lý compromise, không chỉ xóa commit |
-| K1 rotate sang K2 với fingerprint giống | Test fail: key material không đổi |
-| K1 planned rotation, token còn hạn | Hệ thống chấp nhận K1 theo rollout policy trước retire |
-| K1 emergency compromise | Phải ngừng tin K1 trước/đúng emergency SLO |
-| Backups chứa K1 private sau incident | Điều tra retention/physical purge/access, không tái dùng |
-| Restore snapshot có K1 ACTIVE | Reconciliation không cho hồi sinh |
-| KMS alias bị đổi tới K1 sau emergency | Policy/registry chặn sử dụng lại K1 |
-| JWKS publisher không thuộc trusted pipeline | Từ chối thay key set |
+| AS calls `KMS Sign` for authorized issuer/purpose | Permitted only for its designated key |
+| RS attempts `KMS Sign` | Denied; RS handles public verification keys only |
+| Non-AS IAM role attempts export/sign on K1 | Denied and triggers alert |
+| Non-exportable KMS key | No API exposes raw private bytes |
+| `KMS Sign` from anomalous region/role | Triggers alert and containment workflow |
+| Build artifact contains private key/secret | Pipeline security gate fails |
+| Secret scanner detects private JWK in git repo | Alerts; executes compromise response beyond rewriting git history |
+| K1 rotated to K2 sharing identical fingerprint | Test fails: key material unchanged |
+| Planned K1 rotation with unexpired valid tokens | Accepts K1 per overlap policy until retirement |
+| Emergency compromise of K1 | Distrusted across all verifiers within SLO |
+| Old backups retain K1 private key post-incident | Enforces retention purge/isolation; prevents reuse |
+| Snapshot restore shows K1 ACTIVE | Reconciliation blocks K1 resurrection |
+| KMS alias switched back to K1 post-emergency | Policy/registry prevents reusing K1 |
+| Untrusted pipeline pushes JWKS update | Key-set modification rejected |
 
-### 21.3. JWKS/Resource Server phân tán
+### 21.3. Distributed JWKS and Resource Servers
 
-| Test | Kết quả mong muốn |
+| Test case | Expected result |
 |---|---|
-| AS ngừng publish K1 | Mỗi RS/RP cập nhật trust trong SLO |
-| CDN giữ JWKS có K1 | Purge hoặc local block policy chặn K1 |
-| RS cache JWKS K1 quá TTL | Freshness policy phát hiện và xử lý |
-| RS nhận distrust event hai lần | Idempotent, không giảm policy version |
-| RS nhận ACTIVE v17 sau BLOCKED v18 | Không hồi sinh K1 |
-| RS fetch JWKS v17 chậm sau event v18 | Cache fill không làm K1 trusted trở lại |
-| RS mới scale-out từ image cũ chứa K1 | Readiness yêu cầu policy snapshot v18 hoặc fail closed |
-| RS restart trong khi event bus offline | Fallback/snapshot và fail mode theo policy |
-| Region B bị partition 20 phút | Không ALLOW K1 ngoài freshness budget đã phê duyệt |
-| Consumer crash sau apply trước ack | Replay an toàn |
-| Outbox publish bị lỗi sau DB commit | Retry và reconcile đảm bảo event cuối cùng tới consumer |
-| Policy registry replica chậm | Có consistency/freshness guarantee phù hợp |
-| Một RS không nằm trong event consumer group | Inventory/test phát hiện missing enforcement point |
-| JWKS URI bị redirect tới host lạ | Không trust ngoài configured issuer/TLS policy |
-| RP login verifier còn K1 dù APIs đã block | Test fail nếu ID token K1 còn được tin trái incident scope |
+| AS removes K1 from JWKS | Every RS/RP updates trust within SLO |
+| CDN serves stale JWKS still holding K1 | CDN purge or local blocklist rejects K1 |
+| RS local JWKS cache retains K1 beyond TTL | Freshness policy detects and blocks |
+| RS receives duplicate distrust events | Idempotent; policy version never decreases |
+| RS receives `ACTIVE v17` after `BLOCKED v18` | Never restores K1 |
+| Slow v17 JWKS fetch completes after v18 event | Cache fill does not re-trust K1 |
+| Newly scaled RS boots from stale image holding K1 | Readiness requires policy snapshot v18 or fails closed |
+| RS restarts while event bus is unreachable | Uses safe snapshot/fallback and configured fail mode |
+| Region B partitioned for 20 minutes | Stops ALLOWing K1 once freshness budget expires |
+| Consumer crashes after DB apply before broker ack | Replays safely without regression |
+| Outbox publish fails after DB commit | Retries/reconciles so event reliably reaches consumers |
+| Stale policy registry read replica | Enforces consistency/freshness guarantees |
+| Rogue RS omitted from event consumer group | Inventory/audit catches unpatched verifier |
+| JWKS URI redirects to untrusted host | Rejects cross-origin redirect / enforces TLS policy |
+| RP login verifier retains K1 after APIs block it | Test fails if K1 ID tokens remain accepted against scope |
 
-### 21.4. Các loại key khác và token security
+### 21.4. Other key types and token security
 
-| Test | Kết quả mong muốn |
+| Test case | Expected result |
 |---|---|
-| Public JWK được tải từ JWKS | Bình thường, không coi là private-key leak |
-| Private JWK chứa `d` bị xuất ra public | Incident nghiêm trọng, emergency distrust |
-| Client `private_key_jwt` private key lộ | AS chặn assertion từ key cũ, rekey client |
-| DPoP-bound token chỉ bị lộ token string, không có private key | RS kiểm proof/binding để chống replay |
-| DPoP holder key bị compromise | Revoke/rebind tokens và điều tra device/client |
-| DPoP proof sai `htu`/`htm`/`ath` | Từ chối |
-| DPoP proof `jti` replay | Từ chối theo replay/nonce policy |
-| mTLS client certificate/private key bị lộ | Cert/key rotate; endpoint cập nhật trust |
-| JWE decryption key lộ | Đánh giá confidentiality của ciphertext, re-encrypt khi cần |
-| Refresh token opaque random còn sống sau JWT signing key rotation | Chỉ bị revoke nếu AS grant/token state xử lý, không giả định mất hiệu lực |
-| Introspection trả `active=true` nhưng audience sai | RS vẫn từ chối |
-| Access token K2 có scope phù hợp nhưng resource tenant khác | Từ chối theo business authorization |
-| Signing key K1 lộ và refresh family cũng bị lộ | Xử lý cả key trust và grant/token revocation |
+| Public JWK downloaded from JWKS | Normal behavior; not flagged as a private-key leak |
+| Private JWK containing `d` exposed publicly | High-severity incident; immediate emergency distrust |
+| Client `private_key_jwt` private key compromised | AS blocks old assertions and rekeys client |
+| DPoP-bound token string stolen without private key | RS proof/binding blocks replay |
+| DPoP holder key compromised | Revokes/rebinds tokens and investigates device/client |
+| DPoP proof mismatched `htu`/`htm`/`ath` | Rejected |
+| DPoP proof `jti` replayed | Rejected per replay/nonce policy |
+| mTLS client certificate/key compromised | Cert/key rotated; endpoint trust updated |
+| JWE decryption key leaked | Assesses past ciphertext exposure; re-encrypts where needed |
+| High-entropy opaque refresh token after JWT key rotation | Survives unless grant/token state explicitly revoked |
+| Introspection returns `active=true` with wrong audience | RS still rejects |
+| Valid K2 access token with matching scope targeting another tenant | Denied by business authorization |
+| Both signing key K1 and refresh family compromised | Addresses both key trust and grant/token revocation |
 
-### 21.5. Một bài chaos test có ý nghĩa
+### 21.5. Designing a meaningful chaos drill
 
-1. Tạo K1/K2 **fixture keys** trong môi trường test, không dùng private key production.
-2. Phát test JWT có `iss`, `aud`, `scope`, `exp` hợp lệ bằng K1, xác minh các RS nhận đúng trước incident.
-3. Đánh dấu K1 `COMPROMISED/BLOCKED` trong authoritative key registry, ghi timestamp commit.
-4. Đảm bảo AS không còn ký K1, phát test JWT hợp lệ bằng K2.
-5. Gửi token K1 đã phát hành và token K1 mới tự ký với `iat` backdated tới **mọi** verifier test.
-6. Chặn/pause event broker tại một region, tạo JWKS cache cũ và CDN cache stale có K1.
-7. Scale-out một RS mới từ image trước emergency và kiểm readiness/trust snapshot.
-8. Inject consumer duplicate/out-of-order events và cache fill race.
-9. Xác minh **mọi RS từ chối K1**, token K2 hợp lệ đi qua crypto nhưng business policy vẫn enforce.
-10. Đo lag từ security commit tới enforcement ở node/region chậm nhất.
-11. Quan sát fail mode khi không đồng bộ key trust và đối chiếu SLO.
-12. Kiểm logs, traces và test reports **không chứa private key hoặc raw JWT tokens**.
+1. Provision test **fixture keys K1/K2** strictly in non-production (never touch production keys).
+2. Issue valid test JWTs with K1 (`iss`, `aud`, `scope`, `exp`) and confirm test RSs accept them pre-incident.
+3. Mark K1 `COMPROMISED/BLOCKED` in the authoritative registry and record the commit timestamp.
+4. Ensure AS switches off K1 and signs fresh valid JWTs under K2.
+5. Send both pre-existing K1 tokens and backdated self-signed K1 tokens to **every** verifier in scope.
+6. Simulate event-broker stalls in one region, stale RS JWKS caches, and stale CDN caches retaining K1.
+7. Scale out a fresh RS node from a pre-incident container image and check readiness / snapshot enforcement.
+8. Inject duplicate/out-of-order events and cache-fill races.
+9. Assert **every RS rejects K1**, while valid K2 tokens pass crypto checks and still honor business authorization.
+10. Measure propagation lag from commit to the slowest node/region.
+11. Observe fail-closed behavior during unsynchronized partitions against SLO targets.
+12. Verify logs, traces, and reports contain **zero private keys or raw JWT tokens**.
 
-**Không thử mint token bằng khóa bị nghi lộ trên production và gọi API thật** nếu không có kế hoạch kiểm thử bảo mật được cấp phép. Sử dụng fixture/synthetic environment và quy trình red team/incident được phê duyệt.
+**Never attempt to mint tokens with a suspected compromised key against real production APIs** outside explicitly authorized red-team exercises. Conduct drills with isolated fixtures and approved change controls.
 
-## 22. Tình huống suy luận: nhận diện đúng khóa và ranh giới bị ảnh hưởng
+## 22. Reasoning scenarios: pinpointing the affected key and boundary
 
-### Tình huống A — Public JWKS bị tải công khai
+### Scenario A — Public JWKS downloaded externally
 
-Security thấy người ngoài tải `https://login.example.com/.well-known/jwks.json`, trong đó có RSA `n`, `e`, `kid`.
+Security observes external requests downloading `https://login.example.com/.well-known/jwks.json`, containing RSA `n`, `e`, and `kid`.
 
-**Câu hỏi:** Đây có phải lộ signing private key?
+**Question:** Is this a signing private-key leak?
 
-**Trả lời:** Không chỉ từ việc đó. JWKS public keys thường được **công bố để các RS/RP xác minh chữ ký**. Cần xác minh không có private fields như `d`, không có key substitution và endpoint metadata được bảo vệ.
+**Answer:** Not by itself. JWKS public keys are intentionally **published so RSs/RPs can verify signatures**. Still confirm no private fields (`d`) leaked, no key substitution occurred, and metadata publishing remains secure.
 
-### Tình huống B — Private key xuất hiện trong CI artifact
+### Scenario B — Private key found in CI build artifact
 
-Một build artifact có `private-key.pem` của AS production, được nhiều developer tải về.
+A build artifact contained `private-key.pem` from the production AS and several developers downloaded it.
 
-**Câu hỏi:** Chỉ xóa artifact có đủ không?
+**Question:** Is deleting the artifact enough?
 
-**Trả lời:** Không. Phải coi key material có khả năng bị lộ; xác định người/đường truy cập, chặn signing capability, sinh K2 mới, ngừng trust K1 tại mọi RS/RP và đánh giá token giả/truy cập API. Xóa artifact không xóa mọi bản sao đã tải.
+**Answer:** No. Assume the key material is compromised; identify who accessed it, revoke signing capability, generate fresh K2, distrust K1 across all RSs/RPs, and audit potential forged tokens and API activity. Deleting the file does not erase downloaded copies.
 
-### Tình huống C — KMS không cho export private key
+### Scenario C — KMS blocks private-key export
 
-K1 non-exportable nhưng attacker chiếm được IAM role có quyền `Sign`.
+K1 is non-exportable in KMS, yet an attacker compromised an IAM role authorized to call `Sign`.
 
-**Câu hỏi:** Có thể nói “không có compromise vì private key chưa xuất” không?
+**Question:** Can the team claim "no compromise because the private key never left KMS"?
 
-**Trả lời:** Không. Attacker có thể **lạm dụng signing capability** để tạo chữ ký hợp lệ. Cần revoke IAM, kiểm KMS audit, sửa token issuance boundary, rotate/distrust K1 theo incident scope.
+**Answer:** No. The attacker abused the **signing capability** to produce valid signatures. Revoke the IAM access, audit KMS usage, fix issuance boundaries, and rotate/distrust K1 per incident scope.
 
-### Tình huống D — JWT backdated trước khi phát hiện
+### Scenario D — Backdated JWT forged prior to detection time
 
-Security phát hiện K1 bị lộ lúc 10:00. Attacker ký JWT lúc 10:05 nhưng tự đặt `iat=09:00`.
+Security discovered K1 exposure at 10:00. At 10:05 an attacker signs a JWT backdated to `iat=09:00`.
 
-**Câu hỏi:** Có nên chấp nhận tất cả token `iat<10:00` không?
+**Question:** May RSs accept all tokens with `iat < 10:00`?
 
-**Trả lời:** Không. `iat` do attacker có K1 ký giả được. Cần ngừng trust K1 hoặc kiểm issuance provenance độc lập; timestamp phát hiện không phải bằng chứng token được AS tạo trước đó.
+**Answer:** No. An attacker holding K1 can forge any `iat`. Distrust K1 completely or enforce independent issuance provenance; detection time never proves when a token was truly issued.
 
-### Tình huống E — Đổi `kid` nhưng giữ nguyên private key
+### Scenario E — Swapping `kid` while reusing the same private key
 
-AS đổi header `kid=issuer-2026-11` thành `kid=issuer-2027-01` nhưng vẫn dùng K1_private.
+The AS changes `kid=issuer-2026-11` to `kid=issuer-2027-01` while still signing with `K1_private`.
 
-**Câu hỏi:** Đã khắc phục compromise chưa?
+**Question:** Is the compromise fixed?
 
-**Trả lời:** Chưa. Material vẫn là K1. Attacker tiếp tục tạo chữ ký tương ứng; K2 cần có key material thật sự mới, fingerprint khác và signing privileges được kiểm soát.
+**Answer:** No. The underlying key material is still K1, so the attacker can keep signing valid tokens. K2 must have genuinely new key material, a new fingerprint, and isolated signing permissions.
 
-### Tình huống F — AS ngừng ký K1, Orders API vẫn tin K1
+### Scenario F — AS stops signing with K1 while Orders API trusts cached K1
 
-AS đã chuyển K2; Orders API cache JWKS có K1 thêm 30 phút.
+The AS switched to K2; Orders API caches JWKS containing K1 for another 30 minutes.
 
-**Câu hỏi:** Attacker còn có thể dùng JWT K1 giả không?
+**Question:** Can an attacker still use forged K1 JWTs?
 
-**Trả lời:** Có thể nếu RS vẫn chấp nhận chữ ký K1 và attacker đặt các claims phù hợp. Cần emergency block/invalidate trust ở RS, không chỉ thay key issuance tại AS.
+**Answer:** Yes, as long as the RS trusts K1's signature and the attacker supplies compliant claims. Push emergency block/cache invalidation to RSs rather than changing only AS issuance.
 
-### Tình huống G — JWT giả không có trong issuance log
+### Scenario G — Signed JWT absent from AS issuance logs
 
-Orders API nhận JWT ký K1, `jti=X123`. AS issuance database không có X123.
+Orders API receives a K1-signed JWT with `jti=X123`, which does not appear in the AS issuance database.
 
-**Câu hỏi:** Đây chắc chắn là forgery?
+**Question:** Is this definitely a forgery?
 
-**Trả lời:** Là tín hiệu rất đáng nghi nhưng phải kiểm xem logs/store có authoritative và đầy đủ không. Khi signing key đã bị compromise, một issuance allowlist độc lập có thể giúp chặn/điều tra; không chỉ dựa trên log sampling.
+**Answer:** It is a strong red flag, though first verify whether logs/stores are authoritative and complete. After signing-key compromise, an independent issuance allowlist aids blocking and forensics rather than relying on sampled logs.
 
-### Tình huống H — JWT ký K1 có scope admin
+### Scenario H — K1-signed JWT carrying admin scope
 
-Attacker dùng private K1 tạo token với `scope=admin` và `aud=orders-api`.
+An attacker signs a token with private K1 setting `scope=admin` and `aud=orders-api`.
 
-**Câu hỏi:** Kiểm chữ ký, audience và scope có đủ không?
+**Question:** Are signature, audience, and scope checks enough?
 
-**Trả lời:** Không nếu K1 đã mất trust. Claims có thể do attacker tự chọn. RS phải distrust K1 và còn áp business authorization độc lập đối với action/resource/tenant.
+**Answer:** Not once K1 lost trust—those claims are attacker-chosen. The RS must distrust K1 and independently enforce business authorization over actions, resources, and tenants.
 
-### Tình huống I — `jti` denylist hoạt động với T1
+### Scenario I — `jti` denylist blocks T1
 
-Security denylist token `jti=T1`. Attacker có signing key K1 tạo T2 với `jti=T2`.
+Security denylists `jti=T1`. The attacker holding K1 mints T2 with `jti=T2`.
 
-**Câu hỏi:** Có thể chặn toàn bộ forgery bằng cách chỉ denylist T1 không?
+**Question:** Can denylisting individual `jti` values stop forgery?
 
-**Trả lời:** Không. Attacker có thể tạo vô hạn token IDs mới. Cần loại K1 khỏi trust set hoặc một cơ chế issuance authorization độc lập đủ mạnh, không chỉ blacklist vài `jti`.
+**Answer:** No. The attacker can generate endless fresh `jti` values. Distrust K1 across verifiers or require strong independent issuance records rather than chasing individual `jti`s.
 
-### Tình huống J — Verifier tự tải JWK URL trong token
+### Scenario J — Verifier fetches JWK URL from token header
 
-JWT header có `jku=https://attacker.example/jwks.json`. Verifier lấy key từ đó rồi chấp nhận chữ ký.
+A JWT header sets `jku=https://attacker.example/jwks.json`. The verifier downloads that key and accepts the signature.
 
-**Câu hỏi:** Đây là lỗi gì?
+**Question:** What vulnerability is this?
 
-**Trả lời:** Key-source trust confusion. JWT chưa được xác minh không được tự chọn public key trust root; cũng có nguy cơ SSRF. Chỉ tin JWKS từ issuer/configuration đã được kiểm soát.
+**Answer:** Key-source trust confusion. An unverified JWT must never pick its own public key trust anchor; doing so also risks SSRF. Trust JWKS strictly from vetted issuer configuration.
 
-### Tình huống K — HS256 secret được gửi tới vendor
+### Scenario K — HS256 secret shared with an external vendor
 
-Orders API dùng HS256, vendor được cấp chung HMAC secret để verify tokens.
+Orders API uses HS256 and shares its HMAC secret with a vendor so the vendor can verify tokens.
 
-**Câu hỏi:** Nếu vendor bị compromise thì sao?
+**Question:** What happens if the vendor is breached?
 
-**Trả lời:** Vendor nắm secret có thể tạo MAC như issuer. Nên xem xét asymmetric signing cho RS đối tác và key separation, hoặc ít nhất giới hạn trust/rotate secret và điều tra mọi bên giữ nó.
+**Answer:** Holding the shared secret enables the vendor (or its attacker) to forge MACs like the issuer. Switch external/multi-party RS verification to asymmetric signing with key separation, or at minimum rotate and restrict secret holders while investigating.
 
-### Tình huống L — Key để giải mã JWE bị lộ
+### Scenario L — JWE decryption key compromised
 
-Recipient private key giải mã JWE bị lộ, nhưng JWT bên trong được ký bằng private signing key khác không bị lộ.
+A recipient's private JWE decryption key leaks, while inner JWTs are signed by a separate uncompromised signing key.
 
-**Câu hỏi:** Attacker tự động ký được ID token hợp lệ không?
+**Question:** Can the attacker automatically sign forged valid ID tokens?
 
-**Trả lời:** Không chỉ vì biết decryption key. Có thể ảnh hưởng **confidentiality** của ciphertext; cần đánh giá nested JWT inner signature verification và mức độ lộ dữ liệu. Không đánh đồng decryption với signing.
+**Answer:** Not from knowing the decryption key alone. Ciphertext **confidentiality** is compromised; inspect inner JWS verification settings and data exposure without conflating decryption with signing.
 
-### Tình huống M — DPoP token string bị lấy, holder key chưa lộ
+### Scenario M — DPoP token string stolen without holder key
 
-Attacker có DPoP-bound access token nhưng không có DPoP private key D1.
+An attacker steals a DPoP-bound access token yet does not possess DPoP private key D1.
 
-**Câu hỏi:** Có thể dùng như bearer token thường không?
+**Question:** Can it be replayed like a plain bearer token?
 
-**Trả lời:** Nếu AS/RS kiểm sender constraint đúng, không. Attacker cần proof hợp lệ ràng buộc token/HTTP request. Điều này không thay chính sách revoke hoặc bảo đảm D1 không bao giờ bị đánh cắp.
+**Answer:** Not if AS/RS properly enforce sender constraints—the attacker lacks valid proofs bound to the token and HTTP requests. Still retain revocation policies rather than assuming D1 can never be stolen.
 
-### Tình huống N — DPoP holder key cũng bị lộ
+### Scenario N — DPoP holder key also compromised
 
-Attacker có cả DPoP token và D1_private.
+An attacker obtains both the DPoP token and `D1_private`.
 
-**Câu hỏi:** DPoP còn ngăn toàn bộ replay không?
+**Question:** Does DPoP still prevent replay completely?
 
-**Trả lời:** Không. Attacker có thể tạo proof hợp lệ trừ khi có các kiểm soát khác. Cần revoke/rebind tokens và thay D1, đồng thời đánh giá device compromise. Issuer signing key K1 không mặc nhiên bị lộ.
+**Answer:** No. The attacker can sign valid proofs unless other controls block them. Revoke/rebind affected tokens, replace D1, and investigate device compromise. Issuer signing key K1 is not automatically exposed.
 
-### Tình huống O — `private_key_jwt` client key bị đánh cắp
+### Scenario O — Client `private_key_jwt` key stolen
 
-Client `expense-sync` có C1_private để ký assertions; attacker lấy được C1.
+Client `expense-sync` uses `C1_private` to sign client assertions, and an attacker steals C1.
 
-**Câu hỏi:** Có thể mint JWT access token trực tiếp cho mọi API không?
+**Question:** Can the attacker directly mint arbitrary JWT access tokens for every API?
 
-**Trả lời:** Không tự động. C1 dùng **client authentication**, không phải issuer signing key. Nhưng attacker có thể giả client tại AS trong limits của registration/grants và lấy token hợp lệ. Cần rotate client key, chặn assertions cũ và điều tra token issuance.
+**Answer:** Not directly. C1 authenticates that **client**, not the issuer's access-token signing key. Still, the attacker can impersonate that client at the AS within its registered grants/scopes to obtain real tokens. Rotate the client key, block old assertions, and audit issued grants.
 
-### Tình huống P — mTLS certificate bị revoke nhưng RS cache trạng thái cũ
+### Scenario P — mTLS certificate revoked while RS holds stale status
 
-Client mTLS private key C1 bị lộ, CA thu hồi certificate. Một verifier không kiểm revocation hoặc cache stale.
+A client mTLS private key C1 leaks and the CA revokes its cert, yet one verifier skips revocation checks or serves stale cache.
 
-**Câu hỏi:** Có thể coi certificate đã hết tin trên mọi endpoint không?
+**Question:** Is the certificate blocked across all endpoints automatically?
 
-**Trả lời:** Không. Certificate revocation và trust propagation phụ thuộc PKI/verifier implementation. Cần kiểm enforcement trên các AS/RS endpoints liên quan và xử lý token binding.
+**Answer:** No. Certificate revocation and trust propagation depend on PKI/verifier enforcement and caching. Verify every relevant AS/RS endpoint and token binding.
 
-### Tình huống Q — Một region không nhận emergency event
+### Scenario Q — One region misses the emergency distrust event
 
-Region A đã `K1=BLOCKED`, region B còn snapshot `K1=TRUSTED` do mất mạng.
+Region A applies `K1=BLOCKED`, while partitioned Region B still runs on `K1=TRUSTED`.
 
-**Câu hỏi:** Có thể báo incident contained không?
+**Question:** Can the incident be closed as contained?
 
-**Trả lời:** Không nếu region B vẫn có thể chấp nhận token K1. Cần freshness deadline/fail closed hoặc cô lập traffic và xác minh hội tụ theo SLO.
+**Answer:** No while Region B can accept K1 tokens. Enforce freshness deadlines / fail-closed policy or isolate traffic until convergence passes SLO.
 
-### Tình huống R — Event cũ hồi sinh K1
+### Scenario R — Stale event resurrects K1
 
-Security event v18 chặn K1, nhưng một snapshot v17 `ACTIVE` đến trễ và ghi đè.
+Security event v18 blocked K1, then delayed snapshot v17 (`ACTIVE`) arrives and overwrites state.
 
-**Câu hỏi:** Sửa thế nào?
+**Question:** How is this fixed?
 
-**Trả lời:** Dùng monotonic security versions, tombstones, idempotent handlers và không cho stale trust state overwrite emergency block. Nếu cần phát hành lại, dùng key mới chứ không tái tin K1.
+**Answer:** Use monotonic security versions, tombstones, and idempotent handlers so stale trust state never overrides an emergency block. If new signing is needed, issue a fresh key rather than restoring K1.
 
-### Tình huống S — Token có chữ ký hợp lệ, owner sai
+### Scenario S — Valid signature, wrong resource owner
 
-Một JWT K2 có `orders:read` và chưa revoke, nhưng user thử xem đơn hàng của tenant khác.
+A valid, unrevoked K2 JWT has `orders:read`, yet the user queries another tenant's order.
 
-**Câu hỏi:** Key security có tự bảo đảm quyền này không?
+**Question:** Does key security prevent this on its own?
 
-**Trả lời:** Không. RS phải kiểm owner/tenant/action/resource state. Signature hợp lệ chỉ là một lớp của quyết định; không có nghĩa được quyền mọi tài nguyên.
+**Answer:** No. The RS must enforce owner/tenant/action/resource authorization. A valid signature is only one layer, never blanket authorization across resources.
 
-### Tình huống T — Signing key lộ ở môi trường staging
+### Scenario T — Staging signing key leaks while shared with production
 
-Security phát hiện private key staging lộ, và cả staging/production cùng dùng fingerprint F1.
+Security discovers the staging private key leaked, and staging/production share key fingerprint F1.
 
-**Câu hỏi:** Có thể chỉ rotate staging?
+**Question:** Is rotating staging alone sufficient?
 
-**Trả lời:** Không nếu production cũng tin cùng key material F1. Phải đánh giá và xử lý production trust domain. Đây là lý do phải tách khóa theo environment ngay từ đầu.
+**Answer:** No, because production trusts identical key material F1. Contain and rotate production's trust domain immediately—this underscores why keys must be separated by environment from day one.
 
-### Tình huống U — OP key compromise và OIDC login
+### Scenario U — OP key compromise and OIDC login
 
-OP signing K1 bị lộ, một RP dùng ID token cùng K1 để nhận diện `sub`.
+OP signing key K1 leaks, and an RP verifies ID tokens from K1 to authenticate `sub`.
 
-**Câu hỏi:** Có phải mọi callback đều bị chiếm tài khoản ngay?
+**Question:** Is every callback instantly hijacked?
 
-**Trả lời:** Không khẳng định như vậy; RP có thêm state/nonce/code/PKCE/issuer binding. Tuy nhiên forged ID token có thể làm authentication nguy hiểm nếu RP vẫn tin K1 ở một đường xử lý. Cần ngừng trust K1 và kiểm flow/issuance/login logs.
+**Answer:** Not automatically—RPs still check `state`, `nonce`, authorization codes, PKCE, and issuer bindings. Even so, forged ID tokens pose severe risk if any path trusts K1 directly. Distrust K1 immediately and audit flows/logins.
 
-### Tình huống V — JWT K1 đã exp nhưng cache vẫn tin K1
+### Scenario V — Pre-incident K1 JWT already expired while cache trusts K1
 
-Một token cũ đã hết `exp`; RS cache vẫn giữ K1 public.
+An older K1 token passed `exp`, though RS caches still retain public K1.
 
-**Câu hỏi:** Token cũ có thể được dùng lại không?
+**Question:** Can that expired token be replayed?
 
-**Trả lời:** Nếu RS kiểm `exp` đúng thì token cũ bị từ chối. Nhưng attacker có K1_private có thể tạo **token mới** với `exp` tương lai (trong giới hạn validators). Đó là lý do phải distrust K1, không chỉ đợi tokens cũ hết hạn.
+**Answer:** If the RS checks `exp` properly, that specific old token fails. However, an attacker with `K1_private` can sign **fresh tokens** with future `exp` claims. That is why K1 must be distrusted rather than waiting for older tokens to expire.
 
-### Tình huống W — TLS private key bị lộ
+### Scenario W — TLS server private key compromised
 
-Một TLS 1.3 endpoint lộ server private key, đội vận hành nói “mọi HTTPS traffic đã ghi từ trước đều bị giải mã”.
+A TLS 1.3 server private key leaks, and ops declares "all past recorded HTTPS traffic can now be decrypted."
 
-**Câu hỏi:** Kết luận có chính xác không?
+**Question:** Is that conclusion accurate?
 
-**Trả lời:** Không mặc nhiên. TLS 1.3 dùng forward secrecy cho các phiên được thiết lập đúng, nên lộ long-term cert key không tự giải mã toàn bộ phiên lịch sử. Vẫn cần rotate/revoke certificate và đánh giá khả năng impersonation/cấu hình thực tế.
+**Answer:** Not by default. TLS 1.3 provides forward secrecy for properly negotiated sessions, so long-term key disclosure does not automatically decrypt recorded history. Still revoke/rotate certificates and inspect active impersonation exposure and configuration.
 
-### Tình huống X — Restore key registry cũ
+### Scenario X — Restoring an older key registry snapshot
 
-Sau emergency block K1, đội vận hành restore snapshot trong đó K1 còn ACTIVE.
+After blocking K1 in an emergency, ops restores a registry snapshot where K1 is still `ACTIVE`.
 
-**Câu hỏi:** Hệ thống nên làm gì?
+**Question:** How must the system behave?
 
-**Trả lời:** Reconcile với authoritative security high-watermark, replay BLOCKED event, không cho trạng thái cũ hồi sinh key. Verifiers chưa đạt freshness phải fail closed theo policy.
+**Answer:** Reconcile against the authoritative security high-watermark, replay `BLOCKED` events, and forbid older snapshots from reviving K1. Verifiers lacking fresh state must fail closed per policy.
 
-## 23. Playbook ứng cứu một JWT issuer signing key bị compromise
+## 23. Playbook for responding to a compromised JWT issuer signing key
 
-Khi private signing key của AS/OP có khả năng bị lộ, incident cần được xử lý như **mất một trust anchor**, không chỉ như một token bị đánh cắp.
+When an AS/OP private signing key may be compromised, handle the event as **loss of a trust anchor**, never merely as one stolen token.
 
-### 23.1. Giai đoạn 1 — Xác minh và giới hạn việc lộ thêm
+### 23.1. Phase 1 — Verify and contain further exposure
 
-1. Xác nhận **đúng key material/capability** nào bị ảnh hưởng bằng fingerprint, KMS reference, issuer và key usage registry.
-2. Hạn chế người truy cập evidence; không chuyển raw private key qua chat/ticket.
-3. Xác định các đường lộ: repo, artifact, host memory, VM snapshot, CI, KMS IAM, JWKS publisher, developer device.
-4. Giữ audit/forensics từ KMS, AS, RS, CI/CD, registry và access logs theo quy định.
-5. Kiểm tra môi trường đang bị chiếm **đã được cô lập** trước khi tạo/phân phối khóa mới; nếu không, K2 có thể bị lộ ngay.
+1. Pinpoint the **exact affected key material/capability** using fingerprints, KMS references, issuers, and the key registry.
+2. Restrict investigation access; never copy raw private keys into chats or tickets.
+3. Trace exposure vectors: git repos, artifacts, host memory, VM snapshots, CI logs, KMS IAM, JWKS publishers, developer laptops.
+4. Preserve forensic logs across KMS, AS, RS, CI/CD, registry, and access trails per retention policy.
+5. Confirm compromised environments are **isolated before generating or distributing K2**—otherwise K2 risks immediate leakage.
 
-### 23.2. Giai đoạn 2 — Containment khả năng ký
+### 23.2. Phase 2 — Contain signing capability
 
 ~~~text
 Compromised K1_private exported?
-    -> Không thể "lấy lại" mọi bản sao bằng cách xóa máy gốc.
-    -> Phải ngừng tin public K1 tại verifiers.
+    -> Cannot erase external copies by deleting origin host.
+    -> Must distrust public K1 across all verifiers.
 
 Compromised KMS Sign role?
-    -> Disable/revoke IAM capability, kiểm access policies.
-    -> Đánh giá rotation và các chữ ký đã được tạo.
+    -> Disable/revoke IAM capability and audit access policies.
+    -> Plan key rotation and review prior signatures.
 
 Compromised JWKS publisher?
-    -> Khôi phục metadata/key trust từ nguồn đã xác minh.
-    -> Tìm key substitution, kiểm issuer discovery.
+    -> Restore metadata/key trust from verified sources.
+    -> Hunt for key substitution; verify issuer discovery.
 ~~~
 
-Nếu key material từng được export, chỉ **disable KMS key** không đủ chặn những bản sao private bytes đã ra ngoài. Phải distrust public key ở RS/RP.
+Once raw key bytes were exported, merely **disabling the KMS key** stops nothing if external copies exist. Public trust in K1 must be removed at every RS and RP.
 
-### 23.3. Giai đoạn 3 — Tạo K2, chuyển issuance, chặn K1
+### 23.3. Phase 3 — Mint K2, switch issuance, block K1
 
-- Sinh K2 mới từ KMS/HSM/CSPRNG đã xác minh an toàn, với key purpose/algorithm đúng.
-- Tách quyền issuer signing với key publication và resource-server trust.
-- Publish K2 public qua trusted JWKS/configuration path.
-- Chuyển AS issuance sang K2; ngừng K1 signing.
-- **Block fingerprint K1** ở mọi verifiers liên quan. Không đợi K1 tokens hết hạn nếu không phù hợp emergency objective.
-- Invalidate JWKS/CDN/local key caches; xử lý rollout/regions chưa cập nhật.
-- Áp readiness/fail-closed khi một verifier chưa biết security policy hiện hành.
+- Generate clean K2 inside a verified KMS/HSM/CSPRNG with strict purpose and algorithm controls.
+- Separate issuer signing permissions from key publishing and RS trust management.
+- Publish public K2 via trusted JWKS/configuration paths.
+- Cut AS issuance over to K2; stop K1 signing.
+- **Block K1's fingerprint** across all relevant verifiers—do not wait for K1 tokens to expire if outside emergency objectives.
+- Flush JWKS, CDN, and local caches; handle lagging regions/deployments.
+- Enforce readiness checks and fail-closed modes for verifiers lacking up-to-date security policies.
 
-Nếu phải hy sinh availability để ngăn token giả ở API nhạy cảm, có quy trình phê duyệt và thông báo rõ; không bí mật fail-open.
+When sacrificing availability to halt forged tokens on sensitive APIs, follow pre-authorized approval and communication protocols—never fail open secretly.
 
-### 23.4. Giai đoạn 4 — Vòng đời grants, sessions và credentials
+### 23.4. Phase 4 — Grants, sessions, and credential lifecycles
 
-Key trust compromise và token revocation là hai công việc **bổ sung**, không thay thế nhau.
+Key-trust revocation and token/grant revocation are **complementary**, not interchangeable.
 
-1. Đánh giá những access/ID tokens đã phát hành khi K1 có thể bị chiếm; token K1 có thể không đáng tin nữa.
-2. Buộc đăng nhập lại ở RPs khi OIDC authentication assurance bị ảnh hưởng.
-3. Revoke refresh grants/session security epochs nếu có nguy cơ credential theft hoặc attacker đã dùng token giả để có quyền mới.
-4. Kiểm tra `client_id`, `sub`, `aud`, `scope`, token exchange và delegated tokens liên quan.
-5. Đánh giá client credentials/DPoP/mTLS keys khác có bị ảnh hưởng bởi cùng host/secret manager không.
-6. Theo dõi resource-level authorizations và bảo vệ API trước token replay/forgery.
+1. Evaluate access/ID tokens minted during K1's exposure window; K1 tokens may no longer be trustworthy.
+2. Force RP re-login wherever OIDC authentication assurance was impacted.
+3. Revoke refresh grants or bump session security epochs when credential theft or forged-token escalation is plausible.
+4. Audit affected `client_id`, `sub`, `aud`, `scope`, token exchanges, and delegated tokens.
+5. Check whether sibling client secrets, DPoP keys, or mTLS keys lived on the same compromised host or secret store.
+6. Monitor resource-level authorizations and harden APIs against replay and forgery.
 
-**Không tự hứa** “rotate signing key = mọi refresh token tự bị revoke” hoặc “revoke refresh token = không ai giả được JWT bằng K1”. Chúng thuộc các trust boundaries khác nhau.
+**Never promise** that "rotating the signing key revokes all refresh tokens" or "revoking refresh tokens prevents K1 forgery". They govern separate trust boundaries.
 
-### 23.5. Giai đoạn 5 — Kiểm chứng hội tụ, không chỉ thay metadata
+### 23.5. Phase 5 — Verify convergence, not just metadata edits
 
-Một bộ tiêu chí incident containment có thể gồm:
+Incident containment verification checklist:
 
 ~~~text
-[ ] K1 Sign/IAM usage đã bị chặn hoặc cô lập.
-[ ] Không còn AS node phát K1.
-[ ] K2 public được phân phối tới các verifiers liên quan.
-[ ] Mọi RS/RP trong inventory từ chối JWT K1 hợp lệ về claims.
-[ ] Có test token K1 với iat backdated và exp chưa hết hạn.
-[ ] JWKS/CDN/sidecar caches đã phản ánh security policy.
-[ ] Region bị partition có fail mode đáp ứng freshness budget.
-[ ] Không có replay/event stale nào hồi sinh trust K1.
-[ ] K2 tokens hợp lệ đi qua signature/issuer/audience checks.
-[ ] Business authorization theo action/resource/tenant vẫn hoạt động.
-[ ] Có giám sát API suspicious accesses và incident audit.
+[ ] K1 signing / IAM capability disabled or isolated.
+[ ] Zero AS nodes still minting with K1.
+[ ] Public K2 distributed to all in-scope verifiers.
+[ ] All inventoried RSs/RPs reject K1 JWTs carrying valid-looking claims.
+[ ] Tested K1 tokens with backdated iat and unexpired future exp.
+[ ] JWKS, CDN, and sidecar caches reflect updated policy.
+[ ] Partitioned regions enforce fail mode within freshness budget.
+[ ] No stale event or replay resurrects K1 trust.
+[ ] Valid K2 tokens pass signature, issuer, and audience checks.
+[ ] Resource, action, and tenant authorization continue enforcing rules.
+[ ] Suspicious API access monitoring and incident audits active.
 ~~~
 
-Không có cách kiểm tuyệt đối **mọi** hệ thống nếu inventory thiếu. Cần cập nhật coverage, phát hiện unknown consumers và ghi rõ những vùng chưa kiểm chứng thay vì báo “100% done”.
+You cannot verify **every** consumer cleanly if your inventory is incomplete. Track inventory coverage, hunt unknown consumers, and state unverified gaps transparently instead of claiming "100% done".
 
-### 23.6. Giai đoạn 6 — Điều tra dữ liệu và trách nhiệm
+### 23.6. Phase 6 — Forensics and accountability
 
-Thời điểm khóa lộ có thể trước ngày phát hiện; xem:
+Exposure may predate detection; examine:
 
-- API requests dùng token K1 đáng ngờ, đặc biệt scopes/audiences/sub lạ.
-- Các account links, permissions, transfers, approvals đã thực hiện.
-- Session/token issuances không có record đáng tin.
-- Dữ liệu được export/đọc (không thể “revoke” dữ liệu đã lộ).
-- Nguồn key compromise: IAM, repo, build artifacts, backups, host, secret manager.
-- Những người/đơn vị có thể cần thông báo theo policy và pháp luật liên quan.
+- API calls using suspicious K1 tokens, especially anomalous scopes, audiences, or `sub`s.
+- Sensitive account links, privilege grants, transfers, and approvals executed in window.
+- Tokens or sessions lacking trusted issuance records.
+- Read or exfiltrated data (already-exposed data cannot be "revoked").
+- Root exposure vectors: IAM, repos, build artifacts, backups, hosts, secret managers.
+- Regulatory, partner, or user notification duties per policy and law.
 
-Một token được RS từ chối sau incident không hoàn tác hành động trước đó. Security response phải đánh giá **impact đến dữ liệu và người dùng**, không dừng ở sự kiện JWKS đã cập nhật.
+Rejecting K1 tokens post-incident does not undo past unauthorized reads or mutations. Incident closure requires **assessing user and data impact**, not stopping once JWKS updates.
 
-### 23.7. Giai đoạn 7 — Hậu kiểm và phòng ngừa tái diễn
+### 23.7. Phase 7 — Post-mortem and recurrence prevention
 
-- Tách keys theo purpose/issuer/environment.
-- Chuyển signing sang KMS/HSM với least privilege.
-- Bảo vệ CI/CD, JWKS publisher và developer access.
-- Cải thiện key registry, audit và secret scanning.
-- Đặt emergency trust-propagation SLO.
-- Tạo test suite cho K1 reject/K2 accept và stale cache.
-- Tập diễn tập incident key compromise nhiều region.
-- Giảm TTL tokens nơi hợp lý, kết hợp stateful revocation và resource authorization.
-- Bổ sung cơ chế phát hiện issuer signing abuse qua issuance record/logs độc lập.
+- Isolate keys by purpose, issuer, and environment.
+- Migrate signing to least-privilege KMS/HSM.
+- Harden CI/CD pipelines, JWKS publishers, and developer access.
+- Upgrade key inventories, audit trails, and automated secret scanning.
+- Establish emergency trust-propagation SLOs.
+- Add automated regression tests for K1 rejection, K2 acceptance, and stale caches.
+- Run multi-region key-compromise game days.
+- Shorten token TTLs where practical alongside stateful revocation and object authorization.
+- Add independent issuance logs/checks to detect abnormal signing calls.
 
-Không coi việc “tăng lịch rotate từ 90 ngày lên 30 ngày” là giải pháp toàn bộ; nếu secret vẫn bị publish trong build artifact, khóa mới cũng có thể lộ.
+Never treat "shortening rotation from 90 days to 30 days" as complete remediation; if CI still leaks artifacts, every rotated key leaks too.
 
-## 24. Checklist thiết kế chống key compromise
+## 24. Anti-compromise design checklist
 
-1. **Xác định loại khóa:** JWT signing, JWE encryption, HS256, DPoP, mTLS, `private_key_jwt`, TLS server, cookie/session hay opaque-token secret.
-2. **Phạm vi:** key được tin bởi issuer/client/resource servers/regions nào, có reused across env/purpose không?
-3. **Trust:** public verification keys được lấy từ trusted metadata/JWKS; không theo `jku`/`x5u` trong JWT tự khai.
-4. **Algorithms:** pin allowlist đúng key type, không `alg=none` hoặc HS/RS confusion; kiểm JOSE/JWT profiles.
-5. **Key separation:** private signing keys không được cấp cho RS, không dùng HMAC secret chung không có căn cứ.
-6. **Generation:** KMS/HSM/CSPRNG, key material K2 hoàn toàn mới, public key fingerprint được kiểm.
-7. **Permissions:** IAM least privilege, tách quyền Sign/Decrypt/Rotate/Publish, service principal isolation.
-8. **Storage:** không commit key vào repo, image, mobile app, client bundle, log, crash dump hoặc support ticket.
-9. **Public JWKS:** không xuất private JWK fields, issuer/JWKS URI qua TLS và pipeline đáng tin.
-10. **Inventory:** key ID/fingerprint, issuer/purpose, owner, verifiers, activation/retirement và history.
-11. **Planned rotation:** publish K2 trước chuyển issuance, retire K1 sau khoảng hợp lệ, kiểm TTL/cache.
-12. **Emergency rotation:** disable K1 signer, distrust K1 tại mọi RS/RP, không chờ tokens tự hết hạn nếu vượt SLO.
-13. **JWKS cache:** purge/invalidate CDN, proxies, sidecars, verifiers; tránh cache fill race và stale JWKS.
-14. **Policy version:** dùng monotonic trust state/tombstone, event authenticity, outbox, replay và snapshot.
-15. **Network partitions:** freshness deadline/fail-closed phù hợp API; không silently accept K1 vô hạn.
-16. **JWT validation:** issuer, expected audience, exp/nbf, token type, signature, alg, key trust và scope.
-17. **No backdating exception:** không dùng `iat` trong JWT K1 làm bằng chứng AS phát hành trước compromise.
-18. **Revocation:** signing-key trust khác refresh-token/grant revocation; cần cả hai khi incident scope đòi hỏi.
-19. **Sender constraints:** DPoP/mTLS key compromise cần rotate holder keys, revoke/rebind bound tokens.
-20. **Encryption:** JWE decryption key compromise cần đánh giá confidentiality/ciphertext cũ, không chỉ access expiry.
-21. **Business checks:** token hợp lệ không thay owner/tenant/action policy.
-22. **Evidence:** giữ KMS/JWKS/AS/RS audit bảo vệ, không lưu raw secrets; phân biệt detected và actual compromise time.
-23. **Testing:** verifier phải REJECT K1 sau emergency và ACCEPT K2 đúng claims trên mọi node/region.
-24. **Recovery:** restore/backup không hồi sinh K1; risk analysis phải bao gồm data access đã xảy ra.
+1. **Identify key types:** JWT signing, JWE encryption, HS256, DPoP, mTLS, `private_key_jwt`, TLS server, session/cookie, or opaque-token secrets.
+2. **Map scope:** which issuers, clients, resource servers, and regions trust each key, and whether keys cross environments/purposes.
+3. **Anchor trust properly:** pull public verification keys from trusted metadata/JWKS, never unverified JWT `jku`/`x5u` headers.
+4. **Enforce algorithms:** pin key-type allowlists, ban `alg=none`, prevent HS/RS confusion, enforce JOSE/JWT profiles.
+5. **Enforce key separation:** never give private signing keys to RSs; avoid unwarranted shared HMAC secrets.
+6. **Generate cleanly:** KMS/HSM/CSPRNG, totally fresh K2 key material, verify public-key fingerprints.
+7. **Restrict permissions:** least-privilege IAM, separate `Sign`/`Decrypt`/`Rotate`/`Publish` duties, isolate service principals.
+8. **Secure storage:** keep keys out of repos, images, mobile apps, client bundles, logs, crash dumps, and tickets.
+9. **Protect public JWKS:** never emit private JWK fields; serve issuer/JWKS URIs over TLS from vetted pipelines.
+10. **Maintain inventory:** track key IDs/fingerprints, issuer/purpose, owners, verifiers, activation/retirement dates, and history.
+11. **Run planned rotations:** pre-publish K2 before switching signing; retire K1 after valid overlap considering TTL/caches.
+12. **Prepare emergency rotation:** kill K1 signer, distrust K1 across all RSs/RPs without waiting for token expiry past SLO.
+13. **Control JWKS caches:** purge CDNs, proxies, sidecars, and verifiers; stop cache-fill races and stale JWKS retention.
+14. **Version policies:** enforce monotonic trust states/tombstones, authentic events, outboxes, replay safety, and snapshots.
+15. **Handle partitions:** enforce freshness deadlines / fail closed appropriately; never trust K1 indefinitely offline.
+16. **Validate complete JWTs:** issuer, expected audience, `exp`/`nbf`, token type, signature, `alg`, key trust, and scopes.
+17. **Reject backdated exceptions:** never accept `iat` inside a K1 JWT as proof of pre-compromise issuance.
+18. **Pair revocation properly:** signing-key trust and refresh-token/grant revocation solve different layers; run both when scope demands.
+19. **Handle sender constraints:** DPoP/mTLS compromises require rotating holder keys and revoking/rebinding bound tokens.
+20. **Protect encryption:** JWE decryption leaks demand reviewing ciphertext confidentiality, not just access expiration.
+21. **Enforce business rules:** a cryptographically valid token never replaces owner/tenant/action checks.
+22. **Preserve evidence:** protect KMS/JWKS/AS/RS audits without saving raw secrets; distinguish detection time from compromise time.
+23. **Test thoroughly:** prove every node/region REJECTs K1 post-emergency and ACCEPTs valid K2 tokens.
+24. **Guard recovery:** ensure restores/backups cannot resurrect K1 and risk reviews include data accessed during exposure.
 
-### 24.1. Quyết định nhanh theo loại khóa
+### 24.1. Quick decision flow by key type
 
 ~~~mermaid
 flowchart TD
-    A[Phát hiện nghi lộ khóa] --> B{Khóa thuộc loại nào?}
+    A[Suspected key exposure detected] --> B{Which key type?}
     B --> C[AS JWT signing / HMAC]
     B --> D[Client DPoP / mTLS / private_key_jwt]
     B --> E[JWE decryption]
     B --> F[TLS / session secret]
-    C --> G[Chặn ký + sinh K2 + distrust K1 tại RS/RP]
-    D --> H[Chặn client/holder key + rebind và revoke tokens]
-    E --> I[Đánh giá dữ liệu ciphertext có thể bị lộ + rotate key]
+    C --> G[Block signing + mint K2 + distrust K1 at RS/RP]
+    D --> H[Block client/holder key + rebind and revoke tokens]
+    E --> I[Assess exposed ciphertext data + rotate key]
     F --> J[Rotate key/cert + invalidate affected sessions]
-    G --> K[Kiểm hiệu lực ở mọi trust boundary]
+    G --> K[Verify enforcement across all trust boundaries]
     H --> K
     I --> K
     J --> K
-    K --> L[Điều tra tác động và hậu kiểm]
+    K --> L[Investigate impact and run post-mortem]
 ~~~
 
-### 24.2. Ghi nhớ trong một phút
+### 24.2. One-minute summary
 
 ~~~text
 Public verification key:
-    Có thể công khai qua JWKS.
+    Meant to be public via JWKS.
 
 Private signing key / HMAC secret:
-    Nếu bị chiếm, có thể tạo chữ ký/MAC hợp lệ.
+    If stolen, attackers can mint valid signatures/MACs.
 
 JWKS rotation:
-    Không tự bảo đảm RS đã loại K1 khỏi cache.
+    Does not automatically flush K1 from RS caches.
 
-kid / alg / iat / jti trong JWT:
-    Không tự trở thành bằng chứng issuance khi signer bị chiếm.
+kid / alg / iat / jti inside JWT:
+    Cannot prove legitimate issuance once signer is compromised.
 
 Emergency trust removal:
-    Chặn K1 theo key material/trust policy tại mọi RS/RP.
+    Block K1 by key material / trust policy across all RSs/RPs.
 
 DPoP / mTLS client key:
-    Chứng minh sender, không phải AS signing key.
+    Proves sender possession, not AS signing authority.
 
 JWE decryption key:
-    Rủi ro confidentiality; tách khỏi JWS signature trust.
+    Confidentiality exposure; distinct from JWS signature trust.
 
-JWT signature valid:
-    Chưa đủ nếu signing key đã compromise.
+Valid JWT signature:
+    Insufficient once the signing key is compromised.
 
-Token trusted + policy:
-    Vẫn phải kiểm principal/action/resource/tenant.
+Trusted token + policy:
+    Still must verify principal, action, resource, and tenant.
 ~~~
 
-**Kết luận:** **Key compromise là sự cố của mô hình tin cậy**, không chỉ là một lỗi cấu hình hoặc một token cần revoke. Khi **issuer signing private key hoặc khả năng ký** bị chiếm, attacker có thể tạo JWT có chữ ký hợp lệ, kể cả những JWT **chưa từng được AS phát hành**. Vì vậy, sửa ở AS và đổi `kid` chưa đủ: hệ thống phải **ngừng tin key material bị compromise tại mọi verifier**, xử lý JWKS/cache/multi-region propagation, đồng thời đánh giá grants, sessions, dữ liệu đã truy cập và các keys khác trong cùng trust boundary. Với JWE, DPoP, mTLS hay client authentication, cần ứng cứu theo **mục đích khóa cụ thể**. Phòng ngừa bằng KMS/HSM, key separation, least privilege, trusted distribution, audit, kiểm thử phân tán và authorization theo resource.
+**Conclusion:** **Key compromise is a failure of the trust model**, not just a misconfiguration or a single token to revoke. When an **issuer signing private key or signing capability** is compromised, attackers can mint validly signed JWTs—including tokens **never issued by the AS**. Fixing only the AS or changing `kid` is never enough: the system must **distrust the compromised key material across every verifier**, manage JWKS/caches/multi-region propagation, and audit affected grants, sessions, accessed data, and sibling keys within the trust boundary. For JWE, DPoP, mTLS, or client authentication keys, tailor response to **each key's specific role**. Prevent incidents with KMS/HSM isolation, key separation, least privilege, trusted distribution, auditing, distributed testing, and resource-level authorization.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS protected header, chữ ký, `alg`, `kid` và cách xác minh.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): encryption, key management và confidentiality của JOSE.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): public/private JWK, JWK Set, `kty`, `use`, `kid`.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): thuật toán HMAC, RSA, ECDSA và JOSE key management.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT claims như `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`.
-- [RFC 7638 — JSON Web Key (JWK) Thumbprint](https://www.rfc-editor.org/rfc/rfc7638): phương pháp tính thumbprint của JWK public material.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithm verification, cross-JWT confusion, key/issuer binding và JWT security.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): access token JWT, issuer/audience, claim và token type validation.
-- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): AS, RS, grant, refresh/access tokens, client authentication.
-- [RFC 9700 — OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700): bảo vệ token, refresh rotation và trust boundaries.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): revocation endpoint và giới hạn hiệu lực phân tán.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): opaque token `active` và cache/introspection security.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): holder key, DPoP proof, replay và sender-constrained tokens.
-- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): mTLS client key và token binding.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token validation, issuer, subject và OIDC client authentication.
-- [OpenID Connect Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html): trusted issuer metadata, `jwks_uri` và OP discovery.
-- [Spring Security Reference — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): NimbusJwtDecoder, issuer validation và custom token validators.
-- [Spring Security Reference — OAuth 2.0 Resource Server](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/index.html): bảo vệ API bằng JWT/opaque tokens.
-- [OWASP JSON Web Token for Java Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_for_Java_Cheat_Sheet.html): lưu trữ JWT, key management và token revocation.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): lưu trữ và quản lý secrets, rotation, audits.
-- [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html): quản lý khóa, key lifetime, thuật toán và secret storage.
-- [NIST SP 800-57 Part 1 Revision 5 — Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): key lifecycle, protection, compromise và key management policy.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS protected headers, signatures, `alg`, `kid`, and verification.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): encryption, key management, and confidentiality in JOSE.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): public/private JWKs, JWK Sets, `kty`, `use`, and `kid`.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): HMAC, RSA, ECDSA, and JOSE key-management algorithms.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT claims such as `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, and `jti`.
+- [RFC 7638 — JSON Web Key (JWK) Thumbprint](https://www.rfc-editor.org/rfc/rfc7638): computing thumbprints of public JWK material.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithm checks, cross-JWT confusion, key/issuer binding, and JWT security.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): access token JWT validation of issuer, audience, claims, and token type.
+- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): AS, RS, grants, refresh/access tokens, and client authentication.
+- [RFC 9700 — OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700): token protection, refresh rotation, and trust boundaries.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): revocation endpoint and distributed enforcement limits.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): opaque token `active` status and cache/introspection security.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): holder keys, DPoP proofs, replay protection, and sender-constrained tokens.
+- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): mTLS client keys and token binding.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token validation, issuer, subject, and OIDC client authentication.
+- [OpenID Connect Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html): trusted issuer metadata, `jwks_uri`, and OP discovery.
+- [Spring Security Reference — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): `NimbusJwtDecoder`, issuer validation, and custom token validators.
+- [Spring Security Reference — OAuth 2.0 Resource Server](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/index.html): securing APIs with JWT/opaque tokens.
+- [OWASP JSON Web Token for Java Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_for_Java_Cheat_Sheet.html): JWT storage, key management, and token revocation.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): secret storage, management, rotation, and auditing.
+- [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html): key management, key lifetimes, algorithms, and secret storage.
+- [NIST SP 800-57 Part 1 Revision 5 — Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): key lifecycles, protection, compromise, and management policy.

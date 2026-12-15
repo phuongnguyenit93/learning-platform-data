@@ -1,115 +1,115 @@
-# User và asset correlation
+# User and asset correlation
 
-## 1. Từ một câu lệnh đến người thực hiện và tài sản bị tác động
+## 1. From a command to the actor and affected asset
 
-Trong Command analytics của hệ thống Privileged Access Management (PAM), một câu lệnh chỉ có ý nghĩa điều tra khi được đặt vào đúng bối cảnh: ai khởi tạo hành động, dùng danh tính đặc quyền nào, đi qua phiên nào và tác động lên tài sản nào tại thời điểm đó.
+In Command analytics of a Privileged Access Management (PAM) system, a command carries investigative meaning only when placed in the right context: who initiated the action, which privileged identity was used, which session it traversed, and which asset it affected at that moment.
 
-Giả sử nhật ký trên máy đích ghi:
+Suppose the target host log records:
 
 ```text
 2026-04-18T02:15:30Z  user=root  host=db-primary  action=service-restart
 ```
 
-Bản ghi này mô tả một hoạt động dưới tài khoản `root`, nhưng chưa đủ để kết luận một người cụ thể đã thực hiện. `root` có thể được sử dụng bởi quản trị viên qua PAM, tác vụ tự động hoặc một phiên truy cập ngoài PAM. Tên `db-primary` cũng có thể đã được tái sử dụng sau khi máy cũ bị thay thế.
+This record describes an activity under the `root` account, yet is insufficient to conclude a specific individual performed it. `root` may have been used by an administrator via PAM, an automated task, or a non-PAM access session. The name `db-primary` might also have been reused after an older host was replaced.
 
-**User correlation** liên kết các danh tính và phiên để xác định chủ thể đứng sau hoạt động. **Asset correlation** liên kết các định danh và ngữ cảnh tài sản để xác định đối tượng thực sự chịu tác động. Hai quá trình này cần cùng trục thời gian và cùng phạm vi tổ chức.
+**User correlation** links identities and sessions to determine the subject behind the activity. **Asset correlation** links identifiers and asset context to determine the object actually affected. Both processes require the same timeline and the same organizational scope.
 
-Kết quả mong muốn không chỉ là “lệnh này do root chạy trên db-primary”, mà có dạng:
+The desired outcome is not merely "this command was run by root on db-primary," but takes the form:
 
-> Hoạt động thuộc phiên PAM `PS-481`, do danh tính `U-142` khởi tạo sau khi xác thực, sử dụng tài khoản đích `TA-009` trên tài sản `A-702`. Liên kết người–phiên và phiên–tài sản được xác nhận bằng định danh phiên và kết nối; bản ghi thực thi trên máy đích hỗ trợ việc đối chiếu. Quyền truy cập có hiệu lực trong khoảng thời gian tương ứng.
+> Activity belongs to PAM session `PS-481`, initiated by identity `U-142` after authentication, using target account `TA-009` on asset `A-702`. The user–session and session–asset links are confirmed by session and connection identifiers; execution records on the target host support reconciliation. Access privileges were active during the corresponding interval.
 
-Ở tình huống thiếu bằng chứng, kết luận đúng có thể là:
+In cases lacking evidence, the right conclusion can be:
 
-> Có hai phiên phù hợp với bản ghi. Chưa đủ dữ liệu để quy hoạt động cho một người duy nhất.
+> Two sessions match this record. There is insufficient data to attribute the activity to a single individual.
 
-Giữ nguyên sự mơ hồ có căn cứ tốt hơn việc tạo ra một kết luận trông chắc chắn nhưng không thể kiểm chứng.
+Preserving grounded ambiguity is better than producing a confident-looking conclusion that cannot be verified.
 
-## 2. Phân biệt các vai trò danh tính
+## 2. Distinguishing identity roles
 
-Một chuỗi truy cập đặc quyền thường có nhiều danh tính. Không nên gộp chúng thành một trường `username`.
+A privileged access chain typically involves multiple identities. Do not collapse them into a single `username` field.
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| Người hoặc chủ thể khởi tạo | Chủ thể bắt đầu yêu cầu hoặc phiên | Nhân viên với `user_id=U-142` |
-| Danh tính xác thực | Tài khoản được nhà cung cấp danh tính xác nhận | `issuer=corp-idp`, `subject=S-882` |
-| Tài khoản PAM | Danh tính tại nền tảng môi giới truy cập | `pam_user_id=PU-204` |
-| Tài khoản đích | Tài khoản được dùng để đăng nhập tài sản | `root`, `administrator`, `db_ops` |
-| Danh tính thực thi | Danh tính thực tế tại điểm hành động xảy ra | `root` sau nâng quyền từ `ops` |
-| Chủ thể tự động | Workload hoặc tác vụ khởi phát hành động | Pipeline `deploy-prod`, run `RUN-82` |
-| Chủ sở hữu nghiệp vụ | Người hoặc nhóm chịu trách nhiệm quản lý | Nhóm Database Platform |
+| Initiating person or subject | Subject starting the request or session | Employee with `user_id=U-142` |
+| Authenticated identity | Account verified by the identity provider | `issuer=corp-idp`, `subject=S-882` |
+| PAM account | Identity at the access-brokering platform | `pam_user_id=PU-204` |
+| Target account | Account used to log into the asset | `root`, `administrator`, `db_ops` |
+| Execution identity | Actual identity at the point the action occurs | `root` after elevating from `ops` |
+| Automated subject | Workload or task triggering the action | Pipeline `deploy-prod`, run `RUN-82` |
+| Business owner | Person or team accountable for management | Database Platform team |
 
-Chủ sở hữu một service account không mặc nhiên là người thực hiện mọi hoạt động của tài khoản đó. Tương tự, người phê duyệt yêu cầu không phải là người thao tác trong phiên.
+The owner of a service account is not automatically the actor behind every activity of that account. Likewise, the person approving a request is not the person operating inside the session.
 
-Trong một phiên Linux, người dùng có thể đăng nhập bằng `ops`, sau đó nâng quyền để thực thi dưới `root`. Correlation cần giữ được cả tài khoản đăng nhập và tài khoản thực thi, đồng thời giữ liên kết về danh tính ban đầu nếu có bằng chứng. Việc chỉ lưu `effective_user=root` sẽ làm mất phần lớn khả năng quy trách nhiệm.
+In a Linux session, a user may log in as `ops` and then elevate to execute as `root`. Correlation must preserve both the login account and execution account, while preserving linkage back to the original identity if evidence exists. Storing only `effective_user=root` discards most accountability.
 
-Với automation, nên biểu diễn chuỗi riêng:
+For automation, express a separate chain:
 
 ```text
-người kích hoạt hoặc lịch chạy
-  → pipeline/job và lần chạy cụ thể
+triggering person or schedule
+  → specific pipeline/job and run
   → workload identity
-  → tài khoản đặc quyền
-  → tài sản đích
-  → hoạt động
+  → privileged account
+  → target asset
+  → activity
 ```
 
-Nếu tác vụ chạy theo lịch và không có người kích hoạt trực tiếp, hãy ghi nhận điều đó. Không thay một chủ thể tự động bằng tên của người sở hữu repository chỉ để làm đầy trường dữ liệu.
+If a task runs on a schedule with no direct human trigger, record that explicitly. Do not replace an automated subject with a repository owner's name merely to fill a field.
 
-## 3. Asset không chỉ là hostname hoặc địa chỉ IP
+## 3. An asset is more than a hostname or IP address
 
-Một tài sản cần được nhận diện trong đúng không gian định danh và vòng đời. Các tên dễ đọc như `db-primary` rất hữu ích cho hiển thị, nhưng thường không đủ làm khóa liên kết.
+An asset must be identified within its proper identifier namespace and lifecycle. Human-readable names like `db-primary` are helpful for display, yet usually fail as join keys.
 
-Những thay đổi phổ biến gồm:
+Common changes include:
 
-- Một IP được cấp lại cho máy khác.
-- Máy ảo bị hủy rồi tạo lại với cùng hostname.
-- Cùng tên máy tồn tại ở production và staging.
-- Một cơ sở dữ liệu được truy cập qua endpoint logic, còn node xử lý thay đổi.
-- Container hoặc pod được thay thế trong khi tên dịch vụ vẫn giữ nguyên.
-- Một cluster, namespace và tài khoản cục bộ có tên giống nhau ở nhiều môi trường.
+- An IP is reassigned to another host.
+- A virtual machine is destroyed and recreated with the same hostname.
+- The same host name exists in both production and staging.
+- A database is accessed via a logical endpoint while backing nodes change.
+- A container or pod is replaced while the service name stays constant.
+- A cluster, namespace, and local account share identical names across environments.
 
-Nên tách ít nhất ba khái niệm:
+Separate at least three concepts:
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 | --- | --- | --- |
-| Định danh tài sản | `asset_id=A-702`, kèm phạm vi nguồn | Liên kết ổn định trong hệ thống quản lý |
-| Định danh phiên bản tồn tại | `asset_incarnation=I-03` | Phân biệt các lần tạo lại của tài sản |
-| Alias theo thời gian | IP, hostname, DNS, endpoint | Tra cứu và hiển thị tại thời điểm sự kiện |
+| Asset identifier | `asset_id=A-702`, with source scope | Stable linkage within management systems |
+| Lifecycle incarnation identifier | `asset_incarnation=I-03` | Distinguishes recreations of an asset |
+| Point-in-time aliases | IP, hostname, DNS, endpoint | Lookup and display at event time |
 
-Một định danh do nhà cung cấp hoặc hệ thống quản lý phát hành cũng cần phạm vi. Ví dụ, khóa tài sản cloud có thể phải chứa tài khoản hoặc subscription, loại tài nguyên và định danh tài nguyên. Không giả định mọi ID từ mọi nguồn đều duy nhất toàn cục.
+An identifier issued by a provider or management system also needs scope. For example, a cloud asset key may need to include account or subscription, resource type, and resource ID. Never assume all IDs from all sources are globally unique.
 
-Với endpoint logic, có thể lưu hai mức đích:
+For logical endpoints, store two target levels:
 
 ```text
 logical_target = database-service/orders-prod
 observed_target = database-node/A-702/I-03
 ```
 
-Nếu chỉ quan sát được endpoint dịch vụ, chưa có bằng chứng về node phía sau, hãy giữ `observed_target` chưa xác định. Không tự chọn node đang active ở thời điểm điều tra để gán cho một hoạt động trong quá khứ.
+If only the service endpoint is observed without evidence of the backing node, keep `observed_target` unresolved. Do not pick whichever node is active at investigation time and assign it to a past activity.
 
-## 4. Mô hình liên kết: các cạnh có bằng chứng và thời hạn
+## 4. Link model: edges with evidence and validity bounds
 
-Có thể hình dung correlation như một đồ thị. Mỗi cạnh cần nêu nguồn, khoảng hiệu lực và mức xác nhận.
+Correlation can be pictured as a graph. Each edge must specify source, validity interval, and confirmation level.
 
 ```mermaid
 flowchart LR
-    U[Danh tính khởi tạo] -->|xác thực| AU[Sự kiện xác thực]
-    AU -->|mở phiên| PS[Phiên PAM]
-    R[Yêu cầu và phê duyệt] -->|cấp quyền trong thời hạn| PS
-    PS -->|dùng tài khoản| TA[Tài khoản đích]
-    PS -->|kết nối đến| A[Tài sản và vòng đời]
-    PS -->|tương quan hoạt động| E[Sự kiện thực thi]
-    E -->|được quan sát trên| A
-    W[Workload hoặc job run] -->|khởi tạo nếu là automation| PS
+    U[Initiating identity] -->|authenticates| AU[Authentication event]
+    AU -->|opens session| PS[PAM session]
+    R[Request and approval] -->|grants privilege within validity| PS
+    PS -->|uses account| TA[Target account]
+    PS -->|connects to| A[Asset and lifecycle]
+    PS -->|correlates activity| E[Execution event]
+    E -->|observed on| A
+    W[Workload or job run] -->|initiates if automation| PS
 ```
 
-Đồ thị này là mô hình dữ liệu, không phải lời khẳng định rằng nguồn nào cũng cung cấp đầy đủ mọi cạnh.
+This graph is a data model, not an assertion that every source supplies all edges completely.
 
-Ví dụ, bản ghi mở phiên có thể xác nhận `U-142 → PS-481`; bản ghi proxy xác nhận `PS-481 → A-702`; audit trên máy đích xác nhận một sự kiện thực thi thuộc kết nối tương ứng. Từng cạnh có độ chắc chắn khác nhau.
+For example, a session-open record may confirm `U-142 → PS-481`; a proxy record confirms `PS-481 → A-702`; target-host auditing confirms an execution event belongs to the corresponding connection. Each edge carries different certainty.
 
-Một liên kết dựa trên số hiệu phiên được truyền xuyên suốt có thể mạnh hơn liên kết chỉ dựa trên IP và gần nhau về thời gian. Tuy nhiên, ngay cả số hiệu phiên cũng cần được kiểm tra phạm vi, khả năng tái sử dụng và nguồn phát hành. Chuỗi ID trùng nhau từ hai hệ thống độc lập không tự tạo thành một quan hệ.
+A link based on a propagated session number may be stronger than one based solely on IP and temporal proximity. Even so, session numbers still require checking scope, reusability, and issuing source. Matching ID strings from two independent systems do not automatically form a relationship.
 
-Một bản ghi quan hệ tối thiểu có thể gồm:
+A minimal relationship record may include:
 
 ```yaml
 relation_type: pam_session_to_target
@@ -124,36 +124,36 @@ decision: confirmed
 reason: connection_id_and_target_binding
 ```
 
-Các ID và dữ liệu trong bài đều là dữ liệu giả lập. Không đưa credential, token truy cập hoặc nội dung bí mật vào mô hình quan hệ.
+All IDs and data in this lesson are synthetic. Do not place credentials, access tokens, or secret contents into relationship models.
 
-## 5. Nguồn dữ liệu và điều mỗi nguồn thực sự chứng minh
+## 5. Data sources and what each actually proves
 
-Các nguồn thường được đối chiếu gồm nhà cung cấp danh tính, PAM, vault, điểm thực thi, inventory và hệ thống yêu cầu truy cập. Mỗi nguồn trả lời một phần câu hỏi.
+Commonly reconciled sources include identity providers, PAM, vaults, execution points, inventory, and access request systems. Each source answers part of the question.
 
-| Nguồn | Có thể hỗ trợ xác nhận | Không tự chứng minh |
+| Source | Can help confirm | Does not self-prove |
 | --- | --- | --- |
-| Nhật ký xác thực | Một danh tính hoàn thành bước xác thực theo cơ chế đã ghi | Danh tính đó thực hiện mọi lệnh xuất hiện sau đó |
-| PAM session hoặc proxy | Người mở phiên, đường kết nối, tài khoản và đích đã ghi | Mọi tiến trình con đều được quan sát đầy đủ |
-| Vault hoặc cơ chế cấp credential | Chủ thể nhận hoặc được cấp quyền sử dụng credential | Chủ thể chắc chắn đã dùng credential để chạy một lệnh cụ thể |
-| Audit trên máy hoặc dịch vụ đích | Hoạt động được quan sát tại điểm thực thi | Người thật nếu chỉ có tài khoản dùng chung |
-| Inventory hoặc CMDB | Quan hệ tài sản, alias và chủ sở hữu được quản lý | Lịch sử chính xác nếu chỉ lưu trạng thái mới nhất |
-| Ticket, JIT/JEA, phê duyệt | Phạm vi và thời hạn quyền được chấp thuận | Hoạt động thực tế nằm trong phạm vi được phép |
+| Authentication logs | An identity completed an authentication step per recorded mechanism | That identity executed every subsequent command |
+| PAM session or proxy | Who opened the session, connection path, recorded account and target | That all child processes were fully observed |
+| Vault or credential issuer | Subject received or was authorized to use a credential | Subject definitely used that credential to run a specific command |
+| Target host or service audit | Activity observed at execution point | Real person if only a shared account exists |
+| Inventory or CMDB | Managed asset relationships, aliases, and owners | Accurate history if only latest state is stored |
+| Ticket, JIT/JEA, approvals | Approved privilege scope and duration | Actual activity stayed within permitted scope |
 
-Sự kiện checkout secret là bằng chứng về việc cấp hoặc nhận secret, không phải bằng chứng trực tiếp về việc thực thi. Một phiên được phê duyệt cũng không làm mọi hành động trong phiên trở thành hợp lệ.
+A secret checkout event is evidence of secret issuance or receipt, not direct evidence of execution. An approved session also does not make every action inside that session legitimate.
 
-Nên tách ba câu hỏi trong phân tích:
+Separate three analytical questions:
 
-1. **Attribution:** Có thể liên kết hành động với chủ thể nào?
-2. **Authorization context:** Tại thời điểm đó, quyền nào có hiệu lực và cho mục đích gì?
-3. **Behavior assessment:** Hoạt động có phù hợp với quyền, mục đích và chuẩn hành vi không?
+1. **Attribution:** Which subject can the action be linked to?
+2. **Authorization context:** At that time, what privileges were active and for what purpose?
+3. **Behavior assessment:** Does the activity align with privileges, purpose, and behavioral norms?
 
-Nếu gộp cả ba, hệ thống có thể bỏ qua hành động bất thường chỉ vì tìm thấy một ticket hợp lệ.
+Merging all three can cause the system to overlook anomalous actions simply because a valid ticket was found.
 
-## 6. Chuẩn hóa sự kiện trước khi nối dữ liệu
+## 6. Normalizing events before joining data
 
-Trước khi correlation, cần thống nhất cách biểu diễn các trường nhưng vẫn bảo toàn dữ liệu gốc phù hợp với chính sách lưu trữ.
+Before correlation, standardize field representations while preserving raw data per retention policy.
 
-Một cấu trúc minh họa:
+An illustrative structure:
 
 ```yaml
 event_id: TARGET-E-908
@@ -183,25 +183,25 @@ operation_result: success
 raw_evidence_ref: evidence/TARGET-E-908
 ```
 
-Một số nguyên tắc chuẩn hóa quan trọng:
+Important normalization principles:
 
-- Giữ `event_time` và `ingest_time` riêng. Thời điểm nhận log không thay thế thời điểm hành động.
-- Ghi timezone hoặc chuẩn hóa về UTC; giữ thông tin độ chính xác và chất lượng đồng hồ nếu có.
-- Phân biệt trường nguồn quan sát với trường được suy ra. Ví dụ, `observed_hostname` không nên bị ghi đè bởi hostname hiện tại trong CMDB.
-- Không ép chữ thường mọi username một cách máy móc. Quy tắc phân biệt hoa/thường phụ thuộc hệ thống danh tính và đích.
-- Không nối bằng tên hiển thị khi đã có định danh bất biến được xác minh.
-- Namespace các ID theo tổ chức và hệ thống nguồn để tránh trùng.
-- Phân biệt không có dữ liệu, không áp dụng và dữ liệu mâu thuẫn; không biến tất cả thành một giá trị `unknown` khó diễn giải.
+- Keep `event_time` and `ingest_time` separate. Log receipt time does not replace action time.
+- Record timezones or normalize to UTC; retain precision and clock-quality metadata if available.
+- Distinguish source-observed fields from inferred fields. For example, `observed_hostname` must not be overwritten by the current hostname in CMDB.
+- Do not mechanically lowercase all usernames. Case-sensitivity rules depend on identity and target systems.
+- Do not join by display name when verified immutable identifiers exist.
+- Namespace IDs by organization and source system to prevent collisions.
+- Distinguish missing data, not applicable, and conflicting data; do not collapse everything into one hard-to-interpret `unknown` value.
 
-Các trường minh họa không bắt buộc phải có trong mọi sản phẩm PAM. Việc không có `pam_session_id` trên máy đích là tình huống cần xử lý bằng quan hệ bổ sung, không phải lý do tự điền một ID gần nhất.
+Illustrative fields are not mandatory across all PAM products. Absence of `pam_session_id` on a target host is a situation to handle via supplemental relationships, not a reason to fill in the nearest ID.
 
-## 7. Xây dựng liên kết người dùng theo thời gian
+## 7. Building user links over time
 
-### 7.1. Dùng khóa có phạm vi
+### 7.1. Use scoped keys
 
-Một khóa danh tính có thể là cặp `issuer + subject` từ hệ thống xác thực hoặc một ID nhân sự được quản lý theo hợp đồng rõ ràng. Email và tên đăng nhập vẫn nên được lưu làm alias, nhưng không mặc định chúng là danh tính vĩnh viễn.
+An identity key may be an `issuer + subject` pair from an authentication system or an HR ID managed under an explicit contract. Emails and usernames should still be stored as aliases, yet never assumed to be permanent identities.
 
-Ví dụ:
+Example:
 
 ```text
 corp-idp / S-882
@@ -209,101 +209,101 @@ corp-idp / S-882
   → pam-prod / PU-204
 ```
 
-Mỗi quan hệ phải được hình thành từ nguồn có thẩm quyền hoặc bằng chứng đã xác minh. Không liên kết hai tài khoản chỉ vì cùng phần tên trước dấu `@`.
+Every relationship must come from an authoritative source or verified evidence. Never link two accounts simply because they share the prefix before `@`.
 
-### 7.2. Lưu lịch sử alias và trạng thái
+### 7.2. Store alias history and state
 
-Giả sử một nhân viên đổi tên đăng nhập từ `an.ops` sang `an.platform`. Một sự kiện cũ vẫn phải được giải theo alias có hiệu lực tại thời điểm đó. Nếu `an.ops` được cấp lại cho người khác, việc dùng danh bạ hiện tại để nối log cũ có thể gán nhầm trách nhiệm.
+Suppose an employee changes username from `an.ops` to `an.platform`. Older events must still resolve via the alias active at that time. If `an.ops` is reassigned to someone else, using current directory state to join old logs can misattribute accountability.
 
-Một bảng quan hệ có thể chứa:
+A relationship table might contain:
 
 ```text
 identity_id | alias_namespace | alias_value | valid_from | valid_to
 U-142       | corp-login      | an.ops      | T1         | T2
-U-142       | corp-login      | an.platform | T2         | chưa kết thúc
-U-391       | corp-login      | an.ops      | T3         | chưa kết thúc
+U-142       | corp-login      | an.platform | T2         | open-ended
+U-391       | corp-login      | an.ops      | T3         | open-ended
 ```
 
-Khoảng hiệu lực nên dùng quy ước rõ ràng, chẳng hạn `[valid_from, valid_to)`: bao gồm thời điểm bắt đầu, không bao gồm thời điểm kết thúc. Quy ước này tránh hai quan hệ cùng nhận một sự kiện đúng tại ranh giới chuyển giao.
+Validity intervals should use an explicit convention, such as `[valid_from, valid_to)`: inclusive of start time, exclusive of end time. This convention prevents two relationships from claiming the same event right at a handover boundary.
 
-### 7.3. Không suy người thật từ tài khoản dùng chung
+### 7.3. Do not infer human actors from shared accounts
 
-Nếu hai người có thể dùng `root`, trường `root` không phân biệt được họ. Cần bằng chứng bổ sung như phiên PAM, kết nối, cơ chế nâng quyền hoặc audit riêng của hệ thống đích.
+If two people can use `root`, the `root` field does not distinguish them. Additional evidence is needed, such as PAM sessions, connections, privilege elevation mechanisms, or target-system audits.
 
-Khi credential đã được checkout để sử dụng ngoài proxy, khả năng quan sát có thể giảm. Hệ thống cần thể hiện giới hạn này trong kết quả attribution. Việc một người nhận secret sớm hơn không loại trừ người khác đang giữ bản sao hoặc một workload đã có quyền sử dụng.
+When credentials are checked out for use outside a proxy, observability can decrease. The system must express this limitation in attribution results. One person receiving a secret earlier does not rule out another person holding a copy or a workload having usage rights.
 
-### 7.4. Giữ chuỗi ủy quyền
+### 7.4. Preserve delegation chains
 
-Một người khởi tạo job có thể không trực tiếp thực thi thao tác đích. Nên giữ quan hệ `initiated_by`, `executed_by`, `approved_by` và `owned_by` riêng. Điều này vừa hỗ trợ điều tra, vừa tránh quy một hoạt động tự động thành thao tác thủ công.
+The person initiating a job may not directly execute the target operation. Keep `initiated_by`, `executed_by`, `approved_by`, and `owned_by` relationships separate. This aids investigation and prevents attributing automated activity as manual operation.
 
-## 8. Xây dựng liên kết tài sản theo thời gian
+## 8. Building asset links over time
 
-Asset correlation thường bắt đầu từ một trong các khóa: target ID của PAM, ID tài nguyên của nền tảng, agent ID, địa chỉ mạng hoặc hostname.
+Asset correlation typically starts from one of these keys: PAM target ID, platform resource ID, agent ID, network address, or hostname.
 
-Quy trình hợp lý gồm:
+A sound workflow includes:
 
-1. Xác định phạm vi nguồn và môi trường của sự kiện.
-2. Ưu tiên ID tài sản hoặc target mapping được xác minh.
-3. Tra vòng đời tài sản có hiệu lực tại `event_time`.
-4. Nếu chỉ có alias, tra lịch sử alias trong đúng phạm vi.
-5. Giữ mọi ứng viên khi có nhiều kết quả hợp lệ.
-6. Lưu phương pháp và bằng chứng đã dùng để phân giải.
+1. Determine the event's source scope and environment.
+2. Prefer verified asset IDs or target mappings.
+3. Look up asset lifecycle active at `event_time`.
+4. If only aliases exist, look up alias history within the exact scope.
+5. Retain all candidates when multiple valid matches exist.
+6. Record the method and evidence used for resolution.
 
-Ví dụ IP được cấp lại:
+Example of IP reassignment:
 
-| Khoảng thời gian | IP | Tài sản |
+| Time interval | IP | Asset |
 | --- | --- | --- |
 | 01:00–02:00 | `192.0.2.20` | `A-701/I-01` |
 | 02:05–03:00 | `192.0.2.20` | `A-702/I-03` |
 
-Một sự kiện lúc 01:40 không thuộc `A-702` chỉ vì inventory hiện tại cho biết IP đang gắn với tài sản đó. Sự kiện lúc 02:03 nằm trong khoảng chưa có ánh xạ được xác nhận; hệ thống nên trả về chưa phân giải được.
+An event at 01:40 does not belong to `A-702` merely because current inventory shows the IP attached to that asset. An event at 02:03 falls in a gap with no confirmed mapping; the system should return unresolved.
 
-Không tự nối hai khoảng hiệu lực để lấp khoảng trống. Khoảng trống có thể phản ánh độ trễ cập nhật, tài sản chưa được quản lý hoặc một giai đoạn thực sự không có chủ thể sở hữu IP.
+Do not bridge two validity intervals to fill gaps. Gaps may reflect update lag, unmanaged assets, or periods when no entity actually held the IP.
 
-Với NAT hoặc bastion, địa chỉ nguồn mà máy đích thấy có thể là địa chỉ của lớp trung gian. Cần giữ chuỗi kết nối hoặc bản ghi ánh xạ tương ứng. Nhiều người dùng đi qua cùng bastion không trở thành cùng một chủ thể.
+With NAT or bastions, the source address seen by a target host may be the intermediary's address. Preserve connection chains or corresponding mapping logs. Multiple users passing through the same bastion do not become the same subject.
 
-## 9. Correlation dựa trên phiên và sự kiện thực thi
+## 9. Session-based correlation and execution events
 
-Một pipeline correlation nên đi từ bằng chứng cụ thể đến các quan hệ yếu hơn, thay vì bắt đầu bằng phép nối rộng theo thời gian.
+A correlation pipeline should move from concrete evidence to weaker relationships, rather than starting with broad time-based joins.
 
-### 9.1. Thứ tự xử lý minh họa
+### 9.1. Illustrative processing order
 
 ```text
-nhận sự kiện
-  → chuẩn hóa và kiểm tra phạm vi
-  → loại bản sao theo khóa nguồn phù hợp
-  → tìm liên kết trực tiếp bằng session/connection ID
-  → kiểm tra tài khoản, tài sản, vòng đời và thời gian
-  → nếu thiếu: tạo tập ứng viên bằng các thuộc tính bổ sung
-  → đánh giá mâu thuẫn và độ đầy đủ
-  → xuất kết quả cùng bằng chứng
+receive event
+  → normalize and validate scope
+  → deduplicate by appropriate source key
+  → find direct link via session/connection ID
+  → verify account, asset, lifecycle, and time
+  → if missing: build candidate set using supplemental attributes
+  → evaluate conflicts and completeness
+  → output results with evidence
 ```
 
-Một liên kết trực tiếp cũng cần kiểm tra tính hợp lý. Ví dụ, cùng `session_id` nhưng tenant khác hoặc thời điểm nằm ngoài vòng đời phiên là dấu hiệu xung đột, không nên được bỏ qua vì ID trùng.
+A direct link also needs sanity checking. For example, matching `session_id` with a different tenant or timestamps outside session lifetime indicates a conflict that must not be ignored due to matching IDs.
 
-### 9.2. Cửa sổ thời gian không phải bằng chứng duy nhất
+### 9.2. Time windows are not sole proof
 
-Cửa sổ thời gian giúp giới hạn ứng viên khi log có sai lệch đồng hồ hoặc độ trễ. Nó không tự xác nhận quan hệ.
+Time windows bound candidates when logs have clock skew or latency. They do not by themselves confirm a relationship.
 
-Nếu phiên A và B cùng dùng tài khoản `root` trên một máy, cả hai đang mở lúc 02:15, thì phép nối theo `host + account + time` sẽ tạo hai ứng viên. Chọn phiên có thời điểm bắt đầu gần nhất là một quy tắc suy đoán, không phải chứng cứ xác định.
+If sessions A and B both use `root` on one host and both are open at 02:15, joining on `host + account + time` yields two candidates. Picking the session with the closest start time is a heuristic guess, not definitive evidence.
 
-Cần cấu hình dung sai dựa trên đặc tính nguồn, quan sát chất lượng đồng hồ và loại sự kiện. Không dùng một cửa sổ lớn chung cho mọi hệ thống rồi coi tất cả kết quả bên trong là chính xác.
+Configure tolerances based on source characteristics, observed clock quality, and event types. Do not apply one large universal window across all systems and treat everything inside as accurate.
 
-### 9.3. Thời điểm đóng phiên và tác vụ nền
+### 9.3. Session closure and background tasks
 
-Khoảng mở phiên hữu ích để giới hạn hoạt động tương tác, nhưng không bao phủ mọi tác vụ được khởi phát từ phiên. Một tiến trình hoặc job có thể tiếp tục sau khi người dùng thoát.
+The session-open interval is useful for bounding interactive activity, yet does not cover every task spawned from a session. A process or job may continue after the user exits.
 
-Muốn liên kết một hoạt động sau phiên với phiên ban đầu, cần chuỗi bằng chứng về process, job hoặc transaction phù hợp. Không tự kéo dài phiên vô hạn, cũng không tự gán mọi hoạt động về tài khoản đó cho phiên vừa đóng.
+To link post-session activity back to the original session, an appropriate evidence chain over processes, jobs, or transactions is required. Never extend sessions indefinitely, nor attribute all subsequent activity on that account to the recently closed session.
 
-### 9.4. Chống nối dữ liệu làm tăng giả số lượng hoạt động
+### 9.4. Prevent joins from artificially inflating activity counts
 
-Một sự kiện kết hợp với hai alias và ba bản ghi session có thể tạo sáu dòng sau phép nối. Đó không có nghĩa đã xảy ra sáu hành động.
+One event joined with two aliases and three session records can yield six rows after a join. That does not mean six actions occurred.
 
-Kết quả nên giữ `event_id` duy nhất và một tập ứng viên riêng. Các chỉ số hành vi phải đếm sự kiện nguồn hoặc sự kiện chuẩn hóa theo hợp đồng, không đếm trực tiếp số dòng trung gian của phép join.
+Results should preserve unique `event_id`s and a separate candidate set. Behavioral metrics must count source events or contract-normalized events, never raw intermediate rows from joins.
 
-## 10. Ví dụ điều tra xuyên ba nguồn
+## 10. Three-source investigation example
 
-Xét dữ liệu giả lập sau:
+Consider the synthetic dataset:
 
 ```text
 IdP:
@@ -319,23 +319,23 @@ EXEC-91 | 02:15:30 | connection=CONN-221 | effective_user=root
         | operation=service_restart | result=success
 ```
 
-Nếu nguồn và phạm vi các ID đã được xác minh, chuỗi liên kết là:
+Once sources and ID scopes are verified, the link chain is:
 
 ```text
 S-882 → U-142 → PS-481 → CONN-221 → EXEC-91
                          └────────→ A-702 / I-03
 ```
 
-Kết luận có căn cứ:
+Grounded conclusions:
 
-- `EXEC-91` được quan sát trong kết nối đã gắn với `PS-481`.
-- Phiên được mở bởi `U-142` dựa trên sự kiện xác thực `AUTH-17`.
-- Kết nối được gắn với tài khoản `TA-009` và tài sản `A-702/I-03`.
-- Tài khoản thực thi được điểm đích quan sát là `root`.
+- `EXEC-91` was observed in the connection bound to `PS-481`.
+- The session was opened by `U-142` based on authentication event `AUTH-17`.
+- The connection is bound to account `TA-009` and asset `A-702/I-03`.
+- The execution account observed by the target was `root`.
 
-Kết luận này chưa trả lời việc restart có đúng mục đích được phê duyệt hay không. Muốn đánh giá, cần đối chiếu request, phạm vi JIT/JEA và điều kiện công việc riêng.
+This conclusion does not yet answer whether the restart matched approved purpose. Evaluating that requires separately cross-checking the request, JIT/JEA scope, and work conditions.
 
-Bây giờ bỏ trường `connection` khỏi audit, đồng thời có thêm phiên `PS-482` dùng cùng `root` trên cùng máy trong thời gian đó. Khi ấy:
+Now remove the `connection` field from the audit, and add a concurrent session `PS-482` using the same `root` on the same host during that window. Then:
 
 ```yaml
 event_id: EXEC-91
@@ -346,11 +346,11 @@ candidate_sessions:
 reason: overlapping_sessions_without_execution_binding
 ```
 
-Không được giữ kết luận “U-142 thực hiện” chỉ vì phiên của người này xuất hiện trước trong dữ liệu.
+Do not retain the conclusion "U-142 performed it" simply because that person's session appeared earlier in the data.
 
-## 11. Thuật toán minh họa: ưu tiên bằng chứng, giữ mâu thuẫn
+## 11. Illustrative algorithm: prioritize evidence, preserve conflicts
 
-Pseudocode dưới đây mô tả cách ra quyết định, không phải cấu hình của một sản phẩm cụ thể.
+The pseudocode below describes decision logic, not configuration for a specific product.
 
 ```text
 function correlate(event):
@@ -393,13 +393,13 @@ function correlate(event):
     )
 ```
 
-Một ứng viên duy nhất không nhất thiết là một quan hệ được xác nhận. Có thể dữ liệu của các ứng viên khác đang bị thiếu. Vì vậy, thuật toán phân biệt `confirmed` với `inferred`.
+A single candidate is not necessarily a confirmed relationship. Data for other candidates may be missing. Thus, the algorithm distinguishes `confirmed` from `inferred`.
 
-Cũng không nên âm thầm bỏ một liên kết trực tiếp bị xung đột để chuyển xuống phương pháp suy luận yếu hơn rồi báo thành công. Xung đột là một thông tin cần điều tra.
+Nor should a conflicting direct link be silently dropped to fall back to a weaker inference method and report success. Conflicts are information needing investigation.
 
-## 12. Biểu diễn kết quả để người điều tra có thể kiểm chứng
+## 12. Representing results for investigator verification
 
-Một kết quả correlation tốt giữ được đường đi từ kết luận về nguồn.
+A good correlation output preserves the path from conclusion back to sources.
 
 ```yaml
 event_id: EXEC-91
@@ -427,116 +427,116 @@ correlation_rule_version: lab-rule-3
 evaluated_at: "2026-04-18T02:16:00Z"
 ```
 
-Có thể dùng các trạng thái như:
+States such as the following can be used:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| `confirmed` | Có chuỗi liên kết đáp ứng tiêu chí xác nhận đã công bố |
-| `inferred` | Có ứng viên phù hợp nhưng thiếu bằng chứng xác định |
-| `ambiguous` | Nhiều ứng viên còn hợp lệ |
-| `unresolved` | Chưa đủ dữ liệu để tạo liên kết có căn cứ |
-| `conflicted` | Các nguồn hoặc định danh tạo ra kết luận mâu thuẫn |
+| `confirmed` | A link chain exists meeting disclosed confirmation criteria |
+| `inferred` | A matching candidate exists yet lacks definitive binding evidence |
+| `ambiguous` | Multiple candidates remain valid |
+| `unresolved` | Insufficient data to form a grounded link |
+| `conflicted` | Sources or identifiers yield contradictory conclusions |
 
-Các trạng thái này là thiết kế minh họa, cần định nghĩa rõ khi triển khai. Không có một thang điểm confidence chung áp dụng đúng cho mọi hệ thống.
+These states are an illustrative design and need clear definitions on implementation. There is no universal confidence score scale valid for every system.
 
-Nếu sử dụng điểm số nội bộ, cần công bố các đặc trưng, hiệu chỉnh bằng tình huống đã xác minh và giữ các điều kiện chặn như sai tenant hoặc sai vòng đời. Không để điểm cộng từ nhiều tín hiệu yếu che lấp một mâu thuẫn mạnh.
+If internal scores are used, disclose features, calibrate against verified scenarios, and preserve blocking conditions such as wrong tenant or wrong lifecycle. Do not let additive points from weak signals mask a strong contradiction.
 
-Kết quả cũng phải thể hiện mức xác nhận theo từng cạnh. Có thể asset được xác định chắc chắn nhưng actor vẫn mơ hồ; một nhãn tổng duy nhất dễ che mất sự khác biệt đó.
+Results must also reflect confirmation level per edge. An asset may be firmly determined while the actor remains ambiguous; a single overall label easily hides that difference.
 
-## 13. Từ correlation đến phát hiện rủi ro trong PAM
+## 13. From correlation to risk detection in PAM
 
-Correlation giúp biến cảnh báo rời rạc thành một câu chuyện có thể điều tra. Một số câu hỏi có giá trị:
+Correlation turns scattered alerts into an investigable story. Valuable questions include:
 
-- Người nào thực hiện thao tác đặc quyền ngoài khoảng JIT được cấp?
-- Một chủ thể có đang truy cập đồng thời các tài sản nhạy cảm vượt phạm vi công việc?
-- Tài khoản dịch vụ có hoạt động tương tác trong khi thiết kế chỉ cho phép automation?
-- Một sự kiện trên tài sản nhạy cảm có bằng chứng thực thi nhưng thiếu liên kết với phiên PAM?
-- Một phiên được cấp quyền hạn chế có xuất hiện hoạt động dưới danh tính thực thi mạnh hơn phạm vi cho phép?
-- Có hoạt động tiếp diễn sau thu hồi quyền cần truy vết qua job hoặc tiến trình không?
+- Who performed privileged operations outside granted JIT intervals?
+- Is one subject concurrently accessing sensitive assets beyond work scope?
+- Is a service account acting interactively when design allows only automation?
+- Does an event on a sensitive asset have execution evidence yet lack linkage to a PAM session?
+- Does a session granted limited privileges exhibit activity under a stronger execution identity than permitted?
+- Is there ongoing activity post-revocation needing tracing via jobs or processes?
 
-Cần diễn giải cẩn thận trường hợp “không tìm thấy phiên PAM”. Điều này có thể là truy cập ngoài kiểm soát, nhưng cũng có thể do thiếu nguồn log, mất sự kiện hoặc sai lệch thời gian. Correlation phải đưa thông tin chất lượng dữ liệu vào cảnh báo.
+Interpret "no PAM session found" carefully. It may indicate uncontrolled access, yet may also result from missing log sources, dropped events, or time skew. Correlation must surface data-quality information inside alerts.
 
-Ví dụ:
-
-```text
-Phát hiện:
-Hoạt động đặc quyền trên A-702 chưa liên kết được với phiên PAM.
-
-Bối cảnh:
-Audit đích hoạt động bình thường.
-Nguồn PAM chậm 18 phút theo telemetry của pipeline.
-
-Trạng thái:
-Chờ đối soát nguồn PAM; chưa kết luận truy cập bypass.
-```
-
-Với hành động phản ứng tự động như chấm dứt phiên hoặc thu hồi quyền, cần chính sách riêng về độ tin cậy, mức ảnh hưởng và xử lý ngoại lệ. Một liên kết chỉ dựa trên IP dùng chung không đủ căn cứ để quy trách nhiệm chắc chắn cho một người.
-
-## 14. Sự kiện đến muộn, inventory sửa lại và khả năng tái lập
-
-Correlation không kết thúc ngay khi log đầu tiên đến. Nhật ký xác thực, proxy, inventory và audit đích có thể đến không cùng lúc.
-
-Nên phân biệt:
-
-- **Thời gian hiệu lực:** Quan hệ đúng trong thế giới vận hành vào lúc nào.
-- **Thời gian ghi nhận:** Hệ thống phân tích biết về quan hệ đó vào lúc nào.
-
-Ví dụ, ngày hôm sau inventory xác nhận IP đã chuyển từ `A-701` sang `A-702` lúc 02:05. Kết quả ban đầu có thể được đối soát lại, nhưng cần giữ dấu vết rằng kết luận đã thay đổi do bằng chứng mới.
-
-Một bản ghi cập nhật nên cho phép trả lời:
+Example:
 
 ```text
-Kết quả cũ: unresolved
-Kết quả mới: inferred → A-702/I-03
-Lý do: bổ sung lịch sử IP từ nguồn inventory
-Bằng chứng mới: INV-221
-Phiên bản quy tắc: lab-rule-3
-Thời điểm đánh giá lại: 2026-04-19T01:00:00Z
+Detection:
+Privileged activity on A-702 could not be linked to a PAM session.
+
+Context:
+Target audit is healthy.
+PAM source is lagging 18 minutes per pipeline telemetry.
+
+Status:
+Awaiting PAM source reconciliation; access bypass not yet concluded.
 ```
 
-Không sửa âm thầm kết luận đã dùng trong điều tra. Giữ phiên bản hoặc lịch sử thay đổi phù hợp với cơ chế lưu trữ, để có thể tái lập kết quả tại thời điểm báo cáo.
+For automated responses such as terminating sessions or revoking privileges, separate policies are required governing confidence, blast radius, and exception handling. A link based solely on a shared IP is insufficient grounds to attribute accountability to a person with certainty.
 
-Cơ chế xử lý sự kiện đến muộn cần có giới hạn và trách nhiệm rõ ràng. Khi dữ liệu vượt thời hạn đối soát thông thường, có thể đưa vào luồng điều tra hoặc chạy đối soát lịch sử được kiểm soát thay vì làm thay đổi vô hạn mọi cảnh báo cũ.
+## 14. Late events, inventory corrections, and reproducibility
 
-## 15. Chất lượng dữ liệu và quyền riêng tư
+Correlation does not finish the moment the first log arrives. Authentication logs, proxies, inventory, and target audits may arrive at different times.
 
-### 15.1. Đo khả năng phân giải, không chỉ số lượng cảnh báo
+Distinguish between:
 
-Các chỉ số hữu ích gồm tỷ lệ sự kiện có asset xác định, tỷ lệ có actor xác định, số trường hợp mơ hồ, tỷ lệ mâu thuẫn và độ trễ đến của từng nguồn.
+- **Valid time:** when the relationship was true in the operational world.
+- **Transaction/record time:** when the analysis system learned of that relationship.
 
-Mẫu số phải rõ. Ví dụ:
+For example, the next day inventory confirms the IP moved from `A-701` to `A-702` at 02:05. Initial results can be reconciled, yet a trail must remain showing the conclusion changed due to new evidence.
+
+An updated record should allow answering:
 
 ```text
-Tỷ lệ actor confirmed =
-  số sự kiện trong phạm vi có actor confirmed
-  / tổng số sự kiện đặc quyền trong phạm vi đủ điều kiện đánh giá
+Old result: unresolved
+New result: inferred → A-702/I-03
+Reason: supplemented IP history from inventory source
+New evidence: INV-221
+Rule version: lab-rule-3
+Re-evaluation timestamp: 2026-04-19T01:00:00Z
 ```
 
-Báo riêng số sự kiện bị loại vì thiếu dữ liệu. Nếu chỉ đo trên tập đã phân giải thành công, tỷ lệ cao có thể che lấp phần log chưa được xử lý.
+Do not silently edit conclusions already used in investigations. Retain versions or change history appropriate to the storage mechanism so results can be reproduced as of reporting time.
 
-Cần theo dõi theo tài sản, môi trường và nguồn. Một tỷ lệ tổng đẹp không thể hiện việc nhóm cơ sở dữ liệu quan trọng đang thiếu hoàn toàn session binding.
+Late-event handling needs clear bounds and accountability. When data exceeds normal reconciliation windows, route to an investigative queue or controlled historical reconciliation rather than endlessly mutating all old alerts.
 
-### 15.2. Không thu thập bí mật để làm giàu correlation
+## 15. Data quality and privacy
 
-Các trường cần thiết thường là ID, thời gian, quan hệ phiên, tài khoản và asset. Không cần đưa mật khẩu, token, private key hoặc toàn bộ đầu ra lệnh vào bảng liên kết.
+### 15.1. Measure resolution capability, not only alert counts
 
-Nếu nội dung lệnh có thể chứa bí mật hoặc dữ liệu cá nhân, cần áp dụng chính sách che thông tin và hạn chế truy cập tại nguồn hoặc trước khi đưa vào hệ thống phân tích. Giữ tham chiếu đến bằng chứng được kiểm soát thay vì nhân bản dữ liệu nhạy cảm vào nhiều chỉ mục.
+Useful metrics include share of events with resolved assets, share with resolved actors, ambiguous case count, conflict rate, and arrival latency per source.
 
-Việc che thông tin phải được ghi nhận để người điều tra hiểu giới hạn. Không gọi một bản sao đã biến đổi là bằng chứng nguyên vẹn nếu không có mô tả về cách biến đổi.
+Denominators must be explicit. For example:
 
-### 15.3. Kiểm soát chính dữ liệu correlation
+```text
+Confirmed actor rate =
+  in-scope events with confirmed actor
+  / total in-scope privileged events eligible for evaluation
+```
 
-Đồ thị người–tài khoản–tài sản có thể tiết lộ cấu trúc quyền đặc biệt và thói quen quản trị. Nên giới hạn truy cập theo nhiệm vụ, ghi audit việc tra cứu, bảo vệ tính toàn vẹn và áp dụng thời hạn lưu phù hợp.
+Report separately the number of events dropped due to missing data. Measuring only over successfully resolved sets yields high rates that mask unprocessed logs.
 
-Bảo vệ log và lịch sử mapping là một phần của PAM: nếu người tấn công có thể sửa quan hệ danh tính hoặc asset, họ có thể làm sai kết luận dù log lệnh vẫn tồn tại.
+Track by asset, environment, and source. A good aggregate rate hides the fact that a critical database group completely lacks session bindings.
 
-## 16. Thực hành bằng dữ liệu giả lập
+### 15.2. Do not collect secrets to enrich correlation
 
-Không cần chạy lệnh đặc quyền trên hệ thống thật để thực hành bài này. Có thể xây dựng bảng dữ liệu hoặc pseudocode với các bản ghi giả lập.
+Needed fields are typically IDs, timestamps, session relationships, accounts, and assets. There is no need to place passwords, tokens, private keys, or full command outputs into relationship tables.
 
-### 16.1. Bộ dữ liệu đầu vào
+If command contents may contain secrets or personal data, apply redaction policies and access restrictions at the source or before ingestion into analysis systems. Keep references to controlled evidence rather than replicating sensitive data across multiple indices.
 
-Tạo các tập logic sau trong bài thực hành:
+Redaction must be recorded so investigators understand limits. Never call a transformed copy intact evidence without describing the transformation.
+
+### 15.3. Protect correlation data itself
+
+The user–account–asset graph can reveal privilege structures and administrative habits. Restrict access on a need-to-know basis, audit lookups, protect integrity, and enforce appropriate retention periods.
+
+Protecting logs and mapping history is part of PAM: if an attacker can alter identity or asset relationships, they can falsify conclusions even while command logs remain intact.
+
+## 16. Practice with synthetic data
+
+You do not need to run privileged commands on live systems to practice this lesson. Build tables or pseudocode with synthetic records.
+
+### 16.1. Input dataset
+
+Create the following logical sets in the lab:
 
 ```text
 identity_alias:
@@ -553,64 +553,64 @@ asset_alias:
 
 target_events:
   E1 | 02:15 | CONN-221 | TA-009 | A-702/I-03
-  E2 | 02:16 | không có | TA-009 | 192.0.2.20
-  E3 | 01:40 | không có | TA-009 | 192.0.2.20
-  E4 | 02:03 | không có | TA-009 | 192.0.2.20
+  E2 | 02:16 | none     | TA-009 | 192.0.2.20
+  E3 | 01:40 | none     | TA-009 | 192.0.2.20
+  E4 | 02:03 | none     | TA-009 | 192.0.2.20
 ```
 
-Các khoảng thời gian thuộc cùng ngày và cùng timezone UTC; áp dụng quy ước khoảng nửa mở đã nêu.
+Intervals belong to the same day and UTC timezone; apply the half-open interval convention stated earlier.
 
-### 16.2. Kết quả cần đạt
+### 16.2. Expected results
 
-| Sự kiện | Kết quả tài sản | Kết quả chủ thể | Giải thích |
+| Event | Asset outcome | Subject outcome | Explanation |
 | --- | --- | --- | --- |
-| E1 | `A-702/I-03` | `U-142`, confirmed nếu binding được xác minh | Có kết nối cụ thể liên kết về phiên |
-| E2 | `A-702/I-03` | ambiguous giữa hai phiên | Cùng tài khoản, cùng đích, phiên chồng thời gian |
-| E3 | `A-701/I-01` | unresolved | IP lịch sử xác định asset, chưa có bằng chứng actor |
-| E4 | unresolved | unresolved | Nằm trong khoảng trống của lịch sử IP |
+| E1 | `A-702/I-03` | `U-142`, confirmed if binding verified | Specific connection links back to session |
+| E2 | `A-702/I-03` | `ambiguous` between two sessions | Same account, same target, overlapping session times |
+| E3 | `A-701/I-01` | `unresolved` | Historical IP identifies asset, no actor evidence yet |
+| E4 | `unresolved` | `unresolved` | Falls within gap in IP history |
 
-Không được gán `E3` cho tài sản hiện tại, và không được gán `E2` cho người có phiên mở gần nhất.
+Do not assign `E3` to the current asset, and do not assign `E2` to whichever person opened a session most recently.
 
-### 16.3. Thử các tình huống biên
+### 16.3. Test edge cases
 
-Bổ sung lần lượt các biến thể:
+Sequentially add these variants:
 
-1. Hai tenant có cùng `PS-481`: phải tách phạm vi, không nối xuyên tenant.
-2. Một event đến muộn: dùng thời điểm xảy ra để tra alias, giữ thời điểm nhận riêng.
-3. Hostname được tái sử dụng: phải phân biệt vòng đời tài sản.
-4. Người dùng đổi alias: log cũ vẫn quy về danh tính lịch sử đúng.
-5. Một event bị gửi lại: không đếm thành hoạt động mới.
-6. ID phiên trùng nhưng asset mâu thuẫn: đánh dấu conflicted hoặc lỗi nguồn theo hợp đồng.
-7. Job tiếp tục sau đóng phiên: chỉ liên kết về phiên nếu có chuỗi bằng chứng job/process.
-8. Nguồn PAM tạm mất: báo thiếu dữ liệu, không tự kết luận bypass.
+1. Two tenants share `PS-481`: must separate scopes, never join across tenants.
+2. One late-arriving event: use occurrence time to look up aliases, keep receive time separate.
+3. Hostname reused: must distinguish asset lifecycles.
+4. User changes alias: old logs still resolve to the right historical identity.
+5. One event resent: do not count as new activity.
+6. Matching session ID yet conflicting asset: mark `conflicted` or source error per contract.
+7. Job continues after session closes: link back to session only if a job/process evidence chain exists.
+8. PAM source temporarily lost: report missing data, do not assume bypass.
 
-Đầu ra của mỗi biến thể cần có tập ứng viên, lý do chọn hoặc không chọn, tham chiếu bằng chứng và giới hạn kết luận. Chỉ một cột `confidence=high` không đủ để kiểm tra cách hệ thống ra quyết định.
+Outputs for each variant must contain candidate set, selection or rejection rationale, evidence references, and conclusion limits. A single `confidence=high` column is insufficient to inspect how the system made decisions.
 
-## 17. Những lỗi thiết kế cần tránh
+## 17. Design mistakes to avoid
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Handling approach |
 | --- | --- | --- |
-| Dùng email hoặc hostname hiện tại để giải log quá khứ | Gán nhầm người hoặc tài sản | Dùng định danh có phạm vi và lịch sử alias |
-| Đồng nhất `root` với người mở phiên | Mất chuỗi nâng quyền và tài khoản dùng chung | Tách actor, tài khoản đích và danh tính thực thi |
-| Xem checkout secret là bằng chứng thực thi | Quy trách nhiệm vượt quá chứng cứ | Giữ checkout như một quan hệ cấp quyền hoặc cấp secret |
-| Nối theo IP và thời gian rồi chọn kết quả đầu | Tạo attribution sai khi phiên chồng nhau | Giữ tập ứng viên và yêu cầu bằng chứng bổ sung |
-| Gộp log nhận trễ theo ingest time | Liên kết nhầm phiên và alias | Dùng event time với thông tin đồng hồ |
-| Đếm dòng sau join | Phóng đại số thao tác | Đếm event ID theo quy tắc chống trùng |
-| Chỉ giữ kết luận cuối | Không tái lập được điều tra | Lưu phương pháp, nguồn, phiên bản và lịch sử thay đổi |
-| Đưa nguyên lệnh chứa secret vào mọi bảng | Mở rộng phạm vi lộ dữ liệu | Tối thiểu hóa dữ liệu và kiểm soát bằng chứng |
+| Using current email or hostname to resolve past logs | Misattributes person or asset | Use scoped identifiers and alias history |
+| Equating `root` with the session opener | Loses elevation chains and shared-account tracking | Separate actor, target account, and execution identity |
+| Treating secret checkout as execution proof | Attributes beyond evidence | Keep checkout as an authorization or secret-issuance relation |
+| Joining by IP and time then picking first result | Produces wrong attribution on overlapping sessions | Retain candidate sets and require supplemental evidence |
+| Joining late-arriving logs by ingest time | Links wrong sessions and aliases | Use event time with clock metadata |
+| Counting rows after joins | Inflates operation counts | Count event IDs under deduplication rules |
+| Retaining only final conclusions | Cannot reproduce investigations | Store method, source, version, and change history |
+| Putting raw secret-bearing commands into all tables | Expands data exposure surface | Minimize data and protect evidence |
 
-Một hệ thống correlation có ích không phải là hệ thống luôn tìm ra một người. Đó là hệ thống phân biệt được điều đã được chứng minh, điều đang được suy luận và điều cần thêm bằng chứng.
+A useful correlation system is not one that always finds a single person. It is one that distinguishes what is proven, what is inferred, and what needs additional evidence.
 
-## 18. Tự kiểm tra mức hiểu
+## 18. Self-check understanding
 
-Sau bài học, hãy tự giải thích các điểm sau bằng ví dụ:
+After this lesson, explain these points in your own words with examples:
 
-- Vì sao một câu lệnh chạy dưới `root` chưa xác định được người thực hiện?
-- Khi nào một asset ID cần đi kèm phạm vi và phiên bản vòng đời?
-- Tại sao phê duyệt JIT không chứng minh một thao tác cụ thể đã được thực hiện đúng mục đích?
-- Vì sao một ứng viên duy nhất vẫn có thể chỉ là inferred?
-- Khi IP được cấp lại, cần dùng thời điểm nào để tra lịch sử?
-- Hai phiên chồng nhau trên cùng tài khoản phải được biểu diễn thế nào nếu thiếu execution binding?
-- Cần giữ những thông tin nào để giải thích một kết luận đã thay đổi sau khi log đến muộn?
+- Why does a command running under `root` not identify the actor?
+- When must an asset ID be accompanied by scope and lifecycle version?
+- Why does JIT approval not prove a specific operation was performed within intended purpose?
+- Why can a single candidate still be only `inferred`?
+- When an IP is reassigned, which timestamp must be used to query history?
+- How must two overlapping sessions on the same account be represented if execution binding is missing?
+- What information must be kept to explain a conclusion that changed after late logs arrived?
 
-Trong PAM, user và asset correlation nối hành động đặc quyền với chuỗi danh tính, phiên, tài khoản và tài sản có hiệu lực tại thời điểm xảy ra. Giá trị của nó nằm ở khả năng cung cấp một kết luận có nguồn chứng minh và giới hạn rõ ràng, giúp điều tra hành vi, đánh giá least privilege, đối soát JIT/JEA và lưu bằng chứng có thể kiểm tra lại.
+In PAM, user and asset correlation connects privileged actions to the identity, session, account, and asset chains active at occurrence time. Its value lies in delivering conclusions with verifiable provenance and explicit limits, aiding behavioral investigation, least-privilege evaluation, JIT/JEA reconciliation, and auditable evidence retention.

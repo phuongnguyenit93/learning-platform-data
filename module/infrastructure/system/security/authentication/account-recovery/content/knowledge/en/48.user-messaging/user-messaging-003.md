@@ -1,226 +1,226 @@
 # Success message wording
 
-## 1. Thông báo thành công phải xác nhận đúng điều đã xảy ra
+## 1. A success message must confirm exactly what happened
 
-Trong khôi phục tài khoản, “thành công” có thể là đã tiếp nhận yêu cầu, đã xác minh một mã, đã đổi mật khẩu hoặc đã hoàn tất một quy trình phục hồi. Những kết quả đó có phạm vi khác nhau.
+In account recovery, “success” can mean a request was received, a code was verified, a password was changed, or a recovery workflow was completed. Those outcomes have different scopes.
 
-Success message wording là cách diễn đạt thông báo để người dùng biết **thao tác nào đã hoàn tất, điều đó có nghĩa gì và họ cần làm gì tiếp theo**. Câu chữ phải dựa trên trạng thái được máy chủ xác nhận, thay vì suy từ việc người dùng bấm nút hoặc nhận HTTP response không có lỗi mạng.
+Success message wording is how you phrase a message so the user knows **which operation completed, what it means, and what they need to do next**. Wording must be based on server-confirmed state, rather than inferred from the user clicking a button or receiving an HTTP response without network error.
 
-Ví dụ:
+For example:
 
-> Mật khẩu đã được cập nhật. Hãy đăng nhập bằng mật khẩu mới và hoàn tất các bước xác thực được yêu cầu.
+> Password updated. Please sign in with your new password and complete the required verification steps.
 
-Thông báo này cụ thể hơn “Thành công!”, đồng thời không khẳng định người dùng đã đăng nhập, MFA đã được đặt lại hoặc mọi phiên cũ đã kết thúc.
+This message is more specific than “Success!”, while not claiming the user is already signed in, MFA was reset, or all old sessions have ended.
 
-Trong module phục hồi mật khẩu, MFA, passkey và thiết bị xác thực, một thông báo đúng còn giúp người dùng phát hiện thay đổi ngoài ý muốn. Tuy nhiên, nó không được tiết lộ bí mật hoặc xác nhận thông tin tài khoản cho người chưa có quyền xem.
+In password, MFA, passkey, and authentication device recovery modules, an accurate message also helps users detect unintended changes. However, it must not disclose secrets or confirm account details to viewers without permission.
 
-**Phạm vi minh họa:** tên trạng thái, message key, mẫu câu và mã Java trong bài là thiết kế học tập. Chúng cần được gắn với workflow và trạng thái thực tế của từng dịch vụ.
+**Illustrative scope:** state names, message keys, sample sentences, and Java code in this lesson are educational designs. They must be bound to the actual workflow and states of each service.
 
-## 2. Phân biệt thành công của từng bước với hoàn tất toàn bộ phục hồi
+## 2. Distinguishing step success from full recovery completion
 
-| Sự kiện đã được xác nhận | Có thể nói | Chưa được suy ra |
+| Confirmed event | What can be stated | What must not be inferred |
 | --- | --- | --- |
-| Yêu cầu công khai được tiếp nhận | Đã tiếp nhận yêu cầu; hướng dẫn sẽ được gửi nếu đủ điều kiện | Tài khoản tồn tại hoặc email đã được gửi thành công |
-| Mã được chấp nhận cho một bước | Bước xác minh này đã hoàn tất | Danh tính đã được xác minh đầy đủ cho mọi thao tác |
-| Mật khẩu mới đã được lưu | Mật khẩu đã được cập nhật | Người dùng đã đăng nhập hoặc mọi yếu tố khác đã thay đổi |
-| Phương thức xác thực mới đã được liên kết | Đã thêm phương thức xác thực mới | Phương thức cũ đã bị gỡ nếu chưa thực hiện |
-| Passkey mới đã được đăng ký | Passkey mới đã được thêm | Tất cả passkey cũ đã vô hiệu |
-| Các yêu cầu phục hồi bắt buộc đã hoàn tất | Quy trình phục hồi đã hoàn tất | Mọi dữ liệu hoặc hoạt động trước đây đều an toàn |
-| Yêu cầu kết thúc phiên đã được xếp hàng | Đang xử lý việc kết thúc các phiên thuộc phạm vi đã chọn | Mọi phiên đã mất hiệu lực trên toàn hệ thống |
+| Public request received | Request received; instructions will be sent if eligible | Account exists or email was sent successfully |
+| Code accepted for one step | This verification step is complete | Identity is fully verified for all operations |
+| New password saved | Password updated | User is signed in or all other factors changed |
+| New authentication method linked | New authentication method added | Old method was removed if not performed |
+| New passkey registered | New passkey added | All old passkeys are invalidated |
+| Required recovery requirements met | Recovery process completed | All prior data or activity is safe |
+| Session termination request queued | Processing termination of sessions in the selected scope | All sessions are invalidated system-wide |
 
-Mỗi thông báo nên gắn với một mốc có ý nghĩa đối với người dùng. Tránh để cùng một câu “Tài khoản đã được khôi phục” xuất hiện sau cả bước gửi email, nhập OTP và đổi mật khẩu.
+Each message should tie to a meaningful milestone for the user. Avoid having the exact same sentence “Account recovered” appear after sending the email, entering an OTP, and changing the password.
 
-### 2.1. Tiếp nhận yêu cầu công khai không xác nhận tài khoản
+### 2.1. Public request intake does not confirm the account
 
-Ở bước nhập email hoặc tên đăng nhập, có thể dùng:
+At the email or username entry step, you can use:
 
-> Đã tiếp nhận yêu cầu. Nếu thông tin phù hợp với một tài khoản và có phương thức khôi phục khả dụng, hướng dẫn sẽ được gửi qua kênh đã đăng ký.
+> Request received. If the information matches an account and an available recovery method exists, instructions will be sent via the registered channel.
 
-Không nên viết “Chúng tôi đã gửi mã tới email của bạn” khi chưa xác nhận việc gửi hoặc khi thông báo đó tạo khác biệt giữa tài khoản tồn tại và không tồn tại.
+Do not write “We sent a code to your email” before confirming delivery or when that message creates a difference between existing and non-existing accounts.
 
-OWASP khuyến nghị phản hồi khởi tạo quên mật khẩu nhất quán cho tài khoản có tồn tại và không tồn tại, đồng thời tránh chênh lệch thời gian dễ dùng để dò tài khoản. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request)
+OWASP recommends consistent forgot-password initiation responses for existing and non-existing accounts, while avoiding timing differences that can easily be used to enumerate accounts. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request)
 
-### 2.2. Xác minh một bằng chứng không mở mọi quyền
+### 2.2. Verifying one piece of evidence does not open all permissions
 
-Một mã email được chấp nhận có thể chỉ cho phép tiếp tục đặt lại mật khẩu trong hồ sơ hiện tại. Câu “Danh tính của bạn đã được xác minh” có thể khiến người dùng hoặc nhân viên hỗ trợ hiểu quá mức.
+An accepted email code may only allow continuing a password reset in the current case. The sentence “Your identity has been verified” can cause users or support staff to over-interpret.
 
-Cách diễn đạt hẹp hơn:
+Narrower phrasing:
 
-> Bước xác minh này đã hoàn tất. Hãy tiếp tục theo hướng dẫn để xử lý yêu cầu khôi phục.
+> This verification step is complete. Follow the instructions to handle your recovery request.
 
-Nếu còn bước bổ sung bắt buộc, nói rõ bước đó thay vì tạo cảm giác quy trình đã xong.
+If additional required steps remain, state them clearly rather than giving the impression the process is finished.
 
-## 3. Cấu trúc một thông báo thành công dễ hiểu
+## 3. Structure of an easy-to-understand success message
 
-Một thông báo thường cần ba thành phần, thêm thành phần thứ tư khi có ý nghĩa bảo mật:
+A message typically needs three components, plus a fourth when security-relevant:
 
 ~~~text
-Kết quả chính: Điều gì đã hoàn tất?
-Bước tiếp theo: Người dùng nên thực hiện hành động nào?
-Phạm vi cần lưu ý: Có phần nào vẫn đang xử lý hoặc chưa được thay đổi?
-Hỗ trợ sự cố: Nếu không phải người dùng thực hiện thì cần làm gì?
+Primary outcome: What has been completed?
+Next step: What action should the user take?
+Scope to note: Is anything still processing or unchanged?
+Incident support: What to do if the user did not perform this?
 ~~~
 
-Không phải màn hình nào cũng cần đủ bốn phần. Một màn hình trung gian có thể chỉ cần kết quả và nút tiếp tục; thông báo đổi credential nên cung cấp đường xử lý thay đổi trái phép.
+Not every screen needs all four parts. An intermediate screen may only need the outcome and a continue button; credential-change notifications should provide a path to handle unauthorized changes.
 
-Ví dụ màn hình sau đặt lại mật khẩu:
+Example screen after password reset:
 
-> **Mật khẩu đã được cập nhật.**  
-> Hãy đăng nhập bằng mật khẩu mới và hoàn tất các bước xác thực được yêu cầu.  
-> Nếu bạn không thực hiện thay đổi này, hãy mở quy trình bảo vệ tài khoản.
+> **Password updated.**  
+> Sign in with your new password and complete the required verification steps.  
+> If you did not make this change, open the account protection workflow.
 
-Chỉ thêm “Các phiên đăng nhập trước đã kết thúc” khi backend có đủ căn cứ về phạm vi và hiệu lực của việc kết thúc đó.
+Add “Previous sign-in sessions have ended” only when the backend has sufficient grounds regarding the scope and effectiveness of that termination.
 
-### 3.1. Nêu hành động bằng động từ cụ thể
+### 3.1. State actions with specific verbs
 
-Các câu “Đã cập nhật mật khẩu”, “Đã thêm passkey mới” hoặc “Đã hoàn tất bước xác minh” giúp người dùng hiểu kết quả hơn các câu như “Xử lý thành công” hay “Mọi thứ đã ổn”.
+Phrases like “Password updated”, “New passkey added”, or “Verification step completed” help users understand the outcome better than “Processed successfully” or “Everything is set”.
 
-Dùng từ ngữ phù hợp với đối tượng học hoặc sử dụng dịch vụ. Trên giao diện, “phiên đăng nhập” thường dễ hiểu hơn “session”, còn “phương thức xác thực” dễ hiểu hơn “authenticator binding”.
+Use terminology suitable for the audience learning or using the service. In the UI, “sign-in session” is often easier to understand than “session”, and “authentication method” is easier to understand than “authenticator binding”.
 
-### 3.2. Không để lời khen làm mờ thông tin
+### 3.2. Do not let praise obscure information
 
-Một lời chúc ngắn không có vấn đề nếu kết quả vẫn rõ. Tuy nhiên, thông báo kiểu “Tuyệt vời! Bạn đã hoàn toàn an toàn!” đưa ra bảo đảm quá rộng.
+A brief congratulatory word is fine if the outcome remains clear. However, a message like “Great! You are completely safe!” makes an overly broad guarantee.
 
-Sau một thay đổi, hệ thống thường chỉ biết một tập thao tác đã thành công. Nó không thể chỉ từ đó bảo đảm không còn phiên bị chiếm quyền, email phục hồi không bị thay đổi hoặc thiết bị không có phần mềm độc hại.
+After a change, the system typically only knows that a set of operations succeeded. It cannot guarantee from that alone that no compromised sessions remain, no recovery email was altered, or no malware is on the device.
 
-## 4. Mẫu câu theo tình huống phục hồi
+## 4. Sample phrasing by recovery scenario
 
-| Tình huống | Mẫu câu phù hợp | Điều kiện trước khi hiển thị |
+| Scenario | Suitable phrasing | Precondition before display |
 | --- | --- | --- |
-| Hoàn tất bước xác minh | Bước xác minh đã hoàn tất. Hãy tiếp tục theo hướng dẫn. | Bằng chứng đã được chấp nhận cho bước đó |
-| Đổi mật khẩu | Mật khẩu đã được cập nhật. Hãy đăng nhập bằng mật khẩu mới. | Thay đổi đã được commit và đường đăng nhập phù hợp |
-| Thêm phương thức MFA mới | Đã thêm phương thức xác thực mới. | Việc liên kết đã được xác nhận |
-| Thay thế phương thức MFA cũ | Phương thức xác thực mới đã được thiết lập; phương thức cũ được chọn đã bị gỡ. | Cả hai thao tác trong phạm vi được chọn đã hoàn tất |
-| Thêm passkey | Passkey mới đã được thêm vào tài khoản. | Máy chủ đã xác minh và lưu liên kết credential mới |
-| Lưu lựa chọn kết thúc phiên | Đã tiếp nhận yêu cầu kết thúc các phiên đã chọn. | Mới tiếp nhận hoặc xếp hàng yêu cầu |
-| Hoàn tất phục hồi | Các bước phục hồi yêu cầu đã hoàn tất. Hãy đăng nhập theo hướng dẫn. | Mọi điều kiện hoàn tất của workflow đã đạt |
-| Khôi phục sau sự cố chiếm quyền | Các thay đổi khôi phục đã hoàn tất. Hãy kiểm tra lại cài đặt bảo mật và hoạt động gần đây. | Những thay đổi được nêu đã thực hiện, còn hướng dẫn rà soát phù hợp |
+| Verification step completed | Verification step completed. Continue following the instructions. | Evidence accepted for that step |
+| Password changed | Password updated. Sign in with your new password. | Change committed and appropriate sign-in path available |
+| New MFA method added | New authentication method added. | Binding confirmed |
+| Old MFA method replaced | New authentication method configured; selected old method removed. | Both operations in the selected scope completed |
+| Passkey added | New passkey added to your account. | Server verified and saved the new credential binding |
+| Session termination choice saved | Request to end selected sessions received. | Request only received or queued |
+| Recovery completed | Required recovery steps completed. Sign in as instructed. | All workflow completion criteria met |
+| Recovery after compromise incident | Recovery changes completed. Review your security settings and recent activity. | Stated changes executed, with appropriate review guidance |
 
-Các mẫu này cần được điều chỉnh theo khả năng thực tế của sản phẩm. Nếu không có trang hoạt động gần đây, không hướng người dùng tới một chức năng không tồn tại.
+These templates must be adapted to the product's actual capabilities. If there is no recent activity page, do not direct users to a non-existent feature.
 
-### 4.1. Sau thay mật khẩu vẫn có thể cần MFA
+### 4.1. MFA may still be required after a password change
 
-Đổi mật khẩu không có nghĩa gỡ MFA. Nếu tài khoản vẫn yêu cầu yếu tố thứ hai, bước tiếp theo nên nêu rằng đăng nhập còn có bước xác thực được yêu cầu.
+Changing a password does not mean removing MFA. If the account still requires a second factor, the next step should state that sign-in still includes required verification steps.
 
-OWASP khuyến nghị sau khi đặt mật khẩu mới, người dùng đăng nhập bằng cơ chế thông thường thay vì tự động được đăng nhập từ luồng reset. [OWASP Forgot Password Cheat Sheet, User Resets Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#user-resets-password)
+OWASP recommends that after setting a new password, users sign in through the normal mechanism rather than being automatically logged in from the reset flow. [OWASP Forgot Password Cheat Sheet, User Resets Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#user-resets-password)
 
-Nếu người dùng đang khôi phục cả mật khẩu lẫn MFA, không đưa họ tới một nút đăng nhập hứa hẹn hoàn tất trong khi workflow vẫn đang chờ thiết lập yếu tố mới.
+If the user is recovering both password and MFA, do not take them to a sign-in button promising completion while the workflow is still waiting to set up a new factor.
 
-### 4.2. Thêm mới khác với thay thế
+### 4.2. Adding is different from replacing
 
-“Passkey đã được thêm” không nói rằng mọi passkey cũ đã bị thu hồi. Nếu chính sách cho phép nhiều passkey, đây là mô tả chính xác.
+“Passkey added” does not say that all old passkeys were revoked. If policy allows multiple passkeys, this is the accurate description.
 
-Chỉ dùng câu “Passkey cũ đã bị gỡ” cho đúng credential mà backend đã gỡ thành công. Không suy ra trạng thái toàn tài khoản từ thao tác trên một credential.
+Use “Old passkey removed” only for the exact credential the backend successfully removed. Do not infer account-wide status from an operation on a single credential.
 
-Tương tự, việc thiết lập TOTP mới không tự chứng minh các recovery code cũ đã bị vô hiệu. Nếu bộ mã được thay, cần xác nhận riêng theo trạng thái của bộ mã đó.
+Similarly, setting up a new TOTP does not by itself prove old recovery codes were invalidated. If the code set was replaced, confirm it separately based on the state of that code set.
 
-## 5. Thành công phải dựa trên trạng thái máy chủ
+## 5. Success must be based on server state
 
-Không hiển thị thành công chỉ vì:
+Do not display success solely because:
 
-- Validation trên trình duyệt đã qua.
-- Request đã được gửi.
-- Một tác vụ đã được xếp hàng.
-- Máy chủ trả 202 Accepted cho thao tác còn xử lý.
-- Trình duyệt chuyển sang một URL chứa success=true.
-- Request timeout nhưng người dùng đã bấm nút trước đó.
+- Browser validation passed.
+- The request was sent.
+- A job was queued.
+- The server returned 202 Accepted for an operation still processing.
+- The browser navigated to a URL containing success=true.
+- The request timed out, yet the user clicked the button earlier.
 
-Một luồng đồng bộ có thể đi qua:
+A synchronous flow might go through:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant F as Giao diện
-    participant R as Dịch vụ phục hồi
-    participant D as Kho dữ liệu
-    U->>F: Xác nhận thay đổi
-    F->>R: Gửi yêu cầu cùng ngữ cảnh phục hồi
-    R->>R: Kiểm tra quyền, bằng chứng và trạng thái
-    R->>D: Lưu thay đổi và hoàn tất bước liên quan
-    D-->>R: Xác nhận commit
-    R-->>F: Kết quả đã xác nhận trong phạm vi được phép
-    F-->>U: Thông báo đúng thao tác và bước tiếp theo
+    participant U as User
+    participant F as UI
+    participant R as Recovery Service
+    participant D as Data Store
+    U->>F: Confirm change
+    F->>R: Send request with recovery context
+    R->>R: Verify permissions, evidence, and state
+    R->>D: Save change and complete related step
+    D-->>R: Confirm commit
+    R-->>F: Confirmed result within permitted scope
+    F-->>U: Message exact operation and next step
 ~~~
 
-Thông báo không thay thế kiểm tra token một lần, thời hạn hoặc quyền thực hiện thao tác. Những kiểm tra đó diễn ra trên backend trước khi thay đổi được thực hiện.
+The message does not replace one-time token checks, expiration checks, or authorization checks. Those checks occur on the backend before the change is applied.
 
-### 5.1. Khi request timeout, kết quả có thể chưa biết
+### 5.1. When a request times out, the outcome may be unknown
 
-Timeout ở client không chứng minh thao tác thất bại. Backend có thể đã commit nhưng response không tới được người dùng.
+A client timeout does not prove the operation failed. The backend may have committed, but the response did not reach the user.
 
-Có thể dùng:
+You can use:
 
-> Chưa thể xác nhận kết quả của yêu cầu này. Hãy kiểm tra trạng thái theo hướng dẫn trước khi thực hiện lại.
+> Unable to confirm the result of this request yet. Check the status as instructed before trying again.
 
-Hệ thống cần cách đối chiếu kết quả trong ngữ cảnh được phép và cơ chế chống thực hiện trùng phù hợp. Không để nút thử lại tự tạo một thay đổi credential khác mà không kiểm tra kết quả trước đó.
+The system needs a way to reconcile the outcome in an authorized context and an appropriate deduplication mechanism. Do not let a retry button automatically create another credential change without checking the prior outcome.
 
-Idempotency key, nếu được dùng, cần gắn với chủ thể hoặc hồ sơ và thao tác thích hợp. Biết mã operation không phải quyền đọc kết quả hoặc thay credential.
+An idempotency key, if used, needs to be bound to the appropriate subject or case and operation. Knowing an operation ID is not permission to read the outcome or change credentials.
 
-### 5.2. Tách thành công chính khỏi tác vụ phụ
+### 5.2. Separating primary success from side tasks
 
-Sau đổi mật khẩu, gửi thông báo có thể là tác vụ bất đồng bộ. Nếu mật khẩu đã đổi nhưng email đang chờ gửi, không nói “Chưa đổi mật khẩu” chỉ vì hệ thống gửi thư chậm.
+After a password change, sending a notification may be an asynchronous task. If the password changed but the email is waiting to send, do not say “Password not changed” just because the mail system is slow.
 
-Cách trình bày phải phản ánh từng kết quả:
+The presentation must reflect each outcome:
 
 ~~~text
-Mật khẩu: đã cập nhật.
-Thông báo bảo mật: đang được xử lý.
-Kết thúc phiên: trạng thái theo phạm vi đã chọn.
+Password: updated.
+Security notification: processing.
+Session termination: status per selected scope.
 ~~~
 
-Không đưa chi tiết kỹ thuật như tên queue, outbox hoặc mã lỗi nhà cung cấp vào giao diện khi chúng không giúp người dùng quyết định bước tiếp theo.
+Do not put technical details like queue names, outbox, or provider error codes in the UI when they do not help the user decide the next step.
 
-## 6. Diễn đạt đúng phạm vi session và đăng nhập
+## 6. Expressing session and sign-in scope accurately
 
-Câu “Đã đăng xuất khỏi mọi thiết bị” đòi hỏi hiểu rõ phạm vi thực thi. Một ứng dụng có thể quản lý session cục bộ nhưng không tự kết thúc mọi session tại identity provider hoặc mọi ứng dụng liên kết.
+Saying “Signed out of all devices” requires understanding the actual execution scope. An application might manage local sessions without automatically ending every session at the identity provider or every linked app.
 
-Cần phân biệt:
+Distinguish:
 
-| Trạng thái thực tế | Cách diễn đạt phù hợp |
+| Actual state | Appropriate phrasing |
 | --- | --- |
-| Đã kết thúc session hiện tại | Bạn đã đăng xuất khỏi phiên này |
-| Đã vô hiệu các session do dịch vụ quản lý trong phạm vi xác định | Các phiên thuộc phạm vi được nêu đã bị vô hiệu |
-| Mới gửi lệnh thu hồi sang hệ thống khác | Yêu cầu kết thúc phiên đang được xử lý |
-| Còn độ trễ hiệu lực hoặc chưa xác nhận được | Chưa thông báo rằng mọi phiên đã kết thúc |
-| Chưa xử lý session | Chỉ xác nhận thay đổi credential đã hoàn tất |
+| Current session ended | You have signed out of this session |
+| Service-managed sessions in a defined scope invalidated | Sessions in the stated scope have been invalidated |
+| Revocation command only sent to another system | Request to end sessions is processing |
+| Propagation delay remains or unconfirmed | Do not announce that all sessions have ended |
+| Sessions not yet handled | Confirm only that the credential change completed |
 
-Thay mật khẩu không tự bảo đảm các access token hoặc refresh token đã mất hiệu lực. Lời thông báo phải bám vào cơ chế đã thực thi, không dựa vào kỳ vọng của người viết nội dung.
+Changing a password does not automatically guarantee that access tokens or refresh tokens are invalidated. The message must stick to the enforced mechanism, not the copywriter's expectations.
 
-Nếu việc hạn chế phiên là điều kiện an toàn bắt buộc của workflow, backend cần giữ đúng điều kiện đó trước khi cấp quyền sử dụng tiếp. Không dùng câu “đang xử lý” để che việc cấp quyền quá sớm.
+If restricting sessions is a mandatory security condition of the workflow, the backend must enforce that condition before granting further usage rights. Do not use “processing” to mask granting permissions too early.
 
-Không hiển thị “Bạn đã đăng nhập” nếu hệ thống chỉ tạo phiên phục hồi giới hạn. Phiên giới hạn có thể chỉ được dùng cho một số bước xác minh hoặc thiết lập credential.
+Do not display “You are signed in” if the system only created a restricted recovery session. A restricted session may only be usable for certain verification steps or credential setup.
 
-## 7. Bảo vệ quyền riêng tư trong màn hình và thông báo gửi ra ngoài
+## 7. Protecting privacy in screens and outbound notifications
 
-Mức chi tiết tùy thuộc người xem đã có quyền đối với hồ sơ hay chưa. Trước khi hiển thị kết quả thay đổi, backend phải kiểm tra quyền xem đúng đối tượng, không chỉ thấy operationId trong URL.
+The level of detail depends on whether the viewer has permission for the case. Before showing change results, the backend must verify view permission for the right subject, not merely see an operationId in the URL.
 
-Thông báo thành công không nên chứa:
+Success messages should not contain:
 
-- Mật khẩu mới hoặc một phần mật khẩu.
-- OTP, seed TOTP, recovery code hoặc private key.
-- Reset token, cookie hoặc liên kết còn có thể cấp quyền ngoài mục đích cần thiết.
-- Toàn bộ thông tin giấy tờ, số điện thoại hoặc email không cần thiết.
-- Trọng số, ngưỡng và tín hiệu phát hiện gian lận nội bộ.
+- The new password or part of the password.
+- OTPs, TOTP seeds, recovery codes, or private keys.
+- Reset tokens, cookies, or links that can still grant privileges beyond the needed purpose.
+- Full ID document details, phone numbers, or unnecessary email addresses.
+- Internal fraud detection weights, thresholds, and signals.
 
-Một màn hình thành công thường chỉ cần kết quả, bước tiếp theo và đường báo thay đổi trái phép. Không đưa thêm danh sách phương thức xác thực đã đăng ký chỉ để trấn an.
+A success screen typically only needs the outcome, next step, and a path to report unauthorized changes. Do not include a list of registered authentication methods just for reassurance.
 
-### 7.1. Thông báo bảo mật cần cho phép phát hiện thay đổi trái phép
+### 7.1. Security notifications must enable detecting unauthorized changes
 
-NIST SP 800-63B-4 yêu cầu thông báo khi phục hồi tài khoản xảy ra và yêu cầu hướng dẫn rõ cách liên hệ nếu người nhận phủ nhận sự kiện, trong phạm vi áp dụng của hướng dẫn. [NIST SP 800-63B-4, Account Notifications](https://pages.nist.gov/800-63-4/sp800-63b.html#account-notifications)
+NIST SP 800-63B-4 requires notification when account recovery occurs and requires clear instructions on how to make contact if the recipient repudiates the event, within the scope of applicability of the guidance. [NIST SP 800-63B-4, Account Notifications](https://pages.nist.gov/800-63-4/sp800-63b.html#account-notifications)
 
-Một mẫu nội dung gửi qua kênh đã được chọn đúng chính sách:
+A sample message sent via a policy-selected channel:
 
-> Mật khẩu tài khoản của bạn đã được cập nhật vào thời điểm được ghi nhận. Nếu bạn không thực hiện thay đổi này, hãy truy cập ứng dụng hoặc trang bảo mật chính thức để báo cáo và nhận hướng dẫn.
+> Your account password was updated at the recorded time. If you did not make this change, open the official app or security page to report it and get instructions.
 
-Không gửi mật khẩu trong email. OWASP cũng khuyến nghị thông báo việc reset mà không gửi giá trị mật khẩu. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#user-resets-password)
+Do not send passwords in emails. OWASP also recommends notifying of the reset without sending the password value. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#user-resets-password)
 
-Không mặc nhiên gửi mọi thông báo tới địa chỉ mới mà người đang phục hồi vừa nhập. Việc chọn người nhận phải theo chính sách và trạng thái kênh, đặc biệt khi nghi ngờ chiếm quyền.
+Do not automatically send all notifications to a new address the person recovering just entered. Recipient selection must follow policy and channel state, especially when compromise is suspected.
 
-Trên màn hình khóa hoặc notification preview, dùng mức chi tiết phù hợp. Nội dung đầy đủ có thể yêu cầu mở ứng dụng và xác thực theo phạm vi cần thiết.
+On lock screens or notification previews, use an appropriate level of detail. Full content may require opening the app and authenticating within the necessary scope.
 
-## 8. Ví dụ Java: ánh xạ kết quả sang message key
+## 8. Java example: mapping outcomes to message keys
 
-Ví dụ sau chỉ tạo nội dung trình bày từ kết quả nghiệp vụ đã được chuẩn hóa. Nó không xác minh token, không đổi mật khẩu và không cấp session. Record yêu cầu Java 16 trở lên.
+The following example only builds presentation content from a normalized business outcome. It does not verify tokens, change passwords, or issue sessions. Records require Java 16 or later.
 
 ~~~java
 import java.util.Objects;
@@ -302,36 +302,36 @@ public final class RecoverySuccessMessages {
 }
 ~~~
 
-Result phải do backend tạo từ kết quả thực tế sau kiểm tra trạng thái. Không nhận outcome=COMMITTED từ client rồi dùng để tạo thông báo.
+Result must be created by the backend from the actual outcome after state verification. Do not accept outcome=COMMITTED from the client and use it to build messages.
 
-renderAuthorizedResult không tự kiểm tra quyền. Lớp gọi nó phải xác minh người xem có quyền đối với đúng hồ sơ hoặc thao tác trước khi lấy kết quả.
+renderAuthorizedResult does not check permissions itself. Its caller must verify that the viewer has permission for the exact case or operation before retrieving the result.
 
-Các message key là định danh nội dung, không phải điều kiện cấp quyền. Backend không được lấy showSuccessStyle=true làm lý do cho phép đăng nhập hoặc thay một yếu tố khác.
+Message keys are content identifiers, not authorization conditions. The backend must not treat showSuccessStyle=true as grounds to allow sign-in or change another factor.
 
-Ví dụ cố ý không tuyên bố gì về session hoặc việc gỡ authenticator cũ. Nếu giao diện cần các thông tin đó, bổ sung kết quả có phạm vi rõ ràng đã được xác nhận, thay vì suy từ effect.
+The example intentionally asserts nothing about sessions or removing old authenticators. If the UI needs that information, add clearly scoped, confirmed outcomes rather than inferring from effect.
 
-RECOVERY_COMPLETED chỉ được tạo khi các yêu cầu hoàn tất của workflow đã đạt. Nó không bảo đảm tài khoản không còn mọi loại rủi ro.
+RECOVERY_COMPLETED is produced only when the workflow's completion requirements have been met. It does not guarantee the account is free of all kinds of risk.
 
-## 9. Hiển thị để người dùng thực sự nhận biết kết quả
+## 9. Displaying so users actually perceive the outcome
 
-Một thông báo đúng nhưng biến mất quá nhanh hoặc chỉ hiển thị bằng màu sắc vẫn khó sử dụng.
+An accurate message that disappears too quickly or is indicated only by color remains hard to use.
 
-Các nguyên tắc trình bày:
+Presentation principles:
 
-- Đặt kết quả chính ở vị trí dễ nhận thấy gần bước vừa hoàn tất.
-- Dùng văn bản rõ ràng, không chỉ biểu tượng dấu tích hoặc màu xanh.
-- Đặt tên nút theo hành động như “Đăng nhập” hoặc “Tiếp tục xác minh”.
-- Giữ hướng dẫn đủ lâu để người dùng đọc và thực hiện.
-- Tránh tự chuyển trang trước khi người dùng kịp biết kết quả.
-- Không dùng thông báo bật lên nhỏ làm nơi duy nhất chứa hướng dẫn xử lý thay đổi trái phép.
+- Place the primary outcome in a noticeable spot near the step just completed.
+- Use clear text, not only a checkmark icon or green color.
+- Name buttons after actions such as “Sign in” or “Continue verification”.
+- Keep instructions visible long enough for users to read and act.
+- Avoid auto-redirecting before the user has time to perceive the outcome.
+- Do not use a small toast popup as the sole place containing instructions for handling unauthorized changes.
 
-W3C giải thích rằng status message động không nhận focus cần có vai trò hoặc thuộc tính để công nghệ hỗ trợ nhận biết và thông báo cho người dùng. role=status là một kỹ thuật phù hợp với nhiều thông báo thành công. [W3C Understanding WCAG 2.2, Status Messages](https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html)
+W3C explains that dynamic status messages not receiving focus need a role or attribute so assistive technologies can recognize and announce them to users. role=status is a suitable technique for many success messages. [W3C Understanding WCAG 2.2, Status Messages](https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html)
 
-Ví dụ vùng thông báo được đặt sẵn trên trang và cập nhật sau khi nhận kết quả:
+Example status region pre-placed on the page and updated after receiving the result:
 
 ~~~html
 <div id="recovery-status" role="status" aria-atomic="true"></div>
-<a id="next-step" href="/login" hidden>Đăng nhập</a>
+<a id="next-step" href="/login" hidden>Sign in</a>
 ~~~
 
 ~~~javascript
@@ -341,69 +341,69 @@ if (
   authorizedResult.effect === "PASSWORD_UPDATED"
 ) {
   document.getElementById("recovery-status").textContent =
-    "Mật khẩu đã được cập nhật. Hãy đăng nhập và hoàn tất " +
-    "các bước xác thực được yêu cầu.";
+    "Password updated. Please sign in and complete " +
+    "the required verification steps.";
 
   document.getElementById("next-step").hidden = false;
 }
 ~~~
 
-Đường /login chỉ là ví dụ. Ứng dụng cần dùng route chính thức và không lấy URL điều hướng tùy ý từ dữ liệu không tin cậy.
+The /login path is only an example. The application needs to use an official route and must not take arbitrary navigation URLs from untrusted data.
 
-Dùng textContent cho văn bản không cần HTML giúp tránh chèn markup ngoài ý muốn. Không đưa giá trị người dùng vừa nhập vào thông báo theo dạng HTML không được xử lý.
+Using textContent for text that does not need HTML helps avoid unintended markup injection. Do not insert user-entered values into messages as unescaped HTML.
 
-Ví dụ trên không thay thế quản lý các trạng thái đang xử lý, chưa biết kết quả và bị từ chối. Mỗi trạng thái cần thông báo phù hợp; chỉ chuyển sang câu thành công khi có kết quả tương ứng.
+The example above does not replace handling processing, undetermined outcome, and rejected states. Each state needs an appropriate message; switch to success wording only when a corresponding outcome exists.
 
-Với một trang mới hoặc thay đổi ngữ cảnh, cách quản lý focus và tiêu đề trang có thể khác một status message cập nhật tại chỗ. Không mặc định gắn role=alert vào mọi thông báo thành công.
+For a new page or context change, focus management and page titles may differ from an in-place status message update. Do not apply role=alert by default to every success message.
 
-## 10. Bản địa hóa và nhất quán giữa các kênh
+## 10. Localization and cross-channel consistency
 
-Giữ message key ổn định và tách bản dịch khỏi logic nghiệp vụ. Khi dịch, không làm rộng phạm vi của lời xác nhận.
+Keep message keys stable and separate translations from business logic. When translating, do not broaden the scope of confirmations.
 
-| Ý nghĩa gốc | Bản diễn đạt giữ đúng phạm vi | Bản dễ làm sai nghĩa |
+| Original meaning | Phrasing that preserves scope | Phrasing that distorts meaning |
 | --- | --- | --- |
-| Password updated | Mật khẩu đã được cập nhật | Tài khoản đã được khôi phục hoàn toàn |
-| Request received | Đã tiếp nhận yêu cầu | Đã gửi mã thành công |
-| Passkey added | Passkey mới đã được thêm | Đã thay toàn bộ passkey |
-| Verification step completed | Bước xác minh đã hoàn tất | Danh tính đã được xác minh đầy đủ |
-| Session revocation pending | Đang xử lý yêu cầu kết thúc phiên | Mọi thiết bị đã đăng xuất |
+| Password updated | Password updated | Account fully recovered |
+| Request received | Request received | Code sent successfully |
+| Passkey added | New passkey added | All passkeys replaced |
+| Verification step completed | Verification step completed | Identity fully verified |
+| Session revocation pending | Processing session termination request | All devices signed out |
 
-Nếu hiển thị thời điểm, nêu múi giờ hoặc định dạng phù hợp người dùng. Tránh để cùng một sự kiện xuất hiện với thời gian mơ hồ giữa email và màn hình hồ sơ.
+If displaying a timestamp, state the timezone or format appropriate to the user. Avoid having the same event appear with ambiguous times between emails and the case screen.
 
-Không đưa email hoặc số điện thoại vào template chỉ vì đó là biến sẵn có. Mỗi biến cần có mục đích và mức hiển thị phù hợp với người xem.
+Do not put email or phone number into a template simply because it is an available variable. Each variable needs a purpose and visibility level appropriate for the viewer.
 
-Thông báo trong ứng dụng và thông báo gửi ra ngoài nên thống nhất về hành động đã xảy ra. Chúng có thể khác mức chi tiết vì bối cảnh quyền riêng tư khác nhau.
+In-app messages and outbound notifications should agree on the action that occurred. They may differ in detail level due to different privacy contexts.
 
-## 11. Xử lý lịch sử, thao tác lặp và thay đổi sau đó
+## 11. Handling history, repeated operations, and subsequent changes
 
-Một trang thành công có thể được mở lại từ lịch sử trình duyệt. Không được thực hiện lại thay đổi credential chỉ vì trang được tải.
+A success page can be reopened from browser history. Credential changes must not be re-executed simply because the page is loaded.
 
-Một GET hiển thị kết quả không nên tự đổi mật khẩu, gỡ MFA hoặc tiêu thụ token để tạo ra thay đổi. Các thao tác nhạy cảm cần đi qua cơ chế xác nhận và kiểm tra riêng.
+A GET displaying an outcome should not itself change a password, remove MFA, or consume a token to produce a change. Sensitive operations must go through separate confirmation and verification mechanisms.
 
-Nếu kết quả được xem lại, phân biệt hai câu:
+If an outcome is revisited, distinguish two statements:
 
 ~~~text
-Lịch sử: Mật khẩu đã được cập nhật lúc thời điểm T.
-Hiện tại: Trạng thái hiện tại sau khi kiểm tra quyền và dữ liệu mới nhất.
+History: Password was updated at time T.
+Current: Current status after checking permissions and latest data.
 ~~~
 
-Một sự kiện thành công trong quá khứ không chứng minh hiện tại tài khoản vẫn ở trạng thái đó. Sau sự kiện có thể xảy ra thay đổi khác, thu hồi hoặc xử lý sự cố.
+A past success event does not prove the account is currently still in that state. After the event, other changes, revocations, or incident handling may have occurred.
 
-Không dựa vào cache công khai để trả thông tin kết quả riêng tư. Khi hồ sơ hết hạn hoặc người xem không còn quyền, endpoint phải kiểm tra lại thay vì tiếp tục tiết lộ dữ liệu từ một trang thành công cũ.
+Do not rely on public caching to return private outcome details. When a case expires or the viewer no longer has permission, the endpoint must re-check rather than continuing to disclose data from an old success page.
 
-Với request lặp, thông báo chỉ có thể nói thao tác đã hoàn tất nếu backend xác định được đó là kết quả của đúng thao tác trong đúng ngữ cảnh. Không dùng cùng một màn hình thành công để che mọi trường hợp token sai, hết hạn hoặc thuộc hồ sơ khác.
+For repeated requests, a message can state the operation completed only if the backend determines it is the outcome of that exact operation in the right context. Do not use the same success screen to mask all cases of invalid, expired, or cross-case tokens.
 
-## 12. Những câu nên tránh và cách sửa
+## 12. Phrases to avoid and how to fix them
 
-| Câu cần tránh | Vấn đề | Cách sửa theo trạng thái thực tế |
+| Phrase to avoid | Problem | Fix based on actual state |
 | --- | --- | --- |
-| Thành công! | Không rõ việc gì đã xong | Nêu thao tác cụ thể |
-| Tài khoản của bạn đã hoàn toàn an toàn | Bảo đảm vượt quá bằng chứng | Chỉ xác nhận thay đổi và hướng dẫn kiểm tra tiếp |
-| Mã đúng, bạn đã là chủ tài khoản | Gán quyền quá rộng cho một bằng chứng | Bước xác minh này đã hoàn tất |
-| Đã gửi mã thành công | Có thể mới xếp hàng hoặc làm lộ tài khoản | Đã tiếp nhận yêu cầu; hướng dẫn sẽ được gửi nếu đủ điều kiện |
-| Đã đăng xuất tất cả thiết bị | Có thể chưa bao phủ mọi session hoặc hệ thống | Nêu đúng phạm vi và trạng thái được xác nhận |
-| Đã thay MFA | Mơ hồ giữa thêm mới, gỡ cũ và hoàn tất thiết lập | Nêu chính xác phương thức được thêm hoặc thay thế |
-| Bạn không cần làm gì nữa | Có thể còn bước xác thực hoặc rà soát | Chỉ ra bước tiếp theo thực sự được yêu cầu |
-| Đổi mật khẩu thất bại vì email chưa gửi | Trộn kết quả chính với tác vụ thông báo | Phân biệt mật khẩu đã đổi và thông báo đang xử lý |
+| Success! | Unclear what finished | State the specific operation |
+| Your account is completely safe | Guarantees beyond evidence | Confirm only the change and guide next checks |
+| Code correct, you are the account owner | Grants overly broad authority to one piece of evidence | This verification step is complete |
+| Code sent successfully | Might only be queued or leak the account | Request received; instructions will be sent if eligible |
+| Signed out of all devices | May not cover all sessions or systems | State the exact scope and confirmed status |
+| MFA changed | Ambiguous between adding new, removing old, and completing setup | State precisely which method was added or replaced |
+| You don't need to do anything else | Verification or review steps may remain | Point out the actually required next step |
+| Password change failed because email wasn't sent | Mixes primary outcome with notification task | Distinguish password changed from notification processing |
 
-Thông báo thành công tốt giúp người dùng hiểu một sự kiện đã được xác nhận, không tạo thêm quyền và không hứa bảo vệ vượt quá điều hệ thống đã làm. Câu chữ cần đi cùng trạng thái nghiệp vụ, kiểm soát quyền xem và hướng dẫn bước tiếp theo phù hợp.
+A good success message helps users understand a confirmed event, creates no extra privileges, and promises no protection beyond what the system actually performed. Wording must align with business state, view access control, and appropriate next-step guidance.

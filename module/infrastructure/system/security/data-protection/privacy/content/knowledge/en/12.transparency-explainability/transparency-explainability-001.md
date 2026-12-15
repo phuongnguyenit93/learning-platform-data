@@ -1,608 +1,608 @@
-# Transparency trong hoạt động xử lý
+# Transparency in Processing Activities
 
-## 1. Minh bạch là gì và vì sao phải thiết kế từ đầu?
+## 1. What is Transparency and Why Must It Be Designed from the Start?
 
-**Transparency (minh bạch)** trong xử lý dữ liệu cá nhân là việc giúp con người hiểu được **tổ chức đang xử lý dữ liệu nào về họ, vì mục đích gì, dựa trên điều kiện nào, dữ liệu được lấy từ đâu, có thể đi tới ai, tồn tại bao lâu và họ có thể thực hiện quyền ra sao**. Minh bạch không chỉ là đăng một chính sách quyền riêng tư dài ở cuối website; nó là một thuộc tính của **cách thiết kế, vận hành và giải trình** hoạt động xử lý.
+**Transparency** in personal data processing is enabling individuals to understand **what data an organization processes about them, for what purposes, under what conditions, where the data comes from, who it may go to, how long it exists, and how they can exercise their rights**. Transparency is not just posting a long privacy policy at the bottom of a website; it is an attribute of **how processing activities are designed, operated, and accounted for**.
 
-Ví dụ, nền tảng học trực tuyến thu email để tạo tài khoản, lưu tiến độ để người học tiếp tục bài, ghi log để phát hiện lỗi và sử dụng một SDK để phân tích hành vi. Nếu chỉ thông báo “chúng tôi thu thập thông tin nhằm cải thiện trải nghiệm”, người học khó biết dữ liệu nào dùng cho vận hành, dữ liệu nào cho phân tích, có nhà cung cấp bên ngoài hay không và cách dừng những hoạt động tùy chọn.
+For example, an online learning platform collects emails to create accounts, saves progress so learners can resume lessons, writes logs to detect errors, and uses an SDK for behavioral analytics. If it merely states "we collect information to improve the experience," learners can hardly tell which data is used for operations, which for analytics, whether external providers are involved, and how to stop optional activities.
 
-Trong học phần **SECURITY_DATA_PROTECTION_PRIVACY**, chủ đề **Transparency trong hoạt động xử lý** thuộc chương **Minh bạch và giải thích**. Bài học đặt tính minh bạch vào toàn bộ vòng đời: từ xác định mục đích, giảm thu thập, chọn căn cứ xử lý, Privacy by Design, chia sẻ và chuyển dữ liệu, lưu giữ/xóa, xử lý yêu cầu của chủ thể dữ liệu đến sàng lọc đánh giá tác động quyền riêng tư.
+In the **SECURITY_DATA_PROTECTION_PRIVACY** module, the topic **Transparency in Processing Activities** belongs to the **Transparency and Explainability** chapter. This lesson places transparency across the entire lifecycle: from defining purposes, minimizing collection, and selecting processing grounds, to Privacy by Design, sharing and data transfers, retention/deletion, handling data subject requests, and screening for privacy impact assessments.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích các thành phần của minh bạch và phân biệt nó với đồng ý, quyền truy cập, giải thích thuật toán hay báo cáo sự cố.
-2. Liệt kê những thông tin cần cung cấp cho cá nhân về hoạt động xử lý, với GDPR Điều 12–14 là một ví dụ có cấu trúc.
-3. Thiết kế thông báo quyền riêng tư **rõ ràng, theo ngữ cảnh, phân tầng, có thể truy cập và khớp với hệ thống thật**.
-4. Lập quan hệ giữa **mục đích – nhóm dữ liệu – cơ sở xử lý – nguồn – bên nhận – thời hạn – quyền**.
-5. Xử lý minh bạch khi dữ liệu được lấy gián tiếp, dùng cho mục đích mới, chia sẻ với processor hoặc chuyển ra nước ngoài.
-6. Xem xét mức thông tin thích hợp đối với profiling, AI, quyết định tự động, dữ liệu nhạy cảm và người dễ bị tổn thương.
-7. Xây quy trình cập nhật thông báo khi sản phẩm, SDK, nhà cung cấp, dữ liệu hoặc thời hạn thay đổi.
-8. Kiểm thử rằng người dùng **thực sự tìm được và hiểu được thông tin**, không chỉ có một văn bản đăng tải.
+1. Explain the components of transparency and distinguish it from consent, right of access, algorithmic explainability, or incident reporting.
+2. List the information that must be provided to individuals about processing activities, using GDPR Articles 12–14 as a structured example.
+3. Design privacy notices that are **clear, contextual, layered, accessible, and aligned with the actual system**.
+4. Map relationships among **purpose – data categories – processing basis – source – recipients – retention period – rights**.
+5. Handle transparency when data is collected indirectly, used for a new purpose, shared with a processor, or transferred abroad.
+6. Assess appropriate information levels for profiling, AI, automated decisions, sensitive data, and vulnerable individuals.
+7. Build a process to update notices when products, SDKs, vendors, data, or retention periods change.
+8. Test that users **actually find and understand the information**, rather than merely having a published document.
 
-> **Phạm vi áp dụng:** Các quy định chi tiết khác nhau giữa GDPR, pháp luật Việt Nam và các hệ thống pháp luật khác. Một số loại dữ liệu và mục đích còn có yêu cầu riêng. Các viện dẫn điều khoản GDPR trong bài là ví dụ kỹ thuật và pháp lý để học; trước khi triển khai phải đối chiếu **luật hiện hành, vai trò pháp lý và trường hợp cụ thể**, không mặc định mọi điều khoản, ngoại lệ hay thời hạn đều áp dụng ở mọi quốc gia.
+> **Scope of application:** Detailed rules differ across the GDPR, Vietnamese law, and other legal systems. Certain data categories and purposes also carry specific requirements. References to GDPR provisions in this lesson serve as technical and legal learning examples; before implementation, you must verify **applicable law, legal roles, and specific circumstances**, rather than assuming every provision, exception, or deadline applies in every jurisdiction.
 
-## 2. Minh bạch trả lời những câu hỏi nào?
+## 2. What Questions Does Transparency Answer?
 
-Một người dùng không cần đọc sơ đồ database để biết cách dữ liệu của mình được xử lý. Nhưng tổ chức phải có đủ bản đồ nội bộ để trả lời các câu hỏi thiết thực:
+A user does not need to read a database diagram to know how their data is processed. However, the organization must maintain a sufficient internal map to answer practical questions:
 
-| Câu hỏi của cá nhân | Tổ chức cần giải thích | Bằng chứng vận hành |
+| Individual's Question | What the Organization Needs to Explain | Operational Evidence |
 | --- | --- | --- |
-| **Ai** xử lý thông tin của tôi? | Bên kiểm soát/chủ thể chịu trách nhiệm, thông tin liên hệ và các bên liên quan khi cần | Danh sách controller và vai trò nhà cung cấp |
-| **Dữ liệu nào** được xử lý? | Nhóm dữ liệu, nguồn, loại thông tin suy luận nếu liên quan | Data inventory, schema, SDK payload |
-| **Vì sao** dùng dữ liệu đó? | Mục đích cụ thể và căn cứ/điều kiện xử lý tương ứng | Danh mục mục đích, hồ sơ đánh giá cơ sở |
-| **Bằng cách nào**? | Hoạt động thu, lưu, phân tích, chia sẻ, profiling hoặc quyết định tự động thích hợp | Sơ đồ luồng, kiến trúc và kiểm thử |
-| **Ai khác nhận** dữ liệu? | Người nhận hoặc nhóm người nhận, đối tác và nơi xử lý khi cần | Vendor register, hợp đồng và data flow |
-| **Bao lâu** dữ liệu còn tồn tại? | Khoảng lưu giữ hoặc tiêu chí xác định | Retention schedule, TTL, chính sách sao lưu |
-| **Tôi làm được gì**? | Các quyền, lựa chọn và cách yêu cầu | Privacy center, kênh hỗ trợ, quy trình xử lý quyền |
-| **Có thay đổi gì**? | Thay đổi có ý nghĩa về mục đích, phạm vi, bên nhận, cách dùng | Lịch sử phiên bản và quy trình change management |
+| **Who** processes my information? | Controller/responsible entity, contact details, and relevant parties where required | Controller list and vendor roles |
+| **What data** is processed? | Data categories, sources, and inferred information where relevant | Data inventory, schema, SDK payload |
+| **Why** is that data used? | Specific purposes and corresponding processing basis/conditions | Purpose catalog, basis assessment records |
+| **How** is it processed? | Collection, storage, analytics, sharing, profiling, or automated decisions as applicable | Flow diagrams, architecture, and tests |
+| **Who else receives** the data? | Recipients or categories of recipients, partners, and processing locations where required | Vendor register, contracts, and data flows |
+| **How long** does the data exist? | Retention period or criteria used to determine it | Retention schedule, TTL, backup policy |
+| **What can I do**? | Rights, choices, and how to submit requests | Privacy center, support channels, rights-handling process |
+| **What has changed**? | Meaningful changes to purposes, scope, recipients, or uses | Version history and change management process |
 
-**Minh bạch tốt là minh bạch có thể kiểm chứng.** Nếu trang thông báo viết “chúng tôi không chia sẻ cho bên thứ ba” nhưng ứng dụng vẫn gửi địa chỉ IP và sự kiện học tập tới một SDK bên ngoài, thì vấn đề không chỉ ở câu chữ; sản phẩm và thông báo đang mâu thuẫn.
+**Good transparency is verifiable transparency.** If the notice page states "we do not share with third parties" while the application still sends IP addresses and learning events to an external SDK, the issue is not merely wording; the product and the notice contradict each other.
 
-### 2.1. Minh bạch có nhiều thời điểm
+### 2.1. Transparency Occurs at Multiple Points in Time
 
-- **Trước hoặc tại lúc thu**: giúp cá nhân biết điều gì sẽ xảy ra.
-- **Khi xử lý diễn ra**: thông tin đúng tại thời điểm bật tính năng hoặc lựa chọn.
-- **Khi có thay đổi đáng kể**: thông tin được cập nhật trước khi xử lý mới khi pháp luật yêu cầu.
-- **Khi cá nhân thực hiện quyền**: phản hồi về dữ liệu và hoạt động liên quan.
-- **Khi có sự cố hoặc thông báo bắt buộc**: dùng một quy trình truyền thông phù hợp với yêu cầu riêng của sự cố.
+- **Before or at collection:** helps individuals know what will happen.
+- **When processing occurs:** accurate information at the moment a feature or choice is enabled.
+- **Upon significant changes:** updated information provided before new processing where required by law.
+- **When individuals exercise rights:** responses regarding relevant data and processing activities.
+- **During incidents or mandatory notifications:** using a communication workflow tailored to incident-specific requirements.
 
-Không thể dựa vào một email gửi từ nhiều năm trước để cho rằng mọi thay đổi trong hệ thống về sau đều đã minh bạch.
+An organization cannot rely on an email sent years ago to claim that every subsequent system change has already been made transparent.
 
-## 3. Nguyên tắc pháp lý tiêu biểu: hợp pháp, công bằng và minh bạch
+## 3. Representative Legal Principle: Lawfulness, Fairness, and Transparency
 
-### 3.1. GDPR Điều 5(1)(a)
+### 3.1. GDPR Article 5(1)(a)
 
-GDPR yêu cầu dữ liệu cá nhân được xử lý **hợp pháp, công bằng và minh bạch** đối với chủ thể dữ liệu. Ba đặc tính này liên quan nhưng không thay thế nhau:
+The GDPR requires personal data to be processed **lawfully, fairly, and in a transparent manner** in relation to the data subject. These three properties are related but do not substitute for one another:
 
-- **Hợp pháp:** có cơ sở pháp lý và đáp ứng điều kiện xử lý.
-- **Công bằng:** tránh lừa dối hoặc sử dụng dữ liệu theo cách tạo bất ngờ bất hợp lý hoặc tác động không công bằng.
-- **Minh bạch:** người có dữ liệu được cung cấp thông tin phù hợp về hoạt động xử lý và có thể hiểu/tìm thấy thông tin đó.
+- **Lawfulness:** having a legal basis and meeting processing conditions.
+- **Fairness:** avoiding deception or using data in ways that create unreasonable surprises or unfair impacts.
+- **Transparency:** providing individuals whose data is processed with appropriate information about processing activities, and ensuring they can understand and locate that information.
 
-Có văn bản thông báo không tự động làm một hoạt động trở thành hợp pháp. Ngược lại, một hoạt động có căn cứ hợp pháp vẫn có thể thiếu minh bạch nếu tổ chức không cung cấp thông tin theo nghĩa vụ.
+Having a written notice does not automatically make an activity lawful. Conversely, an activity with a lawful basis can still lack transparency if the organization fails to provide required information.
 
-### 3.2. GDPR Điều 12: cách truyền đạt thông tin
+### 3.2. GDPR Article 12: How Information Must Be Communicated
 
-Điều 12 quy định các yêu cầu về việc cung cấp thông tin và giao tiếp liên quan đến quyền: cần **ngắn gọn, minh bạch, dễ hiểu, dễ tiếp cận**, dùng **ngôn ngữ rõ ràng, đơn giản**, đặc biệt với thông tin dành cho trẻ em. Văn bản có thể được cung cấp bằng phương tiện điện tử khi phù hợp. Các vấn đề về quyền, xác minh danh tính, thời hạn và ngoại lệ cũng có quy định riêng.
+Article 12 sets out requirements for providing information and communicating regarding rights: communication must be **concise, transparent, intelligible, and easily accessible**, using **clear and plain language**, especially for information addressed to a child. Information may be provided electronically where appropriate. Matters concerning rights, identity verification, deadlines, and exceptions also have specific rules.
 
-Điều này tạo yêu cầu thực tế:
+This creates practical requirements:
 
-- Không ẩn thông tin quan trọng trong những đoạn dài khó đọc.
-- Không dùng thuật ngữ kỹ thuật mà đối tượng thực tế không hiểu, trừ khi có giải thích.
-- Không bắt người dùng tìm câu trả lời qua nhiều liên kết hỏng.
-- Không chỉ thiết kế cho người dùng có thị lực tốt, trình độ pháp lý hoặc kỹ thuật cao.
-- Không thay thông tin rõ ràng bằng một nút “Tôi đã đọc” mà không có cơ hội xem nội dung.
+- Do not hide critical information inside long, hard-to-read paragraphs.
+- Do not use technical jargon that the actual audience does not understand, unless explained.
+- Do not force users to hunt for answers across multiple broken links.
+- Do not design only for users with good eyesight or advanced legal or technical literacy.
+- Do not replace clear information with an "I have read" button without giving users an opportunity to view the content.
 
-### 3.3. GDPR Điều 13 và Điều 14
+### 3.3. GDPR Articles 13 and 14
 
-Hai điều này phân biệt:
+These two articles distinguish between:
 
-- **Điều 13:** thông tin cần cung cấp khi dữ liệu được **thu trực tiếp từ chủ thể dữ liệu**.
-- **Điều 14:** thông tin cần cung cấp khi dữ liệu **không được thu trực tiếp từ chủ thể dữ liệu**.
+- **Article 13:** information to be provided when personal data is **collected directly from the data subject**.
+- **Article 14:** information to be provided when personal data has **not been obtained from the data subject**.
 
-Các danh mục thông tin có phần lớn điểm tương đồng, nhưng thu gián tiếp có thêm nội dung về **nhóm dữ liệu và nguồn dữ liệu**, cùng những quy tắc riêng về thời điểm và ngoại lệ.
+The information items largely overlap, but indirect collection adds details on **categories of data and the source of the data**, along with distinct rules on timing and exceptions.
 
-### 3.4. Luật địa phương cần được đối chiếu độc lập
+### 3.4. Local Law Must Be Verified Independently
 
-Pháp luật Việt Nam về bảo vệ dữ liệu cá nhân có các quy định về thông tin/thông báo xử lý và trách nhiệm của các bên; nội dung, cách thức, trường hợp ngoại lệ và điều kiện phải xác định theo **văn bản đang có hiệu lực tại thời điểm áp dụng**. Không chuyển nguyên quy tắc GDPR Điều 13–14 thành một checklist mặc định rồi kết luận đã đáp ứng tất cả nghĩa vụ địa phương.
+Vietnamese personal data protection law contains provisions on processing information/notifications and party responsibilities; exact content, delivery methods, exceptions, and conditions must be determined according to **legislation currently in force at the time of application**. Do not copy GDPR Articles 13–14 verbatim into a default checklist and assume all local obligations are satisfied.
 
-## 4. Minh bạch khác gì đồng ý, giải thích, truy cập và thông báo sự cố?
+## 4. How Does Transparency Differ from Consent, Explainability, Access, and Incident Notification?
 
-| Khái niệm | Mục tiêu | Ví dụ | Vì sao không thay thế minh bạch? |
+| Concept | Objective | Example | Why It Does Not Replace Transparency |
 | --- | --- | --- | --- |
-| **Transparency** | Cho cá nhân hiểu hoạt động xử lý, bên chịu trách nhiệm và quyền | Thông báo mục đích sử dụng dữ liệu tiến độ học | Là nội dung nền để các quyết định có thông tin |
-| **Consent** | Lấy lựa chọn hợp lệ khi xử lý dựa trên đồng ý | Người học bật phân tích tùy chọn | Một nút đồng ý không cung cấp đủ thông tin về dữ liệu/bên nhận/thời hạn |
-| **Quyền truy cập** | Cho cá nhân được biết/nhận thông tin về dữ liệu cá nhân cụ thể theo luật | Yêu cầu bản sao dữ liệu đã lưu | Minh bạch chủ động phải có từ trước, không đợi yêu cầu |
-| **Explainability** | Giải thích cơ chế hoặc quyết định, tùy bối cảnh | Vì sao một gợi ý học tập xuất hiện | Không chỉ thuật toán; minh bạch còn bao gồm dữ liệu, cơ sở, bên nhận, quyền |
-| **Incident notification** | Thông báo sự cố theo điều kiện luật định | Thông báo vi phạm dữ liệu có rủi ro liên quan | Là nghĩa vụ riêng, không thay thông báo xử lý thông thường |
-| **Contract/DPA** | Phân định nghĩa vụ giữa các bên xử lý | Hợp đồng với dịch vụ email | Hợp đồng có thể là tài liệu nội bộ không đáp ứng yêu cầu thông tin cho cá nhân |
-| **Security disclosure** | Cung cấp thông tin an toàn phù hợp | Mô tả biện pháp bảo vệ chung | Không nhất thiết phải tiết lộ bí mật kỹ thuật để minh bạch xử lý dữ liệu |
+| **Transparency** | Enable individuals to understand processing activities, responsible parties, and rights | Notice explaining purposes for using learning progress data | Forms the foundation for informed decisions |
+| **Consent** | Obtain a valid choice when processing relies on consent | Learner enables optional analytics | A consent button alone does not provide sufficient information about data, recipients, or retention |
+| **Right of access** | Enable individuals to know about and obtain specific personal data as provided by law | Requesting a copy of stored data | Proactive transparency must exist beforehand, without waiting for a request |
+| **Explainability** | Explain mechanisms or decisions, depending on context | Why a learning recommendation appeared | Not just algorithms; transparency also covers data, legal basis, recipients, and rights |
+| **Incident notification** | Notify of incidents under statutory conditions | Notifying of a data breach posing relevant risks | A distinct obligation, not a substitute for routine processing notices |
+| **Contract/DPA** | Allocate obligations between processing parties | Contract with an email service | A contract may be an internal document that does not meet notice requirements for individuals |
+| **Security disclosure** | Provide appropriate security information | Describing general safeguards | Does not necessarily require revealing technical secrets to achieve processing transparency |
 
-**Minh bạch không phải “xin đồng ý cho mọi thứ”.** Nếu hoạt động dựa trên hợp đồng hoặc một căn cứ khác, nghĩa vụ thông tin vẫn cần được xem xét theo luật, mặc dù không nên tạo checkbox đồng ý không cần thiết.
+**Transparency does not mean "asking consent for everything."** If an activity relies on contract performance or another basis, information obligations still need to be assessed under the law, while avoiding unnecessary consent checkboxes.
 
-**Giải thích quyết định** có thể là một phần quan trọng, đặc biệt khi hệ thống tạo hồ sơ hoặc quyết định tự động. Nhưng câu hỏi “tôi được xếp loại như thế nào?” khác với câu hỏi “ai có dữ liệu của tôi và để làm gì?”. Một thiết kế tốt xử lý cả hai khi cần.
+**Explaining a decision** can be a crucial component, particularly when a system performs profiling or automated decision-making. However, the question "how was I classified?" differs from "who has my data and why?" A good design addresses both when needed.
 
-## 5. Trước khi viết thông báo: phải biết hoạt động xử lý thực tế
+## 5. Before Writing a Notice: Know the Actual Processing Activities
 
-Không thể viết tài liệu minh bạch đúng khi chưa xác định luồng dữ liệu. Quy trình nên bắt đầu từ **data discovery và data mapping**:
+Accurate transparency documentation cannot be written before data flows are identified. The process should begin with **data discovery and data mapping**:
 
 ~~~mermaid
 flowchart TD
-    A[Nhận diện tính năng và mục đích] --> B[Lập danh mục dữ liệu và nguồn]
-    B --> C[Vẽ luồng nội bộ và nhà cung cấp]
-    C --> D[Đánh giá căn cứ, điều kiện và sự cần thiết]
-    D --> E[Định nghĩa lưu giữ, quyền và lựa chọn]
-    E --> F[Biên soạn thông tin minh bạch]
-    F --> G[Kiểm thử với người dùng và payload thật]
-    G --> H[Triển khai và giám sát thay đổi]
+    A[Identify features and purposes] --> B[Catalog data and sources]
+    B --> C[Map internal and vendor flows]
+    C --> D[Assess basis, conditions, and necessity]
+    D --> E[Define retention, rights, and choices]
+    E --> F[Draft transparency information]
+    F --> G[Test with users and real payloads]
+    G --> H[Deploy and monitor changes]
     H --> C
 ~~~
 
-Một bảng ánh xạ cơ bản:
+A basic mapping table:
 
-| Mục đích | Nhóm dữ liệu | Nguồn | Căn cứ/điều kiện | Bên nhận | Thời hạn | Quyền/lựa chọn |
+| Purpose | Data Categories | Source | Basis/Conditions | Recipients | Retention Period | Rights/Choices |
 | --- | --- | --- | --- | --- | --- | --- |
-| Tạo và bảo vệ tài khoản | Email, mã tài khoản, sự kiện xác thực cần thiết | Người học, hệ thống đăng nhập | Xác định theo luật và chức năng | Hệ thống nhận dạng/nhà xử lý liên quan | Theo lịch đã duyệt | Truy cập, sửa, các quyền phù hợp |
-| Lưu tiến độ | Mã bài, mốc hoàn thành | Hành vi học và ứng dụng | Đánh giá theo dịch vụ | Kho tiến độ | Theo mục đích tài khoản | Kiểm tra/sửa/xóa khi điều kiện áp dụng |
-| Gửi bản tin tùy chọn | Email, lựa chọn nhận tin | Người học | Ví dụ: đồng ý khi cần và hợp lệ | Dịch vụ gửi thư | Theo lịch cho mục đích gửi tin | Rút/hủy đăng ký, các quyền khác |
-| Phân tích tùy chọn | Sự kiện, định danh được giới hạn | SDK/web/mobile | Đánh giá căn cứ và điều kiện tracking | Dịch vụ phân tích | Theo loại sự kiện | Thực thi lựa chọn khi áp dụng |
-| Phát hiện lỗi | Mã lỗi, request ID, route kỹ thuật | Ứng dụng/collector | Căn cứ xử lý phù hợp | Kho giám sát | Theo lịch vận hành | Quyền và ngoại lệ phù hợp |
+| Create and protect accounts | Email, account ID, necessary authentication events | Learner, login system | Determined by law and function | Identity system / relevant processors | Per approved schedule | Access, rectification, applicable rights |
+| Save progress | Lesson ID, completion milestones | Learning behavior and application | Assessed by service | Progress store | Aligned with account purpose | Check/edit/delete where conditions apply |
+| Send optional newsletter | Email, subscription preference | Learner | E.g., consent where required and valid | Email delivery service | Per newsletter schedule | Withdraw/unsubscribe, other rights |
+| Optional analytics | Events, scoped identifiers | Web/mobile SDK | Assess tracking basis and conditions | Analytics service | By event type | Enforce choice where applicable |
+| Error detection | Error code, request ID, technical route | Application/collector | Appropriate processing basis | Monitoring store | Per operational schedule | Appropriate rights and exceptions |
 
-Đây là bảng minh họa. Tổ chức phải điền **kết luận được đánh giá** thay vì ghi chung “theo luật” trong thông báo thật. Nếu không biết SDK tự gửi IP hoặc nhà cung cấp dùng subprocessor nào, hãy giải quyết khoảng trống trước khi đưa ra tuyên bố khẳng định.
+This is an illustrative table. Organizations must fill in **assessed conclusions** rather than writing vague phrases like "in accordance with law" in real notices. If you do not know whether an SDK automatically sends IP addresses or which subprocessors a vendor uses, resolve those gaps before making affirmative statements.
 
-## 6. Nội dung cần minh bạch khi thu trực tiếp: ví dụ GDPR Điều 13
+## 6. Information Needed for Direct Collection: GDPR Article 13 Example
 
-Đối với dữ liệu trực tiếp từ cá nhân trong phạm vi GDPR, những nội dung quan trọng thường bao gồm:
+For data collected directly from individuals within the scope of the GDPR, key items typically include:
 
-1. **Danh tính và thông tin liên hệ của controller**, và đại diện nếu có nghĩa vụ liên quan.
-2. **Thông tin liên hệ của Data Protection Officer (DPO)** nếu áp dụng.
-3. **Mục đích xử lý và cơ sở pháp lý** tương ứng.
-4. **Lợi ích hợp pháp** mà controller hoặc bên thứ ba theo đuổi nếu dựa trên Điều 6(1)(f).
-5. **Người nhận hoặc nhóm người nhận** dữ liệu khi có.
-6. **Chuyển dữ liệu tới nước thứ ba/tổ chức quốc tế** khi có, cùng các thông tin về quyết định bảo đảm mức bảo vệ hoặc cơ chế bảo vệ phù hợp và cách tiếp cận thông tin khi áp dụng.
-7. **Khoảng thời gian lưu giữ**, hoặc tiêu chí xác định nếu không thể nêu khoảng cố định.
-8. **Những quyền** như truy cập, chỉnh sửa, xóa, hạn chế, phản đối, di chuyển dữ liệu theo điều kiện của quyền.
-9. **Quyền rút đồng ý bất kỳ lúc nào** khi xử lý dựa trên đồng ý, cùng nguyên tắc không làm mất tính hợp pháp của xử lý trước đó.
-10. **Quyền khiếu nại tới cơ quan giám sát** phù hợp.
-11. **Việc cung cấp dữ liệu có bắt buộc theo luật/hợp đồng hoặc cần để ký hợp đồng hay không**, nghĩa vụ cung cấp và hậu quả nếu không cung cấp.
-12. **Sự tồn tại của quyết định tự động, bao gồm profiling**, trong các trường hợp được Điều 13(2)(f) đề cập, cùng thông tin có ý nghĩa về logic, tầm quan trọng và hệ quả dự kiến.
+1. **Identity and contact details of the controller**, and of its representative where applicable.
+2. **Contact details of the Data Protection Officer (DPO)**, where applicable.
+3. **Purposes of processing and the corresponding legal basis**.
+4. **Legitimate interests** pursued by the controller or a third party when relying on Article 6(1)(f).
+5. **Recipients or categories of recipients** of the data, if any.
+6. **Transfers to a third country/international organization** where applicable, along with information on adequacy decisions or appropriate safeguards and how to obtain a copy or where they have been made available.
+7. **Retention period**, or the criteria used to determine it if a fixed period cannot be stated.
+8. **Rights** such as access, rectification, erasure, restriction, objection, and data portability under applicable conditions.
+9. **Right to withdraw consent at any time** when processing is based on consent, without affecting the lawfulness of prior processing.
+10. **Right to lodge a complaint with a supervisory authority**.
+11. **Whether providing data is a statutory/contractual requirement or necessary to enter into a contract**, the obligation to provide it, and consequences of not providing it.
+12. **Existence of automated decision-making, including profiling**, in cases referred to in Article 13(2)(f), along with meaningful information about the logic involved, significance, and envisaged consequences.
 
-Không phải mọi mục có cùng cách thể hiện ở mọi trường hợp: ví dụ, nếu không chuyển dữ liệu ra ngoài phạm vi liên quan, không nên tạo thông báo khẳng định có chuyển; nếu không có quyết định tự động thuộc phạm vi điều khoản, không nên bịa một quá trình để điền mẫu.
+Not every item applies identically in every scenario: for instance, if data is not transferred outside the relevant scope, do not generate boilerplate claiming transfers occur; if there is no automated decision-making within the provision's scope, do not invent a process just to fill a template.
 
-### 6.1. Mục đích và căn cứ nên đi cùng nhau
+### 6.1. Purposes and Bases Should Be Paired Together
 
-Viết “chúng tôi dùng dữ liệu theo GDPR” không cho biết **hoạt động nào dựa trên căn cứ nào**.
+Writing "we use data under the GDPR" does not indicate **which activity relies on which basis**.
 
-Ví dụ có tính minh họa:
+Illustrative example:
 
-| Mục đích | Căn cứ cần xác định | Mô tả cần rõ |
+| Purpose | Basis to Determine | Clarity Needed in Description |
 | --- | --- | --- |
-| Xử lý đăng ký và cung cấp khóa học | Có thể liên quan thực hiện hợp đồng nếu đáp ứng điều kiện | Dữ liệu nào cần cung cấp dịch vụ |
-| Gửi thông báo quảng cáo | Xem căn cứ và quy định tiếp thị áp dụng | Người dùng có quyền/lựa chọn nào để dừng |
-| Phát hiện lạm dụng tài khoản | Đánh giá nghĩa vụ/an toàn hoặc căn cứ khác phù hợp | Giới hạn sự kiện, mục đích, thời hạn |
-| Gợi ý cá nhân hóa tùy chọn | Đánh giá mục đích, cách profiling và căn cứ thích hợp | Dữ liệu dùng, ý nghĩa và khả năng kiểm soát |
+| Process registration and deliver courses | May relate to contract performance if conditions are met | Which data is necessary to deliver the service |
+| Send promotional messages | Review applicable basis and marketing rules | What rights/choices the user has to stop them |
+| Detect account abuse | Assess obligations/security or another suitable basis | Scope of events, purpose, and retention limit |
+| Optional personalized recommendations | Assess purpose, profiling approach, and suitable basis | Data used, significance, and user controls |
 
-Không được tự động chọn **đồng ý** làm căn cứ cho mọi hoạt động hoặc chuyển sang “lợi ích hợp pháp” chỉ để tránh quyền rút.
+Do not automatically choose **consent** as the basis for every activity or switch to "legitimate interests" merely to avoid the right of withdrawal.
 
-## 7. Khi dữ liệu được thu gián tiếp: ví dụ GDPR Điều 14
+## 7. When Data Is Collected Indirectly: GDPR Article 14 Example
 
-Dữ liệu có thể đến từ đối tác trường học, người giám hộ trong hoàn cảnh phù hợp, nhà cung cấp dữ liệu, thông tin công khai, hệ thống khác trong cùng nhóm tổ chức hoặc từ kết quả suy luận. Khi **không thu trực tiếp từ người được nhận dạng**, cần đánh giá nghĩa vụ riêng về minh bạch.
+Data may come from school partners, guardians in appropriate contexts, data providers, public information, other systems within the same corporate group, or inference results. When **not collected directly from the identified individual**, separate transparency obligations must be evaluated.
 
-### 7.1. Các thông tin cần đặc biệt lưu ý
+### 7.1. Items Requiring Special Attention
 
-Bên cạnh các mục tương đồng Điều 13, Điều 14 GDPR còn đề cập **nhóm dữ liệu cá nhân liên quan** và **nguồn dữ liệu**, bao gồm liệu dữ liệu đến từ nguồn công khai hay không khi phù hợp.
+Alongside items mirroring Article 13, GDPR Article 14 specifically addresses the **categories of personal data concerned** and the **source of the data**, including whether it came from publicly accessible sources where relevant.
 
-Ví dụ, tổ chức nhận email học viên từ đối tác để tổ chức khóa học phải giải thích nguồn nhận và mục đích thực tế phù hợp, không nên viết chung “bạn đã cung cấp cho chúng tôi” nếu người đó chưa hề tương tác trực tiếp với hệ thống.
+For example, an organization receiving learner emails from a partner to run a course must explain the receiving source and actual purpose appropriately, rather than writing a generic "you provided this to us" if that person never interacted directly with the system.
 
-### 7.2. Thời điểm cung cấp thông tin theo Điều 14(3)
+### 7.2. Timing of Information Under Article 14(3)
 
-Theo GDPR Điều 14(3), thông tin được cung cấp **trong khoảng thời gian hợp lý sau khi nhận dữ liệu**, xét hoàn cảnh xử lý và tối đa trong **một tháng**; nếu dữ liệu dùng để liên hệ với cá nhân, chậm nhất tại **lần liên hệ đầu tiên**; hoặc nếu dự kiến tiết lộ cho bên nhận khác, chậm nhất tại **lần tiết lộ đầu tiên**, tùy trường hợp tương ứng.
+Under GDPR Article 14(3), information must be provided **within a reasonable period after obtaining the data**, considering the specific circumstances of processing and at the latest within **one month**; if the data is used for communication with the individual, at the latest at the **time of the first communication**; or if disclosure to another recipient is envisaged, at the latest when the data is **first disclosed**, as applicable.
 
-Những mốc này là **quy định GDPR trong phạm vi áp dụng**, không phải hạn chung cho mọi nước hoặc mọi chế độ thông báo khác. Tổ chức phải xác định nghĩa vụ cụ thể và không viện lý do “chưa gửi thông báo vì chưa có tài khoản” để tự bỏ qua trường hợp cần thông tin.
+These timelines are **GDPR rules within its scope of application**, not universal deadlines for every country or notification regime. Organizations must determine specific obligations and must not use excuses such as "we haven't sent a notice because they don't have an account yet" to bypass required disclosures.
 
-### 7.3. Ngoại lệ không nên được sử dụng tùy tiện
+### 7.3. Exceptions Must Not Be Used Arbitrarily
 
-GDPR Điều 14(5) có các ngoại lệ, chẳng hạn người đó **đã có thông tin**, hoặc một số hoàn cảnh việc cung cấp không thể thực hiện/đòi hỏi nỗ lực không tương xứng kèm điều kiện bảo vệ, việc thu/tiết lộ được luật quy định với biện pháp thích hợp, hoặc nghĩa vụ bảo mật chuyên môn nhất định.
+GDPR Article 14(5) provides exceptions, such as where the individual **already has the information**, or certain situations where provision proves impossible or involves disproportionate effort subject to safeguards, where obtaining/disclosure is laid down by law with appropriate measures, or specific professional secrecy obligations.
 
-Không nên coi “chúng tôi có hàng triệu người dùng” là bằng chứng mặc định đủ để miễn thông báo. Cần đánh giá **điều kiện từng ngoại lệ, phạm vi, biện pháp thay thế và hồ sơ giải trình**.
+Do not treat "we have millions of users" as automatic proof qualifying for an exemption. You must assess **the conditions of each exception, its scope, alternative measures, and accountability documentation**.
 
-### 7.4. Dữ liệu nguồn công khai vẫn có thể là dữ liệu cá nhân
+### 7.4. Publicly Available Data Can Still Be Personal Data
 
-Một email có mặt trên website không tự biến thành dữ liệu được phép thu và sử dụng cho bất kỳ mục đích nào. Cần xem căn cứ, tính cần thiết, minh bạch, quyền và nghĩa vụ trong trường hợp thu gián tiếp.
+An email appearing on a website does not automatically become free to harvest and use for any purpose. You must assess legal basis, necessity, transparency, rights, and obligations in indirect collection cases.
 
-## 8. Thời điểm thông báo và minh bạch theo ngữ cảnh
+## 8. Timing of Notices and Contextual Transparency
 
-Thông tin đầy đủ có thể cần đặt trong privacy notice, nhưng người dùng cũng cần nội dung **đúng lúc**.
+Full details may belong in a privacy notice, but users also need information **at the right moment**.
 
-| Thời điểm | Ví dụ minh bạch phù hợp | Tránh |
+| Timing | Appropriate Transparency Example | Avoid |
 | --- | --- | --- |
-| Tạo tài khoản | Vì sao cần email, dữ liệu bắt buộc/tùy chọn | Đưa mọi dữ liệu vào một lời giải thích chung |
-| Bật tính năng theo vị trí | Nói rõ vì sao cần vị trí và khi nào ngừng | Thu GPS nền rồi chỉ nhắc ở chính sách sâu |
-| Bật SDK phân tích tùy chọn | Giải thích loại dữ liệu, mục đích và lựa chọn | Ghi sự kiện trước khi điều kiện cho phép được đáp ứng |
-| Tải tệp hoặc nhập danh bạ | Giải thích người khác có dữ liệu liên quan thế nào | Ngụ ý chỉ dữ liệu của người tải |
-| Bắt đầu gợi ý cá nhân hóa | Nêu nguồn dữ liệu, phạm vi và tác động | Giấu việc tạo hồ sơ |
-| Đổi mục đích hoặc bên nhận | Thông tin thay đổi đúng thời điểm theo luật | Âm thầm dùng dữ liệu cũ cho mục đích mới |
-| Người dùng xem cài đặt | Thể hiện trạng thái xử lý và khả năng kiểm soát | Nút tắt không điều khiển backend |
+| Account creation | Why email is needed; mandatory vs. optional data | Lumping all data into a single generic statement |
+| Enabling a location feature | Clearly state why location is needed and when it stops | Collecting background GPS and mentioning it only deep in a policy |
+| Enabling an optional analytics SDK | Explain data types, purpose, and choices | Logging events before enabling conditions are met |
+| Uploading files or importing contacts | Explain how third-party data is involved | Implying only the uploader's data is affected |
+| Starting personalized recommendations | State data sources, scope, and impact | Hiding profiling activity |
+| Changing purpose or recipients | Communicate changes timely as required by law | Silently reusing old data for a new purpose |
+| User viewing settings | Show processing status and controls | Toggles that do not actually control the backend |
 
-### 8.1. Just-in-time notice
+### 8.1. Just-in-Time Notices
 
-Một thông báo ngắn xuất hiện **ngay trước hoạt động đáng chú ý**, chẳng hạn trước khi sử dụng vị trí chính xác hoặc trước khi nhập dữ liệu sức khỏe vào tính năng hỗ trợ, có thể giúp người dùng hiểu ngữ cảnh hơn.
+A short notice appearing **right before a notable processing activity**—such as before using precise location or before entering health details into a support feature—helps users understand the context better.
 
-Ví dụ:
+Example:
 
-> “Chỉ khi bạn chọn ‘Tìm trung tâm gần tôi’, ứng dụng sử dụng vị trí hiện tại để xếp danh sách địa điểm. Bạn có thể nhập khu vực thủ công nếu không muốn chia sẻ vị trí.”
+> "Only when you select 'Find nearby centers' does the app use your current location to sort locations. You can enter your area manually if you prefer not to share your location."
 
-Câu này phải khớp thực tế. Nếu nhà cung cấp bản đồ bên ngoài nhận tọa độ, hoặc vị trí vẫn được lưu để xây lịch sử, cần giải thích điều đó phù hợp và đánh giá mục đích/cơ sở riêng.
+This statement must match reality. If an external map provider receives coordinates, or if location continues to be stored to build history, that must be explained appropriately and its separate purpose/basis assessed.
 
-### 8.2. Minh bạch không phải là gây gián đoạn liên tục
+### 8.2. Transparency Does Not Mean Constant Interruption
 
-Thông báo quá nhiều lần cũng có thể khiến người dùng **mệt mỏi và không còn chú ý**. Nên chọn đúng thời điểm, dùng ngôn ngữ ngắn gọn, cho phép mở chi tiết và tránh lặp lại thông báo không cần thiết khi không có thay đổi.
+Excessive notifications can also cause **user fatigue and inattention**. Choose the right timing, use concise language, allow expanding details, and avoid repeating unnecessary prompts when nothing has changed.
 
-## 9. Privacy notice phân tầng: từ tóm tắt đến chi tiết
+## 9. Layered Privacy Notices: From Summary to Detail
 
-**Layered privacy notice** giúp dung hòa nhu cầu đọc nhanh với yêu cầu cung cấp thông tin đầy đủ.
+A **layered privacy notice** balances the need for quick reading with the requirement to provide complete information.
 
 ~~~mermaid
 flowchart TD
-    A[Lớp 1: Điều người dùng cần biết ngay] --> B[Lớp 2: Thông tin theo mục đích/tính năng]
-    B --> C[Lớp 3: Chính sách đầy đủ, quyền và liên hệ]
-    C --> D[Tài liệu/bảng chi tiết hỗ trợ khi phù hợp]
+    A[Layer 1: What users need to know immediately] --> B[Layer 2: Information by purpose/feature]
+    B --> C[Layer 3: Full policy, rights, and contact details]
+    C --> D[Supporting reference docs/tables where appropriate]
 ~~~
 
-### 9.1. Lớp 1: thông tin quan trọng ngay tại điểm tương tác
+### 9.1. Layer 1: Key Information at the Point of Interaction
 
-Ví dụ trước khi bật gợi ý cá nhân hóa:
+Example before enabling personalized recommendations:
 
-> “Khi bật gợi ý, chúng tôi dùng các bài bạn hoàn thành và chủ đề quan tâm để đề xuất bài kế tiếp. Bạn có thể tắt gợi ý trong Cài đặt quyền riêng tư. Xem thêm cách chúng tôi xử lý dữ liệu và các bên liên quan.”
+> "When recommendations are on, we use your completed lessons and selected topics to suggest the next lesson. You can turn off recommendations in Privacy Settings. Learn more about how we process data and the parties involved."
 
-Thông báo không nên khiến người dùng tưởng xử lý chỉ diễn ra khi bật tính năng nếu hệ thống thực tế vẫn theo dõi ở nơi khác.
+The notice must not lead users to believe processing only happens when the feature is enabled if the system actually continues tracking elsewhere.
 
-### 9.2. Lớp 2: thông tin theo mục đích
+### 9.2. Layer 2: Information by Purpose
 
-Một trang “Gợi ý học tập” có thể trình bày **dữ liệu nào**, **nguồn nào**, **căn cứ nào**, **mục đích cụ thể**, **bên nhận**, **lưu giữ**, **cách tắt** và những hệ quả thực tế. Tách phần này khỏi mục thông báo học vụ hoặc phòng chống gian lận.
+A "Learning Recommendations" section can set out **what data**, **what sources**, **what basis**, **specific purpose**, **recipients**, **retention**, **how to disable**, and practical consequences. Keep this distinct from academic notices or anti-fraud sections.
 
-### 9.3. Lớp 3: privacy notice đầy đủ
+### 9.3. Layer 3: Full Privacy Notice
 
-Văn bản đầy đủ cần bao quát các yêu cầu thông tin của khuôn khổ áp dụng. Việc phân tầng **không cho phép bỏ thông tin bắt buộc**; người dùng phải truy cập được nội dung đầy đủ mà không gặp liên kết hỏng, bắt buộc đăng nhập không cần thiết hoặc tài liệu chỉ có ở ngôn ngữ không thể hiểu.
+The full document must cover the information requirements of the applicable framework. Layering **does not permit omitting mandatory information**; users must be able to reach the full text without encountering broken links, unnecessary forced logins, or documents available only in an unintelligible language.
 
-### 9.4. Không dùng lớp tóm tắt để che thông tin bất lợi
+### 9.4. Do Not Use Summary Layers to Hide Unfavorable Information
 
-Ví dụ lớp 1 viết “chỉ giúp cải thiện khóa học” nhưng lớp 3 mới ghi dịch vụ tự động gắn nhãn sức khỏe của người học và gửi đối tác. Đây là cách phân tầng thiếu công bằng. Những thông tin **bất ngờ, có ảnh hưởng lớn hoặc làm thay đổi lựa chọn** cần được thể hiện đủ rõ tại điểm thích hợp.
+For example, Layer 1 says "only helps improve courses," while Layer 3 discloses that the service automatically infers learner health labels and sends them to partners. This is an unfair approach to layering. Information that is **unexpected, high-impact, or choice-altering** must be surfaced clearly at the appropriate point.
 
-## 10. Dùng ngôn ngữ đơn giản mà vẫn chính xác
+## 10. Using Plain Language Without Sacrificing Accuracy
 
-### 10.1. So sánh cách viết
+### 10.1. Comparing Writing Styles
 
-| Mơ hồ hoặc quá kỹ thuật | Rõ hơn và gần với trải nghiệm |
+| Vague or Overly Technical | Clearer and Closer to User Experience |
 | --- | --- |
-| “Chúng tôi thu thập telemetry để tối ưu KPI.” | “Chúng tôi ghi nhận mã lỗi và thời gian tải trang để tìm sự cố và cải thiện tốc độ.” |
-| “Thông tin có thể được xử lý cho các mục đích hợp pháp.” | “Chúng tôi dùng email để đăng nhập, khôi phục tài khoản và gửi thông báo liên quan khóa học.” |
-| “Có thể chia sẻ với đối tác chiến lược.” | “Dịch vụ gửi email được chúng tôi thuê sẽ nhận địa chỉ cần thiết để gửi thông báo.” |
-| “Dữ liệu được lưu khi cần.” | “Chúng tôi giữ dữ liệu theo từng mục đích; thời hạn hoặc cách xác định được mô tả tại mục Lưu giữ.” |
-| “AI mang lại trải nghiệm tối ưu.” | “Hệ thống dùng các bài đã hoàn thành để gợi ý bài tiếp theo; lựa chọn và giới hạn được mô tả tại mục Gợi ý học tập.” |
-| “Bạn có toàn quyền với dữ liệu.” | “Bạn có thể gửi yêu cầu truy cập, chỉnh sửa, xóa hoặc thực hiện các quyền khác theo điều kiện pháp luật.” |
+| "We collect telemetry to optimize KPIs." | "We record error codes and page load times to troubleshoot issues and improve speed." |
+| "Information may be processed for legitimate purposes." | "We use your email to sign you in, recover your account, and send course-related notices." |
+| "May be shared with strategic partners." | "Our contracted email delivery service receives the address needed to deliver notifications." |
+| "Data is retained as necessary." | "We keep data by purpose; periods or determination criteria are described in the Retention section." |
+| "AI delivers an optimal experience." | "The system uses completed lessons to suggest the next lesson; choices and limits are described under Learning Recommendations." |
+| "You have full rights over your data." | "You may submit requests to access, correct, delete, or exercise other rights under applicable legal conditions." |
 
-### 10.2. Tránh từ tuyệt đối khó chứng minh
+### 10.2. Avoid Absolute Claims That Are Hard to Prove
 
-Một số câu dễ gây hiểu lầm:
+Statements that easily mislead:
 
-- “Dữ liệu của bạn **không bao giờ** được chia sẻ.”
-- “Bạn luôn có thể xóa **mọi thông tin ngay lập tức**.”
-- “Chúng tôi **không thu bất kỳ dữ liệu cá nhân nào**” trong khi còn IP, định danh hoặc log.
-- “AI **không ảnh hưởng** đến quyết định nào” khi sản phẩm có chấm điểm hoặc xếp hạng.
+- "Your data is **never** shared."
+- "You can always delete **all information immediately**."
+- "We **collect no personal data whatsoever**" while still logging IPs, identifiers, or logs.
+- "AI **has no impact** on any decision" when the product performs scoring or ranking.
 
-Thay bằng mô tả **phạm vi, điều kiện và ngoại lệ thực tế**. Minh bạch không yêu cầu dùng ngôn ngữ đáng sợ, nhưng yêu cầu trung thực với hệ thống.
+Replace these with descriptions of **actual scope, conditions, and exceptions**. Transparency does not require alarming language, but it does require honesty about the system.
 
-### 10.3. Đặt người dùng làm trung tâm
+### 10.3. Put the User at the Center
 
-Hãy kiểm tra liệu người đọc có hiểu:
+Verify whether readers can understand:
 
-- Dữ liệu đó đến từ hành động nào của họ?
-- Nếu họ không cung cấp, tính năng nào không hoạt động?
-- Họ có thể từ chối hoặc thay đổi lựa chọn khi được phép không?
-- Có bên khác nhận dữ liệu không?
-- Thời gian dữ liệu tồn tại có được xác định đủ rõ không?
+- Which action of theirs generates the data?
+- If they do not provide it, which features will not work?
+- Can they refuse or change their choice where permitted?
+- Do other parties receive the data?
+- Is how long the data persists defined clearly enough?
 
-Nếu câu trả lời chỉ xuất hiện trong tài liệu nội bộ hoặc yêu cầu người dùng giải mã thuật ngữ, thông báo cần cải tiến.
+If answers only exist in internal documentation or require decoding jargon, the notice needs improvement.
 
-## 11. Khả năng tiếp cận, ngôn ngữ và trẻ em
+## 11. Accessibility, Language, and Children
 
-Transparency phải phù hợp với **đối tượng thật** chứ không chỉ chuyên gia pháp lý.
+Transparency must fit the **actual audience**, not only legal specialists.
 
 ### 11.1. Accessibility
 
-- Có thể dùng bằng bàn phím và trình đọc màn hình.
-- Nút và liên kết có nhãn rõ, tương phản và thứ tự tập trung phù hợp.
-- Không giấu thông tin trong ảnh không có văn bản tương đương.
-- Không yêu cầu người dùng kéo trang dài mà không có cấu trúc, mục lục hoặc chức năng tìm kiếm khi văn bản phức tạp.
-- Thông báo hiển thị tốt trên màn hình nhỏ và khi phóng to.
-- Đảm bảo biểu mẫu quyền riêng tư có thông báo lỗi và xác nhận dễ hiểu.
+- Usable via keyboard and screen readers.
+- Buttons and links have clear labels, sufficient contrast, and logical focus order.
+- Do not hide information inside images without text alternatives.
+- Do not force users to scroll through long unformatted walls of text without structure, a table of contents, or search when content is complex.
+- Notices render properly on small screens and when zoomed.
+- Ensure privacy forms display clear error and confirmation messages.
 
-### 11.2. Ngôn ngữ
+### 11.2. Language
 
-Người dùng phải tiếp cận thông tin bằng **ngôn ngữ phù hợp** với thị trường/đối tượng và điều kiện luật áp dụng. Dịch tài liệu theo nghĩa thực tế; đừng dùng bản dịch máy có thể biến “có thể phản đối” thành “phải phản đối” hoặc làm lẫn rút đồng ý với xóa tài khoản.
+Users must access information in a **language appropriate** to the market/audience and applicable legal conditions. Translate content faithfully for practical meaning; avoid machine translations that turn "may object" into "must object" or confuse withdrawing consent with deleting an account.
 
-### 11.3. Nội dung dành cho trẻ em
+### 11.3. Content Addressed to Children
 
-Nếu sản phẩm hướng đến trẻ em, cần thông tin dễ hiểu theo độ tuổi và điều kiện riêng về người đại diện khi áp dụng. Có thể kết hợp câu ngắn, ví dụ minh họa và hình ảnh, nhưng không dùng hình ảnh thay cho nội dung quan trọng.
+If a product targets children, provide age-appropriate, intelligible information and meet specific guardian/representative requirements where applicable. Short sentences, concrete examples, and visuals may help, but do not use graphics to replace essential disclosures.
 
-Ví dụ:
+Example:
 
-> “Ứng dụng nhớ bài bạn đã học để lần sau bạn học tiếp. Nếu bật gợi ý, ứng dụng cũng xem những bài bạn hoàn thành để đề xuất bài mới. Bạn có thể nhờ người lớn hỗ trợ xem cài đặt quyền riêng tư.”
+> "The app remembers which lessons you finished so you can continue next time. If recommendations are turned on, it also looks at completed lessons to suggest new ones. You can ask a parent or adult to help review your privacy settings."
 
-Cách thiết kế thực tế cần phù hợp độ tuổi, quyền của trẻ và vai trò người đại diện theo luật liên quan.
+Actual design must match the age group, children's rights, and representative roles under relevant laws.
 
-## 12. Minh bạch về mục đích, sử dụng mới và giới hạn mục đích
+## 12. Transparency Regarding Purposes, New Uses, and Purpose Limitation
 
-Một trong những nguồn mất lòng tin là **function creep**: dữ liệu được thu cho mục đích A nhưng về sau được dùng cho mục đích B không được giải thích đầy đủ.
+A major source of lost trust is **function creep**: data collected for purpose A is later used for purpose B without adequate explanation.
 
-Ví dụ:
+Examples:
 
-- Email đăng nhập → tiếp thị.
-- Tiến độ khóa học → đánh giá năng lực nghề nghiệp cho bên tuyển dụng.
-- Log chống gian lận → theo dõi năng suất của nhân viên.
-- Phiếu hỗ trợ → huấn luyện AI cho mục đích riêng của nhà cung cấp.
+- Login email → marketing.
+- Course progress → career competency evaluation shared with recruiters.
+- Anti-fraud logs → employee productivity monitoring.
+- Support tickets → training AI for a vendor's own purposes.
 
-Tổ chức cần đánh giá **cơ sở pháp lý, tính tương thích mục đích khi pháp luật có cơ chế liên quan, điều kiện dữ liệu nhạy cảm, nguồn và bên nhận mới**.
+Organizations must evaluate **legal basis, purpose compatibility where applicable under law, sensitive data conditions, sources, and new recipients**.
 
-### 12.1. Thay đổi mục đích theo GDPR
+### 12.1. Change of Purpose Under the GDPR
 
-GDPR Điều 13(3) và Điều 14(4) có quy tắc cung cấp thông tin về **mục đích khác** trước khi tiếp tục xử lý cho mục đích khác, cùng thông tin bổ sung liên quan theo điều kiện áp dụng. Đây không phải giấy phép rằng **chỉ cần thông báo là được phép xử lý mục đích mới**.
+GDPR Articles 13(3) and 14(4) set rules for providing information about **another purpose** prior to further processing for that purpose, together with relevant additional information under applicable conditions. This is not a license claiming that **merely sending a notice permits processing for a new purpose**.
 
-Cần phân biệt:
+Distinguish four questions:
 
-1. **Có được xử lý cho mục đích mới không?** Xem cơ sở và điều kiện xử lý.
-2. **Phải cung cấp thông tin mới gì và lúc nào?** Xem nghĩa vụ minh bạch.
-3. **Cần cập nhật hệ thống và quyền nào?** Xem consent/choice, SDK, data flow và retention.
-4. **Rủi ro thay đổi thế nào?** Xem nhu cầu PIA/DPIA và biện pháp bảo vệ.
+1. **Is processing for the new purpose permitted?** Check basis and processing conditions.
+2. **What new information must be provided and when?** Check transparency obligations.
+3. **What systems and rights need updating?** Check consent/choice, SDKs, data flows, and retention.
+4. **How does risk change?** Check PIA/DPIA needs and safeguards.
 
-### 12.2. Thông báo thay đổi phải nêu điều gì thực sự thay đổi
+### 12.2. Change Notices Must State What Actually Changes
 
-Thay vì “Chính sách của chúng tôi đã được cập nhật”, có thể nêu:
+Instead of "Our policy has been updated," state:
 
-> “Tính năng gợi ý sắp sử dụng thêm chủ đề bạn chủ động chọn. Việc sử dụng này chỉ áp dụng khi điều kiện xử lý tương ứng được đáp ứng. Bạn có thể xem mục Gợi ý học tập để biết các trường, mục đích và lựa chọn.”
+> "The recommendation feature will soon also use topics you actively select. This use applies only when corresponding processing conditions are met. You can view the Learning Recommendations section for the fields, purposes, and choices."
 
-Nếu thay đổi làm phát sinh bên nhận, dữ liệu nhạy cảm, chuyển quốc tế hoặc tác động đáng kể, cần giải thích cụ thể hơn và xác định có cần sự đồng ý mới hoặc bước pháp lý khác không.
+If a change introduces new recipients, sensitive data, cross-border transfers, or significant impacts, provide more specific explanation and determine whether fresh consent or other legal steps are required.
 
-## 13. Minh bạch về nguồn dữ liệu và dữ liệu suy luận
+## 13. Transparency About Data Sources and Inferred Data
 
-### 13.1. Dữ liệu do người dùng cung cấp
+### 13.1. User-Provided Data
 
-Nguồn tương đối dễ hiểu: biểu mẫu tạo tài khoản, lựa chọn khóa học, thông tin hỗ trợ hoặc tin nhắn người dùng gửi.
+The source is relatively obvious: account sign-up forms, course selections, support details, or messages sent by users.
 
-Nhưng việc nhập một dữ liệu vào một tính năng không đồng nghĩa người dùng biết mọi **bản sao hoặc cách sử dụng** về sau. Cần giải thích bên nhận và mục đích quan trọng theo nghĩa vụ áp dụng.
+However, entering data into one feature does not mean users know about every subsequent **copy or secondary use**. Significant recipients and purposes must be explained under applicable obligations.
 
-### 13.2. Dữ liệu tự động thu
+### 13.2. Automatically Collected Data
 
-Địa chỉ IP, định danh thiết bị, thông tin trình duyệt, log sự kiện, cookie hoặc tọa độ có thể được thu qua hệ thống. Minh bạch cần phản ánh **dữ liệu thực sự được thu**, không chỉ những trường hiển thị trong biểu mẫu.
+IP addresses, device identifiers, browser details, event logs, cookies, or coordinates may be collected by the system. Transparency must reflect **what is actually collected**, not solely fields visible on forms.
 
-### 13.3. Dữ liệu từ bên thứ ba
+### 13.3. Data from Third Parties
 
-Nếu hồ sơ người học được cung cấp bởi đơn vị liên kết hoặc tổ chức đào tạo, nội dung thông tin nên nêu **loại nguồn phù hợp** và vai trò của các bên theo luật. Việc nhà cung cấp gửi file theo hợp đồng không tự động chứng minh người có dữ liệu đã được thông tin.
+If learner profiles are supplied by an affiliate or training organization, notices should state the **appropriate source category** and party roles under the law. A vendor sending a file under contract does not automatically prove the individuals concerned have been informed.
 
-### 13.4. Dữ liệu suy luận
+### 13.4. Inferred Data
 
-Một điểm “nguy cơ bỏ học” hoặc nhãn “quan tâm sức khỏe tâm thần” có thể được tạo ra từ dữ liệu hành vi. Dù không được người dùng khai trực tiếp, nhãn vẫn có thể liên quan đến cá nhân, có rủi ro khi sai và cần được đánh giá về minh bạch, quyền và tác động.
+A "dropout risk" score or "mental health interest" label may be derived from behavioral data. Even if never entered directly by the user, such labels can still relate to an identifiable person, carry harm if inaccurate, and require assessment for transparency, rights, and impact.
 
-**Lưu ý:** Không nên gợi ý người dùng rằng thuật toán đã “chẩn đoán” tình trạng sức khỏe khi chỉ có suy luận không chắc chắn. Tổ chức phải mô tả đúng bản chất dự đoán, mục đích và hệ quả của nó.
+**Note:** Never imply to users that an algorithm has "diagnosed" a health condition when only uncertain inference exists. Organizations must accurately describe the predictive nature, purpose, and consequences.
 
-## 14. Minh bạch về bên nhận: processor, controller độc lập và subprocessor
+## 14. Transparency About Recipients: Processors, Independent Controllers, and Subprocessors
 
-Khi chia sẻ dữ liệu, người dùng cần hiểu dữ liệu có thể được cung cấp cho **ai và để làm gì** theo mức chi tiết luật áp dụng.
+When data is shared, users need to understand **who receives it and why** at the level of detail required by applicable law.
 
-### 14.1. Vai trò của bên nhận
+### 14.1. Recipient Roles
 
-- **Controller:** quyết định mục đích và phương tiện thiết yếu của hoạt động xử lý.
-- **Processor:** xử lý dữ liệu thay mặt controller theo chỉ dẫn và nghĩa vụ tương ứng.
-- **Subprocessor:** được processor thuê tiếp trong phạm vi cho phép.
-- **Controller độc lập:** có mục đích và nghĩa vụ riêng.
-- **Các bên cùng kiểm soát:** cùng quyết định trong tình huống pháp luật xác định.
+- **Controller:** determines the purposes and essential means of processing.
+- **Processor:** processes data on behalf of the controller under instructions and corresponding obligations.
+- **Subprocessor:** engaged further by a processor within permitted scope.
+- **Independent controller:** has its own purposes and obligations.
+- **Joint controllers:** jointly determine purposes and means in legally defined situations.
 
-Vai trò phải xác định **theo hoạt động thực tế**, không dựa duy nhất vào nhãn trong hợp đồng.
+Roles must be determined **based on actual operations**, not solely on labels written in a contract.
 
-### 14.2. Cách mô tả nhóm bên nhận rõ hơn
+### 14.2. Describing Recipient Categories More Clearly
 
-| Cách nói quá rộng | Cách mô tả hữu ích hơn |
+| Overly Broad Wording | More Helpful Description |
 | --- | --- |
-| “Chúng tôi chia sẻ với nhà cung cấp.” | “Dịch vụ gửi email nhận địa chỉ liên hệ và nội dung thông báo cần thiết để gửi thư thay mặt chúng tôi.” |
-| “Các đối tác có thể truy cập dữ liệu.” | “Đối tác tổ chức khóa học có thể nhận thông tin đăng ký cần thiết để quản lý lớp học; vai trò và mục đích được mô tả riêng.” |
-| “Dữ liệu lưu trên cloud.” | “Nhà cung cấp hạ tầng xử lý và lưu trữ dữ liệu phục vụ vận hành theo điều kiện hợp đồng và cấu hình đã xác định.” |
-| “SDK giúp tối ưu.” | “Công cụ phân tích có thể nhận sự kiện sử dụng và thông tin thiết bị được mô tả khi điều kiện áp dụng được đáp ứng.” |
+| "We share with providers." | "Our email delivery service receives contact addresses and message content needed to send emails on our behalf." |
+| "Partners may access data." | "Course-hosting partners may receive enrollment details needed to manage classes; roles and purposes are described separately." |
+| "Data is stored in the cloud." | "Infrastructure providers process and store operational data under contractual terms and defined configurations." |
+| "SDKs help optimize." | "Analytics tools may receive usage events and described device information when applicable conditions are met." |
 
-GDPR trong nhiều mục yêu cầu thông tin về **người nhận hoặc nhóm người nhận** khi có. Điều này không có nghĩa mọi hệ thống phải luôn công khai danh sách chi tiết từng subprocessor ở một vị trí cố định; phải xét nghĩa vụ cụ thể và mức minh bạch cần thiết. Tuy nhiên, danh sách nhà cung cấp nội bộ cần đủ chính xác để giải trình.
+The GDPR in multiple provisions requires information on **recipients or categories of recipients**, where applicable. This does not mean every system must always publish a granular list of every subprocessor in a single static place; specific obligations and required transparency levels must be assessed. However, internal vendor inventories must remain accurate enough for accountability.
 
-### 14.3. Không được hứa kiểm soát vượt thực tế
+### 14.3. Do Not Promise Control Beyond Reality
 
-Nếu một đối tác là controller độc lập, không nên mô tả như thể tổ chức có thể đơn phương điều khiển toàn bộ hệ thống và việc sử dụng dữ liệu của họ. Cần thông tin về vai trò, căn cứ chia sẻ, quyền và đường xử lý yêu cầu phù hợp.
+If a partner acts as an independent controller, do not describe them as if your organization unilaterally controls all their systems and data uses. Provide appropriate information on roles, sharing grounds, rights, and channels to handle requests.
 
-## 15. Minh bạch về chuyển dữ liệu xuyên biên giới
+## 15. Transparency About Cross-Border Data Transfers
 
-Người dùng có thể hiểu nhầm dữ liệu chỉ được lưu tại quốc gia nơi họ đăng nhập. Nhưng luồng thực tế có thể gồm:
+Users may mistakenly assume data stays solely in the country where they log in. In reality, flows may include:
 
-- Cloud backend ở một vùng.
-- Kho sao lưu ở vùng khác.
-- Công cụ analytics ngoài nước.
-- Nhân viên nhà cung cấp hỗ trợ từ xa.
-- Nhà xử lý phụ đặt ở quốc gia khác.
-- Email, cảnh báo hoặc ticket được chuyển sang hệ thống ngoài khu vực.
+- Cloud backends in one region.
+- Backup storage in another region.
+- Analytics tools located abroad.
+- Remote vendor support staff.
+- Subprocessors located in other countries.
+- Emails, alerts, or support tickets routed to systems outside the region.
 
-GDPR có những nội dung thông tin riêng khi dự kiến chuyển dữ liệu ra ngoài phạm vi liên quan, bao gồm cơ chế bảo vệ và cách tiếp cận thông tin khi áp dụng. Pháp luật quốc gia khác có điều kiện/đánh giá riêng.
+The GDPR specifies dedicated disclosure items when intending to transfer data outside its relevant scope, including safeguards and how to access information where applicable. Other national laws have distinct conditions and assessments.
 
-**Không viết:** “Dữ liệu được bảo vệ theo chuẩn quốc tế” rồi coi đó là mô tả đầy đủ về nơi xử lý và điều kiện chuyển.
+**Do not write:** "Data is protected under international standards" and treat that as a complete description of processing locations and transfer conditions.
 
-Một phương pháp hữu ích là duy trì bản đồ:
+A useful practice is maintaining a map:
 
 ~~~mermaid
 flowchart LR
-    A[Người học] --> B[Ứng dụng]
-    B --> C[(Kho dữ liệu chính)]
-    B --> D[Dịch vụ gửi thư]
-    B --> E[Phân tích khi được phép]
+    A[Learner] --> B[Application]
+    B --> C[(Primary data store)]
+    B --> D[Email service]
+    B --> E[Analytics when permitted]
     C --> F[(Backup)]
-    C -.-> G[Đội hỗ trợ được phân quyền]
+    C -.-> G[Authorized support team]
 ~~~
 
-Mỗi cạnh cần gắn **loại dữ liệu, mục đích, vai trò, địa điểm lưu/truy cập và điều kiện pháp lý đã được đánh giá**. Không suy luận địa điểm dựa duy nhất vào nhãn vùng máy chủ chính.
+Each edge should record **data types, purpose, roles, storage/access locations, and assessed legal conditions**. Do not infer location solely from the primary server region label.
 
-## 16. Minh bạch về lưu giữ và xóa
+## 16. Transparency About Retention and Deletion
 
-Người dùng thường muốn biết “dữ liệu được giữ bao lâu?”. Câu “chúng tôi giữ trong thời gian cần thiết” có thể quá chung nếu tổ chức đã có thời hạn hoặc tiêu chí cụ thể nhưng không giải thích.
+Users frequently want to know "how long is data kept?" Saying "we keep data as long as necessary" can be overly vague if the organization already applies specific periods or criteria without explaining them.
 
-### 16.1. Mô tả theo mục đích
+### 16.1. Describing Retention by Purpose
 
-| Dữ liệu | Ví dụ cách diễn giải | Phải có kiểm soát tương ứng |
+| Data | Example Explanation | Corresponding Controls Required |
 | --- | --- | --- |
-| Thông tin tài khoản | Được giữ trong thời gian phục vụ tài khoản và theo các nghĩa vụ lưu trữ áp dụng | Quy trình đóng tài khoản, ngoại lệ hợp lệ |
-| Tiến độ học | Được quản lý để người học tiếp tục khóa và theo lịch lưu giữ đã duyệt | TTL/lifecycle, xóa theo yêu cầu nếu phù hợp |
-| Log sửa lỗi | Được giữ trong khoảng phục vụ chẩn đoán và an toàn đã xác định | Lịch log/trace, quyền, backup |
-| Dữ liệu tiếp thị tùy chọn | Dùng trong phạm vi mục đích còn được phép | Rút/phản đối, suppression record, dữ liệu cũ |
-| Bản sao nhà cung cấp | Thời hạn và cơ chế trả/xóa phải được xác định trong quy trình | Hợp đồng, API và chứng cứ xóa |
+| Account information | Retained while serving the account and per applicable retention obligations | Account closure workflow, valid exceptions |
+| Learning progress | Managed so learners can continue courses and per approved retention schedule | TTL/lifecycle, deletion on request where appropriate |
+| Debugging logs | Retained for a defined period supporting diagnostics and security | Log/trace schedule, permissions, backups |
+| Optional marketing data | Used within scope while purpose remains permitted | Withdrawal/objection, suppression records, stale data |
+| Vendor copies | Retention period and return/deletion mechanism must be defined in process | Contracts, APIs, and deletion evidence |
 
-Trong thông báo thực, tổ chức cần nêu **thời hạn cụ thể hoặc tiêu chí đủ rõ** theo quy định áp dụng, không chỉ lặp lại “theo chính sách”.
+In real notices, organizations must state **specific durations or sufficiently clear criteria** under applicable rules, rather than merely repeating "per our policy."
 
-### 16.2. Phân biệt ngừng xử lý, ẩn, hạn chế và xóa
+### 16.2. Distinguishing Stopping Processing, Hiding, Restricting, and Deleting
 
-- **Dừng thu:** không tạo dữ liệu mới cho mục đích đã kết thúc.
-- **Dừng dùng/chia sẻ:** không tiếp tục xử lý cho mục đích không còn được phép.
-- **Ẩn khỏi giao diện:** bản ghi có thể vẫn tồn tại.
-- **Hạn chế xử lý:** dữ liệu có thể được giữ nhưng bị giới hạn theo điều kiện.
-- **Xóa hoặc vô danh hóa:** xử lý dữ liệu theo phạm vi pháp lý/kỹ thuật phù hợp, có kiểm tra bản sao và nguy cơ tái nhận dạng.
+- **Stop collecting:** generate no new data for an ended purpose.
+- **Stop using/sharing:** cease processing for a purpose no longer permitted.
+- **Hide from UI:** records may still exist.
+- **Restrict processing:** data may be retained but constrained under specific conditions.
+- **Delete or anonymize:** handle data within an appropriate legal/technical scope, checking replicas and re-identification risk.
 
-Một thông báo trung thực không nên hứa “xóa ngay mọi bản sao” nếu có lưu giữ hợp pháp khác hoặc backup cần hết hạn theo cơ chế được đánh giá.
+An honest notice must not promise "immediate deletion of every copy" if other lawful retention applies or backups must expire on an assessed schedule.
 
-### 16.3. Quyền xóa và ngoại lệ
+### 16.3. Right to Erasure and Exceptions
 
-Các quyền có điều kiện và ngoại lệ theo luật. Tổ chức nên giải thích cách gửi yêu cầu, phạm vi dự kiến, những căn cứ ngoại lệ có thể áp dụng và cơ chế trả lời, tránh ngôn ngữ làm người dùng nghĩ họ không có quyền chỉ vì dữ liệu ở trong log.
+Rights carry legal conditions and exceptions. Organizations should explain how to submit requests, expected scope, applicable exception grounds, and response mechanisms, avoiding phrasing that makes users think they have no rights simply because data resides in logs.
 
-## 17. Minh bạch về quyền và cách thực hiện quyền
+## 17. Transparency About Rights and How to Exercise Them
 
-Thông báo phải giúp cá nhân biết **có thể làm gì ngay bây giờ**:
+Notices must let individuals know **what they can do right now**:
 
-- Xem hoặc yêu cầu truy cập dữ liệu theo điều kiện luật.
-- Sửa dữ liệu không chính xác.
-- Yêu cầu xóa hoặc hạn chế xử lý trong các trường hợp áp dụng.
-- Phản đối hoạt động xử lý phù hợp quy định.
-- Rút đồng ý khi xử lý dựa trên đồng ý.
-- Yêu cầu di chuyển dữ liệu nếu quyền đó áp dụng.
-- Liên hệ đầu mối trách nhiệm, gửi khiếu nại theo cơ chế thích hợp.
+- View or request access to data under legal conditions.
+- Correct inaccurate data.
+- Request deletion or restriction of processing where applicable.
+- Object to processing activities in accordance with regulations.
+- Withdraw consent when processing relies on consent.
+- Request data portability where that right applies.
+- Contact the responsible point of contact or lodge a complaint through appropriate mechanisms.
 
-Không nên nói “bạn có thể liên hệ với chúng tôi” mà không có **kênh liên hệ hoạt động** hoặc không hướng dẫn về những thông tin cần thiết để tìm đúng dữ liệu.
+Do not say "you may contact us" without an **active contact channel** or instructions on what details are needed to locate the right records.
 
-### 17.1. Cung cấp đường đi rõ ràng
+### 17.1. Providing a Clear Path
 
 ~~~text
-Cài đặt tài khoản
-  └── Quyền riêng tư
-       ├── Xem các mục đích xử lý
-       ├── Thay đổi lựa chọn tùy chọn
-       ├── Yêu cầu truy cập hoặc chỉnh sửa
-       ├── Yêu cầu xóa/hạn chế theo điều kiện
-       └── Liên hệ bộ phận phụ trách quyền riêng tư
+Account Settings
+  └── Privacy
+       ├── View processing purposes
+       ├── Change optional preferences
+       ├── Request access or correction
+       ├── Request deletion/restriction under applicable conditions
+       └── Contact Privacy Team
 ~~~
 
-Đây chỉ là một ví dụ giao diện. Với người dùng không đăng nhập, cần có kênh phù hợp không đòi hỏi tạo tài khoản mới khi không cần.
+This is only one UI example. For non-logged-in users, provide an appropriate channel that does not force creating a new account unnecessarily.
 
-### 17.2. Đừng biến thông báo thành rào cản
+### 17.2. Do Not Turn Notices into Obstacles
 
-Một tài liệu đầy đủ nhưng người dùng phải tìm qua nhiều trang không liên kết, hoặc mẫu yêu cầu quyền chỉ cho phép gửi vào giờ hành chính bằng giấy tờ không cần, có thể khiến minh bạch không hiệu quả. Cần tính đến **khả năng truy cập, xác minh danh tính tương xứng, ngôn ngữ và kênh hỗ trợ**.
+A complete document that users must hunt through multiple unlinked pages to find, or a rights request form restricted to business hours with unnecessary paperwork, can render transparency ineffective. Account for **accessibility, proportionate identity verification, language, and support channels**.
 
-## 18. Minh bạch đối với profiling và quyết định tự động
+## 18. Transparency for Profiling and Automated Decisions
 
-Dùng dữ liệu cá nhân để tạo hồ sơ, phân nhóm, dự báo hoặc hỗ trợ quyết định có thể tạo tác động lớn. Ví dụ:
+Using personal data to build profiles, segment users, make predictions, or support decisions can have major impacts. Examples:
 
-- Tính điểm “nguy cơ bỏ học”.
-- Gợi ý khóa học theo lịch sử học.
-- Đánh dấu giao dịch bất thường.
-- Quyết định tự động có ảnh hưởng đáng kể đến cơ hội của một cá nhân.
+- Computing a "dropout risk" score.
+- Recommending courses based on learning history.
+- Flagging anomalous transactions.
+- Automated decisions significantly affecting an individual's opportunities.
 
-### 18.1. Giải thích mục đích và hậu quả
+### 18.1. Explaining Purpose and Consequences
 
-Không nên chỉ nói “chúng tôi sử dụng thuật toán nâng cao”. Cần xem nghĩa vụ cung cấp thông tin liên quan:
+Do not stop at "we use advanced algorithms." Assess obligations to provide relevant information:
 
-1. Dữ liệu đầu vào thuộc những nhóm nào?
-2. Hệ thống suy luận hoặc dự báo điều gì?
-3. Kết quả được **ai dùng và để quyết định gì**?
-4. Có tác động đáng kể, rủi ro gắn nhãn sai, thiên lệch hoặc phân biệt đối xử không?
-5. Người dùng có quyền/biện pháp can thiệp, yêu cầu xem xét hoặc phản đối theo luật nào?
-6. Có chia sẻ kết quả hoặc nhãn cho đối tác không?
+1. Which categories of input data are used?
+2. What does the system infer or predict?
+3. Who **uses the output and to decide what**?
+4. Are there significant impacts or risks of mislabeling, bias, or discrimination?
+5. What rights/means of intervention, review, or objection do users have by law?
+6. Are results or labels shared with partners?
 
-### 18.2. GDPR có quy tắc riêng
+### 18.2. Specific GDPR Rules
 
-GDPR Điều 13(2)(f) và Điều 14(2)(g) đề cập thông tin về sự tồn tại của quyết định tự động, bao gồm profiling, trong phạm vi được dẫn chiếu tới Điều 22(1) và 22(4), cùng **thông tin có ý nghĩa về logic, tầm quan trọng và hệ quả dự kiến**. Điều 22 và các điều khác có điều kiện, phạm vi và quyền riêng; không nên khẳng định **mọi gợi ý tự động** đều mặc nhiên là quyết định bị Điều 22 điều chỉnh.
+GDPR Articles 13(2)(f) and 14(2)(g) address information on the existence of automated decision-making, including profiling, within the scope referenced in Articles 22(1) and 22(4), along with **meaningful information about the logic involved, significance, and envisaged consequences**. Article 22 and related articles carry specific conditions, scope, and rights; do not assume **every automated recommendation** automatically falls under Article 22.
 
-Dù một tính năng chưa đến ngưỡng đó, minh bạch chung về mục đích và xử lý vẫn có thể cần được thực hiện.
+Even if a feature does not meet that threshold, general transparency regarding purposes and processing may still apply.
 
-### 18.3. Cân bằng minh bạch với an toàn và bí mật hợp pháp
+### 18.3. Balancing Transparency with Security and Legitimate Secrets
 
-Cung cấp thông tin có ý nghĩa không nhất thiết buộc công khai mã nguồn, tham số bí mật hoặc quy trình chống gian lận chi tiết gây mất an toàn. Tổ chức cần giải thích **bản chất xử lý, nhóm dữ liệu, vai trò kết quả và tác động thực tế** theo nghĩa vụ, đồng thời bảo vệ thông tin không được phép tiết lộ. Không viện cớ “bí mật thuật toán” để từ chối toàn bộ thông tin bắt buộc.
+Providing meaningful information does not necessarily force publishing source code, secret parameters, or detailed anti-fraud rules that would compromise security. Organizations must explain **the nature of processing, data categories, role of outputs, and actual impacts** as required, while protecting information that cannot be disclosed. Never use "algorithmic trade secret" as an excuse to withhold all required disclosures.
 
-## 19. AI tạo sinh và minh bạch xử lý dữ liệu
+## 19. Generative AI and Processing Transparency
 
-Một chatbot hỗ trợ người học có thể xử lý nội dung câu hỏi, tệp đính kèm, lịch sử tương tác, đầu ra mô hình và log nhà cung cấp. Người dùng cần biết sự khác nhau giữa:
+A learner-support chatbot may process prompt text, attachments, interaction history, model outputs, and vendor logs. Users need to understand the distinction between:
 
-- **AI xử lý câu hỏi hiện tại** để đưa ra câu trả lời.
-- **Lưu hội thoại** để hỗ trợ lịch sử trò chuyện.
-- **Phân tích chất lượng** dịch vụ.
-- **Huấn luyện hoặc cải thiện mô hình** bằng dữ liệu.
-- **Chia sẻ thông tin cho nhà cung cấp AI**, bên xử lý phụ hoặc bên quyết định mục đích riêng.
+- **AI processing the current prompt** to generate an answer.
+- **Saving conversations** to support chat history.
+- **Quality analysis** of the service.
+- **Training or improving models** using the data.
+- **Sharing information with AI providers**, subprocessors, or parties determining independent purposes.
 
-### 19.1. Một thông báo theo ngữ cảnh
+### 19.1. A Contextual Notice
 
-> “Khi bạn dùng trợ lý học tập, nội dung bạn gửi được xử lý để tạo câu trả lời. Không nên nhập mật khẩu hoặc thông tin sức khỏe không cần thiết. Xem thông báo quyền riêng tư để biết nơi xử lý, việc lưu hội thoại và các lựa chọn áp dụng.”
+> "When you use the learning assistant, the text you enter is processed to generate an answer. Avoid entering passwords or unnecessary health information. See the Privacy Notice for processing locations, conversation retention, and applicable choices."
 
-Thông báo này phải **được bổ sung bằng thông tin thật**: nếu hội thoại được dùng để huấn luyện hoặc nhà cung cấp có mục đích riêng, không được bỏ qua điều đó. Nếu sản phẩm nói “không dùng để huấn luyện”, hệ thống, hợp đồng và cấu hình nhà cung cấp phải chứng minh phù hợp.
+This notice must **be backed by factual details**: if conversations are used for training or the provider has its own purposes, do not omit that. If the product states "not used for training," systems, contracts, and provider settings must substantiate it.
 
-### 19.2. Sự cần thiết và tính đúng đắn
+### 19.2. Necessity and Accuracy
 
-Không nên đưa toàn bộ hồ sơ người học vào prompt chỉ vì dễ triển khai. Minh bạch không làm cho việc chia sẻ quá mức trở nên hợp lệ. Phải áp dụng **tối thiểu hóa, giới hạn mục đích, hợp đồng, an toàn, retention và quyền**.
+Do not dump the entire learner profile into prompts merely for implementation convenience. Transparency does not make excessive sharing valid. Apply **minimization, purpose limitation, contracts, security, retention, and rights**.
 
-### 19.3. Tránh nhầm “giải thích đầu ra” với “thông báo xử lý”
+### 19.3. Avoid Confusing "Output Explanation" with "Processing Notice"
 
-Một chatbot có thể giải thích lý do gợi ý một bài học nhưng vẫn thiếu minh bạch nếu người dùng không biết **nhà cung cấp nhận những trường nào, có lưu dữ liệu hay không và có dùng lại hội thoại không**. Hai lớp thông tin phải được thiết kế riêng và liên kết khi phù hợp.
+A chatbot might explain why it suggested a lesson yet still lack transparency if users do not know **which fields the provider receives, whether data is retained, or whether conversations are reused**. Both information layers must be designed separately and linked where appropriate.
 
-## 20. Cookies, SDK, tracking và minh bạch thực tế
+## 20. Cookies, SDKs, Tracking, and Operational Transparency
 
-Nhiều hoạt động thu dữ liệu nằm ngoài những biểu mẫu người dùng nhìn thấy: SDK phân tích, quảng cáo, crash reporting, pixel, cookies, thiết bị và hệ thống quan sát.
+Many collection activities occur outside forms visible to users: analytics SDKs, advertising, crash reporting, pixels, cookies, device signals, and observability systems.
 
-### 20.1. Truyền trực tiếp từ trình duyệt
+### 20.1. Direct Transmission from the Browser
 
-Một SDK có thể gửi IP, user agent, page URL, event name và định danh tới nhà cung cấp ngay từ browser/mobile, không đi qua collector backend. Vì vậy, sơ đồ xử lý chỉ liệt kê database của tổ chức sẽ thiếu một luồng quan trọng.
+An SDK may send IP addresses, user agents, page URLs, event names, and identifiers directly from the browser/mobile app to a vendor without passing through the backend collector. Therefore, a processing diagram listing only the organization's databases omits a critical flow.
 
-### 20.2. Minh bạch cần đi đôi với sự lựa chọn thực sự
+### 20.2. Transparency Must Pair with Genuine Choice
 
-Nếu một loại tracking yêu cầu đồng ý hoặc một lựa chọn khác theo luật áp dụng, cần cung cấp thông tin phù hợp và bảo đảm lựa chọn điều khiển **script, SDK, event queue và bên nhận** thật. Nút “Tắt phân tích” không thể chỉ thay đổi một thuộc tính giao diện.
+If a type of tracking requires consent or another choice under applicable law, provide appropriate information and ensure the choice truly controls **scripts, SDKs, event queues, and recipients**. A "Disable analytics" toggle cannot merely alter a UI flag.
 
-### 20.3. Không đồng nhất thông báo với cơ sở xử lý
+### 20.3. Do Not Equate Notice with Legal Basis
 
-Một banner nói “trang này sử dụng cookies” không tự động là sự đồng ý hợp lệ và cũng không tự xác định đầy đủ căn cứ cho các hoạt động xử lý dữ liệu cá nhân. Cần xem riêng quy định thiết bị/cookies, quyền riêng tư và điều kiện sử dụng dữ liệu theo pháp luật phù hợp.
+A banner stating "this site uses cookies" is not automatically valid consent, nor does it establish a complete legal basis for personal data processing activities. Separately review device/cookie rules, privacy obligations, and data-use conditions under applicable laws.
 
-### 20.4. Khai báo loại dữ liệu không phải đoán từ tên SDK
+### 20.4. Do Not Guess Data Categories from an SDK's Name
 
-Một SDK có thể tự thu trường mới khi nâng phiên bản. Cần kiểm thử **luồng mạng, payload thực, bản cấu hình, mục đích nhà cung cấp và nhà xử lý phụ**, sau đó cập nhật thông tin nếu cần. Không nên tuyên bố “không thu IP” chỉ vì ứng dụng không tự khai báo trường IP trong code.
+An SDK can begin automatically collecting new fields upon a version upgrade. Test **actual network traffic, live payloads, configurations, vendor purposes, and subprocessors**, then update notices if needed. Never claim "we do not collect IPs" solely because application code does not explicitly send an IP field.
 
-## 21. Minh bạch khi dữ liệu nhạy cảm hoặc liên quan người dễ bị tổn thương
+## 21. Transparency for Sensitive Data or Vulnerable Individuals
 
-Các trường sức khỏe, sinh trắc, vị trí chính xác trong bối cảnh nhạy cảm, thông tin suy luận, trẻ em hoặc người dễ bị tổn thương có thể làm tăng tác động nếu xử lý không đúng kỳ vọng.
+Health fields, biometrics, precise location in sensitive contexts, inferred traits, children, or vulnerable groups can amplify harm if processing diverges from expectations.
 
-Ví dụ người học điền thông tin sức khỏe để yêu cầu hỗ trợ tiếp cận khóa học. Thông báo nên nêu **vì sao cần, ai trong tổ chức được biết, có chuyển cho nhà cung cấp không, giới hạn dùng, thời hạn và quyền liên quan**. Bộ phận tổ chức lớp có thể chỉ cần biết phải bật phụ đề hoặc chuẩn bị hỗ trợ, không cần toàn bộ bệnh án.
+For example, a learner enters health information to request course accessibility accommodations. The notice should state **why it is needed, who inside the organization sees it, whether it goes to vendors, usage limits, retention, and relevant rights**. Class coordinators may only need to know to enable captions or prepare support, rather than seeing full medical records.
 
-### 21.1. Không chỉ gắn nhãn “nhạy cảm” rồi dừng
+### 21.1. Do Not Stop at Labeling Data "Sensitive"
 
-Phải phân loại đúng theo luật áp dụng, xác định điều kiện đặc biệt khi có, bảo vệ thông tin và thiết kế **minh bạch có ngữ cảnh**. Không nên yêu cầu mọi người học cung cấp thông tin sức khỏe trong biểu mẫu đăng ký chung chỉ vì có tính năng hỗ trợ cá biệt.
+Classify properly under applicable law, identify special conditions where applicable, protect the information, and design **contextual transparency**. Do not require all learners to supply health information on general sign-up forms just because an individual accommodation feature exists.
 
-### 21.2. Trẻ em
+### 21.2. Children
 
-Thông tin cần dễ hiểu, phù hợp độ tuổi, có biện pháp cho người đại diện khi luật yêu cầu và không tạo áp lực lựa chọn. Việc cha mẹ được xem hay quyết định thay phụ thuộc **quy định và bối cảnh cụ thể**, không tự động cho phép tiết lộ mọi nội dung riêng tư của trẻ.
+Information must be clear, age-appropriate, include guardian/representative mechanisms where required by law, and avoid coercive choices. Whether parents may view or decide on a child's behalf depends on **specific laws and context**, rather than automatically permitting disclosure of all of a child's private content.
 
-## 22. Xây một hệ thống thông báo có thể duy trì
+## 22. Building a Maintainable Notice System
 
-Một tài liệu viết xong rồi bỏ quên sẽ nhanh chóng lỗi thời. Cần biến transparency thành **một luồng công việc gắn với thay đổi sản phẩm**.
+A document written once and forgotten quickly goes stale. Transparency must become **a workflow tied to product changes**.
 
-### 22.1. Transparency registry
+### 22.1. Transparency Registry
 
-Một bảng hoặc hệ thống quản lý nội bộ có thể lưu:
+An internal table or management system can store:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| Purpose ID | Mục đích được đặt tên ổn định, mô tả cụ thể |
-| Data categories | Nhóm dữ liệu và nguồn |
-| Processing activity | Thu, lưu, phân tích, chia sẻ, xóa |
-| Legal basis and conditions | Căn cứ/điều kiện được đánh giá theo luật áp dụng |
-| Controllers/processors | Chủ thể trách nhiệm và vai trò bên nhận |
-| Recipient groups | Danh sách bên nhận và subprocessor hiện hành |
-| Locations/transfers | Nơi lưu, truy cập và điều kiện chuyển |
-| Retention criteria | Thời hạn hoặc tiêu chí |
-| Rights/choices | Cách thực thi và đầu mối |
-| Notice section | Mục/phiên bản thông báo tương ứng |
-| Owner/approval | Chủ hệ thống, pháp chế/privacy, thời điểm phê duyệt |
-| Review triggers | Sự kiện phải đánh giá lại |
-| Evidence | Cấu hình, sơ đồ luồng, hợp đồng, kết quả kiểm thử |
+| Purpose ID | Stably named purpose with a concrete description |
+| Data categories | Categories of data and sources |
+| Processing activity | Collect, store, analyze, share, delete |
+| Legal basis and conditions | Assessed basis/conditions under applicable law |
+| Controllers/processors | Responsible entities and recipient roles |
+| Recipient groups | Current list of recipients and subprocessors |
+| Locations/transfers | Storage, access locations, and transfer conditions |
+| Retention criteria | Duration or determination criteria |
+| Rights/choices | How to exercise and point of contact |
+| Notice section | Corresponding notice section/version |
+| Owner/approval | System owner, legal/privacy, approval timestamp |
+| Review triggers | Events requiring reassessment |
+| Evidence | Configs, flow diagrams, contracts, test results |
 
-### 22.2. Mẫu dữ liệu quản trị
+### 22.2. Governance Data Template
 
 ~~~yaml
-# Mẫu học tập, không phải cấu trúc pháp lý bắt buộc.
+# Learning template, not a mandatory legal schema.
 activity_id: optional_learning_recommendations
 owner: learning_product
 purpose: recommend_relevant_lessons
@@ -638,361 +638,361 @@ evidence:
   - change_approval
 ~~~
 
-Các giá trị “requires_documented_assessment” hoặc “verify_actual_contract_and_processing” là **điểm chưa hoàn thành trong mẫu**, không phải câu được phép để nguyên khi phát hành tính năng. Hồ sơ thật phải trỏ đến kết luận và chứng cứ đã được duyệt.
+Values like `requires_documented_assessment` or `verify_actual_contract_and_processing` represent **unfinished placeholders in the template**, not text allowed to remain at feature launch. Real records must point to approved conclusions and evidence.
 
-### 22.3. Không dùng registry thay thế văn bản cho người dùng
+### 22.3. Do Not Replace User-Facing Text with a Registry
 
-Registry là công cụ nội bộ để **bảo đảm thông báo đúng**. Nó có thể chi tiết về field, cluster, legal basis và luồng kỹ thuật; người dùng cần bản giải thích rõ, phù hợp ngữ cảnh, không phải một file YAML thô.
+A registry is an internal tool to **keep notices accurate**. It may detail fields, clusters, legal bases, and technical flows; users need clear, contextual explanations, not raw YAML files.
 
-## 23. Quy trình thay đổi và duy trì tính minh bạch
+## 23. Change Process and Sustaining Transparency
 
-Một feature mới hoặc thay đổi vendor có thể làm thông báo cũ sai. Nên có **gates** trong quy trình phát hành:
+A new feature or vendor change can invalidate an old notice. Build **gates** into the release pipeline:
 
 ~~~mermaid
 flowchart TD
-    A[Đề xuất thay đổi tính năng/SDK/bên nhận] --> B[Đánh giá thay đổi dữ liệu, mục đích và nguồn]
-    B --> C[Đánh giá cơ sở, điều kiện và quyền]
-    C --> D[Đối chiếu thông báo hiện hành]
-    D --> E{Thông tin còn đầy đủ và đúng?}
-    E -->|Không| F[Cập nhật nội dung, kênh và thời điểm thông báo]
-    F --> G[Kiểm thử UX, quyền và luồng dữ liệu]
-    E -->|Có| G
-    G --> H{Đáp ứng kiểm soát và điều kiện phát hành?}
-    H -->|Chưa| I[Điều chỉnh hoặc tạm dừng]
+    A[Propose feature/SDK/recipient change] --> B[Assess changes to data, purposes, and sources]
+    B --> C[Assess basis, conditions, and rights]
+    C --> D[Compare against current notice]
+    D --> E{Information still complete and accurate?}
+    E -->|No| F[Update content, channels, and notice timing]
+    F --> G[Test UX, rights, and data flows]
+    E -->|Yes| G
+    G --> H{Controls and release conditions met?}
+    H -->|Not yet| I[Adjust or pause]
     I --> B
-    H -->|Có| J[Phát hành và lưu chứng cứ]
-    J --> K[Theo dõi sự thay đổi thực tế]
+    H -->|Yes| J[Release and retain evidence]
+    J --> K[Monitor actual changes]
 ~~~
 
-### 23.1. Các sự kiện kích hoạt đánh giá lại
+### 23.1. Events Triggering Reassessment
 
-- Thêm mục đích xử lý hoặc dùng dữ liệu cho mục đích thứ cấp.
-- Thêm nhóm dữ liệu hoặc dữ liệu suy luận.
-- Bật tính năng AI, profiling hoặc quyết định tự động.
-- Bật SDK mới, đổi cấu hình tự động ghi nhận.
-- Thêm hoặc thay nhà cung cấp, subprocessor hay bên nhận độc lập.
-- Thay vị trí lưu/truy cập dữ liệu hoặc điều kiện chuyển quốc tế.
-- Thay lịch lưu giữ, cách xóa hoặc chính sách sao lưu.
-- Thay căn cứ pháp lý hoặc cơ chế lấy/rút đồng ý.
-- Phát hiện payload thực khác thông báo.
-- Sửa luồng thực hiện quyền hoặc thông tin liên hệ.
-- Cập nhật pháp luật làm thay đổi nghĩa vụ thông báo.
+- Adding a processing purpose or using data for a secondary purpose.
+- Adding data categories or inferred data.
+- Enabling AI, profiling, or automated decision features.
+- Enabling a new SDK or changing automatic capture settings.
+- Adding or changing a vendor, subprocessor, or independent recipient.
+- Changing storage/access locations or international transfer conditions.
+- Changing retention schedules, deletion methods, or backup policies.
+- Changing legal basis or consent collection/withdrawal mechanisms.
+- Discovering actual payloads differ from the notice.
+- Modifying rights-request workflows or contact details.
+- Legal updates changing notice obligations.
 
-### 23.2. Version và lịch sử
+### 23.2. Versioning and History
 
-Một thông báo nên có **phiên bản, ngày hiệu lực và lịch sử thay đổi có ý nghĩa**. Điều này hỗ trợ truy vết thông tin đã hiển thị tại một thời điểm, đặc biệt với hoạt động dựa trên đồng ý. Không nên tự cho rằng việc đăng phiên bản mới là bằng chứng người dùng đã đồng ý với mục đích mới.
+A notice should maintain **versions, effective dates, and meaningful change histories**. This supports tracing what information was shown at a given point in time, especially for consent-based activities. Never assume publishing a new version proves users consented to a new purpose.
 
-### 23.3. Thông báo thay đổi không thay thế phê duyệt xử lý
+### 23.3. Change Notices Do Not Replace Processing Approval
 
-Nếu mục đích hoặc điều kiện xử lý yêu cầu sự đồng ý mới, việc gửi email “chúng tôi đã cập nhật chính sách” không tự tạo sự đồng ý đó. Ngược lại, nếu cơ sở khác áp dụng, tổ chức vẫn phải đáp ứng minh bạch phù hợp nhưng không nên gắn một checkbox đồng ý chỉ để hợp thức hóa.
+If a new purpose or condition requires fresh consent, emailing "we updated our policy" does not create that consent. Conversely, if another basis applies, the organization must still fulfill appropriate transparency without adding a consent checkbox merely to legitimize it.
 
-## 24. Phối hợp trách nhiệm giữa các nhóm
+## 24. Cross-Team Responsibility Coordination
 
-Transparency là trách nhiệm liên chức năng. Nội dung của nhóm pháp lý có thể đúng trên giấy nhưng sai với SDK và hệ thống, trong khi nhóm kỹ thuật biết luồng dữ liệu nhưng chưa mô tả phù hợp với người dùng.
+Transparency is a cross-functional responsibility. Legal text may look right on paper while contradicting SDKs and systems, whereas engineering knows data flows but has not described them suitably for users.
 
-| Hoạt động | Sản phẩm | Kỹ thuật/data | Privacy/pháp lý | Nhà cung cấp | Hỗ trợ |
+| Activity | Product | Engineering/Data | Privacy/Legal | Vendors | Support |
 | --- | --- | --- | --- | --- | --- |
-| Định nghĩa mục đích | Chủ trì mô tả nhu cầu | Đánh giá dữ liệu cần | Xem căn cứ và điều kiện | Cung cấp mô tả chức năng khi liên quan | Góp ý từ câu hỏi thực tế |
-| Lập data flow | Phối hợp | Chủ trì kỹ thuật | Kiểm tra phạm vi và vai trò | Xác nhận trường/đích nhận | Chỉ ra công cụ phụ |
-| Soạn thông báo | Viết ngôn ngữ người dùng | Xác minh tính đúng | Chủ trì nghĩa vụ/phê duyệt pháp lý | Xác minh mô tả xử lý | Kiểm tra dễ hiểu |
-| Thiết kế giao diện | Chủ trì | Triển khai | Kiểm tra quyền/lựa chọn | Hỗ trợ API | Cung cấp kênh hỗ trợ |
-| Kiểm thử hành vi | Quyết định tiêu chí UX | Kiểm tra payload, API, SDK, retention | Đánh giá thiếu sót | Chứng cứ/điều khoản | Kiểm tra câu hỏi và khiếu nại |
-| Duy trì cập nhật | Owner tính năng | Theo dõi thay đổi | Rà soát khi cần | Thông báo thay đổi dịch vụ | Phản hồi điểm khó hiểu |
+| Define purposes | Lead business need description | Assess data required | Review basis and conditions | Provide functional descriptions where relevant | Share input from real user questions |
+| Map data flows | Coordinate | Lead technical mapping | Check scope and roles | Confirm fields/destinations | Point out auxiliary tools |
+| Draft notices | Write user-facing language | Verify accuracy | Lead obligations/legal approval | Verify processing descriptions | Check readability |
+| Design UI | Lead | Implement | Check rights/choices | Support APIs | Provide support channels |
+| Behavior testing | Define UX criteria | Test payloads, APIs, SDKs, retention | Assess gaps | Evidence/terms | Check questions and complaints |
+| Maintain updates | Feature owner | Track changes | Review as needed | Notify of service changes | Flag confusing points |
 
-Bảng là ví dụ phối hợp, không áp một mô hình tổ chức bắt buộc. **Một owner rõ ràng** cần chịu trách nhiệm quyết định phiên bản thông báo nào đang đúng cho từng hoạt động.
+This table is a coordination example, not a mandatory organizational chart. **One clear owner** must be accountable for deciding which notice version is accurate for each activity.
 
-### 24.1. Controller chịu trách nhiệm giải trình
+### 24.1. Controller Accountability
 
-Trong cấu trúc GDPR điển hình, controller có trách nhiệm chính với thông tin phải cung cấp theo Điều 13/14; processor hỗ trợ bằng thông tin và nghĩa vụ phù hợp. Khi có các controller độc lập hoặc cùng kiểm soát, vai trò và cách thực hiện nghĩa vụ cần được xác định theo luật. Không thể giả định hợp đồng processor đã giải quyết mọi nghĩa vụ minh bạch với cá nhân.
+In a typical GDPR structure, the controller bears primary responsibility for information required under Articles 13/14; processors assist with appropriate information and obligations. Where independent controllers or joint controllers exist, roles and how obligations are fulfilled must be determined under law. Do not assume a processor contract resolves all transparency obligations toward individuals.
 
-## 25. Đo lường minh bạch: không chỉ kiểm tra đã đăng chính sách
+## 25. Measuring Transparency: Beyond Checking Whether a Policy Is Posted
 
-Một bài privacy notice dài có thể đúng hình thức nhưng không ai tìm được hoặc đọc hiểu. Cần đo **tính chính xác, khả năng tìm thấy, mức hiểu và hiệu lực của lựa chọn/quyền**.
+A lengthy privacy notice may be formally present while no one can find or understand it. Measure **accuracy, findability, comprehension, and effectiveness of choices/rights**.
 
-| Chỉ tiêu | Cách đánh giá | Rủi ro cần tránh |
+| Metric | Evaluation Method | Risk to Avoid |
 | --- | --- | --- |
-| Độ bao phủ hoạt động | Tỷ lệ purpose trong data inventory có mục thông báo | Đếm đủ mục nhưng bỏ qua luồng SDK thực tế |
-| Độ chính xác | Đối chiếu trường/đích thu thực với thông báo | Chỉ dựa vào tài liệu nhà cung cấp |
-| Khả năng tìm thấy | Người thử có tìm nơi xem thông tin không? | Chỉ đo lượt click mà không xem kết quả |
-| Hiểu đúng | Hỏi người dùng dữ liệu dùng để làm gì, gửi cho ai, giữ bao lâu | Câu hỏi định hướng dễ tạo trả lời “đúng” giả |
-| Khả năng truy cập | Kiểm thử bàn phím, screen reader, mobile, đa ngôn ngữ | Chỉ xem ảnh chụp giao diện |
-| Tỷ lệ thực hiện quyền | Đo hành trình yêu cầu quyền hoàn thành | Không dùng chỉ số để hạn chế quyền |
-| Thời gian cập nhật | Độ trễ từ thay đổi hệ thống đến cập nhật thông báo | Tối ưu tốc độ nhưng bỏ qua tính chính xác |
-| Số mâu thuẫn phát hiện | Payload/SDK/vendor khác với nội dung thông báo | Che giấu sai lệch để chỉ số đẹp |
-| Phản hồi hỗ trợ | Những câu hỏi người dùng lặp lại nhiều | Diễn giải sai rằng câu hỏi là lỗi của người dùng |
+| Activity coverage | Share of purposes in data inventory covered by notice sections | Counting sections while missing live SDK flows |
+| Accuracy | Compare actual collected fields/destinations against notice | Relying solely on vendor marketing docs |
+| Findability | Can test participants locate where to view the information? | Measuring clicks alone without checking outcomes |
+| Comprehension | Ask users what data is used for, who receives it, and how long it is kept | Leading questions that produce false "correct" answers |
+| Accessibility | Test keyboard, screen readers, mobile, and multilingual support | Inspecting only desktop screenshots |
+| Rights fulfillment rate | Measure end-to-end completion of rights requests | Using metrics to restrict rights |
+| Update lag | Delay between system change and notice update | Optimizing speed at the expense of accuracy |
+| Discrepancies found | Payloads/SDKs/vendors differing from notice text | Hiding discrepancies to keep metrics looking good |
+| Support feedback | Frequently repeated user questions | Dismissing questions as user error |
 
-**Lưu ý:** Công cụ phân tích mức độ người dùng đọc thông báo cũng có thể xử lý dữ liệu cá nhân. Không nên triển khai tracking xâm nhập chỉ để chứng minh transparency. Khi có thể, sử dụng **thử nghiệm có kiểm soát, khảo sát tự nguyện, kiểm thử khả năng sử dụng và số liệu tổng hợp**.
+**Note:** Tools measuring how users read notices can also process personal data. Do not deploy intrusive tracking just to prove transparency. Where possible, use **controlled testing, voluntary surveys, usability testing, and aggregated metrics**.
 
-## 26. Những trường hợp khó và cách tránh suy luận máy móc
+## 26. Difficult Cases and Avoiding Mechanical Reasoning
 
-### 26.1. Minh bạch và bí mật điều tra
+### 26.1. Transparency and Investigative Confidentiality
 
-Một số hoạt động bảo mật, chống gian lận hoặc điều tra có thể có điều kiện, giới hạn hoặc ngoại lệ thông tin theo luật. Tổ chức vẫn cần xác định căn cứ và phạm vi, không tự nói “chúng tôi làm bảo mật nên không cần thông báo điều gì”.
+Certain security, anti-fraud, or investigative activities may have statutory conditions, limits, or disclosure exceptions. Organizations still must establish basis and scope rather than declaring "we do security so we never have to disclose anything."
 
-### 26.2. Thu từ nguồn thứ ba không có phương thức liên lạc
+### 26.2. Indirect Collection Without Contact Channels
 
-Có thể phải đánh giá ngoại lệ theo luật và các biện pháp thay thế thích hợp. Không có email không tự động cho phép bỏ nghĩa vụ thông tin; cũng không nhất thiết phải thu email mới chỉ để gửi thông báo nếu điều đó gây thêm xử lý không cần thiết. Cần giải pháp phù hợp pháp luật và hoàn cảnh.
+Statutory exceptions and suitable alternative measures may need assessment. Lacking an email address does not automatically excuse information duties; nor should you unnecessarily harvest new emails just to send notices if that introduces unneeded processing. Seek solutions aligned with law and circumstances.
 
-### 26.3. Dữ liệu trong backup và log
+### 26.3. Data in Backups and Logs
 
-Không nên khẳng định cá nhân không có dữ liệu trong hệ thống chỉ vì bản ghi đã xóa khỏi bảng chính. Thông báo và cơ chế quyền phải phản ánh khả năng tồn tại ở log, lưu trữ dự phòng và các bản sao, với giới hạn pháp lý/kỹ thuật được đánh giá.
+Do not claim an individual has zero data in the system merely because a record was deleted from primary tables. Notices and rights workflows must reflect potential persistence in logs, backup archives, and replicas within assessed legal/technical boundaries.
 
-### 26.4. Minh bạch có thể xung đột với quá tải thông tin
+### 26.4. Transparency vs. Information Overload
 
-Danh sách hàng trăm trường kỹ thuật hoặc subprocessor có thể gây khó hiểu nếu trình bày trên màn hình nhỏ. Nên dùng phân tầng và nhóm có ý nghĩa, **nhưng không làm mất những thông tin quan trọng** hoặc tạo cách diễn đạt gây hiểu nhầm.
+Listing hundreds of technical fields or subprocessors can overwhelm users on small screens. Use meaningful layering and grouping, **without omitting essential information** or creating misleading phrasing.
 
-### 26.5. Người dùng không đồng ý không có nghĩa minh bạch biến mất
+### 26.5. Non-Consent Does Not Eliminate Transparency
 
-Với hoạt động xử lý dựa trên hợp đồng, nghĩa vụ hoặc căn cứ khác, tổ chức vẫn có thể phải cung cấp thông tin. Không biến một checkbox “Tôi đã đọc” thành điều kiện thay cho các nghĩa vụ thực chất.
+For processing based on contract, legal obligation, or other grounds, organizations may still need to provide information. Do not turn an "I have read" checkbox into a gate substituting for substantive obligations.
 
-### 26.6. “Tất cả dữ liệu đều được ẩn danh” cần bằng chứng
+### 26.6. "All Data Is Anonymized" Requires Evidence
 
-Dữ liệu pseudonymized, hash email hoặc ID thiết bị có thể vẫn liên kết với cá nhân. Không nên dùng nhãn “ẩn danh” trong thông báo khi chưa đánh giá khả năng tái nhận dạng theo bối cảnh và công nghệ.
+Pseudonymized data, hashed emails, or device IDs can still link back to individuals. Do not use the label "anonymous" in notices without evaluating re-identification risk given context and technology.
 
-## 27. Tình huống xuyên suốt: nền tảng học thêm công cụ phân tích và AI
+## 27. End-to-End Scenario: Learning Platform Adding Analytics and AI Tools
 
-### 27.1. Bối cảnh
+### 27.1. Context
 
-Nền tảng giả định **Học Sáng** thu email để đăng nhập, mã khóa và tiến độ để tiếp tục bài, log kỹ thuật để khắc phục lỗi. Đội sản phẩm đề xuất:
+A hypothetical platform **Hoc Sang** collects email for login, course IDs and progress to resume lessons, and technical logs for troubleshooting. The product team proposes:
 
-1. Bật SDK phân tích trên web/mobile.
-2. Dùng lịch sử đã hoàn thành để cá nhân hóa gợi ý.
-3. Cho phép người học nhập câu hỏi vào trợ lý AI.
-4. Chuyển dữ liệu cần thiết đến một nhà cung cấp gửi thư mới.
-5. Thay chính sách giữ một số sự kiện analytics trong thời gian dài hơn.
+1. Enabling a web/mobile analytics SDK.
+2. Using completion history for personalized recommendations.
+3. Allowing learners to submit prompts to an AI assistant.
+4. Transferring required data to a new email delivery provider.
+5. Extending the retention period for certain analytics events.
 
-Thông báo hiện tại chỉ viết: “Chúng tôi sử dụng dữ liệu để cung cấp và cải thiện dịch vụ.”
+The current notice merely states: "We use data to provide and improve the service."
 
-### 27.2. Những khoảng trống cần phát hiện
+### 27.2. Gaps to Identify
 
-| Đề xuất | Thông tin người học cần hiểu | Việc cần xác minh nội bộ |
+| Proposal | What Learners Need to Understand | Internal Verification Needed |
 | --- | --- | --- |
-| SDK phân tích | Sự kiện nào, mục đích nào, bên nhận nào, lựa chọn ra sao | Payload browser/mobile, quyền, vendor, mục đích thứ cấp |
-| Gợi ý cá nhân hóa | Dữ liệu đầu vào, mục đích, hệ quả/lựa chọn liên quan | Hồ sơ suy luận, căn cứ xử lý, retention |
-| AI hỗ trợ | Nội dung chat, lưu hội thoại, nhà cung cấp, dùng lại dữ liệu | Hợp đồng, cài đặt training, log và subprocessor |
-| Đổi dịch vụ gửi thư | Loại dữ liệu và bên nhận, vai trò và phạm vi | Data flow, DPA, vị trí xử lý và yêu cầu quyền |
-| Tăng thời hạn lưu | Thời hạn/tiêu chí mới và tác động quyền | Sự cần thiết, lịch retention, backup, PIA nếu cần |
+| Analytics SDK | Which events, what purpose, which recipients, what choices | Browser/mobile payloads, permissions, vendor, secondary purposes |
+| Personalized recommendations | Input data, purpose, related consequences/choices | Inference profile, processing basis, retention |
+| AI assistant | Chat content, conversation storage, provider, data reuse | Contracts, training settings, logs, and subprocessors |
+| Switch email provider | Data types and recipients, role and scope | Data flow, DPA, processing locations, and rights requests |
+| Extend retention | New period/criteria and impact on rights | Necessity, retention schedule, backups, PIA if needed |
 
-### 27.3. Viết thông tin theo từng mục đích
+### 27.3. Writing Information by Purpose
 
-**Thông báo tại trang gợi ý:**
+**Notice on the recommendations page:**
 
-> “Khi bạn bật gợi ý học tập, hệ thống sử dụng các bài bạn hoàn thành và chủ đề bạn chọn để đề xuất bài tiếp theo. Bạn có thể xem hoặc thay đổi lựa chọn trong Cài đặt quyền riêng tư. Các thông tin về căn cứ xử lý, thời hạn và bên nhận được trình bày trong Thông báo quyền riêng tư.”
+> "When you turn on learning recommendations, the system uses your completed lessons and chosen topics to suggest the next lesson. You can view or change your selection in Privacy Settings. Details on processing basis, retention, and recipients are provided in the Privacy Notice."
 
-**Thông báo tại trợ lý AI:**
+**Notice at the AI assistant:**
 
-> “Nội dung bạn nhập sẽ được xử lý để tạo câu trả lời cho yêu cầu hiện tại. Không nhập mật khẩu hoặc thông tin nhạy cảm không cần thiết. Xem mục Trợ lý AI để biết dữ liệu được lưu, bên nhận và những lựa chọn áp dụng.”
+> "The text you enter is processed to generate a response to your current request. Do not enter passwords or unnecessary sensitive information. See the AI Assistant section for data storage, recipients, and applicable choices."
 
-Đây là **mẫu có điều kiện**; không được dùng như tuyên bố thật nếu SDK tiếp tục xử lý khi đã tắt, nhà cung cấp AI còn dùng dữ liệu để huấn luyện ngoài phạm vi, hoặc thời hạn/bên nhận chưa được xác định.
+These are **conditional examples**; they must not be published as factual claims if the SDK keeps firing when turned off, if the AI provider still uses data for out-of-scope training, or if retention/recipients remain undetermined.
 
-### 27.4. Lập bản đồ dữ liệu
+### 27.4. Data Mapping
 
 ~~~mermaid
 flowchart TD
-    A[Người học] --> B[Web/mobile]
-    B --> C[(Hồ sơ tài khoản)]
-    B --> D[(Kho tiến độ)]
-    B --> E[SDK phân tích nếu đủ điều kiện]
-    B --> F[Trợ lý AI khi người học sử dụng]
-    C --> G[Dịch vụ email]
-    D --> H[Pipeline gợi ý nếu đủ điều kiện]
-    B --> I[Log kỹ thuật giới hạn trường]
-    E --> J[Nhà cung cấp phân tích]
-    F --> K[Nhà cung cấp AI nếu có]
+    A[Learner] --> B[Web/mobile]
+    B --> C[(Account profile)]
+    B --> D[(Progress store)]
+    B --> E[Analytics SDK if eligible]
+    B --> F[AI assistant when used by learner]
+    C --> G[Email service]
+    D --> H[Recommendation pipeline if eligible]
+    B --> I[Field-scoped technical logs]
+    E --> J[Analytics provider]
+    F --> K[AI provider if any]
 ~~~
 
-Với mỗi cạnh, đội kỹ thuật cần ghi **nhóm dữ liệu, vị trí, vai trò bên nhận, mục đích, thời hạn, điều kiện và kênh thực hiện quyền**. Đây là cơ sở để xác nhận thông báo không bỏ sót một dịch vụ.
+For each edge, engineering must document **data categories, locations, recipient roles, purposes, retention periods, conditions, and rights channels**. This forms the basis for confirming the notice misses no service.
 
-### 27.5. Quyết định triển khai
+### 27.5. Deployment Decisions
 
-- Không bật SDK mới khi chưa kiểm tra dữ liệu thực nhận, mục đích, bên nhận và điều kiện.
-- Không dùng lịch sử học cho profiling chỉ vì dữ liệu đã có sẵn.
-- Không tuyên bố AI không dùng dữ liệu để training khi chưa xác minh hợp đồng và cấu hình.
-- Không hứa xóa tức thì mọi bản sao khi backend/backup còn quy trình riêng.
-- Cập nhật thông báo đúng thời điểm và theo nghĩa vụ, đồng thời xử lý các điều kiện phê duyệt riêng.
-- Kiểm thử người dùng có thể tìm, hiểu và thực hiện lựa chọn/quyền như được mô tả.
+- Do not enable a new SDK before checking actual received data, purpose, recipients, and conditions.
+- Do not use learning history for profiling merely because the data already exists.
+- Do not claim AI does not use data for training before verifying contracts and settings.
+- Do not promise instant deletion of all copies while backends/backups maintain separate cycles.
+- Update notices at the right time and per obligations, while completing separate approval conditions.
+- Test that users can locate, understand, and exercise choices/rights as described.
 
-### 27.6. Kịch bản kiểm thử
+### 27.6. Test Scenarios
 
-**Kiểm thử A – Đọc hiểu:** Một người học chưa biết kỹ thuật phải xác định được những hoạt động nào dùng lịch sử học, có bên nhận nào và cách tắt tính năng tùy chọn.
+**Test A – Comprehension:** A non-technical learner must identify which activities use learning history, which recipients exist, and how to disable optional features.
 
-**Kiểm thử B – Luồng thật:** Dùng dữ liệu giả lập, kiểm tra request browser, SDK, backend và AI provider; so sánh với thông báo.
+**Test B – Live flow:** Using mock data, inspect browser, SDK, backend, and AI provider requests; compare against the notice.
 
-**Kiểm thử C – Rút lựa chọn:** Người học tắt phân tích tùy chọn; xác minh script, hàng đợi, gửi sự kiện và bên nhận được điều phối đúng điều kiện.
+**Test C – Choice withdrawal:** The learner turns off optional analytics; verify scripts, queues, event dispatch, and recipients are governed as required.
 
-**Kiểm thử D – Yêu cầu truy cập:** Hệ thống chỉ ra những tập dữ liệu liên quan, bao gồm dữ liệu suy luận và bên nhận, với các giới hạn hợp lệ.
+**Test D – Access request:** The system surfaces relevant datasets, including inferred data and recipients, within valid limits.
 
-**Kiểm thử E – Vendor update:** Nhà cung cấp thêm vùng lưu hoặc thay subprocessor. Hệ thống phát hiện điểm thay đổi và đánh giá nghĩa vụ cập nhật thông tin.
+**Test E – Vendor update:** A vendor adds a storage region or changes a subprocessor. The system detects the change and assesses update obligations.
 
-**Kiểm thử F – Thay thời hạn:** Khi lịch lưu thay đổi, thông báo, data inventory, TTL và chính sách backup phải được rà soát đồng bộ.
+**Test F – Retention change:** When the retention schedule changes, notices, data inventory, TTLs, and backup policies must be reviewed together.
 
-## 28. Mẫu cấu trúc privacy notice cho sản phẩm học trực tuyến
+## 28. Privacy Notice Structure Template for an Online Learning Product
 
-Dưới đây là **dàn ý triển khai**, không phải văn bản pháp lý hoàn chỉnh:
+Below is an **implementation outline**, not a complete legal text:
 
-### 28.1. Ai chịu trách nhiệm?
+### 28.1. Who Is Responsible?
 
-- Tên tổ chức/controller hoặc các bên tương ứng.
-- Thông tin liên hệ, DPO/đại diện khi có nghĩa vụ liên quan.
-- Cách liên hệ để hỏi hoặc thực hiện quyền.
+- Name of organization/controller or relevant parties.
+- Contact information, DPO/representative where applicable.
+- How to contact for questions or to exercise rights.
 
-### 28.2. Dữ liệu, nguồn và mục đích
+### 28.2. Data, Sources, and Purposes
 
-Với mỗi mục đích, có bảng:
+For each purpose, include a table:
 
-| Mục đích | Nhóm dữ liệu và nguồn | Căn cứ/điều kiện | Bên nhận | Lưu giữ/tiêu chí | Quyền/lựa chọn |
+| Purpose | Data Categories and Sources | Basis/Conditions | Recipients | Retention/Criteria | Rights/Choices |
 | --- | --- | --- | --- | --- | --- |
-| Cung cấp tài khoản | Điền dữ liệu thực | Điền kết luận thực | Điền bên nhận thực | Điền lịch thực | Điền đường xử lý thực |
-| Lưu tiến độ | Điền dữ liệu thực | Điền kết luận thực | Điền bên nhận thực | Điền lịch thực | Điền đường xử lý thực |
-| An toàn và sửa lỗi | Điền dữ liệu thực | Điền kết luận thực | Điền bên nhận thực | Điền lịch thực | Điền đường xử lý thực |
-| Tính năng tùy chọn | Điền dữ liệu thực | Điền kết luận thực | Điền bên nhận thực | Điền lịch thực | Điền đường xử lý thực |
+| Account provision | Fill actual data | Fill actual conclusion | Fill actual recipients | Fill actual schedule | Fill actual handling path |
+| Progress saving | Fill actual data | Fill actual conclusion | Fill actual recipients | Fill actual schedule | Fill actual handling path |
+| Security and debugging | Fill actual data | Fill actual conclusion | Fill actual recipients | Fill actual schedule | Fill actual handling path |
+| Optional features | Fill actual data | Fill actual conclusion | Fill actual recipients | Fill actual schedule | Fill actual handling path |
 
-### 28.3. Chia sẻ và nơi xử lý
+### 28.3. Sharing and Processing Locations
 
-- Nhóm người nhận/processor/controller độc lập, theo nghĩa vụ.
-- Chuyển dữ liệu quốc tế và cơ chế bảo vệ nếu có yêu cầu.
-- Các hoạt động khác với mục đích ban đầu, nếu có.
+- Recipients/processors/independent controllers, per obligations.
+- Cross-border transfers and safeguards where required.
+- Activities differing from the original purpose, if any.
 
-### 28.4. Quyền, lưu giữ và thay đổi
+### 28.4. Rights, Retention, and Changes
 
-- Thời hạn hoặc tiêu chí lưu giữ theo từng nhóm mục đích.
-- Quyền, cách yêu cầu, cách rút đồng ý/phản đối khi áp dụng.
-- Hậu quả của việc không cung cấp dữ liệu bắt buộc, nếu có.
-- Quyết định tự động/profiling thuộc phạm vi yêu cầu thông tin, nếu có.
-- Cách thông báo thay đổi và ngày/phiên bản hiện hành.
+- Retention periods or criteria by purpose group.
+- Rights, how to request, how to withdraw consent/object where applicable.
+- Consequences of not providing mandatory data, if any.
+- Automated decision-making/profiling within disclosure scope, if any.
+- How changes are notified and current effective date/version.
 
-**Không phát hành** tài liệu còn những placeholder như “Điền kết luận thực”. Trước phát hành phải thay bằng thông tin đã được xác minh và phê duyệt.
+**Do not publish** documents still containing placeholders like "Fill actual conclusion." Replace them with verified, approved facts before release.
 
-## 29. Checklist rà soát transparency trước khi phát hành
+## 29. Pre-Release Transparency Review Checklist
 
-### A. Độ chính xác và đầy đủ
+### A. Accuracy and Completeness
 
-- [ ] Data inventory và bản đồ luồng đã phản ánh cả web/mobile, API, SDK, log, AI, nhà cung cấp và backup.
-- [ ] Mỗi mục đích có mô tả cụ thể, không chỉ “cải thiện trải nghiệm”.
-- [ ] Nhóm dữ liệu, nguồn, xử lý thứ cấp và dữ liệu suy luận liên quan đã được xem xét.
-- [ ] Căn cứ/điều kiện xử lý phù hợp với thực tế, không chỉ là lựa chọn trong biểu mẫu.
-- [ ] Có thông tin về controller/đầu mối/DPO khi áp dụng.
-- [ ] Bên nhận/nhóm người nhận, vai trò và chuyển dữ liệu quốc tế được mô tả phù hợp.
-- [ ] Thời hạn lưu hoặc tiêu chí xác định cụ thể, khớp cấu hình thực.
-- [ ] Những quyền và cách thực hiện có kênh hoạt động.
-- [ ] Nghĩa vụ đặc thù với thu gián tiếp và quyết định tự động được kiểm tra khi liên quan.
+- [ ] Data inventory and flow maps cover web/mobile, APIs, SDKs, logs, AI, vendors, and backups.
+- [ ] Every purpose has a concrete description, not merely "improve the service."
+- [ ] Data categories, sources, secondary processing, and relevant inferred data have been reviewed.
+- [ ] Processing basis/conditions match reality, not just form options.
+- [ ] Controller/contact/DPO details are included where applicable.
+- [ ] Recipients/recipient categories, roles, and cross-border transfers are described appropriately.
+- [ ] Retention periods or criteria are specific and match live configurations.
+- [ ] Rights and how to exercise them have functioning channels.
+- [ ] Specific obligations for indirect collection and automated decisions have been checked where relevant.
 
-### B. Thiết kế người dùng
+### B. User Design
 
-- [ ] Có lớp tóm tắt ở những điểm tương tác cần thiết.
-- [ ] Tài liệu đầy đủ dễ truy cập và liên kết từ giao diện liên quan.
-- [ ] Ngôn ngữ đơn giản, không né thông tin quan trọng.
-- [ ] Tránh câu tuyệt đối hoặc hứa điều hệ thống không thể thực hiện.
-- [ ] Có khả năng tiếp cận cho người dùng khuyết tật và thiết bị nhỏ.
-- [ ] Ngôn ngữ/độ tuổi phù hợp, đặc biệt khi có trẻ em.
-- [ ] Lựa chọn và quyền phù hợp với cách xử lý thực tế.
-- [ ] Thông báo không bị dùng thay cho căn cứ xử lý hoặc một sự đồng ý hợp lệ cần thiết.
+- [ ] Summary layers exist at required interaction points.
+- [ ] Full documentation is accessible and linked from relevant UI screens.
+- [ ] Language is plain, without obscuring critical information.
+- [ ] Absolute statements or promises the system cannot fulfill are avoided.
+- [ ] Accessible for users with disabilities and small-screen devices.
+- [ ] Language/age-appropriate, especially when children are involved.
+- [ ] Choices and rights align with actual processing behavior.
+- [ ] Notices are not used as a substitute for a processing basis or required valid consent.
 
-### C. Vận hành và kiểm chứng
+### C. Operations and Verification
 
-- [ ] Có owner cho từng thông báo và từng mục đích.
-- [ ] Đã kiểm thử payload dữ liệu và bên nhận thực tế.
-- [ ] Đã kiểm thử cài đặt privacy, rút đồng ý, yêu cầu quyền và xóa theo phạm vi.
-- [ ] Có version và hồ sơ thay đổi.
-- [ ] Có quy trình kích hoạt review khi thêm SDK/AI/vendor hoặc đổi retention.
-- [ ] Đã sàng lọc nhu cầu PIA/DPIA cho hoạt động rủi ro.
-- [ ] Có kênh tiếp nhận phản hồi người dùng về thông báo.
-- [ ] Có kế hoạch khắc phục nếu phát hiện văn bản không khớp sản phẩm.
+- [ ] Each notice and each purpose has an assigned owner.
+- [ ] Actual data payloads and recipients have been tested.
+- [ ] Privacy settings, consent withdrawal, rights requests, and scoped deletion have been tested.
+- [ ] Versioning and change records are maintained.
+- [ ] Processes exist to trigger review when adding SDKs/AI/vendors or changing retention.
+- [ ] PIA/DPIA screening has been performed for risky activities.
+- [ ] A channel exists to collect user feedback on notices.
+- [ ] A remediation plan exists if text is found to mismatch the product.
 
-## 30. Những hiểu lầm phổ biến
+## 30. Common Misconceptions
 
-| Nhận định | Cách hiểu đúng |
+| Statement | Accurate Understanding |
 | --- | --- |
-| “Có privacy policy dài là đã minh bạch.” | Cần dễ hiểu, dễ tìm, đúng hoạt động và được cập nhật. |
-| “Minh bạch nghĩa là xin đồng ý cho mọi thứ.” | Minh bạch và căn cứ xử lý là hai yêu cầu liên quan nhưng khác nhau. |
-| “Chỉ cần ghi chung dữ liệu được cải thiện dịch vụ.” | Mục đích phải đủ cụ thể để người dùng hiểu cách dùng và quyền. |
-| “Chỉ phải thông báo dữ liệu người dùng tự nhập.” | Có thể còn dữ liệu tự động, gián tiếp và suy luận. |
-| “Dữ liệu do đối tác gửi thì đối tác lo toàn bộ.” | Phải xác định nghĩa vụ từng bên theo hoạt động và luật áp dụng. |
-| “Đã có DPA với nhà cung cấp là đủ.” | DPA không thay nghĩa vụ thông tin cho cá nhân. |
-| “Chỉ lưu tại máy chủ nội địa nên không có truy cập ngoài nước.” | Support, backup, subprocessor và SDK có thể tạo luồng khác. |
-| “Bỏ tên là đã ẩn danh.” | ID, IP, hash và dữ liệu kết hợp có thể vẫn liên kết cá nhân. |
-| “Thông báo thay đổi là đã có quyền dùng cho mục đích mới.” | Vẫn phải có cơ sở, điều kiện và các bước cần thiết khác. |
-| “Dễ hiểu thì không cần chi tiết.” | Phân tầng để cung cấp cả tóm tắt và đầy đủ khi luật yêu cầu. |
-| “Giải thích AI chỉ là nêu tên mô hình.” | Cần xem mục đích, dữ liệu, hậu quả, quyền và mức thông tin về logic khi áp dụng. |
-| “Không có quyết định tự động đáng kể nên khỏi thông báo gì về AI.” | Minh bạch chung vẫn có thể cần cho hoạt động xử lý dữ liệu liên quan. |
-| “Rút đồng ý sẽ xóa được mọi dữ liệu ngay.” | Cần phân biệt dừng xử lý, xóa, retention và ngoại lệ. |
-| “Một lần đăng thông báo là không cần bảo trì.” | Mục đích, nhà cung cấp, SDK và luật có thể thay đổi. |
-| “Cứ đưa hết thuật ngữ vào thông báo là đủ.” | Người dùng phải có khả năng tìm và hiểu nội dung quan trọng. |
-| “Công bố toàn bộ chi tiết bảo mật là yêu cầu bắt buộc của transparency.” | Cần cung cấp thông tin có ý nghĩa theo luật mà không gây lộ bí mật không cần thiết. |
+| "Having a long privacy policy means we are transparent." | It must be intelligible, findable, accurate to operations, and kept up to date. |
+| "Transparency means asking consent for everything." | Transparency and legal basis are related but distinct requirements. |
+| "Writing generically that data improves the service is enough." | Purposes must be specific enough for users to understand uses and rights. |
+| "Only user-entered data needs disclosure." | Automated, indirect, and inferred data may also apply. |
+| "If a partner sends the data, the partner handles everything." | Obligations of each party must be determined by activity and applicable law. |
+| "Having a DPA with a vendor is enough." | A DPA does not replace information duties toward individuals. |
+| "Data stays on domestic servers, so there is no foreign access." | Support, backups, subprocessors, and SDKs can create cross-border flows. |
+| "Removing names makes data anonymous." | IDs, IPs, hashes, and combined data may still link to individuals. |
+| "Announcing a change grants permission for a new purpose." | Legal basis, conditions, and other required steps must still be met. |
+| "Plain language means leaving out details." | Use layering to provide both summaries and full required disclosures. |
+| "Explaining AI just means naming the model." | Address purpose, data, consequences, rights, and logic information where applicable. |
+| "No significant automated decisions means no AI disclosure is needed." | General transparency may still apply to related data processing. |
+| "Withdrawing consent deletes all data immediately." | Distinguish stopping processing, deletion, retention, and exceptions. |
+| "Publish a notice once and no maintenance is needed." | Purposes, vendors, SDKs, and laws can change. |
+| "Stuffing all legal terms into the notice is enough." | Users must be able to find and understand important content. |
+| "Disclosing full security details is mandatory for transparency." | Provide meaningful required information without exposing unnecessary secrets. |
 
-## 31. Câu hỏi tự kiểm tra
+## 31. Self-Check Questions
 
-**Câu 1.** Privacy notice nói “thu dữ liệu để cải thiện dịch vụ”, nhưng SDK gửi IP và lịch sử bài học cho bên ngoài. Vì sao có vấn đề?
+**Q1.** A privacy notice says "we collect data to improve the service," while an SDK sends IP addresses and lesson history externally. Why is this a problem?
 
-**Gợi ý:** Mục đích và bên nhận chưa được mô tả đủ rõ; thông báo không khớp luồng thực tế. Cần data mapping, đánh giá căn cứ/điều kiện và cập nhật thông tin phù hợp.
+**Hint:** Purposes and recipients are not clearly described; the notice mismatches actual flows. Data mapping, basis/condition assessment, and appropriate notice updates are required.
 
-**Câu 2.** Tổ chức nhận email người học qua đối tác thay vì người học tự nhập. Với GDPR, cần xem điều khoản nào về thông tin và nội dung nguồn?
+**Q2.** An organization receives learner emails through a partner rather than directly from learners. Under the GDPR, which article governs disclosures and source details?
 
-**Gợi ý:** Điều 14; xem các nhóm dữ liệu, nguồn, thời điểm cung cấp thông tin và ngoại lệ có điều kiện.
+**Hint:** Article 14; check categories of data, source, timing of disclosure, and conditional exceptions.
 
-**Câu 3.** Theo GDPR Điều 14(3), có phải luôn được chờ một tháng rồi mới thông báo dù tổ chức đã liên hệ hoặc tiết lộ dữ liệu cho bên khác trước đó?
+**Q3.** Under GDPR Article 14(3), can an organization always wait one month before providing a notice even if it already contacted the individual or disclosed the data to another party earlier?
 
-**Gợi ý:** Không. Có các mốc liên quan tới lần liên hệ đầu tiên hoặc lần tiết lộ đầu tiên theo điều kiện của khoản.
+**Hint:** No. Specific triggers tie to the first communication or first disclosure under that paragraph's conditions.
 
-**Câu 4.** Một hoạt động dựa trên hợp đồng, không phải đồng ý. Có thể bỏ phần thông báo cho cá nhân không?
+**Q4.** An activity relies on a contract rather than consent. Can the organization skip notifying individuals?
 
-**Gợi ý:** Không mặc định. Minh bạch và cơ sở xử lý là các yêu cầu khác nhau.
+**Hint:** Not by default. Transparency and legal basis are separate requirements.
 
-**Câu 5.** Vì sao một thông báo lớp đầu ngắn có thể tốt nhưng vẫn không đủ?
+**Q5.** Why might a short first-layer notice be helpful yet insufficient?
 
-**Gợi ý:** Nó giúp hiểu theo ngữ cảnh nhưng phải liên kết nội dung đầy đủ; không được che giấu mục đích hoặc rủi ro quan trọng.
+**Hint:** It aids contextual understanding but must link to complete content and must not hide material purposes or risks.
 
-**Câu 6.** Một nền tảng dùng AI gợi ý bài học. Có phải mọi gợi ý đều là quyết định thuộc Điều 22 GDPR không?
+**Q6.** A platform uses AI to recommend lessons. Is every recommendation an Article 22 GDPR decision?
 
-**Gợi ý:** Không. Cần đánh giá phạm vi và điều kiện của Điều 22; minh bạch chung vẫn liên quan.
+**Hint:** No. Evaluate the scope and conditions of Article 22; general transparency remains relevant.
 
-**Câu 7.** Nút “tắt phân tích” đã đổi giao diện nhưng SDK vẫn gửi sự kiện. Đây chỉ là lỗi UI hay còn vấn đề minh bạch?
+**Q7.** A "disable analytics" button changes UI state, but the SDK still sends events. Is this merely a UI bug or also a transparency issue?
 
-**Gợi ý:** Cả thực thi quyền/lựa chọn lẫn tính đúng của thông tin đã cung cấp đều có thể bị ảnh hưởng.
+**Hint:** Both the execution of rights/choices and the truthfulness of provided disclosures are compromised.
 
-**Câu 8.** Sau khi thay nhà cung cấp email, tổ chức chỉ sửa tên trong nội bộ. Những thông tin nào cần đánh giá lại?
+**Q8.** After switching email providers, the organization only updates the vendor name internally. What should be reassessed?
 
-**Gợi ý:** Vai trò bên nhận, trường dữ liệu, địa điểm xử lý, hợp đồng, thời hạn, quyền và nghĩa vụ cập nhật thông báo theo luật áp dụng.
+**Hint:** Recipient role, data fields, processing locations, contracts, retention, rights, and notice update obligations under applicable law.
 
-**Câu 9.** “Dữ liệu được giữ bao lâu là cần thiết” có phải luôn đủ?
+**Q9.** Is "data is kept for as long as necessary" always sufficient?
 
-**Gợi ý:** Không. Theo bối cảnh cần đưa thời hạn hoặc tiêu chí xác định đủ rõ, đối chiếu chính sách và hệ thống thực tế.
+**Hint:** No. Depending on context, provide clear periods or criteria, cross-checked against actual policies and systems.
 
-**Câu 10.** Một người yêu cầu xóa dữ liệu nhưng còn bản sao trong backup. Có nên trả lời “mọi thứ đã xóa ngay” không?
+**Q10.** Someone requests deletion, but copies remain in backups. Should you reply "everything was deleted immediately"?
 
-**Gợi ý:** Không khi chưa có bằng chứng. Phải phân biệt kho chính, backup, ngoại lệ hợp lệ, thời hạn và cách phản hồi đúng.
+**Hint:** Not without proof. Distinguish primary stores, backups, valid exceptions, retention timelines, and accurate responses.
 
-## 32. Bài tập tình huống: kiểm toán transparency trước khi ra mắt
+## 32. Case Exercise: Pre-Launch Transparency Audit
 
-**Bối cảnh:** Nền tảng đào tạo giả định **LearnBridge** cung cấp tài khoản, lưu tiến độ, phân tích hành vi, gợi ý AI và hệ thống hỗ trợ học viên. Thông báo hiện tại chỉ có một đoạn nói “chúng tôi sử dụng thông tin nhằm cá nhân hóa và tối ưu dịch vụ”. Đội kỹ thuật chuẩn bị ra mắt phiên bản mới có:
+**Context:** A hypothetical training platform **LearnBridge** provides accounts, progress saving, behavioral analytics, AI recommendations, and learner support. Its current notice only contains one paragraph saying "we use information to personalize and optimize the service." Engineering is preparing a new release containing:
 
-- SDK web đo sự kiện xem bài, IP, thiết bị và URL.
-- Nhà cung cấp email tại một quốc gia khác.
-- Mô hình AI dự báo khả năng bỏ học dựa trên lịch sử tương tác.
-- Một trường thông tin hỗ trợ sức khỏe do người học tự nhập khi cần.
-- Kho log và bản sao lưu có thời hạn khác nhau.
-- Bảng quản trị cho người học rút phân tích tùy chọn và yêu cầu xóa.
+- A web SDK tracking lesson views, IPs, devices, and URLs.
+- An email provider located in another country.
+- An AI model predicting dropout likelihood from interaction history.
+- An optional health-support field entered by learners when needed.
+- Log stores and backups with differing retention periods.
+- A control panel for learners to opt out of optional analytics and request deletion.
 
-**Yêu cầu thực hiện:**
+**Tasks:**
 
-1. **Inventory:** liệt kê tất cả nhóm dữ liệu, kể cả dữ liệu suy luận, IP và metadata tự động.
-2. **Mục đích:** phân biệt cung cấp tài khoản, lưu tiến độ, an toàn, phân tích, AI, hỗ trợ sức khỏe và tiếp thị nếu có.
-3. **Cơ sở/điều kiện:** xác định cần đánh giá điều gì cho mỗi mục đích theo luật áp dụng, không gán đồng ý cho mọi hoạt động.
-4. **Nguồn:** dữ liệu trực tiếp, tự động và gián tiếp khác nhau ở đâu; GDPR Điều 13/14 có thể liên quan thế nào?
-5. **Data flow:** vẽ sơ đồ ứng dụng, SDK, backend, warehouse, AI, ESP, log, backup và nhà xử lý phụ.
-6. **Bên nhận và chuyển:** chỉ ra ai quyết định mục đích, ai xử lý thay mặt và vùng lưu/truy cập liên quan.
-7. **Retention:** lập thời hạn hoặc tiêu chí cho từng nhóm; xác định ngoại lệ và bản sao.
-8. **Thông báo phân tầng:** soạn lớp 1 cho tính năng AI, lớp 2 cho phân tích và cấu trúc notice đầy đủ.
-9. **UX và quyền:** thiết kế nơi thay đổi lựa chọn, yêu cầu quyền, xem chính sách và xác minh trạng thái thực tế.
-10. **Giải thích AI:** mô tả bản chất dự đoán, sử dụng kết quả, tác động và nghĩa vụ thông tin riêng có thể áp dụng.
-11. **Kiểm thử:** đề xuất cách phát hiện mâu thuẫn giữa thông báo và SDK/payload/hệ thống hạ nguồn.
-12. **Quản trị:** chỉ rõ ai phê duyệt nội dung, sự kiện kích hoạt cập nhật, phiên bản và chứng cứ.
-13. **PIA/DPIA:** xác định rủi ro cao với người học và biện pháp giảm thiểu; xét nhu cầu đánh giá chính thức.
+1. **Inventory:** list all data categories, including inferred data, IPs, and automatic metadata.
+2. **Purposes:** separate account provision, progress saving, security, analytics, AI, health accommodations, and marketing if any.
+3. **Bases/conditions:** identify what must be assessed for each purpose under applicable law without assigning consent to everything.
+4. **Sources:** distinguish direct, automatic, and indirect data; how might GDPR Articles 13/14 relate?
+5. **Data flow:** diagram application, SDK, backend, warehouse, AI, ESP, logs, backups, and subprocessors.
+6. **Recipients and transfers:** indicate who decides purposes, who processes on behalf, and relevant storage/access regions.
+7. **Retention:** establish periods or criteria per group; identify exceptions and replicas.
+8. **Layered notices:** draft Layer 1 for the AI feature, Layer 2 for analytics, and a full notice structure.
+9. **UX and rights:** design where choices are changed, rights requested, policies viewed, and live status verified.
+10. **AI explainability:** describe the predictive nature, output use, impact, and specific information duties that may apply.
+11. **Testing:** propose methods to detect mismatches between notices and SDKs/payloads/downstream systems.
+12. **Governance:** specify who approves content, update triggers, versioning, and evidence.
+13. **PIA/DPIA:** identify high risks to learners and mitigations; evaluate formal assessment needs.
 
-**Tiêu chí đạt:** Bài làm cần chứng minh thông báo **đúng dữ liệu và luồng thực tế**, trình bày đủ rõ cho người học, phân biệt minh bạch với đồng ý, phản ánh được sử dụng dữ liệu thứ cấp và dữ liệu suy luận, có lộ trình quyền và khả năng cập nhật khi hệ thống thay đổi. Không chỉ nộp một bản privacy notice dài nhưng thiếu đối chiếu kỹ thuật và pháp lý.
+**Passing criteria:** Submissions must prove notices **match actual data and flows**, present information clearly to learners, distinguish transparency from consent, account for secondary uses and inferred data, and establish rights workflows and change-driven updates—not merely submit a lengthy privacy policy detached from technical and legal verification.
 
-## 33. Ghi nhớ
+## 33. Key Takeaways
 
-**Minh bạch trong hoạt động xử lý** là khả năng một cá nhân hiểu **ai đang xử lý dữ liệu về họ, dữ liệu nào, từ đâu, vì mục đích và căn cứ nào, chuyển cho ai, tồn tại bao lâu và họ có thể thực hiện quyền như thế nào**. Minh bạch phải được xây trên **bản đồ dữ liệu thật**, không phải văn bản mẫu viết tách khỏi kiến trúc.
+**Transparency in processing activities** is enabling individuals to understand **who processes their data, which data, from where, for what purposes and grounds, to whom it is transferred, how long it remains, and how they can exercise their rights**. Transparency must be built on **real data maps**, not boilerplate written apart from system architecture.
 
-Những công cụ cốt lõi gồm **thông báo rõ ràng và phân tầng, giải thích đúng ngữ cảnh, data inventory, quy trình kiểm tra thay đổi, kiểm thử luồng SDK/nhà cung cấp, thiết kế quyền và bằng chứng giải trình**. Bảo vệ quyền riêng tư yêu cầu thông báo đủ rõ nhưng còn phải **giảm thu thập, giới hạn mục đích, kiểm soát chia sẻ, lưu giữ/xóa và đánh giá tác động**. Một lời giải thích hay không thể thay thế một hoạt động xử lý được thiết kế và vận hành đúng.
+Core tools include **plain and layered notices, contextual explanations, data inventories, change-review workflows, SDK/vendor flow testing, rights UX, and accountability evidence**. Privacy protection requires clear disclosures alongside **minimizing collection, limiting purposes, controlling sharing, managing retention/deletion, and assessing impacts**. Well-written words never substitute for properly designed and operated processing activities.

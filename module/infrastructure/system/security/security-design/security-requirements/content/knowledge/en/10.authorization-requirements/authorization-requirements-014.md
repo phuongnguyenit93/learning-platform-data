@@ -1,136 +1,136 @@
-# Kiểm tra authorization ở server
+# Server-side authorization checks
 
-## 1. Vì sao server phải tự quyết định quyền truy cập?
+## 1. Why the server must decide access permissions itself
 
-**Authorization** là quyết định một chủ thể có được thực hiện một hành động trên một tài nguyên trong bối cảnh cụ thể hay không. Kiểm tra authorization ở server nghĩa là thành phần thực thi phía máy chủ phải dựa vào danh tính, dữ liệu và chính sách đáng tin để cho phép hoặc từ chối trước khi trả dữ liệu được bảo vệ hay tạo tác động nghiệp vụ.
+**Authorization** is deciding whether a subject is permitted to perform an action on a resource in a specific context. Server-side authorization means the server enforcement component relies on trusted identity, data, and policies to allow or deny before returning protected data or creating business side effects.
 
-Giao diện có thể ẩn nút xóa, vô hiệu hóa ô sửa hoặc chỉ hiển thị các tài liệu được phép. Những hành vi đó giúp trải nghiệm sử dụng rõ ràng, nhưng người dùng vẫn có thể gửi yêu cầu HTTP trực tiếp, sửa payload, gọi một phiên bản API khác hoặc sử dụng client do họ tự viết. Vì vậy, giao diện không phải nơi quyết định cuối cùng về quyền.
+The UI may hide delete buttons, disable edit fields, or display only permitted documents. Those behaviors clarify user experience, yet users can still send direct HTTP requests, alter payloads, call another API version, or write custom clients. Thus, the UI is never the final authority on permissions.
 
-Một yêu cầu như “chỉ quản trị viên thấy nút xóa” chưa cam kết rằng người không có quyền không thể xóa. Yêu cầu phía server cần cụ thể hơn:
+A requirement like “only admins see the delete button” fails to commit that unauthorized users cannot delete. Server-side requirements must be more concrete:
 
-> Mọi đường thực thi xóa tài liệu phải kiểm tra quyền `document.delete` của principal trên chính tài liệu trong tenant đã được xác minh. Nếu không có quyết định cho phép còn hiệu lực, hệ thống không được xóa, tạo job xóa hoặc phát sự kiện như thể thao tác đã thành công.
+> Every execution path deleting a document must verify the principal's `document.delete` permission on that exact document within the verified tenant. Without a valid allow decision, the system must not delete, create deletion jobs, or emit events as though the operation succeeded.
 
-Principal là biểu diễn chủ thể được hệ thống chấp nhận sau khi kiểm tra bằng chứng xác thực. Tenant là phạm vi tổ chức hoặc khách hàng trong một hệ thống dùng chung. Chỉ biết principal đang đăng nhập không đủ để biết họ được xóa tài liệu nào.
+Principal is the subject representation accepted by the system after verifying authentication evidence. Tenant is an organizational or customer boundary within a shared system. Knowing only that a principal is logged in does not tell which documents they may delete.
 
-Trong thiết kế yêu cầu bảo mật, mục tiêu là biến nguyên tắc “kiểm tra ở server” thành các cam kết về phạm vi, thời điểm, nguồn dữ liệu, hành vi khi lỗi và bằng chứng kiểm thử.
+In security requirements design, the goal is turning “check on the server” into commitments regarding scope, timing, data sources, failure behavior, and test evidence.
 
-### 1.1. Xác thực và phân quyền vẫn là hai việc khác nhau
+### 1.1. Authentication and authorization remain two separate things
 
-| Kiểm tra | Câu hỏi | Ví dụ |
+| Check | Question | Example |
 | --- | --- | --- |
-| Authentication — xác thực | Bằng chứng có hợp lệ để thiết lập chủ thể không? | Phiên hoặc token được kiểm tra theo chính sách và gắn với tài khoản Lan. |
-| Authorization — phân quyền | Chủ thể có được làm hành động này với tài nguyên này không? | Lan có được sửa tài liệu của Minh trong tenant hiện tại không? |
+| Authentication | Is evidence valid to establish the subject? | Session or token verified per policy and bound to Lan's account. |
+| Authorization | Is the subject permitted to do this action on this resource? | Is Lan permitted to edit Minh's document in the current tenant? |
 
-Token có chữ ký hợp lệ hoặc phiên còn hạn chỉ cung cấp một phần đầu vào. Server vẫn cần quyết định quyền nghiệp vụ. Ngược lại, API công khai có thể cho chủ thể khách đọc một số nội dung theo chính sách rõ ràng; không phải mọi endpoint đều bắt buộc đăng nhập, nhưng mọi quyền truy cập cần được xác định có chủ đích.
+Validly signed tokens or unexpired sessions provide only part of the inputs. The server still must decide business permissions. Conversely, public APIs may let guest subjects read certain content under explicit policies; not every endpoint requires login, yet every access right must be defined intentionally.
 
-## 2. Từ mô hình đe dọa đến phạm vi thực thi
+## 2. From threat model to enforcement scope
 
-Giả sử một cổng tài liệu có người dùng cá nhân, người được chia sẻ quyền sửa và quản trị viên trong từng tenant. Tài liệu có trạng thái nháp hoặc đã khóa; tệp đính kèm và chức năng xuất dữ liệu được xử lý qua các thành phần riêng.
+Suppose a document portal has individual users, users shared edit access, and admins in each tenant. Documents have draft or locked states; attachments and data exports are handled via separate components.
 
-Chính sách minh họa:
+Illustrative policy:
 
-- Người dùng chỉ hoạt động trong tenant mà họ là thành viên hợp lệ.
-- Chủ sở hữu hoặc người được chia sẻ quyền phù hợp có thể đọc, sửa theo trạng thái tài liệu.
-- Xóa và quản lý chia sẻ là các quyền riêng, không được suy ra từ quyền đọc.
-- Quản trị quyền không tự đồng nghĩa với quyền đọc toàn bộ nội dung.
-- Job làm thay người dùng phải tuân theo phạm vi được ủy nhiệm, không dùng toàn bộ quyền kỹ thuật của worker thay cho quyền người yêu cầu.
+- Users operate only within tenants where they hold valid membership.
+- Owners or users shared matching permissions can read and edit per document state.
+- Deleting and managing shares are separate permissions, never inferred from reading.
+- Permission administration does not automatically mean reading all contents.
+- Jobs acting on users' behalf must obey delegated scope rather than substituting the worker's full technical rights for the requester's permissions.
 
-Các ngưỡng thời gian trong bài là giả định thiết kế của tình huống này, cần điều chỉnh theo rủi ro và khả năng vận hành của hệ thống thật.
+Time thresholds in this lesson are design assumptions for this scenario and must be calibrated to risks and operational capabilities of real systems.
 
-### 2.1. Các rủi ro cần chuyển thành yêu cầu
+### 2.1. Risks to turn into requirements
 
-| Mã | Kịch bản | Điều server phải bảo đảm |
+| ID | Scenario | What the server must ensure |
 | --- | --- | --- |
-| R-S01 | Người dùng gọi trực tiếp API mà giao diện không hiển thị. | Kiểm tra quyền chức năng tại đường thực thi thực tế. |
-| R-S02 | Thay ID tài nguyên, tenant hoặc ID tài nguyên con. | Kiểm tra đúng đối tượng và ranh giới tenant. |
-| R-S03 | Gửi thêm vai trò, owner hoặc trường nhạy cảm trong payload. | Không tin thuộc tính quyền do client tự khai báo; giới hạn trường được sửa. |
-| R-S04 | Bỏ qua gateway hoặc gọi một kênh cũ không có kiểm tra. | Mọi đường vào được bảo vệ, kể cả nội bộ và xử lý nền. |
-| R-S05 | Quyền hoặc trạng thái thay đổi sau kiểm tra nhưng trước cập nhật. | Kiểm tra và tác động có tính nhất quán phù hợp. |
-| R-S06 | Cache cũ hoặc lỗi dịch vụ chính sách bị biến thành cho phép. | Độ mới và hành vi lỗi được quy định, không tự mở quyền. |
-| R-S07 | Dịch vụ có quyền rộng bị lợi dụng để thao tác thay sai người. | Ràng buộc danh tính dịch vụ với quyền của chủ thể được đại diện. |
-| R-S08 | API trả lỗi nhưng dữ liệu hoặc tác động đã phát sinh. | Từ chối trước khi tiết lộ hoặc tạo tác động được bảo vệ. |
+| R-S01 | User directly calls an API hidden by the UI. | Check functional permissions at the actual execution path. |
+| R-S02 | Swapping resource ID, tenant, or child resource ID. | Verify exact object and tenant boundaries. |
+| R-S03 | Sending extra role, owner, or sensitive fields in payload. | Never trust client-declared permission attributes; restrict editable fields. |
+| R-S04 | Bypassing gateway or calling an unchecked legacy channel. | All entry paths protected, including internal and background processing. |
+| R-S05 | Permissions or state change after check yet before update. | Checks and side effects maintain appropriate consistency. |
+| R-S06 | Stale caches or policy service failures become allow. | Freshness and error behavior defined; never auto-open permissions. |
+| R-S07 | Broadly privileged service abused to act for the wrong user. | Bind service identity to the represented subject's permissions. |
+| R-S08 | API returns error yet data or side effects already occurred. | Deny before disclosing or causing protected side effects. |
 
-Các rủi ro này không được giải quyết chỉ bằng UUID khó đoán, kiểm tra định dạng ID hoặc cấu hình CORS. CORS điều chỉnh một số hành vi của trình duyệt; client ngoài trình duyệt vẫn có thể gọi API. Ranh giới bảo vệ cần nằm ở điểm thực thi có đủ dữ liệu và thẩm quyền.
+These risks are not solved solely by hard-to-guess UUIDs, ID format validation, or CORS settings. CORS governs certain browser behaviors; non-browser clients can still call APIs. Protective boundaries must sit at enforcement points holding sufficient data and authority.
 
-## 3. Phân bổ trách nhiệm giữa gateway, backend và dữ liệu
+## 3. Dividing responsibilities across gateway, backend, and data layers
 
-### 3.1. Gateway không biết mọi điều kiện nghiệp vụ
+### 3.1. Gateways do not know every business condition
 
-Gateway có thể kiểm tra token, giới hạn lưu lượng hoặc quyền gọi một nhóm API. Backend thường biết chủ sở hữu tài liệu, phạm vi chia sẻ, trạng thái khóa và hành động thực sự đang được yêu cầu. Một token có scope `document.write` không mặc nhiên cho phép sửa mọi tài liệu.
+A gateway can validate tokens, rate-limit, or check permission to call an API group. The backend usually knows document owner, sharing scope, lock state, and the exact action requested. A token holding `document.write` scope does not automatically allow editing every document.
 
-Kiến trúc có thể phân tách các vai trò sau:
+Architectures can separate these roles:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Điểm thực thi chính sách | Chặn hoặc cho hành động đi tiếp dựa trên kết quả đánh giá; thường nằm ở middleware, lớp nghiệp vụ hoặc truy vấn. |
-| Thành phần đánh giá chính sách | Tính quyết định từ principal, hành động, tài nguyên và ngữ cảnh. |
-| Nguồn thuộc tính | Cung cấp thành viên tenant, quan hệ sở hữu, chia sẻ, vai trò và trạng thái đáng tin. |
-| Quản lý chính sách | Quản lý phiên bản, phê duyệt và triển khai quy tắc quyền. |
+| Policy Enforcement Point | Blocks or allows actions onward based on evaluation outcomes; typically in middleware, business layers, or queries. |
+| Policy Evaluation Component | Computes decisions from principal, action, resource, and context. |
+| Attribute Source | Supplies trusted tenant membership, ownership, shares, roles, and state. |
+| Policy Management | Manages versioning, approval, and rollout of permission rules. |
 
-Các vai trò có thể cùng nằm trong một ứng dụng hoặc được phân tán. Tách ra thành nhiều dịch vụ không tự tạo bảo mật; quan trọng là không có đường thực thi nào tạo tác động khi chưa có quyết định hợp lệ.
+Roles can live within one application or be distributed. Splitting into multiple services does not automatically create security; what matters is no execution path creates side effects without a valid decision.
 
-### 3.2. Chọn vị trí kiểm tra theo mức thông tin cần có
+### 3.2. Choosing check locations by required information
 
-- Middleware phù hợp với điều kiện chung, như endpoint cần principal hợp lệ hoặc có một quyền chức năng sơ bộ.
-- Lớp nghiệp vụ phù hợp với điều kiện trên đối tượng, trạng thái và hành động cụ thể.
-- Lớp truy vấn có thể giới hạn tài nguyên theo tenant và tập được phép, giảm nguy cơ trả nhầm dữ liệu.
-- Ràng buộc dữ liệu và cập nhật có điều kiện hỗ trợ giữ đúng các bất biến khi có đồng thời.
+- Middleware suits generic conditions, such as endpoints needing a valid principal or preliminary functional permission.
+- Business layers suit per-object, state, and specific-action conditions.
+- Query layers can restrict resources by tenant and permitted sets, reducing accidental data exposure.
+- Data constraints and conditional updates help preserve invariants under concurrency.
 
-Không cần lặp cùng một chính sách bằng các bản sao không kiểm soát ở mọi lớp. Cần phân bổ trách nhiệm rõ, tái sử dụng logic phù hợp và có kiểm thử chứng minh rằng một đường gọi khác không bỏ qua điểm bắt buộc.
+Avoid duplicating the same policy in uncontrolled copies across every layer. Allocate responsibilities clearly, reuse logic appropriately, and write tests proving alternate call paths cannot bypass mandatory points.
 
-Một hàm nghiệp vụ được cả HTTP controller và worker gọi nên có hợp đồng quyền rõ ràng. Nếu hàm dựa vào một quyết định đã được cấp từ trước, quyết định đó phải được ràng buộc với chủ thể, hành động, tài nguyên, phiên bản và thời hạn thích hợp; một tham số `authorized=true` do bên gọi tùy ý đặt không phải bằng chứng.
+A business function invoked by both HTTP controllers and workers needs an explicit permission contract. If relying on an earlier decision, bind it to subject, action, resource, version, and proper expiration; an `authorized=true` parameter arbitrarily set by callers is not evidence.
 
-### 3.3. Bảo vệ đường tin cậy giữa các thành phần
+### 3.3. Protecting trust paths between components
 
-Nếu gateway chuyển danh tính tới backend qua header, backend phải xác thực nguồn gateway và bảo đảm client không thể tự đưa cùng header vào một đường trực tiếp. Cần loại bỏ hoặc ghi đè header không đáng tin tại ranh giới và bảo vệ kênh nội bộ theo thiết kế.
+If a gateway forwards identity to backends via headers, backends must authenticate gateway origin and ensure clients cannot inject identical headers directly. Strip or overwrite untrusted headers at the boundary and protect internal channels per design.
 
-Không mặc định tin `X-User-Id`, `X-Role` hoặc `X-Tenant-Id` chỉ vì chúng xuất hiện trong request. Một dịch vụ nội bộ có danh tính hợp lệ cũng chỉ được cung cấp các thuộc tính và thực hiện các hành động trong phạm vi được cấp.
+Never blindly trust `X-User-Id`, `X-Role`, or `X-Tenant-Id` merely because they appear in requests. Even an internal service with valid identity may supply attributes and execute actions only within its granted scope.
 
-## 4. Xây dựng ngữ cảnh quyết định từ nguồn đáng tin
+## 4. Building decision context from trusted sources
 
-Một quyết định có thể được mô tả bằng:
+A decision can be described by:
 
 ```text
 Decision = Policy(Subject, Action, Resource, Context)
 ```
 
-### 4.1. Chủ thể và tenant
+### 4.1. Subject and tenant
 
-Subject phải đến từ bằng chứng được kiểm tra theo giao thức: chẳng hạn phiên server quản lý hoặc token đúng bên phát hành, bên nhận, thời hạn và loại sử dụng. Payload chứa `userId` không được thay thế principal.
+Subject must derive from protocol-verified evidence: e.g., server-managed sessions or tokens matching issuer, audience, expiration, and usage type. Payloads containing `userId` must not replace the principal.
 
-Tenant do client chọn chỉ là phạm vi được yêu cầu. Backend phải xác minh tư cách thành viên hoặc cơ chế ủy nhiệm tương ứng. Sau đó phải đối chiếu tenant của tài nguyên; có tư cách thành viên ở A không đủ để dùng một ID thuộc B.
+Client-selected tenants are only requested scopes. Backends must verify membership or matching delegation mechanisms. Next, cross-check the resource's tenant; membership in A does not allow using an ID belonging to B.
 
-### 4.2. Hành động và tài nguyên
+### 4.2. Action and resource
 
-Hành động nên phản ánh nghiệp vụ, chẳng hạn `document.read`, `document.edit` hoặc `document.share`. Không suy ra đầy đủ quyền chỉ từ HTTP method. Một endpoint `POST /documents/search` có thể chỉ đọc, còn một endpoint tải có thể kích hoạt xuất dữ liệu nhạy cảm.
+Actions should reflect business meaning, such as `document.read`, `document.edit`, or `document.share`. Never infer full permissions solely from HTTP method. A `POST /documents/search` endpoint can be read-only, while a download endpoint can trigger sensitive data exports.
 
-ID tài nguyên là đầu vào để tìm mục tiêu, không phải bằng chứng có quyền. Chủ sở hữu, quan hệ cha–con, nhãn nhạy cảm và trạng thái cần lấy từ nguồn có thẩm quyền. Server có thể đọc metadata nội bộ cần thiết để quyết định, nhưng không trả nội dung được bảo vệ cho client trước khi được phép.
+Resource IDs locate targets, not prove permissions. Owner, parent–child relations, sensitivity labels, and state must come from authoritative sources. Servers can read internal metadata needed to decide, yet must never return protected content to clients before allow.
 
-### 4.3. Điều kiện và độ mới
+### 4.3. Conditions and freshness
 
-Vai trò, chia sẻ, trạng thái thành viên và thời điểm xác thực có thể thay đổi. Cần xác định nguồn nào được tin, dữ liệu được dùng cũ tối đa bao lâu và trường hợp thiếu thuộc tính được xử lý thế nào.
+Roles, shares, membership status, and authentication timestamps change. Specify trusted sources, max staleness, and missing-attribute handling.
 
-Ví dụ, thao tác xóa có thể cần quyền xóa và bằng chứng xác thực mới không quá năm phút. Người không có quyền vẫn bị từ chối dù hoàn tất MFA; cờ `recentlyAuthenticated=true` từ client không chứng minh điều kiện đó.
+For example, deletion may need delete permission and fresh auth evidence no older than five minutes. Unauthorized users remain denied even after completing MFA; a client-sent `recentlyAuthenticated=true` flag proves nothing.
 
-Chính sách không có quy tắc cho một hành động mới phải mặc định không cho phép, trừ trường hợp công khai được khai báo rõ. Việc thiếu policy, lỗi đánh giá hoặc thuộc tính không xác định không được tự chuyển thành quyền quản trị hoặc quyền mặc định rộng.
+Policies lacking rules for a new action must deny by default, except for explicitly declared public cases. Missing policies, evaluation errors, or indeterminate attributes must never convert into admin or broad default permissions.
 
-## 5. Luồng xử lý một yêu cầu được bảo vệ
+## 5. Processing flow for a protected request
 
-### 5.1. Trình tự trách nhiệm
+### 5.1. Sequence of responsibilities
 
 ```text
-Tiếp nhận và kiểm tra đầu vào cơ bản
-    -> Xác thực bằng chứng và thiết lập principal
-    -> Xác minh phạm vi tenant hoặc ủy nhiệm
-    -> Xác định hành động và lấy metadata cần thiết
-    -> Đánh giá quyền trên tài nguyên
-    -> Thực hiện trong phạm vi được cho phép
-    -> Giới hạn dữ liệu trả ra và ghi sự kiện phù hợp
+Receive and perform basic input validation
+    -> Verify authentication evidence and establish principal
+    -> Verify tenant scope or delegation
+    -> Identify action and retrieve required metadata
+    -> Evaluate resource permissions
+    -> Execute within permitted scope
+    -> Restrict returned data and record appropriate events
 ```
 
-Một số bước có thể phối hợp trong truy vấn hoặc giao dịch. Không nhất thiết mọi hệ thống có cùng thứ tự gọi hàm, nhưng phải giữ hai thuộc tính: dữ liệu đầu vào của quyết định đáng tin và không tạo tác động được bảo vệ trước khi điều kiện bắt buộc đạt.
+Steps can coordinate inside queries or transactions. Not every system shares identical function-call ordering, yet two properties must hold: decision inputs are trustworthy, and no protected side effects occur before mandatory conditions pass.
 
-### 5.2. Mã giả cho API sửa tài liệu
+### 5.2. Pseudocode for document edit API
 
 ```text
 principal = authentication.requireValidPrincipal(request.credentials)
@@ -162,59 +162,59 @@ result = documentService.applyAuthorizedPatch(
 return permittedDocumentView(principal, result)
 ```
 
-`parseDocumentPatch` chỉ nhận trường được API cho phép; nó không chứng minh người gọi có quyền sửa tài liệu. Ngược lại, quyền sửa không có nghĩa client được cập nhật mọi trường của đối tượng.
+`parseDocumentPatch` accepts only API-permitted fields; it does not prove the caller may edit the document. Conversely, edit permission does not let clients update every object field.
 
-`applyAuthorizedPatch` phải kiểm tra các điều kiện có thể thay đổi tại thời điểm ghi hoặc sử dụng cơ chế nhất quán đáp ứng hợp đồng. Quyết định phía trước không phải giấy phép dùng vô thời hạn, không được dùng lại cho tài liệu khác hoặc một hành động khác.
+`applyAuthorizedPatch` must check changeable conditions at write time or use consistency mechanisms satisfying the contract. Earlier decisions are not perpetual permits, nor reusable for other documents or other actions.
 
-Đường xử lý lỗi cũng phải kết thúc trước tác động. Một lỗi thường gặp là ghi thay đổi trước, sau đó mới kiểm tra quyền để chọn có trả kết quả hay không. Khi đó phản hồi bị từ chối không chứng minh thao tác đã được ngăn.
+Error paths must also terminate before side effects. A common flaw writes changes first and only then checks permissions to decide whether to return results. In that case, denied responses do not prove operations were prevented.
 
-### 5.3. Kiểm tra quyền theo hành động cụ thể
+### 5.3. Action-specific permission checks
 
-Quyền đọc, sửa nội dung, chia sẻ, chuyển chủ và xóa nên có tên và điều kiện phân biệt. Nếu người dùng được sửa nội dung, backend không được tự suy ra họ được cấp quyền cho người khác.
+Read, content edit, share, ownership transfer, and delete should carry distinct names and conditions. If users may edit content, backends must never infer they can grant permissions to others.
 
-Một endpoint có nhiều loại thay đổi cần kiểm tra tập hành động thực tế. Ví dụ, yêu cầu vừa sửa tiêu đề vừa đổi chế độ công khai cần quyền sửa và quyền công bố theo chính sách. Không đánh giá một quyền chung rồi thực hiện mọi trường mà JSON chứa.
+An endpoint accepting multiple mutation types must check the actual set of actions. For instance, simultaneously editing title and switching to public visibility requires edit permission and publish permission per policy. Never evaluate one generic permission and execute every field JSON contains.
 
-## 6. Bảo vệ tập dữ liệu, đối tượng và thuộc tính
+## 6. Protecting datasets, objects, and attributes
 
-### 6.1. Kiểm tra chức năng chưa đủ cho đối tượng
+### 6.1. Functional checks do not suffice for objects
 
-Một annotation hoặc middleware như “có vai trò nhân viên” có thể chặn người ngoài, nhưng chưa chứng minh nhân viên được đọc tài liệu cụ thể. Cần thêm điều kiện đối tượng, tenant và phạm vi chia sẻ.
+An annotation or middleware like “has employee role” blocks outsiders, yet fails to prove an employee may read a specific document. Add object, tenant, and share-scope conditions.
 
-Tương tự, quyền trên tài liệu cha không tự chứng minh một `attachmentId` thuộc cha đó. Backend phải kiểm tra quan hệ thực tế. Không được ghép ID cha hợp lệ và ID con ngoài quyền để truy cập tệp khác.
+Likewise, permissions on a parent document do not prove an `attachmentId` belongs to that parent. Backends must check real relationships. Never combine a valid parent ID with an unauthorized child ID to access other files.
 
-### 6.2. Danh sách, tìm kiếm và tổng số
+### 6.2. Lists, searches, and totals
 
-Đối với danh sách, hệ thống nên áp dụng phạm vi quyền trong cách xây tập dữ liệu truy vấn được phép. Không lấy toàn bộ tài nguyên rồi chỉ lọc phần hiển thị trong giao diện.
+For lists, systems should apply permission scopes when constructing permitted query sets. Never fetch all resources and filter display rows solely in the UI.
 
-Phân trang, tổng số, bộ lọc, gợi ý và dữ liệu tổng hợp phải có chính sách cùng phạm vi. Nếu danh sách chỉ trả tài liệu được phép nhưng trường `total` đếm mọi tài liệu trong tenant, hệ thống vẫn có thể tiết lộ thông tin ngoài phạm vi công bố.
+Pagination, totals, filters, suggestions, and aggregations must follow matching scope policies. If a list returns only permitted documents while `total` counts every document in the tenant, the system still leaks out-of-scope info.
 
-Truy vấn có tham số bảo vệ một nhóm rủi ro về đầu vào SQL nhưng không tự tạo phân quyền. Câu truy vấn `WHERE id = :id` vẫn có thể lấy đối tượng của người khác nếu không có giới hạn hoặc kiểm tra quyền phù hợp.
+Parameterized queries prevent one class of SQL input risks yet never create authorization. `WHERE id = :id` can still retrieve others' objects without proper constraints or checks.
 
-### 6.3. Giới hạn trường vào và trường ra
+### 6.3. Restricting input and output fields
 
-Payload sửa nội dung chỉ nên có các trường được định nghĩa cho hành động đó. Những trường như `owner_id`, `tenant_id`, `role`, `approved_by` hoặc trạng thái xác minh phải được bảo vệ bằng luồng và quyền riêng nếu sản phẩm có cho phép thay đổi.
+Content-edit payloads should carry only fields defined for that action. Fields like `owner_id`, `tenant_id`, `role`, `approved_by`, or verification status require separate workflows and permissions if mutable at all.
 
-Phản hồi cũng cần giới hạn thuộc tính. Một người được đọc tài liệu có thể chưa được đọc ghi chú quản trị, khóa chia sẻ hoặc thông tin liên hệ nhạy cảm. Tránh trả nguyên đối tượng lưu trữ rồi trông chờ client tự bỏ trường.
+Responses also need attribute restrictions. Someone permitted to read a document may not read admin notes, share keys, or sensitive contact details. Avoid returning raw storage entities hoping clients drop fields.
 
-Phải chốt hành vi với trường không được phép: từ chối toàn bộ payload hoặc một quy tắc bỏ qua được mô tả rõ. Trong tình huống minh họa, API sửa nội dung từ chối payload có trường thay đổi quyền và không cập nhật một phần.
+Lock down behavior for unauthorized fields: reject entire payloads or follow clearly documented ignore rules. In the illustrative scenario, content edit APIs reject payloads containing permission-altering fields with no partial updates.
 
-### 6.4. Vai trò của lớp dữ liệu
+### 6.4. Role of the data layer
 
-Lọc theo tenant, ràng buộc tham chiếu và chính sách mức hàng nếu hạ tầng hỗ trợ có thể bổ sung bảo vệ. Cần xác định chúng áp dụng cho tài khoản ứng dụng nào, câu truy vấn nào và trường hợp nào có quyền vượt qua.
+Tenant filters, referential constraints, and row-level policies where supported by infrastructure can supplement protection. Specify which app accounts, queries, and bypass exemptions they cover.
 
-Nếu ngữ cảnh tenant được gắn với kết nối cơ sở dữ liệu, phải quản lý đúng vòng đời kết nối. Kết nối trả về pool mà còn giữ tenant cũ có thể làm yêu cầu sau dùng nhầm phạm vi. Ngữ cảnh quyền trong bộ nhớ dùng chung hoặc thread-local cũng cần được quản lý đúng khi có tác vụ bất đồng bộ. Việc dùng cơ chế ở lớp dữ liệu không tự loại bỏ yêu cầu kiểm tra nghiệp vụ.
+If tenant context attaches to database connections, manage connection lifecycles carefully. Connections returned to pools retaining old tenants can expose wrong scopes to subsequent requests. Permission contexts in shared memory or thread-locals also need care during async execution. Using data-layer mechanisms never eliminates business-layer checks.
 
-## 7. Giữ quyền và tác động nhất quán khi có đồng thời
+## 7. Keeping permissions and side effects consistent under concurrency
 
-### 7.1. Khoảng trống giữa kiểm tra và sử dụng
+### 7.1. Gap between check and use
 
-Giả sử server đọc tài liệu khi Lan là chủ, đánh giá cho sửa, rồi người khác hoàn tất chuyển chủ trước khi lệnh cập nhật của Lan chạy. Nếu lệnh cập nhật chỉ dựa trên ID, quyết định dựa vào trạng thái cũ vẫn có thể sửa tài liệu sau chuyển giao.
+Suppose the server reads a document while Lan is owner, evaluates allow to edit, and then someone completes an ownership transfer before Lan's update runs. If the update queries solely by ID, the stale-state decision could still modify the document post-transfer.
 
-Đây là rủi ro kiểm tra tại một thời điểm nhưng sử dụng ở thời điểm khác, thường gọi là TOCTOU. Yêu cầu phải nêu điều kiện nào cần còn đúng khi hành động được cam kết và cách xử lý nếu chúng thay đổi.
+This is the time-of-check to time-of-use (TOCTOU) risk. Requirements must specify which conditions must remain true at commit time and how changes are handled.
 
-### 7.2. Cập nhật có điều kiện trong một luồng hẹp
+### 7.2. Conditional updates in a narrow flow
 
-Đoạn SQL minh họa dưới đây dành cho một luồng mà chính sách chỉ cho chủ sở hữu sửa tài liệu nháp trong tenant đang hoạt động. Các tham số danh tính được thiết lập ở server; cú pháp bind tham số phụ thuộc công cụ triển khai.
+The SQL snippet below illustrates a flow where policy allows only owners to edit draft documents in an active tenant. Identity parameters are server-derived; parameter-binding syntax depends on the implementation tool.
 
 ```sql
 UPDATE document
@@ -234,162 +234,162 @@ WHERE id = :document_id
   );
 ```
 
-Nếu không có hàng nào được cập nhật, server không được tự chạy lại bằng câu lệnh bỏ tenant, owner hoặc phiên bản. Phản hồi cần tuân thủ chính sách lỗi và không tiết lộ tài nguyên ngoài quyền.
+If zero rows update, the server must never retry by dropping tenant, owner, or version. Responses must obey error policies without disclosing out-of-scope resources.
 
-Câu lệnh này bảo vệ những điều kiện được thể hiện trong nó. Nó chưa triển khai các nhánh chia sẻ, quyền quản trị, trạng thái tài khoản hoặc thuộc tính ở hệ thống khác. Khi mở rộng chính sách, cần thiết kế lại hợp đồng nhất quán và kiểm thử các trường hợp tương ứng.
+This statement protects only the conditions expressed inside it. It does not implement sharing branches, admin rights, account status, or external-system attributes. When expanding policies, redesign consistency contracts and test matching scenarios.
 
-Giao dịch, khóa hoặc kiểm tra phiên bản cần được chọn theo ngữ nghĩa thực tế của kho dữ liệu. Nếu quyền ở một hệ thống còn tài nguyên ở hệ thống khác, việc đọc hai lần không tự tạo một ảnh chụp nguyên tử; phải xác định thời điểm hiệu lực và mức dữ liệu cũ được chấp nhận.
+Transactions, locks, or version checks must match real data-store semantics. If permissions live in one system and resources in another, two reads do not create an atomic snapshot; define effective times and acceptable staleness.
 
-### 7.3. Tác động bên ngoài và thao tác hàng loạt
+### 7.3. External side effects and bulk operations
 
-Chỉ gửi email nghiệp vụ, phát sự kiện thành công hoặc gọi dịch vụ ngoài sau khi điều kiện quyền và trạng thái được đáp ứng theo thiết kế. Một outbox ghi cùng giao dịch có thể hỗ trợ liên kết thay đổi dữ liệu với sự kiện bền vững; bên nhận vẫn cần xử lý truyền lại và phạm vi quyền của mình.
+Send business emails, emit success events, or call external services only after permission and state conditions pass per design. An outbox written in the same transaction helps tie data changes to durable events; consumers still must handle redelivery and their own permission scopes.
 
-Với batch, phải kiểm tra từng đối tượng. Chọn rõ hợp đồng tất cả hoặc từng phần và bảo đảm không thực hiện tác động trước khi biết điều kiện của phần đó đã đạt. Kiểm tra một ID đầu tiên không cấp quyền cho toàn bộ tập.
+For batches, check every object. Pick all-or-nothing vs. partial results explicitly and ensure no side effects execute before knowing conditions for that slice passed. Checking only the first ID never authorizes the whole set.
 
-Retry phải giữ cùng hành động và phạm vi được ủy nhiệm, đồng thời đánh giá lại các điều kiện cần mới. Không cho một quyết định cũ tiếp tục chạy lại vô hạn sau khi quyền đã bị thu hồi.
+Retries must preserve identical actions and delegated scope while re-evaluating fresh necessary conditions. Never let a stale decision retry indefinitely after permissions were revoked.
 
-## 8. Bao phủ các kênh và đường truy cập khác
+## 8. Covering other channels and access paths
 
-| Kênh | Điểm dễ bỏ sót | Yêu cầu cần có |
+| Channel | Easily missed point | Required control |
 | --- | --- | --- |
-| REST hoặc RPC | Endpoint cũ, phiên bản khác, route nội bộ. | Mỗi hành động được ánh xạ tới chính sách và đi qua điểm thực thi bắt buộc. |
-| GraphQL | Kiểm tra ở truy vấn ngoài nhưng resolver con trả đối tượng khác. | Các trường và quan hệ được bảo vệ phải thực hiện quyền tương ứng; cache tải dữ liệu không dùng nhầm phạm vi giữa principal hoặc tenant. |
-| WebSocket | Chỉ kiểm tra lúc bắt tay kết nối. | Kiểm tra quyền với thông điệp nghiệp vụ và đăng ký nhận dữ liệu; thu hồi được áp dụng cho đăng ký đang tồn tại theo thời hạn công bố. |
-| Job và worker | Dùng tài khoản dịch vụ mạnh để thực hiện yêu cầu cũ. | Giữ ngữ cảnh ủy nhiệm và kiểm tra quyền tại lúc thực thi theo giới hạn độ mới. |
-| Callback, webhook | Nguồn gửi hợp lệ nhưng target trong payload bị thay đổi. | Kiểm tra thẩm quyền của nguồn đối với hành động và ràng buộc với đối tượng hoặc giao dịch đã được hệ thống chấp nhận. |
-| Tải tệp, bản xuất | API chính chặn nhưng kho tệp hoặc liên kết cũ vẫn mở. | Cơ chế tải thực thi phạm vi tài nguyên, thời hạn và thu hồi phù hợp cam kết. |
-| Batch, nhập dữ liệu | Một quyền chung được dùng cho mọi dòng hoặc đối tượng. | Kiểm tra quyền cho từng tác động và áp dụng hợp đồng kết quả đã xác định. |
+| REST or RPC | Legacy endpoints, alternate versions, internal routes. | Each action mapped to policy and routed through mandatory enforcement points. |
+| GraphQL | Checking outer query while child resolvers return different objects. | Protected fields and relations enforce matching permissions; data-loader caches never cross principal or tenant scopes. |
+| WebSocket | Checking only during connection handshake. | Check permissions on business messages and subscriptions; revocations apply to live subscriptions within published limits. |
+| Jobs and workers | Using powerful service accounts to run old requests. | Preserve delegation context and check permissions at runtime within freshness limits. |
+| Callbacks, webhooks | Valid sender yet tampered target in payload. | Verify sender authority for the action and bind to system-accepted objects or transactions. |
+| File downloads, exports | Main API blocks while file store or old links remain open. | Download mechanism enforces resource scope, expiration, and revocation matching commitments. |
+| Batch, data imports | One coarse permission used across every row or object. | Check permissions per effect and apply defined outcome contracts. |
 
-### 8.1. Phân biệt dịch vụ gọi và người được đại diện
+### 8.1. Distinguishing calling services from represented users
 
-Khi dịch vụ A gọi B thay Lan, B cần biết A có được gọi loại thao tác đó không và thao tác thay Lan có nằm trong phạm vi được ủy nhiệm không. Header chứa tên Lan do một bên không được phép tự khai báo không đủ làm bằng chứng ủy nhiệm.
+When service A calls B on Lan's behalf, B needs to know whether A may invoke that operation type and whether acting for Lan fits delegated scope. Headers carrying Lan's name self-asserted by an unauthorized sender do not constitute delegation evidence.
 
-Nếu dùng token ủy nhiệm hoặc quyết định được ký, bên nhận phải kiểm tra bên phát hành được tin cậy, bên nhận dự kiến, chủ thể, hành động, tài nguyên, thời hạn và các ràng buộc của giao thức. Token được ký không tự cho phép gọi mọi API dưới mọi danh nghĩa.
+When using delegation tokens or signed decisions, recipients must check trusted issuer, intended audience, subject, action, resource, expiration, and protocol constraints. Signed tokens do not grant freedom to call arbitrary APIs under arbitrary identities.
 
-Một tác vụ hệ thống độc lập có thể dùng danh tính workload và chính sách riêng. Cần nêu rõ phạm vi và mục đích của loại tác vụ đó, tránh ngầm biến mọi job thành một đường có quyền cao hơn người dùng.
+Independent system tasks can use workload identities and dedicated policies. State scope and purpose of such task types clearly, avoiding turning jobs into routes holding higher rights than users.
 
-### 8.2. Liên kết tải là một cơ chế cấp khả năng truy cập
+### 8.2. Download links are capability-granting mechanisms
 
-URL tải có chữ ký có thể cho người giữ URL truy cập mà không cần phiên người dùng. Do đó, lúc cấp URL phải kiểm tra quyền và giới hạn tài nguyên, hành động, thời gian cùng các điều kiện mà cơ chế hỗ trợ.
+Signed download URLs can grant bearers access without a user session. Therefore, when issuing URLs, check permissions and restrict resource, action, duration, and conditions the mechanism supports.
 
-Nếu yêu cầu thu hồi quyền trong 30 giây nhưng URL cũ dùng được một giờ và không thể thu hồi, thiết kế chưa đáp ứng yêu cầu. Cần thay cơ chế kiểm tra, giới hạn thời hạn hoặc điều chỉnh cam kết qua quyết định rủi ro phù hợp. Chỉ xóa liên kết khỏi giao diện không chặn được bản sao đã cấp.
+If revocation requires 30 seconds yet old URLs work for one hour and cannot be revoked, the design fails requirements. Change the check mechanism, bound durations, or adjust commitments via proper risk decisions. Merely hiding links in the UI does not block issued copies.
 
-## 9. Cache, thu hồi và hành vi khi không thể quyết định
+## 9. Caching, revocation, and indeterminate behavior
 
-### 9.1. Quyết định cho phép có phạm vi và thời hạn
+### 9.1. Allow decisions have scope and expiration
 
-Trong ví dụ này, việc gỡ quyền sửa có hiệu lực tại mọi điểm thực thi thuộc phạm vi trong tối đa 30 giây từ lúc thay đổi được xác nhận. Giới hạn phải tính tới token chứa quyền cũ, cache ở từng nút, đăng ký nhận dữ liệu và job đang chờ.
+In this example, removing edit permission takes effect across in-scope enforcement points within at most 30 seconds of confirming the change. Limits must cover tokens carrying stale permissions, per-node caches, live subscriptions, and queued jobs.
 
-Cache cần phân biệt các chiều làm thay đổi quyết định: subject, tenant, action, resource, điều kiện liên quan và phiên bản chính sách hoặc quyền. Chỉ cache theo `userId`, theo URL hoặc theo tên vai trò thường không đủ cho quyết định trên tài nguyên.
+Caches must distinguish decision-altering dimensions: subject, tenant, action, resource, relevant conditions, and policy or permission version. Caching solely by `userId`, URL, or role name typically fails for resource-level decisions.
 
-Thêm phiên bản vào khóa cũng chưa chứng minh các nút biết phiên bản mới. Cần cách tra cứu, truyền vô hiệu hóa hoặc thời hạn cứng đáp ứng giới hạn. Không được gia hạn một quyền cũ vô hạn chỉ vì cache liên tục được đọc.
+Putting versions in keys also does not prove nodes know new versions. Require lookups, invalidation propagation, or hard expirations meeting limits. Never extend old permissions indefinitely just because caches stay hot.
 
-Giới hạn 30 giây mô tả cửa sổ dữ liệu cũ được chấp nhận trong giả định này. Những hành động cần hiệu lực mạnh hơn phải có yêu cầu riêng. Phải xác định cách xử lý thao tác đang chạy; thu hồi đối với yêu cầu mới không tự dừng mọi dữ liệu đang truyền hoặc thu lại bản sao người dùng đã tải.
+The 30-second limit describes the accepted staleness window under these assumptions. Actions requiring stronger effectiveness need dedicated requirements. Specify how in-flight operations behave; revoking for new requests does not halt bytes mid-transfer or claw back copies already downloaded.
 
-### 9.2. Lỗi không tạo ra quyền
+### 9.2. Errors do not grant permissions
 
-Khi policy không tồn tại, dữ liệu bắt buộc bị thiếu hoặc bộ máy đánh giá trả lỗi, điểm thực thi không được coi đó là `PERMIT`. Một đoạn xử lý ngoại lệ kiểu “nếu dịch vụ quyền lỗi thì cho qua để giữ sẵn sàng” tạo một đường bỏ qua chính sách.
+When policies are absent, mandatory data is missing, or evaluation engines fail, enforcement points must never treat that as `PERMIT`. An exception handler saying “if permission service fails, pass traffic to preserve availability” opens a policy bypass.
 
-Điều này không buộc mỗi yêu cầu phải gọi từ xa. Quyết định hoặc thuộc tính lưu đệm vẫn có thể được dùng nếu còn đáp ứng toàn bộ điều kiện đã được phê duyệt. Khi không còn dữ liệu tin cậy đủ mới để cho phép, thao tác phải bị chặn theo hành vi lỗi đã định nghĩa.
+This does not force every request to make remote calls. Cached decisions or attributes may still be used if meeting all approved conditions. When sufficiently fresh trusted data to allow is absent, block operations per defined failure behavior.
 
-Cần đặt timeout, giới hạn tài nguyên và theo dõi lỗi của luồng đánh giá quyền. Phải phân biệt lỗi xác thực, từ chối phân quyền và lỗi hạ tầng để client xử lý đúng, đồng thời tránh lộ chi tiết nội bộ hoặc sự tồn tại của tài nguyên ngoài quyền.
+Set timeouts, resource limits, and error monitoring on authorization flows. Distinguish auth errors, authorization denials, and infrastructure failures so clients handle them properly while avoiding disclosing internal details or existence of out-of-scope resources.
 
-### 9.3. Ghi sự kiện phù hợp
+### 9.3. Logging appropriate events
 
-Sự kiện phân quyền nên có mã chủ thể nội bộ, tenant, hành động, tham chiếu tài nguyên phù hợp, kết quả, mã nguyên nhân, phiên bản chính sách và mã tương quan. Khi cần, lưu tuổi dữ liệu quyết định hoặc thông tin nguồn để điều tra cache cũ.
+Authorization events should capture internal subject ID, tenant, action, appropriate resource reference, outcome, reason code, policy version, and correlation ID. When needed, store decision data age or source info to investigate stale caches.
 
-Không ghi mật khẩu, mã MFA, cookie, token truy cập hoặc toàn bộ nội dung tài nguyên bị từ chối. Quyền đọc, xuất và lưu giữ log cần được quản lý riêng. Một lần bị từ chối đọc tài liệu ngoài quyền không được ghi nhầm thành mật khẩu sai và làm sai bộ đếm đăng nhập.
+Do not log passwords, MFA codes, cookies, access tokens, or full denied resource contents. Log reading, exporting, and retention need separate governance. Denied unauthorized document reads must never be mislogged as wrong passwords and skew login failure counters.
 
-## 10. Bộ yêu cầu có thể kiểm chứng
+## 10. Verifiable requirements set
 
-| Mã | Cam kết cần thực hiện | Rủi ro | Thành phần chịu trách nhiệm | Bằng chứng chính |
+| ID | Commitment to fulfill | Risks | Responsible component | Key evidence |
 | --- | --- | --- | --- | --- |
-| SAZ-01 | Mọi hành động được bảo vệ phải đi qua kiểm tra phía server; chức năng công khai được khai báo rõ, hành động chưa có chính sách không tự được cho phép. | R-S01, R-S04 | Chủ API và lớp nghiệp vụ. | Gọi trực tiếp mọi route trong phạm vi bằng principal thiếu quyền vẫn bị chặn. |
-| SAZ-02 | Quyết định trên đối tượng dùng principal đáng tin, tenant đã xác minh và thuộc tính tài nguyên từ nguồn có thẩm quyền. | R-S02, R-S03 | Backend và nguồn quyền. | Đổi ID, tenant, owner hoặc header danh tính không vượt phạm vi. |
-| SAZ-03 | API chỉ nhận và trả các trường được phép cho hành động và chủ thể; không ánh xạ tự do trường quản lý quyền. | R-S03, R-S08 | Lớp nhập dữ liệu và phản hồi. | Chèn trường nhạy cảm không sửa trạng thái quyền, phản hồi không lộ trường bị hạn chế. |
-| SAZ-04 | Điều kiện quyền và trạng thái cần thiết phải còn đúng tại điểm tác động theo hợp đồng nhất quán đã định nghĩa. | R-S05 | Dịch vụ nghiệp vụ và kho dữ liệu. | Thử đổi owner hoặc trạng thái đồng thời không tạo cập nhật trái phép. |
-| SAZ-05 | Job, callback, tài nguyên con và đường tải thực hiện quyền theo phạm vi của từng kênh, bao gồm chủ thể được đại diện. | R-S04, R-S07 | Worker, tích hợp và lưu trữ. | Kênh ngoài API chính không truy cập hoặc thao tác ngoài quyền. |
-| SAZ-06 | Gỡ quyền sửa có hiệu lực trên các điểm trong phạm vi trong tối đa 30 giây từ xác nhận thay đổi theo chính sách minh họa. | R-S06 | Nguồn quyền, cache và điểm thực thi. | Phiên còn hạn, nhiều nút và job cũ đều không dùng quyền bị gỡ quá giới hạn. |
-| SAZ-07 | Lỗi đánh giá, thiếu policy hoặc cache hết điều kiện sử dụng không được chuyển thành cho phép. | R-S06 | Bộ máy đánh giá và điểm thực thi. | Mô phỏng lỗi phụ thuộc, timeout và thiếu thuộc tính vẫn không có tác động được bảo vệ. |
-| SAZ-08 | Yêu cầu bị từ chối không được trả dữ liệu hoặc tạo tác động nghiệp vụ như thể được cho phép. | R-S08 | Toàn bộ đường xử lý. | Đối chiếu phản hồi, dữ liệu, hàng đợi, sự kiện và lời gọi hệ thống ngoài. |
-| SAZ-09 | Quyết định quan trọng có dấu vết đủ liên kết, không ghi bí mật xác thực hoặc nội dung ngoài quyền. | R-S04, R-S06, R-S08 | Producer kiểm toán và nền tảng quan sát. | Truy vết được quyết định bằng mã tương quan và kiểm tra dữ liệu log. |
+| SAZ-01 | All protected actions pass server checks; public functions declared explicitly; unpolicied actions not auto-allowed. | R-S01, R-S04 | API owners and business layer. | Direct calls to all in-scope routes with unprivileged principal are blocked. |
+| SAZ-02 | Object decisions use trusted principal, verified tenant, and resource attributes from authoritative sources. | R-S02, R-S03 | Backend and permission sources. | Swapping ID, tenant, owner, or identity headers stays within scope. |
+| SAZ-03 | APIs accept and return only fields permitted for action and subject; no free binding of permission-managing fields. | R-S03, R-S08 | Input and response layers. | Injecting sensitive fields alters no permission state; responses hide restricted fields. |
+| SAZ-04 | Required permissions and state conditions remain true at point of impact per defined consistency contract. | R-S05 | Business service and data store. | Concurrent owner or state changes create no unauthorized updates. |
+| SAZ-05 | Jobs, callbacks, child resources, and download paths enforce channel-specific scopes, including represented subjects. | R-S04, R-S07 | Workers, integrations, and storage. | Non-main-API channels neither access nor act out of bounds. |
+| SAZ-06 | Removing edit permission takes effect across in-scope points within at most 30 seconds of confirmed change per illustrative policy. | R-S06 | Permission sources, caches, and enforcement points. | Still-valid sessions, multiple nodes, and old jobs stop using removed rights past limit. |
+| SAZ-07 | Evaluation errors, missing policies, or expired cache usage conditions never turn into allow. | R-S06 | Evaluators and enforcement points. | Simulated dependency failures, timeouts, and missing attributes create zero protected side effects. |
+| SAZ-08 | Denied requests return no data and create no business side effects as though allowed. | R-S08 | Full processing pipeline. | Reconcile responses, data, queues, events, and external calls. |
+| SAZ-09 | Significant decisions have linkable trails without logging auth secrets or out-of-scope contents. | R-S04, R-S06, R-S08 | Audit producers and observability platform. | Trace decisions via correlation ID and inspect logged fields. |
 
-Mỗi mã cần liên kết với thiết kế và ca kiểm thử. Ví dụ, SAZ-05 phải liệt kê cụ thể job, resolver, route tệp và callback thuộc phạm vi; ghi chung “các kênh khác cũng kiểm tra” không giúp phát hiện một kênh bị bỏ sót.
+Each ID must map to designs and test cases. For instance, SAZ-05 must enumerate specific jobs, resolvers, file routes, and callbacks in scope; writing vaguely “other channels also check” fails to catch omitted paths.
 
-## 11. Ví dụ đặc tả và ma trận nghiệm thu
+## 11. Specification example and acceptance matrix
 
-### 11.1. SAZ-DELETE-01 — Xóa tài liệu tại server
+### 11.1. SAZ-DELETE-01 — Server-side document deletion
 
-**Mục tiêu:** ngăn người dùng hợp lệ xóa tài liệu ngoài quyền hoặc xóa tài liệu không còn được phép thay đổi.
+**Goal:** prevent valid users from deleting out-of-scope documents or documents no longer permitted to mutate.
 
-**Phạm vi:** API xóa trực tiếp và job xóa thay mặt người dùng trong cổng minh họa.
+**Scope:** direct deletion APIs and on-behalf-of-user deletion jobs in the illustrative portal.
 
-**Điều kiện bắt buộc:** principal và tư cách thành viên hợp lệ; tài liệu thuộc tenant đã xác minh; chủ thể có `document.delete` trên tài liệu; trạng thái cho phép xóa; các điều kiện này được đánh giá với độ mới và tính nhất quán đã cam kết. Quyền đọc hoặc sửa không tự cấp quyền xóa.
+**Mandatory conditions:** valid principal and membership; document in verified tenant; subject holds `document.delete` on document; state permits deletion; all evaluated with committed freshness and consistency. Read or edit permissions do not grant delete permission.
 
-**Hành vi bắt buộc:**
+**Mandatory behavior:**
 
-1. Backend kiểm tra quyền trước khi đánh dấu xóa, tạo job hoặc phát sự kiện xóa thành công.
-2. Quyết định được ràng buộc với principal, tenant, ID tài liệu và hành động xóa; không được tái sử dụng quyết định đọc hoặc quyết định cho một tài liệu khác.
-3. Nếu trạng thái, quyền hoặc phiên bản cần kiểm tra không còn phù hợp tại điểm tác động, không thực hiện xóa bằng quyết định cũ.
-4. Job làm thay người dùng phải kiểm tra lại quyền tại lúc thực thi theo chính sách, kể cả khi được tạo lúc người dùng còn quyền.
-5. Khi không đủ bằng chứng để cho phép, hệ thống trả phản hồi theo hợp đồng lỗi và không làm lộ tài liệu ngoài quyền. Các tác động kiểm toán về việc bị từ chối vẫn có thể được ghi theo chính sách.
+1. Backend checks permissions before soft-deleting, creating jobs, or emitting deletion-success events.
+2. Decision binds to principal, tenant, document ID, and delete action; never reuse read decisions or decisions for another document.
+3. If state, permissions, or checked versions no longer align at point of impact, do not delete using stale decisions.
+4. On-behalf-of jobs must re-check runtime permissions per policy, even if created while user still held permissions.
+5. When lacking sufficient allow evidence, respond per error contract without leaking out-of-scope documents. Denial audit events can still be logged per policy.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-| Ca | Thiết lập và thao tác | Kết quả mong đợi |
+| Case | Setup and operation | Expected outcome |
 | --- | --- | --- |
-| Được phép | Principal đúng tenant, có quyền xóa trên tài liệu ở trạng thái cho phép. | Xóa theo hợp đồng, tạo bằng chứng thành công phù hợp. |
-| Gọi trực tiếp | Người thiếu quyền dùng client riêng gọi API, bỏ qua giao diện. | Bị từ chối, không tạo job xóa. |
-| Sai đối tượng | Có quyền trên A nhưng thay ID thành B ngoài phạm vi. | B không bị thay đổi, không trả dữ liệu của B. |
-| Sai tenant | Tài khoản hợp lệ ở A gửi ID tài liệu B và sửa header tenant. | Không dùng được quyền ở A với tài nguyên B. |
-| Giả danh tính | Client tự đặt header vai trò hoặc user ID trên đường không được tin cậy. | Không thiết lập được principal hay quyền từ lời khai đó. |
-| Chỉ có quyền sửa | Người dùng sửa được nội dung nhưng không có quyền xóa. | Không được xóa. |
-| Thay đổi đồng thời | Tài liệu chuyển sang trạng thái khóa trước khi thao tác xóa cam kết. | Không xóa dựa trên trạng thái cũ theo hợp đồng nhất quán. |
-| Quyền bị gỡ | Phiên còn hạn, quyền xóa đã bị gỡ theo thời hạn áp dụng cho hành động này. | Không dùng phiên cũ để tiếp tục xóa ngoài cửa sổ được chấp nhận. |
-| Lỗi policy | Bộ máy đánh giá timeout, không có dữ liệu hoặc quyết định còn hiệu lực. | Không cho phép và không tạo tác động xóa. |
-| Job đến muộn | Job chờ trong hàng đợi, người yêu cầu mất quyền trước khi thực thi. | Quyết định cũ không tự đủ; job tuân thủ quyền hiện hành theo chính sách. |
+| Permitted | Principal in right tenant, holding delete permission on deletable document. | Deletes per contract, generates appropriate success evidence. |
+| Direct call | Unauthorized user calls API via custom client, bypassing UI. | Denied, zero deletion jobs created. |
+| Wrong object | Permitted on A, swaps ID to out-of-scope B. | B unaltered, B's data unreturned. |
+| Wrong tenant | Valid account in A sends B's document ID and alters tenant header. | Cannot apply A's rights to B's resource. |
+| Spoofed identity | Client sets role or user ID headers on untrusted path. | Cannot establish principal or rights from that claim. |
+| Edit-only rights | User can edit content yet lacks delete permission. | Cannot delete. |
+| Concurrent change | Document transitions to locked state before deletion commits. | Does not delete under stale state per consistency contract. |
+| Removed permission | Session remains valid, delete permission removed per action's deadline. | Cannot use old session to delete past accepted window. |
+| Policy error | Evaluator times out, lacking valid data or decision. | Does not allow and creates no deletion side effects. |
+| Delayed job | Job waits in queue, requester loses permission before execution. | Stale decision insufficient; job obeys current runtime rights per policy. |
 
-Thời hạn thu hồi của quyền xóa phải được chốt riêng trong hồ sơ triển khai. Không tự suy từ ví dụ 30 giây của quyền sửa sang mọi hành động nếu rủi ro và yêu cầu khác nhau.
+Revocation deadlines for delete permissions must be finalized separately in deployment profiles. Never extrapolate from the 30-second edit example to all actions if risks and requirements differ.
 
-### 11.2. Bằng chứng cần kiểm tra ngoài mã phản hồi
+### 11.2. Evidence to verify beyond response codes
 
-Một kết quả HTTP bị từ chối chưa chứng minh dữ liệu được bảo vệ. Cần kiểm tra nội dung, header, trạng thái dữ liệu, bản ghi job, sự kiện nghiệp vụ và lời gọi ngoài để xác nhận không có tác động trái phép.
+An HTTP denial outcome does not prove data was protected. Check payloads, headers, data states, job records, business events, and external calls to confirm zero unauthorized side effects.
 
-Với danh sách, trộn dữ liệu được phép và không được phép, kiểm tra cả tổng số và phân trang. Với batch, trộn các đối tượng khác quyền. Với GraphQL, gọi quan hệ con và nhiều trường trong cùng truy vấn. Với WebSocket, gỡ quyền khi kết nối còn mở và theo dõi dữ liệu tiếp tục được gửi theo giới hạn đã cam kết.
+For lists, mix permitted and unpermitted data, checking totals and pagination. For batches, mix objects with differing permissions. For GraphQL, query child relations and multiple fields in one query. For WebSockets, revoke permissions while connections remain open and watch data cease flowing past committed limits.
 
-Dùng principal hợp lệ nhưng thiếu quyền để kiểm thử authorization. Nếu mọi ca đều dùng token giả hoặc hết hạn, bộ kiểm thử có thể chỉ chứng minh authentication. Cũng cần ca được phép để phát hiện hệ thống từ chối tất cả do cấu hình sai.
+Use valid principals lacking permissions to test authorization. If every case uses fake or expired tokens, suites may prove only authentication. Also include allowed cases to catch misconfigurations denying everything.
 
-Đo thu hồi từ mốc xác nhận thay đổi quyền tới các điểm thực thi, gồm nút có cache và job đang chờ. Thử lỗi phụ thuộc, yêu cầu đồng thời và đường gọi bỏ qua gateway theo phạm vi triển khai thực tế. Các bằng chứng cần có cấu hình và phiên bản chính sách tương ứng để có thể tái kiểm tra.
+Measure revocation from confirmation of permission change to enforcement points, including cached nodes and queued jobs. Test dependency failures, concurrent requests, and gateway-bypassing calls per actual deployment scope. Evidence needs corresponding configs and policy versions for reproducibility.
 
-## 12. Duy trì yêu cầu trong vòng đời phát triển
+## 12. Maintaining requirements across the development lifecycle
 
-Mỗi hành động mới cần có chủ thể, tài nguyên, điều kiện và điểm thực thi được xác định trước khi phát hành. Danh mục route, resolver, job và đường tải phải liên kết với mã yêu cầu và ca kiểm thử. Việc thêm một endpoint không đi qua middleware cũ hoặc chuyển xử lý sang worker có thể mở đường bỏ kiểm tra nếu chỉ dựa vào thói quen triển khai.
+Every new action requires defined subject, resource, conditions, and enforcement points before release. Route, resolver, job, and download catalogs must link to requirement IDs and test cases. Adding an endpoint skipping legacy middleware or offloading work to workers can open unchecked paths if relying solely on coding habits.
 
-Một chuỗi truy vết minh họa:
+An illustrative traceability chain:
 
 ```text
-R-S02: Đổi documentId để truy cập tài liệu ngoài quyền
-    -> SAZ-02: Kiểm tra principal, tenant và tài nguyên đáng tin
-    -> Truy vấn trong tenant + policy trên đối tượng tại backend
-    -> Ca principal hợp lệ, đối tượng sai và tenant sai
-    -> Theo dõi quyết định từ chối cùng mã tương quan
+R-S02: Swap documentId to access out-of-scope document
+    -> SAZ-02: Verify trusted principal, tenant, and resource
+    -> Tenant-scoped query + object policy on backend
+    -> Cases with valid principal, wrong object, and wrong tenant
+    -> Monitor denial decisions alongside correlation ID
 ```
 
-Thay chính sách, cache hoặc nguồn thuộc tính cần cập nhật cả yêu cầu về thu hồi, cấu hình triển khai và bằng chứng. Bản thân việc hệ thống vẫn đăng nhập được không chứng minh phân quyền còn đúng. Khi phục hồi hoặc quay lại phiên bản cũ, phải kiểm tra chính sách và dữ liệu quyền có tương thích, tránh khôi phục một trạng thái từng cho phép rộng hơn.
+Changing policies, caches, or attribute sources requires updating revocation requirements, deployment configs, and evidence. Simply verifying login still works does not prove authorization remains right. During recovery or version rollbacks, check policy and permission data compatibility to avoid restoring previously broader access states.
 
-### 12.1. Bài tập áp dụng
+### 12.1. Applied exercise
 
-Một nhóm nói: “Gateway đã kiểm tra token; frontend chỉ hiển thị nút xóa cho chủ tài liệu; worker nội bộ có thể tin mọi job.”
+A team says: “The gateway already checks tokens; the frontend only shows delete buttons to document owners; internal workers can trust every job.”
 
-Hãy hoàn thiện yêu cầu bằng cách:
+Complete the requirements by:
 
-1. Liệt kê các đường đọc, sửa, xóa, xuất và tải dữ liệu cần thực thi quyền.
-2. Chỉ ra nguồn đáng tin của principal, tenant, chủ sở hữu và quyền chia sẻ.
-3. Viết điều kiện server phải kiểm tra cho một hành động trên đối tượng cụ thể.
-4. Quy định hành vi khi quyền đổi giữa kiểm tra và cập nhật, hoặc khi job đến lượt thực thi sau khi thu hồi.
-5. Chốt phạm vi cache, thời hạn thu hồi và hành vi khi nguồn policy ngừng hoạt động.
-6. Viết ca gọi trực tiếp API bằng principal hợp lệ nhưng sai đối tượng, sai tenant và thiếu quyền chức năng.
+1. Listing read, edit, delete, export, and data-download paths needing permission enforcement.
+2. Identifying trusted sources for principal, tenant, owner, and share permissions.
+3. Writing conditions the server must check for an action on a specific object.
+4. Specifying behavior when permissions change between check and update, or when jobs execute post-revocation.
+5. Locking down cache scope, revocation deadlines, and behavior when policy sources go down.
+6. Writing direct API test cases with valid principals hitting wrong objects, wrong tenants, and missing functional permissions.
 
-Ví dụ một phần đáp án: backend kiểm tra `document.delete` trên tài liệu hiện hành, tenant được xác minh và trạng thái cho phép trước khi tạo tác động. Worker nhận ngữ cảnh ủy nhiệm đáng tin và đánh giá quyền khi thực thi theo chính sách. Header từ client, nút bị ẩn hoặc quyết định đọc cũ không cấp quyền xóa.
+Partial example answer: backend verifies `document.delete` on the current document, verified tenant, and permissible state before causing side effects. Workers receive trusted delegation context and evaluate runtime permissions per policy. Client headers, hidden buttons, or stale read decisions grant no delete permissions.
 
-Yêu cầu kiểm tra authorization ở server đạt mục tiêu khi nhóm thiết kế chỉ ra được mọi điểm thực thi, nhóm phát triển giữ được quyết định đúng đến thời điểm tác động và nhóm kiểm thử chứng minh được người dùng hợp lệ vẫn bị chặn ở hành động ngoài phạm vi. Đó là cơ sở để quyền truy cập được bảo vệ xuyên suốt kiến trúc và vòng đời phát triển.
+Server-side authorization requirements succeed when design teams identify every enforcement point, developers keep decisions accurate until the point of impact, and testers prove valid users remain blocked on out-of-scope actions. That is the foundation for protecting access rights across architecture and development lifecycles.

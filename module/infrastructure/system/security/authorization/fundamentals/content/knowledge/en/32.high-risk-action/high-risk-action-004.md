@@ -1,21 +1,21 @@
-# Transaction amount — Phân quyền hành động rủi ro cao theo số tiền giao dịch
+# Transaction amount — Authorizing High-Risk Actions by Transaction Amount
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong mô-đun **SECURITY_AUTHORIZATION_FUNDAMENTALS**, phân quyền phải xét **principal, action, resource và context**; xác thực không tự cấp permission. RBAC, ABAC, quyền trên đối tượng và tenant phải được thực thi tại server. Trong chương **High-risk action**, **Transaction amount** là một thuộc tính rủi ro: cùng một action như chuyển tiền, hoàn tiền hoặc duyệt thanh toán có thể được cấp hay từ chối tùy **số tiền, loại tiền, người nhận, hạn mức, lịch sử giao dịch và phê duyệt**.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, authorization decisions must evaluate **principal, action, resource, and context**; authentication does not automatically grant permission. RBAC, ABAC, object-level permissions, and tenant-level permissions must be enforced on the server. In the **High-risk action** chapter, **Transaction amount** is a risk attribute: the same action—such as transferring funds, issuing a refund, or approving a payment—may be permitted or denied depending on **amount, currency, recipient, limits, transaction history, and approvals**.
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **transaction amount authorization** với kiểm tra cú pháp input, authentication và kiểm số dư.
-2. Thiết kế hạn mức **per-transaction, rolling-window/daily, per-beneficiary, per-account, tenant, budget, cumulative exposure** và risk-based tiers.
-3. Dùng amount canonical với **integer minor units/decimal, currency, scale, FX quote, fee/tax, gross/net**, tránh float và nhầm đơn vị.
-4. Áp dụng **RBAC + ABAC + step-up MFA + Separation of Duties + two-person approval**, bind approval với chính xác transaction được duyệt.
-5. Phòng chống **split transactions, concurrent requests, TOCTOU, duplicate retry, stale limit, forged amount/tenant và confused deputy**.
-6. Thực hành **TypeScript, PostgreSQL, PEP/PDP/PIP/PAP, audit/outbox**, negative tests, tình huống và checklist.
+1. Distinguish **transaction amount authorization** from input syntax validation, authentication, and balance checks.
+2. Design **per-transaction, rolling-window/daily, per-beneficiary, per-account, tenant, budget, cumulative exposure**, and risk-based tier limits.
+3. Use canonical amounts with **integer minor units/decimal, currency, scale, FX quote, fee/tax, gross/net**, avoiding floats and unit confusion.
+4. Apply **RBAC + ABAC + step-up MFA + Separation of Duties + two-person approval**, binding approvals to the exact approved transaction.
+5. Defend against **split transactions, concurrent requests, TOCTOU, duplicate retries, stale limits, forged amounts/tenants, and confused deputy**.
+6. Practice **TypeScript, PostgreSQL, PEP/PDP/PIP/PAP, audit/outbox**, negative tests, scenarios, and checklists.
 
-## 1. Vì sao số tiền là thuộc tính authorization?
+## 1. Why is transaction amount an authorization attribute?
 
-Giả sử nhân viên An có role **payment_operator** trong tenant north:
+Suppose employee An holds the **payment_operator** role in tenant north:
 
 ~~~text
 Principal: user:an
@@ -32,9 +32,9 @@ Context:
 Decision: DENY until mandatory approval exists.
 ~~~
 
-**5.000.000 VND** ở đây chỉ là ví dụ, không phải ngưỡng khuyến nghị. Doanh nghiệp phải tự xây ngưỡng theo thẩm quyền, rủi ro, lĩnh vực, đồng tiền và chính sách hiện hành.
+**5,000,000 VND** here is purely an example, not a recommended threshold. Enterprises must establish their own thresholds based on authority, risk, domain, currency, and active policies.
 
-Cùng user An có thể được phép **tạo bản nháp** nhưng không được **execute hoặc approve**. Do đó cần action catalog rõ:
+The same user An may be permitted to **create a draft** yet forbidden to **execute or approve**. Therefore, an explicit action catalog is needed:
 
 ~~~text
 payment.draft.create
@@ -47,11 +47,11 @@ payment.refund
 payment.limit.override
 ~~~
 
-Một permission **canTransfer** duy nhất thường không phân biệt đủ trách nhiệm và hậu quả.
+A single **canTransfer** permission usually fails to distinguish responsibilities and consequences sufficiently.
 
-### 1.1. Authentication khác authorization theo amount
+### 1.1. Authentication differs from amount-based authorization
 
-Token đăng nhập hợp lệ chỉ cho biết user đã được xác thực theo cơ chế đang dùng. Nó không tự cho phép mọi số tiền.
+A valid login token only indicates that the user has authenticated under the active mechanism. It does not grant permission for arbitrary amounts.
 
 ~~~text
 Authenticated as finance operator
@@ -61,38 +61,38 @@ Authenticated as finance operator
   != permission to edit amount after approval
 ~~~
 
-**Transaction amount là thuộc tính resource/action/context của ABAC**, kết hợp role, source account, beneficiary, tenant, risk tier, approval, MFA, quota và trạng thái hiện hành.
+**Transaction amount is a resource/action/context attribute in ABAC**, combined with roles, source account, beneficiary, tenant, risk tier, approvals, MFA, quotas, and current state.
 
-### 1.2. Các lớp bảo vệ
+### 1.2. Layers of defense
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 | --- | --- |
-| Authentication | Ai đang gọi, session/token có hợp lệ không? |
-| Route/action | Có grant payment.execute hay chỉ payment.draft.create? |
-| Object và tenant | Được truy cập đúng payment, account, tenant này không? |
-| Amount | Số tiền nằm trong ngưỡng actor/tenant/account/risk policy không? |
-| Approval/step-up | Có MFA và người phê duyệt độc lập, đúng dữ kiện giao dịch? |
-| Business rule | Beneficiary, số dư, budget, loại giao dịch và trạng thái có hợp lệ? |
-| Consistency | Tại commit, hạn mức và version còn đúng không? |
-| Audit | Ai tạo, sửa, duyệt, thực hiện, số tiền chính xác và outcome nào? |
+| Authentication | Who is calling, and is the session/token valid? |
+| Route/action | Is `payment.execute` granted or only `payment.draft.create`? |
+| Object and tenant | Is access permitted to this specific payment, account, and tenant? |
+| Amount | Is the amount within actor/tenant/account/risk policy thresholds? |
+| Approval/step-up | Are fresh MFA and independent approvers present, bound to exact transaction facts? |
+| Business rules | Are beneficiary, balance, budget, transaction type, and state valid? |
+| Consistency | At commit time, are limits and version still valid? |
+| Audit | Who created, edited, approved, executed, with what exact amount and outcome? |
 
-**API trả HTTP 200 hoặc UI báo Approved không tự chứng minh tất cả lớp này đã được kiểm đúng.**
+**An API returning HTTP 200 or the UI showing Approved does not prove all these layers were checked properly.**
 
-### 1.3. Những hành động áp dụng
+### 1.3. Applicable actions
 
-- Chuyển tiền, payout, hoàn tiền, rút tiền.
-- Tạo/duyệt payment order hay giải ngân.
-- Nâng hạn mức tín dụng, thay spending cap hoặc chuyển ngân sách.
-- Cho phép giảm giá lớn, sửa giá/điều chỉnh hóa đơn, write-off.
-- Thanh toán hàng loạt và chi nhiều nhà cung cấp.
-- Thực hiện thanh toán qua service account/async worker thay người dùng.
-- Refund một phần, chargeback và đổi người thụ hưởng.
+- Transfers, payouts, refunds, withdrawals.
+- Creating/approving payment orders or disbursements.
+- Raising credit limits, altering spending caps, or transferring budgets.
+- Authorizing large discounts, price/invoice adjustments, write-offs.
+- Batch payments and multi-vendor disbursements.
+- Executing payments via service accounts/async workers on a user's behalf.
+- Partial refunds, chargebacks, and changing beneficiaries.
 
-Tùy business, mỗi action có ngưỡng riêng và approval riêng.
+Depending on the business, each action has its own thresholds and approval requirements.
 
-## 2. Mô hình số tiền chuẩn trước khi kiểm quyền
+## 2. Canonical amount model before permission checks
 
-Một số tiền chỉ có nghĩa khi đi kèm **currency, scale, direction và loại giá trị**.
+A monetary amount is only meaningful alongside **currency, scale, direction, and value kind**.
 
 ~~~json
 {
@@ -107,43 +107,43 @@ Một số tiền chỉ có nghĩa khi đi kèm **currency, scale, direction và
 }
 ~~~
 
-Nếu currency USD dùng exponent 2, **125000 minor units = 1.250,00 USD**. Một số currency dùng exponent khác; không tự coi mọi currency đều có hai chữ số thập phân.
+If USD uses exponent 2, **125000 minor units = 1,250.00 USD**. Some currencies use different exponents; never assume every currency has two decimal places.
 
-### 2.1. Amount phải có các thuộc tính đi kèm
+### 2.1. Required accompanying attributes for an amount
 
-| Thuộc tính | Ví dụ | Vì sao cần |
+| Attribute | Example | Why it is needed |
 | --- | --- | --- |
-| amountMinor | 125000 | Số nguyên chính xác thay vì float |
-| currency | USD | Ngưỡng không có nghĩa nếu thiếu đơn vị |
-| scale | 2 | Chuyển decimal input thành minor units |
-| amountKind | gross/net/totalDebit | Quyết định giá trị nào cần so với limit |
-| direction | outgoing | Chính sách rủi ro có thể theo hướng tiền |
-| transactionType | refund/payout/transfer | Action semantics khác nhau |
-| sourceAccount | acc-81 | Quyền sở hữu nguồn tiền |
-| beneficiary | supplier-17 | Whitelist, payee-change control |
-| tenantId | north | Scope chính sách và budget |
-| FX quote | quote-v9 | Tỷ giá có version/expiry |
-| valuation time | execution time | Daily/rolling limits cần time source |
+| amountMinor | 125000 | Exact integer instead of float |
+| currency | USD | Thresholds are meaningless without units |
+| scale | 2 | Converts decimal input to minor units |
+| amountKind | gross/net/totalDebit | Determines which value to compare against limits |
+| direction | outgoing | Risk policies may depend on money flow direction |
+| transactionType | refund/payout/transfer | Distinct action semantics |
+| sourceAccount | acc-81 | Ownership of funding source |
+| beneficiary | supplier-17 | Allowlist, payee-change controls |
+| tenantId | north | Policy and budget scope |
+| FX quote | quote-v9 | Exchange rate with version/expiry |
+| valuation time | execution time | Daily/rolling limits require a time source |
 
-**Đừng so sánh amount=1000 với limit=1000 nếu một bên là minor units USD và một bên là VND.**
+**Never compare amount=1000 against limit=1000 if one side is USD minor units and the other is VND.**
 
-### 2.2. Tránh binary floating point trong nghiệp vụ tiền
+### 2.2. Avoid binary floating point in monetary logic
 
 ~~~typescript
-// SAI khi dùng như một phép tính quyết toán chính xác:
+// WRONG when used as exact settlement arithmetic:
 const value = 0.1 + 0.2;
 if (value <= amountLimit) {
-  // Có thể bị ảnh hưởng bởi lỗi biểu diễn floating point.
+  // May be affected by floating-point representation error.
 }
 ~~~
 
-Ưu tiên **integer minor units** khi đồng tiền và scale đã được xác minh hoặc decimal arithmetic chính xác với quy tắc rounding/quantization rõ. Kiểm tra overflow, input ngoài range, số âm, zero, NaN, Infinity, scientific notation, locale và chuỗi mơ hồ.
+Prefer **integer minor units** once currency and scale are verified, or exact decimal arithmetic with explicit rounding/quantization rules. Validate against overflow, out-of-range inputs, negative numbers, zero, NaN, Infinity, scientific notation, locale quirks, and ambiguous strings.
 
-Một số tài sản số hoặc sản phẩm tài chính có scale riêng; dùng metadata/representation chính thức của sản phẩm thay vì giả định exponent ISO cho mọi thứ.
+Some digital assets or financial products have custom scales; use authoritative product metadata rather than assuming ISO exponents for everything.
 
-### 2.3. Currency và FX: tỷ giá phải từ nguồn có thẩm quyền
+### 2.3. Currency and FX: exchange rates must come from an authoritative source
 
-Sai:
+Wrong:
 
 ~~~text
 User limit = 1000 USD
@@ -151,29 +151,29 @@ Request = 1000 VND
 Compare raw amount values -> invalid.
 ~~~
 
-Đúng về nguyên tắc:
+Correct in principle:
 
-1. Xác định **currency dùng tính limit**.
-2. Nhận **FX rate/quote** từ trusted source; có version, timestamp và expiry.
-3. Chuyển amount bằng số học chính xác và rounding policy đã định.
-4. Bind **amount, currency, FX quote, fee/tax và beneficiary** với payment.
-5. Nếu quote hết hạn hoặc dữ kiện thay đổi khiến tier/limit thay đổi, **reauthorize**.
-6. Không tin fxRate, baseAmount hoặc riskTier client gửi.
+1. Identify the **currency used for limit evaluation**.
+2. Obtain the **FX rate/quote** from a trusted source; include version, timestamp, and expiration.
+3. Convert the amount using exact arithmetic and the defined rounding policy.
+4. Bind **amount, currency, FX quote, fee/tax, and beneficiary** to the payment.
+5. If the quote expires or facts change in a way that alters the tier/limit, **reauthorize**.
+6. Never trust client-supplied fxRate, baseAmount, or riskTier.
 
-Chẳng hạn principal amount **995 USD**, phí **20 USD**, nếu policy kiểm **total debit** thì mức rủi ro phải xét **1.015 USD**, không chỉ 995 USD.
+For example, if the principal amount is **995 USD** and the fee is **20 USD**, and the policy checks **total debit**, then the risk evaluation must assess **1,015 USD**, not just 995 USD.
 
-### 2.4. Amount âm, zero và refunds
+### 2.4. Negative amounts, zero, and refunds
 
-Một kiểm tra sai:
+A buggy check:
 
 ~~~typescript
-// SAI: giá trị âm lớn có thể qua kiểm tra này.
+// WRONG: large negative values can pass this check.
 if (amountMinor <= limitMinor) approve();
 ~~~
 
-Dùng **amount dương** cho transfer/refund action riêng; định nghĩa sign, direction và business transitions rõ. Với transfer thường yêu cầu amount **> 0** và trong range; refund không nên được biểu diễn bằng việc client gửi amount âm để đi qua policy chuyển tiền.
+Use **positive amounts** with separate transfer/refund actions; define signs, direction, and business transitions explicitly. Transfers typically require amount **> 0** and within range; refunds must not be represented by clients sending negative amounts to bypass transfer policies.
 
-### 2.5. Không tin amount/risk tier do client tự khai
+### 2.5. Never trust client-asserted amounts or risk tiers
 
 ~~~json
 {
@@ -185,29 +185,29 @@ Dùng **amount dương** cho transfer/refund action riêng; định nghĩa sign,
 }
 ~~~
 
-Server phải có **canonical source of truth**. Nếu amount xuất phát từ hóa đơn/order, backend lấy từ bản ghi đã được tính toán và bảo vệ; nếu nhập decimal, backend parse/normalize với currency được phép. **approved, tier, fee, base amount** không được tin từ client.
+The server must maintain a **canonical source of truth**. If the amount originates from an invoice/order, the backend retrieves it from the protected computed record; if entered as a decimal, the backend parses/normalizes it under an allowed currency. **approved, tier, fee, and base amount** must never be trusted from the client.
 
-## 3. Nhiều loại hạn mức giao dịch
+## 3. Multiple types of transaction limits
 
-### 3.1. Các giới hạn cần phân biệt
+### 3.1. Limits to distinguish
 
-| Hạn mức | Câu hỏi | Ví dụ minh họa |
+| Limit | Question | Illustrative example |
 | --- | --- | --- |
-| Per-transaction | Mỗi lệnh chi tối đa? | <= 2.000.000 VND |
-| Calendar-day | Tổng chi trong ngày chính sách? | <= 10.000.000 VND |
-| Rolling 24h | Tổng 24 giờ gần nhất? | <= 15.000.000 VND |
-| Per-beneficiary | Tổng cho cùng người nhận? | <= 3.000.000 VND/ngày |
-| Per-account | Tài khoản nguồn chi tối đa? | <= 20.000.000 VND |
-| Per-tenant | Tổng chi của tổ chức? | <= 100.000.000 VND/ngày |
-| Project budget | Ngân sách còn cho dự án? | 8.000.000 VND |
-| Velocity | Quá nhiều lệnh trong thời gian ngắn? | > 10 lệnh/5 phút |
-| Cumulative exposure | Tổng pending + reserved + executed? | Không vượt quota |
-| Risk tier | Số tiền + payee + device + context | Tier cao cần dual approval |
-| Contract/provider limit | Ràng buộc ngân hàng/hợp đồng | Không tự override |
+| Per-transaction | Maximum per disbursement order? | <= 2,000,000 VND |
+| Calendar-day | Total spent within the policy day? | <= 10,000,000 VND |
+| Rolling 24h | Total over the last 24 hours? | <= 15,000,000 VND |
+| Per-beneficiary | Total to the same recipient? | <= 3,000,000 VND/day |
+| Per-account | Maximum outgoing from source account? | <= 20,000,000 VND |
+| Per-tenant | Total outgoing for the organization? | <= 100,000,000 VND/day |
+| Project budget | Remaining budget for the project? | 8,000,000 VND |
+| Velocity | Too many orders in a short period? | > 10 orders/5 minutes |
+| Cumulative exposure | Total pending + reserved + executed? | Must not exceed quota |
+| Risk tier | Amount + payee + device + context | High tier requires dual approval |
+| Contract/provider limit | Bank/contractual constraints | Cannot be self-overridden |
 
-**Con số chỉ dùng cho học tập**, không phải mức trần đề xuất chung.
+**Numbers are for study purposes only**, not universal recommended caps.
 
-### 3.2. Effective permission có thể cần mọi điều kiện
+### 3.2. Effective permission may require every condition
 
 ~~~text
 authenticatedAndActive(actor)
@@ -223,21 +223,21 @@ AND beneficiaryAllowed
 AND noMandatoryDeny
 ~~~
 
-Hạn mức cá nhân cao không tự vượt hạn mức tenant; role finance admin không tự vượt fraud hold hoặc requirement duyệt độc lập. Một hệ thống có thể áp thêm logic risk override có kiểm soát riêng.
+A high personal limit does not override a tenant limit; a finance admin role does not override a fraud hold or independent approval requirement. A system may apply separate controlled risk-override logic.
 
-### 3.3. Ngày lịch và rolling window không giống nhau
+### 3.3. Calendar day and rolling windows are not the same
 
-**Calendar day** có thể theo UTC hoặc timezone tenant. **Rolling 24h** luôn xét khoảng thời gian trượt. Chuyển 9 triệu lúc 23:59 và 9 triệu lúc 00:01 có thể không vi phạm hai calendar-day limits riêng, nhưng có thể vi phạm rolling 24h.
+A **calendar day** may follow UTC or the tenant's timezone. A **rolling 24h** window always evaluates a sliding interval. Transferring 9 million at 23:59 and 9 million at 00:01 may not violate two separate calendar-day limits, yet it can violate a rolling 24h limit.
 
-Policy cần ghi rõ:
+Policy must specify:
 
-- Timezone và xử lý DST.
-- Dùng created, submitted, approved, executed hay settled time.
-- Pending, reserved, failed, reversed, refunded tính vào limit thế nào.
-- Event backdated và clock source (server, không tin client time).
-- Khi nào window mở/đóng và reserve/cancel được release.
+- Timezone and DST handling.
+- Whether created, submitted, approved, executed, or settled time is used.
+- How pending, reserved, failed, reversed, and refunded transactions count toward limits.
+- Backdated events and clock source (server clock, never trust client time).
+- When windows open/close and when reserved/cancelled amounts are released.
 
-### 3.4. Scope key phải rõ
+### 3.4. Scope keys must be explicit
 
 ~~~text
 (scopeType, scopeId, currency, limitType, window)
@@ -246,11 +246,11 @@ Policy cần ghi rõ:
 = (ACCOUNT, acc-81, VND, DAILY_OUTGOING, 2026-11-28)
 ~~~
 
-Một service principal xử lý cho nhiều tenants không được tự bỏ qua hạn mức tenant/account/user. Backend cần bind scope từ actor và resource metadata đáng tin.
+A service principal processing for multiple tenants must not bypass tenant/account/user limits. The backend must bind scopes from trusted actor and resource metadata.
 
-### 3.5. Pending và reserved amount để chống vượt hạn mức đồng thời
+### 3.5. Pending and reserved amounts prevent concurrent limit bypass
 
-Chỉ cộng **settled** có thể để 20 giao dịch đang pending cùng thấy usage cũ rồi vượt limit.
+Counting only **settled** transactions allows 20 pending transactions to read the same stale usage and exceed the limit.
 
 ~~~text
 remainingLimit =
@@ -260,22 +260,22 @@ remainingLimit =
   + eligibleReleasedAmount
 ~~~
 
-Chính sách về pending/failed/cancelled/refund phải rõ, idempotent và có audit. Không release quota hai lần khi cùng một payment bị cancel/retry nhiều lần.
+Policies for pending/failed/cancelled/refunded states must be explicit, idempotent, and audited. Never release quota twice when the same payment is cancelled/retried multiple times.
 
-## 4. Phân tầng số tiền và yêu cầu phê duyệt
+## 4. Amount tiering and approval requirements
 
-Một chính sách high-risk có thể dùng nhiều tiers. Ví dụ **chỉ minh họa** cho giao dịch VND outgoing:
+A high-risk policy may use multiple tiers. **Purely illustrative** example for outgoing VND transactions:
 
-| Giá trị canonical | Điều kiện minh họa |
+| Canonical value | Illustrative conditions |
 | --- | --- |
-| 0 < amount <= 1.000.000 VND | Role operator, object/tenant permission, window limit |
-| 1.000.000 < amount <= 10.000.000 VND | Step-up MFA và một reviewer độc lập |
-| 10.000.000 < amount <= 100.000.000 VND | Hai reviewers đủ quyền, risk review và budget |
-| amount > 100.000.000 VND | Escalation theo governance, không tự động cho phép |
+| 0 < amount <= 1,000,000 VND | Operator role, object/tenant permission, window limit |
+| 1,000,000 < amount <= 10,000,000 VND | Step-up MFA and one independent reviewer |
+| 10,000,000 < amount <= 100,000,000 VND | Two qualified reviewers, risk review, and budget |
+| amount > 100,000,000 VND | Governance escalation, not automatically permitted |
 
-Các mức chỉ để học tập, không phải ngưỡng khuyến nghị. Tiers trong production phải được version hóa theo **currency, amountKind, loại transaction, environment, tenant và policy**.
+These levels are for educational illustration only, not recommended thresholds. Production tiers must be versioned by **currency, amountKind, transaction type, environment, tenant, and policy**.
 
-### 4.1. Risk tier tính tại server
+### 4.1. Risk tiers computed on the server
 
 ~~~text
 tier = classify(
@@ -290,19 +290,19 @@ tier = classify(
 )
 ~~~
 
-Không tin dữ liệu:
+Do not trust client-sent data such as:
 
 ~~~json
 {"riskTier":"low","requiresApproval":false}
 ~~~
 
-do client gửi. Khi amount, account hoặc payee thay đổi, backend phải tính lại tier và xử lý approvals/limit reservations theo policy.
+When the amount, account, or payee changes, the backend must recompute the tier and handle approvals/limit reservations per policy.
 
-### 4.2. Không dùng role admin để vượt mọi giới hạn
+### 4.2. Do not use admin roles to bypass all limits
 
-Quyền **payment.approve** không đồng nghĩa **payment.execute**; **tenant_admin** không mặc nhiên được duyệt giao dịch vượt ngưỡng.
+The **payment.approve** permission does not imply **payment.execute**; **tenant_admin** is not implicitly permitted to approve over-threshold transactions.
 
-Tách action:
+Separate actions:
 
 ~~~text
 payment.draft.create
@@ -315,83 +315,83 @@ payment.limit.change.approve
 payment.limit.change.apply
 ~~~
 
-Khi role đủ quyền cho action, vẫn cần xét **tenant/account/object, amount, risk/SoD, approvals và mandatory DENY**. Tránh một flag **isAdmin=true** bypass mọi hạn mức.
+Even when a role permits the action, you must still evaluate **tenant/account/object, amount, risk/SoD, approvals, and mandatory DENY**. Avoid a single **isAdmin=true** flag bypassing all limits.
 
-### 4.3. MFA step-up và freshness
+### 4.3. Step-up MFA and freshness
 
-Với amount rủi ro cao có thể yêu cầu:
+High-risk amounts may require:
 
-- MFA method/assurance phù hợp nghiệp vụ.
-- MFA challenge gần thời điểm thực thi theo policy.
-- Gắn challenge với **principal + transaction intent**, không chỉ một boolean cũ.
-- Kiểm session/device đã revoke, step-up expired hoặc token replay.
-- Không dùng cùng challenge đã hoàn tất cho nhiều giao dịch nếu quy trình cần xác nhận từng giao dịch.
-- Vẫn kiểm role/tenant/object/approval sau MFA.
+- An MFA method/assurance level suitable for the business operation.
+- An MFA challenge close to execution time per policy.
+- Binding the challenge to **principal + transaction intent**, not merely an old boolean.
+- Checking for revoked sessions/devices, expired step-up, or token replay.
+- Not reusing one completed challenge across multiple transactions if the workflow requires per-transaction confirmation.
+- Still checking role/tenant/object/approval after MFA.
 
-**MFA hoàn thành là một điều kiện bổ sung, không phải permission trên resource của người khác.**
+**Completed MFA is an additional condition, not permission over someone else's resource.**
 
-### 4.4. Transaction confirmation phải ràng buộc nội dung
+### 4.4. Transaction confirmation must bind content
 
-Với một số flow giá trị cao, user/reviewer nên xác nhận chính xác:
+For certain high-value flows, users/reviewers should explicitly confirm:
 
 ~~~text
-paymentId và paymentVersion
+paymentId and paymentVersion
 sourceAccount
 beneficiaryAccount/reference
 amountMinor + currency
-fee/totalDebit khi rủi ro phụ thuộc
+fee/totalDebit when risk depends on it
 transactionType + purpose
 nonce/challenge + expiry
 ~~~
 
-Nếu hệ thống chỉ hiển thị “Bạn có đồng ý?” còn amount hoặc payee có thể đổi phía sau, user có thể xác nhận nhầm giao dịch khác.
+If the system only displays "Do you agree?" while the amount or payee can change underneath, users can be tricked into confirming the wrong transaction.
 
-Một digest/chữ ký có thể giúp bind **canonical transaction intent**, nhưng application vẫn cần bảo đảm serialisation chuẩn, issuance đáng tin, verification, replay protection và final authorization.
+A digest/signature helps bind **canonical transaction intent**, yet the application must still ensure canonical serialization, trusted issuance, verification, replay protection, and final authorization.
 
-### 4.5. Reviewer cũng có amount limit
+### 4.5. Reviewers also have amount limits
 
-Một role **finance_checker** có thể duyệt dưới tier 1 nhưng không tier 2. Sai:
+A **finance_checker** role may approve up to tier 1 but not tier 2. Wrong:
 
 ~~~typescript
-// SAI: permission chung không kiểm amount/tenant.
+// WRONG: generic permission fails to check amount/tenant.
 if (reviewer.permissions.includes("payment.approve")) {
   markApproved();
 }
 ~~~
 
-Phải kiểm reviewer **eligible tier, tenant, object, approval authority, conflict of interest và policy status**. Role từ tenant khác không áp dụng tự động.
+You must check the reviewer's **eligible tier, tenant, object, approval authority, conflict of interest, and policy status**. Roles from another tenant do not apply automatically.
 
-## 5. Separation of Duties và maker–checker
+## 5. Separation of Duties and maker–checker
 
-High-risk transaction thường có quy trình **maker–checker/four-eyes**.
+High-risk transactions commonly use a **maker–checker/four-eyes** workflow.
 
 ~~~mermaid
 flowchart TD
     A["Maker creates draft"] --> B["Server computes canonical amount and risk"]
     B --> C["Submit and reserve applicable limit"]
     C --> D{"Independent approval required?"}
-    D -->|"Không"| E["Final execute authorization"]
-    D -->|"Có"| F["Eligible checker reviews exact intent"]
+    D -->|"No"| E["Final execute authorization"]
+    D -->|"Yes"| F["Eligible checker reviews exact intent"]
     F --> G{"Checker grant + SoD + version valid?"}
-    G -->|"Không"| H["DENY / request reapproval"]
-    G -->|"Có"| I["Store approval bound to intent"]
+    G -->|"No"| H["DENY / request reapproval"]
+    G -->|"Yes"| I["Store approval bound to intent"]
     I --> J{"All mandatory approvals present?"}
-    J -->|"Chưa"| F
-    J -->|"Có"| E
+    J -->|"Not yet"| F
+    J -->|"Yes"| E
     E --> K["Atomic execution + audit + outbox"]
 ~~~
 
-### 5.1. SoD không chỉ là hai lần đăng nhập
+### 5.1. SoD is not merely two logins
 
-- Maker và reviewer phải là **hai principals độc lập** nếu policy yêu cầu.
-- Reviewer có role, tenant, tier và action permission phù hợp.
-- Không tự phê duyệt qua **tài khoản thứ hai, delegated account, service identity hoặc impersonation** nếu policy cấm.
-- Hai approval records từ cùng một principal không có nghĩa hai người độc lập.
-- Approval có expiry, scope, version và trạng thái revoke.
-- Final execution vẫn cần permission, budget và risk checks.
-- Sửa amount, currency, source account hoặc beneficiary cần reapproval theo policy.
+- Maker and reviewer must be **two independent principals** if policy requires it.
+- Reviewer must have matching role, tenant, tier, and action permissions.
+- Prohibit self-approval through **a second account, delegated account, service identity, or impersonation** if banned by policy.
+- Two approval records from the same principal do not constitute two independent people.
+- Approvals have expiry, scope, version, and revocation status.
+- Final execution still requires permission, budget, and risk checks.
+- Editing amount, currency, source account, or beneficiary requires re-approval per policy.
 
-### 5.2. Explicit deny khi tự phê duyệt
+### 5.2. Explicit deny on self-approval
 
 ~~~text
 if makerPrincipalId == approverPrincipalId
@@ -399,38 +399,38 @@ if makerPrincipalId == approverPrincipalId
     DENY
 ~~~
 
-Không so sánh chỉ email/displayName hoặc input approvedBy do client gửi. Với việc một người giữ nhiều accounts, tổ chức có thể cần identity linking và conflict-of-interest rules.
+Do not compare only email/displayName or client-supplied `approvedBy`. When one individual holds multiple accounts, the organization may require identity linking and conflict-of-interest rules.
 
-### 5.3. Impersonation và delegated approval
+### 5.3. Impersonation and delegated approval
 
-Support actor impersonate user chỉ để hỗ trợ giao diện có thể bị giới hạn read-only. Không coi impersonated user ID là người duyệt thật.
+Support actors impersonating users solely for UI assistance may be restricted to read-only. Never treat the impersonated user ID as a real approver.
 
-Nếu workflow có delegated approval hợp lệ, phải giữ:
+When a workflow supports legitimate delegated approval, preserve:
 
-- Real actor và delegated subject.
+- Real actor and delegated subject.
 - Approval/tenant/action/tier scope.
-- Expiry, issuer, provenance, audit.
-- Các ràng buộc SoD vẫn hiệu lực.
+- Expiry, issuer, provenance, and audit.
+- Active SoD constraints.
 
-### 5.4. Revoke reviewer role và approval cũ
+### 5.4. Revoking reviewer roles and stale approvals
 
-Một reviewer từng hợp lệ có thể bị thu hồi role trước lúc execute. Policy phải quy định approval cũ có còn dùng được không và trong bao lâu.
+A previously valid reviewer may have their role revoked before execution. Policy must define whether old approvals remain usable and for how long.
 
-Với high-risk actions nên xem xét **revalidation ở execute**, approval expiry, reviewer eligibility, user offboarding, risk state và emergency revoke; audit không được xóa lịch sử.
+For high-risk actions, consider **revalidation at execute**, approval expiry, reviewer eligibility, user offboarding, risk state, and emergency revocation; audits must never erase history.
 
-## 6. Approval gắn chính xác với amount và transaction version
+## 6. Binding approvals strictly to amount and transaction version
 
-Một lỗi nghiêm trọng:
+A severe flaw:
 
 ~~~text
-t0: Payment pay-81 = 1.000.000 VND, beneficiary A.
+t0: Payment pay-81 = 1,000,000 VND, beneficiary A.
 t1: Checker approves.
-t2: Maker changes to 100.000.000 VND, beneficiary B.
+t2: Maker changes to 100,000,000 VND, beneficiary B.
 t3: Executor checks only approved=true.
 => Executes a transaction nobody approved.
 ~~~
 
-### 6.1. Approval record minh họa
+### 6.1. Illustrative approval record
 
 ~~~json
 {
@@ -450,29 +450,29 @@ t3: Executor checks only approved=true.
 }
 ~~~
 
-ID/timestamps/digest chỉ là ví dụ. **Intent digest** phải do server tính trên canonical encoding có version, domain separation và đủ trường; không chấp nhận hash do client tự khai như bằng chứng authorization.
+IDs/timestamps/digest are purely examples. **Intent digest** must be computed by the server over a versioned canonical encoding with domain separation and complete fields; never accept a client-supplied hash as authorization evidence.
 
-### 6.2. Những dữ kiện approval cần bind
+### 6.2. Facts an approval must bind
 
-| Thuộc tính | Lý do |
+| Attribute | Reason |
 | --- | --- |
-| paymentId + version | Không dùng cho giao dịch/version khác |
-| amountMinor + currency | Không đổi số tiền/đơn vị |
-| sourceAccount | Không thay tài khoản trích |
-| beneficiary/account | Không thay người nhận |
-| fee/gross/totalDebit | Không tăng tổng exposure ngầm |
-| transactionType | Không đổi payout thành refund/adjustment |
-| tenant + project | Không dùng approval ở tenant khác |
-| riskTier + policyVersion | Rõ điều kiện đã được xét |
-| approver real identity | SoD, audit và revocation |
-| expiry + revoke state | Không dùng approval cũ vô thời hạn |
-| quote/rate version | Multi-currency cần revaluation đúng |
+| paymentId + version | Cannot be used for another transaction/version |
+| amountMinor + currency | Prevents altering amount/unit |
+| sourceAccount | Prevents changing funding source |
+| beneficiary/account | Prevents swapping recipient |
+| fee/gross/totalDebit | Prevents hidden exposure increases |
+| transactionType | Prevents turning payout into refund/adjustment |
+| tenant + project | Prevents cross-tenant approval reuse |
+| riskTier + policyVersion | Clarifies conditions evaluated |
+| approver real identity | SoD, auditing, and revocation |
+| expiry + revoke state | Prevents indefinite reuse of old approvals |
+| quote/rate version | Multi-currency requires accurate revaluation |
 
-### 6.3. Không chỉ kiểm amount mới <= amount cũ
+### 6.3. Do not check only new amount <= old amount
 
-Đổi từ 1 triệu xuống 900.000 nhưng đổi payee sang tài khoản rủi ro cao **vẫn phải reauthorize**. Policy cần xét **toàn bộ transaction intent**.
+Lowering from 1 million to 900,000 while switching the payee to a high-risk account **still requires reauthorization**. Policy must evaluate the **entire transaction intent**.
 
-Nếu cho phép sửa trường không nhạy cảm như internal memo, phải whitelist những fields không làm mất validity của approval và audit rõ việc chỉnh sửa.
+If non-sensitive fields like internal memos are editable, allowlist fields that do not invalidate approvals and audit all edits clearly.
 
 ### 6.4. Final execution checks
 
@@ -489,37 +489,37 @@ Commit one authorized state transition
 Emit audit + outbox after durable transaction
 ~~~
 
-Approval không khớp version/intent **không được sửa tự động để phù hợp**; trả về reapproval workflow.
+An approval that mismatches version/intent **must never be silently patched to match**; send it back to the re-approval workflow.
 
-## 7. Chống chia nhỏ khoản chuyển tiền
+## 7. Preventing split transactions (structuring)
 
-Giả sử single-transfer tier không yêu cầu checker dưới **1.000.000 VND** (ví dụ). Attacker gửi nhiều giao dịch:
+Suppose the single-transfer tier requires no checker below **1,000,000 VND** (illustrative). An attacker submits multiple transactions:
 
 ~~~text
-900.000
-900.000
-900.000
-900.000
+900,000
+900,000
+900,000
+900,000
 ... to the same beneficiary
 ~~~
 
-Mỗi lệnh dưới ngưỡng nhưng tổng vượt xa. **Per-transaction limit là cần thiết nhưng không đủ**.
+Each order falls below the threshold, yet the total far exceeds it. **Per-transaction limits are necessary but insufficient.**
 
-### 7.1. Những chiều tổng hợp cần đánh giá
+### 7.1. Aggregation dimensions to evaluate
 
-- Tổng theo actor, tenant, source account.
-- Tổng theo beneficiary/payee group.
-- Rolling 5 phút, 1 giờ, 24 giờ, tháng.
-- Transaction count/velocity dù mỗi lệnh nhỏ.
-- Cùng order, invoice, contract hoặc project purpose.
-- Cùng service principal, session/device nếu policy/ẩn danh cho phép sử dụng.
-- Các payment liên quan đang pending/approved/reserved.
-- Batch total, không chỉ kiểm từng item.
-- Nếu nhiều currencies, valuation từ FX source đáng tin và rounding đúng.
+- Totals by actor, tenant, source account.
+- Totals by beneficiary/payee group.
+- Rolling 5-minute, 1-hour, 24-hour, monthly windows.
+- Transaction count/velocity even when each order is small.
+- Same order, invoice, contract, or project purpose.
+- Same service principal, session/device where policy/privacy permits.
+- Related pending/approved/reserved payments.
+- Batch totals, not just individual item checks.
+- Across multiple currencies, valuation from a trusted FX source with proper rounding.
 
-Không coi mọi giao dịch nhỏ liên tiếp là gian lận; detection cần false-positive review, nhưng không được tự động allow chỉ vì mỗi item dưới tier.
+Do not treat every sequence of small transactions as fraud; detection requires false-positive review, yet must never auto-allow solely because each item is below the single-tier cap.
 
-### 7.2. Batch API và tổng số tiền
+### 7.2. Batch APIs and aggregate amounts
 
 ~~~json
 {
@@ -530,7 +530,7 @@ Không coi mọi giao dịch nhỏ liên tiếp là gian lận; detection cần 
 }
 ~~~
 
-Policy cần xác định:
+Policy must evaluate:
 
 ~~~text
 Each item action/object permission
@@ -540,62 +540,62 @@ AND budget and pending exposure
 AND atomic reservation or explicit partial-success semantics
 ~~~
 
-Không check item đầu rồi suy cả batch được PERMIT. Nếu items nhiều currencies cần policy base currency, quotes và valuation time.
+Never check only the first item and infer that the entire batch is PERMITTED. Multi-currency batches require a base currency policy, quotes, and valuation time.
 
-### 7.3. Race condition ở các giao dịch đồng thời
+### 7.3. Race conditions in concurrent transactions
 
 ~~~text
-remaining daily limit = 1.000.000 VND
+remaining daily limit = 1,000,000 VND
 
-Request A sees remaining=1.000.000; wants 700.000.
-Request B sees remaining=1.000.000; wants 700.000.
+Request A sees remaining=1,000,000; wants 700,000.
+Request B sees remaining=1,000,000; wants 700,000.
 Both execute based on stale snapshot.
-Total=1.400.000 > limit.
+Total=1,400,000 > limit.
 ~~~
 
-Đây là **TOCTOU/concurrent authorization**. Cần atomic reservation/counter lock hoặc consistency model tương đương, không chỉ kiểm SELECT trước mỗi UPDATE.
+This is **TOCTOU/concurrent authorization**. You need atomic reservations/counter locks or an equivalent consistency model—not just a SELECT before each UPDATE.
 
-## 8. Không thay amount ngầm sau các trạng thái
+## 8. Preventing silent amount changes across states
 
-Một workflow có thể là:
+A workflow might look like:
 
 ~~~text
 DRAFT -> SUBMITTED -> PENDING_APPROVAL -> APPROVED
       -> SCHEDULED -> EXECUTING -> EXECUTED/SETTLED
 ~~~
 
-Mỗi transition phải chạy tại server và kiểm **version, canonical amount/currency, beneficiary, approvals, risk/limits và actor permission**.
+Every transition must execute server-side and verify **version, canonical amount/currency, beneficiary, approvals, risk/limits, and actor permissions**.
 
-### 8.1. Draft permission không tự cho execute
+### 8.1. Draft permission does not grant execute
 
-User được **payment.draft.create** có thể tạo đề xuất số tiền cao để xin duyệt. Nhưng việc lưu draft chưa chuyển tiền; execute cần action permission và các điều kiện high-risk riêng.
+A user with **payment.draft.create** can draft a high-value proposal for review. Saving a draft does not move money; execute requires distinct action permission and high-risk controls.
 
-### 8.2. Khi amount thay đổi lúc pending
+### 8.2. When amount changes while pending
 
-- Tăng payment.version.
-- Recompute risk tier và limits.
-- Invalidate approvals không còn áp dụng.
-- Điều chỉnh limit reservations một cách nguyên tử, tránh giữ/trả quota sai.
-- Audit before/after canonical amount.
-- Không cho client ghi trực tiếp **approvedAmount** hoặc **status=APPROVED**.
+- Increment `payment.version`.
+- Recompute risk tier and limits.
+- Invalidate approvals that no longer apply.
+- Atomically adjust limit reservations, avoiding incorrect quota holds/releases.
+- Audit before/after canonical amounts.
+- Never allow clients to write **approvedAmount** or **status=APPROVED** directly.
 
 ### 8.3. Scheduled payments
 
-Khi một giao dịch tạo hôm nay và thực thi tuần sau:
+When a transaction is created today and executed next week:
 
-- Actor có thể bị disable/revoke.
-- Tenant budget đã đổi.
-- Beneficiary bị chặn.
-- Quote FX hết hạn hoặc phí đổi.
-- Daily limit đã dùng hết.
-- Approval bị revoke/hết hạn.
-- Risk policy mới bắt buộc thêm review.
+- The actor may have been disabled/revoked.
+- The tenant budget may have changed.
+- The beneficiary may have been blocked.
+- The FX quote may have expired or fees changed.
+- Daily limits may already be exhausted.
+- Approvals may have been revoked/expired.
+- New risk policies may mandate additional review.
 
-Cần định nghĩa **authorization at scheduling** và **authorization at execution**, hoặc delegated authorization được cấp scope/expiry có chủ đích. Trường **scheduled=true** trong body không cấp quyền hệ thống.
+Define **authorization at scheduling** and **authorization at execution**, or purpose-built delegated authorization with explicit scope/expiry. Sending **scheduled=true** in the body grants no system authority.
 
-### 8.4. Refunds và reversal
+### 8.4. Refunds and reversals
 
-Một refund không có nghĩa xóa transaction gốc hoặc tự hoàn lại mọi quota. Cần policy giải phóng hạn mức, status riêng, ledger entries và traceable adjustments.
+A refund does not mean deleting the original transaction or automatically restoring all quotas. You need explicit limit-release policies, distinct statuses, ledger entries, and traceable adjustments.
 
 ~~~text
 Payment executed
@@ -605,9 +605,9 @@ Refund executed
 Ledger and limit effects recorded separately
 ~~~
 
-Không overwrite amount gốc thành 0 để “hoàn lại” limit. Tránh double-refund, duplicate release và vòng payout/refund làm sai cumulative exposure.
+Never overwrite the original amount to 0 to "refund" a limit. Guard against double refunds, duplicate releases, and payout/refund loops that distort cumulative exposure.
 
-## 9. PEP/PDP/PIP/PAP trong phân quyền theo số tiền
+## 9. PEP/PDP/PIP/PAP in amount-based authorization
 
 ~~~mermaid
 flowchart TD
@@ -618,22 +618,22 @@ flowchart TD
     D -->|"PERMIT"| E["Validate approvals, MFA, risk, budget"]
     E --> F["Atomic reserve limits and execute transition"]
     F --> G{"Commit succeeds?"}
-    G -->|"Không"| X
-    G -->|"Có"| H["Ledger, audit, idempotency and outbox"]
+    G -->|"No"| X
+    G -->|"Yes"| H["Ledger, audit, idempotency and outbox"]
     H --> I["External payment workflow / reconciliation"]
 ~~~
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| **PEP** | Chặn protected action khi thiếu PERMIT và obligations |
-| **PDP** | Kết hợp RBAC, ABAC, amount tiers, limits, SoD, tenant và deny |
-| **PIP** | Payment canonical amount, source account, roles, quota ledger, MFA, risk |
-| **PAP** | Quản lý role, threshold, limit change, approval workflow, policy version |
-| **Database/ledger** | Giữ transaction state, atomic reservations, idempotency |
-| **Provider** | Thực hiện payment bên ngoài theo approved intent, trả outcome |
-| **Audit/outbox** | Ghi decision, execution, downstream delivery và reconciliation |
+| **PEP** | Blocks protected actions unless PERMIT and obligations are satisfied |
+| **PDP** | Combines RBAC, ABAC, amount tiers, limits, SoD, tenant, and deny rules |
+| **PIP** | Canonical payment amount, source account, roles, quota ledger, MFA, risk |
+| **PAP** | Manages roles, thresholds, limit changes, approval workflows, policy versions |
+| **Database/ledger** | Holds transaction state, atomic reservations, idempotency |
+| **Provider** | Executes external payment per approved intent, returns outcome |
+| **Audit/outbox** | Records decisions, execution, downstream delivery, and reconciliation |
 
-### 9.1. Client không tự khai permission đã được xét
+### 9.1. Clients cannot self-declare evaluated permissions
 
 ~~~http
 POST /payments/pay-81/execute
@@ -642,15 +642,15 @@ X-Approved-Amount: 1000000
 X-Role: finance_admin
 ~~~
 
-Backend phải bỏ qua các headers giả như evidence. **Authenticated principal, approved intent, tenant, beneficiary, amount và version** phải từ nguồn tin cậy.
+The backend must ignore spoofable headers as evidence. **Authenticated principal, approved intent, tenant, beneficiary, amount, and version** must come from trusted sources.
 
-### 9.2. Action do server định nghĩa
+### 9.2. Actions are defined by the server
 
-Route **POST /payments/pay-81/execute** ánh xạ tới **payment.execute**, không thay bằng action=read từ body. Cùng business action ở REST, GraphQL, gRPC, batch, internal admin tool và async worker phải tuân theo ràng buộc amount/SoD tương đương.
+Route **POST /payments/pay-81/execute** maps to **payment.execute**, never overridden by `action=read` from the body. The same business action across REST, GraphQL, gRPC, batch, internal admin tools, and async workers must enforce equivalent amount/SoD constraints.
 
-### 9.3. Kiểm nhiều resource bị ảnh hưởng
+### 9.3. Checking multiple affected resources
 
-Một payment có thể yêu cầu quyền:
+A payment may require permissions across:
 
 ~~~text
 payment.execute on payment-81
@@ -661,13 +661,13 @@ AND required approval and step-up
 AND no risk/mandatory DENY
 ~~~
 
-Đây là ví dụ action decomposition, không phải mẫu cố định cho mọi sản phẩm.
+This is an example of action decomposition, not a rigid template for every product.
 
-### 9.4. Service principal không thay user permission
+### 9.4. Service principals do not replace user permissions
 
-Một worker có quyền kỹ thuật kết nối ngân hàng chưa chứng minh user đã được authorize. Job phải bind **verified actor, account, tenant, amount, currency, beneficiary, approval version**. Worker reauthorize lúc chạy hoặc dùng delegated authorization có scope/expiry rõ. **Nhận được message từ queue không phải bằng chứng payment hợp lệ.**
+A worker with technical bank-connectivity credentials does not prove a user was authorized. Jobs must bind **verified actor, account, tenant, amount, currency, beneficiary, and approval version**. Workers reauthorize at runtime or rely on explicitly scoped/expiring delegated authorization. **Receiving a queue message is not proof of a valid payment.**
 
-## 10. State machine: phê duyệt và thực thi khác nhau
+## 10. State machine: approval and execution are distinct
 
 ~~~mermaid
 stateDiagram-v2
@@ -689,7 +689,7 @@ stateDiagram-v2
     AUTHORIZED --> CANCELLED: cancel before dispatch
 ~~~
 
-**Payment đã được authorize chưa có nghĩa tiền đã settled.** Cần phân biệt:
+**An authorized payment does not mean funds have settled.** Distinguish:
 
 ~~~text
 authorization = PERMIT or DENY
@@ -698,48 +698,48 @@ provider delivery = queued / sent / unknown / accepted
 settlement = pending / settled / reversed / failed
 ~~~
 
-### 10.1. Outbox và external side effect
+### 10.1. Outbox and external side effects
 
-Để tránh gửi tiền trước khi giữ hạn mức:
+To avoid sending money before reserving limits:
 
 1. Verify actor/action/payment/amount/tenant/approvals.
-2. Atomic reserve applicable limits và mark payment intent EXECUTING trong database.
-3. Commit payment state cùng idempotency record/outbox.
-4. Outbox relay gửi provider command có idempotency key bền vững nếu provider hỗ trợ.
-5. Reconcile provider results; consume hoặc release reservation theo state policy.
+2. Atomically reserve applicable limits and mark payment intent `EXECUTING` in the database.
+3. Commit payment state alongside idempotency record/outbox.
+4. Outbox relay dispatches provider command with a durable idempotency key if supported.
+5. Reconcile provider outcomes; consume or release reservations per state policy.
 
-**Database commit và external bank transaction không tự là một atomic transaction.** Timeout có thể tạo UNKNOWN; không được suy thất bại rồi gửi một lệnh chuyển tiền mới.
+**A database commit and an external bank transaction do not automatically form one atomic transaction.** Timeouts can yield `UNKNOWN`; never assume failure and fire a brand-new transfer order.
 
 ### 10.2. Permission at execute
 
-Một payment được duyệt lúc t0 có thể mất quyền lúc t1: user bị revoke, beneficiary blocked, quote expired, daily limit exhausted hoặc approval hết hạn. Final execution check phải nhìn **current trusted state** theo consistency contract.
+A payment approved at t0 may lose authorization by t1: user revoked, beneficiary blocked, quote expired, daily limit exhausted, or approval expired. Final execution checks must observe **current trusted state** under the consistency contract.
 
-## 11. TOCTOU và concurrent limit checks
+## 11. TOCTOU and concurrent limit checks
 
-### 11.1. Race condition khi kiểm tra số tiền trước rồi mới ghi
+### 11.1. Race condition when checking amount before writing
 
 ~~~text
-Daily cap = 6.000.000 VND
-Already reserved/settled = 5.000.000 VND
+Daily cap = 6,000,000 VND
+Already reserved/settled = 5,000,000 VND
 
-Request A wants 800.000; reads 5.000.000.
-Request B wants 800.000; reads 5.000.000.
+Request A wants 800,000; reads 5,000,000.
+Request B wants 800,000; reads 5,000,000.
 
 Both see space, both commit.
-Actual total becomes 6.600.000 VND, over cap.
+Actual total becomes 6,600,000 VND, over cap.
 ~~~
 
 Anti-pattern:
 
 ~~~typescript
-// SAI: check và mutation không được serialize.
+// WRONG: check and mutation are not serialized.
 const used = await db.sumToday(userId);
 if (used + requestAmount <= dailyCap) {
   await db.insertExecutablePayment(payment);
 }
 ~~~
 
-### 11.2. Atomic reservation theo bucket
+### 11.2. Atomic reservation by bucket
 
 ~~~sql
 -- $1 scope type; $2 scope id; $3 period key;
@@ -760,23 +760,23 @@ WHERE scope_type = $1
 RETURNING revision, reserved_minor, settled_minor;
 ~~~
 
-Một conditional UPDATE cùng row tạo vùng cạnh tranh có khóa theo semantics DB, nhưng cần:
+A conditional UPDATE on the same row creates a locked contention point per DB semantics, yet still requires:
 
-- Bucket được tạo an toàn bằng unique key/upsert nếu chưa có.
-- Atomically reserve **mọi scope cần thiết**: actor, account, tenant, beneficiary, budget.
-- Lock các buckets theo thứ tự thống nhất tránh deadlocks; rollback tất cả nếu một bucket fail.
-- Tracking active reserved/settled/released idempotently.
-- Rolling window model riêng nếu simple day bucket không đại diện đúng.
-- Kiểm currency, time source và policy version.
-- Không gửi lệnh external payment trước khi reservation transaction commit.
+- Buckets created safely via unique key/upsert if missing.
+- Atomically reserving **all required scopes**: actor, account, tenant, beneficiary, budget.
+- Locking buckets in a deterministic order to avoid deadlocks; rolling back all if one bucket fails.
+- Tracking active reserved/settled/released amounts idempotently.
+- Separate rolling-window models if simple day buckets cannot represent sliding windows accurately.
+- Checking currency, time source, and policy version.
+- Never dispatching external payment commands before the reservation transaction commits.
 
-### 11.3. SERIALIZABLE không tự sửa hệ thống nếu làm sai boundaries
+### 11.3. SERIALIZABLE does not fix broken boundaries
 
-Serializable isolation có thể phát hiện nhiều anomalies, nhưng ứng dụng phải dùng đúng transactions và retry serialization failures có giới hạn. Nếu SELECT xảy ra ngoài transaction hoặc bank API được gọi trước DB commit, serializable không cứu khoản tiền đã gửi.
+Serializable isolation can catch many anomalies, yet the application must use proper transactions and bounded retries on serialization failures. If SELECT occurs outside the transaction or bank APIs are called before DB commit, serializable isolation cannot recall money already sent.
 
-Redis/in-memory counters có thể hữu ích cho velocity metrics nhưng **không tự bảo đảm atomic reservation xuyên Redis, payment DB và provider**. Với high-risk actions cần kiến trúc consistency và reconciliation phù hợp.
+Redis/in-memory counters can help for velocity metrics, but **do not guarantee atomic reservation across Redis, the payment DB, and the provider**. High-risk actions require sound consistency and reconciliation architecture.
 
-### 11.4. TOCTOU khi payment intent thay đổi
+### 11.4. TOCTOU when payment intent changes
 
 ~~~text
 t0 pay-81 version 7 amount 5m, checker approves.
@@ -785,25 +785,25 @@ t2 another request changes amount to 50m/version 8.
 t3 executor updates payment by ID only.
 ~~~
 
-Final mutation phải ràng buộc **payment ID + state + version + amount/currency/beneficiary/digest** hoặc lock row và check tương đương. Nếu mismatch, **conflict/reapprove**, không thực thi theo approval cũ.
+The final mutation must bind **payment ID + state + version + amount/currency/beneficiary/digest** or lock the row and perform equivalent checks. On mismatch, **conflict/reapprove**, never execute under the stale approval.
 
-### 11.5. Policy freshness ngoài database
+### 11.5. Policy freshness outside the database
 
-Ngay cả conditional UPDATE theo payment.version không tự thấy:
+Even a conditional UPDATE on `payment.version` does not automatically detect:
 
-- Actor role vừa revoke ở IAM khác.
-- Beneficiary bị fraud system block.
-- Risk score hoặc limit policy mới.
-- MFA/delegation bị revoke.
-- Thay đổi quota ở một ledger ngoài transaction.
+- Actor role just revoked in an external IAM.
+- Beneficiary blocked by a fraud system.
+- Updated risk score or limit policy.
+- Revoked MFA/delegation.
+- Quota changes in a ledger outside the transaction.
 
-Cần định nghĩa freshness SLA, policy revision/authz epoch, near-commit check hoặc shared transactional state. **Một lần PDP check không bảo đảm quyền bất biến mãi sau đó.**
+Define freshness SLAs, policy revisions/authz epochs, near-commit checks, or shared transactional state. **One PDP check does not guarantee permissions remain immutable afterward.**
 
-## 12. Idempotency: retry không chuyển tiền hai lần
+## 12. Idempotency: retries do not transfer money twice
 
-Một HTTP timeout có thể đến **sau khi database hoặc provider đã nhận lệnh**. Nếu client/worker retry không có idempotency, cùng payment có thể chuyển tiền hai lần.
+An HTTP timeout can arrive **after the database or provider has accepted the order**. If a client/worker retries without idempotency, the same payment may transfer funds twice.
 
-### 12.1. Idempotency key bind với immutable intent
+### 12.1. Idempotency key bound to immutable intent
 
 ~~~http
 POST /payments/pay-81/execute
@@ -811,29 +811,29 @@ Authorization: Bearer <verified-token>
 Idempotency-Key: req-key-81
 ~~~
 
-Server phải kiểm key cùng **tenant, actor/action, payment ID, version, canonical amount/currency/beneficiary** và lưu request fingerprint do server tính:
+The server must validate the key alongside **tenant, actor/action, payment ID, version, canonical amount/currency/beneficiary**, storing a server-computed request fingerprint:
 
-- Cùng key + cùng authorized intent: trả outcome đã ghi hoặc trạng thái hiện hành theo disclosure policy.
-- Cùng key + khác amount/payee/currency: conflict; không gửi transfer mới.
-- Key từ actor/tenant khác: không đọc kết quả payment của người trước.
-- Request đang thực thi: không chạy lần thứ hai; trả in-progress/wait theo contract.
-- UNKNOWN outcome: dùng reconciliation hoặc provider idempotency key, không kết luận chưa chuyển tiền.
-- Không dùng key làm bằng chứng authorization.
+- Same key + same authorized intent: return recorded outcome or current state per disclosure policy.
+- Same key + different amount/payee/currency: conflict; do not dispatch a new transfer.
+- Key from another actor/tenant: never read the prior user's payment outcome.
+- Request in-flight: do not run a second time; return in-progress/wait per contract.
+- UNKNOWN outcome: use reconciliation or provider idempotency key; never assume money was not sent.
+- Never use the key as authorization evidence.
 
-### 12.2. Unique constraint và external provider
+### 12.2. Unique constraints and external providers
 
 ~~~sql
 CREATE UNIQUE INDEX uq_payment_execution_intent
 ON payment_executions(payment_id, payment_version);
 ~~~
 
-Một payment/version đã có execution intent không được tạo thêm chỉ vì timeout. Nếu provider hỗ trợ idempotency, lưu **bền vững cùng provider key cho mọi retries**. API idempotency và provider idempotency là hai lớp, cả hai cần được cân nhắc.
+A payment/version that already has an execution intent must not create another just due to timeouts. If the provider supports idempotency, persist and **reuse the same provider key across all retries**. API idempotency and provider idempotency are two distinct layers; both must be addressed.
 
-**Exactly-once side effects xuyên payment DB và ngân hàng không tự được bảo đảm** khi chỉ sử dụng database transaction.
+**Exactly-once side effects across the payment DB and bank are not automatically guaranteed** by database transactions alone.
 
-## 13. Quyền sửa hạn mức cũng là high-risk action
+## 13. Modifying limits is also a high-risk action
 
-Attacker không cần vượt limit nếu có thể tự thay limit từ 1 triệu lên 100 triệu. Tách:
+An attacker does not need to bypass a limit if they can raise the limit from 1 million to 100 million themselves. Separate:
 
 ~~~text
 limit.read
@@ -844,21 +844,21 @@ limit.change.revoke
 limit.override.emergency
 ~~~
 
-Chính sách phải xét:
+Policies must evaluate:
 
-- Ai đề xuất, ai duyệt, ai áp dụng; có conflict of interest và SoD không?
-- Hạn mức mới có vượt contractual/legal/provider ceiling không?
-- Đúng tenant/account/user scope và currency chưa?
-- Cần step-up MFA, approval theo mức tăng hay không?
-- Override có expiry, reason, audit, alert và hậu kiểm không?
-- Pending/approved/scheduled payments được reauthorize thế nào?
-- Policy change và limit cache có được rollout/reconcile đúng không?
+- Who requests, who reviews, who applies; are conflicts of interest and SoD enforced?
+- Does the new limit exceed contractual/legal/provider ceilings?
+- Are tenant/account/user scope and currency correct?
+- Are step-up MFA and approvals required based on the increase magnitude?
+- Do overrides have expiry, justification, audit, alerts, and post-use review?
+- How are pending/approved/scheduled payments reauthorized?
+- Are policy changes and limit caches rolled out and reconciled properly?
 
-Không cho một role finance operator tự set **maxTransferAmount** hoặc nâng quyền qua body/header.
+Never let a `finance_operator` role set **maxTransferAmount** or elevate privileges via request body/headers.
 
-### 13.1. Break-glass không phải bypass tùy ý
+### 13.1. Break-glass is not arbitrary bypass
 
-Một ngoại lệ khẩn cấp nên có:
+An emergency exception should capture:
 
 ~~~text
 realActorPrincipalId
@@ -870,25 +870,25 @@ short validity period
 alert/audit + post-use review
 ~~~
 
-Một flag **force:true** hoặc **X-Bypass-Limit:true** từ client không tự tạo quyền override.
+A client-sent **force:true** or **X-Bypass-Limit:true** flag never grants override authority.
 
-### 13.2. Version hóa chính sách threshold
+### 13.2. Versioning threshold policies
 
-Khi thay threshold:
+When changing thresholds:
 
-1. Review risk/SoD/impact và phê duyệt policy mới.
-2. Ghi policy version khi PDP/approval đánh giá.
-3. Quy định pending approvals và scheduled payments có cần reapproval không.
-4. Rollout/canary, kiểm effective limits trên services/workers.
-5. Kiểm freshness, cache invalidation và eventual propagation.
-6. Audit người đề xuất/phê duyệt/áp dụng limit change.
-7. Không để threshold mới tự hợp thức hóa approvals cũ không đúng intent.
+1. Review risk/SoD/impact and approve the new policy.
+2. Record policy version whenever PDP/approvals evaluate.
+3. Specify whether pending approvals and scheduled payments require re-approval.
+4. Roll out/canary, verifying effective limits across services/workers.
+5. Verify freshness, cache invalidation, and eventual propagation.
+6. Audit who proposed/approved/applied the limit change.
+7. Never let new thresholds retroactively validate old approvals for mismatched intents.
 
-## 14. TypeScript: PEP xét amount, approvals và actor trước execute
+## 14. TypeScript: PEP checking amount, approvals, and actor before execute
 
-Đây là mã minh họa theo hợp đồng, không phụ thuộc framework. Trong production các adapter phải xác minh token, fetch payment và duy trì atomicity thật trong database.
+This is contract-illustrative code, framework-agnostic. In production, adapters must verify tokens, fetch payments, and maintain true database atomicity.
 
-### 14.1. Data types và nguồn đáng tin
+### 14.1. Data types and trusted sources
 
 ~~~typescript
 type Decision =
@@ -992,9 +992,9 @@ type ExecuteOutcome =
   | { status: "unavailable" };
 ~~~
 
-Dùng **bigint** cho integer minor units trong ví dụ tránh làm sai phép tính do JS Number vượt safe integer. Khi đưa JSON ra API, cần chuyển giá trị sang decimal string có kiểm tra. Đừng serialize raw BigInt bằng JSON.stringify mà không định nghĩa custom representation.
+Using **bigint** for integer minor units in the example prevents arithmetic errors from JS Numbers exceeding safe integers. When exposing JSON over APIs, convert values to validated decimal strings. Never serialize raw BigInt via `JSON.stringify` without defining a custom representation.
 
-### 14.2. Handler fail closed
+### 14.2. Fail-closed handler
 
 ~~~typescript
 async function executePaymentWithAmountAuthorization(
@@ -1082,39 +1082,39 @@ async function executePaymentWithAmountAuthorization(
 }
 ~~~
 
-### 14.3. Các bất biến quan trọng
+### 14.3. Key invariants
 
-- **Identity** xác minh actor, không dùng client-provided userId.
-- **Payment amount/currency/beneficiary/tenant** đến từ canonical database state.
-- **Execute action** được kiểm riêng; draft permission không đủ.
-- **PDP** xét per-payment, per-window, tenant, role, tier, purpose và mandatory denies.
-- **Approval** khớp current intent digest và version, reviewer eligible, không bị self-approval theo policy.
-- **MFA** phải mới và có thể bind exact transaction.
-- **Execution store** phải atomically check/consume limits và idempotency.
-- Không có PERMIT hợp lệ thì **không gửi tiền và không commit execute intent**.
-- Status accepted chỉ có nghĩa **đã tiếp nhận execution intent theo contract**, không bảo đảm settlement.
+- **Identity** verifies the actor without using client-provided `userId`.
+- **Payment amount/currency/beneficiary/tenant** come from canonical database state.
+- **Execute action** is checked separately; draft permission is insufficient.
+- **PDP** evaluates per-payment, per-window, tenant, role, tier, purpose, and mandatory denies.
+- **Approvals** match current intent digest and version, eligible reviewers, and no prohibited self-approval.
+- **MFA** must be fresh and bind to the exact transaction when required.
+- **Execution store** must atomically check/consume limits and idempotency.
+- Without a valid PERMIT, **no money is sent and no execution intent is committed**.
+- Status `accepted` only means **execution intent accepted per contract**, not settlement guaranteed.
 
-### 14.4. Những phần production phải bổ sung
+### 14.4. Production additions required
 
-1. **Exception handling:** PDP, approval store, DB có thể throw. Global handler phải fail closed; không catch rồi PERMIT.
-2. **Role hierarchy/SoD:** Approval verifier phải xét reviewer real identity, eligibility, multi-identity conflicts và policy version.
-3. **Currency/FX:** CanonicalPayment chỉ hỗ trợ hai currencies cho bài học; hệ thực dùng registry currency exponent, rounding và FX quote/version.
-4. **Risk/amount:** TrustedAmountPDP phải tính risk tier từ trusted attributes, không tin client riskTier.
-5. **Freshness:** Service phải quyết định cách kiểm revoke role, MFA/session, beneficiary risk và policy changes gần thời điểm commit.
-6. **Limits:** ExecutionStore phải reserve **mọi scope liên quan**, không chỉ actor bucket.
-7. **Conflicts:** Payment.version, amount, currency, source account và beneficiary phải bất biến trong execution transaction.
-8. **Duplicate:** Duplicate result chỉ được đọc nếu actor có permission theo disclosure contract.
-9. **Payment provider:** Không gọi provider trực tiếp trước khi commit execution intent/limit reservation.
-10. **Audit:** Cần requestId, actor, action, tenant/payment reference, canonical monetary values, policy version, approvals và result; code minh họa chưa thể hiện audit adapter.
-11. **Privacy:** Không đưa raw banking credentials, private data hay access tokens vào error/audit.
-12. **Scheduled service:** Luồng không có user actor phải dùng authorization theo **system purpose/delegation khác**, không bịa principal.
-13. **Conflict/errors:** Bad input thường trả 400, missing/hidden 404, forbidden 403, dependency unavailable 503 theo disclosure contract; code dùng outcome trừu tượng để tập trung vào security.
-14. **Unknown outcome:** Không tự retry payment như giao dịch mới khi provider trả timeout.
-15. **Distributed consistency:** Nếu policy/limit ledger nằm ngoài cùng database, giao thức phải giải quyết stale allow và partial reservations; type/interface không bảo đảm điều đó.
+1. **Exception handling:** PDP, approval store, and DB can throw. Global handlers must fail closed; never catch and PERMIT.
+2. **Role hierarchy/SoD:** Approval verifiers must check real reviewer identity, eligibility, multi-identity conflicts, and policy version.
+3. **Currency/FX:** `CanonicalPayment` only supports two currencies for the lesson; real systems use a currency exponent registry, rounding, and FX quotes/versions.
+4. **Risk/amount:** `TrustedAmountPDP` must compute risk tiers from trusted attributes, never client `riskTier`.
+5. **Freshness:** The service must decide how to check role revocations, MFA/sessions, beneficiary risk, and policy changes near commit time.
+6. **Limits:** `ExecutionStore` must reserve **all relevant scopes**, not just the actor bucket.
+7. **Conflicts:** `Payment.version`, amount, currency, source account, and beneficiary must remain invariant inside the execution transaction.
+8. **Duplicates:** Duplicate results may only be read if the actor has permission under the disclosure contract.
+9. **Payment provider:** Never call the provider directly before committing execution intent/limit reservations.
+10. **Audit:** Needs `requestId`, actor, action, tenant/payment reference, canonical monetary values, policy version, approvals, and outcome; illustrative code omits the audit adapter.
+11. **Privacy:** Never put raw banking credentials, private data, or access tokens in errors/audit logs.
+12. **Scheduled service:** Flows without a user actor must authorize under a distinct **system purpose/delegation**, never fabricating a principal.
+13. **Conflicts/errors:** Bad input typically returns 400, missing/hidden 404, forbidden 403, dependency unavailable 503 per disclosure contract; code uses abstract outcomes to focus on security.
+14. **Unknown outcome:** Never automatically retry a payment as a new transaction when the provider times out.
+15. **Distributed consistency:** If policies/limit ledgers reside outside the same database, protocols must address stale allows and partial reservations; types/interfaces alone do not guarantee that.
 
-## 15. PostgreSQL: amount, approvals và hạn mức phải nhất quán
+## 15. PostgreSQL: amount, approvals, and limits must stay consistent
 
-Một schema logic:
+A logical schema:
 
 ~~~text
 payments(
@@ -1143,9 +1143,9 @@ payment_executions(
 outbox_events(event_id, aggregate_id, kind, delivery_state)
 ~~~
 
-Đây là **mô hình giảng dạy**, không phải schema đã hoàn chỉnh cho tất cả payment systems. Cần giới hạn kiểu tiền (BIGINT khi đủ range, hoặc NUMERIC(precision,0)), khóa ngoại, row policies, audit, encryption và data retention.
+This is a **teaching model**, not a complete schema for all payment systems. You will need appropriate money column types (`BIGINT` when range suffices, or `NUMERIC(precision,0)`), foreign keys, row policies, auditing, encryption, and data retention.
 
-### 15.1. Database constraints là defense in depth
+### 15.1. Database constraints as defense in depth
 
 ~~~sql
 ALTER TABLE payments
@@ -1177,9 +1177,9 @@ CREATE UNIQUE INDEX uq_idempotency_scope_key
 ON payment_executions(idempotency_scope, idempotency_key);
 ~~~
 
-Các constraints không thay authorization. Chúng giúp phát hiện dữ liệu/đường ghi sai ngoài PEP thông thường.
+Constraints do not replace authorization. They help detect bad data or write paths bypassing the normal PEP.
 
-### 15.2. Transaction outline: không được commit một phần
+### 15.2. Transaction outline: never commit partially
 
 ~~~sql
 BEGIN;
@@ -1245,9 +1245,9 @@ RETURNING id, version;
 COMMIT;
 ~~~
 
-Đây là **pseudo-SQL outline**: không thể chỉ copy chạy nguyên văn vì application phải kiểm result counts, tạo execution/reservation/outbox rows, thực hiện mọi scopes và rollback khi lỗi. **Amount dùng cho quota ($7)** phải đúng policy amountKind (principal vs totalDebit/exposure), không mặc định chúng giống nhau.
+This is a **pseudo-SQL outline**: it cannot simply be copied and run verbatim because the application must verify row counts, insert execution/reservation/outbox rows, apply all scopes, and roll back on failure. **The amount used for quota ($7)** must match the policy `amountKind` (principal vs totalDebit/exposure); never assume they are identical.
 
-### 15.3. Verify approval khớp payment hiện hành
+### 15.3. Verifying approvals match the current payment
 
 ~~~sql
 SELECT a.id, a.approver_principal_id, a.approval_tier
@@ -1264,19 +1264,19 @@ WHERE p.id = $1
   AND a.approver_principal_id <> p.maker_id;
 ~~~
 
-**SQL chưa tự kiểm** approver role eligibility, conflict of interest, reviewer revocation, distinct principal count, MFA và approval policy version. PEP/PDP/approval verifier cần làm đủ.
+**SQL does not automatically verify** approver role eligibility, conflicts of interest, reviewer revocation, distinct principal count, MFA, or approval policy version. PEP/PDP/approval verifiers must perform full checks.
 
-### 15.4. Những race cần xử lý
+### 15.4. Races to handle
 
-- Payment/version/beneficiary đổi trong lúc execute: row lock/conditional update.
-- Approval bị revoke: consistency giữa approval check và commit.
-- Hạn mức của nhiều scopes: atomically reserve tất cả; lock order tránh deadlock.
-- Chưa có limit bucket: unique key/upsert đáng tin, không bỏ qua scope.
-- Rolling 24h: không dùng day bucket thay thế khi yêu cầu cửa sổ trượt.
-- Refund/cancel: release reservation chỉ một lần qua state transition.
-- FX quote hết hạn: reject hoặc requote/reapprove.
-- Role/MFA/beneficiary blacklist ở datastore khác: freshness/epoch protocol.
-- External bank timeout: reconcile UNKNOWN, không tạo execution mới.
+- Payment/version/beneficiary changed during execution: row lock/conditional update.
+- Approval revoked: consistency between approval check and commit.
+- Multi-scope limits: atomically reserve all; deterministic lock ordering prevents deadlocks.
+- Missing limit bucket: reliable unique key/upsert, never skip a scope.
+- Rolling 24h: never substitute a day bucket when a sliding window is required.
+- Refund/cancel: release reservation only once via state transition.
+- FX quote expired: reject or requote/reapprove.
+- Role/MFA/beneficiary blocklist in another datastore: freshness/epoch protocol.
+- External bank timeout: reconcile UNKNOWN, never create a new execution.
 
 ### 15.5. Limit reservation lifecycle
 
@@ -1287,15 +1287,15 @@ RELEASED -> RELEASED is idempotent
 CONSUMED -> adjusted only by explicit reversal policy
 ~~~
 
-Một cancel message có thể bị gửi hai lần; chỉ transition ACTIVE→RELEASED đầu tiên được trừ reserved counter. Không làm **reserved_minor âm** khi retry.
+A cancel message may be delivered twice; only the first ACTIVE→RELEASED transition may decrement the reserved counter. Never allow **reserved_minor to become negative** on retry.
 
-### 15.6. Database privileges không thể để global superuser
+### 15.6. Database privileges must not be global superuser
 
-Phân quyền kỹ thuật: Payment API tạo/submit, approval service ghi approvals sau reviewer authz, executor chuyển trạng thái, policy admin quản lý limit definitions và auditor đọc metadata. **Không cấp shared root DB role cho tất cả services**, vì một lỗ hổng ở service ít đặc quyền sẽ bypass mọi row/tenant và limit kiểm ở DB.
+Technical privilege separation: Payment API creates/submits, approval service writes approvals after reviewer authz, executor transitions states, policy admin manages limit definitions, and auditor reads metadata. **Never grant a shared root DB role to all services**, as a vulnerability in a low-privilege service would bypass all row/tenant and limit checks in the DB.
 
-## 16. Batch, FX, refund và worker đều cần amount authorization
+## 16. Batches, FX, refunds, and workers all require amount authorization
 
-### 16.1. Batch payment không được chỉ xét item đầu
+### 16.1. Batch payments must not inspect only the first item
 
 ~~~json
 {
@@ -1308,13 +1308,13 @@ Phân quyền kỹ thuật: Payment API tạo/submit, approval service ghi appro
 }
 ~~~
 
-Backend cần resolve **từng item** từ trusted store, kiểm principal/action/resource/tenant, tính **tổng batch** theo policy valuation, áp per-account/tenant/beneficiary limits và bind batch approval với **đúng item set, amount, currency, beneficiary, versions**. Không dùng một PERMIT cho item đầu tiên để xuất hoặc thực hiện những item còn lại.
+The backend must resolve **each item** from the trusted store, verify principal/action/resource/tenant, compute the **batch total** under policy valuation, apply per-account/tenant/beneficiary limits, and bind batch approvals to the **exact item set, amounts, currencies, beneficiaries, and versions**. Never use a PERMIT for the first item to export or execute the remaining items.
 
-Với **all-or-nothing**, reserve quota và commit cả batch hoặc rollback. Với **partial success**, mỗi item phải có outcome/idempotency/limit release và không được lộ metadata của payment hidden.
+With **all-or-nothing**, reserve quotas and commit the whole batch or roll back. With **partial success**, each item must have explicit outcome/idempotency/limit release and must never leak metadata of hidden payments.
 
-### 16.2. Multi-currency cần định nghĩa amountKind
+### 16.2. Multi-currency requires defining amountKind
 
-Một chuyển tiền VND→USD có thể có:
+A VND→USD transfer might involve:
 
 ~~~text
 sourceDebitMinorVND
@@ -1325,17 +1325,17 @@ totalDebitMinorVND
 riskValuationBaseCurrency
 ~~~
 
-Phải xác định ngưỡng theo **principal amount, total debit hay exposure tương đương**, lấy rate/quote từ trusted source, rounding nhất quán và reauthorize khi quote/fee thay đổi làm intent/risk tier đổi.
+Thresholds must specify **principal amount, total debit, or equivalent exposure**, fetch rates/quotes from a trusted source, round consistently, and reauthorize if quote/fee changes alter the intent/risk tier.
 
 ### 16.3. Scheduled/recurring mandates
 
-Một recurring mandate cần có **maximum amount, currency, beneficiary, source account, frequency, expiry, tenant, approval scope**. Mỗi kỳ worker phải kiểm job provenance, current risk/limits, mandate/revocation, amount và idempotency theo period.
+A recurring mandate requires **maximum amount, currency, beneficiary, source account, frequency, expiry, tenant, and approval scope**. On each cycle, the worker must check job provenance, current risk/limits, mandate/revocation, amount, and period idempotency.
 
-**Được tạo schedule không đồng nghĩa đã được phép chuyển mọi số tiền tương lai.** Nếu dùng delegated authorization cố định, nó phải có scope/expiry và quy tắc khi policy thay đổi.
+**Having permission to create a schedule does not mean permission to transfer arbitrary future amounts.** If fixed delegated authorization is used, it must have explicit scope/expiry and rules for when policy changes.
 
-### 16.4. Partial refunds và cumulative amount
+### 16.4. Partial refunds and cumulative amounts
 
-Payment gốc 1.000.000 VND đã refund 600.000 VND; refund thêm 500.000 VND không hợp lệ.
+Original payment 1,000,000 VND already refunded 600,000 VND; an additional 500,000 VND refund is invalid.
 
 ~~~text
 refundableRemaining =
@@ -1344,17 +1344,17 @@ refundableRemaining =
   - activeRefundReservations
 ~~~
 
-Tính atomically; không chỉ kiểm mỗi refund <= original. Kiểm action **payment.refund**, đúng tenant/original payment và approved recipient. Quota release hoặc payment reversals có policy riêng, không tự xóa lịch sử.
+Compute atomically; do not merely check each refund <= original. Verify the **payment.refund** action, matching tenant/original payment, and approved recipient. Quota releases or payment reversals follow separate policies and never delete history.
 
-### 16.5. Người nhận mới có thể tăng risk dù amount giảm
+### 16.5. New recipients can raise risk even if amount decreases
 
-Một payout 900.000 VND tới beneficiary cũ có thể tier thấp, nhưng cùng số tiền tới payee mới/bị flag có thể cần MFA hoặc independent approval. Sửa beneficiary sau approval phải invalidate/re-evaluate đúng **transaction intent**.
+A 900,000 VND payout to an established beneficiary might be low tier, whereas the same amount to a new/flagged payee may require MFA or independent approval. Changing the beneficiary after approval must invalidate/re-evaluate the exact **transaction intent**.
 
-### 16.6. Split across accounts/methods
+### 16.6. Splitting across accounts/methods
 
-Nếu risk policy cần cumulative exposure theo actor/tenant/beneficiary, phải tổng hợp các source accounts và payment methods phù hợp. IP/device có thể là tín hiệu risk nhưng không nên coi là nguồn identity/authorization duy nhất.
+If risk policies require cumulative exposure by actor/tenant/beneficiary, aggregate across applicable source accounts and payment methods. IP/device can serve as risk signals but should not be treated as sole identity/authorization sources.
 
-### 16.7. Worker event không phải permission
+### 16.7. Worker events are not permissions
 
 ~~~json
 {
@@ -1366,27 +1366,27 @@ Nếu risk policy cần cumulative exposure theo actor/tenant/beneficiary, phả
 }
 ~~~
 
-Không tin message body như quyết định PDP. Worker phải xác minh job/producer provenance, load canonical payment, compare amount/tenant/version/beneficiary, xét execution authority và idempotency. Broker ACL chỉ bảo vệ publish/consume tại topic, không chứng minh nghiệp vụ đã được duyệt.
+Never trust message body fields as PDP decisions. Workers must verify job/producer provenance, load the canonical payment, compare amount/tenant/version/beneficiary, evaluate execution authority, and enforce idempotency. Broker ACLs only protect topic publish/consume; they do not prove business approval.
 
-### 16.8. Error response không lộ tài chính ngoài quyền
+### 16.8. Error responses must not leak out-of-scope financial details
 
-| Tình huống | Phản hồi định hướng | Lưu ý |
+| Situation | Suggested response | Notes |
 | --- | --- | --- |
-| Thiếu/invalid authentication | 401 | Không tiết lộ payment/account tồn tại |
-| Thiếu execute grant | 403 | Có thể 404 nếu cần che existence |
-| Payment thuộc tenant khác | 404 generic khi hidden | Không trả amount/payee |
-| Limit exceeded | 403/409/422 theo contract | Không lộ quota của người khác |
-| Approval mismatch/expired | 403 hoặc business conflict | Không tự gia hạn |
-| Version conflict | 409/412 theo precondition | Không commit |
-| PDP/PIP unavailable | 500/503 sanitized | Fail closed |
-| Rate limited | 429 | Không thay amount authorization |
-| Provider timeout | Pending/UNKNOWN theo contract | Không mặc định gửi lại lệnh mới |
+| Missing/invalid authentication | 401 | Do not disclose payment/account existence |
+| Missing execute grant | 403 | May return 404 if existence must be hidden |
+| Cross-tenant payment | Generic 404 when hidden | Never return amount/payee |
+| Limit exceeded | 403/409/422 per contract | Do not leak another user's quota |
+| Approval mismatch/expired | 403 or business conflict | Never auto-extend |
+| Version conflict | 409/412 per precondition | Do not commit |
+| PDP/PIP unavailable | Sanitized 500/503 | Fail closed |
+| Rate limited | 429 | Does not replace amount authorization |
+| Provider timeout | Pending/UNKNOWN per contract | Never default to resending a new order |
 
-Public error có machine code ổn định, requestId và message an toàn; audit nội bộ giữ lý do cụ thể trong hệ thống hạn chế quyền.
+Public errors carry stable machine codes, requestId, and safe messages; internal audit retains specific reasons in an access-restricted system.
 
-## 17. Audit amount, approval và kết quả thực thi
+## 17. Auditing amount, approvals, and execution outcomes
 
-### 17.1. Audit mẫu
+### 17.1. Sample audit event
 
 ~~~json
 {
@@ -1413,9 +1413,9 @@ Public error có machine code ổn định, requestId và message an toàn; audi
 }
 ~~~
 
-Không log OTP, raw bank credentials, tokens, private keys hoặc toàn bộ thông tin người thụ hưởng nếu không cần. Audit có quyền truy cập theo tenant, privacy, retention và compliance.
+Never log OTPs, raw bank credentials, tokens, private keys, or full beneficiary details unnecessarily. Audit logs require tenant-scoped access control, privacy, retention, and compliance protections.
 
-### 17.2. Decision khác commit và settlement
+### 17.2. Decision differs from commit and settlement
 
 ~~~text
 PDP DENY -> PEP blocked -> no execution intent
@@ -1425,163 +1425,163 @@ PDP PERMIT -> provider timeout -> UNKNOWN + reconciliation
 PDP DENY -> provider transfer succeeds -> critical mismatch
 ~~~
 
-Audit approval/limit override phải có real actor, approver, policy/intent version, exact canonical amount/currency, tenant/scope, MFA outcome (không secret), execution và refund/reversal references.
+Audits of approvals/limit overrides must capture real actor, approver, policy/intent version, exact canonical amount/currency, tenant/scope, MFA outcome (without secrets), execution, and refund/reversal references.
 
-### 17.3. Metrics cần quan sát
+### 17.3. Metrics to monitor
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| payment_per_transaction_limit_denied_total | Vượt ngưỡng từng giao dịch |
-| payment_window_limit_denied_total | Vượt daily/rolling-window |
-| payment_split_pattern_alert_total | Dấu hiệu chia nhỏ payment |
-| payment_approval_mismatch_total | Approval không khớp intent |
-| payment_self_approval_denied_total | SoD chặn maker tự duyệt |
-| payment_step_up_required_total | Yêu cầu MFA bổ sung |
-| payment_cross_tenant_denied_total | Truy cập sai tenant |
-| payment_limit_reservation_conflict_total | Race ở hạn mức |
-| payment_duplicate_execute_attempt_total | Retry/idempotency |
-| payment_provider_unknown_total | Outcome provider chưa chắc chắn |
-| payment_fx_quote_expired_total | Requote/reapprove |
-| payment_limit_override_total | Override cần hậu kiểm |
-| payment_policy_indeterminate_total | PDP/PIP không khả dụng |
-| payment_enforcement_mismatch_total | DENY nhưng tiền vẫn chuyển |
-| payment_stale_authz_cache_total | Decision cache quá hạn |
+| payment_per_transaction_limit_denied_total | Single-transaction threshold exceeded |
+| payment_window_limit_denied_total | Daily/rolling-window limit exceeded |
+| payment_split_pattern_alert_total | Signs of payment structuring |
+| payment_approval_mismatch_total | Approval mismatches intent |
+| payment_self_approval_denied_total | SoD blocked maker self-approval |
+| payment_step_up_required_total | Additional MFA required |
+| payment_cross_tenant_denied_total | Cross-tenant access attempts |
+| payment_limit_reservation_conflict_total | Contention/race on limits |
+| payment_duplicate_execute_attempt_total | Retries/idempotency hits |
+| payment_provider_unknown_total | Uncertain provider outcomes |
+| payment_fx_quote_expired_total | Requote/reapprove events |
+| payment_limit_override_total | Overrides requiring post-audit |
+| payment_policy_indeterminate_total | PDP/PIP unavailability |
+| payment_enforcement_mismatch_total | DENY yet funds moved |
+| payment_stale_authz_cache_total | Expired decision cache hits |
 
-Không dùng từng user/payment ID hoặc raw token làm metric labels cardinality cao; dùng structured audit cho chi tiết.
+Do not use individual user/payment IDs or raw tokens as high-cardinality metric labels; use structured audits for details.
 
-### 17.4. Monitoring fraud và authorization khác nhau
+### 17.4. Fraud monitoring differs from authorization
 
-Nhiều giao dịch nhỏ có thể hợp pháp, vì vậy fraud alert không tự là quyết định gian lận. Nhưng **hạn mức và rule quyền bắt buộc phải được thực thi bất kể hệ thống fraud có cảnh báo hay không**. Detection hỗ trợ điều tra, không thay PEP.
+Many small transactions can be legitimate, so a fraud alert is not automatically a fraud determination. However, **limits and permission rules must always be enforced regardless of whether the fraud system alerts**. Detection supports investigation; it does not replace the PEP.
 
-## 18. Ma trận kiểm thử transaction amount authorization
+## 18. Transaction amount authorization test matrix
 
-**Fixture:** Tenant north và south; user An thuộc north có quyền tạo payment, hạn mức có tiers; Bình là checker tier 1 của north, Chi thuộc south. Payment **pay-N81** ở north và **pay-S91** ở south. Có payment API, approval service, PDP, risk/FX PIP, limit ledger, outbox, worker và provider sandbox. Mọi ngưỡng test là dữ liệu fixture, không phải khuyến nghị tài chính.
+**Fixture:** Tenants north and south; user An in north has payment creation permission and tiered limits; Binh is a tier-1 checker in north; Chi belongs to south. Payment **pay-N81** is in north and **pay-S91** is in south. Includes payment API, approval service, PDP, risk/FX PIP, limit ledger, outbox, worker, and provider sandbox. All test thresholds are fixture data, not financial recommendations.
 
-### 18.1. Authentication, principal, action và tenant
+### 18.1. Authentication, principal, action, and tenant
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Không có token thực thi payment | 401, không side effect |
-| Token hết hạn/sai issuer/audience | Không execute |
-| An chỉ có draft.create, thử execute | DENY |
-| An có execute grant nhưng nguồn account ngoài quyền | DENY |
-| An dùng đúng ID pay-S91 của south | DENY/404 nếu hidden |
-| An thay tenantId=north trong body cho pay-S91 | Không thay tenant thật |
-| Client thay ownerId, isApproved, actorRole | Không tạo quyền |
-| Client gửi action=read ở execute route | Vẫn kiểm execute |
-| User disabled nhưng JWT chưa hết hạn | Không vượt revoke SLA |
-| Service worker có IAM global role nhưng job không hợp lệ | Không execute |
-| Service có payment.read nhưng gọi payment.refund | DENY |
-| Unknown action hoặc policy không có allow rule | Default DENY |
+| Missing token executes payment | 401, no side effects |
+| Expired/wrong issuer/audience token | Does not execute |
+| An has only draft.create, attempts execute | DENY |
+| An has execute grant but source account out of scope | DENY |
+| An uses exact ID pay-S91 from south | DENY/404 if hidden |
+| An injects tenantId=north in body for pay-S91 | Does not change real tenant |
+| Client alters ownerId, isApproved, actorRole | Grants no permission |
+| Client sends action=read on execute route | Still enforces execute |
+| User disabled while JWT not yet expired | Does not exceed revocation SLA |
+| Service worker has global IAM role but invalid job | Does not execute |
+| Service has payment.read but calls payment.refund | DENY |
+| Unknown action or policy has no allow rule | Default DENY |
 
-### 18.2. Tiền tệ, scale và amount boundary
+### 18.2. Currency, scale, and amount boundaries
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Transfer amount=0 hoặc âm | Reject |
+| Transfer amount=0 or negative | Reject |
 | Amount NaN/Infinity | Reject |
-| Decimal vượt currency exponent | Reject/validate theo contract |
-| Integer minor units vượt range | Reject trước overflow |
-| Scientific notation/locale mơ hồ | Parse theo schema rõ hoặc reject |
-| Request amountMinor=1 và raw amount=1000000 | Dùng canonical server amount |
-| Client gửi riskTier=low | PDP tính lại tier |
-| Client gửi FX rate thấp hơn market | Không dùng client quote |
-| Fee làm total debit vượt threshold | Xét đúng amountKind |
-| USD bị so limit VND theo raw number | Unit test phát hiện |
-| Quote expiry trước commit | Requote/reapproval |
-| Boundary đúng threshold và cao hơn 1 minor unit | Tier theo toán tử policy |
-| Multi-currency batch dùng quote stale | Không allow ngoài policy |
-| Payment chuyển payout thành refund | Re-evaluate action/amount semantics |
+| Decimal exceeds currency exponent | Reject/validate per contract |
+| Integer minor units exceed range | Reject before overflow |
+| Scientific notation/ambiguous locale | Parse under strict schema or reject |
+| Request amountMinor=1 and raw amount=1000000 | Use canonical server amount |
+| Client sends riskTier=low | PDP recomputes tier |
+| Client sends FX rate below market | Never use client quote |
+| Fee pushes total debit past threshold | Evaluate correct amountKind |
+| USD compared against VND limit by raw number | Unit test catches bug |
+| Quote expires before commit | Requote/reapproval |
+| Boundary exact threshold and 1 minor unit above | Tier follows policy operators |
+| Multi-currency batch uses stale quote | Disallowed outside policy |
+| Payment switches from payout to refund | Re-evaluate action/amount semantics |
 
-### 18.3. Per-transaction và cumulative limits
+### 18.3. Per-transaction and cumulative limits
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Amount dưới user cap nhưng vượt tenant cap | DENY |
-| Amount dưới tenant cap nhưng vượt account cap | DENY |
-| Project budget không còn | DENY |
-| Daily used + requested vượt hạn mức | DENY |
-| Rolling 24h tính cả giao dịch cuối ngày hôm trước | Không bypass qua ngày mới |
-| 2 payments nhỏ cùng beneficiary vượt rolling cap | Cumulative check phát hiện |
-| Batch 10 items nhỏ nhưng tổng vượt tier | Cần batch-level approval |
-| Split qua source accounts cùng tenant | Áp limit đúng scope |
-| Cùng actor qua nhiều payment methods | Tổng hợp theo policy |
-| Pending payments chưa settled | Vẫn tính active reserved exposure |
-| Cancel hai lần | Không release limit hai lần |
-| Refund/charge lặp nhằm làm sai quota | Ledger giữ consistent |
-| Client sửa createdAt để sang ngày khác | Server time source quyết định |
-| Tenant bucket không tồn tại | Không bỏ qua tenant limit |
-| Hai scopes không đủ đồng thời | Rollback mọi reservations |
+| Amount under user cap but exceeds tenant cap | DENY |
+| Amount under tenant cap but exceeds account cap | DENY |
+| Insufficient project budget | DENY |
+| Daily used + requested exceeds limit | DENY |
+| Rolling 24h includes late transactions from yesterday | Cannot bypass across midnight |
+| 2 small payments to same beneficiary exceed rolling cap | Cumulative check detects |
+| Batch of 10 small items totals above tier | Requires batch-level approval |
+| Split across source accounts in same tenant | Enforces scope-accurate limits |
+| Same actor across multiple payment methods | Aggregated per policy |
+| Pending unsettled payments | Counted in active reserved exposure |
+| Cancelled twice | Never releases limit twice |
+| Repeated refunds/charges to game quota | Ledger stays consistent |
+| Client alters createdAt to another day | Server time source governs |
+| Tenant bucket missing | Never skip tenant limit |
+| Two scopes insufficient simultaneously | Roll back all reservations |
 
-### 18.4. SoD, approval và step-up
+### 18.4. SoD, approvals, and step-up
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Maker tự approve khi cần reviewer độc lập | DENY |
-| Hai approval rows từ cùng checker | Không tính hai người |
-| Checker tier 1 duyệt payment tier 2 | DENY |
-| Checker thuộc south duyệt payment north | DENY |
-| Checker role revoked | Không approve; execute re-check nếu policy yêu cầu |
+| Maker self-approves when independent reviewer required | DENY |
+| Two approval rows from same checker | Never counts as two people |
+| Tier-1 checker approves tier-2 payment | DENY |
+| Checker from south approves north payment | DENY |
+| Checker role revoked | Cannot approve; execute re-checks if policy requires |
 | Approval expired | DENY/reapprove |
-| Approval bound version 7, payment version 8 | DENY |
-| Amount 1m đổi 50m sau approve | Approval invalid |
-| Amount giảm nhưng đổi beneficiary | Reauthorize |
-| Source account/fee/currency/quote thay | Intent re-evaluation |
-| MFA session quá cũ | DENY khi required |
-| MFA của payment A dùng cho B | Không tái dùng khi intent binding cần |
-| MFA valid nhưng thiếu object grant | DENY |
-| Support impersonation read-only gọi approve | DENY |
-| Client gửi approved=true | Không tạo approval |
-| Limit change request tự được apply | SoD/control-plane DENY |
-| Emergency override chỉ có force=true | DENY |
-| Revoke reviewer trước execute | Theo approval revocation policy, không bypass |
+| Approval bound to version 7, payment at version 8 | DENY |
+| Amount 1m changed to 50m after approve | Approval invalid |
+| Amount decreased but beneficiary changed | Reauthorize |
+| Source account/fee/currency/quote changed | Intent re-evaluation |
+| MFA session too old | DENY when required |
+| MFA for payment A used for B | Not reusable when intent binding required |
+| Valid MFA but missing object grant | DENY |
+| Read-only support impersonation calls approve | DENY |
+| Client sends approved=true | Creates no approval |
+| Limit change request self-applied | SoD/control-plane DENY |
+| Emergency override with only force=true | DENY |
+| Reviewer revoked before execute | Follows approval revocation policy, no bypass |
 
-### 18.5. Concurrent transactions, retries và worker
+### 18.5. Concurrent transactions, retries, and workers
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Còn daily 1m, hai requests 700k đồng thời | Chỉ một được reserve/commit |
-| Hai users tranh cùng tenant bucket | Không vượt tenant cap |
-| Payment execute hai lần đồng thời | Chỉ một execution intent |
-| Provider đã accepted nhưng client timeout | UNKNOWN/reconcile, không tạo giao dịch mới |
-| Retry cùng idempotency key và intent | Cùng execution status |
-| Retry cùng key nhưng amount khác | Conflict |
-| Cross-tenant reuse key | Không rò/đổi payment |
-| Outbox retry nhiều lần | Provider idempotency, không double debit |
-| Một bucket reserve rồi bucket khác fail | Rollback tất cả |
-| Cancel/release event gửi hai lần | Release đúng một lần |
-| Payment version đổi giữa check và commit | Conditional mutation fail |
-| Beneficiary/tenant đổi trước commit | Không execute dựa state cũ |
-| Policy vừa revoke và cached PERMIT còn | Kiểm theo revoke SLA |
+| 1m daily remaining, two concurrent 700k requests | Only one reserves/commits |
+| Two users contend for same tenant bucket | Never exceeds tenant cap |
+| Payment execute called twice concurrently | Only one execution intent |
+| Provider accepted yet client timed out | UNKNOWN/reconcile, never create new transaction |
+| Retry with same idempotency key and intent | Same execution status |
+| Retry with same key but different amount | Conflict |
+| Cross-tenant key reuse | Never leaks/alters payment |
+| Outbox retried multiple times | Provider idempotency, no double debit |
+| One bucket reserves then another fails | Roll back all |
+| Cancel/release event delivered twice | Releases exactly once |
+| Payment version changes between check and commit | Conditional mutation fails |
+| Beneficiary/tenant changes before commit | Never executes on stale state |
+| Policy just revoked while cached PERMIT exists | Enforced within revocation SLA |
 | PDP/PIP timeout | Fail closed |
-| Worker nhận event role=finance_admin tự khai | Không tin, load canonical state |
-| Worker nhận event producer không xác thực | Không execute |
+| Worker receives event claiming role=finance_admin | Ignore claim, load canonical state |
+| Worker receives event from unauthenticated producer | Does not execute |
 | Scheduled mandate expired | DENY |
-| Pending payment amount đổi | Reapprove |
-| Provider trả failure | Limit release/adjust theo state policy |
-| Callback provider bị giả | Không reconcile sai nếu không verify provenance |
-| Double refund vượt remaining | Atomic refund check chặn |
+| Pending payment amount changed | Reapprove |
+| Provider returns failure | Limit released/adjusted per state policy |
+| Spoofed provider callback | Never reconciles falsely without provenance verification |
+| Double refund exceeds remaining | Atomic refund check blocks |
 
-### 18.6. API, audit và thực thi đa đường
+### 18.6. API, audit, and multi-path enforcement
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| GraphQL mutation bypass REST middleware | Negative test phát hiện |
-| gRPC/payment worker thiếu amount checks | Không execute |
-| Batch chỉ check item đầu | Test phát hiện |
-| Admin tool UPDATE status=EXECUTED trực tiếp | DB role/workflow PEP chặn |
-| Payment ID thuộc tenant khác nhưng đã biết | Không lộ amount/payee |
-| Error body lộ hạn mức user khác | Sanitized |
-| Audit chỉ ghi PERMIT, không có currency/amount | Traceability failure |
-| Audit approved amount 1m nhưng execution 50m | Critical alert |
-| Audit báo settled khi provider pending | Test phát hiện mismatch |
-| Log chứa token/OTP/bank secret | Privacy/security test phát hiện |
-| Raw UI ẩn Execute nhưng curl gọi thẳng | Backend vẫn DENY |
-| Rate limiting chặn brute force nhưng một ID hợp lệ trái quyền | Test chứng minh rate limit không thay authz |
-| Cached low-risk decision dùng sau tăng amount | Reauthorize |
-| Policy change không được reviewer chấp thuận | PAP/control plane DENY |
+| GraphQL mutation bypasses REST middleware | Negative test catches |
+| gRPC/payment worker lacks amount checks | Does not execute |
+| Batch checks only first item | Test catches |
+| Admin tool runs direct UPDATE status=EXECUTED | DB role/workflow PEP blocks |
+| Payment ID of another tenant known | Never leaks amount/payee |
+| Error body leaks another user's quota | Sanitized |
+| Audit records only PERMIT, omitting currency/amount | Traceability failure |
+| Audit approved amount 1m yet executed 50m | Critical alert |
+| Audit reports settled while provider pending | Test detects mismatch |
+| Logs contain tokens/OTPs/bank secrets | Privacy/security test catches |
+| Raw UI hides Execute while curl calls directly | Backend still DENIES |
+| Rate limiting blocks brute force on valid unauthorized ID | Test proves rate limit does not replace authz |
+| Cached low-risk decision reused after amount increase | Reauthorize |
+| Policy change unapproved by reviewer | PAP/control plane DENY |
 
-### 18.7. Bất biến cần được test
+### 18.7. Invariants to test
 
 ~~~text
 For every protected monetary execution:
@@ -1596,177 +1596,166 @@ For every protected monetary execution:
   separate audit of decision, commit, provider, settlement
 ~~~
 
-Negative tests phải dùng payment IDs **có thật**, amounts **ngay tại/trên ngưỡng** và kiểm **ledger + provider sandbox state**, không chỉ mã HTTP.
+Negative tests must use **real payment IDs**, amounts **right at/above thresholds**, and inspect **ledger + provider sandbox state**, not merely HTTP status codes.
 
-## 19. Bài tập tình huống: chia nhỏ giao dịch và sửa số tiền sau phê duyệt
+## 19. Case study exercise: transaction splitting and post-approval amount tampering
 
-**Bối cảnh:** Một nền tảng thanh toán doanh nghiệp có tenant **atlas** và **nova**. Các số tiền/ngưỡng dưới đây chỉ phục vụ bài tập.
+**Context:** An enterprise payment platform has tenants **atlas** and **nova**. The amounts/thresholds below are solely for the exercise.
 
-- User **An** thuộc atlas, có role payment_operator. An được tạo draft và submit payment của atlas, có quyền execute một số payment nhỏ nếu đáp ứng limit và risk conditions.
-- User **Bình** thuộc atlas, là checker tier 1, được duyệt các giao dịch từ 1 đến 10 triệu VND với điều kiện không là maker.
-- User **Chi** là checker tier 2, được duyệt một số giao dịch lớn hơn nhưng không được tự thay thế mọi yêu cầu two-person approval.
-- User **Dũng** thuộc nova và không có grant trên tài khoản atlas.
-- Hạn mức minh họa: **per-transaction không reviewer tối đa 1.000.000 VND**, **daily actor 5.000.000 VND**, **daily tenant 20.000.000 VND**.
-- **Payment pay-81** của atlas ban đầu là **900.000 VND** tới supplier-A, tài khoản nguồn acc-atlas-1.
-- An tạo thêm **6 khoản 900.000 VND** trong thời gian ngắn tới cùng supplier-A.
-- Backend hiện kiểm **mỗi amount <= 1.000.000 VND**, chưa tính daily/beneficiary cumulative limits; các requests chạy đồng thời.
-- **Payment pay-82** được Bình approve khi amount là **5.000.000 VND**, beneficiary supplier-A, version 7.
-- Sau approval, An sửa pay-82 thành **50.000.000 VND**, beneficiary supplier-B, version 8; cờ **approved=true** không bị xóa.
-- Execution API chỉ kiểm user có role operator và approved=true, không kiểm digest/version.
-- **Payment pay-83** gửi USD với principal amount **995 USD**, fee **20 USD**, trong khi policy tier xét **total debit** và threshold **1.000 USD**.
-- Một endpoint batch nhận nhiều payment IDs, chỉ kiểm permission và amount của item đầu.
-- Có worker **svc:payment-executor** nhận event amountMinor và isApproved từ queue, dùng bank credential có thể thực thi tất cả tenants.
-- External provider đôi khi timeout sau khi nhận lệnh; worker retry với **execution ID mới**.
-- Một thanh toán refund đã hoàn 600.000 VND trên original amount 1.000.000 VND; một refund khác 500.000 VND đang pending.
-- Một API limit-change cho phép finance_operator cập nhật personal daily limit từ browser mà không cần approval.
-- PDP cache key chỉ gồm **userId + action**, không gồm amount, resource hay policy version.
-- Audit chỉ ghi “approved=true, HTTP 200”, không ghi amount currency/version, limit reservation, provider outcome.
+- User **An** belongs to atlas with role `payment_operator`. An can create drafts and submit atlas payments, and can execute certain small payments if limit and risk conditions are met.
+- User **Binh** belongs to atlas as a tier-1 checker, allowed to approve transactions from 1 to 10 million VND provided Binh is not the maker.
+- User **Chi** is a tier-2 checker, allowed to approve some larger transactions but cannot single-handedly substitute for all two-person approval requirements.
+- User **Dung** belongs to nova and holds no grants on atlas accounts.
+- Illustrative limits: **per-transaction without reviewer max 1,000,000 VND**, **daily actor 5,000,000 VND**, **daily tenant 20,000,000 VND**.
+- Atlas **payment pay-81** is initially **900,000 VND** to supplier-A, source account `acc-atlas-1`.
+- An creates **6 more 900,000 VND** payments in quick succession to the same supplier-A.
+- The backend currently checks **each amount <= 1,000,000 VND**, without computing daily/beneficiary cumulative limits; requests run concurrently.
+- **Payment pay-82** is approved by Binh when amount is **5,000,000 VND**, beneficiary supplier-A, version 7.
+- After approval, An modifies pay-82 to **50,000,000 VND**, beneficiary supplier-B, version 8; the **approved=true** flag is not cleared.
+- The execution API only checks whether the user has the operator role and `approved=true`, without verifying digest/version.
+- **Payment pay-83** sends USD with principal amount **995 USD**, fee **20 USD**, while policy tiers evaluate **total debit** with a **1,000 USD** threshold.
+- A batch endpoint accepts multiple payment IDs, checking permissions and amounts only for the first item.
+- Worker **svc:payment-executor** consumes `amountMinor` and `isApproved` events from a queue, using bank credentials capable of executing across all tenants.
+- The external provider occasionally times out after receiving an order; the worker retries with a **new execution ID**.
+- A refund has already returned 600,000 VND on an original 1,000,000 VND payment; another 500,000 VND refund is pending.
+- A limit-change API lets `finance_operator` update personal daily limits from the browser without approval.
+- The PDP cache key contains only **userId + action**, omitting amount, resource, or policy version.
+- Audit logs only record "approved=true, HTTP 200," omitting amount/currency/version, limit reservations, and provider outcomes.
 
-### 19.1. Câu hỏi
+### 19.1. Questions
 
-1. Vì sao quyền role payment_operator không đủ để cho An execute bất kỳ số tiền nào?
-2. Một giao dịch 900.000 VND có nhất thiết an toàn nếu dưới threshold 1 triệu?
-3. Sáu khoản 900.000 cùng beneficiary có thể vượt hạn mức nào?
-4. Vì sao tính daily utilization chỉ từ payments đã settled không đủ?
-5. Khi các requests đồng thời đọc cùng daily remaining amount, lỗ hổng gì xảy ra?
-6. An có được approve pay-82 do mình tạo không nếu policy yêu cầu maker–checker?
-7. Approval của Bình cho pay-82 version 7 có hợp lệ với version 8 không?
-8. Thay beneficiary từ supplier-A sang supplier-B ảnh hưởng gì dù amount không đổi?
-9. Vì sao chỉ kiểm approved=true là không đủ?
-10. Payment 995 USD + 20 USD fee nên được so với tier 1.000 USD thế nào?
-11. Nếu FX quote hết hạn trước execution, hệ thống phải xử lý sao?
-12. Batch API chỉ check item đầu có thể dẫn tới dạng bypass nào?
-13. Worker dùng bank credential quyền rộng có thể mặc nhiên tin isApproved và amountMinor trong event không?
-14. Provider timeout sau khi đã accepted payment; vì sao retry với execution ID mới nguy hiểm?
-15. Hai refunds 600.000 và 500.000 có thể được phép cùng lúc cho original 1.000.000 không?
-16. Việc An tự tăng daily limit cần được xem như action gì?
-17. PDP cache userId + action có thiếu những thuộc tính nào?
-18. Payment ID của nova được An biết từ một đường link có được thao tác không?
-19. Audit cần ghi gì để phát hiện pay-82 approved 5 triệu nhưng executed 50 triệu?
-20. Những kiểm thử âm tính đầu tiên nên chạy là gì?
+1. Why is the `payment_operator` role insufficient for An to execute arbitrary amounts?
+2. Is a 900,000 VND transaction necessarily safe simply because it is under the 1 million threshold?
+3. Which limits could six 900,000 VND payments to the same beneficiary exceed?
+4. Why is computing daily utilization only from settled payments insufficient?
+5. When concurrent requests read the same daily remaining amount, what vulnerability occurs?
+6. May An approve pay-82 which An created if policy requires maker–checker?
+7. Is Binh's approval for pay-82 version 7 valid for version 8?
+8. What does changing the beneficiary from supplier-A to supplier-B affect even if the amount stays the same?
+9. Why is checking only `approved=true` insufficient?
+10. How should the 995 USD + 20 USD fee payment be compared against the 1,000 USD tier?
+11. If the FX quote expires before execution, how must the system handle it?
+12. What bypasses can a batch API that only checks the first item enable?
+13. Can a worker with broad bank credentials trust `isApproved` and `amountMinor` inside an event?
+14. The provider timed out after accepting a payment; why is retrying with a new execution ID dangerous?
+15. Can two refunds of 600,000 and 500,000 be allowed concurrently against an original 1,000,000?
+16. How should An raising personal daily limits be governed as an action?
+17. Which attributes are missing from a PDP cache keyed by `userId + action`?
+18. Can An act on a nova payment ID learned from a shared link?
+19. What must audit logs capture to detect pay-82 approved at 5 million yet executed at 50 million?
+20. What are the first negative tests to run?
 
-### 19.2. Gợi ý lời giải
+### 19.2. Suggested answers
 
-1. Role chỉ là một đầu vào RBAC; payment.execute cần object/tenant grant, per-transaction và cumulative limits, approval/MFA/SoD cùng trạng thái thực.
-2. **Không.** Cumulative/daily/budget/beneficiary limit và risk policy vẫn có thể chặn. Một số amount nhỏ có payee mới có thể cần step-up.
-3. Sáu khoản tổng **5.400.000 VND**, vượt actor daily 5.000.000 VND nếu tất cả được tính trong kỳ, và có thể trigger beneficiary velocity/window.
-4. Pending/reserved payment cũng là exposure; nếu chờ settled mới trừ, attacker có thể queue nhiều payments vượt limit.
-5. **Race/TOCTOU**: cùng snapshot cho PERMIT rồi commit quá cap; cần atomic reservations/locks/transaction consistency.
-6. **Không** nếu SoD buộc checker độc lập; kiểm principal thật, không chỉ role.
-7. **Không.** Version và canonical intent digest đã đổi, approval không còn bind với transaction.
-8. Payee risk và ý nghĩa giao dịch thay đổi; cần invalidate/re-evaluate approval, account rights, whitelist và tier.
-9. Flag không chứng minh ai phê duyệt, amount nào, currency/beneficiary/tenant nào, version/expiry/SoD nào.
-10. Nếu risk tier kiểm **total debit**, giá trị là **1.015 USD**, vượt 1.000 USD và phải áp tier tương ứng.
-11. Dùng trusted requote/valuation với rounding đúng; nếu amount/risk/fee thay đổi, reauthorize hoặc reapprove theo policy.
-12. Những items sau có thể thuộc tenant khác, vượt tier/limit hoặc chưa approval; phải check từng item và batch total.
-13. **Không.** Worker phải kiểm producer/job provenance, canonical DB state, actor/delegation và current execution authorization; bank credential không thay user permission.
-14. Nếu provider đã xử lý lệnh, execution ID mới có thể làm khoản tiền chuyển **hai lần**; giữ stable provider idempotency key và reconcile UNKNOWN.
-15. **Không**, 600.000 + 500.000 = 1.100.000 VND vượt original eligible 1.000.000; cần atomic refund reservations.
-16. **limit.change.request/review/apply** với SoD, policy ceiling, MFA và audit riêng; không để client tự nâng hạn mức.
-17. Thiếu **paymentId/resource, tenant, amount/currency, beneficiary, policy version, risk, approvals, grant revision, session/step-up và time context**; PERMIT cũ không được dùng cho amount lớn mới.
-18. **Không**, ID là locator; backend vẫn xét tenant/object permission và có thể trả 404 generic nếu cần che existence.
-19. Actor/maker/reviewer/executor, approved/executed canonical amount/currency, payment version/digest, beneficiary, approval records, policy version, limit reservation, commit/provider outcome và request ID.
-20. Test split 6×900.000; concurrent 2×700.000 khi remaining 1 triệu; pay-82 đổi version/amount/payee; fee làm vượt tier; wrong tenant, approval expired/self-approved, refund over remaining, worker forged message, provider timeout replay, limit-change bypass, cached PERMIT sai amount.
+1. Role is only one RBAC input; `payment.execute` requires object/tenant grants, per-transaction and cumulative limits, approvals/MFA/SoD, and actual state.
+2. **No.** Cumulative/daily/budget/beneficiary limits and risk policies can still block it. Small amounts to a new payee may also require step-up.
+3. Six payments total **5,400,000 VND**, exceeding the 5,000,000 VND actor daily cap if counted in the same period, and may trigger beneficiary velocity/window limits.
+4. Pending/reserved payments represent active exposure; waiting until settlement to subtract lets attackers queue many payments past the limit.
+5. **Race/TOCTOU**: reading the same snapshot returns PERMIT and commits past the cap; atomic reservations/locks/transaction consistency are required.
+6. **No**, if SoD mandates an independent checker; check real principals, not just roles.
+7. **No.** Version and canonical intent digest changed, so the approval is no longer bound to the transaction.
+8. Payee risk and transaction meaning change; you must invalidate/re-evaluate approvals, account rights, allowlists, and risk tiers.
+9. A boolean flag does not prove who approved, what amount, currency/beneficiary/tenant, version/expiry, or SoD.
+10. If the risk tier evaluates **total debit**, the value is **1,015 USD**, exceeding 1,000 USD and requiring the higher tier.
+11. Re-fetch a trusted quote/valuation with proper rounding; if amount/risk/fee changes, reauthorize or re-approve per policy.
+12. Subsequent items might belong to another tenant, exceed tiers/limits, or lack approval; every item and the batch total must be checked.
+13. **No.** The worker must verify producer/job provenance, canonical DB state, actor/delegation, and current execution authorization; bank credentials do not replace user permissions.
+14. If the provider already processed the order, a new execution ID can transfer the money **twice**; retain a stable provider idempotency key and reconcile `UNKNOWN`.
+15. **No**, 600,000 + 500,000 = 1,100,000 VND exceeds the eligible original 1,000,000; atomic refund reservations are required.
+16. Govern as **limit.change.request/review/apply** with SoD, policy ceilings, MFA, and dedicated auditing; never let clients raise their own limits.
+17. Missing **paymentId/resource, tenant, amount/currency, beneficiary, policy version, risk, approvals, grant revision, session/step-up, and time context**; stale PERMITs must not apply to larger amounts.
+18. **No**, an ID is merely a locator; the backend still checks tenant/object permissions and may return a generic 404 to hide existence.
+19. Actor/maker/reviewer/executor, approved/executed canonical amount/currency, payment version/digest, beneficiary, approval records, policy version, limit reservations, commit/provider outcomes, and request ID.
+20. Test 6×900,000 split; concurrent 2×700,000 with 1M remaining; pay-82 version/amount/payee tampering; fee pushing past tier; wrong tenant, expired/self-approved approvals, over-remaining refunds, forged worker messages, provider timeout replay, limit-change bypass, and stale cached PERMITs.
 
-### 19.3. Phương án sửa thiết kế
+### 19.3. Design remediation plan
 
-Một phương án hợp lý:
+A sound architecture:
 
 ~~~mermaid
 flowchart TD
     A["Maker submits payment intent"] --> B["Server normalizes amount + currency + total exposure"]
     B --> C["Determine actor/action/resource/tenant/risk policies"]
     C --> D{"Policy allows submission?"}
-    D -->|"Không"| X["DENY + safe audit"]
-    D -->|"Có"| E["Bound approvals and step-up as needed"]
+    D -->|"No"| X["DENY + safe audit"]
+    D -->|"Yes"| E["Bound approvals and step-up as needed"]
     E --> F["Final execute authorization"]
     F --> G{"Exact intent and approvals valid?"}
-    G -->|"Không"| X
-    G -->|"Có"| H["Atomic all-scope limit reservation and payment transition"]
+    G -->|"No"| X
+    G -->|"Yes"| H["Atomic all-scope limit reservation and payment transition"]
     H --> I["Idempotent outbox -> provider"]
     I --> J["Reconciliation and settlement audit"]
 ~~~
 
-Sửa phải đi từ **nguồn dữ liệu canonical**, **policy action/object/tenant**, **approval exact intent**, **atomic limit reservations**, **worker/proxy permissions** đến **provider idempotency**, không chỉ đổi UI hay thêm một kiểm tra amount trong frontend.
+Fixes must span from **canonical data sources**, **action/object/tenant policies**, **exact-intent approvals**, **atomic limit reservations**, and **worker/proxy permissions** to **provider idempotency**—not merely changing the UI or adding a frontend amount check.
 
-## 20. Checklist triển khai phân quyền theo transaction amount
+## 20. Implementation checklist for transaction amount authorization
 
-### 20.1. Định nghĩa money và risk policy
+### 20.1. Define money and risk policies
 
-- [ ] Có canonical amount, currency, scale/exponent và kiểu số chính xác.
-- [ ] Không dùng float thiếu kiểm soát để quyết định limit/settlement.
-- [ ] Input amount phải positive/valid theo action, chống overflow/NaN/Infinity/negative.
-- [ ] Chính sách rõ principal amount, gross/net, total debit, fee/tax hoặc exposure được kiểm.
-- [ ] FX quote/rate/version/expiry đến từ trusted source, rounding xác định.
-- [ ] Risk tier tính phía server, không tin client riskTier/approved/baseAmount.
-- [ ] Mọi thresholds có currency, action, version, effective date và owner policy.
-- [ ] Per-transaction, daily/rolling, beneficiary, account, tenant và budget limits được phân biệt.
-- [ ] Pending/active reservations được tính vào available headroom theo policy.
-- [ ] Split transactions và batch total được xét theo scope phù hợp.
-- [ ] Scheduled/recurring mandate có ceiling/frequency/expiry và kiểm lúc execution.
+- [ ] Maintain canonical amount, currency, scale/exponent, and exact numeric types.
+- [ ] Avoid uncontrolled floats for limit/settlement decisions.
+- [ ] Input amounts must be positive/valid per action, rejecting overflow/NaN/Infinity/negatives.
+- [ ] Policy clarifies whether principal amount, gross/net, total debit, fee/tax, or exposure is checked.
+- [ ] FX quotes/rates/versions/expirations come from trusted sources with deterministic rounding.
+- [ ] Risk tiers computed server-side; never trust client `riskTier`/`approved`/`baseAmount`.
+- [ ] Every threshold specifies currency, action, version, effective date, and policy owner.
+- [ ] Distinguish per-transaction, daily/rolling, beneficiary, account, tenant, and budget limits.
+- [ ] Pending/active reservations count against available headroom per policy.
+- [ ] Split transactions and batch totals are evaluated under appropriate scopes.
+- [ ] Scheduled/recurring mandates specify ceiling/frequency/expiry and are checked at execution.
 
-### 20.2. RBAC, ABAC, approval và SoD
+### 20.2. RBAC, ABAC, approvals, and SoD
 
-- [ ] Authentication và authorization được phân biệt cho từng action.
-- [ ] Tách draft.create, submit, approve, execute, refund, cancel, limit.override.
-- [ ] Actor có đúng tenant/account/payment grant và mandatory DENY không áp dụng.
-- [ ] Service principal quyền kỹ thuật không thay delegated user permission.
-- [ ] Approval yêu cầu checker đủ tier, tenant và không tự approve khi SoD cấm.
-- [ ] Hai approvals cần distinct eligible principals nếu policy yêu cầu.
-- [ ] Approval bind amount/currency, payee, source, intent digest và version.
-- [ ] Change amount/currency/beneficiary/fee/quote reauthorize theo policy.
-- [ ] Approval expiry/revoke và reviewer eligibility được kiểm theo thời điểm quy định.
-- [ ] MFA step-up freshness và transaction intent binding được thực thi khi cần.
-- [ ] Limit change/override có action riêng, approval, expiry và audit.
-- [ ] Break-glass không phải force=true từ client và không bypass không dấu vết.
+- [ ] Authentication and authorization are separated for every action.
+- [ ] Separate `draft.create`, `submit`, `approve`, `execute`, `refund`, `cancel`, `limit.override`.
+- [ ] Actor holds proper tenant/account/payment grants and no mandatory DENY applies.
+- [ ] Technical service principals do not substitute for delegated user permissions.
+- [ ] Approvals require a checker with sufficient tier, tenant, and no prohibited self-approval.
+- [ ] Two approvals require distinct eligible principals when mandated by policy.
+- [ ] Approvals bind amount/currency, payee, source, intent digest, and version.
+- [ ] Changes to amount/currency/beneficiary/fee/quote trigger reauthorization per policy.
+- [ ] Approval expiry/revocation and reviewer eligibility are verified at required checkpoints.
+- [ ] Step-up MFA freshness and transaction intent binding are enforced when required.
+- [ ] Limit changes/overrides use distinct actions, approvals, expirations, and audits.
+- [ ] Break-glass is never a client `force=true` flag or an untracked bypass.
 
-### 20.3. Transaction consistency và API enforcement
+### 20.3. Transaction consistency and API enforcement
 
-- [ ] PEP thực thi tại server, không dựa UI hidden button.
-- [ ] REST, GraphQL, gRPC, batch, worker và admin tools dùng cùng business rules.
-- [ ] Unknown/PDP outage/INDETERMINATE fail closed, không fallback PERMIT.
-- [ ] Amount/tenant từ canonical DB, không tin body/header tự khai.
-- [ ] Final execute check tại payment version/intent hiện hành.
-- [ ] Atomic reserve tất cả limit scopes, rollback khi một scope fail.
-- [ ] Limit buckets có unique key và lock order để chống race.
-- [ ] Conditional mutation bind payment ID, tenant, state, version/digest.
-- [ ] Resource/role/policy revocation có freshness/consistency contract.
-- [ ] Idempotency key bind transaction/tenant/actor/action/intent, chống double transfer.
-- [ ] Outbox/provider execution có stable reference và reconciliation UNKNOWN.
-- [ ] Không gọi ngân hàng trước commit authorization/limit reservation bắt buộc.
-- [ ] Cancel/refund/limit release idempotent, không trả quota hai lần.
-- [ ] DB permissions/RLS bảo vệ những đường ghi bỏ qua application guard.
-- [ ] Không gửi amount/payee của tenant khác trong lỗi/API response.
+- [ ] PEP enforces on the server, not via hidden UI buttons.
+- [ ] REST, GraphQL, gRPC, batch, workers, and admin tools share equivalent business rules.
+- [ ] Unknown/PDP outage/INDETERMINATE fails closed, never falling back to PERMIT.
+- [ ] Amount/tenant come from canonical DB, never trusting self-declared body/headers.
+- [ ] Final execute check runs against current payment version/intent.
+- [ ] Atomically reserve all limit scopes, rolling back if any scope fails.
+- [ ] Limit buckets use unique keys and deterministic lock ordering to prevent races.
+- [ ] Conditional mutations bind payment ID, tenant, state, version/digest.
+- [ ] Resource/role/policy revocation honors freshness/consistency contracts.
+- [ ] Idempotency keys bind transaction/tenant/actor/action/intent to prevent double transfers.
+- [ ] Outbox/provider execution uses stable references and reconciles UNKNOWN states.
+- [ ] Never call the bank before committing mandatory authorization/limit reservations.
+- [ ] Cancel/refund/limit releases are idempotent, never double-crediting quota.
+- [ ] DB permissions/RLS protect write paths bypassing application guards.
+- [ ] Never expose another tenant's amount/payee in errors or API responses.
 
-### 20.4. Audit, kiểm thử và vận hành
+### 20.4. Auditing, testing, and operations
 
-- [ ] Audit có maker/checker/executor và service identity khi có.
-- [ ] Audit có amountMinor, currency, amountKind, transaction version/digest, policyVersion.
-- [ ] Audit tách PDP decision, PEP enforcement, DB commit, provider outcome và settlement.
-- [ ] Approval/limit changes/break-glass có nguồn gốc và review/audit.
-- [ ] Log không ghi OTP, tokens, private keys hay full bank account secrets không cần.
-- [ ] Metrics cảnh báo split, stale approval, cross-tenant, over-limit và duplicate.
-- [ ] Negative tests dùng payment ID thật, amount ngay biên threshold và currency khác.
-- [ ] Test concurrent users/requests tranh user/tenant/account limit buckets.
-- [ ] Test provider timeout/retry và refunds đồng thời chống double execution.
-- [ ] Test approval bị sửa amount/payee/quote sau duyệt.
-- [ ] Test role/approval revoke, expired MFA và PDP/PIP outage.
-- [ ] Test batch và async worker không bypass kiểm từng item.
-- [ ] Policy threshold changes được review/canary/reconcile với actual effective limits.
+- [ ] Audit records maker/checker/executor and service identity when present.
+- [ ] Audit records `amountMinor`, currency, `amountKind`, transaction version/digest, `policyVersion`.
+- [ ] Audit separates PDP decision, PEP enforcement, DB commit, provider outcome, and settlement.
+- [ ] Approvals/limit changes/break-glass preserve provenance and review/auditing.
+- [ ] Logs exclude OTPs, tokens, private keys, and unnecessary full bank account secrets.
+- [ ] Metrics alert on structuring, stale approvals, cross-tenant attempts, over-limit hits, and duplicates.
+- [ ] Negative tests use real payment IDs, boundary amounts right at thresholds, and multiple currencies.
+- [ ] Test concurrent users/requests contending for user/tenant/account limit buckets.
+- [ ] Test provider timeout/retry and concurrent refunds against double execution.
+- [ ] Test tampering with amount/payee/quote after approval.
+- [ ] Test role/approval revocation, expired MFA, and PDP/PIP outages.
+- [ ] Test batches and async workers so they cannot bypass per-item checks.
+- [ ] Threshold policy changes are reviewed/canaried/reconciled against effective limits.
 
-## Ghi nhớ
+## Key Takeaway
 
-**Transaction amount là thuộc tính phân quyền high-risk, không chỉ là một con số để hiển thị hoặc validate.** Quyết định phải dựa trên **principal, action, resource, amount canonical, currency, tenant, context, hạn mức đơn và tích lũy, approval, MFA/SoD và trạng thái rủi ro**. Một role có quyền tạo payment không mặc nhiên được execute mọi khoản, và một **approval không còn hợp lệ nếu amount, currency, beneficiary hoặc version thay đổi ngoài intent đã duyệt**.
+**Transaction amount is a high-risk authorization attribute, not merely a number to display or validate.** Decisions must evaluate **principal, action, resource, canonical amount, currency, tenant, context, single and cumulative limits, approvals, MFA/SoD, and risk state**. A role permitted to create payments cannot implicitly execute arbitrary amounts, and an **approval becomes invalid whenever amount, currency, beneficiary, or version changes outside the approved intent**.
 
-Để chống chia nhỏ giao dịch, race và retry, backend phải **tính exposure theo đúng scope**, **reserve mọi hạn mức bắt buộc trong transaction nhất quán**, bind approval với **immutable payment intent**, sử dụng **idempotency, outbox và reconciliation** cho external provider. Khi thiếu bằng chứng PERMIT hoặc policy/PIP lỗi, phải **fail closed**. Chỉ khi mọi điều kiện bắt buộc còn hợp lệ và transaction được commit, hệ thống mới được phát lệnh thực thi tiền, đồng thời giữ audit đủ để giải thích **ai được phép làm gì, với số tiền nào và kết quả cuối là gì**.
-
-
-
-
-
-
-
-
-
-
-
+To defend against transaction splitting, races, and retries, the backend must **compute exposure across exact scopes**, **reserve all mandatory limits within a consistent transaction**, bind approvals to an **immutable payment intent**, and use **idempotency, outbox, and reconciliation** for external providers. When PERMIT evidence is missing or policy/PIP fails, **fail closed**. Only when all mandatory conditions remain valid and the transaction commits may the system dispatch monetary execution, while maintaining sufficient audit trails to explain **who was permitted to do what, for what amount, and with what final outcome**.

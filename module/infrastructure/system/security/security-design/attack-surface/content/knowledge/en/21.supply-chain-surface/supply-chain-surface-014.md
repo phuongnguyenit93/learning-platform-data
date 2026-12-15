@@ -1,228 +1,228 @@
-# Thành phần hết vòng đời (End-of-life component)
+# End-of-life component
 
-Thành phần hết vòng đời (End-of-life, EOL) là phần mềm, thư viện, nền tảng, thiết bị hoặc dịch vụ đã tới mốc kết thúc hỗ trợ theo chính sách của nhà cung cấp hoặc tổ chức. Tùy sản phẩm, nhà cung cấp có thể ngừng phát hành bản vá bảo mật, sửa lỗi, cập nhật tương thích, hỗ trợ kỹ thuật hoặc cung cấp dịch vụ. Một số sản phẩm có giai đoạn hỗ trợ mở rộng trả phí; một số khác vẫn chạy nhưng không còn được duy trì.
+An end-of-life (EOL) component is software, a library, platform, device, or service that has reached the end of support under vendor or organizational policy. Depending on the product, the vendor may stop releasing security patches, bug fixes, compatibility updates, technical support, or service availability. Some products offer paid extended support phases; others continue running while unmaintained.
 
-Thành phần EOL tạo ra rủi ro cho chuỗi cung ứng vì tổ chức tiếp tục phụ thuộc vào mã nguồn, runtime, hệ điều hành, image, package, firmware hoặc dịch vụ mà không còn nhận được biện pháp khắc phục từ nguồn hỗ trợ chính thức. Lỗ hổng mới được phát hiện có thể không có bản vá; dependency cũ có thể không tương thích với công cụ bảo mật mới; và nhà cung cấp có thể ngừng cung cấp advisory hoặc hỗ trợ sự cố. Tuy nhiên, EOL không tự động có nghĩa thành phần đang bị khai thác hoặc chứa lỗ hổng đã biết. Rủi ro cần được đánh giá theo mức phơi nhiễm, chức năng, dữ liệu, exploitability, khả năng thay thế và các kiểm soát còn hiệu lực.
+EOL components create supply chain risk because the organization continues relying on source code, runtimes, operating systems, images, packages, firmware, or services that no longer receive fixes from official support channels. Newly discovered vulnerabilities may have no patch; older dependencies may be incompatible with modern security tooling; and vendors may cease providing advisories or incident support. However, EOL does not automatically mean a component is currently exploited or contains known flaws. Risk must be assessed by exposure, functionality, data, exploitability, replaceability, and active controls.
 
-Quản lý thành phần EOL cần bắt đầu từ việc phát hiện toàn bộ thành phần trực tiếp và bắc cầu, xác minh trạng thái hỗ trợ từ nguồn đáng tin, liên kết component với workload và owner, đánh giá đường tấn công, lập kế hoạch nâng cấp hoặc thay thế, kiểm soát ngoại lệ và theo dõi cho tới khi loại bỏ. Bài học này tập trung vào việc nhận diện và giảm bề mặt tấn công do thành phần hết vòng đời trong phần mềm, hạ tầng, cloud, container, thiết bị và dịch vụ bên thứ ba.
+Managing EOL components must start with discovering all direct and transitive components, verifying support status from trusted sources, linking components to workloads and owners, evaluating attack paths, planning upgrades or replacements, controlling exceptions, and tracking through removal. This lesson focuses on identifying and reducing the attack surface introduced by end-of-life components across software, infrastructure, cloud, containers, devices, and third-party services.
 
-## 1. EOL, EOS và các mốc vòng đời
+## 1. EOL, EOS, and lifecycle milestones
 
-Nhà cung cấp dùng các thuật ngữ và mốc vòng đời khác nhau. Cần đọc định nghĩa trong chính sách hỗ trợ của từng sản phẩm thay vì giả định mọi nhãn có cùng ý nghĩa.
+Vendors use differing lifecycle terminology and milestones. Read definitions in each product's support policy rather than assuming all labels carry identical meaning.
 
-| Thuật ngữ | Ý nghĩa thường gặp | Tác động cần xác minh |
+| Term | Common meaning | Impact to verify |
 |---|---|---|
-| End of Life (EOL) | Sản phẩm kết thúc vòng đời hỗ trợ | Có thể ngừng bảo trì hoặc hỗ trợ |
-| End of Support (EOS) | Kết thúc hỗ trợ kỹ thuật hoặc bảo trì | Có thể không còn hỗ trợ chính thức |
-| End of Security Updates | Ngừng phát hành bản cập nhật bảo mật | Lỗ hổng mới có thể không được vá |
-| End of Maintenance | Ngừng sửa lỗi và cập nhật định kỳ | Lỗi mới có thể không được khắc phục |
-| End of Sale (EOSale) | Ngừng bán hoặc cấp license mới | Không nhất thiết đã ngừng hỗ trợ |
-| Extended Support | Giai đoạn hỗ trợ mở rộng | Có điều kiện, chi phí và phạm vi riêng |
-| Deprecated | Khuyến nghị ngừng dùng hoặc chuẩn bị loại bỏ | Có thể vẫn được hỗ trợ trong một thời gian |
-| Archived / Unmaintained | Dự án hoặc package không còn được duy trì | Không có cam kết sửa lỗi hoặc phát hành mới |
+| End of Life (EOL) | Product reaches end of support lifecycle | Maintenance or support may cease |
+| End of Support (EOS) | End of technical support or maintenance | Official support may end |
+| End of Security Updates | Discontinuation of security patches | New vulnerabilities may go unpatched |
+| End of Maintenance | Discontinuation of bug fixes and routine updates | New bugs may go unresolved |
+| End of Sale (EOSale) | Discontinuation of sales or new licenses | Does not necessarily mean support has ended |
+| Extended Support | Extended support phase | Carries separate terms, costs, and scope |
+| Deprecated | Recommended to stop using or slated for removal | May remain supported temporarily |
+| Archived / Unmaintained | Project or package no longer maintained | No commitment to fix bugs or issue releases |
 
-Phân biệt ngày ngừng bán với ngày ngừng cập nhật bảo mật. Một sản phẩm có thể không còn được bán nhưng vẫn được hỗ trợ; ngược lại, một package mã nguồn mở có thể không có ngày EOL chính thức nhưng maintainer đã ngừng hoạt động.
+Distinguish end-of-sale dates from end-of-security-update dates. A product may no longer be sold yet remain supported; conversely, an open-source package may lack an official EOL date while maintainers have become inactive.
 
-## 2. Vì sao thành phần EOL mở rộng attack surface?
+## 2. Why do EOL components expand the attack surface?
 
-Thành phần hết hỗ trợ có thể trở thành điểm yếu trong đường tấn công vì tổ chức khó khắc phục lỗ hổng hoặc nhận hỗ trợ khi có sự cố.
+Unsupported components can become weak links in attack paths because the organization struggles to remediate flaws or obtain incident support.
 
-Các rủi ro thường gặp:
+Common risks:
 
-- Lỗ hổng mới được công bố nhưng không có bản vá chính thức.
-- Package không được duy trì chứa dependency dễ bị tấn công hoặc bị chiếm namespace.
-- Runtime cũ không hỗ trợ cơ chế bảo mật hoặc giao thức mới.
-- Hệ điều hành không còn nhận security update.
-- Container base image chứa thư viện lỗi thời và CVE đã biết.
-- Firmware hoặc thiết bị không thể cập nhật an toàn.
-- Phiên bản database hoặc middleware cũ không được nhà cung cấp hỗ trợ.
-- Dịch vụ cloud hoặc API version bị ngừng hỗ trợ.
-- Công cụ build cũ không tạo được artifact có provenance hoặc chữ ký phù hợp.
-- Không còn advisory, tài liệu hoặc hỗ trợ điều tra từ vendor.
-- Tổ chức duy trì ngoại lệ lâu dài mà không có owner và ngày kết thúc.
-- Thành phần EOL bị bỏ sót trong SBOM hoặc inventory nên không được ưu tiên.
+- Newly disclosed vulnerabilities lack official patches.
+- Unmaintained packages contain vulnerable dependencies or face namespace takeover.
+- Legacy runtimes lack support for modern security mechanisms or protocols.
+- Operating systems stop receiving security updates.
+- Container base images contain outdated libraries and known CVEs.
+- Firmware or devices cannot be safely updated.
+- Legacy database or middleware versions lack vendor support.
+- Cloud services or API versions are retired.
+- Older build tools cannot emit artifacts with proper provenance or signatures.
+- Advisories, documentation, or investigation assistance from vendors cease.
+- Organizations maintain long-term exceptions without owners or end dates.
+- EOL components are missed in SBOMs or inventories and thus go unprioritized.
 
-EOL làm giảm khả năng khắc phục và tăng độ bất định. Mức rủi ro thực tế còn phụ thuộc component có được expose ra mạng, có xử lý dữ liệu không tin cậy, có quyền cao hay nằm trên đường build/deploy quan trọng hay không.
+EOL reduces remediation capability and increases uncertainty. Real risk also depends on whether the component is network-exposed, processes untrusted data, holds high privileges, or sits on critical build/deploy paths.
 
-## 3. Phạm vi thành phần cần theo dõi
+## 3. Scope of components to track
 
-Không chỉ ứng dụng production mới có rủi ro EOL. Cần kiểm kê toàn bộ thành phần có ảnh hưởng tới việc phát triển, build, phân phối, vận hành hoặc khôi phục hệ thống.
+Production applications are not the only source of EOL risk. Inventory every component influencing development, building, distribution, operation, or system recovery.
 
-Các nhóm chính:
+Key categories:
 
-- **Application dependencies:** thư viện trực tiếp và transitive, framework, SDK, plugin.
-- **Language runtime:** JDK, .NET, Node.js, Python, PHP, Ruby, Go toolchain và runtime tương ứng.
-- **Operating system:** server OS, desktop OS, appliance OS và Linux distribution.
-- **Container:** base image, runtime, sidecar, init image và image của agent.
-- **Build and CI/CD:** compiler, build tool, runner image, action/plugin, artifact repository.
-- **Infrastructure:** database, message broker, web server, reverse proxy, cache và storage engine.
-- **Cloud service:** API version, managed runtime, agent và service tier.
-- **Kubernetes ecosystem:** cluster version, node image, ingress, CNI, CSI, operator và Helm chart.
-- **Firmware and hardware:** router, firewall, switch, hypervisor, BMC, IoT và thiết bị chuyên dụng.
-- **Third-party product:** commercial software, SaaS connector, security agent và integration platform.
-- **Developer tooling:** IDE plugin, package manager, local runtime và signing utility.
+- **Application dependencies:** direct and transitive libraries, frameworks, SDKs, plugins.
+- **Language runtimes:** JDK, .NET, Node.js, Python, PHP, Ruby, Go toolchains and corresponding runtimes.
+- **Operating systems:** server OS, desktop OS, appliance OS, and Linux distributions.
+- **Containers:** base images, runtimes, sidecars, init images, and agent images.
+- **Build and CI/CD:** compilers, build tools, runner images, actions/plugins, artifact repositories.
+- **Infrastructure:** databases, message brokers, web servers, reverse proxies, caches, and storage engines.
+- **Cloud services:** API versions, managed runtimes, agents, and service tiers.
+- **Kubernetes ecosystem:** cluster versions, node images, ingress, CNI, CSI, operators, and Helm charts.
+- **Firmware and hardware:** routers, firewalls, switches, hypervisors, BMCs, IoT, and specialized devices.
+- **Third-party products:** commercial software, SaaS connectors, security agents, and integration platforms.
+- **Developer tooling:** IDE plugins, package managers, local runtimes, and signing utilities.
 
-Thành phần trong môi trường build hoặc quản trị có thể có quyền cao dù không chạy trực tiếp trong production. Đưa chúng vào inventory để tránh tạo điểm mù trong chuỗi cung ứng.
+Components in build or administration environments can hold elevated privileges even without running directly in production. Include them in the inventory to avoid supply chain blind spots.
 
-## 4. Xác định trạng thái hỗ trợ đáng tin cậy
+## 4. Determining reliable support status
 
-Không suy ra EOL chỉ từ số phiên bản hoặc kết quả tìm kiếm. Cần ghi nhận nguồn và thời điểm xác minh.
+Do not infer EOL solely from version numbers or search results. Record sources and verification timestamps.
 
-Nguồn nên ưu tiên:
+Prioritized sources:
 
-1. Lifecycle/support policy chính thức của vendor.
-2. Security advisory hoặc release announcement của maintainer.
-3. Repository chính thức và release metadata.
-4. Package registry hoặc distribution support matrix.
-5. Hợp đồng hỗ trợ, subscription và thông báo trực tiếp từ vendor.
-6. SBOM, scanner hoặc inventory tool như tín hiệu phát hiện ban đầu.
+1. Official vendor lifecycle/support policies.
+2. Maintainer security advisories or release announcements.
+3. Official repositories and release metadata.
+4. Package registries or distribution support matrices.
+5. Support contracts, subscriptions, and direct vendor notices.
+6. SBOMs, scanners, or inventory tools as initial discovery signals.
 
-Với package mã nguồn mở, kiểm tra release gần nhất, maintainer activity, repository archived status, issue/security policy và thông báo từ ecosystem. Không dùng số ngày kể từ lần phát hành cuối làm bằng chứng duy nhất: package ổn định có thể ít cần release, còn dự án hoạt động có thể vẫn không hỗ trợ nhánh đang dùng.
+For open-source packages, check recent releases, maintainer activity, repository archived status, issue/security policies, and ecosystem announcements. Do not use days since last release as sole evidence: a stable library may need few releases, while an active project may still no longer support the branch in use.
 
-Ghi lại:
+Record:
 
-- Product và component name.
-- Vendor hoặc maintainer.
-- Phiên bản và edition.
-- Mốc EOL/EOS hoặc support window.
-- Phạm vi hỗ trợ còn lại.
-- URL hoặc tài liệu nguồn chính thức.
-- Ngày xác minh và người xác minh.
-- Hợp đồng hoặc extended support nếu có.
-- Mức độ tin cậy và điểm chưa rõ.
+- Product and component name.
+- Vendor or maintainer.
+- Version and edition.
+- Verified EOL/EOS date or support window.
+- Remaining support scope.
+- Official source URL or document.
+- Verification date and verifier.
+- Contracts or extended support if applicable.
+- Confidence level and uncertainties.
 
-## 5. Inventory và dependency graph
+## 5. Inventory and dependency graphs
 
-Inventory cần liên kết component với nơi sử dụng và đường phụ thuộc. Một package có thể được dùng trong nhiều ứng dụng; một ứng dụng có thể phụ thuộc vào nhiều runtime và base image.
+The inventory must link components to usage locations and dependency paths. One package can serve multiple applications; one application can depend on multiple runtimes and base images.
 
-Nguồn dữ liệu:
+Data sources:
 
-- SBOM của build artifact.
-- Package manager lockfile và manifest.
-- Container image metadata và digest.
-- Host inventory, endpoint management và CMDB.
-- Cloud asset inventory và service catalog.
-- Kubernetes workload, node image và operator catalog.
-- CI/CD runner, build image và pipeline definition.
-- Firmware inventory và device management.
-- Vendor contract và subscription register.
-- Vulnerability scanner và endpoint detection inventory.
+- Build artifact SBOMs.
+- Package manager lockfiles and manifests.
+- Container image metadata and digests.
+- Host inventories, endpoint management, and CMDBs.
+- Cloud asset inventories and service catalogs.
+- Kubernetes workloads, node images, and operator catalogs.
+- CI/CD runners, build images, and pipeline definitions.
+- Firmware inventories and device management.
+- Vendor contracts and subscription registers.
+- Vulnerability scanners and endpoint detection inventories.
 
-Trường inventory nên gồm:
+Inventory fields should include:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Component ID | Định danh ổn định |
-| Name / ecosystem | Tên package, product hoặc service |
-| Vendor / maintainer | Nhà cung cấp hoặc maintainer |
-| Version / edition | Phiên bản và edition đang dùng |
+| Component ID | Stable identifier |
+| Name / ecosystem | Package, product, or service name |
+| Vendor / maintainer | Vendor or maintainer |
+| Version / edition | Active version and edition |
 | Component type | Library, runtime, OS, image, firmware, SaaS |
-| Direct / transitive | Phụ thuộc trực tiếp hay bắc cầu |
-| EOL / EOS date | Mốc kết thúc hỗ trợ đã xác minh |
+| Direct / transitive | Direct or transitive dependency |
+| EOL / EOS date | Verified end-of-support milestone |
 | Support status | Supported, extended, EOL, unknown |
-| Workload / asset | Ứng dụng, host, image, device hoặc service |
+| Workload / asset | Application, host, image, device, or service |
 | Environment | Production, staging, development, recovery |
-| Exposure | Public, internal, isolated hoặc offline |
-| Data / privilege | Dữ liệu và quyền component có thể truy cập |
-| Owner | Nhóm chịu trách nhiệm |
-| Dependency path | Chuỗi phụ thuộc hoặc parent component |
-| Replacement | Phiên bản hoặc sản phẩm thay thế |
-| Exception | Mã ngoại lệ và expiry |
-| Evidence date | Ngày cập nhật bằng chứng |
+| Exposure | Public, internal, isolated, or offline |
+| Data / privilege | Data and privileges accessible to the component |
+| Owner | Accountable team |
+| Dependency path | Dependency chain or parent component |
+| Replacement | Target replacement version or product |
+| Exception | Exception ID and expiry |
+| Evidence date | Evidence update timestamp |
 
-Không lưu credential hoặc dữ liệu nhạy cảm trong inventory. Dùng component identifier, version, digest và asset reference.
+Do not store credentials or sensitive data in the inventory. Use component identifiers, versions, digests, and asset references.
 
-### 5.1. Direct và transitive dependency
+### 5.1. Direct and transitive dependencies
 
-Dependency trực tiếp được khai báo bởi ứng dụng. Dependency bắc cầu được kéo vào thông qua dependency khác. Một package EOL có thể không xuất hiện trong manifest cấp cao nhưng vẫn nằm trong dependency tree.
+Direct dependencies are declared by the application. Transitive dependencies are pulled in through other dependencies. An EOL package may be absent from top-level manifests yet remain present in the dependency tree.
 
-Cần phân tích:
+Analyze:
 
-- Dependency path và parent package.
-- Version được resolve thực tế từ lockfile.
-- Platform-specific hoặc optional dependency.
-- Dependency được vendored hoặc đóng gói sẵn.
-- Library được copy trực tiếp vào source tree.
-- Dependency chỉ dùng ở build/test hay có mặt trong runtime.
-- Version khác nhau giữa các artifact hoặc environment.
+- Dependency paths and parent packages.
+- Actual resolved versions from lockfiles.
+- Platform-specific or optional dependencies.
+- Vendored or pre-packaged dependencies.
+- Libraries copied directly into the source tree.
+- Whether dependencies are build/test-only or present at runtime.
+- Version differences across artifacts or environments.
 
-Không chỉ quét manifest; đối chiếu SBOM của artifact đã build để tìm thành phần thực sự được phân phối.
+Do not scan manifests alone; reconcile SBOMs of built artifacts to discover components actually distributed.
 
-## 6. SBOM và dữ liệu vòng đời
+## 6. SBOMs and lifecycle data
 
-SBOM cung cấp danh sách component, version và quan hệ phụ thuộc tại một thời điểm. Nó là đầu vào quan trọng để phát hiện EOL nhưng không tự chứng minh trạng thái hỗ trợ hiện tại.
+An SBOM lists components, versions, and dependency relationships at a point in time. It is a critical input for detecting EOL, though it does not independently certify current support status.
 
-Sử dụng SBOM cần:
+Using SBOMs requires:
 
-- Tạo từ artifact thực tế hoặc build process có thể truy vết.
-- Gắn SBOM với artifact digest.
-- Ghi ecosystem, package URL (PURL), version và supplier khi có.
-- Bao gồm dependency bắc cầu và component được vendored.
-- Lưu thời điểm tạo và công cụ tạo.
-- Cập nhật khi rebuild hoặc thay đổi dependency.
-- Đối chiếu với vendor lifecycle feed và advisory.
-- Phát hiện component không có version hoặc supplier rõ ràng.
-- Lưu lịch sử SBOM để so sánh drift.
+- Generating from real artifacts or traceable build processes.
+- Binding SBOMs to artifact digests.
+- Recording ecosystems, package URLs (PURLs), versions, and suppliers where available.
+- Including transitive dependencies and vendored components.
+- Storing generation timestamp and generator tool.
+- Updating upon rebuilds or dependency changes.
+- Reconciling against vendor lifecycle feeds and advisories.
+- Flagging components lacking clear versions or suppliers.
+- Retaining SBOM history to compare drift.
 
-SBOM cũ có thể bỏ sót component được thêm sau đó hoặc tiếp tục liệt kê component đã bị loại bỏ. Vì vậy, cần dùng SBOM gắn với đúng artifact digest và có thời điểm rõ ràng.
+Stale SBOMs can miss newly added components or continue listing removed ones. Always use SBOMs bound to exact artifact digests with clear timestamps.
 
-## 7. Phân biệt EOL với lỗ hổng đã biết
+## 7. Distinguishing EOL from known vulnerabilities
 
-EOL và vulnerability là hai thuộc tính khác nhau:
+EOL and vulnerabilities are distinct properties:
 
-- Component có thể còn được hỗ trợ nhưng chứa CVE cần vá.
-- Component có thể EOL nhưng chưa có CVE đã biết.
-- Component EOL có CVE đã được công bố nhưng không còn bản vá.
-- Component có thể được hỗ trợ mở rộng và nhận bản vá theo hợp đồng.
-- Component có thể không còn được vendor hỗ trợ nhưng tổ chức có fork hoặc backport được duy trì riêng.
+- A component may remain supported yet contain a CVE requiring patching.
+- A component may be EOL yet have no currently known CVEs.
+- An EOL component may have a disclosed CVE with no patch available.
+- A component may be under extended support receiving contracted patches.
+- A component may lack vendor support while the organization maintains an owned fork or backports.
 
-Không dùng trạng thái EOL để thay thế vulnerability assessment. Cũng không bỏ qua EOL chỉ vì scanner hiện không tìm thấy CVE.
+Do not use EOL status as a substitute for vulnerability assessment. Nor should EOL be ignored merely because scanners currently detect no CVEs.
 
-Đánh giá cần kết hợp trạng thái hỗ trợ, CVE/advisory, khả năng khai thác, exposure, privilege, dữ liệu và dependency path.
+Assessments must combine support status, CVEs/advisories, exploitability, exposure, privileges, data, and dependency paths.
 
-## 8. Ưu tiên rủi ro và tác động
+## 8. Prioritizing risk and impact
 
-Không phải mọi component EOL đều cần xử lý cùng một thời hạn. Ưu tiên dựa trên tác động và khả năng giảm rủi ro.
+Not all EOL components share the same remediation deadline. Prioritize by impact and risk-reduction options.
 
-Các yếu tố:
+Factors:
 
-- Component có được expose trực tiếp ra Internet không?
-- Có xử lý input từ người dùng hoặc đối tác không?
-- Có quyền truy cập dữ liệu nhạy cảm hoặc credential không?
-- Có chạy với quyền admin/root hoặc trong control plane không?
-- Có CVE đang bị khai thác hoặc exploit công khai không?
-- Vendor còn phát hành bản vá không?
-- Component có nằm trong build/sign/deploy chain không?
-- Có thể cô lập hoặc tắt tính năng không?
-- Có bản thay thế tương thích không?
-- Số workload, tenant và hệ thống phụ thuộc.
-- Khả năng khôi phục nếu nâng cấp thất bại.
+- Is the component directly exposed to the Internet?
+- Does it process user or partner input?
+- Does it hold access to sensitive data or credentials?
+- Does it execute with admin/root privileges or in control planes?
+- Are there actively exploited CVEs or public exploits?
+- Does the vendor still release patches?
+- Does the component sit inside build/sign/deploy chains?
+- Can it be isolated or have features disabled?
+- Is a compatible replacement available?
+- Number of dependent workloads, tenants, and systems.
+- Recoverability if an upgrade fails.
 
-Ví dụ phân loại:
+Example classification:
 
-| Mức ưu tiên | Dấu hiệu | Hướng xử lý |
+| Priority | Indicators | Remediation direction |
 |---|---|---|
-| Khẩn cấp | Public-facing, quyền cao, CVE đang bị khai thác hoặc không có biện pháp bảo vệ | Cô lập/giảm exposure và thay thế ngay theo incident/change process |
-| Cao | Production, dữ liệu nhạy cảm, EOL và có lỗ hổng nghiêm trọng hoặc dependency quan trọng | Lập kế hoạch khắc phục ưu tiên với owner và deadline ngắn |
-| Trung bình | Internal hoặc scope hạn chế, chưa có exploit phù hợp, có kiểm soát bù trừ | Lập migration plan, theo dõi và review định kỳ |
-| Thấp có điều kiện | Không chạy, artifact lưu trữ hoặc môi trường isolated có biện pháp bảo vệ | Xác minh không còn sử dụng và lên lịch loại bỏ |
+| Emergency | Public-facing, high privilege, actively exploited CVE, or lacking defenses | Isolate/reduce exposure and replace immediately per incident/change process |
+| High | Production, sensitive data, EOL with critical flaws or key dependency | Plan prioritized remediation with owner and short deadline |
+| Medium | Internal or limited scope, no suitable exploit yet, compensating controls present | Build migration plan, monitor, and review periodically |
+| Conditional low | Inactive, archived artifact, or isolated environment with protections | Confirm disuse and schedule removal |
 
-Bảng này là khung phân loại, không phải SLA cố định. Tổ chức cần ánh xạ vào risk appetite và quy trình incident/change của mình.
+This table is a classification framework, not a fixed SLA. Organizations must map it to their risk appetite and incident/change workflows.
 
-## 9. Xác định đường tấn công tới component EOL
+## 9. Identifying attack paths to EOL components
 
-Một component EOL trở nên đáng lo khi attacker có đường tới nó hoặc có thể dùng nó để tiến sâu hơn.
+An EOL component becomes concerning when attackers have a path to reach it or leverage it to pivot deeper.
 
-Xây dựng attack path:
+Constructing attack paths:
 
-1. Xác định điểm vào: request, file import, package feed, API, network port hoặc admin interface.
-2. Xác định component EOL xử lý dữ liệu hoặc thực thi code ở đâu.
-3. Kiểm tra quyền của process và credential có thể truy cập.
-4. Xác định dữ liệu, service account và network path liên quan.
-5. Xem component có thể ảnh hưởng build, deployment hoặc trust policy không.
-6. Xác định các lớp kiểm soát còn lại: segmentation, WAF, sandbox, EDR, egress policy.
-7. Ước lượng tác động nếu component bị khai thác.
-8. Xác định cách containment trước khi thay thế.
+1. Identify entry points: requests, file imports, package feeds, APIs, network ports, or admin interfaces.
+2. Locate where the EOL component processes data or executes code.
+3. Inspect process privileges and accessible credentials.
+4. Identify related data, service accounts, and network paths.
+5. Determine whether the component can affect builds, deployments, or trust policies.
+6. Identify remaining control layers: segmentation, WAF, sandboxes, EDR, egress policies.
+7. Estimate impact if the component is exploited.
+8. Determine containment before replacement.
 
 ~~~mermaid
 flowchart LR
@@ -234,245 +234,245 @@ flowchart LR
     G[Segmentation / policy / monitoring] -. reduces .-> C
 ~~~
 
-Attack path giúp ưu tiên component có khả năng dẫn tới tài sản quan trọng. Không chỉ đếm số package EOL; cần biết package nào nằm trên đường xử lý input không tin cậy hoặc có quyền cao.
+Attack paths prioritize components capable of leading to critical assets. Do not merely count EOL packages; identify which packages process untrusted inputs or hold elevated privileges.
 
-## 10. EOL trong ứng dụng và thư viện
+## 10. EOL in applications and libraries
 
-Với application dependency, cần xác định package đang được sử dụng ở runtime hay chỉ ở build/test.
+For application dependencies, determine whether a package is used at runtime or solely during build/testing.
 
-Kiểm tra:
+Check:
 
-- Version được lock và version được đóng gói thực tế.
-- Dependency trực tiếp và bắc cầu.
-- Package có được vendored hoặc fork không.
-- Repository upstream còn hoạt động không.
-- Có security advisory hoặc bản vá riêng không.
-- API thay đổi giữa phiên bản được hỗ trợ.
-- Package có thể thay bằng thư viện khác không.
-- Test coverage và contract compatibility.
-- License và nghĩa vụ khi fork hoặc thay thế.
-- Các service khác có dùng chung package không.
+- Locked version vs. actually packaged version.
+- Direct and transitive dependencies.
+- Whether the package is vendored or forked.
+- Whether upstream repositories remain active.
+- Whether custom security advisories or patches exist.
+- API changes across supported versions.
+- Whether the package can be swapped for another library.
+- Test coverage and contract compatibility.
+- Licenses and obligations when forking or replacing.
+- Whether other services share the package.
 
-Không nâng cấp chỉ dựa trên việc đổi version trong manifest. Kiểm tra transitive dependency, lockfile, runtime behavior, serialization format và dữ liệu lưu trữ.
+Do not upgrade merely by changing a manifest version. Inspect transitive dependencies, lockfiles, runtime behavior, serialization formats, and stored data.
 
-## 11. EOL của language runtime và framework
+## 11. EOL of language runtimes and frameworks
 
-Runtime hết hỗ trợ có thể khiến toàn bộ ứng dụng mất khả năng nhận bản vá cho lỗi trong interpreter, VM, standard library hoặc framework.
+Unsupported runtimes can leave entire applications without patches for flaws in interpreters, VMs, standard libraries, or frameworks.
 
-Ví dụ nhóm cần theo dõi:
+Example groups to monitor:
 
-- Java/JDK và application server.
-- .NET runtime và framework.
-- Node.js và package ecosystem.
-- Python interpreter và framework.
-- PHP runtime và extension.
-- Ruby runtime và framework.
-- Go toolchain và standard library.
-- Web framework, ORM và application server.
+- Java/JDK and application servers.
+- .NET runtimes and frameworks.
+- Node.js and package ecosystems.
+- Python interpreters and frameworks.
+- PHP runtimes and extensions.
+- Ruby runtimes and frameworks.
+- Go toolchains and standard libraries.
+- Web frameworks, ORMs, and application servers.
 
-Lập kế hoạch nâng cấp theo compatibility matrix của framework và dependency. Một framework cũ có thể chỉ hỗ trợ runtime cũ; nâng runtime đơn lẻ có thể làm ứng dụng lỗi hoặc thay đổi hành vi bảo mật. Kiểm tra TLS defaults, certificate handling, parser behavior, serialization, cryptographic provider và logging.
+Plan upgrades against framework and dependency compatibility matrices. Older frameworks may support only older runtimes; upgrading a runtime alone can break applications or alter security behaviors. Check TLS defaults, certificate handling, parser behaviors, serialization, cryptographic providers, and logging.
 
-## 12. EOL của hệ điều hành và máy chủ
+## 12. EOL of operating systems and hosts
 
-OS hết hỗ trợ làm giảm khả năng vá kernel, system library, package manager và service nền.
+Unsupported OS versions impair patching for kernels, system libraries, package managers, and base services.
 
-Inventory cần gồm:
+Inventory must include:
 
-- OS distribution và release.
-- Kernel version và support channel.
-- Edition, subscription và extended support.
-- Installed package và repository nguồn.
-- Server role và network exposure.
-- Host identity, privilege và dữ liệu.
-- Backup, recovery và compatibility dependency.
-- Application/vendor certification.
+- OS distribution and release.
+- Kernel version and support channel.
+- Edition, subscription, and extended support.
+- Installed packages and source repositories.
+- Server role and network exposure.
+- Host identity, privileges, and data.
+- Backups, recovery, and compatibility dependencies.
+- Application/vendor certifications.
 
-Ưu tiên thay thế server public-facing, domain controller, management node, build runner và host chứa dữ liệu nhạy cảm. Nếu chưa thể nâng cấp, giảm network exposure, tắt service không cần thiết, cô lập workload và tăng giám sát trong thời gian có ngoại lệ.
+Prioritize replacing public-facing servers, domain controllers, management nodes, build runners, and hosts holding sensitive data. When immediate upgrades are impossible, reduce network exposure, disable unneeded services, isolate workloads, and heighten monitoring during the exception window.
 
-Không coi việc thay kernel hoặc cài package riêng lẻ là bằng chứng OS đã được hỗ trợ. Cần xác minh support status của toàn distribution và kênh cập nhật.
+Do not treat replacing a kernel or installing individual packages as proof an OS is supported. Verify support status of the entire distribution and update channel.
 
-## 13. EOL của container base image và image layer
+## 13. EOL of container base images and image layers
 
-Container image có thể giữ lại package EOL dù ứng dụng đã được cập nhật. Base image cũ thường kéo theo OS package, runtime, CA bundle, shell và thư viện hệ thống không còn được duy trì.
+Container images can retain EOL packages even after application updates. Older base images frequently carry unmaintained OS packages, runtimes, CA bundles, shells, and system libraries.
 
-Kiểm soát:
+Controls:
 
-- Dùng base image còn hỗ trợ từ registry tin cậy.
-- Pin image bằng digest và theo dõi lifecycle của tag/version.
-- Quét cả base layer và application layer.
-- Xác minh image thực tế được triển khai, không chỉ Dockerfile.
-- Rebuild định kỳ để nhận bản vá mới.
-- Loại bỏ package, shell và tool không cần trong runtime image.
-- Tách build image khỏi runtime image.
-- Theo dõi multi-architecture manifest và từng platform digest.
-- Cập nhật image của sidecar, init container và agent.
-- Ký lại artifact và cập nhật provenance sau rebuild.
+- Use supported base images from trusted registries.
+- Pin images by digest and track tag/version lifecycles.
+- Scan both base layers and application layers.
+- Verify actually deployed images, not only Dockerfiles.
+- Rebuild periodically to pick up new patches.
+- Strip unnecessary packages, shells, and tools from runtime images.
+- Separate build images from runtime images.
+- Track multi-architecture manifests and individual platform digests.
+- Update sidecar, init container, and agent images.
+- Re-sign artifacts and update provenance after rebuilds.
 
-Không chỉ đổi tag sang phiên bản mới rồi giả định image đã sạch. Đọc SBOM và scan kết quả trên digest mới; kiểm tra package EOL còn sót trong layer.
+Do not merely swap a tag to a newer version and assume the image is clean. Inspect SBOMs and scan results on the new digest; check for lingering EOL packages in layers.
 
-## 14. EOL của CI/CD tool, runner và build dependency
+## 14. EOL of CI/CD tools, runners, and build dependencies
 
-Build system có thể truy cập source code, package registry, signing service, deployment credential và secret. Một runner hoặc plugin EOL có thể trở thành đường chiếm quyền chuỗi cung ứng.
+Build systems can access source code, package registries, signing services, deployment credentials, and secrets. An EOL runner or plugin can become a supply chain takeover vector.
 
-Kiểm tra:
+Check:
 
-- CI server và agent version.
-- Runner OS/image.
-- Build tool, compiler và plugin.
-- Git client và credential helper.
-- Package manager và registry client.
-- Pipeline action, task và extension.
-- Artifact repository và signing integration.
-- Runner privilege, isolation và network egress.
-- Support status của hosted/self-hosted runner.
-- Khả năng tái tạo build sau khi nâng cấp.
+- CI server and agent versions.
+- Runner OS/images.
+- Build tools, compilers, and plugins.
+- Git clients and credential helpers.
+- Package managers and registry clients.
+- Pipeline actions, tasks, and extensions.
+- Artifact repositories and signing integrations.
+- Runner privileges, isolation, and network egress.
+- Support status of hosted/self-hosted runners.
+- Build reproducibility following upgrades.
 
-Tách runner không tin cậy khỏi release runner. Không để pipeline chạy trên agent EOL có thể đọc signing key hoặc production credential. Nếu runner không thể vá, dừng quyền ký/phát hành trên runner đó cho tới khi có biện pháp được phê duyệt.
+Separate untrusted runners from release runners. Never run pipelines on EOL agents capable of reading signing keys or production credentials. If a runner cannot be patched, halt signing/publishing permissions on it until approved measures are implemented.
 
-## 15. EOL của database, broker và middleware
+## 15. EOL of databases, brokers, and middleware
 
-Database, message broker, cache, web server, reverse proxy và middleware thường xử lý dữ liệu hoặc kết nối quan trọng.
+Databases, message brokers, caches, web servers, reverse proxies, and middleware typically handle critical data or connections.
 
-Rà soát:
+Review:
 
-- Version server và client.
-- Protocol và TLS version.
-- Authentication plugin.
-- Extension, module và connector.
-- Replication và failover.
-- Backup format và restore compatibility.
-- Driver/ORM của ứng dụng.
-- Vendor support matrix.
-- Data migration và schema compatibility.
-- Consumer/producer phụ thuộc vào version.
+- Server and client versions.
+- Protocol and TLS versions.
+- Authentication plugins.
+- Extensions, modules, and connectors.
+- Replication and failover.
+- Backup formats and restore compatibility.
+- Application drivers/ORMs.
+- Vendor support matrices.
+- Data migrations and schema compatibility.
+- Consumers/producers dependent on versions.
 
-Nâng cấp cần kiểm thử cả dữ liệu, replication, failover, client compatibility và rollback. Với broker, kiểm tra protocol compatibility, message format, ordering và retention. Với database, kiểm tra collation, index, query plan, encryption và restore path.
+Upgrades must test data, replication, failover, client compatibility, and rollbacks. For brokers, inspect protocol compatibility, message formats, ordering, and retention. For databases, inspect collations, indexes, query plans, encryption, and restore paths.
 
-## 16. EOL của cloud service và API version
+## 16. EOL of cloud services and API versions
 
-Managed service có thể được vendor cập nhật hoặc ngừng một API version, runtime, agent hoặc feature. Tổ chức không kiểm soát trực tiếp host nhưng vẫn chịu trách nhiệm về compatibility và migration.
+Managed services may have API versions, runtimes, agents, or features updated or retired by vendors. Organizations do not directly control hosts yet remain accountable for compatibility and migration.
 
-Theo dõi:
+Track:
 
-- Cloud provider lifecycle notice.
-- API version và deprecation schedule.
-- Managed runtime version.
-- Database engine version.
-- Kubernetes control plane và node image.
-- Agent, extension và connector.
+- Cloud provider lifecycle notices.
+- API versions and deprecation schedules.
+- Managed runtime versions.
+- Database engine versions.
+- Kubernetes control planes and node images.
+- Agents, extensions, and connectors.
 - Region-specific availability.
-- Service tier và extended support terms.
-- SDK/CLI version và authentication behavior.
-- Migration deadline và service dependency.
+- Service tiers and extended support terms.
+- SDK/CLI versions and authentication behaviors.
+- Migration deadlines and service dependencies.
 
-Không giả định managed service luôn tự động cập nhật. Xác định trách nhiệm giữa provider và customer trong shared responsibility model. Lập kế hoạch migration trước khi API hoặc runtime bị ngừng.
+Do not assume managed services always upgrade automatically. Clarify provider vs. customer duties under the shared responsibility model. Plan migrations before APIs or runtimes are retired.
 
-## 17. EOL của firmware, appliance và thiết bị
+## 17. EOL of firmware, appliances, and devices
 
-Thiết bị mạng, firewall, hypervisor, BMC, storage appliance, camera, IoT và thiết bị công nghiệp có thể tiếp tục hoạt động lâu sau khi vendor ngừng hỗ trợ.
+Network devices, firewalls, hypervisors, BMCs, storage appliances, cameras, IoT, and industrial gear can operate long after vendors cease support.
 
-Rà soát:
+Review:
 
-- Model, hardware revision và firmware version.
+- Models, hardware revisions, and firmware versions.
 - Vendor support status.
-- Firmware signing và update channel.
+- Firmware signing and update channels.
 - Management interface exposure.
-- Default credential và account lifecycle.
+- Default credentials and account lifecycles.
 - Network segmentation.
-- Remote access và vendor support tunnel.
-- Backup cấu hình và recovery.
-- Thay thế vật lý, lead time và spare device.
-- Khả năng tương thích với giao thức hoặc thiết bị khác.
+- Remote access and vendor support tunnels.
+- Configuration backups and recovery.
+- Physical replacement, lead times, and spare devices.
+- Compatibility with other protocols or devices.
 
-Thiết bị không thể cập nhật cần được cô lập ở network segment phù hợp, giới hạn management access, tắt giao thức không cần và theo dõi hành vi. Đối với thiết bị safety-critical hoặc OT, migration phải phối hợp owner vận hành và quy trình an toàn, tránh thay đổi ngoài cửa sổ bảo trì.
+Devices that cannot be updated must be isolated in appropriate network segments, with restricted management access, unnecessary protocols disabled, and monitored behaviors. For safety-critical or OT gear, coordinate migrations with operational owners and safety procedures, avoiding changes outside maintenance windows.
 
-## 18. EOL của SaaS, plugin và dịch vụ bên thứ ba
+## 18. EOL of SaaS, plugins, and third-party services
 
-Một SaaS integration hoặc plugin có thể bị ngừng hỗ trợ, thay đổi API hoặc chuyển sang phiên bản mới có semantics khác.
+SaaS integrations or plugins can be retired, alter APIs, or transition to versions with differing semantics.
 
-Theo dõi:
+Track:
 
-- Vendor lifecycle notice và hợp đồng.
-- API endpoint/version và authentication method.
-- Plugin/connector version.
-- OAuth scope và service account.
-- Data export và deletion capability.
-- Subprocessor và data residency.
-- Support SLA và incident communication.
-- Replacement provider và migration path.
-- Token, webhook và callback đang hoạt động.
-- Dữ liệu còn lưu sau khi contract kết thúc.
+- Vendor lifecycle notices and contracts.
+- API endpoints/versions and authentication methods.
+- Plugin/connector versions.
+- OAuth scopes and service accounts.
+- Data export and deletion capabilities.
+- Subprocessors and data residency.
+- Support SLAs and incident communication.
+- Replacement providers and migration paths.
+- Active tokens, webhooks, and callbacks.
+- Data retained after contract termination.
 
-Khi ngừng dùng dịch vụ, thu hồi token, certificate, webhook secret và network allowlist; xác minh dữ liệu được export hoặc xóa theo yêu cầu hợp đồng. Không chỉ gỡ connector khỏi UI mà bỏ credential còn hiệu lực.
+When retiring a service, revoke tokens, certificates, webhook secrets, and network allowlists; verify data is exported or deleted per contract terms. Never merely remove the connector from the UI while leaving active credentials behind.
 
-## 19. Kế hoạch nâng cấp và thay thế
+## 19. Upgrade and replacement planning
 
-Mục tiêu là đưa workload về component còn được hỗ trợ mà vẫn giữ integrity, availability và compatibility.
+The objective is moving workloads onto supported components while preserving integrity, availability, and compatibility.
 
-Quy trình đề xuất:
+Recommended workflow:
 
-1. Xác định owner, workload và dependency path.
-2. Xác minh mốc EOL và phạm vi hỗ trợ.
-3. Đánh giá vulnerability, exposure và tác động.
-4. Chọn phiên bản được hỗ trợ hoặc sản phẩm thay thế.
-5. Đọc migration guide và breaking changes.
-6. Kiểm tra license, support contract và vendor certification.
-7. Lập test plan, data backup và rollback/restore plan.
-8. Nâng cấp trong development và staging.
-9. Kiểm tra security behavior và integration.
-10. Triển khai theo canary hoặc phased rollout.
-11. Xác minh artifact, runtime và inventory sau thay đổi.
-12. Gỡ component cũ, credential và exception.
-13. Cập nhật SBOM, CMDB, service catalog và lifecycle register.
+1. Identify owners, workloads, and dependency paths.
+2. Verify EOL dates and support scope.
+3. Evaluate vulnerabilities, exposure, and impact.
+4. Select supported versions or replacement products.
+5. Read migration guides and breaking changes.
+6. Check licenses, support contracts, and vendor certifications.
+7. Build test plans, data backups, and rollback/restore plans.
+8. Upgrade in development and staging.
+9. Test security behavior and integrations.
+10. Deploy via canary or phased rollouts.
+11. Verify post-change artifacts, runtimes, and inventories.
+12. Remove legacy components, credentials, and exceptions.
+13. Update SBOMs, CMDBs, service catalogs, and lifecycle registers.
 
-Nếu không thể nâng cấp trực tiếp, có thể dùng intermediate supported release hoặc thay thế theo từng service. Không kéo dài nhánh trung gian vượt support window mà không cập nhật kế hoạch.
+If direct upgrades are blocked, use intermediate supported releases or replace per service. Never extend intermediate branches past their support windows without updating plans.
 
-## 20. Đánh giá compatibility và kiểm thử migration
+## 20. Evaluating compatibility and testing migrations
 
-Một bản nâng cấp có thể thay đổi API, ABI, protocol, data format hoặc security default. Kiểm thử cần tập trung vào hành vi quan trọng của workload.
+Upgrades can alter APIs, ABIs, protocols, data formats, or security defaults. Testing should focus on critical workload behaviors.
 
-Ma trận cần xem xét:
+Matrix to examine:
 
-| Nhóm kiểm thử | Nội dung |
+| Test category | Content |
 |---|---|
-| Functional | Chức năng và business flow |
-| Compatibility | API, ABI, protocol và client version |
-| Data | Migration, encoding, schema và integrity |
-| Security | Authentication, authorization, TLS, crypto và parser |
-| Performance | Latency, throughput và resource usage |
-| Resilience | Failover, restart, retry và recovery |
-| Observability | Log, metric, trace và alert |
-| Supply chain | SBOM, signature, provenance và artifact digest |
-| Rollback | Khả năng quay lại trạng thái được hỗ trợ |
-| Operations | Runbook, monitoring và owner readiness |
+| Functional | Core functions and business flows |
+| Compatibility | APIs, ABIs, protocols, and client versions |
+| Data | Migrations, encodings, schemas, and integrity |
+| Security | Authentication, authorization, TLS, crypto, and parsers |
+| Performance | Latency, throughput, and resource usage |
+| Resilience | Failover, restarts, retries, and recovery |
+| Observability | Logs, metrics, traces, and alerts |
+| Supply chain | SBOM, signatures, provenance, and artifact digests |
+| Rollback | Ability to revert to a supported state |
+| Operations | Runbooks, monitoring, and owner readiness |
 
-Không chỉ chạy unit test. Cần integration test trên môi trường tương tự production, dùng dữ liệu giả lập hoặc đã được bảo vệ và xác minh đường triển khai thực tế.
+Do not run only unit tests. Run integration tests in production-like environments using synthetic or protected data and verify real deployment paths.
 
-## 21. Biện pháp bù trừ khi chưa thể thay thế
+## 21. Compensating controls when replacement is delayed
 
-Có trường hợp legacy system không thể nâng cấp ngay do vendor dependency, thiết bị chuyên dụng, regulatory validation hoặc downtime constraints. Khi đó, biện pháp bù trừ giúp giảm rủi ro trong một thời gian giới hạn.
+Legacy systems sometimes cannot upgrade immediately due to vendor dependencies, specialized equipment, regulatory validation, or downtime constraints. Compensating controls reduce risk for a bounded duration.
 
-Có thể áp dụng:
+Applicable measures:
 
-- Cô lập network và chỉ cho phép nguồn/đích cần thiết.
-- Đưa workload sau gateway, reverse proxy hoặc WAF phù hợp.
-- Tắt service, protocol, plugin và port không cần.
-- Giảm quyền process, service account và credential.
-- Chặn egress không cần thiết.
-- Tăng giám sát endpoint, file integrity và network behavior.
-- Dùng virtual patching khi phù hợp và đã kiểm thử.
-- Giới hạn dữ liệu nhạy cảm mà component được truy cập.
-- Tách workload khỏi hệ thống trọng yếu.
-- Backup và kiểm thử restore.
-- Dùng application allowlisting hoặc sandbox nếu tương thích.
+- Network isolation allowing only necessary sources/destinations.
+- Placing workloads behind appropriate gateways, reverse proxies, or WAFs.
+- Disabling unnecessary services, protocols, plugins, and ports.
+- Reducing process, service account, and credential privileges.
+- Blocking unnecessary egress.
+- Increasing monitoring of endpoints, file integrity, and network behavior.
+- Applying virtual patching when appropriate and tested.
+- Limiting sensitive data accessible to the component.
+- Separating workloads from critical systems.
+- Maintaining backups and testing restores.
+- Using application allowlisting or sandboxing where compatible.
 
-Biện pháp bù trừ không khôi phục hỗ trợ vendor và không thay thế bản vá. WAF hoặc network isolation cũng không thể ngăn mọi khai thác cục bộ hoặc mọi đường đi qua dependency. Ghi rõ rủi ro còn lại và ngày kết thúc ngoại lệ.
+Compensating controls do not restore vendor support or replace patches. Nor can WAFs or network isolation prevent all local exploits or all dependency paths. Document residual risk and exception end dates.
 
-## 22. Exception management cho component EOL
+## 22. Exception management for EOL components
 
-Ngoại lệ phải được phê duyệt, có phạm vi và thời hạn. Không dùng nhãn legacy hoặc technical debt làm lý do duy trì vô thời hạn.
+Exceptions must be approved, scoped, and time-bound. Do not use labels like "legacy" or "technical debt" to maintain EOL components indefinitely.
 
-Một exception record nên có:
+An exception record should include:
 
 ~~~yaml
 componentException:
@@ -493,188 +493,187 @@ componentException:
   approvalReference: "RISK-REFERENCE"
 ~~~
 
-Đây là mẫu minh họa, không phải schema của công cụ quản lý rủi ro cụ thể.
+This is an illustrative template, not a schema for a specific risk management tool.
 
-Exception cần nêu:
+Exceptions must state:
 
-- Component và version chính xác.
-- Asset, environment và dependency path.
-- Lý do chưa thể thay thế.
-- Rủi ro còn lại và tác động.
-- Biện pháp bù trừ đã triển khai.
-- Owner chấp nhận rủi ro.
-- Người phê duyệt và reference.
-- Remediation plan, target date và review date.
-- Trigger để thu hồi ngoại lệ sớm.
+- Exact component and version.
+- Assets, environments, and dependency paths.
+- Justification why replacement is not yet possible.
+- Residual risk and impact.
+- Deployed compensating controls.
+- Risk-accepting owner.
+- Approver and reference.
+- Remediation plan, target date, and review date.
+- Triggers for early exception revocation.
 
-Khi hết hạn, ngoại lệ phải được đóng hoặc đánh giá lại. Không tự động gia hạn chỉ vì migration chưa hoàn thành.
+Upon expiry, exceptions must be closed or re-evaluated. Never auto-renew simply because migration remains unfinished.
 
-## 23. Procurement và lựa chọn component còn hỗ trợ
+## 23. Procurement and selecting supported components
 
-Ngăn EOL mới từ đầu bằng quy trình lựa chọn sản phẩm và dependency.
+Prevent new EOL exposures upfront through product and dependency selection processes.
 
-Trước khi đưa vào sử dụng:
+Prior to adoption:
 
-- Xác minh support lifecycle và chính sách security update.
-- Xác định thời hạn hỗ trợ tối thiểu cần thiết.
-- Đánh giá lịch sử duy trì và khả năng thay thế.
-- Kiểm tra vendor security advisory và disclosure process.
-- Xác định nguồn package và update channel.
-- Kiểm tra license và quyền sử dụng phiên bản mới.
-- Yêu cầu SBOM hoặc thông tin thành phần khi phù hợp.
-- Đánh giá khả năng xuất dữ liệu và migration.
-- Xác định SLA hỗ trợ và thời gian xử lý lỗ hổng.
-- Ghi ngày EOL dự kiến vào asset/service register.
+- Verify support lifecycles and security update policies.
+- Define minimum required support horizons.
+- Evaluate maintenance history and replaceability.
+- Inspect vendor security advisories and disclosure processes.
+- Identify package sources and update channels.
+- Check licenses and upgrade rights to newer versions.
+- Request SBOMs or component disclosures when appropriate.
+- Evaluate data export and migration capabilities.
+- Define support SLAs and vulnerability remediation timelines.
+- Record expected EOL dates in asset/service registers.
 
-Với open source, xem xét sức khỏe dự án, maintainer diversity, release cadence, security policy, dependency tree và khả năng fork/maintain nội bộ. Fork nội bộ cần owner, quy trình nhận advisory, backport, build và release; không mặc định fork sẽ được duy trì an toàn.
+For open source, evaluate project health, maintainer diversity, release cadence, security policies, dependency trees, and feasibility of maintaining an internal fork. Internal forks require owners, advisory tracking, backports, builds, and releases; never assume forks will automatically remain securely maintained.
 
-## 24. Theo dõi EOL và thay đổi vòng đời
+## 24. Monitoring EOL and lifecycle changes
 
-Lifecycle status thay đổi theo thời gian. Inventory một lần không đủ để phát hiện sản phẩm sắp hết hỗ trợ.
+Lifecycle statuses shift over time. One-time inventories cannot detect products approaching end of support.
 
-Cần xây dựng:
+Establish:
 
-- Feed hoặc lịch kiểm tra vendor lifecycle.
-- Cảnh báo trước các mốc EOL theo ngưỡng của tổ chức.
-- Đối chiếu component inventory với advisory.
-- Phát hiện package version mới hoặc cũ trong build.
-- Scan container image theo digest.
-- Theo dõi cloud API deprecation.
-- Theo dõi firmware và thiết bị trong CMDB.
-- Kiểm tra contract renewal và extended support expiry.
-- Báo cáo component không rõ owner hoặc support status.
-- Theo dõi exception và remediation milestone.
+- Vendor lifecycle feeds or check schedules.
+- Alerts ahead of EOL milestones per organizational thresholds.
+- Reconciliation of component inventories against advisories.
+- Detection of new or stale package versions in builds.
+- Container image scanning by digest.
+- Cloud API deprecation tracking.
+- Firmware and device tracking in CMDBs.
+- Contract renewal and extended support expiry reviews.
+- Reporting on components lacking clear owners or support statuses.
+- Tracking of exceptions and remediation milestones.
 
-Mỗi cảnh báo cần có owner, asset, version, deadline và bước tiếp theo. Không tạo cảnh báo chung chỉ liệt kê hàng trăm package mà không liên kết với workload.
+Every alert needs an owner, asset, version, deadline, and next step. Avoid generic alerts listing hundreds of packages unlinked to workloads.
 
-## 25. CI/CD policy gate và ngăn component EOL mới
+## 25. CI/CD policy gates and preventing new EOL components
 
-Có thể kiểm tra support status trong CI/CD để ngăn dependency EOL mới đi vào release. Policy gate cần minh bạch và có exception path rõ ràng.
+Support status can be checked in CI/CD to prevent new EOL dependencies from entering releases. Policy gates must be transparent with clear exception paths.
 
-Các gate có thể:
+Gates can:
 
-- Từ chối component đã EOL trong production build nếu policy yêu cầu.
-- Cảnh báo component sắp EOL trong khoảng thời gian xác định.
-- Yêu cầu owner cho dependency không có support metadata.
-- Kiểm tra direct và transitive dependency.
-- Đối chiếu SBOM với lifecycle feed.
-- Kiểm tra base image và runner image.
-- Chặn release nếu component EOL có risk vượt ngưỡng.
-- Yêu cầu approval cho exception chưa hết hạn.
-- Ghi policy version và finding vào build evidence.
-- Phát hiện thay đổi dependency giữa build và release.
+- Reject EOL components in production builds if required by policy.
+- Warn on components approaching EOL within a defined window.
+- Require owners for dependencies lacking support metadata.
+- Inspect direct and transitive dependencies.
+- Reconcile SBOMs against lifecycle feeds.
+- Inspect base images and runner images.
+- Block releases when EOL components carry risk above thresholds.
+- Require approvals for unexpired exceptions.
+- Record policy versions and findings in build evidence.
+- Detect dependency changes between builds and releases.
 
-Không nên chỉ so sánh tên/version bằng regex tự viết. Dùng package ecosystem identity và lifecycle data có nguồn. Tránh làm pipeline fail vì dữ liệu lifecycle thiếu hoặc không chắc chắn mà không có quy trình review; cần phân biệt trạng thái EOL đã xác minh với trạng thái unknown.
+Do not rely on custom regex matching over names/versions. Use ecosystem package identities and sourced lifecycle data. Avoid failing pipelines over missing or uncertain lifecycle data without a review path; distinguish verified EOL statuses from `unknown` statuses.
 
-## 26. Logging, metrics và chỉ số quản trị
+## 26. Logging, metrics, and governance indicators
 
-Theo dõi tiến độ xử lý EOL bằng chỉ số có thể liên kết với asset và owner.
+Track EOL remediation progress using metrics linked to assets and owners.
 
-Chỉ số gợi ý:
+Suggested metrics:
 
-- Số component EOL theo environment và mức exposure.
-- Số workload production phụ thuộc component EOL.
-- Số component có trạng thái hỗ trợ unknown.
-- Số component có CVE nghiêm trọng hoặc exploit đang được khai thác.
-- Số ngày từ ngày EOL tới remediation.
-- Số exception còn hiệu lực và exception quá hạn.
-- Tỷ lệ artifact có SBOM mới nhất.
-- Tỷ lệ build bị chặn bởi EOL policy gate.
-- Số image hoặc host chứa base OS EOL.
-- Số service đã migration và đã xác minh loại bỏ component cũ.
-- Số asset không có owner.
-- Thời gian trung bình từ cảnh báo tới quyết định xử lý.
+- EOL component count by environment and exposure level.
+- Production workloads depending on EOL components.
+- Components with `unknown` support status.
+- Components with critical CVEs or active exploits.
+- Days from EOL date to remediation.
+- Active and overdue exception counts.
+- Percentage of artifacts with up-to-date SBOMs.
+- Percentage of builds blocked by EOL policy gates.
+- Images or hosts running EOL base OS versions.
+- Services migrated with verified removal of legacy components.
+- Assets lacking owners.
+- Mean time from alert to remediation decision.
 
-Metric cần phân biệt số component unique với số instance/workload. Một thư viện có thể xuất hiện trong hàng trăm artifact; một host OS EOL có thể ảnh hưởng nhiều service.
+Metrics must distinguish unique components from workload instances. One library can appear across hundreds of artifacts; one EOL OS host can impact numerous services.
 
-## 27. Ứng phó khi component EOL bị khai thác
+## 27. Responding when an EOL component is exploited
 
-Khi phát hiện component EOL có lỗ hổng bị khai thác hoặc dấu hiệu compromise:
+When an EOL component suffers an exploited vulnerability or signs of compromise:
 
-1. Xác định component, version, digest và tất cả asset sử dụng.
-2. Xác minh advisory, exploitability và phạm vi ảnh hưởng.
-3. Xác định exposure, privilege, data access và attack path.
-4. Cô lập hoặc giảm exposure theo incident playbook.
-5. Chặn exploit path bằng cấu hình hoặc biện pháp bù trừ đã kiểm thử.
-6. Kiểm tra log, process, file, network và credential liên quan.
-7. Xác định artifact hoặc image nào chứa component.
-8. Xây dựng bản nâng cấp, backport hoặc replacement từ nguồn tin cậy.
-9. Kiểm thử và phát hành artifact mới có SBOM/provenance cập nhật.
-10. Thu hồi credential nếu có khả năng bị lộ.
-11. Triển khai theo mức độ khẩn cấp và xác minh runtime version.
-12. Loại bỏ image, package và host cũ khỏi registry/deployment.
-13. Đóng hoặc cập nhật exception và theo dõi sau khắc phục.
+1. Identify component, version, digest, and all consuming assets.
+2. Verify advisories, exploitability, and impact scope.
+3. Determine exposure, privileges, data access, and attack paths.
+4. Isolate or reduce exposure per incident playbooks.
+5. Block exploit paths using tested configurations or compensating controls.
+6. Inspect related logs, processes, files, networks, and credentials.
+7. Identify which artifacts or images contain the component.
+8. Build upgrades, backports, or replacements from trusted sources.
+9. Test and release new artifacts with updated SBOMs/provenance.
+10. Revoke credentials if exposure risk exists.
+11. Deploy according to urgency and verify runtime versions.
+12. Purge legacy images, packages, and hosts from registries/deployments.
+13. Close or update exceptions and monitor post-remediation.
 
-Nếu vendor không phát hành bản vá, không giả định tự vá một phần là đủ. Đánh giá fork/backport với owner chuyên môn, test regression, review patch và kế hoạch duy trì lâu dài; nếu không đủ năng lực, ưu tiên cô lập hoặc thay thế.
+If the vendor does not release a patch, do not assume a partial self-written patch suffices. Evaluate forks/backports with specialized owners, regression tests, patch reviews, and long-term maintenance plans; if capacity is lacking, prioritize isolation or replacement.
 
-## 28. Sai lầm thường gặp
+## 28. Common mistakes
 
-**Coi EOL đồng nghĩa có CVE.** EOL là trạng thái hỗ trợ, vulnerability là trạng thái bảo mật. Theo dõi cả hai thuộc tính.
+**Treating EOL as synonymous with having CVEs.** EOL is a support status; vulnerability is a security status. Track both attributes.
 
-**Chỉ quét dependency trực tiếp.** Package bắc cầu hoặc vendored vẫn có thể chạy trong artifact. Đối chiếu dependency tree và SBOM.
+**Scanning only direct dependencies.** Transitive or vendored packages can still execute in artifacts. Reconcile dependency trees and SBOMs.
 
-**Dựa vào ngày release cuối để kết luận EOL.** Maintainer có thể không phát hành thường xuyên. Xác minh support policy và trạng thái dự án.
+**Inferring EOL solely from the last release date.** Maintainers may release infrequently. Verify support policies and project statuses.
 
-**Chỉ cập nhật manifest mà không rebuild.** Runtime artifact vẫn có thể chứa version cũ. Kiểm tra digest và SBOM sau build.
+**Updating only manifests without rebuilding.** Runtime artifacts may still contain older versions. Inspect digests and SBOMs post-build.
 
-**Chỉ cập nhật container tag.** Image layer có thể vẫn chứa package EOL. Scan image mới theo digest.
+**Updating only container tags.** Image layers may still hold EOL packages. Scan new images by digest.
 
-**Cho rằng managed service tự động được vá.** Customer vẫn có thể phải nâng API version, runtime hoặc engine. Kiểm tra shared responsibility và lifecycle notice.
+**Assuming managed services patch everything automatically.** Customers may still need to upgrade API versions, runtimes, or engines. Review shared responsibility and lifecycle notices.
 
-**Duy trì ngoại lệ không thời hạn.** Rủi ro legacy trở thành bình thường. Yêu cầu owner, target date và review.
+**Maintaining indefinite exceptions.** Legacy risk becomes normalized. Require owners, target dates, and reviews.
 
-**Dùng WAF như giải pháp thay thế vĩnh viễn.** WAF không sửa lỗi component và không bảo vệ mọi đường khai thác. Dùng như kiểm soát bù trừ tạm thời.
+**Using WAFs as permanent substitutes.** WAFs do not fix component flaws or cover every exploit path. Use them as temporary compensating controls.
 
-**Nâng cấp trực tiếp production mà không kiểm thử.** Breaking change có thể gây outage hoặc lỗi dữ liệu. Dùng staging, canary và recovery plan.
+**Upgrading production directly without testing.** Breaking changes can cause outages or data corruption. Use staging, canaries, and recovery plans.
 
-**Xóa public key hoặc metadata lịch sử không đúng cách.** Có thể làm mất khả năng xác minh artifact cũ. Giữ evidence theo retention policy.
+**Improperly deleting public keys or historical metadata.** Can break verification of older artifacts. Retain evidence per retention policies.
 
-**Không loại bỏ credential và dependency sau migration.** Component cũ vẫn có thể được gọi hoặc triển khai. Kiểm tra runtime, registry, pipeline và access policy.
+**Failing to remove credentials and dependencies post-migration.** Legacy components may remain callable or deployable. Audit runtimes, registries, pipelines, and access policies.
 
-**Không xác minh trạng thái hỗ trợ sau thay thế.** Phiên bản mới có thể sắp hết hỗ trợ hoặc không được vendor chứng nhận. Kiểm tra lifecycle trước khi chốt migration.
+**Not verifying post-replacement support status.** Replacement versions may be nearing EOL or lack vendor certification. Check lifecycles before finalizing migrations.
 
-## 29. Checklist rà soát thành phần EOL
+## 29. EOL component review checklist
 
-- [ ] Đã kiểm kê library, runtime, OS, image, middleware, firmware, SaaS và build tooling.
-- [ ] Đã bao gồm direct, transitive và vendored dependencies.
-- [ ] Inventory liên kết component với asset, workload, environment và owner.
-- [ ] EOL/EOS được xác minh từ vendor hoặc maintainer đáng tin cậy.
-- [ ] Có ngày xác minh, nguồn và phạm vi hỗ trợ/extended support.
-- [ ] SBOM gắn với artifact digest và thời điểm tạo.
-- [ ] EOL được đánh giá riêng với CVE và exploitability.
-- [ ] Đã xác định exposure, privilege, dữ liệu và attack path.
-- [ ] Production build không đưa thêm component EOL trái policy.
-- [ ] Base image, runner image và runtime được theo dõi lifecycle.
-- [ ] Cloud API, managed runtime và firmware có migration schedule.
-- [ ] Có replacement/upgrade plan, test và rollback/restore.
-- [ ] Có biện pháp bù trừ cho component chưa thể thay.
-- [ ] Exception có risk owner, approval, target date và expiry.
-- [ ] Có alert trước mốc EOL và khi vendor thay đổi lifecycle.
-- [ ] Sau migration đã xác minh version/digest runtime thực tế.
-- [ ] Component cũ, image cũ, credential và access path đã được loại bỏ.
-- [ ] SBOM, CMDB, service catalog và dependency graph đã cập nhật.
-- [ ] Có playbook khi component EOL bị khai thác.
-- [ ] Có metric về EOL exposure, remediation và exception aging.
+- [ ] Inventoried libraries, runtimes, OS, images, middleware, firmware, SaaS, and build tooling.
+- [ ] Included direct, transitive, and vendored dependencies.
+- [ ] Inventory links components to assets, workloads, environments, and owners.
+- [ ] EOL/EOS verified against trusted vendors or maintainers.
+- [ ] Verification dates, sources, and support/extended support scopes recorded.
+- [ ] SBOMs bound to artifact digests and generation timestamps.
+- [ ] EOL assessed separately from CVEs and exploitability.
+- [ ] Exposure, privileges, data, and attack paths identified.
+- [ ] Production builds prohibit introducing new EOL components against policy.
+- [ ] Base images, runner images, and runtimes tracked for lifecycles.
+- [ ] Cloud APIs, managed runtimes, and firmware have migration schedules.
+- [ ] Replacement/upgrade plans, tests, and rollbacks/restores prepared.
+- [ ] Compensating controls deployed for components awaiting replacement.
+- [ ] Exceptions include risk owners, approvals, target dates, and expiries.
+- [ ] Alerts configured ahead of EOL milestones and upon vendor lifecycle changes.
+- [ ] Actual runtime versions/digests verified post-migration.
+- [ ] Legacy components, old images, credentials, and access paths removed.
+- [ ] SBOMs, CMDBs, service catalogs, and dependency graphs updated.
+- [ ] Playbooks ready for exploited EOL components.
+- [ ] Metrics track EOL exposure, remediation, and exception aging.
 
-## 30. Đầu ra cần có
+## 30. Required deliverables
 
-Một chương trình quản lý thành phần EOL nên tạo ra:
+An EOL component management program should produce:
 
-1. **EOL component inventory:** component, version, vendor, support status, EOL date và source evidence.
-2. **Dependency graph:** direct/transitive dependency, workload, artifact digest và owner.
-3. **SBOM lifecycle mapping:** SBOM, PURL, version, artifact subject và ngày tạo.
-4. **Asset exposure map:** public/internal/isolated, privilege, data classification và attack path.
-5. **Risk register:** exploitability, business impact, compensating control và priority.
-6. **Migration roadmap:** target version, replacement, owner, milestone và deadline.
-7. **Compatibility test plan:** functional, security, data, performance, resilience và rollback.
-8. **Exception register:** reason, residual risk, approval, control, expiry và remediation.
-9. **CI/CD policy baseline:** lifecycle gate, unknown-state handling và exception workflow.
-10. **Vendor lifecycle watchlist:** advisory, deprecation, support renewal và EOL milestone.
-11. **Monitoring dashboard:** EOL count, affected assets, overdue exception và remediation progress.
-12. **Incident playbook:** identify, contain, patch/replace, rotate credential và verify cleanup.
-13. **Retirement evidence:** runtime version, removed image/package, revoked credential và updated inventory.
+1. **EOL component inventory:** component, version, vendor, support status, EOL date, and source evidence.
+2. **Dependency graph:** direct/transitive dependencies, workloads, artifact digests, and owners.
+3. **SBOM lifecycle mapping:** SBOM, PURL, version, artifact subject, and generation date.
+4. **Asset exposure map:** public/internal/isolated exposure, privileges, data classifications, and attack paths.
+5. **Risk register:** exploitability, business impact, compensating controls, and priorities.
+6. **Migration roadmap:** target versions, replacements, owners, milestones, and deadlines.
+7. **Compatibility test plan:** functional, security, data, performance, resilience, and rollback tests.
+8. **Exception register:** justifications, residual risk, approvals, controls, expiries, and remediation.
+9. **CI/CD policy baseline:** lifecycle gates, unknown-state handling, and exception workflows.
+10. **Vendor lifecycle watchlist:** advisories, deprecations, support renewals, and EOL milestones.
+11. **Monitoring dashboard:** EOL counts, affected assets, overdue exceptions, and remediation progress.
+12. **Incident playbook:** identify, contain, patch/replace, rotate credentials, and verify cleanup.
+13. **Retirement evidence:** runtime versions, removed images/packages, revoked credentials, and updated inventories.
 
-Các đầu ra cần liên kết trạng thái vòng đời với đúng phiên bản và đúng asset đang sử dụng. Khi vendor công bố EOL hoặc một package bị ngừng duy trì, nhóm có thể xác định workload chịu ảnh hưởng, đường tấn công, mức ưu tiên, phương án thay thế và bằng chứng xác nhận đã loại bỏ component cũ.
+Deliverables must tie lifecycle statuses to exact versions and active assets. When a vendor announces EOL or a package becomes unmaintained, teams can rapidly identify affected workloads, attack paths, priorities, replacement options, and verification evidence confirming legacy component removal.
 
-Thành phần EOL là rủi ro tích lũy trong chuỗi cung ứng. Khi tổ chức duy trì inventory có dependency graph, xác minh lifecycle từ nguồn tin cậy, đánh giá exposure và exploitability, nâng cấp theo kế hoạch, kiểm soát ngoại lệ có thời hạn và xác minh runtime sau migration, bề mặt tấn công do phần mềm hoặc dịch vụ hết hỗ trợ sẽ giảm dần và có thể kiểm chứng.
-
+EOL components represent cumulative risk in the supply chain. When organizations maintain inventories with dependency graphs, verify lifecycles from trusted sources, assess exposure and exploitability, upgrade systematically, govern time-bound exceptions, and verify runtime post-migration, the attack surface from unsupported software and services decreases measurably and verifiably.

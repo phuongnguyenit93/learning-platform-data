@@ -1,96 +1,96 @@
-# Mã hóa bằng AES-GCM
+# Encrypting with AES-GCM
 
-Trong bài thực hành này, bạn sẽ xây dựng một thành phần Java mã hóa và giải mã dữ liệu bằng AES-GCM, lưu nonce cùng ciphertext, ràng buộc bản mã với metadata bằng Associated Data (AAD), rồi kiểm tra hệ thống từ chối dữ liệu bị sửa hoặc dùng sai ngữ cảnh. Bài tập mô phỏng việc bảo vệ một trường dữ liệu khách hàng trong ứng dụng có quản lý khóa.
+In this hands-on exercise, you will build a Java component that encrypts and decrypts data using AES-GCM, stores the nonce alongside the ciphertext, binds the ciphertext to metadata using Associated Data (AAD), and then verifies that the system rejects modified data or data used in the wrong context. The exercise simulates protecting a customer data field in an application with key management.
 
-AES-GCM là chế độ authenticated encryption: ngoài tính bí mật, nó còn xác minh tính toàn vẹn và xác thực của ciphertext cùng AAD. Khi tag không hợp lệ, thao tác giải mã phải thất bại và ứng dụng không được sử dụng plaintext. Trong hệ thống thực tế, an toàn của AES-GCM còn phụ thuộc vào việc quản lý nonce, bảo vệ key material, phân quyền, rotation, backup và cách tích hợp KMS/HSM.
+AES-GCM is an authenticated encryption mode: in addition to confidentiality, it verifies the integrity and authenticity of both the ciphertext and the AAD. When the tag is invalid, the decryption operation must fail and the application must not use any plaintext. In real-world systems, the security of AES-GCM also depends on nonce management, protecting key material, access control, rotation, backup, and KMS/HSM integration.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Hoàn thành bài thực hành, bạn sẽ:
+Upon completing this hands-on exercise, you will:
 
-- Tạo AES key bằng KeyGenerator và SecureRandom.
-- Mã hóa, giải mã bằng AES/GCM/NoPadding.
-- Sử dụng nonce 96 bit và authentication tag 128 bit.
-- Lưu nonce, định dạng payload và ciphertext theo một cấu trúc có phiên bản.
-- Ràng buộc ciphertext với tenant và record bằng AAD.
-- Kiểm tra round-trip, tampering, sai AAD và payload lỗi định dạng.
-- Thực hiện thử nghiệm rotation với hai key version.
-- Giải thích cách chuyển từ key trong bộ nhớ của lab sang KMS/HSM và envelope encryption.
+- Generate an AES key using `KeyGenerator` and `SecureRandom`.
+- Encrypt and decrypt using `AES/GCM/NoPadding`.
+- Use a 96-bit nonce and a 128-bit authentication tag.
+- Store the nonce, payload format, and ciphertext in a versioned structure.
+- Bind the ciphertext to a tenant and record using AAD.
+- Test round-trip, tampering, wrong AAD, and malformed payloads.
+- Perform a rotation experiment with two key versions.
+- Explain how to transition from an in-memory lab key to a KMS/HSM and envelope encryption.
 
-## 2. Bối cảnh bài tập
+## 2. Exercise Context
 
-Bạn đang xây dựng chức năng lưu số định danh của khách hàng. Database không được lưu plaintext của trường này. Ứng dụng cần mã hóa trước khi ghi và giải mã khi một principal đã được phép đọc bản ghi.
+You are building a feature to store a customer identifier number. The database must not store this field in plaintext. The application needs to encrypt it before writing and decrypt it when an authorized principal reads the record.
 
-Mỗi bản ghi có:
+Each record contains:
 
-- tenantId: định danh tenant sở hữu dữ liệu.
-- recordId: định danh bản ghi.
-- schemaVersion: phiên bản cấu trúc dữ liệu.
-- ciphertext: dữ liệu đã mã hóa cùng authentication tag.
-- nonce: tham số duy nhất cho lần mã hóa với key đó.
-- keyId và keyVersion: tham chiếu đến khóa dùng để mã hóa.
-- algorithm: thuật toán và format payload.
+- `tenantId`: identifier of the tenant that owns the data.
+- `recordId`: identifier of the record.
+- `schemaVersion`: version of the data structure.
+- `ciphertext`: encrypted data along with the authentication tag.
+- `nonce`: unique parameter for that encryption operation under that key.
+- `keyId` and `keyVersion`: reference to the key used for encryption.
+- `algorithm`: algorithm and payload format.
 
-Ứng dụng sẽ đưa tenantId, recordId và schemaVersion vào AAD. Nhờ đó, ciphertext được tạo cho một bản ghi không thể được chuyển sang tenant hoặc record khác rồi giải mã thành công bằng AAD khác.
+The application will place `tenantId`, `recordId`, and `schemaVersion` into the AAD. As a result, ciphertext created for one record cannot be moved to another tenant or record and successfully decrypted with a different AAD.
 
-## 3. Yêu cầu môi trường
+## 3. Environment Requirements
 
-- JDK 17 trở lên.
-- Java Cryptography Architecture (JCA) có sẵn trong JDK.
-- IDE hoặc terminal có thể chạy javac và java.
-- Không cần thư viện bên ngoài.
+- JDK 17 or higher.
+- Java Cryptography Architecture (JCA) included in the JDK.
+- An IDE or terminal capable of running `javac` and `java`.
+- No external libraries required.
 
-Trong lab, key được sinh và giữ trong bộ nhớ của một tiến trình để tập trung vào API AES-GCM. Key này mất khi tiến trình kết thúc. Đây là cách làm dành riêng cho bài thực hành; không dùng cách lưu key trong bộ nhớ hoặc sinh key mới mỗi lần khởi động làm cơ chế quản lý khóa production.
+In the lab, the key is generated and kept in the memory of a single process to focus on the AES-GCM API. This key is lost when the process terminates. This approach is strictly for the exercise; do not use in-memory key storage or generating a new key on every startup as a production key management mechanism.
 
-## 4. Khái niệm cần nắm trước khi làm
+## 4. Concepts to Understand Before Starting
 
-### 4.1. AES key
+### 4.1. AES Key
 
-AES là thuật toán mã hóa đối xứng. Cùng một secret key được dùng ở bước encrypt và decrypt. Bài lab dùng AES-256; môi trường Java hiện đại thường hỗ trợ độ dài này. Nếu provider hoặc policy của môi trường giới hạn độ dài khóa, hãy dùng cấu hình được phê duyệt và ghi rõ thay đổi.
+AES is a symmetric encryption algorithm. The same secret key is used in both the encrypt and decrypt steps. This lab uses AES-256; modern Java environments generally support this length. If an environment's provider or policy restricts key length, use an approved configuration and explicitly document the change.
 
-### 4.2. GCM nonce
+### 4.2. GCM Nonce
 
-Nonce là giá trị đầu vào cho mỗi lần mã hóa. Với GCM, bài lab dùng nonce 96 bit (12 byte), được tạo bằng SecureRandom. Nonce không cần giữ bí mật và phải được lưu cùng ciphertext.
+A nonce is an input value for each encryption operation. For GCM, this lab uses a 96-bit (12-byte) nonce generated with `SecureRandom`. The nonce does not need to be kept secret and must be stored alongside the ciphertext.
 
-**Không bao giờ tái sử dụng cùng nonce với cùng một AES-GCM key.** Việc tái sử dụng có thể phá vỡ tính bí mật và cho phép giả mạo tag. Trong ứng dụng phân tán hoặc có lưu lượng lớn, cần một chiến lược bảo đảm nonce không lặp trên toàn bộ consumer dùng chung key; việc gọi SecureRandom riêng lẻ không tự chứng minh rằng thiết kế ở mọi quy mô đã an toàn.
+**Never reuse the same nonce with the same AES-GCM key.** Reuse can break confidentiality and allow tag forgery. In distributed or high-throughput applications, a strategy is required to guarantee nonces do not repeat across all consumers sharing a key; calling `SecureRandom` in isolation does not by itself prove that the design is safe at every scale.
 
-### 4.3. Authentication tag
+### 4.3. Authentication Tag
 
-GCM tạo tag xác thực. Lab dùng tag 128 bit. Java provider ghép tag vào kết quả doFinal() trong payload ciphertext. Khi decrypt, provider xác minh tag trước khi trả plaintext.
+GCM produces an authentication tag. This lab uses a 128-bit tag. The Java provider appends the tag to the `doFinal()` output in the ciphertext payload. During decryption, the provider verifies the tag before returning plaintext.
 
 ### 4.4. Associated Data (AAD)
 
-AAD là dữ liệu được xác thực nhưng không được mã hóa. AAD phù hợp với metadata cần ràng buộc vào ciphertext, chẳng hạn tenant ID, record ID hoặc schema version. Khi decrypt, phải cung cấp chính xác cùng AAD bytes đã dùng lúc encrypt.
+AAD is data that is authenticated but not encrypted. AAD is suitable for metadata that needs to be bound to the ciphertext, such as tenant ID, record ID, or schema version. During decryption, the exact same AAD bytes used during encryption must be provided.
 
-AAD không thay thế authorization. Ứng dụng vẫn phải xác minh principal có quyền đọc record trước khi yêu cầu giải mã.
+AAD does not replace authorization. The application must still verify that the principal has permission to read the record before requesting decryption.
 
-## 5. Cấu trúc payload
+## 5. Payload Structure
 
-Để người nhận biết cách đọc dữ liệu, bài lab định nghĩa payload nhị phân như sau:
+So that the recipient knows how to read the data, the lab defines a binary payload as follows:
 
-| Thành phần | Kích thước | Mô tả |
+| Component | Size | Description |
 |---|---:|---|
-| Magic | 4 byte | Chuỗi AGCM để nhận diện format |
-| Format version | 1 byte | Phiên bản cấu trúc payload, hiện tại là 1 |
-| Nonce | 12 byte | Nonce GCM |
-| Ciphertext và tag | Thay đổi | Ciphertext nối với tag 128 bit do JCA tạo |
+| Magic | 4 bytes | The string `AGCM` to identify the format |
+| Format version | 1 byte | Payload structure version, currently 1 |
+| Nonce | 12 bytes | GCM nonce |
+| Ciphertext and tag | Variable | Ciphertext concatenated with the 128-bit tag generated by JCA |
 
-keyId, keyVersion, tenant và record ID được lưu trong metadata của record hoặc envelope bên ngoài payload. Không lưu key material trong payload. Khi đọc, ứng dụng phải lấy key reference từ metadata được kiểm soát và kiểm tra nó theo policy.
+`keyId`, `keyVersion`, tenant, and record ID are stored in the record's metadata or an outer envelope outside the payload. Do not store key material in the payload. When reading, the application must retrieve the key reference from controlled metadata and validate it against policy.
 
-Việc có format version cho phép nâng cấp định dạng sau này mà không phải đoán cách parse từ độ dài hoặc nội dung ciphertext.
+Having a format version allows future format upgrades without having to guess how to parse from the length or contents of the ciphertext.
 
-## 6. Tạo project và file Java
+## 6. Creating the Project and Java File
 
-Tạo thư mục thực hành, sau đó tạo file:
+Create the exercise directory, then create the file:
 
 ~~~text
 aes-gcm-lab/
 └── AesGcmLab.java
 ~~~
 
-Toàn bộ code mẫu dưới đây có thể chạy độc lập bằng JDK. Hãy nhập code vào AesGcmLab.java.
+All sample code below can run standalone with the JDK. Enter the code into `AesGcmLab.java`.
 
-## 7. Code hoàn chỉnh: AES-GCM encrypt/decrypt
+## 7. Complete Code: AES-GCM Encrypt/Decrypt
 
 ~~~java
 import javax.crypto.AEADBadTagException;
@@ -280,16 +280,16 @@ public final class AesGcmLab {
 }
 ~~~
 
-## 8. Chạy chương trình
+## 8. Running the Program
 
-Mở terminal trong thư mục chứa file:
+Open a terminal in the directory containing the file:
 
 ~~~bash
 javac AesGcmLab.java
 java AesGcmLab
 ~~~
 
-Kết quả dự kiến có dạng:
+Expected output looks like:
 
 ~~~text
 Payload bytes:  ...
@@ -299,72 +299,72 @@ Wrong AAD: rejected (PASS)
 Truncated payload: rejected (PASS)
 ~~~
 
-Độ dài payload phụ thuộc plaintext. Chương trình không in key, nonce riêng hoặc plaintext sau giải mã ra log. Round-trip: true cho biết plaintext khôi phục giống dữ liệu ban đầu; ba trường hợp tiếp theo cho thấy dữ liệu sửa đổi, AAD sai và payload bị cắt đều bị từ chối.
+The payload length depends on the plaintext. The program does not print the key, standalone nonce, or decrypted plaintext to the log. `Round-trip: true` indicates that the recovered plaintext matches the original data; the next three cases show that modified data, wrong AAD, and a truncated payload are all rejected.
 
-## 9. Đọc hiểu luồng mã hóa
+## 9. Understanding the Encryption Flow
 
-Hàm generateKey() dùng KeyGenerator để tạo AES key. Ứng dụng production nên yêu cầu KMS/HSM hoặc key provider được phê duyệt tạo và quản lý key; đoạn lab chỉ tạo key trong bộ nhớ.
+The `generateKey()` method uses `KeyGenerator` to create an AES key. A production application should request an approved KMS/HSM or key provider to generate and manage the key; the lab snippet only creates a key in memory.
 
-Trong encrypt():
+In `encrypt()`:
 
-1. Sinh nonce 12 byte.
-2. Lấy Cipher với transformation AES/GCM/NoPadding.
-3. Khởi tạo cipher ở chế độ ENCRYPT_MODE với key, nonce và tag length.
-4. Gọi updateAAD() trước doFinal().
-5. Nhận ciphertext nối với authentication tag.
-6. Đóng gói magic, format version, nonce và ciphertext/tag.
+1. Generate a 12-byte nonce.
+2. Obtain a `Cipher` with the transformation `AES/GCM/NoPadding`.
+3. Initialize the cipher in `ENCRYPT_MODE` with the key, nonce, and tag length.
+4. Call `updateAAD()` before `doFinal()`.
+5. Receive the ciphertext concatenated with the authentication tag.
+6. Package the magic, format version, nonce, and ciphertext/tag.
 
-Nonce được lưu cùng payload vì decrypt cần đúng nonce đã dùng lúc encrypt. Nonce không phải bí mật, nhưng không được thay đổi hoặc tái sử dụng với cùng key.
+The nonce is stored with the payload because `decrypt` needs the exact nonce used during `encrypt`. The nonce is not a secret, but it must not be modified or reused with the same key.
 
-## 10. Đọc hiểu luồng giải mã
+## 10. Understanding the Decryption Flow
 
-Trong decrypt():
+In `decrypt()`:
 
-1. Kiểm tra payload có đủ độ dài tối thiểu cho header, nonce và tag.
-2. Kiểm tra magic và format version.
-3. Tách nonce khỏi phần ciphertext/tag.
-4. Khởi tạo cipher ở DECRYPT_MODE với cùng key và nonce.
-5. Cung cấp đúng AAD bytes.
-6. Gọi doFinal() để xác minh tag và chỉ trả plaintext khi xác minh thành công.
+1. Check that the payload meets the minimum length for the header, nonce, and tag.
+2. Verify the magic and format version.
+3. Extract the nonce from the ciphertext/tag portion.
+4. Initialize the cipher in `DECRYPT_MODE` with the same key and nonce.
+5. Supply the exact AAD bytes.
+6. Call `doFinal()` to verify the tag and return plaintext only when verification succeeds.
 
-Nếu ciphertext, tag, nonce hoặc AAD bị thay đổi, provider sẽ ném AEADBadTagException trong trường hợp xác thực thất bại. Ứng dụng không được bắt lỗi rồi tiếp tục sử dụng dữ liệu chưa xác thực.
+If the ciphertext, tag, nonce, or AAD is modified, the provider throws `AEADBadTagException` on authentication failure. The application must not catch the error and continue using unauthenticated data.
 
-## 11. Vì sao AAD cần encoding không nhập nhằng?
+## 11. Why Does AAD Need Unambiguous Encoding?
 
-Nếu ghép chuỗi bằng dấu phân cách mà không có quy tắc escaping, các bộ giá trị khác nhau có thể tạo cùng một chuỗi. Ví dụ ("ab", "c") và ("a", "bc") đều có thể trở thành abc khi nối trực tiếp.
+If strings are concatenated using a delimiter without escaping rules, different tuples of values can produce the same string. For example, `("ab", "c")` and `("a", "bc")` can both become `abc` when concatenated directly.
 
-Lab dùng length-prefix cho tenant và record, sau đó ghi schema version dưới dạng integer. Cách này tạo biểu diễn byte xác định. Producer và consumer phải dùng cùng encoding, cùng thứ tự trường và cùng phiên bản schema.
+The lab uses a length prefix for tenant and record, then writes the schema version as an integer. This produces a deterministic byte representation. Producers and consumers must use the same encoding, the same field order, and the same schema version.
 
-Trong hệ thống thực tế, hãy định nghĩa AAD schema rõ ràng và có version. Không đưa password, số tài khoản hoặc dữ liệu cá nhân vào AAD vì AAD không được mã hóa.
+In real-world systems, define an explicit, versioned AAD schema. Do not put passwords, account numbers, or personal data into AAD because AAD is not encrypted.
 
-## 12. Bài tập 1: kiểm tra round-trip
+## 12. Exercise 1: Round-Trip Testing
 
-**Nhiệm vụ:** thay plaintext trong main() bằng ba chuỗi có độ dài khác nhau, gồm chuỗi rỗng, chuỗi ngắn và chuỗi Unicode tiếng Việt.
+**Task:** Replace the plaintext in `main()` with three strings of different lengths, including an empty string, a short string, and a Vietnamese Unicode string.
 
-**Yêu cầu:**
+**Requirements:**
 
-- Cả ba trường hợp encrypt/decrypt đều thành công.
-- Plaintext sau decrypt phải bằng chính xác dữ liệu đầu vào.
-- Không so sánh ciphertext giữa hai lần encrypt để kết luận lỗi nếu chúng khác nhau; nonce khác nhau khiến ciphertext khác nhau là bình thường.
+- All three encrypt/decrypt cases succeed.
+- The plaintext after decryption must exactly match the input data.
+- Do not compare ciphertexts between two encryptions to conclude an error if they differ; different nonces normally produce different ciphertexts.
 
-**Câu hỏi:** Vì sao cùng một plaintext, key và AAD có thể tạo ciphertext khác nhau ở hai lần gọi?
+**Question:** Why can the same plaintext, key, and AAD produce different ciphertexts across two calls?
 
-## 13. Bài tập 2: kiểm tra tampering
+## 13. Exercise 2: Tampering Testing
 
-**Nhiệm vụ:** tạo các bản sao payload và lần lượt sửa:
+**Task:** Create copies of the payload and modify in turn:
 
-- Một byte trong nonce.
-- Một byte ở phần ciphertext.
-- Một byte ở authentication tag.
-- Một byte trong AAD.
+- One byte in the nonce.
+- One byte in the ciphertext portion.
+- One byte in the authentication tag.
+- One byte in the AAD.
 
-**Kết quả mong đợi:** decrypt thất bại ở từng trường hợp. Không có plaintext hợp lệ được trả về.
+**Expected result:** `decrypt` fails in each case. No valid plaintext is returned.
 
-Gợi ý: với payload format của lab, nonce bắt đầu ngay sau 5 byte header; phần ciphertext/tag bắt đầu sau header và nonce. Không sửa trực tiếp payload gốc vì cần dùng lại payload hợp lệ cho các test tiếp theo.
+Hint: with the lab's payload format, the nonce starts right after the 5-byte header; the ciphertext/tag portion starts after the header and nonce. Do not modify the original payload directly because the valid payload is needed for subsequent tests.
 
-## 14. Bài tập 3: kiểm tra metadata binding
+## 14. Exercise 3: Metadata Binding Testing
 
-**Nhiệm vụ:** mã hóa một record với AAD tạo từ:
+**Task:** Encrypt a record with AAD built from:
 
 ~~~text
 tenantId = tenant-42
@@ -372,91 +372,91 @@ recordId = customer-1007
 schemaVersion = 1
 ~~~
 
-Sau đó thử giải mã bằng từng biến thể:
+Then try decrypting with each variant:
 
-| Thay đổi | Kết quả mong đợi |
+| Change | Expected result |
 |---|---|
-| Đổi tenant thành tenant-99 | Authentication failure |
-| Đổi record ID | Authentication failure |
-| Đổi schema version | Authentication failure |
-| Dùng đúng cả ba trường | Decrypt thành công |
+| Change tenant to `tenant-99` | Authentication failure |
+| Change record ID | Authentication failure |
+| Change schema version | Authentication failure |
+| Use all three correct fields | Decryption succeeds |
 
-**Câu hỏi:** AAD có ngăn được người dùng trái phép gọi API decrypt không? Vì sao ứng dụng vẫn cần authorization trước khi giải mã?
+**Question:** Does AAD prevent an unauthorized user from calling the decrypt API? Why does the application still need authorization before decryption?
 
-## 15. Bài tập 4: kiểm tra payload format
+## 15. Exercise 4: Payload Format Testing
 
-**Nhiệm vụ:** tạo các payload lỗi:
+**Task:** Create malformed payloads:
 
-- Header magic không phải AGCM.
-- Format version không được hỗ trợ.
-- Payload ngắn hơn kích thước tối thiểu.
-- Payload bị cắt ở phần ciphertext/tag.
+- Header magic is not `AGCM`.
+- Unsupported format version.
+- Payload shorter than the minimum size.
+- Payload truncated in the ciphertext/tag portion.
 
-**Kết quả mong đợi:** ứng dụng từ chối payload lỗi định dạng hoặc lỗi xác thực. Không tự đoán format và không thử một thuật toán khác như fallback.
+**Expected result:** The application rejects payloads with invalid format or authentication errors. Do not guess the format and do not try another algorithm as a fallback.
 
-**Mở rộng:** bổ sung một format version mới trong thiết kế giả định. Viết parser từ chối version chưa được hỗ trợ và nêu cách triển khai migration tương thích.
+**Extension:** Add a new format version in a hypothetical design. Write a parser that rejects unsupported versions and describe how to implement a compatible migration.
 
-## 16. Bài tập 5: mô phỏng key rotation
+## 16. Exercise 5: Simulating Key Rotation
 
-Trong lab, tạo hai key độc lập keyV1 và keyV2:
+In the lab, create two independent keys `keyV1` and `keyV2`:
 
-1. Mã hóa record A bằng keyV1.
-2. Tạo keyV2 và đánh dấu nó là current version trong metadata test.
-3. Mã hóa record B bằng keyV2.
-4. Đọc record A bằng keyV1.
-5. Đọc record B bằng keyV2.
-6. Thử đọc record A bằng keyV2; kết quả phải thất bại xác thực.
+1. Encrypt record A with `keyV1`.
+2. Create `keyV2` and mark it as the current version in the test metadata.
+3. Encrypt record B with `keyV2`.
+4. Read record A using `keyV1`.
+5. Read record B using `keyV2`.
+6. Try reading record A using `keyV2`; the result must fail authentication.
 
-Mỗi record phải lưu keyId và keyVersion tương ứng. Không thử lần lượt mọi key để tìm key có thể giải mã. Ứng dụng phải lấy đúng key theo metadata đã được xác thực và policy cho phép.
+Each record must store its corresponding `keyId` and `keyVersion`. Do not try every key sequentially to find one that can decrypt. The application must retrieve the exact key according to verified metadata and allowed policy.
 
-**Câu hỏi:** Vì sao không nên xóa keyV1 ngay sau khi keyV2 trở thành current version?
+**Question:** Why should `keyV1` not be deleted immediately after `keyV2` becomes the current version?
 
-## 17. Bài tập 6: kiểm tra xử lý lỗi
+## 17. Exercise 6: Error Handling Verification
 
-**Nhiệm vụ:** bọc lời gọi decrypt trong service layer và định nghĩa cách xử lý:
+**Task:** Wrap the `decrypt` call in the service layer and define handling for:
 
-- AEADBadTagException: payload hoặc AAD không xác thực được.
-- GeneralSecurityException: lỗi provider, key hoặc format.
-- Authorization denied: principal không được phép đọc record.
-- Key unavailable: key version cần thiết không còn truy cập được.
+- `AEADBadTagException`: payload or AAD failed authentication.
+- `GeneralSecurityException`: provider, key, or format error.
+- Authorization denied: principal is not allowed to read the record.
+- Key unavailable: required key version is no longer accessible.
 
-**Yêu cầu:**
+**Requirements:**
 
-- Không trả plaintext khi tag thất bại.
-- Không ghi plaintext, key bytes hoặc secret vào log.
-- Log request ID, record ID không nhạy cảm, key ID/version và error category nếu policy cho phép.
-- Không biến mọi lỗi thành kết quả dữ liệu rỗng vì sẽ che giấu lỗi bảo mật và lỗi vận hành.
-- Thông báo ra client không tiết lộ chi tiết giúp dò đoán trạng thái key hoặc dữ liệu.
+- Do not return plaintext when the tag fails.
+- Do not write plaintext, key bytes, or secrets to logs.
+- Log request ID, non-sensitive record ID, key ID/version, and error category if allowed by policy.
+- Do not turn all errors into an empty data result because that hides security and operational errors.
+- Messages returned to the client must not leak details that allow guessing key or data state.
 
-## 18. Bài tập 7: thiết kế metadata record
+## 18. Exercise 7: Designing Record Metadata
 
-Thiết kế record lưu ciphertext trong database với các trường:
+Design a record to store ciphertext in the database with these fields:
 
-| Field | Ví dụ | Ghi chú |
+| Field | Example | Notes |
 |---|---|---|
-| formatVersion | 1 | Version của payload |
-| algorithm | AES/GCM/NoPadding | Chọn từ allowlist |
-| keyId | customer-data-key | Logical key reference |
-| keyVersion | v3 | Version đã encrypt record |
-| nonce | 12 byte | Có thể nằm trong payload lab |
-| ciphertextAndTag | byte array | Không chứa plaintext |
-| aadSchemaVersion | 1 | Cách tạo AAD |
-| tenantId | tenant-42 | Dùng để tái tạo AAD và phân quyền |
-| recordId | customer-1007 | Dùng để tái tạo AAD |
+| `formatVersion` | 1 | Payload version |
+| `algorithm` | `AES/GCM/NoPadding` | Selected from an allowlist |
+| `keyId` | `customer-data-key` | Logical key reference |
+| `keyVersion` | `v3` | Version that encrypted the record |
+| `nonce` | 12 bytes | May reside inside the lab payload |
+| `ciphertextAndTag` | byte array | Does not contain plaintext |
+| `aadSchemaVersion` | 1 | How AAD is constructed |
+| `tenantId` | `tenant-42` | Used to reconstruct AAD and enforce access control |
+| `recordId` | `customer-1007` | Used to reconstruct AAD |
 
-Xác định trường nào được phép nằm trong database, trường nào là secret và trường nào phải được xác minh từ nguồn tin cậy. keyId và keyVersion không phải key material nhưng vẫn phải được kiểm tra; không để client tùy ý chọn một key khác nhằm vượt qua phạm vi phân quyền.
+Identify which fields are allowed to reside in the database, which are secrets, and which must be verified from a trusted source. `keyId` and `keyVersion` are not key material but must still be validated; do not let the client arbitrarily choose another key to bypass authorization scope.
 
-## 19. Bài tập 8: mở rộng sang envelope encryption
+## 19. Exercise 8: Extending to Envelope Encryption
 
-Trong ứng dụng thực tế, thay vì lưu AES key trong tiến trình hoặc file cấu hình, bạn có thể dùng envelope encryption:
+In a real-world application, instead of storing an AES key in the process or a config file, you can use envelope encryption:
 
-1. Workload xác thực với KMS bằng workload identity.
-2. KMS tạo DEK hoặc cấp DEK theo API được hỗ trợ.
-3. KMS trả plaintext DEK cho workload trong thời gian cần thiết và encrypted DEK được bọc bởi KEK.
-4. Workload dùng plaintext DEK trong bộ nhớ để encrypt dữ liệu bằng AES-GCM.
-5. Database lưu ciphertext, nonce, AAD metadata và encrypted DEK.
-6. Khi đọc, workload yêu cầu KMS unwrap DEK theo quyền được cấp.
-7. Workload xác minh GCM tag và AAD trước khi dùng plaintext.
+1. The workload authenticates to the KMS using workload identity.
+2. The KMS generates a DEK or issues a DEK via a supported API.
+3. The KMS returns the plaintext DEK to the workload for as long as needed and an encrypted DEK wrapped by a KEK.
+4. The workload uses the plaintext DEK in memory to encrypt data with AES-GCM.
+5. The database stores the ciphertext, nonce, AAD metadata, and encrypted DEK.
+6. When reading, the workload requests the KMS to unwrap the DEK under granted permissions.
+7. The workload verifies the GCM tag and AAD before using the plaintext.
 
 ~~~mermaid
 sequenceDiagram
@@ -473,111 +473,111 @@ sequenceDiagram
     App->>App: AES-GCM verify tag and decrypt
 ~~~
 
-Plaintext DEK chỉ nên tồn tại trong bộ nhớ cần thiết, không ghi log và được giải phóng theo khả năng của runtime. Xóa byte array không bảo đảm mọi bản sao trong heap đã biến mất do garbage collection và tối ưu hóa runtime; giảm thời gian tồn tại và hạn chế dump vẫn rất quan trọng.
+The plaintext DEK should only exist in memory as long as necessary, never be logged, and be cleared to the extent the runtime permits. Clearing a byte array does not guarantee all copies in the heap are gone due to garbage collection and runtime optimizations; minimizing lifetime and restricting dumps remains very important.
 
-## 20. Bài tập 9: thiết kế quyền truy cập
+## 20. Exercise 9: Designing Access Control
 
-Đề xuất quyền cho ba principal:
+Propose permissions for three principals:
 
-| Principal | Nhu cầu | Quyền đề xuất |
+| Principal | Need | Proposed permissions |
 |---|---|---|
-| customer-writer | Mã hóa record mới | Chỉ thao tác encrypt hoặc lấy DEK trong phạm vi customer data |
-| customer-reader | Đọc record được phép | Chỉ thao tác unwrap/decrypt trong scope được giao |
-| key-auditor | Kiểm tra hoạt động | Đọc metadata, policy và audit event; không decrypt hoặc export |
+| `customer-writer` | Encrypt new records | Only encrypt operations or obtaining DEKs within customer data scope |
+| `customer-reader` | Read authorized records | Only unwrap/decrypt operations within the assigned scope |
+| `key-auditor` | Inspect operations | Read metadata, policies, and audit events; no decrypt or export |
 
-Kiểm tra negative case:
+Test negative cases:
 
-- customer-writer không được export key hoặc sửa policy.
-- customer-reader không được tạo, rotate hoặc destroy key.
-- key-auditor không được gọi encrypt/decrypt/sign.
-- Workload tenant A không truy cập được key hoặc record của tenant B.
+- `customer-writer` must not export keys or modify policies.
+- `customer-reader` must not create, rotate, or destroy keys.
+- `key-auditor` must not call encrypt/decrypt/sign.
+- A tenant A workload cannot access tenant B's keys or records.
 
-AAD giúp phát hiện việc chuyển ciphertext sang context khác, nhưng kiểm soát quyền vẫn phải được thực hiện ở tầng ứng dụng và KMS.
+AAD helps detect moving ciphertext to another context, but access control must still be enforced at the application and KMS layers.
 
-## 21. Bài tập 10: kiểm tra nonce strategy
+## 21. Exercise 10: Checking the Nonce Strategy
 
-Chạy thử tạo nhiều payload và thu thập nonce để quan sát cách chương trình sinh giá trị. Có thể tạm viết hàm tách nonce từ payload và đếm số giá trị khác nhau trong một tập nhỏ.
+Run tests generating multiple payloads and collect nonces to observe how the program generates values. You can temporarily write a helper to extract the nonce from the payload and count distinct values in a small set.
 
-**Lưu ý:** không xuất hiện nonce trùng trong một test nhỏ không phải bằng chứng toán học rằng hệ thống production không thể trùng nonce. Với GCM, phải bảo đảm nonce uniqueness cho mỗi key trên toàn bộ các process dùng key đó. Cần đánh giá tổng số lần mã hóa, cách chia sẻ key, cơ chế cấp nonce, restart/restore và khả năng nhiều vùng cùng hoạt động.
+**Note:** Seeing no duplicate nonces in a small test is not mathematical proof that a production system cannot collide on nonces. For GCM, nonce uniqueness per key must be guaranteed across all processes using that key. You must evaluate the total number of encryptions, how keys are shared, the nonce allocation mechanism, restart/restore behavior, and multi-region active operation.
 
-Trong hệ thống tải lớn, cân nhắc bộ đếm duy nhất có phân vùng, nonce allocation service hoặc rotation key theo giới hạn sử dụng. Mọi chiến lược phải tránh reset counter khi restore backup hoặc khởi động lại nếu điều đó có thể làm nonce lặp.
+In high-load systems, consider partitioned unique counters, a nonce allocation service, or key rotation based on usage limits. Every strategy must avoid resetting counters during backup restore or restarts if doing so could cause nonces to repeat.
 
-## 22. Test matrix
+## 22. Test Matrix
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected result |
 |---|---|---|
-| GCM-01 | Encrypt rồi decrypt với key/AAD đúng | Plaintext khớp dữ liệu đầu vào |
-| GCM-02 | Plaintext rỗng | Round-trip thành công |
-| GCM-03 | Plaintext Unicode | Round-trip giữ nguyên UTF-8 |
-| GCM-04 | Sửa ciphertext | Authentication failure |
-| GCM-05 | Sửa authentication tag | Authentication failure |
-| GCM-06 | Sửa nonce | Authentication failure |
-| GCM-07 | Dùng AAD khác | Authentication failure |
-| GCM-08 | Sai magic header | Từ chối format |
-| GCM-09 | Format version không hỗ trợ | Từ chối format |
-| GCM-10 | Payload quá ngắn | Từ chối payload |
-| GCM-11 | Dùng key version sai | Authentication failure |
-| GCM-12 | Rotation v1 sang v2 | Dữ liệu cũ và mới đọc bằng đúng version |
-| GCM-13 | Principal không có quyền | Authorization denied |
-| GCM-14 | Key provider timeout | Lỗi được phân loại, không fallback yếu |
-| GCM-15 | Kiểm tra log | Không có plaintext hoặc key material |
+| GCM-01 | Encrypt then decrypt with valid key/AAD | Plaintext matches input data |
+| GCM-02 | Empty plaintext | Round-trip succeeds |
+| GCM-03 | Unicode plaintext | Round-trip preserves UTF-8 |
+| GCM-04 | Modify ciphertext | Authentication failure |
+| GCM-05 | Modify authentication tag | Authentication failure |
+| GCM-06 | Modify nonce | Authentication failure |
+| GCM-07 | Use different AAD | Authentication failure |
+| GCM-08 | Wrong magic header | Format rejected |
+| GCM-09 | Unsupported format version | Format rejected |
+| GCM-10 | Payload too short | Payload rejected |
+| GCM-11 | Use wrong key version | Authentication failure |
+| GCM-12 | Rotation v1 to v2 | Old and new data read with the right version |
+| GCM-13 | Unauthorized principal | Authorization denied |
+| GCM-14 | Key provider timeout | Error classified, no weak fallback |
+| GCM-15 | Log inspection | No plaintext or key material present |
 
-## 23. Tiêu chí hoàn thành bài thực hành
+## 23. Exercise Completion Checklist
 
-- [ ] Chương trình Java compile và chạy được.
-- [ ] Key được tạo bằng KeyGenerator và SecureRandom.
-- [ ] Cipher transformation là AES/GCM/NoPadding.
-- [ ] Nonce dài 12 byte và được lưu cùng payload.
-- [ ] Tag dài 128 bit và được xác minh khi decrypt.
-- [ ] AAD được tạo theo encoding ổn định và dùng giống nhau ở hai chiều.
-- [ ] Tampering, sai AAD và payload lỗi đều bị từ chối.
-- [ ] Không có plaintext hoặc key material trong log.
-- [ ] Metadata chỉ ra đúng key ID/version.
-- [ ] Rotation test vẫn đọc được dữ liệu cũ và ghi mới bằng key mới.
-- [ ] Đã giải thích giới hạn của key trong bộ nhớ và hướng chuyển sang KMS/HSM.
-- [ ] Đã nêu chiến lược nonce cho môi trường nhiều process hoặc tải lớn.
+- [ ] Java program compiles and runs.
+- [ ] Key is generated with `KeyGenerator` and `SecureRandom`.
+- [ ] Cipher transformation is `AES/GCM/NoPadding`.
+- [ ] Nonce is 12 bytes long and stored with the payload.
+- [ ] Tag is 128 bits long and verified during decryption.
+- [ ] AAD is constructed using stable encoding and used identically in both directions.
+- [ ] Tampering, wrong AAD, and malformed payloads are rejected.
+- [ ] No plaintext or key material appears in logs.
+- [ ] Metadata indicates the exact key ID/version.
+- [ ] Rotation test still reads old data and writes new data with the new key.
+- [ ] Explained limitations of in-memory keys and the path to production KMS/HSM.
+- [ ] Stated a nonce strategy for multi-process or high-load environments.
 
-## 24. Câu hỏi tự đánh giá
+## 24. Self-Assessment Questions
 
-1. AES-GCM cung cấp những thuộc tính bảo mật nào?
-2. Vì sao nonce có thể lưu công khai nhưng không được tái sử dụng với cùng key?
-3. Authentication tag được xác minh ở bước nào trong JCA?
-4. AAD khác ciphertext như thế nào?
-5. Vì sao phải ràng buộc tenant ID và record ID vào AAD?
-6. Nếu tag không hợp lệ, ứng dụng phải xử lý plaintext thế nào?
-7. Vì sao key ID và key version cần được lưu cùng encrypted record?
-8. Khi KEK rotation trong envelope encryption, lúc nào rewrap là đủ?
-9. Khi DEK bị lộ, vì sao chỉ rewrap encrypted DEK không đủ?
-10. Vì sao một key được sinh trong bộ nhớ của lab không phải cơ chế lưu khóa production?
+1. What security properties does AES-GCM provide?
+2. Why can a nonce be stored publicly yet must not be reused with the same key?
+3. At which step in JCA is the authentication tag verified?
+4. How does AAD differ from ciphertext?
+5. Why must tenant ID and record ID be bound into AAD?
+6. If the tag is invalid, how must the application handle plaintext?
+7. Why do key ID and key version need to be stored alongside the encrypted record?
+8. During KEK rotation in envelope encryption, when is rewrapping sufficient?
+9. When a DEK is compromised, why is merely rewrapping the encrypted DEK not enough?
+10. Why is a key generated in lab memory not a production key storage mechanism?
 
-## 25. Gợi ý đáp án
+## 25. Suggested Answers
 
-1. AES-GCM cung cấp confidentiality và xác thực toàn vẹn của ciphertext cùng AAD.
-2. Nonce không cần bí mật, nhưng GCM yêu cầu nonce duy nhất với cùng key; tái sử dụng có thể làm suy yếu nghiêm trọng cả confidentiality và authenticity.
-3. Provider xác minh tag trong Cipher.doFinal() khi decrypt; lỗi thường được biểu diễn bằng AEADBadTagException.
-4. Ciphertext được mã hóa; AAD được xác thực nhưng vẫn ở dạng đọc được.
-5. AAD ràng buộc ciphertext với tenant/record cụ thể và phát hiện việc chuyển ciphertext sang context khác.
-6. Không trả hoặc sử dụng plaintext; từ chối dữ liệu và ghi nhận lỗi theo cách không làm lộ secret.
-7. Ứng dụng cần chọn đúng key version để giải mã dữ liệu lịch sử và tránh thử mọi khóa.
-8. Rewrap đủ khi DEK vẫn được đánh giá an toàn và chỉ cần thay KEK bảo vệ DEK.
-9. DEK bị lộ nghĩa là ciphertext đã mã hóa bằng DEK đó có thể bị giải mã; cần DEK mới và re-encrypt dữ liệu nếu muốn bảo vệ lại ciphertext.
-10. Key trong bộ nhớ biến mất khi process kết thúc, không có lifecycle, access control, backup, rotation hay audit đầy đủ.
+1. AES-GCM provides confidentiality and integrity authentication for both ciphertext and AAD.
+2. A nonce does not need to be secret, but GCM requires a unique nonce per key; reuse can severely compromise both confidentiality and authenticity.
+3. The provider verifies the tag in `Cipher.doFinal()` during decryption; failure is typically represented by `AEADBadTagException`.
+4. Ciphertext is encrypted; AAD is authenticated but remains readable.
+5. AAD binds the ciphertext to a specific tenant/record and detects moving ciphertext into a different context.
+6. Do not return or use plaintext; reject the data and record the error in a way that does not expose secrets.
+7. The application needs to select the right key version to decrypt historical data and avoid trying every key.
+8. Rewrapping is sufficient when the DEK is still assessed as safe and only the KEK protecting the DEK needs to be changed.
+9. A compromised DEK means ciphertexts encrypted with that DEK can be decrypted; a new DEK is required and the data must be re-encrypted to protect the ciphertext again.
+10. An in-memory key disappears when the process terminates and lacks lifecycle, access control, backup, rotation, or complete auditing.
 
-## 26. Mở rộng sau bài lab
+## 26. Extending Beyond the Lab
 
-Sau khi hoàn thành phần cơ bản, có thể mở rộng theo các hướng:
+After completing the core section, you can extend along these directions:
 
-- Tách AesGcmLab thành AeadEncryptor, PayloadCodec và KeyProvider.
-- Viết JUnit tests cho round-trip, tampering, malformed payload và AAD mismatch.
-- Thêm metadata keyId, keyVersion, algorithm và aadSchemaVersion.
-- Dùng test KMS project để thay generateKey() bằng thao tác lấy DEK được quản lý.
-- Thêm encrypted DEK và thực hiện KEK rewrap.
-- Thêm migration worker để re-encrypt dữ liệu theo batch, checkpoint và retry.
-- Thêm audit event gồm principal, operation, key ID/version, request ID và outcome.
-- Đo latency và throughput khi mã hóa nhiều record.
+- Split `AesGcmLab` into `AeadEncryptor`, `PayloadCodec`, and `KeyProvider`.
+- Write JUnit tests for round-trip, tampering, malformed payload, and AAD mismatch.
+- Add metadata `keyId`, `keyVersion`, `algorithm`, and `aadSchemaVersion`.
+- Use a test KMS project to replace `generateKey()` with an operation that obtains a managed DEK.
+- Add an encrypted DEK and perform KEK rewrapping.
+- Add a migration worker to re-encrypt data in batches with checkpointing and retries.
+- Add audit events containing principal, operation, key ID/version, request ID, and outcome.
+- Measure latency and throughput when encrypting many records.
 
-Khi mở rộng, vẫn giữ các invariant: không ghi secret vào log, không bỏ qua tag failure, không tái sử dụng nonce với cùng key và không destroy key version còn cần cho dữ liệu hoặc backup.
+When extending, preserve these invariants: never log secrets, never ignore tag failures, never reuse a nonce with the same key, and never destroy a key version still needed for data or backups.
 
-## Kết luận
+## Conclusion
 
-Qua bài thực hành, bạn đã xây dựng luồng AES-GCM có nonce, authentication tag, payload format version và AAD gắn với tenant/record. Các test tampering và AAD mismatch chứng minh dữ liệu bị sửa hoặc đặt sai ngữ cảnh sẽ bị từ chối trước khi plaintext được sử dụng. Tuy nhiên, một hàm encrypt/decrypt đúng chưa tạo thành hệ thống quản lý khóa hoàn chỉnh. Ứng dụng cần lưu key ID/version, kiểm soát principal, bảo vệ key material, có chiến lược nonce duy nhất, rotation, backup, audit và phục hồi. Trong production, hãy chuyển việc tạo và bảo vệ khóa sang KMS/HSM hoặc key provider được phê duyệt, đồng thời dùng envelope encryption khi phù hợp để tách DEK khỏi KEK.
+Through this hands-on exercise, you built an AES-GCM flow featuring a nonce, authentication tag, payload format version, and AAD bound to tenant/record. The tampering and AAD mismatch tests prove that modified data or data placed in the wrong context is rejected before plaintext is used. However, a correct encrypt/decrypt function does not constitute a complete key management system. Applications need to store key ID/version, enforce principal access controls, protect key material, maintain a unique nonce strategy, and implement rotation, backup, auditing, and recovery. In production, move key generation and protection to an approved KMS/HSM or key provider, and use envelope encryption where appropriate to separate DEKs from KEKs.

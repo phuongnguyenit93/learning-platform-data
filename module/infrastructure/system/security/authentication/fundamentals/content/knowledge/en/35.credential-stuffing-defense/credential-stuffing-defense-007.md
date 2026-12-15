@@ -1,414 +1,414 @@
 # Backoff
 
-## 1. Backoff là gì?
+## 1. What is backoff?
 
-**Backoff** là cơ chế buộc một yêu cầu thử lại phải chờ lâu hơn sau những lần thất bại liên tiếp hoặc khi hệ thống nhận thấy dấu hiệu lạm dụng. Trong đăng nhập, backoff làm chậm việc thử password, OTP hoặc các bước xác thực khác, khiến credential stuffing và password guessing tốn thời gian, giảm tốc độ thử và khó mở rộng trên nhiều tài khoản.
+**Backoff** is a mechanism that forces a retry request to wait longer after consecutive failures or when the system detects signs of abuse. In authentication, backoff slows down guessing passwords, OTPs, or other verification steps, making credential stuffing and password guessing time-consuming, reducing attempt rates, and making it harder to scale across many accounts.
 
-Credential stuffing thường dùng username/email và password bị lộ từ dịch vụ khác. Attacker tự động thử các cặp credential này trên nhiều website vì một số người dùng tái sử dụng password. Password spraying thử một password phổ biến trên nhiều tài khoản; brute force thử nhiều password cho một tài khoản. Backoff giúp giảm tốc độ các hành vi này, nhưng cần phối hợp với rate limiting, MFA, phát hiện bot, kiểm tra password đã lộ và giám sát rủi ro.
+Credential stuffing typically uses usernames/emails and passwords leaked from other services. Attackers automate testing these credential pairs across many websites because some users reuse passwords. Password spraying tries one common password across many accounts; brute force tries many passwords against one account. Backoff slows down these behaviors, but it must be coordinated with rate limiting, MFA, bot detection, breached-password screening, and risk monitoring.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, backoff là một kiểm soát chống lạm dụng đăng nhập. Nó tác động trực tiếp tới trải nghiệm hợp lệ, khả năng sẵn sàng và quyền truy cập tài khoản. Nếu chỉ khóa một tài khoản sau vài lần sai, attacker có thể cố ý nhập sai để ngăn chủ tài khoản đăng nhập. Vì vậy, thiết kế phải cân bằng giữa làm chậm attacker, tránh account enumeration và ngăn denial of service.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, backoff is an anti-login-abuse control. It directly impacts legitimate user experience, availability, and account access. If an account is simply locked after a few wrong attempts, an attacker can intentionally enter wrong attempts to prevent the owner from signing in. Thus, the design must balance slowing attackers, avoiding account enumeration, and preventing denial of service.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt backoff, rate limiting, temporary lockout và account suspension.
-- Thiết kế progressive delay và exponential backoff có giới hạn.
-- Kết hợp counter theo account, IP, device, network và transaction.
-- Xử lý đồng thời và phân tán để không bỏ qua giới hạn.
-- Bảo vệ password, OTP, MFA, recovery và reset endpoint.
-- Giảm account enumeration và lockout DoS.
-- Chọn cách reset/decay counter và xử lý retry công bằng.
-- Giám sát credential stuffing và kiểm thử các trường hợp lạm dụng.
+- Distinguish backoff, rate limiting, temporary lockout, and account suspension.
+- Design bounded progressive delay and exponential backoff.
+- Combine counters by account, IP, device, network, and transaction.
+- Handle concurrency and distribution so limits cannot be bypassed.
+- Protect password, OTP, MFA, recovery, and reset endpoints.
+- Reduce account enumeration and lockout DoS.
+- Choose how to reset/decay counters and handle retries fairly.
+- Monitor credential stuffing and test abuse scenarios.
 
-## 2. Backoff giải quyết vấn đề gì?
+## 2. What problem does backoff solve?
 
-Nếu endpoint đăng nhập chấp nhận hàng nghìn lần thử mỗi phút, attacker có thể thử danh sách credential bị lộ trên quy mô lớn. Ngay cả khi mỗi lần xác minh password có chi phí tính toán cao, hệ thống vẫn có thể bị lạm dụng để dò credential hoặc tiêu tốn CPU.
+If a login endpoint accepts thousands of attempts per minute, attackers can test leaked credential lists at scale. Even when each password verification has a high computational cost, the system can still be abused to probe credentials or exhaust CPU.
 
-Backoff thêm chi phí thời gian vào chuỗi thử thất bại. Ví dụ, sau một số lần nhập sai, hệ thống tăng thời gian chờ từ ngắn tới dài. Attacker không thể tiếp tục gửi request với tốc độ không giới hạn; người dùng hợp lệ vẫn có thể đăng nhập sau khi chờ hoặc hoàn tất bước xác minh bổ sung.
+Backoff adds a time cost to sequences of failed attempts. For example, after a number of wrong inputs, the system increases wait times from short to long. Attackers can no longer fire requests at unlimited speed; legitimate users can still sign in after waiting or completing an additional verification step.
 
-Các mục tiêu chính:
+Primary goals:
 
-- Giảm tốc độ thử password hoặc mã xác minh.
-- Làm cho automation quy mô lớn đắt đỏ hơn.
-- Tăng thời gian phát hiện và phản ứng của hệ thống.
-- Bảo vệ tài nguyên xác thực khỏi tải bất thường.
-- Tạo cơ hội chuyển sang MFA, challenge hoặc review theo rủi ro.
-- Giảm khả năng attacker thử đi thử lại ngay sau mỗi thất bại.
+- Reduce the attempt rate for passwords or verification codes.
+- Make large-scale automation more expensive.
+- Buy time for the system to detect and respond.
+- Protect authentication resources from abnormal load.
+- Provide an opportunity to pivot to MFA, challenges, or risk-based review.
+- Reduce an attacker's ability to retry immediately after every failure.
 
-Backoff không chứng minh người dùng là attacker. Một lần nhập sai có thể do quên password, bàn phím, autofill cũ hoặc lỗi đồng bộ. Vì vậy, không nên áp dụng hình phạt quá mạnh chỉ từ một lỗi đơn lẻ.
+Backoff does not prove a user is an attacker. A single mistake can stem from forgetting a password, keyboard errors, stale autofill, or sync issues. Therefore, harsh penalties should not be applied from a single isolated error.
 
-## 3. Phân biệt backoff và các kiểm soát liên quan
+## 3. Distinguishing backoff and related controls
 
-| Kiểm soát | Cách hoạt động | Mục tiêu |
+| Control | How it works | Goal |
 | --- | --- | --- |
-| **Backoff** | Tăng thời gian chờ giữa các lần thử sau thất bại | Giảm tốc độ retry |
-| **Rate limiting** | Giới hạn số request trong cửa sổ thời gian | Bảo vệ endpoint và tài nguyên |
-| **Temporary lockout** | Tạm từ chối một loại thao tác hoặc principal | Chặn tạm thời khi có dấu hiệu mạnh |
-| **Account suspension** | Vô hiệu tài khoản theo quyết định quản trị/rủi ro | Ngăn truy cập trong sự cố hoặc vi phạm |
-| **CAPTCHA / bot challenge** | Yêu cầu thêm bằng chứng tương tác hoặc kiểm tra bot | Tăng chi phí automation |
-| **MFA / step-up** | Yêu cầu yếu tố hoặc context xác thực bổ sung | Tăng assurance |
-| **Credential screening** | Kiểm tra password có phổ biến hoặc đã lộ | Ngăn dùng secret yếu/tái sử dụng |
+| **Backoff** | Increases wait time between attempts after failures | Reduce retry velocity |
+| **Rate limiting** | Caps requests within a time window | Protect endpoints and resources |
+| **Temporary lockout** | Temporarily denies a specific action or principal | Temporary block when strong signals exist |
+| **Account suspension** | Disables an account via administrative/risk decision | Prevent access during incidents or violations |
+| **CAPTCHA / bot challenge** | Requires extra interaction proof or bot check | Raise automation cost |
+| **MFA / step-up** | Requires an additional authentication factor or context | Increase assurance |
+| **Credential screening** | Checks whether passwords are common or leaked | Prevent weak/reused secrets |
 
-Backoff và rate limiting bổ sung cho nhau. Backoff có thể áp dụng theo chuỗi thất bại của một account hoặc challenge; rate limit thường giới hạn request theo nguồn hoặc endpoint trong một khoảng thời gian. Không nên xem backoff là thay thế cho rate limit toàn hệ thống.
+Backoff and rate limiting complement each other. Backoff can apply to a sequence of failures for one account or challenge; rate limits usually cap requests per source or endpoint over an interval. Backoff should not be treated as a substitute for system-wide rate limiting.
 
-Temporary lockout có thể cần trong tình huống rủi ro cao, nhưng khóa cứng theo account có thể bị dùng để DoS. Hãy ưu tiên làm chậm, step-up hoặc giới hạn theo nguồn trước khi khóa tài khoản lâu dài.
+Temporary lockout may be needed in high-risk situations, yet hard per-account lockouts can be abused for DoS. Prioritize slowing down, step-up, or source-based limits before locking accounts long-term.
 
-## 4. Progressive delay và exponential backoff
+## 4. Progressive delay and exponential backoff
 
-Một chính sách progressive delay tăng thời gian chờ khi số lần thất bại tăng. Có thể dùng các bậc đơn giản:
+A progressive delay policy increases wait time as failure counts rise. Simple tiers can be used:
 
-| Số lần thất bại liên tiếp trong cửa sổ | Thời gian chờ ví dụ |
+| Consecutive failures in window | Example wait time |
 | --- | --- |
-| 1–2 | Không thêm delay hoặc delay rất nhỏ |
-| 3 | 2 giây |
-| 4 | 5 giây |
-| 5 | 10 giây |
-| 6 | 20 giây |
-| 7 | 40 giây |
-| 8 trở lên | 60 giây hoặc mức trần policy |
+| 1–2 | No delay or minimal delay |
+| 3 | 2 seconds |
+| 4 | 5 seconds |
+| 5 | 10 seconds |
+| 6 | 20 seconds |
+| 7 | 40 seconds |
+| 8 or more | 60 seconds or policy ceiling |
 
-Các con số chỉ minh họa. Hệ thống cần chọn ngưỡng dựa trên UX, tải xác thực, khả năng bot và mức rủi ro. Không có một bảng delay đúng cho mọi ứng dụng.
+These numbers are illustrative only. Systems must select thresholds based on UX, authentication load, bot capability, and risk level. No single delay table fits every application.
 
 ### 4.1. Exponential backoff
 
-Exponential backoff tăng thời gian chờ theo cấp số nhân sau ngưỡng bắt đầu:
+Exponential backoff multiplies wait times exponentially past a starting threshold:
 
 ~~~text
 delay(n) = min(max_delay, base_delay * 2^(n - threshold))
 ~~~
 
-Trong đó:
-- n là số lần thất bại liên tiếp được tính trong cửa sổ.
-- threshold là số lần thất bại bắt đầu áp dụng delay.
-- base_delay là thời gian chờ ban đầu.
-- max_delay là giới hạn trên.
+Where:
+- `n` is the consecutive failure count recorded within the window.
+- `threshold` is the failure count where delays begin.
+- `base_delay` is the initial wait duration.
+- `max_delay` is the upper bound.
 
-Ví dụ, nếu base_delay là 2 giây và max_delay là 60 giây, delay có thể tăng 2, 4, 8, 16, 32 rồi dừng ở 60 giây. Mục tiêu là tăng chi phí retry nhưng không làm người dùng hợp lệ phải chờ vô hạn.
+For instance, with a 2-second `base_delay` and a 60-second `max_delay`, delays can climb 2, 4, 8, 16, 32, and cap at 60 seconds. The goal is to raise retry costs without forcing legitimate users into unbounded waits.
 
 ### 4.2. Jitter
 
-Nếu mọi client đều bị delay cùng một lịch cố định, nhiều request có thể cùng retry tại một thời điểm, tạo ra đợt tải dồn. Jitter thêm một độ ngẫu nhiên nhỏ vào thời gian chờ.
+If every client receives the exact same fixed schedule, many requests can retry at the same instant, creating traffic spikes. Jitter adds slight randomness to wait times.
 
 ~~~text
 scheduled_delay = min(max_delay, base_delay * 2^attempt)
 actual_delay = scheduled_delay * random_factor
 ~~~
 
-random_factor có thể được chọn trong một khoảng hẹp quanh 1 theo policy. Jitter hữu ích cho retry phân tán và giảm đồng bộ hóa request. Với đăng nhập tương tác, cần bảo đảm thông báo thời gian chờ vẫn dễ hiểu; không nên khiến thời gian chờ thay đổi khó giải thích quá nhiều.
+`random_factor` can be chosen within a narrow band around 1 per policy. Jitter helps distributed retries and reduces request synchronization. For interactive logins, keep displayed wait times understandable; avoid erratic fluctuations that confuse users.
 
-### 4.3. Giới hạn trần và thời gian phục hồi
+### 4.3. Upper bounds and recovery times
 
-Backoff cần một mức trần. Nếu delay tăng vô hạn, người dùng hợp lệ có thể bị mắc kẹt sau lỗi nhập liệu hoặc attacker có thể gây khóa kéo dài. Khi đạt trần, hệ thống có thể giữ delay tối đa, yêu cầu step-up hoặc chuyển sang recovery có kiểm soát.
+Backoff needs a ceiling. If delays grow without bound, legitimate users can get stuck after typing mistakes or attackers can cause prolonged lockouts. Upon reaching the ceiling, the system can hold the maximum delay, require step-up, or transition to controlled recovery.
 
-Đặt quy tắc phục hồi rõ:
-- Counter có thể giảm dần sau một khoảng không có thất bại.
-- Đăng nhập thành công có thể reset counter theo account sau khi xác minh đầy đủ.
-- Counter theo IP/network có thể không reset chỉ vì một tài khoản đăng nhập thành công.
-- Một reset password thành công không nên tự xóa mọi tín hiệu lạm dụng trên các nguồn khác.
-- Sự kiện compromise có thể yêu cầu giữ counter hoặc tăng mức giám sát.
+Establish clear recovery rules:
+- Counters can decay gradually after a period without failures.
+- Successful login can reset the account counter after complete verification.
+- IP/network counters should not reset merely because one account logged in successfully.
+- A successful password reset should not automatically clear all abuse signals on other sources.
+- Compromise events may require retaining counters or heightening monitoring.
 
-## 5. Backoff nên áp dụng theo nhiều chiều
+## 5. Backoff should span multiple dimensions
 
-Chỉ đếm thất bại theo account là chưa đủ. Attacker có thể phân tán thử qua nhiều tài khoản hoặc nhiều IP. Chỉ đếm theo IP cũng không đủ vì botnet có nhiều nguồn, trong khi nhiều người dùng hợp lệ có thể dùng chung NAT, VPN hoặc mạng doanh nghiệp.
+Counting failures by account alone is insufficient. Attackers can distribute trials across many accounts or many IPs. Counting by IP alone is also insufficient because botnets have many sources, while legitimate users can share NAT, VPNs, or corporate networks.
 
-Một thiết kế thường kết hợp nhiều chiều:
+Designs typically combine multiple dimensions:
 
-| Dimension | Counter / tín hiệu | Điều cần lưu ý |
+| Dimension | Counter / signal | Key considerations |
 | --- | --- | --- |
-| **Account candidate** | Số lần thất bại gắn với identifier/principal | Tránh khóa cứng khiến attacker DoS một nạn nhân |
-| **Source IP** | Số lần thử từ địa chỉ mạng | NAT/VPN có thể dùng chung bởi nhiều người |
-| **Network / ASN** | Mẫu lạm dụng từ dải mạng hoặc nhà cung cấp | Không chặn toàn bộ mạng lớn chỉ từ một tín hiệu |
-| **Device/session** | Dấu hiệu từ thiết bị hoặc session đã biết | Fingerprint có thể thay đổi và không phải định danh chắc chắn |
-| **Identifier velocity** | Một nguồn thử nhiều identifier trong thời gian ngắn | Phát hiện password spraying và enumeration |
-| **Endpoint / tenant** | Tải và lỗi trên endpoint hoặc tenant | Bảo vệ một tenant không làm suy giảm tenant khác |
-| **Challenge / factor** | Số lần thử OTP, TOTP hoặc push approval | Counter riêng cho từng challenge và phương thức |
+| **Account candidate** | Failures tied to an identifier/principal | Avoid hard locks enabling attacker DoS against a victim |
+| **Source IP** | Attempts from a network address | NAT/VPNs may be shared by many users |
+| **Network / ASN** | Abuse patterns from an address range or provider | Do not block an entire large network from one signal |
+| **Device/session** | Signals from a known device or session | Fingerprints can change and are not definitive identity |
+| **Identifier velocity** | One source trying many identifiers quickly | Detects password spraying and enumeration |
+| **Endpoint / tenant** | Load and errors per endpoint or tenant | Isolate tenants so one does not degrade others |
+| **Challenge / factor** | Attempts on OTP, TOTP, or push approval | Separate counters per challenge and method |
 
 ### 5.1. Account-based backoff
 
-Counter theo account giúp phát hiện nhiều lần thử vào cùng một principal. Tuy nhiên, nếu hệ thống trả thông báo “tài khoản bị khóa” hoặc ngăn mọi đăng nhập sau vài lần sai, attacker chỉ cần biết identifier để gây gián đoạn.
+Per-account counters detect concentrated attempts against a single principal. However, if the system returns "account locked" or blocks all logins after a few wrong inputs, an attacker only needs the identifier to cause disruption.
 
-Giảm rủi ro bằng cách:
-- Dùng delay tăng dần thay vì khóa account lâu ngay lập tức.
-- Giữ một đường đăng nhập hợp lệ có step-up hoặc recovery.
-- Không tiết lộ account state cho người gọi chưa xác thực.
-- Kết hợp account counter với nguồn, device và risk signal.
-- Không cho request unauthenticated reset counter hoặc kéo dài lockout vô hạn.
-- Có quy trình hỗ trợ khi người dùng thật bị ảnh hưởng.
+Mitigate risk by:
+- Using progressive delays instead of immediate long account locks.
+- Preserving a valid login path with step-up or recovery.
+- Never revealing account state to unauthenticated callers.
+- Combining account counters with source, device, and risk signals.
+- Preventing unauthenticated requests from resetting counters or extending lockouts indefinitely.
+- Providing support workflows when real users are impacted.
 
-### 5.2. IP và network-based backoff
+### 5.2. IP and network-based backoff
 
-Counter theo IP có thể làm chậm bot từ một nguồn. Nhưng IP không đồng nghĩa một người dùng: văn phòng, trường học, nhà mạng di động và VPN có thể gom nhiều người vào cùng địa chỉ công khai.
+Per-IP counters slow down bots from a single source. Yet an IP does not equal one user: offices, schools, mobile carriers, and VPNs place many users behind one public address.
 
-Không khóa cả IP trong thời gian dài chỉ vì một tài khoản nhập sai nhiều lần. Có thể dùng quota theo endpoint, ngưỡng mềm, challenge hoặc scoring; kết hợp account và device signal để quyết định.
+Avoid locking an entire IP for long durations just because one account entered wrong credentials repeatedly. Combine per-endpoint quotas, soft thresholds, challenges, or scoring; incorporate account and device signals in decisions.
 
-### 5.3. Device và browser signals
+### 5.3. Device and browser signals
 
-Device cookie hoặc dấu hiệu thiết bị có thể giúp phân biệt các phiên, nhưng không nên được coi là bằng chứng danh tính. Cookie có thể bị xóa, thiết bị dùng chung, fingerprint có thể giả mạo và browser privacy có thể thay đổi tín hiệu.
+Device cookies or device signals help distinguish sessions, yet must not be treated as proof of identity. Cookies can be cleared, devices shared, fingerprints spoofed, and browser privacy features can alter signals.
 
-Không cho phép client tự gửi một số lần thử hoặc thời điểm retry rồi server tin giá trị đó. Backoff phải được tính và áp dụng ở server hoặc một lớp kiểm soát tin cậy.
+Never allow clients to report their own attempt count or retry timestamp and trust that value server-side. Backoff must be computed and enforced on the server or a trusted control layer.
 
-## 6. Tránh account lockout denial of service
+## 6. Avoiding account lockout denial of service
 
-Một lỗi thiết kế phổ biến là khóa tài khoản sau N lần sai password. Attacker có thể gửi N lần thử vào email công khai của nạn nhân, khiến nạn nhân không đăng nhập được. Đây là **account lockout DoS**.
+A common design flaw is locking an account after N wrong password attempts. An attacker can send N attempts against a victim's public email, preventing the victim from signing in. This is **account lockout DoS**.
 
-Cần phân biệt:
-- **Delay của một request/source:** làm chậm nguồn đang thử.
-- **Risk state của account:** ghi nhận tài khoản đang bị nhắm tới.
-- **Credential failure:** một lần xác minh secret không thành công.
-- **Account suspension:** quyết định khóa account có tác động rộng.
+Distinguish clearly:
+- **Request/source delay:** slows down the source submitting attempts.
+- **Account risk state:** records that an account is being targeted.
+- **Credential failure:** a failed secret verification attempt.
+- **Account suspension:** a high-impact decision locking an account.
 
-Các biện pháp giảm DoS:
-1. Không cho unauthenticated attacker khóa vĩnh viễn account chỉ bằng password sai.
-2. Dùng progressive delay và giới hạn theo nhiều dimension.
-3. Cho phép challenge hoặc step-up an toàn khi account bị nhắm mục tiêu.
-4. Giữ thông báo lỗi bên ngoài nhất quán.
-5. Không cho attacker đặt lại counter bằng cách tạo request thành công giả hoặc gửi recovery request.
-6. Cung cấp kênh khôi phục đã xác minh.
-7. Giám sát số account bị nhắm cùng lúc và các đợt lockout bất thường.
-8. Cho phép người dùng đăng nhập từ một kênh đã được xác thực mạnh nếu policy cho phép.
+DoS mitigation measures:
+1. Do not allow unauthenticated attackers to permanently lock an account solely via wrong passwords.
+2. Use progressive delays and limits across multiple dimensions.
+3. Permit safe challenges or step-up when an account is targeted.
+4. Keep external error messages consistent.
+5. Prevent attackers from resetting counters via fake successes or recovery requests.
+6. Provide verified recovery channels.
+7. Monitor how many accounts are targeted simultaneously and watch for abnormal lockout spikes.
+8. Allow users to sign in via a strongly authenticated channel if policy permits.
 
-Nếu account thực sự có dấu hiệu bị chiếm quyền, có thể tạm đình chỉ hoặc thu hồi session theo incident policy. Quyết định đó cần dựa trên nhiều bằng chứng hơn là một số lần password sai đơn thuần.
+If an account genuinely shows signs of hijacking, temporarily suspending it or revoking sessions may be warranted per incident policy. That decision must rely on stronger evidence than raw password failure counts alone.
 
-## 7. Backoff trong credential stuffing và password spraying
+## 7. Backoff in credential stuffing and password spraying
 
-Credential stuffing phân tán một danh sách cặp username/password trên nhiều tài khoản. Password spraying dùng một vài password phổ biến trên nhiều username để tránh ngưỡng account lockout.
+Credential stuffing spreads a list of username/password pairs across many accounts. Password spraying tries a few common passwords across many usernames to evade account lockout thresholds.
 
-Các mẫu hành vi:
+Behavior patterns:
 
-| Kiểu tấn công | Dấu hiệu | Backoff phù hợp |
+| Attack type | Indicators | Appropriate backoff |
 | --- | --- | --- |
-| **Brute force một account** | Nhiều password thử trên một identifier | Account counter + source/device limit |
-| **Password spraying** | Một hoặc ít password thử trên nhiều account | Source/network velocity + identifier cardinality |
-| **Credential stuffing** | Nhiều cặp credential bị lộ, nhiều account và nguồn | Risk scoring, breached-password detection, bot defense, multi-dimensional rate limits |
-| **Distributed stuffing** | Nguồn IP thay đổi liên tục | Account/identifier velocity, device signals và global behavior analytics |
-| **Enumeration** | Nhiều identifier được dò để tìm account tồn tại | Response chung, lookup limits và monitoring |
+| **Single-account brute force** | Many passwords tried on one identifier | Account counter + source/device limits |
+| **Password spraying** | One or few passwords tried across many accounts | Source/network velocity + identifier cardinality |
+| **Credential stuffing** | Many leaked credential pairs, accounts, and sources | Risk scoring, breached-password detection, bot defense, multi-dimensional rate limits |
+| **Distributed stuffing** | Source IPs constantly rotating | Account/identifier velocity, device signals, and global behavior analytics |
+| **Enumeration** | Many identifiers probed for account existence | Generic responses, lookup limits, and monitoring |
 
-Backoff theo account có thể không bắt được password spraying vì mỗi account chỉ bị thử một lần. Backoff theo IP có thể không bắt được distributed stuffing. Do đó cần quan sát ở cấp hệ thống: số identifier duy nhất, tỷ lệ thất bại, độ phân tán nguồn, user-agent pattern và các dấu hiệu automation.
+Account-based backoff can miss password spraying because each account sees only one attempt. IP-based backoff can miss distributed stuffing. Therefore, observe system-wide: distinct identifiers, failure ratios, source dispersion, user-agent patterns, and automation indicators.
 
 ### 7.1. Breached-password screening
 
-Nếu password vừa được người dùng nhập nhưng không đúng, backoff không giúp password yếu trở nên an toàn. Khi tạo hoặc đổi password, kiểm tra password có nằm trong danh sách phổ biến hoặc đã bị lộ theo phương pháp bảo vệ quyền riêng tư phù hợp.
+If a user enters an incorrect password, backoff does not make a weak password safe. On password creation or change, check whether the password appears in common or leaked password lists using an appropriate privacy-preserving method.
 
-Không gửi password plaintext tới dịch vụ bên ngoài. Nếu dùng dịch vụ kiểm tra breach, tuân theo giao thức bảo vệ được thiết kế cho mục đích đó, hoặc dùng danh sách nội bộ đã được cập nhật.
+Never send plaintext passwords to external services. When using a breach-check service, follow a protective protocol designed for that purpose, or maintain an updated internal list.
 
-### 7.2. Bot và automation detection
+### 7.2. Bot and automation detection
 
-Có thể kết hợp:
-- Request rate và pattern thời gian.
-- Header consistency và TLS/client signals.
-- JavaScript challenge hoặc CAPTCHA theo rủi ro.
-- Device reputation và dấu hiệu automation.
-- Mẫu thử credential trên nhiều account.
-- Threat intelligence hoặc nguồn abuse đã được kiểm chứng.
+Combine:
+- Request rates and timing patterns.
+- Header consistency and TLS/client signals.
+- Risk-based JavaScript challenges or CAPTCHAs.
+- Device reputation and automation indicators.
+- Cross-account credential probing patterns.
+- Verified threat intelligence or abuse feeds.
 
-Không dùng CAPTCHA như biện pháp duy nhất; bot có thể giải hoặc thuê người giải, trong khi người dùng có nhu cầu accessibility có thể gặp khó khăn.
+Do not rely on CAPTCHA as the sole control; bots can solve them or outsource solving, while users with accessibility needs face friction.
 
-## 8. Backoff cho password, OTP và MFA
+## 8. Backoff for passwords, OTPs, and MFA
 
-Mỗi factor có đặc tính riêng. Dùng chung một counter cho mọi luồng có thể tạo lỗ hổng hoặc gây khóa không cần thiết.
+Each factor has distinct characteristics. Sharing a single counter across all flows can introduce vulnerabilities or cause unnecessary lockouts.
 
 ### 8.1. Password attempts
 
-- Đếm thất bại phía server sau khi xác minh credential.
-- Dùng password hashing chuyên dụng và cost phù hợp.
-- Giới hạn request trước và trong quá trình hash để tránh CPU exhaustion.
-- Áp dụng account/source/network controls.
-- Dùng thông báo lỗi không tiết lộ account existence hoặc trạng thái khóa.
-- Sau thành công, reset counter account theo policy nhưng vẫn giữ telemetry nguồn.
+- Count failures server-side after credential verification.
+- Use dedicated password hashing with appropriate cost.
+- Limit requests before and during hashing to prevent CPU exhaustion.
+- Apply account/source/network controls.
+- Use error messages that do not disclose account existence or lock state.
+- On success, reset the account counter per policy while preserving source telemetry.
 
-Password hashing có cost cao giúp chống offline cracking nếu database bị lộ, nhưng attacker có thể lạm dụng endpoint online để khiến server tính hash liên tục. Cần rate limit trước khi thực hiện phép xác minh đắt đỏ, đồng thời không tạo timing oracle dễ dò account.
+High-cost password hashing resists offline cracking if the database is exposed, yet attackers can abuse online endpoints to force continuous hash computation. Rate-limit before expensive verification without creating an easily probed timing oracle.
 
-### 8.2. TOTP và OTP code
+### 8.2. TOTP and OTP codes
 
-OTP có không gian giá trị nhỏ hơn password dài, nên cần giới hạn số lần thử nghiêm ngặt theo challenge và account. Một challenge TOTP/SMS/email có thể có:
-- TTL ngắn.
-- Số lần nhập tối đa.
-- Resend quota riêng.
-- Cooldown sau thất bại.
-- Ràng buộc với account, purpose và transaction.
-- Consume-once khi thành công.
-- Hủy challenge cũ khi phát hành challenge mới theo policy.
+OTPs have smaller value spaces than long passwords, requiring strict attempt limits per challenge and per account. A TOTP/SMS/email challenge should include:
+- Short TTL.
+- Maximum attempt count.
+- Separate resend quota.
+- Cooldown after failure.
+- Binding to account, purpose, and transaction.
+- Single-use consumption upon success.
+- Invalidating old challenges when issuing new ones per policy.
 
-Không để attacker gửi mã vô hạn trong cùng time window. Với TOTP, xác minh theo time step và cửa sổ lệch nhỏ; không mở rộng time window vô hạn để bù clock drift. Với SMS/email OTP, rate limit cả gửi mã lẫn nhập mã.
+Never let attackers submit unlimited codes within the same time window. For TOTP, verify within the time step and a small drift window; never widen the time window excessively to compensate for clock drift. For SMS/email OTPs, rate-limit both code sending and code entry.
 
 ### 8.3. Push approval
 
-Backoff cho push cần giới hạn số prompt, tần suất gửi và số lần người dùng từ chối. Nếu có quá nhiều prompt, attacker có thể gây MFA fatigue.
+Push backoff must limit prompt counts, dispatch frequency, and user denials. Excessive prompts allow attackers to induce MFA fatigue.
 
-- Chỉ gửi push sau khi có login transaction hợp lệ.
-- Hiển thị thông tin đủ để người dùng nhận ra request.
-- Dùng number matching hoặc challenge context khi hỗ trợ.
-- Áp dụng cooldown sau nhiều lần từ chối hoặc timeout.
-- Cho phép người dùng báo cáo prompt không chủ động.
-- Không tự động gửi lại push liên tục khi không có phản hồi.
+- Only send pushes after a valid login transaction.
+- Display enough information for users to recognize the request.
+- Use number matching or challenge context where supported.
+- Apply cooldowns after repeated denials or timeouts.
+- Allow users to report unsolicited prompts.
+- Do not automatically re-send pushes continuously when there is no response.
 
-### 8.4. Recovery code và backup factor
+### 8.4. Recovery codes and backup factors
 
-Recovery code thường là secret một lần. Cần giới hạn thử, consume atomically và không cho brute force cả bộ mã. Nếu có nhiều mã, cần bảo đảm entropy đủ cao, rate limit theo account và cảnh báo khi sử dụng.
+Recovery codes are typically one-time secrets. Limit attempts, consume atomically, and prevent brute forcing the entire set. If multiple codes exist, ensure high entropy, per-account rate limits, and usage alerts.
 
-## 9. Backoff cho recovery và password reset
+## 9. Backoff for recovery and password resets
 
-Recovery endpoint cũng có thể bị lạm dụng để dò tài khoản, gửi spam hoặc gây gián đoạn.
+Recovery endpoints can also be abused for account enumeration, spam, or disruption.
 
-Các điểm cần bảo vệ:
-- Rate limit yêu cầu reset theo account candidate và source.
-- Giới hạn resend email/SMS theo destination.
-- Dùng token reset ngẫu nhiên, TTL ngắn và one-time.
-- Không trả lời trực tiếp email có tài khoản hay không.
-- Giới hạn thử token và challenge.
-- Không để yêu cầu reset liên tục làm vô hiệu mọi link hợp lệ mà không có UX rõ.
-- Thông báo an toàn cho kênh đã xác minh.
-- Sau reset thành công, xử lý session/token và credential cũ theo policy.
+Areas to protect:
+- Rate-limit reset requests per account candidate and per source.
+- Limit email/SMS resends per destination.
+- Use random reset tokens with short TTL and single-use.
+- Do not directly indicate whether an email corresponds to an account.
+- Limit token and challenge attempts.
+- Avoid letting continuous reset requests invalidate every valid link without clear UX.
+- Notify verified channels safely.
+- After successful reset, handle old sessions/tokens and credentials per policy.
 
-Không dùng backoff reset password như cách khóa account hoàn toàn. Attacker có thể spam recovery để làm người dùng mất quyền sử dụng link hoặc bị ngập email. Có thể áp dụng cooldown resend và giữ một token mới nhất có trạng thái rõ, đồng thời cung cấp hướng dẫn an toàn.
+Never use password reset backoff as a total account lock. Attackers can spam recovery to deny users link usage or flood inboxes. Use resend cooldowns and maintain clear state for the latest token alongside safe guidance.
 
-## 10. Counter, cửa sổ thời gian và reset policy
+## 10. Counters, time windows, and reset policies
 
-Một counter cần có định nghĩa rõ ràng: đếm sự kiện gì, trong cửa sổ nào, được chia sẻ giữa các node ra sao và khi nào được reset.
+A counter must clearly define: what events it counts, over which window, how it is shared across nodes, and when it resets.
 
-Các cách phổ biến:
+Common strategies:
 
-| Chiến lược | Cách tính | Lưu ý |
+| Strategy | Calculation | Notes |
 | --- | --- | --- |
-| **Fixed window** | Đếm trong các cửa sổ cố định | Có thể tạo burst ở ranh giới hai cửa sổ |
-| **Sliding window** | Đếm trong khoảng thời gian trượt | Chính xác hơn nhưng cần lưu/truy vấn event hoặc cấu trúc phù hợp |
-| **Token bucket** | Tích lũy token theo tốc độ; mỗi request tiêu thụ token | Phù hợp quota request, không trực tiếp biểu diễn chuỗi thất bại |
-| **Leaky bucket** | Xử lý request theo tốc độ đều hoặc queue | Có thể làm mượt tải, cần tránh queue quá dài |
-| **Consecutive failure counter** | Đếm thất bại liên tiếp kể từ thành công hoặc reset | Phù hợp progressive delay nhưng cần expiry/decay |
+| **Fixed window** | Counts within fixed intervals | Can allow bursts at window boundaries |
+| **Sliding window** | Counts within a rolling timeframe | More accurate but requires storing/querying events or suited structures |
+| **Token bucket** | Accumulates tokens at a rate; requests consume tokens | Suited for request quotas, does not directly represent failure streaks |
+| **Leaky bucket** | Processes requests at a steady rate or queues them | Smooths load; avoid unbounded queues |
+| **Consecutive failure counter** | Counts sequential failures since success or reset | Suits progressive delay, needs expiry/decay |
 
-### 10.1. Sliding window và decay
+### 10.1. Sliding windows and decay
 
-Một cửa sổ trượt giúp tránh việc attacker gửi nhiều lần ngay trước và sau ranh giới fixed window. Có thể lưu timestamp của các thất bại gần đây hoặc dùng cấu trúc đếm có decay.
+A sliding window prevents attackers from sending bursts right before and after a fixed-window boundary. Recent failure timestamps or decaying counter structures can be used.
 
-Ví dụ policy khái niệm:
-- Mỗi thất bại tăng score.
-- Sau khoảng không có thất bại, score giảm dần.
-- Một đăng nhập thành công đã xác minh có thể reset counter account.
-- Các tín hiệu IP/network abuse tiếp tục tồn tại theo cửa sổ riêng.
-- Sự kiện compromise giữ trạng thái risk cho tới khi được xử lý.
+Conceptual policy example:
+- Each failure increases the score.
+- After a period with no failures, the score decays.
+- A verified successful login can reset the account counter.
+- IP/network abuse signals persist under their own window.
+- Compromise events retain risk state until remediated.
 
-Không reset mọi counter sau một lần thành công từ cùng IP. Attacker có thể đăng nhập được một tài khoản đã bị chiếm rồi dùng thành công đó để xóa lịch sử lạm dụng của nguồn.
+Never reset all counters after a single success from the same IP. Attackers could log into one compromised account and use that success to wipe their source's abuse history.
 
-### 10.2. Atomic counter update
+### 10.2. Atomic counter updates
 
-Trong hệ thống nhiều instance, hai request có thể cùng đọc counter cũ và cùng ghi giá trị mới, làm mất một lần thất bại. Dùng thao tác atomic tại kho chia sẻ, script transaction hoặc primitive tương đương để tăng counter và xác định delay.
+In multi-instance systems, two requests can read the same old counter and write the same incremented value, losing a failure count. Use atomic operations in a shared store, scripted transactions, or equivalent primitives to increment counters and determine delays.
 
-Counter và quyết định cho phép/thử lại cần được phối hợp nhất quán. Nếu một node tính delay nhưng node khác không biết trạng thái, attacker có thể luân phiên request giữa các node để né backoff.
+Counters and allow/retry decisions must coordinate consistently. If one node computes a delay that other nodes ignore, attackers can round-robin across nodes to bypass backoff.
 
-### 10.3. TTL và bounded storage
+### 10.3. TTL and bounded storage
 
-Không lưu counter vô hạn. Dùng TTL theo cửa sổ và giới hạn số key để tránh attacker tạo hàng triệu identifier giả làm đầy cache. Identifier không tồn tại có thể cần shadow counter để giảm enumeration, nhưng cần bảo vệ key bằng HMAC, TTL và quota để không trở thành nguồn tiêu tốn bộ nhớ.
+Never store counters forever. Set window-aligned TTLs and cap key counts so attackers cannot fill caches with millions of fake identifiers. Nonexistent identifiers may need shadow counters to curb enumeration, protected by HMACs, TTLs, and quotas to prevent memory exhaustion.
 
-## 11. Distributed systems và nhiều tầng kiểm soát
+## 11. Distributed systems and multi-tier controls
 
-Một hệ thống đăng nhập có thể gồm CDN/WAF, API gateway, authentication service, identity store, MFA provider và risk engine. Backoff có thể được áp dụng ở nhiều tầng:
+A login system may span CDN/WAF, API gateway, authentication service, identity store, MFA provider, and risk engine. Backoff can operate across tiers:
 
-- Edge: giới hạn burst theo IP/network và endpoint.
-- Gateway: quota theo route, tenant và client.
-- Authentication service: counter theo account candidate, challenge và factor.
-- Risk engine: phân tích hành vi phân tán qua nhiều account.
-- Identity provider: áp dụng policy đăng nhập và step-up.
-- Notification service: giới hạn resend và cảnh báo.
+- Edge: limit IP/network and endpoint bursts.
+- Gateway: quotas per route, tenant, and client.
+- Authentication service: counters per account candidate, challenge, and factor.
+- Risk engine: cross-account distributed behavior analysis.
+- Identity provider: enforce login policies and step-up.
+- Notification service: limit resends and alerts.
 
-Không để mỗi tầng có một quy tắc mâu thuẫn. Ví dụ edge trả 429 nhưng authentication service vẫn tăng account counter; hoặc gateway cho qua nhưng một node không áp dụng shared counter.
+Do not let tiers have conflicting rules. For example, an edge returning 429 while the authentication service still increments the account counter; or a gateway passing traffic to a node not enforcing shared counters.
 
-### 11.1. Tránh phụ thuộc một kho counter duy nhất
+### 11.1. Avoiding reliance on a single counter store
 
-Nếu Redis/cache dùng cho counter gặp sự cố, hệ thống cần quyết định:
-- Fail closed cho endpoint có nguy cơ cao.
-- Dùng local conservative limit tạm thời.
-- Giảm tốc độ hoặc tạm dừng một số luồng.
-- Ghi nhận telemetry để reconciliation sau khi kho phục hồi.
+If Redis/cache holding counters fails, the system must decide:
+- Fail closed for high-risk endpoints.
+- Apply temporary conservative local limits.
+- Slow down or pause certain flows.
+- Log telemetry for reconciliation after recovery.
 
-Không mặc định fail-open hoàn toàn, vì attacker có thể chờ kho counter lỗi để thử credential hàng loạt. Cũng không nên làm sập toàn bộ login nếu một dịch vụ phụ trợ không quan trọng bị lỗi. Quyết định phải theo threat model và mức độ ảnh hưởng.
+Never default to failing completely open, as attackers can wait for counter store outages to mass-test credentials. Nor unnecessarily collapse all logins when a non-critical auxiliary service fails. Decisions must align with threat models and impact.
 
-### 11.2. Không dùng sleep để giữ request/thread
+### 11.2. Do not use sleep to hold requests/threads
 
-Một implementation có thể gọi sleep trong request handler để tạo delay. Nếu nhiều request cùng ngủ, attacker có thể chiếm thread/connection và gây DoS.
+An implementation might call `sleep` inside a request handler to impose delays. If many requests sleep concurrently, attackers can exhaust threads/connections and cause DoS.
 
-Tốt hơn:
-- Trả response có thời gian retry phù hợp khi API contract cho phép.
-- Dùng scheduler hoặc queue cho flow bất đồng bộ nếu cần.
-- Enforce thời gian chờ phía server bằng trạng thái/counter, không dựa vào việc giữ thread.
-- Giới hạn số request đang xử lý và timeout.
-- Không tin client chỉ vì nó chờ đủ thời gian; server phải kiểm tra lại.
+Better approaches:
+- Return responses indicating appropriate retry timing when the API contract permits.
+- Use schedulers or queues for async flows if needed.
+- Enforce wait times server-side via state/counters without blocking threads.
+- Cap in-flight requests and timeouts.
+- Never trust a client merely because it waited; the server must re-check.
 
-Header Retry-After có thể giúp client hợp lệ biết thời điểm thử lại trong API rate limit. Với login response cần tránh tiết lộ account state; nội dung và status code phải nhất quán theo policy.
+The `Retry-After` header helps legitimate clients know when to retry under API rate limits. For login responses, avoid leaking account state; message content and status codes must align consistently with policy.
 
-## 12. Trải nghiệm người dùng và phản hồi lỗi
+## 12. User experience and error responses
 
-Thông báo backoff cần rõ ràng nhưng không tiết lộ thông tin nội bộ hoặc tạo account enumeration.
+Backoff messages must be clear without disclosing internal details or enabling account enumeration.
 
-Một số nguyên tắc:
-- Dùng thông báo chung cho identifier không tồn tại và credential sai.
-- Khi áp dụng cooldown, giải thích rằng có thể thử lại sau một khoảng thời gian hoặc dùng phương thức recovery an toàn.
-- Không hiển thị số lần thất bại chính xác nếu thông tin đó hỗ trợ attacker.
-- Không tiết lộ ngưỡng lockout hoặc trạng thái risk engine.
-- Cung cấp accessibility và hỗ trợ người dùng bị khóa do lỗi thiết bị.
-- Tránh yêu cầu CAPTCHA liên tục cho người dùng hợp lệ.
-- Cho phép phương thức xác thực thay thế đã được thiết lập và đủ tin cậy.
+Principles:
+- Use generic messages for nonexistent identifiers and wrong credentials.
+- When applying cooldowns, explain that retrying later or using a safe recovery method is possible.
+- Do not display exact failure counts if that aids attackers.
+- Do not expose lockout thresholds or risk engine state.
+- Support accessibility and assist users locked out by device issues.
+- Avoid prompting CAPTCHA repeatedly for legitimate users.
+- Allow established, sufficiently trusted alternative authentication methods.
 
-Không nói “email này đã bị khóa” cho một người chưa được xác thực. Có thể hiển thị thông điệp như “Không thể hoàn tất đăng nhập ngay lúc này. Hãy thử lại sau hoặc dùng quy trình khôi phục tài khoản nếu bạn cần trợ giúp.” Nội dung cụ thể phụ thuộc sản phẩm và policy.
+Never say "this email is locked" to an unauthenticated caller. Display a message like "Unable to complete sign-in right now. Please try again later or use account recovery if you need assistance." Exact wording depends on product and policy.
 
-### 12.1. Thông tin Retry-After
+### 12.1. Retry-After details
 
-Với API công khai, 429 Too Many Requests và Retry-After có thể phù hợp khi giới hạn request theo client/source. Nhưng nếu delay chỉ áp dụng cho một account candidate, phản hồi riêng có thể làm lộ trạng thái tài khoản.
+For public APIs, `429 Too Many Requests` and `Retry-After` can suit client/source rate limits. However, if a delay applies only to one account candidate, a distinct response can leak account state.
 
-Có thể trả thông điệp chung và thực thi delay server-side; không nhất thiết phải công bố counter hoặc delay chính xác. Client không được phép tự bỏ qua backoff bằng cách đổi header hoặc mở tab mới.
+Return generic messages and enforce delays server-side; exact counters or wait times need not be published. Clients must never be permitted to bypass backoff by changing headers or opening new tabs.
 
-## 13. Logging, metrics và phát hiện credential stuffing
+## 13. Logging, metrics, and detecting credential stuffing
 
-Backoff chỉ hữu ích nếu hệ thống đo được hiệu quả và phát hiện hành vi vượt qua từng lớp.
+Backoff is only effective if the system measures results and detects layer bypasses.
 
-Nên theo dõi:
-- Số lần thất bại theo endpoint, tenant, account candidate và source.
-- Tỷ lệ thất bại trên số lần đăng nhập.
-- Số identifier duy nhất được thử từ một nguồn.
-- Số nguồn thử cùng một identifier.
-- Tần suất retry sau delay.
-- Số lần OTP resend và verification failure.
-- Số challenge bị từ chối hoặc timeout.
-- Số tài khoản bị nhắm đồng thời.
-- Tỷ lệ người dùng hợp lệ bị delay/challenge.
-- Tỷ lệ đăng nhập thành công sau backoff.
-- Tỷ lệ request bị rate limit ở từng tầng.
+Track:
+- Failures per endpoint, tenant, account candidate, and source.
+- Failure-to-login ratios.
+- Distinct identifiers probed per source.
+- Sources probing the same identifier.
+- Retry frequency after delays.
+- OTP resends and verification failures.
+- Denied or timed-out challenges.
+- Simultaneously targeted accounts.
+- Rate of legitimate users delayed/challenged.
+- Login success rates after backoff.
+- Rate-limited requests per tier.
 
-Không log password, OTP, recovery code, activation token, cookie hoặc access token. Identifier trong log nên được mask hoặc dùng keyed pseudonymous reference phù hợp. Hạn chế quyền truy cập dashboard vì dữ liệu đăng nhập có thể tiết lộ danh sách người dùng.
+Never log passwords, OTPs, recovery codes, activation tokens, cookies, or access tokens. Identifiers in logs should be masked or use keyed pseudonymous references. Restrict dashboard access because login data can expose user lists.
 
-### 13.1. Phân biệt tấn công với lỗi người dùng
+### 13.1. Distinguishing attacks from user mistakes
 
-Một người có thể nhập sai nhiều lần do password manager lưu secret cũ. Hệ thống cần phân biệt hành vi lặp từ một thiết bị/session đã biết với pattern phân tán, nhiều identifier hoặc nhiều nguồn bất thường.
+A user can fail repeatedly if a password manager holds a stale secret. Systems must differentiate repeated attempts from a known device/session versus distributed patterns, multiple identifiers, or anomalous sources.
 
-Không tự động kết luận một người là attacker chỉ vì một chỉ số. Kết hợp nhiều tín hiệu, theo dõi false positive và có quy trình hỗ trợ.
+Never automatically label someone an attacker from a single metric. Combine signals, monitor false positives, and maintain support workflows.
 
-### 13.2. Alert và response
+### 13.2. Alerts and responses
 
-Khi phát hiện credential stuffing:
-1. Tăng giám sát trên endpoint/tenant bị ảnh hưởng.
-2. Áp dụng rate limit và backoff theo dimension phù hợp.
-3. Yêu cầu challenge/step-up theo risk policy.
-4. Chặn nguồn rõ ràng độc hại nếu có đủ bằng chứng.
-5. Kiểm tra account takeover và session bất thường.
-6. Thu hồi session/token cho tài khoản bị xác định compromise.
-7. Thông báo cho người dùng bị ảnh hưởng qua kênh đã xác minh.
-8. Cập nhật password screening hoặc threat intelligence.
-9. Theo dõi tỷ lệ false positive và tác động tới người dùng hợp lệ.
+When credential stuffing is detected:
+1. Increase monitoring on affected endpoints/tenants.
+2. Apply rate limits and backoff across appropriate dimensions.
+3. Require challenges/step-up per risk policy.
+4. Block clearly malicious sources when evidence suffices.
+5. Check for account takeovers and anomalous sessions.
+6. Revoke sessions/tokens for confirmed compromised accounts.
+7. Notify affected users via verified channels.
+8. Update password screening or threat intelligence.
+9. Track false-positive rates and legitimate user impact.
 
-## 14. Ví dụ policy backoff
+## 14. Backoff policy example
 
-Một dịch vụ web có thể dùng policy minh họa sau:
+A web service might use the following illustrative policy:
 
-- Ở edge, giới hạn burst request theo IP và endpoint.
-- Với account candidate, bắt đầu progressive delay sau một số lần password thất bại trong cửa sổ ngắn.
-- Delay tăng theo exponential backoff nhưng có mức trần.
-- Jitter nhẹ để tránh đồng bộ retry.
-- Nếu một IP thử nhiều identifier, áp dụng network-level challenge hoặc throttle.
-- Nếu một identifier bị thử từ nhiều IP, tăng risk score và có thể yêu cầu step-up.
-- Sau login thành công đã xác minh, reset consecutive-failure counter của account theo policy.
-- Không reset network abuse counter chỉ vì một account đăng nhập thành công.
-- Với OTP, dùng counter và TTL riêng cho từng challenge, cộng thêm quota gửi mã.
-- Với recovery, dùng response chung, resend cooldown và token one-time.
-- Không khóa vĩnh viễn account chỉ vì password sai.
-- Giám sát false positive, login completion và abuse rate.
+- At the edge, limit request bursts per IP and endpoint.
+- For account candidates, start progressive delays after several password failures within a short window.
+- Delays increase exponentially up to a ceiling.
+- Slight jitter prevents synchronized retries.
+- If an IP probes multiple identifiers, apply network-level challenges or throttling.
+- If an identifier is probed from multiple IPs, raise its risk score and optionally require step-up.
+- After a verified successful login, reset the account's consecutive-failure counter per policy.
+- Do not clear network abuse counters just because one account logged in.
+- For OTPs, use dedicated per-challenge counters and TTLs plus send quotas.
+- For recovery, use generic responses, resend cooldowns, and one-time tokens.
+- Never permanently lock accounts solely over wrong passwords.
+- Monitor false positives, login completion, and abuse rates.
 
 ~~~mermaid
 flowchart TD
@@ -478,102 +478,102 @@ function authenticate(request):
     return success(session)
 ~~~
 
-Pseudocode chỉ mô tả luồng. Implementation cần xử lý timing differences, fake verifier, disabled account, MFA, password hashing, transaction atomic, race, retry semantics và distributed consistency. Không trả nội dung khác nhau để tiết lộ principal có tồn tại hay không.
+This pseudocode only illustrates the flow. Implementations must handle timing differences, fake verifiers, disabled accounts, MFA, password hashing, atomic transactions, races, retry semantics, and distributed consistency. Never return differing responses that disclose whether a principal exists.
 
-## 15. Kiểm thử backoff
+## 15. Testing backoff
 
-| Test case | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Một lần nhập sai | Không gây lockout quá mức |
-| Nhiều lần sai cùng account | Delay tăng theo policy và có mức trần |
-| Nhiều account từ một IP | Source/network controls phát hiện velocity |
-| Một account từ nhiều IP | Account risk tăng mà không lộ trạng thái |
-| Password spraying | Phát hiện một nguồn thử nhiều identifier |
-| Distributed credential stuffing | Risk analytics phát hiện mẫu phân tán |
-| Request đồng thời trên nhiều node | Counter không mất update và delay được áp dụng nhất quán |
-| Retry ngay trước retryNotBefore | Server từ chối hoặc throttle |
-| Client đổi IP | Account/identifier controls vẫn có tác dụng |
-| Nhiều người dùng chung NAT | Không khóa toàn bộ người dùng hợp lệ |
-| Account không tồn tại | Phản hồi không tiết lộ trạng thái |
-| OTP nhập sai liên tiếp | Challenge counter và cooldown hoạt động |
-| OTP resend liên tục | Resend quota/cooldown được áp dụng |
-| Push bị từ chối nhiều lần | Prompt throttle và risk policy kích hoạt |
-| Recovery request spam | Response chung, resend cooldown và audit |
-| Login thành công | Reset account counter theo policy, không xóa network abuse history |
-| Reset password | Session/token và counter được xử lý theo policy |
-| Counter store tạm lỗi | Fallback theo threat model, không fail-open tùy tiện |
-| Attacker tạo nhiều identifier giả | Shadow counter có TTL và bounded storage |
-| Thread exhaustion test | Backoff không giữ hàng loạt request thread bằng sleep |
-| Audit/log inspection | Không có password, OTP, token hoặc identifier thô không cần thiết |
-| Người dùng accessibility | Có phương thức challenge thay thế phù hợp |
-| Lockout DoS simulation | Attacker không thể khóa vĩnh viễn account nạn nhân chỉ bằng request sai |
+| Single wrong entry | Does not cause excessive lockout |
+| Multiple failures on one account | Delay increases per policy up to ceiling |
+| Multiple accounts from one IP | Source/network controls detect velocity |
+| One account from many IPs | Account risk rises without leaking state |
+| Password spraying | Detects one source probing many identifiers |
+| Distributed credential stuffing | Risk analytics detects distributed patterns |
+| Concurrent requests across nodes | Counters lose no updates and delays enforce consistently |
+| Retry right before `retryNotBefore` | Server rejects or throttles |
+| Client changes IP | Account/identifier controls remain effective |
+| Many users share NAT | Does not lock out all legitimate users |
+| Nonexistent account | Response does not leak state |
+| Consecutive wrong OTP entries | Challenge counters and cooldowns activate |
+| Continuous OTP resends | Resend quotas/cooldowns enforced |
+| Repeatedly denied pushes | Prompt throttling and risk policies trigger |
+| Recovery request spam | Generic response, resend cooldown, and auditing |
+| Successful login | Resets account counter per policy without clearing network abuse history |
+| Password reset | Sessions/tokens and counters handled per policy |
+| Temporary counter store outage | Falls back per threat model, never arbitrarily fails open |
+| Attacker generates fake identifiers | Shadow counters have TTL and bounded storage |
+| Thread exhaustion test | Backoff does not block request threads with sleep |
+| Audit/log inspection | No passwords, OTPs, tokens, or unnecessary raw identifiers |
+| Accessibility users | Suitable alternative challenge methods available |
+| Lockout DoS simulation | Attackers cannot permanently lock victim accounts via wrong requests alone |
 
-### 15.1. Đo false positive
+### 15.1. Measuring false positives
 
-Một policy backoff tốt phải đo cả hiệu quả chống abuse và tác động lên người dùng hợp lệ. Theo dõi:
-- Tỷ lệ login hợp lệ bị delay.
-- Tỷ lệ người dùng phải qua challenge nhiều lần.
-- Tỷ lệ support ticket liên quan tới lockout.
-- Tỷ lệ tài khoản bị attacker nhắm nhưng chủ tài khoản vẫn đăng nhập được an toàn.
-- Tỷ lệ abuse tiếp tục sau khi backoff được áp dụng.
+A solid backoff policy must measure both abuse reduction and impact on legitimate users. Track:
+- Percentage of legitimate logins delayed.
+- Percentage of users repeatedly challenged.
+- Rate of lockout-related support tickets.
+- Share of targeted accounts where the owner still logs in safely.
+- Rate of abuse continuing after backoff engages.
 
-Nếu false positive cao, xem lại dimension, ngưỡng và cách kết hợp tín hiệu. Không chỉ tăng delay cho tất cả người dùng.
+If false positives are high, revisit dimensions, thresholds, and signal combinations. Never simply raise delays for all users.
 
-## 16. Checklist review
+## 16. Review checklist
 
-| Câu hỏi | Dấu hiệu thiết kế tốt |
+| Question | Sign of good design |
 | --- | --- |
-| Backoff có mục tiêu rõ? | Password guessing, stuffing, OTP abuse được xác định |
-| Có phân biệt backoff và rate limit? | Counter và quota có ý nghĩa riêng |
-| Delay có tăng dần và có trần? | Exponential/progressive policy có max delay |
-| Có jitter khi phù hợp? | Tránh retry đồng bộ |
-| Counter theo nhiều dimension? | Account, source, network, device, challenge |
-| Có tránh lockout DoS? | Không khóa vĩnh viễn chỉ từ unauthenticated failures |
-| Enumeration được giảm? | Phản hồi ngoài nhất quán và timing được xem xét |
-| Counter phân tán có atomic? | Nhiều node không thể né hoặc mất update |
-| Có TTL/bounded storage? | Shadow counter không làm cạn bộ nhớ |
-| Password hash được bảo vệ? | Hash chuyên dụng và rate limit trước chi phí đắt |
-| OTP/MFA có quota riêng? | Challenge TTL, attempt limit và resend cooldown |
-| Recovery được bảo vệ? | Token one-time, generic response và rate limit |
-| Reset counter có đúng? | Thành công account không xóa abuse history nguồn |
-| Không giữ thread bằng sleep? | Server-side retry enforcement và timeout |
-| Failover có policy? | Counter store lỗi không mặc định fail-open |
-| Metrics và alert có đủ? | Detect spraying, stuffing, distributed abuse và false positive |
-| Log không lộ secret? | Không ghi password, OTP, token hoặc cookie |
-| Có kiểm thử DoS và UX? | Nhiều node, NAT, recovery và accessibility được test |
+| Are backoff goals clear? | Password guessing, stuffing, OTP abuse identified |
+| Are backoff and rate limiting distinguished? | Counters and quotas have distinct semantics |
+| Does delay scale up with a cap? | Exponential/progressive policy has a max delay |
+| Is jitter used where appropriate? | Prevents synchronized retries |
+| Are counters multi-dimensional? | Account, source, network, device, challenge |
+| Is lockout DoS avoided? | No permanent locks solely from unauthenticated failures |
+| Is enumeration reduced? | External responses consistent and timing considered |
+| Are distributed counters atomic? | Multiple nodes cannot evade or drop updates |
+| Is TTL/bounded storage enforced? | Shadow counters cannot exhaust memory |
+| Is password hashing protected? | Dedicated hash and rate limits before costly steps |
+| Do OTPs/MFA have separate quotas? | Challenge TTL, attempt limits, and resend cooldowns |
+| Is recovery protected? | One-time tokens, generic responses, and rate limits |
+| Are counter resets accurate? | Account success does not erase source abuse history |
+| Are threads never held by sleep? | Server-side retry enforcement and timeouts |
+| Is there a failover policy? | Counter store errors do not default to fail-open |
+| Are metrics and alerts sufficient? | Detects spraying, stuffing, distributed abuse, and false positives |
+| Do logs avoid leaking secrets? | No passwords, OTPs, tokens, or cookies logged |
+| Are DoS and UX tested? | Multi-node, NAT, recovery, and accessibility tested |
 
-### Tình huống tự kiểm tra
+### Self-check scenarios
 
-**Tình huống 1:** Một tài khoản bị nhập sai password nhiều lần. Có nên khóa tài khoản đó trong 24 giờ ngay lập tức?
+**Scenario 1:** An account experiences multiple wrong password attempts. Should it immediately be locked for 24 hours?
 
-**Trả lời:** Không mặc nhiên. Điều đó cho phép attacker gây lockout DoS. Nên dùng backoff có trần, giới hạn theo nguồn, step-up và recovery an toàn theo risk policy.
+**Answer:** Not by default. That enables attackers to cause lockout DoS. Use capped backoff, source limits, step-up, and secure recovery per risk policy.
 
-**Tình huống 2:** Một IP thử một password trên 500 tài khoản, mỗi tài khoản chỉ một lần. Account counter có phát hiện tốt không?
+**Scenario 2:** One IP tries one password across 500 accounts, once per account. Do account counters detect this well?
 
-**Trả lời:** Không. Cần source/network velocity và phát hiện số identifier duy nhất để nhận diện password spraying.
+**Answer:** No. Source/network velocity and distinct-identifier detection are required to spot password spraying.
 
-**Tình huống 3:** Attacker phân tán credential stuffing qua hàng nghìn IP. IP rate limit đơn lẻ có đủ không?
+**Scenario 3:** An attacker distributes credential stuffing across thousands of IPs. Is an IP rate limit alone enough?
 
-**Trả lời:** Không. Kết hợp account/identifier velocity, device signals, risk analytics, breached credential screening và bot controls.
+**Answer:** No. Combine account/identifier velocity, device signals, risk analytics, breached-credential screening, and bot controls.
 
-**Tình huống 4:** Hai server cùng xử lý lần thất bại thứ tư và đều đọc counter bằng 3. Nếu cập nhật không atomic, điều gì có thể xảy ra?
+**Scenario 4:** Two servers process the fourth failure concurrently and both read the counter as 3. If updates are not atomic, what can happen?
 
-**Trả lời:** Một lần tăng có thể bị mất, khiến backoff yếu hơn. Cần atomic increment/transaction trong kho chia sẻ.
+**Answer:** One increment can be lost, weakening backoff. Atomic increments/transactions in a shared store are required.
 
-**Tình huống 5:** Người dùng nhập sai TOTP liên tục. Có thể dùng cùng counter với password không?
+**Scenario 5:** A user repeatedly enters wrong TOTPs. Can the same counter as passwords be used?
 
-**Trả lời:** Nên có counter riêng theo challenge/factor và giới hạn resend. TOTP có TTL và không gian mã khác password; dùng chung có thể làm policy sai hoặc khó phát hiện abuse.
+**Answer:** Maintain separate counters per challenge/factor and resend limits. TOTPs have different TTLs and code spaces than passwords; sharing counters can distort policies or obscure abuse detection.
 
-**Tình huống 6:** Một người dùng đăng nhập thành công từ IP đang bị lạm dụng. Có nên xóa toàn bộ counter của IP đó không?
+**Scenario 6:** A user logs in successfully from an IP flagged for abuse. Should all counters for that IP be cleared?
 
-**Trả lời:** Không. Có thể reset counter thất bại của account đã xác minh theo policy, nhưng network abuse history cần được giữ độc lập.
+**Answer:** No. The verified account's failure counter may reset per policy, but network abuse history must be preserved independently.
 
-**Tình huống 7:** Backoff được triển khai bằng sleep 60 giây trong mỗi request. Có an toàn không?
+**Scenario 7:** Backoff is implemented via a 60-second `sleep` in every request. Is this safe?
 
-**Trả lời:** Không. Nhiều request có thể giữ cạn thread và connection. Hãy thực thi retry time ở server bằng state/counter, timeout và quota mà không giữ thread ngủ.
+**Answer:** No. Concurrent requests can exhaust threads and connections. Enforce retry times server-side using state/counters, timeouts, and quotas without sleeping threads.
 
-## 17. Ghi nhớ
+## 17. Takeaways
 
-**Backoff làm chậm chuỗi thử xác thực thất bại để tăng chi phí của credential stuffing, password spraying và guessing.** Một chính sách hiệu quả dùng progressive hoặc exponential delay có giới hạn, jitter khi phù hợp và counter theo nhiều chiều. Nó phối hợp với rate limiting, MFA, bot detection, password screening và giám sát.
+**Backoff slows down sequences of failed authentication attempts to raise the cost of credential stuffing, password spraying, and guessing.** Effective policies use capped progressive or exponential delays, jitter where appropriate, and multi-dimensional counters. Backoff coordinates with rate limiting, MFA, bot detection, password screening, and monitoring.
 
-Thiết kế phải tránh khóa cứng account để attacker gây DoS, không tiết lộ account existence, xử lý counter nguyên tử trên nhiều node và có TTL/bounded storage. Password, OTP, push và recovery cần quota riêng. Server phải thực thi thời gian retry, không tin client và không giữ thread bằng sleep. Đo cả abuse reduction lẫn false positive để bảo vệ người dùng hợp lệ và khả năng sẵn sàng của dịch vụ.
+Designs must avoid hard account lockouts that let attackers cause DoS, avoid disclosing account existence, update counters atomically across nodes, and enforce TTL/bounded storage. Passwords, OTPs, pushes, and recovery require separate quotas. Servers must enforce retry timing, never trust clients, and never hold threads with sleep. Measure both abuse reduction and false positives to protect legitimate users and service availability.

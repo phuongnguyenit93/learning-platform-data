@@ -1,34 +1,34 @@
-# `Mac.reset()` trong Java: đặt lại trạng thái HMAC mà vẫn giữ khóa
+# `Mac.reset()` in Java: Resetting HMAC State While Keeping the Key
 
-> **Chương:** JCA Mac API  
-> **Bài học:** `Mac.reset`  
-> **Ngữ cảnh:** Xác thực HTTP request bằng HMAC và shared secret, với canonical request bao gồm method, URI, các header hoặc body theo hợp đồng ký. Đây là bài chuyên sâu về **vòng đời đối tượng `javax.crypto.Mac`**, đặc biệt là vai trò của `reset()` khi xử lý nhiều request, lỗi giữa chừng và thay khóa.
+> **Chapter:** JCA Mac API  
+> **Lesson:** `Mac.reset`  
+> **Context:** HTTP request authentication using HMAC and a shared secret, with a canonical request covering method, URI, headers, or body per a signing contract. This lesson dives into the **lifecycle of a `javax.crypto.Mac` object**, specifically the role of `reset()` across multiple requests, mid-flight errors, and key changes.
 
-## 1. `Mac.reset()` làm gì?
+## 1. What Does `Mac.reset()` Do?
 
-Trong Java Cryptography Architecture (JCA), lớp `javax.crypto.Mac` đại diện cho một phép tính **Message Authentication Code** có trạng thái. Khi dùng HMAC-SHA256, mỗi lệnh `update(...)` thêm byte vào thông điệp đang tính. Phương thức:
+In the Java Cryptography Architecture (JCA), `javax.crypto.Mac` represents a stateful **Message Authentication Code** computation. When using HMAC-SHA256, each `update(...)` call appends bytes to the message currently being computed. The method:
 
 ```java
 public final void reset()
 ```
 
-đưa đối tượng `Mac` **trở lại trạng thái ngay sau lần `init(...)` gần nhất**. Nó loại bỏ phần **thông điệp đã đưa vào qua `update(...)`** để có thể bắt đầu tính MAC cho **một thông điệp mới bằng cùng khóa**.
+returns the `Mac` object **to the state immediately following its most recent `init(...)` call**. It discards the **message portion fed via `update(...)`** so you can begin computing a MAC for **a new message with the same key**.
 
-Nói cách khác:
+In other words:
 
-- `init(key)`: thiết lập credential/khóa cho đối tượng `Mac`.
-- `update(bytes)`: bổ sung byte cho **thông điệp hiện tại**.
-- `reset()`: bỏ thông điệp đang xử lý và quay lại trạng thái ban đầu **với khóa đã khởi tạo**.
-- `doFinal()`: kết thúc và trả về tag, đồng thời **tự reset** về trạng thái đã khởi tạo.
-- `doFinal(bytes)`: xử lý thêm `bytes` vào những gì đã `update` rồi kết thúc, đồng thời **tự reset**.
+- `init(key)`: configures the credential/key for the `Mac` object.
+- `update(bytes)`: appends bytes to the **current message**.
+- `reset()`: discards the in-progress message and returns to the initial state **with the initialized key**.
+- `doFinal()`: finalizes and returns the tag, while **automatically resetting** to the initialized state.
+- `doFinal(bytes)`: processes `bytes` after whatever was `update`d, finalizes, and **automatically resets**.
 
-Vì vậy, `reset()` **không tương đương** `init(newKey)`, không xóa hoặc thu hồi shared secret, không tạo nonce mới và không thay đổi phiên bản hợp đồng ký.
+Therefore, `reset()` is **not equivalent** to `init(newKey)`, does not erase or revoke the shared secret, does not generate a new nonce, and does not alter the signing contract version.
 
-**Quy tắc cốt lõi:** Muốn bắt đầu **thông điệp mới với cùng khóa**, có thể dùng `reset()` hoặc tiếp tục sau một `doFinal()` thành công. Muốn dùng **khóa khác**, phải gọi `init(...)` với khóa mới.
+**Core rule:** To start **a new message with the same key**, use `reset()` or simply continue after a successful `doFinal()`. To use **a different key**, you must call `init(...)` with the new key.
 
-Theo đặc tả Java SE, tất cả các biến thể `doFinal(...)` đều đưa `Mac` về trạng thái đã khởi tạo để có thể dùng với cùng key.
+Per the Java SE specification, all `doFinal(...)` variants return `Mac` to its initialized state so it can continue to be used with the same key.
 
-## 2. Vòng đời và trạng thái của đối tượng `Mac`
+## 2. Lifecycle and States of a `Mac` Object
 
 ```mermaid
 stateDiagram-v2
@@ -37,29 +37,29 @@ stateDiagram-v2
     Initialized --> Accumulating: update(part1)
     Accumulating --> Accumulating: update(part2)
     Accumulating --> Initialized: reset()
-    Accumulating --> Initialized: doFinal() trả tag
-    Initialized --> Initialized: doFinal() trả tag rỗng
-    Initialized --> Initialized: init(keyB) đổi key
+    Accumulating --> Initialized: doFinal() returns tag
+    Initialized --> Initialized: doFinal() returns empty tag
+    Initialized --> Initialized: init(keyB) switches key
 ```
 
-Các trạng thái trong sơ đồ là **mô hình để hiểu API**, không phải kiểu enum chính thức của JCA.
+The states in this diagram are a **conceptual model for understanding the API**, not an official JCA enum type.
 
-| Lệnh | Nội dung đã `update` trước đó | Khóa / thuật toán | Kết quả |
+| Call | Prior `update` Content | Key / Algorithm | Result |
 | --- | --- | --- | --- |
-| `Mac.getInstance("HmacSHA256")` | Chưa có | Thuật toán được chọn, **chưa có khóa** | Tạo đối tượng, chưa sẵn sàng để ký. |
-| `mac.init(keyA)` | Bắt đầu phiên MAC mới | Thiết lập key A | Cho phép `update` / `doFinal`. |
-| `mac.update(A)` | Ghi nhận A | Vẫn key A | Tích lũy thông điệp, chưa trả tag. |
-| `mac.update(B)` | Ghi nhận `A || B` | Vẫn key A | Tích lũy thêm B. |
-| `mac.reset()` | **Bỏ A và B** | **Vẫn key A** | Sẵn sàng ký thông điệp khác. |
-| `mac.doFinal(C)` | Xử lý C (và mọi byte đã `update` kể từ lần reset gần nhất) | Vẫn key A | Trả tag rồi tự reset. |
-| `mac.doFinal()` | Xử lý phần thông điệp hiện có | Vẫn key A | Trả tag rồi tự reset. |
-| `mac.init(keyB)` | Khởi tạo một lần MAC mới | **Chuyển sang key B** | Bắt đầu xác thực bằng credential khác. |
+| `Mac.getInstance("HmacSHA256")` | None | Algorithm selected, **no key yet** | Creates object, not ready to sign. |
+| `mac.init(keyA)` | Starts a fresh MAC session | Sets key A | Enables `update` / `doFinal`. |
+| `mac.update(A)` | Records A | Still key A | Accumulates message; does not return tag yet. |
+| `mac.update(B)` | Records `A || B` | Still key A | Accumulates B as well. |
+| `mac.reset()` | **Discards A and B** | **Still key A** | Ready to sign another message. |
+| `mac.doFinal(C)` | Processes C (plus any bytes `update`d since last reset) | Still key A | Returns tag then auto-resets. |
+| `mac.doFinal()` | Processes existing message portion | Still key A | Returns tag then auto-resets. |
+| `mac.init(keyB)` | Starts a fresh MAC initialization | **Switches to key B** | Begins authenticating with a different credential. |
 
-`update` không trả tag; `doFinal` mới hoàn tất phép tính. Nếu chưa gọi `init` thành công, `update` và `doFinal` không thể sử dụng đúng; các phương thức này có thể ném `IllegalStateException`. **Gọi `reset()` trước `init()` không phải một cách khởi tạo Mac.**
+`update` does not return a tag; `doFinal` completes the calculation. Without a prior successful `init`, `update` and `doFinal` cannot be used validly and may throw `IllegalStateException`. **Calling `reset()` before `init()` is not a way to initialize `Mac`.**
 
-### Ví dụ dễ hình dung bằng toán học
+### Easy Mathematical Mental Model
 
-Giả sử `K` là một shared secret:
+Suppose `K` is a shared secret:
 
 ```text
 mac.init(K)
@@ -67,64 +67,64 @@ mac.update("POST")
 mac.update("/v1/orders")
 mac.doFinal()
     -> HMAC(K, "POST" || "/v1/orders")
-    -> Tự reset, vẫn K
+    -> Auto-resets, still K
 
 mac.update("GET")
 mac.doFinal()
-    -> HMAC(K, "GET")                // không chứa "POST/v1/orders"
+    -> HMAC(K, "GET")                // does not contain "POST/v1/orders"
 
 mac.update("UNFINISHED")
 mac.reset()
 mac.update("DELETE")
 mac.doFinal()
-    -> HMAC(K, "DELETE")             // đã bỏ "UNFINISHED"
+    -> HMAC(K, "DELETE")             // discarded "UNFINISHED"
 ```
 
-Ví dụ chỉ dùng chuỗi ngắn để giải thích `Mac`. **Trong HTTP request auth, phải ký toàn bộ canonical request/string-to-sign theo hợp đồng, không đơn giản nối method và path như ví dụ này.**
+This example uses short strings purely to explain `Mac`. **In HTTP request auth, you must sign the full canonical request/string-to-sign per your contract, not simply concatenate method and path like this example.**
 
-## 3. Khi nào gọi `reset()`, khi nào không cần?
+## 3. When to Call `reset()`, and When Not Needed?
 
-| Tình huống | Cách làm | Giải thích |
+| Scenario | Approach | Explanation |
 | --- | --- | --- |
-| Vừa `init(key)` và bắt đầu request đầu tiên | Không cần `reset()` | Đối tượng đã ở trạng thái mới khởi tạo. |
-| Đã `doFinal()` thành công, tiếp tục ký thông điệp khác cùng key | Có thể `update` ngay | `doFinal` đã tự reset. |
-| Đã `doFinal(input)` thành công | Có thể `update` ngay | Biến thể này cũng tự reset. |
-| Đã `update` một phần, sau đó request bị hủy/truncated/không hợp lệ | **Gọi `reset()` trước khi tái sử dụng cùng key** | Tránh trộn byte của request bị hủy vào request mới. |
-| Muốn tính lại HMAC cho một signing input khác, bỏ dữ liệu cũ | `reset()`, sau đó `update` dữ liệu mới | Loại byte đã tích lũy. |
-| Muốn đổi từ key client A sang key client B | **`init(keyB)`** | `reset` giữ nguyên key A. |
-| Có `Mac` mới nhưng chưa `init` | **`init(key)`**, không dựa vào `reset` | `reset` không cung cấp khóa. |
-| Muốn thu hồi secret, xóa secret khỏi bộ nhớ, chống replay hoặc reset principal | Dùng cơ chế thích hợp bên ngoài `Mac` | `reset` chỉ quản lý trạng thái MAC, không xóa chính sách và dữ liệu nghiệp vụ. |
+| Just called `init(key)` and starting the first request | No `reset()` needed | Object is already in the freshly initialized state. |
+| `doFinal()` succeeded; continuing to sign another message with the same key | Can call `update` immediately | `doFinal` already auto-reset. |
+| `doFinal(input)` succeeded | Can call `update` immediately | This variant also auto-resets. |
+| Partially `update`d, then the request is canceled/truncated/invalid | **Call `reset()` before reusing with the same key** | Prevents leaking bytes from the aborted request into the next request. |
+| Recomputing HMAC for a different signing input, discarding old data | `reset()`, then `update` new data | Drops accumulated bytes. |
+| Switching from client A's key to client B's key | **`init(keyB)`** | `reset` keeps key A. |
+| Have a new `Mac` not yet `init`ed | **`init(key)`**, do not rely on `reset` | `reset` does not provide a key. |
+| Revoking a secret, wiping secrets from memory, blocking replay, or resetting principal | Use appropriate mechanisms outside `Mac` | `reset` only manages MAC state; it does not clear policies or business data. |
 
-### Sai lầm quan trọng: gọi `reset` giữa các phần của **cùng** request
+### Critical Mistake: Calling `reset` Between Parts of the **Same** Request
 
-Giả sử hợp đồng ký đòi hỏi:
+Suppose the signing contract requires:
 
 ```text
 bytesToSign = canonicalHeadersBytes || bodyDigestBytes
 ```
 
-Sai:
+Wrong:
 
 ```java
 mac.update(canonicalHeadersBytes);
-mac.reset();                    // Sai: xóa phần canonical headers!
+mac.reset();                    // Wrong: erases canonical headers!
 mac.update(bodyDigestBytes);
-byte[] tag = mac.doFinal();     // Chỉ ký bodyDigestBytes
+byte[] tag = mac.doFinal();     // Signs only bodyDigestBytes
 ```
 
-Đúng:
+Right:
 
 ```java
 mac.update(canonicalHeadersBytes);
 mac.update(bodyDigestBytes);
-byte[] tag = mac.doFinal();     // Ký cả hai phần
+byte[] tag = mac.doFinal();     // Signs both parts
 ```
 
-Nếu có phân tách đoạn, encoding, dấu LF, body hash hoặc version, **thứ tự byte** và quy tắc ghép phải được hợp đồng ký định nghĩa rõ. `reset` là ranh giới giữa **hai phép tính MAC khác nhau**, không phải dấu phân cách giữa các phần trong cùng signing input.
+Any section separators, encodings, LF delimiters, body hashes, or versions must have their **byte order** and concatenation rules clearly defined by the signing contract. `reset` is a boundary between **two distinct MAC computations**, not a separator between parts of the same signing input.
 
-## 4. Ví dụ Java 17+: chứng minh `reset()` giữ key và bỏ message
+## 4. Java 17+ Example: Proving `reset()` Keeps Key and Discards Message
 
-Ví dụ dưới đây có thể chạy độc lập trong Java 17+, sử dụng API chuẩn JCA. Giá trị khóa trong ví dụ là **dữ liệu kiểm thử**, không dùng làm secret production.
+The following example runs standalone on Java 17+ using standard JCA APIs. The key value in the example is **test data**, not a production secret.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -150,7 +150,7 @@ public class MacResetDemo {
         Mac mac = createMac(key);
 
         mac.update(utf8("discard-me"));
-        mac.reset();                       // Bỏ "discard-me", vẫn key.
+        mac.reset();                       // Discards "discard-me", keeps key.
 
         byte[] afterReset = mac.doFinal(utf8("message-B"));
         byte[] fromFresh = createMac(key).doFinal(utf8("message-B"));
@@ -159,7 +159,7 @@ public class MacResetDemo {
             throw new AssertionError("reset() did not discard old input");
         }
 
-        // doFinal() tự reset, nên tính ngay một thông điệp khác.
+        // doFinal() auto-resets, so compute another message right away.
         byte[] next = mac.doFinal(utf8("message-C"));
         byte[] expectedNext = createMac(key).doFinal(utf8("message-C"));
 
@@ -167,7 +167,7 @@ public class MacResetDemo {
             throw new AssertionError("doFinal() did not reset state");
         }
 
-        // Nếu KHÔNG reset giữa hai update, byte được nối vào cùng thông điệp.
+        // Without reset between updates, bytes concatenate into the same message.
         mac.update(utf8("message-"));
         byte[] concatenated = mac.doFinal(utf8("B"));
         byte[] expectedConcatenated =
@@ -184,33 +184,33 @@ public class MacResetDemo {
 }
 ```
 
-Ba phép đối chiếu kiểm tra các thuộc tính:
+Three checks verify these properties:
 
-1. `reset()` sau `update("discard-me")` làm tag tiếp theo tương đương với một `Mac` mới khởi tạo cùng key và chỉ xử lý `message-B`.
-2. Sau `doFinal`, không cần thêm `reset` để tạo tag của `message-C` bằng cùng key.
-3. `update("message-"); doFinal("B")` tương đương tính HMAC trên `message-B`, **không** chỉ trên `B`.
+1. `reset()` after `update("discard-me")` makes the next tag match a brand-new `Mac` initialized with the same key and processing only `message-B`.
+2. After `doFinal`, no extra `reset` is needed to compute the tag of `message-C` under the same key.
+3. `update("message-"); doFinal("B")` is equivalent to computing the HMAC over `message-B`, **not** `B` alone.
 
-Lệnh `HexFormat.of().formatHex(...)` chỉ biểu diễn tag để quan sát **trong ví dụ kiểm thử**. Trong production, không ghi tag thực hoặc shared secret vào log nếu không có nhu cầu và biện pháp bảo vệ thích hợp.
+`HexFormat.of().formatHex(...)` only formats the tag for observation **in this test example**. In production, never log real tags or shared secrets without legitimate need and appropriate safeguards.
 
-## 5. `Mac.reset()` trong vòng xử lý HTTP request authentication
+## 5. `Mac.reset()` in the HTTP Request Authentication Loop
 
-Một client ký HTTP request theo hợp đồng có thể sử dụng HMAC-SHA256 như sau:
+A client signing HTTP requests per a contract can use HMAC-SHA256 as follows:
 
 ```text
 HTTP request
-  -> Lấy method, URI, các signed headers theo hợp đồng
-  -> SHA-256(raw body bytes), nếu hợp đồng ký body digest
-  -> Dựng canonical request chuẩn hóa
-  -> Dựng string-to-sign (version, canonical request, metadata ...)
+  -> Extract method, URI, signed headers per contract
+  -> SHA-256(raw body bytes), if contract signs body digest
+  -> Build normalized canonical request
+  -> Build string-to-sign (version, canonical request, metadata ...)
   -> HMAC-SHA256(secret, bytesToSign)
-  -> Gửi keyId, timestamp, nonce và signature
+  -> Send keyId, timestamp, nonce, and signature
 ```
 
-Server thực hiện tương tự để tự tính expected tag. Đối tượng `Mac` chỉ chịu trách nhiệm **tính MAC cho `bytesToSign`**. Nó không tự chuẩn hóa URI, không chọn key ID và không phân quyền.
+The server repeats the process to compute the expected tag itself. The `Mac` object is only responsible for **computing the MAC over `bytesToSign`**. It does not normalize URIs, select key IDs, or enforce authorization.
 
-### 5.1. Ví dụ hợp đồng ký minh họa
+### 5.1. Illustrative Signing Contract
 
-Giả sử dịch vụ định nghĩa:
+Suppose the service defines:
 
 ```text
 stringToSign =
@@ -221,26 +221,26 @@ stringToSign =
   + HEX_SHA256_RAW_BODY
 ```
 
-Các thành phần `METHOD`, `CANONICAL_URI` và `CANONICAL_SIGNED_HEADERS` phải tuân thủ quy tắc cụ thể về Unicode, percent-encoding, query parameters, khoảng trắng, duplicate headers và dấu LF. **Đây là một ví dụ cấu trúc, chưa phải đặc tả canonicalization hoàn chỉnh.**
+The `METHOD`, `CANONICAL_URI`, and `CANONICAL_SIGNED_HEADERS` components must follow specific rules for Unicode, percent-encoding, query parameters, whitespace, duplicate headers, and LF delimiters. **This is a structural example, not a complete canonicalization specification.**
 
-Client ký từng request:
+Client signs each request:
 
 ```java
 Mac mac = Mac.getInstance("HmacSHA256");
 mac.init(new SecretKeySpec(secretBytes, "HmacSHA256"));
 
-// stringToSign đã được tạo đầy đủ từ hợp đồng ký.
+// stringToSign was built completely per the signing contract.
 byte[] tag = mac.doFinal(stringToSign.getBytes(StandardCharsets.UTF_8));
 
-// Sau doFinal(), mac tự trở về trạng thái mới với cùng secretBytes.
-// Nếu ký request khác bằng CÙNG khóa, có thể gọi doFinal(...) tiếp.
+// After doFinal(), mac auto-resets with the same secretBytes.
+// When signing another request with the SAME key, doFinal(...) can be called again.
 ```
 
-Ở phía server, verifier lấy `secretBytes` từ credential registry đáng tin cậy theo `keyId`, xây lại `stringToSign` từ request đã nhận và so sánh tag bằng `MessageDigest.isEqual(expected, supplied)` sau khi kiểm định dạng/độ dài chữ ký. Chỉ khi các bước cần thiết đều đạt mới được gán authenticated principal.
+On the server side, the verifier fetches `secretBytes` from a trusted credential registry by `keyId`, reconstructs `stringToSign` from the received request, and compares tags via `MessageDigest.isEqual(expected, supplied)` after validating signature format/length. Only when all required checks pass is the authenticated principal assigned.
 
-### 5.2. Khi bỏ dở một request đang được xử lý thành nhiều phần
+### 5.2. Aborting a Multi-Part Request Mid-Flight
 
-Trong một thiết kế streaming, có thể cập nhật `Mac` từng phần của signing input đã được xác định chính xác:
+In a streaming design, `Mac` can be updated incrementally across well-defined parts of the signing input:
 
 ```java
 Mac mac = Mac.getInstance("HmacSHA256");
@@ -248,38 +248,38 @@ mac.init(new SecretKeySpec(secretBytes, "HmacSHA256"));
 
 try {
     mac.update(canonicalPrefixBytes);
-    // Ví dụ một hàm kiểm soát giới hạn và đọc đoạn signing input kế tiếp:
+    // Example helper that enforces limits and reads the next signing part:
     mac.update(nextSigningPartBytes);
 
-    byte[] tag = mac.doFinal(); // Tự reset.
-    // Sử dụng tag theo contract; không log secret.
+    byte[] tag = mac.doFinal(); // Auto-resets.
+    // Use tag per contract; never log secret.
 } finally {
-    mac.reset(); // Hữu ích nếu có lỗi xảy ra sau một hay nhiều update.
+    mac.reset(); // Helpful if an error occurs after one or more updates.
 }
 ```
 
-`reset()` trong `finally` là **dự phòng cho phép tính bị bỏ dở**. Sau `doFinal()` thành công, `reset()` ở `finally` là thừa nhưng không thay đổi tag đã trả về. Ví dụ giả định `mac` đã được `init` và chỉ do **một luồng** sử dụng.
+`reset()` inside `finally` is a **safeguard for aborted computations**. After a successful `doFinal()`, `reset()` in `finally` is redundant and does not alter the returned tag. The example assumes `mac` is already `init`ed and used by **a single thread**.
 
-**Lưu ý:** `Mac` không tự động giới hạn số byte, kiểm tra request body, xác minh freshness hay rollback nghiệp vụ. Nếu request bị từ chối giữa chừng, phải quản lý riêng các tài nguyên như HTTP stream, byte buffer, security context và transaction.
+**Note:** `Mac` does not automatically limit byte counts, validate request bodies, verify freshness, or roll back business state. If a request is rejected mid-flight, manage HTTP streams, byte buffers, security contexts, and transactions separately.
 
-### 5.3. Không reset giữa HMAC đang tính và bước xác minh tag
+### 5.3. Do Not Reset Between Computing HMAC and Verifying the Tag
 
-Một lỗi thiết kế dễ gặp:
+A common design bug:
 
 ```text
-Verifier dùng mac.update(canonicalRequest)
-         -> mac.reset() trước doFinal()
-         -> mac.doFinal()
+Verifier calls mac.update(canonicalRequest)
+          -> mac.reset() before doFinal()
+          -> mac.doFinal()
 ```
 
-Kết quả là tag cho **thông điệp rỗng**, không phải canonical request. Đặt `reset()` sau khi đã nhận tag (nếu còn cần), hoặc khi **hủy phép tính**; đừng dùng nó như thao tác “làm sạch” trước khi lấy kết quả.
+The result is the tag for the **empty message**, not the canonical request. Place `reset()` after receiving the tag (if still needed), or when **canceling the computation**; never use it as a “cleanup” step right before fetching the result.
 
-## 6. Shared secret, key rotation và `reset`
+## 6. Shared Secrets, Key Rotation, and `reset`
 
-### 6.1. Reset không đổi key
+### 6.1. Reset Does Not Switch Keys
 
 ```java
-// Dữ liệu kiểm thử cố định để làm rõ hành vi API, không dùng trong production.
+// Fixed test data to clarify API behavior, never use in production.
 byte[] keyA = "demo-key-A".getBytes(StandardCharsets.UTF_8);
 byte[] keyB = "demo-key-B".getBytes(StandardCharsets.UTF_8);
 byte[] messageOfClientA = "request-A".getBytes(StandardCharsets.UTF_8);
@@ -289,38 +289,38 @@ Mac mac = Mac.getInstance("HmacSHA256");
 mac.init(new SecretKeySpec(keyA, "HmacSHA256"));
 
 mac.update(messageOfClientA);
-mac.reset();  // Vẫn đang dùng keyA!
+mac.reset();  // Still using keyA!
 byte[] tag = mac.doFinal(messageOfClientB);
 ```
 
-Đoạn này chỉ minh họa một **lỗi bảo mật**: tag của `messageOfClientB` được tính bằng **key A**, do `reset` không thay đổi credential. Nếu verifier suy danh tính theo key ID của B nhưng dùng Mac đã khởi tạo bằng A, kết quả có thể sai, hoặc một thiết kế lookup kém có thể dẫn đến **credential confusion**.
+This snippet illustrates a **security bug**: the tag for `messageOfClientB` is computed with **key A** because `reset` does not change credentials. If a verifier infers identity from B's key ID while using a `Mac` initialized with A, the result will fail—or a poorly designed lookup could cause **credential confusion**.
 
-Cách sửa khi đổi credential:
+How to fix when switching credentials:
 
 ```java
 mac.init(new SecretKeySpec(keyB, "HmacSHA256"));
 byte[] tagB = mac.doFinal(messageOfClientB);
 ```
 
-Trong thực tế, nên tránh tái sử dụng một `Mac` đa tenant theo cách khó kiểm soát. Cách dễ đánh giá nhất là **tạo và khởi tạo một `Mac` riêng cho từng phép ký/xác minh** với secret đã chọn.
+In practice, avoid reusing a `Mac` across multiple tenants in hard-to-audit ways. The easiest pattern to review is **creating and initializing a separate `Mac` for each sign/verify operation** using the selected secret.
 
-### 6.2. Key rotation là thay credential, không phải reset thuật toán
+### 6.2. Key Rotation Means Replacing Credentials, Not Resetting the Algorithm
 
-Khi client chuyển từ `merchant-42-k1` sang `merchant-42-k2`:
+When a client rotates from `merchant-42-k1` to `merchant-42-k2`:
 
-1. Server cấp **secret mới và key ID mới**, liên kết với đúng principal và môi trường.
-2. Trong cửa sổ chuyển tiếp có kiểm soát, verifier có thể chấp nhận cả hai credential nếu còn hiệu lực.
-3. Client gửi key ID để server chọn chính xác secret tương ứng; `mac.init(selectedKey)` thiết lập khóa cho lần xác minh.
-4. Khi k1 bị thu hồi/hết hạn, verifier **từ chối** request dùng k1 dù tag HMAC vẫn đúng về mặt toán học.
-5. `mac.reset()` chỉ xóa dữ liệu của message hiện tại khỏi trạng thái tính toán, **không** cập nhật credential registry, không làm mất hiệu lực key cũ và không đồng bộ cache khóa.
+1. The server issues a **new secret and new key ID**, bound to the right principal and environment.
+2. Within a controlled transition window, the verifier can accept both credentials while still valid.
+3. The client sends the key ID so the server picks the exact matching secret; `mac.init(selectedKey)` configures the key for that verification.
+4. Once `k1` is revoked or expired, the verifier **rejects** requests using `k1` even if the HMAC tag is mathematically valid.
+5. `mac.reset()` only clears the current message's data from computation state; it does **not** update the credential registry, invalidate old keys, or sync key caches.
 
-Nếu shared secret bị lộ, kẻ tấn công có thể tính chữ ký mới bằng secret đó với timestamp/nonce hợp lệ. Gọi `reset()` ở server không thể thay thế **revoke/rotate credential**.
+If a shared secret is compromised, an attacker can compute fresh signatures using that secret with valid timestamps and nonces. Calling `reset()` on the server is no substitute for **revoking/rotating the credential**.
 
-## 7. Vì sao không nên chia sẻ cùng một `Mac` giữa các request đồng thời?
+## 7. Why Should You Not Share One `Mac` Across Concurrent Requests?
 
-`Mac` là đối tượng **có trạng thái thay đổi được**. Các thao tác `update`, `doFinal` và `reset` cùng tác động đến dữ liệu của phép tính hiện tại. Không có bảo đảm tổng quát rằng một thể hiện `Mac` có thể được nhiều luồng gọi đồng thời an toàn.
+`Mac` is an object with **mutable state**. Calling `update`, `doFinal`, and `reset` all mutate the ongoing computation's data. There is no general guarantee that a single `Mac` instance can be safely invoked concurrently by multiple threads.
 
-Ví dụ về lịch xen kẽ nguy hiểm:
+Example of a dangerous interleaving:
 
 ```text
 Thread A: mac.update(bytesForRequestA)
@@ -329,133 +329,133 @@ Thread B: mac.update(bytesForRequestB)
 Thread A: mac.doFinal()
 ```
 
-Thread A có thể nhận tag không tương ứng request A. Ngược lại, nếu hai luồng cùng `update` mà không tách trạng thái, dữ liệu có thể bị trộn giữa hai request. Hành vi chính xác còn tùy triển khai/provider; không thiết kế bảo mật dựa trên thứ tự ngẫu nhiên của concurrent calls.
+Thread A may receive a tag that does not correspond to request A. Conversely, if two threads both call `update` without isolating state, bytes from both requests get mixed together. Exact behavior depends on the implementation/provider; never base security on accidental ordering of concurrent calls.
 
-**Thực hành khuyến nghị:**
+**Recommended practices:**
 
-- **Mỗi lần tính MAC tạo một `Mac` được `init` đúng secret:** đơn giản và ít rủi ro khi service xác minh request cho nhiều client.
-- Nếu tối ưu hiệu năng bằng pooling hoặc `ThreadLocal<Mac>`, phải bảo đảm **một owner tại một thời điểm**, **re-init chính xác khóa** khi chuyển credential, xử lý ngoại lệ và vòng đời secret cẩn thận. Không giữ khóa đã revoke trong cache vô thời hạn.
-- Không khai báo `static final Mac SHARED_MAC` rồi để tất cả HTTP request cùng `update/reset/doFinal` trên nó.
-- Mỗi request/transaction xác minh phải có **canonical input và thông tin key ID riêng**; `reset()` không tách thông tin nhận dạng và chính sách phân quyền.
+- **Create a `Mac` initialized with the exact secret per MAC computation:** simple and low-risk when a service verifies requests for many clients.
+- If optimizing performance with pooling or `ThreadLocal<Mac>`, enforce **one owner at a time**, **strict key re-init** when switching credentials, careful exception handling, and secret lifecycle controls. Never retain revoked keys in caches indefinitely.
+- Never declare `static final Mac SHARED_MAC` and let all HTTP requests call `update/reset/doFinal` on it.
+- Each verified request/transaction must have its own **canonical input and key ID metadata**; `reset()` does not isolate identity or authorization policies.
 
-## 8. `reset` khác chống replay và authorization
+## 8. `reset` vs. Replay Protection and Authorization
 
-HMAC là **xác thực tính toàn vẹn của signing input bằng shared secret**. Một request có tag hợp lệ vẫn có thể là **bản sao của request cũ**.
+HMAC provides **integrity authentication of the signing input via a shared secret**. A request with a valid tag can still be a **replay of an older request**.
 
-| Khái niệm | Quản lý điều gì? | `Mac.reset()` có làm việc đó không? |
+| Concept | What Does It Manage? | Does `Mac.reset()` Do It? |
 | --- | --- | --- |
-| **MAC message state** | Byte đã đưa vào `update` cho thông điệp hiện tại. | **Có**: bỏ dữ liệu đang tích lũy. |
-| **Khóa HMAC** | Secret dùng cho phép tính. | **Không**: giữ khóa đã `init`. |
-| **Credential status** | Key ID, thời hạn, bị revoke, rotation. | **Không**: phải kiểm từ registry. |
-| **Timestamp window** | Request còn mới hay đã quá hạn. | **Không**: phải kiểm timestamp được ký. |
-| **Nonce / replay cache** | Nonce đã được sử dụng trước đó chưa. | **Không**: phải atomic claim trong kho dùng chung. |
-| **Authenticated principal** | Danh tính được gắn với credential đã xác minh. | **Không**: gán từ registry sau khi xác thực. |
-| **Authorization** | Principal có quyền với tenant, endpoint và resource hay không. | **Không**: cần quyết định phân quyền riêng. |
+| **MAC message state** | Bytes fed to `update` for the current message. | **Yes**: discards accumulated data. |
+| **HMAC key** | Secret used for computation. | **No**: keeps the initialized key. |
+| **Credential status** | Key ID, expiration, revocation, rotation. | **No**: must check against registry. |
+| **Timestamp window** | Whether the request is fresh or expired. | **No**: must validate signed timestamp. |
+| **Nonce / replay cache** | Whether the nonce was already used. | **No**: requires atomic claim in shared store. |
+| **Authenticated principal** | Identity tied to the verified credential. | **No**: assigned from registry after verification. |
+| **Authorization** | Whether principal has access to tenant, endpoint, and resource. | **No**: requires separate authorization decision. |
 
-**Ví dụ:** hai lần gọi `mac.doFinal(sameBytesToSign)` liên tiếp dưới cùng key sẽ tạo **cùng một HMAC tag**, vì `doFinal` tự reset rồi tiếp tục dùng cùng key. Đây là kết quả mong đợi của thuật toán xác định. Server phải chặn **replay** bằng timestamp và nonce đã ký, không phải bằng `Mac.reset()`.
+**Example:** two consecutive `mac.doFinal(sameBytesToSign)` calls under the same key produce **the exact same HMAC tag**, because `doFinal` auto-resets and continues using the same key. This is expected deterministic behavior. The server must block **replay** using signed timestamps and nonces, not `Mac.reset()`.
 
-Một luồng kiểm soát tham khảo ở server:
+A reference server control flow:
 
 ```mermaid
 flowchart TD
-    R["Nhận request"] --> V["Validate định dạng, keyId, version, timestamp"]
-    V --> K["Tra keyId -> secret, principal, trạng thái"]
-    K --> C["Canonicalize đúng method, URI, headers, body theo hợp đồng"]
+    R["Receive request"] --> V["Validate format, keyId, version, timestamp"]
+    V --> K["Lookup keyId -> secret, principal, status"]
+    K --> C["Canonicalize method, URI, headers, body per contract"]
     C --> M["Mac.init(secret) -> update(bytesToSign) -> doFinal()"]
-    M --> S{"Tag khớp?"}
-    S -->|Không| X["Từ chối xác thực"]
-    S -->|Có| N{"Atomic claim nonce thành công?"}
-    N -->|Không| X
-    N -->|Có| A["Gán principal và kiểm quyền"]
-    A --> B["Thực thi nghiệp vụ nếu được phép"]
+    M --> S{"Tag matches?"}
+    S -->|No| X["Reject authentication"]
+    S -->|Yes| N{"Atomic nonce claim succeeds?"}
+    N -->|No| X
+    N -->|Yes| A["Assign principal and check permissions"]
+    A --> B["Execute business logic if permitted"]
 ```
 
-Nếu dùng `Mac` theo phiên yêu cầu, việc `doFinal()` tự reset không cần làm thành một bước riêng. Nếu lỗi xảy ra sau `update` nhưng trước `doFinal` và muốn tái sử dụng đối tượng đó, cần chủ động `reset` hoặc bỏ đối tượng.
+When using `Mac` per request, `doFinal()`'s automatic reset does not need to be invoked separately. If an error occurs after `update` but before `doFinal` and you intend to reuse that object, explicitly call `reset` or discard the object.
 
-## 9. Phân biệt `Mac.reset()` với những API và thao tác tương tự
+## 9. Distinguishing `Mac.reset()` from Similar APIs and Actions
 
-| Thao tác | Mục đích | Điều còn giữ sau thao tác |
+| Operation | Purpose | What Remains Afterward |
 | --- | --- | --- |
-| `mac.reset()` | Bỏ message hiện tại, tiếp tục với key đã init. | Key, thuật toán/provider, tham số khởi tạo có liên quan. |
-| `mac.doFinal()` | Kết thúc message hiện tại, trả tag, tự reset. | Key và cấu hình `Mac`. |
-| `mac.doFinal(input)` | Xử lý thêm input, trả tag, tự reset. | Key và cấu hình `Mac`. |
-| `mac.init(key)` | Khởi tạo/re-init với key mới (hoặc cùng key). | Key mới được chỉ định. |
-| `digest.reset()` của `MessageDigest` | Bỏ message hash hiện tại. | Trạng thái thuật toán hash không khóa; không có key HMAC. |
-| `new Mac` / `Mac.getInstance(...)` | Nhận đối tượng MAC mới từ JCA provider. | Chưa có key cho đến khi `init`. |
-| Thu hồi key trong registry | Chặn client dùng credential đó. | Không liên quan trực tiếp trạng thái của một `Mac` còn sống. |
-| Xóa sensitive byte arrays | Giảm tồn lưu khóa trong bộ nhớ khi có thể. | Không thể suy ra điều này từ việc gọi `Mac.reset`. |
+| `mac.reset()` | Discards current message, continues with initialized key. | Key, algorithm/provider, relevant init parameters. |
+| `mac.doFinal()` | Finishes current message, returns tag, auto-resets. | Key and `Mac` configuration. |
+| `mac.doFinal(input)` | Processes additional input, returns tag, auto-resets. | Key and `Mac` configuration. |
+| `mac.init(key)` | Initializes/re-initializes with a new (or same) key. | The newly specified key. |
+| `digest.reset()` on `MessageDigest` | Discards current message hash. | Unkeyed hash algorithm state; no HMAC key. |
+| `new Mac` / `Mac.getInstance(...)` | Obtains a new MAC object from a JCA provider. | No key yet until `init`. |
+| Revoking key in registry | Blocks client from using that credential. | Unrelated directly to a live `Mac` object's state. |
+| Zeroing sensitive byte arrays | Reduces key persistence in memory where possible. | Cannot be inferred from calling `Mac.reset`. |
 
-Không nên suy diễn rằng `reset` sẽ “zeroize” mọi bản sao khóa trong provider, bộ nhớ Java, snapshot hay hệ thống bí mật khác. API chỉ cam kết **đặt lại trạng thái phép tính MAC** theo đặc tả; bảo vệ và vòng đời khóa thuộc trách nhiệm quản lý credential.
+Do not infer that `reset` “zeroizes” all key copies inside the provider, Java heap, snapshots, or other secret stores. The API only guarantees **resetting the MAC computation state** per specification; key protection and lifecycle belong to credential management.
 
-## 10. Kiểm thử các thuộc tính của `Mac.reset()`
+## 10. Testing Properties of `Mac.reset()`
 
-Bộ kiểm thử nên dùng secret và message cố định **chỉ cho mục đích test**, đối chiếu với một `Mac` mới được `init` bằng cùng khóa để xác nhận ý nghĩa. Không cần viết test phụ thuộc vào provider cụ thể ngoài hợp đồng JCA.
+Test suites should use fixed secrets and messages **strictly for testing**, comparing against a freshly initialized `Mac` with the same key to verify semantics. Avoid writing tests tied to a specific provider outside the JCA contract.
 
-| # | Tình huống | Kết quả mong đợi |
+| # | Scenario | Expected Result |
 | --- | --- | --- |
-| 1 | `init(K); update(A); reset(); doFinal(B)` | Bằng `HMAC(K, B)`; A không bị lẫn. |
-| 2 | `init(K); update(A); doFinal(); update(B); doFinal()` | Tag thứ hai bằng `HMAC(K, B)` vì `doFinal` tự reset. |
-| 3 | `init(K); update(A); doFinal(B)` | Tag bằng `HMAC(K, A || B)`, không chỉ HMAC(B). |
-| 4 | `init(K); reset(); doFinal(B)` | Bằng `HMAC(K, B)`; reset ngay sau init không đổi đầu ra. |
-| 5 | `init(K1); reset(); doFinal(B)`, so với `HMAC(K2, B)` | Reset vẫn dùng **K1**; không tự chuyển K2. |
-| 6 | `init(K1); init(K2); doFinal(B)` | Bằng `HMAC(K2, B)`; re-init đổi khóa. |
-| 7 | `getInstance` nhưng chưa `init`, gọi `doFinal()` | Có lỗi trạng thái chưa khởi tạo (`IllegalStateException`). |
-| 8 | `update(partial); reset(); update(full); doFinal()` | Bằng HMAC trên `full`; bỏ phần partial. |
-| 9 | Hai request dùng chung đối tượng `Mac` xen kẽ `update/reset/doFinal` | Thiết kế phải được loại bỏ hoặc đồng bộ và kiểm soát ownership; không giả định thread-safe. |
-| 10 | Request dùng key cũ đã bị revoke, nhưng `Mac` tính ra tag hợp lệ | Server **vẫn từ chối** theo credential status; reset không thu hồi khóa. |
-| 11 | Gửi lại một request HMAC hợp lệ với nonce trùng | Nonce store chống replay từ chối; không liên quan reset. |
-| 12 | Qua proxy, canonical URI/body đổi nhưng secret không đổi | HMAC phải kiểm theo bytes đã thỏa thuận; reset không sửa được mismatch. |
-| 13 | Request HMAC hợp lệ của principal A vào tài nguyên chỉ B có quyền | Authorization từ chối; reset không cấp quyền. |
-| 14 | Hai payload có cùng nội dung logic nhưng byte khác (JSON order, whitespace) | Nếu ký raw bytes/body digest thì signature khác khi signing input khác. |
+| 1 | `init(K); update(A); reset(); doFinal(B)` | Equals `HMAC(K, B)`; A does not leak in. |
+| 2 | `init(K); update(A); doFinal(); update(B); doFinal()` | Second tag equals `HMAC(K, B)` because `doFinal` auto-resets. |
+| 3 | `init(K); update(A); doFinal(B)` | Tag equals `HMAC(K, A || B)`, not just `HMAC(B)`. |
+| 4 | `init(K); reset(); doFinal(B)` | Equals `HMAC(K, B)`; reset right after init does not change output. |
+| 5 | `init(K1); reset(); doFinal(B)` compared with `HMAC(K2, B)` | Reset still uses **K1**; does not switch to K2. |
+| 6 | `init(K1); init(K2); doFinal(B)` | Equals `HMAC(K2, B)`; re-init switches keys. |
+| 7 | `getInstance` without `init`, call `doFinal()` | Uninitialized state error (`IllegalStateException`). |
+| 8 | `update(partial); reset(); update(full); doFinal()` | Equals HMAC over `full`; partial portion discarded. |
+| 9 | Two requests share a `Mac` object interleaving `update/reset/doFinal` | Pattern must be eliminated or strictly synchronized with ownership control; never assume thread safety. |
+| 10 | Request uses revoked old key, even if `Mac` computes valid tag | Server **still rejects** per credential status; reset does not revoke keys. |
+| 11 | Replay a valid HMAC request with a duplicate nonce | Anti-replay nonce store rejects; unrelated to reset. |
+| 12 | Through proxy, canonical URI/body changes while secret stays unchanged | HMAC must check agreed bytes; reset cannot fix mismatches. |
+| 13 | Valid HMAC from principal A on a resource only B can access | Authorization rejects; reset does not grant permissions. |
+| 14 | Two payloads with same logical content but different bytes (JSON order, whitespace) | If signing raw bytes/body digest, signatures differ when signing input differs. |
 
-### Đọc kết quả sai để tìm đúng nguyên nhân
+### Interpreting Failures to Find Root Causes
 
-- **Tag sau `reset` khác HMAC trên message mới:** kiểm tra có byte `update` ngoài ý muốn, init nhầm key hoặc byte encoding khác nhau.
-- **Tag luôn giống nhau cho mọi request:** xem signing input có vô tình rỗng do gọi `reset` trước `doFinal`, hoặc code không `update` dữ liệu yêu cầu.
-- **Lỗi chỉ xảy ra khi tải cao:** nghi ngờ dùng chung một `Mac` mutable giữa nhiều thread.
-- **Lỗi chỉ xảy ra với client khác:** nghi ngờ gọi `reset` thay cho `init(newKey)`, hoặc credential lookup sai.
-- **Lỗi chỉ qua gateway/proxy:** kiểm tra canonical request trước/sau rewrite, query/header normalization, body bytes và vị trí xác minh; `reset` không giúp đồng bộ canonicalization.
-- **Request cũ vẫn được xử lý lần hai:** xem timestamp/nonce/replay store; `Mac.reset` không ghi nhớ lịch sử request.
+- **Tag after `reset` differs from HMAC of new message:** check for unintended `update` bytes, wrong `init` key, or differing byte encodings.
+- **Tag is identical across all requests:** check whether the signing input became accidentally empty due to calling `reset` before `doFinal`, or failing to `update` required data.
+- **Failures appear only under high load:** suspect sharing a mutable `Mac` across multiple threads.
+- **Failures happen only for another client:** suspect calling `reset` instead of `init(newKey)`, or broken credential lookup.
+- **Failures happen only via gateway/proxy:** check canonical request before/after rewrite, query/header normalization, body bytes, and verification point; `reset` cannot align canonicalization.
+- **Old request succeeds a second time:** check timestamp/nonce/replay store; `Mac.reset` does not track request history.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-**Câu 1.** Gọi `mac.reset()` sau `mac.init(keyA)` có làm mất keyA không?
+**Question 1.** Does calling `mac.reset()` after `mac.init(keyA)` clear `keyA`?
 
-*Đáp án:* Không. `reset` bỏ message đang tính và giữ trạng thái đã khởi tạo với keyA; muốn chuyển sang keyB thì gọi `init(keyB)`.
+*Answer:* No. `reset` discards the in-progress message and retains the initialized state with `keyA`; to switch to `keyB`, call `init(keyB)`.
 
-**Câu 2.** Có cần gọi `reset()` sau mọi `doFinal()` không?
+**Question 2.** Do you need to call `reset()` after every `doFinal()`?
 
-*Đáp án:* Không. JCA `Mac.doFinal` tự reset trạng thái về sau `init`; gọi `reset` sau đó chỉ là thao tác thừa trong luồng thành công.
+*Answer:* No. JCA `Mac.doFinal` automatically resets state back to post-`init`; calling `reset` afterward is redundant on the success path.
 
-**Câu 3.** `update(A); doFinal(B)` và `update(A); reset(); doFinal(B)` có giống nhau không?
+**Question 3.** Are `update(A); doFinal(B)` and `update(A); reset(); doFinal(B)` equivalent?
 
-*Đáp án:* Không. Trường hợp đầu ký `A || B`; trường hợp sau chỉ ký `B`.
+*Answer:* No. The first signs `A || B`; the second signs only `B`.
 
-**Câu 4.** Nếu request bị từ chối khi đã `update` một phần nhưng chưa `doFinal`, phải làm gì trước khi dùng lại `Mac` cho request khác?
+**Question 4.** If a request is rejected after partial `update`s before `doFinal`, what must you do before reusing `Mac` for another request?
 
-*Đáp án:* `reset` để bỏ dữ liệu request đang dở; hoặc bỏ thể hiện hiện tại rồi tạo và init `Mac` mới. Đồng thời xử lý các tài nguyên, transaction và trạng thái request khác riêng.
+*Answer:* Call `reset` to discard the incomplete request data, or discard the current instance and create and initialize a new `Mac`. Also clean up resources, transactions, and other request state separately.
 
-**Câu 5.** Có thể dùng một biến `static Mac` duy nhất cho mọi HTTP request nếu gọi `reset()` trước mỗi lần ký không?
+**Question 5.** Can you use a single `static Mac` variable for all HTTP requests if you call `reset()` before each signing operation?
 
-*Đáp án:* Không an toàn khi nhiều luồng đồng thời. `Mac` là stateful, các thao tác có thể xen kẽ. Dùng `Mac` riêng cho mỗi phép tính hoặc bảo vệ ownership và việc chuyển credential một cách chặt chẽ.
+*Answer:* Not safe under concurrent threads. `Mac` is stateful and operations can interleave. Use a separate `Mac` per computation or strictly guard ownership and credential switching.
 
-**Câu 6.** `reset` có làm một request không thể bị replay không?
+**Question 6.** Does `reset` make a request un-replayable?
 
-*Đáp án:* Không. HMAC là xác định: cùng key và signing input tạo cùng tag. Replay cần timestamp và nonce được ký, cửa sổ thời gian và nonce store atomic.
+*Answer:* No. HMAC is deterministic: the same key and signing input produce the same tag. Replay protection requires signed timestamps and nonces, a time window, and an atomic nonce store.
 
-**Câu 7.** Khi client chuyển từ key k1 sang k2, server có thể chỉ gọi `mac.reset()` rồi xác minh request mới không?
+**Question 7.** When a client rotates from key `k1` to `k2`, can the server simply call `mac.reset()` and verify the new request?
 
-*Đáp án:* Không. Phải chọn đúng credential theo key ID, kiểm trạng thái/phiên bản và `init(k2)` hoặc dùng `Mac` mới đã init bằng k2.
+*Answer:* No. It must select the right credential by key ID, check status/version, and call `init(k2)` or use a fresh `Mac` initialized with `k2`.
 
-**Câu 8.** Khi tag HMAC đúng nhưng request truy cập tài nguyên không được phép, có cần reset Mac để sửa lỗi này không?
+**Question 8.** When the HMAC tag matches but the request accesses an unauthorized resource, should you reset `Mac` to fix the error?
 
-*Đáp án:* Không. Đây là vấn đề **authorization**. Server phải từ chối dựa trên principal đã xác thực và quyền truy cập tới tài nguyên.
+*Answer:* No. This is an **authorization** issue. The server must reject based on the authenticated principal and resource permissions.
 
 ---
 
-## Tài liệu tham khảo
+## References
 
-- [Oracle Java SE 25 – `javax.crypto.Mac` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/Mac.html): các phương thức `init`, `update`, `doFinal` và `reset`; đặc tả `reset` giữ nguyên trạng thái khóa sau lần khởi tạo gần nhất.
-- [Oracle JCA Reference Guide](https://docs.oracle.com/en/java/javase/25/security/java-cryptography-architecture-jca-reference-guide.html): các nền tảng về provider, engine classes và thuật toán mật mã Java.
+- [Oracle Java SE 25 – `javax.crypto.Mac` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/Mac.html): `init`, `update`, `doFinal`, and `reset` methods; specification that `reset` preserves the key state from the most recent initialization.
+- [Oracle JCA Reference Guide](https://docs.oracle.com/en/java/javase/25/security/java-cryptography-architecture-jca-reference-guide.html): foundations of providers, engine classes, and Java cryptographic algorithms.
 
-**Ghi nhớ:** `Mac.reset()` **bỏ thông điệp HMAC đang tính, giữ khóa của lần `init` gần nhất**. `doFinal()` đã **tự reset**, còn **đổi khóa bắt buộc `init(newKey)`**. Trong HMAC HTTP request authentication, dùng `Mac` theo ranh giới mỗi phép tính và bảo vệ riêng canonicalization, shared secret, timestamp/nonce, key rotation, proxy/gateway và authorization.
+**Key takeaway:** `Mac.reset()` **discards the in-progress HMAC message while keeping the key from the most recent `init`**. `doFinal()` **auto-resets**, whereas **switching keys requires `init(newKey)`**. In HMAC HTTP request authentication, scope `Mac` to each computation boundary and separately protect canonicalization, shared secrets, timestamp/nonce, key rotation, proxies/gateways, and authorization.

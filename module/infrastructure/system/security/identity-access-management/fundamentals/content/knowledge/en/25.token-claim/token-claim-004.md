@@ -1,45 +1,45 @@
-# Token issuer
+# Token Issuer
 
-Một API nhận token có claim `role` bằng `admin`. Trước khi dùng claim đó, API cần biết ai đã phát hành token, có tin bên phát hành ấy trong ngữ cảnh này không, và token có thực sự được bên đó bảo vệ hay không. Nếu bỏ qua những câu hỏi này, bất kỳ ai cũng có thể tự tạo một payload JSON có vẻ hợp lệ rồi khai mình là quản trị viên.
+An API receives a token with a `role` claim equal to `admin`. Before using that claim, the API needs to know who issued the token, whether that issuer is trusted in this context, and whether the token was actually protected by that issuer. If these questions are skipped, anyone could craft a valid-looking JSON payload and declare themselves an administrator.
 
-Token issuer là bên phát hành token. Trong hệ thống IAM, xác định đúng issuer giúp thiết lập ranh giới tin cậy giữa hệ thống định danh, ứng dụng và API. Việc nhìn thấy tên một tổ chức uy tín trong token chưa tạo ra sự tin cậy; bên nhận phải xác thực token bằng cấu hình đã được kiểm soát.
+The token issuer is the party that issues the token. In an IAM system, accurately identifying the issuer establishes the trust boundary between identity systems, applications, and APIs. Seeing a reputable organization's name inside a token does not establish trust; the recipient must validate the token against controlled configuration.
 
-## 1. Issuer chịu trách nhiệm phát hành token trong ngữ cảnh nào?
+## 1. In What Context Is an Issuer Responsible for Issuing Tokens?
 
-Issuer phát hành token theo chính sách của một hệ thống: xác thực chủ thể hoặc client, đánh giá yêu cầu cấp token, lựa chọn claim và giới hạn mục đích sử dụng. Các trách nhiệm cụ thể phụ thuộc giao thức, loại token và grant được sử dụng.
+An issuer issues tokens according to a system's policy: authenticating subjects or clients, evaluating token issuance requests, selecting claims, and restricting usage scope. Specific responsibilities depend on the protocol, token type, and grant used.
 
-Trong một hệ thống minh họa:
+In an illustrative system:
 
 ```text
-Người dùng hoặc workload
-        → yêu cầu cấp token theo luồng được cho phép
-Authorization Server / hệ thống phát hành
-        → phát token cho client
+User or workload
+        → requests token issuance via an allowed flow
+Authorization Server / issuing system
+        → issues token to client
 Client
-        → gửi access token tới API
+        → sends access token to API
 API
-        → xác thực token và áp dụng chính sách truy cập
+        → validates token and applies access policy
 ```
 
-Không phải token nào cũng đại diện cho một người vừa nhập mật khẩu. Ví dụ, một dịch vụ xử lý hóa đơn có thể nhận access token để gọi dịch vụ lưu trữ theo quyền của chính workload. Issuer vẫn phải là hệ thống phát hành được API tin cậy; subject và quyền trong token có thể đại diện cho dịch vụ thay vì nhân viên.
+Not every token represents a human who just entered a password. For instance, an invoice-processing service may receive an access token to call a storage service under the workload's own permissions. The issuer must still be an issuing system trusted by the API; the subject and permissions in the token may represent the service rather than an employee.
 
-Một sản phẩm IAM có thể đồng thời đóng vai trò IdP, Authorization Server và OpenID Provider. Tuy vậy, cần phân biệt vai trò:
+A single IAM product may simultaneously play the roles of IdP, Authorization Server, and OpenID Provider. Even so, the roles must be distinguished:
 
-| Vai trò | Trọng tâm |
+| Role | Focus |
 |---|---|
-| Identity Provider (IdP) | Cung cấp thông tin định danh và kết quả xác thực trong cơ chế liên kết danh tính |
-| OAuth Authorization Server | Cấp access token theo quyền được cho phép |
-| OpenID Provider (OP) | Cung cấp lớp xác thực OpenID Connect, trong đó có ID Token |
-| Resource Server / API | Tiếp nhận và xác thực access token để bảo vệ tài nguyên |
-| Client | Yêu cầu token và sử dụng token đúng mục đích |
+| Identity Provider (IdP) | Provides identity information and authentication results in identity federation mechanisms |
+| OAuth Authorization Server | Issues access tokens according to permitted authorizations |
+| OpenID Provider (OP) | Provides the OpenID Connect authentication layer, including ID Tokens |
+| Resource Server / API | Receives and validates access tokens to protect resources |
+| Client | Requests tokens and uses tokens for their intended purpose |
 
-API không mặc nhiên trở thành issuer chỉ vì nó nhận token. Tương tự, một cổng mạng chuyển tiếp request không trở thành issuer của token được chuyển tiếp.
+An API does not implicitly become an issuer just because it receives tokens. Likewise, a network gateway forwarding requests does not become the issuer of the forwarded tokens.
 
-## 2. Claim `iss` trong JWT
+## 2. The `iss` Claim in JWT
 
-JWT dùng claim `iss` để định danh bên phát hành. Theo định dạng JWT cơ sở, giá trị là chuỗi phân biệt chữ hoa, chữ thường thuộc kiểu `StringOrURI`; claim này không bắt buộc trong mọi ứng dụng JWT. Giao thức hoặc profile sử dụng JWT sẽ đặt yêu cầu chặt hơn. Xem [RFC 7519, mục 4.1.1](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1.1).
+JWT uses the `iss` claim to identify the issuer. Under the base JWT specification, the value is a case-sensitive string of type `StringOrURI`; this claim is optional across JWT applications in general. Protocols or profiles using JWT impose stricter requirements. See [RFC 7519, Section 4.1.1](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1.1).
 
-Ví dụ một phần payload của access token, đã lược bớt các claim khác:
+Example partial access token payload, with other claims omitted:
 
 ```json
 {
@@ -50,37 +50,37 @@ Ví dụ một phần payload của access token, đã lược bớt các claim 
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `iss` chỉ hệ thống phát hành thuộc miền định danh nhân sự.
-- `sub` chỉ chủ thể mà các claim đề cập tới.
-- `aud` chỉ API dự kiến sử dụng token.
-- `scope` biểu diễn phạm vi truy cập theo hợp đồng của API và hệ thống cấp quyền.
+- `iss` identifies the issuing system in the workforce identity domain.
+- `sub` identifies the subject the claims refer to.
+- `aud` identifies the API intended to use the token.
+- `scope` represents the access scope per the contract between the API and the authorization system.
 
-Payload trên chỉ là dữ liệu minh họa, không phải một token hoàn chỉnh có thể dùng để đăng nhập hoặc gọi API. Chưa có căn cứ để tin các claim nếu chỉ decode được JSON.
+The payload above is illustrative data only, not a complete token usable for sign-in or calling APIs. There is no basis to trust the claims merely by decoding the JSON.
 
-Không đồng nhất `iss` với những giá trị sau:
+Do not conflate `iss` with the following values:
 
-| Giá trị | Vì sao khác issuer |
+| Value | Why it differs from issuer |
 |---|---|
-| `client_id` | Định danh client, không phải danh tính bên phát hành |
-| `sub` | Định danh chủ thể, có thể là người dùng hoặc workload |
-| `aud` | Định danh bên dự kiến sử dụng token |
-| `kid` trong JOSE header | Gợi ý chọn khóa, không phải một tuyên bố tin cậy về issuer |
-| Tên miền trong email | Là dữ liệu về người dùng, không xác định ai đã phát hành token |
-| Token endpoint URL | Là endpoint xử lý yêu cầu; không tự động bằng issuer identifier |
+| `client_id` | Identifies the client, not the issuer's identity |
+| `sub` | Identifies the subject, which may be a user or workload |
+| `aud` | Identifies the party intended to consume the token |
+| `kid` in JOSE header | Key selection hint, not a trustworthy claim about issuer |
+| Domain name in email | Data about the user; does not identify who issued the token |
+| Token endpoint URL | Request-handling endpoint; not automatically equal to issuer identifier |
 
-### Quy định phụ thuộc loại token
+### Rules Depend on Token Type
 
-Với ID Token của OpenID Connect thông thường, `iss` là claim bắt buộc và được biểu diễn bằng URL HTTPS theo quy định của giao thức. Bên nhận phải đối chiếu chính xác với issuer đã xác định cho OpenID Provider. Không thể dựa vào tính tùy chọn của JWT cơ sở để bỏ kiểm tra này. Xem [OpenID Connect Core, mục 2 và 3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation).
+For standard OpenID Connect ID Tokens, `iss` is a required claim represented by an HTTPS URL as specified by the protocol. The recipient must match it strictly against the configured issuer for the OpenID Provider. One cannot rely on the optionality of base JWTs to skip this check. See [OpenID Connect Core, Sections 2 and 3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation).
 
-Với JWT access token theo RFC 9068, resource server cũng phải đối chiếu chính xác issuer mong đợi với `iss`, đồng thời kiểm tra chữ ký, audience, thời hạn và các yêu cầu của profile. Xem [RFC 9068, mục 4](https://www.rfc-editor.org/rfc/rfc9068.html#section-4).
+For JWT access tokens under RFC 9068, the resource server must likewise strictly match the expected issuer against `iss`, while checking signature, audience, expiration, and profile requirements. See [RFC 9068, Section 4](https://www.rfc-editor.org/rfc/rfc9068.html#section-4).
 
-Vì vậy, trước khi cấu hình validator, hãy xác định mình đang xử lý loại token nào. Cùng một issuer có thể phát nhiều loại token; một ID Token hợp lệ không mặc nhiên là access token hợp lệ cho API.
+Therefore, before configuring a validator, identify which token type is being handled. The same issuer can emit multiple token types; a valid ID Token is not automatically a valid access token for an API.
 
-## 3. Vì sao chuỗi issuer đúng vẫn chưa đủ?
+## 3. Why a Matching Issuer String Is Still Not Enough
 
-Một người có thể tự tạo payload sau:
+Someone can craft the following payload themselves:
 
 ```json
 {
@@ -90,35 +90,35 @@ Một người có thể tự tạo payload sau:
 }
 ```
 
-Việc viết đúng chuỗi `iss` không chứng minh người đó điều khiển hệ thống phát hành. Cần có cả quan hệ tin cậy với issuer lẫn cơ chế xác thực token gắn với issuer đó.
+Writing the right `iss` string does not prove the sender controls the issuing system. Both a trust relationship with the issuer and a token validation mechanism bound to that issuer are required.
 
-Với JWT được ký bất đối xứng, có thể hình dung:
+With an asymmetrically signed JWT, this can be pictured as:
 
 ```text
-Issuer đã được phê duyệt
-        → tập khóa xác minh được gắn với issuer ấy
-        → chính sách thuật toán được cho phép
-        → chữ ký token được xác minh bằng khóa phù hợp
-        → claim iss được đối chiếu với issuer mong đợi
+Approved issuer
+        → verification key set bound to that issuer
+        → allowed algorithm policy
+        → token signature verified with appropriate key
+        → iss claim matched against expected issuer
 ```
 
-Một chữ ký đúng bằng khóa do kẻ gửi tự cung cấp cũng không đủ. Bên nhận phải biết khóa đó thuộc bên phát hành mà mình đã quyết định tin. JWT Best Current Practices yêu cầu kiểm tra sự gắn kết giữa issuer và các khóa mật mã sử dụng cho JWT. Xem [RFC 8725, mục 3.8](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.8).
+A valid signature using a key supplied by the sender is also insufficient. The recipient must know the key belongs to the issuer it has decided to trust. JWT Best Current Practices requires checking the binding between the issuer and the cryptographic keys used for JWTs. See [RFC 8725, Section 3.8](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.8).
 
-Trong thiết kế API, có thể phân biệt ba tình huống:
+In API design, three situations can be distinguished:
 
-| Tình huống | Quyết định |
+| Situation | Decision |
 |---|---|
-| `iss` đúng nhưng chữ ký không xác minh được | Từ chối |
-| Chữ ký đúng với một khóa nhưng issuer không được API chấp nhận | Từ chối |
-| Issuer và chữ ký hợp lệ, nhưng token dành cho API khác | Từ chối trong API hiện tại |
+| `iss` matches but signature fails verification | Reject |
+| Signature verifies with a key, but issuer is not accepted by the API | Reject |
+| Issuer and signature are valid, but token is for another API | Reject at the current API |
 
-Tin issuer cũng không có nghĩa chấp nhận mọi claim thành quyền nội bộ. Nếu đối tác được phép xác nhận người dùng của họ, điều đó chưa trao cho đối tác quyền cấp vai trò quản trị hạ tầng của doanh nghiệp.
+Trusting an issuer also does not mean accepting every claim as an internal privilege. If a partner is allowed to assert their own users, that does not grant the partner authority to issue enterprise infrastructure administrator roles.
 
-## 4. Cấu hình mối quan hệ issuer, khóa và chính sách
+## 4. Configuring the Relationship Among Issuer, Keys, and Policy
 
-Một cấu hình tin cậy nên đủ thông tin để trả lời: issuer nào được chấp nhận, khóa xác minh được lấy từ đâu, loại token nào được xử lý, audience nào được dùng và các claim được diễn giải thế nào.
+A trust configuration should contain enough information to answer: which issuers are accepted, where verification keys come from, which token types are processed, which audience is expected, and how claims are interpreted.
 
-Ví dụ mô hình cấu hình dưới đây do bài học tự đặt để minh họa, không phải tên thuộc tính của một framework:
+The example configuration model below is invented by this lesson for illustration, not property names of a specific framework:
 
 ```json
 {
@@ -134,69 +134,69 @@ Ví dụ mô hình cấu hình dưới đây do bài học tự đặt để min
 }
 ```
 
-Giá trị `RS256` chỉ là lựa chọn của ví dụ. Hệ thống thật phải dùng thuật toán và tham số mật mã phù hợp với profile, thư viện và chính sách triển khai; không lấy bất kỳ giá trị `alg` nào trong token làm mệnh lệnh tự động chấp nhận thuật toán đó.
+`RS256` is simply the example's choice. Real systems must use cryptographic algorithms and parameters suited to the profile, library, and deployment policy; never take any `alg` value in a token as an automatic command to accept that algorithm.
 
-Issuer identifier không cần trùng URL của JWKS. Trong ví dụ, nơi công bố khóa nằm ở `keys.example.org`, còn issuer ở `login.example.org`. Điều quan trọng là mối liên hệ này được cấu hình hoặc thiết lập qua metadata tin cậy, không phải do request gửi vào tự quyết định.
+The issuer identifier does not need to match the JWKS URL. In the example, the key publication location is at `keys.example.org`, while the issuer is at `login.example.org`. What matters is that this relationship is configured or established via trusted metadata, not dictated by incoming requests.
 
-Metadata hoặc discovery giúp phân phối cấu hình, nhưng không thay thế quyết định issuer nào được phép. Việc một URL trả về metadata có cấu trúc đúng không tự trao quyền phát token được API của mình chấp nhận.
+Metadata or discovery helps distribute configuration, but does not replace deciding which issuers are allowed. The fact that a URL returns well-formed metadata does not grant it authority to issue tokens accepted by your API.
 
-### Key rotation không đồng nghĩa đổi issuer
+### Key Rotation Does Not Mean Changing the Issuer
 
-Một issuer có thể thay khóa ký theo thời gian trong khi giữ nguyên danh tính issuer. Thiết kế vận hành có thể gồm:
+An issuer can rotate signing keys over time while keeping the same issuer identity. Operational design may include:
 
-1. Công bố khóa xác minh mới trước khi dùng khóa mới để ký.
-2. Cho phép giai đoạn chuyển tiếp phù hợp với token còn hiệu lực và chính sách thu hồi.
-3. Làm mới cache khóa có kiểm soát khi cần.
-4. Ngừng dùng khóa cũ theo kế hoạch và bằng chứng vận hành.
+1. Publishing the new verification key before using the new key to sign.
+2. Allowing a transition period suited to active tokens and revocation policy.
+3. Refreshing key caches in a controlled manner when needed.
+4. Retiring the old key per plan and operational evidence.
 
-Không bỏ kiểm tra issuer hoặc chấp nhận token chưa xác minh chỉ vì chưa thấy `kid` mới. Tương tự, đổi tên issuer là thay đổi danh tính tin cậy, không đơn giản là thay một khóa ký.
+Do not skip issuer validation or accept unverified tokens simply because a new `kid` has not appeared yet. Likewise, renaming an issuer is a change in trust identity, not simply rotating a signing key.
 
-Nếu nhiều API dùng chung bí mật HMAC để xác minh token, các bên giữ bí mật ấy cũng có khả năng tạo MAC. Khi thiết kế ranh giới issuer, phải tính đến quyền giữ khóa thực tế, thay vì coi mọi bên xác minh bằng bí mật chung đều chỉ có khả năng đọc.
+If multiple APIs share an HMAC secret to verify tokens, any party holding that secret can also create MACs. When designing issuer boundaries, account for actual key-holding capability rather than assuming all parties verifying with a shared secret are read-only.
 
-## 5. Xử lý nhiều issuer mà không tự mở rộng sự tin cậy
+## 5. Handling Multiple Issuers Without Expanding Trust Automatically
 
-Một hệ thống SaaS có thể chấp nhận issuer nhân viên và issuer đối tác. Cần cấu hình riêng phạm vi quyền của từng nguồn, chẳng hạn:
+A SaaS system may accept an employee issuer and a partner issuer. Separate permission scopes must be configured for each source, for example:
 
-| Issuer | Chủ thể dự kiến | Giới hạn sử dụng minh họa |
+| Issuer | Intended subjects | Illustrative usage limits |
 |---|---|---|
-| `https://login.example.org/workforce` | Nhân viên | Các chức năng nhân sự được cấp quyền |
-| `https://partners.example.net/tenant-a` | Người dùng đối tác A | Dữ liệu thuộc đối tác A |
+| `https://login.example.org/workforce` | Employees | Granted HR/workforce functions |
+| `https://partners.example.net/tenant-a` | Partner A users | Data belonging to partner A |
 
-Có thể cần đọc `iss` chưa được xác thực để chọn validator trong một tập issuer đã biết. Đây chỉ là bước định tuyến, không phải bước xác nhận danh tính.
+It may be necessary to read an unverified `iss` to select a validator from a known set of issuers. This is strictly a routing step, not an identity verification step.
 
-Một mô hình xử lý minh họa là:
+An illustrative processing model is:
 
 ```text
-Nhận token với giới hạn kích thước và định dạng
-        → đọc issuer để tra cứu cấu hình, chưa tin các claim
-        → chỉ tìm trong danh sách issuer đã được phê duyệt
-        → không tìm thấy: từ chối
-        → dùng validator gắn với issuer vừa chọn
-        → xác thực mật mã và toàn bộ ràng buộc của profile
-        → đối chiếu issuer trên kết quả đã được xác thực
-        → áp dụng chính sách tenant, tài khoản và quyền
+Receive token with size and format limits
+        → read issuer to look up config, do not trust claims yet
+        → search only within the approved issuer list
+        → not found: reject
+        → use validator bound to the selected issuer
+        → verify cryptography and all profile constraints
+        → match issuer on the verified result
+        → apply tenant, account, and permission policies
 ```
 
-Không biến luồng này thành: “nhận issuer bất kỳ, tải khóa từ issuer ấy, chữ ký đúng thì cho vào”. Kẻ tấn công có thể điều khiển cả issuer lẫn khóa của một hệ thống riêng và tự cấp token mang quyền cao.
+Do not turn this flow into: "accept any issuer, fetch keys from that issuer, and if the signature passes, allow access." An attacker could control both the issuer and keys of their own system and issue high-privilege tokens for themselves.
 
-Việc truy cập URL từ dữ liệu chưa tin cậy còn tạo nguy cơ request phía máy chủ tới địa chỉ ngoài ý định. Không tự theo `jku`, `x5u` hoặc đường dẫn khóa do token cung cấp. Cần kiểm soát nguồn truy cập và việc chọn khóa; vấn đề này được nêu tại [RFC 8725, mục 3.10](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.10).
+Fetching URLs from untrusted data also creates server-side request risks to unintended destinations. Do not blindly follow `jku`, `x5u`, or key paths supplied by tokens. Access sources and key selection must be controlled; this issue is noted in [RFC 8725, Section 3.10](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.10).
 
-Trong cấu hình nhiều tenant, danh sách issuer được tin cậy có thể là cần thiết nhưng chưa đủ. Route hoặc tài nguyên thuộc tenant A phải có chính sách ràng buộc với tenant A; một token hợp lệ từ issuer tenant B không được tự động truy cập tenant A.
+In multi-tenant configurations, a list of trusted issuers may be necessary but not sufficient. Routes or resources belonging to tenant A must have policies bound to tenant A; a valid token from tenant B's issuer must not automatically access tenant A.
 
-## 6. Issuer tạo phạm vi cho danh tính subject
+## 6. Issuer Scopes the Subject Identity
 
-Giả sử hai hệ thống phát hành cùng dùng `sub` bằng `user-42`:
+Suppose two issuing systems both use `sub` equal to `user-42`:
 
 ```text
 (https://login.example.org/workforce, user-42)
 (https://partners.example.net/tenant-a, user-42)
 ```
 
-Hai cặp này không mặc nhiên đại diện cùng một người. Nếu ứng dụng chỉ lấy `user-42` để tìm tài khoản nội bộ, người dùng đối tác có thể bị gắn nhầm vào tài khoản nhân viên.
+These two pairs do not implicitly represent the same person. If an application looks up internal accounts using only `user-42`, a partner user could be mistakenly linked to an employee account.
 
-Với danh tính OpenID Connect, cặp `iss` và `sub` là cơ sở định danh ổn định của người dùng trong ngữ cảnh issuer. Không dùng email hoặc tên hiển thị thay cho cặp định danh này khi liên kết tài khoản. Xem [OpenID Connect Core, mục 5.7](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
+In OpenID Connect identities, the pair `iss` and `sub` serves as the stable user identifier within the issuer context. Do not use email or display name instead of this identifier pair when linking accounts. See [OpenID Connect Core, Section 5.7](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
 
-Một mô hình lưu trữ nội bộ có thể dùng:
+An internal storage model may use:
 
 ```text
 ExternalIdentity
@@ -204,24 +204,24 @@ ExternalIdentity
   subject_identifier
   internal_account_id
 
-Ràng buộc duy nhất: (issuer_identifier, subject_identifier)
+Unique constraint: (issuer_identifier, subject_identifier)
 ```
 
-Liên kết hai danh tính bên ngoài vào cùng tài khoản phải là một thao tác có chính sách xác minh và kiểm toán riêng. Không tự hợp nhất chỉ vì hai token có email giống nhau.
+Linking two external identities to the same account must be an operation with its own verification and audit policies. Do not merge accounts merely because two tokens share the same email.
 
-Đối với workload, cũng cần xác định rõ phạm vi subject và quyền tương ứng. Tên `billing-worker` ở môi trường thử nghiệm không nên tự được coi là workload production có quyền xử lý hóa đơn thật.
+For workloads, subject scopes and corresponding permissions must also be clearly defined. A name like `billing-worker` in a test environment should not automatically be treated as a production workload permitted to process real invoices.
 
-## 7. So khớp issuer chính xác và kiểm soát môi trường
+## 7. Exact Issuer Matching and Environment Control
 
-Trong các profile yêu cầu exact match, đối chiếu toàn bộ issuer identifier. Không chỉ so tên miền, không dùng tiền tố để chấp nhận mọi path và không tự sửa chuỗi để làm mất sự khác biệt cấu hình.
+In profiles requiring exact matching, compare the entire issuer identifier. Do not match only domain names, do not use prefixes to accept arbitrary paths, and do not rewrite strings in ways that erase configuration differences.
 
-Ví dụ API được cấu hình tin:
+For example, the API is configured to trust:
 
 ```text
 https://login.example.org/workforce
 ```
 
-Các giá trị sau không được chấp nhận chỉ vì trông tương tự:
+The following values must not be accepted merely because they look similar:
 
 ```text
 https://login.example.org/workforce/
@@ -230,58 +230,58 @@ https://login.example.org/workforce-test
 https://login.example.org.attacker.example/workforce
 ```
 
-Một dịch vụ hỗ trợ các issuer ấy phải có cấu hình và chính sách riêng. Không áp dụng `startsWith("https://login.example.org")` hoặc chỉ kiểm tra chuỗi có chứa tên miền doanh nghiệp.
+A service supporting those issuers must have separate configurations and policies. Do not apply `startsWith("https://login.example.org")` or simply check whether the string contains the company domain.
 
-Khi triển khai sau reverse proxy, issuer được công bố có thể bị cấu hình nhầm thành địa chỉ HTTP nội bộ trong khi client và API mong đợi URL HTTPS công khai. Cách xử lý là sửa cấu hình URL chuẩn và cơ chế tin cậy proxy phù hợp, rồi đồng bộ metadata với bên nhận. Không giảm mức kiểm tra issuer để che sự khác biệt đó.
+When deployed behind a reverse proxy, the published issuer can be misconfigured as an internal HTTP address while clients and APIs expect a public HTTPS URL. The fix is to correct the canonical URL configuration and appropriate proxy trust mechanism, then align metadata with recipients. Do not weaken issuer checks to paper over that mismatch.
 
-Việc đổi issuer khi di chuyển hệ thống IAM còn ảnh hưởng ánh xạ danh tính, do cặp issuer–subject có thể thay đổi. Kế hoạch chuyển đổi cần xử lý cả cấu hình validator, liên kết tài khoản, token còn hiệu lực và quyền của các nguồn cũ, mới.
+Changing an issuer during an IAM migration also affects identity mappings, because the issuer–subject pair can change. A migration plan must address validator configurations, account links, active tokens, and permissions across old and new sources.
 
-## 8. Token opaque vẫn có bên phát hành
+## 8. Opaque Tokens Still Have an Issuer
 
-Không phải access token nào cũng là JWT có thể decode. Với token opaque, API không nên suy issuer bằng cách cắt chuỗi token hoặc giả định token luôn có ba phần phân tách bằng dấu chấm.
+Not every access token is a decodable JWT. With opaque tokens, an API should not guess the issuer by splitting the token string or assuming a token always has three dot-separated parts.
 
-Một cơ chế thường dùng là introspection: resource server hỏi Authorization Server được cấu hình để lấy trạng thái và thông tin của token. Phản hồi có trường `active` và có thể có `iss`; `iss` không bắt buộc trong mọi phản hồi introspection. Xem [RFC 7662, mục 2.2](https://www.rfc-editor.org/rfc/rfc7662.html#section-2.2).
+A common mechanism is introspection: the resource server queries the configured Authorization Server for token status and info. The response has an `active` field and may include `iss`; `iss` is not required in every introspection response. See [RFC 7662, Section 2.2](https://www.rfc-editor.org/rfc/rfc7662.html#section-2.2).
 
-Quan hệ tin cậy khi đó bao gồm endpoint introspection đã xác minh, cơ chế bảo vệ kết nối, quyền gọi introspection và cách API áp dụng thông tin nhận về. API vẫn phải kiểm tra quyền truy cập tài nguyên theo hợp đồng triển khai; `active: true` không tự mang nghĩa có mọi quyền.
+The trust relationship then encompasses the verified introspection endpoint, connection protection, introspection authorization, and how the API applies returned information. The API must still check resource access permissions per the deployment contract; `active: true` does not imply all permissions.
 
-Trong hệ thống nhiều issuer dùng token opaque, cần có cách định tuyến được thiết kế trước, chẳng hạn cấu hình riêng theo tài nguyên hoặc tenant. Tránh gửi một bearer token lần lượt tới mọi endpoint không được xác định rõ, vì có thể làm lộ token cho bên không liên quan.
+In a multi-issuer system using opaque tokens, routing must be designed up front, such as separate configurations per resource or tenant. Avoid sending a bearer token sequentially to every unspecified endpoint, which can leak the token to unrelated parties.
 
-## 9. Sự cố thường gặp và cách chẩn đoán
+## 9. Common Issues and Diagnosis
 
-Khi token bị từ chối vì issuer, hãy đối chiếu cấu hình hiệu lực thay vì chỉ nhìn tên nhà cung cấp IAM trên giao diện.
+When a token is rejected due to issuer, inspect the effective configuration rather than only looking at the IAM vendor name in a UI.
 
-| Hiện tượng | Khả năng cần kiểm tra |
+| Symptom | Possibilities to check |
 |---|---|
-| Chữ ký đúng nhưng issuer mismatch | Có nhầm realm, tenant, môi trường hoặc URL chuẩn không |
-| Token được phát từ cùng sản phẩm nhưng API từ chối | Hai cấu hình có thể là hai issuer độc lập |
-| `kid` không tìm thấy sau rotation | Cache khóa, nguồn JWKS, phạm vi issuer và lịch chuyển khóa |
-| Issuer đúng nhưng API vẫn từ chối | Audience, profile token, thời hạn hoặc điều kiện truy cập khác |
-| Người dùng được gắn nhầm tài khoản | Có dùng `sub` riêng lẻ hoặc tự liên kết bằng email không |
-| Đối tác có vai trò vượt phạm vi | Có ánh xạ claim thành quyền nội bộ mà thiếu giới hạn theo issuer không |
+| Signature valid but issuer mismatch | Mixed-up realm, tenant, environment, or canonical URL? |
+| Token issued from same product but rejected by API | Two configurations may be two independent issuers |
+| `kid` not found after rotation | Key cache, JWKS source, issuer scope, and rotation schedule |
+| Issuer matches but API still rejects | Audience, token profile, expiration, or other access conditions |
+| User linked to wrong account | Using `sub` alone or auto-linking by email? |
+| Partner has out-of-scope roles | Mapping claims to internal roles without scoping by issuer? |
 
-Trình tự chẩn đoán có thể gồm:
+A diagnostic sequence may include:
 
-1. Xác nhận loại token và luồng cấp token đang dùng.
-2. Xác nhận expected issuer của đúng API registration hoặc tenant.
-3. So sánh issuer trong cấu hình, metadata và token; dữ liệu token chưa xác thực chỉ dùng cho chẩn đoán.
-4. Kiểm tra nguồn khóa và kết quả xác thực chữ ký của validator.
-5. Kiểm tra các điều kiện còn lại trước khi kết luận token được chấp nhận.
-6. Sau khi sửa cấu hình, thử cả trường hợp hợp lệ và trường hợp issuer ngoài phạm vi.
+1. Confirm the token type and issuance flow in use.
+2. Confirm the expected issuer for the exact API registration or tenant.
+3. Compare issuer across configuration, metadata, and token; unverified token data is for diagnostics only.
+4. Check the key source and validator signature verification result.
+5. Check remaining conditions before concluding the token is accepted.
+6. After fixing configuration, test both valid cases and out-of-scope issuer cases.
 
-Log nên có mã lỗi, registration, correlation ID và thông tin cấu hình cần thiết theo chính sách. Tránh ghi bearer token nguyên vẹn, khóa bí mật hoặc toàn bộ claim cá nhân vào log. Token xuất hiện trong log có thể trở thành thông tin truy cập bị lộ.
+Logs should include error codes, registration, correlation ID, and necessary config info per policy. Avoid writing raw bearer tokens, secret keys, or all personal claims to logs. Tokens appearing in logs can become exposed access credentials.
 
-## 10. Tự kiểm tra bằng các quyết định của API
+## 10. Self-Check Using API Decisions
 
-Giả sử API hóa đơn chỉ tin issuer nhân sự, audience phải là `urn:example:api:invoice` và token phải thuộc profile access token đã cấu hình:
+Suppose the invoice API trusts only the workforce issuer, requires audience `urn:example:api:invoice`, and requires tokens matching the configured access token profile:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Payload ghi đúng issuer nhưng chữ ký giả | Từ chối |
-| Token hợp lệ do issuer đối tác chưa được phê duyệt cấp | Từ chối |
-| Token hợp lệ từ issuer nhân sự nhưng dành cho API báo cáo | Từ chối |
-| ID Token từ đúng issuer được gửi thay access token | Từ chối theo chính sách loại token của API |
-| Token thỏa issuer, chữ ký, audience và thời hạn nhưng thiếu quyền đọc hóa đơn | Từ chối thao tác đọc hóa đơn |
-| `sub` trùng tài khoản khác nhưng issuer khác | Không tự coi là cùng danh tính |
-| Khóa mới chưa tải được và token chưa xác minh được | Không chấp nhận token chỉ để duy trì truy cập |
+| Payload states correct issuer but forged signature | Reject |
+| Valid token issued by an unapproved partner issuer | Reject |
+| Valid token from workforce issuer but intended for reporting API | Reject |
+| ID Token from correct issuer sent instead of access token | Reject per API token-type policy |
+| Token satisfies issuer, signature, audience, and time, but lacks invoice read permission | Deny invoice read operation |
+| `sub` matches another account but issuer differs | Do not automatically treat as same identity |
+| New key fails to load and token cannot be verified | Do not accept token merely to keep access working |
 
-Khi đánh giá một issuer mới, cần trả lời được: bên đó được quyền xác nhận những chủ thể nào, claim nào có thể ánh xạ thành quyền gì, token được dùng ở tài nguyên nào và ai có quyền thay đổi cấu hình tin cậy. Đây là cách đưa kiểm tra issuer vào quản lý vòng đời quyền và nguyên tắc ít quyền nhất, thay vì chỉ coi `iss` là một chuỗi bắt buộc trong JWT.
+When evaluating a new issuer, be able to answer: which subjects that party is authorized to assert, which claims map to which permissions, on which resources tokens may be used, and who is authorized to change trust configuration. This integrates issuer checks into permission lifecycle management and least privilege, rather than treating `iss` as merely a required string in a JWT.

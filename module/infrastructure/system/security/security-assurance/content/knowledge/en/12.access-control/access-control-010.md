@@ -1,337 +1,337 @@
-# Bằng chứng access review: chứng minh quyền truy cập được rà soát và xử lý thực sự
+# Access review evidence: proving access rights are genuinely reviewed and remediated
 
-## 1. Tại sao access review phải có bằng chứng?
+## 1. Why must access reviews have evidence?
 
-Một ứng dụng có thể triển khai đăng nhập đa yếu tố, phân quyền theo vai trò, giới hạn quyền quản trị và ghi audit log nhưng vẫn tồn tại các tài khoản đã nghỉ việc, quyền của nhân viên chuyển bộ phận, quyền cấp tạm không bị thu hồi hoặc tài khoản dịch vụ có đặc quyền quá rộng. Các quyền này có thể **được cấp hợp lệ ở một thời điểm trước đó** nhưng không còn phù hợp với nhiệm vụ và mức rủi ro hiện tại.
+An application may implement MFA, role-based access control, restricted admin rights, and audit logging, yet still harbor departed staff accounts, permissions left over from department transfers, unrevoked temporary grants, or overly broad service accounts. These rights may have been **validly granted earlier** yet no longer fit current duties and risk levels.
 
-**Access review (rà soát quyền truy cập)** là hoạt động có tổ chức để kiểm tra **ai hoặc danh tính nào có quyền gì, trên tài sản nào, vì lý do nghiệp vụ nào, do ai chịu trách nhiệm và quyền đó có còn phù hợp hay không**. Hoạt động này thường được gọi là *access recertification* hoặc *user access review* khi mục tiêu là tái xác nhận các quyền đã cấp.
+**Access review** is an organized activity verifying **which person or identity holds which rights, on which assets, for which business reason, under whose accountability, and whether those rights remain appropriate**. It is often termed *access recertification* or *user access review* when aimed at re-confirming granted privileges.
 
-**Bằng chứng access review (access review evidence)** là tập hồ sơ có thể kiểm tra lại, cho thấy **phạm vi người dùng/quyền đã được xác định đầy đủ, người có thẩm quyền đã đưa ra quyết định, các quyền không phù hợp đã được sửa hoặc thu hồi, và trạng thái thực tế sau xử lý đã được xác minh**. Bằng chứng cũng phải thể hiện giới hạn và ngoại lệ còn lại; một file Excel được đánh dấu “Reviewed” không tự chứng minh quyền đã an toàn.
+**Access review evidence** is the verifiable record proving **user/privilege scope was fully defined, authorized individuals made decisions, inappropriate access was modified or revoked, and post-action live states were verified**. Evidence must also reflect remaining limitations and exceptions; a spreadsheet marked “Reviewed” does not prove access is safe.
 
-Trong chương **Kiểm soát truy cập** của module **SECURITY_SECURITY_ASSURANCE**, chủ đề này gắn với mục tiêu **đánh giá có bằng chứng rằng hệ thống đáp ứng các mục tiêu bảo mật**. Kết quả review phải kết nối được **rủi ro → yêu cầu phân quyền → security controls → kiểm tra/đánh giá → evidence → finding → khắc phục và retest → rủi ro còn lại → quyết định quản trị**. Đây là hoạt động assurance lặp lại trong phát triển và vận hành, không phải nghi thức ký bảng vào cuối kỳ.
+In the **Access Control** chapter of **SECURITY_SECURITY_ASSURANCE**, this topic aligns with **evidence-based assessment that systems meet security objectives**. Review outcomes must connect **risk → authorization requirements → security controls → inspection/assessment → evidence → findings → remediation and retesting → residual risk → governance decisions**. This is a recurring assurance activity across development and operations, not an end-of-period sign-off ritual.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **thực hiện access review**, **chứng minh access review đã diễn ra**, **chứng minh quyền thực tế sau xử lý** và **đánh giá hiệu lực liên tục**.
-2. Xác định đúng phạm vi danh tính, tài sản và quyền, kể cả quyền kế thừa, quyền đặc biệt, tài khoản dịch vụ, nhà cung cấp và quyền tạm thời.
-3. Thu thập gói bằng chứng có nguồn gốc, thời điểm, phiên bản, reviewer, quyết định, action và xác minh trạng thái hiện hành.
-4. Đánh giá completeness, accuracy, timeliness, tính đáng tin và khả năng truy vết của bằng chứng.
-5. Xử lý phát hiện, ngoại lệ và rủi ro còn lại; chuẩn bị hồ sơ có thể được kiểm toán mà không làm lộ thông tin nhạy cảm.
+1. Distinguish **running an access review**, **proving the review occurred**, **proving actual post-action permissions**, and **continuous effectiveness evaluation**.
+2. Define scopes accurately across identities, assets, and privileges, including inherited rights, special privileges, service accounts, vendors, and temporary grants.
+3. Assemble evidence packages carrying provenance, timestamps, versions, reviewers, decisions, actions, and current-state verification.
+4. Evaluate completeness, accuracy, timeliness, trustworthiness, and traceability of evidence.
+5. Handle findings, exceptions, and residual risk; prepare auditable records without exposing sensitive information.
 
-## 2. Phân biệt access review với những hoạt động gần nhau
+## 2. Distinguishing access review from related activities
 
-| Hoạt động | Mục tiêu chính | Bằng chứng đặc trưng | Điều chưa thể kết luận |
+| Activity | Primary goal | Typical evidence | What cannot yet be concluded |
 | --- | --- | --- | --- |
-| **Access request/provisioning** | Cấp quyền theo yêu cầu được duyệt. | Request, approval, lệnh cấp quyền, trạng thái cấp thực tế. | Quyền cấp từ trước có còn cần thiết không. |
-| **Joiner–Mover–Leaver (JML)** | Cấp, thay đổi, thu hồi quyền theo vòng đời nhân sự. | Sự kiện HR, ticket IAM, thay đổi entitlement. | Các quyền ngoài quy trình JML đã được kiểm kê đầy đủ chưa. |
-| **Periodic access review** | Tái xác nhận hoặc yêu cầu thu hồi quyền đang tồn tại. | Snapshot quyền, tập đối tượng, quyết định reviewer, remediation và verification. | Toàn bộ tổ chức an toàn tuyệt đối hoặc không có quyền sai ngoài phạm vi. |
-| **Privileged access review** | Kiểm tra đặc quyền cao, quyền cấp theo phiên, break-glass. | Role assignments, phiên PAM/PIM, phê duyệt, thời hạn, sử dụng và thu hồi. | Một quyền “inactive” không thể sử dụng qua đường khác. |
-| **Access monitoring** | Phát hiện truy cập hoặc thay đổi quyền bất thường trong vận hành. | Audit event, cảnh báo, điều tra, phản ứng. | Quyền chưa được sử dụng là quyền được phép giữ. |
-| **Authorization testing** | Kiểm chứng người không đủ quyền bị từ chối tại API, DB, storage. | Test âm/dương theo build, môi trường và resource. | Mọi quyền được cấp cho mọi identity đều có lý do nghiệp vụ. |
-| **Audit/assurance assessment** | Đánh giá thiết kế và hiệu lực của control theo tiêu chí và phạm vi. | Kết luận có căn cứ, mẫu kiểm tra, ngoại lệ và finding. | Không thể suy rộng vượt ngoài phạm vi hoặc kỳ đánh giá. |
+| **Access request/provisioning** | Grant access per approved requests. | Requests, approvals, grant commands, actual granted state. | Whether older grants remain needed. |
+| **Joiner–Mover–Leaver (JML)** | Provision, modify, revoke rights along staff lifecycle. | HR events, IAM tickets, entitlement changes. | Whether privileges outside JML were fully inventoried. |
+| **Periodic access review** | Re-confirm or require revocation of existing rights. | Permission snapshots, populations, reviewer decisions, remediation, verification. | That the whole org is completely safe or zero wrong access exists out of scope. |
+| **Privileged access review** | Inspect high privileges, session grants, break-glass. | Role assignments, PAM/PIM sessions, approvals, expiries, usage, revocations. | That an “inactive” privilege cannot be used via another path. |
+| **Access monitoring** | Detect anomalous access or privilege edits in ops. | Audit events, alerts, investigations, responses. | That unused rights are permissible to keep. |
+| **Authorization testing** | Prove unauthorized actors are denied at API, DB, storage. | Negative/positive tests by build, environment, and resource. | That all granted rights across all identities have business need. |
+| **Audit/assurance assessment** | Evaluate control design and effectiveness against criteria and scope. | Justified conclusions, sample checks, exceptions, findings. | Cannot extrapolate beyond assessed scope or period. |
 
-**Điểm mấu chốt:** access review trả lời **“quyền này có còn phù hợp không?”**; authorization testing trả lời **“hệ thống có thực thi đúng quyết định quyền không?”**. Hai hoạt động bổ trợ. Một reviewer quyết định thu hồi quyền chưa chứng minh API đã từ chối quyền đó nếu token, cache, database grant hoặc đường truy cập trực tiếp vẫn còn hiệu lực.
+**Key takeaway:** access review answers **“is this privilege still appropriate?”**; authorization testing answers **“does the system enforce permission decisions properly?”** Both complement each other. A reviewer ordering revocation does not prove the API blocks that access if tokens, caches, database grants, or direct access paths stay active.
 
-### 2.1. Ba mức bằng chứng khác nhau
+### 2.1. Three distinct levels of evidence
 
-| Mức | Câu hỏi cần chứng minh | Ví dụ |
+| Level | Question to prove | Examples |
 | --- | --- | --- |
-| **Design evidence** | Có quy định và cơ chế review hợp lý không? | Policy quy định phạm vi, chu kỳ, thẩm quyền reviewer, xử lý ngoại lệ. |
-| **Execution evidence** | Trong kỳ này, những ai/quyền nào đã được review và ra quyết định? | Snapshot đầy đủ, reviewer attestation, timestamp, lý do giữ/thu hồi. |
-| **Operating/remediation evidence** | Quyết định đã được triển khai và quyền thực tế được kiểm chứng chưa? | IAM diff trước/sau, effective role, login/token/session test khi phù hợp, finding đóng sau xác minh. |
+| **Design evidence** | Do sound review rules and mechanisms exist? | Policy defining scope, cadence, reviewer authority, exception handling. |
+| **Execution evidence** | In this period, who/which rights were reviewed and decided? | Complete snapshot, reviewer attestations, timestamps, keep/revoke rationales. |
+| **Operating/remediation evidence** | Were decisions deployed and actual post-action permissions verified? | Before/after IAM diffs, effective roles, login/token/session tests as fitting, findings closed post-verification. |
 
-Không dùng bằng chứng mức một để thay mức hai hoặc mức ba. **Quy trình đã ban hành** không đồng nghĩa **đã rà soát**, và **đã ký thu hồi** không đồng nghĩa **đã thu hồi thực tế**.
+Never substitute level-one evidence for level two or three. **Issued procedures** do not mean **reviewed**, and **signed revocation orders** do not mean **actually revoked**.
 
-## 3. Xác định đối tượng được review: identity × resource × entitlement
+## 3. Defining reviewed objects: identity × resource × entitlement
 
-Một bản ghi access review cần phân biệt ba thành phần:
+An access review record must distinguish three components:
 
-- **Identity (principal):** người dùng, tài khoản dịch vụ, workload, bot, quản trị viên, tài khoản nhà cung cấp hoặc nhóm được cấp quyền.
-- **Resource:** ứng dụng, API, môi trường cloud, database, kho dữ liệu, dự án, bảng lương, tổ chức/tenant, tệp export, hệ thống logging hoặc secret store.
-- **Entitlement/permission:** vai trò, nhóm, quyền đọc/ghi/xuất/phê duyệt, quyền quản trị, policy, scope, quyền cấp tạm hoặc quyền có điều kiện.
+- **Identity (principal):** human users, service accounts, workloads, bots, admins, vendor accounts, or granted groups.
+- **Resource:** applications, APIs, cloud environments, databases, data stores, projects, payrolls, orgs/tenants, export files, logging systems, or secret stores.
+- **Entitlement/permission:** roles, groups, read/write/export/approve rights, admin rights, policies, scopes, temporary or conditional grants.
 
-Một user có thể có nhiều entitlement trên nhiều resource. Cùng một role name như `Admin` ở hai hệ thống **không nhất thiết có cùng hiệu lực**; cần biết quyền thực tế mà role cho phép và phạm vi tài nguyên.
+One user can hold multiple entitlements across multiple resources. Sharing a role name like `Admin` across two systems **does not imply identical effect**; know the actual permissions granted and resource scopes.
 
-### 3.1. Các nhóm danh tính không được bỏ sót
+### 3.1. Identity groups never to overlook
 
-| Nhóm | Ví dụ | Rủi ro nếu không review |
+| Group | Examples | Risk if omitted from review |
 | --- | --- | --- |
-| **Nhân viên** | HR, kế toán, vận hành, support. | Giữ quyền từ vị trí cũ, quyền chồng chất qua nhiều lần chuyển bộ phận. |
-| **Quản trị viên và tài khoản đặc quyền** | Admin hệ thống, DBA, cloud administrator. | Khả năng sửa dữ liệu, thay policy, xóa log hoặc mở quyền khác. |
-| **Nhân sự thuê ngoài/nhà cung cấp** | Tư vấn, bảo trì, đối tác tích hợp. | Tài khoản còn hiệu lực sau khi hợp đồng hoặc nhiệm vụ kết thúc. |
-| **Tài khoản không gắn trực tiếp với người** | Service account, workload identity, CI runner, integration bot. | Quyền quá rộng, không có sponsor, secret không luân chuyển. |
-| **Break-glass/emergency access** | Tài khoản khẩn, quyền cao cấp ngắn hạn. | Quyền cấp tạm trở thành thường trực, sử dụng không có hậu kiểm. |
-| **Danh tính liên kết/federated** | SSO, IdP bên ngoài, nhóm từ directory. | Thu hồi quyền ở nguồn này nhưng effective entitlement vẫn còn nơi khác. |
-| **Quyền cấp trực tiếp hoặc kế thừa** | Direct assignment, group, nested group, role binding. | Reviewer chỉ thấy tên nhóm mà không hiểu quyền thực nhận. |
-| **Danh tính/người dùng không còn hoạt động** | Disabled, dormant, orphaned, tài khoản không có chủ sở hữu. | Không ai quyết định; quyền hoặc token vẫn có thể còn sử dụng được. |
+| **Employees** | HR, accounting, ops, support. | Retain rights from old roles; accumulate rights across transfers. |
+| **Admins and privileged accounts** | System admins, DBAs, cloud administrators. | Ability to alter data, edit policies, wipe logs, or grant access. |
+| **Contractors/vendors** | Consultants, maintenance, integration partners. | Accounts stay live after contracts or tasks end. |
+| **Non-human accounts** | Service accounts, workload identities, CI runners, integration bots. | Over-scoped rights, missing sponsors, unrotated secrets. |
+| **Break-glass/emergency access** | Emergency accounts, short-term elevated rights. | Temporary rights turn permanent; usage lacks post-review. |
+| **Federated identities** | SSO, external IdP, directory groups. | Access revoked at one source yet effective rights remain elsewhere. |
+| **Direct or inherited rights** | Direct assignments, groups, nested groups, role bindings. | Reviewers see group names without grasping actual received rights. |
+| **Inactive identities/users** | Disabled, dormant, orphaned, ownerless accounts. | Nobody decides; privileges or tokens may remain usable. |
 
-**Tài khoản dịch vụ** cũng phải có chủ sở hữu hoặc *sponsor* phù hợp để quyết định nhu cầu quyền. Việc không có người đăng nhập trực tiếp không làm quyền trở nên ít quan trọng; tài khoản có thể được dùng bởi job, API token hoặc pipeline.
+**Service accounts** must also have an appropriate owner or *sponsor* to decide privilege needs. Lacking interactive human logins does not make permissions trivial; accounts can run via jobs, API tokens, or pipelines.
 
-### 3.2. Kiểm tra “quyền hiệu lực”, không chỉ danh sách vai trò khai báo
+### 3.2. Checking “effective permissions,” not just declared role lists
 
-Trong thực tế, quyền có thể phát sinh từ:
+In practice, permissions can arise from:
 
-1. Gán role trực tiếp cho người dùng.
-2. Nhóm directory/SSO, kể cả nhóm lồng nhau.
-3. Policy theo thuộc tính (ABAC), thời gian, thiết bị, vị trí hoặc môi trường.
-4. Cloud IAM role, resource policy, service account và quyền assume role.
-5. Database grants, schema/object privileges và các tài khoản kỹ thuật.
-6. Privileged Identity Management (PIM) hoặc Privileged Access Management (PAM): quyền đủ điều kiện kích hoạt (*eligible*) và quyền đang kích hoạt (*active*).
-7. Liên kết chia sẻ, token sống dài, khóa API hoặc phiên chưa thu hồi.
-8. Quyền quản trị ở tenant, dự án, repository và các hệ thống con có cơ chế phân quyền riêng.
+1. Direct role assignment to a user.
+2. Directory/SSO groups, including nested groups.
+3. Attribute-, time-, device-, location-, or environment-based policies (ABAC).
+4. Cloud IAM roles, resource policies, service accounts, and role assumption.
+5. Database grants, schema/object privileges, and technical accounts.
+6. Privileged Identity Management (PIM) or Privileged Access Management (PAM): *eligible* rights and *active* rights.
+7. Shared links, long-lived tokens, API keys, or unrevoked sessions.
+8. Admin rights within tenants, projects, repositories, and sub-systems with independent authorization.
 
-Reviewer cần nhìn thấy **ý nghĩa nghiệp vụ của entitlement**, đặc biệt với quyền kế thừa. Nếu chỉ đưa tên nhóm `HR_GLOBAL_READERS` cho người phê duyệt mà không giải thích nhóm đó đọc được dữ liệu của tenant nào, quyết định “Keep” có thể chỉ là đoán.
+Reviewers must see the **business meaning of entitlements**, especially inherited rights. Handing an approver only the group name `HR_GLOBAL_READERS` without explaining which tenants’ data it reads turns “Keep” decisions into guesswork.
 
-### 3.3. Phạm vi dữ liệu và ranh giới tenant
+### 3.3. Data scope and tenant boundaries
 
-Ở SaaS đa tenant, quyền “Read Employee” cần kèm **tenant/resource scope**; người dùng có quyền đọc hồ sơ tenant A không vì thế được đọc tenant B. Nếu access review chỉ chụp role nhưng không có tenant, sẽ bỏ sót rủi ro truy cập chéo.
+In multi-tenant SaaS, “Read Employee” needs **tenant/resource scope**; permission to read tenant A records does not grant tenant B. If access reviews snapshot only roles without tenants, cross-tenant risks vanish from view.
 
-Đối với hệ thống cloud hoặc database, cần biết **đường cấp quyền và sự kế thừa**. Reviewer không nhất thiết phải đọc mọi policy JSON dài, nhưng báo cáo phải chuyển thành quyền dễ hiểu và cho phép mở chi tiết kỹ thuật khi có nghi vấn.
+For cloud or database systems, reveal **grant paths and inheritance**. Reviewers need not read lengthy JSON policies verbatim, yet reports should translate rights intelligibly while allowing technical drill-downs when questioned.
 
-## 4. Xác lập mục tiêu, chu kỳ và trigger của access review
+## 4. Setting access review objectives, cadences, and triggers
 
-### 4.1. Policy và tiêu chí áp dụng
+### 4.1. Policies and applicable criteria
 
-Một chính sách access review cần quy định:
+An access review policy should specify:
 
-| Trường chính sách | Cần làm rõ |
+| Policy field | What to clarify |
 | --- | --- |
-| **Scope** | Hệ thống, môi trường, dữ liệu, loại principal, entitlement và các loại quyền đặc biệt. |
-| **Frequency** | Chu kỳ theo mức rủi ro; ngày kết thúc kỳ, thời điểm lấy snapshot và hạn hoàn thành. |
-| **Trigger ngoài lịch** | Chuyển vị trí, chấm dứt hợp tác, phát hiện lạm quyền, sự cố, thay IAM/role hoặc nhà cung cấp. |
-| **Reviewer authority** | Ai hiểu nhu cầu nghiệp vụ và có quyền quyết định quyền giữ/thu hồi? |
-| **Decision vocabulary** | Keep, Revoke, Modify, Investigate, Exception, Not applicable (kèm lý do). |
-| **Response deadline** | Khi nào phải xử lý quyền không phù hợp; quy trình ưu tiên theo rủi ro. |
-| **Escalation** | Reviewer vắng mặt, không đồng thuận, quyền đặc biệt/vượt ngưỡng hoặc bằng chứng thiếu. |
-| **Verification criteria** | Bằng chứng triển khai thay đổi và xác nhận trạng thái quyền thực tế. |
-| **Evidence protection/retention** | Quyền đọc, nguồn dữ liệu, lịch sử, định dạng, thời hạn lưu theo chính sách liên quan. |
+| **Scope** | Systems, environments, data, principal types, entitlements, and special rights. |
+| **Frequency** | Risk-based cadence; period end dates, snapshot timing, and completion deadlines. |
+| **Out-of-cycle triggers** | Role transfers, offboarding, detected abuse, incidents, IAM/role or vendor edits. |
+| **Reviewer authority** | Who understands business need and holds keep/revoke decision authority? |
+| **Decision vocabulary** | Keep, Revoke, Modify, Investigate, Exception, Not applicable (with rationale). |
+| **Response deadline** | When inappropriate rights must be fixed; risk-based prioritization. |
+| **Escalation** | Absent reviewers, disagreements, above-threshold special rights, or missing evidence. |
+| **Verification criteria** | Evidence of implemented changes and live access-state confirmation. |
+| **Evidence protection/retention** | Read access, data sources, history, format, retention period per relevant policy. |
 
-Không có một chu kỳ bắt buộc chung cho mọi hệ thống. Tổ chức có thể xem **quyền đặc biệt và hệ thống dữ liệu nhạy cảm thường xuyên hơn** các quyền ít rủi ro, theo chính sách/hợp đồng/nghĩa vụ đang áp dụng. Đừng trình bày “mỗi quý” như một luật phổ quát.
+No single cadence applies universally to every system. Organizations may review **privileged access and sensitive data systems more frequently** than low-risk rights, per applicable policies/contracts/obligations. Never present “quarterly” as a universal rule.
 
-### 4.2. Review định kỳ không thay xử lý tức thời
+### 4.2. Periodic reviews do not replace immediate action
 
-Một user nghỉ việc cần được xử lý theo **JML/leaver control**, không chờ tới kỳ review tiếp theo. Khi phát hiện token bị lộ hoặc quyền admin đang bị khai thác, phải áp dụng quy trình ứng phó sự cố và chuyển cấp đúng thẩm quyền. Review định kỳ phát hiện sai lệch bị bỏ sót và xác nhận sự phù hợp, **không cho phép trì hoãn những hành động khẩn cấp**.
+Departing users must follow **JML/leaver controls**, never waiting for the next scheduled review. Upon detecting leaked tokens or exploited admin rights, follow incident response and escalate to proper authority. Periodic reviews catch missed drifts and re-confirm fitness; **they never excuse delaying urgent containment**.
 
-### 4.3. Chọn mức độ review theo rủi ro
+### 4.3. Scaling review depth by risk
 
-| Tình huống | Độ sâu review nên cân nhắc | Lý do |
+| Situation | Review depth to consider | Reason |
 | --- | --- | --- |
-| Tài khoản có quyền sửa số tiền, tài khoản thụ hưởng hoặc cấp quyền. | Xem từng entitlement, bối cảnh, SoD, lịch sử cấp và thời hạn. | Hậu quả toàn vẹn và gian lận có thể nghiêm trọng. |
-| Service account có quyền đọc nhiều tenant. | Xác định owner, workload, secret, phạm vi API và các đường assume role. | Quyền máy thường ít người nhìn thấy và có blast radius lớn. |
-| Quyền xem dữ liệu nhạy cảm ở một tenant. | Xác minh vai trò nghiệp vụ và tenant/resource scope. | Ngăn privilege creep và lộ dữ liệu chéo tenant. |
-| Quyền xem nội dung công khai ít rủi ro. | Có thể áp dụng quy trình đơn giản theo chính sách. | Giảm tải cho reviewer mà vẫn giữ phạm vi rõ. |
-| Quyền tạm/break-glass. | Xem phiên kích hoạt, người duyệt, thời hạn và hậu kiểm. | Quyền đặc biệt không nên trở thành thường trực. |
+| Accounts able to alter payout amounts, beneficiaries, or grant rights. | Inspect each entitlement, context, SoD, grant history, and expiry. | Integrity and fraud consequences can be severe. |
+| Service accounts reading multiple tenants. | Confirm owners, workloads, secrets, API scopes, and role-assumption paths. | Machine rights have low visibility and huge blast radius. |
+| Sensitive data view rights in one tenant. | Verify business role and tenant/resource scope. | Prevents privilege creep and cross-tenant exposure. |
+| Low-risk public content viewing. | Can apply streamlined policy workflows. | Reduces reviewer fatigue while keeping clear scope. |
+| Temporary/break-glass rights. | Inspect activation sessions, approvers, expiries, and post-reviews. | Special rights must not harden into standing access. |
 
-## 5. Những đặc tính làm bằng chứng access review đáng tin
+## 5. Attributes making access review evidence credible
 
-### 5.1. Completeness – đầy đủ đối tượng trong phạm vi
+### 5.1. Completeness – full in-scope coverage
 
-Một mẫu dữ liệu 100% được reviewer ký vẫn vô giá trị nếu bỏ sót toàn bộ service accounts hoặc quyền qua nhóm kế thừa. **Completeness** trả lời: *đã xác định đủ population phải review chưa?*
+A sample signed 100% by reviewers is worthless if it drops all service accounts or inherited group rights. **Completeness** answers: *was the full population needing review identified?*
 
-Kiểm tra bằng cách đối chiếu danh sách principal và entitlement từ **các nguồn có thẩm quyền**, ví dụ HRIS cho nhân viên, vendor roster cho nhà cung cấp, IdP/directory cho danh tính, IAM/PAM và ứng dụng/database/cloud cho quyền thực tế. Cần xem tài khoản không có bản ghi HR, alias, người chuyển bộ phận, nhóm lồng nhau, quyền tạm và các tài nguyên ngoài luồng provisioning trung tâm.
+Check by reconciling principal and entitlement lists from **authoritative sources**—e.g., HRIS for staff, vendor rosters for suppliers, IdP/directory for identities, IAM/PAM and app/database/cloud for actual rights. Check HR-less accounts, aliases, internal transfers, nested groups, temporary rights, and resources outside central provisioning.
 
-### 5.2. Accuracy – đúng quyền và trạng thái
+### 5.2. Accuracy – right permissions and state
 
-Một entitlement snapshot phải thể hiện đúng **quyền hiệu lực tại mốc đánh giá**. Tài liệu “role matrix” chưa chắc giống quyền trong production. Hệ thống có thể bị drift, user được cấp quyền trực tiếp ngoài group, role đã thay ý nghĩa hoặc token cũ vẫn còn quyền.
+An entitlement snapshot must capture **effective permissions at assessment time**. A “role matrix” doc may differ from live production. Systems drift, users receive direct off-group grants, roles change semantics, or stale tokens retain rights.
 
-Đối chiếu mẫu với cấu hình thực tế ở ứng dụng/IAM/DB; khi dữ liệu review là dữ liệu tổng hợp, cần mô tả logic chuyển đổi sang quyền có thể hiểu và kiểm tra đường nguồn.
+Spot-check samples against live app/IAM/DB configs; when review feeds aggregate data, document transformation logic into intelligible entitlements and inspect source paths.
 
-### 5.3. Timeliness – đúng kỳ, đúng thời điểm
+### 5.3. Timeliness – right period, right point in time
 
-Quyền có thể thay đổi giữa lúc **trích xuất**, **review** và **khắc phục**. Vì thế gói bằng chứng phải có:
+Access can shift between **extraction**, **review**, and **remediation**. Evidence packages therefore need:
 
-- `snapshot_at`: mốc chụp dữ liệu.
-- `review_opened_at`, `review_closed_at`: khoảng reviewer xem và quyết định.
-- `decision_at`: mốc quyết định của mỗi entitlement.
-- `change_applied_at`, `verified_at`: mốc thay đổi quyền và xác minh.
-- Khoảng thời gian dữ liệu bao phủ và cơ chế xử lý **thay đổi trong lúc review**.
+- `snapshot_at`: data capture timestamp.
+- `review_opened_at`, `review_closed_at`: reviewer inspection/decision window.
+- `decision_at`: per-entitlement decision timestamp.
+- `change_applied_at`, `verified_at`: privilege change and verification timestamps.
+- Timeframe covered and how **mid-review changes** are handled.
 
-Một danh sách chụp tháng trước có thể đã lỗi thời khi vai trò nhân viên hoặc role definition thay đổi. Cần quy tắc tái đồng bộ các quyền mới/thay đổi trong kỳ, hoặc làm review bổ sung theo sự kiện.
+Last month’s list may already be stale after staff transfers or role definition edits. Re-sync new/modified rights in period, or run event-triggered supplemental reviews.
 
-### 5.4. Authenticity, integrity và non-repudiation phù hợp
+### 5.4. Fitting authenticity, integrity, and non-repudiation
 
-Người kiểm toán cần biết **ai xuất dữ liệu, ai review, ai phê duyệt và liệu hồ sơ có bị sửa âm thầm**. Lưu identity reviewer từ hệ thống xác thực, timestamp, audit trail và lịch sử phiên bản. Có thể dùng snapshot bất biến theo thiết kế hoặc kiểm soát sửa đổi tương đương.
+Auditors need to know **who exported data, who reviewed, who approved, and whether records could be silently altered**. Store authenticated reviewer identities, timestamps, audit trails, and version history. Use immutable snapshots by design or equivalent tamper controls.
 
-**Hash của một file** có thể giúp phát hiện byte bị thay đổi **sau thời điểm hash được tạo**, nhưng **không tự chứng minh** nguồn dữ liệu chính xác hoặc người xuất là ai. Cần kết hợp provenance, quyền truy cập, log thu thập và kiểm soát kho lưu.
+**File hashes** detect altered bytes **after hash generation**, yet **do not prove** source accuracy or exporter identity. Combine with provenance, access controls, collection logs, and repository governance.
 
-### 5.5. Traceability và reproducibility
+### 5.5. Traceability and reproducibility
 
-Mỗi quyết định phải đi được từ **identity → entitlement → resource/tenant → reviewer → lý do → action → trạng thái cuối → evidence**. Khi kiểm toán chọn một dòng bất kỳ, người phụ trách phải tái dựng được tại sao giữ hoặc thu hồi quyền và bằng chứng xác minh quyết định đã có hiệu lực.
+Every decision must trace **identity → entitlement → resource/tenant → reviewer → rationale → action → final state → evidence**. When auditors pick any row, owners must reconstruct why access stayed or left, plus proof the decision took effect.
 
-### 5.6. Confidentiality của chính evidence
+### 5.6. Confidentiality of the evidence itself
 
-Review artifacts có thể tiết lộ người có quyền quản trị, cấu trúc quyền, ứng dụng nhạy cảm, dữ liệu nhân sự và điểm yếu chưa khắc phục. Không sao chép token, mật khẩu, dữ liệu lương thật vào spreadsheet hoặc ticket. Chỉ lưu **định danh cần thiết và tham chiếu đến evidence trong kho bảo vệ**, giới hạn quyền đọc cho người cần thực hiện, đánh giá và kiểm toán.
+Review artifacts can expose admins, permission architectures, sensitive apps, HR data, and unpatched weaknesses. Never copy tokens, passwords, or real salary figures into spreadsheets or tickets. Store only **minimal identifiers and pointers into protected repositories**, restricting read access to performers, assessors, and auditors.
 
-## 6. Quy trình access review theo vòng đời bằng chứng
+## 6. Access review workflow across the evidence lifecycle
 
 ```mermaid
 flowchart TD
-    A["Chốt policy, kỳ, owner, scope và population"] --> B["Trích xuất quyền hiệu lực; lưu snapshot có provenance"]
-    B --> C["Đối chiếu HR/IdP/app/IAM/PAM; phát hiện quyền thiếu trong tập"]
-    C --> D["Chuẩn hóa entitlement, tenant, mức rủi ro; gán reviewer"]
-    D --> E["Reviewer quyết định Keep / Revoke / Modify / Investigate"]
-    E --> F{"Quyền cần thay đổi hoặc chưa rõ?"}
-    F -->|"Có"| G["Ghi finding/action, owner, hạn và biện pháp giảm phơi nhiễm"]
-    F -->|"Không"| H["Lưu attestation và lý do giữ quyền"]
-    G --> I["IAM/App owner triển khai thu hồi hoặc điều chỉnh"]
-    I --> J["Đọc quyền thực tế, test phù hợp, ghi verification"]
-    J --> K{"Đã đạt tiêu chí?"}
-    K -->|"Không"| G
-    K -->|"Có"| L["Đóng action có evidence; cập nhật residual risk"]
-    H --> M["Reconcile phát sinh mới và đánh giá completeness"]
+    A["Finalize policy, period, owners, scope, population"] --> B["Extract effective rights; save sourced snapshot"]
+    B --> C["Reconcile HR/IdP/app/IAM/PAM; detect missing rights"]
+    C --> D["Normalize entitlements, tenants, risk; assign reviewers"]
+    D --> E["Reviewers decide Keep / Revoke / Modify / Investigate"]
+    E --> F{"Needs change or unclear?"}
+    F -->|"Yes"| G["Log finding/action, owner, due date, exposure reduction"]
+    F -->|"No"| H["Record attestation and keep rationale"]
+    G --> I["IAM/App owner executes revocation or adjustment"]
+    I --> J["Read live permissions, run fitting tests, log verification"]
+    J --> K{"Meets criteria?"}
+    K -->|"No"| G
+    K -- "Yes" --> L["Close action with evidence; update residual risk"]
+    H --> M["Reconcile new grants and assess completeness"]
     L --> M
-    M --> N["Chốt review, ngoại lệ, báo cáo và lưu hồ sơ"]
-    N --> O["Giám sát liên tục, xử lý trigger và kỳ kế tiếp"]
+    M --> N["Close review, exceptions, report, archive records"]
+    N --> O["Continuous monitoring, triggers, next cycle"]
 ```
 
-### Bước 1 — Khởi tạo chiến dịch review
+### Step 1 — Initialize review campaign
 
-Ghi rõ `review_id`, kỳ, dữ liệu ở mốc nào, nguồn tài sản, loại danh tính, entitlement được xét, reviewer có thẩm quyền và các điều kiện kết thúc. Xác định thời điểm mà **quyền mới, quyền đổi trong kỳ** phải được đối chiếu hoặc đưa vào review bổ sung.
+Specify `review_id`, period, data point-in-time, asset sources, identity types, in-scope entitlements, authorized reviewers, and closure rules. Define when **new or changed rights during the period** must be reconciled or supplementally reviewed.
 
-Không định nghĩa thành công chỉ là “100% dòng đã có tick”: phải gồm **coverage, quyết định hợp lệ và xử lý các quyền không phù hợp**.
+Never define success merely as “100% rows ticked”: include **coverage, valid decisions, and remediation of inappropriate access**.
 
-### Bước 2 — Thu thập evidence gốc
+### Step 2 — Collect source evidence
 
-Thu dữ liệu từ ứng dụng, IdP/directory, cloud IAM, PAM/PIM, database và nguồn nghiệp vụ. Ghi **nguồn/công cụ, quyền trích xuất, lọc truy vấn, timestamp, phạm vi tài sản, số lượng bản ghi** và mã snapshot. Bằng chứng gốc nên có thể đối chiếu lại khi kiểm toán.
+Pull data from apps, IdP/directory, cloud IAM, PAM/PIM, databases, and business sources. Record **source/tool, extraction privileges, query filters, timestamps, asset scope, record counts**, and snapshot IDs. Raw evidence should be reconcilable during audits.
 
-Nếu ứng dụng chỉ xuất user có trạng thái active, phải kiểm tra có bỏ **disabled accounts vẫn còn token/grant**, guest, service, group, hoặc tài khoản ngoài SSO không.
+If an app exports only active users, check whether **disabled accounts still holding tokens/grants**, guests, services, groups, or non-SSO accounts were dropped.
 
-### Bước 3 — Kiểm tra tính đầy đủ và chuẩn hóa
+### Step 3 — Verify completeness and normalize
 
-Đối chiếu danh tính với roster nhân sự/nhà cung cấp, resource inventory với hệ thống đang hoạt động và entitlement trực tiếp/kế thừa. Chuẩn hóa thành các bản ghi có ID bền vững, role meaning, tenant/resource scope, nguồn và trạng thái.
+Reconcile identities against staff/vendor rosters, resource inventories against live systems, and direct/inherited entitlements. Normalize into records with stable IDs, role meanings, tenant/resource scopes, sources, and states.
 
-Tập **không xác định owner** không được loại bỏ im lặng; đưa vào trạng thái `investigate` hoặc finding, phân công người chịu trách nhiệm.
+**Ownerless** items must never be silently dropped; route them to `investigate` or findings with assigned accountability.
 
-### Bước 4 — Đưa đến reviewer đúng người
+### Step 4 — Route to the right reviewers
 
-Reviewer phải hiểu **nhu cầu nghiệp vụ và độ nhạy của quyền**, có quyền quyết định giữ/thu hồi trong phạm vi được giao. Ví dụ line manager biết nhu cầu công việc nhưng có thể không hiểu quyền `cloud:iam:*`; cần cung cấp entitlement description và tham vấn application owner/security cho quyền kỹ thuật hoặc đặc quyền cao.
+Reviewers must understand **business need and privilege sensitivity**, holding keep/revoke authority in their assigned scope. Line managers know job duties yet may not grasp `cloud:iam:*`; supply entitlement descriptions and involve app owners/security for technical or high privileges.
 
-Không để người được review **tự phê duyệt quyền đặc biệt của chính mình** khi cơ chế kiểm soát đòi hỏi sự độc lập. Nếu có xung đột, chuyển cấp hoặc chỉ định reviewer thay thế theo policy.
+Never let reviewed individuals **self-approve their own special access** when controls require independence. On conflicts, escalate or assign alternate reviewers per policy.
 
-### Bước 5 — Ghi quyết định có lý do
+### Step 5 — Record justified decisions
 
-Các quyết định thường dùng:
+Common decisions:
 
-| Quyết định | Ý nghĩa | Dữ liệu cần lưu |
+| Decision | Meaning | Data to preserve |
 | --- | --- | --- |
-| **Keep/Approve** | Quyền vẫn cần và trong phạm vi được phép. | Reviewer, ngày, lý do/ngữ cảnh, tenant và phạm vi, thời hạn nếu có. |
-| **Revoke** | Không còn nhu cầu hoặc không được phép; cần thu hồi. | Lý do, mức độ ưu tiên, action owner, hạn, tiêu chí đóng. |
-| **Modify** | Cần thu hẹp/đổi role/scope hoặc chuyển sang quyền tạm. | Trạng thái mục tiêu, yêu cầu thay đổi, deadline, test sau thay đổi. |
-| **Investigate** | Thiếu owner, ý nghĩa role không rõ, bất đồng hoặc dữ liệu không chắc chắn. | Câu hỏi cần xác minh, người xử lý, hạn, biện pháp giảm phơi nhiễm nếu cần. |
-| **Exception theo policy** | Không đáp ứng quy tắc thông thường nhưng có cơ chế xem xét hợp lệ. | Risk owner/cấp duyệt, phạm vi, biện pháp bù đắp, hạn và trigger. |
-| **Not applicable có căn cứ** | Dòng/tài sản không thuộc phạm vi đã duyệt, không phải do thiếu dữ liệu. | Lý do, bằng chứng và người xác nhận phạm vi. |
+| **Keep/Approve** | Access remains needed within permitted scope. | Reviewer, date, rationale/context, tenant and scope, expiry if any. |
+| **Revoke** | Need ended or unauthorized; must remove. | Reason, priority, action owner, deadline, closure criteria. |
+| **Modify** | Must narrow/switch role/scope or make temporary. | Target state, change request, deadline, post-change testing. |
+| **Investigate** | Missing owner, unclear role meaning, disagreement, or uncertain data. | Clarification questions, handler, deadline, interim exposure reduction if needed. |
+| **Exception per policy** | Fails standard rules yet has valid review mechanism. | Risk owner/approver, scope, compensating controls, expiry, triggers. |
+| **Justified Not applicable** | Row/asset out of approved scope, not due to missing data. | Rationale, evidence, and scope confirmer. |
 
-**Reviewer không được giữ quyền bằng một chữ “OK” thiếu bối cảnh** đối với quyền nhạy cảm. Lý do có thể ngắn gọn nhưng đủ xác minh, chẳng hạn “Đang chịu trách nhiệm đối soát lương tenant A đến hết đợt chuyển giao, cần quyền xem, không cần quyền thay tài khoản”.
+**Reviewers must not retain sensitive access with a contextless “OK.”** Rationales can be brief yet verifiable—e.g., “Responsible for tenant A payroll reconciliation through handoff; needs view only, not account-edit rights.”
 
-### Bước 6 — Triển khai quyết định và xác minh
+### Step 6 — Execute decisions and verify
 
-Quyền được thu hồi trong directory **chưa chắc đã biến mất** ở ứng dụng dùng local account, cloud role, API token hay phiên đang hoạt động. Cần:
+Privileges removed in a directory **may persist** in apps using local accounts, cloud roles, API tokens, or active sessions. You must:
 
-1. Xác định nguồn cấp quyền thực tế: direct, group, nested group, role binding, token, resource policy.
-2. Thay đổi/thu hồi ở đúng nơi với quyền được ủy quyền.
-3. Kiểm tra **effective entitlement sau thay đổi**.
-4. Xem xét session, token, cached permissions, đường access khác và quyền sinh từ nhóm còn tồn tại.
-5. Khi rủi ro yêu cầu, chạy **negative authorization test** với principal thử hoặc cách kiểm tra được kiểm soát.
-6. Lưu action/ticket, thay đổi trước–sau, timestamp, verifier và các giới hạn.
+1. Identify real grant sources: direct, group, nested group, role binding, token, resource policy.
+2. Modify/revoke in the right place with authorized rights.
+3. Verify **post-change effective entitlements**.
+4. Check sessions, tokens, cached permissions, alternate paths, and rights arising from remaining groups.
+5. Where risk warrants, run **negative authorization tests** using test principals or controlled checks.
+6. Archive actions/tickets, before–after diffs, timestamps, verifiers, and limitations.
 
-Một finding **không đóng** chỉ vì ticket có trạng thái `Done` hoặc admin đã gửi email “đã xóa quyền”. Cần bằng chứng quyền sau xử lý trong phạm vi liên quan.
+A finding **never closes** merely because a ticket says `Done` or an admin emailed “access deleted.” Require post-action permission evidence across relevant scope.
 
-### Bước 7 — Chốt completeness và báo cáo có căn cứ
+### Step 7 — Finalize completeness and evidence-based reporting
 
-Sau review, kiểm tra thay đổi trong thời gian diễn ra chiến dịch, các account mới, quyền tạm, quyết định còn treo và remediation quá hạn. Đối chiếu snapshot bổ sung hoặc delta theo quy tắc review đã chốt. Bản báo cáo phải công bố **tập được review, phần chưa bao phủ, các ngoại lệ và quyền chưa khắc phục**; không chỉ tổng phần trăm đã tick.
+Post-review, inspect mid-campaign changes, new accounts, temporary grants, pending decisions, and overdue remediations. Reconcile supplemental snapshots or deltas per agreed review rules. Reports must disclose **reviewed sets, uncovered gaps, exceptions, and unremediated access**—never just overall tick percentages.
 
-## 7. Bộ evidence tối thiểu cần có
+## 7. Minimum required evidence set
 
-Một lần access review có thể lưu các thành phần sau ở những hệ thống khác nhau, miễn **tham chiếu ổn định và đủ quyền kiểm toán**:
+An access review can store these items across systems, provided **references stay stable and auditable**:
 
-| Evidence ID/loại | Thông tin bắt buộc | Câu hỏi nó trả lời |
+| Evidence ID/type | Mandatory info | Question it answers |
 | --- | --- | --- |
-| **EV-SCOPE: scope & policy** | Review ID, policy version, hệ thống/tenant, population, kỳ, ngưỡng và các ngoại lệ loại trừ. | Đánh giá cái gì, theo tiêu chí nào? |
-| **EV-SOURCE: source inventory** | Nguồn HR/IdP/app/IAM/PAM, đối tượng truy xuất, truy vấn hoặc API scope, timestamp. | Tập dữ liệu bắt đầu từ đâu? |
-| **EV-SNAPSHOT: entitlement export** | Identity/resource/permission, cách cấp trực tiếp/kế thừa, trạng thái, mốc thời gian. | Ai có quyền gì lúc trích xuất? |
-| **EV-RECON: completeness check** | Số đối tượng theo nguồn, bản ghi thiếu/thừa, logic đối soát, kết quả xử lý. | Có bỏ sót account hoặc quyền đáng kể không? |
-| **EV-ATTEST: reviewer decisions** | Reviewer ID, thẩm quyền, từng entitlement, decision, lý do, ngày và version danh sách. | Ai đã xem và quyết định như thế nào? |
-| **EV-EXCEPTION: approved deviation** | Phạm vi, rủi ro, cấp duyệt, điều kiện, hạn, biện pháp bù đắp. | Quyền giữ khác quy tắc có được phép không? |
-| **EV-ACTION: remediation** | Ticket, owner, due date, thay đổi yêu cầu và thực hiện. | Ai có trách nhiệm sửa và sửa gì? |
-| **EV-VERIFY: effective-state evidence** | Trạng thái quyền trước/sau, test, asset, thời gian và người kiểm chứng. | Thu hồi/thu hẹp quyền đã có hiệu lực chưa? |
-| **EV-CLOSE: campaign closeout** | Scope cuối, độ bao phủ, ngoại lệ, hành động quá hạn, quyết định cấp quản trị. | Chiến dịch kết thúc với những rủi ro còn lại nào? |
+| **EV-SCOPE: scope & policy** | Review ID, policy version, systems/tenants, population, period, thresholds, exclusions. | What was assessed, against which criteria? |
+| **EV-SOURCE: source inventory** | HR/IdP/app/IAM/PAM sources, extracted objects, queries or API scopes, timestamps. | Where did the dataset originate? |
+| **EV-SNAPSHOT: entitlement export** | Identity/resource/permission, direct/inherited path, state, capture timestamp. | Who held what at extraction time? |
+| **EV-RECON: completeness check** | Counts per source, missing/extra records, reconciliation logic, handling outcomes. | Were significant accounts or rights missed? |
+| **EV-ATTEST: reviewer decisions** | Reviewer ID, authority, per-entitlement decision, rationale, date, list version. | Who reviewed and what did they decide? |
+| **EV-EXCEPTION: approved deviation** | Scope, risk, approval tier, conditions, expiry, compensating controls. | Is out-of-policy retention authorized? |
+| **EV-ACTION: remediation** | Tickets, owners, due dates, requested and executed edits. | Who is fixing what? |
+| **EV-VERIFY: effective-state evidence** | Before/after permission states, tests, assets, timestamps, verifiers. | Did revocation/narrowing take real effect? |
+| **EV-CLOSE: campaign closeout** | Final scope, coverage, exceptions, overdue actions, governance decisions. | With what residual risks did the campaign conclude? |
 
-**Bản screenshot đơn lẻ không đủ thay toàn bộ gói**. Nó có thể thiếu bộ lọc, dữ liệu ngoài màn hình, mốc thời gian, quyền kế thừa và khả năng đối chiếu trước/sau. Nếu dùng screenshot vì công cụ không có export, cần kèm bối cảnh, tổng population, cách kiểm soát tính toàn vẹn và quy tắc lấy mẫu phù hợp.
+**A single screenshot cannot replace the full package.** It may omit filters, off-screen rows, timestamps, inherited rights, and before/after comparison. If screenshots are used because tools lack exports, add context, total population, integrity controls, and proper sampling rules.
 
-## 8. Ví dụ thực hành xuyên suốt: rà soát quyền của HR SaaS đa tenant
+## 8. End-to-end practical example: access review of a multi-tenant HR SaaS
 
-**Bối cảnh giả định:** hệ thống quản lý nhân sự phục vụ nhiều khách hàng. Có hai tenant A và B, ứng dụng HR, API export dữ liệu lương, database, cloud object storage và dịch vụ tạo báo cáo. Mỗi tenant có người quản trị HR, người xem hồ sơ, bộ phận thanh toán và tài khoản tích hợp. Một phần tài khoản sử dụng SSO; một số tài khoản kỹ thuật có grant độc lập.
+**Hypothetical context:** an HR platform serves multiple customers. It has tenants A and B, an HR app, payroll-export API, database, cloud object storage, and reporting service. Each tenant has HR admins, profile viewers, payroll teams, and integration accounts. Some accounts use SSO; several technical accounts have independent grants.
 
-Đội assurance xác định rủi ro chính:
+Assurance defines key risks:
 
-| Risk ID | Kịch bản | Mục tiêu/tiêu chí review |
+| Risk ID | Scenario | Review objective/criteria |
 | --- | --- | --- |
-| **R-01** | Quyền đọc/export vượt tenant → lộ hồ sơ. | Bí mật: entitlement và phạm vi tenant phải có lý do được phê duyệt. |
-| **R-02** | Quyền sửa tài khoản nhận tiền còn ở người đã chuyển bộ phận. | Toàn vẹn: chỉ đúng nhiệm vụ/vai trò được phép chỉnh sửa và phê duyệt. |
-| **R-03** | Tài khoản nhà thầu hoặc cựu nhân viên vẫn truy cập được hệ thống. | Bí mật/truy vết: lifecycle và quyền phải được thu hồi kịp. |
-| **R-04** | Service account đọc toàn bộ tenant bằng credential còn hiệu lực. | Bí mật: chỉ có quyền cần cho workload, có owner và vòng đời secret. |
-| **R-05** | Tài khoản khẩn và admin có quyền kéo dài ngoài mục đích. | Bí mật/toàn vẹn: quyền đặc biệt có phê duyệt, hạn và hậu kiểm. |
+| **R-01** | Cross-tenant read/export rights → profile leaks. | Confidentiality: entitlements and tenant scopes need approved rationale. |
+| **R-02** | Bank-account edit rights linger with transferred staff. | Integrity: only fitting duties/roles may edit and approve. |
+| **R-03** | Contractor or former employee accounts still access system. | Confidentiality/traceability: lifecycle and rights revoked promptly. |
+| **R-04** | Service account reads all tenants with live credentials. | Confidentiality: workload-minimal rights, owner, secret lifecycle. |
+| **R-05** | Emergency and admin accounts keep out-of-purpose access. | Confidentiality/integrity: special rights need approval, expiry, post-review. |
 
-### 8.1. Population mẫu trước review
+### 8.1. Sample population before review
 
-Tất cả tên/ID dưới đây là **dữ liệu giả lập**. Giả sử kỳ này hệ thống có **8 entitlement records** trong tập review sau khi đối chiếu nguồn. Mỗi hàng biểu diễn một entitlement của một principal, không phải một người duy nhất.
+All names/IDs below are **mock data**. Suppose this cycle has **8 entitlement records** in the review set after source reconciliation. Each row represents one principal’s entitlement, not one unique person.
 
-| Row ID | Principal | Resource và quyền hiệu lực tại snapshot | Nguồn grant | Dữ kiện nghiệp vụ |
+| Row ID | Principal | Resource and effective rights at snapshot | Grant source | Business facts |
 | --- | --- | --- | --- | --- |
-| **AR-01** | `usr-hr-a` | Tenant A / xem hồ sơ | Nhóm HR-A qua SSO. | Nhân sự HR đang làm việc tại tenant A. |
-| **AR-02** | `usr-pay-a` | Tenant A / phê duyệt thay tài khoản nhận lương | Direct role assignment. | Đã chuyển sang vị trí chỉ đối soát, không còn duyệt. |
-| **AR-03** | `usr-support` | Tenant A và B / đọc hồ sơ nhạy cảm | Nhóm hỗ trợ toàn hệ thống. | Support cần ticket cụ thể, không cần quyền đọc thường trực. |
-| **AR-04** | `ext-contractor-9` | Tenant B / export hồ sơ | Local account trong ứng dụng. | Hợp đồng nhà thầu đã kết thúc. |
-| **AR-05** | `svc-report-job` | Toàn tenant / đọc và xuất CSV | Cloud service role + DB grant. | Job chỉ tạo báo cáo tenant A. |
-| **AR-06** | `admin-breakglass` | Toàn hệ thống / privileged admin | PAM/PIM emergency role. | Chưa rõ có phiên kích hoạt nào ngoài thời hạn hay không. |
-| **AR-07** | `usr-hr-b` | Tenant B / xem hồ sơ | Nested group HR-B/Readers. | HR đang làm việc và có nhu cầu được xác nhận. |
-| **AR-08** | `svc-audit-pipe` | Log service / gửi sự kiện audit | Workload identity. | Dịch vụ cần ghi sự kiện, không cần quyền đọc/xóa audit. |
+| **AR-01** | `usr-hr-a` | Tenant A / view profiles | Group HR-A via SSO. | Active HR staff at tenant A. |
+| **AR-02** | `usr-pay-a` | Tenant A / approve salary bank edits | Direct role assignment. | Moved to reconciliation-only role; no longer approves. |
+| **AR-03** | `usr-support` | Tenants A and B / read sensitive profiles | System-wide support group. | Support needs ticket-specific access, not standing reads. |
+| **AR-04** | `ext-contractor-9` | Tenant B / export profiles | Local app account. | Contractor agreement ended. |
+| **AR-05** | `svc-report-job` | All tenants / read and export CSV | Cloud service role + DB grant. | Job builds tenant A reports only. |
+| **AR-06** | `admin-breakglass` | System-wide / privileged admin | PAM/PIM emergency role. | Unclear if any overtime activations occurred. |
+| **AR-07** | `usr-hr-b` | Tenant B / view profiles | Nested group HR-B/Readers. | Active HR with confirmed need. |
+| **AR-08** | `svc-audit-pipe` | Log service / emit audit events | Workload identity. | Needs event write only, not audit read/delete. |
 
-**Giả định completeness:** tám hàng chỉ là **tập thử nghiệm của bài học**, không phải toàn bộ quyền của một hệ thống thực. Muốn kết luận “8/8 đã review”, trước tiên phải chứng minh các nguồn liên quan đã được đối soát và không có principal/entitlement trong phạm vi bị bỏ ngoài bảng.
+**Completeness assumption:** eight rows are a **lesson test set**, not a full real system’s entitlements. To conclude “8/8 reviewed,” first prove related sources were reconciled and no in-scope principals/entitlements were left outside the table.
 
-### 8.2. Reviewer đưa ra quyết định
+### 8.2. Reviewer decisions
 
-| Row | Quyết định | Lý do được ghi | Người review có trách nhiệm |
+| Row | Decision | Recorded rationale | Accountable reviewer |
 | --- | --- | --- | --- |
-| **AR-01** | **Keep** | Quyền xem chỉ tenant A phù hợp công việc HR. | HR owner tenant A. |
-| **AR-02** | **Revoke** | Người dùng đã chuyển nhiệm vụ; quyền phê duyệt không còn hợp lệ. | Chủ sở hữu quy trình thanh toán. |
-| **AR-03** | **Modify** | Chuyển từ quyền thường trực liên tenant sang truy cập hỗ trợ có phê duyệt theo ticket và thời hạn. | Product/risk owner của dữ liệu khách hàng. |
-| **AR-04** | **Revoke – ưu tiên theo leaver policy** | Hợp đồng đã kết thúc; cần kiểm tra mọi đường truy cập còn lại. | Application owner + vendor sponsor. |
-| **AR-05** | **Modify** | Giảm quyền toàn tenant xuống phạm vi workload thật sự cần, tenant A. | Owner tích hợp và cloud/platform owner. |
-| **AR-06** | **Investigate** | Cần xem điều kiện kích hoạt, phiên thực tế, reviewer độc lập và hạn của quyền khẩn. | Privileged access owner/security. |
-| **AR-07** | **Keep** | Quyền xem tenant B hợp nhiệm vụ; quyền kế thừa được xác nhận. | HR owner tenant B. |
-| **AR-08** | **Modify** | Thu hẹp role ghi log, loại bỏ khả năng đọc/xóa không cần thiết nếu có. | Security logging owner. |
+| **AR-01** | **Keep** | Tenant-A-only view matches HR duties. | Tenant A HR owner. |
+| **AR-02** | **Revoke** | User transferred duties; approval right no longer valid. | Payment process owner. |
+| **AR-03** | **Modify** | Replace standing cross-tenant access with approved ticket- and time-bound support access. | Customer data product/risk owner. |
+| **AR-04** | **Revoke – priority per leaver policy** | Contract ended; inspect all remaining access paths. | App owner + vendor sponsor. |
+| **AR-05** | **Modify** | Shrink cross-tenant rights to workload-required tenant A scope. | Integration owner and cloud/platform owner. |
+| **AR-06** | **Investigate** | Inspect activation criteria, live sessions, independent reviewer, emergency expiry. | Privileged access owner/security. |
+| **AR-07** | **Keep** | Tenant B view matches duty; inherited right confirmed. | Tenant B HR owner. |
+| **AR-08** | **Modify** | Narrow log-writer role, stripping unneeded read/delete if present. | Security logging owner. |
 
-Với AR-06, **Investigate không phải Keep**. Nếu quyền đang phơi nhiễm ở mức rủi ro cao, phải xem biện pháp giới hạn tạm và chuyển cấp trong khi kiểm tra; không để một quyền đặc biệt tồn tại vô thời hạn vì chưa biết ai sở hữu.
+For AR-06, **Investigate is not Keep**. If exposure is high-risk, consider interim limits and escalate during inquiry; never let special privileges sit indefinitely due to unknown ownership.
 
-### 8.3. Bằng chứng sau xử lý cho các dòng cần thay đổi
+### 8.3. Post-action evidence for modified rows
 
-| Row | Hành động | Bằng chứng phải có để xác minh đóng |
+| Row | Action | Required evidence to verify closure |
 | --- | --- | --- |
-| AR-02 | Bỏ direct approval role; rà soát quyền tương đương từ group khác. | IAM/app role trước–sau; test user thử không duyệt được giao dịch; audit thay quyền. |
-| AR-03 | Hủy role global; cấp cơ chế support theo ticket/tenant/thời hạn đã duyệt. | Effective scope mới, phiên access được duyệt, test truy cập B khi không có ticket bị từ chối. |
-| AR-04 | Disable/remove local identity; thu hồi token và đường đăng nhập khác trong phạm vi. | User state, token/session revocation khi áp dụng, đối chiếu SSO/local, thử truy cập âm có kiểm soát. |
-| AR-05 | Thu hẹp cloud IAM + DB grant cho job; kiểm tra các dependency. | Effective policy và DB grants; test job chỉ đọc được dữ liệu thuộc tenant A. |
-| AR-06 | Rà soát hoạt động PAM/PIM, quyền hiện tại, phiên kích hoạt và phê duyệt. | Activation log, role eligibility, hạn, review/decision của người đủ thẩm quyền. |
-| AR-08 | Giới hạn workload identity về thao tác append/write sự kiện đúng scope. | Effective service role, negative test đọc/xóa log trái quyền, deploy ID. |
+| AR-02 | Strip direct approval role; check equivalent rights from other groups. | Before–after IAM/app roles; test showing user cannot approve transactions; privilege-edit audits. |
+| AR-03 | Remove global role; provision approved ticket/tenant/time-bound support mechanism. | New effective scope, approved access sessions, negative test denying tenant B without ticket. |
+| AR-04 | Disable/remove local identity; revoke tokens and in-scope login paths. | User state, token/session revocation where applicable, SSO/local reconciliation, controlled negative access tests. |
+| AR-05 | Narrow cloud IAM + DB grants for job; check dependencies. | Effective policies and DB grants; test job reads tenant A data only. |
+| AR-06 | Review PAM/PIM activity, standing rights, activation sessions, approvals. | Activation logs, role eligibility, expiries, authorized reviewer decisions. |
+| AR-08 | Restrict workload identity to scoped event append/write operations. | Effective service role, negative log read/delete tests, deploy ID. |
 
-Giả sử sau quyết định, chỉ AR-02, AR-04 và AR-05 đã được **triển khai và retest đạt**; AR-03, AR-08 chưa đủ bằng chứng và AR-06 còn điều tra. Khi đó **không được báo “8/8 access review completed với mọi sai lệch đã khắc phục”**. Có thể báo “8/8 dòng có quyết định sơ bộ; 3/5 dòng cần thay đổi đã verified; 1 dòng đang điều tra; phần còn lại chưa có evidence đóng”, kèm định nghĩa rõ cách phân nhóm. Nếu đánh dấu AR-06 là chưa có **quyết định cuối cùng**, tỷ lệ final decision cũng phải trừ dòng này.
+Suppose post-decision, only AR-02, AR-04, and AR-05 are **implemented and retested passing**; AR-03 and AR-08 lack sufficient evidence and AR-06 remains under investigation. You **must not report “8/8 access review completed with all deviations remediated.”** You may report “8/8 rows have initial decisions; 3/5 change rows verified; 1 under investigation; remainder lack closure evidence,” with clear grouping definitions. If AR-06 lacks a **final decision**, exclude it from final-decision ratios as well.
 
-### 8.4. Vấn đề cốt lõi của bằng chứng sau thu hồi
+### 8.4. Core issue of post-revocation evidence
 
-Nếu reviewer chọn Revoke cho AR-04, một ticket được đóng nhưng **local account vẫn có API token chưa hết hạn** thì quyết định chưa mang lại hiệu lực như yêu cầu. Phải đánh giá các **đường cấp quyền thực tế** chứ không chỉ thay trạng thái trong công cụ quản lý chiến dịch.
+If a reviewer marks Revoke for AR-04 and a ticket closes yet **the local account keeps an unexpired API token**, the decision has not achieved intended effect. Evaluate **actual grant paths**, not merely statuses in campaign tools.
 
-Ngược lại, nếu quyền AR-05 đã được thu hẹp ở cloud nhưng DB grant vẫn cho đọc tất cả tenant, phải coi remediation **chưa đủ**, bởi entitlement hiệu lực còn xuất hiện trên đường dữ liệu khác.
+Conversely, if AR-05 is narrowed in cloud IAM yet DB grants still read all tenants, remediation is **insufficient**, because effective entitlements persist on another data path.
 
-## 9. Mẫu hồ sơ access review có thể audit
+## 9. Auditable access review record template
 
-Dưới đây là **mẫu YAML mô tả hồ sơ review**, không phải schema chính thức của sản phẩm IAM/GRC hay tệp cấu hình có thể thực thi. ID, ngày, principal và vai trò là dữ liệu ví dụ; sử dụng mã giả thay cho thông tin cá nhân thật.
+Below is an **illustrative YAML review record template**, not an official IAM/GRC product schema or executable config. IDs, dates, principals, and roles are sample data; use pseudonyms instead of real PII.
 
 ```yaml
 review_id: "AR-HR-2026-Q4-01"
-title: "Rà soát quyền ứng dụng HR SaaS"
+title: "HR SaaS application access review"
 service: "HR SaaS multi-tenant"
 period: "2026-Q4"
 policy_ref: "POL-ACCESS-REVIEW-v2"
@@ -363,7 +363,7 @@ entries:
     grant_path: "SSO group HR-A"
     reviewer_role: "Tenant-A HR owner"
     decision: "keep"
-    rationale: "Nhiệm vụ HR hiện hành"
+    rationale: "Current HR duties"
     decided_at: "2026-11-28T10:00:00+07:00"
     decision_evidence_ref: "EV-ATTEST-01"
   - entry_id: "AR-02"
@@ -373,7 +373,7 @@ entries:
     grant_path: "direct"
     reviewer_role: "Payment process owner"
     decision: "revoke"
-    rationale: "Đã chuyển sang nhiệm vụ đối soát"
+    rationale: "Transferred to reconciliation duties"
     decided_at: "2026-11-28T10:10:00+07:00"
     decision_evidence_ref: "EV-ATTEST-02"
     remediation:
@@ -390,44 +390,44 @@ entries:
     grant_path: "PAM eligible and activatable"
     reviewer_role: "Privileged access owner"
     decision: "investigate"
-    rationale: "Chưa đủ lịch sử activation và phê duyệt"
+    rationale: "Insufficient activation and approval history"
     decided_at: "2026-11-28T10:30:00+07:00"
     action_ref: "ACT-PAM-VERIFY-06"
-    due_date: "Theo thời hạn xử lý rủi ro được duyệt"
+    due_date: "Per approved risk handling deadline"
     final_decision: "pending"
 closeout:
   campaign_status: "open_pending_followup"
   evidence_manifest_ref: "EV-MANIFEST-01"
   unresolved_action_refs: ["ACT-PAM-VERIFY-06"]
   risk_register_refs: ["R-02", "R-03", "R-05"]
-  next_review: "Theo lịch và trigger được phê duyệt"
+  next_review: "Per approved schedule and triggers"
 ```
 
-**Không nhầm mẫu 3 entries với population 8 entries của bài tập:** YAML cố ý chỉ trích dẫn **ba quyết định đại diện**, không phải export đầy đủ. Hồ sơ thực phải giữ danh sách **tám bản ghi** ở `EV-SNAPSHOT`/`EV-ATTEST` cùng dấu vết đầy đủ. Chỉ khi tài liệu gốc được lưu và đối chiếu mới có thể kết luận campaign coverage; một ví dụ rút gọn không tự chứng minh tính đầy đủ.
+**Do not confuse the 3-entry sample with the exercise’s 8-entry population:** the YAML intentionally quotes **three representative decisions**, not a full export. Real records must preserve all **eight records** in `EV-SNAPSHOT`/`EV-ATTEST` with complete trails. Campaign coverage can only be concluded when original files are archived and reconciled; an abbreviated example proves nothing about completeness.
 
-### 9.1. Trường bổ sung khi áp dụng thực tế
+### 9.1. Extra fields in real implementations
 
-Nên lưu **person/team ID thực tế của reviewer**, bằng chứng họ có quyền quyết định theo policy, role definition version, hệ thống và tenant chính xác, approval chain, deadline có thể xử lý, cột `effective_state_before`/`effective_state_after`, kết quả kiểm tra session/token, thay đổi trong kỳ và lịch sử mở/đóng finding.
+Store **actual person/team IDs of reviewers**, proof of their policy authority, role definition versions, exact systems and tenants, approval chains, actionable deadlines, `effective_state_before`/`effective_state_after` columns, session/token check results, mid-period changes, and finding open/close histories.
 
-Đối với yêu cầu lưu trữ nhiều năm, dùng **chính sách retention có hiệu lực của tổ chức**, không tự chọn thời hạn chung. Xem thêm các nghĩa vụ dữ liệu cá nhân, giới hạn truy cập của auditor và cơ chế xóa khi hết hạn lưu phù hợp.
+For multi-year retention mandates, follow **active organizational retention policies** rather than picking arbitrary intervals. Consider personal data rules, auditor access restrictions, and purge controls upon retention expiry.
 
-## 10. Kỹ thuật kiểm chứng completeness và tính nhất quán
+## 10. Techniques for verifying completeness and consistency
 
-### 10.1. Đối soát các nguồn độc lập tương đối
+### 10.1. Reconciling relatively independent sources
 
-Một cách tổ chức:
+One structure:
 
-1. **HRIS/vendor roster:** ai đang có quan hệ công việc, role nghiệp vụ và ngày bắt đầu/kết thúc?
-2. **IdP/directory:** ai có danh tính, nhóm, guest, external, disabled account?
-3. **Application/IAM/DB/PAM:** ai **thực sự có** role/permission, kể cả grant trực tiếp và kế thừa?
-4. **Asset inventory:** ứng dụng/tenant/service nào phải xuất hiện trong tập review?
-5. **Audit/configuration records:** có grant khẩn hoặc tài khoản được tạo ngoài provisioning trung tâm không?
+1. **HRIS/vendor roster:** who holds active employment/contracts, business roles, and start/end dates?
+2. **IdP/directory:** who holds identities, groups, guest/external accounts, disabled accounts?
+3. **Application/IAM/DB/PAM:** who **actually holds** roles/permissions, including direct and inherited grants?
+4. **Asset inventory:** which apps/tenants/services must appear in the review set?
+5. **Audit/configuration records:** were emergency grants or accounts created outside central provisioning?
 
-Đối soát phải **hai chiều**. Nếu lấy danh sách IdP rồi lọc sang ứng dụng, có thể bỏ tài khoản local trong ứng dụng. Nếu lấy danh sách app rồi đối chiếu HR, có thể bỏ service account vì không có nhân viên tương ứng; service account phải có sponsor/owner riêng.
+Reconciliation must be **bidirectional**. Filtering IdP lists into apps misses app-local accounts. Reconciling app lists against HR misses service accounts lacking employee records; service accounts need dedicated sponsors/owners.
 
-### 10.2. Pseudocode đối soát population
+### 10.2. Population reconciliation pseudocode
 
-Ví dụ sau là **pseudocode mô tả thuật toán**, không phải script production. Dữ liệu được đọc trong môi trường có quyền, không tự động hiển thị danh tính nhạy cảm:
+Below is **algorithmic pseudocode**, not a production script. Data is read in authorized environments without automatically exposing sensitive identities:
 
 ```text
 roster = loadApprovedHumanAndVendorRoster()
@@ -467,100 +467,100 @@ reconcileRowCountsAndExceptionsBySource()
 publishScopeAndEvidenceManifest()
 ```
 
-**Điều kiện quan trọng:** thuật toán chỉ đầy đủ **trong tập nguồn đã kiểm kê và được quyền truy xuất**. Nếu ứng dụng không có API lấy quyền hiệu lực hoặc PAM export bỏ sót quyền eligible, phải ghi limitation và phương án bổ sung, không khẳng định completeness tuyệt đối.
+**Crucial condition:** the algorithm is complete only **across inventoried and accessible sources**. If an app lacks an effective-permission API or PAM exports omit eligible grants, document limitations and remediation plans rather than claiming absolute completeness.
 
-### 10.3. Đối chiếu theo số lượng và theo đặc tính
+### 10.3. Reconciling by count and by attributes
 
-Không chỉ so “số bản ghi bằng nhau”. Hai nguồn cùng có 100 dòng nhưng chứa người/quyền khác nhau. Đối chiếu theo **principal ID, resource ID, entitlement ID, grant path và tenant scope**, xem cả quyền không có owner hoặc role description.
+Do not compare only “matching row counts.” Two sources can show 100 rows while holding different people/rights. Reconcile by **principal ID, resource ID, entitlement ID, grant path, and tenant scope**, checking ownerless rights and missing role descriptions too.
 
-Khi không thể so sánh tuyệt đối, dùng sampling có căn cứ và báo **phạm vi lấy mẫu**: ví dụ kiểm tra một số đặc quyền trực tiếp và nhóm kế thừa; kết quả mẫu không chứng minh 100% đối tượng ngoài mẫu.
+When full comparison is unfeasible, apply justified sampling and report **sample scope**—e.g., checking a subset of direct privileges and inherited groups; sample results do not prove 100% accuracy outside the sample.
 
-## 11. Access review cho đặc quyền, service account và quyền tạm
+## 11. Access reviews for privileged access, service accounts, and temporary grants
 
 ### 11.1. Privileged access (PAM/PIM)
 
-Một review quyền admin không nên chỉ hỏi “user này có role Admin không?”. Cần xem:
+Admin reviews should never ask only “does this user have the Admin role?”. Examine:
 
-- **Eligible vs active:** ai có thể kích hoạt quyền, ai đã kích hoạt và theo điều kiện nào.
-- **Thời hạn và phê duyệt:** quyền đặc biệt có cần dual approval, ticket và lý do không.
-- **Break-glass:** tài khoản khẩn có sponsor, kiểm soát bí mật, sử dụng có log và hậu kiểm không.
-- **Scope quyền:** có thể cấp quyền khác, xóa audit, truy cập backup/keys hoặc nhiều tenant không.
-- **Separation of duties:** có xung đột với quyền tạo và duyệt giao dịch, quyền phát triển và kiểm soát release không.
-- **Bằng chứng sử dụng/thay đổi:** log activation, yêu cầu, role assignments và state sau khi hết hạn.
+- **Eligible vs. active:** who can activate privileges, who actually activated them, and under what conditions.
+- **Duration and approval:** do special rights require dual approval, tickets, and rationales?
+- **Break-glass:** do emergency accounts have sponsors, secret custody, logged usage, and post-reviews?
+- **Privilege scope:** can they grant other rights, delete audits, access backups/keys, or cross tenants?
+- **Separation of duties:** conflicts with transaction create/approve or development/release gates?
+- **Usage/change evidence:** activation logs, requests, role assignments, and post-expiry states.
 
-**Không xem “không thấy phiên admin trong log” là quyền không tồn tại**. Eligible access có thể được kích hoạt sau này, còn log có thể thiếu phạm vi hoặc thời gian.
+**Never treat “no admin session in logs” as “no privilege exists.”** Eligible access can be activated later, and logs may lack scope or timeframe coverage.
 
-### 11.2. Service account và workload identity
+### 11.2. Service accounts and workload identities
 
-Với tài khoản kỹ thuật, reviewer thường là **application owner/workload sponsor**, không phải line manager. Hồ sơ cần:
+For technical accounts, reviewers are typically **application owners/workload sponsors**, not line managers. Records require:
 
-| Trường | Câu hỏi |
+| Field | Question |
 | --- | --- |
-| Workload và owner | Job/dịch vụ nào thực dùng danh tính? Ai chịu trách nhiệm? |
-| Quyền hiệu lực | Đọc/ghi dữ liệu nào; có truy cập chéo tenant, storage, secret manager hay deploy không? |
-| Grant path | Role trực tiếp, cloud assume role, DB grants, API scopes hay nested group? |
-| Credential lifecycle | Secret/key/token được cấp và thu hồi thế nào? Có credential thừa không? |
-| Usage evidence | Có bằng chứng workload cần quyền đó hay chỉ dựa trên quyền cũ? |
-| Segregation | Dùng chung danh tính giữa dev/test/production hay nhiều dịch vụ không? |
-| Decision + verification | Nếu thu hẹp quyền, test chức năng job và negative access có đạt không? |
+| Workload and owner | Which job/service uses the identity? Who is accountable? |
+| Effective rights | Which data can it read/write; cross-tenant, storage, secret manager, or deploy rights? |
+| Grant paths | Direct roles, cloud role assumptions, DB grants, API scopes, or nested groups? |
+| Credential lifecycle | How are secrets/keys/tokens issued and revoked? Are excess credentials present? |
+| Usage evidence | Is there proof the workload needs those rights, or merely legacy grants? |
+| Segregation | Is the identity shared across dev/test/prod or multiple services? |
+| Decision + verification | If narrowed, do job functional tests and negative access tests pass? |
 
-Một quyền rất rộng nhưng “job đang chạy ổn” không chứng minh cần tất cả quyền đó. Nên kết hợp **quyền theo nhiệm vụ, kiểm tra hành vi và theo dõi thay đổi**; không gỡ quyền bừa bãi khiến dịch vụ mất khả dụng mà không có phương án kiểm chứng/rollback.
+Broad rights combined with “the job runs fine” do not prove all those rights are needed. Pair **duty-scoped permissions, behavioral testing, and change monitoring**; never strip rights recklessly causing outages without verification/rollback plans.
 
-### 11.3. Quyền được cấp theo phiên hoặc theo thời gian
+### 11.3. Session- or time-bound privileges
 
-Quyền JIT/temporary cần thông tin về:
+JIT/temporary privileges require visibility into:
 
-- Ai **có thể** kích hoạt quyền, điều kiện và người phê duyệt.
-- Ai **đã** kích hoạt quyền trong kỳ, khi nào, trong bao lâu và để làm gì.
-- Quyền có tự hết hạn và có bị giữ lại qua token/session/cache không.
-- Những phiên bất thường có được audit và kiểm tra độc lập không.
+- Who **can** activate rights, under what conditions, and who approves.
+- Who **did** activate rights in period, when, for how long, and why.
+- Whether rights auto-expire or persist via tokens/sessions/caches.
+- Whether anomalous sessions are audited and independently reviewed.
 
-Không gộp “eligible” và “active” thành cùng một ô không giải thích; hai trạng thái tạo các câu hỏi rủi ro khác nhau.
+Never merge “eligible” and “active” into one unexplained cell; the two states raise distinct risk questions.
 
-## 12. Phân biệt review decision và remediation verification
+## 12. Distinguishing review decisions from remediation verification
 
-### 12.1. Kỹ thuật đọc sau thay đổi
+### 12.1. Post-change readback techniques
 
-Một reviewer chọn **Revoke** cho entitlement của user X. Quy trình hiệu lực phải trả lời:
+A reviewer chooses **Revoke** for user X’s entitlement. An effective workflow must answer:
 
-1. **Nguồn nào đã cấp quyền?** Direct assignment, nhóm, nested group, local account, database grant, PAM role, token?
-2. **Nguồn nào đã bị sửa?** Nếu xóa user khỏi một nhóm nhưng vẫn có direct grant, quyền còn tồn tại.
-3. **Quyền hiệu lực sau thay đổi là gì?** Đọc lại runtime role/grants với dữ liệu được trích từ hệ thống có thẩm quyền.
-4. **Phiên và token còn hiệu lực không?** Có cần thu hồi token hoặc chờ TTL theo chính sách được duyệt? Nếu còn khả năng truy cập, chưa thể kết luận đã thu hồi hoàn toàn.
-5. **Các đường khác có tương đương?** API, file link, DB, cloud role và tích hợp.
-6. **Ai kiểm chứng?** Người khác người thay đổi khi mức rủi ro hoặc chính sách yêu cầu, kèm evidence ref.
+1. **Which sources granted access?** Direct assignment, group, nested group, local account, database grant, PAM role, token?
+2. **Which sources were edited?** Removing the user from one group while a direct grant stays leaves access intact.
+3. **What is post-change effective access?** Re-read runtime roles/grants from authoritative systems.
+4. **Are sessions and tokens still valid?** Must tokens be revoked or wait out TTL per approved policy? If access remains possible, full revocation cannot be claimed.
+5. **Are other paths equivalent?** APIs, file links, DBs, cloud roles, and integrations.
+6. **Who verifies?** Someone separate from the implementer where risk or policy requires, with evidence refs.
 
-Đối với quyền nhạy cảm, có thể dùng principal thử nghiệm hoặc cách xác minh được kiểm soát để kiểm tra **hành vi từ chối**. Tránh yêu cầu người bị thu hồi thử truy cập dữ liệu nhạy cảm không được phép hoặc tạo tình huống gây hại trên production.
+For sensitive privileges, use test principals or controlled checks to confirm **denial behavior**. Avoid asking revoked users to attempt accessing sensitive unauthorized data or disrupting production.
 
-### 12.2. Các trạng thái không được nhầm
+### 12.2. Statuses never to confuse
 
-| Trạng thái | Bằng chứng hiện có | Kết luận phù hợp |
+| Status | Available evidence | Fitting conclusion |
 | --- | --- | --- |
-| **Reviewer approved revoke** | Quyết định có reviewer và timestamp. | Có yêu cầu thu hồi; chưa khẳng định đã thực hiện. |
-| **Ticket completed** | Ticket ghi triển khai và thay đổi cấu hình. | Có dấu vết xử lý; cần đối chiếu runtime. |
-| **Source updated** | IdP/group đã bỏ quyền. | Nguồn này không còn grant; cần xét app local/token/các đường khác. |
-| **Effective state verified** | Kiểm tra quyền hiện tại và các đường liên quan đạt. | Có căn cứ đã thu hồi trong phạm vi/ thời điểm đã xác minh. |
-| **Risk reassessed** | Owner xem finding, test và tác động còn lại. | Có kết luận rủi ro hiện tại và quyết định trong thẩm quyền. |
-| **Unknown/partial** | Một đường chưa kiểm tra hoặc thông tin thiếu. | Không đánh dấu verified closed; giao action. |
+| **Reviewer approved revoke** | Decision with reviewer and timestamp. | Revocation requested; cannot claim executed. |
+| **Ticket completed** | Ticket logs implementation and config edits. | Processing trail exists; needs runtime check. |
+| **Source updated** | IdP/group removed grant. | That source stopped granting; check app-local/tokens/other paths. |
+| **Effective state verified** | Current permissions and related paths pass checks. | Basis exists for revocation in verified scope/time. |
+| **Risk reassessed** | Owner inspected findings, tests, remaining impact. | Current risk conclusion and authorized decision exist. |
+| **Unknown/partial** | A path went unchecked or info is missing. | Do not mark verified closed; assign action. |
 
-### 12.3. Ví dụ một finding đã sửa nhưng chưa thể đóng
+### 12.3. Example of a fixed yet unclosable finding
 
-User chuyển bộ phận không còn có role sửa tài khoản nhận tiền trong hệ thống IAM; tuy nhiên một API key cũ được gắn với local admin account vẫn hoạt động. Evidence **thu hồi role IAM** là thật, nhưng **control objective** “người này không thể đổi tài khoản thụ hưởng” chưa được chứng minh. Phải tiếp tục điều tra, thu hồi hoặc giới hạn API key và retest theo phạm vi.
+A transferred user lost their bank-account edit role in IAM, yet an old API key bound to a local admin account still works. Evidence of **IAM role revocation** is real, yet the **control objective** “this person cannot alter beneficiary accounts” remains unproven. Continue investigating, revoke or scope the API key, and retest in scope.
 
-## 13. Hồ sơ evidence manifest, lưu trữ và khả năng kiểm toán
+## 13. Evidence manifests, storage, and auditability
 
-### 13.1. Evidence manifest là gì?
+### 13.1. What is an evidence manifest?
 
-**Evidence manifest** là danh mục liên kết các phần bằng chứng thành một gói có thể lần theo, thay vì gửi rời rạc screenshot qua email. Mỗi mục nên có:
+An **evidence manifest** catalogs and links evidence artifacts into a traceable package instead of scattered screenshots over email. Each entry needs:
 
-- Evidence ID, loại và mục tiêu/risk/control liên quan.
-- Tài sản, tenant/nhóm dữ liệu, kỳ và phạm vi thời gian.
-- Hệ thống nguồn, cách trích xuất, người thực hiện và timestamp.
-- Định danh snapshot/phiên bản, vị trí lưu trong kho bảo vệ.
-- Kết quả kiểm tra completeness/quality, các giới hạn và tham chiếu ngoại lệ.
-- Lịch sử cập nhật, quyền truy cập, quy tắc retention và khi nào evidence hết giá trị.
+- Evidence ID, type, and related objectives/risks/controls.
+- Assets, tenants/data groups, period, and timeframe.
+- Source systems, extraction methods, executors, and timestamps.
+- Snapshot/version IDs and protected repository locations.
+- Completeness/quality check results, limitations, and exception refs.
+- Update history, access permissions, retention rules, and evidence expiry.
 
-### 13.2. Mẫu manifest rút gọn
+### 13.2. Condensed manifest template
 
 ```yaml
 manifest_id: "EV-MANIFEST-AR-2026-Q4"
@@ -574,7 +574,7 @@ artifacts:
     captured_at: "2026-11-28T09:00:00+07:00"
     population_ref: "POP-HR-01"
     storage_ref: "protected-evidence-store:EV-SNAPSHOT-01"
-    limitations: ["Cần đối chiếu quyền local với IdP"]
+    limitations: ["Must reconcile local rights against IdP"]
   - evidence_id: "EV-ATTEST-01"
     type: "review_decisions"
     source: "Access review campaign"
@@ -592,198 +592,198 @@ quality_checks:
   entitlement_population_reconciled: true
   reviewer_attribution_preserved: true
   unresolved_exceptions_reported: true
-retention: "Theo chính sách và nghĩa vụ áp dụng"
-access_control: "Chỉ nhóm được phân quyền review/audit"
+retention: "Per applicable policy and obligations"
+access_control: "Restricted to authorized review/audit group"
 ```
 
-Các đường `protected-evidence-store:...` là **định danh ví dụ**, không phải URL hoặc dữ liệu thật. Manifest giúp kiểm tra tính đầy đủ của hồ sơ; **nó không tự chứng minh nội dung artifacts đúng** nếu chưa đối chiếu với hệ thống nguồn.
+Paths like `protected-evidence-store:...` are **sample identifiers**, not real URLs or live data. Manifests verify package completeness; **they do not prove artifact contents are accurate** without reconciling source systems.
 
-### 13.3. Giữ provenance và chống sửa âm thầm
+### 13.3. Preserving provenance and preventing silent tampering
 
-Một quy trình lưu evidence đáng tin thường có:
+Reliable evidence storage typically features:
 
-1. Kho có kiểm soát quyền đọc/ghi, log truy cập và phiên bản.
-2. Phương pháp xuất hoặc API scope có thể tái kiểm tra, thời điểm và người thu thập.
-3. Bản ghi reviewer gắn identity xác thực, không phải ô ký tên tự nhập.
-4. Lịch sử sửa quyết định hoặc entitlement, không ghi đè âm thầm các bản gốc.
-5. Biện pháp kiểm tra tính toàn vẹn khi phù hợp, ví dụ hash/định danh nội dung và chính sách chống sửa.
-6. Giới hạn retention và cơ chế hủy dữ liệu đúng quy định khi hết thời hạn.
+1. Repositories with read/write access control, access logs, and versioning.
+2. Reproducible extraction methods or API scopes, timestamps, and collectors.
+3. Reviewer records bound to verified identities, not typed text boxes.
+4. Edit histories for decisions or entitlements without silently overwriting originals.
+5. Integrity checks where appropriate—e.g., content hashes/IDs and anti-tamper policies.
+6. Retention bounds and proper disposal mechanisms upon expiry.
 
-Không phải mọi tổ chức bắt buộc dùng một công cụ GRC đắt tiền hoặc chữ ký số cho mọi ô. Phương án lưu trữ có thể đơn giản, nhưng vẫn phải **đủ bằng chứng xác thực, toàn vẹn, truy vết và bảo mật** theo mức độ rủi ro.
+Not every organization needs an expensive GRC suite or digital signatures on every cell. Storage can be simple, yet must provide **adequate authenticity, integrity, traceability, and confidentiality** proportional to risk.
 
-## 14. Trách nhiệm: ai review, ai sửa và ai quyết định rủi ro?
+## 14. Accountability: who reviews, fixes, and decides risk?
 
-Trong access review, **người xác nhận nhu cầu nghiệp vụ**, **người quản lý danh tính/quyền**, **người đánh giá assurance** và **người chấp nhận rủi ro** có thể khác nhau. Bảng RACI sau là **minh họa**, không thay thế phân cấp quyền của tổ chức:
+In access reviews, **business-need confirmers**, **identity/access managers**, **assurance assessors**, and **risk acceptors** may be distinct people. The RACI table below is **illustrative**, not overriding organizational hierarchies:
 
-| Hoạt động | Product/Risk owner (PO) | Application owner (APP) | IAM/Platform (IAM) | HR/Vendor sponsor (HR) | Security/GRC (SEC) | QA/Assessor (QA) | Lãnh đạo (LD) |
+| Activity | Product/Risk owner (PO) | Application owner (APP) | IAM/Platform (IAM) | HR/Vendor sponsor (HR) | Security/GRC (SEC) | QA/Assessor (QA) | Leadership (LD) |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| Xác định policy, scope, lịch và tiêu chí | C | C | C | C | **A/R** | C | I |
-| Kiểm kê resource và entitlement thực tế | C | **A** | **R** | C | C | C | I |
-| Cung cấp trạng thái nhân sự/nhà cung cấp | I | C | C | **A/R** | C | I | I |
-| Đối chiếu completeness và phân phối population | C | **R** | R | C | **A** | R | I |
-| Quyết định giữ/thu hồi quyền nghiệp vụ | **A** | **R** | C | C | C | C | I |
-| Rà soát/quyết định quyền kỹ thuật đặc biệt theo phân cấp | **A** | **R** | R | C | C | C | I |
-| Thực hiện revoke/modify ở IdP, app, cloud, DB | I | R | **A/R** | C | C | C | I |
-| Kiểm chứng hiệu lực thu hồi và bằng chứng | I | C | R | I | C | **A/R** | I |
-| Tổng hợp finding và kết luận assurance | C | R | R | C | **A** | **R** | I |
-| Chấp nhận rủi ro còn lại trong quyền được giao | **A** | C | C | C | **R** | C | I |
-| Quyết định rủi ro vượt thẩm quyền của PO | **R** | C | C | C | **R** | C | **A** |
-| Rà soát hiệu lực chương trình và nguồn lực | R | C | C | C | **R** | C | **A** |
+| Define policy, scope, schedule, criteria | C | C | C | C | **A/R** | C | I |
+| Inventory resources and live entitlements | C | **A** | **R** | C | C | C | I |
+| Provide HR/vendor status | I | C | C | **A/R** | C | I | I |
+| Reconcile completeness and distribute population | C | **R** | R | C | **A** | R | I |
+| Decide keep/revoke business access | **A** | **R** | C | C | C | C | I |
+| Review/decide privileged technical rights per tier | **A** | **R** | R | C | C | C | I |
+| Execute revoke/modify in IdP, app, cloud, DB | I | R | **A/R** | C | C | C | I |
+| Verify revocation effect and evidence | I | C | R | I | C | **A/R** | I |
+| Compile findings and assurance conclusions | C | R | R | C | **A** | **R** | I |
+| Accept residual risk within delegated authority | **A** | C | C | C | **R** | C | I |
+| Decide risk exceeding PO authority | **R** | C | C | C | **R** | C | **A** |
+| Review program effectiveness and resourcing | R | C | C | C | **R** | C | **A** |
 
-**R = Responsible**, **A = Accountable**, **C = Consulted**, **I = Informed**; `A/R` nghĩa là một vai trò vừa thực hiện vừa giải trình cuối cùng trong hoạt động đó. Mỗi hàng có một A theo cách phân công minh họa. Trong tổ chức thực, có thể tách **quyết định quyền nghiệp vụ** và **quyền quản trị nền tảng** thành các luồng khác nhau, dùng reviewer có thẩm quyền chuyên môn và tránh self-approval.
+**R = Responsible**, **A = Accountable**, **C = Consulted**, **I = Informed**; `A/R` means one role executes and holds final accountability for that activity. Each row has one `A` in this example split. Real organizations may separate **business access decisions** from **platform admin privileges** into distinct flows with specialized reviewers and anti-self-approval rules.
 
-### 14.1. Reviewer phải có quyền quyết định và đủ ngữ cảnh
+### 14.1. Reviewers must hold authority and context
 
-Line manager có thể xác nhận nhân viên có cần truy cập hệ thống hay không; application owner có thể hiểu role cho phép làm gì; risk owner xem hậu quả nếu giữ quyền ngoại lệ. Nếu một người thiếu phần thông tin cần thiết, nên **tham vấn hoặc chuyển reviewer** thay vì ký mọi quyền theo thói quen.
+Line managers confirm whether staff need system access; application owners know what roles allow; risk owners judge exception impacts. If someone lacks needed context, **consult or reassign reviewers** instead of habitually rubber-stamping.
 
-### 14.2. Tính độc lập
+### 14.2. Independence
 
-Người có entitlement đặc quyền không nên là người duy nhất xác nhận entitlement của chính họ khi chính sách yêu cầu đánh giá độc lập. Với đội nhỏ, có thể dùng kiểm tra chéo, review theo cấp cao hơn và bằng chứng truy xuất được; không tự giả định rằng một ô tick là sự phê duyệt hợp lệ.
+Holders of privileged entitlements should not be the sole certifiers of their own access when policy requires independent evaluation. Small teams can use cross-checks, higher-tier reviews, and traceable evidence—never assuming a tick mark equals valid approval.
 
-## 15. Finding, ngoại lệ và quyết định chấp nhận rủi ro
+## 15. Findings, exceptions, and risk acceptance decisions
 
-### 15.1. Những finding điển hình từ access review
+### 15.1. Typical access review findings
 
-| Finding | Nguyên nhân/ảnh hưởng | Action phù hợp |
+| Finding | Cause/impact | Appropriate action |
 | --- | --- | --- |
-| User nghỉ việc vẫn có tài khoản local active. | JML hoặc SSO deprovision không bao phủ ứng dụng. | Thu hồi các đường truy cập, đối soát account tương tự, retest. |
-| Nhân viên chuyển vị trí còn quyền duyệt thanh toán. | Privilege creep, phân tách nhiệm vụ không đạt. | Bỏ role, kiểm tra SoD và các grant kế thừa. |
-| Nhóm hỗ trợ có quyền global đọc mọi tenant. | Phạm vi quyền vượt nhu cầu, blast radius lớn. | Thiết kế JIT/ticket-based scope, thử truy cập âm. |
-| Service account không có owner hoặc role quá rộng. | Không ai có thẩm quyền đánh giá nhu cầu, secret exposure lớn. | Gán sponsor, thu hẹp quyền, xác minh workload và vòng đời secret. |
-| Reviewer chưa đánh giá quyền đặc biệt đúng hạn. | Thiếu quyết định, evidence và khả năng giải trình. | Chuyển cấp, giảm phơi nhiễm nếu cần, hoàn tất review có căn cứ. |
-| Role được thu hồi ở IdP nhưng vẫn còn qua local account/token. | Control thực thi không đồng bộ. | Tìm đường cấp còn lại, thu hồi và test effective state. |
+| Leaver retains active local account. | JML or SSO deprovisioning missed the app. | Revoke paths, reconcile similar accounts, retest. |
+| Transferred staff keeps payment approval right. | Privilege creep, failed duty segregation. | Strip role, check SoD and inherited grants. |
+| Support team holds global read across tenants. | Over-scoped privileges, huge blast radius. | Design JIT/ticket-based scope, run negative tests. |
+| Ownerless or overly broad service account. | Nobody evaluates need; high secret exposure. | Assign sponsor, narrow rights, verify workload and secret lifecycle. |
+| Reviewer misses privileged review deadline. | Missing decisions, evidence, accountability. | Escalate, reduce exposure if needed, finish justified review. |
+| Role revoked in IdP yet persists via local/token. | Desynchronized enforcement controls. | Find remaining grant paths, revoke, test effective state. |
 
-### 15.2. Access exception khác một quyết định Keep thông thường
+### 15.2. Access exceptions differ from standard Keep decisions
 
-**Keep** là kết luận quyền vẫn phù hợp với tiêu chí đã áp dụng. **Exception** là trường hợp quyền không đáp ứng quy tắc thông thường nhưng có **quy trình xem xét ngoại lệ hợp lệ**. Ngoại lệ phải ghi:
+**Keep** concludes access fits applied criteria. **Exception** covers access breaking normal rules yet processed via a **valid exception mechanism**. Exceptions must record:
 
-- Entitlement, tenant/resource scope và lý do nghiệp vụ.
-- Kịch bản rủi ro, impact, likelihood và mức rủi ro còn lại với bằng chứng.
-- Biện pháp giảm phơi nhiễm có thể kiểm chứng.
-- Người phê duyệt theo phân cấp, ngày, thời hạn, điều kiện tự hết hiệu lực/thu hồi.
-- Người theo dõi, trigger và yêu cầu đánh giá lại.
+- Entitlement, tenant/resource scope, and business justification.
+- Risk scenario, impact, likelihood, and evidence-backed residual risk.
+- Verifiable exposure-reduction measures.
+- Hierarchical approver, date, duration, auto-expiry/revocation conditions.
+- Tracker, triggers, and reassessment requirements.
 
-Không dùng ngoại lệ để hợp thức hóa việc vi phạm luật, hợp đồng hoặc yêu cầu bắt buộc không thể miễn trừ. Nếu quyền quá nguy hiểm hoặc không có thẩm quyền chấp nhận, phải **chuyển cấp, giới hạn hoặc ngừng quyền** theo quy trình.
+Never use exceptions to legitimize violating laws, contracts, or non-waivable mandates. If access is too dangerous or lacks approval authority, **escalate, restrict, or stop the access** per procedure.
 
-### 15.3. Risk register và kết luận sau review
+### 15.3. Risk registers and post-review conclusions
 
-Kết quả access review phải cập nhật các risk scenarios có liên quan, nhưng cần tách:
+Access review outcomes must update related risk scenarios while separating:
 
-- **Inherent risk:** mức rủi ro theo giả định trước controls.
-- **Current residual risk:** mức còn lại trong thực trạng với controls đã được chứng minh phù hợp.
-- **Target residual risk:** mức kỳ vọng sau thu hồi/điều chỉnh nhưng chưa hoàn tất hoặc chưa kiểm chứng.
+- **Inherent risk:** assumed risk before controls.
+- **Current residual risk:** remaining risk today given controls with proven fitness.
+- **Target residual risk:** expected risk post-revocation/adjustment before completion or verification.
 
-Nếu reviewer chọn Revoke hôm nay nhưng IAM chưa thực hiện, **current residual không tự giảm**. Nếu role đã bị bỏ nhưng token còn hiệu lực, vẫn phải đánh giá đường còn lại. Khi trạng thái quyền hiệu lực đã được xác minh, người đánh giá mới có cơ sở cập nhật current residual **trong phạm vi có evidence**, không tự kết luận rủi ro bằng 0.
+If a reviewer selects Revoke today yet IAM has not executed it, **current residual risk does not drop automatically**. If a role was stripped yet tokens stay live, assess the remaining path. Only when effective permission states are verified can assessors update current residual risk **within evidenced scope**—never declaring zero risk.
 
-## 16. Các chỉ số đo chất lượng access review
+## 16. Metrics measuring access review quality
 
-Chỉ số phải có **mẫu số, thời điểm, phạm vi, nguồn dữ liệu và cách xử lý ngoại lệ**. Không dùng một tỷ lệ đẹp để che việc thiếu quyền trong tập dữ liệu.
+Metrics must include **denominators, timestamps, scopes, data sources, and exception handling**. Never use pretty percentages to hide missing entitlements.
 
-| KPI/KRI | Cách tính hoặc phân loại | Giới hạn diễn giải |
+| KPI/KRI | Formula or breakdown | Interpretation limits |
 | --- | --- | --- |
-| **Population coverage** | Entitlement thuộc phạm vi đã đưa vào review / tổng entitlement trong population đã đối soát. | Không đủ nếu tài sản hoặc grant source chưa được kiểm kê. |
-| **Final decision completion** | Dòng có quyết định hợp lệ của reviewer đủ thẩm quyền / tổng dòng cần quyết định. | Investigate đang mở không được tự tính Keep. |
-| **On-time reviewer completion** | Review decisions hợp lệ hoàn tất đúng hạn / tổng decisions đến hạn. | Nhanh nhưng tick hàng loạt không chứng minh chất lượng. |
-| **Remediation verification coverage** | Action Revoke/Modify có evidence verified / tổng action Revoke/Modify cần kiểm chứng. | Ticket Done không bằng quyền đã thu hồi thực tế. |
-| **Overdue high-risk access** | Quyền rủi ro cao cần sửa nhưng quá hạn chưa verified, phân theo tuổi và chủ sở hữu. | Cần ưu tiên theo tác động, không chỉ số dòng. |
-| **Orphan/unowned identities** | Principal có grant nhưng không có sponsor/owner hợp lệ / toàn principal có grant thuộc phạm vi. | Service accounts không nằm trong HRIS nhưng vẫn cần owner. |
-| **Exception aging** | Ngoại lệ quá hạn/chưa được đánh giá lại / tổng ngoại lệ thuộc phạm vi. | Không được tự động gia hạn. |
-| **Review evidence validity** | Dòng/evidence đúng môi trường, thời điểm, nguồn và role version / số mẫu kiểm tra. | Ảnh chụp thiếu metadata không đủ provenance. |
-| **Post-revocation test failures** | Số trường hợp test xác nhận quyền vẫn còn sau tuyên bố thu hồi. | Đánh giá cả nguyên nhân và những đường bị bỏ sót. |
-| **Recurrence of excess access** | Finding quyền thừa tái diễn sau khắc phục, theo nguồn cấp và nguyên nhân gốc. | Số tăng có thể do cải thiện kiểm kê, không chỉ do kiểm soát xấu đi. |
+| **Population coverage** | In-scope entitlements entered into review / total reconciled in-scope entitlements. | Incomplete if assets or grant sources went uninventoried. |
+| **Final decision completion** | Rows with valid authorized decisions / total rows needing decisions. | Open Investigate items never count as Keep. |
+| **On-time reviewer completion** | Valid decisions finished on time / total due decisions. | Fast bulk clicks prove zero quality. |
+| **Remediation verification coverage** | Revoke/Modify actions with verified evidence / total Revoke/Modify actions needing proof. | Ticket Done does not equal access removed. |
+| **Overdue high-risk access** | High-risk access needing fixes overdue without verification, aged by owner. | Prioritize by impact, not row counts. |
+| **Orphan/unowned identities** | Granted principals lacking valid sponsors/owners / total in-scope granted principals. | Service accounts miss HRIS yet still need owners. |
+| **Exception aging** | Overdue/unreassessed exceptions / total in-scope exceptions. | Never auto-renew. |
+| **Review evidence validity** | Rows/evidence matching right env, time, source, role version / sample tested. | Screenshots lacking metadata lack provenance. |
+| **Post-revocation test failures** | Cases where tests confirm access lingered post-claimed revocation. | Inspect root causes and missed paths. |
+| **Recurrence of excess access** | Recurring excess-access findings post-fix, by grant source and root cause. | Rising counts may reflect better discovery, not worsening controls. |
 
-### 16.1. Ví dụ cách báo cáo trung thực
+### 16.1. Honest reporting example
 
-Giả sử một kỳ có 100 entitlement thuộc phạm vi đã xác nhận:
+Suppose a period has 100 confirmed in-scope entitlements:
 
-- 96 có quyết định reviewer hợp lệ; 4 đang Investigate.
-- Trong 20 quyền cần Revoke/Modify, 12 được xác minh đã sửa; 8 đang xử lý.
-- Có 3 tài khoản dịch vụ chưa xác nhận sponsor, trong đó 1 có quyền đọc nhiều tenant.
+- 96 hold valid reviewer decisions; 4 remain in Investigate.
+- Out of 20 needing Revoke/Modify, 12 are verified fixed; 8 remain in progress.
+- 3 service accounts lack confirmed sponsors, 1 holding multi-tenant read rights.
 
-Không nên viết **“96% compliant”**. Viết chính xác hơn: **“96/100 dòng có quyết định cuối cùng; 12/20 thay đổi đã verified; còn 8 action chưa verified, 4 decision đang điều tra và 3 service account cần xác nhận owner; rủi ro quyền liên tenant cần ưu tiên”**. Quyết định lãnh đạo cần dựa trên **chất lượng và hậu quả của phần chưa đạt**.
+Do not write **“96% compliant.”** Write more accurately: **“96/100 rows have final decisions; 12/20 edits verified; 8 actions unverified, 4 decisions under investigation, and 3 service accounts awaiting owner confirmation; cross-tenant privilege risk prioritized.”** Leadership decisions require **quality and impact of unmet items**.
 
-### 16.2. Khi lấy mẫu để kiểm tra evidence
+### 16.2. Sampling for evidence inspection
 
-Assessor có thể dùng sampling để xác minh chất lượng hồ sơ khi population lớn. Cần ghi **cách lấy mẫu, kích thước, nhóm rủi ro được ưu tiên, thời kỳ, sai lệch và giới hạn kết luận**. Các quyền đặc biệt hoặc rủi ro cao có thể cần kiểm tra toàn bộ hoặc độ sâu khác theo chính sách. Một mẫu 20 dòng đạt không chứng minh 10.000 quyền ngoài mẫu đều đúng.
+Assessors may sample to check record quality across large populations. Document **sampling method, size, prioritized risk tiers, period, deviations, and conclusion limits**. Privileged or high-risk access may demand 100% review or deeper scrutiny per policy. A passing sample of 20 rows does not prove 10,000 unsampled rights are accurate.
 
-## 17. Thất bại thường gặp và cách nhận biết
+## 17. Common failures and how to spot them
 
-| Sai lầm | Tại sao nguy hiểm? | Cách khắc phục |
+| Mistake | Why dangerous? | Remedy |
 | --- | --- | --- |
-| Chỉ lấy danh sách từ IdP rồi coi đủ mọi quyền. | App local account, database grants, cloud role và service account có thể bị bỏ sót. | Đối soát độc lập với app/IAM/DB/PAM và asset inventory. |
-| Chỉ hỏi reviewer “có đồng ý không?” | Không biết quyền thực hiện được gì, thiếu tenant/role context. | Giải nghĩa entitlement, scope, rủi ro và nhiệm vụ nghiệp vụ. |
-| Line manager ký quyền cloud admin không hiểu đặc quyền. | Review hình thức, thiếu chuyên môn. | Application/privileged owner tham vấn và phê duyệt theo thẩm quyền. |
-| Cho user tự review quyền đặc biệt của chính mình. | Xung đột lợi ích và thiếu độc lập. | Reviewer phù hợp, escalation/review chéo. |
-| Không lưu snapshot đầu kỳ. | Không chứng minh quyền nào đã được xét và thay đổi ra sao. | Giữ population, nguồn, timestamp và version. |
-| Kết quả trích xuất bị lọc nhưng không ghi bộ lọc. | Có thể mất service accounts hoặc disabled users còn quyền. | Lưu truy vấn/scope, tổng số và kiểm tra completeness. |
-| “Revoke” được xem là “Revoked”. | Quyền vẫn có thể còn qua local account, group, token hoặc cache. | Effective-state verification và test cần thiết. |
-| Chỉ đóng ticket khi đã sửa cấu hình. | Runtime hoặc các đường khác có thể chưa đổi. | Retest, đối chiếu before/after và lưu evidence. |
-| Mọi dòng đều Keep, không có lý do. | Có thể là ký hàng loạt không kiểm tra. | Yêu cầu rationale theo mức rủi ro, sampling độc lập. |
-| Không xử lý account thiếu owner. | Không ai chịu trách nhiệm chấp nhận rủi ro. | Gán sponsor hoặc thu hồi/chuyển cấp theo chính sách. |
-| Bỏ quyền JIT/break-glass do không active lúc snapshot. | Bỏ sót khả năng kích hoạt quyền cao. | Xem eligible assignment và activation history. |
-| Chưa xử lý các quyền được cấp sau snapshot. | Review cuối kỳ không còn phản ánh toàn bộ population. | Delta reconciliation và trigger review bổ sung. |
-| Bằng chứng chứa danh tính/dữ liệu khách hàng không cần thiết. | Gói audit trở thành nguồn rò rỉ. | Mã định danh tối thiểu, kho phân quyền và retention. |
-| Báo cáo “100% reviewed” dù 20% action chưa được sửa. | Nhầm mức hoàn tất quyết định với hiệu lực kiểm soát. | Tách decision completion và verified remediation coverage. |
+| Pulling IdP lists and assuming full access coverage. | App local accounts, DB grants, cloud roles, service accounts get missed. | Independently reconcile apps/IAM/DB/PAM and asset inventories. |
+| Asking reviewers only “do you approve?” | Unclear what rights actually do; lacks tenant/role context. | Explain entitlements, scopes, risks, and business duties. |
+| Line managers sign off ununderstood cloud admin rights. | Formalistic review lacking domain expertise. | App/privileged owners consult and approve per authority. |
+| Letting users self-review their own special access. | Conflict of interest and missing independence. | Fitting reviewers, escalation/cross-review. |
+| Omitting baseline snapshots. | Cannot prove which rights existed or changed. | Keep population, sources, timestamps, versions. |
+| Filtering extracts without documenting filters. | Drops service accounts or entitled disabled users. | Save queries/scopes, totals, completeness checks. |
+| Treating “Revoke” as “Revoked.” | Rights may persist via local accounts, groups, tokens, caches. | Effective-state verification and fitting tests. |
+| Closing tickets upon config edits. | Runtime or secondary paths may stay unchanged. | Retest, diff before/after, store evidence. |
+| All rows marked Keep without rationale. | Likely uninspected bulk sign-off. | Require risk-tiered rationales, independent sampling. |
+| Ignoring ownerless accounts. | Nobody accepts risk accountability. | Assign sponsors or revoke/escalate per policy. |
+| Skipping inactive JIT/break-glass at snapshot time. | Misses latent ability to activate high rights. | Inspect eligible assignments and activation histories. |
+| Ignoring grants issued post-snapshot. | Final review stops reflecting full population. | Delta reconciliation and supplemental review triggers. |
+| Putting unneeded customer PII/identities in evidence. | Audit packages become leak sources. | Minimal identifiers, access-controlled vaults, retention. |
+| Reporting “100% reviewed” with 20% unfixed actions. | Confuses decision completion with control effectiveness. | Separate decision completion from verified remediation coverage. |
 
-## 18. Bài tập thực hành: chuẩn bị evidence package cho access review
+## 18. Practical exercise: preparing an access review evidence package
 
-**Bối cảnh:** một nền tảng thanh toán đa tenant có cổng người dùng, back-office, dịch vụ phê duyệt thay tài khoản nhận tiền, cloud IAM, database, SSO, tài khoản vendor, PAM và hệ thống log. Trong đợt rà soát, đội assurance phát hiện:
+**Context:** a multi-tenant payment platform operates user portals, back-office, beneficiary-change approval service, cloud IAM, databases, SSO, vendor accounts, PAM, and logging. During review, assurance finds:
 
-- Ba nhân viên đã chuyển bộ phận nhưng vẫn có entitlement tạo hoặc duyệt lệnh thanh toán.
-- Một vendor đã hết hợp đồng nhưng local account vẫn tồn tại.
-- Hai service accounts có role quản trị rộng và chưa có sponsor được xác nhận.
-- Một nhóm SSO lồng nhau cấp quyền đọc dữ liệu của nhiều tenant.
-- Một tài khoản break-glass được kích hoạt trong kỳ; reviewer chưa nhận được activation log.
-- Một admin xác nhận đã thu hồi quyền nhưng API token vẫn có thể dùng trong bài thử kiểm soát.
+- Three employees transferred departments yet kept payment create or approve entitlements.
+- One vendor contract ended yet a local account stays active.
+- Two service accounts hold broad admin roles without confirmed sponsors.
+- A nested SSO group grants read access across multiple tenants.
+- One break-glass account activated during the period; reviewers never received activation logs.
+- One admin confirmed revocation yet API tokens remained usable in controlled tests.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. **Chốt scope:** liệt kê tất cả nguồn danh tính, resource, role/grant, loại principal và các loại quyền phải review; nêu điều kiện chụp snapshot và delta.
-2. **Phân tích rủi ro:** viết ít nhất năm risk scenarios cho bí mật, toàn vẹn, truy vết và khả năng ứng phó; gắn risk owner và yêu cầu chính sách.
-3. **Thiết kế population reconciliation:** chọn nguồn HR/vendor, IdP, app, DB, cloud, PAM; giải thích cách phát hiện tài khoản local, quyền nhóm kế thừa, service và quyền JIT.
-4. **Tạo bảng review:** tối thiểu mười entitlement records, có principal ID giả, tenant/resource scope, grant path, reviewer phù hợp và quyết định Keep/Revoke/Modify/Investigate.
-5. **Lập evidence manifest:** source snapshot, kiểm tra completeness, quyết định reviewer, action ticket, effective-state proof, final report; nêu timestamp và bảo vệ quyền truy cập.
-6. **Đặt tiêu chí verification:** với các quyền thu hồi, xác nhận cả role, token/session và các đường grant còn lại khi liên quan; viết ít nhất ba negative test cases an toàn.
-7. **Xử lý ngoại lệ:** đề xuất cách giải quyết quyền break-glass còn thiếu log, sponsor chưa xác định và yêu cầu giữ quyền cao trong một cửa sổ công việc; nêu cấp phê duyệt, hạn và trigger.
-8. **Báo cáo:** tính riêng tỷ lệ final decision, remediation verified và các quyền rủi ro cao quá hạn. Nếu có 95 dòng reviewer đã ký nhưng 10 action chưa retest, giải thích vì sao không được kết luận “95 dòng đã an toàn”.
-9. **Audit walkthrough:** chọn một entitlement bất kỳ, mô tả toàn bộ đường từ source → quyết định → ticket → trạng thái hiệu lực → evidence → risk decision; xác định thông tin nào cần che trước khi chia sẻ.
+1. **Finalize scope:** list all identity sources, resources, roles/grants, principal types, and privilege types to review; define snapshot and delta rules.
+2. **Analyze risks:** write at least five risk scenarios covering confidentiality, integrity, traceability, and response capability; bind risk owners and policy requirements.
+3. **Design population reconciliation:** select HR/vendor, IdP, app, DB, cloud, and PAM sources; explain catching local accounts, inherited group rights, services, and JIT privileges.
+4. **Build review table:** at least ten entitlement records with mock principal IDs, tenant/resource scopes, grant paths, fitting reviewers, and Keep/Revoke/Modify/Investigate decisions.
+5. **Compile evidence manifest:** source snapshots, completeness checks, reviewer decisions, action tickets, effective-state proof, final report; specify timestamps and access protection.
+6. **Set verification criteria:** for revoked rights, verify roles, tokens/sessions, and remaining grant paths as relevant; write at least three safe negative test cases.
+7. **Handle exceptions:** propose resolving unlogged break-glass usage, unknown sponsors, and a request to retain high privilege for one change window; specify approval tiers, expiries, triggers.
+8. **Report:** calculate final decision rate, verified remediation rate, and overdue high-risk items separately. If 95 rows are signed yet 10 actions remain unretested, explain why “95 rows are safe” cannot be concluded.
+9. **Audit walkthrough:** pick one entitlement and describe the full chain source → decision → ticket → effective state → evidence → risk decision; identify info to redact before sharing.
 
-**Tiêu chí đạt:** người kiểm tra độc lập có thể xác nhận **population không bỏ sót một cách vô lý, quyết định có người đủ thẩm quyền, quyền không phù hợp được sửa và xác minh, cùng những phần thiếu bằng chứng được ghi trung thực**. Không đếm quyết định “Revoke” là kết quả đã thu hồi.
+**Pass criteria:** an independent reviewer can confirm **the population had no unreasonable omissions, decisions had authorized approvers, inappropriate access was fixed and verified, and evidence gaps were honestly recorded**. Never count “Revoke” decisions as completed revocations.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-**1. Bằng chứng trưởng bộ phận ký bảng quyền có đủ chứng minh access review hiệu quả chưa?**  
-Chưa. Cần xác nhận bảng bao phủ các quyền thực tế, reviewer hiểu entitlement, quyết định đúng thẩm quyền, các quyền cần thu hồi được thực thi và verified.
+**1. Does a department head signing a permission sheet prove effective access review?**  
+No. Must confirm the sheet covered real rights, reviewers understood entitlements, decisions had proper authority, and revocations were executed and verified.
 
-**2. Tài khoản dịch vụ không xuất hiện trong danh sách HRIS có nên loại khỏi population?**  
-Không. Nó có thể vẫn có quyền nhạy cảm; cần gắn owner/sponsor nghiệp vụ hoặc kỹ thuật và review theo workload.
+**2. Should service accounts absent from HRIS be excluded from population?**  
+No. They can still hold sensitive rights; assign business or technical owners/sponsors and review by workload.
 
-**3. Một user đã bị xóa khỏi nhóm SSO có chắc không còn quyền ứng dụng không?**  
-Không tự động. Có thể còn local grant, direct assignment, token, session, cache hoặc quyền ở hệ thống khác; phải xác minh effective state.
+**3. If a user is removed from an SSO group, are app rights guaranteed gone?**  
+Not automatically. Local grants, direct assignments, tokens, sessions, caches, or cross-system rights may remain; verify effective state.
 
-**4. Sự khác nhau giữa Keep, Exception và Investigate?**  
-Keep là xác nhận quyền phù hợp; Exception là trường hợp lệch quy tắc nhưng được xử lý trong cơ chế ngoại lệ có thẩm quyền; Investigate nghĩa là thiếu dữ kiện hoặc quyết định cuối cùng, không được tự tính đạt.
+**4. Difference between Keep, Exception, and Investigate?**  
+Keep confirms access fits criteria; Exception handles rule deviations under authorized exception workflows; Investigate signals missing facts or final decisions and never counts as passing.
 
-**5. Vì sao cần chụp entitlement snapshot có timestamp và source?**  
-Để biết reviewer đã xét trạng thái quyền nào, ở thời điểm nào, có thể tái kiểm tra completeness và giải thích thay đổi trước/sau review.
+**5. Why capture entitlement snapshots with timestamps and sources?**  
+To know exactly which access state reviewers evaluated, at what time, enabling completeness rechecks and explaining pre/post-review changes.
 
-**6. Có thể chấm “100% reviewed” nếu mọi dòng có decision nhưng quyền cần thu hồi chưa được sửa?**  
-Chỉ có thể nói quyết định đã được ghi cho các dòng trong scope, nếu completeness và thẩm quyền hợp lệ; **không** được kết luận mọi sai lệch đã xử lý. Phải công bố riêng action/remediation verification.
+**6. Can you mark “100% reviewed” if every row has a decision yet revocations remain unfixed?**  
+Only that decisions were recorded for in-scope rows if completeness and authority hold; **never** conclude deviations are resolved. Report action/remediation verification separately.
 
-**7. Một privileged role không active tại thời điểm snapshot có cần review?**  
-Có thể cần, vì quyền eligible có thể kích hoạt sau này. Phải xét cả khả năng kích hoạt, quyền đã kích hoạt, thời hạn và các điều kiện kiểm soát theo phạm vi chính sách.
+**7. Does a privileged role inactive at snapshot time need review?**  
+Potentially yes, because eligible access can activate later. Evaluate activation capability, activated rights, durations, and controls per policy scope.
 
-**8. Hash evidence có chứng minh dữ liệu export từ ứng dụng chính xác không?**  
-Không. Hash hỗ trợ phát hiện thay đổi nội dung sau khi tạo, nhưng không tự xác minh nguồn xuất, scope hay ý nghĩa entitlement; cần provenance và reconciliation.
+**8. Does an evidence hash prove application export data is accurate?**  
+No. Hashes help detect post-creation content tampering, yet do not verify export source, scope, or entitlement meaning; provenance and reconciliation are required.
 
-**9. Khi nào có thể đóng một finding quyền thừa?**  
-Khi thay đổi đúng nguồn cấp và kiểm chứng quyền hiệu lực sau xử lý theo phạm vi cần thiết, có evidence, người xác minh và cập nhật rủi ro/ngoại lệ liên quan.
+**9. When can an excess-privilege finding be closed?**  
+When changes apply at exact granting sources and post-fix effective access is verified across needed scope, with evidence, verifiers, and updated risks/exceptions.
 
-**10. Access review định kỳ có thay thế xử lý tài khoản nghỉ việc tức thời không?**  
-Không. JML/leaver và incident response phải thực hiện theo yêu cầu thời gian tương ứng; review định kỳ kiểm tra sự phù hợp và khoảng trống còn sót.
+**10. Do periodic access reviews replace immediate offboarding handling?**  
+No. JML/leaver and incident response must meet their respective timelines; periodic reviews inspect alignment and catch residual gaps.
 
-## 20. Ghi nhớ
+## 20. Key takeaways
 
-**Bằng chứng access review không chỉ là một danh sách quyền đã được ký.** Một kết luận có căn cứ cần ba lớp: **(1) population đầy đủ và chính xác trong phạm vi; (2) quyết định được người có thẩm quyền đưa ra với lý do và thời điểm; (3) những quyết định sửa/thu hồi đã được thực thi, xác minh ở quyền hiệu lực và có lịch sử lưu trữ**. Cần bao phủ người dùng, đặc quyền, service accounts, quyền kế thừa, quyền tạm và các đường truy cập thực tế; đồng thời công khai những phần còn thiếu evidence hoặc chưa khắc phục.
+**Access review evidence is more than a signed list of rights.** Justified conclusions need three layers: **(1) complete and accurate in-scope population; (2) authorized reviewer decisions with rationale and timestamps; (3) modify/revoke decisions executed, verified at effective access level, and archived with history**. Coverage must span users, privileges, service accounts, inherited rights, temporary grants, and live access paths—while transparently reporting evidence gaps and unfixed items.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, access review evidence là một mắt xích cụ thể của chuỗi **risk → access requirement → control → review/test/audit → evidence → finding/remediation → residual risk → quyết định và theo dõi liên tục**. Khi mỗi entitlement có nguồn dữ liệu, chủ sở hữu, reviewer, quyết định và bằng chứng hiệu lực đủ tin cậy, tổ chức mới có cơ sở giải trình rằng quyền truy cập vẫn phù hợp với mục tiêu bảo mật trong phát triển và vận hành.
+In **SECURITY_SECURITY_ASSURANCE**, access review evidence is a concrete link in the chain **risk → access requirement → control → review/test/audit → evidence → finding/remediation → residual risk → decision and continuous monitoring**. Only when each entitlement has reliable data sources, owners, reviewers, decisions, and effectiveness evidence can an organization accountably demonstrate that access remains aligned with security objectives across development and operations.

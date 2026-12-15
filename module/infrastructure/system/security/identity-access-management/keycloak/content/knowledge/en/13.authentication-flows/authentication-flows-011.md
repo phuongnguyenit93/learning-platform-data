@@ -1,47 +1,47 @@
-# Kiểm thử đường thành công, đường thất bại và khôi phục
+# Testing Success Paths, Failure Paths, and Recovery
 
-Một authentication flow không được kiểm chứng chỉ bằng việc một tài khoản nhập đúng mật khẩu rồi vào được ứng dụng. Flow còn phải từ chối đúng khi thiếu bằng chứng, xử lý an toàn khi người dùng bỏ dở và cho phép khôi phục theo một đường đã được thiết kế rõ ràng.
+An authentication flow is not verified merely because one account enters the right password and reaches the application. The flow must also reject properly when proof is missing, handle user abandonment safely, and allow recovery along an explicitly designed path.
 
-Trong Keycloak, kết quả phụ thuộc cây flow, requirement, trạng thái credential, phiên SSO, required action, giao thức và cách ứng dụng xử lý callback. Bởi vậy, một bộ kiểm thử có ích phải kiểm tra **đường đi và điều kiện bảo mật**, không chỉ chụp ảnh màn hình cuối cùng.
+In Keycloak, outcomes depend on the flow tree, requirements, credential state, SSO sessions, required actions, protocols, and how applications handle callbacks. Hence, a useful test suite must check **paths and security conditions**, not just capture a screenshot of the final page.
 
-Bài học trình bày phương pháp xây kịch bản cho đường thành công, đường thất bại và đường khôi phục trong nền tảng danh tính tập trung. Các ví dụ không phụ thuộc ngôn ngữ lập trình hoặc framework ứng dụng.
+This lesson presents a methodology for building test scenarios covering success paths, failure paths, and recovery paths in a centralized identity platform. Examples are independent of programming language or application framework.
 
-## 1. Viết kết quả mong đợi trước khi chạy thử
+## 1. Write Expected Outcomes Before Running Tests
 
-Kết quả mong đợi là tiêu chí giúp phân biệt cấu hình đúng với hành vi tình cờ. Với mỗi kịch bản, cần trả lời:
+Expected outcomes are the criteria distinguishing correct configuration from accidental behavior. For each scenario, answer:
 
-- Người dùng nào được xác thực, trong realm nào và cho client nào?
-- Những bằng chứng nào bắt buộc phải được cung cấp?
-- Có được dùng SSO hiện hữu hoặc một phương thức thay thế không?
-- Người thiếu credential được đăng ký mới, được khôi phục hay phải bị từ chối?
-- Required action nào phải hoàn tất trước khi tiếp tục?
-- Khi có lỗi, trạng thái nào được giữ, được hủy hoặc được tạo lại?
+- Which user is authenticated, in which realm, and for which client?
+- Which proofs are mandatory to provide?
+- Is existing SSO or an alternative method allowed?
+- Are users lacking credentials enrolled, recovered, or denied?
+- Which required actions must finish before continuing?
+- When errors occur, which states are kept, cancelled, or recreated?
 
-Ví dụ chính sách dùng cho môi trường thử nghiệm:
+Sample policy for the test environment:
 
 ```text
-Client nhạy cảm chấp nhận phiên đáp ứng yêu cầu đã xác định.
-Nếu phải xác thực tương tác, người dùng cần mật khẩu và yếu tố thứ hai.
-OTP và recovery code là các phương thức thứ hai được cho phép.
-Người chỉ có mật khẩu không được đi thẳng vào client nhạy cảm.
-Khôi phục phải dùng đường đã được cấp và kiểm soát.
+Sensitive client accepts sessions meeting defined requirements.
+If interactive authentication is needed, user needs password and second factor.
+OTP and recovery codes are permitted second-factor methods.
+Password-only users must not enter the sensitive client directly.
+Recovery must use an issued and controlled path.
 ```
 
-Đây là chính sách mẫu, không phải mô tả mặc định của Keycloak. Nhóm triển khai phải xác định cơ chế thực hiện từng điều trước khi dùng nó làm tiêu chí kiểm thử.
+This is a sample policy, not Keycloak's default behavior. Implementation teams must establish the mechanism enforcing each item before using it as test criteria.
 
-### Ba loại kết quả cần ghi riêng
+### Three Outcome Categories to Record Separately
 
-| Kết quả | Ý nghĩa |
+| Outcome | Meaning |
 |---|---|
-| Thành công hợp lệ | Đúng danh tính, đúng client, đủ điều kiện và kết quả giao thức được kiểm tra |
-| Từ chối hoặc chưa hoàn tất hợp lệ | Không tạo kết quả đăng nhập mới ngoài ý định khi còn thiếu điều kiện |
-| Khôi phục hợp lệ | Có đường tiếp tục hoặc bắt đầu lại an toàn, vẫn đáp ứng chính sách |
+| Valid success | Right identity, right client, conditions satisfied, and protocol outcome verified |
+| Valid denial or incomplete | No unintended new login result created while conditions remain missing |
+| Valid recovery | Safe path to resume or restart while still satisfying policy |
 
-Một màn hình lỗi không tự là thất bại của hệ thống: nếu người dùng nhập sai OTP và chưa được đăng nhập, đó có thể là kết quả đúng. Ngược lại, một màn hình thành công không tự là PASS nếu người dùng đã đi vào bằng đường thiếu yếu tố bắt buộc.
+An error screen is not inherently a system failure: if a user enters a wrong OTP and is not logged in, that can be the right outcome. Conversely, a success screen is not automatically a PASS if the user entered via a path missing mandatory factors.
 
-## 2. Dựng lại cây flow đang được kiểm thử
+## 2. Reconstruct the Flow Tree Under Test
 
-Trước khi viết ca thử, ghi lại flow thực tế được chọn và các phạm vi cha/con. Ví dụ khái niệm:
+Before writing test cases, record the actually selected flow and parent/child scopes. Conceptual example:
 
 ```text
 Browser Test
@@ -53,329 +53,329 @@ Browser Test
         └── Recovery code            ALTERNATIVE
 ```
 
-Các nhãn trong cây mô tả trách nhiệm của nhánh; khi triển khai cần ánh xạ sang authenticator, credential và cấu hình thật. Cây còn phải đi cùng yêu cầu về mức bảo đảm của SSO và cách xử lý người thiếu yếu tố.
+Labels in the tree describe branch responsibilities; during implementation, map them to actual authenticators, credentials, and settings. The tree must also pair with SSO assurance requirements and handling of users lacking factors.
 
-Từ cây, có thể suy những nhóm ca thử ban đầu:
+From the tree, derive initial test groups:
 
-- Đường SSO có đáp ứng và không đáp ứng yêu cầu.
-- Đường mật khẩu rồi OTP thành công.
-- Đường mật khẩu rồi recovery code thành công.
-- Thất bại ở mật khẩu, trước khi đủ điều kiện đến yếu tố thứ hai.
-- Thất bại, thiếu credential hoặc hủy ở yếu tố thứ hai.
-- Bỏ dở rồi quay lại ở từng giai đoạn.
+- SSO path meeting and not meeting requirements.
+- Password then OTP succeeding.
+- Password then recovery code succeeding.
+- Failure at password, before qualifying to reach the second factor.
+- Failure, missing credential, or cancellation at the second factor.
+- Abandoning and returning at each stage.
 
-Không dùng sơ đồ ý định để thay cho kiểm tra cấu hình. Ví dụ, đặt OTP Form Required không tự chứng minh người chưa có OTP luôn bị từ chối; Keycloak có thể đưa người dùng vào thiết lập credential trong những cấu hình tương ứng. Tài liệu khuyến nghị thử cả trường hợp loại bỏ các credential khỏi tài khoản. [Lưu ý kiểm thử authentication flow Keycloak](https://www.keycloak.org/docs/latest/server_admin/index.html).
+Do not substitute an intent diagram for configuration inspection. For instance, setting OTP Form Required does not prove users lacking OTP are always denied; Keycloak may lead users into credential setup in corresponding configurations. Documentation recommends testing cases where credentials are removed from accounts. [Keycloak authentication flow testing notes](https://www.keycloak.org/docs/latest/server_admin/index.html).
 
-## 3. Chuẩn bị dữ liệu thử theo trạng thái tài khoản
+## 3. Prepare Test Data by Account State
 
-Nếu mọi ca thử dùng một tài khoản có đầy đủ credential, nhiều lỗ hổng trong nhánh điều kiện sẽ không xuất hiện. Nên có các tài khoản hoặc bộ fixture phân biệt được:
+If every test case uses one fully credentialed account, many flaws in conditional branches will stay hidden. Maintain distinct accounts or fixtures:
 
-| Fixture | Trạng thái tiêu biểu | Mục đích |
+| Fixture | Typical State | Purpose |
 |---|---|---|
-| U1 | Có mật khẩu và OTP hợp lệ | Đường MFA thông thường |
-| U2 | Có mật khẩu và recovery code đã cấp | Đường dự phòng được cho phép |
-| U3 | Có mật khẩu, chưa có yếu tố thứ hai | Kiểm tra thiếu credential và chính sách đăng ký |
-| U4 | Tài khoản bị vô hiệu hóa hoặc khóa theo ca thử | Kiểm tra từ chối đúng |
-| U5 | Có required action chờ hoàn tất | Kiểm tra trạng thái sau xác thực ban đầu |
-| U6 | Đăng nhập qua IdP bên ngoài | Kiểm tra đường broker nếu hệ thống sử dụng |
-| Không tồn tại | Tên tài khoản chưa có | Kiểm tra lỗi và hạn chế lộ thông tin tài khoản |
+| U1 | Has valid password and OTP | Standard MFA path |
+| U2 | Has password and issued recovery codes | Permitted fallback path |
+| U3 | Has password, lacks second factor | Check missing credential and enrollment policy |
+| U4 | Account disabled or locked per case | Verify proper denial |
+| U5 | Has pending required action | Check post-initial-auth state |
+| U6 | Logs in via external IdP | Test broker path if system uses one |
+| Non-existent | Account name does not exist | Test error handling and limit account disclosure |
 
-Mỗi fixture cần có trạng thái được biết trước. Sau một ca dùng recovery code, đổi mật khẩu hoặc thêm OTP, tài khoản đã thay đổi. Không tái sử dụng nó cho ca tiếp theo mà vẫn giả định trạng thái ban đầu còn nguyên.
+Each fixture must have a known initial state. After a case uses a recovery code, changes a password, or adds OTP, the account has changed. Do not reuse it for the next case assuming its starting state remained intact.
 
-### Kiểm soát phiên trước lượt chạy
+### Control Session State Before Runs
 
-Cần phân biệt ít nhất:
+Distinguish at least:
 
-- **Không có SSO**: kiểm tra xác thực tương tác thực sự.
-- **Có SSO đáp ứng yêu cầu**: kiểm tra tái sử dụng phiên đúng chính sách.
-- **Có SSO nhưng chưa đủ điều kiện**: kiểm tra yêu cầu bổ sung hoặc xác thực lại.
+- **No SSO**: tests genuine interactive authentication.
+- **SSO satisfying requirements**: tests policy-compliant session reuse.
+- **SSO with insufficient conditions**: tests additional prompts or re-authentication.
 
-Hai tab cùng hồ sơ trình duyệt có thể chia sẻ cookie SSO. Muốn fixture độc lập, dùng ngữ cảnh được cách ly rõ ràng và xác nhận phiên thực tế. Đừng coi một tab mới tự động là trạng thái chưa đăng nhập.
+Two tabs in the same browser profile can share SSO cookies. To isolate fixtures, use cleanly isolated contexts and confirm actual session state. Do not assume a new tab is automatically logged out.
 
-Với IdP bên ngoài, việc xóa phiên ứng dụng không làm phiên IdP biến mất. Ghi lại trạng thái của cả hai phía khi kịch bản phụ thuộc vào việc có phải nhập lại thông tin xác thực hay không.
+With external IdPs, clearing the application session does not eliminate the IdP session. Record both sides' states when scenarios depend on whether credentials must be re-entered.
 
-## 4. Xác định bằng chứng cho một lần đăng nhập thành công
+## 4. Define Evidence for a Successful Login
 
-Một ca thành công nên kiểm tra chuỗi kết quả:
+A success case should verify the chain of outcomes:
 
 ```mermaid
 flowchart LR
-    P[Tiền điều kiện đúng] --> F[Đi qua các bước bắt buộc]
-    F --> R[Hoàn tất required actions còn áp dụng]
-    R --> O[Kết quả giao thức hợp lệ]
-    O --> S[Phiên ứng dụng đúng danh tính]
-    S --> A[Tài nguyên phù hợp truy cập được]
+    P[Preconditions met] --> F[Mandatory steps traversed]
+    F --> R[Applicable required actions finished]
+    R --> O[Valid protocol response]
+    O --> S[App session with right identity]
+    S --> A[Appropriate resource accessible]
 ```
 
-Có thể quan sát:
+Things to observe:
 
-| Lớp | Bằng chứng cần xem |
+| Layer | Evidence to Check |
 |---|---|
-| Flow Keycloak | Nhánh và bước có thực hiện theo yêu cầu không? |
-| Credential | Đúng loại bằng chứng được dùng, có phải credential đã được cấp trước không? |
-| Tài khoản | Required action và dữ liệu liên quan được xử lý đúng không? |
-| OIDC hoặc SAML | Client xác minh kết quả theo giao thức không? |
-| Phiên ứng dụng | Phiên mới có đúng issuer và subject dự kiến không? |
-| Truy cập | Tài nguyên đích hoạt động và quyền ngoài phạm vi vẫn bị từ chối không? |
+| Keycloak flow | Did branches and steps run as required? |
+| Credentials | Was the right proof type used, and was it pre-issued? |
+| Account | Were required actions and related data handled properly? |
+| OIDC or SAML | Did the client validate results per protocol? |
+| App session | Does the new session match expected issuer and subject? |
+| Access | Does target resource work and is out-of-scope access still denied? |
 
-Không dùng một claim riêng lẻ như một nhãn MFA tự suy ra nếu hệ thống chưa cấu hình và kiểm tra ý nghĩa của nó. Nếu sản phẩm dựa vào mức xác thực, cần xác minh giá trị được phát hành thực sự tương ứng với đường đi và yêu cầu đã thống nhất.
+Do not treat a standalone claim as an inferred MFA label if the system has not configured and verified its meaning. If the product relies on authentication levels, verify the emitted value genuinely matches the agreed path and requirements.
 
-Đối với OIDC, không chỉ kiểm tra trang callback đã mở. Client còn phải hoàn tất xử lý giao thức bằng thư viện phù hợp trước khi sử dụng kết quả hoặc thiết lập phiên.
+For OIDC, do not check only that the callback page opened. The client must complete protocol handling via an appropriate library before using outcomes or establishing a session.
 
-## 5. Kiểm thử các đường thành công
+## 5. Testing Success Paths
 
-### Thành công khi không có SSO
+### Success Without SSO
 
-Với U1, bắt đầu từ một ngữ cảnh chưa đăng nhập. Kiểm tra mật khẩu và OTP được yêu cầu đúng thứ tự, không có nhánh nào kết thúc sớm chỉ vì một bước Alternative được đặt sai cấp.
+With U1, start from an unauthenticated context. Verify password and OTP are requested in order, with no branch ending early due to a misplaced Alternative step.
 
-Sau khi hoàn tất, kiểm tra danh tính ứng dụng và một tài nguyên được bảo vệ. Ghi định danh phiên thử nghiệm hoặc dữ liệu tương quan đã làm sạch để phân biệt phiên mới với phiên còn lại từ lượt trước.
+After completion, check application identity and a protected resource. Record test session IDs or sanitized correlation data to distinguish the new session from leftovers of previous runs.
 
-### Thành công nhờ SSO
+### Success via SSO
 
-Tạo một phiên đã biết và gửi yêu cầu mới. Xác nhận việc không hỏi lại mật khẩu là điều chính sách cho phép, không phải bằng chứng mọi bước mới thêm vào flow đều đã được thực hiện.
+Establish a known session and send a new request. Confirm not re-asking for a password is permitted by policy, not proof that every newly added step in the flow executed.
 
-Nếu ca thử nhằm kiểm tra form mới hoặc nhánh OTP, một lượt dùng lại SSO có thể không đi qua nhánh đó. Cần chạy lại bằng ngữ cảnh đúng thay vì kết luận từ một màn hình không xuất hiện.
+If a test case aims to verify a new form or OTP branch, a run reusing SSO might skip that branch. Re-run with the proper context rather than drawing conclusions from a screen not appearing.
 
-### Thành công bằng phương thức thay thế
+### Success via Alternative Method
 
-Với U2, chọn recovery code theo đường hỗ trợ. Kiểm tra yếu tố đầu tiên vẫn được thực hiện nếu chính sách mẫu yêu cầu, sau đó kiểm tra phương thức dự phòng đáp ứng nghĩa vụ yếu tố thứ hai.
+With U2, choose recovery code through the supported path. Verify the first factor still runs if the sample policy requires it, then verify the fallback method fulfills the second-factor obligation.
 
-Keycloak mô tả Recovery Authentication Code Form như một phương thức dự phòng cho yếu tố thứ hai, với các mã dùng một lần được cấp theo cơ chế của tính năng. Cần kiểm thử việc tiêu thụ mã và lần dùng lại theo phiên bản đang triển khai. [Recovery codes trong Keycloak](https://www.keycloak.org/docs/26.5.7/server_admin/index.html).
+Keycloak documents Recovery Authentication Code Form as a second-factor fallback using single-use codes issued per the feature's mechanics. Test code consumption and reuse attempts against the deployed version. [Recovery codes in Keycloak](https://www.keycloak.org/docs/26.5.7/server_admin/index.html).
 
-### Thành công sau required action
+### Success After Required Action
 
-Với U5, kiểm tra người dùng chưa quay về client như một lần đăng nhập hoàn tất khi hành động bắt buộc còn đang chờ. Sau khi hoàn tất hành động, kiểm tra trạng thái tài khoản và kết quả quay về đúng.
+With U5, verify the user does not return to the client as a completed login while a mandatory action remains pending. After completing the action, check account state and proper return result.
 
-Không đồng nhất “đã mở trang cấu hình OTP” với “đã hoàn tất cấu hình OTP”, hoặc “đã nhập đúng mật khẩu” với “mọi điều kiện đăng nhập đã hoàn tất”.
+Do not equate "opened OTP setup page" with "completed OTP setup," or "entered right password" with "all login conditions finished."
 
-## 6. Kiểm thử đường thất bại theo từng điểm chặn
+## 6. Testing Failure Paths at Each Gate
 
-Với mỗi bước có vai trò bảo mật, tạo ít nhất một ca khiến bước đó không thành công và xem điều gì xảy ra sau đó.
+For each step playing a security role, create at least one case making that step fail and observe what happens next.
 
-| Điểm thử | Dữ liệu hoặc điều kiện | Điều cần chứng minh |
+| Test Point | Data or Condition | What Must Be Proven |
 |---|---|---|
-| Tên tài khoản | Không tồn tại | Không tạo phiên thành công và không lộ thông tin ngoài chính sách |
-| Mật khẩu | Sai hoặc rỗng | Không vượt qua yếu tố đầu tiên |
-| OTP | Sai hoặc hết thời gian chấp nhận | Không hoàn tất nhánh MFA |
-| Recovery code | Sai, đã dùng hoặc không thuộc tài khoản | Không hoàn tất phương thức dự phòng |
-| Credential | Không có loại cần thiết | Xử lý đăng ký, từ chối hay khôi phục đúng chính sách đã viết |
-| Tài khoản | Disabled hoặc bị khóa | Không dùng nhánh khác để vượt trạng thái chặn |
-| Condition | Giá trị đúng và sai | Kích hoạt hoặc bỏ nhóm đúng ý định, không coi skip là deny |
-| Required action | Bỏ dở hoặc dữ liệu không hợp lệ | Không coi hành động là đã hoàn tất |
-| IdP bên ngoài | Từ chối, lỗi hoặc hủy | Không coi redirect về là bằng chứng đăng nhập thành công |
-| Callback | Không liên kết được giao dịch | Client không tạo phiên mới từ kết quả chưa được xác minh |
+| Username | Non-existent | No successful session created and no out-of-policy info leaked |
+| Password | Wrong or empty | Does not pass first factor |
+| OTP | Wrong or past acceptance window | Does not complete MFA branch |
+| Recovery code | Wrong, already used, or wrong account | Does not complete fallback method |
+| Credential | Lacks needed type | Handles enrollment, denial, or recovery per written policy |
+| Account | Disabled or locked | Cannot use another branch to bypass blocked state |
+| Condition | True and false values | Activates or skips group as intended; do not equate skip with deny |
+| Required action | Abandoned or invalid input | Action not treated as completed |
+| External IdP | Denied, errored, or cancelled | Redirect back not treated as successful login proof |
+| Callback | Cannot correlate transaction | Client does not create new session from unverified outcome |
 
-### Chứng minh “không đăng nhập” bằng hành vi
+### Prove "Not Logged In" Behaviorally
 
-Một lỗi form có thể trả HTTP 200 để hiển thị lại trang. Vì vậy, dùng “HTTP khác 200” làm tiêu chí duy nhất sẽ sai.
+A form error may return HTTP 200 to re-render the page. Therefore, using "non-200 HTTP" as the sole pass criterion is wrong.
 
-Trong một ca bắt đầu không có phiên ứng dụng, có thể kiểm tra:
+In a case starting without an app session, check:
 
-- Không xuất hiện phiên ứng dụng mới được công nhận là đăng nhập thành công.
-- Không có kết quả giao thức hợp lệ bị sử dụng ngoài ý định.
-- Yêu cầu mới đến tài nguyên được bảo vệ vẫn cần xác thực.
-- Không có quyền hoặc mức xác thực được gán chỉ từ trạng thái trung gian.
+- No new app session recognized as logged in appears.
+- No valid protocol outcome is used unintentionally.
+- New requests to protected resources still require authentication.
+- No permissions or authentication levels are assigned from intermediate state.
 
-Nếu ca thử bắt đầu với một phiên đã tồn tại, cần tách việc phiên cũ còn dùng được khỏi kết quả của yêu cầu xác thực mới bị thất bại. Một lỗi re-authentication không tự có nghĩa mọi phiên trước đó phải bị xóa, trừ khi chính sách đã quy định.
+If a test starts with an existing session, separate whether the old session stays usable from the failure of the new authentication request. A re-authentication failure does not automatically wipe all prior sessions unless policy specifies it.
 
-### Kiểm tra chống thử sai theo chính sách thực tế
+### Test Brute-Force Protection Against Actual Policy
 
-Keycloak có cơ chế brute-force detection có thể khóa tạm thời hoặc theo chính sách được cấu hình. Thông báo bên ngoài có thể không tiết lộ trực tiếp trạng thái khóa, nên cần kết hợp quan sát hành vi và bằng chứng quản trị phù hợp. [Brute-force detection trong Keycloak](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/threat/brute-force.adoc).
+Keycloak includes brute-force detection that can temporarily lock accounts or enforce configured thresholds. External messages may avoid directly revealing lock state, so combine behavioral observation with appropriate admin evidence. [Brute-force detection in Keycloak](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/threat/brute-force.adoc).
 
-Dùng tài khoản lab dành riêng và ngưỡng đã biết để thử điều kiện này. Không để các ca nhập sai liên tiếp làm khóa tài khoản chung rồi khiến những ca sau bị lỗi mà không liên quan đến flow đang đánh giá.
+Use dedicated lab accounts and known thresholds to test this condition. Do not let repeated wrong attempts lock shared accounts and break subsequent tests unrelated to the evaluated flow.
 
-## 7. Thử gián đoạn ở giữa flow
+## 7. Test Mid-Flow Interruptions
 
-Không phải thất bại nào cũng là thông tin xác thực sai. Người dùng có thể bỏ tab, mạng có thể mất và ứng dụng có thể không nhận được phản hồi sau khi Keycloak đã xử lý.
+Not every failure is wrong credentials. Users may close tabs, networks may drop, and applications may miss responses after Keycloak finishes processing.
 
-| Thời điểm gián đoạn | Câu hỏi kiểm thử |
+| Interruption Point | Test Question |
 |---|---|
-| Trước khi gửi mật khẩu | Có thể bắt đầu lại mà không dùng dữ liệu giao dịch cũ sai phạm vi không? |
-| Sau mật khẩu, trước OTP | Trạng thái yếu tố đầu tiên được giữ trong phạm vi và thời hạn nào? |
-| Khi đang gửi OTP | Retry có tạo tác động lặp hoặc kết quả mâu thuẫn không? |
-| Giữa các required action | Hành động đã hoàn tất có còn được ghi nhận đúng không? |
-| Sau Keycloak thành công, trước callback | Client có xử lý kết quả muộn hoặc bị mất đúng không? |
-| Khi đổi authorization code | Có cách xử lý tình trạng chưa biết code đã được tiêu thụ hay chưa không? |
-| Khi ứng dụng tạo phiên | Có tránh phiên một phần hoặc phiên không gắn đúng danh tính không? |
+| Before submitting password | Can user restart without using stale transaction data out of scope? |
+| After password, before OTP | Within what scope and lifetime is first-factor state retained? |
+| While submitting OTP | Do retries cause duplicate side effects or conflicting outcomes? |
+| Between required actions | Are already-completed actions still recorded properly? |
+| After Keycloak succeeds, before callback | Does client handle late or lost outcomes safely? |
+| During authorization code exchange | Is unknown code-consumption state handled properly? |
+| When app creates session | Are partial sessions or misbound identities prevented? |
 
-Một lần xác thực không nhất thiết là một giao dịch nguyên tử bao trùm mọi thay đổi tài khoản. Ví dụ, một credential có thể đã được đăng ký thành công trước khi người dùng bỏ dở một nghĩa vụ khác. Khi quay lại, bài kiểm thử cần kiểm tra trạng thái thực tế; không mặc định mọi tác động trước đó đã tự rollback.
+An authentication run is not necessarily an atomic transaction spanning all account mutations. For example, a credential might be enrolled successfully before the user abandons another obligation. Upon returning, tests should inspect actual state rather than assuming prior effects rolled back automatically.
 
-Cũng không nên giữ mã form, URL hành động trung gian hoặc một authorization code cũ để thử lại vô hạn. Khi trạng thái đã hết hạn hoặc không còn liên kết được, dùng một yêu cầu mới theo cơ chế được hỗ trợ.
+Also avoid keeping form codes, intermediate action URLs, or old authorization codes for infinite retries. Once state expires or loses correlation, initiate a fresh request via supported mechanics.
 
-## 8. Khôi phục tiến trình và khôi phục tài khoản là hai bài toán
+## 8. Process Recovery and Account Recovery Are Two Different Problems
 
-### Khôi phục tiến trình xác thực
+### Authentication Process Recovery
 
-Mục tiêu là giúp người dùng tiếp tục hoặc bắt đầu lại sau lỗi kỹ thuật, hết hạn, bỏ dở hoặc mất dữ liệu giao dịch. Điều quan trọng là không sử dụng kết quả cũ ngoài phạm vi bảo vệ.
+The goal is letting users resume or restart after technical errors, timeouts, abandonment, or lost transaction data. Crucially, stale results must not be used outside protection boundaries.
 
-Ví dụ:
-
-```text
-Trang OTP đã hết authentication session
-        ↓
-Thông báo trạng thái rõ ràng
-        ↓
-Tạo yêu cầu đăng nhập mới theo cơ chế được hỗ trợ
-        ↓
-Áp dụng lại điều kiện cần thiết
-        ↓
-Chỉ tạo phiên khi kết quả mới hợp lệ
-```
-
-Cần giới hạn retry tự động. Một client luôn chuyển sang login ngay khi gặp mọi lỗi có thể tạo vòng lặp thay vì khôi phục.
-
-### Khôi phục quyền sử dụng tài khoản
-
-Mục tiêu là xử lý người quên mật khẩu, mất thiết bị OTP, mất passkey hoặc không còn dùng được phương thức chính. Đây là đường truy cập có ý nghĩa bảo mật, không chỉ là trải nghiệm hỗ trợ.
-
-Ví dụ các trường hợp cần kiểm thử:
-
-- Recovery code hợp lệ được sử dụng theo chính sách và không tái sử dụng ngoài ý định.
-- Liên kết đặt lại mật khẩu sai, hết hạn hoặc đã dùng không hoàn tất thay đổi trái phép.
-- Người hủy khôi phục không có phiên mới ngoài ý định.
-- Quy trình hỗ trợ của tổ chức yêu cầu bằng chứng phù hợp trước khi thay yếu tố.
-- Sau khôi phục, credential cũ, phiên và thông tin xác thực liên quan được xử lý đúng phạm vi chính sách.
-
-Không kết luận khôi phục an toàn chỉ vì cuối cùng người dùng vào được ứng dụng. Cần kiểm tra người khác không thể dùng chính đường ấy để bỏ qua các yêu cầu của đăng nhập bình thường.
-
-## 9. Kiểm thử nhánh thay thế mà không tạo đường bypass
-
-Một nhánh fallback có thể được thiết kế để tăng khả năng sử dụng, nhưng phải giữ đúng nghĩa vụ xác thực.
-
-Xét ý định:
+Example:
 
 ```text
-Mật khẩu VÀ (OTP HOẶC recovery code)
+OTP page lost its authentication session
+        ↓
+Clear status message
+        ↓
+Create fresh login request per supported mechanism
+        ↓
+Reapply needed conditions
+        ↓
+Only create session when new outcome is valid
 ```
 
-Cần kiểm tra cả hai đường được phép:
+Limit automatic retries. A client that immediately redirects to login on every error can create a loop instead of recovering.
+
+### Account Access Recovery
+
+The goal is handling users who forgot passwords, lost OTP devices, lost passkeys, or can no longer use primary methods. This is a security-critical access path, not merely support UX.
+
+Examples of cases to test:
+
+- Valid recovery codes work per policy and cannot be reused unintentionally.
+- Invalid, expired, or used password-reset links do not complete unauthorized changes.
+- Users cancelling recovery gain no unintended new sessions.
+- Organization support procedures demand suitable proof before replacing factors.
+- After recovery, old credentials, sessions, and related auth state are handled per policy scope.
+
+Do not conclude recovery is safe merely because the user eventually enters the app. Verify others cannot abuse the same path to bypass normal login requirements.
+
+## 9. Testing Fallback Branches Without Creating Bypass Paths
+
+A fallback branch can improve usability, provided it preserves authentication obligations.
+
+Consider the intent:
 
 ```text
-Mật khẩu đúng → OTP đúng → thành công
-Mật khẩu đúng → recovery code đúng → thành công
+Password AND (OTP OR recovery code)
 ```
 
-Đồng thời cần kiểm tra những đường không được phép:
+Test both permitted paths:
 
 ```text
-Mật khẩu sai → chọn recovery code → không được vượt yếu tố đầu tiên
-Mật khẩu đúng → bỏ qua mọi yếu tố thứ hai → không được thành công
-Chưa có credential → nhóm conditional bị skip → không được trái chính sách
-Khôi phục bị hủy → callback về ứng dụng → không được coi là hoàn tất
+Right password → right OTP → success
+Right password → right recovery code → success
 ```
 
-Các dòng là kỳ vọng của chính sách mẫu. Cấu hình cụ thể phải được đánh giá để biết nó có thực hiện đúng hay không.
+Also test unpermitted paths:
 
-Một lỗi cấu trúc thường gặp là đặt mật khẩu và OTP thành hai Alternative ngang cấp, khiến chúng không còn biểu diễn quan hệ AND. Một lỗi khác là dùng Condition - User Configured để kích hoạt MFA nhưng lại kỳ vọng người thiếu credential bị từ chối; condition sai có thể chỉ làm nhóm bị bỏ qua.
+```text
+Wrong password → pick recovery code → must not bypass first factor
+Right password → skip all second factors → must not succeed
+Missing credential → conditional group skipped → must not violate policy
+Recovery cancelled → callback to app → must not count as completed
+```
 
-Vì vậy, ca thử quan trọng không chỉ là “OTP đúng”, mà còn là “không có OTP”, “đã xóa OTP”, “chỉ có recovery code”, “không có bất kỳ yếu tố nào” và “chọn phương thức khác sau một challenge”.
+These lines represent expectations of the sample policy. Concrete configurations must be evaluated to see if they enforce them properly.
 
-## 10. Bao phủ nhiều tab, phiên cũ và cạnh tranh
+A common structural bug is placing password and OTP as two sibling Alternatives, breaking the AND relationship. Another bug is using Condition - User Configured to trigger MFA while expecting users lacking credentials to be denied; false conditions may simply skip the group.
 
-Các lỗi trạng thái thường chỉ xuất hiện khi thứ tự thay đổi:
+Thus, critical test cases are not just "right OTP," but also "no OTP," "OTP deleted," "recovery code only," "no factors at all," and "switching methods after a challenge."
 
-| Kịch bản | Thuộc tính cần giữ |
+## 10. Covering Multiple Tabs, Old Sessions, and Concurrency
+
+State bugs often surface only when ordering shifts:
+
+| Scenario | Invariant to Preserve |
 |---|---|
-| Hai tab bắt đầu login | Mỗi callback dùng đúng giao dịch của nó |
-| Một tab hoàn tất, tab kia còn chờ | SSO hoặc step-up được xử lý theo yêu cầu riêng |
-| Callback được tải lại | Không tạo kết quả lặp ngoài ý định |
-| Tab logout khi tab khác còn login | Kết quả cũ không tự khôi phục phiên trái chính sách |
-| Người dùng bắt đầu chuyển tài khoản | Callback muộn không tự đổi lại danh tính |
-| Hai instance xử lý callback cùng lúc | Không có hai lượt hoàn tất cạnh tranh sai trạng thái |
-| Credential bị thay đổi giữa các bước | Bước tiếp theo không dựa vào giả định đã lỗi thời |
+| Two tabs initiate login | Each callback uses its own transaction |
+| One tab finishes, other waits | SSO or step-up handled per individual requirements |
+| Callback reloaded | Does not create unintended duplicate outcomes |
+| Tab logs out while other still logging in | Stale outcome does not restore session against policy |
+| User begins switching accounts | Late callback does not silently revert identity |
+| Two instances handle callback simultaneously | No competing completions corrupting state |
+| Credential changes mid-steps | Subsequent steps do not rely on stale assumptions |
 
-Không cần chạy mọi tổ hợp trong mỗi thay đổi nhỏ. Ưu tiên các ca liên quan đường vừa sửa và giữ một nhóm hồi quy có ý nghĩa cho các bất biến chính.
+You do not need to run every combination on every minor change. Prioritize cases touching the modified path while keeping a meaningful regression suite for core invariants.
 
-Ví dụ, sửa cách lưu state ở client cần kiểm tra nhiều tab và callback lặp. Sửa điều kiện MFA cần kiểm tra các nhóm credential khác nhau. Sửa flow khôi phục cần kiểm tra liên kết hết hạn, dùng lại và ảnh hưởng đến phiên theo chính sách.
+For example, editing client state storage requires testing multiple tabs and repeated callbacks. Editing MFA conditions requires testing across credential groups. Editing recovery flows requires testing expired links, link reuse, and policy-driven session effects.
 
-## 11. Viết kịch bản kiểm thử có thể tái lập
+## 11. Writing Reproducible Test Scripts
 
-Một ca thử tốt cần có tiền điều kiện, hành động, kết quả và cách làm sạch dữ liệu. Có thể mô tả bằng dạng Given/When/Then:
+A good test case specifies preconditions, actions, outcomes, and data cleanup. It can be expressed in Given/When/Then form:
 
 ```gherkin
-Scenario: Không hoàn tất đăng nhập khi OTP bắt buộc bị sai
-  Given người dùng U1 có mật khẩu và OTP đã được cấp
-  And ngữ cảnh trình duyệt chưa có phiên SSO đáp ứng yêu cầu
-  And client nhạy cảm dùng flow và chính sách đang được kiểm thử
-  When người dùng gửi mật khẩu đúng
-  And gửi một mã OTP không được chấp nhận
-  Then lượt xác thực chưa được coi là hoàn tất
-  And ứng dụng không tạo phiên đăng nhập mới từ kết quả chưa hợp lệ
-  And tài nguyên được bảo vệ vẫn chưa truy cập được bằng lượt này
+Scenario: Do not complete login when mandatory OTP is wrong
+  Given user U1 has password and issued OTP
+  And browser context has no SSO session meeting requirements
+  And sensitive client uses the flow and policy under test
+  When user submits correct password
+  And submits an unaccepted OTP code
+  Then authentication attempt is not considered complete
+  And application creates no new login session from invalid result
+  And protected resource remains inaccessible via this attempt
 ```
 
-Một ca khôi phục:
+A recovery case:
 
 ```gherkin
-Scenario: Khôi phục bằng phương thức dự phòng đã được cấp
-  Given người dùng U2 có mật khẩu và recovery code hợp lệ
-  And chính sách cho phép recovery code làm yếu tố thứ hai
-  When người dùng hoàn tất mật khẩu
-  And chọn phương thức dự phòng và gửi mã phù hợp
-  Then đăng nhập hoàn tất theo kết quả giao thức hợp lệ
-  And tài khoản được nhận diện đúng issuer và subject
-  And mã được tiêu thụ theo chính sách của tính năng
-  And lần thử lại cùng mã không tạo thêm quyền ngoài ý định
+Scenario: Recover using an issued fallback method
+  Given user U2 has password and valid recovery code
+  And policy permits recovery code as second factor
+  When user completes password
+  And selects fallback method and submits valid code
+  Then login completes per valid protocol outcome
+  And account is identified with right issuer and subject
+  And code is consumed per feature policy
+  And retrying the same code grants no unintended extra access
 ```
 
-Đây là đặc tả hành vi, không phải bộ test đã chạy. Khi tự động hóa, dùng công cụ phù hợp với tầng cần chứng minh:
+These are behavioral specifications, not executed test runs. When automating, pick tools suited to the layer being proven:
 
-- Kiểm tra cấu hình để phát hiện requirement, binding hoặc nhánh bị thay đổi ngoài ý định.
-- Kiểm thử trình duyệt cho form, điều hướng, SSO và required action.
-- Kiểm tra giao thức và backend để chứng minh client không dùng kết quả chưa hợp lệ.
-- Kiểm tra truy cập để xác nhận phiên và quyền ở tài nguyên thực tế.
+- Configuration checks to catch unintended changes to requirements, bindings, or branches.
+- Browser tests for forms, navigation, SSO, and required actions.
+- Protocol and backend checks to prove clients reject invalid outcomes.
+- Access checks to verify sessions and permissions at real resources.
 
-Đừng chỉ thêm test khẳng định tên execution tồn tại trong export. Nó không chứng minh execution nằm đúng cấp, đúng thứ tự hoặc thật sự được đi qua trong lượt đăng nhập.
+Do not write tests merely asserting that an execution name exists in a JSON export. That does not prove the execution sits at the right level, in the right order, or actually runs during login.
 
-## 12. Thu bằng chứng và phân loại lỗi
+## 12. Gathering Evidence and Classifying Failures
 
-Mỗi lượt chạy nên ghi:
+Each run should record:
 
-| Dữ liệu | Mục đích |
+| Data | Purpose |
 |---|---|
-| Phiên bản Keycloak, ứng dụng và flow | Tái lập cấu hình |
-| Realm/client và loại yêu cầu | Xác định đường xác thực |
-| Fixture credential, required action và SSO ban đầu | Giải thích nhánh được chọn |
-| Mã tương quan đã bảo vệ | Kết nối log các thành phần |
-| Bước cuối đạt yêu cầu và bước lỗi | Khoanh phạm vi điều tra |
-| Kết quả giao thức, phiên ứng dụng và yêu cầu tài nguyên | Chứng minh kết luận đầu cuối |
-| Tác động tài khoản sau ca thử | Khôi phục fixture và phát hiện tác dụng một phần |
+| Keycloak, application, and flow versions | Reproduce configuration |
+| Realm/client and request type | Identify authentication path |
+| Credential fixtures, required actions, and initial SSO | Explain selected branch |
+| Protected correlation ID | Link logs across components |
+| Last passing step and failing step | Narrow investigation scope |
+| Protocol outcome, app session, and resource request | Prove end-to-end conclusion |
+| Post-test account side effects | Reset fixtures and spot partial effects |
 
-Không ghi mật khẩu, secret OTP, mã khôi phục, cookie, authorization code hoặc token thô vào báo cáo. Dùng dữ liệu tổng hợp hoặc định danh thử nghiệm đã làm sạch.
+Never log passwords, OTP secrets, recovery codes, cookies, authorization codes, or raw tokens in reports. Use synthetic data or sanitized test identifiers.
 
-Khi có lỗi, phân loại theo nơi xảy ra:
+When failures occur, classify by layer:
 
 ```text
-Cấu hình flow
-  → requirement, thứ tự, cha/con, binding
+Flow configuration
+  → requirements, order, parent/child, bindings
 
-Trạng thái danh tính
-  → credential, role/attribute, khóa, required action
+Identity state
+  → credentials, roles/attributes, locks, required actions
 
-Giao dịch xác thực
-  → timeout, callback, state/nonce/PKCE, nhiều tab
+Authentication transaction
+  → timeouts, callbacks, state/nonce/PKCE, multiple tabs
 
-Hạ tầng và tích hợp
-  → IdP, email, proxy, mạng, đồng bộ trạng thái
+Infrastructure and integration
+  → IdP, email, proxies, network, state synchronization
 
-Phiên và tài nguyên ứng dụng
-  → tạo phiên, cache, xác minh token, quyết định truy cập
+Application session and resources
+  → session creation, caches, token verification, access decisions
 ```
 
-Không sửa bằng cách tắt một bước bảo mật chỉ vì lỗi xuất hiện tại màn hình đó. Cần xác định lỗi là chính sách đang từ chối đúng, cấu hình sai hay tích hợp làm mất trạng thái.
+Do not fix errors by turning off a security step simply because the error surfaced on that screen. Determine whether the failure is policy properly denying access, misconfiguration, or integration losing state.
 
-## 13. Tiêu chí hoàn tất một vòng kiểm thử flow
+## 13. Exit Criteria for a Flow Testing Cycle
 
-Một thay đổi flow có thể coi là được kiểm chứng trong phạm vi đã chọn khi:
+A flow change can be considered verified within chosen scope when:
 
-- Những đường được phép hoàn tất đúng danh tính và đủ điều kiện.
-- Những đường thiếu bằng chứng không tạo kết quả đăng nhập mới ngoài ý định.
-- Các nhánh conditional và alternative có ca đối chứng cả khi được chọn và không được chọn.
-- Tài khoản thiếu credential và có required action được xử lý đúng chính sách.
-- Đường khôi phục duy trì yêu cầu bảo mật đã xác định.
-- Lỗi kỹ thuật, timeout và callback lặp có kết quả an toàn, giải thích được.
-- Fixture và tác động tài khoản được ghi nhận đủ để tái lập.
+- Permitted paths complete with right identity and sufficient conditions.
+- Paths lacking proof produce no unintended new login outcomes.
+- Conditional and alternative branches have control tests both when chosen and when skipped.
+- Accounts lacking credentials or holding required actions behave per policy.
+- Recovery paths uphold established security requirements.
+- Technical errors, timeouts, and repeated callbacks yield safe, explainable outcomes.
+- Fixtures and account side effects are documented enough for reproduction.
 
-Kết quả cần nêu rõ phần chưa thử, chẳng hạn chưa có môi trường IdP, chưa kiểm tra nhiều instance hoặc chưa chạy trên một chính sách trình duyệt nhất định. Một báo cáo có phạm vi cụ thể hữu ích hơn nhãn “đã test login” không có bằng chứng.
+Results should explicitly state untested areas, such as lacking an IdP environment, not testing multiple instances, or not running under a specific browser policy. A clearly scoped report is more useful than a bare "login tested" claim lacking evidence.
 
-Kiểm thử authentication flow là kiểm chứng rằng mọi đường tới kết quả đăng nhập đều giữ đúng các nghĩa vụ bảo mật, còn các đường lỗi và khôi phục không vô tình tạo một lối đi dễ hơn. Đường thành công cho thấy hệ thống dùng được; đường thất bại và khôi phục cho thấy ranh giới bảo vệ vẫn được giữ khi điều kiện không còn lý tưởng.
+Testing authentication flows verifies that every path reaching a login outcome upholds security obligations, while failure and recovery paths do not accidentally open an easier route. Success paths show the system works; failure and recovery paths show protective boundaries hold when conditions are no longer ideal.

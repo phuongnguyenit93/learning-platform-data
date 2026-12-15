@@ -1,123 +1,123 @@
-# Anomaly-based detection trong IDS/IPS
+# Anomaly-Based Detection in IDS/IPS
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **anomaly-based detection** (phát hiện bất thường) trong hệ thống **IDS/IPS**, phân biệt với phát hiện dựa trên chữ ký và hiểu vì sao **bất thường không đồng nghĩa với tấn công**.
-2. Xác định các nguồn dữ liệu quan sát mạng như **packet capture, NetFlow/IPFIX, DNS logs, firewall logs, proxy, TLS metadata và cloud flow logs**; nêu giới hạn của từng nguồn.
-3. Thiết kế baseline lưu lượng theo **thiết bị, dịch vụ, vai trò, thời điểm và vùng mạng**, tránh so sánh không đúng giữa các nhóm hành vi khác nhau.
-4. Tính và diễn giải các chỉ số cơ bản như **tốc độ, số đích duy nhất, tỷ lệ lỗi, z-score, median absolute deviation (MAD), percentile** và cảnh báo theo chuỗi thời gian.
-5. Đánh giá chất lượng detection qua **precision, recall, false-positive rate, độ trễ phát hiện**, chất lượng nhãn và sự thay đổi hành vi mạng.
-6. Xây dựng quy trình **phát hiện → kiểm chứng ngữ cảnh → điều tra → phản ứng → cải tiến**, chỉ tự động chặn khi đủ tin cậy và có cơ chế rollback phù hợp.
-7. Thực hiện bài lab an toàn bằng **dữ liệu tổng hợp** để kiểm tra ngưỡng, false positive và nội dung một alert có thể hành động.
+1. Explain **anomaly-based detection** in **IDS/IPS** systems, distinguish it from signature-based detection, and understand why **anomalous does not mean malicious**.
+2. Identify network observation sources such as **packet capture, NetFlow/IPFIX, DNS logs, firewall logs, proxies, TLS metadata, and cloud flow logs**, and state the limitations of each.
+3. Design traffic baselines by **device, service, role, time window, and network zone**, avoiding invalid comparisons across distinct behavioral groups.
+4. Compute and interpret core metrics such as **rate, unique destinations, error ratio, z-score, median absolute deviation (MAD), percentiles**, and time-series alerts.
+5. Evaluate detection quality through **precision, recall, false-positive rate, detection latency**, label quality, and network behavior drift.
+6. Build a workflow of **detection → context verification → investigation → response → improvement**, enabling automated blocking only when confidence is high and rollback is ready.
+7. Conduct a safe lab using **synthetic data** to examine thresholds, false positives, and the contents of an actionable alert.
 
-## 1. Anomaly-based detection là gì?
+## 1. What Is Anomaly-Based Detection?
 
-Trong an ninh mạng, **anomaly-based detection** là cách nhận diện một quan sát hoặc chuỗi hành vi **khác biệt đáng kể so với trạng thái bình thường hoặc mô hình hành vi dự kiến**. Tùy thiết kế, hệ thống có thể dựa vào quy tắc thống kê, mô hình chuỗi thời gian, tập hợp đặc trưng, mô hình học máy hoặc sự kết hợp của nhiều tín hiệu.
+In network security, **anomaly-based detection** identifies an observation or sequence of behaviors that **deviates significantly from a normal state or expected behavioral model**. Depending on design, a system may rely on statistical rules, time-series models, feature sets, machine learning models, or a combination of signals.
 
-Ví dụ trong một hệ thống nội bộ:
+Examples in an internal environment:
 
-- Một máy trạm thường kết nối tới 20–60 địa chỉ đích trong mỗi 15 phút. Đột nhiên nó kết nối đến 480 đích.
-- Một dịch vụ DNS thường có tỷ lệ phản hồi `NXDOMAIN` thấp, nhưng trong một khoảng ngắn tỷ lệ tăng bất thường.
-- Một ứng dụng chỉ thực hiện truy vấn nội bộ, nhưng bất ngờ phát sinh lượng lớn dữ liệu đi ra Internet.
-- Một tài khoản quản trị thường dùng bastion trong giờ bảo trì, song xuất hiện nhiều phiên không đúng cửa sổ hoặc tới tài sản ngoài phạm vi.
+- A workstation normally connects to 20–60 destination addresses every 15 minutes. Suddenly it connects to 480 destinations.
+- A DNS service normally exhibits a low `NXDOMAIN` response ratio, yet over a brief interval the ratio spikes sharply.
+- An application normally makes only internal queries, but unexpectedly transmits a large volume of outbound data to the Internet.
+- An administrative account normally uses a bastion during maintenance windows, yet multiple sessions appear outside those windows or target out-of-scope assets.
 
-Những hiện tượng trên đều có thể là **dấu hiệu cần điều tra**. Chúng cũng có thể do thay đổi hợp lệ: rollout phần mềm, backup, kiểm thử định kỳ, sự cố DNS, failover, thay đổi mạng hoặc hoạt động của hệ thống giám sát. **Detector chỉ nêu bất thường theo dữ liệu nó quan sát được; analyst phải kiểm tra ngữ cảnh trước khi kết luận đây là hành vi độc hại.**
+All of these phenomena can be **signals worth investigating**. They can also stem from legitimate changes: software rollouts, backups, scheduled tests, DNS outages, failovers, network changes, or monitoring systems. **The detector only reports an anomaly based on the data it observes; an analyst must check context before concluding malicious intent.**
 
-Trong module `SECURITY_NETWORK_SECURITY`, anomaly-based detection là một lớp giám sát bổ trợ cho phân đoạn mạng, firewall, VPN, DNS security, quản lý truy cập, bảo mật Wi-Fi, cloud network và ứng phó sự cố. Nó giúp phát hiện hoạt động **không phù hợp với hành vi mong đợi** ngay cả khi chưa có chữ ký tấn công cụ thể.
+In the `SECURITY_NETWORK_SECURITY` module, anomaly-based detection complements network segmentation, firewalls, VPNs, DNS security, access management, Wi-Fi security, cloud networking, and incident response. It helps surface activities **inconsistent with expected behavior** even when no specific attack signature exists.
 
-### 1.1. Ba câu hỏi bắt buộc
+### 1.1. Three Mandatory Questions
 
-Trước khi dùng một detector, phải trả lời:
+Before deploying a detector, answer:
 
-1. **Bình thường theo ai và khi nào?** Theo một máy, nhóm máy, ứng dụng, zone hay toàn hệ thống; so trong cùng ca làm việc và cùng lịch vận hành?
-2. **Sai lệch ở đặc trưng nào?** Số đích, tỷ lệ lỗi, byte ra ngoài, tần suất kết nối, phân bố protocol, DNS response, hay chuỗi hành vi?
-3. **Bằng chứng nào giúp xác minh ý nghĩa an ninh?** Asset owner, change ticket, xác thực VPN, EDR, firewall policy, DNS logs, dữ liệu ở máy đích và lịch công việc?
+1. **Normal for whom and when?** For a single host, host group, application, zone, or entire system; compared within the same shift and operational schedule?
+2. **Deviation in which features?** Destination count, error ratio, outbound bytes, connection frequency, protocol distribution, DNS responses, or behavioral sequences?
+3. **What evidence verifies security significance?** Asset owner, change ticket, VPN authentication, EDR, firewall policy, DNS logs, destination host data, and work schedules?
 
-Không thể xây dựng mô hình hữu ích chỉ bằng tuyên bố “phát hiện mọi hành vi lạ”.
+A useful model cannot be built simply by claiming to "detect all strange behavior."
 
-## 2. Vị trí của anomaly detection trong IDS và IPS
+## 2. Role of Anomaly Detection in IDS and IPS
 
-**IDS** (*Intrusion Detection System*) chủ yếu **quan sát và phát cảnh báo**. **IPS** (*Intrusion Prevention System*) có khả năng **can thiệp hoặc chặn** lưu lượng theo chính sách. Anomaly detection là **phương pháp ra quyết định/phát hiện**, có thể được sử dụng trong cả hai.
+An **IDS** (*Intrusion Detection System*) primarily **observes and emits alerts**. An **IPS** (*Intrusion Prevention System*) can **intervene in or block** traffic per policy. Anomaly detection is a **decision/detection method** usable in either system.
 
-| Đặc điểm | Signature-based detection | Anomaly-based detection |
+| Characteristic | Signature-Based Detection | Anomaly-Based Detection |
 |---|---|---|
-| Cách phát hiện | Khớp đặc điểm/mẫu đã biết của traffic hoặc hành vi | So hành vi quan sát với baseline/mô hình |
-| Điểm mạnh | Dễ liên hệ một mẫu với quy tắc cụ thể; chính xác với mẫu đã mô tả tốt | Có thể nêu ra hành vi khác thường chưa có chữ ký |
-| Điểm yếu | Bỏ sót hành vi mới hoặc thay đổi hình thức, traffic mã hóa làm giảm khả năng quan sát | Nhạy với thay đổi hợp lệ; dễ sinh false positive nếu baseline sai |
-| Bằng chứng đầu ra | Rule ID, mẫu khớp, gói/phiên tương ứng | Đặc trưng lệch, điểm số, kỳ vọng, lịch sử và ngữ cảnh |
-| Dữ liệu thường dùng | Packet/protocol fields, signature, application metadata | Flow statistics, DNS behavior, time series, host/identity context |
-| Tác vụ thường phù hợp | Phát hiện mối đe dọa có dấu hiệu rõ | Tìm khác thường, ưu tiên điều tra và gợi ý threat hunting |
-| Rủi ro tự động chặn | Rule quá rộng hoặc chữ ký sai | Baseline trôi, legitimate burst bị xem là tấn công |
+| Detection approach | Matches known characteristics/patterns of traffic or behavior | Compares observed behavior to baseline/model |
+| Strengths | Easy to tie a pattern to a specific rule; accurate for well-described patterns | Can surface unusual behaviors lacking a signature |
+| Weaknesses | Misses novel or mutated behavior; encrypted traffic limits visibility | Sensitive to legitimate changes; prone to false positives if baselines are flawed |
+| Output evidence | Rule ID, matched pattern, corresponding packet/session | Deviating features, score, expectation, history, and context |
+| Typical data used | Packet/protocol fields, signatures, application metadata | Flow statistics, DNS behavior, time series, host/identity context |
+| Best-fit tasks | Detecting threats with clear indicators | Surfacing irregularities, prioritizing investigations, guiding threat hunting |
+| Auto-blocking risk | Overly broad rules or bad signatures | Baseline drift, legitimate bursts misclassified as attacks |
 
-**Không loại trừ nhau:** một hệ thống có thể kết hợp signature, anomaly, threat intelligence, phân tích giao thức và hành vi endpoint để tăng độ tin cậy. Sự đồng thuận của nhiều nguồn độc lập thường hữu ích hơn một điểm anomaly đơn lẻ.
+**Not mutually exclusive:** a system can combine signatures, anomalies, threat intelligence, protocol analysis, and endpoint behavior to raise confidence. Agreement across multiple independent sources is usually stronger than a single anomaly score.
 
-### 2.1. Passive IDS và inline IPS
+### 2.1. Passive IDS and Inline IPS
 
 ```text
-Passive NIDS (quan sát):
+Passive NIDS (observation):
 Client ---- Switch/Router ---- Server
                   |
                SPAN/TAP
                   |
                NIDS sensor ----> Alert/SIEM
 
-Inline IPS (có thể can thiệp):
+Inline IPS (can intervene):
 Client ---- [ IPS policy / detection / enforcement ] ---- Server
                          |
                     Alert + action
 ```
 
-- Với **SPAN/TAP**, sensor có thể quan sát bản sao traffic nhưng thông thường **không trực tiếp ngăn lưu lượng trên đường chính**. SPAN có thể mất gói khi quá tải; TAP cũng phải được thiết kế phù hợp băng thông và link.
-- Với **inline IPS**, việc tính toán anomaly và đưa quyết định có thể làm tăng latency hoặc tạo nguy cơ chặn nhầm. Cần tính công suất, giới hạn xử lý, timeout, hành vi khi sensor lỗi và phương án HA.
-- Cơ chế **fail-open/fail-closed** là quyết định kiến trúc của điểm thực thi: lỗi detection engine có khiến traffic được bypass, giữ policy cũ hay bị chặn? Không thể suy từ chữ “IPS” rằng sản phẩm luôn chọn một chế độ.
-- Một NIDS có thể gửi tín hiệu sang firewall/SOAR để cô lập tài sản, nhưng đó là **hành động của hệ thống phản ứng khác**, phải có phê duyệt, giới hạn và audit.
+- With **SPAN/TAP**, a sensor observes a copy of traffic and normally **cannot directly drop packets on the primary path**. SPAN may drop packets under overload; TAPs must also be sized for link speeds and bandwidth.
+- With an **inline IPS**, computing anomalies and making decisions can add latency or risk false blocking. Plan capacity, processing limits, timeouts, sensor failure behavior, and HA.
+- **Fail-open/fail-closed** is an architectural decision at the enforcement point: does a detection engine failure bypass inspection, retain prior policy, or block traffic? Never infer from the word "IPS" which mode a product chooses.
+- A NIDS can signal a firewall/SOAR platform to isolate an asset, but that is an **action of another response system**, requiring approvals, limits, and auditing.
 
-## 3. Quan sát ở đâu và lấy dữ liệu từ đâu?
+## 3. Where to Observe and Collect Data?
 
-Thiết kế detector bắt đầu từ **độ bao phủ mạng**. Một model chính xác trên dữ liệu thiếu có thể vẫn bỏ sót các tuyến quan trọng.
+Detector design begins with **network coverage**. An accurate model fed incomplete data will still miss critical paths.
 
 ```mermaid
 flowchart LR
-    A["Packets / TAP / SPAN"] --> F["Thu thập + chuẩn hóa"]
+    A["Packets / TAP / SPAN"] --> F["Collection + normalization"]
     B["NetFlow / IPFIX / cloud flow logs"] --> F
     C["DNS / proxy / firewall logs"] --> F
     D["VPN / IdP / asset inventory"] --> F
-    F --> Q["Kiểm tra chất lượng + đồng bộ thời gian"]
-    Q --> G["Feature theo entity + time window"]
+    F --> Q["Quality checks + time sync"]
+    Q --> G["Features by entity + time window"]
     G --> H["Baseline + scoring"]
-    H --> J{"Lệch bất thường?"}
-    J -- "Không" --> N["Lưu thống kê / học có kiểm soát"]
-    J -- "Có" --> K["Enrich + correlate + classify"]
+    H --> J{"Anomalous deviation?"}
+    J -- "No" --> N["Store stats / controlled learning"]
+    J -- "Yes" --> K["Enrich + correlate + classify"]
     K --> L["Alert / investigation"]
-    L --> M["Phản ứng được phê duyệt"]
+    L --> M["Approved response"]
     M --> P["Feedback + tuning"]
     P --> H
 ```
 
-### 3.1. Các nguồn telemetry
+### 3.1. Telemetry Sources
 
-| Nguồn | Thường chứa | Có thể phát hiện | Giới hạn |
+| Source | Typical Contents | What It Can Detect | Limitations |
 |---|---|---|---|
-| **PCAP/full packet** | Header và payload quan sát được | Giao thức, chuỗi kết nối, nội dung không mã hóa, retransmission | Tốn dung lượng; TLS/QUIC bảo vệ payload; lưu payload có rủi ro riêng tư |
-| **NetFlow/IPFIX** | IP nguồn/đích, port, protocol, byte/packet count, thời điểm flow và trường mở rộng tùy exporter | Flow burst, fan-out, egress volume, thay đổi dịch vụ | Sampling, active/inactive timeout, NAT và độ trễ export |
-| **Firewall/session logs** | Rule allow/deny, NAT, session, byte count, action, thời gian | Policy violations, deny spikes, thay đổi lưu lượng qua zone | Có thể chỉ log theo policy; session có thể tồn tại lâu |
-| **DNS resolver logs** | Query name/type, response code, client, timestamp | NXDOMAIN spike, tên miền mới, thay đổi truy vấn | DoH/DoT, cache và resolver ngoài làm giảm visibility |
-| **Proxy/HTTP gateway** | Host, method, path theo chính sách, response, user/session | Request anomalies, egress destinations, HTTP errors | Chỉ thấy lưu lượng đi qua proxy; path/query có thể nhạy cảm |
-| **TLS metadata** | Handshake/phiên, chứng thư, version, một số fingerprint tùy nguồn | Thay đổi đích, đặc điểm handshake, lưu lượng lạ | SNI có thể không có/được mã hóa; fingerprint dễ thay đổi, không chứng minh độc hại |
-| **VPN/ZTNA/IdP** | User, device, authentication, session, risk/posture | Truy cập trái thông lệ, liên hệ IP với principal | Định danh có thể bị chiếm quyền; không thấy mọi hành động |
-| **Cloud/VPC flow logs** | Flow records tại điểm quan sát do cloud hỗ trợ | East-west, north-south, workload egress | Có sampling/aggregation, không phải full packets |
-| **Endpoint/EDR logs** | Process, socket, binary, user, host event | Quy kết lưu lượng cho tiến trình, giải thích bất thường | Phụ thuộc agent, quyền và độ phủ thiết bị |
+| **PCAP/full packet** | Observable headers and payloads | Protocols, connection sequences, unencrypted content, retransmissions | Storage-heavy; TLS/QUIC protects payloads; storing payloads carries privacy risks |
+| **NetFlow/IPFIX** | Source/destination IP, ports, protocol, byte/packet counts, flow times, exporter extensions | Flow bursts, fan-out, egress volume, service changes | Sampling, active/inactive timeouts, NAT, and export lag |
+| **Firewall/session logs** | Allow/deny rules, NAT, sessions, byte counts, actions, timestamps | Policy violations, deny spikes, cross-zone volume shifts | May log selectively by policy; long-lived sessions |
+| **DNS resolver logs** | Query name/type, response code, client, timestamp | NXDOMAIN spikes, new domains, query shifts | DoH/DoT, caching, and external resolvers reduce visibility |
+| **Proxy/HTTP gateway** | Host, method, policy-allowed path, response, user/session | Request anomalies, egress destinations, HTTP errors | Sees only proxied traffic; paths/queries can be sensitive |
+| **TLS metadata** | Handshake/session details, certificates, versions, tool-derived fingerprints | Destination shifts, handshake traits, unusual traffic | SNI may be absent/encrypted; fingerprints change easily and do not prove malice |
+| **VPN/ZTNA/IdP** | User, device, authentication, session, risk/posture | Off-pattern access, linking IP to principal | Identities can be compromised; does not see all actions |
+| **Cloud/VPC flow logs** | Flow records at cloud-supported observation points | East-west, north-south, workload egress | Sampling/aggregation, not full packets |
+| **Endpoint/EDR logs** | Processes, sockets, binaries, users, host events | Attributes traffic to processes, explains anomalies | Depends on agent deployment, privileges, and device coverage |
 
-**Bằng chứng cấp mạng thường gắn với IP/flow, không tự gắn với con người.** NAT/PAT, shared proxy, DHCP và VPN tunnel khiến nhiều thiết bị hoặc người dùng chia sẻ địa chỉ. Khi cần truy vết, phải nối với lease, NAT mapping, session và IdP theo **cùng thời điểm**.
+**Network-level evidence maps to IPs/flows, not automatically to people.** NAT/PAT, shared proxies, DHCP, and VPN tunnels cause multiple devices or users to share addresses. For attribution, join DHCP leases, NAT mappings, sessions, and IdP records at the **exact same timestamp**.
 
-### 3.2. Định nghĩa đơn vị quan sát
+### 3.2. Defining the Unit of Observation
 
-Một detector thường làm việc trên một **cửa sổ thời gian** (*time window*) và một **thực thể** (*entity*):
+A detector typically operates over a **time window** and an **entity**:
 
 ```text
-entity   = (asset_id, zone, role) hoặc (workload_id, service_id)
+entity   = (asset_id, zone, role) or (workload_id, service_id)
 window   = [10:00:00, 10:15:00) UTC
 features = {
     flow_count,
@@ -130,217 +130,217 @@ features = {
 }
 ```
 
-Chọn cửa sổ quá ngắn khiến tín hiệu nhiễu và thiếu dữ liệu; quá dài làm che đỉnh bất thường và tăng thời gian phát hiện. Có thể dùng **nhiều độ dài** (1 phút, 5 phút, 15 phút, 1 giờ) theo mục tiêu detection.
+Windows that are too short produce noisy, sparse signals; windows that are too long smooth out spikes and delay detection. **Multiple window lengths** (1 minute, 5 minutes, 15 minutes, 1 hour) can be used depending on detection goals.
 
-Một flow có thể được exporter báo cáo **sau khi kết thúc** hoặc theo active timeout. Vì vậy timestamp của flow không nhất thiết là thời điểm collector nhận log; khi tổng hợp phải rõ dùng **event time** hay **ingestion time** và có xử lý dữ liệu đến muộn.
+A flow may be reported by an exporter **after ending** or upon active timeout. Thus, flow timestamps may differ from collector ingestion times; when aggregating, distinguish **event time** from **ingestion time** and handle late-arriving data.
 
-## 4. Chọn đặc trưng (features) có ý nghĩa an ninh
+## 4. Choosing Security-Meaningful Features
 
-Một đặc trưng tốt có **đơn vị rõ ràng**, được đo nhất quán và liên hệ với giả thuyết về hành vi mạng.
+A good feature has **clear units**, consistent measurement, and a link to a hypothesis about network behavior.
 
-| Đặc trưng | Cách đo cơ bản | Ví dụ gợi ý |
+| Feature | Basic Measurement | Illustrative Examples |
 |---|---|---|
-| **Flow rate** | Số flow được quan sát / phút hoặc cửa sổ | Tăng bất thường ở một host hoặc service |
-| **Unique destination count** | Số IP/port/hostname đích duy nhất theo cửa sổ | Một host kết nối tới nhiều đích hơn nền |
-| **Destination port diversity** | Số port đích hoặc phân bố port | Thay đổi hành vi sử dụng dịch vụ |
-| **Outbound/inbound byte ratio** | Byte egress chia ingress có xử lý mẫu số bằng 0 | Bất thường với ứng dụng vốn chủ yếu nhận dữ liệu |
-| **New external destinations** | Số đích chưa thấy trong khoảng baseline | Egress sang các hệ thống ít gặp |
-| **Connection failure ratio** | Kết nối thất bại hoặc bị từ chối / tổng quan sát | Tăng kết nối bị lỗi; cần chuẩn hóa cách đo |
-| **DNS NXDOMAIN ratio** | Số phản hồi NXDOMAIN / tổng phản hồi DNS theo loại nguồn | Lỗi DNS, cấu hình sai hoặc hành vi cần điều tra |
-| **DNS name novelty** | Tên/nhóm domain mới so với lịch sử | Ứng dụng mới, telemetry lạ hoặc hoạt động đáng ngờ |
-| **Protocol distribution** | Tỷ trọng TCP, UDP, ICMP, QUIC... | Bùng phát một loại traffic |
-| **East-west fan-out** | Số workload đích nội bộ / entity / cửa sổ | Di chuyển ngang hoặc tác vụ vận hành mới |
-| **Auth/session anomalies** | Tỷ lệ thất bại, phiên ngoài khung giờ, thay đổi device | Nghi vấn truy cập sai thông lệ |
+| **Flow rate** | Observed flows / minute or window | Unusual spike on a host or service |
+| **Unique destination count** | Distinct destination IPs/ports/hostnames per window | Host contacting far more destinations than baseline |
+| **Destination port diversity** | Count or distribution of destination ports | Shift in service usage behavior |
+| **Outbound/inbound byte ratio** | Egress bytes divided by ingress bytes handling zero denominators | Anomalous for applications that mainly consume data |
+| **New external destinations** | Destinations unseen during baseline period | Egress to rare external systems |
+| **Connection failure ratio** | Failed or rejected connections / total observed | Rise in failed connections; standardize measurement |
+| **DNS NXDOMAIN ratio** | NXDOMAIN responses / total DNS responses by source type | DNS failures, misconfigurations, or behavior to inspect |
+| **DNS name novelty** | New domains/groups compared to history | New app, unfamiliar telemetry, or suspicious activity |
+| **Protocol distribution** | Share of TCP, UDP, ICMP, QUIC, etc. | Sudden surge in a specific traffic type |
+| **East-west fan-out** | Distinct internal destination workloads / entity / window | Lateral movement or new operational job |
+| **Auth/session anomalies** | Failure rate, off-hours sessions, device changes | Suspected anomalous access |
 
-Đặc trưng cần gắn với **vai trò tài sản**. Ví dụ, DNS resolver, vulnerability scanner được cấp phép và web crawler nội bộ vốn có fan-out lớn; so chúng với laptop nhân viên sẽ sinh cảnh báo sai. Một máy chủ backup có egress/inbound ratio khác ứng dụng web hoặc máy in.
+Features must reflect **asset roles**. For example, DNS resolvers, authorized vulnerability scanners, and internal web crawlers naturally have high fan-out; comparing them to employee laptops triggers false alerts. A backup server has a different egress/inbound ratio than a web app or printer.
 
-### 4.1. Feature enrichment và nhãn tài sản
+### 4.1. Feature Enrichment and Asset Labels
 
-Để tăng tính giải thích, gắn thêm:
+To improve explainability, attach:
 
-- `asset_id`, zone, environment, owner, service role, độ quan trọng.
-- Cửa sổ vận hành, deployment/change ticket, lịch backup hoặc maintenance.
-- `internal/external` dựa trên phạm vi IP được quản lý; xử lý IPv4/IPv6 và NAT.
-- Tên ứng dụng, service account/workload identity, cloud tags hoặc Kubernetes metadata.
-- Policy firewall, ZTNA session, DNS view và resolver thực tế.
-- Chỉ số chất lượng telemetry: sample rate, packet loss, collector lag, missing fields.
+- `asset_id`, zone, environment, owner, service role, criticality.
+- Operating windows, deployment/change tickets, backup or maintenance schedules.
+- `internal/external` flags based on managed IP ranges; handle IPv4/IPv6 and NAT.
+- Application name, service account/workload identity, cloud tags, or Kubernetes metadata.
+- Firewall policy, ZTNA sessions, DNS views, and actual resolvers.
+- Telemetry quality indicators: sample rate, packet loss, collector lag, missing fields.
 
-**Đừng để feature chứa “tên được cho là tấn công” do analyst gán sau sự cố** rồi dùng để huấn luyện trên cùng dữ liệu cần đánh giá. Đó là một dạng *data leakage* dẫn đến kết quả kiểm thử quá lạc quan.
+**Do not include post-incident analyst labels like "suspected attack name" as features** and train on the same dataset being evaluated. That causes *data leakage* and overly optimistic test scores.
 
-## 5. Xây dựng baseline: “bình thường” không cố định
+## 5. Building Baselines: "Normal" Is Not Static
 
-**Baseline** là mô tả hành vi kỳ vọng trong điều kiện vận hành đã xác định. Baseline có thể là khoảng giá trị, phân phối thống kê, mô hình chuỗi thời gian hoặc tập hành vi của các nhóm tài sản tương đồng.
+A **baseline** describes expected behavior under defined operating conditions. It can be a value range, statistical distribution, time-series model, or behavioral profile of peer asset groups.
 
-### 5.1. Các chiều cần phân nhóm
+### 5.1. Grouping Dimensions
 
-| Chiều | Vì sao quan trọng? |
+| Dimension | Why It Matters |
 |---|---|
-| **Asset role** | DNS server, proxy, backup server và laptop có hành vi khác nhau |
-| **Day/night; weekday/weekend** | Nhiều dịch vụ thay đổi theo lịch làm việc |
-| **Seasonality/campaign** | Cuối tháng, cuối quý, cao điểm mua sắm hoặc kiểm thử định kỳ |
-| **Environment** | Production, staging, lab có tần suất thay đổi khác nhau |
-| **Network zone** | Internet edge, management, east-west và user egress có risk profile khác |
-| **Deployment/version** | Bản phát hành mới có thể thay endpoint và volume |
-| **Telemetry location** | Flow ở core switch khác flow ở cloud ingress hoặc NAT |
-| **Identity/posture** | Một service account và một nhân viên có chu kỳ sử dụng khác |
+| **Asset role** | DNS servers, proxies, backup servers, and laptops behave differently |
+| **Day/night; weekday/weekend** | Many services vary by work schedules |
+| **Seasonality/campaign** | Month-end, quarter-end, shopping peaks, or periodic testing |
+| **Environment** | Production, staging, and lab change at different frequencies |
+| **Network zone** | Internet edge, management, east-west, and user egress carry distinct risk profiles |
+| **Deployment/version** | New releases can alter endpoints and traffic volume |
+| **Telemetry location** | Core switch flows differ from cloud ingress or post-NAT flows |
+| **Identity/posture** | Service accounts and human employees follow different usage cycles |
 
-Ví dụ, detector số đích duy nhất theo **host 15 phút** có thể cần baseline riêng cho DNS resolver, còn máy trạm có baseline theo cùng nhóm vai trò và giờ trong ngày.
+For instance, a detector tracking unique destinations per **host per 15 minutes** may need a separate baseline for DNS resolvers, while workstations share baselines by role and time of day.
 
-### 5.2. Baseline học từ dữ liệu nào?
+### 5.2. What Data Builds a Baseline?
 
-Quy trình hợp lý:
+A sound process:
 
-1. Thu thập dữ liệu đủ thời gian để bao phủ chu kỳ chính (ngày, tuần, đợt triển khai).
-2. Kiểm tra **mất log, sampling, thay đổi exporter, timezone**, trùng record và burst hợp lệ.
-3. Loại hoặc đánh dấu giai đoạn **sự cố đã biết, kiểm thử stress, DDoS** trước khi xây baseline.
-4. Dùng baseline ban đầu có điều kiện và đánh giá trên một khoảng thời gian **khác**; không học và đánh giá bằng cùng dữ liệu rồi báo độ chính xác cao.
-5. Ghi `baseline_version`, nguồn dữ liệu, phạm vi áp dụng, cửa sổ đào tạo và người duyệt.
-6. Theo dõi **drift** và làm mới baseline bằng quy trình có giám sát, tránh “học luôn” hành vi tấn công kéo dài thành bình thường.
+1. Collect data long enough to cover main cycles (days, weeks, deployments).
+2. Check for **log loss, sampling, exporter changes, timezones**, duplicate records, and legitimate bursts.
+3. Exclude or tag **known incidents, stress tests, and DDoS events** before building baselines.
+4. Apply the initial baseline conditionally and evaluate on a **separate** time period; never train and evaluate on the same data and report high accuracy.
+5. Record `baseline_version`, data sources, applicability scope, training window, and approver.
+6. Monitor **drift** and refresh baselines under controlled review to avoid "learning" prolonged attack behavior as normal.
 
-Nếu hệ thống mới chưa có lịch sử, có thể dùng baseline từ nhóm tương tự hoặc ngưỡng bảo thủ trong giai đoạn **learning mode**. Cần ghi rõ độ tin cậy thấp hơn cho đến khi có đủ dữ liệu của chính hệ thống đó.
+If a new system lacks history, use a peer-group baseline or conservative thresholds during **learning mode**. Note lower confidence until sufficient history accumulates for that specific system.
 
-### 5.3. “Bình thường” có thể thay đổi hợp pháp
+### 5.3. "Normal" Can Change Legitimately
 
-Một dịch vụ triển khai region mới, dùng CDN mới, chuyển sang QUIC hoặc mở rộng node sẽ thay đổi lưu lượng. Cần ghép tín hiệu với **CMDB/IaC, change management, cloud inventory và lịch vận hành** để điều chỉnh baseline đúng lúc.
+Deploying a new region, switching CDNs, adopting QUIC, or scaling nodes alters traffic. Link signals with **CMDB/IaC, change management, cloud inventory, and operational schedules** to update baselines promptly.
 
-Hành động như whitelist vĩnh viễn một IP hoặc tắt detector sau vài false positive có thể tạo điểm mù. Tốt hơn là **suppress có điều kiện, theo thời gian và có người chịu trách nhiệm**.
+Permanently whitelisting an IP or disabling a detector after a few false positives creates blind spots. Prefer **conditional, time-bound suppression with clear ownership**.
 
-## 6. Các phương pháp phát hiện thống kê
+## 6. Statistical Detection Methods
 
-Không có mô hình duy nhất phù hợp mọi tín hiệu. Bắt đầu từ phương pháp **đơn giản, giải thích được** thường giúp vận hành tốt hơn trước khi dùng mô hình phức tạp.
+No single model fits every signal. Starting with **simple, explainable** methods is usually operationally stronger before adopting complex models.
 
-### 6.1. Ngưỡng tĩnh và tỷ lệ tăng
+### 6.1. Static Thresholds and Growth Ratios
 
-Ngưỡng dễ hiểu:
-
-```text
-alert nếu unique_destinations_15m > 200
-```
-
-Ưu điểm: rõ ràng, dễ kiểm thử, hiệu năng cao. Nhược điểm: không thích nghi với mỗi tài sản. Con số 200 có thể quá thấp cho DNS resolver nhưng quá cao cho một thiết bị IoT.
-
-Tỷ lệ tương đối:
+Simple threshold:
 
 ```text
-alert nếu current_count > 5 * baseline_median
+alert if unique_destinations_15m > 200
 ```
 
-Nên kết hợp **ngưỡng tuyệt đối nhỏ nhất** để tránh trường hợp baseline gần 0 dẫn đến alarm bởi thay đổi không đáng kể, đồng thời giới hạn trường hợp baseline=0.
+Pros: clear, testable, fast. Cons: fails to adapt per asset. 200 may be too low for a DNS resolver yet too high for an IoT device.
 
-### 6.2. Z-score
+Relative ratio:
 
-Với một đặc trưng có trung bình `μ` và độ lệch chuẩn `σ > 0` trong nhóm baseline phù hợp:
+```text
+alert if current_count > 5 * baseline_median
+```
+
+Pair with a **minimum absolute threshold** so near-zero baselines do not fire on trivial fluctuations, and handle `baseline=0` explicitly.
+
+### 6.2. Z-Score
+
+For a feature with mean `μ` and standard deviation `σ > 0` in the matching baseline group:
 
 ```text
 z = (x - μ) / σ
 ```
 
-Giá trị `z=3` nghĩa là quan sát cao hơn trung bình ba độ lệch chuẩn. Tuy nhiên, **z-score không tự tạo ra xác suất bị tấn công** và quy tắc “3 sigma” dựa trên giả định phân phối phù hợp. Lưu lượng mạng thường lệch, có đuôi dài, phụ thuộc theo thời gian và nhiều outlier.
+A `z=3` value means the observation lies three standard deviations above the mean. However, **z-score does not produce a probability of attack**, and the "3-sigma" rule assumes an appropriate distribution. Network traffic is typically skewed, heavy-tailed, time-dependent, and full of outliers.
 
-Không dùng z-score khi `σ=0` mà không có xử lý đặc biệt; một chuỗi hầu như bằng 0 có thể cần logic “không có trong baseline” hoặc ngưỡng tối thiểu riêng.
+Do not compute z-score when `σ=0` without special handling; an all-zero series may require "unseen-in-baseline" logic or a separate minimum floor.
 
-### 6.3. Median và MAD: ít nhạy với một số đỉnh lớn
+### 6.3. Median and MAD: Less Sensitive to Large Spikes
 
-Với dữ liệu nền `x₁, x₂, ... xₙ`:
+Given baseline data `x₁, x₂, ... xₙ`:
 
 ```text
-median = trung vị(x)
-MAD    = trung vị(|xᵢ - median|)
+median = median(x)
+MAD    = median(|xᵢ - median|)
 robust_z = 0.6745 * (x_current - median) / MAD
 ```
 
-Hệ số `0.6745` giúp chuẩn hóa gần đúng MAD cho phân phối chuẩn khi dùng đúng giả định; `MAD=0` cần xử lý riêng. Đây là **điểm số lệch chuẩn bền vững**, không phải xác suất sự cố.
+The factor `0.6745` scales MAD to approximate standard deviation under normal distribution assumptions; `MAD=0` requires separate handling. This is a **robust deviation score**, not an incident probability.
 
-Ví dụ một host có số đích duy nhất/15 phút trong chín khoảng quan sát bình thường:
+Suppose a host records these unique destinations/15 min across nine normal windows:
 
 ```text
 32, 34, 40, 44, 46, 38, 42, 44, 48
 
 median = 42
-độ lệch tuyệt đối so với 42:
+absolute deviations from 42:
 10, 8, 2, 2, 4, 4, 0, 2, 6
 MAD = 4
 
-Quan sát hiện tại: x = 180
+Current observation: x = 180
 robust_z = 0.6745 * (180 - 42) / 4 ≈ 23.27
 ```
 
-Kết quả cao cho thấy **khác mạnh so với chín cửa sổ nền này**. Chín mẫu quá ít để tự tin xem là baseline đầy đủ, và vẫn phải kiểm tra host có chạy backup/crawler hoặc kế hoạch thay đổi hợp lệ không. Chỉ số này giúp **ưu tiên kiểm tra**, không thể tự chứng minh port scan hoặc lateral movement.
+The high value indicates a **strong deviation from these nine baseline windows**. Nine samples are too few to constitute a complete baseline, and you must still verify whether the host ran a backup/crawler or approved change. This metric helps **prioritize inspection**, not prove port scanning or lateral movement on its own.
 
-### 6.4. Percentile, EWMA và mô hình mùa vụ
+### 6.4. Percentiles, EWMA, and Seasonal Models
 
-- **Percentile/quantile:** so `x` với ngưỡng P95/P99 từ các cửa sổ tương đồng. Dễ giải thích, nhưng ngưỡng P99 vẫn có thể sinh nhiều alert khi số entity/window rất lớn.
-- **EWMA (Exponentially Weighted Moving Average):** `m_t = α x_t + (1 - α) m_(t-1)` với `0 < α ≤ 1`; dùng để theo dõi xu hướng có trọng số cao hơn cho dữ liệu mới. Cần cơ chế phát hiện trước khi cập nhật nếu muốn tránh ô nhiễm baseline.
-- **Mô hình theo mùa:** có ngưỡng khác cho giờ/ngày/tuần, hoặc so với cùng khung thời gian của các chu kỳ trước.
-- **Change-point detection:** tìm thời điểm phân phối hành vi đổi rõ rệt, hữu ích khi một thay đổi kéo dài hơn một spike.
-- **Các tỷ lệ và đặc trưng kết hợp:** ví dụ byte egress tăng cùng số đích ngoài tổ chức và số lần deny; giảm cảnh báo từ chỉ một đặc trưng.
+- **Percentile/quantile:** compare `x` to P95/P99 thresholds from comparable windows. Easy to explain, though P99 can still generate high alert volumes across many entities/windows.
+- **EWMA (Exponentially Weighted Moving Average):** `m_t = α x_t + (1 - α) m_(t-1)` with `0 < α ≤ 1`; tracks trends while weighting recent data more heavily. Guard updates against anomalies to avoid baseline poisoning.
+- **Seasonal models:** apply distinct thresholds by hour/day/week, or compare against matching time slots from previous cycles.
+- **Change-point detection:** detects persistent shifts in behavioral distributions, useful when changes outlast a single spike.
+- **Ratios and composite features:** e.g., rising egress bytes combined with new external destinations and deny counts; reduces single-feature false alerts.
 
-### 6.5. Multivariate và machine learning
+### 6.5. Multivariate and Machine Learning Approaches
 
-Một detector **đa biến** đánh giá nhiều đặc trưng đồng thời, có thể thấy một tổ hợp lạ dù từng đặc trưng riêng chưa vượt ngưỡng. Các hướng thường gặp:
+A **multivariate** detector evaluates multiple features simultaneously, catching unusual combinations even if individual features stay below thresholds. Common techniques:
 
-| Phương pháp | Ý tưởng | Điểm cần chú ý |
+| Method | Idea | Key Caveats |
 |---|---|---|
-| Isolation Forest | Tìm điểm dễ bị tách trong không gian đặc trưng | Phải chọn dữ liệu huấn luyện và mức contamination; giải thích cần hỗ trợ |
-| Clustering/distance | So quan sát với nhóm hành vi thường gặp | Nhóm tài sản sai làm khoảng cách mất ý nghĩa |
-| Autoencoder | Học tái tạo dữ liệu thông thường; lỗi tái tạo cao được xem là bất thường | Cần giám sát overfitting và thay đổi baseline |
-| Sequence/time-series | Học thứ tự/tần suất sự kiện theo thời gian | Yêu cầu đồng bộ timestamp và dữ liệu đủ chu kỳ |
-| Supervised classifier | Dùng nhãn benign/malicious để dự đoán | Đây là **phân loại có giám sát**, không tự động là mô hình anomaly unsupervised |
+| Isolation Forest | Isolates points easily separated in feature space | Must choose training data and contamination rate; explainability needs support |
+| Clustering/distance | Compares observations to typical behavioral clusters | Poor asset grouping invalidates distances |
+| Autoencoder | Learns to reconstruct normal data; high reconstruction error flags anomalies | Monitor overfitting and baseline shifts |
+| Sequence/time-series | Learns event ordering/frequency over time | Requires synced timestamps and multi-cycle history |
+| Supervised classifier | Uses benign/malicious labels to predict classes | This is **supervised classification**, not automatically an unsupervised anomaly model |
 
-**Complexity ≠ security value.** Một mô hình có AUC cao trên bộ dữ liệu benchmark vẫn có thể tạo quá nhiều cảnh báo hoặc bỏ sót trong mạng thực vì sampling, drift, thay đổi tài sản và mất cân bằng lớp. Luôn đánh giá dựa trên môi trường triển khai.
+**Complexity ≠ security value.** A model achieving high AUC on a benchmark dataset can still flood or miss in a live network due to sampling, drift, asset churn, and class imbalance. Always evaluate in the target deployment environment.
 
-## 7. Ví dụ các loại bất thường trong mạng
+## 7. Examples of Network Anomalies
 
-| Tín hiệu | Giả thuyết an ninh | Giải thích hợp lệ có thể xảy ra | Dữ liệu đối chiếu |
+| Signal | Security Hypothesis | Possible Legitimate Explanation | Corroborating Data |
 |---|---|---|---|
-| Một host tăng mạnh số IP/port đích | Network discovery hoặc lateral movement | Vulnerability scan được phê duyệt, rollout/health checks | Change calendar, asset role, flow, EDR |
-| Đột ngột nhiều DNS NXDOMAIN | Truy vấn lỗi, thuật toán sinh tên, hành vi lạ | DNS outage, lỗi cấu hình, search suffix | Resolver health, tên truy vấn đã che nhạy cảm, ứng dụng |
-| Egress bytes tăng cao sang đích mới | Rò rỉ dữ liệu hoặc truyền bất thường | Backup, chuyển dữ liệu hợp lệ, đồng bộ vùng cloud | Asset owner, DLP, data inventory, proxy logs |
-| Nhiều TCP SYN không hoàn tất | Có thể scan, mất mạng hoặc volumetric pressure | Service outage, NAT/timeout, thay đổi LB | TCP flags, retransmissions, health của server |
-| Nhiều kết nối east-west ngoài phạm vi | Di chuyển ngang hoặc policy sai | Công cụ vận hành, discovery service, thay workload | Microsegmentation policy, service map, identity |
-| Tỷ lệ denied traffic tới management tăng | Thử truy cập quản trị trái chính sách | Agent cấu hình sai, dịch vụ quản lý cũ | Firewall rule, login attempts, bastion audit |
-| Một workload dùng protocol/port chưa từng thấy | Dịch vụ mới hoặc đường bypass | Deploy ứng dụng, migration/feature flag | IaC diff, deployment logs, protocol metadata |
-| DNS query dài/bất thường theo thời gian | Có thể có dữ liệu ẩn trong tên DNS | Hệ thống telemetry, truy vấn ứng dụng hợp lệ | DNS behavior baseline, host process, domain owner |
-| Dòng UDP lớn đột ngột | Có thể DDoS, phản xạ hoặc ứng dụng thời gian thực | Streaming/VoIP, chuyển protocol sang QUIC | IPFIX, UDP service, ingress rate, upstream DDoS logs |
+| Host sharply increases target IPs/ports | Network discovery or lateral movement | Approved vulnerability scan, rollout/health checks | Change calendar, asset role, flows, EDR |
+| Sudden spike in DNS NXDOMAIN | Malformed queries, DGA, unusual activity | DNS outage, misconfiguration, search suffixes | Resolver health, redacted query names, app logs |
+| High egress bytes to new destination | Data exfiltration or abnormal transfer | Backups, valid data transfer, cloud region sync | Asset owner, DLP, data inventory, proxy logs |
+| Many incomplete TCP SYNs | Potential scan, packet loss, or volumetric pressure | Service outage, NAT/timeout, LB change | TCP flags, retransmissions, server health |
+| High out-of-scope east-west connections | Lateral movement or misconfigured policy | Ops tools, service discovery, workload shift | Microsegmentation policy, service map, identity |
+| Rising denied traffic to management | Unauthorized admin access attempts | Misconfigured agent, legacy management tool | Firewall rules, login attempts, bastion audit |
+| Workload uses unseen protocol/port | New service or bypass path | App deployment, migration/feature flag | IaC diff, deployment logs, protocol metadata |
+| Long/unusual DNS queries over time | Potential hidden data in DNS names | Telemetry systems, valid app queries | DNS behavior baseline, host process, domain owner |
+| Sudden large UDP streams | Potential DDoS, reflection, or real-time app | Streaming/VoIP, shift to QUIC | IPFIX, UDP services, ingress rate, upstream DDoS logs |
 
-Các hàng trên **không phải chữ ký kết luận tấn công**. Đặc biệt, những đặc trưng có tên như `DNS tunneling` hoặc `exfiltration` cần thêm bằng chứng về dữ liệu, tiến trình, địa chỉ đích hoặc chính sách trước khi gắn nhãn incident.
+These rows are **not signatures proving an attack**. In particular, features labeled `DNS tunneling` or `exfiltration` need corroborating payload, process, destination, or policy evidence before declaring an incident.
 
-### 7.1. Kết hợp nhiều nguồn bằng giả thuyết rõ ràng
+### 7.1. Combining Multiple Sources with Clear Hypotheses
 
-Ví dụ một cảnh báo fan-out nội bộ:
+Example internal fan-out alert:
 
 ```text
-Đã quan sát:
+Observed:
   host = workstation-024
-  window = 15 phút
+  window = 15 minutes
   unique_internal_destinations = 180
   baseline_median = 42
   baseline_MAD = 4
   source = IPFIX exporter-01
 
-Ngữ cảnh bổ sung:
-  asset_role = nhân viên văn phòng
+Additional context:
+  asset_role = office employee
   no approved maintenance ticket
   firewall denies to admin subnet increased
   EDR records unusual network activity from a process
 
-Đánh giá ban đầu:
+Initial assessment:
   Potential unauthorized discovery or misconfigured software
-  -> cần triage, kiểm tra tiến trình và xác minh owner
+  -> requires triage, process check, and owner verification
 ```
 
-Nếu không có các ngữ cảnh bổ sung, alert chỉ nên mô tả “fan-out cao” thay vì khẳng định “đang bị tấn công”.
+Without corroborating context, the alert should only state "high fan-out" rather than claiming "under attack."
 
-## 8. Hiểu false positive, false negative và base rate
+## 8. Understanding False Positives, False Negatives, and Base Rate
 
-Một hệ thống phát hiện bất thường không thể được đánh giá bằng **số cảnh báo tạo ra**. Cần dùng nhãn và tiêu chí rõ ràng.
+An anomaly detection system cannot be evaluated by **how many alerts it produces**. Clear labels and criteria are required.
 
-| | Thực tế có sự kiện đáng phát hiện | Thực tế không có sự kiện đáng phát hiện |
+| | Ground Truth: Event Worth Detecting | Ground Truth: No Event Worth Detecting |
 |---|---|---|
-| **Hệ thống cảnh báo** | **TP** (True Positive) | **FP** (False Positive) |
-| **Hệ thống không cảnh báo** | **FN** (False Negative) | **TN** (True Negative) |
+| **System Alerts** | **TP** (True Positive) | **FP** (False Positive) |
+| **System Does Not Alert** | **FN** (False Negative) | **TN** (True Negative) |
 
-Một số chỉ số:
+Metrics:
 
 ```text
 Precision = TP / (TP + FP)
@@ -350,47 +350,47 @@ Specificity = TN / (TN + FP)
 F1 = 2 * Precision * Recall / (Precision + Recall)
 ```
 
-Các chỉ số cần thống nhất **đơn vị**: packet, flow, window, alert, entity hay incident. Nếu nhiều cửa sổ liên tiếp của một sự cố được tính thành nhiều TP, kết quả có thể bị thổi phồng.
+Metrics must use a consistent **unit**: packet, flow, window, alert, entity, or incident. Counting consecutive windows of a single incident as multiple TPs inflates results.
 
-### 8.1. Ví dụ khi tỷ lệ sự kiện thật rất thấp
+### 8.1. Example When True Event Rate Is Very Low
 
-Trong **10.000 cửa sổ** có 50 cửa sổ thật sự liên quan một hành vi cần phát hiện. Detector phát 100 cảnh báo:
+Out of **10,000 windows**, 50 truly involve behavior requiring detection. The detector emits 100 alerts:
 
-| Kết quả | Số cửa sổ |
+| Outcome | Window Count |
 |---|---:|
 | TP | 30 |
 | FP | 70 |
 | FN | 20 |
-| TN | 9.880 |
+| TN | 9,880 |
 
 ```text
 Precision = 30 / 100 = 30%
 Recall    = 30 / 50  = 60%
-FPR       = 70 / 9.950 ≈ 0,70%
-Accuracy  = (30 + 9.880) / 10.000 = 99,1%
+FPR       = 70 / 9,950 ≈ 0.70%
+Accuracy  = (30 + 9,880) / 10,000 = 99.1%
 ```
 
-**Accuracy 99,1% có vẻ cao**, nhưng bảy trong mười cảnh báo vẫn là false positive. Khi các sự kiện cần phát hiện hiếm, **precision và chi phí triage** thường quan trọng hơn accuracy.
+**99.1% accuracy sounds high**, yet seven out of ten alerts are false positives. When target events are rare, **precision and triage cost** usually matter more than accuracy.
 
-Nếu giảm ngưỡng để tăng recall, số FP có thể tăng nhanh. Nếu tăng ngưỡng để giảm FP, có thể bỏ sót sự kiện nhỏ hoặc tiến triển chậm. Cần chọn ngưỡng theo **mục tiêu detection, mức tác động, khả năng xử lý alert của SOC và rủi ro bỏ sót**.
+Lowering thresholds to raise recall can cause FPs to surge. Raising thresholds to cut FPs may miss small or slow-moving events. Choose thresholds based on **detection goals, impact, SOC triage capacity, and risk of misses**.
 
-### 8.2. Các thước đo vận hành khác
+### 8.2. Other Operational Metrics
 
-- **Time to detect:** thời gian từ sự kiện/điểm bất thường đến khi tạo alert, có xét telemetry delay.
-- **Time to triage / investigate:** analyst có đủ ngữ cảnh để quyết định nhanh không.
-- **Alert volume:** số alert/entity/ngày; có bao nhiêu alert trùng hoặc lặp?
-- **Coverage:** phần trăm tài sản/zone được thu thập đủ dữ liệu.
-- **Data quality:** tỷ lệ thiếu field, sample rate, mất gói/log, độ trễ ingest.
-- **Precision theo mức độ và nhóm tài sản:** detector có tốt ở workstation nhưng kém ở DNS server không?
-- **Drift và stability:** hiệu quả thay đổi thế nào sau deploy, thay telemetry hoặc mùa vụ?
+- **Time to detect:** elapsed time from event/anomaly to alert creation, accounting for telemetry delay.
+- **Time to triage / investigate:** whether analysts receive sufficient context for fast decisions.
+- **Alert volume:** alerts/entity/day; how many are duplicates or repeats?
+- **Coverage:** percentage of assets/zones collecting adequate data.
+- **Data quality:** missing field rate, sample rate, packet/log loss, ingest lag.
+- **Precision by severity and asset group:** does the detector perform well on workstations yet poorly on DNS servers?
+- **Drift and stability:** how performance shifts after deployments, telemetry changes, or seasonal peaks?
 
-Cần lưu **khả năng xác minh nhãn**: kết luận “benign” chỉ vì không có người phản hồi alert không đủ để coi là TN. Dữ liệu “unknown” nên được xử lý riêng trong đánh giá.
+Note **label verification limits**: assuming "benign" just because nobody acted on an alert does not qualify it as a TN. Handle "unknown" labels separately during evaluation.
 
-## 9. Xây dựng cảnh báo có thể hành động
+## 9. Building Actionable Alerts
 
-Một cảnh báo chất lượng cần trả lời: **điều gì vượt kỳ vọng, bằng chứng cụ thể ở đâu, mức tin cậy thế nào, cần điều tra gì tiếp theo?**
+A quality alert must answer: **what exceeded expectations, where is the exact evidence, how confident is it, and what should be investigated next?**
 
-### 9.1. Ví dụ sự kiện JSON minh họa
+### 9.1. Illustrative JSON Event Example
 
 ```json
 {
@@ -422,99 +422,99 @@ Một cảnh báo chất lượng cần trả lời: **điều gì vượt kỳ 
 }
 ```
 
-Đây là **dữ liệu giả định**. Trường `severity=medium` là quyết định nội bộ cần được định nghĩa bằng bảng mức độ, không thể suy ra trực tiếp từ score. Giá trị `data_quality=complete_for_window` cũng cần có kiểm tra thực tế; **không tự coi dữ liệu đầy đủ** chỉ vì collector có vài record.
+This is **hypothetical data**. The `severity=medium` field is an internal policy decision requiring a defined severity rubric, not something derived directly from the score. Likewise, `data_quality=complete_for_window` requires real checks; **never assume completeness** merely because a collector received some records.
 
-### 9.2. Chấm mức ưu tiên
+### 9.2. Priority Scoring
 
-Có thể kết hợp ba lớp:
+Combine three layers:
 
-1. **Độ bất thường:** mức lệch khỏi baseline, thời gian duy trì, số đặc trưng vượt ngưỡng.
-2. **Mức quan trọng của tài sản:** production, management plane, dữ liệu nhạy cảm, identity infrastructure.
-3. **Bằng chứng bảo mật bổ sung:** firewall deny, EDR, threat intelligence có độ tin cậy, IdP anomaly, chính sách segmentation.
+1. **Anomaly magnitude:** deviation from baseline, persistence over time, number of features exceeding thresholds.
+2. **Asset criticality:** production, management plane, sensitive data, identity infrastructure.
+3. **Corroborating security evidence:** firewall denies, EDR, reliable threat intel, IdP anomalies, segmentation policies.
 
-Ví dụ, một DNS resolver vừa nâng cấp có spike rất lớn nhưng nằm trong maintenance window có thể ưu tiên thấp hơn một máy user kết nối bất thường tới management subnet kèm nhiều đăng nhập thất bại.
+For example, a newly upgraded DNS resolver exhibiting a large spike during a maintenance window may receive lower priority than a user machine making unusual connections to the management subnet alongside multiple failed logins.
 
-**Không nhân score rồi kết luận xác suất bị xâm nhập** nếu mô hình chưa được hiệu chỉnh xác suất và đánh giá bằng nhãn tin cậy.
+**Do not multiply scores and claim an intrusion probability** unless the model has been calibrated and validated against reliable labels.
 
-## 10. Từ anomaly detection sang IPS response
+## 10. From Anomaly Detection to IPS Response
 
-Ở bước đầu, nhiều quy tắc anomaly nên chạy trong **detect-only mode** để thu thập baseline, hiểu FP và kiểm tra ảnh hưởng. Tự động chặn cần thận trọng hơn vì quyết định sai có thể tạo outage.
+Initially, many anomaly rules should run in **detect-only mode** to collect baselines, understand FPs, and measure impact. Automated blocking demands extra caution because bad decisions can trigger outages.
 
-| Mức phản ứng | Ví dụ | Điều kiện thường cần |
+| Response Tier | Example | Typically Required Conditions |
 |---|---|---|
-| **Quan sát/ghi log** | Ghi score và feature theo time window | Thu thập đủ, không tạo lượng log vô hạn |
-| **Cảnh báo/ticket** | SIEM phát alert cho SOC | Có evidence, owner, severity và rule version |
-| **Tăng xác minh** | Yêu cầu reauthentication, tăng log hoặc lấy thêm telemetry | Đảm bảo quyền riêng tư và giới hạn hiệu năng |
-| **Rate limit có kiểm soát** | Hạn chế một luồng/nguồn theo policy | Ngưỡng thử nghiệm, thời hạn, rollback |
-| **Chặn một đường cụ thể** | Firewall deny flow hoặc đích đã xác nhận | Nhiều tín hiệu độc lập, định danh đáng tin, phê duyệt khi cần |
-| **Cô lập thiết bị** | NAC/EDR chuyển endpoint sang quarantine | Bằng chứng đủ mạnh, quy trình phục hồi và giảm tác động |
-| **Điều tra thủ công** | Analyst kiểm tra PCAP, process, DNS, flow và ticket | Hành vi mơ hồ hoặc ảnh hưởng chặn cao |
+| **Observe/log** | Record scores and features per time window | Sufficient collection without unbounded log growth |
+| **Alert/ticket** | SIEM emits alert to SOC | Evidence, owner, severity, and rule version present |
+| **Increase verification** | Prompt reauthentication, raise logging, or gather extra telemetry | Respect privacy and performance limits |
+| **Controlled rate limit** | Throttle a specific flow/source per policy | Tested thresholds, TTL, rollback |
+| **Block specific path** | Firewall denies verified flow or destination | Multiple independent signals, reliable identity, approval if needed |
+| **Isolate device** | NAC/EDR quarantines endpoint | Strong evidence, recovery process, impact mitigation |
+| **Manual investigation** | Analyst checks PCAP, processes, DNS, flows, and tickets | Ambiguous behavior or high blocking impact |
 
-Các nguyên tắc phản ứng:
+Response principles:
 
-- **Giới hạn phạm vi**: chặn đúng entity/đường luồng thay vì cả subnet nếu không cần.
-- **Giới hạn thời gian**: block/quarantine có TTL và điều kiện gỡ.
-- **Revalidation**: kiểm tra lại entity mapping, NAT/VPN session, policy và thời gian.
-- **Audit**: lưu ai/hệ thống nào quyết định chặn, tín hiệu, rule, trạng thái thực thi và ảnh hưởng.
-- **Rollback**: có phương án phục hồi nếu xác minh là false positive.
-- **Không dựa duy nhất vào IP nguồn** khi có NAT, CGNAT, proxy hoặc shared egress.
-- **Bảo vệ dịch vụ thiết yếu**: DNS, IdP, NTP, logging và management plane cần runbook riêng để tránh detector tự làm hỏng khả năng vận hành.
+- **Scope tightly:** block the specific entity/path rather than an entire subnet unless necessary.
+- **Time-bound actions:** give blocks/quarantines a TTL and release condition.
+- **Revalidate:** re-check entity mapping, NAT/VPN sessions, policies, and timestamps.
+- **Audit:** record which person/system initiated the block, signals, rules, execution state, and impact.
+- **Rollback:** maintain recovery steps if verified as a false positive.
+- **Never rely solely on source IP** when NAT, CGNAT, proxies, or shared egress are present.
+- **Protect critical infrastructure:** DNS, IdP, NTP, logging, and the management plane need dedicated runbooks so detectors never break core operations.
 
-### 10.1. Khi nào IDS hữu ích hơn auto-block?
+### 10.1. When Is IDS More Useful Than Auto-Blocking?
 
-Một anomaly như “nhiều DNS NXDOMAIN” có thể đến từ lỗi ứng dụng và không nhất thiết cần IPS chặn toàn bộ client. Tốt hơn là alert, kiểm tra DNS resolver, process, thay đổi deployment và lịch sử. Với **xâm nhập có độ tin cậy cao từ nhiều nguồn**, hệ thống có thể chủ động chặn đường cụ thể theo chính sách đã duyệt.
+An anomaly like "high DNS NXDOMAIN" may stem from an application bug and does not warrant an IPS blocking all clients. It is better to alert and inspect the DNS resolver, processes, recent deployments, and history. For **high-confidence intrusions corroborated by multiple sources**, the system can actively block the specific path under approved policy.
 
-**Mục tiêu là giảm rủi ro toàn hệ thống**, không phải tạo số lượng block lớn nhất.
+**The goal is reducing systemic risk**, not maximizing the number of blocks.
 
-## 11. Triển khai thực tế: data quality, drift và chống bị lừa
+## 11. Practical Deployment: Data Quality, Drift, and Evasion Resistance
 
-### 11.1. Các nguyên nhân làm detector đo sai
+### 11.1. Causes of Inaccurate Detector Measurements
 
-| Vấn đề | Hệ quả | Cách xử lý |
+| Issue | Consequence | Mitigation |
 |---|---|---|
-| SPAN oversubscription/drop | Thiếu flow/gói, rate bị thấp hơn thực tế | Đo packet loss, cải thiện sensor placement và capacity |
-| IPFIX sampling thay đổi | Không thể so volume của hai giai đoạn trực tiếp | Ghi sample rate, chuẩn hóa phù hợp và chia baseline |
-| NetFlow export delay | Spike đến muộn; cửa sổ bị phân loại sai | Dùng event time, watermarks và xử lý late data |
-| NAT/PAT | Nhiều user bị gộp chung một IP | Mapping theo thời điểm, asset/session identity |
-| Autoscaling/cloud ephemeral IP | Workload thay đổi IP thường xuyên | Workload/service identity, cloud tags và pod metadata |
-| Encrypted DNS/QUIC/TLS | Mất payload hoặc hostname trong đường quan sát | Dùng metadata hợp lệ, logs ở endpoint/resolver/identity khi được phép |
-| Planned backup/deploy | Burst hợp lệ bị báo độc hại | Chương trình change enrichment và suppression có thời hạn |
-| Timezone/clock drift | Correlation sai | UTC, NTP, đo clock drift và ingestion lag |
-| Low-volume entity | Ratio biến động mạnh vì mẫu ít | Điều kiện số lượng tối thiểu, nhóm tài sản và confidence thấp |
-| Đào tạo trên giai đoạn tấn công | Baseline hấp thụ hành vi xấu | Gắn nhãn sự cố, loại khỏi train, review quá trình cập nhật |
-| Detector chạy cùng host bị chiếm | Telemetry có thể bị xóa/sửa | Collector và log archive tách quyền, kiểm tra missing telemetry |
+| SPAN oversubscription/drops | Missing flows/packets, artificially low rates | Measure packet loss, improve sensor placement and capacity |
+| IPFIX sampling changes | Cannot directly compare volumes across periods | Record sample rate, normalize properly, split baselines |
+| NetFlow export delay | Spikes arrive late; windows misclassified | Use event time, watermarks, and late-data handling |
+| NAT/PAT | Multiple users merged under one IP | Time-aligned mapping, asset/session identity |
+| Autoscaling/cloud ephemeral IPs | Workloads change IPs frequently | Workload/service identity, cloud tags, and pod metadata |
+| Encrypted DNS/QUIC/TLS | Loss of payload or hostname in network path | Use valid metadata and endpoint/resolver/identity logs where allowed |
+| Planned backup/deploy | Legitimate bursts flagged malicious | Change enrichment and time-bound suppression |
+| Timezone/clock drift | Broken correlation | UTC, NTP, measure clock drift and ingestion lag |
+| Low-volume entities | Ratios swing wildly on small sample counts | Minimum count floors, asset grouping, low-confidence tags |
+| Training during an attack period | Baseline absorbs malicious behavior | Label incidents, exclude from training, review updates |
+| Detector on a compromised host | Telemetry can be deleted/altered | Separate collector/archive permissions, alert on missing telemetry |
 
-### 11.2. Concept drift và data drift
+### 11.2. Concept Drift and Data Drift
 
-- **Data drift:** phân phối input thay đổi, ví dụ traffic chuyển từ TCP sang QUIC hoặc DNS sang một resolver mới.
-- **Concept drift:** mối quan hệ giữa tín hiệu và nhãn/ý nghĩa cần phát hiện thay đổi, ví dụ một hành vi trước đây đáng ngờ trở thành tác vụ được duyệt hoặc chiến thuật tấn công thay đổi.
+- **Data drift:** input distributions change, e.g., traffic shifts from TCP to QUIC or DNS moves to a new resolver.
+- **Concept drift:** the relationship between signals and labels/meaning shifts, e.g., a previously suspicious behavior becomes an approved job or attacker tactics change.
 
-Hai dạng drift không giống nhau. Nếu một host tăng egress do backup mới, thống kê thay đổi nhưng chưa chắc threat landscape thay đổi. Phải kiểm tra **nguyên nhân** và cập nhật baseline qua change control; tránh tự động lấy mọi spike làm chuẩn.
+These two drifts differ. If a host increases egress due to a new backup, statistics change without necessarily changing the threat landscape. Investigate the **root cause** and update baselines via change control; never automatically adopt every spike as normal.
 
-### 11.3. Detector cũng có thể bị thao túng
+### 11.3. Detectors Can Also Be Manipulated
 
-Kẻ tấn công có thể cố **hòa vào traffic bình thường**, chia nhỏ hoạt động theo thời gian, thay đổi đích hoặc tạo nhiễu để detector mất tập trung. Mô hình học tự động không giám sát có nguy cơ **bị ô nhiễm baseline** khi dữ liệu bất thường kéo dài.
+Attackers may attempt to **blend into normal traffic**, space activities out over time, rotate targets, or generate noise to distract detectors. Unsupervised auto-learning models risk **baseline poisoning** if anomalous behavior persists long enough.
 
-Các phòng vệ ở mức hệ thống:
+System-level defenses:
 
-1. Giữ **policy cứng** cho điều không được phép (ví dụ guest không bao giờ tới management) ngoài mô hình anomaly.
-2. Kết hợp feature từ **nhiều nguồn độc lập** và cảnh báo khi một nguồn biến mất.
-3. Đặt giới hạn cho việc cập nhật baseline, kiểm tra mẫu mới và giữ phiên bản có thể rollback.
-4. Dùng detection theo nhiều cửa sổ và mô hình tài sản riêng để giảm sự phụ thuộc một thống kê.
-5. Kiểm thử bằng các kịch bản lành tính, dữ liệu sự cố đã được làm sạch và dữ liệu holdout theo thời gian.
-6. Theo dõi alert fatigue, false positive và dấu hiệu thay đổi mẫu hành vi kéo dài.
+1. Maintain **hard policies** for forbidden paths (e.g., guest never reaches management) outside anomaly models.
+2. Combine features from **multiple independent sources** and alert if any source disappears.
+3. Bound baseline updates, validate new samples, and maintain rollback-ready versions.
+4. Use multi-window detection and asset-specific models to reduce dependence on one statistic.
+5. Test with benign scenarios, sanitized incident data, and time-based holdout datasets.
+6. Monitor alert fatigue, false positives, and signs of prolonged behavioral shifts.
 
-**Anomaly detection không thay thế firewall/segmentation, xác thực mạnh, patching hoặc hardening.** Nó là một lớp phòng vệ bổ sung giúp tìm những điều cần xem xét.
+**Anomaly detection does not replace firewalls/segmentation, strong authentication, patching, or hardening.** It is an added defense layer highlighting what warrants review.
 
-## 12. Lab an toàn: phát hiện fan-out bất thường từ dữ liệu tổng hợp
+## 12. Safe Lab: Detecting Anomalous Fan-Out from Synthetic Data
 
-Bài thực hành sử dụng dữ liệu mô phỏng; không cần quét, tạo lưu lượng bất thường trên mạng thực hoặc khai thác bất kỳ dịch vụ nào.
+This lab uses simulated data; there is no need to scan, generate anomalous traffic on live networks, or exploit any service.
 
-### 12.1. Kịch bản và dữ liệu
+### 12.1. Scenario and Data
 
-Ta theo dõi `unique_internal_destination_ips` của một workstation trong các cửa sổ 15 phút. Dữ liệu lịch sử **chỉ nhằm trình diễn phép tính**:
+We monitor `unique_internal_destination_ips` for a workstation over 15-minute windows. Historical values **solely for demonstrating the calculation**:
 
-| Cửa sổ | Số IP đích nội bộ duy nhất | Ghi chú |
+| Window | Unique Internal Destination IPs | Notes |
 |---|---:|---|
 | T1 | 32 | Baseline |
 | T2 | 34 | Baseline |
@@ -525,13 +525,13 @@ Ta theo dõi `unique_internal_destination_ips` của một workstation trong cá
 | T7 | 42 | Baseline |
 | T8 | 44 | Baseline |
 | T9 | 48 | Baseline |
-| T10 | 180 | Cửa sổ cần xem xét |
+| T10 | 180 | Window under review |
 
-Từ T1–T9, median=42 và MAD=4. Tại T10, robust z-score≈23,27. Ta thử một ngưỡng **min count > 80 và robust z > 5** để minh họa. Ngưỡng này chỉ là **giả định trong lab**, không phải giá trị khuyến nghị cho toàn mạng.
+From T1–T9, median=42 and MAD=4. At T10, robust z-score≈23.27. We test an illustrative threshold of **min count > 80 and robust z > 5**. This threshold is **hypothetical for the lab**, not a recommended network-wide value.
 
-### 12.2. Mã Python tính điểm từ danh sách mô phỏng
+### 12.2. Python Code to Score a Simulated List
 
-Đoạn code chỉ làm phép tính trên số cố định, **không gửi packet, không truy cập mạng**:
+The code only runs arithmetic on fixed numbers—**no packets sent, no network access**:
 
 ```python
 from statistics import median
@@ -543,7 +543,7 @@ center = median(baseline)
 mad = median(abs(v - center) for v in baseline)
 
 if mad == 0:
-    # Không chia cho 0; đưa qua nhánh xử lý baseline ít biến động.
+    # Avoid division by 0; route to low-variance baseline handling.
     print("Insufficient baseline variation; review separately")
 else:
     score = 0.6745 * (observed - center) / mad
@@ -553,137 +553,137 @@ else:
     print(f"anomaly_alert={alert}")
 ```
 
-**Kết quả kỳ vọng:**
+**Expected output:**
 
 ```text
 median=42, MAD=4, robust_z=23.27
 anomaly_alert=True
 ```
 
-Mã trên **chưa** có mùa vụ, độ phủ dữ liệu, ngưỡng học từ validation set, mức ý nghĩa thống kê hay tương quan sự cố. Mục đích là giúp người học hiểu cách detector đơn giản chuyển một đặc trưng thành alert.
+This snippet does **not** incorporate seasonality, data coverage, validation-set threshold tuning, statistical significance, or incident correlation. Its goal is to show how a simple detector turns a feature into an alert.
 
-### 12.3. Từ điểm anomaly đến điều tra
+### 12.3. From Anomaly Score to Investigation
 
-Giả sử chính T10 có một lịch kiểm thử tài sản được phê duyệt. Khi đối chiếu:
+Suppose an approved asset inventory scan ran during T10. Upon correlation:
 
-- `change_ticket` cho phép chạy chương trình kiểm kê trong 10:00–10:15.
-- `asset_owner` xác nhận công cụ vận hành chạy trên workstation do nhóm họ quản lý.
-- `firewall logs` chỉ thấy traffic tới các đích đã được duyệt.
-- `EDR` ghi tiến trình đã ký được triển khai hợp lệ.
+- `change_ticket` authorizes running the inventory job from 10:00–10:15.
+- `asset_owner` confirms the operations tool ran on the workstation managed by their team.
+- `firewall logs` show traffic only to approved targets.
+- `EDR` records a signed binary legitimately deployed.
 
-Kết quả điều tra có thể là **false positive về mặt an ninh**, dù chỉ số thống kê đúng là bất thường. Hệ thống nên **ghi nhãn nguyên nhân** và cân nhắc suppression theo **ticket + entity + thời hạn**, không tắt detector cho mọi lần sau.
+The investigation outcome is a **security false positive**, even though the statistical metric correctly identified an anomaly. The system should **label the root cause** and consider suppressing by **ticket + entity + expiration**, rather than disabling the detector permanently.
 
-Ở một trường hợp khác, không có ticket, nhiều firewall deny tới management zone và EDR cảnh báo tiến trình lạ. Khi đó cần escalations và triage theo quy trình, vẫn không tự kết luận từ duy nhất giá trị 180.
+In an alternative scenario, there is no ticket, firewall denies to the management zone spike, and EDR flags an unknown process. That requires escalation and procedural triage, still without jumping to conclusions from the number 180 alone.
 
-### 12.4. Ma trận nghiệm thu đề xuất
+### 12.4. Recommended Acceptance Test Matrix
 
-| Test case | Dữ liệu đầu vào | Hành vi mong đợi |
+| Test Case | Input Data | Expected Behavior |
 |---|---|---|
-| Bình thường trong baseline | Fan-out 35–50, không có tín hiệu khác | Không cảnh báo |
-| Spike lớn với dữ liệu đầy đủ | 180 đích, baseline median=42 MAD=4 | Có anomaly alert với feature và score |
-| Spike có maintenance được duyệt | Cùng mức spike nhưng có change ticket phù hợp | Alert được enrich; có thể giảm ưu tiên/suppress có thời hạn |
-| Nguồn IPFIX mất 50% record | Coverage thấp hoặc sample rate thay đổi | Gắn nhãn data-quality, không tuyên bố “traffic bình thường” |
-| Baseline MAD=0 | Tất cả cửa sổ nền bằng nhau | Không chia cho 0; dùng logic fallback có kiểm thử |
-| Tăng dần nhiều ngày | Egress tăng liên tục từng ít một | Detector thời gian dài/change-point cần kiểm tra drift |
-| Cảnh báo lặp nhiều cửa sổ | Cùng entity, cùng nguyên nhân | Correlation/dedup để tránh alert storm |
-| Entity đổi role hoặc IP | Host chuyển thành DNS resolver, IP tái cấp | Reassign baseline theo asset identity, không gộp nhầm |
-| False positive dẫn tới chặn | Chặn một máy hoạt động hợp lệ trong lab | Có TTL, audit và rollback; rà soát ngưỡng trước khi auto-block |
-| Mất đường log | Collector chậm hoặc lỗi | Alert health riêng, phân biệt thiếu dữ liệu với không có bất thường |
+| Normal within baseline | Fan-out 35–50, no other signals | No alert |
+| Large spike with complete data | 180 targets, baseline median=42 MAD=4 | Anomaly alert with feature and score |
+| Spike with approved maintenance | Same spike but matching change ticket | Enriched alert; eligible for deprioritization/time-bound suppression |
+| IPFIX source drops 50% records | Low coverage or sample rate change | Tag data-quality issue; do not claim "normal traffic" |
+| Baseline MAD=0 | All baseline windows identical | No division by zero; tested fallback logic runs |
+| Gradual multi-day rise | Egress increases slowly step by step | Long-window/change-point detector flags drift check |
+| Repeated alerts across windows | Same entity, same root cause | Correlation/dedup prevents alert storm |
+| Entity changes role or IP | Host becomes DNS resolver; IP reassigned | Reassign baseline by asset identity; do not misgroup |
+| False positive triggers block | Legitimate lab host blocked | TTL, audit, and rollback work; review thresholds before auto-blocking |
+| Log pipeline loss | Collector lags or fails | Separate health alert; distinguish missing data from lack of anomalies |
 
-## 13. Triage và điều tra một cảnh báo thực tế
+## 13. Triage and Investigation of a Realistic Alert
 
-Khi SOC nhận được alert `network.anomaly.fan_out`:
+When the SOC receives a `network.anomaly.fan_out` alert:
 
-1. **Xác minh chất lượng alert:** feature, window, baseline version, score, source telemetry, sampling và sự kiện có đến muộn không.
-2. **Xác định đúng entity:** asset ID, IP/DHCP lease, NAT/VPN session, user/role, workload ID và zone.
-3. **Kiểm tra thời điểm và thay đổi hợp lệ:** backup, deployment, vulnerability scan được ủy quyền, thay route hoặc CDN.
-4. **Đối chiếu bảo mật:** EDR process/socket, firewall deny/allow, DNS resolver, IdP, proxy, IDS signature và log dịch vụ đích.
-5. **Xây giả thuyết có thể kiểm chứng:** ví dụ “discovery trái phép” hoặc “công cụ inventory hợp lệ”, với bằng chứng ủng hộ/bác bỏ.
-6. **Đánh giá tác động và scope:** có đi qua phân đoạn, management plane, dữ liệu nhạy cảm, VPN, đích Internet mới không.
-7. **Phản ứng phù hợp:** ghi nhận/triage, tăng giám sát, yêu cầu owner xác minh, hoặc cô lập theo quy trình khi đủ căn cứ.
-8. **Lưu kết quả điều tra:** nhãn, mức tin cậy, bằng chứng, false-positive reason, rule version, hành động và thời gian.
-9. **Cải tiến detector:** điều chỉnh feature/segment/threshold hoặc dữ liệu asset; tránh whitelist chung khiến mất khả năng phát hiện.
+1. **Verify alert quality:** feature, window, baseline version, score, telemetry source, sampling, and late-arriving data.
+2. **Identify exact entity:** asset ID, IP/DHCP lease, NAT/VPN session, user/role, workload ID, and zone.
+3. **Check timing and legitimate changes:** backups, deployments, authorized vulnerability scans, route or CDN changes.
+4. **Correlate security sources:** EDR process/sockets, firewall denies/allows, DNS resolver, IdP, proxy, IDS signatures, and target service logs.
+5. **Form testable hypotheses:** e.g., "unauthorized discovery" vs. "legitimate inventory tool," listing supporting/refuting evidence.
+6. **Assess impact and scope:** crossed segmentation boundaries, management plane, sensitive data, VPN, or new Internet destinations.
+7. **Respond appropriately:** record/triage, raise monitoring, verify with owner, or isolate per policy when evidence justifies.
+8. **Record investigation outcome:** label, confidence, evidence, false-positive reason, rule version, action, and timestamp.
+9. **Improve detector:** refine features/segments/thresholds or asset metadata; avoid broad whitelists that blind detection.
 
-Một cảnh báo chính xác về thống kê nhưng chưa có bằng chứng độc hại nên có kết luận **“anomaly observed; security significance unconfirmed”** thay vì khẳng định sự cố.
+A statistically accurate alert lacking malicious evidence should be closed as **"anomaly observed; security significance unconfirmed"** rather than declaring an incident.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Dùng một baseline cho tất cả host | DNS server và laptop bị so sai, FP cao | Phân nhóm theo role, zone, thời gian |
-| Tự coi “anomaly = attack” | Quy kết sai, chặn dịch vụ hợp lệ | Điều tra theo nhiều nguồn và nhãn có mức tin cậy |
-| Chỉ dùng accuracy | Số lượng TN lớn che precision kém | Precision, recall, FPR, FP/day và chi phí SOC |
-| Học baseline từ dữ liệu đã có sự cố | Detector coi tấn công là bình thường | Gắn nhãn, loại/sửa tập train, version baseline |
-| Tự cập nhật model trên mọi traffic | Dễ drift hoặc nhiễm dữ liệu xấu | Gated retraining, holdout, phê duyệt và rollback |
-| Bỏ qua sampling/log loss | Đếm flow sai, kết luận giả | Quality metadata, coverage alert, normalized rates |
-| Gộp nhiều user sau NAT vào một IP | Không biết actor thật, chặn nhầm | NAT/DHCP/VPN correlation theo thời gian |
-| Không xử lý clock drift | Sai chuỗi hành vi và gán nhầm window | UTC và event-time processing |
-| Dùng fingerprint TLS như định danh tuyệt đối | Ứng dụng cập nhật tạo fingerprint mới; nhiều app có thể giống nhau | Kết hợp asset/flow/identity và ngữ cảnh |
-| Chặn tự động mọi score cao | Outage bởi backup, deploy, crawler hợp lệ | Detect-only trước, nhiều tín hiệu, TTL/rollback |
-| Chỉ xem traffic Internet | Bỏ lỡ east-west/lateral movement | Sensor placement tại zone trọng yếu |
-| Chỉ nhìn network payload | Bỏ sót traffic mã hóa hoặc không thấy tiến trình | Flow/DNS/TLS metadata + endpoint telemetry |
-| Không có owner hoặc feedback | Alert lặp và baseline không còn phù hợp | Workflow SOC/asset owner/tuning có dấu vết |
+| Using one baseline for all hosts | DNS servers and laptops compared improperly; high FP | Group by role, zone, time |
+| Assuming "anomaly = attack" | Misattribution, blocking legitimate services | Investigate with multiple sources and confidence labels |
+| Relying solely on accuracy | Massive TN counts hide poor precision | Track precision, recall, FPR, FP/day, and SOC cost |
+| Training baselines on incident periods | Detector learns attacks as normal | Label, clean training data, version baselines |
+| Auto-updating models on all traffic | Prone to drift or poisoning with bad data | Gated retraining, holdout sets, approval, and rollback |
+| Ignoring sampling/log loss | Miscounted flows, false conclusions | Quality metadata, coverage alerts, normalized rates |
+| Merging multiple users behind NAT into one IP | True actor unknown, wrong entities blocked | Time-aligned NAT/DHCP/VPN correlation |
+| Ignoring clock drift | Broken event sequences and misassigned windows | UTC and event-time processing |
+| Treating TLS fingerprints as absolute IDs | App updates alter fingerprints; many apps share them | Combine asset/flow/identity and context |
+| Auto-blocking every high score | Outages from valid backups, deploys, crawlers | Detect-only first, multi-signal checks, TTL/rollback |
+| Watching only Internet traffic | Misses east-west/lateral movement | Sensor placement at critical zones |
+| Inspecting only network payloads | Misses encrypted traffic or host processes | Flow/DNS/TLS metadata + endpoint telemetry |
+| Missing owners or feedback loops | Repeating alerts and stale baselines | Auditable SOC/asset owner/tuning workflow |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** Một workstation có fan-out tăng từ 40 lên 150 đích trong 15 phút. Có thể lập tức khẳng định đang port scanning trái phép không?
+**Question 1.** A workstation's fan-out rises from 40 to 150 targets in 15 minutes. Can you immediately conclude it is running an unauthorized port scan?
 
-**Đáp án:** Không. Đây là anomaly theo baseline. Cần xem lịch vulnerability scan được phép, deployment, tiến trình tại host, kết nối thất bại, đích cụ thể và các nguồn log độc lập.
+**Answer:** No. This is a baseline anomaly. Check authorized vulnerability scan schedules, deployments, host processes, failed connections, specific destinations, and independent logs.
 
-**Câu 2.** Detector đạt accuracy 99% nhưng chỉ một phần ba cảnh báo được xác minh là đúng. Vì sao accuracy không đủ?
+**Question 2.** A detector achieves 99% accuracy, yet only one-third of alerts are verified true. Why is accuracy insufficient?
 
-**Đáp án:** Trong dữ liệu có rất nhiều khoảng bình thường, TN áp đảo. Precision phản ánh trực tiếp tỷ lệ cảnh báo hữu ích, còn recall cho biết số sự kiện thật đã bắt được. Nên theo dõi cả FP/day và công sức analyst.
+**Answer:** Normal windows vastly outnumber anomalies, so TN dominates. Precision directly reflects useful alert ratio, while recall measures captured true events. Also track FP/day and analyst effort.
 
-**Câu 3.** NIDS dùng SPAN không thấy packet trong 10 phút. Có thể kết luận không có hoạt động bất thường không?
+**Question 3.** A NIDS on SPAN sees no packets for 10 minutes. Can you conclude there is no anomalous activity?
 
-**Đáp án:** Không. SPAN có thể mất gói, sensor lỗi hoặc đường đi thay đổi. Cần kiểm tra health/coverage, counter port, upstream flow logs và các nguồn telemetry độc lập.
+**Answer:** No. SPAN may drop packets, the sensor may fail, or routes may shift. Check health/coverage, port counters, upstream flow logs, and independent telemetry sources.
 
-**Câu 4.** Một đơn vị chuyển HTTP/2/TCP sang HTTP/3/QUIC; model báo UDP tăng và TCP giảm. Cần xử lý thế nào?
+**Question 4.** A team migrates HTTP/2/TCP to HTTP/3/QUIC; the model reports rising UDP and falling TCP. How should this be handled?
 
-**Đáp án:** Đối chiếu change ticket/deployment và phân loại protocol mới. Đây có thể là data drift hợp lệ; cập nhật baseline theo quy trình và giữ kiểm tra rủi ro ở các đường liên quan.
+**Answer:** Check change tickets/deployments and protocol classification. This may be legitimate data drift; update baselines via change control and maintain risk checks on relevant paths.
 
-**Câu 5.** Một PEP không liên lạc được model scoring nhưng vẫn có last-known-good policy. Có được gọi là hệ thống đang fail-open không?
+**Question 5.** A PEP loses connection to the scoring model but retains its last-known-good policy. Is the system automatically failing open?
 
-**Đáp án:** Chưa chắc. Phải xem traffic mới/cũ được allow hay deny, cache TTL và các điều kiện của policy cũ. Lỗi detector không tự quyết định trạng thái data plane.
+**Answer:** Not necessarily. Inspect whether new/existing flows are allowed or denied, cache TTLs, and prior policy conditions. A detector failure does not automatically dictate data-plane state.
 
-**Câu 6.** Tại sao một detector có FPR 1% vẫn có thể gây rất nhiều alert?
+**Question 6.** Why can a detector with a 1% FPR still produce huge alert volumes?
 
-**Đáp án:** Vì số cửa sổ bình thường có thể rất lớn. Nếu xử lý một triệu cửa sổ bình thường, FPR 1% tương ứng khoảng 10.000 false-positive windows trước dedup/correlation.
+**Answer:** Because the count of normal windows can be enormous. Across one million normal windows, a 1% FPR yields roughly 10,000 false-positive windows before dedup/correlation.
 
-**Câu 7.** Khi nào có thể cân nhắc tự động chặn dựa trên anomaly?
+**Question 7.** When can anomaly-based auto-blocking be considered?
 
-**Đáp án:** Khi đã có tiêu chí tin cậy được kiểm chứng, phạm vi/rủi ro được đánh giá, nhiều tín hiệu hỗ trợ, policy giới hạn tác động và cơ chế TTL, audit, rollback. Với hệ thống thiết yếu cần cân nhắc phê duyệt và khả năng vận hành.
+**Answer:** When verified confidence criteria exist, scope/risk are evaluated, multiple signals agree, impact-limiting policies apply, and TTL, audit, and rollback mechanisms are in place. Critical systems require approval and operational readiness.
 
-**Câu 8.** Vì sao một DNS resolver không nên dùng baseline fan-out giống laptop?
+**Question 8.** Why shouldn't a DNS resolver share a fan-out baseline with a laptop?
 
-**Đáp án:** Resolver vốn giao tiếp với nhiều đích/authority và có phân bố truy vấn khác hẳn. Phải phân loại tài sản theo chức năng, thời điểm và đường quan sát.
+**Answer:** Resolvers naturally communicate with many destinations/authorities and have completely different query distributions. Classify assets by function, timing, and observation point.
 
-## 16. Checklist thiết kế anomaly-based IDS/IPS
+## 16. Anomaly-Based IDS/IPS Design Checklist
 
-- [ ] Định nghĩa rõ **mục tiêu phát hiện, loại tài sản, zone và đường mạng** cần quan sát.
-- [ ] Chọn sensor/telemetry có độ phủ phù hợp cho north-south và east-west khi cần.
-- [ ] Mỗi feature có **đơn vị, cửa sổ, thực thể và ý nghĩa** được ghi lại.
-- [ ] Thu thập đủ metadata về sampling, packet loss, missing fields, ingest lag và clock drift.
-- [ ] Xây baseline theo role, environment và lịch vận hành; loại giai đoạn sự cố đã biết.
-- [ ] Tách dữ liệu đào tạo, tuning và kiểm thử theo thời gian, tránh data leakage.
-- [ ] Phương pháp tính score có xử lý zero variance/MAD=0, giá trị thiếu và số mẫu nhỏ.
-- [ ] Đặt threshold theo **precision/recall/FPR, FP/day, khả năng triage và tác động**.
-- [ ] Alert có entity, feature, giá trị hiện tại, baseline, score, model/rule version và nguồn dữ liệu.
-- [ ] Enrichment dùng asset inventory, firewall, DNS, VPN/IdP, cloud và endpoint data khi được phép.
-- [ ] Có process triage và feedback cho **false positive, unknown, confirmed incident**.
-- [ ] Detect-only được đánh giá trước khi bật auto-block; hành động chặn có scope, TTL, audit, rollback.
-- [ ] Có cơ chế kiểm soát drift, theo dõi model performance và cập nhật baseline có review.
-- [ ] Bảo vệ collector, dữ liệu mạng và quyền riêng tư; giới hạn retention, tránh log bí mật không cần thiết.
-- [ ] Thử nghiệm với cả sự kiện bất thường, hoạt động hợp lệ thay đổi, missing logs, failover và đường bypass.
+- [ ] Clearly defined **detection objectives, asset types, zones, and network paths** to monitor.
+- [ ] Selected sensors/telemetry with suitable coverage for north-south and east-west as needed.
+- [ ] Documented **units, windows, entities, and meaning** for every feature.
+- [ ] Captured metadata on sampling, packet loss, missing fields, ingest lag, and clock drift.
+- [ ] Built baselines by role, environment, and operating schedule; excluded known incidents.
+- [ ] Separated training, tuning, and test data chronologically to prevent data leakage.
+- [ ] Handled zero variance/MAD=0, missing values, and small sample counts in scoring logic.
+- [ ] Set thresholds based on **precision/recall/FPR, FP/day, triage capacity, and impact**.
+- [ ] Included entity, feature, current value, baseline, score, model/rule version, and data source in alerts.
+- [ ] Enriched with asset inventory, firewall, DNS, VPN/IdP, cloud, and endpoint data where authorized.
+- [ ] Established triage and feedback workflows for **false positive, unknown, confirmed incident**.
+- [ ] Evaluated detect-only mode before enabling auto-block; ensured blocking has scope, TTL, audit, and rollback.
+- [ ] Implemented drift controls, model performance monitoring, and reviewed baseline updates.
+- [ ] Protected collectors, network data, and privacy; enforced retention limits and avoided unnecessary secret logging.
+- [ ] Tested against anomalies, legitimate operational shifts, missing logs, failovers, and bypass paths.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [NIST SP 800-94 — Guide to Intrusion Detection and Prevention Systems (IDPS)](https://csrc.nist.gov/pubs/sp/800/94/final): nền tảng kỹ thuật và vận hành IDS/IPS, chữ ký, bất thường và kiến trúc triển khai.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): ngữ cảnh danh tính, tài sản và thực thi truy cập có điều kiện.
-- [RFC 7011 — Specification of the IP Flow Information Export (IPFIX) Protocol](https://www.rfc-editor.org/rfc/rfc7011): thu thập và xuất thông tin flow mạng.
-- [RFC 9232 — Network Telemetry Framework](https://www.rfc-editor.org/rfc/rfc9232): khung telemetry phục vụ quan sát mạng.
-- [RFC 5424 — The Syslog Protocol](https://www.rfc-editor.org/rfc/rfc5424): định dạng và truyền đạt sự kiện hệ thống.
-- [MITRE ATT&CK — Network Service Discovery (T1046)](https://attack.mitre.org/techniques/T1046/): ví dụ hành vi cần phân biệt với discovery hợp lệ trong môi trường doanh nghiệp.
-- [MITRE ATT&CK — Exfiltration Over C2 Channel (T1041)](https://attack.mitre.org/techniques/T1041/): tham khảo ngữ cảnh cho giả thuyết bất thường egress, không phải quy tắc kết luận chỉ dựa vào byte count.
+- [NIST SP 800-94 — Guide to Intrusion Detection and Prevention Systems (IDPS)](https://csrc.nist.gov/pubs/sp/800/94/final): technical and operational foundations of IDS/IPS, signatures, anomalies, and deployment architectures.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): identity, asset context, and conditional access enforcement.
+- [RFC 7011 — Specification of the IP Flow Information Export (IPFIX) Protocol](https://www.rfc-editor.org/rfc/rfc7011): collecting and exporting network flow information.
+- [RFC 9232 — Network Telemetry Framework](https://www.rfc-editor.org/rfc/rfc9232): telemetry framework for network observability.
+- [RFC 5424 — The Syslog Protocol](https://www.rfc-editor.org/rfc/rfc5424): formatting and transporting system events.
+- [MITRE ATT&CK — Network Service Discovery (T1046)](https://attack.mitre.org/techniques/T1046/): example behavior to distinguish from authorized enterprise discovery.
+- [MITRE ATT&CK — Exfiltration Over C2 Channel (T1041)](https://attack.mitre.org/techniques/T1041/): contextual reference for egress anomaly hypotheses, not a rule to conclude solely from byte counts.
 
-**Ghi nhớ:** *Anomaly-based detection phát hiện độ lệch so với hành vi kỳ vọng, không tự xác định ý đồ tấn công.* Một IDS/IPS hiệu quả cần **baseline đúng ngữ cảnh, telemetry có kiểm soát chất lượng, đánh giá false positive, quy trình xác minh bằng nhiều nguồn và phản ứng tương xứng với độ tin cậy**.
+**Remember:** *Anomaly-based detection detects deviations from expected behavior, not malicious intent by itself.* An effective IDS/IPS requires **context-aware baselines, quality-controlled telemetry, false-positive evaluation, multi-source verification, and responses proportional to confidence**.

@@ -1,26 +1,26 @@
-# Resource identifier — Định danh tài nguyên trong phân quyền
+# Resource Identifier — Identifying Resources in Authorization
 
-> **Chương:** Resource (bổ sung 2)  
+> **Chapter:** Resource (supplement 2)  
 > **Module:** `SECURITY_AUTHORIZATION_FUNDAMENTALS`  
-> **Trọng tâm:** Xác định **chính xác tài nguyên nào** đang được yêu cầu truy cập, tài nguyên đó thuộc phạm vi nào và hệ thống dựa trên định danh ấy để đưa ra, thực thi quyết định cấp quyền.
+> **Focus:** Determining **which exact resource** is being requested, which scope it belongs to, and how the system uses that identifier to make and enforce authorization decisions.
 
-Một người dùng có thể được phép đọc tài liệu `doc_42` nhưng không được xem `doc_43`, dù hai tài liệu có cùng kiểu dữ liệu và cùng API. Hệ thống chỉ có thể thực thi sự khác biệt đó nếu xác định đúng **định danh tài nguyên (resource identifier)**, kết hợp với danh tính người gọi, hành động, tenant và trạng thái thực tế của tài nguyên.
+A user may be allowed to read document `doc_42` while being denied access to `doc_43`, even when both share the same data type and API. The system can only enforce that distinction if it accurately resolves the **resource identifier** and combines it with the caller's identity, action, tenant, and the resource's actual state.
 
-Định danh giúp hệ thống **chỉ ra đối tượng**. Bản thân việc biết, đoán, tạo hoặc gửi được định danh **không chứng minh quyền truy cập** đối tượng đó. Đây là ranh giới cơ bản để tránh **BOLA (Broken Object Level Authorization)**, thường xuất hiện dưới tên **IDOR (Insecure Direct Object Reference)**.
+An identifier allows the system to **point to an object**. Merely knowing, guessing, generating, or submitting an identifier **does not prove permission to access** that object. This is the fundamental boundary for preventing **BOLA (Broken Object Level Authorization)**, commonly known as **IDOR (Insecure Direct Object Reference)**.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt `resource identifier` với loại tài nguyên, đường dẫn API, thuộc tính tài nguyên và quyền truy cập.
-- Chọn phạm vi định danh phù hợp với hệ thống đa tenant; kiểm tra sự khớp nhau giữa tenant, đối tượng và chủ thể.
-- Thiết kế API và truy vấn dữ liệu dùng ID do client cung cấp mà vẫn bảo đảm kiểm soát quyền tại server.
-- Nhận diện lỗi khi dùng ID tuần tự, UUID, slug, đường dẫn lưu trữ, alias hoặc ID của tài nguyên con.
-- Viết kiểm thử hoán đổi ID, vượt ranh giới tenant, truy cập đối tượng không thuộc sở hữu và các tình huống định danh không nhất quán.
+- Distinguish a `resource identifier` from a resource type, API path, resource attribute, and access permission.
+- Choose an identifier scope suited to multi-tenant systems and verify consistency across tenant, object, and subject.
+- Design APIs and data queries that accept client-supplied IDs while maintaining server-side authorization enforcement.
+- Recognize flaws involving sequential IDs, UUIDs, slugs, storage paths, aliases, or child resource IDs.
+- Write tests for ID swapping, tenant-boundary bypasses, accessing unowned objects, and inconsistent identifier handling.
 
-## 1. Resource identifier là gì?
+## 1. What Is a Resource Identifier?
 
-**Resource** là đối tượng nghiệp vụ hoặc đối tượng kỹ thuật được kiểm soát quyền: tài liệu, hóa đơn, báo cáo, dự án, bản ghi người dùng, ảnh đính kèm, đối tượng trong object storage hoặc một cấu hình hệ thống.
+A **resource** is a business or technical object subject to access control: a document, invoice, report, project, user record, attachment, object-storage item, or system configuration.
 
-**Resource identifier** là một giá trị được hệ thống dùng để **phân biệt và tham chiếu một tài nguyên trong một phạm vi đã xác định**. Ví dụ:
+A **resource identifier** is a value used by the system to **distinguish and reference a resource within a defined scope**. For example:
 
 ~~~text
 resourceType = document
@@ -28,57 +28,57 @@ resourceId   = doc_42
 tenantId     = tenant_acme
 ~~~
 
-Ba giá trị trên trả lời những câu hỏi khác nhau:
+These three values answer different questions:
 
-| Khái niệm | Câu hỏi | Ví dụ | Vai trò trong authorization |
+| Concept | Question | Example | Role in authorization |
 |---|---|---|---|
-| **Resource type** | Đây là loại đối tượng gì? | `document` | Giúp chọn chính sách cho nhóm tài nguyên |
-| **Resource identifier** | Là đối tượng nào? | `doc_42` | Giúp chỉ đúng tài liệu cần xét quyền |
-| **Resource scope** | ID có hiệu lực trong phạm vi nào? | `tenant_acme` | Ngăn nhầm đối tượng trùng ID và truy cập xuyên tenant |
-| **Resource attributes** | Đối tượng có đặc điểm gì? | `ownerId=u17`, `locked=false` | Điều kiện ABAC hoặc chính sách theo đối tượng |
-| **Action** | Người gọi định làm gì? | `document.read`, `document.update` | Chọn quyền cụ thể cần kiểm tra |
-| **Subject** | Ai đang yêu cầu? | `u17` | Đối chiếu vai trò, membership và quan hệ với đối tượng |
+| **Resource type** | What kind of object is this? | `document` | Selects policies for that resource group |
+| **Resource identifier** | Which specific object is it? | `doc_42` | Pinpoints the exact document to authorize |
+| **Resource scope** | Within what boundary is the ID valid? | `tenant_acme` | Prevents ID collisions and cross-tenant access |
+| **Resource attributes** | What characteristics does the object have? | `ownerId=u17`, `locked=false` | Conditions for ABAC or object-level policies |
+| **Action** | What does the caller intend to do? | `document.read`, `document.update` | Selects the specific permission to verify |
+| **Subject** | Who is making the request? | `u17` | Evaluates roles, memberships, and object relationships |
 
-Một định danh không nhất thiết là số. Nó có thể là khóa cơ sở dữ liệu, UUID, ULID, slug, chuỗi có tiền tố, hoặc khóa ghép. Điều quyết định tính đúng đắn của chính sách là **hệ thống diễn giải cùng một định danh thành cùng một đối tượng**, trong cùng phạm vi.
+An identifier does not have to be numeric. It can be a database key, UUID, ULID, slug, prefixed string, or composite key. Policy correctness depends on **the system resolving the same identifier to the same object** within the same scope.
 
-### ID, URL và tài nguyên thực tế
+### IDs, URLs, and Real Resources
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /api/tenants/tenant_acme/documents/doc_42
 Authorization: Bearer <access-token>
 ~~~
 
-Ở đây:
+Here:
 
-- `/api/tenants/tenant_acme/documents/doc_42` là **đường dẫn yêu cầu**.
-- `doc_42` là **định danh tài liệu** mà client muốn đọc.
-- `tenant_acme` là **tenant client yêu cầu**; server vẫn phải xác minh membership và tenant thực của tài liệu.
-- Bản ghi tài liệu được tải từ nguồn dữ liệu tin cậy mới cung cấp các thuộc tính phục vụ quyết định quyền.
+- `/api/tenants/tenant_acme/documents/doc_42` is the **request path**.
+- `doc_42` is the **document identifier** the client wants to read.
+- `tenant_acme` is the **tenant requested by the client**; the server must still verify membership and the document's real tenant.
+- Only the document record loaded from a trusted data source provides the attributes used for the permission decision.
 
-**URL chỉ đưa ra yêu cầu truy cập.** Không được coi việc client gửi được URL là bằng chứng sở hữu tài nguyên.
+**A URL only expresses an access request.** A client's ability to submit a URL must never be treated as proof of resource ownership.
 
-## 2. Phạm vi duy nhất của định danh: global hay theo tenant?
+## 2. Identifier Uniqueness Scope: Global or Per-Tenant?
 
-Một ID chỉ có ý nghĩa khi biết **phạm vi duy nhất (uniqueness scope)** của nó.
+An ID is only meaningful when its **uniqueness scope** is known.
 
-### Định danh duy nhất toàn hệ thống (global ID)
+### Globally Unique Identifier (Global ID)
 
-Nếu `doc_42` chỉ tồn tại một lần trong toàn bộ hệ thống, backend có thể tìm theo ID. Tuy nhiên, khi thực thi phân quyền vẫn phải kiểm tra tài liệu đó thuộc tenant nào và người gọi có quyền tại tenant ấy hay không.
+If `doc_42` exists only once across the entire system, the backend can look it up by ID. However, when enforcing authorization, it must still check which tenant the document belongs to and whether the caller has permission in that tenant.
 
 ~~~text
 documents
-  id      = doc_42           // duy nhất toàn hệ thống
+  id      = doc_42           // globally unique
   tenant  = tenant_acme
   ownerId = u17
 ~~~
 
-Tìm thấy đối tượng bằng `id` **không đồng nghĩa** được trả đối tượng cho người gọi.
+Finding an object by `id` **does not mean** it can be returned to the caller.
 
-### Định danh duy nhất trong tenant (tenant-scoped ID)
+### Tenant-Scoped Unique Identifier (Tenant-Scoped ID)
 
-Nếu các tenant có thể có cùng số tài liệu `42`, danh tính đầy đủ của tài liệu là cặp:
+If different tenants can both have document number `42`, the document's full identity is the pair:
 
 ~~~text
 (tenantId, documentId)
@@ -86,27 +86,27 @@ Nếu các tenant có thể có cùng số tài liệu `42`, danh tính đầy �
 (tenant_acme, 42) ≠ (tenant_beta, 42)
 ~~~
 
-Cơ sở dữ liệu cần ràng buộc tính duy nhất theo khóa ghép, chẳng hạn `UNIQUE (tenant_id, id)`. API và policy cũng phải giữ nguyên phạm vi đó:
+The database should enforce uniqueness on the composite key, such as `UNIQUE (tenant_id, id)`. APIs and policies must also preserve that scope:
 
 ~~~text
 resource identity = document + tenant_acme + 42
 ~~~
 
-Nếu chỉ dùng `42` làm khóa cache, khóa ACL hoặc tham số kiểm tra quyền, dữ liệu/quyền của các tenant có thể bị nhầm lẫn.
+If only `42` is used as a cache key, ACL key, or permission-check parameter, data and permissions across tenants can get mixed up.
 
-### Những câu hỏi cần trả lời khi thiết kế ID
+### Questions to Answer When Designing IDs
 
-1. ID là duy nhất toàn hệ thống hay chỉ trong một tenant, dự án, thư mục hoặc loại tài nguyên?
-2. ID có thay đổi khi tài nguyên được di chuyển, đổi tên, chuyển tenant hoặc được sao chép không?
-3. Một ID đã xóa có thể được tái sử dụng không? Nếu có, dữ liệu cache, link cũ và ACL cũ có gây nhầm đối tượng không?
-4. Tài nguyên con có cần định danh gắn với tài nguyên cha không?
-5. Khi người dùng gửi ID ngoài phạm vi của họ, hệ thống sẽ không tìm thấy đối tượng theo **phạm vi được phép** hay sẽ tìm thấy rồi phải từ chối?
+1. Is the ID globally unique, or unique only within a tenant, project, folder, or resource type?
+2. Does the ID change when the resource is moved, renamed, transferred across tenants, or copied?
+3. Can a deleted ID be reused? If so, could stale caches, old links, or old ACLs point to the wrong object?
+4. Do child resources need identifiers bound to their parent resource?
+5. When a user submits an ID outside their scope, will the system fail to find the object within the **permitted scope**, or find it and then deny access?
 
-Khuyến nghị thực tế: xác định rõ **resource type + scope + identifier** ở ranh giới API, data layer và policy engine. Nếu dùng ID toàn hệ thống, vẫn luôn mang theo tenant/owner khi quyết định quyền.
+Practical recommendation: explicitly define **resource type + scope + identifier** at the API boundary, data layer, and policy engine. Even when using global IDs, always carry tenant/owner context into permission decisions.
 
-## 3. Biết identifier không có nghĩa là có quyền
+## 3. Knowing an Identifier Does Not Mean Having Permission
 
-Hãy xét ứng dụng hóa đơn:
+Consider an invoicing application:
 
 ~~~http
 GET /api/invoices/1001
@@ -114,32 +114,32 @@ GET /api/invoices/1002
 GET /api/invoices/1003
 ~~~
 
-Nếu server chỉ kiểm tra rằng người gọi đã đăng nhập, rồi tìm hóa đơn theo ID và trả về, người dùng có thể sửa số trong URL để đọc hóa đơn của người khác.
+If the server only checks that the caller is logged in, then looks up the invoice by ID and returns it, a user can change the number in the URL to read someone else's invoice.
 
-Đây là lỗ hổng **BOLA/IDOR**: hệ thống tham chiếu được đối tượng nhưng **không kiểm tra đầy đủ quyền trên đối tượng đó**.
+This is the **BOLA/IDOR** vulnerability: the system can reference the object, **but fails to perform complete permission checks on that object**.
 
-Thay ID tăng dần bằng UUID không giải quyết gốc rễ:
+Replacing auto-incrementing IDs with UUIDs does not solve the root cause:
 
 ~~~http
 GET /api/invoices/6ebc1a54-4cf5-45fa-8c3d-3f18a8941e8c
 ~~~
 
-UUID khó đoán có thể giảm cơ hội dò quét, nhưng ID vẫn có thể lộ qua đường dẫn chia sẻ, email, log, kết quả tìm kiếm, lỗi ứng dụng hoặc referrer. Một khi ID được biết, hệ thống vẫn phải kiểm tra quyền.
+Hard-to-guess UUIDs may reduce enumeration opportunities, but IDs can still leak through shared links, emails, logs, search results, application errors, or referrers. Once an ID is known, the system still has to check permissions.
 
-| Dạng identifier | Ưu điểm thực dụng | Lưu ý bảo mật |
+| Identifier form | Practical benefits | Security notes |
 |---|---|---|
-| ID số tăng dần | Đơn giản, dễ tra cứu | Dễ đoán; nhưng vấn đề chính vẫn là thiếu kiểm tra quyền |
-| UUID ngẫu nhiên (ví dụ UUIDv4) | Khó đoán, tiện tạo phân tán | Không phải thông tin xác thực hay bằng chứng cấp quyền |
-| ULID / ID có yếu tố thời gian | Dễ tạo, có tính sắp xếp | Có thể bộc lộ thông tin tương đối về thời điểm tạo; vẫn cần phân quyền |
-| Slug như `annual-report` | Dễ đọc trong URL | Có thể đổi tên, trùng trong từng tenant, không bảo đảm bí mật |
-| Khóa ghép `(tenant_id, id)` | Thể hiện ranh giới tenant rõ ràng | Phải bảo toàn cả hai thành phần trong truy vấn, cache và quyết định |
-| Khóa object storage như `reports/2026/a.pdf` | Phù hợp tệp và thư mục logic | Prefix hoặc đường dẫn không tự chứng minh quyền; phải kiểm tra chủ thể và tài nguyên gốc |
+| Sequential numeric ID | Simple, easy to look up | Predictable; however, the main issue remains missing permission checks |
+| Random UUID (e.g., UUIDv4) | Hard to guess, convenient for distributed generation | Not an authentication credential or proof of authorization |
+| ULID / time-ordered ID | Easy to generate, sortable | Can reveal approximate creation time; still requires authorization |
+| Slug like `annual-report` | Readable in URLs | Can be renamed, collide across tenants, provides no secrecy |
+| Composite key `(tenant_id, id)` | Makes tenant boundaries explicit | Both components must be preserved in queries, caches, and decisions |
+| Object storage key like `reports/2026/a.pdf` | Fits logical files and folders | A prefix or path does not prove access; must check subject and source resource |
 
-**Phân biệt identifier với credential/capability:** Một URL tải tệp được ký có thời hạn có thể đóng vai trò **khả năng truy cập được cấp có chủ đích**, vì nó chứa bằng chứng mật mã và giới hạn phạm vi/hành động/hạn dùng. Một URL chỉ chứa ID thông thường **không phải** capability. URL ký cần được bảo vệ khỏi rò rỉ và có thời hạn, giới hạn thao tác, cơ chế thu hồi phù hợp.
+**Distinguishing identifiers from credentials/capabilities:** A time-limited signed file-download URL can act as an **intentionally granted access capability**, because it carries cryptographic proof along with scope, action, and expiry limits. A URL containing only an ordinary ID is **not** a capability. Signed URLs must still be protected against leakage and configured with appropriate lifetimes, action limits, and revocation options.
 
-## 4. Decision phải sử dụng đúng resource identifier
+## 4. Decisions Must Use the Correct Resource Identifier
 
-Một quyết định cấp quyền có thể mô tả bằng:
+An authorization decision can be expressed as:
 
 ~~~text
 decision = evaluate(
@@ -151,43 +151,43 @@ decision = evaluate(
 )
 ~~~
 
-Giả sử chính sách:
+Suppose the policy states:
 
-- `viewer` được đọc tài liệu trong tenant mình đang tham gia.
-- `editor` được đọc và sửa tài liệu **do chính mình sở hữu** nếu tài liệu chưa khóa.
-- `admin` có thể đọc và sửa tài liệu trong tenant mình quản trị, trừ tài liệu bị khóa.
-- Tài khoản bị đình chỉ, membership không còn hiệu lực hoặc tài liệu ngoài tenant đều bị từ chối.
+- `viewer` may read documents in their active tenant.
+- `editor` may read and update documents **they own** if the document is unlocked.
+- `admin` may read and update documents in the tenant they administer, except locked documents.
+- Suspended accounts, inactive memberships, or documents outside the tenant are denied.
 
-Với hai tài liệu:
+Given three documents:
 
-| Tài nguyên | Tenant | Chủ sở hữu | Trạng thái |
+| Resource | Tenant | Owner | Status |
 |---|---|---|---|
-| `doc_42` | `tenant_acme` | `u17` | Chưa khóa |
-| `doc_43` | `tenant_acme` | `u19` | Chưa khóa |
-| `doc_44` | `tenant_beta` | `u17` | Chưa khóa |
+| `doc_42` | `tenant_acme` | `u17` | Unlocked |
+| `doc_43` | `tenant_acme` | `u19` | Unlocked |
+| `doc_44` | `tenant_beta` | `u17` | Unlocked |
 
-Người dùng `u17` là `editor` của `tenant_acme` nhưng **không** có membership ở `tenant_beta`:
+User `u17` is an `editor` in `tenant_acme` but has **no** membership in `tenant_beta`:
 
-| Yêu cầu | Decision | Vì sao |
+| Request | Decision | Why |
 |---|---|---|
-| `u17` đọc `doc_42` | `ALLOW` | Thành viên hợp lệ, đúng tenant |
-| `u17` sửa `doc_42` | `ALLOW` | Đúng tenant, đúng owner, chưa khóa |
-| `u17` đọc `doc_43` | `ALLOW` | Chính sách cho thành viên đọc trong tenant |
-| `u17` sửa `doc_43` | `DENY` | Không sở hữu tài liệu |
-| `u17` đọc `doc_44` | `DENY` | Không có membership tại tenant chứa tài liệu |
-| `u17` sửa `doc_42` sau khi nó bị khóa | `DENY` | Điều kiện trạng thái đã thay đổi |
+| `u17` reads `doc_42` | `ALLOW` | Valid member, correct tenant |
+| `u17` updates `doc_42` | `ALLOW` | Correct tenant, correct owner, unlocked |
+| `u17` reads `doc_43` | `ALLOW` | Policy lets members read within the tenant |
+| `u17` updates `doc_43` | `DENY` | Not the document owner |
+| `u17` reads `doc_44` | `DENY` | No membership in the tenant containing the document |
+| `u17` updates `doc_42` after it is locked | `DENY` | State condition changed |
 
-Vai trò `editor` chỉ cho biết một nhóm quyền tiềm năng. **Định danh cụ thể giúp hệ thống lấy đúng owner, tenant và trạng thái của từng đối tượng** để ra quyết định khác nhau.
+The `editor` role only indicates a potential group of permissions. **The specific identifier lets the system retrieve the right owner, tenant, and status of each object** to arrive at different decisions.
 
-### Khóa chính sách phải giữ đủ phạm vi
+### Policy Keys Must Preserve Full Scope
 
-Một lời gọi kiểm tra quyền không nên thiếu tài nguyên cụ thể:
+A permission-check call should never omit the specific resource:
 
 ~~~ts
-// Không đủ ngữ cảnh cho quyền cấp đối tượng:
+// Insufficient context for object-level authorization:
 can(user, "document.update");
 
-// Đầy đủ hơn:
+// More complete:
 can(user, "document.update", {
   type: "document",
   id: document.id,
@@ -197,41 +197,41 @@ can(user, "document.update", {
 });
 ~~~
 
-Các thuộc tính `tenantId`, `ownerId` và `locked` phải xuất phát từ dữ liệu đã được server kiểm chứng. Không nhận một object tùy ý do client tạo rồi coi đó là tài nguyên thật.
+`tenantId`, `ownerId`, and `locked` must come from server-verified data. Never accept an arbitrary client-constructed object and treat it as the real resource.
 
-## 5. Đường đi an toàn của resource identifier từ API tới cơ sở dữ liệu
+## 5. Safe Path of a Resource Identifier from API to Database
 
-Một luồng đọc/sửa đối tượng thường qua các bước:
+An object read/update flow typically follows these steps:
 
 ~~~mermaid
 flowchart TD
-    A[Client gửi tenantId và resourceId] --> B[Server xác thực subject]
-    B --> C[Kiểm tra định dạng và chuẩn hóa ID]
-    C --> D[Kiểm tra membership trong tenant]
-    D --> E[Tra cứu tài nguyên ràng buộc tenant]
-    E --> F{Tìm thấy trong phạm vi được phép?}
-    F -- Không --> G[Từ chối hoặc 404 theo hợp đồng API]
-    F -- Có --> H[PDP đánh giá role, owner, action, context]
+    A[Client sends tenantId and resourceId] --> B[Server authenticates subject]
+    B --> C[Validate format and normalize ID]
+    C --> D[Verify membership in tenant]
+    D --> E[Look up resource constrained to tenant]
+    E --> F{Found within allowed scope?}
+    F -- No --> G[Deny or 404 per API contract]
+    F -- Yes --> H[PDP evaluates role, owner, action, context]
     H --> I{ALLOW?}
-    I -- Không --> J[PEP từ chối]
-    I -- Có --> K[PEP thực thi tại server]
-    K --> L[Truy vấn ghi có điều kiện hoặc transaction nếu cần]
+    I -- No --> J[PEP denies]
+    I -- Yes --> K[PEP executes on server]
+    K --> L[Conditional write query or transaction if needed]
 ~~~
 
-Các bước quan trọng:
+Key steps:
 
-1. **Chủ thể** phải lấy từ phiên hoặc token đã xác thực; không tin `userId` trong body.
-2. **ID đầu vào** cần kiểm tra dạng hợp lệ trước khi dùng. Kiểm tra định dạng chỉ giúp xử lý an toàn, không đồng nghĩa kiểm tra quyền.
-3. **Membership** được xác minh cho tenant mà request yêu cầu truy cập.
-4. **Resource** được truy vấn trong tenant tương ứng, thay vì tra cứu toàn cục rồi vô tình đưa dữ liệu của tenant khác vào response.
-5. **PDP** đưa ra quyết định theo cả vai trò, hành động, owner, trạng thái và các ràng buộc nghiệp vụ.
-6. **PEP** thực thi kết quả trong API/service/data layer. Với thao tác thay đổi dữ liệu, cần bảo vệ điều kiện tại thời điểm ghi.
+1. **Subject** must come from an authenticated session or token; never trust `userId` in the body.
+2. **Input IDs** should be format-validated before use. Format validation only supports safe handling; it is not an authorization check.
+3. **Membership** is verified for the tenant requested by the request.
+4. **Resource** is queried within the corresponding tenant rather than looked up globally and accidentally exposing another tenant's data in the response.
+5. **PDP** decides based on role, action, owner, status, and business constraints.
+6. **PEP** enforces the outcome in the API, service, and data layers. For state-changing operations, protect conditions at write time.
 
-Một endpoint không được bỏ qua bước 4–6 chỉ vì middleware đã xác thực thành công hoặc UI không hiển thị nút sửa.
+An endpoint must never skip steps 4–6 simply because authentication middleware succeeded or the UI hides the edit button.
 
-### Ví dụ TypeScript ở service
+### TypeScript Service Example
 
-Ví dụ dưới đây chỉ trình bày các trách nhiệm chính; repository và helper là interface minh họa, không phải thư viện có sẵn.
+The example below illustrates core responsibilities; repositories and helpers are illustrative interfaces, not built-in libraries.
 
 ~~~ts
 type Role = "viewer" | "editor" | "admin";
@@ -268,7 +268,7 @@ async function updateDocument(request: Request) {
   if (!actor) return http(401);
   if (actor.suspended) return http(403);
 
-  // Cả hai ID từ URL chỉ là đối tượng/phạm vi được yêu cầu.
+  // Both IDs from the URL represent only the requested object and scope.
   const tenantId = parseTenantId(request.params.tenantId);
   const documentId = parseDocumentId(request.params.documentId);
   if (!tenantId || !documentId) return http(400);
@@ -276,7 +276,7 @@ async function updateDocument(request: Request) {
   const membership = await memberships.findActive(actor.id, tenantId);
   if (!membership) return http(404);
 
-  // Điều kiện tenant nằm ngay trong tra cứu tài nguyên.
+  // Tenant condition is embedded directly in the resource lookup.
   const document = await documents.findOne({
     id: documentId,
     tenantId
@@ -293,24 +293,24 @@ async function updateDocument(request: Request) {
     title
   });
 
-  // Repository phải tái kiểm tra điều kiện khi ghi.
+  // Repository must re-verify conditions at write time.
   return changed ? http(204) : http(409);
 }
 ~~~
 
-**Yêu cầu đối với `updateTitleIfAuthorized`:** kiểm tra lại trong cùng giao dịch hoặc lệnh cập nhật các điều kiện còn có thể thay đổi: tenant, membership hiện hành, tài khoản, vai trò, owner và trạng thái khóa. Nếu quyền bị thu hồi hoặc tài liệu bị khóa sau lần kiểm tra trước, thao tác phải không ghi. Điều này ngăn lỗi **TOCTOU** (*time of check to time of use*).
+**Requirement for `updateTitleIfAuthorized`:** re-verify within the same transaction or update statement all conditions that could change: tenant, active membership, account status, role, owner, and lock state. If permissions were revoked or the document was locked after the prior check, the write must not proceed. This prevents **TOCTOU** (*time of check to time of use*) bugs.
 
-### Ví dụ SQL giới hạn đúng tenant và object
+### SQL Example Scoped to the Right Tenant and Object
 
-Giả sử bảng `documents` có cột `id`, `tenant_id`, `owner_id`, `locked`, `title`; bảng `memberships` có `tenant_id`, `user_id`, `role`, `active`; bảng `users` có `id`, `suspended`.
+Suppose the `documents` table has columns `id`, `tenant_id`, `owner_id`, `locked`, `title`; `memberships` has `tenant_id`, `user_id`, `role`, `active`; and `users` has `id`, `suspended`.
 
-Truy vấn PostgreSQL minh họa một cập nhật có điều kiện, chỉ thành công khi mọi điều kiện vẫn đúng ngay lúc cập nhật:
+This PostgreSQL query illustrates a conditional update that succeeds only when every condition still holds at update time:
 
 ~~~sql
--- $1 = tiêu đề mới
--- $2 = tenantId từ route đã được kiểm tra
--- $3 = documentId từ route đã được kiểm tra
--- $4 = actorId từ phiên xác thực trên server
+-- $1 = new title
+-- $2 = validated tenantId from route
+-- $3 = validated documentId from route
+-- $4 = actorId from server-side authenticated session
 UPDATE documents AS d
 SET title = $1
 FROM memberships AS m
@@ -329,15 +329,15 @@ WHERE d.tenant_id = $2
 RETURNING d.id;
 ~~~
 
-Sử dụng **tham số truy vấn**, không ghép chuỗi SQL từ ID hoặc nội dung request. Nếu không có hàng nào được cập nhật, API phải xử lý theo hợp đồng phù hợp, tránh suy đoán hoặc tiết lộ nguyên nhân mà người gọi không có quyền biết.
+Use **parameterized queries**, never string concatenation from IDs or request contents. If zero rows are updated, the API must handle it per its contract without guessing or revealing reasons the caller is unauthorized to learn.
 
-Truy vấn ràng buộc theo `tenant_id` hỗ trợ cô lập tenant; nếu áp dụng **row-level security (RLS)** trong database, cần cấu hình ngữ cảnh chủ thể/tenant tin cậy và kiểm tra cơ chế RLS có bao phủ cả đọc lẫn ghi. RLS là một lớp bảo vệ hữu ích, không thay thế việc hiểu rõ yêu cầu nghiệp vụ.
+Queries constrained by `tenant_id` help enforce tenant isolation; if applying **row-level security (RLS)** in the database, configure trusted subject/tenant context and verify RLS covers both reads and writes. RLS is a useful defense layer, not a substitute for understanding business requirements.
 
-## 6. Canonical identifier: cùng một đối tượng phải được hiểu nhất quán
+## 6. Canonical Identifiers: The Same Object Must Be Interpreted Consistently
 
-**Canonicalization** là quá trình đưa các biểu diễn hợp lệ về một dạng chuẩn trước khi so sánh, lưu trữ, đánh giá chính sách hoặc lập khóa cache.
+**Canonicalization** is the process of converting valid representations into a single standard form before comparison, storage, policy evaluation, or cache-key construction.
 
-Ví dụ, hệ thống có thể nhận ID dạng chữ hoa và chữ thường, hoặc alias thân thiện:
+For example, a system might receive uppercase/lowercase IDs or friendly aliases:
 
 ~~~text
 DOC-42
@@ -346,25 +346,25 @@ reports-2026
 reports-2026-final
 ~~~
 
-Nếu lớp router diễn giải hai chuỗi là cùng tài liệu, nhưng lớp phân quyền hoặc lớp cache coi chúng là hai tài nguyên khác nhau, kẻ tấn công có thể khai thác sự lệch cách hiểu. Vì thế cần định nghĩa **một quy tắc duy nhất** cho từng loại ID:
+If the router interprets two strings as the same document, while the authorization or cache layer treats them as two different resources, an attacker can exploit the mismatch. Therefore, define **one canonical rule** per ID type:
 
-| Vấn đề | Quy tắc nên xác định |
+| Issue | Rule to establish |
 |---|---|
-| Chữ hoa/chữ thường | ID có phân biệt chữ hoa không? Nếu không, chuẩn hóa theo cùng quy tắc ở mọi lớp |
-| Unicode | Có cho phép tên Unicode hoặc slug không? Chọn và áp dụng quy tắc chuẩn hóa nhất quán, ví dụ NFC khi phù hợp |
-| Số và số 0 đầu | `42` và `0042` là một hay hai ID? Không để DB và middleware hiểu khác nhau |
-| Percent-encoding trong URL | Giải mã một cách nhất quán tại một ranh giới; tránh double-decoding và khác biệt router/storage |
-| Dấu phân cách `/` hoặc `..` trong khóa đường dẫn | Phân biệt ID thông thường với path; kiểm tra segment và đường dẫn chuẩn trước khi tra cứu |
-| Alias/slug đổi tên | Resolve alias về **internal canonical ID** trước khi kiểm tra ACL/quyền và lưu audit |
-| ID không đúng loại | Không dùng ID của `invoice` như ID của `document`; gắn resource type rõ ràng |
+| Case sensitivity | Are IDs case-sensitive? If not, normalize consistently across all layers |
+| Unicode | Are Unicode names or slugs allowed? Choose and apply consistent normalization, such as NFC when appropriate |
+| Numbers and leading zeros | Are `42` and `0042` one ID or two? Do not let the DB and middleware disagree |
+| URL percent-encoding | Decode consistently at a single boundary; avoid double-decoding and router/storage discrepancies |
+| Separators `/` or `..` in path keys | Separate ordinary IDs from paths; validate segments and canonical paths before lookup |
+| Renamed aliases/slugs | Resolve aliases to the **internal canonical ID** before checking ACLs/permissions and writing audits |
+| Wrong resource type ID | Never treat an `invoice` ID as a `document` ID; attach resource type explicitly |
 
-**Ví dụ phân tích sai:** một lớp dùng `file%2Fsecret` làm chuỗi literal để kiểm tra ACL, còn lớp khác giải mã thành `file/secret` trước khi mở tệp. Khi hai lớp nhìn thấy hai tài nguyên khác nhau, chính sách không còn được áp dụng vào đúng đối tượng.
+**Example of mismatched parsing:** one layer checks ACLs against the literal string `file%2Fsecret`, while another layer decodes it to `file/secret` before opening the file. When two layers see two different resources, policies no longer apply to the intended object.
 
-Cách xử lý thực tế là giới hạn định dạng ID, parse và chuẩn hóa bằng một cơ chế được thống nhất, resolve về danh tính nội bộ rồi dùng **chính danh tính đó** cho truy vấn, quyết định quyền và thực thi. Với đường dẫn tệp, cần kiểm tra cả đường dẫn đã chuẩn hóa theo root được cấp quyền; tuyệt đối không nối tùy ý chuỗi client vào đường dẫn vật lý.
+The practical approach is to restrict ID formats, parse and normalize with a unified mechanism, resolve to the internal identity, and use **that exact identity** for queries, permission decisions, and execution. For file paths, also verify the canonicalized path against an authorized root; never concatenate arbitrary client strings onto physical paths.
 
-## 7. Identifier trong tài nguyên có cấu trúc phân cấp
+## 7. Identifiers in Hierarchical Resources
 
-Một resource có thể có đối tượng cha và con:
+A resource can have parent and child objects:
 
 ~~~text
 Tenant tenant_acme
@@ -373,22 +373,22 @@ Tenant tenant_acme
       Attachment attachment_3
 ~~~
 
-Ví dụ API:
+API example:
 
 ~~~http
 GET /tenants/tenant_acme/projects/project_9/documents/doc_42/attachments/attachment_3
 ~~~
 
-Không đủ để kiểm tra chỉ `attachment_3` tồn tại. Backend cần xác minh:
+Checking only that `attachment_3` exists is insufficient. The backend must verify:
 
-- `project_9` thuộc `tenant_acme`.
-- `doc_42` thực sự nằm trong `project_9`.
-- `attachment_3` thực sự thuộc `doc_42`.
-- Người gọi có quyền yêu cầu hành động với attachment, trực tiếp hoặc theo quy tắc kế thừa từ tài liệu/dự án.
+- `project_9` belongs to `tenant_acme`.
+- `doc_42` actually resides inside `project_9`.
+- `attachment_3` actually belongs to `doc_42`.
+- The caller is permitted to perform the requested action on the attachment, directly or via inheritance rules from the document/project.
 
-Lỗi thường gặp: một endpoint kiểm tra quyền trên `project_9` rồi lấy attachment theo ID toàn cục, khiến client thay `attachment_3` bằng ID của dự án khác mà vẫn tải được tệp.
+Common mistake: an endpoint checks permissions on `project_9` and then fetches the attachment by global ID, letting a client swap `attachment_3` for an ID from another project and still download the file.
 
-Kiểm tra an toàn có thể bao gồm quan hệ trong chính câu truy vấn:
+A safe check can verify the relationship directly in the query:
 
 ~~~sql
 SELECT a.id, a.object_key, a.content_type
@@ -401,19 +401,19 @@ WHERE a.id = $1
   AND p.tenant_id = $4;
 ~~~
 
-Truy vấn này chỉ xác nhận **cấu trúc tài nguyên và phạm vi**; server vẫn phải xác minh membership và chính sách đọc attachment trước khi trả tệp. Nếu ID chỉ duy nhất theo tenant, mọi phép join phải dùng đầy đủ khóa ghép tương ứng, ví dụ `(tenant_id, id)`.
+This query only verifies **resource structure and scope**; the server must still verify membership and attachment-read policy before returning the file. If IDs are only tenant-unique, every join must include the full composite key, such as `(tenant_id, id)`.
 
-### Đổi tên, di chuyển, sao chép và xóa
+### Renaming, Moving, Copying, and Deleting
 
-- **Đổi tên:** nên giữ internal ID ổn định nếu nghiệp vụ cho phép; tên/slug là thuộc tính hiển thị.
-- **Di chuyển sang dự án/tenant khác:** quyền phải được đánh giá lại theo phạm vi và quan hệ mới; không mặc định giữ ACL cũ khi ngữ nghĩa sở hữu thay đổi.
-- **Sao chép:** bản sao nên có định danh mới; không vô tình kế thừa quyền nhạy cảm trừ khi chính sách quy định.
-- **Xóa mềm/khôi phục:** policy phải xét trạng thái đối tượng; tránh dùng ID của bản ghi đã xóa như một bản ghi đang hoạt động.
-- **Tái sử dụng ID:** cần cân nhắc link, cache, log và ACL cũ có thể trỏ nhầm sang tài nguyên mới. Với ID được dùng bên ngoài hệ thống, thường nên tránh tái sử dụng.
+- **Renaming:** keep internal IDs stable when business rules allow; names/slugs are display attributes.
+- **Moving to another project/tenant:** permissions must be re-evaluated under the new scope and relationships; do not keep old ACLs by default when ownership semantics change.
+- **Copying:** copies should receive new identifiers; do not accidentally inherit sensitive permissions unless policy specifies it.
+- **Soft delete/restore:** policies must consider object state; avoid treating a deleted record's ID as an active record.
+- **ID reuse:** consider whether old links, caches, logs, and ACLs might mistakenly point to a new resource. For externally exposed IDs, reuse should generally be avoided.
 
-## 8. Object-level ACL, RBAC, ABAC và quan hệ tài nguyên
+## 8. Object-Level ACLs, RBAC, ABAC, and Resource Relationships
 
-Một số hệ thống dùng danh sách quyền trên từng đối tượng (**ACL**), chẳng hạn:
+Some systems use per-object permission lists (**ACLs**), for example:
 
 ~~~text
 resourceType   resourceId   subjectId   permission
@@ -422,85 +422,85 @@ document       doc_42       u19         update
 document       doc_43       u17         read
 ~~~
 
-Mỗi dòng ACL chỉ có ý nghĩa khi `resourceId` xác định đúng một đối tượng trong phạm vi tương ứng. Nếu ID chỉ duy nhất theo tenant, bảng ACL cần cả `tenantId`; nếu một hệ thống có nhiều resource type dùng cùng ID, cần ràng buộc cả `resourceType`.
+Each ACL row is meaningful only when `resourceId` identifies a single object in its scope. If IDs are only tenant-unique, the ACL table also needs `tenantId`; if multiple resource types share IDs, constrain `resourceType` as well.
 
-Ngoài ACL trực tiếp, có thể dùng quan hệ **ReBAC**: người dùng được xem tài liệu vì là thành viên của nhóm được chia sẻ hoặc thuộc dự án chứa tài liệu. Khi đó, quyết định quyền đi qua **resource identifier và các cạnh quan hệ đáng tin cậy**.
+Beyond direct ACLs, **ReBAC** relationships can be used: a user can view a document because they belong to a group it was shared with or to the project containing it. Permission decisions then traverse the **resource identifier and trusted relationship edges**.
 
-Ví dụ kết hợp các lớp quyền:
+Example combining permission layers:
 
 ~~~text
-ALLOW document.read khi:
-  subject là thành viên hợp lệ của tenant chứa document
-  VÀ (
-       role có quyền đọc loại document đó
-       HOẶC subject có ACL read trên đúng document
-       HOẶC subject thuộc nhóm được chia sẻ đúng document
+ALLOW document.read when:
+  subject is a valid member of the tenant containing the document
+  AND (
+       role has permission to read that document type
+       OR subject has a read ACL on that exact document
+       OR subject belongs to a group shared on that exact document
      )
-  VÀ tài khoản không bị đình chỉ
-  VÀ các điều kiện bảo vệ bắt buộc khác đều thỏa
-Ngược lại: DENY
+  AND account is not suspended
+  AND all other mandatory guardrails hold
+Otherwise: DENY
 ~~~
 
-Cần định nghĩa thứ tự và thuật toán kết hợp quy tắc để không một `ALLOW` của ACL vô tình vượt qua điều kiện từ chối cứng như ranh giới tenant. Trong ví dụ trên, **membership tenant và trạng thái tài khoản là điều kiện bắt buộc**, dù người gọi có ACL.
+Rule ordering and combining algorithms must be defined so an ACL `ALLOW` cannot accidentally override hard deny conditions like tenant boundaries. In the example above, **tenant membership and account status are mandatory prerequisites**, even if the caller holds an ACL entry.
 
-## 9. Rủi ro khi identifier xuất hiện ở những đường truy cập khác
+## 9. Risks When Identifiers Appear in Other Access Paths
 
-Một policy chỉ bảo vệ `GET /documents/:id` chưa đủ nếu cùng tài nguyên còn xuất hiện ở API tải file, tìm kiếm, xuất báo cáo hoặc công việc nền.
+A policy protecting only `GET /documents/:id` is not enough if the same resource is exposed through download APIs, search, report exports, or background jobs.
 
-| Bề mặt | Lỗi với identifier | Biện pháp chính |
+| Surface | Identifier flaw | Primary mitigation |
 |---|---|---|
-| API chi tiết | Thay `doc_42` thành ID của người khác vẫn đọc được | Kiểm tra đúng resource và tenant tại server |
-| API danh sách/tìm kiếm | Trả danh sách ID và metadata của tenant khác | Lọc truy vấn theo phạm vi được phép trước khi trả kết quả |
-| Batch API | Kiểm tra quyền một ID rồi xử lý mọi ID trong mảng | Quyết định quyền **theo từng đối tượng** hoặc dùng truy vấn ràng buộc toàn bộ |
-| Export/download | Kiểm tra quyền trang xem nhưng bỏ qua endpoint tải | Áp dụng chính sách ở mọi đường đọc nội dung |
-| Object storage | Dựng khóa tệp theo chuỗi `tenantId/path` do client gửi | Resolve bản ghi tệp đã được cấp quyền rồi mới lấy storage key tin cậy |
-| Cache/CDN | Chỉ dùng `resourceId` làm khóa cho nội dung riêng tư | Định nghĩa khóa/phân vùng theo scope, quyền và chính sách cache phù hợp |
-| Webhook/job nền | Đã kiểm quyền lúc tạo job, xử lý ID rất lâu sau | Quy định rõ actor/tenant và kiểm lại quyền hoặc trạng thái trước hành động nhạy cảm |
-| Audit log | Ghi tên, ID hoặc đường dẫn nhạy cảm cho mọi người xem | Phân quyền đọc log, che/giới hạn dữ liệu cần thiết |
-| GraphQL/nested API | Resolver tài liệu con tải trực tiếp bằng ID, bỏ qua tenant cha | Tái kiểm tra resource scope ở resolver hoặc data-access layer |
+| Detail API | Swapping `doc_42` for another user's ID still reads it | Check the exact resource and tenant on the server |
+| List/search API | Returns IDs and metadata belonging to other tenants | Filter queries by allowed scope before returning results |
+| Batch API | Checks permission on one ID and processes every ID in the array | Decide permissions **per object** or use a fully constrained query |
+| Export/download | Checks permission on the view page but skips the download endpoint | Apply policies across all content-retrieval paths |
+| Object storage | Builds file keys from client-supplied `tenantId/path` strings | Resolve the authorized file record before obtaining a trusted storage key |
+| Cache/CDN | Uses only `resourceId` as the key for private content | Define keys/partitions by scope, permissions, and appropriate cache policies |
+| Webhook/background job | Checked permissions at job creation, processes ID much later | Specify actor/tenant clearly and re-check permissions or state before sensitive actions |
+| Audit log | Logs sensitive names, IDs, or paths visible to everyone | Restrict log read access and mask/limit sensitive fields |
+| GraphQL/nested API | Child document resolver loads directly by ID, bypassing parent tenant | Re-verify resource scope in resolvers or the data-access layer |
 
-Khi trả lỗi cho yêu cầu ngoài phạm vi, API có thể chọn `403 Forbidden` hoặc `404 Not Found` theo hợp đồng và chính sách chống lộ sự tồn tại đối tượng. `401 Unauthorized` thường dùng khi chưa có xác thực hợp lệ. Cần nhất quán giữa các endpoint để tránh tiết lộ thông tin qua thông điệp hoặc khác biệt hành vi.
+When returning errors for out-of-scope requests, APIs may return `403 Forbidden` or `404 Not Found` depending on the API contract and existence-hiding policy. `401 Unauthorized` is generally used when valid authentication is missing. Keep behavior consistent across endpoints to avoid leaking information through error messages or behavioral differences.
 
-### Không biến identifier thành khóa cache quyết định quá rộng
+### Do Not Turn Identifiers Into Overly Broad Decision Cache Keys
 
-Một cache quyết định kiểu:
+A decision cache key such as:
 
 ~~~text
 key = userId + ":document.read"
 ~~~
 
-sẽ sai nếu người dùng có quyền ở một tài liệu nhưng không có quyền ở tài liệu khác. Khóa cache và chiến lược vô hiệu hóa phải phản ánh các yếu tố ảnh hưởng đến kết quả: chủ thể, action, resource type, resource ID, tenant, owner, policy version, membership và trạng thái liên quan. Với thao tác nhạy cảm, cần cân nhắc tái đánh giá gần thời điểm thực thi.
+is wrong if the user has permission on one document but not another. Cache keys and invalidation strategies must reflect all factors affecting the outcome: subject, action, resource type, resource ID, tenant, owner, policy version, membership, and relevant state. For sensitive operations, consider re-evaluating close to execution time.
 
-## 10. Thiết kế kiểm thử quanh resource identifier
+## 10. Designing Tests Around Resource Identifiers
 
-Kiểm thử chỉ với ID “của mình” sẽ bỏ sót lỗi truy cập theo đối tượng. Tối thiểu tạo **hai người dùng, hai tenant, nhiều đối tượng với owner khác nhau** rồi thử hoán đổi identifier.
+Testing only with "your own" IDs misses object-level access bugs. At minimum, create **two users, two tenants, and multiple objects with different owners**, then swap identifiers.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| `viewer` hợp lệ đọc `doc_42` đúng tenant | Cho phép nếu chính sách quy định |
-| `editor u17` sửa `doc_42` do chính mình sở hữu | Cho phép nếu tài liệu chưa khóa |
-| `editor u17` thay ID thành `doc_43` của đồng nghiệp cùng tenant | Từ chối sửa |
-| `admin` tenant A truy cập `doc_99` thuộc tenant B | Từ chối, không lộ dữ liệu tenant B |
-| Cùng `documentId=42` tồn tại ở hai tenant | Tra cứu đúng bản ghi theo `(tenantId, id)` |
-| Client đổi `tenantId` trên URL/body | Membership và tenant thực vẫn được kiểm tra |
-| Client gửi `ownerId=u17` hoặc `role=admin` giả | Không ảnh hưởng quyết định từ dữ liệu server |
-| ID không hợp lệ, quá dài, bị mã hóa bất thường | Bị xử lý theo quy tắc parse/validation an toàn |
-| Đường dẫn alias và canonical ID cùng chỉ một tài liệu | Cùng policy và phạm vi được áp dụng |
-| Tráo `attachmentId` của tài liệu/dự án khác | Không trả attachment |
-| Nhiều ID trong một yêu cầu batch, có ID trái quyền | Không lộ/xử lý đối tượng trái quyền |
-| Membership bị thu hồi hoặc tài liệu khóa ngay trước lúc ghi | Không có thay đổi trái phép |
-| Truy cập qua search/export/download/job nền | Không bỏ qua kiểm tra cấp đối tượng |
+| Valid `viewer` reads `doc_42` in correct tenant | Allowed if policy specifies |
+| `editor u17` updates `doc_42` owned by `u17` | Allowed if unlocked |
+| `editor u17` swaps ID to colleague's `doc_43` in same tenant | Update denied |
+| `admin` of tenant A accesses `doc_99` belonging to tenant B | Denied without leaking tenant B data |
+| Same `documentId=42` exists in two tenants | Resolves the right record by `(tenantId, id)` |
+| Client alters `tenantId` in URL/body | Membership and actual tenant are still verified |
+| Client sends spoofed `ownerId=u17` or `role=admin` | Does not affect decisions made from server data |
+| Malformed, overly long, or abnormally encoded ID | Handled safely by parsing/validation rules |
+| Alias path and canonical ID refer to the same document | Same policy and scope are applied |
+| Swapping `attachmentId` from another document/project | Attachment is not returned |
+| Multiple IDs in one batch request, including unauthorized IDs | Unauthorized objects are neither leaked nor processed |
+| Membership revoked or document locked right before write | No unauthorized modification occurs |
+| Access via search/export/download/background job | Object-level checks are not bypassed |
 
-Có hai lớp kiểm thử bổ sung nhau:
+Two complementary test layers exist:
 
-1. **Unit test policy**: đưa các tổ hợp `subject/action/resource/context` vào hàm quyết định và xác minh `ALLOW`/`DENY`.
-2. **Integration test API/data layer**: thay ID trực tiếp trong request và kiểm tra dữ liệu trả về, số hàng thay đổi, isolation tenant, xử lý cache và phân quyền của mọi endpoint.
+1. **Policy unit tests:** pass `subject/action/resource/context` combinations into the decision function and verify `ALLOW`/`DENY`.
+2. **API/data-layer integration tests:** swap IDs directly in requests and verify returned payloads, affected row counts, tenant isolation, cache behavior, and authorization across all endpoints.
 
-Test quan trọng là **không chỉ kiểm tra mã HTTP**: phải xác minh bản ghi ngoài phạm vi **không bị đọc, sửa, xóa, tải xuống hoặc đưa vào export**, kể cả khi API trả lỗi.
+Crucially, **do not check only the HTTP status code**: verify that out-of-scope records are **not read, modified, deleted, downloaded, or included in exports**, even when the API returns an error.
 
-## 11. Bài tập thực hành: chọn khóa và đánh giá quyền
+## 11. Practice Exercise: Choosing Keys and Evaluating Permissions
 
-Một hệ thống có các dữ liệu:
+A system has the following data:
 
 ~~~text
 Tenant A:
@@ -511,41 +511,41 @@ Tenant B:
   document (id = 42, owner = u3, locked = false)
 ~~~
 
-Người dùng `u1` có vai trò `editor` tại tenant A và **không** thuộc tenant B. `editor` chỉ được sửa tài liệu mình sở hữu; thành viên tenant được đọc tài liệu trong tenant mình.
+User `u1` has the `editor` role in tenant A and **does not** belong to tenant B. An `editor` may only update documents they own; tenant members may read documents within their own tenant.
 
-Hãy tự trả lời:
+Answer the following questions:
 
-1. Nếu truy vấn tìm tài liệu chỉ có `WHERE id = 42`, hệ thống có xác định chắc chắn đúng tài liệu không?
-2. Khi `u1` yêu cầu sửa `(A, 42)`, decision là gì?
-3. Khi `u1` thay ID thành `43` nhưng vẫn giữ tenant A, decision là gì?
-4. Khi `u1` dùng `tenantId=B, documentId=42`, decision là gì?
-5. Nếu thay `42` bằng UUID rất khó đoán, có thể bỏ kiểm tra tenant và owner không?
-6. Nếu tài liệu `(A, 42)` được đổi slug nhưng giữ internal ID, kiểm tra ACL nên dùng slug cũ, slug mới hay internal ID?
-7. Một attachment được truyền bằng ID hợp lệ, nhưng thực tế nằm dưới tài liệu của tenant B. Chỉ kiểm tra định dạng ID và việc attachment tồn tại có đủ không?
+1. If a query looks up a document using only `WHERE id = 42`, can the system reliably identify the right document?
+2. When `u1` requests to update `(A, 42)`, what is the decision?
+3. When `u1` swaps the ID to `43` while keeping tenant A, what is the decision?
+4. When `u1` sends `tenantId=B, documentId=42`, what is the decision?
+5. If `42` is replaced by a hard-to-guess UUID, can tenant and owner checks be skipped?
+6. If document `(A, 42)` gets a new slug while keeping its internal ID, should ACL checks use the old slug, new slug, or internal ID?
+7. An attachment is passed by a valid ID, yet actually resides under a document in tenant B. Is checking ID format and attachment existence enough?
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-1. **Không.** ID `42` chỉ duy nhất trong từng tenant. Phải dùng cặp `(tenantId, documentId)` hoặc khóa đã được thiết kế bảo đảm tính duy nhất đúng phạm vi.
-2. **`ALLOW`** nếu mọi điều kiện khác còn đúng: `u1` là editor thuộc tenant A, sở hữu `(A,42)`, đối tượng chưa khóa.
-3. **`DENY`** cho sửa vì `(A,43)` thuộc `u2`. Chính định danh khác dẫn tới owner khác.
-4. **`DENY`** vì `u1` không có membership ở tenant B, dù ID số là `42`.
-5. **Không.** UUID không thay thế authorization.
-6. **Internal canonical ID** sau khi resolve slug; alias không được tạo ra một thực thể quyền độc lập ngoài ý muốn.
-7. **Không.** Phải kiểm tra quan hệ attachment → tài liệu cha → tenant và quyền truy cập tương ứng.
+1. **No.** ID `42` is unique only per tenant. You must use the pair `(tenantId, documentId)` or a key designed to guarantee uniqueness in the proper scope.
+2. **`ALLOW`** if all other conditions hold: `u1` is an editor in tenant A, owns `(A,42)`, and the object is unlocked.
+3. **`DENY`** for update because `(A,43)` belongs to `u2`. The different identifier points to a different owner.
+4. **`DENY`** because `u1` has no membership in tenant B, even though the numeric ID is `42`.
+5. **No.** UUIDs do not replace authorization.
+6. **Internal canonical ID** after resolving the slug; aliases must not unintentionally create an independent permission entity.
+7. **No.** You must verify the attachment → parent document → tenant chain and corresponding access permissions.
 
-## 12. Checklist áp dụng trong dự án
+## 12. Project Application Checklist
 
-Trước khi đưa một endpoint xử lý resource ID vào sử dụng, hãy tự kiểm tra:
+Before shipping an endpoint that processes resource IDs, verify:
 
-- [ ] Đã định nghĩa **resource type**, tính duy nhất và **phạm vi** của identifier.
-- [ ] Đã kiểm tra format và chuẩn hóa ID nhất quán giữa router, policy, cache và data layer.
-- [ ] Đã xác thực subject và tải membership/thuộc tính từ nguồn server tin cậy.
-- [ ] Đã tra cứu tài nguyên theo tenant/cha phù hợp, thay vì chỉ theo ID do client cung cấp.
-- [ ] Đã đánh giá **action trên đối tượng cụ thể**, bao gồm role, owner, ACL, trạng thái và ngữ cảnh.
-- [ ] Đã áp dụng quyết định tại server; từ chối mặc định nếu thiếu quyền hoặc lỗi đánh giá.
-- [ ] Đã kiểm tra lại các điều kiện dễ thay đổi trong thao tác ghi hoặc transaction khi cần.
-- [ ] Đã bảo vệ các lối đi khác: list, search, export, download, batch, attachment và job nền.
-- [ ] Đã kiểm thử tráo ID trong cùng tenant, tráo tenant, tráo quan hệ cha/con và tình huống thu hồi quyền.
-- [ ] Đã bảo đảm log, thông điệp lỗi và cache không để lộ dữ liệu từ resource ngoài phạm vi.
+- [ ] Defined the **resource type**, uniqueness rules, and identifier **scope**.
+- [ ] Validated ID formats and normalized consistently across router, policy, cache, and data layers.
+- [ ] Authenticated the subject and loaded memberships/attributes from trusted server sources.
+- [ ] Looked up resources scoped to the appropriate tenant/parent instead of solely by client-supplied ID.
+- [ ] Evaluated the **action on the specific object**, including role, owner, ACL, status, and context.
+- [ ] Enforced decisions on the server; failed closed (deny by default) on missing rights or evaluation errors.
+- [ ] Re-checked mutable conditions inside writes or transactions when needed.
+- [ ] Protected alternate access paths: list, search, export, download, batch, attachments, and background jobs.
+- [ ] Tested ID swapping within the same tenant, tenant swapping, parent/child swapping, and permission revocation scenarios.
+- [ ] Ensured logs, error messages, and caches do not leak data from out-of-scope resources.
 
-**Điểm ghi nhớ:** **Resource identifier xác định “đối tượng nào”, không xác định “ai có quyền”.** Một quyết định cấp quyền an toàn luôn kết hợp định danh đã được resolve chính xác với **subject, action, resource attributes, tenant và context**, sau đó thực thi chính sách tại server trên đúng đối tượng ấy.
+**Key takeaway:** **A resource identifier determines “which object,” not “who has permission.”** A secure authorization decision always combines the accurately resolved identifier with **subject, action, resource attributes, tenant, and context**, and then enforces the policy on the server against that exact object.

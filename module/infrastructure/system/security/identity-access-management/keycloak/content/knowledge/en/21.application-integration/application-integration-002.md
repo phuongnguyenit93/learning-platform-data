@@ -1,362 +1,362 @@
-# Ứng dụng web phía máy chủ và phiên nội bộ
+# Server-Side Web Applications and Internal Sessions
 
-## 1. Hai phiên khác nhau trong cùng một lần đăng nhập
+## 1. Two Distinct Sessions in a Single Login
 
-Một ứng dụng web phía máy chủ thường dựng HTML hoặc cung cấp một backend cùng nguồn cho trình duyệt. Khi tích hợp Keycloak bằng OpenID Connect, ứng dụng có thể để máy chủ thực hiện trao đổi token và dùng một cookie phiên riêng cho các request từ trình duyệt.
+A server-side web application typically renders HTML or provides a same-origin backend for the browser. When integrating with Keycloak via OpenID Connect, the application can let the server perform the token exchange and use a separate session cookie for requests coming from the browser.
 
-Trong mô hình này tồn tại hai phiên độc lập:
+In this model, two independent sessions exist:
 
-| Phiên | Do ai quản lý? | Mục đích |
+| Session | Managed By | Purpose |
 | --- | --- | --- |
-| Phiên SSO tại Keycloak | Keycloak | Cho phép người dùng đăng nhập tập trung và tái sử dụng trạng thái SSO khi chuyển ứng dụng |
-| Phiên nội bộ của ứng dụng | Backend và kho phiên của ứng dụng | Nhận diện người dùng trong các request tới ứng dụng, giữ trạng thái và áp dụng thời hạn riêng |
+| SSO session at Keycloak | Keycloak | Allows users to log in centrally and reuse SSO state when switching applications |
+| Internal application session | Application backend and session store | Identifies the user across requests to the application, maintains state, and enforces its own expiration |
 
-Một phiên SSO còn tồn tại không có nghĩa phiên ứng dụng phải tồn tại mãi. Ngược lại, xóa phiên tại Keycloak không tự làm mọi cookie và bản ghi phiên của ứng dụng biến mất ngay lập tức nếu chưa có cơ chế đồng bộ phù hợp.
+The continued existence of an SSO session does not mean the application session must stay alive indefinitely. Conversely, deleting the session at Keycloak does not automatically cause every application cookie and session record to vanish immediately without an appropriate synchronization mechanism.
 
-Ví dụ xuyên suốt:
+Running example:
 
 ```text
 Keycloak: https://sso.example.com/realms/company
-Ứng dụng: https://portal.example.com
+Application: https://portal.example.com
 Callback: https://portal.example.com/oidc/callback
 ```
 
-Bài học dùng OIDC Authorization Code flow cho ứng dụng có backend đáng tin cậy. Các nguyên tắc về cookie, kho phiên và thời hạn cũng quan trọng trong những mô hình tích hợp khác, nhưng từng giao thức có yêu cầu riêng.
+This lesson uses the OIDC Authorization Code flow for an application with a trusted backend. Principles regarding cookies, session stores, and lifetimes are also important in other integration models, though each protocol has its own requirements.
 
-## 2. Kiến trúc: trình duyệt giữ cookie, máy chủ giữ token
+## 2. Architecture: Browser Holds Cookie, Server Holds Tokens
 
 ```mermaid
 flowchart LR
-    B[Trình duyệt] -->|Cookie phiên opaque| WEB[Web backend]
-    WEB --> S[Kho phiên dùng chung]
-    B <-->|Chuyển hướng đăng nhập| KC[Keycloak]
-    WEB <-->|Trao đổi code và refresh token qua HTTPS| KC
-    WEB -->|Access token đúng đích nhận| API[API phía sau]
+    B[Browser] -->|Opaque session cookie| WEB[Web backend]
+    WEB --> S[Shared session store]
+    B <-->|Login redirects| KC[Keycloak]
+    WEB <-->|Code exchange and token refresh over HTTPS| KC
+    WEB -->|Target-scoped access token| API[Downstream API]
 ```
 
-Cookie phiên chứa một định danh ngẫu nhiên, không cần chứa access token, refresh token hoặc toàn bộ hồ sơ người dùng. Backend dùng định danh đó để tra phiên trong kho lưu trữ.
+The session cookie contains a random identifier; it does not need to contain access tokens, refresh tokens, or the full user profile. The backend uses that identifier to look up the session in the store.
 
-Những thành phần cần tách rõ:
+Components to keep clearly separated:
 
-- **Trình duyệt:** thực hiện điều hướng và gửi cookie phiên tới ứng dụng.
-- **Web backend:** là OIDC client có khả năng giữ thông tin xác thực; xác minh kết quả đăng nhập và quản lý phiên ứng dụng.
-- **Keycloak:** xác thực người dùng, quản lý SSO và phát token theo cấu hình.
-- **API phía sau:** nhận access token phù hợp và tự kiểm tra quyền truy cập dữ liệu của nó.
+- **Browser:** performs navigation and sends the session cookie to the application.
+- **Web backend:** an OIDC client capable of safeguarding credentials; verifies login results and manages application sessions.
+- **Keycloak:** authenticates users, manages SSO, and issues tokens per configuration.
+- **Downstream API:** receives an appropriate access token and independently checks permissions for its data.
 
-Không đưa client secret vào HTML, JavaScript hoặc cấu hình được tải xuống trình duyệt. Phiên nội bộ cũng không tự trở thành token có thể gửi tới mọi API. Cookie phiên của portal chỉ có ý nghĩa với thành phần quản lý phiên đó.
+Do not place client secrets in HTML, JavaScript, or configurations downloaded to the browser. An internal session also does not automatically become a token that can be sent to every API. The portal's session cookie is meaningful only to the component managing that session.
 
-## 3. Cấu hình client dành cho backend
+## 3. Client Configuration for the Backend
 
-Trong realm phù hợp, tạo client OIDC đại diện ứng dụng web. Những lựa chọn cần kiểm tra gồm:
+In the appropriate realm, create an OIDC client representing the web application. Options to check include:
 
-| Nội dung | Định hướng |
+| Item | Guidance |
 | --- | --- |
-| Client authentication | Bật để backend xác thực theo phương thức đã chọn |
-| Authorization Code flow | Bật luồng tiêu chuẩn dùng cho đăng nhập |
-| PKCE | Sử dụng `S256` và cấu hình yêu cầu phù hợp |
-| Redirect URI | Đăng ký chính xác callback tin cậy |
-| Post logout redirect URI | Đăng ký đích quay về sau logout nếu sử dụng |
-| Các grant không dùng | Tắt khi không phục vụ nhu cầu thực tế |
-| Client scopes và mapper | Chỉ đưa thông tin và role cần thiết vào token |
+| Client authentication | Enable so the backend authenticates using the chosen method |
+| Authorization Code flow | Enable the standard flow used for login |
+| PKCE | Use `S256` and configure corresponding enforcement |
+| Redirect URI | Register the exact trusted callback |
+| Post logout redirect URI | Register the post-logout return destination if used |
+| Unused grants | Disable when not serving an actual need |
+| Client scopes and mappers | Include only necessary information and roles in tokens |
 
-Tên trường trong giao diện có thể thay đổi theo phiên bản. Điều cốt lõi là ứng dụng backend có thể xác thực client, chỉ chấp nhận callback hợp lệ và không mở thêm luồng xác thực ngoài thiết kế.
+UI field names may vary across versions. The core principle is that the backend application can authenticate as a client, accepts only valid callbacks, and does not expose extra authentication flows outside the design.
 
-Một client confidential vẫn nên sử dụng PKCE. Xác thực client chứng minh danh tính backend ở token endpoint; PKCE ràng buộc việc đổi code với yêu cầu đăng nhập đã khởi tạo. Hai cơ chế có vai trò khác nhau.
+A confidential client should still use PKCE. Client authentication proves the backend's identity at the token endpoint; PKCE binds the code exchange to the initiated login request. The two mechanisms serve distinct purposes.
 
-Tránh redirect URI dạng rộng nếu không cần thiết. Một callback được kiểm soát kém có thể khiến kết quả đăng nhập bị chuyển tới nơi không mong muốn.
+Avoid overly broad redirect URIs if unnecessary. A poorly controlled callback can allow login results to be redirected to unintended destinations.
 
-Web Origins liên quan tới CORS không thay thế Valid Redirect URIs. Nếu trình duyệt không trực tiếp gọi các endpoint cần CORS tại Keycloak, không mở wildcard chỉ để “đỡ lỗi”.
+Web Origins relate to CORS and do not replace Valid Redirect URIs. If the browser does not directly call endpoints requiring CORS at Keycloak, do not open a wildcard merely to "avoid errors."
 
-## 4. Khám phá endpoint từ issuer tin cậy
+## 4. Endpoint Discovery from a Trusted Issuer
 
-Backend nên được cấu hình một issuer tin cậy, ví dụ:
+The backend should be configured with a trusted issuer, for example:
 
 ```text
 https://sso.example.com/realms/company
 ```
 
-Tài liệu khám phá OIDC của realm có dạng:
+The realm's OIDC discovery document has the form:
 
 ```http
 GET /realms/company/.well-known/openid-configuration HTTP/1.1
 Host: sso.example.com
 ```
 
-Từ metadata, thư viện OIDC có thể lấy authorization endpoint, token endpoint, JWKS URI và các endpoint được hỗ trợ khác.
+From the metadata, the OIDC library can obtain the authorization endpoint, token endpoint, JWKS URI, and other supported endpoints.
 
-Không chọn issuer hoặc URL khóa từ một tham số tùy ý của người dùng. Nếu hỗ trợ nhiều realm hoặc tenant, backend phải có cơ chế ánh xạ tới tập issuer được chấp nhận, đồng thời giữ tách biệt ngữ cảnh của từng giao dịch đăng nhập.
+Do not choose an issuer or key URL from an arbitrary user-supplied parameter. If supporting multiple realms or tenants, the backend must have a mechanism to map to a set of accepted issuers while keeping each login transaction's context isolated.
 
-Dùng thư viện OIDC phù hợp với nền tảng để xử lý giao thức. Không tự viết kiểm tra token chỉ bằng cách giải mã JWT và đọc `sub` hoặc `email`.
+Use an OIDC library appropriate for your platform to handle the protocol. Do not hand-roll token checks merely by decoding a JWT and reading `sub` or `email`.
 
-## 5. Luồng đăng nhập từ đầu đến cuối
+## 5. End-to-End Login Flow
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
+    participant B as Browser
     participant W as Web backend
     participant K as Keycloak
-    participant S as Kho phiên
+    participant S as Session store
 
-    B->>W: Mở trang yêu cầu đăng nhập
-    W->>S: Lưu giao dịch tạm: state, nonce, PKCE, đích quay về
-    W-->>B: Redirect tới authorization endpoint
-    B->>K: Yêu cầu Authorization Code + PKCE
-    K->>K: Xác thực hoặc tái sử dụng SSO
-    K-->>B: Redirect callback với code và state
-    B->>W: Gọi callback
-    W->>S: Đối chiếu và tiêu thụ giao dịch tạm
-    W->>K: Đổi code bằng xác thực client và code_verifier
+    B->>W: Open page requiring login
+    W->>S: Store temporary transaction: state, nonce, PKCE, return target
+    W-->>B: Redirect to authorization endpoint
+    B->>K: Authorization Code + PKCE request
+    K->>K: Authenticate or reuse SSO
+    K-->>B: Redirect callback with code and state
+    B->>W: Call callback
+    W->>S: Match and consume temporary transaction
+    W->>K: Exchange code with client auth and code_verifier
     K-->>W: Token response
-    W->>W: Xác minh kết quả OIDC
-    W->>S: Tạo phiên nội bộ mới
-    W-->>B: Set-Cookie và redirect tới trang hợp lệ
+    W->>W: Verify OIDC result
+    W->>S: Create new internal session
+    W-->>B: Set-Cookie and redirect to valid page
 ```
 
-### Khởi tạo giao dịch
+### Initiating the Transaction
 
-Backend tạo `state`, `nonce` và PKCE verifier bằng nguồn ngẫu nhiên mật mã phù hợp. `code_challenge` được tính từ verifier theo `S256`.
+The backend generates `state`, `nonce`, and a PKCE verifier using an appropriate cryptographic random source. `code_challenge` is computed from the verifier using `S256`.
 
-Giao dịch tạm có thời hạn ngắn và được gắn với đúng trình duyệt hoặc cơ chế ràng buộc phiên ban đầu. Nó cũng lưu đích quay về đã được kiểm tra.
+The temporary transaction is short-lived and bound to the exact browser or initial session-binding mechanism. It also stores the validated return destination.
 
-- `state` giúp liên kết callback với yêu cầu đã khởi tạo và bảo vệ luồng chuyển hướng theo thiết kế thư viện.
-- `nonce` ràng buộc ID token với giao dịch đăng nhập.
-- PKCE ràng buộc việc đổi authorization code với verifier của giao dịch.
+- `state` correlates the callback with the initiated request and protects the redirect flow per the library's design.
+- `nonce` binds the ID token to the login transaction.
+- PKCE binds authorization code exchange to the transaction's verifier.
 
-Không dùng một giá trị cố định cho tất cả người dùng. Không dùng cùng một `state` vô thời hạn.
+Do not use a static value for all users. Do not reuse the same `state` indefinitely.
 
-### Nhận callback
+### Receiving the Callback
 
-Backend xác nhận callback thuộc giao dịch còn hợp lệ, đúng issuer và chưa được xử lý theo cơ chế của thư viện. Cần xử lý cả callback thành công lẫn callback mang lỗi; một tham số lỗi không phải lý do bỏ kiểm tra liên kết giao dịch.
+The backend verifies that the callback belongs to a still-valid transaction, matches the expected issuer, and has not already been processed per the library's mechanism. Both success callbacks and error callbacks must be handled; an error parameter is not a reason to skip transaction correlation checks.
 
-Sau đó backend đổi code trực tiếp với Keycloak qua HTTPS. Client secret hoặc khóa xác thực chỉ được dùng ở phía máy chủ. Callback URL phải nhất quán với yêu cầu ban đầu và cấu hình đã đăng ký.
+Next, the backend exchanges the code directly with Keycloak over HTTPS. The client secret or authentication key is used strictly on the server side. The callback URL must be consistent with the initial request and registered configuration.
 
-Authorization code không phải phiên ứng dụng. Không dùng code làm cookie đăng nhập hoặc lưu để tái sử dụng lâu dài.
+An authorization code is not an application session. Do not use the code as a login cookie or store it for long-term reuse.
 
-### Xác minh token và tạo phiên
+### Verifying Tokens and Creating the Session
 
-Thư viện xác minh ID token theo yêu cầu OIDC, gồm chữ ký, issuer, audience, thời gian và nonce, cùng các quy tắc bổ sung áp dụng cho luồng đang dùng.
+The library verifies the ID token per OIDC requirements, including signature, issuer, audience, timestamps, and nonce, along with any additional rules applicable to the flow in use.
 
-Chỉ sau khi xác minh thành công, backend mới tạo principal và phiên đăng nhập nội bộ. Nếu cần gọi UserInfo, phải kiểm tra sự nhất quán của subject với kết quả OIDC theo giao thức.
+Only after verification succeeds does the backend construct the principal and internal login session. If calling UserInfo is needed, subject consistency with the OIDC result must be verified per the protocol.
 
-Nếu đổi code thất bại hoặc kết quả không xác minh được, không tạo phiên đăng nhập. Trường hợp lỗi mạng khiến kết quả không rõ cần được xử lý có kiểm soát; không thử lại vô hạn một code đã có thể được tiêu thụ.
+If the code exchange fails or the result cannot be verified, do not create a login session. Network errors leaving the outcome ambiguous must be handled in a controlled manner; do not endlessly retry a code that may already have been consumed.
 
-## 6. Ánh xạ danh tính và chống session fixation
+## 6. Identity Mapping and Preventing Session Fixation
 
-Định danh người dùng ứng dụng nên dựa trên cặp issuer và subject đã xác minh:
+Application user identification should rely on the verified issuer and subject pair:
 
 ```text
 external_identity = (iss, sub)
 ```
 
-Email và username có thể thay đổi, không phải lúc nào cũng duy nhất giữa các realm và không nên tự trở thành khóa liên kết tài khoản đáng tin cậy.
+Email and username can change, are not always unique across realms, and should not automatically serve as a trusted account-linking key.
 
-Nếu ứng dụng đã có tài khoản nội bộ, việc liên kết cần chính sách rõ ràng. Không tự gộp hai tài khoản chỉ vì token trả cùng một email mà chưa có quy trình xác minh phù hợp.
+If the application already has internal accounts, linking requires an explicit policy. Do not automatically merge two accounts just because tokens return the same email without an appropriate verification process.
 
-Sau đăng nhập thành công, tạo hoặc thay định danh phiên nội bộ theo cơ chế an toàn của framework. Không tiếp tục sử dụng nguyên một session ID do trạng thái trước đăng nhập có thể đã bị biết hoặc cố định từ trước.
+After successful login, create or rotate the internal session identifier using the framework's secure mechanism. Do not keep reusing a pre-login session ID unchanged, as pre-authentication state may have been known or fixed beforehand.
 
-Nguyên tắc này còn quan trọng khi đổi tài khoản hoặc tăng mức xác thực. Tránh mang nhầm dữ liệu nhạy cảm của người dùng trước sang phiên của người dùng mới.
+This principle is also critical when switching accounts or stepping up authentication. Avoid accidentally carrying sensitive data from a previous user into a new user's session.
 
-Nếu cho phép mở nhiều tab đăng nhập, thiết kế kho giao dịch tạm để một tab không ghi đè `state`, `nonce` hoặc PKCE verifier của tab khác. Mỗi giao dịch cần có định danh, thời hạn và trạng thái tiêu thụ riêng theo khả năng của thư viện.
+If multiple concurrent login tabs are allowed, design the temporary transaction store so one tab does not overwrite another tab's `state`, `nonce`, or PKCE verifier. Each transaction needs its own identifier, expiration, and consumption state according to the library's capabilities.
 
-## 7. Cookie phiên và dữ liệu lưu ở máy chủ
+## 7. Session Cookies and Server-Side Stored Data
 
-Ví dụ cookie:
+Cookie example:
 
 ```http
 Set-Cookie: __Host-portal_session=<opaque-random-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 | --- | --- |
-| Giá trị opaque ngẫu nhiên | Không đưa dữ liệu người dùng hoặc token vào cookie phiên |
-| `Secure` | Chỉ gửi qua kết nối HTTPS theo quy tắc của trình duyệt |
-| `HttpOnly` | Hạn chế JavaScript đọc trực tiếp cookie |
-| `SameSite` | Giảm một số trường hợp gửi cookie xuyên site theo chế độ đã chọn |
-| `Path=/` | Phạm vi đường dẫn của cookie |
-| Tiền tố `__Host-` | Áp dụng ràng buộc cookie host khi được trình duyệt hỗ trợ; không dùng `Domain` và cần các thuộc tính tương ứng |
+| Opaque random value | Avoids placing user data or tokens in the session cookie |
+| `Secure` | Sent only over HTTPS connections per browser rules |
+| `HttpOnly` | Restricts JavaScript from directly reading the cookie |
+| `SameSite` | Reduces certain cross-site cookie transmissions per the selected mode |
+| `Path=/` | Path scope of the cookie |
+| `__Host-` prefix | Enforces host-only cookie constraints when supported by the browser; omits `Domain` and requires matching attributes |
 
-`SameSite=Lax` là ví dụ phù hợp với nhiều callback điều hướng GET, không phải lựa chọn đúng cho mọi luồng. Nếu dùng response mode hoặc kiến trúc có POST xuyên site, phải kiểm tra cách cookie giao dịch được gửi. Không sửa bằng cách nới cookie tùy tiện mà bỏ mất ràng buộc callback.
+`SameSite=Lax` is an example suitable for many GET navigation callbacks, not the right choice for every flow. If using a response mode or architecture involving cross-site POSTs, check how the transaction cookie is sent. Do not fix issues by arbitrarily loosening cookie attributes while losing callback binding.
 
-`HttpOnly` không ngăn mọi tác hại của XSS: mã độc chạy trong cùng nguồn vẫn có thể gửi request trong phiên của người dùng. Cần tiếp tục xử lý đầu ra, kiểm soát nội dung và bảo vệ ứng dụng.
+`HttpOnly` does not prevent all harm from XSS: malicious code running in the same origin can still send requests within the user's session. Output encoding, content security controls, and application hardening remain necessary.
 
-Một bản ghi phiên ở máy chủ có thể gồm:
+A server-side session record may include:
 
 ```text
-Định danh tra cứu phiên
-Principal nội bộ
-Issuer và subject đã xác minh
-sid của phiên OIDC nếu được cung cấp và sử dụng
-Thời điểm tạo, hoạt động gần nhất, hạn tuyệt đối
-Trạng thái thu hồi hoặc phiên bản phiên
-Dữ liệu chống CSRF
-Token cần thiết được bảo vệ phía server
+Session lookup identifier
+Internal principal
+Verified issuer and subject
+OIDC session sid if provided and used
+Creation time, last activity, absolute expiration
+Revocation status or session version
+Anti-CSRF data
+Required server-protected tokens
 ```
 
-Chỉ giữ token thật sự cần. Ví dụ, nếu không cần gọi API phía sau sau đăng nhập, ứng dụng không nhất thiết phải lưu access token lâu hơn nhu cầu của luồng.
+Keep only truly necessary tokens. For instance, if there is no need to call downstream APIs after login, the application does not necessarily need to store access tokens beyond the flow's immediate need.
 
-Nếu lưu refresh token, bảo vệ dữ liệu lưu trữ và giới hạn thành phần được đọc. Mã hóa dữ liệu lưu có ích đối với một số nguy cơ như rò rỉ bản sao lưu, nhưng không thay thế việc bảo vệ tiến trình có khả năng giải mã.
+If storing refresh tokens, protect the storage and limit which components can read them. Encrypting stored data helps against certain threats like leaked backups, but does not replace protecting processes that have decryption capability.
 
-Không ghi token, session ID, client secret hoặc code vào log. Cookie phiên bị lộ có thể cho phép chiếm phiên dù attacker không có mật khẩu Keycloak.
+Do not log tokens, session IDs, client secrets, or codes. A leaked session cookie can enable session hijacking even if the attacker lacks the Keycloak password.
 
-## 8. Phiên nội bộ có vòng đời riêng
+## 8. Internal Sessions Have Independent Lifecycles
 
-Ứng dụng nên xác định ít nhất:
+The application should define at least:
 
-- **Idle timeout:** thời gian không hoạt động tối đa.
-- **Absolute timeout:** thời gian tối đa kể từ lúc tạo phiên, dù vẫn có hoạt động.
-- **Điều kiện xác thực lại:** thao tác hoặc mức rủi ro nào yêu cầu đăng nhập mới hay tăng mức xác thực.
-- **Điều kiện thu hồi:** logout, nghi ngờ chiếm phiên hoặc thay đổi bảo mật nào làm phiên hết hiệu lực.
+- **Idle timeout:** maximum period of inactivity.
+- **Absolute timeout:** maximum duration since session creation, even if still active.
+- **Re-authentication conditions:** which operations or risk levels require fresh login or step-up authentication.
+- **Revocation conditions:** which logouts, suspected hijacking events, or security changes invalidate the session.
 
-Thời hạn này khác access token lifespan và các giới hạn SSO session tại Keycloak. Cần thiết kế chúng cùng nhau để tránh kỳ vọng sai.
+These lifetimes differ from the access token lifespan and SSO session limits at Keycloak. Design them together to avoid mismatched expectations.
 
-Ví dụ:
+For example:
 
 ```text
-Access token: sống ngắn để gọi API
-Phiên portal: idle và absolute timeout riêng
-Phiên SSO: do Keycloak quản lý theo chính sách realm
+Access token: short-lived for calling APIs
+Portal session: separate idle and absolute timeouts
+SSO session: managed by Keycloak per realm policy
 ```
 
-Không để mỗi lần refresh token tự động xóa mọi hạn tuyệt đối của phiên ứng dụng. Nếu không, một phiên có thể kéo dài vượt thời gian mà chính sách nội bộ dự kiến.
+Do not let every token refresh automatically reset all absolute limits on the application session. Otherwise, a session could be extended beyond the duration intended by internal policy.
 
-Remember Me tại Keycloak không tự xác định thời hạn cookie portal. Offline token cũng không tự là lý do giữ phiên người dùng tương tác vô thời hạn; chỉ yêu cầu những khả năng đó khi có nhu cầu và thiết kế vòng đời tương ứng.
+Remember Me in Keycloak does not automatically determine the portal cookie's lifetime. Nor is an offline token by itself a reason to keep an interactive user session alive indefinitely; request those capabilities only when required and design their lifecycles accordingly.
 
-Khi phiên portal hết hạn nhưng SSO còn hợp lệ, một lượt chuyển hướng qua Keycloak có thể đăng nhập lại mà không yêu cầu nhập mật khẩu. Nếu thao tác cần chứng minh xác thực mới hoặc mức xác thực cao hơn, phải dùng cơ chế giao thức và cấu hình phù hợp, rồi kiểm tra kết quả thực tế.
+When the portal session expires while SSO remains valid, a redirect through Keycloak may log the user back in without prompting for a password. If an operation requires proof of fresh authentication or a higher authentication level, appropriate protocol mechanisms and configurations must be used, and the actual result verified.
 
-## 9. Gọi API và refresh token phía máy chủ
+## 9. Calling APIs and Refreshing Tokens Server-Side
 
-Khi backend cần gọi một API phía sau, nó sử dụng access token dành cho API đó theo audience và scope đã thống nhất. Không dùng ID token hoặc cookie phiên portal để thay access token.
+When the backend needs to call a downstream API, it uses an access token intended for that API matching the agreed audience and scopes. Do not use an ID token or the portal session cookie in place of an access token.
 
-Trình duyệt tiếp tục gọi portal bằng cookie nội bộ. Backend quyết định lời gọi nào được phép và không trở thành một proxy tùy ý cho caller chọn URL rồi tự gắn token vào.
+The browser continues calling the portal using the internal cookie. The backend decides which calls are permitted and must not become an arbitrary proxy allowing the caller to pick a URL and automatically attach tokens.
 
-Một quy trình refresh khái quát:
+An outline of the refresh workflow:
 
 ```text
-Nếu token hiện tại còn dùng được:
-    sử dụng theo hợp đồng của API
-Nếu cần token mới:
-    điều phối một lần refresh cho phiên
-    gọi token endpoint với refresh token hiện tại và xác thực client
-    xác minh và lưu nguyên tử kết quả cần thiết
-Nếu refresh bị từ chối:
-    đánh dấu phiên không còn đủ khả năng tiếp tục
-    yêu cầu đăng nhập lại theo chính sách
+If current token is still usable:
+    use it per the API contract
+If a new token is needed:
+    coordinate a single refresh for the session
+    call the token endpoint with the current refresh token and client authentication
+    verify and atomically store the required result
+If refresh is rejected:
+    mark the session as no longer able to continue
+    require re-login per policy
 ```
 
-Khi refresh token rotation hoặc giới hạn tái sử dụng được áp dụng, nhiều request đồng thời cùng refresh một token có thể gây lỗi. Cần khóa hoặc cơ chế điều phối phù hợp theo phiên, đặc biệt khi chạy nhiều node.
+When refresh token rotation or reuse limits are enforced, multiple concurrent requests refreshing the same token can cause errors. Appropriate session-level locking or coordination is needed, especially in multi-node deployments.
 
-Nếu phản hồi có refresh token mới, cập nhật nó cùng trạng thái liên quan một cách nhất quán. Không để một request ghi đè token mới bằng bản cũ vừa đọc trước đó.
+If the response includes a new refresh token, update it along with related state consistently. Do not allow one request to overwrite a newer token with an older one read earlier.
 
-Chỉ retry theo chính sách phù hợp với loại lỗi. Refresh bị từ chối xác thực không nên dẫn tới vòng lặp gọi token endpoint liên tục. Giao diện cần nhận biết khi phiên thực sự phải đăng nhập lại.
+Retry only per policy appropriate to the error type. A refresh rejected for authentication failure should not trigger a continuous loop of token endpoint calls. The UI should recognize when the session genuinely requires logging in again.
 
-## 10. Chống CSRF và kiểm soát điều hướng
+## 10. CSRF Protection and Redirect Controls
 
-Với cookie phiên, trình duyệt tự gửi cookie theo các quy tắc áp dụng. Do đó, những request thay đổi trạng thái cần bảo vệ CSRF phù hợp, chẳng hạn cơ chế token và kiểm tra nguồn theo khả năng của framework.
+With session cookies, the browser automatically sends cookies according to applicable rules. Consequently, state-changing requests require appropriate CSRF protection, such as token mechanisms and origin checks supported by the framework.
 
-`state` của OIDC bảo vệ giao dịch đăng nhập theo thiết kế giao thức; nó không tự trở thành CSRF token cho mọi form trong ứng dụng.
+OIDC `state` protects the login transaction per the protocol design; it does not automatically become a CSRF token for every form in the application.
 
-Các nguyên tắc cần giữ:
+Principles to maintain:
 
-- Không dùng GET cho thao tác thay đổi dữ liệu hoặc logout có tác dụng phụ nếu hợp đồng yêu cầu hành động được bảo vệ.
-- Không xem `SameSite` là lớp bảo vệ duy nhất cho mọi trường hợp CSRF.
-- Kiểm tra quyền và trạng thái nghiệp vụ cho request, kể cả khi CSRF token hợp lệ.
-- Áp dụng kiểm soát với cả form HTML và các request nền dùng cookie.
+- Do not use GET for data-modifying operations or side-effecting logouts if the contract requires the action to be protected.
+- Do not treat `SameSite` as the sole defense for all CSRF cases.
+- Enforce authorization and business-state checks on requests even when the CSRF token is valid.
+- Apply controls to both HTML forms and background requests using cookies.
 
-Đích quay về sau đăng nhập phải được kiểm tra. Một tham số `returnTo=https://attacker.example/` không được tự trở thành đích redirect chỉ vì nó được gửi cùng request đăng nhập.
+The post-login return target must be validated. A parameter like `returnTo=https://attacker.example/` must never automatically become the redirect destination simply because it was sent with the login request.
 
-Có thể lưu một đường dẫn nội bộ đã được chấp nhận trong giao dịch tạm. Không dựa vào việc “cùng bắt đầu bằng một chuỗi ký tự” để kiểm tra hostname; dùng cơ chế phân tích và allowlist phù hợp.
+An approved internal path can be stored in the temporary transaction. Do not rely on "starts with a certain string" to validate hostnames; use proper URL parsing and an allowlist.
 
-Khi chạy sau reverse proxy, cấu hình hostname và scheme bên ngoài nhất quán. Chỉ tin header chuyển tiếp từ proxy được phép; dữ liệu `Host` hoặc `Forwarded` do caller tự khai không được làm ứng dụng tạo callback hoặc redirect tới nơi tùy ý.
+When running behind a reverse proxy, configure external hostname and scheme consistently. Trust forwarding headers only from authorized proxies; caller-supplied `Host` or `Forwarded` data must never cause the application to construct callbacks or redirects to arbitrary destinations.
 
-## 11. Chạy nhiều node: kho phiên và điều phối
+## 11. Running Multiple Nodes: Session Store and Coordination
 
-Khi ứng dụng có nhiều instance, request callback, request trang và request refresh có thể tới những node khác nhau.
+When an application has multiple instances, callback requests, page requests, and refresh requests may arrive at different nodes.
 
-| Dữ liệu | Điều cần bảo đảm |
+| Data | What Must Be Guaranteed |
 | --- | --- |
-| Giao dịch đăng nhập tạm | Node xử lý callback tìm được đúng state, nonce và verifier |
-| Phiên nội bộ | Node nhận request tra được phiên còn hiệu lực |
-| Token phía server | Các node không dùng trạng thái cũ hoặc ghi đè token mới |
-| Dữ liệu thu hồi | Logout hoặc khóa phiên được áp dụng trên các node |
-| Khóa bảo vệ dữ liệu | Luân chuyển và phân phối phù hợp với thiết kế |
+| Temporary login transaction | The node handling the callback can find the exact state, nonce, and verifier |
+| Internal session | Any node receiving a request can look up a valid session |
+| Server-side tokens | Nodes do not use stale state or overwrite new tokens |
+| Revocation data | Logout or session locking takes effect across all nodes |
+| Data protection keys | Distributed and rotated in alignment with the design |
 
-Sticky session có thể hỗ trợ định tuyến nhưng không tự giải quyết mất dữ liệu khi node chết. Kho phiên cần đáp ứng yêu cầu về khả dụng, thời hạn, tính nhất quán và bảo vệ dữ liệu.
+Sticky sessions can assist routing but do not solve data loss if a node dies. The session store must meet requirements for availability, expiration, consistency, and data protection.
 
-Không chỉ dùng khóa trong bộ nhớ của một tiến trình để chống refresh đồng thời nếu cùng phiên có thể được xử lý ở nhiều node. Chọn cơ chế điều phối hoặc cập nhật có điều kiện phù hợp với kho lưu trữ đang dùng.
+Do not rely solely on single-process in-memory locks to prevent concurrent refreshes if the same session can be handled across multiple nodes. Choose coordination or conditional update mechanisms appropriate to the store in use.
 
-Nếu kho phiên không sẵn sàng, backend không được suy ra người dùng đã đăng nhập từ một cookie không kiểm tra được. Cần trả lỗi hoặc chuyển sang hành vi được thiết kế rõ, giữ ranh giới xác thực và quyền.
+If the session store is unavailable, the backend must not infer that a user is logged in from an unverified cookie. Return an error or transition to an explicitly designed behavior that preserves authentication and authorization boundaries.
 
-## 12. Logout cục bộ và logout SSO
+## 12. Local Logout and SSO Logout
 
-### Logout phiên ứng dụng
+### Application Session Logout
 
-Khi người dùng logout khỏi portal, backend phải thu hồi hoặc xóa bản ghi phiên tương ứng và xóa cookie theo đúng phạm vi đã tạo.
+When a user logs out of the portal, the backend must revoke or delete the corresponding session record and clear the cookie with the exact scope used when creating it.
 
-Không chỉ xóa cookie ở trình duyệt trong khi session ID bị lộ vẫn có thể dùng để truy cập bản ghi phiên đang hoạt động.
+Do not merely clear the cookie in the browser while a leaked session ID can still access an active session record.
 
-Một lỗi kết nối tới Keycloak không nên khiến portal tiếp tục giữ nguyên phiên nội bộ dù người dùng đã yêu cầu logout. Việc kết thúc cục bộ phải được xử lý rõ ràng và an toàn.
+A connection error to Keycloak must not leave the portal keeping the internal session active when the user requested logout. Local termination must be handled explicitly and safely.
 
-### Logout tại Keycloak
+### Logout at Keycloak
 
-Nếu muốn kết thúc SSO, ứng dụng dùng cơ chế logout OIDC được Keycloak hỗ trợ, thường qua end session endpoint được khám phá và cấu hình phù hợp. Các dữ liệu như `id_token_hint`, đích quay về và `state` logout cần tuân thủ hợp đồng giao thức.
+If ending SSO is desired, the application uses the OIDC logout mechanism supported by Keycloak, typically via the discovered and properly configured end session endpoint. Parameters such as `id_token_hint`, return destination, and logout `state` must adhere to the protocol contract.
 
-Đăng ký và kiểm tra post logout redirect URI. Không chuyển người dùng tới một URL tùy ý nhận từ request.
+Register and validate post-logout redirect URIs. Do not redirect users to an arbitrary URL received from a request.
 
-Tham số giao thức logout có thể chứa dữ liệu nhạy cảm; cấu hình log và telemetry để không phát tán chúng. Access token và refresh token không nên được đưa tùy ý vào URL điều hướng.
+Logout protocol parameters may contain sensitive data; configure logs and telemetry to avoid leaking them. Access tokens and refresh tokens should not be arbitrarily placed in navigation URLs.
 
-Logout cục bộ và logout SSO là hai hành vi khác nhau, cần thể hiện đúng trong thiết kế sản phẩm. Việc kết thúc phiên SSO cũng chưa tự chứng minh mọi phiên nội bộ của mọi ứng dụng đã được thu hồi.
+Local logout and SSO logout are distinct behaviors and must be accurately reflected in product design. Ending the SSO session also does not automatically prove that every internal session across all applications has been revoked.
 
-## 13. Nhận thông báo logout từ Keycloak
+## 13. Receiving Logout Notifications from Keycloak
 
-Nếu cần Keycloak chủ động thông báo để portal kết thúc phiên, có thể tích hợp back-channel logout theo khả năng của phiên bản và thư viện.
+If Keycloak needs to proactively notify the portal to terminate sessions, back-channel logout can be integrated according to version and library capabilities.
 
-Backend nhận logout token tại endpoint đã cấu hình. Đây là một thông điệp giao thức riêng; không xem bất kỳ request POST hoặc access token nào là yêu cầu logout hợp lệ.
+The backend receives a logout token at a configured endpoint. This is a dedicated protocol message; do not treat any arbitrary POST request or access token as a valid logout request.
 
-Việc xử lý cần xác minh theo đặc tả và cấu hình, gồm issuer, audience, chữ ký, thời gian, loại sự kiện, thông tin phiên hoặc subject và chống phát lại phù hợp.
+Processing must validate per the specification and configuration, including issuer, audience, signature, timestamps, event type, session or subject information, and appropriate replay protection.
 
-Ứng dụng cần có ánh xạ để tìm phiên nội bộ từ issuer và thông tin định danh phiên OIDC như `sid` khi dùng, hoặc subject theo quy tắc của luồng. Nếu một người có nhiều phiên, phải hiểu thông báo yêu cầu kết thúc phiên nào hoặc tập phiên nào.
+The application needs a mapping to locate internal sessions from the issuer and OIDC session identifiers like `sid` when used, or subject per flow rules. If a user has multiple sessions, understand whether the notification requests ending a specific session or a set of sessions.
 
-Sau khi thu hồi trong kho dùng chung, các node phải ngừng chấp nhận phiên tương ứng. Một endpoint logout nhận được request nhưng không tác động tới kho phiên chưa hoàn thành việc kết thúc phiên ứng dụng.
+After revocation in the shared store, all nodes must stop accepting the corresponding session. A logout endpoint that accepts requests without updating the session store has not completed ending the application session.
 
-Kiểm thử trường hợp thông báo bị chậm, lặp lại hoặc không đến. Thời hạn phiên và các kiểm tra bổ sung vẫn cần được thiết kế, không dựa tuyệt đối vào việc một thông báo luôn tới đúng lúc.
+Test cases where notifications are delayed, duplicated, or never arrive. Session timeouts and supplementary checks must still be designed, without relying absolutely on a notification always arriving on time.
 
-## 14. Quyền thay đổi trong khi phiên vẫn tồn tại
+## 14. Permission Changes While a Session Still Exists
 
-Principal hoặc role được lưu trong phiên có thể trở nên cũ sau khi quản trị viên thay đổi quyền. Token đã cấp cũng có thể mang claim tại thời điểm phát hành.
+Principals or roles cached in a session can become stale after an administrator modifies permissions. Issued tokens may also carry claims as of issuance time.
 
-Cần xác định:
+Determine:
 
-- Quyền được đọc từ token hiện tại, cache hay dữ liệu phân quyền mới?
-- Khi role thay đổi, mất bao lâu để portal và API phản ánh?
-- Khi tài khoản bị khóa hoặc nghi ngờ chiếm phiên, phiên ứng dụng được thu hồi bằng cách nào?
-- Thao tác nhạy cảm có yêu cầu đánh giá lại hoặc xác thực mới không?
+- Are permissions read from the current token, a cache, or fresh authorization data?
+- When roles change, how long does it take for the portal and APIs to reflect the update?
+- When an account is disabled or session hijacking is suspected, how is the application session revoked?
+- Do sensitive operations require re-evaluation or fresh authentication?
 
-Không mặc định vô hiệu hóa tài khoản hoặc logout SSO lập tức làm mọi request bằng token tự xác minh bị từ chối. Phải kiểm thử cơ chế hiệu lực thực tế.
+Do not assume disabling an account or performing SSO logout immediately causes every request carrying locally verified tokens to be rejected. Actual enforcement behavior must be tested.
 
-Portal có thể dùng role để hiển thị giao diện, nhưng API sở hữu dữ liệu vẫn phải thực thi quyền tại ranh giới của nó. Không gửi toàn bộ dữ liệu nhạy cảm xuống trình duyệt rồi chỉ che bằng giao diện dựa trên role trong phiên.
+The portal may use roles to render UI elements, but the API owning the data must still enforce permissions at its boundary. Do not send all sensitive data down to the browser and merely hide it in the UI based on session roles.
 
-## 15. Ma trận kiểm thử tích hợp và phiên
+## 15. Integration and Session Testing Matrix
 
-| Ca thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Đăng nhập mới thành công | Principal đúng và session ID nội bộ mới được tạo |
-| Callback sai hoặc thiếu state theo hợp đồng | Không tạo phiên |
-| Nonce hoặc xác minh ID token thất bại | Không tạo phiên |
-| Callback bị phát lại | Không tạo thêm hoặc chiếm phiên |
-| Mở hai tab đăng nhập | Giao dịch được xử lý độc lập, không trộn verifier hoặc danh tính |
-| ID token của issuer khác | Bị từ chối nếu ngoài cấu hình tin cậy |
-| `returnTo` ngoài allowlist | Không redirect tới đích đó |
-| Nhiều request đồng thời cần refresh | Không làm mất hoặc ghi đè refresh token mới |
-| Một node chết giữa quá trình đăng nhập | Hành vi khớp thiết kế kho giao dịch và phiên |
-| Phiên portal idle hoặc absolute timeout | Không tiếp tục dùng phiên quá giới hạn |
-| Logout portal | Cookie và bản ghi phiên bị xử lý; ID cũ không còn dùng được |
-| Logout Keycloak hoặc back-channel logout | Phiên nội bộ liên quan bị kết thúc theo cấu hình đã xác minh |
-| Quyền hoặc trạng thái tài khoản thay đổi | Hiệu lực quan sát được khớp chính sách thời hạn đã công bố |
-| Form thay đổi dữ liệu thiếu CSRF hợp lệ | Bị từ chối theo cơ chế bảo vệ |
-| Kho phiên hoặc Keycloak gặp lỗi | Không tự xác nhận đăng nhập hoặc cấp quyền để bỏ qua lỗi |
+| Successful fresh login | Correct principal and new internal session ID created |
+| Callback with wrong or missing state per contract | No session created |
+| Nonce or ID token verification fails | No session created |
+| Replayed callback | Does not create extra sessions or hijack a session |
+| Opening two login tabs | Transactions handled independently without mixing verifiers or identities |
+| ID token from another issuer | Rejected if outside trusted configuration |
+| `returnTo` outside allowlist | Does not redirect to that target |
+| Concurrent requests needing refresh | Does not lose or overwrite the new refresh token |
+| One node dies mid-login | Behavior matches transaction and session store design |
+| Portal session idle or absolute timeout | Cannot continue using session past the limit |
+| Portal logout | Cookie and session record processed; old ID no longer usable |
+| Keycloak logout or back-channel logout | Relevant internal sessions terminated per verified configuration |
+| Permissions or account status change | Observed effect matches documented timing policy |
+| State-changing form missing valid CSRF | Rejected by protection mechanism |
+| Session store or Keycloak fails | Does not auto-confirm login or grant access to bypass the error |
 
-Ngoài kết quả chức năng, kiểm tra cookie thật trong phản hồi, phạm vi gửi cookie, log có chứa thông tin xác thực hay không và hành vi khi chạy nhiều node.
+Beyond functional outcomes, inspect actual cookies in responses, cookie transmission scope, whether logs contain credentials, and multi-node behavior.
 
-Một mô hình phiên tốt giữ rõ ba ranh giới: Keycloak quản lý danh tính và SSO; backend quản lý phiên ứng dụng cùng token phía server; API kiểm tra quyền với dữ liệu mà nó sở hữu. Tích hợp hoàn chỉnh khi cả đăng nhập, refresh, timeout và logout đều giữ đúng những ranh giới đó.
+A sound session model preserves three clear boundaries: Keycloak manages identity and SSO; the backend manages application sessions and server-side tokens; APIs check permissions for the data they own. Integration is complete when login, refresh, timeout, and logout all uphold those boundaries.

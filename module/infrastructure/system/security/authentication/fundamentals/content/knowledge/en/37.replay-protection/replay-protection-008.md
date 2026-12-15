@@ -1,122 +1,122 @@
-# Replay detection (Phát hiện và ngăn chặn phát lại)
+# Replay Detection (Detecting and Preventing Replay)
 
-> **Chương:** Chống replay  
-> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Người học biết mô hình hóa ranh giới tin cậy, phòng chống phishing, replay, lạm dụng đăng nhập và thiết kế luồng xác thực an toàn.
+> **Chapter:** Replay Protection  
+> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — exploring identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity federation, and account recovery. Learners will understand how to model trust boundaries, prevent phishing, replay, and login abuse, and design secure authentication flows.
 >
-> **Trọng tâm:** Nhận diện một thông điệp, bằng chứng hoặc request hợp lệ đã bị ghi lại rồi gửi lại; thiết kế cơ chế freshness, uniqueness, context binding và lưu dấu đã dùng để từ chối replay mà vẫn xử lý được retry hợp lệ, request đồng thời và lỗi hệ thống phân tán.
+> **Focus:** Detecting when a previously valid message, proof, or request has been captured and resent; designing freshness, uniqueness, context binding, and used-state tracking to reject replays while still handling legitimate retries, concurrent requests, and distributed system failures.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích replay attack và phân biệt với brute force, credential stuffing, request retry và duplicate delivery.
-2. Mô tả các điều kiện để một message/proof bị replay có thể được chấp nhận: tính hợp lệ mật mã, thời hạn, phạm vi và trạng thái đã dùng.
-3. Thiết kế freshness bằng timestamp, nonce/challenge, sequence number, counter hoặc expiration.
-4. Ràng buộc bằng chứng với đúng issuer, subject, client, session, endpoint, HTTP method, audience và transaction.
-5. Giải thích vì sao jti, timestamp, nonce hoặc chữ ký riêng lẻ không tự động ngăn replay nếu không có kiểm tra trạng thái và context phù hợp.
-6. Xây dựng replay cache hoặc kho trạng thái one-time có thao tác atomic, TTL và xử lý concurrency.
-7. Phân biệt replay prevention với idempotency để xử lý retry và duplicate delivery an toàn.
-8. Áp dụng nguyên tắc chống replay cho OIDC/OAuth, SAML, WebAuthn, OTP, DPoP, webhook và TLS 1.3.
-9. Thiết kế response, monitoring và kiểm thử cho replay, clock skew, multi-region, storage outage và các tình huống race condition.
+1. Explain replay attacks and distinguish them from brute force, credential stuffing, request retries, and duplicate delivery.
+2. Describe the conditions under which a replayed message/proof can be accepted: cryptographic validity, lifetime, scope, and used state.
+3. Design freshness using timestamps, nonces/challenges, sequence numbers, counters, or expirations.
+4. Bind proof to the right issuer, subject, client, session, endpoint, HTTP method, audience, and transaction.
+5. Explain why `jti`, timestamps, nonces, or signatures alone do not automatically prevent replay without proper state and context checks.
+6. Build a replay cache or one-time state store with atomic operations, TTLs, and concurrency handling.
+7. Distinguish replay prevention from idempotency to handle retries and duplicate deliveries safely.
+8. Apply anti-replay principles to OIDC/OAuth, SAML, WebAuthn, OTP, DPoP, webhooks, and TLS 1.3.
+9. Design responses, monitoring, and tests for replays, clock skew, multi-region setups, storage outages, and race conditions.
 
-## 1. Replay attack là gì?
+## 1. What is a Replay Attack?
 
-**Replay attack (tấn công phát lại)** xảy ra khi attacker ghi lại một thông điệp, request, assertion, mã xác thực hoặc bằng chứng hợp lệ rồi gửi lại để hệ thống thực hiện hành động lần nữa hoặc chấp nhận một phiên xác thực không được người dùng khởi tạo.
+A **replay attack** occurs when an attacker captures a valid message, request, assertion, verification code, or proof and resends it to make the system execute an action again or accept an authentication session not initiated by the user.
 
-Replay thường không cần attacker biết secret ban đầu. Họ có thể chỉ cần bản sao của một thông điệp đã được ký, một OTP còn trong thời hạn, một authorization response, một bearer token hoặc một session cookie.
+Replay typically does not require the attacker to know the original secret. They may only need a copy of a signed message, an unexpired OTP, an authorization response, a bearer token, or a session cookie.
 
-Ví dụ:
+Example:
 
-1. Người dùng gửi một request đã được xác thực để phê duyệt giao dịch.
-2. Attacker có được bản sao request hoặc token từ một kênh bị lộ.
-3. Attacker gửi lại nguyên request.
-4. Nếu server chỉ kiểm tra chữ ký và thời hạn mà không kiểm tra request đã được dùng, hành động có thể bị thực hiện lần thứ hai.
+1. A user sends an authenticated request to approve a transaction.
+2. An attacker obtains a copy of the request or token from an exposed channel.
+3. The attacker resends the exact request.
+4. If the server checks only signature and lifetime without checking whether the request was already used, the action may execute a second time.
 
-Chữ ký số hoặc MAC chứng minh message được tạo bởi bên nắm khóa và chưa bị sửa theo cách bị phát hiện. Chúng **không tự chứng minh message mới**, chưa được dùng hoặc đang được gửi trong đúng transaction. Một message cũ vẫn có thể có chữ ký hoàn toàn hợp lệ.
+Digital signatures or MACs prove a message was created by a key holder and has not been altered in a detectable way. They **do not by themselves prove the message is fresh**, unused, or sent within the right transaction. An old message can still carry an entirely valid signature.
 
-### Replay có thể nhắm tới những gì?
+### What Can Replay Target?
 
-- Password hoặc OTP được thu thập trong một lần đăng nhập.
-- Authorization code, assertion hoặc token.
-- Session cookie hoặc bearer token.
-- Signed API request hoặc webhook.
-- Challenge-response proof.
-- Thông điệp điều khiển trong giao thức thiết bị/workload.
-- Lệnh thanh toán, phê duyệt, chuyển quyền hoặc thay đổi trạng thái.
+- Passwords or OTPs captured during a login attempt.
+- Authorization codes, assertions, or tokens.
+- Session cookies or bearer tokens.
+- Signed API requests or webhooks.
+- Challenge-response proofs.
+- Control messages in device/workload protocols.
+- Payment, approval, privilege-transfer, or state-change commands.
 
-### Mục tiêu của replay protection
+### Goals of Replay Protection
 
-Hệ thống cần bảo đảm rằng bằng chứng được chấp nhận:
+The system must ensure that accepted proof:
 
-- Còn mới theo policy.
-- Chỉ dùng được trong đúng ngữ cảnh.
-- Chưa từng được sử dụng cho cùng mục đích.
-- Gắn với đúng chủ thể, client, session hoặc transaction.
-- Được xử lý an toàn khi nhiều request giống nhau tới đồng thời.
+- Is fresh per policy.
+- Is usable only within the right context.
+- Has never been used before for the same purpose.
+- Is bound to the right subject, client, session, or transaction.
+- Is handled safely when multiple identical requests arrive concurrently.
 
-## 2. Phân biệt replay với retry và duplicate delivery
+## 2. Distinguishing Replay from Retries and Duplicate Delivery
 
-Không phải request giống nhau nào cũng là tấn công. Mạng có thể mất response sau khi server đã xử lý; client gửi lại request vì timeout. Message broker cũng có thể giao một event nhiều lần.
+Not every identical request is an attack. Networks can drop responses after the server has processed them; clients resend requests due to timeouts. Message brokers can also deliver a single event multiple times.
 
-| Tình huống | Bản chất | Cách xử lý |
+| Scenario | Nature | Handling |
 | --- | --- | --- |
-| **Replay attack** | Attacker phát lại bằng chứng/request đã thu được để tái sử dụng quyền hoặc hành động. | Kiểm tra freshness, uniqueness, binding và trạng thái đã dùng. |
-| **Network retry** | Client gửi lại vì không nhận được response hoặc không biết request đã hoàn tất chưa. | Dùng idempotency key và lưu kết quả để trả lại response phù hợp. |
-| **Duplicate delivery** | Hệ thống hàng đợi giao lại cùng một event. | Consumer idempotent, deduplicate theo event ID và transaction. |
-| **Brute force** | Thử nhiều secret hoặc giá trị khác nhau. | Rate limit, throttling, lockout/challenge phù hợp. |
-| **Credential stuffing** | Dùng cặp credential đã lộ ở dịch vụ khác. | MFA/passkey, rate limit, breached-password screening và risk signals. |
+| **Replay attack** | Attacker resends captured proof/request to reuse privileges or actions. | Check freshness, uniqueness, binding, and used state. |
+| **Network retry** | Client resends because no response arrived or completion is uncertain. | Use idempotency keys and store results to return an appropriate response. |
+| **Duplicate delivery** | Queueing system redelivers the same event. | Idempotent consumer, deduplicate by event ID and transaction. |
+| **Brute force** | Trying many different secrets or values. | Rate limiting, throttling, appropriate lockouts/challenges. |
+| **Credential stuffing** | Using credential pairs leaked from other services. | MFA/passkeys, rate limiting, breached-password screening, and risk signals. |
 
-### Ví dụ về khác biệt
+### Example of the Difference
 
-Một webhook có event ID là evt-123 được nhà cung cấp gửi hai lần vì lần đầu timeout. Consumer nên chỉ thực hiện nghiệp vụ một lần và có thể trả response thành công cho lần giao lại.
+A webhook with event ID `evt-123` is sent twice by a provider because the first attempt timed out. The consumer should execute business logic only once and can return a success response for the redelivery.
 
-Ngược lại, một authorization code đã được đổi lấy token thành công không được đổi lần thứ hai. Việc phát lại code phải bị từ chối, dù client nói rằng lần đầu không nhận được response. Client cần bắt đầu flow mới nếu kết quả lần đầu không thể xác định.
+Conversely, an authorization code already successfully exchanged for tokens must never be exchanged a second time. Replaying the code must be rejected even if the client claims it did not receive the first response. The client must start a new flow if the first outcome cannot be determined.
 
-Replay prevention bảo vệ tính mới và tính duy nhất của bằng chứng. Idempotency bảo vệ nghiệp vụ khỏi side effect lặp khi một thao tác hợp lệ được gửi lại. Hai cơ chế thường cần được triển khai cùng nhau.
+Replay prevention protects the freshness and uniqueness of proof. Idempotency protects business logic from duplicate side effects when a valid operation is resent. The two mechanisms often need to be deployed together.
 
-## 3. Điều kiện để một replay được chấp nhận
+## 3. Conditions for a Replay to Be Accepted
 
-Một server dễ bị replay nếu nó chỉ kiểm tra một số thuộc tính mà bỏ qua trạng thái sử dụng.
+A server is vulnerable to replay if it checks only certain properties while ignoring usage state.
 
-Ví dụ, server kiểm tra:
+For example, the server checks:
 
-- Chữ ký của request hợp lệ.
-- Timestamp nằm trong vòng 5 phút.
-- Token chưa hết hạn.
+- Request signature is valid.
+- Timestamp is within 5 minutes.
+- Token has not expired.
 
-Attacker vẫn có thể gửi cùng request nhiều lần trong 5 phút đó. Mỗi lần chữ ký vẫn hợp lệ và timestamp vẫn nằm trong cửa sổ cho phép.
+An attacker can still send the same request multiple times within those 5 minutes. Each time, the signature remains valid and the timestamp stays inside the allowed window.
 
-Một cơ chế tốt thường kết hợp ba thuộc tính:
+A sound mechanism typically combines three properties:
 
-1. **Freshness:** bằng chứng đủ mới, có thời hạn hoặc challenge đang hiệu lực.
-2. **Uniqueness:** mỗi proof/event có identifier hoặc counter để nhận diện lần sử dụng.
-3. **Context binding:** proof gắn với đúng subject, issuer, client, endpoint, method, session hoặc transaction.
+1. **Freshness:** Proof is sufficiently recent, has a lifetime, or an active challenge.
+2. **Uniqueness:** Each proof/event has an identifier or counter to detect reuse.
+3. **Context binding:** Proof is tied to the right subject, issuer, client, endpoint, method, session, or transaction.
 
 ~~~mermaid
 flowchart TD
-    R["Nhận message / proof"] --> C["Kiểm tra chữ ký hoặc MAC"]
-    C --> V{"Bằng chứng hợp lệ?"}
-    V -->|"Không"| X["Từ chối"]
-    V -->|"Có"| F["Kiểm tra freshness"]
-    F --> T{"Còn trong thời hạn?"}
-    T -->|"Không"| X
-    T -->|"Có"| B["Kiểm tra context binding"]
-    B --> K{"Đúng issuer, subject,\nclient và transaction?"}
-    K -->|"Không"| X
-    K -->|"Có"| U["Atomically claim nonce / jti / counter"]
-    U --> D{"Đã được dùng?"}
-    D -->|"Có"| P["Từ chối replay hoặc trả kết quả idempotent"]
-    D -->|"Không"| A["Thực hiện hành động"]
-    A --> S["Ghi kết quả và audit"]
+    R["Receive message / proof"] --> C["Verify signature or MAC"]
+    C --> V{"Valid proof?"}
+    V -->|"No"| X["Reject"]
+    V -->|"Yes"| F["Check freshness"]
+    F --> T{"Within lifetime?"}
+    T -->|"No"| X
+    T -->|"Yes"| B["Check context binding"]
+    B --> K{"Right issuer, subject,\nclient, and transaction?"}
+    K -->|"No"| X
+    K -->|"Yes"| U["Atomically claim nonce / jti / counter"]
+    U --> D{"Already used?"}
+    D -->|"Yes"| P["Reject replay or return idempotent result"]
+    D -->|"No"| A["Execute action"]
+    A --> S["Record outcome and audit"]
 ~~~
 
-Thứ tự chi tiết phụ thuộc giao thức. Ví dụ, chỉ claim nonce sau khi chữ ký đã được xác minh để tránh attacker gửi giá trị ngẫu nhiên nhằm làm cạn replay store. Tuy nhiên, bước claim và bước thực hiện side effect cần được phối hợp để hai request đồng thời không cùng được chấp nhận.
+Exact ordering depends on the protocol. For example, claim the nonce only after the signature is verified so an attacker cannot send random values to exhaust the replay store. However, the claim step and side-effect execution step must be coordinated so two concurrent requests cannot both be accepted.
 
-## 4. Timestamp và cửa sổ freshness
+## 4. Timestamps and Freshness Windows
 
-Timestamp cho biết thời điểm message được tạo hoặc ký. Server so sánh với đồng hồ hiện tại để từ chối message quá cũ hoặc ở tương lai vượt giới hạn.
+A timestamp indicates when a message was created or signed. The server compares it with the current clock to reject messages that are too old or unacceptably far in the future.
 
-Ví dụ policy:
+Example policy:
 
 ~~~text
 accepted_time_window = 5 minutes
@@ -127,112 +127,112 @@ accept only if:
   issued_at >= now - accepted_time_window
 ~~~
 
-Các con số chỉ là minh họa. Cửa sổ thực tế phải dựa trên độ trễ, độ lệch đồng hồ, mức nhạy cảm và đặc tả giao thức.
+These numbers are illustrative. Actual windows must be based on latency, clock drift, sensitivity, and protocol specifications.
 
-### Timestamp giúp gì?
+### What Do Timestamps Help With?
 
-- Giới hạn khoảng thời gian attacker có thể phát lại message.
-- Phát hiện request quá cũ hoặc timestamp ở tương lai bất thường.
-- Hỗ trợ điều tra và tương quan sự kiện.
-- Cho phép TTL replay cache được tính theo cửa sổ chấp nhận.
+- Bound the time window in which an attacker can replay a message.
+- Detect stale requests or abnormally far-future timestamps.
+- Aid investigation and event correlation.
+- Allow replay cache TTLs to be computed from the acceptance window.
 
-### Timestamp không làm được gì?
+### What Can Timestamps Not Do?
 
-Timestamp đơn lẻ không ngăn replay trong cửa sổ hợp lệ. Nếu request được ký lúc 10:00 và server chấp nhận đến 10:05, attacker có thể gửi lại cùng request nhiều lần trong khoảng đó nếu server không có uniqueness check.
+A timestamp alone does not prevent replay within the valid window. If a request is signed at 10:00 and the server accepts until 10:05, an attacker can resend the same request multiple times during that interval if the server lacks uniqueness checks.
 
-Timestamp cũng phụ thuộc đồng hồ. Nếu server có clock skew lớn, message hợp lệ có thể bị từ chối hoặc message cũ được chấp nhận lâu hơn dự kiến.
+Timestamps also depend on clocks. If a server has large clock skew, valid messages may be rejected or old messages accepted longer than intended.
 
-### Khuyến nghị
+### Recommendations
 
-- Đồng bộ thời gian bằng hạ tầng time synchronization đáng tin cậy.
-- Dùng UTC và quy ước rõ đơn vị giây/millisecond.
-- Đặt clock skew nhỏ, có giới hạn.
-- Kiểm tra timestamp không vượt quá tương lai.
-- Kết hợp timestamp với nonce, jti, sequence number hoặc idempotency record.
-- Không dùng timestamp do client khai làm bằng chứng duy nhất về thời điểm.
+- Synchronize time using reliable time-synchronization infrastructure.
+- Use UTC and specify seconds/milliseconds explicitly.
+- Keep allowed clock skew small and bounded.
+- Verify timestamps do not exceed future bounds.
+- Combine timestamps with nonces, `jti`, sequence numbers, or idempotency records.
+- Never use client-declared timestamps as the sole proof of time.
 
-## 5. Nonce và challenge-response
+## 5. Nonces and Challenge-Response
 
-**Nonce (number used once)** là giá trị dùng một lần. Server tạo nonce khó đoán, gắn với transaction và gửi cho client. Client phải đưa nonce vào bằng chứng phản hồi; server kiểm tra nonce thuộc transaction đang chờ và chưa được sử dụng.
+A **nonce (number used once)** is a single-use value. The server generates an unpredictable nonce, binds it to a transaction, and sends it to the client. The client must include the nonce in its response proof; the server checks that the nonce belongs to the pending transaction and has not been used.
 
-### Luồng cơ bản
+### Basic Flow
 
 ~~~mermaid
 sequenceDiagram
     autonumber
     participant C as Client
     participant S as Server
-    C->>S: Yêu cầu bắt đầu xác thực
-    S->>S: Tạo nonce ngẫu nhiên, lưu trạng thái pending
+    C->>S: Request to start authentication
+    S->>S: Generate random nonce, store pending state
     S-->>C: Challenge nonce + transaction reference
-    C->>C: Tạo proof có ràng buộc nonce
+    C->>C: Create proof bound to nonce
     C->>S: Proof + nonce
-    S->>S: Xác minh proof và context
-    S->>S: Atomically chuyển nonce pending -> consumed
-    S-->>C: Chấp nhận hoặc từ chối
+    S->>S: Verify proof and context
+    S->>S: Atomically transition nonce pending -> consumed
+    S-->>C: Accept or reject
 ~~~
 
-### Nonce cần có những thuộc tính nào?
+### What Properties Does a Nonce Need?
 
-- Được tạo bằng bộ sinh số ngẫu nhiên mật mã.
-- Đủ entropy và không thể dự đoán thực tế.
-- Có TTL ngắn, phù hợp với flow.
-- Gắn với đúng client, subject/session nếu đã biết, purpose và transaction.
-- Chỉ được dùng một lần.
-- Được tiêu thụ bằng thao tác atomic.
-- Không được tái sử dụng giữa tenant hoặc protocol context không liên quan.
+- Generated by a cryptographically secure random number generator.
+- Sufficient entropy and practically unpredictable.
+- Short TTL appropriate to the flow.
+- Bound to the right client, subject/session if known, purpose, and transaction.
+- Usable only once.
+- Consumed via an atomic operation.
+- Never reused across unrelated tenants or protocol contexts.
 
-### Vì sao nonce phải gắn với context?
+### Why Must a Nonce Be Bound to Context?
 
-Nếu nonce chỉ được kiểm tra là “có tồn tại”, attacker có thể cố dùng một challenge hợp lệ trong flow khác. Hãy ràng buộc challenge với mục đích cụ thể, ví dụ đăng nhập, đổi email, ký giao dịch hoặc thêm authenticator.
+If a nonce is checked merely for "existence," an attacker might try using a valid challenge in a different flow. Bind challenges to a specific purpose, such as login, email change, transaction signing, or adding an authenticator.
 
-Không dùng cùng một nonce cho login và transaction approval. Không nhận nonce từ browser như một giá trị tự do rồi coi nó là bằng chứng server đã phát hành.
+Never use the same nonce for both login and transaction approval. Never accept an arbitrary browser-supplied nonce as proof that the server issued it.
 
-## 6. jti, message ID và replay cache
+## 6. jti, Message IDs, and Replay Caches
 
-JWT có thể chứa claim jti (JWT ID) để định danh token. Signed request, webhook hoặc message cũng có thể có event ID riêng.
+A JWT may carry a `jti` (JWT ID) claim to identify the token. Signed requests, webhooks, or messages can also carry their own event IDs.
 
-Tuy nhiên, **jti chỉ là identifier**. Nó không tự ngăn replay. Server phải lưu hoặc kiểm tra identifier đã xử lý trong phạm vi phù hợp.
+However, **`jti` is only an identifier**. It does not by itself prevent replay. The server must store or check processed identifiers within an appropriate scope.
 
-### Replay cache
+### Replay Cache
 
-Replay cache lưu dấu những identifier đã được chấp nhận trong một cửa sổ thời gian.
+A replay cache stores markers of identifiers accepted within a time window.
 
-Key nên được namespace theo nguồn và mục đích, ví dụ:
+Keys should be namespaced by source and purpose, for example:
 
 ~~~text
 replay:<issuer>:<client_id>:<purpose>:<jti>
 ~~~
 
-Không dùng jti trần làm key toàn hệ thống vì các issuer/client khác nhau có thể tạo giá trị trùng nhau.
+Do not use bare `jti` as a system-wide key because different issuers/clients may generate colliding values.
 
 ### TTL
 
-TTL cần tồn tại ít nhất trong thời gian mà message còn có thể được chấp nhận, cộng clock skew và biên xử lý cần thiết.
+The TTL must persist at least as long as the message can still be accepted, plus clock skew and necessary processing margins.
 
-Nếu TTL quá ngắn, attacker có thể phát lại sau khi entry bị xóa nhưng message vẫn còn trong cửa sổ chấp nhận. Nếu TTL quá dài, replay store tăng kích thước và có thể giữ dữ liệu lâu hơn cần thiết.
+If the TTL is too short, an attacker can replay after the entry is deleted while the message remains inside the acceptance window. If the TTL is too long, the replay store grows and may retain data longer than necessary.
 
-### Chỉ ghi vào cache sau khi xác minh
+### Write to the Cache Only After Verification
 
-Không nên cho bất kỳ request chưa xác minh nào ghi hàng triệu jti vào replay cache. Quy trình thường là:
+Do not let arbitrary unverified requests write millions of `jti` values into the replay cache. A typical flow is:
 
-1. Kiểm tra format và giới hạn kích thước.
-2. Xác minh chữ ký/MAC và nguồn phát hành.
-3. Kiểm tra issuer, audience, thời gian và purpose.
-4. Thực hiện thao tác atomic để claim identifier.
-5. Nếu claim thành công, tiếp tục xử lý.
-6. Nếu identifier đã tồn tại, từ chối replay hoặc trả kết quả idempotent theo hợp đồng.
+1. Validate format and size limits.
+2. Verify signature/MAC and issuing source.
+3. Check issuer, audience, timing, and purpose.
+4. Perform an atomic operation to claim the identifier.
+5. If claiming succeeds, proceed with processing.
+6. If the identifier already exists, reject the replay or return an idempotent result per contract.
 
-## 7. Atomicity và concurrency
+## 7. Atomicity and Concurrency
 
-Một lỗi thường gặp là thực hiện hai bước riêng:
+A common mistake is separating two steps:
 
-1. Kiểm tra jti chưa tồn tại.
-2. Ghi jti vào cache.
+1. Check that `jti` does not exist.
+2. Insert `jti` into the cache.
 
-Hai request giống nhau có thể tới đồng thời. Cả hai cùng đọc thấy chưa tồn tại rồi cùng tiếp tục.
+Two identical requests can arrive concurrently. Both read that it does not exist and both proceed.
 
-### Race condition
+### Race Condition
 
 ~~~mermaid
 sequenceDiagram
@@ -248,204 +248,204 @@ sequenceDiagram
     DB-->>R1: Inserted
     R2->>DB: Insert jti-123
     DB-->>R2: Conflict
-    Note over R1,R2: Chỉ request thắng thao tác atomic được xử lý
+    Note over R1,R2: Only the request winning the atomic operation proceeds
 ~~~
 
-Cách đúng là dùng primitive atomic như:
+The right approach is to use atomic primitives such as:
 
-- Redis SET với NX và EX trong một lệnh.
-- Database unique constraint trên replay key.
-- Compare-and-set hoặc transaction serializable phù hợp.
-- Atomic update counter/nonce state.
+- Redis `SET` with `NX` and `EX` in a single command.
+- Database unique constraint on the replay key.
+- Compare-and-set or an appropriate serializable transaction.
+- Atomic updates on counter/nonce state.
 
-Không tách check và insert thành hai request không có khóa hoặc transaction.
+Never split checking and inserting into two unlocked or non-transactional requests.
 
-### Khi request hợp lệ bị retry
+### When a Legitimate Request Is Retried
 
-Nếu request đầu đã claim jti nhưng server lỗi trước khi trả response, request retry sẽ bị xem là đã dùng. Điều đó an toàn cho chống replay, nhưng có thể khiến client không biết kết quả.
+If the first request claimed `jti` yet the server failed before returning a response, a retried request will be seen as already used. That is safe for replay protection, though it can leave the client unsure of the outcome.
 
-Với nghiệp vụ cần retry, lưu cả trạng thái xử lý và kết quả theo idempotency key. Request lặp với cùng key và cùng payload có thể nhận lại kết quả đã lưu; request cùng key nhưng payload khác phải bị từ chối.
+For operations needing retries, persist both processing state and results under an idempotency key. Repeated requests with the same key and same payload can receive the stored result; requests with the same key but a different payload must be rejected.
 
-## 8. Sequence number và counter
+## 8. Sequence Numbers and Counters
 
-Một số giao thức dùng sequence number hoặc counter tăng đơn điệu thay cho nonce ngẫu nhiên.
+Some protocols use monotonically increasing sequence numbers or counters instead of random nonces.
 
-Ví dụ, client gửi sequence 41, server lưu giá trị lớn nhất đã chấp nhận là 40 rồi chuyển lên 41. Nếu attacker phát lại sequence 41, server từ chối vì không tăng.
+For example, the client sends sequence 41; the server stores the highest accepted value (40) and advances it to 41. If an attacker replays sequence 41, the server rejects it because it does not advance.
 
-### Ưu điểm
+### Advantages
 
-- Phát hiện message cũ theo thứ tự.
-- Không cần lưu mọi identifier nếu chỉ chấp nhận thứ tự nghiêm ngặt.
-- Phù hợp với kết nối hoặc thiết bị có trạng thái đồng bộ.
+- Detects stale messages by ordering.
+- Avoids storing every identifier when only strict ordering is accepted.
+- Fits connections or devices with synchronized state.
 
-### Giới hạn
+### Limitations
 
-- Mất đồng bộ khi message bị mất hoặc tới sai thứ tự.
-- Nhiều node client dùng chung counter có thể tạo xung đột.
-- Reset thiết bị hoặc restore backup có thể làm counter quay lùi.
-- Cần bảo vệ trạng thái counter khỏi rollback.
-- Xử lý concurrent request cần atomic compare-and-update.
+- Desynchronization when messages are lost or arrive out of order.
+- Multiple client nodes sharing one counter can cause conflicts.
+- Device resets or backup restores can roll counters backward.
+- Counter state must be protected against rollback.
+- Concurrent requests require atomic compare-and-update.
 
-Một số giao thức cho phép sliding window để chấp nhận message đến sai thứ tự trong giới hạn. Khi đó server phải lưu bitmap/window trạng thái đã dùng, không chỉ so sánh số lớn nhất.
+Some protocols allow a sliding window to accept out-of-order messages within limits. In that case, the server must store a bitmap/window of used state rather than merely comparing against the highest number.
 
-## 9. OTP: chống dùng lại mã trong thời gian hợp lệ
+## 9. OTP: Preventing Code Reuse During Validity
 
-TOTP tạo mã từ secret và time step. Một mã có thể hợp lệ trong một khoảng thời gian ngắn, thường do cấu hình step và clock drift. Nếu attacker lấy được mã, họ có thể sử dụng trước khi mã hết hạn.
+TOTP generates codes from a secret and a time step. A code can remain valid for a short period, typically governed by step configuration and clock drift. If an attacker obtains a code, they can use it before it expires.
 
-Chỉ kiểm tra mã đúng trong time window không ngăn việc dùng lại cùng mã nhiều lần trong một time step.
+Checking only that the code matches within the time window does not stop the same code from being reused multiple times within a single time step.
 
-### Ngăn TOTP replay
+### Preventing TOTP Replay
 
-- Sau khi mã được xác minh, lưu time-step tương ứng đã được chấp nhận cho credential/account.
-- Từ chối cùng time-step nếu đã được sử dụng.
-- Cập nhật trạng thái bằng thao tác atomic để hai request đồng thời không cùng thành công.
-- Giới hạn drift window và số lần thử.
-- Bảo vệ secret TOTP và quy trình enrollment/recovery.
+- Once a code is verified, store the corresponding accepted time step for that credential/account.
+- Reject the same time step if it has already been used.
+- Update state via an atomic operation so two concurrent requests cannot both succeed.
+- Bound the drift window and attempt counts.
+- Protect TOTP secrets and enrollment/recovery flows.
 
-Một số hệ thống không thể xác định duy nhất mã đã nhập nếu cùng một giá trị xuất hiện ở nhiều time step trong cửa sổ drift. Thiết kế cần lưu step được khớp và ngăn sử dụng lại theo policy.
+Some systems cannot uniquely identify an entered code if the exact same value happens to appear across multiple time steps within the drift window. The design must store the matched step and prevent reuse per policy.
 
 ### HOTP
 
-HOTP dựa trên counter. Server cần quản lý counter đã đồng bộ, chỉ chấp nhận counter mới trong look-ahead window giới hạn và cập nhật counter atomic sau khi xác minh. Không cho phép một counter đã dùng được chấp nhận lần nữa.
+HOTP is counter-based. The server must manage synchronized counters, accept only fresh counters within a bounded look-ahead window, and atomically update the counter after verification. Never allow an already-used counter to be accepted again.
 
-### OTP không phải phishing-resistant
+### OTP Is Not Phishing-Resistant
 
-OTP one-time ở góc nhìn giao thức vẫn có thể bị relay theo thời gian thực trước khi server ghi nhận nó đã dùng. Chống replay code sau khi sử dụng không đồng nghĩa chống AiTM. Passkey/WebAuthn có origin binding cung cấp bảo vệ khác và mạnh hơn trước phishing.
+An OTP that is one-time from the protocol's perspective can still be relayed in real time before the server marks it used. Preventing code replay after use does not mean AiTM protection. Passkeys/WebAuthn with origin binding provide a different and stronger defense against phishing.
 
-## 10. OIDC và OAuth: state, nonce, code và token
+## 10. OIDC and OAuth: state, nonce, Codes, and Tokens
 
-Các flow OIDC/OAuth có nhiều giá trị giúp ràng buộc response với transaction.
+OIDC/OAuth flows have multiple values that bind responses to transactions.
 
 ### state
 
-RP tạo state ngẫu nhiên khi bắt đầu authorization request, lưu cùng browser transaction và kiểm tra giá trị quay về ở callback. State giúp chống login CSRF và response injection bằng cách chứng minh callback gắn với transaction do RP khởi tạo.
+The RP generates a random `state` when starting an authorization request, saves it with the browser transaction, and checks the returned value at the callback. `state` prevents login CSRF and response injection by proving the callback belongs to a transaction initiated by the RP.
 
-State cần có entropy, TTL, ràng buộc browser/session và được tiêu thụ một lần.
+`state` needs entropy, TTL, browser/session binding, and one-time consumption.
 
 ### nonce
 
-Trong OIDC, RP có thể gửi nonce trong authentication request. OP đưa nonce vào ID token; RP kiểm tra giá trị khớp transaction đã lưu. Điều này ràng buộc ID token với request và giúp chống replay token giữa các authentication transaction.
+In OIDC, the RP can send `nonce` in the authentication request. The OP places `nonce` inside the ID token; the RP checks that the value matches the stored transaction. This binds the ID token to the request and helps prevent token replay across authentication transactions.
 
 ### PKCE
 
-PKCE ràng buộc authorization code với code verifier do client giữ. Nó giảm nguy cơ code bị chặn trên redirect channel có thể được đổi bởi bên khác. PKCE không thay thế state, nonce, redirect URI validation hoặc token validation.
+PKCE binds an authorization code to a client-held code verifier. It reduces the risk that a code intercepted on the redirect channel can be exchanged by another party. PKCE does not replace `state`, `nonce`, redirect URI validation, or token validation.
 
-### Authorization code
+### Authorization Code
 
-Authorization code phải ngắn hạn, gắn với client và redirect URI theo flow, và chỉ được đổi một lần. Authorization server phải đánh dấu code đã redeemed atomically. Gửi lại code đã đổi phải bị từ chối.
+Authorization codes must be short-lived, bound to client and redirect URI per flow, and exchangeable only once. The authorization server must atomically mark codes as redeemed. Resubmitting an already-exchanged code must be rejected.
 
-### ID token và access token
+### ID Tokens and Access Tokens
 
-- Xác minh chữ ký, issuer, audience, thời hạn và claim theo loại token.
-- Kiểm tra nonce trong ID token khi flow yêu cầu.
-- Không coi jti là replay protection nếu không có trạng thái theo dõi.
-- Access token bearer bị đánh cắp có thể bị phát lại trong thời hạn; dùng TTL phù hợp, audience/scope giới hạn và sender-constrained token khi cần.
-- Refresh token rotation cần phát hiện reuse theo family và xử lý compromise theo policy.
+- Verify signature, issuer, audience, lifetime, and claims per token type.
+- Check `nonce` inside the ID token when required by the flow.
+- Do not treat `jti` as replay protection without tracking state.
+- Stolen bearer access tokens can be replayed during their lifetime; use appropriate TTLs, narrow audience/scope, and sender-constrained tokens when needed.
+- Refresh token rotation must detect family-level reuse and handle compromise per policy.
 
-## 11. SAML: assertion ID, InResponseTo và thời hạn
+## 11. SAML: Assertion ID, InResponseTo, and Lifetimes
 
-SAML assertion hoặc response có thể bị phát lại nếu Service Provider chỉ xác minh chữ ký mà không theo dõi việc đã nhận assertion.
+A SAML assertion or response can be replayed if the Service Provider only verifies the signature without tracking already-received assertions.
 
-Các kiểm tra thường cần:
+Commonly required checks:
 
-- Chữ ký hợp lệ theo issuer/metadata tin cậy.
-- Issuer, audience, destination và recipient đúng.
-- Conditions và NotBefore/NotOnOrAfter hợp lệ.
-- InResponseTo khớp AuthnRequest đang chờ nếu flow yêu cầu.
-- Assertion ID hoặc response ID chưa được sử dụng.
-- SubjectConfirmationData hợp lệ.
-- Assertion được lưu vào replay cache trong cửa sổ có thể chấp nhận.
+- Valid signature against trusted issuer/metadata.
+- Correct issuer, audience, destination, and recipient.
+- Valid `Conditions` and `NotBefore`/`NotOnOrAfter`.
+- `InResponseTo` matches a pending `AuthnRequest` if required by the flow.
+- Assertion ID or response ID has not already been used.
+- Valid `SubjectConfirmationData`.
+- Assertion stored in the replay cache for the acceptance window.
 
-Không dùng assertion ID làm khóa toàn cục không namespace. Ràng buộc với issuer và SP/entity ID.
+Do not use assertion ID as an unnamespaced global key. Bind it to issuer and SP/entity ID.
 
-Một assertion đã được chấp nhận cần bị đánh dấu consumed để một response giống hệt không thể tạo session thứ hai. Cache phải giữ entry đủ lâu qua NotOnOrAfter và clock skew.
+An accepted assertion must be marked consumed so an identical response cannot create a second session. The cache must retain entries long enough past `NotOnOrAfter` and clock skew.
 
-## 12. WebAuthn/passkey và challenge replay
+## 12. WebAuthn/Passkeys and Challenge Replay
 
-WebAuthn sử dụng challenge do RP tạo để ràng buộc assertion với một lần xác thực cụ thể.
+WebAuthn uses an RP-generated challenge to bind an assertion to a specific authentication event.
 
-Server cần:
+The server must:
 
-1. Sinh challenge ngẫu nhiên và lưu pending theo transaction.
-2. Gắn challenge với đúng user/session và RP context.
-3. Nhận assertion từ browser.
-4. Xác minh challenge, origin, RP ID hash, credential ID và chữ ký.
-5. Kiểm tra user presence/user verification theo policy.
-6. Atomically đánh dấu challenge đã dùng.
-7. Tạo session mới nếu tất cả điều kiện đạt.
+1. Generate a random challenge and store it pending per transaction.
+2. Bind the challenge to the right user/session and RP context.
+3. Receive the assertion from the browser.
+4. Verify challenge, origin, RP ID hash, credential ID, and signature.
+5. Check user presence/user verification per policy.
+6. Atomically mark the challenge used.
+7. Create a new session if all conditions pass.
 
-Nếu challenge được tái sử dụng hoặc không ràng buộc đúng transaction, assertion cũ có thể bị thử lại.
+If challenges are reused or not bound to the right transaction, old assertions can be retried.
 
-### Signature counter
+### Signature Counter
 
-Authenticator có thể cung cấp signature counter để phát hiện một số trường hợp credential bị clone. Tuy nhiên, passkey đồng bộ đa thiết bị có thể không cung cấp counter tăng đơn điệu đáng tin cậy; một số authenticator luôn trả 0. Vì vậy counter không phải cơ chế chống replay duy nhất và RP cần tuân theo WebAuthn guidance khi diễn giải giá trị này.
+Authenticators may provide a signature counter to detect certain cases of credential cloning. However, multi-device synced passkeys may not provide reliably monotonic counters; some authenticators always return 0. Therefore, counters are not the sole replay-protection mechanism, and RPs must follow WebAuthn guidance when interpreting this value.
 
-## 13. DPoP và sender-constrained token
+## 13. DPoP and Sender-Constrained Tokens
 
-Bearer token có thể được bất kỳ bên nào nắm token sử dụng trong phạm vi audience/scope và thời hạn. Sender-constrained token ràng buộc token với khóa hoặc client proof, khiến token bị đánh cắp khó dùng độc lập hơn.
+Bearer tokens can be used by any party holding the token within its audience/scope and lifetime. Sender-constrained tokens bind the token to a key or client proof, making stolen tokens harder to use independently.
 
-**DPoP (Demonstrating Proof of Possession)** dùng một proof JWT được client ký cho HTTP request. Proof có thể mang:
+**DPoP (Demonstrating Proof of Possession)** uses a client-signed proof JWT for HTTP requests. The proof can carry:
 
-- jti: định danh proof.
-- htm: HTTP method.
-- htu: HTTP target URI.
-- iat: thời điểm tạo proof.
-- ath: hash access token khi áp dụng.
-- nonce của server nếu server yêu cầu theo profile.
+- `jti`: proof identifier.
+- `htm`: HTTP method.
+- `htu`: HTTP target URI.
+- `iat`: proof creation time.
+- `ath`: access token hash when applicable.
+- Server-provided `nonce` if required by the server per profile.
 
-Resource server/authorization server xác minh proof, token binding và context request. Replay cache cho jti trong phạm vi phù hợp giúp ngăn cùng proof được dùng lại.
+Resource servers/authorization servers verify the proof, token binding, and request context. A replay cache for `jti` within an appropriate scope prevents the same proof from being reused.
 
-DPoP không biến token thành bất khả xâm phạm. Attacker có thể cố lấy cả private key hoặc khai thác thiết bị đã bị compromise. Phải bảo vệ khóa, kiểm tra token cnf/binding, audience, URI, method và thời gian.
+DPoP does not make tokens invulnerable. Attackers may try to steal the private key as well or exploit a compromised device. Keys must be protected, and token `cnf`/binding, audience, URI, method, and timing verified.
 
-mTLS-bound access token là một lựa chọn sender-constrained khác, ràng buộc token với chứng chỉ client theo cơ chế của authorization/resource server.
+mTLS-bound access tokens are another sender-constrained option, binding tokens to client certificates per authorization/resource server mechanisms.
 
-## 14. Webhook và signed API request
+## 14. Webhooks and Signed API Requests
 
-Webhook thường được gửi qua mạng và có thể bị giao lại khi timeout. HMAC hoặc chữ ký bảo vệ tính toàn vẹn nhưng không tự ngăn event cũ được gửi lại.
+Webhooks travel over networks and may be redelivered upon timeouts. HMAC or signatures protect integrity, yet do not by themselves stop old events from being resent.
 
-### Các trường nên có
+### Fields That Should Be Present
 
-- Event ID duy nhất.
-- Timestamp do sender ký.
-- Payload/body được ký hoặc hash theo canonicalization đã thống nhất.
-- Signature version/key ID để quản lý khóa.
-- Context về tenant, event type và endpoint.
+- Unique event ID.
+- Sender-signed timestamp.
+- Payload/body signed or hashed under agreed canonicalization.
+- Signature version/key ID for key management.
+- Context regarding tenant, event type, and endpoint.
 
-### Consumer xử lý
+### Consumer Processing
 
-1. Xác minh nguồn gửi và chữ ký.
-2. Kiểm tra timestamp nằm trong cửa sổ chấp nhận.
-3. Tạo dedup key có namespace theo sender/tenant/event.
-4. Dùng atomic insert/unique constraint để claim event.
-5. Nếu event mới, xử lý nghiệp vụ và lưu kết quả.
-6. Nếu event trùng, trả response theo hợp đồng idempotency mà không lặp side effect.
-7. Ghi audit và theo dõi event bất thường.
+1. Verify sending source and signature.
+2. Check that the timestamp falls within the acceptance window.
+3. Construct a deduplication key namespaced by sender/tenant/event.
+4. Use atomic insert/unique constraint to claim the event.
+5. If the event is new, process business logic and store the result.
+6. If the event is a duplicate, return a response per the idempotency contract without repeating side effects.
+7. Record audit logs and monitor anomalous events.
 
-Timestamp đơn lẻ không ngăn replay trong cửa sổ. Event ID cần được lưu đủ lâu theo retry policy và thời gian có thể giao lại.
+A timestamp alone does not prevent replay within the window. Event IDs must be retained long enough per retry policy and possible redelivery duration.
 
-Với signed API request, nên ràng buộc chữ ký với method, canonical URI, body digest, timestamp, nonce và key identity. Nếu chỉ ký body mà không ký method/path, cùng body có thể bị chuyển sang endpoint hoặc thao tác khác.
+For signed API requests, bind the signature to method, canonical URI, body digest, timestamp, nonce, and key identity. Signing only the body without method/path lets the same body be transplanted to another endpoint or operation.
 
-## 15. TLS 1.3 và replay trong 0-RTT
+## 15. TLS 1.3 and Replay in 0-RTT
 
-TLS 1.3 hỗ trợ 0-RTT early data trong một số trường hợp để giảm độ trễ khi kết nối lại. Early data có đặc tính có thể bị replay trong một số mô hình triển khai và mạng phân tán.
+TLS 1.3 supports 0-RTT early data in certain cases to lower latency on reconnection. Early data has properties allowing it to be replayed in some deployment models and distributed networks.
 
-Vì vậy server không nên mặc nhiên xử lý request thay đổi trạng thái hoặc không idempotent trong early data nếu không có anti-replay guarantee phù hợp.
+Servers should therefore not by default process state-changing or non-idempotent requests in early data without adequate anti-replay guarantees.
 
-### Biện pháp
+### Measures
 
-- Tắt 0-RTT cho endpoint có side effect nhạy cảm.
-- Chỉ cho phép early data đối với thao tác idempotent, an toàn theo thiết kế.
-- Áp dụng anti-replay mechanism của TLS stack và deployment topology.
-- Không giả định chống replay ở một node tự động bảo vệ khi có nhiều node/region.
-- Kiểm thử hành vi retry/replay qua load balancer và cluster.
+- Disable 0-RTT for endpoints with sensitive side effects.
+- Permit early data only for operations that are safe and idempotent by design.
+- Apply anti-replay mechanisms of the TLS stack and deployment topology.
+- Never assume single-node anti-replay automatically protects across multiple nodes/regions.
+- Test retry/replay behavior across load balancers and clusters.
 
-TLS bảo vệ kênh truyền; replay policy của ứng dụng vẫn cần được thiết kế cho các hành động nghiệp vụ.
+TLS protects the transport channel; application replay policies must still be designed for business actions.
 
-## 16. Replay store trong Java và hệ thống phân tán
+## 16. Replay Stores in Java and Distributed Systems
 
-Một replay store cần cung cấp thao tác “claim nếu chưa tồn tại” một cách atomic.
+A replay store must provide an atomic "claim if not exists" operation.
 
-### Giao diện khái niệm
+### Conceptual Interface
 
 ~~~java
 import java.time.Duration;
@@ -455,14 +455,14 @@ public interface ReplayStore {
 }
 ~~~
 
-Kết quả:
+Outcomes:
 
-- true: identifier được ghi nhận lần đầu trong namespace và TTL; caller có thể tiếp tục nếu các kiểm tra khác đều đạt.
-- false: identifier đã được claim; request cần được xử lý như replay/duplicate theo policy.
+- `true`: identifier recorded for the first time within the namespace and TTL; caller may proceed if all other checks pass.
+- `false`: identifier was already claimed; the request must be handled as a replay/duplicate per policy.
 
-Một triển khai Redis có thể dùng một lệnh atomic tương đương SET key value NX EX ttl. Không thực hiện GET rồi SET riêng biệt.
+A Redis implementation can use a single atomic command equivalent to `SET key value NX EX ttl`. Never execute separate `GET` then `SET`.
 
-### Pseudocode xử lý
+### Processing Pseudocode
 
 ~~~java
 public Result verifyRequest(SignedRequest request) {
@@ -484,11 +484,11 @@ public Result verifyRequest(SignedRequest request) {
 }
 ~~~
 
-Đây là ví dụ minh họa, không phải thư viện hoàn chỉnh. Production code cần xử lý exception, clock skew, payload validation, authorization, idempotency, transaction và chính sách khi replay store không khả dụng. TTL sáu phút chỉ là giá trị ví dụ.
+This is an illustrative example, not a complete library. Production code must handle exceptions, clock skew, payload validation, authorization, idempotency, transactions, and policy when the replay store is unavailable. The six-minute TTL is only an example value.
 
-### Lưu trong database
+### Database Storage
 
-Có thể dùng bảng có unique constraint trên namespace + identifier:
+A table with a unique constraint on namespace + identifier can be used:
 
 ~~~sql
 CREATE TABLE consumed_proof (
@@ -500,179 +500,179 @@ CREATE TABLE consumed_proof (
 );
 ~~~
 
-Insert thành công nghĩa proof được claim. Unique conflict nghĩa identifier đã tồn tại. Cần job dọn entry hết hạn và bảo đảm transaction/consistency phù hợp.
+A successful insert means the proof is claimed. A unique conflict means the identifier already exists. An expiration cleanup job and appropriate transaction/consistency guarantees are required.
 
-### Multi-region
+### Multi-Region
 
-Nếu hai region dùng replay store độc lập và replication trễ, cùng một proof có thể được chấp nhận ở cả hai region trước khi state đồng bộ.
+If two regions use independent replay stores with replication lag, the same proof can be accepted in both regions before state synchronizes.
 
-Các lựa chọn:
+Options:
 
-- Dùng store strongly consistent hoặc partition ownership theo namespace.
-- Route cùng subject/client/transaction về một vùng có authority.
-- Dùng global atomic uniqueness store cho hành động nhạy cảm.
-- Thiết kế business operation idempotent ở database cuối cùng.
-- Đánh giá trade-off giữa availability, latency và anti-replay guarantee.
+- Use a strongly consistent store or namespace-partitioned ownership.
+- Route the same subject/client/transaction to a single authoritative region.
+- Use a global atomic uniqueness store for sensitive actions.
+- Design the business operation to be idempotent at the final database.
+- Evaluate trade-offs among availability, latency, and anti-replay guarantees.
 
-Không tuyên bố replay protection toàn cục nếu uniqueness chỉ được bảo đảm trong từng node hoặc từng region.
+Never claim global replay protection if uniqueness is guaranteed only per node or per region.
 
-## 17. Fail-open, fail-closed và khả năng sẵn sàng
+## 17. Fail-Open, Fail-Closed, and Availability
 
-Nếu replay store không khả dụng, server phải quyết định có tiếp tục hay không.
+If the replay store is unavailable, the server must decide whether to proceed.
 
-| Loại thao tác | Hướng xử lý thường phù hợp | Lý do |
+| Operation Type | Generally Appropriate Handling | Rationale |
 | --- | --- | --- |
-| Đăng nhập hoặc xác thực nhạy cảm | Fail closed hoặc chuyển sang flow dự phòng đã được phê duyệt. | Không thể chứng minh proof chưa dùng. |
-| Phê duyệt giao dịch/tạo quyền | Fail closed. | Replay có thể tạo side effect nghiêm trọng. |
-| Webhook có idempotency ở database nghiệp vụ | Có thể dùng dedupe store thay thế nếu bảo đảm atomic. | Cần tránh duplicate side effect. |
-| Nội dung đọc công khai | Có thể không cần replay store nếu request không tạo trạng thái. | Hậu quả replay thấp hoặc không có. |
-| Telemetry phụ trợ | Có thể tiếp tục nhưng đánh dấu trạng thái degraded. | Không phải bằng chứng xác thực. |
+| Login or sensitive authentication | Fail closed or switch to an approved backup flow. | Cannot prove the proof is unused. |
+| Transaction approval/privilege creation | Fail closed. | Replay can cause severe side effects. |
+| Webhook with business-DB idempotency | Can use an alternative dedup store if atomicity is guaranteed. | Must avoid duplicate side effects. |
+| Public read content | May not need a replay store if requests create no state. | Replay impact is low or nonexistent. |
+| Auxiliary telemetry | Can continue while marking degraded state. | Not authentication proof. |
 
-Không có một quy tắc fail-open/closed áp dụng cho mọi request. Hãy phân loại endpoint theo side effect và hậu quả, rồi ghi rõ hành vi khi storage, clock hoặc dependency lỗi.
+No single fail-open/closed rule applies to every request. Classify endpoints by side effects and impact, and document behavior when storage, clocks, or dependencies fail.
 
-## 18. Rủi ro và lỗi triển khai thường gặp
+## 18. Common Risks and Implementation Pitfalls
 
-| Lỗi | Hậu quả | Biện pháp |
+| Pitfall | Consequence | Mitigation |
 | --- | --- | --- |
-| Chỉ kiểm tra chữ ký | Message cũ vẫn hợp lệ và được phát lại. | Freshness, uniqueness và context binding. |
-| Chỉ kiểm tra timestamp | Cùng message được gửi nhiều lần trong cửa sổ. | Nonce/jti/counter và replay store. |
-| Có jti nhưng không lưu | Không biết identifier đã được dùng. | Atomic claim trong namespace phù hợp. |
-| Nonce dùng lại giữa transaction | Proof của flow này có thể bị dùng trong flow khác. | Bind nonce với client, subject, purpose và transaction. |
-| Check rồi insert riêng | Hai request đồng thời cùng vượt qua. | Atomic SET NX, unique constraint hoặc CAS. |
-| TTL quá ngắn | Replay sau khi entry hết hạn nhưng message còn hợp lệ. | TTL bao phủ toàn bộ acceptance window và skew. |
-| Replay cache theo từng node | Request tới node khác được chấp nhận lần nữa. | Shared/partitioned consistency phù hợp. |
-| Lưu replay entry trước khi verify | Attacker có thể làm đầy store bằng ID giả. | Xác minh chữ ký/context trước khi claim. |
-| Không kiểm tra audience/purpose | Proof hợp lệ cho dịch vụ này bị dùng ở dịch vụ khác. | Context binding và audience validation. |
-| TOTP chấp nhận lại trong cùng time step | Mã bị đánh cắp được dùng nhiều lần. | Lưu step đã chấp nhận và atomic update. |
-| Dùng signature counter làm cơ chế duy nhất | False positive/false negative với authenticator đồng bộ. | Theo guidance; kết hợp challenge và state. |
-| Không xử lý retry | Request hợp lệ bị timeout rồi client không biết kết quả. | Idempotency key và stored response. |
-| Dùng idempotency thay nonce | Một proof xác thực bị tái sử dụng trong context khác. | Tách mục đích hai cơ chế và bind đúng scope. |
-| Không bảo vệ clock | Message cũ hoặc tương lai được chấp nhận. | Time sync và skew policy có giới hạn. |
-| Bỏ qua 0-RTT replay | Early data có side effect bị xử lý nhiều lần. | Disable hoặc giới hạn early data và anti-replay. |
-| Fail-open khi store lỗi | Không thể kiểm tra proof đã dùng. | Policy theo rủi ro; fail closed cho thao tác nhạy cảm. |
+| Signature check only | Old messages remain valid and are replayed. | Freshness, uniqueness, and context binding. |
+| Timestamp check only | Same message sent multiple times within window. | Nonce/`jti`/counter and replay store. |
+| `jti` present but not stored | Cannot tell whether identifier was used. | Atomic claim in an appropriate namespace. |
+| Nonce reused across transactions | Proof from one flow usable in another. | Bind nonce to client, subject, purpose, and transaction. |
+| Separate check then insert | Two concurrent requests both pass. | Atomic `SET NX`, unique constraint, or CAS. |
+| TTL too short | Replay after entry expires while message remains valid. | TTL covering entire acceptance window and skew. |
+| Per-node replay cache | Request sent to another node is accepted again. | Shared/partitioned store with appropriate consistency. |
+| Storing replay entry before verification | Attacker can fill store with fake IDs. | Verify signature/context before claiming. |
+| Missing audience/purpose checks | Proof valid for one service used at another. | Context binding and audience validation. |
+| TOTP re-accepted in same time step | Stolen code used multiple times. | Store accepted step and update atomically. |
+| Using signature counter as sole mechanism | False positives/negatives with synced authenticators. | Follow guidance; combine challenge and state. |
+| Not handling retries | Valid timed-out requests leave client unsure of outcome. | Idempotency keys and stored responses. |
+| Using idempotency instead of nonce | Authentication proof reused in different context. | Separate the two mechanisms' goals and bind scope properly. |
+| Unprotected clocks | Stale or future messages accepted. | Time sync and bounded skew policy. |
+| Ignoring 0-RTT replay | Early data with side effects processed multiple times. | Disable or restrict early data and add anti-replay. |
+| Fail-open on store failure | Cannot check whether proof was used. | Risk-based policy; fail closed for sensitive operations. |
 
-## 19. Ví dụ thực tế: Learning Platform
+## 19. Real-World Example: Learning Platform
 
-Learning Platform cho phép học viên đăng nhập bằng OIDC/passkey và gửi yêu cầu phê duyệt thay đổi email khôi phục.
+Learning Platform lets learners log in via OIDC/passkeys and submit approval requests to change their recovery email.
 
-### Đăng nhập
+### Login
 
-1. RP tạo state và nonce ngẫu nhiên, lưu trong transaction server-side.
-2. Browser chuyển tới OP với authorization request và PKCE challenge.
-3. OP xác thực người học và trả authorization code.
-4. RP kiểm tra state, đổi code một lần bằng PKCE verifier.
-5. RP xác minh ID token, issuer, audience, signature, expiry và nonce.
-6. RP atomically tiêu thụ transaction/state/nonce; nếu đã dùng thì từ chối.
-7. RP tạo session mới và lưu authentication context.
+1. RP generates random `state` and `nonce`, storing them in a server-side transaction.
+2. Browser redirects to OP with the authorization request and PKCE challenge.
+3. OP authenticates the learner and returns an authorization code.
+4. RP checks `state` and exchanges the code once using the PKCE verifier.
+5. RP verifies ID token, issuer, audience, signature, expiry, and `nonce`.
+6. RP atomically consumes transaction/`state`/`nonce`; if already used, rejects.
+7. RP creates a new session and persists authentication context.
 
-### Phê duyệt đổi email
+### Approving Email Change
 
-1. Server tạo challenge gắn với subject, session, action và email đích.
-2. Người dùng xác thực lại bằng passkey.
-3. Server xác minh challenge, origin, RP ID, chữ ký và user verification.
-4. Server atomically claim challenge.
-5. Server kiểm tra policy, transaction và authorization.
-6. Server ghi kết quả idempotent và thực hiện thay đổi đúng một lần.
-7. Hệ thống gửi thông báo qua kênh đã đăng ký trước.
+1. Server generates a challenge bound to subject, session, action, and target email.
+2. User re-authenticates using a passkey.
+3. Server verifies challenge, origin, RP ID, signature, and user verification.
+4. Server atomically claims the challenge.
+5. Server checks policy, transaction, and authorization.
+6. Server records idempotent outcome and applies the change exactly once.
+7. System sends notification via a previously registered channel.
 
-Nếu attacker ghi lại assertion hoặc request phê duyệt, challenge đã consumed nên proof cũ bị từ chối. Nếu browser retry vì response timeout, client gửi idempotency key của transaction; server trả kết quả đã lưu mà không thực hiện thay đổi lần nữa.
+If an attacker captures the assertion or approval request, the challenge is already consumed so the old proof is rejected. If the browser retries due to a response timeout, the client sends the transaction's idempotency key; the server returns the stored result without repeating the change.
 
-## 20. Kiểm thử replay protection
+## 20. Testing Replay Protection
 
-| Kịch bản | Cách kiểm tra | Kết quả mong đợi |
+| Scenario | How to Test | Expected Result |
 | --- | --- | --- |
-| Timestamp hợp lệ, message mới | Gửi signed request với timestamp hiện tại và jti mới. | Chấp nhận nếu các kiểm tra khác đạt. |
-| Timestamp cũ | Gửi request ngoài freshness window. | Từ chối. |
-| Timestamp tương lai | Đặt thời gian vượt clock skew. | Từ chối hoặc xử lý theo policy rõ. |
-| Cùng jti gửi hai lần | Gửi lại cùng signed request. | Chỉ một lần được claim; lần sau bị từ chối/deduplicate. |
-| Hai request đồng thời cùng jti | Gửi song song tới nhiều worker. | Chỉ một request claim thành công. |
-| jti trùng giữa issuer khác nhau | Dùng cùng identifier ở hai namespace khác. | Không gây collision hoặc cross-issuer trust. |
-| Nonce sai transaction | Dùng challenge của flow A cho flow B. | Từ chối. |
-| Nonce đã consumed | Gửi lại proof đã được chấp nhận. | Từ chối replay. |
-| Replay store timeout | Làm dependency không khả dụng. | Hành vi đúng fail policy; không âm thầm bỏ kiểm tra. |
-| TTL boundary | Gửi lại ở sát và sau thời điểm hết hạn. | TTL bao phủ acceptance window; không mở cửa sổ replay ngoài ý muốn. |
-| Multi-node replay | Gửi cùng proof tới hai node. | Shared/partitioned store ngăn chấp nhận hai lần. |
-| Multi-region replay | Gửi cùng proof đồng thời tới hai region. | Consistency guarantee được kiểm chứng. |
-| TOTP reuse | Dùng lại mã trong cùng time step. | Từ chối lần dùng lại theo policy. |
-| HOTP counter rollback | Gửi counter đã chấp nhận. | Từ chối. |
-| OIDC state replay | Gửi lại callback đã dùng. | Transaction không còn pending; callback bị từ chối. |
-| OIDC nonce mismatch | Dùng ID token với nonce khác. | Từ chối token. |
-| Authorization code reuse | Đổi cùng code hai lần. | Chỉ lần đầu hợp lệ; lần sau bị từ chối. |
-| SAML assertion replay | Gửi lại assertion ID đã chấp nhận. | Từ chối theo replay cache. |
-| WebAuthn challenge replay | Dùng assertion/challenge đã tiêu thụ. | Từ chối. |
-| DPoP proof replay | Gửi lại cùng jti/proof trong thời hạn. | Replay detection từ chối. |
-| Webhook duplicate | Gửi cùng event ID nhiều lần. | Side effect chỉ xảy ra một lần; response theo idempotency contract. |
-| Same idempotency key, different body | Gửi cùng key với payload khác. | Từ chối conflict. |
-| TLS 1.3 early data | Thử request có side effect trong 0-RTT test. | Endpoint bị hạn chế hoặc có anti-replay bảo đảm phù hợp. |
-| Clock drift | Mô phỏng node lệch thời gian. | Skew policy nhất quán; không chấp nhận message cũ ngoài giới hạn. |
+| Valid timestamp, fresh message | Send signed request with current timestamp and fresh `jti`. | Accepted if other checks pass. |
+| Stale timestamp | Send request outside freshness window. | Rejected. |
+| Future timestamp | Set time beyond clock skew. | Rejected or handled per explicit policy. |
+| Same `jti` sent twice | Resend identical signed request. | Claimed only once; second attempt rejected/deduplicated. |
+| Two concurrent requests with same `jti` | Send in parallel across multiple workers. | Only one request claims successfully. |
+| Same `jti` across different issuers | Use identical identifier in two namespaces. | No collision or cross-issuer trust. |
+| Nonce for wrong transaction | Use flow A's challenge for flow B. | Rejected. |
+| Already-consumed nonce | Resend previously accepted proof. | Rejected as replay. |
+| Replay store timeout | Make dependency unavailable. | Matches fail policy; never silently skips checks. |
+| TTL boundary | Resend right around and after expiration. | TTL covers acceptance window; no unintended replay window opens. |
+| Multi-node replay | Send same proof to two nodes. | Shared/partitioned store prevents double acceptance. |
+| Multi-region replay | Send same proof concurrently to two regions. | Consistency guarantee verified. |
+| TOTP reuse | Reuse code within same time step. | Reuse rejected per policy. |
+| HOTP counter rollback | Submit already-accepted counter. | Rejected. |
+| OIDC `state` replay | Resend used callback. | Transaction no longer pending; callback rejected. |
+| OIDC `nonce` mismatch | Use ID token with different `nonce`. | Token rejected. |
+| Authorization code reuse | Exchange same code twice. | Only first valid; second rejected. |
+| SAML assertion replay | Resend accepted assertion ID. | Rejected by replay cache. |
+| WebAuthn challenge replay | Use already-consumed assertion/challenge. | Rejected. |
+| DPoP proof replay | Resend same `jti`/proof within lifetime. | Replay detection rejects. |
+| Webhook duplicate | Send same event ID multiple times. | Side effects execute once; response follows idempotency contract. |
+| Same idempotency key, different body | Send same key with altered payload. | Rejected as conflict. |
+| TLS 1.3 early data | Attempt side-effect request in 0-RTT test. | Endpoint restricted or protected with appropriate anti-replay guarantee. |
+| Clock drift | Simulate skewed node clocks. | Consistent skew policy; no stale messages accepted past limit. |
 
-## 21. Checklist thiết kế
+## 21. Design Checklist
 
-- [ ] Đã xác định message/proof/token nào có thể bị ghi lại và phát lại.
-- [ ] Mỗi flow có freshness rule và acceptance window rõ ràng.
-- [ ] Có nonce/challenge hoặc identifier/counter phù hợp.
-- [ ] Proof được bind với issuer, subject, client, audience, method, URI, purpose và transaction khi cần.
-- [ ] Chữ ký/MAC được xác minh trước khi replay identifier được claim.
-- [ ] Nonce/jti/event ID được lưu bằng thao tác atomic.
-- [ ] Replay store có namespace, TTL, giới hạn kích thước và cleanup.
-- [ ] TTL bao phủ acceptance window và clock skew.
-- [ ] Concurrency và multi-node/multi-region đã được đánh giá.
-- [ ] TOTP/HOTP có chống reuse và cập nhật counter/time-step atomic.
-- [ ] OIDC state, nonce, PKCE và authorization code được kiểm tra đúng vai trò.
-- [ ] SAML assertion/response ID và InResponseTo được theo dõi.
-- [ ] WebAuthn challenge dùng một lần; signature counter không bị coi là cơ chế duy nhất.
-- [ ] DPoP proof được bind với token và HTTP request; jti có replay detection.
-- [ ] Webhook/API request có event ID, timestamp và payload binding.
-- [ ] TLS 1.3 0-RTT không dùng cho side effect nếu thiếu anti-replay guarantee.
-- [ ] Idempotency được tách biệt với replay prevention.
-- [ ] Có policy fail-open/fail-closed theo mức hậu quả khi store/dependency lỗi.
-- [ ] Audit không ghi secret, raw token hoặc dữ liệu xác thực nhạy cảm.
-- [ ] Có kiểm thử replay song song, retry, clock skew, TTL boundary và storage outage.
+- [ ] Identified which messages/proofs/tokens could be captured and replayed.
+- [ ] Every flow has explicit freshness rules and acceptance windows.
+- [ ] Appropriate nonces/challenges or identifiers/counters are in place.
+- [ ] Proofs are bound to issuer, subject, client, audience, method, URI, purpose, and transaction as needed.
+- [ ] Signatures/MACs are verified before replay identifiers are claimed.
+- [ ] Nonces/`jti`/event IDs are persisted via atomic operations.
+- [ ] Replay store has namespacing, TTL, size limits, and cleanup.
+- [ ] TTL covers both acceptance window and clock skew.
+- [ ] Concurrency and multi-node/multi-region behavior are evaluated.
+- [ ] TOTP/HOTP enforce anti-reuse and atomic counter/time-step updates.
+- [ ] OIDC `state`, `nonce`, PKCE, and authorization codes are validated in their proper roles.
+- [ ] SAML assertion/response IDs and `InResponseTo` are tracked.
+- [ ] WebAuthn challenges are single-use; signature counters are not treated as the sole mechanism.
+- [ ] DPoP proofs are bound to tokens and HTTP requests; `jti` has replay detection.
+- [ ] Webhooks/API requests include event IDs, timestamps, and payload binding.
+- [ ] TLS 1.3 0-RTT is not used for side effects lacking anti-replay guarantees.
+- [ ] Idempotency is separated from replay prevention.
+- [ ] Impact-based fail-open/fail-closed policies exist for store/dependency failures.
+- [ ] Audit logs exclude secrets, raw tokens, or sensitive authentication data.
+- [ ] Concurrent replay, retries, clock skew, TTL boundaries, and storage outages are tested.
 
-## 22. Tự kiểm tra
+## 22. Self-Check
 
-**Câu 1.** Replay attack là gì?
+**Question 1.** What is a replay attack?
 
-**Đáp án:** Là việc attacker ghi lại một message, proof, token hoặc request hợp lệ rồi gửi lại để tái sử dụng quyền hoặc lặp hành động.
+**Answer:** It occurs when an attacker captures a valid message, proof, token, or request and resends it to reuse privileges or repeat actions.
 
-**Câu 2.** Chữ ký hợp lệ có chứng minh message chưa từng được dùng không?
+**Question 2.** Does a valid signature prove a message has never been used before?
 
-**Đáp án:** Không. Chữ ký chứng minh tính toàn vẹn và nguồn tạo theo khóa; cần freshness, uniqueness và context binding để chống replay.
+**Answer:** No. Signatures prove integrity and key-based origin; freshness, uniqueness, and context binding are required to prevent replay.
 
-**Câu 3.** Timestamp có tự ngăn replay không?
+**Question 3.** Does a timestamp prevent replay on its own?
 
-**Đáp án:** Không. Timestamp chỉ giới hạn cửa sổ thời gian. Cùng message vẫn có thể được gửi nhiều lần trong cửa sổ đó nếu không có nonce/jti/counter hoặc trạng thái đã dùng.
+**Answer:** No. Timestamps only bound the time window. The same message can still be sent multiple times within that window without nonces/`jti`/counters or used state.
 
-**Câu 4.** Vì sao jti không tự là replay protection?
+**Question 4.** Why isn't `jti` replay protection by itself?
 
-**Đáp án:** jti chỉ là identifier. Server phải lưu/claim identifier một cách atomic và kiểm tra trùng trong namespace, TTL phù hợp.
+**Answer:** `jti` is only an identifier. The server must atomically store/claim the identifier and check for duplicates within the proper namespace and TTL.
 
-**Câu 5.** Vì sao check rồi insert replay key riêng biệt không an toàn?
+**Question 5.** Why is separate check-then-insert on a replay key unsafe?
 
-**Đáp án:** Hai request đồng thời có thể cùng đọc thấy key chưa tồn tại rồi cùng tiếp tục. Cần primitive atomic như SET NX hoặc unique constraint.
+**Answer:** Two concurrent requests can both read that the key does not exist and both proceed. Atomic primitives such as `SET NX` or unique constraints are required.
 
-**Câu 6.** Replay prevention khác idempotency thế nào?
+**Question 6.** How does replay prevention differ from idempotency?
 
-**Đáp án:** Replay prevention từ chối proof/message đã dùng; idempotency cho phép retry hợp lệ mà không lặp side effect, thường trả lại kết quả đã lưu.
+**Answer:** Replay prevention rejects already-used proofs/messages; idempotency allows valid retries without duplicating side effects, typically returning the stored result.
 
-**Câu 7.** TOTP đúng trong time window có thể bị dùng lại không?
+**Question 7.** Can a valid TOTP within the time window be reused?
 
-**Đáp án:** Có. Nếu server chỉ kiểm tra mã đúng mà không lưu time-step đã chấp nhận, cùng mã có thể được dùng lại trong cùng step. Cần atomic tracking.
+**Answer:** Yes. If the server checks only that the code is valid without storing the accepted time step, the same code can be reused within the same step. Atomic tracking is required.
 
-**Câu 8.** WebAuthn chống replay bằng những cơ chế nào?
+**Question 8.** Which mechanisms does WebAuthn use to prevent replay?
 
-**Đáp án:** RP tạo challenge ngẫu nhiên, gắn với transaction và kiểm tra challenge, origin, RP ID, chữ ký, user presence/verification; challenge được tiêu thụ một lần.
+**Answer:** The RP generates a random challenge bound to the transaction and checks challenge, origin, RP ID, signature, and user presence/verification; the challenge is consumed once.
 
-**Câu 9.** Vì sao cần replay store dùng chung hoặc nhất quán trong hệ nhiều node?
+**Question 9.** Why is a shared or consistent replay store needed in a multi-node system?
 
-**Đáp án:** Nếu mỗi node có cache riêng, cùng proof có thể được chấp nhận ở node khác. Cần uniqueness guarantee trên phạm vi hệ thống hoặc partition có authority rõ.
+**Answer:** If each node has its own cache, the same proof can be accepted at another node. System-wide uniqueness guarantees or clearly authoritative partitions are required.
 
-**Câu 10.** Khi replay store không khả dụng, có nên luôn fail open để giữ availability không?
+**Question 10.** When the replay store is unavailable, should systems always fail open to preserve availability?
 
-**Đáp án:** Không. Với login, giao dịch hoặc thao tác nhạy cảm, không chứng minh được proof chưa dùng thì thường phải fail closed hoặc dùng cơ chế dự phòng đã được phê duyệt. Quyết định phụ thuộc hậu quả và policy.
+**Answer:** No. For logins, transactions, or sensitive actions, failing to prove a proof is unused usually requires failing closed or using an approved backup mechanism. Decisions depend on impact and policy.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Replay detection** nhận diện và từ chối việc tái sử dụng một message hoặc proof đã được chấp nhận. Một chữ ký hợp lệ hay timestamp còn mới chưa đủ: cần kết hợp freshness, uniqueness và context binding. Nonce/challenge, jti, sequence number, counter và expiration giải quyết những phần khác nhau của bài toán.
+**Replay detection** identifies and rejects the reuse of an already-accepted message or proof. A valid signature or recent timestamp is not enough: freshness, uniqueness, and context binding must be combined. Nonces/challenges, `jti`, sequence numbers, counters, and expirations solve different parts of the problem.
 
-Trạng thái đã dùng phải được claim atomically trong replay store có namespace và TTL đúng; concurrency, retry, clock skew và multi-region đều ảnh hưởng tới bảo đảm thực tế. Phân biệt replay prevention với idempotency, áp dụng đúng cho OIDC/OAuth, SAML, WebAuthn, OTP, DPoP, webhook và TLS 0-RTT. **Một proof chỉ nên được chấp nhận một lần trong đúng ngữ cảnh đã phát hành; retry hợp lệ cần được xử lý bằng idempotency có kiểm soát, không bằng cách mở lại proof cũ.**
+Used state must be claimed atomically in a properly namespaced replay store with the right TTL; concurrency, retries, clock skew, and multi-region topology all affect real-world guarantees. Separate replay prevention from idempotency, and apply mechanisms properly to OIDC/OAuth, SAML, WebAuthn, OTP, DPoP, webhooks, and TLS 0-RTT. **A proof should be accepted only once within the exact context in which it was issued; legitimate retries must be handled via controlled idempotency rather than reopening old proofs.**

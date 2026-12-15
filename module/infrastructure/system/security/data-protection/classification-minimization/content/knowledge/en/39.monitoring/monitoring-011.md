@@ -1,199 +1,199 @@
 # Remediation backlog
 
-Trong chương **Monitoring** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, **Remediation backlog** là tập các phát hiện, sai lệch và nghĩa vụ xử lý dữ liệu **chưa được giải quyết hoặc chưa có bằng chứng xác minh kết quả**, được quản trị xuyên suốt các hệ thống, chủ sở hữu, biện pháp kiểm soát và thời hạn. Đây không chỉ là danh sách bug để lập trình viên sửa: backlog phải giúp tổ chức hiểu **dữ liệu nào chịu ảnh hưởng, rủi ro nằm ở đâu, ai được quyền quyết định, bước nào đang bị chặn, việc khắc phục tác động đến những bản sao nào và mức độ tin cậy của kết quả**.
+Within the **Monitoring** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, the **Remediation backlog** is the governed inventory of findings, drift, and data-handling obligations that **remain unresolved or lack verification evidence**, tracked across systems, owners, controls, and deadlines. It is not merely a bug list for developers to patch: the backlog must show the organization **which data is affected, where risk resides, who holds decision authority, what is blocking progress, which data copies remediation touches, and how trustworthy the outcome is**.
 
-Phạm vi module là **phân loại dữ liệu từ kiểm kê và gắn nhãn nhạy cảm, tối thiểu hóa theo mục đích/phạm vi chia sẻ, masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu thử nghiệm trong toàn bộ vòng đời**. Vì vậy, một backlog item có thể bắt nguồn từ cột chưa phân loại, endpoint trả dư dữ liệu, nhãn sai, quyền export quá rộng, bản sao CI chứa PII, DLQ không được xóa, log lưu token, hoặc nhà cung cấp chưa xác nhận disposition. Mỗi nhóm có nghĩa vụ kỹ thuật, bằng chứng và quy trình phê duyệt khác nhau.
+The module scope spans **data classification from inventory and sensitivity labeling through purpose/sharing minimization, masking, collection limits, retention, deletion, and lifecycle protection across logs, copies, and test data**. Consequently, a backlog item may stem from an unclassified column, an endpoint returning excess fields, a wrong label, overly broad export permissions, a CI copy containing PII, an unpurged DLQ, tokens captured in logs, or a vendor that has not confirmed disposition. Each category entails distinct technical obligations, evidence standards, and approval workflows.
 
-Ví dụ giả lập: một hệ thống giao hàng xóa thông tin người nhận khỏi database chính. Team đóng ticket DELETE_CUSTOMER vì truy vấn trả 404, nhưng Redis còn cache, Kafka DLQ chứa event cũ, đối tác đã tải CSV và backup có thể phục hồi record. Nếu backlog chỉ cập nhật một checkbox “source deleted”, tổ chức vừa **bỏ sót các bản sao** vừa công bố sai mức hoàn thành. Backlog tốt phải ghi riêng **source row verified disposed**, **cache pending**, **DLQ pending**, **partner response unknown**, **backup retained under approved schedule/restore gate**, và chỉ nói hoàn tất đúng phần có chứng cứ.
+Hypothetical example: a delivery system deletes recipient details from its primary database. The team closes the `DELETE_CUSTOMER` ticket after a query returns 404, yet Redis still caches the record, a Kafka DLQ retains old events, a partner already downloaded a CSV, and backups could restore the row. If the backlog simply checks off "source deleted," the organization both **misses downstream copies** and misreports completion. A sound backlog records separately **source row verified disposed**, **cache pending**, **DLQ pending**, **partner response unknown**, and **backup retained under approved schedule/restore gate**, claiming completion strictly for the evidenced scope.
 
-> **Nguyên tắc cốt lõi:** **Phát hiện → ưu tiên theo rủi ro → xử lý đúng thẩm quyền → kiểm tra trên data plane → xác minh theo từng đối tượng/bản sao → theo dõi tái phát.** “Ticket closed”, “pull request merged”, “provider returned Accepted” và “scan không còn cảnh báo” đều **không tự là bằng chứng một vấn đề đã được khắc phục hoàn toàn**.
+> **Core principle:** **Detect -> prioritize by risk -> remediate under proper authority -> test on the data plane -> verify per object/copy -> monitor for recurrence.** "Ticket closed," "pull request merged," "provider returned Accepted," and "scanner shows no further alerts" are **never automatic proof that an issue is fully resolved**.
 
-Toàn bộ policy, tên trường, nhãn, ngưỡng, thời hạn, vai trò và ví dụ code trong bài là minh họa cho học tập, **không phải chính sách của một tổ chức, ngưỡng SLO mặc định hoặc quy định pháp lý áp dụng phổ quát**. Cần đối chiếu data owner, security/privacy/legal khi phù hợp, records management, contracts và cấu hình vendor thực tế.
+All policies, field names, labels, thresholds, deadlines, roles, and code examples in this lesson are educational illustrations, **not any organization's official policy, default SLO, or universally applicable legal rule**. Consult data owners, security/privacy/legal teams as applicable, records management, contracts, and real vendor configurations.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners should be able to:
 
-1. Giải thích vai trò của remediation backlog trong **monitoring, data classification, minimization, DLP, access, retention, deletion và lifecycle**.
-2. Phân biệt **detection, finding, vulnerability, incident, task, remediation plan, exception, accepted risk và verified closure**.
-3. Xây một ticket có **source/field/copy scope, classification, purpose, owner, finding evidence, desired control, dependencies, due policy và verification criteria**.
-4. Thiết kế **state machine**, điều kiện chuyển trạng thái, phân quyền, re-open, SLA/OLA, hold và deadline history.
-5. Ưu tiên theo **risk tier, exposure, exploitability, volume, time, confidence, owner readiness**, không coi mọi ticket bằng nhau.
-6. Duy trì **duplicate/correlation/parent–child ticket graph**, không đếm gian khi split/merge/reassign.
-7. Viết playbook cho backlog nhãn sai, thiếu classification, thừa dữ liệu API, masking, DLP, logs, SaaS, AI/RAG, event, backup và nonprod.
-8. Phân biệt **source fix, containment, temporary mitigation, compensating control, durable remediation, accepted exception và per-copy verified disposition**.
-9. Tính và diễn giải **backlog size, aging, time-to-triage, time-to-remediate, overdue, inflow/outflow, reopen, burn-down và risk exposure time**.
-10. Xây **SQL fact tables/queries, YAML policy, JSON ticket, Java service và biểu đồ Mermaid**, đồng thời hiểu các giới hạn dữ liệu.
-11. Thiết kế **alerts, dashboards, runbook, incident escalation, audit, evidence and least privilege** mà không để backlog trở thành kho raw PII.
-12. Áp dụng **unit/integration/E2E/contract tests** để xác minh kết quả và tránh tái phát, không kết thúc ở “có commit sửa lỗi”.
+1. Explain the role of a remediation backlog across **monitoring, data classification, minimization, DLP, access, retention, deletion, and lifecycle governance**.
+2. Distinguish **detection, finding, vulnerability, incident, task, remediation plan, exception, accepted risk, and verified closure**.
+3. Construct an actionable ticket specifying **source/field/copy scope, classification, purpose, owner, finding evidence, desired control, dependencies, due policy, and verification criteria**.
+4. Design a **state machine**, transition rules, authorization controls, re-open handling, SLA/OLA tracking, holds, and deadline history.
+5. Prioritize by **risk tier, exposure, exploitability, volume, time, confidence, and owner readiness** rather than treating all tickets equally.
+6. Maintain a **duplicate/correlation/parent–child ticket graph** without inflating or distorting counts during splits, merges, or reassignments.
+7. Author playbooks for mislabeling, missing classification, API over-sharing, masking gaps, DLP findings, logs, SaaS, AI/RAG, events, backups, and nonproduction copies.
+8. Distinguish **source fix, containment, temporary mitigation, compensating control, durable remediation, accepted exception, and per-copy verified disposition**.
+9. Compute and interpret **backlog size, aging, time-to-triage, time-to-remediate, overdue, inflow/outflow, reopen rate, burn-down, and risk exposure time**.
+10. Build **SQL fact tables/queries, YAML policies, JSON tickets, Java services, and Mermaid diagrams**, while recognizing data limitations.
+11. Design **alerts, dashboards, runbooks, incident escalations, audit trails, evidence vaults, and least privilege** without turning the backlog into a raw PII warehouse.
+12. Apply **unit/integration/E2E/contract tests** to verify outcomes and prevent regression instead of stopping at "fix committed."
 
-## 2. Remediation backlog là gì, không phải gì?
+## 2. What a remediation backlog is—and is not
 
-Backlog tập trung vào **những công việc có action, owner và tiêu chí kết thúc kiểm chứng được**. Một phát hiện có thể mở ra nhiều bước: hạn public access trước, cập nhật label, sửa pipeline, xử lý các copies, kiểm thử và xác minh lại.
+A backlog focuses on **work items with concrete actions, owners, and verifiable closure criteria**. A single finding can spawn multiple tracks: blocking public access first, correcting labels, fixing pipelines, disposing of copies, testing, and re-verifying.
 
-| Đối tượng | Ý nghĩa | Điều không thể suy |
+| Entity | Meaning | What must not be inferred |
 |---|---|---|
-| **Detection signal** | Bộ quét/giám sát nhận thấy dấu hiệu | Đã xác minh chính xác |
-| **Finding** | Vấn đề có scope và evidence đã phân loại | Đã có kế hoạch hoàn chỉnh |
-| **Remediation ticket** | Work item với owner, action, priority | Fix đã được áp dụng |
-| **Incident** | Sự cố cần ứng phó theo process | Có thể chờ sprint backlog |
-| **Containment** | Giảm tiếp diễn/tiếp xúc tức thời | Root cause và copies đã xử lý |
-| **Root-cause fix** | Sửa cơ chế sinh lỗi | Old data/leaked copies biến mất |
-| **Compensating control** | Giảm rủi ro khi chưa sửa gốc | Tương đương durable remediation |
-| **Risk exception/acceptance** | Quyết định có thẩm quyền trong scope | Issue được xác minh đã sửa |
-| **Verification evidence** | Kết quả đo/readback từ data plane | Không còn unknown outside scope |
-| **Closure** | Kết luận theo contract, có evidence | Mọi copy trên thế giới không còn |
+| **Detection signal** | Scanner or monitor observed an indicator. | Confirmed accuracy. |
+| **Finding** | Categorized issue with scope and evidence. | Complete remediation plan exists. |
+| **Remediation ticket** | Work item with owner, action, and priority. | Fix has been applied. |
+| **Incident** | Event requiring structured incident response. | Can wait in a sprint backlog. |
+| **Containment** | Reduces ongoing exposure immediately. | Root cause and copies are resolved. |
+| **Root-cause fix** | Fixes the defect generating the issue. | Existing data and leaked copies vanished. |
+| **Compensating control** | Mitigates risk before the root cause is fixed. | Equivalent to durable remediation. |
+| **Risk exception/acceptance** | Authorized decision within defined scope. | Issue verified as fixed. |
+| **Verification evidence** | Measurements or readbacks from the data plane. | Nothing unknown exists outside scope. |
+| **Closure** | Contract-governed conclusion backed by evidence. | Every copy worldwide has ceased to exist. |
 
-### 2.1. Backlog có thể chứa technical debt và data obligations
+### 2.1. Backlogs hold technical debt and data obligations
 
-Một missing label là governance debt; một public Restricted export có thể là incident; một vendor copy pending deletion là lifecycle obligation; một stale access grant là security finding. Không ép tất cả vào một loại bug code.
+A missing label is governance debt; a public Restricted export can be an incident; a pending vendor copy deletion is a lifecycle obligation; a stale access grant is a security finding. Do not force all of them into one code-bug mold.
 
-### 2.2. Không dùng backlog thay incident response
+### 2.2. Never substitute a backlog for incident response
 
-Khi phát hiện credential đang bị lộ, endpoint public chứa Restricted records hoặc thay đổi quyền trái thẩm quyền, có thể cần **containment và incident escalation ngay**, sau đó backlog theo dõi durable fix và copies. Không chờ quy trình xếp sprint thông thường.
+When exposed live credentials, public endpoints serving Restricted records, or unauthorized privilege changes are discovered, **immediate containment and incident escalation** may be required, using the backlog afterward to track durable fixes and copy cleanup. Never queue active critical exposures for ordinary sprint planning.
 
-### 2.3. Không biến backlog thành data lake
+### 2.3. Never turn the backlog into a data lake
 
-Ticket chỉ cần controlled refs, loại finding, status, owner, severity, evidenceRef và summaries an toàn; **không đính raw phone, card number, token, full log, email body hoặc CSV** để chứng minh lỗi.
+Tickets need only controlled refs, finding type, status, owner, severity, `evidenceRef`, and safe summaries; **never attach raw phone numbers, card numbers, tokens, full logs, email bodies, or CSV exports** as proof.
 
-## 3. Phạm vi: các loại tồn đọng bảo vệ dữ liệu
+## 3. Scope: types of data-protection backlog items
 
-Backlog có thể bao phủ:
+Backlogs can span:
 
-| Loại | Ví dụ |
+| Category | Examples |
 |---|---|
-| Inventory gap | SaaS app/bucket/topic không có owner hoặc connector |
-| Classification gap | Field mới UNKNOWN, file không nhãn |
-| Misclassification | Raw contact gắn Public, nhãn conflict |
-| Label propagation | ETL/RAG index mất classification/ACL |
-| Collection overreach | Form bắt trường không cần |
-| Processing overreach | Job đọc/giữ raw input sau khi đã đủ aggregate |
-| Access/ABAC | Role có thể đọc raw data ngoài purpose |
-| Masking | UI che nhưng API vẫn trả raw |
-| Sharing/DLP | CSV nhạy cảm tới wrong recipient/public link |
-| API/event contract | Full entity phát trên shared topic |
-| Logs/telemetry | Request body/credential trong gateway/APM |
-| Test/development | Production data xuất vào CI/local laptop |
-| Retention | Quá hạn chưa xử lý; job bị lỗi |
-| Deletion/correction | Source đã xóa, search/warehouse chưa |
-| Backup/restore | Restore có nguy cơ hồi sinh tombstoned record |
-| Third-party/SaaS | Provider chưa xác nhận cleanup |
-| Analytics/AI | Dataset/model prompt dùng data ngoài purpose |
-| Quality/accuracy | Field nguồn sai tạo decisions sai |
-| Monitoring coverage | Connector 403, partial scans, QA false negatives |
+| Inventory gap | SaaS app, bucket, or topic lacks an owner or connector. |
+| Classification gap | New field marked `UNKNOWN`; unlabeled file. |
+| Misclassification | Raw contact labeled `Public`; conflicting labels. |
+| Label propagation | ETL or RAG index drops classification/ACL metadata. |
+| Collection overreach | Form mandates fields unnecessary for the purpose. |
+| Processing overreach | Job reads/retains raw inputs when aggregates suffice. |
+| Access/ABAC | Role can read raw data outside its authorized purpose. |
+| Masking | UI masks values while API returns raw fields. |
+| Sharing/DLP | Sensitive CSV sent to wrong recipient or public link. |
+| API/event contract | Full entity emitted onto a shared topic. |
+| Logs/telemetry | Request bodies or credentials captured in gateway/APM logs. |
+| Test/development | Production data exported into CI or developer laptops. |
+| Retention | Past due without disposition; failing purge job. |
+| Deletion/correction | Deleted at source while search or warehouse retains data. |
+| Backup/restore | Restore risks resurrecting tombstoned records. |
+| Third-party/SaaS | Provider has not confirmed cleanup. |
+| Analytics/AI | Datasets or model prompts use data outside approved purpose. |
+| Quality/accuracy | Wrong source field drives erroneous decisions. |
+| Monitoring coverage | Connector 403s, partial scans, QA false negatives. |
 
-### 3.1. Nhiều findings có thể chung một root cause
+### 3.1. Multiple findings can share one root cause
 
-Một ORM entity serializing toàn bộ có thể gây overexposure ở REST, logs và event. Có parent remediation sửa root cause nhưng **không bỏ child work** cần xử lý từng bản đã xuất và từng recipient.
+An ORM entity serializing all attributes may cause overexposure simultaneously in REST responses, logs, and event streams. A parent remediation fixes the root cause while **retaining child work items** to address each emitted copy and recipient.
 
-### 3.2. Không có lỗ hổng đã quan sát khác không có nghĩa an toàn
+### 3.2. Zero observed issues does not imply safety
 
-Một scanner bị mất quyền có thể không phát hiện vấn đề mới. Missing telemetry và unobserved copy paths là finding hợp lệ, không tự đóng vì “zero incidents”.
+A scanner losing permissions stops reporting new issues. Missing telemetry and unobservable copy paths are valid findings in themselves—never close them as "zero incidents."
 
-### 3.3. Prioritize high-risk trước khi đẹp dashboard
+### 3.3. Prioritize high risk over cosmetic dashboard metrics
 
-Một public Restricted object có thể cần xử lý trước hàng nghìn Internal fields chưa có nhãn. Backlog giúp phối hợp nguồn lực theo **hậu quả và khả năng đang phơi nhiễm**, không chỉ theo số item.
+One public Restricted object may outweigh thousands of unlabeled Internal fields. Backlogs direct capacity toward **consequence and active exposure**, not merely item counts.
 
-## 4. Đơn vị quản lý và phạm vi finding
+## 4. Management units and finding scope
 
-Một finding phải có **đối tượng và điều kiện** đủ cụ thể để owner sửa và verifier kiểm.
+A finding must identify an **object and condition** specific enough for an owner to fix and a verifier to test.
 
-| Finding unit | Identity minh họa | Cách xác minh |
+| Finding unit | Illustrative identity | How to verify |
 |---|---|---|
-| Field/schema path | sourceRef + fieldPathRef + version | Label readback, schema diff |
-| API operation | serviceRef + operationRef + profile | Actual response + auth tests |
-| Object/version | storageRef + opaqueObjectRef + version | Effective ACL/label/retention |
-| Sharing edge | sourceRef → recipientRef + purpose | Recipient scope/contract |
-| Event field | topicRef + eventType + schemaVersion + path | Payload contract/broker ACL |
-| Log stream | emitterRef + eventSchemaRef | No raw field + sink inspection |
-| Data copy | copyRef + sourceVersion + location | Disposition/readback |
-| IAM grant | principalRef + resourceRef + action | Effective access after change |
-| Retention job | recordFamilyRef + scheduleRef | Job outcomes and exceptions |
-| Connector gap | sourceRef + scan capability | Complete scan + health |
-| AI/RAG index | indexRef + sourceSet + policyVersion | Current ACL/label/lineage |
-| Incident effect | incidentRef + affected scope | Approved response milestones |
+| Field/schema path | `sourceRef` + `fieldPathRef` + version | Label readback, schema diff |
+| API operation | `serviceRef` + `operationRef` + profile | Actual response + auth tests |
+| Object/version | `storageRef` + `opaqueObjectRef` + version | Effective ACL/label/retention |
+| Sharing edge | `sourceRef` -> `recipientRef` + purpose | Recipient scope/contract |
+| Event field | `topicRef` + `eventType` + `schemaVersion` + path | Payload contract/broker ACL |
+| Log stream | `emitterRef` + `eventSchemaRef` | No raw field + sink inspection |
+| Data copy | `copyRef` + `sourceVersion` + location | Disposition/readback |
+| IAM grant | `principalRef` + `resourceRef` + action | Effective access after change |
+| Retention job | `recordFamilyRef` + `scheduleRef` | Job outcomes and exceptions |
+| Connector gap | `sourceRef` + scan capability | Complete scan + health |
+| AI/RAG index | `indexRef` + `sourceSet` + `policyVersion` | Current ACL/label/lineage |
+| Incident effect | `incidentRef` + affected scope | Approved response milestones |
 
-### 4.1. Một issue quá rộng rất khó đóng đúng
+### 4.1. Overly broad issues resist proper closure
 
-“Xóa PII trong hệ thống” không có kết quả đo được. Tách theo source, copy, operation, tenant scope, recipient và risk tier, có parent để phối hợp.
+"Delete PII across the system" has no measurable completion boundary. Split by source, copy, operation, tenant scope, recipient, and risk tier under a coordinating parent.
 
-### 4.2. Một issue quá nhỏ có thể tạo ticket storm
+### 4.2. Overly granular issues trigger ticket storms
 
-Nếu một misconfigured logger sinh 50.000 matching log events, parent ticket sửa logger và child copy-disposition plan có thể hiệu quả hơn 50.000 tickets trùng; vẫn giữ counts/affected scope và evidence.
+If a misconfigured logger generates 50,000 matching log events, a parent ticket fixing the logger plus a child copy-disposition plan is far more effective than 50,000 duplicate tickets, while preserving occurrence counts, affected scope, and evidence.
 
 ### 4.3. Unknown membership
 
-Một lineage edge cho biết warehouse dataset *có thể* chứa dữ liệu bị ảnh hưởng, không chứng minh từng row cụ thể. Ticket ghi CANDIDATE_COPY/UNKNOWN, yêu cầu membership resolution trước destructive action.
+A lineage edge showing a warehouse dataset *may* contain affected data does not prove which specific rows belong. Mark the ticket `CANDIDATE_COPY/UNKNOWN` and resolve membership before destructive operations.
 
-## 5. Finding taxonomy và severity taxonomy tách biệt
+## 5. Keeping finding taxonomy and severity taxonomy separate
 
-**Finding category** nói sai cái gì; **severity** nói hậu quả/khẩn cấp trong bối cảnh hiện tại; **priority** nói thứ tự xử lý dựa vào risk và nguồn lực.
+**Finding category** describes what went wrong; **severity** reflects current/potential impact; **priority** determines execution order based on risk and capacity.
 
-### 5.1. Loại sai lệch
+### 5.1. Deviation categories
 
-- MISSING_LABEL, INVALID_LABEL, STALE_LABEL, LABEL_DOWNGRADE, LABEL_CONFLICT.
-- UNINVENTORIED_SOURCE, UNOBSERVABLE_CONNECTOR, PARTIAL_SCAN, UNOWNED_ASSET.
-- EXCESSIVE_COLLECTION, EXCESSIVE_RESPONSE_FIELD, UNAUTHORIZED_RECORD_ACCESS.
-- UNMASKED_RAW_FIELD, UNAPPROVED_SHARE, PUBLIC_SENSITIVE_OBJECT.
-- RAW_SECRET_IN_LOG, SQL_BIND_CAPTURE, EVENT_PAYLOAD_OVEREXPOSURE.
-- RETENTION_EXPIRED_UNDISPOSED, UNVERIFIED_DELETION, STALE_REPLICA.
-- UNCONTROLLED_TEST_COPY, AI_CONTEXT_OUTSIDE_PURPOSE, RESTORE_RESURRECTION.
-- MISSING_AUDIT, UNKNOWN_VENDOR_COPY, UNSUPPORTED_DATA_MODALITY.
+- `MISSING_LABEL`, `INVALID_LABEL`, `STALE_LABEL`, `LABEL_DOWNGRADE`, `LABEL_CONFLICT`.
+- `UNINVENTORIED_SOURCE`, `UNOBSERVABLE_CONNECTOR`, `PARTIAL_SCAN`, `UNOWNED_ASSET`.
+- `EXCESSIVE_COLLECTION`, `EXCESSIVE_RESPONSE_FIELD`, `UNAUTHORIZED_RECORD_ACCESS`.
+- `UNMASKED_RAW_FIELD`, `UNAPPROVED_SHARE`, `PUBLIC_SENSITIVE_OBJECT`.
+- `RAW_SECRET_IN_LOG`, `SQL_BIND_CAPTURE`, `EVENT_PAYLOAD_OVEREXPOSURE`.
+- `RETENTION_EXPIRED_UNDISPOSED`, `UNVERIFIED_DELETION`, `STALE_REPLICA`.
+- `UNCONTROLLED_TEST_COPY`, `AI_CONTEXT_OUTSIDE_PURPOSE`, `RESTORE_RESURRECTION`.
+- `MISSING_AUDIT`, `UNKNOWN_VENDOR_COPY`, `UNSUPPORTED_DATA_MODALITY`.
 
-### 5.2. Severity theo tác động, không theo tên detector
+### 5.2. Base severity on impact, not detector name
 
-Một missing label trên documentation Public không giống một missing label trên file chứa credentials có public link. Sử dụng classification dự kiến, access/effective exposure, environment, volume, Integrity/Availability impact và obligations.
+A missing label on Public documentation differs starkly from a missing label on a publicly linked credential file. Factor in expected classification, effective access/exposure, environment, volume, Integrity/Availability impact, and obligations.
 
-### 5.3. Cẩn trọng với confidence
+### 5.3. Handle confidence carefully
 
-Detector confidence thấp không tự giảm hậu quả nếu object public có dấu hiệu chứa credential. Có thể tạo REVIEW_HIGH_IMPACT và containment nếu policy cho phép; tránh khóa hành động vào một ngưỡng ML không calibrated.
+Low detector confidence does not diminish potential impact if a public object appears to contain credentials. Open `REVIEW_HIGH_IMPACT` and apply policy-authorized containment while verifying content through authorized workflows; avoid gating action solely on an uncalibrated ML threshold.
 
-### 5.4. Không dùng severity để mặc định deadline pháp lý
+### 5.4. Do not derive statutory deadlines from severity
 
-Thời hạn xử lý có thể đến từ policy nội bộ, contract, regulator hoặc incident plan. Ví dụ S1/S2 và giờ trong bài là minh họa, không tự thay approved requirements.
+Remediation timelines stem from internal policy, contracts, regulators, or incident plans. Labels like S1/S2 and hour limits in this lesson are illustrative, not substitutes for approved requirements.
 
-## 6. Một remediation ticket đủ “actionable” cần những gì?
+## 6. What makes a remediation ticket actionable?
 
-Một template gợi ý:
+Suggested template:
 
-| Field | Chức năng | Lưu ý an toàn |
+| Field | Function | Safety notes |
 |---|---|---|
-| findingRef/ticketRef | Identity, dedup | Opaque, không raw PII |
-| findingCategory | Tên vi phạm chuẩn | Enum, không free-text input |
-| sourceRef/unitRef/version | Đối tượng cần sửa | Mapping có quyền |
-| scope/environment/tenantCompartment | Độ phủ | Không đưa tenant secrets |
-| classification/riskTier | Ưu tiên | Trusted evidence |
-| dataPurpose/recipientScope | Context | Có owner approval |
-| detectedAt/firstSeenAt | Aging | Phân biệt event vs scan time |
-| evidenceRef/detectorRef | Tái hiện | Không đính raw matches |
-| observedControlState | Thực trạng | Có scan mode/limitations |
-| requiredEndState | Acceptance | Có measurable criteria |
-| accountableOwner/executor/reviewer | Trách nhiệm | RACI/SoD |
-| severity/priority/reason | Triage | Theo approved scoring |
-| duePolicyRef/effectiveDueAt | Timeliness | History/version |
-| dependencies/parentRef | Work graph | Chống vòng phụ thuộc |
-| state/stateChangedAt | Workflow | Append-only transitions |
-| remediationPlanRef/changeRef | Cách sửa | Scope và rollback |
-| exception/hold refs | Ngoại lệ | Không tự biến thành Verified |
-| verificationPlanRef | Test/readback | Trước khi đóng ticket |
-| actualOutcome/evidenceAt | Kết quả | Verified/Pending/Held/Unknown |
-| recurrenceRef | Tái phát | Không reset lịch sử |
+| `findingRef`/`ticketRef` | Identity, deduplication | Opaque; no raw PII |
+| `findingCategory` | Standardized violation type | Enum; avoid arbitrary free text |
+| `sourceRef`/`unitRef`/`version` | Target requiring remediation | Access-controlled mapping |
+| `scope`/`environment`/`tenantCompartment` | Coverage boundary | Never include tenant secrets |
+| `classification`/`riskTier` | Prioritization | From trusted evidence |
+| `dataPurpose`/`recipientScope` | Context | Requires owner approval |
+| `detectedAt`/`firstSeenAt` | Aging | Separate event time from scan time |
+| `evidenceRef`/`detectorRef` | Reproducibility | Never attach raw matches |
+| `observedControlState` | Current reality | Note scan mode and limitations |
+| `requiredEndState` | Acceptance bar | Measurable criteria |
+| `accountableOwner`/`executor`/`reviewer` | Accountability | RACI and SoD |
+| `severity`/`priority`/`reason` | Triage | Per approved scoring |
+| `duePolicyRef`/`effectiveDueAt` | Timeliness | Versioned history |
+| `dependencies`/`parentRef` | Work graph | Guard against cycles |
+| `state`/`stateChangedAt` | Workflow | Append-only transitions |
+| `remediationPlanRef`/`changeRef` | Remediation design | Scope and rollback plan |
+| `exception`/`hold` refs | Exceptions | Never convert automatically into Verified |
+| `verificationPlanRef` | Test/readback plan | Executed before ticket closure |
+| `actualOutcome`/`evidenceAt` | Result | Verified/Pending/Held/Unknown |
+| `recurrenceRef` | Recurrence | Never resets prior history |
 
-### 6.1. Ticket cần cả expected và actual
+### 6.1. Tickets need both expected and actual states
 
-“Chặn public download” là mục tiêu; **đã thấy effective access DENY cho anonymous principal trên object/version đúng scope** mới là một phần bằng chứng. Kết quả một lần test không đảm bảo mọi alternate path; ghi limitations.
+"Block public download" is an objective; **observing effective `DENY` for anonymous principals against the exact object/version** is part of the evidence. Note limitations because a single test does not cover every alternate path.
 
-### 6.2. Không paste sample sensitive values
+### 6.2. Never paste sample sensitive values
 
-Dùng category “payment credential found in gateway telemetry” và controlled evidenceRef, không ghi raw JWT hoặc 4 số đầu/cuối card trong title/chat.
+Use categories such as "payment credential found in gateway telemetry" alongside a controlled `evidenceRef`; never write raw JWTs or first/last 4 card digits in ticket titles or chat messages.
 
-### 6.3. Ticket description nên dùng ngôn ngữ hành động
+### 6.3. Frame descriptions in actionable terms
 
-Thay “sửa dữ liệu nhạy cảm” bằng “bỏ raw recipientPhone khỏi response OrderStatusView, thêm negative tests và đánh giá retained API gateway logs”.
+Instead of "fix sensitive data," write "remove raw `recipientPhone` from `OrderStatusView` response, add negative contract tests, and review retained API gateway logs."
 
-## 7. State machine của remediation backlog
+## 7. Remediation backlog state machine
 
-Một state machine minh họa với hai hướng riêng cho finding và kết quả xử lý copy:
+An illustrative state machine separating findings from copy-disposition outcomes:
 
 ~~~mermaid
 flowchart TD
@@ -218,77 +218,77 @@ flowchart TD
     O --> F
 ~~~
 
-### 7.1. Trạng thái cần định nghĩa semantics chặt
+### 7.1. Define strict state semantics
 
-DETECTED không đồng nghĩa confirmed; TRIAGE có thể tìm duplicate/false positive; READY_FOR_VERIFICATION là executor khẳng định fix deployed và gửi evidence; VERIFIED_CLOSED chỉ do verifier đủ thẩm quyền xác nhận theo acceptance.
+`DETECTED` does not mean confirmed; `TRIAGE` may identify duplicates or false positives; `READY_FOR_VERIFICATION` means the executor asserts deployment and submits evidence; `VERIFIED_CLOSED` is granted solely by an authorized verifier meeting acceptance criteria.
 
-### 7.2. Closure types phải tách
+### 7.2. Keep closure types distinct
 
-FALSE_POSITIVE_CLOSED có lý do/evidence; DUPLICATE_LINKED chuyển về canonical ticket; RISK_ACCEPTED_WITH_EXPIRY không phải remediation; VERIFIED_CLOSED là kết quả xử lý theo contract. Dashboard phân biệt, không gọi tất cả là “fixed”.
+`FALSE_POSITIVE_CLOSED` requires reason and evidence; `DUPLICATE_LINKED` points to a canonical ticket; `RISK_ACCEPTED_WITH_EXPIRY` is not remediation; `VERIFIED_CLOSED` represents contract-verified completion. Dashboards must distinguish them rather than labeling all closed items "fixed."
 
-### 7.3. Không reset tuổi finding khi reopen
+### 7.3. Never reset finding age on reopen
 
-Nếu một finding mở từ tháng trước rồi bị đóng sai, reopen phải giữ originalFirstSeenAt và incident/copy history. Không tạo ticket mới để reset SLA.
+If a finding opened last month was prematurely closed, reopening it must preserve `originalFirstSeenAt`, incident links, and copy history. Never open a fresh ticket to reset SLA clocks.
 
-### 7.4. Incident escalation là event, không necessarily end state
+### 7.4. Incident escalation is an event, not necessarily a terminal state
 
-Một critical public exposure cần incident workflow đồng thời; backlog lưu durable tasks và recovery evidence, không đẩy incident vào “blocked” rồi chờ sprint.
+A critical public exposure requires parallel incident workflows; the backlog retains durable remediation tasks and recovery evidence rather than parking the incident as "blocked" waiting on a sprint.
 
-## 8. Quy tắc chuyển trạng thái và kiểm soát thẩm quyền
+## 8. State transition rules and authorization controls
 
-| Transition | Actor được ủy quyền | Evidence/điều kiện |
+| Transition | Authorized actor | Required evidence / conditions |
 |---|---|---|
-| Detected → Triage | Scanner/rules/triage bot | SourceRef, category, observedAt |
-| Triage → Confirmed | Qualified triager | Scope, confidence, control evidence |
-| Triage → False positive | Independent reviewer theo risk | Reason, validation evidence |
-| Confirmed → Owned | Accountable owner assignment | Owner acceptance/route |
-| Owned → Planned | Executor + owner | Scoped remediation plan/rollback |
-| Planned → In progress | Executor | Work item/changeRef |
-| In progress → Ready to verify | Executor | Deployed config/version, tests |
-| Ready → Verified closed | Authorized verifier | Actual readback, checks, copy outcomes |
-| Ready → Reopened | Verifier/monitor | Failed acceptance, evidenceRef |
-| Any active → Blocked | Owner/triager | Dependency, blocker reason, next action |
-| Active → Exception review | Approved risk authority | Scope, justification, expiry |
-| Exception → Risk accepted | Independent authority | Mitigations, residual risk, review date |
-| Expired exception → Active | Policy/reviewer | Updated risk re-triage |
-| Active → Incident escalation | Security/incident trigger | IncidentRef, containment decision |
+| Detected -> Triage | Scanner/rules/triage bot | `sourceRef`, category, `observedAt` |
+| Triage -> Confirmed | Qualified triager | Scope, confidence, control evidence |
+| Triage -> False positive | Risk-tiered independent reviewer | Reason, validation evidence |
+| Confirmed -> Owned | Accountable owner assignment | Owner acceptance / routing |
+| Owned -> Planned | Executor + owner | Scoped remediation plan / rollback |
+| Planned -> In progress | Executor | Work item / `changeRef` |
+| In progress -> Ready to verify | Executor | Deployed config/version, tests |
+| Ready -> Verified closed | Authorized verifier | Actual readbacks, checks, copy outcomes |
+| Ready -> Reopened | Verifier/monitor | Failed acceptance, `evidenceRef` |
+| Any active -> Blocked | Owner/triager | Dependency, blocker reason, next action |
+| Active -> Exception review | Approved risk authority | Scope, justification, expiry |
+| Exception -> Risk accepted | Independent authority | Mitigations, residual risk, review date |
+| Expired exception -> Active | Policy/reviewer | Updated risk re-triage |
+| Active -> Incident escalation | Security/incident trigger | `incidentRef`, containment decision |
 
 ### 8.1. Separation of duties
 
-Đối với high-risk, người viết fix không nên tự kiểm và đóng ticket nếu policy yêu cầu independent verification. Data owner quyết classification, IAM owner kiểm effective permissions, records/legal xét hold/retention.
+For high-risk findings, the author of a fix should not verify and close their own ticket when policy mandates independent verification. Data owners govern classification, IAM owners verify effective privileges, and records/legal review holds and retention.
 
-### 8.2. Không chuyển sang CLOSED từ pull request merged
+### 8.2. Never transition to CLOSED on PR merge
 
-PR merged, deployment green hoặc Jira resolution Done chỉ là workflow progress. Check actual production/staging output theo deployment environment và copied data trong scope.
+"PR merged," "deployment green," or Jira status "Done" indicate workflow progress, not remediation. Verify actual production/staging outputs against the live deployment environment and in-scope copied data.
 
-### 8.3. Mọi transition có history
+### 8.3. Record full transition history
 
-Lưu actor, state before/after, occurredAt, policyVersion, reason/category, evidenceRef. Không sửa overwritten state history khi đổi owner, priority hoặc due date.
+Log actor, prior/new states, `occurredAt`, `policyVersion`, reason/category, and `evidenceRef`. Never overwrite historical transitions when changing owners, priorities, or due dates.
 
-## 9. Severity, priority, urgency và SLA/OLA
+## 9. Severity, priority, urgency, and SLA/OLA
 
-Bốn khái niệm thường bị nhầm:
+Four frequently confused concepts:
 
-- **Severity:** Mức tác động tiềm ẩn/đang diễn ra theo sensitivity, exposure, Integrity/Availability và obligations.
-- **Urgency:** Tính cấp bách theo thời gian phơi nhiễm, thời điểm deadline, access public hoặc business event.
-- **Priority:** Thứ tự xử lý xét severity, urgency, dependency, cost/risk reduction và organizational policy.
-- **SLA/OLA/SLO:** Cam kết/thỏa thuận/mục tiêu về response hoặc remediation với nguồn thẩm quyền cụ thể; không tự từ severity sinh ra thời hạn luật định.
+- **Severity:** Potential or ongoing impact based on sensitivity, exposure, Integrity/Availability, and obligations.
+- **Urgency:** Time sensitivity driven by exposure window, approaching deadlines, public reachability, or business events.
+- **Priority:** Execution ordering weighing severity, urgency, dependencies, cost/risk reduction, and organizational policy.
+- **SLA/OLA/SLO:** Authoritative commitments, internal agreements, or targets for response/remediation; severity does not invent legal deadlines.
 
-### 9.1. “Critical” có thể cần incident, không chờ backlog
+### 9.1. "Critical" may trigger an incident rather than waiting in backlog
 
-Một data export public chứa authentication credentials có thể phải kích hoạt immediate containment và credential rotation theo incident protocol. Ticket backlog ghi nguyên nhân gốc và cleanup.
+A public export containing authentication credentials may demand immediate containment and rotation under incident protocols, while the backlog tracks root-cause fixes and downstream cleanup.
 
-### 9.2. Một task Medium có thể block Critical
+### 9.2. A Medium task can block a Critical fix
 
-Một missing API gateway audit permission (Medium) khiến không thể xác minh đã chặn export Restricted (Critical). Task Medium có thể được ưu tiên theo dependency critical path, dù severity bản thân không đổi.
+A missing API gateway audit permission (Medium) may block verification that a Restricted export (Critical) was actually halted. Prioritize the Medium dependency along the critical path without fabricating a Critical severity for it.
 
-### 9.3. Timebox không phải phép xóa nghĩa vụ
+### 9.3. Timeboxes never erase obligations
 
-Risk acceptance có expiry không làm yêu cầu phân loại/deletion hết tồn tại nếu nghĩa vụ pháp lý/contract không cho phép exception. Authority cần xét hard constraints.
+An expiring risk acceptance does not eliminate classification or deletion duties where legal or contractual obligations prohibit waivers. Authorities must respect hard constraints.
 
-## 10. Mô hình chấm điểm rủi ro có giải thích
+## 10. Explainable risk-scoring model
 
-Một score nội bộ minh họa hỗ trợ sắp backlog, **không thay đánh giá của owner hoặc incident triggers**:
+An illustrative internal score helps sort backlogs **without replacing owner judgment or incident triggers**:
 
 ~~~text
 Inputs (bounded, controlled):
@@ -308,120 +308,120 @@ examplePriorityScore =
   + 3 * timeCriticality
 ~~~
 
-### 10.1. Score là heuristic, không phải xác suất tổn thất
+### 10.1. Scores are heuristics, not loss probabilities
 
-Các hệ số 4,3,2 chỉ để minh họa. Không đưa con số này vào báo cáo như expected financial loss hay risk probability; cần approved policy, validation và bias review.
+Coefficients like 4, 3, 2 are purely illustrative. Never present this score as expected financial loss or probability; production scoring requires approved policy, calibration, and bias review.
 
-### 10.2. Không xếp UNKNOWN vào mức LOW
+### 10.2. Never assign UNKNOWN to LOW
 
-Một source chưa quét có thể chứa Restricted data. Evidence uncertainty có thể tăng review priority nhưng không thay việc phải biết true classification. Khi chưa đủ cơ sở, dùng conservative risk tier và uncertainty flag.
+An unscanned source might contain Restricted data. High uncertainty raises review priority without substituting for true classification. Apply conservative risk tiers and explicit uncertainty flags until resolved.
 
-### 10.3. Hard override
+### 10.3. Hard overrides
 
-Một số điều kiện cần priority floor hoặc incident escalation độc lập score: publicly exposed Restricted data, leaked active credential, unauthorized bulk export, hold violation, restoration of deleted data.
+Certain triggers mandate a priority floor or incident escalation regardless of score: publicly exposed Restricted data, leaked active credentials, unauthorized bulk exports, hold violations, or resurrection of deleted records.
 
-### 10.4. Không tối ưu chỉ theo “sửa nhanh”
+### 10.4. Avoid optimizing solely for "quick wins"
 
-Nếu ưu tiên theo số ticket đóng trong tuần, đội có thể xử lý 200 issues Low mà bỏ 1 Critical. Báo risk-weighted exposure reduction song song throughput.
+Optimizing weekly closed ticket counts encourages closing 200 Low items while leaving 1 Critical exposure open. Report risk-weighted exposure reduction alongside throughput.
 
-## 11. Due date, aging và SLA clock
+## 11. Due dates, aging, and SLA clocks
 
-Một ticket có ít nhất **detectedAt/firstSeenAt, triagedAt, assignedAt, startedAt, readyAt, verifiedAt, effectiveDueAt**. Để diễn giải backlog aging, không thay firstSeenAt mỗi lần split hoặc reassign.
+Each ticket tracks at least **`detectedAt`/`firstSeenAt`, `triagedAt`, `assignedAt`, `startedAt`, `readyAt`, `verifiedAt`, and `effectiveDueAt`**. To measure backlog aging accurately, never alter `firstSeenAt` on splits or reassignments.
 
-### 11.1. Age của issue đang mở
+### 11.1. Age of an open issue
 
 \[
 A_i(t)=\max(0,\;t-\mathrm{firstSeenAt}_i)
 \]
 
-Có thể dùng firstConfirmedAt làm metric riêng, nhưng không âm thầm thay clock giữa các báo cáo. Chỉ số Age thể hiện thời gian issue tồn tại trong scope, không tự là thời gian công việc đang được thực hiện.
+`firstConfirmedAt` may be tracked separately, but never swap clocks silently across reports. Age measures how long an issue remained in scope, not active engineering effort.
 
 ### 11.2. Response time vs remediation time
 
-Time-to-triage = triagedAt - firstSeenAt; Time-to-owner = ownerAcceptedAt - firstSeenAt; Time-to-verify = verifiedAt - firstSeenAt. Với incident, containment time có clock riêng. Không so 4 metric như cùng một SLA.
+`Time-to-triage = triagedAt - firstSeenAt`; `Time-to-owner = ownerAcceptedAt - firstSeenAt`; `Time-to-verify = verifiedAt - firstSeenAt`. Incidents maintain separate containment clocks. Do not compare these four metrics as one uniform SLA.
 
-### 11.3. Clock khi BLOCKED/HOLD
+### 11.3. Clocks during BLOCKED / HOLD
 
-Blocked do vendor chưa phản hồi vẫn là thời gian rủi ro tồn tại; có thể tính “active engineering time” riêng, nhưng **đừng xóa blocked age khỏi total exposure**. Legal hold ảnh hưởng việc disposition được phép, không làm classification/exposure tự an toàn.
+Time spent waiting on a vendor remains active risk exposure; track active engineering duration separately, **never subtract blocked age from total exposure**. Legal holds alter permitted disposition without rendering sensitive exposure harmless.
 
-### 11.4. Due date policy và lịch sử sửa
+### 11.4. Due date policies and edit history
 
-effectiveDueAt cần source policy, start condition, priority at decision, approved extension và full audit. Không sửa firstSeenAt để làm ticket hết overdue; extensions phải có authority và residual risk.
+`effectiveDueAt` must reference its source policy, start condition, decision-time priority, approved extensions, and full audit history. Never rewrite `firstSeenAt` to clear overdue flags; extensions require formal authority and residual-risk visibility.
 
-### 11.5. Business calendar, timezone và leap conditions
+### 11.5. Business calendars, timezones, and leap conditions
 
-Một SLA 3 business days khác 72 giờ. Implement calendar/time-zone/holiday version theo approved process; timestamp lưu UTC/offset và hiển thị local phù hợp. Không tự suy ngày từ string.
+A 3-business-day SLA differs from 72 hours. Version business calendars, timezones, and holiday schedules per approved policy; store timestamps in UTC/offset and convert cleanly for display rather than parsing naive date strings.
 
-## 12. Ownership và RACI cho remediation
+## 12. Ownership and RACI for remediation
 
-| Vai trò | Quyền/quyết định | Không tự được làm |
+| Role | Authority / decisions | Prohibited actions |
 |---|---|---|
-| Data owner | Purpose, classification, declassification approval | Chạy production deletion không có operator |
-| Data steward | Inventory, label lineage, policy consistency | Hạ nhãn Restricted không đúng authority |
-| Application owner | Sửa API/DTO/event/storage logic | Tự cho phép external raw sharing |
-| IAM/platform owner | ACL/effective access, service identities | Quyết record retention thay records owner |
-| SRE/operations | Deploy, monitor, validate availability | Đóng privacy finding thiếu data evidence |
-| Security reviewer | Incident triage, threat/control validation | Dùng incident làm lý do giữ raw vô hạn |
-| Privacy/records/legal khi áp dụng | Obligations, retention/hold, rights requests | Cấp quyền runtime mặc định cho mọi staff |
-| Vendor/partner sponsor | Contract, external copy follow-up | Tuyên bố nhà cung cấp xóa hết khi chưa chứng minh |
-| QA/verifier | Check acceptance in scoped environment | Tự đổi policy để test qua |
-| Program/backlog manager | Priorities, dependencies, aging, escalation | Đổi severity chỉ để đạt KPI |
-| Auditor | Read-only scoped evidence | Sửa ticket history hoặc raw source |
+| Data owner | Purpose, classification, declassification approval | Running production deletions without an operator |
+| Data steward | Inventory, label lineage, policy consistency | Downgrading Restricted labels without authority |
+| Application owner | Modifying API/DTO/event/storage logic | Unilaterally authorizing external raw sharing |
+| IAM/platform owner | ACLs, effective access, service identities | Overriding records retention rules |
+| SRE/operations | Deployments, monitoring, availability validation | Closing privacy findings lacking data evidence |
+| Security reviewer | Incident triage, threat/control validation | Using an incident as pretext to retain raw data forever |
+| Privacy/records/legal (as applicable) | Obligations, retention/holds, rights requests | Granting blanket runtime access to staff |
+| Vendor/partner sponsor | Contracts, external copy follow-up | Claiming full vendor deletion without proof |
+| QA/verifier | Scoped acceptance testing | Altering policy rules to make tests pass |
+| Program/backlog manager | Prioritization, dependencies, aging, escalation | Changing severity solely to meet KPIs |
+| Auditor | Read-only scoped evidence access | Modifying ticket history or raw sources |
 
-### 12.1. Accountable owner không giống assignee thực thi
+### 12.1. Accountable owner vs execution assignee
 
-Data owner có thể quyết nhãn; developer thực thi PR; IAM owner sửa grants; verifier kiểm output; program manager theo dõi. Ticket phải phân biệt accountability và execution.
+A data owner decides classification; a developer writes the PR; an IAM owner tightens grants; a verifier checks outputs; a program manager coordinates. Tickets must distinguish accountability from execution.
 
-### 12.2. Ownership gap cũng là finding
+### 12.2. Ownership gaps are findings too
 
-Một bucket không owner không nên chuyển thành CLOSED_BY_DEFAULT. Tạo UNOWNED_ASSET/OWNER_ESCALATION với accountable group/timeline và conservative access controls.
+An unowned bucket must never become `CLOSED_BY_DEFAULT`. Create an `UNOWNED_ASSET` / `OWNER_ESCALATION` finding routed to default accountable groups with timelines and conservative access controls.
 
-### 12.3. Third-party dependency vẫn cần sponsor nội bộ
+### 12.3. Third-party dependencies require an internal sponsor
 
-Không để ticket “chờ vendor” mà không có owner, expected next contact, response evidence và deadline review. Internal sponsor chịu trách nhiệm theo dõi, dù không trực tiếp điều khiển provider.
+Never leave a ticket indefinitely "waiting on vendor" without an internal owner, expected next check-in, response evidence, and review deadline. The internal sponsor remains accountable for follow-through.
 
-## 13. Nguồn finding và pipeline ingest vào backlog
+## 13. Finding sources and the backlog ingest pipeline
 
-Một remediation backlog không nên chỉ nhận tickets do người dùng gõ. Nó cần tiếp nhận các luồng có **provenance và completeness metadata** từ hệ thống quản trị dữ liệu và vận hành.
+A remediation backlog should not rely solely on manual tickets; it needs automated feeds carrying **provenance and completeness metadata** from governance and operational systems.
 
-| Producer | Finding điển hình | Điều cần kiểm |
+| Producer | Typical findings | Checks required |
 |---|---|---|
-| Data catalog/inventory | Missing label, unknown owner | Scope, last scan, stale status |
-| DLP/content classifier | Sensitive content in wrong location | Confidence, false positives, match handling |
-| IAM/access review | Overprivileged service account, public link | Effective permissions, role trust |
-| API/contract CI | Response field không allowlist | Serializer/runtime behavior |
-| Database schema diff | New JSON field/column | Source label and consumers |
+| Data catalog/inventory | Missing label, unknown owner | Scope, last scan time, staleness |
+| DLP/content classifier | Sensitive content in wrong location | Confidence, FPs, safe match handling |
+| IAM/access review | Overprivileged service account, public link | Effective privileges, role trust |
+| API/contract CI | Unapproved response fields | Serializer/runtime behavior |
+| Database schema diff | New JSON field or column | Source label and consumers |
 | Object storage scan | Public sensitive export, versioned copy | Source/version, real ACL |
-| SaaS inventory | Unapproved app/guest/link | Provider API limitations |
-| Logging/APM detector | Raw body, token, customer ID | Detector provenance, downstream copies |
+| SaaS inventory | Unapproved app, guest, or link | Provider API limitations |
+| Logging/APM detector | Raw bodies, tokens, customer IDs | Detector provenance, downstream copies |
 | Messaging broker | Unreviewed consumer, DLQ retention | Historical schema versions |
-| Retention/deletion service | Disposal failed/pending | Hold, copy evidence, restore |
-| Backup/DR exercise | Stale ACL/tombstone on restore | Isolated validation |
-| Analytics/RAG/ML | Index without source label/purpose | Linkage, rights, derived outputs |
-| CI/test scanner | Production-like fixture, secret in git | Incident/credential handling |
-| Human report | Incorrect label or sharing | Safe evidence, independent validation |
+| Retention/deletion service | Failed or pending disposition | Holds, copy evidence, restore |
+| Backup/DR exercise | Stale ACLs or tombstones on restore | Isolated validation |
+| Analytics/RAG/ML | Index missing source labels/purposes | Lineage, rights, derived outputs |
+| CI/test scanner | Production-like fixtures, secrets in Git | Incident/credential handling |
+| Human report | Mislabeling or improper sharing | Safe evidence, independent validation |
 
-### 13.1. Một producer không tạo data truth tuyệt đối
+### 13.1. No single producer yields absolute truth
 
-Scanner thấy tên field "phone" có thể đoán PII, nhưng không chắc content; API detector có thể thiếu error paths; SaaS inventory có thể không liệt kê local exports. Ghi observedAt, scanning mode, confidence và source limitations.
+A scanner spotting a `"phone"` column infers PII without verifying contents; API detectors can miss error paths; SaaS inventories miss local exports. Record `observedAt`, scan mode, confidence, and source limits.
 
 ### 13.2. Idempotent ingest
 
-Một job chạy lại 10 lần không nên tạo 10 tickets cho cùng vấn đề. Chuẩn hóa fingerprint theo finding type, source/version, affected rule và tenant scope; nhưng đừng gộp hai sự cố khác thời điểm chỉ vì same path.
+Re-running a scanner 10 times must not spawn 10 duplicate tickets. Normalize fingerprints by finding type, source/version, affected rule, and tenant scope—while avoiding merging distinct incidents across separate time episodes merely due to identical paths.
 
-### 13.3. Không drop lỗi ingest như không có finding
+### 13.3. Never treat ingest failures as zero findings
 
-Khi connector 403, queue đầy, throttling hay pagination incomplete, tạo monitoring-coverage gap với owner. Không tuyên bố backlog "giảm" vì finding producer chết.
+Connector 403s, full queues, throttling, or incomplete pagination must open a monitoring-coverage gap with an owner. Never claim backlog reduction when a finding producer goes dark.
 
-### 13.4. Source event không có raw match
+### 13.4. Exclude raw matches from source ingest events
 
-DLP matcher có thể tìm số thẻ/secret nhưng backlog ingest chỉ cần category, sourceRef, policyRef, occurrence count và controlled evidenceRef. Tránh lưu matched string vào Jira/Slack.
+Even if a DLP matcher identifies a card number or secret, ingest needs only category, `sourceRef`, `policyRef`, occurrence count, and a controlled `evidenceRef`. Keep matched strings out of Jira and Slack.
 
-## 14. Chuẩn hóa, deduplication, clustering và recurrence
+## 14. Normalization, deduplication, clustering, and recurrence
 
-### 14.1. Fingerprint phải phản ánh vấn đề thực
+### 14.1. Fingerprints must represent the underlying issue
 
-Một normalized fingerprint gợi ý:
+An illustrative normalized fingerprint:
 
 ~~~text
 fingerprint = H(
@@ -433,27 +433,27 @@ fingerprint = H(
 )
 ~~~
 
-H() chỉ là phép băm/synthetic ID internal, **không biến đầu vào thành anonymous**; các refs vẫn linkable và phải được quản trị. Không dùng raw PII làm thành phần fingerprint.
+`H()` is merely an internal hash or synthetic ID—**it does not anonymize inputs**; refs remain linkable and require governance. Never include raw PII in fingerprints.
 
-### 14.2. Khi nào merge?
+### 14.2. When to merge?
 
-Merge các alerts trùng cùng root cause và scope nếu một fix/readback có thể bao phủ; vẫn lưu occurrence window, affected count và all detected versions. Đừng merge "phone lộ ở API" với "phone lộ trong backup" thành một closure nếu backends cần action riêng.
+Merge duplicate alerts sharing root cause and scope when one fix and verification cover them, retaining occurrence windows, affected counts, and detected versions. Never merge "phone leaked via API" with "phone leaked in backups" into one closure when backends need distinct remediation.
 
-### 14.3. Khi nào split?
+### 14.3. When to split?
 
-Split nếu mỗi recipient/copy có owner, permission, hold hoặc validation riêng. Parent có thể nói “loại raw body capture”, children gồm gateway config, APM vendor purge, CI artifacts và old SIEM exports.
+Split when recipients or copies have distinct owners, privileges, holds, or verification needs. A parent may state "stop raw body logging," while children track gateway config, APM vendor purge, CI artifacts, and historical SIEM exports.
 
-### 14.4. False positive không bằng duplicate
+### 14.4. False positives differ from duplicates
 
-False positive có approved evidence chứng minh detector sai hoặc data condition không có; duplicate là cùng underlying finding đã được ticket khác quản lý. Cả hai phải có closure reason và linked canonicalRef.
+A false positive has approved evidence showing detector error or absent conditions; a duplicate reflects an existing finding already tracked elsewhere. Both require closure reasons and linked `canonicalRef` pointers.
 
-### 14.5. Recurrence sau khi Verified
+### 14.5. Recurrence after verification
 
-Một issue tái xuất sau lần xác minh phải tạo recurrence link/episodeRef và giữ lịch sử prior incident; không được reset old firstSeen hoặc biến hiệu quả remediation lịch sử thành “có lỗi lặp không rõ nguồn”.
+An issue reappearing post-verification must create a recurrence link/`episodeRef` preserving prior incident history—never reset `firstSeen` or obscure past remediation failure.
 
-## 15. Parent–child backlog và công việc theo bản sao dữ liệu
+## 15. Parent–child backlogs and copy-level work
 
-Một primary misconfiguration có thể để lại nhiều bản sao, vì vậy một parent "fix source" chưa đủ để mô tả kết quả.
+A primary misconfiguration leaves multiple copies behind, so a single "fix source" parent cannot describe complete closure.
 
 ~~~mermaid
 flowchart TD
@@ -475,552 +475,552 @@ flowchart TD
     X --> Z
 ~~~
 
-### 15.1. Closure predicate của parent
+### 15.1. Parent closure predicate
 
-Tùy scope được phê duyệt, một parent chỉ được Verified Closed khi tất cả mandatory children có kết quả hợp lệ như VERIFIED_DISPOSED, VERIFIED_RESTRICTED hoặc HELD_APPROVED theo contract; child PENDING/UNKNOWN không được âm thầm chuyển thành success.
+Depending on approved scope, a parent achieves `VERIFIED_CLOSED` only when all mandatory children reach valid end states such as `VERIFIED_DISPOSED`, `VERIFIED_RESTRICTED`, or `HELD_APPROVED` per contract; `PENDING` or `UNKNOWN` children cannot silently pass as success.
 
-### 15.2. Không tự phá backup để đóng parent
+### 15.2. Never break backups just to close a parent
 
-Một backup immutable phải giữ theo legal/contract retention có thể không thể xóa tức thời. Parent có thể chuyển sang trạng thái có scoped hold/exception được duyệt; không báo universal erase, phải kiểm restore gate và lịch disposition.
+Immutable backups bound by legal/contractual retention often cannot be purged immediately. The parent may transition under an approved scoped hold/exception with restore gates and scheduled disposition—never falsely claiming universal erasure.
 
 ### 15.3. Dangling dependencies
 
-Một child “vendor copy disposition” cần internal sponsor. Nếu vendor không hỗ trợ delete, báo policy limitations và approved risk/contract escalation, không đánh No Action Needed không có người duyệt.
+A "vendor copy disposition" child requires an internal sponsor. If the vendor provides no delete capability, document limitations and pursue approved risk/contract escalation instead of marking "No Action Needed" unapproved.
 
-### 15.4. Scope creep và new copies
+### 15.4. Scope creep and new secondary copies
 
-Trong khi fix, một support engineer có thể export toàn bộ logs sang CSV để điều tra, làm sinh bản sao mới. Copy ledger và change control phải theo dõi secondary artifacts.
+During investigation, a support engineer might export full logs into a CSV, spawning a new copy. Copy ledgers and change controls must track secondary artifacts.
 
-## 16. Dependency graph và critical path
+## 16. Dependency graphs and critical paths
 
-Một remediation có thể phải đi theo thứ tự: **chặn egress đang lộ → định danh ảnh hưởng → sửa nguồn → kiểm thử regression → xử lý copies → xác minh**. Không nhất thiết việc nào có severity thấp nhất được làm sau cùng.
+Remediation often follows a sequence: **stop active egress -> scope impact -> fix source -> run regression tests -> dispose of copies -> verify**. Lower-severity items do not always go last.
 
-### 16.1. Phân loại dependency
+### 16.1. Dependency categories
 
-- **Technical:** SDK/client version, schema migration, deployment window, cache key change.
-- **Authorization:** data owner approval, IAM permission, security review.
-- **External:** provider ticket, contract, deletion API, region/location.
-- **Lifecycle:** legal hold, retention expiry, backup rotation.
-- **Evidence:** missing connector, source readback, scanner calibration.
-- **Business:** partner migration, supported client upgrade, DR availability.
+- **Technical:** SDK/client version, schema migration, deployment window, cache key changes.
+- **Authorization:** data owner approval, IAM grants, security review.
+- **External:** provider tickets, contracts, deletion APIs, region/location constraints.
+- **Lifecycle:** legal holds, retention expiry, backup rotation.
+- **Evidence:** missing connectors, source readbacks, scanner calibration.
+- **Business:** partner migration, supported client upgrades, DR availability.
 
-### 16.2. Blocker không làm dừng clock rủi ro
+### 16.2. Blockers do not pause risk clocks
 
-Một ticket bị BLOCKED vì vendor outage vẫn có thể có data đang public; theo dõi blocked_duration và total_open_exposure_age riêng. Có thể đánh giá temporary containment và escalations.
+A ticket blocked by a vendor outage may still expose public data; track `blocked_duration` alongside `total_open_exposure_age` while evaluating temporary containment and escalation.
 
-### 16.3. Thực thi song song an toàn
+### 16.3. Safe parallel execution
 
-Source fix và historical log review có thể chạy song song, nhưng deletion action cần record membership/hold checks. Không để batch purge tiến hành trước khi approval và scope được xác minh.
+Source fixes and historical log reviews can run concurrently, whereas deletion actions require record-membership and hold verification first. Never trigger batch purges before approvals and scope are verified.
 
-### 16.4. Graph có vòng phụ thuộc
+### 16.4. Circular dependency graphs
 
-Nếu “data owner chờ classification từ scanner” trong khi “scanner cần quyền do owner cấp”, backlog manager phải nhận diện circular dependencies và chuyển escalation. Không để ticket đứng "Waiting" vô hạn.
+If a data owner awaits scanner classification while the scanner awaits owner-granted permissions, the backlog manager must surface the cycle and escalate rather than letting tickets sit in "Waiting" indefinitely.
 
 ### 16.5. Critical-path visibility
 
-Dashboard hiển thị task chặn Critical/High parent và earliest safe action. Một Medium connector fix có thể là prerequisite cho High deletion verification.
+Dashboards should highlight tasks blocking Critical/High parents and the earliest safe actions. A Medium connector fix can be a prerequisite for High deletion verification.
 
-## 17. Triage: từ phát hiện thô tới công việc có thể làm
+## 17. Triage: from raw detection to actionable work
 
-Một buổi triage chuẩn có thể kiểm:
+A structured triage checks:
 
-1. Finding từ nguồn nào, raw evidence có thật hay chỉ inference?
-2. Đối tượng hiện còn tồn tại, thuộc scope hiện hành hay stale?
-3. Dữ liệu được phân loại thế nào, dự kiến rủi ro nào nếu Unknown?
-4. Có active exposure, public link, unauthorized access, secrets hay deletion violation không?
-5. Có phải incident, cần containment ngay không?
-6. Root cause và affected data flows/copies có sơ bộ chưa?
-7. Có duplicate hoặc parent remediation đang mở không?
-8. Ai là accountable owner và executor, verifier độc lập khi cần?
-9. Required end state và test để đóng là gì?
-10. SLA/priority theo policy nào và có deadline khác phải giữ không?
-11. Dependencies nào chưa được giải quyết?
-12. Cần reviewer records/privacy/security/vendor nào?
-13. Nguy cơ từ bản thân evidence/ticket/log collector là gì?
-14. Có short-term mitigation nào không làm mất Integrity/Availability?
-15. Nếu không đủ dữ liệu, trạng thái Unknown nào được tạo và ai xử lý?
+1. Which source emitted the finding—direct evidence or inference?
+2. Does the asset still exist in current scope, or is it stale?
+3. What is the data classification, and what risk applies if `Unknown`?
+4. Is there active exposure, a public link, unauthorized access, live secrets, or a deletion violation?
+5. Is this an incident requiring immediate containment?
+6. Have preliminary root cause and affected flows/copies been identified?
+7. Is there an existing duplicate or open parent remediation?
+8. Who are the accountable owner, executor, and (if needed) independent verifier?
+9. What are the required end state and closure tests?
+10. Which SLA/priority policy and external deadlines apply?
+11. What dependencies remain unresolved?
+12. Which records, privacy, security, or vendor reviewers are needed?
+13. What exposure risk does the evidence, ticket, or log collector itself introduce?
+14. Are short-term mitigations available without sacrificing Integrity/Availability?
+15. Where data is insufficient, what `Unknown` state is logged and who owns resolution?
 
-### 17.1. Missing owner không là lý do không triage
+### 17.1. Missing owners do not excuse skipping triage
 
-Dùng default accountable group theo source inventory, escalations và ownership discovery. Một public storage asset không owner vẫn phải được contain theo incident policy nếu có quyền.
+Route via default accountable groups from source inventories, escalate, and discover ownership. An unowned public storage asset must still be contained under incident policy when authorized.
 
-### 17.2. Chất lượng detector ảnh hưởng triage, không xóa rủi ro
+### 17.2. Detector quality shapes triage without erasing risk
 
-Một finding từ regex có thể false positive. Với high-impact exposure, vẫn ưu tiên kiểm soát access trước nếu có lý do phù hợp, rồi xác minh nội dung bằng workflow có thẩm quyền.
+A regex finding may turn out to be a false positive. For high-impact exposures, prioritize access containment first where justified, then verify contents through authorized channels.
 
-### 17.3. Không ghi raw sample khi đánh giá
+### 17.3. Never copy raw samples during review
 
-Nếu human reviewer cần kiểm nội dung, xem trong source/evidence vault theo quyền, không copy vào backlog. Ghi resultRef và validation type.
+If human reviewers must inspect payload contents, view them inside authorized source systems or evidence vaults—never copy raw matches into the backlog. Record `resultRef` and validation type only.
 
-## 18. Kiểu khắc phục và tiêu chí Verified
+## 18. Remediation types and verified criteria
 
-| Loại hành động | Ví dụ | Cần xác minh |
+| Action type | Example | Verification needed |
 |---|---|---|
-| **Contain** | Tắt public read trên bucket | Effective denial/readback |
-| **Correct classification** | Restricted thay nhãn Public sai | Source label + downstream propagation |
-| **Minimize collection** | Bỏ mandatory raw DOB khỏi form | No payload field + server drop |
-| **Minimize processing** | Filter sớm, không SELECT * | Query/trace/row scope |
-| **Output projection** | DTO bỏ raw contact | Actual API response negative tests |
-| **Enforce authorization** | ABAC tenant/field checks | Cross-tenant/raw export denied |
-| **Mask/redact** | Backend masked representation | Raw không tới unapproved client |
-| **DLP/block sharing** | Export policy ngăn file Restricted | Policy decision + egress tests |
-| **Stop raw logging** | Disable body/header/SQL bind capture | App/gateway/APM sinks tests |
-| **Expire/delete** | Dispose expired log/cache | Per-copy readback and holds |
-| **Restrict retained copy** | Backup access isolation | IAM/effective access + restore gate |
-| **Reclassify derived data** | RAG index source label | ACL, labels and retrieval tests |
-| **Fix scanner** | Repair 403 and pagination | Full eligible scan, watermark |
-| **Vendor disposition** | Partner purge request | Receiver evidence/limitations |
-| **Change process** | CI regression gate | Passing automated test + owner adoption |
+| **Contain** | Disable public read on bucket | Effective denial / readback |
+| **Correct classification** | Replace wrong Public tag with Restricted | Source label + downstream propagation |
+| **Minimize collection** | Drop mandatory raw DOB from form | Payload absent + server-side rejection |
+| **Minimize processing** | Filter early; eliminate `SELECT *` | Query/trace/row-scope checks |
+| **Output projection** | Remove raw contact from DTO | Negative tests on actual API responses |
+| **Enforce authorization** | ABAC tenant/field checks | Cross-tenant and raw exports denied |
+| **Mask/redact** | Backend masked representation | Raw values never reach unapproved clients |
+| **DLP/block sharing** | Export policy blocks Restricted files | Policy decision + egress tests |
+| **Stop raw logging** | Disable body/header/SQL bind capture | App/gateway/APM sink checks |
+| **Expire/delete** | Purge expired logs and caches | Per-copy readbacks and hold checks |
+| **Restrict retained copy** | Isolate backup access | Effective IAM + restore gate |
+| **Reclassify derived data** | Update RAG index source labels | ACL, label, and retrieval tests |
+| **Fix scanner** | Resolve 403s and pagination bugs | Complete eligible scan and watermark |
+| **Vendor disposition** | Partner purge request | Recipient evidence and documented limits |
+| **Change process** | CI regression gate | Passing automated tests + owner adoption |
 
-### 18.1. "Fixed in code" là bước, không là outcome
+### 18.1. "Fixed in code" is a step, not an outcome
 
-Source code đổi nhưng deployment fail hoặc old version còn chạy thì data plane chưa sửa. Ticket cần deploymentRef/environment/testRef, không chỉ commit hash.
+If code changes fail to deploy or older replicas stay running, the data plane remains vulnerable. Require `deploymentRef`, environment, and `testRef`, not just commit hashes.
 
-### 18.2. Đánh giá retention/hold trước destructive action
+### 18.2. Check retention and holds before destructive actions
 
-Dữ liệu quá hạn chưa chắc được xóa ngay nếu legal hold có hiệu lực. Action có thể phải restrict, preserve in hold store và ghi scheduled disposition khi hold release.
+Overdue data cannot always be deleted immediately when legal holds apply. Restrict access, preserve under hold controls, and schedule disposition upon hold release.
 
-### 18.3. Nêu rõ scope Verified
+### 18.3. State verified scope explicitly
 
-“API v2 không còn trả raw phone trong đã kiểm 3 operations/2 roles” là claim có kiểm chứng; “phone đã biến mất khỏi mọi nơi” là overclaim nếu chưa kiểm logs, cache và partners.
+"API v2 no longer returns raw phone across 3 tested operations and 2 roles" is an evidenced claim; "phone is gone everywhere" overclaims unless logs, caches, and partners were verified.
 
-## 19. Classification backlog: missing, invalid, stale và conflicting labels
+## 19. Classification backlog: missing, invalid, stale, and conflicting labels
 
-### 19.1. Missing label
+### 19.1. Missing labels
 
-Data owner xác định trusted classification và applicable purposes theo source; có thể dùng detector proposal để hỗ trợ, nhưng không auto-approve PUBLIC khi chưa scan thấy PII.
+Data owners establish trusted classifications and purposes at the source; automated suggestions can assist, but never auto-approve `PUBLIC` simply because no PII pattern matched.
 
-### 19.2. Incorrect lower label
+### 19.2. Incorrect lower labels
 
-Nếu source có credentials mà gắn Internal, cần approved correction Restricted và xem downstream propagation; với active sharing có thể cần incident review. Label downgrade cần authority/justification.
+If a source holding credentials is tagged `Internal`, apply an approved `Restricted` correction and check downstream propagation; active external sharing may demand an incident review. Label downgrades require formal authority and justification.
 
-### 19.3. Stale label sau schema change
+### 19.3. Stale labels after schema updates
 
-Một dataset từng verified nhưng thêm column unstructured không tự giữ Verified trên mọi field. Backlog có child task classify new field, validate parent inherited policy và update consumer profiles.
+A verified dataset adding a new unstructured column does not retain verified status across every field. Spawn child tasks to classify the new field, verify inherited parent policies, and update consumer profiles.
 
-### 19.4. Conflict giữa hệ thống
+### 19.4. Cross-system label conflicts
 
-Source Restricted nhưng copy sang warehouse Internal. Không tự nâng/giảm theo so string: có thể có approved transformation (aggregation/redaction) nhưng phải có evidence và owner; nếu raw copied, treat conflict high-risk.
+Source is `Restricted`, while a warehouse copy reads `Internal`. Do not resolve solely by string comparison: approved transformations (aggregation/redaction) may justify lower sensitivity if backed by owner approval and evidence; if raw values were copied, treat the conflict as high risk.
 
-### 19.5. Unit and denominator
+### 19.5. Units and denominators
 
-Một field bị thiếu nhãn ở hai table versions có thể là hai eligible units. Tránh đóng một ticket generic nếu runtime v1/v2/backup chưa được rà; cập nhật coverage metrics theo scope/version.
+One unlabeled field spanning two table versions represents two eligible units. Avoid closing one generic ticket while runtime v1, v2, and backups remain unchecked; update coverage denominators by scope and version.
 
 ### 19.6. Verification
 
-Readback trusted source label/version, source-to-sink mapping, owner approval và, khi applicable, policy enforcement (ACL/masking/DLP). “Catalog mới có tag” không chứng minh runtime downstream đúng.
+Read back trusted source labels/versions, source-to-sink mappings, owner approvals, and runtime controls (ACLs, masking, DLP) where applicable. A newly added catalog tag alone proves nothing about downstream enforcement.
 
-## 20. Data minimization backlog: bỏ dữ liệu thừa trong collection và API
+## 20. Data minimization backlog: removing excess collection and API exposure
 
-Một issue minimization thường có business trade-off: developer cần bảo đảm feature vẫn chạy sau khi không thu/trả raw fields.
+Minimization fixes often entail functional trade-offs: features must continue working once superfluous raw fields are removed.
 
 ### 20.1. Collection overreach
 
-Form thu phone/address để hiển thị trạng thái đơn dù đã có session/userRef. Xác định necessity per purpose, bỏ field khỏi input DTO, form, validation, storage và downstream pipeline khi không cần.
+A form collects phone and address merely to display order status when `session`/`userRef` already suffices. Assess necessity per purpose and strip unneeded fields from input DTOs, forms, validation, storage, and downstream pipelines.
 
 ### 20.2. Processing overreach
 
-Một ETL đọc full customer table để tính tổng số đơn. Đổi sang projection/aggregation ở source với tenant/purpose scope; test không SELECT * và không tạo intermediate raw dataset.
+An ETL job pulls full customer tables solely to count orders. Move projection and aggregation to the source within tenant/purpose bounds; test against `SELECT *` and intermediate raw datasets.
 
-### 20.3. API excessive response
+### 20.3. Excessive API responses
 
-Server trả ORM entity rồi UI che raw field. Sửa DTO và repository projection, field authorization; test actual JSON (happy/error), GraphQL nested fields, gRPC responses và cache behaviors.
+Backend returns an ORM entity and leaves masking to UI code. Refactor to explicit DTO/repository projections and field authorization; test JSON payloads (happy and error paths), nested GraphQL fields, gRPC messages, and caches.
 
 ### 20.4. Event payload over-sharing
 
-Topic DeliveryStatusChanged phát full address/phone cho analytics consumer. Tạo minimal event schema và kiểm consumer migration, outbox/DLQ/backfill/replay; wire compatibility không là privacy approval.
+`DeliveryStatusChanged` broadcasts full addresses and phones to analytics consumers. Introduce minimal event schemas and audit consumer migrations, outboxes, DLQs, backfills, and replays; wire compatibility does not equal privacy approval.
 
-### 20.5. Verification cần functional positive tests
+### 20.5. Verification requires positive functional tests
 
-Nếu bỏ data khiến delivery process lỗi, fix chưa đạt end state. Test legitimate recipient/workflow theo quyền cùng negative leak tests. Không chọn cách "deny everything" để đẩy backlog xuống 0.
+If removing data breaks legitimate delivery workflows, remediation fails acceptance. Pair negative leak checks with authorized positive functional tests—never "deny everything" just to clear the backlog.
 
-## 21. Masking, ABAC và sensitive access remediation
+## 21. Masking, ABAC, and sensitive access remediation
 
-### 21.1. UI masking không thay backend access
+### 21.1. UI masking never replaces backend access control
 
-Nếu frontend hiển thị ******* nhưng JSON vẫn có raw value, ticket chưa được xử lý. Thay representation trước ranh giới backend→client.
+Rendering `*******` in the browser while HTTP JSON carries the raw string fails remediation. Transform representations before the backend->client boundary.
 
-### 21.2. Field/action separation
+### 21.2. Separating fields and actions
 
-READ_MASKED, REVEAL_RAW, COPY_RAW, EXPORT, UPDATE, DELETE là actions khác nhau. Một role có READ không mặc định được EXPORT; thêm tests với users/tenants/cases.
+`READ_MASKED`, `REVEAL_RAW`, `COPY_RAW`, `EXPORT`, `UPDATE`, and `DELETE` are distinct actions. Granting `READ` must not imply `EXPORT`; test across users, tenants, and cases.
 
-### 21.3. ABAC theo nhãn cần trusted inputs
+### 21.3. Label-based ABAC needs trusted inputs
 
-Không tin request "classification":"PUBLIC" hoặc tenantRef do client khai. Resolve current label/owner/purpose từ trusted policy registry và actor/session từ verified identity; test spoofing.
+Never trust client-supplied `"classification":"PUBLIC"` or `tenantRef` attributes. Resolve active labels, owners, and purposes from trusted registries and identities from verified sessions; test spoofing attempts.
 
-### 21.4. Effective access có nhiều đường
+### 21.4. Effective access spans multiple paths
 
-IAM group membership, resource policy, signed URL, OAuth scopes, external guest, service account impersonation, backup restore privileges và SaaS local roles đều có thể cấp quyền. Một test 403 với user A chưa chứng minh mọi đường đã đóng.
+IAM groups, resource policies, signed URLs, OAuth scopes, external guests, service-account impersonation, backup restore rights, and local SaaS roles all confer privileges. A single 403 for user A does not prove every path is closed.
 
-### 21.5. Readback và drift monitoring
+### 21.5. Readback and drift monitoring
 
-Sau khi sửa grant, evaluate effective permissions và external recipient paths theo platform; thêm canary/periodic access review, không chỉ xem IaC diff.
+After tightening grants, evaluate effective privileges and external recipient paths natively per platform; deploy periodic canaries and access reviews rather than relying solely on IaC diffs.
 
-## 22. DLP, sharing và external recipient backlog
+## 22. DLP, sharing, and external recipient backlogs
 
-Một DLP finding có thể là data **đã bị chia sẻ**, không chỉ "policy thiếu". Khắc phục phải phân biệt ngăn tương lai và xử lý copies đã phát ra.
+A DLP alert may signify data was **already shared**, not merely that a policy is missing. Remediation separates preventing future leaks from addressing existing copies.
 
-### 22.1. Scope đầu vào
+### 22.1. Input scope
 
-Data class, owner/purpose, recipient type, share method (email, SaaS link, API, USB, partner webhook), action decision, observed exposure, time window và existing copies.
+Data class, owner/purpose, recipient type, sharing channel (email, SaaS link, API, USB, partner webhook), policy decision, observed exposure, time window, and existing copies.
 
-### 22.2. Controls ở ranh giới egress
+### 22.2. Egress boundary controls
 
-- Block/restrict/warn/justify/approve theo policy.
-- Hạn recipient domain, tenant/record scope, link ACL/expiry.
-- Encrypt where applicable, nhưng encryption không tự hợp thức hóa sharing sai purpose.
-- Quotas/bulk export permissions theo action.
-- Event topic/consumer ACL và data contract allowlist.
+- Block, restrict, warn, require justification, or enforce approval per policy.
+- Restrict recipient domains, tenant/record scopes, link ACLs, and expiry.
+- Encrypt where required, noting that encryption never legitimizes out-of-purpose sharing.
+- Enforce action-specific quotas and bulk-export permissions.
+- Tighten event topic/consumer ACLs and contract allowlists.
 
-### 22.3. False positives, overrides và exceptions
+### 22.3. False positives, overrides, and exceptions
 
-DLP matcher có thể nhầm format dữ liệu. False-positive closure phải có verified evidence; override của data owner cần scope/expiry, không dùng allow all để dashboard xanh.
+DLP matchers can misidentify formatted strings. Closing a false positive needs verified evidence; owner overrides require scope and expiry, never blanket allow-alls to turn dashboards green.
 
-### 22.4. Partner đã tải dữ liệu
+### 22.4. Partners have already downloaded files
 
-Revoke link chặn download mới có thể không xóa downloaded files. External recipient follow-up/contract/retention và actual evidence là child tasks. Không mark "leak resolved globally" vì revoke thành công.
+Revoking a link halts future fetches without erasing already downloaded copies. External recipient follow-ups, contractual notices, retention tracking, and evidence form separate child tasks; never mark "globally resolved" solely on link revocation.
 
-### 22.5. AI provider và external processors
+### 22.5. AI providers and external processors
 
-Gửi raw prompt/records cho model provider là egress. Có approved field profile, purpose, region, retention/consumer contract và evidence; loại raw khỏi new calls không chứng minh historical provider copies đã mất.
+Sending raw prompts or records to an external model provider is egress. Establish approved field profiles, purposes, regions, retention contracts, and evidence; removing raw data from new calls never proves historical provider copies disappeared.
 
-## 23. Logging, telemetry và secret leakage remediation
+## 23. Logging, telemetry, and secret leakage remediation
 
-### 23.1. Source capture trước collector
+### 23.1. Capturing at source prior to collectors
 
-Nếu Spring controller log toàn request DTO, gate chỉ scrub tại vendor collector chưa bảo vệ in-process/stdout/sidecar copies. Fix tại source: structured metadata-only logs, no body/header/token/SQL bind values.
+If a Spring controller logs full request DTOs, scrubbing downstream at a vendor collector leaves local stdout, sidecar, and process logs exposed. Fix at the source using structured metadata-only logs excluding bodies, headers, tokens, and SQL bind parameters.
 
-### 23.2. Những producers thường bị quên
+### 23.2. Commonly overlooked producers
 
-API gateway, WAF, service mesh, HTTP wire debug, ORM bind logger, exception cause, distributed trace baggage, APM SDK, Kafka consumer errors, CI test reports và support ticket attachments.
+API gateways, WAFs, service meshes, HTTP wire debugging, ORM bind loggers, exception cause chains, distributed trace baggage, APM SDKs, Kafka consumer error handlers, CI reports, and support ticket attachments.
 
-### 23.3. Credential leak là incident candidate
+### 23.3. Credential leaks are incident candidates
 
-Nếu bearer token thật xuất hiện trong logs, cần đánh giá rotation/revocation, affected sessions/recipients, vendor export và copies. Không paste token vào remediation ticket để xác nhận match.
+Real bearer tokens in logs demand immediate rotation/revocation review plus session, recipient, vendor-export, and copy analysis. Never paste leaked tokens into tickets to verify a match.
 
-### 23.4. Sampling không thay minimization
+### 23.4. Sampling does not substitute for minimization
 
-Một percent sampling rất nhỏ vẫn giữ raw secrets ở một số records. Test synthetic canary qua sinks, kiểm cấu hình actual production-like và source omission; không dùng metric bytes reduction làm proof.
+Even 1% sampling retains raw secrets across some records. Test sinks with synthetic canaries, inspect production-like configs, and verify source omission rather than equating lower log byte volume with compliance.
 
 ### 23.5. Historical log copies
 
-Source fix ngăn tương lai, nhưng backend index, cold storage, alert email, dashboard export và backup có lifecycle riêng. Ghi disposition/restriction outcomes theo copy và scope.
+Fixing the source stops future leaks, while log indexes, cold archives, alert emails, dashboard exports, and backups retain separate lifecycles. Track disposition or restriction outcomes per copy and scope.
 
 ### 23.6. Closure criteria
 
-Đối với việc sửa logging: source code/config deployed + safe log schema + canary no raw output trong tested paths + historical copy decision/evidence + no required security audit loss. Không đóng chỉ từ unit test của một logger.
+For logging fixes: deployed code/config changes + safe log schema + negative canary checks across tested paths + historical copy decisions/evidence + preserved mandatory security audits. Never close on a single logger unit test alone.
 
-## 24. Retention, deletion, correction và restore backlog
+## 24. Retention, deletion, correction, and restore backlogs
 
-### 24.1. Retention expired vs delete approved
+### 24.1. Retention expired vs approved for deletion
 
-Một record past retention trigger có thể cần disposition, nhưng legal hold, contractual requirement, investigation scope và recovery policy có thể thay action. Không tự xóa trước khi xét source schedule/hold.
+Data past its retention trigger usually enters disposition, yet legal holds, contractual duties, active investigations, and recovery rules may alter actions. Verify schedules and holds before deleting.
 
-### 24.2. Các trạng thái per-copy
+### 24.2. Per-copy states
 
-- **PENDING:** đang chờ action/confirmation.
-- **RESTRICTED:** đã chặn serving theo approved control, chưa chắc physical deletion.
-- **VERIFIED_DISPOSED:** có actual readback/evidence disposal trong scope.
-- **HELD:** giữ theo scoped legal hold.
-- **FAILED:** action hoặc verification thất bại.
-- **UNKNOWN:** không đủ bằng chứng/không nhìn thấy recipient.
-- **NOT_APPLICABLE_APPROVED:** đã xét và có authority chứng minh copy không nằm trong phạm vi.
+- **PENDING:** awaiting action or confirmation.
+- **RESTRICTED:** blocked from serving under approved controls, though not necessarily physically erased.
+- **VERIFIED_DISPOSED:** actual readback/disposal evidence within scope.
+- **HELD:** preserved under a scoped legal hold.
+- **FAILED:** action or verification failed.
+- **UNKNOWN:** lacking evidence or recipient visibility.
+- **NOT_APPLICABLE_APPROVED:** reviewed and proven outside scope by competent authority.
 
-### 24.3. Source DELETE khác universal erasure
+### 24.3. Source DELETE differs from universal erasure
 
-Một row bị xóa khỏi DB chính nhưng Redis, Kafka outbox/DLQ, warehouse, search/vector index, export object, partner và backups có thể còn. Parent ticket chỉ mô tả affected graph; mỗi child copy cần outcome.
+Deleting a primary DB row leaves Redis, Kafka outboxes/DLQs, warehouses, search/vector indexes, exports, partners, and backups untouched. Parent tickets map the graph; child tasks verify every copy.
 
 ### 24.4. Correction propagation
 
-Sửa địa chỉ sai ở source chưa đủ nếu decision systems, BI, RAG và partner caches vẫn dựa vào dữ liệu lỗi thời. Track propagate and verify hoặc explicit limitation.
+Fixing an incorrect address only at the source leaves decision engines, BI, RAG indexes, and partner caches operating on stale values. Track propagation and verification or document explicit limits.
 
-### 24.5. Backup restore gate
+### 24.5. Backup restore gates
 
-Một backup được giữ hợp lệ vẫn có thể chứa deleted record. Khi restore, phải áp current deletion/correction tombstones, label/ACL/purpose policies và verify trước serving. Không tự phá DR copies để “đạt KPI xóa”.
+Legitimately retained backups may still hold deleted records. Restores must apply active deletion/correction tombstones plus current label/ACL/purpose policies and pass verification prior to serving. Never destroy DR backups merely to hit deletion KPIs.
 
-### 24.6. External provider reported vs verified
+### 24.6. Provider-reported vs verified
 
-HTTP 202 Accepted hoặc email "đã ghi nhận" là PENDING/RECIPIENT_REPORTED, không là VERIFIED_DISPOSED. Nếu provider không thể xác minh, ghi Unknown và owner/next action; không báo hết nghĩa vụ giả.
+HTTP 202 Accepted or an email saying "received" means `PENDING`/`RECIPIENT_REPORTED`, never `VERIFIED_DISPOSED`. When verification is impossible, mark `UNKNOWN` with an owner and next action instead of reporting false fulfillment.
 
-## 25. Backlog cho môi trường development, test và CI/CD
+## 25. Development, test, and CI/CD environment backlogs
 
-Nonproduction không mặc định là vùng dữ liệu Public. Một production snapshot được copy sang staging hoặc laptop có thể giữ raw contact, support notes, payment references và secrets.
+Nonproduction environments are not Public zones by default. Production snapshots copied to staging or laptops often carry raw contacts, support notes, payment references, and secrets.
 
-### 25.1. Những findings điển hình
+### 25.1. Typical findings
 
-- Developer dùng production database dump để debug một lỗi serialization.
-- Synthetic fixture vô tình dùng email/phone thật khiến test gửi thông báo ra người thật.
-- CI runner in environment variables hoặc JWT trong build logs.
-- Screenshot của browser test chứa customer account details.
-- Preview app dùng production service credentials hoặc public bucket.
-- Git history giữ secret dù file đã được xóa khỏi HEAD.
-- Remote developer workspace và backup/sync giữ raw CSV.
-- Test data được hash phone nhưng vẫn linkable qua timestamp/ZIP/orderRef.
+- Developers pulling production DB dumps to debug serialization bugs.
+- Synthetic fixtures accidentally containing real emails or phones, notifying real people during tests.
+- CI runners printing environment variables or JWTs into build logs.
+- Browser test screenshots capturing real customer account details.
+- Preview environments using production credentials or public buckets.
+- Secrets purged from HEAD yet remaining in Git history.
+- Remote developer workspaces and cloud-synced folders retaining raw CSVs.
+- Test datasets hashing phones yet remaining linkable via timestamps, ZIP codes, and `orderRef`.
 
-### 25.2. Root cause vs copy cleanup
+### 25.2. Root-cause fix vs copy cleanup
 
-Thay fixture synthetic hoặc dùng secret manager giúp ngăn tái diễn, nhưng git clones, CI artifacts, exported datasets và screenshot attachments cũ phải được đánh giá riêng. Đừng đóng finding chỉ khi .gitignore đã thêm đúng tên file.
+Switching to synthetic fixtures and secret managers prevents recurrence, while existing Git clones, CI artifacts, exported datasets, and screenshots require independent disposition. Never close a secret finding merely by updating `.gitignore`.
 
-### 25.3. Quyền truy cập nonprod
+### 25.3. Nonproduction access governance
 
-Nếu cần representative dataset cho performance/ML test, có owner/purpose approval, field/record minimization, re-identification review, region, ACL, retention và deletion/hold plan. Sampling 1% production không tự de-identify.
+If representative data is needed for performance or ML testing, secure owner/purpose approval, apply field/record minimization, assess re-identification risk, and enforce regions, ACLs, retention, and deletion/hold plans. A 1% production sample is not automatically de-identified.
 
-### 25.4. Tiêu chí xác minh
+### 25.4. Verification criteria
 
-CI secret scan không có findings trong scope, test chạy trên synthetic data, preview environment không còn production bindings, old artifacts có disposition evidence và không làm mất vận hành legitimate tests.
+Clean CI secret scans within scope, tests running strictly on synthetic fixtures, preview apps stripped of production bindings, evidenced disposition of old artifacts, and intact legitimate test suites.
 
-## 26. Analytics, AI/RAG và model-derived copies
+## 26. Analytics, AI/RAG, and model-derived copies
 
 ### 26.1. Training-purpose drift
 
-Một warehouse chứa supportNote cho CS operations nhưng sau đó được AI training job dùng trực tiếp. Missing purpose approval và overcollection là findings riêng, dù dataset đã gắn Confidential.
+A warehouse holds `supportNote` for CS operations, which an AI training pipeline later ingests directly. Missing purpose approval and overcollection are separate findings even when the dataset is tagged `Confidential`.
 
-### 26.2. RAG label/ACL propagation
+### 26.2. RAG label and ACL propagation
 
-Một document Restricted được chunk, embed và index với nhãn Internal. Remediation cần source lineage, current document/tenant ACL, vector index policy, retrieval authorization và reindex/disposition của stale chunks; không đủ chỉ sửa label document gốc.
+A `Restricted` document gets chunked, embedded, and indexed under `Internal`. Remediation requires source lineage, active document/tenant ACLs, vector-index policies, retrieval authorization, and reindexing/disposition of stale chunks—re-tagging the source file alone is not enough.
 
-### 26.3. Tool/function access
+### 26.3. Tool and function access
 
-AI agent được dùng tool SQL_QUERY_ALL_TABLES dù chỉ cần OrderStatus. Fix bằng scoped service API, row/field/purpose authorization, bounded tool schema và activity audit; prompt instruction không là quyền runtime.
+An AI agent gets `SQL_QUERY_ALL_TABLES` when it only needs `OrderStatus`. Remediate with scoped service APIs, row/field/purpose authorization, bounded tool schemas, and activity auditing; prompt instructions do not constitute runtime access control.
 
-### 26.4. Prompt và inference logs
+### 26.4. Prompt and inference logs
 
-Provider/APM có thể lưu raw prompt/context/tool output; việc tắt log ở app không tự hủy copies tại vendor. Cần review recipients/subprocessors, logging defaults, retention, contract và follow-up evidence.
+Model providers and APMs may store raw prompts, contexts, and tool outputs; disabling logging inside your app does not delete vendor copies. Audit recipients/subprocessors, logging defaults, retention, contracts, and cleanup evidence.
 
-### 26.5. Model deletion limitations
+### 26.5. Model deletion limits
 
-Xóa một training file không chứng minh một model đã unlearned dữ liệu từ training. Backlog có thể cần model impact assessment, retrain/retire/restrict decision và evidence từ model owner; không mark "all influence erased" thiếu kiểm chứng.
+Deleting a training file does not prove a trained model has unlearned it. Backlogs may track model impact assessments, retraining/retirement/restriction decisions, and model-owner evidence rather than claiming unverified "complete unlearning."
 
 ### 26.6. Derived sensitivity
 
-Một aggregate nhỏ hoặc risk score có thể suy ra thuộc tính cá nhân. Đừng tự chuyển label sang Public chỉ vì dữ liệu đã transformed, tokenized hoặc hashed.
+Small aggregates or risk scores can infer personal attributes. Never auto-downgrade data to `Public` simply because it was transformed, tokenized, or hashed.
 
-## 27. SaaS, cloud và external vendor backlog
+## 27. SaaS, cloud, and external vendor backlogs
 
-### 27.1. Technical control nằm ngoài đội phát triển
+### 27.1. Technical controls outside engineering's direct codebase
 
-Một SaaS app có local roles/direct shares/OAuth grants không phản ánh đầy đủ qua corporate IdP. Một cloud account có resource policies, role trust, signed URLs, service accounts và backup restore permissions. Remediation cần effective state theo provider, không chỉ Jira checkbox.
+SaaS platforms hold local roles, direct shares, and OAuth grants invisible to corporate IdPs. Cloud accounts have resource policies, role trusts, signed URLs, service accounts, and restore permissions. Remediation verifies effective state inside the provider, not just a Jira checkbox.
 
-### 27.2. Internal sponsor là owner dù vendor chậm
+### 27.2. Internal sponsors own vendor delays
 
-Ticket có vendorCaseRef, contactedAt, nextExpectedResponseAt, contract obligations, provider-reported status, authority và unresolved evidence. "Blocked by vendor" không được biến mất khỏi aged backlog.
+Tickets must carry `vendorCaseRef`, `contactedAt`, `nextExpectedResponseAt`, contractual obligations, provider-reported status, authority, and unresolved evidence. "Blocked by vendor" never removes items from aging reports.
 
 ### 27.3. Recipient contract changes
 
-Một vendor thay region/subprocessor hoặc OAuth scope là thay đổi recipient/data flow. Mở review finding khi policy yêu cầu, và kiểm dữ liệu nào thực sự gửi, không chỉ service name.
+A vendor changing regions, adding subprocessors, or expanding OAuth scopes changes the data flow and recipient boundary. Trigger policy-required reviews and verify what fields are actually transmitted, not merely the service name.
 
 ### 27.4. SaaS deletion proof
 
-Provider trả 202 Accepted hoặc nói scheduled deletion; status là Pending. Khi backend xác nhận actual deletion theo scope, có thể Verified trong khả năng chứng minh, nhưng historical external exports/unmanaged copies vẫn là limitation.
+202 Accepted responses or scheduled-deletion confirmations remain `PENDING`. Once provider readbacks confirm scoped erasure, mark verified within observable limits while noting historical external exports and unmanaged copies as explicit limitations.
 
-### 27.5. Cloud retention và backup
+### 27.5. Cloud retention and backups
 
-Đừng tự disable object versioning hoặc xóa shared encryption key để chốt ticket, có thể gây mất Availability hoặc vi phạm hold. Dùng owner-reviewed disposition/recovery plan.
+Never disable object versioning or destroy shared encryption keys simply to close a ticket, risking Availability loss or hold breaches. Follow owner-approved disposition and recovery plans.
 
-## 28. Metric contract cho remediation backlog
+## 28. Metric contracts for remediation backlogs
 
-Nếu không định nghĩa **population và sự kiện**, số lượng backlog sẽ bị hiểu sai.
+Without clear definitions of **populations and events**, backlog figures mislead stakeholders.
 
-| Metric | Mẫu số/tập | Ý nghĩa | Cảnh báo |
+| Metric | Denominator / population | Meaning | Caveats |
 |---|---|---|---|
-| Active backlog count | Canonical active findings | Số vấn đề còn mở | Dedupe/split ảnh hưởng |
-| Active high-risk count | Active Critical/High | Tập ưu tiên | Severity version |
-| Unknown owner count | Active without accepted owner | Ownership gap | Không tự xóa |
-| Overdue count | Active past effectiveDueAt | Timeliness | Due date history |
-| Aged backlog | Active với age > policy band | Exposure duration | Clock definition |
-| Inflow | New distinct confirmed findings/window | Arrival rate | Detector coverage changes |
-| Verified outflow | Tickets genuinely verified closed/window | Successful closure | Không cộng accepted risk |
-| Reopen rate | Verified/closed issues re-open | Fix durability | Episode identity |
-| False-positive rate | Findings validated false / reviewed | Detector quality | Review bias |
-| Exception exposure | Accepted-risk tickets active | Residual risk | Không là fixed |
-| Blocked count/age | Active blocked items | Dependencies | Risk vẫn tồn tại |
-| Time-to-triage | First seen → triaged | Detection workflow | Event time accuracy |
-| Time-to-contain | Exposure found → contained | Incident responsiveness | Not durable fix |
-| Time-to-verify | First seen → verified | End-to-end lead time | Censored open tickets |
-| WIP/throughput | In-progress / verified per window | Capacity/process | Không thay risk reduction |
-| Verified copy fraction | Per-copy Verified/eligible | Disposition progress | Holds/Unknown separate |
-| Recurrent root cause | Same issue reappears | Fix quality | Preserve history |
-| Risk exposure time | Impact-weighted open duration | Priority focus | Heuristic policy |
-| Coverage gap rate | Sources unreadable/partial | Detection confidence | 0 issues ≠ clean |
+| Active backlog count | Canonical active findings | Open work volume | Sensitive to dedup/split changes |
+| Active high-risk count | Active Critical/High items | Priority workload | Depends on severity version |
+| Unknown owner count | Active items lacking accepted owner | Ownership gap | Cannot auto-delete |
+| Overdue count | Active items past `effectiveDueAt` | Timeliness | Depends on due-date history |
+| Aged backlog | Active items exceeding policy age band | Exposure duration | Depends on clock start rules |
+| Inflow | New distinct confirmed findings/window | Discovery rate | Shifts with detector coverage |
+| Verified outflow | Tickets genuinely verified closed/window | Successful fixes | Exclude accepted risk |
+| Reopen rate | Closed items later reopened | Fix durability | Requires episode identity |
+| False-positive rate | Validated false findings / reviewed | Detector precision | Skewed by review sampling |
+| Exception exposure | Active risk-accepted items | Residual risk | Not equivalent to fixed |
+| Blocked count/age | Active blocked items | External/internal drags | Risk continues accruing |
+| Time-to-triage | `firstSeen` -> `triaged` | Triage speed | Depends on accurate event time |
+| Time-to-contain | Exposure found -> contained | Incident speed | Not durable remediation |
+| Time-to-verify | `firstSeen` -> `verified` | End-to-end lead time | Censored by still-open items |
+| WIP/throughput | In-progress / verified per window | Operational flow | Does not replace risk reduction |
+| Verified copy fraction | Verified copies / eligible copies | Copy progress | Keep Holds/Unknown separate |
+| Recurrent root cause | Same underlying issue returning | Fix sustainability | Must retain history |
+| Risk exposure time | Impact-weighted open duration | Priority focus | Policy heuristic |
+| Coverage gap rate | Unreadable/partial sources | Detection confidence | 0 issues does not mean clean |
 
 ### 28.1. Event time vs report time
 
-Một finding thực sự xuất hiện thứ Hai nhưng scanner phát hiện thứ Năm. firstObservedAt, detectorReportedAt và confirmedAt có nghĩa khác. Không tự sửa event time để SLO đẹp; lưu source capability/lag.
+A vulnerability may exist on Monday and be discovered on Thursday. `firstObservedAt`, `detectorReportedAt`, and `confirmedAt` serve distinct roles. Never falsify event time to polish SLOs; record scanner capabilities and lag.
 
-### 28.2. Candidate vs confirmed backlog
+### 28.2. Candidate vs confirmed backlogs
 
-Có thể tách DETECTED_UNTRIAGED, CONFIRMED_ACTIVE và RISK_ACCEPTED_ACTIVE. Nếu gộp, trend bị biến động theo detector noise. Công bố rõ những nhóm đưa vào denominator.
+Keep `DETECTED_UNTRIAGED`, `CONFIRMED_ACTIVE`, and `RISK_ACCEPTED_ACTIVE` separate. Mixing them lets raw scanner noise swing trend lines. Always disclose which populations enter each denominator.
 
-### 28.3. Closed ticket không đồng nghĩa verified remediation
+### 28.3. Closed tickets do not equal verified remediations
 
-FALSE_POSITIVE, DUPLICATE, RISK_ACCEPTED, CANCELLED, SUPERSEDED và VERIFIED_CLOSED là outcomes khác nhau. Không gọi tổng số Closed là "issues fixed".
+`FALSE_POSITIVE`, `DUPLICATE`, `RISK_ACCEPTED`, `CANCELLED`, `SUPERSEDED`, and `VERIFIED_CLOSED` mean entirely different things. Never label total closures as "issues fixed."
 
-### 28.4. Zero population không tự đạt 100%
+### 28.4. Zero population does not equal 100%
 
-Nếu không có eligible copy nào, verified copy percentage là N/A. Nếu scanner/ingest chết, backlog active=0 là **unknown telemetry state**, không là zero risk.
+When eligible copies equal zero, verified copy percentage is `N/A`. When scanners or ingest pipelines fail, `active = 0` signals **unknown telemetry state**, never zero risk.
 
-## 29. Backlog flow: inflow, outflow và tính nhất quán
+## 29. Backlog flow: inflow, outflow, and consistency
 
-Với một định nghĩa thống nhất về canonical active tickets:
+Under a consistent canonical definition of active tickets:
 
 \[
 B_{t}=B_{t-1}+N_t+R_t+S^\mathrm{in}_t-
 V_t-F_t-D_t-S^\mathrm{out}_t
 \]
 
-Trong đó:
+Where:
 
-- \(B_t\): active backlog cuối window.
+- \(B_t\): active backlog at end of window.
 - \(N_t\): newly confirmed active findings.
-- \(R_t\): reopened findings trở lại active.
-- \(S^\mathrm{in/out}_t\): điều chỉnh có audit do migration, scope transfer hoặc split/merge theo **cùng ticket-equivalent unit**.
+- \(R_t\): reopened findings returning to active state.
+- \(S^\mathrm{in/out}_t\): audited adjustments from migrations, scope transfers, or split/merge changes measured in **the same ticket-equivalent unit**.
 - \(V_t\): verified remediated exits.
 - \(F_t\): verified false-positive exits.
-- \(D_t\): duplicate-linked/cancelled exits **có lý do**.
+- \(D_t\): justified duplicate-linked or cancelled exits.
 
-### 29.1. Không đưa risk accepted thành verified
+### 29.1. Never count risk acceptance inside verified fixes
 
-Nếu tổ chức định nghĩa exception/risk accepted không còn là "active engineering queue", có thể tách \(E_t\) sang **residual risk portfolio** chứ không đưa vào \(V_t\). Báo \(E_t\) riêng với expiry/owner, tránh risk biến mất khỏi dashboard.
+If accepted risks leave the "active engineering queue," transfer \(E_t\) into a separate **residual risk portfolio** rather than adding it to \(V_t\). Report \(E_t\) explicitly with owners and expiry so risks never vanish silently.
 
-### 29.2. Split/merge làm mất tính cộng được
+### 29.2. Splits and merges break additivity
 
-Một parent split thành 5 children khiến ticket count tăng 4 dù underlying exposure không đổi. Dùng canonical issueRef/episode, work-unit count và exposure-weighted metrics riêng; document adjustments.
+Splitting 1 parent into 5 children increases counts by 4 without changing real exposure. Track canonical `issueRef`/episodes, unit counts, and exposure-weighted metrics separately, documenting structural adjustments.
 
-### 29.3. Reopen không phải new discovery
+### 29.3. Reopens are not new discoveries
 
-Nếu remediation fail sau closure, reopen với original lineage, time and evidence. Chỉ dùng new finding episode nếu rủi ro thực sự mới phát sinh và parent relation vẫn rõ.
+If remediation fails post-closure, reopen with original lineage, timestamps, and evidence. Open a new finding episode only for genuinely distinct new exposures, keeping parent links clear.
 
-### 29.4. Arrival rate tăng có thể là tin tốt
+### 29.4. Rising inflow can be good news
 
-Bổ sung connector mới có thể phát hiện 200 hidden issues; inflow tăng nhưng detection coverage cải thiện. Trend nên đi kèm scope/connector changes và classification accuracy.
+Connecting a new scanner may uncover 200 hidden gaps; inflow rises because coverage improved. Annotate trends alongside scope/connector additions and classification precision.
 
-### 29.5. Little's Law cần điều kiện
+### 29.5. Little's Law requires steady-state assumptions
 
-Quan hệ \(L\approx\lambda W\) có thể giúp suy luận flow khi hệ ổn định, arrival/output và time windows thống nhất. Backlog có priority queues, incidents, bursty scans và policy scopes đổi nên không dùng như định luật SLA cố định.
+\(L\approx\lambda W\) can inform rough flow intuition under stable arrivals, exits, and consistent windows. Because backlogs involve priority classes, incidents, burst scans, and shifting policy scopes, never treat it as a rigid SLA law.
 
-## 30. Aging, burn-down/burn-up và risk-weighted backlog
+## 30. Aging, burn-down/burn-up, and risk-weighted backlogs
 
 ### 30.1. Age bands
 
-Ví dụ các nhóm "new", "aging", "overdue" chỉ xác định theo approved risk-tier due policy. Một ticket Low 30 ngày có thể không overdue, trong khi Critical vài giờ đã quá ngưỡng. Dashboard hiện both exact age and policy-specific overdue status.
+Buckets like "new," "aging," and "overdue" depend on approved risk-tier due policies. A 30-day Low ticket may be on schedule, whereas a Critical item open for hours may already breach policy. Display both exact age and policy-bound overdue state.
 
 ### 30.2. Burn-down
 
-Burn-down thể hiện active backlog trong một scope cố định theo thời gian. Nếu scope mở rộng (thêm SaaS/Cloud), số active tăng có thể vì discovery tốt hơn; cần scope delta chứ không chấm team kém chỉ dựa count.
+Burn-down charts track active backlog within a fixed scope over time. If scope expands (adding SaaS/cloud connectors), active counts rise from better visibility; track scope deltas so teams are not penalized for discovery improvements.
 
-### 30.3. Burn-up minh bạch hơn trong population thay đổi
+### 30.3. Burn-up offers transparency across changing populations
 
-Plot cumulative discovered confirmed findings và cumulative verified remediations; khoảng cách giữa hai series gần với active backlog sau khi xét exceptions/transfers. Ghi source coverage change và split/merge adjustments.
+Plot cumulative confirmed discoveries against cumulative verified remediations; the gap mirrors active backlog after adjusting for exceptions and scope shifts. Annotate coverage additions and split/merge events.
 
 ### 30.4. Risk-weighted open exposure
 
-Một chỉ số ưu tiên minh họa:
+An illustrative priority index:
 
 \[
 R_{\mathrm{open}}(t)=
 \sum_{i \in \mathrm{Active}(t)}w_i
 \]
 
-Trong đó \(w_i\) là trọng số có approval dựa vào impact/exposure tier, **không phải số tiền thiệt hại dự báo**. Theo dõi weight policyVersion và avoid double count parent+children cùng rủi ro.
+Where \(w_i\) is an approved tier weight based on impact and exposure—**not predicted monetary loss**. Version weight policies and avoid double-counting parents alongside children for the same underlying risk.
 
-### 30.5. Area under open-risk curve
+### 30.5. Area under the open-risk curve
 
-Để nhìn exposure kéo dài, có thể tích phân \(R_{\mathrm{open}}(t)\) theo thời gian:
+To assess prolonged exposure, integrate \(R_{\mathrm{open}}(t)\) over time:
 
 \[
 X_{[t_0,t_1]}=\int_{t_0}^{t_1}R_{\mathrm{open}}(t)\,dt
 \]
 
-Đơn vị là weight × thời gian, chỉ là heuristic để so các window/phương án trong cùng policy; không coi risk score calibrated probability hay legal damage.
+Measured in weight x time, this serves purely as an internal heuristic comparing windows or options under a single policy—never as calibrated probability or legal damages.
 
-### 30.6. Risk reduction không phải ticket closure
+### 30.6. Risk reduction vs ticket closure
 
-Một incident đã chặn public access có thể giảm exposure tức thời trước khi durable fix và copy cleanup xong. Theo dõi contained risk vs unresolved residual risk, đừng đóng khi có mitigation tạm.
+Containing public access sharply lowers immediate exposure before durable code fixes and copy cleanups finish. Track contained risk separately from unresolved residual risk so temporary mitigations do not trigger premature closure.
 
-## 31. Cảnh báo và escalations cho backlog
+## 31. Alerts and escalations for the backlog
 
-| Alert type | Trigger theo policy | Hành động |
+| Alert type | Policy trigger | Action |
 |---|---|---|
-| Critical incident candidate | Active Restricted exposure/credential | Incident response ngay |
-| No accountable owner | Critical/High finding chưa nhận | Route/escalate owner |
-| Time-to-triage breached | Triage clock overdue | On-call/data steward |
-| Remediation overdue | Effective dueAt qua, chưa verified | Owner escalation |
-| Aged blocked | Vendor/permission dependency quá hạn | Sponsor escalation |
-| Expiring risk exception | Exception sắp hết hiệu lực | Reassess/renew or remediate |
-| High-risk reopen | Verified fix regression | Re-triage root cause |
-| Repeated false positives | Detector tạo nhiều noise | Detection QA |
-| Finding ingestion unhealthy | Scanner/queue mất visibility | Monitoring coverage incident |
-| Stale verification evidence | Label/control changed after closure | Reopen/re-evaluate |
-| Deletion copy pending | Recipient/data copy chưa xác nhận | Lifecycle owner follow-up |
-| Backup restore resurrection | Deleted record served again | Block restore and incident |
-| Unexpected public link | Sensitive object shared | Immediate access review |
-| SLA clock manipulated | Due date/firstSeen edited không authority | Governance audit |
+| Critical incident candidate | Active Restricted exposure / credential | Immediate incident response |
+| No accountable owner | Unclaimed Critical/High finding | Route and escalate owner |
+| Time-to-triage breached | Triage clock overdue | Notify on-call / data steward |
+| Remediation overdue | Past `effectiveDueAt` without verification | Escalate to owner |
+| Aged blocked | Vendor/permission dependency past limit | Escalate to sponsor |
+| Expiring risk exception | Exception nearing expiry | Reassess, renew, or remediate |
+| High-risk reopen | Verified fix regressed | Re-triage root cause |
+| Repeated false positives | Noisy detector | Trigger detection QA |
+| Finding ingestion unhealthy | Scanner/queue loses visibility | Open monitoring coverage incident |
+| Stale verification evidence | Label/control changed post-closure | Reopen and re-evaluate |
+| Deletion copy pending | Recipient/copy unconfirmed | Lifecycle owner follow-up |
+| Backup restore resurrection | Deleted record re-served | Block restore and escalate incident |
+| Unexpected public link | Sensitive object shared publicly | Immediate access review |
+| SLA clock manipulated | Unauthorized edit to due date/`firstSeen` | Governance audit |
 
-### 31.1. Severity floor và incident override
+### 31.1. Severity floors and incident overrides
 
-Không đợi backlog percent đỏ hoặc average aging tăng khi vừa phát hiện public high-risk object. Dùng direct event trigger cho critical conditions và parent ticket cho durable work.
+Never wait for average backlog aging or threshold breaches when a high-risk public object appears. Route critical events straight into incident workflows while opening parent backlog tickets for durable cleanup.
 
-### 31.2. Alert không gửi raw PII
+### 31.2. Never send raw PII in alerts
 
-Alert nên có ticketRef, category, severity, owner group, policyRef, age và controlled evidenceRef; không paste phone/secret, full object path chứa user data hoặc unmasked screenshot.
+Include `ticketRef`, category, severity, owner group, `policyRef`, age, and a controlled `evidenceRef`; exclude phone numbers, secrets, user-identifying object paths, and unmasked screenshots.
 
-### 31.3. Noise suppression phải có expiry
+### 31.3. Noise suppression must expire
 
-Dedupe/snooze có owner, reason, scope, expiry và vẫn nằm trong báo cáo exposure. Suppress forever có thể ẩn leak recurring.
+Deduplication and snoozes require owners, justifications, scopes, and expiry while remaining visible in exposure reporting. Indefinite suppression masks recurring leaks.
 
-### 31.4. Scanner health là tín hiệu bắt buộc
+### 31.4. Scanner health is mandatory telemetry
 
-Một dashboard backlog xanh khi feed từ DLP bị lỗi là rủi ro. Alert on silence, last scan timestamp, partial pagination, exporter drops và missing source coverage.
+A green backlog dashboard backed by broken DLP feeds creates silent risk. Alert on silence, last scan timestamps, truncated pagination, exporter drops, and missing source coverage.
 
-## 32. Dashboard: nhìn cả số lượng, rủi ro và chất lượng dữ liệu
+## 32. Dashboards: balancing volume, risk, and data quality
 
 ### 32.1. Leadership view
 
-- Active backlog theo risk tier, business area và trend.
-- Critical/high overdue và incident candidates.
-- Inflow vs verified outflow, annotate scope discovery changes.
-- Risk accepted/expiring exceptions tách riêng.
-- Containment progress và residual risk.
-- Source connector coverage và Unknown data flows.
+- Active backlog by risk tier, business area, and trend.
+- Overdue Critical/High items and incident candidates.
+- Inflow vs verified outflow annotated with scope discovery shifts.
+- Risk-accepted and expiring exceptions shown separately.
+- Containment progress and residual risk.
+- Source connector coverage and `Unknown` data flows.
 
 ### 32.2. Owner work queue
 
-- TicketRef, category, severity, dueAt, age, owner, dependencies.
-- Next action với expected outcome/test và changeRef.
-- Blocked age, vendor expected reply, exception review.
-- Evidence status: planned/deployed/ready/verified.
-- Parent/child graph và affected copies.
-- Reopen/recurrence history.
+- `ticketRef`, category, severity, `dueAt`, age, owner, dependencies.
+- Next action with expected test/outcome and `changeRef`.
+- Blocked age, vendor reply dates, exception reviews.
+- Evidence stage: planned/deployed/ready/verified.
+- Parent/child graph and affected copies.
+- Reopen and recurrence history.
 
 ### 32.3. Security/privacy and records view
 
-- Public sensitive exposure, unapproved recipients.
-- Missing/stale labels và risky declassifications.
-- Unauthorized raw field/export, DLP blockers.
-- Data subject requests, retention overdue, legal holds.
-- Verified vs Pending/Held/Unknown copy disposition.
-- Event/AI/log/test data exposure lifecycle.
+- Public sensitive exposures and unapproved recipients.
+- Missing/stale labels and risky declassifications.
+- Unauthorized raw fields/exports and DLP blocks.
+- Data-subject requests, overdue retention, and legal holds.
+- Verified vs Pending/Held/Unknown copy dispositions.
+- Event, AI, log, and test-data exposure lifecycles.
 
 ### 32.4. Quality and confidence view
 
-- False-positive/duplicate/confirmation rates.
-- Coverage by sourceType and detector capability.
-- Unreachable/partial connector count and scan watermark.
-- Quality of verification evidence/readback.
+- False-positive, duplicate, and confirmation rates.
+- Coverage by `sourceType` and detector capability.
+- Unreachable/partial connectors and scan watermarks.
+- Verification evidence and readback quality.
 - Duplicate/split-adjusted flow rates.
-- Retention of evidence/ticket attachments.
+- Retention compliance for evidence and ticket attachments.
 
-### 32.5. Drill-down phải có quyền riêng
+### 32.5. Drill-downs require separate authorization
 
-Summary count có thể xem rộng hơn controlled evidence/raw asset detail. RBAC/ABAC, tenant scope, audit query/export và current authorization; không biến một URL với signed token thành bypass.
+Summary counts can be visible more broadly than controlled evidence or raw asset details. Enforce RBAC/ABAC, tenant scoping, query/export audits, and live authorization checks; never turn signed evidence URLs into open bypasses.
 
-### 32.6. Graph không tự giải thích nguyên nhân
+### 32.6. Charts cannot explain causation by themselves
 
-Backlog giảm vì scanner outage khác backlog giảm do verified remediation. Mỗi biểu đồ cần annotate changes in source coverage, sampling, taxonomy/policy version và ticket workflow.
+Backlog drops caused by scanner outages look identical on naive lines to drops from verified fixes. Annotate every chart with coverage, sampling, taxonomy/policy version, and workflow changes.
 
-## 33. PostgreSQL: mô hình ticket và event history
+## 33. PostgreSQL: ticket and event-history model
 
-DDL sau minh họa **PostgreSQL**, không phải schema production được kiểm chứng. Thực tế cần indexes, typed enums, tenant-aware foreign keys, RLS, transactions, authorization, audit-integrity, retention và versioned policies.
+The following DDL illustrates a **PostgreSQL** layout, not a production-verified schema. Production deployments require indexes, typed enums, tenant-aware foreign keys, RLS, transactions, authorization, audit integrity, retention, and versioned policies.
 
 ~~~sql
 CREATE TABLE governed_remediation_tickets (
@@ -1091,27 +1091,27 @@ CREATE TABLE governed_remediation_dependencies (
 
 ### 33.1. Composite tenant integrity
 
-Một foreign key chỉ theo ticket_ref không tự chặn child row tenant B tham chiếu ticket tenant A nếu code sai. Production cần tenant-aware composite FKs, actor authorization và row-level security. DDL minh họa chưa bảo đảm các điều đó.
+A single-column FK on `ticket_ref` alone fails to stop a tenant B child row from linking to a tenant A ticket if application code errs. Production requires tenant-aware composite FKs, actor authorization, and row-level security.
 
-### 33.2. State history không được overwrite
+### 33.2. Never overwrite state history
 
-Event history append-only theo logic, database grants và retention phải ngăn sửa trái quyền. current_state phục vụ query; history phục vụ audit với quyền và lifecycle riêng.
+Enforce append-only state events via application logic, database grants, and retention controls. Current-state columns support queries while event history preserves auditability under separate controls.
 
-### 33.3. Dependency graph cần phát hiện chu trình
+### 33.3. Detect cycles in dependency graphs
 
-CHECK ticket_ref <> dependency_ticket_ref chỉ chặn self-reference. Production cần cycle validation, depth limits, transaction integrity và owner escalation.
+`CHECK (ticket_ref <> dependency_ticket_ref)` prevents only self-links. Production needs cycle checks, depth bounds, transactional integrity, and owner escalation.
 
-### 33.4. Không lưu raw evidence vào ticket
+### 33.4. Keep raw evidence out of tickets
 
-Chỉ lưu evidenceRef và metadata; raw PII/credential nếu thật cần giữ phải ở approved evidence vault theo scope. Ngay source/unitRefs có thể linkable.
+Store only `evidenceRef` and metadata; retain genuinely required raw PII/credentials inside a scoped evidence vault. Even `sourceRef`/`unitRef` values can be linkable.
 
-### 33.5. Lifecycle cho backlog
+### 33.5. Backlog lifecycle governance
 
-Ticket events, attachments, exports, alert messages và audit cũng có classification, purpose và retention; không giữ dữ liệu nhạy cảm vô thời hạn chỉ vì phục vụ compliance.
+Ticket events, attachments, exports, alert messages, and audit records carry their own classifications, purposes, and retention limits; never store sensitive tracking data indefinitely under a generic compliance excuse.
 
-## 34. SQL: active, overdue, owner và age metrics
+## 34. SQL: active, overdue, owner, and age metrics
 
-Truy vấn minh họa trên schema ở mục 33 dùng :authorized_tenant_scope_ref lấy từ verified identity; không tin tenant do client khai. Hệ thống thực cần parameter binding và áp row/tenant access tại backend.
+These queries against Section 33 bind `:authorized_tenant_scope_ref` from a verified identity rather than client-supplied headers. Production implementations enforce parameterized queries and backend row/tenant access controls.
 
 ~~~sql
 WITH active AS (
@@ -1163,25 +1163,25 @@ GROUP BY risk_tier
 ORDER BY risk_tier;
 ~~~
 
-### 34.1. Risk accepted được báo riêng
+### 34.1. Report accepted risks separately
 
-Query không đếm RISK_ACCEPTED_WITH_EXPIRY trong engineering active queue; residual-risk register phải có report/expiry alerts riêng. Không đưa accepted risk vào verified fixes.
+`RISK_ACCEPTED_WITH_EXPIRY` is excluded from the engineering active queue; track it in a dedicated residual-risk register with expiry alerts rather than counting it among verified fixes.
 
-### 34.2. DueAt NULL không tự "on time"
+### 34.2. NULL dueAt does not mean "on time"
 
-Một High ticket chưa có due date có thể là governance gap. Truy vấn có missing_due_count, dùng review/exception process để bổ sung.
+A High ticket missing a due date is a governance gap. Surface `missing_due_count` for policy review and assignment.
 
-### 34.3. Reopen giữ original firstSeenAt
+### 34.3. Reopens preserve original firstSeenAt
 
-Một issue reopen cần giữ tuổi gốc; có thể dùng currentEpisodeStartAt riêng cho active engineering cycle. Không cập nhật first_seen_at để giảm overdue.
+Keep original exposure age upon reopening; track `currentEpisodeStartAt` separately for active cycle metrics instead of overwriting `first_seen_at`.
 
-### 34.4. Threshold chỉ là parameter
+### 34.4. Thresholds are merely parameters
 
-aging_threshold_hours không phải một SLA áp cho mọi risk. Business calendars, policy versions, region/timezone và due extension cần được xử lý riêng.
+`aging_threshold_hours` is not a universal SLA across all risks. Factor in business calendars, policy versions, timezones, and approved extensions.
 
-## 35. SQL: per-copy outcomes và verified flow events
+## 35. SQL: per-copy outcomes and verified flow events
 
-### 35.1. Kiểm bản sao còn unresolved
+### 35.1. Inspecting unresolved copies
 
 ~~~sql
 SELECT
@@ -1208,9 +1208,9 @@ WHERE t.tenant_scope_ref = :authorized_tenant_scope_ref
 GROUP BY t.ticket_ref, t.risk_tier;
 ~~~
 
-Nếu known_copies=0, không suy rằng copy không tồn tại. Kiểm completeness của inventory, external vendors, archives và source-lineage capability. HELD khác disposed.
+`known_copies = 0` does not prove zero copies exist. Check inventory completeness, external vendors, archives, and lineage coverage. `HELD` differs from disposed.
 
-### 35.2. Sự kiện verified đóng backlog
+### 35.2. Verified backlog closure events
 
 ~~~sql
 SELECT
@@ -1232,19 +1232,19 @@ GROUP BY DATE_TRUNC('day', occurred_at)
 ORDER BY day_bucket;
 ~~~
 
-### 35.3. Đây không phải net outflow nếu ticket đóng/mở nhiều lần
+### 35.3. Not net outflow when tickets reopen multiple times
 
-COUNT(DISTINCT ticket_ref) theo ngày có thể đếm cùng ticket ở các ngày khác nhau. Tính net backlog flow phải xét full history, canonical episode, transfers và parent/child splits; đừng lấy tổng từ query này làm distinct-ever-fixed toàn thời gian.
+Per-day `COUNT(DISTINCT ticket_ref)` counts the same ticket across multiple days if reopened and re-closed. Computing net flow requires full transition history, canonical episodes, transfers, and parent/child splits rather than summing daily counts.
 
-### 35.4. Reporting timezone và history
+### 35.4. Reporting timezones and history
 
-DATE_TRUNC dùng timezone session của database đối với timestamptz; nếu business day tính theo timezone cụ thể, chuẩn hóa báo cáo. Giữ event occurredAt UTC và eventRef idempotency.
+`DATE_TRUNC` uses the database session timezone on `timestamptz`; normalize explicitly when business days follow a specific timezone, keeping `occurredAt` in UTC with `eventRef` idempotency.
 
-### 35.5. State enum mới là thay đổi metric contract
+### 35.5. New state enums alter the metric contract
 
-Nếu quy trình thêm một state như WAITING_VENDOR mà query chưa tính active, dashboard sẽ báo giảm giả. Contract test phải phát hiện missing states và enforce metrics/schema compatibility.
+Adding a state such as `WAITING_VENDOR` without updating active-state queries causes phantom drops in dashboards. Contract tests must flag missing states and preserve schema/metric compatibility.
 
-## 36. JSON: ticket metadata-only có trạng thái copies
+## 36. JSON: metadata-only ticket with copy states
 
 ~~~json
 {
@@ -1302,23 +1302,23 @@ Nếu quy trình thêm một state như WAITING_VENDOR mà query chưa tính act
 
 ### 36.1. No raw record values
 
-Ticket không chứa customerPhone, address, payment ID hoặc event payload. Nếu cần xem record, sử dụng approved evidence view có current authorization, không paste raw JSON vào issue tracker.
+The ticket excludes `customerPhone`, addresses, payment IDs, and event payloads. Authorized reviewers inspect raw records via an approved evidence view rather than pasting JSON into issue trackers.
 
-### 36.2. Due date chưa xác định là governance gap
+### 36.2. Missing due date is a governance gap
 
-effectiveDueAt là null do duePolicyRef còn pending trong ví dụ. Điều này **không** cho phép một issue High tồn tại vô thời hạn; owner cần quyết policy/incident route và ghi approval.
+`effectiveDueAt` is null here because `duePolicyRef` is pending. This **never** lets a High issue remain open indefinitely; owners must resolve the applicable policy or incident path and record approvals.
 
 ### 36.3. Parent readiness
 
-DLQ Pending và partner Unknown nghĩa là chưa thể nói complete disposition; backup HELD cần scope/hold justification, expiry review và restore gate theo policy.
+Pending DLQ and unknown partner states block claiming complete disposition; the `HELD` backup requires scoped hold justification, expiry review, and policy-compliant restore gates.
 
-### 36.4. Timestamp không là proof absence
+### 36.4. Timestamps do not prove absence
 
-Provider 202 Accepted hoặc system log SUCCESS có thể cần readback. Ghi verified theo đúng copy/scope/tested path, không tuyên bố tất cả external backups đã được xử lý nếu không thể quan sát.
+202 Accepted or `SUCCESS` logs may still require readback. Claim verified status strictly for checked copies, scopes, and tested paths—never asserting external backups disappeared when unobservable.
 
-## 37. YAML: policy-as-code quản trị backlog
+## 37. YAML: policy-as-code for backlog governance
 
-Đây là một **mô hình policy minh họa** để data/security/platform owners thảo luận rồi chuyển thành controls trong ITSM, data catalog, incident service và CI/CD. YAML này **không tự được Spring, Jira, Prometheus hay hệ thống DLP thực thi**. Phải có parser, authoritative policy registry, tested enforcement và approval riêng.
+This is an **illustrative policy model** for data, security, and platform owners to refine and translate into ITSM, data catalog, incident, and CI/CD controls. It is **not executed directly by Spring, Jira, Prometheus, or DLP tools**, requiring dedicated parsers, authoritative registries, tested enforcement, and approvals.
 
 ~~~yaml
 policy_id: REMEDIATION-BACKLOG-GOVERNANCE-DEMO
@@ -1441,21 +1441,21 @@ review_triggers:
   - detector_connector_unhealthy
 ~~~
 
-### 37.1. Một YAML không tự bảo đảm thực thi
+### 37.1. A YAML file does not enforce itself
 
-Control “pending_required_copy prevents closure” chỉ có ý nghĩa nếu write API kiểm actual trusted copy states và current policy. Không gửi cấu hình file để rồi cho UI tự quyết được Verified.
+"Pending required copy prevents closure" holds only when write APIs validate trusted copy states and active policies—never let a frontend toggle Verified freely.
 
 ### 37.2. No raw evidence by default
 
-Nếu evidenceRef dẫn tới tài liệu có PII, evidence vault phải kiểm current actor/purpose, expiration, retention và audit. Không biến opaqueRef thành signed URL tồn tại vĩnh viễn.
+If an `evidenceRef` points to PII-bearing material, the vault must enforce live actor/purpose checks, expiry, retention, and auditing. Never convert an `opaqueRef` into a perpetual signed URL.
 
-### 37.3. Không dùng policy như luật áp chung
+### 37.3. Policies are not one-size-fits-all statutes
 
-Risk thresholds, SLA, hold, exceptions và retention phải lấy approved schedules/regulations/contracts tương ứng. Nếu chưa rõ, ghi PENDING_POLICY_REVIEW, không invent number.
+Risk thresholds, SLAs, holds, exceptions, and retention derive from approved schedules, regulations, and contracts. Where undefined, record `PENDING_POLICY_REVIEW` rather than inventing numbers.
 
-## 38. Java: evaluator điều kiện VERIFIED_CLOSED
+## 38. Java: evaluating VERIFIED_CLOSED conditions
 
-Ví dụ Java sau minh họa logic quyết định với **facts đã được hệ thống xác thực** (verified actor, trusted evidence service, copy inventory), chứ không phải dữ liệu do HTTP client tự khai. Nó không chạy destructive deletion và không thay transaction/security implementation production.
+The Java snippet below illustrates decision logic over **system-verified facts** (authenticated actor, trusted evidence service, copy inventory) rather than client-submitted flags. It executes no destructive deletions and does not replace production transaction or security logic.
 
 ~~~java
 import java.util.List;
@@ -1572,25 +1572,25 @@ public final class RemediationClosurePolicy {
 }
 ~~~
 
-### 38.1. Code chỉ là gate sơ bộ
+### 38.1. Code serves only as a preliminary gate
 
-Nó không có verified auth source, case policy resolver, transaction, persisted evidence, copy-membership engine hoặc state-transition API. Đặc biệt một HELD copy chỉ có thể là acceptable **khi exact required outcome cho phép giữ**, có reviewer/hold/restore evidence. Production cần evaluate end-state contract thay vì mặc định continue như snippet.
+It omits verified auth sources, policy resolvers, transactions, persisted evidence, copy-membership engines, and state-transition APIs. Specifically, a `HELD` copy is acceptable **only when the exact required end-state contract allows retention under hold** with reviewer, hold, and restore evidence—production must verify that contract instead of unconditionally calling `continue`.
 
-### 38.2. Không tin booleans client gửi
+### 38.2. Never trust client booleans
 
-Một caller tự POST sourceFixDeployedAndReadBack=true là không đáng tin. TrustedRemediationFacts phải được server dựng từ deployment registry, test results, source readback, current hold/retention policy, identity và scoped copy inventory.
+A caller posting `sourceFixDeployedAndReadBack=true` is untrustworthy. Build `TrustedRemediationFacts` server-side from deployment registries, test runners, readbacks, active hold/retention policies, verified identities, and scoped copy inventories.
 
-### 38.3. Không gửi raw finding data trong error reason
+### 38.3. Exclude raw finding data from error reasons
 
-ReasonCode có enum bounded. Không đưa source object name, customer identifiers hoặc secret matches vào exception; diagnostic logs chỉ chứa ticketRef/category an toàn.
+Keep `reasonCode` a bounded enum. Never inject source object paths, customer IDs, or secret matches into exceptions; diagnostic logs should emit only safe `ticketRef` and category identifiers.
 
-### 38.4. False positives và accepted risks có workflow riêng
+### 38.4. Separate workflows for false positives and accepted risks
 
-Evaluate VERIFIED_CLOSED không dùng cho FALSE_POSITIVE_CLOSED hoặc RISK_ACCEPTED_WITH_EXPIRY. Cần policy gates độc lập, với approved authority, reasons và expiry.
+Do not reuse `VERIFIED_CLOSED` evaluation for `FALSE_POSITIVE_CLOSED` or `RISK_ACCEPTED_WITH_EXPIRY`; each requires independent policy gates, authorities, justifications, and expiry controls.
 
-## 39. Java/Spring Boot: service đóng ticket có audit và concurrency
+## 39. Java/Spring Boot: audited and concurrency-safe ticket closure service
 
-Một endpoint "mark closed" phải kiểm trạng thái hiện tại và gọi evaluator từ mục 38 sau khi load trusted facts. Logic minh họa sau chỉ là **service skeleton**, không chứa storage adapters thực.
+A "mark closed" service must check current state and invoke the Section 38 evaluator over trusted facts. This snippet is a **service skeleton** omitting concrete persistence adapters.
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -1654,31 +1654,31 @@ public final class RemediationVerificationService {
 }
 ~~~
 
-### 39.1. Không để repository tự chọn tenant từ caller input
+### 39.1. Never let repositories resolve tenants from caller input
 
-TicketRef có thể bị đoán; repository phải enforce verified principal, authorized tenant/record/finding scope, current work state, evidence membership và read permissions. Hình minh họa chưa có điều này.
+`ticketRef` can be guessed; repositories must enforce the verified principal, authorized tenant/record/finding scope, current state, evidence membership, and read permissions—none of which appear in the skeleton.
 
-### 39.2. TOCTOU và state races
+### 39.2. TOCTOU and state races
 
-Một HOLD có thể xuất hiện giữa read và update. Production cần optimistic locking/transaction, revalidation gần action time và idempotent event emission hoặc outbox theo domain.
+A legal hold could arrive between read and update. Production needs optimistic locking/transactions, near-action revalidation, and idempotent event emission or domain outboxes.
 
-### 39.3. Audit không nên để thất bại âm thầm
+### 39.3. Never let audit writes fail silently
 
-Nếu update state thành CLOSED nhưng append audit fail, có gap accountability. Dùng cùng transaction/outbox hoặc transactional event pattern và kiểm delivery, không hứa exactly-once trên external sinks.
+Updating state to `CLOSED` while audit append fails creates an accountability gap. Use atomic transactions/outboxes and delivery verification without falsely promising exactly-once delivery on external sinks.
 
-### 39.4. Không tự đóng parent
+### 39.4. Never auto-close parents
 
-Nếu ticket có children, evaluator cần verified closure contract cho child statuses. Không rely trên một boolean sourceDeployed khi DLQ/partner cleanup còn Pending.
+When children exist, the evaluator must enforce child-status closure contracts rather than relying on `sourceDeployed` while DLQ or partner cleanups remain `Pending`.
 
-### 39.5. Readback ở data plane
+### 39.5. Data-plane readbacks
 
-Cần actual API response/ACL/label/retention-provider readback theo use case. Commit merged hoặc database ticket status=Done không là evidence.
+Verify live API responses, ACLs, labels, and retention-provider readbacks per use case; merged commits and `Done` database rows do not prove runtime enforcement.
 
-## 40. REST/event data contract cho remediation workflow
+## 40. REST/event data contract for remediation workflows
 
-Một remediation platform có API cho tickets và events. Contract phải tách **thông tin vận hành an toàn** khỏi raw evidence.
+A remediation platform's ticket APIs and events must separate **safe operational metadata** from raw evidence.
 
-### 40.1. Ví dụ request/response shape
+### 40.1. Sample request/response shape
 
 ~~~json
 {
@@ -1696,9 +1696,9 @@ Một remediation platform có API cho tickets và events. Contract phải tách
 }
 ~~~
 
-### 40.2. Không tin request tự khai verifier/evidence
+### 40.2. Never trust caller-asserted verifiers or evidence
 
-ActorRef đến từ authentication. Verification planRef chỉ là lookup key có authorize; test outputs/evidence/versions phải được xác minh từ controlled systems.
+Derive `actorRef` from authentication. `verificationPlanRef` acts solely as an authorized lookup key; verify test outputs, evidence, and versions directly from controlled systems.
 
 ### 40.3. Event envelope
 
@@ -1714,21 +1714,21 @@ ActorRef đến từ authentication. Verification planRef chỉ là lookup key c
 }
 ~~~
 
-Event không gửi raw customer data, source payload hoặc attached logs sang all consumers. Topic ACL, retention, replay/dedup và consumer approvals cần thiết.
+Never broadcast raw customer data, source payloads, or attached logs to arbitrary consumers. Enforce topic ACLs, retention, replay/dedup, and consumer approvals.
 
-### 40.4. PATCH state có controlled transitions
+### 40.4. Controlled PATCH state transitions
 
-Không cho client gửi state=VERIFIED_CLOSED cùng arbitrary evidence và ghi thẳng DB. REST update phải gọi authorization + state machine + current-policy verification; field-level mutation whitelist ngăn mass assignment.
+Never accept `state=VERIFIED_CLOSED` with arbitrary evidence written directly to storage. State updates must pass through authorization, state-machine checks, active-policy validation, and field-level whitelists blocking mass assignment.
 
-### 40.5. API errors và monitoring
+### 40.5. API errors and monitoring
 
-Khi verification fail, trả safe reason codes và requestRef; không echo secret match. Diagnostic metrics theo event category/severity/state, không dùng ticketRef như high-cardinality Prometheus label.
+On verification failure, return bounded reason codes and `requestRef` without echoing secret matches. Emit metrics by category/severity/state rather than putting `ticketRef` into high-cardinality Prometheus labels.
 
 ### 40.6. Data contract evolution
 
-Thêm rawFieldSample hoặc arbitraryAttributes vào ticket JSON là thay đổi recipient/privacy, dù optional và backward compatible về parser; cần data owner/security review.
+Adding `rawFieldSample` or `arbitraryAttributes` to ticket JSON alters recipient and privacy boundaries even when optional and parser-compatible; require data owner and security review.
 
-## 41. CI/CD và runtime guardrails cho remediation
+## 41. CI/CD and runtime guardrails for remediation
 
 ~~~mermaid
 flowchart TD
@@ -1749,88 +1749,88 @@ flowchart TD
     N -->|Yes| O["Verified closure + recurrence watch"]
 ~~~
 
-### 41.1. Developer merge không tự đóng
+### 41.1. Developer merges never auto-close tickets
 
-CI có thể verify DTO tests hoặc IaC policy syntax, nhưng production gateway/CDN/SaaS config chưa chắc đã áp. Cần rolloutRef/environment và runtime checks.
+CI may validate DTO tests or IaC syntax, yet production gateways, CDNs, or SaaS configs might not have updated. Require `rolloutRef`, target environment, and live runtime checks.
 
 ### 41.2. Test synthetic leak paths
 
-Dùng fake contact, fake secret/canary trong API errors, logs, events và screenshots để test no forbidden fields; không gửi real customer data vào CI.
+Inject fake contacts and canary tokens across API error paths, logs, events, and screenshots to verify forbidden fields stay absent—never send real customer data into CI.
 
-### 41.3. Registry và policy changes
+### 41.3. Registry and policy updates
 
-Khi classification nâng từ Internal lên Restricted, CI/schema diff phát hiện downstream field profiles cần review. Không để static test cũ hợp thức hóa raw export hiện không còn hợp lệ.
+When a field rises from `Internal` to `Restricted`, CI/schema diffs should flag downstream field profiles for re-review so legacy static tests cannot rubber-stamp newly prohibited raw exports.
 
-### 41.4. Trách nhiệm verification độc lập
+### 41.4. Independent verification accountability
 
-Đối với rủi ro cao, data owner/security verifier review actual evidence; executor không tự sửa ticket + approval policy để qua gate.
+For high-risk work, data owners or security verifiers review real evidence; executors must not edit both ticket states and approval policies to force closure.
 
-### 41.5. Rollback cũng có risk
+### 41.5. Rollbacks carry exposure risk too
 
-Deploy rollback có thể khôi phục raw endpoint hoặc misconfigured logger. Rollback plan phải đánh current classification, data contracts và retained-copy impact, không chỉ khôi phục binary cũ.
+Rolling back a release can restore raw endpoints or verbose loggers. Rollback plans must evaluate current classification, data contracts, and retained-copy effects rather than blindly reverting binaries.
 
-## 42. Evidence standards: thế nào là “đã xử lý”?
+## 42. Evidence standards: what counts as "resolved"?
 
-### 42.1. Bằng chứng đầu vào
+### 42.1. Input evidence
 
-Trusted finding report với sourceRef/version/scope, observed label/ACL/field path, detectionAt, scan capability, policyVersion và evidenceRef. Raw sensitive match chỉ mở trong vault theo thẩm quyền nếu thật cần.
+Trusted finding reports capturing `sourceRef`/version/scope, observed label/ACL/field path, `detectedAt`, scan capability, `policyVersion`, and `evidenceRef`. Raw matches open strictly inside authorized vaults when unavoidable.
 
-### 42.2. Bằng chứng hành động
+### 42.2. Action evidence
 
-ChangeRef, deploymentRef/config diff, approved owner/action, time, environment/tenant scope và rollback reference. PR merge chứng minh change được chấp nhận vào codebase, không phải chạy thành công.
+`changeRef`, `deploymentRef`/config diff, approved owner/action, timestamp, environment/tenant scope, and rollback reference. PR merge proves code acceptance, not live execution.
 
-### 42.3. Bằng chứng kiểm chứng
+### 42.3. Verification evidence
 
-- Source label/ACL/effective permission readback.
-- Actual API/event payload fields so contract.
-- Positive/negative tests và synthetic canaries.
-- Log/APM/vendor sinks khi đúng scope.
-- Retention/deletion/hold decisions và per-copy actual outcomes.
-- Connector/data lineage coverage, unknown recipients.
-- Independent verifier decision and time.
-- Freshness/version controls và post-close recurrence watch.
+- Source label, ACL, and effective permission readbacks.
+- Actual API/event payload fields matched against contracts.
+- Positive/negative test runs and synthetic canaries.
+- Log, APM, and vendor sink inspections within scope.
+- Retention/deletion/hold decisions and per-copy outcomes.
+- Connector/lineage coverage and unknown-recipient accounting.
+- Independent verifier approval and timestamp.
+- Freshness/version controls and post-closure recurrence monitoring.
 
-### 42.4. Chứng cứ không phải một file chứa tất cả raw data
+### 42.4. Evidence is not a file dumping all raw data
 
-Một JSON log với secrets có thể được giữ nhầm trong Jira. Metadata-only artifacts + scoped evidence vault giúp giảm thu thập/chia sẻ; log access/export evidence cũng cần audit.
+JSON logs containing secrets frequently leak inside Jira attachments. Metadata-only artifacts plus scoped evidence vaults minimize duplicate copies, and vault access/exports must be audited.
 
-### 42.5. UNKNOWN không là kết quả hỏng đáng xấu hổ
+### 42.5. UNKNOWN is not a shameful failure
 
-Nếu vendor không cho readback hoặc scanner không nhìn thấy historical exports, báo UNKNOWN và owner/next action. Đó là trung thực về giới hạn hệ thống; không được đổi UNKNOWN thành VERIFIED để đạt KPI.
+If a vendor lacks readbacks or scanners miss historical exports, record `UNKNOWN` alongside an owner and next action. Honest limitation reporting is essential—never rewrite `UNKNOWN` to `VERIFIED` to inflate KPIs.
 
-### 42.6. Quyết định từng copy vẫn phải hợp pháp/vận hành được
+### 42.6. Per-copy decisions must remain lawful and operational
 
-Không ép physical deletion của immutable backup đang hold hoặc làm mất DR availability. Có thể VERIFIED_RESTRICTED/HELD_APPROVED trong phạm vi end-state contract hợp lệ, cùng restore gate và thời điểm review; không gọi “đã xóa vật lý”.
+Do not force physical erasure of held immutable backups or cripple DR availability. Mark `VERIFIED_RESTRICTED`/`HELD_APPROVED` within valid end-state contracts accompanied by restore gates and review dates—never call it "physically deleted."
 
-### 42.7. Evidence stale có thể reopen
+### 42.7. Stale evidence triggers reopening
 
-Một hệ thống đổi label, service serializer, partner, consent/purpose, retention hoặc export quyền sau closure; regression monitoring có thể phát hiện new exposure. Link recurrence và re-triage, không xóa history.
+Labels, serializers, partners, purposes, retention rules, and export grants evolve after closure; regression monitors detect new exposures, linking recurrences and re-triaging without erasing history.
 
-## 43. Chiến lược kiểm thử cho remediation backlog
+## 43. Testing strategy for remediation backlogs
 
-Không nên chỉ test UI hiển thị trạng thái Closed. Cần kiểm tra **nền tảng ingest, policy, state machine, access, evidence, metrics và lifecycle**, kể cả khi scanner, vendor hoặc backup đang lỗi.
+Never test only whether the UI renders a Closed badge. Validate **ingest, policies, state machines, access controls, evidence handling, metrics, and lifecycles**, including scanner, vendor, and backup failure modes.
 
 ### 43.1. Unit tests
 
-- Risk/priority classifier dùng taxonomy/rules đúng phiên bản.
-- Finding dedup không mất exposure episodes và parent/child scope.
-- Age/time-to-triage/overdue theo clock definition.
-- Reopen giữ original firstSeenAt, exception không tự reset SLA.
-- Blocked time vẫn được báo trong total exposure.
-- SourceFixDeployed không tự đủ để Verified.
-- Copy PENDING, FAILED, UNKNOWN chặn claim hoàn tất khi required.
-- HELD được tách khỏi disposed và kiểm restore gate.
-- Independent reviewer khi high-risk.
-- False-positive, duplicate và risk-acceptance closure semantics riêng.
-- Null dueAt là review gap, không on-time.
-- Unknown connector trạng thái không báo zero findings.
-- Priority floor cho public Restricted/active credential.
-- Audit event history có controlled reason code, không raw data.
-- Zero population = N/A chứ không đạt 100%.
+- Risk/priority classifiers use exact versioned taxonomies and rules.
+- Finding deduplication preserves exposure episodes and parent/child scope.
+- Age, time-to-triage, and overdue logic follow clock definitions.
+- Reopens retain original `firstSeenAt`; exceptions do not reset SLA clocks.
+- Blocked durations continue counting toward total exposure.
+- `sourceFixDeployed` alone is insufficient for Verified closure.
+- `PENDING`, `FAILED`, and `UNKNOWN` copies block closure when required.
+- `HELD` stays distinct from disposed and requires restore-gate verification.
+- Independent verification is enforced for high-risk items.
+- Distinct closure semantics for false positives, duplicates, and accepted risks.
+- Null `dueAt` surfaces as a review gap rather than "on time."
+- Unknown connector states never report zero findings.
+- Priority floors trigger for public Restricted items and active credentials.
+- Audit event histories use bounded reason codes with zero raw data.
+- Zero population yields `N/A`, not 100%.
 
-### 43.2. Java/JUnit: test closure policy
+### 43.2. Java/JUnit: testing closure policy
 
-Giả định các records/enums ở mục 38 được khai báo trong cùng module/test source tương thích Java. Test dùng synthetic refs, không dùng production data.
+Assume the Section 38 records/enums reside in a compatible Java module/test source. Tests use synthetic refs, never production data.
 
 ~~~java
 import java.util.List;
@@ -1948,438 +1948,438 @@ public class RemediationClosurePolicyTest {
 }
 ~~~
 
-### 43.3. Giới hạn của unit test
+### 43.3. Unit test limitations
 
-Các booleans đã được set bằng tay nên tests chỉ kiểm **closure decision logic**. Production phải xây trusted adapters trả evidence thật, enforce tenant, hold/end-state contract, transaction, copy membership và independent review. Kết quả code mẫu không chứng minh privacy compliance.
+Booleans are supplied manually, so these tests validate only **closure decision logic**. Production needs trusted adapters fetching real evidence, enforcing tenant boundaries, hold/end-state contracts, transactions, copy membership, and independent reviews. Sample code never demonstrates regulatory compliance.
 
 ### 43.4. Integration tests
 
-- Scanner/ITSM ingest idempotent khi retry và out-of-order.
-- Canonical identity, merge/split/reopen history.
-- IAM/resource/tenant permission đối với ticket và evidence lookup.
-- Source label/ACL/config readback từ provider thực hoặc sandbox đủ fidelity.
-- API/event/logging/CI synthetic regression paths.
-- Parent–child dependency graph, cycle handling và blocked tasks.
-- Vendor accepted vs actual verified response.
-- Retention/hold transition và immutable backup restoration.
-- Event outbox transaction, audit append và idempotent status update.
+- Idempotent scanner/ITSM ingest under retries and out-of-order delivery.
+- Canonical identities and merge/split/reopen histories.
+- IAM/resource/tenant access checks for tickets and evidence lookups.
+- Source label/ACL/config readbacks from live providers or high-fidelity sandboxes.
+- Synthetic regression paths across APIs, events, logs, and CI.
+- Parent–child dependency graphs, cycle detection, and blocked tasks.
+- Vendor accepted vs actual verified states.
+- Retention/hold transitions and immutable backup restoration.
+- Outbox transactions, audit appends, and idempotent status updates.
 
 ### 43.5. End-to-end scenario
 
-Một Restricted synthetic object được public để test trong sandbox được duyệt; detector tìm → incident route → ticket → owner → contain → verify effective access → source root cause fix → lineage copies → outcomes → independent verifier → close → simulate recurrence. Test không dùng real personal data hoặc publish test object public ngoài kiểm soát.
+Expose a Restricted synthetic object inside an approved sandbox; verify detector discovery -> incident routing -> ticket -> owner -> containment -> effective access check -> root-cause fix -> copy lineage -> per-copy outcomes -> independent verification -> closure -> simulated recurrence. Never use real personal data or publish test objects uncontrollably.
 
-## 44. Ma trận kiểm thử Remediation backlog
+## 44. Remediation backlog test matrix
 
-| Test case | Kết quả cần kiểm |
+| Test case | Expected behavior to verify |
 |---|---|
-| Detector báo event nhưng chưa verify | DETECTED/TRIAGE, không fixed |
-| Scanner gửi lại cùng eventRef | Ingest idempotent |
-| Scanner mất pagination | PARTIAL/coverage gap |
-| Scanner 403 | Unknown connector và owner |
-| Source không có owner | Escalation, không auto close |
-| Finding chứa raw token trong title | Reject/sanitize; no leak |
-| Label UNKNOWN trên sensitive source | Conservative review |
-| ML confidence thấp với public sensitive asset | High-impact review/containment |
-| False-positive confirmed | Evidence + FALSE_POSITIVE_CLOSED |
-| Duplicate same root cause | CanonicalRef liên kết |
-| Two physical copies differ in hold | Child scope riêng |
-| Parent has unresolved child | Parent chưa Verified |
-| Ticket split thành nhiều child | Preserve risk/flow history |
-| Ticket merge làm count giảm | Report adjustment |
-| Reopen từ Verified | Original firstSeen giữ nguyên |
-| Reopened issue bị tạo mới để reset due | Governance finding |
+| Detector emits event before verification | `DETECTED`/`TRIAGE`, not fixed |
+| Scanner resends identical `eventRef` | Idempotent ingest |
+| Scanner hits truncated pagination | `PARTIAL` / coverage gap |
+| Scanner gets 403 | Unknown connector + owner |
+| Source lacks an owner | Escalation, never auto-closed |
+| Finding includes raw token in title | Rejected/sanitized; no leak |
+| Label `UNKNOWN` on sensitive source | Conservative review |
+| Low ML confidence on public sensitive asset | High-impact review/containment |
+| Confirmed false positive | Evidence + `FALSE_POSITIVE_CLOSED` |
+| Duplicate with same root cause | Linked via `canonicalRef` |
+| Two physical copies differ in hold state | Separate child scopes |
+| Parent has unresolved child | Parent cannot reach Verified |
+| Ticket split into multiple children | Preserves risk/flow history |
+| Ticket merge reduces raw count | Reports flow adjustment |
+| Reopened from Verified | Preserves original `firstSeen` |
+| Reopened issue recreated as new to reset due date | Governance finding |
 | Critical public object | Incident escalation |
-| Active credential leak | Rotation/response path |
-| High-risk ticket thiếu assignee | Owner escalation |
-| Blocked vendor ticket overdue | Sponsor + aged exposure |
+| Active credential leak | Rotation/response workflow |
+| High-risk ticket missing assignee | Owner escalation |
+| Blocked vendor ticket overdue | Sponsor escalation + aged exposure |
 | Medium task blocks Critical fix | Dependency priority override |
-| Dependency cycle A↔B | Validation fail/escalation |
-| Fixed source commit not deployed | Not ready for verification |
-| Deployed fix but negative test fails | Reopen/keep active |
-| UI masked phone, API raw | Finding active |
+| Dependency cycle A <-> B | Validation failure / escalation |
+| Source fix committed but not deployed | Not ready for verification |
+| Fix deployed but negative test fails | Reopen / keep active |
+| UI masks phone, API sends raw | Finding stays active |
 | GraphQL nested raw field accessible | ABAC/control failure |
-| Support READ_MASKED can EXPORT_RAW | Action authorization finding |
-| SQL projection SELECT * | Minimization review |
+| Support `READ_MASKED` can run `EXPORT_RAW` | Action authorization finding |
+| SQL projection uses `SELECT *` | Minimization review |
 | Event producer emits whole entity | Payload over-sharing finding |
-| Kafka DLQ retains old raw payload | Copy disposition unresolved |
-| Partner accepted deletion only | PENDING, not Verified |
-| Partner nonresponse | UNKNOWN, owner follow-up |
-| Source row deleted, Redis still has data | Partial progress |
-| Backup held lawfully | HELD + scope/restore check |
-| Hold expires and no disposition scheduled | New lifecycle finding |
-| Restore resurrects tombstoned record | Gate fail/incident |
-| Data correction source only | Downstream propagation pending |
-| API logging fixed, APM body still captured | Finding active |
-| Synthetic canary in gateway logs | High-risk regression |
-| Secret removed from HEAD, still git history | Copy cleanup pending |
-| CI screenshot contains personal record | Test-data leak finding |
+| Kafka DLQ retains old raw payload | Unresolved copy disposition |
+| Partner only accepted deletion | `PENDING`, not Verified |
+| Partner non-responsive | `UNKNOWN`, owner follow-up |
+| Source row deleted, Redis retains value | Partial progress only |
+| Lawfully held backup | `HELD` + scope/restore gate |
+| Hold expires without scheduled disposition | New lifecycle finding |
+| Restore resurrects tombstoned record | Gate failure / incident |
+| Data correction applied at source only | Downstream propagation pending |
+| API logging fixed, APM still captures body | Finding stays active |
+| Synthetic canary appears in gateway logs | High-risk regression |
+| Secret removed from HEAD, present in Git history | Copy cleanup pending |
+| CI screenshot displays personal record | Test-data leak finding |
 | AI provider receives raw support note | Purpose/recipient review |
-| RAG chunk loses source ACL | Classification/authorization issue |
-| Reviewer equals executor for high risk | Reject Verified closure |
-| Low-risk independent verifier optional per policy | Allowed if policy permits |
-| Current policy version unknown | Cannot verified close |
-| Current evidence stale | Reverify |
-| Source fix deployed but inventory incomplete | Cannot universal close |
-| Copy inventory empty though lineage points to export | Unknown, not success |
-| Copy HELD treated as deleted | Metric/control fail |
-| Risk accepted marked as Fixed | False reporting |
-| Risk exception has no expiry | Policy violation |
-| Exception expires | Reopen/review trigger |
-| Ticket dueAt null with rule required | Governance gap |
-| SLA clock pauses while exposure still active | Report total age |
-| Business-day vs elapsed-hour deadline | Correct calendar calculation |
-| Critical task marked Low for queue | Priority review |
-| Score weights change without version | Incomparable trend |
-| 100 Low closed, 1 Critical open | Risk-tier reporting |
-| Backlog decreases when detector stops | Monitoring coverage alert |
-| Inflow grows after connector addition | Annotate discovery change |
-| Parent/child double count risk exposure | Canonical risk adjustment |
-| Auditor can modify ticket evidence | Access violation |
-| Cross-tenant ticketRef lookup | Denied |
-| Export user has read-only dashboard role | Denied without export right |
-| Ticket history overwritten | Audit integrity fail |
-| Alert posts raw match in chat | Evidence spill |
-| Evidence signed URL never expires | Authorization concern |
-| Vendor report Accepted, old export unknown | No universal erase claim |
-| Source deleted but topic replay restores it | Restore/replay gate failure |
-| Manual classification correction with approval | Label readback + downstream |
-| Public link revoked, downloaded CSV persists | Copy lifecycle open |
-| Compensating control deployed but root cause remains | Residual risk tracked |
-| Verified negative tests but legitimate feature broken | Positive/Availability tests fail |
-| Missing metrics time series | N/A/health alert, not zero risk |
-| Zero issues but discovery unreachable | Unknown coverage |
-| False-positive rate jumps after detector upgrade | QA and rule review |
-| SLO green after moving due date without approval | SLA history violation |
-| High-risk issue age 0 because reopened | Original age preserved |
-| Closure for one tenant accidentally applied to all | Tenant scope failure |
-| External provider no delete API | Limitations/approval follow-up |
-| DR shared key destroyed to close finding | Availability risk, not acceptable |
-| Remediation completed but required audit missing | Closure evidence gap |
-| New schema version revives raw field | Regression and recurrence |
-| Corrected output label but consumer still stores raw | Downstream child unresolved |
-| Time-to-contain short, time-to-verify long | Separate measured stages |
-| Ticket create leaks customer email via ID | Minimize identifier |
-| Latest scanner has blank findings due to outage | Source health must prevent clean claim |
-| Production policy forbids deletion under hold | Hold-aware disposition; no destructive action |
+| RAG chunk drops source ACL | Classification/authorization issue |
+| Verifier equals executor for high risk | Reject Verified closure |
+| Low-risk independent verifier optional per policy | Permitted if policy allows |
+| Current policy version unknown | Block Verified closure |
+| Current evidence stale | Require re-verification |
+| Source fix deployed with incomplete copy inventory | Block universal closure |
+| Copy inventory empty despite export lineage | `UNKNOWN`, not success |
+| `HELD` copy treated as deleted | Metric/control failure |
+| Risk accepted counted as Fixed | Misreporting flagged |
+| Risk exception lacks expiry | Policy violation |
+| Exception expires | Triggers reopen/review |
+| Ticket `dueAt` null where rule requires it | Governance gap |
+| SLA clock paused during active exposure | Still reports total age |
+| Business-day vs elapsed-hour deadline | Accurate calendar calculation |
+| Critical task downgraded to Low to game queue | Priority review |
+| Score weights changed without versioning | Incomparable trend flagged |
+| 100 Low closed, 1 Critical open | Risk-tier reporting surfaces risk |
+| Backlog drops when detector stops | Monitoring coverage alert |
+| Inflow rises after new connector added | Annotated discovery shift |
+| Parent/child double-counts risk exposure | Canonical risk adjustment |
+| Auditor can alter ticket evidence | Access violation |
+| Cross-tenant `ticketRef` lookup | Denied |
+| Read-only dashboard user attempts raw export | Denied without export grant |
+| Ticket history overwritten | Audit integrity failure |
+| Alert posts raw match to chat | Evidence spill |
+| Evidence signed URL never expires | Authorization flaw |
+| Vendor reports Accepted; old exports unknown | No universal erasure claim |
+| Source deleted, topic replay restores it | Restore/replay gate failure |
+| Manual classification fix with approval | Label readback + downstream checks |
+| Public link revoked; downloaded CSV persists | Copy lifecycle stays open |
+| Compensating control deployed, root cause remains | Residual risk tracked |
+| Negative tests pass, legitimate flow breaks | Positive/Availability tests fail |
+| Missing metrics time series | `N/A` / health alert, not zero risk |
+| Zero issues while discovery unreachable | Unknown coverage |
+| False-positive rate spikes post-detector upgrade | QA and rule review |
+| SLO green after moving due date unapproved | SLA history violation |
+| High-risk issue age shows 0 after reopen | Original age preserved |
+| Single-tenant closure accidentally clears all | Tenant scope failure |
+| External provider lacks delete API | Document limits / approval follow-up |
+| Shared DR key destroyed to close finding | Unacceptable Availability risk |
+| Remediation done without required audit | Closure evidence gap |
+| New schema version reintroduces raw field | Regression and recurrence |
+| Output label fixed, consumer still stores raw | Downstream child unresolved |
+| Short time-to-contain, long time-to-verify | Stages measured separately |
+| Ticket creation leaks customer email via ID | Minimize identifiers |
+| Latest scanner reports blank due to outage | Source health blocks clean claim |
+| Production policy forbids deletion under hold | Hold-aware disposition; no destruction |
 
-### 44.1. Test objective cần gắn end-state
+### 44.1. Tie test assertions to end-state reality
 
-Không chỉ assert state=VERIFIED_CLOSED, phải kiểm observable source/control/copies theo scope và đúng principal. Nếu backend bị 403, test phải FAIL/UNKNOWN, không coi absence of data là evidence.
+Assert not only `state=VERIFIED_CLOSED`, but also observable source, control, and copy states per principal and scope. If the backend returns 403, the test must report `FAIL`/`UNKNOWN`, never treating absent output as proof.
 
-### 44.2. Test với synthetic fixtures
+### 44.2. Use synthetic test fixtures
 
-Dùng synthetic contact, fake JWT-like canaries, reserved domains, dummy tenants và isolated object buckets; không copy production secrets/PII vào CI report.
+Use synthetic contacts, harmless JWT-like canaries, reserved domains, dummy tenants, and isolated buckets—never copy production secrets or PII into CI reports.
 
-### 44.3. Test SLA và risk metrics bằng events lịch sử
+### 44.3. Validate SLA and risk metrics using historical events
 
-Một ticket close/reopen/close, bị merge rồi split, hoặc đổi priority phải cho kết quả nhất quán theo metric contract. Không dùng current-state-only query cho trend history rồi suy sai.
+Tickets closed/reopened/closed, merged then split, or reprioritized must produce consistent metrics per the contract. Never extrapolate historical trends from current-state-only queries.
 
-## 45. Runbook khi gặp backlog item Critical hoặc Active leak
+## 45. Runbook for Critical backlog items or Active leaks
 
-### 45.1. Tín hiệu kích hoạt
+### 45.1. Triggering signals
 
-Một DLP rule phát hiện raw recipientPhone trong public file export, hoặc CI canary phát hiện active bearer token trong API gateway logs. Remediation backlog phải phối hợp incident, không chờ weekly triage.
+A DLP rule flags raw `recipientPhone` in a public export file, or a CI canary catches an active bearer token in API gateway logs. Coordinate with incident response immediately rather than waiting for weekly triage.
 
-### 45.2. Các bước thực hiện
+### 45.2. Execution steps
 
-1. **Validate source signal:** detectorRef, observedAt, affected source/copy/operation, classification, confidence, exposure path và limitation.
-2. **Mở incident theo policy:** ưu tiên on-call/security/data owner, ghi incidentRef. Không paste raw secret/PII vào ticket.
-3. **Contain trong quyền:** revoke public link/disable wrong endpoint/stop raw log capture theo approved response; không tự thực hiện destructive action vượt authority.
-4. **Bảo vệ credentials nếu liên quan:** xác định issuer và authority rotate/revoke token, không thử publish token trong diagnostic log.
-5. **Tạo remediation parent:** root cause, affected scope, owner, severity, required outcome và dependencies.
-6. **Tạo child copies:** cache, logs/APM, event/DLQ, warehouse, exports, backup, partner/AI provider, local/CI artifacts.
-7. **Xem obligations:** purpose, data class, retention, legal hold, vendor contract và current deletion policy; data owner/records reviewer tham gia.
-8. **Sửa nguồn:** DTO projection, ABAC, masking, DLP, secret management, logging sanitizer, IAM hoặc schema validation tùy nguyên nhân.
-9. **Deploy kiểm soát:** staged changes, verify access/output với negative và positive tests, current version và rollback gate.
-10. **Reconcile copies:** với mỗi candidate, chứng minh membership/authority, xử lý appropriate disposition/restriction/hold và ghi outcomes.
-11. **Evidence:** source readback, timeline, affected recipients, test cases, policyVersion, proof/limitations theo từng scope.
-12. **Independent verification:** reviewer được ủy quyền kiểm next-state, không chỉ tin executor/commit.
-13. **Close đúng scope:** nếu còn Pending/Unknown, ghi rõ residual risk và tiếp tục workflow; không tuyên bố universal erase.
-14. **Postmortem/recurrence:** tìm upstream control gap, detector blind spot, missing CI test và alert/sourcing failure; update guardrails.
+1. **Validate source signal:** Check `detectorRef`, `observedAt`, affected source/copy/operation, classification, confidence, exposure path, and limitations.
+2. **Open incident per policy:** Notify on-call, security, and data owner; log `incidentRef`. Keep raw secrets/PII out of tickets.
+3. **Authorized containment:** Revoke public links, disable broken endpoints, or halt raw log capture under approved procedures—never execute destructive actions beyond authority.
+4. **Protect credentials if involved:** Identify issuer and rotate/revoke tokens without printing them in diagnostic logs.
+5. **Create parent remediation:** Document root cause, affected scope, owner, severity, required end state, and dependencies.
+6. **Create child copies:** Caches, logs/APM, events/DLQs, warehouses, exports, backups, partners/AI providers, local/CI artifacts.
+7. **Review obligations:** Purpose, data class, retention, legal holds, vendor contracts, and active deletion policies with data owners and records reviewers.
+8. **Fix source:** Update DTO projections, ABAC, masking, DLP, secret management, log sanitizers, IAM, or schema validators as appropriate.
+9. **Controlled deployment:** Roll out in stages; validate access/outputs with positive and negative tests, live versions, and rollback gates.
+10. **Reconcile copies:** For each candidate copy, confirm membership and authority, apply appropriate disposition/restriction/hold, and record outcomes.
+11. **Collect evidence:** Source readbacks, timelines, affected recipients, test results, `policyVersion`, and scoped proof/limitations.
+12. **Independent verification:** Authorized reviewer checks next state directly rather than trusting executors or commits alone.
+13. **Close strictly in scope:** Where `Pending`/`Unknown` items remain, log residual risk and continue tracking instead of declaring universal erasure.
+14. **Postmortem and recurrence:** Identify upstream control gaps, detector blind spots, missing CI tests, and alert/sourcing failures; update guardrails.
 
-### 45.3. Containment không được phá Integrity/Availability
+### 45.3. Containment must preserve Integrity and Availability
 
-Ví dụ không tự xóa backup vault/key để “cắt leak” nếu phá recovery hoặc hold. Có thể dùng IAM isolation, disable sharing, rotate scoped credentials hoặc suspend exporter theo approved incident plan.
+Never delete backup vaults or KMS keys to "stop a leak" if doing so breaks recovery or violates holds. Use IAM isolation, disable sharing, rotate scoped credentials, or suspend exporters per incident plans.
 
-### 45.4. Bằng chứng về không bị truy cập có giới hạn
+### 45.4. Understand limits on "no access observed" evidence
 
-Access logs thiếu coverage/sampling không chứng minh chưa có external download. Ghi exact periods, sources, audit health và unknown. Một negative access test sau containment không cho biết historical copies.
+Access logs with missing coverage or sampling do not prove zero external downloads occurred. Document exact time ranges, sources, audit health, and unknowns. Post-containment negative access tests say nothing about prior historical copies.
 
-### 45.5. Khác biệt giữa incident closure và remediation closure
+### 45.5. Distinguish incident closure from remediation closure
 
-Incident có thể được ổn định sau containment, trong khi durable fix, third-party cleanup và audit/disposition tiếp tục ở backlog. Liên kết hai lịch sử và không đồng nhất ngày đóng.
+An incident may stabilize after containment while durable code fixes, vendor cleanups, and copy dispositions continue in the backlog. Cross-link both histories without conflating their closure dates.
 
-## 46. Case study: giao hàng, 42 tồn đọng và một vấn đề nghiêm trọng bị che
+## 46. Case study: delivery platform, 42 backlog items, and a masked critical issue
 
-### 46.1. Kiến trúc giả lập
+### 46.1. Hypothetical architecture
 
-Order Service (Spring Boot), Delivery Service, API Gateway, PostgreSQL, Redis, Kafka, Data Warehouse, Support SaaS, Partner Gateway, APM, backup vault, CI runners và RAG chatbot.
+Order Service (Spring Boot), Delivery Service, API Gateway, PostgreSQL, Redis, Kafka, Data Warehouse, Support SaaS, Partner Gateway, APM, backup vault, CI runners, and a RAG chatbot.
 
-Các fields: orderRef/status/estimatedDeliveryAt thuộc profile vận hành; recipientPhone/address là Confidential; paymentCredentialRef Restricted; supportNote Unknown unstructured; raw API tokens là secrets. Nhãn minh họa, không phải phân loại có giá trị pháp lý chung.
+Fields: `orderRef`/`status`/`estimatedDeliveryAt` belong to an operational profile; `recipientPhone`/address are `Confidential`; `paymentCredentialRef` is `Restricted`; `supportNote` is `Unknown` unstructured text; raw API tokens are secrets. Labels are illustrative only.
 
 ### 46.2. Baseline backlog
 
-Tại snapshot T, dashboard ghi 42 active findings từ 10 sources, gồm:
+At snapshot T, the dashboard reports 42 active findings across 10 sources:
 
-| Category | Số active | Risk tier/ghi chú |
-|---|---:|---|
-| Missing/stale labels | 14 | Phần lớn Low/Medium |
+| Category | Active count | Risk tier / notes |
+|---|---|---|
+| Missing/stale labels | 14 | Mostly Low/Medium |
 | Overbroad sharing/ABAC | 8 | 2 High |
 | Logging/telemetry | 5 | 1 Critical suspected |
 | Retention/deletion copies | 7 | 3 High |
 | Test/CI/raw exports | 4 | 1 High |
 | AI/RAG purpose/label | 2 | 1 High |
 | Connector/coverage gap | 2 | Unknown risk |
-| **Tổng** | **42** | Scanned/known scope |
+| **Total** | **42** | Scanned/known scope |
 
-Trong 2 connector gaps, một SaaS app bị 403 và một file-share scanner bỏ pagination, vì vậy 42 **không là toàn bộ vấn đề có thể tồn tại**.
+Among the 2 connector gaps, one SaaS app returns 403 and a file-share scanner drops pagination, meaning 42 is **not the full universe of existing issues**.
 
-### 46.3. Một public Restricted object không biến mất khi tỷ lệ chung tốt
+### 46.3. A public Restricted object is not offset by good overall averages
 
-Một object export chứa recipientPhone/addresses nằm public. Dù 28/42 tickets chỉ là missing labels, finding này cần incident priority theo policy. Team khẩn chặn public read, nhưng vẫn phải review old signed links, CDN cache, logs và downloaded files.
+An exported object holding `recipientPhone` and addresses sits publicly readable. Even though 28/42 items are minor labeling gaps, policy assigns this item incident priority. The team blocks public read promptly while reviewing old signed links, CDN caches, logs, and downloaded files.
 
 ### 46.4. Parent–child remediation plan
 
-Parent **RMD-CASE-001** yêu cầu ngăn API/event over-share và xử lý ảnh hưởng. Children:
+Parent **RMD-CASE-001** addresses stopping API/event over-sharing and resolving downstream impacts. Children:
 
-| Child | Responsible role | Bằng chứng/tiến độ |
+| Child | Responsible role | Evidence / progress |
 |---|---|---|
-| Bỏ rawPhone khỏi OrderStatusView | Application owner | Deployed, API tests pass |
-| Xác minh ABAC raw reveal/export | Security/app owner | Negative tests pending |
-| Kafka v1 DLQ cleanup | Messaging owner | Pending, retention review |
-| Redis cache old values | Cache owner | Invalidation verified within scope |
+| Remove `rawPhone` from `OrderStatusView` | Application owner | Deployed; API tests pass |
+| Verify ABAC raw reveal/export | Security/app owner | Negative tests pending |
+| Kafka v1 DLQ cleanup | Messaging owner | Pending; retention review |
+| Old Redis cache values | Cache owner | Invalidation verified within scope |
 | Warehouse BI extract | Analytics owner | Copy membership unresolved |
-| SaaS partner export | Partner sponsor | Vendor ticket acknowledged, unknown deletion |
-| APM raw logs | Observability owner | Source capture stopped, old copies review |
-| Backup restored dataset | Infra/records owner | Held under schedule, restore gate planned |
+| SaaS partner export | Partner sponsor | Vendor ticket acknowledged; deletion unknown |
+| APM raw logs | Observability owner | Source capture stopped; old copies under review |
+| Backup restored dataset | Infra/records owner | Held under schedule; restore gate planned |
 
-### 46.5. Vì sao chưa thể đóng Verified
+### 46.5. Why it cannot yet close as Verified
 
-Source DTO deployed không xử lý DLQ/warehouse/partner. Một child “source fix verified” có thể được đóng đúng scope, parent vẫn active với dependencies. Nếu có legitimate hold trên backup, ghi HELD và điều kiện restore; không gọi đã xóa.
+Deploying the source DTO does not remediate DLQs, warehouses, or partners. The "source fix verified" child can close within its narrow scope while the parent remains active on remaining dependencies. Legitimately held backups stay marked `HELD` with restore gates—never reported as deleted.
 
-### 46.6. Flow tuần minh họa
+### 46.6. Illustrative weekly flow
 
-Đầu tuần \(B_0=42\). Trong tuần có 12 findings confirmed mới, 3 reopens, 9 verified closures, 4 false-positive closures và 2 duplicate exits có evidence, không split/merge transfers. Theo định nghĩa ở mục 29:
+Start of week \(B_0=42\). During the week: 12 newly confirmed findings, 3 reopens, 9 verified closures, 4 false-positive closures, and 2 evidenced duplicate exits, with zero split/merge transfers. Applying Section 29:
 
 \[
 B_1=42+12+3-9-4-2=42
 \]
 
-Backlog cuối tuần vẫn 42, **nhưng đã xử lý thực sự 9** và discovery tăng 12. Sẽ sai nếu chỉ nhìn “không giảm”. Cần theo dõi high-risk aging, confirmed inflow, quality, residual risk và new source coverage.
+Ending backlog remains 42, **yet 9 issues were genuinely fixed** and discovery added 12. Judging performance by "backlog didn't shrink" alone misses high-risk aging, confirmed inflow, verification quality, residual risk, and newly instrumented sources.
 
-### 46.7. Risk accepted không gộp vào fixed
+### 46.7. Never merge accepted risk into fixed counts
 
-Một partner không thể xóa bản cũ lập tức, data owner/security/records authority có thể xem quyết định và compensating control theo obligations. Nếu có approved time-bound exception, ghi riêng residual-risk portfolio; không cộng như một verified fix.
+Where a partner cannot purge legacy copies immediately, data owner, security, and records authorities evaluate decisions and compensating controls against obligations. Time-bound approved exceptions move to the residual-risk portfolio rather than counting as verified fixes.
 
-### 46.8. Kiểm chứng sau triển khai
+### 46.8. Post-deployment verification
 
-Positive delivery status vẫn hoạt động, negative cross-tenant/raw-export tests pass, synthetic phone không vào HTTP response/events/logs, Redis key đúng scope, restore không re-serve deleted synthetic records, external copies còn Pending/Unknown được ghi nhận.
+Positive delivery-status flows continue functioning, cross-tenant and raw-export negative tests pass, synthetic phones stay absent from HTTP responses/events/logs, Redis keys remain scoped, restores block re-serving deleted synthetic records, and external copies remain explicitly logged as `Pending`/`Unknown`.
 
-### 46.9. Báo cáo đúng
+### 46.9. Accurate reporting
 
-“Trong 10 nguồn đã kết nối, backlog active 42, 9 verified fixes trong tuần, còn 1 public exposure đã contain nhưng chưa xong copy disposition; 2 sources chưa hoàn thành scan, provider copies Pending/Unknown.” Không viết “42 issues open nhưng không còn nguy cơ” hoặc “mọi PII đã được xóa”.
+"Across 10 connected sources: 42 active backlog items, 9 verified fixes this week, 1 public exposure contained with copy disposition ongoing; 2 sources have incomplete scans, and provider copies remain Pending/Unknown." Never report "42 open issues with zero remaining risk" or "all PII deleted."
 
-## 47. Bài tập tình huống dành cho người học
+## 47. Learner scenario exercises
 
-### A. Ticket Closed sau PR merged
+### A. Ticket closed after PR merge
 
-**Hỏi:** Đã Verified chưa?
+**Question:** Is it Verified?
 
-**Gợi ý:** Chưa nếu chưa có deployed runtime readback và acceptance tests, copied data chưa giải quyết. State READY_FOR_VERIFICATION phù hợp hơn.
+**Guidance:** No—not without live runtime readbacks, acceptance tests, and copy remediation. `READY_FOR_VERIFICATION` is appropriate.
 
-### B. High-risk issue BLOCKED bởi vendor 20 ngày
+### B. High-risk issue BLOCKED by vendor for 20 days
 
-**Hỏi:** Có dừng aging?
+**Question:** Does aging stop?
 
-**Gợi ý:** Total exposure age vẫn tăng; track blocked days và sponsor escalation, containment/exception theo quyền.
+**Guidance:** Total exposure age keeps growing; track blocked days separately alongside sponsor escalation, containment, and authorized exceptions.
 
-### C. Source field Restricted được đổi nhãn Public
+### C. Restricted source field relabeled as Public
 
-**Hỏi:** Có thể tính là remediation?
+**Question:** Does this count as remediation?
 
-**Gợi ý:** Chỉ khi classification/declassification authority và transformation evidence hợp lệ; không hạ nhãn để KPI đẹp.
+**Guidance:** Only with valid classification/declassification authority and documented transformation evidence; never downgrade labels merely to improve KPIs.
 
-### D. Một lỗi logging tạo 2.000 alerts
+### D. One logging bug emits 2,000 alerts
 
-**Hỏi:** Cần 2.000 tickets không?
+**Question:** Should we create 2,000 tickets?
 
-**Gợi ý:** Canonical root-cause parent + copied data scope/occurrences; không bỏ historical copies khi dedupe.
+**Guidance:** Open one canonical root-cause parent tracking copy scopes and occurrences; never discard historical copies during deduplication.
 
-### E. Không có ticket mới vì scanner bị 403
+### E. Zero new tickets because scanner hit 403
 
-**Hỏi:** Dashboard xanh hơn có ý nghĩa?
+**Question:** Does a greener dashboard mean lower risk?
 
-**Gợi ý:** Không. Monitoring coverage unknown, connector finding và không báo zero risk.
+**Guidance:** No. Coverage is unknown; log a connector gap finding and never report zero risk.
 
-### F. Vendor gửi email “đã nhận yêu cầu xóa”
+### F. Vendor emails "deletion request received"
 
-**Hỏi:** Đặt copy status gì?
+**Question:** Which copy status applies?
 
-**Gợi ý:** Pending/Recipient-reported; verified cần actual evidence theo scope/policy.
+**Guidance:** `Pending`/`Recipient-reported`; Verified requires concrete evidence within policy scope.
 
-### G. Backup đang hold hợp lệ
+### G. Backup under valid legal hold
 
-**Hỏi:** Có xóa để parent closed không?
+**Question:** Delete it anyway to close the parent?
 
-**Gợi ý:** Không. Hold-scoped disposition, access restrictions và restore/tombstone gate; report held, không disposed.
+**Guidance:** No. Apply hold-scoped disposition, access restrictions, and restore/tombstone gates; report as `HELD`, not disposed.
 
-### H. Developer sửa API mask rawPhone bằng CSS
+### H. Developer masks rawPhone using CSS
 
-**Hỏi:** Acceptance test nào fail?
+**Question:** Which acceptance test fails?
 
-**Gợi ý:** Actual network response vẫn raw; negative field-contract test và backend authorization phải fail.
+**Guidance:** Live network responses still return raw values; negative field-contract tests and backend authorization must fail.
 
-### I. Backlog giảm 50% sau merge tickets
+### I. Backlog drops 50% after merging tickets
 
-**Hỏi:** Có phải team đã giảm exposure 50%?
+**Question:** Did the team cut exposure by 50%?
 
-**Gợi ý:** Không. Identity/split/merge adjustments, canonical risk/flow và actual verified outflow.
+**Guidance:** No. Account for identity/split/merge adjustments, canonical risk/flow, and verified outflows.
 
-### J. One High finding chặn bởi Medium dependency
+### J. High finding blocked by a Medium dependency
 
-**Hỏi:** Thứ tự xử lý?
+**Question:** How should work be ordered?
 
-**Gợi ý:** Priority có thể nâng task Medium nằm critical path; severity của task Medium không phải đổi thành Critical giả.
+**Guidance:** Elevate the execution priority of the critical-path Medium task without artificially changing its severity to Critical.
 
-### K. Support agent có quyền xem dashboard nhưng tải CSV raw evidence
+### K. Support agent with dashboard access downloads raw evidence CSV
 
-**Hỏi:** Thiếu gì?
+**Question:** What control is missing?
 
-**Gợi ý:** Export action/tenant/purpose ABAC và evidence vault; dashboard read không tự cho export.
+**Guidance:** Action/tenant/purpose ABAC for exports and restricted evidence vaults; dashboard read never grants raw export.
 
-### L. Old Kafka event bị replay sau deletion
+### L. Old Kafka event replayed after deletion
 
-**Hỏi:** Parent task đã source-delete có đóng được không?
+**Question:** Can the source-delete parent close?
 
-**Gợi ý:** Không nếu old event materializes deleted data; current tombstone/restore gate và copy handling.
+**Guidance:** Not if old events re-materialize deleted records; enforce tombstone/restore gates and copy reconciliation first.
 
-### M. ML detector báo false-positive nhiều hơn sau upgrade
+### M. ML detector raises more false positives after upgrade
 
-**Hỏi:** Backlog tăng có là rủi ro tăng?
+**Question:** Does higher backlog mean higher risk?
 
-**Gợi ý:** Cần detector precision/recall và scan coverage/version context; chưa kết luận cho tới khi triage.
+**Guidance:** Evaluate detector precision/recall, scan coverage, and versions before drawing conclusions during triage.
 
-### N. Exception hết hạn nhưng ticket vẫn marked accepted
+### N. Exception expires while ticket stays marked accepted
 
-**Hỏi:** Workflow?
+**Question:** What workflow triggers?
 
-**Gợi ý:** Trigger re-review/reopen theo policy, giữ original history và owner/next action.
+**Guidance:** Trigger policy-driven re-review/reopening while retaining original history, owners, and next actions.
 
-### O. Một ticket đã Verified nhưng 404 error path vẫn trả raw exception
+### O. Verified ticket still leaks raw exception on 404 path
 
-**Hỏi:** Hành động?
+**Question:** What action is needed?
 
-**Gợi ý:** Reopen/regression finding, bổ sung negative error-path tests và logs/APM copy review.
+**Guidance:** Reopen as a regression finding, add negative error-path tests, and inspect logs/APM copies.
 
-### P. High-risk ticket không có dueAt
+### P. High-risk ticket lacks a dueAt
 
-**Hỏi:** Có thể coi chưa overdue?
+**Question:** Should it be treated as "not overdue"?
 
-**Gợi ý:** Không được bỏ qua; due policy gap phải có owner/escalation. Không tự đặt thời hạn luật định.
+**Guidance:** No; treat missing due dates as a governance gap requiring owner escalation without inventing statutory deadlines.
 
-## 48. Anti-patterns trong quản trị remediation backlog
+## 48. Anti-patterns in remediation backlog governance
 
-| Anti-pattern | Hậu quả | Thay thế |
+| Anti-pattern | Consequence | Alternative |
 |---|---|---|
-| Done = PR merged | Data plane chưa verify | Runtime readback |
-| Closed = fixed | FP/duplicate/risk acceptance trộn | Outcome taxonomy |
-| Không có ticket = không có rủi ro | Feed có thể chết | Connector health/unknown |
-| Chỉ đếm ticket count | High-risk bị che | Risk tiers/aging/exposure |
-| Gán Public để đóng missing label | Sai phân loại | Owner/provenance review |
-| Hạ severity để đạt SLO | Metric gaming | Audit reason/approval |
-| Reset firstSeen khi reopen | Che exposure age | Immutable timeline |
-| Đổi dueAt tùy ý | Báo on-time giả | Policy/ref/approval history |
-| Blocked không tính age | Vendor delays biến mất | Total vs active work age |
-| Risk acceptance = verified | Residual risk bị xóa khỏi báo cáo | Separate accepted-risk register |
-| Parent đóng khi child Pending | Copy chưa xử lý | Parent closure predicate |
-| Source DELETE = all erased | Backup/SaaS/DLQ còn | Per-copy outcomes |
-| Hold = disposed | Giữ vật lý còn | Held + restore gate |
-| Provider Accepted = Verified | Không có actual evidence | Readback/limitations |
-| Role Reader cấp raw export | Over-sharing | Action/field ABAC |
-| UI mask đủ | Network vẫn có raw | Backend projection |
-| Chỉ test happy path | BOLA/error leaks | Negative/positive E2E |
-| Dùng raw match làm ticket evidence | Backlog tự rò dữ liệu | Metadata-only evidenceRef |
-| Signed evidence URL mãi hạn | Bypass IAM | Authorized detail view |
-| Merge mọi alerts bất kể scope | Bỏ sót recipients | Parent/child + copy ledger |
-| Split để tăng số closure | Ticket gaming | Canonical issue/flow adjustments |
-| Chỉ dùng auto risk score | Critical override bị bỏ | Risk policy + incident trigger |
-| Không theo dõi root-cause recurrence | Fix kém bền vững | Reopen/episode history |
-| Conflate incident and sprint backlog | Chậm containment | Independent incident process |
-| Xóa backup key để đóng | Availability/hold damage | Scoped controls/recovery policy |
-| Export source to personal laptop để điều tra | Secondary PII copies | Controlled scoped investigation |
-| Dashboard metrics label ticketRef/raw object path | Cardinality/metadata leak | Aggregated series |
-| Snapshot thay mà không version | Trends không so được | Metric contract/version |
-| Scanner không có quyền nhưng báo 0 findings | False green | Unknown coverage |
-| Overdue only by total count | Priorities sai | Risk-weighted/age bands |
-| Evidence stale vẫn accepted | Regression không phát hiện | Current policy/retest |
-| Vendor có local copy không kiểm soát | Universal erasure claim sai | Recipient tracking + unknown |
-| Không có owner khi source orphaned | Issues đứng mãi | Accountable escalation |
-| Test data chứa prod credentials | New security incident | Synthetic fixtures |
-| Một exception vĩnh viễn | Bypass lâu dài | Timebound scope and review |
+| Done = PR merged | Data plane remains unverified | Runtime readbacks |
+| Closed = fixed | Blends FPs, duplicates, and accepted risks | Explicit outcome taxonomy |
+| Zero tickets = zero risk | Dead feeds go unnoticed | Connector health / unknown tracking |
+| Counting tickets only | High-risk exposures get buried | Risk tiers / aging / exposure weighting |
+| Tag Public to clear missing label | Misclassification | Owner / provenance review |
+| Lower severity to hit SLOs | Metric gaming | Audited justifications / approvals |
+| Reset `firstSeen` on reopen | Masks exposure duration | Immutable timelines |
+| Edit `dueAt` arbitrarily | Fake on-time rates | Policy/ref/approval histories |
+| Pause age when blocked | Hides vendor delays | Total vs active work age |
+| Risk acceptance = verified | Erases residual risk from reports | Separate accepted-risk register |
+| Close parent while child Pending | Copies stay exposed | Parent closure predicate |
+| Source DELETE = all erased | Backups, SaaS, DLQs remain | Per-copy outcomes |
+| Hold = disposed | Physical copies persist unmonitored | `HELD` + restore gates |
+| Provider Accepted = Verified | No real verification | Readbacks and documented limits |
+| Reader role grants raw export | Over-sharing | Action/field ABAC |
+| UI masking suffices | Raw bytes over network | Backend projections |
+| Happy-path testing only | BOLA and error-path leaks | Positive/negative E2E tests |
+| Attach raw matches to tickets | Backlog itself leaks data | Metadata-only `evidenceRef` |
+| Non-expiring signed evidence URLs | Bypasses IAM | Authorized detail views |
+| Merge alerts ignoring scope | Drops recipients | Parent/child + copy ledger |
+| Split tickets to boost closures | Ticket gaming | Canonical issue/flow adjustments |
+| Automated risk score alone | Bypasses critical overrides | Policy floors + incident triggers |
+| Ignore root-cause recurrence | Fragile fixes | Reopen / episode histories |
+| Treat incidents as sprint backlog | Delayed containment | Independent incident workflows |
+| Delete backup key to close finding | Destroys Availability / holds | Scoped controls / recovery policies |
+| Export prod data to laptop to debug | Uncontrolled secondary PII copies | Scoped, controlled investigation |
+| Metric labels with `ticketRef` / raw paths | Cardinality / metadata leaks | Aggregated dimensions |
+| Unversioned snapshot changes | Broken historical comparisons | Versioned metric contracts |
+| Unprivileged scanner reports 0 issues | False green state | Unknown coverage reporting |
+| Track overdue by raw counts only | Distorted priorities | Risk-weighted / age bands |
+| Accept stale closure evidence | Silent regressions | Active policy / retest requirements |
+| Vendor retains unchecked local copies | False universal erasure claims | Recipient tracking + `unknown` |
+| Leave orphaned sources unowned | Perpetual stalled issues | Accountable escalation |
+| Production creds inside test fixtures | New security incident | Synthetic fixtures |
+| Permanent exceptions | Indefinite bypasses | Timebound scope and review |
 
-## 49. Checklist triển khai và bàn giao Remediation backlog
+## 49. Implementation and handover checklist for Remediation backlog
 
-### 49.1. Phạm vi và chất lượng finding
+### 49.1. Scope and finding quality
 
-- [ ] Backlog nhận inventory/classification/DLP/IAM/API/log/backup/vendor/AI/test sources phù hợp.
-- [ ] Có authoritative source registry và detector health, kể cả 403/partial/unknown.
-- [ ] Finding có canonical ID, category, source/unit/version, severity và observedAt.
-- [ ] Data class/purpose/recipient được truy xuất từ trusted sources; Unknown không là Public.
-- [ ] Raw matched personal data/secrets không nằm trong ticket/chat/alert.
-- [ ] Duplicates và recurrence có canonicalRefs/history, không tự mất affected scope.
-- [ ] Evidence scanner có confidence, capability, policyVersion và limitations.
+- [ ] Backlog ingests appropriate feeds from inventory, classification, DLP, IAM, API, logs, backups, vendors, AI, and test scanners.
+- [ ] Authoritative source registries and detector health monitoring handle 403, partial, and unknown states.
+- [ ] Findings include canonical ID, category, source/unit/version, severity, and `observedAt`.
+- [ ] Data class, purpose, and recipients resolve from trusted sources; `Unknown` never defaults to `Public`.
+- [ ] Raw matched personal data and secrets stay out of tickets, chats, and alerts.
+- [ ] Duplicates and recurrences preserve `canonicalRefs` and history without dropping affected scopes.
+- [ ] Scanner evidence captures confidence, capabilities, `policyVersion`, and limitations.
 
-### 49.2. Triage và governance
+### 49.2. Triage and governance
 
-- [ ] Critical exposure vào incident pathway, không chờ sprint.
-- [ ] Có data owner, executor, verifier và escalation cho orphaned assets.
-- [ ] Severity, priority, due policy và clock definitions có nguồn approved.
-- [ ] High-risk có independent review theo policy.
-- [ ] Blocked/vender tasks có owner, next action, review date.
-- [ ] Dependencies không có vòng; critical path được ưu tiên.
-- [ ] Split/merge không reset firstSeen hoặc cải thiện metric giả.
-- [ ] Risk exceptions có authority/scope/expiry/residual-risk report.
+- [ ] Critical exposures route immediately to incident response rather than waiting for sprints.
+- [ ] Data owners, executors, verifiers, and escalation paths exist for orphaned assets.
+- [ ] Severity, priority, due policies, and clock rules trace to approved sources.
+- [ ] High-risk items undergo independent verification per policy.
+- [ ] Blocked and vendor tasks track owners, next actions, and review dates.
+- [ ] Dependency graphs remain acyclic with critical paths prioritized.
+- [ ] Splits and merges never reset `firstSeen` or distort flow metrics.
+- [ ] Risk exceptions enforce authority, scope, expiry, and residual-risk reporting.
 
-### 49.3. Remediation và evidence
+### 49.3. Remediation and evidence
 
-- [ ] Root-cause fix và historical copies được theo dõi tách.
-- [ ] Positive business behavior vẫn hoạt động sau fix.
-- [ ] Negative tests bắt cross-tenant/field/export/PII leaks.
-- [ ] Source code merged chỉ là progress, cần deployment + runtime readback.
-- [ ] API/event/log payloads không còn forbidden fields trong tested paths.
-- [ ] Outbox/DLQ/cache/warehouse/exports/vendor/backups có copy outcomes.
-- [ ] Legal hold/retention/restore gate được xem trước destructive action.
-- [ ] Accepted/provider-reported khác VERIFIED_DISPOSED.
-- [ ] Parent closure xét mandatory child scopes và Unknown limitations.
-- [ ] Verification evidence không stale và từ trusted services.
-- [ ] Không tuyên bố universal deletion hay absence khi ngoài observation scope.
+- [ ] Root-cause fixes and historical copy cleanups are tracked distinctly.
+- [ ] Positive business workflows continue working after remediation.
+- [ ] Negative tests catch cross-tenant, field, export, and PII leaks.
+- [ ] Code merges count only as progress until deployed and read back at runtime.
+- [ ] API, event, and log payloads exclude forbidden fields across tested paths.
+- [ ] Outboxes, DLQs, caches, warehouses, exports, vendors, and backups record copy outcomes.
+- [ ] Legal holds, retention, and restore gates are evaluated before destructive actions.
+- [ ] Accepted and provider-reported states stay distinct from `VERIFIED_DISPOSED`.
+- [ ] Parent closure checks mandatory child scopes and explicitly notes `Unknown` limits.
+- [ ] Verification evidence is fresh and sourced from trusted services.
+- [ ] Universal deletion or absence is never claimed beyond observable scope.
 
-### 49.4. Metrics và monitoring
+### 49.4. Metrics and monitoring
 
-- [ ] Active backlog count và risk tier count có stable population.
-- [ ] Verified outflow tách FP, duplicate và accepted risk.
-- [ ] Reopen, blocked age, overdue, no-owner và exceptions được báo.
-- [ ] Backlog flow có audit adjustments cho split/merge/transfers.
-- [ ] Có high-risk exposure và time-to-contain/verify theo policy.
-- [ ] Missing due dates, missing telemetry và scanner outage không tô xanh.
-- [ ] Metrics dùng bounded dimensions, không raw identifiers/paths.
-- [ ] Trends annotate changes in detection/source coverage và taxonomy/policy.
-- [ ] Dashboards/evidence exports có RBAC/ABAC/tenant/purpose scope.
-- [ ] Ticket/event history và verification artifacts có retention riêng.
+- [ ] Active backlog and risk-tier counts maintain stable population definitions.
+- [ ] Verified outflows exclude false positives, duplicates, and accepted risks.
+- [ ] Reopens, blocked age, overdue counts, unowned items, and exceptions are reported.
+- [ ] Backlog flows record audited adjustments for splits, merges, and transfers.
+- [ ] High-risk exposures and time-to-contain/verify align with policy definitions.
+- [ ] Missing due dates, missing telemetry, and scanner outages never display green.
+- [ ] Metrics use bounded dimensions without raw identifiers or paths.
+- [ ] Trend views annotate detector/coverage shifts and taxonomy/policy updates.
+- [ ] Dashboards and evidence exports enforce RBAC/ABAC, tenant, and purpose scopes.
+- [ ] Ticket/event histories and verification artifacts carry explicit retention rules.
 
-### 49.5. Khi đóng và theo dõi tái phát
+### 49.5. Closure and recurrence monitoring
 
-- [ ] Đúng closure type: Verified, FP, Duplicate, Accepted risk hay Escalated.
-- [ ] Mọi mandatory acceptance criteria có observed evidence theo scope.
-- [ ] Current policy, hold và approved recipient context được áp.
-- [ ] Independent verifier đã phê duyệt nếu policy yêu cầu.
-- [ ] Ticket retains original firstSeen/reopen and change history.
-- [ ] Có recurrence monitor, canary/contract/CI guardrail sau fix.
-- [ ] Unknown/Pending/Held được hiển thị trung thực và có owner/next action.
-- [ ] Incident đã contain không làm durable backlog tự biến mất.
-- [ ] Báo cáo phản ánh đúng nguồn đã quét, phạm vi copy, giới hạn evidence.
-- [ ] STEP 4 technical completion không tự được gọi là Content QA hay production acceptance.
+- [ ] Closure uses exact outcomes: Verified, FP, Duplicate, Accepted risk, or Escalated.
+- [ ] Every mandatory acceptance criterion holds scoped observed evidence.
+- [ ] Active policy, hold, and approved recipient contexts are enforced.
+- [ ] Independent verifier sign-off recorded where required by policy.
+- [ ] Tickets preserve original `firstSeen`, reopen, and change histories.
+- [ ] Post-fix recurrence monitoring, canaries, contracts, and CI guardrails are active.
+- [ ] `Unknown`, `Pending`, and `Held` items remain visible with owners and next actions.
+- [ ] Contained incidents do not erase remaining durable backlog items.
+- [ ] Reports honestly qualify scanned sources, copy scopes, and evidence limits.
+- [ ] STEP 4 technical completion is not conflated with specialist Content QA or production sign-off.
 
 ---
 
-**Điểm cần ghi nhớ:** **Remediation backlog** là một hệ thống kiểm soát **rủi ro dữ liệu còn tồn tại**, không phải bảng đếm ticket Done. Nó phải kết nối **phát hiện/nguồn bằng chứng → phân loại rủi ro → owner và deadline → containment → sửa root cause → xử lý bản sao → readback → xác minh độc lập → phát hiện tái phát**. Với dữ liệu được phân loại, tối thiểu hóa, masking, DLP, logs, retention, deletion, backup, test và AI/SaaS, trạng thái **Verified chỉ có ý nghĩa trong phạm vi có evidence và applicable controls thật sự đã đáp ứng**. **Accepted risk, Held, Pending và Unknown không phải “đã sửa”**, và backlog có vẻ nhỏ hơn có thể do scanner mất quyền hoặc ticket bị merge, không phải rủi ro giảm. Dashboard cần hiển thị **severity, age, inflow/outflow, blocked dependencies, residual risk, coverage gap và per-copy outcomes**; chính ticket/evidence cũng phải tránh lưu raw PII và secrets. Một chương trình remediation trưởng thành đo **khả năng chặn phơi nhiễm, khắc phục bền vững và chứng minh chính xác** thay vì tối đa hóa số thẻ trạng thái xanh.
+**Key takeaways:** A **remediation backlog** governs **remaining data risk**, not a scoreboard of `Done` tickets. It connects **detection/evidence -> risk classification -> owners & deadlines -> containment -> root-cause fixes -> copy disposition -> readbacks -> independent verification -> recurrence monitoring**. Across classification, minimization, masking, DLP, logs, retention, deletion, backups, tests, and AI/SaaS, **Verified status holds meaning only within evidenced scope where applicable controls are truly satisfied**. **Accepted risk, Held, Pending, and Unknown are never "fixed,"** and shrinking counts caused by broken scanners or ticket merges do not represent risk reduction. Dashboards must track **severity, age, inflow/outflow, blocked dependencies, residual risk, coverage gaps, and per-copy outcomes**, while tickets and evidence stores strictly avoid retaining raw PII or secrets. A mature remediation program measures **exposure prevention, durable fixes, and verifiable proof** rather than maximizing green status badges.

@@ -1,354 +1,354 @@
-# Khóa bảo mật phần cứng và bộ xác thực nền tảng
+# Hardware Security Keys and Platform Authenticators
 
-## 1. Mục tiêu và tình huống mở đầu
+## 1. Objectives and Opening Scenario
 
-Một nhân viên có hai cách đăng nhập tài khoản công việc: cắm **khóa bảo mật USB** rồi chạm nút, hoặc chọn **passkey trên laptop** và xác minh bằng vân tay. Cả hai đều có thể sử dụng mật mã khóa công khai theo FIDO2/WebAuthn, nhưng khác nhau về nơi giữ khóa, khả năng mang sang thiết bị khác, cơ chế mở khóa, sao lưu và quy trình xử lý khi thiết bị bị mất.
+An employee has two ways to sign in to a work account: plug in a **USB security key** and touch the button, or choose a **passkey on a laptop** and verify with a fingerprint. Both can use public-key cryptography under FIDO2/WebAuthn, yet they differ in where keys are stored, portability across devices, unlocking mechanisms, backups, and procedures when a device is lost.
 
-Bài học thuộc chương **FIDO2, passkey và sinh trắc học**, trong lĩnh vực xác thực đa yếu tố (MFA). Nội dung giải thích **bảo mật chung**, không yêu cầu kiến thức về ngôn ngữ lập trình hay hệ điều hành cụ thể.
+This lesson belongs to the **FIDO2, Passkeys, and Biometrics** chapter in the field of multi-factor authentication (MFA). The content explains **general security**, requiring no knowledge of specific programming languages or operating systems.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **khóa bảo mật phần cứng** (*hardware security key*, thường là roaming authenticator) và **bộ xác thực nền tảng** (*platform authenticator*).
-2. Mô tả vai trò của WebAuthn, CTAP, khóa riêng, khóa công khai và thử thách (*challenge*).
-3. Giải thích **user presence** khác **user verification**, vì sao chạm nút không đồng nghĩa quét sinh trắc hoặc đã đủ MFA.
-4. Phân biệt **passkey đồng bộ** và **credential gắn thiết bị**, chọn phương án dự phòng và thu hồi phù hợp.
-5. Đánh giá phishing resistance, rủi ro chiếm phiên, mất thiết bị và yêu cầu của một tổ chức.
+1. Distinguish a **hardware security key** (typically a roaming authenticator) from a **platform authenticator**.
+2. Describe the roles of WebAuthn, CTAP, private key, public key, and *challenge*.
+3. Explain why **user presence** differs from **user verification**, and why touching a button is not equivalent to a biometric scan or sufficient for MFA.
+4. Distinguish **synced passkeys** and **device-bound credentials**, selecting appropriate backup and revocation approaches.
+5. Evaluate phishing resistance, session hijacking risks, device loss, and organizational requirements.
 
-**Nguyên tắc cốt lõi:** Website không cần nhận mật khẩu, mã OTP hay mẫu vân tay từ authenticator FIDO2; nó kiểm tra **bằng chứng mật mã** được tạo cho đúng dịch vụ. Tuy nhiên, cách xác minh người dùng cục bộ và cách bảo vệ khóa riêng vẫn phải được đánh giá theo thiết kế cụ thể.
+**Core principle:** A website does not need to receive passwords, OTP codes, or fingerprint templates from a FIDO2 authenticator; it verifies **cryptographic evidence** generated for the right service. However, local user verification methods and private key protections must still be evaluated against the specific design.
 
-## 2. FIDO2, WebAuthn, CTAP và passkey liên quan thế nào?
+## 2. How Do FIDO2, WebAuthn, CTAP, and Passkeys Relate?
 
-| Khái niệm | Vai trò | Không nên nhầm với |
+| Concept | Role | Do Not Confuse With |
 |---|---|---|
-| **FIDO2** | Hệ sinh thái tiêu chuẩn xác thực dựa trên mật mã khóa công khai | Một thiết bị, một ứng dụng hay một loại sinh trắc duy nhất |
-| **WebAuthn** | Giao diện và giao thức giữa website, trình duyệt/client và authenticator để đăng ký/đăng nhập bằng public-key credential | Một mã OTP có thể nhập ở bất kỳ website nào |
-| **CTAP** (*Client to Authenticator Protocol*) | Giao thức để client giao tiếp với authenticator tương thích, đặc biệt thiết bị ngoài | Giao thức thay thế HTTPS giữa trình duyệt và website |
-| **Authenticator** | Thành phần giữ/sử dụng khóa mật mã và thực hiện thao tác xác thực | Username hoặc cookie phiên |
-| **Passkey** | Credential đăng nhập mật mã dựa trên FIDO/WebAuthn, thường hướng đến trải nghiệm không cần password | Đồng nghĩa bắt buộc với vân tay hoặc với khóa chỉ có trên một thiết bị |
-| **Relying party (RP)** | Dịch vụ dựa vào xác thực và xác minh chữ ký bằng public key đã đăng ký | Authenticator của người dùng |
+| **FIDO2** | Public-key cryptographic authentication standards ecosystem | A single device, app, or biometric type |
+| **WebAuthn** | Interface and protocol between websites, browsers/clients, and authenticators for registering/signing in with public-key credentials | An OTP code that can be entered on any website |
+| **CTAP** (*Client to Authenticator Protocol*) | Protocol for clients to communicate with compatible authenticators, especially external devices | A protocol replacing HTTPS between browser and website |
+| **Authenticator** | Component holding/using cryptographic keys and performing authentication operations | A username or session cookie |
+| **Passkey** | FIDO/WebAuthn-based cryptographic login credential, generally aimed at passwordless experiences | Mandatory equivalence to fingerprints or to a key locked to one device |
+| **Relying party (RP)** | Service relying on authentication and verifying signatures with registered public keys | The user's authenticator |
 
-Trong WebAuthn, dịch vụ thường đăng ký một **cặp khóa theo ngữ cảnh relying party**. Authenticator giữ hoặc quản lý **private key**, còn dịch vụ lưu **public key**, credential ID và dữ liệu liên quan. Khi đăng nhập, dịch vụ gửi challenge mới và kiểm tra chữ ký cùng thông tin ngữ cảnh như **origin** và **RP ID**.
+In WebAuthn, a service typically registers a **key pair scoped to the relying party**. The authenticator holds or manages the **private key**, while the service stores the **public key**, credential ID, and related data. At sign-in, the service sends a fresh challenge and verifies the signature along with contextual info such as **origin** and **RP ID**.
 
-Phải phân biệt hai đường liên lạc:
+Two communication paths must be distinguished:
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> C[Trình duyệt hoặc hệ điều hành]
-    C <-->|WebAuthn request / response| R[Dịch vụ / Relying Party]
-    C <-->|CTAP hoặc giao diện nội bộ| A[Authenticator]
-    A --> K[Khóa riêng được bảo vệ]
-    R --> P[Public key + bản ghi credential]
+    U[User] --> C[Browser or operating system]
+    C <-->|WebAuthn request / response| R[Service / Relying Party]
+    C <-->|CTAP or internal interface| A[Authenticator]
+    A --> K[Protected private key]
+    R --> P[Public key + credential record]
 ```
 
-Ở **khóa bảo mật ngoài**, trình duyệt/client có thể giao tiếp qua USB, NFC hoặc giao thức được hỗ trợ khác. Với **bộ xác thực nền tảng**, hệ điều hành có thể dùng một giao diện nội bộ thay cho đường CTAP vật lý. Website dùng WebAuthn và không cần biết mọi chi tiết phần cứng bên dưới.
+For **external security keys**, the browser/client can communicate over USB, NFC, or another supported protocol. With a **platform authenticator**, the OS can use an internal interface instead of a physical CTAP path. The website uses WebAuthn and does not need to know all underlying hardware details.
 
-## 3. Khóa bảo mật phần cứng: phương tiện mang theo được
+## 3. Hardware Security Keys: Portable Authenticatable Media
 
-**Hardware security key** là thiết bị chuyên dụng, chẳng hạn dạng USB-A/USB-C hoặc NFC, có thể giữ và sử dụng khóa mật mã cho đăng nhập. Khi dùng theo FIDO2, nó thường đóng vai trò **roaming/cross-platform authenticator**: cùng chiếc khóa có thể được dùng trên nhiều máy tương thích.
+A **hardware security key** is a dedicated device, such as USB-A/USB-C or NFC form factors, capable of holding and using cryptographic keys for sign-in. When used under FIDO2, it typically acts as a **roaming/cross-platform authenticator**: the same key can be used across multiple compatible machines.
 
-Ví dụ: nhân viên dùng một khóa đã đăng ký với cổng công việc, lần lượt đăng nhập từ laptop ở văn phòng và một máy trạm được phép ở nhà. Hai máy **không cần sở hữu private key** của credential; chúng chỉ chuyển yêu cầu/xác nhận với thiết bị khóa.
+Example: an employee uses one key registered with the work portal to sign in sequentially from an office laptop and an authorized workstation at home. Neither machine **needs to possess the credential's private key**; they simply relay requests/confirmations with the security key.
 
-### 3.1. Chạm, PIN và sinh trắc trên khóa
+### 3.1. Touch, PIN, and On-Key Biometrics
 
-- **Chạm nút (user presence, UP):** chứng minh có tương tác vật lý tại thời điểm yêu cầu; không nhất thiết xác minh *ai* đang chạm.
-- **Nhập PIN của authenticator (user verification, UV):** một cơ chế xác minh người dùng cục bộ trước khi dùng khóa theo chính sách.
-- **Quét sinh trắc ngay trên khóa (nếu được hỗ trợ):** một cơ chế UV khác, tùy thiết kế phần cứng và bảo vệ mẫu sinh trắc.
+- **Touching a button (user presence, UP):** proves physical interaction at the time of the request; does not necessarily verify *who* is touching it.
+- **Entering the authenticator's PIN (user verification, UV):** a local user verification mechanism prior to using the key per policy.
+- **Scanning biometrics directly on the key (if supported):** another UV mechanism, depending on hardware design and biometric template protection.
 
-Không phải mọi khóa hỗ trợ sinh trắc, và **khóa chỉ cần chạm không tự thành xác thực hai yếu tố**. Khóa có thể cung cấp yếu tố sở hữu và chống phishing rất tốt, nhưng nếu một chính sách yêu cầu *multi-factor authentication* thì cần kiểm tra phương thức UV, cờ/đáp ứng của authenticator hoặc kết hợp với một yếu tố khác theo chuẩn áp dụng.
+Not all keys support biometrics, and **a touch-only key does not automatically constitute two-factor authentication**. A key can provide possession and strong phishing resistance, but if a policy requires *multi-factor authentication*, you must check the UV method, authenticator flags/responses, or combine it with another factor under the applicable standard.
 
-### 3.2. Điểm mạnh và giới hạn
+### 3.2. Strengths and Limitations
 
-**Ưu điểm:** dễ tách khỏi thiết bị sử dụng, có thể dùng trên nhiều máy được cấp phép, không cần đồng bộ private key lên mọi máy; một số mẫu có bảo vệ phần cứng và quy tắc PIN mạnh. Phù hợp với quản trị viên, tài khoản giá trị cao và môi trường không cho sao chép khóa theo chính sách.
+**Strengths:** easily separated from the client device, usable across multiple authorized machines, no need to sync private keys to every machine; some models offer hardware protection and strong PIN rules. Well suited for administrators, high-value accounts, and environments prohibiting key copying by policy.
 
-**Giới hạn:** có thể mất/hỏng, phải có cổng hoặc kết nối tương thích, cần bảo quản khóa dự phòng; giao thức/loại credential được hỗ trợ khác nhau giữa các mẫu. Một khóa từng hỗ trợ U2F hoặc có chức năng OTP **không tự chứng minh** mọi tính năng FIDO2, discoverable credential hay user verification đều được hỗ trợ.
+**Limitations:** can be lost/damaged, requires compatible ports or connectivity, needs backup keys managed; supported protocols/credential types vary across models. A key that supported U2F or had OTP features **does not automatically prove** all FIDO2 features, discoverable credentials, or user verification are supported.
 
-## 4. Bộ xác thực nền tảng: tích hợp trên thiết bị người dùng
+## 4. Platform Authenticators: Integrated into the User's Device
 
-**Platform authenticator** là authenticator được tích hợp với laptop, điện thoại hoặc máy tính bảng. Hệ điều hành, cơ chế quản lý khóa và thành phần phần cứng/phần mềm của thiết bị phối hợp để tạo và sử dụng credential.
+A **platform authenticator** is an authenticator built into a laptop, phone, or tablet. The OS, key-management mechanism, and hardware/software components of the device work together to create and use credentials.
 
-Ví dụ: người dùng chọn “Đăng nhập bằng passkey trên thiết bị này”, xác minh bằng vân tay, khuôn mặt hoặc PIN/khóa màn hình, rồi hệ thống tạo chữ ký cho website. Website thường **không nhận ảnh khuôn mặt, mẫu vân tay hoặc PIN cục bộ**: nó nhận kết quả mật mã và thuộc tính xác thực do giao thức cung cấp.
+Example: a user chooses "Sign in with a passkey on this device," verifies using fingerprint, face, or PIN/screen lock, and the system generates a signature for the website. The website typically **does not receive facial images, fingerprint templates, or local PINs**: it receives cryptographic evidence and protocol-provided authentication attributes.
 
-### 4.1. “Tích hợp” không có nghĩa mọi khóa luôn bất khả xuất
+### 4.1. "Built-In" Does Not Mean Every Key Is Non-Exportable
 
-Một platform authenticator có thể sử dụng TPM, Secure Enclave, TEE hoặc cơ chế kho khóa bảo vệ khác, tùy thiết bị. **Đừng mặc định mọi passkey nền tảng đều có private key chỉ tồn tại vĩnh viễn trên một chip**: một số credential có thể được **đồng bộ hóa an toàn** giữa các thiết bị thuộc hệ sinh thái của nhà cung cấp.
+A platform authenticator may use a TPM, Secure Enclave, TEE, or another protected keystore, depending on the device. **Do not assume every platform passkey keeps its private key permanently on a single chip**: some credentials can be **securely synced** across devices within a provider's ecosystem.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Credential gắn thiết bị (*device-bound*):** private key được giữ gắn với thiết bị/authenticator theo chính sách, thường không xuất để đồng bộ như passkey đa thiết bị.
-- **Passkey có thể đồng bộ (*syncable/multi-device*):** credential có thể được khôi phục hoặc đồng bộ sang nhiều thiết bị sau khi chủ tài khoản vượt qua các kiểm soát của hệ sinh thái đồng bộ.
+- **Device-bound credentials:** the private key is kept tied to the device/authenticator per policy, generally not exported for syncing like multi-device passkeys.
+- **Syncable/multi-device passkeys:** the credential can be recovered or synced to multiple devices after the account owner passes the sync ecosystem's controls.
 
-Cả hai có thể sử dụng **WebAuthn với khả năng chống phishing**. Khác biệt chính là **mô hình sao chép, phục hồi và bảo vệ khóa**, không phải việc website có nhận password hay không.
+Both can use **WebAuthn with phishing resistance**. The main difference is the **copying, recovery, and key-protection model**, not whether the website receives a password.
 
-### 4.2. Dùng điện thoại để đăng nhập trên máy tính khác
+### 4.2. Using a Phone to Sign In on Another Computer
 
-Một số hệ sinh thái hỗ trợ xác thực liên thiết bị: trình duyệt trên máy tính yêu cầu passkey từ điện thoại ở gần, người dùng quét QR/xác nhận trên điện thoại và các thiết bị thiết lập kết nối được bảo vệ theo giao thức. Có thể dùng Bluetooth hoặc cơ chế kiểm tra tính gần phù hợp.
+Some ecosystems support cross-device authentication: a browser on a computer requests a passkey from a nearby phone, the user scans a QR/confirms on the phone, and the devices establish a protocol-protected connection. Bluetooth or appropriate proximity checks may be used.
 
-**Điều quan trọng:** QR trong luồng này thường giúp ghép nối hoặc khởi tạo **xác thực liên thiết bị**, không mặc định là QR chứa private key/passkey cần chuyển đi. Không đánh đồng với QR đăng ký TOTP (thường chứa shared secret). Chi tiết triển khai và điều kiện kết nối tùy nền tảng; luôn kiểm tra màn hình, website và thiết bị yêu cầu xác thực.
+**Important:** the QR code in this flow typically facilitates pairing or initiating **cross-device authentication**, and does not normally contain a private key/passkey being transferred. Do not confuse it with TOTP enrollment QR codes (which typically contain a shared secret). Implementation details and connection conditions vary by platform; always verify the screen, website, and device requesting authentication.
 
-## 5. So sánh hai loại authenticator
+## 5. Comparing the Two Authenticator Types
 
-| Tiêu chí | Khóa bảo mật phần cứng ngoài | Bộ xác thực nền tảng |
+| Criterion | External Hardware Security Key | Platform Authenticator |
 |---|---|---|
-| **Vị trí** | Thiết bị riêng, mang theo | Tích hợp hoặc được quản lý trên máy/điện thoại |
-| **Cách dùng** | Cắm USB, chạm NFC hoặc phương thức tương thích | Chọn passkey, mở khóa thiết bị/PIN/sinh trắc |
-| **Khóa riêng** | Thường được quản lý trong thiết bị khóa | Có thể gắn thiết bị hoặc đồng bộ tùy credential và nhà cung cấp |
-| **Dùng trên nhiều máy** | Mang cùng khóa sang máy khác | Có thể thông qua đồng bộ hoặc xác thực liên thiết bị |
-| **UP/UV** | Chạm; PIN/sinh trắc nếu mẫu và policy hỗ trợ | PIN/biometric/mở khóa cục bộ theo policy |
-| **Mất thiết bị** | Cần khóa dự phòng hoặc recovery được duyệt | Có thể phục hồi passkey đồng bộ; credential device-bound có thể phải đăng ký lại |
-| **Rủi ro đặc thù** | Mất/cướp khóa, quên PIN, không tương thích đầu đọc | Chiếm thiết bị, chiếm tài khoản đồng bộ, khôi phục yếu |
-| **Phù hợp** | Quản trị, máy dùng chung được kiểm soát, chính sách không xuất khóa | Đăng nhập hằng ngày, nhiều thiết bị cá nhân, trải nghiệm không password |
+| **Location** | Separate, portable device | Integrated or managed on computer/phone |
+| **Usage** | Plug USB, tap NFC, or compatible method | Select passkey, device unlock/PIN/biometrics |
+| **Private key** | Usually managed inside the key hardware | Can be device-bound or synced depending on credential and provider |
+| **Use across machines** | Carry the same key to another machine | Possible via syncing or cross-device authentication |
+| **UP/UV** | Touch; PIN/biometrics if model and policy support | Local PIN/biometrics/unlock per policy |
+| **Device loss** | Needs backup key or approved recovery | Can recover synced passkey; device-bound credentials may need re-registration |
+| **Specific risks** | Key loss/theft, forgotten PIN, reader incompatibility | Device compromise, sync account takeover, weak recovery |
+| **Best fit** | Admins, controlled shared machines, non-exportable key policies | Daily sign-in, multiple personal devices, passwordless experience |
 
-**Không có lựa chọn luôn tốt nhất.** Cần đánh giá loại tài khoản, yêu cầu bảo đảm, khả năng tiếp cận của người dùng, chính sách sao lưu và độ tin cậy của hệ thống quản lý thiết bị. Một dịch vụ cũng có thể cho phép **cả hai phương án** trên cùng tài khoản.
+**There is no universally "best" choice.** Evaluate account type, assurance requirements, user accessibility, backup policies, and trust in device-management systems. A service can also allow **both options** on the same account.
 
-## 6. Đăng ký credential và xác thực diễn ra thế nào?
+## 6. How Do Credential Registration and Authentication Work?
 
-### 6.1. Đăng ký (registration)
+### 6.1. Registration
 
-Khi thêm khóa bảo mật hoặc passkey vào tài khoản, một luồng WebAuthn điển hình có các bước:
+When adding a security key or passkey to an account, a typical WebAuthn flow involves:
 
-1. Người dùng bắt đầu đăng ký từ **phiên đăng nhập đủ tin cậy**; với tài khoản quan trọng, dịch vụ yêu cầu xác minh lại trước khi thêm authenticator mới.
-2. Dịch vụ tạo một **challenge mới**, chỉ định thông tin relying party, chính sách chọn authenticator và yêu cầu UV phù hợp.
-3. Trình duyệt/client kiểm tra ngữ cảnh website và yêu cầu authenticator tạo credential. Authenticator tạo/đăng ký cặp khóa trong cơ chế lưu trữ tương ứng.
-4. Người dùng thực hiện chạm, PIN hoặc sinh trắc theo yêu cầu và khả năng thiết bị.
-5. Dịch vụ xác minh phản hồi đăng ký, **challenge**, **origin**, **RP ID**, các thuộc tính cần thiết, rồi lưu **public key, credential ID** và metadata liên quan cho tài khoản.
+1. User initiates registration from a **sufficiently trusted login session**; for critical accounts, the service requires re-authentication before adding a new authenticator.
+2. Service creates a **fresh challenge**, specifying relying party info, authenticator selection policy, and appropriate UV requirements.
+3. Browser/client verifies website context and requests the authenticator to create a credential. The authenticator generates/registers the key pair in its storage mechanism.
+4. User performs touch, PIN, or biometrics according to requirements and device capabilities.
+5. Service verifies the registration response, **challenge**, **origin**, **RP ID**, and required attributes, then stores the **public key, credential ID**, and related metadata for the account.
 
-**Khóa riêng không được gửi tới website trong luồng WebAuthn.** Với passkey có đồng bộ, một bản mã hóa của credential có thể được xử lý bởi hệ sinh thái đồng bộ theo chính sách của nhà cung cấp; điều này khác với việc gửi private key cho relying party để xác minh.
+**The private key is not sent to the website in a WebAuthn flow.** With synced passkeys, an encrypted copy of the credential may be handled by the sync ecosystem per provider policy; this differs from sending the private key to the relying party for verification.
 
-### 6.2. Xác thực (authentication)
+### 6.2. Authentication
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant B as Trình duyệt/client
+    actor U as User
+    participant B as Browser/client
     participant RP as Website/IdP
     participant A as Authenticator
-    U->>B: Chọn đăng nhập bằng passkey hoặc khóa bảo mật
-    B->>RP: Yêu cầu xác thực
-    RP-->>B: Challenge mới + RP ID
-    B->>A: Yêu cầu tạo assertion
-    A->>U: Chạm / PIN / sinh trắc theo chính sách
-    U-->>A: Hoàn tất tương tác
-    A-->>B: Chữ ký + authenticator data
+    U->>B: Choose sign in with passkey or security key
+    B->>RP: Request authentication
+    RP-->>B: Fresh challenge + RP ID
+    B->>A: Request assertion
+    A->>U: Touch / PIN / biometric per policy
+    U-->>A: Complete interaction
+    A-->>B: Signature + authenticator data
     B-->>RP: Assertion + client data
-    RP->>RP: Kiểm tra challenge, origin, RP ID, chữ ký, UV/UP
-    RP-->>B: Quyết định xác thực, cấp phiên nếu hợp lệ
+    RP->>RP: Verify challenge, origin, RP ID, signature, UV/UP
+    RP-->>B: Authentication decision, issue session if valid
 ```
 
-Trong mô hình này:
+In this model:
 
-- **Challenge** giúp tránh việc dùng lại một bằng chứng cũ như thể yêu cầu mới.
-- **RP ID và origin** ràng buộc quá trình xác thực với đúng dịch vụ/web origin được cho phép.
-- **Public key** đã đăng ký cho phép verifier kiểm tra chữ ký mà không giữ private key của người dùng.
-- **Cờ user presence (UP)/user verification (UV)** là tín hiệu giao thức phải được verifier kiểm tra đúng chính sách.
-- Sau khi xác thực, dịch vụ thường cấp **session cookie/token**; đó là quyền sử dụng phiên, **không phải yếu tố FIDO2 mới**.
+- **Challenge** prevents reusing old evidence as if it were a new request.
+- **RP ID and origin** bind the authentication process to the permitted service/web origin.
+- The registered **public key** lets the verifier check the signature without holding the user's private key.
+- **User presence (UP)/user verification (UV) flags** are protocol signals that the verifier must check against policy.
+- After authentication, the service typically issues a **session cookie/token**; that is a session access right, **not a new FIDO2 factor**.
 
-Nếu kẻ tấn công dụ người dùng mở một trang giả ở tên miền khác, trình duyệt/authenticator WebAuthn đúng chuẩn **không đơn giản tạo chữ ký cho RP ID của website thật từ trang giả**. Đây là nền tảng của tính **chống phishing** so với việc nhập OTP vào bất kỳ biểu mẫu nào.
+If an attacker lures a user to a fake site on a different domain, compliant WebAuthn browsers/authenticators **will not simply generate a signature for the real website's RP ID from the fake site**. This is the basis of **phishing resistance** compared to typing an OTP into any form.
 
-## 7. User presence, user verification và khái niệm MFA
+## 7. User Presence, User Verification, and MFA Concepts
 
-**User presence (UP)** chỉ cho biết có sự tương tác với authenticator, chẳng hạn chạm một nút. Nó không tự khẳng định người chạm là chủ sở hữu.
+**User presence (UP)** only indicates interaction with the authenticator, such as touching a button. It does not by itself confirm the person touching it is the owner.
 
-**User verification (UV)** là bước authenticator xác minh người dùng cục bộ, ví dụ PIN, sinh trắc hoặc cơ chế được thiết kế tương đương. Với WebAuthn, phía dịch vụ có thể yêu cầu UV và **phải kiểm tra kết quả**; việc thiết bị *có khả năng quét vân tay* không chứng minh phiên hiện tại đã dùng UV.
+**User verification (UV)** is the step where the authenticator locally verifies the user, such as via PIN, biometrics, or an equivalently designed mechanism. With WebAuthn, the service side can request UV and **must verify the result**; a device simply *having fingerprint capability* does not prove the current session used UV.
 
-| Luồng | Điều được chứng minh | Điều **không** nên suy ra |
+| Flow | What Is Proved | What **Must Not** Be Inferred |
 |---|---|---|
-| Khóa FIDO2 chỉ chạm, không bắt buộc UV | Kiểm soát thiết bị có khóa riêng; có UP | Đã xác minh danh tính cục bộ bằng PIN/sinh trắc |
-| Khóa bảo mật có PIN, verifier yêu cầu và xác minh UV | Kiểm soát khóa và hoàn tất xác minh cục bộ theo policy | PIN được gửi về website để website tự so sánh |
-| Passkey trên laptop mở bằng vân tay | Authenticator cho phép sử dụng khóa sau bước UV | Website đã lưu ảnh/mẫu vân tay của người dùng |
-| Passkey có thể mở bằng vân tay **hoặc** PIN | Một đường UV tương ứng đã được thực hiện | Cả PIN **và** vân tay đều đã được kiểm tra trong một lần |
+| Touch-only FIDO2 key, UV not required | Control of device holding private key; UP present | Locally verified identity via PIN/biometrics |
+| Security key with PIN, verifier requests and checks UV | Key control and completed local verification per policy | That the PIN was sent to the website for comparison |
+| Laptop passkey unlocked by fingerprint | Authenticator permitted key use after UV step | That the website stored the user's fingerprint image/template |
+| Passkey unlockable by fingerprint **or** PIN | One corresponding UV path was performed | That both PIN **and** fingerprint were checked in one turn |
 
-### 7.1. Một authenticator có thể đáp ứng nhiều yếu tố
+### 7.1. One Authenticator Can Satisfy Multiple Factors
 
-Trong một số thiết kế, việc sử dụng **khóa mật mã được kiểm soát trên thiết bị** kết hợp **PIN hoặc sinh trắc để kích hoạt** có thể đáp ứng yêu cầu về authenticator đa yếu tố. Đó là điều khác với việc nhập password website rồi thêm mã OTP.
+In certain designs, using a **cryptographic key controlled on the device** combined with a **PIN or biometrics for activation** can satisfy multi-factor authenticator requirements. That differs from entering a website password followed by an OTP code.
 
-Tuy nhiên, **không kết luận “FIDO2 = MFA” cho mọi trường hợp**. Cần xác định loại authenticator, cách bảo vệ khóa, UV thực tế, chính sách của RP và chuẩn bảo đảm mà tổ chức áp dụng. Chỉ dùng UP không đồng nghĩa hai yếu tố, còn “Face ID/Touch ID” là cách gọi giao diện người dùng, không phải một mức bảo đảm tự động.
+However, **do not conclude "FIDO2 = MFA" in every case**. You must identify the authenticator type, key protection method, actual UV, RP policy, and assurance standard applied by the organization. Using UP alone does not mean two factors, and "Face ID/Touch ID" are user interface names, not automatic assurance levels.
 
-### 7.2. Sinh trắc được xử lý ở đâu?
+### 7.2. Where Are Biometrics Processed?
 
-Trong cách dùng passkey phổ biến, dữ liệu sinh trắc được so khớp **cục bộ** bởi thiết bị hoặc thành phần xác minh được ủy quyền. Kết quả cho phép authenticator sử dụng khóa riêng để tạo chữ ký; website nhận bằng chứng mật mã, **không cần nhận template sinh trắc**.
+In common passkey usage, biometric data is matched **locally** by the device or an authorized verification component. The result authorizes the authenticator to use the private key to generate a signature; the website receives cryptographic evidence, **without needing biometric templates**.
 
-Điều này giúp giảm việc chia sẻ dữ liệu sinh trắc không cần thiết. Nhưng thiết bị vẫn cần kiểm soát **giả mạo cảm biến, sai số nhận diện, quyền riêng tư và cơ chế fallback**. Sinh trắc không phải bí mật có thể dễ dàng đổi như password.
+This reduces unnecessary sharing of biometric data. Still, devices must control **sensor spoofing, recognition errors, privacy, and fallback mechanisms**. Biometrics are not secrets that can easily be changed like passwords.
 
-## 8. Passkey gắn thiết bị, passkey đồng bộ và credential có thể khám phá
+## 8. Device-Bound Passkeys, Synced Passkeys, and Discoverable Credentials
 
-Ba khái niệm thường bị trộn lẫn:
+Three concepts are frequently mixed up:
 
-1. **Device-bound:** yêu cầu khóa riêng không được đồng bộ/xuất theo thiết kế của authenticator. Thường phù hợp khi tổ chức muốn kiểm soát chặt vật mang khóa, nhưng phải chuẩn bị đường dự phòng nếu thiết bị mất.
-2. **Syncable passkey:** credential có thể sử dụng ở nhiều thiết bị sau khi hoàn tất kiểm soát đồng bộ và khôi phục của nhà cung cấp. Tiện lợi cho người dùng, nhưng **tài khoản đồng bộ, thiết bị được thêm mới và recovery** trở thành một phần mô hình đe dọa.
-3. **Discoverable credential:** authenticator có thể tìm credential tương ứng từ thông tin RP mà không nhất thiết phải nhận danh sách credential ID do website cung cấp; điều này hỗ trợ trải nghiệm đăng nhập **không cần nhập username trước**. Tính *discoverable* **không đồng nghĩa** *syncable* hay *device-bound*.
+1. **Device-bound:** requires the private key not to be synced/exported by authenticator design. Often suitable when an organization wants strict control over the physical token holding the key, though backup paths must be prepared if the device is lost.
+2. **Syncable passkey:** credentials can be used across multiple devices after completing the provider's sync and recovery controls. Convenient for users, yet the **sync account, newly added devices, and recovery** become part of the threat model.
+3. **Discoverable credential:** the authenticator can locate the matching credential from RP information without necessarily receiving a credential ID list supplied by the website; this supports **usernameless** sign-in experiences. Being *discoverable* **is not synonymous** with *syncable* or *device-bound*.
 
-Ví dụ: một khóa bảo mật có thể lưu discoverable credential ngay trên thiết bị nhưng **không đồng bộ** nó; ngược lại một passkey trên điện thoại có thể vừa discoverable vừa được đồng bộ tùy nền tảng.
+Example: a security key can store a discoverable credential right on the device without **syncing** it; conversely, a passkey on a phone can be both discoverable and synced depending on the platform.
 
-**Cần đọc tài liệu thiết bị/sản phẩm cụ thể.** Số lượng credential có thể lưu, cơ chế đồng bộ, xuất khẩu khóa, dùng liên thiết bị và PIN/UV không giống nhau trên mọi authenticator. Tránh suy ra đặc tính kỹ thuật chỉ từ tên “passkey” hay “hardware key”.
+**Read specific device/product documentation.** Credential storage capacity, sync mechanisms, key export, cross-device usage, and PIN/UV vary across authenticators. Avoid inferring technical properties solely from labels like "passkey" or "hardware key."
 
-## 9. Mô hình đe dọa và giới hạn bảo vệ
+## 9. Threat Model and Protection Limits
 
-| Kịch bản | Khóa bảo mật / platform authenticator giúp gì? | Giới hạn còn lại |
+| Scenario | How Do Security Keys / Platform Authenticators Help? | Remaining Limitations |
 |---|---|---|
-| Website giả yêu cầu OTP/mật khẩu | Chữ ký WebAuthn được ràng buộc với đúng RP/origin, **chống chuyển tiếp kiểu phishing phổ biến** | Người dùng vẫn có thể bị lừa tiết lộ dữ liệu khác hoặc cấp quyền ứng dụng độc hại |
-| Cơ sở dữ liệu public keys của website bị lộ | Không lộ trực tiếp private key chỉ vì public key bị sao chép | Metadata tài khoản và dữ liệu khác vẫn cần bảo vệ; kẻ tấn công có thể tấn công dịch vụ |
-| Khóa bảo mật bị mất/cướp | PIN/UV, chính sách giới hạn thử và thu hồi credential có thể giảm rủi ro | Nếu chỉ yêu cầu UP, người cầm khóa có thể sử dụng trong phạm vi đăng ký theo cấu hình |
-| Laptop/điện thoại bị chiếm | Bảo vệ khóa/UV có thể ngăn một số thao tác trái phép | Malware, phiên đăng nhập đang mở hoặc thao tác bị điều khiển vẫn đáng lo |
-| Tài khoản đồng bộ passkey bị chiếm | Mã hóa và xác minh thiết bị có thể giảm rủi ro tùy nhà cung cấp | Quy trình thêm thiết bị và recovery có thể trở thành đường xâm nhập |
-| Cookie phiên bị đánh cắp | WebAuthn bảo vệ **bước xác thực ban đầu** | Session token có thể bị lạm dụng qua đường khác nếu không được bảo vệ/ràng buộc |
-| Email khôi phục bị chiếm | Khóa FIDO2 có thể vẫn bảo vệ luồng đăng nhập chính | Quy trình recovery yếu có thể cho phép thay/gỡ credential không được phép |
+| Fake website asking for OTP/password | WebAuthn signatures are bound to the right RP/origin, **resisting common phishing relays** | Users can still be tricked into disclosing other data or granting permissions to malicious apps |
+| Website's public key database leaked | Private keys are not directly exposed just from copied public keys | Account metadata and other data still need protection; attackers can attack the service |
+| Security key lost/stolen | PIN/UV, retry-limit policies, and credential revocation can reduce risk | If only UP is required, whoever holds the key can use it within registered scope per configuration |
+| Laptop/phone compromised | Key/UV protection may block some unauthorized operations | Malware, open login sessions, or hijacked actions remain concerning |
+| Passkey sync account compromised | Encryption and device verification can reduce risk depending on provider | Device-addition and recovery flows can become an intrusion vector |
+| Session cookie stolen | WebAuthn protects the **initial authentication step** | Session tokens can be abused via other paths if unprotected/unbound |
+| Recovery email compromised | FIDO2 keys may still protect the primary sign-in flow | Weak recovery flows can allow unauthorized credential replacement/removal |
 
-### 9.1. Chống phishing không phải “không bao giờ mất tài khoản”
+### 9.1. Phishing Resistance Does Not Mean "Can Never Lose an Account"
 
-WebAuthn thiết kế để ngăn việc lấy chữ ký có thể dùng tại website thật thông qua một website giả tên miền khác. Nó **không tự ngăn** mọi đường chiếm tài khoản, ví dụ lạm dụng session, cấp quyền OAuth qua consent phishing, malware trên thiết bị, lỗ hổng ứng dụng hay quy trình thêm authenticator không an toàn.
+WebAuthn is designed to prevent capturing a signature usable on a real website via a fake website on a different domain. It **does not automatically prevent** all account takeover paths, such as session abuse, OAuth consent phishing, endpoint malware, application flaws, or insecure authenticator addition workflows.
 
-Do đó hệ thống cần kết hợp **chính sách phiên**, giới hạn quyền, giám sát thay đổi phương tiện, bảo vệ thiết bị và thủ tục recovery đáng tin cậy.
+Systems must therefore combine **session policies**, privilege limits, factor-change monitoring, device protection, and trustworthy recovery procedures.
 
-## 10. Đăng ký, dự phòng, mất thiết bị và thu hồi
+## 10. Registration, Backup, Device Loss, and Revocation
 
-### 10.1. Đăng ký ban đầu an toàn
+### 10.1. Secure Initial Registration
 
-Giả sử Mai muốn dùng khóa USB để bảo vệ tài khoản công việc:
+Suppose Mai wants to use a USB key to protect her work account:
 
-1. Mai mở **đúng cổng đăng nhập** từ bookmark hoặc ứng dụng được tổ chức cung cấp.
-2. Cổng yêu cầu xác thực lại bằng phương tiện hiện có đủ tin cậy trước khi thêm khóa.
-3. Mai chọn “Thêm khóa bảo mật”, kết nối thiết bị, thực hiện tương tác và **PIN/UV nếu hệ thống yêu cầu**.
-4. Dịch vụ hoàn tất WebAuthn registration, lưu public key và credential ID gắn với tài khoản, hiển thị tên dễ nhận biết như “Khóa USB công việc”.
-5. Mai xác minh khóa có thể đăng nhập, đồng thời đăng ký **khóa dự phòng độc lập** hoặc một phương án phục hồi được duyệt.
+1. Mai opens the **correct sign-in portal** from a bookmark or organization-provided app.
+2. The portal requires re-authentication using a sufficiently trusted existing factor before adding a key.
+3. Mai chooses "Add security key," connects the device, performs the interaction and **PIN/UV if required by the system**.
+4. The service completes WebAuthn registration, stores the public key and credential ID bound to the account, and displays a recognizable name such as "Work USB Key."
+5. Mai verifies the key can sign in, and also registers an **independent backup key** or an approved recovery option.
 
-Chỉ đặt mua một chiếc khóa không bảo vệ tài khoản. Nó **phải được đăng ký với dịch vụ**, và người dùng cần nhận diện **cổng đăng ký hợp lệ** để tránh thêm credential của kẻ tấn công qua quy trình bị chiếm.
+Merely ordering a key does not protect an account. It **must be registered with the service**, and users need to recognize **legitimate registration portals** to avoid adding an attacker's credential via a hijacked flow.
 
-### 10.2. Hai khóa dự phòng không phải hai yếu tố cùng lúc
+### 10.2. Two Backup Keys Are Not Two Simultaneous Factors
 
-Nếu một tài khoản đăng ký **khóa A và khóa B**, dịch vụ lưu **hai credential khác nhau**. Trong một lần đăng nhập có thể chỉ dùng **một** trong hai khóa; khóa còn lại là dự phòng. Điều này tăng **tính sẵn sàng**, không đồng nghĩa dịch vụ đã yêu cầu cả hai khóa đồng thời để đăng nhập.
+If an account registers **key A and key B**, the service stores **two separate credentials**. A single sign-in may use only **one** of the two keys; the other serves as a backup. This improves **availability**, and does not mean the service requires both keys simultaneously to sign in.
 
-Nên ghi nhãn dễ phân biệt từng khóa/thiết bị, giữ khóa dự phòng ở nơi an toàn riêng, định kỳ xác minh khả năng sử dụng và kiểm tra **danh sách credential đã đăng ký**. Không chia sẻ PIN hay khóa vật lý với người khác.
+Label each key/device clearly, store backup keys in a separate secure location, periodically verify usability, and review the **list of registered credentials**. Do not share PINs or physical keys with others.
 
-### 10.3. Khi mất khóa bảo mật hoặc máy chứa passkey
+### 10.3. When a Security Key or Passkey-Holding Device Is Lost
 
-- **Khóa ngoài bị mất:** dùng phương tiện dự phòng đã đăng ký để đăng nhập; gỡ/thu hồi **credential tương ứng với khóa mất** ở mỗi dịch vụ liên quan. Không cho rằng xóa tên thiết bị khỏi một ứng dụng sẽ tự động thu hồi ở tất cả dịch vụ khác.
-- **Thiết bị chứa passkey device-bound bị mất:** kiểm tra khả năng đăng nhập bằng credential dự phòng rồi thu hồi credential cũ tại dịch vụ. Nếu không còn phương tiện nào, dùng quy trình recovery chính thức.
-- **Thiết bị chứa passkey syncable bị mất:** khóa/thu hồi phiên và quyền truy cập của thiết bị bị mất trong hệ sinh thái đồng bộ theo chính sách, đồng thời rà soát credential và phiên của từng dịch vụ. Việc một passkey được đồng bộ có thể giúp **khôi phục khả năng đăng nhập**, nhưng không tự bảo đảm thiết bị mất không còn bản sao sử dụng được.
+- **External key lost:** sign in using a registered backup factor; remove/revoke the **credential corresponding to the lost key** on every affected service. Do not assume removing a device name from one app automatically revokes it on all other services.
+- **Device holding device-bound passkey lost:** verify sign-in capability with a backup credential, then revoke the old credential at the service. If no factors remain, use the official recovery process.
+- **Device holding syncable passkey lost:** lock/revoke sessions and access for the lost device in the sync ecosystem per policy, while also reviewing credentials and sessions at each service. Having a synced passkey can help **restore sign-in ability**, but does not automatically guarantee the lost device no longer holds a usable copy.
 
-**Khôi phục không phải chỉ gửi một email rồi bỏ MFA.** Một hệ thống có cơ chế FIDO2 rất mạnh nhưng cho phép nhân viên hỗ trợ gỡ mọi khóa chỉ dựa trên thông tin công khai có thể bị chiếm qua đường recovery. Với tài khoản quan trọng, cần xác minh theo rủi ro, thông báo thay đổi, audit và thủ tục khôi phục đã được phê duyệt.
+**Recovery is not just sending an email and disabling MFA.** A system with strong FIDO2 controls that lets support staff remove all keys based solely on public info can be compromised via recovery. For critical accounts, risk-based verification, change alerts, auditing, and approved recovery procedures are needed.
 
-### 10.4. Thay thế và thu hồi phải gắn với credential
+### 10.4. Replacement and Revocation Must Target Credentials
 
-Một quy trình đổi khóa là: **đăng ký credential mới → kiểm chứng đăng nhập bằng nó → thu hồi credential cũ**. Khi có dấu hiệu bị chiếm đoạt, cần xử lý khẩn cấp hơn và có thể **thu hồi credential cũ ngay** tùy rủi ro. Đừng làm mất phương tiện truy cập duy nhất trước khi xác định đường phục hồi cho người dùng hợp lệ, trừ khi đang cần cô lập tài khoản theo quy trình sự cố.
+A key-replacement workflow is: **register new credential → verify login with it → revoke old credential**. When compromise is suspected, handle urgently and **revoke the old credential immediately** depending on risk. Avoid deleting the only access method before establishing a recovery path for the legitimate user, unless isolating an account under an incident response process.
 
-Thu hồi credential tại relying party làm dịch vụ đó **ngừng chấp nhận chữ ký từ credential bị gỡ**; không đồng nghĩa phần cứng tự bị vô hiệu hóa toàn cầu. Sau sự cố, rà soát cả **cookie phiên, recovery codes, quyền ứng dụng đã cấp** và credential mới bị thêm trái phép.
+Revoking a credential at a relying party makes that service **stop accepting signatures from the removed credential**; it does not globally disable the hardware itself. After an incident, review **session cookies, recovery codes, granted app permissions**, and any unauthorized newly added credentials.
 
-## 11. Chọn loại authenticator cho người dùng cá nhân và tổ chức
+## 11. Selecting Authenticator Types for Individuals and Organizations
 
-| Tình huống | Lựa chọn gợi ý | Điểm bắt buộc kiểm tra |
+| Situation | Suggested Option | Mandatory Checks |
 |---|---|---|
-| Người dùng cá nhân có điện thoại/laptop riêng | Passkey nền tảng được hỗ trợ, phương án dự phòng an toàn | Kiểm soát tài khoản đồng bộ, khóa màn hình, recovery |
-| Quản trị viên truy cập hệ thống nhạy cảm | Khóa bảo mật được tổ chức phê duyệt hoặc credential gắn thiết bị theo policy | UV/PIN, quản lý vòng đời thiết bị, credential dự phòng |
-| Nhân viên dùng nhiều máy trạm được quản lý | Khóa ngoài mang theo hoặc xác thực liên thiết bị | Quyền sử dụng trên máy được phép, cổng/NFC, bảo vệ trình duyệt |
-| Môi trường cấm sao chép credential | Authenticator/credential có bảo đảm **device-bound** phù hợp | Bằng chứng kỹ thuật, attestation nếu chính sách cần, recovery |
-| Người dùng khó thao tác USB/NFC hoặc không thể dùng sinh trắc | Authenticator nền tảng, PIN hoặc lựa chọn tiếp cận phù hợp | Tính tương thích, hỗ trợ accessibility, không khóa người dùng hợp lệ |
-| Người dùng dễ mất thiết bị hoặc thay máy thường xuyên | Passkey đồng bộ được bảo vệ và/hoặc khóa dự phòng | Bảo vệ tài khoản đồng bộ, thêm thiết bị, khôi phục và thu hồi |
+| Individual user with personal phone/laptop | Supported platform passkey, secure backup option | Sync account controls, screen lock, recovery |
+| Administrator accessing sensitive systems | Organization-approved security key or device-bound credential per policy | UV/PIN, device lifecycle management, backup credentials |
+| Employee using multiple managed workstations | Portable external key or cross-device authentication | Usage rights on authorized machines, ports/NFC, browser protection |
+| Environment prohibiting credential copying | Authenticator/credential with appropriate **device-bound** guarantees | Technical evidence, attestation if policy requires, recovery |
+| User having difficulty with USB/NFC or unable to use biometrics | Platform authenticator, PIN, or accessible alternatives | Compatibility, accessibility support, avoid locking out legitimate users |
+| User prone to losing devices or switching machines often | Protected synced passkey and/or backup key | Sync account protection, adding devices, recovery, and revocation |
 
-### 11.1. Chính sách kỹ thuật quan trọng hơn nhãn sản phẩm
+### 11.1. Technical Policy Matters More Than Product Labels
 
-Khi đặt yêu cầu cho hệ thống:
+When defining system requirements:
 
-- Xác định **đăng nhập phải có UV hay chỉ UP**, và verifier phải kiểm tra đáp ứng thực tế.
-- Chọn mức bảo đảm cần đạt theo **bản tiêu chuẩn** và quy định đang áp dụng; không suy từ một logo FIDO hoặc từ có sinh trắc là đủ mọi cấp bảo đảm.
-- Quy định có cho phép **passkey đồng bộ** hay yêu cầu **credential gắn thiết bị**; làm rõ chính sách backup/recovery.
-- Kiểm soát việc **thêm/gỡ credential, thay đổi recovery, cấp quyền quản trị**, không chỉ luồng sign-in.
-- Có phương án cho thiết bị không tương thích, mất/hỏng và nhu cầu tiếp cận đặc biệt.
+- Specify whether **sign-in must have UV or only UP**, and the verifier must verify actual compliance.
+- Select the required assurance level per the **applicable standard** and regulations; do not infer from a FIDO logo or having biometrics that every assurance level is met.
+- Specify whether **synced passkeys** are permitted or **device-bound credentials** are required; clarify backup/recovery policies.
+- Control **adding/removing credentials, changing recovery, and granting admin roles**, not just the sign-in flow.
+- Provide options for incompatible devices, loss/damage, and accessibility needs.
 
-### 11.2. Attestation có vai trò gì?
+### 11.2. What Role Does Attestation Play?
 
-**Attestation** có thể cung cấp một số thông tin để dịch vụ đánh giá **loại/nguồn gốc authenticator** trong lúc đăng ký. Một tổ chức quản trị thiết bị có thể dùng chính sách attestation và metadata để kiểm tra loại khóa được chấp thuận, nếu client/authenticator/dịch vụ hỗ trợ.
+**Attestation** can provide information for the service to evaluate **authenticator type/provenance** during registration. An organization managing devices can use attestation policies and metadata to check approved key types, if supported by client/authenticator/service.
 
-Nhưng **attestation không tự chứng minh danh tính con người đang cầm khóa**, không thay cho user verification và có thể có giới hạn **riêng tư/khả dụng**. Nhiều dịch vụ tiêu dùng không cần yêu cầu attestation chặt. Chỉ yêu cầu dữ liệu này khi mô hình rủi ro và chính sách hỗ trợ, không coi việc thiếu attestation là bằng chứng mặc định rằng passkey không an toàn.
+However, **attestation does not prove the identity of the human holding the key**, does not replace user verification, and may carry **privacy/availability** limitations. Many consumer services do not need strict attestation. Request this data only when risk models and policies support it; do not treat the absence of attestation as automatic proof that a passkey is insecure.
 
-## 12. Thực hành an toàn: hai kịch bản không cần lập trình
+## 12. Safe Practice: Two No-Code Scenarios
 
-### Kịch bản A — Đăng ký khóa bảo mật dự phòng
+### Scenario A — Registering a Backup Security Key
 
-**Mục đích:** Hiểu ràng buộc credential và khả năng phục hồi nếu mất thiết bị chính.
+**Purpose:** Understand credential binding and recovery capability if the primary device is lost.
 
-**Điều kiện:** Chỉ dùng **tài khoản lab hoặc tài khoản cá nhân do chính bạn sở hữu**, dịch vụ có hỗ trợ WebAuthn/FIDO2, và một khóa bảo mật tương thích. Không thử trên tài khoản người khác hoặc tài khoản production chưa được phép.
+**Preconditions:** Use only **a lab account or personal account you own**, a service supporting WebAuthn/FIDO2, and a compatible security key. Never test on someone else's account or unauthorized production accounts.
 
-1. Kiểm tra địa chỉ chính thức và mở trang **Security / Passkeys / Security keys**.
-2. Ghi nhận danh sách authenticator đã đăng ký **theo nhãn/loại**, không chụp màn hình chứa mã recovery hoặc token nhạy cảm.
-3. Đăng ký khóa dự phòng; làm theo yêu cầu chạm/PIN của **dịch vụ và thiết bị**, không tự bỏ qua kiểm tra.
-4. Kiểm tra khóa mới có thể đăng nhập trong một **phiên thử riêng**; không đăng xuất đồng thời khỏi mọi thiết bị khi chưa có recovery.
-5. Xác nhận trang quản lý hiển thị **hai credential riêng** và hiểu cách gỡ đúng credential nếu một khóa mất.
+1. Verify the official address and open the **Security / Passkeys / Security keys** page.
+2. Record the list of registered authenticators **by label/type**, without taking screenshots containing recovery codes or sensitive tokens.
+3. Register the backup key; follow touch/PIN prompts from **the service and device**, without bypassing checks.
+4. Verify the new key can sign in during a **separate test session**; do not sign out of all devices simultaneously before confirming recovery.
+5. Confirm the management page shows **two distinct credentials** and understand how to remove the right credential if one key is lost.
 
-**Kết quả cần giải thích:** Vì sao thêm khóa B không biến một lần đăng nhập bằng khóa A thành “hai yếu tố”, và khi khóa A mất cần gỡ credential nào?
+**Result to explain:** Why does adding key B not turn a single sign-in with key A into "two factors," and which credential should be removed if key A is lost?
 
-### Kịch bản B — So sánh passkey nền tảng và khóa ngoài
+### Scenario B — Comparing Platform Passkeys and External Keys
 
-**Mục đích:** Nhìn rõ khác biệt giữa **nơi quản lý khóa** và **cách xác minh người dùng**.
+**Purpose:** Clearly see differences in **where keys are managed** and **how users are verified**.
 
-Với môi trường lab được cho phép, thử đăng nhập cùng dịch vụ bằng một passkey trên laptop và một khóa bảo mật ngoài. Quan sát:
+In an authorized lab environment, try signing in to the same service using a laptop passkey and an external security key. Observe:
 
-| Câu hỏi quan sát | Passkey nền tảng | Khóa bảo mật ngoài |
+| Observation Question | Platform Passkey | External Security Key |
 |---|---|---|
-| Bước người dùng thực hiện | PIN/vân tay/khuôn mặt hay cơ chế khác? | Chạm, PIN hay sinh trắc trên khóa? |
-| Cần kết nối thiết bị khác? | Có thể không | Thường cắm/chạm hoặc kết nối tương thích |
-| Có thể dùng ở máy khác? | Đồng bộ, xác thực liên thiết bị hay không? | Mang khóa sang nếu hệ thống hỗ trợ |
-| Dịch vụ lưu gì? | Public key/credential ID | Public key/credential ID riêng |
-| Nếu mất thiết bị thì sao? | Recovery hoặc passkey đồng bộ theo policy | Khóa dự phòng hoặc re-enrollment |
+| Steps user performs | PIN/fingerprint/face or other mechanism? | Touch, PIN, or on-key biometrics? |
+| Needs connection to another device? | Maybe not | Usually plugged/tapped or compatible connection |
+| Can be used on another machine? | Sync, cross-device auth, or not? | Carry the key over if supported |
+| What does the service store? | Public key/credential ID | Separate public key/credential ID |
+| What if the device is lost? | Recovery or synced passkey per policy | Backup key or re-enrollment |
 
-**Không cố xuất private key**, không cài công cụ trích xuất credential và không yêu cầu người khác cung cấp PIN/sinh trắc. Quan sát qua giao diện và trang quản lý credential là đủ cho bài thực hành.
+**Do not attempt to export private keys**, install credential-extraction tools, or ask others for their PINs/biometrics. Observing via the UI and credential management page is sufficient for the lab.
 
-## 13. Lỗi nhận thức và sự cố thường gặp
+## 13. Misconceptions and Common Issues
 
-| Nhận định/biểu hiện | Giải thích đúng hoặc hướng xử lý |
+| Claim / Symptom | Correct Explanation or Resolution |
 |---|---|
-| “Chạm khóa bảo mật là quét sinh trắc” | Chạm thường chỉ là UP; sinh trắc/PIN là các cơ chế UV khác |
-| “Có passkey thì mọi đăng nhập tự đạt MFA” | Cần kiểm tra UV thực tế, chính sách và đặc tính authenticator |
-| “Website giữ vân tay để đối chiếu” | Với WebAuthn phổ biến, việc xác minh sinh trắc ở cục bộ; website kiểm tra assertion |
-| “Passkey đồng bộ và khóa device-bound giống nhau” | Khác mô hình lưu, xuất/đồng bộ, recovery và mất thiết bị |
-| “Discoverable credential nghĩa là syncable passkey” | Discoverable nói về **cách tìm credential**, không nói về đồng bộ |
-| “Đăng ký hai khóa là mỗi lần đăng nhập phải dùng hai khóa” | Hai credential có thể là lựa chọn thay thế, chỉ dùng một trong một lần |
-| Khóa ngoài không được phát hiện | Kiểm tra trình duyệt/hệ điều hành, USB/NFC, giao thức FIDO2 được thiết bị hỗ trợ và chính sách dịch vụ |
-| Thiết bị yêu cầu PIN nhưng người dùng không nhớ | Dùng phương án recovery chính thức; không đoán liên tục hoặc reset khóa khi chưa hiểu tác động |
-| Passkey có trên điện thoại nhưng không thấy trên laptop | Kiểm tra tài khoản đồng bộ, quyền truy cập, hỗ trợ liên thiết bị và trạng thái credential tại dịch vụ |
-| Đăng nhập WebAuthn thành công nhưng tài khoản vẫn có hoạt động lạ | Kiểm tra session, thiết bị, recovery và quyền ứng dụng; không tự kết luận giao thức đã bị phá |
-| Đổi thiết bị xong không thấy passkey | Có thể là credential device-bound không được đồng bộ; cần thiết bị dự phòng hoặc re-enrollment |
+| "Touching a security key is a biometric scan" | Touch is usually only UP; biometrics/PIN are separate UV mechanisms |
+| "With passkeys, every login automatically achieves MFA" | Must check actual UV, policy, and authenticator properties |
+| "Websites keep fingerprints for comparison" | In common WebAuthn, biometric verification is local; websites verify assertions |
+| "Synced passkeys and device-bound keys are identical" | Differ in storage, export/sync, recovery, and device-loss models |
+| "Discoverable credential means syncable passkey" | Discoverable describes **how a credential is located**, not syncing |
+| "Registering two keys means both must be used every sign-in" | Two credentials can be alternatives, using just one per turn |
+| External key not detected | Check browser/OS, USB/NFC, FIDO2 protocol supported by device, and service policy |
+| Device asks for PIN but user forgot it | Use official recovery; do not repeatedly guess or reset the key without understanding impact |
+| Passkey is on phone but missing on laptop | Check sync account, access permissions, cross-device support, and credential status at service |
+| WebAuthn sign-in succeeded yet account shows strange activity | Check sessions, devices, recovery, and app permissions; do not assume protocol was broken |
+| Changed devices and passkey is missing | May be a non-synced device-bound credential; need backup device or re-enrollment |
 
-## 14. Câu hỏi tự kiểm tra có đáp án
+## 14. Self-Check Questions with Answers
 
-**1. Khóa ngoài và platform authenticator khác nhau chủ yếu ở đâu?**  
-Khóa ngoài là authenticator chuyên dụng thường mang sang nhiều máy; platform authenticator tích hợp hoặc được quản lý trên thiết bị. Cả hai có thể tạo chữ ký WebAuthn theo cùng nguyên tắc.
+**1. Where do external keys and platform authenticators primarily differ?**  
+External keys are dedicated authenticators typically carried across multiple machines; platform authenticators are built into or managed on the device. Both can generate WebAuthn signatures under the same principles.
 
-**2. Khóa chỉ cần chạm có chắc là MFA không?**  
-Không. Chạm thường là **user presence**, không tự chứng minh đã có **user verification** bằng kiến thức/sinh trắc; cần xét chính sách và phương pháp thực sự được kiểm tra.
+**2. Is a touch-only key definitely MFA?**  
+No. Touch is usually **user presence**, and does not by itself prove **user verification** via knowledge/biometrics; policy and actual verified methods must be checked.
 
-**3. Dịch vụ lưu private key của passkey để xác minh chữ ký?**  
-Không. Dịch vụ lưu **public key và credential ID**; private key do authenticator hoặc hệ sinh thái quản lý khóa được bảo vệ, không gửi đến relying party trong luồng WebAuthn.
+**3. Does the service store the passkey's private key to verify signatures?**  
+No. The service stores the **public key and credential ID**; the private key is protected by the authenticator or key-management ecosystem and is not sent to the relying party in WebAuthn flows.
 
-**4. Passkey đồng bộ có tự mất khả năng chống phishing không?**  
-Không. Nó vẫn có thể dùng WebAuthn với RP ID/origin binding. Rủi ro thay đổi ở **đồng bộ, khôi phục và quản lý thiết bị**, không phải tự động trở thành mã OTP có thể chuyển tiếp.
+**4. Do synced passkeys automatically lose phishing resistance?**  
+No. They can still use WebAuthn with RP ID/origin binding. The risk shifts to **syncing, recovery, and device management**, rather than turning into relayable OTP codes.
 
-**5. Vì sao cần hai khóa/đường dự phòng?**  
-Để người dùng có đường đăng nhập hợp lệ khi thiết bị chính mất/hỏng. Đăng ký hai khóa không có nghĩa hai khóa đều được dùng trong cùng một lần xác thực.
+**5. Why are two keys/backup paths needed?**  
+So the user retains a valid login path if the primary device is lost/damaged. Registering two keys does not mean both are used in the same authentication attempt.
 
-**6. Nếu cookie phiên bị đánh cắp sau một lần đăng nhập bằng FIDO2 thì sao?**  
-Phishing-resistant authentication **không tự bảo vệ mọi session token**. Dịch vụ vẫn cần thu hồi phiên, bảo vệ endpoint, kiểm soát token và yêu cầu xác thực lại cho thao tác nhạy cảm.
+**6. What if a session cookie is stolen after a FIDO2 sign-in?**  
+Phishing-resistant authentication **does not automatically protect all session tokens**. Services still need session revocation, endpoint protection, token controls, and re-authentication for sensitive operations.
 
-## 15. Checklist đánh giá và tài liệu tham khảo
+## 15. Assessment Checklist and References
 
 ### Checklist
 
-- [ ] Phân biệt được **khóa ngoài/roaming authenticator** và **platform authenticator**.
-- [ ] Hiểu vai trò của **WebAuthn, CTAP, RP ID/origin, challenge, public/private key**.
-- [ ] Không nhầm **UP** với **UV** hoặc cho rằng mọi khóa có sinh trắc.
-- [ ] Xác định credential có **device-bound**, **syncable** và/hoặc **discoverable** theo thông tin kỹ thuật, không suy từ tên thương mại.
-- [ ] Dịch vụ yêu cầu và kiểm tra đúng **UV/chính sách MFA** theo mức bảo đảm cần thiết.
-- [ ] Có ít nhất một đường **khôi phục hoặc credential dự phòng** đã được phê duyệt.
-- [ ] Có thể gỡ/thu hồi **đúng credential** khi thiết bị mất, đồng thời rà soát session/recovery.
-- [ ] Quy trình thêm authenticator mới có xác thực lại, thông báo và ghi audit phù hợp.
-- [ ] Không đánh đồng **chống phishing** với miễn nhiễm trước malware, chiếm phiên hoặc recovery yếu.
-- [ ] Bảo đảm thiết bị và phương thức đăng nhập **phù hợp nhu cầu tiếp cận** của người dùng.
+- [ ] Can distinguish **external/roaming authenticators** from **platform authenticators**.
+- [ ] Understand the roles of **WebAuthn, CTAP, RP ID/origin, challenge, and public/private keys**.
+- [ ] Do not confuse **UP** with **UV** or assume every key has biometrics.
+- [ ] Identify whether a credential is **device-bound**, **syncable**, and/or **discoverable** from technical attributes, not marketing names.
+- [ ] Service requests and properly checks **UV/MFA policy** per required assurance level.
+- [ ] At least one approved **recovery path or backup credential** exists.
+- [ ] Able to remove/revoke the **exact credential** on device loss, while reviewing sessions/recovery.
+- [ ] Process for adding a new authenticator includes appropriate re-authentication, alerts, and auditing.
+- [ ] Do not equate **phishing resistance** with immunity to malware, session hijacking, or weak recovery.
+- [ ] Ensure devices and sign-in methods **meet user accessibility needs**.
 
-### Tài liệu tra cứu
+### Reference Materials
 
-- [W3C — Web Authentication (WebAuthn)](https://www.w3.org/TR/webauthn-3/): registration, authentication, origin, RP ID, UP/UV và public-key credentials.
-- [FIDO Alliance — FIDO2](https://fidoalliance.org/fido2/): vai trò WebAuthn và CTAP, thiết bị và ứng dụng của chuẩn FIDO2.
-- [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/): passkeys, trải nghiệm không password, thiết bị và khôi phục.
-- [NIST — Digital Identity Guidelines / SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html): quản lý authenticator, mức bảo đảm, phishing resistance và phiên.
-- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): lựa chọn phương thức, quản lý vòng đời, khôi phục và rủi ro MFA.
+- [W3C — Web Authentication (WebAuthn)](https://www.w3.org/TR/webauthn-3/): registration, authentication, origin, RP ID, UP/UV, and public-key credentials.
+- [FIDO Alliance — FIDO2](https://fidoalliance.org/fido2/): roles of WebAuthn and CTAP, devices, and applications of the FIDO2 standard.
+- [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/): passkeys, passwordless experience, devices, and recovery.
+- [NIST — Digital Identity Guidelines / SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html): authenticator management, assurance levels, phishing resistance, and sessions.
+- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): method selection, lifecycle management, recovery, and MFA risks.
 
-**Kết luận:** Khóa bảo mật phần cứng và bộ xác thực nền tảng cùng có thể dùng **mật mã WebAuthn chống phishing**, nhưng khác ở **nơi quản lý khóa, tính di động, cơ chế UP/UV và cách khôi phục**. Chọn loại phù hợp cần xem cả chính sách xác thực, bảo vệ thiết bị, credential dự phòng và phiên đăng nhập, thay vì chỉ đếm thiết bị hoặc dựa vào nhãn “passkey” hay “sinh trắc”.
+**Conclusion:** Hardware security keys and platform authenticators can both use **phishing-resistant WebAuthn cryptography**, yet differ in **where keys are managed, portability, UP/UV mechanisms, and recovery**. Choosing the right option requires evaluating authentication policy, device protection, backup credentials, and login sessions—rather than merely counting devices or relying on labels like "passkey" or "biometrics."

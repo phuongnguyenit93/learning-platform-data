@@ -1,268 +1,268 @@
-# Phân biệt kiểm tra được phép với hành vi tấn công
+# Distinguishing authorized testing from malicious activity
 
-Trong giai đoạn **reconnaissance** (trinh sát, tìm hiểu hệ thống), người kiểm thử bảo mật và người có ý định xâm nhập có thể sử dụng những kỹ thuật quan sát tương tự: tra cứu thông tin công khai, xác định tài sản Internet, phân tích phản hồi dịch vụ hoặc tìm dấu hiệu cấu hình sai. Nhìn vào một gói tin hay tên công cụ thường **không đủ** để kết luận đó là hoạt động kiểm thử hợp lệ hay tấn công.
+During the **reconnaissance** phase, security testers and malicious actors may use similar observation techniques: looking up public information, identifying Internet-facing assets, analyzing service responses, or spotting signs of misconfiguration. Inspecting a single packet or tool name is usually **insufficient** to conclude whether activity is legitimate testing or an attack.
 
-Điểm quyết định là **quyền thực hiện, phạm vi, mục đích được thỏa thuận, cách kiểm soát tác động và hành vi thực tế**. Một cuộc kiểm thử có giấy chấp thuận vẫn có thể vượt quyền khi nhắm sai tài sản, vượt khung thời gian hoặc thực hiện kỹ thuật bị cấm. Ngược lại, một cảnh báo IDS/IPS về quét cổng có thể phản ánh bài kiểm thử đã được phê duyệt. Đội bảo vệ cần kiểm tra bằng chứng thay vì suy đoán ý định từ lưu lượng đơn lẻ.
+The deciding factors are **authorization, scope, agreed purpose, impact controls, and actual behavior**. An authorized test can still exceed its mandate by targeting unlisted assets, exceeding time windows, or using prohibited techniques. Conversely, an IDS/IPS port-scan alert may reflect an approved assessment. Defensive teams must verify evidence rather than guessing intent from isolated traffic.
 
-Trong module **SECURITY_NETWORK_SECURITY**, khả năng phân biệt này giúp lập kế hoạch đánh giá bảo mật mạng, thực thi phân đoạn/firewall/VPN, hiểu cảnh báo IDS/IPS, bảo vệ DNS và mạng không dây, kiểm soát quyền trên đám mây, đồng thời thiết kế quy trình giám sát và ứng phó phù hợp.
+In the **SECURITY_NETWORK_SECURITY** module, the ability to make this distinction supports planning network security assessments, enforcing segmentation/firewalls/VPNs, interpreting IDS/IPS alerts, protecting DNS and wireless networks, governing cloud permissions, and designing sound monitoring and incident response workflows.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích thế nào là kiểm tra bảo mật được phép và thế nào là hành vi vượt phạm vi hoặc không được cho phép.
-- Xác định các yếu tố quan trọng trong văn bản ủy quyền, **scope** (phạm vi) và **Rules of Engagement** (quy tắc thực hiện).
-- Phân biệt hành vi thụ động với chủ động, và hiểu vì sao mức tác động kỹ thuật không quyết định tính hợp lệ.
-- Phân tích các tình huống liên quan đến quét dịch vụ, kiểm thử xác thực, DNS, VPN, ứng dụng web, mạng không dây và môi trường cloud.
-- Đánh giá tín hiệu từ firewall, IDS/IPS, VPN, nhật ký ứng dụng và các hệ thống giám sát để xác minh hoạt động kiểm thử.
-- Mô tả cách dừng kiểm thử, bảo toàn bằng chứng, báo cáo và xử lý phát hiện ngoài phạm vi.
+- Explain what constitutes authorized security testing versus out-of-scope or unauthorized activity.
+- Identify essential elements of authorization records, **scope**, and **Rules of Engagement**.
+- Distinguish passive from active behavior, and understand why low technical impact does not determine authorization.
+- Analyze scenarios involving service scanning, authentication testing, DNS, VPNs, web apps, wireless networks, and cloud environments.
+- Evaluate signals from firewalls, IDS/IPS, VPNs, application logs, and monitoring systems to verify testing activity.
+- Describe how to halt testing, preserve evidence, report, and handle out-of-scope discoveries.
 
-## 2. Hai khái niệm cần phân biệt
+## 2. Two concepts to distinguish
 
-### 2.1. Kiểm tra bảo mật được phép
+### 2.1. Authorized security testing
 
-**Kiểm tra bảo mật được phép** là hoạt động đánh giá hoặc xác minh an toàn thông tin được **chủ thể có thẩm quyền đối với tài sản** chấp thuận, trong một phạm vi và điều kiện đã xác định. Tùy trường hợp, hoạt động này có thể là kiểm kê bề mặt tấn công, vulnerability assessment, penetration test, kiểm thử cấu hình, đánh giá phân đoạn mạng hoặc diễn tập phối hợp giữa đội tấn công mô phỏng và đội phòng thủ.
+**Authorized security testing** is an information security assessment or validation activity approved by an **authority empowered over the assets**, within a defined scope and set of conditions. Depending on context, this may be attack surface inventorying, a vulnerability assessment, penetration testing, configuration validation, network segmentation testing, or a coordinated purple/adversary-simulation exercise.
 
-Một hoạt động chỉ được xem là **nằm trong sự cho phép** khi thỏa mãn đồng thời các điều kiện cần thiết:
+An activity is considered **within authorization** only when all necessary conditions hold simultaneously:
 
-1. **Chủ thể chấp thuận có thẩm quyền:** người hoặc đơn vị thực sự có quyền cho phép kiểm thử những tài nguyên liên quan.
-2. **Tài sản thuộc phạm vi:** tên miền, IP, subnet, ứng dụng, thiết bị, tài khoản cloud hoặc vị trí vật lý phải được xác định đủ rõ.
-3. **Phương pháp nằm trong phạm vi:** những bước chủ động như quét cổng, kiểm thử xác thực, đánh giá cấu hình hoặc thực hiện khai thác có kiểm soát phải được chấp thuận phù hợp.
-4. **Thời gian và điều kiện phù hợp:** tôn trọng cửa sổ kiểm thử, giới hạn tải, dữ liệu được sử dụng, điều kiện dừng và kênh liên lạc.
-5. **Mục tiêu và hành vi nhất quán:** kiểm chứng rủi ro và đưa ra khuyến nghị trong giới hạn đã đồng ý, không tự mở rộng sang hệ thống hoặc dữ liệu khác.
+1. **Competent authorizing party:** the person or entity genuinely empowered to authorize testing of the relevant resources.
+2. **In-scope assets:** domains, IPs, subnets, applications, devices, cloud accounts, or physical locations defined clearly enough.
+3. **In-scope methods:** active steps like port scanning, auth testing, config checks, or controlled exploitation explicitly approved.
+4. **Appropriate timing and conditions:** respecting test windows, load limits, allowed data, stop conditions, and communication channels.
+5. **Consistent intent and behavior:** validating risk and producing recommendations within agreed bounds, without expanding unilaterally to other systems or data.
 
-Ví dụ, đội bảo mật được phép kiểm tra phân đoạn giữa **DMZ** và **application zone** bằng các luồng kết nối đã định nghĩa. Hoạt động sẽ không tự động bao gồm quyền đăng nhập tài khoản quản trị thiết bị mạng, truy cập dữ liệu khách hàng hoặc mở rộng sang dịch vụ của đối tác.
+For example, a security team is authorized to test segmentation between the **DMZ** and the **application zone** using defined connection flows. That approval does not automatically include logging into network device admin accounts, accessing customer data, or extending into partner services.
 
-### 2.2. Hành vi tấn công hoặc vượt quá sự cho phép
+### 2.2. Malicious activity or exceeding authorization
 
-**Hành vi tấn công** trong bối cảnh bảo mật là những hành động nhằm xâm nhập, làm gián đoạn, chiếm quyền, thao túng hoặc truy xuất trái phép hệ thống và dữ liệu. Khi đánh giá một tình huống thực tế, phải phân biệt **tín hiệu kỹ thuật**, **quyền được cấp** và **ý định**; một log kết nối riêng lẻ không thể chứng minh toàn bộ các yếu tố đó.
+**Attack / malicious behavior** in security refers to actions intended to intrude, disrupt, hijack, tamper with, or extract systems and data without authorization. When evaluating real incidents, distinguish **technical signals**, **granted authority**, and **intent**; an isolated connection log cannot prove all three.
 
-Ngay cả người được thuê kiểm thử cũng có thể tạo hành vi **ngoài phạm vi được ủy quyền** nếu:
+Even hired testers can cross into **out-of-scope** behavior if they:
 
-- Chuyển sang quét IP hoặc tên miền chưa được phê duyệt.
-- Thử nghiệm cơ chế xác thực trên tài khoản thật mà quy tắc thực hiện không cho phép.
-- Tiếp tục tác động dù đã chạm ngưỡng dừng do vận hành yêu cầu.
-- Thu thập hoặc sao chép dữ liệu nhạy cảm vượt quá mức tối thiểu đã được thống nhất.
-- Thử tác động đến hạ tầng của nhà cung cấp hoặc khách hàng thứ ba mà họ không có quyền cho phép.
+- Pivot to scanning unapproved IPs or domains.
+- Test authentication mechanisms against real user accounts when Rules of Engagement prohibit it.
+- Continue generating impact after reaching an operations-mandated stop threshold.
+- Collect or copy sensitive data beyond the minimum agreed evidence level.
+- Probe third-party provider or customer infrastructure lacking authorization from those parties.
 
-Việc vượt phạm vi cần được **dừng và xử lý theo quy trình**. Đánh giá trách nhiệm pháp lý cụ thể phải dựa trên hợp đồng, quyền sở hữu, quy định áp dụng và chứng cứ đầy đủ; không tự động kết luận một cá nhân phạm tội chỉ vì xuất hiện cảnh báo kỹ thuật.
+Exceeding scope must be **halted and handled per procedure**. Assessing specific legal liability rests on contracts, ownership, applicable laws, and complete evidence; never automatically accuse an individual of a crime merely because a technical alert fired.
 
-### 2.3. So sánh các tiêu chí thực tế
+### 2.3. Comparing practical criteria
 
-| Khía cạnh | Kiểm tra nằm trong phạm vi cho phép | Hoạt động đáng ngờ hoặc ngoài phạm vi |
-| --- | --- | --- |
-| Ủy quyền | Có xác nhận hợp lệ từ bên có thẩm quyền | Thiếu bằng chứng chấp thuận hoặc đã bị thu hồi |
-| Tài sản | Đúng danh sách IP/domain/tài khoản được giao | Mở rộng sang hệ thống không được cấp quyền |
-| Kỹ thuật | Thuộc danh mục được phép, có giới hạn | Sử dụng phương pháp bị loại trừ hoặc chưa duyệt |
-| Khung thời gian | Đúng cửa sổ kiểm thử | Ngoài lịch hoặc sau yêu cầu dừng |
-| Kiểm soát tác động | Có giới hạn tải, người liên hệ và phương án khôi phục | Bỏ qua ảnh hưởng đến dịch vụ và dữ liệu |
-| Dữ liệu | Chỉ tiếp cận và lưu bằng chứng được cho phép | Truy cập, sao chép, tiết lộ dữ liệu vượt quyền |
-| Ghi nhận | Có nhật ký tác vụ, báo cáo và đầu mối chịu trách nhiệm | Thiếu dấu vết đối soát hoặc hành động cố tình che giấu |
+| Dimension | Testing within authorized scope | Suspicious or out-of-scope activity |
+|---|---|---|
+| Authorization | Valid approval from an empowered authority | Missing approval proof or revoked authorization |
+| Assets | Matches assigned IP/domain/account list | Expands to unapproved systems |
+| Techniques | Within approved list with stated limits | Uses excluded or unapproved methods |
+| Timeframe | Inside approved test window | Outside schedule or after stop order |
+| Impact control | Load limits, contacts, and rollback plan exist | Disregards impact on services and data |
+| Data | Accesses and stores only permitted evidence | Accesses, copies, or discloses data beyond rights |
+| Traceability | Task logs, reporting, and accountable contacts | Missing reconciliation trail or deliberate evasion |
 
-**Không có một dấu hiệu đơn lẻ nào thay thế được việc đối chiếu đầy đủ.** Hoạt động có giấy phép nhưng gây gián đoạn ngoài ngưỡng chấp thuận phải dừng, trong khi một gói tin trông giống quét từ địa chỉ chưa biết vẫn cần điều tra trước khi gán động cơ.
+**No single indicator replaces thorough reconciliation.** An approved activity causing disruption past agreed thresholds must stop, while scan-like packets from an unknown address still require investigation before attributing motive.
 
-## 3. Reconnaissance thụ động và chủ động: hai trục độc lập với quyền
+## 3. Passive and active reconnaissance: two axes independent of authorization
 
-Trinh sát có thể chia thành:
+Reconnaissance can be divided into:
 
-- **Passive reconnaissance:** khai thác dữ liệu có sẵn từ bên thứ ba hoặc thông tin đã công bố, không chủ động gửi thăm dò trực tiếp đến hạ tầng mục tiêu. Ví dụ: đọc dữ liệu Certificate Transparency, đăng ký miền, passive DNS hoặc chỉ mục công khai.
-- **Active reconnaissance:** chủ động tương tác với hệ thống hoặc đường kết nối của mục tiêu nhằm khám phá hoặc xác minh. Ví dụ: gửi yêu cầu tới máy chủ, kiểm tra khả năng kết nối dịch vụ hoặc thực hiện khảo sát mạng bằng công cụ đã được duyệt.
+- **Passive reconnaissance:** leveraging pre-existing third-party or published data without probing target infrastructure directly. Examples: reading Certificate Transparency data, domain registrations, passive DNS, or public indexes.
+- **Active reconnaissance:** directly interacting with target systems or connectivity paths to discover or verify. Examples: sending server requests, testing service reachability, or running approved network surveys.
 
-Đây là cách phân biệt theo **phương thức kỹ thuật**, không phải phán quyết về quyền thực hiện. Một phép thử chủ động có thể hoàn toàn hợp lệ trong phạm vi; một hoạt động thu thập thụ động vẫn có thể vi phạm chính sách dữ liệu, điều khoản nguồn thông tin hoặc giới hạn thỏa thuận.
+This distinction is based on **technical method**, not a verdict on authorization. An active test can be wholly legitimate within scope; passive collection can still breach data policies, source terms of service, or engagement limits.
 
-| Tình huống | Mức tương tác | Câu hỏi về tính hợp lệ |
-| --- | --- | --- |
-| Đọc kết quả CT log có sẵn từ nhà cung cấp dữ liệu | Thụ động đối với mục tiêu | Nguồn và dữ liệu có được sử dụng trong phạm vi công việc không? |
-| Kiểm tra dịch vụ TCP trên máy chủ thử nghiệm được chỉ định | Chủ động | IP, cổng, thời gian và loại kiểm thử có được duyệt không? |
-| Truy cập một trang web công khai để xem nội dung | Chủ động với máy chủ web | Việc truy cập thuộc hoạt động thông thường hay một kịch bản kiểm thử có giới hạn? |
-| Đọc tài liệu công khai rồi thử các tài khoản tìm thấy | Đọc tài liệu có thể thụ động; thử tài khoản là chủ động | Việc sử dụng thông tin xác thực có được phép rõ ràng không? |
-| Thu thập tín hiệu Wi-Fi tại cơ sở của đơn vị khác | Có thể chỉ quan sát tín hiệu | Có quyền hiện diện, thu thập và xử lý dữ liệu vô tuyến hay không? |
+| Scenario | Interaction level | Authorization question |
+|---|---|---|
+| Reading existing CT logs from a data provider | Passive toward target | Are the source and data used within approved work scope? |
+| Checking a TCP service on a designated test server | Active | Are the IP, port, time, and test type approved? |
+| Visiting a public website to view content | Active toward web server | Is access normal browsing or part of a bounded test plan? |
+| Reading public docs then testing discovered credentials | Reading may be passive; credential testing is active | Is using those credentials explicitly authorized? |
+| Capturing Wi-Fi signals at another entity's facility | May be receive-only observation | Do you have permission to be present, collect, and process radio data? |
 
-Một hành động có thể có **tác động nhỏ** nhưng vẫn ngoài quyền. Ngược lại, một hoạt động tải cao được cấp phép vẫn phải tuân thủ giới hạn tác động; “có quyền kiểm thử” không phải quyền thực hiện mọi phương pháp.
+An action can have **minimal technical impact** yet remain unauthorized. Conversely, an authorized high-load test must still obey impact caps; "having permission to test" is not permission to use every method.
 
-## 4. Ai có thể cấp phép và cấp phép cho điều gì?
+## 4. Who can grant authorization and for what?
 
-### 4.1. Phải xác định đúng chủ thể có thẩm quyền
+### 4.1. Identify the proper authority
 
-Người đề nghị kiểm thử cần phân biệt **đơn vị sử dụng**, **đơn vị vận hành**, **chủ sở hữu dữ liệu** và **bên sở hữu hạ tầng**. Ví dụ:
+Test requesters must distinguish **consuming unit**, **operating unit**, **data owner**, and **infrastructure owner**. For example:
 
-- Doanh nghiệp có thể quản lý ứng dụng của mình nhưng hạ tầng chạy trên dịch vụ cloud của nhà cung cấp.
-- Một website thuộc doanh nghiệp có thể sử dụng CDN, cổng thanh toán hoặc dịch vụ xác thực của bên thứ ba.
-- Phân hệ mạng tại văn phòng có thể được vận hành bởi nhà cung cấp dịch vụ quản trị.
-- Nhóm phát triển có thể quản lý repository nhưng không được tự phê duyệt kiểm thử xâm nhập toàn bộ hệ thống sản xuất.
+- An enterprise manages its own app, yet infrastructure runs on a cloud provider's platform.
+- A company website may rely on a third-party CDN, payment gateway, or identity provider.
+- Office networking may be operated by a managed service provider.
+- A dev team may manage a repository yet lacks authority to approve penetration tests across all production systems.
 
-Quyền của một người quản trị tài khoản **không đương nhiên bao trùm** tất cả đối tác, người dùng, dữ liệu và nền tảng liên quan. Cần đọc hợp đồng, phạm vi trách nhiệm và chính sách kiểm thử của các nhà cung cấp. Khi không chắc, đưa tài sản vào danh sách **chờ làm rõ** và chưa thực hiện thao tác chủ động.
+One administrator's account permissions **do not automatically cover** all partners, users, data, and underlying platforms. Read contracts, responsibility matrices, and provider testing policies. When uncertain, place the asset in **pending clarification** and pause active operations.
 
-### 4.2. Bug bounty và chương trình công bố lỗ hổng
+### 4.2. Bug bounty and vulnerability disclosure programs
 
-Chương trình bug bounty hoặc Vulnerability Disclosure Program (VDP) có thể cho phép người tham gia kiểm tra một số tài sản theo điều kiện công bố. Tuy nhiên, trang công khai của chương trình là **phạm vi ủy quyền có điều kiện**, không phải sự đồng ý cho mọi hệ thống mang thương hiệu đó.
+Bug bounty or Vulnerability Disclosure Programs (VDPs) may permit participants to test certain assets under published terms. However, a public program page is **conditional authorization**, not consent for every system bearing the brand.
 
-Cần xác minh phiên bản chính sách hiện hành, các tài sản **in scope**, mục tiêu **out of scope**, kỹ thuật cấm, giới hạn dữ liệu, yêu cầu báo cáo và điều kiện dừng. Một tên miền con xuất hiện trong Certificate Transparency không tự động nằm trong phạm vi chương trình.
+Verify the current policy version, **in-scope** assets, **out-of-scope** targets, banned techniques, data limits, reporting rules, and stop conditions. A subdomain appearing in Certificate Transparency does not automatically enter program scope.
 
-### 4.3. Đường ranh giữa hợp đồng, quyền kỹ thuật và quyền thực hiện
+### 4.3. Boundaries between contracts, technical reachability, and testing authority
 
-**Có thông tin đăng nhập** chỉ chứng minh có khả năng xác thực; nó không tự cấp quyền kiểm thử. **Có thể định tuyến tới một địa chỉ** cũng không đồng nghĩa được phép quét. **Có công cụ trong máy** không đồng nghĩa công cụ được dùng với mọi mục tiêu.
+**Having credentials** proves only ability to authenticate; it does not grant testing permission. **Being able to route to an address** does not mean permission to scan it. **Having a tool installed** does not mean it may be used against any target.
 
-Chỉ nên coi hoạt động đã được phê duyệt khi phạm vi, phương pháp và thẩm quyền được ghi nhận đủ rõ để cả người kiểm thử lẫn người vận hành cùng hiểu.
+Treat an activity as approved only when scope, methods, and authority are documented clearly enough that both testers and operators agree.
 
-## 5. Rules of Engagement (ROE): biến sự cho phép thành quy tắc có thể thực thi
+## 5. Rules of Engagement (ROE): turning permission into enforceable rules
 
-**ROE** (*Rules of Engagement*) mô tả cách tiến hành kiểm thử để bảo vệ mục tiêu và giúp hai bên kiểm chứng xem hoạt động có đúng phạm vi hay không. ROE nên cụ thể hơn một câu “cho phép kiểm thử hệ thống”.
+**ROE** (*Rules of Engagement*) specify how testing is conducted to protect targets and let both sides verify whether activity stays in scope. ROE must be more concrete than "permission to test the system."
 
-| Trường cần có | Nội dung cần làm rõ |
-| --- | --- |
-| Chủ thể cấp phép | Tổ chức, người phê duyệt, tư cách và phương thức xác nhận |
-| Mục tiêu | Ví dụ: kiểm tra cấu hình firewall, phân đoạn hoặc mức phơi lộ dịch vụ |
-| Danh sách tài sản | Domain, IP/CIDR, subnet, ứng dụng, account/project cloud, môi trường được phép |
-| Ngoại lệ | IP/host, tenant bên thứ ba, dữ liệu hoặc dịch vụ nhạy cảm bị loại trừ |
-| Kỹ thuật cho phép | Khảo sát cấu hình, đánh giá thụ động, kiểm tra kết nối, quét lỗ hổng có giới hạn nếu được duyệt |
-| Kỹ thuật cấm | Ví dụ: DoS, phá hoại dữ liệu, phát tán mã độc, khai thác ngoài nhu cầu kiểm chứng |
-| Thời gian | Múi giờ, khung thử nghiệm, lịch bảo trì và ngày hết hiệu lực |
-| Giới hạn tác động | Ngưỡng tải/giới hạn thực hiện, dữ liệu thử nghiệm, trạng thái hệ thống cần giám sát |
-| Liên hệ | Người kiểm thử, chủ tài sản, SOC/NOC, liên hệ khẩn cấp, kênh thông báo |
-| Điều kiện dừng | Suy giảm dịch vụ, chạm dữ liệu ngoài phạm vi, phát hiện tuyến ra bên thứ ba, lệnh dừng từ chủ tài sản |
-| Xử lý dữ liệu | Cách giữ bằng chứng, che thông tin nhạy cảm, nơi lưu, thời gian lưu và xóa |
-| Kết thúc | Báo cáo, xác nhận hoàn thành, xử lý ngoại lệ và phê duyệt kiểm thử lại |
+| Required field | Details to clarify |
+|---|---|
+| Authorizing entity | Organization, approver, role, and verification method |
+| Objective | E.g., verify firewall configuration, segmentation, or service exposure |
+| Asset list | Domains, IPs/CIDRs, subnets, apps, cloud accounts/projects, allowed environments |
+| Exclusions | Excluded IPs/hosts, third-party tenants, sensitive data, or fragile services |
+| Permitted techniques | Config review, passive assessment, reachability checks, bounded vuln scans if approved |
+| Prohibited techniques | E.g., DoS, data destruction, malware deployment, exploitation beyond verification need |
+| Timing | Timezone, test windows, maintenance schedules, and expiration date |
+| Impact limits | Rate/concurrency caps, test data, system metrics to monitor |
+| Contacts | Testers, asset owners, SOC/NOC, emergency contacts, notification channels |
+| Stop conditions | Service degradation, hitting out-of-scope data, discovering third-party paths, owner stop order |
+| Data handling | Evidence storage, redaction of sensitive info, location, retention, and deletion |
+| Closure | Reporting, completion sign-off, handling exceptions, and re-test approvals |
 
-### 5.1. Mẫu ROE minh họa
+### 5.1. Illustrative ROE template
 
-Ví dụ sau dùng tên miền **example.org** và dải địa chỉ **192.0.2.0/24**, đều là dữ liệu dành cho tài liệu minh họa. Các tên vai trò và lịch trình chỉ là giả định. Đây là mẫu để học cách khai báo giới hạn, **không phải giấy phép kiểm thử** bất kỳ hệ thống nào.
+The example below uses **example.org** and **192.0.2.0/24**, both reserved for documentation. Role names and schedules are hypothetical. This is an educational template for declaring limits, **not authorization to test** any system.
 
 ~~~yaml
 engagement:
   id: TRAINING-ROE-012
-  purpose: "Xác minh phân đoạn mạng và dịch vụ được công bố"
+  purpose: "Verify network segmentation and published services"
   approval:
-    authorizedByRole: "Chủ hệ thống thử nghiệm"
-    approvalRecord: "Hồ sơ chấp thuận nội bộ đã ký"
+    authorizedByRole: "Test system owner"
+    approvalRecord: "Signed internal approval record"
   scope:
     included:
       - "app-test.example.org"
       - "192.0.2.10/32"
     excluded:
-      - "Hệ thống sản xuất và mọi tài sản không liệt kê"
-      - "Dịch vụ, tài khoản và dữ liệu của bên thứ ba"
+      - "Production systems and all unlisted assets"
+      - "Third-party services, accounts, and data"
   window:
     start: "2026-12-02T09:00:00+07:00"
     end: "2026-12-02T12:00:00+07:00"
   permitted:
-    - "Rà soát cấu hình với chủ tài sản"
-    - "Xác minh các kết nối đã duyệt ở mức tải thấp"
-    - "Kiểm tra luồng bị từ chối bằng tài khoản thử nghiệm"
+    - "Configuration review with asset owner"
+    - "Verify approved connections at low load"
+    - "Verify denied flows using test accounts"
   prohibited:
-    - "Tấn công làm gián đoạn dịch vụ"
-    - "Truy cập hoặc xuất dữ liệu thật ngoài phạm vi"
-    - "Kiểm tra tài sản và tài khoản không liệt kê"
+    - "Service-disrupting attacks"
+    - "Accessing or exporting out-of-scope real data"
+    - "Testing unlisted assets and accounts"
   stopConditions:
-    - "Người phụ trách yêu cầu dừng"
-    - "Hệ thống có dấu hiệu suy giảm bất thường"
-    - "Phát hiện tài nguyên nằm ngoài danh sách đã duyệt"
+    - "Responsible owner requests halt"
+    - "System shows abnormal degradation"
+    - "Discovery of resources outside approved list"
   communication:
-    primaryRole: "Trưởng nhóm kiểm thử"
-    incidentRole: "SOC/NOC trực ca"
+    primaryRole: "Assessment team lead"
+    incidentRole: "On-duty SOC/NOC"
   evidenceHandling:
-    classification: "Nội bộ - giới hạn người đọc"
+    classification: "Internal - restricted audience"
     useSyntheticData: true
-    retention: "Theo chính sách lưu giữ đã được thỏa thuận"
+    retention: "Per agreed retention policy"
 ~~~
 
-Phần **included** có thể ghi IP cụ thể hoặc tài nguyên định danh rõ ràng. Nếu muốn phép thử bao gồm toàn bộ các miền con, phải nêu cách xác định miền con và cách loại trừ các host thuộc nhà cung cấp khác; việc ghi một tên miền gốc **không tự động** cấp quyền với mọi tài sản liên quan. Với cloud, account/project, vùng triển khai, tài nguyên và chính sách nhà cung cấp cần được xem xét song song.
+The **included** section can list specific IPs or explicitly identified resources. If testing includes all subdomains, specify how subdomains are determined and how third-party-hosted domains are excluded; listing a root domain **does not automatically** authorize every associated asset. For cloud, accounts/projects, regions, resources, and provider policies must be evaluated together.
 
-### 5.2. Quyền luôn gắn với thời gian và bối cảnh
+### 5.2. Authorization is always bound by time and context
 
-Thư phê duyệt của một đợt kiểm thử đã kết thúc không tự kéo dài cho đợt tiếp theo. Khi quy mô, danh sách đích hoặc phương pháp thay đổi, phải cập nhật và nhận chấp thuận theo quy trình trước khi thực hiện phần phát sinh.
+An approval letter for a completed assessment does not carry over automatically to the next cycle. Whenever scope, target lists, or methods change, update and re-approve per workflow before executing added items.
 
-## 6. Sơ đồ quyết định trước một thao tác kiểm thử
+## 6. Decision diagram before any test action
 
 ~~~mermaid
 flowchart TD
-    A["Đề xuất thao tác reconnaissance / kiểm thử"] --> B{"Có chấp thuận hợp lệ?"}
-    B -->|Không hoặc chưa rõ| X["Không thực hiện; làm rõ thẩm quyền"]
-    B -->|Có| C{"Tài sản, danh tính, kỹ thuật nằm trong phạm vi?"}
-    C -->|Không| Y["Dừng thao tác; yêu cầu điều chỉnh phạm vi"]
-    C -->|Có| D{"Đúng thời gian và điều kiện an toàn?"}
-    D -->|Không| Z["Hoãn hoặc xin phê duyệt thay đổi"]
-    D -->|Có| E["Thực hiện trong giới hạn, ghi nhật ký"]
-    E --> F{"Xuất hiện điều kiện dừng / tác động bất thường?"}
-    F -->|Có| G["Dừng; thông báo đầu mối; giữ bằng chứng"]
-    F -->|Không| H["Đối soát kết quả; báo cáo; kết thúc"]
+    A["Proposed reconnaissance / test action"] --> B{"Valid approval exists?"}
+    B -->|No or unclear| X["Do not execute; clarify authority"]
+    B -->|Yes| C{"Asset, identity, and technique in scope?"}
+    C -->|No| Y["Halt action; request scope update"]
+    C -->|Yes| D{"Within window and safe conditions?"}
+    D -->|No| Z["Defer or request change approval"]
+    D -->|Yes| E["Execute within limits, log activity"]
+    E --> F{"Stop condition / abnormal impact triggered?"}
+    F -->|Yes| G["Stop; notify contact; preserve evidence"]
+    F -->|No| H["Reconcile results; report; close"]
 ~~~
 
-Sơ đồ có hai ý quan trọng. Thứ nhất, **có quyền ban đầu không loại bỏ việc kiểm tra trước từng bước**. Thứ hai, khi xuất hiện điều kiện dừng, ưu tiên ngừng hoạt động gây tác động và thông báo người có trách nhiệm; không tiếp tục chỉ để hoàn thành mục tiêu kỹ thuật.
+Two key lessons emerge from this diagram. First, **initial approval does not remove pre-step verification**. Second, once a stop condition triggers, prioritize halting impactful actions and notifying accountable contacts—never push through merely to finish technical checks.
 
-## 7. Các tình huống ranh giới thường gặp
+## 7. Common boundary scenarios
 
-### 7.1. Quét cổng và khám phá dịch vụ
+### 7.1. Port scanning and service discovery
 
-**Được phép:** đội đánh giá được giao kiểm tra nhóm máy thử nghiệm cụ thể, trong giờ bảo trì và theo phương pháp đã duyệt. Họ ghi nhận nguồn, đích, thời điểm và kết quả, sau đó báo cáo cấu hình firewall có đúng chính sách không.
+**Permitted:** an assessment team is assigned to check specific test hosts during a maintenance window using approved methods. They log source, target, time, and results, then report whether firewall rules match policy.
 
-**Ngoài phạm vi:** đội quét thêm dải IP của đối tác vì thấy chúng đi qua cùng VPN, mặc dù hợp đồng không liệt kê. Kỹ thuật có thể tương tự nhưng quyền thực hiện khác nhau.
+**Out of scope:** the team also scans partner IP ranges reachable across the same VPN despite the contract omitting them. The technique may be identical, yet authorization differs.
 
-**Nhận diện từ bên phòng thủ:** luồng quét liên tiếp có thể kích hoạt IDS. SOC cần kiểm tra ticket, danh sách IP nguồn, đích, phương pháp và lịch. Không chỉ dựa vào sự xuất hiện của công cụ quét để phân loại.
+**Defensive perspective:** sequential scan flows can trigger IDS. The SOC must verify tickets, source IP lists, targets, methods, and schedules—never classifying purely by scanner tool presence.
 
-### 7.2. Kiểm thử đăng nhập và xác thực
+### 7.2. Login and authentication testing
 
-**Được phép:** kiểm thử quy tắc MFA hoặc khóa tài khoản bằng **tài khoản thử nghiệm** và số lần thử đã thống nhất, dưới sự giám sát của người phụ trách.
+**Permitted:** testing MFA or account lockout rules using **test accounts** and agreed attempt counts under owner supervision.
 
-**Ngoài phạm vi:** lấy danh sách nhân viên từ nguồn công khai rồi thử đăng nhập tài khoản thật khi kế hoạch chỉ cho phép kiểm tra cấu hình MFA bằng tài khoản giả lập. Không nên biến kết quả reconnaissance thành quyền thử xác thực.
+**Out of scope:** harvesting staff names publicly and testing logins against real accounts when the plan permits only MFA checks on synthetic accounts. Reconnaissance findings do not turn into permission to test live auth.
 
-**Rủi ro:** tài khoản có thể bị khóa, gây gián đoạn nghiệp vụ hoặc tạo sự kiện an ninh giả. Kịch bản cần quy định giới hạn, đối tượng, kênh thông báo và điều kiện dừng.
+**Risk:** real accounts may lock out, disrupting business or generating false security incidents. Scenarios require explicit limits, targets, notice channels, and stop rules.
 
-### 7.3. Website và API nghiệp vụ
+### 7.3. Business websites and APIs
 
-**Được phép:** kiểm chứng phân quyền ở một endpoint API thử nghiệm với dữ liệu giả lập, dùng các tài khoản được cấp.
+**Permitted:** validating authorization on a staging API endpoint using synthetic data and assigned test accounts.
 
-**Ngoài phạm vi:** chuyển sang API sản xuất hoặc truy xuất dữ liệu khách hàng thật vì cùng dùng hostname, reverse proxy hoặc công nghệ.
+**Out of scope:** switching to the production API or reading real customer data simply because it shares a hostname, reverse proxy, or tech stack.
 
-**Nguyên tắc:** khả năng kết nối HTTPS không phải quyền truy cập nội dung; việc có tài khoản thường không cấp quyền thực hiện các hành động kiểm thử đặc quyền.
+**Principle:** HTTPS reachability is not content access authorization; holding a standard account does not authorize privileged test actions.
 
-### 7.4. VPN và vùng quản trị
+### 7.4. VPN and management zones
 
-**Được phép:** đo sự phân cách giữa VPN nhân viên và management zone qua các luồng kết nối đã được duyệt, không truy cập thiết bị quản trị ngoài danh sách.
+**Permitted:** measuring isolation between the employee VPN and management zone across approved connection flows without accessing unlisted admin devices.
 
-**Ngoài phạm vi:** dùng kết nối VPN hợp lệ để khảo sát mọi subnet nội bộ mà không được chủ hệ thống phê duyệt. **Kết nối VPN thành công không tự tạo quyền kiểm thử toàn mạng**.
+**Out of scope:** using a valid VPN connection to sweep every internal subnet without owner approval. **A successful VPN connection does not create network-wide testing authority.**
 
-### 7.5. DNS và bản ghi công khai
+### 7.5. DNS and public records
 
-**Được phép:** phân tích bản ghi DNS do tổ chức quản lý hoặc đọc dữ liệu lịch sử bên thứ ba nhằm lập inventory, theo phạm vi và điều khoản nguồn dữ liệu.
+**Permitted:** analyzing organization-managed DNS records or reading third-party historical data to build inventories within scope and source terms.
 
-**Cần xem xét thêm:** các hoạt động gửi khối lượng lớn truy vấn trực tiếp tới authoritative DNS, kiểm tra khả năng chuyển vùng, tải bất thường hoặc ảnh hưởng tới tên miền của bên thứ ba có thể là bước chủ động vượt quá hoạt động passive được giao.
+**Needs review:** sending high-volume queries directly to authoritative DNS, attempting zone transfers, generating abnormal load, or impacting third-party domains may cross into active steps exceeding a passive assignment.
 
-**Nguyên tắc:** dữ liệu công khai giúp lập giả thuyết về tài sản; nó không đồng nghĩa được phép kiểm thử các dịch vụ xuất hiện trong dữ liệu đó.
+**Principle:** public data informs asset hypotheses; it does not grant permission to test services named in that data.
 
-### 7.6. Mạng không dây
+### 7.6. Wireless networks
 
-**Được phép:** đội phụ trách kiểm tra mạng Wi-Fi tại địa điểm xác định, trong khung thời gian đã duyệt và chỉ đối với các SSID/thiết bị được liệt kê.
+**Permitted:** responsible teams testing Wi-Fi at a specified site, within an approved window, and strictly targeting listed SSIDs/devices.
 
-**Ngoài phạm vi:** thử tác động lên mạng của khách thuê khác hoặc mạng lân cận chỉ vì tín hiệu vô tuyến nằm trong phạm vi thu nhận của thiết bị. SSID nhìn thấy được không đồng nghĩa là tài sản được phép kiểm thử.
+**Out of scope:** probing neighboring tenants' networks simply because radio signals fall within adapter range. A visible SSID is not an authorized test target.
 
-### 7.7. Cloud, SaaS và nhà cung cấp
+### 7.7. Cloud, SaaS, and third-party providers
 
-**Được phép:** rà soát quyền IAM, security group và cấu hình dịch vụ trong cloud account/project đã được chủ sở hữu phê duyệt, bằng tài khoản đánh giá được cấp quyền.
+**Permitted:** reviewing IAM permissions, security groups, and service configs inside owner-approved cloud accounts/projects using assigned assessment accounts.
 
-**Ngoài phạm vi:** tác động sang account khác, hạ tầng dùng chung của nhà cung cấp hoặc tenant của khách hàng khác khi chưa có chấp thuận tương ứng.
+**Out of scope:** touching other accounts, shared provider infrastructure, or other customers' tenants without matching approval.
 
-Nhiều nền tảng có **chính sách kiểm thử riêng**. Hãy kiểm tra điều kiện của nhà cung cấp và giới hạn của hợp đồng; việc tổ chức sở hữu một workload chưa chắc đồng nghĩa có quyền thử nghiệm mọi lớp nền tảng bên dưới.
+Many platforms maintain **dedicated testing policies**. Check provider terms and contract boundaries; owning a workload does not automatically grant permission to test every underlying platform layer.
 
-## 8. Nhìn từ SOC: phân biệt bằng chứng vận hành với suy đoán
+## 8. SOC perspective: distinguishing operational evidence from guesswork
 
-Trong giám sát xâm nhập, firewall, IDS/IPS và hệ thống phát hiện thường nhận biết **mẫu hành vi**: nhiều kết nối bị từ chối, nhiều đích hoặc cổng trong thời gian ngắn, nhiều lần xác thực thất bại, thay đổi lưu lượng bất thường. Những tín hiệu này có thể xuất hiện ở cả hoạt động kiểm thử được phép và hành vi đáng ngờ.
+In intrusion monitoring, firewalls, IDS/IPS, and detectors commonly spot **behavioral patterns**: bursts of denied connections, many targets/ports in a short span, repeated auth failures, or unusual traffic shifts. These signals appear in both authorized tests and suspicious activity.
 
-Một SOC hiệu quả cần **đối chiếu bối cảnh và hồ sơ phê duyệt**, không tắt cảnh báo chỉ vì nguồn giống một công cụ kiểm thử, cũng không khẳng định có xâm nhập chỉ vì một chữ ký IDS khớp.
+An effective SOC **reconciles context and approval records**, neither muting alerts just because traffic looks like a test tool nor asserting compromise solely from a matching IDS signature.
 
-### 8.1. Những trường dữ liệu nên đối chiếu
+### 8.1. Data fields to correlate
 
-| Nguồn | Thông tin hữu ích | Giới hạn |
-| --- | --- | --- |
-| Firewall / flow log | IP nguồn/đích, cổng, giao thức, thời điểm, kết quả allow/deny, lượng dữ liệu | Không luôn cho biết danh tính người điều khiển hoặc lệnh ứng dụng |
-| IDS/IPS | Chữ ký, kiểu bất thường, tài sản liên quan, mức cảnh báo | Có thể báo sai hoặc bỏ sót; chữ ký không chứng minh quyền hay ý định |
-| VPN / ZTNA | Người dùng, thiết bị, phiên, chính sách truy cập | IP bên trong có thể được NAT, thay đổi theo phiên |
-| IAM / cloud audit | Principal, API/action, tài nguyên và thời điểm thực hiện | Một quyền hợp lệ có thể vẫn bị lạm dụng; cần đối chiếu phê duyệt |
-| DNS logs | Truy vấn, thời điểm, resolver, tên được phân giải | Không chứng minh đã kết nối tới host được phân giải |
-| WAF / API logs | Endpoint, phương thức, kết quả xác thực, mã phản hồi | Có thể thiếu dữ liệu về hành động phía sau hoặc bị ẩn qua proxy |
-| Ticket / ROE | Tài sản, nguồn kiểm thử, thời gian, mục đích, người liên hệ | Hồ sơ có thể hết hạn hoặc không phản ánh thay đổi phát sinh |
+| Source | Useful info | Limitations |
+|---|---|---|
+| Firewall / flow logs | Source/dest IPs, ports, protocols, timestamps, allow/deny, byte volume | Does not always reveal operator identity or app commands |
+| IDS/IPS | Signatures, anomaly types, affected assets, severity | Can false-positive or miss; signatures do not prove authority or intent |
+| VPN / ZTNA | User, device, session, access policy | Internal IPs may be NATted and shift across sessions |
+| IAM / cloud audit | Principal, API/action, resource, execution time | Legitimate permissions can still be abused; verify approval |
+| DNS logs | Queries, timestamps, resolver, resolved names | Does not prove connections were made to resolved hosts |
+| WAF / API logs | Endpoint, method, auth outcome, status code | May lack backend details or be masked by proxies |
+| Tickets / ROE | Assets, test sources, timing, purpose, contacts | Records may be stale or omit ad-hoc changes |
 
-### 8.2. Ví dụ sự kiện giám sát giả lập
+### 8.2. Simulated monitoring event example
 
 ~~~json
 {
@@ -279,147 +279,147 @@ Một SOC hiệu quả cần **đối chiếu bối cảnh và hồ sơ phê duy
 }
 ~~~
 
-Các địa chỉ **198.51.100.0/24** và **192.0.2.0/24** được dành cho ví dụ. Sự kiện minh họa vẫn ở trạng thái **chưa xác minh ủy quyền**. Chỉ khi đối chiếu ticket, IP nguồn được cấp, tài sản đích, thời gian và phương pháp, SOC mới có thể xác nhận hoạt động khớp ROE.
+Addresses **198.51.100.0/24** and **192.0.2.0/24** are reserved for examples. This illustrative event remains **authorization unverified**. Only after reconciling the ticket, assigned source IP, target asset, time window, and method can the SOC confirm alignment with ROE.
 
-Lưu ý: cùng một IP nguồn có thể được nhiều người dùng chung qua NAT, proxy, VPN hoặc hạ tầng kiểm thử. Do đó, cần đối chiếu thêm danh tính phiên, host, dấu thời gian và log tương ứng; **danh sách cho phép IP không phải bằng chứng tuyệt đối** về danh tính.
+Note: a single source IP may be shared by many users behind NAT, proxies, VPNs, or test infrastructure. Correlate session identity, host, timestamps, and corresponding logs; **an IP allowlist is not absolute proof** of identity.
 
-### 8.3. Quy trình triage một cảnh báo reconnaissance
+### 8.3. Triage workflow for a reconnaissance alert
 
-1. **Tiếp nhận và bảo toàn dữ kiện ban đầu:** thời điểm, nguồn/đích, cổng, rule, dấu hiệu bất thường, mức ảnh hưởng.
-2. **Đối chiếu hồ sơ kiểm thử:** có ticket hợp lệ và đầu mối phụ trách không? Tài sản, lịch, công cụ/phương pháp có khớp không?
-3. **Xác minh bằng kênh đã đăng ký:** kiểm tra với đầu mối kiểm thử hoặc chủ tài sản, không chấp nhận một lời tự nhận “đang kiểm thử” như bằng chứng đủ.
-4. **Đánh giá ảnh hưởng:** có gián đoạn, khóa tài khoản, truy xuất dữ liệu bất thường, thay đổi cấu hình hoặc dấu hiệu lan rộng không?
-5. **Phân loại và xử lý:** khớp ROE → ghi nhận sự kiện kiểm thử; chưa rõ hoặc vượt phạm vi → làm rõ, tạm dừng hoạt động kiểm thử liên quan; có dấu hiệu xâm nhập → áp dụng quy trình ứng phó sự cố.
-6. **Cập nhật phát hiện và bài học:** cải thiện kế hoạch thông báo, phát hiện sai lệch, điều kiện dừng và các biện pháp phòng vệ.
+1. **Intake and preserve initial facts:** timestamp, source/target, ports, rule, anomaly signals, impact.
+2. **Cross-check test records:** is there a valid ticket and owner? Do assets, schedule, and tools/methods match?
+3. **Verify via registered channels:** check with the assessment contact or asset owner; never accept an unverified claim of "just testing" as sufficient.
+4. **Assess impact:** are there outages, account lockouts, unusual data access, config changes, or lateral spread?
+5. **Classify and act:** matches ROE → log as authorized test and retain metrics; unclear or out-of-scope → clarify and pause affected tests; signs of intrusion → invoke incident response.
+6. **Update detections and lessons learned:** refine notification plans, drift detection, stop conditions, and defenses.
 
-Một hoạt động có ticket hợp lệ vẫn có thể cần **can thiệp ngay** nếu vượt giới hạn hoặc ảnh hưởng sản xuất. Ngược lại, việc gắn nhãn “pentest” cho một log mà chưa có kiểm chứng cũng làm suy yếu khả năng giám sát thực.
+Even an activity with a valid ticket may require **immediate intervention** if it breaches limits or impacts production. Conversely, labeling logs "pentest" without verification weakens real detection.
 
-## 9. Phát hiện hoạt động vượt phạm vi và xử lý tình huống
+## 9. Detecting out-of-scope activity and handling incidents
 
-### 9.1. Những tín hiệu cần rà soát
+### 9.1. Signals requiring review
 
-- Kết nối nhắm đến tài sản **không nằm trong danh sách scope**, đặc biệt là vùng quản trị và dữ liệu.
-- Hoạt động diễn ra ngoài cửa sổ kiểm thử hoặc từ nguồn không được khai báo.
-- Số lượng yêu cầu hoặc lỗi xác thực cao hơn giới hạn được thống nhất.
-- Có dấu hiệu thay đổi cấu hình, xóa dữ liệu hoặc di chuyển sang tài khoản/hệ thống khác khi chưa được duyệt.
-- Có luồng chuyển dữ liệu, lưu lượng đi ra ngoài hoặc hành vi gây suy giảm dịch vụ không phù hợp mục tiêu.
-- Nhóm kiểm thử không liên lạc được với đầu mối trực ca trong khi xuất hiện điều kiện dừng.
+- Connections targeting assets **outside the scope list**, especially management and data zones.
+- Activity occurring outside the test window or from undeclared sources.
+- Request volumes or auth failures exceeding agreed caps.
+- Signs of config changes, data deletion, or pivoting to unapproved accounts/systems.
+- Data transfers, outbound connections, or service degradation inconsistent with objectives.
+- Assessment team unreachable via on-duty contacts while stop conditions occur.
 
-Đây là **tín hiệu điều tra**, không phải bằng chứng đầy đủ về động cơ của một chủ thể.
+These are **investigative indicators**, not complete proof of an actor's intent.
 
-### 9.2. Khi người kiểm thử gặp tài sản hoặc dữ liệu ngoài phạm vi
+### 9.2. When testers encounter out-of-scope assets or data
 
-Trình tự phù hợp là: **dừng bước phát sinh**, tránh mở rộng tác động, ghi nhận thông tin tối thiểu để xác định tình huống, bảo vệ dữ liệu đã vô tình quan sát, thông báo đầu mối được quy định và chờ quyết định về thay đổi phạm vi. Không tự sử dụng tài khoản, sao chép dữ liệu hoặc tiếp tục thử nghiệm để “xác nhận thêm” ngoài quyền.
+Proper sequence: **stop the triggering step**, avoid expanding impact, record minimal facts to identify the situation, safeguard inadvertently observed data, notify designated contacts, and wait for scope decisions. Do not use accounts, copy data, or continue probing to "confirm further" beyond authority.
 
-Nếu phát hiện một bí mật truy cập đã lộ, chỉ nên ghi vị trí và loại thông tin đủ để chủ sở hữu xử lý; không thử sử dụng bí mật đó nhằm chứng minh khả năng truy cập khi chưa được ủy quyền.
+If an exposed secret is found, record only location and info type sufficient for the owner to act; never test that secret to prove access without authorization.
 
-### 9.3. Khi hệ thống có dấu hiệu suy giảm
+### 9.3. When systems show signs of degradation
 
-Dừng hoạt động có khả năng gây tác động, thông báo NOC/SOC và chủ hệ thống, lưu thời điểm và thao tác vừa thực hiện, phối hợp đánh giá sức khỏe dịch vụ. Tùy ROE, việc khôi phục hoặc dừng toàn bộ phiên có thể do chủ hệ thống quyết định. Không tiếp tục tác động để thu thập thêm bằng chứng khi đã có điều kiện dừng.
+Halt potentially impactful activities, notify NOC/SOC and system owners, record timestamps and recent actions, and coordinate service health checks. Depending on ROE, recovery or full-session termination rests with system owners. Do not continue actions to gather extra evidence once stop conditions are reached.
 
-## 10. Kiểm soát trong hệ thống bảo mật mạng
+## 10. Controls in network security systems
 
-Phân biệt kiểm tra được phép và hoạt động đáng ngờ không chỉ là quy trình nhân sự; nó gắn trực tiếp với các lớp phòng vệ mạng.
+Distinguishing authorized testing from suspicious activity is not solely an HR/process matter; it ties directly to network defensive layers.
 
-### 10.1. Phân đoạn và firewall
+### 10.1. Segmentation and firewalls
 
-Firewall bảo vệ **ranh giới kết nối**. Một nhóm pentest được phép kiểm tra DMZ không được tự động có đường đến data zone. Ma trận rule cần dựa trên nghiệp vụ và các ngoại lệ kiểm thử đã duyệt phải có chủ sở hữu, thời gian hết hạn, phạm vi nguồn–đích rõ ràng.
+Firewalls protect **connectivity boundaries**. A pentest team authorized for the DMZ should not automatically have routes to the data zone. Rule matrices must follow business needs, and approved test exceptions require owners, expiration times, and strict source–destination scopes.
 
-**Không nên mở toàn bộ mạng** hoặc tắt kiểm soát trong thời gian kiểm thử chỉ để giảm cảnh báo. Nếu cần điều chỉnh cho một kịch bản cụ thể, phải được phê duyệt và khôi phục cấu hình sau khi hoàn thành.
+**Never open entire networks** or disable controls during tests merely to cut alert noise. If temporary adjustments are needed for a specific scenario, get approval and restore configurations immediately after completion.
 
-### 10.2. VPN, ZTNA và xác thực kết nối
+### 10.2. VPN, ZTNA, and connection authentication
 
-VPN cung cấp đường kết nối được bảo vệ; ZTNA hoặc hệ thống kiểm soát truy cập có thể đưa ra quyết định dựa trên danh tính và ngữ cảnh. Tuy nhiên, **được kết nối** không đồng nghĩa **được phép kiểm thử mọi máy**. Phải kiểm soát cả quyền mạng lẫn quyền thực hiện tác vụ.
+VPNs provide protected tunnels; ZTNA or access controls can enforce identity- and context-aware decisions. However, **being connected** does not mean **permission to test every host**. Govern both network reachability and task authorization.
 
-### 10.3. IDS/IPS và SIEM
+### 10.3. IDS/IPS and SIEM
 
-IDS/IPS phản ánh tín hiệu kỹ thuật, SIEM giúp liên kết với ticket và nhật ký xác thực. Với kiểm thử hợp lệ, cần có cách đánh dấu hoặc tương quan sự kiện để phân biệt khi phân tích. Tuy nhiên, không nên tạo ngoại lệ cố định làm hệ thống bỏ qua mọi cảnh báo từ cùng nguồn, nhất là khi nguồn dùng chung.
+IDS/IPS provide technical telemetry, while SIEM correlates it with tickets and auth logs. For legitimate testing, use event tagging or correlation to distinguish activity during analysis. However, avoid permanent allowlists that suppress all alerts from a source, especially shared sources.
 
-### 10.4. DNS và mạng không dây
+### 10.4. DNS and wireless networks
 
-Hồ sơ DNS công khai hay SSID nhìn thấy được chỉ giúp xác định **ứng viên tài sản**. Muốn thử hành vi trực tiếp với authoritative DNS, điểm truy cập Wi-Fi hoặc thiết bị điều khiển, cần có quyền cụ thể. Biện pháp bảo vệ thường bao gồm phân quyền quản trị DNS, giám sát thay đổi zone, tách mạng khách và quản trị Wi-Fi, và quản lý các thiết bị truy cập được phép.
+Public DNS records or visible SSIDs only identify **asset candidates**. Direct behavioral testing against authoritative DNS, Wi-Fi access points, or controllers requires explicit permission. Controls typically include DNS admin RBAC, zone change monitoring, guest/management Wi-Fi separation, and authorized device management.
 
-### 10.5. Cloud và API quản trị
+### 10.5. Cloud and management APIs
 
-Trên đám mây, ranh giới không chỉ là subnet: IAM, account/project, chính sách tổ chức, quyền API và log quản trị đều quan trọng. Một tài khoản đánh giá được cấp quyền **read-only** không có quyền thay đổi security group hoặc tạo tài nguyên chỉ để xác minh một giả thuyết; các hành động ghi phải có phê duyệt riêng.
+In the cloud, boundaries extend beyond subnets: IAM, accounts/projects, org policies, API permissions, and audit logs all matter. A **read-only** assessment account has no right to edit security groups or spin up resources merely to prove a hypothesis; write actions require separate approval.
 
-## 11. Phân biệt kiểm thử, diễn tập và ứng phó sự cố
+## 11. Distinguishing testing, exercises, and incident response
 
-| Hoạt động | Mục đích | Điểm cần làm rõ về quyền |
-| --- | --- | --- |
-| Kiểm kê bề mặt tấn công | Biết tài sản và dấu vết công khai | Nguồn dữ liệu, phạm vi tổ chức, cách xác minh tài sản |
-| Vulnerability assessment | Xác định điểm yếu tiềm ẩn | Đối tượng, phương pháp và mức tác động của scanner |
-| Penetration test | Đánh giá khả năng khai thác trong phạm vi | Mức kiểm chứng cho phép, tài khoản thử nghiệm, giới hạn dữ liệu |
-| Red team / adversary emulation | Mô phỏng hành vi đối thủ để kiểm tra phòng vệ | Mục tiêu, kỹ thuật, giám sát, điều kiện dừng, vai trò người được biết |
-| Purple team | Phối hợp kiểm tra và cải thiện phát hiện/ứng phó | Quyền thực hiện kịch bản, trao đổi dữ liệu giữa đội |
-| Ứng phó sự cố | Khoanh vùng, xác định và xử lý một sự kiện bảo mật | Quyền điều tra, quyền truy xuất bằng chứng, quy trình xử lý dữ liệu |
+| Activity | Purpose | Authorization details to clarify |
+|---|---|---|
+| Attack surface inventory | Know assets and public traces | Data sources, org scope, asset verification methods |
+| Vulnerability assessment | Identify potential weaknesses | Targets, methods, and scanner impact limits |
+| Penetration test | Evaluate exploitability within scope | Permitted verification depth, test accounts, data limits |
+| Red team / adversary emulation | Simulate adversary behavior to test defense | Objectives, techniques, monitoring, stop rules, trusted insiders |
+| Purple team | Collaborative testing to improve detection/response | Scenario execution rights, data sharing between teams |
+| Incident response | Contain, scope, and remediate a security event | Investigation authority, evidence access, data handling |
 
-Không nên đánh đồng tất cả hoạt động này thành “đã được phép tấn công mọi thứ”. Mỗi loại có **phạm vi hành động và dữ liệu khác nhau**, thậm chí trong cùng một tổ chức. Một đội có quyền xem log trong ứng phó sự cố không mặc nhiên có quyền thử khai thác mọi ứng dụng.
+Never lump all these activities into "authorized to attack anything." Each has **distinct action and data boundaries**, even inside the same organization. A team authorized to read logs during incident response does not automatically hold permission to exploit applications.
 
-## 12. Tình huống tổng hợp: cảnh báo quét trong cửa sổ bảo trì
+## 12. Integrated scenario: scan alert during a maintenance window
 
-Giả sử SOC nhận cảnh báo từ IDS lúc **09:42 (UTC+7)**: một nguồn đang tạo nhiều kết nối tới máy thử nghiệm **192.0.2.10**. Đội kiểm thử có ticket hoạt động từ **09:00–12:00**, nhưng SOC chưa xác minh nguồn phát thực tế.
+Suppose the SOC receives an IDS alert at **09:42 (UTC+7)**: a source is making multiple connections to test host **192.0.2.10**. An assessment team holds an active ticket for **09:00–12:00**, yet the SOC has not verified the actual origin.
 
-### 12.1. Thu thập thông tin cần đối chiếu
+### 12.1. Information to gather and reconcile
 
-- Ticket có còn hiệu lực và được phê duyệt bởi chủ hệ thống không?
-- Nguồn lưu lượng hiện tại có trùng danh sách nguồn hoặc danh tính phiên kiểm thử không?
-- Đích **192.0.2.10** có nằm trong phạm vi và có được duyệt kiểm tra những dịch vụ đang bị báo cáo không?
-- Mẫu kết nối có thuộc loại kiểm tra đã cho phép, nằm trong giới hạn tải và đúng cửa sổ không?
-- Có sự kiện đi kèm như khóa tài khoản, lỗi ứng dụng, tăng độ trễ hoặc truy cập dữ liệu nhạy cảm không?
+- Is the ticket still valid and approved by the system owner?
+- Does the active traffic source match the declared test source list or session identity?
+- Is target **192.0.2.10** in scope and approved for testing the reported services?
+- Do connection patterns fit permitted tests, stay within rate limits, and fall inside the window?
+- Are there accompanying events like account lockouts, app errors, latency spikes, or sensitive data access?
 
-### 12.2. Ba khả năng kết luận
+### 12.2. Three possible conclusions
 
-**Trường hợp A – Khớp hoàn toàn:** có xác minh đầu mối, danh tính, đích, kỹ thuật, thời điểm và giới hạn phù hợp. SOC ghi nhận đây là hoạt động kiểm thử được phép và giữ dữ liệu để đánh giá khả năng phát hiện.
+**Case A – Full match:** verified contact, identity, target, technique, time window, and limits align. The SOC logs this as authorized testing and preserves data to evaluate detection visibility.
 
-**Trường hợp B – Có ticket nhưng vượt phạm vi:** ví dụ nguồn đã chuyển sang subnet khác chưa được duyệt. SOC báo đầu mối, yêu cầu dừng phần hoạt động vượt phạm vi, lưu bằng chứng và cập nhật chủ hệ thống.
+**Case B – Ticket exists, yet out of scope:** e.g., the source pivoted to an unapproved subnet. The SOC notifies the contact, halts out-of-scope activity, preserves evidence, and updates the system owner.
 
-**Trường hợp C – Không có bằng chứng ủy quyền:** chưa thể gắn nhãn pentest. SOC tiếp tục xử lý như sự kiện đáng ngờ theo mức độ rủi ro, xác minh tài sản và cân nhắc biện pháp ứng phó phù hợp quy trình. Không suy luận danh tính hay trách nhiệm pháp lý từ một IP đơn lẻ.
+**Case C – No authorization evidence:** cannot label as pentest. The SOC handles it as a suspicious event per risk level, verifies affected assets, and applies response measures per procedure. Never infer personal identity or legal guilt from a single IP.
 
-**Điểm học được:** dữ kiện kỹ thuật cho biết “điều gì đang xảy ra”; hồ sơ ủy quyền và bằng chứng vận hành cho biết “hoạt động đó có phù hợp phạm vi cho phép hay không”.
+**Key lesson:** technical telemetry tells "what is happening"; authorization records and operational evidence tell "whether that activity fits approved scope."
 
-## 13. Câu hỏi và bài tập tự kiểm tra
+## 13. Self-check questions and exercises
 
-### Câu hỏi 1: Phân tích quyền
+### Question 1: Analyzing authority
 
-Một nhân viên có quyền quản trị firewall nội bộ nhưng muốn quét toàn bộ mạng đối tác được kết nối qua VPN. Việc này đã được phép chưa?
+An employee holds internal firewall admin rights and wants to scan an entire partner network connected via VPN. Is this already authorized?
 
-**Gợi ý:** Chưa thể coi là được phép. Quyền quản trị một hệ thống không tự tạo quyền kiểm thử tài sản của đối tác; cần xác định chủ thể có thẩm quyền và phạm vi được chấp thuận.
+**Hint:** No. Administering one system does not grant testing rights over partner assets; identify competent authorities and obtain approved scope.
 
-### Câu hỏi 2: Phân tích kỹ thuật
+### Question 2: Analyzing technique
 
-Một nhà cung cấp Internet indexing đã quét dịch vụ từ trước. Hôm nay, đội bảo mật chỉ đọc kết quả đã được lập chỉ mục. Hành động đọc kết quả có phải active reconnaissance đối với máy chủ đích không?
+An Internet indexing provider scanned services previously. Today, the security team only reads the pre-indexed results. Is reading those results active reconnaissance toward the target server?
 
-**Gợi ý:** Không trực tiếp thăm dò hệ thống đích khi chỉ đọc dữ liệu có sẵn; nhưng nền tảng tạo dữ liệu có thể đã dùng kỹ thuật chủ động. Việc đọc vẫn tạo yêu cầu tới nhà cung cấp dữ liệu.
+**Hint:** Reading existing data does not probe the target system directly, though the indexing platform may have used active techniques. Reading still generates requests to the data provider.
 
-### Câu hỏi 3: Cảnh báo giám sát
+### Question 3: Monitoring alerts
 
-IDS ghi nhận hàng loạt kết nối đến nhiều cổng từ một IP đã xuất hiện trong ticket pentest. SOC có thể đóng sự kiện ngay không?
+An IDS logs bursts of connections to many ports from an IP listed on a pentest ticket. Can the SOC close the alert immediately?
 
-**Gợi ý:** Cần kiểm tra IP thực tế thuộc phiên nào, đích, thời gian, kỹ thuật và giới hạn. Ticket cũ hoặc IP dùng chung chưa đủ chứng minh toàn bộ hành vi hợp lệ.
+**Hint:** Verify which session the IP belongs to, targets, timing, techniques, and limits. Stale tickets or shared IPs are insufficient to prove all activity is legitimate.
 
-### Câu hỏi 4: Điều kiện dừng
+### Question 4: Stop conditions
 
-Trong bài kiểm thử API sản xuất đã duyệt, hệ thống bắt đầu tăng lỗi 5xx và nhóm vận hành báo dịch vụ suy giảm. Người kiểm thử nên làm gì?
+During an approved production API test, 5xx errors spike and operations reports service degradation. What should testers do?
 
-**Gợi ý:** Dừng những thao tác có thể gây tác động, liên hệ đầu mối và giữ nhật ký; không tiếp tục để hoàn tất bộ ca kiểm thử khi đã chạm điều kiện dừng.
+**Hint:** Halt potentially impactful actions, contact designated points, and preserve logs; never keep running test cases once a stop condition is reached.
 
-### Câu hỏi 5: Mở rộng phạm vi
+### Question 5: Scope expansion
 
-Khi kiểm tra một ứng dụng được duyệt, đội pentest thấy URL chuyển hướng tới dịch vụ thanh toán của bên thứ ba. Có thể tiếp tục kiểm thử dịch vụ thanh toán không?
+While testing an approved application, the pentest team sees a redirect URL to a third-party payment service. Can they continue testing the payment service?
 
-**Gợi ý:** Không tự mở rộng. Xác định ranh giới hệ thống và xin phê duyệt phù hợp từ bên có thẩm quyền; dịch vụ thứ ba thường cần xem xét riêng.
+**Hint:** Do not expand unilaterally. Identify system boundaries and seek proper approval from competent authorities; third-party services generally require separate review.
 
-### Bài tập thực hành trên giấy
+### Paper exercise
 
-Hãy soạn **ROE rút gọn** cho tình huống đánh giá phân đoạn giữa hai subnet thử nghiệm: điền chủ thể phê duyệt, tài sản, phương pháp, thời gian, nguồn kiểm thử, luồng cho phép, luồng từ chối, điều kiện dừng, cách liên hệ và cách lưu bằng chứng. Sau đó tạo ba sự kiện log giả lập: một sự kiện khớp ROE, một sự kiện ngoài phạm vi và một sự kiện chưa đủ dữ kiện. Với mỗi sự kiện, ghi rõ **bằng chứng nào còn thiếu trước khi kết luận**.
+Draft a **compact ROE** for evaluating segmentation between two test subnets: fill in approver, assets, methods, timeframe, test sources, permitted flows, denied flows, stop conditions, contacts, and evidence handling. Then craft three simulated log events: one matching ROE, one out-of-scope, and one lacking sufficient data. For each event, note **what evidence is still missing before concluding**.
 
-## 14. Những điều cần ghi nhớ
+## 14. Key takeaways
 
-- **Quyền thực hiện và phạm vi là tiêu chí cốt lõi.** Không phân loại một hành vi chỉ bằng tên công cụ, cổng mạng hay số lượng kết nối.
-- **Phương thức thụ động hoặc chủ động không tự quyết định sự cho phép.** Mọi hoạt động phải tuân thủ giới hạn dữ liệu, tài sản và điều kiện áp dụng.
-- **Ủy quyền phải đủ cụ thể và còn hiệu lực.** Cần xác định chủ thể phê duyệt, tài sản, kỹ thuật, khung thời gian, bên thứ ba và điều kiện dừng.
-- **Có quyền vào mạng không có nghĩa có quyền kiểm thử mạng.** VPN, tài khoản cloud, thông tin đăng nhập hoặc truy cập một API không thay thế ROE.
-- **SOC cần đối chiếu lưu lượng với hồ sơ và danh tính thực tế.** Một cảnh báo IDS là tín hiệu cần phân tích; một ticket pentest không phải lý do tự động bỏ qua mọi bất thường.
-- **Khi vượt phạm vi hoặc có tác động bất thường, phải dừng và thông báo.** Giữ bằng chứng tối thiểu, bảo vệ dữ liệu và chỉ tiếp tục sau khi điều kiện được làm rõ.
-- **Kiểm thử đúng quy trình giúp cải thiện bảo mật thực tế:** kiểm chứng phân đoạn, firewall, VPN, IAM, DNS, mạng không dây, cloud và khả năng phát hiện/ứng phó của tổ chức.
+- **Authorization and scope are core criteria.** Never classify behavior solely by tool names, network ports, or connection counts.
+- **Passive or active methods do not determine permission.** Every activity must comply with data, asset, and operational limits.
+- **Authorization must be specific and current.** Identify approvers, assets, techniques, timeframes, third parties, and stop conditions.
+- **Network access does not equal testing permission.** VPNs, cloud accounts, credentials, or API access never replace ROE.
+- **SOC teams must reconcile traffic against records and real identities.** An IDS alert needs analysis; a pentest ticket is no excuse to ignore anomalies.
+- **When exceeding scope or causing abnormal impact, stop and notify.** Preserve minimal evidence, protect data, and resume only once conditions are clarified.
+- **Properly governed testing strengthens real security:** validating segmentation, firewalls, VPNs, IAM, DNS, wireless, cloud, and detection/response capability.

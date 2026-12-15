@@ -1,35 +1,35 @@
-# Thu hồi từng client trong hệ thống HMAC request authentication đa khách hàng
+# Per-Client Revocation in Multi-Client HMAC Request Authentication
 
-**Thu hồi từng client** (*per-client revocation*) là khả năng **vô hiệu hóa quyền xác thực của một client cụ thể** trong hệ thống có nhiều client cùng gọi API bằng HMAC, trong khi các client khác vẫn hoạt động bình thường. Khi một client bị thu hồi, **mọi HMAC credential/key version thuộc phạm vi thu hồi của client đó phải bị chặn**, kể cả key cũ đang `RETIRING`, key mới `ACTIVE`, key mới `STAGED` và key được cố gắng bổ sung sau khi thu hồi. Chỉ thu hồi một `keyId` không đủ nếu client còn secret khác.
+**Per-client revocation** is the ability to **invalidate the authentication authority of a specific client** in a system where multiple clients call an API using HMAC, while all other clients continue operating normally. Once a client is revoked, **every HMAC credential and key version within that client's revocation scope must be blocked**, including an old `RETIRING` key, a new `ACTIVE` key, a `STAGED` key, and any key someone attempts to add after revocation. Revoking only a single `keyId` is insufficient if the client still holds other secrets.
 
-Bài thuộc chương **Multi-client** trong module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**. Module thiết kế xác thực HTTP request bằng **HMAC với shared secret** và canonical request chứa method, URI, signed headers/body; xác minh chữ ký, dùng timestamp/nonce chống replay, xoay vòng khóa, kiểm thử proxy/gateway và tách **authentication** khỏi **authorization**. Trọng tâm bài này là **ranh giới cô lập giữa các client và hiệu lực của quyết định revoke**, không đơn thuần là xóa secret khỏi một map.
+This lesson belongs to the **Multi-client** chapter of module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**. The module designs HTTP request authentication using **HMAC with a shared secret** and a canonical request containing method, URI, signed headers/body; signature verification, timestamps/nonces against replay, key rotation, proxy/gateway testing, and separating **authentication** from **authorization**. The focus of this lesson is **isolation boundaries between clients and the enforcement of revocation decisions**, rather than simply deleting a secret from a map.
 
-> **Bất biến an toàn:** Khi `client=partner-42` bị `REVOKED` trong scope `prod/payments-api`, mọi request tiếp theo mang identity `partner-42` ở scope đó **phải bị từ chối** dù HMAC đúng bằng bất kỳ key version nào. `partner-77` cùng API **không bị ảnh hưởng**. Không được “khôi phục” client đã revoke bằng cách activate key mới, rollback registry snapshot hoặc nhận một key ID khác.
+> **Security invariant:** When `client=partner-42` is `REVOKED` in scope `prod/payments-api`, every subsequent request carrying identity `partner-42` in that scope **must be rejected** regardless of a valid HMAC under any key version. `partner-77` on the same API **is unaffected**. Never “revive” a revoked client by activating a new key, rolling back a registry snapshot, or accepting another key ID.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **client-level revocation**, **individual key revocation**, **credential expiry**, **authorization denial** và **disable tạm thời**.
-2. Định nghĩa **client scope** chính xác, ví dụ `(environment, audience, clientId)`, và xác định khi nào cần thu hồi ở phạm vi account/global rộng hơn.
-3. Thiết kế **client status** độc lập với các key records, để revoke một lần chặn **tất cả old/new keys**.
-4. Thực thi revoke bằng **quyền quản trị riêng, transaction/CAS, revision và revocation epoch**, bảo đảm không mất tác dụng khi rotation/caching đồng thời.
-5. Giải thích **độ trễ propagation** và race giữa request đang bay với thời điểm revoke; chọn SLA, consistency model và business commit fence phù hợp.
-6. Xử lý fail-closed khi registry/KMS/nonce store lỗi; không bypass authentication hoặc tự fallback sang key mới.
-7. Viết Java 17 minh họa registry đa client, signer/verifier HMAC-SHA256, timestamp/nonce, revoke từng key vs từng client và concurrency tests.
-8. Kiểm thử gateway, audit, cache, idempotency, secret compromise và tách **authentication** khỏi **business authorization**.
+1. Distinguish **client-level revocation**, **individual key revocation**, **credential expiry**, **authorization denial**, and **temporary disabling**.
+2. Define exact **client scopes**, such as `(environment, audience, clientId)`, and recognize when revocation is required at a broader account/global scope.
+3. Design **client status** independently of key records so one revocation blocks **all old and new keys**.
+4. Enforce revocation with **dedicated administrative privileges, transactions/CAS, revisions, and revocation epochs**, ensuring effectiveness under concurrent rotation/caching.
+5. Explain **propagation lag** and races between in-flight requests and revocation commits; select appropriate SLAs, consistency models, and business commit fences.
+6. Handle fail-closed behavior when the registry/KMS/nonce store fails; never bypass authentication or fall back to new keys.
+7. Write Java 17 illustrating a multi-client registry, HMAC-SHA256 signer/verifier, timestamp/nonce, per-key vs. per-client revocation, and concurrency tests.
+8. Test gateways, audits, caching, idempotency, secret compromise, and separation of **authentication** from **business authorization**.
 
-## 2. Bài toán: hai client, nhiều key version
+## 2. Problem: two clients, multiple key versions
 
-Giả sử dịch vụ `payments-api` phục vụ hai đối tác độc lập:
+Suppose `payments-api` serves two independent partners:
 
-| Client | Audience | Credential | Trạng thái trước khi revoke |
+| Client | Audience | Credential | State before revocation |
 | --- | --- | --- | --- |
 | `partner-42` | `payments-api` | `key-2026-11` / secret A1 | `RETIRING` |
 | `partner-42` | `payments-api` | `key-2026-12` / secret A2 | `ACTIVE` |
 | `partner-77` | `payments-api` | `key-2026-12` / secret B1 | `ACTIVE` |
 
-Tên `key-2026-12` có thể giống nhau giữa hai client, nhưng secret của `partner-42` và `partner-77` phải được quản lý theo **hai locator khác nhau**. Một request mẫu:
+The name `key-2026-12` may collide across two clients, yet `partner-42`'s and `partner-77`'s secrets must live under **two distinct locators**. A sample request:
 
 ~~~http
 POST /v1/payments?currency=VND HTTP/1.1
@@ -45,17 +45,17 @@ X-Signature: <base64-standard-padded-hmac-sha256>
 {"orderId":"ord-123","amount":50000}
 ~~~
 
-Các giá trị `<...>` là placeholder. `X-Client-Id` và `X-Key-Id` chỉ là **lookup hints chưa đáng tin** trước khi HMAC hợp lệ.
+Values in `<...>` are placeholders. `X-Client-Id` and `X-Key-Id` are merely **untrusted lookup hints** prior to valid HMAC verification.
 
-Nếu đội bảo mật phát hiện secret A1 của `partner-42` bị lộ:
+If the security team discovers `partner-42`'s secret A1 leaked:
 
-- **Revoke key A1** đủ khi chỉ A1 bị compromise, client vẫn có thể tiếp tục dùng A2 **nếu đánh giá rủi ro cho phép**.
-- **Revoke client `partner-42`** cần thiết khi danh tính/thiết bị/đối tác không còn tin cậy hoặc chưa thể biết key nào bị lộ. Khi đó **A1 và A2 đều phải bị từ chối**, kể cả A2 đã được rotate thành công.
-- **`partner-77` vẫn được verify** bằng B1 vì nằm ngoài scope thu hồi.
+- **Revoking key A1** suffices when only A1 is compromised and the client may keep using A2 **if risk assessment permits**.
+- **Revoking client `partner-42`** is necessary when the partner/device/identity is no longer trusted or it is unclear which keys leaked. Then **both A1 and A2 must be rejected**, even if A2 already completed rotation.
+- **`partner-77` keeps verifying** with B1 because it is outside the revocation scope.
 
-Đây là điểm khác biệt của **per-client revocation** so với chỉ thay secret: **thu hồi một chủ thể** chứ không chỉ **một chuỗi khóa**.
+This is the key difference between **per-client revocation** and merely rotating secrets: **revoking a principal/subject** rather than **a single key string**.
 
-### 2.1. Client-level status tách khỏi key-level status
+### 2.1. Client-level status separated from key-level status
 
 ~~~text
 ClientPolicy(env=prod, audience=payments-api, client=partner-42)
@@ -68,25 +68,25 @@ KeyRecord(..., partner-42, key-2026-11)
 KeyRecord(..., partner-42, key-2026-12)
     state = ACTIVE
 
-Decision = CLIENT_REVOKED  // ưu tiên chặn cả hai key records
+Decision = CLIENT_REVOKED  // takes precedence to block both key records
 ~~~
 
-Trạng thái ở key records có thể giữ nguyên trong thời gian audit/reconciliation; **không bắt buộc phải cập nhật đồng loạt hàng nghìn rows khóa** mới có thể chặn client. Bảo đảm an toàn nằm ở **mỗi verification path bắt buộc kiểm tra client-level status**.
+Key-record statuses may stay intact during audits/reconciliation; **you do not have to bulk-update thousands of key rows simultaneously** just to block a client. Safety rests on **every verification path enforcing client-level status**.
 
-### 2.2. Xóa tất cả keys có đủ không?
+### 2.2. Is deleting all keys enough?
 
-Xóa key records là một thao tác vệ sinh/lifecycle, **không phải phương án revoke hoàn chỉnh** nếu:
+Deleting key records is lifecycle hygiene, **not a complete revocation strategy** if:
 
-- Gateway cache đang còn key A1/A2 và vẫn chấp nhận request.
-- Một rotation controller đang chạy và tạo key A3 **sau khi bạn xóa A1/A2**.
-- Replica khác giữ snapshot cũ.
-- Key ID được tái sử dụng hoặc re-onboard tự động với cùng client ID.
+- Gateway caches still hold keys A1/A2 and keep accepting requests.
+- A rotation controller is running and mints key A3 **after you deleted A1/A2**.
+- Another replica holds an older snapshot.
+- Key IDs are reused or auto-re-onboarded with the same client ID.
 
-**Lưu một revocation tombstone có revision/epoch và kiểm tra mọi đường quản trị lẫn verify** giúp tránh những lỗi này. Lưu key material và tombstone theo chính sách retention, giảm exposure, không log secret.
+**Persisting a revocation tombstone with revision/epoch and enforcing it on both management and verification paths** prevents these bugs. Retain key metadata and tombstones per retention policy, minimize exposure, and never log secrets.
 
-## 3. Phạm vi thu hồi: một client ở một service hay toàn hệ thống?
+## 3. Revocation scope: one client on one service or system-wide?
 
-Trước khi thực hiện revoke, phải trả lời **“client nào, trong trust domain nào?”**.
+Before revoking, answer **“which client, in which trust domain?”**.
 
 ~~~text
 ClientScope = (
@@ -101,79 +101,79 @@ KeyLocator = (
 )
 ~~~
 
-| Quy mô quyết định | Ví dụ | Điều cần lưu ý |
+| Decision scale | Example | Things to note |
 | --- | --- | --- |
-| Thu hồi **một key version** | `prod/payments-api/partner-42/key-2026-11` | Key A2 của cùng client có thể vẫn active. |
-| Thu hồi **client trong một audience** | `prod/payments-api/partner-42` | Chặn mọi key của client trong payments-api; **không tự chặn** admin-api. |
-| Thu hồi **toàn account/organization** | `partner-42` ở mọi audience/prod | Phải có **parent account status** hoặc cơ chế policy fan-out được kiểm chứng. |
-| Thu hồi **một môi trường** | `partner-42` trên prod nhưng chưa trên staging | Đừng suy diễn rằng trạng thái của staging đại diện prod hoặc ngược lại. |
-| Tạm dừng do rate limit | Quota vượt ngưỡng | Không nhầm với **security revocation**; policy/khả năng khôi phục khác. |
+| Revoke **one key version** | `prod/payments-api/partner-42/key-2026-11` | Key A2 of the same client may remain active. |
+| Revoke **client in one audience** | `prod/payments-api/partner-42` | Blocks all client keys in payments-api; **does not automatically block** admin-api. |
+| Revoke **entire account/organization** | `partner-42` across all audiences/prod | Requires **parent account status** or verified policy fan-out. |
+| Revoke **one environment** | `partner-42` in prod yet not staging | Never assume staging state reflects prod or vice versa. |
+| Pause due to rate limit | Quota exceeded | Do not confuse with **security revocation**; policy and recovery differ. |
 
-Bài dùng **client-level revocation theo `(prod, payments-api, clientId)`**. Nếu yêu cầu “khóa đối tác trên tất cả API”, phải bổ sung kiểm tra **parent/global deny** ở mọi service, hoặc điều phối thu hồi có acknowledgment/consistency SLA rõ. Không gọi thu hồi một audience là “đã khóa toàn hệ thống”.
+This lesson uses **client-level revocation on `(prod, payments-api, clientId)`**. If the requirement is “lock out a partner across every API”, add a **parent/global deny** check across services, or coordinate revocation with explicit acknowledgment/consistency SLAs. Never call revoking one audience “system-wide lockout”.
 
-### 3.1. Một client ID có thể xuất hiện lại ở môi trường khác
+### 3.1. A client ID may reappear in another environment
 
-`partner-42` trong staging có thể dùng secret test riêng. Không để một request gửi `X-Environment: prod` quyết định scope: environment/audience phải xuất phát từ **server config và route/identity đã xác thực ở trusted ingress**.
+`partner-42` in staging may use its own test secret. Never let a request header `X-Environment: prod` pick the scope: environment and audience must come from **server configuration and trusted-ingress routing/identity**.
 
-### 3.2. Key ID không phải thuộc tính định danh client
+### 3.2. Key ID does not identify the client
 
-Hai client có thể cùng đặt tên `key-2026-12` nhưng có secret khác nhau. Key lookup **bằng mỗi `keyId`** có thể dùng nhầm secret và phá cô lập. Lookup phải theo exact `(env, audience, claimedClientId, keyId)`; client claim chỉ được công nhận sau khi tag HMAC được xác minh.
+Two clients may both name a key `key-2026-12` while holding different secrets. Looking up keys **by `keyId` alone** risks selecting the wrong secret and breaking isolation. Lookup must use exact `(env, audience, claimedClientId, keyId)`; the client claim is trusted only after the HMAC tag verifies.
 
-## 4. Revocation decision nằm ở đâu trong pipeline?
+## 4. Where does the revocation decision sit in the pipeline?
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request tại trusted ingress"] --> B["Strict parse, reject duplicate security headers"]
-    B --> C["Server chọn env/audience + claimed client/key ID"]
+    A["HTTP request at trusted ingress"] --> B["Strict parse, reject duplicate security headers"]
+    B --> C["Server selects env/audience + claimed client/key ID"]
     C --> D["Lookup scoped ClientPolicy + KeyRecord"]
-    D --> E{"Client bị revoke? Key active/scope đúng?"}
-    E -->|Deny / unknown| R["Reject authentication, không side effect"]
+    D --> E{"Client revoked? Key active/scope valid?"}
+    E -->|Deny / unknown| R["Reject authentication, no side effect"]
     E -->|Allowed| F["Canonical method/URI/headers/body HMAC"]
-    F --> G{"Full HMAC tag hợp lệ?"}
-    G -->|Không| R
-    G -->|Có| H["Freshness timestamp + kiểm tra epoch/revocation"]
+    F --> G{"Full HMAC tag valid?"}
+    G -->|No| R
+    G -->|Yes| H["Freshness timestamp + epoch/revocation check"]
     H --> I{"Still allowed?"}
-    I -->|Không| R
-    I -->|Có| J["Atomic nonce claim (client/audience/nonce)"]
-    J -->|Replay hoặc store lỗi| R
+    I -->|No| R
+    I -->|Yes| J["Atomic nonce claim (client/audience/nonce)"]
+    J -->|Replay or store failure| R
     J -->|Pass| K["Authenticated identity"]
     K --> L["Authorization + idempotency + business commit fence"]
 ~~~
 
-**Client status check có thể diễn ra trước HMAC** để tiết kiệm CPU và chặn sớm client đã bị thu hồi. Nhưng khi đó `claimedClientId` vẫn **chưa phải identity đã xác thực**: không cung cấp chi tiết status/khóa tồn tại ra ngoài, không thực thi business và không ghi dấu “authenticated”.
+**Client-status checks may run before HMAC** to save CPU and block revoked clients early. At that stage, however, `claimedClientId` is still **not an authenticated identity**: never leak status/key-existence details externally, never run business logic, and never log “authenticated”.
 
-**Cần kiểm tra lại policy gần điểm quyết định có side effect**. Một verifier lấy bản ghi `ACTIVE` rồi tính HMAC vài mili giây, trong khi controller vừa revoke client. Nếu không có cơ chế fencing/consistency, request có thể được chấp nhận **sau khi lệnh revoke đã commit**.
+**Re-check policy close to the side-effect decision.** A verifier might read `ACTIVE`, spend milliseconds computing HMAC, while a controller commits a revocation. Without fencing/consistency, the request could be admitted **after the revocation committed**.
 
-### 4.1. Định nghĩa mốc có hiệu lực
+### 4.1. Defining the effective cutoff
 
-Hệ thống phải xác định SLA:
+The system must define its SLA:
 
-- **Tại trusted verifier:** request bắt đầu verify **sau thời điểm revoke commit** phải bị reject sau giới hạn propagation đã công bố.
-- **Request đang bay:** nếu đã authenticated trước khi revoke, nó có được hoàn tất nghiệp vụ không? Cần chính sách rõ theo độ nhạy.
-- **Side effect nhạy cảm:** nếu yêu cầu “không payment nào commit sau revoke”, phải có **business authorization/commit gate** kiểm tra client status/revocation epoch một cách nhất quán và phối hợp với transaction hoặc downstream operations.
+- **At the trusted verifier:** requests starting verification **after revocation commit** must be rejected within the published propagation bound.
+- **In-flight requests:** if already authenticated prior to revocation, may they finish business execution? Policy must decide by sensitivity.
+- **Sensitive side effects:** if policy requires “no payment commits after revocation”, a **business authorization/commit gate** must check client status/revocation epoch consistently in coordination with the transaction or downstream calls.
 
-Chỉ thêm `if (client.revoked) return 401` ở đầu API **không chứng minh được** tính chất “không commit sau revoke”. Cần nêu rõ linearization point và kiểm thử race.
+Simply placing `if (client.revoked) return 401` at the start of the API **does not prove** “no commits after revocation”. Define the linearization point and test races.
 
-### 4.2. Không nhầm với `Authorization` header
+### 4.2. Do not confuse with the `Authorization` header
 
-`X-Client-Id`, `X-Key-Id` hay `Authorization: HMAC ...` đều là input authentication. **Per-client revocation** là quyết định về **client credential validity**. Sau khi HMAC và nonce PASS, backend vẫn phải kiểm tra **authorization** của client đối với tenant/action/resource — một client đang ACTIVE cũng không tự động có quyền chuyển tiền từ mọi tài khoản.
+`X-Client-Id`, `X-Key-Id`, or `Authorization: HMAC ...` are authentication inputs. **Per-client revocation** governs **client credential validity**. After HMAC and nonce PASS, the backend must still verify the client's **authorization** for tenant/action/resource — an ACTIVE client is not automatically permitted to transfer funds from every account.
 
-## 5. Trạng thái và bất biến của client
+## 5. Client states and invariants
 
-Mô hình tối giản:
+Minimal model:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> ACTIVE: Client được onboard/approve
+    [*] --> ACTIVE: Client onboarded/approved
     ACTIVE --> REVOKED: Authorized security revoke
-    REVOKED --> [*]: Retention/audit, không phục hồi cùng identity
+    REVOKED --> [*]: Retention/audit, no revival of same identity
 ~~~
 
-Ở đây **`REVOKED` là trạng thái kết thúc cho credential identity cụ thể**. Nếu doanh nghiệp muốn cho đối tác quay lại, quy trình **re-onboard** phải cấp **identity/credential set mới hoặc generation riêng với approval rõ**, không âm thầm đặt `REVOKED → ACTIVE` bằng dữ liệu backup cũ.
+Here **`REVOKED` is a terminal state for that specific credential identity**. If the business wants to reinstate a partner, a **re-onboarding** workflow must issue a **new identity/credential set or distinct generation with explicit approval**, never silently flipping `REVOKED → ACTIVE` from an old backup.
 
 ### 5.1. Revocation epoch / revision
 
-Một client record:
+A client record:
 
 ~~~text
 ClientPolicy:
@@ -186,11 +186,11 @@ ClientPolicy:
     reasonCode        = CREDENTIAL_COMPROMISE
 ~~~
 
-**`revision`** giúp CAS/optimistic concurrency khi nhiều controller cùng cập nhật. **`revocationEpoch`** giúp phát hiện rằng quyền truy cập đã thay đổi trong khi request đang xử lý: verifier có thể mang epoch đã quan sát và backend/commit gate yêu cầu epoch **vẫn hiện hành**.
+**`revision`** enables CAS/optimistic concurrency when multiple controllers update concurrently. **`revocationEpoch`** detects when access changed while a request was in flight: the verifier can attach the epoch it observed and the backend/commit gate requires that epoch to **still be current**.
 
-Giữ epoch/deny tombstone ở nguồn có consistency phù hợp; không dựa vào việc “đợi TTL cache tự hết” nếu security SLA ngắn hơn TTL.
+Keep epochs/deny tombstones in a store with suitable consistency; never rely on “waiting for cache TTL to expire” if the security SLA is shorter than the TTL.
 
-### 5.2. Thu hồi một key khác thu hồi client
+### 5.2. Revoking one key vs. revoking a client
 
 ~~~text
 revokeKey(client=partner-42, kid=key-2026-11):
@@ -205,17 +205,17 @@ revokeClient(client=partner-42):
     future keys -> PROVISION/ACTIVATE DENIED
 ~~~
 
-Với quyết định thu hồi toàn client, **không** cố “cứu availability” bằng cách tự chuyển sang secret A2 trong verifier hoặc cấp ID A3 ngoài quy trình.
+On a full-client revocation, **never** try to “preserve availability” by falling back to secret A2 in the verifier or minting ID A3 outside governance.
 
 ### 5.3. Authenticated administrative actor
 
-Chỉ principal có quyền quản trị riêng, được xác thực qua IAM/mTLS/SSO+MFA theo bối cảnh, mới có thể revoke client. Không cho client tự khai `X-Is-Admin: true` hoặc biến một public HMAC request thành lifecycle API mà bỏ kiểm tra quyền.
+Only a principal with dedicated administrative permission, authenticated via IAM/mTLS/SSO+MFA as appropriate, may revoke a client. Never let a client pass `X-Is-Admin: true` or turn a public HMAC endpoint into an unauthenticated lifecycle API.
 
-Tách quyền `REVOKE_CLIENT`, `REVOKE_KEY`, `PROVISION_KEY`, `ROTATE_KEY`, `READ_METADATA` và `EXPORT_SECRET`. Quyền revoke không đồng nghĩa quyền đọc/export raw secret; workflow khẩn cấp cần audit và phê duyệt phù hợp.
+Separate permissions for `REVOKE_CLIENT`, `REVOKE_KEY`, `PROVISION_KEY`, `ROTATE_KEY`, `READ_METADATA`, and `EXPORT_SECRET`. Permission to revoke does not imply permission to read/export raw secrets; emergency workflows require proper auditing and approval.
 
-## 6. Atomic revoke và chặn concurrent key rotation
+## 6. Atomic revocation and blocking concurrent key rotation
 
-Sự cố thường xảy ra khi một controller đang rotate key, một controller khác đang revoke client:
+Incidents often happen when one controller rotates keys while another revokes the client:
 
 ~~~mermaid
 sequenceDiagram
@@ -230,11 +230,11 @@ sequenceDiagram
     Note over K,D: New key cannot resurrect client
 ~~~
 
-**Bất biến control plane:** mọi `stage/provision/activate/rotate` cho client phải tham chiếu authoritative client policy **trong cùng transaction/serialization boundary** với `revokeClient`. Nếu chỉ kiểm tra status rồi làm key write độc lập ở storage khác, revoke có thể bị race.
+**Control-plane invariant:** every `stage/provision/activate/rotate` on a client must reference the authoritative client policy **within the same transaction/serialization boundary** as `revokeClient`. If it merely checks status and then writes keys independently in another store, revocation can race.
 
-### 6.1. CAS và tombstone
+### 6.1. CAS and tombstones
 
-Một operation mô tả:
+Conceptual operation:
 
 ~~~text
 revokeClient(scope, expectedRevision, actor, reason, now):
@@ -250,9 +250,9 @@ revokeClient(scope, expectedRevision, actor, reason, now):
     confirm verifier/route enforcement according to SLA
 ~~~
 
-Trả **ALREADY_REVOKED** cho retry sau timeout với cùng scope/state có thể là hành vi idempotent. Nhưng nếu request đầu chưa rõ đã commit hay chưa vì lỗi mạng, controller nên đọc lại **authoritative revision/state** thay vì tự cấp secret mới hoặc ghi đè dữ liệu.
+Returning **ALREADY_REVOKED** on a retry after timeout for the same scope/state can be idempotent behavior. Yet if it is unknown whether the first request committed due to a network error, the controller should re-read the **authoritative revision/state** rather than minting new secrets or overwriting data.
 
-### 6.2. SQL schema minh họa
+### 6.2. Illustrative SQL schema
 
 ~~~sql
 CREATE TABLE hmac_client_policy (
@@ -281,7 +281,7 @@ CREATE TABLE hmac_key_record (
 );
 ~~~
 
-Conditional revoke:
+Conditional revocation:
 
 ~~~sql
 UPDATE hmac_client_policy
@@ -294,13 +294,13 @@ WHERE environment = $1 AND audience = $2 AND client_id = $3
 RETURNING revision, revocation_epoch, revoked_at;
 ~~~
 
-Một dòng được trả nghĩa là **transition đã xảy ra trong transaction**. Không có dòng có thể là **already revoked, wrong revision hoặc not found** — cần đọc có kiểm soát để phân loại, không tự coi là thành công. Nên ghi **audit/outbox trong cùng transaction** và bảo đảm operation tạo/activate key cũng khóa/đọc client policy tương thích, tránh TOCTOU.
+One returned row means the **transition occurred inside the transaction**. Zero rows could mean **already revoked, wrong revision, or not found** — inspect cleanly to classify rather than assuming success. Write **audit/outbox events in the same transaction**, and ensure key creation/activation locks or reads the client policy compatibly to avoid TOCTOU races.
 
-**Không** lưu plaintext secret trong bảng audit; `secret_ref` là tham chiếu nội bộ được kiểm soát, không tạo từ đường dẫn/kid do HTTP caller tùy ý cung cấp.
+**Never** store plaintext secrets in audit tables; `secret_ref` is a controlled internal reference, never built from arbitrary HTTP-caller paths or `kid` values.
 
-### 6.3. Parent/global deny khi nhiều audience
+### 6.3. Parent/global deny across multiple audiences
 
-Nếu yêu cầu revoke client `partner-42` ở **tất cả** dịch vụ, có thể duy trì parent policy:
+If revoking `partner-42` across **all** services is required, maintain a parent policy:
 
 ~~~text
 accountStatus(partner-42) = REVOKED
@@ -308,27 +308,27 @@ OR clientStatus(prod,payments-api,partner-42) = REVOKED
     -> REJECT
 ~~~
 
-Tất cả API cần check parent deny với consistency/caching SLA đã định; fan-out đơn thuần tới hàng chục service **không tự bảo đảm** thu hồi nguyên tử toàn hệ thống.
+All APIs must check the parent deny within defined consistency/caching SLAs; simple fan-out to dozens of services **does not automatically guarantee** system-wide atomic revocation.
 
-## 7. Cache, key manager và multi-replica revocation
+## 7. Caching, key managers, and multi-replica revocation
 
-Một registry trung tâm đã cập nhật `REVOKED` chưa chắc tất cả gateway đọc ngay. Nếu `gateway-a` cache `ACTIVE` suốt 30 phút, “revoke đã commit” nhưng gateway vẫn chấp nhận request cũ.
+Updating a central registry to `REVOKED` does not guarantee all gateways see it immediately. If `gateway-a` caches `ACTIVE` for 30 minutes, the revocation committed yet the gateway keeps accepting old requests.
 
-| Thành phần | Rủi ro | Biện pháp |
+| Component | Risk | Control |
 | --- | --- | --- |
-| Client policy positive cache | `ACTIVE` stale sau revoke. | Version/epoch invalidation, TTL giới hạn và revoke barrier. |
-| Key cache | Old/new secret còn nằm trong RAM. | Policy gate **độc lập với cache key material**; giảm key exposure, clear theo revoke. |
-| Negative cache | Client/key mới không thấy sau onboarding. | TTL ngắn/invalidation; không dùng cache-miss để tự cấp quyền. |
-| Gateway nhiều region | Region A đã revoke, B vẫn accept. | Strong consistency theo yêu cầu hoặc routing gate/acknowledged propagation. |
-| KMS/secret manager | Có raw key trong pod dù control plane đã revoke. | Không coi raw secret còn lưu là grant; kiểm tra client status, access policy. |
-| Client signer | Client vẫn giữ secret đã cấp. | Revoke **server-side acceptance**, không tin client tự xóa key. |
-| Replay nonce store | Một region chưa thấy nonce. | Shared atomic store/partition nhất quán và TTL đủ dài. |
+| Positive client policy cache | Stale `ACTIVE` after revocation. | Version/epoch invalidation, bounded TTL, and revocation barrier. |
+| Key cache | Old/new secret stays in RAM. | Policy gate **independent of cached key material**; minimize key exposure, clear on revoke. |
+| Negative cache | Newly onboarded client/key not seen yet. | Short TTL/invalidation; never use cache misses to grant access. |
+| Multi-region gateways | Region A sees revoked, B still accepts. | Strong consistency as required or routing gate/acknowledged propagation. |
+| KMS/secret manager | Pod still holds raw key even after control-plane revocation. | Never treat secret possession as an auth grant; enforce client status and access policy. |
+| Client signer | Client still retains its issued secret. | Revoke **server-side acceptance**; never rely on clients deleting keys. |
+| Replay nonce store | Another region has not yet seen the nonce. | Shared atomic store/consistent partition and sufficient TTL. |
 
-**SLA phải thực tế.** Nếu thiết kế dùng eventual consistency, không hứa “ngay lập tức toàn cầu” chỉ vì có một update SQL. Nếu yêu cầu ngừng nhận request **tại thời điểm revoke commit**, verifier phải đọc từ một authority đủ nhất quán hoặc cần cách cô lập/routing đối với các replica chưa đạt revision tối thiểu.
+**SLAs must be realistic.** If a design uses eventual consistency, never promise “instant global revocation” merely because one SQL update ran. If the requirement is stopping requests **at the moment of revocation commit**, verifiers must read from a sufficiently consistent authority or isolate/reroute replicas that have not reached the minimum revision.
 
-### 7.1. Revocation barrier/fencing
+### 7.1. Revocation barrier / fencing
 
-Một ý tưởng là giữ **revocation epoch** trong token/assertion nội bộ:
+One pattern attaches **revocation epoch** to internal tokens/assertions:
 
 ~~~text
 VerifiedAssertion:
@@ -338,7 +338,7 @@ VerifiedAssertion:
     canonicalDigest       = ...
 ~~~
 
-Backend trước khi tạo side effect tra authoritative policy:
+Before producing side effects, the backend queries authoritative policy:
 
 ~~~text
 require currentClientState == ACTIVE
@@ -346,21 +346,21 @@ require assertion.revocationEpochSeen == currentRevocationEpoch
 require authorization(client, tenant, action, resource)
 ~~~
 
-Nếu controller đã nâng epoch sang 3, assertion epoch 2 phải bị từ chối. **Kiểm tra ở một thời điểm trước commit vẫn có thể race với revoke ngay sau đó**; nếu yêu cầu bảo đảm cứng “không commit sau revoke”, cần **đồng bộ decision/commit với revoke** (ví dụ row lock/transaction trên cùng authority, outbox/downstream fencing hoặc protocol tương đương).
+If a controller bumped the epoch to 3, an epoch-2 assertion is rejected. **Checking at a moment prior to commit can still race with a revocation right afterward**; if policy strictly requires “no commit after revocation”, **synchronize the decision/commit with revocation** (e.g., row locking/transactions on the same authority, outbox/downstream fencing, or an equivalent protocol).
 
 ### 7.2. In-flight request policy
 
-| Thời điểm | Tình huống | Cần quyết định |
+| Timing | Scenario | Decision needed |
 | --- | --- | --- |
-| Request tới **sau** revoke, verifier có state mới | Không được nhận. | Reject authentication. |
-| Request đang tính HMAC khi revoke commit | Có thể đã đọc state cũ. | Recheck epoch hoặc authoritative gate trước tiếp tục. |
-| Request đã verified và đã commit payment **trước** revoke | Side effect đã xảy ra hợp lệ theo policy tại thời điểm đó. | Không “xóa ngược” giao dịch chỉ bằng revoke. |
-| Request verified trước revoke nhưng payment **chưa** commit | Risk tùy hệ thống. | Business commit fence nếu yêu cầu ngăn commit sau revoke. |
-| Downstream external provider đang xử lý | Kết quả có thể unknown khi revoke. | Reconciliation/idempotency, không lặp lệnh tùy tiện. |
+| Request arrives **after** revocation; verifier has new state | Must not be admitted. | Reject authentication. |
+| Request is computing HMAC as revocation commits | May have read stale state. | Re-check epoch or authoritative gate before proceeding. |
+| Request verified and payment committed **before** revocation | Side effect validly occurred under policy at that time. | Do not “erase” past transactions via revocation alone. |
+| Request verified before revocation yet payment **not yet** committed | System-dependent risk. | Business commit fence if policy forbids post-revocation commits. |
+| Downstream external provider processing | Outcome may be unknown at revocation time. | Reconciliation/idempotency; never retry blindly. |
 
-## 8. Canonical request và signed client identity
+## 8. Canonical request and signed client identity
 
-Để tránh trộn khóa giữa các client, dùng hợp đồng minh họa **HMAC-MULTI-CLIENT-REVOKE-V1**:
+To prevent key mixing across clients, use the illustrative contract **HMAC-MULTI-CLIENT-REVOKE-V1**:
 
 ~~~text
 HMAC-MULTI-CLIENT-REVOKE-V1
@@ -375,30 +375,30 @@ content-type:application/json
 x-content-sha256:<64-hex-lowercase>
 ~~~
 
-Đây là **contract học tập**, không phải chuẩn HMAC chung. Nối dòng bằng **LF 0x0A**, mã hóa UTF-8, không thêm LF cuối. `X-Signature` **không nằm trong canonical** vì tag được tính từ canonical.
+This is an **educational contract**, not a universal HMAC standard. Join lines with **LF 0x0A**, UTF-8 encoded, with no trailing LF. `X-Signature` **is excluded from the canonical string** because the tag is computed from it.
 
-| Field | Vì sao phải được ký? |
+| Field | Why must it be signed? |
 | --- | --- |
-| Method `POST` | Tránh dùng MAC cho action khác. |
-| Raw path/query | Gắn tag với đúng endpoint và các tham số được thực thi. |
-| Audience | Tránh cross-service reuse. |
-| **Client ID** | Không cho sửa tên client sau ký để mượn key/nonce policy. |
-| **Key ID** | Chọn đúng secret, không fallback sang secret khác. |
-| Timestamp + nonce | Freshness và replay guard. |
-| Content-Type + body digest | Bảo vệ payload representation. |
+| Method `POST` | Prevents reusing the MAC for another action. |
+| Raw path/query | Binds the tag to the exact endpoint and executed parameters. |
+| Audience | Prevents cross-service reuse. |
+| **Client ID** | Prevents swapping client name after signing to borrow key/nonce policy. |
+| **Key ID** | Selects the exact secret; no fallback to another secret. |
+| Timestamp + nonce | Freshness and replay guard. |
+| Content-Type + body digest | Protects payload representation. |
 
-**Không dùng `X-Client-Id` làm authenticated principal ngay khi parse.** Server chỉ dùng nó để lookup client/key đúng scope, kiểm tra policy, dựng canonical rồi xác minh HMAC full tag. Sau khi HMAC khớp và nonce được claim, identity mới được coi là authenticated; kiểm tra quyền tenant/resource vẫn là bước riêng.
+**Do not treat `X-Client-Id` as an authenticated principal upon parsing.** The server uses it only to look up the scoped client/key, check policy, rebuild the canonical string, and verify the full HMAC tag. Only after the HMAC matches and the nonce is claimed is the identity authenticated; tenant/resource authorization remains a separate step.
 
-### 8.1. Key lookup sai scope có thể phá cô lập
+### 8.1. Unscoped key lookup breaks isolation
 
-Sai:
+Wrong:
 
 ~~~java
-// SAI: keyId có thể giống nhau giữa hai client.
+// WRONG: keyId can collide between two clients.
 // KeyRecord key = allKeys.get(request.keyId());
 ~~~
 
-Đúng:
+Right:
 
 ~~~java
 KeyLocator locator = new KeyLocator(
@@ -410,11 +410,11 @@ KeyLocator locator = new KeyLocator(
 KeyRecord key = registry.lookup(locator);
 ~~~
 
-Nếu `partner-42` bị revoke nhưng `partner-77` dùng cùng text `key-2026-12`, policy chỉ chặn key của `partner-42`. **Không** xóa hoặc disable tất cả keys có cùng text `keyId` trên mọi client.
+If `partner-42` is revoked while `partner-77` uses the same text `key-2026-12`, policy blocks only `partner-42`'s key. **Never** delete or disable all keys sharing the `keyId` string across every client.
 
-### 8.2. Key ID rotation không mở lại quyền client
+### 8.2. Key ID rotation must not reopen client access
 
-Một lỗi nghiêm trọng:
+A severe bug:
 
 ~~~text
 if (keyRecord.active) {
@@ -422,7 +422,7 @@ if (keyRecord.active) {
 }
 ~~~
 
-Client đã revoke vẫn còn `key-2026-12` active; nhánh này chấp nhận request. Logic đúng:
+A revoked client still has an active `key-2026-12` record; this branch accepts the request. Correct logic:
 
 ~~~text
 clientStatus == ACTIVE
@@ -433,54 +433,54 @@ AND signed timestamp fresh
 AND nonce atomically claimed
 ~~~
 
-## 9. Timestamp, nonce và idempotency sau revoke
+## 9. Timestamp, nonce, and idempotency after revocation
 
-### 9.1. Timestamp không thay thế revoke
+### 9.1. Timestamps do not replace revocation
 
-Freshness ví dụ:
+Example freshness:
 
 \[
 \operatorname{fresh}(ts,now) \iff now-300\le ts\le now+60
 \]
 
-Key state validity dùng **server verification time**. **Client status `REVOKED` phải chặn request ngay cả khi HMAC được ký trước `revokedAt` và `ts` còn fresh**. Không dùng signed timestamp do client chọn để suy ra rằng credential vẫn được cấp quyền ở quá khứ.
+Key-state validity uses **server verification time**. **Client status `REVOKED` must reject requests even when the HMAC was signed before `revokedAt` and `ts` is still fresh**. Never use a client-chosen signed timestamp to treat a credential as still authorized in the past.
 
-### 9.2. Nonce namespace giữa nhiều client
+### 9.2. Nonce namespace across multiple clients
 
-Với HMAC-V1 trong bài:
+For HMAC-V1 in this lesson:
 
 ~~~text
 nonceKey = encodeTuple(audience, authenticatedClientId, nonce)
 ~~~
 
-**Cùng nonce có thể hợp lệ cho hai client khác nhau** nếu mỗi client ký đúng secret riêng, vì namespace khác nhau. Nhưng **cùng client** dùng nonce ấy với old/new key ID phải bị replay guard từ chối trong retention window.
+**The same nonce can be valid for two different clients** if each signs with its own secret, because namespaces differ. Yet the **same client** reusing that nonce across old/new key IDs must be rejected by the replay guard within the retention window.
 
-Với `P=300`, `F=60` và margin 10 giây, nonce TTL bảo thủ từ lần claim là **370 giây**, hoặc lưu tới sau `signedTs + P + margin`. Nonce store phải atomic trên các replica và fail closed khi unavailable. Nonce rejection không được dùng làm cơ chế revoke client, vì kẻ có secret vẫn có thể tạo nonce mới.
+With `P=300`, `F=60`, and a 10-second margin, conservative nonce TTL from claim is **370 seconds**, or retained past `signedTs + P + margin`. The nonce store must be atomic across replicas and fail closed when unavailable. Nonce rejection must never be used as a client-revocation mechanism, since anyone holding the secret can generate fresh nonces.
 
-### 9.3. Revoke và response cache idempotency
+### 9.3. Revocation and idempotency response caches
 
-Client có thể gửi payment request `K`, server commit rồi response mất. Nếu **sau đó client bị revoke**, retry với cùng `Idempotency-Key=K`, timestamp/nonce mới và chữ ký hợp lệ bằng secret cũ **không được tự nhận cached business response**. Authentication/authorization hiện tại phải được kiểm tra **trước khi đọc/trả response cache nhạy cảm**.
+A client might send payment request `K`, the server commits, and the response is lost. If the **client is later revoked**, a retry carrying the same `Idempotency-Key=K`, a fresh timestamp/nonce, and a valid signature under the old secret **must not automatically receive the cached business response**. Current authentication and authorization must be checked **before reading/returning sensitive cached responses**.
 
-Ngoài ra:
+Additionally:
 
-- Revoke không tự “rollback” payment đã commit; cần nghiệp vụ xử lý hoàn tiền/giải quyết tranh chấp riêng.
-- Trạng thái `UNKNOWN` của downstream payment vẫn phải reconcile, không tự execute lại.
-- Nếu cần duy trì khả năng tra cứu kết quả giao dịch hợp lệ cho khách hàng sau revoke, mở **kênh hỗ trợ/phân quyền khác được xác thực**, không hồi sinh HMAC credential bị thu hồi.
+- Revocation does not automatically “roll back” committed payments; refunds/disputes require separate business workflows.
+- Downstream payment `UNKNOWN` states must still be reconciled, never blindly re-executed.
+- If legitimate customers need to query historical transaction outcomes post-revocation, provide a **separate authenticated support/authorization channel**, rather than reviving revoked HMAC credentials.
 
-## 10. Java 17: per-client revocation với keyring và HMAC verifier
+## 10. Java 17: per-client revocation with keyring and HMAC verifier
 
-Ví dụ dưới đây đặt trong **`PerClientRevocationExample.java`**, sử dụng Java 17 standard library. Nó minh họa:
+The example below in **`PerClientRevocationExample.java`** uses the Java 17 standard library. It demonstrates:
 
-- `ClientScope` tách biệt theo `prod/payments-api/clientId`; `KeyLocator` còn thêm `keyId`.
-- Hai key version của `partner-42` và một key của `partner-77` (có thể trùng **text** key ID).
-- Thu hồi **một key** chỉ chặn key đó, còn **thu hồi client** chặn mọi key version/future provisioning.
-- Revoke có **admin principal, expected revision, monotonic state, epoch**, idempotent retry và không tự re-onboard client đã revoke.
-- Verifier tính HMAC-SHA256 từ canonical, strict Base64 full 32 byte, timestamp freshness, nonce atomic claim và **kiểm tra lại client policy** trước khi trả VERIFIED.
-- Test stale timestamp, bad tag, wrong client ID, key ID trùng giữa hai client, cross-key nonce replay, outage, 8 request đồng thời và revoke A không tác động B.
+- `ClientScope` isolated by `prod/payments-api/clientId`; `KeyLocator` adds `keyId`.
+- Two key versions of `partner-42` and one key of `partner-77` (which may share **text** key ID).
+- Revoking **one key** blocks only that key, whereas **revoking the client** blocks all key versions and future provisioning.
+- Revocation enforces **admin principal, expected revision, monotonic state, epoch**, idempotent retries, and forbids re-onboarding a revoked client.
+- The verifier computes HMAC-SHA256 from the canonical string, strict padded Base64 full 32 bytes, timestamp freshness, atomic nonce claim, and **re-checks client policy** before returning VERIFIED.
+- Tests stale timestamps, bad tags, wrong client ID, overlapping key IDs across two clients, cross-key nonce replay, outages, 8 concurrent requests, and revoking A without affecting B.
 
-**Đây chỉ là mô hình trong một JVM**, không phải code production: `synchronized`/`ConcurrentHashMap` không cung cấp distributed transaction, policy replication hoặc KMS. Kết quả `VERIFIED` của ví dụ **không** chứng minh business side effect chắc chắn không commit sau revoke; cần authoritative business commit gate theo SLA ở phần 7.
+**This is only a single-JVM model**, not production code: `synchronized`/`ConcurrentHashMap` provide neither distributed transactions, policy replication, nor KMS. Returning `VERIFIED` in the example **does not** prove business side effects cannot commit after revocation; an authoritative business commit gate matching the SLA in Section 7 is required.
 
-### 10.1. Mã nguồn tự chứa
+### 10.1. Self-contained source code
 
 ~~~java
 import java.net.URI;
@@ -1177,7 +1177,7 @@ public final class PerClientRevocationExample {
 }
 ~~~
 
-### 10.2. Vì sao code kiểm tra client status trước key status?
+### 10.2. Why does the code check client status before key status?
 
 ~~~java
 ClientInfo client = clients.get(loc.scope());
@@ -1189,9 +1189,9 @@ if (client.status() != ClientStatus.ACTIVE) {
 KeyInfo key = keys.get(loc);
 ~~~
 
-Đây là quyết định nội bộ. Khi client đã revoke, **mọi key đều trở nên vô hiệu cho authentication** mà không cần vòng lặp update từng key record. Không trả nội bộ `CLIENT_REVOKED` thành thông điệp public tiết lộ client nào đã bị thu hồi.
+This is an internal decision. Once a client is revoked, **every key becomes invalid for authentication** without needing to loop over and update every key record. Never expose internal `CLIENT_REVOKED` directly in a public message that reveals which client has been revoked.
 
-### 10.3. Kiểm tra lại policy sau HMAC
+### 10.3. Re-checking policy after HMAC
 
 ~~~java
 VerifyOutcome gate = registry.stillEligible(
@@ -1201,19 +1201,19 @@ if (gate != VerifyOutcome.VERIFIED) {
 }
 ~~~
 
-Nếu revoke xảy ra trong lúc verifier tính HMAC, `stillEligible` phát hiện epoch/state thay đổi trước nonce claim. **Tuy nhiên có thể revoke xảy ra ngay sau dòng trên**, trước khi business commit. Để bảo đảm “không commit sau revoke” cần **commit-time fence có cùng thứ tự nhất quán** với operation revoke; mẫu Java này không cung cấp đảm bảo ấy.
+If revocation occurs while the verifier is computing the HMAC, `stillEligible` detects the epoch/state change before the nonce claim. **However, revocation can still happen right after that line**, before the business commit. Guaranteeing “no commit after revocation” requires a **commit-time fence ordered consistently** with the revocation operation; this Java sample does not provide that guarantee.
 
-### 10.4. Độ tin cậy của demo và giới hạn production
+### 10.4. Reliability of the demo and production limitations
 
-- `Registry` dùng `synchronized` để serialization trong **một JVM**; không có distributed consensus, SQL transaction thật, policy cache invalidation hay persistent audit.
-- `KeyInfo.secret` trong demo giữ raw key bytes; production nên dùng secret manager/KMS/HSM, workload identity/least privilege, tránh copy/log/heap dump.
-- `Nonces` dùng `ConcurrentHashMap.compute` trong một process. Production cần store atomic **dùng chung giữa các gateway/region** và TTL đủ với freshness policy.
-- `ClientStatus.REVOKED` được giữ làm tombstone; production cần quyết định retention, delete/re-onboard policy, global account deny và quyền admin revoke.
-- `Request` giả định các header đã được parse rõ, chưa detect duplicate security header, oversized HTTP message, URI normalization differences. Trusted ingress phải xử lý.
-- Chương trình không thực thi payment và không minh họa distributed business commit fence. Integration tests phải đánh giá **in-flight requests, downstream idempotency, external provider reconciliation**.
-- Phân loại `VerifyOutcome` là **nội bộ**; HTTP response public nên dùng lỗi chung để giảm enumeration và dữ liệu nhạy cảm.
+- `Registry` uses `synchronized` to serialize within **one JVM**; it lacks distributed consensus, real SQL transactions, policy cache invalidation, or persistent audits.
+- `KeyInfo.secret` in the demo holds raw key bytes; production should use a secret manager/KMS/HSM, workload identity/least privilege, and avoid copies/logs/heap dumps.
+- `Nonces` uses `ConcurrentHashMap.compute` in one process. Production needs an atomic store **shared across gateways/regions** with TTL matching freshness policy.
+- `ClientStatus.REVOKED` is retained as a tombstone; production must define retention, delete/re-onboarding policies, global account denies, and admin revocation permissions.
+- `Request` assumes pre-parsed headers and does not detect duplicate security headers, oversized HTTP messages, or URI normalization differences. Trusted ingress must handle those.
+- The program does not execute real payments or demonstrate a distributed business commit fence. Integration tests must evaluate **in-flight requests, downstream idempotency, and external provider reconciliation**.
+- The `VerifyOutcome` classification is **internal**; public HTTP responses should return generic errors to minimize enumeration and sensitive leaks.
 
-## 11. Proxy/gateway, nonce store và multi-region
+## 11. Proxies/gateways, nonce stores, and multi-region
 
 ~~~mermaid
 sequenceDiagram
@@ -1245,32 +1245,32 @@ sequenceDiagram
     end
 ~~~
 
-| Tình huống | Nguy cơ | Cách phòng vệ |
+| Scenario | Risk | Defense |
 | --- | --- | --- |
-| Gateway A đã thấy REVOKED, B vẫn cache ACTIVE | Client vẫn gọi B được. | Revoke propagation SLA, version barrier, fail-closed routing. |
-| HTTP/1.1 → HTTP/2 | Header names lowercase/URI semantics thay đổi. | Parser case-insensitive names, ký đúng raw method/target/body. |
-| Duplicate `X-Client-Id`/`X-Key-Id` | Gateway/backend chọn giá trị khác nhau. | Reject duplicate security fields trước khi gộp. |
-| Proxy thêm `X-Verified: true` | Backend tưởng client đã authenticate. | Strip spoofed headers, authenticated internal channel/mTLS. |
-| Backend trực tiếp public | Bỏ qua gateway HMAC/revoke. | Network isolation và một authoritative authentication boundary. |
-| Gateway/client nonce store tách theo key ID | Reuse nonce qua rotation. | Shared namespace theo client/audience, không key ID. |
-| Client gửi key ID của client khác | Cross-client key borrowing. | Exact scoped lookup và ký client/key ID trong canonical. |
-| Registry outage | Không thể xác nhận client có revoke không. | Fail closed, không dùng default secret hoặc status=ACTIVE giả. |
-| Cache replay response sau revoke | Trả dữ liệu nhạy cảm cho client không còn quyền. | Authn/authz và revocation check trước idempotency lookup. |
-| Secret vẫn còn trong RAM sau revoke | HMAC có thể được tính dù policy đã deny. | Không dùng secret availability làm auth grant; revoke gate độc lập. |
+| Gateway A sees REVOKED while B still caches ACTIVE | Client can still call B. | Revoke propagation SLA, version barrier, fail-closed routing. |
+| HTTP/1.1 → HTTP/2 | Header names lowercase/URI semantics shift. | Case-insensitive header name parsing, sign exact raw method/target/body. |
+| Duplicate `X-Client-Id`/`X-Key-Id` | Gateway and backend pick different values. | Reject duplicate security fields before coalescing. |
+| Proxy adds `X-Verified: true` | Backend believes client is authenticated. | Strip spoofed headers, authenticated internal channel/mTLS. |
+| Backend directly public | Bypasses gateway HMAC/revocation. | Network isolation and a single authoritative authentication boundary. |
+| Gateway/client nonce store split by key ID | Nonce reuse across rotation. | Shared namespace by client/audience, not key ID. |
+| Client sends another client's key ID | Cross-client key borrowing. | Exact scoped lookup and sign client/key ID in canonical string. |
+| Registry outage | Cannot confirm whether client is revoked. | Fail closed; never fall back to default secret or fake status=ACTIVE. |
+| Replay response cache after revocation | Returns sensitive data to unprivileged client. | Authn/authz and revocation check before idempotency lookup. |
+| Secret remains in RAM after revocation | HMAC can still compute even though policy denies. | Never treat secret availability as an auth grant; independent revocation gate. |
 
-### 11.1. Revocation và gateway retry
+### 11.1. Revocation and gateway retries
 
-Proxy đôi khi retry một request HTTP nguyên vẹn sau lỗi kết nối. Khi giữ nonce cũ, nó phải bị atomic replay guard từ chối nếu request đầu đã claim. Sau khi client bị revoke, cả retry **nonce cũ** lẫn retry **nonce mới với HMAC đúng** đều không được đi qua client status gate. Một retry không thể “xuyên qua” revocation bằng cách chuyển `kid`.
+Proxies sometimes retry an HTTP request verbatim after a connection error. Keeping the old nonce must be rejected by the atomic replay guard if the first attempt claimed it. Once a client is revoked, neither a retry with the **old nonce** nor a retry with a **fresh nonce and valid HMAC** may pass the client-status gate. Retries cannot “slip past” revocation by switching `kid`.
 
-### 11.2. Không để client B bị vạ lây
+### 11.2. Do not penalize client B
 
-Khi revoke A, không xóa cache theo `keyId` dùng chung, không xóa **toàn bộ nonce store**, không restart cluster nếu có lựa chọn tốt hơn và không thiết lập một global `denyAllClients` chỉ để chặn A. Nếu hệ thống có nghi vấn lộ **shared global secret** dùng chung nhiều client, phạm vi sự cố có thể lớn hơn: phải thừa nhận blast radius thật và revoke/rekey những client chịu ảnh hưởng, chứ không giả vờ keys đã cô lập.
+When revoking A, never wipe caches by shared `keyId`, never wipe the **entire nonce store**, avoid restarting clusters when better alternatives exist, and never flip a global `denyAllClients` switch just to stop A. If exposure of a **shared global secret** across multiple clients is suspected, the incident scope is wider: acknowledge the real blast radius and revoke/rekey affected clients rather than pretending keys were isolated.
 
-## 12. HTTP response, audit và monitoring
+## 12. HTTP responses, auditing, and monitoring
 
-### 12.1. Phản hồi public không thành oracle
+### 12.1. Public responses must not become oracles
 
-Đừng trả response như:
+Never return responses like:
 
 ~~~json
 {
@@ -1279,7 +1279,7 @@ Khi revoke A, không xóa cache theo `keyId` dùng chung, không xóa **toàn b�
 }
 ~~~
 
-Đối với caller chưa được xác thực, các lỗi `unknown client`, `revoked client`, `unknown key` và `bad signature` có thể cùng được ánh xạ thành:
+For unauthenticated callers, `unknown client`, `revoked client`, `unknown key`, and `bad signature` can all map to:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -1290,9 +1290,9 @@ Cache-Control: no-store
 {"error":"INVALID_AUTHENTICATION"}
 ~~~
 
-`HMAC-V1` là scheme minh họa. Với lỗi registry/nonce store unavailable, phản hồi 503 chung có thể phù hợp, nhưng **không** nhận request. **401** là kết quả authentication; nếu HMAC hợp lệ mà client ACTIVE nhưng thiếu quyền nghiệp vụ, **403 Forbidden** thường phù hợp hơn.
+`HMAC-V1` is an illustrative scheme. On registry/nonce store unavailability, a generic 503 response may be suitable, while **never admitting** the request. **401** is an authentication outcome; if the HMAC is valid and the client is ACTIVE yet lacks business permission, **403 Forbidden** is typically appropriate.
 
-### 12.2. Audit event an toàn
+### 12.2. Safe audit events
 
 ~~~json
 {
@@ -1311,96 +1311,96 @@ Cache-Control: no-store
 }
 ~~~
 
-Audit record cần **actor đã xác thực, scope, reason, revision/epoch, timestamp, kết quả và approval** (nếu quy trình yêu cầu), không ghi raw shared secret, full signature, HTTP Authorization hay body chứa PII. Một raw client ID do attacker gửi có thể là dữ liệu cardinality cao; hạn chế dùng làm label metrics.
+Audit records require **authenticated actor, scope, reason, revision/epoch, timestamp, outcome, and approval** (when required by process), while omitting raw shared secrets, full signatures, HTTP Authorization headers, or PII-bearing bodies. Attacker-sent raw client IDs can have high cardinality; restrict using them as metric labels.
 
-### 12.3. Những metric hữu ích
+### 12.3. Useful metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Revoked-client verification attempts | Client/attacker vẫn sử dụng credential đã thu hồi. |
-| Per-client revoked/active counts | Theo dõi scope ảnh hưởng, tránh xóa nhầm client B. |
-| Revocation propagation lag p95/p99 | Một replica còn ACTIVE bao lâu sau khi control plane commit? |
-| Client policy epoch drift | Gateway/backend đang dùng revision nào? |
-| Unauthorized revoke attempts | Client hoặc workload không được cấp quyền cố đổi lifecycle. |
-| Key provisioning attempts after revoke | Rotation/onboarding có bỏ qua client-level tombstone không? |
-| HMAC failure/unknown key/replay | Phân biệt sai canonical, key ID, nonce hoặc tấn công. |
-| Secret manager/nonce store outages | Xác minh có bị fail closed hay không. |
-| In-flight operations at revoke time | Rủi ro commit sau revoke/nhu cầu reconciliation. |
-| Post-revocation business side effects | Sự cố nghiêm trọng cần điều tra nếu SLA cấm commit sau revoke. |
+| Revoked-client verification attempts | Client/attacker continues using revoked credentials. |
+| Per-client revoked/active counts | Track impacted scope; avoid accidentally deleting client B. |
+| Revocation propagation lag p95/p99 | How long a replica stays ACTIVE after control-plane commit. |
+| Client policy epoch drift | Which revisions gateways/backends are currently enforcing. |
+| Unauthorized revoke attempts | Clients or unauthorized workloads attempting lifecycle mutations. |
+| Key provisioning attempts after revoke | Does rotation/onboarding ignore the client-level tombstone? |
+| HMAC failure/unknown key/replay | Distinguish canonical errors, key IDs, nonces, or attacks. |
+| Secret manager/nonce store outages | Verify fail-closed behavior. |
+| In-flight operations at revoke time | Risk of post-revocation commit / reconciliation needs. |
+| Post-revocation business side effects | Critical incident requiring investigation if SLA forbids post-revocation commits. |
 
-Audit/telemetry phải được bảo vệ quyền truy cập và retention; không phát tán raw key IDs hoặc metadata khách hàng vào dashboard công khai.
+Audits and telemetry must enforce access controls and retention; never expose raw key IDs or customer metadata on public dashboards.
 
-## 13. Ma trận kiểm thử thu hồi từng client
+## 13. Per-client revocation test matrix
 
-Với hệ thống phân tán thật, bổ sung integration tests cho **DB transaction/CAS, multi-region cache, gateway failover, client policy epoch và business commit gate**. Java example chỉ kiểm thử trong một JVM.
+In real distributed systems, add integration tests for **DB transactions/CAS, multi-region caches, gateway failover, client policy epochs, and business commit gates**. The Java example tests only within one JVM.
 
-| Case | Thiết lập và thao tác | Kết quả mong đợi |
+| Case | Setup and action | Expected result |
 | --- | --- | --- |
-| Hai client còn active | A và B ký bằng secret riêng | Cả hai verify được khi policy hợp lệ. |
-| Một client có old/new key | A có A1 `RETIRING` và A2 `ACTIVE` | Cả hai có thể verify trước revoke. |
-| Hai client cùng `keyId` text | A2 và B1 có cùng ID nhưng secret khác | Lookup theo client scope, không dùng nhầm secret. |
-| Revoke **một key** của A | Chỉ A1 revoked | A1 reject; A2 và B1 vẫn accept. |
-| **Revoke client A** | A status `ACTIVE→REVOKED` | A1/A2 đều reject, B1 vẫn accept. |
-| Revoke A không ảnh hưởng B | Gửi request mới của B | Authentication PASS, nonce riêng. |
-| Revoke A rồi rotation A3 | Controller cố provision A3 | Deny; client-level tombstone vẫn hiệu lực. |
-| Re-onboard A sau revoke | Dùng lại cùng scope/client ID | Deny; cần quy trình/generation mới có kiểm soát. |
-| Revoke lặp sau ACK mất | Cùng scope, state đã revoked | Idempotent `ALREADY_REVOKED`, không reset epoch. |
-| Stale admin revision | Expected revision không khớp | CAS conflict, không ghi đè. |
-| Unauthorized actor | Client tự gọi revoke API | Access denied, không thay state. |
-| Unknown client | Claimed ID không có record | Reject, không auto-register/default secret. |
-| Wrong scope | Key payments dùng ở admin API | Reject theo audience server-side. |
-| Signed client ID bị sửa | Đổi A thành B nhưng giữ tag của A | Fail HMAC hoặc wrong scope; không dùng B secret mù quáng. |
-| Body tamper | Sửa request JSON sau ký | Bad signature, không claim nonce. |
-| Known key bad MAC | Tag full 32 byte nhưng sai byte | Reject, không thử secret của client khác. |
-| Fresh timestamp khi client revoked | A ký nonce/timestamp mới | **REVOKED**, không được bypass. |
-| Signed timestamp trước revoke | A gửi muộn với HMAC đúng | Reject theo **server current policy**, không backdate. |
-| Nonce trùng giữa A old/new | Same A + same nonce, hai key versions | Lần thứ hai bị replay trong window. |
-| Nonce giống nhau giữa A và B | Cùng nonce text, hai clients khác | Có thể pass riêng khi HMAC đúng; namespace độc lập. |
-| Nonce TTL quá ngắn | Xóa trước freshness cutoff | Test phải phát hiện replay gap. |
-| 8 request đồng thời sau revoke | 4 A + 4 B requests | A đều reject, B đều pass khi store/policy nhất quán. |
-| Revoke giữa HMAC và claim | Concurrency race | Epoch recheck phát hiện nếu revoke đã commit trước recheck. |
-| Revoke sau recheck trước payment commit | Race muộn | Chỉ commit-time authoritative fence mới đáp ứng policy mạnh. |
-| Registry outage | Không đọc được client status | Fail closed, không coi cached key là đủ. |
-| Nonce store outage | Không claim được nonce | Fail closed, không cho side effect. |
-| Gateway stale ACTIVE | Replica chưa nhận epoch mới | Test revoke SLA/version barrier/traffic gating. |
-| Global revoke vs audience revoke | A còn ở admin-api | Theo contract; nếu muốn global cần parent deny. |
-| Idempotency cache sau revoke | A retry cùng K và nonce mới | Reject authn trước đọc/trả response cache. |
-| Business authz sau verification | B active nhưng không có quyền tenant | Authentication PASS, authorization DENY. |
-| Old secret bị compromise | Attacker tạo HMAC mới của A | A revoked nên bị reject dù tag hợp lệ. |
+| Both clients active | A and B sign with separate secrets | Both verify when policy is valid. |
+| One client with old/new keys | A has A1 `RETIRING` and A2 `ACTIVE` | Both verify before revocation. |
+| Two clients share `keyId` text | A2 and B1 share ID text yet differ in secret | Lookup uses client scope; never picks wrong secret. |
+| Revoke **one key** of A | Only A1 revoked | A1 rejected; A2 and B1 still accepted. |
+| **Revoke client A** | A status `ACTIVE→REVOKED` | Both A1/A2 rejected; B1 still accepted. |
+| Revoking A leaves B intact | Send fresh request from B | Authentication PASSES, independent nonce. |
+| Revoke A then rotate A3 | Controller attempts to provision A3 | Denied; client-level tombstone holds. |
+| Re-onboard A after revoke | Reuse same scope/client ID | Denied; requires controlled new workflow/generation. |
+| Repeat revoke after lost ACK | Same scope, state already revoked | Idempotent `ALREADY_REVOKED`, epoch not reset. |
+| Stale admin revision | Expected revision mismatches | CAS conflict, no overwrite. |
+| Unauthorized actor | Client calls revoke API directly | Access denied, state unchanged. |
+| Unknown client | Claimed ID has no record | Rejected, no auto-registration or default secret. |
+| Wrong scope | Payments key sent to admin API | Rejected by server-side audience. |
+| Signed client ID altered | Swap A to B keeping A's tag | HMAC fails or wrong scope; never blindly tries B's secret. |
+| Body tampered | Modify JSON after signing | Bad signature, nonce not claimed. |
+| Known key bad MAC | Full 32-byte tag with flipped byte | Rejected, never tries another client's secret. |
+| Fresh timestamp while client revoked | A signs fresh nonce/timestamp | **REVOKED**, cannot bypass. |
+| Signed timestamp before revocation | A sends delayed request with valid HMAC | Rejected per **current server policy**, no backdating. |
+| Duplicate nonce across A old/new | Same A + same nonce, two key versions | Second treated as replay within window. |
+| Identical nonce across A and B | Same nonce text, two distinct clients | Both may pass when MACs valid; independent namespaces. |
+| Nonce TTL too short | Evicted before freshness cutoff | Test catches replay gap. |
+| 8 concurrent requests post-revoke | 4 A + 4 B requests | All A rejected, all B pass under consistent store/policy. |
+| Revoke between HMAC and claim | Concurrency race | Epoch re-check catches revocation committed before re-check. |
+| Revoke after re-check before payment commit | Late race | Only a commit-time authoritative fence meets strict policy. |
+| Registry outage | Unable to read client status | Fail closed; never treat cached key as sufficient. |
+| Nonce store outage | Unable to claim nonce | Fail closed; no side effects. |
+| Gateway stale ACTIVE | Replica has not yet received new epoch | Test revocation SLA/version barrier/traffic gating. |
+| Global vs. audience revocation | A remains active in admin-api | Per contract; global requires parent deny. |
+| Idempotency cache after revocation | A retries same K with fresh nonce | Authn rejects before reading/returning cached response. |
+| Business authz post-verification | Active B lacks tenant permission | Authentication PASS, authorization DENY. |
+| Old secret compromised | Attacker mints new HMAC for A | Revoked A is rejected even with valid tag. |
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao revoke `key-2026-11` của `partner-42` chưa tương đương revoke **toàn bộ client**?
-2. Tại sao client-level `REVOKED` nên được lưu độc lập với trạng thái A1/A2 để tránh lỗi khi rotation?
-3. Nếu `partner-42` và `partner-77` cùng dùng chuỗi `key-2026-12`, key lookup/revoke phải phân biệt như thế nào?
-4. Vì sao `X-Client-Id` là lookup hint chứ chưa phải identity đã xác thực trước HMAC?
-5. `revision` và `revocationEpoch` giải quyết hai loại vấn đề khác nhau gì?
-6. Một request đã verify trước revoke nhưng payment chưa commit: có thể tiếp tục không, và cần cơ chế nào để đảm bảo “không commit sau revoke”?
-7. Nếu một gateway cache client ACTIVE trong 30 phút, tuyên bố “revoke tức thì” có đúng không?
-8. Tại sao retry với timestamp/nonce mới và HMAC vẫn hợp lệ không được qua client-level revocation?
-9. Vì sao response cache idempotency không được trả body cho client A sau khi bị revoke?
-10. Khi secret manager outage, có được dùng secret cache và bỏ qua client status vì cần availability không?
+1. Why does revoking `partner-42`'s `key-2026-11` not equal revoking **the entire client**?
+2. Why should client-level `REVOKED` be stored independently of A1/A2 states to prevent rotation bugs?
+3. If `partner-42` and `partner-77` both use `key-2026-12`, how must key lookup and revocation distinguish them?
+4. Why is `X-Client-Id` a lookup hint rather than an authenticated identity before HMAC verification?
+5. What two distinct problems do `revision` and `revocationEpoch` solve?
+6. A request verified before revocation has not committed its payment yet: may it proceed, and what mechanism ensures “no commit after revocation”?
+7. If a gateway caches client ACTIVE for 30 minutes, is claiming “instant revocation” accurate?
+8. Why must retries with a fresh timestamp/nonce and still-valid HMAC not pass client-level revocation?
+9. Why must the idempotency response cache not return a body to client A after revocation?
+10. During a secret manager outage, may cached secrets be used while skipping client-status checks for availability?
 
-## 14. Checklist thiết kế và triển khai
+## 14. Design and implementation checklist
 
-- [ ] Chốt phạm vi revoke: **một key**, **client trong audience/environment**, hay **toàn account**; ghi thành API/security contract, không suy diễn quá phạm vi.
-- [ ] Tạo `ClientPolicy` độc lập theo `(environment,audience,clientId)` cùng `status, revision, epoch, revokedAt`; lưu tombstone đủ thời hạn.
-- [ ] Key records nằm theo `(scope,keyId)`; không tra cứu/xóa mọi key chỉ vì trùng text `kid` giữa các client.
-- [ ] Verification path luôn check **client-level ACTIVE** và **key-level ACTIVE/RETIRING, validity, scope**, không chỉ key material tồn tại.
-- [ ] Revoke bằng principal có quyền `REVOKE_CLIENT` riêng, được xác thực qua trusted IAM/mTLS/SSO; không cho client tự bật/tắt lifecycle bằng header.
-- [ ] Commit revoke với atomic CAS/transaction, audit/outbox cùng transaction; retry idempotent và không hồi sinh client REVOKED qua rollback snapshot.
-- [ ] Mọi `provision/activate/rotate` phải kiểm tra authoritative client state trong cùng serialization boundary, không tạo A3 sau khi client A revoked.
-- [ ] Thiết lập revoke propagation SLA: cache TTL/version invalidation, gateway routing/barrier, multi-region consistency; **fail closed** khi không biết client status.
-- [ ] Với chính sách cấm side effect sau revoke, triển khai **authoritative business commit-time fence**/epoch check được phối hợp với revoke, không chỉ pre-HMAC check.
-- [ ] Canonical request ký method, raw URI/query, audience, client ID, key ID, timestamp, nonce, content type/body SHA-256; reject duplicate security headers.
-- [ ] HMAC-SHA256 dùng full 32-byte tag, strict Base64 padded và `MessageDigest.isEqual`; không fallback sang key khác khi kid/HMAC sai.
-- [ ] Timestamp freshness theo server clock, nonce được claim atomically sau HMAC hợp lệ, namespace theo `(audience,authenticatedClientId,nonce)` không key ID.
-- [ ] Nonce retention bao trùm `P+F+margin` hoặc tới `signedTs+P+margin`; store dùng chung nhiều replica, xử lý outage fail closed.
-- [ ] Không cho revoked client truy xuất **idempotency response cache** hoặc dữ liệu nhạy cảm trước authentication/authorization hiện tại.
-- [ ] Secret manager/KMS áp dụng least privilege; không xuất raw secret/log, không coi key cache còn secret là bằng chứng client active.
-- [ ] Gateway/backend có trust boundary rõ, strip spoofed identity headers, mTLS/authenticated hop, chặn direct bypass và preserve signed request semantics.
-- [ ] HTTP public errors không tiết lộ client/key đang revoked; phân loại chi tiết chỉ trong audit/telemetry đã giảm dữ liệu.
-- [ ] Đo revocation lag, policy epoch drift, unauthorized admin calls, key provisioning sau revoke, HMAC/replay events và business commits sau revoke.
-- [ ] Kiểm thử key revoke vs client revoke, cô lập A/B, key ID trùng, concurrent 8-way, in-flight/TOCTOU, multi-region stale cache, HMAC tamper, nonce TTL, registry/nonce outage và business authz.
+- [ ] Lock down revocation scope: **single key**, **client within audience/environment**, or **entire account**; document in the API/security contract without over-claiming scope.
+- [ ] Maintain an independent `ClientPolicy` per `(environment,audience,clientId)` with `status, revision, epoch, revokedAt`; keep tombstones for the required retention window.
+- [ ] Key records sit under `(scope,keyId)`; never look up or delete all keys merely because `kid` text overlaps across clients.
+- [ ] Verification paths always check **client-level ACTIVE** and **key-level ACTIVE/RETIRING, validity, scope**, never key-material existence alone.
+- [ ] Revocation requires a dedicated `REVOKE_CLIENT`-privileged principal authenticated via trusted IAM/mTLS/SSO; never let clients toggle lifecycle via headers.
+- [ ] Commit revocations with atomic CAS/transactions plus audit/outbox in the same transaction; make retries idempotent and prevent snapshot rollbacks from reviving REVOKED clients.
+- [ ] Every `provision/activate/rotate` checks authoritative client state inside the same serialization boundary, preventing A3 creation after client A is revoked.
+- [ ] Establish a revocation propagation SLA: cache TTL/version invalidation, gateway routing/barriers, multi-region consistency; **fail closed** when client status is unknown.
+- [ ] Where policy forbids side effects after revocation, implement an **authoritative business commit-time fence**/epoch check coordinated with revocation, not just a pre-HMAC check.
+- [ ] Canonical requests sign method, raw URI/query, audience, client ID, key ID, timestamp, nonce, content type/body SHA-256; reject duplicate security headers.
+- [ ] HMAC-SHA256 uses full 32-byte tags, strict padded Base64, and `MessageDigest.isEqual`; never fall back to another key on `kid`/HMAC failure.
+- [ ] Server clock enforces timestamp freshness; nonces are atomically claimed after valid HMAC in namespace `(audience,authenticatedClientId,nonce)` without key ID.
+- [ ] Nonce retention covers `P+F+margin` or up to `signedTs+P+margin`; shared store across replicas fails closed on outages.
+- [ ] Prevent revoked clients from reading **idempotency response caches** or sensitive data prior to current authentication and authorization.
+- [ ] Secret manager/KMS enforces least privilege; never expose raw secrets/logs, and never treat cached secret presence as proof a client is active.
+- [ ] Gateways/backends enforce clear trust boundaries, strip spoofed identity headers, use mTLS/authenticated hops, block direct bypass, and preserve signed request semantics.
+- [ ] Public HTTP errors never leak whether a client/key is revoked; detailed classification stays in redacted internal audits/telemetry.
+- [ ] Measure revocation lag, policy epoch drift, unauthorized admin calls, post-revocation key provisioning attempts, HMAC/replay events, and post-revocation business commits.
+- [ ] Test key revocation vs. client revocation, A/B isolation, colliding key IDs, 8-way concurrency, in-flight/TOCTOU races, multi-region stale caches, HMAC tampering, nonce TTLs, registry/nonce outages, and business authorization.
 
-**Kết luận:** **Thu hồi từng client** trong hệ thống HMAC đa khách hàng là quyết định **về danh tính và phạm vi xác thực**, không chỉ xóa hoặc rotate một secret. Muốn revoke `partner-42` nhưng vẫn phục vụ `partner-77`, hệ thống phải có **client policy độc lập, key lookup theo scope, transition nguyên tử không hồi sinh, consistency của trạng thái thu hồi ở verifier và commit gate khi cần**, đồng thời tiếp tục áp dụng HMAC canonical request, timestamp/nonce chống replay, phân quyền và idempotency. Một secret cũ còn trong bộ nhớ **không phải quyền được xác thực**; policy thu hồi hiện tại mới quyết định client còn được phục vụ hay không.
+**Conclusion:** **Per-client revocation** in a multi-tenant HMAC system is a decision about **identity and authentication scope**, not just deleting or rotating one secret. To revoke `partner-42` while continuing to serve `partner-77`, the system needs **independent client policies, scoped key lookups, atomic non-revivable transitions, consistent revocation state across verifiers, and commit gates where required**, alongside canonical HMAC requests, timestamp/nonce anti-replay, authorization, and idempotency. An old secret lingering in memory **is not authority to authenticate**; current revocation policy alone decides whether a client may still be served.

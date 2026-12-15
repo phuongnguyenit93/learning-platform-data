@@ -1,155 +1,155 @@
-# Vượt segmentation qua shared service: đường truy cập gián tiếp giữa các vùng mạng
+# Bypassing Segmentation via Shared Services: Indirect Access Paths Across Network Zones
 
-## 1. Đặt vấn đề: mạng đã phân đoạn, vì sao vẫn có đường đi?
+## 1. Problem Statement: The Network Is Segmented, So Why Is There Still a Path?
 
-**Network segmentation (phân đoạn mạng)** chia hạ tầng thành những vùng có mức tin cậy, nhiệm vụ hoặc độ nhạy khác nhau; các kết nối giữa vùng được kiểm soát bằng firewall, ACL, security group, microsegmentation, chính sách truy cập và danh tính. Mục tiêu là hạn chế bề mặt tấn công, giảm khả năng di chuyển ngang (*lateral movement*) và thu hẹp phạm vi ảnh hưởng nếu một thiết bị hoặc ứng dụng bị xâm nhập.
+**Network segmentation** divides infrastructure into zones with differing trust levels, roles, or sensitivities; inter-zone connections are governed by firewalls, ACLs, security groups, microsegmentation, access policies, and identities. The aim is to shrink the attack surface, curb *lateral movement*, and reduce blast radius if a device or application is compromised.
 
-Tuy nhiên, nhiều hệ thống cần sử dụng **shared service — dịch vụ dùng chung**: DNS resolver, Active Directory/Identity Provider, máy chủ quản trị, proxy, gateway, CI/CD runner, hệ thống log, sao lưu, kho artifact, message broker hoặc hệ thống giám sát. Các dịch vụ này thường nhận kết nối từ **nhiều phân đoạn** hoặc được cấp quyền truy cập tới nhiều phân đoạn để thực hiện nghiệp vụ.
+However, many systems depend on **shared services**: DNS resolvers, Active Directory / Identity Providers, management servers, proxies, gateways, CI/CD runners, logging systems, backups, artifact registries, message brokers, or monitoring platforms. These services typically accept connections from **multiple segments** or hold permissions to reach multiple segments to fulfill business needs.
 
-Chính các kết nối hợp lệ ấy có thể tạo ra một **đường truy cập gián tiếp** từ vùng ít tin cậy sang vùng nhạy cảm. Nếu dịch vụ dùng chung bị chiếm quyền, bị cấu hình quá rộng, cho phép yêu cầu không được kiểm soát hoặc cung cấp danh tính có quyền lớn, kẻ tấn công có thể lợi dụng quyền của **dịch vụ trung gian** để tác động tới tài sản mà điểm xuất phát không được phép kết nối trực tiếp.
+Those very legitimate connections can create an **indirect access path** from a low-trust zone to a sensitive zone. If a shared service is compromised, overly permissive, executes unvalidated requests, or holds broad credentials, an attacker can exploit the **intermediary service's privileges** to affect assets the origin was never allowed to reach directly.
 
-> **Ý chính:** “Vượt segmentation qua shared service” không nhất thiết là phá được firewall. Nhiều trường hợp, mọi rule mạng vẫn hoạt động đúng như cấu hình, nhưng **quan hệ tin cậy và quyền của một dịch vụ trung gian** đã mở ra một đường đi mà thiết kế phân đoạn chưa tính tới.
+> **Core idea:** "Bypassing segmentation via shared services" does not require breaking a firewall. Often every network rule works exactly as configured, yet **the trust relationships and privileges of an intermediary service** open a path overlooked by the segmentation design.
 
-### Ví dụ ngắn
+### Short Example
 
-- Mạng **Development** không được kết nối trực tiếp tới cơ sở dữ liệu **Production**.
-- Một **CI/CD service** dùng chung được phép nhận yêu cầu từ môi trường Development và triển khai phần mềm vào Production.
-- Nếu quy trình cấp quyền, phê duyệt bản build và danh tính triển khai của CI/CD không được phân tách, một đầu vào từ Development có thể ảnh hưởng tới Production thông qua CI/CD.
+- The **Development** network cannot connect directly to the **Production** database.
+- A shared **CI/CD service** accepts requests from Development and deploys software into Production.
+- If CI/CD authorization, build approvals, and deployment identities are not isolated, input from Development can impact Production through CI/CD.
 
-Đây là bài toán **đường tin cậy xuyên vùng**, gồm cả mạng, ứng dụng và danh tính. Đường TCP giữa Development và Production vẫn có thể bị firewall chặn như dự định.
+This is a **cross-zone trust path** problem spanning network, application, and identity. Direct TCP between Development and Production may still be blocked by the firewall as intended.
 
-Trong module bảo mật mạng, hiểu hiện tượng này giúp thiết kế phân đoạn, firewall, VPN, IDS/IPS, DNS, kiến trúc cloud, xác thực kết nối và threat modeling một cách nhất quán.
+Within the network security module, understanding this phenomenon unifies segmentation, firewalls, VPNs, IDS/IPS, DNS, cloud architecture, connection authentication, and threat modeling.
 
-## 2. Nền tảng: segmentation bảo vệ ranh giới gì?
+## 2. Foundation: What Boundaries Does Segmentation Protect?
 
-Một phân đoạn có thể được xác định bằng VLAN, subnet, VRF, VPC/VNet, security group, namespace, nhóm workload, zone của firewall hoặc lớp danh tính. Các khái niệm này **không tương đương**:
+A segment may be defined by VLAN, subnet, VRF, VPC/VNet, security group, namespace, workload group, firewall zone, or identity layer. These concepts **are not equivalent**:
 
-| Cơ chế | Chức năng chính | Điều cần nhớ |
+| Mechanism | Primary Function | What to Remember |
 |---|---|---|
-| **VLAN/subnet** | Gom thiết bị vào một miền mạng ở lớp liên kết/địa chỉ | Tự nó chưa phải chính sách kiểm soát truy cập hoàn chỉnh; còn routing và ACL/firewall |
-| **VRF** | Tách bảng định tuyến | Route leaking hoặc gateway được phê duyệt có thể nối các VRF |
-| **Firewall/ACL** | Cho phép/chặn những lưu lượng phù hợp rule | Phải xét cả hướng đi, chính sách khác, NAT, stateful connection và thứ tự nếu có |
-| **Cloud VPC/VNet** | Phạm vi mạng logic và các tài nguyên kết nối | Peering, transit hub, private endpoint và dịch vụ dùng chung tạo kết nối liên phạm vi |
-| **Security group/NSG** | Lọc luồng đến/đi tài nguyên theo ngữ nghĩa cloud | Hiệu lực phụ thuộc nền tảng, quan hệ gắn chính sách và routing |
-| **Microsegmentation** | Áp chính sách chi tiết giữa workload | Cần danh tính/nhãn tin cậy và bao phủ đủ workload, host, dịch vụ |
-| **Zero Trust access** | Quyết định quyền theo danh tính và ngữ cảnh, thường theo từng ứng dụng | Không thay thế hoàn toàn firewall, kiểm soát đường đi và bảo vệ dịch vụ trung gian |
+| **VLAN/subnet** | Groups devices into a link-layer or address domain | Not a complete access control policy alone; still relies on routing and ACLs/firewalls |
+| **VRF** | Separates routing tables | Route leaking or approved gateways can interconnect VRFs |
+| **Firewall/ACL** | Allows/blocks traffic matching rules | Must evaluate direction, other policies, NAT, stateful connections, and rule order if applicable |
+| **Cloud VPC/VNet** | Logical network scope and connected resources | Peering, transit hubs, private endpoints, and shared services build cross-scope links |
+| **Security group/NSG** | Filters inbound/outbound resource flows per cloud semantics | Effectiveness depends on platform, attachment relationships, and routing |
+| **Microsegmentation** | Applies granular policies between workloads | Requires trustworthy identities/labels and full coverage of workloads, hosts, and services |
+| **Zero Trust access** | Makes per-request decisions by identity and context, often per app | Does not completely replace firewalls, path controls, and hardening of intermediary services |
 
-Có ít nhất ba dạng ranh giới nên kiểm tra:
+At least three boundary planes should be inspected:
 
-1. **Data plane:** lưu lượng ứng dụng bình thường, chẳng hạn HTTPS từ người dùng tới API hoặc kết nối từ API tới database.
-2. **Control/management plane:** những quyền **thay đổi** cấu hình hoặc điều khiển workload: quản lý cloud, pipeline triển khai, Kubernetes API, hypervisor, hệ thống quản lý firewall.
-3. **Identity/trust plane:** hệ thống xác thực, cấp token/chứng chỉ, quản lý khóa, IAM role, service account, danh sách nhóm và policy phân quyền.
+1. **Data plane:** regular application traffic, such as user HTTPS to an API or API connections to a database.
+2. **Control/management plane:** permissions to **alter** configurations or control workloads: cloud management, deployment pipelines, Kubernetes API, hypervisors, firewall managers.
+3. **Identity/trust plane:** authentication systems, token/certificate issuers, key management, IAM roles, service accounts, group memberships, and authorization policies.
 
-Một mạng có thể phân đoạn chặt trên **data plane** nhưng mở rộng đáng kể quyền ở **management** hoặc **identity plane**. Khi đánh giá nguy cơ, phải kiểm tra cả ba.
+A network can be tightly segmented on the **data plane** while leaving broad permissions open on the **management** or **identity plane**. Assess all three when evaluating risk.
 
-### 2.1. Phân biệt “đến được”, “được phép sử dụng” và “được phép điều khiển”
+### 2.1. Distinguishing "Reachable," "Permitted to Use," and "Permitted to Control"
 
-Đối với một ứng dụng, cần phân biệt:
+For any application, distinguish:
 
-- **Network reachable:** có đường mạng và firewall cho gói tin tới một listener.
-- **Authenticated:** kết nối/đối tượng đã chứng minh danh tính phù hợp.
-- **Authorized:** danh tính được phép thực hiện thao tác cụ thể trên tài nguyên.
-- **Privileged control:** danh tính có thể cấu hình, cập nhật, chạy job hoặc cấp quyền cho thành phần khác.
+- **Network reachable:** a route and firewall permit packets to reach a listener.
+- **Authenticated:** the connection/principal proved an acceptable identity.
+- **Authorized:** the identity is permitted to perform a specific operation on a resource.
+- **Privileged control:** the identity can configure, update, execute jobs, or grant privileges to other components.
 
-Một shared service có thể **nhận** yêu cầu từ mạng ít tin cậy và có **quyền riêng** để ghi dữ liệu hoặc triển khai vào mạng nhạy cảm. Khả năng gửi yêu cầu tới service **không tự động** chuyển thành quyền điều khiển các tài nguyên mà service truy cập; nguy cơ xuất hiện khi service thiếu kiểm soát ủy quyền, thực thi đầu vào nguy hiểm, sở hữu quyền quá rộng hoặc bị chiếm quyền.
+A shared service may **accept** requests from a low-trust network while holding **its own privileges** to write data or deploy into a sensitive network. Being able to send a request to the service **does not automatically** convert into control over its downstream targets; risk emerges when the service lacks authorization checks, processes dangerous input, holds over-scoped rights, or gets compromised.
 
-## 3. Mô hình đường truy cập gián tiếp qua dịch vụ dùng chung
+## 3. Modeling Indirect Access Paths via Shared Services
 
-Xét ba vùng:
+Consider three zones:
 
 ```mermaid
 flowchart LR
-    subgraph LOW["Vùng ít tin cậy: Dev/Guest"]
-      D[Máy trạm hoặc workload Dev]
+    subgraph LOW["Low-Trust Zone: Dev/Guest"]
+      D[Dev workstation or workload]
     end
-    subgraph SHARED["Vùng Shared Services"]
+    subgraph SHARED["Shared Services Zone"]
       S[Shared service]
       I[Identity / secrets / management]
     end
-    subgraph HIGH["Vùng nhạy cảm: Production"]
-      A[Ứng dụng Production]
+    subgraph HIGH["Sensitive Zone: Production"]
+      A[Production application]
       B[(Database)]
     end
-    D -- "được phép gọi API của shared service" --> S
-    D -. "kết nối trực tiếp bị chặn" .-> B
-    S -- "kết nối/ủy quyền được cấp" --> A
-    S -. "có thể dùng danh tính quản trị" .-> I
-    I -- "quyền cấu hình hoặc xác thực" --> A
+    D -- "permitted to call shared service API" --> S
+    D -. "direct connection blocked" .-> B
+    S -- "granted connection/authorization" --> A
+    S -. "may use admin identity" .-> I
+    I -- "config or auth rights" --> A
     A --> B
 ```
 
-Ở mức đồ thị, có thể viết:
+As a graph:
 
 ```text
-Dev --(cho phép gọi service)--> Shared
-Shared --(được phép thao tác Prod)--> Production
-Dev --(bị chặn trực tiếp)----X-----> Production
+Dev --(allowed to call service)--> Shared
+Shared --(allowed to act on Prod)--> Production
+Dev --(directly blocked)-------X-----> Production
 ```
 
-Đây là **đường hai bước cần kiểm tra**, không phải chứng minh rằng Dev tự động truy cập được Production. Để một yêu cầu từ Dev trở thành hành động trong Production, cần ít nhất một trong các điều kiện:
+This is a **two-hop path requiring inspection**, not automatic proof that Dev can access Production. For a Dev request to trigger an action in Production, at least one condition must hold:
 
-- Shared service cung cấp chức năng hợp lệ có **khả năng tác động tới Production** và không giới hạn người gọi đủ chặt.
-- Shared service bị xâm nhập; từ đó tác nhân lợi dụng quyền và kết nối outbound của chính service.
-- Một **danh tính/secret/token** có quyền tác động tới Production bị lộ, bị cấp sai hoặc được sử dụng không đúng ngữ cảnh.
-- Cấu hình ủy quyền, chuyển tiếp, định tuyến, định danh workload hoặc pipeline tạo ra **ủy quyền bắc cầu không chủ đích**.
+- The shared service exposes a legitimate capability that **impacts Production** without tightly restricting callers.
+- The shared service is compromised, letting the actor abuse the service's own outbound paths and privileges.
+- An **identity/secret/token** authorized for Production leaks, is misassigned, or is used outside its intended context.
+- Authorization, forwarding, routing, workload identity, or pipeline configurations create **unintended transitive authority**.
 
-Nếu shared service chỉ là DNS resolver chuẩn, chỉ trả lời truy vấn DNS và không có chức năng chuyển tiếp kết nối ứng dụng, riêng việc Dev truy vấn DNS **không khiến Dev có đường TCP đến Production**. Cần đánh giá chức năng thật của từng loại shared service.
+If a shared service is strictly a standard DNS resolver answering DNS queries with no application-proxying capability, simply letting Dev query DNS **does not give Dev a TCP path to Production**. Evaluate the actual capabilities of each shared service type.
 
-## 4. Các dạng shared service thường tạo ra rủi ro xuyên phân đoạn
+## 4. Shared Service Types That Commonly Introduce Cross-Segment Risk
 
-| Dịch vụ dùng chung | Vì sao nhiều vùng cần truy cập | Đường rủi ro cần mô hình hóa | Kiểm soát chính |
+| Shared Service | Why Multiple Zones Access It | Risk Paths to Model | Key Controls |
 |---|---|---|---|
-| **DNS resolver/forwarder** | Phân giải tên nội bộ và Internet | lộ metadata tên nội bộ, sai phạm vi zone, forwarding quá rộng; DNS có thể trở thành kênh giao tiếp ngoài dự kiến nếu chính sách cho phép | chia scope/zone, kiểm soát resolver và egress DNS, giám sát truy vấn |
-| **Active Directory/IdP/LDAP** | Xác thực tập trung, group, Kerberos/OIDC | danh tính/quyền nhóm của một vùng được dùng ngoài vùng dự kiến | tiered administration, điều kiện cấp quyền, bảo vệ controller, audit thay đổi |
-| **PKI/CA hoặc secret manager** | Cấp chứng chỉ, credential, secret cho workload | cấp phát nhầm danh tính/khóa cho workload ít tin cậy, role quá rộng | policy cấp phát, định danh máy, scope secret, rotation, audit |
-| **Jump server/bastion/remote management** | Quản trị server nhiều mạng | người hoặc host không phù hợp có quyền điều khiển máy ở vùng cao | MFA, JIT/JEA, policy theo đích, session log, tách bastion |
-| **Forward proxy/API gateway** | Truy cập dịch vụ hoặc Internet qua điểm chung | proxy cho phép truy cập đích ngoài whitelist, SSRF trong ứng dụng dùng chung, mất thông tin danh tính nguồn | allowlist theo ứng dụng, xác thực, chặn đích nhạy cảm, egress policy |
-| **CI/CD runner / artifact registry** | Build và triển khai tới nhiều môi trường | job từ nhánh/tenant ít tin cậy dùng credential triển khai Production | runner riêng, môi trường được bảo vệ, ký artifact, tách secret |
-| **Backup/restore và storage dùng chung** | Sao lưu/khôi phục nhiều vùng | một danh tính có quyền đọc hoặc ghi bản backup của nhiều tầng | quyền riêng theo tenant, immutable backup, phê duyệt restore, giám sát |
-| **Monitoring/SIEM/EDR management** | Thu thập telemetry và quản trị agent | agent/console quản lý có quyền cao qua nhiều vùng; pipeline log không được cách ly | tách quyền đọc/điều khiển, kiểm soát agent management, phân quyền tenant |
-| **Message broker, queue, event bus** | Kết nối dịch vụ không gọi trực tiếp | producer không được phép đẩy lệnh/đầu vào tới consumer ở vùng nhạy cảm | authorization theo topic/queue, xác thực producer, schema và validation |
-| **Cloud shared VPC/Transit/Hub** | Định tuyến, DNS, firewall, NAT tập trung | peering/transit route và chính sách quá rộng, route leak | kiểm soát route/attachment, phân tách tài khoản và policy theo luồng |
-| **Kubernetes shared cluster/control plane** | Chạy workload nhiều nhóm, cung cấp DNS, ingress và API | quyền namespace/RBAC, service account, node hoặc control plane liên thông vượt chính sách pod | NetworkPolicy, RBAC, admission, tách tenant/cluster khi cần |
+| **DNS resolver/forwarder** | Resolves internal and Internet names | Exposes internal naming topology, wrong zone scoping, broad forwarding; DNS can become an unintended data channel if policy allows | Split scopes/zones, control resolvers and DNS egress, monitor queries |
+| **Active Directory/IdP/LDAP** | Central auth, groups, Kerberos/OIDC | One zone's identities/group rights accepted outside intended zone | Tiered administration, conditional access, harden controllers, audit changes |
+| **PKI/CA or secret manager** | Issues certs, credentials, secrets to workloads | Mis-issues identities/keys to low-trust workloads, broad roles | Issuance policies, host attestation, secret scoping, rotation, auditing |
+| **Jump server/bastion/remote mgmt** | Administers servers across networks | Unsuitable users or hosts control machines in higher-trust zones | MFA, JIT/JEA, target-scoped policies, session logs, separate bastions |
+| **Forward proxy/API gateway** | Reaches services or Internet via a shared point | Proxy permits reaching unlisted internal targets, SSRF in shared apps, lost source identity | App-scoped allowlists, auth, block sensitive targets, egress policy |
+| **CI/CD runner / artifact registry** | Builds and deploys to multiple environments | Jobs from low-trust branches access Production deploy credentials | Dedicated runners, protected environments, signed artifacts, isolated secrets |
+| **Shared backup/restore and storage** | Backs up/restores multiple zones | One identity can read or overwrite backups across tiers | Per-tenant roles, immutable backups, restore approvals, monitoring |
+| **Monitoring/SIEM/EDR management** | Collects telemetry and manages agents | Management console/agents hold high privilege across zones; unisolated log pipelines | Separate read vs. control rights, lock down agent mgmt, tenant permissions |
+| **Message broker, queue, event bus** | Decouples services without direct calls | Unauthorized producer injects commands/inputs to sensitive consumers | Topic/queue authz, producer auth, schema validation |
+| **Cloud shared VPC/Transit/Hub** | Central routing, DNS, firewalls, NAT | Broad peering/transit routes and policies, route leaks | Control routes/attachments, separate accounts, flow-based policies |
+| **Kubernetes shared cluster/control plane** | Hosts multi-team workloads, DNS, ingress, APIs | Namespace/RBAC rights, service accounts, nodes, or control plane crossing pod policy | NetworkPolicy, RBAC, admission, separate tenants/clusters when needed |
 
-**Quan trọng:** không phải cứ tồn tại một dịch vụ dùng chung là thiết kế sai. Đó có thể là lựa chọn hợp lý để giảm trùng lặp vận hành. Rủi ro phụ thuộc **khách hàng nào được gọi nó, nó có thể làm gì, với danh tính nào, và có thể nhìn thấy những tài sản nào**.
+**Important:** having a shared service is not inherently bad design. It is often a practical way to eliminate operational duplication. Risk depends on **which clients may call it, what actions it can perform, under which identity, and which assets it can reach**.
 
-## 5. Ví dụ 1 — Jump host chung cho Dev và Production
+## 5. Example 1 — Shared Jump Host for Dev and Production
 
-### 5.1. Thiết kế có nguy cơ
+### 5.1. Risky Design
 
-Một tổ chức dùng một bastion quản trị truy cập cả hai môi trường:
+An organization uses one admin bastion to reach both environments:
 
 ```text
-User/Dev network ──(SSH hoặc RDP qua VPN)──> Shared bastion
+User/Dev network ──(SSH or RDP over VPN)──> Shared bastion
                                                   ├──> Dev servers
                                                   └──> Production servers
 
 User/Dev network ───────────────X──────────────> Production servers
 ```
 
-Firewall chỉ cho máy chủ Production nhận kết nối quản trị từ **bastion**. Về mặt lưu lượng mạng, quy tắc phân đoạn đang hoạt động đúng. Nhưng nếu bastion cấp phiên quản trị Production cho quá nhiều nhóm người dùng, lưu trữ credential không được bảo vệ hoặc không cô lập phiên, ranh giới truy cập thực tế phụ thuộc mạnh vào bastion.
+The firewall permits Production servers to accept management connections only from the **bastion**. At the network level, the segmentation rule works as intended. Yet if the bastion grants Production sessions to too many user groups, caches unprotected credentials, or fails to isolate sessions, effective access boundaries depend heavily on the bastion.
 
-### 5.2. Threat model
+### 5.2. Threat Model
 
-| Yếu tố | Nội dung |
+| Element | Content |
 |---|---|
-| Tài sản quan trọng | quyền quản trị máy chủ Production và dữ liệu do chúng xử lý |
-| Điểm vào | VPN/ZTNA/bastion từ mạng người dùng |
-| Đường bắc cầu | user → bastion → server Production |
-| Giả định tin cậy cần kiểm tra | bastion xác thực danh tính, ràng buộc quyền theo từng đích và ngăn một phiên ảnh hưởng phiên khác |
-| Tác động tiềm năng | truy cập quản trị ngoài dự kiến, lateral movement, gián đoạn dịch vụ |
-| Phòng vệ | tách bastion theo tier, MFA, quản trị đặc quyền đúng phạm vi, JIT, session recording phù hợp |
-| Bằng chứng | danh sách entitlement, log cấp quyền, session tới từng đích, thử nghiệm truy cập trái quyền trong môi trường được phép |
+| Critical asset | Administrative control of Production servers and the data they process |
+| Entry point | VPN/ZTNA/bastion from user network |
+| Bridge path | user → bastion → Production server |
+| Trust assumptions to verify | Bastion authenticates identity, binds rights per target, and isolates sessions from each other |
+| Potential impact | Unintended admin access, lateral movement, service outage |
+| Defenses | Tiered bastions, MFA, scoped privileged access, JIT, appropriate session recording |
+| Evidence | Entitlement lists, access grant logs, per-target sessions, authorized unauthorized-access tests |
 
-**Biện pháp tốt hơn:** quản trị Production qua bastion hoặc giải pháp truy cập đặc quyền **riêng**; chỉ danh tính đã xác minh và được cấp quyền theo đích/khung thời gian mới có phiên. Tách tài khoản quản trị Production khỏi tài khoản thường ngày, hạn chế đường chuyển file/clipboard nếu không cần và ghi dấu sự kiện quản trị quan trọng.
+**Better approach:** administer Production through a **dedicated** bastion or PAM system; allow sessions only for verified identities granted specific targets and time windows. Separate Production admin accounts from daily user accounts, disable unneeded file transfers/clipboards, and log critical admin events.
 
-Đừng chỉ sửa firewall từ “bastion → Production” thành allow theo IP mới mà không xem lại **ai có quyền yêu cầu bastion mở phiên**. Quyền thực tế nằm ở sự kết hợp giữa network allow và authorization của bastion.
+Do not merely update the firewall from "bastion → Production" to a new IP without reviewing **who can ask the bastion to open a session**. Real privilege comes from combining network allow with bastion authorization.
 
-## 6. Ví dụ 2 — CI/CD và dịch vụ triển khai dùng chung
+## 6. Example 2 — Shared CI/CD and Deployment Services
 
-### 6.1. Vì sao CI/CD là cầu nối giữa nhiều vùng?
+### 6.1. Why CI/CD Bridges Multiple Zones
 
-Hệ thống build và deployment thường cần lấy mã từ kho phát triển, nhận webhook, tải package từ artifact registry và triển khai vào nhiều môi trường. Vì thế nó có thể giữ **token**, quyền cloud hoặc danh tính máy đủ để tác động tới Production.
+Build and deployment platforms pull source from dev repositories, receive webhooks, fetch packages from artifact registries, and deploy across environments. Consequently, they may hold **tokens**, cloud permissions, or machine identities capable of modifying Production.
 
 ```mermaid
 flowchart LR
@@ -170,445 +170,445 @@ flowchart LR
     R --> G
     G --> K
     K --> W
-    R -. "đường quyền triển khai cần kiểm soát" .-> K
+    R -. "deployment privilege path to control" .-> K
 ```
 
-Một pipeline làm việc đúng có thể là **đường được phê duyệt** từ Development tới Production. Vấn đề xuất hiện nếu một job từ nhánh không tin cậy được chạy trên runner giữ secret Production, nếu người gửi thay đổi chưa được duyệt có thể kích hoạt triển khai, hoặc nếu artifact được dùng mà không xác minh nguồn gốc.
+A properly designed pipeline serves as an **approved path** from Development to Production. Problems arise when untrusted-branch jobs run on runners holding Production secrets, unapproved contributors can trigger deploys, or unverified artifacts get deployed.
 
-### 6.2. Phân tách theo mức tin cậy
+### 6.2. Separating by Trust Level
 
-- Dùng **runner và credential tách biệt** cho công việc nhận input không tin cậy so với job triển khai Production.
-- Không đưa secret Production vào job của nhánh, pull request hoặc workspace mà chủ thể ít tin cậy có thể sửa.
-- Cấp quyền triển khai cho **danh tính máy** theo một project, môi trường và tác vụ cụ thể; ưu tiên credential ngắn hạn khi nền tảng hỗ trợ.
-- Dùng **protected environment**, yêu cầu xét duyệt và điều kiện nhánh/tag khi đưa phiên bản vào Production.
-- Kiểm soát artifact: lưu provenance, checksum/chữ ký phù hợp, quyền publish và promote tách biệt.
-- Ghi lại **ai phê duyệt, artifact nào được triển khai, runner/danh tính nào thực hiện** để phát hiện sai lệch.
+- Use **separate runners and credentials** for jobs processing untrusted input vs. Production deployment jobs.
+- Never expose Production secrets to branch, pull-request, or workspace jobs modifiable by lower-trust actors.
+- Scope deployment rights on **machine identities** to a specific project, environment, and task; prefer short-lived credentials where supported.
+- Use **protected environments**, requiring reviews and branch/tag conditions for Production releases.
+- Control artifacts: store provenance, use checksums/signatures, and separate publish vs. promote rights.
+- Record **who approved, which artifact deployed, and which runner/identity executed** to spot tampering.
 
-Kể cả khi subnet Development hoàn toàn không có route tới Production, **quyền của CI/CD vẫn phải được threat model như một luồng quản trị xuyên vùng**.
+Even if Development subnets have zero route to Production, **CI/CD privileges must be threat-modeled as a cross-zone management flow**.
 
-## 7. Ví dụ 3 — DNS, proxy và dịch vụ trung gian có quyền egress
+## 7. Example 3 — DNS, Proxies, and Intermediaries with Egress Rights
 
-### 7.1. DNS chung không đương nhiên phá được phân đoạn
+### 7.1. Shared DNS Does Not Automatically Break Segmentation
 
-Nhiều VPC/VLAN sử dụng cùng DNS resolver để tìm tên máy, dịch vụ cloud hoặc zone nội bộ. Cho client ít tin cậy hỏi resolver **khác** với cho client kết nối trực tiếp tới địa chỉ được DNS trả về. Firewall/route vẫn quyết định luồng ứng dụng.
+Multiple VPCs/VLANs often query the same DNS resolver for hostnames, cloud services, or internal zones. Letting a low-trust client query a resolver is **different** from letting it connect directly to returned IPs. Firewalls/routes still govern application flows.
 
-Nhưng DNS có thể tạo các rủi ro riêng:
+Yet DNS introduces distinct risks:
 
-- **Lộ cấu trúc tên nội bộ:** trả lời không phù hợp phạm vi có thể tiết lộ hostname và service name nhạy cảm.
-- **Phân quyền cập nhật DNS quá rộng:** workload ít tin cậy có thể tác động tới ánh xạ tên phục vụ vùng quan trọng nếu kiểm soát ghi kém.
-- **Resolver/forwarder bị khai thác hoặc quản trị sai:** thay đổi resolution, tạo sai hướng kết nối hoặc khiến dịch vụ quan trọng phụ thuộc một điểm lỗi.
-- **Kênh liên lạc qua DNS:** khi egress DNS không được quản lý, một số lưu lượng truy vấn bất thường có thể trở thành kênh dữ liệu; cần kiểm soát theo chính sách và phân tích tín hiệu, không suy luận từ mọi truy vấn TXT là độc hại.
+- **Exposing internal naming topology:** overly broad responses leak sensitive hostnames and service names.
+- **Overly broad DNS update rights:** low-trust workloads may alter name records serving critical zones if write access is weak.
+- **Compromised or mismanaged resolvers/forwarders:** alters resolution, misdirects traffic, or creates a single point of failure.
+- **DNS communication channels:** when DNS egress is unmanaged, unusual query traffic can serve as a data channel; govern by policy and inspect signals rather than assuming every TXT query is malicious.
 
-Kiểm soát: phân quyền zone và quyền dynamic update, giới hạn client được truy vấn resolver theo nhu cầu, ghi log đủ dùng, đánh giá split-horizon DNS, resolver forwarding, egress DNS và trách nhiệm vận hành. Với DNSSEC, cần nhớ cơ chế này giúp xác thực dữ liệu DNS theo thiết kế, **không thay thế** phân đoạn hay kiểm soát ủy quyền truy vấn nội bộ.
+Controls: scope zone and dynamic-update permissions, restrict which clients can query resolvers, log appropriately, and evaluate split-horizon DNS, forwarding, DNS egress, and operational ownership. With DNSSEC, remember it authenticates DNS data per design—it **does not replace** segmentation or internal query authorization.
 
-### 7.2. Proxy làm trung gian có thể tiếp cận nhiều đích
+### 7.2. Proxies Able to Reach Many Destinations
 
-Xét mô hình:
+Consider this pattern:
 
 ```text
 Untrusted client → Shared HTTP proxy → Internal API
 Untrusted client ─────────X──────────→ Internal API
 ```
 
-Nếu proxy chấp nhận lệnh truy cập tới các đích nội bộ mà client không được phép gọi, nó có thể làm mất ý nghĩa của chính sách phân đoạn ở tầng ứng dụng. Trường hợp một ứng dụng máy chủ cho phép người dùng chỉ định URL đích tùy ý còn liên quan đến **SSRF (Server-Side Request Forgery)**.
+If the proxy honors requests targeting internal endpoints the client cannot call directly, it undermines application-tier segmentation. When a server app lets users supply arbitrary target URLs, this also relates to **SSRF (Server-Side Request Forgery)**.
 
-Phòng vệ phải nằm tại chính proxy/ứng dụng:
+Defenses must reside on the proxy/application itself:
 
-1. Xác thực người gọi và quyết định quyền **theo đích và thao tác**, không chỉ “đã được phép gọi proxy”.
-2. Giới hạn đích kết nối theo hostname/địa chỉ/dịch vụ đã phê duyệt; xét DNS resolution, redirect và mọi giao thức proxy thực sự hỗ trợ.
-3. Chặn đường tới endpoint quản trị, metadata service, loopback hoặc mạng không nên được truy cập từ workload đó, theo kiến trúc.
-4. Phân quyền danh tính outbound; không dùng một credential quyền rộng cho mọi client.
-5. Log cả **original principal**, đích yêu cầu, kết quả policy và đích kết nối hiệu lực, với biện pháp bảo vệ dữ liệu nhạy cảm.
+1. Authenticate callers and enforce permissions **by target and operation**, not merely "allowed to call the proxy."
+2. Restrict destination targets by approved hostnames/addresses/services; account for DNS resolution, redirects, and every protocol the proxy actually supports.
+3. Block paths to management endpoints, metadata services, loopback, or networks that workload should never reach by design.
+4. Scope outbound identities; never reuse one broad credential for all clients.
+5. Log **original principal**, requested destination, policy decision, and effective connected destination, while protecting sensitive data.
 
-**Lưu ý:** cấu hình allowlist theo DNS name có thể chịu thay đổi ánh xạ DNS; cần phương thức xác minh/revalidation phù hợp với hành vi proxy và yêu cầu ứng dụng. Chỉ dựa vào blacklist một số địa chỉ không đủ cho một proxy được phép gọi đích tùy ý.
+**Note:** DNS-name allowlists can face shifting DNS mappings; enforce verification/revalidation matching proxy behavior and app needs. Relying solely on a blocklist of select IPs is insufficient for a proxy allowed to target arbitrary hosts.
 
-## 8. Ví dụ 4 — Identity Provider, thư mục và hệ thống secret dùng chung
+## 8. Example 4 — Shared Identity Providers, Directories, and Secrets Systems
 
-### 8.1. Ranh giới danh tính quan trọng ngang ranh giới IP
+### 8.1. Identity Boundaries Matter as Much as IP Boundaries
 
-Một hệ thống Active Directory, IdP hoặc IAM được dùng cho Dev và Production có thể quản lý tài khoản, nhóm, quyền đăng nhập, service account và chứng chỉ của cả hai bên. Nếu nhóm người dùng ở tier ít tin cậy được gán role có quyền quản trị Production, phân đoạn IP không ngăn được **việc sử dụng hợp lệ của một danh tính quá đặc quyền** qua một đường quản trị được cho phép.
+An Active Directory, IdP, or IAM system serving both Dev and Production manages accounts, groups, login rights, service accounts, and certificates for both sides. If a lower-tier user group receives a role with Production admin rights, IP segmentation cannot prevent **legitimate use of an over-privileged identity** over an allowed admin channel.
 
-Các câu hỏi cần hỏi:
+Questions to ask:
 
-- Có **tài khoản và vai trò quản trị riêng** cho hệ thống nhạy cảm không?
-- Một credential dùng cho Development có được phép dùng ở máy Production không?
-- Dịch vụ nào có quyền tạo/cấp token, thêm thành viên vào nhóm hoặc sửa policy cho Production?
-- CA/secret manager có phân quyền phát hành, đọc, xoay vòng và thu hồi credential theo môi trường không?
-- Có cơ chế xác minh thiết bị, MFA, thời hạn phiên và đánh giá nhóm quyền định kỳ không?
+- Are there **separate admin accounts and roles** for sensitive systems?
+- Can a credential used in Development be accepted on Production machines?
+- Which services can mint/issue tokens, add group members, or edit Production policies?
+- Do CA/secret managers enforce per-environment issuance, read, rotation, and revocation rules?
+- Are device checks, MFA, session lifetimes, and periodic entitlement reviews enforced?
 
-### 8.2. Shared secret là cầu nối ngầm
+### 8.2. Shared Secrets Are Hidden Bridges
 
-Ví dụ một hệ thống cấu hình tập trung phục vụ cả Dev và Prod. Nếu service account của workload Dev có quyền đọc secret chứa credential DB Prod, tác nhân có quyền trên Dev có thể tìm cách sử dụng credential đó ở một **đường kết nối khác** được cho phép. Firewall chặn trực tiếp Dev→DB vẫn giảm rủi ro, nhưng không bảo vệ được hoàn toàn credential bị cấp sai.
+Suppose a central config store serves both Dev and Prod. If a Dev workload's service account can read a secret holding Prod DB credentials, an actor with Dev access can try using that credential over an **alternate permitted connection**. Blocking direct Dev → DB at the firewall reduces risk, yet cannot fully protect a mis-scoped credential.
 
-Kiểm soát là kết hợp **quyền IAM tối thiểu, ràng buộc workload identity, tách secret theo môi trường, giám sát hoạt động đọc secret và xoay vòng credential khi cần**. Không nên lưu cùng một mật khẩu quản trị trong nhiều vùng tin cậy.
+Control by combining **least-privilege IAM, workload identity binding, per-environment secret isolation, secret-read monitoring, and credential rotation**. Never store the same admin password across multiple trust zones.
 
-### 8.3. AD, PKI và hạ tầng định danh là tài sản trọng yếu
+### 8.3. AD, PKI, and Identity Infrastructure Are Critical Assets
 
-Identity service phục vụ nhiều vùng có **blast radius** lớn khi bị lỗi hoặc xâm nhập. Cần tách hệ thống quản trị đặc quyền, giới hạn quyền giữa các tier, bảo vệ kênh kết nối, thiết kế khả năng phục hồi và ưu tiên giám sát thay đổi nhóm quyền, cấp chứng chỉ, policy, trust và tạo service principal mới.
+Identity services spanning zones carry a massive **blast radius** if broken or compromised. Isolate privileged administration, enforce tier separation, protect communication channels, plan resilience, and prioritize alerting on group edits, certificate issuance, policy changes, trusts, and new service principals.
 
-## 9. Ví dụ 5 — Message broker, log pipeline và backup
+## 9. Example 5 — Message Brokers, Log Pipelines, and Backups
 
-Đường ảnh hưởng không nhất thiết là một phiên TCP từ mạng thấp vào mạng cao. **Dữ liệu hoặc lệnh** có thể đi qua các hệ thống được dùng chung.
+Cross-zone impact does not require a TCP session from a low network to a high network. **Data or commands** can travel through shared platforms.
 
-### 9.1. Message broker và hàng đợi
+### 9.1. Message Brokers and Queues
 
-Ví dụ một queue nhận thông điệp từ Development và được một consumer có quyền Production xử lý. Nếu consumer tin rằng mọi thông điệp đều được phê duyệt, một thông điệp không tin cậy có thể ảnh hưởng xử lý Production dù Development không có route trực tiếp đến máy chủ Production.
+Suppose a queue receives messages from Development and is processed by a consumer holding Production privileges. If the consumer assumes every queued message is trusted, an untrusted message can drive Production actions even though Development has no direct route to Production servers.
 
-Kiểm soát theo **producer identity, topic/queue authorization, schema validation, nguồn gốc sự kiện, idempotency, kiểm soát tác vụ có tác động cao và quyền của consumer**. Tách queue theo trust tier khi nhu cầu nghiệp vụ không đòi hỏi dùng chung.
+Control via **producer identity, topic/queue authorization, schema validation, event provenance, idempotency, safeguards on high-impact tasks, and consumer privileges**. Split queues by trust tier when business needs do not require sharing.
 
-### 9.2. Logging/monitoring và plane điều khiển
+### 9.2. Logging/Monitoring and Control Planes
 
-Log collector có thể **nhận dữ liệu** từ nhiều vùng, nhưng đó không mặc nhiên cho phép người gửi log điều khiển thiết bị trong vùng khác. Rủi ro sẽ tăng nếu cùng nền tảng có chức năng **remote command**, deploy agent, thay config hoặc dashboard cung cấp quyền thao tác cao mà không phân quyền theo môi trường.
+A log collector may **ingest data** from multiple zones without granting log senders control over machines elsewhere. Risk spikes when the same platform supports **remote commands**, agent deployment, config pushes, or dashboards lacking per-environment authorization.
 
-Phân tách rõ **ingest-only telemetry** với **agent management**, hạn chế quyền từ collector tới host, bảo vệ khóa/credential, chống giả mạo nguồn log và kiểm soát dữ liệu log nhạy cảm. Một tài khoản chỉ được xem log của Dev không nên có khả năng ra lệnh cho agent Production.
+Clearly separate **ingest-only telemetry** from **agent management**, restrict collector-to-host paths, guard keys/credentials, prevent log source spoofing, and protect sensitive log contents. An account permitted to view Dev logs must never issue commands to Production agents.
 
-### 9.3. Backup và restore
+### 9.3. Backups and Restores
 
-Dịch vụ backup có thể đọc hoặc ghi dữ liệu trong nhiều vùng và giữ bản sao tập trung. Nếu chung credential hoặc hệ thống điều khiển restore được quyền rộng, một sự cố ở vùng ít tin cậy có thể ảnh hưởng vùng quan trọng.
+Backup services read or write data across multiple zones and maintain central copies. If shared credentials or restore controllers hold wide privileges, an incident in a low-trust zone can endanger critical zones.
 
-Giải pháp: cấp quyền **read/write/restore riêng**, tách tenant và kho dữ liệu, yêu cầu phê duyệt với restore vào Production, giữ bản sao bất biến hoặc tách biệt phù hợp, kiểm thử khôi phục và theo dõi thao tác xóa/thay đổi retention.
+Solution: grant separate **read/write/restore permissions**, isolate tenants and repositories, require approvals for Production restores, maintain immutable or air-gapped copies where suitable, run restore drills, and monitor deletions or retention changes.
 
-## 10. Cloud và Kubernetes: shared service xuyên nhiều account, VPC hoặc namespace
+## 10. Cloud and Kubernetes: Shared Services Across Accounts, VPCs, or Namespaces
 
-### 10.1. AWS: shared services VPC và quyền liên account
+### 10.1. AWS: Shared Services VPCs and Cross-Account Rights
 
-Một kiến trúc cloud có thể đặt DNS, proxy, firewall, VPN hoặc công cụ quản trị trong **shared services VPC**, kết nối với các VPC khác qua Transit Gateway, peering hoặc thành phần kết nối thích hợp. Cần xét:
+A cloud architecture may host DNS, proxies, firewalls, VPNs, or admin tools in a **shared services VPC**, linked to other VPCs via Transit Gateway, peering, or equivalents. Inspect:
 
-- **Route table và attachment:** đường nào thực sự được quảng bá/cho phép giữa các VPC và account?
-- **Security group/NACL/firewall:** rule nào áp dụng ở điểm bắt đầu, trung gian và đích?
-- **Identity:** IAM role nào có thể giả định role ở account khác hoặc đổi chính sách mạng?
-- **Shared resource:** DNS resolver rule, RAM share, endpoint service, private connectivity được cho ai sử dụng?
-- **Logging:** VPC Flow Logs, CloudTrail và log của từng shared service có bao phủ đường đi cần giám sát không?
+- **Route tables and attachments:** which paths are actually advertised/permitted between VPCs and accounts?
+- **Security groups/NACLs/firewalls:** which rules apply at origin, intermediary, and destination?
+- **Identity:** which IAM roles can assume cross-account roles or edit network policies?
+- **Shared resources:** who can use DNS resolver rules, RAM shares, endpoint services, and private links?
+- **Logging:** do VPC Flow Logs, CloudTrail, and shared service logs cover all paths needing visibility?
 
-Không được mặc định chỉ vì VPC peering hay Transit Gateway nối mạng thì mọi lưu lượng đều được thông qua; cũng không được coi các VPC độc lập hoàn toàn nếu có route, dịch vụ trung gian hoặc quyền IAM tạo ra luồng xuyên account.
+Never assume VPC peering or Transit Gateway allows all traffic automatically; conversely, never assume VPCs are fully independent if routes, intermediaries, or IAM roles enable cross-account flows.
 
-### 10.2. Azure: hub–spoke, shared gateway và quản trị trung tâm
+### 10.2. Azure: Hub–Spoke, Shared Gateways, and Central Governance
 
-Trong kiến trúc **hub–spoke**, hub thường chứa VPN gateway, Azure Firewall, DNS/private resolver, Bastion và dịch vụ quản trị chung; spoke chạy ứng dụng với mức tin cậy khác nhau.
+In a **hub–spoke** design, the hub typically houses VPN gateways, Azure Firewall, DNS/private resolvers, Bastion, and central admin tools, while spokes run workloads of varying trust levels.
 
-Khi review cần xem **VNet peering, UDR/effective routes, NSG, Azure Firewall policy, Private Endpoint, Azure RBAC và các danh tính quản trị**. Một hub được cấp đường đi đến nhiều spoke không có nghĩa người dùng của spoke A phải được phép gọi mọi dịch vụ của spoke B; phải kiểm soát quyền **tại hub và tại tài nguyên đích**.
+Review **VNet peering, UDRs/effective routes, NSGs, Azure Firewall policies, Private Endpoints, Azure RBAC, and admin identities**. Giving a hub paths to multiple spokes does not mean spoke A users should call spoke B services; enforce controls **at the hub and at target resources**.
 
-### 10.3. Google Cloud: Shared VPC và dự án dịch vụ
+### 10.3. Google Cloud: Shared VPC and Service Projects
 
-**Shared VPC** cho phép nhiều project dịch vụ sử dụng tài nguyên mạng do project chủ quản cung cấp. Các đường mạng có thể dùng chung dù ứng dụng thuộc project và nhóm quản trị khác nhau.
+**Shared VPC** lets multiple service projects consume networking owned by a host project. Network paths may be shared even when applications belong to different projects and operations teams.
 
-Cần đánh giá **quyền IAM trong host/service project, VPC firewall policies, service account, route, Cloud NAT/Load Balancing, Private Service Connect và các kết nối hybrid**. Mức tin cậy của project phụ thuộc cả policy mạng lẫn quyền cấp phát, triển khai và quản trị service.
+Evaluate **IAM roles in host/service projects, VPC firewall policies, service accounts, routes, Cloud NAT/Load Balancing, Private Service Connect, and hybrid links**. Project trust depends on both network policy and permissions to provision, deploy, and manage services.
 
-### 10.4. Kubernetes: DNS, ingress, service mesh và control plane
+### 10.4. Kubernetes: DNS, Ingress, Service Mesh, and Control Plane
 
-Trong cluster, pod của nhiều namespace thường dùng chung CoreDNS, ingress controller, control plane, node và hệ thống monitoring. **Namespace không tự tạo ra một hàng rào mạng hoàn chỉnh**. Kubernetes NetworkPolicy chỉ có tác dụng khi CNI thực thi tính năng, và **nhiều NetworkPolicy có thể hợp nhất quyền allow** cho cùng pod.
+Inside a cluster, pods across namespaces commonly share CoreDNS, ingress controllers, the control plane, nodes, and monitoring. **Namespaces do not build a complete network barrier**. Kubernetes NetworkPolicy works only when enforced by the CNI, and **multiple NetworkPolicies union allow permissions** on a pod.
 
-Phòng vệ bao gồm:
+Defenses include:
 
-- Thiết lập **default deny ingress/egress** cho các namespace/workload thích hợp, sau đó cấp luồng cần thiết.
-- Cho phép DNS tới **resolver được phê duyệt**, tránh mở egress tràn lan chỉ vì cần phân giải tên.
-- Bảo vệ Kubernetes API bằng **RBAC**, service account tối thiểu, admission policy và tách workload có độ tin cậy khác nhau.
-- Đối với ingress/service mesh, kiểm tra quyền của gateway, mTLS và policy authorization theo danh tính dịch vụ.
-- Không mặc định NetworkPolicy tiêu chuẩn bảo vệ được mọi lưu lượng hostNetwork/node, control plane hoặc loại endpoint đặc thù; cần đối chiếu CNI và kiến trúc thực tế.
+- Apply **default deny ingress/egress** to appropriate namespaces/workloads, then grant needed flows.
+- Allow DNS only to **approved resolvers**, avoiding broad egress just for name lookup.
+- Protect the Kubernetes API with **RBAC**, least-privilege service accounts, admission policies, and separation of differing trust workloads.
+- For ingress/service meshes, verify gateway rights, mTLS, and service-identity authorization policies.
+- Never assume standard NetworkPolicy covers `hostNetwork`/node traffic, the control plane, or special endpoints; reconcile against CNI and actual topology.
 
-Nếu tenant có yêu cầu cô lập rất cao, **tách cluster hoặc control plane** có thể cần thiết thay vì chỉ dùng namespace và label.
+Where tenants require strict isolation, **separate clusters or control planes** may be necessary instead of relying solely on namespaces and labels.
 
-## 11. Mô hình hóa mối đe dọa: từ sơ đồ mạng tới đường tin cậy
+## 11. Threat Modeling: From Network Diagrams to Trust Paths
 
-Trong **STRIDE**, rủi ro vượt segmentation qua shared service có thể liên quan:
+In **STRIDE**, shared-service segmentation bypass risks relate to:
 
-| Nhóm STRIDE | Câu hỏi đặc trưng |
+| STRIDE Category | Typical Questions |
 |---|---|
-| **Spoofing** | Shared service có phân biệt danh tính máy/người dùng từ các vùng không? Có thể giả mạo client hoặc workload identity không? |
-| **Tampering** | Người dùng ở vùng thấp có thể thay đổi artifact, cấu hình, DNS hoặc thông điệp mà service vùng cao sẽ tin dùng không? |
-| **Repudiation** | Có log đủ để quy hành động qua proxy/runner/bastion về danh tính và yêu cầu gốc không? |
-| **Information Disclosure** | Shared service có thể trả dữ liệu, log, secret hoặc metadata nhạy cảm cho vùng không phù hợp không? |
-| **Denial of Service** | Một vùng có thể làm cạn tài nguyên DNS, IdP, proxy, queue hoặc pipeline dùng chung, gây ngừng hoạt động nhiều vùng khác không? |
-| **Elevation of Privilege** | Một client ít đặc quyền có thể khiến shared service thực hiện thao tác với quyền cao hơn mức client được phép không? |
+| **Spoofing** | Does the shared service distinguish machine/user identities across zones? Can client or workload identities be forged? |
+| **Tampering** | Can low-zone users alter artifacts, configs, DNS, or messages trusted by high-zone services? |
+| **Repudiation** | Are logs sufficient to attribute actions through a proxy/runner/bastion back to the original identity and request? |
+| **Information Disclosure** | Can the shared service return sensitive data, logs, secrets, or metadata to an unauthorized zone? |
+| **Denial of Service** | Can one zone exhaust shared DNS, IdP, proxy, queue, or pipeline capacity, disrupting other zones? |
+| **Elevation of Privilege** | Can a low-privilege client induce the shared service to execute operations using privileges above the client's rights? |
 
-### 11.1. Vẽ đồ thị đường đi có điều kiện
+### 11.1. Drawing Conditional Path Graphs
 
-Đối với mỗi cạnh giữa hai thành phần, hãy ghi:
+For each edge between components, record:
 
 ```text
 source → destination
   network: route / zone / port / protocol / enforcement point
-  caller: user, service account hoặc workload identity
+  caller: user, service account, or workload identity
   API capability: read, query, deploy, execute, write, administer
-  authorization: policy áp dụng tại dịch vụ nhận
-  downstream identity: service dùng danh tính nào khi gọi tiếp?
-  controls: approval, MFA, mTLS, validation, limit, log
+  authorization: policy enforced at receiving service
+  downstream identity: which identity does the service use on subsequent calls?
+  controls: approval, MFA, mTLS, validation, limits, logs
 ```
 
-**Đường mạng A→S và S→B không chứng minh A→B có quyền ứng dụng.** Cần trả lời liệu yêu cầu từ A có thể khiến S thực hiện tác vụ trên B hay không, điều kiện ủy quyền nào bảo vệ thao tác, và danh tính nào được ghi nhận. Trong phân tích đường truy cập, nhãn cạnh phải giữ cả **khả năng mạng** và **khả năng nghiệp vụ**.
+**Network paths A→S and S→B do not prove A→B holds application authorization.** Determine whether A's request can cause S to act on B, what authorization protects that action, and what identity is logged. Edge labels in path analysis must capture both **network capability** and **business capability**.
 
-### 11.2. Ví dụ bảng threat model
+### 11.2. Example Threat Model Table
 
-| Mục | Ví dụ giả định |
+| Item | Hypothetical Example |
 |---|---|
-| Tài sản cần bảo vệ | cơ sở dữ liệu đơn hàng Production |
-| Vùng ít tin cậy | Development và các job CI nhận mã chưa duyệt |
-| Shared service | CI/CD controller, runner, artifact registry |
-| Đường được cho phép | Dev gửi job; deployment controller nhận artifact và triển khai vào Prod |
-| Giả định có rủi ro | job ít tin cậy có thể truy cập secret triển khai hoặc đưa artifact chưa duyệt vào Prod |
-| Tác động | sửa mã ứng dụng, sai lệch đơn hàng, mất tính sẵn sàng hoặc lộ dữ liệu |
-| Kiểm soát mong muốn | tách runner và credential, protected promotion, review, artifact provenance, log truy vết |
-| Bằng chứng xác minh | quyền của runner/service account, cấu hình job và environment, lịch sử deploy, test policy được phép |
-| Rủi ro còn lại | tài khoản được phê duyệt bị xâm nhập, cấu hình sai hoặc hệ thống shared service gặp sự cố |
+| Asset to protect | Production orders database |
+| Low-trust zone | Development and CI jobs processing unreviewed code |
+| Shared service | CI/CD controller, runners, artifact registry |
+| Permitted path | Dev submits jobs; deployment controller fetches artifacts and deploys to Prod |
+| Risky assumption | Low-trust jobs can read deploy secrets or push unapproved artifacts into Prod |
+| Impact | Altered app code, corrupted orders, outage, or data exposure |
+| Desired controls | Separate runners and credentials, protected promotion, reviews, artifact provenance, audit logs |
+| Verification evidence | Runner/service account privileges, job and env configs, deploy history, authorized policy tests |
+| Residual risk | Compromised approved principal, misconfiguration, or shared-service outage |
 
-Trong threat modeling mạng, ghi rõ **điểm kết thúc TLS, vị trí proxy, mạng nào cho phép luồng nào và quy tắc xác thực kết nối**. TLS giúp bảo vệ nội dung và danh tính theo cấu hình; nó **không tự giới hạn** quyền của một CI runner hoặc proxy đã được xác thực.
+In network threat modeling, specify **TLS termination points, proxy placements, which networks allow which flows, and connection auth rules**. TLS protects payloads and identities per configuration; it **does not automatically limit** the actions of an already-authenticated CI runner or proxy.
 
-## 12. Thiết kế phòng vệ: giữ lợi ích dùng chung mà hạn chế blast radius
+## 12. Defensive Design: Keeping Shared Benefits While Limiting Blast Radius
 
-Phân đoạn tốt không đòi hỏi triển khai một bản sao cho mọi ứng dụng trong mọi trường hợp. Mục tiêu là **giới hạn quyền và hành vi của shared service**, sao cho một vùng bị xâm nhập không kéo theo vùng khác một cách dễ dàng.
+Good segmentation does not require duplicating every application everywhere. The goal is to **constrain the privileges and behavior of shared services** so compromising one zone does not easily topple others.
 
-### 12.1. Tách dịch vụ theo trust tier
+### 12.1. Separating Services by Trust Tier
 
-Thay vì một shared service có quyền rộng khắp, có thể:
+Instead of one all-powerful shared service, you can:
 
-- Dùng **bastion riêng** cho quản trị Production.
-- Tách **CI runner/credential** cho nhánh không tin cậy và pipeline triển khai đã được phê duyệt.
-- Dùng **queue/topic riêng** theo môi trường và nghiệp vụ.
-- Phân tách **secret scope, CA enrollment policy, IAM role, workspace, storage và backup** theo độ nhạy.
-- Với yêu cầu cô lập cao, dùng **account/subscription/project/cluster riêng** và giới hạn kết nối liên vùng.
+- Use **separate bastions** for Production administration.
+- Separate **CI runners/credentials** for untrusted branches vs. approved release pipelines.
+- Use **separate queues/topics** by environment and business domain.
+- Scope **secret scopes, CA enrollment policies, IAM roles, workspaces, storage, and backups** by sensitivity.
+- For high isolation needs, deploy **separate accounts/subscriptions/projects/clusters** and restrict inter-zone links.
 
-Cần cân bằng chi phí quản trị, khả năng phục hồi và rủi ro. Tách bản sao dịch vụ nhưng giữ chung **quyền quản trị tối cao** hoặc secret dùng lại vẫn có thể duy trì rủi ro bắc cầu.
+Balance management overhead, resilience, and risk. Duplicating service instances while keeping one shared **super-admin privilege** or reused secret still preserves bridge risk.
 
-### 12.2. Quyền theo từng chức năng và điểm đến
+### 12.2. Per-Function and Per-Target Authorization
 
-Ví dụ một proxy được phép nhận traffic từ hai vùng phải có policy:
+For example, a proxy accepting traffic from two zones must enforce:
 
-- Client của vùng A chỉ truy cập dịch vụ A được phê duyệt.
-- Client của vùng B chỉ truy cập dịch vụ B được phê duyệt.
-- Tác vụ quản trị được cấp bởi nhóm có thẩm quyền với xác thực mạnh và audit.
-- Từ chối các đích đặc quyền hoặc ngoài danh sách cho phép, dù route cấp thấp có thể đi đến đó.
+- Zone A clients reach only approved Zone A services.
+- Zone B clients reach only approved Zone B services.
+- Admin operations require authorized roles with strong auth and auditing.
+- Deny privileged or unlisted destinations even if low-level routes can reach them.
 
-Tương tự, một CI/CD service nên quyết định quyền **theo repo/branch, môi trường, người phê duyệt, identity runner và loại tác vụ**, thay vì cho mọi job dùng chung credential có thể sửa Production.
+Likewise, a CI/CD service should authorize **by repo/branch, environment, approver, runner identity, and task type**, rather than handing every job a shared Production-modifying credential.
 
-### 12.3. Kiểm soát mạng hai chiều và lớp ứng dụng
+### 12.3. Bidirectional Network Controls and Application Layer
 
-| Lớp | Biện pháp phòng vệ | Tác dụng |
+| Layer | Defense Measure | Effect |
 |---|---|---|
-| **Routing / network** | route/VRF/VPC được thiết kế rõ, firewall deny theo mặc định khi phù hợp | không để các vùng có đường trực tiếp ngoài nhu cầu |
-| **Ingress của shared service** | chỉ cho nguồn hợp lệ tới đúng API/port, xác thực client | giảm bề mặt tấn công lên service trung gian |
-| **Egress của shared service** | giới hạn đích/port/chức năng cần thiết, tách service identity | hạn chế service trung gian tác động tài sản khác |
-| **Application authorization** | kiểm tra quyền theo principal, hành động, tài nguyên, tenant, môi trường | chặn ủy quyền bắc cầu ngoài dự kiến |
-| **Identity / privileged access** | least privilege, JIT, MFA khi phù hợp, token ngắn hạn | giảm tác hại của credential bị lộ |
-| **Supply chain** | bảo vệ build/runner, xác minh artifact, kiểm duyệt promotion | tránh lan ảnh hưởng qua pipeline |
-| **Observability** | log theo danh tính và đích, flow metadata, alert bất thường | phát hiện đường đi thực và sự cố |
-| **Resilience** | quota, rate limit, tách tài nguyên và kế hoạch DR | giảm DoS lan truyền qua dịch vụ dùng chung |
+| **Routing / network** | Explicitly designed routes/VRFs/VPCs, default-deny firewalls where suited | Prevents unneeded direct cross-zone links |
+| **Shared service ingress** | Only valid sources to exact API/port, authenticate clients | Shrinks attack surface on intermediary service |
+| **Shared service egress** | Restrict targets/ports/functions needed, separate service identities | Limits intermediary from acting on unrelated assets |
+| **Application authorization** | Check permissions by principal, action, resource, tenant, environment | Blocks unintended transitive authorization |
+| **Identity / privileged access** | Least privilege, JIT, MFA where appropriate, short-lived tokens | Reduces impact of leaked credentials |
+| **Supply chain** | Harden builds/runners, verify artifacts, gate promotions | Prevents propagation through pipelines |
+| **Observability** | Logs by identity and target, flow metadata, anomaly alerts | Exposes real paths and incidents |
+| **Resilience** | Quotas, rate limits, resource separation, DR plans | Curbs cross-zone DoS through shared services |
 
-Chặn mọi lưu lượng giữa các vùng là không khả thi đối với một hệ thống cần trao đổi dữ liệu. Thay vào đó, mỗi luồng được chấp nhận phải có **owner, business purpose, phạm vi, danh tính, điều kiện truy cập, thời hạn review và bằng chứng xác minh**.
+Blocking all inter-zone traffic is impossible for systems that must exchange data. Instead, every accepted flow needs an **owner, business purpose, scope, identity, access conditions, review date, and verification evidence**.
 
-## 13. Thiết kế tham chiếu cho hệ thống có Production, Development và Shared Services
+## 13. Reference Design for Production, Development, and Shared Services
 
-Sơ đồ dưới là **một thiết kế phòng vệ minh họa**, có thể điều chỉnh tùy công nghệ và yêu cầu vận hành:
+The diagram below is an **illustrative defensive design**, adaptable to specific technologies and operational needs:
 
 ```mermaid
 flowchart TB
-  subgraph LOW["Development / ít tin cậy"]
+  subgraph LOW["Development / Low Trust"]
     DEV[Dev workloads]
   end
-  subgraph SHARED["Shared services được phân quyền"]
-    DNS[Resolver theo policy]
+  subgraph SHARED["Scoped Shared Services"]
+    DNS[Policy-governed resolver]
     LOG[Telemetry ingest-only]
     REPO[Source / artifact registry]
-    ADMIN[Privileged access gateway Prod]
+    ADMIN[Prod privileged access gateway]
     CICD[Protected Prod deployment controller]
   end
-  subgraph HIGH["Production / nhạy cảm"]
+  subgraph HIGH["Production / Sensitive"]
     APP[Prod API]
     DB[(Prod DB)]
   end
-  DEV -->|"DNS: chỉ truy vấn được phép"| DNS
-  DEV -->|"gửi telemetry"| LOG
-  DEV -->|"đóng góp mã/artifact"| REPO
-  REPO -->|"artifact đã xác minh và phê duyệt"| CICD
-  CICD -->|"identity deploy chỉ cho Prod"| APP
-  ADMIN -->|"quyền JIT theo từng host"| APP
-  APP -->|"mTLS + quyền DB riêng"| DB
-  DEV -. "không có đường trực tiếp" .-> DB
-  DEV -. "không được gọi Prod admin" .-> ADMIN
+  DEV -->|"DNS: only allowed queries"| DNS
+  DEV -->|"send telemetry"| LOG
+  DEV -->|"contribute code/artifacts"| REPO
+  REPO -->|"verified and approved artifacts"| CICD
+  CICD -->|"Prod-only deploy identity"| APP
+  ADMIN -->|"JIT per-host privileges"| APP
+  APP -->|"mTLS + dedicated DB rights"| DB
+  DEV -. "no direct path" .-> DB
+  DEV -. "cannot call Prod admin" .-> ADMIN
 ```
 
-Các đặc điểm quan trọng:
+Key characteristics:
 
-1. DNS và logging thực hiện **chức năng hẹp**, không có mặc định quyền thực thi lệnh lên tài nguyên Production.
-2. Đường promotion **Development → Production** đi qua các bước bảo vệ source, artifact và approval; không mở Dev→Prod vì “CI/CD cần truy cập”.
-3. Đường quản trị Production dùng **gateway riêng**, xác thực mạnh và cấp quyền trong thời gian ngắn, có audit.
-4. Ứng dụng Production kết nối DB với **identity và policy** dành riêng cho nghiệp vụ, không dùng secret từ Dev.
-5. Egress của shared services được thu hẹp; quản trị hệ thống dùng chung cũng được tách quyền theo tier.
-6. Mỗi quy tắc hoặc permission có owner và kỳ review; các ngoại lệ tạm thời có expiration.
+1. DNS and logging perform **narrow functions** with zero implicit command-execution rights over Production.
+2. **Development → Production** promotion passes through source, artifact, and approval gates—never opening Dev → Prod simply because "CI/CD needs access."
+3. Production administration uses a **separate gateway**, strong authentication, short-lived privileges, and auditing.
+4. Production apps connect to the DB using dedicated **identities and policies**, never Dev secrets.
+5. Shared service egress is narrowed; administration of shared systems itself is tiered.
+6. Every rule or permission has an owner and review cycle; temporary exceptions carry expirations.
 
-Sơ đồ không chứng minh cấu hình triển khai đã an toàn; hiệu quả phụ thuộc **quy tắc thực tế, quyền IAM, cách dịch vụ xử lý yêu cầu và kiểm thử**.
+A diagram does not prove deployed configs are safe; effectiveness depends on **actual rules, IAM rights, how services process requests, and testing**.
 
-## 14. Giám sát phát hiện đường truy cập bắc cầu
+## 14. Monitoring to Detect Bridged Access Paths
 
-Đường đi qua shared service làm việc truy vết khó hơn: firewall ở Production có thể chỉ thấy **IP của proxy hoặc bastion**, còn danh tính và mục đích ban đầu nằm trong log của dịch vụ trung gian.
+Routing through shared services complicates tracing: Production firewalls may see only the **proxy or bastion IP**, while the original identity and intent live in the intermediary's logs.
 
-### 14.1. Cần ghép các nguồn telemetry
+### 14.1. Correlating Telemetry Sources
 
-| Nguồn | Cần ghi nhận | Câu hỏi trả lời |
+| Source | What to Record | Questions Answered |
 |---|---|---|
-| Firewall / router / cloud flow logs | nguồn, đích, cổng, byte, accept/deny, thời điểm | kết nối nào đi qua điểm kiểm soát? |
-| Shared proxy / gateway | original principal, requested destination, action, policy result | **ai** yêu cầu proxy làm gì và bị/được chấp thuận vì sao? |
-| Bastion / PAM | identity, target host, phiên, quyền được cấp, time window | ai sử dụng đường quản trị xuyên vùng? |
-| CI/CD | trigger, commit, branch, runner, artifact, quyền, approval, deployment target | đường Dev→Prod có đúng chuỗi phê duyệt không? |
-| IdP / IAM / PKI / secrets | cấp token, assume role, thay nhóm, phát hành chứng chỉ, đọc secret | quyền được cấp cho ai, vào lúc nào? |
-| DNS | client, queried name, response, policy decision theo quyền riêng tư | tên nội bộ nào bị truy vấn bất thường? |
-| Queue / broker | producer, topic, consumer, action, lỗi authorization | dữ liệu/lệnh từ vùng nào sang vùng nào? |
-| Application / DB audit | action, authenticated principal, resource, request/correlation ID | thao tác có được ủy quyền ở điểm đích không? |
+| Firewalls / routers / cloud flow logs | source, dest, port, bytes, accept/deny, timestamp | Which connections crossed enforcement points? |
+| Shared proxies / gateways | original principal, requested destination, action, policy decision | **Who** asked the proxy to do what, and why was it allowed/denied? |
+| Bastion / PAM | identity, target host, session, granted rights, time window | Who used cross-zone admin paths? |
+| CI/CD | trigger, commit, branch, runner, artifact, permissions, approval, deploy target | Did Dev→Prod follow the full approval chain? |
+| IdP / IAM / PKI / secrets | token issuance, assume role, group edits, cert issuance, secret reads | Who received which rights, and when? |
+| DNS | client, queried name, response, policy decision per privacy rules | Which internal names were queried abnormally? |
+| Queues / brokers | producer, topic, consumer, action, authorization failures | Which data/commands crossed from which zone to which? |
+| Application / DB audits | action, authenticated principal, resource, request/correlation ID | Was the action authorized at the destination? |
 
-Không nên mặc định tất cả nền tảng đều có cùng mức log; **flow logs thường không biết user hoặc rule ID**, trong khi access logs có thể thiếu thông tin mạng. Cần đồng bộ thời gian và dùng correlation ID/request ID khi được hỗ trợ để ghép sự kiện qua nhiều tầng.
+Never assume every platform logs identically; **flow logs rarely know usernames or rule IDs**, while access logs may miss network details. Synchronize clocks and pass correlation/request IDs where supported to stitch events across layers.
 
-### 14.2. Mẫu dấu hiệu phòng thủ
+### 14.2. Defensive Indicator Patterns
 
-- Một **identity Dev** xuất hiện trong luồng yêu cầu triển khai Production mà không có approval thích hợp.
-- Shared proxy bắt đầu truy cập những **đích/quản trị mới** chưa có trong danh sách được phê duyệt.
-- Bastion được dùng tới host Production ngoài cửa sổ bảo trì hoặc từ nhóm người dùng bất thường.
-- Service account dùng cho telemetry có hành vi mới như **thay đổi cấu hình agent** hay truy cập tài nguyên không liên quan.
-- Tăng mạnh yêu cầu DNS tới zone nhạy cảm, hoặc log cho thấy client đang cố dùng resolver ngoài luồng cho phép.
-- Một queue dùng chung xuất hiện producer mới hay thay đổi quyền publish vào topic có consumer Production.
-- Credential triển khai được dùng từ runner/vị trí không phù hợp với policy.
+- A **Dev identity** appears in a Production deployment request flow lacking proper approvals.
+- A shared proxy begins contacting **new targets/management endpoints** outside approved allowlists.
+- A bastion reaches Production hosts outside maintenance windows or from unusual user groups.
+- A telemetry service account exhibits new behavior like **altering agent configs** or touching unrelated assets.
+- Sharp spikes in DNS queries for sensitive zones, or logs showing clients attempting unapproved resolvers.
+- A shared queue gains a new producer or modified publish rights on a topic with Production consumers.
+- Deployment credentials used from a runner/location violating policy.
 
-Đây là **giả thuyết điều tra**, không phải bằng chứng xâm nhập tự thân. Ví dụ thay đổi hợp lệ của hạ tầng có thể làm phát sinh lưu lượng mới. Cảnh báo cần xem cùng ticket, thay đổi được phê duyệt, baseline và tác động kinh doanh.
+These are **investigation hypotheses**, not standalone proof of compromise. Legitimate infrastructure updates can introduce new traffic. Cross-check alerts against tickets, approved changes, baselines, and business impact.
 
-### 14.3. IDS/IPS khi lưu lượng được mã hóa
+### 14.3. IDS/IPS When Traffic Is Encrypted
 
-TLS/mTLS bảo vệ nội dung và danh tính kết nối theo cấu hình. IDS/IPS đặt trên một tuyến mạng thường chỉ quan sát được metadata khi payload được mã hóa; thiết bị có thể không nhìn thấy ý nghĩa nghiệp vụ của hành động proxy/CI/CD. Để phát hiện lạm dụng quyền shared service cần **log ở điểm kết thúc TLS, quyết định authorization và hành động tại đích**.
+TLS/mTLS protects payloads and connection identities per config. Inline IDS/IPS often observe only metadata when payloads are encrypted, missing the business semantics of proxy or CI/CD actions. Detecting shared-service privilege abuse requires **logs at TLS termination, authorization decisions, and destination actions**.
 
-Giải mã/kiểm tra TLS, nếu được triển khai, phải có quyền hợp lệ và chính sách bảo vệ dữ liệu. Đây là một lựa chọn kiến trúc có chi phí và rủi ro riêng, không phải điều kiện bắt buộc cho mọi phương án giám sát.
+TLS inspection/decryption, if deployed, requires proper authorization and data-protection policies. It is an architectural option with distinct costs and risks, not a mandatory prerequisite for every monitoring plan.
 
-## 15. Kiểm chứng segmentation có hiệu lực trong thực tế
+## 15. Verifying Segmentation Effectiveness in Practice
 
-**Một file firewall policy không phải bằng chứng đủ** về việc vùng ít tin cậy đã bị cô lập. Kiểm thử cần bao gồm **luồng trực tiếp** và **chức năng của dịch vụ trung gian**; thực hiện trên các tài sản thuộc phạm vi được phép và theo kế hoạch thay đổi.
+**A firewall policy file is not sufficient proof** that low-trust zones are isolated. Verification must test **direct flows** and **intermediary service behavior**, executed within authorized scope under change plans.
 
-### 15.1. Các câu hỏi kiểm tra
+### 15.1. Verification Questions
 
-1. **Direct access:** từ mạng/vùng A có kết nối trực tiếp được tới địa chỉ và cổng nhạy cảm ở vùng B không?
-2. **Shared-service ingress:** các principal thuộc A được gọi API/chức năng nào của S?
-3. **Shared-service egress:** S được kết nối tới B bằng những route/port nào và có giới hạn theo client/tenant không?
-4. **Delegation:** A có thể yêu cầu S thực hiện hành động trên B không? Nếu được thì có đúng phạm vi, approval và danh tính không?
-5. **Identity:** service credential/role của S có quyền tới tài nguyên nào ở B? Có quyền đổi policy hoặc cấp thêm quyền không?
-6. **Observability:** khi một hành động hợp lệ được thực hiện, hệ thống có truy lại được **người gọi gốc → shared service → đích** không?
-7. **Failure behavior:** nếu S hỏng, bị ngắt hoặc hết token, luồng nào bị ảnh hưởng? Chính sách có fail closed đúng kỳ vọng không?
+1. **Direct access:** can network/zone A connect directly to sensitive addresses and ports in zone B?
+2. **Shared-service ingress:** which APIs/functions of S can principals in A invoke?
+3. **Shared-service egress:** over which routes/ports can S reach B, and is it scoped by client/tenant?
+4. **Delegation:** can A instruct S to act on B? If so, is it properly scoped, approved, and identity-bound?
+5. **Identity:** which resources in B can S's service credentials/roles access? Can they alter policies or escalate privileges?
+6. **Observability:** when a valid action occurs, can systems trace **original caller → shared service → destination**?
+7. **Failure behavior:** if S breaks, disconnects, or loses tokens, which flows fail? Does policy fail closed as expected?
 
-### 15.2. Ma trận xác minh minh họa
+### 15.2. Illustrative Verification Matrix
 
-| Nguồn | Dịch vụ trung gian | Đích/hành động | Kỳ vọng | Bằng chứng |
+| Source | Intermediary Service | Destination / Action | Expected | Evidence |
 |---|---|---|---|---|
-| Dev workload | Không qua trung gian | Prod DB TCP/5432 | **Deny** | route/policy và kết quả kiểm thử kết nối được phép |
-| Dev workload | DNS resolver | Query bản ghi được phép | **Allow** | resolver access log và kết quả query |
-| Dev workload | Bastion Prod | Mở phiên quản trị | **Deny** | policy IdP/PAM và access log |
-| Dev pipeline | Protected deploy controller | Triển khai Prod không có approval | **Deny** | pipeline policy, event bị từ chối |
-| Release pipeline được duyệt | Protected deploy controller | Triển khai artifact đã xác minh | **Allow** | approval + artifact ID + deployment audit |
-| Prod API | Không qua trung gian | Prod DB đúng quyền | **Allow** | flow và audit DB |
-| Dev workload | Shared proxy | Đích nội bộ ngoài allowlist | **Deny** | proxy policy log và xác minh kết quả |
+| Dev workload | None | Prod DB TCP/5432 | **Deny** | route/policy and positive control test results |
+| Dev workload | DNS resolver | Query permitted record | **Allow** | resolver access log and query response |
+| Dev workload | Prod Bastion | Open admin session | **Deny** | IdP/PAM policy and access log |
+| Dev pipeline | Protected deploy controller | Deploy to Prod without approval | **Deny** | pipeline policy, rejected event |
+| Approved release pipeline | Protected deploy controller | Deploy verified artifact | **Allow** | approval + artifact ID + deployment audit |
+| Prod API | None | Prod DB with scoped rights | **Allow** | flow and DB audit |
+| Dev workload | Shared proxy | Internal target outside allowlist | **Deny** | proxy policy log and verified block |
 
-Các endpoint/cổng trong bảng là **ví dụ**, không phải đường đi đã được kiểm chứng của một hạ tầng thật. Kiểm thử phải được thiết kế để **không thực hiện hành động quản trị hoặc truy vấn dữ liệu nhạy cảm** khi không cần thiết: có thể dùng tài khoản thử nghiệm, tài nguyên mẫu và policy simulation khi phù hợp.
+Endpoints/ports in the table are **examples**, not verified paths of a live system. Design tests so they **do not execute destructive admin actions or read live sensitive data** unnecessarily: use test accounts, sample assets, and policy simulation where appropriate.
 
-### 15.3. Phân biệt ba lớp bằng chứng
+### 15.3. Distinguishing Three Evidence Layers
 
-- **Configuration evidence:** rule, route, permission, service policy và nguồn IaC.
-- **Behavior evidence:** kết quả kiểm tra kết nối/yêu cầu trong môi trường cho phép, log access/deny, flow logs.
-- **Business authorization evidence:** owner, ticket, xét duyệt, ngoại lệ có hạn và lý do tồn tại đường đi.
+- **Configuration evidence:** rules, routes, permissions, service policies, and IaC sources.
+- **Behavior evidence:** results of authorized connectivity/request probes, access/deny logs, flow logs.
+- **Business authorization evidence:** owners, tickets, approvals, time-bound exceptions, and rationale for paths.
 
-Một allow network được ghi nhận **không chứng minh** có thể thực hiện thao tác nghiệp vụ ở đích. Một thử nghiệm request bị từ chối **không tự chứng minh mọi phương thức, user và đường đi khác đều bị từ chối**. Cần xây test case bao phủ các trust boundary và quyền khác nhau.
+A logged network allow **does not prove** business operations succeed at the target. A rejected test request **does not automatically prove every other method, user, and path is blocked**. Build tests covering diverse trust boundaries and privilege levels.
 
-### 15.4. Kiểm tra drift và thay đổi
+### 15.4. Checking Drift and Changes
 
-Sau thay đổi VPC peering, mạng Wi-Fi/VLAN, route, security group, Kubernetes NetworkPolicy, IAM role, CI/CD runner hoặc quyền proxy, hãy chạy lại các test liên quan. Đối chiếu **desired state (IaC/policy registry)** với **effective state (running config/control plane)** và với **hành vi quan sát**; ba lớp có thể lệch nhau.
+After changes to VPC peering, Wi-Fi/VLANs, routes, security groups, Kubernetes NetworkPolicies, IAM roles, CI/CD runners, or proxy rules, re-run affected tests. Compare **desired state (IaC/policy registry)** vs. **effective state (running config/control plane)** vs. **observed behavior**; all three can diverge.
 
-## 16. Ứng phó sự cố khi nghi ngờ shared service bị lợi dụng
+## 16. Incident Response When Shared Service Abuse Is Suspected
 
-Nếu giám sát cho thấy một shared service có hành vi truy cập bất thường tới vùng nhạy cảm, xử lý theo kế hoạch ứng phó sự cố và mức tác động thực:
+If monitoring flags unusual sensitive-zone access from a shared service, respond according to incident plans and actual impact:
 
-1. **Xác nhận phạm vi:** service nào, danh tính nào, endpoint nào và thay đổi gì gần thời điểm bất thường? Phân biệt thay đổi hợp lệ với dấu hiệu bị lạm dụng.
-2. **Khoanh vùng đường ảnh hưởng:** sử dụng đồ thị route và quyền để liệt kê tài sản mà service có thể tác động; bao gồm cả management và identity plane.
-3. **Giảm thiểu theo quyền đã phê duyệt:** hạn chế role, token, kết nối outbound hay chức năng có rủi ro; tránh cắt toàn bộ DNS/IdP nếu chưa đánh giá hậu quả cho hệ thống khác.
-4. **Bảo toàn bằng chứng:** lưu audit log, CI job/deployment history, policy diff, session log và metadata luồng theo chính sách.
-5. **Khôi phục an toàn:** xoay vòng credential, rà soát cấp quyền, triển khai cấu hình đã kiểm chứng và kiểm tra đường dịch vụ hợp lệ.
-6. **Hậu kiểm:** xác định vì sao shared service có thể tác động ngoài dự kiến, cập nhật quyền, vùng tin cậy, cảnh báo và kiểm thử regression.
+1. **Confirm scope:** which service, identity, endpoint, and recent changes surround the anomaly? Distinguish valid changes from abuse indicators.
+2. **Map blast radius:** use route and permission graphs to list every asset the service can touch, including management and identity planes.
+3. **Contain under authorized procedures:** restrict risky roles, tokens, outbound links, or features; avoid cutting off all DNS/IdP before assessing wider outages.
+4. **Preserve evidence:** retain audit logs, CI job/deploy histories, policy diffs, session logs, and flow metadata per policy.
+5. **Recover safely:** rotate credentials, review entitlements, deploy verified configs, and test legitimate service paths.
+6. **Post-incident review:** determine how the shared service achieved unintended impact; tighten permissions, trust boundaries, alerts, and regression tests.
 
-Không nên suy luận “chỉ có một host bị ảnh hưởng” khi host đó là **bastion, IdP, CI/CD controller hoặc secrets service** phục vụ nhiều môi trường. Phạm vi điều tra phải dựa trên **quyền và kết nối có hiệu lực**, kể cả tác động có thể xảy ra qua các dịch vụ phía sau.
+Never assume "only one host was affected" when that host is a **bastion, IdP, CI/CD controller, or secrets service** serving multiple environments. Scope investigations by **effective privileges and connectivity**, including downstream services.
 
-## 17. Các chỉ số và tiêu chí chấp nhận thiết kế
+## 17. Metrics and Design Acceptance Criteria
 
-Một chương trình segmentation muốn bền vững nên đo cả **việc chặn đúng** lẫn **khả năng duy trì luồng hợp lệ**.
+A sustainable segmentation program measures both **accurate blocking** and **preserved legitimate flows**.
 
-| Chỉ số | Ý nghĩa | Cách sử dụng |
+| Metric | Meaning | How Used |
 |---|---|---|
-| **Cross-zone flow coverage** | tỷ lệ luồng xuyên vùng có owner, purpose và policy được phê duyệt | ưu tiên điều tra đường đi không rõ |
-| **Shared-service privilege scope** | số vùng/đích nhạy cảm và hành động mà mỗi danh tính của S được phép | tìm dịch vụ có blast radius rộng |
-| **Denied-path test pass rate** | tỷ lệ test đường cấm thực sự bị từ chối | kiểm tra hiệu lực segmentation |
-| **Allowed-path SLO** | kết nối/tác vụ hợp lệ vẫn đáp ứng thời gian và tỷ lệ thành công | tránh chặn nhầm và outage |
-| **Identity attribution coverage** | tỷ lệ thao tác có thể liên kết từ principal gốc tới service và đích | tăng khả năng điều tra |
-| **Cross-tier exception age** | tuổi và kỳ review của các allow ngoại lệ | giảm quyền tồn tại vô thời hạn |
-| **Policy drift detection time** | thời gian nhận biết route/role/policy mới lệch baseline | rút ngắn cửa sổ phơi lộ |
-| **Time to revoke shared privilege** | thời gian thu hồi quyền nhạy cảm sau khi hết nhu cầu | đánh giá quy trình IAM và network change |
+| **Cross-zone flow coverage** | % of cross-zone flows with owners, purposes, and approved policies | Prioritizes investigating undocumented paths |
+| **Shared-service privilege scope** | Count of sensitive zones/targets and actions permitted per S identity | Spots services with excessive blast radius |
+| **Denied-path test pass rate** | % of prohibited-path tests actually denied | Measures segmentation enforcement |
+| **Allowed-path SLO** | Legitimate connections/tasks meeting latency and success targets | Prevents false blocks and outages |
+| **Identity attribution coverage** | % of actions traceable from original principal through service to target | Improves investigation fidelity |
+| **Cross-tier exception age** | Age and review status of exception allows | Eliminates permanent temporary rules |
+| **Policy drift detection time** | Time to detect new routes/roles/policies diverging from baseline | Shrinks exposure windows |
+| **Time to revoke shared privilege** | Time to strip sensitive rights once no longer needed | Evaluates IAM and network change velocity |
 
-Không nên tối ưu chỉ số “số rule deny” đơn thuần. Một kiến trúc có ít rule nhưng quyền quản trị dùng chung quá rộng vẫn có nguy cơ cao; một kiến trúc có nhiều rule chi tiết nhưng không ai quản lý cũng dễ xuất hiện sai lệch.
+Do not optimize solely for "number of deny rules." Few rules with overly broad shared admin rights remain high risk; thousands of granular rules with no owners quickly drift out of sync.
 
-### Mẫu mô tả rủi ro ngắn
+### Short Risk Description Template
 
 ```text
 Asset:                Production payment service
 Trust boundary:       Development → Shared CI/CD → Production
-Entry point:          CI job được kích hoạt từ Dev
+Entry point:          CI job triggered from Dev
 Shared capability:    Build, publish artifact, deploy
-Risk hypothesis:      Job không được duyệt dùng deployment identity của Prod
+Risk hypothesis:      Unapproved job uses Prod deployment identity
 Required controls:    Runner/secret separation, protected promotion,
-                      scoped identity, approval và audit log
+                      scoped identity, approval, and audit log
 Verification:         Unauthorized job cannot deploy;
                       approved release works and is traceable
 Owner:                Platform + Application Security
 Residual risk:        Compromise of approved deployment principal
-Review trigger:       New runner, credential, repository hoặc deployment target
+Review trigger:       New runner, credential, repository, or deployment target
 ```
 
-## 18. Những ngộ nhận thường gặp
+## 18. Common Misconceptions
 
-1. **“Firewall chặn Dev→Prod nên không có đường từ Dev sang Prod.”** Có thể vẫn tồn tại đường **ứng dụng/danh tính** qua CI/CD, proxy, bastion hoặc message broker.
-2. **“Mọi shared service đều gây bypass.”** Chỉ khi chức năng, quyền hoặc cấu hình của service cho phép ảnh hưởng ngoài dự kiến. DNS resolver thông thường không tự chuyển tiếp phiên DB.
-3. **“Có route A→S→B tức A truy cập được B.”** Cần xét service có thực hiện thao tác cho A không và authorization có cho phép không.
-4. **“Có mTLS là đủ.”** mTLS xác thực kết nối và bảo vệ dữ liệu, nhưng quyền thao tác với tài nguyên còn phụ thuộc authorization.
-5. **“Chỉ cần chặn inbound ở vùng nhạy cảm.”** Nếu shared service ở vùng khác có egress rộng và identity có quyền lớn, vẫn phải xem đường đó.
-6. **“Namespace trong Kubernetes tự cô lập mọi pod.”** NetworkPolicy/CNI, RBAC, ingress và các thành phần dùng chung mới quyết định phần lớn hiệu lực.
-7. **“Private IP thì không thể truy cập từ vùng khác.”** VPN, peering, proxy, load balancer, hub, shared VPC hoặc control plane có thể tạo đường đến.
-8. **“Chỉ nhìn flow logs là đủ.”** Nhiều luồng qua proxy/runner hiện dưới IP của trung gian; cần log danh tính và hành động.
-9. **“Dịch vụ log là chỉ đọc nên không có rủi ro.”** Một số nền tảng còn có remote agent management, secret hoặc quyền cấu hình.
-10. **“Tách thêm subnet là đã hoàn thành.”** Phải kiểm tra **đường hiệu lực**, identity, chính sách dịch vụ và thử nghiệm theo use case.
+1. **"Firewalls block Dev→Prod, so no path exists from Dev to Prod."** **Application/identity paths** can still run via CI/CD, proxies, bastions, or message brokers.
+2. **"Every shared service causes a bypass."** Only when the service's capabilities, privileges, or configs permit unintended impact. Normal DNS resolvers do not forward DB sessions.
+3. **"Having route A→S→B means A can access B."** Check whether S performs actions on behalf of A and whether authorization allows it.
+4. **"mTLS is enough."** mTLS authenticates connections and protects payloads, yet resource operations still depend on authorization.
+5. **"Only inbound filtering on sensitive zones matters."** If a shared service elsewhere has wide egress and high-privilege identities, that path still matters.
+6. **"Kubernetes namespaces isolate all pods automatically."** NetworkPolicy/CNI, RBAC, ingress, and shared components dictate actual boundaries.
+7. **"Private IPs cannot be reached from other zones."** VPNs, peering, proxies, load balancers, hubs, shared VPCs, or the control plane can provide paths.
+8. **"Looking only at flow logs is enough."** Flows through proxies/runners show only intermediary IPs; identity and action logs are needed too.
+9. **"Logging services are read-only so they carry no risk."** Some platforms include remote agent management, secrets, or configuration privileges.
+10. **"Adding another subnet means we're done."** Verify **effective paths**, identities, service policies, and test real use cases.
 
-## 19. Tình huống thực hành tổng hợp
+## 19. Comprehensive Practice Scenario
 
-**Bối cảnh giả định:** doanh nghiệp có ba vùng: **Office/Dev**, **Shared Services** và **Production**. Firewall chặn Office/Dev kết nối trực tiếp vào subnet DB Production. Shared Services chứa DNS, IdP, một proxy và CI/CD. Đội kiểm toán phát hiện Dev có thể khởi động job trên CI/CD, trong khi cùng một hệ thống có quyền deploy tới Production.
+**Hypothetical scenario:** an enterprise has three zones: **Office/Dev**, **Shared Services**, and **Production**. Firewalls block Office/Dev from connecting directly to the Production DB subnet. Shared Services hosts DNS, IdP, a proxy, and CI/CD. Auditors discover Dev can trigger jobs on CI/CD while the same platform holds deployment rights into Production.
 
-### Bài toán
+### Problem
 
-Hãy đánh giá liệu đây là **rủi ro vượt segmentation** và thiết kế phương án giảm thiểu mà không ngăn quy trình phát hành hợp lệ.
+Assess whether this constitutes a **segmentation bypass risk** and design mitigations without breaking legitimate release workflows.
 
-**Bước 1 — Vẽ luồng và xác định quyền:** Dev có thể gửi loại job nào? Job chạy trên runner nào? Runner và deployment controller có thể đọc secret nào? Có quyền thay đổi workload, policy cloud hoặc DB Production không?
+**Step 1 — Map flows and identify privileges:** What kinds of jobs can Dev submit? Which runners execute them? Which secrets can runners and deployment controllers read? Do they hold rights to modify Production workloads, cloud policies, or DBs?
 
-**Bước 2 — Đặt giả thuyết:** một job không tin cậy có thể tiếp cận credential Production; hoặc một người dùng Dev có thể yêu cầu deploy mà thiếu phê duyệt. Không kết luận điều này đúng chỉ vì CI/CD có route đến Production.
+**Step 2 — Form hypotheses:** An untrusted job might reach Production credentials, or a Dev user might trigger a deployment lacking approval. Do not declare this exploited solely because CI/CD has a route to Production.
 
-**Bước 3 — Đánh giá hiệu lực hiện tại:** xem cấu hình pipeline, protected environments, permission theo repo/branch, IAM role, artifact registry và nhật ký triển khai. Đối chiếu với firewall/flow logs để xác định đường mạng.
+**Step 3 — Assess current enforcement:** Inspect pipeline configs, protected environments, per-repo/branch permissions, IAM roles, artifact registries, and deployment logs. Cross-check firewall/flow logs to confirm network paths.
 
-**Bước 4 — Đề xuất thay đổi:** tách runner/secret, chỉ deploy từ artifact được kiểm duyệt, giới hạn quyền dịch vụ theo môi trường, yêu cầu approval theo chính sách và kiểm soát egress tới đích Production.
+**Step 4 — Propose changes:** Separate runners/secrets, deploy only from vetted artifacts, scope service rights per environment, require policy approvals, and restrict egress toward Production targets.
 
-**Bước 5 — Xác minh bằng test được cấp phép:** một pipeline thử nghiệm không đủ điều kiện **không** thể deploy vào tài nguyên mẫu Production; một pipeline được duyệt có thể triển khai vào môi trường test và mọi bước đều được audit.
+**Step 5 — Verify with authorized tests:** An ineligible test pipeline **cannot** deploy to a sample Production asset; an approved pipeline deploys to the test target with every step audited.
 
-**Bước 6 — Duy trì:** đặt owner của luồng Dev→CI→Prod, ngày review và trigger khi thêm runner, đổi IAM role, tạo repository mới hoặc thêm deployment target.
+**Step 6 — Sustain:** Assign an owner for the Dev→CI→Prod flow, a review schedule, and triggers whenever runners are added, IAM roles change, repos are created, or deployment targets expand.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao **DNS query tới shared resolver** và **proxy HTTP forward tới internal API** có ý nghĩa khác nhau đối với segmentation?
-2. Nếu bastion chỉ chấp nhận MFA nhưng mọi tài khoản nội bộ đều có quyền truy cập Production, vấn đề nằm ở lớp nào?
-3. Một service account ở vùng Shared có quyền đọc secret ở cả Dev và Prod. Cần xem những yếu tố nào ngoài firewall?
-4. Với Kubernetes, vì sao xóa một allow NetworkPolicy chưa chắc làm ngừng một kết nối?
-5. Log firewall của Production chỉ hiện IP của proxy. Làm thế nào liên kết một request tới danh tính client gốc?
-6. Khi shared DNS/IdP bị sự cố, vì sao nhiều phân đoạn có thể cùng mất khả năng phục vụ dù không cho phép dữ liệu đi trực tiếp giữa chúng?
+1. Why do **DNS queries to a shared resolver** and **HTTP proxy forwarding to an internal API** carry different segmentation implications?
+2. If a bastion enforces MFA yet every internal account holds Production access, which layer has the flaw?
+3. A service account in Shared can read secrets in both Dev and Prod. What must be inspected beyond firewalls?
+4. In Kubernetes, why might deleting one allow NetworkPolicy fail to stop a connection?
+5. Production firewall logs show only the proxy IP. How do you tie a request back to the original client identity?
+6. When shared DNS/IdP fails, why can multiple isolated segments lose service simultaneously even without direct data paths between them?
 
-**Bài tập thiết kế:** lập bảng tối thiểu 5 dịch vụ dùng chung cho một hệ thống có mạng khách, Dev, QA và Production. Với mỗi dịch vụ, ghi **client nào được gọi, hành động được phép, quyền outbound, danh tính dùng khi gọi tiếp, trust boundary, điểm kiểm soát, log và phương án khôi phục**. Xác định hai luồng bắc cầu có nguy cơ cao nhất và đề xuất kiểm thử cho cả trường hợp **được phép** lẫn **bị từ chối**.
+**Design exercise:** build a table of at least 5 shared services for an environment with guest network, Dev, QA, and Production. For each service, record **allowed callers, permitted actions, outbound rights, downstream identity used, trust boundaries, enforcement points, logs, and recovery plans**. Identify the two highest-risk bridging flows and propose both **permitted** and **denied** test cases.
 
-## 20. Tổng kết
+## 20. Summary
 
-**Segmentation** giới hạn đường kết nối và phạm vi ảnh hưởng giữa các vùng. **Shared service** cung cấp chức năng cần thiết cho nhiều vùng, nhưng đồng thời có thể hình thành **đường trung gian của dữ liệu, thao tác quản trị hoặc quyền danh tính**. Một nguy cơ vượt segmentation thường xuất hiện khi dịch vụ trung gian có quyền rộng, xử lý yêu cầu từ vùng ít tin cậy mà không kiểm soát ủy quyền tương ứng, hoặc các chính sách route/firewall/IAM không được đánh giá cùng nhau.
+**Segmentation** limits connection paths and blast radius across zones. **Shared services** deliver essential capabilities to multiple zones, yet simultaneously can form **intermediary paths for data, administrative actions, or identity privileges**. Segmentation bypass risks typically appear when an intermediary holds broad rights, executes requests from low-trust zones without matching authorization, or route/firewall/IAM policies are evaluated in silos.
 
-Để bảo vệ hiệu quả, hãy phân tích **đồ thị luồng tin cậy**, xác định cả data plane, management plane và identity plane; giới hạn quyền của DNS, proxy, bastion, IdP, CI/CD, queue, monitoring, backup và dịch vụ cloud dùng chung; triển khai giám sát theo danh tính gốc và kiểm chứng cả **đường bị cấm** lẫn **luồng nghiệp vụ hợp lệ**. Đây là cách kết nối phân đoạn, firewall, VPN, xác thực kết nối, IDS/IPS và threat modeling thành một kiến trúc mạng an toàn có thể duy trì.
+To defend effectively, analyze **trust flow graphs** across data, management, and identity planes; scope privileges of shared DNS, proxies, bastions, IdPs, CI/CD, queues, monitoring, backups, and cloud services; deploy identity-aware monitoring; and verify both **prohibited paths** and **legitimate business flows**. This ties segmentation, firewalls, VPNs, connection authentication, IDS/IPS, and threat modeling into a sustainable network security architecture.
 
-**Tài liệu tham khảo để đào sâu:** NIST SP 800-207 (*Zero Trust Architecture*); NIST SP 800-41 Rev.1 (*Guidelines on Firewalls and Firewall Policy*); NIST SP 800-53 Rev.5 (đặc biệt SC-7 *Boundary Protection*, AC-6 *Least Privilege*); MITRE ATT&CK – *Lateral Movement* (TA0008); Kubernetes documentation – *Network Policies*; tài liệu chính thức về AWS VPC/Transit Gateway, Azure hub–spoke networking và Google Cloud Shared VPC.
+**Further Reading:** NIST SP 800-207 (*Zero Trust Architecture*); NIST SP 800-41 Rev.1 (*Guidelines on Firewalls and Firewall Policy*); NIST SP 800-53 Rev.5 (especially SC-7 *Boundary Protection*, AC-6 *Least Privilege*); MITRE ATT&CK – *Lateral Movement* (TA0008); Kubernetes documentation – *Network Policies*; official documentation on AWS VPC/Transit Gateway, Azure hub–spoke networking, and Google Cloud Shared VPC.

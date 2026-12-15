@@ -1,185 +1,185 @@
-# Human access vào key
+# Human access to keys
 
-Trong hệ thống quản lý khóa mật mã, con người cần vận hành, xử lý sự cố, phê duyệt thay đổi và kiểm tra bằng chứng kiểm toán. Tuy nhiên, quyền của một quản trị viên đối với hệ thống KMS/HSM có thể ảnh hưởng trực tiếp đến tính bí mật, toàn vẹn và khả năng truy cập của dữ liệu. Một người có quyền gọi thao tác giải mã có thể đọc được dữ liệu được bảo vệ; người có quyền ký có thể tạo chữ ký hợp lệ; người có quyền thay đổi chính sách có thể mở rộng quyền cho chính mình; người có quyền hủy khóa có thể làm dữ liệu không thể khôi phục.
+In a cryptographic key management system, humans need to operate, troubleshoot incidents, approve changes, and inspect audit evidence. However, an administrator's permissions over a KMS/HSM system can directly affect the confidentiality, integrity, and availability of data. Someone with permission to call a decrypt operation can read protected data; someone with permission to sign can produce valid signatures; someone with permission to modify policies can expand permissions for themselves; someone with permission to destroy keys can render data unrecoverable.
 
-Vì vậy, **human access vào key** cần được thiết kế như một tập hợp quyền có mục đích rõ ràng, gắn với danh tính cá nhân, thời hạn, quy trình phê duyệt và bằng chứng kiểm toán. Mục tiêu là để nhân sự thực hiện đúng nhiệm vụ mà không tạo ra quyền truy cập rộng, kéo dài hoặc khó truy vết.
+Therefore, **human access to keys** must be designed as a set of purpose-bound permissions tied to an individual identity, time limit, approval workflow, and audit evidence. The goal is to enable personnel to perform their exact duties without creating broad, persistent, or untraceable access.
 
-## 1. Human access vào key là gì?
+## 1. What is human access to keys?
 
-Human access là quyền mà một người dùng có danh tính trong tổ chức được cấp để xem thông tin, quản trị hoặc yêu cầu thực hiện thao tác liên quan đến khóa mật mã. Người đó có thể là kỹ sư nền tảng, quản trị viên bảo mật, người trực vận hành, chủ sở hữu ứng dụng, nhân viên tuân thủ hoặc người tham gia quy trình khôi phục.
+Human access is the permission granted to a user with an organizational identity to view information, administer, or request operations related to cryptographic keys. That person may be a platform engineer, security administrator, on-call operator, application owner, compliance officer, or participant in a recovery procedure.
 
-Cụm từ “truy cập key” dễ gây hiểu nhầm rằng người dùng phải đọc được byte của khóa. Trong hệ thống được thiết kế tốt, phần lớn công việc của con người chỉ cần quyền quản lý metadata hoặc gọi một thao tác được kiểm soát. Vật liệu khóa có thể được giữ bên trong KMS/HSM và không được xuất ra cho người vận hành.
+The phrase “key access” easily misleads people into thinking a user must be able to read the raw bytes of a key. In a well-designed system, most human tasks only require managing metadata or invoking a controlled operation. Key material can remain inside the KMS/HSM and never be exported to operators.
 
-Có thể chia human access thành các nhóm:
+Human access can be divided into the following categories:
 
-| Nhóm quyền | Ví dụ | Rủi ro chính |
+| Permission category | Examples | Primary risk |
 |---|---|---|
-| Xem metadata | Xem key ID, alias, thuật toán, trạng thái, phiên bản, ngày tạo | Lộ thông tin về kiến trúc, tài nguyên hoặc vòng đời |
-| Xem trạng thái vận hành | Xem lỗi, số lần gọi, thời điểm sử dụng, cấu hình rotation | Lộ dấu vết hoạt động hoặc dữ liệu vận hành nhạy cảm |
-| Gọi phép toán mật mã | Yêu cầu encrypt, decrypt, sign, verify, wrap hoặc unwrap | Có thể đọc dữ liệu, tạo chữ ký hoặc mở khóa vật liệu được bảo vệ |
-| Quản trị cấu hình | Tạo key, gắn alias, đặt policy, cấu hình rotation | Có thể thay đổi phạm vi sử dụng hoặc quyền truy cập |
-| Quản lý vòng đời | Enable, disable, schedule deletion, cancel deletion, rotate | Có thể làm gián đoạn dịch vụ hoặc mất khả năng giải mã |
-| Nhập hoặc xuất key material | Import key material, export key nếu thiết kế cho phép | Rủi ro lộ vật liệu khóa ở dạng có thể sử dụng |
-| Quản trị nền tảng | Quản lý HSM partition, cluster, backup hoặc quyền quản trị KMS | Có thể tác động đến nhiều key và nhiều workload |
-| Kiểm toán | Đọc audit log, policy history, approval record | Lộ thông tin vận hành; có thể bị lợi dụng nếu quyền sửa log đi kèm |
+| View metadata | View key ID, alias, algorithm, state, version, creation date | Disclosure of architectural, resource, or lifecycle information |
+| View operational status | View errors, call counts, usage timestamps, rotation configuration | Disclosure of activity traces or sensitive operational data |
+| Invoke cryptographic operations | Request encrypt, decrypt, sign, verify, wrap, or unwrap | May read data, forge signatures, or unlock protected material |
+| Configuration administration | Create keys, attach aliases, set policies, configure rotation | May alter usage scope or access permissions |
+| Lifecycle management | Enable, disable, schedule deletion, cancel deletion, rotate | May disrupt services or cause loss of decryption capability |
+| Import or export key material | Import key material, export keys if allowed by design | Risk of exposing key material in usable form |
+| Platform administration | Manage HSM partitions, clusters, backups, or KMS administrative permissions | May affect many keys and many workloads |
+| Auditing | Read audit logs, policy history, approval records | Disclosure of operational info; abusable if paired with log modification permissions |
 
-Những nhóm này không nên tự động được cấp cùng nhau. Ví dụ, người cần xem metadata không nhất thiết cần quyền decrypt; người cần vận hành rotation không nhất thiết cần quyền export key material; người kiểm toán cần đọc bằng chứng nhưng không nên có quyền sửa policy hoặc xóa log.
+These categories should not be automatically granted together. For example, someone who needs to view metadata does not necessarily need decrypt permission; someone operating rotation does not necessarily need permission to export key material; an auditor needs to read evidence but should not have permission to edit policies or delete logs.
 
-### Phân biệt quyền xem key, quyền dùng key và quyền quản lý key
+### Distinguishing viewing keys, using keys, and managing keys
 
-Ba quyền sau có tác động rất khác nhau:
+These three permissions have very different impacts:
 
-- **Xem key material**: đọc được dữ liệu khóa ở dạng có thể dùng trực tiếp. Đây là quyền đặc biệt nhạy cảm và thường nên bị cấm đối với người vận hành.
-- **Dùng key**: yêu cầu KMS/HSM thực hiện một phép toán bằng key. Người dùng có thể không nhìn thấy byte của khóa, nhưng kết quả thao tác vẫn có thể tiết lộ dữ liệu hoặc tạo ra hành động có giá trị.
-- **Quản lý key**: thay đổi cấu hình, policy, trạng thái hoặc vòng đời. Người có quyền này có thể gián tiếp cấp quyền sử dụng key cho bản thân hoặc người khác.
+- **Viewing key material**: reading key data in a directly usable form. This is especially sensitive and should generally be prohibited for operators.
+- **Using a key**: requesting the KMS/HSM to perform an operation with a key. The user may never see the key bytes, yet the operation result can still disclose data or produce high-value actions.
+- **Managing a key**: modifying configuration, policy, state, or lifecycle. Someone with this permission can indirectly grant key usage permissions to themselves or others.
 
-Một key không thể export vẫn có thể bị lạm dụng nếu policy cho phép một cá nhân gọi decrypt với dữ liệu tùy ý. Tương tự, private signing key nằm trong HSM vẫn có thể bị sử dụng để ký một thông điệp trái phép nếu người gọi có quyền sign quá rộng. Do đó, “không xuất được key” là một lớp bảo vệ quan trọng, nhưng chưa đủ để chứng minh quyền sử dụng key đã an toàn.
+A non-exportable key can still be abused if a policy allows an individual to call decrypt on arbitrary data. Similarly, a private signing key inside an HSM can still be used to sign an unauthorized message if the caller has overly broad sign permissions. Therefore, “non-exportable key” is an important layer of protection, but it is not sufficient by itself to prove that key usage permissions are safe.
 
-## 2. Xác định ranh giới truy cập trước khi cấp quyền
+## 2. Defining access boundaries before granting permissions
 
-Trước khi tạo role hoặc policy, cần xác định người dùng đang cần truy cập tới đối tượng nào và để thực hiện nhiệm vụ gì.
+Before creating a role or policy, determine which objects the user needs to access and to perform what task.
 
-Một yêu cầu truy cập nên chỉ rõ:
+An access request should specify:
 
-- Danh tính cá nhân và nhóm công việc của người yêu cầu.
-- Key hoặc tập key cụ thể, tốt nhất bằng định danh tài nguyên ổn định.
-- Môi trường và tenant liên quan, chẳng hạn development, staging hoặc production.
-- Thao tác cần thực hiện: xem metadata, encrypt, decrypt, sign, rotate, disable hay một hành động quản trị khác.
-- Mục đích nghiệp vụ hoặc mã sự cố/change ticket.
-- Thời hạn quyền truy cập.
-- Người phê duyệt và điều kiện giám sát.
-- Cách xác nhận hoàn thành và thu hồi quyền.
+- Individual identity and job function/team of the requester.
+- Specific key or set of keys, preferably using stable resource identifiers.
+- Relevant environment and tenant, such as development, staging, or production.
+- Required operation: view metadata, encrypt, decrypt, sign, rotate, disable, or another administrative action.
+- Business purpose or incident/change ticket ID.
+- Access duration.
+- Approver and monitoring conditions.
+- Method of confirming completion and revoking access.
 
-Không nên cấp quyền “toàn bộ key trong tài khoản” chỉ vì người dùng thuộc nhóm kỹ thuật. Phạm vi nên thu hẹp theo key, ứng dụng, tenant, môi trường, loại thao tác và thời gian.
+Do not grant access to “all keys in the account” merely because the user belongs to an engineering group. Scope should be narrowed by key, application, tenant, environment, operation type, and time.
 
-### Tách quyền truy cập theo mức tác động
+### Separating access permissions by impact level
 
-| Mức tác động | Ví dụ | Hướng kiểm soát |
+| Impact level | Examples | Control direction |
 |---|---|---|
-| Thấp | Xem metadata không nhạy cảm, xem trạng thái | Role đọc riêng, giới hạn theo môi trường và phạm vi |
-| Trung bình | Xem audit log, xem policy, cập nhật alias hoặc mô tả | Read-only hoặc quyền thay đổi metadata riêng; ghi audit |
-| Cao | Decrypt dữ liệu, sign, unwrap DEK, thay đổi policy | JIT, MFA mạnh, ticket, phê duyệt và giới hạn tài nguyên |
-| Rất cao | Export key material, thay đổi trust boundary, xóa key, quản trị HSM | Mặc định từ chối; dual control/quorum, phiên đặc quyền và kiểm soát độc lập |
+| Low | View non-sensitive metadata, view status | Dedicated read role, scoped by environment and scope |
+| Medium | View audit logs, view policies, update aliases or descriptions | Read-only or dedicated metadata-modification permissions; audit logged |
+| High | Decrypt data, sign, unwrap DEKs, modify policies | JIT, strong MFA, ticket, approval, and resource constraints |
+| Very high | Export key material, alter trust boundaries, delete keys, administer HSM | Deny by default; dual control/quorum, privileged session, and independent controls |
 
-Mức độ tác động phụ thuộc vào loại key và dữ liệu. Quyền decrypt một khóa dùng cho dữ liệu công khai có thể ít nhạy cảm hơn quyền decrypt khóa bảo vệ hồ sơ tài chính hoặc dữ liệu định danh. Quyền sign một khóa phát hành phần mềm hoặc CA có thể ảnh hưởng tới toàn bộ chuỗi tin cậy. Việc phân loại phải xét hậu quả khi quyền bị lạm dụng.
+The impact level depends on the type of key and the data. Permission to decrypt a key used for public data may be less sensitive than permission to decrypt a key protecting financial records or identity data. Permission to sign with a software release key or CA key can affect the entire trust chain. Classification must consider the consequences if the permission is abused.
 
-## 3. Danh tính con người và xác thực
+## 3. Human identity and authentication
 
-Mọi hành động quản trị key cần gắn với danh tính cá nhân có thể truy vết. Không dùng tài khoản dùng chung như `kms-admin` hoặc `hsm-operator` cho nhiều người, vì log sẽ không cho biết ai thực hiện hành động.
+Every key administration action must be tied to a traceable individual identity. Do not use shared accounts like `kms-admin` or `hsm-operator` for multiple people, because logs will not show who performed the action.
 
-### Dùng danh tính tập trung và quyền ngắn hạn
+### Using centralized identity and short-lived permissions
 
-Một mô hình phổ biến là liên kết KMS/HSM với hệ thống danh tính doanh nghiệp:
+A common model integrates the KMS/HSM with the enterprise identity system:
 
-1. Nhân sự đăng nhập qua Identity Provider (IdP) bằng tài khoản cá nhân.
-2. IdP xác minh danh tính và áp dụng chính sách xác thực.
-3. Người dùng nhận phiên hoặc credential ngắn hạn theo role được cấp.
-4. KMS/HSM kiểm tra principal, policy, phạm vi key và thao tác được yêu cầu.
-5. Hoạt động được ghi vào audit log với danh tính gốc và thông tin phiên.
+1. Personnel sign in via an Identity Provider (IdP) using an individual account.
+2. The IdP verifies identity and enforces authentication policies.
+3. The user receives a short-lived session or credential according to an assigned role.
+4. The KMS/HSM checks the principal, policy, key scope, and requested operation.
+5. Activity is recorded in the audit log with the original identity and session information.
 
-Liên kết danh tính giúp tổ chức áp dụng quy trình onboarding, thay đổi vị trí và offboarding tập trung. Credential ngắn hạn giảm nguy cơ khóa truy cập tĩnh bị sao chép và sử dụng sau khi nhân sự đã rời tổ chức.
+Identity federation enables the organization to apply centralized onboarding, role-change, and offboarding workflows. Short-lived credentials reduce the risk of static access keys being copied and used after personnel leave the organization.
 
-### MFA và thiết bị truy cập
+### MFA and access devices
 
-Với quyền có tác động cao, nên yêu cầu xác thực đa yếu tố (MFA), ưu tiên phương thức chống phishing như security key hoặc passkey theo chính sách tổ chức. MFA không thay thế authorization: xác thực mạnh chỉ chứng minh người dùng là ai, còn policy vẫn phải xác định người đó được phép làm gì.
+For high-impact permissions, require multi-factor authentication (MFA), preferring phishing-resistant methods such as security keys or passkeys per organizational policy. MFA does not replace authorization: strong authentication only proves who the user is, while policy still determines what that user is allowed to do.
 
-Đối với phiên đặc quyền, có thể yêu cầu thêm:
+For privileged sessions, additional requirements may include:
 
-- Thiết bị do tổ chức quản lý và có trạng thái bảo mật đạt yêu cầu.
-- Kết nối qua mạng quản trị hoặc môi trường truy cập đặc quyền.
-- Không lưu credential trong shell history, script, notebook hoặc tệp cấu hình.
-- Không cho phép chia sẻ session hoặc chuyển tiếp credential.
-- Ghi nhận nguồn truy cập, thời điểm, session ID và ticket liên quan.
+- Organization-managed devices meeting security posture requirements.
+- Connecting through an administrative network or privileged access environment.
+- Never storing credentials in shell history, scripts, notebooks, or configuration files.
+- Disallowing session sharing or credential forwarding.
+- Recording access source, timestamp, session ID, and linked ticket.
 
-### Vòng đời danh tính phải đồng bộ với vòng đời quyền key
+### Identity lifecycle must stay synchronized with key permission lifecycle
 
-Khi nhân sự chuyển nhóm, nghỉ việc hoặc thay đổi trách nhiệm, quyền truy cập key cần được cập nhật kịp thời. Không nên chỉ dựa vào việc xóa tài khoản trong một hệ thống nếu session hoặc credential tạm thời vẫn còn hiệu lực ở hệ thống khác.
+When personnel transfer teams, leave the company, or change responsibilities, key access permissions must be updated promptly. Do not rely solely on deleting an account in one system if temporary sessions or credentials remain valid in another system.
 
-Quy trình offboarding cần bao gồm thu hồi session, token, quyền JIT đang hoạt động, membership nhóm, quyền qua PAM và quyền trực tiếp trong KMS/HSM. Với các key nhạy cảm, cần rà soát cả quyền gián tiếp thông qua role, group, policy inheritance và tài khoản quản trị nền tảng.
+Offboarding workflows must include revoking active sessions, tokens, active JIT permissions, group memberships, PAM-mediated permissions, and direct KMS/HSM permissions. For sensitive keys, review indirect permissions via roles, groups, policy inheritance, and platform administrator accounts.
 
-## 4. Thiết kế role và phân tách nhiệm vụ
+## 4. Designing roles and separation of duties
 
-Role nên được định nghĩa theo nhiệm vụ thực tế, không theo chức danh chung chung. Một người có thể giữ nhiều vai trò trong môi trường thử nghiệm, nhưng môi trường production và các thao tác có tác động cao cần có sự phân tách rõ.
+Roles should be defined by actual duties, not generic job titles. One person might hold multiple roles in a test environment, but production environments and high-impact operations require clear separation.
 
-| Vai trò | Nhiệm vụ | Quyền nên có | Quyền nên tách riêng |
+| Role | Duties | Permissions to grant | Permissions to separate |
 |---|---|---|---|
-| Key owner | Chịu trách nhiệm nghiệp vụ về key và dữ liệu phụ thuộc | Xác nhận mục đích, phạm vi, thời hạn và yêu cầu thay đổi | Không mặc nhiên có quyền export hoặc destroy |
-| Key operator | Vận hành thao tác đã được phê duyệt | Xem trạng thái, thực hiện rotation hoặc thao tác vận hành trong phạm vi | Không tự phê duyệt yêu cầu của chính mình |
-| Security administrator | Quản lý policy và tiêu chuẩn bảo vệ | Đề xuất hoặc áp dụng policy theo quy trình | Không đồng thời kiểm soát toàn bộ approval và audit |
-| Application owner | Xác nhận ứng dụng cần quyền sử dụng key | Đề xuất quyền workload, xác nhận kiểm thử | Không tự cấp quyền decrypt tùy ý cho cá nhân |
-| Approver | Đánh giá lý do và tác động của yêu cầu | Phê duyệt hoặc từ chối yêu cầu | Không nhất thiết có quyền thực thi |
-| Auditor | Kiểm tra hoạt động và bằng chứng | Đọc log, policy history và approval record | Không sửa policy, không xóa audit |
-| HSM custodian | Quản lý vật lý hoặc thủ tục quản trị HSM | Tham gia ceremony theo quy trình | Không đơn phương kiểm soát mọi thành phần của ceremony |
+| Key owner | Accountable at the business level for the key and dependent data | Confirm purpose, scope, lifespan, and change requests | Should not implicitly have export or destroy permissions |
+| Key operator | Execute approved operations | View status, perform rotation, or operational tasks within scope | Must not self-approve their own requests |
+| Security administrator | Manage policies and protection standards | Propose or apply policies per workflow | Must not simultaneously control all approvals and audits |
+| Application owner | Confirm application requires key usage permissions | Propose workload permissions, verify testing | Must not arbitrarily grant decrypt permissions to individuals |
+| Approver | Evaluate rationale and impact of requests | Approve or reject requests | Does not necessarily hold execution permissions |
+| Auditor | Inspect activities and evidence | Read logs, policy history, and approval records | Must not modify policies or delete audits |
+| HSM custodian | Manage physical or procedural HSM administration | Participate in ceremonies per procedure | Must not unilaterally control all parts of a ceremony |
 
 ### Separation of duties
 
-Separation of duties (SoD) yêu cầu những hành động có xung đột lợi ích được chia cho các chủ thể khác nhau. Ví dụ, người tạo yêu cầu hủy key không nên tự phê duyệt và tự thực hiện việc hủy. Người thay đổi policy cấp quyền decrypt không nên là người duy nhất xác nhận thay đổi đó hợp lệ.
+Separation of duties (SoD) requires conflicting actions to be divided among different subjects. For example, the person requesting key destruction should not approve and execute the destruction themselves. Someone modifying a policy to grant decrypt access should not be the sole person confirming that change is valid.
 
-Có thể tách quy trình thành ba vai trò:
+A workflow can be separated into three roles:
 
-- Người yêu cầu nêu mục đích, phạm vi và tác động.
-- Người phê duyệt xác nhận yêu cầu hợp lệ và đúng thẩm quyền.
-- Người thực thi thực hiện thao tác đã được phê duyệt.
+- Requester states the purpose, scope, and impact.
+- Approver confirms the request is valid and properly authorized.
+- Executor carries out the approved operation.
 
-Trong nhóm nhỏ, không phải lúc nào cũng có đủ ba cá nhân khác nhau. Khi đó, tổ chức cần đánh giá rủi ro và dùng kiểm soát bù như phê duyệt độc lập từ on-call khác, giám sát phiên, cảnh báo tức thời và review sau hành động. Với thao tác hủy hoặc export key material, không nên hạ yêu cầu kiểm soát chỉ vì thiếu nhân sự.
+In small teams, three distinct individuals may not always be available. In that case, the organization must assess risk and apply compensating controls such as independent approval from another on-call engineer, session monitoring, real-time alerts, and post-action review. For operations that destroy or export key material, control requirements should not be lowered simply due to staffing constraints.
 
-### Không dùng một role “super-admin” cho công việc hằng ngày
+### Do not use a “super-admin” role for daily work
 
-Tài khoản có quyền quản trị tối cao thường là mục tiêu hấp dẫn. Nên giữ quyền này cho tình huống quản trị nền tảng thực sự cần thiết, bảo vệ bằng PAM, MFA mạnh, thời hạn ngắn, phê duyệt và ghi nhận phiên. Công việc thường ngày cần role hẹp hơn, ví dụ chỉ đọc metadata hoặc chỉ thực hiện rotation cho một nhóm key.
+Accounts with supreme administrative privileges are attractive targets. Reserve such permissions for genuinely necessary platform administration scenarios, protected by PAM, strong MFA, short lifetimes, approvals, and session recording. Daily work needs narrower roles, such as reading metadata only or performing rotation only for a specific group of keys.
 
-## 5. RBAC, ABAC và policy theo từng thao tác
+## 5. RBAC, ABAC, and per-operation policies
 
-RBAC (Role-Based Access Control) gán quyền theo role. ABAC (Attribute-Based Access Control) đánh giá thuộc tính của principal, tài nguyên, hành động và ngữ cảnh yêu cầu. Hệ thống thực tế có thể kết hợp hai cách.
+RBAC (Role-Based Access Control) assigns permissions by role. ABAC (Attribute-Based Access Control) evaluates attributes of the principal, resource, action, and request context. Real-world systems can combine both approaches.
 
-RBAC giúp quản lý quyền theo nhóm nhiệm vụ. ABAC giúp giới hạn sâu hơn theo thuộc tính như tenant, môi trường, loại key, mức phân loại dữ liệu, vị trí mạng hoặc ticket đã được xác thực.
+RBAC helps manage permissions by duty group. ABAC helps restrict further by attributes such as tenant, environment, key type, data classification level, network location, or verified ticket.
 
-Ví dụ, một role `production-key-operator` có thể được phép thực hiện rotation, nhưng chỉ khi:
+For example, a `production-key-operator` role might be permitted to perform rotation, but only when:
 
-- Key thuộc ứng dụng mà người đó chịu trách nhiệm.
-- Key có tag môi trường là production và service owner phù hợp.
-- Hành động nằm trong danh sách được cho phép.
-- Yêu cầu được thực hiện qua phiên đặc quyền đã xác thực.
-- Ticket thay đổi hợp lệ được đính kèm hoặc tham chiếu.
-- Thời hạn cấp quyền chưa hết.
+- The key belongs to an application the person is responsible for.
+- The key has tags indicating environment is production and service owner matches.
+- The action is on the allowlist.
+- The request is made via an authenticated privileged session.
+- A valid change ticket is attached or referenced.
+- The grant expiration has not elapsed.
 
-### Quyền nên được cấp theo từng API operation
+### Permissions should be granted per API operation
 
-Không nên dùng một quyền tổng quát kiểu “access key” nếu nền tảng cho phép phân tách thao tác. Có thể cần tách:
+Do not use a broad permission like “access key” if the platform allows separating operations. It may be necessary to separate:
 
-| Hành động | Ví dụ quyền | Lưu ý |
+| Action | Example permissions | Notes |
 |---|---|---|
-| Đọc metadata | Describe/GetMetadata/ListVersions | Không đồng nghĩa được đọc key material |
-| Xem policy | GetPolicy | Có thể lộ cấu trúc quyền và principal |
-| Thay đổi policy | PutPolicy/UpdateAccess | Rủi ro tự cấp quyền hoặc mở rộng phạm vi |
-| Mã hóa | Encrypt | Thường không tiết lộ plaintext, nhưng vẫn có chi phí và lạm dụng tài nguyên |
-| Giải mã | Decrypt | Có thể làm lộ dữ liệu nhạy cảm; cần giới hạn context và mục đích |
-| Ký | Sign | Có thể tạo chữ ký hợp lệ mang danh tính của tổ chức |
-| Xác minh | Verify | Thường ít nhạy cảm hơn sign nhưng cần giới hạn tài nguyên |
-| Wrap/unwrap | WrapKey/UnwrapKey | Unwrap có thể làm lộ DEK bản rõ |
-| Rotation | Rotate/UpdateVersion | Cần quản lý phụ thuộc dữ liệu cũ và phiên bản |
-| Disable/Enable | DisableKey/EnableKey | Có thể ảnh hưởng tính sẵn sàng hoặc khôi phục trạng thái |
-| Schedule deletion | ScheduleKeyDeletion | Có thể dẫn tới mất khả năng giải mã không thể đảo ngược |
-| Export/import | Export/ImportKeyMaterial | Rủi ro trực tiếp với vật liệu khóa |
+| Read metadata | Describe/GetMetadata/ListVersions | Does not mean reading key material |
+| View policy | GetPolicy | May reveal permission structure and principals |
+| Modify policy | PutPolicy/UpdateAccess | Risk of self-granting permissions or expanding scope |
+| Encrypt | Encrypt | Usually does not disclose plaintext, though still carries cost and resource abuse risks |
+| Decrypt | Decrypt | Can expose sensitive data; must restrict context and purpose |
+| Sign | Sign | Can generate valid signatures bearing the organization's identity |
+| Verify | Verify | Usually less sensitive than signing, but still requires resource limits |
+| Wrap/unwrap | WrapKey/UnwrapKey | Unwrap can expose plaintext DEKs |
+| Rotation | Rotate/UpdateVersion | Requires managing legacy data dependencies and versions |
+| Disable/Enable | DisableKey/EnableKey | Can affect availability or state restoration |
+| Schedule deletion | ScheduleKeyDeletion | Can lead to irreversible loss of decryption capability |
+| Export/import | Export/ImportKeyMaterial | Direct risk to key material |
 
-Tên API thực tế phụ thuộc nhà cung cấp. Bảng trên mô tả các nhóm thao tác, không phải cấu hình policy có thể sao chép nguyên xi.
+Actual API names depend on the provider. The table above describes operation categories, not a policy configuration to copy verbatim.
 
-### Giới hạn theo tài nguyên và ngữ cảnh
+### Restricting by resource and context
 
-Policy nên gắn với key cụ thể hoặc tập key có thuộc tính rõ ràng. Có thể áp dụng điều kiện theo:
+Policies should attach to specific keys or sets of keys with clear attributes. Conditions can be applied by:
 
-- Key ID hoặc key ARN/resource path.
-- Ứng dụng, tenant và môi trường.
-- Purpose hoặc key usage: encrypt, decrypt, sign, verify, wrap.
-- Encryption context hoặc thông tin ràng buộc dữ liệu.
-- Principal role và danh tính cá nhân.
-- Nguồn mạng, thiết bị hoặc session.
-- Ticket/change ID và thời hạn của quyền.
+- Key ID or key ARN/resource path.
+- Application, tenant, and environment.
+- Purpose or key usage: encrypt, decrypt, sign, verify, wrap.
+- Encryption context or data-binding metadata.
+- Principal role and individual identity.
+- Network source, device, or session.
+- Ticket/change ID and permission expiration.
 
-Encryption context trong các hệ thống hỗ trợ AEAD/KMS thường là dữ liệu bổ sung được xác thực cùng ciphertext. Nó không phải secret và không tự chứng minh người gọi có quyền. Policy có thể yêu cầu context chứa tenant hoặc resource phù hợp, nhưng ứng dụng phải tạo context theo quy tắc canonical và authorization vẫn phải xác minh principal được phép truy cập tenant/resource đó.
+Encryption context in systems supporting AEAD/KMS is typically additional data authenticated alongside ciphertext. It is not a secret and does not itself prove the caller is authorized. Policies can require the context to contain a matching tenant or resource, but the application must build the context according to canonical rules and authorization must still verify the principal is permitted to access that tenant/resource.
 
-### Mẫu policy khái niệm
+### Conceptual policy template
 
-Ví dụ dưới đây minh họa cách diễn đạt một yêu cầu kiểm soát. Đây không phải policy của một nhà cung cấp cụ thể:
+The example below illustrates how to express a control requirement. This is not a policy for a specific provider:
 
 ~~~json
 {
@@ -206,232 +206,231 @@ Ví dụ dưới đây minh họa cách diễn đạt một yêu cầu kiểm so
 }
 ~~~
 
-Một policy thực tế còn cần xác định deny behavior, cách kiểm tra ticket, cách xác minh approval, phạm vi session, điều kiện thu hồi và cách xử lý lỗi của hệ thống cấp quyền. Không nên tin vào một trường do client tự gửi nếu không có thành phần tin cậy xác minh nó.
+An actual policy also needs to specify deny behavior, how tickets are validated, how approvals are verified, session scope, revocation conditions, and error handling for the authorization system. Do not trust a field self-submitted by the client without a trusted component verifying it.
 
-## 6. Just-in-time access và Privileged Access Management
+## 6. Just-in-time access and Privileged Access Management
 
-Just-in-time (JIT) access cấp quyền khi có nhu cầu cụ thể và tự hết hạn sau khoảng thời gian được phê duyệt. Privileged Access Management (PAM) quản lý việc sử dụng tài khoản và phiên có đặc quyền, thường bao gồm cấp credential, kiểm soát session, ghi nhận hoạt động và thu hồi.
+Just-in-time (JIT) access grants permissions when a specific need arises and automatically expires after an approved duration. Privileged Access Management (PAM) governs the use of privileged accounts and sessions, typically including credential issuance, session control, activity recording, and revocation.
 
-JIT/PAM phù hợp với các thao tác như decrypt phục vụ điều tra, thay đổi policy, rotation khẩn cấp hoặc quản trị HSM. Nhân sự không cần giữ quyền production rộng trong suốt cả ngày nếu chỉ thực hiện một nhiệm vụ ngắn.
+JIT/PAM is well suited for operations such as decryption for investigation, policy modification, emergency rotation, or HSM administration. Personnel do not need to retain broad production permissions all day if they are only performing a short task.
 
-### Quy trình JIT đề xuất
+### Recommended JIT workflow
 
-1. **Tạo yêu cầu:** người dùng nêu key, thao tác, mục đích, ticket, phạm vi dữ liệu và thời lượng cần thiết.
-2. **Kiểm tra điều kiện:** hệ thống xác minh người yêu cầu còn thuộc nhóm được phép, thiết bị đạt chuẩn, MFA hợp lệ và ticket còn hiệu lực.
-3. **Phê duyệt:** approver độc lập xem xét tác động, phạm vi và phương án thay thế.
-4. **Cấp quyền ngắn hạn:** hệ thống tạo session hoặc policy grant có giới hạn tài nguyên, hành động và thời gian.
-5. **Thực hiện:** người dùng thao tác qua môi trường quản trị được kiểm soát; hoạt động được ghi lại.
-6. **Thu hồi tự động:** session hết hạn, grant bị thu hồi và credential tạm thời bị vô hiệu hóa.
-7. **Đối soát:** xác nhận kết quả, kiểm tra audit log và đóng ticket.
+1. **Create request:** the user specifies the key, operation, purpose, ticket, data scope, and required duration.
+2. **Verify conditions:** the system verifies the requester still belongs to the permitted group, device meets posture standards, MFA is valid, and the ticket is active.
+3. **Approve:** an independent approver reviews impact, scope, and alternatives.
+4. **Grant short-lived permission:** the system creates a session or policy grant restricted by resource, action, and time.
+5. **Execute:** the user operates through a controlled administrative environment; activities are recorded.
+6. **Automatic revocation:** the session expires, the grant is revoked, and temporary credentials are invalidated.
+7. **Reconcile:** verify outcomes, inspect audit logs, and close the ticket.
 
-Một phiên 30–60 phút có thể phù hợp với một số nhiệm vụ vận hành, nhưng thời lượng phải dựa trên công việc thực tế và chính sách tổ chức. Phiên không nên tự gia hạn vô hạn. Nếu cần thêm thời gian, người dùng phải cung cấp lý do và thực hiện lại bước phê duyệt tương ứng.
+A 30–60 minute session may suit certain operational tasks, but the duration must be based on actual work and organizational policy. Sessions should not renew indefinitely on their own. If more time is needed, the user must provide justification and repeat the corresponding approval step.
 
-### Vì sao JIT tốt hơn quyền thường trực?
+### Why is JIT better than standing privileges?
 
-Quyền thường trực tạo ra một cửa sổ dài để tài khoản bị chiếm dụng hoặc bị lạm dụng. JIT giới hạn thời gian mà quyền nhạy cảm tồn tại, đồng thời gắn quyền với một nhiệm vụ và một bằng chứng phê duyệt cụ thể.
+Standing privileges create a long window during which an account can be hijacked or abused. JIT limits how long sensitive permissions exist, while binding the permission to a specific task and approval record.
 
-JIT không tự động làm yêu cầu trở nên an toàn. Nếu approver không xem xét nội dung, nếu grant cấp quá rộng hoặc nếu session có thể được chia sẻ, hệ thống chỉ tự động hóa việc cấp quyền rộng. Vì vậy, JIT phải kết hợp least privilege, kiểm tra policy, giám sát và thu hồi thực sự.
+JIT does not automatically make a request safe. If approvers rubber-stamp requests without reviewing content, if grants are overly broad, or if sessions can be shared, the system merely automates granting excessive access. Therefore, JIT must be combined with least privilege, policy checks, monitoring, and real revocation.
 
-## 7. Dual control, quorum và key ceremony
+## 7. Dual control, quorum, and key ceremonies
 
-Với thao tác có thể gây hậu quả nghiêm trọng, một người không nên có khả năng tự mình hoàn tất toàn bộ quy trình. Dual control yêu cầu ít nhất hai cá nhân độc lập cùng tham gia hoặc xác nhận một hành động nhạy cảm. Quorum yêu cầu đủ số người có thẩm quyền trước khi hành động được thực hiện.
+For operations capable of causing severe consequences, a single person should not be able to complete the entire process alone. Dual control requires at least two independent individuals to participate in or confirm a sensitive action. Quorum requires a sufficient number of authorized individuals before an action is executed.
 
-Các trường hợp có thể cần dual control hoặc quorum:
+Cases that may require dual control or quorum:
 
-- Import hoặc export key material.
-- Khởi tạo, thay đổi hoặc phục hồi HSM security domain.
-- Thay đổi policy gốc hoặc trust boundary.
-- Hủy key quan trọng hoặc hủy key recovery.
-- Khôi phục bản backup chứa vật liệu khóa.
-- Thực hiện thao tác break-glass có ảnh hưởng lớn.
-- Thay đổi cơ chế quản lý root key hoặc key-encryption hierarchy.
+- Importing or exporting key material.
+- Initializing, modifying, or recovering an HSM security domain.
+- Modifying root policies or trust boundaries.
+- Destroying critical keys or destroying key recovery capabilities.
+- Restoring backups containing key material.
+- Executing high-impact break-glass operations.
+- Changing root key management mechanisms or key-encryption hierarchies.
 
-Không cần áp dụng quorum cho mọi thao tác đọc metadata hoặc mọi lần gọi encrypt thông thường. Mức kiểm soát phải tương xứng với tác động, tần suất và khả năng khôi phục.
+Quorum does not need to be applied to every metadata read or routine encrypt call. Control levels must be proportional to impact, frequency, and recoverability.
 
-### Dual control không phải chia sẻ mật khẩu
+### Dual control is not sharing passwords
 
-Hai người không nên cùng dùng một tài khoản hoặc trao đổi mật khẩu để tạo cảm giác có hai người tham gia. Mỗi người cần xác thực bằng danh tính riêng; hệ thống ghi nhận ai đã yêu cầu, ai đã phê duyệt và ai đã thực hiện.
+Two people should not share a single account or exchange passwords to simulate two-person participation. Each person must authenticate with their own individual identity; the system records who requested, who approved, and who executed.
 
-Trong HSM ceremony, split knowledge có thể chia một bí mật quản trị thành nhiều phần hoặc dùng cơ chế quorum theo thiết kế của sản phẩm. Người giữ từng phần không có đủ thông tin để tự mình tái tạo bí mật hoàn chỉnh. Cần phân biệt split knowledge với threshold cryptography: split knowledge là biện pháp quản trị/giữ bí mật; threshold cryptography phân tán việc tạo chữ ký hoặc phép toán mật mã giữa nhiều bên theo giao thức.
+In an HSM ceremony, split knowledge may divide an administrative secret into multiple shares or use a quorum mechanism per product design. Each share holder does not possess enough information to reconstruct the complete secret alone. Split knowledge must be distinguished from threshold cryptography: split knowledge is an administrative/secret-custody measure; threshold cryptography distributes signature generation or cryptographic computation across multiple parties according to a protocol.
 
-### Một ceremony cần có bằng chứng
+### A ceremony needs evidence
 
-Một key ceremony nên xác định trước:
+A key ceremony should define in advance:
 
-- Mục tiêu và phạm vi thao tác.
-- Danh sách người tham gia và vai trò.
-- Thiết bị, HSM partition hoặc key cụ thể.
-- Điều kiện xác thực và kiểm tra môi trường.
-- Thứ tự thao tác và điểm dừng nếu có sai lệch.
-- Cách ghi nhận approval, log và bằng chứng.
-- Cách xử lý khi một người tham gia mất kết nối hoặc từ chối.
-- Kết quả xác minh sau ceremony.
+- Objective and operational scope.
+- List of participants and roles.
+- Specific device, HSM partition, or key.
+- Authentication conditions and environment checks.
+- Sequence of operations and stop points if deviations occur.
+- How approvals, logs, and evidence are recorded.
+- How to handle a participant disconnecting or declining.
+- Post-ceremony verification results.
 
-Không ghi key material, PIN hoặc secret share vào biên bản. Biên bản nên lưu định danh tài nguyên, phiên bản, thời điểm, người tham gia, approval ID, kết quả và hash hoặc tham chiếu tới bằng chứng được bảo vệ.
+Do not record key material, PINs, or secret shares in ceremony minutes. Minutes should record resource identifiers, versions, timestamps, participants, approval IDs, outcomes, and hashes or references to protected evidence.
 
-## 8. Break-glass access cho tình huống khẩn cấp
+## 8. Break-glass access for emergency situations
 
-Break-glass là cơ chế truy cập đặc biệt để xử lý sự cố khi quy trình thông thường không thể đáp ứng kịp thời. Ví dụ, KMS policy bị cấu hình sai khiến dịch vụ thanh toán không thể decrypt dữ liệu, hoặc hệ thống danh tính chính gặp sự cố trong khi cần khôi phục key.
+Break-glass is a special access mechanism for handling incidents when standard workflows cannot respond in time. For example, a misconfigured KMS policy prevents the payment service from decrypting data, or the primary identity system fails when a key needs to be recovered.
 
-Break-glass không nên trở thành đường tắt cho công việc hằng ngày. Cơ chế này cần được chuẩn bị và kiểm thử trước khi sự cố xảy ra.
+Break-glass must not become a shortcut for everyday work. This mechanism must be prepared and tested before an incident occurs.
 
-Một thiết kế break-glass nên có:
+A break-glass design should have:
 
-- Danh tính riêng biệt, được bảo vệ bằng MFA mạnh và credential lưu giữ có kiểm soát.
-- Phạm vi quyền tối thiểu đủ để phục hồi.
-- Điều kiện kích hoạt rõ ràng và lý do khẩn cấp.
-- Phê duyệt độc lập nếu thời gian cho phép; nếu buộc phải hành động ngay, yêu cầu review hậu kiểm bắt buộc.
-- Session ngắn hạn, giới hạn tài nguyên và ghi nhận hoạt động.
-- Cảnh báo tức thời tới nhóm bảo mật và người chịu trách nhiệm.
-- Thu hồi hoặc xoay vòng credential sau khi sử dụng.
-- Bài kiểm thử định kỳ để xác minh đường khẩn cấp còn hoạt động.
+- Dedicated emergency identities, protected by strong MFA and controlled credential custody.
+- Minimum permission scope sufficient for recovery.
+- Clear activation criteria and emergency justification.
+- Independent approval if time permits; if immediate action is required, mandatory post-incident review.
+- Short-lived sessions, resource limits, and activity recording.
+- Immediate alerts to the security team and accountable owners.
+- Credential revocation or rotation after use.
+- Periodic drills to verify the emergency path still works.
 
-Break-glass không được bỏ qua mọi kiểm soát. Nếu phải giảm một bước phê duyệt để đáp ứng RTO, các kiểm soát khác như MFA, session recording, giới hạn hành động và hậu kiểm cần được tăng cường.
+Break-glass must not bypass all controls. If an approval step must be reduced to meet RTO, other controls such as MFA, session recording, action restrictions, and post-review must be strengthened.
 
-## 9. Audit, giám sát và rà soát quyền
+## 9. Auditing, monitoring, and access reviews
 
-Mọi hoạt động human access vào key cần để lại bằng chứng đủ để trả lời: ai đã làm gì, trên key nào, khi nào, từ đâu, vì lý do gì, theo approval nào và kết quả ra sao.
+Every human access activity on keys must leave enough evidence to answer: who did what, on which key, when, from where, for what reason, under which approval, and with what outcome.
 
-Một audit event hữu ích có thể gồm:
+A useful audit event may include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Principal ID | Xác định cá nhân hoặc danh tính được liên kết |
-| Session ID và source | Truy vết phiên và nguồn truy cập |
-| Key ID/version | Xác định tài nguyên cụ thể |
-| Operation | Biết thao tác metadata, decrypt, sign, policy update hay lifecycle |
-| Timestamp | Xây dựng thứ tự sự kiện |
-| Request/approval/ticket ID | Liên kết với lý do và phê duyệt |
-| Policy decision | Ghi nhận allow/deny và điều kiện liên quan |
-| Result/error code | Xác định thao tác thành công hay thất bại |
-| Context an toàn | Tenant, application, environment hoặc resource đã được xác thực |
+| Principal ID | Identify the individual or linked identity |
+| Session ID and source | Trace the session and access source |
+| Key ID/version | Identify the specific resource |
+| Operation | Know whether the action is metadata, decrypt, sign, policy update, or lifecycle |
+| Timestamp | Establish event ordering |
+| Request/approval/ticket ID | Link to justification and approval |
+| Policy decision | Record allow/deny and related conditions |
+| Result/error code | Determine whether the operation succeeded or failed |
+| Safe context | Authenticated tenant, application, environment, or resource |
 
-Không ghi key material, credential, plaintext, DEK bản rõ hoặc payload nhạy cảm vào audit log. Log cần được gửi tới hệ thống lưu trữ độc lập, có kiểm soát quyền sửa/xóa và có thời hạn lưu giữ phù hợp.
+Do not log key material, credentials, plaintext, plaintext DEKs, or sensitive payloads into audit logs. Logs must be shipped to an independent storage system with modification/deletion controls and an appropriate retention period.
 
-### Những tín hiệu cần cảnh báo
+### Signals to alert on
 
-- Một cá nhân gọi decrypt hoặc sign với tần suất bất thường.
-- Một principal lần đầu truy cập key thuộc hệ thống nhạy cảm.
-- Quyền policy thay đổi ngay trước khi có decrypt, export hoặc delete.
-- Người yêu cầu tự phê duyệt hoặc cố vượt qua SoD.
-- Nhiều lần truy cập bị từ chối trên nhiều key.
-- Phiên đặc quyền hoạt động ngoài khung thời gian hoặc từ nguồn bất thường.
-- Quyền JIT không tự hết hạn hoặc session còn tồn tại sau khi ticket đóng.
-- Một tài khoản nghỉ việc vẫn xuất hiện trong log.
-- Break-glass được sử dụng nhưng không có incident record hoặc hậu kiểm.
+- An individual calling decrypt or sign at an unusual frequency.
+- A principal accessing a key belonging to a sensitive system for the first time.
+- Policy permissions changing immediately prior to a decrypt, export, or delete.
+- A requester self-approving or attempting to bypass SoD.
+- Multiple denied access attempts across multiple keys.
+- Privileged sessions operating outside time windows or from unusual sources.
+- JIT permissions failing to auto-expire or sessions persisting after a ticket is closed.
+- A departed employee's account still appearing in logs.
+- Break-glass being used without an incident record or post-review.
 
-Cảnh báo cần được kết nối với quy trình xử lý. Một sự kiện bất thường không tự chứng minh hành vi xấu, nhưng cần có người chịu trách nhiệm phân loại và quyết định hành động.
+Alerts must be connected to an incident-handling workflow. An anomalous event does not automatically prove malicious behavior, but an assigned owner must triage it and decide on action.
 
-### Access review và recertification
+### Access review and recertification
 
-Quyền truy cập phải được rà soát định kỳ và khi có thay đổi tổ chức. Reviewer cần kiểm tra quyền đang tồn tại, người sở hữu, mục đích, lần sử dụng gần nhất, phạm vi tài nguyên và approval liên quan.
+Access permissions must be reviewed periodically and whenever organizational changes occur. Reviewers need to verify existing permissions, owners, purpose, last usage, resource scope, and associated approvals.
 
-Một quyền không được sử dụng trong thời gian dài nên được đánh giá để thu hồi. Không nên chỉ dựa vào “last used” vì một quyền recovery có thể hiếm khi được dùng nhưng vẫn cần thiết. Với quyền dự phòng, cần lưu owner, điều kiện kích hoạt và kết quả diễn tập.
+Permissions unused for an extended period should be evaluated for revocation. Do not rely solely on “last used” because a recovery permission may rarely be used yet remain necessary. For standby permissions, document the owner, activation criteria, and drill results.
 
-## 10. Quy trình vận hành từ yêu cầu đến thu hồi
+## 10. Operational workflow from request to revocation
 
-Sơ đồ sau mô tả một luồng human access điển hình:
+The following diagram illustrates a typical human access flow:
 
 ~~~mermaid
 flowchart TD
-    A[Nhân sự tạo yêu cầu] --> B[Kiểm tra danh tính và MFA]
-    B --> C{Yêu cầu hợp lệ?}
-    C -->|Không| D[Từ chối và ghi audit]
-    C -->|Có| E[Đánh giá key, action, scope và ticket]
-    E --> F[Approver độc lập]
-    F --> G{Được phê duyệt?}
-    G -->|Không| D
-    G -->|Có| H[Cấp JIT grant hoặc PAM session]
-    H --> I[Thực hiện thao tác trong phạm vi]
-    I --> J[Audit và giám sát]
-    J --> K[Thu hồi quyền khi hết hạn]
-    K --> L[Đối soát kết quả và đóng ticket]
+    A[Personnel creates request] --> B[Verify identity and MFA]
+    B --> C{Request valid?}
+    C -->|No| D[Deny and audit]
+    C -->|Yes| E[Evaluate key, action, scope, and ticket]
+    E --> F[Independent approver]
+    F --> G{Approved?}
+    G -->|No| D
+    G -->|Yes| H[Grant JIT grant or PAM session]
+    H --> I[Perform scoped operation]
+    I --> J[Audit and monitor]
+    J --> K[Revoke access upon expiration]
+    K --> L[Reconcile outcome and close ticket]
 ~~~
 
-### Ví dụ: kỹ sư cần decrypt một bản ghi production để điều tra
+### Example: engineer needs to decrypt a production record for investigation
 
-Giả sử nhóm vận hành cần kiểm tra một bản ghi thanh toán bị lỗi. Bản ghi được mã hóa bằng DEK, DEK được bọc bởi KEK trong KMS.
+Suppose the operations team needs to inspect a failed payment record. The record is encrypted with a DEK, and the DEK is wrapped by a KEK in KMS.
 
-Quy trình nên diễn ra như sau:
+The workflow should proceed as follows:
 
-1. Kỹ sư mở incident ticket, nêu ID bản ghi và lý do cần kiểm tra.
-2. Hệ thống xác minh kỹ sư thuộc nhóm on-call có trách nhiệm với dịch vụ thanh toán.
-3. Chủ sở hữu dữ liệu hoặc người phê duyệt độc lập xác nhận phạm vi điều tra.
-4. PAM cấp session ngắn hạn. Policy chỉ cho phép thao tác cần thiết với key và context gắn với bản ghi/tenant đã xác thực.
-5. Kỹ sư thực hiện qua công cụ quản trị có kiểm soát. Nếu có thể, dữ liệu được hiển thị qua giao diện an toàn và không được ghi vào terminal history, log hoặc tệp tạm không được bảo vệ.
-6. Audit ghi principal, key, operation, context, ticket, approval, thời gian và kết quả.
-7. Session tự hết hạn; quyền tạm thời được thu hồi.
-8. Incident reviewer xác nhận dữ liệu được truy cập đúng phạm vi và ticket được đóng.
+1. The engineer opens an incident ticket specifying the record ID and reason for inspection.
+2. The system verifies the engineer belongs to the on-call group responsible for the payment service.
+3. The data owner or an independent approver confirms the investigation scope.
+4. PAM grants a short-lived session. The policy permits only the required operation on the key and context tied to the authenticated record/tenant.
+5. The engineer operates through a controlled administrative tool. If possible, data is displayed through a secure interface and not written to terminal history, logs, or unprotected temporary files.
+6. Audits record principal, key, operation, context, ticket, approval, timestamp, and outcome.
+7. The session auto-expires; temporary permissions are revoked.
+8. The incident reviewer confirms data was accessed strictly within scope and the ticket is closed.
 
-Không nên cấp quyền decrypt toàn bộ key của hệ thống thanh toán chỉ để điều tra một bản ghi. Nếu nền tảng không thể giới hạn theo từng bản ghi, cần áp dụng biện pháp bù như môi trường điều tra biệt lập, dữ liệu đã giảm nhạy cảm, giám sát phiên và phê duyệt tăng cường.
+Do not grant decrypt permission for the entire payment system's keys just to investigate a single record. If the platform cannot restrict per record, apply compensating controls such as an isolated investigation environment, redacted data, session monitoring, and enhanced approvals.
 
-## 11. Xử lý khi nghi ngờ human access bị lạm dụng
+## 11. Handling suspected human access abuse
 
-Khi phát hiện tài khoản con người truy cập key bất thường, cần xử lý đồng thời danh tính, session, policy và tài nguyên bị ảnh hưởng.
+When anomalous key access by a human account is detected, handle identity, sessions, policies, and affected resources simultaneously.
 
-Một trình tự phản ứng có thể gồm:
+A response sequence may include:
 
-1. **Xác minh sự kiện:** đối chiếu principal, session, IP/device, ticket, approval và operation trong audit log.
-2. **Containment:** thu hồi session/token, tạm khóa tài khoản hoặc bỏ grant JIT nếu có căn cứ; ngăn tiếp tục gọi các thao tác nhạy cảm.
-3. **Bảo toàn bằng chứng:** giữ audit log, policy history, PAM recording và dấu vết thay đổi theo quy trình forensic.
-4. **Đánh giá tác động:** xác định key nào bị truy cập, operation nào đã được gọi, ciphertext hoặc dữ liệu nào có thể đã bị giải mã, chữ ký nào có thể đã được tạo.
-5. **Khôi phục kiểm soát:** sửa policy, thu hồi quyền gián tiếp, xoay credential danh tính và xem xét rotation/revocation key khi có dấu hiệu key material hoặc dữ liệu bảo vệ bị xâm phạm.
-6. **Hậu kiểm:** xác định nguyên nhân, kiểm tra phạm vi ảnh hưởng, cập nhật role/policy và bổ sung kiểm thử.
+1. **Verify event:** cross-check principal, session, IP/device, ticket, approval, and operation in audit logs.
+2. **Containment:** revoke sessions/tokens, temporarily suspend the account, or remove JIT grants if warranted; block further sensitive operations.
+3. **Preserve evidence:** retain audit logs, policy history, PAM recordings, and change traces per forensic procedures.
+4. **Assess impact:** determine which keys were accessed, which operations were invoked, which ciphertexts or data may have been decrypted, and which signatures may have been created.
+5. **Restore controls:** fix policies, revoke indirect permissions, rotate identity credentials, and consider key rotation/revocation if there are signs key material or protected data was compromised.
+6. **Post-incident review:** determine root cause, verify blast radius, update roles/policies, and add tests.
 
-Không phải mọi lần gọi decrypt trái quy trình đều đồng nghĩa key material đã bị lộ. Tuy nhiên, dữ liệu plaintext có thể đã bị truy cập và cần được đánh giá theo phạm vi tương ứng. Nếu private signing key chỉ được gọi sign mà không export, rủi ro vẫn có thể là chữ ký trái phép. Nếu người dùng chỉ xem metadata, tác động có thể chủ yếu là lộ thông tin cấu hình. Phân loại đúng operation giúp lựa chọn biện pháp ứng phó phù hợp.
+Not every out-of-process decrypt call means key material was exposed. However, plaintext data may have been accessed and must be evaluated within the corresponding scope. If a private signing key was only invoked for signing without export, the risk may still be unauthorized signatures. If the user only viewed metadata, the impact may primarily be configuration disclosure. Properly classifying the operation helps select the appropriate response measures.
 
-## 12. Những sai lầm thường gặp
+## 12. Common mistakes
 
-**Cấp quyền admin dài hạn cho cả đội kỹ thuật.** Một quyền quá rộng làm tăng tác động của tài khoản bị chiếm dụng và khiến khó xác định ai thực sự cần quyền. Hãy cấp role theo nhiệm vụ, key và thời hạn.
+**Granting long-term admin permissions to the entire engineering team.** Overly broad permissions increase the impact of a compromised account and make it hard to identify who genuinely needs access. Grant roles by duty, key, and duration.
 
-**Cho rằng non-exportable đồng nghĩa không thể lạm dụng.** Người có quyền decrypt hoặc sign vẫn có thể dùng key thông qua API. Cần giới hạn operation, context, dữ liệu và mục đích.
+**Assuming non-exportable means impossible to abuse.** Someone with decrypt or sign permission can still use the key through the API. Restrict operations, context, data, and purpose.
 
-**Dùng chung tài khoản quản trị.** Điều này phá vỡ khả năng quy trách nhiệm. Mỗi người cần danh tính riêng và session riêng.
+**Sharing administrative accounts.** This breaks accountability. Each person needs an individual identity and individual session.
 
-**Người yêu cầu tự phê duyệt.** Approval mất ý nghĩa nếu cùng một người kiểm soát cả yêu cầu lẫn quyết định. Cần SoD hoặc kiểm soát bù có bằng chứng.
+**Requesters self-approving.** Approval loses its meaning if the same person controls both the request and the decision. Require SoD or evidenced compensating controls.
 
-**Chỉ dựa vào MFA.** MFA xác minh danh tính nhưng không giới hạn key, operation hoặc dữ liệu mà người dùng được phép truy cập.
+**Relying solely on MFA.** MFA verifies identity, but does not restrict which keys, operations, or data a user is allowed to access.
 
-**Dùng quyền thường trực vì JIT bất tiện.** Quyền kéo dài làm tăng thời gian phơi nhiễm. Cần cải thiện quy trình JIT và tự động hóa việc cấp/thu hồi thay vì bỏ kiểm soát.
+**Using standing privileges because JIT is inconvenient.** Persistent permissions increase exposure duration. Improve JIT workflows and automate issuance/revocation instead of removing controls.
 
-**Để break-glass không được kiểm thử.** Một cơ chế khẩn cấp chưa từng diễn tập có thể thất bại đúng lúc cần thiết. Cần thử nghiệm có kiểm soát và hậu kiểm.
+**Leaving break-glass untested.** An emergency mechanism never rehearsed may fail precisely when needed. Conduct controlled drills and post-reviews.
 
-**Cho auditor quyền sửa log hoặc policy.** Người kiểm tra cần bằng chứng độc lập. Quyền đọc và quyền sửa phải được tách riêng.
+**Allowing auditors to modify logs or policies.** Auditors need independent evidence. Read permissions and modification permissions must be separated.
 
-**Không thu hồi quyền sau khi nhân sự đổi vai trò.** Membership cũ, session cũ và policy trực tiếp có thể tồn tại sau thay đổi nhân sự. Offboarding phải rà soát toàn bộ đường cấp quyền.
+**Failing to revoke permissions after personnel change roles.** Old memberships, old sessions, and direct policies can persist after staffing changes. Offboarding must review all permission paths.
 
-**Ghi plaintext hoặc key material vào log để tiện debug.** Log thường được sao chép và chia sẻ rộng. Chỉ ghi metadata và định danh cần thiết để truy vết.
+**Logging plaintext or key material for debugging convenience.** Logs are frequently copied and shared broadly. Log only metadata and identifiers needed for traceability.
 
-## 13. Checklist thiết kế human access vào key
+## 13. Human access to keys design checklist
 
-Khi đưa một hệ thống KMS/HSM vào production, có thể rà soát các điểm sau:
+When bringing a KMS/HSM system into production, review the following points:
 
-- [ ] Mỗi người dùng quản trị có danh tính cá nhân, không dùng tài khoản chung.
-- [ ] Workforce identity được liên kết với IdP và quy trình onboarding/offboarding.
-- [ ] MFA mạnh được yêu cầu cho quyền nhạy cảm.
-- [ ] Role được thiết kế theo nhiệm vụ và least privilege.
-- [ ] Quyền xem metadata, gọi phép toán, quản trị policy và truy cập key material được tách riêng.
-- [ ] Decrypt, sign, unwrap và export được đánh giá theo tác động dữ liệu.
-- [ ] Quyền được giới hạn theo key, tenant, ứng dụng, môi trường và purpose.
-- [ ] Policy kiểm tra principal, resource, action và context đã xác thực.
-- [ ] Quyền production nhạy cảm được cấp JIT/PAM và tự hết hạn.
-- [ ] Yêu cầu có ticket, mục đích, thời lượng và người chịu trách nhiệm.
-- [ ] Người yêu cầu và người phê duyệt được tách theo SoD.
-- [ ] Dual control hoặc quorum được áp dụng cho thao tác có tác động rất cao.
-- [ ] Break-glass có điều kiện kích hoạt, giám sát, thu hồi và hậu kiểm.
-- [ ] Audit log ghi principal, session, key, operation, approval, kết quả và timestamp.
-- [ ] Log được bảo vệ độc lập; người vận hành key không thể tự xóa bằng chứng.
-- [ ] Có cảnh báo cho hành vi bất thường và thay đổi policy nhạy cảm.
-- [ ] Quyền được recertify định kỳ và khi thay đổi vai trò.
-- [ ] Có quy trình xử lý khi nghi ngờ tài khoản hoặc quyền key bị lạm dụng.
-- [ ] Không ghi credential, plaintext hoặc key material vào log và ticket.
-- [ ] Đường JIT, PAM, break-glass và thu hồi quyền được diễn tập định kỳ.
+- [ ] Every administrative user has an individual identity; no shared accounts are used.
+- [ ] Workforce identities are integrated with the IdP and onboarding/offboarding processes.
+- [ ] Strong MFA is required for sensitive permissions.
+- [ ] Roles are designed around duties and least privilege.
+- [ ] Permissions to view metadata, invoke cryptographic operations, administer policies, and access key material are separated.
+- [ ] Decrypt, sign, unwrap, and export are evaluated by data impact.
+- [ ] Permissions are restricted by key, tenant, application, environment, and purpose.
+- [ ] Policies verify authenticated principal, resource, action, and context.
+- [ ] Sensitive production permissions are granted via JIT/PAM and auto-expire.
+- [ ] Requests have tickets, purpose, duration, and accountable owners.
+- [ ] Requesters and approvers are separated under SoD.
+- [ ] Dual control or quorum is applied to very high-impact operations.
+- [ ] Break-glass has activation criteria, monitoring, revocation, and post-review.
+- [ ] Audit logs record principal, session, key, operation, approval, outcome, and timestamp.
+- [ ] Logs are protected independently; key operators cannot delete their own evidence.
+- [ ] Alerts exist for anomalous behavior and sensitive policy changes.
+- [ ] Permissions are recertified periodically and upon role changes.
+- [ ] Procedures exist for handling suspected account or key permission abuse.
+- [ ] Credentials, plaintext, and key material are never written to logs or tickets.
+- [ ] JIT, PAM, break-glass, and permission revocation paths are rehearsed periodically.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Human access vào key là quyền của con người đối với metadata, phép toán mật mã, policy và vòng đời khóa. Mỗi nhóm quyền có tác động khác nhau: xem metadata có thể tiết lộ thông tin vận hành; decrypt có thể làm lộ dữ liệu; sign có thể tạo hành động mang danh tính của tổ chức; thay đổi policy có thể mở rộng quyền; hủy key có thể làm mất khả năng giải mã.
+Human access to keys encompasses human permissions over metadata, cryptographic operations, policies, and key lifecycle. Each permission category carries different impacts: viewing metadata can disclose operational details; decrypting can expose data; signing can create actions bearing the organization's identity; changing policies can expand permissions; destroying keys can eliminate decryption capability.
 
-Một mô hình an toàn bắt đầu từ danh tính cá nhân, least privilege và phân tách quyền theo từng thao tác. Quyền production nên được cấp đúng lúc, đúng key, đúng mục đích và tự hết hạn. Với thao tác có tác động cao, cần phê duyệt độc lập, dual control hoặc quorum. Audit độc lập, access review, break-glass được kiểm thử và quy trình ứng phó sự cố giúp tổ chức duy trì khả năng kiểm soát trong suốt vòng đời của key.
+A secure model starts with individual identities, least privilege, and per-operation permission separation. Production permissions should be granted just in time, for the exact key and purpose, and auto-expire. For high-impact operations, require independent approval, dual control, or quorum. Independent auditing, access reviews, tested break-glass mechanisms, and incident response processes help organizations maintain control throughout a key's lifecycle.
 
-Con người vẫn cần tham gia vận hành hệ thống mật mã, nhưng quyền của họ phải được thiết kế để mỗi hành động có phạm vi, lý do, thời hạn và bằng chứng rõ ràng. Khi KMS/HSM thực hiện phép toán trong ranh giới bảo vệ và hệ thống danh tính quản lý quyền ngắn hạn theo nhiệm vụ, tổ chức có thể vận hành key hiệu quả mà giảm nguy cơ lộ dữ liệu, lạm dụng chữ ký và phá hủy khả năng khôi phục.
-
+Humans still need to participate in operating cryptographic systems, yet their permissions must be designed so every action has clear scope, justification, duration, and evidence. When the KMS/HSM executes operations within a protected boundary and the identity system manages short-lived task-based permissions, organizations can operate keys effectively while reducing the risks of data exposure, signature abuse, and destruction of recoverability.

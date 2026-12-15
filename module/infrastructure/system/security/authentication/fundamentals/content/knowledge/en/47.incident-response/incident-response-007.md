@@ -1,72 +1,72 @@
-# Thu hồi credential sự cố — Ngăn credential bị lộ tiếp tục được sử dụng
+# Incident credential revocation — Stopping exposed credentials from continuing to be used
 
-Một nhân viên báo rằng laptop có thể đã bị malware đánh cắp cookie phiên và refresh token. Cùng lúc, hệ thống ghi nhận refresh token cũ được dùng lại từ một thiết bị khác, rồi xuất hiện một lần đăng nhập thành công. Đội vận hành cần ngăn kẻ tấn công tiếp tục truy cập, nhưng tài khoản còn nhiều credential: password, passkey, TOTP, recovery code, session cookie, access token, refresh token và certificate dùng cho API nội bộ. Chỉ đổi mật khẩu có thể không thu hồi các phiên đã cấp; chỉ revoke refresh token có thể không làm JWT access token tự mất hiệu lực; chỉ khóa tài khoản có thể không chặn workload credential đã bị sao chép.
+An employee reports that their laptop may have had session cookies and refresh tokens stolen by malware. Simultaneously, the system detects an old refresh token being reused from another device, followed by a successful login. Operations needs to stop the attacker from continuing access, yet the account holds many credentials: password, passkeys, TOTP, recovery codes, session cookies, access tokens, refresh tokens, and a certificate used for an internal API. Changing only the password may fail to revoke issued sessions; revoking only the refresh token may not invalidate JWT access tokens; locking only the account may not block a copied workload credential.
 
-**Thu hồi credential sự cố (incident credential revocation)** là quá trình vô hiệu hóa có kiểm soát các credential, token, phiên và quyền liên quan sau khi có dấu hiệu hoặc bằng chứng compromise. Mục tiêu là chặn khả năng tiếp tục xác thực/ủy quyền của attacker, giới hạn blast radius, giữ bằng chứng điều tra và khôi phục quyền truy cập cho chủ thể hợp lệ. Thu hồi cần theo loại credential, phạm vi ảnh hưởng và khả năng lan truyền trạng thái giữa các hệ thống; một thao tác revoke ở một thành phần không có nghĩa mọi resource server đã ngừng chấp nhận credential đó.
+**Incident credential revocation** is the controlled invalidation of related credentials, tokens, sessions, and permissions following indicators or evidence of compromise. The goal is to block the attacker's ability to continue authenticating or authorizing, limit blast radius, preserve investigative evidence, and restore access for the rightful owner. Revocation must align with credential type, blast radius, and state propagation across systems; a revoke action in one component does not mean every resource server has stopped accepting that credential.
 
-Bài học thuộc chương **Incident response** của học phần **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Nội dung kết nối thu hồi credential với credential, mật khẩu, MFA, passkey, chứng chỉ, token, phiên, liên kết danh tính và khôi phục tài khoản. Người học sẽ biết mô hình hóa ranh giới tin cậy, phòng chống phishing, replay và lạm dụng đăng nhập; đồng thời thiết kế quy trình containment, rotation, revocation, verification và recovery có thể kiểm chứng.
+This lesson belongs to the **Incident response** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module. It connects credential revocation with credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery. Learners will know how to model trust boundaries and defend against phishing, replay, and login abuse; while designing verifiable containment, rotation, revocation, verification, and recovery workflows.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt disable, revoke, expire, rotate, replace, unlink và delete credential.
-- Xác định trigger và phạm vi cần thu hồi trong một authentication incident.
-- Lập inventory liên kết principal, credential, session, token family, device, workload và downstream resource.
-- Chọn thứ tự containment phù hợp để ngăn attacker tiếp tục truy cập mà không phá hủy bằng chứng.
-- Thu hồi password, MFA factor, passkey, recovery code, certificate, API key, access/refresh token và session.
-- Giải thích giới hạn thu hồi JWT tự xác minh và thiết kế denylist, introspection, session epoch hoặc TTL phù hợp.
-- Xử lý revocation propagation trong hệ thống phân tán, cache, replica, gateway và service mesh.
-- Phối hợp revoke với rotation, re-enrollment, account recovery và thông báo người dùng.
-- Thiết kế rollback/contingency khi revoke nhầm credential của workload hoặc tài khoản sản xuất.
-- Xác minh credential cũ thực sự bị từ chối ở mọi validator liên quan.
-- Viết runbook, audit evidence và tiêu chí kiểm thử cho incident credential revocation.
+- Distinguish disabling, revoking, expiring, rotating, replacing, unlinking, and deleting credentials.
+- Identify triggers and revocation scope in an authentication incident.
+- Build an inventory linking principals, credentials, sessions, token families, devices, workloads, and downstream resources.
+- Choose a containment order that stops continued attacker access without destroying evidence.
+- Revoke passwords, MFA factors, passkeys, recovery codes, certificates, API keys, access/refresh tokens, and sessions.
+- Explain revocation limitations of self-validated JWTs and design appropriate denylists, introspection, session epochs, or TTLs.
+- Handle revocation propagation across distributed systems, caches, replicas, gateways, and service meshes.
+- Coordinate revocation with rotation, re-enrollment, account recovery, and user notifications.
+- Design rollback/contingency plans when a production workload or account credential is revoked by mistake.
+- Verify old credentials are truly rejected across all relevant validators.
+- Write runbooks, audit evidence, and test criteria for incident credential revocation.
 
-## 2. Thu hồi credential là gì và không phải là gì?
+## 2. What Credential Revocation Is and Is Not
 
-Credential là bằng chứng được dùng để xác thực hoặc tiếp tục quyền truy cập: password, passkey/private key, TOTP secret, recovery code, client certificate, API key, client secret, access token, refresh token hoặc session cookie. Khi credential bị lộ, attacker có thể sử dụng nó cho đến khi credential hết hiệu lực hoặc mọi điểm chấp nhận đã ngừng tin cậy nó.
+A credential is proof used to authenticate or continue access: password, passkey/private key, TOTP secret, recovery code, client certificate, API key, client secret, access token, refresh token, or session cookie. When a credential is exposed, an attacker can use it until it expires or every acceptance point stops trusting it.
 
-Các thao tác thường bị nhầm lẫn:
+Commonly confused operations:
 
-| Thao tác | Ý nghĩa | Ví dụ |
+| Operation | Meaning | Example |
 | --- | --- | --- |
-| Disable | Tạm ngăn credential/principal được dùng theo policy; có thể bật lại | Tạm khóa account đang điều tra |
-| Revoke | Đánh dấu credential/grant/session không còn được chấp nhận | Revoke refresh token family |
-| Expire | Credential tự hết hiệu lực theo thời gian đã định | Access token hết hạn |
-| Rotate | Thay credential hiện tại bằng credential mới | Phát API key mới và retire key cũ |
-| Replace/re-enroll | Đăng ký credential mới sau khi loại bỏ credential cũ | Xóa passkey bị nghi lộ rồi thêm passkey mới |
-| Unlink | Gỡ quan hệ giữa external identity/device và account | Unlink IdP account không còn tin cậy |
-| Delete/destroy | Xóa dữ liệu/khóa theo policy và retention | Hủy private key không còn cần |
+| Disable | Temporarily prevent a credential/principal from being used per policy; reversible | Temporarily lock an account under investigation |
+| Revoke | Mark a credential/grant/session as no longer accepted | Revoke a refresh token family |
+| Expire | Credential naturally becomes invalid at a set time | Access token reaches expiry |
+| Rotate | Replace an existing credential with a new one | Issue a new API key and retire the old key |
+| Replace/re-enroll | Register a new credential after removing the old one | Remove a suspected exposed passkey, then add a new passkey |
+| Unlink | Remove the relationship between an external identity/device and an account | Unlink an untrusted IdP account |
+| Delete/destroy | Delete data/keys per policy and retention | Destroy an unneeded private key |
 
-Revoke không đồng nghĩa xóa ngay bản ghi. Giữ tombstone hoặc trạng thái revoked có thể cần thiết để validator từ chối credential cũ, audit truy vết và ngăn credential được nhập lại từ backup. Disable account cũng không tự động revoke mọi token, certificate hoặc API key đã phát hành cho account/workload.
+Revoking is not the same as immediately deleting a record. Retaining a tombstone or revoked state may be necessary so validators reject old credentials, audits preserve traceability, and credentials cannot be re-imported from backups. Disabling an account also does not automatically revoke every token, certificate, or API key issued to that account or workload.
 
-### 2.1. Revoke khác rotate
+### 2.1. Revoke vs. Rotate
 
-Rotation tạo credential mới và chuyển hệ thống sang dùng nó. Revocation làm credential cũ mất quyền. Trong incident, thường phải làm cả hai: revoke credential bị lộ, sau đó cấp credential thay thế qua một quy trình đã xác minh. Nếu chỉ rotate mà không revoke bản cũ, attacker vẫn có thể tiếp tục sử dụng nó trong thời gian overlap.
+Rotation creates a new credential and transitions the system to it. Revocation strips the old credential's privileges. During an incident, both are usually required: revoke the exposed credential, then issue a replacement through a verified process. Rotating without revoking the old version allows the attacker to keep using it during any overlap window.
 
-### 2.2. Revoke khác logout
+### 2.2. Revoke vs. Logout
 
-Logout thường kết thúc một session phía client/server theo flow thông thường. Incident revocation cần xử lý mọi session, refresh family, token, device và credential liên quan; đồng thời xác minh trạng thái đã lan tới resource server. Xóa cookie trên browser của người dùng không làm cookie đã bị sao chép mất hiệu lực.
+Logout normally ends a single client/server session via standard flow. Incident revocation must handle all related sessions, refresh families, tokens, devices, and credentials, while verifying the state has propagated to resource servers. Clearing cookies in a user's browser does not invalidate a copied cookie.
 
-## 3. Khi nào cần thu hồi credential?
+## 3. When Is Credential Revocation Needed?
 
-Trigger có thể là:
+Triggers may include:
 
-- Người dùng báo mất thiết bị, nghi bị malware hoặc lộ mật khẩu.
-- Phát hiện phishing, credential stuffing thành công hoặc account takeover.
-- Refresh token reuse hoặc session hijacking được xác nhận.
-- Private key, certificate, API key hoặc client secret bị đưa lên repository/log.
-- Nhân viên nghỉ việc, vendor kết thúc hợp đồng hoặc workload bị decommission.
-- Identity provider, KMS/HSM, secret manager hoặc signing key bị compromise.
-- MFA/passkey/recovery method bị thay đổi ngoài ý muốn.
-- Phát hiện quyền truy cập trái phép hoặc policy violation từ credential cụ thể.
-- Credential vượt quá thời hạn, không còn owner hoặc không đáp ứng baseline.
+- User reports a lost device, suspected malware, or password leak.
+- Phishing, successful credential stuffing, or account takeover is detected.
+- Refresh token reuse or session hijacking is confirmed.
+- Private key, certificate, API key, or client secret is pushed to a repository or log.
+- Employee departure, vendor contract termination, or workload decommissioning.
+- Identity provider, KMS/HSM, secret manager, or signing key is compromised.
+- MFA/passkey/recovery method is modified unexpectedly.
+- Unauthorized access or policy violation is detected from a specific credential.
+- Credential exceeds lifetime, lacks an owner, or fails baseline requirements.
 
-Không phải mọi anomaly đều yêu cầu revoke toàn bộ account. Hãy đánh giá confidence, loại credential, quyền của principal, bằng chứng sử dụng trái phép và blast radius. Với credential có bằng chứng bị đánh cắp hoặc khóa ký bị lộ, containment cần nhanh và rộng tương xứng.
+Not every anomaly demands revoking an entire account. Evaluate confidence, credential type, principal privileges, evidence of unauthorized use, and blast radius. When there is evidence of credential theft or signing-key exposure, containment must be proportionally fast and broad.
 
-## 4. Mô hình phạm vi: từ principal tới mọi nơi chấp nhận credential
+## 4. Scope Model: From Principal to Every Credential Acceptance Point
 
-Một principal có thể có nhiều credential và một credential có thể cấp quyền tới nhiều resource. Trước khi revoke, cần xác định quan hệ:
+One principal may hold many credentials, and one credential may grant access to many resources. Before revoking, map the relationships:
 
 ~~~mermaid
 flowchart TD
@@ -84,196 +84,196 @@ flowchart TD
     F --> IDP[Identity providers]
 ~~~
 
-### 4.1. Những câu hỏi phải trả lời
+### 4.1. Questions to Answer
 
-- Principal nào bị ảnh hưởng: một user, nhóm user, service account, tenant hay toàn tổ chức?
-- Credential cụ thể nào bị lộ và có thể đã được copy ở đâu?
-- Credential có thể tạo credential khác không, ví dụ refresh token hoặc signing key?
-- Token/session nào đã được cấp từ credential đó?
-- Những resource server, API gateway, service mesh hoặc ứng dụng nào chấp nhận nó?
-- Có external identity, delegated grant, workload role hoặc recovery channel nào liên quan?
-- Credential có được cache trong browser, mobile device, CI/CD, container image, backup hoặc replica không?
-- Có credential dùng chung giữa nhiều principal không? Nếu có, phạm vi revoke có thể lớn hơn dự kiến.
+- Which principal is affected: a single user, a user group, a service account, a tenant, or the whole organization?
+- Which specific credential was exposed, and where might it have been copied?
+- Can the credential mint other credentials, such as a refresh token or signing key?
+- Which tokens/sessions were issued from that credential?
+- Which resource servers, API gateways, service meshes, or applications accept it?
+- Are any external identities, delegated grants, workload roles, or recovery channels involved?
+- Could the credential be cached in browsers, mobile devices, CI/CD, container images, backups, or replicas?
+- Is the credential shared among multiple principals? If so, revocation scope may be larger than expected.
 
-### 4.2. Inventory phải đủ tin cậy
+### 4.2. Inventory Must Be Trustworthy
 
-Inventory nên lấy từ identity provider, credential registry, session store, certificate authority, secret manager, API gateway và service owner. Một spreadsheet cũ hoặc danh sách do người dùng tự khai có thể bỏ sót credential orphaned. Nếu không biết một credential đã được phát hành ở đâu, không thể khẳng định incident đã được containment đầy đủ.
+Inventories should come from the identity provider, credential registry, session store, certificate authority, secret manager, API gateway, and service owners. An outdated spreadsheet or user self-report may miss orphaned credentials. If you do not know where a credential was issued, you cannot confirm full incident containment.
 
-## 5. Quy trình xử lý thu hồi trong incident
+## 5. Incident Revocation Workflow
 
-Một quy trình có thể tổ chức thành các bước:
+A workflow can be organized into steps:
 
-1. **Declare and scope:** xác nhận loại incident, principal/credential nghi bị ảnh hưởng và mức khẩn cấp.
-2. **Preserve evidence:** lưu event/audit, token reference, certificate serial, thời điểm và nguồn phát hiện; không lưu thêm secret thô.
-3. **Contain issuance:** ngăn attacker nhận credential mới hoặc refresh quyền từ credential bị compromise.
-4. **Revoke active access:** revoke session, refresh family, token, key/certificate và grant liên quan.
-5. **Propagate:** truyền trạng thái revoke tới IdP, gateway, resource server, cache và downstream validator.
-6. **Verify denial:** thử credential cũ qua các điểm chấp nhận và xác nhận bị từ chối.
-7. **Rotate and recover:** cấp credential mới qua kênh đã xác minh; khôi phục account/device/workload.
-8. **Monitor:** theo dõi credential cũ, đăng nhập mới, recovery và hành vi sau containment.
-9. **Close and learn:** ghi phạm vi, thời gian, ngoại lệ, bằng chứng và cải tiến.
+1. **Declare and scope:** confirm incident type, suspected affected principals/credentials, and urgency.
+2. **Preserve evidence:** save events/audits, token references, certificate serials, timestamps, and detection source; do not store extra raw secrets.
+3. **Contain issuance:** prevent the attacker from receiving new credentials or refreshing privileges from compromised credentials.
+4. **Revoke active access:** revoke related sessions, refresh families, tokens, keys/certificates, and grants.
+5. **Propagate:** push revocation state to IdPs, gateways, resource servers, caches, and downstream validators.
+6. **Verify denial:** test old credentials against acceptance points and confirm rejection.
+7. **Rotate and recover:** issue new credentials via verified channels; recover accounts/devices/workloads.
+8. **Monitor:** monitor old credentials, new logins, recovery, and post-containment behavior.
+9. **Close and learn:** document scope, timing, exceptions, evidence, and improvements.
 
-Thứ tự có thể thay đổi theo incident. Nếu signing key hoặc identity provider bị compromise, cần containment authority trước khi tin các token mới. Nếu chỉ một session cookie bị lộ, có thể revoke session cụ thể và kiểm tra các credential đã dùng trong session đó.
+The order may vary by incident. If a signing key or identity provider is compromised, contain the authority before trusting new tokens. If only a single session cookie leaked, revoke that specific session and inspect credentials used within it.
 
-### 5.1. Preserve evidence trước khi phá hủy
+### 5.1. Preserve Evidence Before Destruction
 
-Ghi nhận credential reference, session/token family ID, certificate serial, key version, issuer, audience, thời gian và validator liên quan. Không sao chép password, OTP, bearer token hay private key vào ticket/chat. Nếu cần forensic capture, dùng quy trình evidence handling riêng, mã hóa và giới hạn người truy cập.
+Record credential references, session/token family IDs, certificate serials, key versions, issuers, audiences, timestamps, and relevant validators. Never copy passwords, OTPs, bearer tokens, or private keys into tickets/chat. If forensic capture is needed, use a dedicated evidence handling procedure with encryption and restricted access.
 
-### 5.2. Containment không chờ phân tích hoàn hảo
+### 5.2. Containment Does Not Wait for Perfect Analysis
 
-Khi có bằng chứng rõ credential bị đánh cắp, ưu tiên ngăn attacker tiếp tục dùng credential đó. Có thể revoke trước khi biết toàn bộ blast radius, nhưng cần ghi rõ giả định và theo dõi tác động. Với thao tác có thể làm gián đoạn production diện rộng, phối hợp incident commander/service owner và dùng phương án containment theo từng scope nếu có thể.
+When there is clear evidence a credential was stolen, prioritize stopping the attacker from continuing to use it. You may revoke before knowing the full blast radius, while clearly recording assumptions and monitoring impact. For operations that could disrupt production broadly, coordinate with the incident commander/service owners and use scoped containment where possible.
 
-## 6. Thu hồi password và credential liên quan
+## 6. Revoking Passwords and Related Credentials
 
-Password không phải token có trạng thái revoked ở mọi hệ thống. Cách thường dùng là vô hiệu hóa verifier cũ bằng password reset/credential version change và yêu cầu người dùng đặt password mới.
+Passwords are not tokens with a revoked state in every system. The standard approach is invalidating the old verifier via a password reset or credential version change and requiring the user to set a new password.
 
-### Các bước
+### Steps
 
-- Xác định account và password verifier có khả năng bị lộ.
-- Yêu cầu reset qua recovery flow đã xác minh, hoặc đặt trạng thái password-reset-required.
-- Tăng password credential version/revocation epoch nếu ứng dụng dùng cơ chế này.
-- Thu hồi session/refresh token được cấp trước hoặc sau thời điểm compromise theo policy.
-- Vô hiệu hóa reset link cũ và challenge đang chờ.
-- Kiểm tra password reuse risk và khuyến nghị thay ở dịch vụ khác nếu người dùng dùng lại.
-- Dùng password KDF hiện hành khi tạo verifier mới; không gửi password mới qua email/chat.
+- Identify the account and potentially exposed password verifier.
+- Require a reset via a verified recovery flow, or set a `password-reset-required` flag.
+- Increment the password credential version/revocation epoch if the application supports it.
+- Revoke sessions/refresh tokens issued before or after the compromise time per policy.
+- Invalidate old reset links and pending challenges.
+- Assess password reuse risk and advise changing it on other services if the user reused it.
+- Use a modern password KDF when creating the new verifier; never send new passwords via email/chat.
 
-Đổi password không tự động kết thúc mọi session. Một số hệ thống chỉ kiểm tra password ở thời điểm login; access token đã phát hành có thể tiếp tục hợp lệ. Vì vậy cần kết hợp session/token revocation và validator policy.
+Changing a password does not automatically terminate all sessions. Some systems check the password only at login; already-issued access tokens may remain valid. Combine password changes with session/token revocation and validator policies.
 
-## 7. Thu hồi MFA, passkey và recovery method
+## 7. Revoking MFA, Passkeys, and Recovery Methods
 
-Một account takeover có thể bắt đầu từ password nhưng duy trì bằng MFA factor, passkey hoặc recovery method bị attacker thêm vào. Khi xử lý, kiểm tra toàn bộ authenticator chứ không chỉ yếu tố ban đầu.
+An account takeover may start with a password yet persist via an attacker-added MFA factor, passkey, or recovery method. Inspect all authenticators, not just the initial factor.
 
-### 7.1. TOTP và authenticator app
+### 7.1. TOTP and Authenticator Apps
 
-- Revoke/disable TOTP credential hoặc secret bị nghi lộ.
-- Hủy challenge/session enrollment đang chờ.
-- Yêu cầu đăng ký lại bằng flow đã xác minh.
-- Không yêu cầu người dùng gửi seed hoặc mã TOTP cho support.
-- Nếu secret backup/sync bị compromise, đánh giá mọi thiết bị chứa secret đó.
+- Revoke/disable the suspected exposed TOTP credential or secret.
+- Cancel pending enrollment challenges/sessions.
+- Require re-enrollment through a verified flow.
+- Never ask users to send TOTP seeds or codes to support.
+- If a secret backup/sync was compromised, evaluate every device holding that secret.
 
-### 7.2. Push MFA và security key
+### 7.2. Push MFA and Security Keys
 
-- Thu hồi registration/device binding bị compromise.
-- Kiểm tra push approval, deny, timeout và number-matching event.
-- Gỡ authenticator chỉ sau khi có recovery path đủ tin cậy để tránh khóa chủ tài khoản.
-- Yêu cầu re-enrollment từ thiết bị/kênh đã xác minh.
-- Kiểm tra liệu attacker đã thêm factor riêng hay chưa.
+- Revoke compromised registrations/device bindings.
+- Inspect push approval, deny, timeout, and number-matching events.
+- Remove authenticators only after a sufficiently trusted recovery path is available to avoid locking out the rightful owner.
+- Require re-enrollment from a verified device/channel.
+- Check whether the attacker added a factor of their own.
 
-### 7.3. Passkey/WebAuthn
+### 7.3. Passkeys/WebAuthn
 
-Passkey thường là public-key credential gắn với RP ID và credential record. Server có thể disable/xóa credential record hoặc đánh dấu revoked theo policy; không thể xóa private key khỏi mọi thiết bị đồng bộ của người dùng. Hướng dẫn người dùng xóa passkey khỏi authenticator/device nếu thiết bị bị mất, đồng thời revoke credential phía server và các session đã tạo.
+Passkeys are typically public-key credentials bound to an RP ID and credential record. Servers can disable/delete the credential record or mark it revoked per policy; they cannot erase the private key from every synced user device. Instruct the user to remove the passkey from their authenticator/device if a device was lost, while revoking the credential server-side and terminating created sessions.
 
-Kiểm tra credential ID, user handle, authenticator metadata và thời điểm đăng ký. Không dựa vào display name của thiết bị để quyết định credential nào cần revoke.
+Inspect credential ID, user handle, authenticator metadata, and registration time. Do not rely on the device display name to decide which credential to revoke.
 
-### 7.4. Recovery code và recovery channel
+### 7.4. Recovery Codes and Recovery Channels
 
-- Revoke toàn bộ recovery code set đã phát hành nếu nghi bị lộ.
-- Tạo bộ code mới sau khi user được xác minh.
-- Thu hồi reset token, email verification token và recovery challenge cũ.
-- Xác minh email/phone/backup contact không bị attacker thay đổi.
-- Kiểm tra support override, recovery request và identity proofing evidence.
+- Revoke the entire issued recovery code set if exposure is suspected.
+- Generate a new code set after verifying the user.
+- Revoke old reset tokens, email verification tokens, and recovery challenges.
+- Verify recovery email/phone/backup contacts were not altered by the attacker.
+- Audit support overrides, recovery requests, and identity proofing evidence.
 
-Recovery method có thể là đường vào tài khoản mạnh hơn cả password. Nếu email chính bị chiếm, gửi reset link tới chính email đó không phải recovery độc lập.
+A recovery method can be a stronger entry point into an account than a password. If the primary mailbox is compromised, sending a reset link to that same mailbox is not independent recovery.
 
-## 8. Thu hồi session, access token và refresh token
+## 8. Revoking Sessions, Access Tokens, and Refresh Tokens
 
-### 8.1. Session
+### 8.1. Sessions
 
-Session store nên hỗ trợ revoke theo session ID/reference, principal, device hoặc thời điểm. Khi session bị revoke, mọi request tiếp theo phải bị từ chối tại nơi kiểm tra session state. Nếu session state được cache, xác định TTL và propagation SLA.
+The session store should support revocation by session ID/reference, principal, device, or timestamp. Once a session is revoked, all subsequent requests must be rejected where session state is checked. If session state is cached, define TTLs and propagation SLAs.
 
-Không ghi session cookie vào audit. Dùng opaque session reference để liên kết sự kiện.
+Never log session cookies in audits. Use opaque session references to correlate events.
 
-### 8.2. Refresh token family
+### 8.2. Refresh Token Families
 
-Refresh token rotation cần giữ trạng thái token family. Khi có dấu hiệu refresh token bị lộ:
+Refresh token rotation must maintain token family state. When a refresh token shows signs of exposure:
 
-- Revoke token đã bị lộ và các descendant trong family theo policy.
-- Ngừng cấp access token mới từ family đó.
-- Ghi reuse/compromise event.
-- Xử lý retry hợp lệ nếu có operation ID/client binding đã xác minh.
-- Kiểm tra session/device liên quan và các family khác cùng principal nếu cần.
+- Revoke the exposed token and descendants in the family per policy.
+- Halt issuance of new access tokens from that family.
+- Record reuse/compromise events.
+- Handle legitimate retries if verified operation IDs/client bindings exist.
+- Inspect related sessions/devices and other families for the same principal if needed.
 
-Chỉ revoke refresh token không nhất thiết làm access token hiện tại mất hiệu lực.
+Revoking only the refresh token does not necessarily invalidate currently active access tokens.
 
-### 8.3. Access token dạng JWT
+### 8.3. JWT Access Tokens
 
-JWT tự chứa claims có chữ ký thường được resource server xác minh offline. Issuer đánh dấu JWT revoked trong database không tự làm chữ ký mất hiệu lực. Các chiến lược:
+Signed, self-contained JWTs are typically validated offline by resource servers. Marking a JWT revoked in the issuer's database does not invalidate its signature. Strategies:
 
-- **Short TTL:** giới hạn thời gian token còn có thể dùng.
-- **Introspection/reference token:** resource server hỏi authority về trạng thái token.
-- **Denylist:** kiểm tra token ID/jti hoặc session reference bị revoke.
-- **Revocation epoch:** token mang version/issued-at; resource server so với trạng thái principal/session.
-- **Sender constraint:** DPoP/mTLS làm token bị copy riêng lẻ khó sử dụng từ client khác.
+- **Short TTL:** bound the remaining time a token can be used.
+- **Introspection/reference tokens:** resource servers query the authority on token status.
+- **Denylist:** check revoked token IDs/`jti` or session references.
+- **Revocation epoch:** tokens carry a version/issued-at; resource servers compare against principal/session state.
+- **Sender constraint:** DPoP/mTLS makes standalone copied tokens hard to use from another client.
 
-Chọn chiến lược theo latency, availability, privacy và mức độ khẩn cấp. Nếu API chỉ kiểm tra chữ ký/expiry và không tra revoke state, phải nói rõ JWT có thể còn hợp lệ tới khi hết hạn.
+Choose strategies based on latency, availability, privacy, and urgency. If an API checks only signatures and expiry without checking revocation state, explicitly note that JWTs remain valid until expiry.
 
-### 8.4. Refresh không được làm sống lại quyền đã revoke
+### 8.4. Refresh Must Not Revive Revoked Privileges
 
-Refresh endpoint phải kiểm tra account status, grant, token family, credential version và revocation state trước khi cấp token mới. Không chỉ kiểm tra chữ ký refresh token. Nếu principal bị disable hoặc session đã revoke, refresh phải bị từ chối theo policy.
+The refresh endpoint must verify account status, grant, token family, credential version, and revocation state before issuing new tokens. Never check only the refresh token's signature. If the principal is disabled or the session is revoked, refreshes must be denied per policy.
 
-## 9. Thu hồi certificate, API key và client secret
+## 9. Revoking Certificates, API Keys, and Client Secrets
 
-### 9.1. Certificate
+### 9.1. Certificates
 
-- Xác định issuer/CA, serial number, SAN, subject và workload/service đang dùng certificate.
-- Revoke certificate tại CA hoặc identity authority.
-- Cập nhật CRL/OCSP/trust bundle theo cơ chế thực tế.
-- Kiểm tra TLS terminator, gateway, service mesh và client có reload trạng thái không.
-- Issue certificate mới với private key mới; không tái sử dụng key bị nghi lộ.
-- Xác minh certificate cũ bị từ chối ở mọi validator liên quan.
+- Identify issuer/CA, serial number, SAN, subject, and workloads/services using the certificate.
+- Revoke the certificate at the CA or identity authority.
+- Update CRL/OCSP/trust bundles per the deployed mechanism.
+- Verify TLS terminators, gateways, service meshes, and clients reload state.
+- Issue a new certificate with a new private key; never reuse a suspected exposed key.
+- Verify the old certificate is rejected at every relevant validator.
 
-Một số validator không kiểm tra OCSP/CRL realtime hoặc dùng cache dài. Khi đó cần trust bundle update, denylist serial, ngừng CA/issuer bị compromise hoặc giảm TTL theo kế hoạch. Revoke tại CA mà không kiểm tra validator có thể tạo cảm giác an toàn giả.
+Some validators do not check OCSP/CRL in real time or use long caches. In such cases, update trust bundles, denylist serials, retire compromised CAs/issuers, or lower TTLs per plan. Revoking at the CA without checking validators can create a false sense of security.
 
-### 9.2. API key và client secret
+### 9.2. API Keys and Client Secrets
 
-- Disable key cũ ở API gateway/provider/service nhận key.
-- Xác định mọi bản sao trong secret manager, CI/CD, environment, container image và backup.
-- Tạo key mới riêng cho từng workload/client, scope hẹp và expiry phù hợp.
-- Cập nhật consumer theo rollout có kiểm soát.
-- Xác minh key cũ bị từ chối; theo dõi request còn dùng key cũ.
-- Xóa bản sao không cần theo retention và evidence policy.
+- Disable the old key at the API gateway/provider/receiving service.
+- Locate all copies in secret managers, CI/CD, environments, container images, and backups.
+- Create separate new keys per workload/client with narrow scopes and appropriate expiry.
+- Update consumers in a controlled rollout.
+- Verify the old key is rejected; monitor requests still attempting the old key.
+- Purge unneeded copies per retention and evidence policies.
 
-Nếu secret dùng chung giữa nhiều service, cần coi toàn bộ nhóm sử dụng là phạm vi ảnh hưởng. Tránh tiếp tục duy trì shared secret sau incident nếu có thể chuyển sang workload identity/federation.
+If a secret is shared across multiple services, treat the entire consumer group as blast radius. Avoid retaining shared secrets post-incident if transitioning to workload identity/federation is possible.
 
-### 9.3. Signing key và issuer compromise
+### 9.3. Signing Keys and Issuer Compromise
 
-Nếu private signing key dùng để ký JWT/certificate bị lộ, phạm vi nghiêm trọng hơn một token bị đánh cắp: attacker có thể tạo token giả được validator tin. Cần:
+If a private signing key used to sign JWTs/certificates leaks, the impact is far graver than a single stolen token: attackers can mint forged tokens trusted by validators. You must:
 
-- Ngừng ký bằng key bị compromise.
-- Xoay key và cập nhật JWKS/trust bundle/certificate chain.
-- Xác định validator có cache public key cũ bao lâu.
-- Revoke/deny token phát hành bằng key đó theo key ID/issuer policy.
-- Nếu cần, buộc re-authentication và phát lại credential.
-- Điều tra mọi token/assertion được ký trong khoảng thời gian nghi vấn.
+- Stop signing with the compromised key.
+- Rotate the key and update JWKS/trust bundles/certificate chains.
+- Determine how long validators cache the old public key.
+- Revoke/deny tokens issued by that key per key ID/issuer policy.
+- Force re-authentication and reissue credentials if necessary.
+- Investigate all tokens/assertions signed during the suspicious window.
 
-Không chỉ xóa key khỏi KMS mà quên validator vẫn cache public key hoặc trust chain cũ.
+Do not merely delete the key from KMS and overlook validators still caching old public keys or trust chains.
 
-## 10. Workload identity, federation và credential CI/CD
+## 10. Workload Identities, Federation, and CI/CD Credentials
 
-Credential của workload có thể tồn tại ngoài user account:
+Workload credentials can exist outside user accounts:
 
-- SPIFFE SVID hoặc workload certificate.
-- Cloud managed identity và access token.
-- Kubernetes service account token.
-- Federated OIDC assertion từ CI/CD.
-- Service account key, API key hoặc secret trong pipeline.
-- mTLS private key và trust bundle.
+- SPIFFE SVIDs or workload certificates.
+- Cloud managed identities and access tokens.
+- Kubernetes service account tokens.
+- Federated OIDC assertions from CI/CD.
+- Service account keys, API keys, or pipeline secrets.
+- mTLS private keys and trust bundles.
 
-Khi workload bị compromise:
+When a workload is compromised:
 
-1. Suspend hoặc disable identity issuance cho workload/subject bị ảnh hưởng.
-2. Revoke SVID/certificate/token hoặc cloud grant theo authority.
-3. Chặn workload runtime, pod, VM, node hoặc pipeline bị compromise.
-4. Xóa role binding và federation trust condition không còn hợp lệ.
-5. Rotate private key/secret và kiểm tra image/build provenance.
-6. Re-deploy workload sạch với identity mới nếu cần.
-7. Xác minh resource server không còn chấp nhận credential cũ.
+1. Suspend or disable identity issuance for the affected workload/subject.
+2. Revoke SVIDs/certificates/tokens or cloud grants at the authority.
+3. Stop the compromised workload runtime, pod, VM, node, or pipeline.
+4. Remove invalid role bindings and federation trust conditions.
+5. Rotate private keys/secrets and verify image/build provenance.
+6. Redeploy a clean workload with a new identity if needed.
+7. Verify resource servers no longer accept old credentials.
 
-Không xóa service account trước khi thu thập identity reference và audit cần thiết. Với Kubernetes/cloud, việc xóa pod/VM không nhất thiết vô hiệu hóa token đã copy ra ngoài.
+Do not delete service accounts before collecting identity references and required audits. In Kubernetes/cloud, deleting a pod/VM does not automatically invalidate tokens copied outside.
 
-## 11. Revocation propagation trong hệ thống phân tán
+## 11. Revocation Propagation in Distributed Systems
 
-Credential có thể được chấp nhận ở nhiều validator: IdP, API gateway, service mesh, backend, cache, CDN, database proxy và worker. Một revoke command phải lan tới các điểm này theo SLA.
+Credentials may be accepted at many validators: IdPs, API gateways, service meshes, backends, caches, CDNs, database proxies, and workers. A revoke command must reach all these points within SLA.
 
 ~~~mermaid
 flowchart TD
@@ -290,121 +290,121 @@ flowchart TD
     V --> D[Old credential denied]
 ~~~
 
-### 11.1. Nguồn trạng thái authoritative
+### 11.1. Authoritative Source of State
 
-Xác định hệ thống nào là nguồn sự thật cho trạng thái revoked. Validator không nên suy đoán từ event do client gửi hoặc cache không có version. Dùng event có integrity, sequence/version và retry bền vững.
+Identify which system is the source of truth for revoked state. Validators should not guess from client-sent events or unversioned caches. Use events with integrity protection, sequence/version numbers, and durable retries.
 
-### 11.2. Cache invalidation
+### 11.2. Cache Invalidation
 
-Cache có thể tiếp tục trả kết quả active sau revoke. Cần:
+Caches may keep returning active results after revocation. Implement:
 
-- TTL giới hạn theo mức rủi ro.
-- Push invalidation hoặc polling/version check.
-- Cache key gồm issuer, token/session reference, principal và tenant nếu cần.
-- Xử lý event duplicate/out-of-order.
-- Xóa stale cache khi nhận version mới hơn.
-- Metric cho propagation lag và validator acknowledgement.
+- TTLs bounded by risk level.
+- Push invalidation or polling/version checks.
+- Cache keys containing issuer, token/session reference, principal, and tenant if needed.
+- Handling for duplicate/out-of-order events.
+- Purging stale caches when a newer version arrives.
+- Metrics for propagation lag and validator acknowledgements.
 
-### 11.3. Fail-open và fail-closed
+### 11.3. Fail-Open vs. Fail-Closed
 
-Nếu revocation service không khả dụng, quyết định phụ thuộc mức nhạy cảm. Resource nhạy cảm có thể fail closed hoặc yêu cầu re-authentication; hệ thống ít nhạy cảm có thể chấp nhận cache còn hạn trong SLA đã phê duyệt. Không để validator mặc định tin credential vô thời hạn khi không truy cập được revocation state.
+If the revocation service is unavailable, decisions depend on sensitivity. Sensitive resources may fail closed or require re-authentication; less sensitive systems may accept unexpired caches within an approved SLA. Never allow validators to default to trusting credentials indefinitely when revocation state is unreachable.
 
-### 11.4. Revoke propagation SLA
+### 11.4. Revoke Propagation SLA
 
-Định nghĩa thời gian tối đa từ lúc revoke được commit tới lúc mọi validator liên quan từ chối credential. Ví dụ, một access token ngắn hạn có thể được giới hạn bằng TTL; session đặc quyền có thể cần push revoke gần realtime. SLA phải đo được, không chỉ là mục tiêu trên tài liệu.
+Define the maximum duration from revocation commit until every relevant validator rejects the credential. For instance, a short-lived access token may be bounded by TTL; a privileged session may require near-real-time push revocation. SLAs must be measurable, not merely targets on paper.
 
-## 12. Thứ tự thu hồi và giới hạn blast radius
+## 12. Revocation Order and Limiting Blast Radius
 
-Không có thứ tự cố định cho mọi incident. Một trình tự thường dùng:
+No single fixed order fits every incident. A common sequence is:
 
-1. Chặn attacker tiếp tục lấy credential mới: suspend issuance, revoke refresh grant hoặc disable compromised client.
-2. Revoke session/token có bằng chứng bị chiếm.
-3. Revoke credential gốc bị lộ (password, passkey, key, certificate, API key).
-4. Thu hồi downstream grant, role binding và delegated token.
-5. Xử lý thiết bị/workload bị compromise.
-6. Xoay signing key/CA nếu trust authority bị ảnh hưởng.
-7. Xác minh các validator và downstream đã áp dụng.
+1. Block the attacker from obtaining new credentials: suspend issuance, revoke refresh grants, or disable compromised clients.
+2. Revoke sessions/tokens with evidence of compromise.
+3. Revoke the root exposed credential (password, passkey, key, certificate, API key).
+4. Revoke downstream grants, role bindings, and delegated tokens.
+5. Remediate compromised devices/workloads.
+6. Rotate signing keys/CAs if trust authorities were affected.
+7. Verify validators and downstream systems have enforced changes.
 
-Nếu signing key/CA bị compromise, ưu tiên authority trust boundary trước khi phát credential mới. Nếu chỉ một user session bị lộ, không cần revoke toàn bộ tenant trừ khi evidence cho thấy phạm vi rộng.
+If a signing key/CA is compromised, prioritize authority trust boundaries before issuing new credentials. If only one user session leaked, do not revoke the entire tenant unless evidence shows broader scope.
 
-### 12.1. Blast radius theo loại sự cố
+### 12.1. Blast Radius by Incident Type
 
-| Sự cố | Phạm vi revoke cần đánh giá |
+| Incident | Revocation Scope to Evaluate |
 | --- | --- |
-| Password của một user bị lộ | Password verifier, sessions, refresh families, reset challenges, recovery activity |
-| Một thiết bị bị mất | Device-bound passkeys/factors, sessions/tokens trên thiết bị, device trust |
-| TOTP seed bị lộ | Factor record, pending challenge, recovery codes nếu cùng nguồn lộ |
-| Refresh token bị đánh cắp | Token family, session, descendant tokens, access token policy |
-| API key của một service bị lộ | Key, workload grants, downstream permissions, mọi consumer dùng chung key |
-| mTLS private key bị lộ | Certificate, trust mapping, workload session và key copies |
-| IdP signing key bị lộ | Tokens/assertions được ký bằng key, validator trust, federation và downstream grants |
-| Workload node bị compromise | Workload identities trên node, credentials cấp từ node, service account/role bindings |
+| Single user password exposed | Password verifier, sessions, refresh families, reset challenges, recovery activity |
+| Lost device | Device-bound passkeys/factors, sessions/tokens on device, device trust |
+| TOTP seed exposed | Factor record, pending challenges, recovery codes if from the same leak source |
+| Stolen refresh token | Token family, session, descendant tokens, access token policy |
+| Single service API key exposed | Key, workload grants, downstream permissions, all consumers sharing the key |
+| mTLS private key exposed | Certificate, trust mapping, workload sessions, and key copies |
+| IdP signing key exposed | Tokens/assertions signed with the key, validator trust, federation, and downstream grants |
+| Workload node compromised | Workload identities on node, credentials issued from node, service account/role bindings |
 
-## 13. Rotation và khôi phục quyền truy cập
+## 13. Rotation and Restoring Access
 
-Sau containment, người dùng hoặc workload hợp lệ cần credential mới. Recovery phải diễn ra qua một trust path còn an toàn.
+After containment, legitimate users or workloads need new credentials. Recovery must occur over a still-secure trust path.
 
-### 13.1. User recovery
+### 13.1. User Recovery
 
-- Xác minh người dùng bằng phương thức độc lập với credential bị lộ.
-- Nếu email/phone chính bị nghi compromise, không dùng nó làm kênh xác minh duy nhất.
-- Thu hồi credential/factor bị ảnh hưởng và session cũ.
-- Đăng ký password/passkey/MFA mới với xác nhận rõ ràng.
-- Tạo recovery code mới và vô hiệu hóa bộ cũ.
-- Gửi notification qua contact đã xác minh; thông báo thiết bị/session đã revoke.
-- Kiểm tra account linking, email, phone, forwarding rule và quyền đã thay đổi.
-- Yêu cầu step-up trước hành động nhạy cảm trong giai đoạn recovery nếu risk còn cao.
+- Verify the user via a method independent of the exposed credential.
+- If primary email/phone is suspected compromised, do not use it as the sole verification channel.
+- Revoke affected credentials/factors and old sessions.
+- Enroll new password/passkey/MFA with explicit confirmation.
+- Generate new recovery codes and invalidate the old set.
+- Send notifications via verified contacts; report which devices/sessions were revoked.
+- Inspect account linking, email, phone, forwarding rules, and altered permissions.
+- Require step-up before sensitive actions during recovery if risk remains elevated.
 
-### 13.2. Workload recovery
+### 13.2. Workload Recovery
 
-- Xác minh image/build artifact và deployment pipeline sạch.
-- Tạo key pair mới; private key cũ không được tái sử dụng.
-- Cấp workload identity/certificate/token mới từ authority tin cậy.
-- Gán role/scope tối thiểu.
-- Cập nhật consumer theo rolling deployment.
-- Xác minh credential cũ bị từ chối và workload mới hoạt động đúng.
+- Verify image/build artifacts and deployment pipeline are clean.
+- Generate a new key pair; old private keys must never be reused.
+- Issue new workload identities/certificates/tokens from a trusted authority.
+- Assign least-privilege roles/scopes.
+- Update consumers via rolling deployment.
+- Verify old credentials are rejected and the new workload operates properly.
 
-### 13.3. Overlap khi rotation
+### 13.3. Overlap During Rotation
 
-Overlap có thể cần để rollout không gián đoạn, nhưng trong incident credential cũ đã bị lộ, overlap tạo cửa sổ attacker tiếp tục dùng. Nếu buộc phải overlap:
+Overlap may be needed for zero-downtime rollout, yet during an incident where old credentials are exposed, overlap leaves a window for attackers. If overlap is unavoidable:
 
-- Thời gian ngắn, có deadline và owner.
-- Ràng buộc credential cũ theo nguồn/client nếu có thể.
-- Theo dõi mọi request dùng credential cũ.
-- Không cấp thêm quyền cho credential cũ.
-- Có kill switch để kết thúc overlap sớm.
-- Xác minh sau deadline rằng credential cũ bị từ chối.
+- Keep duration short, with a firm deadline and owner.
+- Constrain the old credential by source/client if possible.
+- Monitor every request using the old credential.
+- Grant no additional permissions to the old credential.
+- Provide a kill switch to end overlap early.
+- Verify after the deadline that the old credential is rejected.
 
-## 14. Thông báo, hỗ trợ và bằng chứng
+## 14. Notification, Support, and Evidence
 
-Thông báo cho người dùng cần:
+User notifications must:
 
-- Nêu loại sự kiện ở mức họ có thể hiểu.
-- Hướng dẫn mở ứng dụng/trang chính thức, không nhấp link lạ.
-- Nói rõ phiên hoặc phương thức nào đã bị thu hồi nếu có thể xác nhận.
-- Hướng dẫn đăng ký lại credential an toàn.
-- Không yêu cầu gửi password, OTP, recovery code hoặc private key cho support.
-- Cung cấp mã tham chiếu incident opaque.
+- Describe the event type at an understandable level.
+- Instruct users to open the official app/site, never clicking unfamiliar links.
+- Specify which sessions or methods were revoked if confirmed.
+- Guide users on safely re-enrolling credentials.
+- Never ask users to send passwords, OTPs, recovery codes, or private keys to support.
+- Provide an opaque incident reference code.
 
-Đội support cần biết quy trình xác minh danh tính, quyền thực hiện revoke và cách escalate. Support override phải có audit, lý do, người phê duyệt và giới hạn phạm vi. Không dùng câu trả lời bảo mật hoặc thông tin cá nhân làm cách duy nhất xác minh.
+Support teams need clear identity verification procedures, revocation permissions, and escalation paths. Support overrides require auditing, rationale, approvers, and narrow scope. Never use security questions or personal info as the sole verification method.
 
-### 14.1. Evidence cần lưu
+### 14.1. Evidence to Retain
 
-- Incident ID, thời điểm phát hiện và người quyết định.
-- Principal/credential/session/token family reference.
-- Issuer, audience, key version, certificate serial hoặc workload identity.
-- Lệnh revoke và kết quả commit.
-- Validator/resource server đã nhận trạng thái.
-- Thời điểm credential cũ bị từ chối ở mỗi điểm kiểm tra.
-- Credential mới được cấp và recovery method đã xác minh.
-- Ngoại lệ, lỗi propagation, rollback và lý do.
+- Incident ID, detection timestamp, and decision makers.
+- Principal/credential/session/token family references.
+- Issuer, audience, key version, certificate serial, or workload identity.
+- Revoke commands and commit outcomes.
+- Validators/resource servers that acknowledged state.
+- Timestamps when old credentials began failing at each checkpoint.
+- Newly issued credentials and verified recovery methods.
+- Exceptions, propagation failures, rollbacks, and rationales.
 - Notification/communication status.
 
-Không lưu raw secret trong incident ticket. Evidence cần integrity, access control, retention và audit.
+Never store raw secrets in incident tickets. Evidence requires integrity, access control, retention, and auditing.
 
-## 15. Pseudocode: điều phối thu hồi credential
+## 15. Pseudocode: Coordinating Credential Revocation
 
-Ví dụ khái niệm cho một incident coordinator:
+Conceptual example for an incident coordinator:
 
 ~~~ts
 async function containCompromisedPrincipal(incident, principalRef) {
@@ -419,7 +419,7 @@ async function containCompromisedPrincipal(incident, principalRef) {
     workloadRefs: scope.workloadRefs
   });
 
-  // Ngăn cấp thêm quyền từ refresh/grant bị compromise.
+  // Prevent further privilege issuance from compromised refreshes/grants.
   await identityAuthority.suspendRiskyIssuance({
     principalRef,
     incidentId: incident.id
@@ -457,90 +457,90 @@ async function containCompromisedPrincipal(incident, principalRef) {
 }
 ~~~
 
-Đây là pseudocode, không phải API production. Cần kiểm tra authorization của người/automation gọi revoke, idempotency, partial failure, event outbox, rate limit, retry và audit. Không xóa inventory/evidence trước khi có xác nhận. Nếu một validator chưa nhận revoke, không báo incident đã containment hoàn tất.
+This is pseudocode, not a production API. Verify authorization of the human/automation calling revoke, idempotency, partial failures, event outbox, rate limits, retries, and auditing. Never delete inventories/evidence before confirmation. If any validator has not received revocation, do not declare incident containment complete.
 
-## 16. Runbook mẫu: nghi lộ refresh token của một người dùng
+## 16. Sample Runbook: Suspected Exposure of a User's Refresh Token
 
-**Tình huống:** refresh token cũ đã consumed xuất hiện lại từ context khác; chưa rõ đây là retry hợp lệ hay attacker.
+**Scenario:** a consumed old refresh token reappears from a different context; it is unclear whether this is a legitimate retry or an attacker.
 
 ### Triage
 
-1. Lấy event từ authorization server, xác minh producer và token family state.
-2. Kiểm tra operation ID, client binding, thời gian và lịch sử refresh để loại trừ retry hợp lệ.
-3. Xác định user, session, device và access token đã được cấp từ family.
-4. Kiểm tra account privilege, recovery method, MFA/passkey changes và sensitive actions.
+1. Pull events from the authorization server; verify producer and token family state.
+2. Check operation ID, client binding, timing, and refresh history to rule out legitimate retries.
+3. Identify the user, sessions, devices, and access tokens issued from the family.
+4. Check account privileges, recovery methods, MFA/passkey changes, and sensitive actions.
 
 ### Containment
 
-1. Nếu reuse không giải thích được, revoke refresh family và grant liên quan.
-2. Revoke session/device liên quan theo policy.
-3. Chặn access token hiện tại qua introspection/denylist/session epoch nếu được hỗ trợ; nếu không, ghi rõ TTL còn lại và tăng kiểm soát.
-4. Nếu có bằng chứng credential gốc bị lộ, reset password hoặc revoke authenticator tương ứng.
-5. Gửi notification qua contact đã xác minh và yêu cầu recovery nếu cần.
+1. If reuse is unexplained, revoke the refresh family and related grants.
+2. Revoke related sessions/devices per policy.
+3. Block current access tokens via introspection/denylist/session epoch if supported; otherwise, note remaining TTL and tighten controls.
+4. If there is evidence the root credential leaked, reset the password or revoke the corresponding authenticator.
+5. Notify via verified contacts and require recovery if needed.
 
 ### Verification
 
-1. Gửi lại refresh token cũ tới token endpoint trong môi trường kiểm thử/verification an toàn và xác nhận bị từ chối.
-2. Kiểm tra descendant token không thể refresh.
-3. Kiểm tra API/resource server từ chối session/access token theo SLA.
-4. Kiểm tra cache/gateway/replica đã nhận revoke.
-5. Theo dõi request tiếp tục dùng credential cũ.
+1. Replay the old refresh token against the token endpoint in a safe testing/verification environment and confirm rejection.
+2. Verify descendant tokens cannot refresh.
+3. Verify APIs/resource servers reject sessions/access tokens within SLA.
+4. Verify caches/gateways/replicas received the revocation.
+5. Monitor requests continuing to use old credentials.
 
-### Recovery và closure
+### Recovery and Closure
 
-1. Xác minh user qua phương thức độc lập.
-2. Cấp session và credential mới.
-3. Kiểm tra passkey/MFA/recovery method và account linking.
-4. Ghi audit, thời gian propagation và mọi ngoại lệ.
-5. Đóng incident khi bằng chứng containment và recovery đầy đủ.
+1. Verify the user via an independent method.
+2. Issue fresh sessions and credentials.
+3. Verify passkeys/MFA/recovery methods and account linking.
+4. Record audits, propagation times, and any exceptions.
+5. Close the incident once containment and recovery evidence is complete.
 
-## 17. Tiêu chí chấp nhận và kiểm thử
+## 17. Acceptance Criteria and Testing
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| Password của user bị compromise | Password cũ không còn xác thực; session/token liên quan được xử lý theo policy |
-| User đổi password nhưng session cũ còn | Session cũ bị revoke hoặc thời hạn/giới hạn còn lại được nêu rõ và kiểm soát |
-| Refresh token consumed xuất hiện lại | Family reuse policy kích hoạt; không cấp token mới từ credential cũ |
-| Access JWT bị revoke nhưng API chỉ kiểm tra chữ ký | Test chứng minh giới hạn; TTL/introspection/denylist/epoch được áp dụng theo SLA |
-| TOTP seed bị lộ | Factor cũ bị vô hiệu hóa; seed mới được đăng ký qua recovery đã xác minh |
-| Passkey trên thiết bị mất | Credential record phía server bị revoke; session liên quan bị xử lý; user được hướng dẫn xóa bản đồng bộ nếu cần |
-| Recovery code bị lộ | Bộ code cũ bị vô hiệu hóa; bộ mới được cấp sau xác minh |
-| Certificate private key bị lộ | Certificate cũ bị revoke/deny ở mọi validator; key pair mới được tạo |
-| API key dùng chung bị lộ | Tất cả consumer đã biết được inventory; key cũ bị từ chối và key mới có owner/scope riêng |
-| IdP signing key bị compromise | Issuance dừng/rotate; validator trust và token ký bằng key cũ được xử lý |
-| Workload node bị compromise | Workload identity/credential liên quan bị revoke; workload sạch được deploy lại |
-| Revocation event bị duplicate | Xử lý idempotent, không tạo trạng thái mâu thuẫn |
-| Revocation event đến trễ hoặc sai thứ tự | Version/sequence ngăn trạng thái cũ ghi đè trạng thái revoked |
-| Một validator offline | Incident không được đánh dấu contained cho tới khi validator xác minh hoặc có biện pháp thay thế được phê duyệt |
-| Cache vẫn trả credential active | Invalidation/TTL/epoch đưa cache về trạng thái từ chối trong SLA |
-| Rotation overlap còn hiệu lực | Có owner/deadline/monitoring; credential cũ bị retire đúng hạn |
-| Recovery qua email bị nghi compromise | Dùng kênh proofing độc lập; không gửi reset link làm bằng chứng duy nhất |
-| Revoke nhầm workload credential | Có phương án cấp lại từ authority tin cậy, audit và khôi phục service |
-| Alert báo revoke thành công nhưng resource vẫn accept | Phát hiện verification failure; containment chưa hoàn tất |
-| Incident đóng | Có inventory, revoke result, propagation evidence, recovery record và owner |
+| User password compromised | Old password no longer authenticates; related sessions/tokens handled per policy |
+| User changes password yet old sessions persist | Old sessions revoked or remaining lifetime/restrictions explicitly documented and controlled |
+| Consumed refresh token reappears | Family reuse policy triggers; no new tokens issued from old credential |
+| Access JWT revoked yet API checks only signature | Test proves limitation; TTL/introspection/denylist/epoch enforced per SLA |
+| TOTP seed exposed | Old factor disabled; new seed enrolled via verified recovery |
+| Passkey on lost device | Server-side credential record revoked; related sessions handled; user instructed to remove synced copy if needed |
+| Recovery codes exposed | Old code set disabled; new set issued post-verification |
+| Certificate private key exposed | Old certificate revoked/denied at all validators; new key pair generated |
+| Shared API key exposed | All known consumers inventoried; old key rejected and new keys have separate owners/scopes |
+| IdP signing key compromised | Issuance halted/rotated; validator trust and tokens signed by old key addressed |
+| Workload node compromised | Related workload identities/credentials revoked; clean workload redeployed |
+| Duplicate revocation event | Processed idempotently without conflicting state |
+| Late or out-of-order revocation event | Version/sequence prevents stale state from overwriting revoked state |
+| One validator offline | Incident not marked contained until validator verifies or approved fallback is active |
+| Cache still returns credential active | Invalidation/TTL/epoch brings cache to rejected state within SLA |
+| Rotation overlap active | Has owner/deadline/monitoring; old credential retired on schedule |
+| Recovery via suspected compromised email | Independent proofing channel used; reset link not sole proof |
+| Accidental revocation of workload credential | Trusted re-issuance path, audit, and service recovery available |
+| Alert reports revoke success yet resource still accepts | Verification failure detected; containment incomplete |
+| Incident closed | Has inventory, revoke results, propagation evidence, recovery record, and owner |
 
-### Chỉ số vận hành
+### Operational Metrics
 
-Theo dõi thời gian từ phát hiện tới revoke commit, thời gian propagation tới validator cuối cùng, tỷ lệ validator xác nhận, số credential cũ tiếp tục được thử, số session/token family bị thu hồi, số credential mới được cấp, lỗi rotation, số orphaned credential và thời gian recovery. Đo riêng SLA cho user session, privileged account, workload credential và signing authority.
+Track time from detection to revoke commit, propagation time to last validator, validator acknowledgement rate, count of old credentials still attempted, count of revoked sessions/token families, count of newly issued credentials, rotation errors, orphaned credentials, and recovery time. Measure SLAs separately for user sessions, privileged accounts, workload credentials, and signing authorities.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercise
 
-Một nhân viên báo laptop bị mất sau khi đăng nhập vào hệ thống. Identity provider ghi nhận refresh token reuse; tài khoản có password, hai passkey, TOTP, recovery code và nhiều session. Nhân viên này cũng có quyền truy cập ứng dụng nội bộ qua một workload integration. API sử dụng JWT access token sống ngắn và service mesh dùng mTLS.
+An employee reports a lost laptop after signing in to the system. The identity provider detects refresh token reuse; the account has a password, two passkeys, TOTP, recovery codes, and multiple sessions. The employee also has access to an internal application via a workload integration. APIs use short-lived JWT access tokens and the service mesh uses mTLS.
 
-Hãy:
+Tasks:
 
-1. Xác định credential/session/token inventory cần thu thập.
-2. Phân biệt bằng chứng cần giữ với secret tuyệt đối không đưa vào ticket.
-3. Lập thứ tự containment và giải thích vì sao chỉ đổi password là chưa đủ.
-4. Thiết kế revoke refresh family, session, access JWT và passkey liên quan.
-5. Xác định khi nào cần revoke TOTP/recovery code và khi nào giữ authenticator còn tin cậy.
-6. Kiểm tra integration/workload credential có bị ảnh hưởng từ thiết bị hoặc token bị lộ không.
-7. Thiết kế propagation verification cho gateway, API và service mesh.
-8. Lập recovery flow và thông báo người dùng qua kênh đã xác minh.
-9. Viết test case cho cache outage, validator offline, retry duplicate và revoke nhầm.
+1. Identify the credential/session/token inventory to collect.
+2. Distinguish evidence to preserve from secrets that must never enter tickets.
+3. Establish containment order and explain why changing the password alone is insufficient.
+4. Design revocation for the refresh family, sessions, access JWTs, and related passkeys.
+5. Determine when to revoke TOTP/recovery codes vs. keeping trustworthy authenticators.
+6. Check whether integration/workload credentials could be affected by the lost device or exposed tokens.
+7. Design propagation verification for the gateway, APIs, and service mesh.
+8. Design a recovery flow and user notification over verified channels.
+9. Write test cases for cache outage, offline validator, duplicate retry, and accidental revocation.
 
-**Gợi ý đánh giá:** lời giải tốt phải có inventory theo quan hệ credential-session-token, containment theo evidence, hiểu giới hạn JWT, xác minh revoke ở từng validator, rotation bằng credential mới và recovery độc lập. Không đánh dấu hoàn tất chỉ dựa trên việc identity provider trả về success cho lệnh revoke.
+**Evaluation Hint:** A strong solution includes an inventory mapped by credential-session-token relationships, evidence-driven containment, awareness of JWT limits, per-validator revocation verification, rotation with fresh credentials, and independent recovery. Never mark complete solely because the identity provider returned success on the revoke call.
 
 ---
 
-**Ghi nhớ:** thu hồi credential sự cố là quá trình chặn credential bị compromise ở mọi nơi có thể chấp nhận nó. Hãy xác định principal và credential graph, giữ bằng chứng an toàn, ngăn issuance/refresh mới, revoke session/token/factor/key/grant liên quan, truyền trạng thái tới validator và **kiểm tra credential cũ thực sự bị từ chối**. Sau containment mới khôi phục bằng credential mới qua kênh đã xác minh. Đổi password, xóa cookie hoặc đánh dấu token revoked tại một service riêng lẻ không chứng minh toàn hệ thống đã an toàn.
+**Key Takeaway:** Incident credential revocation is the process of blocking compromised credentials everywhere they might be accepted. Identify the principal and credential graph, safely preserve evidence, stop new issuance/refreshes, revoke related sessions/tokens/factors/keys/grants, propagate state to validators, and **verify old credentials are genuinely rejected**. Only after containment should you recover with fresh credentials over verified channels. Changing a password, deleting a cookie, or marking a token revoked in one isolated service does not prove the entire system is safe.

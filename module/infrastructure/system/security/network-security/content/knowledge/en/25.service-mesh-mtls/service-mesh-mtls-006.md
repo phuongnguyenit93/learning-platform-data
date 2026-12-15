@@ -1,47 +1,47 @@
-# Authorization policy giữa các service: Cấp quyền theo danh tính trong service mesh
+# Service-to-Service Authorization Policy: Identity-Based Access Control in a Service Mesh
 
-## 1. Vì sao đã bật mTLS vẫn cần authorization policy?
+## 1. Why Are Authorization Policies Still Needed After Enabling mTLS?
 
-Trong kiến trúc microservices, một request thường đi qua nhiều thành phần: frontend gọi API, API gọi dịch vụ thanh toán, dịch vụ đơn hàng gọi kho dữ liệu, một worker gọi message broker. Các service có thể nằm trong cùng Kubernetes cluster, cùng VPC hoặc kết nối qua nhiều cluster. Chỉ vì các thành phần sử dụng địa chỉ IP riêng, chạy trong những namespace khác nhau hoặc đã bật **mutual TLS (mTLS)** không có nghĩa **mọi service đều được phép gọi mọi service khác**.
+In a microservices architecture, a single request typically traverses multiple components: frontend calls an API, the API calls a payment service, an order service calls an inventory store, a worker calls a message broker. Services may live in the same Kubernetes cluster, the same VPC, or span multiple clusters. Simply using private IP addresses, running in separate namespaces, or enabling **mutual TLS (mTLS)** does not mean **every service should be allowed to call every other service**.
 
-**mTLS** chủ yếu giúp hai đầu kết nối **xác thực danh tính của nhau** và bảo vệ **tính bí mật/toàn vẹn của dữ liệu trên kênh truyền**. **Authorization policy** quyết định **danh tính nào** được thực hiện **hành động nào** trên **dịch vụ/tài nguyên nào**, trong những điều kiện nào. Một kết nối được mã hóa và xác thực hoàn toàn vẫn có thể là một kết nối **không được phép**.
+**mTLS** primarily enables two connection endpoints to **authenticate each other's identity** and protect the **confidentiality/integrity of data in transit**. **Authorization policies** decide **which identity** may perform **which action** on **which service/resource**, under which conditions. A fully encrypted and authenticated connection can still be an **unauthorized** connection.
 
-Ví dụ: service `frontend` và `billing` đều có chứng thư workload hợp lệ do cùng mesh CA phát hành. Điều đó chỉ chứng minh chúng là những workload đã được mesh xác thực, **không chứng minh `frontend` có quyền gọi API hoàn tiền của `billing`**. Nếu không có chính sách phân quyền, một service bị chiếm quyền có thể tận dụng kênh mTLS hợp lệ để thực hiện lateral movement.
+For example, `frontend` and `billing` both hold valid workload certificates issued by the same mesh CA. That proves only that they are mesh-authenticated workloads, **not that `frontend` is permitted to call `billing`'s refund API**. Without authorization policies, a compromised service can leverage valid mTLS channels to move laterally.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **authentication**, **mTLS peer identity**, **authorization** và **audit** trong service-to-service communication.
-2. Giải thích nguồn gốc, phạm vi và độ tin cậy của **workload identity** như SPIFFE ID/Kubernetes ServiceAccount.
-3. Xác định **policy enforcement point** thực sự trong sidecar, ambient mesh, gateway và ứng dụng.
-4. Mô hình hóa quyết định **subject–action–resource–context** cho API nội bộ theo nguyên tắc least privilege.
-5. Hiểu mô hình **Istio AuthorizationPolicy** và quan hệ với **PeerAuthentication**, **RequestAuthentication**, NetworkPolicy.
-6. Phân tích cách kết hợp **ALLOW, DENY, CUSTOM, AUDIT** cùng ưu tiên và những tình huống chọn rule nguy hiểm.
-7. Viết mẫu chính sách có giới hạn **service principal, namespace, HTTP method/path và port**; phân biệt kiểm soát L4/L7.
-8. Nhận diện rủi ro từ plaintext bypass, workload không tham gia mesh, hostNetwork, service account dùng chung, JWT không được yêu cầu, cross-cluster trust.
-9. Kiểm thử chính sách từ **nguồn được phép và nguồn không được phép**, có bằng chứng từ proxy, CNI và application.
-10. Thiết lập runbook rollout, theo dõi, xử lý sự cố và khôi phục khi chính sách mới gây lỗi.
+1. Distinguish **authentication**, **mTLS peer identity**, **authorization**, and **auditing** in service-to-service communication.
+2. Explain the provenance, scope, and trustworthiness of **workload identities** such as SPIFFE IDs/Kubernetes ServiceAccounts.
+3. Identify the real **policy enforcement point** in sidecars, ambient meshes, gateways, and applications.
+4. Model **subject–action–resource–context** decisions for internal APIs under least privilege.
+5. Understand Istio's **`AuthorizationPolicy`** model and its relationship with **`PeerAuthentication`**, **`RequestAuthentication`**, and NetworkPolicy.
+6. Analyze how **`ALLOW`, `DENY`, `CUSTOM`, and `AUDIT`** combine, including precedence and risky rule patterns.
+7. Write policy templates restricting **service principal, namespace, HTTP method/path, and port**; distinguish L4 vs. L7 controls.
+8. Spot risks from plaintext bypasses, unenrolled workloads, `hostNetwork`, shared service accounts, unrequired JWTs, and cross-cluster trust.
+9. Test policies from **authorized and unauthorized sources**, backed by proxy, CNI, and application evidence.
+10. Establish rollout, monitoring, incident response, and safe rollback runbooks when new policies cause errors.
 
-Trong chương **Service mesh và mTLS** thuộc module **SECURITY_NETWORK_SECURITY**, chủ đề này nối các lớp **phân đoạn, firewall, VPN, IDS/IPS, DNS, cloud/container networking và bảo vệ kênh truyền** với **quyết định quyền truy cập dựa trên danh tính dịch vụ**. Chính sách mesh là một lớp trong kiến trúc zero trust, không thay thế các lớp bảo vệ khác.
+Within the **Service mesh and mTLS** chapter of the **SECURITY_NETWORK_SECURITY** module, this topic connects **segmentation, firewalls, VPNs, IDS/IPS, DNS, cloud/container networking, and transport protection** to **service-identity-based access decisions**. Mesh policies form one layer in a Zero Trust architecture and do not replace other defensive layers.
 
-> **Phạm vi ví dụ:** dùng cluster lab `shop-lab`, các service `frontend`, `orders`, `billing` và dữ liệu mô phỏng. Các cấu hình Istio dưới đây chỉ để học và phải được kiểm tra với **phiên bản Istio, data plane mode và CRD** thực tế trước khi triển khai. Không áp dụng `default-deny`, `STRICT` hoặc chính sách DENY lên production khi chưa có change window, positive controls, rollback và phê duyệt; không gửi lưu lượng test tới hệ thống không thuộc quyền quản lý.
+> **Example scope:** uses lab cluster `shop-lab`, services `frontend`, `orders`, `billing`, and simulated data. Istio configurations below are educational only and must be validated against your actual **Istio version, data plane mode, and CRDs** before deployment. Never apply `default-deny`, `STRICT`, or `DENY` policies to production without a change window, positive controls, rollback plan, and approval; never send test traffic to systems you do not control.
 
-## 2. Bốn câu hỏi khác nhau: kết nối, xác thực, cấp quyền, ghi nhận
+## 2. Four Distinct Questions: Connectivity, Authentication, Authorization, Auditing
 
-Giả sử service A gọi `POST /v1/refunds` trên service B:
+Suppose service A calls `POST /v1/refunds` on service B:
 
-| Lớp kiểm soát | Câu hỏi | Cơ chế ví dụ | Có thể kết luận gì? |
+| Control layer | Question | Example mechanism | What can be concluded? |
 |---|---|---|---|
-| **Network reachability** | A có đường TCP tới B không? | Route, DNS, CNI NetworkPolicy, cloud firewall | Có/không có đường kết nối mạng được phép |
-| **Transport authentication** | B đang nói chuyện với workload nào? | mTLS certificate và identity validation | Peer có workload identity đã xác thực |
-| **Authorization** | Peer đó được phép `POST /v1/refunds` không? | Mesh AuthorizationPolicy, API gateway, application RBAC | Hành động được allow/deny theo policy |
-| **Application/business authorization** | User và giao dịch cụ thể có quyền hoàn tiền không? | API token, user roles, record ownership, approval workflow | Quyền trên dữ liệu/tác vụ cụ thể |
-| **Audit/monitoring** | Ai quyết định, tại đâu, khi nào? | Proxy decision logs, traces, app audit, policy revision | Có bằng chứng và khả năng điều tra |
+| **Network reachability** | Does A have a TCP path to B? | Routing, DNS, CNI NetworkPolicy, cloud firewall | A permitted network path exists or does not |
+| **Transport authentication** | Which workload is B talking to? | mTLS certificates and identity validation | Peer holds an authenticated workload identity |
+| **Authorization** | Is that peer allowed `POST /v1/refunds`? | Mesh `AuthorizationPolicy`, API gateway, app RBAC | Action is allowed/denied per policy |
+| **Application/business authorization** | Are the specific user and transaction allowed to refund? | API tokens, user roles, record ownership, approval workflows | Permission on exact data/operation |
+| **Audit/monitoring** | Who decided, where, and when? | Proxy decision logs, traces, app audit, policy revision | Evidence and investigability exist |
 
-**Xác thực không tạo quyền.** Cả `frontend-sa` và `payments-sa` có thể có workload certificate hợp lệ, nhưng chỉ `payments-sa` được phép gọi endpoint hoàn tiền. Ngược lại, cho phép một IP hoặc một port không chứng minh ai là service thực sự.
+**Authentication does not grant permission.** Both `frontend-sa` and `payments-sa` can hold valid workload certificates, yet only `payments-sa` may call the refund endpoint. Conversely, allowing an IP or port does not prove which service is actually calling.
 
-### 2.1. mTLS bảo vệ kết nối nào?
+### 2.1. Which connection does mTLS protect?
 
 ~~~mermaid
 flowchart LR
@@ -56,29 +56,29 @@ flowchart LR
     FA -->|"Local hop"| PA
     PA <-->|"mTLS: peer authentication + encryption"| PB
     PB -->|"Local hop"| OB
-    POLICY["Authorization decision"] -. "Enforce tại điểm nhận phù hợp" .-> PB
+    POLICY["Authorization decision"] -. "Enforced at appropriate receiver" .-> PB
 ~~~
 
-Sơ đồ minh họa **sidecar-style data plane**. Local app↔proxy hop không nhất thiết là TLS. Trong **ambient mesh**, điểm thực thi có thể là **ztunnel và/hoặc waypoint**, với khả năng L4/L7 khác nhau. Không lấy sự tồn tại của nhãn “mesh-enabled” làm bằng chứng rằng mọi luồng đã đi qua TLS/proxy và được kiểm soát.
+The diagram illustrates a **sidecar-style data plane**. Local app↔proxy hops are not necessarily TLS. In **ambient mesh**, enforcement points may be **ztunnel and/or waypoints**, with differing L4/L7 capabilities. Never treat a "mesh-enabled" label as proof that all flows traverse TLS/proxies and are governed.
 
-### 2.2. Authn và authz cần đúng thứ tự logic
+### 2.2. AuthN and AuthZ require proper logical order
 
-Nếu chính sách yêu cầu principal `cluster.local/ns/shop-lab/sa/frontend-sa`, điểm thực thi phải nhận được danh tính peer **đã xác thực**, không suy ra từ header tùy ý như `X-Service-Name: frontend`. Chỉ khi có nguồn danh tính hợp lệ mới so nó với tập principals được phép.
+If a policy requires principal `cluster.local/ns/shop-lab/sa/frontend-sa`, the enforcement point must receive an **authenticated** peer identity—never inferred from arbitrary headers like `X-Service-Name: frontend`. Only with a valid identity source should it be matched against allowed principals.
 
-Nếu service chấp nhận plaintext tại một đường khác, identity mTLS có thể **không tồn tại** trên đường đó. Một chính sách cấp quyền dựa vào principals phải xử lý trường hợp thiếu identity theo hướng **không cấp đặc quyền**; đồng thời cần đóng **đường bypass** bằng network controls và cấu hình mesh đúng.
+If the service accepts plaintext along another path, mTLS identity may **not exist** there. A principal-based authorization policy must handle missing identities by **granting no special privilege**; meanwhile, **bypass paths** must be closed with network controls and accurate mesh config.
 
-## 3. Mô hình chủ thể – hành động – tài nguyên – ngữ cảnh
+## 3. Subject – Action – Resource – Context Model
 
-Một policy dễ review nên trả lời bốn câu hỏi:
+An easily reviewable policy should answer four questions:
 
-| Thành phần | Ví dụ | Điều cần tránh |
+| Element | Example | What to avoid |
 |---|---|---|
-| **Subject** | SPIFFE workload principal của `frontend-sa` | Tin tên Pod, địa chỉ IP tạm thời hoặc HTTP header giả |
-| **Action** | `GET`, `POST`, gRPC method hoặc kết nối TCP tới port cụ thể | Cho phép mọi HTTP methods hoặc mọi port khi không cần |
-| **Resource** | `orders` API `/v1/orders/*` hoặc port của dịch vụ dữ liệu | Áp cùng một policy quá rộng cho mọi Pods |
-| **Context** | Namespace, trust domain, JWT claims đã xác minh, request path, source namespace | Dùng dữ liệu chưa xác minh hoặc thuộc tính không tồn tại trên TCP |
+| **Subject** | SPIFFE workload principal of `frontend-sa` | Trusting Pod names, ephemeral IPs, or spoofable HTTP headers |
+| **Action** | `GET`, `POST`, gRPC method, or TCP connect to specific port | Allowing all HTTP methods or all ports unnecessarily |
+| **Resource** | `orders` API `/v1/orders/*` or data service port | Applying one overly broad policy to all Pods |
+| **Context** | Namespace, trust domain, verified JWT claims, request path, source namespace | Using unverified data or attributes absent on raw TCP |
 
-**Ý định nghiệp vụ** trong lab:
+**Lab business intent:**
 
 ~~~text
 Frontend workload identity:
@@ -98,81 +98,81 @@ Desired:
   orders   -> database via approved port    ALLOW by separate policy
 ~~~
 
-Đây là **mục tiêu chính sách**, chưa phải cấu hình đã được thực thi. Network route có thể vẫn cho các Pods kết nối IP của nhau; **mesh policy cần quyết định cho/từ chối tại đúng destination enforcement point**. Nếu có đường không đi qua mesh proxy, CNI/host firewall và ứng dụng phải tiếp tục bảo vệ.
+This states **policy intent**, not an enforced configuration yet. Network routing might still let Pods reach each other's IPs; **mesh policies must decide allow/deny at the exact destination enforcement point**. If paths exist outside mesh proxies, CNI/host firewalls and the application must still defend them.
 
-### 3.1. Áp dụng least privilege
+### 3.1. Applying least privilege
 
-Đừng đặt policy “mọi Pod trong namespace `shop-lab` được gọi tất cả endpoints của `billing`” nếu chỉ `orders` cần `POST /v1/charge`. Một namespace có thể chứa jobs, debugging Pods, deployment cũ và service accounts khác nhau. **Namespace là một phạm vi quản lý**, không phải danh tính dịch vụ đủ chi tiết cho mọi tác vụ.
+Never write a policy "every Pod in namespace `shop-lab` may call all `billing` endpoints" if only `orders` needs `POST /v1/charge`. A namespace can hold jobs, debugging Pods, legacy deployments, and various service accounts. **A namespace is an administrative scope**, not a sufficiently granular service identity for all tasks.
 
-**Cách ưu tiên:** cho phép đúng workload principal, đúng destination, đúng port và đúng action. Tại ứng dụng, tiếp tục xác minh quyền của user/business operation (đơn hàng cụ thể, số tiền, quyền refund).
+**Preferred approach:** allow only the exact workload principal, exact destination, exact port, and exact action. Inside the app, continue verifying user/business permissions (specific order, amount, refund eligibility).
 
-### 3.2. Từ policy lý thuyết tới điểm thực thi thật
+### 3.2. From theoretical policy to real enforcement point
 
-Một chính sách YAML chỉ có ích khi:
+A YAML policy helps only when:
 
-1. Nó **được API server chấp nhận** và thuộc namespace/scope phù hợp.
-2. Controller/control plane **dịch chính sách** đúng cho data plane.
-3. Request **thực sự đi qua policy enforcement point** có khả năng áp dụng rule.
-4. Workload identity **được chứng minh** bằng cơ chế được yêu cầu.
-5. Rule **match** đúng protocol, port, method, path và các thuộc tính có sẵn.
-6. Không có **ALLOW khác**, bypass path hoặc mô hình quyền ngoài ý định làm mất mục tiêu.
-7. Hệ thống có **negative tests và telemetry** chứng minh kết quả.
+1. It is **accepted by the API server** in the appropriate namespace/scope.
+2. Controllers/control plane **translate the policy** accurately to the data plane.
+3. Requests **actually traverse a policy enforcement point** capable of evaluating the rule.
+4. Workload identity is **cryptographically proved** via the required mechanism.
+5. Rules **match** exact protocols, ports, methods, paths, and available attributes.
+6. No **other ALLOW rule**, bypass path, or unintended permission model defeats the goal.
+7. **Negative tests and telemetry** prove the outcome.
 
-## 4. Workload identity: điều gì làm một service trở nên đáng tin?
+## 4. Workload Identity: What Makes a Service Trustworthy?
 
-Trong service mesh, certificate dùng cho mTLS thường chứa **workload identity**, có thể dựa trên mô hình **SPIFFE**. Một ví dụ dạng SPIFFE URI:
+In a service mesh, certificates used for mTLS typically carry a **workload identity**, often modeled on **SPIFFE**. Example SPIFFE URI:
 
 ~~~text
 spiffe://cluster.local/ns/shop-lab/sa/frontend-sa
 ~~~
 
-Đường dẫn này biểu diễn một identity trong **trust domain** `cluster.local`, gắn với Kubernetes namespace `shop-lab` và service account `frontend-sa` theo quy ước thường dùng trong Istio/Kubernetes. Mesh identity được **cấp và xác thực** qua một chuỗi thành phần: workload enrollment, service account/token/attestation, CA, certificate distribution và proxy TLS handshake.
+This path represents an identity in **trust domain** `cluster.local`, tied to Kubernetes namespace `shop-lab` and service account `frontend-sa` per common Istio/Kubernetes convention. Mesh identity is **issued and verified** across a chain of components: workload enrollment, service account/token/attestation, CA, certificate distribution, and proxy TLS handshakes.
 
-### 4.1. Certificate và identity
+### 4.1. Certificates and identity
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| **Trust domain** | Phạm vi định danh và trust anchors được chấp nhận |
-| **SPIFFE ID** | URI danh tính workload, thường chứa thông tin namespace/service account theo triển khai |
-| **SVID** | Chứng thực danh tính SPIFFE, thường là X.509-SVID; còn có JWT-SVID trong hệ sinh thái SPIFFE |
-| **CA / trust bundle** | Cấp và xác minh certificates theo policy |
-| **Workload attestation / enrollment** | Cách hệ thống gắn danh tính với workload hợp lệ |
-| **Certificate rotation** | Gia hạn/đổi credentials để tránh key/cert hết hạn hoặc dùng kéo dài ngoài ý định |
-| **Policy principal** | Giá trị danh tính mà engine authorization so với allow/deny rules |
+| **Trust domain** | Identity scope and accepted trust anchors |
+| **SPIFFE ID** | Workload identity URI, often encoding namespace/service account per deployment |
+| **SVID** | Verifiable SPIFFE identity document, typically X.509-SVID; JWT-SVID also exists in SPIFFE |
+| **CA / trust bundle** | Issues and verifies certificates per policy |
+| **Workload attestation / enrollment** | How the platform binds identity to legitimate workloads |
+| **Certificate rotation** | Renewing/replacing credentials to avoid expiry or prolonged misuse |
+| **Policy principal** | Identity value compared by the authorization engine against allow/deny rules |
 
-Trong ví dụ Istio, policy field `source.principals` thường dùng dạng **không có tiền tố `spiffe://`**:
+In Istio examples, `source.principals` generally omits the **`spiffe://`** prefix:
 
 ~~~yaml
 principals:
   - cluster.local/ns/shop-lab/sa/frontend-sa
 ~~~
 
-Không nhầm cú pháp **SPIFFE URI trong chứng thư** với **định dạng principal trong API chính sách của một sản phẩm cụ thể**. Tham chiếu chính xác phải được kiểm tra theo phiên bản mesh/controller.
+Do not confuse **SPIFFE URI syntax inside certificates** with **principal formatting in a specific product's policy API**. Verify exact syntax for your mesh/controller version.
 
-### 4.2. ServiceAccount không tự chứng minh duy nhất một deployment
+### 4.2. A ServiceAccount does not uniquely identify a single Deployment
 
-Nếu hai Deployments cùng chạy bằng `serviceAccountName: frontend-sa`, chúng có thể nhận cùng **workload principal** theo mô hình Istio thông thường. Authorization theo service account sẽ **không phân biệt** chúng chỉ vì Pod names/labels khác nhau.
+If two Deployments both run with `serviceAccountName: frontend-sa`, they can receive the same **workload principal** under standard Istio models. Service-account-based authorization **will not distinguish** them based on different Pod names or labels.
 
-Đây là lý do nên:
+This is why you should:
 
-- Cấp **service account chuyên biệt theo workload/trust boundary**, tránh dùng `default` account chung cho nhiều dịch vụ nhạy cảm.
-- Giới hạn RBAC quyền **tạo Pod hoặc sửa `serviceAccountName`** để workload không được phép không thể “nhận” danh tính đặc quyền.
-- Bảo vệ node admission, service account tokens, CA/trust bundle và certificate issuance.
-- Đánh giá việc cấp identity qua nhiều cluster/trust domains có cùng chính sách hay không.
+- Assign **dedicated service accounts per workload/trust boundary**, avoiding sharing `default` across sensitive services.
+- Restrict RBAC permissions to **create Pods or edit `serviceAccountName`** so unauthorized workloads cannot "assume" privileged identities.
+- Protect node admission, service account tokens, CA/trust bundles, and certificate issuance.
+- Assess whether identity issuance across multiple clusters/trust domains shares policies.
 
-### 4.3. Một principal xác thực không đồng nghĩa user identity
+### 4.3. An authenticated principal is not an end-user identity
 
-Khi `frontend` gọi `orders`, mTLS thường xác thực **frontend workload**; nó không chứng minh trực tiếp người dùng nào đang thao tác trên trình duyệt. Nếu API cần user-level permission, cần thêm **JWT/OIDC/session hoặc identity context đã xác minh**; không sao chép user identity dưới dạng `X-User: admin` mà không có trusted authentication chain.
+When `frontend` calls `orders`, mTLS authenticates the **`frontend` workload**; it does not directly prove which user is clicking in the browser. If the API needs user-level permissions, add **verified JWT/OIDC/session or identity context**; never forward user identity via unverified `X-User: admin` headers without a trusted authentication chain.
 
-### 4.4. Trust domain aliases và multi-cluster
+### 4.4. Trust domain aliases and multi-cluster
 
-Trong đa cluster hoặc migration, hai mesh/trust domains có thể cần **federation hoặc trust-domain aliases** theo implementation. Mở rộng trust bundle có thể làm một tập workloads mới được xác thực. Chính sách principal dùng chuỗi trust domain phải được review để không vô tình **tin toàn bộ danh tính từ một miền mới** chỉ vì cần kết nối một service.
+In multi-cluster or migration scenarios, two meshes/trust domains may require **federation or trust-domain aliases** depending on implementation. Expanding trust bundles lets a new set of workloads authenticate. Principal policies containing trust-domain strings must be reviewed so you do not inadvertently **trust an entire foreign domain** just to connect one service.
 
-**Đừng dùng wildcard principals trên nhiều trust domains** nếu yêu cầu chỉ có một caller. Thiết kế phải nêu được trust anchors, danh tính nguồn, namespace/service account và cách xác minh chúng tại destination.
+**Avoid wildcard principals across trust domains** when only one caller is intended. Designs must specify trust anchors, source identities, namespaces/service accounts, and how destinations verify them.
 
-## 5. Threat model: service nào có thể lạm dụng kết nối hợp lệ?
+## 5. Threat Model: Which Services Could Abuse Valid Connections?
 
-### 5.1. Sơ đồ trust boundaries
+### 5.1. Trust boundary diagram
 
 ~~~mermaid
 flowchart LR
@@ -181,112 +181,112 @@ flowchart LR
     FE --> ORD["Orders workload"]
     ORD --> BILL["Billing workload"]
     ORD --> DB["Data service"]
-    UN["Unapproved Pod"] -. "Không được gọi Orders" .-> ORD
-    FE -. "Không được gọi refund trực tiếp" .-> BILL
-    P["Mesh identity / authorization"] -. "Enforce trên data plane" .-> ORD
-    P -. "Enforce trên data plane" .-> BILL
-    N["CNI / cloud firewall"] -. "Giới hạn bypass paths" .-> UN
+    UN["Unapproved Pod"] -. "Must not call Orders" .-> ORD
+    FE -. "Must not call refund directly" .-> BILL
+    P["Mesh identity / authorization"] -. "Enforced on data plane" .-> ORD
+    P -. "Enforced on data plane" .-> BILL
+    N["CNI / cloud firewall"] -. "Restrict bypass paths" .-> UN
 ~~~
 
-Các ranh giới cần kiểm tra:
+Boundaries to examine:
 
 1. **User → Ingress**: browser identity, WAF, public TLS, JWT/session.
-2. **Ingress → Frontend**: principal của ingress gateway và auth context nào được truyền.
-3. **Frontend → Orders**: danh tính service `frontend-sa` được mTLS xác minh.
-4. **Orders → Billing**: chỉ `orders-sa` được gọi đúng API/port theo chính sách.
-5. **Application → Database**: mesh policy nếu mesh bảo vệ được protocol đó, kết hợp network/database authentication.
-6. **Control plane → data plane**: ai được sửa AuthorizationPolicy, PeerAuthentication, ServiceAccount, mesh config.
-7. **Bypass paths**: Pod không inject proxy, hostNetwork, NodePort, external LB, health probes, direct Pod IP.
+2. **Ingress → Frontend**: ingress gateway principal and which auth context propagates.
+3. **Frontend → Orders**: `frontend-sa` service identity verified by mTLS.
+4. **Orders → Billing**: only `orders-sa` calls approved API/port per policy.
+5. **Application → Database**: mesh policy if mesh supports that protocol, combined with network/database authentication.
+6. **Control plane → data plane**: who can modify `AuthorizationPolicy`, `PeerAuthentication`, `ServiceAccount`, mesh config.
+7. **Bypass paths**: uninjected Pods, `hostNetwork`, `NodePort`, external LBs, health probes, direct Pod IPs.
 
-### 5.2. Mối nguy và loại chính sách liên quan
+### 5.2. Threats and relevant policy controls
 
-| Mối nguy | Vì sao mTLS chưa đủ | Kiểm soát cần có |
+| Threat | Why mTLS alone is insufficient | Required controls |
 |---|---|---|
-| `frontend` gọi endpoint hoàn tiền | Frontend có cert hợp lệ nhưng không có quyền hoàn tiền | Destination authz theo principal + method/path; app-level authz |
-| Workload không liên quan gọi `orders` | Mọi workload trong mesh có thể có identity hợp lệ | Default deny + ALLOW tối thiểu |
-| Pod giả danh service account quan trọng | Workload dùng chung account hoặc có quyền deploy bằng account khác | ServiceAccount ownership, RBAC/admission, workload identity |
-| Pod không tham gia mesh gọi trực tiếp backend | Không có peer principal/không đi qua proxy | STRICT mTLS ở điểm phù hợp, CNI/network firewall, test bypass |
-| JWT hợp lệ nhưng scope không đủ | JWT xác thực người dùng chứ không tự cấp quyền nghiệp vụ | Claims validation, scope/role policy, app authorization |
-| API GET bị cho phép cả POST | Rule chỉ kiểm tra service identity/port | L7 method/path rules khi dataplane hỗ trợ |
-| TCP protocol bị xử lý như HTTP | Method/path không khả dụng trên TCP thuần | L4 port/principal policy, port-specific DENY |
-| Bị chiếm quyền một proxy/gateway | Proxy có thể có identity/quyền rộng | Hardening, separation, least privilege, logs |
-| Multi-cluster trust quá rộng | Workloads ở domain khác cũng được xác thực | Federation/trust aliases có scope, explicit principals |
-| Mesh policy chưa được đẩy tới proxy | API object tồn tại nhưng dataplane chưa cập nhật | Control-plane sync telemetry, policy inspection, canary |
-| Chính sách khác mở lại quyền | ALLOW rules cộng dồn hoặc namespace/root policies | Audit tất cả applicable policies, thử nghiệm kết hợp |
-| Egress tới Internet quá rộng | Destination ngoài mesh chưa được chính sách inward mesh bảo vệ | CNI/cloud egress firewall, gateway, DNS controls |
+| `frontend` calls refund endpoint | Frontend has a valid cert yet no right to refund | Destination authZ by principal + method/path; app-level authZ |
+| Unrelated workload calls `orders` | Every mesh workload may hold a valid identity | Default deny + minimal ALLOW |
+| Pod impersonates critical service account | Shared account or rights to deploy under another account | ServiceAccount ownership, RBAC/admission, workload identity |
+| Unmeshed Pod calls backend directly | Lacks peer principal / skips proxy | STRICT mTLS where applicable, CNI/network firewalls, bypass tests |
+| Valid JWT with insufficient scope | JWT authenticates user without granting business rights | Claims validation, scope/role policies, app authorization |
+| GET-only API permits POST | Rule checks only service identity/port | L7 method/path rules where dataplane supports |
+| TCP protocol treated like HTTP | Methods/paths do not exist on raw TCP | L4 port/principal policies, port-specific DENY |
+| Compromised proxy/gateway | Proxy holds broad identity/permissions | Hardening, separation, least privilege, logs |
+| Overbroad multi-cluster trust | Workloads in foreign domains also authenticate | Scoped federation/trust aliases, explicit principals |
+| Mesh policy not pushed to proxy | API object exists yet dataplane lacks update | Control-plane sync telemetry, policy inspection, canary |
+| Another policy re-opens access | Additive ALLOW rules or namespace/root policies | Audit all applicable policies, test combinations |
+| Overbroad Internet egress | Out-of-mesh targets lack inward mesh policies | CNI/cloud egress firewalls, gateways, DNS controls |
 
-**Mục tiêu phòng vệ:** hạn chế **blast radius** khi một workload bị chiếm quyền, kể cả khi attacker đã có một service certificate hợp lệ. Authorization policy không bảo đảm loại bỏ toàn bộ rủi ro, nhưng làm giảm các luồng ngang không cần thiết.
+**Defensive goal:** contain **blast radius** when a workload is compromised, even if the attacker possesses a valid service certificate. Authorization policies do not eliminate all risk, yet cut unnecessary lateral paths.
 
-## 6. Policy enforcement point: chính sách được thực thi tại đâu?
+## 6. Policy Enforcement Point: Where Is Policy Enforced?
 
-Một **Policy Enforcement Point (PEP)** là nơi tiếp nhận thông tin đã xác thực và quyết định allow/deny được thực thi trên traffic. Trong mesh, PEP có thể là:
+A **Policy Enforcement Point (PEP)** receives authenticated attributes and enforces allow/deny decisions on traffic. In a mesh, the PEP can be:
 
-- **Destination sidecar proxy** cho inbound traffic tới workload.
-- **Ingress/egress gateway** cho traffic qua cổng ranh giới.
-- **Ambient dataplane** như ztunnel (một số kiểm soát L4) và waypoint (các kiểm soát L7 khi được cấu hình) theo phiên bản và tính năng hỗ trợ.
-- **Ứng dụng** cho authorization nghiệp vụ trên từng tài nguyên.
-- **CNI/firewall** cho giới hạn đường kết nối ở L3/L4.
+- **Destination sidecar proxy** for inbound traffic to a workload.
+- **Ingress/egress gateway** for boundary traffic.
+- **Ambient dataplane** such as ztunnel (certain L4 controls) and waypoint (L7 controls when configured) per version and feature support.
+- **Application** for per-resource business authorization.
+- **CNI/firewall** for L3/L4 connection restrictions.
 
-### 6.1. Đường data plane và điểm quyết định
+### 6.1. Data plane path and decision points
 
 ~~~mermaid
 flowchart TD
-    REQ["Request từ workload A"] --> T{"Request có đi qua PEP?"}
-    T -- "Không" --> GAP["Policy mesh có thể không được áp dụng"]
-    T -- "Có" --> ID{"Danh tính/thuộc tính bắt buộc được xác minh?"}
-    ID -- "Không" --> NO["Không cấp quyền đặc biệt / từ chối theo policy"]
-    ID -- "Có" --> MATCH{"Policy có cho hành động và đích?"}
-    MATCH -- "Không" --> DENY["DENY + telemetry"]
-    MATCH -- "Có" --> APP["Forward tới workload ứng dụng"]
-    APP --> AUTHZ["Application authz trên dữ liệu cụ thể"]
+    REQ["Request from workload A"] --> T{"Does request traverse PEP?"}
+    T -- "No" --> GAP["Mesh policy may not apply"]
+    T -- "Yes" --> ID{"Required identity/attributes verified?"}
+    ID -- "No" --> NO["Grant no special rights / deny per policy"]
+    ID -- "Yes" --> MATCH{"Does policy permit action and target?"}
+    MATCH -- "No" --> DENY["DENY + telemetry"]
+    MATCH -- "Yes" --> APP["Forward to application workload"]
+    APP --> AUTHZ["Application authz on specific data"]
 ~~~
 
-**Quan trọng:** chính sách destination proxy không thể bảo vệ một đường đi **không đi qua destination proxy**. Bởi vậy, phải kiểm tra **workload enrollment, iptables/eBPF redirection, ambient interception, host networking, VM/Pod khác kiểu, direct traffic** và các exception port/protocol.
+**Critical:** a destination proxy policy cannot guard a path **that bypasses the destination proxy**. Verify **workload enrollment, iptables/eBPF redirection, ambient interception, host networking, VMs/non-Pod targets, direct traffic**, and port/protocol exceptions.
 
-### 6.2. Sidecar và ambient không hoàn toàn tương đương
+### 6.2. Sidecar and ambient are not fully equivalent
 
-| Tiêu chí | Sidecar mesh thông thường | Ambient mesh theo thiết kế hỗ trợ |
+| Criterion | Typical sidecar mesh | Ambient mesh per supported design |
 |---|---|---|
-| Điểm chặn traffic | Sidecar proxy đi cùng workload Pod | L4 node proxy/ztunnel và có thể L7 waypoint |
-| Nguồn identity | Workload cert/mTLS qua mesh CA | Workload identity với secure transport theo cơ chế ambient |
-| L4 authorization | Có thể áp tại dataplane hỗ trợ | Có thể áp tại ztunnel/điểm L4 |
-| HTTP L7 authorization | Destination sidecar/gateway nhận HTTP đã giải mã ở hop phù hợp | Cần waypoint/điểm L7 hỗ trợ và đúng policy attachment |
-| Lộ trình policy | Namespace/workload selector và control-plane config | Có thể dùng attachment/target references khác theo phiên bản |
-| Bypass cần kiểm tra | Non-injected Pod, excluded ports, host networking | Traffic ngoài ambient capture, waypoint enrollment, direct paths |
+| Interception point | Sidecar proxy co-located with Pod | L4 node proxy/ztunnel and optionally L7 waypoint |
+| Identity source | Workload cert/mTLS via mesh CA | Workload identity with secure transport per ambient mechanism |
+| L4 authorization | Enforced at supporting dataplane | Enforced at ztunnel/L4 point |
+| HTTP L7 authorization | Destination sidecar/gateway seeing decrypted HTTP | Needs supporting L7 waypoint and proper policy attachment |
+| Policy targeting | Namespace/workload selectors and control-plane config | May use different attachments/`targetRefs` per version |
+| Bypasses to check | Uninjected Pods, excluded ports, host networking | Uncaptured traffic, waypoint enrollment, direct paths |
 
-**Không suy rằng `AuthorizationPolicy` có `methods`/`paths` sẽ được ztunnel L4 tự hiểu.** Khi dùng ambient, cần biết rule thuộc loại L4 hay L7 và liệu waypoint đang xử lý traffic đó hay không. Một số tính năng và cú pháp `targetRefs` thay đổi theo phiên bản; luôn kiểm tra tài liệu và khả năng của dataplane đang dùng.
+**Never assume an `AuthorizationPolicy` with `methods`/`paths` will automatically be enforced by L4 ztunnel.** In ambient mode, know whether a rule is L4 or L7 and whether a waypoint handles that traffic. Features and `targetRefs` syntax evolve across versions; always check documentation and capabilities of your exact dataplane.
 
-### 6.3. Quyền được cấp trong ứng dụng vẫn cần thiết
+### 6.3. Application-layer permissions remain mandatory
 
-Kể cả khi destination proxy cho `orders-sa` gọi `POST /v1/charge`, ứng dụng billing phải kiểm tra:
+Even when the destination proxy lets `orders-sa` call `POST /v1/charge`, the billing app must verify:
 
-- Token/user/order context có hợp lệ và đã được xác thực chưa?
-- Đơn hàng có đủ trạng thái để trừ tiền không?
-- Giao dịch có đúng tenant, currency, amount và idempotency key không?
-- Caller có được hoàn tiền hoặc hủy thanh toán trên bản ghi cụ thể không?
+- Is token/user/order context valid and authenticated?
+- Is the order in a valid state to be charged?
+- Do tenant, currency, amount, and idempotency key match?
+- Is the caller permitted to refund or cancel that specific record?
 
-Mesh authorization **không hiểu toàn bộ luật nghiệp vụ** nếu không có policy engine/ứng dụng tương ứng. Ghi một rule HTTP `POST` không thay thế phân quyền theo resource owner.
+Mesh authorization **does not understand full business rules** without an application/policy engine. Writing an HTTP `POST` rule does not replace resource-owner checks.
 
-## 7. Các nguồn identity và thuộc tính request
+## 7. Identity Sources and Request Attributes
 
-| Nguồn dữ liệu | Cách thu | Nên dùng trong policy nào? | Rủi ro |
+| Data source | How obtained | Where to use in policy | Risk |
 |---|---|---|---|
-| **mTLS source principal** | Được xác minh từ peer certificate/mesh identity | Service-to-service allowlist, workload-level policy | Thiếu nếu plaintext hoặc workload không có mTLS |
-| **Source namespace** | Được xác định từ mesh identity theo cách implement | Giới hạn vùng/nhóm workloads | Rộng hơn một service account |
-| **ServiceAccount** | Mapping principal theo workload identity | Least privilege theo service identity | Shared account tạo chung quyền |
-| **Source IP** | Peer IP tại PEP | Rule mạng phụ trợ, network logs | NAT/proxy có thể thay nguồn, IP spoof/trust boundary |
-| **HTTP method/path** | Được PEP L7 parse từ request | HTTP/gRPC L7 authorization | Không sẵn trên TCP thuần, normalization khác app |
-| **JWT request principal** | Được xác minh từ JWT khi cấu hình authentication | Xác thực end-user/client token ở gateway/destination | Không chứng minh workload mTLS và cần explicit require token |
-| **JWT claims** | Thuộc tính từ token đã xác minh | Scope/role/tenant hints theo policy | Claims quá rộng, token forwarding hoặc audience sai |
-| **SNI/Host** | TLS/HTTP routing attributes | Hostname routing và một số gateway policies | Header Host có thể do client khai, khác certificate identity |
-| **Custom identity headers** | Do ingress/auth proxy phát hành theo hợp đồng | Chỉ khi có nguồn đã chứng minh và không thể bypass | Header giả nếu client truy cập trực tiếp |
+| **mTLS source principal** | Verified from peer cert/mesh identity | Service-to-service allowlists, workload-level policies | Absent on plaintext or unmeshed workloads |
+| **Source namespace** | Derived from mesh identity per implementation | Limiting workload groups/zones | Broader than a single service account |
+| **ServiceAccount** | Principal mapping per workload identity | Least privilege by service identity | Shared accounts merge privileges |
+| **Source IP** | Peer IP at PEP | Supporting network rules, network logs | NAT/proxies alter source; IP spoofing/trust boundaries |
+| **HTTP method/path** | Parsed from request by L7 PEP | HTTP/gRPC L7 authorization | Absent on raw TCP; normalization differs from app |
+| **JWT request principal** | Verified from JWT when authN configured | End-user/client token checks at gateway/destination | Does not prove workload mTLS; requires explicit requirement |
+| **JWT claims** | Attributes from verified token | Scoped/role/tenant policy hints | Overbroad claims, token forwarding, or wrong audience |
+| **SNI/Host** | TLS/HTTP routing attributes | Hostname routing and certain gateway policies | Host header is client-supplied, differs from cert identity |
+| **Custom identity headers** | Emitted by ingress/auth proxy per contract | Only with proven source and no bypass | Spoofed headers if clients connect directly |
 
-### 7.1. Hai cấp danh tính không thể tự đổi chỗ cho nhau
+### 7.1. Two identity levels cannot substitute for each other
 
-Một HTTPS request từ browser qua ingress rồi đến API có thể có:
+An HTTPS request from a browser via ingress to an API may carry:
 
 ~~~text
-Transport peer tại API:
+Transport peer at API:
   principal = cluster.local/ns/ingress-system/sa/ingress-gateway-sa
 
 Application user:
@@ -296,34 +296,34 @@ Requested action:
   GET /v1/orders/987
 ~~~
 
-Mesh principal là **ingress gateway**, không phải `user-12345`. Cần **cả chính sách cho phép ingress gateway gọi API** lẫn **quyền user truy cập order 987**. Không copy `sub` của JWT vào mesh principal hoặc coi mTLS chứng minh danh tính browser.
+The mesh principal is the **ingress gateway**, not `user-12345`. You need **both a policy letting the ingress gateway call the API** and **user authorization to access order 987**. Never copy JWT `sub` into a mesh principal or treat mTLS as proving browser identity.
 
-### 7.2. Không tin địa chỉ IP hoặc header để thay thế cert identity
+### 7.2. Do not substitute IP addresses or headers for cert identity
 
-Traffic qua Service, sidecar, NAT, CNI và egress gateway có thể thay đổi địa chỉ source IP quan sát. Các HTTP headers như `X-Forwarded-For`, `X-Service-Identity` hoặc `X-Authenticated-User` có thể được client tự gửi nếu edge không chuẩn hóa. Với service-to-service mesh, **mTLS-derived principal** thường đáng tin hơn một chuỗi header không có nguồn bảo đảm. Dùng trusted headers khi có **hợp đồng rõ và không có đường bypass**, không dùng chúng làm quyền mặc định.
+Traffic traversing Services, sidecars, NAT, CNIs, and egress gateways changes observed source IPs. HTTP headers like `X-Forwarded-For`, `X-Service-Identity`, or `X-Authenticated-User` can be spoofed if edges fail to normalize them. For service-to-service meshes, **mTLS-derived principals** are far stronger than unauthenticated header strings. Use trusted headers only with **clear contracts and zero bypass**, never as default trust.
 
-### 7.3. Kiểm tra trust domain và audience riêng
+### 7.3. Verify trust domains and audiences separately
 
-Workload certificate được tin bởi mesh CA không đồng nghĩa một JWT từ issuer bất kỳ hợp lệ. Tương tự, JWT có signature hợp lệ không chứng minh nó dành cho **đúng audience và mục đích** nếu authorization không xét. Hai hệ thống trust cần được cấu hình/tư duy độc lập, rồi kết hợp theo policy yêu cầu.
+A workload certificate trusted by the mesh CA does not make a JWT from any issuer valid. Likewise, a validly signed JWT does not prove it matches **the right audience and purpose** unless authorization checks. Reason about both trust systems independently, then combine per policy requirements.
 
-## 8. Cách đọc Istio AuthorizationPolicy
+## 8. How to Read Istio `AuthorizationPolicy`
 
-Istio cung cấp custom resource `AuthorizationPolicy` trong API security. Một policy có thể dùng các trường chính:
+Istio exposes the `AuthorizationPolicy` custom resource in its security API. Key fields include:
 
-| Trường | Ý nghĩa | Điểm dễ nhầm |
+| Field | Meaning | Common pitfall |
 |---|---|---|
-| `metadata.namespace` | Namespace sở hữu policy | Scope có thể chịu quy tắc **mesh root namespace** hoặc attachment đặc biệt |
-| `spec.selector` | Chọn workload bằng Pod labels theo ngữ nghĩa chính sách | Label không tự là danh tính mật mã; không áp cho mọi waypoint kiểu ambient |
-| `spec.targetRefs` | Đính policy vào đối tượng được hỗ trợ, ví dụ Service/Gateway theo phiên bản/implementation | Không tự tương đương `selector`; cần kiểm tra release/support |
-| `spec.action` | `ALLOW`, `DENY`, `CUSTOM`, `AUDIT` theo chức năng | Không được lấy thứ tự từ vị trí YAML file |
-| `spec.rules` | Một hoặc nhiều điều kiện có thể tạo match | **Không có rule** khác với rule rỗng `{}` |
-| `from.source` | Điều kiện danh tính và thông tin nguồn | `principals`, `namespaces` đòi hỏi identity đáng tin |
-| `to.operation` | Port, HTTP method/path/host tùy protocol | Không có HTTP attributes cho TCP thuần |
-| `when` | Các điều kiện thuộc tính bổ sung, ví dụ verified JWT claim | Điều kiện chỉ hữu ích khi thuộc tính thực có mặt và đáng tin |
+| `metadata.namespace` | Owning namespace | Scope may follow **mesh root namespace** rules or special attachments |
+| `spec.selector` | Selects workloads by Pod labels per policy semantics | Labels are not cryptographic identity; inapplicable to some ambient waypoints |
+| `spec.targetRefs` | Attaches policy to supported objects like Service/Gateway per version/implementation | Not directly equivalent to `selector`; check release/support |
+| `spec.action` | `ALLOW`, `DENY`, `CUSTOM`, `AUDIT` per function | Order is never determined by YAML file order |
+| `spec.rules` | One or more matchable conditions | **No rules** differs completely from an empty rule `{}` |
+| `from.source` | Source identity and origin conditions | `principals`, `namespaces` require trusted identity |
+| `to.operation` | Ports, HTTP methods/paths/hosts depending on protocol | HTTP attributes absent on raw TCP |
+| `when` | Extra attribute conditions, e.g., verified JWT claims | Helpful only when the attribute exists and is trustworthy |
 
-### 8.1. Cấu trúc rule: AND và OR
+### 8.1. Rule structure: AND vs. OR
 
-Một cấu trúc tư duy hữu ích:
+A helpful mental model:
 
 ~~~text
 Policy:
@@ -339,39 +339,39 @@ Matching a rule requires:
   (the fields that are present in that rule)
 ~~~
 
-**Một mảng nhiều giá trị cùng thuộc tính** như `methods: ["GET", "HEAD"]` thường mang ý nghĩa chọn một trong các giá trị. Các trường `not...` là phép loại trừ theo schema; không nên dùng để viết logic phủ định phức tạp trước khi thử nghiệm.
+**A multi-value array within the same property** such as `methods: ["GET", "HEAD"]` matches any value in the list. Fields prefixed with `not...` perform exclusions per schema; avoid overly complex negation logic before testing.
 
-### 8.2. Policy evaluation: CUSTOM, DENY, ALLOW và AUDIT
+### 8.2. Policy evaluation: `CUSTOM`, `DENY`, `ALLOW`, and `AUDIT`
 
-Với mô hình authorization của Istio, cách diễn giải thực dụng là:
+In Istio's authorization model, the practical evaluation order is:
 
-1. Các policy **`CUSTOM`** liên quan có thể gọi external authorization provider; nếu từ chối thì request bị từ chối theo semantics của extension.
-2. Nếu có policy **`DENY`** áp dụng và match, request bị từ chối, bất kể có rule ALLOW khác.
-3. Nếu **không có ALLOW policy nào áp dụng**, request không bị cơ chế ALLOW chặn mặc định (vẫn có thể bị mTLS/DENY/CUSTOM/firewall/app chặn).
-4. Nếu **có ít nhất một ALLOW policy áp dụng**, request phải match một ALLOW rule thì mới được phép qua lớp ALLOW; nếu không match, bị từ chối.
-5. **`AUDIT`** dùng ghi nhận/đánh dấu quyết định cần audit theo khả năng dataplane và telemetry, **không tự block** request.
+1. Applicable **`CUSTOM`** policies may invoke an external authorization provider; if denied, the request is denied per extension semantics.
+2. If an applicable **`DENY`** policy matches, the request is denied regardless of any ALLOW rules.
+3. If **no ALLOW policy applies**, the request is not blocked by the ALLOW layer by default (it may still be blocked by mTLS/DENY/CUSTOM/firewall/app).
+4. If **at least one ALLOW policy applies**, the request must match at least one ALLOW rule to pass the ALLOW layer; otherwise it is denied.
+5. **`AUDIT`** marks matching requests for auditing per dataplane/telemetry capabilities, **without blocking** traffic.
 
 ~~~mermaid
 flowchart TD
-    R["Request tới một PEP"] --> C{"CUSTOM policy liên quan cho phép?"}
-    C -- "Không" --> X["Reject"]
-    C -- "Có / không áp dụng" --> D{"Có DENY rule match?"}
-    D -- "Có" --> X
-    D -- "Không" --> A{"Có ALLOW policy áp dụng?"}
-    A -- "Không" --> OK["Không bị lớp ALLOW chặn"]
-    A -- "Có" --> M{"Match ít nhất một ALLOW rule?"}
-    M -- "Không" --> X
-    M -- "Có" --> OK
-    OK --> APP["App tiếp tục xác thực/phân quyền nghiệp vụ"]
+    R["Request arrives at PEP"] --> C{"Applicable CUSTOM policy allows?"}
+    C -- "No" --> X["Reject"]
+    C -- "Yes / not applicable" --> D{"Any DENY rule matches?"}
+    D -- "Yes" --> X
+    D -- "No" --> A{"Any ALLOW policy applies?"}
+    A -- "No" --> OK["Not blocked by ALLOW layer"]
+    A -- "Yes" --> M{"Matches at least one ALLOW rule?"}
+    M -- "No" --> X
+    M -- "Yes" --> OK
+    OK --> APP["App continues business authn/authz"]
 ~~~
 
-**AUDIT không phải một bước tuần tự cho phép/từ chối trong sơ đồ.** Logging/telemetry có thể được thực thi song song theo khả năng sản phẩm. Kết quả thực còn phụ thuộc các tầng khác và cấu hình dataplane/version.
+**`AUDIT` is not a sequential allow/deny gate in the flowchart.** Logging/telemetry can run alongside depending on product capabilities. Actual outcomes also depend on other layers and dataplane/version settings.
 
-### 8.3. Policy rỗng: hai hình thức khác hẳn nhau
+### 8.3. Empty policies: two completely different forms
 
 ~~~yaml
-# Ví dụ Istio ALLOW policy không chứa rules:
-# Ở phạm vi workload được chọn, không có rule ALLOW nào match từ policy này.
+# Example Istio ALLOW policy with no rules:
+# Within selected workload scope, zero ALLOW rules match from this policy.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
@@ -380,13 +380,13 @@ metadata:
 spec: {}
 ~~~
 
-Khi **chỉ có chính sách ALLOW này áp dụng**, request không match rule nào nên bị chặn theo lớp ALLOW. Nhưng nếu một **ALLOW policy khác** cũng áp dụng cho workload và match request, rule đó vẫn có thể cho phép vì các ALLOW rules **cộng dồn**. Không xem default-deny policy là một DENY có quyền phủ quyết.
+When **only this ALLOW policy applies**, requests match zero rules and are blocked by the ALLOW layer. However, if **another ALLOW policy** also targets the workload and matches, that rule still allows traffic because ALLOW rules are **additive**. Never mistake a default-deny ALLOW policy for a vetoing DENY.
 
-Ngược lại:
+Conversely:
 
 ~~~yaml
-# PHẢN VÍ DỤ: rule {} thường match mọi request thuộc scope của policy.
-# KHÔNG ÁP DỤNG vào production.
+# ANTI-PATTERN: rule {} generally matches every request in policy scope.
+# DO NOT APPLY in production.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
@@ -398,14 +398,14 @@ spec:
     - {}
 ~~~
 
-Policy thứ hai có một **rule rỗng**, mang ý nghĩa match mọi request trong phạm vi policy đó; dùng sai có thể mở quyền rộng. Tương tự, một `DENY` policy với `rules: - {}` có thể **từ chối mọi request** trong phạm vi áp dụng. Các khác biệt này cần code review và tests, không phán đoán theo tên resource.
+The second policy contains one **empty rule**, matching every request within that policy's scope; misusing it opens wide access. Likewise, a `DENY` policy with `rules: - {}` can **deny all requests** in scope. Code reviews and tests must catch these distinctions rather than guessing from resource names.
 
-## 9. PeerAuthentication STRICT: bảo đảm tầng xác thực transport
+## 9. `PeerAuthentication STRICT`: Securing the Transport Authentication Layer
 
-`PeerAuthentication` trong Istio mô tả chế độ mTLS inbound tại các workloads thuộc phạm vi phù hợp. Một mẫu lab:
+Istio `PeerAuthentication` configures inbound mTLS mode for workloads within scope. A lab example:
 
 ~~~yaml
-# LAB: có thể làm ngắt tất cả callers chưa mesh/mTLS.
+# LAB: can break all non-mesh/non-mTLS callers.
 apiVersion: security.istio.io/v1
 kind: PeerAuthentication
 metadata:
@@ -416,54 +416,54 @@ spec:
     mode: STRICT
 ~~~
 
-Ở cấu hình sidecar/workload Istio phù hợp, `STRICT` yêu cầu các kết nối inbound qua mesh dataplane **sử dụng mTLS hợp lệ**. Điều này giúp policies dùng `source.principals` có thông tin peer identity cần thiết, nhưng **không tạo allowlist** cho từng service.
+In supported Istio sidecar/workload configs, `STRICT` requires inbound mesh-dataplane connections to **use valid mTLS**. This ensures policies referencing `source.principals` have verified peer identities, without **creating an allowlist** per service.
 
-### 9.1. Các chế độ mTLS cần phân biệt
+### 9.1. Distinguishing mTLS modes
 
-| Chế độ | Ý định | Điều cần chú ý |
+| Mode | Intent | Things to watch |
 |---|---|---|
-| **STRICT** | Chỉ nhận inbound mTLS theo dataplane/policy support | Callers chưa mesh hoặc TLS không hợp lệ có thể bị từ chối |
-| **PERMISSIVE** | Có thể chấp nhận mTLS và plaintext theo ngữ cảnh | Request plaintext có thể **không có peer principal** |
-| **DISABLE** | Tắt mTLS ở phạm vi áp dụng | Không phù hợp với mục tiêu identity-based mTLS authz nếu thiếu nguồn xác thực khác |
-| **UNSET** | Kế thừa policy theo scope phù hợp | Phải kiểm tra policy kế thừa và effective mode |
+| **STRICT** | Accepts only inbound mTLS per dataplane/policy support | Unmeshed callers or invalid TLS fail |
+| **PERMISSIVE** | Accepts both mTLS and plaintext contextually | Plaintext requests **lack peer principals** |
+| **DISABLE** | Disables mTLS within applied scope | Unsuitable for identity-based mTLS authZ lacking another auth source |
+| **UNSET** | Inherits policy from appropriate parent scope | Must check inherited policies and effective mode |
 
-### 9.2. STRICT không thay thế authorization policy
+### 9.2. `STRICT` does not replace authorization policies
 
 ~~~text
-Frontend       -> Orders : mTLS OK
-Unknown mesh SA -> Orders : mTLS OK, identity vẫn hợp lệ
+Frontend        -> Orders : mTLS OK
+Unknown mesh SA -> Orders : mTLS OK, identity still valid
 
-Nếu Orders không có ALLOW restriction / DENY thích hợp:
-  Unknown workload có thể được mesh cho qua tới application.
+If Orders has no ALLOW restriction / suitable DENY:
+  Unknown workload can pass mesh to application.
 
-Nếu Orders chỉ ALLOW frontend-sa:
-  Unknown workload bị chặn dù có mTLS certificate hợp lệ.
+If Orders ALLOWs only frontend-sa:
+  Unknown workload is blocked despite holding a valid mTLS certificate.
 ~~~
 
-Đây là sự khác biệt giữa **“tôi biết ai gọi”** và **“tôi cho danh tính đó thực hiện việc này”**.
+This is the difference between **"I know who is calling"** and **"I permit that identity to perform this."**
 
-### 9.3. Compatibility khi rollout STRICT
+### 9.3. Compatibility during `STRICT` rollout
 
-Trước khi chuyển từ `PERMISSIVE` sang `STRICT`, cần:
+Before migrating from `PERMISSIVE` to `STRICT`:
 
-- Inventory callers: đã tham gia mesh, gateway, batch jobs, probes, VMs, cross-cluster clients?
-- Xác minh **client TLS origination** và trust bundle; destination không thể tự ép một unmeshed caller tạo Istio mTLS.
-- Phân loại traffic bị loại trừ khỏi mesh interception, port đặc biệt và health probes.
-- Thử positive flow từ trusted service và negative flow từ caller không có mTLS.
-- Có canary/rollback, quan sát TLS handshake errors, 503/connection reset và SLO.
-- Đánh giá policy đã áp vào **đúng workload mode**; trong ambient, kiểm tra cấp L4 và các giới hạn version.
+- Inventory callers: meshed workloads, gateways, batch jobs, probes, VMs, cross-cluster clients.
+- Verify **client TLS origination** and trust bundles; a destination cannot force an unmeshed caller to speak Istio mTLS.
+- Classify traffic excluded from mesh interception, special ports, and health probes.
+- Test positive flows from trusted services and negative flows from non-mTLS callers.
+- Prepare canary/rollback; monitor TLS handshake errors, 503/connection resets, and SLOs.
+- Verify policies apply to the **exact workload mode**; in ambient, verify L4 behavior and version limits.
 
-Không áp một namespace-wide STRICT lên production chỉ vì muốn “bật bảo mật nhanh”. Nó có thể ngắt nhiều dependencies nếu các callers không tương thích.
+Never apply namespace-wide STRICT in production just to "turn security on fast." It can sever dependencies if callers are incompatible.
 
-## 10. AuthorizationPolicy ALLOW theo principal, port và hành động
+## 10. `AuthorizationPolicy ALLOW` by Principal, Port, and Action
 
-Giả sử namespace `shop-lab` có workload `orders` chạy HTTP tại port 8080, source `frontend` dùng dedicated service account `frontend-sa`. Ý định: chỉ service đó được gửi `GET` vào API orders.
+Assume namespace `shop-lab` runs HTTP workload `orders` on port 8080, and `frontend` uses dedicated service account `frontend-sa`. Intent: only that service may send `GET` to the orders API.
 
-### 10.1. Đầu tiên đặt baseline chính sách
+### 10.1. First set a policy baseline
 
 ~~~yaml
-# LAB: policy ALLOW không có rules - cô lập tầng ALLOW cho namespace.
-# Không áp lên production trước khi có allow rules cho phụ thuộc hợp lệ.
+# LAB: ALLOW policy with no rules - establishes ALLOW-layer isolation for namespace.
+# Do not apply to production before allow rules exist for valid dependencies.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
@@ -472,13 +472,13 @@ metadata:
 spec: {}
 ~~~
 
-Khi một workload ở namespace này không có bất kỳ ALLOW rule áp dụng nào match request, request bị từ chối ở tầng authorization. Tuy nhiên, **không phải một DENY có mức ưu tiên riêng**: các ALLOW policies khác có thể mở luồng. Kiểm tra **root-namespace policies, selector và những targetRef policies** liên quan khi dùng các data planes khác nhau.
+When a workload in this namespace matches no applicable ALLOW rule, requests fail at the authorization layer. However, **this is not a vetoing DENY**: other ALLOW policies can still open flows. Check **root-namespace policies, selectors, and `targetRefs` policies** across data planes.
 
-### 10.2. Cho phép một workload principal gọi một nhóm route
+### 10.2. Allow one workload principal to call a set of routes
 
 ~~~yaml
-# LAB ONLY: ví dụ sidecar-style Istio AuthorizationPolicy.
-# Cần kiểm tra controller/version, workload labels, mesh identity và port thực.
+# LAB ONLY: sidecar-style Istio AuthorizationPolicy example.
+# Verify controller/version, workload labels, mesh identity, and real ports.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
@@ -505,20 +505,20 @@ spec:
               - "8080"
 ~~~
 
-**Đọc kỹ điều kiện:**
+**Read conditions carefully:**
 
-- `selector.matchLabels.app: orders` chọn **destination workloads** có label phù hợp trong scope namespace theo mô hình sidecar hỗ trợ.
-- `source.principals` yêu cầu **peer identity đã được mTLS xác minh** khớp danh tính `frontend-sa`, không phải Pod có tên bắt đầu bằng `frontend`.
-- `methods: GET` giới hạn HTTP method, không tự cho phép `POST`, `PUT` hoặc `DELETE`.
-- `paths` giới hạn **đường HTTP** theo path matching/normalization của Istio/proxy; cần test percent encoding, slash và path transformations.
-- `ports: ["8080"]` là **destination workload port tại PEP**, không tự là Service port/public LB port.
+- `selector.matchLabels.app: orders` selects **destination workloads** with matching labels in namespace scope per supported sidecar model.
+- `source.principals` requires an **mTLS-verified peer identity** matching `frontend-sa`, not a Pod merely named `frontend*`.
+- `methods: GET` restricts HTTP methods without allowing `POST`, `PUT`, or `DELETE`.
+- `paths` restricts **HTTP paths** per Istio/proxy normalization/matching; test percent-encoding, slashes, and path transforms.
+- `ports: ["8080"]` is the **destination workload port at the PEP**, not necessarily the Service port/public LB port.
 
-Nếu API orders được phục vụ qua `Service port 80 → targetPort 8080`, rule cần được đánh giá theo **destination port mà Envoy/PEP quan sát**, không đơn giản điền cổng Ingress 443. Không suy kiểu đường nội bộ từ tên port.
+If the orders API uses `Service port 80 → targetPort 8080`, evaluate rules by the **destination port observed by Envoy/PEP**, rather than copying Ingress port 443. Never guess internal ports from port names.
 
-### 10.3. Một policy riêng cho Billing
+### 10.3. Separate policy for Billing
 
 ~~~yaml
-# LAB: chỉ orders-sa được gọi POST /v1/charge tại Billing.
+# LAB: only orders-sa may call POST /v1/charge on Billing.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
@@ -544,25 +544,25 @@ spec:
               - "9090"
 ~~~
 
-**Kết quả kỳ vọng:** một workload `orders-sa` mTLS đúng có thể gọi endpoint này, còn `frontend-sa` không được vì không có ALLOW rule phù hợp với billing. Nhưng cần **kiểm tra mọi ALLOW policies khác áp dụng cho billing**; một policy mở rộng từ trước có thể làm mục tiêu ít quyền thất bại.
+**Expected outcome:** a properly mTLS-authenticated `orders-sa` workload can call this endpoint, while `frontend-sa` cannot because no ALLOW rule permits it on billing. Still, **check all other ALLOW policies targeting billing**; an existing broad rule can defeat least privilege.
 
-### 10.4. Health probes, monitoring và debugging
+### 10.4. Health probes, monitoring, and debugging
 
-Không mặc định mở `GET /healthz` cho **mọi principal** chỉ để readiness hoạt động. Các probes của kubelet, sidecar, node agents và monitoring có đường đi/điểm thực thi khác nhau tùy mesh/CNI/Pod. Hãy kiểm tra **probe rewrite, excluded ports, monitoring identity** và tạo exception đúng cần thiết, không bỏ toàn bộ authorization.
+Never default to opening `GET /healthz` to **every principal** just to keep readiness working. Kubelet probes, sidecars, node agents, and monitoring follow different paths/enforcement points depending on mesh/CNI/Pod. Check **probe rewrites, excluded ports, and monitoring identities** to create exact exceptions rather than disabling authorization.
 
-### 10.5. Với ambient mesh, policy attachment có thể khác
+### 10.5. In ambient mesh, policy attachment differs
 
-Đối với workload được xử lý qua **ambient ztunnel/waypoint**, policy L7 cần được gắn đúng **waypoint/Service/target** theo semantics của phiên bản tương ứng. Ví dụ dùng `selector` cho sidecar ở trên **không tự bảo đảm** method/path được enforce bởi một ztunnel chỉ có khả năng L4. Thực hiện kiểm tra theo mode thực, không chỉ đối chiếu YAML với một mẫu sidecar.
+For workloads handled via **ambient ztunnel/waypoint**, L7 policies must attach to the **right waypoint/Service/target** per version semantics. Using the sidecar `selector` example above **does not guarantee** methods/paths are enforced by an L4-only ztunnel. Test against the real mode rather than matching YAML against sidecar templates.
 
-## 11. DENY policy: lớp phủ quyết cho hành động không được phép
+## 11. `DENY` Policies: A Veto Layer for Prohibited Actions
 
-Mặc dù dùng default-deny cộng với các ALLOW rules cụ thể là cách hiệu quả để đạt least privilege, một số môi trường cần **DENY rõ ràng** đối với cổng quản trị, một method nhạy cảm hoặc nguồn bị cấm, để ngăn một ALLOW policy khác mở nhầm. Trong Istio, **DENY rule match có quyền phủ quyết** một ALLOW rule.
+While default-deny plus explicit ALLOW rules effectively achieve least privilege, some environments need **explicit DENY** for admin ports, sensitive methods, or banned sources to stop another ALLOW policy from opening them by mistake. In Istio, a **matching DENY rule overrides** ALLOW rules.
 
-### 11.1. Ví dụ chặn port quản trị tại workload API
+### 11.1. Example blocking an admin port on an API workload
 
 ~~~yaml
-# LAB: DENY traffic tới port 9000 của orders.
-# Port 9000 là port giả định, cần kiểm tra port thật trước khi dùng.
+# LAB: DENY traffic to port 9000 on orders.
+# Port 9000 is hypothetical; verify real ports before use.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
@@ -580,15 +580,15 @@ spec:
               - "9000"
 ~~~
 
-Policy này mô tả **từ chối request đi qua PEP của orders đến port 9000** theo hỗ trợ implementation; nó không dựa vào nội dung HTTP request. Không đặt port thật đang phục vụ business API vào DENY mà chưa đánh giá tác động và test.
+This policy **denies requests traversing `orders`' PEP to port 9000** per supported implementation without inspecting HTTP content. Never place a port serving live business APIs into DENY without impact review and testing.
 
-### 11.2. Vì sao DENY theo HTTP path có thể gây lỗi với TCP?
+### 11.2. Why can `DENY` on HTTP paths break raw TCP?
 
-Một số thuộc tính như `methods`, `paths` không tồn tại trên **TCP thuần**. Theo semantics Istio, khi **DENY policy** dùng thuộc tính HTTP mà request là TCP và thiếu thuộc tính đó, các điều kiện thiếu có thể được **đối xử như match trong ngữ cảnh DENY**. Điều này có thể khiến DENY rộng hơn người viết nghĩ.
+Attributes like `methods` and `paths` do not exist on **raw TCP**. Per Istio semantics, when a **`DENY` policy** uses HTTP attributes on a TCP request lacking those attributes, missing fields can be **treated as matching in a DENY context**. That can make a DENY far broader than intended.
 
 ~~~yaml
-# PHẢN VÍ DỤ: DENY theo HTTP method mà KHÔNG giới hạn port.
-# Có thể ảnh hưởng kết nối TCP thuần ngoài dự tính; không áp dụng.
+# ANTI-PATTERN: DENY on HTTP method WITHOUT scoping ports.
+# Can unintentionally impact raw TCP connections; do not apply.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
@@ -606,10 +606,10 @@ spec:
               - POST
 ~~~
 
-Nếu mục tiêu chỉ là HTTP port 8080, phải **giới hạn port rõ** và kiểm thử rule trên các listeners/protocols của workload:
+If your target is strictly HTTP port 8080, **scope the port explicitly** and test across all workload listeners/protocols:
 
 ~~~yaml
-# LAB: giới hạn DENY ở cổng được thiết kế là HTTP.
+# LAB: scope DENY to the port designed for HTTP.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
@@ -629,9 +629,9 @@ spec:
               - POST
 ~~~
 
-**Quan trọng:** rule mẫu cuối sẽ chặn **mọi HTTP POST đến orders:8080**, kể cả những POST hợp lệ, và cần được thay theo nhu cầu thật. Không sao chép như policy production. Với TCP ports khác, phải test rằng chúng **không bị chặn ngoài ý định**.
+**Important:** the last sample blocks **every HTTP POST to `orders:8080`**, including legitimate POSTs, and must be tailored to real requirements. Do not copy verbatim as a production policy. For other TCP ports, test that they **are not unintentionally blocked**.
 
-### 11.3. Mối quan hệ với các ALLOW policies
+### 11.3. Relationship with `ALLOW` policies
 
 ~~~text
 Rule ALLOW:
@@ -641,22 +641,22 @@ Rule DENY:
   * -> orders port 9000                 : DENY
 
 Evaluation:
-  frontend-sa GET on 8080  : Có thể ALLOW nếu không policy khác từ chối
-  frontend-sa to port 9000 : DENY cho dù có một ALLOW rộng khác
-  unknown-sa GET on 8080   : DENY khi tồn tại ALLOW policies áp dụng
+  frontend-sa GET on 8080  : May ALLOW if no other policy denies
+  frontend-sa to port 9000 : DENY even if another broad ALLOW exists
+  unknown-sa GET on 8080   : DENY when applicable ALLOW policies exist
 ~~~
 
-Policy evaluation phải xét **toàn bộ policies có hiệu lực**, không chỉ một manifest. Root namespace, namespace-local rules, selector/targetRefs và attachment semantics có thể tạo phạm vi khác với người review tưởng.
+Policy evaluation must inspect **all effective policies**, not a single manifest. Root namespaces, namespace-local rules, `selector`/`targetRefs`, and attachment semantics can alter effective scope from what a reviewer expects.
 
-## 12. JWT request authentication khác peer mTLS identity
+## 12. JWT Request Authentication Differs from Peer mTLS Identity
 
-Với API cần xác minh **người dùng hoặc client token**, Istio có cơ chế `RequestAuthentication` để cấu hình xác minh JWT trong request tại workloads được chọn. Tuy nhiên, **cấu hình JWT validation riêng chưa phải một quy tắc bắt buộc mọi request phải có token**.
+For APIs needing to verify **user or client tokens**, Istio provides `RequestAuthentication` to validate JWTs on requests at selected workloads. However, **configuring JWT validation alone does not force every request to carry a token**.
 
-### 12.1. Mẫu RequestAuthentication cho endpoint có user token
+### 12.1. `RequestAuthentication` example for an endpoint accepting user tokens
 
 ~~~yaml
-# LAB: issuer/JWKS là URL giả định và chưa có service thực.
-# JWT phải được phát hành bởi issuer có khóa/trust hợp lệ.
+# LAB: issuer/JWKS are hypothetical URLs with no live service.
+# JWTs must be issued by an issuer with valid keys/trust.
 apiVersion: security.istio.io/v1
 kind: RequestAuthentication
 metadata:
@@ -673,13 +673,13 @@ spec:
         - orders-api
 ~~~
 
-Khi JWT được cung cấp theo nơi nhận dạng của policy và sai chữ ký, hết hạn, issuer hoặc audience, dataplane có thể từ chối theo quy tắc xác thực. Nhưng **request hoàn toàn không cung cấp JWT** có thể vẫn đi qua lớp `RequestAuthentication` nếu chưa có rule yêu cầu JWT.
+When a JWT is supplied where policy looks for it and fails signature, expiry, issuer, or audience checks, the dataplane rejects per authentication rules. Yet **requests presenting no JWT at all** can still pass `RequestAuthentication` without a rule mandating JWTs.
 
-### 12.2. Yêu cầu có JWT đã xác minh cho một route
+### 12.2. Requiring a verified JWT for a route
 
 ~~~yaml
-# LAB: yêu cầu BOTH ingress workload principal và JWT request principal
-# trên HTTP GET /v1/orders/*; tùy ingress/backend topology thực.
+# LAB: require BOTH ingress workload principal and JWT request principal
+# on HTTP GET /v1/orders/*; depends on actual ingress/backend topology.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
@@ -707,79 +707,79 @@ spec:
               - "8080"
 ~~~
 
-Trong ví dụ, cả **mTLS workload principal** và **JWT request principal** đều phải có để rule match. Tuy nhiên:
+In the example, both **mTLS workload principal** and **JWT request principal** must be present for the rule to match. However:
 
-- `requestPrincipals: ["*"]` chủ yếu chứng minh **một JWT đã được xác thực** theo cấu hình; chưa nói user có quyền đọc mọi order.
-- Một **ALLOW policy khác** áp dụng cho orders có thể cho phép cùng request mà **không yêu cầu JWT**. Muốn coi route là “bắt buộc JWT”, phải audit **tất cả ALLOW policies** và các PEP/đường bypass.
-- JWT issuer/JWKS phải thật, key rotation/availability và audience được kiểm soát; ví dụ dùng domain giả định.
-- Một ingress có thể **xác thực user trước** rồi chuyển danh tính theo cơ chế khác; không cố trộn hai kiến trúc mà chưa thiết kế rõ.
+- `requestPrincipals: ["*"]` proves mainly that **some configured JWT was validated**; it does not show the user may read every order.
+- Another **ALLOW policy** targeting `orders` could admit the same request **without requiring a JWT**. To consider a route "JWT-mandatory," audit **all ALLOW policies** and bypass/PEP paths.
+- JWT issuer/JWKS must be real, with controlled key rotation/availability and audiences; the example uses a placeholder domain.
+- An ingress may **authenticate users first** and pass identity differently; do not mix two architectures without an explicit design.
 
-### 12.3. Khi nào dùng claim-based authorization?
+### 12.3. When to use claim-based authorization?
 
-Một policy có thể xét claims đã xác minh, ví dụ `request.auth.claims[role]`, theo hỗ trợ của dataplane và cấu trúc token. Nhưng:
+A policy can evaluate verified claims, e.g., `request.auth.claims[role]`, depending on dataplane support and token structure. However:
 
-- Role/scope claims có thể không phản ánh **quyền trên một order cụ thể**.
-- Multi-tenant APIs cần xác minh tenant id từ nguồn tin cậy và mapping tới tài nguyên thật.
-- Token của một audience khác không nên dùng thay cho workload certificate.
-- Một JWT của người dùng có thể bị forwarded qua nhiều services; cần giới hạn token propagation và replay theo threat model.
+- Role/scope claims may not capture **permission on a specific order**.
+- Multi-tenant APIs must check tenant ID from a trusted source mapped to real resources.
+- Tokens for a different audience must never substitute for workload certificates.
+- User JWTs forwarded across services need propagation and replay controls per threat model.
 
-Nếu policy cần logic động như số tiền, vai trò theo đơn hàng hoặc trạng thái giao dịch, **ứng dụng hoặc external authorization service** thường phù hợp hơn một biểu thức match đơn giản trên method/path.
+If policies need dynamic logic—amounts, per-order roles, transaction states—the **application or an external authorization service** fits better than simple method/path matching.
 
-## 13. CUSTOM và AUDIT: mở rộng quyết định nhưng không bỏ ranh giới tin cậy
+## 13. `CUSTOM` and `AUDIT`: Extending Decisions Without Dropping Trust Boundaries
 
-### 13.1. CUSTOM external authorization
+### 13.1. `CUSTOM` external authorization
 
-Action `CUSTOM` trong Istio có thể tích hợp **external authorization provider** đã được cấu hình trong mesh (ví dụ một dịch vụ kiểm tra token/permission theo mô hình hỗ trợ). Nó không phải cú pháp chung để gọi tùy ý đến URL trong `AuthorizationPolicy` mà không có provider configuration.
+Istio's `CUSTOM` action integrates a pre-configured **external authorization provider** in the mesh (such as a token/permission verification service in supported setups). It is not generic syntax to call arbitrary URLs directly from `AuthorizationPolicy` without provider configuration.
 
 ~~~mermaid
 flowchart LR
     C["Caller"] --> P["Destination proxy/PEP"]
     P -->|"Authorization check"| EXT["Configured external authorization provider"]
     EXT -->|"Allow/Deny"| P
-    P -->|"Nếu được phép bởi toàn bộ layers"| APP["Backend application"]
+    P -->|"If permitted across all layers"| APP["Backend application"]
 ~~~
 
-Khi dùng external authz cần kiểm tra:
+When using external authZ, check:
 
-1. **Provider identity và kết nối:** proxy gọi provider qua đường nào, có TLS/mTLS và trust CA không?
-2. **Nguồn dữ liệu:** provider được thấy method/path/header/identity nào, có rò rỉ credentials không?
-3. **Không tin spoofed headers:** external service phải phân biệt identity mTLS/JWT đã xác thực với giá trị người gửi tự khai.
-4. **Timeout/circuit breaking:** policy khi provider chậm hoặc down, có fail-open/fail-closed như thiết kế không?
-5. **Caching:** token/claims và resource permissions có thể đổi, cần TTL/invalidation phù hợp.
-6. **Rate/availability:** external authz có thể thành điểm lỗi tập trung; cần HA, metrics và bảo vệ service.
-7. **Combine policies:** CUSTOM cho qua **không phủ quyết** một DENY policy khác; cần đánh giá toàn bộ policy chain.
+1. **Provider identity and connection:** how does the proxy call the provider, and are TLS/mTLS and CA trust enforced?
+2. **Data exposure:** which methods/paths/headers/identities does the provider see, and could credentials leak?
+3. **Never trust spoofed headers:** the external service must separate verified mTLS/JWT identities from self-declared values.
+4. **Timeouts/circuit breaking:** when the provider is slow or down, does it fail-open or fail-closed as designed?
+5. **Caching:** token/claims and resource permissions change; set proper TTLs/invalidation.
+6. **Rate/availability:** external authZ can become a central bottleneck; maintain HA, metrics, and service protection.
+7. **Policy combination:** `CUSTOM` allowing does **not override** a matching `DENY` policy; evaluate the entire chain.
 
-**Không áp dụng** một đoạn CUSTOM YAML dùng tên provider không tồn tại rồi kỳ vọng mesh tự tạo provider. Cấu hình cụ thể khác theo Istio release/extension provider và loại dataplane.
+**Never apply** a `CUSTOM` YAML referencing a nonexistent provider expecting the mesh to create one automatically. Exact configs vary by Istio release/extension provider and dataplane type.
 
-### 13.2. AUDIT không phải “DENY nhưng chỉ log”
+### 13.2. `AUDIT` is not "DENY but log only"
 
-Policy `AUDIT` mô tả **việc đánh dấu request để audit** theo khả năng dataplane/logging đã được cấu hình. Nó **không từ chối** request như `DENY` và không tạo bảo vệ nếu chỉ thêm YAML mà telemetry chưa bật.
+An `AUDIT` policy **marks matching requests for auditing** per configured dataplane/logging support. It **does not deny** requests like `DENY` and provides no protection if YAML is added while telemetry is off.
 
-Đối với mô phỏng rollout, có thể sử dụng **telemetry và audit policy** để đo request candidates trước khi siết ALLOW, nhưng **không coi đó là shadow-mode hoàn toàn tương đương** của một DENY policy phức tạp nếu implementation không hỗ trợ. Phải xác minh log evidence và policy matching.
+During rollout simulation, **telemetry and audit policies** can measure candidate requests before tightening ALLOW, yet **should not be mistaken for a complete shadow-mode equivalent** of complex DENY rules unless explicitly supported. Verify log evidence and rule matching.
 
-### 13.3. Quyết định không chỉ là allow/deny
+### 13.3. Decisions go beyond allow/deny
 
-Ngoài verdict, hệ thống cần ghi:
+Beyond the verdict, systems should record:
 
-- Source workload identity đã xác minh, không chỉ IP.
-- Destination service, port, route, policy name/revision.
-- Tầng nào từ chối: mTLS handshake, mesh authorization, CNI, external authz hay application.
-- User principal từ token, khi được phép ghi, và **không log raw token**.
-- Trace/request ID xuyên hop, timestamp UTC và mức tin cậy của dữ liệu.
+- Verified source workload identity, not just IP.
+- Destination service, port, route, and policy name/revision.
+- Which layer denied: mTLS handshake, mesh authorization, CNI, external authZ, or application.
+- Token user principal where logging is permitted, **never logging raw tokens**.
+- Cross-hop trace/request IDs, UTC timestamps, and data confidence.
 
-**Thấy HTTP 403 không chứng minh DENY từ Istio AuthorizationPolicy.** 403 có thể do Envoy, external auth service hoặc backend app. Cần định vị PEP và log/response metadata cụ thể.
+**Seeing HTTP 403 does not prove Istio `AuthorizationPolicy` denied it.** 403s can originate from Envoy, external auth services, or backend apps. Pinpoint the PEP and exact log/response metadata.
 
-## 14. L4 và L7: kiểm soát TCP không giống HTTP/gRPC
+## 14. L4 and L7: Controlling TCP Differs from HTTP/gRPC
 
 ### 14.1. L4 policy
 
-Ở tầng L4, các thuộc tính có thể gồm peer principal đã xác thực, namespace và destination port. Những luồng như PostgreSQL, Redis, Kafka hoặc TCP proprietary protocols **không có HTTP method/path**, trừ khi traffic được xử lý qua một proxy có hiểu protocol và hỗ trợ attributes tương ứng.
+At L4, attributes can include verified peer principal, namespace, and destination port. Flows like PostgreSQL, Redis, Kafka, or proprietary TCP protocols **lack HTTP methods/paths**, unless handled by a protocol-aware proxy supporting corresponding attributes.
 
-Ví dụ: chỉ `orders-sa` được kết nối tới database TCP/5432 là một mục tiêu **L4/mTLS identity policy**, nhưng database vẫn cần **xác thực tài khoản, quyền SQL, TLS theo cơ chế của nó**. Không dùng một HTTP path policy để bảo vệ một TCP port chỉ vì cả hai đều được đặt dưới mesh.
+For instance, allowing only `orders-sa` to reach database TCP/5432 is an **L4/mTLS identity policy**, yet the database still needs **account authentication, SQL permissions, and its own TLS**. Never protect a TCP port with an HTTP path rule merely because both sit inside the mesh.
 
 ### 14.2. L7 policy
 
-Ở HTTP/HTTP2, proxy có thể xác định `method`, normalized `path`, `host`, một số request headers và token claims đã xác minh. Điều này cho phép giới hạn:
+For HTTP/HTTP2, proxies can inspect `method`, normalized `path`, `host`, selected headers, and verified token claims. This permits constraints like:
 
 ~~~text
 frontend-sa -> GET /v1/orders/*     ALLOW
@@ -787,70 +787,70 @@ frontend-sa -> POST /v1/refunds     DENY
 orders-sa   -> POST /v1/charge      ALLOW
 ~~~
 
-Nhưng L7 matching không thay thế application authorization trên tài nguyên: `GET /v1/orders/987` có thể là endpoint hợp lệ, nhưng chỉ user được phép mới được đọc order 987.
+Yet L7 matching does not replace resource-level app authorization: `GET /v1/orders/987` may be a valid endpoint, yet only the authorized user may read order 987.
 
-### 14.3. gRPC method names và routes
+### 14.3. gRPC method names and routes
 
-gRPC thường dùng HTTP/2, method được mã hóa thành đường dẫn như:
+gRPC typically runs over HTTP/2, encoding methods into paths such as:
 
 ~~~text
 /package.Service/Method
 ~~~
 
-Một mesh hỗ trợ HTTP/2 L7 có thể áp authorization theo path hoặc metadata tương ứng. Tuy nhiên **gRPC method/path parsing**, HTTP transcoding, gateway rewrites và traffic classification tùy proxy/data plane. Nếu proxy nhận nhầm protocol là TCP, rules theo `methods`/`paths` có thể không match hoặc tạo deny không dự kiến.
+An L7 HTTP/2-capable mesh can enforce authorization by matching paths or metadata. However, **gRPC method/path parsing**, HTTP transcoding, gateway rewrites, and traffic classification depend on proxy/data plane behavior. If the proxy misclassifies traffic as raw TCP, `methods`/`paths` rules fail to match or trigger unexpected denials.
 
-### 14.4. Path normalization và L7 mismatch
+### 14.4. Path normalization and L7 mismatches
 
-Proxy có thể chuẩn hóa percent-encoding, slash, dot segments hoặc case theo cấu hình, trong khi ứng dụng/framework xử lý đường dẫn theo quy tắc khác. Khi match rule theo path, phải thử:
+Proxies may normalize percent-encoding, slashes, dot segments, or case per config, while apps/frameworks parse paths under different rules. When matching path rules, test:
 
-- Slash cuối đường, segment rỗng, đường dẫn có hoặc không có prefix.
-- URL encoding/decoding, ký tự đặc biệt, Unicode khi có.
-- Reverse proxy path rewrite, gRPC transcoding và HTTP/2 `:path`.
-- Phân loại port là HTTP, HTTP2/gRPC hay TCP.
+- Trailing slashes, empty segments, prefixed vs. unprefixed paths.
+- URL encoding/decoding, special characters, Unicode where present.
+- Reverse proxy path rewrites, gRPC transcoding, and HTTP/2 `:path`.
+- Port classification as HTTP, HTTP2/gRPC, or TCP.
 
-**Không xây allowlist bằng một wildcard path rộng rồi coi controller và backend hiểu giống nhau.** Dùng test đúng runtime, không chỉ đọc một biểu thức YAML.
+**Never build an allowlist with a broad wildcard path assuming controller and backend parse identically.** Test at actual runtime rather than reading YAML alone.
 
-## 15. Policy scope, tenancy và quyền thay đổi chính sách
+## 15. Policy Scope, Tenancy, and Who Can Modify Policies
 
-Một policy chỉ an toàn khi **đúng người có quyền tạo và sửa**, và đúng data plane nhận/thi hành nó. Trong Kubernetes, `AuthorizationPolicy` là một custom resource; quyền thay đổi thuộc **Kubernetes RBAC/admission**, không tự được bảo vệ bởi chính các rule authorization của mesh.
+A policy is only as safe as **who can create and edit it**, and whether the right data plane receives and enforces it. In Kubernetes, `AuthorizationPolicy` is a custom resource; mutation rights belong to **Kubernetes RBAC/admission**, not the mesh authorization rules themselves.
 
-### 15.1. Namespace policy và mesh-wide policy
+### 15.1. Namespace policy vs. mesh-wide policy
 
-Istio có những phạm vi chính sách khác nhau:
+Istio supports different policy scopes:
 
-- Policy trong namespace ứng dụng với selector phù hợp thường áp dụng cho **workloads được chọn**.
-- Policy trong **mesh root namespace** có thể có phạm vi mesh-wide theo semantics của implementation.
-- `selector` và `targetRefs` có hành vi, đối tượng được chọn và khả năng hỗ trợ khác nhau, đặc biệt với **gateway/ambient waypoint**.
-- Các policy ở nhiều phạm vi có thể cùng áp dụng; quyết định cuối không được suy từ **một** YAML object riêng lẻ.
+- Policies in an app namespace with matching selectors typically target **selected workloads**.
+- Policies in the **mesh root namespace** can apply mesh-wide per implementation semantics.
+- `selector` and `targetRefs` have different behaviors, selected targets, and support levels, notably with **gateways/ambient waypoints**.
+- Multi-scope policies stack; final decisions cannot be inferred from **one** YAML object in isolation.
 
-**Không lấy namespace của policy làm bằng chứng chính sách chỉ áp cho một Service duy nhất.** Cần kiểm tra target workload, labels, root namespace, version controller và config đã được đẩy tới dataplane.
+**Never treat a policy's namespace as proof it applies to only one Service.** Check target workloads, labels, root namespace, controller version, and pushed dataplane configs.
 
-### 15.2. Ai có quyền gì?
+### 15.2. Who holds what permissions?
 
-| Chủ thể | Quyền cần thiết | Quyền cần hạn chế |
+| Actor | Required permissions | Permissions to restrict |
 |---|---|---|
-| **Platform/mesh administrator** | Quản lý mesh CA, control plane, trust domain, global policy, gateway | Không phát quyền này mặc định cho app developers |
-| **Security policy owner** | Định nghĩa baseline deny, exceptions, policy review | Không có toàn quyền sửa mọi workload code nếu không cần |
-| **Application team** | Đề xuất ALLOW cho workloads do team sở hữu | Không sửa policies của tenant khác, root namespace hoặc trust config |
-| **CI/GitOps pipeline** | Triển khai đúng namespace/objects theo approval | Không dùng token cluster-admin dùng chung |
-| **Workload** | Chỉ dùng service account/identity của chính nó | Không tự cập nhật AuthorizationPolicy/PeerAuthentication |
-| **Auditor/SOC** | Đọc effective policy, logs và change history | Không cần đọc private keys hoặc raw JWT secrets |
+| **Platform/mesh administrator** | Manage mesh CA, control plane, trust domain, global policies, gateways | Do not grant by default to app developers |
+| **Security policy owner** | Define baseline denies, exceptions, policy reviews | No blanket rights to modify all workload code unnecessarily |
+| **Application team** | Propose ALLOWs for team-owned workloads | Cannot modify other tenants' policies, root namespace, or trust configs |
+| **CI/GitOps pipeline** | Deploy to scoped namespaces/objects after approval | Never use shared `cluster-admin` tokens |
+| **Workload** | Use only its own service account/identity | Cannot update `AuthorizationPolicy`/`PeerAuthentication` |
+| **Auditor/SOC** | Read effective policies, logs, and change history | Never needs private keys or raw JWT secrets |
 
-### 15.3. Rủi ro đặc biệt của quyền deploy Pod
+### 15.3. Specific risk of Pod deployment permissions
 
-Nếu team A có thể tạo một Pod với `serviceAccountName` thuộc identity mà team B được cho phép, policy mesh theo principal có thể **không phân biệt hai Deployments**. Kubernetes RBAC và admission cần hạn chế **quyền sử dụng service account đặc quyền** theo thiết kế, và không cho service account chung cấp quyền rộng cho nhiều trust boundaries.
+If team A can create a Pod with `serviceAccountName` belonging to an identity team B is allowed to call, principal-based mesh policies **cannot separate the two Deployments**. Kubernetes RBAC and admission must restrict **privileged service account usage** by design, and avoid shared service accounts granting broad access across trust boundaries.
 
-**Không coi `metadata.labels.app: orders` là chứng thư danh tính.** Labels giúp chọn workloads nhận policy; định danh peer cần được xác minh qua mTLS hoặc cơ chế được chấp nhận. Một actor có quyền sửa labels có thể thay đổi **phạm vi policy đang áp** nếu không bị admission/ownership kiểm soát.
+**Never treat `metadata.labels.app: orders` as an identity certificate.** Labels select which workloads receive a policy; peer identity must be verified via mTLS or an accepted mechanism. Any actor able to edit labels can alter **which policy scope applies** unless checked by admission/ownership.
 
-### 15.4. Đừng dựa vào tên resource để suy hiệu lực
+### 15.4. Do not infer effect from resource names
 
-Một policy tên `deny-all` có thể đang chứa ALLOW rules rộng; một policy tên `only-frontend` có thể không match workload do label thay đổi. Đánh giá phải dựa trên **spec, selector, targetRefs, action, rules và dataplane effective config**, không dựa vào tên YAML hay annotation mô tả.
+A policy named `deny-all` may hold broad ALLOW rules; one named `only-frontend` may fail to match due to label changes. Assess based on **`spec`, `selector`, `targetRefs`, `action`, `rules`, and effective dataplane config**, never YAML names or descriptive annotations.
 
-## 16. Ingress gateway, external callers và danh tính bị chuyển tiếp
+## 16. Ingress Gateways, External Callers, and Propagated Identity
 
-### 16.1. Caller của API có thể là gateway, không phải frontend
+### 16.1. An API's caller may be the gateway, not the frontend
 
-Trong một luồng:
+In a flow:
 
 ~~~text
 User browser
@@ -859,288 +859,288 @@ User browser
   -> Orders API
 ~~~
 
-Destination proxy của Orders có thể thấy mTLS peer là **ingress gateway service account**, nếu ingress→Orders được bảo vệ bằng mesh mTLS và gateway có identity đó. Nó **không tự thấy** SPIFFE identity của browser hoặc identity của frontend nếu frontend không nằm trên đường đó.
+Orders' destination proxy may see the mTLS peer as the **ingress gateway service account**, if ingress→Orders uses mesh mTLS and the gateway holds that identity. It **does not automatically see** the browser's SPIFFE identity or frontend's identity if frontend is not on that hop.
 
-Vì thế policy muốn Orders nhận traffic từ gateway phải:
+Policies letting Orders accept gateway traffic must:
 
-- Đưa **gateway principal** vào phạm vi được phép cho route phù hợp.
-- Xác minh **user JWT/session** ở gateway/Orders theo thiết kế và ngăn header spoofing.
-- Hạn chế **đường bypass gateway** từ Pod khác qua NetworkPolicy hoặc authorization ở backend.
-- Không cấp quyền của user A cho user B chỉ vì cả hai đều qua cùng ingress principal.
+- Put the **gateway principal** in scope for the right routes.
+- Validate **user JWT/session** at gateway/Orders per design and prevent header spoofing.
+- Block **gateway-bypassing paths** from other Pods via NetworkPolicy or backend authorization.
+- Never grant user A's rights to user B merely because both share the ingress principal.
 
-### 16.2. Forwarded identity headers và trust boundary
+### 16.2. Forwarded identity headers and trust boundaries
 
-Một số ingress/authentication gateways có thể truyền `X-Authenticated-User`, `X-User-Id` hoặc headers riêng. Các giá trị đó **chỉ là dữ liệu HTTP** trừ khi:
+Some ingress/authentication gateways forward `X-Authenticated-User`, `X-User-Id`, or custom headers. Those values are **plain HTTP data** unless:
 
-1. Gateway đã xác minh user theo nguồn đáng tin (token/session).
-2. Gateway **xóa/ghi đè** headers do client tự khai.
-3. Backend chỉ tin connection đến từ **mTLS peer gateway đúng identity** hoặc đường không thể bypass.
-4. Backend không có source path khác cho phép gửi header giả.
-5. Hệ thống giới hạn phạm vi user claims và có app-level authorization.
+1. The gateway authenticated the user via a trusted source (token/session).
+2. The gateway **strips/overwrites** client-supplied headers.
+3. The backend accepts connections only from the **mTLS-verified gateway identity** or an unbypassable path.
+4. The backend has no alternate path accepting forged headers.
+5. The system scopes user claims and enforces app-level authorization.
 
-Nếu không đáp ứng các điều kiện này, client có thể giả người dùng bằng cách gửi header mang tên quen thuộc.
+Without all five, clients can impersonate users by injecting familiar header names.
 
-### 16.3. Mô hình external auth service
+### 16.3. External auth service pattern
 
-Nếu gateway gọi external auth service để kiểm tra user trước khi chuyển tới API, cần bảo vệ **gateway→auth service** bằng policy và TLS phù hợp; cần quan sát failure behavior. **Auth service được phép quyết định quyền** không có nghĩa **mọi request qua gateway đều có quyền với mọi resource**. Kiểm tra cả gateway routing, API authorization và quyền kết nối vào auth service.
+If the gateway calls an external auth service to validate users before forwarding to APIs, secure **gateway→auth service** with appropriate policy/TLS and define failure behavior. **Permitting the auth service to make decisions** does not mean **every request passing the gateway may access every resource**. Verify gateway routing, API authorization, and connections to the auth service itself.
 
-## 17. Đường bypass mesh: mạng vẫn là lớp phòng vệ bắt buộc
+## 17. Mesh Bypass Paths: Networking Remains a Mandatory Defense Layer
 
-AuthorizationPolicy chỉ có tác dụng ở điểm mà traffic **thực sự được intercept và policy được thực thi**. Một số đường cần rà soát:
+`AuthorizationPolicy` acts only where traffic is **actually intercepted and policies execute**. Paths to audit:
 
-| Đường đi | Vì sao có thể không được mesh policy bảo vệ đầy đủ | Kiểm soát cần có |
+| Path | Why mesh policies may not fully protect | Required controls |
 |---|---|---|
-| Pod không được mesh enrollment/injection | Không có proxy hoặc secure dataplane trên đường đó | Admission, STRICT tại đích, CNI firewall |
-| Pod có `hostNetwork: true` | Network path khác Pod network thường | Node firewall, CNI host policy, hạn chế hostNetwork |
-| Port bị exclude khỏi interception | Traffic đi thẳng tới app | Review excluded ports, application auth, NetworkPolicy |
-| Sidecar/waypoint không được cập nhật | Policy còn ở control plane, proxy chưa nhận | Sync status, config inspection, canary |
-| Ambient không gắn đúng waypoint | Chỉ có L4 PEP nên HTTP method/path không được enforce như kỳ vọng | Enrollment/targetRef phù hợp, L7 tests |
-| Direct Pod IP/ClusterIP từ workload khác | Không qua ingress gateway, có thể thiếu identity/auth layer dự kiến | Destination mesh policy, CNI policy, app authz |
-| NodePort/public LoadBalancer khác | Có thể bypass route/WAF được thiết kế | Cloud SG/NSG, LB inventory, gateway authentication |
-| VM/legacy service ngoài mesh | Không có SVID/mesh transport tương thích | Workload enrollment, dedicated gateway, network ACL |
-| Local app→sidecar/loopback | Nhiều local hops không dùng TLS | Pod trust model, app/process isolation, least privilege |
-| Direct Internet egress | Destination ngoài mesh không chạy PEP của mình | Egress firewall/proxy, DNS policy, identity |
+| Pod lacking mesh enrollment/injection | No proxy or secure dataplane in path | Admission, STRICT at destination, CNI firewall |
+| Pod with `hostNetwork: true` | Network path differs from normal Pod networking | Node firewalls, CNI host policies, restrict `hostNetwork` |
+| Port excluded from interception | Traffic reaches app directly | Review excluded ports, app auth, NetworkPolicy |
+| Sidecar/waypoint out of sync | Policy remains in control plane, proxy lacks update | Sync status, config inspection, canaries |
+| Ambient lacking proper waypoint | L4-only PEP cannot enforce HTTP method/path as expected | Proper enrollment/`targetRef`, L7 tests |
+| Direct Pod IP/ClusterIP from other workloads | Skips ingress gateway, may lack edge auth layer | Destination mesh policy, CNI policy, app authZ |
+| Alternate NodePort/public LoadBalancer | Bypasses intended route/WAF | Cloud SG/NSG, LB inventory, gateway authN |
+| Out-of-mesh VM/legacy service | Lacks SVID/compatible mesh transport | Workload enrollment, dedicated gateway, network ACLs |
+| Local app→sidecar/loopback | Many local hops skip TLS | Pod trust model, app/process isolation, least privilege |
+| Direct Internet egress | External targets run no mesh PEP | Egress firewall/proxy, DNS policy, identity |
 
-### 17.1. CNI NetworkPolicy và mesh authorization bổ sung cho nhau
+### 17.1. CNI NetworkPolicy and mesh authorization complement each other
 
-**Kubernetes NetworkPolicy** có thể giới hạn Pod-level ingress/egress khi CNI hỗ trợ thực thi. **Mesh AuthorizationPolicy** có thể giới hạn **workload principal và HTTP methods/paths** ở điểm PEP phù hợp. **Application authorization** bảo vệ user và tài nguyên cụ thể.
+**Kubernetes NetworkPolicy** restricts Pod-level ingress/egress when enforced by the CNI. **Mesh `AuthorizationPolicy`** restricts **workload principals and HTTP methods/paths** at the right PEP. **Application authorization** protects users and concrete resources.
 
 ~~~mermaid
 flowchart TD
-    A["Caller Pod"] --> N{"CNI / network policy cho flow?"}
-    N -- "Deny" --> X["Không kết nối"]
-    N -- "Allow" --> T{"mTLS xác thực peer?"}
-    T -- "Không" --> X
-    T -- "Có" --> M{"Mesh authz cho action?"}
-    M -- "Không" --> X
-    M -- "Có" --> B{"App authz cho user/resource?"}
-    B -- "Không" --> X
-    B -- "Có" --> OK["Thực hiện tác vụ"]
+    A["Caller Pod"] --> N{"CNI / network policy allows flow?"}
+    N -- "Deny" --> X["No connection"]
+    N -- "Allow" --> T{"mTLS authenticates peer?"}
+    T -- "No" --> X
+    T -- "Yes" --> M{"Mesh authz allows action?"}
+    M -- "No" --> X
+    M -- "Yes" --> B{"App authz allows user/resource?"}
+    B -- "No" --> X
+    B -- "Yes" --> OK["Execute operation"]
 ~~~
 
-Sơ đồ biểu diễn các **điều kiện logic cần thỏa**, không khẳng định thứ tự packet processing chính xác trên mọi CNI/mesh. Một firewall có thể từ chối trước TLS, hoặc proxy xử lý traffic tại vị trí khác.
+This diagram shows **logical conditions to satisfy**, not fixed packet-processing order across all CNIs/meshes. Firewalls may drop before TLS, or proxies may sit elsewhere.
 
-### 17.2. Policy dự kiến cho database
+### 17.2. Intended database policy
 
 ~~~text
 Network layer:
-  Chỉ orders Pod/service identity được tới DB TCP/5432.
+  Only orders Pod/service identity may reach DB TCP/5432.
 
-Mesh layer (nếu DB traffic đi qua PEP hỗ trợ):
-  Chỉ mTLS principal orders-sa được kết nối vào DB listener.
+Mesh layer (if DB traffic traverses a supporting PEP):
+  Only mTLS principal orders-sa may connect to DB listener.
 
 Database layer:
-  DB authentication hợp lệ, role chỉ có SQL permissions cần thiết.
+  Valid DB authentication, role limited to required SQL permissions.
 
 Operational layer:
-  TLS hostname/CA, audit query/roles, secrets rotation và flow logs.
+  TLS hostname/CA, query/role audits, secrets rotation, and flow logs.
 ~~~
 
-Khi một DB là managed cloud service **không tham gia cùng mesh**, destination mesh policy có thể **không tồn tại**. Đặt egress restrictions tại source/gateway/network, và xác minh TLS/database credentials tới cloud endpoint.
+When a DB is a managed cloud service **outside the mesh**, a destination mesh policy **does not exist**. Place egress restrictions at source/gateway/network, and verify TLS/database credentials to the cloud endpoint.
 
-### 17.3. Egress policies không tự chặn mọi đường Internet
+### 17.3. Egress policies do not automatically block all Internet paths
 
-Việc khai báo service registry, ServiceEntry hoặc egress gateway **không tự bảo đảm toàn bộ Pod traffic bắt buộc qua gateway**, nếu ứng dụng còn đường trực tiếp ra Internet hoặc bypass interception. Đối với yêu cầu không cho exfiltration, cần kết hợp:
+Declaring a service registry, `ServiceEntry`, or egress gateway **does not guarantee all Pod traffic traverses the gateway** if apps have direct Internet routes or bypass interception. Preventing exfiltration requires combining:
 
-- CNI egress deny/allowlist và host/cloud firewall.
-- Route ra Internet thông qua egress gateway/proxy đúng thiết kế.
-- DNS policies, private endpoints, NAT/source IP inventory.
-- Service identity và TLS certificate validation tới đối tác.
-- Positive/negative tests từ đúng Pod và node, cả IPv4/IPv6.
+- CNI egress deny/allowlists and host/cloud firewalls.
+- Routing outbound traffic through properly designed egress gateways/proxies.
+- DNS policies, private endpoints, and NAT/source IP inventory.
+- Service identity and TLS certificate validation to partners.
+- Positive/negative tests from real Pods and nodes, across both IPv4/IPv6.
 
-**Gateway egress là một dataplane component, không phải phép màu để loại bỏ mọi network bypass.**
+**An egress gateway is a dataplane component, not magic that eliminates all network bypasses.**
 
-## 18. Multi-cluster, federation và failover authorization
+## 18. Multi-Cluster, Federation, and Failover Authorization
 
-Khi các services phân tán qua nhiều clusters/regions, authorization phải giữ cùng **mức ít quyền nhất** nhưng identity và đường mạng có thể thay đổi:
+When services span multiple clusters/regions, authorization must preserve **least privilege** even as identities and network paths shift:
 
 ~~~mermaid
 flowchart LR
     A["Orders / Cluster A"] --> EG["East-west gateway"]
     EG --> WG["Ingress / Cluster B"]
     WG --> B["Billing / Cluster B"]
-    I["Trust bundle / identity federation"] -. "Xác thực theo policy" .-> WG
-    P["Authorization ở destination"] -. "Principal + action + port" .-> B
+    I["Trust bundle / identity federation"] -. "Authenticates per policy" .-> WG
+    P["Authorization at destination"] -. "Principal + action + port" .-> B
 ~~~
 
-### 18.1. Ba loại danh tính có thể khác nhau
+### 18.1. Three potentially distinct identities
 
-- **Caller workload identity:** danh tính của Orders trong Cluster A.
-- **Gateway identity:** danh tính của east-west gateway nếu nó terminate/re-originate TLS.
-- **Destination workload identity:** Billing trong Cluster B.
+- **Caller workload identity:** `Orders` in Cluster A.
+- **Gateway identity:** east-west gateway if it terminates/re-originates TLS.
+- **Destination workload identity:** `Billing` in Cluster B.
 
-Điều quan trọng là **destination PEP thật sự thấy identity nào** theo topology. Không mặc định xuyên cluster thì luôn bảo tồn original principal, hay chỉ thấy gateway principal. Nếu một gateway terminate TLS và origination một kết nối mới, trách nhiệm xác thực và chuyển assertion phải được xác định cụ thể.
+Know **which identity the destination PEP actually sees** under your topology. Never assume cross-cluster calls always preserve the original principal vs. showing the gateway principal. If a gateway terminates TLS and opens a new connection, authentication and assertion forwarding responsibilities must be explicitly designed.
 
-### 18.2. Trust bundle mở rộng có tăng bề mặt tin cậy?
+### 18.2. Does an expanded trust bundle widen the trust surface?
 
-Có thể. Khi Cluster B chấp nhận CA/trust domain của Cluster A, nhiều danh tính hơn có thể được xác thực. **Không cấp quyền cho toàn bộ trust domain chỉ vì một workload ở A cần gọi B.** Authorization nên chọn đúng principals và các namespaces/service accounts có sở hữu rõ, kèm hạn chế issuer/CA và rotation.
+Potentially. When Cluster B accepts Cluster A's CA/trust domain, more identities can authenticate. **Never grant access to an entire trust domain just because one workload in A needs to call B.** Authorization must specify exact principals and owned namespaces/service accounts, paired with issuer/CA constraints and rotation.
 
-### 18.3. Policy khi failover
+### 18.3. Policies during failover
 
-Khi traffic chuyển sang Cluster B/region DR:
+When traffic shifts to Cluster B/DR region:
 
-1. Destination PEP có nhận được chính sách đúng không?
-2. Gateway/proxy ở DR có mTLS identity và CA trust phù hợp?
-3. Service account/principal có khác khi đổi cluster/trust domain?
-4. CNI/firewall return paths có cho đúng luồng và chặn những nguồn không được phép?
-5. JWT issuer/JWKS, external auth provider có sẵn không?
-6. Có fallback nào **fail-open** khi identity provider unavailable không?
-7. Audit logs có nối được request ID và policy revision giữa clusters không?
+1. Does the destination PEP have the exact right policies?
+2. Do DR gateways/proxies hold matching mTLS identities and CA trust?
+3. Do service accounts/principals change across clusters/trust domains?
+4. Do CNI/firewall return paths allow valid flows and block unauthorized sources?
+5. Are JWT issuers/JWKS and external auth providers reachable?
+6. Is there any **fail-open** fallback when an identity provider is unreachable?
+7. Do audit logs correlate request IDs and policy revisions across clusters?
 
-**HTTP 200 từ vùng DR không đủ chứng minh authz vẫn đúng.** Phải chạy lại negative tests: unapproved principal, wrong method/path, missing JWT, bypass gateway và cross-namespace callers.
+**An HTTP 200 from a DR region does not prove authZ still holds.** Re-run negative tests: unapproved principals, wrong methods/paths, missing JWTs, gateway bypass, and cross-namespace callers.
 
-## 19. Quan sát chính sách thực tế bằng công cụ chỉ đọc
+## 19. Observing Effective Policy with Read-Only Tools
 
-**Nguyên tắc:** một `AuthorizationPolicy` tồn tại trong Kubernetes API **không đồng nghĩa** workload đã nhận và thực thi policy đúng. Cần quan sát **Pod identity, dataplane enrollment, policy resources, proxy configuration/sync và log quyết định**. Các lệnh dưới đây chỉ minh họa cho **cluster lab có quyền**, không phải lệnh đã chạy trên hệ thống thực.
+**Principle:** an `AuthorizationPolicy` existing in the Kubernetes API **does not mean** workloads received and enforce it properly. Inspect **Pod identities, dataplane enrollment, policy resources, proxy config/sync, and decision logs**. Commands below illustrate **authorized lab clusters**, not runs on real systems.
 
-### 19.1. Đầu tiên kiểm tra kubecontext và workload identities
+### 19.1. First check kubecontext and workload identities
 
 ~~~bash
-# Chỉ đọc: kiểm tra đang ở đúng cluster/namespace lab.
+# Read-only: verify you are in the right lab cluster/namespace.
 kubectl config current-context
 kubectl get namespaces
 kubectl get pods -n shop-lab -o wide --show-labels
 kubectl get serviceaccounts -n shop-lab
 
-# Xem serviceAccountName và Pod UID để phân biệt workloads thật.
+# Inspect serviceAccountName and Pod UID to distinguish real workloads.
 kubectl get pod ORDERS_POD -n shop-lab \
   -o jsonpath='{.metadata.uid}{"\n"}{.spec.serviceAccountName}{"\n"}{.metadata.labels}{"\n"}'
 
-# Đọc Service/EndpointSlice, không suy từ tên Service.
+# Inspect Services/EndpointSlices rather than guessing from Service names.
 kubectl get services -n shop-lab -o wide
 kubectl get endpointslices -n shop-lab
 ~~~
 
-Thay `ORDERS_POD` bằng Pod thuộc lab đã được duyệt. Output có thể lộ tên namespace, node, Pod IP, labels và kiến trúc nội bộ; không chia sẻ lên nơi công khai.
+Replace `ORDERS_POD` with an approved lab Pod. Output can reveal namespaces, nodes, Pod IPs, labels, and internal architecture; do not share publicly.
 
-### 19.2. Đọc các chính sách security Istio
+### 19.2. Read Istio security policies
 
 ~~~bash
-# Chỉ đọc: yêu cầu cluster đã cài các Istio CRDs tương ứng.
+# Read-only: requires matching Istio CRDs installed in cluster.
 kubectl get authorizationpolicies.security.istio.io -A
 kubectl get peerauthentications.security.istio.io -A
 kubectl get requestauthentications.security.istio.io -A
 
-# Xem đúng policy và những rule/selector/ports đã khai báo.
+# Inspect target policy and declared rules/selectors/ports.
 kubectl describe authorizationpolicy orders-allow-frontend-read \
   -n shop-lab
 kubectl get authorizationpolicy orders-allow-frontend-read \
   -n shop-lab -o yaml
 
-# Xem PeerAuthentication namespace lab.
+# Inspect lab namespace PeerAuthentication.
 kubectl get peerauthentication require-mtls -n shop-lab -o yaml
 ~~~
 
-Nếu CRD không được cài hoặc mesh dùng **sản phẩm khác**, lệnh có thể báo `the server doesn't have a resource type`; đây không tự là một lỗi CNI/network. Tương tự, policy nằm trong một namespace khác hoặc dùng root policy phải được xem cùng nhau để biết **effective scope**.
+If CRDs are absent or the mesh uses **another product**, commands may fail with `the server doesn't have a resource type`; that is not automatically a CNI/network fault. Likewise, policies in other namespaces or root policies must be read together to determine **effective scope**.
 
-### 19.3. Quan sát data plane đã nhận policy chưa
+### 19.3. Check whether the data plane received policies
 
-Với cluster dùng **Istio sidecar mode và CLI tương thích**:
+On clusters running **Istio sidecar mode with a compatible CLI**:
 
 ~~~bash
-# Chỉ đọc, tùy phiên bản Istio/data plane:
-# Kiểm tra đồng bộ giữa control plane và proxies.
+# Read-only, depends on Istio/data-plane version:
+# Check sync between control plane and proxies.
 istioctl proxy-status
 
-# Xem listeners/config trên proxy của Orders Pod trong lab.
+# Inspect listeners/configs on the lab Orders Pod proxy.
 istioctl proxy-config listeners ORDERS_POD -n shop-lab
 istioctl proxy-config clusters ORDERS_POD -n shop-lab
 ~~~
 
-Lệnh có thể thay đổi options theo phiên bản, quyền và cấu trúc dataplane. Đối với **ambient**, `proxy-config` trên Pod không chứa sidecar có thể **không áp dụng**; phải dùng công cụ tương ứng cho ztunnel/waypoint và đánh giá chính xác phiên bản. **Không kết luận policy đã enforce** chỉ từ `istioctl proxy-status` cho thấy trạng thái đồng bộ tốt; cần test allow/deny.
+Options vary by version, permissions, and dataplane structure. For **ambient**, `proxy-config` on sidecarless Pods **may not apply**; use ztunnel/waypoint tools matching your exact version. **Never conclude a policy is enforced** merely because `istioctl proxy-status` looks synced; test allow/deny.
 
-### 19.4. Xem Kubernetes RBAC cho quyền sửa policy
+### 19.4. Check Kubernetes RBAC for policy editing rights
 
 ~~~bash
-# SelfSubjectAccessReview: lệnh chỉ đọc đối với quyền truy cập hiện tại.
+# SelfSubjectAccessReview: read-only check of current access rights.
 kubectl auth can-i get authorizationpolicies.security.istio.io \
   -n shop-lab
 
-# Kiểm tra quyền tạo/sửa policies của identity đang dùng trong lab.
+# Check create/edit policy rights of the current lab identity.
 kubectl auth can-i create authorizationpolicies.security.istio.io \
   -n shop-lab
 kubectl auth can-i patch authorizationpolicies.security.istio.io \
   -n shop-lab
 ~~~
 
-`kubectl auth can-i` **không tạo/sửa policy**; nó hỏi API server về quyền. Nếu muốn kiểm tra quyền của CI identity khác, dùng cơ chế impersonation/ủy quyền chính thức; không tự mượn token hoặc bypass RBAC.
+`kubectl auth can-i` **neither creates nor modifies policies**; it queries the API server about permissions. To check another CI identity's rights, use official impersonation/authorization mechanisms; never borrow tokens or bypass RBAC.
 
-### 19.5. Một phép thử HTTP từ đúng caller Pod
+### 19.5. An HTTP test from the authorized caller Pod
 
 ~~~bash
-# CHỈ lab, Pod đã có curl và endpoint test chỉ đọc.
-# Request được phát ra với identity/network context của frontend Pod.
+# LAB ONLY, Pod already has curl and a read-only test endpoint.
+# Request originates with the frontend Pod's identity/network context.
 kubectl exec -n shop-lab FRONTEND_POD -- \
   curl --silent --show-error --max-time 5 \
   --output /dev/null --write-out '%{http_code}\n' \
   http://orders.shop-lab.svc.cluster.local:8080/v1/orders/test-only
 ~~~
 
-Kết quả cần giải thích theo **service, method GET, principal frontend-sa, TLS origination, endpoint readiness và application behavior**. Nếu test nhận HTTP 200, phải có log/proxy evidence chứng minh request được phép đúng danh tính, không phải đi qua đường bypass. Nếu nhận 403/503, không kết luận ngay có rule DENY: tách **mesh authz, proxy upstream, CNI, mTLS và application**.
+Interpret results against **service, GET method, `frontend-sa` principal, TLS origination, endpoint readiness, and application behavior**. If HTTP 200 returns, verify via logs/proxy evidence that the request passed with the right identity rather than a bypass path. On 403/503, do not immediately assume a DENY rule: separate **mesh authZ, proxy upstream, CNI, mTLS, and application**.
 
-### 19.6. Test từ caller không được duyệt
+### 19.6. Testing from an unauthorized caller
 
 ~~~bash
-# CHỈ lab: Pod UNAPPROVED_POD thuộc ServiceAccount không nằm trong ALLOW.
+# LAB ONLY: UNAPPROVED_POD belongs to a ServiceAccount outside ALLOW.
 kubectl exec -n shop-lab UNAPPROVED_POD -- \
   curl --silent --show-error --max-time 5 \
   --output /dev/null --write-out '%{http_code}\n' \
   http://orders.shop-lab.svc.cluster.local:8080/v1/orders/test-only
 ~~~
 
-**PASS khi** destination PEP từ chối vì principal không match và có bằng chứng từ proxy/mesh telemetry. Nếu mạng hoặc app đang down, kết quả chỉ là **INCONCLUSIVE**, trừ khi có thêm thông tin chứng minh từ enforcement point.
+**PASS when** the destination PEP rejects due to principal mismatch with proxy/mesh telemetry proof. If the network or app is down, the result is only **INCONCLUSIVE**, unless proven directly at the enforcement point.
 
-### 19.7. Những lệnh không được xem là read-only
+### 19.7. Commands that are NOT read-only
 
-`kubectl apply`, `kubectl patch`, `kubectl delete`, `kubectl rollout restart`, thay `PeerAuthentication` hoặc gỡ sidecar đều **thay đổi trạng thái**, có thể gây outage hay mở security boundary. Chỉ thực hiện trong một triển khai được phê duyệt, với config diff, canary, tests và rollback.
+`kubectl apply`, `kubectl patch`, `kubectl delete`, `kubectl rollout restart`, changing `PeerAuthentication`, or removing sidecars all **mutate state**, risking outages or opening security boundaries. Run only under approved deployments with config diffs, canaries, tests, and rollbacks.
 
-## 20. Ma trận kiểm thử authorization giữa các service
+## 20. Service-to-Service Authorization Testing Matrix
 
-Bộ kiểm thử cần chứng minh cả **service hợp lệ vẫn làm việc** và **caller không có quyền bị từ chối vì đúng policy**, không phải vì backend tắt. Kết quả sau là **tiêu chí đề xuất**, chưa chạy thực tế.
+Tests must prove both that **authorized services work** and **unauthorized callers fail due to the right policy**, not a down backend. Table entries are **proposed criteria**, not executed live runs.
 
-| Test ID | Kiểm soát | Phương pháp trong lab được phép | PASS khi |
+| Test ID | Control | Method in authorized lab | PASS when |
 |---|---|---|---|
-| **IDN-01** | Source mTLS principal khớp service account | Gọi từ Pod `frontend-sa`, so proxy identity | Identity được xác minh đúng |
-| **IDN-02** | Caller sai service account không mạo danh | Gọi từ `unapproved-sa` | Không nhận quyền `frontend-sa` |
-| **IDN-03** | ServiceAccount không dùng chung ngoài design | Audit Pod specs và RBAC | Mỗi sensitive workload có account phù hợp |
-| **TLS-01** | Destination yêu cầu mTLS STRICT | Gọi từ mesh caller đã duyệt | Kênh mTLS hợp lệ, app nhận đúng |
-| **TLS-02** | Plaintext caller không qua | Controlled unmeshed caller test | Bị chặn đúng enforcement point |
-| **TLS-03** | Cert/trust không hợp lệ bị từ chối | Policy/trust validation trong lab | Không chấp nhận peer identity sai |
-| **ALLOW-01** | Frontend GET orders được phép | `GET /v1/orders/test-only` từ frontend | Đúng rule ALLOW match |
-| **ALLOW-02** | Unapproved Pod GET orders bị chặn | Cùng path từ identity không được duyệt | Deny do authz, positive control OK |
-| **ALLOW-03** | Frontend không gọi billing | Controlled request tới billing API lab | Không có ALLOW rule phù hợp |
-| **ALLOW-04** | Orders gọi billing charge theo policy | Test handler sandbox không thực hiện giao dịch tiền | Service identity và action được phép |
-| **DENY-01** | Port quản trị được bảo vệ | Test connection tới admin port trong lab | DENY dù có ALLOW khác |
-| **DENY-02** | DENY không chặn TCP sai phạm vi | Test TCP service độc lập | Không có match ngoài ý định |
-| **DENY-03** | ALLOW và DENY precedence đúng | Xem combined policy + test | DENY có hiệu lực khi match |
-| **HTTP-01** | Method không được phép bị chặn | GET vs POST tại route test read-only | HTTP method rule enforce đúng |
-| **HTTP-02** | Path không được phép bị chặn | Host/path test ngoài allowlist | Không mở route rộng hơn policy |
-| **HTTP-03** | Path normalization khớp ứng dụng | Test slash/encoding trong lab | Proxy/app không hiểu path khác nhau gây bypass |
-| **JWT-01** | JWT thiếu bị từ chối khi bắt buộc | Request không mang JWT | Không được phép dù mTLS peer hợp lệ |
-| **JWT-02** | JWT sai signature/issuer/audience bị từ chối | Token lab cố ý không hợp lệ | Không có trusted request principal |
-| **JWT-03** | User hợp lệ nhưng sai quyền tài nguyên bị từ chối | App-level test order của tenant khác | API authz deny đúng record |
-| **CUSTOM-01** | External auth service cấp quyết định | Authorized test qua provider | Allow/deny đúng và có audit |
-| **CUSTOM-02** | Provider failure có fail behavior đúng | Simulate outage trong lab | Không tạo fail-open trái policy |
-| **BYPASS-01** | Pod unmeshed không bypass | Traffic từ unmeshed lab Pod | Không vào backend trái quyền |
-| **BYPASS-02** | Direct Pod IP/ClusterIP không bỏ authz | Gọi API không qua gateway | PEP/app từ chối caller không được duyệt |
-| **BYPASS-03** | NodePort/hostNetwork không bypass | Review listener/network + test hạn chế | Không có đường ngoài enforcement |
-| **SCOPE-01** | Root/namespace policies không mở rộng ALLOW | Audit mọi applicable ALLOW policies | Least-privilege effective rules đúng |
-| **SCOPE-02** | Tenant không đổi principal/policy ngoài quyền | RBAC/admission checks | Không dùng quyền deploy để chiếm identity |
-| **AMB-01** | Ambient L4 policy thực thi ở ztunnel | Test đúng ambient capture path | L4 deny/allow theo identity |
-| **AMB-02** | Ambient L7 policy có waypoint phù hợp | Kiểm tra attachment + method/path test | Không nhầm L4 với L7 |
-| **DR-01** | Failover giữ cùng authz | Repeat allow/deny ở DR cluster | Không có trust/principal bypass |
-| **OBS-01** | Authz logs có provenance | So PEP logs/identity/policy revision | Source và verdict truy vết được |
-| **OBS-02** | Logging không lộ credentials | Review artifacts/log access | Không xuất token/key/secrets |
+| **IDN-01** | Source mTLS principal matches service account | Call from `frontend-sa` Pod, check proxy identity | Identity verified accurately |
+| **IDN-02** | Wrong service account cannot impersonate | Call from `unapproved-sa` | Does not gain `frontend-sa` rights |
+| **IDN-03** | ServiceAccounts not shared outside design | Audit Pod specs and RBAC | Each sensitive workload has an appropriate account |
+| **TLS-01** | Destination enforces `STRICT` mTLS | Call from approved mesh caller | Valid mTLS channel, app receives properly |
+| **TLS-02** | Plaintext caller rejected | Controlled unmeshed caller test | Blocked at right enforcement point |
+| **TLS-03** | Invalid cert/trust rejected | Lab policy/trust validation | Wrong peer identity rejected |
+| **ALLOW-01** | Frontend GET orders allowed | `GET /v1/orders/test-only` from `frontend` | Exact ALLOW rule matches |
+| **ALLOW-02** | Unapproved Pod GET orders blocked | Same path from unapproved identity | Denied by authZ, positive control OK |
+| **ALLOW-03** | Frontend cannot call billing | Controlled request to lab billing API | No matching ALLOW rule |
+| **ALLOW-04** | Orders calls billing charge per policy | Sandbox test handler with no real money movement | Service identity and action allowed |
+| **DENY-01** | Admin port protected | Connection test to lab admin port | DENIED despite other ALLOWs |
+| **DENY-02** | DENY does not block out-of-scope TCP | Independent TCP service test | No unintended match |
+| **DENY-03** | ALLOW and DENY precedence accurate | Combined policy review + test | DENY overrides when matched |
+| **HTTP-01** | Disallowed method blocked | GET vs. POST on read-only test route | HTTP method rule enforces properly |
+| **HTTP-02** | Disallowed path blocked | Host/path tests outside allowlist | Route not wider than policy |
+| **HTTP-03** | Path normalization aligns with app | Slash/encoding tests in lab | Proxy/app path parsing cannot bypass |
+| **JWT-01** | Missing JWT rejected when mandatory | Tokenless request | Denied despite valid mTLS peer |
+| **JWT-02** | Bad signature/issuer/audience JWT rejected | Intentionally invalid lab token | No trusted request principal created |
+| **JWT-03** | Valid user lacking resource rights rejected | App-level test on another tenant's order | API authZ denies record |
+| **CUSTOM-01** | External auth service renders decision | Authorized test via provider | Accurate allow/deny and audit |
+| **CUSTOM-02** | Provider failure follows fail policy | Lab outage simulation | No policy-violating fail-open |
+| **BYPASS-01** | Unmeshed Pod cannot bypass | Traffic from unmeshed lab Pod | Cannot reach backend unauthorized |
+| **BYPASS-02** | Direct Pod IP/ClusterIP keeps authZ | Call API bypassing gateway | PEP/app rejects unapproved callers |
+| **BYPASS-03** | NodePort/`hostNetwork` cannot bypass | Listener/network review + restricted test | No path outside enforcement |
+| **SCOPE-01** | Root/namespace policies do not widen ALLOW | Audit all applicable ALLOW policies | Least-privilege effective rules hold |
+| **SCOPE-02** | Tenants cannot hijack principals/policies | RBAC/admission checks | Cannot abuse deploy rights for identity |
+| **AMB-01** | Ambient L4 policy runs at ztunnel | Test real ambient capture path | L4 deny/allow by identity |
+| **AMB-02** | Ambient L7 policy has matching waypoint | Verify attachment + method/path test | Never confuse L4 with L7 |
+| **DR-01** | Failover preserves authZ | Repeat allow/deny in DR cluster | No trust/principal bypass |
+| **OBS-01** | AuthZ logs include provenance | Correlate PEP logs/identity/policy revision | Source and verdict traceable |
+| **OBS-02** | Logs do not expose credentials | Audit artifacts/log access | No tokens/keys/secrets printed |
 
-### 20.1. Quy tắc kết luận
+### 20.1. Verdict rules
 
-- **PASS:** bằng chứng **đồng thời** cho thấy positive flow đến được đúng app, negative flow bị chặn bởi **đúng PEP/policy**, danh tính nguồn được xác minh, không có đường bypass.
-- **FAIL:** principal không thuộc allowlist nhưng vẫn gọi được, method/path sai vẫn được quyền, unmeshed path bypass, DENY policy không như thiết kế hoặc một ALLOW khác mở quyền rộng.
-- **INCONCLUSIVE:** backend chưa ready, DNS lỗi, thiếu cert, test chạy nhầm account/namespace, không có log hoặc request bị chặn ở cloud firewall trước khi tới PEP cần kiểm thử.
+- **PASS:** evidence **simultaneously** shows positive flows reach the right app, negative flows are blocked by the **right PEP/policy**, source identity is verified, and no bypass paths exist.
+- **FAIL:** an unlisted principal succeeds, wrong method/path succeeds, an unmeshed path bypasses, a DENY policy fails as designed, or another ALLOW opens excess access.
+- **INCONCLUSIVE:** backend unready, DNS fails, missing certs, test ran from wrong account/namespace, missing logs, or cloud firewall dropped packets before reaching the PEP under test.
 
-Một kết quả **`curl` timeout** không đủ chứng minh mesh authorization DENY. Một response **403** cũng chưa đủ: phải biết 403 từ Envoy, external authorization service hay backend app.
+A **`curl` timeout** alone never proves mesh authorization `DENY`. A **`403`** response alone is also insufficient: determine whether Envoy, an external auth service, or the backend app emitted it.
 
-### 20.2. Mẫu bằng chứng cho test âm tính
+### 20.2. Negative test evidence template
 
 ~~~yaml
 test_id: ALLOW-02
@@ -1172,15 +1172,15 @@ evidence_required:
 result: pending-execution
 ~~~
 
-Đây là **mẫu học tập**, không phải bằng chứng đã thu. Chỉ ghi dữ liệu phục vụ kiểm định, không lưu access tokens, JWT nguyên bản, private keys hay nội dung người dùng nhạy cảm.
+This is an **educational template**, not collected evidence. Record only verification data; never store access tokens, raw JWTs, private keys, or sensitive user content.
 
-## 21. Case study 1: Shared ServiceAccount làm tăng phạm vi lateral movement
+## 21. Case Study 1: Shared ServiceAccount Expands Lateral Movement Scope
 
-### 21.1. Bối cảnh giả định
+### 21.1. Hypothetical scenario
 
-Một tổ chức vận hành các dịch vụ `frontend`, `orders`, `reporting` và `billing` trong cùng Kubernetes cluster. Service mesh đã bật mTLS cho Pods được quản lý. Team muốn chỉ `orders` gọi `billing` theo endpoint `POST /v1/charge`.
+An organization operates `frontend`, `orders`, `reporting`, and `billing` in the same Kubernetes cluster. The service mesh has mTLS enabled for managed Pods. The team wants only `orders` to call `billing`'s `POST /v1/charge` endpoint.
 
-Tuy nhiên, vì muốn đơn giản hóa manifest, `orders` và `reporting` được triển khai với **cùng Kubernetes ServiceAccount `shared-business-sa`**. Policy của `billing` cho phép principal `cluster.local/ns/shop-lab/sa/shared-business-sa` trên port 9090.
+However, to simplify manifests, `orders` and `reporting` were deployed with the **same Kubernetes ServiceAccount `shared-business-sa`**. `billing`'s policy permits principal `cluster.local/ns/shop-lab/sa/shared-business-sa` on port 9090.
 
 ~~~text
 Frontend Pod:
@@ -1196,94 +1196,94 @@ Billing policy:
   ALLOW principal shared-business-sa on POST /v1/charge
 ~~~
 
-**Vấn đề:** mesh có thể xác thực cả Orders và Reporting bằng **cùng principal**. Nếu chỉ dựa principal đó, Billing **không phân biệt** Request từ hai Deployments theo tên hoặc labels. Workload `reporting` không có business need để charge nhưng có thể nhận quyền từ cấu hình identity quá rộng.
+**Problem:** the mesh authenticates both Orders and Reporting under the **same principal**. Relying solely on that principal, Billing **cannot distinguish** requests from the two Deployments by name or labels. `reporting` has no business need to charge yet receives access from overly broad identity config.
 
-### 21.2. Sơ đồ nguyên nhân
+### 21.2. Cause diagram
 
 ~~~mermaid
 flowchart LR
-    O["Orders Pod"] -->|"SA: shared-business-sa"| ID["Cùng mesh principal"]
+    O["Orders Pod"] -->|"SA: shared-business-sa"| ID["Same mesh principal"]
     R["Reporting Pod"] -->|"SA: shared-business-sa"| ID
     ID -->|"ALLOW POST /v1/charge"| BILL["Billing API"]
-    POL["AuthorizationPolicy tại Billing"] -. "Không phân biệt deployments bởi tên Pod" .-> BILL
+    POL["AuthorizationPolicy at Billing"] -. "Cannot distinguish deployments by Pod name" .-> BILL
 ~~~
 
-**Không cần giả định attacker đã kiểm soát Reporting để nhận diện lỗi.** Chỉ cần đối chiếu `serviceAccountName` của hai Pods, identity được cấp qua mTLS và chính sách Billing là đủ thấy **một quyền ngoài ý định** có thể tồn tại. Để xác nhận enforcement thực tế, dùng một negative test ở lab với request chỉ đọc/không gây giao dịch tài chính.
+**You do not need to assume an attacker already compromised Reporting to spot this flaw.** Comparing `serviceAccountName` across the two Pods, issued mTLS identities, and Billing's policy suffices to show **unintended access** exists. To verify live enforcement, run a negative lab test using a read-only/non-financial request.
 
-### 21.3. Vì sao Kubernetes namespace hoặc Pod labels không giải quyết?
+### 21.3. Why do Kubernetes namespaces or Pod labels not solve this?
 
-| Biện pháp đơn lẻ | Vì sao chưa đủ |
+| Single measure | Why insufficient |
 |---|---|
-| `orders` và `reporting` có Pod labels khác nhau | Destination mTLS peer principal vẫn trùng nếu dùng chung ServiceAccount |
-| Chạy khác Deployments | Deployment name không tự xuất hiện trong SPIFFE ID của mô hình này |
-| Chạy cùng private subnet | IP routing không phân biệt quyền charge |
-| Có certificate hợp lệ từ mesh CA | Cả hai chứng thư đều hợp lệ; **mTLS không cấp quyền** |
-| Billing có `AuthorizationPolicy` | Policy cấp quyền cho principal chung nên scope vẫn quá rộng |
-| NetworkPolicy cho cả namespace gọi Billing | Namespace-level allow có thể rộng hơn business need |
+| `orders` and `reporting` have different Pod labels | Destination mTLS peer principal remains identical with a shared ServiceAccount |
+| Different Deployments | Deployment names do not automatically appear in SPIFFE IDs in this model |
+| Same private subnet | IP routing does not separate charging permissions |
+| Valid certificate from mesh CA | Both certificates are valid; **mTLS does not grant authorization** |
+| Billing has an `AuthorizationPolicy` | Policy permits the shared principal, keeping scope overly broad |
+| NetworkPolicy lets the whole namespace call Billing | Namespace-level allows can exceed business need |
 
-### 21.4. Sửa thiết kế và kiểm thử
+### 21.4. Redesign and testing
 
-1. Cấp **dedicated ServiceAccounts**: `orders-sa` cho Orders và `reporting-sa` cho Reporting.
-2. Giới hạn RBAC/admission: Reporting team không thể tùy ý tạo Pod sử dụng `orders-sa`.
-3. Gia hạn/xoay identity theo lifecycle của Pods và xác minh mesh đã cấp **principal khác nhau**.
-4. Đổi Billing ALLOW policy để chỉ chấp nhận `cluster.local/ns/shop-lab/sa/orders-sa` cho route/cổng được duyệt.
-5. Xóa/bỏ rule cho `shared-business-sa` sau migration có canary và rollback.
-6. Kiểm tra **tất cả applicable ALLOW policies** không còn cấp quyền tương đương.
-7. Giữ application/database authorization: một POST hợp lệ từ Orders vẫn phải thỏa quy tắc nghiệp vụ, tránh duplicate transaction.
+1. Provision **dedicated ServiceAccounts**: `orders-sa` for Orders and `reporting-sa` for Reporting.
+2. Restrict RBAC/admission so the Reporting team cannot arbitrarily launch Pods with `orders-sa`.
+3. Renew/rotate identities across Pod lifecycles and verify the mesh issues **distinct principals**.
+4. Update Billing's ALLOW policy to accept only `cluster.local/ns/shop-lab/sa/orders-sa` on the approved route/port.
+5. Remove the `shared-business-sa` rule after a canary migration with rollback.
+6. Audit **all applicable ALLOW policies** to ensure no equivalent privilege remains.
+7. Retain application/database authorization: valid POSTs from Orders must still satisfy business rules and prevent duplicate transactions.
 
-### 21.5. Ma trận before/after
+### 21.5. Before/after matrix
 
-| Luồng | Before (rủi ro giả định) | After (mục tiêu) |
+| Flow | Before (hypothetical risk) | After (target) |
 |---|---|---|
-| Orders → Billing POST test route | ALLOW do shared identity | ALLOW theo `orders-sa` |
-| Reporting → Billing POST test route | Có thể ALLOW cùng principal | DENY theo mesh policy |
-| Frontend → Billing POST test route | DENY nếu không có ALLOW khác | DENY |
-| Orders → Billing GET vào admin route | Tùy policy rộng | DENY nếu không trong allowlist |
-| Reporting cố dùng `orders-sa` | Cần xem quyền tạo Pod | Denied by Kubernetes RBAC/admission |
+| Orders → Billing POST test route | ALLOW via shared identity | ALLOW via `orders-sa` |
+| Reporting → Billing POST test route | Potentially ALLOW via same principal | DENY per mesh policy |
+| Frontend → Billing POST test route | DENY if no other ALLOW exists | DENY |
+| Orders → Billing GET on admin route | Depends on broad policy | DENY unless in allowlist |
+| Reporting attempts using `orders-sa` | Check Pod creation rights | Denied by Kubernetes RBAC/admission |
 
-**Kết quả chỉ được đánh dấu PASS khi:** Reporting thực sự bị policy từ chối **do sai identity**, Orders vẫn gọi API test được và không có đường khác bypass. Không gọi endpoint tài chính thật để thử tính đúng của policy; dùng **test handler/mocks trong lab**.
+**Mark PASS only when:** Reporting is genuinely rejected **due to wrong identity**, Orders still reaches the test API, and no bypass paths exist. Never hit real financial endpoints to test policy correctness; use **lab test handlers/mocks**.
 
-### 21.6. Bài học rút ra
+### 21.6. Key takeaway
 
-**Mesh identity là cơ sở cho authorization, nhưng identity phải đủ hẹp.** Nếu hai workloads cùng chia sẻ một principal, policy theo principal có thể cấp quyền chéo ngoài ý định. Hãy phối hợp **dedicated service accounts, RBAC/admission, mesh authorization và application controls**.
+**Mesh identity underpins authorization, yet identities must be sufficiently narrow.** When two workloads share one principal, principal-based policies grant unintended cross-access. Pair **dedicated service accounts, RBAC/admission, mesh authorization, and application controls**.
 
-## 22. Case study 2: Chính sách L7 không có điểm thực thi phù hợp
+## 22. Case Study 2: L7 Policy Lacks an Appropriate Enforcement Point
 
-### 22.1. Bối cảnh giả định
+### 22.1. Hypothetical scenario
 
-Một platform team chuyển một nhóm workloads từ sidecar mode sang **ambient mesh**. Trước đây, Orders có policy `ALLOW` chỉ cho `frontend-sa` dùng `GET /v1/orders/*`. Team cho rằng YAML cũ giữ nguyên nghĩa, nên không kiểm tra waypoint hoặc policy attachment.
+A platform team migrates a group of workloads from sidecar mode to **ambient mesh**. Previously, Orders had an `ALLOW` policy permitting only `frontend-sa` to use `GET /v1/orders/*`. Assuming old YAML keeps the same meaning, the team skips checking waypoints or policy attachment.
 
-Ở môi trường mới, một số traffic đi qua **L4 ztunnel**, nhưng HTTP L7 policy chưa được gắn vào một **waypoint** phù hợp với request path. Tùy phiên bản và policy semantics, phương thức/path có thể **không được enforce ở nơi team kỳ vọng** hoặc cấu hình có thể bị từ chối/không áp theo scope. Đó là một **khoảng trống cần xác minh**, không nên khẳng định mọi ambient mesh đều bypass L7.
+In the new setup, some traffic traverses **L4 ztunnel**, yet the HTTP L7 policy was never bound to a matching **waypoint** on the request path. Depending on version and policy semantics, methods/paths may **not enforce where expected** or configs may be rejected/unapplied for that scope. This is a **gap requiring verification**, rather than assuming every ambient mesh bypasses L7.
 
 ~~~mermaid
 flowchart LR
     FE["Frontend workload"] --> Z1["Ambient L4 dataplane"]
     Z1 --> Z2["Destination L4 dataplane"]
     Z2 --> APP["Orders app"]
-    WP["Waypoint L7 / nếu được gắn đúng"] -. "Có thể enforce HTTP method/path" .-> Z2
-    RULE["HTTP AuthorizationPolicy"] -. "Phải target đúng L7 enforcement point" .-> WP
+    WP["Waypoint L7 / if properly attached"] -. "Can enforce HTTP method/path" .-> Z2
+    RULE["HTTP AuthorizationPolicy"] -. "Must target exact L7 enforcement point" .-> WP
 ~~~
 
-### 22.2. Dấu hiệu có thể gặp
+### 22.2. Observable symptoms
 
-- HTTP `GET` từ frontend hoạt động, nhưng không có bằng chứng rằng `POST` bị chặn bởi **L7 PEP**.
-- Istio resources tồn tại trong API nhưng không có hiệu lực tại endpoint mà kiểm thử đang dùng.
-- Không tìm thấy sidecar Envoy của Orders vì workload đã dùng ambient, trong khi script kiểm thử chỉ chạy `istioctl proxy-config` trên application Pod.
-- Một test trực tiếp qua Pod IP hoặc `ClusterIP` có routing path khác test qua waypoint-bound Service.
-- L4 identity checks hoạt động, nhưng method/path rules chưa được chứng minh.
+- HTTP `GET` from `frontend` works, yet there is no evidence `POST` is blocked by an **L7 PEP**.
+- Istio resources exist in the API yet have no effect on the tested endpoint.
+- Test scripts fail to find Orders' Envoy sidecar because the workload runs ambient while tests run `istioctl proxy-config` on application Pods.
+- Direct Pod IP tests take a different routing path than tests via a waypoint-bound Service.
+- L4 identity checks work, yet method/path rules are unproven.
 
-### 22.3. Quy trình sửa
+### 22.3. Remediation workflow
 
-1. Lập inventory Pods/Services nào đã vào **ambient**, namespace labels và đường được capture.
-2. Đọc **Istio version/feature support**, waypoint deployment/enrollment và cách gắn chính sách (`targetRefs` hoặc cơ chế được hỗ trợ).
-3. Xác định L4 policy tại ztunnel và L7 policy tại waypoint **khác nhau ở phạm vi nào**.
-4. Kiểm tra mọi đường truy cập: từ frontend, Pod không được duyệt, Service DNS và direct Pod IP khi được phép.
-5. Nếu thiếu L7 PEP, triển khai waypoint/policy attachment phù hợp qua **change control**, không coi rule YAML đã đủ.
-6. Chạy positive/negative: GET từ principal đúng ALLOW; POST/sai path hoặc source sai DENY.
-7. Quan sát logs từ đúng ztunnel/waypoint và ứng dụng để biết **PEP nào đã quyết định**.
-8. Giữ NetworkPolicy/host firewall và application authorization như các lớp bắt buộc.
+1. Inventory which Pods/Services joined **ambient**, namespace labels, and captured paths.
+2. Check **Istio version/feature support**, waypoint deployment/enrollment, and policy attachment (`targetRefs` or supported mechanisms).
+3. Distinguish where L4 policies at ztunnel vs. L7 policies at waypoints **differ in scope**.
+4. Test every access path: from `frontend`, unapproved Pods, Service DNS, and direct Pod IPs where permitted.
+5. If missing an L7 PEP, deploy the proper waypoint/policy attachment via **change control** rather than assuming YAML rules suffice.
+6. Run positive/negative tests: GET from right principal ALLOW; POST/wrong path or wrong source DENY.
+7. Inspect logs from the exact ztunnel/waypoint and application to confirm **which PEP made the decision**.
+8. Keep NetworkPolicy/host firewalls and application authorization as mandatory layers.
 
-### 22.4. Kết quả mong muốn
+### 22.4. Desired outcome
 
 ~~~text
 Topology: ambient mesh in authorized lab
@@ -1299,99 +1299,99 @@ Expected:
 Status: PENDING independent validation
 ~~~
 
-### 22.5. Bài học rút ra
+### 22.5. Key takeaway
 
-**Policy YAML không phải enforcement point.** Khi thay data plane mode, phải kiểm tra **traffic có đi qua đúng PEP, PEP hỗ trợ những thuộc tính nào và policy attachment có đúng không**. Đánh giá chỉ bằng “Istio resource tồn tại” hoặc “GET hoạt động” là chưa đủ.
+**Policy YAML is not an enforcement point.** Whenever changing data-plane modes, verify **whether traffic traverses the right PEP, which attributes that PEP supports, and whether policy attachment is valid**. Concluding solely from "Istio resource exists" or "GET works" is insufficient.
 
-## 23. Troubleshooting: vì sao request bị chặn hoặc được phép sai?
+## 23. Troubleshooting: Why Are Requests Blocked or Wrongly Permitted?
 
-### 23.1. Triệu chứng, giả thuyết và bằng chứng
+### 23.1. Symptoms, hypotheses, and evidence
 
-| Triệu chứng | Nguyên nhân có thể | Quan sát trước khi thay đổi |
+| Symptom | Possible cause | Observe before changing anything |
 |---|---|---|
-| HTTP 403 từ gateway | JWT/auth service từ chối, mesh DENY/ALLOW, hoặc app 403 | Status origin, Envoy logs, app logs, auth provider |
-| HTTP 503 sau khi bật STRICT | Caller chưa mTLS, cert trust mismatch, no healthy upstream | TLS handshake, proxy peer identity, endpoints |
-| Source principal trống | Plaintext/PERMISSIVE, unmeshed caller hoặc data plane không thấy identity | PeerAuthentication, TLS mode, PEP logs |
-| `frontend-sa` không được ALLOW | Principal string/trust domain sai, wrong SA hoặc wrong port | Pod SA, cert identity, source principal, destination listener |
-| Không có ALLOW policy vẫn gọi được | Istio không có default deny áp dụng hoặc request bypass PEP | All applicable policies, dataplane enrollment, network path |
-| Có default-deny nhưng caller vẫn được phép | Một ALLOW policy khác match, root/target policy, bypass | Full policy inventory và proxy config |
-| DENY chặn mọi request TCP | DENY dùng HTTP attributes thiếu trên TCP hoặc scope quá rộng | Protocol classification, `ports`, rule match |
-| GET bị chặn dù URI đúng | Path normalization, route rewrite, port/protocol mismatch | Proxy HTTP path, method, actual workload port |
-| POST được phép dù chỉ định GET | L7 policy không enforce, ALLOW rộng khác hoặc path khác | Effective L7 PEP, applicable policies và request logs |
-| `RequestAuthentication` có nhưng JWT thiếu vẫn được phép | JWT validation không đồng nghĩa JWT requirement | ALLOW rule có `requestPrincipals`, toàn bộ policy set |
-| JWT hợp lệ nhưng access sai tenant | Token authn thành công, app-level authz thiếu | Token claims đã xác minh, resource ownership |
-| Source IP không như mong đợi | NAT, ingress gateway, CNI/mesh proxy, LB | Socket peer, verified client IP, traffic path |
-| ServiceAccount giống nhau giữa hai deployments | Identity không đủ phân biệt workloads | Pod specs, mesh principals, SA ownership |
-| Sidecar không thấy policy mới | Control plane config không sync, selector/namespace sai | Istio status, labels, effective config |
-| Ambient ztunnel không chặn path | L4 PEP không hiểu HTTP path; waypoint/target policy thiếu | Ambient enrollment, waypoint, targetRefs, test L7 |
-| Cross-cluster caller bị từ chối | Trust domain, CA bundle, identity mapping khác | Peer certificate chain, gateway identity, policy principals |
-| Cùng principal từ DR có quyền quá rộng | Trust aliases/federation hoặc wildcard policy quá rộng | Trust config, identities và rule scope |
-| Provider external authz timeout | Provider unavailable, TLS, timeout/circuit settings | Provider health, proxy logs, fail behavior |
-| CNI deny nhưng mesh logs không có | Packet bị chặn **trước khi tới** mesh PEP | CNI flow logs, policy source/destination |
-| Network flow OK nhưng API trả 401/403 | Lỗi authn/authz trong ứng dụng hoặc token | Backend application logs và user permission |
-| Egress vẫn tới Internet ngoài gateway | Direct route/interception bypass, network egress mở | Cloud route/NAT, CNI policy, node path |
-| Tạo Pod mới vẫn có quyền cũ | Pod dùng service account chung hoặc policy label rộng | Pod SA, policies, admission rules |
-| Một vài replicas có behavior khác nhau | Proxy config stale, rollout mixed versions | Per-Pod proxy sync, labels, policy revisions |
-| Không có audit logs dù AUDIT policy tồn tại | Telemetry/audit sink chưa bật, policy không match | Audit configuration và observed events |
-| Sau rollback vẫn lỗi | Mesh config caching, root policy, DNS/endpoint hoặc application state | Actual effective config, propagation, service readiness |
+| HTTP 403 from gateway | JWT/auth service rejected, mesh DENY/ALLOW, or app 403 | Status origin, Envoy logs, app logs, auth provider |
+| HTTP 503 after enabling `STRICT` | Caller lacks mTLS, cert trust mismatch, no healthy upstream | TLS handshake, proxy peer identity, endpoints |
+| Empty source principal | Plaintext/`PERMISSIVE`, unmeshed caller, or dataplane sees no identity | `PeerAuthentication`, TLS mode, PEP logs |
+| `frontend-sa` not ALLOWED | Wrong principal string/trust domain, wrong SA or port | Pod SA, cert identity, source principal, destination listener |
+| Still callable with no ALLOW policy | Istio has no applicable default deny, or request bypasses PEP | All applicable policies, dataplane enrollment, network path |
+| Default-deny present yet caller passes | Another ALLOW matches, root/target policy, bypass | Full policy inventory and proxy config |
+| DENY blocks all TCP requests | DENY uses HTTP attributes absent on TCP or overbroad scope | Protocol classification, `ports`, rule matches |
+| GET blocked despite right URI | Path normalization, route rewrite, port/protocol mismatch | Proxy HTTP path, method, actual workload port |
+| POST permitted when only GET specified | L7 policy unenforced, another broad ALLOW, or alternate path | Effective L7 PEP, applicable policies, and request logs |
+| `RequestAuthentication` present yet missing JWT passes | JWT validation does not equal JWT requirement | ALLOW rule with `requestPrincipals`, full policy set |
+| Valid JWT yet accesses wrong tenant | Token authN succeeded, app-level authZ missing | Verified token claims, resource ownership |
+| Source IP unexpected | NAT, ingress gateway, CNI/mesh proxy, LB | Socket peer, verified client IP, traffic path |
+| Identical ServiceAccount on two Deployments | Identity too coarse to distinguish workloads | Pod specs, mesh principals, SA ownership |
+| Sidecar misses new policy | Control plane config unsynced, wrong selector/namespace | Istio status, labels, effective config |
+| Ambient ztunnel does not block paths | L4 PEP cannot parse HTTP paths; missing waypoint/target policy | Ambient enrollment, waypoint, `targetRefs`, L7 tests |
+| Cross-cluster caller denied | Different trust domain, CA bundle, identity mapping | Peer cert chain, gateway identity, policy principals |
+| Same principal from DR has excess rights | Overbroad trust aliases/federation or wildcard policy | Trust config, identities, and rule scope |
+| External authZ provider timeouts | Provider unavailable, TLS, timeout/circuit settings | Provider health, proxy logs, fail behavior |
+| CNI denies yet mesh logs are empty | Packets dropped **before reaching** mesh PEP | CNI flow logs, policy source/destination |
+| Network flow OK yet API returns 401/403 | AuthN/authZ error inside app or token | Backend app logs and user permissions |
+| Egress still hits Internet bypassing gateway | Direct route/interception bypass, open network egress | Cloud routes/NAT, CNI policy, node paths |
+| Newly created Pod retains old rights | Pod uses shared service account or broad label policy | Pod SA, policies, admission rules |
+| Subset of replicas behave differently | Stale proxy config, mixed-version rollout | Per-Pod proxy sync, labels, policy revisions |
+| No audit logs despite `AUDIT` policy | Telemetry/audit sink disabled, policy mismatched | Audit config and observed events |
+| Still failing after rollback | Mesh config caching, root policy, DNS/endpoint, or app state | Actual effective config, propagation, service readiness |
 
-### 23.2. Mười bước chẩn đoán theo lớp
+### 23.2. Ten-step layered diagnostic workflow
 
-1. **Định danh request:** timestamp UTC, source Pod UID/ServiceAccount, destination, port, method/path, request ID.
-2. **Kiểm tra network:** DNS, Service/EndpointSlice, route, CNI NetworkPolicy và firewall; phân biệt TCP connect failure với HTTP response.
-3. **Xác minh mTLS:** peer certificate, trust domain, trust CA, STRICT/PERMISSIVE và handshake result tại destination.
-4. **Xác định PEP:** sidecar, ztunnel, waypoint, ingress gateway hay application; request có đi qua đúng điểm?
-5. **Xem toàn bộ policy:** namespace/root policies, selector/targetRefs, ALLOW/DENY/CUSTOM/AUDIT, config phiên bản.
-6. **Đối chiếu attributes thực:** principal, destination port, HTTP method, normalized path, JWT principal/claims.
-7. **Kiểm tra external authz:** nếu dùng, provider availability, timeout, identity chain và fail mode.
-8. **Đối chiếu application:** user/resource permission, app 401/403, DB authorization, business validation.
-9. **Chạy controlled tests:** positive từ caller được duyệt và negative từ caller không được duyệt, đúng route và port.
-10. **Khắc phục và xác minh hậu kiểm:** policy diff, rollout/canary, deny log, SLO, revert option, audit.
+1. **Identify request:** UTC timestamp, source Pod UID/ServiceAccount, destination, port, method/path, request ID.
+2. **Check network:** DNS, Service/EndpointSlice, routes, CNI NetworkPolicy, and firewalls; separate TCP connect failures from HTTP responses.
+3. **Verify mTLS:** peer cert, trust domain, trust CA, `STRICT`/`PERMISSIVE`, and handshake outcome at destination.
+4. **Locate PEP:** sidecar, ztunnel, waypoint, ingress gateway, or application; did the request actually pass through it?
+5. **Inspect all policies:** namespace/root policies, `selector`/`targetRefs`, `ALLOW`/`DENY`/`CUSTOM`/`AUDIT`, config revision.
+6. **Compare actual attributes:** principal, destination port, HTTP method, normalized path, JWT principal/claims.
+7. **Check external authZ:** if used, provider availability, timeouts, identity chain, and fail mode.
+8. **Check application:** user/resource permissions, app 401/403, DB authorization, business validation.
+9. **Run controlled tests:** positive from approved caller and negative from unapproved caller, exact route and port.
+10. **Remediate and post-verify:** policy diff, rollout/canary, deny logs, SLOs, revert option, audit.
 
-### 23.3. Giải nghĩa các tín hiệu thường gặp
+### 23.3. Interpreting common signals
 
-**TCP timeout** có thể do route, firewall, CNI, service down, MTU hoặc traffic blackhole; không tự chứng minh mesh DENY. **TLS handshake failure** thường khác một **HTTP 403** do authorization proxy trả. **HTTP 401** có thể là ứng dụng yêu cầu credentials; **HTTP 403** có thể do proxy, external auth hoặc ứng dụng; **HTTP 503** có thể do upstream unreachable, TLS mismatch hoặc no endpoints.
+A **TCP timeout** can stem from routing, firewalls, CNI, down services, MTU, or blackholes; it does not prove mesh DENY. A **TLS handshake failure** differs from an **HTTP 403** returned by an authorization proxy. **HTTP 401** may be the app demanding credentials; **HTTP 403** may come from proxies, external auth, or apps; **HTTP 503** may come from unreachable upstreams, TLS mismatches, or missing endpoints.
 
-Kết luận phải xác định **lớp đã ra quyết định**, chính sách và identity được sử dụng. Đừng “sửa” bằng cách tắt STRICT, bỏ certificate verification hoặc thêm `ALLOW rules: - {}` trước khi biết nguyên nhân.
+Conclusions must name **which layer made the decision**, which policy, and which identity was used. Never "fix" by disabling `STRICT`, skipping certificate verification, or adding `ALLOW rules: - {}` before finding the cause.
 
-### 23.4. Tại sao positive control rất quan trọng?
+### 23.4. Why is a positive control critical?
 
-Giả sử test từ `unapproved-sa` tới Billing thất bại. Nếu Billing Pod đang CrashLoopBackOff hoặc port sai, chính sách mesh có thể vẫn **không có hiệu lực**. Muốn kết luận authorization đang bảo vệ, cần chứng minh **caller hợp lệ** tới cùng endpoint thành công, đồng thời caller không hợp lệ bị chặn ở **đúng PEP** chứ không phải bởi hạ tầng tình cờ lỗi.
+Suppose a test from `unapproved-sa` to Billing fails. If Billing Pods are in `CrashLoopBackOff` or the port is wrong, the mesh policy might still be **inactive**. To prove authorization is protecting the service, demonstrate **an authorized caller** succeeds on the same endpoint while the unauthorized caller is blocked at the **exact PEP**—not by an accidentally broken infrastructure layer.
 
-## 24. Runbook thiết kế và triển khai service-to-service authorization
+## 24. Service-to-Service Authorization Design and Deployment Runbook
 
-### Bước 1 — Inventory luồng và phạm vi ảnh hưởng
+### Step 1 — Inventory flows and blast radius
 
-Lập danh sách services theo **namespace, owner, Kubernetes ServiceAccount, mesh identity, port, protocol, dependencies và data sensitivity**. Phân tách:
+Catalog services by **namespace, owner, Kubernetes ServiceAccount, mesh identity, port, protocol, dependencies, and data sensitivity**. Break down:
 
 ~~~text
 Source identity  -> Destination     Action                 Purpose
-frontend-sa      -> orders          GET /v1/orders/*       Đọc đơn hàng của user
-orders-sa        -> billing         POST /v1/charge        Yêu cầu thanh toán
-orders-sa        -> db              TCP/5432               Truy cập data với DB auth
-reporting-sa     -> billing         DENY                   Không có nhu cầu
-unapproved-sa    -> orders          DENY                   Không có quyền
+frontend-sa      -> orders          GET /v1/orders/*       Read user orders
+orders-sa        -> billing         POST /v1/charge        Request payment
+orders-sa        -> db              TCP/5432               Data access with DB auth
+reporting-sa     -> billing         DENY                   No business need
+unapproved-sa    -> orders          DENY                   No permission
 ~~~
 
-Với mọi source/destination, xác định **đường mạng thật và PEP**, không lấy biểu đồ tài liệu cũ làm bằng chứng. Kiểm kê service account dùng chung, legacy VMs, non-mesh Pods và cross-cluster gateways.
+For every source/destination, verify **real network paths and PEPs**, rather than trusting old documentation diagrams. Inventory shared service accounts, legacy VMs, non-mesh Pods, and cross-cluster gateways.
 
-### Bước 2 — Chuẩn hóa identity và trust
+### Step 2 — Standardize identity and trust
 
-Kiểm tra:
+Verify:
 
-- CA/trust bundles, SPIFFE/trust domain, service account identities.
-- Workload có được mTLS enrollment/cert rotation như kỳ vọng?
-- Pod/team nào có quyền dùng một ServiceAccount đặc quyền?
-- Gateway nào terminate/re-originate mTLS, destination thấy principal nào?
-- Cross-cluster federation/trust aliases có tăng phạm vi danh tính được tin không?
-- External clients có JWT/session và tầng nào xác minh chúng?
+- CA/trust bundles, SPIFFE/trust domains, service account identities.
+- Are workloads enrolled in mTLS with expected cert rotation?
+- Which Pods/teams hold permissions to use privileged ServiceAccounts?
+- Which gateways terminate/re-originate mTLS, and which principal does the destination see?
+- Do cross-cluster federation/trust aliases widen trusted identities?
+- Do external clients present JWTs/sessions, and which layer verifies them?
 
-**Không triển khai least-privilege policy dựa identity khi chưa chứng minh identity được cấp đúng và không bị chia sẻ ngoài ý định.**
+**Never roll out identity-based least-privilege policies before proving identities are issued accurately and not unintentionally shared.**
 
-### Bước 3 — Vẽ trust boundaries và viết policy-as-intent
+### Step 3 — Diagram trust boundaries and write policy-as-intent
 
 ~~~yaml
-# Biểu diễn ý định để review; KHÔNG phải Kubernetes/Istio CRD triển khai được.
+# Expresses intent for review; NOT an apply-ready Kubernetes/Istio CRD.
 environment: shop-lab
 service: billing
 destination_workload: app=billing
@@ -1415,263 +1415,255 @@ required_controls:
   - audit_and_regression_tests
 ~~~
 
-Đảm bảo policy có owner, lý do nghiệp vụ, source principal, destination, port, HTTP method/path khi được hỗ trợ và exception/expiry date nếu cần. Policy “allow all namespace” thường quá rộng cho các dịch vụ nhạy cảm.
+Ensure every policy specifies an owner, business justification, source principal, destination, port, HTTP method/path where supported, and exception/expiry date if needed. "Allow whole namespace" policies are typically too broad for sensitive services.
 
-### Bước 4 — Chọn PEP và mô hình thực thi phù hợp
+### Step 4 — Select the right PEP and enforcement model
 
-- **Sidecar:** xác định destination sidecar/ingress gateway và policies áp dụng.
-- **Ambient:** phân biệt **L4 ztunnel** và **L7 waypoint**; kiểm tra enrollment, policy attachment/targetRefs và supported features.
-- **TCP:** dùng principal/port policy phù hợp; không đòi HTTP method/path nếu không có L7 parser.
-- **External services:** xác định egress gateway, network firewall, private endpoints và application auth.
-- **Legacy/unmeshed:** có migration strategy hoặc network/application controls bổ sung để không tạo bypass.
+- **Sidecar:** identify destination sidecars/ingress gateways and applicable policies.
+- **Ambient:** separate **L4 ztunnel** and **L7 waypoints**; check enrollment, policy attachment/`targetRefs`, and supported features.
+- **TCP:** use appropriate principal/port policies; do not demand HTTP methods/paths without an L7 parser.
+- **External services:** identify egress gateways, network firewalls, private endpoints, and application auth.
+- **Legacy/unmeshed:** build migration strategies or compensating network/app controls to prevent bypasses.
 
-### Bước 5 — Thiết kế policy ít quyền nhất
+### Step 5 — Design least-privilege policies
 
-1. Xác định baseline **default-deny** ở phạm vi phù hợp, lưu ý ALLOW policies **cộng dồn**.
-2. Thêm ALLOW cho **đúng principal, destination, port/action**, không dùng wildcard nếu không cần.
-3. Dùng DENY cho những cấm quan trọng đã được review, **giới hạn port** nhất là khi match HTTP properties trên TCP hỗn hợp.
-4. Nếu cần JWT, cấu hình RequestAuthentication **và** AuthorizationPolicy yêu cầu request principal/claims phù hợp.
-5. Nếu cần business policy động, dùng application/external authz với **fail behavior** rõ và HA.
-6. Audit root namespace/targetRefs và các rules đã tồn tại để không có một ALLOW khác mở rộng quyền.
+1. Establish a **default-deny** baseline in appropriate scopes, remembering ALLOW policies are **additive**.
+2. Add ALLOWs for **exact principals, destinations, ports/actions**, avoiding unnecessary wildcards.
+3. Use DENY for critical reviewed prohibitions, **scoping ports** especially when matching HTTP attributes alongside mixed TCP.
+4. Where JWTs are needed, configure `RequestAuthentication` **and** `AuthorizationPolicy` requiring request principals/claims.
+5. Where dynamic business rules are needed, use application/external authZ with explicit **fail behavior** and HA.
+6. Audit root namespaces/`targetRefs` and existing rules so no other ALLOW broadens access.
 
-### Bước 6 — Staging và canary trước STRICT/default deny
+### Step 6 — Staging and canaries before `STRICT`/default deny
 
-Chọn một destination thử nghiệm hoặc namespace lab. Thu baseline traffic cùng provenance; xác minh cert/mTLS, service accounts, CNI support và dependency. Khi áp dụng policy:
+Choose a pilot destination or lab namespace. Capture traffic baselines with provenance; verify certs/mTLS, service accounts, CNI support, and dependencies. When applying policy:
 
-- Positive tests: dịch vụ thật được phép gọi đúng endpoint.
+- Positive tests: genuine services reach approved endpoints.
 - Negative tests: wrong principal, wrong method, wrong path, missing token, direct path.
-- Non-HTTP: TCP destinations không bị DENY rộng ngoài ý định.
-- Availability: probes, DNS, ingress, identity provider và external auth service hoạt động.
-- Rollback: sẵn manifests/revision cũ, owner phụ trách, phương pháp revert có quyền.
+- Non-HTTP: TCP targets are not unintentionally blocked by overly broad DENY rules.
+- Availability: probes, DNS, ingress, identity providers, and external auth services remain healthy.
+- Rollback: prior manifests/revisions ready, designated owner, authorized revert path.
 
-### Bước 7 — Production rollout theo change control
+### Step 7 — Production rollout under change control
 
 ~~~mermaid
 flowchart TD
     I["Inventory flows, identities, PEPs"] --> P["Least-privilege policy design"]
     P --> S["Security review + static checks"]
     S --> L["Lab allow/deny + positive control"]
-    L --> G{"Security và app SLO đạt?"}
-    G -- "Không" --> F["Sửa policy/scope/identity"]
+    L --> G{"Security and app SLOs met?"}
+    G -- "No" --> F["Fix policy/scope/identity"]
     F --> L
-    G -- "Có" --> C["Canary destination / namespace"]
+    G -- "Yes" --> C["Canary destination / namespace"]
     C --> O["Monitor mTLS, authz, CNI, app"]
-    O --> R{"Regression hoặc bypass?"}
-    R -- "Có" --> B["Controlled rollback"]
+    O --> R{"Regression or bypass?"}
+    R -- "Yes" --> B["Controlled rollback"]
     B --> F
-    R -- "Không" --> M["Wider rollout + periodic audit"]
+    R -- "No" --> M["Wider rollout + periodic audit"]
 ~~~
 
-Khi thực hiện thay đổi, log **timestamp UTC, ticket ID, policy diff, source/destination identities, affected versions, expected denied flows, exceptions và rollback instructions**. Không dùng default-allow fail-open như một rollback “an toàn” nếu nó mở quyền rộng; rollback phải được thiết kế để cân bằng availability và bảo mật.
+During changes, log **UTC timestamp, ticket ID, policy diff, source/destination identities, affected versions, expected denied flows, exceptions, and rollback instructions**. Never treat fail-open default-allow as a "safe" rollback if it widens permissions; rollbacks must balance availability and security.
 
-### Bước 8 — Hậu kiểm và kiểm soát drift
+### Step 8 — Post-verification and drift control
 
-Theo dõi các tín hiệu:
+Monitor these signals:
 
-- Thêm service accounts dùng chung hoặc Pod mới có principal đặc quyền.
-- Thay đổi ALLOW/DENY/CUSTOM/AUDIT policies, root namespace/global trust.
-- Source principals không rõ hoặc tăng request không có mTLS identity.
-- Deny rates theo service, HTTP method/path và loại policy/PEP.
-- Lỗi JWT issuer/JWKS, external auth provider latency, certificate rotation.
-- Sidecar/ztunnel/waypoint policy sync và version mismatch.
-- Route/NetworkPolicy mới tạo đường bypass.
-- Multi-cluster changes làm thay trust domain hoặc nguồn request thực.
-- Lưu lượng tới admin endpoints, database ports hoặc egress không nằm trong allowlist.
+- Newly added shared service accounts or new Pods holding privileged principals.
+- Edits to `ALLOW`/`DENY`/`CUSTOM`/`AUDIT` policies, root namespaces, or global trust.
+- Unknown source principals or rising requests lacking mTLS identity.
+- Deny rates by service, HTTP method/path, and policy/PEP type.
+- JWT issuer/JWKS errors, external auth provider latency, and certificate rotation.
+- Sidecar/ztunnel/waypoint policy sync and version mismatches.
+- New routes/NetworkPolicies introducing bypass paths.
+- Multi-cluster changes altering trust domains or true request origins.
+- Traffic to admin endpoints, database ports, or unlisted egress targets.
 
-**Periodic review** nên kiểm tra quyền **đã trở nên không cần thiết** chứ không chỉ phát hiện các service mới cần thêm ALLOW. Thu hồi quyền thừa và chứng minh không gây regression.
+**Periodic reviews** should also prune **permissions no longer needed**, not merely approve new ALLOWs for new services. Revoke excess access and verify zero regression.
 
-## 25. Bài tập vận dụng
+## 25. Practice Exercises
 
-### Bài 1 — mTLS và authorization
+### Exercise 1 — mTLS and authorization
 
-Hai workload đều có chứng thư mTLS hợp lệ từ cùng mesh CA. Có thể kết luận workload A được phép gọi mọi endpoint của workload B không?
+Two workloads both hold valid mTLS certificates from the same mesh CA. Can you conclude workload A is authorized to call every endpoint on workload B?
 
-*Đáp án gợi ý:* không. mTLS xác thực peer identity và bảo vệ kênh; AuthorizationPolicy/application authorization quyết định những endpoint/action nào được phép.
+*Suggested answer:* no. mTLS authenticates peer identity and secures the channel; `AuthorizationPolicy`/application authorization decide which endpoints/actions are allowed.
 
-### Bài 2 — Xác định subject
+### Exercise 2 — Identifying the subject
 
-Orders và Reporting cùng dùng ServiceAccount `shared-business-sa`. Policy chỉ ALLOW principal của account này. Những deployment nào có thể match?
+Orders and Reporting share ServiceAccount `shared-business-sa`. A policy ALLOWs only that account's principal. Which Deployments can match?
 
-*Gợi ý:* cả hai có thể có cùng mesh principal; không thể phân biệt deployment theo tên nếu policy chỉ xét service account. Cấp account riêng và bảo vệ quyền deploy với account đó.
+*Hint:* both share the same mesh principal; policy cannot distinguish Deployments by name if checking only service accounts. Provision separate accounts and restrict deployment rights to that account.
 
-### Bài 3 — Không có ALLOW policies
+### Exercise 3 — No ALLOW policies
 
-Một workload không có AuthorizationPolicy ALLOW áp dụng, cũng không có DENY/CUSTOM chặn. Nó có tự bị từ chối ở tầng mesh authorization không?
+A workload has no applicable `AuthorizationPolicy` ALLOW, and no blocking DENY/CUSTOM policy. Is it automatically denied at the mesh authorization layer?
 
-*Đáp án gợi ý:* theo semantics Istio thông thường, **không có ALLOW policy áp dụng** thì lớp ALLOW không tạo default deny. Các lớp mTLS, network firewall và ứng dụng có thể vẫn chặn.
+*Suggested answer:* under standard Istio semantics, **with no applicable ALLOW policy**, the ALLOW layer does not create a default deny. mTLS, network firewalls, and the application may still block traffic.
 
-### Bài 4 — Default deny và ALLOW khác
+### Exercise 4 — Default deny and another ALLOW
 
-Namespace có một `AuthorizationPolicy` `spec: {}` và một ALLOW policy khác cho `frontend-sa` gọi Orders GET. ALLOW policy thứ hai có thể cho request qua không?
+A namespace has an `AuthorizationPolicy` with `spec: {}` plus another ALLOW policy letting `frontend-sa` send GETs to Orders. Can the second ALLOW policy let requests through?
 
-*Đáp án gợi ý:* có thể, nếu nó áp dụng và match, vì các ALLOW policies cộng dồn. Empty ALLOW policy không phải một DENY phủ quyết.
+*Suggested answer:* yes, if it applies and matches, because ALLOW policies are additive. An empty ALLOW policy is not a vetoing DENY.
 
-### Bài 5 — DENY priority
+### Exercise 5 — DENY priority
 
-Một ALLOW rule cho `frontend-sa` vào mọi port nhưng một DENY rule từ chối port 9000. Request từ frontend tới port 9000 có được phép không?
+An ALLOW rule lets `frontend-sa` hit all ports, while a DENY rule blocks port 9000. Is a request from `frontend` to port 9000 allowed?
 
-*Đáp án gợi ý:* không, nếu DENY match ở đúng PEP. DENY có quyền phủ quyết một ALLOW phù hợp trong mô hình Istio.
+*Suggested answer:* no, if DENY matches at the right PEP. DENY overrides matching ALLOWs in Istio's model.
 
-### Bài 6 — DENY theo HTTP attributes
+### Exercise 6 — DENY on HTTP attributes
 
-Một DENY policy dùng `methods: POST` mà không giới hạn port, trên workload có cả HTTP/8080 và TCP/5432. Cần đánh giá rủi ro nào?
+A DENY policy uses `methods: POST` without scoping ports on a workload serving both HTTP/8080 and TCP/5432. What risk must be assessed?
 
-*Gợi ý:* HTTP attribute có thể không tồn tại ở TCP; DENY trên thuộc tính thiếu có thể match rộng theo Istio semantics. Nên chỉ rõ port và kiểm thử TCP/hành vi thực tế.
+*Hint:* HTTP attributes do not exist on TCP; DENY on missing attributes can match broadly under Istio semantics. Scope exact ports and test TCP/live behavior.
 
-### Bài 7 — Principal và `spiffe://`
+### Exercise 7 — Principals and `spiffe://`
 
-Một workload có SPIFFE URI `spiffe://cluster.local/ns/shop-lab/sa/frontend-sa`. Có thể copy nguyên chuỗi URI đó vào mọi mesh policy engine không?
+A workload has SPIFFE URI `spiffe://cluster.local/ns/shop-lab/sa/frontend-sa`. Can you copy that exact URI string into every mesh policy engine?
 
-*Đáp án gợi ý:* không. Trong Istio `source.principals` thường dùng dạng `cluster.local/ns/shop-lab/sa/frontend-sa` không có `spiffe://`; các sản phẩm khác có schema riêng. Phải kiểm tra API thực.
+*Suggested answer:* no. In Istio, `source.principals` typically uses `cluster.local/ns/shop-lab/sa/frontend-sa` without `spiffe://`; other products have distinct schemas. Check the real API.
 
-### Bài 8 — STRICT chưa đủ
+### Exercise 8 — `STRICT` is not enough
 
-Billing bật mTLS `STRICT` nhưng chưa có ALLOW/other authz restriction. Một workload không có quyền nghiệp vụ nhưng có cert mesh hợp lệ có thể gửi request không?
+Billing enables `STRICT` mTLS yet has no ALLOW or other authZ restrictions. Can an unauthorized workload holding a valid mesh cert send requests?
 
-*Gợi ý:* nó có thể vượt qua bước mTLS authentication; cần thêm destination authorization và app-level permission checks.
+*Hint:* it can pass mTLS authentication; destination authorization and app-level permission checks are still needed.
 
-### Bài 9 — PERMISSIVE và nguồn identity
+### Exercise 9 — `PERMISSIVE` and identity sources
 
-Orders dùng PeerAuthentication `PERMISSIVE`, một caller không có mTLS gửi plaintext qua đường được phép. Source principal có chắc tồn tại không?
+Orders uses `PeerAuthentication` `PERMISSIVE`, and a non-mTLS caller sends plaintext over a permitted path. Is a source principal guaranteed to exist?
 
-*Đáp án gợi ý:* không. Không nên tạo quyền đặc biệt từ principal không được chứng minh; cần bảo vệ đường bypass/siết mTLS theo rollout phù hợp.
+*Suggested answer:* no. Never grant special privileges from an unproven principal; close bypass paths and tighten mTLS per rollout plans.
 
-### Bài 10 — JWT không bắt buộc
+### Exercise 10 — JWT not mandatory
 
-Một workload có `RequestAuthentication` xác minh JWT hợp lệ nhưng không có ALLOW rule yêu cầu `requestPrincipals`. Request thiếu JWT có tự bị từ chối không?
+A workload has `RequestAuthentication` validating valid JWTs yet no ALLOW rule requiring `requestPrincipals`. Are tokenless requests automatically rejected?
 
-*Đáp án gợi ý:* không tự động. `RequestAuthentication` không có nghĩa mọi request đều phải mang JWT; cần AuthorizationPolicy/app policy buộc authentication cho route được bảo vệ.
+*Suggested answer:* not automatically. `RequestAuthentication` does not require every request to carry a JWT; `AuthorizationPolicy`/app policies must enforce authentication on protected routes.
 
-### Bài 11 — End-user và ingress principal
+### Exercise 11 — End user vs. ingress principal
 
-Ingress gateway dùng mTLS identity `ingress-gateway-sa` để gọi Orders cho nhiều người dùng. Orders có thể suy user ID từ gateway principal không?
+The ingress gateway uses mTLS identity `ingress-gateway-sa` to call Orders on behalf of many users. Can Orders infer user IDs from the gateway principal?
 
-*Đáp án gợi ý:* không. Gateway workload principal khác end-user identity. Cần JWT/session đã xác minh và per-record authorization.
+*Suggested answer:* no. Gateway workload principal differs from end-user identity. Verified JWT/sessions and per-record authorization are needed.
 
-### Bài 12 — Bypass bằng Pod IP
+### Exercise 12 — Pod IP bypass
 
-API chỉ kiểm tra header `X-Authenticated-User` mà ingress chèn. Một Pod nội bộ có thể gọi trực tiếp ClusterIP của API và tự gửi header này. Nên sửa gì?
+An API checks only the `X-Authenticated-User` header inserted by ingress. An internal Pod can call the API's ClusterIP directly and spoof that header. What should be fixed?
 
-*Gợi ý:* API không tin header chưa có trusted-origin proof; dùng destination mTLS policy và NetworkPolicy để hạn chế direct call, đồng thời application verify token/auth context hoặc xác minh nguồn gateway không thể bypass.
+*Hint:* the API must not trust headers lacking trusted-origin proof; use destination mTLS policies and NetworkPolicy to stop direct calls, and have the app verify tokens/auth context or unbypassable gateway provenance.
 
-### Bài 13 — CNI versus mesh
+### Exercise 13 — CNI vs. mesh
 
-NetworkPolicy từ chối Pod A→Pod B trước khi request tới sidecar. Có thể đánh dấu một Istio DENY rule đang hoạt động chỉ từ kết quả timeout không?
+NetworkPolicy drops Pod A→Pod B before traffic reaches the sidecar. Can you mark an Istio DENY rule as working solely from the timeout?
 
-*Đáp án:* không. Packet có thể bị chặn ở CNI. Cần positive control và log từ đúng PEP để xác nhận mesh authorization.
+*Answer:* no. Packets may be dropped at the CNI. A positive control and logs from the exact PEP are needed to prove mesh authorization.
 
-### Bài 14 — Ambient L7
+### Exercise 14 — Ambient L7
 
-Một team dùng ambient ztunnel L4 nhưng muốn giới hạn `GET /v1/orders/*`. Cần kiểm tra điểm thực thi nào?
+A team uses ambient L4 ztunnel yet wants to restrict `GET /v1/orders/*`. Which enforcement point must be checked?
 
-*Gợi ý:* L7 waypoint và cách policy được attach/target theo Istio version; ztunnel L4 không tự có full HTTP method/path enforcement.
+*Hint:* the L7 waypoint and how policies attach/target per Istio version; L4 ztunnel does not inherently provide full HTTP method/path enforcement.
 
-### Bài 15 — External authorization
+### Exercise 15 — External authorization
 
-External auth provider không phản hồi trong lúc xử lý API nhạy cảm. Đội vận hành có thể tự chuyển sang allow-all để giữ uptime không?
+An external auth provider stops responding on a sensitive API. Can operations switch it to allow-all unilaterally to preserve uptime?
 
-*Đáp án:* không làm thay đổi mở quyền ngoài phê duyệt. Cần fail-mode đã xác định, HA, timeout policy, alert và rollback an toàn theo yêu cầu nghiệp vụ.
+*Answer:* never make unapproved privilege-widening changes. Follow pre-defined fail-mode, HA, timeout policies, alerts, and safe rollbacks per business requirements.
 
-### Bài 16 — Cross-cluster
+### Exercise 16 — Cross-cluster
 
-Orders ở Cluster A gọi Billing ở Cluster B. Billing thấy principal của east-west gateway, khác Orders. Có thể dùng nguyên policy principal cũ mà không đổi?
+Orders in Cluster A calls Billing in Cluster B. Billing sees the east-west gateway's principal, not Orders'. Can the old principal policy be reused unchanged?
 
-*Gợi ý:* chỉ khi thiết kế chứng minh destination nhìn đúng original workload identity. Nếu gateway re-originates TLS, cần xác định peer identity mới và mô hình ủy quyền phù hợp, không suy theo tên source Pod.
+*Hint:* only if the design proves the destination sees the original workload identity. If the gateway re-originates TLS, identify the new peer identity and appropriate delegation model instead of assuming source Pod names.
 
-### Bài 17 — TLS và DB authorization
+### Exercise 17 — TLS and DB authorization
 
-Orders có mTLS identity hợp lệ và có quyền mở TCP/5432 đến database. Nó có tự có quyền `DROP TABLE` không?
+Orders holds a valid mTLS identity and can open TCP/5432 to the database. Does it automatically gain permission to `DROP TABLE`?
 
-*Đáp án:* không. Database authentication/SQL authorization vẫn là một lớp riêng, kết hợp network segmentation và mTLS.
+*Answer:* no. Database authentication/SQL authorization remain a separate layer alongside network segmentation and mTLS.
 
-### Bài 18 — Gỡ quyền không còn cần thiết
+### Exercise 18 — Removing unneeded permissions
 
-Một ALLOW rule cho Reporting gọi Billing đã không còn nhu cầu. Vì sao nên gỡ dù chưa thấy abuse?
+An ALLOW rule letting Reporting call Billing is no longer needed. Why remove it even if no abuse has been seen?
 
-*Gợi ý:* giảm blast radius, tránh dùng quyền có sẵn khi Reporting bị xâm nhập, giữ chính sách phù hợp least privilege và giảm rủi ro compliance.
+*Hint:* shrinks blast radius, prevents abuse if Reporting is compromised, keeps policies aligned with least privilege, and reduces compliance risk.
 
-### Bài 19 — Thiết kế tổng hợp
+### Exercise 19 — Comprehensive design
 
-Thiết kế chính sách cho `frontend`, `orders`, `billing`, `reporting`, trong đó chỉ `frontend` đọc Orders; chỉ Orders gọi charge; Reporting không gọi Billing; Internet client bắt buộc qua ingress; API cần JWT của user để đọc đơn hàng. Nêu **ba luồng ALLOW, bốn luồng DENY**, nơi thực thi, cách giữ ServiceAccount riêng và cách test.
+Design policies for `frontend`, `orders`, `billing`, and `reporting`, where only `frontend` reads Orders; only Orders calls charge; Reporting never calls Billing; Internet clients must use ingress; and APIs require user JWTs to read orders. Specify **three ALLOW flows, four DENY flows**, enforcement points, separate ServiceAccounts, and testing.
 
-*Gợi ý:* ALLOW frontend→Orders GET; Orders→Billing POST charge; ingress→public API theo principal được duyệt; cần thêm ALLOW DNS/identity dependencies theo architecture. DENY Reporting→Billing, unapproved-sa→Orders, frontend→Billing, unauthenticated user→order. Xác định JWT validation + request principal, mesh/cross-hop identity, CNI default deny, ingress network exposure và negative tests có positive controls. Tại API phải có kiểm tra user sở hữu order.
+*Hint:* ALLOW `frontend→Orders` GET; `Orders→Billing` POST charge; `ingress→public API` per approved principal; also allow DNS/identity dependencies per architecture. DENY `Reporting→Billing`, `unapproved-sa→Orders`, `frontend→Billing`, `unauthenticated user→order`. Specify JWT validation + request principals, mesh/cross-hop identities, CNI default deny, ingress exposure limits, and negative tests with positive controls. The API must verify order ownership per user.
 
-## 26. Checklist thiết kế authorization giữa các service
+## 26. Service-to-Service Authorization Design Checklist
 
-### 26.1. Danh tính và tín nhiệm
+### 26.1. Identity and trust
 
-- [ ] Mỗi workload nhạy cảm có **dedicated ServiceAccount/mesh identity**, không dùng `default` hoặc account chung ngoài chủ đích.
-- [ ] SPIFFE/trust domain, CA, certificate rotation, peer identity được **xác minh tại destination**.
-- [ ] Phân biệt **workload mTLS identity** với **end-user JWT/session identity**; không chuyển hóa bằng header tự khai.
-- [ ] Quyền tạo Pod với ServiceAccount đặc quyền được kiểm soát bằng **RBAC và admission**.
-- [ ] Multi-cluster federation/trust aliases được review, không làm mọi service ở trust domain mới thành caller được phép.
-- [ ] Có inventory callers chưa mesh và lộ trình xử lý thay vì bật `PERMISSIVE` vô thời hạn.
+- [ ] Every sensitive workload has a **dedicated ServiceAccount/mesh identity**, never sharing `default` or shared accounts unintentionally.
+- [ ] SPIFFE/trust domain, CA, certificate rotation, and peer identity are **verified at the destination**.
+- [ ] **Workload mTLS identity** is separated from **end-user JWT/session identity**; never converted via self-declared headers.
+- [ ] Permission to launch Pods with privileged ServiceAccounts is controlled by **RBAC and admission**.
+- [ ] Multi-cluster federation/trust aliases are reviewed so foreign trust domains do not gain blanket access.
+- [ ] Unmeshed callers are inventoried with a migration plan instead of leaving `PERMISSIVE` indefinitely.
 
-### 26.2. Quyết định chính sách
+### 26.2. Policy decisions
 
-- [ ] Có ma trận **subject–action–resource–context** theo nhu cầu nghiệp vụ, owner và data sensitivity.
-- [ ] Mỗi protected destination có **ALLOW policy tối thiểu** hoặc baseline deny rõ trong phạm vi đã xác minh.
-- [ ] Các ALLOW rules không cho quyền rộng theo namespace/wildcard khi service account cụ thể đủ dùng.
-- [ ] DENY rules được review để tránh ảnh hưởng TCP khi dùng HTTP attributes thiếu, có **port scoping**.
-- [ ] Thử tương tác **CUSTOM, DENY, ALLOW, AUDIT** và không suy từ tên YAML.
-- [ ] `spec: {}` và `rules: - {}` được phân biệt rõ trong code review.
-- [ ] Policy scope gồm **namespace, root namespace, selector, targetRefs**, tất cả applicable policies và effective dataplane config.
-- [ ] Port trong rule là **workload destination port**, không nhầm với LB/Ingress/Service port.
-- [ ] HTTP method/path, gRPC route, URL normalization và version proxy được xác minh.
-- [ ] JWT authentication được bổ sung **explicit token requirement** khi cần; issuer, audience, claims đều được kiểm soát.
-- [ ] Application vẫn kiểm tra **per-user, per-tenant, per-resource authorization** và business rules.
+- [ ] A **subject–action–resource–context** matrix matches business needs, owners, and data sensitivity.
+- [ ] Each protected destination has **minimal ALLOW policies** or clear default-deny baselines within verified scope.
+- [ ] ALLOW rules do not grant namespace/wildcard breadth when specific service accounts suffice.
+- [ ] DENY rules are reviewed against missing HTTP attributes on TCP and include **port scoping**.
+- [ ] Interactions across **`CUSTOM`, `DENY`, `ALLOW`, and `AUDIT`** are tested rather than inferred from YAML names.
+- [ ] `spec: {}` and `rules: - {}` are clearly distinguished in code reviews.
+- [ ] Policy scope covers **namespaces, root namespaces, selectors, `targetRefs`**, all applicable policies, and effective dataplane configs.
+- [ ] Ports in rules match **workload destination ports**, never confused with LB/Ingress/Service ports.
+- [ ] HTTP methods/paths, gRPC routes, URL normalization, and proxy versions are verified.
+- [ ] JWT authentication is paired with **explicit token requirements** when needed; issuer, audience, and claims are constrained.
+- [ ] Applications continue checking **per-user, per-tenant, per-resource authorization** and business rules.
 
-### 26.3. Enforcement và chống bypass
+### 26.3. Enforcement and anti-bypass
 
-- [ ] Biết mọi luồng đi qua **sidecar, ztunnel, waypoint, ingress/egress gateway** hoặc application PEP nào.
-- [ ] Với ambient, L7 policy được gắn vào **đúng waypoint/đối tượng được hỗ trợ**, không mặc định ztunnel hiểu HTTP path.
-- [ ] PeerAuthentication STRICT/PERMISSIVE tương thích callers và đã có test plaintext/mTLS.
-- [ ] Non-mesh, hostNetwork, excluded ports, direct Pod IP/ClusterIP và NodePort được kiểm tra chống bypass.
-- [ ] CNI NetworkPolicy/cloud firewall giới hạn east–west, egress và direct access ngoài ý định.
-- [ ] Egress gateway/ServiceEntry không bị coi là firewall mặc định; đã thử direct Internet path từ workload.
-- [ ] External auth service có TLS/identity, timeout/HA và **fail behavior** được phê duyệt.
-- [ ] Gateway mTLS identity không được nhầm với original caller hoặc user identity.
+- [ ] Every flow's PEP is known: **sidecar, ztunnel, waypoint, ingress/egress gateway**, or application.
+- [ ] In ambient mode, L7 policies attach to **valid waypoints/supported objects**, never assuming ztunnel reads HTTP paths.
+- [ ] `PeerAuthentication STRICT`/`PERMISSIVE` aligns with callers and is verified with plaintext/mTLS tests.
+- [ ] Non-mesh Pods, `hostNetwork`, excluded ports, direct Pod IPs/ClusterIPs, and NodePorts are checked against bypass.
+- [ ] CNI NetworkPolicy/cloud firewalls restrict east–west, egress, and unintended direct paths.
+- [ ] Egress gateways/`ServiceEntry` are not treated as firewalls by default; direct Internet paths from workloads are tested.
+- [ ] External auth services enforce TLS/identity, timeouts/HA, and approved **fail behavior**.
+- [ ] Gateway mTLS identity is never confused with original callers or end users.
 
-### 26.4. Vận hành, giám sát và hồi quy
+### 26.4. Operations, monitoring, and regression
 
-- [ ] Có **positive tests** chứng minh services được phép vẫn hoạt động và dependencies khỏe.
-- [ ] Có **negative tests** cho sai principal, sai method/path, sai port, thiếu JWT, non-mesh và bypass.
-- [ ] Có test HTTP và TCP riêng, IPv4/IPv6 khi sử dụng, cross-node và cross-cluster/DR khi có.
-- [ ] Kết quả DENY được gắn với **đúng PEP**, không nhầm timeout hoặc app 403 thành mesh policy PASS.
-- [ ] Logs giữ timestamp UTC, workload principal, destination, action, policy revision và trace ID; không ghi secrets.
-- [ ] Proxy/control-plane config sync, certificate expiry, external auth latency, deny spikes được giám sát.
-- [ ] CI/GitOps và app teams có least-privilege quyền tạo/sửa mesh policies, PeerAuthentication và trust config.
-- [ ] Rollout có canary, config diff, approver, rollback và bảo đảm không vô tình fail-open.
-- [ ] Mỗi thay đổi service account, mesh mode, ingress/gateway, policy API hoặc topology đều kích hoạt regression tests.
-- [ ] Có periodic review để **thu hồi quyền đã hết nhu cầu** và cập nhật threat model.
+- [ ] **Positive tests** prove authorized services continue working and dependencies are healthy.
+- [ ] **Negative tests** verify wrong principals, wrong methods/paths, wrong ports, missing JWTs, unmeshed callers, and bypasses.
+- [ ] Separate HTTP and TCP tests exist, plus IPv4/IPv6, cross-node, and cross-cluster/DR where used.
+- [ ] DENY results tie to the **exact PEP**, never mistaking timeouts or app 403s for mesh policy passes.
+- [ ] Logs capture UTC timestamps, workload principals, destinations, actions, policy revisions, and trace IDs without secrets.
+- [ ] Proxy/control-plane config sync, cert expiry, external auth latency, and deny spikes are monitored.
+- [ ] CI/GitOps and app teams have least-privilege permissions on mesh policies, `PeerAuthentication`, and trust configs.
+- [ ] Rollouts use canaries, config diffs, approvers, rollbacks, and guards against accidental fail-open.
+- [ ] Any service account, mesh mode, ingress/gateway, policy API, or topology change triggers regression tests.
+- [ ] Periodic reviews **revoke unneeded permissions** and refresh threat models.
 
-**Kết luận:** bảo vệ giao tiếp giữa các service không chỉ là “bật mTLS”. Trước tiên cần **cấp đúng workload identity và xác thực peer**, sau đó **cho phép đúng chủ thể, đúng hành động, đúng dịch vụ**, tại **điểm thực thi thật trên đường mạng**. Cuối cùng phải kết hợp NetworkPolicy, gateway controls và phân quyền trong ứng dụng để ngăn đường bypass. **Bằng chứng quan trọng nhất** là những phép thử xác nhận cả hai mặt: dịch vụ hợp lệ vẫn hoạt động, còn caller không có quyền **bị từ chối bởi đúng chính sách ở đúng lớp**.
+**Conclusion:** protecting service-to-service communication is far more than "turning on mTLS." First **issue exact workload identities and authenticate peers**, then **authorize only exact subjects, actions, and services** at the **real enforcement point along the network path**. Finally, pair with NetworkPolicy, gateway controls, and application authorization to shut down bypass paths. **The strongest proof** comes from tests confirming both sides: legitimate services work, while unauthorized callers are **denied by the exact policy at the exact layer**.
 
-### Tài liệu tham khảo
+### References
 
-- [Istio — Security concepts](https://istio.io/latest/docs/concepts/security/): workload identity, authentication và authorization trong mesh.
-- [Istio — AuthorizationPolicy reference](https://istio.io/latest/docs/reference/config/security/authorization-policy/): `ALLOW`, `DENY`, `CUSTOM`, `AUDIT`, policy match và semantics.
-- [Istio — PeerAuthentication reference](https://istio.io/latest/docs/reference/config/security/peer_authentication/): mTLS modes và phạm vi áp dụng.
-- [Istio — RequestAuthentication reference](https://istio.io/latest/docs/reference/config/security/request_authentication/): JWT validation và request identity.
-- [Istio — HTTP traffic authorization](https://istio.io/latest/docs/tasks/security/authorization/authz-http/): ví dụ và kiểm thử policy theo HTTP.
-- [Istio — Ambient mesh architecture](https://istio.io/latest/docs/ambient/architecture/): ztunnel, waypoint và mô hình dataplane.
-- [Istio — Ambient L4 policy](https://istio.io/latest/docs/ambient/usage/l4-policy/): khả năng kiểm soát L4 theo ambient.
-- [Istio — Ambient L7 features](https://istio.io/latest/docs/ambient/usage/l7-features/): waypoint và các yêu cầu L7.
-- [SPIFFE — Overview](https://spiffe.io/docs/latest/spiffe-about/overview/): workload identities và SPIFFE IDs.
-- [SPIRE — Overview](https://spiffe.io/docs/latest/spire-about/overview/): cách triển khai issuing/attestation cho SPIFFE.
-- [Kubernetes — Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/): danh tính và quyền của service accounts.
-- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): cô lập mạng giữa Pods theo L3/L4.
-- [Kubernetes — RBAC authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/): quyền sửa tài nguyên và policies.
-- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): handshake và xác thực kết nối.
-- [RFC 7519 — JSON Web Token](https://www.rfc-editor.org/rfc/rfc7519): cấu trúc JWT và claims.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): các biện pháp tránh lạm dụng JWT.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): xác thực, authorization và least privilege.
-- [OWASP — Kubernetes Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Kubernetes_Security_Cheat_Sheet.html): Kubernetes platform policy và workload hardening.
-
-
-
-
-
-
-
-
+- [Istio — Security concepts](https://istio.io/latest/docs/concepts/security/): workload identity, authentication, and authorization in the mesh.
+- [Istio — AuthorizationPolicy reference](https://istio.io/latest/docs/reference/config/security/authorization-policy/): `ALLOW`, `DENY`, `CUSTOM`, `AUDIT`, matching, and semantics.
+- [Istio — PeerAuthentication reference](https://istio.io/latest/docs/reference/config/security/peer_authentication/): mTLS modes and scopes.
+- [Istio — RequestAuthentication reference](https://istio.io/latest/docs/reference/config/security/request_authentication/): JWT validation and request identity.
+- [Istio — HTTP traffic authorization](https://istio.io/latest/docs/tasks/security/authorization/authz-http/): HTTP policy examples and testing.
+- [Istio — Ambient mesh architecture](https://istio.io/latest/docs/ambient/architecture/): ztunnel, waypoints, and dataplane model.
+- [Istio — Ambient L4 policy](https://istio.io/latest/docs/ambient/usage/l4-policy/): ambient L4 control capabilities.
+- [Istio — Ambient L7 features](https://istio.io/latest/docs/ambient/usage/l7-features/): waypoints and L7 requirements.
+- [SPIFFE — Overview](https://spiffe.io/docs/latest/spiffe-about/overview/): workload identities and SPIFFE IDs.
+- [SPIRE — Overview](https://spiffe.io/docs/latest/spire-about/overview/): SPIFFE issuance/attestation implementation.
+- [Kubernetes — Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/): service account identities and rights.
+- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): L3/L4 Pod network isolation.
+- [Kubernetes — RBAC authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/): resource and policy modification rights.
+- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): handshakes and connection authentication.
+- [RFC 7519 — JSON Web Token](https://www.rfc-editor.org/rfc/rfc7519): JWT structure and claims.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): preventing JWT misuse.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): authentication, authorization, and least privilege.
+- [OWASP — Kubernetes Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Kubernetes_Security_Cheat_Sheet.html): Kubernetes platform policies and workload hardening.

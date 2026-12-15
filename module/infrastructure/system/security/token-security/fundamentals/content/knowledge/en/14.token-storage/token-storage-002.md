@@ -1,31 +1,31 @@
-# Cookie HttpOnly và Secure
+# HttpOnly and Secure Cookies
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Token storage** của học phần bảo mật token, **HttpOnly** và **Secure** là hai thuộc tính quan trọng khi dùng HTTP cookie để duy trì phiên hoặc mang thông tin xác thực. Chúng giảm những rủi ro khác nhau, nhưng không thể tự bảo vệ toàn bộ quá trình xác thực, cấp quyền, lưu trữ và sử dụng access/refresh token.
+In the **Token storage** chapter of the token security module, **HttpOnly** and **Secure** are two critical attributes when using HTTP cookies to maintain sessions or carry authentication credentials. They mitigate different risks, yet cannot on their own protect the entire process of authenticating, authorizing, storing, and using access/refresh tokens.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao cookie chứa session ID hoặc token là **thông tin xác thực nhạy cảm**, kể cả khi giá trị chỉ là chuỗi opaque.
-2. Phân biệt chính xác **HttpOnly**, **Secure**, **SameSite**, **Domain**, **Path**, **Max-Age/Expires** và các tiền tố `__Host-`, `__Secure-`.
-3. Hiểu **HttpOnly hạn chế JavaScript đọc cookie** nhưng không tự ngăn XSS thực hiện request; **Secure giới hạn gửi cookie qua HTTPS** nhưng không mã hóa giá trị cookie trên thiết bị.
-4. Nhận diện và giảm thiểu **CSRF**, **XSS**, lộ cookie trong log, session fixation, token theft và replay.
-5. Lựa chọn thiết kế **Backend for Frontend (BFF) + cookie session**, cookie mang access/refresh token hoặc token ở bộ nhớ phù hợp với mô hình đe dọa.
-6. Cấu hình cookie và chính sách CSRF với ví dụ HTTP và Java/Spring, cũng như kiểm thử luồng đăng nhập, làm mới phiên, đăng xuất và reverse proxy.
+1. Explain why a cookie holding a session ID or token is a **sensitive authentication credential**, even if its value is merely an opaque string.
+2. Accurately distinguish **HttpOnly**, **Secure**, **SameSite**, **Domain**, **Path**, **Max-Age/Expires**, and the `__Host-` and `__Secure-` prefixes.
+3. Understand that **HttpOnly restricts JavaScript from reading cookies** but does not prevent XSS from making requests, and **Secure restricts cookie transmission to HTTPS** but does not encrypt the cookie value on the device.
+4. Identify and mitigate **CSRF**, **XSS**, cookie leakage in logs, session fixation, token theft, and replay.
+5. Choose between **Backend for Frontend (BFF) + session cookies**, cookies carrying access/refresh tokens, or in-memory tokens according to the threat model.
+6. Configure cookies and CSRF policies with HTTP and Java/Spring examples, and test login, session refresh, logout, and reverse-proxy flows.
 
-## 1. Cookie là nơi lưu trữ và tự động gửi dữ liệu, không phải cơ chế phân quyền
+## 1. Cookies Are a Storage and Auto-Send Mechanism, Not Authorization
 
-HTTP cookie được server đặt qua header `Set-Cookie`; trình duyệt giữ cookie theo quy tắc phạm vi, thời hạn và chính sách bảo mật, rồi thường **tự gửi** cookie phù hợp trong header `Cookie` ở những request tiếp theo.
+HTTP cookies are set by the server via the `Set-Cookie` header; the browser stores cookies according to scoping, expiration, and security policies, and then typically **automatically sends** matching cookies in the `Cookie` header on subsequent requests.
 
 ~~~http
 HTTP/1.1 200 OK
 Set-Cookie: __Host-session=<RANDOM_SESSION_ID>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=900
 Content-Type: application/json
 
-{"message":"Đã tạo phiên"}
+{"message":"Session created"}
 ~~~
 
-Sau đó, với request phù hợp:
+Then, on a matching request:
 
 ~~~http
 GET /account HTTP/1.1
@@ -33,227 +33,227 @@ Host: app.example.test
 Cookie: __Host-session=<RANDOM_SESSION_ID>
 ~~~
 
-Giá trị `<RANDOM_SESSION_ID>` chỉ để minh họa cấu trúc; trong hệ thống thật, **server phải tạo giá trị không đoán được bằng bộ sinh ngẫu nhiên mật mã**, quản lý phiên và kiểm tra hiệu lực phía server. Cookie do trình duyệt gửi **không tự chứng minh** người gửi là chủ tài khoản; cookie vẫn có thể bị đánh cắp hoặc sử dụng bởi một trình duyệt đã bị xâm nhập.
+The value `<RANDOM_SESSION_ID>` only illustrates structure; in a real system, **the server must generate an unpredictable value using a cryptographic random number generator**, manage the session, and validate its state server-side. A cookie sent by the browser **does not itself prove** the sender is the account owner; cookies can still be stolen or used from a compromised browser.
 
-### Cookie có thể mang những gì?
+### What Can a Cookie Carry?
 
-| Nội dung cookie | Cách dùng | Điểm cần bảo vệ |
+| Cookie Content | Usage | What Must Be Protected |
 |---|---|---|
-| **Opaque session ID** | Trỏ đến phiên và token được lưu phía backend/BFF. | Độ ngẫu nhiên, nơi lưu phiên, thu hồi, không log ID. |
-| **JWT access token** | Browser tự gửi JWT cho server theo phạm vi cookie. | CSRF, phạm vi cookie, thời hạn, audience/scope và xác minh JWT tại API. |
-| **Refresh token** | Dùng để xin access token mới ở backend/token endpoint thích hợp. | Bảo vệ đặc biệt vì tuổi thọ/quyền duy trì phiên; rotation và thu hồi. |
-| **CSRF token hoặc dữ liệu không nhạy cảm** | Phục vụ cơ chế chống CSRF hoặc cài đặt giao diện. | Không được nhầm giá trị CSRF với session/access token. |
+| **Opaque session ID** | Points to a session and tokens stored on the backend/BFF. | Randomness, session store, revocation, never log the ID. |
+| **JWT access token** | Browser automatically sends JWT to the server within cookie scope. | CSRF, cookie scope, lifetime, audience/scope, and JWT verification at the API. |
+| **Refresh token** | Used to request new access tokens at the appropriate backend/token endpoint. | Special protection due to long lifetime/session renewal power; rotation and revocation. |
+| **CSRF token or non-sensitive data** | Supports anti-CSRF mechanisms or UI preferences. | Never confuse CSRF values with session/access tokens. |
 
-**Cookie, JWT và OAuth token là các khái niệm khác nhau.** Cookie là **phương tiện lưu và truyền** ở trình duyệt; JWT là **định dạng token**; access/refresh token có **mục đích** riêng. Một cookie `HttpOnly` mang JWT không tự làm JWT đúng issuer, audience, scope hoặc còn hiệu lực.
+**Cookies, JWTs, and OAuth tokens are different concepts.** A cookie is a **browser storage and transport mechanism**; a JWT is a **token format**; access/refresh tokens have distinct **purposes**. An `HttpOnly` cookie carrying a JWT does not automatically make the JWT valid for issuer, audience, scope, or expiration.
 
-## 2. HttpOnly thực sự bảo vệ điều gì?
+## 2. What Does HttpOnly Actually Protect?
 
-Thuộc tính **`HttpOnly`** yêu cầu trình duyệt không cho các API script thông thường như `document.cookie` đọc hoặc thay đổi cookie đó. Cookie vẫn được trình duyệt **gửi trong các HTTP request phù hợp**, bao gồm request do JavaScript tạo khi chính sách gửi cookie cho phép.
+The **`HttpOnly`** attribute instructs the browser not to allow standard script APIs such as `document.cookie` to read or modify that cookie. The cookie is still **sent by the browser on matching HTTP requests**, including requests initiated by JavaScript when cookie-sending policies allow.
 
 ~~~http
 Set-Cookie: __Host-session=<OPAQUE_ID>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Ở trang cùng host:
+On a page on the same host:
 
 ~~~javascript
-// Không thấy cookie có HttpOnly trong document.cookie.
+// Cookies marked HttpOnly do not appear in document.cookie.
 console.log(document.cookie);
 
-// Tuy nhiên trình duyệt vẫn có thể gửi cookie khi gọi cùng origin.
+// However, the browser can still send the cookie on same-origin calls.
 const response = await fetch("/api/orders", {
   method: "GET",
   credentials: "same-origin"
 });
 ~~~
 
-### HttpOnly giúp chống loại tấn công nào?
+### What Attack Type Does HttpOnly Help Prevent?
 
-Một kịch bản XSS điển hình là attacker chèn mã JavaScript vào origin của ứng dụng và cố đọc session ID qua `document.cookie` rồi gửi chuỗi đó ra ngoài. Nếu cookie xác thực có `HttpOnly`, việc **trích xuất trực tiếp giá trị cookie bằng API JavaScript thông thường** sẽ bị hạn chế.
+A classic XSS scenario is an attacker injecting JavaScript into the application's origin and trying to read the session ID via `document.cookie` to exfiltrate it. If the authentication cookie has `HttpOnly`, **direct extraction of the cookie value through standard JavaScript APIs** is restricted.
 
-Tuy nhiên, `HttpOnly` **không làm mã JavaScript độc hại trở nên vô hại**. Khi script đang chạy trong origin của ứng dụng, nó có thể:
+However, `HttpOnly` **does not render malicious JavaScript harmless**. While running inside the application's origin, a script can:
 
-- Tạo request tới endpoint ứng dụng; trình duyệt gửi cookie phù hợp cùng request.
-- Đọc nhiều response cùng origin mà ứng dụng đang cho phép script đọc.
-- Thay đổi giao diện, nội dung biểu mẫu hoặc lừa người dùng thực hiện hành động.
-- Khai thác những điểm yếu nghiệp vụ khác trong phiên hiện có.
+- Issue requests to application endpoints; the browser attaches matching cookies to those requests.
+- Read many same-origin responses that the application allows scripts to read.
+- Alter the UI, form contents, or trick users into performing actions.
+- Exploit other business-logic weaknesses within the active session.
 
-Vì vậy, một XSS vẫn có thể thao tác tài khoản thông qua phiên hợp lệ, **dù script không nhìn thấy chuỗi cookie**. Cần tiếp tục chống XSS bằng escaping/encoding đầu ra, xử lý HTML an toàn, CSP phù hợp, kiểm soát dependency và giới hạn thao tác nhạy cảm.
+Thus, an XSS payload can still manipulate an account through a valid session **even if the script never sees the cookie string**. You must still prevent XSS via output escaping/encoding, safe HTML handling, appropriate CSP, dependency controls, and restricting sensitive operations.
 
-### HttpOnly không bảo vệ các nơi nào?
+### Where Does HttpOnly Not Protect?
 
-| Ngữ cảnh | `HttpOnly` có tự bảo vệ không? | Giải thích |
+| Context | Does `HttpOnly` Protect Automatically? | Explanation |
 |---|---|---|
-| Script gọi `document.cookie` | **Có**, với việc đọc/chỉnh sửa cookie đó qua API script thông thường. | Giá trị HttpOnly bị ẩn khỏi JavaScript. |
-| Script bị XSS gửi request cùng origin | **Không**. | Cookie vẫn được browser gửi theo quy tắc request. |
-| CSRF từ website bên ngoài | **Không trực tiếp**. | Attacker không cần biết giá trị cookie để dụ browser tự gửi request. |
-| Trộm cookie từ browser profile, malware hoặc backup | **Không**. | HttpOnly không mã hóa nơi lưu ở máy người dùng. |
-| Server hoặc proxy log header `Cookie` | **Không**. | HttpOnly không hạn chế server nhận cookie. |
-| Token bị replay sau khi lộ | **Không**. | Người giữ cookie/token có thể thử dùng lại khi còn hiệu lực. |
+| Script calls `document.cookie` | **Yes**, against reading/modifying that cookie via standard script APIs. | The HttpOnly value is hidden from JavaScript. |
+| XSS script sends same-origin requests | **No**. | Cookies are still sent by the browser under request rules. |
+| CSRF from an external website | **Not directly**. | The attacker does not need to know the cookie value to make the browser send a request automatically. |
+| Cookie theft from browser profile, malware, or backups | **No**. | HttpOnly does not encrypt local storage on the user's machine. |
+| Server or proxy logs the `Cookie` header | **No**. | HttpOnly does not prevent servers from receiving cookies. |
+| Token replayed after disclosure | **No**. | Anyone holding the cookie/token can try reusing it while valid. |
 
-**Đừng coi “không đọc được bằng `document.cookie`” là bằng chứng session an toàn tuyệt đối.**
+**Do not treat "unreadable via `document.cookie`" as proof that a session is completely safe.**
 
-## 3. Secure thực sự bảo vệ điều gì?
+## 3. What Does Secure Actually Protect?
 
-Thuộc tính **`Secure`** yêu cầu browser chỉ gửi cookie qua một **kênh truyền an toàn**, thông thường là HTTPS; trình duyệt có thể có ngoại lệ phát triển liên quan `localhost`, **không nên dựa vào ngoại lệ đó để thiết kế production**.
+The **`Secure`** attribute instructs the browser to send the cookie only over a **secure transport channel**, normally HTTPS; browsers may have development exceptions around `localhost`, **which must not be relied upon in production design**.
 
 ~~~http
 Set-Cookie: __Host-session=<OPAQUE_ID>; Path=/; HttpOnly; Secure; SameSite=Lax
 ~~~
 
-Trong triển khai web công khai:
+In public web deployments:
 
-- Request tới `https://app.example.test` có thể nhận cookie nếu các điều kiện khác cũng phù hợp.
-- Request tới `http://app.example.test` không được dùng để truyền cookie `Secure` trong điều kiện thông thường.
-- Server cần dùng TLS hợp lệ, cấu hình HTTPS và chuyển hướng/tránh phục vụ giao diện xác thực qua HTTP.
+- Requests to `https://app.example.test` can receive the cookie if other conditions match.
+- Requests to `http://app.example.test` must not transmit a `Secure` cookie under normal conditions.
+- Servers must use valid TLS, enforce HTTPS configuration, and redirect or avoid serving authentication UI over plain HTTP.
 
-### Secure không có nghĩa là giá trị cookie được mã hóa
+### Secure Does Not Mean the Cookie Value Is Encrypted
 
-**`Secure` không mã hóa cookie trong browser storage**, không tự mã hóa giá trị session ID/JWT và không chứng minh người gọi vẫn là người dùng gốc. Nó giới hạn đường truyền của cookie qua kênh an toàn; việc bảo vệ dữ liệu khi truyền chủ yếu dựa vào **TLS**.
+**`Secure` does not encrypt the cookie in browser storage**, does not encrypt the session ID/JWT value itself, and does not prove the caller is still the original user. It restricts cookie transmission to a secure channel; data protection in transit relies primarily on **TLS**.
 
-Một giá trị JWT có payload Base64URL cũng **không bí mật** chỉ vì được đặt trong cookie `Secure`. Nếu token chứa claims nhạy cảm, cân nhắc tối thiểu hóa dữ liệu, đặt token phía backend hoặc dùng cơ chế bảo vệ phù hợp.
+A JWT with a Base64URL payload is also **not confidential** merely because it sits in a `Secure` cookie. If a token contains sensitive claims, consider data minimization, keeping tokens on the backend, or using suitable protection mechanisms.
 
-### HTTPS, HSTS và redirect
+### HTTPS, HSTS, and Redirects
 
-| Cơ chế | Vai trò |
+| Mechanism | Role |
 |---|---|
-| **HTTPS/TLS** | Bảo mật kết nối giữa các điểm kết thúc TLS, xác thực server và bảo vệ dữ liệu trên đường truyền tương ứng. |
-| **Cookie `Secure`** | Yêu cầu browser không gửi cookie qua kết nối HTTP thông thường. |
-| **HSTS** | Hướng dẫn browser nâng cấp kết nối tới HTTPS cho host đã áp dụng chính sách, giảm nguy cơ truy cập HTTP; cần cấu hình đúng và xem xét yêu cầu preload riêng nếu dùng. |
-| **Tắt HTTP hoặc chuyển hướng HTTPS** | Hạn chế các điểm truy cập không an toàn; chuyển hướng đơn thuần không thay mọi lợi ích của HSTS. |
+| **HTTPS/TLS** | Secures connections between TLS termination points, authenticates the server, and protects data in transit accordingly. |
+| **`Secure` cookie** | Instructs the browser not to send the cookie over plain HTTP connections. |
+| **HSTS** | Instructs browsers to upgrade connections to HTTPS for the policy host, reducing HTTP exposure; configure carefully and evaluate preload requirements separately if used. |
+| **Disable HTTP or redirect to HTTPS** | Limits insecure entry points; simple redirects do not replace all benefits of HSTS. |
 
-Ví dụ HSTS, chỉ dùng khi toàn bộ phạm vi áp dụng thực sự hỗ trợ HTTPS:
+HSTS example—use only when the entire covered scope genuinely supports HTTPS:
 
 ~~~http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ~~~
 
-`includeSubDomains` chỉ phù hợp nếu **mọi subdomain bị áp dụng** đều sẵn sàng dùng HTTPS. Tránh bật đại trà mà chưa đánh giá tài sản nội bộ hoặc subdomain cũ.
+`includeSubDomains` is appropriate only if **every affected subdomain** is ready for HTTPS. Avoid enabling it broadly without evaluating internal assets or legacy subdomains.
 
-### TLS kết thúc tại reverse proxy
+### TLS Termination at a Reverse Proxy
 
-Nếu load balancer hoặc reverse proxy kết thúc TLS, backend có thể nhìn thấy kết nối nội bộ HTTP và hiểu nhầm request bên ngoài là không an toàn. Cần cấu hình **trusted forwarded headers** và proxy trust boundary đúng để framework phát cookie `Secure` hoặc redirect HTTPS chính xác.
+If a load balancer or reverse proxy terminates TLS, the backend may see an internal HTTP connection and mistake the external request as insecure. You must configure **trusted forwarded headers** and proper proxy trust boundaries so the framework emits `Secure` cookies and HTTPS redirects accurately.
 
-Không tin tùy tiện header `X-Forwarded-Proto: https` do client Internet tự gửi. Proxy phải xóa/ghi đè forwarded headers từ nguồn không tin cậy, bảo vệ đường nối proxy–backend và chỉ cho backend nhận metadata từ proxy đã xác thực.
+Never blindly trust `X-Forwarded-Proto: https` headers sent by arbitrary Internet clients. The proxy must strip/overwrite forwarded headers from untrusted sources, secure the proxy-to-backend link, and ensure the backend accepts metadata only from authenticated/trusted proxies.
 
-## 4. Đọc đầy đủ các thuộc tính Set-Cookie
+## 4. Reading All Set-Cookie Attributes Completely
 
-Một cookie auth tốt thường có **nhiều thuộc tính kết hợp**, không chỉ `HttpOnly` và `Secure`:
+A well-configured auth cookie usually combines **multiple attributes**, not just `HttpOnly` and `Secure`:
 
 ~~~http
 Set-Cookie: __Host-session=<RANDOM_SESSION_ID>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=900
 ~~~
 
-| Thuộc tính | Ý nghĩa | Lưu ý thực hành |
+| Attribute | Meaning | Practical Notes |
 |---|---|---|
-| **`HttpOnly`** | Chặn API script thông thường đọc/chỉnh sửa cookie. | Không chống CSRF hoặc XSS thực hiện request. |
-| **`Secure`** | Chỉ gửi trên kênh an toàn, thông thường HTTPS. | Không mã hóa cookie tại chỗ. |
-| **`SameSite`** | Giới hạn khi cookie được gửi trong yêu cầu **cross-site**. | Phải xét `Strict`, `Lax`, `None` theo luồng ứng dụng. |
-| **`Domain`** | Chỉ định các host có thể nhận cookie trong phạm vi domain hợp lệ. | Bỏ `Domain` tạo **host-only cookie**, thường dễ giới hạn hơn. |
-| **`Path`** | Giới hạn đường dẫn request mà browser gửi cookie. | **Không phải ranh giới bảo mật mạnh** giữa các endpoint trên cùng origin. |
-| **`Max-Age`** | Số giây tồn tại của cookie từ khi nhận. | Khi cùng có `Expires`, `Max-Age` có ưu tiên theo chuẩn. |
-| **`Expires`** | Thời điểm hết hạn theo ngày/giờ HTTP. | Bị ảnh hưởng bởi clock/time normalization của browser. |
-| **`Partitioned`** | Thuộc tính hỗ trợ cookie phân vùng ở một số môi trường trình duyệt. | Không thay `HttpOnly`, CSRF hay chính sách third-party cookie; kiểm tra hỗ trợ trước khi chọn. |
+| **`HttpOnly`** | Blocks standard script APIs from reading/editing the cookie. | Does not prevent CSRF or XSS-initiated requests. |
+| **`Secure`** | Sent only over a secure channel, normally HTTPS. | Does not encrypt the cookie at rest. |
+| **`SameSite`** | Restricts when cookies are sent on **cross-site** requests. | Must evaluate `Strict`, `Lax`, `None` against application flows. |
+| **`Domain`** | Specifies hosts eligible to receive the cookie within a valid domain scope. | Omitting `Domain` creates a **host-only cookie**, usually easier to scope tightly. |
+| **`Path`** | Restricts the request paths to which the browser sends the cookie. | **Not a strong security boundary** between endpoints on the same origin. |
+| **`Max-Age`** | Cookie lifetime in seconds from receipt. | When paired with `Expires`, `Max-Age` takes precedence per specification. |
+| **`Expires`** | Expiration timestamp in HTTP date/time format. | Affected by browser clock/time normalization. |
+| **`Partitioned`** | Attribute supporting partitioned cookies in certain browser environments. | Does not replace `HttpOnly`, CSRF, or third-party cookie policies; verify support before choosing. |
 
-### Cookie không có `Max-Age` hoặc `Expires`
+### Cookies Without `Max-Age` or `Expires`
 
-Đó thường là **session cookie** theo quản lý của trình duyệt. Nhưng **đừng suy rằng nó chắc chắn bị xóa khi đóng cửa sổ**: browser có thể khôi phục session khi người dùng bật session restore. Server cần **giới hạn và hết hạn phiên độc lập**, không dựa hoàn toàn vào vòng đời của cửa sổ browser.
+These are generally **session cookies** managed by the browser. However, **do not assume they are definitely deleted when the window closes**: browsers may restore sessions if the user enables session restore. The server must **independently bound and expire sessions**, never relying entirely on browser window lifecycle.
 
-### Cookie tồn tại lâu không có nghĩa session luôn hợp lệ
+### Long-Lived Cookies Do Not Mean Sessions Stay Valid Forever
 
-Cookie với `Max-Age=86400` có thể tồn tại 24 giờ phía browser, nhưng server cần kiểm tra **thời hạn, trạng thái thu hồi, thiết bị, quyền và tuổi phiên** theo policy. Nếu server xóa session sớm, cookie còn tồn tại cũng **không được cấp quyền**.
+A cookie with `Max-Age=86400` may survive 24 hours in the browser, but the server must validate **expiration, revocation status, device, permissions, and session age** per policy. If the server deletes the session early, a lingering cookie **must not grant access**.
 
-## 5. Domain, Path và cookie prefixes: thu hẹp phạm vi lộ
+## 5. Domain, Path, and Cookie Prefixes: Narrowing Exposure Scope
 
-### Host-only cookie vs Domain cookie
+### Host-Only Cookie vs. Domain Cookie
 
-Giả sử ứng dụng có hai host:
+Suppose an application uses two hosts:
 
 ~~~text
 app.example.test
 blog.example.test
 ~~~
 
-Với cookie được đặt từ `app.example.test` và **không có `Domain`**, cookie thường chỉ được gửi lại cho chính host `app.example.test` (kèm điều kiện Path/SameSite/Secure tương ứng).
+When a cookie is set by `app.example.test` **without `Domain`**, it is typically sent back only to `app.example.test` itself (subject to Path/SameSite/Secure rules).
 
-Nếu đặt:
+If you set:
 
 ~~~http
 Set-Cookie: session=<ID>; Domain=example.test; Path=/; Secure; HttpOnly
 ~~~
 
-Cookie có thể được gửi tới các subdomain phù hợp như `blog.example.test`. Điều này mở rộng diện nhận cookie; nếu một subdomain yếu hoặc bị chiếm quyền kiểm soát, nguy cơ lộ/sửa cookie thuộc domain có thể tăng. Không dùng `Domain` trừ khi có nhu cầu chức năng rõ ràng và đánh giá tin cậy giữa các subdomain.
+The cookie can be sent to matching subdomains such as `blog.example.test`. This widens the exposure surface; if a subdomain is weaker or compromised, the risk of leaking or tampering with domain-scoped cookies increases. Do not set `Domain` unless there is a clear functional requirement and trust across subdomains has been evaluated.
 
-### Path không tạo lớp cách ly bảo mật chắc chắn
+### Path Does Not Provide Strong Security Isolation
 
 ~~~http
 Set-Cookie: refresh=<TOKEN>; Path=/auth/refresh; Secure; HttpOnly; SameSite=Strict
 ~~~
 
-`Path=/auth/refresh` có thể giúp giảm những request mà browser **tự đính kèm** cookie, nhưng **không** bảo đảm các đoạn mã hoặc endpoint khác cùng origin không thể ảnh hưởng hoặc quan sát gián tiếp hoạt động của phiên. Không coi `Path` là sandbox giữa các ứng dụng dùng chung host.
+`Path=/auth/refresh` can reduce which requests the browser **automatically attaches** the cookie to, but it **does not** guarantee that other scripts or endpoints on the same origin cannot influence or indirectly observe session activity. Never treat `Path` as a sandbox between applications sharing a host.
 
-### Prefix `__Secure-` và `__Host-`
+### `__Secure-` and `__Host-` Prefixes
 
-Các prefix được browser hỗ trợ giúp áp đặt thêm ràng buộc khi cookie được đặt:
+Browser-supported prefixes enforce extra constraints when a cookie is set:
 
-| Prefix | Điều kiện đáng chú ý | Lợi ích |
+| Prefix | Notable Conditions | Benefit |
 |---|---|---|
-| **`__Secure-`** | Cookie phải có `Secure` và được đặt từ ngữ cảnh bảo mật phù hợp. | Giảm khả năng đặt cookie tên đó trong ngữ cảnh không bảo mật. |
-| **`__Host-`** | Phải có `Secure`, **không có `Domain`**, và `Path=/`; đặt từ ngữ cảnh bảo mật phù hợp. | Giới hạn cookie ở host phát hành và giảm nguy cơ cookie domain-wide. |
+| **`__Secure-`** | Cookie must have `Secure` and be set from an appropriate secure context. | Reduces the ability to set a cookie with that name from an insecure context. |
+| **`__Host-`** | Must have `Secure`, **no `Domain`**, and `Path=/`; set from an appropriate secure context. | Pins the cookie to the issuing host and reduces domain-wide cookie risks. |
 
-Ví dụ cookie phiên:
+Session cookie example:
 
 ~~~http
 Set-Cookie: __Host-session=<RANDOM_SESSION_ID>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=900
 ~~~
 
-`__Host-` **không tự yêu cầu `HttpOnly`**, do đó phải ghi rõ `HttpOnly` nếu đó là cookie xác thực. Prefix cũng **không thay thế CSRF protection, XSS protection và session validation**. Cần kiểm tra mức hỗ trợ trên các browser mục tiêu.
+`__Host-` **does not automatically imply `HttpOnly`**, so `HttpOnly` must be explicitly specified for authentication cookies. Prefixes also **do not replace CSRF protection, XSS protection, or session validation**. Check support across target browsers.
 
-## 6. SameSite và CSRF: vì sao HttpOnly + Secure vẫn chưa đủ?
+## 6. SameSite and CSRF: Why HttpOnly + Secure Are Still Not Enough
 
-**CSRF (Cross-Site Request Forgery)** xảy ra khi một website không tin cậy khiến trình duyệt người dùng gửi request đã được xác thực tới một website khác, và server không xác minh đủ rằng thao tác thực sự được người dùng/ứng dụng hợp lệ khởi tạo.
+**CSRF (Cross-Site Request Forgery)** occurs when an untrusted website causes a user's browser to send an authenticated request to another website, and the server fails to adequately verify that the action was genuinely initiated by the user/legitimate application.
 
-### Kịch bản
+### Scenario
 
-1. Người dùng đang đăng nhập tại `https://bank.example.test` với cookie phiên `HttpOnly; Secure`.
-2. Người dùng truy cập một website của attacker.
-3. Website đó cố khiến browser gửi request chuyển tiền tới ngân hàng.
-4. Nếu browser gửi cookie phiên và ngân hàng không kiểm tra CSRF/Origin/policy nghiệp vụ, thao tác có thể bị thực thi.
+1. A user is logged into `https://bank.example.test` with an `HttpOnly; Secure` session cookie.
+2. The user visits an attacker's website.
+3. That site attempts to cause the browser to send a money-transfer request to the bank.
+4. If the browser sends the session cookie and the bank lacks CSRF/Origin/business-policy checks, the operation may execute.
 
-**Attacker không cần đọc cookie.** Vì vậy `HttpOnly` không chống CSRF; `Secure` cũng không chống CSRF vì request HTTPS của attacker vẫn là kênh an toàn.
+**The attacker does not need to read the cookie.** Therefore `HttpOnly` does not stop CSRF; `Secure` also does not stop CSRF because the attacker's HTTPS request still uses a secure channel.
 
-### Ba chế độ SameSite
+### Three SameSite Modes
 
-| Chế độ | Ý nghĩa khái quát | Đánh đổi |
+| Mode | General Meaning | Trade-offs |
 |---|---|---|
-| **`SameSite=Strict`** | Hạn chế gửi cookie trong các yêu cầu khởi phát cross-site. | Bảo vệ mạnh hơn ở lớp cookie nhưng có thể cản luồng đi từ website khác/OAuth redirect. |
-| **`SameSite=Lax`** | Cho phép một số điều hướng top-level cross-site với phương thức an toàn, điển hình GET; hạn chế nhiều trường hợp POST cross-site. | Phù hợp nhiều ứng dụng web, **không thay CSRF defense**. |
-| **`SameSite=None; Secure`** | Cho phép gửi trong ngữ cảnh cross-site khi browser/chính sách riêng cho phép. | Cần `Secure`; tăng nhu cầu kiểm soát CSRF và bị ảnh hưởng bởi chính sách third-party cookie. |
+| **`SameSite=Strict`** | Restricts sending cookies on cross-site initiated requests. | Stronger cookie-layer protection, but can break flows arriving from external websites or OAuth redirects. |
+| **`SameSite=Lax`** | Allows certain cross-site top-level navigations with safe methods, typically GET; restricts many cross-site POST cases. | Suitable for many web apps, **does not replace CSRF defense**. |
+| **`SameSite=None; Secure`** | Allows sending in cross-site contexts when permitted by browser/policies. | Requires `Secure`; increases need for CSRF controls and is affected by third-party cookie policies. |
 
-Không nên dựa vào **mặc định** SameSite của từng browser. Hãy đặt một giá trị **tường minh** phù hợp với luồng thật và kiểm thử trên browser mục tiêu.
+Do not rely on each browser's **default** SameSite behavior. Set an **explicit** value matching real flows and test on target browsers.
 
-### Site khác origin
+### Site vs. Origin
 
-Browser phân biệt **origin** (scheme + host + port) và **site** (một khái niệm bao gồm scheme cùng miền đăng ký có thể dùng để xác định same-site theo quy tắc browser). Ví dụ:
+Browsers distinguish **origin** (scheme + host + port) from **site** (a concept combining scheme with registrable domain used for same-site evaluation under browser rules). For example:
 
 ~~~text
 https://app.example.test
 https://api.example.test
 ~~~
 
-Hai URL trên **khác origin** nhưng thường **cùng site**. `SameSite` chủ yếu dựa vào **site**, không phải origin; do đó một subdomain bị xâm nhập **có thể** khiến browser gửi cookie tới subdomain khác trong các request same-site. Đây là lý do không dùng `SameSite` như biện pháp CSRF duy nhất trong kiến trúc nhiều subdomain.
+These two URLs are **different origins** but generally the **same site**. `SameSite` is primarily based on **site**, not origin; therefore, a compromised subdomain **can** cause the browser to send cookies to another subdomain on same-site requests. That is why `SameSite` cannot be the sole CSRF defense in multi-subdomain architectures.
 
-### Phòng chống CSRF ở server
+### Server-Side CSRF Prevention
 
-Các biện pháp thường phối hợp:
+Commonly combined controls:
 
-1. **CSRF token** (synchronizer token hoặc signed double-submit cookie được ràng buộc với phiên theo thiết kế), kiểm tra trên thao tác thay đổi trạng thái.
-2. **Kiểm tra `Origin`/`Referer`** theo chính sách và xử lý trường hợp thiếu hợp lệ, không dùng so khớp chuỗi con domain.
-3. **Fetch Metadata headers** như `Sec-Fetch-Site` làm tín hiệu từ chối request cross-site nguy hiểm; không thay hoàn toàn token ở hệ thống cần CSRF token.
-4. **`SameSite` phù hợp** và **không dùng GET để thay đổi trạng thái**.
-5. **Xác nhận bổ sung** cho giao dịch rủi ro cao; bảo vệ XSS vì XSS cùng origin có thể vượt nhiều cơ chế chống CSRF.
+1. **CSRF token** (synchronizer token or session-bound signed double-submit cookie by design), verified on state-changing operations.
+2. **`Origin`/`Referer` validation** per policy with explicit handling for missing headers, never using domain substring matching.
+3. **Fetch Metadata headers** such as `Sec-Fetch-Site` as a signal to reject dangerous cross-site requests; does not fully replace tokens where CSRF tokens are required.
+4. **Appropriate `SameSite`** and **never using GET for state changes**.
+5. **Additional confirmation** for high-risk transactions; XSS prevention because same-origin XSS can bypass many CSRF defenses.
 
-Ví dụ yêu cầu thay đổi dữ liệu với CSRF token được cấp và quản lý đúng:
+Example state-changing request with a properly issued and managed CSRF token:
 
 ~~~http
 POST /account/change-email HTTP/1.1
@@ -265,92 +265,92 @@ X-CSRF-Token: <CSRF_TOKEN_BOUND_TO_SESSION>
 {"email":"new-address@example.test"}
 ~~~
 
-**Đừng nhầm CSRF token với bearer access token**: CSRF token cần bảo vệ chống request giả mạo theo chính sách; bearer token là thông tin ủy quyền. Một CSRF token có thể được đưa cho JavaScript của ứng dụng hợp lệ theo thiết kế, trong khi **cookie phiên xác thực vẫn cần `HttpOnly`**.
+**Do not confuse a CSRF token with a bearer access token**: a CSRF token protects against forged requests per policy; a bearer token is an authorization credential. A CSRF token may be exposed to legitimate application JavaScript by design, whereas **the authentication session cookie still requires `HttpOnly`**.
 
-## 7. Nên đặt access token, refresh token hay session ID trong cookie?
+## 7. Should Cookies Hold Access Tokens, Refresh Tokens, or Session IDs?
 
-Không có một vị trí lưu token duy nhất đúng cho mọi kiến trúc. Điều cần cân nhắc là **ai thực sự cần đọc token**, **token được trình tới đâu**, **khả năng JS bị XSS** và **CSRF khi browser tự gửi cookie**.
+There is no single token storage location right for every architecture. Consider **who actually needs to read the token**, **where it is presented**, **JS XSS exposure**, and **CSRF from automatic cookie sending**.
 
-### Phương án A — BFF + opaque session cookie
+### Option A — BFF + Opaque Session Cookie
 
-Một kiến trúc thường phù hợp cho ứng dụng web là **Backend for Frontend (BFF)**:
+An architecture often suitable for web applications is **Backend for Frontend (BFF)**:
 
-1. Browser đăng nhập qua luồng Authorization Code + PKCE phù hợp.
-2. **BFF** giữ access token/refresh token và thông tin grant ở **backend** trong kho bảo vệ phù hợp.
-3. Browser chỉ giữ **opaque session ID** trong cookie `HttpOnly; Secure; SameSite`.
-4. Browser gọi BFF; BFF kiểm tra phiên, CSRF, policy và dùng access token để gọi Resource Server.
-5. BFF quản lý refresh, rotation, logout và thu hồi phiên phía server.
+1. The browser logs in via an appropriate Authorization Code + PKCE flow.
+2. **The BFF** keeps access/refresh tokens and grant details on the **backend** in a properly protected store.
+3. The browser holds only an **opaque session ID** in an `HttpOnly; Secure; SameSite` cookie.
+4. The browser calls the BFF; the BFF validates session, CSRF, and policy, and uses the access token to call the Resource Server.
+5. The BFF manages refresh, rotation, logout, and revocation server-side.
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant B as Browser
     participant F as BFF / Session Backend
     participant AS as Authorization Server
     participant RS as Resource Server
-    U->>B: Đăng nhập
-    B->>F: Khởi tạo luồng OAuth
-    F->>AS: Authorization Code + PKCE theo thiết kế
-    AS-->>F: Token response sau khi đổi code
-    F->>F: Lưu token phía server và tạo session
+    U->>B: Sign in
+    B->>F: Initiate OAuth flow
+    F->>AS: Authorization Code + PKCE per design
+    AS-->>F: Token response after code exchange
+    F->>F: Store tokens server-side and create session
     F-->>B: Set-Cookie HttpOnly; Secure; SameSite
-    B->>F: Request kèm session cookie và CSRF khi cần
-    F->>F: Kiểm tra phiên, CSRF và quyền
-    F->>RS: Gọi API với access token phù hợp
-    RS-->>F: Phản hồi được phép
-    F-->>B: Dữ liệu phù hợp
+    B->>F: Request with session cookie and CSRF as needed
+    F->>F: Validate session, CSRF, and permissions
+    F->>RS: Call API with appropriate access token
+    RS-->>F: Authorized response
+    F-->>B: Appropriate data
 ~~~
 
-**Ưu điểm:** token OAuth không cần xuất hiện trong JavaScript của trang; backend kiểm soát nơi lưu refresh token và thời điểm thu hồi. **Giới hạn:** BFF vẫn phải chống CSRF, XSS điều khiển trình duyệt, session hijacking, lộ session cookie và các lỗi phân quyền ở RS. Session store và hệ thống token backend cần được bảo vệ.
+**Pros:** OAuth tokens do not need to appear in page JavaScript; the backend controls refresh token storage and revocation timing. **Limitations:** the BFF must still defend against CSRF, XSS driving the browser, session hijacking, session cookie leaks, and RS authorization flaws. The session store and backend token system must be protected.
 
-### Phương án B — Access token trong HttpOnly cookie
+### Option B — Access Token in an HttpOnly Cookie
 
-Một API có thể dùng cookie chứa access token. Browser tự gửi cookie, nhưng JavaScript không đọc được nếu `HttpOnly`. Kiến trúc phải bảo đảm:
+An API may use a cookie containing an access token. The browser sends the cookie automatically, while JavaScript cannot read it if marked `HttpOnly`. The architecture must ensure:
 
-- Cookie chỉ đi đến **host/path cần thiết**, không lan sang dịch vụ không cùng ranh giới tin cậy.
-- API hiểu cookie chính là **thông tin xác thực** và **phải chống CSRF** vì browser tự gửi nó.
-- API xác minh JWT/opaque token, issuer, audience, thời hạn, scope và quyền trên bản ghi.
-- Token không bị ghi log, không xuất ra HTML và có chiến lược thu hồi.
+- The cookie goes only to the **necessary host/path**, never leaking to services outside the trust boundary.
+- The API understands the cookie is an **authentication credential** and **must defend against CSRF** because the browser sends it automatically.
+- The API validates the JWT/opaque token, issuer, audience, expiration, scope, and record-level permissions.
+- Tokens are not logged, emitted in HTML, and have a revocation strategy.
 
-Đừng coi câu “token không ở localStorage nên hoàn toàn an toàn trước XSS” là đúng. XSS có thể gửi request khi cookie tự đi kèm; đồng thời **token lưu trong cookie không phải một tính năng mặc định của mọi OAuth Resource Server**, cần chủ động thiết kế cơ chế tiếp nhận.
+Do not assume "the token isn't in localStorage so it's completely safe from XSS." XSS can send requests with cookies automatically attached; moreover, **tokens in cookies are not a default feature of every OAuth Resource Server** and require explicit ingestion design.
 
-### Phương án C — Refresh token trong HttpOnly cookie
+### Option C — Refresh Token in an HttpOnly Cookie
 
-Refresh token có khả năng duy trì phiên lâu hơn và chỉ nên được sử dụng đúng **token endpoint/đường refresh được thiết kế**. Khi hệ thống dùng cookie cho nó, cần:
+Refresh tokens can extend sessions longer and should be used only at the **designated token endpoint/refresh path**. When a system uses cookies for them, it requires:
 
-- `HttpOnly; Secure` và phạm vi cookie hẹp phù hợp.
-- Kiểm tra CSRF/Origin cho luồng refresh nếu cookie được browser tự gửi.
-- Rotation và phát hiện refresh token reuse hoặc sender-constraining theo chính sách/loại client.
-- Thu hồi ở server, bảo vệ session và không cấp scope vượt grant gốc.
+- `HttpOnly; Secure` and an appropriately narrow cookie scope.
+- CSRF/Origin checks on the refresh flow if the cookie is auto-sent by the browser.
+- Rotation with refresh token reuse detection or sender-constraining per policy/client type.
+- Server-side revocation, session protection, and never issuing scopes beyond the original grant.
 
-Cookie có `Path=/auth/refresh` có thể giảm đường truyền cookie không cần thiết, nhưng **Path không phải ranh giới bảo mật**. Nếu đã chọn BFF, có thể giữ refresh token **chỉ phía backend** thay vì phát nó vào cookie của browser.
+A cookie with `Path=/auth/refresh` can reduce unnecessary transmission, but **Path is not a security boundary**. If you already chose a BFF, you can keep refresh tokens **backend-only** instead of placing them in browser cookies.
 
-### Phương án D — Access token trong bộ nhớ JavaScript
+### Option D — Access Token in JavaScript Memory
 
-Token được giữ trong **bộ nhớ ứng dụng** có thể tránh browser tự gửi token như cookie, nhưng JavaScript bị xâm nhập trong cùng origin có thể đọc hoặc sử dụng token. Lưu trong `localStorage` hoặc `sessionStorage` khiến token dễ tiếp cận qua XSS hơn so với cookie HttpOnly; các nơi lưu đó cũng không được bảo vệ chỉ bằng cấu hình `Secure`/`HttpOnly` (hai thuộc tính này thuộc cookie).
+Tokens kept in **application memory** avoid automatic browser cookie submission, but compromised JavaScript in the same origin can read or use the token. Storing in `localStorage` or `sessionStorage` makes tokens more accessible to XSS than HttpOnly cookies; those stores are also not protected simply by `Secure`/`HttpOnly` settings (those are cookie attributes).
 
-Không có phương án nào loại bỏ nhu cầu bảo vệ code frontend, giới hạn quyền, token lifetime và quản lý phiên. BFF thường giúp giảm độ phơi lộ token OAuth với JavaScript khi phù hợp kiến trúc, nhưng cũng làm tăng trách nhiệm bảo vệ backend session.
+No option eliminates the need to protect frontend code, restrict permissions, bound token lifetimes, and manage sessions. A BFF often reduces OAuth token exposure to JavaScript when architecturally appropriate, though it increases responsibility for protecting backend sessions.
 
-### Ma trận lựa chọn
+### Selection Matrix
 
-| Nhu cầu | Cách cân nhắc | Rủi ro vẫn phải xử lý |
+| Requirement | Consideration | Risks Still Requiring Mitigation |
 |---|---|---|
-| Web app có backend đáng tin, nhiều API OAuth | **BFF + HttpOnly session cookie**, token OAuth ở backend. | CSRF, session hijacking, refresh/thu hồi, backend access control. |
-| Same-origin web app xác thực bằng session | **Cookie session HttpOnly + Secure + SameSite**. | CSRF, session fixation, XSS thao tác, server-side session expiry. |
-| Browser trực tiếp gọi API khác origin | Cần thiết kế CORS/credentials, cookie domain/site hoặc token transport rõ ràng. | XSS, CSRF nếu dùng cookie, third-party cookie restrictions. |
-| Backend-to-backend | Thường không cần browser cookie; giữ credential trong kho secret/keystore phía service. | Quyền secret, rotation, scope/audience, replay. |
-| Mobile native | Dùng OS secure storage/keystore phù hợp thay vì giả định cookie HttpOnly giải quyết lưu trữ native. | Backup, malware, khóa thiết bị, refresh/thu hồi. |
+| Web app with trusted backend, multiple OAuth APIs | **BFF + HttpOnly session cookie**, OAuth tokens on backend. | CSRF, session hijacking, refresh/revocation, backend access control. |
+| Same-origin web app authenticated by session | **HttpOnly + Secure + SameSite session cookie**. | CSRF, session fixation, XSS actions, server-side session expiry. |
+| Browser calling cross-origin APIs directly | Requires explicit CORS/credentials, cookie domain/site, or token transport design. | XSS, CSRF if using cookies, third-party cookie restrictions. |
+| Backend-to-backend | Usually no browser cookies needed; keep credentials in a service secret store/keystore. | Secret permissions, rotation, scope/audience, replay. |
+| Native mobile | Use appropriate OS secure storage/keystore instead of assuming HttpOnly cookies solve native storage. | Backups, malware, device lock, refresh/revocation. |
 
-## 8. Cross-origin request, CORS và cookie
+## 8. Cross-Origin Requests, CORS, and Cookies
 
-Một browser có thể cần gọi:
+A browser may need to call:
 
 ~~~text
 Frontend: https://app.example.test
 API:      https://api.example.test
 ~~~
 
-Hai endpoint **khác origin**. Nếu API dựa vào cookie, fetch phía frontend thường cần cấu hình gửi credential cho cross-origin request:
+These two endpoints are **different origins**. If the API relies on cookies, frontend fetch usually needs to enable sending credentials on cross-origin requests:
 
 ~~~javascript
 const response = await fetch("https://api.example.test/orders", {
@@ -359,9 +359,9 @@ const response = await fetch("https://api.example.test/orders", {
 });
 ~~~
 
-Tuy nhiên, `credentials: "include"` **không buộc browser phải gửi mọi cookie**. Cookie vẫn bị chi phối bởi `Domain`, `Path`, `Secure`, `SameSite` và chính sách cookie/browser.
+However, `credentials: "include"` **does not force the browser to send every cookie**. Cookies remain governed by `Domain`, `Path`, `Secure`, `SameSite`, and browser cookie policies.
 
-Nếu server cho phép frontend đọc response của credentialed CORS request, server cần trả chính sách CORS **cụ thể**, ví dụ:
+If the server allows the frontend to read the response of a credentialed CORS request, the server must return an **explicit** CORS policy, for example:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.test
@@ -369,21 +369,21 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ~~~
 
-Không sử dụng `Access-Control-Allow-Origin: *` cùng credentialed CORS response để kỳ vọng browser cho ứng dụng đọc response. Cũng **không phản chiếu mọi Origin bất kỳ** thành origin được phép khi dùng credentials.
+Never use `Access-Control-Allow-Origin: *` with credentialed CORS responses expecting the browser to let the app read responses. Also **never reflect arbitrary `Origin` headers** as allowed origins when credentials are enabled.
 
-### CORS không phải cơ chế chống CSRF đủ dùng
+### CORS Is Not a Sufficient CSRF Defense
 
-CORS chủ yếu kiểm soát **quyền JavaScript đọc response cross-origin**, cùng quy tắc về một số loại request/preflight. Một số request trình duyệt vẫn có thể được **gửi** dù attacker không đọc được response. Nếu request làm thay đổi trạng thái, **CSRF vẫn cần được xử lý**.
+CORS primarily controls **JavaScript's ability to read cross-origin responses**, along with rules for certain request types/preflights. Some browser requests can still be **sent** even if the attacker cannot read the response. If a request changes state, **CSRF must still be handled**.
 
-### Cookie cross-site thực sự
+### True Cross-Site Cookies
 
-Nếu frontend và API nằm ở hai **site khác nhau**, một số trường hợp cần `SameSite=None; Secure` để cookie có thể được gửi cross-site. Nhưng trình duyệt có thể chặn/giới hạn **third-party cookies**, nên việc đặt `SameSite=None` **không đảm bảo** tất cả browser sẽ gửi cookie. Cần kiểm thử thực tế; cân nhắc same-site BFF hoặc kiến trúc khác thay vì dựa hoàn toàn vào third-party cookie.
+If frontend and API are on two **different sites**, some cases require `SameSite=None; Secure` for cookies to be sent cross-site. However, browsers may block or restrict **third-party cookies**, so setting `SameSite=None` **does not guarantee** all browsers will send the cookie. Test in real browsers; consider a same-site BFF or another architecture instead of depending completely on third-party cookies.
 
-## 9. Cấu hình minh họa với Java và Spring
+## 9. Illustrative Configuration with Java and Spring
 
-### Cách 1 — Spring Boot session cookie
+### Approach 1 — Spring Boot Session Cookie
 
-Với ứng dụng dùng phiên của server, có thể cấu hình ở Spring Boot (đối chiếu tên property theo phiên bản đang sử dụng):
+For apps using server sessions, you can configure Spring Boot (check exact property names for your version):
 
 ~~~yaml
 server:
@@ -397,11 +397,11 @@ server:
         path: /
 ~~~
 
-**Cảnh báo triển khai:** prefix `__Host-` yêu cầu **không có `Domain`** và `Path=/`. Cần kiểm tra header `Set-Cookie` thực tế để bảo đảm container/proxy không bổ sung `Domain` hoặc bỏ `Secure`. Session timeout, invalidation và session store được cấu hình riêng; cookie lifetime không thay thời hạn phiên ở server.
+**Deployment warning:** the `__Host-` prefix requires **no `Domain`** and `Path=/`. Inspect the actual `Set-Cookie` header to verify the container/proxy neither injects a `Domain` nor drops `Secure`. Session timeout, invalidation, and the session store are configured separately; cookie lifetime does not replace server-side session expiration.
 
-### Cách 2 — Phát cookie một cách tường minh
+### Approach 2 — Explicit Cookie Emission
 
-Ví dụ Java với Spring `ResponseCookie`:
+Java example with Spring `ResponseCookie`:
 
 ~~~java
 import java.time.Duration;
@@ -426,9 +426,9 @@ final class SessionCookieWriter {
 }
 ~~~
 
-**Không** tự tạo `randomOpaqueSessionId` bằng `Random`, timestamp, email hoặc user ID; phải dùng CSPRNG và quản lý session/token ở server. Đoạn code chỉ cấu hình **cookie**, chưa triển khai session creation, CSRF, authorization, rate limiting hay token revocation.
+**Do not** generate `randomOpaqueSessionId` using `Random`, timestamps, emails, or user IDs; use a CSPRNG and manage sessions/tokens on the server. This snippet only configures the **cookie**, not session creation, CSRF, authorization, rate limiting, or token revocation.
 
-### Cách 3 — Không vô hiệu hóa CSRF khi dùng cookie authentication
+### Approach 3 — Do Not Disable CSRF When Using Cookie Authentication
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -442,19 +442,19 @@ SecurityFilterChain webSecurity(HttpSecurity http) throws Exception {
             .requestMatchers("/health").permitAll()
             .anyRequest().authenticated());
 
-    // Ví dụ ứng dụng web xác thực bằng session cookie.
-    // Dùng CSRF protection theo thiết kế, không tắt chỉ vì cookie là HttpOnly.
+    // Example web application authenticated with a session cookie.
+    // Keep CSRF protection per design; do not disable it just because the cookie is HttpOnly.
     http.csrf(Customizer.withDefaults());
 
     return http.build();
 }
 ~~~
 
-Với request HTML form truyền thống, Spring có thể tích hợp CSRF token vào form. Với SPA gọi API, cần thiết kế cách đưa CSRF token đến JavaScript hợp lệ (ví dụ token trả qua endpoint/HTML được bảo vệ hoặc repository phù hợp) và gửi lại qua header theo cơ chế đã chọn.
+With traditional HTML forms, Spring can embed the CSRF token into the form. For an SPA calling APIs, design how the CSRF token is delivered to legitimate JavaScript (e.g., via a protected endpoint/HTML or appropriate repository) and sent back in a header per the chosen mechanism.
 
-Một số cấu hình sử dụng **CSRF token cookie có thể đọc bởi JavaScript**, nhưng đó là **cookie CSRF token**, khác với **cookie xác thực**. **Không** vì cần JavaScript đọc CSRF token mà bật `HttpOnly=false` cho session hoặc refresh token.
+Some setups use a **JavaScript-readable CSRF token cookie**, which is a **CSRF token cookie**, distinct from an **authentication cookie**. **Never** set `HttpOnly=false` on session or refresh tokens just so JavaScript can read a CSRF token.
 
-### Đăng xuất phải làm hơn việc xóa cookie
+### Logout Must Do More Than Clear the Cookie
 
 ~~~java
 static void clearSessionCookie(HttpServletResponse response) {
@@ -470,150 +470,150 @@ static void clearSessionCookie(HttpServletResponse response) {
 }
 ~~~
 
-Để xóa cookie đúng, cần khớp **tên, Path và Domain** tương ứng với cookie đã đặt; ví dụ `__Host-session` ở đây không có `Domain`. **Quan trọng hơn**, backend phải **vô hiệu hóa session server-side**, thu hồi/điều chỉnh refresh grant khi thích hợp; chỉ yêu cầu browser xóa cookie không bảo đảm một bản sao ID bị đánh cắp không còn dùng được.
+To delete a cookie properly, match the **name, Path, and Domain** used when setting it; `__Host-session` here has no `Domain`. **More importantly**, the backend must **invalidate the server-side session** and revoke/adjust refresh grants as appropriate; telling the browser to delete a cookie does not guarantee a stolen copy of the ID stops working.
 
-## 10. Vòng đời cookie, session và token
+## 10. Cookie, Session, and Token Lifecycle
 
-### Khi đăng nhập thành công
+### On Successful Login
 
-1. Server xác thực/hoàn thành OAuth/OIDC theo luồng phù hợp, kiểm tra `state`/PKCE và những yêu cầu liên quan.
-2. Tạo **session ID mới** có độ ngẫu nhiên cao; không tái sử dụng session ID trước xác thực.
-3. Gắn session với principal, quyền và grant phù hợp trong session store tin cậy.
-4. Phát cookie `HttpOnly; Secure; SameSite` cùng `Domain`/`Path`/thời hạn được giới hạn.
-5. Tại mỗi request, xác minh session còn hiệu lực và thực thi authorization.
+1. The server authenticates/completes OAuth/OIDC via the proper flow, validating `state`/PKCE and related requirements.
+2. Generate a **new high-entropy session ID**; never reuse a pre-authentication session ID.
+3. Bind the session to the principal, permissions, and grant in a trusted session store.
+4. Issue the `HttpOnly; Secure; SameSite` cookie with scoped `Domain`/`Path`/lifetime.
+5. On every request, verify the session is still valid and enforce authorization.
 
-### Khi nâng quyền hoặc xác thực lại
+### On Privilege Escalation or Re-authentication
 
-Khi user hoàn tất đăng nhập, nâng mức xác thực, đổi vai trò hoặc thay đổi trạng thái bảo mật quan trọng, nên **xoay session ID** hoặc áp dụng cơ chế session fixation protection phù hợp với framework. Đừng biến một ID khách truy cập chưa xác thực thành session quản trị mà không đổi ID.
+When a user finishes logging in, steps up authentication level, changes roles, or undergoes a major security state change, **rotate the session ID** or apply framework session-fixation protection. Never turn an unauthenticated visitor ID into an admin session without rotating the ID.
 
-### Khi refresh token được sử dụng
+### When a Refresh Token Is Used
 
-Nếu BFF giữ refresh token phía server, cookie browser chỉ xác định phiên BFF. Backend sử dụng refresh token theo grant/policy để xin access token mới, thực hiện rotation/ràng buộc người gửi nếu yêu cầu và xử lý lỗi thu hồi. Refresh token **không được trình trực tiếp đến Resource Server** như access token.
+If the BFF keeps the refresh token server-side, the browser cookie only identifies the BFF session. The backend uses the refresh token per grant/policy to obtain new access tokens, performs rotation/sender-binding if required, and handles revocation errors. Refresh tokens **must never be presented directly to a Resource Server** like access tokens.
 
-### Khi đăng xuất, thu hồi hoặc hết hạn
+### On Logout, Revocation, or Expiration
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant Browser
     participant App as Session Backend / BFF
     participant AS as Authorization Server
-    User->>Browser: Đăng xuất
+    User->>Browser: Sign out
     Browser->>App: Logout request + CSRF protection
-    App->>App: Vô hiệu hóa session tại server
-    App->>AS: Thu hồi token/grant khi chính sách yêu cầu
+    App->>App: Invalidate session on server
+    App->>AS: Revoke token/grant when policy requires
     App-->>Browser: Set-Cookie session Max-Age=0
-    Browser->>App: Request cũ với bản sao cookie (nếu còn)
-    App-->>Browser: Từ chối vì session đã vô hiệu hóa
+    Browser->>App: Old request with cookie copy (if still held)
+    App-->>Browser: Reject because session is invalidated
 ~~~
 
-**Xóa cookie** là một hành động ở browser; **vô hiệu hóa session** là hành động ở server; **thu hồi access/refresh token** là hành động của cơ chế token/AS. Cần xác định rõ ba kết quả này trong yêu cầu nghiệp vụ.
+**Deleting a cookie** is a browser action; **invalidating a session** is a server action; **revoking access/refresh tokens** is a token/AS mechanism action. Clearly define all three outcomes in business requirements.
 
-Nếu access token là JWT ký và RS chỉ xác minh chữ ký/`exp`, việc logout khỏi BFF không tự bảo đảm **bản sao JWT đã lộ ngoài BFF** hết hiệu lực ngay. Cần TTL, revocation, introspection/denylist hoặc policy phù hợp nếu yêu cầu thu hồi tức thời hơn.
+If the access token is a signed JWT and the RS only verifies signature/`exp`, logging out of the BFF does not automatically make **copies of JWTs leaked outside the BFF** invalid immediately. Use short TTLs, revocation, introspection/denylist, or appropriate policies if faster revocation is required.
 
-## 11. Các tấn công mà HttpOnly và Secure không tự ngăn
+## 11. Attacks That HttpOnly and Secure Do Not Prevent Alone
 
-| Tình huống | Vì sao chỉ HttpOnly/Secure chưa đủ? | Kiểm soát bổ sung |
+| Scenario | Why HttpOnly/Secure Alone Are Insufficient | Additional Controls |
 |---|---|---|
-| **XSS thực hiện hành động** | Script không cần đọc cookie để gọi endpoint cùng origin. | Chống XSS, quyền tối thiểu, xác nhận thao tác nhạy cảm. |
-| **CSRF** | Browser tự đính cookie trong request phù hợp. | SameSite, CSRF token, Origin/Fetch Metadata, GET không đổi trạng thái. |
-| **Session fixation** | Attacker cố khiến client dùng ID phiên định trước. | Session ID mới khi đăng nhập/nâng quyền, chỉ nhận ID do server cấp. |
-| **Session hijacking qua thiết bị/log** | Cookie có thể bị trộm ngoài API JavaScript. | Không log, bảo vệ thiết bị/session store, TTL, thu hồi và giám sát. |
-| **Cross-subdomain cookie scope** | Cookie `Domain` quá rộng có thể tới host không đáng tin. | Host-only cookie, prefix `__Host-`, tách host nhạy cảm. |
-| **Bearer replay** | Người giữ ID/token có thể trình lại khi còn hiệu lực. | TTL, thu hồi, scope/audience hẹp, DPoP/mTLS cho access token khi cần. |
-| **Sai audience/scope/tenant** | Cookie attributes không xác minh nội dung token hoặc quyền nghiệp vụ. | JWT/introspection validation và resource-level authorization. |
-| **Proxy spoofing** | Backend tin forwarded headers do người ngoài tự đặt. | Trusted proxy configuration, sanitize headers, TLS đúng ranh giới. |
-| **Cookie tồn tại sau thu hồi** | Browser lưu cookie không đồng nghĩa server vẫn nên cấp quyền. | Server-side invalidation, refresh grant revocation. |
-| **Third-party cookie bị chặn** | `SameSite=None; Secure` không buộc browser chấp nhận. | Kiểm thử browser, BFF hoặc kiến trúc không phụ thuộc third-party cookie. |
+| **XSS performing actions** | Scripts do not need to read cookies to call same-origin endpoints. | XSS prevention, least privilege, confirmation for sensitive operations. |
+| **CSRF** | Browsers automatically attach cookies on matching requests. | SameSite, CSRF tokens, Origin/Fetch Metadata, side-effect-free GET. |
+| **Session fixation** | Attacker tries to make the client use a known session ID. | New session ID on login/privilege change; accept only server-issued IDs. |
+| **Session hijacking via device/logs** | Cookies can be stolen outside JavaScript APIs. | Never log, protect device/session store, TTLs, revocation, monitoring. |
+| **Cross-subdomain cookie scope** | An overly broad `Domain` cookie can reach untrusted hosts. | Host-only cookies, `__Host-` prefix, isolate sensitive hosts. |
+| **Bearer replay** | Anyone holding the ID/token can replay it while valid. | TTLs, revocation, narrow scope/audience, DPoP/mTLS for access tokens when needed. |
+| **Wrong audience/scope/tenant** | Cookie attributes do not validate token contents or business permissions. | JWT/introspection validation and resource-level authorization. |
+| **Proxy spoofing** | Backend trusts forwarded headers forged by external callers. | Trusted proxy configuration, header sanitization, proper TLS boundaries. |
+| **Cookie persists after revocation** | A browser holding a cookie does not mean the server should keep granting access. | Server-side invalidation, refresh grant revocation. |
+| **Third-party cookies blocked** | `SameSite=None; Secure` does not force browsers to accept cookies. | Browser testing, BFF, or architectures independent of third-party cookies. |
 
-### Cookie `Secure` và mạng nội bộ
+### `Secure` Cookies and Internal Networks
 
-Không coi HTTP nội bộ giữa proxy và backend là an toàn mặc nhiên. Nếu proxy truyền session/token qua hạ tầng nội bộ, phải bảo vệ kênh và quyền truy cập phù hợp; dùng TLS/mTLS giữa các service khi mô hình đe dọa yêu cầu. Browser cookie `Secure` **chỉ điều chỉnh hành vi browser**, không mã hóa các kết nối nội bộ phía server.
+Do not assume internal HTTP between a proxy and backend is inherently safe. If a proxy passes sessions/tokens across internal infrastructure, secure the channel and access controls appropriately; use TLS/mTLS between services when the threat model demands it. A browser `Secure` cookie **only governs browser behavior**, not server-side internal connections.
 
-### Session ID có cần JWT không?
+### Does a Session ID Need to Be a JWT?
 
-Không. Opaque session ID ngẫu nhiên với state được bảo vệ ở backend thường phù hợp cho session cookie. JWT trong cookie **không tự tốt hơn**: nếu token còn hạn nhưng quyền bị thu hồi, có thể cần kiểm tra trạng thái; kích thước lớn và claims lộ cũng tạo rủi ro. Chọn biểu diễn dựa trên ràng buộc hệ thống, không dựa vào mong muốn “mọi nơi đều JWT”.
+No. A random opaque session ID backed by protected server-side state is usually well-suited for session cookies. A JWT inside a cookie **is not inherently better**: if a token has not expired yet permissions are revoked, state checks are still needed; larger size and exposed claims also introduce risks. Choose representations based on system constraints, not a desire to "use JWT everywhere."
 
-## 12. Ma trận kiểm thử bảo mật
+## 12. Security Testing Matrix
 
-Giả sử ứng dụng tại `https://app.example.test` dùng cookie `__Host-session` có `Secure; HttpOnly; SameSite=Lax; Path=/`, không có `Domain` và backend có session store:
+Assume an application at `https://app.example.test` uses a `__Host-session` cookie with `Secure; HttpOnly; SameSite=Lax; Path=/`, no `Domain`, and a backend session store:
 
-| Kiểm thử | Kết quả mong đợi | Điều chứng minh |
+| Test | Expected Result | What It Proves |
 |---|---|---|
-| Server đăng nhập trả `Set-Cookie` | Đủ `HttpOnly; Secure; SameSite=Lax; Path=/`, không có `Domain`. | Cookie đúng hợp đồng. |
-| JavaScript đọc `document.cookie` | Không thấy `__Host-session`. | HttpOnly hoạt động ở browser. |
-| JavaScript same-origin gọi `fetch("/account")` | Browser có thể gửi cookie hợp lệ; server vẫn kiểm tra session. | HttpOnly không cản request đúng. |
-| Truy cập HTTP không an toàn tới host | Browser không gửi cookie Secure trong điều kiện production. | Không lộ cookie qua HTTP thường. |
-| Truy cập `blog.example.test` | Không nhận cookie host-only của `app.example.test`. | Phạm vi host. |
-| Request GET top-level đi từ site khác | Với Lax có thể gửi cookie; GET **không** đổi trạng thái. | Không hiểu sai SameSite=Lax. |
-| POST cross-site có khả năng kèm cookie do policy/browser | Endpoint từ chối nếu CSRF/Origin không hợp lệ. | Phòng chống CSRF độc lập với cookie attributes. |
-| Tạo cookie có `__Host-` nhưng đặt `Domain` | Browser hỗ trợ prefix phải từ chối cookie sai cấu trúc. | Điều kiện prefix. |
-| XSS gọi request same-origin khi user đang đăng nhập | Không được cho phép thao tác ngoài quyền; vẫn cần chặn XSS. | HttpOnly không xóa rủi ro XSS. |
-| Server session đã hết hạn, cookie vẫn còn | Request bị từ chối. | Thời hạn server độc lập với cookie. |
-| Logout và thử lại bằng bản sao ID cũ | Request bị từ chối. | Server-side session invalidation. |
-| Nâng quyền mà ID session không đổi | Kiểm thử phải phát hiện và yêu cầu bảo vệ session fixation theo kiến trúc. | Session rotation. |
-| Cookie được ghi vào access log/reverse proxy log | Test/audit xác nhận giá trị bị loại hoặc làm sạch. | Không rò rỉ credential qua logging. |
-| AS thu hồi refresh token | Backend không được tiếp tục refresh grant đó. | Thu hồi đúng vòng đời. |
-| API nhận JWT từ cookie sai `aud`/`scope` | Từ chối dù cookie attributes đúng. | Cookie không thay token validation. |
-| Proxy nhận `X-Forwarded-Proto` giả từ Internet | Backend không tin header giả hoặc phát sinh downgrade. | Trusted proxy boundary. |
-| Browser chặn third-party cookie | Ứng dụng thông báo/điều chỉnh luồng, không giả định cookie luôn gửi. | Tương thích chính sách browser. |
+| Login response returns `Set-Cookie` | Contains `HttpOnly; Secure; SameSite=Lax; Path=/`, no `Domain`. | Cookie matches contract. |
+| JavaScript reads `document.cookie` | `__Host-session` is absent. | HttpOnly works in browser. |
+| Same-origin JavaScript calls `fetch("/account")` | Browser can send valid cookie; server still checks session. | HttpOnly does not block legitimate requests. |
+| Plain HTTP access to host | Browser does not send `Secure` cookie in production conditions. | Cookie not exposed over plain HTTP. |
+| Access `blog.example.test` | Does not receive `app.example.test` host-only cookie. | Host scoping. |
+| Top-level GET request from another site | With Lax, cookie may be sent; GET **does not** change state. | No misunderstanding of SameSite=Lax. |
+| Cross-site POST potentially carrying cookies due to policy/browser | Endpoint rejects if CSRF/Origin is invalid. | CSRF defense independent of cookie attributes. |
+| Set a `__Host-` cookie with `Domain` | Prefix-supporting browsers reject the malformed cookie. | Prefix constraint. |
+| XSS issues same-origin request while user is logged in | Out-of-policy actions disallowed; XSS must still be prevented. | HttpOnly does not eliminate XSS risk. |
+| Server session expired while cookie still exists | Request rejected. | Server lifetime independent of cookie. |
+| Logout and retry with old ID copy | Request rejected. | Server-side session invalidation. |
+| Privilege upgrade without changing session ID | Test must detect this and require architectural session fixation protection. | Session rotation. |
+| Cookie written to access logs/reverse proxy logs | Test/audit confirms value is stripped or sanitized. | No credential leakage via logging. |
+| AS revokes refresh token | Backend must stop refreshing that grant. | Lifecycle-compliant revocation. |
+| API receives JWT from cookie with wrong `aud`/`scope` | Rejected despite valid cookie attributes. | Cookies do not replace token validation. |
+| Proxy receives forged `X-Forwarded-Proto` from Internet | Backend does not trust forged header or suffer downgrade. | Trusted proxy boundary. |
+| Browser blocks third-party cookies | App informs/adapts flow rather than assuming cookies are always sent. | Browser policy compatibility. |
 
-Test cần chạy trên **trình duyệt thật** hoặc môi trường browser có hành vi tương đương khi xác minh `HttpOnly`, `Secure`, `SameSite` và prefix. Unit test controller chỉ xem cấu hình Java **không đủ** để chứng minh browser xử lý cookie đúng, đặc biệt khi đi qua CDN, proxy, load balancer hoặc cross-origin request.
+Tests should run in **real browsers** or browser-equivalent environments when verifying `HttpOnly`, `Secure`, `SameSite`, and prefixes. Controller unit tests checking only Java configuration **are not enough** to prove browsers handle cookies properly, especially across CDNs, proxies, load balancers, or cross-origin requests.
 
-## 13. Tình huống suy luận
+## 13. Reasoning Scenarios
 
-**Tình huống A — HttpOnly có chống XSS không?** Cookie session có `HttpOnly`, nhưng attacker inject script gọi `POST /transfer` ở cùng origin. Có thể gây hại không?
+**Scenario A — Does HttpOnly prevent XSS?** The session cookie has `HttpOnly`, but an attacker injects a script calling `POST /transfer` on the same origin. Can it cause harm?
 
-**Giải thích:** Có thể. Script không cần đọc cookie nếu browser tự gửi cookie cùng request. HttpOnly giảm khả năng **đánh cắp trực tiếp chuỗi cookie bằng JavaScript**, không thay chống XSS và authorization nghiệp vụ.
+**Explanation:** Yes. The script does not need to read the cookie if the browser attaches it automatically. HttpOnly reduces **direct theft of the cookie string via JavaScript**, not XSS execution or business authorization requirements.
 
-**Tình huống B — Secure có mã hóa JWT không?** API đặt JWT trong `Set-Cookie` với `Secure; HttpOnly`. Người có được chuỗi JWT từ log có thể đọc payload của JWT ký thông thường không?
+**Scenario B — Does Secure encrypt a JWT?** An API puts a JWT in `Set-Cookie` with `Secure; HttpOnly`. Can someone obtaining the JWT string from logs read the payload of a standard signed JWT?
 
-**Giải thích:** Có thể. `Secure` bảo vệ cách browser truyền cookie, `HttpOnly` giới hạn JavaScript đọc cookie. Cả hai **không mã hóa payload JWS** hoặc dữ liệu đã bị lộ ở server log.
+**Explanation:** Yes. `Secure` protects how the browser transmits the cookie, and `HttpOnly` restricts JavaScript from reading it. Neither **encrypts a JWS payload** or protects data exposed in server logs.
 
-**Tình huống C — Cookie có SameSite=Lax thì khỏi CSRF?** Website dùng GET `/delete-account` để xóa tài khoản. Có thể dựa vào SameSite=Lax không?
+**Scenario C — If a cookie has SameSite=Lax, is CSRF solved?** A website uses `GET /delete-account` to delete accounts. Can it rely on SameSite=Lax?
 
-**Giải thích:** Không. Lax thường cho phép cookie trên một số **điều hướng top-level GET cross-site**. GET không nên có side effect; cần dùng phương thức đúng, kiểm tra CSRF/Origin và xác nhận bổ sung cho hành động nguy hiểm.
+**Explanation:** No. Lax generally allows cookies on certain **cross-site top-level GET navigations**. GET must not have side effects; use proper HTTP methods, CSRF/Origin checks, and additional confirmation for dangerous actions.
 
-**Tình huống D — Dùng Domain rộng.** `app.example.test` đặt cookie auth với `Domain=example.test`; `blog.example.test` do nhóm khác quản lý. Rủi ro nào xuất hiện?
+**Scenario D — Broad Domain.** `app.example.test` sets an auth cookie with `Domain=example.test`; `blog.example.test` is managed by another team. What risk arises?
 
-**Giải thích:** Cookie có thể được gửi tới blog subdomain, mở rộng diện lộ. Nên dùng host-only cookie, có thể thêm `__Host-` và tách ranh giới trust giữa các host.
+**Explanation:** The cookie can be sent to the blog subdomain, expanding exposure. Use host-only cookies, optionally add `__Host-`, and separate trust boundaries between hosts.
 
-**Tình huống E — OAuth redirect không còn session.** Ứng dụng dùng `SameSite=Strict` cho cookie duy trì login transaction, rồi redirect từ AS ở site khác về callback. Vì sao có thể lỗi?
+**Scenario E — OAuth redirect loses session.** An app uses `SameSite=Strict` for the login-transaction cookie, then redirects from an AS on another site back to the callback. Why might this fail?
 
-**Giải thích:** Cookie Strict thường không được gửi trong **điều hướng khởi phát cross-site** tới callback. Cần thiết kế luồng OAuth tương thích, thường xem xét Lax cho top-level GET callback và bảo vệ `state`/PKCE. Nếu callback dùng `form_post`, cần đánh giá quy tắc SameSite/CSRF và chính sách browser riêng.
+**Explanation:** Strict cookies are typically not sent on **cross-site initiated navigations** to the callback. Design a compatible OAuth flow, typically considering Lax for top-level GET callbacks alongside `state`/PKCE protections. If callbacks use `form_post`, evaluate SameSite/CSRF rules and browser policies separately.
 
-**Tình huống F — Logout chỉ xóa cookie.** Backend vẫn giữ session ID cũ hợp lệ; attacker có bản sao cookie trước khi người dùng logout. Attacker tiếp tục dùng được không?
+**Scenario F — Logout only deletes the cookie.** The backend keeps the old session ID valid; an attacker copied the cookie before the user logged out. Can the attacker keep using it?
 
-**Giải thích:** Có thể. Xóa cookie trên thiết bị không thu hồi bản sao. Server phải vô hiệu hóa session và xử lý token/grant liên quan khi cần.
+**Explanation:** Yes. Deleting the cookie on the device does not revoke the copy. The server must invalidate the session and handle related tokens/grants as needed.
 
-**Tình huống G — BFF có đủ an toàn tuyệt đối?** Token OAuth nằm ở backend; browser chỉ có cookie HttpOnly. Attacker inject script same-origin có thể thao tác gì?
+**Scenario G — Is a BFF completely bulletproof?** OAuth tokens live on the backend; the browser only has an HttpOnly cookie. What can an attacker do by injecting a same-origin script?
 
-**Giải thích:** Script có thể gọi BFF bằng session cookie hợp lệ và tương tác với API trong phạm vi session, nên vẫn cần chống XSS, giới hạn nghiệp vụ, CSRF và kiểm tra quyền ở BFF/RS. BFF giảm việc **đưa token OAuth trực tiếp vào JavaScript**, không xóa mọi rủi ro.
+**Explanation:** The script can call the BFF using the valid session cookie and interact with APIs within session permissions, so XSS prevention, business limits, CSRF, and BFF/RS authorization checks remain essential. A BFF avoids **exposing OAuth tokens directly to JavaScript**, without eliminating all risks.
 
-**Tình huống H — Cookie cross-site không được gửi.** App đặt `SameSite=None; Secure` và bật `credentials: "include"` nhưng một browser vẫn chặn cookie của API. Có phải backend sai `HttpOnly`?
+**Scenario H — Cross-site cookie not sent.** An app sets `SameSite=None; Secure` and enables `credentials: "include"`, yet a browser still blocks the API cookie. Did the backend misconfigure `HttpOnly`?
 
-**Giải thích:** Không nhất thiết. Browser có thể chặn/giới hạn **third-party cookie** theo privacy policy. Cần kiểm tra Domain/Path/SameSite/CORS và chính sách browser; cân nhắc kiến trúc same-site/BFF.
+**Explanation:** Not necessarily. The browser may block or restrict **third-party cookies** under privacy policies. Check Domain/Path/SameSite/CORS and browser policies; consider a same-site/BFF architecture.
 
-## Checklist triển khai
+## Implementation Checklist
 
-1. **Nhận diện credential:** session ID, access token hay refresh token? Ai phải đọc, ai cần giữ bí mật và ai có quyền sử dụng?
-2. **Bật `HttpOnly` cho cookie xác thực** để giảm khả năng JavaScript trích xuất giá trị; không coi là biện pháp chống XSS toàn diện.
-3. **Bật `Secure` cùng HTTPS/TLS**, cân nhắc HSTS và cấu hình proxy tin cậy; không phụ thuộc HTTP/localhost exceptions.
-4. **Chọn `SameSite` có chủ đích** theo OAuth redirect, frontend/API origin và nhu cầu cross-site; không dựa vào mặc định browser.
-5. **Áp dụng phòng chống CSRF** ở endpoint thay đổi trạng thái: CSRF token, Origin/Fetch Metadata và phương thức HTTP an toàn.
-6. **Giới hạn host/path:** ưu tiên host-only cookie, cân nhắc `__Host-`, không khai báo `Domain` rộng khi không cần; nhớ Path không phải security boundary.
-7. **Giới hạn thời gian và phía server:** cookie `Max-Age`, session TTL, timeout, session rotation và server-side invalidation.
-8. **Giữ OAuth token phía backend nếu phù hợp:** BFF + session cookie giúp giảm token lộ cho JavaScript; vẫn phải bảo vệ BFF session.
-9. **Bảo vệ refresh token:** lưu trữ phù hợp, rotation/reuse detection hoặc sender-constraining theo chính sách, thu hồi sau logout/consent changes khi cần.
-10. **Không ghi credential vào log:** lọc `Cookie`, `Set-Cookie`, `Authorization`, exception, analytics, trace và URL.
-11. **Xác minh token và quyền tại RS:** issuer, signature/introspection, audience, exp/nbf, scope và owner/tenant/permission; cookie flags không thay điều đó.
-12. **Kiểm thử browser và hạ tầng:** cross-origin/CORS, TLS termination, prefixes, SameSite, CSRF, session fixation, logout và sử dụng lại bản sao cookie.
+1. **Identify the credential:** session ID, access token, or refresh token? Who must read it, who must keep it secret, and who is authorized to use it?
+2. **Enable `HttpOnly` on authentication cookies** to reduce JavaScript extraction; do not treat it as comprehensive XSS protection.
+3. **Enable `Secure` with HTTPS/TLS**, consider HSTS and trusted proxy configuration; do not depend on HTTP/localhost exceptions.
+4. **Choose `SameSite` intentionally** based on OAuth redirects, frontend/API origins, and cross-site needs; do not rely on browser defaults.
+5. **Apply CSRF defenses** on state-changing endpoints: CSRF tokens, Origin/Fetch Metadata, and safe HTTP methods.
+6. **Scope host/path tightly:** prefer host-only cookies, consider `__Host-`, avoid broad `Domain` unless necessary; remember Path is not a security boundary.
+7. **Bound lifetimes server-side:** cookie `Max-Age`, session TTL, timeouts, session rotation, and server-side invalidation.
+8. **Keep OAuth tokens server-side where appropriate:** BFF + session cookies reduce token exposure to JavaScript; still protect BFF sessions.
+9. **Protect refresh tokens:** appropriate storage, rotation/reuse detection or sender-constraining per policy, and revocation on logout/consent changes when needed.
+10. **Never log credentials:** redact `Cookie`, `Set-Cookie`, `Authorization`, exceptions, analytics, traces, and URLs.
+11. **Validate tokens and permissions at the RS:** issuer, signature/introspection, audience, exp/nbf, scope, and owner/tenant/permission; cookie flags do not replace this.
+12. **Test browser and infrastructure:** cross-origin/CORS, TLS termination, prefixes, SameSite, CSRF, session fixation, logout, and replaying copied cookies.
 
-## Ghi nhớ
+## Summary
 
-**`HttpOnly`** giới hạn JavaScript đọc/chỉnh sửa **cookie xác thực**, còn **`Secure`** hạn chế browser gửi cookie qua kết nối không an toàn. **Cả hai là điều kiện cần hữu ích, không phải cơ chế xác thực hay phân quyền đầy đủ**: browser vẫn có thể tự gửi cookie, do đó phải bảo vệ **CSRF**; JavaScript bị XSS vẫn có thể thao tác trong phiên; credential bị lộ ngoài JavaScript vẫn có thể bị phát lại. Kết hợp **`SameSite`, phạm vi host, HTTPS, quản lý session, bảo vệ token và chính sách quyền tại Resource Server**. Với web app có backend phù hợp, **BFF giữ OAuth token ở server và đặt opaque session ID trong cookie HttpOnly/Secure** là một thiết kế đáng cân nhắc, nhưng vẫn cần chống XSS, CSRF, session hijacking và thu hồi.
+**`HttpOnly`** restricts JavaScript from reading/modifying **authentication cookies**, while **`Secure`** restricts browsers from sending cookies over insecure connections. **Both are helpful necessary conditions, not complete authentication or authorization mechanisms**: browsers can still send cookies automatically so **CSRF** must be mitigated; XSS JavaScript can still act within the session; credentials leaked outside JavaScript can still be replayed. Combine **`SameSite`, host scoping, HTTPS, session management, token protection, and Resource Server authorization policies**. For web apps with a suitable backend, **a BFF holding OAuth tokens on the server and placing an opaque session ID in an HttpOnly/Secure cookie** is a strong design choice, while still requiring XSS, CSRF, session hijacking, and revocation controls.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265)
 - [MDN — Set-Cookie HTTP response header](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie)

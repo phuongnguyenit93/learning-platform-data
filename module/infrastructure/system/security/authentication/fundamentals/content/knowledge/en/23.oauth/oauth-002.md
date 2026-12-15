@@ -1,92 +1,92 @@
-# Resource owner
+# Resource Owner
 
-Trong OAuth 2.0, **resource owner** là thực thể có khả năng cấp quyền truy cập vào một protected resource. Trong ứng dụng hướng người dùng, resource owner thường là **người dùng cuối** có dữ liệu hoặc tài nguyên được bảo vệ. Người dùng có thể cho phép một ứng dụng (client) truy cập một phạm vi dữ liệu nhất định mà không cần chia sẻ mật khẩu của mình với ứng dụng đó.
+In OAuth 2.0, the **resource owner** is the entity capable of granting access to a protected resource. In user-facing applications, the resource owner is typically the **end user** who owns the protected data or resource. The user can allow an application (client) to access a specific scope of data without sharing their password with that application.
 
-Resource owner là một vai trò trong mô hình ủy quyền OAuth. Nó không đồng nghĩa tuyệt đối với username, email, account record, người sở hữu hợp pháp tài sản hoặc subject trong mọi loại token. Authorization server có trách nhiệm xác thực chủ thể khi cần, thu thập hoặc áp dụng quyết định cấp quyền, rồi phát hành token theo chính sách. Client nhận token để gọi resource server; resource server kiểm tra token và quyết định có cho phép truy cập tài nguyên hay không.
+Resource owner is a role in the OAuth authorization model. It is not strictly synonymous with username, email, account record, legal asset owner, or the subject in every token type. The authorization server is responsible for authenticating the principal when needed, collecting or applying the authorization decision, and issuing tokens per policy. The client receives the token to call the resource server; the resource server validates the token and decides whether to permit resource access.
 
-Bài học thuộc chương **OAuth** của module **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Người học cần phân biệt resource owner với client, authorization server và resource server; hiểu cách người dùng ủy quyền có giới hạn; phân biệt delegated access với app-only access; đồng thời bảo vệ luồng đăng nhập, consent, account mapping, token và quyền trên từng tài nguyên trước phishing, replay, confused deputy và lạm dụng quyền.
+This lesson belongs to the **OAuth** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module. Learners must distinguish the resource owner from the client, authorization server, and resource server; understand how users grant bounded delegation; distinguish delegated access from app-only access; and protect sign-in flows, consent, account mapping, tokens, and per-resource permissions against phishing, replay, confused deputy, and privilege abuse.
 
-## 1. Resource owner là ai?
+## 1. Who Is the Resource Owner?
 
-OAuth 2.0 định nghĩa resource owner là một thực thể có khả năng cấp quyền truy cập vào protected resource. Trong nhiều ứng dụng web/mobile, thực thể đó là người dùng đã đăng nhập và có quyền quyết định ứng dụng bên thứ ba được truy cập dữ liệu nào.
+OAuth 2.0 defines a resource owner as an entity capable of granting access to a protected resource. In many web/mobile applications, that entity is a logged-in user who has the authority to decide which third-party applications may access which data.
 
-Ví dụ: một người dùng có tài khoản trên nền tảng học tập muốn kết nối ứng dụng lịch cá nhân. Ứng dụng lịch cần đọc lịch học để tạo sự kiện. Người dùng là resource owner đối với lịch học của mình; ứng dụng lịch là client; nền tảng học tập là authorization server và resource server (có thể là hai thành phần triển khai riêng). Người dùng cấp quyền đọc lịch học mà không cung cấp mật khẩu nền tảng cho ứng dụng lịch.
+Example: a user with an account on a learning platform wants to connect a personal calendar app. The calendar app needs to read the study schedule to create events. The user is the resource owner for their study schedule; the calendar app is the client; the learning platform acts as the authorization server and resource server (which may be two separate deployed components). The user grants read access to the study schedule without giving their platform password to the calendar app.
 
-### 1.1. Vai trò trong OAuth
+### 1.1. Roles in OAuth
 
-| Vai trò | Trách nhiệm | Ví dụ trong nền tảng học tập |
+| Role | Responsibility | Example in Learning Platform |
 | --- | --- | --- |
-| **Resource owner** | Có khả năng cấp quyền truy cập protected resource. | Học viên quyết định cho ứng dụng lịch đọc lịch học của mình. |
-| **Client** | Ứng dụng yêu cầu quyền truy cập resource thay mặt resource owner hoặc theo quyền riêng của client. | Ứng dụng lịch bên ngoài. |
-| **Authorization server (AS)** | Xác thực resource owner khi cần, nhận quyết định ủy quyền và phát hành token. | Dịch vụ OAuth của nền tảng học tập. |
-| **Resource server (RS)** | Lưu/đưa ra protected resource và kiểm tra access token trước khi phục vụ request. | API lịch học. |
+| **Resource owner** | Capable of granting access to a protected resource. | A student decides to let a calendar app read their study schedule. |
+| **Client** | Application requesting resource access on behalf of the resource owner or under the client's own permissions. | External calendar app. |
+| **Authorization server (AS)** | Authenticates the resource owner when needed, receives the authorization decision, and issues tokens. | Learning platform's OAuth service. |
+| **Resource server (RS)** | Hosts/exposes the protected resource and validates access tokens before serving requests. | Study schedule API. |
 
-Các vai trò logic này có thể cùng nằm trong một sản phẩm hoặc được triển khai trên nhiều dịch vụ. Điều quan trọng là ranh giới trách nhiệm vẫn rõ: client không tự xác nhận quyền của resource owner; resource server không tin lời khai tùy ý từ client.
+These logical roles may reside within one product or be deployed across multiple services. What matters is keeping responsibility boundaries clear: the client does not self-assert the resource owner's permissions; the resource server does not trust arbitrary claims from the client.
 
-### 1.2. Resource owner không nhất thiết là một người
+### 1.2. The Resource Owner Is Not Necessarily One Person
 
-Trong ứng dụng phổ biến, resource owner thường là con người. Nhưng định nghĩa OAuth dùng khái niệm thực thể. Một tổ chức hoặc hệ thống quản lý tài nguyên có thể có quy trình ủy quyền riêng, trong đó người quản trị hoặc policy của tổ chức cấp quyền cho client.
+In common applications, the resource owner is usually a human. However, the OAuth definition uses the concept of an entity. An organization or resource-management system may have its own authorization process, where an administrator or organizational policy grants permissions to a client.
 
-Cần xác định rõ ai có thẩm quyền cấp quyền trong miền nghiệp vụ:
+It is necessary to clearly identify who has authority to grant permissions in the business domain:
 
-- Người dùng cá nhân có thể cấp quyền đọc dữ liệu riêng của họ.
-- Quản trị viên tenant có thể phê duyệt integration truy cập dữ liệu tổ chức.
-- Một quy trình tự động có thể được cấp quyền theo policy mà không có consent tương tác ở mỗi lần.
-- Một workload có thể truy cập tài nguyên bằng quyền ứng dụng (app-only), không đại diện cho người dùng cuối.
+- An individual user can grant read access to their own private data.
+- A tenant administrator can approve an integration accessing organizational data.
+- An automated process can be granted permissions by policy without interactive consent each time.
+- A workload can access resources using application permissions (app-only), without representing an end user.
 
-Không nên suy ra “người đăng nhập” luôn có quyền cấp mọi loại quyền. Người đó chỉ có thể ủy quyền trong phạm vi quyền họ thực sự sở hữu hoặc được giao.
+Do not infer that "the logged-in person" always has authority to grant every type of permission. That person can only delegate within the scope of permissions they actually own or have been assigned.
 
-## 2. Resource owner trong mô hình OAuth
+## 2. Resource Owner in the OAuth Model
 
-Luồng OAuth điển hình có bốn vai trò:
+A typical OAuth flow has four roles:
 
 ```mermaid
 flowchart LR
-    RO["Resource owner<br/>Người dùng"] -->|"Ủy quyền trong phạm vi cho phép"| AS["Authorization server"]
-    C["Client<br/>Ứng dụng"] -->|"Yêu cầu authorization"| AS
+    RO["Resource owner<br/>User"] -->|"Delegates within permitted scope"| AS["Authorization server"]
+    C["Client<br/>Application"] -->|"Requests authorization"| AS
     AS -->|"Access token"| C
     C -->|"Token + API request"| RS["Resource server"]
-    RS -->|"Protected resource nếu policy cho phép"| C
+    RS -->|"Protected resource if policy allows"| C
 ```
 
-Resource owner không nhất thiết gửi mật khẩu trực tiếp cho client. Trong Authorization Code Flow, người dùng được chuyển tới authorization server để đăng nhập và phê duyệt quyền. Client chỉ nhận authorization code qua redirect URI, sau đó đổi code lấy token theo cơ chế bảo vệ phù hợp.
+The resource owner does not necessarily send a password directly to the client. In the Authorization Code Flow, the user is redirected to the authorization server to sign in and approve permissions. The client only receives an authorization code via the redirect URI, then exchanges the code for a token using appropriate protection mechanisms.
 
-### 2.1. Phân biệt xác thực và ủy quyền
+### 2.1. Distinguishing Authentication and Authorization
 
-- **Authentication (xác thực):** xác định người đang đăng nhập có kiểm soát authenticator hợp lệ hay không. Authorization server hoặc một hệ thống danh tính có thể thực hiện bước này.
-- **Authorization (ủy quyền):** quyết định client được phép làm gì trên tài nguyên nào, trong phạm vi và thời hạn nào.
-- **Consent (đồng ý):** một cách thu thập quyết định của resource owner; không phải mọi luồng OAuth đều cần một màn hình consent tương tác.
-- **Access token:** chứng cứ được phát hành để client trình bày với resource server; token không phải bản thân consent UI.
+- **Authentication:** determines whether the person signing in controls a valid authenticator. The authorization server or an identity system may perform this step.
+- **Authorization:** decides what the client is allowed to do on which resources, within what scope and lifetime.
+- **Consent:** one way of collecting the resource owner's decision; not every OAuth flow requires an interactive consent screen.
+- **Access token:** evidence issued for the client to present to the resource server; the token is not the consent UI itself.
 
-OAuth 2.0 là framework ủy quyền. Nếu ứng dụng cần xác thực người dùng và nhận claims danh tính chuẩn hóa, thường dùng **OpenID Connect (OIDC)** xây trên OAuth 2.0. Không dùng access token như thể nó luôn là bằng chứng đăng nhập người dùng.
+OAuth 2.0 is an authorization framework. If an application needs to authenticate users and receive standardized identity claims, **OpenID Connect (OIDC)** built on OAuth 2.0 is typically used. Do not use an access token as if it were always proof of user sign-in.
 
-## 3. Resource owner và client: quyền được ủy quyền
+## 3. Resource Owner and Client: Delegated Permissions
 
-Khi resource owner cấp quyền, họ cho phép client thực hiện một số hành động trong phạm vi cụ thể. Họ không trao mật khẩu hoặc quyền kiểm soát toàn bộ account cho client.
+When a resource owner grants permissions, they allow the client to perform certain actions within a specific scope. They do not hand over their password or full control of their account to the client.
 
-Ví dụ:
+Examples:
 
-| Yêu cầu của client | Quyết định resource owner có thể cấp |
+| Client Request | Decision Resource Owner Can Grant |
 | --- | --- |
-| Đọc lịch học | Cho phép đọc lịch, không cho sửa hồ sơ. |
-| Xem tiến độ khóa học | Cho phép đọc tiến độ, không cho xóa khóa học. |
-| Đồng bộ chứng chỉ | Có thể cho đọc chứng chỉ; quyền phát hành/thu hồi cần policy riêng. |
-| Quản lý thành viên tenant | Thường cần quyền quản trị tổ chức và phê duyệt bổ sung, không suy ra từ consent cá nhân. |
+| Read study schedule | Allow reading schedule, disallow editing profile. |
+| View course progress | Allow reading progress, disallow deleting courses. |
+| Sync certificates | May allow reading certificates; issuing/revoking requires a separate policy. |
+| Manage tenant members | Usually requires organization admin authority and additional approval, not inferred from personal consent. |
 
-Một authorization grant nên có giới hạn:
+An authorization grant should have boundaries:
 
-- **Scope/action:** client được thực hiện nhóm hành động nào.
-- **Resource/audience:** token dành cho API hoặc resource nào.
-- **Subject/resource owner:** quyền được cấp liên quan tới ai hoặc tổ chức nào.
-- **Tenant/project:** phạm vi dữ liệu mà client được truy cập.
-- **Thời hạn và trạng thái:** quyền có hiệu lực tới khi nào, có bị thu hồi không.
-- **Client identity:** ứng dụng nào nhận quyền; không chia sẻ grant tùy tiện cho client khác.
+- **Scope/action:** which groups of actions the client is allowed to perform.
+- **Resource/audience:** which API or resource the token is intended for.
+- **Subject/resource owner:** which person or organization the granted permissions relate to.
+- **Tenant/project:** the data scope the client may access.
+- **Lifetime and status:** how long the permission remains valid and whether it has been revoked.
+- **Client identity:** which application receives the permission; do not arbitrarily share grants with other clients.
 
-Scope là một cách biểu diễn phạm vi quyền, nhưng resource server vẫn phải kiểm tra quyền trên từng object và điều kiện nghiệp vụ.
+Scope is one way to express permission boundaries, but the resource server must still check permissions on each object and business condition.
 
-## 4. Authorization Code Flow: resource owner cấp quyền
+## 4. Authorization Code Flow: Resource Owner Granting Access
 
-Đây là luồng phổ biến cho ứng dụng web và mobile hiện đại. Client chuyển người dùng tới authorization server; sau khi người dùng xác thực và quyết định cấp quyền, authorization server trả authorization code về redirect URI đã đăng ký. Client đổi code lấy access token.
+This is the standard flow for modern web and mobile applications. The client redirects the user to the authorization server; after the user authenticates and decides to grant permissions, the authorization server returns an authorization code to the registered redirect URI. The client exchanges the code for an access token.
 
 ```mermaid
 sequenceDiagram
@@ -94,171 +94,171 @@ sequenceDiagram
     participant C as Client
     participant AS as Authorization server
     participant RS as Resource server
-    RO->>C: Chọn kết nối tài khoản
-    C->>C: Tạo state, PKCE verifier/challenge
+    RO->>C: Choose to connect account
+    C->>C: Generate state, PKCE verifier/challenge
     C->>AS: Authorization request + client_id + redirect_uri + scope + state + challenge
-    AS->>RO: Xác thực người dùng nếu cần
-    AS->>RO: Hiển thị/áp dụng quyết định cấp quyền
-    RO->>AS: Cho phép hoặc từ chối
-    AS-->>C: Redirect về URI với authorization code + state
-    C->>C: Kiểm tra state
-    C->>AS: Đổi code + PKCE verifier (và client auth nếu confidential)
-    AS-->>C: Access token (và refresh token nếu được cấp)
-    C->>RS: Gọi API với access token
-    RS->>RS: Kiểm tra token, audience, scope và quyền trên resource
-    RS-->>C: Dữ liệu được phép
+    AS->>RO: Authenticate user if needed
+    AS->>RO: Display/apply permission decision
+    RO->>AS: Allow or deny
+    AS-->>C: Redirect to URI with authorization code + state
+    C->>C: Verify state
+    C->>AS: Exchange code + PKCE verifier (and client auth if confidential)
+    AS-->>C: Access token (and refresh token if issued)
+    C->>RS: Call API with access token
+    RS->>RS: Validate token, audience, scope, and resource permissions
+    RS-->>C: Permitted data
 ```
 
-### 4.1. Resource owner xác thực tại authorization server
+### 4.1. Resource Owner Authenticates at the Authorization Server
 
-Người dùng nhập mật khẩu, sử dụng passkey hoặc MFA tại authorization server (hoặc IdP được nó tin cậy). Client không nên nhận mật khẩu người dùng. Cách này giảm nguy cơ client giả mạo trang đăng nhập để thu credential và cho phép authorization server áp dụng chính sách MFA, risk assessment, account recovery và session management tập trung.
+The user enters a password, uses a passkey, or completes MFA at the authorization server (or its trusted IdP). The client should not receive the user's password. This reduces the risk of clients spoofing login pages to harvest credentials and enables the authorization server to apply centralized MFA, risk assessment, account recovery, and session management policies.
 
-Một phiên đăng nhập còn hoạt động tại authorization server có thể khiến người dùng không phải nhập lại mật khẩu mỗi lần cấp quyền. Tuy nhiên, AS vẫn cần xác định đúng transaction, client, scope và chính sách consent; session SSO không có nghĩa mọi client đều được quyền tự động.
+An active sign-in session at the authorization server may mean the user does not have to re-enter their password on every permission grant. However, the AS still needs to identify the exact transaction, client, scope, and consent policy; an SSO session does not mean every client is automatically granted access.
 
-### 4.2. State và PKCE bảo vệ giao dịch
+### 4.2. State and PKCE Protect the Transaction
 
-- **state:** client tạo giá trị khó đoán và gắn với giao dịch đang chờ; khi nhận redirect, client kiểm tra giá trị khớp để chống CSRF/login mix-up theo thiết kế flow.
-- **PKCE:** client tạo `code_verifier`, gửi `code_challenge` trong authorization request; khi đổi code, client trình `code_verifier`. Authorization server kiểm tra quan hệ giữa hai giá trị.
-- **redirect_uri:** phải khớp URI đã đăng ký theo quy tắc của authorization server; tránh wildcard hoặc open redirect không được kiểm soát.
-- **nonce:** trong OIDC, nonce ràng buộc ID token với yêu cầu xác thực tương ứng; không nhầm vai trò nonce với state hoặc PKCE.
+- **state:** the client generates an unpredictable value and binds it to the pending transaction; upon receiving the redirect, the client checks that the value matches to prevent CSRF/login mix-up per flow design.
+- **PKCE:** the client generates `code_verifier` and sends `code_challenge` in the authorization request; when exchanging the code, the client presents `code_verifier`. The authorization server verifies the relationship between the two values.
+- **redirect_uri:** must match the registered URI according to the authorization server's rules; avoid wildcards or uncontrolled open redirects.
+- **nonce:** in OIDC, nonce binds the ID token to the corresponding authentication request; do not confuse the role of nonce with state or PKCE.
 
-Public client (ví dụ native app hoặc SPA) không thể giữ client secret một cách đáng tin như backend. PKCE là biện pháp thiết yếu cho Authorization Code Flow với public client và cũng được khuyến nghị rộng rãi cho confidential client.
+Public clients (such as native apps or SPAs) cannot reliably keep a client secret the way a backend does. PKCE is an essential measure for Authorization Code Flow with public clients and is widely recommended for confidential clients as well.
 
-## 5. Consent: người dùng thực sự cấp quyền gì?
+## 5. Consent: What Permissions Is the User Actually Granting?
 
-Consent screen cần giúp resource owner hiểu ứng dụng nào đang yêu cầu quyền và quyền đó cho phép làm gì. Một màn hình chỉ ghi “Cho phép ứng dụng tiếp tục” mà không mô tả phạm vi có thể khiến người dùng cấp quyền quá rộng.
+A consent screen must help the resource owner understand which application is requesting access and what those permissions allow. A screen that merely says "Allow application to continue" without describing the scope can cause users to grant overly broad permissions.
 
-Một consent tốt nên cho biết:
+A good consent screen should indicate:
 
-- Tên và danh tính client đã được đăng ký/xác minh theo chính sách.
-- Nhà phát triển hoặc tổ chức chịu trách nhiệm, khi thông tin này có sẵn và đáng tin.
-- Resource hoặc dữ liệu mà client muốn truy cập.
-- Hành động cụ thể: đọc, tạo, cập nhật, xóa, quản lý hay chia sẻ.
-- Quyền nào là tùy chọn, quyền nào bắt buộc để tính năng hoạt động.
-- Thời hạn, khả năng truy cập nền/offline nếu refresh token được cấp.
-- Cách xem lại và thu hồi grant sau này.
+- Client name and identity registered/verified per policy.
+- Responsible developer or organization, when such information is available and trustworthy.
+- Resources or data the client wants to access.
+- Specific actions: read, create, update, delete, manage, or share.
+- Which permissions are optional and which are required for the feature to work.
+- Duration and background/offline access capability if a refresh token is issued.
+- How to review and revoke the grant later.
 
-### 5.1. Consent không phải lúc nào cũng là một nút bấm
+### 5.1. Consent Is Not Always a Button Click
 
-OAuth authorization có thể dựa trên consent của người dùng, quan hệ đã thiết lập, policy của tổ chức hoặc quyền được quản trị viên cấp trước. Ví dụ, ứng dụng nội bộ do tổ chức quản lý có thể được admin consent để truy cập dữ liệu nhân viên theo chính sách. Trong trường hợp đó, resource owner theo nghĩa nghiệp vụ có thể là tổ chức hoặc một chủ thể có thẩm quyền cấp quyền thay mặt tổ chức.
+OAuth authorization can be based on user consent, established relationships, organizational policy, or permissions pre-approved by an administrator. For example, an organization-managed internal app might receive admin consent to access employee data per policy. In that case, the resource owner in the business sense may be the organization or an entity authorized to grant permissions on the organization's behalf.
 
-Không được hiển thị consent giả để hợp thức hóa một quyền mà người bấm không có thẩm quyền cấp. Hệ thống cần lưu ai đã cấp quyền, theo cơ sở nào, cho client nào và phạm vi nào.
+Never display fake consent to legitimize a permission that the person clicking has no authority to grant. The system must record who granted permissions, on what basis, for which client, and for what scope.
 
-### 5.2. Từ chối consent
+### 5.2. Denying Consent
 
-Nếu resource owner từ chối, authorization server không cấp grant tương ứng. Client phải xử lý kết quả từ chối mà không lặp lại yêu cầu gây áp lực, không giả vờ rằng đã được cấp quyền và không cố gọi resource server bằng token cũ ngoài phạm vi.
+If the resource owner denies consent, the authorization server does not issue the corresponding grant. The client must handle the denial without repeatedly prompting in a pressuring manner, without pretending permissions were granted, and without attempting to call the resource server using an old out-of-scope token.
 
-Nếu client cần scope mới ở lần sau, phải yêu cầu bổ sung rõ ràng theo chính sách. Không tự nâng scope đang tồn tại mà không có authorization phù hợp.
+If the client needs new scopes later, it must explicitly request them per policy. Never silently escalate an existing grant without proper authorization.
 
-## 6. Resource owner và các OAuth grant
+## 6. Resource Owner and OAuth Grants
 
-Các grant khác nhau thể hiện ai cấp quyền và client đang hoạt động nhân danh ai.
+Different grants reflect who grants permission and on whose behalf the client acts.
 
-| Grant/flow | Resource owner tham gia ra sao? | Mục đích |
+| Grant/flow | How Does the Resource Owner Participate? | Purpose |
 | --- | --- | --- |
-| **Authorization Code** | Người dùng được chuyển tới AS, xác thực và cấp quyền theo policy. | Delegated access cho web/mobile/public client. |
-| **Client Credentials** | Không có resource owner là người dùng cuối trong grant; client hoạt động bằng quyền ứng dụng của chính nó. | Machine-to-machine/app-only access. |
-| **Device Authorization Grant** | Người dùng hoàn tất xác thực/ủy quyền trên một thiết bị có browser khác; client trên thiết bị đầu vào chờ kết quả. | Thiết bị hạn chế input như TV, CLI hoặc thiết bị không tiện mở browser. |
-| **Refresh Token** | Không phải grant tương tác mới của resource owner; client dùng refresh token đã được cấp để xin access token mới. | Duy trì delegated authorization theo giới hạn và policy. |
-| **Resource Owner Password Credentials (ROPC)** | Client trực tiếp nhận username/password của resource owner. | Flow cũ; không nên sử dụng trong thiết kế mới và bị khuyến cáo mạnh không dùng trong thực hành hiện đại. |
+| **Authorization Code** | User is redirected to the AS, authenticates, and grants permissions per policy. | Delegated access for web/mobile/public clients. |
+| **Client Credentials** | No end-user resource owner in the grant; the client acts under its own application permissions. | Machine-to-machine/app-only access. |
+| **Device Authorization Grant** | User completes authentication/authorization on another device with a browser; the input client awaits the result. | Input-constrained devices such as TVs, CLIs, or devices unsuitable for opening a browser. |
+| **Refresh Token** | Not a new interactive resource owner grant; the client uses an issued refresh token to obtain a new access token. | Maintain delegated authorization within limits and policy. |
+| **Resource Owner Password Credentials (ROPC)** | Client directly receives the resource owner's username/password. | Legacy flow; should not be used in new designs and is strongly discouraged in modern practice. |
 
-### 6.1. Client Credentials không đại diện cho resource owner
+### 6.1. Client Credentials Does Not Represent a Resource Owner
 
-Với Client Credentials Grant, client được xác thực bằng credential của chính nó và nhận access token cho quyền ứng dụng. Không có người dùng cuối tham gia cấp quyền trong mỗi giao dịch.
+With the Client Credentials Grant, the client authenticates with its own credentials and receives an access token for application permissions. No end user participates in granting access per transaction.
 
-Ví dụ: tác vụ đồng bộ danh mục khóa học chạy theo lịch gọi API để đọc dữ liệu dùng chung. Token có thể đại diện cho `course-sync-service`, không phải một học viên cụ thể.
+Example: a scheduled course-catalog sync job calls an API to read shared data. The token may represent `course-sync-service`, not a specific student.
 
-Resource server phải phân biệt token app-only với delegated token. Không gán một user principal giả cho token client credentials chỉ vì API cần một trường `user_id`.
+The resource server must distinguish app-only tokens from delegated tokens. Never assign a fake user principal to a client credentials token just because an API expects a `user_id` field.
 
 ### 6.2. Device Authorization Grant
 
-Trong device flow, thiết bị hiển thị user code và verification URI. Resource owner mở browser trên thiết bị khác, xác thực tại AS và xác nhận yêu cầu. Thiết bị ban đầu định kỳ kiểm tra token endpoint để biết việc ủy quyền đã hoàn tất chưa.
+In the device flow, the device displays a user code and a verification URI. The resource owner opens a browser on another device, authenticates at the AS, and confirms the request. The initial device periodically polls the token endpoint to learn whether authorization has completed.
 
-Rủi ro đáng chú ý là **device code phishing**: attacker có thể dụ người dùng nhập code của phiên do attacker khởi tạo. Giao diện AS cần hiển thị client và mục đích yêu cầu; người dùng phải kiểm tra thiết bị/ứng dụng đang được liên kết trước khi chấp nhận. Client cần giới hạn thời gian, xử lý trạng thái pending/denied/expired và không spam polling.
+A notable risk is **device code phishing**: an attacker can trick a user into entering the code of an attacker-initiated session. The AS interface must display the requesting client and purpose; the user must verify the device/application being linked before accepting. The client must enforce time limits, handle pending/denied/expired states, and avoid spamming polls.
 
-### 6.3. ROPC và việc chia sẻ mật khẩu
+### 6.3. ROPC and Password Sharing
 
-ROPC khiến client thu mật khẩu resource owner rồi đổi trực tiếp lấy token. Cách này phá vỡ ranh giới giữa client và authorization server, khó hỗ trợ MFA, passkey, federation, passwordless và các chính sách xác thực tương tác. Không dùng ROPC trong thiết kế mới; chuyển sang Authorization Code Flow với PKCE hoặc flow phù hợp khác.
+ROPC causes the client to collect the resource owner's password and exchange it directly for a token. This breaks the boundary between client and authorization server, and struggles to support MFA, passkeys, federation, passwordless authentication, and interactive authentication policies. Do not use ROPC in new designs; migrate to Authorization Code Flow with PKCE or another appropriate flow.
 
-## 7. Delegated access và app-only access
+## 7. Delegated Access and App-Only Access
 
-Phân biệt hai kiểu token là điều quan trọng để resource server không nhầm quyền của ứng dụng với quyền của người dùng.
+Distinguishing the two token types is crucial so the resource server does not confuse application permissions with user permissions.
 
-| Thuộc tính | Delegated access | App-only access |
+| Attribute | Delegated Access | App-Only Access |
 | --- | --- | --- |
-| Chủ thể sử dụng | Client hành động trong phạm vi quyền được ủy quyền bởi user/authority. | Client/workload hoạt động bằng quyền ứng dụng. |
-| Resource owner | Có user hoặc authority cấp quyền theo policy. | Không nhất thiết có user cuối trong grant. |
-| Token có thể thể hiện | User subject và client/actor, scope delegated. | Client/application identity và application permissions. |
-| Kiểm tra phía API | Quyền của client, user, tenant, resource và ngữ cảnh. | Quyền của workload, tenant/resource và policy ứng dụng. |
-| Ví dụ | Ứng dụng lịch đọc lịch của học viên An. | Job nền đồng bộ danh mục khóa học toàn tenant theo phê duyệt admin. |
+| Acting entity | Client acting within permissions delegated by a user/authority. | Client/workload acting under application permissions. |
+| Resource owner | A user or authority grants permissions per policy. | Not necessarily an end user in the grant. |
+| Token may represent | User subject and client/actor, delegated scopes. | Client/application identity and application permissions. |
+| API-side checks | Permissions of client, user, tenant, resource, and context. | Permissions of workload, tenant/resource, and application policy. |
+| Example | Calendar app reading student An's schedule. | Background job syncing tenant-wide course catalog per admin approval. |
 
-Không suy luận token thuộc delegated hay app-only chỉ từ việc nó là JWT. Phải theo hợp đồng token của issuer, claims/introspection và cấu hình resource server. Trong một số profile, claim như `sub`, `client_id`, `azp`, `scope`, `roles` hoặc các claim khác có ý nghĩa riêng; không có một cách diễn giải chung cho mọi nhà cung cấp.
+Do not infer whether a token is delegated or app-only solely from the fact that it is a JWT. Follow the issuer's token contract, claims/introspection, and resource server configuration. In some profiles, claims like `sub`, `client_id`, `azp`, `scope`, `roles`, or others carry specific meanings; there is no single universal interpretation across all providers.
 
-## 8. Resource owner, subject và account mapping
+## 8. Resource Owner, Subject, and Account Mapping
 
-Một resource owner ngoài đời có thể có nhiều account, nhiều tenant hoặc nhiều danh tính liên kết. Ngược lại, một account có thể đại diện cho một tổ chức hoặc workload. Do đó, server không nên ánh xạ quyền chỉ bằng email hoặc tên hiển thị.
+A real-world resource owner may have multiple accounts, multiple tenants, or multiple linked identities. Conversely, an account may represent an organization or workload. Therefore, servers should not map permissions solely by email or display name.
 
-Khi nhận kết quả federation/OIDC, mapping thường dựa vào định danh issuer và subject theo chính sách, ví dụ cặp `(iss, sub)`. Khi nhận token OAuth, resource server cần hiểu subject/actor theo profile token của issuer. Không tự giả định `sub` luôn là resource owner hoặc luôn là user cuối.
+When receiving federation/OIDC results, mapping typically relies on issuer and subject identifiers per policy, such as the `(iss, sub)` pair. When receiving an OAuth token, the resource server must interpret subject/actor according to the issuer's token profile. Never automatically assume `sub` is always the resource owner or always an end user.
 
-### 8.1. Resource owner có quyền trên tài nguyên nào?
+### 8.1. Which Resources Does the Resource Owner Have Permissions On?
 
-Ví dụ An là học viên trong tenant `org-7`. An có thể cấp quyền cho ứng dụng lịch đọc lịch học của An. An không tự động có quyền cấp cho ứng dụng lịch đọc lịch của mọi học viên trong `org-7`, cũng không có quyền quản trị tenant chỉ vì An đăng nhập thành công.
+For example, An is a student in tenant `org-7`. An can grant a calendar app permission to read An's study schedule. An does not automatically have authority to let the calendar app read schedules of all students in `org-7`, nor does An have tenant admin permissions simply because An signed in successfully.
 
-Authorization server cần xác minh quyền cấp grant theo resource/tenant. Resource server tiếp tục kiểm tra object-level authorization để ngăn client đổi `user_id` trong request và đọc dữ liệu người khác.
+The authorization server needs to verify grant-issuing authority per resource/tenant. The resource server continues checking object-level authorization to prevent a client from swapping `user_id` in a request and reading someone else's data.
 
-### 8.2. Email không phải khóa liên kết bền vững
+### 8.2. Email Is Not a Durable Linking Key
 
-Email có thể đổi, tái cấp hoặc bị chiếm. Nếu client hoặc RP tự động hợp nhất account chỉ vì email từ hai IdP trùng nhau, attacker có thể chiếm dữ liệu của account cũ. Liên kết identity cần chứng minh quyền kiểm soát account đích, kiểm tra issuer/subject và áp dụng chính sách account linking riêng.
+Emails can change, be recycled, or be compromised. If a client or RP automatically merges accounts merely because emails from two IdPs match, an attacker can take over the old account's data. Identity linking requires proving control over the target account, checking issuer/subject, and applying a dedicated account linking policy.
 
-## 9. Bảo vệ resource owner trong quá trình ủy quyền
+## 9. Protecting the Resource Owner During Authorization
 
-Resource owner là người đưa ra quyết định cấp quyền, nhưng giao diện và luồng kỹ thuật có thể bị khai thác để đánh lừa họ.
+The resource owner makes the permission decision, but UIs and technical flows can be exploited to deceive them.
 
-### 9.1. Consent phishing
+### 9.1. Consent Phishing
 
-Attacker có thể tạo một ứng dụng với tên gần giống dịch vụ thật và yêu cầu scope rộng. Người dùng nhìn thấy màn hình quen thuộc rồi đồng ý mà không hiểu ứng dụng sẽ truy cập dữ liệu gì.
+An attacker can create an application with a name very similar to a legitimate service and request broad scopes. The user sees a familiar screen and agrees without realizing what data the app will access.
 
-Biện pháp:
+Measures:
 
-- Hiển thị tên client, publisher và redirect domain rõ ràng.
-- Mô tả scope bằng ngôn ngữ hành động, không chỉ hiển thị chuỗi kỹ thuật.
-- Cảnh báo quyền nhạy cảm, quyền offline hoặc quyền quản trị tenant.
-- Hạn chế client dynamic registration và yêu cầu review với quyền có tác động lớn.
-- Cho người dùng xem các grant đã cấp và thu hồi từng grant.
-- Theo dõi consent bất thường, ứng dụng mới yêu cầu nhiều quyền hoặc số lượng người cấp tăng đột biến.
+- Display client name, publisher, and redirect domain clearly.
+- Describe scopes in action-oriented language, not just technical strings.
+- Warn on sensitive permissions, offline access, or tenant admin permissions.
+- Restrict dynamic client registration and require review for high-impact permissions.
+- Let users view granted grants and revoke individual grants.
+- Monitor anomalous consent, new apps requesting many permissions, or sudden spikes in users granting access.
 
-### 9.2. CSRF và login/consent mix-up
+### 9.2. CSRF and Login/Consent Mix-Up
 
-Client cần ràng buộc authorization response với giao dịch đã bắt đầu. Nếu không kiểm tra `state`, attacker có thể tìm cách gắn response của một phiên vào browser/account khác hoặc gây nhầm lẫn luồng đăng nhập.
+The client must bind the authorization response to the initiated transaction. Without verifying `state`, an attacker can attempt to attach a session's response to another browser/account or cause login flow confusion.
 
-OIDC còn dùng `nonce` để ràng buộc ID token với authentication request. PKCE bảo vệ authorization code khỏi bị một client khác đổi trái phép. Các biện pháp này bổ sung nhau, không thay thế lẫn nhau.
+OIDC also uses `nonce` to bind the ID token to the authentication request. PKCE protects the authorization code from unauthorized exchange by another client. These controls complement rather than replace one another.
 
-### 9.3. Redirect URI và open redirect
+### 9.3. Redirect URI and Open Redirect
 
-Authorization server chỉ nên chuyển response tới redirect URI đã đăng ký và khớp theo quy tắc chặt chẽ. Wildcard, URL do client gửi tự do hoặc open redirect trong domain hợp lệ có thể làm authorization code/token bị chuyển tới attacker.
+The authorization server should only forward responses to registered redirect URIs matched by strict rules. Wildcards, arbitrary client-supplied URLs, or open redirects within a valid domain can route authorization codes/tokens to an attacker.
 
-Không dùng redirect URI để mang access token trong URL. Authorization Code Flow trả code qua redirect; client đổi code qua token endpoint và phải xác minh state/PKCE.
+Never use a redirect URI to carry access tokens in a URL. Authorization Code Flow returns a code via redirect; the client exchanges the code at the token endpoint and must verify state/PKCE.
 
-### 9.4. Scope quá rộng và consent fatigue
+### 9.4. Overly Broad Scopes and Consent Fatigue
 
-Nếu client luôn yêu cầu tất cả quyền ngay lần đầu, người dùng có thể bấm đồng ý theo thói quen. Chỉ yêu cầu quyền cần cho tính năng đang sử dụng; quyền nhạy cảm nên được tách, giải thích và xin đúng thời điểm. Không lặp lại prompt vô ích hoặc gây áp lực khi người dùng từ chối.
+If a client always asks for all permissions on first use, users may click agree out of habit. Only request permissions needed for the feature being used; sensitive permissions should be separated, explained, and requested at the right moment. Do not repeatedly prompt pointlessly or pressure users when they decline.
 
-## 10. Resource owner và vòng đời grant
+## 10. Resource Owner and Grant Lifecycle
 
-Một quyết định cấp quyền có vòng đời, không phải sự kiện chỉ xảy ra một lần.
+A permission grant has a lifecycle, not a one-time event.
 
-- **Grant creation:** lưu client, resource owner/subject, tenant, scope, resource và thời điểm cấp.
-- **Token issuance:** phát access token theo grant và policy; refresh token chỉ cấp khi cần và được bảo vệ.
-- **Use:** resource server kiểm tra token, scope, audience và quyền trên object.
-- **Scope change:** client xin quyền bổ sung theo cơ chế phù hợp; không tự mở rộng grant.
-- **Revocation:** resource owner hoặc admin có thẩm quyền thu hồi grant; authorization server xử lý refresh token và trạng thái theo policy.
-- **Account lifecycle:** khi account bị đình chỉ, nghỉ việc hoặc mất quyền trong tenant, các grant liên quan phải được đánh giá lại.
+- **Grant creation:** record client, resource owner/subject, tenant, scope, resource, and grant timestamp.
+- **Token issuance:** issue access tokens per grant and policy; issue refresh tokens only when needed and protect them.
+- **Use:** resource server validates token, scope, audience, and object permissions.
+- **Scope change:** client requests additional permissions via the appropriate mechanism; never silently expand a grant.
+- **Revocation:** resource owner or authorized admin revokes the grant; the authorization server handles refresh tokens and state per policy.
+- **Account lifecycle:** when an account is suspended, offboarded, or loses tenant permissions, related grants must be re-evaluated.
 
-Thu hồi grant không nhất thiết làm mọi access token tự chứa mất hiệu lực tức thì. Nếu resource server chỉ xác minh chữ ký và expiry, token cũ có thể còn được chấp nhận đến hết hạn. Với quyền nhạy cảm, cần introspection, denylist, token version, session check hoặc access token lifetime ngắn phù hợp.
+Revoking a grant does not necessarily invalidate all self-contained access tokens immediately. If the resource server only verifies signatures and expiry, old tokens may still be accepted until expiration. For sensitive permissions, introspection, denylists, token versions, session checks, or suitably short access token lifetimes are needed.
 
-### 10.1. Bảng grant minh họa
+### 10.1. Illustrative Grant Table
 
-Một record quyền được ủy quyền có thể lưu các trường khái niệm:
+An authorized grant record might store conceptual fields:
 
 ```json
 {
@@ -273,94 +273,94 @@ Một record quyền được ủy quyền có thể lưu các trường khái n
 }
 ```
 
-Đây là ví dụ mô hình dữ liệu, không phải cấu trúc chuẩn OAuth. Không đưa toàn bộ grant record hoặc dữ liệu cá nhân vào access token nếu không cần. Grant cần liên kết với định danh nội bộ ổn định và có thể thu hồi.
+This is a data model example, not an OAuth standard structure. Do not put the entire grant record or personal data inside the access token unnecessarily. Grants must link to a stable internal identifier and be revocable.
 
-## 11. Threat model cho resource owner authorization
+## 11. Threat Model for Resource Owner Authorization
 
-| Mối đe dọa | Cách xảy ra | Tác động | Kiểm soát |
+| Threat | How It Occurs | Impact | Control |
 | --- | --- | --- | --- |
-| **Consent phishing** | Ứng dụng giả mạo yêu cầu quyền rộng. | Người dùng cấp dữ liệu cho client độc hại. | Client identity rõ, mô tả scope, review app, grant management. |
-| **Authorization response CSRF** | Response bị gắn vào browser/session không khởi tạo giao dịch. | Login/consent nhầm account hoặc nhầm client. | State, PKCE, nonce theo flow và transaction binding. |
-| **Open redirect** | Authorization code bị chuyển tới URL attacker kiểm soát. | Lộ code và có thể đổi token nếu thiếu PKCE/client binding. | Exact redirect URI, loại bỏ open redirect, PKCE. |
-| **Scope escalation** | Client xin hoặc được cấp quyền rộng hơn nhu cầu. | Truy cập dữ liệu/hành động vượt mục đích. | Least privilege, consent rõ, admin policy và resource server enforcement. |
-| **Account linking takeover** | Gộp account theo email hoặc thuộc tính không bền vững. | Gán grant và dữ liệu cho sai người. | Mapping issuer/subject, chứng minh account control, quy trình link riêng. |
-| **Confused deputy** | Client/service có quyền rộng bị lợi dụng để truy cập tài nguyên của người khác. | Vượt quyền qua service trung gian. | Ràng buộc subject, actor, tenant, resource và object-level authorization. |
-| **Device code phishing** | Người dùng nhập code do attacker khởi tạo mà không kiểm tra client. | Cấp token cho thiết bị của attacker. | Hiển thị client/mục đích, user awareness, code expiry, rate limit. |
-| **Token replay/theft** | Access/refresh token bị lấy và dùng lại. | Truy cập tài nguyên trái phép. | TLS, token protection, audience/scope, sender-constraining khi phù hợp, rotation/revocation. |
-| **Admin consent abuse** | Admin cấp quyền tenant-wide cho client không đáng tin. | Ảnh hưởng nhiều account và dữ liệu tổ chức. | Approval, app verification, least privilege, audit và review. |
-| **Stale grant** | Grant còn tồn tại sau khi người dùng nghỉ việc hoặc đổi tenant. | Client tiếp tục truy cập dữ liệu không còn được phép. | Lifecycle event, revoke, account/tenant policy check và review. |
+| **Consent phishing** | Spoofed app requests broad permissions. | User grants data access to a malicious client. | Clear client identity, scope descriptions, app review, grant management. |
+| **Authorization response CSRF** | Response attached to a browser/session that did not initiate the transaction. | Wrong account or wrong client logged in/consented. | State, PKCE, nonce per flow, and transaction binding. |
+| **Open redirect** | Authorization code forwarded to an attacker-controlled URL. | Code exposure and potential token exchange if PKCE/client binding is missing. | Exact redirect URI, eliminate open redirects, PKCE. |
+| **Scope escalation** | Client requests or is granted broader permissions than needed. | Data/action access beyond intended purpose. | Least privilege, clear consent, admin policy, and resource server enforcement. |
+| **Account linking takeover** | Merging accounts by email or unstable attributes. | Assigning grants and data to the wrong person. | Issuer/subject mapping, proof of account control, dedicated linking process. |
+| **Confused deputy** | Client/service with broad permissions exploited to access another user's resources. | Privilege escalation via an intermediary service. | Bind subject, actor, tenant, resource, and object-level authorization. |
+| **Device code phishing** | User enters an attacker-initiated code without checking the client. | Token issued to the attacker's device. | Display client/purpose, user awareness, code expiry, rate limit. |
+| **Token replay/theft** | Access/refresh token stolen and reused. | Unauthorized resource access. | TLS, token protection, audience/scope, sender-constraining when suitable, rotation/revocation. |
+| **Admin consent abuse** | Admin grants tenant-wide permissions to an untrusted client. | Impacts many accounts and organizational data. | Approval, app verification, least privilege, audit, and review. |
+| **Stale grant** | Grant persists after user leaves or changes tenant. | Client continues accessing no-longer-permitted data. | Lifecycle events, revocation, account/tenant policy checks, and review. |
 
-## 12. Tình huống thực hành: ứng dụng lịch xin quyền đọc quá rộng
+## 12. Practical Scenario: Calendar App Requesting Overly Broad Read Permissions
 
-**Bối cảnh:** Học viên An muốn kết nối một ứng dụng lịch. Ứng dụng yêu cầu `calendar.read`, `profile.read`, `courses.read` và `certificates.issue`. Giao diện consent chỉ ghi “Ứng dụng muốn truy cập tài khoản của bạn”. An bấm đồng ý.
+**Context:** Student An wants to connect a calendar app. The app requests `calendar.read`, `profile.read`, `courses.read`, and `certificates.issue`. The consent screen simply states "Application wants to access your account." An clicks agree.
 
-**Phân tích:**
+**Analysis:**
 
-1. An là resource owner trong phạm vi dữ liệu cá nhân mà An có quyền cấp.
-2. Client đang xin quyền phát hành chứng chỉ, một hành động không cần thiết để đồng bộ lịch.
-3. Consent không giải thích hành động và tài nguyên cụ thể, khiến An khó đánh giá.
-4. Nếu API chỉ kiểm tra token hợp lệ mà không kiểm tra scope/object, client có thể thực hiện quyền vượt nhu cầu.
-5. Nếu An là thành viên tenant, consent cá nhân không tự cấp quyền đọc dữ liệu của các học viên khác.
+1. An is the resource owner within the scope of personal data An is authorized to grant.
+2. The client is requesting permission to issue certificates, an action unnecessary for calendar syncing.
+3. Consent does not explain specific actions and resources, making it hard for An to evaluate.
+4. If the API only checks token validity without checking scopes/objects, the client can exercise permissions beyond need.
+5. If An is a tenant member, personal consent does not automatically grant read access to other students' data.
 
-**Thiết kế lại:**
+**Redesign:**
 
-- Client chỉ xin `calendar.read` cho tính năng đồng bộ lịch.
-- Consent mô tả rõ dữ liệu lịch sẽ được đọc, client nào nhận quyền và quyền có thể thu hồi ở đâu.
-- Authorization server lưu grant gắn với client, subject và tenant đúng.
-- Access token có audience phù hợp với calendar API và scope tối thiểu.
-- Resource server kiểm tra subject, tenant, resource ownership và trạng thái grant theo policy.
-- Khi An ngắt kết nối, authorization server thu hồi grant/refresh token; resource server có cơ chế giới hạn thời gian token cũ còn được chấp nhận.
+- Client only requests `calendar.read` for the calendar sync feature.
+- Consent clearly describes the schedule data to be read, which client receives permission, and where permissions can be revoked.
+- Authorization server stores the grant bound to the proper client, subject, and tenant.
+- Access token has an audience matching the calendar API and minimal scope.
+- Resource server checks subject, tenant, resource ownership, and grant status per policy.
+- When An disconnects, the authorization server revokes the grant/refresh token; the resource server has a mechanism limiting how long old tokens continue to be accepted.
 
-**Câu hỏi mở:** Nếu tổ chức muốn ứng dụng lịch đồng bộ lịch của toàn bộ nhân viên, consent của An có đủ không? Không. Đây là quyền cấp ở phạm vi tổ chức/tenant và cần admin consent hoặc cơ chế phê duyệt theo policy; An chỉ có thể cấp quyền trong phạm vi mà An được phép đại diện.
+**Open question:** If the organization wants the calendar app to sync schedules for all employees, is An's consent sufficient? No. This is an organization/tenant-level permission and requires admin consent or an authorized approval policy; An can only grant permissions within the scope An is authorized to represent.
 
-## 13. Checklist thiết kế resource owner flow
+## 13. Resource Owner Flow Design Checklist
 
-- [ ] Xác định resource owner là ai trong từng miền dữ liệu và ai có thẩm quyền cấp quyền.
-- [ ] Phân biệt resource owner, client, authorization server và resource server.
-- [ ] Tách authentication khỏi authorization; dùng OIDC khi cần kết quả xác thực danh tính.
-- [ ] Dùng Authorization Code Flow với PKCE cho ứng dụng người dùng phù hợp; tránh ROPC.
-- [ ] Ràng buộc giao dịch bằng state, PKCE và nonce theo đúng giao thức.
-- [ ] Đăng ký redirect URI chính xác; loại bỏ open redirect.
-- [ ] Hiển thị client identity, resource, action và scope dễ hiểu trên consent.
-- [ ] Chỉ yêu cầu quyền tối thiểu; tách quyền nhạy cảm và admin consent.
-- [ ] Phân biệt delegated access với client credentials/app-only token.
-- [ ] Mapping subject/issuer/account ổn định; không tự link chỉ bằng email.
-- [ ] Resource server kiểm tra issuer, audience, scope, tenant, object và điều kiện nghiệp vụ.
-- [ ] Có giao diện/quy trình xem và thu hồi grant; xử lý token/refresh/session theo policy.
-- [ ] Xử lý account disable, tenant membership change và user lifecycle.
-- [ ] Audit việc cấp, đổi, dùng và thu hồi grant; không log access/refresh token.
-- [ ] Kiểm thử consent phishing, response CSRF, device code phishing, cross-tenant access và token replay.
+- [ ] Identify who the resource owner is in each data domain and who has authority to grant permissions.
+- [ ] Distinguish resource owner, client, authorization server, and resource server.
+- [ ] Separate authentication from authorization; use OIDC when an identity authentication result is needed.
+- [ ] Use Authorization Code Flow with PKCE for appropriate user applications; avoid ROPC.
+- [ ] Bind transactions with state, PKCE, and nonce per protocol.
+- [ ] Register exact redirect URIs; eliminate open redirects.
+- [ ] Display understandable client identity, resources, actions, and scopes on consent.
+- [ ] Request minimal permissions only; separate sensitive permissions and admin consent.
+- [ ] Distinguish delegated access from client credentials/app-only tokens.
+- [ ] Map subject/issuer/account stably; never auto-link solely by email.
+- [ ] Resource server verifies issuer, audience, scope, tenant, object, and business conditions.
+- [ ] Provide UI/processes to view and revoke grants; handle tokens/refreshes/sessions per policy.
+- [ ] Handle account disablement, tenant membership changes, and user lifecycle.
+- [ ] Audit grant issuance, exchange, use, and revocation; never log access/refresh tokens.
+- [ ] Test consent phishing, response CSRF, device code phishing, cross-tenant access, and token replay.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**1. Resource owner trong OAuth là ai?**  
-Là thực thể có khả năng cấp quyền truy cập protected resource; trong ứng dụng hướng người dùng, thường là người dùng cuối có quyền với dữ liệu đó.
+**1. Who is the resource owner in OAuth?**  
+The entity capable of granting access to a protected resource; in user-facing applications, typically the end user with rights over that data.
 
-**2. Resource owner có gửi mật khẩu cho client không?**  
-Không nên. Trong Authorization Code Flow, người dùng xác thực tại authorization server; client nhận authorization code và đổi token theo giao thức.
+**2. Does the resource owner send their password to the client?**  
+They should not. In Authorization Code Flow, the user authenticates at the authorization server; the client receives an authorization code and exchanges it for tokens per protocol.
 
-**3. Resource owner có giống subject trong mọi access token không?**  
-Không. Ý nghĩa subject phụ thuộc grant và profile token. Client Credentials có thể đại diện cho client/workload chứ không phải người dùng cuối.
+**3. Is the resource owner identical to the subject in every access token?**  
+No. Subject meaning depends on the grant and token profile. Client Credentials may represent a client/workload rather than an end user.
 
-**4. Consent và authentication khác nhau như thế nào?**  
-Authentication xác minh chủ thể; consent là một cách ghi nhận quyết định cấp quyền. Người dùng đã đăng nhập không có nghĩa họ đã đồng ý mọi scope.
+**4. How do consent and authentication differ?**  
+Authentication verifies the principal; consent is a way of recording the permission grant decision. That a user is signed in does not mean they agreed to every scope.
 
-**5. Client Credentials Grant có resource owner là người dùng cuối không?**  
-Không nhất thiết. Client hoạt động bằng quyền ứng dụng của chính nó; resource server cần nhận diện app-only principal.
+**5. Does Client Credentials Grant have an end-user resource owner?**  
+Not necessarily. The client acts under its own application permissions; the resource server must recognize an app-only principal.
 
-**6. Vì sao không nên dùng email để tự động hợp nhất account?**  
-Email có thể đổi hoặc tái cấp và không phải định danh federation ổn định. Cần mapping theo issuer/subject và quy trình chứng minh quyền kiểm soát account đích.
+**6. Why should email not be used to automatically merge accounts?**  
+Email can change or be reassigned and is not a stable federation identifier. Mapping must use issuer/subject and a process proving control of the target account.
 
-**7. Nếu resource owner thu hồi grant, mọi access token có mất hiệu lực ngay không?**  
-Không nhất thiết. Tùy resource server có introspection, denylist, version/session check hay chỉ xác minh JWT đến expiry.
+**7. If the resource owner revokes a grant, do all access tokens become invalid immediately?**  
+Not necessarily. It depends on whether the resource server uses introspection, a denylist, version/session checks, or only validates JWTs until expiry.
 
-**8. Consent của một học viên có cấp quyền đọc dữ liệu toàn tenant không?**  
-Không. Người dùng chỉ cấp quyền trong phạm vi họ có thẩm quyền. Quyền tổ chức cần admin consent hoặc policy có thẩm quyền.
+**8. Does one student's consent grant read access to data across the entire tenant?**  
+No. A user can only grant permissions within their own authority. Organizational permissions require admin consent or an authorized policy.
 
-**9. Vì sao scope không thay thế object-level authorization?**  
-Scope chỉ giới hạn nhóm hành động; API còn phải xác minh resource cụ thể thuộc subject/tenant và caller được phép truy cập.
+**9. Why doesn't scope replace object-level authorization?**  
+Scope only limits groups of actions; the API must also verify that the specific resource belongs to the subject/tenant and the caller is authorized to access it.
 
-**10. Resource owner có thể thu hồi quyền bằng cách nào?**  
-Qua cơ chế quản lý grant do authorization server hoặc tổ chức cung cấp; hệ thống cần xử lý refresh token, session và thời gian token hiện tại còn được chấp nhận.
+**10. How can a resource owner revoke permissions?**  
+Via grant management mechanisms provided by the authorization server or organization; the system must handle refresh tokens, sessions, and how long current tokens remain accepted.
 
-**Ghi nhớ:** Resource owner là chủ thể có thẩm quyền cấp quyền truy cập protected resource. OAuth cho phép client nhận quyền có giới hạn mà không cần lấy mật khẩu người dùng; nhưng authorization server phải ràng buộc đúng client, subject, scope và giao dịch, còn resource server phải kiểm tra token, tenant, object và policy. Bảo vệ quyết định của resource owner đòi hỏi consent minh bạch, luồng chống CSRF/phishing, account mapping đúng và khả năng thu hồi quyền trong suốt vòng đời.
+**Key Takeaway:** The resource owner is the entity authorized to grant access to a protected resource. OAuth lets a client receive bounded permissions without obtaining the user's password; however, the authorization server must bind the exact client, subject, scope, and transaction, while the resource server must verify tokens, tenants, objects, and policy. Protecting the resource owner's decision requires transparent consent, CSRF/phishing-resistant flows, proper account mapping, and revocation capabilities throughout the lifecycle.

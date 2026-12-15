@@ -1,254 +1,254 @@
-# SSO error: nhận diện, chẩn đoán và xử lý lỗi đăng nhập một lần trong vòng đời danh tính
+# SSO Error: Identifying, Diagnosing, and Handling Single Sign-On Failures in the Identity Lifecycle
 
-Nhân viên đã được tạo tài khoản tại Identity Provider (**IdP**), nhưng khi mở ứng dụng nghiệp vụ lại thấy thông báo *“Single Sign-On failed”*. Một trường hợp khác, IdP báo đăng nhập thành công, song ứng dụng vẫn trả về **403 Forbidden**. Có khi nhân viên đổi phòng ban và đột ngột mất quyền truy cập; cũng có khi người đã nghỉ việc vẫn vào được ứng dụng nhờ phiên cũ. Những hiện tượng này thường được người dùng gọi chung là **SSO error**, nhưng nguyên nhân thực tế có thể nằm ở các giai đoạn rất khác nhau.
+An employee already has an account created at the Identity Provider (**IdP**), yet when opening a business application sees *"Single Sign-On failed"*. In another case, the IdP reports login succeeded, yet the application returns **403 Forbidden**. Sometimes an employee changes departments and abruptly loses access; other times someone who already departed can still enter an app via an old session. Users commonly lump these phenomena together as an **SSO error**, yet the real root causes can lie at very different stages.
 
-**SSO error** là cách gọi tổng quát cho lỗi hoặc kết quả không mong muốn trên đường đăng nhập một lần (*Single Sign-On*). Việc phân loại chính xác cần phân biệt **xác thực tại IdP**, **trao đổi bằng chứng qua SAML/OIDC**, **liên kết tài khoản tại ứng dụng**, **cấp phát tài khoản**, **phân quyền** và **quản lý phiên**.
+**SSO error** is a general term for an error or unexpected outcome along the *Single Sign-On* path. Accurate classification requires distinguishing **authentication at the IdP**, **evidence exchange via SAML/OIDC**, **account linking at the application**, **account provisioning**, **authorization**, and **session management**.
 
-Bài học thuộc chương **SSO**, mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Mô-đun bao quát quản lý vòng đời danh tính **Joiner–Mover–Leaver (JML)**, từ xác minh, tạo tài khoản và cấp quyền đến rà soát, thu hồi khi thay đổi vai trò. Nội dung liên hệ các thành phần **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ và kiểm toán**, với mục tiêu không chỉ giúp người dùng đăng nhập được mà còn **ngăn truy cập trái phép hoặc quyền truy cập tồn dư**.
+This lesson belongs to the **SSO** chapter of the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module. The module spans **Joiner–Mover–Leaver (JML)** identity lifecycle management, from verification, account creation, and permission granting to review and revocation upon role changes. Content connects **IdP, SSO, SCIM, RBAC/ABAC, service accounts, and auditing**, aiming not only to help users log in, but also to **prevent unauthorized or residual access**.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt lỗi **authentication**, **federation protocol**, **account provisioning**, **authorization**, **session** và **availability** trên luồng SSO.
-- Đọc những tín hiệu chính trong SAML 2.0 và OpenID Connect (OIDC) mà không làm lộ assertion, token, cookie hoặc credential.
-- Thiết kế quy trình kiểm tra **issuer, audience, chữ ký, endpoint, state/nonce, thời gian, tài khoản và quyền** đúng trình tự.
-- Giải thích tại sao Joiner, Mover hoặc Leaver có thể tạo ra lỗi SSO hợp lệ, hoặc tạo ra tình trạng nguy hiểm khi phiên cũ vẫn truy cập được.
-- Xây dựng runbook hỗ trợ người dùng, xử lý sự cố, đối soát trạng thái và lưu bằng chứng kiểm toán.
+- Distinguish **authentication**, **federation protocol**, **account provisioning**, **authorization**, **session**, and **availability** errors along an SSO flow.
+- Read key signals in SAML 2.0 and OpenID Connect (OIDC) without exposing assertions, tokens, cookies, or credentials.
+- Design verification workflows for **issuer, audience, signature, endpoints, state/nonce, timestamps, accounts, and permissions** in proper sequence.
+- Explain why Joiner, Mover, or Leaver can produce legitimate SSO denials, or dangerous situations where old sessions still grant access.
+- Build runbooks for user support, incident handling, state reconciliation, and audit evidence retention.
 
-## 1. SSO hoạt động thế nào trước khi xảy ra lỗi?
+## 1. How Does SSO Work Before an Error Occurs?
 
-**Single Sign-On** cho phép người dùng tận dụng phiên xác thực tại một hệ thống danh tính để đăng nhập vào nhiều ứng dụng tích hợp. Trong mô hình doanh nghiệp, **IdP** xác thực người dùng, còn **ứng dụng** sử dụng thông tin từ IdP để xác định tài khoản cục bộ và quyết định quyền.
+**Single Sign-On** lets users leverage an authentication session at an identity system to log in to multiple integrated apps. In enterprise models, the **IdP** authenticates users while **applications** consume info from the IdP to resolve local accounts and decide permissions.
 
-Các vai trò điển hình:
+Typical roles:
 
-| Thành phần | Vai trò | Điều cần nhớ khi có lỗi |
+| Component | Role | What to remember when errors occur |
 | --- | --- | --- |
-| **HRIS / nguồn danh tính** | Xác nhận nhân viên, loại quan hệ, ngày bắt đầu/kết thúc, bộ phận và quản lý. | Sai dữ liệu nguồn có thể khiến IAM chuẩn bị/kích hoạt/thu hồi tài khoản sai. |
-| **IAM/IGA** | Liên kết danh tính, điều phối Joiner–Mover–Leaver, quy tắc cấp quyền và phê duyệt. | Hồ sơ đã tạo không đồng nghĩa ứng dụng đã có đúng tài khoản/quyền. |
-| **IdP** | Xác thực, MFA, chính sách điều kiện truy cập, phát hành thông tin đăng nhập liên thông. | Đăng nhập IdP thành công không chứng minh ứng dụng đã cho phép truy cập. |
-| **SP / RP** | Ứng dụng nhận bằng chứng danh tính; trong SAML là **Service Provider**, OIDC là **Relying Party**. | Phải xác minh giao thức, ánh xạ chủ thể và quyền tại ứng dụng. |
-| **SCIM / provisioning connector** | Tạo, cập nhật, vô hiệu hóa User/Group ở ứng dụng hỗ trợ. | SCIM có thể lỗi độc lập với việc IdP phát hành assertion/token đúng. |
-| **Authorization engine** | Kiểm tra RBAC/ABAC, nhóm, entitlement, scope và tài nguyên. | HTTP 403 thường là lớp quyền, không phải lúc nào là lỗi mật khẩu. |
-| **Session/token services** | Quản lý phiên IdP, phiên ứng dụng và token liên quan. | Một phiên cũ có thể còn hiệu lực sau thay đổi quyền nếu ứng dụng chưa kiểm tra lại. |
+| **HRIS / identity source** | Confirms employee, relationship type, start/end dates, department, and manager. | Bad source data can cause IAM to prepare/activate/revoke accounts wrongly. |
+| **IAM/IGA** | Identity linking, Joiner–Mover–Leaver orchestration, provisioning rules, and approvals. | A created profile does not mean apps hold the right account/permissions. |
+| **IdP** | Authentication, MFA, conditional access policies, issuing federated login info. | IdP login success does not prove the app granted access. |
+| **SP / RP** | App consuming identity evidence; **Service Provider** in SAML, **Relying Party** in OIDC. | Must verify protocol, map subjects, and enforce permissions at the app. |
+| **SCIM / provisioning connector** | Creates, updates, disables Users/Groups in supporting apps. | SCIM can fail independently of the IdP issuing valid assertions/tokens. |
+| **Authorization engine** | Checks RBAC/ABAC, groups, entitlements, scopes, and resources. | HTTP 403 is usually the permission layer, not always a password error. |
+| **Session/token services** | Manages IdP sessions, app sessions, and related tokens. | An old session may remain valid post-permission change if the app has not re-checked. |
 
-### 1.1. Luồng logic
+### 1.1. Logical flow
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
-    participant APP as Ứng dụng SP/RP
+    actor U as User
+    participant APP as Application SP/RP
     participant IDP as IdP / OP
     participant IAM as IAM / HRIS / policy
-    U->>APP: Mở ứng dụng
-    APP-->>U: Bắt đầu luồng SAML/OIDC
-    U->>IDP: Yêu cầu xác thực
-    IDP->>IAM: Kiểm tra trạng thái, chính sách, MFA
-    IAM-->>IDP: Điều kiện và kết quả phù hợp
-    IDP-->>APP: Kết quả federation theo giao thức
-    APP->>APP: Xác minh issuer, chữ ký, audience, request binding
-    APP->>APP: Liên kết account và kiểm tra RBAC/ABAC
-    APP-->>U: Tạo phiên / hiển thị lỗi / từ chối quyền
+    U->>APP: Open application
+    APP-->>U: Start SAML/OIDC flow
+    U->>IDP: Authentication request
+    IDP->>IAM: Check status, policy, MFA
+    IAM-->>IDP: Appropriate conditions and result
+    IDP-->>APP: Federation result per protocol
+    APP->>APP: Verify issuer, signature, audience, request binding
+    APP->>APP: Link account and check RBAC/ABAC
+    APP-->>U: Create session / show error / deny access
 ~~~
 
-Sơ đồ thể hiện **các bước logic**, không phải toàn bộ HTTP messages. Với **OIDC Authorization Code Flow**, trình duyệt thường nhận authorization code qua redirect và RP đổi code tại token endpoint; **không phải** IdP luôn gửi ID token trực tiếp qua front channel như một SAML response.
+The diagram shows **logical steps**, not all HTTP messages. With **OIDC Authorization Code Flow**, the browser typically receives an authorization code via redirect and the RP exchanges it at the token endpoint; the IdP **does not** always send the ID token directly over the front channel like a SAML response.
 
-Chỉ cần một bước thất bại, người dùng có thể thấy *“SSO error”*. Vì vậy, chẩn đoán nên bắt đầu bằng câu hỏi: **lỗi xuất hiện ở bước nào và bên nào là bên đã từ chối?**
+Just one step failing can surface *"SSO error"* to the user. Thus, diagnosis should start with: **at which step did the failure occur, and which party issued the denial?**
 
-## 2. Phân loại SSO error theo vị trí lỗi
+## 2. Classifying SSO Errors by Failure Location
 
-| Nhóm lỗi | Biểu hiện thường gặp | Hệ thống ưu tiên kiểm tra |
+| Error category | Common symptoms | Systems to inspect first |
 | --- | --- | --- |
-| **Danh tính/Joiner chưa sẵn sàng** | Tài khoản chưa tồn tại, chưa tới ngày bắt đầu hoặc chưa được kích hoạt. | HRIS, IAM/IGA, IdP và lịch kích hoạt. |
-| **Authentication/MFA** | Sai credential, thiếu phương thức MFA, account locked, risk policy denied. | Log xác thực và chính sách IdP. |
-| **Federation/trust configuration** | Issuer, audience, redirect URI/ACS, chữ ký, chứng chỉ hoặc metadata không khớp. | Cấu hình IdP và SP/RP, lịch thay đổi trust. |
-| **Protocol/request validation** | State/nonce sai, authorization code hết hạn, response không phù hợp request. | RP/SP, thư viện OIDC/SAML, correlation ID. |
-| **Provisioning/account mapping** | IdP xác thực thành công nhưng ứng dụng không có User hợp lệ hoặc liên kết sai. | SCIM connector, mapping ID và trạng thái tài khoản đích. |
-| **Authorization** | Người dùng vào được nhưng gặp 403, không thấy dữ liệu hoặc bị “not assigned”. | RBAC/ABAC, nhóm, claim và owner ứng dụng. |
-| **Session/cookie/browser** | Redirect loop, phiên IdP còn nhưng phiên ứng dụng lỗi, cookie không lưu được. | Trình duyệt, reverse proxy, session store và cấu hình cookie. |
-| **Availability/integration** | Timeout, 5xx, endpoint lỗi, không đổi được authorization code. | IdP, RP/SP, DNS/TLS, network và tình trạng dịch vụ. |
-| **Leaver/revocation** | Đăng nhập bị từ chối sau nghỉ việc, hoặc nguy hiểm hơn là vẫn truy cập bằng phiên cũ. | HRIS, IdP, ứng dụng cục bộ, token/session và SCIM. |
+| **Identity/Joiner not ready** | Account does not exist yet, start date not reached, or not yet activated. | HRIS, IAM/IGA, IdP, and activation schedule. |
+| **Authentication/MFA** | Wrong credentials, missing MFA method, account locked, risk policy denied. | IdP auth logs and policies. |
+| **Federation/trust configuration** | Mismatched issuer, audience, redirect URI/ACS, signature, certificate, or metadata. | IdP and SP/RP configs, trust change log. |
+| **Protocol/request validation** | Wrong state/nonce, expired authorization code, response mismatches request. | RP/SP, OIDC/SAML libraries, correlation ID. |
+| **Provisioning/account mapping** | IdP auth succeeds yet app lacks a valid User or mislinks. | SCIM connector, ID mapping, and target account state. |
+| **Authorization** | User gets in yet hits 403, missing data, or "not assigned". | RBAC/ABAC, groups, claims, and app owners. |
+| **Session/cookie/browser** | Redirect loop, IdP session alive while app session fails, cookie unsaved. | Browser, reverse proxy, session store, and cookie config. |
+| **Availability/integration** | Timeouts, 5xx, broken endpoints, unable to exchange authorization code. | IdP, RP/SP, DNS/TLS, network, and service health. |
+| **Leaver/revocation** | Login denied post-departure, or more dangerously, old sessions still work. | HRIS, IdP, local apps, tokens/sessions, and SCIM. |
 
-**Không nên chữa mọi lỗi bằng cách reset mật khẩu hoặc tắt MFA.** Nếu lỗi do thiếu quyền ứng dụng, reset credential không giải quyết nguyên nhân; nếu lỗi do audience/chữ ký, bỏ qua kiểm tra có thể biến một cấu hình lỗi thành lỗ hổng bảo mật.
+**Do not fix every error by resetting passwords or disabling MFA.** If the failure stems from missing app permissions, resetting credentials will not fix the cause; if it stems from audience/signature mismatch, skipping checks turns a misconfiguration into a security vulnerability.
 
-### 2.1. Những thông báo giống nhau nhưng ý nghĩa khác
+### 2.1. Similar messages with different meanings
 
-- **“Invalid credentials”**: thường liên quan credential hoặc xác thực ở nơi trả lỗi, nhưng cũng có thể được ứng dụng dùng như thông báo chung.
-- **“Access denied”**: có thể do chính sách IdP, người dùng từ chối consent, tài khoản ứng dụng bị khóa hoặc quyền tài nguyên bị từ chối.
-- **“User not found”**: có thể là IdP không biết danh tính, hoặc ứng dụng đã nhận token hợp lệ nhưng không ánh xạ được tài khoản đích.
-- **“SAML response invalid”**: cần xem kiểm issuer, chữ ký, recipient, audience, subject confirmation và thời gian; không tự giả định chỉ do chứng chỉ hết hạn.
-- **“Invalid grant”**: thường xuất hiện ở OAuth token endpoint với các tình huống như code không hợp lệ/hết hạn/đã sử dụng hoặc PKCE không đúng, tùy ngữ cảnh.
-- **“Too many redirects”**: có thể do session, cookie, cấu hình URL hoặc ứng dụng lặp yêu cầu xác thực; không tự quy kết là IdP sập.
+- **"Invalid credentials"**: usually tied to credentials or authentication at the responding system, though apps may also emit it generically.
+- **"Access denied"**: could be IdP policy, user declining consent, locked app account, or denied resource permission.
+- **"User not found"**: could mean the IdP does not know the identity, or the app received a valid token yet failed to map a target account.
+- **"SAML response invalid"**: inspect issuer, signature, recipient, audience, subject confirmation, and timestamps; do not assume an expired certificate alone.
+- **"Invalid grant"**: often appears at OAuth token endpoints for invalid/expired/reused codes or wrong PKCE, depending on context.
+- **"Too many redirects"**: could be sessions, cookies, URL configs, or the app looping auth requests; do not automatically blame an IdP outage.
 
-Thông báo hiển thị cho người dùng nên **ngắn gọn, không tiết lộ thông tin nhạy cảm**; log kỹ thuật bảo vệ tốt mới chứa mã lỗi, phiên liên quan và chi tiết cần thiết.
+Messages shown to users should be **brief and non-sensitive**; only properly protected technical logs should hold error codes, related sessions, and necessary details.
 
-## 3. SSO error trong SAML 2.0
+## 3. SSO Errors in SAML 2.0
 
-Ở SAML, **IdP** phát hành **SAML assertion/response** để **SP** xác minh. Một chứng chỉ ký đúng nhưng đối tượng, thời gian hoặc điểm nhận sai vẫn phải dẫn tới từ chối.
+In SAML, the **IdP** issues a **SAML assertion/response** for the **SP** to verify. A valid signing certificate with the wrong target, timing, or recipient must still lead to rejection.
 
-### 3.1. Những trường và ràng buộc quan trọng
+### 3.1. Critical fields and constraints
 
-| Thành phần SAML | Cần kiểm tra | Lỗi thường thấy |
+| SAML component | What to verify | Common failures |
 | --- | --- | --- |
-| **IdP Entity ID / Issuer** | Assertion/response do đúng IdP đã thiết lập trust phát hành. | Tin nhầm issuer hoặc tenant. |
-| **SP Entity ID / AudienceRestriction** | Assertion dành cho đúng SP. | Cấu hình audience ở hai phía khác nhau. |
-| **ACS / Destination / Recipient** | Response được chuyển đến endpoint đích hợp lệ, phù hợp subject confirmation. | Sai ACS URL sau đổi domain/reverse proxy. |
-| **Signature và signing key** | Kiểm chữ ký trên đúng đối tượng theo cấu hình và profile. | Xoay cert chưa đồng bộ, khóa không thuộc trust, sai quy tắc chữ ký. |
-| **NotBefore / NotOnOrAfter** | Assertion và điều kiện subject confirmation còn hiệu lực. | Lệch đồng hồ hoặc assertion hết hạn. |
-| **InResponseTo** | Liên kết assertion/response với AuthnRequest khi yêu cầu. | Yêu cầu đã hết phiên, response bị lặp hoặc không khớp. |
-| **NameID / Attributes** | Liên kết đúng người/tài khoản, hiểu đúng format và nguồn thuộc tính. | Email đổi, NameID không ổn định, mapping sai. |
-| **Status / Substatus** | Biết IdP đã từ chối yêu cầu hay SP không kiểm chứng được phản hồi. | Nhầm lỗi xác thực IdP với lỗi validation tại SP. |
+| **IdP Entity ID / Issuer** | Assertion/response was issued by the exact trusted IdP. | Trusting wrong issuer or tenant. |
+| **SP Entity ID / AudienceRestriction** | Assertion targets the exact SP. | Mismatched audience configs on the two sides. |
+| **ACS / Destination / Recipient** | Response delivered to valid target endpoint matching subject confirmation. | Wrong ACS URL after domain/reverse proxy change. |
+| **Signature and signing key** | Verify signature over the exact element per config and profile. | Unsynced cert rotation, untrusted key, wrong signature rules. |
+| **NotBefore / NotOnOrAfter** | Assertion and subject confirmation conditions remain valid. | Clock skew or expired assertion. |
+| **InResponseTo** | Binds assertion/response to `AuthnRequest` when required. | Request session expired, replayed response, or mismatch. |
+| **NameID / Attributes** | Maps to right person/account; understands format and attribute source. | Email changed, unstable NameID, wrong mapping. |
+| **Status / Substatus** | Clarifies whether IdP rejected request or SP failed response validation. | Confusing IdP auth failures with SP validation failures. |
 
-SAML có các trạng thái tổng quát như \`Success\`, \`Requester\`, \`Responder\` và một số mã con phục vụ nguyên nhân cụ thể. **Không phải mọi lỗi kiểm chữ ký hoặc audience đều có status code SAML từ IdP**: SP có thể tự từ chối response đã nhận và chỉ ghi lỗi trong log của mình.
+SAML defines top-level statuses like `Success`, `Requester`, `Responder`, and specific subcodes. **Not every signature or audience failure has a SAML status code from the IdP**: the SP may unilaterally reject a received response and log the error only locally.
 
-### 3.2. Một trường hợp xoay chứng chỉ ký
+### 3.2. A signing certificate rotation scenario
 
-**Tình huống:** IdP thay khóa ký nhưng một SP vẫn dùng certificate cũ.
+**Scenario:** The IdP rotates its signing key, yet one SP still holds the old certificate.
 
-1. Người dùng xác thực ở IdP thành công.
-2. IdP phát SAML response được ký bằng khóa mới.
-3. SP không tìm được khóa phù hợp trong trust store và từ chối response.
-4. Người dùng thấy SSO error dù mật khẩu và MFA hoàn toàn hợp lệ.
+1. User authenticates at the IdP successfully.
+2. IdP issues a SAML response signed with the new key.
+3. SP finds no matching key in its trust store and rejects the response.
+4. User sees an SSO error despite completely valid password and MFA.
 
-Cách xử lý là kiểm **thay đổi metadata, signing key được phép, lịch rollover và trạng thái ở từng SP**, không phải tắt xác minh chữ ký để người dùng vào được. Nếu thay khóa do lộ bí mật, có thể phải **ngừng tin khóa cũ ngay theo kế hoạch ứng cứu**, không kéo dài chấp nhận vì tương thích.
+Remediation involves checking **metadata changes, allowed signing keys, rollover schedules, and per-SP state**, not disabling signature verification so users can get in. If rotation occurred due to key compromise, **trust in the old key may need immediate termination per incident plan**, never kept alive for compatibility.
 
-### 3.3. NameID và tài khoản đích
+### 3.3. NameID and target accounts
 
-SP có thể kiểm SAML response hợp lệ nhưng không tìm thấy user tương ứng. Ví dụ HRIS đổi họ tên hoặc email của nhân viên trong giai đoạn Mover; nếu SP ánh xạ bằng email, ứng dụng có thể coi đây là người mới.
+An SP may validate a SAML response yet fail to locate a matching user. For example, HRIS changes an employee's name or email during Mover; if the SP maps by email, the app may treat them as a brand-new person.
 
-Nên dùng **định danh bền vững gắn với issuer**, có bảng liên kết tài khoản được quản trị. Không nên tự nối người dùng mới với tài khoản cũ chỉ vì trùng displayName; cần xử lý ambiguity và kiểm chứng đúng chủ thể.
+Use an **issuer-bound durable identifier** with a governed account mapping table. Never auto-link a new user to an old account simply for matching `displayName`; handle ambiguity and verify the exact subject.
 
-## 4. SSO error trong OpenID Connect (OIDC)
+## 4. SSO Errors in OpenID Connect (OIDC)
 
-OIDC cho phép **Relying Party (RP)** xác thực người dùng thông qua **OpenID Provider (OP)**. Trong luồng Authorization Code, RP gửi yêu cầu authorization, nhận code, đổi lấy token và xác minh **ID token**.
+OIDC lets a **Relying Party (RP)** authenticate users through an **OpenID Provider (OP)**. In Authorization Code Flow, the RP sends an authorization request, receives a code, exchanges it for tokens, and validates the **ID token**.
 
-### 4.1. Nhóm lỗi theo endpoint
+### 4.1. Error groups by endpoint
 
-| Giai đoạn | Lỗi/tín hiệu thường gặp | Cách tiếp cận |
+| Stage | Common errors/signals | Approach |
 | --- | --- | --- |
-| **Authorization endpoint** | \`invalid_request\`, \`unauthorized_client\`, \`access_denied\`, \`invalid_scope\`, \`server_error\`, \`temporarily_unavailable\`. | Xem tham số request, client, policy, sự cố IdP và ngữ cảnh người dùng. |
-| **OIDC authentication interaction** | \`login_required\`, \`interaction_required\`, \`consent_required\`, \`account_selection_required\` trong tình huống tương ứng, nhất là yêu cầu không tương tác. | Hiểu rằng yêu cầu xác thực tương tác có thể cần thực hiện lại, không nhất thiết là credential sai. |
-| **Token endpoint** | \`invalid_grant\`, \`invalid_client\`, \`invalid_request\` và những lỗi OAuth hợp lệ khác. | Kiểm authorization code, PKCE, client authentication, redirect URI và thời hạn. |
-| **ID token validation tại RP** | Issuer, audience, signature, \`nonce\`, thời gian hoặc thuật toán không hợp lệ. | Xem chi tiết validation nội bộ; không mặc định OP trả OAuth error tương ứng. |
-| **Sau xác thực** | Không tìm thấy local account, role/claim không phù hợp, tài khoản bị disabled. | Điều tra provisioning/authorization, không sửa giao thức nếu token hợp lệ. |
+| **Authorization endpoint** | `invalid_request`, `unauthorized_client`, `access_denied`, `invalid_scope`, `server_error`, `temporarily_unavailable`. | Check request params, client, policy, IdP outage, and user context. |
+| **OIDC authentication interaction** | `login_required`, `interaction_required`, `consent_required`, `account_selection_required` in corresponding situations, especially non-interactive requests. | Recognize interactive auth may need re-running, not necessarily wrong credentials. |
+| **Token endpoint** | `invalid_grant`, `invalid_client`, `invalid_request`, and other valid OAuth errors. | Check authorization code, PKCE, client authentication, redirect URI, and expiry. |
+| **ID token validation at RP** | Invalid issuer, audience, signature, `nonce`, timestamps, or algorithm. | Inspect internal validation details; do not expect OP to return corresponding OAuth errors. |
+| **Post-authentication** | Local account missing, mismatched roles/claims, disabled account. | Investigate provisioning/authorization; do not alter protocol if token is valid. |
 
-**Các chuỗi lỗi trên là ví dụ theo ngữ cảnh OIDC/OAuth, không phải mã thông báo chung của mọi IdP.** Một số sản phẩm hiển thị mã riêng hoặc che thông tin vì lý do bảo mật. Chẳng hạn “redirect URI mismatch” thường là **mô tả chẩn đoán của provider**, không phải lúc nào là mã lỗi chuẩn riêng tên \`invalid_redirect_uri\`.
+**These error strings are illustrative in an OIDC/OAuth context, not universal messages across every IdP.** Some products emit proprietary codes or mask details for security. For instance, "redirect URI mismatch" is typically a **provider diagnostic description**, not always a dedicated standard error code named `invalid_redirect_uri`.
 
-### 4.2. Những kiểm tra bắt buộc không được bỏ qua
+### 4.2. Mandatory checks that must not be skipped
 
-| Thuộc tính/cơ chế | Cần bảo đảm |
+| Attribute/mechanism | Must guarantee |
 | --- | --- |
-| **Issuer \`iss\`** | ID token được phát hành bởi đúng OP đã cấu hình. |
-| **Audience \`aud\`** | Token dành cho đúng RP/client; xét thêm \`azp\` theo trường hợp cần. |
-| **Signature và \`alg\`** | Dùng thuật toán được cho phép và khóa của issuer tin cậy; không tùy tiện lấy khóa từ tham số token. |
-| **\`exp\`, \`iat\`, các mốc thời gian liên quan** | Token còn hiệu lực, đồng hồ và clock skew ở mức hợp lý. |
-| **\`state\`** | Callback liên kết với đúng phiên authorization đang mở, phòng CSRF/tráo luồng. |
-| **\`nonce\`** | Khi được sử dụng/yêu cầu, phải khớp nonce gắn với request ban đầu. |
-| **Authorization Code** | Đúng client, redirect URI, một lần sử dụng, chưa hết hạn. |
-| **PKCE** | \`code_verifier\` khớp \`code_challenge\` của luồng đã khởi tạo. |
-| **Redirect URI** | Khớp URI đăng ký với OP theo quy tắc giao thức/provider; tránh redirect mở. |
-| **Subject \`sub\`** | Ánh xạ người dùng từ **\`iss\` + \`sub\`**, không chỉ email. |
+| **Issuer `iss`** | ID token was issued by the exact configured OP. |
+| **Audience `aud`** | Token targets the exact RP/client; check `azp` as needed. |
+| **Signature and `alg`** | Uses permitted algorithm and trusted issuer's key; never arbitrarily pull keys from token params. |
+| **`exp`, `iat`, relevant timestamps** | Token remains valid; clocks and skew are within reasonable bounds. |
+| **`state`** | Callback binds to the right open authorization session, guarding against CSRF/flow swap. |
+| **`nonce`** | When used/required, matches the nonce bound to the initial request. |
+| **Authorization Code** | Right client, redirect URI, single-use, unexpired. |
+| **PKCE** | `code_verifier` matches `code_challenge` of the initiated flow. |
+| **Redirect URI** | Matches URI registered with OP per protocol/provider rules; prevent open redirects. |
+| **Subject `sub`** | Maps user from **`iss` + `sub`**, not email alone. |
 
-Ví dụ tình huống:
+Scenario example:
 
 ~~~text
-RP khởi tạo đăng nhập OIDC:
-    state = tham chiếu phiên giao dịch
-    nonce = tham chiếu xác thực ID token
-    PKCE = challenge ràng buộc với code verifier
+RP initiates OIDC login:
+    state = transaction session reference
+    nonce = ID token verification reference
+    PKCE = challenge bound to code verifier
 
-RP nhận callback:
-    Nếu state không khớp -> từ chối và điều tra phiên/cookie
-    Nếu code không đổi được -> xem token endpoint và tương quan request
-    Nếu ID token không đạt validation -> từ chối, không "bỏ qua tạm"
-    Nếu token hợp lệ nhưng local account bị khóa -> từ chối theo vòng đời IAM
-    Nếu account hợp lệ nhưng thiếu quyền -> xử lý authorization
+RP receives callback:
+    If state mismatches -> reject and inspect session/cookie
+    If code exchange fails -> inspect token endpoint and request correlation
+    If ID token fails validation -> reject, never "skip temporarily"
+    If token valid yet local account locked -> reject per IAM lifecycle
+    If account valid yet lacks permissions -> handle authorization
 ~~~
 
-Đây là **giả mã chẩn đoán**, không phải mã thực thi giao thức. Nên dùng thư viện OIDC được duy trì và cấu hình validation chuẩn thay vì tự xây bộ xác thực token.
+This is **diagnostic pseudocode**, not protocol execution code. Use maintained OIDC libraries and standard validation configs rather than hand-rolling token verifiers.
 
-### 4.3. Phân biệt ID token và access token
+### 4.3. Distinguishing ID tokens and access tokens
 
-- **ID token** xác thực sự kiện người dùng đăng nhập đối với RP nhận token; không dùng nó thay access token khi gọi API.
-- **Access token** dành cho resource server/API, phải có audience, scope/quyền và cơ chế validation phù hợp tại API đó.
-- **Refresh token** có thể giúp xin access token mới mà không cần nhập lại credential; phải quản lý thu hồi theo chính sách.
+- **ID tokens** prove user login events to the receiving RP; do not use them instead of access tokens when calling APIs.
+- **Access tokens** target resource servers/APIs and must carry appropriate audience, scopes/permissions, and validation at that API.
+- **Refresh tokens** help obtain new access tokens without re-entering credentials; govern revocation per policy.
 
-Nếu ứng dụng đưa ID token cho API có audience khác, API phải từ chối. Đó có thể là **hành vi bảo mật đúng**, không nên “sửa” bằng cách bỏ kiểm audience.
+If an app sends an ID token to an API with a different audience, the API must reject it. That can be **correct security behavior**, not something to "fix" by disabling audience validation.
 
-## 5. Lỗi liên quan cookie, session và redirect
+## 5. Errors Related to Cookies, Sessions, and Redirects
 
-SSO thường có ít nhất hai lớp trạng thái:
+SSO usually involves at least two state layers:
 
-1. **Phiên IdP**: chứng minh người dùng đã xác thực tại IdP.
-2. **Phiên ứng dụng SP/RP**: cho phép người dùng sử dụng ứng dụng sau khi nhận và xác minh federation response.
+1. **IdP session**: proves the user authenticated at the IdP.
+2. **SP/RP application session**: lets the user use the app after receiving and verifying the federation response.
 
-Hai phiên có thể có thời hạn và cơ chế hủy khác nhau. Trường hợp IdP còn phiên nhưng ứng dụng mất cookie phiên có thể tạo **vòng lặp redirect**, dù IdP vẫn hoạt động.
+Both sessions may have different lifetimes and termination mechanisms. A live IdP session paired with a lost app session cookie can create a **redirect loop**, even while the IdP operates normally.
 
-### 5.1. Những nguồn gây lỗi phổ biến
+### 5.1. Common failure sources
 
-| Tình huống | Biểu hiện | Kiểm tra an toàn |
+| Scenario | Symptom | Safe check |
 | --- | --- | --- |
-| **Cookie ứng dụng không được lưu/gửi lại** | Liên tục chuyển đến IdP và quay lại ứng dụng. | Thuộc tính \`Secure\`, \`HttpOnly\`, \`SameSite\`, domain/path, HTTPS và luồng redirect phù hợp. |
-| **Reverse proxy ghi sai scheme/host** | Callback quay về địa chỉ nội bộ hoặc sai HTTPS/host. | Cấu hình public URL, header được tin cậy và allowlist redirect/ACS. |
-| **Session store lỗi** | Đăng nhập xong bị coi là chưa có phiên. | Tính sẵn sàng, timeout, phân phối session giữa các instance. |
-| **Clock skew** | Token/assertion bị cho là chưa có hiệu lực hoặc đã hết hạn. | Đồng bộ đồng hồ, kiểm thời gian thực và mức lệch cho phép. |
-| **State/correlation không tồn tại** | Callback OIDC/SAML bị từ chối, có thể do phiên mất hoặc request đã hết hạn. | Log phiên ở mức metadata, không tắt state/InResponseTo validation. |
-| **Trình duyệt hoặc chính sách chặn cookie** | Luồng phụ thuộc cookie không hoạt động trong một bối cảnh nhất định. | Tái hiện trên cấu hình được hỗ trợ, kiểm third-party context và thiết kế luồng. |
-| **Cache/phiên cũ sau thay đổi quyền** | Người dùng vẫn xem dữ liệu cũ hoặc chưa thấy quyền mới. | Đánh giá hiệu lực token, cache RBAC/ABAC và khả năng hủy session. |
+| **App cookie not saved/resent** | Continuously bounces to IdP and back to app. | `Secure`, `HttpOnly`, `SameSite` attributes, domain/path, HTTPS, and proper redirect flow. |
+| **Reverse proxy rewrites wrong scheme/host** | Callback returns to internal address or wrong HTTPS/host. | Public URL config, trusted headers, and redirect/ACS allowlist. |
+| **Session store failure** | Login finishes yet treated as unauthenticated. | Availability, timeouts, session sharing across instances. |
+| **Clock skew** | Token/assertion deemed not yet valid or expired. | Clock synchronization, real time, and allowed drift. |
+| **Missing state/correlation** | OIDC/SAML callback rejected, possibly due to lost session or expired request. | Metadata-level session logs; never disable state/`InResponseTo` validation. |
+| **Browser or cookie-blocking policies** | Cookie-dependent flow fails in a specific context. | Reproduce on supported configs, inspect third-party context, and review flow design. |
+| **Stale cache/session post-permission change** | User still sees old data or misses new permissions. | Check token validity, RBAC/ABAC caches, and session invalidation capability. |
 
-**Không dùng “cho phép tất cả redirect URI” hoặc “tắt SameSite/Secure vô điều kiện” để chữa lỗi.** Cần cấu hình cookie và URL đúng mô hình bảo mật của ứng dụng, đặc biệt khi có callback qua nhiều miền.
+**Never use "allow all redirect URIs" or "unconditionally disable SameSite/Secure" to fix errors.** Configure cookies and URLs to fit the app's security model, especially with cross-domain callbacks.
 
-### 5.2. Phân biệt logout tại IdP và logout tại ứng dụng
+### 5.2. Distinguishing IdP logout and application logout
 
-Người dùng đăng xuất khỏi ứng dụng có thể chỉ hủy **phiên tại ứng dụng**. Ngược lại, đóng phiên IdP không nhất thiết hủy mọi phiên cục bộ của tất cả SP/RP. Tùy sản phẩm, có thể dùng các cơ chế logout/front-channel/back-channel khác nhau; phải kiểm tra khả năng, điều kiện và giới hạn của từng tích hợp.
+A user logging out of an app may destroy only the **app session**. Conversely, closing the IdP session does not necessarily destroy every SP/RP's local sessions. Depending on products, different logout/front-channel/back-channel mechanisms exist; verify capabilities, conditions, and limits of each integration.
 
-Trong sự kiện **Leaver**, không nên dùng một lần logout thủ công làm bằng chứng toàn bộ quyền đã bị thu hồi.
+During a **Leaver** event, do not use a single manual logout as proof all permissions were revoked.
 
-## 6. Lỗi provisioning, JIT và liên kết tài khoản: IdP đúng nhưng ứng dụng sai
+## 6. Provisioning, JIT, and Account-Linking Errors: IdP Right, App Wrong
 
-Một ứng dụng có thể sử dụng **Just-in-Time (JIT) provisioning** khi người dùng đăng nhập lần đầu, hoặc sử dụng **SCIM** để nhận danh tính/nhóm chủ động từ IAM/IdP.
+An application may use **Just-in-Time (JIT) provisioning** on a user's first login, or **SCIM** to proactively receive identities/groups from IAM/IdP.
 
-### 6.1. Những trường hợp thường bị nhầm là SSO error
+### 6.1. Cases often mistaken for SSO errors
 
-| Tình huống | Dấu hiệu | Nguồn nên kiểm |
+| Scenario | Symptom | Source to inspect |
 | --- | --- | --- |
-| **Joiner chưa được cấp tài khoản ứng dụng** | IdP báo login success nhưng SP/RP báo user not found. | SCIM queue, mapping stable ID, lịch kích hoạt và trạng thái account đích. |
-| **JIT bị từ chối** | Token/assertion hợp lệ nhưng không có quyền tạo user mới. | Chính sách JIT, thuộc tính bắt buộc và nguồn định danh. |
-| **SCIM create/update thất bại** | Người dùng có tài khoản IdP nhưng ứng dụng còn thiếu hoặc stale. | Response từ service provider, retry, \`id\`/\`externalId\`, schema. |
-| **Một người có hai local accounts** | Đăng nhập vào tài khoản không có dữ liệu/quyền mong đợi. | Mapping issuer + stable subject và lịch sử đổi email/rehire. |
-| **Ứng dụng đã disable user** | IdP xác thực đúng, ứng dụng từ chối phiên. | Local account state và nguyên nhân lifecycle; không tự bật lại. |
-| **Nhóm/role không đồng bộ** | Đăng nhập được nhưng báo not assigned hoặc 403. | SCIM group membership, claim mapping, RBAC/ABAC. |
+| **Joiner lacks app account** | IdP reports login success yet SP/RP reports user not found. | SCIM queue, stable ID mapping, activation schedule, target account state. |
+| **JIT denied** | Valid token/assertion yet lacks permission to create new user. | JIT policy, mandatory attributes, and identity source. |
+| **SCIM create/update failed** | User has IdP account yet app is missing or stale. | Service provider response, retries, `id`/`externalId`, schema. |
+| **One person has two local accounts** | Logs into account lacking expected data/permissions. | `issuer` + stable subject mapping and email-change/rehire history. |
+| **App disabled user** | IdP authenticates cleanly, app denies session. | Local account state and lifecycle reason; do not auto-re-enable. |
+| **Groups/roles out of sync** | Logs in yet sees "not assigned" or 403. | SCIM group membership, claim mapping, RBAC/ABAC. |
 
-**SCIM không phải giao thức SSO.** Đặt \`active=true\` tại một SCIM User chưa chứng minh người dùng đã xác thực, và đặt \`active=false\` chưa mặc nhiên hủy mọi phiên/token hoặc PAT của ứng dụng.
+**SCIM is not an SSO protocol.** Setting `active=true` on a SCIM User does not prove the user authenticated, and setting `active=false` does not automatically destroy all app sessions/tokens or PATs.
 
-### 6.2. Định danh ổn định là điều kiện quan trọng
+### 6.2. Stable identifiers are critical
 
-Đối với OIDC, RP thường cần ràng buộc từ cặp **issuer (\`iss\`) + subject (\`sub\`)** tới local user. Với SAML, SP có thể dùng NameID bền vững và issuer theo hợp đồng liên kết. Khi đối chiếu SCIM, cần phân biệt:
+For OIDC, the RP usually needs binding from **issuer (`iss`) + subject (`sub`)** to the local user. With SAML, the SP can use a persistent NameID and issuer per linkage contract. When reconciling SCIM, distinguish:
 
-- \`id\`: ID tài nguyên User do **SCIM service provider** cấp.
-- \`externalId\`: giá trị tham chiếu do client cấp trong ngữ cảnh tích hợp.
-- \`userName\` và email: thuộc tính có thể đổi theo chính sách, không bảo đảm là khóa chung bền vững.
+- `id`: User resource ID assigned by the **SCIM service provider**.
+- `externalId`: reference value supplied by the client within integration context.
+- `userName` and email: attributes mutable per policy, not guaranteed as universal immutable keys.
 
-Không tự ghép hai tài khoản bằng email chỉ vì chúng đang có cùng tên hiển thị. Nếu user bị rehire hoặc được chuyển từ Contractor sang Employee, cần **xác minh đúng người và đúng engagement mới**, không tự khôi phục quyền từ account cũ.
+Never auto-merge two accounts by email merely because they currently share a display name. If a user is rehired or converts from Contractor to Employee, **verify the right person and new engagement**, never auto-restoring permissions from the old account.
 
-## 7. SSO error do authorization: 401 khác 403 như thế nào?
+## 7. SSO Errors Due to Authorization: How 401 Differs from 403
 
-Sau khi ứng dụng xác thực được người dùng, **authorization** còn quyết định tài nguyên và hành động được phép.
+After the app authenticates a user, **authorization** determines permitted resources and actions.
 
-| Quan sát | Cách hiểu thường gặp | Lưu ý |
+| Observation | Common interpretation | Notes |
 | --- | --- | --- |
-| **401 Unauthorized** từ API | Thiếu hoặc không chấp nhận được thông tin xác thực tại API. | Phụ thuộc API; không thể suy ra chính xác nguyên nhân chỉ từ HTTP status. |
-| **403 Forbidden** từ API/ứng dụng | Hệ thống hiểu yêu cầu nhưng từ chối theo quyền/chính sách. | Có thể do RBAC, ABAC, resource scope, user disabled hoặc policy khác. |
-| **SSO success + “app not assigned”** | Đã xác thực, chưa được phê duyệt quyền vào ứng dụng. | Kiểm assignment, nhóm, role và điều kiện ứng dụng. |
-| **Chỉ một chức năng bị cấm** | Role/scope của chức năng hoặc tài nguyên chưa đủ. | Điều tra authorization tại endpoint liên quan, không reset mật khẩu. |
-| **Bị từ chối sau Mover** | Có thể là quyền cũ đã bị thu hồi đúng chính sách. | Đối chiếu HRIS, effectiveAt, phê duyệt và quyền mong đợi. |
+| **401 Unauthorized** from API | Missing or unacceptable authentication info at API. | API-dependent; exact cause cannot be inferred from HTTP status alone. |
+| **403 Forbidden** from API/app | System understood request yet denied per permissions/policy. | Could be RBAC, ABAC, resource scope, disabled user, or other policies. |
+| **SSO success + "app not assigned"** | Authenticated, not yet approved for access to app. | Check assignment, groups, roles, and app conditions. |
+| **Only one feature forbidden** | Role/scope for feature or resource insufficient. | Investigate authorization at that endpoint; do not reset password. |
+| **Denied after Mover** | Old permissions may have been revoked per policy. | Cross-check HRIS, `effectiveAt`, approvals, and expected permissions. |
 
 ### 7.1. RBAC
 
-**Role-Based Access Control (RBAC)** cấp quyền theo role. Ví dụ nhân viên kế toán được gán \`finance-reader\`, không có quyền \`finance-admin\`. Nếu ứng dụng từ chối thao tác quản trị, có thể đó là **quyết định đúng** dù SSO hoàn toàn thành công.
+**Role-Based Access Control (RBAC)** grants permissions by role. For example, an accounting staffer holds `finance-reader`, lacking `finance-admin`. If the app denies administrative actions, that may be the **correct decision** despite SSO succeeding completely.
 
 ### 7.2. ABAC
 
-**Attribute-Based Access Control (ABAC)** xét thuộc tính của chủ thể, tài nguyên, hành động và ngữ cảnh:
+**Attribute-Based Access Control (ABAC)** evaluates attributes of subject, resource, action, and context:
 
 ~~~text
 ALLOW if
@@ -258,138 +258,138 @@ ALLOW if
     AND resource.classification <= subject.approvedClearance
 ~~~
 
-Giả mã chỉ minh họa. Nếu HRIS cập nhật phòng ban mà ứng dụng còn dùng claim/thuộc tính cũ, người dùng có thể bị từ chối quyền mới hoặc giữ quyền cũ. Cần kiểm dữ liệu **có hiệu lực** và **độ tươi của policy input**, không chỉ ID token có chữ ký đúng.
+Illustrative pseudocode only. If HRIS updates the department while the app still uses stale claims/attributes, the user may be denied new permissions or keep old ones. Check **effective data** and **freshness of policy inputs**, not merely a validly signed ID token.
 
-### 7.3. Không giải quyết lỗi bằng cấp quyền vượt nhu cầu
+### 7.3. Do not fix errors by over-provisioning
 
-Khi nhân viên báo “vào được nhưng không mở được dữ liệu”, đội hỗ trợ không nên cho vào nhóm admin để thử. Thay vào đó cần xác định:
+When an employee reports "I can log in, but cannot open the data", support staff must not add them to an admin group to test. Instead determine:
 
-1. Tài khoản đúng chủ thể và còn quan hệ làm việc hợp lệ không?
-2. Quyền được phê duyệt là gì, có thời hạn hoặc SoD không?
-3. Tài nguyên có phân loại và ownership nào?
-4. Quy tắc RBAC/ABAC nào đưa ra quyết định từ chối?
-5. Ứng dụng đã nhận cập nhật quyền mới và xóa quyền cũ chưa?
+1. Does the account belong to the right subject with an active work relationship?
+2. What permissions are approved, and do expiration or SoD rules apply?
+3. What classification and ownership does the resource carry?
+4. Which RBAC/ABAC rule issued the denial?
+5. Has the application received new permission updates and cleared old ones?
 
-## 8. SSO error theo vòng đời Joiner–Mover–Leaver
+## 8. SSO Errors Across the Joiner–Mover–Leaver Lifecycle
 
-### 8.1. Joiner: tài khoản chưa đến ngày kích hoạt
+### 8.1. Joiner: account has not reached activation date
 
-**Ví dụ:** HRIS xác nhận nhân viên mới bắt đầu làm việc ngày 01/12, còn IAM chuẩn bị IdP account và SCIM User ngày 25/11. Ngày 27/11, người đó mở ứng dụng và bị từ chối.
+**Example:** HRIS confirms a new hire starts December 1, while IAM prepares the IdP account and SCIM User on November 25. On November 27, that person opens the app and gets denied.
 
-Đây có thể là **hành vi hợp lệ**, không phải sự cố cần bỏ kiểm soát. Cần kiểm:
+This may be **valid behavior**, not an incident requiring removing controls. Check:
 
-- \`startDate\` và \`activationAt\` theo múi giờ/chính sách doanh nghiệp.
-- Hồ sơ đã identity proofing, phê duyệt và đủ điều kiện chưa.
-- Tài khoản IdP đang ở trạng thái chờ hay bị khóa vì rủi ro.
-- SCIM có tạo account sớm nhưng để \`active=false\` theo chính sách không.
-- Có phạm vi **preboarding** riêng được phê duyệt hay không.
+- `startDate` and `activationAt` per enterprise timezone/policy.
+- Whether the profile passed identity proofing, approvals, and eligibility.
+- Whether the IdP account is pending vs. locked due to risk.
+- Whether SCIM created the account early with `active=false` per policy.
+- Whether a separate approved **preboarding** scope exists.
 
-**Không bật quyền sản xuất chỉ để sửa “SSO error” trước Start date.** Nếu nhu cầu preboarding hợp lệ, phải tạo luồng và quyền được giới hạn rõ.
+**Never turn on production permissions just to fix an "SSO error" before Start date.** If legitimate preboarding needs exist, build an explicitly bounded flow and permissions.
 
-### 8.2. Mover: đổi phòng ban, manager và quyền
+### 8.2. Mover: changing department, manager, and permissions
 
-Khi nhân viên đổi vai trò, **subject ID** và credential có thể giữ nguyên trong khi **group/role/entitlement** phải thay. Một lỗi thường gặp:
+When an employee changes roles, **subject ID** and credentials may stay unchanged while **groups/roles/entitlements** must change. A common failure:
 
-1. HRIS đã thay \`departmentId\`.
-2. IGA tính role mới đúng nhưng connector SCIM lỗi.
-3. IdP đăng nhập thành công.
-4. Ứng dụng chưa có nhóm mới, trả 403.
+1. HRIS updated `departmentId`.
+2. IGA computed the right new role, yet the SCIM connector failed.
+3. IdP login succeeded.
+4. App lacked the new group and returned 403.
 
-Cách xử lý là kiểm pipeline cập nhật thuộc tính và quyền, không thay mật khẩu. Đồng thời phải kiểm **quyền cũ được thu hồi**: việc khôi phục đăng nhập cho Mover không được làm người dùng tích lũy cả quyền phòng ban cũ và mới.
+Remediation means fixing the attribute/permission update pipeline, not changing passwords. Simultaneously verify **old permissions were revoked**: restoring login for a Mover must not let the user accumulate both old and new department privileges.
 
-Nếu thay **manager**, SSO có thể vẫn hoạt động bình thường nhưng tuyến phê duyệt thay đổi; không gộp lỗi approval vào lỗi xác thực. Những yêu cầu đang chờ cần được xử lý theo chính sách chuyển giao.
+If the **manager** changes, SSO may keep working normally while approval routing shifts; do not conflate approval errors with authentication errors. Pending requests should follow handover policies.
 
-### 8.3. Leaver: từ chối đăng nhập là đúng, nhưng phiên cũ có thể còn
+### 8.3. Leaver: denying login is right, yet old sessions may persist
 
-Khi quan hệ lao động chấm dứt, HRIS/nguồn hợp đồng phát sự kiện Leaver. IdP có thể khóa tài khoản và ứng dụng nhận \`active=false\` qua SCIM. Nếu Leaver cố đăng nhập lại và bị từ chối, **đó thường là kết quả mong muốn**.
+When employment ends, HRIS/contract source emits a Leaver event. IdP may lock the account and apps receive `active=false` via SCIM. If the Leaver tries logging in again and is denied, **that is usually the desired outcome**.
 
-Rủi ro đáng chú ý là người đã nghỉ **vẫn truy cập được** nhờ:
+A notable risk is the departed person **retaining access** via:
 
-- Phiên ứng dụng còn sống, không kiểm lại trạng thái tài khoản.
-- Token còn hiệu lực hoặc refresh token chưa được thu hồi.
-- Local account không đồng bộ với IdP.
-- PAT, API key, chứng chỉ hoặc credential thuộc dịch vụ nằm ngoài SSO.
-- Nhóm/quyền tại ứng dụng chưa được xóa dù nguồn nhân sự đã kết thúc.
+- Live app sessions that do not re-check account state.
+- Still-valid tokens or unrevoked refresh tokens.
+- Local accounts unsynchronized with the IdP.
+- PATs, API keys, certificates, or service credentials outside SSO.
+- App groups/permissions left unremoved despite workforce termination.
 
-Phải phân biệt **“chặn đăng nhập SSO mới”** với **“không còn đường truy cập thực tế”**. Việc xử lý Leaver chỉ có bằng chứng đầy đủ khi các hệ thống nằm trong phạm vi đã được đối soát hoặc có ngoại lệ rõ chủ sở hữu.
+Distinguish **"blocking new SSO logins"** from **"no actual access paths remaining"**. Leaver completion has sufficient evidence only when in-scope systems are reconciled or exceptions have clear owners.
 
-### 8.4. Rehire và chuyển loại quan hệ
+### 8.4. Rehire and relationship-type transitions
 
-Khi Employee được tuyển trở lại hoặc Contractor trở thành Employee, hệ thống cần xác minh liên kết Person/engagement. Không được tự phục hồi tất cả phiên, credential, vai trò hoặc trust cũ chỉ vì email trùng. Lỗi SSO do account đã terminated có thể cần **tạo hoặc liên kết quan hệ hiện tại** và cấp quyền mới theo chính sách, không phải bật lại tài khoản cũ vô điều kiện.
+When an Employee is rehired or a Contractor converts to Employee, systems must verify Person/engagement linkage. Never auto-restore all old sessions, credentials, roles, or trusts merely due to matching email. An SSO error caused by a terminated account may require **creating or linking the current relationship** and granting fresh permissions per policy, rather than unconditionally re-enabling the old account.
 
-## 9. Runbook chẩn đoán SSO error an toàn
+## 9. Safe SSO Error Diagnostic Runbook
 
-Một runbook tốt giúp xác định nguyên nhân mà **không cần yêu cầu người dùng gửi mật khẩu, ảnh token hay SAML assertion thô**.
+A good runbook identifies root cause **without asking users to send passwords, token screenshots, or raw SAML assertions**.
 
-### Bước 1. Ghi nhận triệu chứng và phạm vi
+### Step 1. Capture symptoms and scope
 
-Xác định ứng dụng nào, môi trường/tenant nào, thời điểm theo múi giờ, đối tượng bị ảnh hưởng, loại thiết bị/trình duyệt, URL công khai đang dùng và **request/correlation ID** nếu có.
+Identify which app, environment/tenant, timestamp with timezone, affected subjects, device/browser type, public URL used, and **request/correlation ID** if available.
 
-Hỏi bằng ngôn ngữ người dùng:
+Ask in plain user terms:
 
-- Lỗi xảy ra **trước khi nhập credential**, sau bước MFA, khi quay về ứng dụng hay khi mở một chức năng?
-- Chỉ một người hay nhiều người bị ảnh hưởng?
-- Có thay đổi vị trí, ngày bắt đầu, hợp đồng, ứng dụng hoặc chính sách gần thời điểm lỗi không?
+- Did the error occur **before entering credentials**, after MFA, upon returning to the app, or when opening a specific feature?
+- Is one user affected or many?
+- Were there recent changes to role, start date, contract, application, or policy near the error time?
 
-Không yêu cầu người dùng cung cấp mã OTP, password, authorization code, cookie hoặc token.
+Never ask users to provide OTP codes, passwords, authorization codes, cookies, or tokens.
 
-### Bước 2. Kiểm nguồn và xác minh trạng thái danh tính
+### Step 2. Check authoritative source and verify identity state
 
-Tra ID người dùng ổn định từ nguồn có thẩm quyền và đối chiếu:
+Look up the stable user ID from an authoritative source and verify:
 
-- Người dùng thuộc giai đoạn **Joiner, Mover, Leaver** nào?
-- Start date/end date và trạng thái có hiệu lực là gì?
-- IdP account có tồn tại, có bị khóa hợp lệ hoặc yêu cầu MFA chưa hoàn tất không?
-- Có sự kiện nghi chiếm tài khoản, rủi ro thiết bị hoặc policy mới không?
+- Which **Joiner, Mover, or Leaver** stage is the user in?
+- What are start date/end date and effective status?
+- Does the IdP account exist, is it legitimately locked, or does it require unfinished MFA?
+- Are there suspected account compromise events, device risks, or new policies?
 
-Nếu đây là Leaver đã terminated, **không được mở lại tài khoản chỉ vì xuất hiện ticket SSO**.
+If this is a terminated Leaver, **never reopen the account merely because an SSO ticket arrived**.
 
-### Bước 3. Xác định lớp lỗi thực tế
+### Step 3. Pinpoint the actual error layer
 
-| Câu hỏi | Nếu câu trả lời là… | Hướng tiếp theo |
+| Question | If the answer is… | Next direction |
 | --- | --- | --- |
-| IdP có ghi nhận sign-in request không? | **Không** | Kiểm redirect, DNS/TLS, URL, reverse proxy, cấu hình SP/RP. |
-| IdP xác thực thành công chưa? | **Chưa** | Xem MFA, lockout, credential, Conditional Access và lifecycle state. |
-| Federation response/token có được phát hành không? | **Chưa** | Xem lỗi IdP/OP, client, consent, policy và request. |
-| SP/RP có chấp nhận response/token không? | **Không** | Kiểm SAML/OIDC validation, state/nonce, issuer, audience, signature, thời gian. |
-| Đã ánh xạ tới đúng local account chưa? | **Chưa** | Xem JIT/SCIM và stable subject mapping. |
-| Account được xác thực nhưng bị từ chối quyền? | **Có** | Kiểm RBAC/ABAC, group, app assignment, hiệu lực JML. |
-| Đăng nhập xong lặp lại hoặc mất phiên? | **Có** | Kiểm cookie, session store, public URL, logout và token expiry. |
+| Did IdP record a sign-in request? | **No** | Check redirects, DNS/TLS, URLs, reverse proxy, SP/RP config. |
+| Did IdP authentication succeed? | **Not yet** | Inspect MFA, lockout, credentials, Conditional Access, and lifecycle state. |
+| Was federation response/token issued? | **Not yet** | Inspect IdP/OP errors, client, consent, policy, and request. |
+| Did SP/RP accept the response/token? | **No** | Check SAML/OIDC validation, state/nonce, issuer, audience, signature, timestamps. |
+| Was it mapped to the right local account? | **No** | Inspect JIT/SCIM and stable subject mapping. |
+| Account authenticated yet access denied? | **Yes** | Check RBAC/ABAC, groups, app assignments, JML effective state. |
+| Login finishes then loops or loses session? | **Yes** | Check cookies, session store, public URL, logout, and token expiry. |
 
-### Bước 4. Đối chiếu log theo một giao dịch
+### Step 4. Correlate logs across one transaction
 
-Nối log từ **IdP → SP/RP → IGA/provisioning → ứng dụng/API** bằng request ID, correlation ID, session reference an toàn hoặc mốc thời gian. Không nên dựa vào một email hoặc IP duy nhất vì chúng có thể thay đổi hoặc đại diện nhiều người.
+Join logs from **IdP → SP/RP → IGA/provisioning → application/API** using request IDs, correlation IDs, safe session references, or timestamps. Do not rely on a single email or IP since both can change or represent multiple individuals.
 
-Phân biệt:
+Distinguish:
 
-- **occurredAt**: sự kiện thực sự xảy ra.
-- **ingestedAt**: hệ thống thu log nhận sự kiện.
-- **effectiveAt**: thay đổi JML có hiệu lực theo nghiệp vụ.
-- **verifiedAt**: thời điểm trạng thái ứng dụng được kiểm chứng.
+- **occurredAt**: when the event actually happened.
+- **ingestedAt**: when the logging system received the event.
+- **effectiveAt**: when the JML change takes business effect.
+- **verifiedAt**: when application state was confirmed.
 
-### Bước 5. Đánh giá thay đổi gần nhất
+### Step 5. Evaluate recent changes
 
-Xem cấu hình federation, signing key/JWKS, cert SAML, redirect URI/ACS, miền công khai, chính sách MFA, phiên bản ứng dụng và connector SCIM vừa đổi hay không. Chỉ đọc đúng nguồn vận hành được phân quyền; phân biệt lỗi do triển khai với sự kiện đáng ngờ.
+Check whether federation config, signing keys/JWKS, SAML certs, redirect URI/ACS, public domains, MFA policies, app versions, or SCIM connectors changed recently. Read only authorized operational sources; distinguish deployment bugs from suspicious events.
 
-### Bước 6. Sửa tại đúng lớp và kiểm thử
+### Step 6. Fix at the right layer and test
 
-Ví dụ:
+For example:
 
-- Nếu thiếu SCIM account, sửa provisioning/mapping rồi kiểm tra trạng thái đích.
-- Nếu token bị từ chối vì audience sai, sửa **cấu hình client/ứng dụng**, không tắt audience validation.
-- Nếu account bị khóa do Leaver, giữ nguyên và trả lời rõ quy trình có thẩm quyền.
-- Nếu MFA chưa đăng ký vì Joiner, xử lý enrollment qua kênh xác minh.
-- Nếu RBAC từ chối đúng, chỉ cấp quyền khi có phê duyệt phù hợp.
+- If a SCIM account is missing, fix provisioning/mapping and verify target state.
+- If a token is rejected for wrong audience, fix **client/app config**, never disable audience validation.
+- If an account is locked due to Leaver, keep it locked and respond clearly per authoritative process.
+- If MFA is unenrolled for a Joiner, process enrollment via verified channels.
+- If RBAC rightly denied access, grant permissions only with proper approval.
 
-Kiểm thử **dương tính** (đúng người, đúng ứng dụng, đúng quyền) và **âm tính** (issuer sai, account disabled, quyền không hợp lệ, token sai phải bị từ chối) theo quy trình được ủy quyền.
+Test both **positive** (right person, right app, right permissions) and **negative** (wrong issuer, disabled account, unauthorized permissions, invalid token must be rejected) cases per authorized process.
 
-### Bước 7. Xác minh và đóng sự cố
+### Step 7. Verify and close the incident
 
-Đối soát IdP, tài khoản ứng dụng, nhóm/role, session và các API liên quan. Lưu sự kiện nguồn, thay đổi đã thực hiện, người phê duyệt, kết quả và ngoại lệ chưa xử lý. Không đánh dấu khắc phục xong chỉ từ một HTTP 200 hoặc một lần thử đăng nhập thành công của người dùng nếu còn rủi ro quyền cũ.
+Reconcile IdP, app accounts, groups/roles, sessions, and related APIs. Record source event, applied changes, approver, outcome, and open exceptions. Do not mark remediation done from a single HTTP 200 or one user login test if stale-permission risk remains.
 
-## 10. Ví dụ kỹ thuật: chuẩn hóa sự kiện SSO để điều tra
+## 10. Technical Example: Normalizing SSO Events for Investigation
 
-Các hệ thống khác nhau đặt mã lỗi khác nhau. Một lớp **normalized authentication event** giúp phân tích mà không phụ thuộc riêng sản phẩm.
+Different systems emit different error codes. A **normalized authentication event** layer supports analysis without product lock-in.
 
 ~~~json
 {
@@ -410,9 +410,9 @@ Các hệ thống khác nhau đặt mã lỗi khác nhau. Một lớp **normaliz
 }
 ~~~
 
-Đây là **schema minh họa với ID giả**, không phải kết quả thực từ một hệ thống. Log có thể cho biết tài khoản đã xác thực ở IdP nhưng bị từ chối tại authorization của ứng dụng; do đó helpdesk nên kiểm nhóm/quyền thay vì reset mật khẩu.
+This is an **illustrative schema with dummy IDs**, not real output from any system. The log shows the account authenticated at the IdP yet was denied at app authorization; hence helpdesk should check groups/permissions rather than resetting passwords.
 
-### Giả mã phân tuyến lỗi
+### Error-routing pseudocode
 
 ~~~text
 diagnoseSsoFailure(traceId):
@@ -445,142 +445,142 @@ diagnoseSsoFailure(traceId):
     return verifyTargetStateAndEscalateIfUnresolved(context)
 ~~~
 
-Giả mã có mục đích **phân loại hỗ trợ vận hành**; các trường hợp thật có thể có nhiều lớp lỗi đồng thời. Không nên dùng script này để tự cấp quyền hoặc tự vô hiệu hóa kiểm tra an ninh.
+This pseudocode aims to **assist operational triage**; real cases can involve multiple simultaneous error layers. Never use such a script to auto-grant permissions or auto-disable security checks.
 
-## 11. Những cách “sửa lỗi” không an toàn
+## 11. Unsafe "Fixes"
 
-| Cách làm sai | Vì sao nguy hiểm | Cách xử lý đúng |
+| Wrong approach | Why it is dangerous | Right remediation |
 | --- | --- | --- |
-| **Tắt xác minh chữ ký SAML/JWT** | Có thể chấp nhận bằng chứng giả mạo. | Xác định và sửa trust/metadata/khóa ký đúng. |
-| **Bỏ kiểm issuer hoặc audience** | Token/assertion của bên khác hoặc ứng dụng khác có thể được chấp nhận. | So khớp issuer, audience và client/SP ID theo cấu hình. |
-| **Bỏ \`state\`, \`nonce\` hoặc InResponseTo validation** | Tăng nguy cơ CSRF, replay và tráo luồng đăng nhập. | Sửa session/correlation và callback, không tắt ràng buộc giao thức. |
-| **Chấp nhận mọi redirect URI/ACS** | Có thể chuyển phản hồi đăng nhập tới điểm không được phép. | Dùng danh sách endpoint đã đăng ký, so khớp chặt. |
-| **Bật local password không MFA để chữa lỗi SSO** | Tạo đường xác thực yếu ngoài kiểm soát tập trung. | Xử lý nguyên nhân SSO và cơ chế dự phòng có phê duyệt. |
-| **Gán người dùng vào nhóm admin để thử** | Mở quyền vượt nhu cầu, có thể tạo SoD conflict. | Xem policy và chỉ cấp entitlement được duyệt. |
-| **Kích hoạt lại account Leaver** | Khôi phục quyền cho người hết quan hệ hợp lệ. | Đối chiếu HRIS và quy trình rehire có xác minh. |
-| **Ghép local user bằng email hiển thị** | Gắn nhầm danh tính, đặc biệt khi đổi tên/tái tuyển dụng. | Issuer + stable subject, mapping được kiểm chứng. |
-| **Gửi raw SAML response/ID token cho bên thứ ba** | Lộ thông tin cá nhân, credential hoặc dữ liệu phiên. | Dùng correlation ID, metadata đã che và kênh hỗ trợ bảo mật. |
-| **Tăng TTL token/phiên vô hạn** | Tăng cửa sổ truy cập tồn dư khi Mover/Leaver. | Sửa clock/session design và chính sách thời hạn phù hợp. |
+| **Disable SAML/JWT signature verification** | Allows forged evidence to be accepted. | Identify and fix trust/metadata/signing keys properly. |
+| **Skip issuer or audience checks** | Tokens/assertions from other parties or apps could be accepted. | Match issuer, audience, and client/SP ID per config. |
+| **Skip `state`, `nonce`, or `InResponseTo` validation** | Raises CSRF, replay, and login-flow swap risks. | Fix sessions/correlation and callbacks; never disable protocol bindings. |
+| **Accept any redirect URI/ACS** | Can send login responses to unauthorized destinations. | Use registered endpoint lists with strict matching. |
+| **Enable password-only local login to bypass SSO error** | Creates a weak auth path outside central controls. | Fix SSO root cause and approved fallback mechanisms. |
+| **Add user to admin group to test** | Grants excess privileges, risking SoD conflicts. | Review policy and grant only approved entitlements. |
+| **Re-enable Leaver account** | Restores access to someone without valid relationship. | Cross-check HRIS and verified rehire workflows. |
+| **Match local user by display email** | Misbinds identities, especially across renames/rehires. | Issuer + stable subject, verified mapping. |
+| **Send raw SAML response/ID token to third parties** | Leaks personal info, credentials, or session data. | Use correlation IDs, redacted metadata, and secure support channels. |
+| **Extend token/session TTLs indefinitely** | Widens residual access window on Mover/Leaver. | Fix clocks/session design and proper lifetime policies. |
 
-**Nguyên tắc vận hành:** một lỗi SSO có thể chính là **kiểm soát bảo mật đang hoạt động đúng**. Phải điều tra trước khi cho phép vượt qua nó.
+**Operational principle:** an SSO error might actually be **a security control working properly**. Investigate before allowing bypasses.
 
-## 12. Case study: nhân viên chuyển bộ phận, SSO thành công nhưng 403
+## 12. Case Study: Employee Transfers Departments, SSO Succeeds Yet Returns 403
 
-**Bối cảnh:** nhân viên Bình chuyển từ bộ phận Bán hàng sang Tài chính, hiệu lực **08:00 ngày 01/12**. HRIS phát sự kiện Mover; IAM tính Bình cần role \`finance-reader\` và không còn \`sales-editor\`. IdP sử dụng OIDC SSO với ứng dụng báo cáo.
+**Context:** Employee Binh transfers from Sales to Finance, effective **08:00 on Dec 1**. HRIS emits Mover; IAM computes Binh needs `finance-reader` and no longer `sales-editor`. IdP uses OIDC SSO with the reporting app.
 
-| Thời điểm giả định | Sự kiện | Điều cần kiểm chứng |
+| Assumed time | Event | What must be verified |
 | --- | --- | --- |
-| **30/11 15:00** | HRIS xác nhận Mover hiệu lực 01/12 08:00. | Ghi đúng ID chủ thể và effectiveAt. |
-| **01/12 08:00** | IGA đổi entitlement mong đợi. | Quyền \`sales-editor\` phải được rà soát/thu hồi. |
-| **01/12 08:01** | Connector SCIM cập nhật \`department\` thành công nhưng cập nhật group thất bại. | Trạng thái thuộc tính và group có thể lệch nhau. |
-| **01/12 08:05** | Bình đăng nhập qua OIDC, ID token hợp lệ. | Authentication/federation thành công. |
-| **01/12 08:06** | Ứng dụng trả 403 ở chức năng Tài chính. | Kiểm role/group tại ứng dụng, không reset mật khẩu. |
-| **01/12 08:10** | IAM retry cập nhật group, provider phản hồi thành công. | Chưa kết luận quyền đã áp dụng nếu chưa đọc lại. |
-| **01/12 08:12** | Đối soát xác nhận có \`finance-reader\`, không còn \`sales-editor\`. | Kết quả phù hợp quyền mong đợi. |
+| **Nov 30 15:00** | HRIS confirms Mover effective Dec 1 08:00. | Record exact subject ID and `effectiveAt`. |
+| **Dec 1 08:00** | IGA updates desired entitlements. | `sales-editor` must be reviewed/revoked. |
+| **Dec 1 08:01** | SCIM connector updates `department` cleanly yet group update fails. | Attribute state and group state may diverge. |
+| **Dec 1 08:05** | Binh logs in via OIDC; ID token valid. | Authentication/federation succeeded. |
+| **Dec 1 08:06** | App returns 403 on Finance features. | Check app roles/groups; do not reset password. |
+| **Dec 1 08:10** | IAM retries group update; provider responds success. | Do not declare permissions applied prior to readback. |
+| **Dec 1 08:12** | Reconciliation confirms `finance-reader` present, `sales-editor` absent. | Result matches expected permissions. |
 
-### Cách điều tra
+### Investigation steps
 
-1. Liên kết SSO trace của Bình tới **đúng \`subjectId\`**, không chỉ \`email\`.
-2. Xác minh OIDC \`iss\`, \`aud\`, chữ ký và phiên IdP đều hợp lệ.
-3. Kiểm local account và role trong ứng dụng; đọc log connector SCIM.
-4. Tính lại **quyền mong đợi** từ HRIS/IGA theo thời điểm có hiệu lực.
-5. Sửa kết nối cấp phát hoặc phê duyệt còn thiếu; xác minh role tại ứng dụng.
-6. Kiểm tra cả **quyền cũ phải thu hồi**, không chỉ quyền mới cần được cấp.
+1. Link Binh's SSO trace to the **exact `subjectId`**, not just `email`.
+2. Verify OIDC `iss`, `aud`, signature, and IdP session are valid.
+3. Inspect local account and roles in the app; read SCIM connector logs.
+4. Recompute **desired permissions** from HRIS/IGA at the effective timestamp.
+5. Fix the missing provisioning link or approval; verify roles at the app.
+6. Verify **old permissions were revoked**, not just that new ones were granted.
 
-**Bài học:** “SSO error” có thể là **provisioning/authorization mismatch**. Sửa đúng nguyên nhân vừa giúp người dùng làm việc, vừa tránh **privilege creep**.
+**Lesson:** An "SSO error" can be a **provisioning/authorization mismatch**. Fixing the true cause unblocks work while preventing **privilege creep**.
 
-## 13. Case study: Leaver bị khóa IdP nhưng còn phiên ứng dụng
+## 13. Case Study: Leaver Locked at IdP Yet App Session Persists
 
-**Bối cảnh:** Hà nghỉ việc lúc 17:00 ngày 30/11. HRIS phát sự kiện Leaver và IdP khóa tài khoản đúng hạn. Hệ thống CRM sử dụng SAML SSO nhưng còn phiên ứng dụng riêng; một token/API key khác cũng được phát hành độc lập.
+**Context:** Ha departs at 17:00 on Nov 30. HRIS emits Leaver and IdP locks the account on schedule. The CRM uses SAML SSO yet keeps a separate app session; another token/API key was also issued independently.
 
-1. Từ 17:00, **đăng nhập SAML mới bị từ chối** ở IdP là kết quả đúng.
-2. Một phiên CRM đã tạo từ trước có thể vẫn truy cập được nếu CRM chưa hủy session hoặc kiểm trạng thái hiện hành.
-3. SCIM \`active=false\` có thể giúp khóa tài khoản CRM, nhưng phải kiểm provider xử lý phiên thế nào; **không mặc định** thao tác này thu hồi mọi API key.
-4. IAM cần rà soát tài khoản cục bộ, nhóm, ủy quyền, PAT, refresh token, các phiên và quyền quản trị phụ.
-5. Đối soát sau thu hồi: CRM/API đã từ chối các đường truy cập còn tồn tại chưa? Nếu chưa, phải có ngoại lệ có owner và biện pháp hạn chế phù hợp.
+1. Starting at 17:00, **new SAML logins are denied** at the IdP—the right outcome.
+2. A previously established CRM session may still access data if CRM has not destroyed sessions or re-checked active status.
+3. SCIM `active=false` can help lock the CRM account, yet check how the provider treats sessions; **do not assume** this revokes all API keys.
+4. IAM must inspect local accounts, groups, delegations, PATs, refresh tokens, sessions, and secondary admin rights.
+5. Post-revocation reconciliation: did CRM/APIs reject remaining access paths? If not, establish owner-assigned exceptions and appropriate mitigating controls.
 
-**Bài học:** một hệ thống có thể **báo SSO hoạt động đúng và vẫn còn lỗ hổng Leaver**. Đội IAM phải kiểm **quyền thực tế tại tài nguyên**, không chỉ màn hình đăng nhập.
+**Lesson:** A system can **report SSO working properly and still harbor a Leaver vulnerability**. IAM teams must test **actual permissions at resources**, not just the login screen.
 
-## 14. Tài khoản dịch vụ, workload và lỗi bị nhầm là SSO
+## 14. Service Accounts, Workloads, and Errors Mistaken for SSO
 
-Các workload như batch job, ứng dụng backend, CI/CD pipeline hoặc service account thường **không sử dụng luồng SSO tương tác giống nhân viên**. Chúng có thể dùng OAuth client credentials, workload identity federation, chứng chỉ, API key hoặc credential dịch vụ.
+Workloads such as batch jobs, backend apps, CI/CD pipelines, or service accounts usually **do not use interactive human-like SSO flows**. They may use OAuth client credentials, workload identity federation, certificates, API keys, or service credentials.
 
-| Triệu chứng | Khác SSO tương tác ở điểm nào? | Cách kiểm tra |
+| Symptom | How it differs from interactive SSO | How to inspect |
 | --- | --- | --- |
-| Job nhận \`invalid_client\` | Client authentication tại token endpoint thất bại, không phải người dùng nhập sai mật khẩu. | Client ID, secret/cert/issuer, trust và thời hạn. |
-| API trả 401 sau xoay credential | Token hoặc client credential của workload có thể không hợp lệ. | Audience/scope, credential version, secret distribution. |
-| Pipeline mất quyền sau nhân viên nghỉ | Service account có owner là Leaver hoặc job dùng PAT cá nhân. | Chuyển ownership, thay PAT bằng workload principal hợp lệ. |
-| Batch job bị từ chối 403 | Principal được xác thực nhưng role/scope không đủ. | RBAC/ABAC của workload và tài nguyên. |
+| Job receives `invalid_client` | Client authentication at token endpoint failed, not a user mistyping a password. | Client ID, secret/cert/issuer, trust, and expiry. |
+| API returns 401 after credential rotation | Workload token or client credential may be invalid. | Audience/scope, credential version, secret distribution. |
+| Pipeline loses access after employee departs | Service account owner is a Leaver or job used a personal PAT. | Transfer ownership; replace PAT with a valid workload principal. |
+| Batch job denied 403 | Principal authenticated yet lacks role/scope. | Workload and resource RBAC/ABAC. |
 
-**Không bật tài khoản nhân viên đã nghỉ để chữa lỗi pipeline.** Cần xác định principal kỹ thuật, owner hợp lệ, scope, thời hạn credential và thay thế theo quy trình. Khi xử lý, tránh ghi client secret, API key hoặc access token vào ticket/log.
+**Never re-enable a departed employee's account to fix a pipeline error.** Identify the technical principal, valid owner, scope, and credential lifetime, and replace via proper procedure. During handling, avoid writing client secrets, API keys, or access tokens into tickets/logs.
 
-## 15. Quan sát, kiểm toán và bảo vệ dữ liệu khi điều tra SSO
+## 15. Observability, Auditing, and Data Protection During SSO Investigations
 
-Một log SSO hữu ích phải giúp trả lời: **ai yêu cầu**, **hệ thống nào xác thực**, **vì sao bị từ chối**, **phiên/quyền nào thực tế được tạo** và **trạng thái JML lúc đó là gì**.
+A useful SSO log must help answer: **who requested**, **which system authenticated**, **why it was denied**, **which session/permissions were actually created**, and **what JML state applied at that moment**.
 
-### 15.1. Bộ trường nên lưu
+### 15.1. Recommended fields to retain
 
-| Trường | Giá trị điều tra |
+| Field | Investigation value |
 | --- | --- |
-| \`eventId\`, \`traceId\`, \`requestId\` | Nối các bước của một giao dịch SSO. |
-| \`subjectId\`, \`accountId\`, \`tenantId\` | Liên kết đúng chủ thể, tài khoản và miền; hạn chế nhầm email. |
-| \`applicationId\`, \`protocol\`, \`stage\` | Xác định SP/RP và vị trí lỗi. |
-| \`issuerId\`, \`audience/clientId\` | Kiểm nguồn phát hành và bên nhận token/assertion. |
-| \`result\`, \`reasonCode\`, \`policyVersion\` | Phân biệt xác thực, federation, account mapping và quyền. |
-| \`jmlEventId\`, \`lifecycleState\`, \`effectiveAt\` | Kiểm các sự kiện Joiner–Mover–Leaver liên quan. |
-| \`provisioningRequestId\`, \`targetAccountId\` | Kiểm connector và trạng thái ứng dụng đích. |
-| \`occurredAt\`, \`ingestedAt\`, \`verifiedAt\` | Dựng thời gian sự kiện và độ trễ xử lý. |
-| \`actorId\`, \`changeRef\`, \`exceptionId\` | Ai thay cấu hình/role, bằng chứng phê duyệt và lỗi còn mở. |
+| `eventId`, `traceId`, `requestId` | Links steps of a single SSO transaction. |
+| `subjectId`, `accountId`, `tenantId` | Binds exact subject, account, and realm; curbs email mix-ups. |
+| `applicationId`, `protocol`, `stage` | Identifies SP/RP and failure location. |
+| `issuerId`, `audience/clientId` | Verifies issuer and recipient of token/assertion. |
+| `result`, `reasonCode`, `policyVersion` | Separates authentication, federation, account mapping, and permissions. |
+| `jmlEventId`, `lifecycleState`, `effectiveAt` | Checks related Joiner–Mover–Leaver events. |
+| `provisioningRequestId`, `targetAccountId` | Checks connector and target app state. |
+| `occurredAt`, `ingestedAt`, `verifiedAt` | Reconstructs event timeline and processing latency. |
+| `actorId`, `changeRef`, `exceptionId` | Who changed config/roles, approval proof, and open errors. |
 
-### 15.2. Không biến debug thành nơi lộ bí mật
+### 15.2. Do not turn debugging into secret leakage
 
-Không ghi các giá trị sau vào log, chat, ảnh chụp màn hình không che hoặc ticket hỗ trợ:
+Never record the following in logs, chats, unredacted screenshots, or support tickets:
 
-- Mật khẩu, OTP, recovery code, passkey private key.
-- Toàn bộ SAML response/assertion có thể chứa dữ liệu cá nhân hoặc thông tin có thể dùng lại.
-- Authorization code, ID token, access token, refresh token, session cookie và client secret.
-- Dữ liệu hồ sơ nhân sự không cần thiết cho quyết định hỗ trợ.
+- Passwords, OTPs, recovery codes, passkey private keys.
+- Full SAML responses/assertions that may hold personal data or replayable material.
+- Authorization codes, ID tokens, access tokens, refresh tokens, session cookies, and client secrets.
+- HR profile data unnecessary for support decisions.
 
-Có thể lưu **credential/token ID, issuer, key ID, subject reference, error code, policy ID, thời điểm và request correlation** theo cơ chế bảo vệ. Bằng chứng cần phân quyền truy cập, mã hóa, hạn lưu và kiểm soát sửa/xóa trái phép. Với nhà cung cấp hỗ trợ cần xem trace, hãy ưu tiên **metadata đã che** hoặc kênh trao đổi dữ liệu chuyên dụng được phê duyệt.
+Protected storage may retain **credential/token ID, issuer, key ID, subject reference, error code, policy ID, timestamp, and request correlation**. Evidence requires access controls, encryption, retention limits, and tamper controls. When support vendors need traces, prefer **redacted metadata** or approved dedicated data-exchange channels.
 
-### 15.3. Theo dõi phạm vi quan sát
+### 15.3. Track observability coverage
 
-Một sự kiện sign-in thành công ở IdP **không chứng minh** người dùng đã truy cập được API. Một request SCIM thành công **không chứng minh** mọi phiên/token đã bị thu hồi. Ngược lại, không có log ứng dụng **không chứng minh** không có truy cập nếu connector log bị thiếu hoặc trễ.
+A successful sign-in event at the IdP **does not prove** the user accessed the API. A successful SCIM request **does not prove** all sessions/tokens were revoked. Conversely, lacking app logs **does not prove** no access occurred if connector logs are missing or delayed.
 
-Do đó báo cáo điều tra phải ghi **nguồn đã kiểm, nguồn còn thiếu, phạm vi hệ thống, độ trễ và kết quả xác minh thực tế**.
+Investigation reports must therefore state **inspected sources, missing sources, system scope, latency, and actual verification outcomes**.
 
-## 16. Chỉ số đánh giá độ tin cậy SSO và JML
+## 16. Metrics for Assessing SSO and JML Reliability
 
-| Chỉ số | Cách đo gợi ý | Ý nghĩa |
+| Metric | Suggested measurement | Meaning |
 | --- | --- | --- |
-| **Tỷ lệ đăng nhập SSO hoàn tất** | Giao dịch đáp ứng authentication, federation, session theo phạm vi ÷ tổng giao dịch hợp lệ. | Hiệu quả đăng nhập thực tế, không chỉ IdP success. |
-| **Tỷ lệ lỗi phân theo giai đoạn** | Authentication, SAML/OIDC validation, account mapping, authorization, session, availability. | Biết nhóm nguyên nhân cần ưu tiên cải thiện. |
-| **Thời gian chẩn đoán SSO** | Từ lúc nhận sự cố đến khi xác định lớp lỗi có bằng chứng. | Hiệu quả correlation và runbook. |
-| **Tỷ lệ Joiner có tài khoản đích sẵn sàng đúng hạn** | Joiner đủ điều kiện có account/role đã xác minh ÷ Joiner trong phạm vi. | Giảm lỗi “IdP thành công nhưng app chưa có user”. |
-| **Độ trễ đồng bộ Mover** | Từ thời điểm có hiệu lực đến khi role/attribute thực tế tại đích đúng. | Phát hiện quyền cũ còn tồn dư hoặc thiếu quyền mới. |
-| **Leaver còn phiên hoặc tài khoản truy cập được** | Những đường truy cập đã xác minh còn hoạt động sau thời điểm phải thu hồi. | Đánh giá rủi ro offboarding. |
-| **Tỷ lệ ứng dụng kiểm tra validation SAML/OIDC** | SP/RP đã kiểm issuer, audience, chữ ký, thời gian, request binding ÷ ứng dụng thuộc phạm vi. | Ngăn sửa lỗi bằng cách nới lỏng bảo mật. |
-| **Tỷ lệ sự cố có chuỗi log xuyên hệ thống** | Incident có IdP, SP/RP, provisioning, authorization và kết quả đích liên quan ÷ tổng incident cần điều tra. | Khả năng truy vết. |
-| **Số lỗi sau thay đổi cấu hình trust** | Sự cố liên quan key rollover, redirect URI, metadata, endpoint hoặc cert. | Nâng chất lượng change management. |
-| **Số ngoại lệ chưa được xác minh** | Lỗi SCIM, local account, session hoặc quyền vẫn chưa có bằng chứng cuối. | Ngăn kết thúc ticket sớm. |
+| **SSO login completion rate** | Transactions meeting authentication, federation, session in scope ÷ total valid transactions. | Effective login performance, not just IdP success. |
+| **Error rate by stage** | Authentication, SAML/OIDC validation, account mapping, authorization, session, availability. | Identifies priority root-cause categories to improve. |
+| **SSO diagnosis time** | From incident receipt until error layer is identified with evidence. | Effectiveness of correlation and runbooks. |
+| **Joiner target-account readiness rate** | Eligible Joiners with verified account/role on time ÷ Joiners in scope. | Cuts "IdP succeeded yet app lacks user" errors. |
+| **Mover sync latency** | From effective time until target roles/attributes match reality. | Spots lingering old permissions or missing new ones. |
+| **Leaver accessible sessions or accounts** | Verified access paths staying active past revocation milestone. | Assesses offboarding risk. |
+| **Apps enforcing SAML/OIDC validation** | SPs/RPs checking issuer, audience, signature, timestamps, request binding ÷ in-scope apps. | Prevents fixing bugs by relaxing security. |
+| **Incidents with cross-system log chain** | Incidents linking IdP, SP/RP, provisioning, authorization, and target state ÷ total investigated incidents. | Traceability. |
+| **Errors post trust-config change** | Incidents linked to key rollover, redirect URI, metadata, endpoint, or cert changes. | Improves change management quality. |
+| **Unverified open exceptions** | SCIM, local account, session, or permission errors still lacking final proof. | Prevents premature ticket closure. |
 
-Cần công bố mẫu số, phạm vi ứng dụng/tenant và các đường xác thực nằm ngoài IdP. **Không đồng nhất một mã lỗi HTTP với kết luận nguyên nhân** khi chưa có dữ liệu theo lớp.
+Publish denominators, app/tenant scopes, and non-IdP authentication paths. **Do not equate a single HTTP error code with a root-cause conclusion** without layered evidence.
 
-## 17. Checklist vận hành SSO error
+## 17. SSO Error Operational Checklist
 
-1. Có phân biệt lỗi **authentication**, **federation protocol**, **provisioning**, **authorization**, **session** và **availability** không?
-2. Đã xác định chính xác **IdP/OP, SP/RP, tenant, ứng dụng và giai đoạn lỗi** bằng correlation ID chưa?
-3. Với SAML, có kiểm đúng **issuer, chữ ký, audience, ACS/recipient, subject confirmation, InResponseTo và thời gian** không?
-4. Với OIDC, có kiểm **\`iss\`, \`aud\`, chữ ký/JWKS, state, nonce, PKCE, redirect URI và token lifetime** theo luồng không?
-5. Khi có redirect loop, đã kiểm **cookie, session store, reverse proxy và public URL** mà không tắt kiểm soát bảo mật chưa?
-6. Khi IdP thành công nhưng ứng dụng báo lỗi, đã kiểm **JIT/SCIM, ID liên kết tài khoản, \`active\` và role** chưa?
-7. Có phân biệt **lỗi đăng nhập** với quyết định **RBAC/ABAC từ chối đúng chính sách** không?
-8. Joiner có được kích hoạt đúng thời điểm sau xác minh, không tự mở tài khoản trước Start date không?
-9. Mover có nhận đúng thuộc tính mới **và thu hồi quyền cũ**, không chỉ sửa nhóm cho hết 403 không?
-10. Leaver có bị chặn tại **IdP, ứng dụng cục bộ, phiên/token và API credential** theo phạm vi không?
-11. Đã xem tác động tới **service account/workload** và tránh bật lại tài khoản của nhân viên đã nghỉ để chữa lỗi tích hợp chưa?
-12. Việc khắc phục có giữ nguyên **signature, issuer, audience, MFA, state/nonce, PKCE và authorization checks** không?
-13. Có kiểm thử cả trường hợp hợp lệ và trường hợp phải bị từ chối sau sửa lỗi không?
-14. Audit có liên kết nguồn JML, SSO trace, thay đổi cấu hình/quyền, trạng thái ứng dụng và ngoại lệ mà **không ghi token/secret** không?
+1. Are **authentication**, **federation protocol**, **provisioning**, **authorization**, **session**, and **availability** errors distinguished?
+2. Have the exact **IdP/OP, SP/RP, tenant, application, and failure stage** been pinned down with a correlation ID?
+3. For SAML, are **issuer, signature, audience, ACS/recipient, subject confirmation, `InResponseTo`, and timestamps** properly verified?
+4. For OIDC, are **`iss`, `aud`, signature/JWKS, state, nonce, PKCE, redirect URI, and token lifetime** verified per flow?
+5. On redirect loops, were **cookies, session stores, reverse proxies, and public URLs** inspected without disabling security controls?
+6. When IdP succeeds yet app fails, were **JIT/SCIM, account-linking IDs, `active`, and roles** inspected?
+7. Are **login errors** distinguished from **policy-correct RBAC/ABAC denials**?
+8. Are Joiners activated at the right moment after verification, never auto-opening accounts before Start date?
+9. Do Movers receive exact new attributes **and lose old permissions**, rather than just patching groups to silence 403s?
+10. Are Leavers blocked across **IdP, local apps, sessions/tokens, and API credentials** within scope?
+11. Was impact on **service accounts/workloads** assessed without re-enabling a departed employee's account to fix integration errors?
+12. Did fixes preserve **signature, issuer, audience, MFA, state/nonce, PKCE, and authorization checks**?
+13. Were both valid cases and cases that must be rejected tested after remediation?
+14. Does auditing connect JML sources, SSO traces, config/permission changes, app state, and exceptions **without logging tokens/secrets**?
 
-**Ghi nhớ:** **SSO error là triệu chứng trên luồng đăng nhập liên thông, không phải một nguyên nhân duy nhất**. Phải xác định đúng lớp lỗi: **IdP xác thực**, **SAML/OIDC kiểm bằng chứng**, **SCIM/JIT liên kết tài khoản**, **RBAC/ABAC kiểm quyền** hay **phiên/token và hạ tầng**. Trong quản lý **Joiner–Mover–Leaver**, từ chối một tài khoản chưa kích hoạt hoặc đã nghỉ có thể là kiểm soát đúng; ngược lại, đăng nhập SSO thành công không chứng minh không còn quyền tồn dư. Quy trình tốt vừa khắc phục sự cố đúng lớp, vừa **giữ nguyên các kiểm tra bảo mật**, đối soát trạng thái hệ thống đích và lưu bằng chứng kiểm toán đáng tin cậy.
+**Key takeaway:** An **SSO error is a symptom along the federated login path, not a single root cause**. Pinpoint the exact layer: **IdP authentication**, **SAML/OIDC evidence verification**, **SCIM/JIT account linking**, **RBAC/ABAC permission checks**, or **sessions/tokens and infrastructure**. In **Joiner–Mover–Leaver** management, denying an unactivated or departed account can be the right control; conversely, successful SSO login does not prove residual access is absent. Sound procedures remediate incidents at the right layer while **preserving security checks**, reconciling target system state, and retaining trustworthy audit evidence.

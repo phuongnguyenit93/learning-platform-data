@@ -1,317 +1,317 @@
-# Đối soát quyền với directory
+# Privilege Reconciliation with the Directory
 
-Trong quản lý truy cập đặc quyền (Privileged Access Management — PAM), danh sách tài khoản trong directory chưa cho biết đầy đủ ai đang có quyền quản trị trên máy chủ, dịch vụ hoặc tài nguyên cloud. Quyền có thể đến từ nhóm lồng nhau, nhóm cục bộ, role được gán trực tiếp, danh tính dịch vụ hoặc một phiên đã được cấp trước khi cấu hình thay đổi.
+In Privileged Access Management (PAM), an account list in a directory does not fully show who holds administrative privileges on servers, services, or cloud resources. Privileges can stem from nested groups, local groups, directly assigned roles, service identities, or sessions issued prior to configuration changes.
 
-**Đối soát quyền với directory** là quá trình liên kết dữ liệu danh tính và quan hệ nhóm với quyền được phê duyệt, cấu hình PAM và quyền quan sát tại hệ thống đích để phát hiện sai lệch. Kết quả phải chỉ ra principal nào có quyền gì, trên đâu, từ nguồn nào và cần xử lý thế nào.
+**Privilege reconciliation with the directory** is the process of correlating identity data and group memberships with approved privileges, PAM configurations, and observed permissions on target systems to detect discrepancies. Results must pinpoint which principal holds which privileges, where, from which source, and how to handle them.
 
-Trong chương **Discovery**, đối soát giúp hoàn thiện kiểm kê đặc quyền trước khi áp dụng least privilege, JIT/JEA, bảo vệ credential, giám sát phiên và lưu bằng chứng phục vụ kiểm toán, ứng phó sự cố. Hoạt động này cần bao quát cả tài khoản quản trị của con người, tài khoản dịch vụ và danh tính dùng cho hạ tầng nhạy cảm.
+In the **Discovery** chapter, reconciliation completes the privileged access inventory prior to applying least privilege, JIT/JEA, credential protection, session monitoring, and retaining evidence for audits and incident response. This activity must cover human admin accounts, service accounts, and identities used for sensitive infrastructure.
 
-## 1. Đối soát khác với sao chép thành viên nhóm
+## 1. Reconciliation Differs from Copying Group Memberships
 
-Một directory có thể là nguồn đáng tin cậy cho định danh tài khoản và thành viên nhóm, nhưng không mặc nhiên là nguồn duy nhất quyết định quyền hợp lệ. Nhóm tồn tại trong directory không chứng minh mọi thành viên đều đã được phê duyệt làm quản trị viên.
+A directory can be an authoritative source for account identifiers and group memberships, yet is not automatically the sole authority determining valid privileges. A group existing in a directory does not prove every member was approved as an administrator.
 
-Cần phân biệt ba câu hỏi:
+Distinguish three questions:
 
-1. **Danh tính là ai và đang ở trạng thái nào?** Ví dụ: tài khoản còn hoạt động, thuộc tổ chức nào, là tài khoản người dùng hay dịch vụ.
-2. **Danh tính được phép có quyền gì?** Căn cứ vào vai trò công việc, phê duyệt, phạm vi nhiệm vụ và thời hạn.
-3. **Danh tính thực tế có thể làm gì?** Căn cứ vào cấu hình cấp quyền, điều kiện áp dụng và trạng thái thực thi ở hệ thống đích.
+1. **Who is the identity and what is its status?** E.g., is the account active, which unit does it belong to, is it human or service?
+2. **What privileges is the identity authorized to hold?** Based on job role, approvals, task scope, and duration.
+3. **What can the identity actually do?** Based on grant configuration, applicable conditions, and execution state on target systems.
 
-Đối soát chỉ có ý nghĩa khi các nguồn này được liên kết đúng. Nếu chỉ so sánh danh sách tài khoản trong PAM với danh sách directory, hệ thống có thể bỏ sót một local administrator chưa từng được đưa vào PAM hoặc một cloud role được gán trực tiếp ngoài nhóm quản trị dự kiến.
+Reconciliation only has meaning when these sources are linked accurately. Comparing only a PAM account list against a directory list can miss a local administrator never onboarded into PAM or a cloud role directly assigned outside expected admin groups.
 
-| Nguồn | Thông tin thường cung cấp | Điều không nên tự suy ra |
-| --- | --- | --- |
-| Hồ sơ nhân sự hoặc quản trị danh tính | Trạng thái nhân sự, đơn vị, người quản lý, vòng đời công việc | Quyền thực tế trên mọi tài nguyên |
-| Directory | Định danh tài khoản, nhóm, quan hệ thành viên, một số thuộc tính trạng thái | Mọi thành viên nhóm đều có nhu cầu đặc quyền hợp lệ |
-| Hệ thống phê duyệt hoặc quản trị quyền | Quyền được chấp thuận, người duyệt, scope, thời hạn, ngoại lệ | Cấu hình ở đích đã khớp quyết định |
-| PAM | Ánh xạ tài khoản, vai trò truy cập, kích hoạt JIT, phiên và credential được quản lý | Toàn bộ đường truy cập đều đi qua PAM |
-| Hệ thống đích | Local group, ACL, role assignment, policy và phiên đang hoạt động | Principal nào là chủ sở hữu hợp lệ nếu thiếu liên kết danh tính |
+| Source | Information typically provided | What not to automatically infer |
+|---|---|---|
+| HR or identity governance records | Employment status, department, manager, job lifecycle | Effective privileges on every resource |
+| Directory | Account identifiers, groups, memberships, some status attributes | Every group member has valid privileged need |
+| Approval or access governance system | Approved rights, approver, scope, duration, exceptions | Target configuration already matches decisions |
+| PAM | Account mappings, access roles, JIT activations, sessions, managed credentials | Every access path goes through PAM |
+| Target systems | Local groups, ACLs, role assignments, policies, active sessions | Which principal is the valid owner without identity correlation |
 
-Vai trò nguồn chuẩn phải được quy định theo từng thuộc tính. Ví dụ, directory quản lý trạng thái tài khoản, chủ dịch vụ xác nhận nhu cầu của service account, còn hệ thống phê duyệt quản lý thời hạn một quyền quản trị cụ thể.
+Authoritative source roles must be defined per attribute. For instance, the directory governs account state, service owners confirm service-account needs, and the approval system governs an admin grant's duration.
 
-## 2. Xác định phạm vi đối soát
+## 2. Defining Reconciliation Scope
 
-Trước khi thu thập dữ liệu, cần xác định directory, domain hoặc tenant, nhóm đặc quyền, tập máy chủ, tài khoản dịch vụ, tài nguyên cloud và các loại quyền nằm trong phạm vi.
+Before collecting data, define directories, domains or tenants, privileged groups, server sets, service accounts, cloud resources, and privilege types in scope.
 
-Một phạm vi ban đầu có thể gồm:
+An initial scope can include:
 
-- Nhóm quản trị directory và nhóm được dùng để cấp quyền quản trị máy chủ.
-- Tài khoản quản trị riêng của nhân viên và quan hệ với tài khoản làm việc thông thường.
-- Nhóm cục bộ hoặc role ở đích có nhận thành viên từ directory.
-- Tài khoản dịch vụ, danh tính workload và principal được cấp quyền trực tiếp.
-- Quyền đủ điều kiện kích hoạt, quyền JIT đang hoạt động và ngoại lệ khẩn cấp.
+- Directory admin groups and groups used to grant host administrative rights.
+- Dedicated employee admin accounts and links to ordinary work accounts.
+- Local groups or target roles receiving directory members.
+- Service accounts, workload identities, and directly granted principals.
+- Eligible privileges, active JIT grants, and emergency exceptions.
 
-Phải ghi lại phần chưa quan sát được: máy chủ không liên lạc được, tenant chưa tích hợp, nhóm ngoài phạm vi đọc hoặc tài nguyên không trả đủ policy. Không có dữ liệu không đồng nghĩa không có quyền.
+Record what went unobserved: unreachable servers, unintegrated tenants, unreadable groups, or resources returning incomplete policies. Missing data does not mean zero privilege.
 
-Collector chỉ nên có quyền đọc cần thiết cho việc đối soát. Không cần cấp quyền quản trị directory, đọc giá trị bí mật hoặc sửa nhóm chỉ để tạo báo cáo. Nếu cần kiểm chứng hành động thực tế tại đích, phải tách phép kiểm chứng đó khỏi việc thu thập cấu hình và thực hiện theo phạm vi được cho phép.
+Collectors should hold only read permissions needed for reconciliation. Do not grant directory admin, secret-value reads, or group-edit rights merely to generate reports. If actual target-action verification is needed, separate it from config collection and run within authorized scope.
 
-## 3. Liên kết principal bằng định danh ổn định
+## 3. Linking Principals Using Stable Identifiers
 
-### 3.1. Tránh ghép chỉ theo tên
+### 3.1. Avoid Joining by Name Alone
 
-Tên đăng nhập, UPN, email và distinguished name có thể thay đổi. Cùng một tên cũng có thể xuất hiện ở hai domain hoặc được dùng lại sau khi một tài khoản bị xóa.
+Usernames, UPNs, emails, and distinguished names can change. The same name can appear in two domains or be reused after account deletion.
 
-Khóa liên kết nên bao gồm hệ thống nguồn và định danh ổn định phù hợp. Với Active Directory, có thể cần cả `objectGUID` để theo dõi đối tượng directory và SID để đối chiếu các quyền gắn với security principal. Với directory cloud, dùng tenant cùng object ID hoặc định danh tương ứng của nền tảng.
+Correlation keys should include source system and appropriate stable identifier. For Active Directory, you may need both `objectGUID` to track the directory object and SID to match permissions tied to security principals. For cloud directories, use tenant plus object ID or equivalent platform identifier.
 
-Không coi SID, GUID và object ID ở các hệ thống khác nhau là những giá trị có thể thay thế trực tiếp. Trong môi trường đồng bộ hoặc federation, cần quan hệ ánh xạ được quản lý và có nguồn chứng minh.
+Do not treat SIDs, GUIDs, and object IDs across different systems as directly interchangeable values. In synced or federated environments, managed mapping relationships backed by authoritative evidence are required.
 
-| Trường hợp | Cách xử lý |
-| --- | --- |
-| Đổi tên tài khoản nhưng đối tượng không đổi | Giữ liên kết theo định danh ổn định; cập nhật tên hiển thị |
-| Xóa rồi tạo tài khoản mới cùng tên | Xem là principal mới; không tự chuyển quyền cũ theo tên |
-| Tài khoản quản trị riêng của cùng nhân viên | Lưu quan hệ chủ sở hữu rõ ràng với hồ sơ con người |
-| Principal đến từ domain hoặc tenant khác | Giữ định danh nguồn và kiểm tra quan hệ tin cậy liên quan |
-| Chưa phân giải được principal | Đánh dấu chưa xác minh; không tự kết luận đã nghỉ việc hoặc phải xóa |
+| Case | Handling |
+|---|---|
+| Account renamed while object unchanged | Retain link by stable ID; update display name |
+| Old account deleted and new account created with same name | Treat as new principal; never transfer old rights by name |
+| Dedicated admin account for same employee | Store explicit ownership link to human profile |
+| Principal from another domain or tenant | Keep source identifier and check relevant trust relationships |
+| Unresolvable principal | Flag unverified; do not auto-conclude resigned or delete |
 
-Trong Active Directory, `SIDHistory` nếu có cũng cần được xét khi phân tích quyền theo cơ chế áp dụng. Đây là dữ liệu có thể ảnh hưởng tới quyền, không phải lý do để ghép tùy ý mọi SID cũ vào một tài khoản mới.
+In Active Directory, `SIDHistory`, if present, must also be evaluated during privilege analysis per applicable mechanics. It is data that can affect privileges, not a reason to arbitrarily merge old SIDs onto a new account.
 
-### 3.2. Tách danh tính con người và danh tính máy
+### 3.2. Separating Human and Machine Identities
 
-Một service account không có hồ sơ nhân sự không nhất thiết là tài khoản mồ côi. Nó có thể thuộc một ứng dụng hợp lệ và cần chủ sở hữu dịch vụ, workload phụ thuộc, mục đích, quyền cùng vòng đời credential.
+A service account without an HR record is not necessarily orphaned. It may belong to a valid application needing a service owner, dependent workloads, purpose, privileges, and credential lifecycle.
 
-Tương tự, tài khoản break-glass có thể được thiết kế không dùng hằng ngày. Cần đối chiếu với ngoại lệ và quy trình khẩn cấp đã được phê duyệt, thay vì coi việc không có log gần đây là đủ để thu hồi.
+Likewise, break-glass accounts may be designed not to be used daily. Reconcile against approved exceptions and emergency workflows rather than treating absence of recent logs as sufficient to revoke.
 
-Quan hệ sở hữu nên cho phép một người có nhiều tài khoản đặc quyền và một dịch vụ có nhiều danh tính theo môi trường. Không nên ép mọi tài khoản về một phép nối duy nhất theo email.
+Ownership links should allow one person to hold multiple privileged accounts and one service to have multiple per-environment identities. Never force every account into a 1:1 join by email.
 
-## 4. Phân giải quyền qua nhóm và phạm vi
+## 4. Resolving Privileges Across Groups and Scopes
 
-### 4.1. Thành viên trực tiếp chưa phải toàn bộ quan hệ
+### 4.1. Direct Members Are Not the Whole Picture
 
-Ví dụ:
-
-```text
-Tài khoản quản trị của kỹ sư
-    -> nhóm trực ca
-    -> nhóm quản trị ứng dụng
-    -> nhóm cục bộ Administrators trên APP-02
-    -> quyền quản trị hệ điều hành tại APP-02
-```
-
-Một truy vấn chỉ đọc thành viên trực tiếp của nhóm cuối có thể chỉ thấy tên nhóm quản trị ứng dụng. Để xác định người dùng, cần phân giải các lớp thành viên được nền tảng hỗ trợ và giữ lại đường cấp quyền.
-
-Khi phân giải, cần xử lý vòng lặp trong đồ thị, giới hạn phạm vi và ghi rõ cạnh nào chưa đọc được. Không bỏ qua principal chưa phân giải rồi báo tập quyền là đầy đủ.
-
-Với Active Directory, không nên xem thuộc tính `memberOf` đơn thuần là danh sách đầy đủ mọi nhóm hiệu lực. Nó không tự biểu diễn toàn bộ thành viên bắc cầu và không thể hiện primary group theo cùng cách với các quan hệ thành viên thông thường. Cần dùng cơ chế phân giải phù hợp với yêu cầu và phạm vi.
-
-Loại nhóm, phạm vi nhóm, trust và vị trí tài nguyên cũng ảnh hưởng tới khả năng cấp quyền. Một nhóm phân phối hoặc một quan hệ lồng nhau nhìn thấy trong directory không mặc nhiên tạo ra quyền bảo mật tại mọi đích.
-
-### 4.2. Nối nhóm directory với cấu hình ở đích
-
-Thành viên của nhóm `APP-OPS` chỉ trở thành quyền trên máy chủ nếu có cấu hình nối nhóm đó với local group, ACL, role hoặc cơ chế tương ứng. Discovery phải kiểm tra liên kết ở đích, không suy từ tên nhóm.
-
-Quyền cũng có thể được cấp trực tiếp cho người dùng, service account hoặc nhóm cục bộ mà không qua nhóm directory dự kiến. Nếu chỉ đối soát đường chuẩn, các đường cấp quyền ngoài quy trình vẫn có thể tồn tại.
-
-### 4.3. Kiểm kê cả quyền quản lý directory
-
-Directory không chỉ chứa tài khoản mà còn có các quyền quản trị chính nó. Quyền sửa thành viên nhóm đặc quyền, thay đổi thông tin xác thực hoặc sửa ACL của đối tượng nhạy cảm có thể ảnh hưởng đến nhiều hệ thống sử dụng directory.
-
-Vì vậy, cần xem các quyền ủy quyền liên quan trong phạm vi, không chỉ nhóm có tên quen thuộc như quản trị viên. Mức tác động phụ thuộc đối tượng được quản lý, loại quyền và các ràng buộc thực tế.
-
-## 5. Chuẩn hóa quyền trước khi so sánh
-
-Không nên so sánh một danh sách tên nhóm directory với một danh sách tên role ở đích rồi coi các tên khác nhau là sai lệch. Cần chuyển chúng về mô hình mô tả cùng một khả năng quản trị.
-
-Một bản ghi quyền chuẩn hóa có thể gồm:
-
-| Thành phần | Ví dụ nội dung |
-| --- | --- |
-| Principal | Định danh nguồn và ID tài khoản quản trị |
-| Khả năng | Xem trạng thái, khởi động lại dịch vụ, quản lý máy chủ hoặc sửa cấp quyền |
-| Tài nguyên | Máy chủ, dịch vụ, vault, project hoặc tập tài sản đã định danh |
-| Đường cấp quyền | Nhóm trực tiếp, nhóm lồng nhau, assignment trực tiếp hoặc policy tài nguyên |
-| Thời gian | Thời điểm bắt đầu, hết hạn, lịch được phép sử dụng |
-| Chế độ | Thường trực, đủ điều kiện kích hoạt hoặc đang kích hoạt JIT |
-| Điều kiện | Phê duyệt, endpoint, ngữ cảnh xác thực và các ràng buộc áp dụng |
-| Bằng chứng | Nguồn, phiên bản, thời gian quan sát và độ đầy đủ dữ liệu |
-
-Mô hình này là cấu trúc phục vụ đối soát, không thay thế cơ chế đánh giá quyền của hệ điều hành hay cloud. Khi tính quyền hiệu lực, phải xử lý đúng policy, deny, phạm vi kế thừa và điều kiện của nền tảng đích.
-
-Nên giữ riêng ba lớp bằng chứng:
-
-- **Cấu hình cấp quyền:** quan sát được assignment, thành viên nhóm hoặc ACL.
-- **Khả năng truy cập được xác minh:** có kết quả từ cơ chế đánh giá phù hợp cho hành động và bối cảnh cụ thể.
-- **Hoạt động đã xảy ra:** log ghi nhận principal đã thực hiện hành động trong khoảng quan sát.
-
-Không thấy hoạt động không có nghĩa không có quyền. Ngược lại, một assignment hiện tại cũng không chứng minh mọi hành động đều thực thi được nếu còn điều kiện hoặc giới hạn chưa xét.
-
-## 6. So sánh quyền được phê duyệt và quyền quan sát
-
-### 6.1. Hai tập dữ liệu cần có
-
-**Quyền được phê duyệt** mô tả trạng thái mong muốn: principal nào được phép làm gì, trên đâu, trong điều kiện và thời hạn nào. Nguồn có thể là danh mục vai trò, phê duyệt nhiệm vụ và ngoại lệ còn hiệu lực.
-
-**Quyền quan sát** mô tả trạng thái thu thập được từ directory, PAM và tài nguyên đích. Tập này phải kèm độ mới, độ bao phủ và mức xác minh.
-
-Về mặt khái niệm:
+Example:
 
 ```text
-Quyền dư: có khả năng vượt ngoài phạm vi phê duyệt còn hiệu lực.
-Quyền thiếu: khả năng cần thiết đã được phê duyệt nhưng chưa hiện diện.
-Chưa kết luận: thiếu ánh xạ, thiếu policy, sai khác thời điểm hoặc chưa xét đủ điều kiện.
+Engineer admin account
+    -> on-call group
+    -> application admin group
+    -> local Administrators group on APP-02
+    -> OS administrative privileges on APP-02
 ```
 
-Đây không chỉ là phép trừ hai danh sách. Một quyền rộng ở đích có thể bao trùm nhiều quyền hẹp đã được phê duyệt nhưng vẫn còn phần dư. Một assignment đủ điều kiện kích hoạt cũng không nên bị so với quyền đang hoạt động như hai trạng thái tương đương.
+A query reading only direct members of the final group may see only the application admin group name. To find human users, resolve membership layers supported by the platform and preserve the grant path.
 
-### 6.2. Nhận diện các loại sai lệch
+During resolution, handle graph cycles, scope boundaries, and explicitly log unreadable edges. Never skip unresolved principals and report the privilege set as complete.
 
-| Loại sai lệch | Ví dụ | Hướng xác minh |
-| --- | --- | --- |
-| Quyền ngoài phê duyệt | Người dùng có local admin trên máy chủ ngoài tập được giao | Kiểm tra đường cấp quyền và quyết định hợp lệ gần nhất |
-| Quyền thiếu | Đã duyệt JIT nhưng endpoint chưa nhận assignment | Kiểm tra kích hoạt, điều kiện, lỗi đồng bộ và trạng thái đích |
-| Quyền chưa thu hồi | Quyết định kết thúc đã có nhưng assignment vẫn hiện diện | Đối chiếu thời điểm, cơ chế thu hồi và khả năng truy cập còn lại |
-| Principal chưa ánh xạ | ACL chứa SID hoặc object ID không phân giải được | Kiểm tra nguồn định danh, trust, dữ liệu đã xóa và độ bao phủ |
-| Chủ sở hữu chưa rõ | Service account mạnh chưa có chủ quản được xác nhận | Xác định workload, đơn vị vận hành và nhu cầu |
-| Đường cấp quyền ngoài quy trình | Người dùng được gán trực tiếp thay vì qua nhóm được quản lý | Kiểm tra ngoại lệ và lý do cấp trực tiếp |
-| Phạm vi rộng hơn | Nhóm ứng dụng được gán quyền cả môi trường sản xuất | So sánh tài nguyên thực tế với tập được duyệt |
-| Sai chế độ cấp quyền | Nhu cầu chỉ được kích hoạt theo JIT nhưng quyền tồn tại thường trực | Kiểm tra quyền thực sự được cấp bởi assignment và điều kiện cưỡng chế |
+In Active Directory, do not treat the plain `memberOf` attribute as a complete list of all effective groups. It does not automatically reflect all transitive memberships or primary group membership the same way as standard membership links. Use resolution mechanisms matched to requirements and scope.
 
-Không kết luận một principal là mồ côi chỉ vì lần truy vấn hiện tại không phân giải được. Có thể tài khoản đến từ directory khác, collector thiếu quyền đọc hoặc dữ liệu tham chiếu đã cũ. Cần phân biệt **chưa phân giải**, **không có chủ sở hữu xác nhận** và **đã xác minh không còn hợp lệ**.
+Group type, group scope, trusts, and resource placement also affect privilege propagation. A distribution group or nested relationship seen in the directory does not automatically create security privileges at every target.
 
-Một tài khoản đã bị vô hiệu hóa nhưng vẫn nằm trong nhóm mạnh là dấu hiệu cần xử lý cấu hình và vòng đời. Tuy nhiên, cần tách khả năng đăng nhập mới, quyền cấu hình còn lưu và các phiên hoặc credential còn hiệu lực; không diễn giải chúng thành một trạng thái duy nhất.
+### 4.2. Linking Directory Groups to Target Configurations
 
-### 6.3. Ngoại lệ cũng phải có phạm vi và hạn
+Membership in `APP-OPS` becomes server privileges only if target configuration maps that group to a local group, ACL, role, or equivalent mechanism. Discovery must verify the target linkage rather than guessing from group names.
 
-Tài khoản khẩn cấp, công việc chuyển đổi hoặc quyền hỗ trợ của bên thứ ba có thể có ngoại lệ hợp lệ. Ngoại lệ cần mô tả rõ principal, quyền, tài sản, người chịu trách nhiệm, lý do, thời hạn và biện pháp bù đắp.
+Privileges can also be granted directly to users, service accounts, or local groups bypassing intended directory groups. Reconciling only standard paths leaves out-of-band grant paths hidden.
 
-Không loại bỏ hoàn toàn đối tượng có ngoại lệ khỏi discovery. Vẫn cần theo dõi quyền và xác minh ngoại lệ chưa hết hạn, chưa bị mở rộng hoặc thay đổi chủ thể.
+### 4.3. Inventorying Directory Administration Rights Too
 
-## 7. Đối soát trong điều kiện dữ liệu thay đổi
+Directories hold not just accounts, but permissions administering the directory itself. Permissions to edit privileged group members, alter credentials, or modify ACLs on sensitive objects can affect every system relying on the directory.
 
-### 7.1. Không giả định mọi nguồn là cùng một bản chụp
+Review relevant delegated permissions in scope, not only familiarly named administrator groups. Impact depends on managed objects, permission types, and practical constraints.
 
-Directory có thể sao chép qua nhiều máy chủ; đồng bộ lên cloud có độ trễ; PAM và hệ thống đích có lịch cập nhật riêng. Cùng một lần chạy đối soát có thể đọc các trạng thái thuộc những thời điểm khác nhau.
+## 5. Normalizing Privileges Before Comparing
 
-Mỗi nguồn nên có ít nhất thời gian thu thập, trạng thái thành công, phạm vi đã đọc, lỗi và thông tin phiên bản hoặc mốc sự kiện nếu nền tảng cung cấp. Nếu không có phiên bản nhất quán toàn cục, phải ghi nhận giới hạn đó thay vì tạo cảm giác dữ liệu đồng thời tuyệt đối.
+Do not compare a list of directory group names against a list of target role names and treat differing names as drift. Map both into a model describing equivalent administrative capabilities.
 
-Khi thấy một thành viên mới ở directory nhưng chưa xuất hiện ở đích, có thể ghi trạng thái chờ xác minh lan truyền nếu có sự kiện thay đổi hợp lệ và còn trong giới hạn được quy định. Trạng thái này cần mốc kiểm tra lại và ngưỡng chuyển xử lý; không được kéo dài vô hạn.
+A normalized privilege record can include:
 
-### 7.2. Xem JIT theo đúng thời điểm
+| Component | Example content |
+|---|---|
+| Principal | Source identifier and admin account ID |
+| Capability | View status, restart service, manage host, or modify grants |
+| Resource | Identified server, service, vault, project, or asset group |
+| Grant path | Direct group, nested group, direct assignment, or resource policy |
+| Time | Start time, expiration, permitted schedule |
+| Mode | Standing, eligible for activation, or active JIT |
+| Conditions | Approval, endpoint, authentication context, and applicable limits |
+| Evidence | Source, version, observation time, and data completeness |
 
-Trước cửa sổ kích hoạt, một người có thể đủ điều kiện dùng role nhưng chưa có quyền hoạt động. Trong cửa sổ, assignment tạm thời có thể hợp lệ. Sau khi hết hạn, cần xác minh việc thu hồi ở điểm thực thi.
+This model structures reconciliation; it does not replace OS or cloud authorization evaluators. When computing effective privileges, accurately process policies, denies, inheritance scopes, and target platform conditions.
 
-Nếu lấy bản chụp phê duyệt lúc 10:00 và bản chụp quyền lúc 10:10 trong khi cửa sổ JIT đã kết thúc lúc 10:05, phép so sánh không xét thời gian có thể kết luận sai. Mỗi phát hiện phải nói rõ nó phản ánh thời điểm nào.
+Keep three evidence layers distinct:
 
-### 7.3. Thu hồi nhóm không đồng nghĩa thu hồi mọi phiên
+- **Grant configuration:** observed assignment, group membership, or ACL.
+- **Verified access capability:** evaluation outcome from an appropriate mechanism for a specific action and context.
+- **Occurred activity:** logs showing the principal executed an action during the observation window.
 
-Nhiều hệ thống ghi quyền hoặc thông tin nhóm vào token, ticket, phiên đăng nhập hay kết nối đã thiết lập. Thay đổi directory có thể ảnh hưởng tới lần xác thực hoặc đánh giá sau nhưng không tự chấm dứt mọi hoạt động hiện có.
+Zero observed activity does not mean zero privilege. Conversely, a standing assignment does not prove every action can execute if unchecked conditions or limits apply.
 
-Ví dụ, một phiên quản trị đã đăng nhập trước khi thành viên nhóm bị gỡ có thể giữ trạng thái quyền theo cơ chế của nền tảng. Khi xử lý thu hồi khẩn cấp, cần xem cả phiên, token, credential và kết nối liên quan, thay vì chỉ kiểm tra danh sách nhóm đã sạch.
+## 6. Comparing Approved vs. Observed Privileges
 
-Không phải mọi tác vụ đã khởi chạy đều tự dừng khi quyền khởi tạo hết hiệu lực. Quy trình cần xác định tác vụ nào được hoàn tất, tác vụ nào phải hủy và bằng chứng nào xác nhận hành vi ở đích.
+### 6.1. Two Required Datasets
 
-## 8. Một luồng đối soát có thể vận hành
+**Approved privileges** describe desired state: which principal may do what, where, under which conditions and duration. Sources may include role catalogs, task approvals, and active exceptions.
 
-Luồng dưới đây minh họa các bước đánh giá, không phải script áp dụng thay đổi:
+**Observed privileges** describe state collected from directories, PAM, and target resources. This dataset must include freshness, coverage, and verification levels.
+
+Conceptually:
 
 ```text
-1. Chốt phạm vi và các nguồn chịu trách nhiệm cho từng thuộc tính.
-2. Thu thập directory, phê duyệt, PAM và cấu hình đích kèm thời gian.
-3. Ghi lỗi, phân trang còn thiếu và phạm vi chưa quan sát được.
-4. Liên kết principal bằng định danh ổn định; giữ các trường hợp chưa rõ.
-5. Phân giải đường nhóm, assignment, trust và phạm vi tài nguyên.
-6. Chuẩn hóa khả năng quản trị, chế độ cấp quyền và thời hạn.
-7. So sánh theo ngữ nghĩa nền tảng, xét ngoại lệ và thời điểm.
-8. Tạo phát hiện kèm bằng chứng, độ tin cậy và người chịu trách nhiệm.
-9. Xác minh lại nguồn hiện hành trước mọi quyết định thay đổi.
-10. Sau xử lý, thu thập lại và kiểm tra tác động còn tồn tại.
+Excess privilege: capability exceeding currently valid approved scope.
+Missing privilege: necessary approved capability absent at target.
+Undetermined: missing mapping, missing policy, timestamp mismatch, or unchecked conditions.
 ```
 
-Nếu một thay đổi thu hồi vừa xảy ra trong khi đối soát đang chạy, không dùng bản phê duyệt cũ để tự cấp lại quyền. Cần kiểm tra quyết định mới nhất, phiên bản và lý do thay đổi. Đối soát phát hiện sự khác biệt; việc sửa phải tuân theo ý định quản trị hiện hành.
+This is not mere set subtraction between two lists. One broad permission at the target can cover several narrow approved rights while still leaving excess. An eligible assignment should also not be compared against active permissions as equivalent states.
 
-## 9. Ví dụ: quyền JEA đúng nhưng vẫn còn local admin
+### 6.2. Identifying Discrepancy Types
 
-Giả sử tài khoản quản trị `minh-admin` được ánh xạ tới một nhân viên đang hoạt động. Nhiệm vụ hiện tại chỉ cho phép xem trạng thái và khởi động lại dịch vụ thanh toán trên `APP-02`, trong cửa sổ JIT từ 14:00 đến 14:30.
+| Discrepancy type | Example | Verification direction |
+|---|---|---|
+| Unapproved privilege | User holds local admin on servers outside assigned set | Check grant path and latest valid decisions |
+| Missing privilege | JIT approved, yet endpoint lacks assignment | Check activation, conditions, sync errors, and target state |
+| Unrevoked privilege | Termination decision issued, yet assignment remains | Check timing, revocation mechanism, and remaining access |
+| Unmapped principal | ACL holds unresolvable SID or object ID | Check identity source, trusts, deleted data, and coverage |
+| Unclear owner | Powerful service account lacks confirmed custodian | Identify workload, operations unit, and need |
+| Out-of-band grant path | User granted directly instead of via managed group | Check exceptions and rationale for direct grant |
+| Overbroad scope | App group granted rights across entire production | Compare actual resources against approved set |
+| Wrong grant mode | Need is JIT-only, yet privilege exists permanently | Check actual assignment grants and enforcement rules |
 
-Đợt đối soát lúc 14:10 thu được:
+Do not conclude a principal is orphaned merely because the current query failed to resolve it. The account may originate from another directory, the collector may lack read rights, or reference data may be stale. Distinguish **unresolved**, **lacking confirmed owner**, and **verified no longer valid**.
 
-| Nguồn | Dữ liệu quan sát |
-| --- | --- |
-| Directory | Tài khoản còn hoạt động, thuộc nhóm phục vụ truy cập endpoint ứng dụng |
-| Phê duyệt | Chỉ hai hành động trên dịch vụ được giao tại `APP-02`, hết hạn 14:30 |
-| PAM | Có kích hoạt và phiên tương ứng trên `APP-02` |
-| Endpoint `APP-02` | Vai trò JEA công bố đúng các chức năng được duyệt |
-| Máy chủ `APP-03` | Tài khoản được thêm trực tiếp vào nhóm cục bộ `Administrators` |
+A disabled account remaining in a powerful group signals a configuration and lifecycle cleanup item. However, separate ability to log in anew, stored grant configuration, and active sessions or credentials rather than collapsing them into one state.
 
-Nếu chỉ so sánh nhóm directory với vai trò PAM, kết quả có thể trông hợp lệ. Khi đối soát thêm cấu hình đích, quyền quản trị trực tiếp trên `APP-03` là một đường ngoài phạm vi phê duyệt đã thu thập.
+### 6.3. Exceptions Also Need Scope and Expiration
 
-Phát hiện cần ghi rõ:
+Emergency accounts, transition work, or third-party support may hold valid exceptions. Exceptions should explicitly state principal, privileges, assets, accountable owner, rationale, expiration, and compensating controls.
 
-- Principal được liên kết bằng định danh nào, không chỉ bằng tên `minh-admin`.
-- Cấu hình local group trên `APP-03` là nguồn của quyền dư.
-- Quyết định hiện hành chỉ bao phủ `APP-02` và các hành động dịch vụ cụ thể.
-- Có hay không ngoại lệ hợp lệ cho `APP-03`; dữ liệu đã đủ tới mức nào.
-- Việc thực thi hoặc đăng nhập tại `APP-03` đã được xác minh hay mới xác nhận cấu hình cấp quyền.
+Never drop excepted objects entirely from discovery. Continue tracking privileges and verifying exceptions have not expired, expanded, or shifted subjects.
 
-Giả sử tới 14:35 nhóm phục vụ kích hoạt đã được gỡ khỏi directory nhưng phiên trên `APP-02` vẫn còn kết nối. Chỉ riêng kết nối còn mở chưa chứng minh người dùng vẫn thực hiện được hành động đặc quyền, nhưng là lý do để xác minh cơ chế hết hạn của endpoint. Không đánh dấu thu hồi hoàn tất chỉ vì directory đã đúng.
+## 7. Reconciling Under Changing Data Conditions
 
-Khi xử lý, cần xem riêng đường local admin tại `APP-03` và vòng đời phiên tại `APP-02`. Hai đường này có nguồn quyền, chủ quản và cách khắc phục khác nhau.
+### 7.1. Never Assume Every Source Shares One Snapshot
 
-## 10. Ưu tiên và xử lý sai lệch
+Directories replicate across servers; cloud sync incurs latency; PAM and target systems follow distinct update schedules. One reconciliation run can read states from slightly different timestamps.
 
-### 10.1. Ưu tiên theo tác động và độ tin cậy
+Each source should carry at least collection time, success status, read scope, errors, and version or event markers where supported. Without a global consistent snapshot, document that limit rather than implying absolute simultaneity.
 
-Những trường hợp cần ưu tiên thường gồm quyền trên hệ thống sản xuất nhạy cảm, khả năng sửa cấp quyền, tài khoản đã mất điều kiện sử dụng nhưng còn đường truy cập, hoặc quyền không qua cơ chế PAM dự kiến.
+When a new member appears in a directory yet has not reached a target, you can record a pending-propagation state if a valid change event exists within defined thresholds. That state requires a re-check deadline and escalation threshold; never let it persist indefinitely.
 
-Độ tin cậy phải tách khỏi mức tác động. Một principal chưa phân giải nhưng có cấu hình quản trị toàn bộ hệ thống có thể cần xác minh gấp, dù chưa đủ bằng chứng kết luận chủ thể không hợp lệ.
+### 7.2. Evaluating JIT at the Exact Time
 
-| Phát hiện | Trọng tâm xử lý |
-| --- | --- |
-| Quyền mạnh ngoài phê duyệt trên tài sản nhạy cảm | Xác minh nhanh trạng thái hiện hành và phối hợp chủ tài sản |
-| Tài khoản bị vô hiệu hóa nhưng còn assignment hoặc phiên liên quan | Kiểm tra cả cấu hình, phiên và credential còn sử dụng được |
-| Nhóm chưa phân giải thành viên | Hoàn thiện dữ liệu, đánh giá tác động tiềm năng |
-| Thiếu quyền đã duyệt cho tác vụ vận hành | Xác minh nguyên nhân và quyết định hiện hành trước khi cấp bổ sung |
-| Sai khác còn trong giới hạn lan truyền hợp lệ | Theo dõi có hạn, kiểm tra lại và chuyển xử lý nếu quá ngưỡng |
+Before the activation window, a person may be eligible for a role without active rights. During the window, temporary assignments may be valid. After expiration, verify revocation at the enforcement point.
 
-### 10.2. Không biến đối soát thành tự động cấp hoặc xóa quyền
+If you capture approvals at 10:00 and privileges at 10:10 while the JIT window ended at 10:05, time-blind comparison can draw wrong conclusions. Every finding must state which timestamp it reflects.
 
-Trước khi sửa một sai lệch, cần xác minh bằng chứng mới nhất, nhu cầu hợp lệ, ngoại lệ và phụ thuộc dịch vụ. Với quyền được cho là thiếu, phải kiểm tra xem việc gỡ quyền có phải quyết định an ninh mới hơn hay không.
+### 7.3. Group Revocation Does Not Equal Revoking All Sessions
 
-Đối với service account, gỡ nhóm hoặc đổi credential có thể ảnh hưởng nhiều dịch vụ. Cần biết ứng dụng nào sử dụng, cách cập nhật phụ thuộc, cách xác nhận phục hồi và phương án xử lý khi có lỗi.
+Many systems embed rights or group claims inside tokens, tickets, login sessions, or established connections. Directory changes affect future authentications or evaluations without automatically killing all existing activity.
 
-Nếu nghi ngờ credential đã bị lộ, việc sửa thành viên nhóm có thể chưa đủ. Quy trình ứng phó cần xem quyền, bí mật, token và phiên theo cơ chế thực tế, đồng thời giữ bằng chứng. Luân chuyển credential phải đi cùng cập nhật nơi sử dụng hợp lệ để tránh tạo gián đoạn không kiểm soát.
+For example, an admin session logged in before group removal may retain privilege state per platform mechanics. In emergency revocations, check sessions, tokens, credentials, and connections alongside verifying the group list is clean.
 
-Sau xử lý, thu thập lại đường quyền liên quan và kiểm tra những đường thay thế. Loại bỏ một assignment trực tiếp không giải quyết được vấn đề nếu principal vẫn nhận cùng quyền qua nhóm khác.
+Not every already-launched job automatically halts when its initiating permission expires. Processes must define which tasks complete, which must abort, and what evidence confirms target behavior.
 
-### 10.3. Tiêu chí đóng phát hiện
+## 8. An Operational Reconciliation Flow
 
-Một phát hiện chỉ nên được đóng khi có quyết định rõ ràng và bằng chứng tương ứng. Ví dụ:
+The flow below illustrates evaluation steps, not a change-applying script:
 
-- Quyền không hợp lệ đã bị gỡ ở nguồn cấp quyền và được xác minh tại đích theo yêu cầu.
-- Phiên hoặc credential cần thu hồi đã được xử lý, hoặc phần tồn tại còn lại được đánh giá và quản lý rõ ràng.
-- Quyền hợp lệ đã được xác nhận bằng phê duyệt hiện hành với scope và thời hạn phù hợp.
-- Ngoại lệ được chấp thuận bởi đúng thẩm quyền và có mốc rà soát.
-- Phát hiện do dữ liệu thiếu đã được phân giải với bằng chứng, không chỉ bị bỏ qua.
+```text
+1. Lock scope and authoritative sources per attribute.
+2. Collect directory, approvals, PAM, and target config with timestamps.
+3. Log errors, missing pagination, and unobserved scopes.
+4. Correlate principals via stable identifiers; retain unclear cases.
+5. Resolve group paths, assignments, trusts, and resource scopes.
+6. Normalize administrative capabilities, grant modes, and durations.
+7. Compare using platform semantics, considering exceptions and timing.
+8. Generate findings with evidence, confidence, and accountable owners.
+9. Re-verify current authoritative sources prior to any change decision.
+10. Post-remediation, re-collect and check remaining impact.
+```
 
-Đổi trạng thái trên báo cáo mà không kiểm tra lại thực tế không chứng minh sai lệch đã được xử lý.
+If a revocation occurred mid-reconciliation, never use stale approval data to automatically re-grant rights. Check the latest decision, version, and change reason. Reconciliation detects discrepancies; fixes must follow current governance intent.
 
-## 11. Lưu bằng chứng đối soát
+## 9. Example: Valid JEA Rights Alongside Remaining Local Admin
 
-Mỗi phát hiện cần có đủ dữ liệu để một người khác tái dựng kết luận mà không phải dựa vào trí nhớ của người chạy collector.
+Suppose admin account `minh-admin` maps to an active employee. Current tasks only allow checking status and restarting the payment service on `APP-02`, within a JIT window from 14:00 to 14:30.
 
-Nên lưu định danh principal và chủ sở hữu, scope, quyền được duyệt, quyền quan sát, đường cấp quyền, trạng thái kích hoạt và các mốc thời gian liên quan. Kèm theo đó là nguồn dữ liệu, phiên bản hoặc bản chụp policy, phạm vi thu thập thành công và những điều kiện chưa kiểm tra được.
+Reconciliation at 14:10 observes:
 
-Quá trình xử lý cũng cần ghi người đánh giá, quyết định, yêu cầu thay đổi, kết quả tại đích và thời điểm xác minh lại. Nếu có thay đổi trong khi đang xử lý, giữ được liên kết giữa các phiên bản để tránh dùng bằng chứng cũ cho trạng thái mới.
+| Source | Observed data |
+|---|---|
+| Directory | Account active, member of group enabling access to app endpoints |
+| Approval | Only two actions on assigned service at `APP-02`, expiring 14:30 |
+| PAM | Matching activation and session on `APP-02` |
+| Endpoint `APP-02` | JEA role exposes exactly the approved functions |
+| Server `APP-03` | Account directly added to local `Administrators` group |
 
-Không đưa mật khẩu, token hoặc giá trị bí mật vào hồ sơ đối soát. Dữ liệu danh tính, nhóm và bản đồ đặc quyền vẫn cần được bảo vệ vì có thể chỉ ra đường truy cập tới hệ thống quan trọng. Quyền sửa hoặc xóa bằng chứng nên được tách khỏi vai trò đang được kiểm tra.
+Comparing only directory groups with PAM roles could look compliant. Reconciling target configurations exposes direct admin rights on `APP-03` outside collected approvals.
 
-## 12. Tiêu chí kiểm chứng và duy trì đối soát
+The finding must clearly state:
 
-Khi xây dựng quy trình, cần kiểm chứng các tình huống có kết quả dự kiến rõ ràng. Bảng dưới đây là gợi ý cho môi trường thử nghiệm hoặc bộ dữ liệu được quản lý, không phải kết quả kiểm thử của một triển khai cụ thể.
+- Which identifier links the principal, not just the name `minh-admin`.
+- Local group config on `APP-03` as the excess privilege source.
+- Current decisions cover only `APP-02` and specific service actions.
+- Whether a valid exception exists for `APP-03`; how complete the data is.
+- Whether execution or login on `APP-03` was verified or only grant configuration.
 
-| Tình huống | Kết quả cần đạt |
-| --- | --- |
-| Tài khoản đổi tên nhưng ID không đổi | Giữ đúng ánh xạ và lịch sử |
-| Tài khoản mới dùng lại tên cũ | Không kế thừa liên kết hoặc phê duyệt theo tên |
-| Quyền đến từ nhóm lồng nhau hoặc nhóm cục bộ | Nối được đầy đủ đường cấp quyền hoặc chỉ rõ phần còn thiếu |
-| Có primary group, trust hoặc principal từ nguồn khác | Không bỏ sót chỉ vì một truy vấn thành viên đơn giản |
-| Service account không có hồ sơ nhân sự | Phân loại theo danh tính máy và chủ dịch vụ |
-| Quyền đủ điều kiện nhưng chưa kích hoạt | Không coi như quyền JIT đang hoạt động |
-| Phiên được mở trước thời điểm thu hồi | Xem xét khả năng tồn tại sau thay đổi directory |
-| Collector gặp lỗi hoặc không lấy hết các trang dữ liệu | Ghi nhận kết quả không đầy đủ, không tự báo hết quyền |
-| Dữ liệu phê duyệt cũ mâu thuẫn với thu hồi mới | Không tự cấp lại quyền bằng trạng thái cũ |
-| Một đường quyền bị gỡ nhưng đường khác còn tồn tại | Chưa đóng phát hiện nếu phần vượt phạm vi vẫn còn |
+Suppose at 14:35 the activation group is removed from the directory, yet the session on `APP-02` remains connected. An open connection alone does not prove the user can still execute privileged actions, yet warrants verifying endpoint expiration enforcement. Never mark revocation complete simply because the directory looks clean.
 
-Nên kết hợp đối soát định kỳ với sự kiện thay đổi tài khoản, nhóm, assignment và phê duyệt theo khả năng của hệ thống. Cần có lượt đối soát đầy đủ để phát hiện sự kiện bị bỏ lỡ hoặc ánh xạ sai tích lũy.
+In remediation, address the local admin path on `APP-03` and session lifecycle on `APP-02` separately. Both paths differ in privilege source, owner, and fix.
 
-Các chỉ số hữu ích gồm tỷ lệ tài sản được quan sát thành công, số principal chưa phân giải, tuổi dữ liệu, số quyền đặc biệt chưa có chủ quản, thời gian từ quyết định thu hồi đến xác minh tại đích và tỷ lệ sai lệch lặp lại sau xử lý.
+## 10. Prioritizing and Handling Discrepancies
 
-Đối soát có giá trị khi liên kết được danh tính, ý định cấp quyền và khả năng truy cập thực tế trong đúng phạm vi thời gian. Directory là một nguồn quan trọng của bản đồ đó; PAM cần nối nó với hệ thống phê duyệt, cấu hình đích, credential và phiên để quản lý đặc quyền xuyên suốt vòng đời.
+### 10.1. Prioritizing by Impact and Confidence
+
+High-priority items typically include rights on sensitive production systems, ability to alter grants, accounts losing eligibility while retaining access paths, or privileges bypassing intended PAM controls.
+
+Separate confidence from impact. An unresolved principal configured with system-wide admin may require urgent verification even before proving the subject is invalid.
+
+| Finding | Remediation focus |
+|---|---|
+| Unapproved strong rights on sensitive assets | Quickly verify current state and coordinate with asset owner |
+| Disabled account with active assignments or sessions | Inspect configs, sessions, and still-usable credentials |
+| Group with unresolved members | Complete data collection; assess potential blast radius |
+| Missing approved rights for operations | Verify cause and current decision before adding grants |
+| Drift within valid propagation window | Time-bound monitoring, re-check, and escalate past threshold |
+
+### 10.2. Never Turn Reconciliation Into Auto-Granting or Auto-Deletion
+
+Before fixing a discrepancy, verify the latest evidence, legitimate business need, exceptions, and service dependencies. For supposedly missing privileges, check whether removal reflects a newer security decision.
+
+For service accounts, removing groups or rotating credentials can disrupt multiple services. Know consuming apps, dependency updates, recovery validation, and error handling.
+
+If credential compromise is suspected, editing group membership alone may fall short. Incident response must check rights, secrets, tokens, and sessions per actual mechanics while preserving evidence. Credential rotation must pair with updating legitimate consumers to prevent uncontrolled outages.
+
+Post-remediation, re-collect relevant privilege paths and check alternate paths. Deleting a direct assignment fails if the principal retains identical rights via another group.
+
+### 10.3. Finding Closure Criteria
+
+Close a finding only with a clear decision and matching evidence. For example:
+
+- Invalid privilege removed at grant source and verified at target as required.
+- Sessions or credentials requiring revocation are handled, or residual exposure is evaluated and explicitly governed.
+- Legitimate privilege confirmed by current approval with appropriate scope and duration.
+- Exception approved by right authority with review date.
+- Missing-data finding resolved with evidence, not merely dismissed.
+
+Changing report status without re-checking actual state does not prove the discrepancy was fixed.
+
+## 11. Retaining Reconciliation Evidence
+
+Each finding needs enough data for another reviewer to reconstruct conclusions without relying on the collector operator's memory.
+
+Store principal and owner IDs, scope, approved rights, observed rights, grant paths, activation status, and timestamps. Include data sources, policy versions or snapshots, successfully collected scopes, and unchecked conditions.
+
+Remediation tracking also records reviewer, decision, change ticket, target outcome, and re-verification timestamp. If changes happen mid-processing, preserve version links to avoid applying stale evidence to new state.
+
+Never put passwords, tokens, or secret values into reconciliation records. Identity, group, and privilege-map data still need protection because they reveal access paths to critical systems. Separate permissions to alter or delete evidence from roles under audit.
+
+## 12. Validation Criteria and Sustaining Reconciliation
+
+When building the process, test against scenarios with clear expected results. The table below suggests cases for lab environments or controlled datasets, not test results from a specific deployment.
+
+| Scenario | Expected outcome |
+|---|---|
+| Account renamed while ID unchanged | Mapping and history preserved accurately |
+| New account reuses old name | Does not inherit links or approvals by name |
+| Privileges via nested or local groups | Full grant path linked or missing segment flagged |
+| Primary group, trust, or external principal present | Not missed by a naive membership query |
+| Service account without HR record | Classified by machine identity and service owner |
+| Eligible privilege not yet activated | Not treated as active JIT access |
+| Session opened prior to revocation | Remaining persistence evaluated after directory change |
+| Collector errors or incomplete pagination | Incomplete result logged; never reported clean |
+| Stale approval conflicts with newer revocation | Old state does not auto-regrant privileges |
+| One path removed while another persists | Finding remains open while out-of-scope access stays |
+
+Combine periodic reconciliation with change events for accounts, groups, assignments, and approvals per system capabilities. Run full reconciliations to catch missed events or accumulated mapping drift.
+
+Useful metrics include percentage of assets observed successfully, count of unresolved principals, data age, count of unowned special privileges, time from revocation decision to target verification, and post-remediation recurrence rate.
+
+Reconciliation proves valuable when it connects identity, grant intent, and actual access capability within an accurate time window. Directories are a core piece of that map; PAM must join them with approval systems, target configurations, credentials, and sessions to govern privileges end to end across their lifecycle.

@@ -1,128 +1,128 @@
 # Fuzz testing
 
-## 1. Fuzz testing cần tìm và chứng minh điều gì?
+## 1. What must fuzz testing find and prove?
 
-**Fuzz testing**, thường gọi là fuzzing, là cách thực thi một mục tiêu kiểm thử nhiều lần với các đầu vào hoặc chuỗi thao tác được tạo, biến đổi và lựa chọn có hệ thống, đồng thời quan sát dấu hiệu vi phạm một oracle. Đầu vào có thể là bytes, tài liệu có cấu trúc, request hoặc một chuỗi hành động có trạng thái.
+**Fuzz testing**, often called fuzzing, executes a test target repeatedly using systematically generated, mutated, and selected inputs or action sequences while observing for violations of an oracle. Inputs may be bytes, structured documents, requests, or stateful action sequences.
 
-**Oracle** là quy tắc xác định kết quả nào được phép và kết quả nào là lỗi. Crash, timeout hoặc lỗi kiểm tra bộ nhớ là những oracle phổ biến, nhưng bảo mật còn cần oracle về quyền truy cập, dữ liệu, tác động phụ và giới hạn tài nguyên. Một API trả HTTP 200 cho dữ liệu của tenant khác có thể vi phạm nghiêm trọng dù tiến trình không crash.
+An **oracle** is the rule defining which outcomes are allowed and which are failures. Crashes, timeouts, or memory check errors are common oracles, yet security also requires oracles for access control, data, side effects, and resource limits. An API returning HTTP 200 with another tenant's data can be a critical failure even if the process never crashes.
 
-Trong chương **Secure development** của module yêu cầu bảo mật, fuzzing cần liên kết với rủi ro và bất biến cụ thể. “Chạy fuzzer một đêm” chưa xác định mục tiêu, điều kiện lỗi, phạm vi, môi trường, khả năng tái hiện và tiêu chí chấp nhận thay đổi.
+In the **Secure development** chapter of the security requirements module, fuzzing must tie to concrete risks and invariants. "Run a fuzzer overnight" leaves targets, failure criteria, scope, environment, reproducibility, and change-acceptance criteria undefined.
 
-Ví dụ: bộ nhập báo cáo phải từ chối dữ liệu sai định dạng, giới hạn độ sâu và không cấp quyền cho report ngoài tenant. Một chiến dịch chỉ gọi parser với bytes ngẫu nhiên có thể tìm lỗi parser nhưng chưa kiểm tra được hành vi phân quyền của service dùng parser đó.
+For example, a report importer must reject malformed data, bound nesting depth, and never grant access to reports outside the tenant. A campaign calling only the parser with random bytes can uncover parser bugs without ever checking authorization behavior of the service using that parser.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Chọn target theo entry point, ranh giới tin cậy và mức tác động.
-2. Chuyển yêu cầu bảo mật thành oracle có thể quan sát.
-3. Thiết kế harness, corpus và chiến lược sinh dữ liệu phù hợp.
-4. Quản lý giới hạn, tính lặp lại, giảm mẫu lỗi và quy trình xử lý finding.
-5. Đặc tả gate CI và acceptance criteria mà không suy kết quả sạch thành bằng chứng không còn lỗ hổng.
+1. Select targets by entry point, trust boundary, and impact level.
+2. Translate security requirements into observable oracles.
+3. Design harnesses, corpora, and suitable input-generation strategies.
+4. Manage limits, repeatability, failure minimization, and finding workflows.
+5. Specify CI gates and acceptance criteria without mistaking clean runs for proof of zero vulnerabilities.
 
-## 2. Fuzzing khác gì kiểm thử bằng một bộ ví dụ cố định?
+## 2. How does fuzzing differ from fixed-example testing?
 
-### 2.1. Các cách tạo và dẫn hướng đầu vào
+### 2.1. Input generation and guidance strategies
 
-| Cách tiếp cận | Cơ chế chính | Điều cần lưu ý |
-|---|---|---|
-| Mutation-based | Biến đổi seed/corpus bằng thay bytes, xóa, lặp, ghép hoặc đổi trường | Seed tốt giúp đi qua lớp kiểm tra định dạng ban đầu |
-| Generation/grammar-based | Sinh dữ liệu theo cấu trúc/ngữ pháp đã mô tả | Cần chủ động thử cả cấu trúc hợp lệ và vi phạm ràng buộc |
-| Coverage-guided | Dùng tín hiệu thực thi để ưu tiên đầu vào mở đường code mới | Chỉ có ý nghĩa khi instrumentation và tín hiệu hoạt động đúng |
-| Black-box | Quan sát đầu ra/hành vi mà không cần coverage nội bộ | Khó biết phần code nào chưa được chạm tới |
-| Stateful/model-based | Sinh chuỗi hành động và đối chiếu trạng thái với mô hình | Cần reset, mô hình quyền và quy tắc chuyển trạng thái đúng |
+| Approach | Core mechanism | Key considerations |
+| --- | --- | --- |
+| Mutation-based | Mutates seeds/corpus via byte flips, deletions, repeats, splicing, or field edits | Good seeds help pass initial format checks |
+| Generation/grammar-based | Synthesizes inputs from a described structure/grammar | Must actively exercise both valid structures and constraint violations |
+| Coverage-guided | Uses execution signals to prioritize inputs opening new code paths | Meaningful only when instrumentation and feedback work properly |
+| Black-box | Observes outputs/behavior without internal coverage | Hard to see which code regions remain unreached |
+| Stateful/model-based | Generates action sequences and checks state against a model | Requires clean resets, permission models, and accurate transition rules |
 
-Các cách trên có thể kết hợp. Mutation không bắt buộc chỉ tạo dữ liệu vô nghĩa; một mutator có cấu trúc có thể giữ phần lớn tài liệu hợp lệ rồi phá một ràng buộc. Ngược lại, dữ liệu đúng grammar vẫn có thể sai ngữ nghĩa nghiệp vụ hoặc gây cạn tài nguyên.
+Approaches can be combined. Mutation need not produce gibberish; structure-aware mutators can keep most of a document valid while breaking one constraint. Conversely, grammar-valid data can still violate business semantics or exhaust resources.
 
-Fuzzing và property-based testing có phần giao nhau ở việc sinh nhiều đầu vào và kiểm tra thuộc tính. Một chiến dịch bảo mật cần mô tả cách sinh, dẫn hướng, oracle và bằng chứng thực tế; tên công cụ hay nhãn phương pháp không tự xác định chất lượng kiểm thử.
+Fuzzing and property-based testing overlap in generating many inputs and checking properties. A security campaign must specify generation, guidance, oracles, and real evidence; tool names or labels alone do not determine test quality.
 
-### 2.2. Coverage và số lượt chạy có ý nghĩa đến đâu?
+### 2.2. How far do coverage and execution counts go?
 
-Coverage cho biết những phần thực thi mà phương pháp đo đã quan sát, chẳng hạn edge hoặc branch trong phạm vi instrumentation. Nó không chứng minh mọi giá trị, mọi trạng thái hoặc mọi điều kiện bảo mật trên các đường đó đã được kiểm tra.
+Coverage indicates which execution points the measurement observed, such as edges or branches within instrumented scope. It does not prove every value, state, or security condition along those paths was checked.
 
-Một triệu input bị từ chối ngay tại byte đầu có thể ít hữu ích hơn một corpus nhỏ đi sâu vào các bước xác minh quyền và lưu trữ. Cần xem chất lượng đường thực thi, tỷ lệ input tới vùng quan trọng, trạng thái được khám phá và oracle được kích hoạt, không chỉ tốc độ thực thi.
+A million inputs rejected at the first byte can be less useful than a small corpus reaching permission verification and storage steps. Inspect path quality, rate of inputs reaching critical regions, explored states, and triggered oracles—not execution speed alone.
 
-Không so trực tiếp coverage trước/sau khi đổi instrumentation hoặc phạm vi target mà không nêu ngữ cảnh. Không dùng một ngưỡng coverage tùy ý làm bằng chứng duy nhất để kết luận tính năng an toàn.
+Never compare coverage before/after changing instrumentation or target scope without context. Never use an arbitrary coverage threshold as sole evidence that a feature is secure.
 
-## 3. Mô hình đe dọa và lựa chọn target
+## 3. Threat model and target selection
 
-### 3.1. Những ranh giới phù hợp để kiểm thử
+### 3.1. Boundaries well-suited for testing
 
-| Target | Đầu vào có thể bị điều khiển | Rủi ro và bằng chứng cần tìm |
-|---|---|---|
-| Parser/decoder | Bytes, độ dài, nesting, encoding và trường lặp | Crash, sai diễn giải, tiêu thụ tài nguyên hoặc chấp nhận cấu trúc bị cấm |
-| Bộ xử lý tệp/archive | Metadata, đường dẫn, số mục, kích thước giải nén | Vượt phạm vi lưu trữ, xử lý dở hoặc vượt ngân sách |
-| API/service | Request, ID đối tượng, trường bổ sung, header theo giao thức | Vượt quyền, trộn tenant, lỗi có tác động phụ |
-| Workflow/job | Thứ tự tạo/sửa/thu hồi/xóa/retry | Trạng thái không hợp lệ, replay, tác động lặp hoặc dùng quyền cũ |
-| Adapter/thư viện native | Dữ liệu từ runtime quản lý sang native | Lỗi bộ nhớ, sai hợp đồng và hành vi phụ thuộc platform |
-| Cấu hình/protocol handler | Giá trị cấu hình hoặc thông điệp từ bên khác | Fallback ngoài chính sách, trạng thái parser khác nhau hoặc mở quyền |
+| Target | Controllable inputs | Risks and evidence to seek |
+| --- | --- | --- |
+| Parser/decoder | Bytes, lengths, nesting, encodings, and repeated fields | Crashes, misinterpretation, resource exhaustion, or accepting banned structures |
+| File/archive handler | Metadata, paths, entry counts, decompressed sizes | Escaping storage scope, partial handling, or exceeding budgets |
+| API/service | Requests, object IDs, extra fields, protocol headers | Privilege escalation, tenant mixing, failures with side effects |
+| Workflow/job | Sequence of create/edit/revoke/delete/retry | Invalid states, replays, duplicate effects, or stale permissions |
+| Adapter/native library | Data crossing from managed runtime to native | Memory bugs, contract mismatches, and platform-dependent behavior |
+| Config/protocol handler | Config settings or cross-party messages | Out-of-policy fallbacks, parser differentials, or opened privileges |
 
-Chọn target dựa trên khả năng tiếp cận của đầu vào và hậu quả, không chỉ hàm dễ gọi nhất. Một parser thuần là target tốt để chạy nhanh, nhưng cần một target service khác nếu yêu cầu nằm ở quyết định quyền hoặc tác động tới dữ liệu.
+Choose targets based on input reachability and impact, not merely the easiest function to invoke. A pure parser is great for high speed, while a separate service target is needed if requirements govern permission decisions or data side effects.
 
-### 3.2. Các rủi ro của sản phẩm và của chính chiến dịch
+### 3.2. Product risks and risks of the campaign itself
 
-| Mã | Kịch bản | Điều cần kiểm soát |
-|---|---|---|
-| R1 | Đầu vào bất thường làm crash, sai diễn giải hoặc vượt tài nguyên | Oracle parser/tài nguyên và kiểm tra biên |
-| R2 | Hành vi sai quyền hoặc trạng thái vẫn thành công, không gây crash | Oracle nghiệp vụ/bảo mật và mô hình có thẩm quyền |
-| R3 | Harness bỏ kiểm soát thật hoặc bắt mọi lỗi rồi coi là bình thường | Tính trung thực của target, xử lý lỗi hẹp và test sức khỏe harness |
-| R4 | Trạng thái rò giữa input, dependency ngoài hoặc timing gây kết quả không tái hiện | Reset, cô lập, fixture và ghi đủ điều kiện thực thi |
-| R5 | Corpus/coverage yếu tạo cảm giác kiểm thử sâu dù chỉ chạm đường từ chối | Seed, mutation có cấu trúc và metric theo đường quan trọng |
-| R6 | Crash artifact/corpus chứa secret hoặc fuzzer gọi nhầm dịch vụ thật | Dữ liệu tổng hợp, quyền tối thiểu và giới hạn egress |
-| R7 | Campaign lỗi/bị ngắt hoặc finding chưa xử lý vẫn được báo sạch | Gate, trạng thái kết quả, triage và bằng chứng revision |
+| ID | Scenario | What to control |
+| --- | --- | --- |
+| R1 | Malformed inputs crash, misparse, or exhaust resources | Parser/resource oracles and boundary checks |
+| R2 | Wrong permissions or states succeed without crashing | Business/security oracles and authoritative models |
+| R3 | Harness skips real controls or catches all errors as normal | Target fidelity, narrow error handling, and harness health tests |
+| R4 | State leaks across inputs, external deps, or timing cause non-reproducibility | Resets, isolation, fixtures, and capturing full execution conditions |
+| R5 | Weak corpus/coverage gives illusion of deep testing while stuck on rejections | Seeds, structured mutation, and critical-path metrics |
+| R6 | Crash artifacts/corpora hold secrets or fuzzer hits real services | Synthetic data, least privilege, and egress limits |
+| R7 | Failed/interrupted campaigns or unaddressed findings still report clean | Gates, result statuses, triage, and revision evidence |
 
-### 3.3. Phạm vi và giới hạn phải được chốt
+### 3.3. Scope and limits must be locked down
 
-Mỗi target cần có owner, entry point, định dạng, giả định, dependency, revision/artifact, platform và phần không được kiểm thử. Target parser không được báo như thể đã fuzz toàn bộ xác thực, mạng, storage và concurrency của hệ thống.
+Each target needs an owner, entry point, format, assumptions, dependencies, revision/artifact, platform, and untestable exclusions. A parser target must not be reported as if it fuzzed the entire system's authentication, networking, storage, and concurrency.
 
-Không gọi production hoặc dùng credential thật để tìm dữ liệu lỗi. Tính năng có thể gửi email, webhook, thanh toán hoặc ghi dữ liệu phải đi qua fixture/cơ chế cách ly được kiểm soát. Tắt tác động phụ ở biên ngoài có thể cần thiết, nhưng không được thay luôn quyết định quyền bằng một mock luôn cho phép rồi tuyên bố đã kiểm chứng phân quyền.
+Never call production or use real credentials to find error-inducing data. Features capable of sending emails, webhooks, payments, or writing external data must route through controlled fixtures/isolation. Stubbing external-boundary side effects may be necessary, yet never replace authorization checks with an always-allow mock and claim authorization was verified.
 
-## 4. Chuyển yêu cầu bảo mật thành oracle
+## 4. Turning security requirements into oracles
 
-### 4.1. Một oracle cần có điểm quan sát
+### 4.1. An oracle needs an observation point
 
-| Loại oracle | Thuộc tính cần kiểm tra | Điểm quan sát phù hợp |
-|---|---|---|
-| Crash/exception | Không có lỗi nội bộ bất ngờ đối với dữ liệu trong phạm vi | Exception không thuộc hợp đồng, exit status và dấu vết crash |
-| Bộ nhớ | Không có lỗi bộ nhớ theo cơ chế phát hiện phù hợp | Runtime kiểm tra bộ nhớ/instrumentation ở phần native nếu áp dụng |
-| Thời gian/tài nguyên | Input không vượt ngân sách đã đặc tả mà không có xử lý giới hạn | Supervisor, CPU/RAM, bộ đếm byte và kết quả hủy |
-| Phân quyền | Chủ thể chỉ đọc/ghi/thực hiện hành động được cấp | Quyết định độc lập, storage/signer/event sink và trạng thái dữ liệu |
-| Toàn vẹn/trạng thái | Từ chối không tạo dữ liệu dở; retry không nhân đôi tác động ngoài hợp đồng | Snapshot, event/outbox, job và khóa idempotency |
-| Rò dữ liệu | Response/lỗi/log không chứa dữ liệu ngoài quyền hoặc secret fixture | Các đầu ra trong phạm vi, kể cả log/trace và artifact lỗi |
-| Quan hệ ngữ nghĩa | Serialize–parse giữ ý nghĩa hoặc hai cách xử lý nhất quán theo hợp đồng | Model so sánh ngữ nghĩa, không nhất thiết bằng bytes |
+| Oracle type | Property to verify | Appropriate observation point |
+| --- | --- | --- |
+| Crash/exception | Zero unexpected internal errors on in-scope inputs | Out-of-contract exceptions, exit status, and crash traces |
+| Memory | Zero memory errors per suitable detector | Memory-checking runtime/instrumentation on native parts if applicable |
+| Time/resources | Inputs do not exceed specified budgets unhandled | Supervisor, CPU/RAM, byte counters, and cancellation outcomes |
+| Authorization | Subjects read/write/execute only granted actions | Independent decisions, storage/signer/event sinks, and data state |
+| Integrity/state | Rejections leave no partial data; retries do not duplicate effects out of contract | Snapshots, events/outbox, jobs, and idempotency keys |
+| Data leakage | Responses/errors/logs omit out-of-scope data or fixture secrets | In-scope outputs, including logs/traces and crash artifacts |
+| Semantic relations | Serialize–parse preserves meaning or two handlers align per contract | Semantic comparison model, not necessarily byte equality |
 
-Oracle phải tách kết quả từ chối hợp lệ khỏi lỗi nội bộ. Một exception được định nghĩa rõ cho input sai có thể là hành vi đúng. Crash hoặc timeout cũng chưa tự xác nhận lỗ hổng exploitable; nó là tín hiệu cần triage theo khả năng tiếp cận, tác động và giới hạn của sản phẩm.
+Oracles must separate valid rejections from internal bugs. A cleanly defined exception for invalid input may be right behavior. Crashes or timeouts likewise do not auto-confirm exploitable vulnerabilities; they are signals to triage by reachability, impact, and product limits.
 
-### 4.2. Ví dụ hợp đồng cho nhập báo cáo
+### 4.2. Example contract for report import
 
-Hồ sơ minh họa sử dụng các yêu cầu sau; các số là tham số thiết kế của ví dụ, không phải chuẩn chung:
+The illustrative profile uses these requirements; numbers are example design parameters, not universal standards:
 
-| ID | Yêu cầu và ranh giới đo |
-|---|---|
-| REP-FZ-01 | Body đầu vào tối đa 256 KiB tính theo bytes; vượt ngưỡng phải bị từ chối trước xử lý không giới hạn. |
-| REP-FZ-02 | JSON phải đúng schema, không có field lạ hoặc key lặp; độ sâu container tối đa 32, root object/array tính là độ sâu 1. |
-| REP-FZ-03 | Số item tối đa 1.000; trường số và kiểu dữ liệu theo schema, không tự chấp nhận giá trị ngoài miền bằng ép kiểu. |
-| REP-FZ-04 | Chỉ principal được cấp quyền mới dùng report tương ứng; tenant lấy từ context xác thực, không từ dữ liệu tự khai trong body. |
-| REP-FZ-05 | Input bị từ chối không tạo report dùng được, không cấp link và không phát sự kiện nghiệp vụ thành công. |
-| REP-FZ-06 | Response/lỗi/log không lộ secret hoặc dữ liệu của principal/tenant khác. |
+| ID | Requirement and measurable boundary |
+| --- | --- |
+| REP-FZ-01 | Input body max 256 KiB in bytes; exceeding threshold must be rejected before unbounded processing. |
+| REP-FZ-02 | JSON must match schema with zero unknown fields or duplicate keys; container nesting depth max 32, root object/array counts as depth 1. |
+| REP-FZ-03 | Max 1,000 items; numeric fields and types follow schema without coercing out-of-range values. |
+| REP-FZ-04 | Only authorized principals access corresponding reports; tenant comes from auth context, never self-declared body data. |
+| REP-FZ-05 | Rejected inputs create no usable report, issue no link, and emit no business success events. |
+| REP-FZ-06 | Responses/errors/logs expose zero secrets or another principal/tenant's data. |
 
-Nếu sản phẩm nhận định dạng nén, cần thêm giới hạn dữ liệu sau giải nén, số mục và đường dẫn theo hợp đồng. Ví dụ có thể đặt 2 MiB sau giải nén, nhưng giới hạn đó phải được kiểm tra ở decoder tương ứng; target JSON không giải nén không thể chứng minh nó.
+If the product accepts compressed formats, add decompressed size, entry count, and path limits per contract. For example, 2 MiB post-decompression might be set, yet that limit must be tested in the matching decoder; a non-decompressing JSON target cannot prove it.
 
-### 4.3. Differential và metamorphic oracle
+### 4.3. Differential and metamorphic oracles
 
-So sánh hai parser hoặc hai version có thể tìm khác biệt, nhưng một bên không tự là chuẩn đúng. Cần xác định hành vi chuẩn và những khác biệt được phép, chẳng hạn cách báo lỗi hoặc thứ tự trường đầu ra. Một parser cũ chấp nhận dữ liệu sai không phải lý do buộc parser mới giữ lỗi đó.
+Comparing two parsers or versions can reveal differences, though neither side is automatically the ground truth. Define canonical behavior and permitted differences, such as error formatting or output field order. An old parser accepting bad data is no reason to force a new parser to keep that bug.
 
-Với round-trip, có thể yêu cầu `parse(serialize(model))` giữ đúng ý nghĩa của model trong miền hợp lệ. Không yêu cầu bytes phải giống nhau nếu định dạng cho phép biểu diễn khác. Các thuộc tính này hỗ trợ tìm lỗi, không thay oracle phân quyền hay chứng minh mọi chuẩn hóa đều an toàn trong mọi ngữ cảnh.
+For round-trips, `parse(serialize(model))` can be required to preserve model meaning within valid domains. Byte equality is unnecessary if the format allows alternate encodings. These properties aid bug hunting without replacing authorization oracles or proving every canonicalization is safe in all contexts.
 
-## 5. Thiết kế harness đáng tin cậy
+## 5. Designing trustworthy harnesses
 
-### 5.1. Harness là một phần của hệ thống kiểm chứng
+### 5.1. The harness is part of the verification system
 
-**Harness** chuyển input do fuzzer tạo thành lời gọi target, thiết lập môi trường, kiểm tra oracle và xuất bằng chứng khi lỗi. Nó cần đủ nhỏ để hiểu nhưng vẫn giữ các điều kiện mà sản phẩm dùng thật: parser, kiểm tra giới hạn, chính sách quyền và sink liên quan trong phạm vi.
+A **harness** translates fuzzer-generated inputs into target calls, sets up environments, checks oracles, and outputs evidence on failure. It must be small enough to understand while preserving real production controls: parsers, limit checks, permission policies, and in-scope sinks.
 
-Không bỏ kiểm tra quyền để tăng số lượt thực thi rồi báo kết quả cho yêu cầu quyền. Không bắt toàn bộ exception hoặc `Throwable` và trả thành “invalid input”, vì assertion failure, lỗi nội bộ hoặc lỗi tài nguyên có thể bị che. Chỉ phân loại lỗi từ chối đã được hợp đồng xác định; lỗi ngoài danh sách phải thành tín hiệu.
+Never strip authorization checks to boost executions per second and then report results for permission requirements. Never catch all exceptions or `Throwable` and return "invalid input," as assertion failures, internal bugs, or resource errors get masked. Catch only contract-defined rejection errors; anything else must surface as a signal.
 
-### 5.2. Pseudocode cho target parser
+### 5.2. Pseudocode for a parser target
 
 ```text
 fuzz_report_parser(input_bytes):
@@ -150,97 +150,97 @@ fuzz_report_parser(input_bytes):
         release_fixture_resources(fixture)
 ```
 
-Các hàm và tùy chọn mô tả trách nhiệm, không phải API chuẩn đã tự cung cấp bảo đảm. Parser thực phải có khả năng cưỡng chế giới hạn tương ứng; không chỉ ghi tham số trong harness rồi giả định thư viện sẽ thực hiện. Cleanup cần nằm trong cơ chế bảo đảm chạy khi kết thúc case bình thường/lỗi; crash cả process phải do supervisor và môi trường cô lập xử lý.
+Functions and options express responsibilities, not standard APIs providing built-in guarantees. The actual parser must enforce corresponding limits rather than merely passing arguments in the harness and assuming the library obeys them. Cleanup belongs in mechanisms guaranteed to run on normal/error exits; full process crashes are handled by supervisors and isolated environments.
 
-Catch hẹp giúp không che assertion hoặc lỗi nội bộ. Tính hợp lệ của `DeclaredInvalidReport` cũng cần được kiểm tra: một wrapper đổi mọi lỗi thành kiểu này sẽ làm mất tín hiệu dù harness nhìn có vẻ đúng.
+Narrow catching avoids hiding assertions or internal bugs. Validity of `DeclaredInvalidReport` also needs inspection: a wrapper converting all failures into this exception drops signals even when the harness looks right.
 
-### 5.3. Target có trạng thái cần mô hình độc lập
+### 5.3. Stateful targets need an independent model
 
-Với service báo cáo, harness có thể chọn principal A/B từ danh tính fixture được xác thực, tạo report, cấp/thu hồi quyền, đọc, xóa và retry. Nó không tự tạo một context “trusted” tùy ý để bỏ qua toàn bộ lớp xác thực nếu phạm vi đang kiểm tra lớp đó.
+For the reporting service, a harness can pick principal A/B from authenticated fixture identities, create reports, grant/revoke permissions, read, delete, and retry. It must not fabricate an arbitrary "trusted" context bypassing authentication if that layer is in scope.
 
-Một mô hình tham chiếu giữ trạng thái quyền và report theo quy tắc được phê duyệt; sau mỗi hành động, so sánh response và tác động thực với kết quả được phép. Không lấy chính hàm phân quyền của target làm oracle duy nhất, vì cùng một lỗi có thể xuất hiện ở cả phép thực thi lẫn phép kiểm tra.
+A reference model tracks permissions and report state per approved rules; after each action, compare responses and real side effects against allowed outcomes. Never use the target's own permission function as the sole oracle, as the same defect can sit in both execution and checking.
 
-Ví dụ chuỗi tuần tự: tạo report của A → B thử đọc → A cấp quyền cho B → B đọc → A thu hồi → B thử đọc lại. Hợp đồng ví dụ yêu cầu thao tác mới sau khi commit thu hồi phải bị từ chối. Nếu sản phẩm có lease/link còn hiệu lực, oracle phải mô tả chính xác cửa sổ được chấp nhận thay vì áp một giả định khác.
+Example sequential flow: A creates report → B tries reading → A grants B access → B reads → A revokes → B tries reading again. The example contract requires new operations after revocation commits to be denied. If the product uses active leases/links, the oracle must accurately describe the accepted window instead of assuming otherwise.
 
-Fuzz chuỗi tuần tự không tự kiểm chứng race. Để xét TOCTOU hoặc thứ tự xen kẽ, cần target và cơ chế điều khiển lịch/điểm đồng bộ phù hợp, ghi được chuỗi điều kiện thực thi và oracle về thời điểm quyết định quyền.
+Fuzzing sequential chains does not prove concurrency safety. To test TOCTOU or interleavings, use targets and scheduling/synchronization controls capable of recording execution order and permission-decision timing oracles.
 
-### 5.4. Reset và tính lặp lại
+### 5.4. Reset and repeatability
 
-Mỗi case cần trạng thái ban đầu được xác định: dữ liệu fixture, cache, biến toàn cục, thời gian, seed phụ và tài nguyên tạm. Rò trạng thái giữa input có thể tạo false positive hoặc làm một lỗi biến mất khi chạy riêng.
+Each case needs deterministic initial state: fixture data, caches, globals, clocks, auxiliary seeds, and temp resources. State leaking between inputs causes false positives or bugs that disappear when run standalone.
 
-Nếu tái sử dụng process để tăng tốc, phải kiểm tra cơ chế reset và có bài kiểm tra trạng thái/tài nguyên qua nhiều lượt. Cô lập mỗi case trong process mới giúp hạn chế nhiễm trạng thái nhưng có thể che một loại leak chỉ xuất hiện khi process sống lâu; hai cách cần được chọn theo mục tiêu, không mặc định tương đương.
+If reusing processes for speed, test reset mechanisms and run multi-iteration state/resource checks. Isolating each case in a fresh process limits state pollution yet may miss leaks appearing only in long-lived processes; choose based on goals rather than assuming equivalence.
 
-## 6. Corpus, dictionary và chiến lược mutation
+## 6. Corpora, dictionaries, and mutation strategies
 
-### 6.1. Seed để đi sâu và seed để thử điều kiện lỗi
+### 6.1. Seeds to reach deep logic and seeds to probe failure edges
 
-Corpus ban đầu nên có dữ liệu hợp lệ nhỏ/lớn, các biến thể schema/feature trong phạm vi và dữ liệu sai ở các ranh giới quan trọng. Với ví dụ báo cáo, cần seed gần giới hạn bytes, depth 31/32/33, item 999/1.000/1.001, encoding sai, key lặp, kiểu số sai và các ID report fixture khác quyền.
+Initial corpora should hold small/large valid inputs, schema/feature variants in scope, and invalid inputs near critical boundaries. For the report example, include seeds near byte limits, depths 31/32/33, item counts 999/1,000/1,001, bad encodings, duplicate keys, wrong numeric types, and differently permissioned fixture report IDs.
 
-Giới hạn sinh input của harness phải cho phép chạm phía vượt giới hạn sản phẩm. Chẳng hạn, generator có thể cho tới 512 KiB để thử body vượt 256 KiB; nếu harness cắt mọi input về 256 KiB trước khi gọi target, nó chưa kiểm chứng việc sản phẩm từ chối dữ liệu quá cỡ.
+Harness input-size bounds must permit crossing product limits. For instance, generators can emit up to 512 KiB to test bodies over 256 KiB; if the harness truncates every input to 256 KiB before calling the target, it never verifies oversized rejection.
 
-Input đúng kích thước vẫn cần đúng schema/ngữ nghĩa để kiểm tra đường hợp lệ. Một seed dài đúng 256 KiB nhưng sai cú pháp không chứng minh hệ thống chấp nhận được tài liệu hợp lệ chạm ngưỡng.
+Right-sized inputs still need valid schema/semantics to test legitimate paths. A 256 KiB seed with broken syntax does not prove the system accepts valid documents at the boundary.
 
-### 6.2. Giữ cấu trúc và phá đúng ràng buộc
+### 6.2. Preserving structure while breaking targeted constraints
 
-Dictionary có thể chứa tên field, token định dạng và các giá trị biên do hợp đồng xác định. Mutation có cấu trúc giữ các phần cần thiết để đi tới logic sâu, đồng thời thay một thuộc tính như số mục, quan hệ độ dài, ID hoặc thứ tự hành động.
+Dictionaries can hold field names, format tokens, and contract boundary values. Structure-aware mutation keeps structural scaffolding to reach deep logic while altering one property like item count, length relationships, IDs, or action ordering.
 
-Không chỉ tạo dữ liệu hợp lệ: cần cả trường lạ, dữ liệu dư, định dạng không hoàn chỉnh và tổ hợp feature. Cũng không chỉ phá toàn bộ định dạng: cần đủ case đi vào quyết định quyền, lưu trữ và trạng thái để oracle ở đó có cơ hội phát hiện lỗi.
+Do not generate only valid inputs: include unknown fields, trailing data, incomplete formats, and feature combos. Nor break formatting indiscriminately: send enough cases into authorization, storage, and state decisions so oracles there get chances to trigger.
 
-### 6.3. Quản lý corpus như một artifact nhạy cảm
+### 6.3. Treating corpora as sensitive artifacts
 
-Seed nên là dữ liệu tổng hợp, có owner, version và phạm vi. Corpus có thể chứa chuỗi giống mã, tài liệu lỗi hoặc thông tin được giữ trong crash; không mở hoặc thực thi tùy tiện bằng công cụ có quyền cao.
+Seeds should use synthetic data with owners, versions, and scope. Corpora may accumulate code-like strings, malformed documents, or crash-captured data; never open or run them casually with privileged tools.
 
-Giảm corpus có thể giữ những case bổ sung coverage, nhưng reproducer bảo mật đã được xác minh cần lưu như regression theo hợp đồng, kể cả khi không thêm edge mới. Không xóa một bài test quyền chỉ vì coverage trùng với seed khác.
+Corpus minimization can keep coverage-expanding cases, yet verified security reproducers must be saved as contracted regressions even if they add no new edges. Never delete an authorization test simply because its coverage overlaps another seed.
 
-Khi chia sẻ corpus/crash, cần kiểm tra quyền truy cập, che dữ liệu và tránh đưa secret hoặc dữ liệu khách hàng thật ra ngoài kênh đã cấp quyền. Cách che dữ liệu phải giữ được điều kiện tái hiện hoặc ghi rõ hạn chế nếu không thể có cả hai trong một bản chia sẻ.
+When sharing corpora/crashes, enforce access controls, redact data, and keep secrets or real customer data out of unapproved channels. Redaction must preserve reproduction conditions or clearly note limitations if both cannot coexist in one shared copy.
 
-## 7. Ngân sách tài nguyên và môi trường thực thi
+## 7. Resource budgets and execution environments
 
-### 7.1. Phân biệt giới hạn sản phẩm với giới hạn chiến dịch
+### 7.1. Separating product limits from campaign limits
 
-Giới hạn 256 KiB hoặc depth 32 thuộc hợp đồng xử lý input của ví dụ. Giới hạn RAM của worker, thời gian watchdog và tổng thời gian campaign thuộc cơ chế vận hành kiểm thử. Một worker bị giới hạn tài nguyên không tự chứng minh sản phẩm đã từ chối input đúng cách.
+Limits like 256 KiB or depth 32 belong to the example's input contract. Worker RAM caps, watchdog timers, and total campaign durations belong to test operations. A resource-capped worker killing a run does not prove the product rejected the input cleanly.
 
-Hồ sơ tham chiếu đặt các tham số minh họa:
+The reference profile sets illustrative parameters:
 
-| Thuộc tính | Giá trị và cách hiểu |
-|---|---|
-| Kích thước input fuzzer có thể tạo | Tối đa 512 KiB để chạm cả phía vượt giới hạn body 256 KiB của sản phẩm |
-| Chuỗi stateful | Tối đa 32 hành động mỗi case; mỗi hành động và payload có giới hạn riêng |
-| Watchdog mỗi case | Quá 1 giây elapsed được ghi timeout cần triage; supervisor dừng worker chậm nhất ở mốc 2 giây từ bắt đầu case |
-| RAM mỗi worker | Tối đa 512 MiB theo giới hạn process/cgroup hoặc cơ chế tương đương; không đồng nhất với một giới hạn heap riêng |
-| Egress | Chỉ fixture và dịch vụ kiểm thử có thẩm quyền; không có đường tới production |
-| PR ảnh hưởng target | Chạy toàn bộ corpus/regression bắt buộc và campaign khám phá 10 phút cho target liên quan |
-| Campaign định kỳ | 2 giờ cho mỗi target quan trọng theo lịch vận hành, có owner xử lý kết quả |
+| Attribute | Value and interpretation |
+| --- | --- |
+| Max fuzzer-generated input size | Up to 512 KiB to probe beyond the product's 256 KiB body limit |
+| Stateful sequences | Max 32 actions per case; individual actions and payloads carry separate caps |
+| Per-case watchdog | Over 1 second elapsed logs a timeout for triage; supervisor kills worker no later than 2 seconds from case start |
+| RAM per worker | Max 512 MiB enforced via process/cgroup or equivalent; do not confuse with a heap-only cap |
+| Egress | Only authorized fixtures and test services; zero route to production |
+| PR affecting targets | Run full mandatory corpus/regressions plus 10-minute discovery campaign for relevant targets |
+| Periodic campaign | 2 hours per critical target per operational schedule, with an owner processing results |
 
-Các số không phải mặc định phù hợp cho mọi parser hoặc máy CI. Cần chọn theo hợp đồng và năng lực runner, đo rõ CPU/wall time, bộ nhớ toàn process, disk tạm và số worker. Không tăng hạn tùy ý chỉ để làm một timeout biến mất mà chưa hiểu nguyên nhân.
+Numbers are not universal defaults for all parsers or CI runners. Size them to contracts and runner capacity, tracking CPU/wall time, total process memory, temp disk, and worker counts. Never raise caps blindly to make a timeout vanish without root-cause understanding.
 
-Campaign 10 phút không đồng nghĩa đã kiểm tra mọi input. Corpus bắt buộc phải hoàn thành, engine phải có trạng thái sức khỏe hợp lệ và mọi tín hiệu lỗi phải được xử lý theo gate. Một run bị hủy vì hạ tầng trước khi đạt điều kiện không được báo như run hoàn tất không có finding.
+A 10-minute campaign does not mean every input was tested. Mandatory corpora must finish, engines need valid health, and all error signals must follow gate rules. Runs aborted by infrastructure before completion must never report as completed with zero findings.
 
-### 7.2. Supervisor và dọn tài nguyên
+### 7.2. Supervisors and resource cleanup
 
-Watchdog phải quan sát phần có thể treo, không chỉ thread đợi kết quả. Hủy một future không tự bảo đảm parser native hoặc tiến trình con đã dừng. Cần cơ chế terminate/cách ly có kiểm chứng và dọn process con, file tạm, socket, dữ liệu fixture cùng slot runner.
+Watchdogs must monitor what can hang, not just a waiting thread. Canceling a future does not guarantee native parsers or child processes stopped. Provide verified termination/isolation and cleanup of child processes, temp files, sockets, fixture data, and runner slots.
 
-Khi case vượt RAM, timeout hoặc bị signal, giữ kết quả riêng và metadata đủ triage. Phân biệt input khiến sản phẩm tăng tài nguyên không giới hạn với runner thiếu dung lượng, fixture mạng hỏng hoặc deadline không phù hợp. Cả hai có thể làm run không đạt, nhưng nguyên nhân và cách sửa khác nhau.
+When a case exceeds RAM, times out, or receives a signal, isolate the result and metadata for triage. Distinguish inputs causing unbounded product resource growth from under-provisioned runners, broken network fixtures, or unsuitable deadlines. Both fail runs, yet causes and fixes differ.
 
-Không cấp quyền quản trị host, mount secret production hoặc quyền ký/phát hành cho worker fuzz chỉ vì nó chạy trong CI. Input sinh ra có thể điều khiển parser, filesystem hoặc network path; chính môi trường kiểm thử phải giới hạn hậu quả khi target có lỗi.
+Never grant host admin privileges, mount production secrets, or attach signing/release permissions to fuzz workers simply because they run in CI. Generated inputs can steer parsers, filesystems, or network paths; the test environment itself must bound blast radius when targets fail.
 
-### 7.3. Tín hiệu sức khỏe của engine
+### 7.3. Engine health signals
 
-Ghi target đã nạp, corpus đã chạy, số case hoàn thành, thời gian, trạng thái watchdog, coverage feedback nếu dùng và oracle nào hoạt động. Target không được gọi, corpus không tải được hoặc instrumentation mất tín hiệu phải thành lỗi cấu hình/chiến dịch.
+Record loaded targets, executed corpus, completed cases, duration, watchdog statuses, coverage feedback if used, and active oracles. Uninvoked targets, unloaded corpora, or lost instrumentation signals must fail as configuration/campaign errors.
 
-Đối với coverage-guided, cần một seed sức khỏe có đường thực thi đã biết và bằng chứng engine nhận được feedback tương ứng. Không kết luận fuzzer hiệu quả chỉ vì process còn sống và in counter tăng. Một engine chạy toàn input vào stub hoặc vào wrapper luôn từ chối có thể không kiểm tra target cần bảo vệ.
+For coverage-guided fuzzing, run a health seed with a known execution path and confirm the engine receives matching feedback. Never judge a fuzzer effective merely because the process stays alive printing rising counters. An engine feeding every input into a stub or rejecting wrapper may never touch the target needing protection.
 
-## 8. Tái hiện, giảm mẫu lỗi và triage
+## 8. Reproduction, minimization, and triage
 
-### 8.1. Một finding cần giữ những gì?
+### 8.1. What must a finding retain?
 
-Record tối thiểu cần có target/oracle, input hoặc chuỗi thao tác gốc, tham chiếu artifact lỗi được bảo vệ, revision và artifact digest, harness/corpus/configuration, platform/runtime, cách build/instrument, giới hạn và điều kiện fixture. Với stateful/concurrency, cần trạng thái ban đầu, clock/seed phụ và lịch thực thi quan trọng nếu có.
+Minimum records need target/oracle, original input or action sequence, protected failing artifact reference, revision and artifact digest, harness/corpus/config, platform/runtime, build/instrumentation options, limits, and fixture conditions. Stateful/concurrency cases need initial state, auxiliary clocks/seeds, and key execution schedules if relevant.
 
-Seed ngẫu nhiên của engine một mình thường không đủ để đảm bảo tái hiện khi engine, corpus, lịch thread hoặc môi trường thay đổi. Cần giữ chính input/sequence và điều kiện gọi target. Digest input giúp định danh, nhưng không thay nội dung reproducer khi cần chạy lại.
+An engine's RNG seed alone rarely guarantees reproduction once engines, corpora, thread schedules, or environments change. Keep the exact input/sequence and invocation context. Input digests identify cases yet cannot substitute for reproducer payloads when re-running.
 
-Crash artifact có thể chứa raw bytes, stack trace, memory dump hoặc dữ liệu fixture. Đặt quyền truy cập và giới hạn lưu thích hợp; không in nguyên input vào log công khai. Khi cần chia sẻ, dùng bản đã được phép và giữ record về quan hệ với bản gốc.
+Crash artifacts can hold raw bytes, stack traces, memory dumps, or fixture data. Set suitable access permissions and retention; never print raw inputs to public logs. When sharing, supply authorized redacted versions while preserving links to originals.
 
-### 8.2. Reproduce và minimize
+### 8.2. Reproduce and minimize
 
 ```text
 triage_fuzz_signal(signal):
@@ -255,23 +255,23 @@ triage_fuzz_signal(signal):
         add_required_regression_with_expected_behavior()
 ```
 
-Các hàm mô tả trách nhiệm. Giảm mẫu cần giữ điều kiện lỗi và oracle liên quan; với chuỗi thao tác, xóa bước tạo/quyền có thể làm lỗi khác xuất hiện thay cho lỗi gốc. Lưu cả bản gốc và bản nhỏ cùng bằng chứng, không ghi đè bản gốc ngay khi có input ngắn hơn.
+Functions depict responsibilities. Minimization must preserve the exact failure condition and oracle; for action sequences, deleting create/permission steps might trigger a different error instead of the original flaw. Store both original and minimized cases with evidence rather than overwriting originals immediately when shorter inputs appear.
 
-Grouping theo stack trace hoặc thông tin lỗi giúp điều phối nhưng không chứng minh cùng nguyên nhân. Hai lỗi khác nhau có thể cùng crash ở một hàm, và cùng một lỗi có thể tạo nhiều stack trace. Quyết định gộp cần được kiểm tra để không làm mất phạm vi tác động.
+Grouping by stack trace or error message aids coordination yet does not prove identical root causes. Two distinct flaws can crash inside the same helper, and one flaw can yield multiple stack traces. Verify grouping decisions so affected scope is not lost.
 
-### 8.3. Đánh giá bảo mật và xác minh sửa
+### 8.3. Security assessment and fix verification
 
-Triage cần xác định input có đến được từ bên không tin cậy không, quyền target có gì, tác động tới dữ liệu/tài nguyên và kiểm soát nào còn hạn chế. Không gọi mọi exception là lỗ hổng, cũng không bỏ qua một lỗi phân quyền chỉ vì không crash.
+Triage must verify whether inputs are reachable from untrusted parties, target privileges, data/resource impact, and remaining controls. Never call every exception a vulnerability, nor ignore an authorization bug simply because it did not crash.
 
-Trong hồ sơ ví dụ, finding bảo mật đã xác nhận và unexpected crash/hang chưa phân loại ở target nhạy cảm chặn release mới liên quan cho đến khi có disposition theo policy. Tín hiệu được tiếp nhận cần triage trong 24 giờ; dấu hiệu ảnh hưởng thực tế hoặc lộ dữ liệu kích hoạt quy trình sự cố phù hợp ngay, không chờ hết hạn.
+In the example profile, confirmed security findings and untriaged unexpected crashes/hangs on sensitive targets block affected new releases until disposed per policy. Incoming signals require triage within 24 hours; real-world impact or data exposure signs trigger incident response immediately without waiting for timers.
 
-Bản sửa phải làm reproducer/regression đạt đúng hành vi, giữ đường hợp lệ và chạy lại fuzz target liên quan. Không chỉ thêm một điều kiện nhận diện chính bytes gây crash trong khi nguyên nhân tổng quát vẫn còn. Nếu dùng ngoại lệ cho rủi ro mà policy cho phép, hồ sơ ví dụ giới hạn tối đa 7 ngày, có owner và không tự gia hạn; ngoại lệ không biến lỗi thành không tồn tại.
+Fixes must make reproducers/regressions behave properly, keep legitimate paths working, and re-fuzz relevant targets. Never just special-case the exact crashing bytes while leaving the general flaw intact. If using policy-permitted exceptions, the example profile caps them at 7 days with an owner and zero auto-renewal; exceptions do not erase defects.
 
-## 9. Tích hợp vào CI và vòng đời phát triển
+## 9. Integration into CI and the development lifecycle
 
-### 9.1. Các lớp chạy bổ sung cho nhau
+### 9.1. Complementary execution layers
 
-Regression nhỏ đã xác minh nên chạy sớm và ổn định. Campaign ngắn trên PR tập trung các target bị ảnh hưởng; campaign dài giúp mở rộng khám phá ở các target quan trọng. Ngân sách dài hơn không bù được oracle sai hoặc harness không gọi code thật.
+Small verified regressions should run early and deterministically. Short PR campaigns focus on impacted targets; longer campaigns deepen exploration on critical targets. Longer budgets cannot make up for wrong oracles or harnesses skipping real code.
 
 ```text
 fuzz_gate(candidate):
@@ -287,109 +287,109 @@ fuzz_gate(candidate):
     authorize_gate_result_for_exact_candidate()
 ```
 
-Policy chọn target và điều kiện pass phải đến từ nguồn có thẩm quyền. Không để một PR bỏ target khó, bắt mọi lỗi hoặc giảm budget rồi tự cấp kết quả đạt cho chính thay đổi đó. Thay harness/oracle/corpus bắt buộc có thể ảnh hưởng trực tiếp chất lượng bằng chứng và cần review phù hợp.
+Policies selecting targets and pass rules must come from authoritative sources. Never let a PR drop hard targets, catch all errors, or slash budgets to self-approve that change. Editing mandatory harnesses/oracles/corpora directly affects evidence quality and requires matching reviews.
 
-### 9.2. Revision và trạng thái run
+### 9.2. Revisions and run statuses
 
-Báo cáo cần gắn source revision/artifact, harness, dependency/runtime, platform, corpus và cấu hình engine. Kết quả của commit trước, platform khác hoặc oracle đã thay không tự áp dụng cho candidate hiện tại.
+Reports must bind source revision/artifact, harness, dependencies/runtime, platform, corpus, and engine configuration. Results from prior commits, different platforms, or altered oracles do not carry over to the current candidate.
 
-Phân biệt ít nhất: hoàn tất đạt điều kiện, có finding chặn, lỗi hạ tầng/harness, bị ngắt và chưa đủ dữ liệu. Run bị cancel không được đổi thành success chỉ vì chưa lưu crash. Campaign kết thúc đúng budget có thể được ghi hoàn tất theo hợp đồng; nó vẫn chỉ là kết luận cho thời gian và phạm vi đã chạy.
+Distinguish at least: completed passing, blocking findings, infra/harness errors, aborted, and insufficient data. Canceled runs must never flip to success simply because no crash was saved. Campaigns finishing on budget can record complete per contract; conclusions still apply only to the executed time and scope.
 
-### 9.3. Duy trì target sau khi sửa lỗi
+### 9.3. Maintaining targets after bug fixes
 
-Khi đổi schema, parser, thư viện native, cơ chế quyền hoặc workflow, cập nhật corpus/model và kiểm tra lại giả định. Reproducer cũ có thể cần adapter để giữ nghĩa nghiệp vụ, nhưng không được xóa vì làm build đỏ mà không có quyết định có căn cứ.
+When schemas, parsers, native libraries, permission models, or workflows change, update corpora/models and re-check assumptions. Old reproducers may need adapters to preserve business meaning, yet never delete them merely to fix a red build without justified decisions.
 
-Theo dõi target không còn được gọi, coverage feedback mất, số input đi sâu giảm mạnh và finding lặp lại. Metric cần hỗ trợ tìm khoảng trống chứ không tạo mục tiêu tăng số lượt chạy bằng cách bỏ kiểm tra hoặc bỏ side-effect oracle.
+Monitor uninvoked targets, lost coverage feedback, sharp drops in deep-reaching inputs, and recurring findings. Metrics must reveal gaps rather than creating incentives to inflate execution counts by dropping checks or side-effect oracles.
 
-## 10. Ma trận yêu cầu bảo mật có thể kiểm chứng
+## 10. Verifiable security requirement matrix
 
-Các yêu cầu sau thuộc hồ sơ minh họa. Owner tính năng chịu trách nhiệm bất biến sản phẩm; nhóm kiểm thử/nền tảng chịu trách nhiệm harness/runner/gate; bên an toàn hỗ trợ đánh giá tác động và ngoại lệ. Khi áp dụng cần gán chủ thể và giá trị phù hợp với hệ thống.
+Requirements below belong to the illustrative profile. Feature owners are accountable for product invariants; test/platform teams own harnesses/runners/gates; security supports impact assessments and exceptions. Assign concrete owners and values when adopting.
 
-| ID / rủi ro | Yêu cầu | Điểm cưỡng chế | Bằng chứng chấp nhận |
+| ID / risk | Requirement | Enforcement point | Acceptance evidence |
 |---|---|---|---|
-| FZ-01 / R1, R2 | Target phải có owner, phạm vi, entry point, yêu cầu/oracle và phần không được kiểm thử; parser và service không được báo như cùng phạm vi. | Hồ sơ target và review | AC-01: xác định đúng lớp được kiểm tra, gồm các đường trạng thái quan trọng. |
-| FZ-02 / R2 | Oracle phải phát hiện vi phạm quyền/toàn vẹn/tài nguyên liên quan, không chỉ crash hoặc response code. | Model, assertion và sink quan sát | AC-02: fixture trả thành công ngoài quyền hoặc tạo tác động trước lỗi phải bị phát hiện. |
-| FZ-03 / R3 | Harness phải gọi kiểm soát thực trong phạm vi, catch lỗi hẹp và không che assertion/lỗi nội bộ. | Harness và bài kiểm tra sức khỏe | AC-03: fault fixture ngoài hợp đồng không bị đổi thành input từ chối hợp lệ. |
-| FZ-04 / R4 | Case phải có reset/trạng thái đầu xác định và giữ đủ điều kiện tái hiện, kể cả sequence/clock/schedule khi liên quan. | Fixture, supervisor và reproducer | AC-04: chạy riêng và xen kẽ case tái hiện đúng; rò trạng thái được phát hiện. |
-| FZ-05 / R1, R5 | Corpus/mutation phải chạm đường hợp lệ, ngữ nghĩa và biên vượt giới hạn; không cắt bỏ input trước kiểm soát cần thử. | Corpus, generator và review | AC-05: bytes/depth/item ở hai phía ngưỡng tới đúng target và oracle. |
-| FZ-06 / R4, R6 | Runner phải giới hạn RAM/thời gian/egress, dừng worker quá hạn và dọn tài nguyên; không có quyền production không cần thiết. | Sandbox và supervisor | AC-06: fixture treo/quá RAM hoặc gọi đích cấm không ảnh hưởng ngoài phạm vi, kết quả được phân loại đúng. |
-| FZ-07 / R3, R5 | Instrumentation/feedback và việc target được gọi phải có kiểm tra sức khỏe; mất tín hiệu không được coi là run sạch. | Engine health và gate | AC-07: target stub hoặc feedback lỗi làm campaign chưa đạt điều kiện. |
-| FZ-08 / R4, R7 | Finding phải giữ input gốc/context, có triage, minimize bảo toàn lỗi và owner; không gộp chỉ theo stack. | Kho reproducer và quy trình triage | AC-08: bản gốc/bản nhỏ đều tái hiện oracle liên quan và đủ metadata. |
-| FZ-09 / R1, R2, R7 | Sửa lỗi phải có regression theo yêu cầu, đường hợp lệ và fuzz lại target; kết quả gắn đúng revision/config/platform. | CI regression và fuzz | AC-09: reproducer fail ở bản lỗi, đạt ở bản sửa và không còn vi phạm cùng bất biến trong bằng chứng yêu cầu. |
-| FZ-10 / R7 | PR liên quan chạy corpus/regression bắt buộc và campaign 10 phút; campaign định kỳ 2 giờ theo hồ sơ; bị ngắt/lỗi không thành success. | CI/gate và lịch vận hành | AC-10: thiếu corpus, run bị ngắt hoặc finding chặn không cho gate đạt. |
-| FZ-11 / R6 | Corpus/crash/log phải có quyền truy cập, dữ liệu tổng hợp và che secret; không phát raw input/dump sang kênh ngoài quyền. | Artifact store, log và egress | AC-11: marker nhạy cảm fixture được bảo vệ và reproducer vẫn quản lý được. |
-| FZ-12 / R7 | Tín hiệu được triage trong 24 giờ; finding chặn không bị bỏ qua; ngoại lệ được phép tối đa 7 ngày, đúng phạm vi, không tự gia hạn. | Quản lý finding/ngoại lệ và gate | AC-12: deadline, disposition và expiry được cưỡng chế/quan sát đúng. |
+| FZ-01 / R1, R2 | Targets require owners, scope, entry points, requirements/oracles, and untested exclusions; parsers and services cannot report identical scope. | Target profile and review | AC-01: identifies exact tested layers, including critical stateful paths. |
+| FZ-02 / R2 | Oracles must catch relevant authorization/integrity/resource violations, not just crashes or status codes. | Model, assertions, and sink observers | AC-02: fixtures returning unauthorized success or creating pre-error effects are caught. |
+| FZ-03 / R3 | Harnesses must invoke real in-scope controls, catch errors narrowly, and never mask assertions/internal bugs. | Harness and health tests | AC-03: out-of-contract fault fixtures are not turned into valid input rejections. |
+| FZ-04 / R4 | Cases require deterministic resets/initial states and full reproduction conditions, including sequences/clocks/schedules where relevant. | Fixtures, supervisor, and reproducers | AC-04: standalone and interleaved runs reproduce accurately; state leaks detected. |
+| FZ-05 / R1, R5 | Corpora/mutations must reach valid paths, semantics, and above-limit boundaries without pre-truncating inputs before tested controls. | Corpus, generator, and review | AC-05: bytes/depth/items on both sides of thresholds reach target and oracle. |
+| FZ-06 / R4, R6 | Runners must cap RAM/time/egress, kill overdue workers, and clean resources without unnecessary production privileges. | Sandbox and supervisor | AC-06: hung/OOM fixtures or banned network calls stay contained with accurate status. |
+| FZ-07 / R3, R5 | Instrumentation/feedback and target invocation require health checks; lost signals never count as clean runs. | Engine health and gate | AC-07: stubbed targets or broken feedback mark campaigns unqualified. |
+| FZ-08 / R4, R7 | Findings preserve raw inputs/context, undergo triage, preserve errors when minimized, and have owners; never merge by stack alone. | Reproducer store and triage workflow | AC-08: original/minimized cases reproduce target oracle with full metadata. |
+| FZ-09 / R1, R2, R7 | Fixes require requirement regressions, working valid paths, and re-fuzzing; results bind to exact revision/config/platform. | CI regressions and fuzzing | AC-09: reproducers fail on flawed build, pass on fix, and preserve invariants. |
+| FZ-10 / R7 | Affected PRs run mandatory corpus/regressions and 10-min campaigns; periodic 2-hr campaigns per profile; aborted/errored runs never succeed. | CI/gate and operational schedule | AC-10: missing corpora, aborted runs, or blocking findings prevent gate passing. |
+| FZ-11 / R6 | Corpora/crashes/logs enforce access controls, synthetic data, and secret redaction without sending raw inputs/dumps out of bounds. | Artifact store, logs, and egress | AC-11: fixture sensitive markers are protected while reproducers remain manageable. |
+| FZ-12 / R7 | Signals triaged within 24h; blocking findings not ignored; permitted exceptions max 7 days, scoped, non-auto-renewing. | Finding/exception management and gate | AC-12: deadlines, dispositions, and expirations enforced/observed accurately. |
 
-## 11. Test và acceptance criteria
+## 11. Tests and acceptance criteria
 
-### 11.1. Cách kiểm chứng cơ chế fuzzing
+### 11.1. Verifying the fuzzing mechanism
 
-Dùng target và fault fixture vô hại, dữ liệu tổng hợp, principal thử và sink có bộ đếm. Một số ca chủ động cấy lỗi vào fixture để kiểm tra harness/oracle có báo lỗi hay không; đó là kiểm tra sức khỏe cơ chế, không phải thay target production bằng mock rồi kết luận sản phẩm an toàn.
+Use harmless targets and fault fixtures, synthetic data, test principals, and counted sinks. Some cases deliberately seed defects into fixtures to test whether harnesses/oracles catch them; that tests mechanism health rather than substituting production targets with mocks to declare the product safe.
 
-Mọi mốc thời gian cần điểm bắt đầu/kết thúc và sai số đo được chấp thuận; dùng đồng hồ kiểm soát khi thử expiry. Kết quả cần quan sát ở target, state/sink, supervisor và gate, không chỉ dòng cuối stdout.
+All time limits need start/end points and acceptable measurement tolerances; use controlled clocks for expiration checks. Observe results at targets, state/sinks, supervisors, and gates, not just final stdout lines.
 
-### 11.2. Các ca nghiệm thu
+### 11.2. Acceptance criteria
 
-**AC-01 — Target và phạm vi, truy vết FZ-01.**
+**AC-01 — Targets and scope, traces to FZ-01.**
 
-Tạo target parser, target service và target chuỗi thao tác cho ví dụ. Hồ sơ phải chỉ rõ REP-FZ nào được kiểm tra ở đâu và dependency nào còn ngoài phạm vi. Một báo cáo chỉ chạy parser không được đánh dấu REP-FZ-04 về quyền đã đạt. Đối chứng có owner, revision và oracle hoạt động cho từng target được tuyên bố.
+Create parser, service, and action-sequence targets for the example. Profiles must state which REP-FZ requirements are tested where and which dependencies remain out of scope. A parser-only report cannot mark authorization requirement REP-FZ-04 passed. Control verification includes owners, revisions, and active oracles per claimed target.
 
-**AC-02 — Oracle ngoài crash, truy vết FZ-02.**
+**AC-02 — Non-crash oracles, traces to FZ-02.**
 
-Cho fixture có lỗi trả report của B cho A mà không throw exception, rồi một biến thể trả lỗi sau khi đã gọi signer/phát sự kiện. Oracle phải phát hiện cả dữ liệu ngoài quyền và tác động phụ trái REP-FZ-04/05. Sau khi sửa fixture theo mô hình, ca hợp lệ vẫn thành công và các ca ngoài quyền không tạo tác động bị cấm.
+Provide a fixture erroneously returning B's report to A without throwing, plus a variant returning an error after invoking signer/emitting events. Oracles must catch both unauthorized data and side effects violating REP-FZ-04/05. After fixing the fixture per model, valid cases succeed while unauthorized ones create zero prohibited effects.
 
-**AC-03 — Catch và tính trung thực của harness, truy vết FZ-03.**
+**AC-03 — Narrow catching and harness fidelity, traces to FZ-03.**
 
-Phát sinh lỗi định dạng được khai báo, một lỗi nội bộ ngoài hợp đồng và một assertion failure trong fixture. Chỉ lỗi định dạng hợp lệ được phân loại từ chối; hai lỗi còn lại phải trở thành tín hiệu. Thử wrapper cố tình đổi mọi lỗi thành lỗi từ chối hoặc thay kiểm tra quyền bằng always-allow; bài kiểm tra sức khỏe/review phải phát hiện và không cho kết quả đó làm bằng chứng bảo mật.
+Trigger a declared format error, an out-of-contract internal error, and an assertion failure in the fixture. Only the valid format error classifies as rejection; the other two must surface as signals. Test a wrapper converting all errors to rejections or replacing permission checks with always-allow; health checks/reviews must catch it and block using it as security evidence.
 
-**AC-04 — Reset và reproducer, truy vết FZ-04.**
+**AC-04 — Resets and reproducers, traces to FZ-04.**
 
-Chạy case X riêng, chạy Y rồi X và chạy lại X với fixture sạch. Trạng thái ban đầu và oracle phải nhất quán theo hợp đồng; leak cache/quyền từ Y không được che lỗi của X. Với stateful case, giữ đủ chuỗi tạo/cấp/thu hồi/đọc; với target có lịch điều khiển, tái lập cả clock/schedule liên quan. Một seed engine không có input/context không được coi là hồ sơ reproducer đầy đủ.
+Run case X alone, run Y then X, and re-run X with a clean fixture. Initial states and oracles must stay consistent per contract; cache/permission leaks from Y must not mask X's bug. Stateful cases preserve full create/grant/revoke/read chains; schedule-sensitive targets reproduce relevant clocks/schedules. An engine seed without input/context is not a complete reproducer record.
 
-**AC-05 — Biên và khả năng đi sâu, truy vết FZ-05.**
+**AC-05 — Boundaries and deep reachability, traces to FZ-05.**
 
-Đưa tài liệu hợp lệ được dựng đúng ở độ dài `256 KiB - 1`, `256 KiB` và biến thể vượt `256 KiB + 1`; hai trường hợp trong ngưỡng không bị từ chối chỉ vì chạm hạn, còn trường hợp vượt bị chặn theo hợp đồng. Thử depth 31/32/33, item 999/1.000/1.001, key lặp, field lạ và encoding/kiểu số sai. Quan sát target nhận bytes thực, không phải dữ liệu đã bị harness cắt. Corpus phải có case tới được logic sâu thay vì tất cả dừng ở kiểm tra byte đầu.
+Supply valid documents constructed at exact lengths `256 KiB - 1`, `256 KiB`, and an oversized `256 KiB + 1`; the two within bounds are not rejected merely for hitting limits, while the oversized one is blocked per contract. Test depths 31/32/33, items 999/1,000/1,001, duplicate keys, unknown fields, and bad encodings/numeric types. Verify targets receive true bytes without harness truncation. Corpora must include cases reaching deep logic rather than all halting at byte zero.
 
-**AC-06 — Tài nguyên và cô lập, truy vết FZ-06.**
+**AC-06 — Resources and isolation, traces to FZ-06.**
 
-Cho fixture treo, tiêu thụ RAM có kiểm soát và thử kết nối tới đích fixture bị cấm. Quá 1 giây phải có tín hiệu timeout; worker bị dừng chậm nhất ở mốc 2 giây theo hồ sơ, RAM nằm trong cơ chế giới hạn 512 MiB và egress ngoài quyền bị chặn. Kiểm tra process con, file tạm và slot sau dừng. Không dùng việc worker bị kill làm bằng chứng rằng target đã trả một lỗi giới hạn hợp lệ.
+Run fixtures that hang, consume controlled RAM, and try connecting to prohibited fixture destinations. Past 1 second yields a timeout signal; workers terminate by 2 seconds per profile, RAM obeys the 512 MiB cap, and unauthorized egress is blocked. Check child processes, temp files, and slots post-termination. Never treat worker killing as proof the target returned a clean limit error.
 
-**AC-07 — Feedback và target health, truy vết FZ-07.**
+**AC-07 — Feedback and target health, traces to FZ-07.**
 
-Chạy seed sức khỏe qua target đã biết có tín hiệu thực thi; engine phải ghi được target/coverage feedback phù hợp nếu dùng coverage-guided. Tắt instrumentation, đổi entry point thành stub hoặc làm corpus không tải được; campaign phải ở trạng thái lỗi/chưa đủ điều kiện. Counter tăng ở wrapper không đủ thay bằng chứng code cần kiểm tra đã được gọi.
+Run a health seed through a target with known execution signals; engines using coverage guidance must record matching target/coverage feedback. Disable instrumentation, point entry points to stubs, or fail corpus loading; campaigns must enter error/unqualified states. Rising counters in wrappers cannot substitute for evidence that target code was actually called.
 
-**AC-08 — Triage và giảm mẫu, truy vết FZ-08.**
+**AC-08 — Triage and minimization, traces to FZ-08.**
 
-Tạo một finding fixture có input dài hoặc chuỗi nhiều bước. Giữ bản gốc, metadata rồi giảm mẫu; cả bản gốc và bản nhỏ phải tái hiện vi phạm liên quan trên đúng target. Nếu bản nhỏ chỉ tạo lỗi setup khác, không được dùng thay nguyên nhân ban đầu. Tạo hai fault cùng stack để xác nhận grouping không tự đóng một finding chưa được phân tích.
+Create a fixture finding with a long input or multi-step sequence. Save original and metadata, then minimize; both original and minimal inputs must reproduce the target violation on the exact target. If a minimized input only triggers a different setup error, it cannot replace the original cause. Create two faults sharing a stack trace to verify grouping never auto-closes an unanalyzed finding.
 
-**AC-09 — Regression và bản sửa, truy vết FZ-09.**
+**AC-09 — Regressions and fixes, traces to FZ-09.**
 
-Reproducer đã xác minh phải fail oracle ở bản lỗi và đạt hành vi mong đợi ở candidate sửa. Chạy các ca hợp lệ, biên và target liên quan theo hồ sơ; bản sửa chỉ chặn một chuỗi bytes mà biến thể cùng lỗi vẫn vi phạm thì chưa đạt. Thử dùng báo cáo của revision/platform hoặc harness cũ không phù hợp; gate không được tự nhận là bằng chứng candidate mới.
+Verified reproducers must fail the oracle on the flawed build and meet expected behavior on the fix candidate. Run valid, boundary, and related targets per profile; fixes blocking only one specific byte sequence while same-bug variants still violate fail verification. Test submitting reports from mismatched revisions/platforms or outdated harnesses; gates must reject them as evidence for new candidates.
 
-**AC-10 — Gate và run chưa hoàn tất, truy vết FZ-10.**
+**AC-10 — Gates and incomplete runs, traces to FZ-10.**
 
-Chạy corpus/regression bắt buộc và campaign PR theo ngân sách 10 phút; xác nhận campaign định kỳ được điều phối đúng hồ sơ 2 giờ và có owner. Chủ động hủy run, làm worker lỗi hạ tầng, bỏ một regression bắt buộc hoặc giữ finding chặn chưa xử lý; không trường hợp nào thành success chỉ vì chưa lưu crash mới. Kết thúc khám phá đúng budget với health hợp lệ và đủ điều kiện được phân biệt với run bị ngắt.
+Run mandatory corpora/regressions and PR campaigns within the 10-minute budget; verify periodic campaigns run under the 2-hour profile with owners. Deliberately abort runs, inject worker infra failures, skip a mandatory regression, or leave blocking findings unresolved; none may yield success merely for lacking new crash saves. Completing discovery on budget with valid health and conditions is distinct from aborted runs.
 
-**AC-11 — Artifact nhạy cảm, truy vết FZ-11.**
+**AC-11 — Sensitive artifacts, traces to FZ-11.**
 
-Dùng marker secret fixture trong một crash artifact được kiểm soát. Raw bytes/dump không được phát sang stdout, comment hoặc kho ngoài quyền; principal không có quyền không tải được artifact. Bản chia sẻ đã che cần giữ quan hệ với bản gốc và ghi được có còn tái hiện hay không. Kiểm tra runner không có credential production và không gọi endpoint thật ngoài phạm vi.
+Place a fixture secret marker inside a controlled crash artifact. Raw bytes/dumps must not enter stdout, comments, or unauthorized stores; under-privileged principals cannot download artifacts. Redacted shared copies preserve links to originals and state whether reproduction persists. Verify runners hold zero production credentials and make zero out-of-scope calls to real endpoints.
 
-**AC-12 — Deadline, disposition và ngoại lệ, truy vết FZ-12.**
+**AC-12 — Deadlines, dispositions, and exceptions, traces to FZ-12.**
 
-Ghi tín hiệu tại `t0`, đo triage trong 24 giờ và kiểm tra owner/disposition. Finding bảo mật chặn hoặc crash/hang nhạy cảm chưa phân loại không được bỏ qua bằng nhãn “fuzz flaky”. Ngoại lệ thuộc loại được policy cho phép phải đúng target/revision/rủi ro, hạn tối đa 7 ngày; sau hạn hoặc khi điều kiện đổi, gate không được tiếp tục dùng bản cũ. Tín hiệu ảnh hưởng thực tế cần được chuyển sang quy trình sự cố phù hợp.
+Record signals at `t0`, measure triage within 24h, and check owners/dispositions. Blocking security findings or untriaged sensitive crashes/hangs cannot be dismissed as "fuzz flaky." Policy-permitted exceptions match exact target/revision/risk with max 7 days; past expiration or condition changes, gates reject stale records. Real-impact signals escalate immediately to incident workflows.
 
-### 11.3. Điều kiện chấp nhận và giới hạn kết luận
+### 11.3. Acceptance conditions and conclusion limits
 
-FZ-01–FZ-12 cần có owner, cấu hình, bằng chứng đúng target/candidate và kết quả AC-01–AC-12. Các ca ở đây là đặc tả nghiệm thu, không phải tuyên bố đã thực hiện trên một hệ thống cụ thể.
+FZ-01–FZ-12 require owners, configs, target/candidate-matched evidence, and AC-01–AC-12 results. Cases here are acceptance specifications, not claims of execution on a specific system.
 
-Run không tìm thấy vi phạm chỉ hỗ trợ kết luận cho phạm vi, oracle, corpus, budget và môi trường đã chạy. Nó không chứng minh không có mọi lỗi logic, side channel, race, lỗi cấu hình hoặc đầu vào chưa được khám phá. Những phần đó phải có yêu cầu và phương pháp kiểm chứng bổ sung thích hợp.
+Runs finding zero violations support conclusions only for the executed scope, oracles, corpora, budgets, and environment. They do not prove absence of logic flaws, side channels, races, misconfigurations, or unexplored inputs. Those require suitable complementary requirements and verification methods.
 
-## 12. Ví dụ nối finding với vòng đời phát triển
+## 12. Example linking findings to the development lifecycle
 
-Với bộ nhập báo cáo, nhóm chọn parser target để thử REP-FZ-01–03, service target cho REP-FZ-04–06 và một model stateful cho cấp/thu hồi quyền. Corpus gồm dữ liệu hợp lệ đi sâu và các biên đã đặc tả; runner chỉ dùng fixture và quyền kiểm thử.
+For the report importer, the team chooses a parser target for REP-FZ-01–03, a service target for REP-FZ-04–06, and a stateful model for permission grant/revocation. Corpora mix deep-reaching valid data with specified boundaries; runners use only fixtures and test privileges.
 
-Fuzzer tạo chuỗi trong đó B đọc report sau khi quyền đã bị thu hồi. Tiến trình không crash, nhưng model và bộ đếm sink phát hiện vi phạm. Nhóm giữ sequence/context, tái hiện, giảm mẫu và xác định cache quyền chưa bị vô hiệu theo hợp đồng, thay vì gộp nó vào nhóm lỗi parser.
+The fuzzer generates a sequence where B reads a report after permissions were revoked. The process does not crash, yet the model and sink counters catch the violation. The team preserves sequence/context, reproduces, minimizes, and diagnoses stale permission-cache invalidation rather than lumping it with parser bugs.
 
-Bản sửa cập nhật điểm quyết định quyền/cache, regression giữ chuỗi tối thiểu và test thêm ca hợp lệ, retry cùng trường hợp quyền chưa từng được cấp. CI chạy trên candidate mới, fuzz lại target liên quan và ràng buộc báo cáo với harness/corpus/configuration. Finding chỉ được đóng theo bằng chứng sửa và quy trình có thẩm quyền.
+The fix updates the permission/cache decision point, regressions retain the minimal sequence alongside valid, retry, and never-granted cases. CI runs on the new candidate, re-fuzzes affected targets, and binds reports to harnesses/corpora/configs. Findings close only upon verified fix evidence and authoritative approval.
 
-Fuzz testing đem lại giá trị khi đầu vào được khám phá gặp một oracle đúng và một quy trình xử lý có trách nhiệm. Yêu cầu bảo mật xác định điều gì không được phép xảy ra; harness và môi trường tạo điều kiện quan sát; reproducer cùng regression giữ bài học đó trong những lần phát triển tiếp theo.
+Fuzz testing delivers value when explored inputs meet accurate oracles and accountable handling workflows. Security requirements define what must not occur; harnesses and environments enable observation; reproducers and regressions carry those lessons into future development cycles.

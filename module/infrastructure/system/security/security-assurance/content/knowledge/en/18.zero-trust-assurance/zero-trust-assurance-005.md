@@ -1,249 +1,249 @@
-# Continuous verification trong Zero Trust
+# Continuous Verification in Zero Trust
 
-## 1. Vì sao phải xác minh liên tục?
+## 1. Why verify continuously?
 
-Một nhân viên đăng nhập thành công vào nền tảng học tập lúc 8 giờ sáng. Đến 10 giờ, tài khoản có thể bị đánh cắp cookie phiên; thiết bị có thể vừa bị phát hiện nhiễm mã độc; hoặc người dùng đã chuyển sang một mạng và vị trí truy cập bất thường. Nếu hệ thống coi kết quả đăng nhập ban đầu là sự bảo đảm cho toàn bộ phiên làm việc, kẻ tấn công có thể tiếp tục sử dụng quyền đã cấp cho đến khi phiên hết hạn.
+An employee successfully logs in to a learning platform at 8:00 AM. By 10:00 AM, the account's session cookie may have been stolen; the device may just have been flagged for malware; or the user may have switched to an unusual network and access location. If the system treats the initial login outcome as an assurance covering the entire work session, an attacker can keep using granted privileges until the session expires.
 
-**Continuous verification (xác minh liên tục)** trong kiến trúc **Zero Trust** là cách đánh giá lại danh tính, quyền và ngữ cảnh truy cập trong suốt vòng đời tương tác với tài nguyên. Hệ thống đưa ra quyết định dựa trên thông tin hiện tại, phạm vi quyền cần thiết và chính sách đã định; quyết định có thể được điều chỉnh hoặc thu hồi khi tín hiệu rủi ro thay đổi.
+**Continuous verification** in a **Zero Trust** architecture is the practice of re-evaluating identity, permissions, and access context throughout the lifecycle of interaction with resources. The system makes decisions based on current information, necessary permission scope, and defined policies; decisions can be adjusted or revoked when risk signals change.
 
-Nguyên tắc Zero Trust thường được diễn đạt là *never trust, always verify* — không mặc nhiên tin cậy chỉ vì một người dùng, thiết bị hoặc dịch vụ đã ở trong mạng nội bộ hay từng xác thực thành công. Tuy nhiên, xác minh liên tục không có nghĩa là bắt người dùng nhập mật khẩu ở mỗi thao tác hoặc chạy lại toàn bộ quy trình xác thực cho từng gói tin. Điều quan trọng là **mỗi lần truy cập tài nguyên phải được kiểm soát theo chính sách phù hợp**, đồng thời phiên và quyền đang tồn tại phải được xem xét lại khi có sự kiện hoặc tín hiệu mới.
+Zero Trust is often phrased as *never trust, always verify*—never granting implicit trust simply because a user, device, or service is on an internal network or previously authenticated. However, continuous verification does not mean forcing users to enter passwords on every action or rerunning full authentication for every packet. What matters is that **every resource access is governed by appropriate policy**, while existing sessions and permissions are re-examined when new events or signals arise.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, continuous verification giúp biến tuyên bố “hệ thống áp dụng Zero Trust” thành những claim có thể kiểm chứng: danh tính được xác minh, quyền được giới hạn, tín hiệu thiết bị và môi trường được xét đến, quyết định được thực thi nhất quán, và quyền có thể bị thu hồi kịp thời khi điều kiện thay đổi.
+In the **SECURITY_SECURITY_ASSURANCE** module, continuous verification turns the claim "the system applies Zero Trust" into verifiable assertions: identities are verified, permissions are constrained, device and environmental signals are considered, decisions are consistently enforced, and access can be revoked promptly when conditions change.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích continuous verification và mối liên hệ với các nguyên tắc Zero Trust.
-2. Phân biệt xác thực danh tính, cấp quyền, đánh giá ngữ cảnh và đánh giá lại phiên.
-3. Mô tả các thành phần quyết định và thực thi policy trong một kiến trúc Zero Trust.
-4. Thiết kế chu trình kiểm tra từ lúc đăng nhập, truy cập tài nguyên, thay đổi ngữ cảnh đến thu hồi quyền.
-5. Xác định evidence và test case để chứng minh việc xác minh liên tục có hiệu lực.
-6. Nhận diện giới hạn, rủi ro vận hành và chỉ số cần theo dõi khi triển khai.
+1. Explain continuous verification and its connection to Zero Trust principles.
+2. Distinguish identity authentication, authorization, context evaluation, and session re-evaluation.
+3. Describe policy decision and enforcement components in a Zero Trust architecture.
+4. Design the verification lifecycle from login, resource access, and context shifts to access revocation.
+5. Identify evidence and test cases to prove continuous verification is effective.
+6. Recognize limitations, operational risks, and metrics to track during deployment.
 
-## 2. Các nguyên tắc Zero Trust liên quan
+## 2. Related Zero Trust principles
 
-Zero Trust là một cách tiếp cận kiến trúc và vận hành, không phải một sản phẩm đơn lẻ. Một số nguyên tắc cốt lõi liên quan trực tiếp đến continuous verification:
+Zero Trust is an architectural and operational approach, not a single product. Core principles directly tied to continuous verification include:
 
-- **Bảo vệ tài nguyên, không dựa vào vị trí mạng:** tài nguyên có thể là API, dữ liệu, ứng dụng, máy chủ hoặc dịch vụ. Kết nối từ LAN, VPN hay mạng cloud không tự tạo ra quyền truy cập.
-- **Xác minh rõ ràng:** xem xét danh tính người dùng hoặc workload, quyền, tình trạng thiết bị, tài nguyên đích và ngữ cảnh của yêu cầu.
-- **Quyền tối thiểu:** chỉ cấp đúng quyền, đúng tài nguyên, đúng hành động và trong khoảng thời gian cần thiết.
-- **Giả định có thể đã xảy ra xâm nhập:** thiết kế để giới hạn phạm vi ảnh hưởng, phát hiện hoạt động bất thường và thu hồi quyền khi cần.
-- **Đánh giá dựa trên chính sách và tín hiệu:** quyết định truy cập cần phản ánh trạng thái hiện tại; dữ liệu lỗi thời hoặc thiếu phải được xử lý theo quy tắc đã xác định.
-- **Giám sát và cải tiến liên tục:** ghi nhận sự kiện phù hợp, kiểm tra hiệu lực controls và điều chỉnh policy theo bằng chứng.
+- **Protect resources, not based on network location:** resources may be APIs, data, applications, servers, or services. Connections from LAN, VPN, or cloud networks do not automatically grant access.
+- **Verify explicitly:** examine user or workload identity, permissions, device state, target resource, and request context.
+- **Least privilege:** grant only the right permissions, resources, actions, and duration required.
+- **Assume breach:** design to limit blast radius, detect anomalous activity, and revoke privileges when needed.
+- **Evaluate based on policy and signals:** access decisions must reflect current state; stale or missing data must follow defined rules.
+- **Monitor and improve continuously:** record relevant events, test control effectiveness, and refine policies based on evidence.
 
-Không nên hiểu “không tin cậy” là mọi người dùng đều đáng ngờ hoặc hệ thống phải từ chối tất cả. Zero Trust yêu cầu **không cấp niềm tin mặc định**; quyền hợp lệ vẫn được cấp khi bằng chứng và chính sách đáp ứng điều kiện.
+"Never trust" should not be misunderstood as treating every user as suspicious or denying everything. Zero Trust demands **no implicit trust**; legitimate access is still granted when evidence and policy meet requirements.
 
-## 3. Continuous verification gồm những gì?
+## 3. What does continuous verification involve?
 
-Một quyết định truy cập thường cần xem xét nhiều nhóm tín hiệu:
+An access decision typically examines multiple signal groups:
 
-| Nhóm tín hiệu | Câu hỏi cần trả lời | Ví dụ |
+| Signal group | Question to answer | Examples |
 |---|---|---|
-| **Identity — danh tính** | Chủ thể là ai và danh tính đã được xác minh ở mức nào? | User ID, workload identity, MFA, độ mạnh của phương thức xác thực |
-| **Authorization — quyền** | Chủ thể được phép làm hành động gì trên tài nguyên nào? | Role, scope, quan hệ với đối tượng, tenant, quyền quản trị |
-| **Device posture — tình trạng thiết bị** | Thiết bị có đáp ứng yêu cầu an toàn không? | Mã hóa ổ đĩa, bản vá, endpoint protection, trạng thái quản lý |
-| **Workload/service identity** | Dịch vụ gọi có đúng danh tính và thuộc môi trường được phép? | Chứng thư workload, service account, mTLS, attestation |
-| **Resource sensitivity** | Tài nguyên nhạy cảm đến mức nào? | Hồ sơ cá nhân, kết quả thi, dữ liệu thanh toán, chức năng quản trị |
-| **Context — ngữ cảnh** | Yêu cầu diễn ra trong điều kiện nào? | Thời điểm, nguồn truy cập, thiết bị, vị trí ở mức phù hợp, hành vi |
-| **Threat signals** | Có tín hiệu nguy cơ hoặc sự kiện mới không? | Token bị lộ, IP độc hại, hành vi bất thường, cảnh báo EDR |
-| **Session state** | Phiên còn hợp lệ và đáp ứng điều kiện hiện tại không? | Thời hạn, thời điểm xác thực gần nhất, thay đổi quyền, trạng thái thu hồi |
+| **Identity** | Who is the subject and to what level has identity been verified? | User ID, workload identity, MFA, authentication method strength |
+| **Authorization** | Which actions may the subject perform on which resources? | Role, scope, object relationship, tenant, admin rights |
+| **Device posture** | Does the device meet security requirements? | Disk encryption, patches, endpoint protection, management status |
+| **Workload/service identity** | Does the calling service hold the right identity and come from an allowed environment? | Workload certificate, service account, mTLS, attestation |
+| **Resource sensitivity** | How sensitive is the resource? | Personal records, exam results, payment data, admin functions |
+| **Context** | Under what conditions does the request occur? | Time, access origin, device, location at proper granularity, behavior |
+| **Threat signals** | Are there new threat indicators or events? | Exposed token, malicious IP, anomalous behavior, EDR alerts |
+| **Session state** | Is the session still valid and meeting current conditions? | Expiry, last authentication timestamp, permission changes, revocation status |
 
-Không phải mọi ứng dụng đều cần thu thập mọi tín hiệu. Cần lựa chọn theo mức rủi ro và khả năng tin cậy của nguồn dữ liệu. Một tín hiệu vị trí có thể không chính xác; một điểm số rủi ro có thể có false positive; trạng thái thiết bị có thể đến chậm. Chính sách phải xác định nguồn, độ mới, độ tin cậy và cách xử lý khi tín hiệu thiếu hoặc xung đột.
+Not every application needs to collect every signal. Select based on risk level and data source reliability. Location signals may be inaccurate; risk scores may yield false positives; device status may arrive late. Policies must define sources, freshness, reliability, and handling for missing or conflicting signals.
 
-## 4. Xác thực, cấp quyền và xác minh liên tục
+## 4. Authentication, authorization, and continuous verification
 
-Ba khái niệm thường bị trộn lẫn:
+Three concepts are often conflated:
 
-| Hoạt động | Câu hỏi | Ví dụ |
+| Activity | Question | Example |
 |---|---|---|
-| **Authentication — xác thực** | Chủ thể có chứng minh được danh tính? | Mật khẩu kết hợp MFA, chứng thư của workload |
-| **Authorization — cấp quyền** | Danh tính này được làm gì trên tài nguyên nào? | Giảng viên chỉ xem kết quả lớp được phân công |
-| **Continuous verification — xác minh liên tục** | Các điều kiện để tiếp tục truy cập còn đúng không? | Thiết bị bị đánh dấu không an toàn thì phiên truy cập dữ liệu nhạy cảm bị hạn chế hoặc thu hồi |
+| **Authentication** | Has the subject proven its identity? | Password plus MFA, workload certificate |
+| **Authorization** | What may this identity do on which resources? | Instructor views only results for assigned classes |
+| **Continuous verification** | Do conditions for continued access still hold? | Device flagged unsafe leads to restricting or revoking sensitive-data sessions |
 
-Đăng nhập thành công chỉ cung cấp một phần thông tin cho quyết định. Danh tính đã xác thực không đồng nghĩa mọi hành động đều được cho phép. Tương tự, token còn hạn không tự chứng minh người dùng vẫn có quyền, thiết bị vẫn đạt posture hoặc phiên chưa bị thu hồi.
+Successful login supplies only part of a decision's inputs. An authenticated identity does not imply every action is allowed. Similarly, an unexpired token does not prove the user still holds permission, the device remains compliant, or the session has not been revoked.
 
-### 4.1. Quyết định ở mỗi lần truy cập
+### 4.1. Decision at each access
 
-Khi một chủ thể yêu cầu tài nguyên, hệ thống nên kiểm tra:
+When a subject requests a resource, the system should check:
 
-1. Danh tính và bằng chứng xác thực có hợp lệ không?
-2. Quyền có bao phủ đúng tài nguyên và hành động không?
-3. Điều kiện thiết bị, workload và ngữ cảnh có đáp ứng policy không?
-4. Có tín hiệu đe dọa, trạng thái thu hồi hoặc điều kiện bắt buộc xác minh lại không?
-5. Nếu được phép, quyền được cấp với phạm vi và thời hạn nào?
+1. Are identity and authentication proof valid?
+2. Do permissions cover the right resource and action?
+3. Do device, workload, and context conditions satisfy policy?
+4. Are there threat signals, revocation states, or mandatory re-verification conditions?
+5. If permitted, with what scope and duration is access granted?
 
-Ví dụ: người học có thể xem kết quả của chính mình; giảng viên có thể xem kết quả của lớp được phân công; nhân viên hỗ trợ không mặc nhiên có quyền xem toàn bộ dữ liệu chỉ vì thuộc mạng nội bộ.
+For example: students can view their own grades; instructors can view results of assigned classes; support staff do not automatically receive permission to read all data solely by being on the internal network.
 
-### 4.2. Đánh giá lại khi trạng thái thay đổi
+### 4.2. Re-evaluation when state changes
 
-Trong một phiên dài, hệ thống cần xem xét lại khi có trigger như:
+During a long session, the system must re-examine access upon triggers such as:
 
-- Người dùng thay đổi vai trò, bị khóa hoặc bị thu hồi quyền.
-- Thiết bị chuyển sang trạng thái không tuân thủ, mất quản lý hoặc có cảnh báo bảo mật.
-- Token, chứng thư hoặc phiên bị thu hồi hay sắp hết hạn.
-- Có cảnh báo rủi ro liên quan đến tài khoản, thiết bị, địa chỉ nguồn hoặc workload.
-- Người dùng chuyển sang thao tác nhạy cảm hơn, chẳng hạn từ xem dữ liệu sang xuất hàng loạt.
-- Tín hiệu quan trọng đã quá cũ hoặc không còn xác minh được.
-- Policy hoặc mức phân loại tài nguyên thay đổi.
+- User changes roles, is locked out, or has permissions revoked.
+- Device transitions to non-compliant, becomes unmanaged, or triggers a security alert.
+- Token, certificate, or session is revoked or nears expiry.
+- Risk alert involves the account, device, source address, or workload.
+- User escalates to a more sensitive operation, such as viewing data -> bulk export.
+- Critical signals become stale or unverifiable.
+- Policy or resource classification changes.
 
-Tổ chức có thể kết hợp đánh giá theo sự kiện, theo chu kỳ, theo yêu cầu tài nguyên và khi hết thời hạn xác minh. Không có một tần suất duy nhất phù hợp cho mọi ứng dụng. Tần suất càng cao có thể giảm thời gian tồn tại của quyền sai, nhưng cũng tăng độ trễ, tải hệ thống và nguy cơ làm gián đoạn người dùng.
+Organizations can combine event-driven, periodic, per-resource-request, and verification-expiry evaluations. No single frequency suits every application. Higher frequency reduces the lifetime of incorrect permissions, yet increases latency, system load, and risk of disrupting users.
 
-## 5. Kiến trúc quyết định và thực thi policy
+## 5. Policy decision and enforcement architecture
 
-NIST SP 800-207 mô tả kiến trúc Zero Trust với các thành phần logic hỗ trợ quyết định và thực thi quyền truy cập. Tên gọi có thể được triển khai thành dịch vụ hoặc chức năng khác nhau tùy hệ thống.
+NIST SP 800-207 describes Zero Trust architectures with logical components supporting access decisions and enforcement. Names may map to different services or functions depending on the system.
 
-- **Policy Engine (PE):** đánh giá yêu cầu và tín hiệu để quyết định cho phép, từ chối hoặc điều chỉnh truy cập theo policy.
-- **Policy Administrator (PA):** thực hiện quyết định của PE bằng cách thiết lập, duy trì hoặc chấm dứt đường truy cập.
-- **Policy Enforcement Point (PEP):** điểm thực thi policy, cho phép, giám sát và chấm dứt kết nối hoặc yêu cầu đến tài nguyên.
-- **Policy Decision Point (PDP):** cách gọi khái quát cho chức năng ra quyết định; trong mô hình NIST, PE và PA phối hợp để đưa quyết định và thực thi quyết định.
-- **Policy Information Points / nguồn tín hiệu:** các hệ thống cung cấp thông tin như identity management, PKI, threat intelligence, continuous diagnostics and mitigation (CDM), SIEM và dữ liệu về tài nguyên.
+- **Policy Engine (PE):** evaluates requests and signals to decide whether to permit, deny, or adjust access per policy.
+- **Policy Administrator (PA):** executes PE decisions by establishing, maintaining, or terminating access paths.
+- **Policy Enforcement Point (PEP):** point enforcing policy—permitting, monitoring, and terminating connections or requests to resources.
+- **Policy Decision Point (PDP):** general term for the decision function; in NIST's model, PE and PA coordinate to make and enact decisions.
+- **Policy Information Points / signal sources:** systems supplying info such as identity management, PKI, threat intelligence, continuous diagnostics and mitigation (CDM), SIEM, and resource data.
 
 ```mermaid
 flowchart LR
     S["Subject: user / device / workload"] --> PEP["Policy Enforcement Point"]
-    PEP -->|Yêu cầu truy cập| PE["Policy Engine"]
+    PEP -->|Access request| PE["Policy Engine"]
     ID["Identity / MFA / PKI"] --> PE
     DEV["Device posture / CDM"] --> PE
     TH["Threat intelligence / SIEM"] --> PE
     RES["Resource metadata / sensitivity"] --> PE
     POL["Policy / risk rules"] --> PE
-    PE -->|Quyết định| PA["Policy Administrator"]
-    PA -->|Cho phép, giới hạn hoặc thu hồi| PEP
-    PEP -->|Yêu cầu hợp lệ| R["Protected resource"]
+    PE -->|Decision| PA["Policy Administrator"]
+    PA -->|Allow, restrict, or revoke| PEP
+    PEP -->|Valid request| R["Protected resource"]
     PEP --> LOG["Telemetry / audit events"]
     LOG --> PE
 ```
 
-Trong sơ đồ, PEP là nơi chặn và thực thi yêu cầu. PE sử dụng policy cùng tín hiệu để quyết định; PA chuyển quyết định thành hành động thực thi. Log và telemetry cung cấp dữ liệu cho giám sát, điều tra và đánh giá tiếp theo. Một hệ thống có thể gộp một số thành phần hoặc triển khai chúng ở nhiều lớp, nhưng trách nhiệm quyết định và thực thi cần rõ ràng.
+In this diagram, PEP intercepts and enforces requests. PE uses policies and signals to decide; PA translates decisions into enforcement actions. Logs and telemetry supply data for monitoring, investigation, and subsequent evaluation. A system may merge some components or deploy them across layers, but decision and enforcement responsibilities must stay clear.
 
-### 5.1. Nguồn thông tin phải có chất lượng
+### 5.1. Information sources must have quality
 
-PE chỉ có thể đưa ra quyết định tốt nếu dữ liệu đầu vào đủ tin cậy. Ví dụ:
+The PE can make sound decisions only if input data is trustworthy. For instance:
 
-- Identity provider phải phát hành và xác minh token đúng issuer, audience, signature, thời hạn và điều kiện.
-- Hệ thống quản lý thiết bị phải xác định thiết bị thuộc đối tượng nào, trạng thái được cập nhật lúc nào và cách phát hiện mất liên lạc.
-- Nguồn threat intelligence phải có thời điểm cập nhật, nguồn gốc và cơ chế xử lý cảnh báo sai.
-- Resource registry phải phản ánh đúng mức nhạy cảm và owner của tài nguyên.
-- Hệ thống log cần đồng bộ thời gian và giữ liên kết giữa yêu cầu, quyết định và hành động thực thi.
+- Identity providers must issue and verify tokens with accurate issuer, audience, signature, expiry, and conditions.
+- Device management systems must track which entity owns a device, when status was last updated, and how lost connectivity is detected.
+- Threat intelligence sources must provide update timestamps, provenance, and false-positive handling.
+- Resource registries must reflect accurate sensitivity levels and resource owners.
+- Logging systems need synchronized time and preserve links between requests, decisions, and enforcement actions.
 
-Nếu một nguồn tín hiệu bị lỗi hoặc quá hạn, policy cần quyết định rõ có từ chối, yêu cầu xác minh mạnh hơn, giới hạn chức năng hay cho phép có điều kiện. Cách xử lý phải tương ứng với mức nhạy cảm; không nên mặc định mọi trường hợp đều fail-open hoặc fail-closed mà không phân tích tác động.
+If a signal source fails or expires, policy must specify whether to deny, demand stronger verification, restrict functionality, or allow conditionally. Handling must match sensitivity; do not default all cases to fail-open or fail-closed without impact analysis.
 
-## 6. Chu trình continuous verification
+## 6. Continuous verification lifecycle
 
-Một chu trình tổng quát có thể chia thành các bước:
+A general lifecycle can be divided into steps:
 
-1. **Establish identity:** xác minh danh tính người dùng, thiết bị hoặc workload bằng phương thức phù hợp.
-2. **Collect context:** lấy quyền, posture, mức nhạy cảm tài nguyên, trạng thái phiên và tín hiệu đe dọa.
-3. **Evaluate policy:** đánh giá yêu cầu theo policy, rủi ro và độ mới của tín hiệu.
-4. **Enforce decision:** cho phép, từ chối, giới hạn scope, yêu cầu xác thực bổ sung hoặc tạo phiên truy cập có thời hạn.
-5. **Observe activity:** ghi nhận hành vi và sự kiện có liên quan, phát hiện sai lệch.
-6. **Re-evaluate:** đánh giá lại khi có trigger, theo chu kỳ hoặc trước hành động nhạy cảm.
-7. **Revoke or adapt:** giảm quyền, yêu cầu xác minh lại, kết thúc phiên hoặc chặn yêu cầu khi điều kiện không còn đáp ứng.
-8. **Preserve evidence:** lưu decision, policy version, tín hiệu đầu vào phù hợp và kết quả thực thi để kiểm chứng.
+1. **Establish identity:** verify user, device, or workload identity via an appropriate method.
+2. **Collect context:** retrieve permissions, posture, resource sensitivity, session status, and threat signals.
+3. **Evaluate policy:** evaluate the request against policy, risk, and signal freshness.
+4. **Enforce decision:** permit, deny, limit scope, request additional authentication, or create a time-bounded access session.
+5. **Observe activity:** record relevant behaviors and events, detecting deviations.
+6. **Re-evaluate:** re-evaluate on triggers, periodically, or before sensitive actions.
+7. **Revoke or adapt:** downgrade permissions, request re-verification, end the session, or block requests when conditions fail.
+8. **Preserve evidence:** retain decisions, policy versions, relevant inputs, and enforcement outcomes for verification.
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu truy cập tài nguyên"] --> B["Xác minh identity và session"]
-    B --> C["Thu thập quyền, device posture, context, threat signals"]
-    C --> D["Policy Engine đánh giá"]
-    D --> E{"Quyết định"}
-    E -->|Deny| F["Từ chối và ghi nhận"]
-    E -->|Step-up| G["Yêu cầu xác thực / điều kiện bổ sung"]
+    A["Resource access request"] --> B["Verify identity and session"]
+    B --> C["Collect permissions, device posture, context, threat signals"]
+    C --> D["Policy Engine evaluates"]
+    D --> E{"Decision"}
+    E -->|Deny| F["Deny and log"]
+    E -->|Step-up| G["Require additional auth / conditions"]
     G --> C
-    E -->|Allow with scope| H["PEP thực thi quyền có giới hạn"]
-    H --> I["Giám sát và ghi telemetry"]
-    I --> J{"Có trigger đánh giá lại?"}
-    J -->|Không| K["Tiếp tục trong giới hạn và thời hạn"]
+    E -->|Allow with scope| H["PEP enforces bounded access"]
+    H --> I["Monitor and log telemetry"]
+    I --> J{"Re-evaluation trigger?"}
+    J -->|No| K["Continue within limits and lifetime"]
     K --> I
-    J -->|Có| C
-    I --> L["Thu hồi / giảm quyền / kết thúc phiên"]
-    L --> M["Cập nhật evidence và đánh giá"]
+    J -->|Yes| C
+    I --> L["Revoke / reduce access / end session"]
+    L --> M["Update evidence and assess"]
 ```
 
-Trong triển khai thực tế, việc đánh giá lại có thể diễn ra trước một request, qua sự kiện đẩy từ hệ thống quản lý thiết bị, hoặc khi policy phát hiện trạng thái thay đổi. Không nhất thiết phải chạy toàn bộ bước thu thập từ đầu cho mọi gói tin; cần bảo đảm điểm thực thi không dùng quyết định đã hết hiệu lực và có cách nhận biết sự kiện thu hồi.
+In real deployments, re-evaluation may occur before a request, via events pushed from device management systems, or when policy detects state changes. Rerunning full collection from scratch for every packet is unnecessary; ensure enforcement points do not use expired decisions and have mechanisms to recognize revocation events.
 
-## 7. Thiết kế policy theo rủi ro và mức nhạy cảm
+## 7. Designing policies by risk and sensitivity
 
-Một policy nên xác định ít nhất:
+A policy should specify at minimum:
 
-- Chủ thể: user, nhóm, thiết bị hoặc workload.
-- Tài nguyên và hành động: đọc, sửa, xuất, quản trị, gọi API.
-- Điều kiện danh tính: phương thức xác thực, mức bảo đảm, trạng thái tài khoản.
-- Điều kiện thiết bị/workload: quản lý, posture, chứng thư, môi trường.
-- Điều kiện ngữ cảnh: thời điểm, nguồn truy cập, tín hiệu bất thường.
-- Mức nhạy cảm và hậu quả nếu truy cập sai.
-- Quyết định: allow, deny, step-up, restrict, quarantine hoặc revoke.
-- Thời hạn: thời gian hiệu lực của quyết định, token, session hoặc cache.
-- Cách xử lý khi thiếu dữ liệu, nguồn lỗi hoặc tín hiệu xung đột.
-- Log và lý do quyết định cần lưu.
+- Subject: user, group, device, or workload.
+- Resource and action: read, update, export, administer, call API.
+- Identity conditions: authentication method, assurance level, account status.
+- Device/workload conditions: management, posture, certificate, environment.
+- Context conditions: time, access source, anomaly signals.
+- Sensitivity and impact of improper access.
+- Decision: allow, deny, step-up, restrict, quarantine, or revoke.
+- Duration: validity period of decisions, tokens, sessions, or caches.
+- Handling when data is missing, sources fail, or signals conflict.
+- Logs and decision reasons to retain.
 
-Ví dụ ma trận đơn giản:
+Simple illustrative matrix:
 
-| Tài nguyên/hành động | Điều kiện tối thiểu | Quyết định khi điều kiện không đạt |
+| Resource/action | Minimum conditions | Decision when unmet |
 |---|---|---|
-| Người học xem kết quả của chính mình | Danh tính hợp lệ, quan hệ với hồ sơ đúng, phiên còn hiệu lực | Từ chối và ghi nhận |
-| Giảng viên xem kết quả lớp được phân công | MFA theo policy, vai trò hợp lệ, quan hệ lớp còn hiệu lực | Từ chối hoặc yêu cầu xác thực bổ sung |
-| Quản trị viên thay đổi quyền người dùng | Tài khoản đặc quyền, MFA mạnh, thiết bị đạt posture, approval phù hợp | Step-up hoặc từ chối |
-| Xuất dữ liệu hàng loạt | Quyền export riêng, mục đích được phép, giới hạn phạm vi và điều kiện giám sát | Chặn, yêu cầu phê duyệt hoặc giới hạn số lượng |
-| Workload gọi dịch vụ nội bộ | Workload identity hợp lệ, audience đúng, mTLS hoặc cơ chế bảo vệ kênh, scope tối thiểu | Từ chối và cảnh báo |
+| Student views own grades | Valid identity, proper record relationship, valid session | Deny and log |
+| Instructor views assigned class grades | MFA per policy, valid role, active class relationship | Deny or require additional verification |
+| Admin changes user permissions | Privileged account, strong MFA, compliant device, proper approval | Step-up or deny |
+| Bulk data export | Dedicated export permission, allowed purpose, scope limits, and monitoring conditions | Block, require approval, or cap volume |
+| Workload calls internal service | Valid workload identity, right audience, mTLS or channel protection, minimal scope | Deny and alert |
 
-Không nên biến một tín hiệu đơn lẻ như địa chỉ IP hoặc vị trí địa lý thành bằng chứng tuyệt đối về danh tính. Tín hiệu đó chỉ là một phần ngữ cảnh, cần kết hợp với danh tính, quyền, posture và mức nhạy cảm của yêu cầu.
+Do not treat a single signal like IP address or geographic location as absolute proof of identity. Such signals are only part of context and must combine with identity, permissions, posture, and request sensitivity.
 
-### 7.1. Quyền ngắn hạn và phạm vi hẹp
+### 7.1. Short-lived permissions and narrow scope
 
-Continuous verification hiệu quả hơn khi quyền được giới hạn ngay từ đầu:
+Continuous verification works better when permissions are constrained from the start:
 
-- Token có audience và scope đúng dịch vụ, đúng mục đích.
-- Quyền đặc quyền được cấp tạm thời (*just-in-time*) và có thời hạn.
-- Phiên nhạy cảm có thời hạn xác thực phù hợp với rủi ro.
-- Workload sử dụng danh tính riêng, credential có vòng đời và khả năng xoay vòng.
-- Refresh token, session cookie và cache policy có cơ chế thu hồi hoặc tái đánh giá.
+- Tokens carry audiences and scopes specific to the service and purpose.
+- Privileged access is granted temporarily (*just-in-time*) with an expiry.
+- Sensitive sessions have authentication lifetimes aligned with risk.
+- Workloads use dedicated identities with lifecycle-managed, rotatable credentials.
+- Refresh tokens, session cookies, and policy caches have revocation or re-evaluation mechanisms.
 
-Token ngắn hạn làm giảm cửa sổ lạm dụng nếu bị lộ, nhưng không tự giải quyết mọi vấn đề. Nếu refresh token có thể được dùng vô hạn, hoặc gateway cache quyết định allow quá lâu, quyền có thể tồn tại sau khi tài khoản bị khóa. Cần kiểm tra toàn bộ vòng đời credential và độ trễ lan truyền thu hồi.
+Short-lived tokens shrink the abuse window if leaked, yet do not solve everything alone. If refresh tokens can be used indefinitely or gateways cache allow decisions too long, access can persist after an account is locked. Inspect the entire credential lifecycle and revocation propagation delay.
 
-### 7.2. Re-authentication và step-up authentication
+### 7.2. Re-authentication and step-up authentication
 
-**Step-up authentication** yêu cầu thêm bằng chứng xác thực khi hành động hoặc ngữ cảnh có rủi ro cao hơn. Ví dụ: người dùng đã đăng nhập bằng passkey có thể cần xác minh lại trước khi thay đổi phương thức thanh toán hoặc xuất dữ liệu nhạy cảm.
+**Step-up authentication** requires extra authentication evidence when an action or context carries higher risk. For example, a user logged in with a passkey may need to re-verify before changing payment methods or exporting sensitive data.
 
-Không phải mọi thay đổi ngữ cảnh đều cần hỏi lại người dùng. Hệ thống có thể tự động giảm scope, chặn một hành động, chuyển phiên sang chế độ chỉ đọc hoặc kết thúc phiên. Cách xử lý cần cân bằng mức rủi ro, khả năng sử dụng và yêu cầu bảo mật.
+Not every context shift needs to prompt the user again. The system can automatically shrink scope, block one action, drop the session to read-only mode, or end the session. Responses must balance risk, usability, and security requirements.
 
-## 8. Ví dụ: continuous verification cho nền tảng học tập nhiều tenant
+## 8. Example: continuous verification for a multi-tenant learning platform
 
-Giả sử nền tảng sử dụng backend Java/Spring Boot, phục vụ nhiều trường học. Người học, giảng viên và quản trị viên truy cập dữ liệu thuộc tenant riêng. Dịch vụ có API xem kết quả, xuất báo cáo và quản lý quyền.
+Assume the platform uses a Java/Spring Boot backend serving multiple schools. Students, instructors, and administrators access data belonging to their own tenants. Services expose APIs to view results, export reports, and manage permissions.
 
-### 8.1. Kịch bản rủi ro
+### 8.1. Risk scenario
 
-Một giảng viên đăng nhập từ thiết bị đã được quản lý và được phép xem kết quả của lớp mình. Trong phiên, thiết bị bị EDR cảnh báo có mã độc. Nếu backend chỉ kiểm tra token lúc đăng nhập và không nhận tín hiệu posture mới, kẻ tấn công có thể tiếp tục sử dụng phiên để đọc hoặc xuất dữ liệu.
+An instructor logs in from a managed device and is permitted to view their class's grades. Mid-session, EDR flags the device for malware. If the backend checks tokens only at login without receiving fresh posture signals, an attacker can keep using the session to read or export data.
 
-**Mục tiêu bảo mật:** chỉ cho phép truy cập khi danh tính, quyền, tenant, trạng thái thiết bị và điều kiện của tài nguyên đáp ứng policy hiện hành.
+**Security objective:** allow access only while identity, permissions, tenant, device state, and resource conditions meet active policy.
 
-### 8.2. Policy và hành vi mong đợi
+### 8.2. Policy and expected behavior
 
-| Tình huống | Policy mong đợi | Bằng chứng cần có |
+| Situation | Expected policy | Required evidence |
 |---|---|---|
-| Giảng viên truy cập lớp được phân công trên thiết bị đạt posture | Cho phép đọc trong đúng tenant và lớp | Decision log, integration test thành công |
-| Giảng viên đổi ID để xem lớp của tenant khác | Từ chối tại backend, không trả dữ liệu | Negative test, log deny và kiểm tra response |
-| EDR đánh dấu thiết bị không tuân thủ trong phiên | Thu hồi hoặc giới hạn phiên theo policy; yêu cầu xử lý thiết bị | Sự kiện posture, thời điểm nhận, revoke event và test phiên cũ |
-| Tài khoản bị khóa sau khi token được phát hành | Token/session không tiếp tục cấp quyền vượt thời gian cho phép | Account disable event, propagation time, test truy cập bằng token cũ |
-| Người dùng yêu cầu export hàng loạt | Đánh giá quyền export riêng, mức nhạy cảm, phạm vi và step-up/approval nếu cần | Policy trace, approval, audit log và test giới hạn |
-| Workload báo cáo gọi API kết quả | Xác minh workload identity và scope đúng dịch vụ | Certificate/identity evidence, mTLS test, authorization log |
+| Instructor accesses assigned class on compliant device | Permit read in right tenant and class | Decision log, passing integration test |
+| Instructor alters ID to view another tenant's class | Denied at backend, no data returned | Negative test, deny log, and response check |
+| EDR flags device non-compliant mid-session | Revoke or restrict session per policy; require device remediation | Posture event, receipt timestamp, revocation event, and stale-session test |
+| Account locked after token issuance | Token/session stops granting access past permitted time | Account disable event, propagation time, access test using old token |
+| User requests bulk export | Evaluate separate export permission, sensitivity, scope, and step-up/approval if needed | Policy trace, approval, audit log, and limit test |
+| Reporting workload calls results API | Verify workload identity and service-specific scope | Certificate/identity evidence, mTLS test, authorization log |
 
-### 8.3. Luồng quyết định minh họa
+### 8.3. Illustrative decision flow
 
-1. Người dùng đăng nhập qua identity provider; MFA và trạng thái tài khoản được xác minh.
-2. API gateway/PEP nhận yêu cầu và chuyển thông tin cần thiết đến policy decision service.
-3. Policy engine kiểm tra role, tenant, quan hệ lớp, mức nhạy cảm, posture và trạng thái phiên.
-4. Nếu được phép, PEP chuyển yêu cầu đến service; service tiếp tục kiểm tra quyền đối tượng và tenant trước khi truy vấn.
-5. Hệ thống ghi decision ID, policy version, resource ID phù hợp, kết quả và correlation ID.
-6. Khi EDR phát sự kiện thiết bị không an toàn, nguồn posture cập nhật; policy engine đánh giá lại phiên hoặc request kế tiếp.
-7. PEP từ chối yêu cầu mới, thu hồi phiên hoặc giới hạn quyền; sự kiện được ghi nhận để điều tra.
+1. User logs in via identity provider; MFA and account status are verified.
+2. API gateway/PEP receives request and forwards required info to the policy decision service.
+3. Policy engine checks role, tenant, class relationship, sensitivity, posture, and session state.
+4. If permitted, PEP forwards request to the service; the service also verifies object permissions and tenant before querying.
+5. The system logs decision ID, policy version, appropriate resource ID, outcome, and correlation ID.
+6. When EDR emits an unsafe-device event, the posture source updates; the policy engine re-evaluates the session or next request.
+7. PEP denies new requests, revokes the session, or restricts permissions; the event is logged for investigation.
 
-Nếu PEP không nhận được sự kiện thu hồi, hoặc service vẫn chấp nhận token cũ mà không kiểm tra trạng thái, tuyên bố “đã xác minh liên tục” chưa được chứng minh. Cần đo độ trễ từ lúc tín hiệu phát sinh đến lúc mọi điểm thực thi áp dụng quyết định mới.
+If the PEP does not receive the revocation event, or the service continues accepting the old token without status checks, the claim "continuously verified" is unproven. Measure latency from signal generation until every enforcement point applies the new decision.
 
-### 8.4. Pseudocode quyết định
+### 8.4. Decision pseudocode
 
-Ví dụ logic khái niệm dưới đây minh họa các điều kiện cần đánh giá. Đây không phải một policy engine hoàn chỉnh hay mã có thể đưa thẳng vào production:
+The conceptual logic below illustrates conditions to evaluate. It is not a complete policy engine or production-ready code:
 
 ```text
 function authorize(request, subject, resource, context):
@@ -274,236 +274,236 @@ function authorize(request, subject, resource, context):
     )
 ```
 
-Trong hệ thống thật, mỗi điều kiện cần nguồn dữ liệu xác thực, xử lý lỗi, log, kiểm thử và cách cập nhật trạng thái. Nhánh từ chối hoặc xác minh bổ sung cần được policy cụ thể hóa; không được để tùy ý theo từng service.
+In a real system, each condition requires verified data sources, error handling, logging, testing, and state-update mechanisms. Denial or step-up branches must be specified in policy, not left ad hoc per service.
 
-## 9. Các lớp kiểm soát để duy trì xác minh
+## 9. Control layers to sustain verification
 
-Continuous verification thường cần nhiều lớp phối hợp:
+Continuous verification usually requires multiple coordinated layers:
 
-### 9.1. Identity và credential
+### 9.1. Identity and credentials
 
-- Sử dụng danh tính duy nhất cho user và workload.
-- Xác minh issuer, audience, chữ ký, thời hạn và trạng thái token.
-- Áp dụng MFA hoặc phương thức xác thực mạnh theo mức rủi ro.
-- Quản lý vòng đời tài khoản, quyền, chứng thư và secret.
-- Hỗ trợ khóa tài khoản, thu hồi phiên và credential bị lộ.
+- Use unique identities for users and workloads.
+- Verify token issuer, audience, signature, expiry, and state.
+- Apply MFA or strong authentication per risk level.
+- Manage account, privilege, certificate, and secret lifecycles.
+- Support locking accounts, revoking sessions, and invalidating exposed credentials.
 
-### 9.2. Device và workload posture
+### 9.2. Device and workload posture
 
-- Đăng ký thiết bị và gắn trạng thái với danh tính thiết bị.
-- Kiểm tra mức bản vá, mã hóa, endpoint protection và cấu hình quan trọng.
-- Xác minh danh tính workload giữa dịch vụ với dịch vụ.
-- Có cơ chế phát hiện chứng thư hoặc workload identity bị thu hồi.
-- Xác định độ mới tối đa của posture; dữ liệu quá hạn phải kích hoạt xử lý theo policy.
+- Enroll devices and bind state to device identities.
+- Check patch levels, encryption, endpoint protection, and critical configurations.
+- Verify workload identities service-to-service.
+- Detect revoked certificates or workload identities.
+- Define maximum posture freshness; stale data must trigger policy handling.
 
 ### 9.3. Policy enforcement
 
-- Đặt PEP tại các ranh giới phù hợp: gateway, reverse proxy, service mesh, ứng dụng hoặc lớp dữ liệu.
-- Kiểm tra quyền đối tượng tại backend; không dựa duy nhất vào UI hoặc gateway.
-- Truyền context và decision một cách an toàn; tránh để client tự khai báo role hoặc tenant.
-- Có cơ chế cập nhật policy, thu hồi và giới hạn quyền nhất quán giữa các điểm thực thi.
-- Bảo vệ PEP khỏi bị bypass hoặc bị cấu hình fail-open ngoài ý muốn.
+- Place PEPs at appropriate boundaries: gateways, reverse proxies, service meshes, apps, or data layers.
+- Enforce object permissions at the backend; never rely solely on UI or gateway.
+- Propagate context and decisions securely; prevent clients from self-declaring roles or tenants.
+- Maintain consistent policy updates, revocation, and privilege limits across enforcement points.
+- Protect PEPs against bypass or unintended fail-open configurations.
 
-### 9.4. Telemetry và phản ứng
+### 9.4. Telemetry and response
 
-- Ghi nhận quyết định allow/deny/step-up/revoke cùng lý do ở mức đủ điều tra.
-- Phát hiện đăng nhập, truy cập hoặc hành vi lệch chuẩn.
-- Kết nối tín hiệu identity, device, network, application và workload.
-- Có playbook xử lý token bị lộ, tài khoản bị chiếm, thiết bị không tuân thủ và policy bị thay đổi.
-- Đo thời gian từ phát hiện đến khi quyền bị thu hồi tại các điểm thực thi.
+- Record allow/deny/step-up/revoke decisions with sufficient investigative rationale.
+- Detect anomalous logins, accesses, or behaviors.
+- Correlate identity, device, network, application, and workload signals.
+- Maintain playbooks for exposed tokens, compromised accounts, non-compliant devices, and policy modifications.
+- Measure time from detection until permissions are revoked across enforcement points.
 
-Không phải mọi dữ liệu cần được đưa vào log. Cần giảm thiểu dữ liệu cá nhân, không ghi password, token nguyên vẹn hoặc secret; kiểm soát quyền xem log, thời hạn lưu và mục đích sử dụng.
+Not all data belongs in logs. Minimize personal data, avoid logging passwords, raw tokens, or secrets; control log access, retention periods, and usage purposes.
 
-## 10. Kiểm chứng continuous verification: claim, test và evidence
+## 10. Verifying continuous verification: claims, tests, and evidence
 
-Một tuyên bố như “mọi truy cập đều được xác minh liên tục” quá rộng nếu không xác định phạm vi. Hãy chia thành các claim nhỏ có thể kiểm tra.
+A claim like "all access is continuously verified" is too broad without defining scope. Break it into testable subclaims.
 
-| Claim | Tiêu chí kiểm chứng | Evidence |
+| Claim | Verification criterion | Evidence |
 |---|---|---|
-| CLM-01: Mọi yêu cầu đến tài nguyên trong phạm vi đều đi qua PEP được chỉ định | Kiểm kê đường truy cập; thử gọi trực tiếp origin/service; kiểm tra cấu hình routing | Resource/API inventory, network/config review, negative bypass test |
-| CLM-02: Quyết định dựa trên identity và quyền hiện hành | Token validation đúng; role, scope, tenant và object permission được kiểm tra | Test invalid/expired/revoked token; authorization tests; code/config review |
-| CLM-03: Tín hiệu posture ảnh hưởng đến quyết định | Trạng thái compliant/non-compliant và stale có hành vi đúng policy | Test thay đổi posture, event trace, decision log |
-| CLM-04: Phiên có thể bị thu hồi khi rủi ro thay đổi | Thời gian lan truyền revoke nằm trong ngưỡng đã phê duyệt | Revoke test, timestamp tại nguồn và PEP, log phiên cũ bị từ chối |
-| CLM-05: Quyền được giới hạn theo tài nguyên và thời hạn | Scope, audience, TTL và quyền đặc quyền phù hợp | Token inspection, policy test, privileged access review |
-| CLM-06: Hành động nhạy cảm được đánh giá với điều kiện tăng cường | Step-up/approval/deny đúng theo policy | Test export, admin action, policy trace và approval record |
-| CLM-07: Quyết định có thể truy vết và điều tra | Log liên kết request, subject, resource, policy version và decision | Sample audit trail, log integrity/access review |
+| CLM-01: All requests to in-scope resources traverse the designated PEP | Inventory access paths; attempt direct calls to origin/service; inspect routing config | Resource/API inventory, network/config review, negative bypass tests |
+| CLM-02: Decisions rely on current identity and permissions | Token validation accurate; role, scope, tenant, and object permissions checked | Invalid/expired/revoked token tests; authorization tests; code/config reviews |
+| CLM-03: Posture signals influence decisions | Compliant/non-compliant and stale states behave per policy | Posture-change tests, event traces, decision logs |
+| CLM-04: Sessions can be revoked when risk changes | Revocation propagation time sits within approved thresholds | Revocation tests, source and PEP timestamps, logs of rejected old sessions |
+| CLM-05: Permissions are scoped by resource and duration | Scope, audience, TTL, and privileged access are appropriate | Token inspections, policy tests, privileged access reviews |
+| CLM-06: Sensitive actions are evaluated under strengthened conditions | Step-up/approval/deny matches policy | Export tests, admin actions, policy traces, and approval records |
+| CLM-07: Decisions are traceable and investigable | Logs link request, subject, resource, policy version, and decision | Sample audit trails, log integrity/access reviews |
 
-### 10.1. Bộ test quan trọng
+### 10.1. Core test suite
 
-| Test case | Thao tác | Kết quả mong đợi |
+| Test case | Action | Expected result |
 |---|---|---|
-| Token hết hạn | Gửi request với token đã hết hạn | Từ chối; không dùng cache cũ để cho phép |
-| Token sai audience/issuer | Dùng token hợp lệ về chữ ký nhưng dành cho dịch vụ khác | Từ chối |
-| Thu hồi phiên | Khóa tài khoản hoặc revoke session rồi dùng lại cookie/token cũ | Từ chối trong thời gian lan truyền đã cam kết |
-| Thay đổi quyền | Gỡ role hoặc quan hệ lớp giữa phiên | Quyền mới có hiệu lực theo SLA; hành động không còn hợp lệ bị từ chối |
-| Thiết bị mất posture | Chuyển posture sang non-compliant | Phiên/tài nguyên nhạy cảm bị hạn chế theo policy |
-| Tín hiệu quá hạn | Làm nguồn posture mất cập nhật quá TTL | Không coi dữ liệu cũ là trạng thái compliant hiện tại |
-| Tenant mismatch | Thay tenant/object ID trong request | Backend từ chối; không lộ dữ liệu |
-| Bypass PEP | Thử gọi trực tiếp địa chỉ nội bộ hoặc origin | Không thể truy cập ngoài điểm thực thi được bảo vệ |
-| Replay credential | Phát lại token hoặc credential bị đánh cắp trong điều kiện test | Bị giới hạn bởi audience, TTL, sender constraint hoặc kiểm soát bổ sung theo thiết kế |
-| Policy update | Thay policy để thu hồi một quyền đã cấp | Quyết định mới áp dụng theo thời gian hiệu lực đã quy định |
-| PEP/PE lỗi | Mô phỏng dịch vụ quyết định không sẵn sàng | Hành vi fail-open/fail-closed đúng policy cho từng mức nhạy cảm |
-| Step-up | Gọi hành động quản trị từ phiên mức bảo đảm thấp | Yêu cầu xác minh bổ sung hoặc từ chối |
+| Expired token | Send request with expired token | Rejected; old cache does not permit |
+| Wrong audience/issuer token | Use validly signed token intended for another service | Rejected |
+| Session revocation | Lock account or revoke session, then reuse old cookie/token | Rejected within committed propagation window |
+| Permission change | Remove role or class relationship mid-session | New permissions take effect per SLA; invalid actions rejected |
+| Device loses posture | Switch posture to non-compliant | Sensitive sessions/resources restricted per policy |
+| Stale signal | Stop posture updates past TTL | Stale data not treated as currently compliant |
+| Tenant mismatch | Swap tenant/object ID in request | Backend rejects; no data leaked |
+| PEP bypass | Attempt direct call to internal address or origin | Cannot access outside protected enforcement point |
+| Credential replay | Replay stolen token or credential in test conditions | Constrained by audience, TTL, sender constraints, or extra controls per design |
+| Policy update | Modify policy to revoke a granted privilege | New decision takes effect within defined validity time |
+| PEP/PE failure | Simulate decision service unavailability | Fail-open/fail-closed matches policy per sensitivity |
+| Step-up | Invoke admin action from low-assurance session | Requires additional verification or rejects |
 
-Test cần xác nhận cả phản hồi và tác động thực tế. Một API trả HTTP 403 nhưng dữ liệu đã được ghi hoặc export ở tác vụ nền vẫn là lỗi. Tương tự, test revoke chỉ kiểm tra endpoint đăng xuất thành công chưa chứng minh token cũ bị vô hiệu ở mọi PEP.
+Tests must confirm both responses and real side effects. An API returning HTTP 403 after writing or exporting data in a background task is still a bug. Similarly, testing revocation solely by confirming the logout endpoint returns success does not prove old tokens are invalidated at every PEP.
 
-### 10.2. Chất lượng evidence
+### 10.2. Evidence quality
 
-Evidence nên gắn với:
+Evidence should tie to:
 
-- Claim, policy và control được kiểm tra.
-- Phiên bản ứng dụng, policy, gateway/PEP và cấu hình liên quan.
-- Môi trường, thời gian, nguồn tín hiệu và độ mới của dữ liệu.
-- Danh tính test, vai trò, thiết bị và tài nguyên mẫu (đã giảm thiểu dữ liệu nhạy cảm).
-- Request, decision ID, kết quả thực thi và log tương ứng.
-- Phạm vi bao phủ, trường hợp chưa thử, lỗi và ngoại lệ.
-- Người hoặc hệ thống thực hiện, người review và kết luận.
+- Claim, policy, and control tested.
+- Application, policy, gateway/PEP versions, and related configs.
+- Environment, timestamp, signal sources, and data freshness.
+- Test identities, roles, devices, and sample resources (with sensitive data minimized).
+- Requests, decision IDs, enforcement outcomes, and matching logs.
+- Coverage scope, untested cases, errors, and exceptions.
+- Executor or system, reviewer, and conclusion.
 
-Một ảnh chụp màn hình “Access denied” riêng lẻ thường không đủ. Cần chứng minh yêu cầu đã đi qua điểm thực thi, policy nào được áp dụng, dữ liệu nào được dùng và không có đường truy cập thay thế bỏ qua kiểm soát.
+A single "Access denied" screenshot is generally insufficient. Prove the request traversed the enforcement point, which policy applied, what data was used, and that no alternate path bypassed controls.
 
-## 11. Độ trễ, cache và khả năng thu hồi
+## 11. Latency, caching, and revocability
 
-Một thách thức lớn của continuous verification là quyết định có thể dựa trên dữ liệu không còn mới. Ví dụ, tài khoản bị khóa lúc 10:00 nhưng token còn hạn đến 11:00; gateway cache allow trong 15 phút; service không kiểm tra trạng thái thu hồi. Trong khoảng thời gian đó, quyền không còn hợp lệ vẫn có thể được sử dụng.
+A major challenge of continuous verification is that decisions can rest on no-longer-fresh data. For example, an account is locked at 10:00 while its token remains valid until 11:00; the gateway caches allow for 15 minutes; the service skips revocation checks. During that window, invalid permissions remain usable.
 
-### 11.1. Các nguồn độ trễ
+### 11.1. Sources of latency
 
-- Thời gian phát hiện và phát sự kiện từ IdP, EDR hoặc hệ thống quản lý thiết bị.
-- Thời gian truyền sự kiện đến policy engine.
-- Thời gian policy engine tính lại quyết định.
-- Thời gian cập nhật hoặc vô hiệu hóa cache tại PEP.
-- Thời gian các service nhận trạng thái mới.
-- Thời hạn token/session và khả năng refresh.
+- Time to detect and emit events from IdP, EDR, or device management systems.
+- Time to transmit events to the policy engine.
+- Time for the policy engine to recompute decisions.
+- Time to update or invalidate caches at PEPs.
+- Time for services to receive new states.
+- Token/session lifetimes and refresh capabilities.
 
-Nên đặt mục tiêu thời gian thu hồi theo mức nhạy cảm. Chỉ số quan trọng là khoảng thời gian từ **sự kiện làm mất điều kiện truy cập** đến **lần cuối cùng hệ thống có thể thực thi quyền cũ**.
+Set revocation time targets per sensitivity level. The key metric is the duration from **the event invalidating access conditions** until **the last moment the system can still honor the old permission**.
 
-### 11.2. Cache policy có kiểm soát
+### 11.2. Controlled policy caching
 
-Cache giúp giảm độ trễ và tải policy engine, nhưng cần giới hạn:
+Caching lowers latency and policy engine load, yet needs bounds:
 
-- TTL theo độ nhạy cảm của tài nguyên và mức rủi ro.
-- Invalidation khi role, account, posture hoặc policy thay đổi.
-- Không dùng cache allow sau khi đã nhận revoke event.
-- Gắn policy version hoặc decision version để phát hiện quyết định lỗi thời.
-- Theo dõi tỷ lệ cache hit, stale decision và thời gian invalidation.
+- TTL aligned with resource sensitivity and risk.
+- Invalidation when roles, accounts, posture, or policies change.
+- Never serve cached allows after receiving a revoke event.
+- Attach policy versions or decision versions to spot stale decisions.
+- Monitor cache hit rates, stale decisions, and invalidation times.
 
-Đối với tài nguyên có tác động cao, có thể cần đánh giá trực tiếp hoặc cache rất ngắn. Với thao tác ít nhạy cảm, cache có thời hạn phù hợp có thể là lựa chọn hợp lý nếu rủi ro được chấp nhận và kiểm chứng.
+High-impact resources may require live evaluation or very short caches. For low-sensitivity operations, time-bounded caching can be reasonable if risk is accepted and verified.
 
-### 11.3. Fail-open và fail-closed
+### 11.3. Fail-open and fail-closed
 
-Khi PE hoặc nguồn tín hiệu không khả dụng, hệ thống phải có hành vi được thiết kế trước:
+When the PE or signal sources are unavailable, systems must have pre-designed behavior:
 
-- **Fail-closed:** từ chối khi không thể xác minh điều kiện bắt buộc; tăng bảo vệ nhưng có thể ảnh hưởng tính sẵn sàng.
-- **Fail-open:** tiếp tục truy cập trong một số điều kiện; tăng tính sẵn sàng nhưng có thể tạo khoảng trống bảo mật.
-- **Degraded mode:** chỉ cho phép thao tác ít nhạy cảm, dùng credential/decision còn hiệu lực trong giới hạn chặt, hoặc yêu cầu xác minh bổ sung.
+- **Fail-closed:** deny when mandatory conditions cannot be verified; boosts protection though may impact availability.
+- **Fail-open:** continue access under certain conditions; preserves availability though can open security gaps.
+- **Degraded mode:** permit only low-sensitivity actions, use valid credentials/decisions within tight bounds, or require extra verification.
 
-Không có lựa chọn duy nhất cho mọi tài nguyên. Ví dụ, dịch vụ xem thông báo công khai có thể có phương án degraded mode khác với API xuất hồ sơ cá nhân hoặc thay đổi quyền quản trị. Quyết định cần dựa trên impact, risk appetite, yêu cầu sẵn sàng và được phê duyệt.
+No single option suits all resources. For example, a public-notice service may have a different degraded mode than an API exporting personal records or altering admin rights. Decisions must follow impact, risk appetite, availability needs, and formal approval.
 
-## 12. Các chỉ số vận hành và assurance
+## 12. Operational and assurance metrics
 
-Đo lường cần cho thấy hệ thống kiểm tra được gì, phát hiện nhanh đến đâu và thu hồi quyền có hiệu quả không.
+Measurements should show what the system checks, how fast it detects, and how effectively permissions are revoked.
 
-| Chỉ số | Ý nghĩa | Cách diễn giải |
+| Metric | Meaning | Interpretation |
 |---|---|---|
-| PEP coverage | Tỷ lệ tài nguyên/đường truy cập trong phạm vi được bảo vệ bởi PEP đã kiểm chứng | Cần có inventory đầy đủ; không chỉ đếm gateway |
-| Policy decision coverage | Tỷ lệ yêu cầu có decision phù hợp và truy vết được | Cần phân biệt request thực sự đi qua policy với log thiếu |
-| Revocation latency | Thời gian từ revoke event đến khi quyền cũ không còn dùng được | Theo dõi median và percentile cao, theo từng loại PEP |
-| Stale signal rate | Tỷ lệ quyết định dùng tín hiệu quá TTL hoặc không xác định độ mới | Chỉ ra chất lượng nguồn dữ liệu |
-| Step-up success/failure | Tỷ lệ yêu cầu xác minh bổ sung thành công/thất bại | Kết hợp với false rejection và hành vi bỏ dở |
-| Unauthorized access attempts | Số và xu hướng yêu cầu không hợp lệ | Phân loại theo nguyên nhân, tài nguyên và mức độ |
-| Policy bypass findings | Số đường truy cập bỏ qua PEP hoặc control | Finding nghiêm trọng cần ưu tiên xử lý |
-| False positive/negative | Tỷ lệ cảnh báo sai và quyết định cho phép sai được phát hiện qua test/điều tra | Cần định nghĩa mẫu và phương pháp đo; false negative đặc biệt quan trọng |
-| Evidence freshness | Tỷ lệ claim trọng yếu có evidence còn phù hợp với phiên bản hiện hành | Tránh dùng kết quả test cũ để kết luận cho bản mới |
-| Control remediation time | Thời gian xử lý lỗi policy, PEP, identity hoặc posture | Kết hợp severity và kết quả retest |
+| PEP coverage | Ratio of in-scope resources/access paths protected by verified PEPs | Requires complete inventory; do not count gateways alone |
+| Policy decision coverage | Ratio of requests with traceable, appropriate decisions | Distinguish requests actually checked by policy from missing logs |
+| Revocation latency | Time from revoke event until old permissions stop working | Track median and high percentiles, per PEP type |
+| Stale signal rate | Ratio of decisions using signals past TTL or of unknown freshness | Indicates data source quality |
+| Step-up success/failure | Ratio of additional-verification prompts succeeded/failed | Combine with false rejections and abandonment behavior |
+| Unauthorized access attempts | Volume and trend of invalid requests | Classify by cause, resource, and severity |
+| Policy bypass findings | Number of access paths bypassing PEPs or controls | Critical findings requiring priority handling |
+| False positive/negative | Rates of false alerts and false permits found via testing/investigation | Define sample and method; false negatives are especially critical |
+| Evidence freshness | Ratio of key claims with evidence matching current version | Avoid reusing old tests for new releases |
+| Control remediation time | Time to fix policy, PEP, identity, or posture flaws | Combine severity and retest results |
 
-Không nên đặt mục tiêu “100% request phải gọi policy engine từ xa” nếu kiến trúc có cache hoặc policy enforcement cục bộ đã được kiểm chứng. Mục tiêu đúng là mọi quyết định phải có căn cứ còn hiệu lực, điểm thực thi không bị bypass và quyền có thể được thu hồi trong giới hạn thời gian đã phê duyệt.
+Do not set a goal like "100% of requests must call a remote policy engine" if the architecture uses verified caches or local policy enforcement. The right goal is that every decision has a valid basis, enforcement points cannot be bypassed, and permissions can be revoked within approved time limits.
 
-## 13. Rủi ro và giới hạn của continuous verification
+## 13. Risks and limitations of continuous verification
 
-### 13.1. Nguồn tín hiệu sai hoặc bị thao túng
+### 13.1. Wrong or manipulated signal sources
 
-Nếu thiết bị báo trạng thái compliant giả, identity provider bị xâm nhập hoặc policy engine nhận dữ liệu sai, quyết định có thể sai dù quy trình được thực hiện đúng. Cần bảo vệ nguồn tín hiệu, xác thực nguồn gốc, kiểm tra tính toàn vẹn, theo dõi bất thường và có phương án khi một nguồn bị mất tin cậy.
+If devices report false compliant states, identity providers are breached, or policy engines receive bad data, decisions fail even when workflows run properly. Protect signal sources, verify provenance, check integrity, monitor anomalies, and plan for when a source loses trust.
 
-### 13.2. Tập trung quá nhiều quyền vào policy engine
+### 13.2. Over-concentrating power in the policy engine
 
-PE hoặc hệ thống policy trung tâm là thành phần có ảnh hưởng lớn. Nếu bị chiếm quyền hoặc cấu hình sai, nhiều tài nguyên có thể bị mở hoặc khóa. Cần phân tách quyền quản trị, review policy, version control, approval cho thay đổi trọng yếu, kiểm thử trước triển khai, backup và kế hoạch khôi phục.
+The PE or central policy system has huge blast radius. If compromised or misconfigured, many resources can be exposed or locked out. Separate administrative duties, review policies, enforce version control, require approvals for major changes, test pre-deploy, maintain backups, and prepare recovery plans.
 
-### 13.3. Bỏ sót đường truy cập
+### 13.3. Overlooking access paths
 
-Gateway bảo vệ API chính không có nghĩa mọi đường vào tài nguyên đều được bảo vệ. Batch job, export, admin endpoint, kết nối database, đường debug và service-to-service có thể bỏ qua PEP. Cần inventory, kiểm tra network path, review service account và test bypass.
+A gateway protecting the main API does not mean all paths to resources are protected. Batch jobs, exports, admin endpoints, database connections, debug paths, and service-to-service calls can skip PEPs. Inventory paths, inspect network routes, review service accounts, and test bypasses.
 
-### 13.4. False positive và gián đoạn công việc
+### 13.4. False positives and workflow disruption
 
-Tín hiệu bất thường có thể khiến người dùng hợp lệ liên tục bị từ chối hoặc xác minh lại. Policy quá nghiêm có thể làm giảm năng suất và khuyến khích workaround. Cần đánh giá chất lượng tín hiệu, đo false positive, thiết kế degraded mode và quy trình hỗ trợ có kiểm soát.
+Anomalous signals can repeatedly lock out legitimate users or trigger re-verifications. Overly strict policies reduce productivity and encourage workarounds. Evaluate signal quality, measure false positives, design degraded modes, and provide controlled support workflows.
 
-### 13.5. Quyền riêng tư và giám sát quá mức
+### 13.5. Privacy and excessive monitoring
 
-Thu thập vị trí, hành vi và trạng thái thiết bị có thể ảnh hưởng quyền riêng tư. Chỉ thu thập tín hiệu cần thiết cho mục đích xác định, giới hạn người truy cập, thời gian lưu và cách sử dụng; xem xét nghĩa vụ pháp lý và thông báo phù hợp.
+Collecting location, behavior, and device states impacts privacy. Collect only signals needed for defined purposes, limit viewer access, retention, and usage; review legal obligations and provide appropriate notices.
 
-### 13.6. Phức tạp vận hành
+### 13.6. Operational complexity
 
-Nhiều policy, PEP và nguồn tín hiệu có thể tạo lỗi cấu hình, độ trễ và khó điều tra. Cần chuẩn hóa policy, phân loại tài nguyên, quản lý thay đổi, quan sát đầu-cuối và tự động hóa test. Triển khai theo từng phạm vi có mức rủi ro rõ ràng sẽ dễ đánh giá hơn.
+Numerous policies, PEPs, and signal sources introduce misconfiguration, latency, and troubleshooting difficulty. Standardize policies, classify resources, govern changes, maintain end-to-end observability, and automate tests. Incremental rollout across risk-defined scopes is easier to assess.
 
-## 14. Tích hợp vào SDLC và vận hành
+## 14. Integrating into SDLC and operations
 
-Continuous verification cần được thiết kế từ sớm và duy trì sau phát hành:
+Continuous verification must be designed early and sustained post-release:
 
-| Giai đoạn | Công việc | Evidence |
+| Phase | Tasks | Evidence |
 |---|---|---|
-| Yêu cầu | Xác định chủ thể, tài nguyên, hành động, mức nhạy cảm và điều kiện truy cập | Access matrix, data classification, risk scenarios |
-| Thiết kế | Chọn PEP, PE/PA, nguồn identity/posture, trigger và TTL | Architecture diagram, threat model, policy design |
-| Phát triển | Thực thi authorization tại backend, validate token, truyền context an toàn | Code review, unit/integration tests, policy tests |
-| CI/CD | Kiểm tra policy, cấu hình, secret, dependency và test bypass | Pipeline report gắn commit và policy version |
-| Trước phát hành | Kiểm tra revoke, stale signal, fail mode và đường truy cập thay thế | Release evidence, test report, risk acceptance nếu có |
-| Vận hành | Theo dõi decision, posture, token, latency, drift và sự kiện bất thường | Dashboard, logs, alert, control health |
-| Thay đổi/sự cố | Đánh giá lại policy, session, credential và tài nguyên chịu ảnh hưởng | Incident record, updated risk, retest, corrective action |
+| Requirements | Identify subjects, resources, actions, sensitivity, and access conditions | Access matrix, data classification, risk scenarios |
+| Design | Select PEPs, PE/PA, identity/posture sources, triggers, and TTLs | Architecture diagrams, threat models, policy designs |
+| Development | Enforce backend authorization, validate tokens, propagate context securely | Code reviews, unit/integration tests, policy tests |
+| CI/CD | Check policies, configs, secrets, dependencies, and bypass tests | Pipeline reports tied to commits and policy versions |
+| Pre-release | Verify revocation, stale signals, fail modes, and alternate paths | Release evidence, test reports, risk acceptances if any |
+| Operations | Monitor decisions, posture, tokens, latency, drift, and anomalies | Dashboards, logs, alerts, control health |
+| Changes/incidents | Re-evaluate affected policies, sessions, credentials, and resources | Incident records, updated risks, retests, corrective actions |
 
-Mỗi thay đổi role, API, data flow, identity provider, gateway, service mesh hoặc cách lưu session đều có thể ảnh hưởng đến claim. Pipeline nên kích hoạt test tương ứng; thay đổi trọng yếu cần review và evidence bổ sung.
+Any change to roles, APIs, data flows, identity providers, gateways, service meshes, or session storage can invalidate claims. Pipelines should trigger corresponding tests; significant changes require extra reviews and evidence.
 
-## 15. Checklist đánh giá một triển khai continuous verification
+## 15. Checklist for evaluating a continuous verification implementation
 
-- [ ] Đã xác định tài nguyên, chủ thể, hành động và phạm vi bảo vệ?
-- [ ] Có inventory các đường truy cập, kể cả batch, export, admin và service-to-service?
-- [ ] Danh tính user/device/workload được xác minh bằng nguồn tin cậy?
-- [ ] Authentication được phân biệt với authorization và policy evaluation?
-- [ ] Quyền được giới hạn theo đối tượng, tenant, hành động, scope và thời hạn?
-- [ ] Device/workload posture có nguồn, owner, độ mới và cơ chế phát hiện trạng thái lỗi thời?
-- [ ] Policy có trigger đánh giá lại và cách xử lý tín hiệu thiếu/xung đột?
-- [ ] PEP không thể bị bypass; các service vẫn kiểm tra quyền ở đúng lớp?
-- [ ] Token, session, cache và refresh credential có cơ chế thu hồi được kiểm chứng?
-- [ ] Độ trễ revoke có ngưỡng theo mức nhạy cảm và được đo thực tế?
-- [ ] Fail-open/fail-closed/degraded mode được xác định và phê duyệt?
-- [ ] Log đủ truy vết nhưng không lưu secret hoặc dữ liệu quá mức cần thiết?
-- [ ] Có test cho token hết hạn, đổi quyền, thiết bị mất posture, stale signal, bypass và lỗi PE/PEP?
-- [ ] Evidence gắn với policy version, build, môi trường, thời điểm và phạm vi?
-- [ ] Có owner, quy trình xử lý finding và lịch tái đánh giá?
+- [ ] Are protected resources, subjects, actions, and scope defined?
+- [ ] Is there an access-path inventory including batch, export, admin, and service-to-service?
+- [ ] Are user/device/workload identities verified via trusted sources?
+- [ ] Is authentication separated from authorization and policy evaluation?
+- [ ] Are permissions restricted by object, tenant, action, scope, and duration?
+- [ ] Does device/workload posture have a source, owner, freshness, and stale-state detection?
+- [ ] Do policies have re-evaluation triggers and handling for missing/conflicting signals?
+- [ ] Are PEPs non-bypassable; do services still enforce permissions at proper layers?
+- [ ] Do tokens, sessions, caches, and refresh credentials have verified revocation mechanisms?
+- [ ] Does revocation latency have sensitivity-based thresholds measured in reality?
+- [ ] Are fail-open/fail-closed/degraded modes defined and approved?
+- [ ] Are logs traceable without storing secrets or excessive personal data?
+- [ ] Are there tests for expired tokens, permission changes, lost posture, stale signals, bypasses, and PE/PEP failures?
+- [ ] Is evidence tied to policy version, build, environment, timestamp, and scope?
+- [ ] Are owners, finding remediation processes, and reassessment schedules established?
 
-Checklist là bước rà soát ban đầu. Kết luận assurance cần dựa trên cấu hình, kiểm thử, log và kiểm tra đường truy cập thực tế.
+Checklists are an initial review step. Assurance conclusions must rest on configurations, testing, logs, and inspection of real access paths.
 
-## 16. Câu hỏi tự ôn tập
+## 16. Self-review questions
 
-1. Vì sao xác thực thành công lúc đăng nhập không chứng minh người dùng vẫn được phép truy cập tài nguyên sau đó?
-2. Continuous verification khác với việc yêu cầu MFA ở mọi request như thế nào?
-3. PE, PA và PEP có trách nhiệm khác nhau ra sao?
-4. Nếu tài khoản bị khóa nhưng token cũ vẫn được gateway cache cho phép, claim nào chưa đạt và cần thu thập evidence gì?
-5. Vì sao phải kiểm tra cả API gateway, backend, batch job và service-to-service khi đánh giá PEP coverage?
-6. Khi policy engine mất kết nối, nên chọn fail-open, fail-closed hay degraded mode cho API xuất dữ liệu cá nhân? Cần căn cứ vào yếu tố nào?
-7. Hãy đề xuất cách đo thời gian thu hồi quyền từ lúc thiết bị bị đánh dấu không tuân thủ đến khi mọi điểm thực thi từ chối phiên cũ.
+1. Why does successful authentication at login not prove a user remains permitted to access resources later?
+2. How does continuous verification differ from requiring MFA on every request?
+3. How do PE, PA, and PEP responsibilities differ?
+4. If an account is locked while an old token is still accepted by the gateway cache, which claim fails and what evidence is needed?
+5. Why must API gateways, backends, batch jobs, and service-to-service calls all be checked when assessing PEP coverage?
+6. When the policy engine loses connectivity, should fail-open, fail-closed, or degraded mode be chosen for an API exporting personal data? What factors govern the choice?
+7. Propose how to measure permission revocation time from when a device is flagged non-compliant until every enforcement point rejects the old session.
 
-## 17. Ghi nhớ
+## 17. Key takeaways
 
-- **Continuous verification** đánh giá lại danh tính, quyền và ngữ cảnh trong suốt vòng đời truy cập.
-- Zero Trust không cấp niềm tin mặc định dựa trên vị trí mạng hoặc lần đăng nhập trước; mỗi lần truy cập tài nguyên cần được kiểm soát theo policy.
-- Authentication, authorization và đánh giá lại phiên là các hoạt động liên quan nhưng khác nhau.
-- PE đánh giá policy, PA chuyển quyết định thành hành động, PEP thực thi và giám sát truy cập.
-- Quyền tối thiểu, token/session có giới hạn, tín hiệu mới, thu hồi nhanh và telemetry là các yếu tố quan trọng.
-- Cần kiểm chứng độ bao phủ PEP, chất lượng tín hiệu, độ trễ thu hồi, cache, fail mode và các đường truy cập có thể bypass.
-- Assurance phải chứng minh hành vi thực tế qua test và evidence gắn với phiên bản, policy, môi trường và phạm vi cụ thể.
+- **Continuous verification** re-evaluates identity, permissions, and context throughout the access lifecycle.
+- Zero Trust grants no implicit trust based on network location or past logins; every resource access must be controlled per policy.
+- Authentication, authorization, and session re-evaluation are related yet distinct activities.
+- PE evaluates policy, PA translates decisions into actions, and PEP enforces and monitors access.
+- Least privilege, bounded tokens/sessions, fresh signals, fast revocation, and telemetry are critical elements.
+- Verify PEP coverage, signal quality, revocation latency, caches, fail modes, and potential bypass paths.
+- Assurance must prove real behavior through tests and evidence bound to specific versions, policies, environments, and scopes.
 
-### Tài liệu tham khảo định hướng
+### Guiding references
 
-- **NIST SP 800-207 — Zero Trust Architecture:** kiến trúc và các thành phần logic của Zero Trust.
-- **NIST SP 800-207A — A Zero Trust Architecture Model for Access Control in Cloud-Native Applications in Multi-Location Environments:** tham khảo cho kiểm soát truy cập ứng dụng cloud-native và môi trường đa vị trí.
-- **NIST SP 800-53 Rev. 5 — Security and Privacy Controls for Information Systems and Organizations:** các nhóm control liên quan đến access control, identification/authentication, audit và system integrity.
-- **NIST SP 800-63B — Digital Identity Guidelines: Authentication and Authenticator Management:** tham khảo về xác thực số và quản lý authenticator.
+- **NIST SP 800-207 — Zero Trust Architecture:** Zero Trust architecture and logical components.
+- **NIST SP 800-207A — A Zero Trust Architecture Model for Access Control in Cloud-Native Applications in Multi-Location Environments:** reference for access control in cloud-native applications and multi-location environments.
+- **NIST SP 800-53 Rev. 5 — Security and Privacy Controls for Information Systems and Organizations:** control families related to access control, identification/authentication, auditing, and system integrity.
+- **NIST SP 800-63B — Digital Identity Guidelines: Authentication and Authenticator Management:** reference for digital authentication and authenticator management.
 
-Các tài liệu trên cung cấp nền tảng tham khảo. Mô hình triển khai, tần suất đánh giá, ngưỡng thu hồi và cách xử lý lỗi cần được xác định theo kiến trúc, mức nhạy cảm tài nguyên, risk appetite và nghĩa vụ của tổ chức.
+The documents above provide foundational references. Deployment models, evaluation frequencies, revocation thresholds, and error handling must be determined according to architecture, resource sensitivity, risk appetite, and organizational obligations.

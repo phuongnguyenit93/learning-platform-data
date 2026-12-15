@@ -1,56 +1,56 @@
-# Cache key đầy đủ context trong hệ thống phân quyền
+# Full-Context Cache Keys in Authorization Systems
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Caching** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, bài này giải quyết một vấn đề dễ gây lộ dữ liệu: **hai yêu cầu nhìn giống nhau nhưng có ngữ cảnh phân quyền khác nhau lại dùng chung một khóa cache**. Phạm vi bài học gắn với mô hình cấp quyền theo **chủ thể (subject), hành động (action), tài nguyên (resource) và ngữ cảnh (context)**, kết hợp RBAC, ABAC, quyền cấp đối tượng và tenant, thực thi trên server và kiểm thử các lỗi truy cập.
+In the **Caching** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, this lesson addresses a problem that easily causes data exposure: **two requests that look similar but have different authorization contexts sharing the same cache key**. The lesson scope ties to the **subject, action, resource, and context** authorization model, combining RBAC, ABAC, object- and tenant-level permissions, server-side enforcement, and access bug testing.
 
-Học xong bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Nhận diện khi nào cache tạo nguy cơ **cross-user**, **cross-tenant**, **BOLA/IDOR** hoặc dùng lại quyết định cấp quyền đã hết hiệu lực.
-- Xác định các thành phần bắt buộc của khóa cache cho **authorization decision**, phân biệt với khóa cache dữ liệu/response.
-- Chuẩn hóa context có thể thay đổi theo tenant, actor, action, resource, policy, membership, delegation và điều kiện môi trường.
-- Thiết kế chiến lược **cache key, TTL, invalidation và bypass** sao cho một quyết định `ALLOW` cũ không tự động sống mãi.
-- Viết ví dụ mã, kế hoạch ghi log và bộ kiểm thử đảm bảo cache không làm mất ranh giới phân quyền.
+- Identify when caching creates **cross-user**, **cross-tenant**, **BOLA/IDOR** risks, or reuses an expired authorization decision.
+- Determine the mandatory components of a cache key for an **authorization decision**, distinguishing it from a data/response cache key.
+- Canonicalize context that may vary by tenant, actor, action, resource, policy, membership, delegation, and environmental conditions.
+- Design a **cache key, TTL, invalidation, and bypass** strategy so that an old `ALLOW` decision does not automatically live forever.
+- Write code examples, logging plans, and test suites ensuring caching does not break authorization boundaries.
 
-## 1. Tại sao khóa cache thiếu context lại nguy hiểm?
+## 1. Why is a context-deficient cache key dangerous?
 
-Giả sử ứng dụng có API:
+Suppose an application has the API:
 
 ```http
 GET /tenants/t-a/invoices/INV-42
 Authorization: Bearer <access-token>
 ```
 
-Alice là thành viên tenant `t-a`, được xem hóa đơn `INV-42`. Bob không có quyền xem hóa đơn này. Để tối ưu, đội phát triển cache kết quả kiểm tra bằng khóa chỉ có ID:
+Alice is a member of tenant `t-a` and is allowed to view invoice `INV-42`. Bob does not have permission to view this invoice. To optimize, the development team caches the check result using a key with only the ID:
 
 ```typescript
-// SAI: quyết định cho Alice bị tái sử dụng cho mọi user.
+// WRONG: Alice's decision is reused for every user.
 const key = "invoice:read:" + invoiceId;
 const allowed = await authorizationCache.get(key);
 if (allowed === true) return repository.findById(invoiceId);
 ```
 
-Nếu Alice gọi trước và kết quả `ALLOW` được lưu, Bob có thể gọi sau, nhận cache hit và được đọc cùng bản ghi. Sai sót này có thể xảy ra **ngay cả khi lần kiểm tra quyền ban đầu chính xác**.
+If Alice calls first and the `ALLOW` result is stored, Bob can call later, get a cache hit, and read the same record. This mistake can happen **even when the initial permission check was completely accurate**.
 
-Một lỗi tương tự là dùng khóa `userId:resourceId` nhưng bỏ qua tenant, action hoặc phiên bản quyền. Khi Alice chuyển tenant, đổi role, bị thu hồi membership hoặc chỉ được xem một số field, khóa cũ vẫn có thể ánh xạ đến quyết định sai.
+A similar bug is using a `userId:resourceId` key while omitting tenant, action, or permission version. When Alice switches tenants, changes roles, has membership revoked, or is only allowed to view certain fields, the old key can still map to the wrong decision.
 
-**Nguyên tắc:** Hai yêu cầu **chỉ được dùng chung một cache entry quyết định phân quyền** khi tất cả đầu vào **có thể ảnh hưởng đến quyết định** đều giống nhau, hoặc hệ thống có cơ chế khác bảo đảm những đầu vào không được ghi trong key vẫn có hiệu lực tương đương. Nếu không chứng minh được điều đó, **không nên cache quyết định**.
+**Principle:** Two requests **may share an authorization decision cache entry only** when all inputs **that can affect the decision** are identical, or the system has another mechanism ensuring inputs not recorded in the key remain equivalently valid. If that cannot be proven, **do not cache the decision**.
 
-## 2. Phân biệt ba loại cache
+## 2. Distinguishing three types of caches
 
-| Loại cache | Lưu gì? | Ví dụ key sai | Điều cần bảo vệ |
+| Cache type | What does it store? | Bad key example | What must be protected |
 | --- | --- | --- | --- |
-| **Authorization decision cache** | Kết quả `ALLOW` / `DENY` cho một quyết định cụ thể | `authz:INV-42` | Subject, action, resource, tenant, policy và context ảnh hưởng quyết định |
-| **Data/object cache** | Dữ liệu tài nguyên, có thể chưa được cá nhân hóa | `invoice:INV-42` | Phải kiểm tra phân quyền mỗi lần phục vụ; dữ liệu tenant/field có thể cần scope riêng |
-| **HTTP/response cache** | Toàn bộ status, headers, body đã trả cho caller | `GET:/invoices/INV-42` | Dữ liệu cá nhân hóa, quyền theo user/tenant, field-level, header và chính sách shared cache |
+| **Authorization decision cache** | `ALLOW` / `DENY` result for a specific decision | `authz:INV-42` | Subject, action, resource, tenant, policy, and context affecting the decision |
+| **Data/object cache** | Resource data, possibly unpersonalized | `invoice:INV-42` | Must check authorization on every serve; tenant/field data may need separate scoping |
+| **HTTP/response cache** | Full status, headers, body returned to caller | `GET:/invoices/INV-42` | Personalized data, user/tenant permissions, field-level, headers, and shared cache policy |
 
-Một **data cache dùng chung** có thể hợp lý nếu mỗi request đều được kiểm tra quyền hiện hành **trước khi** lấy dữ liệu và dữ liệu cache không chứa các trường vượt phạm vi được phép. Nhưng **authorization decision cache** trực tiếp ảnh hưởng đến việc cho phép/không cho phép, nên việc chia sẻ sai key có thể là lỗi phân quyền ngay lập tức.
+A **shared data cache** can be reasonable if every request undergoes a current permission check **before** fetching data and cached data contains no fields beyond the permitted scope. However, an **authorization decision cache** directly affects allowing/denying, so key mis-sharing can be an immediate authorization flaw.
 
-Không suy ra quyền chỉ từ việc “resource đã có trong cache”. Một phản hồi `200` trong cache không phải bằng chứng caller hiện tại có quyền.
+Do not infer permission merely because "the resource is already in the cache." A cached `200` response is not proof that the current caller is authorized.
 
-## 3. Thành phần của một authorization cache key
+## 3. Components of an authorization cache key
 
-Một quyết định được mô hình hóa như sau:
+A decision is modeled as follows:
 
 ```text
 decision = authorize(
@@ -58,92 +58,92 @@ decision = authorize(
 )
 ```
 
-Do đó, thiết kế key phải bắt đầu từ **những dữ liệu mà chính sách thật sự sử dụng**, không bắt đầu từ danh sách tham số URL tiện lấy nhất.
+Therefore, key design must start from **the data the policy actually uses**, not from the list of URL parameters easiest to grab.
 
-| Nhóm | Thành phần có thể ảnh hưởng quyết định | Ví dụ |
+| Group | Components that may affect the decision | Example |
 | --- | --- | --- |
-| **Subject** | Loại chủ thể, định danh ổn định, nhà phát hành danh tính | `user:alice`, `issuer=idp-a` |
-| **Actor và delegation** | Ai thao tác, ai được đại diện, phiên ủy quyền | Admin Carol impersonate Bob; session `imp-73` |
-| **Tenant/scope** | Tenant đã được xác minh, tổ chức/nhóm/dự án đang làm việc | `tenant=t-a`, `project=p-4` |
-| **Action** | Thao tác chính xác theo chính sách | `invoice:read` khác `invoice:export` hoặc `invoice:update` |
-| **Resource** | Loại, ID, tenant của tài nguyên, phạm vi owner/ACL | `invoice/INV-42` trong `t-a` |
-| **Phiên bản quyền của subject** | Revision của membership, role, group hoặc grants trực tiếp | `subject_authz_rev=108` |
-| **Phiên bản policy và thuộc tính tài nguyên** | Policy revision, ACL/owner/state version | `policy_rev=17`, `resource_authz_rev=9` |
-| **Điều kiện ABAC động** | Mục đích, trạng thái bước phê duyệt, network zone, mức rủi ro, thời gian | `purpose=support`, `risk=low` |
-| **Thông số đầu ra nếu policy phụ thuộc** | Danh sách field, mức che dữ liệu, chế độ export | `fields=id,amount` |
+| **Subject** | Principal type, stable identifier, identity issuer | `user:alice`, `issuer=idp-a` |
+| **Actor and delegation** | Who is acting, who is represented, delegation session | Admin Carol impersonates Bob; session `imp-73` |
+| **Tenant/scope** | Verified tenant, active organization/group/project | `tenant=t-a`, `project=p-4` |
+| **Action** | Exact operation per policy | `invoice:read` differs from `invoice:export` or `invoice:update` |
+| **Resource** | Resource type, ID, tenant, owner/ACL scope | `invoice/INV-42` in `t-a` |
+| **Subject permission version** | Revision of membership, roles, groups, or direct grants | `subject_authz_rev=108` |
+| **Policy and resource attribute version** | Policy revision, ACL/owner/state version | `policy_rev=17`, `resource_authz_rev=9` |
+| **Dynamic ABAC conditions** | Purpose, approval step state, network zone, risk level, time | `purpose=support`, `risk=low` |
+| **Output parameters if policy depends on them** | Field list, data masking level, export mode | `fields=id,amount` |
 
-Đây là **danh sách các chiều có thể cần thiết**, không phải quy định phải nối tất cả vào mọi key. Ví dụ quyền xem hóa đơn không phụ thuộc network zone thì không cần network zone; ngược lại nếu policy phụ thuộc mức rủi ro thiết bị thì bỏ qua nó là lỗi bảo mật.
+This is a **list of potentially necessary dimensions**, not a rule to concatenate all of them into every key. For instance, if viewing invoices does not depend on network zone, network zone is not needed; conversely, if the policy depends on device risk level, omitting it is a security flaw.
 
-### 3.1. Subject và caller không luôn là một
+### 3.1. Subject and caller are not always the same
 
-Trong request người dùng trực tiếp, `actor` và `effective_subject` có thể đều là Alice. Nhưng khi `report-service` gọi `invoice-service` thay Alice, service nhận phải kiểm tra cả **quyền gọi API của workload** và **quyền của Alice trên hóa đơn**. Khóa cache chỉ gồm Alice có thể bỏ qua quyền của service gọi; chỉ gồm `report-service` thì bỏ qua quyền của Alice.
+In a direct user request, `actor` and `effective_subject` may both be Alice. But when `report-service` calls `invoice-service` on Alice's behalf, the receiving service must check both **the workload's API calling permission** and **Alice's permission on the invoice**. A cache key containing only Alice may skip the calling service's permission; containing only `report-service` skips Alice's permission.
 
-Trong thao tác **impersonation**, actor Carol, effective subject Bob và phiên ủy quyền `imp-73` có thể đều ảnh hưởng quyết định. Nếu đổi sang nhân viên khác hoặc hết phiên impersonation, quyết định cũ không được dùng lại.
+In **impersonation**, actor Carol, effective subject Bob, and delegation session `imp-73` may all affect the decision. If switching to another employee or the impersonation session ends, the old decision must not be reused.
 
-Không lấy actor, effective subject hoặc tenant từ `X-User-Id` / `X-Tenant-Id` do client tự khai. Key chỉ được xây dựng **sau khi xác thực và chuẩn hóa ngữ cảnh tại server**.
+Do not take actor, effective subject, or tenant from client-asserted `X-User-Id` / `X-Tenant-Id`. Keys must only be constructed **after server-side authentication and context normalization**.
 
-### 3.2. Resource phải có định danh trong đúng phạm vi
+### 3.2. Resource must have an identifier within the right scope
 
-Nếu ID hóa đơn chỉ duy nhất **trong một tenant**, key `invoice:INV-42` có thể trỏ đến hai hóa đơn khác nhau của tenant A/B. Dùng tuple `(resource_type, tenant_id, resource_id)` hoặc một global ID đã được bảo đảm là duy nhất.
+If invoice IDs are only unique **within a single tenant**, the key `invoice:INV-42` could point to two different invoices in tenants A and B. Use the tuple `(resource_type, tenant_id, resource_id)` or a globally guaranteed unique ID.
 
-Ngay cả với global ID, tenant và quyền của caller vẫn có thể ảnh hưởng quyết định. Định danh đúng tài nguyên **không thay thế** bối cảnh cấp quyền.
+Even with a global ID, the caller's tenant and permissions can still affect the decision. Properly identifying the resource **does not replace** the authorization context.
 
-### 3.3. Policy, role và ACL đều thay đổi theo thời gian
+### 3.3. Policy, roles, and ACLs change over time
 
-Alice có role `billing-reader` lúc 09:00, bị gỡ role lúc 09:05. Khóa `alice:invoice:INV-42:read` không đổi, nên `ALLOW` đã cache có nguy cơ còn hiệu lực dù policy đúng đã chuyển thành `DENY`.
+Alice has the `billing-reader` role at 09:00 and is removed from the role at 09:05. The key `alice:invoice:INV-42:read` does not change, so a cached `ALLOW` risks remaining valid even though the true policy has shifted to `DENY`.
 
-Có thể xử lý bằng một hoặc kết hợp:
+This can be addressed by one or a combination of:
 
-- **Revision/epoch đáng tin cậy** của role/membership/grant và resource ACL; thay đổi quyền phải tăng revision và làm mất hiệu lực entry cũ.
-- **Invalidation theo sự kiện** khi role, ownership, group, tenant hoặc policy thay đổi.
-- **TTL giới hạn**, xét cả thời hạn phiên/token và thời điểm điều kiện ABAC hết hiệu lực.
-- **Không cache** quyết định khi hệ thống không thể xác định hoặc duy trì hiệu lực của context.
+- **Trusted revision/epoch** of roles/memberships/grants and resource ACL; permission changes must increment the revision and invalidate old entries.
+- **Event-driven invalidation** when roles, ownership, groups, tenants, or policies change.
+- **Bounded TTL**, accounting for session/token expiration and when ABAC conditions expire.
+- **Not caching** decisions when the system cannot determine or maintain context validity.
 
-Revision chỉ an toàn nếu được lấy từ nguồn có thẩm quyền và cập nhật nhất quán. Nếu giá trị revision cũng bị cache quá lâu, thêm revision vào key chỉ tạo ra **cảm giác an toàn giả**.
+Revisions are only safe if fetched from an authoritative source and updated consistently. If the revision value itself is cached for too long, adding a revision to the key only creates a **false sense of security**.
 
-## 4. Xác định ranh giới context qua tình huống thực tế
+## 4. Defining context boundaries through realistic scenarios
 
-Xét chính sách:
+Consider the policy:
 
-> Cho phép đọc hóa đơn khi caller service có `invoice:read`, user là thành viên tenant, có quyền `invoice:read:any` hoặc là owner và có `invoice:read:own`; hóa đơn chưa bị khóa bởi quy tắc bảo mật; phiên impersonation (nếu có) phải còn hiệu lực.
+> Allow reading an invoice when the caller service has `invoice:read`, the user is a tenant member, has `invoice:read:any` or is the owner with `invoice:read:own`; the invoice is not locked by security rules; and any impersonation session (if present) is still valid.
 
-Hai yêu cầu có cùng `invoiceId` nhưng khác bất kỳ biến nào dưới đây có thể cho kết quả khác:
+Two requests with the same `invoiceId` differing in any variable below can yield different results:
 
-| A | B | Có thể dùng chung quyết định? |
+| A | B | Can they share a decision? |
 | --- | --- | --- |
-| Alice đọc `INV-42` | Bob đọc `INV-42` | **Không**, subject khác |
-| Alice đọc `INV-42` ở tenant A | Alice đọc `INV-42` ở tenant B | **Không**, tenant khác; bản ghi thậm chí có thể khác |
-| Alice đọc | Alice export | **Không**, action khác |
-| Report Service gọi thay Alice | Notification Service gọi thay Alice | **Không**, quyền của workload có thể khác |
-| Alice đang có `billing-admin` | Role vừa bị gỡ khỏi Alice | **Không**, quyền hiện hành khác |
-| Hóa đơn thuộc Alice | Owner được chuyển sang Bob | **Không**, thuộc tính tài nguyên đã đổi |
-| Alice đang trong phiên impersonation hợp lệ | Phiên impersonation hết hạn | **Không**, ngữ cảnh ủy quyền khác |
-| Cùng mọi đầu vào và cùng phiên bản dữ liệu/policy | Cùng mọi đầu vào và cùng phiên bản dữ liệu/policy | **Có thể**, nếu TTL/invalidation cũng được đảm bảo |
+| Alice reads `INV-42` | Bob reads `INV-42` | **No**, different subject |
+| Alice reads `INV-42` in tenant A | Alice reads `INV-42` in tenant B | **No**, different tenant; the record may even be different |
+| Alice reads | Alice exports | **No**, different action |
+| Report Service calls on Alice's behalf | Notification Service calls on Alice's behalf | **No**, workload permissions may differ |
+| Alice currently has `billing-admin` | Role was just removed from Alice | **No**, current permissions differ |
+| Invoice belongs to Alice | Owner transferred to Bob | **No**, resource attribute changed |
+| Alice is in a valid impersonation session | Impersonation session expired | **No**, delegation context differs |
+| Same all inputs and same data/policy versions | Same all inputs and same data/policy versions | **Possibly**, if TTL/invalidation are also guaranteed |
 
-Đối với policy phụ thuộc **thời gian chính xác**, IP, vị trí, device posture hay risk score thay đổi liên tục, key không nhất thiết phải chứa từng giá trị thô. Cần xác định **tương đương ngữ nghĩa**: hai context chỉ chia sẻ cache nếu policy chắc chắn cho cùng kết quả trong toàn bộ thời hạn entry. Nếu không chứng minh được, hãy **bypass cache** cho loại quyết định đó.
+For policies depending on **exact time**, IP, location, device posture, or continuously changing risk score, the key does not necessarily have to contain every raw value. **Semantic equivalence** must be established: two contexts may share a cache only if the policy is guaranteed to yield the same result for the entire lifetime of the entry. If this cannot be proven, **bypass the cache** for that type of decision.
 
-**Ví dụ giới hạn thời gian:** quyền chỉ hợp lệ đến 17:00. Entry được tạo lúc 16:59 không được có TTL 10 phút. TTL phải hết muộn nhất tại **mốc 17:00**, và khi mốc đó không chắc chắn, không cache.
+**Time-bound example:** permission is only valid until 17:00. An entry created at 16:59 must not have a 10-minute TTL. The TTL must expire at the latest at **17:00**, and when that boundary is uncertain, do not cache.
 
-## 5. Thiết kế khóa có cấu trúc và chuẩn hóa
+## 5. Designing structured and canonicalized keys
 
-Tránh nối chuỗi tự do như:
+Avoid free-form string concatenation such as:
 
 ```typescript
-// Dễ thiếu chiều, dễ mơ hồ giữa phần của các giá trị.
+// Easy to miss dimensions, easy to have ambiguity between parts of values.
 const key = userId + ":" + tenantId + ":" + resourceId;
 ```
 
-Nếu đầu vào có dấu phân cách hoặc giá trị rỗng, hai tuple khác nhau có thể bị diễn giải thành cùng một chuỗi. Thay vào đó:
+If inputs contain delimiters or empty values, two distinct tuples could be interpreted as the same string. Instead:
 
-1. Xác định **schema version/namespace** của cache (ví dụ `authz:v4`), cùng môi trường/ứng dụng nếu chia sẻ hạ tầng Redis.
-2. Tạo một **object có trường cố định, kiểu dữ liệu rõ ràng, thứ tự nhất quán** từ ngữ cảnh đã kiểm chứng.
-3. Chuẩn hóa giá trị: ID canonical, enum đã biết, danh sách scope/permission được sắp xếp, giá trị vắng mặt có biểu diễn rõ.
-4. Băm/HMAC payload đã chuẩn hóa để giới hạn kích thước và tránh hiện trực tiếp ID nhạy cảm trong key.
-5. Kết hợp với **TTL và invalidation**; hash đúng không chứng minh context còn hợp lệ.
+1. Define a cache **schema version/namespace** (e.g., `authz:v4`), along with environment/application if sharing Redis infrastructure.
+2. Create an **object with fixed fields, explicit data types, and consistent ordering** from verified context.
+3. Canonicalize values: canonical IDs, known enums, sorted scope/permission lists, explicit representation for absent values.
+4. Hash/HMAC the canonicalized payload to bound size and avoid directly exposing sensitive IDs in the key.
+5. Combine with **TTL and invalidation**; a valid hash does not prove the context is still valid.
 
-### Ví dụ TypeScript: tạo khóa decision cache
+### TypeScript example: building a decision cache key
 
-Ví dụ dưới đây chỉ minh họa **key builder**. `VerifiedContext` phải được middleware xác thực, còn revision quyền và tài nguyên phải được lấy từ nguồn có thẩm quyền. Hàm dùng cấu trúc JSON với thứ tự field cố định; những enum/danh sách được chuẩn hóa trước.
+The example below illustrates only the **key builder**. `VerifiedContext` must be authenticated by middleware, while permission and resource revisions must come from authoritative sources. The function uses a JSON structure with fixed field order; enums/lists are normalized beforehand.
 
 ```typescript
 import { createHmac } from "node:crypto";
@@ -173,7 +173,7 @@ type AuthzKeyInput = {
   policyRevision: string;
   subjectGrantsRevision: string;
   resourceAclRevision: string;
-  // Chỉ truyền các điều kiện ABAC đã xác thực mà policy dùng.
+  // Pass only verified ABAC conditions that the policy uses.
   riskTier: "low" | "medium" | "high";
 };
 
@@ -207,7 +207,7 @@ function makeAuthzKey(input: AuthzKeyInput, secret: string): string {
     riskTier: input.riskTier
   };
 
-  // Secret do server quản lý. HMAC giúp không lộ ID trực tiếp qua key.
+  // Server-managed secret. HMAC avoids exposing IDs directly in keys.
   const digest = createHmac("sha256", secret)
     .update(JSON.stringify(normalized), "utf8")
     .digest("hex");
@@ -215,47 +215,47 @@ function makeAuthzKey(input: AuthzKeyInput, secret: string): string {
 }
 ```
 
-Hàm trên **không tự bảo đảm** không có lỗi phân quyền: nếu người gọi tạo `subjectGrantsRevision` sai, bỏ một điều kiện ABAC mà policy sử dụng, hoặc dùng identity chưa xác thực, key vẫn sai. Trong production nên dùng **một kiểu ngữ cảnh chung đã chuẩn hóa** cho cả policy engine và key builder, đồng thời review lại key khi policy bổ sung đầu vào.
+The function above **does not by itself guarantee** zero authorization bugs: if the caller passes a wrong `subjectGrantsRevision`, omits an ABAC condition used by the policy, or uses an unverified identity, the key is still wrong. In production, use **a single shared canonical context type** for both the policy engine and key builder, and re-review the key whenever the policy adds inputs.
 
-Nếu không muốn dùng HMAC, có thể dùng hàm hash ổn định thích hợp để định danh payload. Nhưng hash thông thường của các ID dễ đoán có thể bị dò qua từ điển nếu key bị lộ; **HMAC với secret ở server** giảm nguy cơ này. Dù vậy vẫn phải phân quyền đọc Redis và bảo vệ dữ liệu cache, vì quyết định ALLOW/DENY cũng nhạy cảm.
+If HMAC is not desired, a suitable stable hash function can be used to identify the payload. However, plain hashes of guessable IDs can be dictionary-probed if keys are leaked; **HMAC with a server-side secret** reduces this risk. Even so, Redis read access must still be restricted and cache data protected, because ALLOW/DENY decisions are also sensitive.
 
-## 6. Một quy trình đọc cache có kiểm soát
+## 6. A controlled cache read workflow
 
 ```mermaid
 flowchart TD
-    A[Nhận request] --> B[Xác thực user hoặc workload]
-    B --> C[Xác minh tenant và delegation]
-    C --> D[Lấy các revision và ABAC context đáng tin]
-    D --> E{Context ổn định để cache?}
-    E -- Không --> P[Đánh giá policy trực tiếp]
-    E -- Có --> K[Tạo key từ đầy đủ đầu vào]
-    K --> H{Cache hit còn hiệu lực?}
-    H -- Có --> R[Đọc quyết định]
-    H -- Không --> P
-    P --> F{Policy quyết định được?}
-    F -- Không --> N[Từ chối mặc định]
-    F -- Có --> T{Context và quyết định cacheable?}
-    T -- Không --> R
-    T -- Có --> S[Cache nếu TTL hợp lệ]
+    A[Receive request] --> B[Authenticate user or workload]
+    B --> C[Verify tenant and delegation]
+    C --> D[Fetch trusted revisions and ABAC context]
+    D --> E{Context stable enough to cache?}
+    E -- No --> P[Evaluate policy directly]
+    E -- Yes --> K[Build key from full inputs]
+    K --> H{Cache hit still valid?}
+    H -- Yes --> R[Read decision]
+    H -- No --> P
+    P --> F{Policy able to decide?}
+    F -- No --> N[Default deny]
+    F -- Yes --> T{Context and decision cacheable?}
+    T -- No --> R
+    T -- Yes --> S[Cache if TTL valid]
     S --> R
     R --> Z{ALLOW?}
-    Z -- Không --> X[Từ chối theo chính sách]
-    Z -- Có --> Y[Thực thi truy cập dữ liệu có kiểm soát]
+    Z -- No --> X[Deny per policy]
+    Z -- Yes --> Y[Execute controlled data access]
 ```
 
-Đường cache hit vẫn phải diễn ra **sau xác thực và kiểm chứng context hiện hành**. Không đi thẳng từ cache hit đến data access chỉ vì ID khớp.
+The cache hit path must still execute **after authentication and verification of current context**. Never go straight from a cache hit to data access simply because an ID matched.
 
-Các điểm quan trọng khi triển khai:
+Important points during implementation:
 
-- **Không cache quyết định `INDETERMINATE` thành `ALLOW`.** Khi policy hoặc dữ liệu bắt buộc không sẵn sàng, từ chối theo cơ chế *fail closed*.
-- **Không cache vô thời hạn**: TTL còn hiệu lực phải phụ thuộc token/session, thời điểm kết thúc điều kiện ABAC và mức rủi ro thao tác.
-- **Không tái sử dụng decision cho action khác**: `read`, `update`, `delete`, `export` có thể có chính sách hoàn toàn khác nhau.
-- **Không dùng context do caller tự khai** để chứng minh role, tenant, actor hay mức rủi ro.
-- **Không coi cache là cơ sở dữ liệu quyền có thẩm quyền**: không có quyết định hợp lệ thì đánh giá policy mới; nếu không đánh giá được, từ chối.
+- **Do not cache `INDETERMINATE` decisions as `ALLOW`.** When policy or required data is unavailable, deny via *fail closed*.
+- **Do not cache indefinitely:** remaining TTL must depend on token/session, expiration of ABAC conditions, and operation risk level.
+- **Do not reuse decisions across different actions:** `read`, `update`, `delete`, `export` can have completely different policies.
+- **Do not use caller-asserted context** to prove role, tenant, actor, or risk level.
+- **Do not treat cache as the authoritative permission database:** if there is no valid decision, evaluate fresh policy; if unable to evaluate, deny.
 
-### TTL và hiệu lực quyền
+### TTL and permission validity
 
-Giả sử hệ thống cho phép cache quyết định trong tối đa 30 giây. Nếu access token/session hết hạn sau 9 giây hoặc điều kiện “chỉ đọc trước 17:00” hết hạn sau 4 giây, TTL không được vượt giới hạn sớm nhất:
+Suppose the system allows caching decisions for at most 30 seconds. If the access token/session expires in 9 seconds or the condition "read only before 17:00" expires in 4 seconds, the TTL must not exceed the earliest deadline:
 
 ```typescript
 const ttlSeconds = Math.floor(
@@ -270,49 +270,49 @@ if (ttlSeconds > 0 && isCacheableDecision(decision)) {
 }
 ```
 
-Đây là tính toán minh họa. Cần tính cả hiệu lực session, credential, quyết định policy, quan hệ ủy quyền và freshness của revision. Nếu không có mốc giới hạn đáng tin cậy cho một điều kiện động, **không cache** quyết định liên quan.
+This is an illustrative calculation. Session validity, credentials, policy decisions, delegation relationships, and revision freshness must all be factored in. If there is no reliable bound for a dynamic condition, **do not cache** the corresponding decision.
 
-**TTL nhỏ chỉ giới hạn thời gian stale tối đa**, không đảm bảo thu hồi quyền tức thời. Với hành động nhạy cảm, có thể cần invalidate đồng bộ hoặc luôn kiểm tra policy hiện hành.
+**A small TTL only bounds maximum staleness duration**; it does not guarantee immediate revocation. For sensitive actions, synchronous invalidation or always checking current policy may be required.
 
-## 7. Cache invalidation khi phân quyền thay đổi
+## 7. Cache invalidation when authorization changes
 
-Trong module này, sự thay đổi quyền có thể đến từ:
+In this module, permission changes can come from:
 
-| Sự kiện | Key/entry nào có thể mất hiệu lực? | Hướng xử lý |
+| Event | Which keys/entries may become invalid? | Handling approach |
 | --- | --- | --- |
-| Gán/gỡ role của người dùng | Decision của subject và phạm vi role áp dụng | Tăng `subject_authz_revision` và invalidate theo subject/tenant |
-| Thay đổi membership tenant | Decision chịu ảnh hưởng tenant đó | Invalidate tenant membership và subject-scope |
-| Đổi owner hoặc ACL của resource | Decision trên tài nguyên | Tăng `resource_authz_revision` và invalidate theo resource |
-| Đổi rule RBAC/ABAC | Decision chịu ảnh hưởng policy | Đổi `policy_revision` hoặc namespace, hủy entry cũ |
-| Kết thúc phiên impersonation | Decision của phiên delegation | Invalidate theo delegation/session; không cho key cũ hit |
-| Thay đổi trạng thái/risk/device/time | Decision phụ thuộc điều kiện động | Invalidate hoặc bypass, TTL không vượt mốc đổi trạng thái |
-| Thu hồi token/session | Quyết định đã gắn với phiên/token đó | Đảm bảo xác thực phiên hiện hành trước mỗi cache lookup |
+| Assigning/removing a user's role | Decisions for the subject and applicable role scope | Increment `subject_authz_revision` and invalidate by subject/tenant |
+| Tenant membership change | Decisions affected by that tenant | Invalidate tenant membership and subject-scope |
+| Changing resource owner or ACL | Decisions on the resource | Increment `resource_authz_revision` and invalidate by resource |
+| Changing RBAC/ABAC rules | Decisions affected by the policy | Change `policy_revision` or namespace, discard old entries |
+| Ending impersonation session | Decisions of the delegation session | Invalidate by delegation/session; block old keys from hitting |
+| Status/risk/device/time change | Decisions depending on dynamic conditions | Invalidate or bypass, TTL must not exceed state-change boundary |
+| Token/session revocation | Decisions tied to that session/token | Ensure current session authentication before every cache lookup |
 
-Không nhất thiết xóa tức thì mọi key Redis nếu key có version mới làm entry cũ không được truy cập và entry cũ sẽ hết hạn. Tuy nhiên phải đảm bảo **lần request kế tiếp nhận đúng revision mới**. Nếu hệ thống có nhiều vùng/replica và sự kiện invalidation đến trễ, phải ghi nhận thời gian lan truyền và mức rủi ro stale.
+It is not strictly necessary to delete every Redis key immediately if keys have new versions that prevent old entries from being accessed and old entries expire. However, it must be guaranteed that **the next request receives the new revision**. If the system spans multiple regions/replicas and invalidation events arrive late, propagation time and stale risk must be documented.
 
-### Ví dụ timeline: role bị thu hồi
+### Timeline example: role revoked
 
 ```text
-09:00:00 Alice có invoice:read; policy ALLOW.
-         Cache key dùng subjectAuthzRevision=41.
-09:00:10 Admin thu hồi role billing-reader của Alice.
-         DB commit, subjectAuthzRevision tăng thành 42.
-09:00:11 Alice gọi lại GET /invoices/INV-42.
-         Server đọc revision=42 từ nguồn đáng tin.
-         Key mới khác key tại revision=41 -> cache miss.
-         Policy đánh giá lại và trả DENY.
+09:00:00 Alice has invoice:read; policy ALLOW.
+         Cache key uses subjectAuthzRevision=41.
+09:00:10 Admin revokes Alice's billing-reader role.
+         DB commits, subjectAuthzRevision increments to 42.
+09:00:11 Alice calls GET /invoices/INV-42 again.
+         Server reads revision=42 from trusted source.
+         New key differs from key at revision=41 -> cache miss.
+         Policy re-evaluates and returns DENY.
 ```
 
-Nếu bước “server đọc revision=42” không được bảo đảm, mô hình này vẫn có lỗ hổng. Với hệ thống bắt buộc thu hồi tức thời, phải thiết kế luồng ghi, lan truyền và kiểm tra version theo yêu cầu, thay vì chỉ dựa vào sự kiện invalidation bất đồng bộ.
+If the step "server reads revision=42" is not guaranteed, this model still has a vulnerability. For systems mandating immediate revocation, the write path, propagation, and version checks must be designed accordingly, rather than relying solely on asynchronous invalidation events.
 
-## 8. Cache dữ liệu và response: cùng nguyên tắc, cách áp dụng khác
+## 8. Data and response caches: same principle, different application
 
-### 8.1. Dữ liệu chung chỉ dùng sau khi kiểm tra quyền
+### 8.1. Shared data used only after permission check
 
-Repository có thể cache bản ghi `invoice` để tránh truy vấn database. Tuy nhiên controller phải kiểm tra quyền đọc **cho từng request** trước khi trả dữ liệu cho caller:
+A repository can cache an `invoice` record to avoid database queries. However, the controller must check read permission **for every request** before returning data to the caller:
 
 ```typescript
-// Mô hình khái niệm:
+// Conceptual model:
 const decision = await authorizeCurrentRequest(context);
 if (decision !== "ALLOW") throw new ForbiddenError();
 
@@ -323,82 +323,82 @@ const invoice = await invoiceCacheOrDb.getByScopedId(
 return projectFieldsAllowedFor(context, invoice);
 ```
 
-`projectFieldsAllowedFor` phải dùng policy phù hợp và không được lọc trên dữ liệu sai tenant. Nếu dữ liệu trả về phụ thuộc quyền field-level, **response cache** cần đưa tập field/permission context vào key hoặc tắt cache. Trong kiến trúc nhất quán, data cache chung và per-request authorization có thể kết hợp, nhưng dữ liệu cached vẫn phải chịu các kiểm tra đúng scope và freshness.
+`projectFieldsAllowedFor` must use the appropriate policy and must not filter over data from the wrong tenant. If returned data depends on field-level permissions, the **response cache** needs to include the field/permission context in the key or disable caching. In a consistent architecture, shared data caching and per-request authorization can be combined, provided cached data still undergoes proper scope and freshness checks.
 
-### 8.2. Response cache cá nhân hóa
+### 8.2. Personalized response cache
 
-Phản hồi của `GET /me` hoặc `GET /invoices?tenant=t-a` thường khác giữa user, tenant, filter, field projection và quyền hiện hành. Không dùng chung khóa dựa trên URL mà bỏ qua danh tính và ngữ cảnh.
+Responses of `GET /me` or `GET /invoices?tenant=t-a` typically differ across users, tenants, filters, field projections, and current permissions. Do not share a URL-based key while ignoring identity and context.
 
-Với API nhạy cảm, có thể đặt:
+For sensitive APIs, set:
 
 ```http
 Cache-Control: private, no-store
 ```
 
-Khi có CDN/reverse proxy hoặc shared cache, phải kiểm soát cấu hình cache của toàn bộ chuỗi. `Vary` có ích cho việc phân biệt một số header, nhưng **không thể tự bảo đảm an toàn** nếu policy phụ thuộc membership/ACL không hiện diện trong header; header `Authorization` cũng không tự thay thế phân quyền backend.
+When a CDN/reverse proxy or shared cache exists, cache configuration across the entire chain must be controlled. `Vary` is useful for distinguishing certain headers, but **cannot by itself guarantee safety** if policy depends on memberships/ACLs not present in headers; the `Authorization` header also does not replace backend authorization.
 
-### 8.3. Negative cache và lỗi 403/404
+### 8.3. Negative cache and 403/404 errors
 
-Cache `DENY` hoặc `404` cũng có thể gây lỗi:
+Caching `DENY` or `404` can also cause bugs:
 
-- Bob bị từ chối lúc 10:00, được cấp quyền lúc 10:01 nhưng cache `DENY` còn hiệu lực đến 10:10.
-- Một record bị che giấu trả `404` cho Alice; nếu 404 được cache theo resource ID chung, Bob là owner có thể nhận 404 sai.
-- API trả `403` khi record tồn tại nhưng `404` khi không tồn tại; response cache và metadata trở thành kênh dò sự tồn tại.
+- Bob is denied at 10:00 and granted permission at 10:01, but the cached `DENY` remains valid until 10:10.
+- A hidden record returns `404` to Alice; if 404 is cached by generic resource ID, Bob (the owner) may wrongly receive 404.
+- An API returns `403` when a record exists vs. `404` when it does not; response cache and metadata become an existence-probing channel.
 
-Nếu dùng negative caching, key phải tách chủ thể/tenant/context tương tự quyết định dương, TTL/invalidation phải phù hợp và phản hồi công khai phải tuân thủ chính sách không tiết lộ tài nguyên.
+If using negative caching, keys must isolate subject/tenant/context just like positive decisions, TTL/invalidation must be appropriate, and public responses must follow resource non-disclosure policies.
 
-## 9. Một số anti-pattern hay gặp
+## 9. Common anti-patterns
 
-| Anti-pattern | Vì sao sai | Cách sửa |
+| Anti-pattern | Why it is wrong | How to fix |
 | --- | --- | --- |
-| Key chỉ gồm `resourceId` | Chia sẻ quyết định giữa mọi subject/action | Bao gồm đúng subject, action, tenant, resource và context ảnh hưởng policy |
-| Key gồm `userId` nhưng bỏ qua issuer | ID có thể trùng giữa identity provider | Dùng principal gồm kind, issuer, id |
-| Key gồm role name nhưng bỏ qua phiên bản/membership | Role bị gỡ hoặc grant thay đổi vẫn cho cache hit | Dùng revision đáng tin và invalidation |
-| Key theo URL nhưng tenant lấy từ header tự khai | Có thể bị thay tenant giả hoặc tạo cache poisoning | Xác thực scope tenant rồi mới tạo key |
-| Key theo `serviceId`, bỏ qua effective user | Service dùng quyền rộng giúp caller vượt quyền | Ràng buộc cả actor, caller service, effective subject và delegation |
-| Chỉ key theo user, thiếu resource owner/ACL revision | Đổi owner mà decision vẫn ALLOW | Ràng buộc resource và thuộc tính authorization hiện hành |
-| Dùng `role=admin` làm bằng chứng | Role name không chứng minh scope/quyền đối tượng | Kiểm tra policy và nguồn grant hiện hành |
-| Cho cache hit bỏ qua xác thực token | Phiên bị thu hồi vẫn truy cập được | Xác thực/kiểm tra phiên trước cache lookup |
-| Cache decision của thao tác nhạy cảm lâu | Tạo khoảng trễ sau khi thu hồi quyền | Bypass hoặc TTL rất ngắn và invalidation có bảo đảm |
-| Dùng hash nhưng bỏ context trong payload | Hash không cứu được một key sai dữ liệu | Audit mapping input của policy và key builder |
+| Key contains only `resourceId` | Shares decisions across all subjects/actions | Include proper subject, action, tenant, resource, and policy-affecting context |
+| Key includes `userId` but omits issuer | IDs can collide across identity providers | Use principal comprising kind, issuer, id |
+| Key includes role name but omits version/membership | Removed role or changed grant still gives cache hit | Use trusted revisions and invalidation |
+| Key by URL while tenant taken from self-asserted header | Allows spoofing tenant or cache poisoning | Verify tenant scope before building key |
+| Key by `serviceId`, omitting effective user | Broadly privileged service helps caller escalate | Bind actor, caller service, effective subject, and delegation |
+| Key by user only, missing resource owner/ACL revision | Owner changes yet decision stays ALLOW | Bind resource and current authorization attributes |
+| Using `role=admin` as proof | Role name does not prove object scope/permissions | Check policy and current grant source |
+| Letting cache hit bypass token authentication | Revoked session can still access | Authenticate/verify session before cache lookup |
+| Long caching of sensitive operation decisions | Creates lag window after revocation | Bypass or very short TTL with guaranteed invalidation |
+| Hashing while omitting context in payload | Hashing cannot save a key built from wrong data | Audit mapping between policy inputs and key builder |
 
-## 10. Logging và vận hành cache phân quyền
+## 10. Logging and operating authorization cache
 
-Giám sát cache để phát hiện lỗi sau deploy, nhưng tránh biến log thành nơi lộ ID/secret. Nên có số liệu:
+Monitor caching to catch post-deployment bugs, while avoiding turning logs into a leak of IDs/secrets. Recommended metrics:
 
-- `authz_cache_hit`, `miss`, `bypass`, `invalidation` và `expired`, phân nhóm theo policy version hoặc service khi phù hợp.
-- Tỷ lệ `ALLOW` / `DENY` đã được phục vụ từ cache và tỷ lệ policy-evaluation fallback.
-- Độ trễ truyền revision, hàng đợi invalidation, cache entries cũ tồn tại và lỗi đồng bộ policy.
-- Các sự kiện thay đổi quyền như role removal, tenant membership change, resource ownership transfer, policy deployment.
+- `authz_cache_hit`, `miss`, `bypass`, `invalidation`, and `expired`, grouped by policy version or service where appropriate.
+- Ratio of `ALLOW` / `DENY` served from cache and policy-evaluation fallback rate.
+- Revision propagation lag, invalidation queue backlog, lingering stale cache entries, and policy sync errors.
+- Permission change events such as role removal, tenant membership change, resource ownership transfer, policy deployment.
 
-Audit cho thao tác nhạy cảm nên giữ được **actor, effective subject, action, resource reference, tenant, decision, policy version và nguồn quyết định (cache hay policy engine)**. “CACHE_HIT” là thông tin kỹ thuật, **không phải lý do để cho phép**. Không ghi raw access token, dữ liệu cá nhân thừa hoặc key chứa thông tin nhạy cảm; khi cần tương quan, dùng request ID, event ID và ID đã được kiểm soát truy cập.
+Auditing for sensitive operations should retain **actor, effective subject, action, resource reference, tenant, decision, policy version, and decision source (cache or policy engine)**. "CACHE_HIT" is technical metadata, **not a justification to allow**. Do not log raw access tokens, excess personal data, or keys containing sensitive info; use request ID, event ID, and access-controlled IDs for correlation.
 
-Nếu cache không sẵn sàng, hệ thống có thể đánh giá policy trực tiếp. Nếu **không thể đánh giá quyền một cách đáng tin cậy**, phải từ chối mặc định; không cho phép chỉ vì cache backend lỗi hoặc cho rằng user trước đó đã được ALLOW.
+If the cache is unavailable, the system can evaluate policies directly. If **permissions cannot be evaluated reliably**, deny by default; never allow simply because the cache backend failed or assume the user was previously ALLOWED.
 
-## 11. Ma trận kiểm thử cache key đầy đủ context
+## 11. Full-context cache key testing matrix
 
-Chuẩn bị Alice/Bob, tenant A/B, Invoice `INV-42` có ID trùng trong hai tenant, hai service `report-service`/`notification-service` và các role `billing-reader`/`billing-admin`.
+Set up Alice/Bob, tenants A/B, Invoice `INV-42` with colliding IDs in both tenants, two services `report-service`/`notification-service`, and roles `billing-reader`/`billing-admin`.
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Alice có quyền đọc `INV-42` tenant A; Bob không có quyền | Alice ALLOW không làm Bob ALLOW khi request cùng ID |
-| Alice đổi từ tenant A sang B (ID trùng) | Cache không trả quyết định hoặc dữ liệu tenant A cho tenant B |
-| Alice được `read` nhưng không có `export` | ALLOW của `read` không chuyển sang `export` |
-| Report Service có quyền gọi API; Notification Service không có | Quyết định của service đầu không dùng cho service sau |
-| Alice bị gỡ role `billing-reader` | Request sau thời điểm thu hồi theo SLA không dùng lại ALLOW cũ |
-| Alice bị thu hồi membership tenant | Decision của scope tenant cũ không được tái sử dụng |
-| Owner của `INV-42` đổi từ Alice sang Bob | Không dùng lại ACL/owner context cũ |
-| Deploy policy mới giới hạn giờ truy cập | Quyết định trước deploy không vượt hiệu lực policy mới |
-| Impersonation session của Carol hết hạn | Quyết định trong phiên cũ không hợp lệ cho request mới |
-| Token hết hạn nhưng entry cache còn | Request bị từ chối ở bước xác thực trước cache |
-| Field-level permission khác nhau giữa Alice và Bob | Response cache không trả các field ngoài quyền |
-| `404` cho đối tượng bị che giấu của Alice | Không biến thành `404` cho Bob có quyền, không tiết lộ tồn tại qua cache |
-| Có ABAC context động không biểu diễn an toàn trong key | Bypass cache và đánh giá trực tiếp |
-| Policy service timeout và cache không hợp lệ | DENY/fail closed; không lấy ALLOW stale |
-| Redis chia sẻ giữa staging và production | Namespace/env tách biệt, không đụng key của nhau |
-| Hai danh sách scope cùng giá trị nhưng khác thứ tự | Canonical key tương đương; không tạo kết quả khác |
+| Alice can read `INV-42` tenant A; Bob cannot | Alice's ALLOW does not make Bob ALLOW when requesting the same ID |
+| Alice switches from tenant A to B (colliding ID) | Cache does not return tenant A decision or data for tenant B |
+| Alice has `read` but not `export` | ALLOW for `read` does not carry over to `export` |
+| Report Service allowed to call API; Notification Service is not | Decision for first service is not used for second service |
+| Alice loses `billing-reader` role | Requests after revocation per SLA do not reuse old ALLOW |
+| Alice's tenant membership is revoked | Decisions for old tenant scope are not reused |
+| Owner of `INV-42` changes from Alice to Bob | Old ACL/owner context is not reused |
+| New policy deployed restricting access hours | Pre-deployment decisions do not override new policy |
+| Carol's impersonation session expires | Decisions from old session are invalid for new requests |
+| Token expired while cache entry still exists | Request rejected at pre-cache authentication step |
+| Field-level permissions differ between Alice and Bob | Response cache does not return unauthorized fields |
+| `404` for object hidden from Alice | Does not become `404` for authorized Bob, no existence leak via cache |
+| Dynamic ABAC context cannot be safely represented in key | Bypass cache and evaluate directly |
+| Policy service times out and cache is invalid | DENY/fail closed; do not take stale ALLOW |
+| Redis shared between staging and production | Separate namespaces/envs, keys never collide |
+| Two scope lists with same values in different order | Canonical keys are equivalent; do not produce different outcomes |
 
-### Pseudocode kiểm thử quyết định theo principal và revision
+### Principal- and revision-based decision test pseudocode
 
 ```typescript
 const invoice = { id: "INV-42", tenantId: "t-a" };
@@ -407,7 +407,7 @@ const alice = verifiedUser("alice", { tenantId: "t-a" });
 const bob = verifiedUser("bob", { tenantId: "t-a" });
 
 expect(await canRead(alice, invoice)).toBe(true);   // warm cache
-expect(await canRead(bob, invoice)).toBe(false);    // không dùng key Alice
+expect(await canRead(bob, invoice)).toBe(false);    // does not use Alice's key
 
 await revokeRole("alice", "billing-reader", "t-a");
 await awaitRevocationVisibleUnderSla();
@@ -415,29 +415,29 @@ await awaitRevocationVisibleUnderSla();
 expect(await canRead(alice, invoice)).toBe(false);
 expect(await canExport(alice, invoice)).toBe(false);
 
-// Dùng tenant và resource trùng tên ID để phát hiện collision.
+// Use colliding tenant and resource ID names to detect collision.
 const tenantBInvoice = { id: "INV-42", tenantId: "t-b" };
 expect(await canRead(alice, tenantBInvoice)).toBe(false);
 ```
 
-Đây là pseudocode: `awaitRevocationVisibleUnderSla` biểu thị cơ chế xác nhận revision/invalidation đã có hiệu lực trong test, không phải hàm thư viện mặc định. Trong hệ thống yêu cầu thu hồi ngay, kiểm thử phải xác nhận quyền mới có hiệu lực **ngay ở request tiếp theo** theo thiết kế của hệ thống, không chờ một sleep tùy ý.
+This is pseudocode: `awaitRevocationVisibleUnderSla` represents the mechanism verifying revision/invalidation took effect in tests, not a default library function. In systems requiring immediate revocation, tests must verify new permissions take effect **on the very next request** per system design, without waiting for an arbitrary sleep.
 
-## 12. Bài tập vận dụng
+## 12. Applied exercise
 
-Hệ thống SaaS có `Analytics Service` phục vụ dashboard doanh thu. Quyền xem báo cáo phụ thuộc tenant, dự án, role, nhãn phân loại dữ liệu và thời điểm truy cập. Hiện API dùng Redis với key:
+A SaaS system has an `Analytics Service` serving revenue dashboards. Report viewing permissions depend on tenant, project, role, data classification label, and access time. Currently the API uses Redis with the key:
 
 ```text
 dashboard-access:{userId}:{dashboardId}
 ```
 
-Mai thuộc tenant A có role `analyst`; Huy thuộc tenant B có user ID trùng do hai identity provider khác nhau. Mai vừa bị gỡ khỏi dự án `P-7`; dự án đó cũng chuyển sang nhãn `confidential`. Cache `ALLOW` trước đó còn TTL 15 phút.
+Mai belongs to tenant A with role `analyst`; Huy belongs to tenant B with a colliding user ID due to two different identity providers. Mai was just removed from project `P-7`; that project also changed to the `confidential` label. A prior cached `ALLOW` still has 15 minutes of TTL left.
 
-Hãy trả lời:
+Answer the following:
 
-1. Key hiện tại thiếu những thành phần nào liên quan đến subject, action, resource, tenant và context?
-2. Nếu thêm policy revision và membership revision, ai chịu trách nhiệm cập nhật chúng và server phải lấy chúng từ đâu?
-3. Khi nào nên **bypass** cache vì điều kiện ABAC động hoặc vì thao tác export nhạy cảm?
-4. Phân biệt thiết kế cho **decision cache** và **response cache** của dashboard có các trường dữ liệu khác nhau theo role.
-5. Viết ít nhất sáu test phát hiện cache leak giữa user/tenant, stale ALLOW sau role removal, ownership/classification change và token hết hạn.
+1. Which components related to subject, action, resource, tenant, and context is the current key missing?
+2. If adding policy revision and membership revision, who is responsible for updating them and where must the server fetch them from?
+3. When should the cache be **bypassed** due to dynamic ABAC conditions or sensitive export operations?
+4. Distinguish the design for a **decision cache** and a **response cache** for a dashboard with data fields varying by role.
+5. Write at least six tests detecting cache leaks between users/tenants, stale ALLOW after role removal, ownership/classification changes, and expired tokens.
 
-**Ghi nhớ:** Cache phân quyền an toàn phải phản ánh **đầy đủ đầu vào quyết định** hoặc có cơ chế tương đương được chứng minh, đặc biệt là **subject, action, resource, tenant, delegation và phiên bản quyền/policy hiện hành**. Key đúng cần đi cùng **xác thực trước cache, thời gian sống phù hợp, invalidation đáng tin cậy, kiểm tra quyền tại server và kiểm thử xuyên tenant/đối tượng**. Khi context không thể duy trì an toàn trong cache, hãy đánh giá chính sách trực tiếp.
+**Key takeaways:** A secure authorization cache must reflect **all decision inputs** or have a proven equivalent mechanism, especially **subject, action, resource, tenant, delegation, and current permission/policy versions**. Proper keys must be paired with **pre-cache authentication, appropriate lifetime, reliable invalidation, server-side permission checks, and cross-tenant/object testing**. When context cannot be safely maintained in cache, evaluate the policy directly.

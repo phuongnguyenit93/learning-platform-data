@@ -1,87 +1,87 @@
-# SaaS export: Xuất dữ liệu đám mây an toàn, tối thiểu và có thể kiểm chứng
+# SaaS Export: Safe, Minimal, and Verifiable Cloud Data Extraction
 
-Một doanh nghiệp sử dụng phần mềm SaaS để quản lý lịch hẹn và hỗ trợ khách hàng. Nhóm vận hành cần xuất báo cáo tỷ lệ hủy lịch hằng tháng, nhóm hỗ trợ đôi khi phải xuất một ticket cụ thể cho đối tác đã ký hợp đồng, còn nhóm tích hợp muốn đồng bộ dữ liệu sang một dịch vụ phân tích khác. Nút **Export** trong giao diện rất tiện: một thao tác có thể tạo CSV chứa hàng trăm nghìn email, số điện thoại, ghi chú hỗ trợ, mã khách hàng, nhãn phân loại và metadata nội bộ. File được tải về laptop, đồng bộ vào thư mục dùng chung, chuyển tiếp qua email hoặc đưa vào hệ thống khác. Sau đó, xóa file khỏi giao diện SaaS **không thu hồi được những bản đã tải**.
+An enterprise uses a SaaS platform to manage appointments and customer support. The operations team needs to export a monthly appointment cancellation rate report, the support team occasionally needs to export a specific ticket for a contracted partner, and the integration team wants to sync data to another analytics service. The **Export** button in the UI is very convenient: a single click can produce a CSV containing hundreds of thousands of emails, phone numbers, support notes, customer IDs, classification labels, and internal metadata. The file is downloaded to a laptop, synced to a shared folder, forwarded via email, or ingested into another system. Afterward, deleting the file from the SaaS UI **cannot recall copies already downloaded**.
 
-**SaaS export** là việc **trích xuất dữ liệu hoặc đối tượng dẫn xuất từ một ứng dụng/dịch vụ SaaS ra ngoài ranh giới quản lý thông thường của nó**, thông qua giao diện, API, bulk job, báo cáo định kỳ, integration connector, webhook, backup/migration hoặc chuyển dữ liệu tới bên nhận. Trong bảo vệ dữ liệu, không chỉ câu hỏi “export có thành công không?” mà còn là **ai được xuất, xuất cái gì, cho mục đích nào, đến đâu, dưới dạng nào, giữ bao lâu, ai quản bản sao và làm sao kiểm chứng việc hạn chế/xóa dữ liệu sau đó**.
+**SaaS export** is the **extraction of data or derived objects from a SaaS application/service beyond its routine management boundary**, via UI, API, bulk jobs, scheduled reports, integration connectors, webhooks, backups/migrations, or transfers to recipients. In data protection, the question is not just "did the export succeed?" but **who can export, what is exported, for what purpose, to where, in what form, how long it is kept, who governs copies, and how restriction/deletion is subsequently verified**.
 
-Bài thuộc chương **Cloud và SaaS** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module tập trung vào kiểm kê, phân loại, tối thiểu hóa dữ liệu, xác định mục đích và phạm vi chia sẻ, masking, retention, xóa, bảo vệ log, bản sao và dữ liệu thử nghiệm suốt vòng đời. Bởi vậy, SaaS export được xem là một **điểm chuyển giao trách nhiệm dữ liệu** chứ không chỉ là nút tải file. Không có SPECIAL_NOTE bổ sung cho bài.
+This lesson belongs to the **Cloud and SaaS** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module focuses on inventory, classification, data minimization, purpose and sharing scope definition, masking, retention, deletion, log protection, copies, and test data across the lifecycle. Accordingly, SaaS export is treated as a **data responsibility handoff point**, not merely a file download button. No additional SPECIAL_NOTE applies to this lesson.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **one-off/manual export, scheduled report, bulk API, incremental sync, webhook, data subject export, backup và SaaS-to-SaaS transfer**.
-- Xây **export purpose and scope contract** gồm nguồn, data classification, field allowlist, tenant/record scope, người nhận, thời hạn và cách xử lý.
-- Đặt kiểm soát **RBAC/ABAC, step-up authentication, service identity, OAuth scopes, approval, dual control và separation of duties** đúng mức rủi ro.
-- Áp dụng **server-side projection, masking, pseudonymization có kiểm soát, aggregation, row filters, rate/volume limits và data-loss-prevention**.
-- Bảo vệ **file export, object staging, signed URL, encryption, delivery và client download** mà không nhầm cấp quyền truy cập với xóa file.
-- Thiết kế export **bất đồng bộ, idempotent, consistent snapshot, pagination/cursor, retry, expiration và lifecycle state**.
-- Quản lý **recipient/vendor, subprocessors, cloud region, transfer register, retention, revocation, audit và deletion propagation**.
-- Đề xuất YAML policy, SQL allowlist, JSON manifest, Java/Spring Boot, pseudocode và Mermaid cho workflow export.
-- Xử lý **CSV formula injection, file metadata, PDF redaction, backup/versioning, stale authorization và multi-tenant leaks**.
-- Thực hành threat modeling, kiểm thử, runbook sự cố, KPI và checklist nghiệm thu.
+- Distinguish **one-off/manual exports, scheduled reports, bulk APIs, incremental syncs, webhooks, data subject exports, backups, and SaaS-to-SaaS transfers**.
+- Build an **export purpose and scope contract** specifying source, data classification, field allowlist, tenant/record scope, recipient, retention, and handling rules.
+- Place **RBAC/ABAC, step-up authentication, service identities, OAuth scopes, approvals, dual control, and separation of duties** appropriately for the risk level.
+- Apply **server-side projection, masking, controlled pseudonymization, aggregation, row filters, rate/volume limits, and data loss prevention**.
+- Protect **export files, object staging, signed URLs, encryption, delivery, and client downloads** without mistaking access revocation for file deletion.
+- Design **asynchronous, idempotent, consistent-snapshot exports with pagination/cursors, retries, expiration, and lifecycle states**.
+- Govern **recipients/vendors, subprocessors, cloud regions, transfer registers, retention, revocation, audits, and deletion propagation**.
+- Propose YAML policies, SQL allowlists, JSON manifests, Java/Spring Boot code, pseudocode, and Mermaid diagrams for export workflows.
+- Address **CSV formula injection, file metadata, PDF redaction, backups/versioning, stale authorization, and multi-tenant leaks**.
+- Practice threat modeling, testing, incident runbooks, KPIs, and acceptance checklists.
 
-> **Giới hạn:** Không có một thời gian lưu hoặc tiêu chuẩn mã hóa/chứng nhận duy nhất áp dụng cho tất cả SaaS exports. Nghĩa vụ pháp lý, hợp đồng, quyền của chủ thể dữ liệu, yêu cầu lưu giữ, vị trí xử lý và bảo vệ khi chuyển dữ liệu phải được xác định theo bối cảnh thực tế. Các ví dụ chính sách, mã và định danh là mô hình đào tạo, chưa phải cấu hình production.
+> **Limitations:** No single retention period or encryption/certification standard applies to all SaaS exports. Legal obligations, contracts, data subject rights, preservation holds, processing locations, and transfer safeguards must be determined in actual context. Policy examples, code, and identifiers are training models, not production configurations.
 
-## 1. Vì sao export là điểm rủi ro cao?
+## 1. Why Is Export a High-Risk Boundary?
 
-Dữ liệu trong SaaS thường nằm dưới tập kiểm soát tập trung: SSO, MFA, audit, permissions, retention, backup và network controls. Khi xuất dữ liệu:
+Data inside SaaS typically sits under centralized controls: SSO, MFA, audits, permissions, retention, backups, and network controls. When data is exported:
 
-- Một bản sao có thể tồn trên máy người dùng **không cùng quản trị**.
-- Export file có thể chứa nhiều trường hơn giao diện đang hiển thị.
-- Download link có thể bị chia sẻ hoặc lưu trong lịch sử truy cập.
-- Người nhận có thể tạo bản thứ cấp ở email, drive, BI, ETL, AI hoặc đối tác.
-- Dữ liệu có thể rời khỏi khu vực lưu trữ và môi trường đã đánh giá.
-- Quy tắc sửa/xóa ở nguồn không nhất thiết áp vào bản export.
-- File tạm/bulk jobs có thể nằm trong storage lâu hơn dự định.
-- CSV/PDF/JSON cũng có thể chứa metadata hoặc nội dung nhạy cảm ngoài bảng chính.
-- Log export có thể vô tình lưu **raw filters, filenames, tokens, PII**.
+- A copy may reside on user devices **outside the same governance**.
+- Export files may hold more fields than the UI displays.
+- Download links may be shared or saved in access histories.
+- Recipients may create secondary copies in email, drives, BI, ETL, AI, or partners.
+- Data may leave evaluated storage regions and environments.
+- Correction/deletion rules at the source do not automatically propagate to exported copies.
+- Temporary files/bulk jobs may sit in storage longer than intended.
+- CSV/PDF/JSON files can also carry sensitive metadata or embedded content beyond the main table.
+- Export logs may inadvertently capture **raw filters, filenames, tokens, or PII**.
 
-**Nút Export được cấp quyền không đồng nghĩa mọi nội dung nó có thể xuất đều đã được phê duyệt.** Phải kiểm soát cấp người dùng, mục đích, từng trường, từng dòng, nơi nhận và vòng đời.
+**An authorized Export button does not imply everything it can extract is approved.** Controls must cover user level, purpose, individual fields, individual rows, destination, and lifecycle.
 
-### 1.1. Câu hỏi cần trả lời trước khi xây chức năng
+### 1.1. Questions to Answer Before Building Export Features
 
-1. **Use case nào** cần dữ liệu rời SaaS? Có alternative aggregate, API lookup hoặc view-only?
-2. **Ai gửi yêu cầu** và họ được phép truy cập những record/fields nào?
-3. **Bản xuất có chứa data classes** nào: public, internal, confidential, personal, secret?
-4. **Mục đích/recipient** có phù hợp với policy và hợp đồng không?
-5. **Dung lượng và phạm vi** có giới hạn không, hay một tài khoản có thể dump mọi tenant?
-6. **Export thực thi ở đâu** và có bản sao tạm nào?
-7. **Người nhận giữ và sử dụng thế nào**? Có downstream/vendor/subprocessor?
-8. **Kiểm tra, từ chối, lưu bằng chứng và xóa** sau khi purpose kết thúc như thế nào?
+1. **Which use case** requires data to leave SaaS? Is there an aggregate view, API lookup, or view-only alternative?
+2. **Who submits the request**, and which records/fields are they authorized to access?
+3. **Which data classes** does the export contain: public, internal, confidential, personal, secret?
+4. Do **purpose and recipient** align with policies and contracts?
+5. Are **volume and scope** bounded, or can one account dump every tenant?
+6. **Where does export execute**, and what temporary copies are created?
+7. **How do recipients store and use it**? Are there downstream/vendor/subprocessor parties?
+8. **How is scope checked, denied, evidenced, and deleted** once the purpose ends?
 
-### 1.2. Phân biệt export với quyền xem
+### 1.2. Distinguishing Export Rights from View Rights
 
-Một nhân viên được xem ticket trên SaaS không có nghĩa họ được quyền tải xuống **tất cả tickets ở dạng CSV**. Quyền đọc một record trong UI khác quyền bulk-read, export sensitive fields, chia sẻ với domain khác hoặc sao chép để training mô hình.
+An employee authorized to view tickets in SaaS is not automatically authorized to download **all tickets as CSV**. Reading one record in a UI differs from bulk reading, exporting sensitive fields, sharing with external domains, or copying data for model training.
 
-## 2. Các hình thức SaaS export
+## 2. Forms of SaaS Export
 
-| Hình thức | Ví dụ | Rủi ro riêng |
+| Form | Example | Distinct Risks |
 |---|---|---|
-| **Manual UI export** | Tải CSV từ dashboard | Người dùng chọn phạm vi rộng, gửi file ngoài hệ |
-| **Scheduled export** | Báo cáo mỗi đêm | Credentials lâu dài, job còn chạy khi permission đổi |
-| **REST/GraphQL API export** | Tải nhiều pages qua token | Over-fetching, scopes, pagination và rate |
-| **Bulk asynchronous job** | Xuất dataset lớn thành file | Staging, download URL, timeout, orphan objects |
-| **Incremental sync** | Chỉ lấy records đổi từ cursor | Replay, deletes/tombstones, schema drift |
-| **Webhook/event stream** | SaaS đẩy events sang consumer | Payload thừa, retries, DLQ và vendor copies |
-| **BI/warehouse connector** | Đồng bộ tables sang DWH | Warehouse staging/raw snapshots, field creep |
-| **Report PDF/Spreadsheet** | Tệp gửi lãnh đạo | Hidden sheets, formulas, metadata và forward |
-| **Attachment/package export** | Tickets + files + images | PII trong PDF/OCR, archive path và file count |
-| **Data subject access/portability** | Dữ liệu trong phạm vi yêu cầu hợp lệ | Identity verification, người nhận, phạm vi quyền |
-| **Migration/termination export** | Rời SaaS để chuyển nhà cung cấp | Toàn bộ asset/copies, reconciliation và decommission |
-| **Backup-like export** | Snapshot do tenant tự tải | Không thay backup policy hoặc restore testing |
+| **Manual UI export** | Download CSV from dashboard | User selects overly broad scope, sends file outside system |
+| **Scheduled export** | Nightly report | Long-lived credentials, job keeps running after permissions change |
+| **REST/GraphQL API export** | Fetch multiple pages via token | Over-fetching, broad scopes, pagination, and rate limits |
+| **Bulk asynchronous job** | Export large dataset to file | Staging, download URLs, timeouts, orphan objects |
+| **Incremental sync** | Pull only records changed since cursor | Replay, deletes/tombstones, schema drift |
+| **Webhook/event stream** | SaaS pushes events to consumer | Excess payload fields, retries, DLQs, and vendor copies |
+| **BI/warehouse connector** | Sync tables to DWH | Warehouse staging/raw snapshots, field creep |
+| **Report PDF/Spreadsheet** | File sent to leadership | Hidden sheets, formulas, metadata, and forwarding |
+| **Attachment/package export** | Tickets + files + images | PII in PDF/OCR, archive paths, and file counts |
+| **Data subject access/portability** | Data within valid request scope | Identity verification, recipient, scope of rights |
+| **Migration/termination export** | Leaving SaaS to switch vendor | Full assets/copies, reconciliation, and decommissioning |
+| **Backup-like export** | Tenant self-downloaded snapshot | Does not replace backup policy or restore testing |
 
-### 2.1. Cùng định dạng nhưng khác mục đích
+### 2.1. Same Format, Different Purpose
 
-CSV chứa tổng số lịch theo tháng và CSV chứa email từng khách hàng **không thể có cùng policy** chỉ vì đều là .csv. Classification dựa trên nội dung, độ hạt, khả năng liên kết và recipient.
+A CSV containing monthly appointment totals and a CSV containing individual customer emails **cannot share the same policy** merely because both are `.csv`. Classification depends on content, granularity, linkability, and recipient.
 
-### 2.2. Export không đồng nhất với data portability
+### 2.2. Export Is Not Identical to Data Portability
 
-Một yêu cầu cung cấp dữ liệu của chủ thể theo quyền hợp lệ khác với nhân viên quản trị xuất dữ liệu để chuyển vendor. Phạm vi, yêu cầu xác thực, căn cứ, exception, format và thời hạn có thể khác nhau tùy luật/hợp đồng. Không dùng một endpoint “export all” cho mọi luồng mà thiếu policy riêng.
+A data subject's request for data under valid rights differs from an admin exporting data for vendor migration. Scope, verification requirements, legal basis, exceptions, formats, and deadlines can differ by law and contract. Never use a single "export all" endpoint for every workflow without dedicated policies.
 
-### 2.3. Export có thể bắt đầu khi “đã kết nối app”
+### 2.3. Export Can Begin Simply by "Connecting an App"
 
-Một OAuth connector đọc và đồng bộ dữ liệu định kỳ là **dòng export liên tục**, dù user không nhấn Download. Cần inventory cả token, scopes, scheduled jobs, webhook và data sink.
+An OAuth connector periodically reading and syncing data is a **continuous export stream**, even if no user clicks Download. You must inventory tokens, scopes, scheduled jobs, webhooks, and data sinks.
 
-## 3. Mô hình trust boundary cho SaaS export
+## 3. Trust Boundary Model for SaaS Export
 
 ~~~mermaid
 flowchart TD
@@ -89,8 +89,8 @@ flowchart TD
     C["Purpose, classification, consent/authority registry"] --> B
     D["Tenant/record/field permissions"] --> B
     B --> E{"Approved scope?"}
-    E -- "Không/không rõ" --> F["DENY / REVIEW"]
-    E -- "Có" --> G["Minimal field/row projection"]
+    E -- "No / unclear" --> F["DENY / REVIEW"]
+    E -- "Yes" --> G["Minimal field/row projection"]
     G --> H["Scoped export job + manifest"]
     H --> I["Encrypted temporary artifact"]
     I --> J["Authorized delivery channel"]
@@ -105,232 +105,232 @@ flowchart TD
     P --> L
 ~~~
 
-Có ít nhất bốn ranh giới cần kiểm tra:
+At least four boundaries require verification:
 
-1. **Nguồn SaaS → export service**: trường/dòng có thật sự được phép đọc?
-2. **Export service → staging artifact**: file tạm có bị tạo ngoài policy?
-3. **Artifact → người nhận**: đúng danh tính, đường truyền và địa điểm?
-4. **Người nhận → các bản sao kế tiếp**: retention, sharing, deletion, audit và trách nhiệm?
+1. **SaaS source -> export service:** are these fields and rows truly authorized for reading?
+2. **Export service -> staging artifact:** could temporary files be created outside policy?
+3. **Artifact -> recipient:** right identity, transport channel, and location?
+4. **Recipient -> subsequent copies:** retention, sharing, deletion, audits, and accountability?
 
-### 3.1. Export request không được trở thành quyền mới
+### 3.1. An Export Request Must Never Become a New Permission
 
-Client có thể gửi **includeAllFields=true**, **tenantId=other** hoặc **destinationUrl=attacker**. Đây là dữ liệu không đáng tin, không thể override server-side policy và verified identity.
+A client might send `includeAllFields=true`, `tenantId=other`, or `destinationUrl=attacker`. That is untrusted input and must never override server-side policy and verified identity.
 
-### 3.2. Không coi export là một phương thức GET bình thường
+### 3.2. Do Not Treat Export as a Routine GET Request
 
-Bulk export có thể truy cập nhiều records và nhiều data categories trong một thời điểm. Cần quyết định **export-specific permission**, volume constraints, approval và monitoring, không dựa duy nhất vào quyền GET một tài nguyên.
+A bulk export can touch many records and data categories at once. Require an **export-specific permission**, volume constraints, approval, and monitoring rather than relying solely on single-resource `GET` rights.
 
-## 4. Export contract: mục đích và phạm vi được phê duyệt
+## 4. Export Contract: Approved Purpose and Scope
 
-Một contract nên có:
+A contract should include:
 
-| Metadata | Ý nghĩa |
+| Metadata | Meaning |
 |---|---|
-| **export_use_case_ref** | Mục đích và action hợp lệ |
-| **source_asset_ref/version** | Nguồn và schema version |
-| **requester/workload_ref** | Chủ thể gửi yêu cầu được xác thực |
-| **tenant/record scope** | Những dòng được phép |
-| **field allowlist** | Những trường được phép xuất |
-| **classification/data categories** | Mức nhạy cảm và yêu cầu bảo vệ |
-| **transformation/masking** | Cách giảm dữ liệu trước xuất |
-| **recipient/destination_ref** | Ai/đích nào sẽ nhận |
+| **export_use_case_ref** | Valid purpose and action |
+| **source_asset_ref/version** | Source and schema version |
+| **requester/workload_ref** | Authenticated requesting principal |
+| **tenant/record scope** | Permitted rows |
+| **field allowlist** | Fields permitted for export |
+| **classification/data categories** | Sensitivity level and protection requirements |
+| **transformation/masking** | How data is reduced prior to export |
+| **recipient/destination_ref** | Who/which destination receives it |
 | **delivery method** | Download, API push, signed URL, encrypted transfer |
-| **policy/approval version** | Quyết định và người có thẩm quyền |
-| **retention/expiry ref** | Thời hạn của file tạm và bản nhận |
-| **downstream sharing rule** | Giới hạn chia sẻ lại/subprocessor |
-| **deletion/correction workflow** | Cách xử lý bản sao khi source đổi |
-| **evidence/verification method** | Kiểm chứng phạm vi và kết quả |
-| **exception/escalation owner** | Ai xử lý khi không thể đáp ứng |
+| **policy/approval version** | Decision and authorized approver |
+| **retention/expiry ref** | Lifetime of temporary files and delivered copies |
+| **downstream sharing rule** | Limits on re-sharing/subprocessors |
+| **deletion/correction workflow** | How copies are handled when the source changes |
+| **evidence/verification method** | How scope and outcomes are verified |
+| **exception/escalation owner** | Who handles unmet conditions |
 
-### 4.1. Ví dụ contract cho báo cáo hủy lịch
+### 4.1. Example Contract for a Cancellation Report
 
-**Được xem xét xuất:** tháng báo cáo, trạng thái hủy, số lượng theo cơ sở ở mức nhóm đủ lớn và phạm vi quản trị của requester.
+**Eligible for export review:** reporting month, cancellation status, counts per facility at sufficiently large group sizes, within the requester's administrative scope.
 
-**Không mặc định được xuất:** email, số điện thoại, ghi chú hỗ trợ, địa chỉ, URL có token, customer ID hoặc raw ticket content.
+**Excluded by default:** email, phone number, support notes, addresses, URLs containing tokens, customer IDs, or raw ticket contents.
 
-### 4.2. Contract phải ràng buộc phiên bản
+### 4.2. Contracts Must Bind to Versions
 
-Nếu một trường **secondary_email** được thêm vào schema nguồn, export contract v2 không nên tự xuất thêm field đó. Nếu dùng **SELECT *** hoặc serializer full DTO, data drift có thể vượt policy mà không ai sửa code export.
+If a **secondary_email** field is added to the source schema, export contract v2 must not automatically export it. Using `SELECT *` or serializing a full DTO allows data drift to bypass policy without anyone changing export code.
 
-### 4.3. Recipient là một phần của scope
+### 4.3. Recipient Is Part of Scope
 
-Một cùng dataset có thể được phép cho hệ BI nội bộ nhưng không được chia sẻ với nhà cung cấp marketing. Không đánh giá “export được cho phép” tách khỏi **đích đến và mục đích bên nhận**.
+The same dataset may be permitted for an internal BI system while prohibited from sharing with a marketing vendor. Never evaluate "is export allowed" apart from the **destination and recipient's purpose**.
 
-## 5. Phân loại dữ liệu trong file SaaS export
+## 5. Classifying Data Inside SaaS Export Files
 
-| Dữ liệu | Mức rủi ro | Kiểm soát điển hình |
+| Data | Risk Level | Typical Controls |
 |---|---|---|
-| Public aggregate không nhạy cảm | Thấp theo đánh giá | Không tự cần export approval mạnh |
-| Internal operational metrics | Theo tổ chức | Restrict to approved teams/recipients |
+| Non-sensitive public aggregates | Low per assessment | May not need heavy export approval |
+| Internal operational metrics | Organizational | Restrict to approved teams/recipients |
 | Customer contact email/phone | Personal/linkable | Field minimization, export-specific permission |
-| Payment/financial records | Nhạy cảm theo nội dung/điều kiện | Purpose, approval, encryption, retention |
-| Authentication tokens/secrets | Rất nhạy cảm | Không export vào report; rotate nếu lộ |
-| Free-text support tickets | Có PII ẩn/secret | Content review, redaction, controlled recipients |
-| Attachments/PDF/images | Có thể rất nhạy cảm | Scan/classify, previews, metadata checks |
-| Pseudonymous/stable IDs | Linkable | Không gọi anonymous nếu có thể tái liên kết |
-| Geo/time metadata chi tiết | Quasi-identifiers | Generalization, necessity review |
-| AI embeddings/derived labels | Tùy khả năng suy luận/liên kết | Derived classification, scope và deletion |
-| Audit logs | Có access/user/activity refs | Metadata minimization, quyền đặc biệt |
-| Backup-like full dump | Chứa nhiều data classes | Strong authorization, managed transfer and lifecycle |
+| Payment/financial records | Sensitive per content/context | Purpose, approval, encryption, retention |
+| Authentication tokens/secrets | Highly sensitive | Never export into reports; rotate if exposed |
+| Free-text support tickets | Hidden PII/secrets | Content review, redaction, controlled recipients |
+| Attachments/PDFs/images | Potentially highly sensitive | Scan/classify, previews, metadata checks |
+| Pseudonymous/stable IDs | Linkable | Do not call anonymous if re-linkable |
+| Granular geo/time metadata | Quasi-identifiers | Generalization, necessity review |
+| AI embeddings/derived labels | Depends on inference/linkability | Derived classification, scope, and deletion |
+| Audit logs | Contains access/user/activity refs | Metadata minimization, restricted privileges |
+| Backup-like full dump | Spans many data classes | Strong authorization, managed transfer and lifecycle |
 
-### 5.1. Một file hỗn hợp áp tiêu chí nghiêm theo phần nhạy cảm
+### 5.1. Mixed Files Inherit the Strictest Sensitivity Tier
 
-Nếu một ZIP chứa báo cáo public và một CSV SECRET, không thể xử lý ZIP như PUBLIC. Cần phân loại nội dung file lồng nhau, manifest, file-type checks và khả năng phần tử bên trong khó quét.
+If a ZIP contains a public report alongside a SECRET CSV, you cannot treat the ZIP as PUBLIC. Inspect nested contents, manifests, file types, and account for parts that resist scanning.
 
-### 5.2. Export file name và metadata cũng có thể chứa PII
+### 5.2. Export Filenames and Metadata Can Also Leak PII
 
-Các tên như **customer_email_john_....csv**, PDF properties, spreadsheet hidden sheets, CSV comments, embedded image EXIF hoặc ZIP entry names có thể tiết lộ dữ liệu. Nên dùng tên file do server sinh, metadata tối thiểu và scrub/validation theo format.
+Names like `customer_email_john_....csv`, PDF properties, hidden spreadsheet tabs, CSV comments, embedded image EXIF, or ZIP entry names can expose data. Use server-generated opaque filenames, minimal metadata, and format-aware scrubbing/validation.
 
-### 5.3. Masking trong UI không đủ
+### 5.3. UI Masking Is Not Enough
 
-Giao diện có thể hiển thị **a***@domain.example** nhưng endpoint export dùng raw database field. Phải áp dụng transformation/masking ở **data access/export projection boundary**, có test độc lập với UI.
+A UI may display `a***@domain.example` while the export endpoint pulls raw database columns. Apply transformations/masking at the **data access/export projection boundary**, tested independently of the UI.
 
-## 6. Quyền xuất dữ liệu: RBAC, ABAC và separation of duties
+## 6. Export Permissions: RBAC, ABAC, and Separation of Duties
 
-Một chính sách tốt tách:
+A sound policy separates:
 
-- **record:view**: xem một dữ liệu trong UI.
-- **report:export_aggregate**: xuất report tổng hợp.
-- **customer:export_contact_scoped**: xuất contact theo verified purpose.
-- **bulk:export_sensitive**: export dữ liệu có mức rủi ro cao.
-- **export:approve**: duyệt đề nghị theo scope.
-- **export:execute**: chạy job được duyệt.
-- **export:download**: đọc kết quả đúng requester/recipient.
-- **export:revoke**: vô hiệu delivery access khi được phép.
-- **export:audit_view**: xem metadata/audit theo quyền.
-- **export:cleanup**: dọn temp artifacts đúng manifest.
+- **record:view**: view a record in the UI.
+- **report:export_aggregate**: export aggregate reports.
+- **customer:export_contact_scoped**: export contacts for a verified purpose.
+- **bulk:export_sensitive**: export high-risk datasets.
+- **export:approve**: approve scoped requests.
+- **export:execute**: run an approved job.
+- **export:download**: read results as the authorized requester/recipient.
+- **export:revoke**: disable delivery access when authorized.
+- **export:audit_view**: view metadata/audits per role.
+- **export:cleanup**: clean up temp artifacts per manifest.
 
-### 6.1. RBAC là điều kiện cần, chưa đủ
+### 6.1. RBAC Is Necessary, Not Sufficient
 
-Một role “Support Admin” có thể chỉ được xem ticket trong đơn vị A. Phải kiểm tra cả **tenant, region, record ownership, case assignment, data class, requested fields, recipient, purpose, policy version và approval**. Đây là ABAC/record-level scope (hoặc cơ chế tương đương).
+A "Support Admin" role might only cover tickets in organizational unit A. You must also check **tenant, region, record ownership, case assignment, data class, requested fields, recipient, purpose, policy version, and approval**. That requires ABAC/record-level scope (or equivalent).
 
-### 6.2. Step-up và approval theo rủi ro
+### 6.2. Risk-Based Step-Up and Approval
 
-Một export aggregate nhỏ có thể không cần cùng quy trình với full tenant dump. Với export nhạy cảm, có thể yêu cầu step-up MFA, just-in-time elevation, người duyệt độc lập, lý do nghiệp vụ, expiry, watermark và recipient confirmation tùy risk.
+A small aggregate export does not need the same ceremony as a full tenant dump. Sensitive exports may require step-up MFA, just-in-time elevation, independent approvers, business justification, expiry, watermarks, and recipient confirmation depending on risk.
 
-**Hai người duyệt** không thay kiểm tra các field và nơi nhận; approval vẫn phải ràng buộc manifest cụ thể.
+**Two approvers** do not replace validating fields and destinations; approvals must bind to a concrete manifest.
 
-### 6.3. Không gộp approver và executor vô điều kiện
+### 6.3. Do Not Unconditionally Merge Approver and Executor
 
-Người có thể phê duyệt scope không nhất thiết phải có quyền đọc raw data hoặc tạo signed download URL tùy ý. Trusted executor chỉ thực hiện request đã duyệt; auditor kiểm tra bằng chứng chứ không tự sửa status.
+Someone authorized to approve scope need not have raw data read rights or unrestricted power to mint signed download URLs. Trusted executors only process approved requests; auditors verify evidence without altering job status.
 
-### 6.4. Revocation và trạng thái job
+### 6.4. Revocation and Job State
 
-Nếu user bị vô hiệu tài khoản hoặc thu hồi quyền sau khi enqueue, worker phải **recheck current authorization/approval** trước khi tạo file và trước delivery. Một export đã tải về không thể bị thu hồi chỉ bằng cách hủy tài khoản; cần recipient-copy handling riêng.
+If a user account is disabled or permissions are revoked after enqueueing, the worker must **recheck current authorization/approval** before generating the file and before delivery. An already-downloaded export cannot be recalled solely by disabling an account; recipient-copy handling is separate.
 
-## 7. OAuth, API token và SaaS connectors
+## 7. OAuth, API Tokens, and SaaS Connectors
 
-Các integrations có thể dùng API keys, OAuth tokens hoặc workload identities để đọc SaaS data. Rủi ro thường gặp:
+Integrations may use API keys, OAuth tokens, or workload identities to read SaaS data. Common risks include:
 
-- Cấp **read-all** khi chỉ cần report aggregate.
-- Token long-lived hoặc refresh token không được kiểm soát.
-- Consumer có quyền nhiều tenants không có filtering.
-- Token bị nhúng trong client-side URL, log hay export filename.
-- Ứng dụng bị revoke trong UI nhưng job vẫn dùng cached credential.
-- Connector sync raw fields mới được thêm bởi SaaS vendor.
-- Một integration được tái sử dụng cho mục đích chưa duyệt.
+- Granting **read-all** when only aggregate reports are needed.
+- Long-lived tokens or unmanaged refresh tokens.
+- Multi-tenant consumers lacking tenant filtering.
+- Tokens embedded in client-side URLs, logs, or export filenames.
+- App revoked in UI while background jobs keep using cached credentials.
+- Connectors syncing new raw fields added by the SaaS vendor.
+- Reusing an approved integration for an unapproved purpose.
 
-### 7.1. Scope OAuth không luôn tương đương field-level access
+### 7.1. OAuth Scopes Do Not Equal Field-Level Access
 
-Một scope kiểu **read:customers** có thể quá rộng nếu app chỉ cần count theo trạng thái. Cần áp dụng **contractual filtering, data projection, service-side policy và không lưu raw response** ngoài purpose. Không dựa duy nhất vào tên OAuth scope để bảo đảm minimization.
+A `read:customers` scope may be far too broad if an app only needs status counts. Enforce **contractual filtering, data projection, service-side policy, and no raw response storage** outside purpose. Never rely on OAuth scope names alone for minimization.
 
-### 7.2. Token handling
+### 7.2. Token Handling
 
-- Lưu secrets ở secret manager/identity system thích hợp.
-- Không đưa token vào CSV, webhook payload, logs hoặc query params.
-- Rotation/revocation theo policy.
-- Giới hạn network egress và recipient endpoints.
-- Dùng workload identity khi môi trường hỗ trợ phù hợp.
-- Audit token grant/scope changes mà không lưu secret plaintext.
-- Khi incident, phân biệt **credential misuse** với export request hợp lệ.
+- Store secrets in a suitable secret manager/identity system.
+- Keep tokens out of CSVs, webhook payloads, logs, and query parameters.
+- Rotate and revoke per policy.
+- Restrict network egress and recipient endpoints.
+- Use workload identities where supported.
+- Audit token grants and scope changes without logging plaintext secrets.
+- During incidents, separate **credential misuse** from legitimate export requests.
 
-### 7.3. Connector change triggers
+### 7.3. Connector Change Triggers
 
-Khi SaaS nhà cung cấp cập nhật schema, permission model, API pagination, OAuth scopes hoặc giới hạn dữ liệu, phải review lại **export payload và data sharing impact**.
+Whenever a SaaS vendor updates schemas, permission models, API pagination, OAuth scopes, or data limits, re-review **export payloads and data-sharing impact**.
 
-## 8. Multi-tenant: export phải đóng theo record/tenant scope
+## 8. Multi-Tenancy: Exports Must Enforce Record and Tenant Scope
 
-Một request export có thể chứa filters từ client, nhưng **verified tenant scope** phải đến từ authenticated principal và server-side authorization. Với người dùng quản nhiều tenants, cần danh sách tenant được duyệt và boundaries theo hợp đồng.
+An export request may pass client filters, but **verified tenant scope** must come from the authenticated principal and server-side authorization. Users managing multiple tenants need an explicit approved tenant list and contractual boundaries.
 
-### 8.1. Các lỗi phổ biến
+### 8.1. Common Mistakes
 
-- Controller kiểm tra login nhưng SQL query thiếu **tenant_id**.
-- Role admin của tenant A được áp cho tenant B.
-- Download URL chỉ dùng export job ID tuần tự, không kiểm tra owner.
-- Cache của export được dùng lại giữa các tenants.
-- Filter dựa vào **tenantId** client tự khai.
-- Kết quả join bảng customers và tickets thiếu điều kiện cùng tenant.
-- Bulk pagination đưa records mới ngoài approved cohort vào snapshot.
-- Filename hoặc manifest lộ ID/metadata tenant khác.
+- Controller verifies login, but SQL query omits `tenant_id`.
+- Admin role for tenant A applied to tenant B.
+- Download URL uses sequential export job IDs without an owner check.
+- Export caches reused across tenants.
+- Filters trust client-supplied `tenantId`.
+- Joins between customers and tickets omit matching tenant predicates.
+- Bulk pagination pulls new records outside the approved cohort into the snapshot.
+- Filenames or manifests expose other tenants' IDs or metadata.
 
-### 8.2. Chống IDOR trong download endpoint
+### 8.2. Preventing IDOR in Download Endpoints
 
-Một người dùng thay **jobId** trên URL không được xem/download export của người khác. Endpoint cần kiểm tra **job owner/approved recipient, tenant scope, expiry, status, current authorization** và artifact reference, không chỉ kiểm tra biết một opaque ID.
+Swapping a `jobId` in a URL must never let a user view or download another party's export. The endpoint must verify **job owner/approved recipient, tenant scope, expiry, status, current authorization**, and artifact reference—not merely knowledge of an opaque ID.
 
-### 8.3. Dòng nào cũng có quyền, không chỉ query đầu
+### 8.3. Authorize Every Row, Not Just the Initial Query
 
-Export jobs chạy lâu có thể duyệt hàng triệu records. Nên có policy enforcement ở query/data access layer, snapshot/cursor có scope rõ, và re-evaluation khi permission/approval mất hiệu lực. Một job có quyền ở thời điểm enqueue không tự có quyền đến khi deliver nếu policy đã thay.
+Long-running export jobs may scan millions of records. Enforce policy at the query/data-access layer with scoped snapshots/cursors and re-evaluation when permissions or approvals expire. A job authorized at enqueue time does not retain authority until delivery if policy changed.
 
-## 9. Data minimization: giảm trước khi tạo export file
+## 9. Data Minimization: Reduce Before Creating the Export File
 
-Mục tiêu thường theo thứ tự:
+Goals generally follow this priority order:
 
-1. **Không export** nếu view/API aggregate đáp ứng mục đích.
-2. Chỉ export **các field cần** từ nguồn bằng allowlist.
-3. Chỉ export **những records/tenants** được phép.
-4. Giảm độ chi tiết với bucket/aggregation/true redaction khi phù hợp.
-5. Chỉ tạo file tạm trong managed zone, với retention/TTL.
-6. Bảo vệ file và delivery theo classification.
-7. Dọn temporary copies và quản lý recipients/outbound copies.
+1. **Do not export** if a view or aggregate API meets the purpose.
+2. Export **only required fields** from the source via allowlists.
+3. Export **only authorized records/tenants**.
+4. Reduce granularity via bucketing, aggregation, or true redaction when suitable.
+5. Create temporary files only in managed zones with retention/TTL.
+6. Protect files and delivery channels according to classification.
+7. Clean up temporary copies and govern recipients/outbound copies.
 
-### 9.1. Sai lầm “xuất đầy đủ rồi xóa cột”
+### 9.1. The "Export Everything, Then Drop Columns" Trap
 
-Nếu hệ thống SELECT * vào object storage rồi xóa email trước khi gửi, raw file đã nằm trong staging và có thể đã được backup, log hoặc scanner copy. **Projection phải diễn ra càng gần source và trước materialization càng tốt**.
+If a system runs `SELECT *` into object storage and strips emails right before delivery, the raw file already landed in staging—potentially captured by backups, logs, or scanner copies. **Projection must occur as close to the source and as early before materialization as possible**.
 
-### 9.2. Masking, tokenization và pseudonymization
+### 9.2. Masking, Tokenization, and Pseudonymization
 
-- Masking hiển thị có thể giảm mức lộ ở report nhưng **không đồng nghĩa anonymous**.
-- Tokenization có mapping có thể tái liên kết, cần key/vault access.
-- Hash email không salt/key có thể bị dictionary attack.
-- Một file vẫn có thể lộ identity qua tổ hợp fields/time/location dù bỏ tên.
-- Aggregation và small groups cần đánh giá inference/differencing.
+- Display masking reduces visibility in reports, **not anonymity**.
+- Reversible tokenization relies on mappings and requires key/vault protection.
+- Unsalted/unkeyed email hashes are vulnerable to dictionary attacks.
+- Files can still identify individuals through field/time/location combinations even without names.
+- Aggregates and small groups require inference/differencing assessments.
 
-### 9.3. Data quality và completeness
+### 9.3. Data Quality and Completeness
 
-Không giảm dữ liệu tới mức report mất ý nghĩa, sai nghĩa vụ hoặc migration không còn khả năng phục hồi cần thiết. Tối thiểu hóa phải dựa trên **approved purpose và downstream use**, không cắt cột tùy ý rồi coi mọi sai lệch là chấp nhận được.
+Do not strip data to the point where reports become meaningless, compliance duties fail, or migrations lose recoverability. Minimization follows **approved purpose and downstream use**, not arbitrary column deletion.
 
-## 10. Format và content safety: CSV, Excel, JSON, PDF, archive
+## 10. Format and Content Safety: CSV, Excel, JSON, PDF, Archives
 
-| Format | Dễ dùng cho | Rủi ro cần xét |
+| Format | Common Use | Risks to Assess |
 |---|---|---|
-| CSV/TSV | Report/bulk import | Formula injection, encoding, separators, raw fields |
-| XLSX | Report cho người dùng | Hidden sheets, formulas/macros/metadata, cell types |
-| JSON/NDJSON | API/data pipelines | Nested over-sharing, schema drift, big payload |
-| Parquet/columnar | BI/analytics | Full raw columns trong staging, metadata |
-| PDF | Báo cáo chia sẻ | Text layer, annotations, embedded files, redaction |
-| ZIP/TAR | Bundle nhiều file | Hidden sensitive entries, path, archive bombs |
-| Object snapshot/dump | Backup/migration | Toàn bộ sensitive scope, credentials, object versions |
-| Images | Attachments/report | EXIF, OCR content, thumbnails, previews |
+| CSV/TSV | Reports/bulk imports | Formula injection, encoding, delimiters, raw fields |
+| XLSX | User reports | Hidden sheets, formulas/macros/metadata, cell types |
+| JSON/NDJSON | APIs/data pipelines | Nested over-sharing, schema drift, large payloads |
+| Parquet/columnar | BI/analytics | Full raw columns in staging, metadata |
+| PDF | Shared reports | Text layers, annotations, embedded files, redaction |
+| ZIP/TAR | Multi-file bundles | Hidden sensitive entries, path traversal, archive bombs |
+| Object snapshot/dump | Backups/migrations | Entire sensitive scope, credentials, object versions |
+| Images | Attachments/reports | EXIF, OCR text, thumbnails, previews |
 
-### 10.1. CSV/Spreadsheet formula injection
+### 10.1. CSV/Spreadsheet Formula Injection
 
-Nếu một giá trị do user kiểm soát bắt đầu bằng ký tự mà ứng dụng bảng tính diễn giải như công thức, file export khi được mở có thể thực thi hành vi công thức của ứng dụng. **Escape/encode theo cơ chế an toàn của định dạng và spreadsheet consumer**; không chỉ filter chữ “=” rồi giả định an toàn. Kiểm thử các tiền tố/cách biểu diễn khác nhau, encoding và import options. Không nên cung cấp công thức khai thác trực tiếp trong tài liệu hoặc test reports.
+If a user-controlled value begins with characters interpreted by spreadsheet software as a formula, opening the exported file may trigger formula evaluation. **Escape/encode according to the format and spreadsheet consumer's safe handling rules**; never filter `=` alone and assume safety. Test leading characters, representations, encodings, and import options without putting weaponized payloads into docs or test logs.
 
-### 10.2. JSON nested fields
+### 10.2. Nested JSON Fields
 
-Một endpoint JSON có thể trả đúng 8 trường ngoài cùng nhưng nhúng **customer.contactDetails** với email/phone đầy đủ. Schema allowlist phải áp **đệ quy với nested paths**, không chỉ column names ở top level.
+A JSON endpoint may return 8 top-level fields yet embed `customer.contactDetails` with full email and phone. Apply schema allowlists **recursively across nested paths**, not only top-level keys.
 
-### 10.3. PDF redaction không phải vẽ hình đen
+### 10.3. PDF Redaction Is Not Drawing a Black Box
 
-Che email bằng rectangle có thể để raw text layer, metadata hoặc embedded content tồn tại. Nếu cần redaction, phải dùng **true redaction + verification** với cả text extraction và embedded objects theo công cụ phù hợp.
+Covering an email with a black rectangle leaves underlying text layers, metadata, or embedded objects intact. When redaction is required, perform **true redaction plus verification** across extracted text and embedded objects using appropriate tools.
 
-### 10.4. Archive safety
+### 10.4. Archive Safety
 
-Không chỉ kiểm tra extension .zip. Bundle có thể chứa nhiều file nhạy cảm; khi người nhận giải nén có thể gặp path traversal hoặc file count/size không kiểm soát. Tạo manifest, enforce file allowlist, size limits và kiểm tra nội dung sau đóng gói theo policy.
+Never check `.zip` extensions alone. Bundles can hide sensitive files or cause path traversal and unbounded file count/size extraction on the recipient side. Enforce manifests, file allowlists, size limits, and post-packaging content inspection per policy.
 
-## 11. SaaS export là một chuỗi các bản sao
+## 11. SaaS Export as a Chain of Copies
 
-Một export dù chỉ diễn ra một lần có thể tạo:
+Even a one-off export can spawn:
 
 ~~~mermaid
 flowchart TD
@@ -352,26 +352,26 @@ flowchart TD
     N --> L
 ~~~
 
-### 11.1. Phân biệt export job và artifact
+### 11.1. Distinguishing Export Job from Artifact
 
-- **Export job**: yêu cầu, approval, data scope, query/snapshot, trạng thái.
-- **Artifact**: một hoặc nhiều file được tạo, format, classification, location, encryption, TTL.
-- **Delivery**: ai đã được cấp truy cập và ai thực sự tải/nhận.
-- **Recipient copy**: dữ liệu sau ranh giới điều khiển, có trách nhiệm giữ/xóa riêng.
+- **Export job:** request, approval, data scope, query/snapshot, state.
+- **Artifact:** generated file(s), format, classification, location, encryption, TTL.
+- **Delivery:** who received access and who actually downloaded/received it.
+- **Recipient copy:** data outside internal control, carrying independent retention/deletion obligations.
 
-Một job thành công không có nghĩa file đã đến đúng người; một link đã hết hạn không có nghĩa recipient đã xóa.
+A succeeded job does not prove the file reached the intended recipient; an expired link does not mean the recipient deleted the file.
 
-### 11.2. Không tạo bản sao vĩnh viễn để làm bằng chứng
+### 11.2. Do Not Create Permanent Copies as Audit Proof
 
-Audit nên chứa **safe job refs, policy, field set version, row-count summary, recipient ref, outcome và timestamps**, không đính kèm full CSV và các email như “bằng chứng export”.
+Audits should store **safe job refs, policy refs, field-set versions, row-count summaries, recipient refs, outcomes, and timestamps**—never full CSVs and emails attached as "export evidence."
 
-### 11.3. Source deletion cần đánh giá downstream
+### 11.3. Source Deletions Require Downstream Evaluation
 
-Khi một record được sửa/xóa hoặc mục đích hết, hệ thống phải biết đã có export nào chứa record/copy classes đó. Với file đã tải về, có giới hạn kiểm soát; cần data sharing contract, recipient notification/return/deletion process và audit theo quyền thực tế.
+When a record is corrected/deleted or its purpose expires, the system must identify which exports contain those records/copy classes. Downloaded files have observability limits; rely on data-sharing contracts, recipient notification/return/deletion workflows, and authorized audits.
 
-## 12. Async/bulk export: vòng đời có kiểm soát
+## 12. Async/Bulk Exports: A Controlled Lifecycle
 
-Đối với dataset lớn, một request đồng bộ có thể timeout, gây nghẽn hệ thống hoặc để lại file chưa hoàn tất. **Asynchronous export job** tách tiếp nhận, phê duyệt, tạo file, kiểm tra, cấp quyền tải và cleanup.
+For large datasets, synchronous requests risk timeouts, overload, or half-written files. **Asynchronous export jobs** separate intake, approval, file generation, validation, download authorization, and cleanup.
 
 ~~~mermaid
 stateDiagram-v2
@@ -402,271 +402,271 @@ stateDiagram-v2
     DENIED --> [*]
 ~~~
 
-### 12.1. REQUESTED không đồng nghĩa DELIVERED
+### 12.1. REQUESTED Does Not Mean DELIVERED
 
-HTTP 202 hoặc job accepted chỉ cho biết yêu cầu được tiếp nhận theo API semantics. Nó **chưa chứng minh file đã tạo, kiểm tra hoặc tới đúng recipient**. Tách trạng thái execution, delivery, cleanup và downstream copies.
+HTTP 202 or job acceptance only indicates intake under API semantics. It **does not prove the file was generated, validated, or delivered to the right recipient**. Track execution, delivery, cleanup, and downstream copies separately.
 
-### 12.2. Recheck quyền ở nhiều thời điểm
+### 12.2. Recheck Authorization at Multiple Checkpoints
 
-- Khi submit: identity, tenant, purpose, field/record scope.
-- Khi approve: data class, recipient, requested volume và policy.
-- Trước query: current approval, source schema, authorization.
-- Trước delivery: current recipient permission, destination/region.
-- Khi retry: không dùng approval cũ cho cohort/schema/purpose đã thay.
-- Trước cleanup: active jobs/holds và ownership.
+- On submit: identity, tenant, purpose, field/record scope.
+- On approval: data class, recipient, requested volume, and policy.
+- Before query: current approval, source schema, authorization.
+- Before delivery: current recipient permissions, destination/region.
+- On retry: never reuse an old approval if cohort, schema, or purpose changed.
+- Before cleanup: active jobs/holds and ownership.
 
-### 12.3. Job quotas
+### 12.3. Job Quotas
 
-Giới hạn số jobs, records, bytes, concurrent downloads và frequency theo risk/tenant. Một service account không được bypass controls bằng cách chia nhỏ 1000 jobs nếu tổng volume vượt policy. Resource controls vừa chống lạm dụng vừa giảm staging artifacts tồn lâu.
+Cap job counts, record counts, bytes, concurrent downloads, and frequency per risk/tenant. A service account must not bypass limits by splitting into 1,000 smaller jobs when cumulative volume exceeds policy. Quotas curb abuse and shrink lingering staging artifacts.
 
-### 12.4. Failure handling
+### 12.4. Failure Handling
 
-Job có thể hỏng vì rate limit, permissions đổi, source version mất, export worker crash, object upload incomplete hoặc delivery timeout. Không ghi SUCCESS chỉ vì queue ACK; phải có bounded retries, idempotency và trạng thái PARTIAL/FAILED có owner.
+Jobs can fail due to rate limits, permission changes, stale source versions, worker crashes, incomplete uploads, or delivery timeouts. Never mark SUCCESS from a queue ACK alone; enforce bounded retries, idempotency, and owned PARTIAL/FAILED states.
 
-## 13. Consistent snapshot, pagination và cursor
+## 13. Consistent Snapshots, Pagination, and Cursors
 
-SaaS APIs thường trả dữ liệu từng trang. Trong lúc export, source có thể thay đổi:
+SaaS APIs commonly paginate results. During an export, the source may mutate:
 
-- Records được thêm/xóa/sửa.
-- Offset pagination bị lệch do insert/delete.
-- Sorting không ổn định.
-- Tenant/record permissions đổi.
-- Schema có trường mới.
-- API trả snapshot eventual consistent.
-- Cursor token hết hạn hoặc bị replay.
-- Consumer retry làm trùng records.
+- Records inserted, deleted, or modified.
+- Offset pagination shifts under inserts/deletes.
+- Unstable sort ordering.
+- Tenant/record permissions change mid-run.
+- New schema fields appear.
+- APIs serve eventually consistent views.
+- Cursor tokens expire or get replayed.
+- Consumer retries duplicate records.
 
-### 13.1. Offset không tự bảo đảm completeness
+### 13.1. Offsets Do Not Guarantee Completeness
 
-OFFSET 0/LIMIT 1000 rồi OFFSET 1000/LIMIT 1000 có thể trả lặp hoặc bỏ record nếu dữ liệu đang thay đổi. Với dữ liệu phải consistent, dùng snapshot/point-in-time semantics do SaaS hỗ trợ hoặc chiến lược reconcile theo khả năng nguồn; không suy ra snapshot từ một vòng pagination.
+`OFFSET 0 LIMIT 1000` followed by `OFFSET 1000 LIMIT 1000` can duplicate or skip rows when underlying data changes. Where consistency matters, use SaaS-supported snapshot/point-in-time semantics or reconciliation strategies matched to source guarantees; never assume a snapshot from plain pagination loops.
 
-### 13.2. Keyset và stable ordering
+### 13.2. Keyset Pagination and Stable Ordering
 
-Có thể dùng cursor theo (event_time, unique_ref), source watermark và approved cohort. Tuy nhiên, keyset cũng không loại bỏ hết mutation races; need current permission check và source semantics.
+Cursors over `(event_time, unique_ref)`, source watermarks, and approved cohorts help. Even keyset pagination does not eliminate every mutation race; enforce current permission checks and understand source semantics.
 
-### 13.3. Manifest về tính nhất quán
+### 13.3. Consistency Manifest
 
-Ghi source schema/version, selected cohort, snapshot watermark, cursor semantics, field allowlist, expected/verified rows, duplicate/missing controls, per-page status và limitations. Không đưa raw record IDs vào audit rộng; giữ secure reference phục vụ đối soát.
+Record source schema/version, selected cohort, snapshot watermark, cursor semantics, field allowlist, expected/verified row counts, duplicate/missing checks, per-page status, and limitations. Keep raw record IDs out of broad audits; use secure references for reconciliation.
 
-### 13.4. Cursor phải được bảo vệ
+### 13.4. Protect Cursor Tokens
 
-Cursor token có thể chứa identifiers, tenant hoặc query state. Ràng buộc với authenticated actor, approved scope, expiry và signature nếu thích hợp; tránh log nguyên token hoặc cho client sửa để phân trang tenant khác.
+Cursor tokens may encode identifiers, tenant IDs, or query state. Bind them to the authenticated actor, approved scope, expiry, and signatures where appropriate; never log full tokens or allow clients to tamper with them to paginate another tenant.
 
-### 13.5. Reconciliation khác đếm số trang
+### 13.5. Reconciliation Is More Than Counting Pages
 
-Một export có 10 pages × 100 rows chưa chắc có 1000 distinct authorized records. Cần đối soát theo source snapshot/cursor guarantee và dedup khi thích hợp, không tạo bản full source chỉ để kiểm tra count nếu phương án ít dữ liệu hơn đủ.
+An export of 10 pages × 100 rows is not guaranteed to hold 1,000 distinct authorized records. Reconcile against source snapshot/cursor guarantees and deduplicate appropriately without dumping a full source mirror just to count rows when lighter mechanisms suffice.
 
-## 14. Incremental sync, webhook và CDC export
+## 14. Incremental Sync, Webhooks, and CDC Exports
 
-SaaS-to-SaaS integration có thể **đẩy dữ liệu liên tục** qua webhook, change feed hoặc periodic API cursor.
+SaaS-to-SaaS integrations can **continuously stream data** via webhooks, change feeds, or periodic API cursors.
 
-### 14.1. Những gì phải định nghĩa
+### 14.1. What Must Be Defined
 
-| Yếu tố | Câu hỏi |
+| Element | Question |
 |---|---|
-| High-watermark | Dựa trên modified time, event ID, sequence? |
-| Event semantics | Thứ tự/duplicate/at-least-once thế nào? |
-| Source availability | Event đến muộn/backfill có xử lý đúng không? |
-| Deletes | Có tombstone/correction event không? |
-| Schema | New fields có tự chảy ra recipient? |
-| Permissions | Policy đổi giữa các đợt sync có dừng không? |
-| DLQ/retry | Raw payload giữ ở đâu, bao lâu? |
-| Recipient | SaaS B có thêm processor/region không? |
-| Replay | Có thể hồi sinh deleted data không? |
-| Evidence | Record/count reconciliation và gaps? |
+| High-watermark | Based on modified time, event ID, or sequence? |
+| Event semantics | Ordering, duplicates, and at-least-once delivery? |
+| Source availability | Are late-arriving events and backfills handled safely? |
+| Deletes | Are tombstones or correction events emitted? |
+| Schema | Do new fields automatically leak to recipients? |
+| Permissions | Does sync stop if policy changes mid-stream? |
+| DLQ/retry | Where are raw payloads held and for how long? |
+| Recipient | Did SaaS B add processors or regions? |
+| Replay | Could old feeds resurrect deleted data? |
+| Evidence | How are record/count reconciliation and gaps tracked? |
 
-### 14.2. Token revoke không xóa bản đã đồng bộ
+### 14.2. Token Revocation Does Not Delete Already-Synced Data
 
-Nếu user gỡ connector, nguồn cần ngừng access theo policy, nhưng **những bản bên nhận đã có** vẫn tồn theo purpose, agreement và deletion/return workflow. OAuth revoke khác vendor copy deletion.
+If a user disconnects an integration, the source stops further access per policy, yet **copies already held by the recipient** persist under their purpose, contract, and deletion/return workflows. OAuth revocation differs from vendor copy deletion.
 
-### 14.3. Tombstone phải tối thiểu
+### 14.3. Keep Tombstones Minimal
 
-Thông báo xóa có thể cần scoped reference và source version. Không gửi lại toàn bộ record chứa PII trong deletion event. Key có thể liên kết về cá nhân nên vẫn cần quyền/retention.
+Deletion notices typically only need a scoped reference and source version. Never re-transmit the entire PII-laden record inside a deletion event. Keys may still be linkable to individuals and require access controls and retention.
 
-### 14.4. Replay/restore guard
+### 14.4. Replay and Restore Guards
 
-Consumer đọc lại feed cũ hoặc khôi phục snapshot không được làm xuất hiện dữ liệu đã xóa theo chính sách hiện hành. Cần version guards, deletion ledger, current purpose/authority và test recontamination.
+Replaying old feeds or restoring snapshots must never resurrect records deleted under current policy. Enforce version guards, deletion ledgers, current purpose/authority checks, and recontamination tests.
 
-## 15. Delivery: link, API push và managed transfer
+## 15. Delivery: Links, API Push, and Managed Transfers
 
-| Cơ chế | Lợi ích | Điểm kiểm soát |
+| Mechanism | Benefit | Control Points |
 |---|---|---|
-| Authenticated download | Recheck user permission | IDOR, expiry, content headers |
-| Signed URL thời hạn ngắn | Delivery tiện từ object store | Link forwarding, logs, object vẫn tồn |
-| API push | Tự động giữa systems | Destination validation, auth, retry |
-| Managed transfer | Theo quy trình tổ chức | Keys, recipient directory, logs |
-| Encrypted archive | Bảo vệ content theo key policy | Key sharing, plaintext staging |
-| SaaS connector | Integration định kỳ | Token scopes, changing schema, vendor copies |
-| Email attachment | Tiện với recipients | Forwarding, mail backups, staging |
-| Browser download | User tự lưu | Local/cloud-sync copies |
+| Authenticated download | Re-verifies user permission | IDOR, expiry, content headers |
+| Short-lived signed URL | Convenient object-store delivery | Link forwarding, logs, object still persists |
+| API push | Automated system-to-system | Destination validation, auth, retries |
+| Managed transfer | Follows enterprise workflow | Keys, recipient directory, logs |
+| Encrypted archive | Protects content via key policy | Key exchange, plaintext staging |
+| SaaS connector | Recurring integration | Token scopes, schema changes, vendor copies |
+| Email attachment | Convenient for recipients | Forwarding, mail backups, staging |
+| Browser download | User-saved locally | Local/cloud-sync copies |
 
-### 15.1. Signed URL không phải lệnh xóa
+### 15.1. A Signed URL Is Not a Delete Command
 
-Hết hạn hoặc thu hồi signed URL chỉ hạn quyền dùng liên kết. **File đã tải có thể tồn ở máy, email hoặc cloud drive**. Không gọi ACCESS_REVOKED là COPY_DELETED.
+Expiring or revoking a signed URL only cuts off link access. **Downloaded files can remain on laptops, email servers, or cloud drives**. Never equate `ACCESS_REVOKED` with `COPY_DELETED`.
 
-### 15.2. Không để bearer-like download URLs trong logs
+### 15.2. Keep Bearer-Like Download URLs Out of Logs
 
-URL ký có thể chứa credentials trong query params. Không in nguyên URL vào access logs, ticket, telemetry hay analytics events. Với dữ liệu nhạy cảm, xem xét authenticated gateway, short-lived links và no-store phù hợp với hệ thống, nhưng browser caching/download vẫn có giới hạn.
+Signed URLs often carry credentials in query parameters. Never print full URLs into access logs, tickets, telemetry, or analytics events. For sensitive datasets, consider authenticated gateways, short TTLs, and `no-store` headers suited to the architecture—recognizing browser caching/downloads still have limits.
 
-### 15.3. API push và SSRF/egress
+### 15.3. API Push and SSRF / Egress Risk
 
-Nếu requester có thể gửi tùy ý destination URL, worker có thể bị lạm dụng để chuyển data sang attacker hoặc truy cập mạng nội bộ. Dùng **destination registry/allowlist và kiểm tra hostname/IP/redirect/egress**, recipient identity, TLS, key/certificate management và outbound approvals theo risk.
+If requesters supply arbitrary destination URLs, workers can be abused to exfiltrate data to attackers or probe internal networks. Enforce a **destination registry/allowlist and validate hostnames/IPs/redirects/egress**, recipient identity, TLS, keys/certificates, and risk-based outbound approvals.
 
-### 15.4. Content headers
+### 15.4. Content Headers
 
-Cần dùng safe server-generated filenames, content type đúng, no-sniff và cache-control phù hợp. Web headers không thu hồi được file user đã lưu.
+Serve safe server-generated filenames, accurate `Content-Type`, `X-Content-Type-Options: nosniff`, and appropriate `Cache-Control`. HTTP headers cannot recall files a user has already saved.
 
-## 16. Encryption, key handling và integrity
+## 16. Encryption, Key Handling, and Integrity
 
-### 16.1. Encryption in transit và at rest
+### 16.1. Encryption in Transit and at Rest
 
-Bảo vệ các kênh truyền và temporary export artifacts theo classification, vendor agreement và platform threat model. Một encrypted object vẫn phải có owner, access, retention và deletion method.
+Protect transport channels and temporary export artifacts according to classification, vendor agreements, and platform threat models. Even an encrypted object requires an owner, access rules, retention, and a deletion method.
 
-### 16.2. File-level encryption và key exchange
+### 16.2. File-Level Encryption and Key Exchange
 
-Nếu dùng envelope encryption/PGP hoặc cơ chế được đánh giá:
+When using envelope encryption, PGP, or equivalent evaluated mechanisms:
 
-- Xác minh đúng recipient key.
-- Tách key delivery khỏi file khi phù hợp.
-- Quản lý private key, rotation, revocation và backups.
-- Tránh gửi password ZIP và encrypted file cùng kênh rồi cho đó là bảo đảm mạnh.
-- Xử lý plaintext intermediates trước encryption.
-- Không hủy key dùng chung nếu còn data phải giữ hợp lệ.
+- Verify the exact recipient public key.
+- Separate key delivery from file delivery where appropriate.
+- Manage private keys, rotation, revocation, and backups.
+- Never send a ZIP password and encrypted file over the same channel and treat it as strong security.
+- Handle plaintext intermediates before encryption cleanly.
+- Never destroy shared keys while valid retention/holds still require decryption.
 
-### 16.3. Integrity evidence khác approval
+### 16.3. Integrity Evidence Is Not Authorization
 
-Checksum có thể phát hiện corruption; chữ ký giúp kiểm tra provenance/integrity nếu tin được signer. **Không cái nào chứng minh recipient được phép nhận hoặc dữ liệu bên trong đã được tối thiểu hóa**.
+Checksums detect corruption; signatures verify provenance/integrity if you trust the signer. **Neither proves the recipient was authorized or the payload was minimized**.
 
-### 16.4. Key rotation không phải xóa dữ liệu
+### 16.4. Key Rotation Is Not Data Deletion
 
-Cryptographic erasure cần đánh giá key hierarchy/copies, plaintext outputs và hold. Key disable có thể reversible, key rotation thường giữ old key để decrypt. Không tuyên bố đã xóa mọi export từ một KMS API response.
+Cryptographic erasure requires evaluating key hierarchies/copies, plaintext outputs, and legal holds. Key disabling may be reversible, and key rotation normally retains old keys for decryption. Never claim all exports were deleted from a single KMS API response.
 
-## 17. Cloud region, residency và cross-border transfers
+## 17. Cloud Regions, Residency, and Cross-Border Transfers
 
-Một SaaS giữ source tại region X nhưng export có thể đi qua region Y:
+A SaaS source may sit in region X while exports pass through region Y:
 
-- Worker staging ở region khác.
-- CDN/object replication và backup.
-- Email vendor hoặc support center.
-- Managed BI/analytics platform.
-- Customer laptop/cloud-sync account.
-- Third-party connector hoặc AI provider.
+- Worker staging in another region.
+- CDN/object replication and backups.
+- Email vendors or support centers.
+- Managed BI/analytics platforms.
+- Customer laptops/cloud-sync accounts.
+- Third-party connectors or AI providers.
 - Recipient subcontractors/subprocessors.
 
-### 17.1. Source residency không đủ cho export
+### 17.1. Source Residency Does Not Cover Exports
 
-Cần kiểm tra **actual egress flow, artifact locations, vendor agreements và recipient region**. Không suy đoán rằng mọi file download tự tuân thủ cùng residency với primary SaaS store.
+Verify **actual egress flows, artifact locations, vendor agreements, and recipient regions**. Never assume downloaded or synced files automatically share the primary SaaS store's residency.
 
-### 17.2. Không hardcode nhận định pháp lý
+### 17.2. Do Not Hardcode Legal Conclusions
 
-Quy tắc về chuyển dữ liệu quốc tế, hợp đồng và bảo vệ dữ liệu phụ thuộc loại dữ liệu, vai trò các bên, quốc gia và thời điểm áp dụng. Thiết kế kỹ thuật nên có **legal/contract review reference** và policy theo destination, thay vì tuyên bố mọi export xuyên region đều bị cấm hoặc luôn hợp lệ.
+Rules on cross-border transfers, contracts, and data protection depend on data type, party roles, jurisdictions, and timing. Engineering designs should attach **legal/contract review references** and destination-based policies rather than asserting all cross-region exports are either banned or automatically valid.
 
-### 17.3. Region change phải kích hoạt review
+### 17.3. Region Changes Must Trigger Review
 
-Nếu SaaS integration chuyển data center, thêm subprocessor hoặc bật AI processing ở nơi khác, approval ban đầu cần được re-evaluate theo scope và policy. Unknown destination không được mặc định SAFE.
+If a SaaS integration moves datacenters, adds a subprocessor, or turns on AI processing elsewhere, original approvals must be re-evaluated against scope and policy. Unknown destinations never default to SAFE.
 
-## 18. Vendor và SaaS-to-SaaS data sharing
+## 18. Vendors and SaaS-to-SaaS Data Sharing
 
-Khi dữ liệu rời SaaS A tới SaaS B, cần có **recipient/processor mapping và data sharing agreement hoặc cơ chế governance tương ứng**.
+When data moves from SaaS A to SaaS B, establish **recipient/processor mappings and data-sharing agreements or equivalent governance controls**.
 
-| Thành phần | Câu hỏi cần làm rõ |
+| Component | Questions to Clarify |
 |---|---|
-| Vai trò | Ai quyết định mục đích, ai xử lý theo thỏa thuận? |
-| Purpose | SaaS B được dùng dữ liệu cho việc gì, không được làm gì? |
+| Roles | Who determines purpose; who processes under agreement? |
+| Purpose | What may SaaS B use the data for, and what is prohibited? |
 | Data schedule | Field/record categories, volume, frequency |
 | Transfer method | API, webhook, object file, managed connector |
 | Identity | Token scopes, workload identity, credential owner |
 | Residency | Regions, support access, subprocessors |
 | Retention | Source, temporary artifacts, destination copies |
-| Training/analytics | Bên nhận có thể dùng cho model/training khác không? |
-| Deletion/return | Khi contract kết thúc hoặc source correction |
-| Audit | Per-transfer manifest, outcome, attestations |
-| Incident | Contact, escalation, containment và quyền phối hợp |
-| Backup/restore | Subprocessor backups và recovery behavior |
+| Training/analytics | Can the recipient use data for other models/training? |
+| Deletion/return | Upon contract end or source correction |
+| Audit | Per-transfer manifests, outcomes, attestations |
+| Incident | Contacts, escalation, containment, and coordination rights |
+| Backup/restore | Subprocessor backups and recovery behavior |
 
-### 18.1. “Đã cài connector” không phải phê duyệt mọi data class
+### 18.1. "Installing a Connector" Does Not Approve Every Data Class
 
-Một nhân viên có quyền cài app thường không có thẩm quyền xuất toàn bộ khách hàng/đối tượng vào app khác. Connector có thể đòi broad OAuth scope; governance phải xác định **scope thực tế**, các field cần thiết và destination controls.
+An employee with permission to install an app rarely has authority to export all customers/subjects into another vendor. Connectors often request broad OAuth scopes; governance must establish **effective scope**, strictly required fields, and destination controls.
 
-### 18.2. Thay đổi subprocessor và purpose
+### 18.2. Subprocessor and Purpose Changes
 
-Một recipient có thể thay region, thuê thêm nhà cung cấp hoặc bật sử dụng dữ liệu để cải thiện AI. Các thay đổi này không tự nằm trong approval ban đầu; cần policy/contract review theo mức rủi ro.
+A recipient may change regions, onboard subprocessors, or turn on AI model-improvement reuse. None of those are covered by initial approval; evaluate them under risk-based policy/contract reviews.
 
-### 18.3. Phân biệt acknowledgment và verified deletion
+### 18.3. Distinguish Acknowledgment from Verified Deletion
 
-Bên nhận có thể nói “đã nhận yêu cầu xóa”. Đó là trạng thái **ACKNOWLEDGED**, chưa chứng minh họ đã xử lý cả các bản sao. Ghi mức assurance, phạm vi, thời điểm và limitations của vendor response.
+A recipient saying "deletion request received" represents **ACKNOWLEDGED**, not proof that all copies were handled. Record assurance level, scope, timestamps, and vendor response limitations.
 
-## 19. Retention và data copies sau export
+## 19. Retention and Data Copies After Export
 
-### 19.1. Ba vòng đời khác nhau
+### 19.1. Three Distinct Lifecycles
 
-1. **Source SaaS record**: purpose và retention của dữ liệu gốc.
-2. **Export artifact**: file tạm để generate, scan, deliver và dọn.
-3. **Recipient copy**: data sau transfer, theo contract, purpose, location và policy của bên nhận.
+1. **Source SaaS record:** source purpose and retention.
+2. **Export artifact:** temporary file generated, scanned, delivered, and cleaned up.
+3. **Recipient copy:** data post-transfer, governed by recipient contract, purpose, location, and policy.
 
-Một export file hết TTL không tự động xóa dữ liệu gốc hoặc bản ở recipient.
+An export artifact's TTL expiring does not automatically delete source data or recipient copies.
 
-### 19.2. Temporary copy inventory
+### 19.2. Temporary Copy Inventory
 
-Export có thể tạo:
+Exports can generate:
 
-- File trên worker /tmp hoặc container mount.
+- Files in worker `/tmp` or container mounts.
 - Multipart staging/aborted uploads.
-- Object current version/previous versions.
-- File conversion/virus scanning cache.
-- Email attachment spool.
-- Queue, retry và DLQ.
-- CDN/browser caching.
+- Object current and previous versions.
+- File conversion/malware scanning caches.
+- Email attachment spools.
+- Queues, retries, and DLQs.
+- CDN/browser caches.
 - SaaS diagnostic logs.
 - Snapshots/backups.
-- Downstream BI, RAG, ETL và local downloads.
+- Downstream BI, RAG, ETL, and local downloads.
 
-### 19.3. Retention-only và legal hold
+### 19.3. Retention-Only and Legal Holds
 
-Nếu source hoặc một phần export liên quan case cần bảo toàn, phải theo hold/retention authority. **Đừng để cron xóa dữ liệu cần giữ**, nhưng cũng đừng dùng hold làm quyền tiếp tục marketing/AI. Nếu cần bảo toàn artifact, chuyển sang evidence store có owner và ACL thay vì /tmp vô hạn.
+If source records or export parts relate to an active preservation obligation, follow hold/retention authority. **Prevent automated cleanup jobs from deleting held data**, while also preventing holds from authorizing ongoing marketing or AI reuse. Move preserved artifacts to an owned, ACL-restricted evidence store rather than leaving them in `/tmp` indefinitely.
 
-### 19.4. Restore reappearance
+### 19.4. Restore Reappearance
 
-Restore từ snapshot cũ có thể làm xuất hiện export file/link/job từng bị revoke hoặc hết purpose. Trước khi mở service/delivery, phải áp lại **current authorization, source deletion/correction, hold và artifact retention decisions**.
+Restoring from an older snapshot can bring back revoked or expired export files, links, and jobs. Before reopening services or delivery endpoints, reapply **current authorization, source deletions/corrections, holds, and artifact retention decisions**.
 
-### 19.5. Không thể thu hồi mọi bản đã download
+### 19.5. Downloaded Copies Cannot All Be Recalled
 
-SaaS có thể xóa object, revoke URL và disable recipient account. Điều này **không xóa file người dùng đã tải về**; cần managed endpoints, recipient agreements, request-to-delete/return và báo đúng giới hạn.
+SaaS can delete objects, revoke URLs, and disable recipient accounts, yet **cannot remotely wipe files users already downloaded**. Combine managed endpoints, recipient agreements, return/delete requests, and honest boundary reporting.
 
-## 20. DLP và egress policy trước delivery
+## 20. DLP and Egress Policy Before Delivery
 
-Các lớp kiểm soát phối hợp:
+Coordinated control layers:
 
-- Data classification và policy metadata.
-- Field/record allowlist ngay tại source.
-- Output DLP scanning phù hợp format.
-- Recipient/domain allowlist và destination trust.
-- Volume limits, rate limits, unusual export alerts.
-- Time/region/user/device context theo mức rủi ro.
-- Approval/step-up authentication khi cần.
-- Quarantine/block cho file không kiểm tra được theo policy.
-- Audit không lưu matched raw PII.
-- Exception với owner, expiry và review.
+- Data classification and policy metadata.
+- Field/record allowlists enforced at the source.
+- Format-aware output DLP scanning.
+- Recipient/domain allowlists and destination trust checks.
+- Volume limits, rate limits, and anomalous export alerts.
+- Risk-appropriate time/region/user/device context.
+- Approvals and step-up authentication where needed.
+- Quarantine/block for uninspectable files per policy.
+- Audit logs free of matched raw PII.
+- Scoped exceptions with owners, expiry, and reviews.
 
-### 20.1. Detect sau khi gửi không phải prevent
+### 20.1. Post-Transfer Detection Is Not Prevention
 
-Một alert phát hiện file có 50.000 email sau khi vendor đã nhận không ngăn transfer. Với dữ liệu nhạy cảm, cần **pre-delivery validation và block/quarantine trước khi cấp link hoặc push file** khi policy yêu cầu.
+An alert firing after a vendor already received 50,000 emails did not stop the transfer. For sensitive data, enforce **pre-delivery validation and blocking/quarantine before issuing links or pushing files** where policy requires.
 
-### 20.2. Regex không đủ
+### 20.2. Regex Alone Is Not Enough
 
-OCR trong PDF, hidden spreadsheet fields, nested JSON, encoded content, ZIP encrypted và quasi-identifiers có thể không được detector đơn giản nhìn thấy. Unknown/uninspectable không mặc định SAFE; cần reject, restrict hoặc approved manual review.
+OCR text inside PDFs, hidden spreadsheet fields, nested JSON, encoded strings, encrypted ZIPs, and quasi-identifiers can evade simple regex detectors. Unknown/uninspectable content must not default to SAFE; reject, restrict, or require approved manual review.
 
-### 20.3. DLP có thể tạo thêm data copies
+### 20.3. DLP Can Create Additional Copies
 
-Nếu scanner giữ samples hoặc gửi file ra cloud vendor, đó là **một recipient/data transfer mới**. Cần ghi trong registry/contract, kiểm soát retention và quyền.
+If a scanner retains samples or forwards files to a cloud inspection vendor, that constitutes **a new recipient/data transfer**. Register it in inventories/contracts and enforce retention and access controls.
 
-### 20.4. Destination hợp lệ không chứng minh mục đích hợp lệ
+### 20.4. An Approved Domain Does Not Prove Valid Purpose
 
-Một email domain công ty hoặc approved BI bucket có thể vẫn là nơi nhận sai người hoặc wrong use case. DLP phải đi cùng **recipient+purpose+record authorization**, không chỉ whitelist domain.
+A corporate email domain or approved BI bucket can still be the wrong recipient team or wrong use case. Combine DLP with **recipient + purpose + record authorization**, not domain allowlists alone.
 
-## 21. Audit export: đủ truy vết nhưng không tạo bản sao PII
+## 21. Auditing Exports: Full Traceability Without Duplicating PII
 
-Audit tốt mô tả **ai, mục đích, scope, policy, file/recipient, outcome, thời điểm**, không ghi nội dung file.
+Good audits log **who, purpose, scope, policy, file/recipient refs, outcome, and timestamp**—without storing file contents.
 
 ~~~json
 {
@@ -690,64 +690,64 @@ Audit tốt mô tả **ai, mục đích, scope, policy, file/recipient, outcome,
 }
 ~~~
 
-### 21.1. Không ghi vào common audit
+### 21.1. Never Log Into Common Audits
 
-- Raw CSV/PDF/attachment hoặc full response body.
-- Email/phone/ID cá nhân hoặc tokens.
-- Signed download URL, API key, private key, DEK.
-- SQL bound parameters chứa personal data.
-- File path có tên khách hàng.
-- List record IDs thô hoặc DLP matched content.
-- Raw request filters có chứa secret/identifier.
-- Exception stack traces echo personal payload.
+- Raw CSVs/PDFs/attachments or full response bodies.
+- Personal emails, phones, IDs, or tokens.
+- Signed download URLs, API keys, private keys, DEKs.
+- SQL bound parameters holding personal data.
+- File paths embedding customer names.
+- Raw lists of record IDs or DLP-matched content snippets.
+- Raw request filters containing secrets/identifiers.
+- Exception stack traces echoing personal payloads.
 
-### 21.2. Status cần nhiều chiều
+### 21.2. Status Requires Multiple Dimensions
 
-**EXPORT_GENERATED**, **ACCESS_GRANTED**, **DOWNLOADED**, **RECIPIENT_ACKNOWLEDGED** và **CLEANUP_VERIFIED** khác nhau. Không dùng Boolean “exportDone” như bằng chứng mọi bản đã xóa.
+`EXPORT_GENERATED`, `ACCESS_GRANTED`, `DOWNLOADED`, `RECIPIENT_ACKNOWLEDGED`, and `CLEANUP_VERIFIED` mean different things. Never use a single boolean `exportDone` as evidence all copies were erased.
 
-### 21.3. Evidence retention cũng cần purpose
+### 21.3. Audit Evidence Retention Needs Its Own Purpose
 
-Metadata audit có thể phải tồn sau khi file tạm được xóa, nhưng phải có approved retention, viewer roles, access logs và cleanup riêng. Không giữ full export như audit record vĩnh viễn.
+Audit metadata often must outlive deleted temporary artifacts, under its own approved retention schedule, viewer roles, access logs, and cleanup process. Never keep full export files as permanent audit records.
 
-## 22. Trạng thái, assurance và phần chưa kiểm chứng
+## 22. States, Assurance, and Unverified Portions
 
-| Status | Khẳng định có căn cứ |
+| Status | Grounded Claim |
 |---|---|
-| REQUESTED | Request đã tới |
-| DENIED | Quyền/purpose/scope không hợp lệ |
-| APPROVAL_PENDING | Đang chờ phê duyệt |
-| APPROVED_FOR_SCOPE | Chỉ trong manifest cụ thể |
-| GENERATING | Đang tạo file |
-| CONTENT_VALIDATED | Schema/fields/row scope đã kiểm tra |
-| READY_FOR_DELIVERY | File sẵn sàng, chưa chứng minh tới recipient |
-| ACCESS_GRANTED | Có link/quyền download |
-| DELIVERED/RECEIVED | Có chứng cứ theo delivery method |
-| DELIVERY_FAILED | Transfer không hoàn tất |
-| EXPIRED/REVOKED | Access qua kênh đó đã hết |
-| CLEANUP_PENDING | Bản tạm cần xử lý |
-| CLEANUP_VERIFIED_FOR_SCOPE | Đủ evidence tại managed zone |
-| CLEANUP_PARTIAL | Có versions/copies chưa xử lý |
-| RECIPIENT_ACKNOWLEDGED | Bên nhận nhận yêu cầu |
-| RECIPIENT_ATTESTED | Bên nhận tuyên bố đã xử lý trong scope |
-| UNKNOWN | Chưa có evidence |
-| RETAINED_ON_HOLD | Dữ liệu bị hạn chế theo nghĩa vụ giữ |
+| REQUESTED | Request received |
+| DENIED | Invalid authority/purpose/scope |
+| APPROVAL_PENDING | Awaiting approval |
+| APPROVED_FOR_SCOPE | Approved strictly for the specific manifest |
+| GENERATING | Generating file |
+| CONTENT_VALIDATED | Schema/fields/row scope verified |
+| READY_FOR_DELIVERY | File ready; delivery to recipient not yet proven |
+| ACCESS_GRANTED | Download link/access issued |
+| DELIVERED/RECEIVED | Evidence exists per delivery method |
+| DELIVERY_FAILED | Transfer did not complete |
+| EXPIRED/REVOKED | Channel access ended |
+| CLEANUP_PENDING | Temporary artifacts awaiting cleanup |
+| CLEANUP_VERIFIED_FOR_SCOPE | Sufficient evidence within managed zone |
+| CLEANUP_PARTIAL | Versions/copies remain unhandled |
+| RECIPIENT_ACKNOWLEDGED | Recipient received notice |
+| RECIPIENT_ATTESTED | Recipient attested handling within scope |
+| UNKNOWN | Insufficient evidence |
+| RETAINED_ON_HOLD | Data preserved under valid hold obligation |
 
-### 22.1. Không gộp tất cả thành SUCCESS
+### 22.1. Never Collapse Everything into SUCCESS
 
-Một export có thể **APPROVED**, **DELIVERED**, **CLEANUP_PARTIAL** và **RECIPIENT_UNKNOWN** cùng lúc. Đánh giá closure phải theo đầy đủ các chiều và limitations; không đổi PARTIAL sang VERIFIED để dashboard xanh.
+An export can simultaneously be `APPROVED`, `DELIVERED`, `CLEANUP_PARTIAL`, and `RECIPIENT_UNKNOWN`. Closure reviews must reflect all dimensions and limitations; never relabel `PARTIAL` as `VERIFIED` to turn a dashboard green.
 
-### 22.2. Integrity không chứng minh nội dung đúng
+### 22.2. Integrity Does Not Prove Valid Content
 
-Checksum/chữ ký giúp chống thay đổi artifact, nhưng không chứng minh recipient có quyền, các fields đã được giảm, hay file ở vendor đã được xóa. **Verification phải gắn với claim cụ thể**.
+Checksums/signatures protect artifacts against tampering, but do not prove the recipient was authorized, fields were minimized, or vendor copies were purged. **Tie verification strictly to its specific claim**.
 
-## 23. YAML: Policy as code cho SaaS export
+## 23. YAML: Policy as Code for SaaS Export
 
-YAML dưới đây là **schema minh họa phục vụ học tập**, không phải cấu hình có sẵn trong một SaaS, Spring Security hoặc cloud provider.
+The YAML below is an **illustrative training schema**, not a built-in config for any specific SaaS, Spring Security module, or cloud provider.
 
 ~~~yaml
 policy_id: BOOKING_SAAS_EXPORT_V1
 module: SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION
-chapter: Cloud và SaaS
+chapter: Cloud and SaaS
 topic: SaaS export
 policy_version: 1
 state: APPROVED_EXAMPLE
@@ -872,21 +872,21 @@ review_triggers:
   - leakage_incident_or_orphan_artifact
 ~~~
 
-### 23.1. Policy không tự thực thi
+### 23.1. Policy Does Not Enforce Itself
 
-YAML ghi **no_select_star_or_full_business_dto: true** không ngăn một SQL query sai ở runtime. Cần source-side ACL/projection, API authorization, code review, integration tests và DLP ở boundary.
+Writing `no_select_star_or_full_business_dto: true` in YAML does not stop a buggy SQL query at runtime. Pair it with source-side ACLs/projections, API authorization, code reviews, integration tests, and boundary DLP.
 
-### 23.2. Không tự suy TTL từ ví dụ
+### 23.2. Never Invent TTLs from Examples
 
-Các retention references phải trỏ tới rule có thẩm quyền. Tệp export phục vụ incident/legal hold và report hằng tháng có thể có thời hạn khác; không gán chung một số ngày mà không có căn cứ.
+Retention references must point to authoritative rules. An incident/legal-hold export and a monthly report have different lifecycles; never assign a uniform day count without grounded justification.
 
-### 23.3. Unknown schema/recipient phải fail safely
+### 23.3. Unknown Schemas and Recipients Must Fail Safely
 
-Khi SaaS thêm field hoặc destination bị thay, một hệ thống an toàn không tự forward payload chưa biết. Có thể block, restrict hoặc review theo risk. Điều đó có thể chậm job nhưng hạn chế rò dữ liệu khó thu hồi.
+When SaaS adds a field or a destination changes, a safe system does not forward unknown payloads automatically. Block, restrict, or trigger review based on risk—even if it delays a job, because leaked data is hard to recall.
 
-## 24. JSON: versioned export manifest
+## 24. JSON: Versioned Export Manifest
 
-Một export manifest có thể dùng:
+An export manifest might look like:
 
 ~~~json
 {
@@ -921,21 +921,21 @@ Một export manifest có thể dùng:
 }
 ~~~
 
-### 24.1. Manifest bất biến theo version
+### 24.1. Version-Immutable Manifests
 
-Khi requester đổi field list, destination hoặc approval, nên tạo manifest version/review thay vì sửa âm thầm. Các job retries phải gắn với **manifestRef + version + operation + destination**.
+When a requester changes field lists, destinations, or approvals, create a new manifest version/review instead of mutating silently. Bind retries to `manifestRef + version + operation + destination`.
 
-### 24.2. Manifest không thay content validation
+### 24.2. Manifests Do Not Replace Content Validation
 
-Một manifest có ba allowed fields nhưng CSV thật chứa cột thứ tư do serializer lỗi vẫn có thể rò dữ liệu. Cần kiểm tra **actual output file/schema/content** trước delivery.
+A manifest specifying three allowed fields can still leak data if a serializer bug writes a fourth column into the CSV. Validate the **actual output file/schema/content** prior to delivery.
 
-### 24.3. Giữ reference chứ không lưu bản dữ liệu trong manifest
+### 24.3. Keep References, Not Data Copies, Inside the Manifest
 
-Manifest nên dùng safe refs và policy IDs, không chứa full email list, auth secrets hoặc signed URLs. Bản thân các references có thể liên kết với tenant/customer; chúng vẫn cần access và retention thích hợp.
+Manifests should hold safe refs and policy IDs—never full email lists, auth secrets, or signed URLs. References themselves may link back to tenants/customers and still require access controls and retention.
 
-## 25. SQL: xuất báo cáo tối thiểu ngay từ nguồn
+## 25. SQL: Minimal Report Extraction Directly at the Source
 
-Giả định hai bảng:
+Assume two tables:
 
 ~~~text
 appointments(
@@ -959,22 +959,22 @@ support_tickets(
 )
 ~~~
 
-### 25.1. Phản ví dụ: bulk export không có field/tenant allowlist
+### 25.1. Counterexample: Bulk Export Without Field or Tenant Allowlists
 
 ~~~sql
--- PHẢN VÍ DỤ: không chạy để xuất dữ liệu production.
+-- COUNTEREXAMPLE: do not run to export production data.
 SELECT *
 FROM appointments
 WHERE appointment_start_at >= :start_at;
 ~~~
 
-Vấn đề: query có thể trả email, phone, raw notes, toàn bộ tenants, fields mới trong schema. Cả khi sau đó code drop columns, raw data đã có thể đi vào ETL staging/file export.
+Problem: this query returns emails, phones, raw notes, all tenants, and any newly added schema fields. Even if application code drops columns afterward, raw data already hit ETL staging or file generation memory.
 
-### 25.2. Aggregate theo scope được xác thực
+### 25.2. Aggregation Within a Verified Scope
 
 ~~~sql
--- PostgreSQL minh họa, giả định :verified_tenant_id lấy từ
--- trusted authorization context, không từ client query param.
+-- Illustrative PostgreSQL, assuming :verified_tenant_id comes from
+-- a trusted authorization context, never from a client query param.
 SELECT
     DATE_TRUNC('month', appointment_start_at) AS report_month,
     status AS appointment_status,
@@ -988,19 +988,19 @@ GROUP BY DATE_TRUNC('month', appointment_start_at), status
 ORDER BY report_month, appointment_status;
 ~~~
 
-Query **không chọn contact_email/phone/free_text_notes**, giúp tránh tạo bản sao thừa. Nhưng nó vẫn cần **database permission, user/tenant authorization và output group-size review**. Một dataset aggregate có nhóm nhỏ hoặc filters kết hợp có thể suy luận cá nhân.
+This query **omits `contact_email`, `phone_number`, and `free_text_notes`**, preventing unnecessary copies. It still requires **database permissions, user/tenant authorization, and output group-size review**, as small groups or combined filters can re-identify individuals.
 
-### 25.3. Phân quyền khác phép lọc WHERE
+### 25.3. Authorization Is More Than a WHERE Filter
 
-Nếu user có quyền xem một số cơ sở trong tenant, điều kiện tenant_id là **chưa đủ**. Cần verified authorized facility/record set, tenant permissions và, khi phù hợp, RLS hoặc policy enforcement tương đương. Không lấy IDs do client tự gửi làm chứng cứ được phép.
+If a user may only access certain facilities inside a tenant, filtering by `tenant_id` alone is **insufficient**. Enforce the verified authorized facility/record set, tenant permissions, and—where appropriate—RLS or equivalent policy controls. Never trust client-supplied IDs as proof of entitlement.
 
-### 25.4. Dữ liệu cần gửi cho đối tác thực sự là từng record
+### 25.4. When a Partner Legitimately Needs Row-Level Data
 
-Nếu use case yêu cầu row-level dữ liệu, query phải chọn **explicit allowlisted columns**, approved cohort và recipient scope. Chẳng hạn xuất ticket summary được redacted thay vì full description/attachments. Không dùng một SQL aggregate cho mọi purpose, và không tự redaction bằng regex khi content không có structured guarantees.
+If a use case requires row-level data, the query must select **explicit allowlisted columns**, the approved cohort, and recipient scope—for example, exporting a redacted ticket summary instead of full descriptions and attachments. Never force one SQL aggregate onto every purpose, and avoid regex-only redaction where content lacks structural guarantees.
 
-### 25.5. Kiểm tra schema của output thực
+### 25.5. Verify Actual Output Schema
 
-Sử dụng contract tests để bảo đảm header là đúng các trường:
+Use contract tests to verify output headers match exact expected fields:
 
 ~~~text
 report_month
@@ -1008,11 +1008,11 @@ appointment_status
 appointment_count
 ~~~
 
-Nếu xuất hiện **customer_ref, contact_email, phone_number** hoặc nested raw fields, phải **block delivery**, không chỉ in warning.
+If `customer_ref`, `contact_email`, `phone_number`, or nested raw fields appear, **block delivery** rather than merely logging a warning.
 
-## 26. SQL: export job registry và evidence
+## 26. SQL: Export Job Registry and Evidence
 
-Bảng sau lưu **metadata**, không chứa bản CSV hoặc dữ liệu cá nhân thô.
+The tables below store **metadata**, never raw CSVs or raw personal data.
 
 ~~~sql
 CREATE TABLE governed_export_jobs (
@@ -1067,9 +1067,9 @@ CREATE TABLE export_delivery_outcomes (
 );
 ~~~
 
-Đây chỉ là thiết kế minh họa. Production cần multi-tenant isolation, access policy, indexes, constraints, immutable/versioned event history, transaction/outbox semantics, encryption, auditable changes và retention cho metadata.
+This is an illustrative design. Production requires multi-tenant isolation, access policies, indexes, constraints, immutable/versioned event history, transaction/outbox semantics, encryption, auditable changes, and metadata retention.
 
-### 26.1. Tìm artifacts chưa được kiểm chứng cleanup
+### 26.1. Finding Artifacts Lacking Cleanup Verification
 
 ~~~sql
 SELECT
@@ -1089,9 +1089,9 @@ WHERE a.cleanup_verification_state NOT IN (
 ORDER BY a.generated_at;
 ~~~
 
-Kết quả là danh sách cần review, không phải tập hợp có thể xóa vô điều kiện. Cần current authorization/hold/active job check và actual storage inventory trước action.
+This yields a review queue, not an unconditional deletion target. Verify current authorization, holds, active jobs, and actual storage inventory before acting.
 
-### 26.2. Tìm jobs có delivery nhưng cleanup chưa xong
+### 26.2. Finding Delivered Jobs with Unfinished Cleanup
 
 ~~~sql
 SELECT
@@ -1109,25 +1109,25 @@ WHERE delivery_status IN ('DELIVERED', 'ACCESS_GRANTED')
   );
 ~~~
 
-Một DELIVERY=ACCESS_GRANTED chưa chứng minh recipient đã tải. Một CLEANUP_VERIFIED_FOR_SCOPE chỉ nói về managed artifacts trong scope đã kiểm chứng, không phải mọi bản recipient.
+`delivery_status = 'ACCESS_GRANTED'` does not prove the recipient downloaded the file. `CLEANUP_VERIFIED_FOR_SCOPE` covers managed artifacts within verified scope, not all recipient copies.
 
-### 26.3. Registry không bảo đảm phát hiện bản ngoài registry
+### 26.3. A Registry Alone Cannot Catch Off-Registry Copies
 
-Nếu export worker ghi vào bucket phụ mà không đăng ký, SQL có thể báo mọi artifact đã dọn. Cần reconcile **actual object listings/version inventory, host temps, logs, queues và connector destinations** với registry.
+If an export worker writes to a secondary bucket without registering it, SQL queries may report every artifact cleaned. Reconcile **actual object listings/version inventories, host temp directories, logs, queues, and connector destinations** against the registry.
 
-## 27. Java/Spring Boot: tách request, policy và execution
+## 27. Java / Spring Boot: Separating Request, Policy, and Execution
 
-Một thiết kế Spring Boot nên tách các bước:
+A Spring Boot design should separate:
 
-- **Controller** chỉ nhận yêu cầu và trả receipt, không đọc toàn bộ data.
-- **Policy service** xác minh identity, tenant, purpose, fields, recipient và approval.
-- **Manifest repository** lưu scope/version có thể kiểm toán.
-- **Trusted worker** tạo artifact theo source-side projection.
-- **Content validator/DLP** kiểm tra file thực trước delivery.
-- **Delivery gateway** xác minh quyền/recipient hiện hành.
-- **Cleanup coordinator** dọn managed temp artifacts, ghi evidence.
+- **Controller:** accepts requests and returns receipts without loading bulk data.
+- **Policy service:** verifies identity, tenant, purpose, fields, recipient, and approval.
+- **Manifest repository:** stores auditable, versioned scope.
+- **Trusted worker:** builds artifacts using source-side projections.
+- **Content validator/DLP:** inspects the generated file prior to delivery.
+- **Delivery gateway:** re-verifies current permissions and recipients.
+- **Cleanup coordinator:** cleans managed temp artifacts and logs evidence.
 
-Ví dụ **skeleton**, các interface là giả định và chưa có toàn bộ implementation.
+Below is a **skeleton** example; interfaces are illustrative and omit full implementations.
 
 ~~~java
 public record ExportRequest(
@@ -1162,8 +1162,8 @@ public final class SaaSExportService {
             Authentication principal,
             ExportRequest request) {
 
-        // Policy phải tra trusted principal, tenant, record scope,
-        // purpose, classification và recipient registry.
+        // Policy must resolve trusted principal, tenant, record scope,
+        // purpose, classification, and recipient registry.
         VerifiedExportScope scope =
                 policy.requireApprovedExportScope(
                     principal,
@@ -1172,14 +1172,14 @@ public final class SaaSExportService {
                     request.approvedRecipientRef()
                 );
 
-        // Không nhận field list / tenant ID / arbitrary URL từ client
-        // như nguồn quyền. Tập field và destination phải từ policy.
+        // Never trust client-supplied field lists, tenant IDs, or arbitrary URLs
+        // as authority. Fields and destinations must come from policy.
         VersionedExportManifest manifest =
                 manifests.createFromVerifiedScope(scope);
 
         dispatcher.enqueueTrustedJob(manifest.ref());
 
-        // Job đã được gửi, chưa có file/delivery/cleanup evidence.
+        // Job queued; no file, delivery, or cleanup evidence exists yet.
         return new ExportReceipt(
             manifest.ref(),
             "ACCEPTED_PENDING_EXECUTION"
@@ -1188,7 +1188,7 @@ public final class SaaSExportService {
 }
 ~~~
 
-### 27.1. Worker phải recheck trước query và delivery
+### 27.1. Workers Must Recheck Before Query and Delivery
 
 ~~~java
 @Service
@@ -1222,11 +1222,11 @@ public final class TrustedExportWorker {
 
         policy.recheckBeforeExecution(manifest);
 
-        // Query thực hiện field projection tại nguồn.
-        // Không fetch CustomerDTO nguyên vẹn rồi drop fields.
+        // Query enforces field projection at the source.
+        // Never fetch a full CustomerDTO and strip fields afterward.
         ReportRows rows = query.fetchApprovedAggregate(manifest);
 
-        // Artifact storage phải được bảo vệ, có retention/cleanup.
+        // Artifact storage must be protected with retention/cleanup.
         ManagedArtifact artifact =
                 artifacts.createScopedArtifact(manifest, rows);
 
@@ -1235,36 +1235,36 @@ public final class TrustedExportWorker {
 
         policy.recheckBeforeDelivery(manifest, artifact);
 
-        // Giao diện này phải ràng buộc destination và recipient.
+        // Delivery gateway binds strictly to approved destination and recipient.
         delivery.deliverToApprovedRecipient(manifest, artifact);
 
-        // Cleanup worker quản lý các bản tạm kể cả khi job failure.
+        // Cleanup worker manages temp artifacts even on job failure.
         artifacts.requestLifecycleCleanup(artifact.ref());
     }
 }
 ~~~
 
-### 27.2. Những điều ví dụ Java chưa tự bảo đảm
+### 27.2. What the Java Example Does Not Guarantee on Its Own
 
-- Actual authentication/authorization và approved purpose registry.
-- Field-level query policy và tenant filtering ở database.
-- Consistent snapshot/cursor, timeouts, quotas, streaming.
-- Transactional outbox và idempotency nếu dùng queue.
-- Exception handling để cleanup khi generator/validator/delivery lỗi.
-- Race/TOCTOU checks khi source/approval thay đổi.
-- Vendor data schedule, region policy, key encryption.
-- CSV injection and format-specific safe encoding.
-- Signed link handling/download access controls.
-- Audit metadata, per-copy verification, incident/hold workflows.
-- Deletion ledger/restore replay safeguards.
+- Actual authentication/authorization and approved purpose registry.
+- Field-level query policies and database tenant filtering.
+- Consistent snapshots/cursors, timeouts, quotas, and streaming.
+- Transactional outbox and idempotency when using queues.
+- Exception handling guaranteeing cleanup when generators/validators/delivery fail.
+- Race/TOCTOU checks when source data or approvals change.
+- Vendor data schedules, region policies, and key encryption.
+- CSV formula injection mitigation and format-safe encoding.
+- Signed-link handling and download access controls.
+- Audit metadata, per-copy verification, and incident/hold workflows.
+- Deletion ledgers and restore replay safeguards.
 
-Do **không** sao chép skeleton vào production và tuyên bố đã secure export khi các lớp còn thiếu.
+Do **not** copy this skeleton into production and claim exports are secure while those layers remain unbuilt.
 
-### 27.3. Chỉ dùng DTO ít dữ liệu
+### 27.3. Use Strictly Minimal DTOs
 
-Một entity **Customer** có thể chứa email, phone, notes. Không serialize nguyên entity sang output hoặc downstream model vendor rồi mong serializer tự lọc. Query và output schema phải explicit allowlist.
+A `Customer` entity may carry email, phone, and notes. Never serialize whole entities to export outputs or vendor adapters hoping the serializer strips extras. Queries and output schemas must enforce explicit allowlists.
 
-## 28. Pseudocode: policy-bound export orchestrator
+## 28. Pseudocode: Policy-Bound Export Orchestrator
 
 ~~~text
 requestSaaSExport(actor, useCase, reportScope, requestedRecipient):
@@ -1345,21 +1345,21 @@ reconcileExport(manifestRef):
         return PARTIAL_OR_UNKNOWN
 ~~~
 
-### 28.1. Đừng tin requester-supplied scope trong retries
+### 28.1. Do Not Trust Requester-Supplied Scope During Retries
 
-Idempotency phải ràng buộc **manifest version, actor/tenant scope, purpose, field set, destination và operation**. Retry không tự mở rộng record cohort hoặc đổi recipient khi API trả timeout.
+Bind idempotency to **manifest version, actor/tenant scope, purpose, field set, destination, and operation**. Retries must never widen cohorts or switch recipients after an API timeout.
 
-### 28.2. Không có transaction toàn cục qua các SaaS
+### 28.2. No Cross-SaaS Global Transactions
 
-Một file có thể đã được tạo và vendor đã nhận, nhưng caller thấy timeout. Không được retry bằng cách gửi thêm bản khác vô hạn. Dùng transfer IDs, reconciliation, bounded retry và state UNKNOWN nếu provider không cho xác nhận.
+A file may be created and received by a vendor while the caller sees a timeout. Never retry indefinitely by generating duplicate files. Use transfer IDs, reconciliation, bounded retries, and `UNKNOWN` states when providers cannot confirm.
 
-### 28.3. Cleanup on failure cần janitor
+### 28.3. Failure Cleanup Requires a Janitor
 
-Try/finally xử lý nhiều lỗi thông thường nhưng không chạy khi host chết, process kill hoặc storage không truy cập được. Cần orphan reconciler, TTL policy, per-copy outcomes và review backup/object versions.
+`try/finally` handles typical errors, not host crashes, `SIGKILL`, or unreachable storage. Pair it with an orphan reconciler, TTL policies, per-copy outcomes, and backup/object-version reviews.
 
-## 29. Export manifest và receipt không đồng nghĩa
+## 29. Export Manifests and Receipts Are Not Equivalent
 
-Một receipt gửi người dùng có thể là:
+A user-facing receipt may look like:
 
 ~~~json
 {
@@ -1371,217 +1371,217 @@ Một receipt gửi người dùng có thể là:
 }
 ~~~
 
-Khi artifact sẵn sàng, chỉ cấp quyền tải sau khi content validation và current authorization đều đạt. **Không nhét signed URL vào common audit event** và không trả file trực tiếp nếu approval vẫn PENDING.
+Once the artifact is ready, grant download access only after both content validation and current authorization pass. **Never put signed URLs into common audit events**, and never return files while approval remains `PENDING`.
 
-### 29.1. “Đã xuất thành công” nên mô tả trạng thái nào?
+### 29.1. What Should "Export Succeeded" Describe?
 
-- **Generated**: artifact đã tạo.
-- **Validated**: schema/content match contract.
-- **Delivery attempted**: đã gửi yêu cầu truyền.
-- **Recipient received**: có evidence nhận theo method.
-- **Access revoked/expired**: link hoặc kênh không còn dùng được.
-- **Managed copies cleaned**: dọn trong declared scope.
-- **Recipient copies handled**: có confirmation/attestation theo contract.
+- **Generated:** artifact created.
+- **Validated:** schema/content matched contract.
+- **Delivery attempted:** transfer initiated.
+- **Recipient received:** evidence of receipt per delivery method.
+- **Access revoked/expired:** link or channel closed.
+- **Managed copies cleaned:** cleaned within declared scope.
+- **Recipient copies handled:** confirmation/attestation obtained per contract.
 
-### 29.2. Tránh full data in status page
+### 29.2. Avoid Dumping Data on Status Pages
 
-Một trang hiển thị “download complete” nên không lặp lại raw list email, output records hoặc token. Status UI có thể hiển thị **scope summary, purpose, approver, destination, expiry, error code**, theo quyền thích hợp.
+A "download complete" page must not echo raw email lists, output rows, or tokens. Status UIs may display **scope summary, purpose, approver, destination, expiry, and error codes** under proper permissions.
 
-## 30. Deletion evidence và giới hạn của SaaS export
+## 30. Deletion Evidence and the Limits of SaaS Export
 
-Một export đã hoàn tất có thể cần xử lý khi source corrected/deleted, recipient contract kết thúc hoặc retention period hết.
+Completed exports may require action when sources are corrected/deleted, recipient contracts end, or retention windows expire.
 
-### 30.1. Bằng chứng theo bản sao
+### 30.1. Per-Copy Evidence
 
-| Copy | Evidence có thể dùng | Giới hạn |
+| Copy | Usable Evidence | Limitations |
 |---|---|---|
-| Managed temp file | Delete request + scoped negative check | Không chứng minh physical blocks/backups |
+| Managed temp file | Delete request + scoped negative check | Does not prove physical blocks/backups erased |
 | Object current version | API outcome + inventory | Previous versions/snapshots |
 | Export job staging | Registry cleanup + storage scan | Unknown locations |
-| Browser download | Access event | Không kiểm soát local file |
+| Browser download | Access event | No control over local files |
 | Email attachment | Delivery outcome + recipient process | Email backups/forwarding |
 | BI warehouse | Scoped row/delete and reconciliation | Caches and snapshots |
 | Vendor copy | Contractual attestation/verification | Subprocessors/offline files |
-| Backup | Policy and restore reapplication tests | Không luôn per-record immediate delete |
-| Audit record | Metadata lifecycle status | Không chứa raw export để chứng minh |
+| Backup | Policy and restore reapplication tests | Immediate per-record deletion often unsupported |
+| Audit record | Metadata lifecycle status | Must not hold raw export as proof |
 
-### 30.2. “Không tìm thấy” có giới hạn
+### 30.2. "Not Found" Has Limits
 
-Một request download trả 404 có thể do URL hết hạn, authentication fail hoặc file bị xóa. Chỉ được claim **object cleaned** khi kiểm tra đúng storage, version/scope với verifier có quyền và evidence phù hợp.
+A download request returning HTTP 404 may reflect an expired URL, failed auth, or deleted file. Only claim **object cleaned** after verifying the target storage, version, and scope using an authorized verifier and sound evidence.
 
-### 30.3. Chứng cứ phải có phạm vi và thời điểm
+### 30.3. Evidence Must State Scope and Timestamp
 
-Một kết luận hữu ích: “Đã cleanup staging artifacts trong managed bucket A theo manifest M, nhưng vendor B đang chờ attestation và browser downloads không thuộc phạm vi xác minh.” Điều đó tốt hơn “đã xóa mọi bản”.
+A useful conclusion states: "Staging artifacts cleaned in managed bucket A per manifest M, while vendor B attestation is pending and browser downloads remain outside verification scope." That is far better than claiming "all copies deleted."
 
-## 31. Threat model: SaaS export có thể gây rò dữ liệu thế nào?
+## 31. Threat Model: How SaaS Exports Leak Data
 
-| Rủi ro | Cơ chế | Kiểm soát |
+| Risk | Mechanism | Control |
 |---|---|---|
-| Bulk download ngoài mục đích | User có quyền UI view nhưng có bulk export | Export-specific permission |
-| Tenant A đọc tenant B | Thiếu record/tenant filter | Verified scope và query enforcement |
-| IDOR download | Đổi job ID để tải file người khác | Owner/recipient check ở từng download |
-| Source schema drift | SELECT * hoặc serializer tự thêm field | Field allowlist, schema contract |
-| Nested JSON over-sharing | Chỉ validate top-level fields | Recursive field-path validation |
-| UI masked, API raw | Backend export lấy source plaintext | Mask/projection tại export boundary |
-| Stale approval | Job queued lâu sau khi quyền bị revoke | Recheck trước query/delivery |
-| OAuth token quá rộng | Connector read-all | Least scopes, provider/data filtering |
-| Token trong log | Query/signed URL bị ghi | Redacted audit, no bearer URLs |
-| Arbitrary export destination | User đưa URL lạ | Destination registry và egress policy |
-| SSRF trong push URL | Server gọi host nội bộ | Host/IP/redirect validation + network policy |
+| Out-of-purpose bulk download | User with UI view rights holds bulk export | Export-specific permission |
+| Tenant A reads tenant B | Missing record/tenant filter | Verified scope and query enforcement |
+| IDOR download | Swapping job ID to download another user's file | Owner/recipient check on every download |
+| Source schema drift | `SELECT *` or serializer auto-exposes new fields | Field allowlist, schema contract |
+| Nested JSON over-sharing | Validating only top-level fields | Recursive field-path validation |
+| Masked UI, raw API | Backend export reads source plaintext | Masking/projection at export boundary |
+| Stale approval | Job queued long after permissions revoked | Recheck before query/delivery |
+| Overbroad OAuth token | Connector holds read-all | Least scopes, provider/data filtering |
+| Token in logs | Query/signed URL logged | Redacted audits, no bearer URLs |
+| Arbitrary export destination | User supplies external URL | Destination registry and egress policy |
+| SSRF in push URL | Server fetches internal hosts | Host/IP/redirect checks + network policy |
 | CDN/public object | Misconfigured ACL | Private storage, secure delivery |
-| Link forwarding | Signed URL bị gửi cho người khác | Auth binding, short validity và risk controls |
-| Download copy không thu hồi | File lưu trên laptop | Recipient controls, no false erase claim |
-| CSV formula execution | User-controlled cell value | Format-aware safe encoding/tests |
-| Hidden spreadsheet sheets | Metadata/hidden data | Output format validation |
-| PDF overlay redaction | Text layer vẫn chứa PII | True redaction + verification |
-| ZIP nested secret files | Bundling theo wildcard | File allowlist/content inspection |
-| DLP bypass do encrypted archive | Scanner không giải mã | Unknown → restrict/review |
-| Excess records do pagination | Mutation/offset drift | Snapshot semantics/reconciliation |
-| Incomplete export | Cursor expired/worker crash | Partial status và retry logic |
+| Link forwarding | Signed URL shared with third parties | Auth binding, short TTL, risk controls |
+| Unrevocable downloaded copy | File saved on laptop | Recipient controls, no false erase claims |
+| CSV formula execution | User-controlled cell payload | Format-aware safe encoding/tests |
+| Hidden spreadsheet sheets | Metadata/hidden tabs | Output format validation |
+| PDF overlay redaction | Text layer still holds PII | True redaction + verification |
+| ZIP nested secret files | Wildcard bundling | File allowlists/content inspection |
+| Encrypted archive DLP bypass | Scanner cannot decrypt | Unknown -> restrict/review |
+| Excess records via pagination | Concurrent mutation/offset drift | Snapshot semantics/reconciliation |
+| Incomplete export | Expired cursor/worker crash | Partial status and retry logic |
 | Replayed webhook | Duplicate/out-of-order events | Versioning/idempotency |
-| Source deleted but sync reimports | Replay stale snapshot | Deletion ledger/restore safeguards |
-| Vendor recipient changed | Same domain, wrong team | Approved recipient identity/scope |
-| Data residency changed | Export worker/region mới | Destination/data-flow review |
-| DLP vendor retains sample | Scanner tự tạo bản ngoài | Processor inventory/retention |
-| Logs hold raw filters/IDs | Error logging | Metadata-only audit |
-| File staging included in backup | Backup agent snapshots temp | Inventory/restore lifecycle |
-| Old object versions remain | Delete marker only | Version-aware cleanup |
-| Legal hold mistakenly bypassed | Janitor blindly deletes | Hold-aware cleanup |
+| Deleted source re-imported | Stale snapshot replay | Deletion ledger/restore safeguards |
+| Vendor recipient shifted | Same domain, wrong team | Approved recipient identity/scope |
+| Data residency shifted | New export worker/region | Destination/data-flow review |
+| DLP vendor retains samples | Scanner creates external copies | Processor inventory/retention |
+| Logs store raw filters/IDs | Verbose error logging | Metadata-only audits |
+| Temp staging in backups | Backup agent snapshots temp dirs | Inventory/restore lifecycle |
+| Old object versions remain | Delete markers only | Version-aware cleanup |
+| Legal hold accidentally purged | Janitor deletes blindly | Hold-aware cleanup |
 | Shared encryption key destroyed | Overbroad crypto erase | Key/hold dependency review |
-| Unauthorized DSAR | Requester identity không được xác thực | Secure identity verification |
-| DSAR cross-person data | Third-party notes in ticket | Scope and rights/exception review |
-| Migration export too broad | “Copy everything” during offboarding | Migration inventory/approval |
-| Restore republishes old file | Recovery resumes stale delivery job | Current auth/policy replay |
-| Service account exported unusually | Compromised token or misuse | Rate, volume and behavior monitoring |
+| Unauthorized DSAR | Unverified requester identity | Strong identity verification |
+| Cross-person DSAR data | Third-party notes inside tickets | Scope and rights/exception reviews |
+| Overbroad migration export | "Copy everything" on offboarding | Migration inventory/approval |
+| Restore republishes old files | Recovery resumes stale delivery jobs | Reapply current auth/policy |
+| Service account export spike | Compromised token or misuse | Rate, volume, and behavioral monitoring |
 
-### 31.1. Khác biệt giữa lỗi vận hành và hành vi tấn công
+### 31.1. Distinguishing Operational Failure from Attack
 
-Một worker bị timeout, bỏ file ở staging có thể là lỗi. Một người lạm dụng quyền export dữ liệu khách hàng ngoài scope có thể là vi phạm/tấn công. Xử lý dựa trên **bằng chứng, quyền và tác động**, không tự suy đoán động cơ.
+A timed-out worker leaving staging files behind may be an operational bug. Someone abusing export privileges to pull out-of-scope customer records may be a breach/attack. Base responses on **evidence, authority, and impact**, not assumptions about intent.
 
-### 31.2. Phân loại theo tác động, không chỉ file size
+### 31.2. Classify by Impact, Not File Size Alone
 
-Một CSV vài kilobyte chứa secret token hoặc hồ sơ cá nhân nhạy cảm có thể nguy hiểm hơn báo cáo aggregate nhiều megabyte. Dùng classification, purpose, recipient và exposure path cùng volume.
+A tiny CSV holding secret tokens or sensitive personal records can be far riskier than a multi-megabyte aggregate report. Weigh classification, purpose, recipient, and exposure paths alongside volume.
 
-## 32. Bộ kiểm thử SaaS export: policy, dữ liệu và vòng đời
+## 32. SaaS Export Test Suite: Policy, Data, and Lifecycle
 
-Dùng **synthetic tenant/customer data, approved test recipients và mock delivery endpoints**; không xuất raw dữ liệu production vào CI. Các kết quả có môi trường và phạm vi cụ thể.
+Use **synthetic tenant/customer data, approved test recipients, and mock delivery endpoints**; never export real production data into CI. Test results apply strictly to their tested environment and scope.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| T01 | Requester chưa xác thực | DENY trước export |
-| T02 | Role chỉ được view, không export | DENY |
-| T03 | Không có approved purpose | DENY/REVIEW |
-| T04 | Data owner chưa chỉ định | RESTRICT/ESCALATE |
-| T05 | Tenant A xin export tenant B | DENY |
-| T06 | Client tự khai tenantId có quyền | Server không tin |
-| T07 | Record thuộc tenant nhưng user không có case access | DENY |
-| T08 | Download link bị dùng bởi user khác | DENY hoặc policy-aware validation |
-| T09 | Đổi job ID để tải artifact khác | IDOR test fail-closed |
-| T10 | User có quyền aggregate nhưng chọn full customer records | DENY |
-| T11 | Email contact không nằm trong allowlist report | Không có trong output |
-| T12 | Phone/notes bị ẩn trong UI nhưng API export raw | Integration test fail |
-| T13 | Source thêm secondaryEmail | Không tự chảy sang file |
-| T14 | JSON nested object có phone | Recursive schema validation block |
-| T15 | SQL SELECT * tạo staging raw | Code/data-flow review fail |
+| T01 | Unauthenticated requester | DENY before export |
+| T02 | Role grants view only, not export | DENY |
+| T03 | No approved purpose | DENY/REVIEW |
+| T04 | No assigned data owner | RESTRICT/ESCALATE |
+| T05 | Tenant A requests tenant B export | DENY |
+| T06 | Client asserts an authorized `tenantId` | Server ignores untrusted claim |
+| T07 | Record belongs to tenant, but user lacks case access | DENY |
+| T08 | Download link used by another user | DENY or policy-bound validation |
+| T09 | Swapping job ID to download another artifact | IDOR test fails closed |
+| T10 | User with aggregate rights selects full customer rows | DENY |
+| T11 | Contact email excluded from report allowlist | Absent from output |
+| T12 | Phone/notes masked in UI, raw in API | Integration test fails |
+| T13 | Source adds `secondaryEmail` | Does not automatically leak to output |
+| T14 | Nested JSON contains phone | Recursive schema validation blocks it |
+| T15 | SQL `SELECT *` populates raw staging | Code/data-flow review fails |
 | T16 | Unknown classification | RESTRICT_AND_REVIEW |
-| T17 | File ZIP chứa SECRET bên trong | Policy theo nhãn file nhạy nhất |
-| T18 | Output PDF có raw text layer sau che đen | True-redaction validation fail |
-| T19 | XLSX có hidden sheet chứa PII | Format inspection fail |
-| T20 | CSV chứa user-controlled formula-like cell | Safe export encoding test |
-| T21 | Trường metadata/filename chứa email | Opaque naming |
-| T22 | Export aggregate nhóm 1 người | Disclosure review/suppression |
-| T23 | Filter combinations tiết lộ cá nhân | Query/output control |
-| T24 | Masking thay email nhưng vẫn stable join link | Không tự anonymous |
-| T25 | Export không có record count giới hạn | Quota review |
-| T26 | Một user gửi quá nhiều bulk jobs | Throttled/capped |
-| T27 | Scheduled export chạy sau role revoke | Recheck, block |
-| T28 | Approval hết hạn trước delivery | Không cấp link |
-| T29 | Recipient đổi trong khi job đang chạy | Reapproval/version review |
-| T30 | Client chỉ định arbitrary destination URL | DENY |
-| T31 | Destination redirect tới internal network | Egress/SSRF guard |
-| T32 | Connector có broad OAuth scope | Restrict effective data use |
-| T33 | OAuth token bị ghi vào log | Logging test fail |
-| T34 | User gỡ OAuth connector | Ngừng sync, review existing copies |
-| T35 | SaaS provider thêm một field nhạy cảm | Schema drift alert |
-| T36 | SaaS provider đổi API pagination | Regression/reconciliation |
-| T37 | Offset pagination trong dataset biến động | Detect duplicate/missing |
-| T38 | Cursor hết hạn giữa bulk job | Partial + checkpoint/retry |
-| T39 | Cursor token dùng tenant khác | Scope binding reject |
-| T40 | Snapshot không nhất quán | Limitations rõ, không claim full snapshot |
-| T41 | Trang bị lặp sau API retry | Dedup/idempotency |
-| T42 | Worker crash sau tạo temp file | Orphan cleanup |
-| T43 | Upload artifact thất bại giữa chừng | Abort multipart/cleanup |
-| T44 | Queue ACK nhưng generator chưa chạy | Không ghi file completed |
-| T45 | File tạo xong nhưng content validation fail | Block delivery |
-| T46 | DLP scanner không đọc encrypted archive | RESTRICT/REVIEW |
-| T47 | DLP alert phát sau transfer | Incident, không gọi preventive |
-| T48 | Scanner cloud nhận một copy mới | Vendor inventory/retention |
-| T49 | Generated artifact không được mã hóa theo class | Block hoặc remediate |
-| T50 | Signed URL dài hạn với sensitive dataset | Policy fail |
-| T51 | Signed URL bị gửi vào support ticket | Safe logging test fail |
-| T52 | Signed URL đã hết hạn nhưng object còn | Không báo deleted |
-| T53 | Link bị revoke nhưng file đã download | Recipient copy vẫn tồn |
-| T54 | Unauthorized download nhận HTTP 404 | Không dùng 404 làm evidence erasure |
-| T55 | Public object ACL mở không chủ ý | Block/incident |
-| T56 | API push tới approved domain nhưng wrong recipient | Recipient identity validation |
-| T57 | Delivery timeout sau vendor receive | UNKNOWN/reconcile, bounded retry |
-| T58 | Retry delivery sinh file duplicate | Idempotency/manifest binding |
-| T59 | File checksum sai khi chuyển | Fail integrity/retransfer scoped |
-| T60 | Chữ ký file hợp lệ nhưng có raw email trái policy | Content validation vẫn fail |
-| T61 | Download response bị cache ở shared proxy | Header/runtime review |
-| T62 | Browser download tự sync cloud drive | Không claim backend quản lý bản đó |
-| T63 | SaaS connector chuyển region mới | Transfer review |
-| T64 | Vendor thêm subprocessor | Contract/risk reapproval |
-| T65 | Vendor dùng data training ngoài purpose | DENY/contract incident |
-| T66 | Recipient ACK nhưng chưa attest delete | Không VERIFIED |
-| T67 | Export file nằm trong email backup | Recipient lifecycle review |
-| T68 | Object store có old versions | Version-aware cleanup |
-| T69 | Cloud replication giữ bản khác region | Replica inventory/verification |
-| T70 | Temp file có trong VM snapshot | Backup/restore safeguard |
-| T71 | Staging cleanup job lỗi | CLEANUP_PARTIAL |
-| T72 | Janitor xóa artifact đang hold | BLOCK theo hold |
-| T73 | Janitor xóa pending active download | Lease/status review |
-| T74 | Data source đổi khi job queued | Source/version recheck |
-| T75 | Source deletion event chưa propagate connector | Downstream reconciliation |
-| T76 | Incremental sync bỏ tombstone | Data lifecycle test fail |
-| T77 | CDC replay hồi sinh record đã xóa | Reappearance guard |
-| T78 | Restore mở old export link | Policy replay phải chặn |
-| T79 | Audit chứa raw CSV | Data minimization fail |
-| T80 | Audit chứa bearer token/signed URL | Secret leakage fail |
-| T81 | Audit userRef có thể liên kết cá nhân | Restricted audit access/retention |
-| T82 | Evidence chỉ có HTTP 200 | Không claim all copies verified |
-| T83 | Approval có chữ ký nhưng field allowlist sai | Content test fail |
-| T84 | Export mục đích support bị tái dùng marketing | DENY |
-| T85 | DSAR yêu cầu không xác minh identity | Không xuất |
-| T86 | DSAR trả nội dung bên thứ ba ngoài scope | Rights/exception review |
-| T87 | Migration export thiếu file attachments | Completeness reconciliation |
-| T88 | Migration export có credentials/log secrets | Output sanitization |
-| T89 | Tenant chấm dứt hợp đồng, connector vẫn chạy | Revoke/cleanup workflow |
-| T90 | Test PASS ở sandbox nhưng production copy chưa xác minh | Không global VERIFIED |
-| T91 | One-off report bị đưa vào permanent BI store | New data asset lifecycle |
-| T92 | API export gửi data class không được support vendor duyệt | DENY |
-| T93 | Worker dùng service token có quyền mọi tenants | Least privilege review |
-| T94 | KMS key bị rotate nhưng artifacts vẫn đọc được | Không gọi deleted |
-| T95 | Shared key bị destroy khi còn data phải giữ | Chặn destructive action |
-| T96 | Download log tăng đột biến ngoài thời gian bình thường | Risk alert và assessment |
-| T97 | Screenshot/CI export fixture có PII thật | Synthetic test policy fail |
-| T98 | Quarantine file không có owner/expiry | Escalate |
-| T99 | Export job completed nhưng cleanup unknown | Overall PARTIAL |
-| T100 | Schema/recipient/policy đã thay nhưng job retry dùng manifest cũ | Stale manifest blocked |
+| T17 | ZIP archive contains a SECRET file | Policy follows highest sensitivity label |
+| T18 | Output PDF keeps raw text layer under black box | True-redaction validation fails |
+| T19 | XLSX has hidden sheet with PII | Format inspection fails |
+| T20 | CSV contains user-controlled formula-like cell | Safe export encoding test passes |
+| T21 | Metadata/filename embeds email | Opaque naming enforced |
+| T22 | Aggregate export yields single-person cell | Disclosure review/suppression triggers |
+| T23 | Filter combinations isolate an individual | Query/output control intervenes |
+| T24 | Email masked but keeps stable join key | Not treated as anonymous |
+| T25 | Export lacks record count cap | Quota review flags it |
+| T26 | Single user submits excessive bulk jobs | Throttled/capped |
+| T27 | Scheduled export runs after role revocation | Rechecks and blocks |
+| T28 | Approval expires prior to delivery | No download link issued |
+| T29 | Recipient changes while job runs | Reapproval/version review triggers |
+| T30 | Client supplies arbitrary destination URL | DENY |
+| T31 | Destination redirects to internal network | Egress/SSRF guard blocks |
+| T32 | Connector holds broad OAuth scope | Effective data use restricted |
+| T33 | OAuth token written to log | Logging test fails |
+| T34 | User disconnects OAuth connector | Sync stops; existing copies reviewed |
+| T35 | SaaS vendor adds a sensitive field | Schema drift alert triggers |
+| T36 | SaaS vendor changes API pagination | Regression/reconciliation catches it |
+| T37 | Offset pagination over mutating dataset | Detects duplicates/gaps |
+| T38 | Cursor expires mid-bulk-job | Partial state + checkpoint/retry |
+| T39 | Cursor token used on different tenant | Scope binding rejects |
+| T40 | Inconsistent snapshot | Clear limitations; never claim full consistency |
+| T41 | Page duplicated on API retry | Deduplication/idempotency handles it |
+| T42 | Worker crashes after creating temp file | Orphan cleanup reclaims it |
+| T43 | Artifact upload fails mid-stream | Multipart upload aborted/cleaned up |
+| T44 | Queue ACK without generator run | Job not marked file completed |
+| T45 | File created, but content validation fails | Delivery blocked |
+| T46 | DLP scanner cannot read encrypted archive | RESTRICT/REVIEW |
+| T47 | DLP alert fires post-transfer | Treated as incident, not preventive control |
+| T48 | Cloud scanner creates a retained copy | Added to vendor inventory/retention |
+| T49 | Generated artifact lacks required encryption | Blocked or remediated |
+| T50 | Long-lived signed URL for sensitive dataset | Policy check fails |
+| T51 | Signed URL pasted into support ticket | Safe logging test fails |
+| T52 | Signed URL expires while object remains | Not reported deleted |
+| T53 | Link revoked after file downloaded | Recipient copy flagged as persistent |
+| T54 | Unauthorized download returns HTTP 404 | Never use 404 as erasure evidence |
+| T55 | Public object ACL accidentally opened | Blocked/treated as incident |
+| T56 | API push targets approved domain, wrong team | Recipient identity validation rejects |
+| T57 | Delivery times out after vendor receipt | `UNKNOWN`/reconcile, bounded retry |
+| T58 | Delivery retry spawns duplicate file | Idempotency/manifest binding prevents |
+| T59 | File checksum mismatches in transit | Integrity fails; scoped retransfer |
+| T60 | Valid signature, yet raw email violates policy | Content validation still fails |
+| T61 | Download response cached by shared proxy | Headers/runtime review catches |
+| T62 | Browser download auto-syncs to cloud drive | Do not claim backend governs that copy |
+| T63 | SaaS connector moves to new region | Cross-border/transfer review triggers |
+| T64 | Vendor adds new subprocessor | Contract/risk reapproval triggers |
+| T65 | Vendor trains models out of purpose | DENY/contract incident |
+| T66 | Recipient ACKs without deletion attestation | Remains non-VERIFIED |
+| T67 | Export file sits in email backup | Recipient lifecycle review covers |
+| T68 | Object store retains prior versions | Version-aware cleanup handles |
+| T69 | Cloud replication mirrors to another region | Replica inventory/verification covers |
+| T70 | Temp file captured in VM snapshot | Backup/restore safeguards apply |
+| T71 | Staging cleanup job fails | Marked `CLEANUP_PARTIAL` |
+| T72 | Janitor attempts to delete held artifact | Blocked by active hold |
+| T73 | Janitor attempts to delete active pending download | Protected by lease/status check |
+| T74 | Data source mutates while job queued | Source/version rechecked |
+| T75 | Source deletion event misses connector | Downstream reconciliation catches |
+| T76 | Incremental sync omits tombstones | Data lifecycle test fails |
+| T77 | CDC replay resurrects deleted record | Reappearance guard blocks |
+| T78 | Restore re-exposes expired export link | Policy replay blocks |
+| T79 | Audit stores raw CSV | Data minimization check fails |
+| T80 | Audit logs bearer token/signed URL | Secret leakage test fails |
+| T81 | Audit `userRef` is linkable to individual | Restricted audit access/retention applied |
+| T82 | Evidence consists solely of HTTP 200 | Do not claim all copies verified |
+| T83 | Signed approval has wrong field allowlist | Content test fails |
+| T84 | Support export reused for marketing | DENY |
+| T85 | Unverified identity DSAR request | No data exported |
+| T86 | DSAR returns out-of-scope third-party text | Rights/exception review intervenes |
+| T87 | Migration export drops attachments | Completeness reconciliation flags |
+| T88 | Migration export captures secrets/log tokens | Output sanitization catches |
+| T89 | Tenant terminates contract; connector keeps running | Revoke/cleanup workflow stops it |
+| T90 | Sandbox tests pass, production copy unverified | Not globally VERIFIED |
+| T91 | One-off report loaded into permanent BI table | Tracked as new data asset lifecycle |
+| T92 | API export sends unapproved data class to vendor | DENY |
+| T93 | Worker service token spans all tenants | Least-privilege review flags |
+| T94 | KMS key rotated while artifacts remain readable | Not reported deleted |
+| T95 | Shared key destroyed while data under hold | Destructive action blocked |
+| T96 | Off-hours download spike | Risk alert and assessment triggered |
+| T97 | CI screenshot/fixture uses real PII | Synthetic test policy fails |
+| T98 | Quarantined file lacks owner/expiry | Escalated |
+| T99 | Export job finishes while cleanup stays unknown | Overall status marked PARTIAL |
+| T100 | Schema/recipient/policy changed; retry uses stale manifest | Stale manifest blocked |
 
-### 32.1. Các tầng kiểm thử
+### 32.1. Testing Layers
 
-**Authorization tests:** SSO, RBAC/ABAC, tenant/record/field scopes, step-up và approval.
+**Authorization tests:** SSO, RBAC/ABAC, tenant/record/field scopes, step-up, and approvals.
 
-**Data correctness tests:** projection, output schema, nested fields, consistency snapshot, pagination, counts và format-specific encoding.
+**Data correctness tests:** projections, output schemas, nested fields, consistency snapshots, pagination, counts, and format-specific encoding.
 
-**Security/DLP tests:** recipient, arbitrary destinations, object ACL, secrets, signed links, CSV/PDF/ZIP và scanner capabilities.
+**Security/DLP tests:** recipients, arbitrary destinations, object ACLs, secrets, signed links, CSV/PDF/ZIP checks, and scanner capabilities.
 
-**Lifecycle tests:** temporary artifacts, object versions, vendor copies, retention, holds, restore, deletion propagation.
+**Lifecycle tests:** temporary artifacts, object versions, vendor copies, retention, holds, restores, and deletion propagation.
 
-**Governance tests:** data subject requests, migration, contract changes, audit minimization, evidence semantics.
+**Governance tests:** data subject requests, migrations, contract changes, audit minimization, and evidence semantics.
 
-### 32.2. Ví dụ kết quả thử nghiệm có giới hạn
+### 32.2. Example Bounded Test Result
 
 ~~~text
 TEST_ID: T13
@@ -1595,130 +1595,130 @@ RESULT: PASS_FOR_TEST_EXPORT_PROJECTION
 LIMITATIONS: production, vendor copies and backups not evaluated
 ~~~
 
-Không gọi **PASS_FOR_TEST_EXPORT_PROJECTION** là chứng cứ mọi bản xuất production đã được cleanup.
+Never cite `PASS_FOR_TEST_EXPORT_PROJECTION` as proof that all production exports have been cleaned up.
 
-## 33. Runbook: sự cố liên quan SaaS export
+## 33. Runbooks: SaaS Export Incidents
 
-### 33.1. Sự cố A — Xuất nhầm toàn bộ email khách hàng
+### 33.1. Incident A — Accidental Export of Full Customer Emails
 
-1. **Containment:** revoke link/disable export path, chặn job tương tự khi có thẩm quyền.
-2. **Scope:** xác định requester, policy, tenant, field set, volume và recipient.
-3. **Copies:** inventory worker temp, object versions, downloads, email, vendor, logs và backups.
-4. **Protection:** không đính kèm raw CSV vào incident ticket.
-5. **Assessment:** security/privacy/legal đánh giá tác động và nghĩa vụ theo bối cảnh.
-6. **Remediation:** sửa source projection/allowlist, current auth, schema tests.
-7. **Recipient handling:** phối hợp yêu cầu xử lý copies đã nhận theo contract/policy.
-8. **Evidence:** ghi trạng thái per-copy VERIFIED/PARTIAL/UNKNOWN, không kết luận từ revoke URL.
-9. **Prevention:** test khi schema thêm field, review broad export permissions.
-10. **Closure:** người có thẩm quyền ký nhận scope và limitations.
+1. **Containment:** revoke links/disable the export path and halt similar jobs under proper authority.
+2. **Scope:** identify requester, policy, tenant, field set, volume, and recipient.
+3. **Copies:** inventory worker temps, object versions, downloads, emails, vendors, logs, and backups.
+4. **Protection:** never attach raw CSVs to incident tickets.
+5. **Assessment:** security/privacy/legal evaluate impact and contextual obligations.
+6. **Remediation:** fix source projections/allowlists, current auth checks, and schema tests.
+7. **Recipient handling:** coordinate deletion/return of received copies per contract/policy.
+8. **Evidence:** log per-copy status (`VERIFIED`/`PARTIAL`/`UNKNOWN`); never assume URL revocation deleted copies.
+9. **Prevention:** add schema-change tests and review broad export permissions.
+10. **Closure:** authorized owner signs off on verified scope and limitations.
 
-### 33.2. Sự cố B — Download URL công khai bị lộ
+### 33.2. Incident B — Exposed Public Download URL
 
-1. Hạn truy cập/revoke token nếu phương pháp hỗ trợ.
-2. Kiểm tra object ACL và các bản đã download theo logs tin cậy.
-3. Không đưa nguyên signed URL vào public incident.
-4. Xác định artifact classification/recipients và exposure window.
-5. Rotate/adjust signing credentials nếu có bằng chứng compromise phù hợp.
-6. Khắc phục việc log URL, referrer/caching và expiry quá rộng.
-7. Dùng authenticated download hoặc controls phù hợp risk.
-8. Theo dõi vendor/client copies không thể thu hồi tự động.
+1. Restrict access/revoke tokens where supported.
+2. Inspect object ACLs and downloads using trusted logs.
+3. Keep raw signed URLs out of public incident reports.
+4. Determine artifact classification/recipients and exposure window.
+5. Rotate/adjust signing credentials if compromise evidence warrants it.
+6. Fix URL logging, referrers/caching, and overly long expiries.
+7. Switch to authenticated downloads or risk-matched controls.
+8. Follow up on vendor/client copies that cannot be recalled automatically.
 
-### 33.3. Sự cố C — Connector xuất sai tenant
+### 33.3. Incident C — Connector Exported Wrong Tenant
 
-1. Dừng connector và token scope bị ảnh hưởng.
-2. Xác minh tenant mapping, joins, record lists và output fields.
-3. Xác định destination đã nhận bao nhiêu, lúc nào, các bản copy.
-4. Bảo vệ audit metadata; không nhân raw datasets.
-5. Revoke/quarantine recipient copies khi khả thi, theo thẩm quyền.
-6. Sửa verified server-side tenant scope và test negative.
-7. Đánh giá impacts/notifications theo chính sách/luật/hợp đồng.
-8. Không resume tới khi re-evaluation, canary và owner signoff.
+1. Halt the affected connector and token scope.
+2. Audit tenant mappings, joins, record lists, and output fields.
+3. Determine how much the destination received, when, and what copies exist.
+4. Protect audit metadata; do not duplicate raw datasets.
+5. Revoke/quarantine recipient copies where feasible under proper authority.
+6. Fix server-side verified tenant scope and add negative tests.
+7. Evaluate impacts/notifications under policies, laws, and contracts.
+8. Do not resume until re-evaluation, canary testing, and owner sign-off.
 
-### 33.4. Sự cố D — File export bị bỏ quên trong cloud bucket
+### 33.4. Incident D — Forgotten Export File in a Cloud Bucket
 
-1. Hạn quyền public/tải hoặc tách bucket/prefix theo policy.
-2. Kiểm tra owner, active jobs, legal holds và purpose.
-3. Inventory key, version, replication, multipart uploads, backups.
-4. Tạo approved cleanup manifest; tránh bulk delete theo wildcard.
-5. Executor dọn đúng objects/versions được phép.
-6. Verifier kiểm tra actual storage và limitations.
-7. Giữ CLEANUP_PARTIAL nếu còn version hoặc backup chưa xử lý.
-8. Thêm lifecycle policy, orphan alert và regression test.
+1. Block public/download access or isolate the bucket/prefix per policy.
+2. Check owner, active jobs, legal holds, and purpose.
+3. Inventory keys, versions, replication, multipart uploads, and backups.
+4. Build an approved cleanup manifest; avoid wildcard bulk deletes.
+5. Executor deletes only authorized objects/versions.
+6. Verifier inspects actual storage and documents limitations.
+7. Retain `CLEANUP_PARTIAL` if versions or backups remain unhandled.
+8. Add lifecycle rules, orphan alerts, and regression tests.
 
-### 33.5. Sự cố E — Restore làm sống lại export đã hết quyền
+### 33.5. Incident E — Restore Revives Expired Exports
 
-1. Cách ly restore environment, không mở download API.
-2. Đọc current export/deletion/revocation ledger.
-3. Kiểm tra file/job/link state từ snapshot cũ.
-4. Hủy/quarantine artifacts không còn purpose/authorization.
-5. Không replay delivery jobs đã revoke/hết hạn.
-6. Rebuild indexes/caches theo source/policy hiện tại.
-7. Test truy cập âm tính và tenant isolation trước reopen.
-8. Ghi restore evidence/owner signoff và cập nhật DR procedure.
+1. Isolate the restored environment; keep download APIs closed.
+2. Read the current export/deletion/revocation ledger.
+3. Inspect files/jobs/links restored from the old snapshot.
+4. Cancel/quarantine artifacts lacking active purpose/authorization.
+5. Do not replay revoked/expired delivery jobs.
+6. Rebuild indexes/caches from current source/policy state.
+7. Run negative access and tenant-isolation tests before reopening.
+8. Record restore evidence/owner sign-off and update DR runbooks.
 
-### 33.6. Sự cố F — User yêu cầu export theo quyền cá nhân nhưng chứa dữ liệu người khác
+### 33.6. Incident F — Personal Rights Export Contains Third-Party Data
 
-1. Xác minh identity và request scope an toàn.
-2. Xác định records có mixed-party content hoặc nghĩa vụ khác.
-3. Đưa case cần review theo thẩm quyền, không export all tự động.
-4. Chuẩn bị output tối thiểu với redact/withhold có căn cứ khi áp dụng.
-5. Kiểm tra attachment/PDF text layer và metadata.
-6. Giao qua authenticated/restricted channel phù hợp.
-7. Ghi audit metadata về decision và delivery, không lưu full raw file trong log.
-8. Phân biệt quyền chủ thể dữ liệu với quyền admin bulk export.
+1. Verify requester identity and request scope securely.
+2. Identify records with mixed-party content or competing obligations.
+3. Route ambiguous cases for authorized review rather than auto-exporting everything.
+4. Prepare minimal output with justified redactions/withholdings where applicable.
+5. Inspect attachments, PDF text layers, and metadata.
+6. Deliver via an appropriately authenticated/restricted channel.
+7. Log metadata about decisions and delivery without storing full raw files in logs.
+8. Keep data subject export workflows separate from admin bulk exports.
 
-### 33.7. Không dùng chữ “đã xử lý xong” để che UNKNOWN
+### 33.7. Never Hide UNKNOWN Behind "Resolved"
 
-Báo cáo sự cố nên nêu **đã chặn kênh nào, những bản nào đã kiểm chứng, vùng nào chưa kiểm chứng, người chịu trách nhiệm, mốc review và giới hạn của claim**.
+Incident reports should document **which channels were blocked, which copies were verified, which areas remain unverified, accountable owners, review dates, and claim boundaries**.
 
-## 34. Case study: xuất dữ liệu SaaS từ nền tảng đặt lịch
+## 34. Case Study: SaaS Export on an Appointment Booking Platform
 
-**Kiến trúc giả định:** Doanh nghiệp dùng một SaaS quản lý lịch hẹn, Spring Boot integration service, PostgreSQL, API gateway, Redis, Kafka, BI/warehouse, object storage, notification vendor, support ticket system và backup/DR. Khách hàng thuộc nhiều tenants. Dữ liệu có các nhãn như **INTERNAL**, **CONFIDENTIAL**, **PERSONAL_CONTACT** và **SECRET** theo taxonomy giả định.
+**Hypothetical architecture:** An enterprise runs an appointment SaaS, a Spring Boot integration service, PostgreSQL, an API gateway, Redis, Kafka, BI/warehouse, object storage, a notification vendor, a support ticketing system, and backup/DR. Customers belong to multiple tenants. Data uses hypothetical labels such as **INTERNAL**, **CONFIDENTIAL**, **PERSONAL_CONTACT**, and **SECRET**.
 
-### 34.1. Yêu cầu 1 — Báo cáo tháng cho bộ phận vận hành
+### 34.1. Requirement 1 — Monthly Operations Report
 
-**Business question:** Mỗi tháng có bao nhiêu lịch hoàn tất hoặc hủy, theo từng đơn vị được phép?
+**Business question:** How many appointments completed or canceled per month, per authorized facility?
 
-**Không cần:** email, phone, raw notes, customerRef, exact IP, marketing identifier.
+**Not needed:** emails, phones, raw notes, `customerRef`, exact IPs, marketing identifiers.
 
-**Thiết kế:**
+**Design:**
 
-1. Data owner duyệt purpose **BOOKING_MONTHLY_AGGREGATE**.
-2. Verified actor có quyền report cho đúng tenants/facilities.
-3. Source projection chỉ lấy month, status và count.
-4. Small-group disclosure review theo recipient/report use.
-5. Output schema allowlist và content validation.
-6. Lưu artifact trong managed staging có TTL được duyệt.
-7. Authenticated download/managed BI delivery.
-8. Log safe manifest, job status, row count, recipient, policy version.
-9. Dọn các bản tạm và kiểm chứng trong scope.
+1. Data owner approves purpose **BOOKING_MONTHLY_AGGREGATE**.
+2. Verified actor holds reporting rights for the specific tenants/facilities.
+3. Source projection selects only month, status, and count.
+4. Small-group disclosure review matched to recipient/report usage.
+5. Output schema allowlist and content validation.
+6. Store artifact in managed staging with approved TTL.
+7. Authenticated download or managed BI delivery.
+8. Log safe manifest, job status, row count, recipient, and policy version.
+9. Clean up temporary copies and verify within scope.
 
-### 34.2. Yêu cầu 2 — Support partner cần xử lý ticket cụ thể
+### 34.2. Requirement 2 — Support Partner Resolving a Specific Ticket
 
-Một vendor được phép giải quyết sự cố liên quan ticket cụ thể. Họ không cần **toàn bộ lịch hẹn của tenant**, nhưng có thể cần error code, service version và phần nội dung đã được review.
+An authorized vendor helps resolve an issue on a specific ticket. They do not need **the tenant's entire appointment table**, though they may need error codes, service versions, and reviewed excerpts.
 
-| Thành phần | Thiết kế tối thiểu |
+| Component | Minimal Design |
 |---|---|
-| Scope | Ticket/case refs đã xác minh, không export all |
-| Recipient | Partner trong approved recipient registry |
-| Purpose | Chỉ giải quyết support case |
-| Fields | Error code, technical context đã giảm định danh |
-| Sensitive notes | Redaction/manual review khi cần |
-| Attachments | Chỉ file cần thiết, scan/classify và true redaction |
-| Delivery | Managed recipient channel, hạn quyền theo policy |
-| Retention | Theo contract/case lifecycle |
-| Audit | Safe ticket/export reference và outcome |
-| Deletion | Request and attestation theo hợp đồng |
+| Scope | Verified ticket/case refs; no export-all |
+| Recipient | Partner listed in approved recipient registry |
+| Purpose | Strictly resolving the support case |
+| Fields | Error codes, reduced technical context |
+| Sensitive notes | Redaction/manual review when needed |
+| Attachments | Strictly required files, scanned/classified, true redaction |
+| Delivery | Managed recipient channel, policy-bounded access |
+| Retention | Per contract/case lifecycle |
+| Audit | Safe ticket/export reference and outcome |
+| Deletion | Request and attestation per contract |
 
-**Điểm kiểm tra:** Một support admin được xem toàn bộ lịch trong UI không có quyền gửi chúng cho vendor. Approval của **case-specific share** không tự biến thành bulk dataset export.
+**Checkpoint:** A support admin able to view all appointments in the UI still cannot bulk-send them to a vendor. Approval for a **case-specific share** never extends to bulk dataset exports.
 
-### 34.3. Yêu cầu 3 — Đồng bộ sang BI SaaS
+### 34.3. Requirement 3 — Syncing to BI SaaS
 
-Một connector đã được duyệt có API token. Trong ngày đầu, nó đọc raw **appointments** table và giữ email ở staging vì adapter mặc định dùng full schema.
+An approved connector holds an API token. On day one, it reads the raw `appointments` table and lands emails in staging because the default adapter pulls full schemas.
 
-**Cách sửa:** chỉ xuất approved dataset projection ngay từ source; ràng buộc token scope, tenant, recipient, region và purpose. Mọi new fields phải được reject/review trước khi materialize. Với historical data đã chuyển sang BI, kiểm kê copies và xử lý theo nghĩa vụ/retention thay vì chỉ sửa pipeline tương lai.
+**Fix:** export only the approved dataset projection directly from the source; bind token scope, tenant, recipient, region, and purpose. Reject/review any new fields before materializing them. For historical data already synced to BI, inventory copies and handle them under retention obligations rather than fixing only future runs.
 
-### 34.4. Một chu trình job thực tế
+### 34.4. Realistic Job Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -1750,9 +1750,9 @@ sequenceDiagram
     A-->>U: Status with limitations
 ~~~
 
-### 34.5. Khi job tạo file nhưng chưa được nhận
+### 34.5. When a File Is Generated but Not Yet Received
 
-Giả định object file đã tạo, DLP pass, download link đã cấp, nhưng không có evidence người nhận tải. Trạng thái có thể là:
+Suppose the object file was created, passed DLP, and a download link was issued, with no download evidence yet. Status may read:
 
 ~~~json
 {
@@ -1768,290 +1768,290 @@ Giả định object file đã tạo, DLP pass, download link đã cấp, nhưng
 }
 ~~~
 
-Không ghi “khách đã nhận và xóa file” từ một status ACCESS_GRANTED.
+Never report "customer received and deleted the file" based on `ACCESS_GRANTED`.
 
-### 34.6. Khi schema đổi hoặc ticket có ghi chú nhạy cảm
+### 34.6. Schema Drift or Sensitive Ticket Notes
 
-SaaS provider thêm **alternateEmail**, trong khi contract đang cho phép đúng ba aggregate fields. Strict allowlist không xuất trường mới; CI/schema drift kiểm tra, data owner review nếu cần thay contract. Với support ticket free-text, không dùng trường đó tự động; cần scanner/structured projection hoặc review phù hợp trước khi chia sẻ.
+The SaaS provider adds `alternateEmail`, while the contract allows only the three aggregate fields. A strict allowlist omits the new field; CI/schema drift alerts trigger, and the data owner reviews any proposed contract change. Free-text support notes are never exported automatically; apply scanning, structured projection, or proper review prior to sharing.
 
-### 34.7. Khi xóa dữ liệu nguồn sau export
+### 34.7. Deleting Source Data After Export
 
-Lifecycle owner kiểm kê: managed artifact, object versions, BI staging, email vendor, downloads, snapshots. Bản nào có evidence đủ thì ghi VERIFIED_FOR_SCOPE; vendor copy chưa có attestation được ghi UNKNOWN. Không tuyên bố “mọi dữ liệu đã xóa” nếu chưa thể kiểm chứng downloaded files hoặc backups.
+The lifecycle owner inventories managed artifacts, object versions, BI staging, email vendors, downloads, and snapshots. Copies with proof become `VERIFIED_FOR_SCOPE`; unconfirmed vendor copies stay `UNKNOWN`. Never claim "all data erased" without evidence covering downloaded files or backups.
 
-### 34.8. Hành trình migration khỏi SaaS
+### 34.8. Migrating Off a SaaS Platform
 
-Khi kết thúc hợp đồng, migration export có thể cần phạm vi rộng hơn monthly report:
+When a contract ends, migration exports require broader scope than monthly reports:
 
-- Inventory business data, attachments, metadata, audit objects và ownership.
-- Approved migration purpose/recipient và tenant scope.
-- Schema, format, encoding, relationship mapping.
-- Data classification và secrets exclusion.
+- Inventory business data, attachments, metadata, audit objects, and ownership.
+- Approved migration purpose/recipient and tenant scope.
+- Schema, format, encoding, and relationship mappings.
+- Data classification and secret exclusions.
 - Completeness/correctness reconciliation.
-- Encrypted managed transfer và credential lifetime.
-- Destination import verification, ACL/retention.
-- Old tenant access revocation và contract exit.
-- Return/deletion/backup responsibilities tại SaaS cũ.
-- Evidence về unknown/non-exportable fields.
+- Encrypted managed transfers and bounded credential lifetimes.
+- Destination import verification, ACLs, and retention.
+- Old tenant access revocation and contract exit.
+- Return/deletion/backup obligations at the legacy SaaS.
+- Evidence of unknown or non-exportable fields.
 
-**Migration completeness** không phải lý do bỏ qua quyền và data minimization: phải bảo toàn những dữ liệu có mục đích/nghĩa vụ cần thiết, không tự copy secret, stale log hoặc dữ liệu không cần tới nơi mới.
+**Migration completeness** never excuses skipping authorization or minimization: preserve data tied to valid purposes/obligations without blindly copying secrets, stale logs, or unneeded records into the new environment.
 
-## 35. KPI và SLO của chương trình SaaS export
+## 35. KPIs and SLOs for a SaaS Export Program
 
-| Chỉ số | Điều được đo | Cảnh báo |
+| Metric | What Is Measured | Caveat |
 |---|---|---|
-| Export contract coverage | Tỷ lệ jobs có scope/purpose/owner | Có config chưa chắc runtime đúng |
-| Source projection coverage | Trường thực sự được export theo allowlist | Một hidden field vẫn có thể lọt |
-| Direct PII export count | Thông tin định danh trong outputs | Không đánh giá chỉ theo size |
-| High-risk approval coverage | Sensitive exports được review đúng | Approval không thay content checks |
-| Unauthorized export denials | RBAC/ABAC được thực thi | Không mặc định mọi deny là tấn công |
-| Cross-tenant leakage incidents | Isolation có bị vi phạm | Cần test negative liên tục |
-| DLP pre-delivery block rate | Phát hiện trước transfer | False positive/negative cần review |
-| Unknown recipient/data flow | Destination không inventory | Zero có thể vì thiếu visibility |
-| Export job completion time | Thời gian xử lý | Tách approval wait, generation, delivery |
-| Partial/canceled jobs | Job lỗi và outstanding copies | Không ẩn file bị orphan |
-| Row/field reconciliation failures | Completeness/schema correctness | Count pass không chứng minh đúng records |
-| Link lifetime violations | Signed URL vượt policy | Hết hạn URL không xóa file |
-| Download access anomalies | Lượt tải bất thường | Có thể là dùng hợp lệ cần review |
-| Temp artifact cleanup coverage | Managed copies đủ evidence | Không bao phủ client/vendor |
-| Previous-version residue | Object versions còn chưa xử lý | Current key delete không đủ |
-| Vendor attestation backlog | Bản copy bên nhận chưa confirmed | ACK không là delete |
-| Export schema drift alerts | New columns/APIs đã review | Linter đơn giản không đủ |
-| Restore reappearance | Old exports hồi sinh | Phải kiểm thử DR |
-| Credential scope/age | OAuth/API grants còn hợp lệ | Token rotation không dọn data |
-| BI/source duplication | Raw fields không cần đã materialize | Model/report cuối ít cột chưa đủ |
-| Audit data minimization | Không log raw files/tokens | Event metadata cũng có retention |
-| Quota/egress risk alerts | Bulk exfiltration indicators | Phải xét purpose và user context |
-| DSAR/migration scope accuracy | Xuất đúng records/chủ thể | Thời hạn/ngoại lệ theo policy riêng |
+| Export contract coverage | Share of jobs with scope/purpose/owner | Config presence does not prove runtime compliance |
+| Source projection coverage | Fields exported strictly via allowlist | Nested fields can still slip through |
+| Direct PII export count | Identifying fields inside outputs | Never judge by file size alone |
+| High-risk approval coverage | Sensitive exports properly reviewed | Approval does not replace content checks |
+| Unauthorized export denials | RBAC/ABAC enforcement | Not every denial indicates an attack |
+| Cross-tenant leakage incidents | Isolation failures | Requires ongoing negative testing |
+| DLP pre-delivery block rate | Issues caught prior to transfer | False positives/negatives need review |
+| Unknown recipient/data flows | Uninventoried destinations | Zero may reflect blind spots |
+| Export job completion time | End-to-end duration | Separate approval wait, generation, delivery |
+| Partial/canceled jobs | Failed jobs and lingering copies | Do not hide orphan files |
+| Row/field reconciliation failures | Completeness/schema errors | Matching counts do not prove matching records |
+| Link lifetime violations | Signed URLs exceeding policy | URL expiry does not delete files |
+| Download access anomalies | Unusual download patterns | May be valid use requiring review |
+| Temp artifact cleanup coverage | Managed copies with verified cleanup | Excludes client/vendor copies |
+| Previous-version residue | Unhandled prior object versions | Deleting current key alone is insufficient |
+| Vendor attestation backlog | Unconfirmed recipient copies | ACK is not deletion |
+| Export schema drift alerts | Reviewed new columns/APIs | Simple linters are insufficient |
+| Restore reappearance | Resurrected old exports | Must be tested in DR drills |
+| Credential scope/age | Valid OAuth/API grants | Token rotation does not wipe synced data |
+| BI/source duplication | Unneeded raw fields materialized | Fewer report columns alone is not enough |
+| Audit data minimization | Absence of raw files/tokens in logs | Event metadata still needs retention |
+| Quota/egress risk alerts | Bulk exfiltration signals | Interpret with purpose and user context |
+| DSAR/migration scope accuracy | Exact records/subjects exported | Follow dedicated deadlines/exceptions |
 
-### 35.1. SLO cần bắt đầu và kết thúc rõ
+### 35.1. SLOs Need Clear Start and End Definitions
 
-- Bắt đầu khi **request received** hay **approved**?
-- Hoàn thành khi file **generated**, **validated**, **delivered** hay **cleaned**?
-- Approval/hold/recipient outages tính như thế nào?
-- Cần SLO riêng cho high-risk exports không?
-- Vendor hoặc device copies ngoài quyền kiểm soát được báo ra sao?
-- SLO có làm đội ngũ skip kiểm tra DLP/approval không?
+- Does the clock start at **request received** or **approved**?
+- Does it finish when **generated**, **validated**, **delivered**, or **cleaned up**?
+- How are approval delays, holds, or recipient outages counted?
+- Do high-risk exports need distinct SLOs?
+- How are out-of-band vendor or device copies reported?
+- Could SLO pressure tempt teams to skip DLP or approvals?
 
-Không dùng SLO để biện minh bypass policy hoặc tuyên bố completion khi evidence thiếu.
+Never use an SLO to justify bypassing policy or claiming completion while evidence is missing.
 
-### 35.2. Không lấy “số file export thành công” làm KPI tốt duy nhất
+### 35.2. Never Rely on "Successful Export Count" as the Sole Positive KPI
 
-Một đội xuất ít hơn nhưng đúng report aggregate có thể an toàn và hiệu quả hơn đội sinh hàng nghìn raw CSV. Đo **unnecessary exports avoided, fields minimized, actual recipient scope và verified lifecycle** cùng utility.
+A team generating fewer files through clean aggregate reports may be safer and more effective than one generating thousands of raw CSVs. Measure **unnecessary exports avoided, fields minimized, actual recipient scope, and verified lifecycles** alongside utility.
 
-## 36. Những sai lầm SaaS export thường gặp
+## 36. Common SaaS Export Mistakes
 
-1. **Cho rằng ai xem dữ liệu được thì ai cũng export bulk được.**
-2. **Chỉ kiểm tra role, không kiểm tra tenant và record scope.**
-3. **Tin tenantId do client tự khai.**
-4. **Không kiểm tra job owner ở download endpoint.**
-5. **Dùng tuần tự job ID làm quyền truy cập file.**
-6. **Dùng SELECT * rồi mới bỏ email khỏi file cuối.**
-7. **Không kiểm tra nested JSON fields.**
-8. **Giao diện mask nhưng API trả raw.**
-9. **Chia sẻ toàn bộ customer dataset khi chỉ cần aggregate.**
-10. **Không xem khả năng suy luận từ nhóm rất nhỏ.**
-11. **Cho rằng PII không có email nghĩa là anonymous.**
-12. **Không phân loại attachments, metadata và ZIP entries.**
-13. **Dùng PDF black box thay true redaction.**
-14. **Không xử lý CSV formula injection.**
-15. **Không giới hạn size/rate/concurrency của bulk jobs.**
-16. **Cho rằng OAuth scope tự động tối thiểu hóa fields.**
-17. **Service account có read-all tenants vô thời hạn.**
-18. **API token được đặt trong URL hoặc logs.**
-19. **Cho người dùng chỉ định arbitrary export destination.**
-20. **Chỉ kiểm tra domain, bỏ qua recipient identity/purpose.**
-21. **Cấp link trước khi content validation/DLP hoàn tất.**
-22. **Tin HTTP 202 là export đã tạo xong.**
-23. **Tin queue ACK là data đã được delivery.**
-24. **Không recheck quyền sau job nằm queue lâu.**
-25. **Không xác định snapshot/cursor semantics.**
-26. **Offset pagination bỏ sót/lặp dữ liệu mà không đối soát.**
-27. **Không kiểm tra schema drift từ SaaS vendor.**
-28. **Sync API không truyền deletion/tombstone.**
-29. **Replay dữ liệu đã xóa từ backup cũ.**
-30. **Gọi signed URL hết hạn là file đã bị xóa.**
-31. **Không ghi nhận file đã được tải về laptop.**
-32. **Không kiểm soát staging object versions/replication.**
-33. **Backup cả temp exports ngoài purpose.**
-34. **Giữ file staging không có owner/TTL.**
-35. **DLP chỉ cảnh báo sau khi file đã gửi.**
-36. **DLP scanner tự lưu bản raw không có retention.**
-37. **Coi encrypted archive không quét được là an toàn mặc định.**
-38. **Không đánh giá region/subprocessors của SaaS B.**
-39. **Tin cài connector nghĩa là mọi transfer được duyệt.**
-40. **Không có data schedule và deletion/return contract.**
-41. **Tin vendor nhận request là vendor đã xóa.**
-42. **Không phân biệt generated, delivered và cleanup verified.**
-43. **Ghi full CSV, email hoặc signed URL vào audit.**
-44. **Giữ audit metadata vô thời hạn không có policy.**
-45. **Không xử lý mục đích hết hạn hoặc user revoke.**
-46. **Dùng một export endpoint cho DSAR/migration/report không tách quyền.**
-47. **Không kiểm tra third-party data trong DSAR attachments.**
-48. **Migration export bỏ qua hidden secrets hoặc thiếu completeness check.**
-49. **Một chữ ký số trên file bị nhầm là bằng chứng data minimization.**
-50. **Che UNKNOWN/PARTIAL bằng một status SUCCESS chung.**
+1. **Assuming anyone with view access can bulk export.**
+2. **Checking only role names without tenant or record scope.**
+3. **Trusting client-supplied `tenantId`.**
+4. **Skipping job owner checks on download endpoints.**
+5. **Using sequential job IDs as file access tokens.**
+6. **Running `SELECT *` and dropping emails right before writing output.**
+7. **Failing to inspect nested JSON fields.**
+8. **Masking in the UI while serving raw fields in exports.**
+9. **Sharing whole customer datasets when aggregates suffice.**
+10. **Ignoring re-identification risks from very small groups.**
+11. **Assuming PII without email is anonymous.**
+12. **Skipping classification of attachments, metadata, and ZIP contents.**
+13. **Drawing PDF black boxes instead of performing true redaction.**
+14. **Ignoring CSV formula injection.**
+15. **Leaving bulk job sizes, rates, and concurrency uncapped.**
+16. **Assuming OAuth scopes automatically minimize exported fields.**
+17. **Giving service accounts indefinite read-all across tenants.**
+18. **Putting API tokens in URLs or logs.**
+19. **Letting users supply arbitrary export destinations.**
+20. **Validating only recipient domains while ignoring identity/purpose.**
+21. **Issuing download links before content validation/DLP completes.**
+22. **Treating HTTP 202 as file generation complete.**
+23. **Treating a queue ACK as recipient delivery complete.**
+24. **Skipping permission rechecks after jobs sit in queues.**
+25. **Failing to define snapshot/cursor consistency semantics.**
+26. **Using offset pagination over changing data without reconciliation.**
+27. **Ignoring SaaS vendor schema drift.**
+28. **Omitting deletions/tombstones from sync APIs.**
+29. **Replaying old backups and resurrecting deleted records.**
+30. **Treating expired signed URLs as deleted files.**
+31. **Failing to account for files downloaded to laptops.**
+32. **Neglecting staging object versions and cross-region replicas.**
+33. **Backing up temporary exports beyond their purpose.**
+34. **Keeping staging files with no owner or TTL.**
+35. **Relying on post-transfer DLP alerts as prevention.**
+36. **Letting DLP scanners hoard raw copies without retention.**
+37. **Treating unscannable encrypted archives as safe by default.**
+38. **Failing to evaluate SaaS B regions and subprocessors.**
+39. **Equating connector installation with blanket transfer approval.**
+40. **Lacking data schedules and deletion/return clauses.**
+41. **Mistaking vendor deletion ACKs for actual erasure.**
+42. **Conflating generated, delivered, and cleanup-verified states.**
+43. **Logging full CSVs, emails, or signed URLs in audits.**
+44. **Retaining audit metadata forever without policy.**
+45. **Ignoring purpose expiration or user access revocation.**
+46. **Reusing one export endpoint for DSARs, migrations, and reports without separation.**
+47. **Exposing third-party content inside DSAR attachments.**
+48. **Letting migration exports leak hidden secrets or skip completeness checks.**
+49. **Mistaking a file digital signature for proof of data minimization.**
+50. **Hiding `UNKNOWN`/`PARTIAL` states behind a single `SUCCESS` badge.**
 
-## 37. Bài tập thực hành: thiết kế SaaS export theo purpose
+## 37. Hands-On Exercise: Designing Purpose-Bound SaaS Exports
 
-**Đề bài:** Một doanh nghiệp đa tenant quản lý khách hàng bằng SaaS, cần xuất báo cáo tháng cho BI, trao đổi ticket với support vendor, đồng bộ incremental sang data warehouse và chuẩn bị migration. SaaS có UI, bulk API, webhook, object storage, email và managed cloud backup. Export hiện tại tạo full CSV chứa email/phone/notes, dùng shared link dài hạn và không có recipient inventory.
+**Prompt:** A multi-tenant SaaS business manages customer data and needs monthly BI reports, support-vendor ticket exchanges, incremental data warehouse syncs, and migration readiness. The SaaS involves a UI, bulk APIs, webhooks, object storage, email, and managed cloud backups. Current exports dump full CSVs with emails/phones/notes using long-lived shared links and no recipient inventory.
 
-### Nhiệm vụ 1 — Phân loại use cases
+### Task 1 — Classify Use Cases
 
-Tách manual aggregate report, case-specific vendor transfer, scheduled incremental sync, data subject export và migration. Nêu vì sao không dùng cùng field set/quyền/retention cho tất cả.
+Separate manual aggregate reports, case-specific vendor transfers, scheduled incremental syncs, data subject exports, and migrations. Explain why they cannot share identical field sets, permissions, or retention.
 
-### Nhiệm vụ 2 — Data inventory
+### Task 2 — Data Inventory
 
-Liệt kê source tables, fields, labels, file attachments, report metadata, temp artifact zones, download devices, vendor and backup copies. Gán owner cho từng nơi.
+List source tables, fields, labels, attachments, report metadata, temp artifact zones, user download devices, vendor copies, and backups. Assign owners to each.
 
-### Nhiệm vụ 3 — Scope contract
+### Task 3 — Scope Contract
 
-Thiết kế contract cho monthly report: purpose, allowed fields, verified tenant/facility scope, user role, recipient, destination, format, policy version, retention và verification method.
+Draft a contract for the monthly report: purpose, allowed fields, verified tenant/facility scope, user roles, recipient, destination, format, policy version, retention, and verification method.
 
-### Nhiệm vụ 4 — Quyền export
+### Task 4 — Export Permissions
 
-Thiết kế RBAC+ABAC, phân biệt view, export aggregate, sensitive bulk, approve, execute, download và audit. Viết negative test khi tenant A thử tải file của tenant B bằng job ID.
+Design RBAC+ABAC separating view, aggregate export, sensitive bulk, approve, execute, download, and audit. Write negative tests for tenant A trying to download tenant B's file via job ID.
 
-### Nhiệm vụ 5 — SQL projection
+### Task 5 — SQL Projection
 
-Viết query monthly aggregate không SELECT *, không raw email/phone/notes. Nêu giải pháp xử lý nhóm rất nhỏ và quyền row-level của requester.
+Write the monthly aggregate query without `SELECT *`, emails, phones, or notes. Explain how to handle tiny groups and row-level requester rights.
 
-### Nhiệm vụ 6 — CSV/XLSX/PDF safety
+### Task 6 — CSV/XLSX/PDF Safety
 
-Thiết kế kiểm tra formula injection, hidden sheets, filename/metadata và PDF redaction. Dùng synthetic fixtures, không tạo payload lạm dụng trong production.
+Design checks for formula injection, hidden sheets, filenames/metadata, and PDF redaction using synthetic fixtures without generating live exploit payloads in production.
 
-### Nhiệm vụ 7 — Bulk async state machine
+### Task 7 — Bulk Async State Machine
 
-Mô tả RECEIVED, APPROVAL_PENDING, GENERATING, VALIDATING, READY, ACCESS_GRANTED, DELIVERED, CLEANUP_PENDING, PARTIAL và EXPIRED. Chỉ rõ recheck ở các bước.
+Model `RECEIVED`, `APPROVAL_PENDING`, `GENERATING`, `VALIDATING`, `READY`, `ACCESS_GRANTED`, `DELIVERED`, `CLEANUP_PENDING`, `PARTIAL`, and `EXPIRED`, highlighting every authorization recheck point.
 
-### Nhiệm vụ 8 — Pagination/snapshot
+### Task 8 — Pagination and Snapshots
 
-So sánh offset và keyset pagination khi source thay đổi. Đề xuất source snapshot/watermark, cursor binding, duplicate/missing checks và limitations khi SaaS không hỗ trợ consistent read.
+Compare offset vs. keyset pagination under concurrent mutations. Propose source snapshots/watermarks, cursor binding, duplicate/missing checks, and honest limitations when SaaS lacks consistent reads.
 
-### Nhiệm vụ 9 — Incremental sync
+### Task 9 — Incremental Sync
 
-Viết pseudocode xử lý upsert/delete/tombstone, idempotency, out-of-order, cursor replay và permissions đổi giữa các kỳ.
+Write pseudocode handling upserts/deletes/tombstones, idempotency, out-of-order events, cursor replays, and permission changes between sync intervals.
 
-### Nhiệm vụ 10 — SaaS-to-SaaS connector
+### Task 10 — SaaS-to-SaaS Connectors
 
-Xác định OAuth scopes, token handling, recipient data schedule, region, subprocessors, training restrictions và contract change triggers.
+Define OAuth scopes, token handling, recipient data schedules, regions, subprocessors, training restrictions, and contract change triggers.
 
-### Nhiệm vụ 11 — Delivery
+### Task 11 — Delivery
 
-So sánh authenticated download với signed URL và API push. Giải thích tại sao revoke link không xóa file đã tải. Thiết kế destination allowlist chống SSRF.
+Compare authenticated downloads, signed URLs, and API push. Explain why link revocation does not delete downloaded files, and design a destination allowlist against SSRF.
 
-### Nhiệm vụ 12 — Artifact lifecycle
+### Task 12 — Artifact Lifecycle
 
-Vẽ bản đồ file temp, object versions, multipart, scanner sample, cache, email, BI và backup. Thiết kế cleanup manifest, owner, TTL policy ref và per-copy evidence.
+Map temp files, object versions, multipart uploads, scanner samples, caches, emails, BI staging, and backups. Build a cleanup manifest with owners, TTL policy refs, and per-copy evidence.
 
-### Nhiệm vụ 13 — YAML policy
+### Task 13 — YAML Policy
 
-Viết policy cho approved monthly report: field allowlist, data class, recipient/region, quotas, validation/DLP, job recheck, delivery, audit và retention. Giải thích vì sao YAML không thay runtime enforcement.
+Author a policy for the approved monthly report covering field allowlists, data class, recipients/regions, quotas, validation/DLP, job rechecks, delivery, audits, and retention. Explain why YAML alone does not enforce runtime controls.
 
-### Nhiệm vụ 14 — Java/Spring Boot
+### Task 14 — Java / Spring Boot
 
-Viết API nhận request (không client-driven fields/tenant), policy service, trusted worker, content validator, authenticated download và cleanup coordinator. Tách receipt khỏi completed state.
+Implement the request intake API (without client-controlled fields/tenants), policy service, trusted worker, content validator, authenticated download, and cleanup coordinator, separating receipts from completed states.
 
-### Nhiệm vụ 15 — Data subject export
+### Task 15 — Data Subject Export
 
-Thiết kế identity verification, record scope, third-party content exceptions, output format, delivery và audit phù hợp. Nêu vì sao không thể dùng admin full-export endpoint vô điều kiện.
+Design identity verification, record scoping, third-party data exceptions, output formats, delivery, and audits. Explain why unrestricted admin bulk-export endpoints cannot be used.
 
-### Nhiệm vụ 16 — Migration/termination
+### Task 16 — Migration and Termination
 
-Thiết kế checklist inventory, scoped transfer, completeness/reconciliation, destination ACL, SaaS source decommission, contract return/delete và backups.
+Create a checklist covering inventory, scoped transfers, completeness reconciliation, destination ACLs, source SaaS decommissioning, contractual return/deletion, and backups.
 
-### Nhiệm vụ 17 — Incident runbook
+### Task 17 — Incident Runbook
 
-Giả lập signed link chứa full emails đã bị chia sẻ. Viết containment, access investigation, recipient copies, risk assessment, remediation, evidence và preventive tests.
+Simulate a leaked signed link containing full emails. Detail containment, access investigation, recipient copies, risk assessment, remediation, evidence, and preventive tests.
 
-### Nhiệm vụ 18 — Test suite
+### Task 18 — Test Suite
 
-Chọn ít nhất 25 tình huống từ ma trận 100 tests, bắt buộc gồm cross-tenant, schema drift, DLP, pagination mutation, role revoke, signed URL, vendor ACK, object versions, restore và audit secrets.
+Select at least 25 scenarios from the 100-test matrix, required to cover cross-tenant access, schema drift, DLP, pagination mutations, role revocations, signed URLs, vendor ACKs, object versions, restores, and audit secrets.
 
-### Nhiệm vụ 19 — KPI và thông báo
+### Task 19 — KPIs and Reporting
 
-Đề xuất KPI về unnecessary export reduction, raw field exposure, recipient coverage, cleanup backlog, anomalous downloads, source-deletion propagation và unknown copies. Viết thông báo nội bộ cho job **DELIVERED nhưng CLEANUP_PARTIAL**.
+Propose KPIs for unnecessary-export reduction, raw-field exposure, recipient coverage, cleanup backlogs, anomalous downloads, source-deletion propagation, and unknown copies. Draft an internal notice for a job marked **DELIVERED yet CLEANUP_PARTIAL**.
 
-### Nhiệm vụ 20 — Thiết kế một phương án không export
+### Task 20 — Designing a Zero-Export Alternative
 
-Nếu lãnh đạo chỉ cần xem tháng này có bao nhiêu lịch hủy, so sánh dashboard view-only, parameterized aggregate API và tải CSV. Nêu khi nào **không tạo file** là phương án giảm rủi ro tốt hơn.
+If leadership only wants to see this month's cancellation totals, compare a view-only dashboard, a parameterized aggregate API, and CSV downloads. Explain when **never generating a file** is the stronger risk-reduction choice.
 
-### Gợi ý nghiệm thu bài tập
+### Suggested Acceptance Criteria
 
-- **Purpose** và approved recipient rõ ràng.
-- **Tenant/record/field** được kiểm soát từ server, không tin client.
-- **Aggregate/projection** trước materialization.
-- **Format-specific safety** và pre-delivery DLP.
-- **Async manifest** gắn source/field/policy/version và consistent read semantics.
-- **Delivery != deletion**, link expiry != recipient copy cleanup.
-- **Vendor/backup/object versions** có owner, policy và evidence.
-- **UNKNOWN/PARTIAL** được báo trung thực, không bị gộp SUCCESS.
+- Clear **purpose** and approved recipient.
+- **Tenant/record/field** scopes enforced server-side without trusting clients.
+- **Aggregation/projection** applied prior to materialization.
+- **Format-specific safety** and pre-delivery DLP verified.
+- **Async manifests** bound to source/field/policy versions and consistent read semantics.
+- **Delivery != deletion**, and link expiry != recipient copy cleanup.
+- **Vendors/backups/object versions** tracked with owners, policies, and evidence.
+- **UNKNOWN/PARTIAL** reported candidly rather than collapsed into SUCCESS.
 
-## 38. Checklist nghiệm thu SaaS export
+## 38. SaaS Export Acceptance Checklist
 
-### 38.1. Mục đích, quyền và phạm vi
+### 38.1. Purpose, Permissions, and Scope
 
-- [ ] Mỗi export use case có purpose và business/data owner.
-- [ ] Các hình thức UI, API, scheduled, connector, bulk, DSAR, migration được inventory.
-- [ ] Requester được authentication và có permission export riêng.
-- [ ] Tenant/record permissions được tính server-side.
-- [ ] Field allowlist theo source schema và data classification.
-- [ ] Không dùng SELECT * / full DTO để tạo file rồi mới giảm dữ liệu.
-- [ ] Không tự xuất nested JSON hoặc trường mới sau schema change.
-- [ ] Classification/PII/proxy/secret được review trước transfer.
-- [ ] Recipient, purpose, format và destination gắn trong scope approval.
-- [ ] High-risk export có step-up/independent approval khi chính sách đòi hỏi.
-- [ ] Approval và auth được recheck trước query và delivery.
-- [ ] Một role view không tự có bulk export rights.
-- [ ] DSAR/portability và migration có workflow/quyền riêng.
+- [ ] Every export use case has a documented purpose and business/data owner.
+- [ ] UI, API, scheduled, connector, bulk, DSAR, and migration export paths are inventoried.
+- [ ] Requesters are authenticated and hold export-specific permissions.
+- [ ] Tenant and record permissions are computed server-side.
+- [ ] Field allowlists align with source schemas and data classifications.
+- [ ] `SELECT *` and full DTO serialization are avoided prior to filtering.
+- [ ] Nested JSON fields and newly added source schema fields do not auto-export.
+- [ ] Classification, PII, proxies, and secrets are reviewed prior to transfer.
+- [ ] Recipient, purpose, format, and destination are bound in scope approvals.
+- [ ] High-risk exports enforce step-up auth and independent approval when required by policy.
+- [ ] Approvals and authorizations are rechecked before querying and before delivery.
+- [ ] View-only roles do not inherit bulk export rights.
+- [ ] DSAR/portability and migration exports maintain distinct workflows and permissions.
 
-### 38.2. Kỹ thuật tạo và bảo vệ file
+### 38.2. File Generation and Protection Mechanics
 
-- [ ] Source-side projection và row scope được enforce.
-- [ ] Có quotas size, row count, jobs và rate.
-- [ ] Bulk jobs có versioned manifest và idempotency.
-- [ ] Pagination/snapshot/cursor semantics được xác định.
-- [ ] Duplicates, missing records và completeness được đối soát khi cần.
-- [ ] Output schema/content được validate theo allowed fields.
-- [ ] CSV/Excel formula injection được kiểm thử.
-- [ ] XLSX hidden data, PDF text layer, ZIP entries được kiểm tra.
-- [ ] Unknown/uninspectable files không tự được coi an toàn.
-- [ ] Có DLP pre-delivery gate khi risk yêu cầu.
-- [ ] Artifact names/object keys không chứa raw identifiers.
-- [ ] Staging lưu trong managed zone có quyền và mã hóa phù hợp.
-- [ ] Không log token, signed link hoặc raw export files.
-- [ ] Temporary files và incomplete multipart uploads có cleanup.
-- [ ] Object versions, snapshots và replication có review.
-- [ ] Backup restore không tái publish old export/jobs trái policy.
+- [ ] Source-side projections and row scopes are enforced.
+- [ ] Quotas govern file size, row counts, job counts, and rates.
+- [ ] Bulk jobs use versioned manifests and idempotency keys.
+- [ ] Pagination, snapshot, and cursor semantics are explicitly defined.
+- [ ] Duplicates, missing rows, and completeness are reconciled where required.
+- [ ] Output schemas and contents are validated against allowed fields.
+- [ ] CSV/Excel formula injection defenses are tested.
+- [ ] Hidden XLSX sheets, PDF text layers, and ZIP entries are inspected.
+- [ ] Unknown or uninspectable files do not default to safe.
+- [ ] Pre-delivery DLP gates run where risk warrants.
+- [ ] Artifact filenames and object keys exclude raw identifiers.
+- [ ] Staging storage resides in managed zones with appropriate access control and encryption.
+- [ ] Tokens, signed links, and raw export contents are never logged.
+- [ ] Temporary files and aborted multipart uploads undergo verified cleanup.
+- [ ] Object versions, snapshots, and replication are covered by lifecycle reviews.
+- [ ] Backup restores cannot republish old exports or jobs against current policy.
 
-### 38.3. Delivery và recipient management
+### 38.3. Delivery and Recipient Management
 
-- [ ] Người nhận được xác minh và nằm trong approved registry.
-- [ ] Không cho arbitrary unvalidated callback URL.
-- [ ] OAuth/API token scopes được giới hạn và quản lý lifecycle.
-- [ ] Signed URL có expiry và không thay quyền của recipient.
-- [ ] Download endpoint chống IDOR/cross-tenant.
-- [ ] Access granted, downloaded và recipient received được tách trạng thái.
-- [ ] Có policy về local/client downloads và downstream sharing.
-- [ ] Vendor/subprocessor/region thay đổi kích hoạt review.
-- [ ] Bản copy ở SaaS B có retention, return/delete và evidence.
-- [ ] Source correction/deletion được đánh giá downstream.
-- [ ] Link revoked/expired không bị báo thành file đã xóa.
+- [ ] Recipients are verified against an approved registry.
+- [ ] Arbitrary unvalidated callback URLs are rejected.
+- [ ] OAuth/API token scopes are minimized and lifecycle-managed.
+- [ ] Signed URLs have short expiries and do not bypass recipient authorization.
+- [ ] Download endpoints prevent IDOR and cross-tenant reads.
+- [ ] `ACCESS_GRANTED`, `DOWNLOADED`, and `RECIPIENT_RECEIVED` are tracked separately.
+- [ ] Policies address local/client downloads and downstream re-sharing.
+- [ ] Vendor, subprocessor, and region changes trigger re-review.
+- [ ] Copies held in SaaS B carry retention, return/deletion rules, and evidence.
+- [ ] Source corrections and deletions trigger downstream copy evaluation.
+- [ ] Revoked or expired links are never reported as deleted files.
 
-### 38.4. Audit, thử nghiệm và vận hành
+### 38.4. Auditing, Testing, and Operations
 
-- [ ] Audit ghi safe refs, policy/approval, scope, recipient và outcome.
-- [ ] Không đính kèm full export làm audit evidence.
-- [ ] Audit metadata có permission/retention riêng.
-- [ ] Có trạng thái PARTIAL/UNKNOWN khi thiếu bằng chứng.
-- [ ] Mỗi cleanup failure có owner, retry và escalation.
-- [ ] Monitoring theo sensitive volume/recipient/anomaly phù hợp privacy.
-- [ ] Contract tests chạy khi SaaS thêm fields hoặc thay API/schema.
-- [ ] Test positive/negative về RBAC, ABAC và export IDOR.
-- [ ] Test race condition khi quyền bị revoke giữa job.
-- [ ] Test object versions, backup restore và data reappearance.
-- [ ] Test egress payload thực sự tới destination được duyệt.
-- [ ] Test dùng synthetic data, không nhân PII production vào CI.
-- [ ] SLO tách time-to-approval, generation, delivery và cleanup.
-- [ ] Người phụ trách QA chuyên môn/luật/hợp đồng review ở bước riêng.
+- [ ] Audits log safe refs, policy/approval versions, scope, recipients, and outcomes.
+- [ ] Full export files are never attached as audit evidence.
+- [ ] Audit metadata enforces its own permissions and retention.
+- [ ] `PARTIAL` and `UNKNOWN` states capture missing evidence explicitly.
+- [ ] Cleanup failures carry owners, bounded retries, and escalation paths.
+- [ ] Sensitive volume, recipient, and anomaly monitoring respects privacy rules.
+- [ ] Contract tests run whenever SaaS providers add fields or alter APIs/schemas.
+- [ ] Positive and negative tests cover RBAC, ABAC, and export IDOR.
+- [ ] Race-condition tests verify permission revocation mid-job.
+- [ ] Tests cover object versions, backup restores, and data reappearance.
+- [ ] Egress payloads are verified end-to-end against approved destinations.
+- [ ] Test suites use synthetic data rather than pulling production PII into CI.
+- [ ] SLOs separate approval wait, file generation, delivery, and cleanup.
+- [ ] Subject-matter QA, privacy/legal, and contract owners review at appropriate gates.
 
-**Ghi nhớ:** *SaaS export* là hành động **chuyển dữ liệu ra khỏi ranh giới quản lý thường xuyên của một dịch vụ**. Nó phải tuân thủ **purpose, classification, field/record minimization, export-specific RBAC/ABAC, recipient and destination control, pre-delivery validation/DLP, safe delivery, retention, audit và deletion evidence**. Thiết kế tốt **ưu tiên không xuất file khi view/aggregate đáp ứng mục đích**, chỉ tạo bản copy tối thiểu khi cần, ràng buộc job với manifest/version, và không đánh đồng **job accepted, file generated, link granted, recipient received, cleanup verified**. Với client downloads, vendor, object versions và backups, phải công bố đúng phạm vi đã xác minh và giữ **PARTIAL/UNKNOWN** ở nơi chưa có bằng chứng.
+**Key takeaway:** *SaaS export* is the act of **moving data outside a service's routine governance boundary**. It must uphold **purpose, classification, field/record minimization, export-specific RBAC/ABAC, recipient and destination control, pre-delivery validation/DLP, safe delivery, retention, audits, and deletion evidence**. Strong designs **avoid exporting files whenever view/aggregate APIs work**, create strictly minimal copies only when needed, bind jobs to versioned manifests, and never equate **job accepted, file generated, link granted, recipient received, and cleanup verified**. For client downloads, vendors, object versions, and backups, report only what is actually verified and preserve **PARTIAL/UNKNOWN** wherever evidence is missing.

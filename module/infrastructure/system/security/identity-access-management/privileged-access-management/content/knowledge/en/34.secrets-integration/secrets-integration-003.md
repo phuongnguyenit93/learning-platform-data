@@ -1,168 +1,168 @@
-# PAM với HSM
+# PAM with HSM
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and context
 
-Một hệ thống quản lý truy cập đặc quyền (Privileged Access Management — PAM) thường giữ những bí mật có giá trị rất cao: mật khẩu quản trị, credential của service account, khóa SSH hoặc token phục vụ tự động hóa. Nếu kẻ tấn công lấy được bản sao cơ sở dữ liệu vault cùng vật liệu khóa đủ để giải mã, phạm vi ảnh hưởng có thể lan sang nhiều hệ thống khác.
+A Privileged Access Management (PAM) system typically holds high-value secrets: administrative passwords, service account credentials, SSH keys, or automation tokens. If an attacker obtains a copy of the vault database along with sufficient key material to decrypt it, the blast radius can spread across many other systems.
 
-Hardware Security Module (HSM) cung cấp một ranh giới chuyên dụng để tạo, lưu giữ và sử dụng khóa mật mã. Khi tích hợp phù hợp, PAM có thể nhờ HSM bảo vệ một số khóa quan trọng thay vì giữ mọi vật liệu khóa trong cấu hình, ổ đĩa hay bộ nhớ lâu dài của máy chủ PAM.
+A Hardware Security Module (HSM) provides a dedicated boundary to generate, store, and use cryptographic keys. When properly integrated, PAM can rely on an HSM to protect critical keys rather than keeping all key material in configuration files, disks, or long-lived memory on the PAM server.
 
-Tuy nhiên, việc đặt khóa trong HSM không thay thế kiểm soát truy cập đặc quyền. PAM vẫn phải quản lý danh tính, phê duyệt, thời hạn truy cập, luân chuyển credential và bằng chứng kiểm toán. HSM bảo vệ thao tác mật mã; PAM quyết định ai được làm gì, với tài nguyên nào và trong hoàn cảnh nào.
+However, placing keys in an HSM does not replace privileged access control. PAM must still manage identities, approvals, access durations, credential rotation, and audit evidence. The HSM protects cryptographic operations; PAM decides who may do what, with which resources, and under what circumstances.
 
-Sau bài học, người học cần giải thích được:
+After this lesson, learners should be able to explain:
 
-- PAM và HSM bảo vệ những đối tượng khác nhau như thế nào.
-- Cách dùng envelope encryption để bảo vệ credential trong vault.
-- Vì sao khóa không thể xuất ra vẫn có thể bị lạm dụng.
-- Cách tách quyền quản trị PAM, quản trị HSM và quản lý vật liệu khôi phục.
-- Cách thiết kế rotation, dự phòng, audit và phản ứng khi HSM không khả dụng.
+- How PAM and HSM protect different objects.
+- How envelope encryption protects credentials in a vault.
+- Why non-exportable keys can still be abused.
+- How to separate PAM administration, HSM administration, and recovery material management.
+- How to design rotation, redundancy, auditing, and responses when the HSM is unavailable.
 
-Bài học dùng một kiến trúc minh họa trung lập với sản phẩm. Cơ chế đăng nhập, quyền trên từng khóa, giao thức và khả năng sao lưu thực tế phải được đối chiếu với HSM và PAM được triển khai.
+This lesson uses a product-neutral illustrative architecture. Login mechanisms, per-key permissions, protocols, and actual backup capabilities must be verified against the deployed HSM and PAM systems.
 
-## 2. Phân biệt ba loại đối tượng cần bảo vệ
+## 2. Distinguishing three types of objects to protect
 
-Trước khi chọn cách tích hợp, cần phân biệt credential đích, khóa mã hóa vault và credential cho phép PAM sử dụng HSM.
+Before selecting an integration approach, distinguish target credentials, vault encryption keys, and credentials allowing PAM to use the HSM.
 
-| Đối tượng | Ví dụ | Vai trò |
+| Object | Example | Role |
 | --- | --- | --- |
-| Credential của hệ thống đích | Mật khẩu DBA, khóa SSH, mật khẩu service account | Cho phép truy cập hoặc thực hiện tác vụ trên hệ thống đích |
-| Khóa bảo vệ dữ liệu của vault | Data Encryption Key — DEK | Mã hóa nội dung credential được lưu trong vault |
-| Khóa bảo vệ DEK | Key Encryption Key — KEK | Bọc hoặc mở bọc DEK; có thể được giữ trong HSM |
-| Danh tính truy cập HSM | Chứng thư, credential ứng dụng, quyền trên partition | Cho phép thành phần PAM gọi các thao tác HSM được cấp quyền |
-| Vật liệu quản trị và khôi phục | Thẻ, share, thiết bị hoặc credential theo thiết kế HSM | Quản trị, phục hồi hoặc kích hoạt thao tác nhạy cảm |
+| Target system credential | DBA password, SSH key, service account password | Allows access or operations on the target system |
+| Vault data protection key | Data Encryption Key — DEK | Encrypts credential contents stored in the vault |
+| DEK protection key | Key Encryption Key — KEK | Wraps or unwraps DEKs; may be held in the HSM |
+| HSM access identity | Certificate, application credential, partition permission | Allows PAM components to invoke authorized HSM operations |
+| Administrative and recovery material | Smartcards, shares, devices, or credentials per HSM design | Administers, recovers, or activates sensitive operations |
 
-Credential của cơ sở dữ liệu không tự trở thành khóa HSM chỉ vì PAM sử dụng HSM. Trong mô hình phổ biến, credential vẫn là dữ liệu của vault; HSM bảo vệ khóa dùng để giải mã dữ liệu đó.
+A database credential does not automatically become an HSM key just because PAM uses an HSM. In the common model, the credential remains vault data; the HSM protects the key used to decrypt that data.
 
-Tương tự, credential đăng nhập vào HSM không phải credential quản trị hệ thống đích. Hai nhóm cần owner, vòng đời và chính sách thu hồi riêng.
+Similarly, credentials used to log in to the HSM are not target system administrative credentials. The two groups need separate owners, lifecycles, and revocation policies.
 
-Một lỗi thiết kế thường gặp là bảo vệ KEK rất chặt nhưng lưu credential ứng dụng HSM trong một file mà mọi quản trị viên PAM đều đọc được. Trong trường hợp đó, khả năng xuất KEK có thể đã bị chặn, nhưng khả năng sử dụng KEK để mở bọc dữ liệu vẫn bị lạm dụng.
+A common design mistake is tightly protecting the KEK while storing the HSM application credential in a file readable by every PAM administrator. In that case, exporting the KEK may be blocked, yet using the KEK to unwrap data can still be abused.
 
-## 3. HSM bổ sung điều gì cho PAM?
+## 3. What does an HSM add to PAM?
 
-### 3.1. Ranh giới bảo vệ khóa
+### 3.1. Key protection boundary
 
-HSM có thể được cấu hình để khóa được tạo và sử dụng bên trong ranh giới của thiết bị, đồng thời hạn chế hoặc cấm xuất khóa dưới dạng rõ. Các thuộc tính này phải được cấu hình và kiểm tra cho từng loại khóa; không nên suy ra chỉ từ việc “khóa nằm trong HSM”.
+An HSM can be configured so that keys are generated and used inside the device boundary, while restricting or prohibiting plaintext key export. These attributes must be configured and verified per key type; do not infer them merely from "the key is in the HSM."
 
-Lợi ích chính là giảm khả năng sao chép trực tiếp vật liệu khóa từ máy chủ ứng dụng, bản sao cơ sở dữ liệu hoặc bản sao lưu thông thường.
+The main benefit is reducing the ability to directly copy key material from application servers, database copies, or ordinary backups.
 
-Điều đó khác với việc bảo đảm rằng không ai có thể yêu cầu HSM thực hiện giải mã. Một danh tính hợp lệ nhưng bị chiếm đoạt vẫn có thể gọi các thao tác mà nó được cấp quyền.
+That is different from guaranteeing no one can ask the HSM to decrypt. A valid but compromised identity can still invoke the operations it is authorized for.
 
-### 3.2. Kiểm soát thao tác và phân vai
+### 3.2. Operation control and role separation
 
-Tùy khả năng của hệ thống, HSM có thể áp dụng vai trò quản trị, quyền sử dụng khóa, phạm vi partition hoặc cơ chế nhiều người cùng tham gia một số thao tác.
+Depending on system capabilities, an HSM can enforce administrative roles, key usage rights, partition boundaries, or multi-party participation for certain operations.
 
-Cần kiểm tra cụ thể:
+Check specifically:
 
-- Ai được tạo, nhập, hủy, sao lưu hoặc phục hồi khóa?
-- Ai được sử dụng khóa để mã hóa, giải mã, bọc hoặc mở bọc?
-- Quyền áp dụng ở cấp thiết bị, partition, tài khoản hay từng đối tượng khóa?
-- Thao tác nào thực sự cần nhiều người và thao tác nào vẫn được một ứng dụng thực hiện tự động?
-- Log nào được tạo cho mỗi nhóm thao tác?
+- Who can create, import, destroy, back up, or restore keys?
+- Who can use keys to encrypt, decrypt, wrap, or unwrap?
+- Do permissions apply at the device, partition, account, or individual key object level?
+- Which operations genuinely require multiple people and which are still performed automatically by an application?
+- What logs are generated for each group of operations?
 
-Không được giả định mọi HSM đều có quyền chi tiết cho từng khóa hoặc mọi thao tác giải mã đều có dual control.
+Do not assume every HSM provides granular per-key permissions or that every decryption operation has dual control.
 
-### 3.3. HSM không cung cấp toàn bộ chính sách PAM
+### 3.3. The HSM does not provide full PAM policy
 
-HSM không mặc nhiên biết ticket thay đổi, phê duyệt của quản lý, thời gian JIT hay mục đích phiên quản trị.
+An HSM does not inherently know about change tickets, manager approvals, JIT durations, or administrative session purposes.
 
-Nếu PAM đã cho phép một request không hợp lệ đi tới thành phần giải mã, HSM thường chỉ nhìn thấy một ứng dụng đang gọi thao tác mật mã bằng danh tính được phép.
+If PAM lets an invalid request reach the decryption component, the HSM typically only sees an application calling a cryptographic operation under an authorized identity.
 
-Vì vậy, các kiểm soát như least privilege, JIT/JEA, kiểm tra phê duyệt và giám sát phiên vẫn phải được thực thi ở PAM và các lớp liên quan.
+Therefore, controls such as least privilege, JIT/JEA, approval verification, and session monitoring must still be enforced in PAM and related layers.
 
-## 4. Mô hình đe dọa và giới hạn bảo vệ
+## 4. Threat model and protection limits
 
-Không thể đánh giá tích hợp HSM chỉ bằng câu hỏi “khóa có nằm trong phần cứng hay không”. Cần bắt đầu từ hành vi của đối tượng tấn công.
+An HSM integration cannot be evaluated solely by asking "is the key in hardware?" One must start from attacker behaviors.
 
-| Tình huống | HSM có thể hỗ trợ | Kiểm soát vẫn cần |
+| Scenario | How HSM can help | Controls still needed |
 | --- | --- | --- |
-| Mất bản sao cơ sở dữ liệu vault | Hạn chế giải mã offline nếu bản sao không kèm quyền hoặc vật liệu mở khóa cần thiết | Bảo vệ backup, metadata, khóa và các bản sao ngoài vault |
-| Đọc được ổ đĩa máy chủ PAM | Giảm khả năng lấy KEK dạng rõ nếu KEK được giữ đúng trong HSM | Bảo vệ credential ứng dụng, cấu hình và quyền truy cập HSM |
-| Chiếm quyền runtime PAM | Giảm việc xuất KEK, nhưng không ngăn mọi yêu cầu giải mã bằng danh tính PAM | Hạn quyền, phân đoạn mạng, giám sát, cô lập node, kiểm soát ứng dụng |
-| Lạm dụng quyền quản trị | Có thể phân vai và yêu cầu nhiều người cho một số thao tác | Phân tách nhiệm vụ, review quyền và bằng chứng độc lập |
-| Làm HSM không khả dụng | Không phải lợi ích bảo mật tự động; vault có thể bị ngừng phục vụ | Dự phòng, capacity planning, diễn tập phục hồi và fail closed |
+| Stolen vault database copy | Limits offline decryption if the copy lacks permissions or unlock material | Protect backups, metadata, keys, and copies outside the vault |
+| PAM server disk read | Reduces chance of extracting plaintext KEK if properly held in HSM | Protect application credentials, configuration, and HSM access permissions |
+| PAM runtime compromise | Reduces KEK export, but does not prevent all decryption calls under PAM's identity | Least privilege, network segmentation, monitoring, node isolation, application controls |
+| Abuse of administrative privilege | Can separate roles and require multiple parties for some operations | Separation of duties, permission reviews, and independent evidence |
+| Making the HSM unavailable | Not an automatic security benefit; vault may stop serving | Redundancy, capacity planning, recovery drills, and fail closed |
 
-Ba kết luận quan trọng:
+Three key conclusions:
 
-1. Không xuất được khóa không đồng nghĩa không sử dụng được khóa trái phép.
-2. Bản mã an toàn khi lưu trữ không đồng nghĩa plaintext an toàn trong quá trình sử dụng.
-3. HSM làm tăng độ chặt của bảo vệ khóa, đồng thời bổ sung một phụ thuộc quan trọng về tính sẵn sàng.
+1. Inability to export a key does not mean inability to use the key illegitimately.
+2. Ciphertext safe at rest does not mean plaintext is safe during use.
+3. An HSM tightens key protection while adding a critical availability dependency.
 
-Trong PAM, nhiều thao tác cần plaintext hoặc một dạng credential có thể sử dụng được ở một thời điểm nào đó. HSM không loại bỏ việc bảo vệ bộ nhớ, connector, log và đường truyền tại thời điểm ấy.
+In PAM, many operations require plaintext or a usable form of credential at some point. The HSM does not eliminate the need to protect memory, connectors, logs, and transport paths at that moment.
 
-## 5. Kiến trúc minh họa: envelope encryption cho vault
+## 5. Illustrative architecture: envelope encryption for the vault
 
-Envelope encryption tách khóa mã hóa dữ liệu khỏi khóa bảo vệ khóa.
+Envelope encryption separates data encryption keys from key-wrapping keys.
 
-- DEK mã hóa một secret hoặc một nhóm dữ liệu theo thiết kế.
-- KEK bảo vệ DEK.
-- Vault lưu bản mã secret, DEK đã được bọc và metadata cần thiết.
-- Trong mô hình của bài học, KEK được tạo và giữ trong HSM theo chính sách không xuất dạng rõ.
+- A DEK encrypts a secret or a group of data per design.
+- A KEK protects the DEK.
+- The vault stores the secret ciphertext, the wrapped DEK, and required metadata.
+- In this lesson's model, the KEK is generated and kept in the HSM under a non-plaintext-exportable policy.
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
 ~~~text
-Người dùng / workload
+User / workload
           |
           v
-PAM: xác thực, phê duyệt, JIT, kiểm tra quyền
+PAM: authentication, approval, JIT, authorization check
           |
           v
-Thành phần vault / dịch vụ mật mã
+Vault component / cryptographic service
           |                          |
-          | đọc hoặc ghi             | xác thực bằng danh tính ứng dụng
+          | read or write            | authenticate with application identity
           v                          v
-Kho dữ liệu vault                  HSM
-- secret ciphertext               - KEK và phiên bản khóa
-- wrapped DEK                     - chính sách sử dụng khóa
-- metadata mật mã                 - thao tác wrap / unwrap được phép
+Vault data store                   HSM
+- secret ciphertext               - KEK and key versions
+- wrapped DEK                     - key usage policy
+- cryptographic metadata          - allowed wrap / unwrap operations
           |
           v
-Connector hoặc phiên PAM tới hệ thống đích
+Connector or PAM session to target system
 ~~~
 
-Đây là sơ đồ chức năng, không bắt buộc mỗi hộp phải là một máy chủ riêng.
+This is a functional diagram; each box need not be a separate server.
 
-### 5.1. Luồng ghi một credential
+### 5.1. Flow to write a credential
 
-Một luồng đơn giản có thể gồm:
+A simplified flow may include:
 
-1. PAM kiểm tra quyền thêm hoặc thay đổi credential.
-2. Thành phần mật mã tạo DEK bằng nguồn ngẫu nhiên mật mã phù hợp.
-3. Credential được mã hóa bằng cơ chế mã hóa có xác thực.
-4. DEK được bọc bằng KEK trong HSM qua cơ chế được hỗ trợ.
-5. Vault lưu bản mã, wrapped DEK và metadata liên quan trong một giao dịch nhất quán.
-6. Thành phần xử lý giải phóng plaintext và vật liệu khóa tạm sau khi hoàn tất.
+1. PAM verifies permission to add or modify the credential.
+2. The cryptographic component generates a DEK using a suitable cryptographic random source.
+3. The credential is encrypted using authenticated encryption.
+4. The DEK is wrapped with the KEK in the HSM via a supported mechanism.
+5. The vault persists the ciphertext, wrapped DEK, and related metadata in a consistent transaction.
+6. The processing component clears plaintext and temporary key material after completion.
 
-Trong mô hình này, DEK có thể tồn tại tạm thời trong bộ nhớ ứng dụng. Nếu yêu cầu bảo mật không cho phép điều đó, cần một kiến trúc khác có khả năng thực hiện các thao tác cần thiết bên trong ranh giới mật mã. Không thể gọi mô hình trên là “mọi khóa luôn nằm trong HSM”.
+In this model, the DEK may temporarily reside in application memory. If security requirements prohibit that, a different architecture capable of performing required operations inside the cryptographic boundary is needed. One cannot call the model above "every key always stays inside the HSM."
 
-### 5.2. Luồng sử dụng credential
+### 5.2. Flow to use a credential
 
 ~~~text
-Request hợp lệ
-  -> PAM kiểm tra identity + policy + approval + thời hạn
-  -> đọc bản mã và metadata của secret
-  -> kiểm tra key reference thuộc phạm vi được phép
-  -> yêu cầu HSM mở bọc DEK
-  -> giải mã và kiểm tra tính toàn vẹn của secret
-  -> sử dụng qua connector hoặc cấp phát theo chính sách
-  -> kết thúc sử dụng, thu hồi hoặc rotate khi cần
-  -> ghi bằng chứng đã loại bỏ dữ liệu nhạy cảm
+Valid request
+  -> PAM verifies identity + policy + approval + duration
+  -> read secret ciphertext and metadata
+  -> verify key reference is within permitted scope
+  -> request HSM to unwrap DEK
+  -> decrypt and verify secret integrity
+  -> use via connector or dispense per policy
+  -> end usage, revoke, or rotate when needed
+  -> write evidence with sensitive data removed
 ~~~
 
-Nếu bước xác thực bản mã thất bại, không được tiếp tục sử dụng phần dữ liệu đã giải mã hoặc thử “đọc tạm” dưới dạng không xác thực.
+If ciphertext authentication fails, do not continue using partially decrypted data or attempt to "read provisionally" unauthenticated.
 
-HSM không nên được dùng như một dịch vụ giải mã tùy ý nhận mọi key ID hoặc ciphertext do client gửi lên. Thành phần PAM phải tự xác định bản ghi hợp lệ và phạm vi khóa được phép sử dụng.
+The HSM should not be used as an arbitrary decryption oracle accepting any key ID or ciphertext sent by a client. The PAM component must validate the legitimate record and permitted key scope itself.
 
-### 5.3. HSM không nhất thiết xử lý toàn bộ payload
+### 5.3. The HSM need not process the entire payload
 
-Gọi HSM cho mọi byte của dữ liệu vault có thể gây giới hạn hiệu năng không cần thiết. Envelope encryption cho phép giữ thao tác bảo vệ khóa trong HSM, còn dữ liệu được xử lý bởi thành phần ứng dụng phù hợp.
+Calling the HSM for every byte of vault data can impose unnecessary performance limits. Envelope encryption keeps key protection operations in the HSM while data is processed by an appropriate application component.
 
-Đổi lại, phải bảo vệ vòng đời DEK trong bộ nhớ ứng dụng. Quyết định này cần được ghi rõ trong mô hình đe dọa, thay vì mô tả chung chung rằng “vault đã mã hóa bằng HSM”.
+In exchange, the DEK lifecycle in application memory must be protected. This decision must be documented in the threat model rather than generically stating "the vault is encrypted by HSM."
 
-## 6. Thiết kế metadata và ràng buộc ngữ cảnh
+## 6. Designing metadata and context binding
 
-Một bản ghi mật mã cần đủ thông tin để xác định cách giải mã đúng, nhưng không được chứa bí mật ở dạng rõ.
+A cryptographic record needs enough information to determine how to decrypt properly, without containing secrets in plaintext.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~yaml
 record_id: cred-example-0042
@@ -178,405 +178,405 @@ ciphertext: <opaque-bytes>
 authentication_tag: <tag-if-stored-separately>
 ~~~
 
-Đây là cấu trúc minh họa, không phải schema hay cấu hình có thể đưa trực tiếp vào sản phẩm.
+This is an illustrative structure, not a production-ready schema or configuration.
 
-Những điều phải xác định trong thiết kế:
+Design decisions that must be specified:
 
-- Trường nào được xác thực cùng bản mã?
-- Cách mã hóa metadata có nhất quán, không mơ hồ không?
-- Có thể lấy wrapped DEK của bản ghi A gắn vào bản ghi B không?
-- Có thể thay key reference để ép ứng dụng gọi một khóa khác không?
-- Làm thế nào chống khôi phục một phiên bản secret cũ ngoài chính sách?
+- Which fields are authenticated alongside the ciphertext?
+- Is metadata encoding consistent and unambiguous?
+- Can a wrapped DEK from record A be attached to record B?
+- Can a key reference be swapped to force the application to call a different key?
+- How is unauthorized restoration of an older secret version prevented?
 
-Mã hóa có xác thực và Additional Authenticated Data (AAD) có thể ràng buộc bản mã với ngữ cảnh như tenant, record ID và phiên bản. AAD cần tái tạo ổn định; nó được xác thực nhưng không được giữ bí mật bởi chính cơ chế AAD.
+Authenticated encryption and Additional Authenticated Data (AAD) can bind ciphertext to context such as tenant, record ID, and version. AAD must be deterministically reproducible; it is authenticated, not kept secret by the AAD mechanism itself.
 
-Không nên tùy tiện đưa mọi metadata có thể thay đổi vào AAD. Nếu key version hoặc wrapped DEK bị thay đổi trong quy trình rewrap, thiết kế phải xác định phần nào được ràng buộc bằng cơ chế nào và cập nhật tính toàn vẹn ra sao. Thay một trường đã được xác thực có thể đòi hỏi tạo lại dữ liệu xác thực, không chỉ sửa YAML hoặc database.
+Do not arbitrarily put every mutable metadata field into AAD. If key version or wrapped DEK changes during a rewrap process, the design must determine which parts are bound by which mechanism and how integrity is updated. Changing an already-authenticated field may require regenerating authentication data, not just editing YAML or database rows.
 
-Mã hóa có xác thực cũng không tự giải quyết rollback: một bản mã cũ nhưng hợp lệ vẫn có thể vượt qua kiểm tra mật mã. Chống rollback cần trạng thái phiên bản đáng tin cậy và chính sách kiểm tra riêng.
+Authenticated encryption also does not solve rollback by itself: an older but valid ciphertext can still pass cryptographic verification. Rollback prevention requires trusted version state and dedicated verification policies.
 
-## 7. Chọn cách kết nối PAM với HSM
+## 7. Choosing how to connect PAM to the HSM
 
-Có thể gặp các kiểu tích hợp sau:
+Common integration types include:
 
-| Kiểu tích hợp | Ý nghĩa | Điểm cần kiểm tra |
+| Integration type | Meaning | Points to verify |
 | --- | --- | --- |
-| Provider hoặc thư viện mật mã | PAM dùng giao diện như PKCS#11 hoặc provider phù hợp với runtime | Cơ chế được hỗ trợ, quản lý session, tương thích và xử lý lỗi |
-| Dịch vụ mật mã trung gian | PAM gọi một dịch vụ chịu trách nhiệm truy cập HSM | Dịch vụ trở thành ranh giới tin cậy; cần authentication, authorization và audit |
-| Dịch vụ quản lý khóa có HSM phía dưới | PAM dùng API quản lý khóa của một dịch vụ | Ranh giới HSM, quyền sử dụng, quyền quản trị, backup và trách nhiệm các bên |
+| Provider or cryptographic library | PAM uses an interface like PKCS#11 or a runtime-appropriate provider | Supported mechanisms, session management, compatibility, and error handling |
+| Intermediary cryptographic service | PAM calls a service responsible for accessing the HSM | Service becomes a trust boundary; needs authentication, authorization, and auditing |
+| HSM-backed key management service | PAM uses a service's key management API | HSM boundary, usage permissions, admin permissions, backups, and party responsibilities |
 
-Việc một dịch vụ dùng HSM ở phía dưới không có nghĩa PAM trực tiếp quản lý HSM đó. Cần phân biệt quyền trên API dịch vụ với quyền trên thiết bị và khóa thực tế.
+A service using an HSM underneath does not mean PAM directly manages that HSM. Distinguish permissions on the service API from permissions on the underlying hardware and keys.
 
-Các giao diện như PKCS#11 mô tả cách ứng dụng làm việc với đối tượng và thao tác mật mã; chúng không tự cung cấp chính sách phê duyệt của PAM. Tương tự, khả năng hỗ trợ một giao thức không có nghĩa sản phẩm tự hỗ trợ đầy đủ mọi luồng tích hợp mong muốn.
+Interfaces like PKCS#11 describe how applications interact with cryptographic objects and operations; they do not inherently provide PAM approval policies. Similarly, protocol support does not mean a product automatically supports all desired integration flows.
 
-Khi đánh giá một kết nối cụ thể, cần trả lời:
+When evaluating a specific connection, answer:
 
-1. PAM xác thực HSM hoặc dịch vụ mật mã như thế nào?
-2. HSM hoặc dịch vụ xác thực thành phần PAM như thế nào?
-3. Danh tính ấy được phép dùng khóa nào và thực hiện thao tác nào?
-4. Làm thế nào thu hồi quyền của một node PAM mà các node khác vẫn hoạt động?
-5. Lỗi kết nối, lỗi xác thực và lỗi mật mã được phân biệt ra sao?
-6. Khi cấu hình sai, hệ thống có dừng an toàn hay tự chuyển sang một đường giải mã khác?
+1. How does PAM authenticate the HSM or cryptographic service?
+2. How does the HSM or service authenticate the PAM component?
+3. Which keys and operations is that identity allowed to use?
+4. How can a single PAM node's permission be revoked while other nodes keep operating?
+5. How are connection errors, authentication errors, and cryptographic errors distinguished?
+6. When misconfigured, does the system fail safely or fall back to another decryption path?
 
-Với HSM kết nối qua mạng, phải bảo vệ kênh truyền theo cơ chế tích hợp được hỗ trợ. Nếu chỉ dùng provider cục bộ, vẫn phải kiểm soát truy cập process, thư viện, thiết bị và credential liên quan.
+For network-attached HSMs, protect the transport channel using supported integration mechanisms. Even with local providers, access to processes, libraries, devices, and related credentials must be controlled.
 
-## 8. Danh tính ứng dụng và bài toán bootstrap
+## 8. Application identity and the bootstrap problem
 
-PAM cần một cách nhận diện hợp lệ trước khi có thể yêu cầu HSM mở bọc khóa. Không thể giải quyết vòng lặp khởi động bằng cách lưu credential HSM duy nhất bên trong chính vault cần credential ấy để mở.
+PAM needs a valid way to identify itself before asking the HSM to unwrap keys. You cannot break the startup loop by storing the sole HSM credential inside the very vault that needs that credential to open.
 
-Một thiết kế bootstrap cần xác định rõ:
+A bootstrap design must clearly define:
 
-- Danh tính nào được cấp cho mỗi node hoặc workload PAM.
-- Cách cấp danh tính lần đầu và xác minh node hợp lệ.
-- Nơi lưu hoặc cơ chế cung cấp credential khởi động.
-- Quyền tối thiểu của danh tính sau khi kết nối.
-- Cách thay thế, thu hồi và phục hồi danh tính khi node bị mất.
+- Which identity is issued to each PAM node or workload.
+- How initial identity issuance and valid node verification occur.
+- Where startup credentials are stored or how they are delivered.
+- Least-privilege permissions of the identity after connecting.
+- How to replace, revoke, and recover the identity when a node is lost.
 
-Tùy khả năng của môi trường, có thể sử dụng danh tính workload, chứng thư được cấp qua quy trình tin cậy hoặc một cơ chế cấp phát credential được bảo vệ bên ngoài vault. Không có một phương án duy nhất đúng cho mọi HSM.
+Depending on environment capabilities, you can use workload identities, certificates issued through a trusted workflow, or a credential provisioning mechanism protected outside the vault. There is no single option right for every HSM.
 
-Những cách triển khai cần tránh gồm dùng một credential chung không thể truy vết cho toàn bộ cụm, đặt credential trong repository, truyền qua dòng lệnh dễ bị quan sát hoặc để nó xuất hiện trong log khởi động.
+Practices to avoid include using an untraceable shared credential for the entire cluster, placing credentials in repositories, passing them via observable command lines, or letting them appear in startup logs.
 
-Phân biệt hai sự kiện:
+Distinguish two events:
 
-- Rotate credential truy cập HSM: thay cách một ứng dụng chứng minh danh tính hoặc quyền truy cập.
-- Rotate KEK: thay khóa bảo vệ DEK của vault.
+- Rotating HSM access credentials: changing how an application proves its identity or access rights.
+- Rotating the KEK: changing the key protecting vault DEKs.
 
-Hai sự kiện này có thể phối hợp trong một kế hoạch nhưng không đồng nghĩa. Rotate một credential HSM cũng không tự vô hiệu hóa những phiên đang hoạt động; cần kiểm tra hành vi thực tế và kết thúc phiên hoặc cô lập node khi cần.
+These two events may be coordinated in a plan, yet they are not synonymous. Rotating an HSM credential also does not automatically invalidate active sessions; verify actual behavior and terminate sessions or isolate nodes when needed.
 
-## 9. Phân tách nhiệm vụ và dual control
+## 9. Separation of duties and dual control
 
-Một người có thể quản trị hạ tầng PAM nhưng không nên mặc nhiên có khả năng mở mọi secret, thay policy và xóa dấu vết sử dụng.
+Someone may administer PAM infrastructure without implicitly having the ability to open every secret, alter policies, and erase usage trails.
 
-Ma trận vai trò minh họa:
+Illustrative role matrix:
 
-| Vai trò | Trách nhiệm | Quyền cần giới hạn |
+| Role | Responsibility | Permissions to restrict |
 | --- | --- | --- |
-| PAM policy administrator | Cấu hình luồng phê duyệt và phạm vi truy cập | Không tự phê duyệt hoặc cấp quyền đọc toàn bộ vault |
-| PAM runtime identity | Thực hiện thao tác mật mã để phục vụ request hợp lệ | Không quản trị hoặc hủy KEK |
-| HSM administrator | Quản trị cấu hình, tài khoản và nền tảng HSM | Không mặc nhiên có quyền đọc credential PAM |
-| Key custodian | Tham gia các thao tác vòng đời khóa được chỉ định | Không đồng thời giữ toàn bộ vật liệu khôi phục và quyền vận hành |
-| Auditor | Đối chiếu policy, thao tác khóa và hoạt động PAM | Không có quyền giải mã hoặc thay đổi bằng chứng |
+| PAM policy administrator | Configure approval flows and access scopes | Cannot self-approve or grant read access to the entire vault |
+| PAM runtime identity | Execute cryptographic operations to serve valid requests | Cannot administer or destroy KEKs |
+| HSM administrator | Administer HSM configuration, accounts, and platform | Does not implicitly have permission to read PAM credentials |
+| Key custodian | Participate in designated key lifecycle operations | Cannot simultaneously hold all recovery material and operational privileges |
+| Auditor | Cross-check policies, key operations, and PAM activities | No permission to decrypt or alter evidence |
 
-Đây là mục tiêu phân vai. Cần kiểm tra sản phẩm có thực thi đúng mức phân tách ấy hay chỉ tạo ra các tài khoản khác tên nhưng quyền thực tế vẫn chồng lấn.
+This is a role-separation target. Check whether the product actually enforces this separation or merely creates differently named accounts with overlapping effective permissions.
 
-Dual control là yêu cầu hai người hoặc nhiều người cùng tham gia một thao tác. Một cơ chế quorum M-of-N là một cách triển khai, trong đó cần tối thiểu M phần trong tổng số N phần để thực hiện thao tác được thiết kế.
+Dual control requires two or more people to participate in an operation. An M-of-N quorum mechanism is one implementation, requiring at least M shares out of N total shares to perform the designed operation.
 
-Không được suy diễn rằng có quorum khi khôi phục khóa thì mọi request giải mã runtime đều cần quorum. Cũng không được mặc nhiên đặt con người vào mỗi lần unwrap; điều đó có thể làm hệ thống vận hành không khả thi.
+Do not infer that having a quorum for key recovery means every runtime decryption request needs a quorum. Nor should you blindly put humans in front of every unwrap call; that could make system operation unfeasible.
 
-Các điểm thường đáng xem xét áp dụng nhiều người gồm khởi tạo quyền quản trị gốc, phục hồi vật liệu khóa, hủy khóa quan trọng hoặc thay đổi chính sách có tác động diện rộng. Phạm vi thật sự phải được xác nhận và diễn tập.
+Points commonly worth considering for multi-party involvement include initializing root administrative authority, recovering key material, destroying critical keys, or making broad-impact policy changes. Actual scope must be validated and rehearsed.
 
-## 10. Vòng đời khóa và credential
+## 10. Key and credential lifecycle
 
-### 10.1. Tạo và đưa khóa vào sử dụng
+### 10.1. Creating and activating keys
 
-Mỗi KEK cần có owner, mục đích, môi trường, phạm vi dữ liệu, cơ chế được phép, chính sách xuất khóa và kế hoạch phục hồi.
+Every KEK needs an owner, purpose, environment, data scope, permitted mechanisms, export policy, and recovery plan.
 
-Cần tránh dùng một khóa chung cho production, test và development. Tách môi trường giúp hạn chế tác động của credential bị lộ, lỗi cấu hình và thao tác xóa nhầm.
+Avoid sharing one key across production, test, and development. Separating environments limits the impact of leaked credentials, misconfigurations, and accidental deletions.
 
-Trước khi kích hoạt khóa cho dữ liệu thật:
+Before activating a key for real data:
 
-1. Tạo khóa theo quy trình được kiểm soát.
-2. Ghi nhận định danh và phiên bản ổn định.
-3. Kiểm tra quyền của danh tính runtime và các vai trò quản trị.
-4. Thử wrap, unwrap và kiểm tra sai quyền trên dữ liệu thử.
-5. Xác minh khả năng dự phòng hoặc khôi phục theo thiết kế.
-6. Chỉ sau đó mới cho phép tạo bản ghi production bằng khóa.
+1. Create the key under a controlled procedure.
+2. Record stable identifiers and versions.
+3. Verify permissions of the runtime identity and administrative roles.
+4. Test wrap, unwrap, and unauthorized-access denial on test data.
+5. Verify redundancy or recovery capability per design.
+6. Only then allow creating production records with the key.
 
-### 10.2. Rotate KEK
+### 10.2. Rotating the KEK
 
-Trong envelope encryption, rotate KEK thường có thể thực hiện bằng rewrap DEK. Điều đó không nhất thiết yêu cầu giải mã và mã hóa lại toàn bộ credential, nếu định dạng mật mã và cơ chế được hỗ trợ cho phép.
+In envelope encryption, rotating a KEK can often be accomplished by rewrapping DEKs. This does not necessarily require decrypting and re-encrypting all credentials, if the cryptographic format and supported mechanisms allow.
 
-Một quy trình có thể gồm:
+A workflow may include:
 
-1. Tạo KEK phiên bản mới.
-2. Cho bản ghi mới sử dụng phiên bản mới.
-3. Giữ khả năng đọc phiên bản cũ trong giai đoạn chuyển tiếp được phê duyệt.
-4. Rewrap từng DEK sang KEK mới theo lô có kiểm soát.
-5. Kiểm tra tính toàn vẹn và khả năng đọc sau chuyển đổi.
-6. Cập nhật metadata nhất quán, có checkpoint và khả năng thử lại an toàn.
-7. Kiểm kê dữ liệu hiện hành, lịch sử và backup còn phụ thuộc khóa cũ.
-8. Ngừng sử dụng hoặc hủy khóa cũ theo chính sách đã xác minh.
+1. Generate a new KEK version.
+2. Direct new records to use the new version.
+3. Retain ability to read older versions during an approved transition period.
+4. Rewrap each DEK to the new KEK in controlled batches.
+5. Verify post-transition integrity and readability.
+6. Update metadata consistently, with checkpoints and safe retry capability.
+7. Inventory active data, history, and backups still dependent on the old key.
+8. Retire or destroy the old key per verified policy.
 
-Rewrap có thể được hỗ trợ trực tiếp trong ranh giới mật mã hoặc cần một luồng xử lý khác. Nếu DEK phải ra bộ nhớ ứng dụng, phải ghi nhận sự khác biệt đó trong thiết kế bảo vệ.
+Rewrap may be supported directly within the cryptographic boundary or require another processing flow. If DEKs must enter application memory, record that difference in the protection design.
 
-Không được xóa wrapped DEK cũ trước khi bản ghi mới được ghi thành công và xác minh. Với dữ liệu có cập nhật đồng thời, cần kiểm soát phiên bản hoặc giao dịch phù hợp để không ghi đè một secret vừa được rotate.
+Do not delete the old wrapped DEK before the new record is successfully written and verified. For concurrently updated data, appropriate version control or transactions are needed so a newly rotated secret is not overwritten.
 
-### 10.3. Rotate DEK và rotate credential đích
+### 10.3. Rotating DEKs and rotating target credentials
 
-Ba thao tác khác nhau cần được quản lý riêng:
+Three distinct operations must be managed separately:
 
-| Thao tác | Dữ liệu nào thay đổi? | Không tự bảo đảm |
+| Operation | Which data changes? | Not automatically guaranteed |
 | --- | --- | --- |
-| Rotate KEK | Khóa bọc và có thể wrapped DEK | Credential đích đã đổi |
-| Rotate DEK | Khóa mã hóa dữ liệu và bản mã liên quan | Credential đích đã đổi |
-| Rotate credential đích | Mật khẩu, token hoặc khóa được hệ thống đích chấp nhận | Khóa bảo vệ vault đã đổi |
+| Rotate KEK | Wrapping key and possibly wrapped DEKs | Target credential changed |
+| Rotate DEK | Data encryption key and related ciphertexts | Target credential changed |
+| Rotate target credential | Password, token, or key accepted by target system | Vault protection key changed |
 
-Nếu mật khẩu quản trị đã bị lộ, chỉ rewrap DEK không làm mật khẩu đó mất hiệu lực. Cần đổi credential tại hệ thống đích và xử lý phiên, token hoặc cơ chế truy cập liên quan theo tình huống.
+If an administrative password has been exposed, merely rewrapping the DEK does not invalidate that password. You must rotate the credential on the target system and handle related sessions, tokens, or access mechanisms as appropriate.
 
-### 10.4. Ngừng sử dụng và hủy khóa
+### 10.4. Retiring and destroying keys
 
-Hủy khóa không thể khôi phục có thể khiến dữ liệu còn phụ thuộc khóa ấy mất khả năng đọc. Trước khi hủy, phải xác minh phụ thuộc của dữ liệu hiện hành, bản lịch sử, bản sao lưu và môi trường phục hồi.
+Irreversible key destruction can render data still dependent on that key unreadable. Before destroying, verify dependencies of active data, historical records, backups, and recovery environments.
 
-Không nên tuyên bố rằng hủy một khóa đã xóa toàn bộ dữ liệu nếu vẫn còn bản sao khóa, plaintext, export hoặc đường giải mã khác. Hiệu quả xóa bằng mật mã phụ thuộc vào toàn bộ vòng đời dữ liệu và khóa.
+Do not claim that destroying a key has erased all data if copies of the key, plaintext, exports, or other decryption paths still exist. The effectiveness of cryptographic erasure depends on the entire data and key lifecycle.
 
-## 11. Tính sẵn sàng, hiệu năng và bộ nhớ đệm
+## 11. Availability, performance, and caching
 
-### 11.1. HSM là phụ thuộc trên đường phục vụ
+### 11.1. The HSM is a serving-path dependency
 
-Nếu unwrap DEK nằm trong luồng truy cập credential, lỗi HSM có thể làm gián đoạn phiên quản trị, ứng dụng tự động hóa và quy trình phản ứng sự cố.
+If unwrapping DEKs sits on the credential access path, HSM failures can disrupt administrative sessions, automated applications, and incident response workflows.
 
-Thiết kế cần phân biệt:
+The design must distinguish:
 
-- HSM hoặc dịch vụ mật mã không khả dụng.
-- Lỗi mạng giữa PAM và HSM.
-- Credential ứng dụng hết hạn hoặc bị thu hồi.
-- Key reference không tồn tại hoặc không được phép.
-- Giới hạn session, hàng đợi hoặc năng lực xử lý.
-- Bản mã hoặc metadata không hợp lệ.
+- HSM or cryptographic service unavailable.
+- Network failure between PAM and HSM.
+- Application credential expired or revoked.
+- Key reference nonexistent or unauthorized.
+- Session, queue, or throughput limits reached.
+- Invalid ciphertext or metadata.
 
-Không phải lỗi nào cũng nên retry. Lỗi xác thực, sai quyền hoặc thất bại kiểm tra tính toàn vẹn cần xử lý khác với một lỗi mạng tạm thời.
+Not every error should be retried. Authentication failures, authorization errors, or integrity check failures require different handling from a transient network error.
 
-Retry phải có giới hạn và backoff; nếu mọi node cùng retry dồn dập, một lỗi nhỏ có thể trở thành quá tải kéo dài.
+Retries must have limits and backoff; if every node retries aggressively together, a minor blip can become prolonged overload.
 
-### 11.2. Đo hiệu năng bằng luồng thật
+### 11.2. Measuring performance with real flows
 
-Các chỉ số hữu ích gồm độ trễ unwrap, độ trễ truy cập vault đầu cuối, số lỗi theo nhóm nguyên nhân, số session đang dùng và mức hàng đợi.
+Useful metrics include unwrap latency, end-to-end vault access latency, error counts by cause, active sessions, and queue depth.
 
-Không thể lấy thông lượng quảng cáo của HSM làm thông lượng thực tế của PAM. Kết quả còn phụ thuộc cơ chế mật mã, số lần gọi mỗi request, đường truyền, provider, session pooling và hành vi ứng dụng.
+Do not take an HSM's advertised throughput as PAM's actual throughput. Results also depend on cryptographic mechanisms, calls per request, network paths, providers, session pooling, and application behavior.
 
-Cần kiểm thử cả thời điểm tải tăng mạnh: khởi động đồng thời nhiều node, ứng dụng đồng loạt lấy credential hoặc failover sang tài nguyên dự phòng.
+Test peak load periods as well: simultaneous startup of many nodes, applications fetching credentials en masse, or failover to backup resources.
 
-### 11.3. Cache DEK là quyết định về rủi ro
+### 11.3. Caching DEKs is a risk decision
 
-Cache DEK có thể giảm số lần gọi HSM nhưng kéo dài thời gian vật liệu khóa ở bộ nhớ ứng dụng.
+Caching DEKs can reduce HSM calls but extends how long key material resides in application memory.
 
-Nếu cho phép cache, cần xác định:
+If caching is permitted, define:
 
-- Dữ liệu nào được cache và tối đa bao lâu.
-- Phạm vi process, node và tenant.
-- Điều kiện xóa cache khi thu hồi quyền hoặc thay đổi phiên bản.
-- Hành vi khi node bị cô lập hoặc HSM không khả dụng.
-- Mức đảm bảo và giới hạn của runtime đối với việc xóa bộ nhớ.
+- Which data is cached and for how long at maximum.
+- Process, node, and tenant boundaries.
+- Cache invalidation conditions upon permission revocation or version changes.
+- Behavior when a node is isolated or the HSM is unavailable.
+- Guarantees and limits of the runtime regarding memory erasure.
 
-Trong runtime có garbage collector hoặc nhiều lớp native, không nên hứa rằng mọi bản sao plaintext được xóa tức thời chỉ bằng cách gán biến về rỗng.
+In runtimes with garbage collectors or multiple native layers, do not promise every plaintext copy is erased immediately merely by nulling a variable.
 
-Thu hồi quyền truy cập HSM không tự xóa DEK đã cache ở một node bị chiếm đoạt. Phương án xử lý phải bao gồm cô lập hoặc dừng node và cân nhắc thay đổi credential đích theo phạm vi phơi lộ.
+Revoking HSM access rights does not automatically erase DEKs already cached on a compromised node. Response plans must include isolating or stopping the node and considering rotating target credentials based on exposure scope.
 
-## 12. Fail closed và truy cập khẩn cấp
+## 12. Fail closed and emergency access
 
-Fail closed nghĩa là hệ thống từ chối thao tác cần mật mã khi không thể thực hiện đúng các điều kiện bắt buộc. Một ví dụ là từ chối giải mã nếu HSM không khả dụng và không có phương án đã được thiết kế, kiểm soát rõ ràng.
+Fail closed means the system denies operations requiring cryptography when mandatory conditions cannot be fulfilled properly. An example is denying decryption if the HSM is unavailable and no clearly designed, controlled fallback exists.
 
-Không nên tự động tạo một “khóa dự phòng mềm” trên đĩa để vượt qua lỗi kết nối HSM. Nếu có đường dự phòng, đường đó là một phần của mô hình bảo vệ khóa và phải được đánh giá ngang với đường chính.
+Do not automatically create a "software fallback key" on disk to bypass HSM connection errors. If a backup path exists, that path is part of the key protection model and must be evaluated equally with the primary path.
 
-Break-glass cần giải quyết cả vấn đề khởi động:
+Break-glass must also solve the startup problem:
 
-> Khi PAM hoặc HSM đang hỏng, đội vận hành lấy quyền sửa hệ thống từ đâu?
+> When PAM or the HSM is down, where does the operations team get permissions to fix the system?
 
-Một cơ chế truy cập khẩn cấp có thể cần nằm ngoài chuỗi phụ thuộc đang hỏng. Thiết kế phải chỉ rõ ai được kích hoạt, cách phê duyệt, thời hạn, nơi ghi bằng chứng và cách thu hồi sau sử dụng.
+An emergency access mechanism may need to sit outside the failing dependency chain. The design must specify who can activate it, how it is approved, duration, where evidence is logged, and how it is revoked after use.
 
-Truy cập khẩn cấp không nên mặc nhiên cho phép xuất KEK hoặc vô hiệu hóa mọi lớp audit. Tùy kiến trúc, đó có thể là credential phục hồi hệ thống đích được quản lý riêng, thay vì một lối tắt mở toàn bộ vault.
+Emergency access should not implicitly allow exporting the KEK or disabling all audit layers. Depending on the architecture, this might be a separately managed target system recovery credential rather than a shortcut opening the entire vault.
 
-Sau một lần break-glass, phải đối chiếu hoạt động thực tế, đóng quyền khẩn cấp và rotate credential liên quan khi chính sách hoặc mức phơi lộ yêu cầu.
+After a break-glass event, reconcile actual activity, close emergency permissions, and rotate involved credentials when policy or exposure levels require.
 
-## 13. Sao lưu và khôi phục
+## 13. Backup and recovery
 
-Sao lưu cơ sở dữ liệu PAM không bảo đảm có thể phục hồi nếu khóa hoặc quyền truy cập khóa không còn.
+Backing up the PAM database does not guarantee recoverability if keys or key access permissions are lost.
 
-Một bộ kế hoạch phục hồi cần bao phủ:
+A recovery plan must cover:
 
-- Dữ liệu vault, bản lịch sử và metadata mật mã.
-- Khóa hoặc cơ chế phục hồi khóa theo HSM được sử dụng.
-- Quyền, vai trò và chính sách cần để sử dụng khóa.
-- Cấu hình kết nối và khả năng khôi phục danh tính ứng dụng.
-- Vật liệu cần thiết cho quorum nếu cơ chế đó được áp dụng.
-- Phiên bản định dạng và khả năng tương thích của thành phần tích hợp.
+- Vault data, historical records, and cryptographic metadata.
+- Keys or key recovery mechanisms per the HSM used.
+- Permissions, roles, and policies needed to use keys.
+- Connection configuration and ability to recover application identities.
+- Material required for quorum if that mechanism is used.
+- Format versions and compatibility of integrated components.
 
-Backup HSM không mặc nhiên là export khóa dạng rõ. Tùy thiết kế, vật liệu backup có thể được bảo vệ và chỉ khôi phục trong một phạm vi hoặc với một quy trình nhất định.
+HSM backups do not implicitly mean plaintext key export. Depending on design, backup material may be protected and restorable only within a specific scope or procedure.
 
-Cần phân biệt nhân bản dự phòng với sao lưu: nếu việc hủy hoặc thay đổi sai được đồng bộ tới các thành phần dự phòng, bản sao đồng bộ không nhất thiết giúp quay lại trạng thái trước sự cố.
+Distinguish replication for high availability from backups: if accidental destruction or bad changes replicate to standby components, synchronous replicas do not necessarily allow rolling back to a pre-incident state.
 
-Một buổi diễn tập khôi phục nên chứng minh được:
+A recovery drill should demonstrate:
 
-1. Khôi phục dữ liệu trong môi trường cô lập.
-2. Khôi phục hoặc truy cập đúng khóa và phiên bản cần thiết.
-3. Cấp đúng danh tính runtime mà không dùng quyền quản trị quá rộng.
-4. Đọc được bản ghi ở nhiều phiên bản khóa.
-5. Từ chối bản ghi bị thay đổi hoặc sai quyền.
-6. Ghi đủ bằng chứng về người tham gia, thời gian và kết quả.
-7. Đo RTO và RPO thực tế theo dữ liệu đã phục hồi.
+1. Restoring data in an isolated environment.
+2. Restoring or accessing the exact required keys and versions.
+3. Issuing the proper runtime identity without using overly broad administrative permissions.
+4. Reading records across multiple key versions.
+5. Rejecting tampered records or unauthorized requests.
+6. Recording sufficient evidence of participants, timestamps, and outcomes.
+7. Measuring actual RTO and RPO on recovered data.
 
-Không dùng thời gian dự kiến trong tài liệu làm bằng chứng đáp ứng RTO. Khả năng truy cập vật liệu quorum, quy trình cấp lại chứng thư và khả năng tương thích đều có thể kéo dài thời gian phục hồi.
+Do not use target times written in documentation as proof of meeting RTO. Accessibility of quorum material, certificate reissuance workflows, and compatibility can all lengthen recovery times.
 
-## 14. Audit và liên kết bằng chứng
+## 14. Audit and evidence correlation
 
-PAM cần biết request nào được phê duyệt và credential nào được sử dụng. HSM hoặc dịch vụ mật mã cung cấp bằng chứng về thao tác khóa ở mức mà cơ chế audit hỗ trợ.
+PAM needs to know which request was approved and which credential was used. The HSM or cryptographic service provides evidence of key operations to the extent supported by its audit mechanism.
 
-Hai nguồn dữ liệu nên được liên kết theo chuỗi:
+Both data sources should be linked in a chain:
 
 ~~~text
 Ticket / approval
-      -> request PAM
-      -> quyết định policy
-      -> thao tác vault
-      -> thao tác khóa
-      -> connector hoặc phiên quản trị
-      -> kết thúc và thu hồi / rotation
+      -> PAM request
+      -> policy decision
+      -> vault operation
+      -> key operation
+      -> connector or admin session
+      -> termination and revocation / rotation
 ~~~
 
-Các trường có thể hữu ích:
+Useful fields include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Thời gian đã đồng bộ | Đối chiếu chuỗi sự kiện |
-| Request ID hoặc correlation ID | Liên kết các lớp xử lý khi được hỗ trợ |
-| Danh tính người yêu cầu và danh tính runtime | Phân biệt chủ thể nghiệp vụ với ứng dụng gọi HSM |
-| Định danh bản ghi và phiên bản secret | Xác định dữ liệu được sử dụng mà không ghi plaintext |
-| Key reference, key version, loại thao tác | Xác định phụ thuộc mật mã |
-| Kết quả và mã lỗi đã chuẩn hóa | Điều tra thành công, từ chối và lỗi |
-| Policy hoặc approval reference | Chứng minh điều kiện cho phép truy cập |
+| Synchronized timestamp | Correlate event sequences |
+| Request ID or correlation ID | Link processing layers when supported |
+| Requester identity and runtime identity | Distinguish business principal from the application calling the HSM |
+| Record identifier and secret version | Identify accessed data without logging plaintext |
+| Key reference, key version, operation type | Identify cryptographic dependencies |
+| Standardized outcome and error codes | Investigate successes, denials, and errors |
+| Policy or approval reference | Prove conditions permitting access |
 
-Không phải HSM nào cũng ghi request ID của PAM hoặc audit riêng từng thao tác mật mã. Nếu lớp HSM không hỗ trợ, có thể cần log ở dịch vụ trung gian và đối chiếu bằng danh tính runtime, thời gian, khóa và loại thao tác. Phải mô tả giới hạn quy kết, tránh tuyên bố khả năng truy vết từng secret nếu bằng chứng không đủ.
+Not every HSM records PAM request IDs or audits every individual cryptographic operation separately. If the HSM layer lacks support, intermediary service logging and correlation via runtime identity, time, key, and operation type may be necessary. Document attribution limits, avoiding claims of per-secret traceability if evidence is insufficient.
 
-Không ghi mật khẩu, token, PIN, plaintext DEK, vật liệu khôi phục hoặc nội dung credential vào log. Ngay cả wrapped DEK và bản mã cũng không nên được đưa vào log tùy tiện, vì tạo thêm bản sao dữ liệu nhạy cảm và phụ thuộc lưu trữ.
+Do not log passwords, tokens, PINs, plaintext DEKs, recovery material, or credential contents. Even wrapped DEKs and ciphertexts should not be logged arbitrarily, as that creates additional sensitive data copies and storage dependencies.
 
-Các cảnh báo đáng chú ý gồm thao tác mở bọc tăng đột biến ngoài đường gọi bình thường, danh tính runtime mới xuất hiện, thay đổi quyền sử dụng khóa, thử hủy khóa hoặc nhiều lỗi xác thực liên tiếp.
+Notable alerts include unexpected unwrap spikes outside normal call paths, new runtime identities appearing, key usage permission changes, key destruction attempts, or consecutive authentication failures.
 
-Chỉ số và log phải đủ để điều tra nhưng không làm lộ bí mật trong quá trình xử lý sự cố.
+Metrics and logs must suffice for investigation without leaking secrets during incident handling.
 
-## 15. Ứng phó sự cố
+## 15. Incident response
 
-### 15.1. Mất credential ứng dụng truy cập HSM
+### 15.1. Loss of application credential to access the HSM
 
-Trình tự cần xem xét:
+Sequence to consider:
 
-1. Xác định danh tính, node, khóa và thao tác có thể bị lạm dụng.
-2. Thu hồi hoặc hạn chế danh tính bị lộ, cô lập node khi cần.
-3. Xử lý các phiên đang hoạt động và vật liệu đã cache.
-4. Đối chiếu log PAM, HSM và hạ tầng trong khoảng thời gian ảnh hưởng.
-5. Cấp lại danh tính runtime sạch theo quy trình bootstrap.
-6. Rotate credential đích có nguy cơ đã bị giải mã.
-7. Đánh giá yêu cầu thay khóa bảo vệ vault theo bằng chứng và mô hình đe dọa.
+1. Identify potentially abused identities, nodes, keys, and operations.
+2. Revoke or restrict the compromised identity, isolating nodes as needed.
+3. Handle active sessions and cached material.
+4. Cross-check PAM, HSM, and infrastructure logs within the affected window.
+5. Reissue a clean runtime identity following the bootstrap procedure.
+6. Rotate target credentials at risk of having been decrypted.
+7. Assess whether to replace vault protection keys based on evidence and the threat model.
 
-Chỉ đổi KEK không vô hiệu hóa bản sao plaintext mà đối tượng tấn công đã lấy. Cũng không thể kết luận credential an toàn chỉ vì KEK không bị xuất khỏi HSM.
+Rotating only the KEK does not invalidate plaintext copies already obtained by an attacker. Nor can credentials be deemed safe solely because the KEK was not exported from the HSM.
 
-### 15.2. Hủy nhầm hoặc mất quyền truy cập khóa
+### 15.2. Accidental destruction or loss of key access
 
-Trước hết cần phân biệt khóa thực sự không còn, quyền bị thay đổi, key reference sai hay kết nối lỗi. Các tình huống này có mức độ phục hồi khác nhau.
+First distinguish whether the key is truly gone, permissions changed, the key reference is wrong, or connectivity failed. These scenarios carry different levels of recoverability.
 
-Dừng các hành động phá hủy tiếp theo, giữ bằng chứng và sử dụng quy trình phục hồi đã diễn tập. Không tạo khóa mới cùng tên rồi kỳ vọng giải mã được dữ liệu của khóa cũ: tên giống nhau không tạo ra cùng vật liệu khóa.
+Halt further destructive actions, preserve evidence, and execute rehearsed recovery procedures. Do not create a new key with the same name expecting to decrypt the old key's data: identical names do not generate identical key material.
 
-### 15.3. Nghi ngờ lạm dụng quyền quản trị HSM
+### 15.3. Suspected abuse of HSM administrative privileges
 
-Cần kiểm tra thay đổi tài khoản, quyền, policy, backup, restore, tạo khóa và hủy khóa trong phạm vi audit có sẵn.
+Inspect changes to accounts, permissions, policies, backups, restores, key creation, and key destruction across available audit logs.
 
-Tách bằng chứng khỏi hệ thống đang bị nghi ngờ, sử dụng vai trò ứng phó độc lập và kiểm tra khả năng tiếp tục tin cậy môi trường. Quyết định thay khóa, phục hồi hay thay nền tảng phải dựa trên phạm vi sự cố, không chỉ dựa vào một thông báo “HSM vẫn hoạt động”.
+Separate evidence from the suspected system, use independent response roles, and verify continued trustworthiness of the environment. Decisions to rekey, restore, or rebuild the platform must rest on incident scope, not merely on a message that "the HSM is still operational."
 
-## 16. Ví dụ triển khai trong doanh nghiệp
+## 16. Enterprise deployment example
 
-Một doanh nghiệp có cụm PAM phục vụ quản trị cơ sở dữ liệu production và cấp credential cho một số workload tự động.
+An enterprise runs a PAM cluster serving production database administration and issuing credentials for several automated workloads.
 
-Thiết kế ban đầu lưu vault database và vật liệu mở khóa trên cùng miền quản trị. Mục tiêu tích hợp HSM là giảm nguy cơ giải mã offline khi mất backup và tách quản trị khóa khỏi quản trị ứng dụng.
+The initial design stored the vault database and unlock material in the same administrative domain. The HSM integration goal is to reduce offline decryption risk if backups are lost and separate key administration from application administration.
 
-Phương án minh họa:
+Illustrative solution:
 
-- KEK của production được tạo trong phạm vi HSM dành riêng cho production.
-- Vault dùng DEK để mã hóa credential; HSM bảo vệ DEK theo mô hình envelope encryption.
-- Mỗi node PAM có danh tính có thể thu hồi riêng.
-- Danh tính runtime chỉ được dùng các khóa và cơ chế cần thiết.
-- Việc thay đổi quyền và phục hồi khóa có người tham gia độc lập với quản trị PAM.
-- Backup vault và vật liệu phục hồi khóa được bảo vệ theo quy trình riêng.
-- PAM kiểm tra approval trước khi gọi luồng mở bọc và sử dụng credential.
-- Thao tác khóa và phiên quản trị được đối chiếu bằng bằng chứng phù hợp.
+- Production KEKs are generated within an HSM scope dedicated to production.
+- The vault uses DEKs to encrypt credentials; the HSM protects DEKs under envelope encryption.
+- Each PAM node has an individually revocable identity.
+- The runtime identity may use only required keys and mechanisms.
+- Permission changes and key recovery involve participants independent of PAM administration.
+- Vault backups and key recovery material are protected under separate procedures.
+- PAM validates approvals before invoking unwrap and credential usage flows.
+- Key operations and administrative sessions are correlated via appropriate evidence.
 
-Một request DBA được phê duyệt trong 30 phút không đồng nghĩa HSM tự cấp quyền 30 phút cho DBA. PAM thực thi thời hạn truy cập, còn danh tính runtime của PAM thực hiện thao tác mật mã cần thiết.
+A DBA request approved for 30 minutes does not mean the HSM itself grants the DBA 30 minutes of permission. PAM enforces the access window, while PAM's runtime identity performs required cryptographic operations.
 
-Nếu node PAM bị chiếm quyền, doanh nghiệp thu hồi danh tính node và cô lập node đó. Sau đó phải đánh giá secret đã được giải mã, cache và phiên đang mở; việc thu hồi danh tính HSM chỉ là một phần của ứng phó.
+If a PAM node is compromised, the enterprise revokes the node's identity and isolates that node. It must then assess decrypted secrets, caches, and open sessions; revoking HSM identity is only one part of the response.
 
-Nếu HSM mất kết nối, PAM từ chối những thao tác không thể thực hiện an toàn, chuyển sang tài nguyên dự phòng theo thiết kế và chỉ sử dụng break-glass qua quy trình được kiểm soát. Không tự động đưa khóa dạng rõ lên node để giữ dịch vụ hoạt động.
+If the HSM loses connectivity, PAM denies operations that cannot proceed safely, fails over to backup resources as designed, and uses break-glass only via controlled procedures. Do not automatically place plaintext keys onto nodes to keep the service running.
 
-## 17. Kiểm thử chấp nhận tích hợp
+## 17. Integration acceptance testing
 
-Các phép thử sau nên thực hiện bằng dữ liệu thử, trong phạm vi được phép và có phương án phục hồi. Đây là kiểm thử thiết kế tích hợp, không phải yêu cầu thực hiện thao tác phá hủy trên production.
+The following tests should run using test data, within authorized scope, with a recovery plan. These are integration design tests, not instructions to run destructive actions in production.
 
-| Tình huống kiểm thử | Kết quả cần chứng minh |
+| Test scenario | Outcome to prove |
 | --- | --- |
-| Sao chép database mà không cấp quyền dùng HSM | Không đọc được secret bằng bản sao dữ liệu đơn thuần |
-| Danh tính runtime gọi thao tác quản trị khóa | Bị từ chối theo quyền đã thiết kế |
-| Request PAM thiếu approval hợp lệ | Bị chặn trước khi giải mã credential |
-| Node mất quyền dùng HSM | Thao tác mới bị từ chối; hành vi session và cache được ghi nhận |
-| HSM không khả dụng | Không có đường fallback ngoài thiết kế; lỗi có giới hạn và cảnh báo |
-| Wrapped DEK hoặc bản mã bị sửa | Phát hiện lỗi; không sử dụng plaintext chưa được xác thực |
-| Metadata bị thay sang tenant hoặc record khác | Bị ngăn theo thiết kế ràng buộc ngữ cảnh |
-| Rewrap bị ngắt giữa chừng | Có thể tiếp tục an toàn, không mất tham chiếu khóa |
-| Đọc bản ghi còn dùng KEK cũ | Đọc được trong giai đoạn chuyển tiếp được phê duyệt |
-| Restore backup có nhiều phiên bản khóa | Phục hồi và đọc được các bản ghi cần thiết |
-| Thu thập log khi lỗi tích hợp | Có bằng chứng nhưng không lộ secret hoặc vật liệu khóa |
+| Copy database without HSM usage permission | Secrets cannot be read from the data copy alone |
+| Runtime identity calls key admin operation | Denied per designed permissions |
+| PAM request lacks valid approval | Blocked before credential decryption |
+| Node loses HSM usage permission | New operations denied; session and cache behavior documented |
+| HSM unavailable | No out-of-design fallback path; bounded errors and alerts |
+| Wrapped DEK or ciphertext tampered | Error detected; unauthenticated plaintext not used |
+| Metadata altered to another tenant or record | Prevented per context-binding design |
+| Rewrap interrupted mid-way | Can resume safely without losing key references |
+| Read records still using old KEK | Readable during the approved transition period |
+| Restore backup with multiple key versions | Restores and reads required records |
+| Collect logs during integration errors | Evidence present without leaking secrets or key material |
 
-Không dùng một phép thử thành công để kết luận toàn bộ mô hình đe dọa đã được giải quyết. Ví dụ, việc bản sao database không giải mã được không chứng minh node runtime bị chiếm quyền cũng không thể đọc credential.
+Do not use a single passing test to conclude the entire threat model is solved. For instance, proving a database copy cannot be decrypted does not prove a compromised runtime node cannot read credentials.
 
-## 18. Những lỗi thiết kế thường gặp
+## 18. Common design pitfalls
 
-**“Có HSM nên mọi quản trị viên PAM đều có thể được cấp quyền rộng.”**  
-HSM không thay thế least privilege. Quản trị viên có thể thay policy, chiếm danh tính runtime hoặc gọi đường giải mã hợp lệ nếu không có phân tách nhiệm vụ.
+**"With an HSM, every PAM admin can be granted broad permissions."**  
+An HSM does not replace least privilege. Administrators can alter policies, hijack runtime identities, or invoke valid decryption paths without separation of duties.
 
-**“Khóa không xuất được nên không thể mất secret.”**  
-Secret vẫn có thể bị giải mã bằng quyền sử dụng khóa hoặc bị lấy ở connector, phiên quản trị và bộ nhớ ứng dụng.
+**"Keys cannot be exported, so secrets cannot be lost."**  
+Secrets can still be decrypted using key usage rights or captured at connectors, administrative sessions, and application memory.
 
-**“Rotate KEK là đã xử lý mật khẩu quản trị bị lộ.”**  
-Mật khẩu cũ vẫn có thể hoạt động ở hệ thống đích. Cần rotate đúng credential đích và xử lý phiên liên quan.
+**"Rotating the KEK fixes an exposed admin password."**  
+The old password may still work on target systems. You must rotate the target credential and handle related sessions.
 
-**“Chỉ cần backup database vault.”**  
-Backup không đọc được nếu mất khóa, phiên bản, quyền hoặc khả năng phục hồi HSM tương ứng.
+**"Only the vault database needs to be backed up."**  
+Backups are unreadable if corresponding keys, versions, permissions, or HSM recovery capabilities are lost.
 
-**“Bật cache DEK để mọi thứ luôn chạy khi HSM lỗi.”**  
-Cache làm thay đổi thời gian phơi lộ và hiệu lực thu hồi. Cần chính sách rõ ràng thay vì dùng cache như lối thoát mặc định.
+**"Enable DEK caching so everything keeps running when the HSM fails."**  
+Caching alters exposure windows and revocation effectiveness. Explicit policies are required rather than treating cache as a default escape hatch.
 
-**“HSM audit chứng minh ai đã xem từng mật khẩu.”**  
-HSM có thể chỉ thấy danh tính ứng dụng và thao tác khóa. Việc quy kết tới người dùng cần bằng chứng PAM và khả năng liên kết đã xác minh.
+**"HSM audits prove who viewed each password."**  
+The HSM may see only the application identity and key operations. User attribution requires PAM evidence and verified correlation.
 
-**“Một HSM dùng chung nghĩa là đã tách mọi môi trường.”**  
-Tách biệt phụ thuộc vào khóa, partition, danh tính, quyền và cách quản trị thực tế. Cùng thiết bị không tự tạo ra cách ly đầy đủ.
+**"One shared HSM means all environments are isolated."**  
+Isolation depends on actual keys, partitions, identities, permissions, and governance. Sharing hardware does not automatically create sufficient isolation.
 
-**“Đổi tên khóa hoặc tạo khóa cùng tên sẽ phục hồi dữ liệu.”**  
-Khả năng giải mã phụ thuộc vật liệu khóa đúng và metadata đúng, không chỉ phụ thuộc tên.
+**"Renaming a key or creating a key with the same name will recover data."**  
+Decryption capability depends on the exact key material and exact metadata, not merely the name.
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-check exercises
 
-### Tình huống 1: Mất backup
+### Scenario 1: Lost backup
 
-Đội bảo mật phát hiện một backup vault database bị sao chép ra ngoài. KEK nằm trong HSM và không được xuất dạng rõ.
+The security team discovers a vault database backup was copied externally. The KEK resides in an HSM and is non-exportable in plaintext.
 
-Hãy xác định những điều cần kiểm tra trước khi kết luận dữ liệu chưa bị lộ.
+Identify what must be checked before concluding the data was not exposed.
 
-Gợi ý: backup có kèm credential ứng dụng, DEK dạng rõ, dữ liệu export, cấu hình hoặc đường truy cập HSM không? Có log sử dụng khóa bất thường không? Có bản sao plaintext từ pipeline backup không?
+Hint: did the backup include application credentials, plaintext DEKs, exported data, configurations, or HSM access paths? Are there abnormal key usage logs? Are there plaintext copies from the backup pipeline?
 
-### Tình huống 2: Runtime bị chiếm quyền
+### Scenario 2: Compromised runtime
 
-Một node PAM đã bị chiếm quyền trong hai giờ. Danh tính node có quyền unwrap DEK nhưng không có quyền export KEK.
+A PAM node was compromised for two hours. The node identity has permission to unwrap DEKs but no permission to export the KEK.
 
-Hãy giải thích vì sao phạm vi ảnh hưởng không thể chỉ được mô tả là “khóa vẫn an toàn”.
+Explain why the blast radius cannot be described merely as "the key is still safe."
 
-Gợi ý: xét quyền gọi giải mã, secret đã sử dụng, cache, phiên còn mở, log và khả năng lạm dụng credential tại hệ thống đích.
+Hint: consider decryption call permissions, secrets used, caches, open sessions, logs, and potential credential abuse on target systems.
 
-### Tình huống 3: Rotation bị gián đoạn
+### Scenario 3: Interrupted rotation
 
-Một tác vụ rewrap đã hoàn thành một nửa số bản ghi thì dừng. Bản ghi mới dùng KEK phiên bản mới, một số bản ghi cũ vẫn dùng phiên bản trước.
+A rewrap task completed half the records and stopped. New records use the new KEK version, while some older records still use the prior version.
 
-Hãy mô tả dữ liệu cần lưu để tác vụ tiếp tục mà không làm mất khả năng đọc.
+Describe the data that must be persisted so the task can resume without losing readability.
 
-Gợi ý: định danh và phiên bản khóa, trạng thái từng bản ghi, kiểm soát cập nhật đồng thời, tính toàn vẹn metadata và cơ chế thử lại có kiểm soát.
+Hint: key identifier and version, per-record state, concurrency control on updates, metadata integrity, and controlled retry mechanism.
 
-### Tình huống 4: HSM lỗi trong sự cố production
+### Scenario 4: HSM outage during a production incident
 
-HSM không khả dụng đúng lúc đội vận hành cần quyền quản trị để sửa hệ thống.
+The HSM becomes unavailable precisely when the operations team needs administrative privileges to repair the system.
 
-Hãy thiết kế một chuỗi phục hồi không phụ thuộc vòng tròn vào vault đang bị khóa.
+Design a recovery chain without circular dependence on the locked vault.
 
-Gợi ý: xác định đường dự phòng, quyền khẩn cấp, người phê duyệt, vật liệu khôi phục, bằng chứng và các credential cần thay sau sử dụng.
+Hint: identify backup paths, emergency permissions, approvers, recovery material, evidence, and credentials requiring rotation after use.
 
-## 20. Điểm cần nhớ
+## 20. Takeaways
 
-PAM quản lý việc sử dụng quyền đặc biệt; HSM bảo vệ khóa và thực hiện thao tác mật mã trong ranh giới được thiết kế. Giá trị của tích hợp nằm ở cách hai lớp phối hợp, không chỉ ở việc bổ sung một thiết bị.
+PAM governs the use of special privileges; the HSM protects keys and performs cryptographic operations within a designed boundary. The value of integration lies in how the two layers coordinate, not merely in adding hardware.
 
-Một thiết kế tốt phải mô tả rõ dữ liệu nào được mã hóa, khóa nào nằm trong HSM, DEK có ra bộ nhớ ứng dụng hay không, danh tính nào được sử dụng khóa và bằng chứng nào chứng minh các thao tác.
+A sound design must clearly document which data is encrypted, which keys reside in the HSM, whether DEKs enter application memory, which identities are permitted to use keys, and what evidence proves the operations.
 
-Khả năng phục hồi, hiệu lực thu hồi, luân chuyển khóa và luân chuyển credential đích phải được kiểm chứng riêng. Khóa được bảo vệ tốt chỉ phát huy tác dụng khi luồng truy cập, vận hành và ứng phó của PAM cũng được kiểm soát đầy đủ.
+Recoverability, revocation effectiveness, key rotation, and target credential rotation must be verified separately. Well-protected keys deliver value only when PAM access flows, operations, and incident response are equally well controlled.

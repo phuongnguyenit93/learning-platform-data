@@ -1,142 +1,142 @@
-# Đánh giá kết quả và đề xuất cải tiến
+# Evaluating Results and Proposing Improvements
 
-## 1. Mục tiêu của bước đánh giá sau dự án thực hành
+## 1. Objectives of the Post-Lab Evaluation Step
 
-Hoàn thành một phòng lab bảo mật mạng không chỉ là triển khai được firewall, VPN, IDS/IPS hoặc phân đoạn VLAN. Một bài lab có giá trị khi người học có thể **chứng minh các lớp kiểm soát thực hiện đúng mục tiêu**, chỉ ra điểm chưa đạt, giải thích rủi ro còn tồn tại và đưa ra kế hoạch cải tiến **có thể triển khai, đo lường và kiểm thử lại**.
+Completing a network security lab is more than standing up firewalls, VPNs, IDS/IPS, or VLAN segmentation. A lab delivers value when learners can **prove controls achieve their intended objectives**, pinpoint gaps, explain residual risks, and produce an improvement plan that is **implementable, measurable, and retestable**.
 
-Ví dụ, máy người dùng truy cập ứng dụng HTTPS thành công là một tín hiệu tích cực, nhưng chưa đủ kết luận mạng được phân đoạn tốt. Cần kiểm tra thêm máy đó **không** truy cập trực tiếp database, máy ở Wi-Fi guest **không** vào mạng quản trị, và log chặn có được thu thập để phục vụ điều tra. Một cấu hình trông đúng trên màn hình quản trị có thể không đồng nhất với chính sách thực tế sau NAT, định tuyến, failover hoặc thay đổi trên đám mây.
+For example, a user workstation reaching an HTTPS application is a positive signal, yet insufficient to conclude the network is well-segmented. You must also verify that workstation **cannot** connect directly to the database, guest Wi-Fi **cannot** enter the management network, and deny logs are collected for investigation. A configuration that looks right on an admin UI can diverge from actual enforced policy after NAT, routing, failover, or cloud changes.
 
-Bài thuộc chương **Dự án thực hành bảo mật mạng** của module **SECURITY_NETWORK_SECURITY**. Phạm vi đánh giá bao gồm các kỹ năng của module: phân đoạn mạng, firewall, VPN và xác thực kết nối, IDS/IPS và giám sát, DNS, Wi-Fi, quản trị thiết bị, các kiểm soát cloud/hybrid, phân tích lưu lượng và mô hình hóa đe dọa.
+This lesson belongs to the **Network Security Lab Project** chapter of the **SECURITY_NETWORK_SECURITY** module. Evaluation spans the module's capabilities: network segmentation, firewalls, VPN and connection authentication, IDS/IPS and monitoring, DNS, Wi-Fi, device administration, cloud/hybrid controls, traffic analysis, and threat modeling.
 
-**Sau bài học, người học có thể:**
+**After this lesson, learners can:**
 
-1. Xác định mục tiêu, tiêu chí nghiệm thu và phạm vi đánh giá của một lab.
-2. Thu thập bằng chứng từ test, cấu hình đang chạy, log, flow/PCAP và hệ thống giám sát.
-3. Phân biệt **PASS**, **FAIL**, **INCONCLUSIVE**, **NOT_TESTED** và trường hợp kết quả chỉ đạt một phần.
-4. Tính các chỉ số có mẫu số rõ ràng mà không giấu kết quả thất bại hoặc thiếu dữ liệu.
-5. Phân tích nguyên nhân gốc, lượng hóa và ưu tiên rủi ro thay vì chỉ liệt kê lỗi kỹ thuật.
-6. Viết đề xuất cải tiến gồm owner, biện pháp, phụ thuộc, điều kiện nghiệm thu, rollback và retest.
-7. Trình bày báo cáo cuối lab có thể được người khác kiểm chứng và tái sử dụng.
+1. Define evaluation objectives, acceptance criteria, and scope for a lab.
+2. Collect evidence from tests, running configurations, logs, flows/PCAPs, and monitoring systems.
+3. Distinguish **PASS**, **FAIL**, **INCONCLUSIVE**, **NOT_TESTED**, and partial-pass outcomes.
+4. Compute metrics with transparent denominators without hiding failures or missing data.
+5. Analyze root causes, score and prioritize risks instead of merely listing technical bugs.
+6. Write improvement proposals with owner, action, dependencies, acceptance criteria, rollback, and retest.
+7. Present a final lab report that peers can verify and reuse.
 
-> **Phân biệt quan trọng:** “Đã cấu hình” là một trạng thái triển khai; “đã kiểm thử” là trạng thái xác minh; “được chấp nhận” là quyết định dựa trên kết quả và rủi ro. Ba trạng thái này không đồng nghĩa.
+> **Critical distinction:** “Configured” is a deployment state; “tested” is a verification state; “accepted” is a decision grounded in results and risk. These three states are not synonymous.
 
-## 2. Định nghĩa môi trường và giới hạn đánh giá
+## 2. Defining the Environment and Evaluation Limits
 
-Trước khi chấm điểm, ghi rõ **cái gì đã được thử và cái gì chưa**. Không được suy rộng từ một topology lab nhỏ thành mức an toàn của mạng sản xuất.
+Before grading, explicitly state **what was tested and what was not**. Never extrapolate from a small lab topology to claim a production network is secure.
 
-### 2.1. Topology lab tham chiếu
+### 2.1. Reference Lab Topology
 
-Giả sử phòng lab được xây trong môi trường cô lập, dùng thiết bị ảo hoặc máy chủ/thiết bị do người thực hành được phép quản lý:
+Assume the lab runs in an isolated environment using virtual appliances or hosts/devices learners are authorized to manage:
 
-- **USER:** máy trạm người dùng nội bộ.
-- **APP:** máy chủ ứng dụng HTTPS.
-- **DATA:** dịch vụ database chỉ dành cho backend đã phê duyệt.
-- **MGMT:** giao diện quản trị của switch, router và firewall, truy cập từ bastion.
-- **GUEST:** Wi-Fi dành cho khách, không được vào vùng nội bộ hoặc quản trị.
-- **VPN:** người dùng từ xa được cấp quyền theo ứng dụng/danh tính.
-- **CLOUD:** workload cloud trong một vùng tách biệt, được bảo vệ bằng security group/cloud firewall.
-- **SECURITY:** resolver DNS, IDS/IPS/NDR sensor và bộ thu log/SIEM thử nghiệm.
+- **USER:** internal user workstations.
+- **APP:** HTTPS application servers.
+- **DATA:** database service restricted to approved backends.
+- **MGMT:** management interfaces of switches, routers, and firewalls, accessed from a bastion.
+- **GUEST:** guest Wi-Fi, barred from internal or management zones.
+- **VPN:** remote users granted role/identity-based access.
+- **CLOUD:** cloud workloads in an isolated zone protected by security groups/cloud firewalls.
+- **SECURITY:** internal DNS resolver, IDS/IPS/NDR sensors, and test log collector/SIEM.
 
 ~~~mermaid
 flowchart LR
-    User["USER"] -->|"HTTPS được duyệt"| FW["Firewall / phân đoạn"]
+    User["USER"] -->|"Approved HTTPS"| FW["Firewall / segmentation"]
     VPN["VPN + Identity"] --> FW
-    Guest["GUEST Wi-Fi"] -.->|"Default deny"| MGMT["MGMT / thiết bị mạng"]
+    Guest["GUEST Wi-Fi"] -.->|"Default deny"| MGMT["MGMT / network devices"]
     FW --> APP["APP / HTTPS"]
-    APP -->|"DB port hợp lệ"| DATA["DATA / Database"]
+    APP -->|"Valid DB port"| DATA["DATA / Database"]
     User -.->|"Default deny"| DATA
-    B["Bastion"] -->|"SSH/HTTPS đã cấp quyền"| MGMT
-    APP -->|"Kết nối đã duyệt"| CLOUD["CLOUD workloads"]
-    DNS["Resolver DNS nội bộ"] --- FW
+    B["Bastion"] -->|"Authorized SSH/HTTPS"| MGMT
+    APP -->|"Approved connections"| CLOUD["CLOUD workloads"]
+    DNS["Internal DNS Resolver"] --- FW
     FW -->|"Flow / audit logs"| SIEM["Collector / SIEM"]
     IDS["IDS/IPS/NDR"] -->|"Telemetry"| SIEM
 ~~~
 
-Sơ đồ minh họa **ý định bảo mật**, không mặc định mọi gói đều đi qua cùng firewall. Luồng thực có thể chịu nhiều lớp kiểm soát: router ACL, host firewall, NAT, Wi-Fi client isolation, ZTNA policy, security group hoặc container NetworkPolicy. Bản đánh giá phải ghi **điểm thực thi** và đường đi thực tế, không chỉ dựa vào mũi tên trên sơ đồ.
+The diagram illustrates **security intent**, without assuming every packet traverses the same firewall. Actual flows may cross multiple controls: router ACLs, host firewalls, NAT, Wi-Fi client isolation, ZTNA policies, security groups, or container NetworkPolicies. Evaluation must record **actual enforcement points** and live paths rather than relying solely on diagram arrows.
 
-### 2.2. Giới hạn và điều kiện an toàn
+### 2.2. Safety Boundaries and Limits
 
-Chỉ thực hiện kiểm thử trên tài sản **được ủy quyền**, trong phạm vi IP/tên miền, tài khoản, thời gian và kỹ thuật đã thống nhất. Dùng dữ liệu giả, endpoint thử nghiệm, tác vụ đọc trạng thái và lưu lượng có giới hạn. Không thu thập mật khẩu thật, không trích xuất dữ liệu nghiệp vụ và không tạo lưu lượng làm mất dịch vụ để “chứng minh” điểm yếu.
+Test only **authorized** assets within agreed IP/domain ranges, accounts, windows, and techniques. Use synthetic data, test endpoints, read-only status checks, and bounded traffic. Never harvest real passwords, extract business data, or disrupt availability to “prove” a weakness.
 
-Những thông tin cần có trong *lab charter*:
+Required fields in a *lab charter*:
 
-| Trường | Nội dung phải xác định |
+| Field | Required Content |
 | --- | --- |
-| Lab ID, phiên bản | Mã bài thực hành, bản sơ đồ, phiên bản chính sách và thời điểm chạy |
-| Scope | Các máy, vùng, giao diện, cloud account/namespace, tài khoản và dịch vụ được phép |
-| Out of scope | Tài sản sản xuất, hệ thống bên thứ ba, dữ liệu thật và hành vi không được ủy quyền |
-| Người chịu trách nhiệm | Lab owner, người thực hành, người review và đầu mối dừng khẩn |
-| Tiêu chí thành công | Các luồng cần được phép/chặn, chất lượng log và hiệu năng tối thiểu |
-| Công cụ và giới hạn | Công cụ probe, collector, thời gian timeout, hạn mức lưu lượng và quyền tài khoản |
-| Điều kiện dừng | Tác động ngoài phạm vi, mất quan sát, sai mục tiêu hoặc lỗi hạ tầng |
-| Rollback | Snapshot cấu hình, đường console/OOB và cách trở lại trạng thái an toàn |
+| Lab ID, version | Exercise code, diagram revision, policy version, and run timestamp |
+| Scope | Permitted hosts, zones, interfaces, cloud accounts/namespaces, accounts, and services |
+| Out of scope | Production assets, third-party systems, real data, and unauthorized behaviors |
+| Accountable roles | Lab owner, practitioner, reviewer, and emergency stop contact |
+| Success criteria | Flows to allow/block, log quality, and baseline performance |
+| Tools and limits | Probing tools, collectors, timeouts, traffic caps, and account rights |
+| Stop conditions | Out-of-scope impact, visibility loss, wrong target, or infrastructure faults |
+| Rollback | Config snapshots, console/OOB paths, and recovery procedure |
 
-Một thay đổi cấu hình được gửi đi nhưng chưa commit hoặc chưa đồng bộ tới node dự phòng **không được tính là triển khai thành công**.
+A configuration change pushed yet uncommitted or unsynced to standby nodes **does not count as deployed**.
 
-## 3. Xây dựng tiêu chí nghiệm thu từ threat model
+## 3. Building Acceptance Criteria from the Threat Model
 
-Một báo cáo đánh giá tốt bắt đầu với **mục tiêu cần bảo vệ**, sau đó mới lựa chọn chỉ số.
+A solid evaluation report starts from **what needs protecting**, then selects metrics.
 
-### 3.1. Từ tài sản đến kiểm thử
+### 3.1. From Assets to Tests
 
-| Tài sản/mục tiêu | Kịch bản rủi ro | Kiểm soát kỳ vọng | Bằng chứng nghiệm thu |
+| Asset / Objective | Risk Scenario | Expected Control | Acceptance Evidence |
 | --- | --- | --- | --- |
-| DATA | Người dùng/guest truy cập database trái quyền | Firewall/host/cloud policy default deny | Test âm từ nguồn không được phép, rule/flow evidence |
-| APP | Người dùng hợp lệ không thể sử dụng ứng dụng | Allow đúng cổng, DNS, VPN/identity, TLS | Test dương end-to-end tới ứng dụng |
-| MGMT | Người không được cấp quyền kết nối dịch vụ quản trị | Management isolation, bastion, AAA, ACL | Test nguồn cho phép và nguồn không cho phép |
-| VPN | Tài khoản hoặc thiết bị không hợp lệ vào ứng dụng | Xác thực, MFA/posture theo thiết kế, phân quyền | Log IdP/VPN và thử quyền hợp lệ/không hợp lệ |
-| DNS | Client dùng đường phân giải không được quản lý | Resolver policy và egress control | Kiểm thử resolver được duyệt và đường ngoài chính sách |
-| IDS/IPS | Hành vi thử hợp lệ không được ghi nhận | Sensor coverage, event pipeline, rule/correlation | Log event time, ingest time, alert/case và bằng chứng thử |
-| GUEST Wi-Fi | Khách tiếp cận mạng nội bộ | Guest isolation, ACL, policy route | Test âm từ máy guest được ủy quyền |
-| CLOUD | Workload ngoài nhóm được phép vào dịch vụ nhạy cảm | Security group/cloud firewall/network policy | Test từ workload hợp lệ và workload bị từ chối |
+| DATA | User/guest accesses database without authorization | Firewall/host/cloud default deny | Negative test from unauthorized source, rule/flow evidence |
+| APP | Legitimate users cannot use the application | Allow exact port, DNS, VPN/identity, TLS | End-to-end positive test to application |
+| MGMT | Unauthorized person connects to admin services | Management isolation, bastion, AAA, ACL | Tests from allowed and disallowed sources |
+| VPN | Unauthorized account or non-compliant device enters app | Auth, MFA/posture per design, authorization | IdP/VPN logs and valid/invalid access tests |
+| DNS | Clients use unmanaged resolution paths | Resolver policy and egress control | Tests of approved resolver and out-of-policy paths |
+| IDS/IPS | Authorized test behavior goes unrecorded | Sensor coverage, event pipeline, correlation rules | Event time, ingest time, alert/case logs, test proof |
+| GUEST Wi-Fi | Guests reach internal networks | Guest isolation, ACLs, policy routing | Negative test from authorized guest device |
+| CLOUD | Workloads outside allowed group reach sensitive service | Security groups/cloud firewall/network policy | Tests from allowed and denied workloads |
 
-Để liên kết với threat model, có thể mô tả **tài sản → trust boundary → kịch bản rủi ro → kiểm soát → test → evidence → kết luận**. Không cần mô phỏng tấn công gây hại; một kết nối TCP được kiểm soát và log tại nơi chặn đã đủ cho nhiều bài test phân đoạn.
+To tie back to the threat model, trace **asset → trust boundary → risk scenario → control → test → evidence → conclusion**. Harmful exploit simulations are unnecessary; a controlled TCP probe plus enforcement deny logs suffices for many segmentation tests.
 
-### 3.2. Ba tiêu chí cần đánh giá cùng nhau
+### 3.2. Three Criteria Evaluated Together
 
-1. **Functionality:** kết nối và dịch vụ hợp lệ có hoạt động đúng không?
-2. **Security effectiveness:** đường không hợp lệ có thực sự bị chặn và quyền có đủ tối thiểu không?
-3. **Observability & response:** có đủ tín hiệu để phát hiện, giải thích và xử lý sai lệch không?
+1. **Functionality:** do legitimate connections and services work properly?
+2. **Security effectiveness:** are invalid paths genuinely blocked and privileges minimal?
+3. **Observability & response:** are signals sufficient to detect, explain, and act on deviations?
 
-Đo chức năng mà không đo hiệu lực bảo mật có thể thưởng nhầm cho cấu hình `allow any any`. Đo số lượng gói bị chặn mà không thử giao dịch hợp lệ có thể tưởng một firewall cấu hình quá chặt là tốt. Đo alert mà không kiểm tra chất lượng log và quy trình xử lý cũng chưa chứng minh khả năng phản ứng.
+Measuring functionality without security effectiveness can reward an `allow any any` config. Counting blocked packets without testing valid transactions can mistake an overly restrictive broken firewall for success. Checking alerts without verifying log quality and triage workflows fails to prove response readiness.
 
-## 4. Thu thập và bảo quản bằng chứng
+## 4. Collecting and Preserving Evidence
 
-### 4.1. Các nguồn dữ liệu phù hợp
+### 4.1. Appropriate Data Sources
 
-| Nguồn | Có thể chứng minh | Không tự chứng minh |
+| Source | Can Prove | Cannot Prove Alone |
 | --- | --- | --- |
-| **Running configuration / runtime policy** | Rule và giao diện hiện đang áp dụng trên thiết bị cụ thể | Lưu lượng đi qua đường đó và ứng dụng hoạt động |
-| **Firewall rule hit / flow log** | Action, source/destination, zone, rule ID, thời điểm ở điểm thực thi | Mức độ ảnh hưởng tới toàn bộ hệ thống nếu path chưa được xác nhận |
-| **Packet capture trong lab** | Gói, handshake, response và một phần đường đi | Chính sách của tất cả thiết bị trên mạng |
-| **Synthetic application probe** | Giao dịch người dùng thử có thành công không | Những nguồn khác có bị chặn đúng không |
-| **VPN / IdP / AAA logs** | Xác thực, cấp quyền, session và sự kiện quản trị | Toàn bộ traffic ứng dụng sau khi xác thực |
-| **DNS logs** | Truy vấn/response tới resolver được quan sát | Mọi đường DNS ngoài resolver hoặc khả năng truy cập cuối |
-| **IDS/IPS/NDR và SIEM** | Sensor nhìn thấy và gửi được sự kiện; có thể có alert/case | Firewall có chặn hay không khi sensor chạy passive |
-| **Cloud audit / policy readback** | Thay đổi và trạng thái security group/network policy | Toàn bộ traffic đa cloud nếu không kiểm tra đường cụ thể |
-| **Ticket / change / risk record** | Yêu cầu và người phê duyệt | Thay đổi đã có hiệu lực trên thiết bị thực |
+| **Running config / runtime policy** | Rules and interfaces currently active on a specific device | Whether traffic uses that path or apps work |
+| **Firewall rule hit / flow log** | Action, source/destination, zone, rule ID, timestamp at PEP | System-wide impact if paths remain unverified |
+| **Lab packet capture** | Packets, handshakes, replies, partial path | Policies across every network device |
+| **Synthetic application probe** | Whether a test user transaction succeeded | Whether unauthorized sources are properly blocked |
+| **VPN / IdP / AAA logs** | Auth, authorization, sessions, and admin events | All app traffic post-authentication |
+| **DNS logs** | Queries/responses reaching observed resolver | Out-of-resolver DNS paths or downstream reachability |
+| **IDS/IPS/NDR and SIEM** | Sensor saw and shipped events; alerts/cases generated | Whether passive sensors blocked anything |
+| **Cloud audit / policy readback** | Changes and states of security groups/network policies | Multi-cloud traffic without checking specific paths |
+| **Tickets / change / risk records** | Requests and approvers | Whether changes took effect on live devices |
 
-Luôn phân biệt **event time**, **collector receive time** và **analyst observation time**. Đồng bộ thời gian hoặc ghi timezone và độ lệch ước lượng. Khi nguồn log mất dữ liệu, ghi **không quan sát được**; không điền “không có sự kiện” nếu thực tế chưa có khả năng nhìn thấy.
+Always distinguish **event time**, **collector receive time**, and **analyst observation time**. Sync clocks or note timezones and estimated skew. When log sources drop data, mark **unobservable**; never write “zero events” when visibility was missing.
 
-### 4.2. Traceability của một test
+### 4.2. Traceability of a Test
 
 ~~~mermaid
 flowchart TD
-    OBJ["Yêu cầu / threat scenario"] --> T["Test case có ID"]
-    T --> P["Nguồn và điều kiện thử"]
-    P --> O["Kết quả quan sát"]
-    O --> E["Evidence ID + thời gian + policy version"]
+    OBJ["Requirement / threat scenario"] --> T["Test case with ID"]
+    T --> P["Source and test conditions"]
+    P --> O["Observed outcome"]
+    O --> E["Evidence ID + time + policy version"]
     E --> C["PASS / FAIL / INCONCLUSIVE"]
-    C --> R["Finding / cải tiến"]
-    R --> RT["Retest và đóng finding"]
+    C --> R["Finding / improvement"]
+    R --> RT["Retest and close finding"]
 ~~~
 
-Ví dụ bản ghi kiểm thử:
+Sample test record:
 
 ~~~yaml
 lab_id: NETSEC-LAB-014
 test_id: N02
-objective: "Guest không truy cập được dịch vụ quản trị"
+objective: "Guest cannot reach management service"
 owner: network-security-lab
 scope:
   source_zone: GUEST
@@ -153,88 +153,88 @@ policy_version: "lab-policy-v1"
 evidence_ids:
   - "FLOW-N02-001"
   - "HOST-N02-001"
-notes: "Chỉ kiểm tra kết nối TCP; không đăng nhập hay thử lấy quyền"
+notes: "Checked TCP connect only; did not attempt login or privilege escalation"
 ~~~
 
-Đây là **bản ghi ví dụ giả lập**, không phải kết quả từ một hệ thống thật. Các địa chỉ `192.0.2.0/24` và `198.51.100.0/24` là dải dành cho tài liệu; thay bằng thông tin của mạng lab đã được duyệt nếu triển khai thực hành.
+This is a **synthetic sample record**, not output from a real system. `192.0.2.0/24` and `198.51.100.0/24` are documentation ranges; replace them with authorized lab network details when running practically.
 
-### 4.3. Chất lượng và tính toàn vẹn chứng cứ
+### 4.3. Evidence Quality and Integrity
 
-Mỗi evidence ID nên liên kết tới nguồn, thời gian, môi trường, quyền thực hiện, bộ lọc, phiên bản cấu hình và người thu thập. Không đưa token, secret, khóa riêng hoặc nội dung dữ liệu cá nhân vào báo cáo. Nếu cần lưu PCAP/log chứa dữ liệu nhạy cảm, giới hạn truy cập và thời hạn giữ theo quy định.
+Each evidence ID should link to source, timestamp, environment, permissions, filters, config version, and collector. Never include tokens, secrets, private keys, or personal data inside reports. When retaining sensitive PCAPs/logs, restrict access and set retention limits per policy.
 
-Ảnh chụp màn hình GUI đơn lẻ có thể thiếu ngữ cảnh: rule chưa deploy, ảnh chỉ hiển thị config candidate hoặc dashboard đang lấy dữ liệu cũ. Nên kèm readback của **trạng thái đang chạy** và bằng chứng lưu lượng.
+Standalone GUI screenshots lack context: rules might be uncommitted, screens may show candidate configs, or dashboards may cache stale data. Pair them with **running-state readbacks** and traffic evidence.
 
-## 5. Quy tắc kết luận kết quả kiểm thử
+## 5. Rules for Concluding Test Outcomes
 
-### 5.1. Phân loại theo mức chắc chắn
+### 5.1. Confidence-Based Classification
 
-| Trạng thái | Định nghĩa | Ví dụ |
+| Status | Definition | Example |
 | --- | --- | --- |
-| **PASS** | Đúng kết quả mong đợi và có chứng cứ đủ theo tiêu chí nghiệm thu | Kết nối sai nguồn bị chặn đúng rule, flow log thể hiện deny |
-| **FAIL** | Có chứng cứ đáng tin cho thấy hành vi trái kỳ vọng | Guest hoàn tất kết nối TCP đến cổng quản trị lẽ ra phải bị chặn |
-| **PARTIAL** | Chỉ một phần tiêu chí đạt; cần nêu từng phần | SSH giới hạn nguồn đúng nhưng audit login thiếu |
-| **INCONCLUSIVE** | Đã thử nhưng thiếu bằng chứng hoặc điều kiện đo không hợp lệ, không thể kết luận | Không thấy alert do collector không gửi log, chưa biết sensor có nhận gói không |
-| **NOT_TESTED** | Chưa thực hiện thử nghiệm có thể quan sát | Chưa kiểm tra đường dự phòng sau HA failover |
+| **PASS** | Matches expectation with sufficient evidence per acceptance criteria | Wrong source blocked by exact rule; flow log shows deny |
+| **FAIL** | Reliable evidence contradicts expectations | Guest completes TCP handshake to an admin port that must be blocked |
+| **PARTIAL** | Only part of criteria passed; list sub-criteria explicitly | SSH source-restricted properly yet login auditing is missing |
+| **INCONCLUSIVE** | Attempted yet evidence is missing or conditions invalid; cannot conclude | No alert seen because collector stopped; unknown if sensor saw packets |
+| **NOT_TESTED** | Observable test not yet executed | Failover backup path post-HA failover not yet tested |
 
-Không được đổi **INCONCLUSIVE** thành PASS chỉ vì không xuất hiện hành vi bất thường. Nếu không có alert từ IDS/IPS, nguyên nhân có thể là sensor không nhìn thấy traffic, signature không phù hợp, pipeline trễ hoặc test không chạy đúng; cần kiểm tra từng chặng trước khi kết luận.
+Never flip **INCONCLUSIVE** to PASS just because nothing obviously broke. Missing IDS/IPS alerts can stem from sensor blind spots, mismatched signatures, pipeline lag, or faulty test generation; inspect each hop before concluding.
 
-**PARTIAL** nên có kết luận **cho từng tiêu chí con**. Nếu một điều kiện bảo mật bắt buộc thất bại, trạng thái tổng thể phải phản ánh **không đủ điều kiện nghiệm thu**, không được hòa vào các tiêu chí nhỏ đã đạt.
+**PARTIAL** requires verdicts **per sub-criterion**. If a mandatory security requirement fails, the overall verdict must state **unacceptable for sign-off**, rather than averaging it away with minor passing checks.
 
-### 5.2. Tính hợp lệ của negative test
+### 5.2. Validity of Negative Tests
 
-Kết quả “timeout” hoặc “connection refused” từ host thử **không tự động là PASS**:
+A client seeing “timeout” or “connection refused” **is not automatically a PASS**:
 
-- **Timeout:** có thể do firewall drop, route lỗi, host tắt hoặc mất phản hồi.
-- **Connection refused:** đích hoặc thiết bị trung gian trả RST, chưa chắc do firewall deny.
-- **DNS resolution error:** thất bại phân giải tên, chưa chứng minh network ACL chặn kết nối.
-- **Không nhận alert:** chưa chứng minh IDS đã bỏ sót nếu không biết sensor có nhận sự kiện.
+- **Timeout:** could be firewall drop, bad route, powered-off host, or dropped replies.
+- **Connection refused:** target or middlebox sent RST, not necessarily a firewall deny.
+- **DNS resolution error:** failed name lookup, not proof an ACL blocked the connection.
+- **No alert received:** does not prove IDS missed it without confirming the sensor saw events.
 
-Với test âm, xác minh **nguồn đúng**, **đường đi đúng**, **đích/port đúng**, **phiên mới**, **nơi thực thi policy** và **bằng chứng chặn**. Với test dương, kiểm chứng cả chức năng ứng dụng và quyền truy cập, không chỉ TCP handshake.
+For negative tests, confirm **exact source**, **exact path**, **exact destination/port**, **new session**, **enforcement point**, and **block evidence**. For positive tests, verify app functionality and authorization, not merely TCP handshakes.
 
-## 6. Ma trận kiểm thử cuối lab
+## 6. End-of-Lab Verification Matrix
 
-Ma trận dưới đây là một **bộ dữ liệu giả lập nhất quán**, dùng để luyện cách phân tích kết quả. Đây không phải log từ file khác, không phải kết quả của hệ thống người học và không phải tuyên bố sản phẩm đã an toàn.
+The matrix below is a **consistent synthetic dataset** for practicing result analysis. It is not logs from another file, not output from a learner's environment, and not a production security certification.
 
-| Test ID | Mục tiêu / hành vi được kiểm tra | Kỳ vọng | Quan sát giả lập | Kết quả |
+| Test ID | Objective / Tested Behavior | Expected | Simulated Observation | Result |
 | --- | --- | --- | --- | --- |
-| **P01** | USER → APP qua TCP/443 | Allow đúng ứng dụng/TLS | Giao dịch HTTPS hợp lệ thành công | **PASS** |
-| **N01** | USER → DATA qua TCP/5432 | Deny | Firewall ghi nhận deny tại zone DATA | **PASS** |
-| **P02** | APP backend → DATA qua TCP/5432 | Allow đúng backend | Giao dịch database thử thành công | **PASS** |
-| **N02** | GUEST Wi-Fi → MGMT qua TCP/22 | Deny | TCP handshake hoàn tất ngoài kỳ vọng | **FAIL** |
-| **P03** | Bastion → MGMT qua SSH | Allow + audit | SSH dùng tài khoản test hợp lệ, audit đầy đủ | **PASS** |
-| **P04** | VPN user được cấp quyền → APP qua HTTPS | Allow theo identity | MFA/ủy quyền đạt, ứng dụng phản hồi đúng | **PASS** |
-| **N03** | VPN user không có quyền → APP | Deny ở lớp identity | ZTNA/VPN policy từ chối, có log | **PASS** |
-| **P05** | Client → DNS resolver được duyệt | Allow và phân giải đúng | Truy vấn tên miền test thành công | **PASS** |
-| **N04** | Client → DNS resolver ngoài chính sách qua UDP/53 | Deny theo egress policy | Truy vấn ngoài resolver vẫn nhận phản hồi | **FAIL** |
-| **P06** | Cloud APP → API được duyệt | Allow theo policy | Truy vấn API test thành công | **PASS** |
-| **N05** | Cloud workload không được duyệt → DATA | Deny | Security group/flow log ghi nhận chặn | **PASS** |
-| **T01** | Mô phỏng sự kiện benign để kiểm tra IDS/NDR → SIEM | Có telemetry/cảnh báo test theo tiêu chí | Không thấy alert; chưa xác minh đường sensor → collector | **INCONCLUSIVE** |
+| **P01** | USER → APP over TCP/443 | Allow with valid app/TLS | Valid HTTPS transaction succeeded | **PASS** |
+| **N01** | USER → DATA over TCP/5432 | Deny | Firewall logged deny at DATA zone | **PASS** |
+| **P02** | APP backend → DATA over TCP/5432 | Allow exact backend | Test database transaction succeeded | **PASS** |
+| **N02** | GUEST Wi-Fi → MGMT over TCP/22 | Deny | TCP handshake completed unexpectedly | **FAIL** |
+| **P03** | Bastion → MGMT over SSH | Allow + audit | SSH with valid test account succeeded, full audit | **PASS** |
+| **P04** | Entitled VPN user → APP over HTTPS | Allow by identity | MFA/authz passed, app responded properly | **PASS** |
+| **N03** | Unentitled VPN user → APP | Deny at identity layer | ZTNA/VPN policy rejected, logged | **PASS** |
+| **P05** | Client → approved DNS resolver | Allow and resolve cleanly | Test domain lookup succeeded | **PASS** |
+| **N04** | Client → out-of-policy DNS resolver over UDP/53 | Deny per egress policy | External resolver query still received answer | **FAIL** |
+| **P06** | Cloud APP → approved API | Allow per policy | Test API query succeeded | **PASS** |
+| **N05** | Unapproved cloud workload → DATA | Deny | Security group/flow log recorded block | **PASS** |
+| **T01** | Simulate benign event to test IDS/NDR → SIEM | Telemetry/test alert per criteria | No alert seen; sensor → collector path unverified | **INCONCLUSIVE** |
 
-**Phép thử có giới hạn:** thử N02 ở mức kiểm tra kết nối tới đúng cổng, **không thử đăng nhập trái quyền**. N04 chỉ thử DNS resolver nằm trong môi trường được tổ chức cho phép kiểm tra, không quét hoặc gửi truy vấn hàng loạt. T01 chỉ dùng sự kiện test lành tính và cơ chế test được thiết kế cho sensor.
+**Bounded scope of tests:** N02 probed only TCP reachability to the target port, **without attempting unauthorized login**. N04 tested only an organization-authorized test resolver, never scanning or flooding. T01 used only benign test events and sensor-safe test triggers.
 
-### 6.1. Kết luận trực tiếp từ ma trận
+### 6.1. Direct Conclusions from the Matrix
 
-- **9 PASS**: các luồng được phép quan trọng và một số đường cấm đã được xác nhận.
-- **2 FAIL**: ranh giới GUEST → MGMT và chính sách DNS egress chưa đạt yêu cầu.
-- **1 INCONCLUSIVE**: chưa đủ bằng chứng để đánh giá chuỗi quan sát IDS/NDR → SIEM.
-- Kết quả **không đủ để nghiệm thu kiến trúc bảo mật** nếu N02 là điều kiện bắt buộc, dù phần lớn bài test đã đạt.
-- Các luồng/tài sản **không nằm trong ma trận** (ví dụ đường HA, IPv6 hoặc workload khác) chưa được chứng minh bởi tập test này.
+- **9 PASS**: key authorized flows and several forbidden boundaries confirmed.
+- **2 FAIL**: GUEST → MGMT boundary and DNS egress policy failed requirements.
+- **1 INCONCLUSIVE**: insufficient evidence to judge the IDS/NDR → SIEM visibility chain.
+- Result is **insufficient to accept the security architecture** when N02 is mandatory, even though most tests passed.
+- Flows/assets **absent from the matrix** (such as HA paths, IPv6, or other workloads) remain unproven by this suite.
 
-Một bài đánh giá không nên chỉ kết thúc bằng “9/12 đã đạt”. Cần nêu rõ **2 thất bại ảnh hưởng gì**, **1 trường hợp chưa biết ảnh hưởng mức tin cậy ra sao** và những việc phải làm trước khi nghiệm thu.
+An evaluation must never end at “9/12 passed”. State **the impact of the 2 failures**, **how the 1 inconclusive case reduces confidence**, and what must happen before sign-off.
 
-## 7. Chọn chỉ số có mẫu số rõ ràng
+## 7. Selecting Metrics with Clear Denominators
 
-### 7.1. Những tỷ lệ không được đánh đồng
+### 7.1. Ratios That Must Never Be Conflated
 
-Đặt:
+Let:
 
-- \(P\): số test PASS.
-- \(F\): số test FAIL.
-- \(I\): số test INCONCLUSIVE.
-- \(N\): số test NOT_TESTED.
-- \(R\): số test PARTIAL (nếu có), cần xử lý theo tiêu chí con trước khi chấm điểm.
+- \(P\): count of PASS tests.
+- \(F\): count of FAIL tests.
+- \(I\): count of INCONCLUSIVE tests.
+- \(N\): count of NOT_TESTED tests.
+- \(R\): count of PARTIAL tests (if any), adjudicated per sub-criterion before scoring.
 
-Với tập **không có PARTIAL** như ví dụ:
+For a set **without PARTIAL** as in the example:
 
 \[
 PlannedTests = P+F+I+N.
@@ -248,214 +248,214 @@ ConclusiveRate = \frac{P+F}{PlannedTests}\times100\%.
 PassRateOnConclusive = \frac{P}{P+F}\times100\%.
 \]
 
-Khi mẫu số bằng 0, phải hiển thị **N/A**, không tự đặt tỷ lệ thành 100%.
+Whenever a denominator is 0, display **N/A** rather than 100%.
 
-Từ ma trận:
+From the matrix:
 
 \[
 PlannedTests=9+2+1+0=12.
 \]
 
 \[
-ConclusiveRate=\frac{11}{12}\times100\%\approx91{,}67\%.
+ConclusiveRate=\frac{11}{12}\times100\%\approx91.67\%.
 \]
 
 \[
-PassRateOnConclusive=\frac{9}{11}\times100\%\approx81{,}82\%.
+PassRateOnConclusive=\frac{9}{11}\times100\%\approx81.82\%.
 \]
 
-Hai tỷ lệ có ý nghĩa khác nhau. **91,67%** là tỷ lệ test có thể kết luận; **81,82%** là tỷ lệ đạt trong những test đã kết luận. Không dùng **9/12 = 75%** rồi gọi chung là “pass rate” nếu chưa nêu cách xử lý test INCONCLUSIVE. Để quản trị rủi ro, phải hiển thị **cả số FAIL và INCONCLUSIVE**, không để một chỉ số tổng che mất lỗi nghiêm trọng.
+The two ratios mean different things. **91.67%** is the share of tests yielding a conclusive verdict; **81.82%** is the pass rate among conclusive tests. Never write **9/12 = 75%** and label it “pass rate” without explaining how INCONCLUSIVE cases are treated. For risk management, always display **both FAIL and INCONCLUSIVE counts** so aggregate percentages never mask critical flaws.
 
-### 7.2. Chỉ số theo nhóm kiểm soát
+### 7.2. Control-Group Metrics
 
-| Nhóm | Chỉ số gợi ý | Điều kiện diễn giải |
-| --- | --- | --- |
-| **Network policy** | Tỷ lệ test allow/deny đúng | Đánh giá riêng test dương và âm; cần chứng cứ nơi thực thi |
-| **Identity/VPN** | Tỷ lệ user đúng quyền vào được và sai quyền bị từ chối | Kiểm tra MFA/posture/role theo khả năng hệ thống |
-| **Telemetry** | Test case có event tới collector và đủ trường / test case đủ điều kiện | “Có log” chưa có nghĩa alert hoặc triage đúng |
-| **IDS/IPS** | Test phát hiện có điều kiện đầu vào hợp lệ / test mục tiêu | Phân biệt sensor thấy sự kiện, rule chạy, alert được triage |
-| **DNS** | Resolver được duyệt hoạt động; đường bypass bị chặn | Xét UDP/TCP 53, DoH/DoT nếu chính sách áp dụng |
-| **Cloud** | Policy deploy/readback + test dương/âm theo workload | Kiểm tra tag, account/region, route và security group |
-| **Operations** | Thay đổi có kiểm thử sau triển khai / thay đổi cần kiểm thử | Review rollback, logging, HA và drift |
-| **Coverage** | Phần ranh giới/tài sản quan trọng được thử / tổng ranh giới cần thử | Phải dựa trên inventory đáng tin, không dựa trên số host đã mở |
+| Group | Suggested Metric | Interpretation Conditions |
+|---|---|---|
+| **Network policy** | Share of accurate allow/deny tests | Evaluate positive and negative separately; require PEP evidence |
+| **Identity/VPN** | Share of valid users permitted and invalid users rejected | Check MFA/posture/roles per system capability |
+| **Telemetry** | Test cases arriving at collector with full fields / eligible cases | “Log exists” does not equal accurate alerting or triage |
+| **IDS/IPS** | Detection tests with valid input conditions / target tests | Separate sensor visibility, rule execution, and alert triage |
+| **DNS** | Approved resolver works; bypass paths blocked | Account for UDP/TCP 53, DoH/DoT where policy applies |
+| **Cloud** | Policy deploy/readback + per-workload positive/negative tests | Inspect tags, account/region, routes, and security groups |
+| **Operations** | Changes with post-deploy testing / changes needing tests | Review rollback, logging, HA, and drift |
+| **Coverage** | Critical boundaries/assets tested / total needing tests | Ground in reliable inventory, not just open hosts |
 
-Các mục tiêu như “mọi luồng từ GUEST tới MGMT phải bị chặn” có thể là **điều kiện bắt buộc**, không nên chuyển thành một mức phần trăm cho phép sai sót. Tỷ lệ tổng hợp chỉ hỗ trợ quản trị, không thay thế kết luận về các yêu cầu cốt lõi.
+Requirements like “all GUEST → MGMT flows must be blocked” can be **mandatory gates**, never reduced to an allowable error percentage. Summary metrics support governance without overriding core requirements.
 
-### 7.3. Thời gian và hiệu năng
+### 7.3. Timing and Performance
 
-Nếu đo độ trễ VPN, DNS hoặc phản hồi ứng dụng, cần đặt baseline trước khi thay policy và đo lại dưới tải tương đương. Có thể dùng p50/p95/p99, tỷ lệ lỗi, packet loss và số kết nối đồng thời theo phạm vi thích hợp. Đừng kết luận “firewall mới làm ứng dụng chậm” nếu chưa tách DNS delay, TLS, database, route, host CPU và tải thử nghiệm.
+When measuring VPN, DNS, or application latency, record a baseline before policy changes and re-measure under comparable load. Use p50/p95/p99, error rate, packet loss, and concurrent connections as appropriate. Never claim “the new firewall slowed the app” without isolating DNS delay, TLS, database, routing, host CPU, and test load.
 
-Giới hạn và ngưỡng chấp nhận phải đến từ **mục tiêu lab đã thống nhất** hoặc SLO của dịch vụ. Nếu không có baseline, ghi **PENDING BASELINE**; không sáng tạo một ngưỡng như “phải dưới 10 ms” rồi chấm đạt/rớt tùy ý.
+Acceptance limits and thresholds must come from **agreed lab objectives** or service SLOs. Without a baseline, record **PENDING BASELINE**; never invent arbitrary cutoffs like “must be under 10 ms” to grade ad hoc.
 
-## 8. Phân tích phát hiện và nguyên nhân gốc
+## 8. Finding Analysis and Root Causes
 
-Không nên nhảy từ kết quả test sang việc thêm một rule mới mà chưa biết nguyên nhân. Với mỗi phát hiện, tách bốn lớp: **quan sát → điều kiện thực thi → giả thuyết nguyên nhân → phép kiểm chứng giả thuyết**.
+Never jump straight from a failed test to adding another rule without finding the root cause. For each finding, separate four layers: **observation → execution conditions → root-cause hypothesis → hypothesis verification test**.
 
-### 8.1. Finding F-01: GUEST kết nối được tới MGMT
+### 8.1. Finding F-01: GUEST Connects to MGMT
 
-| Mục | Nội dung cần điều tra |
+| Item | Investigation Content |
 | --- | --- |
-| Quan sát | N02 thấy TCP handshake tới TCP/22 của IP quản trị thành công |
-| Rủi ro | Mở đường mạng tới management plane từ vùng ít tin cậy; không đồng nghĩa đã chiếm quyền quản trị |
-| Giả thuyết | Sai ACL trên VLAN guest, route khác đường dự kiến, rule NAT/any, IPv6 hoặc interface quản trị lắng nghe quá rộng |
-| Chứng cứ cần có | IP nguồn thực tế, zone/interface, route, NAT, rule hit, SSH listening interfaces, policy đang chạy, log |
-| Hành động tức thời trong lab | Dừng sử dụng đường không phù hợp, cô lập đúng vùng và xác định nơi lọc thực tế |
-| Chứng minh đã sửa | Guest không mở được phiên TCP tới MGMT, có deny evidence; bastion vẫn SSH và audit đúng |
+| Observation | N02 saw a successful TCP handshake to TCP/22 on the management IP |
+| Risk | Exposes network path to management plane from low-trust zone; does not yet prove admin compromise |
+| Hypotheses | Faulty ACL on guest VLAN, unexpected routing, broad NAT/any rule, IPv6, or overly broad management listening interface |
+| Required evidence | Actual source IP, zone/interface, routes, NAT, rule hits, SSH listening interfaces, running policy, logs |
+| Immediate lab action | Halt using improper path, isolate zone properly, identify actual filtering point |
+| Proof of fix | Guest cannot open TCP sessions to MGMT, backed by deny evidence; bastion SSH and auditing still work |
 
-Không tự tuyên bố **SSH bị bẻ khóa** khi bằng chứng mới chỉ là TCP handshake. Phải mô tả đúng mức ảnh hưởng đã chứng minh: **mở bề mặt quản trị trái yêu cầu phân đoạn**.
+Never declare **SSH was cracked** when evidence shows only a TCP handshake. Describe the exact proven exposure: **management surface exposed in violation of segmentation requirements**.
 
-### 8.2. Finding F-02: DNS có đường ra ngoài chính sách
+### 8.2. Finding F-02: Out-of-Policy DNS Egress Path
 
-| Mục | Nội dung cần điều tra |
+| Item | Investigation Content |
 | --- | --- |
-| Quan sát | N04 nhận phản hồi DNS từ resolver không được cho phép |
-| Rủi ro | Client có thể bỏ qua DNS policy hoặc làm mất telemetry nếu truy vấn không qua resolver quản lý |
-| Giả thuyết | Egress filter thiếu rule, cloud security group mở rộng, NAT path bypass, rule chỉ xét TCP hoặc chưa xét UDP |
-| Kiểm chứng | Đường tới resolver, UDP/TCP 53, rule/flow log, chính sách DoH/DoT nếu thiết kế yêu cầu |
-| Hành động | Định nghĩa resolver cho phép, thu hẹp egress, xác nhận ứng dụng hợp lệ vẫn phân giải tên được |
-| Retest | Client dùng resolver nội bộ đạt; đường tới resolver ngoài policy bị chặn với bằng chứng |
+| Observation | N04 received a DNS reply from an unapproved resolver |
+| Risk | Clients may bypass DNS policy or lose telemetry when bypassing managed resolvers |
+| Hypotheses | Missing egress filter rule, overly broad cloud security group, NAT bypass path, or rule checking only TCP and missing UDP |
+| Verification | Path to resolver, UDP/TCP 53, rule/flow logs, DoH/DoT policy if required by design |
+| Action | Define approved resolvers, tighten egress, confirm valid apps still resolve names |
+| Retest | Clients succeed via internal resolver; paths to external resolvers blocked with evidence |
 
-Không tự động chặn mọi HTTPS chỉ để ngăn DNS-over-HTTPS. Chính sách cần xét khả năng quản lý endpoint, proxy, domain/application control và các phụ thuộc hợp lệ trước khi triển khai.
+Never blindly block all HTTPS just to stop DNS-over-HTTPS. Policies must weigh endpoint management, proxies, domain/application controls, and valid dependencies before deployment.
 
-### 8.3. Finding F-03: Thiếu bằng chứng IDS/NDR → SIEM
+### 8.3. Finding F-03: Missing IDS/NDR → SIEM Evidence
 
-| Mục | Nội dung cần điều tra |
+| Item | Investigation Content |
 | --- | --- |
-| Quan sát | T01 không tạo alert quan sát được, chưa xác minh sensor có nhận gói |
-| Tình trạng | **INCONCLUSIVE**, không thể kết luận IDS hoàn toàn không phát hiện |
-| Giả thuyết | SPAN/TAP sai đường, cảm biến ở passive mode, rule chưa bật, dữ liệu bị lọc, pipeline ingest trễ hoặc dashboard/query sai |
-| Chứng cứ cần có | Packet/sensor receive counter, event time, collector ingest, rule ID, alert/case |
-| Hành động | Kiểm tra từng chặng sensor → event → collector → detection → case |
-| Retest | Test event được tạo trong phạm vi, đến collector đủ field và có kết quả theo tiêu chí đã định |
+| Observation | T01 produced no observable alert; unclear whether the sensor even received packets |
+| Status | **INCONCLUSIVE**; cannot conclude IDS failed to detect |
+| Hypotheses | Misrouted SPAN/TAP, passive sensor mode, disabled rule, filtered telemetry, ingest delay, or bad dashboard/query |
+| Required evidence | Packet/sensor receive counters, event time, collector ingest, rule ID, alert/case |
+| Action | Check each stage: sensor → event → collector → detection → case |
+| Retest | Scoped test event generated, reaches collector with full fields, produces expected result |
 
-Nếu sau điều tra xác minh **bắt buộc phải có log nhưng nguồn không gửi**, cần mở **finding riêng về telemetry health** với mức ưu tiên phù hợp. Không che rủi ro thiếu khả năng quan sát bằng cách giữ mã T01 ở trạng thái INCONCLUSIVE mãi mãi.
+If investigation proves **logs were mandatory yet the source failed to emit**, open a **separate telemetry health finding** at appropriate priority. Never mask visibility failures by leaving T01 stuck in INCONCLUSIVE forever.
 
-### 8.4. Kỹ thuật tìm nguyên nhân
+### 8.4. Root-Cause Techniques
 
-Một công cụ đơn giản là **5 Whys**: tại sao phép thử sai? Vì sao cấu hình khác ý định? Vì sao quy trình review/deploy không phát hiện? Vì sao test âm không có trong checklist? Vì sao owner hoặc nguồn sự thật không rõ?
+A straightforward technique is **5 Whys**: why did the test fail? Why did config diverge from intent? Why didn't review/deploy catch it? Why was the negative test missing from checklists? Why were ownership or sources of truth unclear?
 
-Kết quả nên phân loại:
+Classify findings into categories:
 
-- **Thiết kế:** trust boundary/luồng được phép chưa rõ hoặc mô hình không bao phủ.
-- **Cấu hình:** rule, object, interface, route, NAT hoặc identity mapping sai.
-- **Triển khai:** policy chưa commit, không đồng bộ HA, controller/cloud chưa apply.
-- **Quan sát:** không có log, log mất field, sensor không đi đúng đường, chênh thời gian.
-- **Quy trình:** thiếu change review, test âm, owner, expiry hoặc retest.
+- **Design:** trust boundaries/permitted flows unclear or model incomplete.
+- **Configuration:** wrong rule, object, interface, route, NAT, or identity mapping.
+- **Deployment:** uncommitted policy, HA out of sync, controller/cloud apply incomplete.
+- **Observability:** missing logs, dropped fields, sensor off-path, clock skew.
+- **Process:** missing change review, negative tests, owner, expiry, or retest.
 
-Không được khẳng định nguyên nhân gốc từ một kết quả probe duy nhất. Mỗi giả thuyết cần **bằng chứng xác nhận hoặc bác bỏ**.
+Never assert root cause from a single probe. Each hypothesis requires **confirming or refuting evidence**.
 
-## 9. Ưu tiên phát hiện theo rủi ro, không theo số lượng
+## 9. Prioritizing Findings by Risk, Not Count
 
-Một điểm yếu ở management plane có thể nghiêm trọng hơn nhiều lỗi về trình bày dashboard dù số lượng điểm yếu chỉ là một. Chọn tiêu chí ưu tiên dựa trên:
+One weakness on the management plane can outweigh ten dashboard formatting bugs despite counting as only one finding. Prioritize using:
 
-- **Khả năng bị tiếp cận:** từ Internet, guest, VPN user thông thường, workload ít tin cậy hay chỉ từ bastion.
-- **Tác động tiềm năng:** dữ liệu, kiểm soát thiết bị, khả năng lan rộng, tính sẵn sàng và khả năng phát hiện.
-- **Biện pháp bảo vệ hiện có:** AAA/MFA, ACL bổ sung, logging, host firewall, network segmentation.
-- **Tài sản và phụ thuộc:** giá trị nghiệp vụ, phạm vi người dùng, môi trường sản xuất hay lab cô lập.
-- **Độ tin cậy:** đã xác minh, có bằng chứng giới hạn hay còn thiếu dữ liệu.
-- **Khả năng khắc phục:** có phương án an toàn, owner, cách test lại và rollback hay chưa.
+- **Reachability:** exposed from Internet, guest, regular VPN user, low-trust workload, or only bastion.
+- **Potential impact:** data exposure, device control, lateral spread, availability, and detection loss.
+- **Existing compensating controls:** AAA/MFA, secondary ACLs, logging, host firewalls, network segmentation.
+- **Assets and dependencies:** business value, user blast radius, production vs. isolated lab.
+- **Confidence:** verified, limited evidence, or missing data.
+- **Remediability:** whether a safe fix, owner, retest method, and rollback exist.
 
-### 9.1. Ma trận rủi ro minh họa
+### 9.1. Illustrative Risk Matrix
 
-Nếu muốn dùng thang 1–5 cho xác suất/khả năng và tác động:
+If using a 1–5 scale for likelihood and impact:
 
 \[
 RiskScore = Likelihood \times Impact.
 \]
 
-Đây là **công cụ sắp ưu tiên tương đối**, không phải mô hình định lượng xác suất tấn công hay giá trị rủi ro tiền tệ. Các mức và ngưỡng phải được tổ chức thống nhất trước khi sử dụng.
+This is a **relative prioritization aid**, not a quantitative attack-probability or financial-loss model. Scales and thresholds must be agreed upon by the organization before use.
 
-| Finding | Likelihood (giả lập) | Impact (giả lập) | Score | Quyết định xử lý |
+| Finding | Likelihood (Simulated) | Impact (Simulated) | Score | Handling Decision |
 | --- | ---: | ---: | ---: | --- |
-| **F-01: GUEST → MGMT ngoài policy** | 4 | 5 | **20/25** | **Ưu tiên cao nhất**, không nghiệm thu ranh giới quản trị |
-| **F-02: DNS egress bypass** | 3 | 4 | **12/25** | **Ưu tiên cao**, làm rõ đường đi và kiểm soát egress |
-| **F-03: IDS/NDR test inconclusive** | Chưa đủ dữ liệu | Chưa đủ dữ liệu | **N/A** | Điều tra độ phủ và mở finding telemetry nếu xác nhận lỗi |
+| **F-01: Out-of-policy GUEST → MGMT** | 4 | 5 | **20/25** | **Highest priority**; reject management boundary sign-off |
+| **F-02: DNS egress bypass** | 3 | 4 | **12/25** | **High priority**; clarify paths and enforce egress control |
+| **F-03: Inconclusive IDS/NDR test** | Insufficient data | Insufficient data | **N/A** | Investigate coverage and open telemetry finding if fault confirmed |
 
-Không chấm F-03 bằng 0 vì “chưa chứng minh được lỗi”. **Unknown không đồng nghĩa rủi ro thấp**. Nếu môi trường có dữ liệu nhạy cảm hoặc yêu cầu giám sát nghiêm ngặt, việc thiếu telemetry có thể là vấn đề cần ưu tiên ngay cả trước khi biết nguyên nhân.
+Never score F-03 as 0 just because “no flaw was proven”. **Unknown does not mean low risk.** In environments holding sensitive data or strict monitoring requirements, missing telemetry may demand urgent priority even before root cause is known.
 
-### 9.2. Điều kiện chặn nghiệm thu
+### 9.2. Acceptance-Blocking Gates
 
-Từ trước khi chạy test, cần quy định **mandatory gates**. Với ví dụ:
+Define **mandatory gates** before testing begins. For our example:
 
-- Không có đường từ **GUEST/USER tới MGMT** ngoài chính sách.
-- Luồng bị cấm từ **USER tới DATA** bị chặn ở mọi đường trong phạm vi.
-- Truy cập hợp lệ tới APP, DNS, VPN, backend/database không bị làm hỏng.
-- Những nguồn log/sensor bắt buộc phải có bằng chứng được thu thập và kiểm tra.
-- Có đường cứu hộ/rollback khi thay đổi firewall hoặc management ACL.
+- Zero out-of-policy paths from **GUEST/USER to MGMT**.
+- Forbidden **USER to DATA** flows blocked across all in-scope paths.
+- Legitimate access to APP, DNS, VPN, and backend/database remains unbroken.
+- Mandatory log/sensor sources have collected and verified evidence.
+- Recovery/rollback paths exist for firewall or management ACL changes.
 
-Nếu gate F-01 thất bại, quyết định là **NOT ACCEPTED / FIX REQUIRED**, bất kể tỷ lệ tổng hợp đạt bao nhiêu. Với F-03, có thể là **PENDING EVIDENCE**, chưa được xác nhận là đạt yêu cầu giám sát.
+If gate F-01 fails, the verdict is **NOT ACCEPTED / FIX REQUIRED**, regardless of how high the aggregate pass rate looks. For F-03, it may be **PENDING EVIDENCE**, not yet confirmed as meeting monitoring standards.
 
-## 10. Viết đề xuất cải tiến có thể thực thi
+## 10. Writing Actionable Improvement Proposals
 
-Một khuyến nghị hữu ích không dừng ở “nâng cao bảo mật”, “siết firewall” hoặc “tăng monitoring”. Phải mô tả **thay đổi cụ thể, phạm vi, owner, bằng chứng kết thúc và ảnh hưởng vận hành**.
+A useful recommendation never stops at “improve security”, “tighten firewall”, or “increase monitoring”. It must specify **exact change, scope, owner, closure evidence, and operational impact**.
 
-### 10.1. Mẫu một hành động cải tiến
+### 10.1. Improvement Action Template
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| **Action ID** | Mã để liên kết finding, ticket, change và retest |
-| **Finding / risk** | Kết quả quan sát, mức ảnh hưởng, tài sản và điều kiện |
-| **Proposed change** | Cấu hình, thiết kế hoặc quy trình cần thay đổi |
-| **Owner / approver** | Vai trò thực hiện, người đánh giá rủi ro và người nghiệm thu |
-| **Priority / due** | Mức ưu tiên và ngày cam kết sau khi được phê duyệt |
-| **Dependencies** | Inventory, owner ứng dụng, route/NAT, platform/cloud, AAA, collector |
-| **Acceptance criteria** | Kết quả dương/âm và bằng chứng phải có sau sửa |
-| **Risk / rollback** | Rủi ro chặn nhầm, điều kiện dừng và cách khôi phục an toàn |
-| **Evidence** | Policy version, runtime readback, flow logs, test ID, người xác nhận |
+| **Action ID** | Identifier linking finding, ticket, change, and retest |
+| **Finding / risk** | Observed outcome, impact level, assets, and conditions |
+| **Proposed change** | Configuration, design, or process requiring modification |
+| **Owner / approver** | Implementing role, risk evaluator, and acceptance approver |
+| **Priority / due** | Priority tier and committed date post-approval |
+| **Dependencies** | Inventory, app owners, routing/NAT, platform/cloud, AAA, collectors |
+| **Acceptance criteria** | Positive/negative results and evidence required after fix |
+| **Risk / rollback** | Collateral block risk, stop triggers, and safe recovery steps |
+| **Evidence** | Policy version, runtime readback, flow logs, Test IDs, verifier |
 
-### 10.2. Backlog cải tiến gợi ý từ ví dụ
+### 10.2. Suggested Improvement Backlog from the Example
 
-| Action | Ưu tiên | Thay đổi đề xuất | Owner theo vai trò | Bằng chứng đóng việc |
+| Action | Priority | Proposed Change | Role Owner | Closure Evidence |
 | --- | --- | --- | --- | --- |
-| **A-01** | P0 trong lab nếu MGMT phải cô lập tuyệt đối | Xác định path GUEST → MGMT; sửa ACL/guest isolation hoặc management binding ở đúng điểm | Network Security / NetOps | N02 **PASS** với deny evidence; P03 vẫn PASS |
-| **A-02** | P1 | Thu hẹp egress DNS tới resolver được phê duyệt, kiểm soát cả đường dự phòng phù hợp | Firewall / DNS Operations | N04 **PASS**, P05 vẫn PASS |
-| **A-03** | P1 để có thể đánh giá kết quả | Khôi phục hoặc xác minh sensor → collector → SIEM, làm rõ detection rule và event fields | SOC / Detection Engineering | T01 có kết luận bằng log/sensor/case hợp lệ |
-| **A-04** | P1/P2 theo scope | Bổ sung các đường chưa được thử: IPv6, HA, cloud region/namespace, VPN split tunnel | Test Owner + Platform Owners | Coverage matrix cập nhật, các gate bắt buộc được test |
-| **A-05** | P2 | Gắn test âm vào quy trình sau change và định nghĩa owner của rule ngoại lệ | Network Security Architecture | Mỗi thay đổi trọng yếu có test case, evidence và kết quả lưu được |
+| **A-01** | P0 in lab if MGMT must be strictly isolated | Trace GUEST → MGMT path; fix ACL/guest isolation or management binding at exact point | Network Security / NetOps | N02 **PASS** with deny evidence; P03 still PASS |
+| **A-02** | P1 | Narrow DNS egress to approved resolvers, also controlling backup paths | Firewall / DNS Operations | N04 **PASS**, P05 still PASS |
+| **A-03** | P1 to enable evaluation | Restore or verify sensor → collector → SIEM; clarify detection rules and event fields | SOC / Detection Engineering | T01 reaches evidenced verdict via valid logs/sensor/case |
+| **A-04** | P1/P2 per scope | Cover untested paths: IPv6, HA, cloud regions/namespaces, VPN split tunnels | Test Owner + Platform Owners | Updated coverage matrix and approved executed gate tests |
+| **A-05** | P2 | Embed negative tests into post-change workflows and assign owners to exception rules | Network Security Architecture | Every major change saves test cases, evidence, and results |
 
-P0/P1/P2 ở đây là **nhãn ưu tiên minh họa**, chưa phải SLA thực tế. Ngày triển khai cần được chủ sở hữu và người phê duyệt đặt sau khi xét mức độ nghiêm trọng, phạm vi hệ thống và khối lượng công việc.
+P0/P1/P2 here are **illustrative priority labels**, not real SLAs. Target dates must be set by accountable owners and approvers after weighing severity, scope, and workload.
 
-### 10.3. Chọn biện pháp tốt hơn thay vì “mở hoặc chặn tất cả”
+### 10.3. Choosing Targeted Controls Instead of “Open or Block Everything”
 
-**Với F-01**, cần chọn đúng lớp xử lý: sửa VLAN guest isolation, ACL trên SVI, route/firewall zone, chặn quản trị từ nguồn không tin cậy hoặc chỉ bind SSH trên management interface. Kiểm tra IPv6 và đường OOB riêng. Đừng chặn toàn mạng guest tới Internet nếu mục tiêu chỉ là ngăn vào MGMT.
+**For F-01**, fix the exact layer: guest VLAN isolation, SVI ACLs, route/firewall zones, blocking management from untrusted sources, or binding SSH strictly to management interfaces. Also check IPv6 and separate OOB paths. Never cut guest Internet access if the goal is merely blocking MGMT.
 
-**Với F-02**, xem xét resolver policy, firewall egress, endpoint DNS settings, DoH/DoT và đường cloud/proxy. Đừng chặn TCP/443 đại trà chỉ vì lo DoH nếu việc đó làm hỏng ứng dụng hợp lệ và không chứng minh đã kiểm soát DNS.
+**For F-02**, review resolver policy, firewall egress, endpoint DNS settings, DoH/DoT, and cloud/proxy paths. Never blindly block all TCP/443 over DoH fears if that breaks business apps without actually proving DNS control.
 
-**Với F-03**, kiểm tra sensor nhận packet, event được tạo, log transport, collector parsing, correlation rule và đường thông báo. Không chỉ “tăng độ nhạy IDS” khi nguyên nhân có thể là mirror port chưa đưa đúng traffic tới sensor.
+**For F-03**, check sensor packet receipt, event generation, log shipping, collector parsing, correlation rules, and alerting paths. Never simply “crank up IDS sensitivity” when the real problem is a mirror port not forwarding traffic to the sensor.
 
-## 11. Lộ trình cải tiến theo vòng lặp
+## 11. Iterative Improvement Roadmap
 
-### 11.1. Các giai đoạn
+### 11.1. Stages
 
 ~~~mermaid
 flowchart TD
-    A["Đánh giá kết quả / phân loại finding"] --> B["Ưu tiên theo rủi ro + điều kiện gate"]
-    B --> C["Phân tích nguyên nhân và chọn phương án"]
+    A["Evaluate results / classify findings"] --> B["Prioritize by risk + gate conditions"]
+    B --> C["Analyze root cause and choose fix"]
     C --> D["Owner + change approval + rollback"]
-    D --> E["Triển khai từng phạm vi"]
-    E --> F["Positive, negative và telemetry retest"]
-    F --> G{"Đạt tiêu chí?"}
-    G -->|"Chưa"| H["Dừng / điều chỉnh / rollback an toàn"]
+    D --> E["Roll out by scope"]
+    E --> F["Positive, negative, and telemetry retests"]
+    F --> G{"Meets criteria?"}
+    G -->|"Not yet"| H["Halt / adjust / safe rollback"]
     H --> C
-    G -->|"Đạt"| I["Ghi evidence, cập nhật baseline, đóng finding"]
-    I --> J["Regression testing và theo dõi drift"]
+    G -->|"Yes"| I["Record evidence, update baseline, close finding"]
+    I --> J["Regression testing and drift monitoring"]
 ~~~
 
-Trình tự đề xuất:
+Recommended sequence:
 
-1. **Ổn định bằng chứng:** chốt topology, nguồn test, tài khoản, time window, snapshot runtime và các trường hợp chưa rõ.
-2. **Xử lý gate thất bại:** ưu tiên các đường vào MGMT/DATA trái quyền, giữ đường quản trị cứu hộ và đảm bảo test dương sau khi siết policy.
-3. **Khôi phục khả năng quan sát:** không để thời gian dài mà không biết IDS/NDR có thực sự nhìn thấy luồng quan trọng.
-4. **Giảm nợ thiết kế:** bổ sung source of truth cho flow matrix, object group, IAM, ngoại lệ, rule ownership và TTL/review.
-5. **Tăng độ phủ:** IPv6, node HA, cloud segmentation, VPN split tunnel, Wi-Fi và các luồng egress đặc biệt.
-6. **Tự động hóa retest có kiểm soát:** ưu tiên probes giới hạn và policy-as-code, có log/rollback, không tác động hệ thống khác.
-7. **Bàn giao vận hành:** dashboard, checklist, runbook, owner, tiêu chí alert và lịch review theo thay đổi.
+1. **Stabilize evidence:** lock down topology, test sources, accounts, time windows, runtime snapshots, and inconclusive items.
+2. **Resolve failed gates:** prioritize unauthorized paths into MGMT/DATA, preserve emergency admin paths, and re-verify positive tests after tightening.
+3. **Restore visibility:** avoid operating long periods blind to whether IDS/NDR sees critical flows.
+4. **Pay down design debt:** establish sources of truth for flow matrices, object groups, IAM, exceptions, rule ownership, and TTL/reviews.
+5. **Expand coverage:** IPv6, HA nodes, cloud segmentation, VPN split tunneling, Wi-Fi, and special egress flows.
+6. **Controlled retest automation:** prefer bounded probes and policy-as-code with logging/rollback and zero impact on other systems.
+7. **Operational handoff:** dashboards, checklists, runbooks, owners, alert thresholds, and change-driven review schedules.
 
-### 11.2. Quy tắc quản lý tiến độ
+### 11.2. Progress Governance Rules
 
-Không đóng action chỉ vì ticket chuyển sang “Done” hoặc rule được push từ controller. Điều kiện đóng là **runtime thay đổi đúng, test trước–sau đạt, rủi ro tồn dư được quyết định và evidence có thể truy xuất**.
+Never close an action simply because a ticket says “Done” or a controller pushed a rule. Closure requires **verified live runtime change, passing before–after tests, dispositioned residual risk, and traceable evidence**.
 
-Một finding có thể ở các trạng thái:
+A finding lifecycle might track:
 
 ~~~text
 OPEN
@@ -466,134 +466,134 @@ OPEN
   -> RETESTED_PASS
   -> CLOSED
 
-Nếu không đạt:
+If retest fails:
   IMPLEMENTED -> RETEST_FAILED -> REWORK_OR_ROLLBACK
 
-Nếu chưa đủ chứng cứ:
+If evidence is insufficient:
   TRIAGED -> PENDING_EVIDENCE -> REASSESS
 ~~~
 
-Lộ trình trên là ví dụ workflow, không phải ràng buộc mọi hệ thống ticketing. Khi có risk acceptance, phải ghi **người phê duyệt, lý do, biện pháp bù trừ và ngày tái đánh giá**, không đổi tên FAIL thành PASS.
+This workflow is an example, not binding on every ticketing tool. Any risk acceptance must record **approver, rationale, compensating controls, and re-evaluation date**—never relabel FAIL as PASS.
 
-## 12. Thiết kế retest và kiểm thử hồi quy
+## 12. Designing Retests and Regression Testing
 
-### 12.1. Retest một thay đổi phải kiểm tra cả chức năng và bảo mật
+### 12.1. Retesting a Change Must Verify Both Function and Security
 
-Với **A-01** (GUEST → MGMT):
+For **A-01** (GUEST → MGMT):
 
-1. Xác minh policy version và nơi thay đổi được áp dụng ở runtime.
-2. Từ nguồn guest đã phê duyệt, tạo một kết nối TCP mới tới cổng quản trị thử nghiệm; kỳ vọng bị deny tại điểm thực thi.
-3. Từ bastion, xác minh SSH hợp lệ vẫn kết nối được, AAA/audit hoạt động.
-4. Kiểm tra cùng nhóm nguồn khác trong guest segment, IPv6 và đường HA nếu thuộc phạm vi.
-5. Đối chiếu flow log với test ID, timestamp và rule ID.
-6. Nếu kết quả không đạt hoặc làm gián đoạn đường quản trị hợp lệ, dừng và rollback theo change.
+1. Confirm policy version and where the change applied at runtime.
+2. From the approved guest source, initiate a new TCP connection to the test management port; expect denial at the enforcement point.
+3. From the bastion, verify valid SSH still connects with working AAA/auditing.
+4. Check sibling sources in the guest segment, IPv6, and HA paths if in scope.
+5. Correlate flow logs with Test ID, timestamp, and rule ID.
+6. If it fails or breaks legitimate admin access, stop and roll back per change record.
 
-Với **A-02** (DNS egress):
+For **A-02** (DNS egress):
 
-1. Client vẫn phân giải tên hợp lệ qua resolver được phê duyệt.
-2. Client không truy vấn trực tiếp qua UDP/TCP 53 tới resolver không được duyệt.
-3. Xem xét DoH/DoT trong phạm vi đã được quy định; không khẳng định chặn mọi cách vượt DNS chỉ từ một test UDP/53.
-4. DNS logs có source/query context cần thiết theo chính sách, không lộ dữ liệu ngoài mục tiêu kiểm thử.
+1. Clients still resolve valid names through the approved resolver.
+2. Clients cannot query unapproved resolvers directly over UDP/TCP 53.
+3. Evaluate DoH/DoT within defined scope; never claim all DNS bypasses are blocked from one UDP/53 test.
+4. DNS logs capture needed source/query context per policy without leaking out-of-scope data.
 
-Với **A-03** (IDS/NDR telemetry):
+For **A-03** (IDS/NDR telemetry):
 
-1. Sensor có nhìn thấy event thử được ủy quyền không?
-2. Event có được chuyển đến collector với timestamp, sensor ID, test ID và trường cần thiết không?
-3. Detection rule có kích hoạt nếu test case yêu cầu alert không?
-4. Case/alert có đến người trực hoặc pipeline phản ứng đúng cách không?
-5. Có phân biệt *event generated*, *event ingested*, *alert fired*, *triaged correctly* không?
+1. Did the sensor observe the authorized test event?
+2. Did the event reach the collector with timestamp, sensor ID, Test ID, and required fields?
+3. Did the detection rule fire if required by the test case?
+4. Did the alert/case reach the responder or workflow properly?
+5. Were *event generated*, *event ingested*, *alert fired*, and *triaged correctly* distinguished?
 
-### 12.2. Regression test
+### 12.2. Regression Testing
 
-Sau khi sửa một finding, các bài test **không liên quan trực tiếp** vẫn có thể bị ảnh hưởng. Ví dụ siết guest ACL làm lỗi DNS/DHCP captive portal, hoặc chặn DNS egress làm cloud workload không resolve được API. Tập hồi quy tối thiểu nên gồm:
+Fixing one finding can break **seemingly unrelated** tests. For example, tightening guest ACLs might break captive portal DNS/DHCP, or blocking DNS egress might stop cloud workloads from resolving APIs. A minimal regression suite covers:
 
-| Nhóm hồi quy | Điều cần chứng minh |
-| --- | --- |
-| Luồng hợp lệ | APP, VPN và DB workflow còn chạy sau thay đổi |
-| Default deny | Luồng bị cấm vẫn bị chặn, không phát sinh allow rộng khác |
-| Quản trị/cứu hộ | Bastion, OOB, AAA và log còn hoạt động |
-| DNS/NTP/PKI | Dịch vụ nền tảng không bị chặn nhầm |
-| Telemetry | Log, event, alert không bị mất do đổi route/rule |
-| HA/cloud | Hai node hoặc các điểm thực thi dự phòng có cấu hình đồng nhất |
-| Hiệu năng | Độ trễ, tỷ lệ lỗi, tải CPU/packet drop không vượt ngưỡng đã thống nhất |
+| Regression Group | What Must Be Proven |
+|---|---|
+| Permitted flows | APP, VPN, and DB workflows keep running post-change |
+| Default deny | Forbidden flows stay blocked without new broad allows |
+| Admin / recovery | Bastion, OOB, AAA, and logging remain operational |
+| DNS / NTP / PKI | Foundational services not accidentally blocked |
+| Telemetry | Logs, events, and alerts stay intact after route/rule edits |
+| HA / cloud | Peer nodes or redundant enforcement points remain consistent |
+| Performance | Latency, error rates, and CPU/packet drops stay within agreed limits |
 
-Với firewall stateful, thay đổi rule có thể **không ngắt các phiên đã thiết lập**. Nếu yêu cầu là “không khởi tạo được kết nối mới”, phải thử phiên mới; nếu yêu cầu là “không còn quyền truy cập đang tồn tại”, cần kế hoạch xử lý session state có kiểm soát theo thiết bị.
+On stateful firewalls, rule changes may **leave established sessions open**. If the goal is “block new connections”, test with a new session; if the goal is “terminate all existing access”, plan controlled session-state clearing per device capabilities.
 
-### 12.3. Điều kiện nghiệm thu cuối
+### 12.3. Final Acceptance Conditions
 
-Ví dụ điều kiện chốt lab:
+Example lab sign-off conditions:
 
-- Mọi **mandatory gate** đã được thử và đạt, hoặc có quyết định chấp nhận rủi ro có thẩm quyền nêu rõ phạm vi và giới hạn.
-- Không còn FAIL chưa có owner, phương án xử lý và mức rủi ro được đánh giá.
-- Không đánh dấu INCONCLUSIVE thành PASS; có bằng chứng khắc phục hoặc kế hoạch giải quyết khoảng trống quan sát.
-- Các test dương và hồi quy nghiệp vụ trọng yếu vẫn đạt.
-- Những điểm thực thi đang chạy, các đường dự phòng và log có bằng chứng phù hợp với phạm vi công bố.
-- Tài liệu mô tả **giới hạn đánh giá** trung thực; không nói “toàn mạng an toàn tuyệt đối”.
+- Every **mandatory gate** tested and passing, or covered by authorized risk acceptance stating scope and limits.
+- Zero FAIL items without an owner, remediation plan, and evaluated risk.
+- Zero INCONCLUSIVE items marked PASS; either resolved with evidence or paired with a plan closing the visibility gap.
+- Critical positive and business regression tests remain green.
+- Active enforcement points, backup paths, and logs have evidence matching declared scope.
+- Documentation states **evaluation limits** honestly; never claims “the entire network is completely secure”.
 
-## 13. Mẫu báo cáo tổng kết phòng lab
+## 13. Final Lab Summary Report Template
 
-Một báo cáo tốt nên được đọc theo hai lớp: **tóm tắt quyết định cho người phụ trách** và **phụ lục chứng cứ cho kỹ sư kiểm tra**.
+A strong report reads on two levels: an **executive decision summary for leads** and an **evidence appendix for reviewing engineers**.
 
-### 13.1. Cấu trúc đề xuất
+### 13.1. Suggested Structure
 
 ~~~markdown
-# Báo cáo đánh giá Network Security Lab
+# Network Security Lab Evaluation Report
 
-## Thông tin chung
-- Lab ID / Phiên bản topology / Thời điểm:
-- Người thực hiện / Reviewer:
-- Phạm vi, hệ thống ngoài phạm vi và giới hạn kỹ thuật:
-- Các yêu cầu bắt buộc (mandatory gates):
+## General Information
+- Lab ID / Topology version / Timestamp:
+- Practitioner / Reviewer:
+- Scope, out-of-scope systems, and technical limits:
+- Mandatory gates:
 
-## Tóm tắt kết quả
-- Kết luận: ACCEPTED / NOT_ACCEPTED / PENDING_EVIDENCE
-- Tổng test: PASS, FAIL, PARTIAL, INCONCLUSIVE, NOT_TESTED
-- Tỷ lệ test kết luận được; tỷ lệ đạt trên test có kết luận
-- Các rủi ro chưa được xử lý và ảnh hưởng nghiệp vụ
+## Results Summary
+- Verdict: ACCEPTED / NOT_ACCEPTED / PENDING_EVIDENCE
+- Test totals: PASS, FAIL, PARTIAL, INCONCLUSIVE, NOT_TESTED
+- Conclusive rate; pass rate on conclusive tests
+- Unresolved risks and business impact
 
-## Evidence và traceability
-- Flow matrix / Threat model / Chính sách dự kiến:
+## Evidence and Traceability
+- Flow matrix / Threat model / Intended policies:
 - Rule IDs / Config versions / Test IDs:
-- Log, PCAP, SIEM events, screenshots có bối cảnh:
-- Ghi chú thời gian, phương pháp đo và thiếu dữ liệu:
+- Logs, PCAPs, SIEM events, contextualized screenshots:
+- Timing notes, measurement methods, and missing data:
 
 ## Findings
-- Finding ID, độ tin cậy, quan sát
-- Tài sản, trust boundary, ảnh hưởng
-- Nguyên nhân đã chứng minh / giả thuyết còn mở
-- Khuyến nghị, owner, priority, điều kiện nghiệm thu
+- Finding ID, confidence, observation
+- Asset, trust boundary, impact
+- Proven root causes / open hypotheses
+- Recommendations, owner, priority, acceptance criteria
 
-## Kế hoạch cải tiến
-- Change ID, trình tự triển khai, phụ thuộc
-- Hạn được phê duyệt, tiêu chí dừng, rollback
-- Positive/negative/regression retest và evidence
+## Improvement Plan
+- Change ID, rollout sequence, dependencies
+- Approved due date, stop criteria, rollback
+- Positive/negative/regression retests and evidence
 
-## Kết luận và bàn giao
-- Quyết định nghiệm thu và người phê duyệt
-- Rủi ro tồn dư và thời điểm xem lại
-- Bài học rút ra và thay đổi quy trình cần thực hiện
+## Conclusion and Handover
+- Acceptance decision and approver
+- Residual risks and review date
+- Lessons learned and process changes needed
 ~~~
 
-### 13.2. Ví dụ executive summary
+### 13.2. Executive Summary Example
 
-> **Tóm tắt giả lập:** Phòng lab đã thực hiện 12 test case, có 9 PASS, 2 FAIL và 1 INCONCLUSIVE. Tỷ lệ có thể kết luận là 91,67%; tỷ lệ đạt trong các test đã kết luận là 81,82%. Chưa thể nghiệm thu vì luồng GUEST tới MGMT vẫn reachable trái yêu cầu, và DNS egress có đường bypass. Chuỗi IDS/NDR đến SIEM chưa đủ bằng chứng để kết luận. Ưu tiên tiếp theo là xác minh/sửa đường GUEST–MGMT, thu hẹp DNS egress và làm rõ trạng thái telemetry; sau mỗi thay đổi cần retest và kiểm tra các luồng hợp lệ.
+> **Simulated summary:** The lab executed 12 test cases: 9 PASS, 2 FAIL, and 1 INCONCLUSIVE. Conclusive rate is 91.67%; pass rate on conclusive tests is 81.82%. Acceptance is blocked because GUEST→MGMT remains reachable against requirements and DNS egress has a bypass path. The IDS/NDR-to-SIEM chain lacks sufficient evidence to conclude. Immediate priorities are verifying/fixing the GUEST–MGMT path, tightening DNS egress, and clarifying telemetry health; retest after each change alongside valid business flows.
 
-Phần tóm tắt nên ngắn, nhưng không được giấu **phát hiện nghiêm trọng** sau một tỷ lệ phần trăm đẹp. Nếu quyết định cuối là chưa chấp thuận, phải nêu **điều kiện cụ thể để đổi trạng thái**.
+Summaries should be concise yet must never hide **critical findings** behind an attractive percentage. Whenever status is not accepted, state the **exact conditions required to change the verdict**.
 
-### 13.3. Bảng bàn giao findings
+### 13.3. Findings Handover Table
 
-| ID | Hiện trạng | Rủi ro | Owner vai trò | Bước tiếp theo | Retest cần đạt |
+| ID | Current State | Risk | Role Owner | Next Step | Required Passing Retest |
 | --- | --- | --- | --- | --- | --- |
-| F-01 | FAIL | Đường guest tới management | NetOps/Network Security | Xác định path, siết ACL/isolation | N02 PASS và P03 vẫn PASS |
-| F-02 | FAIL | DNS bypass ngoài chính sách | Firewall/DNS Ops | Thiết kế kiểm soát egress | N04 PASS và P05 vẫn PASS |
-| F-03 | INCONCLUSIVE | Không đủ bằng chứng IDS/NDR | SOC/Detection Eng. | Kiểm tra sensor và log pipeline | T01 có kết luận có chứng cứ |
-| COV-01 | NOT_TESTED | Chưa biết về IPv6/HA nếu thuộc scope | Lab Owner | Bổ sung ca kiểm thử | Có coverage matrix và test được duyệt |
+| F-01 | FAIL | Guest path to management | NetOps / Network Security | Identify path, tighten ACL/isolation | N02 PASS and P03 stays PASS |
+| F-02 | FAIL | Out-of-policy DNS bypass | Firewall / DNS Ops | Design egress control | N04 PASS and P05 stays PASS |
+| F-03 | INCONCLUSIVE | Insufficient IDS/NDR evidence | SOC / Detection Eng. | Inspect sensors and log pipeline | T01 reaches evidenced conclusion |
+| COV-01 | NOT_TESTED | Unknown IPv6/HA status if in scope | Lab Owner | Add test cases | Approved coverage matrix and test run |
 
-Không ghi **ngày đến hạn cụ thể** thay cho người có thẩm quyền khi chưa được thống nhất. Có thể ghi “pending scheduling” và xác định rõ người sẽ ra quyết định về hạn.
+Never fill in **hard due dates** on behalf of an accountable authority when unagreed. Use “pending scheduling” and name the decision-maker who will set the deadline.
 
-## 14. Phụ lục: mẫu dữ liệu và kiểm tra kết quả chỉ đọc
+## 14. Appendix: Sample Data and Read-Only Result Aggregation
 
-### 14.1. CSV test result minh họa
+### 14.1. Illustrative Test Results CSV
 
 ~~~csv
 test_id,category,result,evidence_id
@@ -611,11 +611,11 @@ N05,cloud,PASS,EV-N05
 T01,telemetry,INCONCLUSIVE,EV-T01
 ~~~
 
-Trong hệ thống thực, mỗi hàng cần thêm metadata của phép thử, nguồn/đích, chính sách, time window, người thực hiện và đường dẫn tới **evidence đã được kiểm tra**. Một chuỗi `EV-P01` trong CSV chỉ là ID, không tự chứng minh file log tồn tại.
+In real systems, each row also needs test metadata, source/destination, policy, time window, operator, and a link to **verified evidence**. A string `EV-P01` in CSV is only an ID and does not prove the log file exists.
 
-### 14.2. Ví dụ Python tổng hợp kết quả từ CSV
+### 14.2. Python Example Aggregating Results from CSV
 
-Đoạn mã sau **chỉ đọc file CSV** để tính số lượng và hai tỷ lệ. Không tạo traffic, không chạy scanner, không kết nối thiết bị mạng và không tự động chấm nghiệm thu:
+The snippet below **only reads a CSV file** to compute counts and the two ratios. It generates no traffic, runs no scanners, touches no network devices, and never auto-approves acceptance:
 
 ~~~python
 import csv
@@ -666,62 +666,62 @@ def summarize(path):
 summarize("network_lab_results.csv")
 ~~~
 
-Với CSV minh họa, chương trình trả về tổng **12**, **9 PASS**, **2 FAIL**, **1 INCONCLUSIVE**, *conclusive rate* xấp xỉ **91,67%** và *pass rate on conclusive* xấp xỉ **81,82%**. Hàm **không** xác thực nội dung evidence, không so khớp mandatory gates và không thay thế reviewer; việc chọn **ACCEPTED/NOT ACCEPTED/PENDING EVIDENCE** vẫn phải dựa trên rủi ro và tiêu chí đã xác định.
+With the illustrative CSV, the program prints total **12**, **9 PASS**, **2 FAIL**, **1 INCONCLUSIVE**, *conclusive rate* approximately **91.67%**, and *pass rate on conclusive* approximately **81.82%**. The function **does not** validate evidence contents, evaluate mandatory gates, or replace reviewers; choosing **ACCEPTED/NOT ACCEPTED/PENDING EVIDENCE** still depends on risk and defined criteria.
 
-## 15. Những sai lầm phổ biến khi tổng kết lab
+## 15. Common Mistakes When Wrapping Up a Lab
 
-1. **Chấm theo số dịch vụ bật thành công:** có VPN/firewall/IDS nhưng không kiểm tra hiệu lực hoặc đường bypass.
-2. **Chỉ thử luồng được phép:** một rule `allow any any` có thể làm mọi test chức năng đạt nhưng phá default deny.
-3. **Lấy timeout làm bằng chứng đã chặn:** bỏ qua route, DNS, host firewall và trạng thái dịch vụ.
-4. **Không có log nhưng ghi PASS:** mất telemetry không đồng nghĩa không xảy ra sự kiện.
-5. **Dùng một tỷ lệ tổng che lỗ hổng quan trọng:** 90% bài test đạt không bù được một đường guest vào management plane.
-6. **Phóng đại ảnh hưởng:** có TCP handshake không chứng minh đã đăng nhập hoặc chiếm quyền quản trị.
-7. **Trộn kết quả nhiều phiên bản policy:** phải gắn test với config version và time window cụ thể.
-8. **Không thử IPv6, cloud hoặc HA nhưng kết luận toàn mạng an toàn:** phải nói rõ phạm vi chưa được chứng minh.
-9. **Khuyến nghị mơ hồ:** “cập nhật firewall”, “tăng bảo mật” không có owner, thay đổi, tiêu chí đóng và rollback.
-10. **Sửa một lỗi làm hỏng luồng hợp lệ:** không có positive/regression retest.
-11. **Đo test case nhưng không kiểm tra bằng chứng:** ID log, ảnh chụp cũ, policy chưa commit hoặc collector chậm có thể dẫn tới kết luận sai.
-12. **Đóng ticket trước khi kiểm thử lại:** trạng thái “triển khai xong” khác “khắc phục có hiệu lực”.
-13. **Chấm rủi ro unknown thành thấp:** vấn đề thiếu dữ liệu cần được điều tra, không được tự coi là an toàn.
-14. **Không xem xét tác động vận hành:** thay đổi bảo mật có thể ảnh hưởng DNS, NTP, AAA, VPN, ứng dụng hoặc truy cập cứu hộ.
-15. **Không rút bài học quy trình:** nếu ngoại lệ không owner, thiếu test âm hoặc mất log lặp lại, cần sửa cách quản lý chứ không chỉ một rule.
+1. **Grading by services turned on:** having VPN/firewall/IDS running without checking live enforcement or bypasses.
+2. **Testing only allowed flows:** an `allow any any` rule passes every functional check while destroying default deny.
+3. **Using timeouts as proof of blocking:** overlooking routes, DNS, host firewalls, and service states.
+4. **Recording PASS despite missing logs:** missing telemetry does not mean nothing happened.
+5. **Masking critical flaws behind an overall percentage:** a 90% pass rate cannot excuse a guest path to the management plane.
+6. **Exaggerating impact:** a TCP handshake does not prove login or administrative takeover.
+7. **Mixing results across policy versions:** tie tests to exact config versions and time windows.
+8. **Skipping IPv6, cloud, or HA while calling the whole network safe:** explicitly document untested scope.
+9. **Vague recommendations:** “update firewall” or “increase security” without owner, change, closure criteria, and rollback.
+10. **Fixing one bug and breaking legitimate flows:** skipping positive/regression retests.
+11. **Recording test IDs without checking evidence:** stale screenshots, uncommitted rules, or delayed collectors cause false verdicts.
+12. **Closing tickets before retesting:** “deployed” differs from “verified effective”.
+13. **Scoring unknown risks as low:** missing visibility requires investigation, not assuming safety.
+14. **Ignoring operational impact:** security edits can break DNS, NTP, AAA, VPN, apps, or emergency access.
+15. **Skipping process lessons:** recurring ownerless exceptions, missing negative tests, or lost logs demand process fixes, not just one more rule.
 
-## 16. Checklist nghiệm thu và câu hỏi tự kiểm tra
+## 16. Acceptance Checklist and Self-Check Questions
 
-| Hạng mục | Đạt / Chưa / Không áp dụng |
+| Item | Pass / Incomplete / N/A |
 | --- | --- |
-| Lab charter xác định phạm vi, quyền thực hiện, người phụ trách và giới hạn an toàn? | |
-| Mỗi yêu cầu có test ID và tiêu chí PASS/FAIL từ trước khi thử? | |
-| Có cả **positive tests và negative tests** cho các ranh giới trọng yếu? | |
-| Test gắn đúng nguồn, đích, zone, identity, port, cấu hình và thời điểm? | |
-| Có evidence thực tế (log/counter/flow/readback) thay vì chỉ đoán từ timeout? | |
-| Tách rõ PASS, FAIL, PARTIAL, INCONCLUSIVE và NOT_TESTED? | |
-| Các tỷ lệ có mẫu số, thời gian đo và cách xử lý dữ liệu thiếu minh bạch? | |
-| Mandatory gates được đánh giá riêng, không bị hòa tan trong điểm tổng? | |
-| Mỗi finding có tài sản, rủi ro, giả thuyết nguyên nhân và bằng chứng cần bổ sung? | |
-| Đề xuất cải tiến nêu owner, phạm vi, mức ưu tiên, phụ thuộc, retest và rollback? | |
-| Đã chạy kiểm thử hồi quy cho luồng hợp lệ sau thay đổi? | |
-| Đã ghi nhận giới hạn của IPv6, HA, cloud, VPN, Wi-Fi và telemetry khi chưa thử? | |
-| Đã lưu kết luận, người đánh giá, rủi ro tồn dư và việc phải làm trước khi nghiệm thu? | |
-| Đã tạo kế hoạch theo dõi drift, ngoại lệ và regression test sau lab? | |
+| Lab charter defines scope, execution rights, owners, and safety limits? | |
+| Every requirement has a Test ID and pre-defined PASS/FAIL criteria? | |
+| Both **positive tests and negative tests** exist for key boundaries? | |
+| Tests bind to exact source, destination, zone, identity, port, config, and timestamp? | |
+| Live evidence (logs/counters/flows/readback) collected rather than guessing from timeouts? | |
+| Clear separation of PASS, FAIL, PARTIAL, INCONCLUSIVE, and NOT_TESTED? | |
+| Ratios include clear denominators, measurement windows, and transparent handling of missing data? | |
+| Mandatory gates evaluated separately rather than diluted into overall scores? | |
+| Each finding states asset, risk, root-cause hypotheses, and needed evidence? | |
+| Improvement proposals name owner, scope, priority, dependencies, retest, and rollback? | |
+| Regression tests executed on valid flows post-change? | |
+| Documented limits for IPv6, HA, cloud, VPN, Wi-Fi, and telemetry when untested? | |
+| Recorded verdict, evaluator, residual risks, and prerequisites for acceptance? | |
+| Created post-lab plan for drift monitoring, exception expiry, and regression tests? | |
 
-### Câu hỏi ôn tập
+### Review Questions
 
-1. Vì sao cấu hình firewall đã được áp dụng chưa đủ chứng minh chính sách phân đoạn đạt yêu cầu?
-2. Tập test có 9 PASS, 2 FAIL và 1 INCONCLUSIVE. Tỷ lệ có kết luận và tỷ lệ đạt trên test có kết luận là bao nhiêu?
-3. Một máy guest mở được TCP/22 tới interface quản trị. Có thể kết luận điều gì, và **chưa** thể kết luận điều gì?
-4. Nếu IDS không sinh alert, cần xem những chặng nào trước khi kết luận tính năng phát hiện thất bại?
-5. Vì sao cần thử luồng hợp lệ sau khi sửa lỗi GUEST → MGMT?
-6. Hai phát hiện có cùng số điểm tổng, nhưng một phát hiện ảnh hưởng đến tài sản DATA, một phát hiện chỉ thiếu metadata báo cáo. Có nên ưu tiên như nhau không?
-7. Tại sao kết quả từ chính sách IPv4 không đủ để bảo đảm IPv6 đã được kiểm soát?
-8. Nêu khác biệt giữa một action “IMPLEMENTED” và “RETESTED_PASS”.
-9. Trong báo cáo cuối lab, làm sao biểu diễn một yêu cầu chưa thử và một yêu cầu đã thử nhưng không đủ bằng chứng?
-10. Những trường nào làm cho một đề xuất “cải tiến bảo mật” trở thành một hành động có thể giao và nghiệm thu?
+1. Why is an applied firewall configuration insufficient to prove segmentation meets requirements?
+2. A test suite has 9 PASS, 2 FAIL, and 1 INCONCLUSIVE. What are the conclusive rate and pass rate on conclusive tests?
+3. A guest machine opens TCP/22 to a management interface. What can be concluded, and what **cannot** yet be concluded?
+4. If the IDS fails to raise an alert, which stages must be checked before concluding detection failed?
+5. Why test valid flows after fixing a GUEST → MGMT bug?
+6. Two findings share the same overall score, yet one exposes DATA assets while the other is missing report metadata. Should they get identical priority?
+7. Why do IPv4 policy results fail to guarantee IPv6 is controlled?
+8. Distinguish an action being “IMPLEMENTED” from “RETESTED_PASS”.
+9. In the final lab report, how do you represent an untested requirement versus one tested with insufficient evidence?
+10. Which fields turn a vague “improve security” suggestion into an assignable, verifiable action item?
 
-**Gợi ý trả lời:** (1) Cần kiểm thử luồng trên đường thực và chứng cứ runtime, không chỉ cấu hình dự kiến. (2) 11/12 ≈ 91,67%; 9/11 ≈ 81,82%. (3) Có đường kết nối TCP ngoài chính sách; chưa chứng minh đăng nhập hoặc chiếm quyền. (4) Sensor nhận gói, event generation, log transport, ingest, detection và case/triage. (5) Tránh khóa đường bastion/quản trị hợp lệ, bảo đảm availability và bảo mật cùng đạt. (6) Không, xét tài sản, độ phơi lộ, tác động và bằng chứng. (7) Policy, route và điểm thực thi IPv6 có thể khác IPv4. (8) Implemented là triển khai, retested pass có bằng chứng kiểm chứng. (9) NOT_TESTED và INCONCLUSIVE, không đổi cả hai thành PASS. (10) Finding ID, thay đổi cụ thể, owner/approver, ưu tiên/hạn, phụ thuộc, điều kiện nghiệm thu, rollback và evidence.
+**Answer hints:** (1) Requires live-path flow tests and runtime evidence, not just intended config. (2) 11/12 ≈ 91.67%; 9/11 ≈ 81.82%. (3) An out-of-policy TCP path exists; login or takeover is not yet proven. (4) Sensor packet capture, event generation, log transport, ingest, detection, and case/triage. (5) Avoid locking out bastion/legitimate admin paths, preserving both availability and security. (6) No; weigh asset sensitivity, exposure, impact, and evidence. (7) IPv6 policies, routes, and enforcement points may differ from IPv4. (8) Implemented means deployed; retested pass means verified with evidence. (9) `NOT_TESTED` and `INCONCLUSIVE`, never relabeled as PASS. (10) Finding ID, exact change, owner/approver, priority/due date, dependencies, acceptance criteria, rollback, and evidence.
 
-### Bài tập tổng kết
+### Capstone Exercise
 
-Dựa trên ma trận 12 test giả lập trong mục 6, hãy lập một báo cáo ngắn gồm **(a)** bảng đếm theo trạng thái, **(b)** ba finding/unknown cần xử lý, **(c)** thứ tự ưu tiên có giải thích, **(d)** các phép retest cho từng action và **(e)** kết luận nghiệm thu. Chỉ được ghi **ACCEPTED** nếu mọi mandatory gate đã đạt và không còn rủi ro chưa được quyết định theo quy trình.
+Using the 12 simulated tests in Section 6, write a concise report containing **(a)** status summary counts, **(b)** three findings/unknowns to address, **(c)** justified priority ordering, **(d)** retests for each action, and **(e)** acceptance conclusion. Only mark **ACCEPTED** if every mandatory gate passed and no un-dispositioned risks remain under process.
 
-**Ghi nhớ:** Đánh giá một lab network security là **chuyển quan sát thành quyết định có chứng cứ**. Bản tổng kết tốt chứng minh được cả **kết nối hợp lệ hoạt động** và **đường không hợp lệ bị chặn**, chỉ rõ **mức quan sát và độ chắc chắn**, sau đó chuyển những điểm chưa đạt thành **cải tiến cụ thể, có owner, điều kiện nghiệm thu và retest**. Mục tiêu cuối cùng không phải một điểm số đẹp mà là hệ thống bảo vệ mạng **dễ kiểm chứng, dễ vận hành và liên tục được cải thiện**.
+**Takeaway:** evaluating a network security lab means **turning observations into evidenced decisions**. A strong wrap-up proves both **permitted connections work** and **invalid paths are blocked**, states **observation levels and confidence honestly**, and turns gaps into **concrete improvements with owners, acceptance criteria, and retests**. The ultimate goal is not a pretty score, but a network defense that is **verifiable, operable, and continuously improved**.

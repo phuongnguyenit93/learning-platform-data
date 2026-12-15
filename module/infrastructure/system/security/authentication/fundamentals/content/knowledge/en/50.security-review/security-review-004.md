@@ -1,45 +1,45 @@
-# Configuration review — Rà soát cấu hình bảo mật cho hệ thống xác thực
+# Configuration review — Security configuration review for authentication systems
 
-Một nhóm triển khai identity provider mới và bật đăng nhập bằng OIDC cho ứng dụng nội bộ. Cấu hình ban đầu dùng redirect URI wildcard, refresh token có thời hạn dài, cookie thiếu SameSite, MFA chỉ bắt buộc cho một nhóm admin nhỏ và service account có quyền đọc toàn bộ secret trong production. Các thiết lập này được sao chép qua nhiều môi trường. Sau một lần thay đổi, một ứng dụng staging bắt đầu nhận token production và một endpoint cũ vẫn chấp nhận session đã logout.
+A team deploys a new identity provider and enables OIDC login for an internal application. The initial configuration uses wildcard redirect URIs, long-lived refresh tokens, cookies missing `SameSite`, MFA required only for a small group of admins, and a service account with read access to all production secrets. These settings are copied across multiple environments. After one change, a staging application starts accepting production tokens, and a legacy endpoint continues accepting logged-out sessions.
 
-**Configuration review** là quá trình kiểm tra có hệ thống các thiết lập của thành phần xác thực và các thành phần phụ thuộc để xác định cấu hình sai, quyền quá rộng, trust boundary không rõ, cơ chế bảo vệ bị tắt hoặc hành vi không phù hợp với threat model. Review cần xem cấu hình thực tế đang chạy, nguồn cấu hình, cách triển khai, ngoại lệ, quyền thay đổi và bằng chứng kiểm thử.
+**Configuration review** is the systematic inspection of settings across authentication components and their dependencies to identify misconfigurations, overly broad permissions, unclear trust boundaries, disabled safeguards, or behaviors misaligned with the threat model. The review must examine the actual running configuration, configuration sources, deployment methods, exceptions, modification permissions, and test evidence.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, bài học này giúp người học rà soát cấu hình của identity provider, password, MFA, passkey, OAuth/OIDC, token, session, cookie, API authentication, certificate, workload identity, secret manager và audit. Người học biết xây dựng baseline, phân loại rủi ro, kiểm tra drift giữa môi trường, đánh giá thay đổi, tự động hóa kiểm thử và lập kế hoạch khắc phục. Mục tiêu là bảo đảm cấu hình đang chạy thực thi đúng chính sách xác thực, giảm cơ hội phishing, replay, session theft, privilege abuse và account takeover.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, this lesson equips learners to review configurations for identity providers, passwords, MFA, passkeys, OAuth/OIDC, tokens, sessions, cookies, API authentication, certificates, workload identities, secret managers, and auditing. Learners will know how to establish baselines, classify risks, detect environment drift, evaluate changes, automate testing, and build remediation plans. The goal is to ensure running configurations enforce authentication policies and reduce opportunities for phishing, replay, session theft, privilege abuse, and account takeover.
 
-## 1. Configuration review giải quyết vấn đề gì?
+## 1. What problems does a configuration review solve?
 
-Một hệ thống có thể sử dụng thuật toán mạnh nhưng vẫn dễ bị tấn công do cấu hình sai. Ví dụ:
+A system may use strong algorithms yet remain vulnerable due to misconfiguration. Examples:
 
-- OIDC client chấp nhận redirect URI wildcard hoặc open redirect.
-- Native app nhúng client secret vào binary và không dùng PKCE.
-- Refresh token sống quá lâu, không rotation hoặc không có reuse detection.
-- Cookie session thiếu Secure, HttpOnly hoặc SameSite phù hợp.
-- MFA không được yêu cầu cho thao tác nhạy cảm hoặc recovery flow yếu hơn login.
-- Passkey registration không yêu cầu user verification theo policy.
-- API chấp nhận token có audience hoặc issuer không đúng.
-- Certificate validation bỏ qua hostname, expiry hoặc chain validation.
-- Workload identity có thể xin token production từ môi trường staging.
-- Secret manager policy cấp quyền đọc toàn bộ namespace.
-- Audit log ghi raw token hoặc không có retention/integrity.
+- An OIDC client accepts wildcard redirect URIs or open redirects.
+- A native app embeds a client secret in its binary and omits PKCE.
+- Refresh tokens live too long, lack rotation, or lack reuse detection.
+- Session cookies lack `Secure`, `HttpOnly`, or appropriate `SameSite` flags.
+- MFA is not required for sensitive actions, or recovery flows are weaker than login.
+- Passkey registration does not enforce user verification per policy.
+- APIs accept tokens with the wrong audience or issuer.
+- Certificate validation skips hostname, expiry, or chain validation.
+- A workload identity can obtain production tokens from a staging environment.
+- Secret manager policies grant read access to an entire namespace.
+- Audit logs record raw tokens or lack retention/integrity.
 
-Configuration review tìm các sai lệch giữa **ý định bảo mật**, **cấu hình được phê duyệt** và **cấu hình thực tế**. Nó không chỉ là kiểm tra file YAML hay màn hình admin; cần xem cả runtime behavior, default của framework, quyền cloud/platform, reverse proxy và downstream resource server.
+Configuration review identifies discrepancies between **security intent**, **approved configuration**, and **actual configuration**. It is not just reading YAML files or admin screens; it requires inspecting runtime behavior, framework defaults, cloud/platform permissions, reverse proxies, and downstream resource servers.
 
-### 1.1. Các câu hỏi review
+### 1.1. Review Questions
 
-1. Thành phần nào đang xác thực user, client hoặc workload?
-2. Principal được xác minh bằng yếu tố nào và trust anchor nào?
-3. Redirect, issuer, audience, origin, RP ID và certificate identity có bị giới hạn chính xác không?
-4. Token/session có lifetime, rotation, revocation và binding phù hợp không?
-5. Quyền đọc secret, quản lý key và thay đổi policy có theo least privilege không?
-6. Dev, staging và production có tách biệt identity, key, endpoint và data không?
-7. Thay đổi cấu hình được ai phê duyệt, triển khai và kiểm tra?
-8. Có bằng chứng runtime chứng minh cấu hình hoạt động như mong muốn không?
-9. Ngoại lệ có owner, scope, expiry và kế hoạch loại bỏ không?
-10. Nếu cấu hình sai, blast radius và rollback path là gì?
+1. Which components authenticate users, clients, or workloads?
+2. Which factors and trust anchors verify each principal?
+3. Are redirects, issuers, audiences, origins, RP IDs, and certificate identities strictly constrained?
+4. Do tokens/sessions have appropriate lifetimes, rotation, revocation, and bindings?
+5. Do permissions for reading secrets, managing keys, and modifying policies follow least privilege?
+6. Do dev, staging, and production isolate identities, keys, endpoints, and data?
+7. Who approves, deploys, and tests configuration changes?
+8. Is there runtime evidence proving the configuration behaves as intended?
+9. Do exceptions have an owner, scope, expiry, and removal plan?
+10. If misconfigured, what are the blast radius and rollback path?
 
-## 2. Phạm vi và ranh giới của review
+## 2. Review Scope and Boundaries
 
-Review cần bắt đầu từ luồng xác thực end-to-end thay vì kiểm tra từng sản phẩm riêng lẻ.
+A review should start from end-to-end authentication flows rather than inspecting individual products in isolation.
 
 ~~~mermaid
 flowchart LR
@@ -56,468 +56,468 @@ flowchart LR
     R --> A
 ~~~
 
-### 2.1. Thành phần cần xem xét
+### 2.1. Components to Inspect
 
-| Thành phần | Cấu hình trọng yếu |
+| Component | Critical Configuration |
 | --- | --- |
-| Identity provider | Password policy, MFA, passkey, recovery, session, federation |
-| OAuth/OIDC client | Client type, redirect URI, PKCE, grant, scope, token policy |
-| Authorization server | Issuer, signing key, audience, token lifetime, refresh rotation |
-| Browser/web app | Cookie, CSRF, CORS, origin, CSP, referrer và cache policy |
-| Mobile app | External user-agent, callback URI, App Links/Universal Links, secure storage |
-| API gateway/resource server | Issuer/audience validation, scope, authorization, rate limit |
+| Identity provider | Password policy, MFA, passkeys, recovery, sessions, federation |
+| OAuth/OIDC client | Client type, redirect URIs, PKCE, grants, scopes, token policy |
+| Authorization server | Issuer, signing keys, audience, token lifetime, refresh rotation |
+| Browser/web app | Cookies, CSRF, CORS, origins, CSP, referrer, and cache policies |
+| Mobile app | External user-agent, callback URIs, App Links/Universal Links, secure storage |
+| API gateway/resource server | Issuer/audience validation, scopes, authorization, rate limits |
 | PKI/mTLS | Trust store, SAN, EKU, expiry, revocation, key protection |
-| Workload identity | Issuer, subject, audience, attestation, service account scope |
-| Secret manager/KMS | Authentication, policy, key boundary, rotation, audit |
-| Logging/SIEM | Event coverage, redaction, retention, integrity và alert |
-| Platform/network | TLS, proxy headers, DNS, egress, service mesh và environment isolation |
-| CI/CD/IaC | State source, approval, secret injection, drift và deployment identity |
+| Workload identity | Issuer, subject, audience, attestation, service account scopes |
+| Secret manager/KMS | Authentication, policies, key boundaries, rotation, audit |
+| Logging/SIEM | Event coverage, redaction, retention, integrity, and alerts |
+| Platform/network | TLS, proxy headers, DNS, egress, service mesh, and environment isolation |
+| CI/CD/IaC | State source, approvals, secret injection, drift, and deployment identity |
 
-### 2.2. Những gì configuration review không thay thế
+### 2.2. What Configuration Review Does Not Replace
 
-- Penetration test kiểm tra khả năng khai thác thực tế trong phạm vi được phép.
-- Code review kiểm tra logic và implementation.
-- Threat modeling xác định tài sản, attacker capability và trust boundary.
-- Compliance audit đánh giá yêu cầu theo chuẩn/pháp lý cụ thể.
-- Operational readiness review đánh giá khả năng vận hành, backup và incident response.
+- Penetration testing verifies actual exploitability within an authorized scope.
+- Code review inspects logic and implementation.
+- Threat modeling identifies assets, attacker capabilities, and trust boundaries.
+- Compliance audits assess requirements against specific standards/regulations.
+- Operational readiness reviews assess operability, backups, and incident response.
 
-Configuration review có thể phát hiện vấn đề cần các hoạt động trên xác minh. Không kết luận “an toàn” chỉ vì các checkbox cấu hình đều bật.
+A configuration review can uncover issues requiring those activities for verification. Never conclude “secure” simply because configuration checkboxes are enabled.
 
-## 3. Chuẩn bị: inventory, owner và nguồn cấu hình chuẩn
+## 3. Preparation: Inventory, Owners, and Authoritative Sources
 
-Trước khi kiểm tra, lập inventory để biết mình đang review cái gì.
+Before inspecting settings, build an inventory so you know what is under review.
 
-### 3.1. Configuration inventory
+### 3.1. Configuration Inventory
 
-Mỗi thành phần nên có:
+Each component should document:
 
-- Tên service, owner và technical contact.
-- Environment, tenant, region và deployment ID.
-- Component/version, framework và identity provider.
-- Principal/client/workload liên quan.
-- Endpoint, issuer, audience, redirect URI và trust domain.
-- Config source: IaC, Git, config service, admin console hoặc runtime secret.
-- Policy version, last change và approver.
-- Data classification và privilege level.
-- Dependency tới KMS, secret manager, PKI, gateway và logging.
+- Service name, owner, and technical contact.
+- Environment, tenant, region, and deployment ID.
+- Component/version, framework, and identity provider.
+- Associated principals/clients/workloads.
+- Endpoints, issuers, audiences, redirect URIs, and trust domains.
+- Config sources: IaC, Git, config service, admin console, or runtime secrets.
+- Policy version, last change, and approver.
+- Data classification and privilege level.
+- Dependencies on KMS, secret manager, PKI, gateway, and logging.
 
-### 3.2. Source of truth
+### 3.2. Source of Truth
 
-Chọn nguồn cấu hình được phê duyệt cho từng loại thiết lập:
+Establish the approved configuration source for each setting type:
 
-- Infrastructure as Code cho network, cloud resource và service policy.
-- Version-controlled configuration cho app và gateway.
-- Identity provider configuration export/API với quyền truy cập hạn chế.
-- Policy-as-code cho authorization và workload identity.
-- Secret manager cho secret value, version và access policy.
-- Certificate management/PKI cho issuance và trust configuration.
+- Infrastructure as Code for networks, cloud resources, and service policies.
+- Version-controlled configuration for apps and gateways.
+- Identity provider configuration exports/APIs with restricted access.
+- Policy-as-code for authorization and workload identity.
+- Secret manager for secret values, versions, and access policies.
+- Certificate management/PKI for issuance and trust configuration.
 
-Không coi một file trong Git là nguồn chuẩn nếu runtime cho phép admin console override. Ghi rõ precedence giữa environment variable, config file, remote config, database, feature flag và admin UI.
+Do not treat a file in Git as the source of truth if runtime allows admin console overrides. Document the precedence among environment variables, config files, remote configs, databases, feature flags, and admin UIs.
 
-### 3.3. Baseline theo môi trường
+### 3.3. Environment Baselines
 
-Dev, staging và production có thể dùng cùng pattern nhưng cần tách:
+Dev, staging, and production may share patterns but must isolate:
 
-- Client ID và redirect URI.
-- Issuer/tenant và signing key.
-- Certificate và trust bundle.
-- Workload identity subject/audience.
-- Secret path và KMS key.
-- Cookie domain và allowed origin.
-- API endpoint, scope và data boundary.
-- CI/CD deployment identity.
+- Client IDs and redirect URIs.
+- Issuers/tenants and signing keys.
+- Certificates and trust bundles.
+- Workload identity subjects/audiences.
+- Secret paths and KMS keys.
+- Cookie domains and allowed origins.
+- API endpoints, scopes, and data boundaries.
+- CI/CD deployment identities.
 
-Không cho staging token hoặc credential được chấp nhận tại production. Không dùng signing key production trong môi trường test chỉ để giảm công sức cấu hình.
+Do not allow staging tokens or credentials to be accepted in production. Never use production signing keys in test environments just to save configuration effort.
 
-## 4. Phân loại cấu hình theo mức độ rủi ro
+## 4. Classifying Configuration by Risk Level
 
-Không phải mọi setting có cùng tác động. Có thể phân loại:
+Not all settings carry the same impact. Classification can follow:
 
-| Mức | Ví dụ | Cách review |
+| Level | Examples | Review Approach |
 | --- | --- | --- |
-| Critical | Signing key, issuer trust, redirect URI, admin role, recovery override | Dual review, test bắt buộc, audit và rollback plan |
-| High | MFA policy, token lifetime, session revocation, certificate trust | Owner + security review, evidence runtime |
-| Medium | Rate limit, cookie lifetime, logging coverage, cache TTL | Review theo change và test định kỳ |
-| Low | Metadata/label, non-sensitive display setting | Owner review và config validation |
+| Critical | Signing keys, issuer trust, redirect URIs, admin roles, recovery overrides | Dual review, mandatory tests, audit, and rollback plan |
+| High | MFA policy, token lifetimes, session revocation, certificate trust | Owner + security review, runtime evidence |
+| Medium | Rate limits, cookie lifetimes, logging coverage, cache TTLs | Change-based review and periodic testing |
+| Low | Metadata/labels, non-sensitive display settings | Owner review and config validation |
 
-Rủi ro phụ thuộc context. Một cookie setting có thể là critical nếu nó bảo vệ admin session; một scope có thể là high nếu truy cập dữ liệu nhạy cảm. Ghi rationale và impact, không chỉ dựa tên field.
+Risk depends on context. A cookie setting can be critical if it protects an admin session; a scope can be high if it accesses sensitive data. Document rationale and impact rather than relying solely on field names.
 
-## 5. Review identity provider và account policy
+## 5. Reviewing Identity Provider and Account Policies
 
-### 5.1. Issuer và tenant boundary
+### 5.1. Issuer and Tenant Boundaries
 
-- Issuer URL phải chính xác và ổn định.
-- Client chỉ tin issuer đã đăng ký; không lấy issuer từ input tùy ý.
-- Tách tenant và environment; không dùng nhầm test tenant cho production.
-- Kiểm tra signing key/JWKS trust và key rotation.
-- Xác minh discovery metadata được lấy từ endpoint tin cậy.
-- Không chấp nhận issuer gần giống hoặc host do attacker kiểm soát.
+- Issuer URLs must be exact and stable.
+- Clients trust only registered issuers; do not accept arbitrary issuer inputs.
+- Separate tenants and environments; avoid accidentally using test tenants in production.
+- Check signing key/JWKS trust and key rotation.
+- Verify discovery metadata is fetched from trusted endpoints.
+- Reject lookalike issuers or attacker-controlled hosts.
 
-### 5.2. Account lifecycle
+### 5.2. Account Lifecycle
 
-- Kiểm tra provisioning/deprovisioning và đồng bộ group/role.
-- Tài khoản rời tổ chức phải disable và revoke session/credential theo SLA.
-- Account dormant cần policy riêng.
-- Shared account cần hạn chế, owner rõ và audit từng actor nếu còn tồn tại.
-- Privileged account phải tách khỏi account thường khi policy yêu cầu.
-- Role/group mapping phải allowlist claim và source tin cậy.
-- Không tự động cấp role từ email domain hoặc claim do client kiểm soát.
+- Inspect provisioning/deprovisioning and group/role synchronization.
+- Departing accounts must be disabled and have sessions/credentials revoked within SLA.
+- Dormant accounts require dedicated policies.
+- Shared accounts should be restricted, with clear owners and per-actor auditing if they remain.
+- Privileged accounts must be separated from standard accounts where policy requires.
+- Role/group mappings must allowlist claims and trusted sources.
+- Do not automatically grant roles based on email domains or client-controlled claims.
 
-### 5.3. Account lockout và anti-abuse
+### 5.3. Account Lockout and Anti-Abuse
 
-- Rate limit theo account, source, device và client.
-- Chống brute force, password spraying và credential stuffing.
-- Lockout không được tạo điều kiện DoS account bằng cách cố ý nhập sai.
-- Có progressive delay, risk-based challenge hoặc bot defense.
-- Thông báo lỗi không tiết lộ account có tồn tại hay không.
-- Support unlock phải có identity verification và audit.
+- Rate-limit by account, source, device, and client.
+- Defend against brute force, password spraying, and credential stuffing.
+- Lockouts must not allow account DoS via intentional failed logins.
+- Implement progressive delays, risk-based challenges, or bot defenses.
+- Error messages must not reveal whether an account exists.
+- Support unlocks must require identity verification and audit logging.
 
-## 6. Password và password reset configuration
+## 6. Password and Password Reset Configuration
 
-### 6.1. Password verifier
+### 6.1. Password Verifiers
 
-- Lưu password bằng password hashing function chuyên dụng như Argon2id, scrypt hoặc bcrypt với salt riêng.
-- Chọn cost parameter theo khả năng vận hành và threat model.
-- Không dùng SHA-256 đơn thuần hoặc encryption có thể giải ngược để lưu password.
-- Pepper nếu dùng phải được bảo vệ riêng trong KMS/secret manager.
-- Có quy trình nâng cost và rehash khi người dùng đăng nhập.
-- Không log password hoặc request body chứa password.
+- Store passwords using dedicated password hashing functions such as Argon2id, scrypt, or bcrypt with unique salts.
+- Select cost parameters based on operational capacity and threat model.
+- Do not use plain SHA-256 or reversible encryption to store passwords.
+- If a pepper is used, protect it separately in a KMS/secret manager.
+- Maintain a process to upgrade cost parameters and rehash upon user login.
+- Never log passwords or request bodies containing passwords.
 
-### 6.2. Password policy
+### 6.2. Password Policy
 
-- Độ dài tối thiểu và maximum length phải phù hợp; tránh cắt ngắn âm thầm.
-- Chặn password phổ biến, đã bị lộ và biến thể dễ đoán.
-- Cho phép password manager và paste.
-- Không ép thay password định kỳ nếu không có dấu hiệu compromise hoặc yêu cầu cụ thể.
-- Kiểm tra encoding, Unicode normalization và password comparison nhất quán.
-- Thông báo lỗi không tiết lộ account enumeration.
+- Minimum and maximum lengths must be appropriate; avoid silent truncation.
+- Block common, breached, and easily guessed passwords.
+- Allow password managers and pasting.
+- Do not force periodic password rotation without signs of compromise or specific requirements.
+- Verify consistent encoding, Unicode normalization, and password comparison.
+- Error messages must not leak account enumeration.
 
-### 6.3. Reset và recovery
+### 6.3. Reset and Recovery
 
-- Reset token có entropy cao, one-time và TTL ngắn.
-- Token được lưu dạng hash hoặc reference an toàn phía server.
-- Link reset dùng HTTPS, host allowlist và không nhận redirect tùy ý.
-- Reset thành công phải xử lý session/token theo policy.
-- Recovery contact change có notification và delay/step-up khi rủi ro cao.
-- Không dùng câu hỏi bảo mật yếu làm factor duy nhất.
-- Support-assisted reset phải có identity proofing và audit.
+- Reset tokens must have high entropy, single-use semantics, and short TTLs.
+- Tokens are stored server-side as hashes or secure references.
+- Reset links use HTTPS, host allowlists, and do not accept arbitrary redirects.
+- Successful resets must handle existing sessions/tokens per policy.
+- Recovery contact changes require notifications and delays/step-up for high risk.
+- Do not use weak security questions as the sole factor.
+- Support-assisted resets must enforce identity proofing and audit logging.
 
-### 6.4. Checklist password
+### 6.4. Password Checklist
 
-| Kiểm tra | Bằng chứng mong đợi |
+| Check | Expected Evidence |
 | --- | --- |
-| Password hashing | Algorithm/cost/salt policy được xác nhận |
-| Breached password screening | Service/rule và fail behavior được tài liệu hóa |
-| Rate limit | Test account/source burst và distributed pattern |
-| Enumeration resistance | Response body/status/timing không phân biệt account |
-| Reset token | TTL, one-time, secure storage và invalidation test |
-| Password change | Session/recovery policy và audit event |
-| Logging | Canary password không xuất hiện trong log/trace |
+| Password hashing | Algorithm/cost/salt policy confirmed |
+| Breached password screening | Service/rules and fail behavior documented |
+| Rate limits | Account/source burst and distributed pattern tests |
+| Enumeration resistance | Response body/status/timing do not distinguish accounts |
+| Reset tokens | TTL, one-time use, secure storage, and invalidation tests |
+| Password change | Session/recovery policy and audit events |
+| Logging | Canary passwords do not appear in logs/traces |
 
-## 7. MFA, passkey và authentication assurance
+## 7. MFA, Passkeys, and Authentication Assurance
 
-### 7.1. MFA policy
+### 7.1. MFA Policy
 
-- Xác định account/role/action nào bắt buộc MFA.
-- Privileged action cần step-up phù hợp với risk.
-- Không xem hai yếu tố cùng một thiết bị/nguồn là độc lập mặc định.
-- Có giới hạn số lần OTP/push challenge.
-- Chống push fatigue và yêu cầu user context rõ ràng.
-- Factor enrollment/removal yêu cầu xác thực hiện tại hoặc recovery mạnh.
-- Recovery code one-time, lưu an toàn và audit khi dùng.
-- Factor reset bởi support cần approval và identity proofing.
+- Define which accounts/roles/actions require MFA.
+- Privileged actions require risk-appropriate step-up.
+- Do not treat two factors on the same device/source as independent by default.
+- Enforce attempt limits on OTP/push challenges.
+- Prevent push fatigue and require clear user context.
+- Factor enrollment/removal requires current authentication or strong recovery.
+- Recovery codes are single-use, stored securely, and audited when used.
+- Support-initiated factor resets require approval and identity proofing.
 
-### 7.2. Passkey/WebAuthn
+### 7.2. Passkeys/WebAuthn
 
-- RP ID và allowed origin được cấu hình chính xác.
-- Challenge ngẫu nhiên, có expiry và gắn với transaction.
-- Server xác minh clientData origin, RP ID hash, challenge và signature.
-- User verification requirement phù hợp policy.
-- Credential ID được gắn đúng account và có lifecycle.
-- Attestation policy được chọn có chủ đích; không yêu cầu attestation không cần thiết.
-- Backup/sync eligibility được xử lý theo threat model.
-- Credential removal, rename và recovery được audit.
+- RP ID and allowed origins are configured accurately.
+- Challenges are random, time-limited, and bound to transactions.
+- Server validates `clientData` origin, RP ID hash, challenge, and signature.
+- User verification requirements match policy.
+- Credential IDs are bound to the right account with lifecycle tracking.
+- Attestation policy is chosen intentionally; avoid unnecessary attestation requirements.
+- Backup/sync eligibility is handled per threat model.
+- Credential removal, renaming, and recovery are audited.
 
-Không suy ra passkey an toàn chỉ vì UI hiển thị “biometric”. Cần xác minh WebAuthn protocol và cấu hình RP/origin ở server.
+Do not assume passkeys are secure merely because the UI displays “biometric.” Verify the WebAuthn protocol and RP/origin settings on the server.
 
-### 7.3. Authentication assurance
+### 7.3. Authentication Assurance
 
-Định nghĩa assurance theo hành động và rủi ro:
+Define assurance by action and risk:
 
-- Login thông thường có thể chấp nhận session hiện tại nếu còn hợp lệ.
-- Đổi recovery contact cần reauthentication.
-- Thêm factor hoặc passkey cần xác thực mạnh và thông báo.
-- Export dữ liệu nhạy cảm hoặc thay đổi payment có thể yêu cầu step-up.
-- Privileged configuration change có thể cần phishing-resistant factor và dual approval.
+- Normal login may accept a current session if still valid.
+- Changing recovery contacts requires reauthentication.
+- Adding a factor or passkey requires strong authentication and notification.
+- Exporting sensitive data or modifying payments may require step-up.
+- Privileged configuration changes may require phishing-resistant factors and dual approval.
 
-Assurance phải dựa vào phương thức và ngữ cảnh đã xác minh, không chỉ một claim tự khai từ client.
+Assurance must rely on verified methods and context, not a self-asserted claim from the client.
 
-## 8. OAuth 2.0 và OpenID Connect configuration
+## 8. OAuth 2.0 and OpenID Connect Configuration
 
-### 8.1. Client type và grant
+### 8.1. Client Types and Grants
 
-- Native app và browser-based public client dùng Authorization Code + PKCE.
-- Confidential client giữ secret/key ở server-side secure storage.
-- Không dùng implicit flow cho ứng dụng mới.
-- Không dùng Resource Owner Password Credentials grant cho thiết kế mới.
-- Chỉ bật grant cần thiết cho client.
-- Client credentials chỉ dùng cho machine-to-machine với workload identity/credential phù hợp.
-- Dùng sender-constrained token khi risk và platform hỗ trợ.
+- Native apps and browser-based public clients use Authorization Code + PKCE.
+- Confidential clients keep secrets/keys in server-side secure storage.
+- Do not use the implicit flow for new applications.
+- Do not use the Resource Owner Password Credentials grant for new designs.
+- Enable only the grants required by the client.
+- Client credentials are used only for machine-to-machine flows with appropriate workload identities/credentials.
+- Use sender-constrained tokens where risk and platforms support them.
 
-### 8.2. Redirect URI
+### 8.2. Redirect URIs
 
-- Exact-match redirect URI theo client registration.
-- Không dùng wildcard host/path rộng.
-- Không cho redirect tới domain do user/client tùy ý chỉ định.
-- Kiểm tra scheme, host, port, path và query theo profile.
-- Native app ưu tiên claimed HTTPS App Links/Universal Links khi phù hợp; custom scheme phải được PKCE bảo vệ.
-- Không dùng open redirect làm callback.
-- Tách redirect URI dev/staging/prod.
+- Exact-match redirect URIs per client registration.
+- Do not use broad host/path wildcards.
+- Do not allow redirects to arbitrary user/client-specified domains.
+- Validate scheme, host, port, path, and query per profile.
+- Native apps should prefer claimed HTTPS App Links/Universal Links where appropriate; custom schemes must be protected by PKCE.
+- Do not use open redirects as callbacks.
+- Separate dev/staging/prod redirect URIs.
 
-### 8.3. PKCE, state và nonce
+### 8.3. PKCE, State, and Nonce
 
-- Bắt buộc PKCE S256 cho native/public clients.
-- State ngẫu nhiên, gắn transaction, one-time và expiry.
-- OIDC nonce được tạo và xác minh trong ID token.
-- Không dùng lại state/nonce giữa các transaction.
-- Callback phải được ràng buộc với đúng client, issuer và transaction.
-- Xử lý error callback có state và không render error text như HTML tin cậy.
+- Require PKCE `S256` for native/public clients.
+- `state` is random, transaction-bound, single-use, and time-limited.
+- OIDC `nonce` is generated and verified in the ID token.
+- Do not reuse `state`/`nonce` across transactions.
+- Callbacks must be bound to the right client, issuer, and transaction.
+- Handle error callbacks with `state` and do not render error text as trusted HTML.
 
-### 8.4. Issuer, audience và token claims
+### 8.4. Issuer, Audience, and Token Claims
 
-- API chỉ chấp nhận issuer đã cấu hình.
-- Audience phải đúng resource server.
-- Kiểm tra signature, allowed algorithm, key ID, expiry và not-before.
-- Validate authorized party/client khi profile yêu cầu.
-- Kiểm tra scope/role/tenant mapping server-side.
-- Không tin token từ issuer khác chỉ vì chữ ký hợp lệ.
-- Không chấp nhận alg=none hoặc algorithm downgrade.
-- Không lấy key URL tùy ý từ token header.
+- APIs accept only configured issuers.
+- Audience must match the resource server.
+- Validate signature, allowed algorithms, key ID, expiry, and not-before.
+- Validate authorized party/client when required by the profile.
+- Perform scope/role/tenant mapping server-side.
+- Do not trust tokens from other issuers merely because the signature is valid.
+- Do not accept `alg=none` or algorithm downgrades.
+- Do not fetch arbitrary key URLs from token headers.
 
-### 8.5. Scope và consent
+### 8.5. Scope and Consent
 
-- Scope tối thiểu theo use case.
-- Tách read/write/admin scope.
-- Consent và delegated grant có owner, client và thời hạn/review.
-- Không tự động cấp quyền rộng từ default scope.
-- Review offline_access/refresh token scope.
-- Revoke grant khi client không còn cần hoặc bị compromise.
+- Minimal scopes per use case.
+- Separate read/write/admin scopes.
+- Consents and delegated grants have owners, clients, and expiry/reviews.
+- Do not automatically grant broad permissions via default scopes.
+- Review `offline_access`/refresh token scopes.
+- Revoke grants when a client no longer needs them or is compromised.
 
-## 9. Token lifetime, refresh rotation và revocation
+## 9. Token Lifetime, Refresh Rotation, and Revocation
 
-### 9.1. Access token
+### 9.1. Access Tokens
 
-- Lifetime theo sensitivity và khả năng revocation.
-- Audience cụ thể; không dùng một token cho nhiều resource không liên quan.
-- Scope tối thiểu.
-- Signing key và JWKS rotation có overlap hợp lý.
-- Resource server validate issuer/audience/signature/expiry.
-- Không log raw JWT hoặc opaque token.
+- Lifetimes aligned with sensitivity and revocation capability.
+- Specific audiences; do not share one token across unrelated resources.
+- Minimal scopes.
+- Signing keys and JWKS rotation have reasonable overlap.
+- Resource servers validate issuer/audience/signature/expiry.
+- Do not log raw JWTs or opaque tokens.
 
-### 9.2. Refresh token
+### 9.2. Refresh Tokens
 
-- Lưu ở client/server theo secure storage phù hợp.
-- Rotation và reuse detection nếu authorization server hỗ trợ.
-- Token family có reference để revoke và audit.
-- TTL, absolute lifetime và inactivity timeout được xác định.
-- Logout/password reset/credential compromise có policy revoke rõ.
-- Xử lý concurrency/retry để không gắn nhầm reuse hợp lệ với theft.
+- Stored on client/server in appropriate secure storage.
+- Rotation and reuse detection enabled if supported by the authorization server.
+- Token families have references for revocation and auditing.
+- TTL, absolute lifetime, and inactivity timeout are defined.
+- Logout/password reset/credential compromise have clear revocation policies.
+- Handle concurrency/retries so legitimate concurrent use is not misclassified as theft.
 
-### 9.3. Revocation propagation
+### 9.3. Revocation Propagation
 
-Review toàn bộ đường đi:
+Review the entire path:
 
-1. Identity provider đánh dấu principal/session/token family bị revoke.
-2. Authorization server ngừng refresh hoặc exchange.
-3. Introspection/cache cập nhật.
-4. Gateway/resource server nhận deny hoặc kiểm tra state.
-5. Downstream session/token được invalidate.
-6. Mobile/web client xóa local credential.
+1. Identity provider marks the principal/session/token family revoked.
+2. Authorization server stops refreshing or exchanging.
+3. Introspection/caches update.
+4. Gateway/resource servers receive denies or check state.
+5. Downstream sessions/tokens are invalidated.
+6. Mobile/web clients clear local credentials.
 
-Nếu JWT được xác minh offline, revoke tại IdP có thể không làm token mất hiệu lực ngay. Cần lifetime ngắn, denylist, introspection, subject version hoặc gateway policy theo risk. Ghi SLA propagation và test thực tế.
+If JWTs are verified offline, revoking at the IdP may not immediately invalidate tokens. Use short lifetimes, denylists, introspection, subject versions, or gateway policies based on risk. Document propagation SLAs and test in practice.
 
-## 10. Session và browser cookie configuration
+## 10. Session and Browser Cookie Configuration
 
-### 10.1. Session lifecycle
+### 10.1. Session Lifecycle
 
-- Session ID đủ entropy và rotate sau login/step-up/privilege change.
-- Idle timeout và absolute timeout theo sensitivity.
-- Revoke server-side khi logout, recovery hoặc compromise.
-- Giới hạn concurrent session theo policy.
-- Device binding nếu có threat model và UX phù hợp.
-- Không đặt session ID trong URL.
-- Không dùng session fixation-prone flow.
-- Reauthentication trước action nhạy cảm.
+- Session IDs have sufficient entropy and rotate after login/step-up/privilege changes.
+- Idle timeouts and absolute timeouts match sensitivity.
+- Server-side revocation on logout, recovery, or compromise.
+- Limit concurrent sessions per policy.
+- Device binding where threat model and UX align.
+- Do not place session IDs in URLs.
+- Avoid session fixation-prone flows.
+- Reauthenticate before sensitive actions.
 
-### 10.2. Cookie flags
+### 10.2. Cookie Flags
 
-Với cookie chứa session:
+For session cookies:
 
-- `Secure`: chỉ gửi qua HTTPS.
-- `HttpOnly`: JavaScript không đọc được cookie.
-- `SameSite`: chọn Lax/Strict/None theo luồng; None yêu cầu Secure.
-- `Path` và `Domain`: scope hẹp nhất có thể.
-- Prefix `__Host-` nếu phù hợp: Secure, Path=/ và không có Domain.
-- Max-Age/Expires: phù hợp session lifecycle.
+- `Secure`: sent only over HTTPS.
+- `HttpOnly`: inaccessible to JavaScript.
+- `SameSite`: select `Lax`/`Strict`/`None` per flow; `None` requires `Secure`.
+- `Path` and `Domain`: narrowest possible scope.
+- `__Host-` prefix where appropriate: `Secure`, `Path=/`, and no `Domain`.
+- `Max-Age`/`Expires`: aligned with session lifecycle.
 
-Cookie flags không thay CSRF protection hoặc XSS prevention. Review callback/cross-site POST và embedded flow để chọn SameSite đúng.
+Cookie flags do not replace CSRF protection or XSS prevention. Review callbacks/cross-site POSTs and embedded flows to select the right `SameSite` setting.
 
-### 10.3. CSRF, CORS và origin
+### 10.3. CSRF, CORS, and Origin
 
-- CSRF token hoặc cơ chế chống CSRF phù hợp cho cookie-authenticated state change.
-- CORS allowlist origin chính xác; không reflect arbitrary Origin.
-- Không kết hợp wildcard origin với credentials.
-- Kiểm tra `Origin`/`Referer` theo policy khi phù hợp.
-- Không coi CORS là authorization; server vẫn kiểm tra user và resource.
-- CSP, frame policy và referrer policy hỗ trợ giảm bề mặt tấn công.
+- CSRF tokens or suitable anti-CSRF mechanisms for cookie-authenticated state changes.
+- Exact CORS origin allowlists; do not reflect arbitrary `Origin` headers.
+- Do not combine wildcard origins with credentials.
+- Check `Origin`/`Referer` per policy where appropriate.
+- Do not treat CORS as authorization; servers still check user and resource permissions.
+- CSP, frame policies, and referrer policies help reduce the attack surface.
 
-## 11. API authentication và authorization configuration
+## 11. API Authentication and Authorization Configuration
 
-- Chọn auth mechanism theo client: OAuth access token, mTLS, signed request hoặc workload identity.
-- Validate issuer, audience, expiry, signature và key rotation.
-- Enforce scope/role/tenant/object authorization ở resource server.
-- Không tin client-supplied user ID, role hoặc tenant header.
-- Rate limit login, token endpoint và API nhạy cảm.
-- Phân biệt `401` authentication failure với `403` authorization denial theo semantics.
-- Không để health/debug endpoint tiết lộ token/config.
-- Dùng request signing hoặc sender-constrained token khi cần chống replay.
-- Idempotency key và replay window phải được định nghĩa cho operation có side effect.
-- Không ghi `Authorization` header hoặc raw credential trong access log.
+- Choose auth mechanisms per client: OAuth access tokens, mTLS, signed requests, or workload identities.
+- Validate issuer, audience, expiry, signature, and key rotation.
+- Enforce scope/role/tenant/object authorization at the resource server.
+- Do not trust client-supplied user ID, role, or tenant headers.
+- Rate-limit login, token endpoints, and sensitive APIs.
+- Distinguish `401` authentication failure from `403` authorization denial per semantics.
+- Prevent health/debug endpoints from exposing tokens/config.
+- Use request signing or sender-constrained tokens when replay protection is required.
+- Idempotency keys and replay windows must be defined for operations with side effects.
+- Do not record `Authorization` headers or raw credentials in access logs.
 
-### 11.1. Multi-tenant boundary
+### 11.1. Multi-Tenant Boundaries
 
-Tenant phải được lấy từ claim/identity đã xác minh và đối chiếu với resource ownership. Không cho client tự gửi tenant ID rồi dùng trực tiếp làm authorization context. Review cache key, database row-level policy và background job để tránh cross-tenant mix-up.
+Tenants must be derived from verified claims/identities and cross-checked against resource ownership. Do not let clients supply a tenant ID and use it directly as authorization context. Review cache keys, database row-level policies, and background jobs to prevent cross-tenant mix-ups.
 
-## 12. Certificate, mTLS và key management
+## 12. Certificates, mTLS, and Key Management
 
-### 12.1. Certificate validation
+### 12.1. Certificate Validation
 
-- Validate chain tới trust anchor đã cấu hình.
-- Kiểm tra validity period và clock.
-- Kiểm tra SAN/hostname hoặc URI identity đúng service.
-- Kiểm tra EKU/key usage phù hợp.
-- Có policy revocation/OCSP/CRL hoặc short-lived certificate.
-- Không bỏ qua validation khi gặp self-signed hoặc lỗi chain.
-- Trust store chỉ chứa CA cần thiết; review CA addition/removal.
+- Validate chains to configured trust anchors.
+- Check validity periods and clocks.
+- Verify SAN/hostname or URI identity matches the expected service.
+- Check appropriate EKU/key usage.
+- Maintain revocation/OCSP/CRL policies or short-lived certificates.
+- Do not bypass validation upon encountering self-signed certs or chain errors.
+- Trust stores contain only necessary CAs; review CA additions/removals.
 
 ### 12.2. mTLS
 
-- Client certificate được map tới workload identity cụ thể.
-- Không dùng subject DN chung cho nhiều workload nếu cần accountability.
-- Gateway truyền identity downstream qua channel tin cậy; không tin header client tự gửi.
-- Certificate rotation có overlap và kiểm tra consumer.
-- Revocation propagation tới service mesh/gateway được đo và test.
+- Client certificates map to specific workload identities.
+- Do not share a common subject DN across multiple workloads if accountability is needed.
+- Gateways pass identity downstream over trusted channels; do not trust client-sent headers.
+- Certificate rotation includes overlap and consumer verification.
+- Revocation propagation to service mesh/gateways is measured and tested.
 
-### 12.3. Private key
+### 12.3. Private Keys
 
-- Ưu tiên KMS/HSM hoặc hardware-backed storage.
-- Không nhúng private key trong image, source hoặc log.
-- Tách quyền key admin, signer và auditor.
-- Rotation, backup và recovery có approval.
-- Audit sign/decrypt operation và key policy change.
+- Prefer KMS/HSM or hardware-backed storage.
+- Do not embed private keys in images, source code, or logs.
+- Separate permissions for key admins, signers, and auditors.
+- Rotation, backup, and recovery require approval.
+- Audit sign/decrypt operations and key policy changes.
 
-## 13. Workload identity và service authentication
+## 13. Workload Identity and Service Authentication
 
-- Tách identity theo service, namespace, environment và workload.
-- Audience/subject/issuer trong federation trust policy phải exact.
-- Token có TTL ngắn và scope tối thiểu.
-- Không dùng service account mặc định nếu không cần.
-- Kubernetes projected token có audience/expiry phù hợp.
-- RBAC tính cả quyền tạo pod, exec, sửa service account và đọc secret.
-- CI/CD federation giới hạn repository, branch, workflow và environment.
-- mTLS/SPIFFE identity được map đúng trust domain.
-- Workload termination phải revoke credential/lease theo SLA.
-- Không dùng shared static secret làm bootstrap dài hạn nếu có thể dùng platform identity.
+- Isolate identities by service, namespace, environment, and workload.
+- Audience/subject/issuer in federation trust policies must be exact.
+- Tokens have short TTLs and minimal scopes.
+- Avoid using default service accounts unnecessarily.
+- Kubernetes projected tokens have appropriate audiences/expiry.
+- RBAC accounts for permissions to create pods, exec, modify service accounts, and read secrets.
+- CI/CD federation restricts repository, branch, workflow, and environment.
+- mTLS/SPIFFE identities map to the proper trust domain.
+- Workload termination revokes credentials/leases within SLA.
+- Avoid shared static secrets as long-term bootstraps when platform identity is available.
 
-## 14. Secret manager và credential storage
+## 14. Secret Manager and Credential Storage
 
-- Workload xác thực trước khi đọc secret.
-- Policy ràng buộc principal, path, action, version và environment.
-- Không cấp wildcard rộng.
-- Envelope encryption dùng DEK/KEK và KMS/HSM phù hợp.
-- Secret value không nằm trong source, image, build artifact hoặc command line.
-- Runtime injection và cache có TTL/version.
-- Rotation có overlap, consumer adoption và revoke cũ.
-- Dynamic credential có lease/revocation nếu upstream hỗ trợ.
-- Audit read/write/rotate/revoke nhưng không log plaintext.
-- Backup và key recovery được kiểm thử.
+- Workloads authenticate before reading secrets.
+- Policies bind principal, path, action, version, and environment.
+- Avoid broad wildcards.
+- Envelope encryption uses DEKs/KEKs and appropriate KMS/HSMs.
+- Secret values are absent from source, images, build artifacts, and command lines.
+- Runtime injection and caches have TTLs/versions.
+- Rotation covers overlap, consumer adoption, and old secret revocation.
+- Dynamic credentials have leases/revocation if supported upstream.
+- Audit read/write/rotate/revoke without logging plaintext.
+- Backups and key recovery are tested.
 
-## 15. Logging, monitoring và audit configuration
+## 15. Logging, Monitoring, and Audit Configuration
 
-- Event schema có actor, subject, action, resource, outcome và time.
-- Ghi authentication, factor, token, session, recovery, key và policy lifecycle.
-- Producer được xác thực; client không tự khai actor.
-- Không log password, OTP, recovery code, token, cookie hoặc private key.
-- Có event_time và observed_time, request/trace/session reference.
-- Audit store append-only/tamper-evident theo risk.
-- Tách quyền producer, storage admin, key admin, retention admin và auditor.
-- Có alert cho policy change, admin action, factor reset, token reuse và secret read anomaly.
-- Kiểm tra event loss, ingestion lag và schema drift.
-- Retention, privacy và export access được định nghĩa.
+- Event schemas include actor, subject, action, resource, outcome, and timestamp.
+- Record authentication, factor, token, session, recovery, key, and policy lifecycles.
+- Producers are authenticated; clients cannot self-assert actors.
+- Do not log passwords, OTPs, recovery codes, tokens, cookies, or private keys.
+- Include `event_time` and `observed_time`, plus request/trace/session references.
+- Audit stores are append-only/tamper-evident per risk.
+- Separate roles for producers, storage admins, key admins, retention admins, and auditors.
+- Alert on policy changes, admin actions, factor resets, token reuse, and anomalous secret reads.
+- Monitor event loss, ingestion lag, and schema drift.
+- Retention, privacy, and export access are defined.
 
-## 16. TLS, proxy và network boundary
+## 16. TLS, Proxies, and Network Boundaries
 
-- TLS version/cipher policy theo baseline hiện hành của tổ chức.
-- Certificate hostname validation được bật ở client.
-- Không tắt TLS verification trong production.
-- Reverse proxy chỉ tin forwarded headers từ proxy được cấu hình.
-- Redirect/issuer host không bị ảnh hưởng bởi Host header không tin cậy.
-- Admin endpoint giới hạn network và identity.
-- Egress của IdP, token service và secret manager được kiểm soát.
-- DNS và service discovery không cho attacker redirect trust endpoint.
-- Service-to-service channel dùng mTLS/workload identity khi phù hợp.
-- Network segmentation không thay authentication/authorization.
+- TLS version/cipher policies align with current organizational baselines.
+- Certificate hostname validation is enabled on clients.
+- Never disable TLS verification in production.
+- Reverse proxies trust forwarded headers only from configured proxies.
+- Redirect/issuer hosts cannot be influenced by untrusted `Host` headers.
+- Admin endpoints restrict network and identity access.
+- Egress from IdPs, token services, and secret managers is controlled.
+- DNS and service discovery prevent attackers from redirecting trust endpoints.
+- Service-to-service channels use mTLS/workload identity where appropriate.
+- Network segmentation does not replace authentication/authorization.
 
-## 17. Configuration as Code và change management
+## 17. Configuration as Code and Change Management
 
-### 17.1. Review thay đổi
+### 17.1. Change Review
 
-Mỗi thay đổi security-sensitive nên có:
+Every security-sensitive change should have:
 
-- Owner và mục đích.
+- Owner and purpose.
 - Threat/risk rationale.
-- Config diff và policy version.
-- Environment và blast radius.
-- Peer/security approval theo mức rủi ro.
-- Automated test và runtime validation.
-- Rollback plan và rollback trigger.
-- Deployment identity và audit event.
+- Config diff and policy version.
+- Environment and blast radius.
+- Peer/security approval commensurate with risk.
+- Automated tests and runtime validation.
+- Rollback plan and rollback triggers.
+- Deployment identity and audit event.
 
-Không triển khai thay đổi redirect URI, issuer trust, signing key, MFA policy hoặc admin role qua thao tác console không có audit/change record.
+Do not deploy changes to redirect URIs, issuer trust, signing keys, MFA policies, or admin roles via un-audited console actions without a change record.
 
-### 17.2. IaC và policy-as-code
+### 17.2. IaC and Policy-as-Code
 
-Lưu cấu hình không nhạy cảm trong version control, review diff và kiểm tra bằng linter/policy engine. Secret value nằm trong secret manager. Pipeline cần identity riêng và quyền theo environment; không để pull request từ fork đọc production secret.
+Store non-sensitive configurations in version control, review diffs, and validate with linters/policy engines. Secret values stay in the secret manager. Pipelines need dedicated identities and per-environment permissions; never let pull requests from forks read production secrets.
 
-### 17.3. Drift detection
+### 17.3. Drift Detection
 
-Drift là khác biệt giữa cấu hình được phê duyệt và cấu hình thực tế. Phát hiện drift bằng:
+Drift is the divergence between approved and actual configuration. Detect drift via:
 
-- Periodic export/snapshot từ runtime.
-- So sánh với desired state.
-- Audit event cho admin/config change.
-- Cloud configuration monitor.
-- Policy evaluation trong CI/CD.
-- Reconciliation sau deployment.
+- Periodic runtime exports/snapshots.
+- Comparisons against desired state.
+- Audit events for admin/config changes.
+- Cloud configuration monitors.
+- Policy evaluation in CI/CD.
+- Post-deployment reconciliation.
 
-Không tự động ghi đè mọi drift. Có thể là emergency change hợp lệ hoặc một dấu hiệu compromise. Triage, bảo toàn evidence, xác định owner và phê duyệt trước khi sửa.
+Do not automatically overwrite all drift. It may represent a valid emergency change or an indicator of compromise. Triage, preserve evidence, identify the owner, and obtain approval before remediating.
 
-### 17.4. Ngoại lệ
+### 17.4. Exceptions
 
-Mỗi exception cần:
+Each exception requires:
 
-- Lý do và rủi ro được chấp nhận.
-- Principal/component/environment cụ thể.
-- Compensating control.
-- Owner và approver.
+- Rationale and accepted risk.
+- Specific principal/component/environment.
+- Compensating controls.
+- Owner and approver.
 - Expiry/review date.
-- Cách đo và kế hoạch loại bỏ.
+- Measurement criteria and removal plan.
 
-Không dùng exception vô thời hạn để che một cấu hình không đạt baseline.
+Do not use indefinite exceptions to mask non-compliant configurations.
 
-## 18. Ví dụ cấu hình và kiểm tra tự động
+## 18. Configuration Examples and Automated Checks
 
-Ví dụ YAML minh họa policy mong muốn cho một OAuth client public. Đây là cấu trúc khái niệm, không phải schema của một IdP cụ thể:
+The YAML example below illustrates desired policy for a public OAuth client. This is a conceptual structure, not a specific IdP schema:
 
 ~~~yaml
 client:
@@ -541,9 +541,9 @@ client:
     embedded: false
 ~~~
 
-Không đặt secret thật hoặc token vào file cấu hình. Giá trị như lifetime phải được xác định theo risk, platform capability và policy thực tế; ví dụ không áp một thời lượng chung cho mọi hệ thống.
+Never put real secrets or tokens into config files. Values such as lifetimes must be determined by risk, platform capabilities, and actual policy; for instance, do not apply a single duration across all systems.
 
-### 18.1. Java: validate configuration lúc khởi động
+### 18.1. Java: Validating Configuration at Startup
 
 ~~~java
 public record OAuthClientSettings(
@@ -599,9 +599,9 @@ public final class OAuthSettingsValidator {
 }
 ~~~
 
-Đây là ví dụ minh họa. Production cần validate allowlist chính xác, scheme theo loại client, host/path/port, duplicate URI, query policy và issuer metadata; không chỉ kiểm tra URI có HTTPS. Với native custom scheme, áp dụng profile riêng và PKCE. Dùng thư viện URI chuẩn, không so sánh URL bằng substring.
+This is an illustrative example. Production needs exact allowlist validation, client-type-appropriate schemes, host/path/port checks, duplicate URI detection, query policies, and issuer metadata checks—not just checking whether a URI uses HTTPS. For native custom schemes, apply dedicated profiles and PKCE. Use standard URI libraries rather than substring matching.
 
-### 18.2. Policy test minh họa
+### 18.2. Illustrative Policy Tests
 
 ~~~java
 @Test
@@ -633,147 +633,147 @@ void publicClientWithoutPkceIsRejected() {
 }
 ~~~
 
-Đoạn test giả định helper/builder để minh họa; điều quan trọng là kiểm thử cả cấu hình hợp lệ và cấu hình phải bị từ chối. Nên bổ sung test cho wildcard redirect, wrong issuer, wrong audience, missing cookie flags, insecure TLS, broad secret policy và missing audit.
+These tests assume helper/builder methods for illustration; the key principle is testing both valid configurations and configurations that must be rejected. Add tests for wildcard redirects, wrong issuers, wrong audiences, missing cookie flags, insecure TLS, overly broad secret policies, and missing audits.
 
-## 19. Quy trình configuration review
+## 19. Configuration Review Process
 
-Một vòng review có thể thực hiện theo các bước:
+A review cycle can follow these steps:
 
-1. **Scope:** xác định service, environment, data, identity và owner.
-2. **Collect:** lấy desired config, effective runtime config, version và audit history.
-3. **Threat model:** xác định credential, trust boundary, attacker path và blast radius.
-4. **Baseline:** áp tiêu chuẩn nội bộ và profile theo loại client/service.
-5. **Inspect:** kiểm tra cấu hình, quyền, key, token, session, network và logging.
-6. **Test:** xác minh runtime behavior bằng test an toàn, negative test và policy simulation.
-7. **Rate:** phân loại finding theo severity, exploitability và impact.
-8. **Remediate:** gán owner, deadline, change plan và rollback.
-9. **Verify:** kiểm tra effective config sau deploy và bằng chứng runtime.
-10. **Record:** lưu report, exception, approval và next review date.
+1. **Scope:** identify services, environments, data, identities, and owners.
+2. **Collect:** gather desired configs, effective runtime configs, versions, and audit history.
+3. **Threat model:** identify credentials, trust boundaries, attack paths, and blast radius.
+4. **Baseline:** apply internal standards and client/service-specific profiles.
+5. **Inspect:** check configs, permissions, keys, tokens, sessions, network, and logging.
+6. **Test:** verify runtime behavior with safe tests, negative tests, and policy simulations.
+7. **Rate:** classify findings by severity, exploitability, and impact.
+8. **Remediate:** assign owners, deadlines, change plans, and rollback procedures.
+9. **Verify:** validate effective config post-deploy and runtime evidence.
+10. **Record:** archive reports, exceptions, approvals, and next review dates.
 
-### 19.1. Evidence cần lưu
+### 19.1. Evidence to Retain
 
-- Config snapshot và version/hash.
-- Environment, service, owner và deployment ID.
-- Policy evaluation output.
-- Test result, request ID và sanitized response.
-- Admin/audit event của thay đổi.
-- Finding, severity, risk rationale và exception.
-- Remediation owner, due date và verification evidence.
+- Config snapshots and version/hashes.
+- Environment, service, owner, and deployment ID.
+- Policy evaluation outputs.
+- Test results, request IDs, and sanitized responses.
+- Admin/audit events for changes.
+- Findings, severity, risk rationale, and exceptions.
+- Remediation owners, due dates, and verification evidence.
 
-Không lưu secret value trong report. Redact endpoint parameter, credential, private key và PII trước khi export.
+Do not store secret values in reports. Redact endpoint parameters, credentials, private keys, and PII prior to export.
 
-## 20. Findings, severity và remediation
+## 20. Findings, Severity, and Remediation
 
-| Severity | Ví dụ | Kỳ vọng xử lý |
+| Severity | Examples | Resolution Expectation |
 | --- | --- | --- |
-| Critical | Production issuer trust sai, redirect tới domain attacker, signing key lộ, cross-environment token accepted | Contain ngay, change khẩn cấp và xác minh toàn bộ downstream |
-| High | MFA bypass cho privileged action, refresh token không rotation, secret policy quá rộng | Ưu tiên sửa, có owner/deadline và compensating control |
-| Medium | Cookie scope rộng, audit thiếu một số lifecycle event, token lifetime dài hơn policy | Kế hoạch sửa theo risk và kiểm thử |
-| Low | Metadata/label chưa chuẩn, warning không ảnh hưởng trust boundary | Đưa vào backlog có owner |
+| Critical | Wrong production issuer trust, redirect to attacker domain, leaked signing key, cross-environment token accepted | Immediate containment, emergency change, and verification of all downstream components |
+| High | MFA bypass on privileged actions, unrotated refresh tokens, overly broad secret policies | Prioritize fix, assign owner/deadline, and apply compensating controls |
+| Medium | Broad cookie scope, audit missing some lifecycle events, token lifetime longer than policy | Schedule fix based on risk and test |
+| Low | Non-standard metadata/labels, warnings not affecting trust boundaries | Add to backlog with an owner |
 
-Mỗi finding cần:
+Each finding needs:
 
-- Mô tả cấu hình hiện tại và expected state.
-- Asset/principal/environment bị ảnh hưởng.
-- Attack path cụ thể.
-- Impact và likelihood.
-- Evidence/reference, không chứa secret.
-- Remediation và rollback.
+- Description of current configuration and expected state.
+- Affected assets/principals/environments.
+- Specific attack path.
+- Impact and likelihood.
+- Evidence/references without secrets.
+- Remediation and rollback.
 - Owner, due date, approver.
-- Retest criteria và trạng thái.
+- Retest criteria and status.
 
-Không đánh giá severity chỉ bằng tên setting. Một redirect URI sai trên client production có thể Critical; cùng lỗi trên sandbox cô lập có thể thấp hơn nếu không có trust hoặc data path tới production.
+Do not rate severity solely by setting name. A misconfigured redirect URI on a production client may be Critical; the same error in an isolated sandbox might be lower if there is no trust or data path to production.
 
-## 21. Những lỗi review thường gặp
+## 21. Common Review Mistakes
 
-| Lỗi | Hậu quả | Cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Chỉ review file Git | Bỏ sót runtime override/admin console | So sánh desired và effective config |
-| Dùng một baseline cho mọi client | Native, web và service có threat model khác nhau | Profile theo client/principal type |
-| Chỉ kiểm tra setting bật/tắt | Không xác minh behavior | Negative test và runtime evidence |
-| Bỏ qua default framework | Default có thể yếu hoặc thay đổi theo version | Pin version và kiểm tra effective default |
-| Không tách environment | Staging credential/token đi vào production | Issuer/client/key/secret riêng |
-| Wildcard redirect/origin | Mở đường token/code leakage | Exact allowlist và test |
-| Token lifetime quá dài | Tăng cửa sổ lạm dụng sau theft | Lifetime theo risk và revocation capability |
-| Reset password được coi là revoke session | Session/token cũ tiếp tục hoạt động | Test end-to-end revocation |
-| Bỏ qua recovery flow | Attacker bypass MFA qua support/recovery | Review assurance ngang login |
-| Không review workload identity | Service account có quyền production quá rộng | Exact subject/audience và least privilege |
-| Chỉ kiểm tra TLS ở edge | Downstream connection có thể không validate | End-to-end certificate validation |
-| Logging không được kiểm thử | Token/OTP lọt vào SIEM | Canary secret và redaction test |
-| Ngoại lệ không expiry | Temporary bypass trở thành vĩnh viễn | Owner, compensating control và expiry |
-| Drift tự động overwrite | Xóa evidence của compromise hoặc emergency change | Triage drift trước remediation |
-| Không kiểm tra rollback | Change gây lockout/outage | Canary, rollback trigger và recovery test |
-| Không lưu policy version | Không tái dựng quyết định trước sự cố | Versioned policy và audit reference |
+| Reviewing only Git files | Misses runtime overrides/admin console | Compare desired vs. effective config |
+| Using one baseline for all clients | Native, web, and service clients have different threat models | Profile by client/principal type |
+| Checking only toggle on/off | Fails to verify actual behavior | Negative tests and runtime evidence |
+| Ignoring framework defaults | Defaults may be weak or change across versions | Pin versions and inspect effective defaults |
+| Not isolating environments | Staging credentials/tokens enter production | Separate issuers/clients/keys/secrets |
+| Wildcard redirects/origins | Opens paths for token/code leakage | Exact allowlists and tests |
+| Overly long token lifetimes | Increases abuse window after theft | Lifetimes based on risk and revocation capability |
+| Treating password reset as session revocation | Old sessions/tokens remain active | Test end-to-end revocation |
+| Ignoring recovery flows | Attackers bypass MFA via support/recovery | Review assurance at login parity |
+| Skipping workload identity review | Service accounts hold overly broad production permissions | Exact subject/audience and least privilege |
+| Checking TLS only at the edge | Downstream connections may skip validation | End-to-end certificate validation |
+| Untested logging | Tokens/OTPs leak into SIEM | Canary secrets and redaction tests |
+| Exceptions without expiry | Temporary bypasses become permanent | Owner, compensating controls, and expiry |
+| Auto-overwriting drift | Erases evidence of compromise or emergency changes | Triage drift before remediation |
+| Not testing rollback | Changes cause lockouts/outages | Canaries, rollback triggers, and recovery tests |
+| Not recording policy versions | Unable to reconstruct decisions before an incident | Versioned policies and audit references |
 
-## 22. Ma trận kiểm thử configuration review
+## 22. Configuration Review Test Matrix
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Public OAuth client không bật PKCE | Policy test fail |
-| PKCE dùng plain thay vì S256 | Policy test fail theo baseline |
-| Redirect URI có wildcard host/path | Review phát hiện và từ chối |
-| Redirect URI trỏ staging từ production client | Environment boundary test fail |
-| Issuer không nằm trong allowlist | Token bị từ chối |
-| Audience sai | Resource server từ chối |
-| Token hết hạn hoặc signature sai | Authentication validation từ chối |
-| Refresh token cũ bị reuse theo rotation policy | Token family bị revoke/cảnh báo |
-| Session logout vẫn truy cập API | Revocation test fail |
-| Cookie session thiếu Secure/HttpOnly | Configuration test fail |
-| Cookie SameSite không phù hợp flow | CSRF/callback integration test phát hiện |
-| CORS phản chiếu arbitrary Origin với credentials | Security test fail |
-| API tin role/tenant header từ client | Authorization test fail |
-| Password log canary xuất hiện | Redaction test fail |
-| Recovery token dùng lại hoặc hết TTL | Server từ chối |
-| Factor enrollment không step-up | Policy test fail |
-| WebAuthn origin/RP ID sai | Server từ chối assertion |
-| Certificate hostname/SAN sai | TLS client từ chối |
-| Workload staging xin production audience | Federation trust test fail |
-| Service account đọc secret ngoài path | Authorization test fail |
-| KMS key policy cho principal quá rộng | Policy review fail |
-| Audit event không có actor/outcome | Schema validation fail |
-| Audit store không nhận event | Completeness alert và degraded-mode policy |
-| Runtime config drift khỏi approved state | Drift detection tạo finding |
-| Emergency exception không có expiry | Governance test fail |
-| Deployment identity có quyền admin toàn tổ chức | CI/CD least-privilege test fail |
-| Rollback cấu hình không khôi phục service | Release gate fail |
+| Public OAuth client without PKCE | Policy test fails |
+| PKCE using `plain` instead of `S256` | Policy test fails per baseline |
+| Redirect URI with host/path wildcards | Review detects and rejects |
+| Production client pointing redirect URI to staging | Environment boundary test fails |
+| Issuer not in allowlist | Token is rejected |
+| Wrong audience | Resource server rejects |
+| Expired token or invalid signature | Authentication validation rejects |
+| Old refresh token reused under rotation policy | Token family revoked/alerted |
+| Logged-out session still accesses API | Revocation test fails |
+| Session cookie missing `Secure`/`HttpOnly` | Configuration test fails |
+| Cookie `SameSite` mismatched to flow | CSRF/callback integration test detects |
+| CORS reflects arbitrary `Origin` with credentials | Security test fails |
+| API trusts role/tenant headers from client | Authorization test fails |
+| Password log canary appears | Redaction test fails |
+| Recovery token reused or expired TTL | Server rejects |
+| Factor enrollment without step-up | Policy test fails |
+| Wrong WebAuthn origin/RP ID | Server rejects assertion |
+| Wrong certificate hostname/SAN | TLS client rejects |
+| Staging workload requests production audience | Federation trust test fails |
+| Service account reads secret outside path | Authorization test fails |
+| KMS key policy allows overly broad principals | Policy review fails |
+| Audit event missing actor/outcome | Schema validation fails |
+| Audit store fails to receive events | Completeness alert and degraded-mode policy trigger |
+| Runtime config drifts from approved state | Drift detection generates a finding |
+| Emergency exception lacks expiry | Governance test fails |
+| Deployment identity holds org-wide admin rights | CI/CD least-privilege test fails |
+| Configuration rollback fails to restore service | Release gate fails |
 
-## 23. Tình huống thực hành
+## 23. Practical Scenario
 
-Một ứng dụng web và mobile dùng chung identity provider. Review phát hiện:
+A web and mobile application share an identity provider. A review finds:
 
-- Web client cho phép redirect URI wildcard.
-- Mobile client có client secret trong binary và dùng custom URI scheme không có PKCE.
-- Access token dùng chung audience cho ba API; refresh token có lifetime dài và không rotation.
-- Cookie session thiếu SameSite và Domain scope đặt ở domain cha.
-- API gateway xác minh chữ ký nhưng không kiểm tra audience.
-- Staging workload dùng cùng service account với production và đọc được secret production.
-- Admin console cho phép reset MFA mà không yêu cầu step-up.
-- Log gateway ghi Authorization header khi request lỗi.
+- Web client allows wildcard redirect URIs.
+- Mobile client embeds a client secret in its binary and uses a custom URI scheme without PKCE.
+- Access tokens share a single audience across three APIs; refresh tokens have long lifetimes without rotation.
+- Session cookies lack `SameSite` and set `Domain` scope to the parent domain.
+- API gateway verifies signatures but does not validate audience.
+- Staging workloads share the same service account as production and can read production secrets.
+- Admin console allows MFA resets without requiring step-up.
+- Gateway logs record the `Authorization` header on failed requests.
 
-**Yêu cầu:** lập kế hoạch review và remediation theo ưu tiên.
+**Task:** create a prioritized review and remediation plan.
 
-**Hướng phân tích:**
+**Analysis approach:**
 
-1. Critical: chặn cross-environment access; tách workload identity/service account và secret path; sửa audience validation; loại raw Authorization header khỏi log và xử lý log đã lưu theo incident policy.
-2. High: thu hẹp redirect URI exact-match; chuyển native app sang Authorization Code + PKCE S256, loại client secret khỏi binary; thêm step-up cho MFA reset.
-3. High/Medium: bật refresh token rotation/reuse detection và xác định lifetime theo risk; tách audience theo API.
-4. Medium/High: đặt cookie Secure, HttpOnly, SameSite phù hợp; scope Domain/Path hẹp nhất và kiểm thử CSRF.
-5. Tách client ID, issuer, key, redirect URI và secret theo environment.
-6. Tạo policy-as-code, automated negative tests và drift detection.
-7. Triển khai theo canary, đo login/token/API success, chuẩn bị rollback và kiểm tra revocation propagation.
-8. Lưu finding, owner, approval, exception expiry và evidence retest.
+1. Critical: block cross-environment access; separate workload identities/service accounts and secret paths; fix audience validation; remove raw `Authorization` headers from logs and handle previously stored logs per incident policy.
+2. High: restrict redirect URIs to exact-match; migrate the native app to Authorization Code + PKCE `S256` and remove the client secret from the binary; add step-up for MFA resets.
+3. High/Medium: enable refresh token rotation/reuse detection and set risk-based lifetimes; split audiences per API.
+4. Medium/High: set cookies with appropriate `Secure`, `HttpOnly`, and `SameSite` flags; narrow `Domain`/`Path` scope and test CSRF.
+5. Isolate client IDs, issuers, keys, redirect URIs, and secrets by environment.
+6. Implement policy-as-code, automated negative tests, and drift detection.
+7. Roll out via canary, measure login/token/API success rates, prepare rollback, and verify revocation propagation.
+8. Record findings, owners, approvals, exception expiries, and retest evidence.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-1. **Configuration review là gì?** Kiểm tra desired/effective configuration của hệ thống xác thực so với threat model và baseline.
-2. **Vì sao review file Git chưa đủ?** Runtime có thể bị override qua environment, admin console, database hoặc remote config.
-3. **Vì sao redirect URI phải exact-match?** Ngăn authorization code/token bị gửi tới endpoint ngoài ý muốn.
-4. **Native public client cần gì?** Authorization Code Flow với PKCE S256 và không nhúng client secret.
-5. **Reset password có revoke mọi session không?** Không; cần policy và kiểm thử revocation cho session/token/downstream.
-6. **Vì sao recovery cần được review như login?** Recovery yếu có thể bypass MFA và trao account cho attacker.
-7. **Audience validation bảo vệ điều gì?** Ngăn token dành cho resource khác được chấp nhận tại API hiện tại.
-8. **Workload identity policy cần giới hạn gì?** Issuer, subject, audience, environment, scope và resource.
-9. **Drift có nên tự động overwrite không?** Không trước khi triage; drift có thể là emergency change hoặc dấu hiệu compromise.
-10. **Một finding tốt cần những gì?** Expected/current state, attack path, impact, evidence, owner, remediation, rollback và retest.
+1. **What is configuration review?** Inspecting desired/effective configurations of an authentication system against its threat model and baseline.
+2. **Why is reviewing Git files insufficient?** Runtime settings may be overridden via environment variables, admin consoles, databases, or remote configs.
+3. **Why must redirect URIs be exact-matched?** To prevent authorization codes/tokens from being sent to unintended endpoints.
+4. **What does a native public client require?** Authorization Code Flow with PKCE `S256` and no embedded client secret.
+5. **Does resetting a password revoke all sessions?** Not automatically; revocation policies and testing are required for sessions, tokens, and downstream components.
+6. **Why must recovery be reviewed like login?** Weak recovery can bypass MFA and hand the account to an attacker.
+7. **What does audience validation protect against?** It prevents tokens meant for another resource from being accepted at the current API.
+8. **What must a workload identity policy constrain?** Issuer, subject, audience, environment, scopes, and resources.
+9. **Should drift be automatically overwritten?** Not before triage; drift could be an emergency change or a sign of compromise.
+10. **What does a good finding contain?** Expected/current state, attack path, impact, evidence, owner, remediation, rollback, and retest criteria.
 
-**Ghi nhớ:** Configuration review phải so sánh cấu hình được phê duyệt với cấu hình thực tế và kiểm chứng bằng hành vi runtime. Rà soát trust boundary, issuer/audience, redirect URI, PKCE, MFA/recovery, token/session, cookie, API authorization, certificate, workload identity, secret storage và audit. Ưu tiên theo blast radius, dùng policy-as-code và negative test, kiểm soát ngoại lệ/drift, rồi xác minh remediation sau triển khai. Cấu hình an toàn chỉ có ý nghĩa khi được thực thi nhất quán ở mọi môi trường và mọi downstream.
+**Key Takeaway:** Configuration reviews must compare approved configurations against actual configurations and verify them via runtime behavior. Inspect trust boundaries, issuers/audiences, redirect URIs, PKCE, MFA/recovery, tokens/sessions, cookies, API authorization, certificates, workload identities, secret storage, and auditing. Prioritize by blast radius, apply policy-as-code and negative tests, control exceptions and drift, and verify remediations after deployment. Secure configuration only matters when enforced consistently across every environment and every downstream component.

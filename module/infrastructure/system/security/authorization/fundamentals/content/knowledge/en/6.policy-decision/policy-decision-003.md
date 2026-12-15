@@ -1,47 +1,47 @@
-# Not applicable
+# Not Applicable
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ý nghĩa của kết quả **`NOT_APPLICABLE`** trong đánh giá chính sách phân quyền; phân biệt rõ với **`PERMIT`**, **`DENY`** và **`INDETERMINATE`**.
-- Nhận biết khi nào một rule không thuộc phạm vi áp dụng hoặc không có điều kiện nào khớp, và vì sao điều đó **không cấp quyền** cho người gửi yêu cầu.
-- Kết hợp kết quả của nhiều rule/policy theo thuật toán minh bạch; xử lý không có rule khớp, thuộc tính thiếu và lỗi đánh giá theo hướng **mặc định từ chối**.
-- Gắn quyết định policy với **chủ thể, hành động, tài nguyên và ngữ cảnh**, gồm RBAC, ABAC, quyền cấp đối tượng và tenant.
-- Thực thi tại server, ghi nhật ký và kiểm thử những trường hợp có thể dẫn đến vượt quyền hoặc truy cập trái phép.
+- Explain the meaning of the **`NOT_APPLICABLE`** outcome in authorization policy evaluation; clearly distinguish it from **`PERMIT`**, **`DENY`**, and **`INDETERMINATE`**.
+- Recognize when a rule is out of scope or when no conditions match, and why that **does not grant permission** to the requester.
+- Combine outcomes from multiple rules/policies using a transparent algorithm; handle unmatched rules, missing attributes, and evaluation errors using **deny by default**.
+- Bind policy decisions to **subject, action, resource, and context**, including RBAC, ABAC, object-level permissions, and tenants.
+- Enforce on the server, log events, and test cases that could lead to privilege escalation or unauthorized access.
 
-## 1. `NOT_APPLICABLE` có nghĩa là gì?
+## 1. What Does `NOT_APPLICABLE` Mean?
 
-Trong hệ thống authorization, **policy** quyết định liệu một chủ thể có được thực hiện một hành động trên một tài nguyên, trong một ngữ cảnh cụ thể hay không. **Authentication (xác thực)** chỉ xác định chủ thể là ai; một người đã đăng nhập thành công vẫn có thể bị từ chối thao tác.
+In an authorization system, a **policy** decides whether a subject is permitted to perform an action on a resource within a specific context. **Authentication** only identifies who the subject is; a successfully logged-in user can still be denied an operation.
 
-Một rule/policy trả **`NOT_APPLICABLE` (không áp dụng)** khi yêu cầu hiện tại **không nằm trong phạm vi** mà nó xử lý, hoặc **không có nhánh quy tắc nào phù hợp** để đưa ra một quyết định cho phép/từ chối. Đây là **trạng thái đánh giá nội bộ**, không phải câu trả lời “được phép thực hiện”.
+A rule/policy returns **`NOT_APPLICABLE`** when the current request **does not fall within the scope** it handles, or **no rule branch matches** to produce an allow/deny decision. This is an **internal evaluation state**, not an answer of "permitted to execute".
 
-Ví dụ hệ thống có rule:
+For example, suppose the system has a rule:
 
-> Cho phép `invoice:approve` nếu người dùng là `approver` của tenant sở hữu hóa đơn, hóa đơn đang `pending` và số tiền nằm trong hạn mức.
+> Allow `invoice:approve` if the user is an `approver` of the tenant owning the invoice, the invoice is `pending`, and the amount is within the approval limit.
 
-Khi người dùng yêu cầu `invoice:read`, rule phê duyệt **không áp dụng** vì sai action. Khi một `viewer` yêu cầu phê duyệt, rule **cho phép** trên không khớp; nếu policy chỉ có rule đó, kết quả của policy có thể là `NOT_APPLICABLE`. Trong cả hai trường hợp, API **không được** xem `NOT_APPLICABLE` như `PERMIT`.
+When a user requests `invoice:read`, the approval rule is **not applicable** because the action differs. When a `viewer` requests approval, that **allow** rule does not match; if the policy contains only that rule, the policy's outcome may be `NOT_APPLICABLE`. In both cases, the API **must not** treat `NOT_APPLICABLE` as `PERMIT`.
 
-### Bốn kết quả thường gặp
+### Four Common Outcomes
 
-Một số mô hình đánh giá chính sách, như cách biểu diễn thường gặp trong XACML, phân biệt bốn loại kết quả:
+Some policy evaluation models, such as the representation commonly seen in XACML, distinguish four outcome types:
 
-| Kết quả | Ý nghĩa trong lúc đánh giá | Server được thực hiện hành động? |
+| Outcome | Meaning During Evaluation | May the Server Execute the Action? |
 | --- | --- | --- |
-| **`PERMIT`** | Quy tắc/chính sách đã xác định cho phép yêu cầu theo điều kiện của nó | Chỉ khi đây là **quyết định cuối cùng** và PEP thực thi đầy đủ điều kiện kèm theo |
-| **`DENY`** | Có quy tắc/chính sách xác định từ chối | **Không** |
-| **`NOT_APPLICABLE`** | Quy tắc/chính sách không áp dụng, không đưa ra quyền cho yêu cầu này | **Không**, nếu chưa có quyết định cuối `PERMIT` từ chính sách khác |
-| **`INDETERMINATE`** | Không xác định được kết quả do lỗi hoặc thiếu dữ liệu cần thiết | **Không** theo nguyên tắc fail closed |
+| **`PERMIT`** | The rule/policy determined the request is allowed under its conditions | Only when this is the **final decision** and the PEP enforces all attached conditions |
+| **`DENY`** | A rule/policy explicitly determined denial | **No** |
+| **`NOT_APPLICABLE`** | The rule/policy does not apply and grants no permission for this request | **No**, unless a final `PERMIT` decision comes from another policy |
+| **`INDETERMINATE`** | Outcome cannot be determined due to an error or missing required data | **No**, under the fail-closed principle |
 
-**Phân biệt quan trọng:** `DENY` là một **quyết định từ chối** của chính sách, còn `NOT_APPLICABLE` là **không có quyết định cho phép/từ chối từ chính rule/policy đó**. Ở ranh giới API, khi không thu được `PERMIT` hợp lệ, cả hai đều dẫn tới việc **không thực hiện thao tác**; nhưng chúng có ý nghĩa khác nhau khi kết hợp các policy và khi kiểm toán.
+**Key distinction:** `DENY` is an active **denial decision** from a policy, whereas `NOT_APPLICABLE` means **no allow/deny decision from that specific rule/policy**. At the API boundary, when no valid `PERMIT` is obtained, both result in **not executing the operation**; however, they carry different meanings when combining policies and auditing.
 
-`INDETERMINATE` cũng khác `NOT_APPLICABLE`: không khớp vì hành động nằm ngoài phạm vi là điều bình thường; không khớp vì thiếu thuộc tính bắt buộc hoặc lỗi dịch vụ policy là **vấn đề cần xử lý**. Đừng che một lỗi đánh giá bằng cách tùy tiện đổi nó thành `NOT_APPLICABLE`.
+`INDETERMINATE` also differs from `NOT_APPLICABLE`: not matching because the action is out of scope is normal; failing to match because a mandatory attribute is missing or the policy service failed is **a problem that must be handled**. Do not mask an evaluation error by arbitrarily turning it into `NOT_APPLICABLE`.
 
-## 2. Tại sao một rule trả `NOT_APPLICABLE`?
+## 2. Why Does a Rule Return `NOT_APPLICABLE`?
 
-Có hai nhóm nguyên nhân hợp lệ:
+There are two valid groups of reasons:
 
-**A. Target của rule/policy không khớp.** Target có thể là loại tài nguyên, action, tenant/phạm vi chính sách, hoặc nhóm chủ thể mà policy dự định xử lý.
+**A. The rule/policy target does not match.** The target may be the resource type, action, tenant/policy scope, or subject group the policy is intended to handle.
 
 ```text
 Rule R1:
@@ -52,108 +52,108 @@ Request:
   action = document:read
   resourceType = document
 
-R1 -> NOT_APPLICABLE (ngoài phạm vi target)
+R1 -> NOT_APPLICABLE (outside target scope)
 ```
 
-**B. Target khớp nhưng điều kiện cho phép/từ chối không khớp.** Ví dụ rule `PERMIT` chỉ khớp role `approver` trong tenant đang hoạt động. Yêu cầu do `viewer` gửi có thể làm rule đó trả `NOT_APPLICABLE`; policy bao ngoài sẽ quyết định tiếp.
+**B. The target matches, yet the allow/deny conditions do not match.** For example, a `PERMIT` rule only matches the `approver` role in an active tenant. A request sent by a `viewer` may cause that rule to return `NOT_APPLICABLE`; the enclosing policy continues deciding.
 
-Tuy nhiên, cần hiểu ranh giới giữa **điều kiện sai** và **không có dữ liệu để đánh giá**:
+However, you must understand the line between **a false condition** and **lacking data to evaluate**:
 
-| Tình huống | Kết quả hợp lý ở cấp rule/policy minh họa | Lý do |
+| Situation | Reasonable Outcome at Illustrative Rule/Policy Level | Reason |
 | --- | --- | --- |
-| Rule cho `invoice:approve` nhận request `invoice:read` | `NOT_APPLICABLE` | Action khác phạm vi |
-| Rule dành cho `invoice` nhận tài nguyên loại `document` | `NOT_APPLICABLE` | Loại resource không khớp |
-| Rule cho `approver`, role đã xác minh là `viewer` | `NOT_APPLICABLE` | Điều kiện cho phép không đạt |
-| Rule cho hóa đơn `pending`, trạng thái đã xác minh là `approved` | `NOT_APPLICABLE` nếu không có rule từ chối riêng | Điều kiện cho phép không đạt |
-| Role chưa thể lấy do lỗi PIP | `INDETERMINATE` | Thiếu dữ liệu bắt buộc; không thể kết luận điều kiện đúng hay sai |
-| Engine policy timeout hoặc lỗi xử lý | `INDETERMINATE` | Không có đánh giá đáng tin cậy |
-| User cố truy cập tài nguyên tenant khác | `DENY` tại ranh giới tenant của ví dụ | Vi phạm điều kiện bảo mật bắt buộc |
+| Rule for `invoice:approve` receives `invoice:read` request | `NOT_APPLICABLE` | Action outside scope |
+| Rule for `invoice` receives `document` resource type | `NOT_APPLICABLE` | Resource type mismatch |
+| Rule for `approver`, verified role is `viewer` | `NOT_APPLICABLE` | Grant condition not met |
+| Rule for `pending` invoice, verified status is `approved` | `NOT_APPLICABLE` if no separate deny rule exists | Grant condition not met |
+| Role cannot be fetched due to PIP error | `INDETERMINATE` | Missing mandatory data; cannot conclude whether condition is true or false |
+| Policy engine times out or encounters processing error | `INDETERMINATE` | No reliable evaluation |
+| User attempts to access another tenant's resource | `DENY` at this example's tenant boundary | Violates mandatory security condition |
 
-Kết quả cụ thể phụ thuộc **cách viết policy và thuật toán đánh giá**. Một hệ thống có thể viết rule `DENY` tường minh cho trường hợp role không đủ hoặc resource không ở `pending`; khi đó kết quả sẽ là `DENY` thay vì `NOT_APPLICABLE`. Nhưng **không có quy tắc cấp quyền thì không được phép truy cập**, bất kể dùng cách biểu diễn nội bộ nào.
+Exact outcomes depend on **how the policy is written and the evaluation algorithm**. A system may write an explicit `DENY` rule for insufficient roles or non-`pending` resources; then the outcome is `DENY` instead of `NOT_APPLICABLE`. Either way, **without a granting rule, access is not permitted**, regardless of internal representation.
 
-## 3. Rule, policy và quyết định cuối cùng là ba cấp khác nhau
+## 3. Rule, Policy, and Final Decision Are Three Distinct Levels
 
-Một authorization request có thể được đánh giá qua nhiều rule và nhiều policy:
+An authorization request may be evaluated across multiple rules and multiple policies:
 
 ```mermaid
 flowchart TD
-    A[Request: subject, action, resource, context] --> B[PEP xác thực và nạp thuộc tính tin cậy]
-    B --> C[PDP tìm policy có target phù hợp]
-    C --> D1[Rule đọc]
-    C --> D2[Rule phê duyệt]
-    C --> D3[Rule chặn thao tác nhạy cảm]
-    D1 --> E[Kết hợp các kết quả]
+    A[Request: subject, action, resource, context] --> B[PEP authenticates and loads trusted attributes]
+    B --> C[PDP finds policies with matching target]
+    C --> D1[Read rule]
+    C --> D2[Approve rule]
+    C --> D3[Sensitive-action blocking rule]
+    D1 --> E[Combine outcomes]
     D2 --> E
     D3 --> E
-    E --> F{Quyết định cuối}
-    F -->|PERMIT| G[PEP tiếp tục nếu đáp ứng nghĩa vụ]
-    F -->|DENY / NOT_APPLICABLE / INDETERMINATE| H[PEP không thực thi hành động]
+    E --> F{Final decision}
+    F -->|PERMIT| G[PEP proceeds if obligations are met]
+    F -->|DENY / NOT_APPLICABLE / INDETERMINATE| H[PEP does not execute action]
 ```
 
-### Cấp rule
+### Rule Level
 
-Rule phê duyệt có thể trả `NOT_APPLICABLE` với yêu cầu đọc. Điều này **không ngăn** một rule đọc riêng trả `PERMIT` khi actor có quyền xem.
+The approval rule may return `NOT_APPLICABLE` for a read request. That **does not prevent** a separate read rule from returning `PERMIT` when the actor has view permission.
 
-### Cấp policy
+### Policy Level
 
-Policy chứa các rule. Nó cần một **combining algorithm** để quyết định kết quả dựa trên những rule phù hợp. Nếu **tất cả** các rule đều `NOT_APPLICABLE`, policy có thể trả `NOT_APPLICABLE`.
+A policy contains rules. It needs a **combining algorithm** to decide an outcome from the matching rules. If **all** rules are `NOT_APPLICABLE`, the policy may return `NOT_APPLICABLE`.
 
-### Cấp PEP (Policy Enforcement Point)
+### PEP (Policy Enforcement Point) Level
 
-API, service hoặc lớp truy cập dữ liệu phải chuyển kết quả PDP thành hành vi thực thi. Nếu không có **quyết định cuối `PERMIT` hợp lệ**, PEP phải chặn thao tác. `NOT_APPLICABLE` **không bao giờ** là lý do để “bỏ qua kiểm tra quyền” và tiếp tục.
+The API, service, or data access layer must translate the PDP outcome into enforcement behavior. Without a **valid final `PERMIT` decision**, the PEP must block the operation. `NOT_APPLICABLE` is **never** a reason to "skip the permission check" and proceed.
 
-Các trách nhiệm bổ sung:
+Additional responsibilities:
 
-- **PIP (Policy Information Point):** cung cấp danh tính, role, membership, trạng thái resource, owner/ACL và các thuộc tính ngữ cảnh từ nguồn đáng tin.
-- **PAP (Policy Administration Point):** quản trị các rule/policy và phiên bản, xét duyệt thay đổi, tránh lỗ hổng khi thêm action hoặc endpoint mới.
-- **PDP (Policy Decision Point):** đánh giá rule và kết hợp kết quả; trả lại hiệu lực cùng thông tin giải thích nội bộ.
+- **PIP (Policy Information Point):** provides identity, roles, memberships, resource state, owner/ACL, and context attributes from trusted sources.
+- **PAP (Policy Administration Point):** administers rules/policies and versions, reviews changes, and prevents gaps when adding new actions or endpoints.
+- **PDP (Policy Decision Point):** evaluates rules and combines outcomes; returns the effect along with internal explanatory information.
 
-## 4. Quyết định khi không có rule nào khớp
+## 4. Deciding When No Rule Matches
 
-Giả sử dịch vụ hóa đơn có ba rule:
+Suppose the invoice service has three rules:
 
-| Rule | Điều kiện khớp | Hiệu lực nếu khớp |
+| Rule | Matching Condition | Effect If Matched |
 | --- | --- | --- |
-| `D1` | Hóa đơn đang `frozen=true` và yêu cầu phê duyệt | `DENY` |
-| `D2` | Người phê duyệt chính là người tạo hóa đơn | `DENY` |
-| `P1` | Role `approver` tại đúng tenant, hóa đơn `pending`, số tiền trong hạn mức | `PERMIT` |
+| `D1` | Invoice has `frozen=true` and approval is requested | `DENY` |
+| `D2` | Approver is the invoice creator | `DENY` |
+| `P1` | Role `approver` in the right tenant, invoice `pending`, amount within limit | `PERMIT` |
 
-Đối với yêu cầu `invoice:approve`, nếu người dùng có role `viewer`, hóa đơn không bị khóa và không phải do người đó lập:
+For an `invoice:approve` request, if the user has the `viewer` role, the invoice is not frozen, and it was not created by them:
 
-- D1: `NOT_APPLICABLE` vì hóa đơn không bị khóa.
-- D2: `NOT_APPLICABLE` vì không tự phê duyệt.
-- P1: `NOT_APPLICABLE` vì role không đủ.
-- Kết hợp: `NOT_APPLICABLE` nếu không rule nào khác áp dụng.
-- **Thực thi:** từ chối phê duyệt do **không có `PERMIT`**.
+- D1: `NOT_APPLICABLE` because the invoice is not frozen.
+- D2: `NOT_APPLICABLE` because it is not self-approval.
+- P1: `NOT_APPLICABLE` because the role is insufficient.
+- Combined: `NOT_APPLICABLE` if no other rule applies.
+- **Enforcement:** deny approval due to **no `PERMIT`**.
 
-Nếu hóa đơn bị khóa nhưng role là `approver` và các điều kiện P1 đều đúng, D1 trả `DENY` trong khi P1 trả `PERMIT`. Khi chọn thuật toán **deny-overrides** thì kết quả cuối là `DENY`.
+If the invoice is frozen while the role is `approver` and P1 conditions hold, D1 returns `DENY` while P1 returns `PERMIT`. Under **deny-overrides**, the final outcome is `DENY`.
 
-| Kết quả rule | Kết hợp theo **deny-overrides an toàn** minh họa | Hành động |
+| Rule Outcomes | Combined under Illustrative **Safe Deny-Overrides** | Action |
 | --- | --- | --- |
-| `NOT_APPLICABLE`, `NOT_APPLICABLE` | `NOT_APPLICABLE` | Chặn tại PEP |
-| `NOT_APPLICABLE`, `PERMIT` | `PERMIT` | Có thể thực thi nếu không có ràng buộc khác |
-| `NOT_APPLICABLE`, `DENY` | `DENY` | Chặn |
-| `PERMIT`, `DENY` | `DENY` | Chặn |
-| `NOT_APPLICABLE`, `INDETERMINATE` | `INDETERMINATE` | Chặn và ghi lỗi |
-| `PERMIT`, `INDETERMINATE` | `INDETERMINATE` theo thiết kế minh họa | Chặn để tránh bỏ qua lỗi |
-| `DENY`, `INDETERMINATE` | `DENY` theo thiết kế minh họa | Chặn |
+| `NOT_APPLICABLE`, `NOT_APPLICABLE` | `NOT_APPLICABLE` | Block at PEP |
+| `NOT_APPLICABLE`, `PERMIT` | `PERMIT` | May execute if no other constraints apply |
+| `NOT_APPLICABLE`, `DENY` | `DENY` | Block |
+| `PERMIT`, `DENY` | `DENY` | Block |
+| `NOT_APPLICABLE`, `INDETERMINATE` | `INDETERMINATE` | Block and log error |
+| `PERMIT`, `INDETERMINATE` | `INDETERMINATE` per illustrative design | Block to avoid ignoring errors |
+| `DENY`, `INDETERMINATE` | `DENY` per illustrative design | Block |
 
-**Lưu ý thuật toán:** Bảng trên định nghĩa **một bộ kết hợp đơn giản để minh họa**, không phải mọi chi tiết của thuật toán chuẩn XACML. Một số engine còn phân biệt loại `INDETERMINATE` theo hiệu lực tiềm năng của rule. `permit-overrides`, `first-applicable` hoặc các cách xử lý lỗi khác cho kết quả khác nhau; phải chọn thuật toán rõ ràng và thử xung đột, không suy ra từ thứ tự file policy.
+**Algorithm note:** The table above defines **a simple illustrative combiner**, not every detail of standard XACML algorithms. Some engines further distinguish `INDETERMINATE` types by a rule's potential effect. `permit-overrides`, `first-applicable`, or different error-handling approaches produce different outcomes; choose an explicit algorithm and test conflicts rather than inferring from policy file ordering.
 
-### Vì sao “không áp dụng = cho phép” là lỗi nguy hiểm?
+### Why Is "Not Applicable = Allowed" a Dangerous Bug?
 
-Giả sử middleware triển khai sai:
+Suppose middleware is implemented incorrectly:
 
 ```ts
-// SAI: Không có rule áp dụng vẫn cho request đi tiếp.
+// WRONG: No applicable rule still lets the request continue.
 const evaluation = policyEngine.evaluate(request);
 if (evaluation.effect === "DENY") return http(403);
-return performSensitiveAction(); // NOT_APPLICABLE và INDETERMINATE bị lọt!
+return performSensitiveAction(); // NOT_APPLICABLE and INDETERMINATE slip through!
 ```
 
-Khi xuất hiện một endpoint mới chưa được đưa vào policy, mọi rule cũ đều `NOT_APPLICABLE`. Đoạn mã trên sẽ cho phép endpoint chạy. Đây là một dạng **fail-open**.
+When a new endpoint appears that has not yet been added to policies, all old rules return `NOT_APPLICABLE`. The snippet above will allow the endpoint to run. That is a form of **fail-open**.
 
-Điều kiện thực thi đúng là **chỉ tiếp tục với `PERMIT` cuối cùng**:
+The correct enforcement condition is **proceed only on a final `PERMIT`**:
 
 ```ts
 const evaluation = policyEngine.evaluate(request);
@@ -164,35 +164,35 @@ if (evaluation.effect !== "PERMIT") {
 return performSensitiveAction();
 ```
 
-Đây là pseudocode; khi tích hợp, cần xác thực, xử lý lỗi đánh giá, bảo vệ giao dịch và kiểm tra quyền ở mọi đường gọi phù hợp. Trường hợp thiếu xác thực nên được xử lý riêng, thường là HTTP `401`.
+This is pseudocode; during integration, include authentication, evaluation error handling, transaction protection, and permission checks across all relevant call paths. Missing authentication should be handled separately, usually as HTTP `401`.
 
-## 5. Phân biệt `NOT_APPLICABLE` với kiểm tra tenant và quyền đối tượng
+## 5. Distinguishing `NOT_APPLICABLE` from Tenant and Object Checks
 
-Không nên dùng `NOT_APPLICABLE` để che đậy một vi phạm bảo mật đã biết. Trong hệ thống nhiều tenant:
+Do not use `NOT_APPLICABLE` to mask a known security violation. In a multi-tenant system:
 
-- Actor có thể là `admin` của tenant A nhưng chỉ là `viewer` tại tenant B.
-- Hóa đơn `inv-B42` thuộc B; actor đang yêu cầu với tenant A.
-- Server phải xác minh **tư cách thành viên tại tenant mục tiêu** và **tenant thực của hóa đơn** trước khi cho phép.
+- An actor may be an `admin` of tenant A yet only a `viewer` in tenant B.
+- Invoice `inv-B42` belongs to B; the actor is requesting under tenant A.
+- The server must verify **membership in the target tenant** and the **actual tenant of the invoice** before allowing access.
 
-Trong chính sách minh họa, **tenant mismatch** hoặc membership không hợp lệ là `DENY` ở bước bảo vệ đầu vào. Nếu một policy nghiệp vụ dành riêng cho tenant A trả `NOT_APPLICABLE` khi xét tài nguyên của B, PEP **vẫn phải chặn** khi không có `PERMIT` hợp lệ từ một chính sách đã được thiết kế rõ cho B.
+In the illustrative policy, a **tenant mismatch** or invalid membership produces `DENY` at the input guard step. If a business policy scoped solely to tenant A returns `NOT_APPLICABLE` when examining B's resource, the PEP **must still block** when there is no valid `PERMIT` from a policy explicitly designed for B.
 
-Quyền đối tượng cũng tương tự: một rule `document:read` của tài liệu D1 có thể không áp dụng với tài liệu D2. Điều đó không cho phép đọc D2. Phải kiểm tra **ID thực**, owner, ACL, group membership và quan hệ với đối tượng cụ thể; nếu không, API có nguy cơ **BOLA/IDOR** (đổi ID để xem dữ liệu người khác).
+Object-level permissions work similarly: a `document:read` rule for document D1 may not apply to document D2. That does not allow reading D2. The **actual ID**, owner, ACL, group membership, and relationship to the specific object must be checked; otherwise, the API risks **BOLA/IDOR** (swapping IDs to view others' data).
 
-Lưu ý về dữ liệu tin cậy:
+Notes on trusted data:
 
-| Đầu vào | Dùng để quyết định thế nào? |
+| Input | How to Use It for Decisions |
 | --- | --- |
-| JWT/phiên đã xác minh | Xác định actor; các claim quyền phải có nguồn và độ mới phù hợp |
-| `role` hoặc `groups` trong request body | Không tin là quyền; truy vấn membership/role binding từ nguồn được server quản lý |
-| `tenantId` từ URL/header | Là ngữ cảnh đích được chọn, phải kiểm tra membership và resource tenant |
-| `resource.ownerId`, `resource.tenantId` | Nạp từ DB theo phạm vi và xác minh trước khi dùng |
-| Trạng thái tài liệu, hạn mức hoặc ACL | Lấy dữ liệu đủ mới; lỗi không nạp được thì không tự cho phép |
+| Verified JWT/session | Identifies the actor; permission claims must have appropriate provenance and freshness |
+| `role` or `groups` in request body | Do not trust as permissions; query membership/role bindings from server-managed sources |
+| `tenantId` from URL/header | Represents the selected target context; must verify membership and resource tenant |
+| `resource.ownerId`, `resource.tenantId` | Load from DB within scope and verify before use |
+| Document state, limits, or ACL | Fetch sufficiently fresh data; failure to load must not imply permission |
 
-Một rule `NOT_APPLICABLE` do **action khác phạm vi** là chuyện bình thường. Nhưng **thuộc tính bắt buộc không đọc được, sai kiểu hoặc không đáng tin** không được diễn giải như “điều kiện false” để vô tình bỏ qua một rule `DENY`.
+A rule returning `NOT_APPLICABLE` due to an **out-of-scope action** is normal. However, a **mandatory attribute that cannot be read, has the wrong type, or is untrusted** must never be interpreted as a "false condition" that accidentally skips a `DENY` rule.
 
-## 6. Ví dụ TypeScript: trả `NOT_APPLICABLE` và kết hợp an toàn
+## 6. TypeScript Example: Returning `NOT_APPLICABLE` and Combining Safely
 
-Ví dụ sau tạo một PDP cho `invoice:approve`. Nó phân biệt **không thuộc phạm vi policy** với **không đủ quyền** và **không thể đánh giá do thiếu dữ liệu**. Code chỉ nhằm minh họa đánh giá policy: actor và hóa đơn phải được server xác thực/nạp từ nguồn đáng tin trước khi truyền vào.
+The following example builds a PDP for `invoice:approve`. It distinguishes **outside policy scope** from **insufficient permission** and **unable to evaluate due to missing data**. The code is strictly illustrative for policy evaluation: actor and invoice must be authenticated/loaded by the server from trusted sources before passing in.
 
 ```ts
 type Effect =
@@ -238,7 +238,7 @@ function combineDenyOverrides(evaluations: RuleResult[]): RuleResult {
   if (explicitDeny) return explicitDeny;
 
   const unknown = evaluations.find(x => x.effect === "INDETERMINATE");
-  if (unknown) return unknown; // Không cho PERMIT lấn át lỗi.
+  if (unknown) return unknown; // Do not let PERMIT override errors.
 
   const permit = evaluations.find(x => x.effect === "PERMIT");
   if (permit) return permit;
@@ -247,7 +247,7 @@ function combineDenyOverrides(evaluations: RuleResult[]): RuleResult {
 }
 
 function evaluateInvoiceApprove(req: PolicyRequest): RuleResult {
-  // Policy này KHÔNG định nghĩa các action hoặc resource type khác.
+  // This policy DOES NOT define other actions or resource types.
   if (req.action !== "invoice:approve" ||
       (req.resource !== null && req.resource.type !== "invoice")) {
     return result("NOT_APPLICABLE", "POLICY_TARGET_MISMATCH");
@@ -264,7 +264,7 @@ function evaluateInvoiceApprove(req: PolicyRequest): RuleResult {
     return result("INDETERMINATE", "RESOURCE_MISSING");
   }
 
-  // Kiểm tra dữ liệu runtime; kiểu TypeScript không bảo vệ JSON đầu vào.
+  // Runtime data validation; TypeScript types do not protect JSON inputs.
   const invoice = req.resource as Invoice;
   const tenantId = req.activeTenantId;
   if (typeof tenantId !== "string" || tenantId.length === 0 ||
@@ -278,7 +278,7 @@ function evaluateInvoiceApprove(req: PolicyRequest): RuleResult {
     return result("INDETERMINATE", "INVALID_RESOURCE_ATTRIBUTES");
   }
 
-  // Ranh giới tenant là kiểm tra bắt buộc, không bỏ qua vì N/A.
+  // Tenant boundary is a mandatory check, not skipped as N/A.
   if (invoice.tenantId !== tenantId) {
     return result("DENY", "TENANT_MISMATCH");
   }
@@ -304,7 +304,7 @@ function evaluateInvoiceApprove(req: PolicyRequest): RuleResult {
     return result("INDETERMINATE", "INVALID_POLICY_ATTRIBUTES");
   }
 
-  // Chỉ các rule thực sự khớp mới có effect PERMIT/DENY.
+  // Only truly matching rules produce PERMIT/DENY effects.
   const evaluations: RuleResult[] = [
     invoice.frozen
       ? result("DENY", "FROZEN", "D1")
@@ -326,25 +326,25 @@ function evaluateSafely(req: PolicyRequest): RuleResult {
   try {
     return evaluateInvoiceApprove(req);
   } catch {
-    // Lỗi engine/thuộc tính ở runtime không bao giờ tạo ra PERMIT.
+    // Runtime engine/attribute errors must never produce PERMIT.
     return result("INDETERMINATE", "POLICY_EVALUATION_ERROR");
   }
 }
 
 function mayExecute(decision: RuleResult): boolean {
-  // Đây là quy tắc của PEP: CHỈ chấp nhận PERMIT cuối cùng.
+  // This is the PEP rule: ONLY accept a final PERMIT.
   return decision.effect === "PERMIT";
 }
 ```
 
-**Giới hạn của ví dụ:** Kết quả `NOT_APPLICABLE` khi action/resource type khác target cho phép **bộ chọn policy** tiếp tục xét policy khác. Bản thân `mayExecute` phải nhận **quyết định cuối đã kết hợp tất cả policy có thẩm quyền**, không được nhận một `PERMIT` đơn lẻ rồi bỏ qua các rule `DENY` còn lại. Hạn mức và số tiền dùng đơn vị nhỏ nhất (cent trong tên biến minh họa) và số nguyên an toàn; với tiền đồng có thể dùng đơn vị đồng nhất quán để tránh lỗi số thực.
+**Limitations of the example:** Returning `NOT_APPLICABLE` when the action/resource type differs from the target allows the **policy selector** to continue evaluating other policies. `mayExecute` itself must receive the **final decision combined across all authoritative policies**, never a single `PERMIT` that ignores remaining `DENY` rules. Limits and amounts use the smallest currency unit (cents in the illustrative variable names) and safe integers; for VND, a consistent integer unit can be used to avoid floating-point errors.
 
-Trong hệ thống thực, cần bổ sung kiểm tra schema đầy đủ, phát hiện lỗi PIP/PDP, thời gian hiệu lực của membership, nguồn thuộc tính và giao dịch khi cập nhật. Một service có thể quản lý nhiều action, nhưng mỗi action vẫn phải có ràng buộc quyền rõ ràng, kể cả các nhánh export, import, job nền và API nội bộ.
+In real systems, add complete schema validation, PIP/PDP error detection, membership validity periods, attribute provenance, and transactional integrity on updates. A service may manage multiple actions, yet every action must still enforce explicit permission constraints, including export, import, background jobs, and internal APIs.
 
-### PEP xử lý kết quả thế nào?
+### How Does the PEP Handle the Outcome?
 
 ```ts
-// Pseudocode của endpoint sau bước xác thực và nạp resource tin cậy.
+// Endpoint pseudocode after authentication and loading trusted resources.
 const d = evaluateSafely(facts);
 auditAuthorizationDecision({
   subjectId: facts.subject?.id,
@@ -361,111 +361,111 @@ if (!mayExecute(d)) {
   return http(403);
 }
 
-// Nếu phải ghi, bảo vệ lại quyền và trạng thái tại thời điểm commit.
+// If writing is needed, re-guard permissions and state at commit time.
 return approveInvoiceWithTransactionGuards(facts);
 ```
 
-Với người chưa xác thực, API nên xử lý `401` trước khi đánh giá PDP. Nếu resource không tồn tại hoặc không thuộc phạm vi tenant, API có thể trả `404` theo chính sách tiết lộ thông tin. `NOT_APPLICABLE` là **khái niệm đánh giá policy**, không phải mã trạng thái HTTP.
+For unauthenticated callers, the API should handle `401` before evaluating the PDP. If the resource does not exist or lies outside the tenant scope, the API may return `404` per information-disclosure policy. `NOT_APPLICABLE` is a **policy evaluation concept**, not an HTTP status code.
 
-## 7. Những trường hợp dễ biến `NOT_APPLICABLE` thành lỗ hổng
+## 7. Situations That Easily Turn `NOT_APPLICABLE` into a Vulnerability
 
-| Tình huống | Nguyên nhân kỹ thuật | Cách phòng ngừa |
+| Situation | Technical Cause | Prevention |
 | --- | --- | --- |
-| API chỉ chặn `DENY`, cho qua mọi kết quả khác | `NOT_APPLICABLE` bị hiểu ngầm là cho phép | PEP chỉ thực thi nếu quyết định cuối `PERMIT` |
-| Endpoint mới chưa có policy | Tất cả rule cũ không áp dụng | Deny by default; yêu cầu đăng ký action mới, kiểm thử và review |
-| Role người dùng không khớp nhưng không có rule từ chối | Rule cấp quyền trả `NOT_APPLICABLE` | Không có `PERMIT` thì chặn, kể cả khi chưa có explicit deny |
-| Policy giới hạn tenant A; yêu cầu nhắm tenant B | Dựa vào target mismatch của một policy để bỏ qua kiểm tra tenant | Cưỡng chế tenant membership và resource scope tại PEP/service |
-| Thiếu thuộc tính nhóm/quyền nhưng engine giả định “false” | Lỗi dữ liệu bị biến thành không áp dụng | Phân biệt `INDETERMINATE`, fail closed và cảnh báo |
-| Policy cho `read` được tái sử dụng để xét `update` | Sai phạm vi action | Mỗi action được ánh xạ tới policy/permission tương ứng |
-| Nhiều policy độc lập trả kết quả khác nhau | Bộ kết hợp tùy tiện, một `PERMIT` che `DENY` | Định nghĩa thuật toán xử lý xung đột, có test cho mọi cặp kết quả |
-| Kiểm tra chỉ ở UI hoặc API gateway | Đường gọi trực tiếp qua service/worker không có PEP | Tập trung cưỡng chế tại điểm kiểm soát không thể bỏ qua |
+| API only blocks `DENY`, lets everything else pass | `NOT_APPLICABLE` is implicitly treated as allow | PEP executes only if the final decision is `PERMIT` |
+| New endpoint lacks a policy | All old rules do not apply | Deny by default; require registering new actions, testing, and review |
+| User role does not match, yet no deny rule exists | Grant rule returns `NOT_APPLICABLE` | Block whenever there is no `PERMIT`, even without an explicit deny |
+| Policy scoped to tenant A; request targets tenant B | Relying on one policy's target mismatch to skip tenant check | Enforce tenant membership and resource scope at PEP/service |
+| Missing group/permission attribute, engine assumes "false" | Data error converted into non-applicable | Distinguish `INDETERMINATE`, fail closed, and alert |
+| Policy for `read` reused to evaluate `update` | Wrong action scope | Map each action to its corresponding policy/permission |
+| Multiple independent policies return differing outcomes | Arbitrary combiner, one `PERMIT` hides a `DENY` | Define conflict resolution algorithm and test every pair of outcomes |
+| Checks only in UI or API gateway | Direct call path via service/worker has no PEP | Centralize enforcement at an unbypassable control point |
 
-Ví dụ lỗ hổng truy cập cấp đối tượng (**BOLA/IDOR**): User có quyền đọc `document-10`, đổi ID request sang `document-11` của người khác. Rule chỉ gán quyền trên `document-10` có thể trả `NOT_APPLICABLE` đối với `document-11`. Nếu API xem kết quả này là “không cần kiểm tra”, user sẽ đọc được tài liệu của người khác.
+Example of object-level access vulnerability (**BOLA/IDOR**): A user has permission to read `document-10`, swaps the request ID to someone else's `document-11`. A rule granting access only to `document-10` may return `NOT_APPLICABLE` for `document-11`. If the API treats that result as "no check needed", the user will read someone else's document.
 
-## 8. Quản lý policy và xử lý thay đổi
+## 8. Managing Policies and Handling Changes
 
-Để hạn chế khoảng trống chính sách, mỗi quyền cần có danh mục action, loại tài nguyên và phạm vi rõ ràng. Ví dụ:
+To minimize policy gaps, each permission needs a clear catalog of actions, resource types, and scopes. Example:
 
-| Action | Resource type | Phạm vi cần kiểm tra | Chính sách áp dụng |
+| Action | Resource Type | Scope to Verify | Applicable Policy |
 | --- | --- | --- | --- |
-| `invoice:read` | `invoice` | Tenant, quyền đối tượng và khả năng xem trường dữ liệu | Policy đọc |
-| `invoice:approve` | `invoice` | Tenant, vai trò duyệt, trạng thái, hạn mức, người lập | Policy phê duyệt |
-| `invoice:export` | `invoice` / danh sách | Tenant, phạm vi bản ghi, quyền export | Policy export |
-| `invoice:cancel` | `invoice` | Tenant, trạng thái và quyền hủy | Policy hủy |
+| `invoice:read` | `invoice` | Tenant, object permissions, and field visibility | Read policy |
+| `invoice:approve` | `invoice` | Tenant, approver role, state, limit, creator | Approval policy |
+| `invoice:export` | `invoice` / collection | Tenant, record scope, export permission | Export policy |
+| `invoice:cancel` | `invoice` | Tenant, state, and cancel permission | Cancellation policy |
 
-Nếu một action mới chưa có policy tương ứng, **không có rule nào khớp** là tín hiệu cần thiết kế quyền, không phải lý do bật tính năng cho mọi người dùng đã đăng nhập.
+If a new action lacks a corresponding policy, **no matching rule** is a signal to design authorization, not a reason to enable the feature for every logged-in user.
 
-Khi thay đổi rule:
+When changing rules:
 
-1. Ghi rõ **target** mới: action, loại resource, tenant hoặc trạng thái nào được bao phủ.
-2. Xem lại **độ bao phủ**: trường hợp từng `NOT_APPLICABLE` có chuyển thành `PERMIT` hay `DENY` không?
-3. Kiểm thử lại quy tắc **kết hợp** khi có nhiều policy, nhất là explicit deny.
-4. Phát hành với **policyVersion**, người phê duyệt, khả năng rollback và số liệu về tỷ lệ `PERMIT`/`DENY`/`NOT_APPLICABLE`/`INDETERMINATE`.
-5. Làm mới cache quyền hoặc cấu hình khi policy thay đổi, theo yêu cầu thu hồi quyền.
+1. Specify the new **target**: which action, resource type, tenant, or state is covered.
+2. Review **coverage**: do cases that used to be `NOT_APPLICABLE` shift to `PERMIT` or `DENY`?
+3. Retest **combining** rules when multiple policies exist, especially explicit denies.
+4. Release with **policyVersion**, approver, rollback capability, and metrics on `PERMIT`/`DENY`/`NOT_APPLICABLE`/`INDETERMINATE` rates.
+5. Refresh permission caches or configurations when policies change, per revocation requirements.
 
-Nhật ký đánh giá có thể bao gồm `timestamp`, `requestId`, `subjectId`, `tenantId`, `action`, `resourceType/resourceId`, `policyVersion`, `effect`, `reason`, `matchedRule` và **kết quả thực thi**. Ghi cả `NOT_APPLICABLE` giúp phát hiện endpoint mới hoặc rule sai target; ghi riêng `INDETERMINATE` giúp nhận diện PIP/PDP hỏng. Không lưu access token, mật khẩu, toàn bộ payload hay chi tiết nhạy cảm không cần thiết. Mã lý do quá cụ thể về dữ liệu tenant khác chỉ nên nằm trong log nội bộ được bảo vệ.
+Evaluation logs may include `timestamp`, `requestId`, `subjectId`, `tenantId`, `action`, `resourceType/resourceId`, `policyVersion`, `effect`, `reason`, `matchedRule`, and **execution outcome**. Logging `NOT_APPLICABLE` helps detect new endpoints or mis-targeted rules; logging `INDETERMINATE` separately helps detect broken PIPs/PDPs. Do not store access tokens, passwords, full payloads, or unnecessary sensitive details. Overly specific reason codes about another tenant's data should stay only in protected internal logs.
 
-## 9. Kiểm thử `NOT_APPLICABLE` có hệ thống
+## 9. Testing `NOT_APPLICABLE` Systematically
 
-Giả sử policy phê duyệt ở mục 6. Lan là thành viên hoạt động của tenant A với role `approver`, hạn mức **25 triệu**, tài khoản hoạt động. Hóa đơn `inv-A1` thuộc tenant A, do Minh lập, giá trị 18 triệu, `pending`, `frozen=false`. Hãy kiểm thử từng trường hợp sau:
+Assume the approval policy from section 6. Lan is an active member of tenant A with role `approver`, limit **25 million**, active account. Invoice `inv-A1` belongs to tenant A, created by Minh, value 18 million, `pending`, `frozen=false`. Test each of the following cases:
 
-| Ca | Điều kiện thay đổi | Kết quả PDP của policy minh họa | PEP có được thực hiện? |
+| Case | Changed Condition | Illustrative Policy PDP Outcome | May PEP Execute? |
 | --- | --- | --- | --- |
-| 1 | Request `invoice:approve` cho `inv-A1` | `PERMIT` | Có, nếu điều kiện còn đúng khi ghi |
-| 2 | Request `invoice:read` (ngoài target) | `NOT_APPLICABLE` | Không dựa trên policy này; cần quyết định cuối từ policy đọc |
-| 3 | Tài nguyên loại `document`, action `invoice:approve` | `NOT_APPLICABLE` | Không khi không có policy cho phép hợp lệ |
-| 4 | Role Lan đổi thành `viewer`; không có deny rule nào khác khớp | `NOT_APPLICABLE` | Không |
-| 5 | Hóa đơn ở trạng thái `approved` | `NOT_APPLICABLE` nếu không có rule từ chối khác | Không |
-| 6 | Hóa đơn `frozen=true`, các điều kiện P1 còn đúng | `DENY` | Không |
-| 7 | Người lập đổi thành Lan, P1 còn đúng | `DENY` | Không |
-| 8 | Hóa đơn 35 triệu, hạn mức chỉ 25 triệu | `NOT_APPLICABLE` | Không |
-| 9 | Hóa đơn thuộc B nhưng request đặt tenant A | `DENY` | Không |
-| 10 | Membership tenant A bị thu hồi | `DENY` | Không |
-| 11 | Không nạp được tài nguyên cần đánh giá | `INDETERMINATE` | Không |
-| 12 | `amountCents` không có hoặc không là số nguyên hợp lệ | `INDETERMINATE` | Không |
-| 13 | PIP lỗi, không xác định được role/limits | `INDETERMINATE` theo xử lý lỗi phù hợp | Không |
-| 14 | Action mới `invoice:force-approve` chưa được định nghĩa | `NOT_APPLICABLE` | Không |
+| 1 | Request `invoice:approve` for `inv-A1` | `PERMIT` | Yes, if conditions still hold on write |
+| 2 | Request `invoice:read` (outside target) | `NOT_APPLICABLE` | Not based on this policy; requires final decision from read policy |
+| 3 | Resource type `document`, action `invoice:approve` | `NOT_APPLICABLE` | No, unless another valid policy grants permission |
+| 4 | Lan's role changed to `viewer`; no other deny rule matches | `NOT_APPLICABLE` | No |
+| 5 | Invoice in `approved` state | `NOT_APPLICABLE` if no other deny rule exists | No |
+| 6 | Invoice `frozen=true`, P1 conditions still hold | `DENY` | No |
+| 7 | Creator changed to Lan, P1 still holds | `DENY` | No |
+| 8 | Invoice 35 million, limit only 25 million | `NOT_APPLICABLE` | No |
+| 9 | Invoice belongs to B, yet request sets tenant A | `DENY` | No |
+| 10 | Tenant A membership revoked | `DENY` | No |
+| 11 | Failed to load resource needed for evaluation | `INDETERMINATE` | No |
+| 12 | `amountCents` missing or not a valid integer | `INDETERMINATE` | No |
+| 13 | PIP fails, cannot determine role/limits | `INDETERMINATE` under proper error handling | No |
+| 14 | New undefined action `invoice:force-approve` | `NOT_APPLICABLE` | No |
 
-**Điểm cần thử kỹ:** với ca 2, policy `invoice:approve` trả `NOT_APPLICABLE` **không có nghĩa** user bị cấm đọc theo toàn bộ hệ thống; một policy `invoice:read` độc lập có thể cho phép. Cũng không có nghĩa được phép đọc nếu không tìm thấy policy đọc. Chỉ **quyết định cuối cùng** sau khi kết hợp đúng policy mới quyết định hành vi PEP.
+**Point to test carefully:** in case 2, the `invoice:approve` policy returning `NOT_APPLICABLE` **does not mean** the user is banned from reading across the whole system; a separate `invoice:read` policy may allow it. Nor does it mean reading is allowed if no read policy is found. Only the **final decision** after properly combining policies determines PEP behavior.
 
-Các cấp kiểm thử nên gồm:
+Testing levels should include:
 
-- **Unit test PDP:** tạo tập dữ liệu tối thiểu cho target mismatch, điều kiện không khớp, explicit deny, input thiếu, lỗi và các tổ hợp `PERMIT/DENY/NOT_APPLICABLE/INDETERMINATE`.
-- **Integration test API/DB:** gọi API với principal có cùng role nhưng khác tenant hoặc quyền đối tượng; thử thay ID trong URL, body, GraphQL và export; đảm bảo kết quả không `PERMIT` thì không có thao tác trái quyền.
-- **Contract test PEP:** kiểm chứng rằng chỉ `PERMIT` cuối cùng mới đi qua; giả lập `NOT_APPLICABLE`, `INDETERMINATE` và lỗi policy để xác nhận fail closed.
-- **Regression test khi thêm action/policy:** action mới mặc định bị chặn trước khi có rule, thuật toán kết hợp không bị đổi ngầm khi thêm policy.
-- **Kiểm tra cache/đồng thời:** đổi role, thu hồi ACL, khóa hóa đơn giữa bước PDP và commit; đáp ứng hợp đồng hiệu lực thu hồi của ứng dụng.
+- **PDP unit tests:** build minimal datasets for target mismatch, unmatched conditions, explicit deny, missing inputs, errors, and `PERMIT/DENY/NOT_APPLICABLE/INDETERMINATE` combinations.
+- **API/DB integration tests:** call APIs with principals holding the same role yet different tenants or object permissions; try swapping IDs in URL, body, GraphQL, and exports; ensure non-`PERMIT` outcomes perform no unauthorized operations.
+- **PEP contract tests:** verify that only a final `PERMIT` passes through; simulate `NOT_APPLICABLE`, `INDETERMINATE`, and policy errors to confirm fail closed.
+- **Regression tests when adding actions/policies:** new actions are blocked by default before rules exist, and the combining algorithm does not silently change when adding policies.
+- **Cache/concurrency checks:** change roles, revoke ACLs, lock invoices between PDP and commit; verify compliance with the application's revocation contract.
 
-Đừng viết test chỉ khẳng định “hàm trả như đang được code”. Bảng kỳ vọng phải xuất phát từ quy tắc quyền nghiệp vụ, kèm xác minh tài nguyên thực không bị đọc/sửa trái phép.
+Do not write tests that merely assert "the function returns what was coded". Expected tables must derive from business authorization rules, accompanied by verification that real resources are not unauthorizedly read/modified.
 
-## 10. Bài tập vận dụng
+## 10. Practice Exercise
 
-Giả sử hệ thống có ba policy:
+Suppose a system has three policies:
 
-- **`P-READ`:** chỉ xét `document:read`; trả `PERMIT` khi user có ACL đọc tài liệu, ngược lại `NOT_APPLICABLE`.
-- **`P-UPDATE`:** chỉ xét `document:update`; trả `PERMIT` khi user là editor của đúng tenant và có quyền sửa tài liệu chưa khóa, ngược lại `NOT_APPLICABLE`.
-- **`P-BLOCK`:** trả `DENY` khi tài liệu bị khóa và action là `document:update`; trong các trường hợp khác trả `NOT_APPLICABLE`.
+- **`P-READ`:** evaluates only `document:read`; returns `PERMIT` when the user has a document read ACL, otherwise `NOT_APPLICABLE`.
+- **`P-UPDATE`:** evaluates only `document:update`; returns `PERMIT` when the user is an editor in the right tenant and allowed to edit unlocked documents, otherwise `NOT_APPLICABLE`.
+- **`P-BLOCK`:** returns `DENY` when the document is locked and the action is `document:update`; returns `NOT_APPLICABLE` in all other cases.
 
-Sử dụng thuật toán kết hợp deny-overrides như mục 4 và mặc định từ chối tại PEP. Hãy xác định kết quả cuối cùng:
+Using the deny-overrides combining algorithm from section 4 and deny by default at the PEP, determine the final outcome:
 
-1. User có ACL đọc gọi `document:read` lên tài liệu đang hoạt động.
-2. User có ACL đọc nhưng không có quyền sửa gọi `document:update`.
-3. Editor có quyền sửa gọi `document:update` lên tài liệu bị khóa.
-4. Một request gọi `document:archive` nhưng chưa có policy nào cho action này.
-5. Một policy cho `PERMIT` nhưng PIP khác báo `INDETERMINATE` vì lỗi thuộc tính bắt buộc.
-6. User tại tenant A cố đọc tài liệu tenant B mà không có quyền chia sẻ liên tenant.
+1. A user with a read ACL calls `document:read` on an active document.
+2. A user with a read ACL but no update permission calls `document:update`.
+3. An editor with update permission calls `document:update` on a locked document.
+4. A request calls `document:archive` when no policy exists yet for this action.
+5. One policy returns `PERMIT` while another PIP reports `INDETERMINATE` due to a mandatory attribute error.
+6. A user in tenant A tries to read a tenant B document without cross-tenant sharing permission.
 
-**Đáp án tham khảo:**
+**Reference Answers:**
 
-| Câu | Kết quả | Diễn giải |
+| Question | Outcome | Explanation |
 | --- | --- | --- |
-| 1 | `PERMIT` | `P-READ` khớp; các policy còn lại không áp dụng |
-| 2 | `NOT_APPLICABLE` → chặn | Không policy cho phép `update`; quyền `read` không thay thế |
-| 3 | `DENY` | `P-BLOCK` từ chối và thắng `PERMIT` từ `P-UPDATE` |
-| 4 | `NOT_APPLICABLE` → chặn | Action mới chưa có policy, áp dụng deny by default tại PEP |
-| 5 | `INDETERMINATE` → chặn theo combiner minh họa | Không dùng `PERMIT` để che lỗi thuộc tính bắt buộc |
-| 6 | `DENY` tại ranh giới tenant; chặn | Không được dùng `NOT_APPLICABLE` để bỏ kiểm tra tenant/đối tượng |
+| 1 | `PERMIT` | `P-READ` matches; remaining policies do not apply |
+| 2 | `NOT_APPLICABLE` → block | No policy grants `update`; `read` permission does not substitute |
+| 3 | `DENY` | `P-BLOCK` denies and overrides `PERMIT` from `P-UPDATE` |
+| 4 | `NOT_APPLICABLE` → block | New action has no policy; default deny applies at PEP |
+| 5 | `INDETERMINATE` → block under illustrative combiner | Do not use `PERMIT` to hide a mandatory attribute error |
+| 6 | `DENY` at tenant boundary; block | Do not use `NOT_APPLICABLE` to skip tenant/object checks |
 
-## 11. Ghi nhớ
+## 11. Key Takeaway
 
-**`NOT_APPLICABLE` là “chính sách này không đưa ra quyết định cho yêu cầu”, không phải “được phép”.** Phân biệt nó với `DENY` và `INDETERMINATE` giúp hệ thống kết hợp rule đúng, giải thích nguyên nhân và phát hiện khoảng trống policy. Authorization hiệu quả cần dữ liệu **subject/action/resource/context** đáng tin, quyền RBAC/ABAC/ACL gắn đúng tenant và đối tượng, thuật toán kết hợp được công bố rõ và PEP luôn **chỉ thực thi khi có quyết định cuối `PERMIT`**. Khi không có rule phù hợp, khi dữ liệu thiếu hoặc khi policy lỗi, hành động nhạy cảm phải được chặn và ghi nhận để kiểm toán.
+**`NOT_APPLICABLE` means "this policy does not issue a decision for the request", not "allowed".** Distinguishing it from `DENY` and `INDETERMINATE` enables systems to combine rules accurately, explain causes, and detect policy gaps. Effective authorization requires trusted **subject/action/resource/context** data, RBAC/ABAC/ACL permissions bound to the right tenant and object, a clearly published combining algorithm, and a PEP that **always executes only when there is a final `PERMIT` decision**. When no rule matches, data is missing, or a policy fails, sensitive actions must be blocked and logged for auditing.

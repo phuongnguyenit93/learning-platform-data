@@ -1,45 +1,45 @@
-# Tenant isolation — Cô lập tenant trong khôi phục tài khoản
+# Tenant isolation in account recovery
 
-## 1. Vì sao luồng khôi phục dễ làm thủng ranh giới tenant?
+## 1. Why do recovery flows easily breach tenant boundaries?
 
-Trong hệ thống nhiều tenant, mỗi tổ chức hoặc không gian sử dụng có ranh giới dữ liệu, quản trị và chính sách riêng. Luồng đăng nhập thông thường thường có sẵn phiên người dùng để xác định ngữ cảnh, nhưng khôi phục tài khoản lại diễn ra khi người dùng chưa đăng nhập hoặc đã mất phương thức xác thực. Vì vậy, nếu thiết kế chỉ dựa vào một trường `tenantId` do trình duyệt gửi, hệ thống có thể xử lý sai tổ chức ngay từ bước đầu.
+In a multi-tenant system, each organization or workspace has its own data, administrative, and policy boundaries. Normal sign-in flows typically have an existing user session to establish context, whereas account recovery happens when the user is not signed in or has lost their authentication method. Therefore, if the design relies only on a `tenantId` field sent by the browser, the system can process the wrong organization from the very first step.
 
-**Tenant isolation** trong khôi phục tài khoản là việc bảo đảm một yêu cầu chỉ đọc dữ liệu, đánh giá chính sách, cấp quyền và thay đổi trạng thái trong phạm vi tenant đã được xác định và cho phép. Ranh giới này phải được giữ ở mọi thành phần, không chỉ tại giao diện hoặc endpoint đầu tiên.
+**Tenant isolation** in account recovery means ensuring a request only reads data, evaluates policies, issues permissions, and mutates state within the determined and authorized tenant scope. This boundary must be enforced across every component, not just at the UI or the initial endpoint.
 
-Đối với `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, việc cô lập cần bao phủ khôi phục mật khẩu, MFA, passkey và thiết bị xác thực; đồng thời bảo vệ bằng chứng danh tính, quyết định quản trị, token dùng một lần, phiên và các tác vụ chống lạm dụng.
+For `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, isolation must cover recovery of passwords, MFA, passkeys, and authentication devices; while also protecting identity evidence, administrative decisions, one-time tokens, sessions, and anti-abuse controls.
 
-### Ví dụ mở đầu
+### Opening example
 
-Hai tenant `tenant-red` và `tenant-blue` cùng có một hồ sơ sử dụng địa chỉ `user@example.test`. Người dùng bắt đầu khôi phục trong cổng của `tenant-red`, nhưng một truy vấn chỉ tìm theo email và lấy kết quả đầu tiên. Nếu kết quả thuộc `tenant-blue`, liên kết khôi phục có thể tác động đến tài khoản sai tổ chức.
+Two tenants `tenant-red` and `tenant-blue` both have a profile using `user@example.test`. A user initiates recovery in `tenant-red`'s portal, but a query searches only by email and takes the first result. If the result belongs to `tenant-blue`, the recovery link can affect the wrong organization's account.
 
-Ngay cả khi bước tìm tài khoản đúng, lỗi vẫn có thể xuất hiện ở bước sau: token không gắn tenant, worker mất ngữ cảnh, cache dùng khóa chỉ gồm email hoặc người duyệt có quyền ở red nhưng lại phê duyệt yêu cầu thuộc blue.
+Even if the account lookup step is right, flaws can still appear later: tokens not bound to a tenant, workers losing context, caches using email-only keys, or a reviewer authorized in red approving a request belonging to blue.
 
-## 2. Xác định mô hình danh tính trước khi đặt ranh giới
+## 2. Identify the identity model before setting boundaries
 
-Không phải hệ thống nhiều tenant nào cũng lưu tài khoản giống nhau. Cần phân biệt các đối tượng sau:
+Not every multi-tenant system stores accounts the same way. The following entities must be distinguished:
 
-| Đối tượng | Ý nghĩa | Câu hỏi cần làm rõ |
+| Entity | Meaning | Questions to clarify |
 |---|---|---|
-| Danh tính toàn cục | Một chủ thể dùng chung trên nền tảng | Mật khẩu hoặc yếu tố xác thực có tác động đến mọi tenant không? |
-| Tài khoản thuộc tenant | Một tài khoản được sở hữu trong một tenant cụ thể | Credential có độc lập với tenant khác không? |
-| Quan hệ thành viên | Liên kết chủ thể với tenant và quyền trong tenant | Khôi phục truy cập có làm thay đổi membership không? |
-| Yêu cầu khôi phục | Một quy trình có mục đích, căn cứ và thời hạn | Nó được phép thay đổi đối tượng nào? |
+| Global identity | A shared subject across the platform | Does the password or authentication factor affect all tenants? |
+| Tenant-owned account | An account owned within a specific tenant | Are credentials independent from other tenants? |
+| Membership | Association of the subject with a tenant and permissions within it | Does restoring access modify membership? |
+| Recovery request | A workflow with purpose, basis, and expiration | Which entity is it permitted to modify? |
 
-### Mô hình tài khoản độc lập theo tenant
+### Tenant-independent account model
 
-Trong mô hình này, tài khoản red và blue có thể dùng cùng email nhưng có credential, chính sách và vòng đời riêng. Một thao tác khôi phục cho red không được đổi MFA hoặc mật khẩu của blue.
+In this model, the red and blue accounts may share the same email but have separate credentials, policies, and lifecycles. A recovery operation for red must not change the MFA or password of blue.
 
-### Mô hình danh tính toàn cục, nhiều membership
+### Global identity, multiple memberships model
 
-Trong mô hình này, đổi mật khẩu của một danh tính toàn cục có thể ảnh hưởng khả năng đăng nhập vào nhiều tenant. Không thể biến một thao tác toàn cục thành thao tác cục bộ chỉ bằng cách thêm `tenantId` vào URL.
+In this model, changing a global identity's password can affect sign-in across multiple tenants. A global operation cannot be turned into a local operation merely by adding `tenantId` to the URL.
 
-Quản trị viên của red không nên tự có quyền đặt lại credential toàn cục cho người dùng rồi gián tiếp tác động đến blue. Hệ thống cần một luồng khôi phục toàn cục với thẩm quyền và chính sách tương ứng, hoặc một hành động cục bộ thực sự chỉ giới hạn ở membership của red.
+An administrator of red should not automatically have permission to reset a user's global credential and thereby indirectly affect blue. The system needs a global recovery flow with corresponding authority and policy, or a truly local action limited strictly to red's membership.
 
-Phạm vi quyết định phải phản ánh tác động thực tế. Nếu credential là toàn cục, việc khôi phục không được mô tả như thể chỉ thay đổi một tenant. Đồng thời, quy trình toàn cục cũng không được tự cấp lại membership hoặc vai trò đã bị thu hồi trong các tenant.
+Decision scope must reflect actual impact. If the credential is global, recovery must not be described as changing only one tenant. At the same time, a global workflow must not automatically restore revoked memberships or roles inside tenants.
 
-## 3. Các bất biến cần giữ xuyên suốt
+## 3. Invariants to maintain end to end
 
-Với mô hình tài khoản thuộc tenant, một tập bất biến minh họa là:
+In the tenant-owned account model, an illustrative set of invariants is:
 
 ```text
 request.tenantId == account.tenantId
@@ -50,44 +50,44 @@ evidence.tenantId == request.tenantId
 operation.tenantId == request.tenantId
 ```
 
-Các so sánh phải đi cùng định danh yêu cầu, tài khoản và mục đích. Cùng tenant không có nghĩa mọi yêu cầu hoặc mọi tài khoản trong tenant đều dùng chung quyền khôi phục.
+Comparisons must accompany the request identifier, account, and purpose. Being in the same tenant does not mean every request or every account in the tenant shares recovery authority.
 
-Những bất biến khác gồm:
+Other invariants include:
 
-- Một quản trị viên chỉ tác động đến tenant và hành động mà họ có thẩm quyền.
-- Token của tenant này không đổi được thành quyền trên tenant khác.
-- Chính sách, template và đích thông báo được lấy từ cấu hình có thẩm quyền của phạm vi đang xử lý.
-- Thiếu tenant hoặc ngữ cảnh mâu thuẫn không được chuyển thành truy vấn toàn hệ thống.
-- Một tác vụ nền không được kế thừa ngữ cảnh tenant từ tác vụ trước.
-- Các đầu ra như log, bằng chứng, thông báo và tệp xuất không làm lộ dữ liệu tenant khác.
+- An administrator acts only on the tenant and actions for which they have authority.
+- A token for one tenant cannot be exchanged for permissions in another tenant.
+- Policies, templates, and notification destinations are fetched from the authoritative configuration of the active scope.
+- Missing tenant or conflicting context must never turn into a system-wide query.
+- A background job must never inherit tenant context from a previous job.
+- Outputs such as logs, evidence, notifications, and exports must not leak data from other tenants.
 
-Nếu có luồng toàn cục hoặc quy trình qua nhiều tenant được phép, cần mô hình hóa phạm vi đó rõ ràng. Không dùng tenant mặc định hay quyền bỏ qua kiểm tra như một ngoại lệ ngầm cho các thao tác khó phân loại.
+If global flows or authorized cross-tenant workflows exist, that scope must be modeled explicitly. Never use a default tenant or check-bypass permission as an implicit exception for hard-to-classify operations.
 
-## 4. Xác định tenant không đồng nghĩa xác thực người yêu cầu
+## 4. Resolving a tenant is not authenticating the requester
 
-Một yêu cầu công khai có thể xác định tenant qua tên miền đã đăng ký, đường dẫn cổng tổ chức hoặc mã tổ chức. Đây là bước định tuyến tới đúng ngữ cảnh, chưa chứng minh người gửi là thành viên hoặc chủ tài khoản.
+A public request may identify a tenant via a registered domain, organization portal path, or organization code. This is a routing step to the right context; it does not prove the sender is a member or account owner.
 
-Hệ thống nên chuyển các thông tin bên ngoài thành một định danh tenant chuẩn qua cấu hình được kiểm soát. Không tin trực tiếp một header, tên miền hay giá trị query chỉ vì nó có định dạng hợp lệ.
+The system should map external inputs into a canonical tenant identifier via controlled configuration. Do not directly trust a header, domain, or query value merely because it is well-formed.
 
-Ví dụ:
+For example:
 
 ```text
-Thông tin định tuyến do client gửi
-    → đối chiếu với cấu hình tenant được chấp nhận
-    → tạo ngữ cảnh tenant chuẩn
-    → tìm tài khoản và áp dụng chính sách trong phạm vi đó
-    → thực hiện xác minh danh tính theo luồng khôi phục
+Routing info sent by client
+    → match against accepted tenant configuration
+    → build canonical tenant context
+    → look up account and apply policy within that scope
+    → perform identity verification per recovery flow
 ```
 
-Với endpoint đã xác thực, tenant được chọn còn phải phù hợp với quyền của người gọi hoặc với một quyền thao tác đã cấp. Người có membership ở nhiều tenant không được tự động dùng quyền của tenant này cho tenant khác.
+For authenticated endpoints, the selected tenant must also align with the caller's permissions or an issued operation grant. A user with memberships in multiple tenants must not automatically use one tenant's permissions in another.
 
-Với endpoint bắt đầu khôi phục chưa xác thực, hệ thống có thể cho phép gửi yêu cầu trong tenant được xác định theo chính sách công khai. Điều đó không cấp quyền đọc hồ sơ, nhận biết membership ở tenant khác hoặc thay đổi yếu tố xác thực trước khi hoàn tất các điều kiện cần thiết.
+For unauthenticated recovery-initiation endpoints, the system may allow submitting requests within the resolved tenant under public policy. That does not grant permission to read profiles, discover memberships in other tenants, or change authentication factors before completing required conditions.
 
-Nếu nguồn tenant từ URL, phiên và token mâu thuẫn, không âm thầm ưu tiên một nguồn tùy từng endpoint. Cần một contract rõ ràng về nguồn có thẩm quyền và cách từ chối khi phạm vi không khớp.
+If tenant sources from the URL, session, and token conflict, do not silently prioritize one source differently across endpoints. A clear contract is needed for the authoritative source and how mismatches are rejected.
 
-## 5. Tra cứu tài khoản và bảo vệ danh tính người dùng
+## 5. Account lookup and protecting user identity
 
-Một truy vấn nguy hiểm trong mô hình tài khoản cục bộ là:
+A dangerous query in the local account model is:
 
 ```sql
 SELECT account_id
@@ -95,9 +95,9 @@ FROM account
 WHERE normalized_email = :normalized_email;
 ```
 
-Nếu email không duy nhất toàn hệ thống, truy vấn có thể trả nhiều tài khoản. Ngay cả khi email được đặt duy nhất toàn cục, việc tìm được tài khoản vẫn chưa chứng minh quyền thực hiện một hành động thuộc tenant.
+If emails are not globally unique, the query may return multiple accounts. Even if emails are enforced globally unique, finding an account still does not prove authority to perform a tenant-scoped action.
 
-Trong mô hình cục bộ, truy vấn cần phạm vi phù hợp:
+In the local model, the query needs the appropriate scope:
 
 ```sql
 SELECT account_id, tenant_id, status
@@ -106,17 +106,17 @@ WHERE tenant_id = :trusted_tenant_id
   AND normalized_email = :normalized_email;
 ```
 
-`:trusted_tenant_id` là tenant chuẩn đã được backend xác định cho thao tác. Nó không phải một tham số mà client được phép đổi để mở rộng truy vấn sau khi đã có quyền khôi phục cho tenant khác.
+`:trusted_tenant_id` is the canonical tenant resolved by the backend for the operation. It is not a parameter the client is allowed to swap to broaden the query after obtaining recovery authority for another tenant.
 
-Chuẩn hóa email cần theo quy tắc định danh của hệ thống. Không tự suy ra hai tài khoản là một chỉ vì chuỗi email trông giống nhau hoặc dùng cùng tên hiển thị.
+Email normalization must follow the system's identity rules. Do not automatically infer two accounts are the same merely because email strings look similar or share the same display name.
 
-Phản hồi công khai nên tránh tiết lộ tài khoản tồn tại ở tenant nào, có membership ở tổ chức khác hay đang dùng loại MFA gì. Một thông báo chấp nhận xử lý phù hợp có thể được dùng cho cả trường hợp không tìm được tài khoản, nhưng các đường xử lý, giới hạn gửi và thông báo cũng cần được thiết kế để giảm khả năng suy đoán ngoài ý muốn.
+Public responses should avoid revealing which tenant an account exists in, whether it has memberships in other organizations, or what MFA type it uses. An appropriate acknowledgment message can be used even when no account is found, though processing paths, rate limits, and notifications must also be designed to reduce unintended inference.
 
-Không gửi danh sách tenant mà một email tham gia cho người chưa được xác minh chỉ để họ chọn nơi khôi phục. Nếu cần hỗ trợ tìm cổng tổ chức, đó phải là một luồng được thiết kế với chính sách tiết lộ thông tin riêng.
+Do not send the list of tenants an email belongs to to an unverified person just so they can pick where to recover. If portal discovery assistance is needed, it must be a dedicated flow with its own disclosure policy.
 
-## 6. Ràng buộc challenge, token và quyền khôi phục
+## 6. Binding challenges, tokens, and recovery grants
 
-Một bản ghi quyền khôi phục cục bộ có thể chứa:
+A local recovery grant record may contain:
 
 ```text
 grantId
@@ -132,15 +132,15 @@ consumedAt
 revokedAt
 ```
 
-Token giao cho người dùng có thể là giá trị mờ tham chiếu bản ghi phía máy chủ hoặc mang dữ liệu đã được bảo vệ toàn vẹn theo thiết kế. Dù chọn cách nào, đường đổi token phải kiểm tra đúng tenant, tài khoản, yêu cầu, mục đích và trạng thái hiện tại.
+The token handed to the user may be an opaque value referencing a server-side record or carry integrity-protected data by design. Either way, the token-redemption path must verify the exact tenant, account, request, purpose, and current state.
 
-Một token có chữ ký hợp lệ chưa đủ nếu handler cho phép sử dụng nó ở endpoint tenant khác. Tính toàn vẹn của token không thay thế kiểm tra phạm vi của hành động.
+A token with a valid signature is insufficient if the handler allows it to be used at another tenant's endpoint. Token integrity does not replace action scope verification.
 
-Ví dụ, liên kết bắt đầu trong red và được sửa đường dẫn sang blue phải bị từ chối nếu token vẫn đại diện cho quyền của red. Backend không được tìm token toàn cục rồi lấy tenant từ URL để thực hiện thay đổi ở một tài khoản khác có cùng email.
+For example, a link initiated in red whose path is altered to blue must be rejected if the token still represents red's grant. The backend must not look up the token globally and then take the tenant from the URL to modify a different account sharing the same email.
 
-### Dùng một lần trong đúng phạm vi
+### One-time use within the right scope
 
-Tại thao tác cuối, tiêu thụ quyền và thay đổi yếu tố xác thực cần được phối hợp bằng một cơ chế nhất quán phù hợp. Một cập nhật có điều kiện minh họa:
+At the final operation, grant consumption and authentication factor mutation must be coordinated by an appropriate consistency mechanism. An illustrative conditional update:
 
 ```sql
 UPDATE recovery_grant
@@ -156,29 +156,29 @@ WHERE grant_id = :grant_id
   AND expires_at > :decision_time;
 ```
 
-Các tham số cần được ràng buộc từ quyền và yêu cầu đã được xác minh, không lấy độc lập từ client. Đoạn SQL chỉ minh họa điều kiện trên grant; việc đổi mật khẩu hoặc MFA cũng phải tác động đúng tài khoản trong đúng tenant và được phối hợp nguyên tử hoặc qua giao thức phù hợp.
+Parameters must be bound from the verified grant and request, not taken independently from the client. The SQL only illustrates conditions on the grant; password or MFA updates must also affect the exact account in the exact tenant and be coordinated atomically or via an appropriate protocol.
 
-Nếu cập nhật không thành công, không tiếp tục thay đổi credential dựa trên kết quả kiểm tra cũ. Retry phải tra cứu operation theo phạm vi đã ràng buộc, không cấp thêm một quyền mới hoặc chuyển sang tenant khác.
+If the update fails, do not proceed with credential changes based on a stale check result. Retries must look up the operation within the bound scope, without issuing a new grant or switching to another tenant.
 
-## 7. Cô lập trong mô hình dữ liệu và kho lưu trữ
+## 7. Isolation in data models and storage
 
-Mỗi tài nguyên có phạm vi tenant cần được mô hình hóa rõ: tài khoản, yêu cầu, bằng chứng, quyết định, challenge, grant, operation và nhật ký liên quan.
+Every tenant-scoped resource must be explicitly modeled: account, request, evidence, decision, challenge, grant, operation, and related logs.
 
-Với cơ sở dữ liệu dùng chung, một biện pháp có thể là dùng khóa hoặc ràng buộc quan hệ bao gồm tenant. Ví dụ, quan hệ từ yêu cầu tới tài khoản phải bảo đảm cặp `(tenant_id, account_id)` tham chiếu đúng tài khoản trong tenant đó, thay vì chỉ kiểm tra `account_id` ở một bảng khác.
+With a shared database, one measure is using keys or relational constraints that include the tenant. For example, the relationship from request to account should ensure the `(tenant_id, account_id)` pair references the exact account in that tenant, rather than only checking `account_id` in another table.
 
-Điều này hỗ trợ phát hiện lỗi gán chéo phạm vi, nhưng không thay thế kiểm tra thẩm quyền ở tầng ứng dụng. Một người có quyền đọc tất cả các hàng vẫn có thể truy vấn sai nếu đường gọi không bị giới hạn.
+This helps catch cross-scope assignment bugs, though it does not replace application-layer authorization checks. Someone permitted to read all rows can still query the wrong data if the call path is not constrained.
 
-Các mô hình tách schema hoặc tách cơ sở dữ liệu tạo thêm ranh giới vận hành nhưng vẫn cần chọn đúng đích kết nối. Dùng riêng database cho mỗi tenant không giúp nếu bộ định tuyến chọn nhầm database hoặc một tài khoản dịch vụ được dùng tùy ý trên mọi database.
+Separated-schema or separated-database models add operational boundaries but still require selecting the right connection target. Having a separate database per tenant does not help if the router picks the wrong database or a service account is used arbitrarily across all databases.
 
-Nếu dùng chính sách lọc hàng hoặc ngữ cảnh kết nối để hỗ trợ cô lập, phải quản lý đúng vòng đời của ngữ cảnh đó. Kết nối tái sử dụng không được mang tenant của request trước sang request sau. Các đường đọc đặc biệt, job nền và công cụ quản trị cũng cần nằm trong thiết kế, không chỉ API thông thường.
+If row-level filtering policies or connection contexts are used to aid isolation, the context lifecycle must be managed properly. Reused connections must not carry the previous request's tenant into the next request. Special read paths, background jobs, and admin tools must also be included in the design, not just standard APIs.
 
-Tệp bằng chứng và bản xuất phải được bảo vệ tương tự. Một tiền tố tên tệp chứa tenant chỉ là cách tổ chức; quyền đọc vẫn phải kiểm tra tenant và người gọi. URL tạm thời cần được cấp đúng phạm vi và không xuất hiện trong log hoặc thông báo của tenant khác.
+Evidence files and exports must be protected similarly. A filename prefix containing the tenant is only organization; read permissions must still verify the tenant and caller. Temporary URLs must be issued with the proper scope and never appear in logs or notifications of another tenant.
 
-## 8. API, repository và ngữ cảnh có kiểu rõ ràng
+## 8. Strongly typed APIs, repositories, and context
 
-Các giao diện nội bộ có thể yêu cầu tenant như một phần bắt buộc của thao tác, thay vì cho phép tham số tùy chọn rồi dùng truy vấn toàn cục khi thiếu.
+Internal interfaces can require the tenant as a mandatory part of operations, rather than allowing an optional parameter and falling back to a global query when missing.
 
-Minh họa bằng Java:
+Java illustration:
 
 ```java
 record TenantId(String value) {
@@ -197,17 +197,17 @@ interface RecoveryRequestRepository {
 }
 ```
 
-`RecoveryRequest` trong ví dụ là kiểu miền do ứng dụng định nghĩa. Các kiểu bọc giúp biểu diễn phạm vi trong lời gọi, không tự xác thực chuỗi bên trong hoặc cấp quyền cho người gọi.
+`RecoveryRequest` in the example is an application-defined domain type. Wrapper types help express scope in calls; they do not automatically validate the inner string or grant permissions to the caller.
 
-Tenant vẫn phải đến từ bước phân giải và kiểm tra phù hợp. Đóng một giá trị client gửi vào `TenantId` không làm nó trở thành ngữ cảnh đáng tin cậy.
+The tenant must still come from a proper resolution and verification step. Wrapping a client-sent value in `TenantId` does not make it trusted context.
 
-Nên phân biệt rõ API cục bộ với API quản trị toàn cục. Một hàm toàn cục cần thẩm quyền đặc biệt không nên được dùng như phương án dự phòng khi truy vấn cục bộ không có kết quả.
+Local APIs should be clearly separated from global administrative APIs. A global function requiring special authority should not be used as a fallback when a local query returns no results.
 
-## 9. Cache, giới hạn lạm dụng và trạng thái tạm
+## 9. Caches, abuse limits, and transient state
 
-Ranh giới tenant dễ bị mất trong những thành phần không phải cơ sở dữ liệu chính. Các khóa như `recovery:user@example.test` hoặc `request:123` có thể trộn dữ liệu nếu định danh chỉ duy nhất trong từng tenant.
+Tenant boundaries are easily lost outside the primary database. Keys like `recovery:user@example.test` or `request:123` can mix data if identifiers are unique only within each tenant.
 
-Khóa cache minh họa cần mang phạm vi phù hợp:
+Illustrative cache keys must carry appropriate scope:
 
 ```text
 recovery-request:{tenantId}:{requestId}:{requestVersion}
@@ -215,17 +215,17 @@ recovery-policy:{tenantId}:{policyVersion}
 recovery-challenge:{tenantId}:{challengeId}
 ```
 
-Không đưa token thô vào khóa có thể bị ghi log hoặc quan sát ngoài phạm vi. Quy ước đặt khóa cũng không thay thế kiểm soát quyền truy cập kho cache.
+Do not put raw tokens into keys that may be logged or observed outside the scope. Key naming conventions also do not replace cache access controls.
 
-Giới hạn chống lạm dụng cần xem xét nhiều chiều: tenant, tài khoản trong tenant, nguồn gửi, loại hành động và mức toàn nền tảng. Chỉ giới hạn theo tenant có thể cho phép hành vi phân tán qua nhiều tenant; chỉ giới hạn theo email toàn cục có thể khiến một tenant làm gián đoạn khôi phục của tenant khác.
+Abuse limits must consider multiple dimensions: tenant, account within tenant, request origin, action type, and platform-wide level. Limiting solely by tenant may allow distributed abuse across multiple tenants; limiting solely by global email may allow one tenant to disrupt recovery for another tenant.
 
-Các giới hạn dùng chung cần được thiết kế có chủ đích cho mục tiêu chống lạm dụng, không vô tình trộn hồ sơ hoặc làm lộ membership. Một yêu cầu xấu ở blue không nên tự động khóa đăng nhập của tài khoản red chỉ vì chúng dùng cùng chuỗi email, trừ khi có một chính sách bảo vệ danh tính toàn cục thực sự phù hợp với mô hình hệ thống.
+Shared limits must be designed deliberately for anti-abuse goals without accidentally mixing profiles or exposing memberships. A malicious request in blue should not automatically lock sign-in for red's account merely because they share the same email string, unless there is a genuine global identity protection policy matching the system model.
 
-## 10. Hàng đợi, worker và callback
+## 10. Queues, workers, and callbacks
 
-Tác vụ nền không có phiên trình duyệt để suy ra tenant. Job cần tham chiếu phạm vi rõ ràng và được tạo bởi một nguồn có thẩm quyền.
+Background tasks have no browser session from which to infer the tenant. Jobs need explicit scope references and must be created by an authoritative source.
 
-Một payload minh họa:
+An illustrative payload:
 
 ```text
 jobId
@@ -236,35 +236,35 @@ requestVersion
 expectedAction
 ```
 
-Worker kiểm tra tính hợp lệ của nguồn job, đọc yêu cầu trong đúng tenant và đối chiếu các thuộc tính trước khi thực hiện. Sự hiện diện của `tenantId` trong JSON không phải bằng chứng payload đáng tin cậy.
+The worker verifies the validity of the job source, reads the request in the exact tenant, and cross-checks attributes before executing. The presence of `tenantId` in JSON is not proof of a trusted payload.
 
-Nếu request đã bị hủy, đổi phiên bản hoặc tenant không còn cho phép thao tác đó, job cũ không được tiếp tục dựa trên ảnh chụp trạng thái đã lưu từ trước. Retry phải giữ nguyên phạm vi operation đã được cấp, không tự tìm một tài khoản tương tự ở tenant khác khi tài nguyên không còn tồn tại.
+If the request has been canceled, changed version, or the tenant no longer permits that operation, an old job must not proceed based on a previously saved state snapshot. Retries must preserve the granted operation scope and not automatically look for a similar account in another tenant when the resource no longer exists.
 
-Worker xử lý nhiều tenant phải khởi tạo và dọn ngữ cảnh theo từng job. Không dựa vào một biến toàn cục hoặc ngữ cảnh luồng còn sót lại. Nếu framework có cơ chế truyền ngữ cảnh, vẫn cần bảo đảm nó đi qua đúng ranh giới bất đồng bộ và được xóa khi hoàn tất.
+Multi-tenant workers must initialize and clear context per job. Do not rely on global variables or leftover thread context. Even if a framework provides context propagation, ensure it crosses asynchronous boundaries properly and is cleared upon completion.
 
-Callback từ nhà cung cấp xác minh phải được ràng buộc với phiên xác minh và yêu cầu đã tạo từ trước. Không chấp nhận một kết quả chỉ vì nó có email và tenant trùng với dữ liệu do callback tự khai báo. Nguồn callback, tính toàn vẹn và khả năng giao lại đều cần được xử lý theo contract của tích hợp.
+Callbacks from verification providers must be bound to the previously created verification session and request. Do not accept a result solely because its self-reported email and tenant match. Callback origin, integrity, and redelivery must all be handled according to the integration contract.
 
-## 11. Chính sách tenant, thông báo và liên kết khôi phục
+## 11. Tenant policies, notifications, and recovery links
 
-Mỗi tenant có thể có quy tắc về loại yếu tố dự phòng, thời hạn, số người duyệt hoặc kênh thông báo. Cấu hình cần được tra cứu bằng tenant chuẩn và phiên bản chính sách phù hợp.
+Each tenant may have rules for backup factor types, lifetimes, approver counts, or notification channels. Configuration must be looked up using the canonical tenant and appropriate policy version.
 
-Không lấy chính sách mặc định của tenant khác khi thiếu cấu hình rồi tiếp tục cấp quyền. Một cơ chế mặc định toàn nền tảng nếu có phải được định nghĩa rõ và không làm suy yếu điều kiện bắt buộc của tenant.
+Do not grab another tenant's default configuration when configuration is missing and proceed to issue grants. A platform-wide default, if one exists, must be explicitly defined and must not weaken the tenant's mandatory requirements.
 
-Đối với email hoặc thông báo khôi phục:
+For recovery emails or notifications:
 
-- Nội dung phải tham chiếu đúng tổ chức và yêu cầu, không lộ thông tin của tenant khác.
-- Địa chỉ nhận phải xuất phát từ dữ liệu hoặc luồng thay đổi kênh đã được xác minh theo chính sách.
-- Tên miền liên kết và đích chuyển hướng phải lấy từ cấu hình đã được kiểm soát.
-- Không xây dựng liên kết bảo mật từ một header host hoặc URL đích tùy ý mà người gửi có thể thao túng.
-- Token trong liên kết vẫn cần được kiểm tra phạm vi tại backend, dù giao diện có đúng logo tenant.
+- Content must reference the right organization and request, without exposing another tenant's data.
+- Recipient addresses must originate from verified data or policy-compliant channel-change workflows.
+- Link domains and redirect targets must come from controlled configuration.
+- Do not build security links from a host header or arbitrary target URL that the sender can manipulate.
+- Tokens in links still require scope verification on the backend, even if the UI displays the right tenant logo.
 
-Branding giúp người dùng nhận biết ngữ cảnh, nhưng không phải ranh giới bảo mật. Một trang mang logo red vẫn có thể gọi nhầm API blue nếu backend không ràng buộc phạm vi.
+Branding helps users recognize context, but it is not a security boundary. A page bearing red's logo can still mistakenly call blue's API if the backend does not enforce scope binding.
 
-## 12. Quản trị viên, bộ phận hỗ trợ và quyền toàn nền tảng
+## 12. Administrators, support staff, and platform-wide permissions
 
-Quyền quản trị cần nêu rõ tenant và loại hành động. Một người có thể quản trị red và chỉ là thành viên thông thường ở blue; hệ thống không được gộp các vai trò đó thành quyền quản trị chung.
+Administrative permissions must specify the tenant and action type. A person can administer red and only be a regular member in blue; the system must not merge those roles into global administrative power.
 
-Tại thời điểm duyệt hoặc thực thi, kiểm tra:
+At approval or execution time, check:
 
 ```text
 actor has the required role in the target scope
@@ -274,59 +274,59 @@ AND separation-of-duty conditions are satisfied
 AND current account and risk state permit the action
 ```
 
-Quyền hỗ trợ toàn nền tảng nếu cần phải là một loại thẩm quyền riêng, có phạm vi, mục đích, thời hạn và nhật ký phù hợp. Không cấp đường bỏ qua tenant chỉ vì một API nội bộ có tên “support”.
+Platform-wide support authority, if needed, must be a distinct authority type with appropriate scope, purpose, expiration, and logging. Never provide a tenant-bypass path merely because an internal API is named "support."
 
-Các thao tác toàn cục đối với danh tính dùng chung cần được phân biệt với quyền quản trị tenant. Chẳng hạn, quản trị viên red có thể vô hiệu hóa membership của người dùng trong red theo thẩm quyền, nhưng không vì thế được thay passkey toàn cục hoặc khôi phục quyền trong blue.
+Global operations on shared identities must be separated from tenant administrative permissions. For example, a red administrator may disable a user's membership in red within their authority, but does not thereby gain permission to change global passkeys or restore permissions in blue.
 
-Sau khôi phục, không tự cấp lại vai trò đã mất trong tenant chỉ vì backup hoặc hồ sơ trước đây từng ghi người dùng có vai trò đó. Đăng nhập thành công và được cấp quyền truy cập tài nguyên là hai quyết định khác nhau.
+After recovery, do not automatically re-grant lost tenant roles merely because a backup or prior profile recorded the user holding that role. Successful sign-in and resource authorization are two separate decisions.
 
-## 13. Bằng chứng, nhật ký và quan sát theo tenant
+## 13. Evidence, logs, and per-tenant observability
 
-Bằng chứng xác minh cần liên kết với đúng tenant, yêu cầu và phiên bản. Nếu một nhà cung cấp xác minh được dùng chung, kết quả trả về vẫn cần được gắn vào phiên xác minh đã tạo cho phạm vi đó, không tìm hồ sơ toàn cục bằng email rồi cập nhật tất cả yêu cầu trùng email.
+Verification evidence must link to the exact tenant, request, and version. If a verification provider is shared, returned results must still attach to the verification session created for that scope—not look up profiles globally by email and update all matching requests.
 
-Nhật ký nên ghi rõ tenant chịu tác động, chủ thể tài khoản, người thực hiện, operation và loại hành động. Tài khoản dịch vụ dùng chung không được làm mất thông tin về phạm vi gốc hoặc người đã duyệt.
+Logs should clearly record the affected tenant, account subject, actor, operation, and action type. Shared service accounts must not erase information about the original scope or the approver.
 
-Quyền đọc log và dashboard cũng phải được cô lập. Quản trị viên red có thể cần xem tiến độ khôi phục trong red, nhưng không vì dùng chung công cụ quan sát mà thấy email, bằng chứng hoặc quyết định của blue.
+Read access to logs and dashboards must also be isolated. A red administrator may need to view recovery progress in red, but must not see blue's emails, evidence, or decisions just because observability tools are shared.
 
-Không ghi OTP, token thô, recovery code hoặc bí mật phiên vào log để hỗ trợ truy vết. Dùng định danh ổn định và mã kết quả phù hợp. Những lần từ chối do phạm vi không khớp có thể là tín hiệu cần theo dõi, nhưng không nên trả chi tiết tài nguyên tenant khác cho người gọi.
+Do not log OTPs, raw tokens, recovery codes, or session secrets for tracing. Use stable identifiers and appropriate result codes. Rejections due to scope mismatches can be useful monitoring signals, but details of another tenant's resources should not be returned to the caller.
 
-Một công việc phân tích toàn nền tảng có thể có thẩm quyền riêng để tổng hợp dữ liệu. Đầu ra của nó vẫn phải phù hợp với đối tượng được nhận; không đưa dữ liệu nhận diện của tenant khác vào báo cáo cục bộ chỉ vì quá trình phân tích có quyền đọc rộng.
+A platform-wide analytics job may have separate authority to aggregate data. Its output must still suit the recipient; do not place identifying data from another tenant into a local report merely because the analytics process holds broad read access.
 
-## 14. Ví dụ đi hết một luồng khôi phục MFA
+## 14. End-to-end walkthrough of an MFA recovery flow
 
-Giả sử red và blue có tài khoản độc lập, cùng dùng một email liên hệ. Người dùng muốn đăng ký lại MFA của red:
+Suppose red and blue have independent accounts using the same contact email. The user wants to re-enroll MFA for red:
 
-1. Cổng red được phân giải thành `tenant-red` từ cấu hình được kiểm soát.
-2. Backend tìm tài khoản theo tenant và định danh trong mô hình cục bộ.
-3. Yêu cầu, challenge và kết quả xác minh đều liên kết với tài khoản red.
-4. Người duyệt có thẩm quyền trong red xem đúng bộ bằng chứng và phiên bản yêu cầu.
-5. Một grant chỉ cho phép đăng ký lại MFA của tài khoản red được cấp với thời hạn phù hợp.
-6. Job thông báo mang tham chiếu yêu cầu red và worker đối chiếu lại trạng thái nguồn.
-7. Khi đổi token, backend kiểm tra tenant, tài khoản, mục đích, thời hạn và tính dùng một lần.
-8. Thao tác cuối thay đổi đúng MFA của red, áp dụng chính sách phiên tương ứng và ghi kết quả.
+1. The red portal is resolved to `tenant-red` from controlled configuration.
+2. The backend looks up the account by tenant and identifier in the local model.
+3. The request, challenge, and verification result all link to the red account.
+4. An authorized reviewer in red inspects the exact evidence set and request version.
+5. A grant permitting only re-enrollment of the red account's MFA is issued with an appropriate lifetime.
+6. The notification job carries the red request reference, and the worker re-verifies source state.
+7. Upon token redemption, the backend checks tenant, account, purpose, expiration, and one-time use.
+8. The final operation modifies red's exact MFA, applies the corresponding session policy, and records the result.
 
-Nếu đường dẫn bị đổi sang blue ở bước 7, thao tác phải bị từ chối vì phạm vi không khớp. Không tìm tài khoản blue có cùng email để “hỗ trợ tiếp tục”.
+If the path is changed to blue at step 7, the operation must be rejected due to scope mismatch. Do not look up a blue account with the same email to "help proceed."
 
-Nếu người dùng cũng cần khôi phục blue, đó là yêu cầu khác với căn cứ và chính sách của blue. Trong mô hình danh tính toàn cục, luồng phải được thiết kế lại theo phạm vi toàn cục ngay từ đầu, thay vì lấy ví dụ cục bộ trên rồi bỏ qua những tác động tới các tenant khác.
+If the user also needs to recover blue, that is a separate request with blue's basis and policy. In a global identity model, the flow must be redesigned with global scope from the start, rather than copying the local example above and ignoring impacts on other tenants.
 
-## 15. Các tình huống thiết kế cần được làm rõ
+## 15. Design scenarios to clarify
 
-Những tình huống sau mô tả hành vi mong muốn, không phải báo cáo đã chạy kiểm thử hệ thống:
+The following scenarios describe expected behavior, not reports of executed system tests:
 
-| Tình huống | Hành vi phù hợp |
+| Scenario | Appropriate behavior |
 |---|---|
-| Cùng email xuất hiện ở hai tài khoản tenant độc lập | Tra cứu và xử lý theo đúng tenant, không chọn kết quả đầu tiên toàn cục |
-| Token red được gửi tới endpoint blue | Từ chối do phạm vi không khớp |
-| Người duyệt chỉ có quyền ở red | Không được duyệt yêu cầu blue hoặc thao tác credential toàn cục ngoài thẩm quyền |
-| Worker xử lý red rồi nhận job blue | Khởi tạo ngữ cảnh mới, không dùng dữ liệu hoặc kết nối mang phạm vi cũ |
-| Thiếu tenant trong job hoặc truy vấn cục bộ | Không chuyển sang thao tác không giới hạn tenant |
-| Cache có hai request ID giống nhau ở hai tenant | Khóa và đối tượng cache giữ phạm vi, không trả chéo dữ liệu |
-| Callback khai đúng email nhưng sai phiên xác minh | Không gắn kết quả vào yêu cầu khác |
-| Người dùng đổi host hoặc redirect trong request | Không tạo liên kết khôi phục tới đích tùy ý |
-| Một tenant bị lạm dụng kênh khôi phục | Áp dụng giới hạn phù hợp mà không vô tình trộn danh tính hoặc quyền của tenant khác |
-| Credential dùng chung toàn nền tảng | Thể hiện đúng tác động và dùng luồng toàn cục có thẩm quyền tương ứng |
-| Người dùng khôi phục đăng nhập sau khi membership bị thu hồi | Không tự cấp lại quyền tenant đã mất |
+| Same email appears in two independent tenant accounts | Look up and process by exact tenant, do not pick the first global match |
+| Red token sent to blue endpoint | Reject due to scope mismatch |
+| Reviewer authorized only in red | Cannot approve blue requests or global credential operations outside authority |
+| Worker processes red then receives blue job | Initialize fresh context, do not use data or connections carrying the old scope |
+| Missing tenant in local query or job | Do not fall back to an unscoped operation |
+| Cache has identical request IDs across two tenants | Cache keys and objects preserve scope, never returning cross-tenant data |
+| Callback reports right email but wrong verification session | Do not attach result to a different request |
+| User alters host or redirect in request | Do not generate recovery links to arbitrary targets |
+| One tenant experiences recovery channel abuse | Apply appropriate limits without accidentally mixing identities or permissions of other tenants |
+| Platform-wide shared credential | Reflect actual impact and use a global flow with corresponding authority |
+| User recovers login after membership revocation | Do not automatically re-grant lost tenant permissions |
 
-Các lỗi cốt lõi thường bắt đầu từ việc coi `tenantId` là nhãn giao diện, xem email như khóa danh tính toàn cục trong mọi mô hình hoặc chỉ kiểm tra tenant ở endpoint đầu tiên. Ranh giới cần được mang theo và xác minh lại tại nơi đọc dữ liệu, cấp quyền và thực hiện thay đổi.
+Core bugs usually begin with treating `tenantId` as a UI label, treating email as a global identity key across all models, or checking the tenant only at the first endpoint. Boundaries must be carried through and re-verified wherever data is read, permissions are issued, and changes are executed.
 
-Cô lập tenant hiệu quả đòi hỏi mô hình danh tính rõ ràng, phạm vi bắt buộc trong tài nguyên và kiểm tra nhất quán xuyên các thành phần. Khi khôi phục mật khẩu, MFA hoặc passkey, hệ thống phải biết chính xác quyền nào đang được cấp, tài khoản nào chịu tác động và tác động đó là cục bộ hay toàn cục trước khi cho phép thực thi.
+Effective tenant isolation requires an explicit identity model, mandatory scoping on resources, and consistent verification across components. When recovering passwords, MFA, or passkeys, the system must know exactly which grant is being issued, which account is affected, and whether that impact is local or global before allowing execution.

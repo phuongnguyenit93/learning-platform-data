@@ -1,179 +1,179 @@
-# Sharing policy theo label
+# Label-Based Sharing Policy
 
-## 1. Sharing policy theo label giải quyết vấn đề gì?
+## 1. What Problem Does a Label-Based Sharing Policy Solve?
 
-**Sharing policy theo label** là tập quy tắc quyết định **dữ liệu mang nhãn phân loại nào được chia sẻ, với ai, cho mục đích gì, bằng kênh nào, trong phạm vi và thời hạn nào**, đồng thời yêu cầu các kiểm soát tương ứng trước, trong và sau khi chia sẻ. Nó biến một nhãn như **INTERNAL**, **CONFIDENTIAL** hoặc **RESTRICTED** từ thông tin mô tả thành **điều kiện bảo vệ có thể thực thi và kiểm chứng**.
+A **label-based sharing policy** is a set of rules that determines **which classified data may be shared, with whom, for what purpose, over which channel, and within what scope and duration**, while requiring corresponding safeguards before, during, and after sharing. It turns a label like **INTERNAL**, **CONFIDENTIAL**, or **RESTRICTED** from descriptive metadata into **enforceable and verifiable protective conditions**.
 
-Ví dụ, một tài liệu chứa địa chỉ giao hàng được gắn nhãn CONFIDENTIAL. Nhãn đó không có nghĩa mọi nhân viên nội bộ được quyền tải bản đầy đủ, cũng không có nghĩa tất cả hoạt động chia sẻ bị cấm. Nhân viên giao nhận được phân công có thể cần địa chỉ của **đúng đơn đang giao**; đội BI có thể chỉ cần thống kê tỉnh/tháng; đối tác vận chuyển có thể chỉ cần thông tin liên hệ trong thời gian thực hiện đơn. Sharing policy phải phân biệt những tình huống này, thay vì chỉ áp dụng một nút “Share”.
+For example, a document containing delivery addresses is labeled CONFIDENTIAL. That label does not mean every internal employee can download the full file, nor does it mean all sharing is forbidden. An assigned courier may need the address for **the active order being delivered**; the BI team may need only province/month counts; a shipping partner may need contact info only during order fulfillment. Sharing policy must distinguish these scenarios rather than relying on a single "Share" button.
 
-Bài **“Sharing policy theo label”** thuộc chương **Kiểm soát theo label** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module hướng đến thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích sử dụng, phạm vi chia sẻ; ứng dụng masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời. Vì vậy, chính sách chia sẻ phải bao quát **cả nội dung được gửi lẫn các bản sao và hệ thống tiếp nhận**.
+The **"Label-Based Sharing Policy"** lesson belongs to the **Label-Based Controls** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module covers designing data classification and minimization policies from inventory and sensitivity labeling to defining processing purpose and sharing scope; applying masking, collection limits, retention, deletion, and protecting logs, copies, and test data throughout the lifecycle. Consequently, sharing policies must cover **both the transmitted content and downstream copies and receiving systems**.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **nhãn bảo vệ**, **nhóm dữ liệu**, **căn cứ/điều kiện xử lý**, **phê duyệt chia sẻ** và **quyết định cấp quyền kỹ thuật**.
-2. Lập ma trận chia sẻ theo nhãn, mục đích, vai trò người nhận, hành động và loại kênh.
-3. Thiết kế chính sách **deny by default/fail closed** khi thiếu nhãn, quyền, mục đích hoặc thông tin bên nhận.
-4. Triển khai kiểm tra theo nhãn kết hợp RBAC/ABAC, field scope, record scope, hạn mức export và điều kiện phê duyệt.
-5. Đánh giá và gắn nhãn lại bản dẫn xuất sau tổng hợp, redaction, masking hoặc chia sẻ tới đối tác.
-6. Kiểm soát liên kết tải, API, email, message, BI, AI, log, cache, staging, backup, retention và xóa dữ liệu.
-7. Đo chất lượng thực thi qua kiểm thử phủ định, audit, rà soát quyền và bằng chứng kết thúc chia sẻ.
+1. Distinguish **protection labels**, **data categories**, **processing basis/conditions**, **sharing approvals**, and **technical authorization decisions**.
+2. Build a sharing matrix by label, purpose, recipient role, action, and channel type.
+3. Design **deny-by-default / fail-closed** policies when labels, permissions, purposes, or recipient details are missing.
+4. Implement label-based checks combined with RBAC/ABAC, field scope, record scope, export quotas, and approval conditions.
+5. Re-evaluate and relabel derived assets after aggregation, redaction, masking, or partner sharing.
+6. Govern download links, APIs, emails, messages, BI, AI, logs, caches, staging, backups, retention, and data deletion.
+7. Measure enforcement quality through negative tests, audits, access reviews, and end-of-sharing evidence.
 
-## 2. Hiểu đúng: label là đầu vào, không phải toàn bộ quyết định
+## 2. Proper Perspective: Labels Are Inputs, Not the Entire Decision
 
-Một yêu cầu chia sẻ có ít nhất ba lớp câu hỏi:
+A sharing request involves at least three layers of questions:
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Classification – phân loại** | Nếu dữ liệu bị lộ, bị sửa hoặc dùng sai, mức tác động là gì? | Hồ sơ giao hàng: CONFIDENTIAL |
-| **Processing permission – điều kiện xử lý** | Hoạt động chia sẻ có mục đích cần thiết và đáp ứng điều kiện áp dụng không? | Chia sẻ cho đối tác thực hiện đơn đã được đánh giá |
-| **Authorization – cấp quyền cụ thể** | Danh tính này được xem trường và bản ghi nào, qua kênh nào, lúc này? | Đối tác chỉ tra cứu đơn được giao khi còn hiệu lực |
+| **Classification** | If disclosed, altered, or misused, what is the impact? | Delivery record: CONFIDENTIAL |
+| **Processing permission** | Does the sharing activity serve a necessary purpose and meet applicable conditions? | Sharing with an assessed order-fulfillment partner |
+| **Authorization** | Which fields and records may this identity access, via which channel, right now? | Partner queries only assigned active orders |
 
-**Nhãn CONFIDENTIAL không tự cấp quyền**, cũng không tạo căn cứ xử lý pháp lý. Ngược lại, một mục đích được phép xử lý không cho phép bỏ qua mức bảo vệ của dữ liệu. Phê duyệt của data owner là điểm trách nhiệm nội bộ trong **phạm vi được giao**, không thay thế những nghĩa vụ theo luật, hợp đồng hoặc quyền của chủ thể dữ liệu khi áp dụng.
+**A CONFIDENTIAL label does not grant permissions by itself**, nor does it create a legal basis for processing. Conversely, a permitted purpose does not allow bypassing the data's protection level. A data owner's approval represents internal accountability within **delegated authority**, not a substitute for statutory, contractual, or data-subject rights obligations where applicable.
 
-Đặc biệt, phải tách:
+Specifically, keep these separate:
 
-- **Classification label:** PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED theo taxonomy được tổ chức phê duyệt.
-- **Category tags:** personal_contact, payment_data, health_context, authentication_secret hoặc nhóm pháp lý cần rà soát.
-- **Purpose ID:** fulfill_shipment, resolve_customer_case, monthly_operations_reporting.
-- **Recipient trust/domain:** cùng tenant, cùng tổ chức, đối tác đã đánh giá, bên nhận chưa được định danh, công chúng.
-- **Requested action:** view, query, copy, download, export, forward, publish, share_link, train_model hoặc create_derivative.
-- **Conditions/obligations:** masking, encryption, approval, watermark, TTL, hạn mức, audit, cấm chia sẻ tiếp, yêu cầu xóa.
+- **Classification label:** PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED per an organization-approved taxonomy.
+- **Category tags:** `personal_contact`, `payment_data`, `health_context`, `authentication_secret`, or regulated categories needing review.
+- **Purpose ID:** `fulfill_shipment`, `resolve_customer_case`, `monthly_operations_reporting`.
+- **Recipient trust/domain:** same tenant, same organization, assessed partner, unidentified recipient, general public.
+- **Requested action:** view, query, copy, download, export, forward, publish, `share_link`, `train_model`, or `create_derivative`.
+- **Conditions/obligations:** masking, encryption, approval, watermark, TTL, quotas, audit, prohibition on onward sharing, deletion requirements.
 
-Một message có thể mang nhãn INTERNAL nhưng chứa category tag `secret` do người dùng vô tình dán token vào. Chính sách bảo vệ secret **vẫn phải áp dụng**; không được chỉ nhìn nhãn tổng thể rồi mở quyền chia sẻ.
+A message may carry an INTERNAL label while containing a `secret` category tag because a user accidentally pasted a token inside. Secret protection policies **must still apply**; never open sharing based solely on the overall label.
 
-## 3. Thang nhãn và ma trận chia sẻ tham khảo
+## 3. Label Scale and Reference Sharing Matrix
 
-Tên nhãn và quy tắc dưới đây là **mô hình nội bộ minh họa**, không phải quy định phổ quát hay chuẩn pháp lý bắt buộc. Mỗi tổ chức cần xác định tác động, mức sàn, người phê duyệt và các nghĩa vụ riêng.
+The label names and rules below are an **illustrative internal model**, not universal rules or mandatory legal standards. Each organization must define impacts, baselines, approvers, and specific obligations.
 
-| Nhãn | Ý nghĩa minh họa | Chia sẻ mặc định |
+| Label | Illustrative Meaning | Default Sharing |
 | --- | --- | --- |
-| **PUBLIC – Công khai** | Nội dung đã được duyệt công bố với phạm vi tương ứng | Có thể công bố đúng **phiên bản** được duyệt; bảo vệ quyền xuất bản/tính toàn vẹn |
-| **INTERNAL – Nội bộ** | Nội dung chưa dành để công bố, tác động tiết lộ tương đối hạn chế | Chỉ đối tượng nội bộ có nhu cầu công việc và quyền phù hợp |
-| **CONFIDENTIAL – Mật** | Thông tin cá nhân/nghiệp vụ có thể gây thiệt hại đáng kể khi tiết lộ | Chỉ người nhận được định danh, mục đích và trường/bản ghi cần thiết; hạn chế export |
-| **RESTRICTED – Hạn chế nghiêm ngặt** | Xâm phạm có thể gây thiệt hại rất nghiêm trọng | Chia sẻ tối thiểu, phê duyệt theo thẩm quyền, kênh được bảo vệ và giám sát chặt |
-| **UNKNOWN/REVIEW_REQUIRED** | Chưa có nhãn tin cậy hoặc đang chờ phân loại | Không coi là PUBLIC; hạn chế chia sẻ theo mặc định an toàn, chuyển review |
+| **PUBLIC** | Content approved for publication within corresponding scope | Exact approved **version** may be published; protect publishing rights and integrity |
+| **INTERNAL** | Content not meant for public release; relatively limited disclosure impact | Internal recipients with job need and appropriate permissions only |
+| **CONFIDENTIAL** | Personal/business info where disclosure could cause significant harm | Named recipients, valid purpose, and required fields/records only; restrict exports |
+| **RESTRICTED** | Compromise could cause very severe harm | Minimal sharing, authorized approvals, protected channels, and tight monitoring |
+| **UNKNOWN/REVIEW_REQUIRED** | Lacks trusted label or awaiting classification | Never treat as PUBLIC; restrict sharing safely by default, route to review |
 
-**PUBLIC không đồng nghĩa ai cũng có quyền sửa** hoặc công bố một phiên bản mới. Một file công khai cần bảo vệ toàn vẹn và lịch sử phát hành. **INTERNAL cũng không đồng nghĩa tất cả nhân viên đều có quyền đọc**: không ít quy trình nội bộ vẫn phải giới hạn theo phòng ban, nhiệm vụ và tenant.
+**PUBLIC does not mean anyone can edit** or publish a new version. Public files still need integrity protection and release history. **INTERNAL does not mean every employee may read**: many internal workflows still require restrictions by department, task, and tenant.
 
-### 3.1. Ma trận hành động theo nhãn
+### 3.1. Action Matrix by Label
 
-| Hành động | PUBLIC đã duyệt | INTERNAL | CONFIDENTIAL | RESTRICTED |
+| Action | Approved PUBLIC | INTERNAL | CONFIDENTIAL | RESTRICTED |
 | --- | --- | --- | --- | --- |
-| **Xem trong ứng dụng** | Theo chính sách xuất bản | Kiểm tra đăng nhập/nhóm | Kiểm tra mục đích, vai trò, bản ghi | Quyền đặc biệt và phạm vi hẹp |
-| **Tìm kiếm/snippet** | Chỉ nội dung công khai của đúng version | Tôn trọng ACL | Kết quả theo record/field scope, không lộ snippet | Index/preview được bảo vệ tương ứng hoặc không lập index |
-| **Download/copy** | Theo quyền phát hành | Chỉ người có quyền | Giới hạn vai trò, mục đích và khả năng tải | Có thể yêu cầu phê duyệt riêng, audit và điều kiện bắt buộc |
-| **Email/forward nội bộ** | Đúng nội dung được công bố | Người nhận theo nhu cầu | Xác minh danh sách người nhận, giảm dữ liệu | Chỉ qua kênh/luồng được phê duyệt |
-| **Chia sẻ ngoài tổ chức** | Đúng bản phát hành | Chưa mặc định được phép | Phải đánh giá bên nhận, purpose, điều kiện và bảo vệ | Chuyển cấp/phê duyệt nghiêm theo chính sách; có thể không cho phép |
-| **Link công khai/đăng Internet** | Đúng phiên bản đã duyệt | Không mặc định | Không mặc định | Không mặc định |
-| **Export hàng loạt** | Xét điều kiện phát hành | Hạn mức và quyền | Quyền export riêng, giảm trường/dòng, audit | Hạn chế mạnh hoặc không hỗ trợ tùy policy |
-| **Gửi sang AI/BI/SaaS** | Vẫn phải xem điều kiện sử dụng | Đánh giá bên nhận/mục đích | Chỉ bản dữ liệu cần thiết và được phép xử lý | Thẩm định đặc biệt; không chuyển nếu không đủ điều kiện |
+| **In-app view** | Per publication policy | Check login/group | Check purpose, role, record | Special permissions and narrow scope |
+| **Search/snippet** | Public content of exact version only | Respect ACLs | Results scoped by record/field; do not leak snippets | Index/preview protected accordingly or excluded from indexing |
+| **Download/copy** | Per release rights | Authorized users only | Limit by role, purpose, and download capability | May require separate approval, audit, and mandatory controls |
+| **Internal email/forward** | Exact published content | Recipients with need | Verify recipient list, minimize data | Approved channels/workflows only |
+| **External sharing** | Exact release version | Not permitted by default | Must assess recipient, purpose, conditions, and safeguards | Escalation/strict approval per policy; may be disallowed |
+| **Public link / Internet post** | Exact approved version | Not by default | Not by default | Not by default |
+| **Bulk export** | Consider release conditions | Quotas and permissions | Dedicated export permission, row/field reduction, audit | Strongly restricted or unsupported per policy |
+| **Send to AI/BI/SaaS** | Still check terms of use | Evaluate recipient/purpose | Necessary and permitted data subset only | Special vetting; do not transfer if conditions unmet |
 
-Các ô trên là **hướng ra quyết định**, không phải câu lệnh ALLOW tuyệt đối. Ví dụ, quyền xem một tài liệu PUBLIC trên trang web khác với quyền xuất bản bản nháp chưa được phê duyệt của cùng tài liệu. Một dữ liệu thuộc nhóm cần điều kiện đặc biệt có thể bị hạn chế dù chỉ mang nhãn INTERNAL do phân loại chưa hoàn chỉnh.
+These cells are **decision guidance**, not unconditional ALLOW directives. For instance, viewing a PUBLIC document on a website differs from publishing an unapproved draft of that same document. Data requiring special conditions may be restricted even if provisionally labeled INTERNAL due to incomplete classification.
 
-## 4. Mô hình quyết định chia sẻ: ai, dữ liệu nào, để làm gì, tới đâu?
+## 4. Sharing Decision Model: Who, Which Data, Why, and Where?
 
-Một policy đủ cụ thể nên mô tả những chiều sau:
+A sufficiently concrete policy should specify the following dimensions:
 
-| Chiều | Thuộc tính cần xác định | Ví dụ |
+| Dimension | Attributes to Define | Example |
 | --- | --- | --- |
-| **Subject/principal** | User/service identity, vai trò, tenant, đơn vị, trạng thái xác thực | support-agent thuộc tenant A |
-| **Resource** | Asset ID, version, classification, category, field/record tags | customer_case.attachment, CONFIDENTIAL |
-| **Purpose** | Mục đích đã duyệt, sự cần thiết và quyền được cấp cho mục đích ấy | resolve_assigned_case |
-| **Action** | View, download, export, share, publish, copy, transform | tải một attachment |
-| **Recipient** | Người nhận cụ thể, tổ chức/đối tác, danh tính dịch vụ, khả năng chia sẻ tiếp | partner-delivery-01 |
-| **Destination** | Workspace, API, bucket, email domain, vùng lưu, tenant | approved-partner-workspace |
-| **Channel** | API bảo vệ, link có thời hạn, transfer job, email, broker, BI | controlled-transfer-api |
-| **Data minimization** | Trường, số dòng, độ chi tiết, phương thức tổng hợp/redaction | chỉ mã đơn và trạng thái giao |
-| **Time** | Thời hạn quyền, retention, TTL file tạm và mốc xóa | trong thời gian giải quyết đơn |
-| **Conditions** | Phê duyệt, điều kiện pháp lý đã xác minh, encryption, audit, DLP | owner approval và kiểm tra quyền |
+| **Subject/principal** | User/service identity, role, tenant, unit, authentication state | `support-agent` in tenant A |
+| **Resource** | Asset ID, version, classification, category, field/record tags | `customer_case.attachment`, CONFIDENTIAL |
+| **Purpose** | Approved purpose, necessity, and permissions granted for that purpose | `resolve_assigned_case` |
+| **Action** | View, download, export, share, publish, copy, transform | Download a single attachment |
+| **Recipient** | Specific person, partner/org, service identity, onward-sharing capability | `partner-delivery-01` |
+| **Destination** | Workspace, API, bucket, email domain, storage region, tenant | `approved-partner-workspace` |
+| **Channel** | Protected API, expiring link, transfer job, email, broker, BI | `controlled-transfer-api` |
+| **Data minimization** | Fields, row count, granularity, aggregation/redaction method | Order ID and delivery status only |
+| **Time** | Permission lifetime, retention, temp-file TTL, deletion anchor | Duration of order resolution |
+| **Conditions** | Approvals, verified legal conditions, encryption, audit, DLP | Owner approval and permission checks |
 
-Chính sách quyết định **ALLOW/DENY/REVIEW** dựa trên nhiều thuộc tính; nhãn là một trong các điều kiện quan trọng. Các thuộc tính tin cậy phải đến từ **IAM, data catalog, policy registry và nguồn nghiệp vụ đã xác minh**. Không dựa vào việc client tự gửi `classification=PUBLIC`, `purpose=fulfillment` hoặc `tenant_id=A` mà không kiểm tra.
+Policies decide **ALLOW/DENY/REVIEW** across multiple attributes; the label is one key condition. Trusted attributes must come from **IAM, data catalogs, policy registries, and verified business sources**. Never rely unverified on client-submitted `classification=PUBLIC`, `purpose=fulfillment`, or `tenant_id=A`.
 
-### 4.1. Cách xác định “chia sẻ” để không bỏ sót
+### 4.1. Defining "Sharing" Broadly to Avoid Blind Spots
 
-**Chia sẻ trực tiếp:** người dùng tải tệp, gửi email, cấp link, cung cấp API cho đối tác. **Chia sẻ gián tiếp:** ETL sao chép bảng sang BI, tạo preview/search index, chuyển message sang subscriber, gửi prompt và tệp tới nhà cung cấp AI, hoặc lưu trong log mà một đội khác được truy cập.
+**Direct sharing:** users downloading files, sending emails, issuing links, or exposing partner APIs. **Indirect sharing:** ETL copying tables to BI, generating previews/search indexes, forwarding messages to subscribers, sending prompts and files to AI providers, or writing logs accessible to another team.
 
-Một thao tác **cho xem trên UI** không giống quyền **download**, **forward**, **bulk export** hay **đào tạo mô hình**. Sharing policy cần phân quyền hành động riêng biệt; người có thể xem một đơn được phân công không tự được tải toàn bộ đơn trong tenant.
+Allowing **UI viewing** differs from granting **download**, **forward**, **bulk export**, or **model training** rights. Sharing policies must authorize actions separately; someone able to view one assigned order cannot automatically download all orders in the tenant.
 
-### 4.2. Ranh giới nội bộ vẫn quan trọng
+### 4.2. Internal Boundaries Still Matter
 
-“Cùng công ty” không đồng nghĩa “cùng mục đích”. Đội CSKH có thể cần nội dung từng khiếu nại, đội vận hành chỉ cần số ticket theo nhóm, còn đội phát triển có thể chỉ cần event ID và mã lỗi. Nhãn Confidential phải kết hợp **need-to-know**, phân quyền theo bản ghi và giới hạn mục đích ngay cả khi người nhận đều là nhân viên.
+"Same company" does not mean "same purpose." Customer support may need individual complaint details, operations only needs ticket counts by category, and developers may only need event IDs and error codes. Confidential labels must combine with **need-to-know**, record-level authorization, and purpose limits even when all recipients are employees.
 
-## 5. Quy tắc nền để xây sharing policy
+## 5. Foundational Rules for Building a Sharing Policy
 
-### 5.1. Deny by default và fail closed
+### 5.1. Deny by Default and Fail Closed
 
-Khi không tìm thấy nhãn được xác minh, policy hết hiệu lực, danh tính không rõ hoặc hệ thống kiểm tra bị lỗi, **không tự cho chia sẻ ra ngoài**. Có thể áp dụng mức bảo vệ tạm, đặt REVIEW_REQUIRED và xử lý qua hàng đợi có owner, TTL và quy trình chuyển cấp.
+When a verified label is missing, policy is expired, identity is unclear, or verification fails, **do not open external sharing**. Apply temporary safeguards, set `REVIEW_REQUIRED`, and process via a queue with an owner, TTL, and escalation path.
 
-Không nên giữ toàn bộ hệ thống ngừng vô hạn vì một dịch vụ catalog chậm. Thiết kế cần **cache policy có thời hạn và ràng buộc phiên bản**, cơ chế từ chối/chờ an toàn, fallback phù hợp với nghiệp vụ đã duyệt và cảnh báo vận hành. Nhưng fallback không được biến mất policy thành `allow_all`.
+Avoid halting the entire system indefinitely over a slow catalog service. Design **time-bounded, version-pinned policy caching**, safe denial/wait states, business-approved fallbacks, and operational alerts. Never let fallback degrade into `allow_all`.
 
-### 5.2. Need-to-know và purpose limitation
+### 5.2. Need-to-Know and Purpose Limitation
 
-Chỉ chia sẻ dữ liệu phục vụ kết quả nghiệp vụ cụ thể. Nếu một bộ phận chỉ cần số lượng đơn theo tỉnh/tháng, không nên cấp họ tên, số điện thoại và địa chỉ của từng khách hàng. Mục đích mới hoặc sử dụng thứ cấp cần được đánh giá riêng, kể cả khi trước đó cùng dữ liệu đã được chia sẻ cho một mục đích khác.
+Share only data needed for the specific business outcome. If a department needs order counts per province/month, do not supply individual customer names, phone numbers, and addresses. New purposes or secondary uses must be assessed independently, even when the same data was previously shared for another purpose.
 
-### 5.3. Không tự hạ nhãn
+### 5.3. Do Not Auto-Downgrade Labels
 
-Một file chuyển từ kho RESTRICTED sang workspace mặc định INTERNAL vẫn phải được bảo vệ theo nhãn nguồn **cho tới khi có bằng chứng biến đổi và phê duyệt hạ nhãn cho bản dẫn xuất cụ thể**. Xóa tên trong bản preview hay ẩn một cột trên UI không đồng nghĩa nội dung nguồn đã giảm mức nhạy cảm.
+Moving a file from a RESTRICTED store into a workspace defaulting to INTERNAL must preserve source-level protections **until verified transformation evidence and declassification approval exist for that specific derived asset**. Hiding a name in a preview or column in a UI does not reduce source content sensitivity.
 
-### 5.4. Có nghĩa vụ cụ thể khi ALLOW
+### 5.4. Attach Explicit Obligations to ALLOW
 
-ALLOW không nên là một cờ trần. Một quyết định chia sẻ có thể đi kèm **obligations**: chỉ dùng kênh được bảo vệ, giới hạn người nhận, giảm trường, khóa link khi hết hạn, cấm chia sẻ tiếp, audit tải, áp retention và thu hồi quyền khi dự án kết thúc. Nếu một điều kiện bắt buộc chưa được xác minh, **chưa kích hoạt chia sẻ**.
+ALLOW should not be a bare boolean. A sharing decision may carry **obligations**: protected channels only, recipient caps, field reduction, link locking at expiry, no onward sharing, download auditing, retention enforcement, and revocation when projects end. If any mandatory condition is unverified, **do not activate sharing**.
 
-### 5.5. Policy được duyệt khác đánh giá tuân thủ pháp lý
+### 5.5. Approved Policy Differs from Legal Compliance Assessment
 
-Những điều kiện xử lý, hợp đồng, thông báo, quyền của cá nhân hoặc nghĩa vụ chuyển dữ liệu theo luật áp dụng cần bộ phận có thẩm quyền xác minh. **Sharing policy nội bộ không tự tạo căn cứ pháp lý**; một nhãn PUBLIC cũng không làm cho mọi hình thức tái sử dụng thông tin cá nhân thành hợp lệ.
+Processing conditions, contracts, notices, individual rights, or statutory transfer duties must be verified by authorized teams. **Internal sharing policy does not create a legal basis**; nor does a PUBLIC label make every form of reusing personal data valid.
 
-## 6. Luồng ra quyết định và điểm thực thi
+## 6. Decision Flow and Enforcement Points
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng/dịch vụ yêu cầu chia sẻ] --> B[Xác thực subject và định danh recipient]
-    B --> C[Tra catalog, approved label, category và version]
-    C --> D{Nhãn/nguồn tin cậy và policy còn hiệu lực?}
-    D -->|Không| HOLD[Chặn hoặc REVIEW_REQUIRED có kiểm soát]
-    D -->|Có| E[Kiểm tra purpose, authority và điều kiện xử lý]
-    E --> F{Đủ mục đích, quyền và điều kiện bắt buộc?}
-    F -->|Không| DENY[Từ chối; audit tối thiểu]
-    F -->|Có| G[Kiểm tra field/record scope và destination]
-    G --> H{Đúng label, recipient, action và channel?}
-    H -->|Không| DENY
-    H -->|Cần phê duyệt bổ sung| REVIEW[Review và xác minh điều kiện]
+    A[User/service requests share] --> B[Authenticate subject and identify recipient]
+    B --> C[Query catalog, approved label, category, and version]
+    C --> D{Trusted label and active policy?}
+    D -->|No| HOLD[Block or controlled REVIEW_REQUIRED]
+    D -->|Yes| E[Check purpose, authority, and processing conditions]
+    E --> F{Purpose, rights, and mandatory conditions met?}
+    F -->|No| DENY[Deny; minimal audit]
+    F -->|Yes| G[Check field/record scope and destination]
+    G --> H{Valid label, recipient, action, and channel?}
+    H -->|No| DENY
+    H -->|Needs extra approval| REVIEW[Review and verify conditions]
     REVIEW --> G
-    H -->|Có| I[Giảm dữ liệu và thực thi obligations]
-    I --> J[Kiểm tra payload, quyền, link và policy]
-    J --> K{Bằng chứng kiểm tra PASS?}
-    K -->|Không| HOLD
-    K -->|Có| L[Chia sẻ đúng phiên bản, phạm vi và thời hạn]
-    L --> M[Audit, giám sát, thu hồi, retention và xóa]
+    H -->|Yes| I[Minimize data and enforce obligations]
+    I --> J[Verify payload, permissions, link, and policy]
+    J --> K{Verification evidence PASS?}
+    K -->|No| HOLD
+    K -->|Yes| L[Share exact version, scope, and duration]
+    L --> M[Audit, monitor, revoke, retain, and delete]
 ~~~
 
-### Bước 1 – Xác định asset và nhãn tin cậy
+### Step 1 – Identify Asset and Trusted Label
 
-Tra data catalog hoặc inventory để lấy **asset ID, data owner, classification, category tags, source lineage và phiên bản**. Nếu tệp mới có default label nhưng chưa qua review, trạng thái ấy phải được phân biệt với nhãn đã phê duyệt. Một trường nhạy cảm xuất hiện bất ngờ trong payload có thể đòi hỏi nâng mức bảo vệ hoặc chặn luồng.
+Query the data catalog or inventory for **asset ID, data owner, classification, category tags, source lineage, and version**. If a new file carries an unreviewed default label, distinguish it from an approved label. An unexpected sensitive field in the payload may require raising protection or halting the flow.
 
-### Bước 2 – Xác thực người yêu cầu và người nhận
+### Step 2 – Authenticate Requester and Recipient
 
-Đối chiếu user/service identity với hệ thống IAM, vai trò, tenant, trạng thái công việc, nhóm được phân công và quyền của bên nhận. Với email, cần xét **địa chỉ thực, danh sách nhận, nhóm mail, forwarding rules** và khả năng chuyển tiếp. Với đối tác, cần định danh tổ chức nhận và dịch vụ thực tế chứ không chỉ tên thương mại hiển thị.
+Verify user/service identity against IAM, roles, tenant, employment/task status, assigned groups, and recipient permissions. For email, check **actual addresses, distribution lists, mail groups, forwarding rules**, and forwarding potential. For partners, verify the actual receiving organization and service identity—not merely a display brand name.
 
-### Bước 3 – Kiểm tra purpose và phạm vi xử lý
+### Step 3 – Verify Purpose and Processing Scope
 
-Xác nhận use case đã được duyệt, mức dữ liệu tối thiểu và điều kiện áp dụng. Chẳng hạn, nghiệp vụ “giao hàng” chỉ yêu cầu một tập trường và khoảng thời gian; không tự cho phép sử dụng lịch sử mua hàng cho quảng cáo.
+Confirm the use case is approved, data is minimal, and conditions hold. For instance, "delivery" requires a specific field set and timeframe; it does not permit using purchase history for advertising.
 
-### Bước 4 – Đánh giá kênh và nơi nhận
+### Step 4 – Evaluate Channel and Destination
 
-Ngay cả khi recipient hợp lệ, việc dùng **link công khai không hết hạn**, bucket sai quyền hoặc ứng dụng bên thứ ba chưa được xem xét vẫn có thể vi phạm policy. Kiểm tra encryption, khả năng tải hàng loạt, nơi dữ liệu được lưu, retention và việc chia sẻ tiếp.
+Even with a valid recipient, using an **unexpiring public link**, misconfigured bucket, or unreviewed third-party app can violate policy. Verify encryption, bulk download potential, storage location, retention, and onward sharing.
 
-### Bước 5 – Thực thi trước khi truyền
+### Step 5 – Enforce Before Transmission
 
-Hệ thống nên lọc dữ liệu **ở nguồn/server trước khi gửi**, thay vì gửi toàn bộ payload rồi yêu cầu bên nhận “đừng xem phần thừa”. Nếu dùng bản redacted hoặc aggregated, đánh giá lại chính bản xuất, kể cả metadata nhúng và khả năng suy luận.
+Filter data **at the source/server prior to transmission**, rather than sending the full payload and asking the recipient to "ignore the extra parts." If using redacted or aggregated outputs, re-evaluate the output itself, including embedded metadata and inference risks.
 
-### Bước 6 – Giám sát hậu chia sẻ
+### Step 6 – Post-Sharing Monitoring
 
-Lưu sự kiện **ai, thao tác gì, asset/version nào, policy nào, người nhận nào, lúc nào, quyết định nào**; tránh ghi toàn bộ nội dung nhạy cảm vào audit. Theo dõi hạn quyền/link, export, bản sao downstream, sự thay đổi mục đích và yêu cầu thu hồi/xóa.
+Log **who, what action, which asset/version, which policy, which recipient, when, and what decision**; avoid writing full sensitive content into audits. Track permission/link expiries, exports, downstream copies, purpose changes, and revocation/deletion requests.
 
-## 7. Policy-as-code: biểu diễn một chính sách cụ thể
+## 7. Policy-as-Code: Expressing a Concrete Policy
 
-Một policy record nên liên kết được **nhãn, người nhận, purpose, action, scope, obligations và bằng chứng**. Mẫu YAML dưới đây dùng dữ liệu giả định; không phải schema chuẩn của một công cụ hay quyết định pháp lý tự động.
+A policy record should link **labels, recipients, purpose, actions, scope, obligations, and evidence**. The YAML sample below uses hypothetical data; it is neither a standard tool schema nor an automated legal determination.
 
 ~~~yaml
 policy_id: shipment-contact-sharing-v2
@@ -233,24 +233,24 @@ review_triggers:
   - bulk_export_added
 ~~~
 
-Trong triển khai thật, các tham chiếu `approved-owner-sharing-record`, `verified-legal-and-privacy-conditions` và `approved-partner-delivery-retention` phải liên kết với **bản ghi đã được xác minh và còn hiệu lực**. Chỉ ghi chuỗi vào YAML **không chứng minh** bên nhận đã được phê duyệt, hợp đồng đã ký hoặc điều kiện xử lý đã được đáp ứng.
+In real deployments, references like `approved-owner-sharing-record`, `verified-legal-and-privacy-conditions`, and `approved-partner-delivery-retention` must link to **verified, active records**. Simply writing strings in YAML **does not prove** the recipient was approved, a contract was signed, or processing conditions were satisfied.
 
-### 7.1. Nguồn quyết định tin cậy
+### 7.1. Trusted Decision Sources
 
-- **Policy administration point (PAP):** nơi quản trị, version và phê duyệt policy.
-- **Policy decision point (PDP):** thành phần đánh giá yêu cầu trên các thuộc tính tin cậy và trả quyết định.
-- **Policy enforcement point (PEP):** nơi thực thi, như API gateway, application service, object storage proxy hoặc export service.
-- **Attribute source:** IAM, inventory, data catalog, approval ledger, hệ thống phân công đơn và dữ liệu trạng thái nghiệp vụ.
+- **Policy Administration Point (PAP):** where policies are governed, versioned, and approved.
+- **Policy Decision Point (PDP):** component evaluating requests against trusted attributes and returning decisions.
+- **Policy Enforcement Point (PEP):** execution layer such as API gateway, application service, object storage proxy, or export service.
+- **Attribute source:** IAM, inventory, data catalog, approval ledger, order assignment systems, and business state stores.
 
-Không nhất thiết phải triển khai thành bốn sản phẩm độc lập; đây là **phân tách trách nhiệm**. Mỗi đường truy cập nhạy cảm đều phải có điểm thực thi, kể cả job nền, công cụ quản trị, bản export và đường download trực tiếp.
+These need not be four separate products; they represent **separation of responsibilities**. Every sensitive access path must have an enforcement point, including background jobs, admin tools, exports, and direct download paths.
 
-## 8. Pseudocode kiểm tra sharing policy
+## 8. Pseudocode for Evaluating Sharing Policy
 
-Đoạn mã sau mô tả **luồng ra quyết định minh họa**. Nó không phải triển khai production và không thay thế quá trình đánh giá điều kiện xử lý bởi người có thẩm quyền.
+The following code illustrates **a decision flow**. It is not production code and does not replace assessment of processing conditions by authorized personnel.
 
 ~~~python
 def evaluate_share(request, asset, principal, policy, trusted_services):
-    # Không cho phép khi thông tin nền hoặc danh tính chưa đáng tin.
+    # Disallow when foundational info or identity is not yet trusted.
     if not principal.authenticated:
         return "DENY", ["unauthenticated"]
     if not asset.has_verified_classification:
@@ -280,7 +280,7 @@ def evaluate_share(request, asset, principal, policy, trusted_services):
     ):
         return "DENY", ["label_policy_denied"]
 
-    # ALLOW đi kèm những việc PEP phải thực thi trước/sau khi gửi.
+    # ALLOW carries obligations the PEP must enforce before/after sending.
     return "ALLOW", [
         "filter_payload_to_approved_fields",
         "verify_assignment_at_delivery_time",
@@ -304,280 +304,280 @@ def share_data(request, context):
     return context.send_via_approved_channel(filtered, request)
 ~~~
 
-**Điểm quan trọng:** `request.purpose_id`, `recipient_id` hoặc `requested_fields` chỉ là **đề nghị**. Server phải xác minh các giá trị bằng danh tính, hệ thống phân quyền và policy thật. `context.read_only_authorized_records` phải giới hạn bản ghi tại nguồn; không được truy vấn tất cả rồi dựa vào UI để lọc.
+**Important:** `request.purpose_id`, `recipient_id`, or `requested_fields` are merely **proposals**. The server must validate them against real identity, authorization systems, and policies. `context.read_only_authorized_records` must constrain records at the source—never query everything and rely on the UI to filter.
 
-Pseudocode chưa mô tả đầy đủ giới hạn số lượng, kích thước, quyền khi link được chuyển tiếp, kiểm tra freshness, sự thay đổi assignment giữa kiểm tra và gửi, giao dịch lỗi một phần, idempotency và xử lý phân tán. Với nghiệp vụ có rủi ro cao, các điều kiện **phải được kiểm tra lại tại thời điểm sử dụng thực tế**, không chỉ một lần khi người dùng mở giao diện.
+The pseudocode omits full details for count/size limits, forwarded link access, freshness checks, assignment changes between check and send, partial failures, idempotency, and distributed handling. For high-risk operations, conditions **must be re-evaluated at actual usage time**, not once when a user opens a page.
 
-### 8.1. Quyết định có điều kiện không phải quyền đã kích hoạt
+### 8.1. Conditional Approval Is Not Active Permission
 
-Một yêu cầu có thể được data owner **phê duyệt có điều kiện**: “chỉ được chia sẻ sau khi DLP và kiểm tra ACL PASS”. Khi điều kiện còn chờ, không trả ALLOW cho đường chia sẻ. Hệ thống có thể có trạng thái `PENDING_REVIEW`, `APPROVED_CONDITIONAL`, `ACTIVE`, `REVOKED`, `EXPIRED` trong approval ledger, nhưng quyền chỉ hoạt động khi **mọi điều kiện bắt buộc đã được xác minh**.
+A request may receive **conditional approval** from a data owner: "share only after DLP and ACL checks PASS." While conditions remain pending, do not return ALLOW on the sharing path. An approval ledger may track states like `PENDING_REVIEW`, `APPROVED_CONDITIONAL`, `ACTIVE`, `REVOKED`, `EXPIRED`, yet access activates only once **all mandatory conditions are verified**.
 
-## 9. Các kênh chia sẻ và kiểm soát riêng
+## 9. Sharing Channels and Dedicated Controls
 
-| Kênh | Nguy cơ đặc thù | Điều kiện cần thiết kế |
+| Channel | Specific Risks | Required Design Controls |
 | --- | --- | --- |
-| **UI web/mobile** | IDOR, truy cập sai tenant, hiển thị trường thừa | Kiểm tra phía server theo người, bản ghi và mục đích |
-| **API/GraphQL** | Client truy vấn rộng, nested field hoặc export ngầm | Field-level authorization, record filter, rate/bulk limits |
-| **Object storage/presigned link** | Link bị forward, bucket public, phiên bản cũ tồn tại | Kiểm tra quyền khi cấp link, TTL, phạm vi method, revoke nếu cần |
-| **Email/attachment** | Auto-forward, sai người nhận, bản sao trên hộp thư | Kiểm tra domain/người nhận, DLP, file giảm dữ liệu, quy trình ngoại lệ |
-| **Messaging/queue/stream** | Fan-out sang subscriber mới, DLQ lưu payload thô | Topic ACL, schema + label propagation, consumer/purpose và retention |
-| **Collaboration workspace** | Link “anyone with the link”, quyền kế thừa theo nhóm | Rà soát guest/group, link policy, nhãn tài liệu và version |
-| **BI/data warehouse** | Bản sao raw dữ liệu nhạy cảm và quyền tải CSV | Tổng hợp tại nguồn, role theo báo cáo, giới hạn export, xóa |
-| **AI/RAG/search** | Prompt chứa dữ liệu gốc, index/snippet vượt ACL, bản tóm tắt lộ | Truy xuất theo quyền, giảm input, kiểm soát bên nhận/output/retention |
-| **SaaS/đối tác** | Subprocessor, lưu ở vùng khác, chia sẻ tiếp | Định danh, hợp đồng, điều kiện xử lý, quyền, thời hạn và xác nhận xóa |
-| **Thiết bị cá nhân/USB** | Bản sao ngoài hệ thống trung tâm | Chính sách endpoint/thiết bị, hạn chế download, giám sát theo rủi ro |
+| **Web/mobile UI** | IDOR, wrong-tenant access, displaying excess fields | Server-side checks by user, record, and purpose |
+| **API/GraphQL** | Broad client queries, nested fields, implicit exports | Field-level authorization, record filters, rate/bulk limits |
+| **Object storage/presigned link** | Forwarded links, public buckets, old versions accessible | Permission check at issuance, TTL, method scope, revocation if needed |
+| **Email/attachment** | Auto-forwarding, wrong recipients, mailbox copies | Domain/recipient checks, DLP, minimized files, exception workflow |
+| **Messaging/queue/stream** | Fan-out to new subscribers, DLQs storing raw payloads | Topic ACLs, schema + label propagation, consumer/purpose and retention |
+| **Collaboration workspace** | "Anyone with the link," inherited group permissions | Guest/group reviews, link policies, document labels and versions |
+| **BI/data warehouse** | Raw copies of sensitive data and CSV download rights | Aggregate at source, per-report roles, export limits, deletion |
+| **AI/RAG/search** | Prompts with raw data, index/snippet bypassing ACLs, leaky summaries | Permission-trimmed retrieval, reduced inputs, recipient/output/retention controls |
+| **SaaS/partner** | Subprocessors, cross-region storage, onward sharing | Identity, contracts, processing conditions, permissions, duration, deletion confirmation |
+| **Personal devices/USB** | Copies outside central control | Endpoint/device policies, download restrictions, risk-aligned monitoring |
 
-### 9.1. Một link tải có thời hạn không giải quyết mọi vấn đề
+### 9.1. An Expiring Download Link Does Not Solve Everything
 
-Link ký số (presigned URL) chỉ bảo vệ theo đặc tính của cơ chế phát link. Nếu người nhận có thể forward link trong thời gian còn hiệu lực, bên thứ ba có thể truy cập mà không qua kiểm tra người dùng ban đầu. Với RESTRICTED, có thể cần **proxy kiểm tra danh tính trên mỗi lần tải**, quyền token ràng buộc người nhận hoặc khả năng thu hồi. Không coi URL khó đoán là đủ để bảo vệ dữ liệu nhạy cảm.
+A presigned URL protects only according to the properties of link issuance. If a recipient can forward the link while valid, third parties can access it without passing the original user check. For RESTRICTED data, consider **identity-verifying download proxies on every fetch**, recipient-bound token rights, or revocation capability. Never rely on hard-to-guess URLs alone to protect sensitive data.
 
-### 9.2. ACL của search và preview phải theo nguồn
+### 9.2. Search and Preview ACLs Must Follow the Source
 
-Nếu một tài liệu CONFIDENTIAL được lập index, hệ thống tìm kiếm phải không trả **tên file nhạy cảm, snippet, thumbnail hay metadata** cho người không được đọc tài liệu gốc. Thay đổi quyền tài liệu phải lan tới index và cache. Việc search không trả full-text nhưng vẫn lộ subject hoặc tiêu đề hồ sơ có thể là sự cố chia sẻ metadata.
+If a CONFIDENTIAL document is indexed, search must not return **sensitive filenames, snippets, thumbnails, or metadata** to users lacking read rights on the source document. Document permission changes must propagate to indexes and caches. Even if search omits full text while leaking a sensitive subject or case title, that can constitute a metadata sharing incident.
 
-### 9.3. Một event trên broker có thể là chia sẻ cho nhiều hệ thống
+### 9.3. One Broker Event Can Share with Many Systems
 
-Producer gửi một event chứa số điện thoại lên topic mà nhiều consumer đã subscribe. Dù producer chỉ định một mục đích, các consumer khác có thể nhận bản sao. Cần kiểm soát **consumer ACL, event schema/field scope, category tag, retention và DLQ**, chứ không chỉ gắn label trong header. Khi có consumer mới, phải đánh giá mục đích và quyền thay vì cho phép mặc định vì nó đang ở cùng cluster.
+A producer publishes an event containing a phone number to a topic subscribed to by many consumers. Even if the producer intended one purpose, other consumers receive copies. Enforce **consumer ACLs, event schemas/field scopes, category tags, retention, and DLQs**, rather than merely attaching header labels. New consumers must have purpose and permissions assessed rather than gaining default access just for sharing a cluster.
 
-## 10. Tối thiểu hóa và xử lý bản dẫn xuất trước khi chia sẻ
+## 10. Minimization and Handling Derived Data Before Sharing
 
-Sharing policy nên ưu tiên **không chia sẻ dữ liệu không cần thiết**, thay vì luôn chuyển nguyên bản rồi dựa hoàn toàn vào mã hóa. Các lựa chọn gồm:
+Sharing policies should prioritize **not sharing unneeded data** rather than always sending originals and relying entirely on encryption. Options include:
 
-| Phương án | Khi nào phù hợp | Rủi ro còn lại |
+| Approach | When Appropriate | Residual Risk |
 | --- | --- | --- |
-| **Không truyền** | Consumer không thật sự cần dữ liệu để đạt kết quả | Cần bảo đảm luồng nghiệp vụ vẫn hoạt động |
-| **Tham chiếu opaque** | Consumer có thể tra cứu tại nguồn có quyền | Tham chiếu còn có thể liên kết; cần availability và TTL |
-| **Field projection/DTO** | Consumer chỉ cần một số trường rõ ràng | Kiểm tra cả trường phát sinh, lỗi serialization và nested objects |
-| **Record filtering** | Người nhận chỉ cần đơn/ticket được phân công | Không tin tenant/record ID tự khai, test IDOR |
-| **Masking ở đầu ra** | Người xem chỉ cần một phần giá trị | Bản gốc vẫn có thể nằm ở nguồn hoặc downstream |
-| **Redaction trên bản phát hành** | Cần xuất tài liệu đã loại nội dung nhạy cảm | Kiểm tra text layer, metadata, comment, file nhúng |
-| **Pseudonymization** | Cần liên kết hồ sơ nhưng không cần định danh trực tiếp | Khóa ánh xạ và dữ liệu còn có thể nhận dạng |
-| **Tổng hợp/thống kê** | BI chỉ cần chỉ số | Nhóm nhỏ, bộ lọc lặp và ghép nguồn có thể tái nhận dạng |
-| **Anonymization được đánh giá** | Không còn nhu cầu liên hệ tới cá nhân | Phải xét khả năng tái nhận dạng hợp lý, không chỉ xóa tên |
+| **Do not transmit** | Consumer does not truly need the data to achieve its outcome | Ensure business workflows still succeed |
+| **Opaque reference** | Consumer can look up at an authorized source | References can still link; needs availability and TTL |
+| **Field projection/DTO** | Consumer needs only specific explicit fields | Check computed fields, serialization errors, and nested objects |
+| **Record filtering** | Recipient needs only assigned orders/tickets | Never trust client-declared tenant/record IDs; test IDOR |
+| **Output masking** | Viewer needs only part of a value | Raw data may remain at source or downstream |
+| **Release redaction** | Need to export documents stripped of sensitive content | Inspect text layers, metadata, comments, embedded files |
+| **Pseudonymization** | Need record linkage without direct identifiers | Mapping keys and remaining data may still identify |
+| **Aggregation/statistics** | BI needs metrics only | Small groups, repeated queries, and linkage can re-identify |
+| **Assessed anonymization** | No longer any need to link to individuals | Must evaluate reasonable re-identification risk, not just strip names |
 
-### 10.1. Reclassification của bản dẫn xuất
+### 10.1. Reclassification of Derived Data
 
-Một file RESTRICTED không tự chuyển thành PUBLIC sau khi che vài ký tự hoặc đổi định dạng. Muốn phát hành bản dẫn xuất ở nhãn thấp hơn cần:
+A RESTRICTED file does not automatically become PUBLIC after masking a few characters or converting formats. Releasing a derived version at a lower label requires:
 
-1. Xác định **phiên bản nguồn, nội dung cần loại và người nhận đích**.
-2. Thực hiện phép biến đổi đúng mục đích: redaction, tổng hợp, lọc trường hoặc giảm độ chi tiết.
-3. Kiểm tra **dữ liệu còn lại, metadata nhúng, liên kết và khả năng tái nhận dạng**.
-4. Có quyết định hạ nhãn/phát hành của người hoặc quy tắc được ủy quyền phù hợp.
-5. Gắn nhãn cho **bản xuất cụ thể**, giữ lineage và không hạ nhãn bản gốc.
-6. Áp quyền, kênh, retention và xóa cho bản xuất; đánh giá lại khi nguồn hoặc phép biến đổi thay đổi.
+1. Identifying **source version, content to remove, and target recipients**.
+2. Performing purpose-fit transformation: redaction, aggregation, field filtering, or precision reduction.
+3. Inspecting **remaining data, embedded metadata, linkability, and re-identification risk**.
+4. Obtaining a downgrade/release decision from an authorized person or rule.
+5. Labeling **the specific exported output**, preserving lineage without downgrading the original.
+6. Applying permissions, channels, retention, and deletion to the output; re-evaluating when source or transforms change.
 
-Đặc biệt, **pseudonymization không mặc nhiên là anonymization**, và mã hóa dữ liệu trong khi truyền không thay đổi độ nhạy cảm của payload khi bên nhận có thể giải mã.
+Notably, **pseudonymization is not inherently anonymization**, and transport encryption does not alter payload sensitivity once the recipient can decrypt it.
 
-## 11. Chia sẻ với đối tác: chính sách phải vượt ra ngoài ACL
+## 11. Partner Sharing: Policy Must Go Beyond ACLs
 
-Một người nhận bên ngoài có thể đáp ứng authentication nhưng vẫn không được phép xử lý một mục đích khác. Trước khi gửi dữ liệu CONFIDENTIAL hoặc RESTRICTED cho đối tác, cần hồ sơ rõ:
+An external recipient may satisfy authentication yet still be unauthorized to process for another purpose. Before sending CONFIDENTIAL or RESTRICTED data to a partner, document:
 
-| Nội dung kiểm tra | Câu hỏi bắt buộc |
+| Check Item | Mandatory Question |
 | --- | --- |
-| **Danh tính và vai trò bên nhận** | Tổ chức và hệ thống nào tiếp nhận? Họ xử lý vì ai và trong vai trò gì theo bối cảnh? |
-| **Mục đích và necessity** | Vì sao cần chia sẻ? Có thể giảm trường, giảm số người hoặc chỉ trả một kết quả? |
-| **Điều kiện/căn cứ xử lý** | Bộ phận có thẩm quyền đã xác minh nghĩa vụ áp dụng và điều kiện liên quan chưa? |
-| **Phạm vi** | Field, record, người dùng, khu vực, thời gian, nghiệp vụ nào được cho phép? |
-| **Kênh và nơi lưu** | API, SaaS, cloud region, hỗ trợ/backup của đối tác ở đâu? |
-| **Bảo mật** | Identity, encryption, khóa, quyền, audit, quản lý sự cố và kiểm soát nhân sự như thế nào? |
-| **Chia sẻ tiếp** | Có subprocessor hoặc bên nhận cấp hai? Ai được phê duyệt thay đổi? |
-| **Thời hạn và kết thúc** | Giữ bao lâu, xóa/hoàn trả khi kết thúc, cách nhận bằng chứng? |
-| **Thay đổi** | Khi bên nhận đổi hạ tầng, vùng, mục đích hay trường dữ liệu thì ai rà soát? |
+| **Recipient identity and role** | Which organization and system receive it? On whose behalf and in what role do they process in context? |
+| **Purpose and necessity** | Why share? Can fields, individuals, or outputs be reduced to a single result? |
+| **Processing conditions/basis** | Have authorized teams verified applicable obligations and conditions? |
+| **Scope** | Which fields, records, users, regions, durations, and operations are permitted? |
+| **Channel and storage** | Where are partner APIs, SaaS, cloud regions, and support/backups hosted? |
+| **Security** | What are identity, encryption, key, permission, audit, incident, and personnel controls? |
+| **Onward sharing** | Are there subprocessors or secondary recipients? Who approves changes? |
+| **Duration and termination** | How long retained, return/deletion upon termination, and how is evidence received? |
+| **Changes** | When the recipient alters infrastructure, region, purpose, or fields, who reviews? |
 
-Một hợp đồng không tự chứng minh hệ thống đã lọc dữ liệu đúng scope; một bài test kỹ thuật PASS không thay thế điều kiện hợp đồng hoặc pháp lý. Cần cả **quyết định được duyệt lẫn bằng chứng thực thi**.
+A contract does not prove the system filtered data to scope; a passing technical test does not replace contractual or legal conditions. Both **approved decisions and enforcement evidence** are required.
 
-### 11.1. Có thể thiết kế hai lớp thay vì gửi dữ liệu thô
+### 11.1. Two-Layer Design Instead of Sending Raw Data
 
-Ví dụ đối tác giao nhận chỉ cần liên hệ người nhận khi đơn đang giao. Hệ thống có thể gửi **mã đơn và tham chiếu liên hệ** tới API, sau đó giải quyết liên hệ tại nguồn bằng service identity, assignment và TTL. Khi đơn hoàn tất, quyền tra cứu bị thu hồi.
+For instance, a delivery partner only needs recipient contact details while an order is in delivery. The system can send **order ID and contact reference** via webhook/API, then resolve contact details at the source using service identity, assignment, and TTL. Once delivered, lookup rights are revoked.
 
-Phương án này giảm dữ liệu cá nhân nằm trong broker và kho của đối tác, nhưng cần đánh giá **độ sẵn sàng, offline delivery và retry**; nếu đối tác thực sự cần bản snapshot tối thiểu, chia sẻ đúng trường và thời hạn có thể phù hợp hơn. Kết quả phụ thuộc thiết kế nghiệp vụ, không có một lựa chọn duy nhất luôn tốt nhất.
+This reduces personal data sitting in brokers and partner stores, though **availability, offline delivery, and retries** must be weighed; if the partner genuinely needs a minimal snapshot, tightly scoped and time-bounded sharing may fit better. The choice depends on business design—no single option is always best.
 
-## 12. Sharing policy và vòng đời của bản sao
+## 12. Sharing Policy and Copy Lifecycle
 
-Quyết định chia sẻ tạo ra dữ liệu tại **nơi nhận** và thường cả những điểm trung gian. Data map cần theo dõi:
+Sharing decisions create data at **destinations** and often at intermediate hops. Data maps must track:
 
 ~~~mermaid
 flowchart LR
-    SRC[(Dữ liệu nguồn có label)] --> POLICY[PEP: kiểm tra sharing policy]
+    SRC[(Labeled source data)] --> POLICY[PEP: check sharing policy]
     REG[Catalog, IAM, approval registry] --> POLICY
-    POLICY --> TRANSFORM[Giảm trường, redaction hoặc tổng hợp]
-    TRANSFORM --> CHAN[Kênh được phê duyệt]
-    CHAN --> DEST[(Kho của bên nhận)]
-    POLICY --> AUDIT[(Audit tối thiểu)]
-    TRANSFORM --> TEMP[(File/queue/cache tạm có TTL)]
-    DEST --> DERIVED[(BI/index/bản dẫn xuất)]
-    SRC --> BACKUP[(Backup nguồn có kiểm soát)]
-    DEST --> END[Thu hồi quyền, retention và xóa]
+    POLICY --> TRANSFORM[Field reduction, redaction, or aggregation]
+    TRANSFORM --> CHAN[Approved channel]
+    CHAN --> DEST[(Recipient store)]
+    POLICY --> AUDIT[(Minimal audit)]
+    TRANSFORM --> TEMP[(Temp file/queue/cache with TTL)]
+    DEST --> DERIVED[(BI/index/derived data)]
+    SRC --> BACKUP[(Controlled source backup)]
+    DEST --> END[Revoke access, retention, and deletion]
     DERIVED --> END
     TEMP --> END
     BACKUP --> END
 ~~~
 
-### 12.1. Mỗi bản sao có nghĩa vụ riêng
+### 12.1. Each Copy Carries Separate Obligations
 
-| Điểm lưu | Rủi ro | Chính sách cần có |
+| Storage Point | Risk | Required Policy |
 | --- | --- | --- |
-| **Nguồn chính** | Truy cập hoặc sửa trái phép | ACL theo nhãn, tenant, record, field và purpose |
-| **File export tạm** | File tồn tại sau khi tác vụ kết thúc | TTL, quyền tải, giới hạn link, dọn cả đường lỗi |
-| **Email hoặc file tải về** | Khó thu hồi bản sao sau khi gửi | Giới hạn phát hành, xác định người nhận, đánh giá rủi ro trước gửi |
-| **Queue/DLQ** | Message có payload thô, tồn tại lâu trong retry | TTL, người xem debug, redrive và xử lý message cũ |
-| **Search/BI/AI** | Snippet hoặc kết quả dẫn xuất lộ thông tin nguồn | ACL, scope, tính cần thiết, retention và xóa |
-| **Log/tracing** | Ghi body hoặc header nhạy cảm | Metadata audit tối thiểu, kiểm soát quyền và thời gian giữ |
-| **Backup/DR** | Khôi phục bản cũ đã bị xóa hoặc quyền cũ | Lịch hết hạn, quyền restore, áp lại sự kiện xóa/thu hồi |
-| **Staging/test** | Bản production bị gắn nhãn thấp hơn | Synthetic data theo mặc định, ngoại lệ có kiểm soát |
-| **Bên nhận ngoài** | Bản sao và chia sẻ tiếp ngoài kiểm soát trực tiếp | Hạn sử dụng, nghĩa vụ bảo vệ, bằng chứng xóa và phối hợp sự cố |
+| **Primary source** | Unauthorized access or modification | ACL by label, tenant, record, field, and purpose |
+| **Temp export file** | File lingers after task completes | TTL, download rights, link limits, clean up error paths too |
+| **Email or downloaded file** | Hard to revoke copy after delivery | Restrict issuance, verify recipients, assess risk pre-send |
+| **Queue/DLQ** | Messages hold raw payloads, linger on retry | TTL, debug access controls, redrive, and stale-message handling |
+| **Search/BI/AI** | Snippets or derived results leak source info | ACLs, scope, necessity, retention, and deletion |
+| **Logs/tracing** | Recording sensitive bodies or headers | Minimal audit metadata, access control, retention limits |
+| **Backup/DR** | Restoring deleted data or stale permissions | Expiry schedules, restore rights, reapply deletions/revocations |
+| **Staging/test** | Production copies given lower labels | Synthetic data by default, controlled exceptions |
+| **External recipient** | Copies and onward sharing beyond direct control | Usage limits, safeguards, deletion evidence, incident coordination |
 
-### 12.2. Retention không chỉ phụ thuộc label
+### 12.2. Retention Does Not Depend on Labels Alone
 
-Không thể kết luận CONFIDENTIAL phải giữ một năm và RESTRICTED phải giữ sáu tháng chỉ từ tên nhãn. **Thời hạn lưu phụ thuộc mục đích, loại hồ sơ, nghĩa vụ áp dụng và nhu cầu khôi phục được duyệt**, còn nhãn quyết định mức kiểm soát trong thời gian tồn tại. Broker có thể giữ event ngắn cho retry, trong khi nguồn giao dịch giữ hồ sơ theo lịch hợp lệ khác.
+You cannot conclude CONFIDENTIAL stays one year and RESTRICTED stays six months from label names alone. **Retention depends on purpose, record class, applicable obligations, and approved recovery needs**, whereas labels govern protection levels during existence. Brokers may hold events briefly for retries while transaction systems keep records under a different valid schedule.
 
-### 12.3. Thu hồi và xóa sau chia sẻ
+### 12.3. Revocation and Post-Sharing Deletion
 
-Khi mục đích kết thúc, quyền bị thu hồi, hoặc có yêu cầu xóa hợp lệ:
+When purpose ends, permissions revoke, or a valid deletion request arrives:
 
-1. Xác định asset/version, đối tượng được chia sẻ, bản dẫn xuất và toàn bộ bên nhận qua data map.
-2. Dừng luồng mới, thu hồi quyền/link/token ở nơi có thể thực hiện.
-3. Xử lý bản nguồn, cache, index, export, queue và các bản dẫn xuất theo quy trình được phê duyệt.
-4. Điều phối việc xóa/hoàn trả hoặc giới hạn lưu giữ tại bên nhận theo thỏa thuận và nghĩa vụ áp dụng.
-5. Với backup bất biến, áp lịch hết hạn, kiểm soát quyền restore và **không để dữ liệu đã xóa bị hồi sinh ngoài phạm vi**.
-6. Ghi bằng chứng của từng điểm, phần chưa hoàn tất và ngoại lệ hợp lệ; không tuyên bố xóa toàn bộ nếu chưa kiểm chứng.
+1. Identify assets/versions, shared items, derived outputs, and all recipients via the data map.
+2. Halt new flows; revoke permissions/links/tokens wherever feasible.
+3. Process source, caches, indexes, exports, queues, and derived copies via approved workflows.
+4. Coordinate deletion/return or storage limits with recipients per agreements and applicable obligations.
+5. For immutable backups, enforce expiry schedules, restrict restore rights, and **prevent deleted data from resurrecting out of scope**.
+6. Record evidence per checkpoint, incomplete items, and valid exceptions; never claim full deletion without verification.
 
-Quyền truy cập bị thu hồi **không bảo đảm xóa được bản tải về trước đó**. Do đó sharing policy cần xem xét khả năng thu hồi trước khi cấp download/export, nhất là đối với nhóm dữ liệu nhạy cảm cao.
+Revoking access rights **does not guarantee deleting previously downloaded copies**. Sharing policy must therefore weigh revocability before allowing download/export, especially for high-sensitivity categories.
 
-## 13. Kiểm thử end-to-end và xử lý lỗi
+## 13. End-to-End Testing and Error Handling
 
-Một policy đẹp trên giấy chưa chứng minh hệ thống an toàn. Cần kiểm tra **đường hợp lệ, đường bị từ chối và đường lỗi** tại từng ranh giới.
+A polished policy on paper proves nothing about system safety. Test **valid paths, denied paths, and error paths** at every boundary.
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| User có quyền xem đơn được phân công | Chỉ nhận trường và đơn hợp lệ, không có payload ngoài scope |
-| User đổi ID để đọc đơn tenant khác | Bị chặn bởi record/tenant authorization tại server |
-| Client tự đổi header label thành PUBLIC | Không thể vượt nguồn phân loại đáng tin |
-| File thiếu nhãn hoặc catalog không truy cập được | Không tự phát hành; chặn/review theo policy |
-| Policy hoặc owner approval hết hạn | Không kích hoạt quyền dựa trên quyết định cũ |
-| Đối tác mới được thêm vào danh sách recipient | Bắt buộc kiểm tra purpose, quyền, điều kiện và thẩm quyền |
-| Thêm trường email vào DTO vốn chỉ có mã đơn | Contract test phát hiện hoặc yêu cầu đánh giá lại nhãn |
-| Export CSV hàng loạt bằng quyền xem từng bản ghi | Bị chặn nếu chưa có quyền export và hạn mức phù hợp |
-| Link tải được forward ra ngoài | Kiểm tra ràng buộc recipient, TTL và khả năng thu hồi theo thiết kế |
-| Tài liệu CONFIDENTIAL có snippet ở search | Người không có quyền không thấy snippet, title hoặc thumbnail nhạy cảm |
-| Bản redacted còn text layer hoặc EXIF | Không phê duyệt phát hành; phải sửa và kiểm thử lại |
-| Đầu ra BI có nhóm thống kê rất nhỏ | Không mặc nhiên hạ nhãn; review khả năng suy luận |
-| Consumer đọc message từ DLQ sau khi bị thu hồi | Redrive/consume kiểm tra policy hiện hành, không bypass |
-| Lỗi API hoặc transfer job | Log chỉ chứa mã tham chiếu và trạng thái cần thiết, không raw payload |
-| File tạm tồn tại sau timeout | Cleanup/lifecycle xử lý theo TTL đã duyệt |
-| Restore backup trước khi thay nhãn/xóa | Áp lại quyền mới, trạng thái thu hồi và sự kiện xóa trước khi mở |
-| Staging có snapshot dữ liệu thật | Bị phát hiện; chỉ dùng khi có ngoại lệ hợp lệ và kiểm soát tương ứng |
+| User authorized for assigned order | Receives only valid fields and order, no out-of-scope payload |
+| User alters ID to read another tenant's order | Blocked by server-side record/tenant authorization |
+| Client spoofs label header as PUBLIC | Cannot bypass trusted classification source |
+| File lacks label or catalog unreachable | Does not auto-release; blocks/reviews per policy |
+| Policy or owner approval expired | Does not grant access from stale decision |
+| New partner added to recipient list | Requires purpose, permission, condition, and authority checks |
+| Email field added to order-ID-only DTO | Contract test catches or triggers label re-evaluation |
+| Bulk CSV export using single-record view rights | Blocked without dedicated export permission and quotas |
+| Download link forwarded externally | Enforces recipient binding, TTL, and revocation per design |
+| CONFIDENTIAL document has search snippet | Unauthorized users see no sensitive snippet, title, or thumbnail |
+| Redacted copy retains text layer or EXIF | Release rejected; must fix and re-test |
+| BI output contains very small statistical groups | Do not auto-downgrade; review inference risk |
+| Consumer reads DLQ message after revocation | Redrive/consume checks active policy, no bypass |
+| API or transfer job failure | Logs contain only required refs and statuses, no raw payload |
+| Temp file persists after timeout | Cleanup/lifecycle disposes per approved TTL |
+| Backup restored from before label change/deletion | Reapplies new rights, revocations, and deletions before opening |
+| Staging holds real data snapshot | Detected; permitted only with valid exception and controls |
 
-### 13.1. Kiểm tra thứ tự áp dụng chính sách
+### 13.1. Checking Policy Evaluation Order
 
-Đặc biệt quan trọng là **check-then-use gap**: nếu quyền phân công đơn kết thúc sau khi API kiểm tra nhưng trước khi file được tải, hệ thống phải xác định chính sách cần kiểm tra lại ở điểm tải. Với link download có thời hạn dài, độ trễ thu hồi có thể là lỗ hổng có ý nghĩa. Với RESTRICTED, cân nhắc kiểm tra danh tính tại **thời điểm truy xuất** thay vì chỉ khi cấp link.
+Especially critical is the **check-then-use gap**: if an order assignment ends after the API check yet before file download, the system must require re-checking at download time. For long-lived download links, revocation lag can be a meaningful flaw. For RESTRICTED data, consider checking identity **at retrieval time** rather than solely at link issuance.
 
-### 13.2. Không log payload nhạy cảm để chứng minh policy
+### 13.2. Do Not Log Sensitive Payloads to Prove Policy
 
-Audit nên ghi request ID, asset/version, policy version, danh tính/recipient reference, purpose, hành động, quyết định và mã lý do. Không ghi tên khách hàng, số điện thoại, tài liệu hoặc token chỉ để có bằng chứng. Bản thân các ID và nhãn có thể liên kết tới cá nhân; quyền xem và thời hạn giữ audit vẫn phải được đánh giá.
+Audits should log request ID, asset/version, policy version, identity/recipient reference, purpose, action, decision, and reason codes. Never log customer names, phone numbers, documents, or tokens merely for evidence. IDs and labels themselves can link to individuals; audit read access and retention still require assessment.
 
-## 14. Vận hành sharing policy: owner, review, exception
+## 14. Operating Sharing Policy: Owners, Reviews, and Exceptions
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Data owner** | Quyết định ranh giới chia sẻ đối với tài sản, phê duyệt trong phạm vi thẩm quyền |
-| **Data steward** | Duy trì nhãn, category, inventory, lineage, danh sách luồng và bằng chứng |
-| **Business/Product owner** | Chứng minh mục đích, necessity, kết quả, dữ liệu tối thiểu và yêu cầu vận hành |
-| **Security** | Thiết kế kiểm soát, DLP, IAM, kênh chia sẻ, xử lý ngoại lệ và sự cố theo thẩm quyền |
-| **Privacy/Legal/Compliance** | Xác minh điều kiện/căn cứ xử lý, nghĩa vụ chia sẻ, hợp đồng và các giới hạn áp dụng |
-| **Engineering/Platform** | Triển khai PAP/PDP/PEP, field/record scope, TTL, audit, test và đồng bộ bản sao |
-| **Bên nhận/đối tác** | Sử dụng đúng phạm vi, bảo vệ, không chia sẻ tiếp trái phép, xử lý retention/xóa |
-| **Người chấp nhận rủi ro được ủy quyền** | Chấp nhận hoặc từ chối phần rủi ro còn lại theo quy chế riêng; không thay nghĩa vụ bắt buộc |
+| **Data owner** | Defines sharing boundaries for assets, approves within delegated authority |
+| **Data steward** | Maintains labels, categories, inventory, lineage, flow lists, and evidence |
+| **Business/Product owner** | Justifies purpose, necessity, outcomes, minimal data, and operational needs |
+| **Security** | Designs controls, DLP, IAM, sharing channels, exception and incident handling per authority |
+| **Privacy/Legal/Compliance** | Verifies processing conditions/basis, sharing obligations, contracts, and applicable limits |
+| **Engineering/Platform** | Implements PAP/PDP/PEP, field/record scope, TTLs, audits, tests, and copy synchronization |
+| **Recipient/Partner** | Uses strictly within scope, protects, avoids unauthorized onward sharing, handles retention/deletion |
+| **Authorized risk acceptor** | Accepts or rejects residual risk under governance rules; never overrides mandatory obligations |
 
-### 14.1. Trường hợp phải review lại
+### 14.1. Triggers Requiring Re-Review
 
-- Nhãn hoặc category của dữ liệu đổi; phát hiện secret hoặc dữ liệu nhạy cảm bị bỏ sót.
-- Chuyển tài sản sang môi trường có default label thấp hơn.
-- Thêm trường, bản ghi, version, thao tác bulk export hoặc khả năng public link.
-- Đổi người nhận, tenant, vai trò, đối tác, vị trí xử lý hoặc nhà cung cấp AI.
-- Có mục đích mới, yêu cầu dùng dữ liệu dẫn xuất, thay căn cứ/điều kiện xử lý.
-- Thay retention, quyền xóa, backup, search index, log hoặc cách khôi phục.
-- Phát hiện đường chia sẻ không qua PEP, lỗi phân quyền hoặc bản sao ngoài inventory.
+- Data label or category changes; missed secrets or sensitive data discovered.
+- Moving an asset into an environment with a lower default label.
+- Adding fields, records, versions, bulk export, or public link capabilities.
+- Changing recipients, tenants, roles, partners, processing locations, or AI providers.
+- New purpose, derived-data reuse, or changed processing conditions/basis.
+- Changes to retention, deletion rights, backups, search indexes, logs, or recovery.
+- Discovering sharing paths bypassing PEP, authorization flaws, or uninventoried copies.
 
-### 14.2. Ngoại lệ phải giới hạn được
+### 14.2. Exceptions Must Be Bounded
 
-Một ngoại lệ có thể được phép nếu chính sách tổ chức và nghĩa vụ áp dụng cho phép, nhưng phải có **mục đích, phạm vi, người duyệt đúng thẩm quyền, biện pháp bù trừ, thời hạn và kiểm tra hậu kiểm**. Không dùng “khẩn cấp” hoặc “CEO yêu cầu” như một giá trị tự động cho phép vượt mọi rào chắn. Khi một điều kiện pháp lý bắt buộc không đạt, data owner không thể dùng phê duyệt nội bộ để bỏ qua.
+An exception may be granted if organizational policy and applicable obligations allow, yet must specify **purpose, scope, authorized approver, compensating controls, expiration, and post-review**. Never treat "urgent" or "CEO requested" as an automatic bypass for every guardrail. When a mandatory legal condition fails, a data owner cannot use internal approval to waive it.
 
-### 14.3. Chỉ số quản trị
+### 14.3. Governance Metrics
 
-| Chỉ số | Cách đo gợi ý | Giới hạn |
+| Metric | Suggested Measurement | Limitation |
 | --- | --- | --- |
-| **Policy coverage** | Luồng chia sẻ đã định danh và có policy / luồng tìm thấy trong phạm vi | Các luồng shadow/export thủ công có thể nằm ngoài mẫu số |
-| **Thực thi đúng nhãn** | Bài test ALLOW/DENY đúng theo policy / bài kiểm thử đại diện | Cần test cả quyền thực tế và bản dẫn xuất |
-| **Export bị chặn đúng** | Các thử nghiệm vượt scope bị từ chối / tổng thử nghiệm vượt scope | Không đồng nghĩa đã phát hiện mọi đường xuất |
-| **Số link quá hạn vẫn truy cập được** | Link thực tế còn tải được sau khi hết hạn/thu hồi | Ưu tiên sửa vì quyền thực tế lệch policy |
-| **Thời gian lan truyền thay đổi nhãn** | Từ đổi nhãn tới khi ACL/search/consumer cập nhật | Cửa sổ sai lệch có thể gây lộ dữ liệu |
-| **Số ngoại lệ quá hạn** | Ngoại lệ đã hết hiệu lực nhưng vẫn được thực thi | Cần khắc phục và thu hồi quyền |
-| **Độ phủ xóa bản nhận** | Điểm downstream có bằng chứng xử lý / điểm cần xử lý | Ghi riêng backup hợp lệ chưa hết hạn |
-| **Tỷ lệ yêu cầu được giảm dữ liệu** | Số trường, bản ghi, người nhận hoặc bản sao bị loại sau review | Phải kiểm tra nghiệp vụ vẫn đạt kết quả |
+| **Policy coverage** | Identified sharing flows with policies / flows discovered in scope | Shadow or manual exports may sit outside the denominator |
+| **Label enforcement accuracy** | ALLOW/DENY tests matching policy / representative test suite | Must test real access and derived outputs too |
+| **Out-of-scope exports blocked** | Out-of-scope attempts denied / total out-of-scope attempts | Does not prove all export paths were discovered |
+| **Expired links still accessible** | Links genuinely downloadable after expiry/revocation | High priority to fix as real access diverges from policy |
+| **Label-change propagation lag** | Time from label update until ACLs/search/consumers sync | Sync gap window can expose data |
+| **Overdue exceptions** | Expired exceptions still enforced | Remediate and revoke access promptly |
+| **Recipient deletion coverage** | Downstream points with disposal evidence / points requiring disposal | Track valid unexpired backups separately |
+| **Data reduction rate** | Fields, records, recipients, or copies removed after review | Must verify business outcomes still succeed |
 
-**Không tối ưu đơn thuần số lần từ chối chia sẻ.** Một policy từ chối mọi thứ có thể khiến nhân viên tìm đường vòng. Mục tiêu đúng là **cho phép nhu cầu hợp lệ trong phạm vi tối thiểu, chặn nhu cầu không được phép và chứng minh biện pháp thực sự hoạt động**.
+**Never optimize simply for raw denial counts.** A policy that denies everything drives staff to workarounds. The right goal is **enabling valid needs within minimal scope, blocking unauthorized uses, and proving controls actually operate**.
 
-## 15. Bài tập tình huống: chia sẻ dữ liệu đơn hàng và hỗ trợ
+## 15. Case Study: Order and Support Data Sharing
 
-**Bối cảnh.** Một nền tảng thương mại điện tử có các tài sản sau:
+**Context.** An e-commerce platform manages these assets:
 
-- **A – Hồ sơ đơn hàng**: tên, điện thoại, địa chỉ, mã đơn, trạng thái, giá trị đơn, ghi chú khách hàng; nhãn CONFIDENTIAL.
-- **B – Ticket hỗ trợ**: mô tả tự do, ảnh đính kèm, số điện thoại và đôi khi có ảnh giấy tờ; nhãn mặc định INTERNAL, chưa review hết attachment.
-- **C – Báo cáo BI**: số đơn theo tỉnh/tháng, một số nhóm chỉ có một hoặc hai đơn; nhóm muốn gắn nhãn PUBLIC.
-- **D – File kế hoạch kinh doanh**: bản nội bộ RESTRICTED nhưng được copy sang workspace Marketing mặc định INTERNAL.
+- **A – Order records**: name, phone, address, order ID, status, order value, customer notes; labeled CONFIDENTIAL.
+- **B – Support tickets**: free-text descriptions, image attachments, phone numbers, and occasional ID photos; default label INTERNAL, attachments not fully reviewed.
+- **C – BI report**: order counts by province/month, some groups containing only one or two orders; team wants to label PUBLIC.
+- **D – Business plan file**: internal RESTRICTED document copied into a Marketing workspace defaulting to INTERNAL.
 
-Các yêu cầu chia sẻ:
+Sharing requests:
 
-1. Delivery Partner muốn nhận toàn bộ A qua webhook để giao những đơn đã được phân công.
-2. Đội Marketing muốn export tất cả ticket B sang SaaS AI để tạo tệp phân khúc khách hàng.
-3. Người quản lý muốn gửi C cho đối tác bên ngoài qua link “Anyone with link”, không có ngày hết hạn.
-4. Nhân viên Marketing muốn tải D và gửi tới email cá nhân để làm việc tại nhà.
+1. Delivery Partner wants full A via webhook to deliver assigned orders.
+2. Marketing team wants to export all B tickets to an AI SaaS to build customer segments.
+3. A manager wants to share C with an external partner via an "Anyone with link" URL without expiration.
+4. A Marketing employee wants to download D and email it to a personal address to work from home.
 
-### 15.1. Câu hỏi thực hành
+### 15.1. Practice Questions
 
-1. Với từng yêu cầu, nêu **nhãn, mục đích, bên nhận, action, dữ liệu cần thiết, điều kiện còn thiếu và quyết định khởi đầu**.
-2. Vì sao nhãn INTERNAL của B và workspace Marketing không đủ để cho phép các luồng 2 và 4?
-3. Đề xuất phương án **giảm trường hoặc dùng tham chiếu** cho Delivery Partner.
-4. Xác định kiểm tra cần thiết trước khi công bố C; vì sao bảng tổng hợp có thể vẫn nhạy cảm?
-5. Viết ít nhất năm **negative tests** để chứng minh chính sách chia sẻ hoạt động.
-6. Mô tả những điểm dữ liệu phải xử lý khi chấm dứt hợp đồng với Delivery Partner và khi một người yêu cầu xóa dữ liệu hợp lệ.
+1. For each request, state **label, purpose, recipient, action, necessary data, missing conditions, and initial decision**.
+2. Why is the INTERNAL label of B and the Marketing workspace insufficient to permit flows 2 and 4?
+3. Propose a **field reduction or reference pattern** for Delivery Partner.
+4. Identify checks needed before publishing C; why might an aggregated table remain sensitive?
+5. Write at least five **negative tests** proving the sharing policy works.
+6. Describe which data locations must be handled when terminating the Delivery Partner contract and upon a valid user deletion request.
 
-### 15.2. Đáp án định hướng
+### 15.2. Solution Guidance
 
-**Yêu cầu 1:** không gửi toàn bộ A vì đối tác chỉ cần dữ liệu của **đơn được phân công** và trường phục vụ giao nhận. Có thể gửi mã đơn/tham chiếu và cho tra cứu những trường cần thiết qua API có quyền, hoặc DTO tối thiểu theo thiết kế vận hành được duyệt. Kiểm tra service identity, assignment, tenant, mục đích, bên nhận, retention và giới hạn chia sẻ tiếp.
+**Request 1:** Do not send full A because the partner needs only **assigned orders** and delivery fields. Send order IDs/references and allow lookup of required fields via an authorized API, or use an approved minimal operational DTO. Verify service identity, assignment, tenant, purpose, recipient, retention, and onward-sharing limits.
 
-**Yêu cầu 2:** mục đích phân khúc marketing khác giải quyết yêu cầu hỗ trợ. Nội dung ticket có thể chứa dữ liệu đặc biệt hoặc secret, còn attachment chưa được kiểm tra; nhãn mặc định INTERNAL **không chứng minh an toàn hoặc quyền tái sử dụng**. Từ chối chuyển raw dataset khi chưa xác minh điều kiện xử lý, thẩm quyền, sự cần thiết, trường dữ liệu và nhà cung cấp. Nếu có nhu cầu phân tích hợp lệ, xem xét chỉ dùng thống kê đã giảm dữ liệu.
+**Request 2:** Marketing segmentation differs from resolving support tickets. Ticket bodies may contain special data or secrets, and attachments are unreviewed; a default INTERNAL label **does not prove safety or reuse rights**. Deny transferring raw datasets without verifying processing conditions, authority, necessity, fields, and provider. If a valid analytics need exists, consider data-reduced statistics only.
 
-**Yêu cầu 3:** C dù chỉ chứa số đếm vẫn cần kiểm tra nhóm nhỏ, bộ lọc kết hợp và khả năng suy luận đơn hàng/cá nhân; cần quyết định nhãn của bản dẫn xuất và điều kiện công bố. Link không hạn là rủi ro; cân nhắc kênh xác thực, giới hạn người nhận và thời hạn phù hợp.
+**Request 3:** Even though C contains counts, check small groups, combined filters, and order/individual inference risk; decide the derived output label and publication conditions. An unexpiring link is risky; use authenticated channels, recipient limits, and appropriate expiries.
 
-**Yêu cầu 4:** file D vẫn kế thừa nhãn RESTRICTED từ nguồn; mặc định INTERNAL của nơi nhận không làm yếu nhãn. Gửi vào email cá nhân có thể vượt quyền và làm phát sinh bản sao ngoài kiểm soát, nên phải từ chối hoặc cung cấp phương án làm việc bảo vệ tương đương theo chính sách.
+**Request 4:** File D inherits RESTRICTED from its source; a destination's INTERNAL default never weakens the label. Sending to personal email bypasses controls and spawns unmanaged copies, so deny or provide an equally protected policy-compliant work option.
 
-**Kiểm thử:** client giả label PUBLIC, consumer khác tenant, webhook gửi trường payment/card không cần, user cố export ticket bulk bằng quyền xem, link tải bị forward, index hiển thị snippet sau nâng nhãn, đối tác bị thu hồi nhưng vẫn tra cứu được, log lỗi chứa số điện thoại, restore backup làm hồi sinh dữ liệu đã xóa.
+**Tests:** client spoofing PUBLIC label, cross-tenant consumer, webhook sending unneeded payment/card fields, user attempting bulk ticket export via view permission, forwarded download link, search index showing snippets after label upgrade, revoked partner still querying, error logs containing phone numbers, backup restore reviving deleted data.
 
-**Kết thúc chia sẻ:** thu hồi thông tin xác thực/quyền kết nối, ngừng webhook, xử lý bản lưu của đối tác và subprocessor theo điều kiện đã duyệt; xác minh cache, queue/DLQ, export, log, BI/index và các bản sao khác. Với backup có nghĩa vụ giữ, ghi lịch hết hạn và biện pháp khi khôi phục; không tuyên bố đã xóa mọi bản nếu chưa có bằng chứng.
+**End of sharing:** revoke credentials/connection rights, disable webhooks, dispose of partner and subprocessor copies per approved conditions; verify caches, queues/DLQs, exports, logs, BI/indexes, and other copies. For backups under retention obligations, document expiry schedules and post-restore measures; never claim total deletion without evidence.
 
-## 16. Checklist triển khai Sharing policy theo label
+## 16. Label-Based Sharing Policy Implementation Checklist
 
-- [ ] Có taxonomy, category tags và tiêu chí bảo vệ theo tác động được phê duyệt.
-- [ ] Đã định nghĩa **sharing** gồm view, copy, download, forward, public link, API, export, AI/BI và chia sẻ tiếp.
-- [ ] Có asset ID, owner, approved label, version, purpose và lineage đáng tin.
-- [ ] Thiếu nhãn, policy, danh tính hoặc điều kiện bắt buộc không trở thành ALLOW mặc định.
-- [ ] Đã phân biệt nhãn, điều kiện/căn cứ xử lý, phê duyệt và quyền kỹ thuật.
-- [ ] Principal, recipient, tenant, purpose, action, channel và destination được kiểm tra từ nguồn có thẩm quyền.
-- [ ] Có field scope, record scope, hạn mức và biện pháp giảm dữ liệu trước khi truyền.
-- [ ] Category đặc biệt như secret hoặc dữ liệu cá nhân nhạy cảm kích hoạt kiểm soát phù hợp dù nhãn tổng thể thấp.
-- [ ] Việc hạ nhãn chỉ cho bản dẫn xuất đã kiểm tra và được phê duyệt đúng quyền.
-- [ ] Có điểm thực thi policy ở API, file download, export, search, message và đường quản trị.
-- [ ] Link chia sẻ có giới hạn quyền/thời hạn, xem xét khả năng forward và thu hồi.
-- [ ] Đối tác/SaaS/AI được xác minh về mục đích, vai trò, nơi xử lý, retention và chia sẻ tiếp.
-- [ ] Header/metadata, log và tracing không chứa nội dung nhạy cảm thừa.
-- [ ] Cache, file tạm, queue/DLQ, index, BI, test và backup được kiểm kê và có owner.
-- [ ] Retention dựa trên mục đích và nghĩa vụ; không suy trực tiếp thời hạn từ nhãn.
-- [ ] Có quy trình thu hồi, xóa và xử lý bản dẫn xuất/đối tác, bao gồm kịch bản restore.
-- [ ] Có test phủ định về label giả, sai tenant, field thừa, policy hết hạn, link forward, index và DLQ replay.
-- [ ] Quyết định và obligations được lưu với policy version, asset version, người nhận và bằng chứng.
-- [ ] Có quy trình ngoại lệ đúng thẩm quyền, thời hạn và kiểm tra hậu kiểm.
-- [ ] Thay nhãn, mục đích, bên nhận, nơi lưu hoặc bản dữ liệu kích hoạt rà soát.
+- [ ] Approved taxonomy, category tags, and impact-based protection criteria exist.
+- [ ] **Sharing** explicitly covers viewing, copying, downloading, forwarding, public links, APIs, exports, AI/BI, and onward sharing.
+- [ ] Trusted asset IDs, owners, approved labels, versions, purposes, and lineage exist.
+- [ ] Missing labels, policies, identities, or mandatory conditions never default to ALLOW.
+- [ ] Labels, processing conditions/basis, approvals, and technical permissions are kept distinct.
+- [ ] Principal, recipient, tenant, purpose, action, channel, and destination are verified from authoritative sources.
+- [ ] Field scope, record scope, quotas, and pre-transfer minimization are enforced.
+- [ ] Special categories like secrets or sensitive personal data trigger fitting controls regardless of low overall label.
+- [ ] Downgrading applies only to inspected, duly approved derived outputs.
+- [ ] Policy enforcement points cover APIs, file downloads, exports, search, messaging, and admin paths.
+- [ ] Shared links enforce permission/time limits, addressing forwarding and revocation risks.
+- [ ] Partners/SaaS/AI providers are vetted for purpose, role, processing location, retention, and onward sharing.
+- [ ] Headers/metadata, logs, and traces omit unneeded sensitive content.
+- [ ] Caches, temp files, queues/DLQs, indexes, BI, tests, and backups are inventoried with owners.
+- [ ] Retention follows purpose and obligations; durations are never inferred solely from labels.
+- [ ] Revocation, deletion, and derived/partner-copy workflows exist, including restore scenarios.
+- [ ] Negative tests cover spoofed labels, wrong tenants, excess fields, expired policies, link forwarding, indexes, and DLQ replays.
+- [ ] Decisions and obligations are stored with policy version, asset version, recipient, and evidence.
+- [ ] Exception workflows enforce authority, expiration, and post-review.
+- [ ] Changes to labels, purposes, recipients, storage locations, or datasets trigger re-review.
 
-**Ghi nhớ:** sharing policy theo label không phải bảng quy đổi đơn giản “PUBLIC được gửi, RESTRICTED bị cấm”. Nó là **cơ chế quyết định và thực thi chia sẻ theo ngữ cảnh**: nhãn cho biết mức bảo vệ, còn purpose, người nhận, hành động, trường/bản ghi, kênh và điều kiện áp dụng quyết định phạm vi hợp lệ. Một chính sách tốt vừa hỗ trợ chia sẻ cần thiết vừa giảm trường, hạn chế bản sao, bảo vệ log và môi trường test, theo dõi retention/xóa, đồng thời có bằng chứng rằng quyền thực tế luôn khớp với quyết định được duyệt.
+**Key takeaway:** A label-based sharing policy is not a simple lookup table saying "PUBLIC can be sent, RESTRICTED is banned." It is a **contextual sharing decision and enforcement mechanism**: labels indicate protection level, while purpose, recipient, action, fields/records, channel, and applicable conditions define valid scope. A sound policy both enables necessary sharing and trims fields, curbs copies, protects logs and test environments, tracks retention/deletion, and proves real permissions always align with approved decisions.

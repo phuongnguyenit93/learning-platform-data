@@ -1,25 +1,25 @@
-# Password-derived key
+# Password-Derived Keys
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao password không thể dùng trực tiếp làm cryptographic key và vai trò của Key Derivation Function (KDF).
-- Phân biệt password hashing để xác minh đăng nhập với password-based key derivation để tạo khóa có thể dùng mã hóa/giải mã.
-- Mô tả cách salt, work factor, memory cost, pepper và domain separation ảnh hưởng đến khả năng chống đoán password offline.
-- So sánh PBKDF2, scrypt và Argon2id, đồng thời chọn phương án phù hợp với Java và yêu cầu compliance.
-- Dùng `SecretKeyFactory` và `PBEKeySpec` trong Java để dẫn xuất key bằng PBKDF2.
-- Kết hợp password-derived key với AES-GCM, metadata được xác thực và envelope encryption.
-- Thiết kế password change, password reset, recovery, rotation và migration mà không làm mất dữ liệu đã mã hóa.
-- Bảo vệ password, KDF parameters, salt, derived key và các bản sao trong suốt vòng đời.
+- Explain why passwords cannot be used directly as cryptographic keys and the role of a Key Derivation Function (KDF).
+- Distinguish password hashing for login verification from password-based key derivation for creating keys used to encrypt/decrypt.
+- Describe how salt, work factor, memory cost, pepper, and domain separation affect resistance to offline password guessing.
+- Compare PBKDF2, scrypt, and Argon2id, and select the option suited for Java and compliance requirements.
+- Use `SecretKeyFactory` and `PBEKeySpec` in Java to derive keys using PBKDF2.
+- Combine password-derived keys with AES-GCM, authenticated metadata, and envelope encryption.
+- Design password changes, password resets, recovery, rotation, and migration without losing encrypted data.
+- Protect passwords, KDF parameters, salts, derived keys, and copies throughout their lifecycle.
 
-## 1. Password-derived key là gì?
+## 1. What is a password-derived key?
 
-Password-derived key là khóa mật mã được tạo từ password hoặc passphrase thông qua một Key Derivation Function (KDF). KDF biến đầu vào thường có entropy thấp thành key có độ dài phù hợp cho thuật toán mật mã, đồng thời làm cho mỗi lần thử password tốn nhiều tài nguyên hơn.
+A password-derived key is a cryptographic key generated from a password or passphrase through a Key Derivation Function (KDF). The KDF transforms an input that typically has low entropy into a key of suitable length for a cryptographic algorithm, while making each password guessing attempt more resource-intensive.
 
-Người dùng thường chọn password dễ nhớ, có thể chứa từ phổ biến, tên riêng, ngày tháng hoặc mẫu bàn phím. Những giá trị đó có entropy thấp hơn rất nhiều so với một key ngẫu nhiên 128 hoặc 256 bit. Nếu đưa password trực tiếp vào AES, key không có phân bố ngẫu nhiên phù hợp và có thể bị tấn công bằng cách thử danh sách password phổ biến.
+Users typically choose memorable passwords that may contain common words, proper names, dates, or keyboard patterns. Such values have far lower entropy than a random 128- or 256-bit key. If a password is fed directly into AES, the key lacks an appropriate random distribution and can be attacked by testing lists of common passwords.
 
-KDF xử lý vấn đề này bằng cách nhận password, salt và các tham số chi phí để tạo ra key material. Ví dụ, PBKDF2 lặp lại một hàm pseudorandom như HMAC nhiều lần; scrypt và Argon2id còn sử dụng bộ nhớ để tăng chi phí cho attacker.
+A KDF addresses this by taking the password, a salt, and cost parameters to produce key material. For example, PBKDF2 iterates a pseudorandom function such as HMAC many times; scrypt and Argon2id also use memory to raise the cost for an attacker.
 
 ```mermaid
 flowchart LR
@@ -30,64 +30,64 @@ flowchart LR
     DK --> AEAD[AES-GCM / key wrapping]
 ```
 
-KDF không biến password yếu thành bí mật mạnh một cách kỳ diệu. Nếu password dễ đoán, attacker vẫn có thể thử các ứng viên; KDF chỉ làm mỗi lần thử đắt hơn. Password entropy, rate limiting, MFA, salt và cost parameters vẫn rất quan trọng.
+A KDF does not magically turn a weak password into a strong secret. If the password is easy to guess, an attacker can still test candidates; the KDF simply makes each attempt more expensive. Password entropy, rate limiting, MFA, salts, and cost parameters all remain essential.
 
-## 2. Vì sao không dùng password trực tiếp làm key?
+## 2. Why not use a password directly as a key?
 
-Password của con người thường có những đặc điểm:
+Human passwords typically have the following characteristics:
 
-- Có thể được chọn từ từ điển hoặc mẫu dễ đoán.
-- Được tái sử dụng giữa nhiều dịch vụ.
-- Có entropy thấp hơn key được sinh ngẫu nhiên.
-- Có thể bị lộ qua phishing, credential stuffing, malware hoặc log.
-- Có độ dài và encoding không phù hợp trực tiếp với yêu cầu của thuật toán.
+- They may be chosen from a dictionary or predictable patterns.
+- They are reused across multiple services.
+- They have lower entropy than randomly generated keys.
+- They can be leaked via phishing, credential stuffing, malware, or logs.
+- Their length and encoding do not directly match algorithm requirements.
 
-Ví dụ, AES-256 cần key 256 bit. Một password 12 ký tự không tự động có 96 bit entropy; độ dài ký tự không thể thay thế phân bố ngẫu nhiên thực tế. Hash password một lần bằng SHA-256 cũng không đủ: SHA-256 được thiết kế nhanh, nên attacker có thể thử rất nhiều password mỗi giây trên phần cứng chuyên dụng.
+For example, AES-256 requires a 256-bit key. A 12-character password does not automatically carry 96 bits of entropy; character length cannot substitute for true random distribution. Hashing a password once with SHA-256 is also insufficient: SHA-256 is designed to be fast, so an attacker can test vast numbers of passwords per second on specialized hardware.
 
-KDF password được thiết kế để mỗi lần thử tốn CPU hoặc bộ nhớ. Nó không thay thế password policy, MFA hay bảo vệ endpoint; nó làm giảm tốc độ tấn công offline khi attacker có verifier hoặc ciphertext.
+A password KDF is designed so each attempt consumes CPU or memory. It does not replace password policies, MFA, or endpoint security; it reduces the speed of offline attacks once an attacker obtains a verifier or ciphertext.
 
-## 3. Password hashing và password-derived encryption key khác nhau
+## 3. Password hashing vs. password-derived encryption keys
 
-Hai use case thường bị nhầm:
+Two use cases are frequently confused:
 
-| Tiêu chí | Password hashing / verifier | Password-derived encryption key |
+| Criterion | Password hashing / verifier | Password-derived encryption key |
 |---|---|---|
-| Mục đích | Xác minh password người dùng nhập có khớp không | Tạo key để mã hóa, giải mã hoặc wrap key |
-| Kết quả lưu | Salt, KDF parameters và password verifier | Salt, KDF parameters, nonce/metadata và ciphertext hoặc wrapped key |
-| Có cần khôi phục password không? | Không | Không; cần password để tái dẫn xuất key |
-| Khi password đúng | So sánh verifier | Dẫn xuất cùng key để giải mã hoặc unwrap |
-| Khi password mất | Có thể reset credential | Có thể mất khả năng giải mã nếu không có recovery key/escrow |
+| Purpose | Verify whether a user-entered password matches | Generate a key to encrypt, decrypt, or wrap keys |
+| Stored output | Salt, KDF parameters, and password verifier | Salt, KDF parameters, nonce/metadata, and ciphertext or wrapped key |
+| Need to recover password? | No | No; the password is needed to re-derive the key |
+| When password is correct | Compare verifier | Derive the same key to decrypt or unwrap |
+| When password is lost | Credential can be reset | Decryption capability may be lost without a recovery key/escrow |
 
-Password hashing là một chiều theo mục đích sử dụng. Password-derived key có thể được tái tạo từ cùng password, salt và parameters để thực hiện phép giải mã. Không lưu derived encryption key cạnh ciphertext ở dạng plaintext; nếu làm vậy thì password KDF không còn bảo vệ dữ liệu.
+Password hashing is one-way by intended use. A password-derived key can be reconstructed from the same password, salt, and parameters to perform decryption. Never store a derived encryption key in plaintext alongside ciphertext; doing so defeats the protection provided by the password KDF.
 
-Không dùng một password verifier làm encryption key. Nếu cần cả đăng nhập và mã hóa dữ liệu, thiết kế hai luồng riêng, dùng domain separation hoặc KDF độc lập với purpose rõ ràng.
+Never use a password verifier as an encryption key. If both login authentication and data encryption are needed, design two separate flows using domain separation or independent KDFs with clear purposes.
 
-## 4. KDF và các tham số đầu vào
+## 4. KDFs and input parameters
 
-Một password KDF thường nhận:
+A password KDF typically takes:
 
-- **Password:** bí mật do người dùng cung cấp.
-- **Salt:** dữ liệu ngẫu nhiên công khai, riêng cho mỗi lần dẫn xuất hoặc mỗi credential.
-- **Cost parameters:** số vòng lặp, memory cost, parallelism hoặc tham số tương đương.
-- **Output length:** số bit/byte cần tạo ra.
-- **Algorithm/version:** tên KDF và phiên bản policy để có thể xác minh và migrate về sau.
+- **Password:** the user-supplied secret.
+- **Salt:** non-secret random data unique to each derivation or credential.
+- **Cost parameters:** iteration count, memory cost, parallelism, or equivalent parameters.
+- **Output length:** number of bits/bytes to generate.
+- **Algorithm/version:** KDF name and policy version for future verification and migration.
 
-Kết quả cần được lưu cùng metadata cần thiết để có thể dẫn xuất lại. Salt không cần giữ bí mật, nhưng phải được lưu chính xác. Cost parameters cũng không phải secret; chúng cần được quản lý để attacker không thể khiến hệ thống hạ thấp policy hoặc bị DoS bằng giá trị bất thường.
+The output must be stored along with the metadata needed for re-derivation. Salts do not need to be kept secret, but must be stored accurately. Cost parameters are also not secrets; they must be governed so attackers cannot force the system to downgrade policy or suffer DoS via extreme values.
 
-## 5. Salt: công khai nhưng phải riêng biệt
+## 5. Salt: public yet unique
 
-Salt là dữ liệu ngẫu nhiên được đưa vào KDF cùng password. Salt giúp:
+A salt is random data fed into the KDF alongside the password. A salt helps:
 
-- Cùng password nhưng salt khác tạo derived key khác nhau.
-- Ngăn attacker dùng trước một bảng rainbow table cho tất cả người dùng.
-- Làm cho mỗi credential hoặc encrypted object cần được đoán riêng.
-- Tránh việc hai người dùng cùng password có verifier hoặc key giống nhau.
+- Same password with different salts yields different derived keys.
+- Prevents attackers from precomputing a single rainbow table for all users.
+- Forces each credential or encrypted object to be guessed individually.
+- Prevents two users with the same password from having identical verifiers or keys.
 
-Salt không cần bí mật. Nó thường được lưu cạnh verifier hoặc ciphertext metadata. Nhưng salt phải được tạo bằng nguồn ngẫu nhiên an toàn, đủ dài và không tái sử dụng ngoài phạm vi policy.
+A salt does not need to be secret. It is commonly stored next to the verifier or ciphertext metadata. However, the salt must be generated by a secure random source, be sufficiently long, and never be reused outside policy scope.
 
-Với password-derived encryption key, mỗi object hoặc mỗi key envelope nên có salt riêng. Dùng một salt cố định trong source code hoặc một salt chung cho toàn hệ thống làm giảm khả năng cô lập các cuộc tấn công.
+For password-derived encryption keys, each object or key envelope should have its own unique salt. Using a hardcoded salt in source code or one global salt across the system weakens attack isolation.
 
-Ví dụ tạo salt 16 byte:
+Example generating a 16-byte salt:
 
 ```java
 byte[] salt = new byte[16];
@@ -95,79 +95,79 @@ SecureRandom random = new SecureRandom();
 random.nextBytes(salt);
 ```
 
-Salt không phải nonce AES-GCM. Salt đầu vào KDF giúp phân biệt phép dẫn xuất; nonce đầu vào AEAD bảo đảm yêu cầu của chế độ mã hóa, đặc biệt là không tái sử dụng nonce với cùng key.
+A salt is not an AES-GCM nonce. A salt input to a KDF differentiates key derivations; a nonce input to AEAD satisfies encryption mode requirements, specifically never reusing a nonce with the same key.
 
-## 6. Work factor và chi phí tính toán
+## 6. Work factor and computational cost
 
-Work factor làm cho mỗi lần thử password tốn nhiều tài nguyên hơn. Với PBKDF2, tham số thường thấy là iteration count. Với Argon2id và scrypt, ngoài số vòng còn có memory cost và parallelism.
+The work factor makes each password attempt more resource-intensive. For PBKDF2, the typical parameter is iteration count. For Argon2id and scrypt, memory cost and parallelism are included alongside pass/iteration counts.
 
-Work factor phải được benchmark trên phần cứng và workload thật. Nếu quá thấp, attacker đoán password nhanh. Nếu quá cao, đăng nhập hoặc giải mã có thể gây latency lớn, tiêu thụ CPU/memory và tạo điều kiện DoS.
+The work factor must be benchmarked on real hardware and workloads. If set too low, attackers guess passwords quickly. If set too high, login or decryption can incur high latency, exhaust CPU/memory, and create DoS conditions.
 
-Chính sách nên quy định:
+Policy should specify:
 
-- Giá trị tối thiểu khi tạo verifier/key envelope mới.
-- Giá trị tối đa mà service chấp nhận từ metadata đầu vào.
-- Thời gian xử lý mục tiêu trên máy production.
-- Quy trình tăng cost theo thời gian.
-- Cách migrate khi xác minh password thành công hoặc khi người dùng đổi password.
+- Minimum values when creating new verifiers/key envelopes.
+- Maximum values the service accepts from input metadata.
+- Target processing duration on production machines.
+- Procedures for increasing cost over time.
+- Migration paths upon successful password verification or password change.
 
-Không tin trực tiếp iteration count hoặc memory cost do client gửi. Server cần validate bounds trước khi chạy KDF. Một metadata record có iteration count cực lớn có thể làm worker thread hoặc memory pool bị cạn.
+Never directly trust an iteration count or memory cost sent by a client. The server must validate bounds before running the KDF. A metadata record with an enormous iteration count can exhaust worker threads or memory pools.
 
 ## 7. PBKDF2
 
-PBKDF2 là password-based KDF được chuẩn hóa trong PKCS #5 và được sử dụng rộng rãi. Nó dùng pseudorandom function, thường là HMAC, kết hợp password, salt và iteration count để tạo key material có độ dài yêu cầu.
+PBKDF2 is a password-based KDF standardized in PKCS #5 and widely used. It applies a pseudorandom function, usually HMAC, combining password, salt, and iteration count to produce key material of the requested length.
 
-PBKDF2 phù hợp khi cần khả năng tương thích rộng hoặc môi trường có yêu cầu FIPS và module được phê duyệt hỗ trợ PBKDF2. PBKDF2 chủ yếu tăng chi phí CPU; nó không memory-hard như Argon2id hoặc scrypt.
+PBKDF2 is suitable when broad compatibility is required or in environments with FIPS requirements where an approved module supports PBKDF2. PBKDF2 primarily increases CPU cost; it is not memory-hard like Argon2id or scrypt.
 
-Các tham số cần lưu:
+Parameters to store:
 
-- PRF, ví dụ HMAC-SHA-256.
+- PRF, such as HMAC-SHA-256.
 - Salt.
 - Iteration count.
 - Derived key length.
-- Format/version và mục đích sử dụng.
+- Format/version and intended purpose.
 
-Java có thể dùng `SecretKeyFactory` với algorithm name `PBKDF2WithHmacSHA256` nếu provider hỗ trợ. Khả năng và compliance phụ thuộc provider, JDK và cryptographic module cụ thể.
+Java can use `SecretKeyFactory` with the algorithm name `PBKDF2WithHmacSHA256` if supported by the provider. Availability and compliance depend on the specific provider, JDK, and cryptographic module.
 
-## 8. Argon2id và scrypt
+## 8. Argon2id and scrypt
 
-Argon2id là password hashing/KDF hiện đại có memory cost, time cost và parallelism. Nó được thiết kế để làm tấn công song song trên GPU/ASIC tốn bộ nhớ hơn. scrypt cũng là memory-hard KDF, dùng CPU và memory để tăng chi phí đoán password.
+Argon2id is a modern password hashing/KDF with memory cost, time cost, and parallelism. It is designed to make parallel attacks on GPUs/ASICs more memory-expensive. scrypt is also a memory-hard KDF, using CPU and memory to raise password-guessing costs.
 
-| KDF | Đặc điểm | Khi cân nhắc |
+| KDF | Characteristics | When to consider |
 |---|---|---|
-| PBKDF2-HMAC-SHA-256 | CPU-hard, hỗ trợ rộng, có thể được triển khai trong module được validation | Hệ thống cần interoperability hoặc có ràng buộc FIPS |
-| scrypt | Memory-hard, tham số N/r/p | Hệ thống cần tăng chi phí phần cứng cho offline guessing và có provider phù hợp |
-| Argon2id | Memory-hard, kết hợp chống side-channel và GPU trade-off theo thiết kế | Lựa chọn phổ biến cho password storage và một số password-based key derivation mới |
+| PBKDF2-HMAC-SHA-256 | CPU-hard, widely supported, can be implemented in validated modules | Systems needing interoperability or operating under FIPS constraints |
+| scrypt | Memory-hard, parameters N/r/p | Systems needing higher hardware cost for offline guessing with a suitable provider |
+| Argon2id | Memory-hard, combining side-channel resistance and GPU trade-offs by design | Common choice for password storage and some modern password-based key derivations |
 
-Java SE không bảo đảm mọi JDK/provider đều cung cấp Argon2id hoặc scrypt qua JCA. Có thể cần thư viện chuyên dụng hoặc provider bên thứ ba; phải đánh giá nguồn cung cấp, phiên bản, native code, side-channel và compliance. Không tự cài thuật toán KDF bằng code ứng dụng.
+Java SE does not guarantee that every JDK/provider supplies Argon2id or scrypt via JCA. A dedicated library or third-party provider may be needed; evaluate its provenance, version, native code, side-channel behavior, and compliance. Never implement a KDF algorithm in application code yourself.
 
-Nếu môi trường yêu cầu FIPS, không tự giả định Argon2id hoặc scrypt được phép trong approved mode. Chọn KDF và provider theo security policy của module đã được validation.
+If the environment requires FIPS, do not assume Argon2id or scrypt is allowed in approved mode. Select the KDF and provider according to the validated module's security policy.
 
-## 9. Pepper: secret bổ sung ngoài salt
+## 9. Pepper: an additional secret beyond salt
 
-Pepper là một secret bổ sung được dùng cùng password trong quy trình hashing/derivation. Khác với salt, pepper phải được giữ bí mật và thường được lưu trong HSM, KMS hoặc secret manager độc lập với database chứa verifier/ciphertext.
+A pepper is an additional secret used alongside the password in the hashing/derivation workflow. Unlike a salt, a pepper must be kept secret and is typically stored in an HSM, KMS, or secret manager independent of the database containing verifiers/ciphertexts.
 
-Pepper có thể làm tăng khó khăn cho attacker chỉ lấy được database. Tuy nhiên, nếu attacker kiểm soát ứng dụng hoặc lấy được quyền gọi KMS, pepper cũng có thể bị lạm dụng. Pepper tạo thêm dependency vận hành: nếu mất pepper mà không có bản backup/recovery phù hợp, có thể không xác minh được password hoặc dẫn xuất lại key.
+A pepper can increase difficulty for an attacker who obtains only the database. However, if an attacker gains control of the application or acquires permission to invoke the KMS, the pepper can also be abused. A pepper introduces an operational dependency: losing the pepper without proper backup/recovery can make it impossible to verify passwords or re-derive keys.
 
-Không hardcode pepper trong source code, image hoặc cùng database với salt. Có thể dùng HMAC/secret input theo thiết kế KDF được phê duyệt; không tự nối pepper vào password bằng quy tắc tùy tiện mà không có domain separation và phân tích bảo mật.
+Never hardcode a pepper in source code, images, or the same database as the salt. Use an HMAC/secret input per an approved KDF design; never concatenate a pepper onto a password with ad-hoc rules lacking domain separation and security analysis.
 
-## 10. Password encoding và Unicode
+## 10. Password encoding and Unicode
 
-Password có thể chứa ký tự Unicode. Hai chuỗi nhìn giống nhau có thể có representation khác nhau, ví dụ ký tự có thể được biểu diễn bằng một code point hoặc một chuỗi ký tự kết hợp.
+Passwords may contain Unicode characters. Two visually identical strings can have different representations; for instance, a character can be represented as a single code point or a sequence of combining characters.
 
-Client và server phải thống nhất cách xử lý:
+Client and server must agree on how to handle:
 
-- Có normalize Unicode hay không, và dùng normalization form nào.
-- Encoding đầu vào KDF.
-- Có trim khoảng trắng hoặc thay đổi chữ hoa/thường hay không.
-- Cách xử lý ký tự không hợp lệ và password rỗng.
-- Phiên bản quy tắc encoding/normalization được áp dụng.
+- Whether to normalize Unicode, and which normalization form to use.
+- Input encoding passed to the KDF.
+- Whether whitespace is trimmed or case is folded.
+- Handling of invalid characters and empty passwords.
+- Versioning of the applied encoding/normalization rules.
 
-Không tự trim hoặc lowercase password nếu giao thức không quy định. Một thay đổi normalization không tương thích có thể khiến người dùng không thể dẫn xuất lại key cũ. Với Java `PBEKeySpec`, truyền `char[]` và dùng provider có semantics đã được kiểm tra; đừng tự chuyển đổi encoding bằng một cách khác ở encrypt và decrypt.
+Never arbitrarily trim or lowercase passwords unless specified by the protocol. An incompatible normalization change can prevent users from re-deriving old keys. With Java's `PBEKeySpec`, pass `char[]` and use a provider with verified semantics; do not apply different encoding conversions between encryption and decryption.
 
-## 11. PBKDF2 trong Java với PBEKeySpec
+## 11. PBKDF2 in Java with PBEKeySpec
 
-Java cung cấp `PBEKeySpec` để mô tả password, salt, iteration count và độ dài output. `SecretKeyFactory` thực hiện PBKDF2 nếu provider hỗ trợ.
+Java provides `PBEKeySpec` to specify the password, salt, iteration count, and output length. `SecretKeyFactory` executes PBKDF2 if supported by the provider.
 
 ```java
 char[] password = ...;
@@ -183,62 +183,62 @@ try {
 }
 ```
 
-`PBEKeySpec` giữ password dạng `char[]` và có method `clearPassword()`. Ứng dụng cũng nên xóa buffer password sau khi sử dụng. Tuy nhiên, JVM, provider hoặc các API khác có thể tạo bản sao nội bộ; việc ghi đè một array không bảo đảm mọi bản sao biến mất khỏi memory.
+`PBEKeySpec` retains the password as `char[]` and provides `clearPassword()`. The application should also wipe the password buffer after use. However, the JVM, providers, or other APIs may create internal copies; overwriting one array does not guarantee every copy vanishes from memory.
 
-Không dùng `String` cho password nếu có thể tránh, vì String immutable và không thể chủ động ghi đè nội dung. Cũng không log password, PBEKeySpec, derived key hoặc salt cùng password trong debug output.
+Avoid `String` for passwords whenever possible, because `String` is immutable and cannot be actively overwritten. Also avoid logging passwords, `PBEKeySpec`, derived keys, or salts paired with passwords in debug output.
 
-## 12. Chọn iteration count cho PBKDF2
+## 12. Choosing an iteration count for PBKDF2
 
-Iteration count là một phần của security policy. Không có một con số phù hợp cho mọi ứng dụng, vì tốc độ phụ thuộc CPU, provider, số lượng request đồng thời và mục tiêu latency.
+The iteration count is part of security policy. No single number fits all applications because speed depends on CPU, provider, concurrent requests, and latency targets.
 
-Khi chọn iteration count:
+When selecting an iteration count:
 
-1. Chọn baseline từ tiêu chuẩn hoặc guidance hiện hành phù hợp use case.
-2. Benchmark trên máy production và provider thực tế.
-3. Đo latency p50/p95/p99 và khả năng chịu tải khi nhiều người đăng nhập đồng thời.
-4. Đặt giới hạn trên để metadata không thể gây DoS.
-5. Lưu iteration count trong record để có thể verify và migrate.
-6. Tăng cost theo policy và nâng dần khi người dùng xác thực hoặc đổi password.
+1. Pick a baseline from current standards or guidance appropriate for the use case.
+2. Benchmark on production hardware and the actual provider.
+3. Measure p50/p95/p99 latency and throughput under concurrent logins.
+4. Set an upper bound so metadata cannot cause DoS.
+5. Store the iteration count in the record to support verification and migration.
+6. Increase cost per policy and upgrade gradually when users authenticate or change passwords.
 
-Trong ví dụ Java phía sau, iteration count được đặt là giá trị minh họa. Trước production, phải thay bằng policy đã benchmark và kiểm tra với provider/compliance của tổ chức.
+In the Java example below, the iteration count is set as an illustrative value. Before production, replace it with a benchmarked policy validated against your organization's provider and compliance requirements.
 
-## 13. Output length và key separation
+## 13. Output length and key separation
 
-KDF có thể tạo output dài hơn key cần thiết, nhưng không nên dùng một output tùy tiện cho nhiều mục đích. Nếu cần nhiều key từ một password, cần thiết kế domain separation bằng các context/label khác nhau hoặc dẫn xuất một root key rồi dùng KDF chuẩn như HKDF để tạo subkey.
+A KDF can generate outputs longer than a single key, yet one arbitrary output must not be reused across multiple purposes. If multiple keys are required from one password, design domain separation using distinct contexts/labels or derive a root key and use a standard KDF like HKDF to derive subkeys.
 
-Ví dụ các mục đích khác nhau:
+Examples of distinct purposes:
 
-- Key dùng để wrap DEK.
-- Key dùng để xác minh password.
-- Key dùng để xác thực metadata.
-- Key dùng cho một tenant hoặc một loại dữ liệu.
+- Key used to wrap a DEK.
+- Key used to verify a password.
+- Key used to authenticate metadata.
+- Key scoped to a single tenant or data category.
 
-Không tái sử dụng cùng derived key cho AES encryption, HMAC và password verifier. Tách purpose giúp tránh cross-protocol interaction và cho phép rotate/revoke độc lập.
+Never reuse the same derived key for AES encryption, HMAC, and password verifiers. Separating purposes avoids cross-protocol interaction and enables independent rotation/revocation.
 
-## 14. Password-derived key và AES-GCM
+## 14. Password-derived keys and AES-GCM
 
-Một ứng dụng có thể dẫn xuất AES key từ password rồi dùng AES-GCM để mã hóa dữ liệu. Record lưu cần có ít nhất:
+An application can derive an AES key from a password and use AES-GCM to encrypt data. Stored records must contain at least:
 
-- KDF algorithm và version.
+- KDF algorithm and version.
 - Salt.
 - Cost parameters.
 - Cipher algorithm/version.
 - Nonce.
-- Ciphertext và authentication tag.
-- Context cần thiết để xác minh object, tenant hoặc purpose.
+- Ciphertext and authentication tag.
+- Context needed to verify the object, tenant, or purpose.
 
-Metadata nên được canonicalize và đưa vào Additional Authenticated Data (AAD) cùng với salt/nonce hoặc định danh object phù hợp. Nhờ vậy, thay đổi metadata quan trọng có thể làm authentication thất bại.
+Metadata should be canonicalized and passed into Additional Authenticated Data (AAD) alongside the salt/nonce or relevant object identifiers. That way, tampering with critical metadata causes authentication to fail.
 
-Salt và nonce có vai trò khác nhau. Salt tạo key riêng từ password; nonce đáp ứng yêu cầu của AES-GCM. Cả hai thường được lưu công khai nhưng phải được bảo toàn chính xác.
+Salt and nonce serve different roles. Salt derives a unique key from the password; nonce satisfies AES-GCM requirements. Both are usually stored non-secretly, yet must be preserved accurately.
 
-## 15. Vì sao nên dùng envelope encryption?
+## 15. Why use envelope encryption?
 
-Với dữ liệu lớn hoặc cần đổi password thường xuyên, không nên nhất thiết dùng password-derived key trực tiếp để mã hóa toàn bộ dữ liệu. Một thiết kế linh hoạt hơn là:
+For large datasets or cases requiring frequent password changes, you should not necessarily use a password-derived key directly to encrypt all data. A more flexible design is:
 
-1. Sinh một DEK ngẫu nhiên bằng CSPRNG.
-2. Dùng DEK mã hóa dữ liệu bằng AEAD như AES-GCM.
-3. Dùng password-derived KEK để wrap DEK bằng một cơ chế được phê duyệt.
-4. Lưu wrapped DEK, salt, KDF parameters, nonce, ciphertext và metadata.
+1. Generate a random DEK with a CSPRNG.
+2. Encrypt the data with the DEK using an AEAD cipher such as AES-GCM.
+3. Use a password-derived KEK to wrap the DEK with an approved mechanism.
+4. Store the wrapped DEK, salt, KDF parameters, nonce, ciphertext, and metadata.
 
 ```mermaid
 flowchart TD
@@ -254,64 +254,64 @@ flowchart TD
     AEAD --> META
 ```
 
-Khi password thay đổi, có thể dẫn xuất KEK mới và rewrap DEK mà không phải mã hóa lại toàn bộ dữ liệu, nếu cơ chế wrapping và metadata được thiết kế đúng. Nếu dùng password-derived key trực tiếp để mã hóa data, đổi password thường đòi hỏi giải mã rồi mã hóa lại toàn bộ dữ liệu.
+When the password changes, a new KEK can be derived and the DEK re-wrapped without re-encrypting the entire dataset, provided wrapping and metadata are designed properly. If a password-derived key directly encrypts the data, changing the password usually requires decrypting and re-encrypting all data.
 
-## 16. Password change và password reset
+## 16. Password change and password reset
 
-Password change khi người dùng biết password cũ có thể thực hiện:
+A password change when the user knows the old password can follow this flow:
 
-1. Xác thực password cũ và dẫn xuất key cũ.
-2. Unwrap DEK hoặc giải mã dữ liệu cần thiết.
-3. Nhận password mới, tạo salt mới và dẫn xuất key mới.
-4. Rewrap DEK bằng key mới hoặc mã hóa lại dữ liệu theo thiết kế.
-5. Lưu metadata mới một cách transaction-safe.
-6. Xác minh có thể mở dữ liệu bằng password mới trước khi retire metadata cũ.
+1. Authenticate the old password and derive the old key.
+2. Unwrap the DEK or decrypt required data.
+3. Accept the new password, generate a new salt, and derive the new key.
+4. Re-wrap the DEK with the new key or re-encrypt data per design.
+5. Persist the new metadata in a transaction-safe manner.
+6. Verify that data can be opened with the new password before retiring old metadata.
 
-Password reset khi người dùng quên password là tình huống khác. Nếu dữ liệu chỉ được mã hóa bằng key dẫn xuất từ password cũ và không có recovery path, hệ thống không thể tái tạo key từ password mới. Việc reset login password không tự khôi phục dữ liệu đã mã hóa.
+A password reset when the user forgets their password is a different situation. If data was encrypted solely using a key derived from the old password and no recovery path exists, the system cannot reconstruct the key from the new password. Resetting a login password does not automatically recover encrypted data.
 
-Các lựa chọn recovery cần được quyết định trước:
+Recovery options must be decided upfront:
 
-- Recovery key riêng do người dùng hoặc tổ chức quản lý.
-- Recovery envelope được wrap bằng KEK trong KMS/HSM.
-- Thiết bị tin cậy khác giữ một bản key được bảo vệ.
-- Quy trình escrow có dual control và audit.
-- Chấp nhận mất dữ liệu khi password mất, nếu đó là thuộc tính sản phẩm đã công bố.
+- A separate recovery key managed by the user or organization.
+- A recovery envelope wrapped by a KEK in a KMS/HSM.
+- Another trusted device holding a protected key copy.
+- An escrow process with dual control and auditing.
+- Accepting data loss upon password loss, if that is a documented product property.
 
-Không thêm một master password ẩn hoặc backdoor không được quản trị. Recovery phải có threat model, quyền truy cập và kiểm toán rõ ràng.
+Never add a hidden master password or ungoverned backdoor. Recovery must have a clear threat model, access controls, and auditing.
 
-## 17. Password-derived key cho password storage
+## 17. Password-derived keys for password storage
 
-Với xác minh đăng nhập, server thường lưu password verifier được tạo bởi KDF, không lưu password và không cần lưu encryption key có thể giải mã.
+For login verification, the server usually stores a password verifier generated by a KDF, rather than storing the password or a decryption-capable encryption key.
 
-Khi người dùng đăng nhập:
+When a user logs in:
 
-1. Đọc salt và KDF parameters từ record.
-2. Dẫn xuất verifier từ password nhập vào.
-3. So sánh với verifier đã lưu bằng phép so sánh constant-time phù hợp.
-4. Nếu thành công và parameters cũ, nâng cost và cập nhật verifier.
-5. Xóa buffer password và verifier tạm theo khả năng.
+1. Read the salt and KDF parameters from the record.
+2. Derive a verifier from the entered password.
+3. Compare against the stored verifier using an appropriate constant-time comparison.
+4. If successful and parameters are outdated, raise the cost and update the verifier.
+5. Clear password buffers and temporary verifiers where possible.
 
-Không dùng một lần PBKDF2 nhanh để thay thế password hashing policy. Nếu có Argon2id hoặc scrypt phù hợp, ưu tiên theo guidance hiện hành. Nếu cần FIPS, chọn PBKDF2 implementation trong module được validation và cấu hình đúng.
+Never use a single fast PBKDF2 pass as a substitute for password hashing policy. When suitable Argon2id or scrypt implementations exist, prefer them per current guidance. If FIPS is required, choose a PBKDF2 implementation inside a validated module and configure it properly.
 
-Password verifier không phải password-derived encryption key. Nếu cùng một password phục vụ cả đăng nhập và mở dữ liệu, hãy tách domain, salt, purpose và lifecycle; không lưu chung một output rồi dùng cho mọi thao tác.
+A password verifier is not a password-derived encryption key. If the same password serves both login and unlocking data, separate the domain, salt, purpose, and lifecycle; never store a single shared output and use it across all operations.
 
-## 18. Pepper và KMS/HSM
+## 18. Pepper and KMS/HSM
 
-Pepper hoặc secret phụ trợ có thể được giữ trong KMS/HSM để không nằm cùng database với verifier. Ứng dụng cần quyền gọi đúng operation và giới hạn theo tenant/service.
+A pepper or auxiliary secret can be held in a KMS/HSM so it does not reside alongside verifiers in the database. The application needs permission to invoke the right operation, scoped by tenant/service.
 
-KMS/HSM có thể hỗ trợ:
+A KMS/HSM can help:
 
-- Lưu pepper hoặc key dùng để wrap một derived key.
-- Wrap/unwrap DEK mà không export KEK.
-- Audit ai đã yêu cầu operation và khi nào.
-- Rotate key dùng cho recovery hoặc wrapping.
-- Enforce IAM, key policy và separation of duties.
+- Store a pepper or a key used to wrap a derived key.
+- Wrap/unwrap a DEK without exporting the KEK.
+- Audit who requested an operation and when.
+- Rotate keys used for recovery or wrapping.
+- Enforce IAM, key policies, and separation of duties.
 
-Nếu KMS giữ một KEK ngẫu nhiên và password-derived key chỉ dùng để wrap DEK, cần ghi rõ hai lớp key và recovery path. Không để mất password làm mất luôn bản duy nhất của DEK nếu sản phẩm yêu cầu recovery.
+If the KMS holds a random KEK and a password-derived key only wraps the DEK, clearly document both key layers and the recovery path. Do not let losing the password destroy the sole copy of the DEK if the product requires recovery.
 
-## 19. Metadata format và chống downgrade
+## 19. Metadata format and downgrade protection
 
-Một encrypted object dùng password-derived key cần lưu metadata đủ để đọc lại trong tương lai. Ví dụ:
+An encrypted object using a password-derived key must store enough metadata to be read in the future. Example:
 
 ```json
 {
@@ -326,60 +326,60 @@ Một encrypted object dùng password-derived key cần lưu metadata đủ đ�
 }
 ```
 
-Giá trị iteration ở đây chỉ minh họa format, không phải khuyến nghị cố định cho mọi môi trường. Production phải dùng policy hiện hành và benchmark.
+The iteration value here only illustrates the format, not a fixed recommendation for all environments. Production must follow current policy and benchmarks.
 
-Metadata cần được canonicalize và xác thực. Có thể đưa format version, KDF algorithm, parameters, salt, nonce, tenant ID, object ID và key version vào AAD của AEAD hoặc một manifest được xác thực độc lập.
+Metadata must be canonicalized and authenticated. Include format version, KDF algorithm, parameters, salt, nonce, tenant ID, object ID, and key version in AEAD AAD or an independently authenticated manifest.
 
-Đặt bounds cho metadata trước khi chạy KDF: giới hạn iteration count, salt length, output length, algorithm allowlist và kích thước ciphertext. Nếu không, attacker có thể sửa metadata để tạo DoS bằng cost quá lớn hoặc ép client dùng algorithm không được phép.
+Enforce bounds on metadata before running the KDF: bound iteration count, salt length, output length, algorithm allowlist, and ciphertext size. Otherwise, an attacker could alter metadata to trigger DoS via excessive cost or force the client to use a disallowed algorithm.
 
-## 20. Password entropy và offline dictionary attack
+## 20. Password entropy and offline dictionary attacks
 
-Khi attacker có salt, KDF parameters và password verifier/ciphertext, họ có thể thử password offline mà không cần tương tác với server. Salt ngăn precomputation dùng chung nhưng không ngăn đoán password.
+Once an attacker has the salt, KDF parameters, and password verifier/ciphertext, they can test passwords offline without interacting with the server. Salt defeats shared precomputation but does not prevent password guessing.
 
-KDF cost làm mỗi lần thử đắt hơn, còn password entropy quyết định attacker cần thử bao nhiêu ứng viên. Passphrase dài, duy nhất và được tạo từ nguồn ngẫu nhiên có thể chống đoán tốt hơn password ngắn theo mẫu.
+KDF cost makes each attempt more expensive, while password entropy determines how many candidates an attacker must test. A long, unique passphrase generated from a random source resists guessing better than a short patterned password.
 
-Phòng thủ nên kết hợp:
+Defenses should combine:
 
-- Khuyến khích passphrase dài và password manager.
-- Chặn password phổ biến hoặc đã bị lộ.
-- Dùng KDF và cost parameters phù hợp.
-- Rate limit và phát hiện brute force online.
-- MFA cho đăng nhập.
-- Bảo vệ database/verifier/ciphertext khỏi truy cập trái phép.
-- Không log password hoặc derived key.
+- Encouraging long passphrases and password managers.
+- Blocking common or breached passwords.
+- Using appropriate KDFs and cost parameters.
+- Rate limiting and online brute-force detection.
+- MFA for logins.
+- Protecting databases/verifiers/ciphertexts against unauthorized access.
+- Never logging passwords or derived keys.
 
-Rate limiting không ngăn offline attack sau khi database bị đánh cắp; KDF và password entropy vẫn cần thiết.
+Rate limiting does not stop offline attacks after a database is stolen; KDFs and password entropy remain essential.
 
-## 21. Unicode, migration và tương thích lâu dài
+## 21. Unicode, migration, and long-term compatibility
 
-Khi thay KDF hoặc password encoding policy, hệ thống phải giữ khả năng xác minh record cũ. Mỗi record cần có version và algorithm rõ ràng.
+When changing KDFs or password encoding policies, the system must preserve the ability to verify legacy records. Every record needs an explicit version and algorithm.
 
-Migration có thể thực hiện khi người dùng đăng nhập thành công:
+Migration can occur upon successful user login:
 
-1. Đọc algorithm/version cũ.
-2. Dẫn xuất verifier hoặc key theo policy cũ.
-3. Xác minh password.
-4. Nếu hợp lệ, dẫn xuất lại theo policy mới với salt mới.
-5. Cập nhật record bằng transaction/CAS.
-6. Giữ recovery path nếu đây là encryption key và dữ liệu chưa được rewrap.
+1. Read the old algorithm/version.
+2. Derive the verifier or key under the old policy.
+3. Verify the password.
+4. If valid, re-derive under the new policy with a fresh salt.
+5. Update the record via a transaction/CAS.
+6. Preserve the recovery path if this is an encryption key and data has not yet been re-wrapped.
 
-Không thay đổi normalization hoặc encoding mà không có migration. Với dữ liệu mã hóa, không thể chỉ tính lại verifier mới nếu password cũ không còn; cần quy trình mở dữ liệu và rewrap/re-encrypt.
+Never alter normalization or encoding without a migration plan. For encrypted data, you cannot merely recompute a new verifier if the old password is unavailable; a workflow to unlock data and re-wrap/re-encrypt is required.
 
-## 22. Password rotation khác cryptographic key rotation
+## 22. Password rotation vs. cryptographic key rotation
 
-Password change và key rotation có thể liên quan nhưng không đồng nhất:
+Password changes and key rotation can be related, yet are not identical:
 
-- Đổi password có thể tạo derived KEK mới từ password mới.
-- Rewrap DEK thay đổi lớp bảo vệ DEK, giữ nguyên DEK và ciphertext dữ liệu.
-- Rekey tạo DEK mới, thường yêu cầu re-encrypt dữ liệu.
-- Rotate pepper thay đổi secret bổ sung; cần migration verifier hoặc key envelope.
-- Rotate KMS KEK có thể dùng KMS re-encryption/rewrap mà không cần người dùng nhập password.
+- Changing a password can produce a new derived KEK from the new password.
+- Rewrapping a DEK changes the protection layer around the DEK while keeping the DEK and data ciphertext unchanged.
+- Rekeying generates a new DEK, typically requiring data re-encryption.
+- Rotating a pepper changes the auxiliary secret, requiring migration of verifiers or key envelopes.
+- Rotating a KMS KEK can use KMS re-encryption/rewrap without requiring the user to enter their password.
 
-Không ghi đè salt hoặc KDF parameters cũ trước khi dữ liệu đã được chuyển đổi và kiểm tra. Lưu version để reader biết cách tái tạo key phù hợp.
+Never overwrite old salts or KDF parameters before data has been converted and verified. Store versions so readers know how to reconstruct the appropriate key.
 
-## 23. Java 17: dẫn xuất AES key bằng PBKDF2 và AES-GCM
+## 23. Java 17: deriving an AES key with PBKDF2 and AES-GCM
 
-Ví dụ sau minh họa mã hóa và giải mã một payload bằng password-derived AES key. Nó tạo salt và nonce riêng, dùng PBKDF2-HMAC-SHA-256, và xác thực metadata bằng AAD.
+The following example illustrates encrypting and decrypting a payload using a password-derived AES key. It generates unique salts and nonces, uses PBKDF2-HMAC-SHA-256, and authenticates metadata with AAD.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -480,20 +480,20 @@ public final class PasswordDerivedKeyDemo {
 }
 ```
 
-Lưu ý:
+Notes:
 
-- `600_000` chỉ là giá trị minh họa trong sample. Benchmark và chọn cost theo policy hiện hành, provider và tải production; bounds trong `validateMetadata` cũng phải được đồng bộ với policy thực tế.
-- Mỗi lần mã hóa cần salt mới và nonce GCM mới. Không tái sử dụng nonce với cùng derived key.
-- Record thực tế cần lưu format version, KDF, parameters, salt, cipher, nonce, ciphertext/tag và key purpose.
-- AAD phải được serialize ổn định; ví dụ dùng chuỗi canonical đơn giản để minh họa.
-- Sai password hoặc dữ liệu bị sửa sẽ dẫn tới `AEADBadTagException`. Không tiết lộ cho client liệu lỗi do password, nonce hay ciphertext; tránh tạo oracle.
-- `SecretKeySpec` giữ bản sao key bytes nội bộ. Ghi đè mảng `encoded` chỉ là best effort, không bảo đảm xóa mọi bản sao trong JVM/provider.
-- Production cần authorization, rate limiting, audit, recovery, rotation, giới hạn kích thước input và xử lý exception phù hợp.
-- Nếu cần FIPS, phải dùng PBKDF2 và AES-GCM qua provider/module được validation và xác minh approved service; code dùng provider mặc định không tự chứng minh compliance.
+- `600_000` is only an illustrative value in the sample. Benchmark and choose cost per current policy, provider, and production load; bounds in `validateMetadata` must also align with actual policy.
+- Every encryption operation needs a fresh salt and fresh GCM nonce. Never reuse a nonce with the same derived key.
+- Production records must store format version, KDF, parameters, salt, cipher, nonce, ciphertext/tag, and key purpose.
+- AAD must be serialized deterministically; the example uses a simple canonical string for illustration.
+- A wrong password or modified data triggers `AEADBadTagException`. Never disclose to the client whether failure came from password, nonce, or ciphertext; avoid creating an oracle.
+- `SecretKeySpec` keeps an internal copy of key bytes. Overwriting the `encoded` array is only best-effort and does not guarantee erasing every copy in the JVM/provider.
+- Production requires authorization, rate limiting, auditing, recovery, rotation, input size limits, and proper exception handling.
+- If FIPS is required, PBKDF2 and AES-GCM must run via a validated provider/module and verified approved service; code running on the default provider does not establish compliance by itself.
 
-## 24. Java 17: đổi password bằng cách rewrap DEK
+## 24. Java 17: changing a password by rewrapping the DEK
 
-Với envelope encryption, DEK ngẫu nhiên mã hóa dữ liệu; password-derived KEK chỉ wrap DEK. Khi người dùng đổi password, quy trình có thể:
+With envelope encryption, a random DEK encrypts data; a password-derived KEK only wraps the DEK. When a user changes their password, the workflow can do:
 
 ```text
 old password + old salt + old KDF parameters
@@ -516,179 +516,179 @@ new password + new salt + new KDF parameters
       persist new envelope atomically
 ```
 
-Ciphertext dữ liệu không đổi vì DEK không đổi. Chỉ wrapped DEK và password KDF metadata thay đổi. Điều này giảm chi phí với dữ liệu lớn và cho phép đổi password mà không re-encrypt mọi object.
+Data ciphertext does not change because the DEK does not change. Only the wrapped DEK and password KDF metadata change. This reduces overhead on large datasets and enables changing passwords without re-encrypting every object.
 
-Quy trình phải transaction-safe: lưu bản envelope mới, kiểm tra có thể unwrap bằng password mới, cập nhật version bằng compare-and-swap, rồi mới retire envelope cũ. Không xóa bản cũ trước khi commit và xác minh thành công.
+The workflow must be transaction-safe: persist the new envelope, verify unwrapping works with the new password, update the version via compare-and-swap, and only then retire the old envelope. Never delete the old version before committing and verifying success.
 
-## 25. Quản lý lỗi và chống DoS
+## 25. Error handling and DoS prevention
 
-Password KDF có chi phí cao theo thiết kế. Nếu endpoint cho phép request không giới hạn, attacker có thể gửi nhiều yêu cầu để tiêu thụ CPU hoặc memory.
+Password KDFs are expensive by design. If an endpoint permits unlimited requests, an attacker can flood requests to exhaust CPU or memory.
 
-Các kiểm soát cần có:
+Required controls:
 
-- Rate limit theo account, IP, device và risk signal.
-- Giới hạn concurrency của KDF worker pool.
-- Validate iteration/memory/parallelism bounds trước khi chạy KDF.
-- Giới hạn độ dài password, salt và ciphertext theo policy.
-- Timeout/cancellation phù hợp nhưng không làm lộ thông tin xác thực.
-- Generic error response cho sai password hoặc authentication tag.
-- Audit thất bại với dữ liệu không nhạy cảm.
-- Không chạy KDF trên event loop hoặc thread phục vụ latency thấp nếu cost lớn.
+- Rate limit by account, IP, device, and risk signals.
+- Bound concurrency of the KDF worker pool.
+- Validate iteration/memory/parallelism bounds before running the KDF.
+- Enforce maximum lengths on password, salt, and ciphertext per policy.
+- Apply appropriate timeouts/cancellation without leaking authentication details.
+- Return generic error responses for wrong passwords or authentication tag failures.
+- Audit failures using non-sensitive metadata.
+- Never run high-cost KDFs on an event loop or low-latency request thread.
 
-Đừng giảm cost động xuống mức yếu khi hệ thống quá tải. Hãy kiểm soát admission và tải, đồng thời giữ policy mật mã nhất quán.
+Never dynamically lower cost to a weak level when the system is overloaded. Control admission and load while keeping cryptographic policy consistent.
 
-## 26. Backup, recovery và mất password
+## 26. Backup, recovery, and lost passwords
 
-Nếu password-derived key là đường duy nhất để giải mã, mất password có thể đồng nghĩa mất dữ liệu. Trước khi phát hành tính năng, cần quyết định rõ:
+If a password-derived key is the sole path to decryption, losing the password can mean losing data. Before releasing the feature, clearly decide:
 
-- Có recovery key hay không?
-- Ai có thể dùng recovery và cần phê duyệt nào?
-- Recovery key nằm trong KMS/HSM hay do người dùng tự giữ?
-- Có backup wrapped DEK và metadata không?
-- Khi người dùng nghỉ việc hoặc mất thiết bị, ai chịu trách nhiệm recovery?
-- Nếu pepper hoặc KMS key bị mất, có thể phục hồi từ backup không?
-- Khi xóa tài khoản, key và backup được retire/destroy theo retention nào?
+- Is there a recovery key?
+- Who can invoke recovery and what approvals are required?
+- Does the recovery key reside in a KMS/HSM or is it held by the user?
+- Are wrapped DEKs and metadata backed up?
+- When an employee leaves or loses a device, who owns recovery?
+- If a pepper or KMS key is lost, can it be restored from backup?
+- Upon account deletion, under what retention policy are keys and backups retired/destroyed?
 
-Backup phải giữ nguyên salt, KDF parameters, nonce, ciphertext, wrapped DEK, format version và dependency. Chỉ backup ciphertext mà không backup khả năng khôi phục key có thể làm dữ liệu không thể đọc.
+Backups must preserve salt, KDF parameters, nonce, ciphertext, wrapped DEK, format version, and dependencies. Backing up ciphertext alone without backing up key recovery capability can render data unreadable.
 
-## 27. Những lỗi thường gặp
+## 27. Common mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng password trực tiếp làm AES key | Entropy thấp, key không chuẩn hóa | Dùng password KDF |
-| Hash password một lần bằng SHA-256 | Attacker thử password rất nhanh | Dùng PBKDF2/Argon2id/scrypt theo policy |
-| Dùng salt cố định | Cùng password có thể tạo cùng derived key | Tạo salt ngẫu nhiên riêng |
-| Nhầm salt với nonce | Vi phạm yêu cầu nonce của AEAD | Quản lý salt và nonce riêng |
-| Iteration count quá thấp | Offline guessing rẻ | Benchmark và tăng cost theo policy |
-| Tin cost parameters từ client | DoS hoặc downgrade | Validate bounds và authenticate metadata |
-| Dùng chung output cho login và encryption | Lẫn purpose, tăng blast radius | Domain separation và key separation |
-| Lưu derived key plaintext | KDF không còn bảo vệ dữ liệu | Chỉ lưu wrapped key/ciphertext |
-| Không có recovery path | Mất password có thể mất dữ liệu | Thiết kế recovery/escrow trước |
-| Thay normalization tùy tiện | Không dẫn xuất lại được key cũ | Version hóa và migration |
-| Log password hoặc key | Lộ bí mật | Log metadata không nhạy cảm |
-| Dùng Argon2id trong FIPS mode mà không kiểm tra | Có thể dùng service ngoài approved mode | Kiểm tra module/provider validation |
+| Using a password directly as an AES key | Low entropy, unstandardized key | Use a password KDF |
+| Hashing password once with SHA-256 | Attackers guess passwords very fast | Use PBKDF2/Argon2id/scrypt per policy |
+| Using a fixed salt | Same password can yield identical derived keys | Generate unique random salts |
+| Confusing salt with nonce | Violates AEAD nonce requirements | Manage salt and nonce separately |
+| Iteration count too low | Offline guessing is cheap | Benchmark and raise cost per policy |
+| Trusting client cost parameters | DoS or downgrade | Validate bounds and authenticate metadata |
+| Sharing output for login and encryption | Mixes purposes, widens blast radius | Domain separation and key separation |
+| Storing derived key in plaintext | KDF no longer protects data | Store only wrapped keys/ciphertext |
+| Missing recovery path | Losing password can lose data | Design recovery/escrow upfront |
+| Changing normalization arbitrarily | Old keys cannot be re-derived | Versioning and migration |
+| Logging passwords or keys | Exposes secrets | Log non-sensitive metadata |
+| Using Argon2id in FIPS mode unchecked | May use service outside approved mode | Verify module/provider validation |
 
-## 28. Case study: mã hóa dữ liệu cá nhân bằng password người dùng
+## 28. Case study: encrypting personal data with a user password
 
-Một ứng dụng lưu tài liệu cá nhân mà nhà cung cấp không muốn có khả năng đọc plaintext. Người dùng nhập passphrase để mở kho dữ liệu.
+An application stores personal documents where the provider should not be able to read plaintext. The user enters a passphrase to unlock the data vault.
 
-Ứng dụng sinh DEK ngẫu nhiên để mã hóa tài liệu bằng AES-GCM. Passphrase đi qua Argon2id hoặc PBKDF2 theo nền tảng được hỗ trợ để tạo KEK. KEK wrap DEK; server chỉ lưu wrapped DEK, salt, KDF parameters và ciphertext. Password verifier đăng nhập được lưu riêng, không dùng lại làm KEK.
+The application generates a random DEK to encrypt documents with AES-GCM. The passphrase passes through Argon2id or PBKDF2 depending on platform support to derive a KEK. The KEK wraps the DEK; the server stores only the wrapped DEK, salt, KDF parameters, and ciphertext. The login password verifier is stored separately and never reused as the KEK.
 
-Khi người dùng đổi passphrase, ứng dụng mở DEK bằng passphrase cũ và wrap lại bằng KEK mới. Ciphertext tài liệu không đổi. Khi người dùng quên passphrase, ứng dụng chỉ có thể khôi phục nếu trước đó đã thiết lập recovery key hoặc recovery envelope. Nếu không có recovery, dữ liệu có thể mất vĩnh viễn; điều này cần được giải thích rõ trong sản phẩm.
+When the user changes their passphrase, the application unwraps the DEK with the old passphrase and re-wraps it with the new KEK. Document ciphertexts remain unchanged. When the user forgets their passphrase, the application can only recover if a recovery key or recovery envelope was previously established. Without recovery, data can be permanently lost; this must be clearly explained in the product.
 
-## 29. Case study: dịch vụ doanh nghiệp cần FIPS
+## 29. Case study: enterprise service requiring FIPS
 
-Một dịch vụ doanh nghiệp cần lưu dữ liệu được mã hóa và có yêu cầu FIPS. Nhóm chọn PBKDF2-HMAC-SHA-256 qua provider/module đã được validation, benchmark iteration count trên production hardware và lưu KDF metadata theo version.
+An enterprise service must store encrypted data and has FIPS requirements. The team selects PBKDF2-HMAC-SHA-256 via a validated provider/module, benchmarks iteration counts on production hardware, and stores versioned KDF metadata.
 
-DEK được tạo bằng nguồn random được phê duyệt, còn password-derived key chỉ dùng để wrap DEK. Với dữ liệu có thể phục hồi theo tổ chức, một recovery KEK trong HSM bảo vệ thêm envelope. Access control tách người vận hành ứng dụng, key custodian và auditor. Khi đổi password, service rewrap DEK; khi rotate recovery KEK, dùng quy trình KMS/HSM phù hợp.
+The DEK is created by an approved random source, while the password-derived key only wraps the DEK. For organization-recoverable data, a recovery KEK inside an HSM protects an additional envelope. Access control separates application operators, key custodians, and auditors. On password change, the service re-wraps the DEK; on recovery KEK rotation, it follows standard KMS/HSM procedures.
 
-Nhóm kiểm thử sai password, tag tampering, salt alteration, iteration bounds, provider outage, recovery và restore. Họ không tuyên bố FIPS chỉ dựa vào việc algorithm là PBKDF2; bằng chứng phải bao gồm module certificate, version, environment, approved mode và service path.
+The team tests wrong passwords, tag tampering, salt alteration, iteration bounds, provider outages, recovery, and restores. They do not claim FIPS compliance merely because the algorithm is PBKDF2; evidence must include module certificate, version, environment, approved mode, and service path.
 
-## 30. Checklist triển khai
+## 30. Implementation checklist
 
-- [ ] Password không được dùng trực tiếp làm cryptographic key.
-- [ ] Chọn KDF theo threat model, platform và compliance.
-- [ ] Salt ngẫu nhiên, đủ dài và riêng cho từng credential/envelope.
-- [ ] Work factor được benchmark trên production hardware.
-- [ ] Metadata có algorithm, version, salt, parameters và output length.
-- [ ] Server validate bounds trước khi chạy KDF.
-- [ ] Password encoding/Unicode normalization được quy định và version hóa.
-- [ ] Pepper nếu có được lưu độc lập trong KMS/HSM/secret manager.
-- [ ] Password verifier và encryption key derivation tách biệt.
-- [ ] Derived key chỉ tồn tại trong memory cần thiết; không log hoặc persist plaintext.
-- [ ] AES-GCM nonce không lặp lại với cùng key; AAD ràng buộc context.
-- [ ] Cân nhắc envelope encryption để password change chỉ cần rewrap DEK.
-- [ ] Có recovery plan trước khi phát hành tính năng mã hóa phụ thuộc password.
-- [ ] Có migration khi tăng KDF cost hoặc đổi algorithm/encoding.
-- [ ] Có rate limit và giới hạn concurrency để chống KDF DoS.
-- [ ] Có backup/restore test cho ciphertext, wrapped key và metadata.
-- [ ] Có rotation, audit, access control và destruction policy.
-- [ ] Nếu yêu cầu FIPS, xác minh KDF/provider/module và approved service thực tế.
+- [ ] Passwords are never used directly as cryptographic keys.
+- [ ] Select KDF based on threat model, platform, and compliance.
+- [ ] Salts are random, sufficiently long, and unique per credential/envelope.
+- [ ] Work factors are benchmarked on production hardware.
+- [ ] Metadata includes algorithm, version, salt, parameters, and output length.
+- [ ] Server validates bounds before executing the KDF.
+- [ ] Password encoding/Unicode normalization is defined and versioned.
+- [ ] Pepper, if used, is stored independently in KMS/HSM/secret manager.
+- [ ] Password verifier and encryption key derivation are separated.
+- [ ] Derived keys reside in memory only as needed; never logged or persisted in plaintext.
+- [ ] AES-GCM nonces never repeat under the same key; AAD binds context.
+- [ ] Consider envelope encryption so password changes only re-wrap the DEK.
+- [ ] Recovery plan exists before shipping password-dependent encryption features.
+- [ ] Migration plan exists when raising KDF cost or changing algorithms/encodings.
+- [ ] Rate limiting and concurrency caps protect against KDF DoS.
+- [ ] Backup/restore tests cover ciphertext, wrapped keys, and metadata.
+- [ ] Rotation, auditing, access control, and destruction policies are in place.
+- [ ] If FIPS is required, verify actual KDF/provider/module and approved service.
 
-## 31. Câu hỏi tự kiểm tra
+## 31. Self-check questions
 
-**1. Password-derived key là gì?**
+**1. What is a password-derived key?**
 
-Là key được dẫn xuất từ password thông qua KDF có salt và cost parameters.
+A key derived from a password via a KDF with a salt and cost parameters.
 
-**2. Vì sao không dùng password trực tiếp làm AES key?**
+**2. Why not use a password directly as an AES key?**
 
-Password thường có entropy thấp và không có phân bố key ngẫu nhiên phù hợp; attacker có thể đoán theo từ điển.
+Passwords typically have low entropy and lack an appropriate random key distribution; attackers can perform dictionary guessing.
 
-**3. KDF khác hash nhanh như SHA-256 thế nào?**
+**3. How does a KDF differ from a fast hash like SHA-256?**
 
-KDF password có cost parameters để làm mỗi lần thử tốn tài nguyên hơn; hash nhanh được thiết kế cho throughput cao.
+Password KDFs include cost parameters to make each attempt more resource-intensive; fast hashes are built for high throughput.
 
-**4. Salt có cần bí mật không?**
+**4. Does a salt need to be secret?**
 
-Không. Salt thường được lưu công khai nhưng phải ngẫu nhiên, đủ dài và riêng biệt.
+No. Salts are usually stored non-secretly, but must be random, sufficiently long, and unique.
 
-**5. Salt khác nonce AES-GCM thế nào?**
+**5. How does a salt differ from an AES-GCM nonce?**
 
-Salt phân biệt phép dẫn xuất key; nonce đáp ứng yêu cầu của AEAD và phải không lặp lại với cùng key.
+A salt differentiates key derivation; a nonce satisfies AEAD requirements and must never repeat under the same key.
 
-**6. Work factor có vai trò gì?**
+**6. What role does the work factor play?**
 
-Nó tăng chi phí tính toán/bộ nhớ cho mỗi lần đoán password.
+It increases computational/memory cost for each password guessing attempt.
 
-**7. PBKDF2 khác Argon2id thế nào?**
+**7. How does PBKDF2 differ from Argon2id?**
 
-PBKDF2 chủ yếu tăng chi phí CPU; Argon2id còn dùng memory cost để tăng chi phí cho phần cứng song song.
+PBKDF2 mainly raises CPU cost; Argon2id also applies memory cost to increase expenses for parallel hardware.
 
-**8. Khi nào PBKDF2 có thể phù hợp hơn?**
+**8. When might PBKDF2 be more suitable?**
 
-Khi cần interoperability rộng hoặc môi trường FIPS có module được validation hỗ trợ PBKDF2.
+When broad interoperability is needed or in FIPS environments with a validated module supporting PBKDF2.
 
-**9. Pepper khác salt thế nào?**
+**9. How does a pepper differ from a salt?**
 
-Salt công khai và lưu cùng record; pepper là secret phải lưu tách biệt.
+A salt is non-secret and stored with the record; a pepper is a secret that must be stored separately.
 
-**10. Password hashing khác password-derived encryption key thế nào?**
+**10. How does password hashing differ from password-derived encryption keys?**
 
-Password hashing tạo verifier để xác minh; password-derived key tạo key có thể tái dẫn xuất để giải mã hoặc unwrap.
+Password hashing produces a verifier for validation; password-derived keys create a re-derivable key for decryption or unwrapping.
 
-**11. Vì sao không dùng cùng derived key cho login và encryption?**
+**11. Why not use the same derived key for login and encryption?**
 
-Hai purpose có lifecycle và threat model khác nhau; cần domain separation và key separation.
+Both purposes have different lifecycles and threat models; domain separation and key separation are required.
 
-**12. `PBEKeySpec.clearPassword()` làm gì?**
+**12. What does `PBEKeySpec.clearPassword()` do?**
 
-Nó yêu cầu xóa password buffer nội bộ của PBEKeySpec; không bảo đảm xóa mọi bản sao trong JVM/provider.
+It requests clearing `PBEKeySpec`'s internal password buffer; it does not guarantee erasing every copy across the JVM/provider.
 
-**13. Vì sao cần lưu KDF parameters?**
+**13. Why must KDF parameters be stored?**
 
-Để tái dẫn xuất đúng key và hỗ trợ migration khi policy thay đổi.
+To re-derive the exact key and support migration when policy changes.
 
-**14. Có nên tin iteration count từ client không?**
+**14. Should an iteration count from a client be trusted?**
 
-Không. Server cần validate bounds để tránh DoS và kiểm soát policy.
+No. The server must validate bounds to prevent DoS and enforce policy.
 
-**15. Envelope encryption giúp password change thế nào?**
+**15. How does envelope encryption help password changes?**
 
-Password-derived KEK chỉ wrap DEK; đổi password có thể rewrap DEK mà không mã hóa lại toàn bộ dữ liệu.
+The password-derived KEK only wraps the DEK; changing the password can re-wrap the DEK without re-encrypting all data.
 
-**16. Nếu người dùng quên password và không có recovery key thì sao?**
+**16. What happens if a user forgets their password and has no recovery key?**
 
-Không thể tái tạo derived key; dữ liệu mã hóa có thể không khôi phục được.
+The derived key cannot be reconstructed; encrypted data may be unrecoverable.
 
-**17. Password change khác password reset thế nào?**
+**17. How does password change differ from password reset?**
 
-Change có password cũ để mở/rewrap key; reset có thể không có password cũ nên cần recovery path.
+Change has the old password to unlock/re-wrap keys; reset may lack the old password and therefore requires a recovery path.
 
-**18. Vì sao phải version hóa KDF metadata?**
+**18. Why version KDF metadata?**
 
-Để reader biết algorithm, parameters và encoding cần dùng, đồng thời hỗ trợ nâng cost/algorithm.
+So readers know which algorithm, parameters, and encoding to use, while supporting cost/algorithm upgrades.
 
-**19. KDF có ngăn brute force online không?**
+**19. Does a KDF prevent online brute force?**
 
-Không hoàn toàn. Cần rate limiting, MFA và phát hiện lạm dụng; KDF chủ yếu làm offline guessing đắt hơn.
+Not completely. Rate limiting, MFA, and abuse detection are needed; a KDF primarily makes offline guessing more expensive.
 
-**20. KDF PBKDF2 có tự động đáp ứng FIPS không?**
+**20. Does PBKDF2 automatically satisfy FIPS?**
 
-Không. Phải dùng implementation trong cryptographic module được validation, đúng phiên bản, môi trường và approved mode.
+No. The implementation must reside inside a validated cryptographic module with the right version, environment, and approved mode.
 
-## 32. Kết luận
+## 32. Conclusion
 
-Password-derived key cho phép dùng password của con người làm đầu vào để tạo key mật mã, nhưng mức an toàn phụ thuộc password entropy, KDF, salt, cost parameters, encoding và cách bảo vệ kết quả. PBKDF2 có khả năng tương thích rộng và có thể phù hợp với môi trường FIPS khi module được validation hỗ trợ; Argon2id và scrypt cung cấp memory-hard design khi nền tảng cho phép.
+Password-derived keys enable using human passwords as inputs to create cryptographic keys, yet security depends on password entropy, the KDF, salt, cost parameters, encoding, and how outputs are protected. PBKDF2 offers broad compatibility and can fit FIPS environments when supported by a validated module; Argon2id and scrypt provide memory-hard designs where platforms allow.
 
-Với dữ liệu cần lưu lâu dài, envelope encryption thường giúp tách DEK ngẫu nhiên khỏi password-derived KEK, làm password change và key rotation dễ quản lý hơn. Cần version hóa metadata, xác thực AAD, giới hạn KDF parameters, có recovery path, bảo vệ pepper, kiểm thử backup/restore và giữ password hashing tách khỏi encryption key derivation. KDF làm cho việc đoán password đắt hơn; nó không thay thế password entropy, MFA, access control hay quản trị vòng đời khóa.
+For long-lived data, envelope encryption usually separates random DEKs from password-derived KEKs, making password changes and key rotation easier to manage. Version metadata, authenticate AAD, bound KDF parameters, establish recovery paths, protect peppers, test backup/restore, and keep password hashing separate from encryption key derivation. A KDF makes password guessing more expensive; it does not replace password entropy, MFA, access control, or key lifecycle governance.

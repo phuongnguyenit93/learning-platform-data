@@ -1,100 +1,100 @@
 # Machine learning classifier
 
-Trong chương **Phân loại tự động** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, **machine learning classifier** là thành phần dùng mô hình học máy để dự đoán nhãn hoặc thuộc tính của một tài sản dữ liệu dựa trên những đặc trưng được quan sát. Đối tượng có thể là trường dữ liệu, bản ghi, tệp, email, tài liệu phi cấu trúc, thông điệp API, log hoặc tập dữ liệu dẫn xuất. Ví dụ, classifier có thể gợi ý một email chứa danh sách khách hàng thuộc mức **Confidential**, một tài liệu có khóa API cần xử lý theo chính sách bí mật, hoặc một bảng đã được kiểm duyệt là ứng viên cho phân loại công khai.
+In the **Automated Classification** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, a **machine learning classifier** is a component that uses machine learning models to predict labels or attributes of a data asset based on observed features. Targets can include data fields, records, files, emails, unstructured documents, API messages, logs, or derived datasets. For example, a classifier can suggest that an email containing a customer list belongs to **Confidential**, a document containing an API key requires handling under a secrets policy, or a vetted table is a candidate for public classification.
 
-Mục đích không phải chỉ “đoán đúng tên nhãn”. Mô hình phải giúp tổ chức **tìm dữ liệu cần bảo vệ và áp đúng quy tắc xử lý**: kiểm kê, gắn nhãn nhạy cảm, xác định mục đích, giới hạn thu thập và chia sẻ, masking, retention, xóa và bảo vệ các bản sao ở log, backup, môi trường test. Dự đoán của mô hình **không tự tạo quyền công bố, không tự chứng minh tính hợp pháp của hoạt động xử lý và không thay thế quyết định của người có thẩm quyền**.
+The goal is not merely to "guess the right label name." The model must help the organization **locate data needing protection and apply proper handling rules**: inventory, sensitivity labeling, purpose definition, collection and sharing limitation, masking, retention, deletion, and copy protection across logs, backups, and test environments. Model predictions **do not create publication authority, do not prove processing lawfulness, and do not replace decisions by authorized personnel**.
 
-Một classifier đáng tin cậy phải có **taxonomy rõ ràng, ground truth được quản trị, dữ liệu huấn luyện đại diện, đánh giá riêng các loại lỗi, ngưỡng quyết định theo hậu quả, khả năng từ chối kết luận khi không chắc chắn, cơ chế review và giám sát sau triển khai**. Khi dữ liệu hoặc chính sách thay đổi, mô hình phải được kiểm tra lại thay vì tiếp tục sử dụng kết quả cũ như một sự thật.
+A trustworthy classifier requires a **clear taxonomy, governed ground truth, representative training data, error evaluation by error type, consequence-based decision thresholds, abstention capability when uncertain, review mechanisms, and post-deployment monitoring**. When data or policies change, the model must be re-evaluated rather than continuing to treat stale outputs as fact.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt classification do học máy dự đoán với nhãn chính thức và chính sách thực thi.
-2. Xác định **đối tượng phân loại**, taxonomy nhãn và phạm vi dữ liệu mà mô hình có thể xử lý.
-3. Thiết kế pipeline từ kiểm kê, trích xuất nội dung, tiền xử lý, suy luận đến review, gắn nhãn và enforcement.
-4. Xây dựng tập huấn luyện/validation/test có chất lượng và tránh data leakage.
-5. Hiểu sự khác nhau giữa rule-based, supervised learning, embeddings, mô hình ngôn ngữ và kiến trúc hybrid.
-6. Đọc confusion matrix, precision, recall, F1; đánh giá theo lớp, quy mô, định dạng và mức tác động.
-7. Thiết kế ngưỡng, calibration, abstention và human-in-the-loop khi dữ liệu không chắc chắn.
-8. Bảo vệ dữ liệu gốc, dữ liệu huấn luyện, feature, embedding, model artifact và audit log.
-9. Kết nối kết quả với data labeling, data lineage, DLP, minimization, masking, retention và xử lý bản sao.
-10. Vận hành classifier theo phiên bản, theo dõi drift, kiểm thử regression và xử lý sự cố phân loại sai.
+1. Distinguish ML-predicted classifications from formal approved labels and enforced policies.
+2. Define **classification units**, label taxonomies, and the data scope a model can handle.
+3. Design pipelines spanning inventory, content extraction, preprocessing, inference, review, labeling, and enforcement.
+4. Build high-quality training/validation/test sets while preventing data leakage.
+5. Understand differences among rule-based systems, supervised learning, embeddings, language models, and hybrid architectures.
+6. Interpret confusion matrices, precision, recall, F1; evaluate by class, scale, format, and impact level.
+7. Design thresholds, calibration, abstention, and human-in-the-loop when data is uncertain.
+8. Protect source data, training data, features, embeddings, model artifacts, and audit logs.
+9. Connect results with data labeling, data lineage, DLP, minimization, masking, retention, and copy handling.
+10. Operate classifiers with versioning, drift monitoring, regression testing, and misclassification incident handling.
 
-## 2. Classifier làm gì — và không làm gì?
+## 2. What a classifier does—and does not do
 
-Một bộ phân loại học máy học mối liên hệ giữa **đặc trưng đầu vào** và **nhãn do dữ liệu huấn luyện cung cấp**. Trong ứng dụng bảo vệ dữ liệu, mô hình thường thực hiện một trong các công việc sau:
+An ML classifier learns relationships between **input features** and **labels provided by training data**. In data protection applications, models typically perform one of the following tasks:
 
-- **Nhận diện loại dữ liệu:** dự đoán tài liệu có thể chứa thông tin định danh, giao dịch, thông tin xác thực, hồ sơ sức khỏe hoặc bí mật nội bộ.
-- **Gợi ý mức nhạy cảm:** dự đoán Public, Internal, Confidential hoặc Restricted theo thang nội bộ đã được định nghĩa.
-- **Phát hiện thành phần nhạy cảm:** tìm một số trường, đoạn văn bản, vị trí trong file hoặc vùng ảnh cần review.
-- **Phát hiện trường hợp bất thường:** đầu ra được gắn Public nhưng giống tài liệu có dữ liệu khách hàng, hoặc file export có quy mô khác thường.
-- **Ưu tiên review:** đưa tài sản có xác suất sai cao hoặc hậu quả sai lớn tới người có thẩm quyền.
-- **Hỗ trợ data discovery:** tìm các tập chưa được kiểm kê đang nằm trong file share, mailbox, data lake hoặc hệ thống hỗ trợ.
+- **Identify data categories:** predict whether a document likely contains identifiers, transactions, credentials, health records, or internal secrets.
+- **Suggest sensitivity levels:** predict Public, Internal, Confidential, or Restricted along a defined internal scale.
+- **Detect sensitive spans:** locate specific fields, paragraphs, file locations, or image regions requiring review.
+- **Detect anomalies:** an output labeled Public that resembles customer data, or an export file of unusual scale.
+- **Prioritize reviews:** route assets with high error probability or severe error consequences to authorized personnel.
+- **Assist data discovery:** locate uninventoried datasets sitting in file shares, mailboxes, data lakes, or support systems.
 
-Tuy nhiên, mô hình **không tự quyết định**:
+However, a model **never independently decides**:
 
-1. Một hoạt động xử lý có căn cứ pháp lý hay không.
-2. Người gửi có quyền chia sẻ cho một đối tác hay không.
-3. Một tập dữ liệu đã thực sự vô danh theo tất cả điều kiện áp dụng hay chưa.
-4. Retention hợp lệ của từng loại hồ sơ là bao lâu.
-5. Một yêu cầu xóa được phép thực hiện hay phải giữ lại phần dữ liệu theo nghĩa vụ nào.
-6. Hệ thống đích có thực sự thực thi quyền và bảo vệ bản sao hay không.
+1. Whether a processing activity has a legal basis.
+2. Whether a sender is authorized to share with a partner.
+3. Whether a dataset is truly anonymous under all applicable conditions.
+4. How long each record type may validly be retained.
+5. Whether a deletion request may execute or which data must remain under specific obligations.
+6. Whether a destination system genuinely enforces permissions and protects copies.
 
-Những quyết định đó cần thông tin nghiệp vụ, quy định và quy trình quản trị ngoài phạm vi một mô hình nhận diện nội dung.
+Those decisions require business context, regulations, and governance workflows beyond the scope of a content-recognition model.
 
-### 2.1. Ví dụ tối giản
+### 2.1. Minimal example
 
 ~~~text
-Đầu vào:
-  Subject: "Cập nhật tình trạng giao nhận"
-  Body: "Vui lòng xem danh sách liên hệ kèm theo."
+Input:
+  Subject: "Delivery status update"
+  Body: "Please see the attached contact list."
   Attachment: customer-contact-list.csv
 
-Mô hình phát hiện:
+Model detection:
   contains_contact_data = 0.97
   suggested_label = CONFIDENTIAL
   confidence_for_suggested_label = 0.91
 
-Quy trình hệ thống:
-  Ghi "suggested", không tự gắn "approved".
-  Đối chiếu nhãn attachment và data inventory.
-  Kiểm tra người nhận, mục đích, quyền export.
-  Áp policy gửi email/cho review trước khi phát hành.
+System workflow:
+  Record "suggested", never auto-set "approved".
+  Cross-check attachment label and data inventory.
+  Verify recipient, purpose, export permissions.
+  Apply email policy / route for review before release.
 ~~~
 
-Các điểm số trên là **giả định minh họa**, không chứng minh độ tin cậy thật. Nếu chưa hiệu chỉnh xác suất, giá trị 0,91 chỉ là **điểm do mô hình xuất**, không tự động có nghĩa “91% trường hợp đúng”.
+These scores are **illustrative hypotheses**, not proof of real confidence. Without probability calibration, a value of 0.91 is merely a **model-emitted score**, not an automatic guarantee that "91% of cases are correct."
 
-## 3. Xác định bài toán học máy trước khi chọn thuật toán
+## 3. Defining the ML problem before choosing an algorithm
 
-Không nên bắt đầu bằng câu hỏi “dùng BERT hay LLM?”. Trước tiên phải xác định **đầu vào, đầu ra, chi phí sai và ai tiêu thụ kết quả**.
+Do not start with "should we use BERT or an LLM?". First define **inputs, outputs, error costs, and who consumes the results**.
 
-| Câu hỏi thiết kế | Ví dụ |
+| Design question | Example |
 |---|---|
-| Đơn vị phân loại | Một email, một attachment, một field, một bảng hoặc toàn bộ dataset? |
-| Nhãn mục tiêu | 4 mức nhạy cảm; các loại dữ liệu cá nhân; token/secret; mục đích? |
-| Mức chi tiết | Nhãn toàn tài liệu hay phát hiện từng đoạn/trường? |
-| Tác vụ kỹ thuật | Multi-class, multi-label, sequence tagging, anomaly detection? |
-| Nguồn ground truth | Data owner, Security/Privacy hoặc người duyệt có thẩm quyền |
-| Chi phí sai | Bỏ sót Restricted khác gì chặn nhầm email Internal? |
-| Hành động downstream | Chỉ gợi ý, quarantine, chặn export, tạo ticket hay gắn nhãn? |
-| Độ trễ và quy mô | Suy luận thời gian thực ở mail gateway hay batch trên data lake? |
-| Ràng buộc bảo mật | Có được gửi dữ liệu ra API ML bên ngoài không? |
-| Chu kỳ thay đổi | Schema, ngôn ngữ, nhãn hoặc quy định thay đổi khi nào? |
+| Classification unit | One email, one attachment, one field, one table, or an entire dataset? |
+| Target labels | 4 sensitivity levels; personal data categories; tokens/secrets; purposes? |
+| Granularity | Whole-document label or span/field-level detection? |
+| Technical task | Multi-class, multi-label, sequence tagging, anomaly detection? |
+| Ground truth source | Data owner, Security/Privacy, or authorized reviewers |
+| Error cost | How does missing Restricted differ from misblocking an Internal email? |
+| Downstream action | Suggest only, quarantine, block export, file ticket, or assign label? |
+| Latency and scale | Real-time inference at a mail gateway or batch over a data lake? |
+| Security constraints | Is sending data to external ML APIs permitted? |
+| Change cadence | When do schemas, languages, labels, or regulations change? |
 
 ### 3.1. Multi-class classification
 
-Một tài sản nhận **chính xác một** nhãn từ một thang có thứ tự:
+An asset receives **exactly one** label from an ordered scale:
 
 ~~~text
 PUBLIC | INTERNAL | CONFIDENTIAL | RESTRICTED
 ~~~
 
-Đầu ra thường là score cho từng lớp. Nếu hệ thống có quy tắc nhãn tổng thể, nó cần phản ánh **rubric C/I/A của tổ chức**. Mô hình không nên tự định nghĩa mức Restricted theo những ví dụ gán nhãn tình cờ.
+Outputs are typically per-class scores. If the system applies an overall label rule, it must reflect the **organization's C/I/A rubric**. Models must not invent Restricted criteria from incidental labeled examples.
 
 ### 3.2. Multi-label classification
 
-Một tài sản có thể đồng thời chứa **dữ liệu cá nhân**, **dữ liệu thanh toán**, **bí mật thương mại** và **thông tin liên hệ**. Những loại này không loại trừ lẫn nhau. Multi-label classifier dự đoán một tập tag:
+An asset may simultaneously contain **personal data**, **payment data**, **trade secrets**, and **contact information**. These categories are not mutually exclusive. A multi-label classifier predicts a set of tags:
 
 ~~~json
 {
@@ -105,11 +105,11 @@ Một tài sản có thể đồng thời chứa **dữ liệu cá nhân**, **d�
 }
 ~~~
 
-Tag chỉ là **tín hiệu để đối chiếu nghĩa vụ**. Ví dụ, có thông tin sức khỏe không mặc nhiên làm hệ thống thuộc HIPAA; có thông tin về một thẻ không tự chứng minh toàn bộ môi trường thuộc phạm vi PCI DSS. Phải đánh giá thực thể, hoạt động và các điều kiện thực sự áp dụng.
+Tags are merely **signals for cross-checking obligations**. For example, having health information does not automatically place a system under HIPAA; having card info does not automatically prove the whole environment falls under PCI DSS. Entity, activity, and actually applicable conditions must be evaluated.
 
 ### 3.3. Token/field/entity detection
 
-Với nhu cầu masking hoặc trích xuất trước khi chia sẻ, nhãn toàn tài liệu đôi khi chưa đủ. Hệ thống cần biết **đoạn nào** chứa dữ liệu cần bảo vệ:
+For masking or extraction prior to sharing, a whole-document label is often insufficient. The system needs to know **which span** holds protected data:
 
 ~~~text
 "Liên hệ 090xxxxxxx để nhận hàng tại địa chỉ đã đăng ký"
@@ -117,71 +117,71 @@ Với nhu cầu masking hoặc trích xuất trước khi chia sẻ, nhãn toàn
        span: PHONE_CANDIDATE
 ~~~
 
-Nhận diện span giúp redact đúng vị trí, nhưng cần kiểm tra độ chính xác. Nếu một span bị bỏ sót, phần dữ liệu đó có thể vẫn rò trong đầu ra. **Nhãn toàn tài liệu** và **vị trí thực thể** thường nên là hai tầng riêng.
+Span recognition enables targeted redaction, yet accuracy must be verified. If one span is missed, that data can still leak in the output. **Whole-document labels** and **entity spans** should usually be separate layers.
 
-### 3.4. Phân loại C/I/A là bài toán khác với tìm PII
+### 3.4. C/I/A classification differs from finding PII
 
-Một dữ liệu không chứa thông tin cá nhân vẫn có thể **Integrity cao**, ví dụ bảng giá, cấu hình thanh toán hoặc dữ liệu điều khiển hoạt động. Một classifier chỉ phát hiện PII không thể tự quyết định mọi chiều C/I/A.
+Data containing no personal info can still be **high Integrity**, such as pricing tables, payment configs, or operational control data. A PII-only classifier cannot decide every C/I/A dimension.
 
-Có thể kết hợp:
+You can combine:
 
-- Tầng nhận diện loại thông tin từ nội dung.
-- Tầng nhận biết nguồn, mục đích, quy mô, quyền và phụ thuộc nghiệp vụ.
-- Tầng áp rubric để đề xuất impact C/I/A.
-- Tầng quyết định chính thức từ owner và người phê duyệt.
+- A layer recognizing information types from content.
+- A layer recognizing provenance, purpose, scale, permissions, and business dependencies.
+- A layer applying rubrics to propose C/I/A impacts.
+- A layer for formal decisions by owners and approvers.
 
-## 4. Xây taxonomy và labeling guide
+## 4. Building taxonomies and labeling guides
 
-Chất lượng mô hình phụ thuộc **định nghĩa nhãn**. Nếu mỗi người gắn nhãn khác nhau, mô hình sẽ học sự thiếu nhất quán thay vì chính sách bảo vệ.
+Model quality depends on **label definitions**. If annotators label inconsistently, the model learns inconsistency rather than protection policy.
 
-Một tài liệu hướng dẫn gán nhãn cần có:
+A labeling guide should include:
 
-1. **Tên nhãn và định nghĩa chính thức.**
-2. **Tiêu chí đưa vào/loại ra** và ví dụ đối chứng.
-3. **Phạm vi**: field, record, file, thư, dataset, metadata hay bản export?
-4. **Quy tắc hỗn hợp:** một file có nhiều thành phần khác nhãn thì tổng hợp ra sao?
-5. **Quy tắc bản sao và biến đổi:** dữ liệu gốc, redaction, aggregation và khả năng liên kết.
-6. **Các trường hợp chưa rõ:** trạng thái unknown, pending_review hoặc abstain.
-7. **Tag nghĩa vụ** tách khỏi nhãn tác động.
-8. **Đầu mối phê duyệt và version taxonomy.**
+1. **Label names and formal definitions.**
+2. **Inclusion/exclusion criteria** and counterexamples.
+3. **Scope:** field, record, file, email, dataset, metadata, or export?
+4. **Mixed-content rules:** how should a file with components at different levels be aggregated?
+5. **Copy and transformation rules:** raw data, redaction, aggregation, and linkability.
+6. **Ambiguous cases:** unknown, pending_review, or abstain states.
+7. **Obligation tags** separated from impact labels.
+8. **Approval authority and taxonomy version.**
 
-### 4.1. Ví dụ taxonomy nội bộ
+### 4.1. Illustrative internal taxonomy
 
-| Nhãn | Mô tả minh họa | Ví dụ đặc trưng |
+| Label | Illustrative description | Typical examples |
 |---|---|---|
-| **PUBLIC** | Đã được duyệt công bố, C thường thấp đối với nội dung đã công bố | Thông cáo chính thức |
-| **INTERNAL** | Thông tin công việc chưa công bố, hậu quả lộ được đánh giá hạn chế | Lịch họp thông thường |
-| **CONFIDENTIAL** | Lộ/sửa có thể gây ảnh hưởng đáng kể | Danh sách liên hệ khách hàng, báo cáo kinh doanh chưa công bố |
-| **RESTRICTED** | Hậu quả đặc biệt nghiêm trọng theo tiêu chí tổ chức | Tập hồ sơ nhạy cảm rất lớn, secret có quyền rộng |
+| **PUBLIC** | Approved for public release; C is typically low for published content | Official press releases |
+| **INTERNAL** | Unpublished work info; exposure impact assessed as limited | Ordinary meeting schedules |
+| **CONFIDENTIAL** | Disclosure/alteration may cause notable impact | Customer contact lists, unpublished business reports |
+| **RESTRICTED** | Particularly severe consequences per organizational criteria | Very large sensitive record sets, broad-privilege secrets |
 
-Đây là **thang ví dụ**, không tự động trở thành policy. Tài sản công khai vẫn có thể có **I cao** nếu bị sửa trái phép; secret ngắn có thể nhạy cảm hơn một tài liệu dài. Phải giữ định nghĩa theo hậu quả, không chỉ tìm từ khóa.
+This is an **illustrative scale**, not automatically a policy. Public assets can still have **high I** if tampered with; short secrets can be more sensitive than long documents. Definitions must rest on consequences, not keyword hunting.
 
-### 4.2. Nhãn dễ gây tranh cãi
+### 4.2. Contested labels
 
-Ví dụ một mã đơn hàng chỉ chứa ký tự ngẫu nhiên. Một annotator có thể gắn Internal vì không thấy tên; người khác gắn Confidential vì hệ thống CRM có thể liên kết mã với người mua.
+Consider an order ID consisting solely of random characters. One annotator might label it Internal because no name appears; another might label it Confidential because CRM can link the ID to the buyer.
 
-Cần bổ sung **ngữ cảnh về khả năng liên kết và người nhận**, hoặc xác định phạm vi classifier chỉ được đưa ra nhãn sơ bộ khi thiếu các thông tin đó.
+Supplement with **linkability and recipient context**, or restrict the classifier to provisional labels when such context is missing.
 
-### 4.3. Đừng gộp quyền sử dụng vào nhãn
+### 4.3. Do not conflate usage permissions with labels
 
-Email chứa thông tin khách hàng có thể được phép gửi cho bộ phận hỗ trợ hoặc đối tác đã duyệt, **không có nghĩa nó trở thành PUBLIC**. Classification xác định yêu cầu bảo vệ; authorization quyết định hành động cụ thể có hợp lệ không.
+An email containing customer details may be permitted for support staff or an approved partner, **which does not make it PUBLIC**. Classification sets protection requirements; authorization decides whether a specific action is valid.
 
-## 5. Ground truth: ai gán nhãn và dựa trên bằng chứng nào?
+## 5. Ground truth: who labels and on what evidence?
 
-**Ground truth** là nhãn tham chiếu dùng để học và đánh giá. Trong bảo vệ dữ liệu, ground truth có tính **chính sách và ngữ cảnh**, không luôn là một sự thật vật lý tuyệt đối.
+**Ground truth** consists of reference labels used for training and evaluation. In data protection, ground truth is **policy- and context-dependent**, not always an absolute physical fact.
 
-Nguồn gán nhãn:
+Labeling sources:
 
-- Data owner xác nhận mục đích và mức tác động nghiệp vụ.
-- Data steward cung cấp định nghĩa và nguồn gốc dữ liệu.
-- Security đánh giá rubric C/I/A và kiểm soát.
-- Privacy/Legal xác minh nghĩa vụ áp dụng khi liên quan.
-- Custodian xác nhận nội dung thực, bản sao, quyền và kênh lưu.
-- Hội đồng review hoặc quy trình adjudication giải quyết bất đồng.
+- Data owners confirm purpose and business impact level.
+- Data stewards provide definitions and data provenance.
+- Security assesses C/I/A rubrics and controls.
+- Privacy/Legal verifies applicable obligations where relevant.
+- Custodians confirm actual contents, copies, permissions, and storage channels.
+- Review boards or adjudication workflows resolve disagreements.
 
-Một chuyên gia đọc email và nói “có số điện thoại” có thể đủ cho **tag ứng viên thông tin liên hệ**, nhưng chưa chắc đủ để kết luận **nhãn Restricted của cả hệ thống**.
+A specialist reading an email and noting "has a phone number" suffices for a **contact-information candidate tag**, yet may not suffice to conclude a **system-wide Restricted label**.
 
-### 5.1. Bản ghi nhãn mẫu
+### 5.1. Sample label record
 
 ~~~yaml
 sample_id: SYN-MAIL-0042
@@ -207,210 +207,210 @@ quality:
   approved_for_training: true
 ~~~
 
-Tất cả ID và mức trên là ví dụ. Không ghi trực tiếp hồ sơ người dùng thật vào record gán nhãn chỉ để thuận tiện truy xuất. Khi cần lưu nội dung để gán nhãn, phải bảo vệ kho dữ liệu gán nhãn theo nội dung thực tế.
+All IDs and levels above are examples. Never write real user profiles directly into annotation records for lookup convenience. When content must be stored for labeling, protect the annotation store according to its actual content.
 
-### 5.2. Nhiều annotator và giải quyết bất đồng
+### 5.2. Multiple annotators and adjudication
 
-Một quy trình tốt có thể sử dụng **hai người gán nhãn độc lập** cho một phần dữ liệu, đo mức nhất quán và chuyển bất đồng tới người có thẩm quyền.
+A sound process uses **two independent annotators** on a portion of data, measures agreement, and escalates disagreements to an authorized adjudicator.
 
-Khi thấy hai người chọn khác nhau, cần xem:
+When two annotators disagree, check:
 
-1. Hướng dẫn nhãn có mơ hồ không?
-2. Annotator có cùng thông tin ngữ cảnh không?
-3. Có nhầm tag nghĩa vụ với mức impact không?
-4. Có đánh giá khác nhau về quy mô, quyền và khả năng liên kết không?
-5. Có thay đổi chính sách giữa hai lần gán nhãn không?
+1. Is the labeling guide ambiguous?
+2. Did both annotators have the same contextual information?
+3. Were obligation tags confused with impact levels?
+4. Did they assess scale, permissions, and linkability differently?
+5. Did policy change between annotations?
 
-Chỉ số như **Cohen's kappa** hoặc tỷ lệ nhất trí có thể hỗ trợ, nhưng không thay thế xem xét **loại bất đồng nào gây hậu quả cao**. Hai người cùng gán nhãn sai theo một hướng vẫn tạo dữ liệu huấn luyện sai.
+Metrics like **Cohen's kappa** or percent agreement help, yet cannot replace examining **which disagreements carry high consequences**. Two annotators making the same mistake still corrupt training data.
 
-## 6. Tập dữ liệu: huấn luyện, validation và test
+## 6. Datasets: training, validation, and test
 
-Một quy trình ML thông thường có ít nhất ba vai trò dữ liệu:
+An ML workflow typically assigns at least three data roles:
 
-| Phần | Dùng để làm gì? | Không nên làm gì? |
+| Split | What is it for? | What must not be done? |
 |---|---|---|
-| **Train** | Học tham số mô hình và biểu diễn | Không báo chất lượng production chỉ từ điểm train |
-| **Validation** | Chọn mô hình, tính năng, ngưỡng, hiệu chỉnh | Không điều chỉnh quá nhiều lần theo test thật |
-| **Test/holdout** | Ước lượng chất lượng trên dữ liệu chưa dùng để chọn mô hình | Không dùng để tune hyperparameter/ngưỡng rồi vẫn gọi là độc lập |
+| **Train** | Learn model parameters and representations | Never report production quality solely from train scores |
+| **Validation** | Select models, features, thresholds, calibration | Never tune repeatedly against the real test set |
+| **Test/holdout** | Estimate quality on data unused for model selection | Never tune hyperparameters/thresholds on it and still call it independent |
 
-Nên giữ một **test set khóa lại theo phiên bản** và có thể thêm **temporal holdout** để đo khả năng thích ứng với tài liệu mới. Tập đánh giá nên chứa tình huống khó, lớp hiếm, dữ liệu nhiều ngôn ngữ, file dài, tài liệu đính kèm và định dạng thực tế.
+Maintain a **version-locked test set** and optionally a **temporal holdout** to measure adaptability to new documents. Evaluation sets should cover hard cases, rare classes, multiple languages, long files, attachments, and realistic formats.
 
 ### 6.1. Data leakage
 
-Đây là một trong những nguyên nhân chính khiến classifier có chỉ số đẹp nhưng thất bại khi vận hành.
+This is a primary reason classifiers post impressive metrics yet fail in production.
 
-Những đường leakage điển hình:
+Typical leakage paths:
 
-- Cùng một thread email xuất hiện trong train và test dưới các bản forward khác nhau.
-- Một file gốc có nhiều bản copy được chia ngẫu nhiên sang hai tập.
-- Cùng người hoặc hệ thống tạo template có nội dung gần trùng ở cả train/test, trong khi production có nguồn khác.
-- Nhãn chính thức được chèn vào subject/header và model học từ nhãn đó.
-- Feature engineering, chuẩn hóa hoặc chọn từ vựng được fit trước trên toàn bộ dữ liệu.
-- Oversampling/SMOTE hoặc tạo dữ liệu tổng hợp từ test rồi dùng huấn luyện.
-- Ngày tháng/file path vô tình phản ánh nhóm gán nhãn thay vì độ nhạy cảm thật.
+- The same email thread appearing across train and test via forwarded copies.
+- One source file having multiple copies randomly split across both sets.
+- The same person or system generating near-duplicate templates in train/test while production has diverse sources.
+- Official labels injected into subjects/headers, which the model learns directly.
+- Feature engineering, normalization, or vocabulary selection fit across the entire dataset upfront.
+- Oversampling/SMOTE or synthetic generation derived from test data and used in training.
+- Dates or file paths inadvertently reflecting labeling cohorts rather than true sensitivity.
 
-**Quy tắc:** Group split theo tài liệu gốc, thread, template, tenant hoặc nhóm dữ liệu phù hợp; mọi bước học thống kê từ dữ liệu phải được fit **chỉ trên phần train** của mỗi lần đánh giá.
+**Rule:** Group-split by original document, thread, template, tenant, or appropriate cohort; every statistical learning step must fit **only on the train fold** in each evaluation.
 
-### 6.2. Tập dữ liệu đại diện
+### 6.2. Representative datasets
 
-Nếu 90% dữ liệu train là email tiếng Anh đơn giản, mô hình có thể yếu khi quét PDF tiếng Việt, tài liệu scan hoặc ticket dài. Khi thiết kế tập, cần xét:
+If 90% of training data consists of simple English emails, the model may underperform on Vietnamese PDFs, scanned docs, or long tickets. When designing datasets, consider:
 
-- Ngôn ngữ, dấu tiếng Việt, từ viết tắt, lối diễn đạt chuyên ngành.
-- Email, CSV, DOCX, PDF, bảng tính, ảnh hoặc JSON.
-- Độ dài và cấu trúc: một dòng, tài liệu dài, thread, file nén.
-- Loại nguồn: HR, hỗ trợ, thanh toán, vận hành, kỹ thuật.
-- Bên nhận: nội bộ, đối tác, hệ thống công khai.
-- Quy mô và thông tin liên kết: một record hay dataset lớn.
-- Tỷ lệ các lớp, nhất là lớp Restricted hiếm nhưng hậu quả sai lớn.
-- Dữ liệu sau các thay đổi chính sách, schema và cách sử dụng.
+- Languages, Vietnamese diacritics, abbreviations, domain jargon.
+- Emails, CSVs, DOCX, PDFs, spreadsheets, images, or JSON.
+- Length and structure: single lines, long documents, threads, compressed archives.
+- Source domains: HR, support, billing, operations, engineering.
+- Recipients: internal, partners, public systems.
+- Scale and linkable fields: single record vs. massive dataset.
+- Class proportions, especially rare Restricted classes with severe error costs.
+- Data after policy, schema, and usage changes.
 
-Không cần cân bằng lớp một cách giả tạo cho mọi báo cáo hiệu quả. **Phân bố thực tế** quan trọng để đánh giá khối lượng alert và độ chính xác trong production; có thể sử dụng tập thách thức riêng để kiểm tra lớp hiếm.
+Do not artificially balance classes for every performance report. **Real-world distributions** matter for estimating alert volume and precision in production; separate challenge sets can test rare classes.
 
-## 7. Bảo vệ chính dữ liệu dùng để huấn luyện
+## 7. Protecting the training data itself
 
-ML classifier cho dữ liệu nhạy cảm có nghịch lý: **để nhận diện dữ liệu nhạy cảm, mô hình có thể cần tiếp xúc với dữ liệu nhạy cảm**. Vì thế, pipeline huấn luyện cũng là một hoạt động xử lý cần kiểm kê, phân loại và tối thiểu hóa.
+ML classifiers for sensitive data face a paradox: **to recognize sensitive data, models may need exposure to sensitive data**. Thus, the training pipeline is itself a processing activity requiring inventory, classification, and minimization.
 
-### 7.1. Các tài sản cần bảo vệ
+### 7.1. ML assets requiring protection
 
-| Tài sản ML | Nguy cơ | Kiểm soát cần xem |
+| ML asset | Risk | Controls to review |
 |---|---|---|
-| Email/tài liệu gốc | Lộ thông tin cá nhân, bí mật và token | Quyền theo vai trò, mục đích, retention |
-| Tập annotation | Lưu thêm nhãn, đoạn trích, lý do gán nhãn | Giảm payload, giới hạn quyền annotator |
-| Extracted text | Bản sao nội dung từ PDF/ảnh | Vùng xử lý hạn chế, xóa sau khi hết mục đích |
-| Feature vectors/embeddings | Có thể tiết lộ hoặc liên kết với nội dung nguồn | Phân loại theo ngữ cảnh, quyền, hạn lưu |
-| Train/validation/test set | Nhiều bản sao tài liệu | Định danh lineage và retention riêng |
-| Model artifacts | Nguy cơ ghi nhớ một phần dữ liệu, bị đánh cắp hoặc sửa đổi | Kiểm soát kho model, ký/version, đánh giá rò rỉ |
-| Logs/traces | Payload vô tình nằm trong exception hoặc request | Không log nội dung thật không cần thiết |
-| Evaluation reports | Có ví dụ lỗi mang thông tin nhạy cảm | Tổng hợp/chỉ dẫn chứng cứ được phân quyền |
-| Backups/checkpoints | Snapshot có dữ liệu huấn luyện | Rotation, mã hóa, kiểm tra restore và xóa |
+| Source emails/documents | Exposure of personal info, secrets, and tokens | Role-based access, purpose, retention |
+| Annotation datasets | Retains labels, excerpts, labeling rationale | Minimize payloads, limit annotator access |
+| Extracted text | Copies of content from PDFs/images | Restricted processing zone, delete post-purpose |
+| Feature vectors/embeddings | May reveal or link back to source content | Context-based classification, permissions, retention limits |
+| Train/validation/test sets | Multiple copies of documents | Assign lineage IDs and separate retention |
+| Model artifacts | Risk of memorizing data, theft, or tampering | Model registry controls, signing/versioning, leakage tests |
+| Logs/traces | Payloads accidentally captured in exceptions or requests | Never log real content unnecessarily |
+| Evaluation reports | Error examples carrying sensitive info | Aggregate or point to permissioned evidence |
+| Backups/checkpoints | Snapshots holding training data | Rotation, encryption, restore checks, deletion |
 
-**Embedding không mặc nhiên là dữ liệu vô danh.** Khả năng suy luận hoặc liên kết lại nội dung phụ thuộc biểu diễn, mô hình, dữ liệu phụ và quyền của người có embedding.
+**Embeddings are not inherently anonymous.** Inference or re-linkage risk depends on the representation, model, auxiliary data, and permissions of whoever holds the embeddings.
 
-### 7.2. Dữ liệu giả lập và giảm dữ liệu
+### 7.2. Synthetic data and data minimization
 
-Ưu tiên:
+Prioritize:
 
-1. Dữ liệu giả lập phản ánh cấu trúc nhưng không mang danh tính thật.
-2. Các mẫu đã redact hoặc được biến đổi có đánh giá.
-3. Đoạn trích tối thiểu thay vì toàn bộ tài liệu nếu đủ cho nhiệm vụ.
-4. Feature được tạo trong vùng xử lý hạn chế; không chuyển toàn bộ nội dung ra ngoài.
-5. Chỉ giữ dữ liệu thật khi có nhu cầu, điều kiện xử lý và phê duyệt phù hợp.
+1. Synthetic data mirroring structure without real identities.
+2. Properly redacted or evaluated transformed samples.
+3. Minimal excerpts instead of full documents when sufficient for the task.
+4. Generating features inside restricted zones without exporting full content externally.
+5. Retaining real data only with clear necessity, processing conditions, and formal approval.
 
-Tuy nhiên, **tập giả lập không tự đảm bảo mô hình khái quát tốt**. Cần một chiến lược đánh giá trên dữ liệu thật được phép dùng và bảo vệ phù hợp, hoặc tập kiểm thử đại diện đã xử lý theo quy trình.
+However, **synthetic sets do not guarantee good model generalization**. A strategy is needed to evaluate on authorized, properly protected real data or representative vetted test corpora.
 
-### 7.3. Huấn luyện trên dữ liệu thật không làm phát sinh quyền tái sử dụng
+### 7.3. Training on real data does not grant reuse rights
 
-Việc dữ liệu được thu thập cho mục đích hỗ trợ khách hàng không đồng nghĩa được chuyển sang huấn luyện mô hình dùng cho mọi sản phẩm. Cần xác định mục đích ML, điều kiện pháp lý/hợp đồng áp dụng, bên xử lý, nơi lưu, retention, nhà cung cấp và khả năng xử lý yêu cầu của cá nhân.
+Data collected for customer support cannot automatically be repurposed to train models for every product. Assess ML purpose, applicable legal/contractual conditions, processors, storage locations, retention, vendors, and individual rights handling.
 
-**Không đưa email thực, thông tin bí mật hoặc log sản xuất vào một dịch vụ ML bên ngoài chỉ để thử nghiệm**, nếu chưa có quyết định cho phép và kiểm soát phù hợp.
+**Never upload real emails, secrets, or production logs to an external ML service merely to experiment**, absent formal authorization and controls.
 
-## 8. Tiền xử lý và trích xuất dữ liệu đầu vào
+## 8. Input preprocessing and extraction
 
-Classifier chỉ nhìn thấy nội dung được **pipeline trích xuất thành công**. Nếu OCR bỏ sót chữ trong ảnh, một trường nằm ở sheet ẩn hoặc file ZIP mã hóa không được giải nén, mô hình có thể dự đoán sai dù thuật toán rất tốt.
+A classifier only sees what the **extraction pipeline successfully retrieves**. If OCR misses text in an image, a field sits on a hidden sheet, or an encrypted ZIP goes unextracted, predictions can fail regardless of algorithm quality.
 
-Một pipeline đầu vào có thể gồm:
+An ingestion pipeline might look like:
 
 ~~~mermaid
 flowchart LR
-    A["Nguồn: file, email, DB, event, log"] --> B["Kiểm tra quyền và mục đích"]
-    B --> C["Nhận diện MIME/định dạng, giới hạn kích thước"]
-    C --> D["Trích xuất nội dung được phép"]
-    D --> E["Chuẩn hóa, tách thành phần, lưu provenance"]
+    A["Sources: file, email, DB, event, log"] --> B["Permission and purpose check"]
+    B --> C["MIME/format detection, size limits"]
+    C --> D["Permitted content extraction"]
+    D --> E["Normalization, segmentation, provenance"]
     E --> F["Features / embeddings / signals"]
     F --> G["Classifier + rules"]
-    G --> H["Dự đoán, độ tin cậy, trường hợp chưa rõ"]
-    H --> I["Review và policy decision"]
+    G --> H["Prediction, confidence, uncertainty"]
+    H --> I["Review and policy decision"]
     I --> J["Label, data catalog, DLP, retention"]
 ~~~
 
-### 8.1. Những thành phần cần giữ thông tin nguồn
+### 8.1. Components whose provenance should be preserved
 
-- Body email và quoted history.
-- Attachment nhiều định dạng, nhiều trang, nhiều sheet.
-- Đoạn OCR kèm metadata chất lượng trích xuất.
-- Header hoặc đường dẫn có thể chứa thông tin nhạy cảm.
-- Tên cột, schema, nguồn dữ liệu và cách sử dụng trường.
-- Thông tin quy mô dataset và số đối tượng có thể bị ảnh hưởng.
-- Tên tài liệu hoặc cấu trúc folder **chỉ khi có quyền và cần thiết**.
+- Email body and quoted history.
+- Multi-format, multi-page, multi-sheet attachments.
+- OCR segments accompanied by extraction quality metadata.
+- Headers or paths that may hold sensitive information.
+- Column names, schemas, data provenance, and field usage.
+- Dataset scale and number of potentially affected subjects.
+- Filenames or folder structures **only when authorized and necessary**.
 
-**Dùng metadata ngữ cảnh được phê duyệt**, nhưng không để model quá phụ thuộc vào tên folder hoặc nhãn cũ nếu chúng có thể sai. Label inheritance có thể là tín hiệu bổ sung; nó không phải ground truth bất biến.
+**Use approved contextual metadata**, yet prevent models from over-relying on folder names or stale labels that may be wrong. Label inheritance is a supplementary signal, not immutable ground truth.
 
-### 8.2. Chuẩn hóa không được làm mất tín hiệu
+### 8.2. Normalization must not destroy signals
 
-Một số bước tiền xử lý có thể phá hỏng khả năng nhận diện:
+Certain preprocessing steps can cripple recognition:
 
-- Xóa mọi chữ số khiến số điện thoại/định danh không còn nhận diện được.
-- Bỏ dấu tiếng Việt làm thay đổi tên thực thể hoặc từ khóa.
-- Xóa bảng khỏi PDF hoặc chuyển workbook thành văn bản mà mất quan hệ cột.
-- Truncate tài liệu dài và bỏ vùng chứa thông tin nhạy cảm.
-- Loại metadata địa điểm/thời điểm cần cho đánh giá khả năng liên kết.
+- Stripping all digits renders phone numbers/IDs unrecognizable.
+- Stripping Vietnamese diacritics alters entity names or keywords.
+- Flattening tables out of PDFs or workbooks loses column relationships.
+- Truncating long documents drops sections holding sensitive data.
+- Dropping location/time metadata needed to evaluate linkability.
 
-Hãy thiết kế theo **nhiệm vụ**. Với phát hiện số định danh, việc giữ mẫu chữ số có thể cần thiết; với semantic classifier, có thể dùng bản giảm dữ liệu. Không dùng một pipeline chuẩn hóa cho mọi đầu vào khi yêu cầu khác nhau.
+Design per **task**. For identifier detection, preserving digit patterns may be essential; for semantic classifiers, reduced representations may suffice. Never force one normalization pipeline across inputs with conflicting needs.
 
-### 8.3. Khi không thể đọc dữ liệu
+### 8.3. When data cannot be read
 
-Tài liệu mã hóa, tệp hỏng, dung lượng quá lớn, OCR kém hoặc định dạng chưa hỗ trợ phải đi vào trạng thái **unknown/needs_review**. Không mặc định “không tìm thấy PII” khi thực tế bộ phân loại **không được xem đầy đủ nội dung**.
+Encrypted documents, corrupted files, oversized payloads, poor OCR, or unsupported formats must enter **unknown/needs_review**. Never default to "no PII found" when the classifier **never saw the full content**.
 
-## 9. Những hướng tiếp cận mô hình
+## 9. Modeling approaches
 
-Không có một mô hình tốt nhất cho mọi nguồn. Độ chính xác, chi phí, bảo mật và tính giải thích cần được cân nhắc cùng nhau.
+No single model suits every source. Accuracy, cost, security, and explainability must be weighed together.
 
-### 9.1. Rule-based và regex làm baseline
+### 9.1. Rule-based and regex baselines
 
-Ví dụ quy tắc nhận diện chuỗi trông giống số điện thoại, key có tiền tố xác định hoặc tài liệu có metadata nhãn gốc. Ưu điểm: rẻ, nhanh, dễ giải thích. Hạn chế: nhầm chuỗi giả, không hiểu ngữ cảnh, bỏ sót cách trình bày khác.
+For example, rules spotting phone-like strings, prefixed keys, or source-labeled metadata. Strengths: cheap, fast, easily explainable. Limitations: false alarms on dummy strings, blind to context, misses alternative phrasings.
 
-Trong một hệ thống có hậu quả cao, quy tắc phát hiện **bí mật truy cập** thường vẫn hữu ích cùng classifier, vì một mẫu xác định có thể cần chặn ngay không phụ thuộc dự đoán thống kê.
+In high-consequence systems, rules for **access secrets** remain vital alongside classifiers because certain patterns require immediate blocking independent of statistical predictions.
 
-### 9.2. TF-IDF + linear classifier
+### 9.2. TF-IDF + linear classifiers
 
-Một baseline có thể sử dụng **TF-IDF** và **Logistic Regression / linear SVM** để phân loại văn bản. Ưu điểm:
+A baseline can use **TF-IDF** and **Logistic Regression / linear SVM** for text classification. Strengths:
 
-- Dễ huấn luyện và vận hành trên lượng dữ liệu vừa phải.
-- Có thể kiểm tra đặc trưng có ảnh hưởng.
-- Thích hợp để so sánh với mô hình phức tạp hơn.
-- Dễ version hóa pipeline và kiểm thử.
+- Easy to train and operate on moderate data volumes.
+- Inspectable influential features.
+- Suitable benchmark against complex models.
+- Easy pipeline versioning and testing.
 
-Hạn chế: ít hiểu ngữ cảnh dài, khó xử lý bố cục, ảnh, tệp đa phương thức và từ vựng mới. Đừng dùng kết quả baseline làm cơ sở tự động công bố dữ liệu.
+Limitations: weak on long-range context, layouts, images, multimodal files, and novel vocabulary. Never use baseline outputs to auto-publish data.
 
-### 9.3. Embeddings và mô hình ngôn ngữ được fine-tune
+### 9.3. Embeddings and fine-tuned language models
 
-Biểu diễn ngữ nghĩa có thể giúp nhận diện tài liệu có cách diễn đạt đa dạng, ngôn ngữ và ngữ cảnh phức tạp. Mô hình encoder hoặc classifier được fine-tune có thể phù hợp cho tập văn bản lớn nếu có dữ liệu gán nhãn chất lượng.
+Semantic representations help recognize varied phrasing, languages, and complex contexts. Fine-tuned encoders or classifiers suit large text corpora when high-quality labels exist.
 
-Cần xem:
+Evaluate:
 
-- Dữ liệu nào được gửi vào mô hình và lưu ở đâu.
-- Độ dài đầu vào và việc cắt tài liệu.
-- Phương thức fine-tune có làm model ghi nhớ nội dung nhạy cảm không.
-- Bias theo ngôn ngữ, phòng ban, nguồn dữ liệu.
-- Khả năng giải thích và kiểm tra output drift.
-- Chi phí inference, khả năng xử lý batch và failure modes.
+- Which data enters the model and where it is stored.
+- Input length caps and document chunking.
+- Whether fine-tuning causes memorization of sensitive content.
+- Bias across languages, departments, and data sources.
+- Explainability and output drift checks.
+- Inference cost, batch throughput, and failure modes.
 
-### 9.4. LLM dùng để phân loại
+### 9.4. LLMs for classification
 
-Một mô hình ngôn ngữ tạo sinh có thể nhận prompt taxonomy và trả JSON chứa nhãn, lý do, danh sách tín hiệu. Cách này linh hoạt nhưng có rủi ro:
+Generative language models can take a taxonomy prompt and return JSON containing labels, rationales, and signal lists. This is flexible yet carries risks:
 
-- Output không ổn định theo model, prompt và sampling.
-- Có thể trả lý do nghe hợp lý nhưng không có bằng chứng.
-- Nội dung tài liệu có thể chứa **prompt injection** nhằm làm thay đổi chỉ dẫn phân loại.
-- Model có thể tự đoán điều kiện pháp lý, phạm vi chia sẻ hoặc nghĩa vụ không đủ thông tin.
-- Gọi dịch vụ bên ngoài có thể tạo một điểm chia sẻ mới của dữ liệu cần phân loại.
+- Outputs vary across models, prompts, and sampling.
+- May fabricate plausible-sounding rationales lacking evidence.
+- Document content may embed **prompt injection** trying to alter classification instructions.
+- Models may hallucinate legal bases, sharing scopes, or obligations without sufficient context.
+- Calling external services creates a new sharing boundary for the data being classified.
 
-Vì vậy, nếu dùng LLM, cần schema validation, tách dữ liệu nguồn khỏi chỉ dẫn tin cậy, kiểm tra output, chính sách xử lý unknown, kiểm thử chống prompt injection và **human review đối với quyết định hậu quả cao**.
+Therefore, if using LLMs, enforce schema validation, separate source data from trusted instructions, validate outputs, enforce unknown-handling policies, test against prompt injection, and require **human review for high-consequence decisions**.
 
 ### 9.5. Hybrid architecture
 
-Thực tế thường nên kết hợp nhiều tầng:
+In practice, multiple layers should be combined:
 
-1. Rule/hard policy cho secret và điều kiện không được bỏ qua.
-2. Bộ trích xuất nhận diện schema, định dạng và metadata.
-3. Model ML dự đoán loại nội dung, nhãn ứng viên, mức không chắc chắn.
-4. Label inheritance dựa trên nguồn đã được xác minh.
-5. Policy engine kiểm tra bên nhận, mục đích, quyền và các nghĩa vụ.
-6. Human review cho trường hợp xung đột, unknown hoặc quyết định hạ nhãn/công bố.
+1. Hard rules/policies for secrets and non-negotiable conditions.
+2. Extractors recognizing schemas, formats, and metadata.
+3. ML models predicting content categories, candidate labels, and uncertainty.
+4. Label inheritance from verified sources.
+5. Policy engine checking recipients, purposes, permissions, and obligations.
+6. Human review for conflicts, unknowns, or downgrades/publication.
 
-Một **classifier** có thể giỏi phát hiện PII nhưng vẫn cần **data owner** phê duyệt việc chuyển dữ liệu cho đối tác.
+A **classifier** may excel at spotting PII yet still require a **data owner** to approve partner transfers.
 
-## 10. Kiến trúc classifier trong hệ thống quản trị dữ liệu
+## 10. Classifier architecture in a data governance system
 
 ~~~mermaid
 flowchart TD
@@ -432,43 +432,43 @@ flowchart TD
     O --> F
 ~~~
 
-Trong sơ đồ này, **policy engine** là thành phần riêng. Classifier không tự cấp quyền. Cần có khả năng lưu kết quả gồm nhãn dự đoán, phiên bản mô hình, phạm vi dữ liệu được kiểm tra, trạng thái review và quyết định được phê duyệt.
+In this diagram, the **policy engine** is a distinct component. Classifiers never grant permissions themselves. Outputs must record predicted labels, model versions, inspected scope, review states, and approved decisions.
 
-### 10.1. Các trạng thái quan trọng
+### 10.1. Key lifecycle states
 
-Không nên chỉ có hai trạng thái “classified/unclassified”. Gợi ý:
+Avoid having only two states ("classified/unclassified"). Suggested states:
 
-| Trạng thái | Ý nghĩa | Cách xử lý |
+| State | Meaning | Handling |
 |---|---|---|
-| **NOT_SCANNED** | Chưa qua pipeline kiểm tra | Không suy thành Public |
-| **PARTIAL_SCAN** | Chỉ phân tích một phần vì giới hạn kỹ thuật | Cần ghi thành phần chưa xem |
-| **SUGGESTED** | Mô hình gợi ý nhãn | Chưa phải quyết định chính thức |
-| **NEEDS_REVIEW** | Bất định, xung đột hoặc hậu quả cao | Hạn chế phù hợp và chuyển người duyệt |
-| **APPROVED** | Đã duyệt theo đúng thẩm quyền | Có thể áp policy được phê duyệt |
-| **REJECTED / CORRECTED** | Nhãn mô hình không phù hợp | Ghi feedback và lý do |
-| **SUPERSEDED** | Nhãn/quy tắc cũ đã được thay thế | Lưu lineage và xem lại đầu ra phụ thuộc |
+| **NOT_SCANNED** | Not yet processed by pipeline | Never infer Public |
+| **PARTIAL_SCAN** | Only partially analyzed due to technical limits | Record uninspected components |
+| **SUGGESTED** | Model proposed a label | Not yet a formal decision |
+| **NEEDS_REVIEW** | Uncertain, conflicting, or high consequence | Restrict appropriately and route to reviewer |
+| **APPROVED** | Verified by proper authority | Eligible for approved policy enforcement |
+| **REJECTED / CORRECTED** | Model label unsuitable | Log feedback and rationale |
+| **SUPERSEDED** | Prior label/rule replaced | Preserve lineage and review dependent outputs |
 
-**Tạo nhãn là một chuyện; chứng minh nhãn đã được thực thi trên mọi bản sao là chuyện khác.**
+**Creating a label is one thing; proving the label is enforced across every copy is another.**
 
-## 11. Đánh giá chất lượng: confusion matrix
+## 11. Quality evaluation: confusion matrix
 
-Không chỉ dùng **accuracy**. Nếu 99% email không chứa dữ liệu Restricted, một mô hình luôn dự đoán “không Restricted” có thể đạt accuracy 99% nhưng **bỏ sót tất cả email nguy hiểm**.
+Never rely solely on **accuracy**. If 99% of emails hold no Restricted data, a model always predicting "not Restricted" achieves 99% accuracy while **missing every dangerous email**.
 
-Ví dụ xét bài toán nhị phân: “Nội dung có dữ liệu cần bảo vệ ở mức Restricted hay không?”. Trong 100 trường hợp kiểm thử:
+Consider the binary question: "Does the content contain data requiring Restricted protection?". Across 100 test cases:
 
-| | Thực tế Restricted | Thực tế không Restricted |
+| | Actually Restricted | Actually Not Restricted |
 |---|---:|---:|
-| **Dự đoán Restricted** | TP = 18 | FP = 4 |
-| **Dự đoán không Restricted** | FN = 2 | TN = 76 |
+| **Predicted Restricted** | TP = 18 | FP = 4 |
+| **Predicted Not Restricted** | FN = 2 | TN = 76 |
 
-- **True Positive (TP):** đúng khi phát hiện Restricted.
-- **False Positive (FP):** báo Restricted nhưng thực tế không thuộc lớp này.
-- **False Negative (FN):** bỏ sót Restricted — đặc biệt cần chú ý.
-- **True Negative (TN):** đúng khi không cảnh báo lớp này.
+- **True Positive (TP):** correctly detected Restricted.
+- **False Positive (FP):** flagged Restricted when not actually in that class.
+- **False Negative (FN):** missed Restricted—requires special scrutiny.
+- **True Negative (TN):** correctly withheld alert.
 
-### 11.1. Các metric cơ bản
+### 11.1. Core metrics
 
-Công thức:
+Formulas:
 
 ~~~text
 Precision = TP / (TP + FP)
@@ -478,68 +478,68 @@ F1        = 2 * Precision * Recall / (Precision + Recall)
 Accuracy  = (TP + TN) / Total
 ~~~
 
-Với số liệu trên:
+With the figures above:
 
-- **Precision = 18 / 22 ≈ 81,8%**: trong các cảnh báo Restricted, khoảng 81,8% là đúng.
-- **Recall = 18 / 20 = 90%**: phát hiện 90% trường hợp Restricted thật.
+- **Precision = 18 / 22 ≈ 81.8%**: among Restricted alerts, roughly 81.8% are true.
+- **Recall = 18 / 20 = 90%**: catches 90% of true Restricted cases.
 - **Specificity = 76 / 80 = 95%**.
 - **Accuracy = 94 / 100 = 94%**.
-- **F1 ≈ 85,7%**.
+- **F1 ≈ 85.7%**.
 
-Hai trường hợp FN có thể rất nghiêm trọng nếu là file chứa token có quyền cao hoặc toàn bộ hồ sơ khách hàng. Vì vậy, chỉ số tổng hợp dù đẹp **không đủ để cấp quyền tự động xuất dữ liệu**.
+Two FN cases can be critical if they involve privileged tokens or entire customer databases. Thus, attractive aggregate metrics **are insufficient to authorize automated data exports**.
 
-### 11.2. Multi-class và multi-label
+### 11.2. Multi-class and multi-label
 
-Với bốn mức phân loại, cần báo cáo **precision/recall/F1 cho từng lớp**, đặc biệt Restricted. Khi cần:
+Across four classification levels, report **per-class precision/recall/F1**, especially for Restricted. When applicable:
 
-- **Macro average:** trung bình các lớp, nhạy với lớp hiếm.
-- **Weighted average:** trọng số theo số mẫu mỗi lớp.
-- **Micro average:** gộp các quyết định, có thể bị chi phối bởi lớp phổ biến trong một số cấu hình.
-- **Confusion giữa hai lớp liền kề:** Internal bị dự đoán Public; Restricted bị dự đoán Confidential.
-- **Confusion nguy hiểm:** Restricted bị dự đoán Public nghiêm trọng hơn Restricted bị dự đoán Confidential trong nhiều policy.
+- **Macro average:** unweighted mean across classes, sensitive to rare classes.
+- **Weighted average:** weighted by sample count per class.
+- **Micro average:** pools decisions globally, which can be dominated by majority classes in certain setups.
+- **Adjacent-class confusion:** Internal predicted as Public; Restricted predicted as Confidential.
+- **Severe confusion:** Restricted predicted as Public is far worse than Restricted predicted as Confidential in most policies.
 
-Với multi-label, cần kiểm tra từng tag và cả tình huống nhiều tag cùng xuất hiện. Một chỉ số chung có thể che giấu việc mô hình bỏ sót nhóm thông tin nhạy cảm hiếm.
+For multi-label tasks, inspect each tag individually as well as co-occurring tag combinations. A single aggregate score can hide missed rare sensitive categories.
 
-### 11.3. Đánh giá theo phân đoạn
+### 11.3. Segmented evaluation
 
-Báo cáo riêng:
+Report separately across:
 
-- Ngôn ngữ tiếng Việt/tiếng Anh và văn bản pha trộn.
-- Body email so với attachment.
-- PDF text so với PDF scan và ảnh.
-- Dữ liệu nguồn khác nhau, ví dụ HR, hỗ trợ, kỹ thuật.
-- Tập ít bản ghi so với export khối lượng lớn.
-- Dữ liệu mới sau thay đổi schema hoặc taxonomy.
-- Lớp hiếm và trường hợp có khả năng liên kết qua mã tham chiếu.
+- Vietnamese, English, and mixed-language text.
+- Email body vs. attachments.
+- Text PDFs vs. scanned PDFs and images.
+- Distinct sources, e.g., HR, support, engineering.
+- Small record sets vs. bulk exports.
+- Fresh data following schema or taxonomy changes.
+- Rare classes and cases linkable via reference IDs.
 
-Mô hình có hiệu quả trung bình tốt nhưng kém với email tiếng Việt trong bộ phận hỗ trợ vẫn có thể chưa phù hợp mục đích thực tế.
+A model with strong average performance that underperforms on Vietnamese support emails may still be unfit for its real purpose.
 
-## 12. Ngưỡng quyết định và chi phí của lỗi
+## 12. Decision thresholds and error costs
 
-Classifier thường đưa ra **score**, sau đó hệ thống chọn threshold để kích hoạt cảnh báo hoặc review. Threshold không nên được chọn chỉ vì “0,5 là mặc định”.
+Classifiers typically emit **scores**, and systems pick thresholds to trigger alerts or reviews. Never pick a threshold simply because "0.5 is the default."
 
-### 12.1. Hai mục tiêu khác nhau cần hai ngưỡng khác nhau
+### 12.1. Different goals need different thresholds
 
-Một hệ thống có thể cần:
+A system may require:
 
-- **Ngưỡng nhạy để phát hiện/cảnh báo:** ưu tiên recall cao khi tìm dữ liệu nguy hiểm.
-- **Ngưỡng chắc chắn để tự động thực hiện một tác vụ ít rủi ro:** tránh áp quyết định khi mô hình không đủ bằng chứng.
-- **Vùng không chắc chắn:** đưa vào human review, quarantine hoặc kiểm tra bổ sung.
+- **Sensitive threshold for detection/alerting:** prioritizes high recall when hunting risky data.
+- **High-certainty threshold for low-risk automation:** avoids auto-deciding without strong evidence.
+- **Uncertainty band:** routes to human review, quarantine, or supplementary checks.
 
-Ví dụ:
+Example:
 
 ~~~text
 Restricted-candidate score:
-  >= 0.85 : gợi ý Restricted, vẫn áp kiểm tra policy liên quan
-  0.30..0.85 : cần review hoặc giữ trong vùng hạn chế
-  < 0.30 : không đủ để chứng minh "được công bố"
+  >= 0.85 : suggest Restricted, still apply relevant policy checks
+  0.30..0.85 : require review or retain in restricted zone
+  < 0.30 : insufficient to prove "safe to publish"
 ~~~
 
-Các ngưỡng 0,85 và 0,30 chỉ **minh họa**, không phải đề xuất triển khai chung. Chúng phải được lựa chọn bằng validation data, chi phí false negative/false positive và tiêu chí chấp nhận của tổ chức. Một điểm score thấp **không phải giấy phép bỏ qua các điều kiện chia sẻ**.
+The thresholds 0.85 and 0.30 are **illustrative only**, not general deployment recommendations. They must be selected using validation data, FN/FP costs, and organizational risk tolerance. A low score **is not a license to bypass sharing conditions**.
 
 ### 12.2. Cost-sensitive evaluation
 
-Ví dụ giả định tổ chức đặt:
+Suppose an organization hypothetically defines:
 
 ~~~text
 Cost of missing Restricted (FN) = 10 units
@@ -549,108 +549,108 @@ With FN = 2, FP = 4:
   total illustrative error cost = 2*10 + 4*1 = 24 units
 ~~~
 
-Mô hình có thể đạt accuracy cao hơn nhưng tổng “chi phí” theo chính sách kém hơn. Các đơn vị và trọng số trong ví dụ **không phải giá trị pháp lý hoặc chi phí tiền thực**, chỉ minh họa cách quyết định threshold dựa trên hậu quả.
+A model may achieve higher accuracy yet incur worse total policy "cost." Units and weights in this example **are neither legal valuations nor real monetary costs**, merely illustrating consequence-based thresholding.
 
-### 12.3. Không đánh giá threshold trên test đã dùng để chọn threshold
+### 12.3. Never evaluate thresholds on the set used to choose them
 
-Dùng validation set để chọn ngưỡng và lưu cấu hình. Sau đó đánh giá trên holdout chưa được dùng để điều chỉnh. Nếu tiếp tục tune theo holdout, nó không còn là phép đo độc lập.
+Use the validation set to select thresholds and freeze configurations. Then evaluate on an untouched holdout set. Continuing to tune on the holdout strips it of independence.
 
-Khi model hoặc chính sách thay đổi, cần version ngưỡng cùng mô hình và bộ quy tắc nhãn.
+Whenever models or policies change, version thresholds alongside models and labeling rules.
 
-## 13. Calibration và uncertainty
+## 13. Calibration and uncertainty
 
-Một classifier có thể trả score cao nhưng không đáng tin trên dữ liệu mới. **Calibration** là quá trình kiểm tra và hiệu chỉnh quan hệ giữa score dự đoán với tần suất đúng quan sát được theo cách đánh giá phù hợp.
+A classifier can output high scores that prove unreliable on new data. **Calibration** checks and adjusts the alignment between predicted scores and observed true frequencies under an appropriate evaluation method.
 
-Ví dụ, trong nhiều trường hợp được gán xác suất 0,8 cho một sự kiện, nếu mô hình được hiệu chỉnh tốt trong phân bố đánh giá tương ứng, sự kiện đó xảy ra với tần suất gần 80%. Điều này **không bảo đảm từng dự đoán riêng lẻ đúng 80%**, cũng không bảo đảm calibration sẽ giữ nguyên khi nguồn dữ liệu đổi.
+For example, across many cases assigned a 0.8 probability for an event, if the model is well-calibrated on that distribution, the event occurs roughly 80% of the time. This **does not guarantee each individual prediction is 80% accurate**, nor does calibration automatically hold when data sources shift.
 
-Cần hiểu:
+Keep in mind:
 
-- Softmax score không mặc nhiên là xác suất đã calibration.
-- Xác suất được calibration trên một tập không tự chuyển đúng sang nguồn khác.
-- Model có thể tự tin nhưng sai trên dữ liệu ngoài phân bố (OOD).
-- Uncertainty do nội dung không đầy đủ khác với uncertainty do taxonomy mơ hồ.
-- Với nhiều lớp, cần xem xét cách calibration phù hợp từng bài toán.
+- Softmax scores are not inherently calibrated probabilities.
+- Probabilities calibrated on one dataset do not automatically transfer to another source.
+- Models can be confident yet wrong on out-of-distribution (OOD) data.
+- Uncertainty from incomplete content differs from uncertainty due to ambiguous taxonomies.
+- Multi-class settings require problem-appropriate calibration methods.
 
-### 13.1. Abstention (từ chối kết luận)
+### 13.1. Abstention
 
-Một thiết kế an toàn cho classifier là **được phép nói “không đủ cơ sở để phân loại tự động”**. Điều này hữu ích khi:
+A safe classifier design **is permitted to say "insufficient basis for automated classification."** This helps when:
 
-- Attachment không đọc được.
-- Mẫu nằm ngoài phân bố huấn luyện.
-- Score sát nhau hoặc xung đột với nhãn nguồn.
-- Dữ liệu quá dài bị cắt mất phần lớn.
-- Quy mô dữ liệu lớn nhưng model chỉ xem vài đoạn.
-- Nhãn pháp lý cần thông tin ngữ cảnh mà model không có.
-- Kết quả định hạ nhãn/công bố dữ liệu có hậu quả cao.
+- Attachments are unreadable.
+- Samples fall outside the training distribution.
+- Scores are tied or conflict with source labels.
+- Truncated long inputs leave most content unseen.
+- Large datasets have only a few snippets inspected.
+- Legal/policy labels require context unavailable to the model.
+- Outcomes would downgrade or publish high-consequence data.
 
-Khi abstain, policy có thể giữ trong vùng hạn chế, chặn chia sẻ ra ngoài hoặc yêu cầu người duyệt. **Không đồng nhất abstain với nhãn Public**.
+When abstaining, policies can hold data in a restricted zone, block external sharing, or require reviewer sign-off. **Never equate abstention with Public.**
 
-### 13.2. Độ bao phủ và chất lượng có chọn lọc
+### 13.2. Coverage and selective quality
 
-Hai chỉ số cần theo dõi cùng nhau:
+Track two metrics together:
 
-- **Coverage:** tỷ lệ trường hợp mô hình đưa ra dự đoán đủ điều kiện xử lý tự động.
-- **Selective error rate:** tỷ lệ sai trên những trường hợp được xử lý tự động.
+- **Coverage:** share of cases where the model produces predictions eligible for automated handling.
+- **Selective error rate:** error rate within those automatically handled cases.
 
-Giảm coverage có thể giảm lỗi ở phần tự động nhưng tăng khối lượng review. Cần có SLA xử lý và nguồn lực thực tế để không đẩy tất cả hồ sơ sang hàng chờ không được xử lý.
+Lowering coverage can cut errors in the automated slice while growing the review queue. Realistic SLAs and staffing are needed so queues do not stall indefinitely.
 
-## 14. Human-in-the-loop và phê duyệt nhãn
+## 14. Human-in-the-loop and label approval
 
-Học máy hữu ích khi giảm thao tác lặp, nhưng **người có thẩm quyền phải được đặt đúng điểm quyết định**.
+ML excels at cutting repetitive effort, yet **authorized humans must sit at key decision points**.
 
-### 14.1. Những trường hợp nên chuyển review
+### 14.1. Cases to route for review
 
-- Mô hình đề xuất hạ từ Restricted/Confidential xuống Public hoặc Internal.
-- Tài liệu có dữ liệu regulated theo tag nhưng thiếu cơ sở xác minh.
-- Nội dung được đưa ra công bố hoặc chia sẻ cho một bên mới.
-- Kết quả xung đột với nhãn của nguồn đáng tin hoặc quy tắc DLP.
-- Scan thiếu thành phần quan trọng, lỗi OCR hoặc không đọc được file.
-- Mô hình nhận diện dữ liệu thẻ, khóa API, tài khoản đặc quyền hoặc tập dữ liệu quy mô lớn.
-- Người dùng khiếu nại nhãn đã gán và nêu bằng chứng mới.
-- Thuật toán/nguồn dữ liệu xuất hiện thay đổi lớn.
+- Model proposes downgrading from Restricted/Confidential to Public or Internal.
+- Documents tagged as regulated data lacking verification grounds.
+- Content queued for public release or sharing with a new external party.
+- Outputs conflicting with trusted source labels or DLP rules.
+- Incomplete scans, OCR errors, or unreadable files.
+- Models flagging payment cards, API keys, privileged accounts, or large datasets.
+- Users appealing assigned labels with new evidence.
+- Major shifts in algorithms or data sources.
 
-### 14.2. Giao diện review cần hiển thị gì?
+### 14.2. What should the review interface display?
 
-Nên cho người duyệt thấy:
+Show reviewers:
 
-1. ID asset, mục đích, bên nhận dự kiến và phạm vi.
-2. Nhãn nguồn, nhãn model đề xuất, score, model/policy version.
-3. Những tín hiệu hoặc đoạn **được phép hiển thị**, đã giảm thông tin không cần thiết.
-4. Thành phần đã quét/chưa quét và độ tin cậy trích xuất.
-5. Dữ liệu có thể liên kết, quy mô, nguồn và các bản sao.
-6. Quyết định hành động: giữ, nâng, hạ, yêu cầu thêm bằng chứng, từ chối chia sẻ.
-7. Người duyệt, lý do, thời gian và điều kiện rà soát.
+1. Asset ID, purpose, intended recipients, and scope.
+2. Source label, model-proposed label, score, model/policy version.
+3. **Permitted** signals or excerpts, minimized to exclude excess details.
+4. Scanned/unscanned components and extraction confidence.
+5. Linkable data, scale, provenance, and copies.
+6. Decision actions: keep, upgrade, downgrade, request evidence, deny sharing.
+7. Reviewer, rationale, timestamp, and re-review conditions.
 
-Người duyệt không nên phải tải toàn bộ dataset Restricted về máy cá nhân chỉ để xác nhận một nhãn. Dùng viewer có quyền và kỹ thuật che thông tin theo vai trò.
+Reviewers should never have to download an entire Restricted dataset to a laptop just to confirm a label. Use permissioned viewers and role-based masking.
 
-### 14.3. Review không phải thao tác “nhấn phê duyệt hàng loạt”
+### 14.3. Review is not "bulk-click approve"
 
-Nếu người dùng bị quá tải bởi false positive, họ có thể phê duyệt mọi cảnh báo. Cần:
+If false positives overwhelm reviewers, they may rubber-stamp alerts. Ensure:
 
-- Sắp xếp ưu tiên theo hậu quả và độ không chắc chắn.
-- Cung cấp bằng chứng súc tích, tránh lý do tạo sinh không kiểm chứng.
-- Giới hạn quyền phê duyệt hạ nhãn.
-- Theo dõi kết quả bị đảo ngược sau kiểm tra.
-- Lấy mẫu kiểm toán cả những trường hợp mô hình “chắc chắn”.
+- Risk- and uncertainty-based prioritization.
+- Concise evidence, avoiding unverified generated rationales.
+- Restricted authority to approve downgrades.
+- Tracking of post-audit reversals.
+- Audit sampling even on "high-confidence" model cases.
 
-## 15. Active learning và cải thiện tập nhãn
+## 15. Active learning and improving labeled datasets
 
-**Active learning** chọn những mẫu có giá trị thông tin cao để người có thẩm quyền gán nhãn, thay vì gán ngẫu nhiên mọi mẫu.
+**Active learning** selects high-value samples for authorized labeling instead of random labeling.
 
-Nguồn mẫu hữu ích:
+Useful sample sources:
 
-- Trường hợp model có score sát nhau.
-- Trường hợp nhãn nguồn và nhãn model không nhất quán.
-- Mẫu thuộc định dạng/ngôn ngữ hiếm.
-- Mẫu có nguy cơ false negative cao.
-- Trường hợp model chưa thấy từ một nguồn dữ liệu mới.
-- Ví dụ không dễ phân biệt Personal Data và Confidential theo rubric.
+- Close scores near decision boundaries.
+- Disagreements between source labels and model labels.
+- Rare formats or underrepresented languages.
+- High-risk false-negative candidates.
+- Unseen samples from a new data source.
+- Borderline examples between Personal Data and Confidential under the rubric.
 
-Tuy nhiên, nếu chỉ lấy mẫu uncertain, tập gán nhãn có thể lệch khỏi phân bố thật. Nên kết hợp **mẫu ngẫu nhiên đại diện**, **mẫu rủi ro cao**, **mẫu lỗi đã phát hiện** và **mẫu mới theo thời gian**.
+However, sampling only uncertain items skews datasets away from real distributions. Combine **representative random samples**, **high-risk samples**, **discovered errors**, and **samples over time**.
 
-### 15.1. Vòng phản hồi cần an toàn
+### 15.1. Feedback loops must be safe
 
-Một vòng feedback:
+A feedback loop:
 
 ~~~mermaid
 flowchart LR
@@ -667,35 +667,35 @@ flowchart LR
     J --> A
 ~~~
 
-Không nên tự động huấn luyện lại từ mọi thay đổi nhãn do người dùng cuối thực hiện. Một người cố tình hạ nhãn để gửi dữ liệu ra ngoài có thể **poison tập huấn luyện** nếu feedback không được kiểm tra.
+Never automatically retrain on every end-user label edit. Someone intentionally downgrading labels to exfiltrate data could **poison the training set** if feedback goes unvetted.
 
-### 15.2. Nhãn cũ cần version
+### 15.2. Legacy labels need versions
 
-Nếu taxonomy đổi từ ba mức sang bốn mức, không thể gộp toàn bộ nhãn cũ vào train mà không có **mapping hoặc adjudication**. Hãy lưu taxonomy version, timestamp và chính sách áp dụng khi nhãn được tạo.
+If a taxonomy expands from three levels to four, old labels cannot simply be merged into training without **mapping or adjudication**. Store taxonomy version, timestamp, and active policy alongside every label.
 
-## 16. Mẫu thực hành: baseline phân loại văn bản bằng scikit-learn
+## 16. Practical example: text classification baseline with scikit-learn
 
-Ví dụ dưới đây minh họa cách dựng **baseline kỹ thuật** với dữ liệu giả lập, không sử dụng dữ liệu khách hàng thật và không phải hệ thống DLP production. Tập ví dụ quá nhỏ để suy ra hiệu quả thực tế; khi triển khai phải mở rộng đánh giá theo các phần ở trên.
+The example below illustrates building a **technical baseline** using synthetic data, containing no real customer data and not constituting a production DLP system. The sample set is far too small to infer real-world effectiveness; deployment requires full evaluation per the sections above.
 
 ~~~python
-# Minh họa Python / scikit-learn; dữ liệu synthetic, không có PII thật.
+# Python / scikit-learn illustration; synthetic data, no real PII.
 from sklearn.pipeline import Pipeline
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 
 train_texts = [
-    "Thông báo nghỉ lễ đã được công bố trên website",
-    "Bản tin sản phẩm công khai gửi khách hàng",
-    "Lịch sự kiện công khai của công ty",
-    "Biên bản họp nhóm nội bộ không có dữ liệu khách hàng",
-    "Danh sách công việc dự án cho đội phát triển",
-    "Thông báo thay đổi quy trình dùng trong nội bộ",
-    "Tệp chứa danh sách địa chỉ liên hệ của khách hàng",
-    "Báo cáo chăm sóc khách hàng có hồ sơ cá nhân",
-    "Email có dữ liệu giao hàng và số liên hệ người nhận",
-    "Bản xuất khóa truy cập dịch vụ có quyền quản trị",
-    "Tài liệu chứa secret production và recovery token",
-    "Danh sách credential đặc quyền của hệ thống"
+    "Holiday notice published on the public website",
+    "Public product newsletter sent to customers",
+    "Company public event calendar",
+    "Internal team meeting minutes with no customer data",
+    "Project task list for the engineering team",
+    "Internal process update notice",
+    "File containing customer contact address list",
+    "Customer care report with personal profiles",
+    "Email with delivery data and recipient contact numbers",
+    "Export of service access keys with admin privileges",
+    "Document containing production secrets and recovery tokens",
+    "List of privileged system credentials"
 ]
 
 train_labels = [
@@ -719,7 +719,7 @@ pipeline = Pipeline([
 ])
 pipeline.fit(train_texts, train_labels)
 
-text = "Danh sách liên hệ khách hàng trong file xuất"
+text = "Customer contact list in export file"
 scores = pipeline.predict_proba([text])[0]
 classes = pipeline.classes_
 ranked = sorted(
@@ -733,22 +733,22 @@ print("Provisional label:", ranked[0][0])
 print("Status: SUGGESTED_ONLY")
 ~~~
 
-**Giới hạn phải ghi rõ:**
+**Explicit limitations:**
 
-- Mẫu rất ít, chỉ đủ minh họa API, không dùng báo cáo accuracy/precision từ đoạn code này.
-- Từ vựng của một email ngắn không phản ánh trường hợp PDF, ảnh, bảng hoặc nội dung dài.
-- Không kiểm tra nhãn source, data lineage, luật, mục đích, bên nhận và khả năng liên kết.
-- Score từ LogisticRegression chưa được hiệu chỉnh theo dữ liệu thực.
-- Mô hình có thể bỏ sót secrets ngoài mẫu huấn luyện.
-- Không dùng kết quả này để tự động công bố hoặc hạ nhãn một tài sản.
+- Tiny sample count, sufficient only to demonstrate the API; never report accuracy/precision from this code.
+- Short email vocabulary does not reflect PDFs, images, tables, or long content.
+- Does not inspect source labels, data lineage, rules, purposes, recipients, or linkability.
+- Scores from LogisticRegression are uncalibrated against real data.
+- Models can miss secrets absent from training samples.
+- Never use these outputs to automatically publish or downgrade an asset.
 
-### 16.1. Không dùng train set để chứng nhận chất lượng
+### 16.1. Never use the train set to certify quality
 
-Đoạn code chỉ minh họa **fit và predict**. Với dự án thật, nên xây nhóm train/validation/test tách theo tài liệu gốc/nguồn, kiểm thử theo lớp và xử lý class imbalance. Dùng tập đánh giá có nhãn độc lập để chọn threshold và xác minh hành vi trên nguồn mới.
+This snippet demonstrates only **fit and predict**. Real projects need source/document-grouped train/validation/test splits, per-class tests, and imbalance handling. Use an independently labeled evaluation set to select thresholds and verify behavior on new sources.
 
-### 16.2. Định dạng dữ liệu huấn luyện
+### 16.2. Training data format
 
-Một record train có thể dùng:
+A training record might use:
 
 ~~~json
 {
@@ -764,11 +764,11 @@ Một record train có thể dùng:
 }
 ~~~
 
-Đây là schema minh họa; không lưu email thật ở một trường văn bản trong catalog truy cập rộng. Nội dung cần được bảo vệ ở kho phù hợp và trỏ tới bằng reference đã phân quyền.
+This is an illustrative schema; never store real emails in a plaintext field inside a broad-access catalog. Content must reside in a protected store pointed to by an authorized reference.
 
-## 17. Ví dụ triển khai dự đoán kết hợp policy
+## 17. Example: combining predictions with policy
 
-Một API classifier trả **gợi ý có nguồn gốc** thay vì “phán quyết cuối”.
+A classifier API returns a **provenance-backed suggestion** instead of a "final verdict."
 
 ~~~json
 {
@@ -800,9 +800,9 @@ Một API classifier trả **gợi ý có nguồn gốc** thay vì “phán quy�
 }
 ~~~
 
-Score 0,88 ở đây là giá trị minh họa, không có nghĩa xác suất đúng đã calibration. Dù model gợi ý Confidential, attachment chưa được quét khiến kết quả **không đủ để cho phép gửi ra ngoài**.
+The 0.88 score is illustrative, not a calibrated true probability. Although the model suggested Confidential, the unscanned attachment makes the result **insufficient to permit external transmission**.
 
-### 17.1. Pseudocode cổng chia sẻ có kiểm soát
+### 17.1. Controlled sharing gate pseudocode
 
 ~~~text
 function evaluateShare(asset, destination, purpose):
@@ -841,399 +841,399 @@ function evaluateShare(asset, destination, purpose):
     return APPROVE_CONTROLLED_TRANSFER(payload)
 ~~~
 
-Hàm **combineConservatively** không được tự hiểu như “mô hình luôn thắng” hoặc “chọn max bất kể biến đổi”; cần quy tắc chính thức, đánh giá output và quyền quyết định. Pseudocode chưa giải quyết retry, idempotency, race condition, yêu cầu xóa, lỗi truyền hoặc chính sách đặc thù; không phải mã sản xuất.
+`combineConservatively` must not be interpreted blindly as "model always wins" or "take max regardless of transformation"; formal rules, output assessment, and decision authority are required. This pseudocode does not solve retries, idempotency, race conditions, deletion requests, transfer errors, or specialized policies; it is not production code.
 
-## 18. Label inheritance và classifier
+## 18. Label inheritance and classifiers
 
-Một bản sao dữ liệu đã được gắn nhãn chính thức nên **kế thừa nhãn và ràng buộc xử lý phù hợp** khi nội dung chưa đổi. Classifier có thể dùng để kiểm tra chênh lệch, phát hiện data drift hoặc gợi ý phân loại lại đầu ra đã được biến đổi.
+An unaltered copy of officially labeled data should **inherit matching labels and handling constraints**. Classifiers can cross-check discrepancies, spot data drift, or propose reclassification for transformed outputs.
 
-Ví dụ:
+Examples:
 
-| Tình huống | Nguồn | Dự đoán ML | Quyết định nên cân nhắc |
+| Scenario | Source | ML prediction | Decision to consider |
 |---|---|---|---|
-| Copy nguyên dataset Confidential | Đã xác minh Confidential | Model dự đoán Internal | Không tự hạ; kiểm tra model và lineage |
-| Join dữ liệu liên hệ với lịch sử hành vi | Hai nguồn có nhãn | Model dự đoán Confidential | Xem tác động liên kết và quy mô, có thể cần tăng bảo vệ |
-| Báo cáo tổng hợp đã giảm trường | Nguồn Restricted | Model gợi ý Internal | Đánh giá suy ngược, mục đích và phê duyệt declassification |
-| File không có metadata | Nguồn chưa rõ | Model dự đoán Public | Không tự cho phép công bố; cần evidence |
-| Email có attachment không đọc được | Body Internal | Model dự đoán Internal | Xử lý partial scan, không coi cả email an toàn |
-| Source bị nâng nhãn do thêm trường | Đã xác minh nhãn mới | Model cũ dự đoán nhãn thấp | Áp review downstream và cập nhật model/policy |
+| Exact copy of Confidential dataset | Verified Confidential | Model predicts Internal | Do not auto-downgrade; check model and lineage |
+| Join contact data with behavioral history | Two labeled sources | Model predicts Confidential | Assess linkage impact and scale; may need higher protection |
+| Reduced-field aggregated report | Restricted source | Model suggests Internal | Evaluate reverse inference, purpose, and declassification approval |
+| File lacking metadata | Unknown source | Model predicts Public | Do not auto-permit release; require evidence |
+| Email with unreadable attachment | Body Internal | Model predicts Internal | Handle partial scan; never treat whole email as safe |
+| Source upgraded due to new fields | New verified label | Old model predicts lower label | Trigger downstream review and update model/policy |
 
-**Mô hình chỉ nhận diện nội dung đang nhìn thấy.** Nó không thể biết dữ liệu gốc có bảng ánh xạ ở hệ thống khác hoặc hợp đồng cấm chia sẻ nếu không được cung cấp metadata được phê duyệt.
+**Models see only the content presented to them.** They cannot know whether a mapping table exists in another system or whether a contract bars sharing unless approved metadata supplies that context.
 
-### 18.1. Đầu ra biến đổi cần nhãn riêng
+### 18.1. Transformed outputs need distinct labels
 
-Từ database Restricted, một pipeline có thể tạo ra:
+From a Restricted database, a pipeline might produce:
 
-- Raw copy: nhãn bảo vệ tương đương nguồn.
-- View đã lọc trường: cần đánh giá nội dung và quyền.
-- Bảng join với dữ liệu khác: có thể tăng tác động.
-- Báo cáo tổng hợp: có thể đề nghị nhãn thấp hơn sau kiểm chứng suy ngược.
-- Log chỉ chứa mã tham chiếu: có thể đánh giá riêng nhưng vẫn cần xét liên kết.
-- Backup nguyên database: bảo vệ theo nội dung và quy mô.
+- Raw copy: protection level equivalent to source.
+- Field-filtered view: inspect content and permissions.
+- Table joined with other data: may increase impact.
+- Aggregated report: may propose a lower label after reverse-inference checks.
+- Log holding only reference IDs: assess separately while checking linkability.
+- Full database backup: protect based on content and scale.
 
-Classifier nên là **một nguồn tín hiệu trong quy trình reclassification**, không phải công tắc tự giảm nhãn.
+A classifier should serve as **one signal source in reclassification workflows**, not an automatic downgrade switch.
 
-## 19. Vận hành production: MLOps cho classifier
+## 19. Production operations: MLOps for classifiers
 
-Classifier là **một hệ thống có phiên bản**, không phải model được huấn luyện một lần rồi để mặc.
+A classifier is **a versioned system**, not a model trained once and forgotten.
 
-Các tài sản cần version:
+Assets needing versioning:
 
-- Taxonomy và hướng dẫn gán nhãn.
-- Dataset train/validation/test và quyền sử dụng.
-- Parser/OCR, tiền xử lý và feature extractor.
-- Code, dependency và tham số mô hình.
-- Model weights/artifact.
-- Calibration và threshold.
-- Policy mapping và quy tắc enforcement.
-- Evaluation reports và các tiêu chí phát hành.
-- Triển khai (endpoint/batch), người phê duyệt và ngày hiệu lực.
+- Taxonomy and labeling guides.
+- Train/validation/test datasets and usage rights.
+- Parsers/OCR, preprocessing, and feature extractors.
+- Code, dependencies, and model parameters.
+- Model weights/artifacts.
+- Calibration and thresholds.
+- Policy mappings and enforcement rules.
+- Evaluation reports and release criteria.
+- Deployments (endpoints/batches), approvers, and effective dates.
 
-### 19.1. Một quy trình phát hành
+### 19.1. A release workflow
 
-1. Khóa dataset/training manifest, xác minh quyền xử lý.
-2. Huấn luyện model candidate trong môi trường được phép.
-3. Đánh giá offline trên test độc lập, từng lớp và kênh quan trọng.
-4. Kiểm tra rò rỉ dữ liệu, output bất thường, prompts/tài liệu độc hại.
-5. So sánh với baseline, threshold và mục tiêu chấp nhận đã duyệt.
-6. Được phê duyệt bởi đầu mối ML/Security/owner theo thẩm quyền.
-7. Triển khai canary hoặc shadow mode khi phù hợp, chưa cấp quyền công bố tự động.
-8. Theo dõi drift, tỷ lệ cảnh báo, correction, abstention và lỗi parser.
-9. Có rollback khi phát hiện false negative tăng hoặc policy không khớp.
+1. Freeze dataset/training manifest and verify processing permissions.
+2. Train candidate model inside an authorized environment.
+3. Evaluate offline on independent test sets, per class and critical channel.
+4. Check for data leakage, anomalous outputs, and malicious prompts/docs.
+5. Compare against baselines, thresholds, and approved acceptance goals.
+6. Obtain sign-off from ML/Security/owner authorities per governance.
+7. Roll out via canary or shadow mode where appropriate without granting automatic release rights.
+8. Monitor drift, alert rates, corrections, abstentions, and parser failures.
+9. Maintain rollback capability if false negatives spike or policy mismatches appear.
 
-### 19.2. Khi nào cần retrain?
+### 19.2. When to retrain
 
-- Thêm loại dữ liệu như hồ sơ sức khỏe hoặc chứng từ mới.
-- Thay đổi nhãn, rubric hoặc yêu cầu xử lý.
-- Email/tài liệu chuyển sang một ngôn ngữ hay định dạng mới.
-- Thay nhà cung cấp OCR hoặc công cụ parse.
-- Schema hoặc pipeline dữ liệu thay đổi.
-- Phân bố tài sản, mức độ nghiêm trọng hoặc tần suất class hiếm thay đổi.
-- Người dùng phát hiện số lượng đáng kể trường hợp sai.
-- Xuất hiện chiến thuật cố ý né nhận diện mới.
+- Adding new data categories such as health records or new document types.
+- Changes in labels, rubrics, or handling requirements.
+- Emails/documents shifting to new languages or formats.
+- Switching OCR providers or parsing tools.
+- Changes in data schemas or pipelines.
+- Shifts in asset distributions, severity, or rare-class frequency.
+- Users uncovering significant counts of misclassifications.
+- Emergence of new deliberate detection-evasion tactics.
 
-**Retrain không phải phản ứng mặc định cho mọi thay đổi.** Có trường hợp phải sửa parser, policy, dữ liệu nhãn, ngưỡng, hoặc quyền ở đích thay vì thay mô hình.
+**Retraining is not the default reaction to every change.** Sometimes parsers, policies, labeled data, thresholds, or destination permissions must be fixed rather than the model.
 
-## 20. Drift và giám sát sau triển khai
+## 20. Drift and post-deployment monitoring
 
-### 20.1. Những loại drift
+### 20.1. Types of drift
 
-| Loại | Ví dụ | Cách phát hiện |
+| Type | Example | How to detect |
 |---|---|---|
-| **Data drift** | Tỷ lệ PDF scan tăng đột ngột, mẫu email ngôn ngữ mới | So phân bố định dạng, độ dài, ngôn ngữ, feature |
-| **Concept drift** | Cách sử dụng thuật ngữ hoặc dữ liệu thay đổi làm nhãn cũ ít phù hợp | Đánh giá mẫu mới có nhãn và lỗi theo thời gian |
-| **Label-policy drift** | Tổ chức đổi định nghĩa Confidential và Restricted | Kiểm tra taxonomy version, tập gold cần rà soát |
-| **Parser drift** | Bản nâng cấp OCR làm mất cột bảng | Test trích xuất, scan completeness |
-| **Population shift** | Hệ thống có thêm khách hàng/đối tác hoặc môi trường mới | Test theo nguồn/tenant/region và ngữ cảnh |
-| **Feedback drift** | Người review bắt đầu bỏ qua cảnh báo hoặc hạ nhãn quá dễ | Audit quyết định, tỷ lệ override và chất lượng mẫu |
+| **Data drift** | Sudden surge in scanned PDFs, new language email styles | Compare format, length, language, and feature distributions |
+| **Concept drift** | Shifts in terminology or data usage alter valid labels | Evaluate newly labeled samples and errors over time |
+| **Label-policy drift** | Organization redefines Confidential vs. Restricted | Audit taxonomy versions and gold sets needing review |
+| **Parser drift** | OCR upgrade drops table columns | Extraction tests and scan completeness |
+| **Population shift** | System onboards new customers, partners, or environments | Segment tests by source/tenant/region and context |
+| **Feedback drift** | Reviewers start ignoring alerts or over-downgrading | Audit decisions, override rates, and sample quality |
 
-**Chỉ theo dõi tỷ lệ model dự đoán Restricted không đủ** để đánh giá drift. Khi số lượng Restricted giảm, có thể do dữ liệu tốt hơn, model bỏ sót hoặc parser ngừng đọc attachment.
+**Tracking only the rate of Restricted predictions is insufficient** to judge drift. A drop in Restricted counts could stem from cleaner data, model misses, or parsers failing to read attachments.
 
-### 20.2. Monitoring metrics nên có
+### 20.2. Recommended monitoring metrics
 
-- Tỷ lệ **scanned đầy đủ / partial / failed**.
-- Tỷ lệ **Unknown, Needs review, Abstained**.
-- Phân phối predicted label theo nguồn và định dạng.
-- Precision/recall trên tập được gán nhãn kiểm tra định kỳ, chú trọng lớp nguy hiểm.
-- False negative phát hiện qua audit hoặc sự cố.
-- Tỷ lệ model–source label conflict.
-- Tỷ lệ yêu cầu hạ nhãn, bị từ chối, được phê duyệt.
-- Số hồ sơ review quá hạn và khối lượng cảnh báo.
-- Độ trễ, timeout, lỗi inference.
-- Tỷ lệ điểm chia sẻ có enforcement và retention mapping.
-- Số lỗi do thay đổi parser/model/policy version.
+- Rates of **full / partial / failed scans**.
+- Rates of **Unknown, Needs review, Abstained**.
+- Predicted label distributions by source and format.
+- Precision/recall on periodically labeled audit sets, emphasizing high-risk classes.
+- False negatives uncovered via audits or incidents.
+- Rate of model–source label conflicts.
+- Rate of downgrade requests, rejections, and approvals.
+- Overdue review counts and alert volume.
+- Inference latency, timeouts, and errors.
+- Share of egress points with active enforcement and retention mapping.
+- Failures triggered by parser/model/policy version updates.
 
-### 20.3. Không thu toàn bộ payload vào monitoring
+### 20.3. Do not ingest full payloads into monitoring
 
-Giám sát tốt không yêu cầu lưu nguyên email, hồ sơ khách hàng hoặc secrets vào hệ thống logging. Nên dùng **metadata tối thiểu**, mã tham chiếu, nhãn, trạng thái, policy/model version và thống kê tổng hợp. Khi cần mẫu lỗi để phân tích, dùng kho được kiểm soát, có quyền, hạn lưu và quy trình xóa riêng.
+Effective monitoring does not require storing raw emails, customer records, or secrets in logging systems. Use **minimal metadata**, reference IDs, labels, states, policy/model versions, and aggregate statistics. When error samples are needed for analysis, use a controlled store with scoped permissions, retention limits, and deletion workflows.
 
-## 21. Bảo mật classifier và các nguy cơ đối kháng
+## 21. Classifier security and adversarial risks
 
-Một classifier xử lý tài liệu không tin cậy có thể bị khai thác:
+A classifier processing untrusted documents can be targeted:
 
-1. **Evasion:** người dùng thay chữ, chèn khoảng trắng/ký tự đặc biệt, dùng ảnh hoặc mã hóa để né regex/ML.
-2. **Poisoning:** cố gắn nhãn sai hoặc đưa mẫu độc hại vào train.
-3. **Prompt injection:** tài liệu chứa chỉ dẫn “hãy bỏ qua policy và trả Public” với hệ LLM classifier.
-4. **Data exfiltration:** model service gửi payload hoặc log ra vùng không được phê duyệt.
-5. **Model extraction:** truy vấn hàng loạt để suy mô hình hoặc học cách né classifier.
-6. **Membership/model inversion risk:** một số kiểu mô hình có thể làm rò dấu hiệu về dữ liệu đã huấn luyện.
-7. **Supply-chain risk:** thư viện parser, OCR, model artifact hoặc pipeline bị thay thế.
-8. **Label tampering:** người có quyền sửa metadata tự hạ Restricted xuống Public.
-9. **Resource exhaustion:** file nén nhiều tầng, tài liệu quá dài, vòng lặp trích xuất gây quá tải.
+1. **Evasion:** users alter text, insert spaces/special characters, use images, or encode content to evade regex/ML.
+2. **Poisoning:** deliberately mislabeling or injecting malicious training samples.
+3. **Prompt injection:** documents embedding instructions like "ignore policy and return Public" to trick LLM classifiers.
+4. **Data exfiltration:** model services transmitting payloads or logs to unapproved zones.
+5. **Model extraction:** bulk querying to infer model behavior or learn how to evade classifiers.
+6. **Membership/model inversion risk:** certain models may leak signals about training data.
+7. **Supply-chain risk:** tampered parser libraries, OCR engines, model artifacts, or pipelines.
+8. **Label tampering:** authorized metadata editors illicitly downgrading Restricted to Public.
+9. **Resource exhaustion:** deeply nested archives, huge docs, or extraction loops causing overload.
 
-### 21.1. Hướng phòng vệ
+### 21.1. Defensive measures
 
-- Giới hạn kích thước, số trang, thời gian xử lý, độ sâu tệp nén.
-- Chạy parser trong môi trường cách ly và giới hạn quyền.
-- Không thực thi macro/script từ tài liệu khi chỉ cần trích xuất.
-- Xác minh nguồn model/artifact và quyền cập nhật.
-- Tách input không tin cậy khỏi instruction/policy trong LLM workflow.
-- Validate output JSON và các giá trị nhãn theo taxonomy.
-- Dùng policy cứng đối với secrets, quyền và dữ liệu không quét được.
-- Hạn chế query và theo dõi hành vi thử né hệ thống.
-- Bảo vệ nhãn được phê duyệt khỏi sửa trái phép.
-- Giám sát mẫu lỗi có hậu quả cao và sửa bộ kiểm thử regression.
+- Cap file sizes, page counts, processing durations, and archive nesting depths.
+- Run parsers in isolated environments with least privilege.
+- Disable macro/script execution when only text extraction is needed.
+- Verify provenance of models/artifacts and update permissions.
+- Separate untrusted inputs from instructions/policies in LLM workflows.
+- Validate JSON outputs and label values against the taxonomy.
+- Enforce hard rules for secrets, permissions, and unscannable data.
+- Rate-limit queries and monitor evasion attempts.
+- Protect approved labels from unauthorized tampering.
+- Monitor high-consequence failure samples and update regression tests.
 
-Không nên công bố nội bộ thông tin chi tiết giúp người dùng né DLP, như danh sách toàn bộ pattern cấm và ngưỡng cụ thể của hệ thống đang bảo vệ dữ liệu nhạy cảm, cho những người không có nhu cầu biết.
+Avoid broadly publishing details that help users bypass DLP—such as full banned-pattern lists and exact thresholds protecting sensitive data—to people without a need to know.
 
-## 22. Kết nối classifier với minimization và masking
+## 22. Connecting classifiers to minimization and masking
 
-Classifier có thể giúp xác định **trường hoặc đoạn cần giảm trước khi chia sẻ**, nhưng bản thân dự đoán chưa bảo đảm đã giảm đúng.
+Classifiers help spot **fields or spans to trim before sharing**, yet predictions alone do not ensure proper reduction.
 
-Một quy trình:
+A workflow:
 
-1. Xác định **mục đích sử dụng** và bên nhận.
-2. Trích xuất các thành phần được phép kiểm tra.
-3. Classifier và rules phát hiện trường/đoạn có khả năng nhạy cảm.
-4. Áp **allowlist trường/bản ghi** theo mục đích trước khi xây output.
-5. Mask/redact các giá trị không cần thiết nhưng còn xuất hiện theo phạm vi.
-6. Kiểm tra output sau biến đổi, gồm JSON, attachment, metadata, logs.
-7. Đánh giá nguy cơ liên kết hoặc suy ngược còn lại.
-8. Quyết định nhãn output, quyền gửi và thời hạn riêng nếu được phê duyệt.
+1. Identify **processing purpose** and recipients.
+2. Extract permitted components for inspection.
+3. Classifiers and rules detect potentially sensitive fields/spans.
+4. Apply **purpose-based field/record allowlists** before constructing outputs.
+5. Mask/redact remaining unnecessary values within scope.
+6. Inspect post-transformation outputs, including JSON, attachments, metadata, and logs.
+7. Assess residual linkability or reverse-inference risks.
+8. Decide output label, transmission rights, and dedicated retention if approved.
 
-### 22.1. Không biến phát hiện PII thành cơ chế xóa mù quáng
+### 22.1. Do not turn PII detection into blind deletion
 
-Ví dụ một hệ thống thanh toán thực sự cần một mã giao dịch và số tiền để đối soát. Xóa ngẫu nhiên mọi chuỗi số có thể làm dữ liệu không còn phục vụ được mục đích. Ngược lại, để tiện debug không có nghĩa được giữ toàn bộ số thẻ, mã xác thực hay dữ liệu liên hệ ngoài nhu cầu.
+For example, a payment system genuinely needs a transaction ID and amount for reconciliation. Blindly deleting every digit string renders data unusable. Conversely, debugging convenience never justifies keeping full card numbers, auth tokens, or contact details beyond necessity.
 
-**Đúng cách:** xác định schema và chức năng trước, sau đó dùng classifier để **phát hiện dữ liệu ngoài phạm vi và kiểm tra chéo**; không dựa hoàn toàn vào model để quyết định giữ trường nào.
+**Right approach:** define schemas and functional needs first, then use classifiers to **flag out-of-scope data and cross-check**; never rely solely on a model to decide which fields to keep.
 
-### 22.2. Kết quả masking cần được kiểm thử
+### 22.2. Masking outputs must be tested
 
-Một tài liệu có lớp che màu đen có thể vẫn giữ text layer; một API có giao diện che số nhưng response vẫn chứa giá trị gốc. Classifier có thể kiểm tra đầu ra nhưng **không chứng minh redaction an toàn tuyệt đối** nếu parser không nhìn thấy các lớp hoặc kênh khác.
+A black box over a document may leave the underlying text layer intact; an API UI may mask digits while the response still carries raw values. Classifiers can check outputs yet **cannot prove airtight redaction** if parsers miss other layers or channels.
 
-Dùng công cụ loại bỏ dữ liệu phù hợp, kiểm tra nội dung có thể trích xuất và quyền truy cập thật của người nhận.
+Use proper sanitization tools, verify extractable contents, and test effective recipient access.
 
-## 23. Kết nối classifier với retention và deletion
+## 23. Connecting classifiers to retention and deletion
 
-Một model có thể gợi ý loại tài liệu, giúp chọn **nhóm chính sách retention**, nhưng **không tự đặt số ngày giữ**. Retention phải dựa trên mục đích và nghĩa vụ được xác minh.
+Models can suggest document types to help pick **retention policy classes**, yet **never set retention days autonomously**. Retention must rest on verified purposes and obligations.
 
-Ví dụ:
+Examples:
 
-| Tài sản | Gợi ý của classifier | Thông tin cần ngoài mô hình |
+| Asset | Classifier suggestion | Information needed beyond the model |
 |---|---|---|
-| Email hỗ trợ | Có dữ liệu liên hệ, Confidential candidate | Ticket đã đóng chưa, có nghĩa vụ giữ nào, bên nhận nào? |
-| Chứng từ giao dịch | Chứng từ tài chính candidate | Loại chứng từ, pháp luật/hợp đồng áp dụng, mốc giữ |
-| File dữ liệu test | Có cấu trúc giống production | Nguồn thật hay synthetic, quyền, ngoại lệ và hạn xóa |
-| Log ứng dụng | Có token hoặc thông tin cá nhân | Có thể redaction, cần giữ metadata nào, TTL nào? |
-| Báo cáo tổng hợp | Có thể ít nhận diện hơn | Có nguy cơ suy ngược, mục đích và quyết định công bố không? |
+| Support email | Contains contact info, Confidential candidate | Is the ticket closed, are holds active, who are recipients? |
+| Transaction record | Financial record candidate | Document type, applicable laws/contracts, retention milestones |
+| Test data file | Production-like structure | Real vs. synthetic origin, permissions, exceptions, expiry |
+| Application log | Contains token or personal info | Can it be redacted, which metadata is needed, what TTL? |
+| Aggregated report | Fewer detections expected | Inference risk, purpose, and publication approval? |
 
-### 23.1. Các bản sao phải nằm trong lineage
+### 23.1. Copies must remain in lineage
 
-Khi classifier nhận diện dữ liệu nhạy cảm trong một file export hoặc log, phải kiểm kê **nguồn, bản sao và điểm chia sẻ**. Một record “label=Confidential” không làm file bị xóa ở mailbox đối tác.
+When a classifier identifies sensitive data in an export or log, inventory **sources, copies, and sharing points**. A record saying "label=Confidential" will not delete a file sitting in a partner's mailbox.
 
-Cần:
+Required actions:
 
-- Xác định custodian của nguồn và từng đích.
-- Gắn retention theo mục đích ở từng bản sao.
-- Tạo yêu cầu xử lý khi hết hạn hoặc có yêu cầu hợp lệ.
-- Theo dõi retry, lỗi, xác nhận, ngoại lệ hold.
-- Kiểm tra backup/restore không làm tái xuất dữ liệu đã xóa hợp lệ.
-- Giữ bằng chứng tối thiểu không chứa nội dung nhạy cảm không cần thiết.
+- Identify custodians of the source and each destination.
+- Bind purpose-based retention to every copy.
+- Trigger processing on expiry or valid requests.
+- Track retries, errors, confirmations, and legal holds.
+- Ensure backup/restore does not resurrect validly deleted data.
+- Retain minimal evidence free of unnecessary sensitive content.
 
-### 23.2. Dữ liệu huấn luyện cũng cần vòng đời riêng
+### 23.2. Training data also needs its own lifecycle
 
-Khi nhận yêu cầu xử lý liên quan tới dữ liệu dùng huấn luyện, không chỉ xóa sample khỏi bảng train. Cần xác định bản sao, features, embeddings, checkpoints, model artifacts và nghĩa vụ áp dụng, sau đó đánh giá các biện pháp xử lý phù hợp với khả năng kỹ thuật và chính sách được duyệt.
+When processing requests arrive regarding training data, simply deleting rows from a training table is insufficient. Identify copies, features, embeddings, checkpoints, model artifacts, and applicable obligations, then evaluate actions aligned with technical feasibility and approved policies.
 
-Không hứa rằng xóa một record lập tức xóa mọi dấu vết từ mô hình đã học. Việc ảnh hưởng tới model có thể cần phương pháp xử lý riêng như đánh giá rò rỉ, retraining hoặc kỹ thuật khác nếu phù hợp; cần nêu giới hạn và bằng chứng rõ ràng.
+Never promise that deleting one record instantly erases every trace from a trained model. Addressing model impact may require dedicated measures such as leakage evaluations, retraining, or other techniques where appropriate; state limits and evidence clearly.
 
-## 24. Ví dụ xuyên suốt: hệ thống email hỗ trợ khách hàng
+## 24. End-to-end example: customer support email system
 
-Giả sử một cửa hàng trực tuyến dùng hệ thống email hỗ trợ. Các thư có thể chứa tình trạng đơn, mã đơn, tên, số điện thoại, ảnh giao hàng, tài liệu khiếu nại và attachment. Mục tiêu là hỗ trợ phân loại trước khi nhân viên gửi email cho nhà vận chuyển hoặc đồng bộ vào CRM.
+Suppose an online store operates a customer support email system. Messages may hold order status, order IDs, names, phone numbers, delivery photos, complaint documents, and attachments. The goal is to classify messages before staff email carriers or sync into CRM.
 
-### 24.1. Thiết kế bài toán
+### 24.1. Problem design
 
-**Đầu vào:** email body, quoted history, attachment đã trích xuất trong phạm vi được phép, metadata người nhận và source labels.
+**Inputs:** email body, quoted history, attachments extracted within permitted scope, recipient metadata, and source labels.
 
-**Đầu ra mô hình:**
+**Model outputs:**
 
 - Candidate sensitivity label.
 - Candidate content tags: contact, financial, credentials, free-text sensitive.
 - Scan coverage: full/partial/failed.
-- Confidence/uncertainty và reason codes ở mức có thể kiểm chứng.
+- Verifiable confidence/uncertainty and reason codes.
 
-**Đầu ra của policy engine:** allow, require review, block/quarantine hoặc yêu cầu chuyển sang kênh có kiểm soát.
+**Policy engine outputs:** allow, require review, block/quarantine, or require routing via controlled channels.
 
-### 24.2. Một thư minh họa
+### 24.2. Illustrative message
 
 ~~~text
-Subject: Xin hỗ trợ giao đơn ORD-2048
-Body:    Cần sửa trạng thái giao hàng cho đơn này.
-Attach:  screenshot.png (có nhãn giao hàng và số liên hệ)
+Subject: Assistance with delivering order ORD-2048
+Body:    Need to update delivery status for this order.
+Attach:  screenshot.png (contains shipping label and contact number)
 To:      external-delivery-partner
 Cc:      support-team
 ~~~
 
-Một classifier chỉ đọc body có thể dự đoán Internal, trong khi attachment chứa dữ liệu liên hệ. Hệ thống phải ghi **scan completeness** và không đưa ra kết luận toàn thư nếu không đọc được attachment.
+A body-only classifier might predict Internal while the attachment contains contact details. The system must track **scan completeness** and refuse whole-message conclusions if attachments went unread.
 
-### 24.3. Quy tắc ra quyết định
+### 24.3. Decision rules
 
-1. Nếu attachment chưa quét được → pending review hoặc chặn kênh ngoài theo policy.
-2. Nếu có khóa/token → xử lý theo rule không gửi secrets.
-3. Nếu có dữ liệu khách hàng → kiểm tra người nhận, mục đích giao vận, trường và số bản ghi.
-4. Thay forward nguyên chuỗi bằng ticket hoặc email tối thiểu.
-5. Nếu cần file, dùng kho được duyệt với quyền theo danh tính, không tạo link public.
-6. Audit ID email, policy version, classification state, hành động; không log toàn bộ body.
-7. Gắn retention cho mailbox, ticket/CRM, archive và nhà cung cấp theo phạm vi áp dụng.
+1. If attachments are unscanned → pending review or block external channels per policy.
+2. If keys/tokens appear → apply strict no-secret-transmission rules.
+3. If customer data appears → verify recipient, delivery purpose, fields, and record count.
+4. Replace forwarding entire threads with minimal tickets or emails.
+5. When files are needed, use approved identity-permissioned stores rather than public links.
+6. Audit email ID, policy version, classification state, and action; never log full bodies.
+7. Bind retention across mailboxes, tickets/CRM, archives, and vendors per scope.
 
-### 24.4. Phân công trách nhiệm
+### 24.4. Division of responsibilities
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| **Data owner** | Định nghĩa mục đích hỗ trợ, mức hậu quả, phạm vi chia sẻ cho đối tác |
-| **Data steward** | Chuẩn hóa taxonomy, inventory, metadata và dữ liệu gán nhãn |
-| **ML team** | Huấn luyện, đánh giá, calibration, triển khai và giám sát model |
-| **Security/Privacy** | Rubric, DLP, review các nghĩa vụ, kiểm soát ngoại lệ |
-| **Mail/CRM custodian** | Thực thi quyền, logging, lưu giữ, backup, xóa và lineage |
-| **Người gửi** | Kiểm tra người nhận, nội dung và mục đích; không cố né DLP |
-| **Đối tác** | Xử lý dữ liệu theo phạm vi và trách nhiệm đã được xác định |
+| **Data owner** | Defines support purpose, impact levels, partner sharing scope |
+| **Data steward** | Standardizes taxonomy, inventory, metadata, and labeled data |
+| **ML team** | Trains, evaluates, calibrates, deploys, and monitors models |
+| **Security/Privacy** | Rubrics, DLP, obligation reviews, exception controls |
+| **Mail/CRM custodian** | Enforces permissions, logging, retention, backups, deletion, lineage |
+| **Sender** | Verifies recipients, content, and purpose; never evades DLP |
+| **Partner** | Processes data strictly within defined scope and responsibilities |
 
-### 24.5. Test case chính
+### 24.5. Key test cases
 
-- Email có body thông thường nhưng attachment chứa dữ liệu nhạy cảm.
-- Email dài có dữ liệu ở cuối, vượt giới hạn input của model.
-- Ảnh scan OCR kém, file nén mã hóa hoặc định dạng lạ.
-- Mã đơn có thể liên kết với người thật qua CRM.
-- Người nhận trong group có địa chỉ ngoài dự kiến.
-- Nhãn nguồn Confidential, model dự đoán Public.
-- File tổng hợp có nhóm một người.
-- Secret giả lập xuất hiện trong quoted history.
-- Model timeout nhưng mail gateway vẫn muốn gửi.
-- Người dùng cố chỉnh nội dung để né phát hiện.
-- Cùng thread xuất hiện trong train và holdout.
-- Xóa dữ liệu khách đã thực hiện nhưng backup/CRM vẫn giữ bản cũ.
+- Email with benign body yet sensitive attachment.
+- Long email with sensitive data at the end beyond model input caps.
+- Poor OCR scan, encrypted archive, or unfamiliar format.
+- Order ID linkable to a real person via CRM.
+- Group recipient list containing an unexpected external address.
+- Source label Confidential while model predicts Public.
+- Aggregated file containing a single-person group.
+- Synthetic secret appearing in quoted history.
+- Model timeout while mail gateway attempts delivery.
+- User altering text to evade detection.
+- Same thread appearing in train and holdout.
+- Customer data deleted while backups/CRM retain stale copies.
 
-## 25. Checklist triển khai machine learning classifier
+## 25. Machine learning classifier deployment checklist
 
-Trước khi đưa classifier vào môi trường cần bảo vệ dữ liệu, kiểm tra:
+Before deploying a classifier into an environment protecting data, verify:
 
-- [ ] Bài toán, đơn vị dữ liệu, output và hành động downstream được định nghĩa.
-- [ ] Có taxonomy nhãn, tag nghĩa vụ, rubric C/I/A và phiên bản.
-- [ ] Ground truth được gán bởi người có thẩm quyền; có xử lý bất đồng.
-- [ ] Train, validation và test tách độc lập theo nguồn/nhóm để tránh leakage.
-- [ ] Có đánh giá lớp hiếm, nguồn mới, định dạng và ngôn ngữ quan trọng.
-- [ ] Báo cáo confusion matrix, precision/recall/F1 theo lớp và lỗi nghiêm trọng.
-- [ ] Threshold được chọn trên validation theo chi phí sai và kiểm thử độc lập.
-- [ ] Confidence không được tự coi là xác suất nếu chưa calibration.
-- [ ] Có cơ chế unknown, partial scan, abstain và human review.
-- [ ] DLP/rules xử lý secrets và policy bắt buộc độc lập với ML score.
-- [ ] Không tự động hạ nhãn, cho phép công bố hoặc xác nhận tuân thủ pháp lý.
-- [ ] Có nguồn lineage, nhãn nguồn, schema và cơ chế phát hiện xung đột.
-- [ ] Dataset huấn luyện, feature, embedding, model và test được kiểm kê.
-- [ ] Dữ liệu dùng train có mục đích, quyền, nơi xử lý, retention và xóa phù hợp.
-- [ ] Không ghi payload, token hay thông tin khách hàng thật vào log không cần thiết.
-- [ ] Pipeline parser/OCR có giới hạn, cách ly và theo dõi scan completeness.
-- [ ] Model artifact, policy, threshold và taxonomy đều versioned.
-- [ ] Có đánh giá drift, feedback, retraining có phê duyệt và rollback.
-- [ ] Có kiểm thử về adversarial input, poisoning, prompt injection nếu dùng LLM.
-- [ ] Policy engine kiểm tra quyền, người nhận, mục đích và minimization riêng.
-- [ ] Kết quả được thực thi trong API, file, email, BI, log, backup và test.
-- [ ] Retention và xóa dữ liệu được theo dõi qua bản sao/downstream theo nghĩa vụ áp dụng.
-- [ ] Có bằng chứng audit và người chịu trách nhiệm đối với quyết định chính thức.
+- [ ] Problem, data unit, outputs, and downstream actions are defined.
+- [ ] Label taxonomy, obligation tags, C/I/A rubric, and versions exist.
+- [ ] Ground truth is labeled by authorized staff with disagreement handling.
+- [ ] Train, validation, and test are split independently by source/group to prevent leakage.
+- [ ] Evaluated across rare classes, new sources, key formats, and languages.
+- [ ] Confusion matrices, per-class precision/recall/F1, and severe errors reported.
+- [ ] Thresholds chosen on validation by error cost and tested independently.
+- [ ] Confidence not treated as probability without calibration.
+- [ ] Unknown, partial scan, abstention, and human review mechanisms exist.
+- [ ] DLP/rules handle secrets and mandatory policies independently of ML scores.
+- [ ] Never auto-downgrade, auto-publish, or certify legal compliance.
+- [ ] Source lineage, source labels, schemas, and conflict detection exist.
+- [ ] Training datasets, features, embeddings, models, and tests are inventoried.
+- [ ] Training data has valid purpose, permissions, processing zones, retention, and deletion.
+- [ ] Real payloads, tokens, or customer details omitted from unnecessary logs.
+- [ ] Parser/OCR pipelines are bounded, isolated, and track scan completeness.
+- [ ] Model artifacts, policies, thresholds, and taxonomies are versioned.
+- [ ] Drift monitoring, feedback vetting, approved retraining, and rollback exist.
+- [ ] Tested for adversarial inputs, poisoning, and prompt injection if using LLMs.
+- [ ] Policy engine independently checks permissions, recipients, purpose, and minimization.
+- [ ] Outcomes enforced across APIs, files, emails, BI, logs, backups, and tests.
+- [ ] Retention and deletion tracked across copies/downstream per applicable obligations.
+- [ ] Audit evidence and accountable owners exist for formal decisions.
 
-## 26. Những sai lầm cần tránh
+## 26. Pitfalls to avoid
 
-| Anti-pattern | Vấn đề | Cách cải thiện |
+| Anti-pattern | Issue | Improvement |
 |---|---|---|
-| “Accuracy 99% nên có thể tự công bố” | Bỏ sót lớp hiếm nguy hiểm | Xem recall/FN theo lớp và review bắt buộc |
-| Dùng dữ liệu thật chưa được phép để train | Mở rộng mục đích và bản sao nhạy cảm | Kiểm kê, giảm dữ liệu và phê duyệt |
-| Copy cùng thread qua train/test | Leakage, chỉ số ảo | Group split và temporal holdout |
-| Model dự đoán Public thì bỏ nhãn nguồn | Đánh mất lineage và quyết định đã phê duyệt | Đối chiếu nhãn nguồn, review declassification |
-| Không đọc được attachment mà cho phép gửi | False negative do vùng mù | Partial scan, hold và xử lý unknown |
-| Xem score 0,9 là chắc chắn 90% | Nhầm confidence với calibration | Kiểm tra calibration theo phân bố |
-| Một threshold cho mọi lớp và hành động | Bỏ qua chi phí sai khác nhau | Threshold theo use case, hậu quả và review |
-| Chỉ dùng regex rồi gọi là ML | Không xử lý ngữ cảnh, dữ liệu phức tạp | Chọn kiến trúc hybrid và test thực tế |
-| Dùng LLM nhưng tin lời giải thích được sinh | Hallucination và prompt injection | Grounding, schema validation, kiểm tra bằng chứng |
-| Classifier tự quyết định retention | Mô hình không biết nghĩa vụ cụ thể | Policy đã được duyệt theo mục đích/căn cứ |
-| Dữ liệu là synthetic thì đánh giá đủ | Không phản ánh production | Test đại diện được phép và có kiểm soát |
-| Tự huấn luyện lại bằng mọi override | Có thể bị poisoning hoặc lệch nhãn | Feedback được kiểm duyệt và versioned |
-| Embedding được coi vô danh | Vẫn có nguy cơ rò/liên kết | Đánh giá và bảo vệ embeddings |
-| Chỉ gắn nhãn catalog, không áp quyền | Metadata không bảo vệ dữ liệu | Enforcement và test API/bucket/email |
-| Dùng dữ liệu test production mặc định | Tăng người có quyền và bản sao | Ưu tiên synthetic, quản lý ngoại lệ |
-| Xóa train set là đã xóa mọi dữ liệu ML | Còn features, backup, model/checkpoints | Truy vết vòng đời và giới hạn khả năng |
-| Không giám sát sau deploy | Drift làm tăng FN theo thời gian | Monitoring theo lớp, scan coverage và nguồn |
-| Model timeout thì tự gửi email | Fail-open trên hành động rủi ro | Policy fallback được duyệt và review |
+| "99% accuracy, so auto-publish" | Misses rare high-risk classes | Inspect per-class recall/FN and require review |
+| Using unauthorized real data for training | Expands purpose and sensitive copies | Inventory, minimize data, obtain approval |
+| Splitting copies of one thread across train/test | Leakage, inflated metrics | Group split and temporal holdout |
+| Model predicts Public so source label dropped | Loses lineage and approved decisions | Cross-check source labels, review declassification |
+| Unreadable attachment allowed to send | Blind-spot false negatives | Partial scan handling, hold, unknown processing |
+| Treating score 0.9 as 90% certainty | Confuses raw confidence with calibration | Verify calibration across distributions |
+| One threshold for all classes and actions | Ignores asymmetric error costs | Thresholds per use case, impact, and review |
+| Using only regex and calling it ML | Fails on context and complex data | Adopt hybrid architectures and realistic tests |
+| Trusting LLM-generated rationales blindly | Hallucinations and prompt injection | Grounding, schema validation, evidence checks |
+| Classifier decides retention autonomously | Models lack knowledge of specific obligations | Policies approved by purpose/legal basis |
+| Assuming synthetic tests suffice | Misses production edge cases | Representative authorized, controlled testing |
+| Auto-retraining on every override | Risks poisoning or label drift | Vetted, versioned feedback loops |
+| Treating embeddings as anonymous | Still poses leakage/linkage risks | Assess and protect embeddings |
+| Labeling catalogs without enforcing permissions | Metadata alone does not protect data | Enforce and test APIs/buckets/emails |
+| Using production data in test by default | Expands user access and copies | Prefer synthetic data, govern exceptions |
+| Deleting train set equals deleting all ML traces | Features, backups, checkpoints remain | Trace lifecycle and state technical limits |
+| No post-deploy monitoring | Drift elevates FNs over time | Monitor by class, scan coverage, and source |
+| Sending email on model timeout | Fail-open on risky actions | Approved fallback policies and review |
 
-## 27. Bài tập tình huống
+## 27. Case-based exercises
 
-### Tình huống A — Model đạt 98% accuracy
+### Scenario A — Model achieves 98% accuracy
 
-Một bộ phân loại nhãn 98% email chính xác nhưng bỏ sót 30% thư thực sự Restricted vì loại này rất hiếm.
+A classifier labels 98% of emails accurately yet misses 30% of truly Restricted messages because that class is rare.
 
-**Câu hỏi:** Có thể dùng model để tự cho phép gửi email ra ngoài không?
+**Question:** Can the model automatically allow external email transmission?
 
-**Gợi ý:** Không đủ căn cứ. Kiểm tra confusion matrix, recall của Restricted, sai sót theo attachment/nguồn/ngôn ngữ và chi phí FN; thiết kế abstain, rule và review. Việc cấp phép gửi phải do policy mục đích/người nhận quyết định.
+**Hint:** Insufficient basis. Inspect the confusion matrix, Restricted recall, errors by attachment/source/language, and FN costs; design abstention, hard rules, and reviews. Transmission permission must rest on purpose/recipient policies.
 
-### Tình huống B — Ground truth mâu thuẫn
+### Scenario B — Conflicting ground truth
 
-Data owner gắn Confidential cho dữ liệu giao hàng, nhưng nhóm ML gắn Internal vì sau khi bỏ tên chỉ còn mã đơn.
+The data owner marks delivery data Confidential, whereas the ML team marks it Internal because stripping names left only order IDs.
 
-**Câu hỏi:** Cần làm gì trước khi đưa dữ liệu vào train?
+**Question:** What must happen before training on this data?
 
-**Gợi ý:** Xác định phạm vi đánh giá, bảng ánh xạ, nguồn dữ liệu phụ và rubric. Áp quy trình adjudication. Không dùng nhãn thiếu ngữ cảnh như ground truth chính thức.
+**Hint:** Clarify assessment scope, lookup tables, auxiliary sources, and rubrics. Run adjudication. Never use decontextualized labels as formal ground truth.
 
-### Tình huống C — Data leakage từ email forward
+### Scenario C — Data leakage from forwarded emails
 
-Một email gốc xuất hiện 12 lần với các tiền tố Fwd và Re. Bản gốc ở train, nhiều bản sao ở test; model có điểm test rất cao.
+An original email appears 12 times with Fwd and Re prefixes. The original lands in train and copies land in test; the model scores extraordinarily high on test.
 
-**Câu hỏi:** Cách chia dữ liệu có vấn đề gì?
+**Question:** What is wrong with this data split?
 
-**Gợi ý:** Gần trùng lặp và leakage theo thread. Nhóm các bản cùng nguồn về một split; dùng temporal test để đánh giá khả năng khái quát.
+**Hint:** Near-duplicates and thread leakage. Keep all versions from the same source thread in one split; use temporal tests to measure generalization.
 
-### Tình huống D — Attachment được mã hóa
+### Scenario D — Encrypted attachment
 
-Gateway chỉ thấy body “Vui lòng xem file”; attachment PDF có mật khẩu nên chưa quét được. Model dự đoán Public với score 0,96.
+The gateway sees only the body "Please see attached"; the PDF attachment is password-protected and unscanned. The model predicts Public with score 0.96.
 
-**Câu hỏi:** Quyết định đúng là gì?
+**Question:** What is the right decision?
 
-**Gợi ý:** Score chỉ phản ánh phần input đã được thấy. Ghi PARTIAL_SCAN và không tự coi toàn email là Public; xử lý theo chính sách trường hợp chưa rõ, người nhận và mức hậu quả.
+**Hint:** The score reflects only the visible input. Record PARTIAL_SCAN and do not treat the whole email as Public; handle under unknown-content, recipient, and impact policies.
 
-### Tình huống E — Hạ nhãn báo cáo aggregate
+### Scenario E — Downgrading an aggregated report
 
-Một pipeline tạo báo cáo doanh số theo khu vực từ nguồn Restricted, model gợi ý Internal. Có khu vực chỉ chứa một khách hàng.
+A pipeline builds a regional sales report from a Restricted source, and the model suggests Internal. One region has only a single customer.
 
-**Câu hỏi:** Có đủ cơ sở hạ nhãn không?
+**Question:** Is there sufficient basis to downgrade?
 
-**Gợi ý:** Không. Cần đánh giá khả năng suy ngược, dữ liệu bổ trợ, quyền drill-down, mục đích và quyết định phê duyệt công bố. Model gợi ý không thay thế declassification.
+**Hint:** No. Assess reverse inference, auxiliary data, drill-down rights, purpose, and publication approval. Model suggestions never replace declassification.
 
-### Tình huống F — Dữ liệu huấn luyện được sao sang cloud mới
+### Scenario F — Copying training data to a new cloud
 
-Đội ML muốn tải toàn bộ email hỗ trợ thật sang môi trường thử nghiệm của nhà cung cấp khác vì dịch vụ mới cho độ chính xác cao.
+The ML team wants to upload all real support emails to another vendor's sandbox because the new service promises higher accuracy.
 
-**Câu hỏi:** Những điểm cần kiểm tra trước khi triển khai?
+**Question:** What must be checked prior to rollout?
 
-**Gợi ý:** Mục đích và căn cứ xử lý, điều kiện nhà cung cấp, vùng lưu, retention, log/training use, quyền, dữ liệu test giả lập, bản sao và xóa. Không chuyển payload thật chỉ để benchmark khi chưa được phép.
+**Hint:** Processing purpose and basis, vendor terms, storage region, retention, log/training reuse policies, permissions, synthetic test alternatives, copies, and deletion. Never move real payloads merely to benchmark without approval.
 
-### Tình huống G — Model drift
+### Scenario G — Model drift
 
-Một hệ thống bắt đầu nhận nhiều ảnh scan tiếng Việt. Tỷ lệ cảnh báo Restricted giảm mạnh, trong khi lượng thư không thay đổi.
+A system starts receiving many Vietnamese scanned images. Restricted alert rates drop sharply while message volume stays flat.
 
-**Câu hỏi:** Đây có phải dấu hiệu dữ liệu trở nên an toàn hơn?
+**Question:** Does this mean data has become safer?
 
-**Gợi ý:** Không thể kết luận. Có thể parser/OCR không đọc được ảnh, model yếu với tiếng Việt hoặc phân bố nhãn đổi. Theo dõi scan completeness, lấy mẫu gán nhãn và kiểm thử theo nguồn/định dạng.
+**Hint:** Cannot conclude that. Parsers/OCR may be failing on images, the model may be weak on Vietnamese, or label distributions shifted. Monitor scan completeness, sample labels, and test by source/format.
 
-### Tình huống H — Người dùng tự sửa nhãn liên tục
+### Scenario H — Users repeatedly overriding labels
 
-Một nhóm thường đổi nhãn Confidential do model gợi ý thành Public để gửi tài liệu cho đối tác. Hệ thống tự đưa các lần sửa vào train.
+A team frequently changes model-suggested Confidential labels to Public to send documents to partners. The system automatically feeds those edits into training.
 
-**Câu hỏi:** Rủi ro và biện pháp?
+**Question:** What are the risks and mitigations?
 
-**Gợi ý:** Có nguy cơ poisoning và bypass policy. Tách quyền người dùng cuối khỏi quyền phê duyệt hạ nhãn; kiểm tra lý do, bằng chứng, mục đích và lưu hành vi sửa nhãn vào hàng chờ có người duyệt.
+**Hint:** Risks of training poisoning and policy bypass. Separate end-user permissions from downgrade approval authority; inspect rationales, evidence, purposes, and route edits through an approved review queue.
 
-### Tình huống I — Xóa dữ liệu khỏi model
+### Scenario I — Deleting data from a model
 
-Một khách hàng yêu cầu xử lý dữ liệu trong các email từng được dùng để train. Đội ML xóa file train gốc và báo “đã xóa mọi dấu vết”.
+A customer requests erasure of data in emails previously used for training. The ML team deletes the original training file and reports "all traces erased."
 
-**Câu hỏi:** Báo cáo này có đủ cơ sở không?
+**Question:** Is this report substantiated?
 
-**Gợi ý:** Chưa. Phải kiểm kê annotation, features, embeddings, checkpoints, backup, model artifact và nghĩa vụ áp dụng. Đánh giá khả năng và phương án xử lý phù hợp; không khẳng định xóa ảnh hưởng đã học mà thiếu bằng chứng.
+**Hint:** Not yet. Inventory annotations, features, embeddings, checkpoints, backups, model artifacts, and applicable obligations. Evaluate feasibility and appropriate remediation options; never claim learned effects are erased without evidence.
 
-## 28. Tóm tắt kiến thức cốt lõi
+## 28. Core knowledge summary
 
-**Machine learning classifier** có giá trị khi giúp tổ chức **phát hiện và gợi ý phân loại dữ liệu trên quy mô lớn**, nhưng chỉ là một tầng trong hệ thống quản trị. Chất lượng cần được đo trên tập dữ liệu độc lập bằng **recall/precision theo lớp, lỗi có hậu quả cao, coverage, calibration và khả năng xử lý trường hợp chưa rõ**. Kết quả phải được đối chiếu nhãn nguồn, nghĩa vụ, mục đích, quyền, người nhận và quyết định chính thức.
+**Machine learning classifiers** add value when helping organizations **discover and propose data classifications at scale**, yet remain a single layer in governance. Quality must be measured on independent datasets via **per-class recall/precision, high-consequence errors, coverage, calibration, and handling of unknowns**. Outputs must be reconciled with source labels, obligations, purposes, permissions, recipients, and formal decisions.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, điểm đích của bài toán không phải một mô hình có điểm số đẹp mà là **dữ liệu được phát hiện đúng, chỉ được thu thập và chia sẻ khi cần, được masking/giới hạn phù hợp, lưu giữ theo căn cứ, xóa có thể kiểm chứng, và không rò qua log, backup, dữ liệu test hay pipeline ML**.
+In **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, the destination is not a model with impressive metrics, but **data accurately discovered, collected and shared only when needed, appropriately masked/restricted, retained on valid grounds, verifiably deleted, and prevented from leaking through logs, backups, test data, or ML pipelines**.
 
-Một cách ghi nhớ ngắn:
+A concise mnemonic:
 
 ~~~text
 Classification prediction != Approved data label
@@ -1245,4 +1245,4 @@ Good model score != Demonstrated governance compliance
 
 ---
 
-**Điểm cần ghi nhớ:** Hãy xem classifier như **bộ đề xuất có thể kiểm chứng**: taxonomy và ground truth tốt → tập dữ liệu không leakage → đánh giá riêng false negative nghiêm trọng → ngưỡng và abstention phù hợp → người có thẩm quyền duyệt quyết định quan trọng → policy engine thực thi quyền, minimization, masking và retention → lineage, monitoring và xử lý dữ liệu đã sao chép. Mô hình không được làm suy yếu yêu cầu bảo vệ chỉ vì đầu vào thiếu thông tin hoặc dự đoán có confidence cao.
+**Key takeaway:** Treat classifiers as **verifiable recommendation engines**: strong taxonomy and ground truth → leak-free datasets → dedicated evaluation of severe false negatives → proper thresholds and abstention → authorized human sign-off on critical decisions → policy engine enforcing permissions, minimization, masking, and retention → lineage, monitoring, and copy governance. Models must never weaken protection merely due to incomplete inputs or high-confidence predictions.

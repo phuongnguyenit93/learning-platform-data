@@ -1,204 +1,204 @@
-# Deprecated algorithm
+# Deprecated Algorithms
 
-Trong mật mã, một thuật toán được gọi là **deprecated** khi việc sử dụng nó cho mục đích mới đã bị khuyến cáo dừng lại hoặc đang được thay thế bởi lựa chọn an toàn hơn. Thuật toán có thể vẫn còn trong JDK, provider hoặc hệ thống đối tác để duy trì khả năng tương thích, nhưng điều đó không có nghĩa thuật toán còn phù hợp cho dữ liệu mới.
+In cryptography, an algorithm is **deprecated** when its use for new purposes is discouraged or it is being replaced by a stronger alternative. The algorithm may remain in the JDK, providers, or partner systems for compatibility, yet that does not mean it remains fit for new data.
 
-Trong Java Cryptography Architecture (JCA), nhiều thuật toán cũ vẫn có thể xuất hiện trong danh sách provider và một số lời gọi như `Signature.getInstance` hoặc `Cipher.getInstance` vẫn có thể tạo được đối tượng. Trạng thái đó chỉ cho biết implementation tồn tại. Ứng dụng vẫn phải áp dụng chính sách mật mã của tổ chức, giới hạn thuật toán theo từng mục đích, kiểm tra key size và tham số, đồng thời lập kế hoạch chuyển đổi dữ liệu và khóa cũ.
+In the Java Cryptography Architecture (JCA), many older algorithms still appear in provider lists and calls such as `Signature.getInstance` or `Cipher.getInstance` may still instantiate objects. That status merely shows an implementation exists. Applications must still enforce organizational cryptographic policies, restrict algorithms by purpose, validate key sizes and parameters, and plan data and key migrations.
 
-Bài học phân biệt deprecated, weak, legacy và disabled; giải thích cách Java áp dụng các security property theo từng ngữ cảnh; hướng dẫn kiểm kê thuật toán, thiết kế allowlist, di chuyển chữ ký và ciphertext cũ, quản lý tương thích và kiểm thử downgrade. Các ví dụ dùng Java 17.
+This lesson distinguishes deprecated, weak, legacy, and disabled; explains how Java applies security properties across contexts; and covers algorithm inventorying, allowlist design, migrating legacy signatures and ciphertexts, compatibility management, and downgrade testing. Examples use Java 17.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Sau bài học, người đọc cần có khả năng:
+After this lesson, readers should be able to:
 
-- Giải thích vì sao thuật toán vẫn được provider hỗ trợ nhưng không còn được khuyến nghị.
-- Phân biệt deprecated, legacy, weak, disabled và prohibited.
-- Nhận biết rủi ro của hash, chữ ký, mã hóa, MAC, KDF, key exchange và key size cũ.
-- Hiểu phạm vi của các Java security property như `jdk.tls.disabledAlgorithms`, `jdk.certpath.disabledAlgorithms` và `jdk.jar.disabledAlgorithms`.
-- Kiểm tra provider, thuật toán và security property trong runtime thực tế.
-- Thiết kế allowlist theo operation, protocol, data classification và thời hạn.
-- Chuyển đổi ứng dụng sang thuật toán mới mà vẫn xử lý được dữ liệu lịch sử có kiểm soát.
-- Lập kế hoạch re-encrypt, re-sign, re-hash hoặc re-wrap phù hợp với từng loại dữ liệu.
-- Tránh downgrade, fallback yếu và lựa chọn thuật toán do dữ liệu không tin cậy điều khiển.
-- Thiết lập telemetry, kiểm thử và quy trình loại bỏ thuật toán cũ.
+- Explain why an algorithm remains supported by a provider yet is no longer recommended.
+- Distinguish deprecated, legacy, weak, disabled, and prohibited.
+- Recognize risks of legacy hashes, signatures, encryption, MACs, KDFs, key exchanges, and key sizes.
+- Understand the scope of Java security properties such as `jdk.tls.disabledAlgorithms`, `jdk.certpath.disabledAlgorithms`, and `jdk.jar.disabledAlgorithms`.
+- Inspect providers, algorithms, and security properties in real runtimes.
+- Design allowlists by operation, protocol, data classification, and timeframe.
+- Transition applications to modern algorithms while safely handling historical data.
+- Plan re-encryption, re-signing, re-hashing, or re-wrapping suited to each data type.
+- Prevent downgrades, weak fallbacks, and algorithm selection driven by untrusted data.
+- Establish telemetry, testing, and retirement procedures for legacy algorithms.
 
-Phạm vi là quản lý thuật toán trong ứng dụng Java và hệ thống sử dụng JCA/provider. Bài không thay thế cryptographic standard, chính sách tuân thủ hoặc đánh giá bảo mật của tổ chức. Tính an toàn của một thuật toán còn phụ thuộc vào mode, padding, key size, nonce, cách dùng và threat model.
+The scope covers algorithm management in Java applications and systems using JCA/providers. This lesson does not replace cryptographic standards, compliance policies, or organizational security assessments. An algorithm's security also depends on mode, padding, key size, nonces, usage patterns, and threat model.
 
-## 2. Deprecated algorithm là gì?
+## 2. What Is a Deprecated Algorithm?
 
-Deprecated algorithm là thuật toán đã bị khuyến cáo ngừng dùng cho một hoặc nhiều mục đích. Lý do có thể là:
+A deprecated algorithm is one recommended against for one or more purposes. Reasons may include:
 
-- Có tấn công thực tế làm suy giảm mức an toàn.
-- Không còn đáp ứng mức bảo mật tối thiểu hiện tại.
-- Có lựa chọn mới an toàn hơn và được hỗ trợ rộng rãi hơn.
-- Chuẩn hoặc cơ quan quản lý đã rút khuyến nghị.
-- Triển khai phổ biến dễ cấu hình sai.
-- Thuật toán không còn phù hợp với yêu cầu hiệu năng, khả năng liên thông hoặc vòng đời dữ liệu.
+- Practical attacks degrade its security margin.
+- It no longer meets current minimum security baselines.
+- Safer and more widely supported alternatives exist.
+- Standards bodies or regulators withdrew recommendations.
+- Common implementations are prone to misconfiguration.
+- The algorithm no longer fits performance, interoperability, or data lifecycle demands.
 
-Từ deprecated không có một ý nghĩa kỹ thuật duy nhất áp dụng cho mọi API Java. Một thuật toán có thể bị deprecate trong một tiêu chuẩn nhưng vẫn có implementation; một provider có thể bỏ implementation; một runtime có thể chặn nó trong TLS hoặc PKIX; một tổ chức có thể cấm thuật toán đó bằng policy riêng.
+The word deprecated carries no single uniform technical meaning across all Java APIs. An algorithm may be deprecated in a standard while implementations remain; a provider may drop an implementation; a runtime may block it in TLS or PKIX; an organization may forbid it under internal policy.
 
-Vì vậy, cần xác định rõ **thuật toán nào, operation nào, môi trường nào và thời điểm nào** đang bị hạn chế.
+Therefore, specify precisely **which algorithm, which operation, which environment, and when** restrictions apply.
 
-### Ví dụ
+### Example
 
-Một ứng dụng cũ ký file bằng SHA1withRSA. JDK vẫn có thể cung cấp implementation này để xác minh hoặc duy trì tương thích. Tuy nhiên, SHA-1 không còn phù hợp cho chữ ký số mới vì khả năng chống collision đã bị phá vỡ trên thực tế.
+A legacy application signs files with SHA1withRSA. The JDK may still supply this implementation for verification or compatibility. However, SHA-1 is unsuitable for new digital signatures because practical collision resistance is broken.
 
-Một hệ thống có thể tiếp tục đọc một số chữ ký lịch sử trong quy trình lưu trữ có kiểm soát, nhưng không nên ký artifact mới bằng SHA1withRSA. Việc giữ khả năng xác minh lịch sử cần policy riêng và bằng chứng về thời điểm, nguồn gốc, trạng thái khóa cùng quy trình lưu trữ.
+A system may continue reading certain historical signatures under controlled archival workflows, yet must not sign new artifacts with SHA1withRSA. Retaining historical verification requires separate policy and evidence covering timestamps, provenance, key status, and archival integrity.
 
-## 3. Phân biệt deprecated, legacy, weak, disabled và prohibited
+## 3. Distinguishing Deprecated, Legacy, Weak, Disabled, and Prohibited
 
-Các thuật ngữ này thường bị dùng lẫn lộn. Chúng mô tả những trạng thái khác nhau:
+These terms are frequently conflated. They describe distinct states:
 
-| Thuật ngữ | Ý nghĩa thực tế | Cách xử lý |
+| Term | Practical meaning | Handling |
 |---|---|---|
-| Deprecated | Được khuyến cáo ngừng sử dụng, thường hướng tới thay thế | Lập kế hoạch migration và ngừng tạo dữ liệu mới |
-| Legacy | Còn tồn tại vì tương thích hoặc dữ liệu lịch sử | Giới hạn phạm vi và chỉ duy trì nhu cầu đã xác định |
-| Weak | Mức an toàn không đủ cho threat model hiện tại | Loại khỏi operation nhạy cảm; thay thuật toán hoặc tham số |
-| Disabled | Bị runtime, provider hoặc policy chặn trong một ngữ cảnh cụ thể | Xử lý theo phạm vi enforcement; không tìm cách né chặn |
-| Prohibited | Bị chính sách hoặc yêu cầu bắt buộc cấm | Không sử dụng trong phạm vi bị cấm |
+| Deprecated | Discouraged for continued use, typically slated for replacement | Plan migration and stop generating new data with it |
+| Legacy | Retained for compatibility or historical data | Restrict scope and maintain only for identified needs |
+| Weak | Security level is insufficient for the current threat model | Remove from sensitive operations; change algorithm or parameters |
+| Disabled | Blocked by runtime, provider, or policy in a specific context | Operate within enforcement boundaries; never bypass blocks |
+| Prohibited | Forbidden by policy or mandatory compliance rules | Do not use within the prohibited scope |
 
-Một thuật toán có thể vừa legacy vừa weak. Một thuật toán disabled trong TLS chưa chắc bị chặn trong mọi API JCA. Một thuật toán deprecated không nhất thiết đã bị xóa khỏi JDK.
+An algorithm can be both legacy and weak. An algorithm disabled in TLS is not necessarily blocked across every JCA API. A deprecated algorithm is not necessarily removed from the JDK.
 
-### Không đồng nhất với annotation @Deprecated
+### Do Not Confuse with the @Deprecated Annotation
 
-Annotation `@Deprecated` trong Java đánh dấu API hoặc thành phần Java đã bị deprecate. Nó không phải cơ chế đánh dấu phổ quát cho mọi tên thuật toán mật mã.
+Java's `@Deprecated` annotation marks deprecated Java APIs or code elements. It is not a universal marker for cryptographic algorithm names.
 
-Ví dụ, tên `SHA1withRSA` là một tên thuật toán được provider đăng ký. Không thể dựa vào reflection hoặc annotation để biết thuật toán đó có được policy bảo mật của tổ chức cho phép hay không.
+For instance, `SHA1withRSA` is an algorithm name registered by providers. You cannot rely on reflection or annotations to determine whether organizational security policy allows it.
 
-Tương tự, `Cipher.getInstance("DES")` tạo được đối tượng không chứng minh DES phù hợp cho dữ liệu mới. Trạng thái phải được đánh giá từ tiêu chuẩn, runtime, provider và policy ứng dụng.
+Likewise, `Cipher.getInstance("DES")` succeeding does not prove DES is fit for new data. Status must be evaluated against standards, runtimes, providers, and application policies.
 
-## 4. Vì sao thuật toán cũ trở thành rủi ro?
+## 4. Why Do Older Algorithms Become Risks?
 
-Mật mã có vòng đời. Một thuật toán được coi là đủ an toàn tại thời điểm thiết kế có thể mất dần biên an toàn khi xuất hiện tấn công mới, năng lực tính toán tăng lên hoặc tiêu chuẩn thay đổi.
+Cryptography has a lifecycle. An algorithm deemed adequate at design time can lose security margin as new attacks emerge, compute capacity grows, or standards evolve.
 
-Các rủi ro phổ biến:
+Common risks:
 
-- **Collision:** hai thông điệp khác nhau tạo cùng hash, ảnh hưởng đến chữ ký và nhận diện nội dung.
-- **Preimage/second-preimage weakness:** làm suy yếu khả năng tìm thông điệp tương ứng với digest hoặc tạo thông điệp thay thế.
-- **Key search:** key space quá nhỏ khiến brute force khả thi.
-- **Protocol weakness:** thuật toán hoặc mode bị khai thác khi kết hợp với cách padding, nonce hoặc xác thực sai.
-- **Parameter weakness:** key size, iteration count, curve hoặc nhóm Diffie-Hellman không đủ mạnh.
-- **Implementation risk:** thuật toán cũ có nhiều cách triển khai và cấu hình không an toàn.
-- **Lack of support:** provider hoặc thiết bị mới không còn hỗ trợ, gây áp lực bật lại cấu hình yếu.
-- **Long-term exposure:** dữ liệu lưu trữ nhiều năm có thể bị giải mã trong tương lai nếu dùng thuật toán hoặc khóa không đủ bền.
+- **Collision:** two distinct messages produce the same hash, undermining signatures and content identification.
+- **Preimage/second-preimage weakness:** weakens resistance against finding a message matching a digest or crafting substitute messages.
+- **Key search:** key space is too small, making brute force feasible.
+- **Protocol weakness:** algorithm or mode is exploited alongside bad padding, nonce handling, or authentication flaws.
+- **Parameter weakness:** insufficient key size, iteration count, curve, or Diffie-Hellman group.
+- **Implementation risk:** older algorithms have many insecure deployment and configuration patterns.
+- **Lack of support:** modern providers or hardware drop support, creating pressure to re-enable weak configs.
+- **Long-term exposure:** data retained for many years may be decrypted in the future if algorithms or keys lack longevity.
 
-Không phải mọi lỗi đều giống nhau. SHA-1 collision là rủi ro nổi bật với chữ ký số và certificate; DES có key size quá nhỏ; ECB làm lộ cấu trúc plaintext; CBC không có authentication riêng có thể tạo rủi ro sửa đổi hoặc padding oracle nếu protocol xử lý sai.
+Not all flaws look alike. SHA-1 collisions prominently threaten digital signatures and certificates; DES has an inadequate key space; ECB leaks plaintext structure; unauthenticated CBC risks tampering or padding oracles if protocols mishandle errors.
 
-## 5. Những nhóm thuật toán thường cần rà soát
+## 5. Algorithm Groups Requiring Review
 
-### Hash và chữ ký
+### Hashes and Signatures
 
-| Thuật toán | Tình trạng cần lưu ý | Hướng lựa chọn cho thiết kế mới |
+| Algorithm | Points to note | Direction for new designs |
 |---|---|---|
-| MD2, MD4, MD5 | Đã lỗi thời; MD5 có collision thực tế | SHA-256 hoặc SHA-384 |
-| SHA-1 | Collision đã được chứng minh thực tế; không dùng cho chữ ký mới | SHA-256 hoặc SHA-384 |
-| SHA-224 | Có thể còn phù hợp ở một số policy, nhưng cần xem xét hệ sinh thái và mức an toàn | SHA-256 hoặc SHA-384 thường thuận tiện hơn |
-| SHA-256/SHA-384 | Lựa chọn phổ biến hiện nay khi dùng đúng cách | Chọn theo policy và protocol |
-| SHA-3 | Họ hash hiện đại | Dùng khi protocol/provider hỗ trợ |
+| MD2, MD4, MD5 | Obsolete; MD5 has practical collisions | SHA-256 or SHA-384 |
+| SHA-1 | Practical collisions demonstrated; do not use for new signatures | SHA-256 or SHA-384 |
+| SHA-224 | May fit certain policies, but review ecosystem and security margin | SHA-256 or SHA-384 are often more convenient |
+| SHA-256/SHA-384 | Widely adopted choices today when used properly | Select per policy and protocol |
+| SHA-3 | Modern hash family | Use where supported by protocols/providers |
 
-Với chữ ký, cần xem cả thuật toán chữ ký, digest, padding, key size và cách xác minh. `SHA256withRSA` và `SHA1withRSA` không có cùng mức an toàn dù cùng dùng RSA.
+For signatures, inspect the signature algorithm, digest, padding, key size, and verification rules. `SHA256withRSA` and `SHA1withRSA` do not share the same security level despite both using RSA.
 
-### Mã hóa đối xứng
+### Symmetric Encryption
 
-| Thuật toán/mode | Rủi ro hoặc trạng thái | Hướng xử lý |
+| Algorithm/mode | Risk or status | Remediation |
 |---|---|---|
-| DES | Key space quá nhỏ, không an toàn | Thay bằng AES |
-| RC2, RC4 | Thuật toán cũ, có điểm yếu nghiêm trọng | Không dùng cho dữ liệu mới |
-| 3DES/TDEA | Legacy, hiệu năng thấp và đã bị loại khỏi nhiều policy | Lập kế hoạch chuyển sang AES |
-| AES-ECB | Mode làm lộ mẫu và cấu trúc plaintext | Dùng AEAD như AES-GCM |
-| AES-CBC | Không tự cung cấp authentication | Chỉ duy trì legacy khi có kiểm soát integrity và migration |
-| AES-GCM | AEAD phổ biến | Dùng nonce duy nhất theo key và xác minh tag |
-| ChaCha20-Poly1305 | AEAD hiện đại | Dùng khi provider/protocol hỗ trợ |
+| DES | Key space too small, insecure | Replace with AES |
+| RC2, RC4 | Legacy algorithms with severe weaknesses | Do not use for new data |
+| 3DES/TDEA | Legacy, slow, and removed from many policies | Plan migration to AES |
+| AES-ECB | Mode leaks plaintext patterns and structure | Use AEAD such as AES-GCM |
+| AES-CBC | Does not provide built-in authentication | Retain for legacy only with integrity controls and migration |
+| AES-GCM | Widely used AEAD | Use unique nonces per key and verify tags |
+| ChaCha20-Poly1305 | Modern AEAD | Use where supported by providers/protocols |
 
-AES là thuật toán block cipher; ECB, CBC và GCM là mode hoạt động. Không nói “AES bị deprecated” chỉ vì một ứng dụng dùng AES-ECB. Cần xác định chính xác primitive và mode.
+AES is a block cipher; ECB, CBC, and GCM are modes of operation. Do not claim "AES is deprecated" simply because an application uses AES-ECB. Pinpoint both the exact primitive and mode.
 
-### MAC, KDF và key exchange
+### MAC, KDF, and Key Exchange
 
-| Nhóm | Ví dụ cần rà soát | Hướng xử lý |
+| Group | Examples to review | Remediation |
 |---|---|---|
-| MAC | HMAC-MD5, HMAC-SHA1 trong giao thức cũ | Ưu tiên HmacSHA256 trở lên theo policy |
-| Password KDF | PBKDF2 với SHA-1 hoặc iteration count quá thấp; bcrypt cost cũ | Nâng tham số; dùng Argon2id/scrypt/PBKDF2 phù hợp policy |
-| Key derivation | KDF tự viết hoặc dùng hash đơn giản | Dùng HKDF hoặc KDF chuẩn |
-| Key agreement | DH group yếu, curve cũ hoặc tham số tự tạo | Dùng nhóm/curve được policy chấp nhận |
-| Key size | RSA/DSA quá ngắn, EC curve yếu | Áp dụng ngưỡng key size/curve theo policy |
+| MAC | HMAC-MD5, HMAC-SHA1 in old protocols | Prefer HmacSHA256 or stronger per policy |
+| Password KDF | PBKDF2 with SHA-1 or low iteration counts; outdated bcrypt costs | Increase parameters; use Argon2id/scrypt/PBKDF2 per policy |
+| Key derivation | Custom KDFs or plain hashes | Use HKDF or standard KDFs |
+| Key agreement | Weak DH groups, outdated curves, or custom parameters | Use policy-approved groups/curves |
+| Key size | Overly short RSA/DSA keys, weak EC curves | Enforce policy key size/curve thresholds |
 
-HMAC-SHA1 cần được đánh giá đúng bản chất: collision attack trên SHA-1 không trực tiếp chuyển thành tấn công HMAC giống như chữ ký hash. Tuy vậy, không nên mặc định dùng nó cho thiết kế mới; cần theo chuẩn và policy của giao thức.
+Evaluate HMAC-SHA1 accurately: SHA-1 collision attacks do not translate directly into an identical HMAC attack as in hashed signatures. Still, avoid it by default in new designs; follow current protocol standards and policy.
 
-## 6. Thuật toán, mode, padding và key size là các lớp khác nhau
+## 6. Algorithm, Mode, Padding, and Key Size Are Distinct Layers
 
-Một cấu hình mật mã thường có nhiều thành phần:
+A cryptographic configuration spans multiple layers:
 
 - Primitive: AES, RSA, EC, SHA-256.
 - Mode: GCM, CBC, ECB, CTR.
-- Padding hoặc encoding: OAEP, PKCS#1 v1.5, PSS, PKCS5Padding.
-- Key size hoặc curve: AES-128/256, RSA-2048/3072, P-256/P-384.
+- Padding or encoding: OAEP, PKCS#1 v1.5, PSS, PKCS5Padding.
+- Key size or curve: AES-128/256, RSA-2048/3072, P-256/P-384.
 - Parameters: nonce, IV, salt, iteration count, MGF digest, tag length.
 - Protocol context: TLS version, certificate policy, message format.
 
-Không đánh giá một cấu hình chỉ bằng tên primitive.
+Never judge a configuration solely by primitive name.
 
-Ví dụ:
+Examples:
 
-- AES-256-ECB vẫn có thể không phù hợp dù AES-256 là primitive mạnh.
-- RSA-4096 với PKCS#1 v1.5 encryption có thể vẫn không đáp ứng yêu cầu mới nếu protocol cần OAEP.
-- SHA-256 với ECDSA không cứu được private key ECDSA nếu nonce bị tái sử dụng.
-- PBKDF2-HMAC-SHA256 với iteration count quá thấp vẫn có thể yếu cho password storage.
-- AES-GCM với nonce trùng dưới cùng một key có thể gây hậu quả nghiêm trọng.
+- AES-256-ECB remains unsuitable even though AES-256 is a strong primitive.
+- RSA-4096 with PKCS#1 v1.5 encryption fails modern requirements if a protocol requires OAEP.
+- SHA-256 with ECDSA cannot save an ECDSA private key if signing nonces are reused.
+- PBKDF2-HMAC-SHA256 with too few iterations remains weak for password storage.
+- AES-GCM with duplicate nonces under the same key can cause severe security failures.
 
-Một crypto inventory phải ghi đủ cấu hình, không chỉ ghi “AES”, “RSA” hoặc “SHA”.
+A crypto inventory must record the full configuration, never just "AES," "RSA," or "SHA."
 
-## 7. Thuật toán vẫn có trong provider không có nghĩa được phép dùng
+## 7. Presence in a Provider Does Not Authorize Usage
 
-JCA/provider cung cấp implementation. Policy quyết định ứng dụng có được dùng implementation đó cho operation cụ thể hay không.
+JCA/providers supply implementations. Policy determines whether an application may invoke an implementation for a specific operation.
 
 ~~~~mermaid
 flowchart TD
-    A[Ứng dụng yêu cầu thuật toán]
-    B[Provider có implementation?]
-    C[Policy ứng dụng cho phép?]
-    D[Tham số và key có đạt ngưỡng?]
-    E[Runtime/context có enforcement?]
-    F[Thực hiện operation]
-    X[Từ chối và ghi nhận]
+    A[Application requests algorithm]
+    B[Provider has implementation?]
+    C[Application policy permits?]
+    D[Parameters and key meet thresholds?]
+    E[Runtime/context enforces restrictions?]
+    F[Execute operation]
+    X[Reject and log]
     A --> B
-    B -->|Không| X
-    B -->|Có| C
-    C -->|Không| X
-    C -->|Có| D
-    D -->|Không| X
-    D -->|Có| E
-    E -->|Bị chặn| X
-    E -->|Cho phép| F
+    B -->|No| X
+    B -->|Yes| C
+    C -->|No| X
+    C -->|Yes| D
+    D -->|No| X
+    D -->|Yes| E
+    E -->|Blocked| X
+    E -->|Allowed| F
 ~~~~
 
-Các câu hỏi phải được kiểm tra độc lập:
+Verify these questions independently:
 
-1. Provider có đăng ký thuật toán không?
-2. Ứng dụng có allowlist thuật toán đó không?
-3. Key size và parameters có đạt policy không?
-4. Runtime có chặn thuật toán trong ngữ cảnh cụ thể không?
-5. Giao thức đối tác có tương thích không?
-6. Dữ liệu có phải dữ liệu mới hay dữ liệu lịch sử cần xử lý không?
+1. Does the provider register the algorithm?
+2. Does the application allowlist that algorithm?
+3. Do key size and parameters meet policy?
+4. Does the runtime block the algorithm in the target context?
+5. Is the partner protocol compatible?
+6. Is this new data or historical data requiring special handling?
 
-Danh sách provider chỉ là inventory khả năng. Nó không phải danh sách thuật toán được phê duyệt.
+A provider listing is a capability inventory. It is not a security approval list.
 
-## 8. Các Java security property quan trọng
+## 8. Important Java Security Properties
 
-JDK có nhiều security property để hạn chế thuật toán trong một số ngữ cảnh. Các property thường gặp:
+The JDK provides security properties to restrict algorithms in specific contexts. Common properties:
 
-| Property | Phạm vi chính |
+| Property | Primary scope |
 |---|---|
-| `jdk.tls.disabledAlgorithms` | Thuật toán, protocol, key size hoặc điều kiện bị hạn chế trong TLS |
-| `jdk.certpath.disabledAlgorithms` | Thuật toán và điều kiện bị hạn chế khi xác minh certificate path |
-| `jdk.jar.disabledAlgorithms` | Thuật toán bị hạn chế trong kiểm tra chữ ký JAR |
-| `jdk.disabled.namedCurves` | Named curve bị vô hiệu hóa trong các ngữ cảnh JDK áp dụng property này |
+| `jdk.tls.disabledAlgorithms` | Algorithms, protocols, key sizes, or conditions restricted in TLS |
+| `jdk.certpath.disabledAlgorithms` | Algorithms and certificate constraints blocked during PKI path validation |
+| `jdk.jar.disabledAlgorithms` | Algorithms restricted when verifying signed JARs |
+| `jdk.disabled.namedCurves` | Named curves disabled in JDK contexts enforcing this property |
 
-Danh sách, cú pháp và mặc định thay đổi theo phiên bản JDK, bản cập nhật bảo mật, vendor và cấu hình triển khai. Đọc file security configuration của đúng runtime và tài liệu phát hành tương ứng.
+Lists, syntax, and defaults change across JDK versions, security updates, vendors, and deployment configs. Read the exact security configuration file and release notes for your runtime.
 
-Điểm quan trọng: các property này có phạm vi riêng. Ví dụ, thuật toán nằm trong `jdk.tls.disabledAlgorithms` có thể bị chặn khi TLS thương lượng cipher suite hoặc xác thực peer, nhưng không nên suy luận rằng mọi lời gọi trực tiếp đến `Signature.getInstance` hoặc `Cipher.getInstance` đều tự động bị chặn.
+Crucial point: these properties have scoped enforcement. For example, an algorithm listed in `jdk.tls.disabledAlgorithms` may be blocked during TLS cipher negotiation or peer authentication, yet you must not assume every direct call to `Signature.getInstance` or `Cipher.getInstance` is automatically blocked.
 
-Không sửa property để làm một kết nối hoặc chữ ký cũ hoạt động mà chưa hiểu tác động. Thay đổi có thể làm suy yếu nhiều ứng dụng cùng dùng runtime.
+Never edit properties to make an old connection or signature pass without understanding the blast radius. Changes can weaken every application sharing that runtime.
 
-### Đọc security property từ Java
+### Reading Security Properties from Java
 
 ~~~~java
 import java.security.Security;
@@ -222,28 +222,28 @@ public class SecurityPropertyReport {
 }
 ~~~~
 
-Kết quả phụ thuộc JDK và security configuration đang chạy. Hãy thu thập báo cáo từ đúng container, JVM flags và runtime image của production. Kết quả từ laptop developer không đủ để chứng minh production có cùng policy.
+Results depend on the active JDK and security config. Collect reports from the exact production container, JVM flags, and runtime image. Results from a developer laptop do not prove production shares the same policy.
 
-## 9. AlgorithmConstraints và phạm vi enforcement
+## 9. AlgorithmConstraints and Enforcement Scope
 
-Java có interface `java.security.AlgorithmConstraints` để kiểm tra một thuật toán, key hoặc parameters có được phép trong một ngữ cảnh cụ thể hay không. Một số API TLS dùng cơ chế constraints để giới hạn thuật toán trong quá trình handshake.
+Java provides the `java.security.AlgorithmConstraints` interface to evaluate whether an algorithm, key, or parameters are permitted in a given context. Some TLS APIs use constraints to restrict algorithms during handshakes.
 
-AlgorithmConstraints không phải một công tắc toàn cục tự động bảo vệ mọi lời gọi JCA. Ứng dụng có thể cần policy wrapper riêng cho các operation như ký, mã hóa, giải mã, KDF hoặc xác minh dữ liệu lưu trữ.
+AlgorithmConstraints is not a global switch protecting every JCA call automatically. Applications often need dedicated policy wrappers for operations like signing, encryption, decryption, KDFs, or stored data verification.
 
-Khi thiết kế policy:
+When designing policy:
 
-- Dùng allowlist rõ ràng theo operation.
-- Kiểm tra key type và key size.
-- Kiểm tra tham số như PSS salt length, GCM tag length, nonce và KDF iteration.
-- Kiểm tra protocol version và peer capability.
-- Từ chối khi không có lựa chọn giao nhau đạt policy.
-- Ghi nhận quyết định mà không log key material hoặc secret.
+- Enforce explicit per-operation allowlists.
+- Validate key type and key size.
+- Validate parameters such as PSS salt length, GCM tag length, nonces, and KDF iterations.
+- Validate protocol versions and peer capabilities.
+- Reject operations when no compliant intersection exists.
+- Log policy decisions without logging key material or secrets.
 
-Không dựa vào một danh sách tên thuật toán để bao quát mọi biến thể. Ví dụ, cho phép AES không có nghĩa cho phép ECB; cho phép RSA không có nghĩa cho phép mọi padding và mọi key size.
+Never rely on a flat list of algorithm names to cover all variants. Permitting AES does not permit ECB; permitting RSA does not permit every padding and key size.
 
-## 10. Kiểm tra thuật toán mà provider cung cấp
+## 10. Inspecting Algorithms Offered by Providers
 
-Có thể liệt kê service của provider để biết runtime có implementation nào. Đây là bước inventory, không phải bước phê duyệt.
+You can enumerate provider services to see what implementations exist in the runtime. This is an inventory step, not an approval step.
 
 ~~~~java
 import java.security.Provider;
@@ -273,19 +273,19 @@ public class ProviderAlgorithmInventory {
 }
 ~~~~
 
-Một số lưu ý:
+Notes:
 
-- Provider có thể cung cấp alias; tên hiển thị không nhất thiết bao quát mọi tên tương đương.
-- Có implementation không có nghĩa mọi key hoặc parameter đều được hỗ trợ.
-- Provider có thể được thêm hoặc đổi thứ tự khi ứng dụng khởi động.
-- HSM provider có thể chỉ cung cấp một tập thuật toán khác provider phần mềm.
-- Provider name và version cần được ghi nhận trong inventory để so sánh môi trường.
+- Providers may register aliases; displayed names may not cover every equivalent name.
+- Having an implementation does not guarantee all keys or parameters are supported.
+- Providers may be added or reordered at startup.
+- HSM providers may expose a different algorithm subset than software providers.
+- Record provider name and version in inventory to compare environments.
 
-Không dùng kết quả liệt kê này làm allowlist tự động. Allowlist phải đến từ policy đã được đánh giá.
+Never use this enumeration output directly as an automated allowlist. Allowlists must originate from reviewed policy.
 
-## 11. Tạo allowlist cho operation mới
+## 11. Enforcing Allowlists for New Operations
 
-Một ứng dụng nên kiểm tra policy trước khi yêu cầu provider thực hiện operation. Ví dụ dưới đây giới hạn thuật toán chữ ký mới theo allowlist của service.
+An application should check policy before asking a provider to run an operation. The example below restricts new signatures to a service allowlist.
 
 ~~~~java
 import java.security.GeneralSecurityException;
@@ -320,11 +320,11 @@ public final class SigningPolicy {
 }
 ~~~~
 
-Đây chỉ là lớp kiểm soát tên thuật toán. Với RSASSA-PSS, ứng dụng còn phải cấu hình `PSSParameterSpec` thống nhất và kiểm tra loại/key size. Với Ed25519, cần kiểm tra provider và policy môi trường có cho phép hay không.
+This gates only the algorithm name. For RSASSA-PSS, the application must also configure consistent `PSSParameterSpec` values and validate key type/size. For Ed25519, confirm provider and environment policy support it.
 
-Trong production, không nhận trực tiếp tên thuật toán từ request rồi truyền vào getInstance. Client chỉ nên chọn một protocol version hoặc profile đã được server định nghĩa; server ánh xạ profile đó sang thuật toán và tham số được phê duyệt.
+In production, never take a raw algorithm string from a request and pass it directly to getInstance. Clients should only choose a server-defined protocol version or profile ID; the server maps that profile to approved algorithms and parameters.
 
-### Kiểm tra RSA key size
+### Checking RSA Key Size
 
 ~~~~java
 import java.security.GeneralSecurityException;
@@ -348,11 +348,11 @@ public class RsaKeyPolicy {
 }
 ~~~~
 
-Ngưỡng 2048 bit chỉ là ví dụ policy phổ biến cho nhiều hệ thống hiện tại. Một số tổ chức hoặc thời hạn bảo vệ dài có thể yêu cầu ngưỡng cao hơn. Không dùng ví dụ này thay cho policy chính thức, và không đánh giá key strength chỉ bằng modulus length nếu thuật toán hoặc parameters khác không phù hợp.
+The 2048-bit threshold is only a common policy illustration for many current systems. Organizations or long protection windows may mandate higher thresholds. Never substitute this snippet for formal policy, and never evaluate key strength solely by modulus length if other algorithms or parameters are weak.
 
-## 12. Ví dụ lựa chọn chữ ký mới
+## 12. Example Selecting Modern Signatures
 
-Khi tạo chữ ký mới, dùng profile đã được phê duyệt và lưu metadata phiên bản cùng dữ liệu. Ví dụ Ed25519:
+When generating new signatures, use an approved profile and persist version metadata alongside the data. Ed25519 example:
 
 ~~~~java
 import java.nio.charset.StandardCharsets;
@@ -390,58 +390,58 @@ public class ApprovedEd25519Signing {
 }
 ~~~~
 
-Ví dụ sinh key pair trong bộ nhớ để minh họa. Production cần nạp private key từ KeyStore/HSM hoặc signing service; public key phải được xác thực qua certificate path, pinning hoặc registry được quản trị.
+This example generates an in-memory key pair for illustration. Production must load private keys from KeyStore/HSM or a signing service; public keys must be validated via certificate path, pinning, or governed registries.
 
-Đừng chọn Ed25519 chỉ vì code ngắn. Xem xét yêu cầu FIPS, HSM, protocol đối tác, JDK/provider và khả năng xác minh lâu dài.
+Never choose Ed25519 just for concise code. Check FIPS rules, HSM capabilities, partner protocols, JDK/providers, and long-term verification compatibility.
 
-## 13. Thuật toán cũ trong chữ ký lịch sử
+## 13. Legacy Algorithms in Historical Signatures
 
-Chữ ký đã tạo bằng thuật toán cũ đặt ra vấn đề khác với chữ ký mới.
+Signatures created with legacy algorithms pose different problems than new signatures.
 
-Ví dụ, một kho tài liệu chứa chữ ký SHA1withRSA từ nhiều năm trước. Có thể cần xác minh tài liệu để phục vụ audit hoặc tranh chấp. Việc này cần đánh giá:
+For instance, a document archive holds SHA1withRSA signatures from years ago. Verifying them may be necessary for audits or disputes. That requires evaluating:
 
-- Chữ ký được tạo khi nào và có timestamp tin cậy hay không?
-- Certificate của signer có hợp lệ tại thời điểm ký không?
-- Có bằng chứng về trạng thái thu hồi tại thời điểm liên quan không?
-- Public key có nguồn gốc và identity binding đáng tin cậy không?
-- Thuật toán có bị khai thác trong bối cảnh dữ liệu đó không?
-- Nội dung và chữ ký có được lưu nguyên vẹn không?
-- Quy trình lưu trữ có chống thay thế, rollback và giả mạo không?
+- When was the signature created, and is there a trusted timestamp?
+- Was the signer's certificate valid at signing time?
+- Is revocation status evidence available for the relevant time?
+- Does the public key have trusted origin and identity binding?
+- Has the algorithm been exploited within that data's context?
+- Were the content and signature preserved intact?
+- Do storage workflows resist substitution, rollback, and tampering?
 
-Một chữ ký SHA-1 không trở nên an toàn trở lại chỉ vì ứng dụng xác minh được nó. Nếu không có bằng chứng thời điểm và nguồn gốc, kẻ tấn công có thể tạo một chữ ký mới bằng key bị lộ hoặc lợi dụng collision để làm sai lệch nội dung được xác nhận.
+A SHA-1 signature does not become secure again merely because an application can verify it. Without time and provenance evidence, an attacker could forge a fresh signature with a leaked key or exploit collisions to alter verified content.
 
-### Tách luồng ký mới và xác minh lịch sử
+### Separating New Signing from Historical Verification
 
-| Operation | Chính sách khuyến nghị |
+| Operation | Recommended policy |
 |---|---|
-| Ký dữ liệu mới | Chỉ thuật toán và parameters hiện hành |
-| Xác minh giao dịch trực tuyến | Chỉ profile hiện hành; từ chối legacy |
-| Xác minh archive lịch sử | Luồng riêng, key/policy rõ ràng, bằng chứng lịch sử và audit |
-| Nhập chữ ký từ bên ngoài | Không tự bật thuật toán theo metadata không tin cậy |
-| Chuyển đổi tài liệu | Giữ nguyên bản gốc, tạo bản mới được ký bằng profile hiện hành |
+| Sign new data | Current approved algorithms and parameters only |
+| Verify live online transactions | Current profiles only; reject legacy |
+| Verify historical archives | Isolated flow, explicit keys/policies, historical evidence, and auditing |
+| Import external signatures | Never enable algorithms dynamically from untrusted metadata |
+| Transform/upgrade documents | Preserve original artifact; create a new version signed under current profile |
 
-Không mở rộng allowlist trực tuyến chỉ để đọc archive. Nếu buộc phải hỗ trợ thuật toán legacy, cô lập verifier, giới hạn dữ liệu, key và mục đích, đồng thời có ngày kết thúc hỗ trợ.
+Never broaden online allowlists merely to read archives. If legacy verification is unavoidable, isolate the verifier, scope allowed datasets, keys, and purposes, and set a retirement date.
 
-## 14. Ciphertext cũ và migration sang AEAD
+## 14. Legacy Ciphertexts and Migration to AEAD
 
-Ciphertext được tạo bằng thuật toán hoặc mode cũ có thể cần giải mã trong nhiều năm. Không thể chỉ xóa provider hoặc key cũ nếu dữ liệu vẫn cần đọc.
+Ciphertexts created under older algorithms or modes may require decryption for years. You cannot simply delete old providers or keys while data remains readable.
 
-Quy trình migration điển hình:
+Typical migration workflow:
 
-1. Nhận diện format ciphertext, thuật toán, mode, padding, IV/nonce, tag/MAC và key version.
-2. Xác định key cũ, nguồn lưu trữ và quyền giải mã.
-3. Đưa decrypt legacy vào một service/worker có kiểm soát, giới hạn input và audit.
-4. Xác minh integrity nếu format cũ có MAC hoặc signature.
-5. Giải mã trong môi trường cô lập; không trả plaintext ra log hoặc telemetry.
-6. Mã hóa lại bằng AEAD hiện hành, ví dụ AES-GCM, với nonce mới duy nhất dưới key tương ứng.
-7. Ràng buộc metadata bằng AAD: tenant, object ID, schema version, purpose và key version.
-8. Lưu ciphertext mới cùng version marker, cập nhật index nguyên tử và kiểm tra đọc lại.
-9. Giữ bản cũ theo retention/rollback policy đã phê duyệt.
-10. Chỉ retire hoặc destroy key cũ khi mọi dependency, backup và archive đã được xử lý.
+1. Identify ciphertext format, algorithm, mode, padding, IV/nonce, tag/MAC, and key version.
+2. Locate the old key, storage source, and decryption permissions.
+3. Confine legacy decryption to a controlled service/worker with bounded inputs and auditing.
+4. Verify integrity if the legacy format includes a MAC or signature.
+5. Decrypt inside an isolated environment; never log or emit plaintext to telemetry.
+6. Re-encrypt using modern AEAD, e.g., AES-GCM, with a fresh unique nonce under the target key.
+7. Bind metadata via AAD: tenant, object ID, schema version, purpose, and key version.
+8. Persist the new ciphertext with version markers, update indexes atomically, and verify read-back.
+9. Retain legacy copies per approved retention/rollback policy.
+10. Retire or destroy legacy keys only after all dependencies, backups, and archives are processed.
 
-Với CBC cũ không có MAC, plaintext sau decrypt chưa được xác thực. Không coi việc padding hợp lệ là bằng chứng ciphertext không bị sửa. Thiết kế migration phải hạn chế oracle, tránh trả lỗi chi tiết cho người gửi và kiểm tra integrity độc lập nếu có bằng chứng tin cậy.
+For legacy CBC without MACs, decrypted plaintext is unauthenticated. Never treat valid padding as proof the ciphertext was untampered. Migration designs must prevent oracles, avoid leaking detailed errors to senders, and verify integrity independently where trusted evidence exists.
 
-### Versioned envelope
+### Versioned Envelope
 
 ~~~~json
 {
@@ -454,124 +454,124 @@ Với CBC cũ không có MAC, plaintext sau decrypt chưa được xác thực. 
 }
 ~~~~
 
-Envelope cần có schema rõ ràng và kiểm tra version trước khi giải mã. Không cho metadata không tin cậy tự quyết định algorithm hoặc keyId ngoài registry và allowlist. AAD phải được tái tạo đúng từ context đã xác thực; không tin tenant hoặc object ID chỉ vì chúng nằm trong envelope.
+Envelopes require an explicit schema and version validation prior to decryption. Never let untrusted metadata dictate algorithms or keyIds outside governed registries and allowlists. Reconstruct AAD from authenticated context; do not trust tenant or object IDs solely because they sit inside the envelope.
 
-## 15. Re-encrypt, re-wrap và rotate là các công việc khác nhau
+## 15. Re-encrypt, Re-wrap, and Rotate Are Distinct Tasks
 
-Khi thuật toán hoặc key cũ bị loại bỏ, phải xác định chính xác thao tác cần thực hiện:
+When retiring legacy algorithms or keys, pinpoint the exact operation needed:
 
-| Thao tác | Thay đổi | Khi cần |
+| Operation | What changes | When needed |
 |---|---|---|
-| Re-encrypt | Giải mã dữ liệu rồi mã hóa lại bằng thuật toán/key mới | Ciphertext dùng thuật toán hoặc mode cũ |
-| Re-wrap | Giữ nguyên DEK/data ciphertext, chỉ bọc DEK bằng KEK mới | KEK cũ cần thay thế, DEK và data cipher vẫn đạt policy |
-| Re-key | Tạo key material mới và chuyển dữ liệu sang key mới | Key cũ yếu, compromise hoặc policy yêu cầu |
-| Re-sign | Tạo chữ ký mới trên nội dung được xác nhận | Chữ ký mới cần profile hiện hành |
-| Re-hash password | Khi user đăng nhập hợp lệ, lưu password hash với KDF/parameters mới | Password hash legacy |
-| Re-issue certificate | Cấp certificate mới theo thuật toán/key/policy hiện hành | Certificate hoặc CA profile cũ |
+| Re-encrypt | Decrypt data then re-encrypt with a new algorithm/key | Ciphertext uses a deprecated algorithm or mode |
+| Re-wrap | Keep DEK/data ciphertext intact; re-wrap DEK under a new KEK | Old KEK needs replacement while DEK and data cipher still meet policy |
+| Re-key | Generate fresh key material and move data to the new key | Old key is weak, compromised, or policy requires replacement |
+| Re-sign | Generate a new signature over verified content | Signatures need a current approved profile |
+| Re-hash password | Upon valid user login, store password hash with new KDF/parameters | Legacy password hashes |
+| Re-issue certificate | Issue a new certificate under current algorithms/keys/policy | Legacy certificates or CA profiles |
 
-Re-wrap không sửa được thuật toán mã hóa dữ liệu nếu data ciphertext vẫn dùng DES hoặc AES-ECB. Re-encrypt dữ liệu không tự giải quyết việc private signing key cũ đã bị compromise. Mỗi migration phải xử lý đúng lớp crypto material.
+Re-wrapping does not fix data encryption if the underlying ciphertext still uses DES or AES-ECB. Re-encrypting data does not resolve a compromised private signing key. Each migration must target the right cryptographic layer.
 
-## 16. Password hash cũ và nâng cấp KDF
+## 16. Legacy Password Hashes and KDF Upgrades
 
-Password hash thường không thể “giải mã” để chuyển đổi trực tiếp. Khi người dùng đăng nhập thành công, ứng dụng có thể kiểm tra password bằng KDF cũ rồi tính lại bằng KDF và parameters mới.
+Password hashes generally cannot be "decrypted" for direct conversion. When a user logs in successfully, the application can verify the password with the legacy KDF and recompute it using modern KDFs and parameters.
 
-Một record password hash nên lưu:
+A password hash record should store:
 
-- Tên KDF và phiên bản.
-- Salt riêng, sinh ngẫu nhiên.
+- KDF name and version.
+- Unique, randomly generated salt.
 - Cost/iteration/memory/parallelism parameters.
-- Output hash.
+- Hash output.
 - Format version.
 
-Luồng nâng cấp:
+Upgrade flow:
 
-1. Đọc record và xác định KDF version bằng metadata.
-2. Kiểm tra password với đúng KDF cũ và parameters cũ.
-3. Nếu thất bại, từ chối đăng nhập như bình thường.
-4. Nếu thành công, tạo salt mới và hash bằng profile hiện hành.
-5. Ghi record mới theo transaction/CAS để tránh ghi đè thay đổi đồng thời.
-6. Xóa hoặc retire format cũ theo chính sách và theo dõi số lượng account còn legacy.
+1. Read the record and identify KDF version from metadata.
+2. Verify the password using the exact legacy KDF and parameters.
+3. On failure, reject login normally.
+4. On success, generate a fresh salt and hash using the current profile.
+5. Persist the updated record atomically via transaction/CAS to avoid overwriting concurrent updates.
+6. Retire legacy formats per policy and track remaining legacy account counts.
 
-Không tăng iteration count bằng cách sửa metadata nhưng giữ nguyên hash cũ. Muốn tăng cost phải tính lại từ password mà người dùng vừa cung cấp hoặc yêu cầu reset password.
+Never raise iteration counts by editing metadata while keeping the old hash bytes. Increasing cost requires recomputing from a user-supplied password or forcing a password reset.
 
-Không lưu password plaintext để migration hàng loạt. Với tài khoản lâu không đăng nhập, có thể dùng reset flow hoặc giữ verifier legacy trong thời hạn có giới hạn theo policy.
+Never store plaintext passwords for batch migration. For dormant accounts that have not logged in, use password reset flows or retain legacy verifiers under a policy-bounded window.
 
-## 17. Thuật toán cũ trong KeyStore và PKCS12
+## 17. Legacy Algorithms in KeyStores and PKCS12
 
-Keystore có thể chứa private key, certificate chain và tham số bảo vệ. Một file PKCS12 cũ có thể dùng PBE hoặc MAC algorithm yếu hơn profile mới.
+Keystores can hold private keys, certificate chains, and protection parameters. An older PKCS12 file may use weaker PBE or MAC algorithms than modern profiles.
 
-Cần phân biệt:
+Distinguish:
 
-- Thuật toán bảo vệ integrity của keystore.
-- Thuật toán bảo vệ private key entry.
-- Thuật toán của certificate signature.
-- Thuật toán của public/private key.
-- Thuật toán mà ứng dụng dùng khi ký hoặc mã hóa dữ liệu.
+- Algorithm protecting keystore integrity.
+- Algorithm protecting private key entries.
+- Certificate signature algorithm.
+- Public/private key algorithm.
+- Algorithm the application uses when signing or encrypting data.
 
-Một keystore được mở thành công không có nghĩa mọi certificate/key bên trong đều phù hợp policy. Ngược lại, một certificate có signature algorithm cũ không đồng nghĩa thuật toán bảo vệ container PKCS12 cũng là thuật toán đó.
+Opening a keystore successfully does not mean every certificate/key inside complies with policy. Conversely, a certificate with an old signature algorithm does not mean the PKCS12 container uses that same algorithm.
 
-Quy trình migration:
+Migration workflow:
 
-1. Inventory alias, entry type, certificate chain, key algorithm và key usage.
-2. Xác định keystore integrity/PBE parameters và khả năng tương thích JDK.
-3. Kiểm tra nguồn gốc trust của certificate.
-4. Xác định key nào còn cần ký, decrypt hoặc verify dữ liệu lịch sử.
-5. Tạo keystore mới theo profile được phê duyệt.
-6. Chuyển key/certificate bằng công cụ được kiểm soát, giữ quyền truy cập tối thiểu.
-7. Kiểm tra alias, chain, permissions và khả năng thực hiện operation.
-8. Triển khai song song có thời hạn, theo dõi lỗi và sau đó retire file cũ.
+1. Inventory aliases, entry types, certificate chains, key algorithms, and key usages.
+2. Check keystore integrity/PBE parameters and JDK compatibility.
+3. Verify certificate trust provenance.
+4. Determine which keys are still needed to sign, decrypt, or verify historical data.
+5. Create a new keystore under the approved profile.
+6. Transfer keys/certificates using controlled tooling with least privilege.
+7. Verify aliases, chains, permissions, and operational execution.
+8. Run dual-support for a bounded window, monitor errors, then retire the old file.
 
-Không xuất private key ra file tạm hoặc log để “chuyển nhanh”. Nếu key nằm trong HSM, dùng cơ chế migration/backup được HSM hỗ trợ và giữ nguyên non-exportability policy.
+Never export private keys to temporary files or logs to "migrate quickly." For HSM keys, use HSM-supported migration/backup mechanisms and preserve non-exportability policies.
 
-## 18. TLS và thuật toán bị disabled
+## 18. TLS and Disabled Algorithms
 
-TLS có thương lượng protocol version, cipher suite, signature scheme, group/key exchange và certificate chain. Một thuật toán có thể bị loại khỏi handshake bởi JDK security property hoặc policy của TLS provider.
+TLS negotiates protocol versions, cipher suites, signature schemes, key exchange groups, and certificate chains. An algorithm may be excluded from handshakes by JDK security properties or TLS provider policies.
 
-Các property như `jdk.tls.disabledAlgorithms` và `jdk.certpath.disabledAlgorithms` có thể ảnh hưởng tới các phần khác nhau của handshake:
+Properties like `jdk.tls.disabledAlgorithms` and `jdk.certpath.disabledAlgorithms` affect different parts of the handshake:
 
-- Protocol version quá cũ.
-- Cipher suite hoặc bulk cipher yếu.
-- Hash/signature algorithm không còn được phép.
-- RSA key size hoặc DH group không đạt ngưỡng.
-- Named curve bị loại.
-- Certificate path chứa thuật toán hoặc key không được phép.
+- Outdated protocol versions.
+- Weak cipher suites or bulk ciphers.
+- Disallowed hashes or signature algorithms.
+- RSA key sizes or DH groups below thresholds.
+- Removed named curves.
+- Certificate paths containing disallowed algorithms or keys.
 
-Một kết nối có thể thất bại dù ứng dụng gọi đúng hostname và trust store chứa CA. Cần đọc lỗi handshake, cấu hình TLS, certificate chain, server capability và security property.
+A connection can fail even when the application targets the right hostname and the trust store holds the CA. Inspect handshake errors, TLS configs, certificate chains, server capabilities, and security properties.
 
-Không giải quyết bằng cách bỏ toàn bộ `jdk.tls.disabledAlgorithms` hoặc bật TLS version cũ cho mọi kết nối. Nếu một đối tác legacy cần hỗ trợ tạm thời, tạo phạm vi ngoại lệ hẹp, có owner, giới hạn endpoint, thời hạn và kiểm toán. Tốt nhất là nâng cấp endpoint đối tác.
+Never fix errors by emptying `jdk.tls.disabledAlgorithms` or enabling obsolete TLS versions globally. If a legacy partner needs temporary support, scope a narrow exception with an owner, endpoint restriction, expiration date, and audit trail. Upgrading the partner endpoint is always preferred.
 
-## 19. Crypto agility và protocol version
+## 19. Crypto Agility and Protocol Versioning
 
-Crypto agility là khả năng thay đổi thuật toán và tham số mà không phải viết lại toàn bộ hệ thống hoặc làm mất khả năng đọc dữ liệu.
+Crypto agility is the ability to switch algorithms and parameters without rewriting the entire system or losing data readability.
 
-Một thiết kế có crypto agility cần:
+A crypto-agile design requires:
 
-- Version format và protocol.
-- Algorithm identifier nằm trong registry/allowlist.
-- Key identifier và key version rõ ràng.
-- Parameters được định nghĩa chính xác.
-- Quy tắc migration và retirement.
-- Cơ chế tương thích có thời hạn.
-- Test vectors và interoperability tests.
-- Audit và telemetry về thuật toán đang được dùng.
+- Versioned formats and protocols.
+- Algorithm identifiers in a governed registry/allowlist.
+- Unambiguous key identifiers and key versions.
+- Precisely defined parameters.
+- Migration and retirement rules.
+- Time-bounded compatibility mechanisms.
+- Test vectors and interoperability tests.
+- Auditing and telemetry tracking active algorithm usage.
 
-Không để sender tự chọn tùy ý thuật toán bằng một trường JSON rồi verifier tin theo. Server phải kiểm tra algorithm ID trong policy đã cấu hình cho tenant, purpose và protocol version.
+Never trust a sender to pick arbitrary algorithms via a JSON field. The server must validate algorithm IDs against configured policies for the tenant, purpose, and protocol version.
 
-### Ngăn downgrade
+### Preventing Downgrades
 
-Nếu client và server hỗ trợ nhiều profile, kẻ tấn công có thể cố ép hai bên chọn profile yếu hơn. Cần:
+When client and server support multiple profiles, attackers may try forcing both sides onto a weaker profile. Ensure:
 
-- Định nghĩa minimum acceptable version.
-- Bảo vệ negotiation transcript theo thiết kế protocol.
-- Không retry bằng thuật toán yếu hơn sau lỗi xác minh.
-- Không dùng “thử lần lượt mọi thuật toán” làm chiến lược tương thích.
-- Ghi nhận profile đã thương lượng và từ chối downgrade trái policy.
+- Minimum acceptable versions are enforced.
+- Negotiation transcripts are authenticated per protocol design.
+- Operations never retry with weaker algorithms after verification errors.
+- "Try every algorithm in sequence" is never used as a compatibility fallback.
+- Negotiated profiles are logged and policy-violating downgrades are rejected.
 
-Fallback phải là quyết định cấu hình rõ ràng, không phải phản ứng tự động trước lỗi mật mã.
+Fallback must be an explicit configuration decision, never an automatic reaction to cryptographic errors.
 
-## 20. Lộ trình loại bỏ thuật toán deprecated
+## 20. Roadmap for Retiring Deprecated Algorithms
 
-Một migration nên được chia thành các giai đoạn có thể đo lường.
+Migrations should proceed in measurable phases.
 
 ~~~~mermaid
 flowchart TD
@@ -587,52 +587,52 @@ flowchart TD
     A --> B --> C --> D --> E --> F --> G --> H --> I
 ~~~~
 
-### Giai đoạn 1: Inventory
+### Phase 1: Inventory
 
-Tìm thuật toán trong:
+Locate algorithms across:
 
-- Source code và dependency.
-- Configuration, environment và JVM flags.
-- Keystore, trust store và certificate.
-- Database metadata và ciphertext envelope.
-- Message queue, event archive và backup.
-- TLS endpoint, webhook và giao thức đối tác.
-- HSM/KMS key policy và signing service.
-- Password hash record và tài liệu ký số.
+- Source code and dependencies.
+- Configuration, environment variables, and JVM flags.
+- Keystores, trust stores, and certificates.
+- Database metadata and ciphertext envelopes.
+- Message queues, event archives, and backups.
+- TLS endpoints, webhooks, and partner protocols.
+- HSM/KMS key policies and signing services.
+- Password hash records and signed documents.
 
-Ghi lại operation, algorithm, mode, padding, key size, parameters, provider, key ID, data owner, retention và consumer.
+Record operation, algorithm, mode, padding, key size, parameters, provider, key ID, data owner, retention, and consumers.
 
-### Giai đoạn 2: Phân loại
+### Phase 2: Classification
 
-Mỗi mục được phân loại theo:
+Classify each finding by:
 
-- New write hay historical read.
-- Mức nhạy cảm và thời gian cần bảo vệ.
-- Có thể re-encrypt/re-sign/re-hash không.
-- Key còn tồn tại và có thể truy cập không.
-- Có phụ thuộc đối tác hoặc thiết bị không.
-- Rủi ro khi tiếp tục hỗ trợ.
-- Hạn cuối để loại bỏ.
+- New write vs. historical read.
+- Sensitivity and required protection duration.
+- Whether re-encryption/re-signing/re-hashing is feasible.
+- Whether keys still exist and remain accessible.
+- Partner or hardware dependencies.
+- Risk of continuing support.
+- Retirement deadline.
 
-### Giai đoạn 3: Triển khai reader mới
+### Phase 3: Deploy New Readers
 
-Deploy reader/verifier hỗ trợ format mới trước khi chuyển writer. Kiểm tra khả năng đọc cả format mới và format cũ theo policy. Không mở rộng legacy support ngoài đúng dataset hoặc endpoint đã inventory.
+Deploy readers/verifiers supporting the new format before switching writers. Verify reading both new and legacy formats per policy. Never expand legacy support beyond the inventoried datasets or endpoints.
 
-### Giai đoạn 4: Chuyển writer
+### Phase 4: Switch Writers
 
-Chuyển mọi dữ liệu mới sang profile hiện hành. Theo dõi telemetry để xác nhận không còn operation mới dùng thuật toán deprecated.
+Switch all new data writes to current profiles. Monitor telemetry to confirm no new operations invoke deprecated algorithms.
 
-### Giai đoạn 5: Migration dữ liệu
+### Phase 5: Migrate Data
 
-Re-encrypt, re-wrap, re-sign hoặc re-hash theo đúng loại dữ liệu. Dùng batch, idempotency, version marker và compare-and-set để tránh mất dữ liệu khi worker chạy lại hoặc có ghi đồng thời.
+Re-encrypt, re-wrap, re-sign, or re-hash as appropriate for each data class. Use batching, idempotency, version markers, and compare-and-set to avoid data loss on worker retries or concurrent writes.
 
-### Giai đoạn 6: Disable và retire
+### Phase 6: Disable and Retire
 
-Khi legacy usage bằng 0 hoặc nằm trong ngoại lệ được phê duyệt, disable operation cũ. Sau khi kiểm tra backup, archive, restore và legal hold, mới retire key/provider hoặc xóa dữ liệu theo policy.
+Once legacy usage hits zero or sits within approved exceptions, disable old operations. Only after checking backups, archives, restores, and legal holds should you retire keys/providers or purge data per policy.
 
-## 21. Java migration example: chỉ cho phép profile hiện hành
+## 21. Java Migration Example: Allowing Only Current Profiles
 
-Ví dụ sau minh họa cách ánh xạ protocol profile sang thuật toán được phép. Dữ liệu bên ngoài chỉ mang profile ID; server tự quyết định thuật toán.
+The following example maps protocol profiles to permitted algorithms. External inputs supply only a profile ID; the server determines the exact algorithm.
 
 ~~~~java
 import java.security.GeneralSecurityException;
@@ -664,13 +664,13 @@ public final class SignatureProfileRegistry {
 }
 ~~~~
 
-Ví dụ chưa cấu hình tham số PSS hoặc kiểm tra key size. Đây là trách nhiệm bắt buộc của profile hoàn chỉnh. Registry thực tế nên chứa algorithm, parameter set, minimum key size, key purpose, data format version và trạng thái lifecycle.
+This snippet omits PSS parameter configuration and key size checks, which are mandatory in a complete profile. Real registries should specify algorithm, parameter set, minimum key size, key purpose, data format version, and lifecycle status.
 
-Không cho phép request truyền chuỗi như `SHA1withRSA` để bypass registry. Nếu client yêu cầu profile cũ, server phải từ chối hoặc route sang archival verifier được cô lập và có policy riêng.
+Never allow requests to pass strings like `SHA1withRSA` to bypass the registry. If a client requests a legacy profile, the server must reject it or route it to an isolated archival verifier governed by separate policy.
 
-## 22. Ví dụ migration ciphertext theo version
+## 22. Versioned Ciphertext Migration Example
 
-Ví dụ minh họa envelope có version và allowlist thuật toán. Phần giải mã legacy cần được triển khai trong service migration riêng; code không tự động chọn thuật toán tùy ý từ dữ liệu.
+This example illustrates versioned envelopes and an algorithm allowlist. Legacy decryption should reside in a dedicated migration service; code must never dynamically accept arbitrary algorithms from data.
 
 ~~~~java
 import java.security.GeneralSecurityException;
@@ -717,194 +717,193 @@ public final class CiphertextFormatPolicy {
 }
 ~~~~
 
-Đoạn code chỉ là policy gate, không phải implementation mã hóa. Production phải xác minh format metadata, key reference, AAD, nonce/tag, tenant và authorization. Một flag boolean từ request không đủ để chứng minh caller được phép vào archival migration context; quyền đó phải đến từ service identity và policy server-side.
+This code is only a policy gate, not an encryption implementation. Production must validate format metadata, key references, AAD, nonces/tags, tenants, and authorization. A boolean flag from a request cannot authorize an archival migration context; authorization must come from server-side service identity and policy.
 
-## 23. Xử lý key cũ và key compromise
+## 23. Handling Legacy Keys and Key Compromise
 
-Thuật toán yếu và key bị compromise là hai vấn đề khác nhau:
+Weak algorithms and compromised keys are separate issues:
 
-- Thuật toán deprecated có thể vẫn dùng được để giải mã dữ liệu cũ nếu key chưa bị lộ và policy cho phép.
-- Key compromise có thể khiến ciphertext, chữ ký hoặc MAC bị mất tính tin cậy dù thuật toán vẫn mạnh.
-- Một thuật toán mạnh không cứu được key có entropy thấp hoặc bị lộ.
-- Re-wrap một DEK không khắc phục việc chính DEK đã bị lộ.
-- Re-sign bằng key mới không tự chứng minh tài liệu gốc chưa bị sửa trước migration.
+- A deprecated algorithm may still decrypt legacy data if the key was not exposed and policy permits.
+- Key compromise destroys the trustworthiness of ciphertexts, signatures, or MACs even when the algorithm itself remains strong.
+- A strong algorithm cannot rescue a low-entropy or leaked key.
+- Re-wrapping a DEK does not remediate a compromised DEK.
+- Re-signing with a new key does not prove the underlying document was unaltered prior to migration.
 
-Khi key cũ bị compromise, cần incident response:
+When a legacy key is compromised, execute incident response:
 
-1. Xác định key ID, provider, operation và thời gian bị ảnh hưởng.
-2. Cô lập quyền sử dụng key và ngăn tạo dữ liệu mới.
-3. Xác định ciphertext, signature, MAC, backup và archive phụ thuộc.
-4. Đánh giá tính toàn vẹn và nguồn gốc của dữ liệu cũ.
-5. Tạo key mới theo policy và cập nhật key registry.
-6. Re-encrypt hoặc re-sign dữ liệu có thể phục hồi từ nguồn tin cậy.
-7. Thu hồi certificate hoặc key binding nếu phù hợp.
-8. Lưu evidence, audit và quyết định xử lý lịch sử.
+1. Identify affected key IDs, providers, operations, and exposure windows.
+2. Isolate key usage permissions and block new data creation.
+3. Locate dependent ciphertexts, signatures, MACs, backups, and archives.
+4. Assess integrity and provenance of historical data.
+5. Generate new keys per policy and update the key registry.
+6. Re-encrypt or re-sign recoverable data from trusted sources.
+7. Revoke certificates or key bindings as appropriate.
+8. Preserve evidence, audit trails, and historical disposition decisions.
 
-Không xóa key cũ ngay nếu dữ liệu lịch sử vẫn cần decrypt hoặc verify, trừ khi compromise yêu cầu cô lập/destruction theo incident policy. Có thể cần giữ bản sao trong vùng recovery được kiểm soát, với quyền sử dụng hạn chế và audit nghiêm ngặt.
+Do not delete old keys immediately if historical data still requires decryption or verification, unless compromise mandates isolation/destruction per incident policy. Retaining a copy in a strictly controlled recovery zone with narrow access and strict auditing may be necessary.
 
-## 24. Telemetry và bằng chứng migration
+## 24. Telemetry and Migration Evidence
 
-Để loại bỏ thuật toán cũ, cần đo được việc sử dụng thực tế.
+Retiring old algorithms requires measuring real-world usage.
 
-Các metric hữu ích:
+Useful metrics:
 
-- Số operation theo algorithm/profile/provider.
-- Số lần ký mới bằng profile hiện hành.
-- Số lần verifier gặp signature legacy.
-- Số object/ciphertext còn theo format cũ.
-- Số password hash còn dùng KDF version cũ.
-- Số key cũ còn decrypt/unwrap.
-- Tỷ lệ migration thành công/thất bại.
-- Số lỗi interoperability theo đối tác.
-- Số request bị từ chối do deprecated algorithm hoặc downgrade.
-- Số endpoint TLS còn thương lượng protocol/cipher yếu.
+- Operations broken down by algorithm/profile/provider.
+- New signings using current profiles.
+- Legacy signatures encountered by verifiers.
+- Objects/ciphertexts remaining in legacy formats.
+- Password hashes still on legacy KDF versions.
+- Legacy keys still performing decrypt/unwrap.
+- Migration success/failure rates.
+- Interoperability errors by partner.
+- Requests rejected due to deprecated algorithms or downgrades.
+- TLS endpoints still negotiating weak protocols/ciphers.
 
-Log nên ghi algorithm ID, profile version, key ID đã được phép log, operation, caller identity và kết quả. Không log raw key, password, secret, plaintext hoặc toàn bộ dữ liệu nhạy cảm.
+Logs should record algorithm ID, profile version, log-safe key ID, operation, caller identity, and outcome. Never log raw keys, passwords, secrets, plaintext, or sensitive payloads.
 
-Một migration chỉ nên đóng khi đã kiểm tra cả primary data, replica, backup, archive, DR restore và consumer ít hoạt động. Một dashboard không có traffic trong 30 ngày chưa chắc chứng minh không còn dữ liệu cần giải mã sau nhiều năm.
+Never close a migration until primary data, replicas, backups, archives, DR restores, and low-traffic consumers have been verified. Thirty days of zero dashboard traffic does not guarantee multi-year archives no longer require decryption.
 
-## 25. Lỗi phổ biến khi loại bỏ thuật toán cũ
+## 25. Common Mistakes When Retiring Legacy Algorithms
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Remediation |
 |---|---|---|
-| `getInstance` thành công nhưng security review từ chối | Provider có implementation nhưng policy cấm | Thêm allowlist và kiểm tra key/parameters |
-| TLS handshake thất bại sau nâng JDK | Disabled algorithm hoặc protocol policy thay đổi | Đọc security property và nâng cấp peer |
-| Chữ ký archive không xác minh được | Digest/signature cũ hoặc certificate chain không còn hợp lệ | Dùng archival validation policy và evidence lịch sử |
-| Không giải mã được dữ liệu cũ | Key version hoặc provider cũ không còn | Khôi phục dependency và chạy migration có kiểm soát |
-| Migration tạo ciphertext không đọc được | AAD, nonce, tag hoặc format version không nhất quán | Chuẩn hóa envelope và test round-trip |
-| Password hash cũ vẫn tồn tại | Account chưa đăng nhập lại | Dùng reset flow hoặc deadline theo policy |
-| Đối tác ép thuật toán yếu | Negotiation cho phép downgrade | Giới hạn profile và từ chối retry yếu |
-| HSM không hỗ trợ thuật toán mới | Capability hoặc firmware/provider chưa phù hợp | Nâng cấp thiết bị/provider hoặc thiết kế phương án thay thế được phê duyệt |
-| Một service vẫn ký bằng thuật toán cũ | Config/secret alias chưa được cập nhật | Inventory runtime, deploy policy và monitor operation |
-| Rollback release làm bật lại thuật toán cũ | Legacy config được khôi phục cùng application | Tách policy control khỏi release rollback và bảo vệ minimum version |
+| `getInstance` succeeds but security review rejects | Provider has implementation, yet policy forbids it | Enforce allowlists and validate keys/parameters |
+| TLS handshake fails after JDK upgrade | Disabled algorithms or protocol policy changed | Inspect security properties and upgrade peers |
+| Archive signature fails verification | Legacy digest/signature or expired/invalid cert chain | Apply archival validation policy and historical evidence |
+| Unable to decrypt old data | Legacy key version or provider removed | Restore dependencies and run controlled migration |
+| Migration produces unreadable ciphertext | Inconsistent AAD, nonce, tag, or format version | Standardize envelopes and run round-trip tests |
+| Legacy password hashes linger | Dormant accounts never logged back in | Use password reset flows or policy deadlines |
+| Partner forces weak algorithm | Negotiation allows downgrade | Restrict profiles and reject weak retries |
+| HSM lacks new algorithm | Capability or firmware/provider mismatch | Upgrade hardware/provider or design approved alternatives |
+| One service still signs with old algorithm | Unupdated config or secret alias | Inventory runtime, deploy policy, and monitor operations |
+| Release rollback re-enables old algorithm | Legacy config rolled back with application | Decouple policy controls from app rollbacks and enforce minimum versions |
 
-Không sửa lỗi bằng cách bật lại tất cả thuật toán cũ. Xác định chính xác operation, peer, data format và key dependency trước khi quyết định ngoại lệ.
+Never fix failures by globally re-enabling all legacy algorithms. Pinpoint the exact operation, peer, data format, and key dependency before approving an exception.
 
-## 26. Checklist triển khai
+## 26. Implementation Checklist
 
-### Inventory và policy
+### Inventory and Policy
 
-- [ ] Liệt kê thuật toán trong code, config, protocol, key store, KMS/HSM và dữ liệu lưu trữ.
-- [ ] Ghi đủ primitive, mode, padding, key size và parameters.
-- [ ] Phân loại deprecated, legacy, weak, disabled và prohibited.
-- [ ] Có owner, data classification và retention cho mỗi dependency.
-- [ ] Có allowlist theo operation và protocol version.
-- [ ] Có ngưỡng key size, curve, nonce, tag và KDF cost.
-- [ ] Đọc đúng Java security property của runtime production.
+- [ ] Enumerate algorithms across code, configs, protocols, keystores, KMS/HSM, and stored data.
+- [ ] Record full primitive, mode, padding, key size, and parameters.
+- [ ] Classify deprecated, legacy, weak, disabled, and prohibited items.
+- [ ] Assign owner, data classification, and retention for each dependency.
+- [ ] Establish per-operation and per-protocol-version allowlists.
+- [ ] Set thresholds for key sizes, curves, nonces, tags, and KDF costs.
+- [ ] Inspect exact Java security properties on production runtimes.
 
 ### Migration
 
-- [ ] Reader mới được triển khai và kiểm thử trước writer.
-- [ ] Writer mới chỉ dùng profile hiện hành.
-- [ ] Ciphertext có format version, key ID và AAD rõ ràng.
-- [ ] Password hash có migration-on-login hoặc reset plan.
-- [ ] Chữ ký lịch sử được xử lý trong luồng archival riêng.
-- [ ] Re-encrypt, re-wrap, re-sign và re-key được phân biệt.
-- [ ] Migration có batch, idempotency, CAS và kiểm tra round-trip.
-- [ ] Có rollback plan không làm tái bật thuật toán yếu.
+- [ ] New readers are deployed and tested before writers.
+- [ ] New writers use current profiles exclusively.
+- [ ] Ciphertexts carry explicit format version, key ID, and AAD.
+- [ ] Password hashes have migration-on-login or reset plans.
+- [ ] Historical signatures are isolated in archival workflows.
+- [ ] Re-encrypt, re-wrap, re-sign, and re-key are clearly distinguished.
+- [ ] Migrations use batching, idempotency, CAS, and round-trip checks.
+- [ ] Rollback plans never re-enable weak algorithms.
 
-### Vận hành và loại bỏ
+### Operations and Retirement
 
-- [ ] Telemetry cho biết còn operation legacy hay không.
-- [ ] Kiểm tra replica, backup, archive và DR.
-- [ ] Có kế hoạch cho đối tác và thiết bị HSM/KMS.
-- [ ] Có deadline và owner cho ngoại lệ.
-- [ ] Có test ngăn downgrade và fallback yếu.
-- [ ] Chỉ retire key/provider khi dependency đã được xử lý.
-- [ ] Lưu audit evidence và quyết định phê duyệt.
+- [ ] Telemetry tracks whether legacy operations persist.
+- [ ] Replicas, backups, archives, and DR paths are verified.
+- [ ] Partner and HSM/KMS upgrade plans exist.
+- [ ] Exceptions have deadlines and owners.
+- [ ] Tests prevent downgrades and weak fallbacks.
+- [ ] Legacy keys/providers are retired only after dependencies clear.
+- [ ] Audit evidence and approval decisions are preserved.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-**1. Deprecated algorithm có nghĩa là JDK đã xóa implementation không?**
+**1. Does a deprecated algorithm mean the JDK deleted the implementation?**
 
-Không. Thuật toán có thể vẫn tồn tại để tương thích; trạng thái deprecated là tín hiệu cần ngừng dùng cho mục đích mới.
+No. Implementations often remain for compatibility; deprecated signals stopping use for new purposes.
 
-**2. `Signature.getInstance("SHA1withRSA")` thành công có chứng minh SHA1withRSA được phép không?**
+**2. Does `Signature.getInstance("SHA1withRSA")` succeeding prove SHA1withRSA is permitted?**
 
-Không. Nó chỉ cho biết provider tìm được implementation. Ứng dụng cần policy và runtime enforcement riêng.
+No. It only shows a provider supplied an implementation. Applications need dedicated policies and runtime enforcement.
 
-**3. Deprecated khác disabled thế nào?**
+**3. How does deprecated differ from disabled?**
 
-Deprecated là trạng thái khuyến cáo ngừng dùng; disabled là bị chặn trong một phạm vi runtime hoặc policy cụ thể.
+Deprecated means discouraged from further use; disabled means blocked within a specific runtime or policy scope.
 
-**4. Vì sao MD5 và SHA-1 không phù hợp cho chữ ký mới?**
+**4. Why are MD5 and SHA-1 unsuitable for new signatures?**
 
-Collision attack làm suy yếu khả năng ràng buộc chữ ký với đúng nội dung dự kiến.
+Collision attacks undermine the binding between a signature and its intended content.
 
-**5. AES có bị deprecated chỉ vì ứng dụng dùng ECB không?**
+**5. Is AES deprecated merely because an application uses ECB?**
 
-Không. AES là primitive; ECB là mode. Cần thay mode không an toàn bằng AEAD phù hợp.
+No. AES is the primitive; ECB is the mode. Replace the insecure mode with a suitable AEAD.
 
-**6. `jdk.tls.disabledAlgorithms` có chặn mọi lời gọi Cipher trong JCA không?**
+**6. Does `jdk.tls.disabledAlgorithms` block every Cipher call in JCA?**
 
-Không. Property này chủ yếu áp dụng trong ngữ cảnh TLS; không phải allowlist toàn cục cho mọi JCA operation.
+No. That property primarily governs TLS contexts and is not a global allowlist for all JCA operations.
 
-**7. Provider inventory có phải allowlist bảo mật không?**
+**7. Is a provider inventory a security allowlist?**
 
-Không. Inventory mô tả implementation có sẵn; allowlist phải được phê duyệt theo policy.
+No. An inventory catalogs available implementations; allowlists must be approved by policy.
 
-**8. Vì sao cần kiểm tra key size và parameters ngoài tên thuật toán?**
+**8. Why check key sizes and parameters beyond algorithm names?**
 
-Cùng thuật toán có thể dùng key hoặc parameters không đủ mạnh.
+The same algorithm can be configured with insufficient key lengths or weak parameters.
 
-**9. Có thể tiếp tục xác minh chữ ký SHA-1 lịch sử không?**
+**9. Can historical SHA-1 signatures still be verified?**
 
-Chỉ khi có policy archival riêng, nguồn gốc và bằng chứng lịch sử phù hợp; không mở nó cho giao dịch mới.
+Only under isolated archival policies backed by appropriate provenance and historical evidence; never enable them for new transactions.
 
-**10. Re-wrap có thay đổi data ciphertext không?**
+**10. Does re-wrapping alter data ciphertext?**
 
-Thông thường không. Re-wrap thay lớp bảo vệ DEK bằng KEK mới; nếu data cipher cũ yếu thì cần re-encrypt.
+Normally no. Re-wrapping swaps the DEK's protection layer under a new KEK; if the underlying data cipher is weak, re-encryption is required.
 
-**11. Có thể chuyển password hash cũ bằng cách thay tên KDF trong database không?**
+**11. Can legacy password hashes be upgraded by renaming the KDF in the database?**
 
-Không. Phải có password người dùng sau lần xác thực thành công hoặc yêu cầu reset để tính hash mới.
+No. You need the user's plaintext password upon successful authentication or a password reset to recompute the hash.
 
-**12. Vì sao không bật lại mọi thuật toán yếu khi TLS handshake thất bại?**
+**12. Why avoid re-enabling all weak algorithms when a TLS handshake fails?**
 
-Làm vậy mở rộng bề mặt tấn công cho mọi kết nối dùng runtime và có thể cho phép downgrade.
+Doing so widens the attack surface for every connection sharing the runtime and can enable downgrades.
 
-**13. Vì sao phải version ciphertext format?**
+**13. Why version ciphertext formats?**
 
-Để xác định đúng algorithm, parameters, key reference và quy trình giải mã/migration.
+To unambiguously determine the algorithm, parameters, key reference, and decryption/migration path.
 
-**14. Metadata algorithm do client gửi có thể được tin trực tiếp không?**
+**14. Can algorithm metadata sent by a client be trusted directly?**
 
-Không. Server phải kiểm tra profile trong allowlist và áp dụng policy theo context.
+No. The server must validate profiles against an allowlist and enforce context-specific policy.
 
-**15. Khi nào được retire key cũ?**
+**15. When can legacy keys be retired?**
 
-Khi mọi dependency gồm primary data, replica, backup, archive và DR đã được xử lý hoặc có ngoại lệ được phê duyệt.
+Once all dependencies—primary data, replicas, backups, archives, and DR—are processed or governed by approved exceptions.
 
-**16. Key compromise khác thuật toán deprecated như thế nào?**
+**16. How does key compromise differ from a deprecated algorithm?**
 
-Deprecated là vấn đề của primitive/profile; compromise là bí mật hoặc quyền sử dụng key đã bị lộ. Cách xử lý có thể khác nhau.
+Deprecation concerns the primitive/profile; compromise means key secrets or usage rights were exposed. Remediation differs accordingly.
 
-**17. Vì sao cần triển khai reader mới trước writer mới?**
+**17. Why deploy new readers before new writers?**
 
-Để mọi consumer có thể đọc format mới trước khi dữ liệu mới được tạo ra.
+So every consumer can read the new format before new records begin appearing.
 
-**18. Crypto agility là gì?**
+**18. What is crypto agility?**
 
-Khả năng thay thuật toán, key và parameters theo policy mà không làm mất khả năng đọc dữ liệu hoặc liên thông.
+The ability to change algorithms, keys, and parameters per policy without losing data readability or interoperability.
 
-**19. Fallback sang thuật toán yếu hơn sau lỗi có an toàn không?**
+**19. Is falling back to a weaker algorithm after an error safe?**
 
-Không. Fallback phải được cấu hình và phê duyệt rõ; không tự động hạ cấp khi có lỗi.
+No. Fallbacks must be explicitly configured and approved; never automatically downgrade on errors.
 
-**20. Khi nào migration được coi là hoàn tất?**
+**20. When is a migration considered complete?**
 
-Khi writer mới đã chuyển đổi, legacy usage được xử lý, dữ liệu/backup/archive được kiểm tra và các operation cũ đã được disable theo kế hoạch.
+When writers have transitioned, legacy usage is resolved, data/backups/archives are verified, and legacy operations are disabled per plan.
 
-## 28. Tài liệu tham khảo
+## 28. References
 
-- Java SE 17 Security Developer's Guide: JCA, provider, security properties và thuật toán.
-- Java Cryptography Architecture (JCA) Reference Guide: provider architecture và API.
-- Java Security Standard Algorithm Names: tên chuẩn cho Cipher, Signature, MessageDigest, Mac và KeyAgreement.
-- Java SE 17 `java.security.AlgorithmConstraints`: kiểm tra thuật toán, key và parameters trong các ngữ cảnh hỗ trợ.
+- Java SE 17 Security Developer's Guide: JCA, providers, security properties, and algorithms.
+- Java Cryptography Architecture (JCA) Reference Guide: provider architecture and APIs.
+- Java Security Standard Algorithm Names: canonical names for Cipher, Signature, MessageDigest, Mac, and KeyAgreement.
+- Java SE 17 `java.security.AlgorithmConstraints`: validating algorithms, keys, and parameters in supported contexts.
 - NIST SP 800-131A Rev. 2 — Transitioning the Use of Cryptographic Algorithms and Key Lengths.
 - NIST SP 800-57 Part 1 — Recommendation for Key Management.
 - NIST SP 800-56A/56B — Recommendation for Pair-Wise Key-Establishment Schemes.
 - RFC 8017 — PKCS #1: RSA Cryptography Specifications.
 - RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3.
-- Tài liệu JDK vendor/provider/HSM đang triển khai, đặc biệt về disabled algorithms, key size và compatibility.
-
+- Documentation from your deployed JDK vendor/provider/HSM, particularly regarding disabled algorithms, key sizes, and compatibility.

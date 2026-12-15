@@ -1,611 +1,611 @@
-# Bảng kiểm trước khi phát hành
+# Pre-Release Checklist
 
-## 1. Vì sao cần bảng kiểm quyền riêng tư trước release?
+## 1. Why Do We Need a Pre-Release Privacy Checklist?
 
-Một tính năng mới sắp phát hành. Đội sản phẩm đã hoàn tất giao diện, kỹ thuật đã qua kiểm thử chức năng, bảo mật đã rà soát lỗ hổng. Tuy nhiên, phiên bản mới bắt đầu gửi sự kiện sử dụng tới nhà cung cấp analytics, lưu thêm lịch sử tìm kiếm và cho nhân viên hỗ trợ xem một số trường hồ sơ khách hàng.
+A new feature is about to ship. Product finished the UI, engineering passed functional tests, and security reviewed vulnerabilities. However, the new release begins sending usage events to an analytics vendor, storing extra search history, and letting support staff view certain customer profile fields.
 
-Nếu chỉ kiểm tra ứng dụng có chạy đúng hay không, tổ chức có thể bỏ sót những câu hỏi quan trọng: dữ liệu mới có thật sự cần thiết không, mục đích đã được xác định và thông báo chưa, bên nhận đã được phê duyệt chưa, quyền truy cập có bị mở rộng quá mức không, dữ liệu có thời hạn lưu rõ ràng không, người dùng có thực hiện được lựa chọn và quyền của mình không?
+Testing solely whether the app works leaves critical questions unanswered: is the new data genuinely necessary, were purposes defined and disclosed, were recipients approved, were permissions over-expanded, do clear retention limits exist, and can users exercise their choices and rights?
 
-**Bảng kiểm trước khi phát hành (privacy release checklist)** là công cụ rà soát có cấu trúc để xác định một sản phẩm, tính năng, thay đổi kiến trúc hoặc hoạt động xử lý dữ liệu cá nhân đã sẵn sàng đưa vào môi trường thực tế hay chưa. Bảng kiểm chuyển các nguyên tắc bảo vệ quyền riêng tư thành câu hỏi cụ thể, bằng chứng cần xem, người chịu trách nhiệm và điều kiện quyết định phát hành.
+A **pre-release privacy checklist** is a structured review tool for determining whether a product, feature, architectural change, or personal data processing activity is ready for production. It turns privacy principles into concrete questions, required evidence, accountable owners, and release-gating criteria.
 
-Trong module SECURITY_DATA_PROTECTION_PRIVACY, bảng kiểm này gắn với toàn bộ vòng đời dữ liệu cá nhân: xác định mục đích, giảm thu thập, thông báo minh bạch, Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu, quyền của chủ thể và đánh giá tác động quyền riêng tư.
+In the `SECURITY_DATA_PROTECTION_PRIVACY` module, this checklist spans the entire personal data lifecycle: purpose specification, collection minimization, transparent notice, Privacy by Design, sharing management, retention, data deletion, subject rights, and privacy impact assessments.
 
-**Một mục được đánh dấu hoàn tất phải có bằng chứng phù hợp.** Việc có tài liệu chính sách, một checkbox trong ticket hoặc lời xác nhận “đã kiểm tra” không tự chứng minh hệ thống thực hiện đúng trong môi trường phát hành.
+**Marking an item complete requires appropriate evidence.** Having a policy document, ticking a ticket checkbox, or saying "checked" does not prove the system behaves properly in the release environment.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
-1. Xác định phạm vi thay đổi và hoạt động xử lý dữ liệu bị ảnh hưởng trước release.
-2. Rà soát mục đích, căn cứ xử lý, loại dữ liệu, nhóm chủ thể, bên nhận và thời hạn lưu.
-3. Kiểm tra thiết kế minh bạch, lựa chọn, quyền truy cập và cơ chế thực hiện quyền của chủ thể.
-4. Xác minh kiểm soát kỹ thuật, kiểm thử quyền, retention, deletion, logging, vendor và ứng phó sự cố.
-5. Phân loại điểm chưa đạt, điều kiện chặn phát hành, ngoại lệ và rủi ro còn lại.
-6. Lập quyết định go/no-go có người phê duyệt, bằng chứng và kế hoạch theo dõi sau phát hành.
+After this lesson, learners will be able to:
+1. Identify the scope of changes and impacted data processing activities before release.
+2. Review purposes, processing bases, data categories, subject groups, recipients, and retention periods.
+3. Verify transparency design, choices, access permissions, and subject rights mechanisms.
+4. Verify technical controls, permission tests, retention, deletion, logging, vendors, and incident readiness.
+5. Classify open findings, release-blocking conditions, exceptions, and residual risks.
+6. Formulate go/no-go decisions with approvers, evidence, and post-release monitoring plans.
 
-## 2. Phạm vi áp dụng và thời điểm sử dụng
+## 2. Scope of Application and Timing
 
-Bảng kiểm phù hợp cho:
-- Phát hành sản phẩm hoặc tính năng mới có xử lý dữ liệu cá nhân.
-- Thêm trường dữ liệu, sự kiện analytics, SDK, cookie hoặc tracker.
-- Thay đổi mục đích, căn cứ xử lý, thông báo hoặc lựa chọn của người dùng.
-- Mở API, GraphQL, webhook, export hoặc quyền truy cập mới.
-- Thêm nhà cung cấp, bên xử lý phụ, vùng lưu trữ hoặc tích hợp AI.
-- Thay đổi thời hạn lưu, backup, xóa hoặc luồng thực hiện quyền.
-- Thay đổi mô hình phân quyền, tenant, tìm kiếm, logging hoặc kiến trúc dữ liệu.
-- Phát hành model, profiling, chấm điểm hoặc quyết định tự động.
-- Di chuyển dữ liệu, hợp nhất hệ thống hoặc kết thúc dịch vụ.
+The checklist applies to:
+- Launching new products or features that process personal data.
+- Adding data fields, analytics events, SDKs, cookies, or trackers.
+- Changing purposes, processing bases, notices, or user choices.
+- Exposing new APIs, GraphQL fields, webhooks, exports, or access permissions.
+- Adding vendors, subprocessors, storage regions, or AI integrations.
+- Modifying retention periods, backups, deletion, or rights workflows.
+- Changing authorization models, tenancy, search, logging, or data architectures.
+- Releasing models, profiling, scoring, or automated decision-making.
+- Migrating data, merging systems, or sunsetting services.
 
-Không phải mọi bản sửa giao diện nhỏ đều cần chạy toàn bộ bảng kiểm như một dự án lớn. Tuy nhiên, quy trình thay đổi phải có bước screening để xác định thay đổi có tác động tới dữ liệu, mục đích, chủ thể, bên nhận, quyền hoặc rủi ro hay không. Một thay đổi code nhỏ có thể tạo tác động lớn nếu nó mở thêm trường response hoặc bật SDK mới.
+Not every minor UI tweak requires running the entire checklist like a major project. However, change management must include a screening step to determine whether a change affects data, purposes, subjects, recipients, rights, or risk. A tiny code change can create major impact if it exposes an extra response field or turns on a new SDK.
 
-| Thời điểm | Mục tiêu | Đầu ra |
-| --- | --- | --- |
-| Trước khi chốt thiết kế | Nhận diện thay đổi và ngăn vấn đề từ sớm | Screening, data flow, quyết định review |
-| Trước production release | Chứng minh control và điều kiện đã sẵn sàng | Checklist, bằng chứng, kết quả test, sign-off |
-| Sau release | Xác minh hành vi thực tế và xử lý thay đổi | Monitoring, issue, review theo trigger |
+| Timing | Objective | Output |
+|---|---|---|
+| Before locking design | Catch changes and prevent issues early | Screening, data flows, review decisions |
+| Before production release | Prove controls and conditions are ready | Checklist, evidence, test results, sign-off |
+| Post-release | Verify real behavior and manage changes | Monitoring, issues, trigger-based reviews |
 
-Bảng kiểm không thay thế PIA/DPIA, legal review, security assessment, kiểm thử chức năng hoặc quy trình quản lý thay đổi. Nó liên kết kết quả của các hoạt động đó vào quyết định phát hành.
+The checklist does not replace a PIA/DPIA, legal review, security assessment, functional testing, or change management. It ties outputs from those activities into the release decision.
 
-## 3. Cách sử dụng và trạng thái kiểm tra
+## 3. Usage and Check Statuses
 
-Với từng câu hỏi, ghi trạng thái, bằng chứng, owner và ghi chú/điều kiện.
+For each question, record status, evidence, owner, and notes/conditions.
 
-| Trạng thái | Ý nghĩa | Cách xử lý |
-| --- | --- | --- |
-| PASS | Đạt và có bằng chứng phù hợp với phạm vi | Tiếp tục các gate còn lại |
-| FAIL | Không đạt hoặc kiểm thử cho thấy control không hoạt động | Khắc phục và kiểm tra lại |
-| BLOCKED | Chưa thể đánh giá do thiếu dữ liệu, quyền, bằng chứng hoặc người xác nhận | Không tự đánh dấu PASS; chỉ định người giải quyết |
-| N/A | Không áp dụng với phạm vi cụ thể | Ghi căn cứ và người duyệt |
-| CONDITIONAL | Chỉ đạt khi điều kiện được hoàn thành hoặc giới hạn được thực thi | Ghi điều kiện, owner, hạn và cách kiểm chứng |
-| NOT STARTED | Chưa thực hiện | Lập công việc và đánh giá tác động tới lịch phát hành |
+| Status | Meaning | Handling |
+|---|---|---|
+| PASS | Met with evidence matching scope | Proceed to remaining gates |
+| FAIL | Unmet or tests show control fails | Remediate and re-test |
+| BLOCKED | Cannot assess due to missing data, access, evidence, or confirmer | Never auto-mark PASS; assign resolver |
+| N/A | Inapplicable to exact scope | Record basis and approver |
+| CONDITIONAL | Met only once condition completes or guardrail is enforced | Record condition, owner, deadline, and verification method |
+| NOT STARTED | Not yet executed | Schedule task and assess release-schedule impact |
 
-Nên tách trạng thái triển khai:
-- **Planned:** mới có kế hoạch hoặc ticket.
-- **Implemented:** đã triển khai.
-- **Verified:** đã kiểm tra trên cấu hình/môi trường phù hợp.
-- **Monitored:** đã có cơ chế theo dõi vận hành.
+Separate implementation states:
+- **Planned:** only a plan or ticket exists.
+- **Implemented:** built/deployed.
+- **Verified:** tested against the target configuration/environment.
+- **Monitored:** operational monitoring active.
 
-Cấu hình có trong code nhưng chưa bật ở production không phải control đã được xác minh. Ticket đã tạo không phải bằng chứng vấn đề đã khắc phục.
+Code containing a config not yet enabled in production is not a verified control. An open ticket is not evidence a bug was fixed.
 
-### Mẫu một dòng checklist
+### Sample Checklist Row
 
-| Check ID | Câu hỏi | Trạng thái | Bằng chứng | Owner | Ghi chú |
-| --- | --- | --- | --- | --- | --- |
-| PRIV-01 | Mục đích và phạm vi dữ liệu đã được phê duyệt? | PASS | Processing record v3, decision PR-18 | Product owner | Scope phiên bản |
-| PRIV-02 | Event mới chỉ gửi trường đã duyệt? | BLOCKED | Chưa có network capture | Analytics owner | Chưa bật tracking |
-| PRIV-03 | TTL đã chạy đúng trong môi trường thử? | FAIL | Expiry test vẫn đọc được bản ghi | Data platform | Chặn luồng liên quan |
+| Check ID | Question | Status | Evidence | Owner | Notes |
+|---|---|---|---|---|---|
+| PRIV-01 | Are purposes and data scope approved? | PASS | Processing record v3, decision PR-18 | Product owner | Release scope |
+| PRIV-02 | Do new events send only approved fields? | BLOCKED | Missing network capture | Analytics owner | Tracking not yet enabled |
+| PRIV-03 | Does TTL run properly in test env? | FAIL | Expiry test still reads record | Data platform | Blocks affected flow |
 
-Các dòng chỉ là ví dụ minh họa, không phải kết quả kiểm tra một hệ thống thật.
+Rows are illustrative examples only, not real system audit results.
 
-## 4. Bước 0 — Xác định thay đổi và phạm vi release
+## 4. Step 0 — Define Changes and Release Scope
 
-Trước khi rà soát chi tiết, phải biết chính xác thứ gì sắp đưa vào production.
+Before detailed review, know exactly what is entering production.
 
-### Checklist phạm vi
+### Scope Checklist
 
-- [ ] Có tên release, phiên bản/build, ngày dự kiến và môi trường đích.
-- [ ] Có mô tả thay đổi chức năng và kỹ thuật liên quan.
-- [ ] Xác định service, API, database, SDK, queue, storage và vendor bị ảnh hưởng.
-- [ ] Liệt kê nhóm chủ thể: khách hàng, nhân viên, người dùng ứng dụng, người đại diện hoặc bên thứ ba.
-- [ ] Xác định hoạt động xử lý mới, thay đổi hoặc kết thúc.
-- [ ] So sánh luồng dữ liệu trước và sau thay đổi.
-- [ ] Xác định quốc gia/khu vực cung cấp dịch vụ, lưu trữ và truy cập hỗ trợ khi liên quan.
-- [ ] Chỉ rõ phần ngoài phạm vi và lý do.
-- [ ] Xác định owner chịu trách nhiệm trả lời câu hỏi chưa rõ.
-- [ ] Kiểm tra thay đổi có ảnh hưởng PIA/DPIA, hợp đồng, thông báo hoặc quyền chủ thể hiện có không.
+- [ ] Release name, version/build, target date, and target environment recorded.
+- [ ] Functional and technical changes described.
+- [ ] Affected services, APIs, databases, SDKs, queues, storage, and vendors identified.
+- [ ] Subject groups listed: customers, employees, app users, representatives, or third parties.
+- [ ] New, modified, or retired processing activities identified.
+- [ ] Before-and-after data flows compared.
+- [ ] Service delivery, storage, and support-access countries/regions identified where relevant.
+- [ ] Out-of-scope items and rationale explicitly noted.
+- [ ] Accountable owner assigned to answer open questions.
+- [ ] Checked whether changes affect existing PIA/DPIA, contracts, notices, or subject rights.
 
-### Ví dụ: thay analytics SDK
+### Example: Swapping an Analytics SDK
 
-Trước release, ứng dụng chỉ gửi event tới hệ thống nội bộ. Phiên bản mới thêm SDK bên thứ ba và gửi ID thiết bị, màn hình đã xem và thời điểm sự kiện.
+Prior to release, the app sent events only to internal systems. The new version adds a third-party SDK sending stable device IDs, screen names, and event timestamps.
 
-Phạm vi cần gồm mã SDK và cấu hình client, event do ứng dụng phát, metadata tự thu thập bởi SDK, gateway/backend nếu có server-side forwarding, vendor/subprocessor/nơi xử lý/log, cơ chế lựa chọn theo mục đích khi áp dụng và luồng yêu cầu truy cập/xóa.
+Scope must cover SDK code and client config, app-emitted events, SDK auto-collected metadata, gateways/backends if server-side forwarding exists, vendors/subprocessors/locations/logs, purpose-based choice mechanisms where applicable, and access/deletion request flows.
 
-Chỉ đánh giá file cấu hình SDK mà không kiểm tra request thực sẽ bỏ sót metadata tự động hoặc đường gửi khác.
+Inspecting only the SDK config file without capturing live requests misses auto-collected metadata or alternate transmission paths.
 
-### Bằng chứng cần có
+### Required Evidence
 
-Release note, ticket thay đổi, architecture/data flow, danh sách service/API/schema, danh sách vendor, processing activity record, danh sách nhóm chủ thể và quyết định screening. Tài liệu cần đúng phiên bản sắp phát hành.
+Release notes, change tickets, architecture/data flows, service/API/schema lists, vendor lists, processing activity records, subject group lists, and screening decisions. Documents must match the exact version slated for release.
 
-## 5. Bước 1 — Mục đích, căn cứ xử lý và giới hạn sử dụng
+## 5. Step 1 — Purposes, Processing Bases, and Usage Limits
 
-Mỗi hoạt động xử lý cần có mục đích cụ thể. “Cải thiện trải nghiệm” hoặc “phục vụ analytics” có thể quá chung nếu không giải thích dữ liệu nào được dùng và kết quả cần đạt là gì.
+Every processing activity needs a concrete purpose. "Improve experience" or "for analytics" can be too vague unless explaining what data is used and what outcome is sought.
 
-### Checklist mục đích
+### Purpose Checklist
 
-- [ ] Mỗi hoạt động xử lý có mục đích rõ, cụ thể và được owner xác nhận.
-- [ ] Mục đích mới được phân biệt với mục đích đã có.
-- [ ] Đã xác định loại dữ liệu và nhóm chủ thể cho từng mục đích.
-- [ ] Đã xác định vai trò của tổ chức, nhà cung cấp và bên nhận theo hoạt động.
-- [ ] Căn cứ xử lý được xác định theo luật áp dụng và hoàn cảnh thực tế.
-- [ ] Khi dựa vào đồng ý, cơ chế đồng ý phù hợp, có thông tin, có thể chứng minh và có thể rút lại theo nghĩa vụ áp dụng.
-- [ ] Không lấy một lựa chọn chung để gộp các mục đích khác nhau.
-- [ ] Mục đích thứ cấp, profiling, AI training hoặc quảng cáo được đánh giá riêng khi có.
-- [ ] Đã xem tính cần thiết và phương án ít xâm nhập hơn.
-- [ ] Giới hạn mục đích được phản ánh vào policy, API, event, vendor và quyền truy cập.
-- [ ] Có cơ chế phát hiện khi code hoặc bên nhận dùng dữ liệu ngoài mục đích đã duyệt.
+- [ ] Every processing activity has a clear, specific purpose confirmed by an owner.
+- [ ] New purposes distinguished from existing purposes.
+- [ ] Data categories and subject groups defined per purpose.
+- [ ] Roles of organization, vendors, and recipients determined per activity.
+- [ ] Processing bases determined under applicable law and actual context.
+- [ ] Where relying on consent, mechanism is valid, informed, demonstrable, and withdrawable per obligations.
+- [ ] Distinct purposes are not bundled under a single choice.
+- [ ] Secondary purposes, profiling, AI training, or advertising assessed separately where present.
+- [ ] Necessity and less intrusive alternatives considered.
+- [ ] Purpose limits enforced in policies, APIs, events, vendors, and access permissions.
+- [ ] Detection mechanisms exist if code or recipients use data beyond approved purposes.
 
-### Câu hỏi cần trả lời
+### Questions to Answer
 
-1. Chức năng này cần dữ liệu để đạt kết quả nào?
-2. Nếu bỏ trường dữ liệu này, chức năng có còn đạt mục tiêu không?
-3. Dữ liệu có được dùng cho mục đích mới sau khi đã thu thập không?
-4. Có hệ thống hoặc bên nhận nào tự sử dụng dữ liệu cho mục đích riêng không?
-5. Lựa chọn của cá nhân có thực sự ngăn luồng xử lý liên quan không?
-6. Có ngoại lệ lưu giữ hoặc nghĩa vụ pháp lý cần xem xét không?
+1. What outcome does this feature need data to achieve?
+2. If this field is removed, can the feature still meet its goal?
+3. Will data be reused for new purposes after collection?
+4. Do any systems or recipients use data for independent purposes?
+5. Do user choices actually stop the corresponding processing flow?
+6. Are there retention exceptions or legal obligations to consider?
 
-### Bằng chứng
+### Evidence
 
-Processing activity/ROPA hoặc hồ sơ tương đương, purpose registry, legal/privacy review, quyết định của data owner, mô tả chức năng, policy config và test chứng minh mục đích được thực thi.
+Processing activity records (ROPA) or equivalents, purpose registries, legal/privacy reviews, data owner decisions, feature specs, policy configs, and tests proving purpose enforcement.
 
-**Gate:** Không phát hành hoạt động xử lý khi mục đích hoặc căn cứ bắt buộc chưa được xác định, hoặc thiết kế đang thực hiện mục đích chưa được phê duyệt.
+**Gate:** Do not release a processing activity if its purpose or mandatory basis is undefined, or if the design executes unapproved purposes.
 
-## 6. Bước 2 — Dữ liệu, nguồn và tối thiểu hóa
+## 6. Step 2 — Data, Sources, and Minimization
 
-Bảng kiểm phải nhìn vào dữ liệu thực tế, không chỉ tên trường trong tài liệu thiết kế.
+Checklists must examine actual data, not merely field names in design docs.
 
-### Checklist kiểm kê dữ liệu
+### Data Inventory Checklist
 
-- [ ] Có danh sách trường được thu thập, tạo ra, suy luận, nhận từ bên ngoài và gửi đi.
-- [ ] Đã phân loại dữ liệu cá nhân, dữ liệu nhạy cảm, định danh, giả danh và tổng hợp.
-- [ ] Đã xác định nguồn dữ liệu và phương pháp thu thập.
-- [ ] Đã xem dữ liệu tự do, URL, header, metadata, attachment, ảnh, crash report và log.
-- [ ] Đã xác định trường không cần và loại khỏi schema/payload.
-- [ ] Đã xem có thể tổng hợp, giảm độ chính xác, token hóa hoặc giả danh hóa không.
-- [ ] Đã đánh giá khả năng liên kết/tái nhận diện khi kết hợp nguồn khác.
-- [ ] Dữ liệu thử nghiệm không dùng bản sao dữ liệu thật nếu không có căn cứ và kiểm soát phù hợp.
-- [ ] Dataset/event/schema có version và owner.
-- [ ] Dữ liệu nhạy cảm không tự động đi vào analytics, log, support hoặc AI service.
-- [ ] Thay đổi trường dữ liệu được review trước phát hành.
+- [ ] List exists of collected, generated, inferred, externally received, and outbound fields.
+- [ ] Data classified as personal, sensitive, identifying, pseudonymous, or aggregate.
+- [ ] Data sources and collection methods identified.
+- [ ] Free text, URLs, headers, metadata, attachments, images, crash reports, and logs inspected.
+- [ ] Unnecessary fields identified and removed from schemas/payloads.
+- [ ] Aggregation, precision reduction, tokenization, or pseudonymization evaluated.
+- [ ] Linkage/re-identification potential assessed when combined with other sources.
+- [ ] Test data avoids real personal copies lacking basis and proper controls.
+- [ ] Datasets/events/schemas have versions and owners.
+- [ ] Sensitive data does not automatically flow into analytics, logs, support, or AI services.
+- [ ] Field modifications reviewed prior to release.
 
-### Ví dụ: API hồ sơ khách hàng
+### Example: Customer Profile API
 
-Mục tiêu màn hình chỉ cần hiển thị tên và trạng thái đơn. Backend hiện trả toàn bộ hồ sơ gồm địa chỉ, số điện thoại, lịch sử thanh toán và ghi chú nội bộ.
+A screen only needs name and order status. The backend currently returns the entire profile including address, phone number, payment history, and internal notes.
 
-Kiểm soát cần có DTO riêng, allowlist trường, kiểm tra quyền object/field, test response thực tế và rà soát log/cache/export. Ẩn trường ở frontend không phải data minimization nếu dữ liệu vẫn nằm trong response network.
+Controls require a dedicated DTO, field allowlists, object/field permission checks, live response tests, and log/cache/export reviews. Hiding fields in the frontend is not data minimization if data remains in network responses.
 
-### Checklist tối thiểu hóa theo kênh
+### Channel-Specific Minimization Checklist
 
-| Kênh | Điều cần xác minh |
-| --- | --- |
-| Web/mobile | Chỉ thu khi cần; không chạy SDK/permission ngoài điều kiện |
-| API response | Không trả trường thừa; kiểm tra nested object |
-| Database | Không lưu thêm bản sao nếu không có mục đích |
-| Event/analytics | Schema hẹp; không gửi định danh hoặc nội dung không cần |
-| Logging/tracing | Redaction ở nguồn; không ghi token/request body nhạy cảm |
-| Export/report | Trường và phạm vi theo người yêu cầu; có expiry |
-| AI prompt/RAG | Chỉ gửi context cần thiết; kiểm soát log, output và bên nhận |
-| Vendor | Chỉ chia sẻ dữ liệu được duyệt theo hợp đồng và mục đích |
+| Channel | Items to Verify |
+|---|---|
+| Web/mobile | Collect only when needed; never run SDKs/permissions outside conditions |
+| API responses | No excess fields; inspect nested objects |
+| Databases | Avoid redundant copies without purpose |
+| Events/analytics | Narrow schemas; omit unneeded identifiers or content |
+| Logging/tracing | Source redaction; never log tokens/sensitive request bodies |
+| Exports/reports | Fields and scope bound to requester; expiring links |
+| AI prompts/RAG | Send only needed context; govern logs, outputs, and recipients |
+| Vendors | Share strictly approved data per contracts and purposes |
 
-### Bằng chứng
+### Evidence
 
-Data inventory, schema diff, data flow, sample payload đã khử dữ liệu, test response/event, kết quả scan PII có phạm vi và phê duyệt của data owner.
+Data inventories, schema diffs, data flows, sanitized sample payloads, response/event tests, scoped PII scan results, and data owner approvals.
 
-**Gate:** Dừng luồng phát hành nếu có trường nhạy cảm hoặc dữ liệu của người khác được gửi ngoài phạm vi, hoặc không xác định được nguồn/quyền của dữ liệu cần thiết.
+**Gate:** Halt release flows if sensitive fields or other people's data leak out of scope, or if sources/permissions for needed data are unclear.
 
-## 7. Bước 3 — Minh bạch, thông báo và lựa chọn
+## 7. Step 3 — Transparency, Notices, and Choices
 
-Một tính năng có thể có căn cứ xử lý nhưng vẫn chưa đáp ứng yêu cầu minh bạch. Thông báo phải phản ánh hoạt động thực tế và lựa chọn phải được thực thi ở nơi dữ liệu được xử lý.
+A feature might have a processing basis yet fail transparency requirements. Notices must mirror actual operations, and choices must be enforced wherever data is processed.
 
-### Checklist thông báo
+### Notice Checklist
 
-- [ ] Thông báo quyền riêng tư mô tả đúng loại dữ liệu và mục đích.
-- [ ] Nhóm bên nhận/nhà cung cấp và hoạt động chia sẻ được cập nhật khi cần.
-- [ ] Thông tin về thời hạn hoặc tiêu chí lưu giữ phù hợp.
-- [ ] Kênh liên hệ và cách thực hiện quyền được cập nhật.
-- [ ] Thông báo phù hợp ngữ cảnh, ngôn ngữ và thời điểm thu thập.
-- [ ] Không dùng câu chung gây hiểu nhầm về dữ liệu, theo dõi hoặc AI.
-- [ ] Thông báo có version, ngày hiệu lực và người review.
-- [ ] Thay đổi trọng yếu được truyền đạt theo cách và thời điểm phù hợp với nghĩa vụ áp dụng.
+- [ ] Privacy notice accurately describes data categories and purposes.
+- [ ] Recipient/vendor categories and sharing activities updated as needed.
+- [ ] Retention periods or criteria appropriately disclosed.
+- [ ] Contact channels and rights-exercise instructions up to date.
+- [ ] Notices match context, language, and collection timing.
+- [ ] Avoid vague or misleading phrasing regarding data, tracking, or AI.
+- [ ] Notices have versions, effective dates, and reviewers.
+- [ ] Material changes communicated at times and via methods matching obligations.
 
-### Checklist lựa chọn/đồng ý khi áp dụng
+### Choice/Consent Checklist (Where Applicable)
 
-- [ ] Mỗi mục đích cần lựa chọn có lựa chọn tách biệt, rõ ràng.
-- [ ] Không chọn sẵn hoặc gây sức ép không phù hợp.
-- [ ] Từ chối mục đích không cần thiết không làm mất chức năng cốt lõi khi điều kiện đó không phù hợp.
-- [ ] Có thể thay đổi hoặc rút lại lựa chọn bằng kênh dễ tiếp cận.
-- [ ] Trạng thái lựa chọn được ghi nhận với phiên bản, mục đích và thời điểm cần thiết.
-- [ ] Backend, SDK, job và vendor thực thi lựa chọn.
-- [ ] Kiểm tra server-side không tiếp tục gửi sau khi lựa chọn thay đổi.
-- [ ] Có quy trình xử lý dữ liệu đã thu thập theo căn cứ và nghĩa vụ áp dụng.
+- [ ] Each purpose needing choice has a separate, clear option.
+- [ ] No pre-selection or improper pressure.
+- [ ] Declining unnecessary purposes does not break core functionality where improper.
+- [ ] Choices can be changed or withdrawn through accessible channels.
+- [ ] Choice states recorded with version, purpose, and timestamp where needed.
+- [ ] Backend, SDKs, jobs, and vendors enforce choices.
+- [ ] Server-side verified not to keep sending after choices change.
+- [ ] Workflow exists to handle previously collected data per applicable bases and duties.
 
-Không phải mọi hoạt động xử lý đều dựa trên đồng ý. Không dùng một nút “đồng ý tất cả” để thay thế việc xác định căn cứ phù hợp.
+Not every processing activity relies on consent. Never use an "Agree to all" button to replace determining appropriate bases.
 
-### Bằng chứng
+### Evidence
 
-Privacy notice version, ảnh/chụp màn hình đã khử dữ liệu, content review, preference schema, test trước/sau khi thay đổi lựa chọn và network trace được bảo vệ.
+Privacy notice versions, sanitized screenshots, copy reviews, preference schemas, before/after choice-change tests, and protected network traces.
 
-**Gate:** Không phát hành luồng thu thập hoặc theo dõi khi cần thông báo/lựa chọn mà chưa có, hoặc khi lựa chọn không được thực thi ở hệ thống thực.
+**Gate:** Never ship collection or tracking flows needing notice/choice without them, or when choices fail to enforce on live systems.
 
-## 8. Bước 4 — Quyền truy cập và bảo vệ dữ liệu
+## 8. Step 4 — Access Rights and Data Protection
 
-Đăng nhập thành công không có nghĩa người dùng được xem mọi bản ghi hoặc trường.
+Successful login does not entitle users to view every record or field.
 
-### Checklist phân quyền
+### Authorization Checklist
 
-- [ ] Có ma trận subject–action–resource–context được phê duyệt.
-- [ ] Kiểm soát truy cập chạy ở server/service/data layer đáng tin cậy.
-- [ ] Owner, tenant và quan hệ công việc được kiểm tra trước khi trả dữ liệu.
-- [ ] Có kiểm soát theo trường đối với dữ liệu nhạy cảm.
-- [ ] Quyền admin, support, export và unmask được tách rõ.
-- [ ] Service account có scope tối thiểu theo nhiệm vụ.
-- [ ] Token, secret và khóa mã hóa được quản lý an toàn.
-- [ ] Quyền hết hạn/thu hồi không còn hiệu lực vượt giới hạn đã duyệt.
-- [ ] Cache, search, storage, GraphQL, queue, export và mobile offline không mở đường vượt quyền.
-- [ ] Quyền nhân viên và vendor được review phù hợp.
-- [ ] Audit log ghi metadata cần thiết mà không tạo thêm lộ lọt dữ liệu.
-- [ ] Đã kiểm tra quyền đọc, sửa, xóa, tìm kiếm và xuất dữ liệu.
+- [ ] Approved subject–action–resource–context matrix exists.
+- [ ] Access controls run on trusted server/service/data layers.
+- [ ] Ownership, tenancy, and business relationships checked before returning data.
+- [ ] Field-level controls exist for sensitive data.
+- [ ] Admin, support, export, and unmasking privileges segregated.
+- [ ] Service accounts carry least-privilege duty scopes.
+- [ ] Tokens, secrets, and encryption keys managed securely.
+- [ ] Expired/revoked permissions lose effect within approved bounds.
+- [ ] Caches, search, storage, GraphQL, queues, exports, and mobile offline stores open no bypasses.
+- [ ] Employee and vendor access reviewed appropriately.
+- [ ] Audit logs record needed metadata without creating new data leaks.
+- [ ] Read, edit, delete, search, and export permissions tested.
 
-### Checklist bảo vệ kỹ thuật
+### Technical Safeguards Checklist
 
-- [ ] Mã hóa khi truyền và khi lưu phù hợp rủi ro.
-- [ ] Khóa được quản lý, phân quyền và luân chuyển theo chính sách.
-- [ ] Môi trường test/staging không mở rộng quyền truy cập dữ liệu production.
-- [ ] Log/trace không chứa token, mật khẩu hoặc PII ngoài nhu cầu.
-- [ ] Storage không public trái thiết kế.
-- [ ] Không có dữ liệu cá nhân trong URL/header không cần thiết.
-- [ ] Các điểm tích hợp có xác thực, phân quyền và kiểm soát lưu lượng.
-- [ ] Có biện pháp bảo vệ bản export, file tạm và dữ liệu offline.
+- [ ] Encryption in transit and at rest proportionate to risk.
+- [ ] Keys managed, permissioned, and rotated per policy.
+- [ ] Test/staging environments do not widen production data access.
+- [ ] Logs/traces exclude tokens, passwords, or unnecessary PII.
+- [ ] Storage buckets are not unintentionally public.
+- [ ] Unnecessary personal data excluded from URLs/headers.
+- [ ] Integration points enforce auth, authorization, and rate controls.
+- [ ] Exports, temp files, and offline data protected.
 
-### Bộ test tối thiểu
+### Minimum Test Suite
 
-| Ca test | Kỳ vọng |
-| --- | --- |
-| User A đọc bản ghi A | Allow đúng trường |
-| User A đọc bản ghi B | Deny, không lộ metadata nhạy cảm |
-| Tenant A truy cập bản ghi tenant B | Deny |
-| Support đọc field ngoài ticket | Deny hoặc mask theo policy |
-| User gọi endpoint admin/export | Deny nếu không có quyền riêng |
-| Quyền bị thu hồi | Request mới bị từ chối theo mục tiêu |
-| URL/file đã hết hạn | Không tải được ngoài giới hạn |
-| Cache dùng chung | Không trả response của người/tenant khác |
+| Test Case | Expected |
+|---|---|
+| User A reads record A | Allow exact permitted fields |
+| User A reads record B | Deny without leaking sensitive metadata |
+| Tenant A accesses tenant B record | Deny |
+| Support reads field outside ticket | Deny or mask per policy |
+| User calls admin/export endpoint | Deny without separate privilege |
+| Access revoked | New requests denied per objective |
+| Expired URL/file | Cannot download beyond bounds |
+| Shared cache | Never returns another user/tenant's response |
 
-### Bằng chứng
+### Evidence
 
-IAM/policy config, access review, API contract, integration/e2e test, schema diff, storage policy, signed URL test, audit log và kết quả remediation.
+IAM/policy configs, access reviews, API contracts, integration/e2e tests, schema diffs, storage policies, signed URL tests, audit logs, and remediation results.
 
-**Gate:** Lỗi truy cập chéo người dùng/tenant, đọc trường nhạy cảm không có quyền, export ngoài phạm vi hoặc secret bị lộ phải được xử lý trước khi phát hành đường dữ liệu bị ảnh hưởng.
+**Gate:** Cross-user/tenant access bugs, unauthorized sensitive field reads, out-of-scope exports, or leaked secrets must block release of affected data paths.
 
-## 9. Bước 5 — Chia sẻ dữ liệu, nhà cung cấp và bên xử lý phụ
+## 9. Step 5 — Data Sharing, Vendors, and Subprocessors
 
-Bên nhận mới tạo luồng xử lý mới. Bảng kiểm phải bao gồm nhà cung cấp chính, subprocessor và hệ thống hỗ trợ có thể tiếp cận dữ liệu.
+New recipients introduce new processing flows. Checklists must include primary vendors, subprocessors, and support systems capable of touching data.
 
-### Checklist vendor
+### Vendor Checklist
 
-- [ ] Nhà cung cấp có trong inventory và có business/technical owner.
-- [ ] Dịch vụ/tính năng cụ thể được xác định.
-- [ ] Vai trò của các bên theo hoạt động xử lý đã được xem xét.
-- [ ] Loại dữ liệu, mục đích, quy mô và thời gian lưu đã rõ.
-- [ ] Subprocessor, bên nhận tiếp, nơi lưu và truy cập hỗ trợ được xác minh.
-- [ ] Due diligence privacy/security/legal theo mức rủi ro đã hoàn tất.
-- [ ] DPA/điều khoản xử lý và nghĩa vụ phù hợp được review khi cần.
-- [ ] Không có quyền dùng dữ liệu thứ cấp chưa được phê duyệt.
-- [ ] Cơ chế thông báo thay đổi subprocessor/mục đích/địa điểm đã rõ.
-- [ ] Vendor hỗ trợ quyền chủ thể và yêu cầu xóa theo phạm vi nghĩa vụ.
-- [ ] Nghĩa vụ thông báo và phối hợp sự cố được quy định.
-- [ ] Có kế hoạch thu hồi quyền và offboarding.
+- [ ] Vendor exists in inventory with business/technical owners.
+- [ ] Exact service/feature identified.
+- [ ] Party roles evaluated per processing activity.
+- [ ] Data types, purposes, scale, and retention clarified.
+- [ ] Subprocessors, onward recipients, storage locations, and support access verified.
+- [ ] Risk-proportionate privacy/security/legal due diligence completed.
+- [ ] DPA/processing terms and obligations reviewed where needed.
+- [ ] No unapproved secondary data usage rights.
+- [ ] Notification mechanisms for subprocessor/purpose/location changes clear.
+- [ ] Vendor supports subject rights and deletion requests within scope of duties.
+- [ ] Incident notification and cooperation duties defined.
+- [ ] Access revocation and offboarding plan exists.
 
-### Checklist tích hợp kỹ thuật
+### Technical Integration Checklist
 
-- [ ] API key/service account có scope tối thiểu.
-- [ ] Chỉ gửi trường trong allowlist.
-- [ ] Payload đã được kiểm tra thực tế, kể cả metadata do SDK tự thu.
-- [ ] Không gửi PII tới endpoint hoặc mục đích chưa phê duyệt.
-- [ ] Không có endpoint debug/test gửi dữ liệu thật ra ngoài.
-- [ ] Log/retry/dead-letter queue không tạo bản sao ngoài kiểm soát.
-- [ ] Có thể dừng hoặc thu hồi luồng gửi khi vendor gặp sự cố hoặc hợp đồng kết thúc.
-- [ ] Chứng cứ vùng lưu/chuyển dữ liệu phù hợp hoạt động thực tế.
+- [ ] API keys/service accounts hold minimal scopes.
+- [ ] Only allowlisted fields transmitted.
+- [ ] Live payloads inspected, including SDK auto-collected metadata.
+- [ ] No PII sent to unapproved endpoints or purposes.
+- [ ] No debug/test endpoints leaking real data externally.
+- [ ] Logs/retries/dead-letter queues do not spawn uncontrolled copies.
+- [ ] Outbound flows can be halted or revoked if vendor suffers an incident or contract ends.
+- [ ] Storage/transfer region evidence matches actual operations.
 
-### Bằng chứng
+### Evidence
 
-Vendor review, DPA/contract reference, subprocessor list, data flow, network capture đã khử dữ liệu, token scope, API test, deletion test và quyết định phê duyệt.
+Vendor reviews, DPA/contract references, subprocessor lists, data flows, sanitized network captures, token scopes, API tests, deletion tests, and approval decisions.
 
-**Gate:** Không bật luồng dữ liệu thật tới vendor chưa được phê duyệt hoặc khi thiếu điều kiện bắt buộc về hợp đồng, căn cứ, chuyển dữ liệu hay bảo vệ dữ liệu.
+**Gate:** Never enable live data flows to unapproved vendors or when mandatory contract, basis, transfer, or data protection conditions are missing.
 
-## 10. Bước 6 — Lưu giữ, xóa và backup
+## 10. Step 6 — Retention, Deletion, and Backups
 
-Dữ liệu cá nhân phải có mục đích và thời hạn/tiêu chí lưu giữ rõ. Không dùng một thời hạn chung cho mọi loại dữ liệu.
+Personal data requires clear purposes and retention periods/criteria. Never apply one blanket duration to all data types.
 
-### Checklist retention
+### Retention Checklist
 
-- [ ] Mỗi nhóm dữ liệu có owner, mục đích và thời hạn/tiêu chí lưu.
-- [ ] Thời hạn có cơ sở và phù hợp nhu cầu/nghĩa vụ áp dụng.
-- [ ] TTL/lifecycle/job được cấu hình ở các kho liên quan.
-- [ ] Log, export, cache, object storage và vector index được xem xét riêng.
-- [ ] Backup có lịch lưu, quyền truy cập và cơ chế restore rõ.
-- [ ] Có quy tắc xử lý legal hold hoặc ngoại lệ lưu giữ hợp lệ.
-- [ ] Hết thời hạn thì dữ liệu không còn dùng cho mục đích đã kết thúc.
-- [ ] Có cảnh báo khi job xóa thất bại hoặc dữ liệu tồn đọng.
+- [ ] Each data category has an owner, purpose, and retention period/criteria.
+- [ ] Periods have rationale aligned with needs/obligations.
+- [ ] TTL/lifecycles/jobs configured across relevant stores.
+- [ ] Logs, exports, caches, object storage, and vector indexes reviewed separately.
+- [ ] Backups have explicit schedules, access controls, and restore mechanisms.
+- [ ] Rules exist for legal holds or valid retention exceptions.
+- [ ] Expired data stops being used for ended purposes.
+- [ ] Alerts fire if deletion jobs fail or stale data accumulates.
 
-### Checklist deletion
+### Deletion Checklist
 
-- [ ] Có data map để tìm dữ liệu ở hệ thống nguồn và nơi nhận.
-- [ ] Yêu cầu xóa được xác minh và kiểm tra phạm vi/ngoại lệ.
-- [ ] Xóa/giới hạn được lan truyền tới bản sao thuộc phạm vi quản lý.
-- [ ] Index/search/cache/export/queue được xử lý theo thiết kế.
-- [ ] Vendor và subprocessor được gửi yêu cầu theo điều khoản.
-- [ ] Backup và restore không làm sống lại dữ liệu đã xóa trái chính sách.
-- [ ] Có bằng chứng xác nhận hoặc ghi rõ giới hạn/ngoại lệ.
-- [ ] Không tuyên bố xóa toàn diện vượt quá những gì đã xác minh.
+- [ ] Data map locates data in source systems and recipients.
+- [ ] Deletion requests verified and checked for scope/exceptions.
+- [ ] Deletion/restriction propagates to managed replicas.
+- [ ] Indexes/search/caches/exports/queues handled per design.
+- [ ] Vendors and subprocessors sent requests per terms.
+- [ ] Backups and restores do not resurrect deleted data against policy.
+- [ ] Confirmation evidence recorded or limits/exceptions clearly stated.
+- [ ] Never claim comprehensive deletion beyond what was verified.
 
-### Bằng chứng
+### Evidence
 
-Retention schedule, TTL config, deletion job report, test dữ liệu hết hạn, case xử lý quyền, xác nhận vendor và kết quả restore test có phạm vi.
+Retention schedules, TTL configs, deletion job reports, expiry tests, rights handling cases, vendor confirmations, and scoped restore test results.
 
-**Gate:** Không phát hành nếu dữ liệu mới không có retention rule, luồng xóa tạo rủi ro nghiêm trọng chưa được kiểm soát hoặc không đáp ứng nghĩa vụ bắt buộc.
+**Gate:** Do not release if new data lacks retention rules, deletion creates unmitigated critical risks, or mandatory obligations go unmet.
 
-## 11. Bước 7 — Quyền của chủ thể dữ liệu
+## 11. Step 7 — Data Subject Rights
 
-Quyền cụ thể, điều kiện, thời hạn và ngoại lệ phụ thuộc luật áp dụng. Bảng kiểm cần xác minh hệ thống hỗ trợ được các quyền liên quan, không hứa mọi dữ liệu đều phải xóa ngay lập tức.
+Specific rights, conditions, deadlines, and exceptions depend on applicable law. Checklists must verify system support for relevant rights rather than promising instant erasure of all data.
 
-### Checklist quyền
+### Rights Checklist
 
-- [ ] Có kênh tiếp nhận yêu cầu và người chịu trách nhiệm.
-- [ ] Có phương pháp xác minh danh tính phù hợp, không thu thập quá mức.
-- [ ] Có khả năng tìm dữ liệu theo định danh/quan hệ đã thiết kế.
-- [ ] Có khả năng cung cấp dữ liệu trong phạm vi được phép, không lộ dữ liệu người khác.
-- [ ] Có quy trình chỉnh sửa dữ liệu sai và đồng bộ tới hệ thống phụ.
-- [ ] Có quy trình xóa/hạn chế/phản đối khi quyền áp dụng.
-- [ ] Có quy trình rút lại đồng ý khi đồng ý là căn cứ và quyền đó áp dụng.
-- [ ] Có thể xác định bên nhận để phối hợp yêu cầu khi cần.
-- [ ] Có cơ chế ghi ngoại lệ lưu giữ hợp lệ và giới hạn truy cập.
-- [ ] Có bằng chứng ngày nhận, hành động, quyết định, kết quả và phản hồi.
-- [ ] Nhân sự hỗ trợ được hướng dẫn không tiết lộ hồ sơ khi xử lý yêu cầu.
+- [ ] Intake channel and accountable owner exist.
+- [ ] Proportionate identity verification method avoids excessive collection.
+- [ ] Data discoverable via designed identifiers/relations.
+- [ ] Can supply data within permitted scope without exposing others' data.
+- [ ] Rectification workflow fixes inaccurate data and syncs to downstream systems.
+- [ ] Erasure/restriction/objection workflows operate where rights apply.
+- [ ] Consent withdrawal workflow exists where consent is the basis and right applies.
+- [ ] Recipients identifiable for request coordination when needed.
+- [ ] Mechanisms log valid retention exceptions and restrict access.
+- [ ] Evidence records receipt date, actions, decisions, outcomes, and responses.
+- [ ] Support staff trained not to disclose profiles while handling requests.
 
-### Bằng chứng
+### Evidence
 
-Rights request workflow, data map/search, API/export test, sửa/xóa propagation test, vendor acknowledgment và tài liệu hướng dẫn nhân viên.
+Rights request workflows, data maps/search, API/export tests, edit/delete propagation tests, vendor acknowledgments, and staff guidelines.
 
-**Gate:** Nếu sản phẩm mới tạo dữ liệu mà tổ chức không thể tìm, quản lý hoặc đáp ứng nghĩa vụ quyền liên quan, phải đánh giá và khắc phục trước khi mở rộng xử lý.
+**Gate:** If a new product generates data the organization cannot locate, govern, or fulfill applicable rights obligations for, assess and remediate before scaling processing.
 
-## 12. Bước 8 — PIA/DPIA và đánh giá rủi ro
+## 12. Step 8 — PIA/DPIA and Risk Assessment
 
-Screening phải xác định hoạt động có cần đánh giá chi tiết theo luật và chính sách hay không. Dữ liệu nhạy cảm, quy mô lớn, theo dõi có hệ thống, profiling hoặc công nghệ/mục đích mới có thể làm tăng nhu cầu đánh giá.
+Screening must determine whether the activity warrants detailed assessment under law and policy. Sensitive data, large scale, systematic monitoring, profiling, or new tech/purposes can elevate assessment needs.
 
-### Checklist screening và đánh giá
+### Screening and Assessment Checklist
 
-- [ ] Đã thực hiện screening cho thay đổi/release.
-- [ ] Ghi rõ lý do cần hoặc không cần PIA/DPIA chi tiết.
-- [ ] Xem xét nhóm chủ thể dễ bị tổn thương và dữ liệu nhạy cảm.
-- [ ] Đánh giá quy mô, độ chi tiết, khả năng liên kết và thời hạn.
-- [ ] Xem cả rủi ro do hệ thống hoạt động đúng thiết kế, không chỉ hacker.
-- [ ] Rủi ro được mô tả bằng kịch bản và hậu quả đối với cá nhân.
-- [ ] Đã cân nhắc phương án ít dữ liệu/ít xâm nhập hơn.
-- [ ] Biện pháp giảm thiểu có owner và cách kiểm chứng.
-- [ ] Rủi ro còn lại dựa trên kiểm soát đã triển khai/kiểm chứng.
-- [ ] Có quyết định, điều kiện và người phê duyệt đúng thẩm quyền.
-- [ ] Nghĩa vụ tham vấn/các bước pháp lý tiếp theo được xử lý khi áp dụng.
-- [ ] Có trigger cập nhật assessment khi thay đổi hoặc phát hiện mới.
+- [ ] Screening performed for the change/release.
+- [ ] Rationale for needing or not needing a detailed PIA/DPIA recorded.
+- [ ] Vulnerable subject groups and sensitive data evaluated.
+- [ ] Scale, granularity, linkability, and duration assessed.
+- [ ] Risks from systems working as designed—not just hackers—evaluated.
+- [ ] Risks framed as scenarios and consequences to individuals.
+- [ ] Lower-data/less-intrusive alternatives weighed.
+- [ ] Mitigations assigned owners and verification methods.
+- [ ] Residual risk grounded in implemented/verified controls.
+- [ ] Decision, conditions, and authorized approver recorded.
+- [ ] Consultation obligations/next legal steps handled where applicable.
+- [ ] Triggers set to update assessments on changes or new findings.
 
-### Ví dụ kịch bản rủi ro
+### Risk Scenario Example
 
-Không nên ghi: “Rủi ro privacy cao.”
+Do not write: "High privacy risk."
 
-Nên ghi: “SDK mới thu vị trí chính xác khi ứng dụng chạy nền, kể cả ngoài lúc người dùng sử dụng tính năng giao hàng. Nếu dữ liệu được lưu dài hạn và liên kết với tài khoản nhân viên, quản lý có thể suy ra nơi ở và thói quen cá nhân. Rủi ro giảm khi chỉ thu trong ca giao hàng, giới hạn độ chính xác, dừng thu khi tác vụ kết thúc và giới hạn người xem.”
+Write instead: "The new SDK captures precise location while running in the background, even outside active delivery tasks. If stored long-term and linked to employee accounts, managers could deduce home addresses and personal routines. Risk drops when collecting strictly during active delivery shifts, coarsening precision, halting capture on task completion, and restricting viewers."
 
-### Bằng chứng
+### Evidence
 
-Screening, PIA/DPIA, risk register, phương án đã chọn, test control, phê duyệt và điều kiện trước phát hành.
+Screening records, PIA/DPIAs, risk registers, selected alternatives, control tests, approvals, and pre-release conditions.
 
-**Gate:** Không phát hành hoạt động bắt buộc đánh giá/tham vấn mà chưa hoàn tất yêu cầu tương ứng; không dùng risk acceptance nội bộ để bỏ qua nghĩa vụ pháp lý bắt buộc.
+**Gate:** Do not release activities requiring mandatory assessment/consultation before completing those steps; never use internal risk acceptance to bypass mandatory legal obligations.
 
-## 13. Bước 9 — Kiểm thử kỹ thuật và xác minh cấu hình
+## 13. Step 9 — Technical Testing and Configuration Verification
 
-Một tài liệu thiết kế đúng không chứng minh triển khai đúng. Trước production phải kiểm tra trên môi trường và cấu hình tương ứng.
+Accurate design docs do not prove accurate implementation. Verify against matching environments and configurations prior to production.
 
-### Checklist test
+### Test Checklist
 
-- [ ] Có test tích cực cho hành vi được phép.
-- [ ] Có test tiêu cực cho hành vi không được phép.
-- [ ] Test owner, tenant, field, role, purpose và trạng thái phiên khi liên quan.
-- [ ] Test REST, GraphQL, RPC, storage, export và service-to-service.
-- [ ] Test consent/preference trước và sau thay đổi khi áp dụng.
-- [ ] Test TTL, deletion, backup/restore và dữ liệu hết hạn.
-- [ ] Test log/trace, crash report và payload gửi vendor.
-- [ ] Test quyền vendor/service account và thu hồi credential.
-- [ ] Test mobile offline/cache và đổi tài khoản nếu có.
-- [ ] Test xử lý lỗi, retry, timeout và queue.
-- [ ] Test không tạo side effect trái phép khi request bị từ chối.
-- [ ] Test dùng dữ liệu giả hoặc test account phù hợp.
-- [ ] Expected result dựa trên policy được duyệt, độc lập với code đang test.
-- [ ] Finding nghiêm trọng đã được khắc phục và regression test pass.
+- [ ] Positive tests cover permitted behavior.
+- [ ] Negative tests cover prohibited behavior.
+- [ ] Owner, tenant, field, role, purpose, and session states tested where relevant.
+- [ ] REST, GraphQL, RPC, storage, exports, and service-to-service paths tested.
+- [ ] Consent/preferences tested pre- and post-change where applicable.
+- [ ] TTL, deletion, backup/restore, and expired data tested.
+- [ ] Logs/traces, crash reports, and outbound vendor payloads tested.
+- [ ] Vendor/service account permissions and credential revocation tested.
+- [ ] Mobile offline/cache and account-switching tested if applicable.
+- [ ] Error handling, retries, timeouts, and queues tested.
+- [ ] Rejected requests verified to produce no unauthorized side effects.
+- [ ] Tests use synthetic data or appropriate test accounts.
+- [ ] Expected results anchored in approved policies, independent of code under test.
+- [ ] Critical findings remediated and regression tests pass.
 
-### Checklist cấu hình
+### Configuration Checklist
 
-- [ ] Production config khớp cấu hình đã review.
-- [ ] Feature flag/tracking flag ở trạng thái được phê duyệt.
-- [ ] Secret và token không nằm trong code, log hoặc artifact công khai.
-- [ ] IAM, bucket, database role và network rule đúng scope.
-- [ ] SDK/API endpoint đúng vendor, region và purpose.
-- [ ] Retention, logging và deletion job đã bật.
-- [ ] Rollback không vô tình bật lại luồng thu thập đã tắt hoặc phục hồi dữ liệu trái chính sách.
-- [ ] Môi trường canary/blue-green không nhân đôi gửi dữ liệu ngoài kế hoạch.
+- [ ] Production configs match reviewed configs.
+- [ ] Feature flags/tracking flags set to approved states.
+- [ ] Secrets and tokens absent from code, logs, or public artifacts.
+- [ ] IAM, buckets, database roles, and network rules properly scoped.
+- [ ] SDK/API endpoints match approved vendors, regions, and purposes.
+- [ ] Retention, logging, and deletion jobs enabled.
+- [ ] Rollbacks cannot inadvertently re-enable disabled collection or resurrect purged data.
+- [ ] Canary/blue-green setups do not duplicate unintended data transmissions.
 
-### Bằng chứng
+### Evidence
 
-Test plan/result, CI report, security scan, config diff, network capture đã khử dữ liệu, test evidence và danh sách lỗi còn mở.
+Test plans/results, CI reports, security scans, config diffs, sanitized network captures, test evidence, and open bug lists.
 
-**Gate:** Lỗ hổng nghiêm trọng về phân quyền, lộ dữ liệu, chia sẻ ngoài phạm vi hoặc kiểm soát bắt buộc không hoạt động phải chặn phát hành thành phần bị ảnh hưởng.
+**Gate:** Critical bugs in authorization, data leaks, out-of-scope sharing, or broken mandatory controls must block release of impacted components.
 
-## 14. Bước 10 — Logging, giám sát, ứng phó sự cố và phục hồi
+## 14. Step 10 — Logging, Monitoring, Incident Response, and Recovery
 
-Sau release, tổ chức cần phát hiện khi dữ liệu được truy cập, gửi, lưu hoặc sử dụng khác với thiết kế.
+Post-release, organizations must detect when data is accessed, sent, stored, or used contrary to design.
 
-### Checklist logging/monitoring
+### Logging/Monitoring Checklist
 
-- [ ] Sự kiện truy cập nhạy cảm được audit đủ dùng.
-- [ ] Log không thu thập token, mật khẩu hoặc payload PII không cần.
-- [ ] Quyền xem log và export log có giới hạn.
-- [ ] Retention log có mục đích và thời hạn.
-- [ ] Có cảnh báo truy cập bất thường, export lớn, chia sẻ mới hoặc lỗi xóa.
-- [ ] Có theo dõi thay đổi schema, SDK, vendor, quyền và region.
-- [ ] Có owner nhận alert và quy trình xử lý.
-- [ ] Dashboard/metric không làm lộ thông tin cá nhân qua nhóm quá nhỏ hoặc filter tùy ý khi phù hợp.
+- [ ] Sensitive access events adequately audited.
+- [ ] Logs exclude tokens, passwords, or unneeded PII payloads.
+- [ ] Log viewing and exporting permissions restricted.
+- [ ] Log retention has defined purposes and durations.
+- [ ] Alerts exist for anomalous access, bulk exports, new sharing, or deletion failures.
+- [ ] Changes to schemas, SDKs, vendors, permissions, and regions monitored.
+- [ ] Alert owners and handling playbooks assigned.
+- [ ] Dashboards/metrics prevent disclosing individuals via tiny cells or arbitrary filters where appropriate.
 
-### Checklist ứng phó
+### Incident Response Checklist
 
-- [ ] Có incident contact và quy trình escalation.
-- [ ] Vendor có kênh thông báo và phối hợp theo hợp đồng.
-- [ ] Có khả năng xác định dữ liệu, chủ thể, hệ thống và bên nhận bị ảnh hưởng.
-- [ ] Có cách thu hồi token, ngắt luồng hoặc hạn chế truy cập.
-- [ ] Có quy trình bảo toàn bằng chứng phù hợp.
-- [ ] Có người đánh giá nghĩa vụ thông báo theo luật áp dụng.
-- [ ] Có kế hoạch phục hồi dữ liệu và kiểm tra tính toàn vẹn.
-- [ ] Có bài học và cập nhật control sau sự cố.
+- [ ] Incident contacts and escalation workflows exist.
+- [ ] Vendors have contractual notification and cooperation channels.
+- [ ] Capability exists to identify impacted data, subjects, systems, and recipients.
+- [ ] Ability to revoke tokens, cut flows, or restrict access.
+- [ ] Appropriate evidence preservation procedures exist.
+- [ ] Designated owner evaluates notification obligations under applicable law.
+- [ ] Data recovery and integrity verification plans exist.
+- [ ] Post-incident lessons feed back into control updates.
 
-Không dùng một thời hạn thông báo cố định cho mọi tình huống. Nghĩa vụ và thời điểm tính thời hạn phải xác định theo luật, vai trò và hoàn cảnh cụ thể.
+Never apply a fixed universal notification deadline across all scenarios. Duties and clocks depend on specific laws, roles, and circumstances.
 
-### Bằng chứng
+### Evidence
 
-Incident playbook, contact list, tabletop exercise, alert routing, log access tests, backup/restore evidence và báo cáo diễn tập.
+Incident playbooks, contact lists, tabletop exercises, alert routing, log access tests, backup/restore evidence, and drill reports.
 
-## 15. Bước 11 — Phê duyệt và quyết định Go/No-Go
+## 15. Step 11 — Sign-Off and Go/No-Go Decision
 
-Checklist chỉ hữu ích khi kết quả dẫn đến quyết định rõ ràng. Không nên tính tỷ lệ tick xanh rồi tự động phát hành.
+Checklists help only when outcomes drive clear decisions. Never count green checkmarks and ship automatically.
 
-| Vai trò | Điều cần xác nhận |
-| --- | --- |
-| Product owner | Mục đích, chức năng và phạm vi sản phẩm |
-| Data/process owner | Dữ liệu, nguồn, luồng, retention và nhu cầu |
-| Privacy/DPO hoặc đầu mối quyền riêng tư | Minh bạch, quyền, tác động và nghĩa vụ |
-| Legal/compliance | Căn cứ, hợp đồng, chuyển dữ liệu và yêu cầu pháp lý khi cần |
-| Security | Phân quyền, bảo mật, giám sát và ứng phó |
-| Engineering/architecture | Triển khai, cấu hình, test và rollback |
-| Vendor owner/procurement | DPA, subprocessor và điều kiện vendor |
-| Risk approver | Rủi ro còn lại và quyết định trong thẩm quyền |
+| Role | What to Confirm |
+|---|---|
+| Product owner | Purpose, functionality, and product scope |
+| Data/process owner | Data, sources, flows, retention, and necessity |
+| Privacy/DPO or privacy lead | Transparency, rights, impact, and obligations |
+| Legal/compliance | Bases, contracts, transfers, and legal mandates where needed |
+| Security | Authorization, security, monitoring, and response |
+| Engineering/architecture | Implementation, configuration, testing, and rollback |
+| Vendor owner/procurement | DPA, subprocessors, and vendor terms |
+| Risk approver | Residual risks and decisions within authority |
 
-Không phải tổ chức nào cũng có cùng chức danh. Phải dùng mô hình trách nhiệm thực tế và bảo đảm người phê duyệt có thẩm quyền.
+Not every organization uses identical titles. Follow real accountability models and ensure approvers hold proper authority.
 
-### Điều kiện GO
+### GO Criteria
 
-Có thể xem xét GO khi:
-- Phạm vi và mục đích rõ.
-- Căn cứ và nghĩa vụ bắt buộc đã được xử lý.
-- Không còn finding nghiêm trọng chưa khắc phục.
-- Control trọng yếu đã được xác minh.
-- Vendor, chia sẻ, retention, deletion và quyền chủ thể có phương án thực thi.
-- PIA/DPIA hoặc tham vấn bắt buộc đã hoàn thành khi áp dụng.
-- Bằng chứng và owner được ghi nhận.
-- Rủi ro còn lại nằm trong thẩm quyền chấp nhận và không vi phạm yêu cầu bắt buộc.
-- Monitoring, incident và rollback plan đã sẵn sàng.
+Consider GO when:
+- Scope and purposes are clear.
+- Bases and mandatory obligations addressed.
+- Zero unresolved critical findings.
+- Critical controls verified.
+- Vendor, sharing, retention, deletion, and subject rights mechanisms actionable.
+- Required PIA/DPIA or consultations completed where applicable.
+- Evidence and owners recorded.
+- Residual risks fall within authorized acceptance without violating mandatory duties.
+- Monitoring, incident, and rollback plans ready.
 
-### Trường hợp NO-GO
+### NO-GO Cases
 
-Nên NO-GO hoặc giới hạn release nếu:
-- Mục đích/căn cứ xử lý bắt buộc chưa rõ.
-- Dữ liệu được gửi cho bên nhận chưa được phê duyệt.
-- Phân quyền có lỗi nghiêm trọng hoặc lộ chéo tenant.
-- Cơ chế lựa chọn cần thiết chưa hoạt động.
-- Không có retention hoặc luồng xóa phù hợp cho dữ liệu mới.
-- PIA/DPIA hoặc tham vấn bắt buộc chưa hoàn thành.
-- Finding nghiêm trọng chưa khắc phục hoặc không có biện pháp bù đắp hợp lệ.
-- Không thể xác định phạm vi dữ liệu và người bị ảnh hưởng khi có sự cố.
+Issue NO-GO or bound the release if:
+- Purposes/mandatory processing bases remain unclear.
+- Data goes to unapproved recipients.
+- Critical authorization bugs or cross-tenant leaks exist.
+- Required choice mechanisms fail to function.
+- New data lacks appropriate retention or deletion flows.
+- Required PIA/DPIA or consultations remain incomplete.
+- Unresolved critical findings lack valid compensating controls.
+- Data scope and affected individuals cannot be determined during incidents.
 
-### Phê duyệt có điều kiện
+### Conditional Approval
 
-Có thể chỉ phát hành một phần khi:
-- Tính năng rủi ro cao được tắt bằng feature flag có kiểm chứng.
-- Luồng vendor chưa hoàn tất được chặn hoàn toàn.
-- Dữ liệu thật chưa được bật; chỉ dùng dữ liệu tổng hợp trong giai đoạn thử.
-- Điều kiện được thực thi bằng control kỹ thuật và có owner/expiry.
-- Không có nghĩa vụ pháp lý bắt buộc bị bỏ qua.
+Partial release is viable when:
+- High-risk features stay disabled behind verified feature flags.
+- Incomplete vendor streams are completely blocked.
+- Real data remains off; only synthetic data runs during pilot phases.
+- Conditions are technically enforced with owners and expirations.
+- Zero mandatory legal duties are bypassed.
 
-“Chúng ta sẽ sửa sau release” không phải điều kiện đủ. Nếu điều kiện phụ thuộc thao tác con người, cần cơ chế ngăn phát hành khi chưa hoàn thành.
+"We will fix it after release" is not a valid condition. If conditions depend on human steps, enforce gates blocking activation until completed.
 
-## 16. Phân loại phát hiện và điều kiện
+## 16. Classifying Findings and Conditions
 
-| Phân loại | Ví dụ | Hướng xử lý release |
-| --- | --- | --- |
-| Critical | Truy cập chéo tenant dữ liệu nhạy cảm; gửi dữ liệu sai bên nhận; thiếu căn cứ bắt buộc | No-Go cho phạm vi bị ảnh hưởng; điều tra và khắc phục |
-| High | Control trọng yếu chưa hoạt động; retention/xóa tạo rủi ro lớn; chưa hoàn tất nghĩa vụ bắt buộc | Thông thường No-Go cho tính năng/luồng liên quan |
-| Medium | Bằng chứng/monitoring chưa đầy đủ nhưng rủi ro đã giới hạn và đánh giá | Khắc phục trước hoặc phê duyệt điều kiện có thời hạn nếu phù hợp |
-| Low | Vấn đề tài liệu/hiệu chỉnh ít ảnh hưởng, không làm sai hành vi control | Lập owner và hạn xử lý; theo dõi nếu được duyệt |
-| Evidence gap | Chưa đủ bằng chứng để kết luận | Không tự chuyển thành PASS; yêu cầu bổ sung hoặc giới hạn phạm vi |
+| Classification | Example | Release Handling |
+|---|---|---|
+| Critical | Cross-tenant sensitive data access; wrong recipient delivery; missing mandatory basis | No-Go for affected scope; investigate and fix |
+| High | Critical control broken; retention/deletion poses major risk; mandatory duty unmet | Typically No-Go for related features/flows |
+| Medium | Incomplete evidence/monitoring while risk is bounded and assessed | Fix prior or grant time-bound conditional approval if appropriate |
+| Low | Documentation/minor tuning with minimal impact and intact controls | Assign owner and SLA; track if approved |
+| Evidence gap | Insufficient proof to conclude | Never convert to PASS; demand evidence or narrow scope |
 
-Mức độ cần xem hậu quả đối với cá nhân, số lượng và loại dữ liệu, khả năng khai thác, thời gian phơi bày, khả năng phát hiện/khắc phục và nghĩa vụ áp dụng. Không chỉ dựa trên ảnh hưởng tới doanh thu hoặc điểm CVSS.
+Severity must weigh consequences to individuals, data volume and type, exploitability, exposure window, detectability/remediability, and applicable duties—not merely revenue impact or CVSS scores.
 
-## 17. Case study: phát hành tính năng phân tích hành vi ứng dụng
+## 17. Case Study: Launching In-App Behavior Analytics
 
-### Bối cảnh
+### Context
 
-Phiên bản 5.2 của ứng dụng mua sắm bổ sung analytics SDK. SDK có thể gửi ID thiết bị ổn định, tên màn hình và sự kiện click, URL/referrer, thời điểm và địa chỉ IP, thuộc tính phiên do SDK tự tạo. Nhóm sản phẩm muốn đo tỷ lệ hoàn tất thanh toán. Vendor cung cấp dashboard và có một số subprocessor.
+Version 5.2 of a shopping app adds an analytics SDK. The SDK can send stable device IDs, screen names, click events, URLs/referrers, timestamps, IP addresses, and SDK-generated session attributes. Product wants to measure checkout completion rates. The vendor provides dashboards and uses several subprocessors.
 
-### Bảng kiểm theo tình huống
+### Scenario-Based Checklist
 
-| Check | Câu hỏi | Bằng chứng cần có |
-| --- | --- | --- |
-| Scope | SDK gửi những field nào và tới đâu? | Data flow, network capture |
-| Purpose | Mỗi event phục vụ mục đích nào? | Purpose registry, product decision |
-| Basis | Căn cứ xử lý nào áp dụng cho analytics? | Privacy/legal review |
-| Minimize | Có cần ID ổn định và URL đầy đủ không? | Field mapping, schema allowlist |
-| Transparency | Notice/lựa chọn đã phản ánh tracking chưa? | Notice version, UI test |
-| Vendor | Vai trò, subprocessor và vùng xử lý là gì? | Vendor review, contract/DPA |
-| Access | Ai xem raw event và export? | IAM config, role tests |
-| Retention | Raw event, log, backup lưu bao lâu? | Retention config, TTL test |
-| Rights | Có thể xử lý yêu cầu chủ thể và lựa chọn thay đổi không? | Request workflow, propagation test |
-| Security | Payload, token, log được bảo vệ không? | Security test, access logs |
-| DPIA | Có trigger đánh giá chi tiết không? | Screening và assessment |
-| Monitoring | Có alert schema/recipient thay đổi không? | Dashboard, alert route |
-| Rollback | Có thể tắt SDK/luồng gửi an toàn không? | Feature flag test, rollback runbook |
+| Check | Question | Required Evidence |
+|---|---|---|
+| Scope | Which fields does the SDK send and where? | Data flow, network capture |
+| Purpose | Which purpose does each event serve? | Purpose registry, product decision |
+| Basis | What basis applies to analytics? | Privacy/legal review |
+| Minimize | Are stable IDs and full URLs needed? | Field mapping, schema allowlist |
+| Transparency | Do notices/choices reflect tracking? | Notice version, UI tests |
+| Vendor | What are roles, subprocessors, and regions? | Vendor review, contract/DPA |
+| Access | Who views raw events and exports? | IAM config, role tests |
+| Retention | How long are raw events, logs, backups held? | Retention config, TTL tests |
+| Rights | Can subject requests and choice changes work? | Request workflow, propagation tests |
+| Security | Are payloads, tokens, logs protected? | Security tests, access logs |
+| DPIA | Does it trigger detailed assessment? | Screening and assessment |
+| Monitoring | Are schema/recipient change alerts set? | Dashboards, alert routing |
+| Rollback | Can SDK/streams turn off safely? | Feature flag tests, rollback runbook |
 
-### Phát hiện trong staging
+### Staging Finding
 
-Network capture cho thấy SDK gửi cả URL có tham số chứa email thử nghiệm. Dashboard chỉ hiển thị event name và không làm lộ lỗi này. Bảng kiểm phải ghi FAIL ở data minimization và vendor payload. Đội kỹ thuật cần loại query parameter ở nguồn, test lại cả client và server-side events, rà soát log/vendor retention và xác minh event schema.
+Network capture reveals the SDK transmits URLs containing query parameters with test email addresses. Dashboards display only event names, hiding the bug. The checklist must mark `FAIL` on data minimization and vendor payloads. Engineering must strip query parameters at the source, re-test client and server-side events, audit log/vendor retention, and verify event schemas.
 
-Nếu không thể bảo đảm payload không chứa dữ liệu ngoài mục đích, phải tắt luồng SDK hoặc hoãn phần tích hợp đến khi kiểm soát được. Không dùng ảnh chụp dashboard thay cho request thực tế.
+If payload hygiene cannot be guaranteed, disable the SDK flow or defer integration until controlled. Never substitute dashboard screenshots for live request captures.
 
-### Quyết định
+### Decision
 
-Tổ chức có thể phát hành phần ứng dụng không phụ thuộc SDK, trong khi giữ feature flag analytics ở trạng thái tắt, nếu trạng thái đó được kiểm chứng và không có đường gửi khác. Chỉ bật khi các điều kiện về mục đích, lựa chọn, payload, vendor và retention đã đạt.
+The organization may ship app components independent of the SDK while keeping the analytics feature flag off, provided the off-state is verified and no alternate send paths exist. Enable only once purpose, choice, payload, vendor, and retention criteria pass.
 
-## 18. Case study: mở rộng quyền nhân viên hỗ trợ
+## 18. Case Study: Expanding Support Agent Access
 
-Một bản release bổ sung nút “xem lịch sử khách hàng” cho support agent. API mới trả danh sách đơn và địa chỉ giao hàng.
+A release adds a "view customer history" button for support agents. The new API returns order lists and shipping addresses.
 
-### Các câu hỏi release
+### Release Questions
 
-- Agent có cần toàn bộ lịch sử hay chỉ dữ liệu liên quan ticket?
-- Quyền được xác định theo role chung hay assignment/ticket cụ thể?
-- Có cần hiển thị địa chỉ sau khi đơn đã hoàn tất?
-- Có trường nào nên mask hoặc chỉ mở khi có lý do?
-- Export/print có tạo rủi ro bổ sung không?
-- Audit log ghi ai xem dữ liệu nhạy cảm và theo ticket nào?
-- Quyền bị thu hồi khi chuyển nhóm hoặc đóng ticket thế nào?
+- Does the agent need full history or only ticket-relevant data?
+- Are permissions granted by broad role or specific assignment/ticket?
+- Should addresses stay visible after orders complete?
+- Should fields be masked or revealed only with justification?
+- Do exports/prints introduce extra risk?
+- Do audit logs record who viewed sensitive data and under which ticket?
+- How is access revoked upon team transfer or ticket closure?
 
-### Test cases
+### Test Cases
 
-| Test | Kỳ vọng |
-| --- | --- |
-| Agent được giao ticket xem dữ liệu liên quan | Allow trường cần thiết |
-| Agent không được giao ticket xem cùng khách | Deny |
-| Agent tenant A truy cập khách tenant B | Deny |
-| Agent thêm query include=all | Không mở thêm trường |
-| Ticket đóng/thu hồi | Quyền thay đổi theo policy |
-| Export hàng loạt | Cần quyền riêng, scope và audit |
-| Log truy cập | Không ghi dữ liệu gốc không cần |
+| Test | Expected |
+|---|---|
+| Agent assigned ticket reads related data | Allow needed fields |
+| Unassigned agent reads same customer | Deny |
+| Agent in tenant A accesses tenant B customer | Deny |
+| Agent appends `include=all` query | No extra fields exposed |
+| Ticket closed/reassigned | Access changes per policy |
+| Bulk export | Requires separate privilege, scope, and audit |
+| Access logs | Exclude unneeded raw data |
 
-Nếu test phát hiện truy cập chéo tenant, không thể dùng ngoại lệ “nhân viên nội bộ đáng tin” để cho phép phát hành. Phải sửa phân quyền ở server và kiểm tra lại mọi đường dữ liệu.
+If tests uncover cross-tenant access, never grant a release exception arguing "trusted internal staff." Fix server-side authorization and re-test all data paths.
 
-## 19. Case study: bổ sung tính năng AI tóm tắt ticket
+## 19. Case Study: Adding AI Ticket Summarization
 
-Tổ chức muốn gửi nội dung ticket tới AI API để tạo bản tóm tắt cho agent. Ticket có thể chứa tên, email, số đơn, địa chỉ và thông tin do khách tự nhập.
+An organization wants to send ticket contents to an AI API to generate summaries for agents. Tickets may contain names, emails, order numbers, addresses, and customer-entered text.
 
-### Checklist bổ sung cho AI
+### Supplemental AI Checklist
 
-- [ ] Model/provider, endpoint, vùng xử lý và subprocessor đã xác định.
-- [ ] Input được tối thiểu hóa; không gửi toàn bộ lịch sử nếu không cần.
-- [ ] Điều khoản sử dụng dữ liệu, logging, training và human review được xác minh.
-- [ ] Có giới hạn prompt, output, retention và abuse monitoring.
-- [ ] Quyền truy cập ticket được kiểm tra trước khi tạo prompt.
-- [ ] Model output không làm lộ dữ liệu ticket khác hoặc tạo nội dung sai ảnh hưởng khách.
-- [ ] Có cơ chế agent xác minh nội dung trước khi dùng để ra quyết định.
-- [ ] Request xóa/hạn chế và chấm dứt vendor có quy trình.
-- [ ] PIA/DPIA screening xem quy mô, nhạy cảm và tác động.
-- [ ] Có test dữ liệu giả và kiểm tra prompt/log/vendor payload.
+- [ ] Model/provider, endpoints, processing regions, and subprocessors identified.
+- [ ] Inputs minimized; avoid sending full histories unnecessarily.
+- [ ] Data usage, logging, training, and human review terms verified.
+- [ ] Limits set on prompts, outputs, retention, and abuse monitoring.
+- [ ] Ticket access permissions checked before constructing prompts.
+- [ ] Model outputs prevented from leaking other tickets or fabricating harmful claims.
+- [ ] Mechanism exists for agents to verify summaries before making decisions.
+- [ ] Deletion/restriction requests and vendor termination workflows exist.
+- [ ] PIA/DPIA screening reviews scale, sensitivity, and impacts.
+- [ ] Synthetic tests inspect prompts/logs/vendor payloads.
 
-Nếu nhà cung cấp không làm rõ việc giữ prompt hoặc sử dụng dữ liệu cho mục đích riêng, tổ chức không nên gửi ticket chứa dữ liệu cá nhân thật cho đến khi điều kiện được xác minh. Có thể thử nghiệm bằng dữ liệu tổng hợp nếu không tạo rủi ro tương tự.
+If the provider fails to clarify prompt retention or secondary data use, do not send tickets containing real personal data until terms are verified. Synthetic testing is acceptable if it creates no similar risk.
 
-## 20. Mẫu biên bản quyết định release
+## 20. Sample Release Decision Record
 
-Mẫu sau giúp ghi lại kết quả thay vì chỉ lưu một checklist đã tick. Điều chỉnh theo quy trình phát hành của tổ chức.
+The template below captures outcomes rather than merely storing ticked checkboxes. Adapt to your organization's release process.
 
 ~~~yaml
 privacy_release_review:
@@ -616,13 +616,13 @@ privacy_release_review:
   owner: "Product owner"
   scope:
     processing_activities:
-      - "Thu thập sự kiện sử dụng ứng dụng"
-      - "Chia sẻ sự kiện đã lọc với analytics provider"
+      - "Collect app usage events"
+      - "Share filtered events with analytics provider"
     data_categories:
       - "Event metadata"
       - "Pseudonymous device/session identifier"
     data_subject_groups:
-      - "Người dùng ứng dụng"
+      - "App users"
     recipients:
       - "Approved analytics provider"
   assessments:
@@ -663,156 +663,156 @@ privacy_release_review:
     owner: "On-call engineering"
 ~~~
 
-Đây là mẫu minh họa. Điều kiện trong quyết định phải được chuyển thành trạng thái kỹ thuật có thể kiểm chứng, không chỉ là ghi chú trong YAML. Ngày, tên release, vendor và kết quả trong mẫu không mô tả một hệ thống thật.
+This is an illustrative template. Decision conditions must become verifiable technical states, not mere YAML comments. Dates, release names, vendors, and results here do not describe a real system.
 
-## 21. Checklist rollback và kế hoạch giảm tác động
+## 21. Rollback Checklist and Impact Mitigation Plan
 
-Release có thể gặp lỗi sau khi bật traffic. Kế hoạch rollback cần xem **dữ liệu đã thu thập và đã chia sẻ**, không chỉ khả năng quay lại phiên bản code cũ.
+Releases can fail once traffic goes live. Rollback plans must address **already collected and shared data**, not merely reverting code versions.
 
-- [ ] Xác định feature flag hoặc cơ chế dừng luồng thu thập/gửi dữ liệu.
-- [ ] Xác định endpoint, SDK, credential, queue và webhook cần vô hiệu hóa.
-- [ ] Có quyền thu hồi token/API key và xác minh token cũ.
-- [ ] Job nền/retry không tiếp tục gửi sau rollback.
-- [ ] Có kế hoạch bảo toàn bằng chứng nếu rollback do sự cố.
-- [ ] Biết dữ liệu đã thu thập và bên nhận trong khoảng phơi bày.
-- [ ] Có quy trình yêu cầu vendor ngừng xử lý/xóa hoặc giới hạn dữ liệu theo nghĩa vụ.
-- [ ] Có owner quyết định thông báo/escalation.
-- [ ] Rollback không làm hồi sinh dữ liệu đã xóa hoặc mở lại quyền sai.
-- [ ] Có test rollback trước release với phạm vi phù hợp.
+- [ ] Identify feature flags or mechanisms to halt collection/transmission flows.
+- [ ] Identify endpoints, SDKs, credentials, queues, and webhooks requiring deactivation.
+- [ ] Authority exists to revoke tokens/API keys and verify old tokens fail.
+- [ ] Background jobs/retries stop sending post-rollback.
+- [ ] Evidence preservation plan ready if rolling back due to an incident.
+- [ ] Know what data was collected and which recipients received it during exposure.
+- [ ] Process exists to instruct vendors to halt processing/delete or restrict data per duties.
+- [ ] Owner designated to decide notifications/escalation.
+- [ ] Rollback does not resurrect deleted data or reopen improper permissions.
+- [ ] Rollback tested pre-release within appropriate scope.
 
-Rollback ứng dụng không tự xóa dữ liệu đã gửi tới vendor, file export, log hoặc backup. Nếu có vấn đề quyền riêng tư, cần kích hoạt cả quy trình incident/rights/deletion phù hợp.
+Rolling back application code does not automatically delete data already sent to vendors, exported files, logs, or backups. If a privacy issue occurred, also trigger appropriate incident/rights/deletion workflows.
 
-## 22. Theo dõi sau phát hành
+## 22. Post-Release Monitoring
 
-Một release PASS chỉ phản ánh bằng chứng tại thời điểm rà soát. Sau khi có dữ liệu thật và tải thực tế, các giả định có thể thay đổi.
+A `PASS` release reflects evidence at review time only. Under real data and production load, assumptions can shift.
 
-### Checklist post-release
+### Post-Release Checklist
 
-- [ ] Xác minh cấu hình production đúng bản đã phê duyệt.
-- [ ] Kiểm tra event/payload thật ở phạm vi được phép, có masking.
-- [ ] Theo dõi schema drift và field mới.
-- [ ] Theo dõi bên nhận, region, subprocessor và endpoint thay đổi.
-- [ ] Theo dõi truy cập bất thường, export, quyền admin và lỗi phân quyền.
-- [ ] Theo dõi deletion/retention job và queue lỗi.
-- [ ] Theo dõi yêu cầu chủ thể và khiếu nại liên quan.
-- [ ] Xác nhận lựa chọn người dùng được thực thi sau các thay đổi phiên bản.
-- [ ] Kiểm tra hiệu quả feature flag, kill switch và rollback.
-- [ ] Theo dõi issue/exception cho đến khi có bằng chứng đóng.
-- [ ] Review PIA/DPIA, data map và privacy notice khi có trigger.
-- [ ] Lưu kết quả post-release review theo chính sách chứng cứ.
+- [ ] Verify production configs match approved versions.
+- [ ] Inspect live events/payloads within permitted scope using masking.
+- [ ] Monitor schema drift and new fields.
+- [ ] Monitor changes to recipients, regions, subprocessors, and endpoints.
+- [ ] Monitor anomalous access, exports, admin rights, and authorization errors.
+- [ ] Monitor deletion/retention jobs and error queues.
+- [ ] Track subject requests and related complaints.
+- [ ] Confirm user choices remain enforced across subsequent version updates.
+- [ ] Test feature flags, kill switches, and rollback readiness.
+- [ ] Track issues/exceptions until closure evidence is obtained.
+- [ ] Review PIA/DPIA, data maps, and privacy notices upon triggers.
+- [ ] Store post-release review outcomes per evidence policy.
 
-### Trigger đánh giá lại
+### Re-Assessment Triggers
 
-- Thêm trường hoặc loại dữ liệu.
-- Thêm mục đích hoặc thay đổi căn cứ.
-- Thay SDK, vendor, subprocessor, model hoặc region.
-- Thay API, database, event schema hoặc quyền truy cập.
-- Tăng quy mô hoặc thời hạn lưu.
-- Xuất hiện sự cố, khiếu nại, yêu cầu chủ thể không thể thực hiện.
-- Test phát hiện control không hoạt động.
-- Luật, tiêu chuẩn, hợp đồng hoặc hướng dẫn có liên quan thay đổi.
+- Adding fields or data categories.
+- Adding purposes or changing processing bases.
+- Changing SDKs, vendors, subprocessors, models, or regions.
+- Changing APIs, databases, event schemas, or access permissions.
+- Increasing scale or retention periods.
+- Incidents, complaints, or unfulfillable subject requests.
+- Tests revealing broken controls.
+- Changes in relevant laws, standards, contracts, or guidance.
 
-## 23. Các lỗi thường gặp khi dùng bảng kiểm
+## 23. Common Mistakes When Using Checklists
 
-| Sai lầm | Hệ quả | Cách cải thiện |
-| --- | --- | --- |
-| Tick PASS vì có policy | Không chứng minh hệ thống thực hiện | Yêu cầu cấu hình/test phù hợp |
-| Chỉ kiểm tra giao diện | API, log, cache và vendor vẫn có thể lộ dữ liệu | Kiểm tra end-to-end |
-| Dùng cùng checklist cho mọi release mà không screening | Tốn công ở nơi không cần, bỏ sót nơi rủi ro cao | Tailor theo phạm vi/rủi ro |
-| Không xác định owner cho từng mục | Không ai chịu trách nhiệm khi fail | Ghi owner và approver |
-| Coi BLOCKED là PASS tạm | Thiếu bằng chứng bị che lấp | Giữ blocked, giới hạn hoặc hoãn |
-| N/A không có lý do | Che giấu khoảng trống | Ghi căn cứ, phạm vi và người duyệt |
-| Chỉ kiểm tra vendor trực tiếp | Bỏ sót subprocessor và support access | Vẽ chuỗi xử lý end-to-end |
-| Coi consent banner là đủ | Backend/SDK vẫn gửi dữ liệu | Test network và server-side flow |
-| Không test xóa và backup | Dữ liệu tồn tại sau thời hạn hoặc hồi sinh | Expiry, delete và restore test |
-| Dùng risk acceptance để bỏ luật | Có thể tiếp tục hoạt động không đáp ứng nghĩa vụ | Legal review và thay đổi/hoãn |
-| Không xem rollback sau chia sẻ | Dữ liệu đã rời hệ thống vẫn còn | Incident, vendor và deletion process |
-| Không cập nhật sau release | Hành vi thực tế khác thiết kế | Monitoring và trigger review |
+| Mistake | Consequence | Improvement |
+|---|---|---|
+| Ticking PASS because a policy exists | Does not prove system enforcement | Demand matching configs/tests |
+| Testing only the UI | APIs, logs, caches, and vendors may still leak | Test end-to-end |
+| Using identical checklists without screening | Wastes effort where unneeded, misses high-risk areas | Tailor by scope/risk |
+| Leaving items without owners | Nobody accountable when checks fail | Record owners and approvers |
+| Treating BLOCKED as temporary PASS | Evidence gaps get hidden | Keep blocked, narrow scope, or defer |
+| Marking N/A without rationale | Masks coverage gaps | Record basis, scope, and approver |
+| Assessing only direct vendors | Misses subprocessors and support access | Map the end-to-end processing chain |
+| Assuming consent banners suffice | Backend/SDKs still transmit data | Test network and server-side flows |
+| Skipping deletion and backup tests | Data outlives deadlines or resurrects | Run expiry, deletion, and restore tests |
+| Using risk acceptance to bypass law | Unlawful/non-compliant operations continue | Legal review and modify/defer |
+| Ignoring post-share rollback | Exfiltrated data lingers externally | Engage incident, vendor, and deletion workflows |
+| Not updating post-release | Live behavior drifts from design | Monitoring and trigger-based reviews |
 
-## 24. Bảng kiểm tổng hợp trong buổi go/no-go
+## 24. Go/No-Go Meeting Summary Table
 
-Bảng dưới đây là bản rút gọn để họp phát hành. Các phần chi tiết ở trên cung cấp tiêu chí và bằng chứng cần thiết.
+The table below condenses items for release meetings. Detailed sections above supply exact criteria and evidence.
 
-| Nhóm | Câu hỏi quyết định | Kết quả | Owner |
-| --- | --- | --- | --- |
-| Scope | Đã xác định hoạt động xử lý và thay đổi? |  |  |
-| Purpose/basis | Mục đích và căn cứ phù hợp đã được xác minh? |  |  |
-| Data minimization | Chỉ thu, lưu, trả và chia sẻ dữ liệu cần thiết? |  |  |
-| Transparency | Thông báo và lựa chọn phản ánh đúng hành vi? |  |  |
-| Access | Không có truy cập ngoài quyền ở object/field/tenant? |  |  |
-| Vendor | Bên nhận, subprocessor, hợp đồng và vùng xử lý được duyệt? |  |  |
-| Retention/deletion | Thời hạn và xóa trên các bản sao có kiểm chứng? |  |  |
-| Rights | Quyền chủ thể liên quan có thể thực hiện? |  |  |
-| PIA/DPIA | Screening/đánh giá/tham vấn bắt buộc đã hoàn tất? |  |  |
-| Security/testing | Test và cấu hình trọng yếu đạt? |  |  |
-| Incident/monitoring | Có alert, owner, playbook và bằng chứng? |  |  |
-| Rollback | Có thể dừng luồng và xử lý dữ liệu đã chia sẻ? |  |  |
-| Approval | Người có thẩm quyền đã xem gap và residual risk? |  |  |
+| Group | Decision Question | Outcome | Owner |
+|---|---|---|---|
+| Scope | Processing activities and changes identified? |  |  |
+| Purpose/basis | Purposes and appropriate bases verified? |  |  |
+| Data minimization | Only necessary data collected, stored, returned, and shared? |  |  |
+| Transparency | Notices and choices reflect actual behavior? |  |  |
+| Access | Zero unauthorized access across objects/fields/tenants? |  |  |
+| Vendor | Recipients, subprocessors, contracts, and regions approved? |  |  |
+| Retention/deletion | Retention periods and copy deletion verifiable? |  |  |
+| Rights | Applicable subject rights executable? |  |  |
+| PIA/DPIA | Mandatory screening/assessments/consultations finished? |  |  |
+| Security/testing | Critical tests and configs pass? |  |  |
+| Incident/monitoring | Alerts, owners, playbooks, and evidence ready? |  |  |
+| Rollback | Can halt flows and handle already shared data? |  |  |
+| Approval | Authorized approver reviewed gaps and residual risks? |  |  |
 
-### Biên bản Go/No-Go
+### Go/No-Go Minutes
 
 - **Release ID/version:**
-- **Phạm vi đã rà soát:**
-- **Nhóm dữ liệu/chủ thể:**
-- **Điểm FAIL/BLOCKED còn lại:**
-- **Điều kiện hoặc ngoại lệ:**
-- **Rủi ro còn lại và căn cứ:**
-- **Quyết định:** GO / NO-GO / CONDITIONAL
-- **Người phê duyệt và thời điểm:**
-- **Owner theo dõi sau phát hành:**
-- **Ngày/trigger review tiếp theo:**
+- **Reviewed scope:**
+- **Data/subject categories:**
+- **Remaining FAIL/BLOCKED items:**
+- **Conditions or exceptions:**
+- **Residual risks and rationale:**
+- **Decision:** GO / NO-GO / CONDITIONAL
+- **Approver and timestamp:**
+- **Post-release monitoring owner:**
+- **Next review date/trigger:**
 
-Không để trường phê duyệt trống mà vẫn coi bản ghi là quyết định cuối cùng. Nếu chưa có người phê duyệt đúng thẩm quyền, trạng thái cần phản ánh release chưa được sign-off.
+Never leave the approver field blank while treating the record as final. Without authorized sign-off, status must reflect the release is unsigned.
 
-## 25. Bài tập thực hành
+## 25. Practical Exercises
 
-### Tình huống 1: Thêm trường vị trí chính xác
+### Scenario 1: Adding Precise Location Fields
 
-Ứng dụng giao hàng thêm chức năng cập nhật vị trí mỗi 10 giây. Trường vị trí được lưu 180 ngày và dashboard quản lý có thể xem lộ trình của mọi nhân viên.
+A delivery app adds 10-second location updates. Coordinates are kept 180 days, and management dashboards show every employee's route.
 
-Dùng checklist để xác định phạm vi, mục đích, tính cần thiết, nhóm chủ thể, phân quyền, retention, minh bạch, rủi ro và điều kiện release.
+Use the checklist to determine scope, purpose, necessity, subject groups, permissions, retention, transparency, risks, and release conditions.
 
-Gợi ý:
-- Có cần thu ngoài thời gian đang giao hàng không?
-- Có thể giảm tần suất hoặc độ chính xác không?
-- Quản lý cần lộ trình cá nhân hay chỉ chỉ số tổng hợp?
-- Ai xem dữ liệu, trong bao lâu và có audit không?
-- Dữ liệu hết hạn được xóa ở database, map cache, export và backup ra sao?
-- Có cần PIA/DPIA theo tiêu chí áp dụng không?
+Hints:
+- Is capture needed outside active delivery shifts?
+- Can frequency or precision be reduced?
+- Do managers need individual routes or aggregate metrics?
+- Who views data, for how long, and is it audited?
+- How is expired data deleted across databases, map caches, exports, and backups?
+- Is a PIA/DPIA warranted under applicable criteria?
 
-### Tình huống 2: Dùng dữ liệu ticket để cải thiện AI
+### Scenario 2: Using Ticket Data to Improve AI
 
-Một nhóm muốn gửi ticket khách hàng cho dịch vụ AI để tóm tắt và sau đó dùng hội thoại để fine-tune model nội bộ.
+A team wants to send customer tickets to an AI service for summarization and later use conversations to fine-tune an internal model.
 
-Phân biệt mục đích inference với training; xác định vendor/subprocessor, data provenance, căn cứ, lựa chọn, log/retention, quyền chủ thể, output và đánh giá tác động. Không giả định quyền phục vụ support tự động mở rộng sang huấn luyện.
+Separate inference from training purposes; check vendors/subprocessors, data provenance, bases, choices, logging/retention, subject rights, outputs, and impact assessment. Never assume support privileges automatically permit model training.
 
-### Tình huống 3: Export dữ liệu cho đối tác marketing
+### Scenario 3: Exporting Data to a Marketing Partner
 
-Một release bổ sung webhook gửi email băm và ID thiết bị cho đối tác. Nhóm sản phẩm cho rằng dữ liệu đã băm nên không cần cập nhật privacy notice.
+A release adds a webhook sending hashed emails and device IDs to a partner. Product argues hashed data avoids updating the privacy notice.
 
-Kiểm tra khả năng liên kết, mục đích marketing, căn cứ, quyền lựa chọn, bên nhận, hợp đồng, vùng xử lý và dữ liệu đã gửi. Xác định test để chứng minh lựa chọn từ chối ngăn cả client và server-side event.
+Evaluate linkability, marketing purposes, bases, choice rights, recipients, contracts, processing regions, and transmitted data. Define tests proving opt-outs block both client and server-side events.
 
-### Tình huống 4: Tính năng xóa hồ sơ
+### Scenario 4: Profile Deletion Feature
 
-Giao diện xác nhận “đã xóa tài khoản”, nhưng dữ liệu vẫn trong search index, analytics và backup.
+The UI confirms "account deleted," yet data remains in search indexes, analytics, and backups.
 
-Vẽ data map, phân biệt deletion request với kết quả xóa theo từng hệ thống, xác định ngoại lệ lưu giữ hợp lệ, test restore và tạo bằng chứng phản hồi. Không ghi PASS chỉ dựa vào thông báo trên giao diện.
+Draw the data map, distinguish deletion requests from per-system outcomes, identify valid retention exceptions, test restores, and produce response evidence. Never mark `PASS` solely from UI messages.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao một release không có tính năng mới vẫn có thể ảnh hưởng tới quyền riêng tư?
-2. Sự khác nhau giữa PASS, BLOCKED, FAIL và N/A là gì?
-3. Vì sao phải kiểm tra payload thực thay vì chỉ xem schema hoặc privacy notice?
-4. Khi nào một finding cần chặn release?
-5. Nếu vendor chưa có bằng chứng xóa, có thể phát hành tính năng không gửi dữ liệu cho vendor không? Điều kiện nào cần test?
-6. Tại sao xóa record trong database chính không chứng minh dữ liệu đã được xóa mọi nơi?
-7. Cần kiểm tra những gì khi thay đổi lựa chọn của người dùng?
-8. Vì sao rollback code không tự thu hồi dữ liệu đã gửi cho đối tác?
-9. Ai có thể chấp nhận rủi ro còn lại và giới hạn của quyết định đó là gì?
-10. Những sự kiện nào sau release cần kích hoạt review lại?
+1. Why can a release with no new user-facing features still affect privacy?
+2. What distinguishes PASS, BLOCKED, FAIL, and N/A?
+3. Why must live payloads be inspected instead of relying only on schemas or privacy notices?
+4. When must a finding block a release?
+5. If a vendor lacks deletion evidence, can you ship features that send no data to that vendor? Which conditions must be tested?
+6. Why doesn't deleting a row in the primary database prove data was deleted everywhere?
+7. What must be verified when a user changes their choices?
+8. Why doesn't rolling back code automatically recall data sent to partners?
+9. Who can accept residual risk, and what limits bind that decision?
+10. Which post-release events should trigger re-assessment?
 
-## 26. Kết luận
+## 26. Conclusion
 
-**Bảng kiểm trước khi phát hành** giúp biến yêu cầu bảo vệ quyền riêng tư thành quyết định phát hành có bằng chứng. Bảng kiểm bắt đầu từ phạm vi và mục đích xử lý, sau đó rà soát dữ liệu, căn cứ, giảm thiểu, minh bạch, lựa chọn, truy cập, chia sẻ, retention, deletion, quyền của chủ thể, PIA/DPIA, bảo mật và khả năng ứng phó.
+A **pre-release checklist** turns privacy protection requirements into evidence-backed release decisions. It starts with scope and processing purposes, then inspects data, bases, minimization, transparency, choices, access, sharing, retention, deletion, subject rights, PIA/DPIA, security, and incident readiness.
 
-Một quyết định GO chỉ có cơ sở khi các kiểm soát trọng yếu đã được triển khai và xác minh, nghĩa vụ bắt buộc được đáp ứng, rủi ro còn lại được người có thẩm quyền xem xét và kế hoạch monitoring/rollback đã sẵn sàng. Khi thiếu bằng chứng hoặc còn lỗi nghiêm trọng, cần giữ trạng thái BLOCKED/FAIL, thu hẹp phạm vi hoặc hoãn phát hành. Sau release, tiếp tục giám sát và đánh giá lại khi mục đích, dữ liệu, vendor, kiến trúc hoặc rủi ro thay đổi.
+A `GO` decision is justified only when critical controls are implemented and verified, mandatory duties are met, residual risks are reviewed by authorized decision-makers, and monitoring/rollback plans are ready. When evidence is missing or critical bugs remain, hold status as `BLOCKED`/`FAIL`, narrow scope, or defer release. Post-release, continue monitoring and re-assess whenever purposes, data, vendors, architectures, or risks change.

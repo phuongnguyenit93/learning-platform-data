@@ -1,126 +1,126 @@
-# Circuit breaker: Cắt mạch lỗi phụ thuộc để bảo vệ hiệu năng và giảm tác động DoS do injection
+# Circuit breaker: Breaking failing dependency circuits to protect performance and reduce DoS impact from injection
 
-## 1. Circuit breaker là gì và vì sao có mặt trong bảo mật ứng dụng?
+## 1. What is a circuit breaker and why does it belong in application security?
 
-**Circuit breaker** (bộ ngắt mạch) là một cơ chế **kiểm soát việc gọi tới một thành phần phụ thuộc** khi thành phần ấy liên tục thất bại, quá chậm hoặc tỏ ra không đáp ứng được yêu cầu. Thay vì để mỗi request tiếp tục gọi downstream đang lỗi rồi chiếm thread, connection, bộ nhớ và timeout, circuit breaker có thể tạm **từ chối các cuộc gọi mới đến dependency ấy**, sau đó cho một số lượng nhỏ yêu cầu kiểm tra phục hồi trước khi mở lại luồng bình thường.
+A **circuit breaker** is a mechanism that **controls calls to a dependency** when that component repeatedly fails, is too slow, or appears unable to meet requests. Instead of letting every request continue calling a failing downstream service and tying up threads, connections, memory, and timeouts, a circuit breaker can temporarily **reject new calls to that dependency**, then allow a small number of probes to verify recovery before reopening normal traffic.
 
-Trong chương **Performance và DoS**, cơ chế này liên quan trực tiếp đến khả năng duy trì availability của một hệ thống xử lý dữ liệu không tin cậy. Với module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`, lỗi injection có thể biến input thành cú pháp SQL/NoSQL, OS command, biểu thức template, XPath/LDAP, HTML/JavaScript, hoặc instruction dẫn tới tool call. Một payload không nhất thiết lấy cắp được dữ liệu; đôi khi nó kích hoạt **truy vấn tốn kém, regex backtracking, XML expansion, recursive resolver, external dependency timeout hoặc retry storm**, dẫn tới cạn tài nguyên và từ chối dịch vụ.
+In the **Performance and DoS** chapter, this mechanism directly relates to maintaining the availability of a system processing untrusted data. For the `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` module, injection vulnerabilities can turn input into SQL/NoSQL syntax, OS commands, template expressions, XPath/LDAP, HTML/JavaScript, or instructions leading to tool calls. A payload does not necessarily exfiltrate data; sometimes it triggers **expensive queries, regex backtracking, XML expansion, recursive resolvers, external dependency timeouts, or retry storms**, leading to resource exhaustion and denial of service.
 
-Circuit breaker giúp **giới hạn hậu quả lan truyền sang các requests khác và các upstream services** khi một dependency bắt đầu mất ổn định. Tuy nhiên:
+A circuit breaker helps **limit cascading consequences to other requests and upstream services** when a dependency begins to destabilize. However:
 
-> **Circuit breaker không phải cơ chế lọc hay vá injection.** Nó không ngăn dữ liệu thành cú pháp truy vấn, không xác thực quyền truy cập, không loại bỏ XSS, không bảo vệ bí mật và không thay thế resource limits ở chỗ thực thi. Nó là lớp resilience/availability bổ sung khi tác vụ đã đến một dependency.
+> **A circuit breaker is not an injection filtering or patching mechanism.** It does not prevent data from becoming query syntax, does not enforce authorization, does not eliminate XSS, does not protect secrets, and does not replace resource limits at the execution point. It is an additional resilience/availability layer once an operation reaches a dependency.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích `CLOSED`, `OPEN`, `HALF_OPEN` và những chuyển trạng thái cần kiểm chứng.
-2. Chọn failure/slow-call signals, sliding window, minimum calls, cooldown và probe budget phù hợp dependency.
-3. Phân biệt **timeout, circuit breaker, retry, bulkhead, rate limit, queue limits, load shedding** và **admission control**.
-4. Nhận biết khi nào một lỗi do **input không hợp lệ** không nên được tính là failure của downstream.
-5. Áp circuit breaker cho HTTP/RPC/DB/search/LLM tool adapter mà không nhân tải hoặc phá authorization.
-6. Phân tích circuit breaker có thể giảm blast radius của DoS sau SQL/NoSQL injection, GraphQL resolver abuse, SSRF/XXE hoặc OS tool hangs đến đâu.
-7. Thiết kế fallback an toàn theo tính chất fail-open/fail-closed, idempotency và data sensitivity.
-8. Kiểm thử chuyển trạng thái, concurrency, timeouts và probe recovery bằng synthetic dependencies.
-9. Quan sát metrics/alerts mà không lộ payload, secrets hoặc tạo high-cardinality labels.
-10. Triển khai policy theo service ownership, SLO, canary, incident runbook và quản lý ngoại lệ.
+1. Explain `CLOSED`, `OPEN`, `HALF_OPEN`, and the state transitions that need verification.
+2. Choose failure/slow-call signals, sliding windows, minimum calls, cooldowns, and probe budgets suited to a dependency.
+3. Distinguish **timeout, circuit breaker, retry, bulkhead, rate limit, queue limits, load shedding**, and **admission control**.
+4. Recognize when an error caused by **invalid input** should not be counted as a downstream failure.
+5. Apply circuit breakers to HTTP/RPC/DB/search/LLM tool adapters without amplifying load or breaking authorization.
+6. Analyze how far a circuit breaker can reduce the DoS blast radius after SQL/NoSQL injection, GraphQL resolver abuse, SSRF/XXE, or OS tool hangs.
+7. Design safe fallbacks according to fail-open/fail-closed semantics, idempotency, and data sensitivity.
+8. Test state transitions, concurrency, timeouts, and probe recovery using synthetic dependencies.
+9. Observe metrics/alerts without leaking payloads, secrets, or creating high-cardinality labels.
+10. Roll out policies with service ownership, SLOs, canaries, incident runbooks, and exception management.
 
-## 2. Vấn đề gốc: một dependency chậm có thể làm cả hệ thống nghẽn
+## 2. The root problem: one slow dependency can stall the entire system
 
-Giả sử một API nhận 200 requests/giây và mỗi request gọi một search service. Bình thường một call kéo dài 50 ms. Khi search service quá tải do một truy vấn tốn kém, latency có thể tăng lên 15 giây. Nếu ứng dụng tiếp tục giữ hàng trăm requests, các chi phí tích tụ:
+Suppose an API receives 200 requests/second and each request calls a search service. Normally one call takes 50 ms. When the search service becomes overloaded due to an expensive query, latency can rise to 15 seconds. If the application keeps holding hundreds of requests, costs accumulate:
 
-- Worker threads/coroutines hoặc connection slots bị chiếm.
-- HTTP clients chờ trong pool; new requests xếp hàng.
-- Database/search pool cạn; timeout gây retries.
-- Queue backlog tăng nhanh.
-- Memory và request state được giữ lâu.
-- Tracing/logging cho vô số errors cũng tạo tải.
-- Một upstream timeout có thể kích hoạt nhiều downstream requests nữa.
-- Health checks có thể bị nghẽn, gây restart và thêm tải.
+- Worker threads/coroutines or connection slots are occupied.
+- HTTP clients wait in the pool; new requests queue up.
+- The database/search pool is exhausted; timeouts trigger retries.
+- Queue backlog grows rapidly.
+- Memory and request state are retained longer.
+- Tracing/logging for huge numbers of errors also generates load.
+- One upstream timeout can trigger even more downstream requests.
+- Health checks can stall, causing restarts and additional load.
 
-Đây là **cascading failure**. Nếu nguyên nhân ban đầu là input có thể kích hoạt parser/query expression tốn kém, bài toán còn liên quan đến **application-layer DoS**.
+This is a **cascading failure**. If the initial cause is input capable of triggering an expensive parser or query expression, the problem also intersects with **application-layer DoS**.
 
-### 2.1. Trước và sau khi có circuit breaker
+### 2.1. Before and after adding a circuit breaker
 
 ```mermaid
 flowchart LR
-    A["Nhiều client requests"] --> B["API workers"]
-    B --> C{"Breaker của search service"}
-    C -->|"CLOSED / cho phép"| D["Search dependency"]
-    C -->|"OPEN / từ chối nhanh"| E["Safe error hoặc bounded fallback"]
-    D -->|"Healthy result"| F["Response theo contract"]
+    A["Many client requests"] --> B["API workers"]
+    B --> C{"Search service breaker"}
+    C -->|"CLOSED / allow"| D["Search dependency"]
+    C -->|"OPEN / fail fast"| E["Safe error or bounded fallback"]
+    D -->|"Healthy result"| F["Contract-compliant response"]
     D -->|"Failure / slow-call signal"| G["Failure window metrics"]
     G --> C
     H["Input schema + query cost limits"] --- B
     I["Rate limiter + bulkhead + timeout"] --- B
 ```
 
-Khi breaker `OPEN`, calls mới **không đi tới dependency ấy** trong khoảng được chính sách quy định. Nhờ vậy hệ thống tránh nhân thêm tải lên một dịch vụ đang suy yếu, đồng thời giúp những endpoints không phụ thuộc nó tiếp tục hoạt động khi có isolation đúng.
+When the breaker is `OPEN`, new calls **do not go to that dependency** for the duration defined by policy. This avoids adding load to a degraded service while allowing endpoints that do not depend on it to continue operating when proper isolation is in place.
 
-### 2.2. Fast failure không đồng nghĩa server tự hết quá tải
+### 2.2. Fast failure does not automatically eliminate server overload
 
-Một breaker `OPEN` vẫn cần CPU để nhận request, authn/authz, kiểm tra policy và trả lỗi. Nếu có hàng triệu HTTP requests đến gateway, **rate limit, traffic shaping, concurrency admission, autoscaling và network protection** vẫn cần. Circuit breaker không chặn mọi hình thức DDoS từ Internet.
+An `OPEN` breaker still requires CPU to receive requests, perform authn/authz, evaluate policy, and return errors. If millions of HTTP requests hit the gateway, **rate limiting, traffic shaping, concurrency admission, autoscaling, and network protection** are still necessary. A circuit breaker does not stop every form of Internet DDoS.
 
-### 2.3. Chính xác điểm “ngắt” ở đâu?
+### 2.3. Where exactly is the "break" point?
 
-Circuit breaker thường bao một **outbound operation**, ví dụ `orders-api → inventory-rpc` hoặc `report-worker → search-cluster`. Nó không tự giám sát execution time của code chạy local nếu không có một call boundary có thể cắt/mất quyền gọi.
+A circuit breaker typically wraps an **outbound operation**, such as `orders-api → inventory-rpc` or `report-worker → search-cluster`. It does not automatically monitor the execution time of local code without a call boundary that can cut off or deny calls.
 
-Một unsafe regex chạy trên event loop, XML parser chạy trong cùng process hay lệnh hệ thống không có timeout cần **per-operation budget, cancellation, sandbox và limits** ở chính chỗ xử lý. Chỉ đặt breaker trước database không cứu CPU đã bị regex chiếm ở ứng dụng.
+An unsafe regex running on the event loop, an in-process XML parser, or a system command without a timeout needs **per-operation budgets, cancellation, sandboxing, and limits** right where processing occurs. Simply putting a breaker in front of the database will not save CPU already consumed by regex execution in the application.
 
-## 3. Ba trạng thái của circuit breaker
+## 3. The three states of a circuit breaker
 
 ```mermaid
 stateDiagram-v2
     [*] --> CLOSED
-    CLOSED --> OPEN: Failure/slow-call condition vượt ngưỡng
-    OPEN --> HALF_OPEN: Hết thời gian chờ trước khi probe
-    HALF_OPEN --> CLOSED: Đủ phép thử thành công
-    HALF_OPEN --> OPEN: Probe thất bại hoặc quá chậm
-    CLOSED --> CLOSED: Calls thành công/không tính lỗi
-    OPEN --> OPEN: Từ chối requests không được phép probe
+    CLOSED --> OPEN: Failure/slow-call condition exceeds threshold
+    OPEN --> HALF_OPEN: Wait duration before probing expires
+    HALF_OPEN --> CLOSED: Enough successful probes
+    HALF_OPEN --> OPEN: Probe fails or is too slow
+    CLOSED --> CLOSED: Calls succeed / uncounted errors
+    OPEN --> OPEN: Reject requests not permitted to probe
 ```
 
-### 3.1. `CLOSED` — mạch đóng, call bình thường
+### 3.1. `CLOSED` — closed circuit, normal calls
 
-- Outbound requests được phép đi qua nếu những controls khác vẫn cho phép.
-- Tập hợp kết quả **success/failure/slow** trong cửa sổ quan sát.
-- Khi có đủ samples và tiêu chí quá tải đạt ngưỡng, chuyển `OPEN`.
-- Một lỗi không liên quan dependency có thể bị bỏ khỏi failure metrics theo classification policy.
+- Outbound requests are allowed through if other controls also permit them.
+- **Success/failure/slow** outcomes are collected within an observation window.
+- When enough samples exist and overload criteria reach the threshold, transitions to `OPEN`.
+- Errors unrelated to the dependency can be excluded from failure metrics per classification policy.
 
-`CLOSED` **không có nghĩa dependency luôn khỏe**, chỉ có nghĩa breaker hiện đang cho calls đi qua.
+`CLOSED` **does not mean the dependency is always healthy**; it only means the breaker is currently letting calls pass through.
 
-### 3.2. `OPEN` — ngừng gọi downstream một thời gian
+### 3.2. `OPEN` — temporarily stop calling downstream
 
-- Calls mới đến dependency được từ chối nhanh, **không mở network connection mới** qua breaker path.
-- Ứng dụng trả một failure code ổn định, queue/fallback có giới hạn hoặc dùng cached data khi policy cho phép.
-- Ghi metrics/alert để điều tra.
-- Sau cooldown, chuyển sang probing, không lập tức thả toàn bộ traffic.
-- Đường gọi nào không đi qua breaker sẽ vẫn có thể đánh dependency; cần kiểm kê.
+- New calls to the dependency are rejected fast, **without opening new network connections** through the breaker path.
+- The application returns a stable failure code, uses a bounded queue/fallback, or serves cached data when policy allows.
+- Metrics/alerts are recorded for investigation.
+- After a cooldown, transitions to probing rather than immediately releasing full traffic.
+- Any call path that bypasses the breaker can still hit the dependency; inventory all call paths.
 
-`OPEN` là trạng thái **bảo vệ tài nguyên**, không phải dấu hiệu chắc chắn đang bị tấn công. Dependency có thể hỏng do sự cố vận hành bình thường.
+`OPEN` is a **resource-protection state**, not definitive proof of an ongoing attack. A dependency can fail due to ordinary operational incidents.
 
-### 3.3. `HALF_OPEN` — cho phép một lượng probe rất nhỏ
+### 3.3. `HALF_OPEN` — allow a very small number of probes
 
-- Chỉ cho `N` cuộc gọi thử được kiểm soát, không cho toàn bộ lưu lượng.
-- Success/failure/timeout phải được tính theo cấu hình chính xác.
-- Nếu đủ điều kiện thành công → `CLOSED` và resume theo policy.
-- Nếu probe thất bại/slow theo policy → `OPEN` thêm một cooldown.
-- Các requests không được phép làm probe phải bị từ chối hoặc xử lý bằng fallback có giới hạn.
+- Only `N` controlled test calls are allowed, not full traffic.
+- Success/failure/timeout must be evaluated accurately per configuration.
+- If success criteria are met → `CLOSED` and resume per policy.
+- If a probe fails or is slow per policy → `OPEN` for another cooldown.
+- Requests not permitted to probe must be rejected or handled with a bounded fallback.
 
-**Bẫy:** Nếu hàng nghìn requests cùng nhìn thấy hết cooldown rồi đồng loạt gọi dependency, breaker có thể gây **thundering herd**. Cần atomic transitions, probe slots/concurrency limits và có thể jitter.
+**Trap:** If thousands of requests simultaneously see the cooldown expire and call the dependency at once, the breaker can trigger a **thundering herd**. Atomic transitions, probe slots/concurrency limits, and potentially jitter are required.
 
-### 3.4. Trạng thái ban đầu và forced states
+### 3.4. Initial states and forced states
 
-Tùy thư viện có thể có `DISABLED`, `FORCED_OPEN`, `METRICS_ONLY` hay `CLOSED` với mặc định khác nhau. Đây không phải những trạng thái chuẩn giống nhau ở mọi implementation. Nếu hỗ trợ operator override:
-- Ghi reason, owner, expiry.
-- Có audit.
-- Không tự cho user request điều khiển trạng thái breaker.
+Depending on the library, there may be `DISABLED`, `FORCED_OPEN`, `METRICS_ONLY`, or `CLOSED` with different defaults. These are not standardized states identical across all implementations. If operator overrides are supported:
+- Record reason, owner, and expiry.
+- Maintain audit logs.
+- Never let user requests control breaker state.
 - Test startup/redeploy behavior.
-- Phân biệt forced-open trong maintenance với incident do metric.
+- Distinguish forced-open during maintenance from metric-driven incidents.
 
-## 4. Circuit breaker bảo vệ một downstream call, không bảo vệ toàn bộ request
+## 4. A circuit breaker protects one downstream call, not the entire request
 
-Một request thường có nhiều bước:
+A request typically has multiple steps:
 
 ```text
 HTTP ingress
@@ -133,271 +133,271 @@ HTTP ingress
   -> serialize response
 ```
 
-Nếu breaker bảo vệ `search enrich`, nó **không tự**:
-- Chặn DB query tốn kém trước đó.
-- Thêm tenant authorization vào query.
-- Chặn HTML injection ở response serializer.
-- Giới hạn memory của XML parser.
-- Giới hạn command execution trong worker.
-- Ngăn data exfiltration qua approved HTTP provider.
+If a breaker protects `search enrich`, it **does not automatically**:
+- Block an expensive DB query earlier in the flow.
+- Add tenant authorization to queries.
+- Prevent HTML injection in the response serializer.
+- Bound memory used by an XML parser.
+- Restrict command execution inside a worker.
+- Prevent data exfiltration through an approved HTTP provider.
 
-Tốt hơn là thiết kế **defense layers**:
+It is better to design **defense layers**:
 
-| Boundary | Primary control | Circuit breaker đóng vai trò gì? |
+| Boundary | Primary control | What role does the circuit breaker play? |
 | --- | --- | --- |
-| HTTP ingress | Authn, rate limit, per-client quota | Không thay ingress admission |
-| Input/schema | Type/depth/size/semantic validation | Không phân tích grammar |
-| SQL/NoSQL | Parameterization/typed query builder | Hạn call khi DB/search unhealthy |
-| GraphQL resolver | Field authz, depth/cost budgets | Hạn downstream dependency failure |
-| Regex/template/XML | Safe parser, bounded complexity/time | Không chặn CPU local đã bị chiếm |
-| OS process | Safe argv, sandbox, kill timeout | Hạn gọi tool service nếu tách riêng |
-| External HTTP | URL policy, egress restriction, timeouts | Hạn repeated calls tới provider đang lỗi |
-| LLM tools | Tool schema, approvals, authz, quotas | Hạn retries khi tool backend unavailable |
-| Output | Context encoding, safe DOM API | Không chống data disclosure |
+| HTTP ingress | Authn, rate limit, per-client quota | Does not replace ingress admission |
+| Input/schema | Type/depth/size/semantic validation | Does not analyze grammar |
+| SQL/NoSQL | Parameterization/typed query builder | Limits calls when DB/search is unhealthy |
+| GraphQL resolver | Field authz, depth/cost budgets | Limits downstream dependency failures |
+| Regex/template/XML | Safe parser, bounded complexity/time | Does not stop local CPU already consumed |
+| OS process | Safe argv, sandbox, kill timeout | Limits calls to tool service if separated |
+| External HTTP | URL policy, egress restriction, timeouts | Limits repeated calls to a failing provider |
+| LLM tools | Tool schema, approvals, authz, quotas | Limits retries when tool backend is unavailable |
+| Output | Context encoding, safe DOM API | Does not prevent data disclosure |
 
-## 5. Circuit breaker khác timeout, retry, bulkhead và rate limit
+## 5. How a circuit breaker differs from timeout, retry, bulkhead, and rate limit
 
-| Cơ chế | Quyết định chính | Vị trí điển hình | Giới hạn |
+| Mechanism | Primary decision | Typical location | Limitation |
 | --- | --- | --- | --- |
-| **Timeout/deadline** | Một call được chờ bao lâu? | Client/DB/query/process | Không tự tránh calls lặp lại khi dependency hỏng |
-| **Circuit breaker** | Có nên thử gọi dependency hiện tại? | Client/gateway adapter | Không buộc call in-flight dừng |
-| **Retry** | Có thử lại một failure không? | Client/queue processor | Có thể nhân tải, duplicate side effects |
-| **Bulkhead** | Tối đa bao nhiêu calls cùng chiếm tài nguyên? | Pool/semaphore/worker tier | Không tự đánh giá dependency đang hồi phục |
-| **Rate limit** | Cho bao nhiêu requests mỗi đơn vị thời gian? | Gateway/service/tenant | Không tự biết dependency health |
-| **Queue/backpressure** | Có tiếp nhận thêm jobs hay bắt producer chậm lại? | Workers/brokers | Queue vô hạn cũng dẫn tới DoS |
-| **Load shedding** | Bỏ bớt workload ưu tiên thấp khi quá tải? | Ingress/service | Có thể làm giảm availability theo policy |
-| **Input budget** | Query/parse/tool có tối đa bao nhiêu cost? | Parser/DB/GraphQL | Không tự xử lý sự cố mạng downstream |
-| **Resource isolation** | Failure của một tenant/dependency lan tới ai? | Separate pools/processes | Cần capacity planning |
-| **Cache** | Có thể phục vụ dữ liệu đã biết không? | App/CDN | Stale/tenant-mixing và sensitivity risks |
+| **Timeout/deadline** | How long may one call wait? | Client/DB/query/process | Does not prevent repeated calls when dependency is down |
+| **Circuit breaker** | Should we attempt calling the dependency right now? | Client/gateway adapter | Does not force an in-flight call to stop |
+| **Retry** | Should a failure be retried? | Client/queue processor | Can amplify load, duplicate side effects |
+| **Bulkhead** | How many calls can occupy resources concurrently? | Pool/semaphore/worker tier | Does not evaluate whether dependency is recovering |
+| **Rate limit** | How many requests are allowed per unit of time? | Gateway/service/tenant | Does not automatically know dependency health |
+| **Queue/backpressure** | Accept more jobs or slow down producers? | Workers/brokers | Unbounded queues also lead to DoS |
+| **Load shedding** | Drop low-priority workload under overload? | Ingress/service | Can reduce availability depending on policy |
+| **Input budget** | What is the max query/parse/tool cost? | Parser/DB/GraphQL | Does not handle downstream network outages |
+| **Resource isolation** | Who is affected by a tenant/dependency failure? | Separate pools/processes | Requires capacity planning |
+| **Cache** | Can known data be served safely? | App/CDN | Staleness, tenant-mixing, and sensitivity risks |
 
-### 5.1. Timeout là giới hạn của một cuộc gọi
+### 5.1. Timeout is the limit for a single call
 
-Nếu DB command timeout sau 2 giây, request đó có thể được trả về lỗi, nhưng **nếu mỗi client tiếp tục gửi 100 requests**, DB vẫn bị gọi nhiều lần. Circuit breaker có thể mở khi dependency liên tục timeout, tránh thêm calls.
+If a DB command times out after 2 seconds, that request can return an error, but **if every client keeps sending 100 requests**, the DB is still called repeatedly. A circuit breaker can open when the dependency consistently times out, avoiding further calls.
 
-**Timeout của client không luôn dừng thực thi server-side.** Phải kiểm chứng driver/DB support cancellation, transaction cleanup và resource quotas; nếu không, breaker chỉ ngăn calls mới còn queries cũ vẫn chạy.
+**Client-side timeouts do not always stop server-side execution.** Verify driver/DB cancellation support, transaction cleanup, and resource quotas; otherwise, the breaker only prevents new calls while old queries keep running.
 
-### 5.2. Bulkhead ngăn một đường lỗi chiếm toàn bộ pool
+### 5.2. Bulkhead prevents one failing path from exhausting the whole pool
 
-Ngay khi breaker đang `CLOSED` hoặc chưa đủ mẫu để mở, concurrency limit giúp một dependency không chiếm toàn bộ worker resources. Đặc biệt hữu ích với long-tail latency và retries.
+Even while the breaker is `CLOSED` or before enough samples accumulate to open, a concurrency limit prevents one dependency from consuming all worker resources. This is especially useful with long-tail latency and retries.
 
-### 5.3. Rate limiting là chống floods từ nguồn
+### 5.3. Rate limiting defends against source floods
 
-Circuit breaker có thể giữ DB nhưng application còn phải parse/authenticate request trước breaker; rate limiter và admission ở ingress vẫn cần để chặn client gây quá tải lên chính application.
+A circuit breaker may protect the DB, yet the application still has to parse and authenticate requests before the breaker; rate limiters and ingress admission remain essential to stop clients from overloading the application itself.
 
-### 5.4. Retries có thể khiến breaker hoạt động tệ hơn
+### 5.4. Retries can make a breaker perform worse
 
-Nếu 4 tầng microservice đều retry 3 lần, một request có thể tạo tối đa \(3^4 = 81\) attempts ở tầng cuối trong trường hợp mỗi tầng retry lồng nhau theo chính sách ấy. Đây chỉ là minh họa giới hạn trên, không phản ánh mọi topology. Nên có **retry budget tổng**, backoff+jitter, idempotency, ownership rõ ở một tầng, và không retry validation/authz failures.
+If 4 microservice layers each retry 3 times, one request can generate up to \(3^4 = 81\) attempts at the final layer when every layer retries nested calls under that policy. This illustrates an upper bound, not every topology. Put a **total retry budget**, backoff+jitter, idempotency, clear ownership at one layer, and never retry validation/authz failures.
 
-## 6. Tín hiệu để mở mạch: lỗi nào thực sự đại diện dependency?
+## 6. Signals to trip the circuit: which errors truly represent the dependency?
 
-Một breaker hợp lý phải phân biệt **dependency failure** với **request-level lỗi dự kiến**.
+A sound breaker must distinguish **dependency failure** from **expected request-level errors**.
 
-| Kết quả | Thường tính failure? | Ghi chú |
+| Outcome | Usually counted as failure? | Notes |
 | --- | --- | --- |
-| Network connect timeout | Có | Downstream unavailable hoặc network issue |
-| Read timeout | Có | Chậm hoặc mất response |
-| Connection refused/reset | Có | Retry policy cần giới hạn |
-| HTTP 5xx từ provider | Thường có theo API contract | Một số 5xx do gateway riêng; cần phân loại |
-| HTTP 429 từ provider | Tùy provider và policy | Nên respect Retry-After; không mù quáng |
-| HTTP 400 do input invalid | Thường không | Lỗi người gọi; không làm circuit mở |
-| HTTP 401/403 | Thường không | Auth/config incident cần alert riêng |
-| HTTP 404 domain-not-found | Thường không | Kết quả business có thể hợp lệ |
-| User cancellation | Thường không | Không mặc định blame dependency |
-| Application schema validation error | Không | Reject trước call |
-| Missing tenant authorization | Không | Không nên gọi dependency |
-| Invalid XML/JSON parse | Tùy vị trí | Input lỗi khác server bug/timeout |
-| Slow successful response | Tùy slow-call policy | Có thể trigger trước timeout |
-| DB statement timeout | Tùy root cause | Query DoS vs DB incident cần phân biệt |
-| DB syntax error do unsafe query | Không nên dùng làm chính sách bảo vệ | Phải sửa injection; monitor riêng |
+| Network connect timeout | Yes | Downstream unavailable or network issue |
+| Read timeout | Yes | Slow or lost response |
+| Connection refused/reset | Yes | Retry policy should be bounded |
+| HTTP 5xx from provider | Usually yes per API contract | Some 5xx come from separate gateways; classify carefully |
+| HTTP 429 from provider | Depends on provider and policy | Should respect Retry-After; do not ignore blindly |
+| HTTP 400 due to invalid input | Usually no | Caller error; must not trip the circuit |
+| HTTP 401/403 | Usually no | Auth/config incident needing a separate alert |
+| HTTP 404 domain-not-found | Usually no | May be a valid business outcome |
+| User cancellation | Usually no | Do not blame the dependency by default |
+| Application schema validation error | No | Reject before calling dependency |
+| Missing tenant authorization | No | Should never call dependency |
+| Invalid XML/JSON parse | Depends on location | Input error differs from server bug/timeout |
+| Slow successful response | Depends on slow-call policy | Can trigger before full timeout |
+| DB statement timeout | Depends on root cause | Query DoS vs DB incident must be distinguished |
+| DB syntax error from unsafe query | Should not be used as protection policy | Fix the injection; monitor separately |
 
-### 6.1. Vì sao không nên mở breaker bằng mọi `4xx`?
+### 6.1. Why shouldn't every `4xx` open the breaker?
 
-Một actor có thể gửi hàng nghìn invalid requests; nếu app tính mỗi `400` như dependency failure, actor có thể **cố ý làm breaker OPEN** và từ chối dịch vụ của người dùng hợp lệ. Những lỗi bị validator từ chối thường nên được đếm ở **abuse/validation metrics** chứ không phải health của dependency.
+An actor can send thousands of invalid requests; if the app counts every `400` as a dependency failure, the actor can **intentionally trip the breaker OPEN** and deny service to legitimate users. Errors rejected by validators should normally be tracked in **abuse/validation metrics** rather than dependency health.
 
-### 6.2. 401/403 và configuration drift
+### 6.2. 401/403 and configuration drift
 
-Một integration trả `401` vì token hết hạn có thể là incident nghiêm trọng, nhưng không cần đánh đồng với transient network health. Circuit breaker có thể fast-fail theo operator policy trong một số hệ thống, song phải có alert/credential rotation/runbook rõ; không retry auth failures vô hạn.
+An integration returning `401` due to an expired token can be a severe incident, but it should not be conflated with transient network health. A circuit breaker may fail fast per operator policy in some systems, provided there are clear alerts, credential rotation, and runbooks; never retry auth failures indefinitely.
 
-### 6.3. 429 có semantics tùy contract
+### 6.3. 429 has contract-dependent semantics
 
-Provider `429 Too Many Requests` có thể là rate-limit window có `Retry-After`. Dù có tính failure hay không, **không dùng breaker cooldown để bỏ qua server-provided throttling**. Cần per-provider rate budget, queue throttling và backoff. Một policy “429 mở breaker” có thể hợp lý ở adapter cụ thể, nhưng phải giải thích tính chất shared quotas/tenants và fallback.
+A provider `429 Too Many Requests` may indicate a rate-limit window with `Retry-After`. Regardless of whether it is counted as a failure, **do not use breaker cooldown to bypass server-provided throttling**. Per-provider rate budgets, queue throttling, and backoff are needed. A "429 opens breaker" policy can make sense in a specific adapter, but shared quotas/tenants and fallback behavior must be accounted for.
 
-### 6.4. Dependency trả 200 nhưng nội dung sai
+### 6.4. Dependency returns 200 with invalid content
 
-Một upstream có thể phản hồi HTTP 200 nhưng JSON schema sai, signature invalid, hoặc dữ liệu không thỏa contract. Một client có thể phân loại đây là **dependency failure** nếu đó là lỗi hệ thống, nhưng không được dùng parsing side effects hoặc secret data như oracle thiếu kiểm soát.
+An upstream service may respond with HTTP 200 yet return malformed JSON schema, an invalid signature, or data violating the contract. A client can classify this as a **dependency failure** if it reflects a systemic fault, without letting parsing side effects or secret data act as an uncontrolled oracle.
 
-## 7. Ngưỡng mở mạch: failure rate, slow-call rate và minimum calls
+## 7. Tripping thresholds: failure rate, slow-call rate, and minimum calls
 
-Một số thuật toán thường dùng:
+Common algorithms include:
 
-- **Consecutive failures:** Mở mạch sau \(N\) failures liên tiếp (dễ hiểu nhưng dễ nhạy với noise).
-- **Count-based sliding window:** Theo dõi kết quả \(W\) calls gần nhất.
-- **Time-based sliding window:** Theo dõi calls trong khoảng \(T\) giây gần nhất.
-- **Failure rate threshold:** Tỷ lệ failures vượt ngưỡng nếu số samples đủ.
-- **Slow-call rate threshold:** Tỷ lệ calls có duration vượt \(L\) kể cả khi trả success.
-- **Combined condition:** Mở nếu failure rate **hoặc** slow-call rate đạt ngưỡng theo policy.
+- **Consecutive failures:** Open the circuit after \(N\) consecutive failures (simple to understand, sensitive to noise).
+- **Count-based sliding window:** Track outcomes of the last \(W\) calls.
+- **Time-based sliding window:** Track calls over the last \(T\) seconds.
+- **Failure rate threshold:** Failure percentage exceeds threshold once enough samples exist.
+- **Slow-call rate threshold:** Percentage of calls whose duration exceeds \(L\) even when returning success.
+- **Combined condition:** Open if failure rate **or** slow-call rate meets the policy threshold.
 
-### 7.1. Ví dụ bằng số
+### 7.1. Numerical example
 
-Giả sử một breaker có:
-- Cửa sổ 20 completed calls gần nhất.
+Suppose a breaker has:
+- Window of the last 20 completed calls.
 - `minimumNumberOfCalls = 10`.
 - Failure-rate threshold = 50%.
-- Chỉ tính network/timeouts/5xx, không tính 400/403.
-- Cooldown 10 giây.
-- Half-open 2 probes.
+- Count only network/timeouts/5xx, excluding 400/403.
+- Cooldown of 10 seconds.
+- Half-open with 2 probes.
 
-Nếu mới chỉ có 4 calls và cả 4 fail, **chưa đủ 10 samples** theo cấu hình; breaker chưa tự mở. Nếu có 12 calls trong window, 7 calls thuộc failure → \(7/12 \approx 58,3\%\), có thể mở. Đây là ví dụ minh họa thuật toán, không phải khuyến nghị universal thresholds.
+If only 4 calls have completed and all 4 fail, **10 samples have not been reached** under the configuration; the breaker does not trip automatically yet. If there are 12 calls in the window and 7 are failures → \(7/12 \approx 58.3\%\), so it can open. This is an algorithmic illustration, not a universal threshold recommendation.
 
-### 7.2. Low-traffic service có thể không đạt minimum calls
+### 7.2. Low-traffic services may never reach minimum calls
 
-Nếu adapter chỉ được gọi 2 lần/giờ, min calls 100 có thể không bao giờ mở breaker dù provider thường xuyên timeout. Dùng threshold phù hợp traffic và kết hợp individual timeouts; có thể cần alternative health checks hoặc min calls thấp hơn với sự đánh đổi false opens.
+If an adapter is called only twice per hour, a minimum of 100 calls may never open the breaker even if the provider routinely times out. Choose thresholds suited to traffic and pair with individual timeouts; alternative health checks or lower minimum calls (trading off false opens) may be necessary.
 
-### 7.3. Cửa sổ theo thời gian và theo số lần có đánh đổi khác
+### 7.3. Time-based vs count-based windows have different trade-offs
 
-Count-based window với 100 calls có thể chỉ chứa 1 giây ở peak traffic hoặc nhiều ngày ở low traffic nếu implementation không có time expiry. Time-based window 60 giây phụ thuộc traffic volume; có thể không đủ mẫu. Định nghĩa và kiểm tra semantics thực của thư viện đang dùng, kể cả reset behavior sau OPEN/HALF_OPEN.
+A count-based window of 100 calls may hold 1 second of peak traffic or span multiple days in low traffic if the implementation lacks time expiry. A 60-second time-based window depends on traffic volume and might lack enough samples. Define and verify the actual semantics of the library in use, including reset behavior after `OPEN`/`HALF_OPEN`.
 
-### 7.4. Một tỉ lệ không có denominator là thông tin thiếu
+### 7.4. A ratio without a denominator is incomplete information
 
-Báo “failure rate 100%” với 1/1 calls khác 1000/1000 calls. Metrics nên có **count và rate**; policy cần minimum sample, window/volume và observed latency. Đừng áp một threshold toàn hệ thống không xét request mix.
+Reporting "100% failure rate" on 1/1 calls differs completely from 1000/1000 calls. Metrics should include **both count and rate**; policies need minimum samples, window/volume, and observed latency. Do not apply a single system-wide threshold without considering request mix.
 
-## 8. Slow calls, tail latency và nguồn DoS dưới threshold timeout
+## 8. Slow calls, tail latency, and sub-timeout DoS sources
 
-Giả sử timeout của dependency là 3 giây, nhưng bình thường p99 chỉ 100 ms. Nếu nhiều calls kéo dài 2,5 giây rồi trả success, failure rate có thể 0%, nhưng pool vẫn bị chiếm và tail latency nặng.
+Suppose a dependency timeout is 3 seconds, while normal p99 is 100 ms. If many calls take 2.5 seconds and then return success, the failure rate may be 0%, yet the pool stays occupied and tail latency degrades severely.
 
-**Slow-call rate** phát hiện suy thoái trước full timeout, với một ngưỡng duration được xác định từ SLO và workload. Tuy nhiên:
-- Một truy vấn export/report hợp lệ có thể cố ý chạy lâu.
-- Cold start/cache miss có pattern khác.
-- Một field GraphQL có chi phí cao hơn field khác.
-- Batch vs interactive workloads không nên dùng chung breaker.
-- Một slow-call event không tự là injection.
-- Query complexity/plan drift cần điều tra riêng.
+**Slow-call rate** detects degradation before full timeouts occur, using a duration threshold derived from SLOs and workload. However:
+- A legitimate export/report query may intentionally run long.
+- Cold starts and cache misses have distinct patterns.
+- One GraphQL field can cost far more than another.
+- Batch and interactive workloads should not share a single breaker.
+- A slow-call event is not automatically injection.
+- Query complexity and plan drift require separate investigation.
 
-### 8.1. Tách operation classes
+### 8.1. Separate operation classes
 
-Cùng search backend có:
-- `catalog.searchInteractive` kỳ vọng nhanh.
-- `catalog.exportBatch` được chấp thuận dài hơn.
-- `catalog.reindex` chạy maintenance.
+The same search backend may serve:
+- `catalog.searchInteractive`, expected to be fast.
+- `catalog.exportBatch`, permitted to run longer.
+- `catalog.reindex`, running maintenance.
 
-Dùng policy/bulkhead/breaker riêng theo **business operation và dependency capacity** khi cần. Nếu gộp tất cả, một batch job nặng có thể làm các truy vấn tương tác bị OPEN dù backend vẫn phục vụ chúng tốt.
+Use separate policies, bulkheads, and breakers by **business operation and dependency capacity** where appropriate. Lumping everything together lets a heavy batch job force interactive queries `OPEN` even when the backend handles interactive traffic well.
 
-### 8.2. Percentile và threshold
+### 8.2. Percentiles vs thresholds
 
-Một số libraries dùng **mỗi call có duration vượt \(L\)** để xác định slow calls, rồi tính tỷ lệ. Metrics p95/p99 dùng cho SLO/monitoring, không nhất thiết trùng trigger. Không nhầm “breaker mở khi p95 > X” với “slow call rate > Y%”.
+Some libraries inspect **each call with duration exceeding \(L\)** to classify slow calls, then compute the ratio. Metrics like p95/p99 serve SLOs and monitoring and do not necessarily match the breaker trigger. Do not confuse "breaker opens when p95 > X" with "slow call rate > Y%".
 
-## 9. Chọn cooldown và cơ chế recovery
+## 9. Choosing cooldown and recovery mechanisms
 
-**Cooldown** là thời gian breaker giữ `OPEN` trước khi cho probe; không phải thời gian đảm bảo dependency đã khỏe.
+**Cooldown** is the duration the breaker stays `OPEN` before allowing probes; it is not a guarantee that the dependency has recovered.
 
-- Quá ngắn: probes/reopens liên tục, gây thêm tải.
-- Quá dài: kéo dài outage dù dependency đã phục hồi.
-- Độ dài hợp lý phụ thuộc recovery characteristics, health signals và service SLO.
-- Có thể dùng exponential backoff/jitter trong chiến lược phù hợp.
-- Tránh để tất cả instances cùng probe đúng một thời điểm.
+- Too short: continuous probing and reopening, adding load.
+- Too long: unnecessarily prolongs the outage after the dependency recovers.
+- Appropriate duration depends on recovery characteristics, health signals, and service SLOs.
+- Exponential backoff/jitter can be applied when supported by strategy.
+- Avoid having all instances probe at the exact same instant.
 
-### 9.1. Probe nên kiểm tra cái gì?
+### 9.1. What should a probe test?
 
-Một probe là một **call được phép trong HALF_OPEN**. Nếu operation bình thường có mutation/payment side effects, không nên tạo một probe nhân tạo làm thay đổi dữ liệu thật. Có thể:
-- Chỉ để một số calls hợp lệ, idempotent đi qua.
-- Dùng health/read-only endpoint nếu phản ánh dependency cần thiết.
-- Tách provider health probe khỏi business operation nếu phù hợp.
-- Giới hạn số probes/concurrency.
-- Không gọi “health check OK” là chứng cứ mọi business actions ổn.
+A probe is an **allowed call in `HALF_OPEN`**. If normal operations have mutation or payment side effects, do not create synthetic probes that alter real data. Options include:
+- Allowing only legitimate, idempotent calls through.
+- Using a health/read-only endpoint if it accurately reflects the needed dependency.
+- Separating provider health probes from business operations when appropriate.
+- Limiting probe count and concurrency.
+- Never treating "health check OK" as proof that all business actions work.
 
-### 9.2. Một probe thành công chưa đủ trong nhiều hệ thống
+### 9.2. One successful probe is insufficient in many systems
 
-Một dependency vừa hồi phục có thể trả 1 health request nhưng chưa sẵn sàng chịu peak load. Chính sách HALF_OPEN có thể yêu cầu nhiều successes; kết hợp adaptive ramp-up, concurrency limits và monitoring để tránh thundering herd.
+A recovering dependency might answer 1 health request yet remain unready for peak traffic. A `HALF_OPEN` policy can require multiple successes, paired with adaptive ramp-up, concurrency limits, and monitoring to prevent a thundering herd.
 
-### 9.3. Trạng thái local hoặc distributed
+### 9.3. Local vs distributed state
 
-Mỗi app replica có breaker local riêng thì một provider outage có thể tạo nhiều probes tổng cộng. Một distributed breaker có thể giảm probes nhưng phụ thuộc state store/gateway riêng, và failure của store cần policy. Không có lựa chọn nào tự đúng cho mọi hệ thống; phải model tổng số clients, instances và provider capacity.
+If each app replica maintains its own local breaker, a provider outage can still generate multiple total probes. A distributed breaker can reduce total probes, but introduces dependence on a shared state store or gateway whose failures also need a policy. Neither choice is universally right; model total clients, instances, and provider capacity.
 
-## 10. Fallback phải đúng semantics bảo mật
+## 10. Fallbacks must preserve security semantics
 
-Khi `OPEN`, app phải quyết định trả gì:
+When `OPEN`, the app must decide what to return:
 
-| Operation | Fallback có thể chấp nhận | Fallback nên tránh |
+| Operation | Acceptable fallback | Fallback to avoid |
 | --- | --- | --- |
-| Public recommendations | Trả empty/recent cached, dán nhãn stale | Trả cache của tenant khác |
-| Public catalog | Cache có TTL/bounds theo policy | Bỏ price/security checks |
-| Personal account balance | Safe `503` hoặc error | Đoán số dư hoặc cache không đủ quyền |
-| Payment/transfer | Fail closed, status “pending/unknown” theo contract | Báo thành công dù chưa gọi provider |
-| Permission/entitlement check | Fail closed nếu không thể xác minh | Allow mặc định khi auth service down |
-| Security scan | Mark scan incomplete | Báo “no vulnerabilities” |
-| Audit logging | Durable local queue theo policy hoặc fail safe | Bỏ logs bắt buộc âm thầm |
-| External search | Safe degraded result nếu đúng business | Ghép raw SQL để query trực tiếp khác |
-| LLM external tool | Tool error/approval needed | Dùng tool khác có quyền rộng hơn |
-| Bulk export | Bounded retry/defer với owner | Copy private data vào public fallback store |
+| Public recommendations | Return empty or recent cached data, marked stale | Returning another tenant's cache |
+| Public catalog | Policy-bounded cached data with TTL | Skipping price or security checks |
+| Personal account balance | Safe `503` or error | Guessing balance or using unverified cache |
+| Payment/transfer | Fail closed, "pending/unknown" status per contract | Reporting success without calling provider |
+| Permission/entitlement check | Fail closed when unable to verify | Defaulting to allow when auth service is down |
+| Security scan | Mark scan incomplete | Reporting "no vulnerabilities" |
+| Audit logging | Durable local queue per policy or fail safe | Silently dropping mandatory logs |
+| External search | Safe degraded result if business semantics allow | Building raw SQL to query elsewhere directly |
+| LLM external tool | Tool error / approval needed | Switching to a more privileged tool |
+| Bulk export | Bounded retry/defer with owner | Copying private data into a public fallback store |
 
-**Availability không hợp thức hóa bỏ kiểm soát authorization, tenant isolation hoặc dữ liệu nhạy cảm**. Một fallback “cho phép mọi request” khi dependency authz hỏng thường là security regression.
+**Availability never justifies bypassing authorization, tenant isolation, or sensitive data protections.** A fallback that "allows all requests" when the authz dependency fails is usually a security regression.
 
-### 10.1. Fail open vs fail closed phải định nghĩa cụ thể
+### 10.1. Fail open vs fail closed must be explicitly defined
 
-“Fail closed” ở authorization nghĩa là **không cấp quyền** nếu thiếu bằng chứng cho phép. Ở một gợi ý sản phẩm public, degradation có thể trả cached result vẫn an toàn. Cần quyết định **theo operation và data sensitivity**, không dùng một cờ `fallback=ALLOW` cho toàn bộ app.
+"Fail closed" in authorization means **granting no permission** when evidence of authorization is missing. For public product recommendations, graceful degradation may safely return cached results. Decide **per operation and data sensitivity**, never with a global `fallback=ALLOW` flag across the app.
 
-### 10.2. Cache fallback và tenant isolation
+### 10.2. Cache fallback and tenant isolation
 
-Nếu dùng cache:
-- Keys bao gồm tenant/principal/context theo policy.
-- TTL/age rõ.
-- Không reuse authenticated response vào public context.
-- PII masking và field permissions giữ nguyên.
-- Có monitoring stale serving.
-- Có invalidation và consistency strategy.
+If caching is used:
+- Keys must include tenant/principal/context per policy.
+- Enforce clear TTL/age limits.
+- Never reuse authenticated responses in public contexts.
+- Preserve PII masking and field permissions.
+- Monitor stale serving.
+- Maintain an invalidation and consistency strategy.
 
-Một cache miss hoặc cache stale không nên mở đường bypass đi thẳng tới dependency đang OPEN.
+A cache miss or stale entry must not open a bypass straight to an `OPEN` dependency.
 
-## 11. Retry storms: cách circuit breaker làm việc cùng retry budget
+## 11. Retry storms: how circuit breakers work with a retry budget
 
-Giả sử một client gọi downstream 3 attempts cho mỗi user request. Khi dependency chậm, attempts làm nó càng quá tải; breaker có thể OPEN nhưng những requests đã in-flight và những layers không đi qua breaker vẫn tiếp tục.
+Suppose a client makes 3 attempts downstream per user request. When the dependency slows down, extra attempts worsen overload; the breaker may open, yet in-flight requests and layers bypassing the breaker keep hitting it.
 
-**Thiết kế đúng:**
-1. Xác định retry owner (thường một tầng gần downstream).
-2. Chỉ retry **transient, retryable failures**.
-3. Không retry invalid inputs, authz failure, không phù hợp schema.
-4. Giới hạn max attempts, tổng deadline và backoff+jitter.
-5. Có **retry budget** theo provider/service.
-6. Tính breaker trên outcomes có semantics rõ (per-attempt hay final logical call; thư viện tùy design).
-7. Tôn trọng provider throttling/Retry-After khi có.
-8. Chỉ retry non-idempotent operations nếu có idempotency/cancellation guarantees phù hợp.
-9. Thực thi breaker **trước** khi tạo retry storm hoặc đảm bảo retries được breaker bao phủ.
+**Sound design:**
+1. Assign a clear retry owner (typically one layer close to downstream).
+2. Retry only **transient, retryable failures**.
+3. Never retry invalid inputs, authz failures, or schema mismatches.
+4. Cap max attempts, total deadline, and backoff+jitter.
+5. Maintain a **retry budget** per provider/service.
+6. Apply breaker accounting on clear outcome semantics (per-attempt vs final logical call, per library design).
+7. Respect provider throttling/`Retry-After` when present.
+8. Retry non-idempotent operations only with suitable idempotency/cancellation guarantees.
+9. Place the breaker **before** generating a retry storm or ensure retries are governed by the breaker.
 
-### 11.1. Thứ tự wrappers quan trọng
+### 11.1. Wrapper order matters
 
-Hai mô hình:
+Two common patterns:
 
 ```text
 CircuitBreaker( Retry( HTTP call ) )
-    -> Breaker nhìn outcome sau các retry attempts.
-    -> Một logical request có thể phát nhiều network calls trước khi breaker ghi 1 failure.
+    -> Breaker observes outcome after retry attempts.
+    -> One logical request may emit multiple network calls before recording 1 failure.
 
 Retry( CircuitBreaker( HTTP call ) )
-    -> Mỗi retry attempt có thể bị breaker đánh giá.
-    -> Nếu OPEN, retry tiếp vào OPEN có thể tạo busy-loop nếu cấu hình sai.
+    -> Each retry attempt can be evaluated by the breaker.
+    -> When OPEN, retrying into OPEN can cause a busy-loop if misconfigured.
 ```
 
-Không có một thứ tự luôn đúng: chọn theo **failure accounting, latency budget, cancellation, rate policy và side effects**. Test actual library composition, không suy chỉ từ tên decorator.
+Neither order is universally right: choose based on **failure accounting, latency budget, cancellation, rate policy, and side effects**. Test the actual library composition rather than inferring from decorator names.
 
-### 11.2. Timeout tổng phải bao cả retries
+### 11.2. Total timeout must cover retries
 
-Nếu mỗi attempt có timeout 5 giây và có 4 attempts, request có thể vượt 20 giây cộng backoff. Cần **end-to-end deadline** và cancellation, không chỉ per-attempt socket timeout.
+If each attempt has a 5-second timeout and there are 4 attempts, the request can exceed 20 seconds plus backoff. Enforce an **end-to-end deadline** and cancellation, not only per-attempt socket timeouts.
 
-### 11.3. “Call failed” không có nghĩa side effect chưa xảy ra
+### 11.3. "Call failed" does not mean side effects did not happen
 
-Một payment API có thể xử lý giao dịch thành công nhưng response timeout. Retry hoặc HALF_OPEN probe lặp lại mutation có thể làm double-charge nếu thiếu idempotency key và reconciliation. Circuit breaker phải phối hợp contract của downstream.
+A payment API might process a transaction successfully while the response times out. Repeating a mutation via retries or a `HALF_OPEN` probe can double-charge without an idempotency key and reconciliation. The circuit breaker must align with the downstream contract.
 
-## 12. Bulkhead, bounded queue và backpressure
+## 12. Bulkhead, bounded queue, and backpressure
 
-Một breaker có thể cần nhiều samples trước khi mở; trong giai đoạn đó, request storm vẫn chiếm tài nguyên. **Bulkhead** hạn số calls cùng lúc tới dependency.
+A breaker may require many samples before opening; during that window, a request storm still consumes resources. A **bulkhead** caps concurrent calls to a dependency.
 
-Ví dụ:
-- Tối đa 20 concurrent calls tới search service.
-- Queue tối đa 40 pending calls.
-- Vượt mức → trả error/429/503 theo contract hoặc fallback.
+Example:
+- At most 20 concurrent calls to the search service.
+- Queue up to 40 pending calls.
+- Over capacity → return an error/429/503 per contract or fallback.
 - Per-request timeout.
-- Circuit breaker đánh giá failures/slow calls.
-- Retry budget ngăn workload nhân lên.
+- Circuit breaker evaluates failures/slow calls.
+- Retry budget prevents workload amplification.
 
 ```mermaid
 flowchart TD
@@ -411,23 +411,23 @@ flowchart TD
     H["Query size / cost and tenant policy"] --- A
 ```
 
-### 12.1. Không đặt queue vô hạn trước breaker
+### 12.1. Never place an unbounded queue in front of a breaker
 
-Một queue vô hạn có thể giữ hàng triệu requests trong RAM dù breaker OPEN; khi phục hồi tạo bão calls và stale work. Cần queue capacity, expiry/deadline, backpressure và dead-letter policy khi thích hợp.
+An unbounded queue can hold millions of requests in RAM even while the breaker is `OPEN`; on recovery, it unleashes a flood of calls and stale work. Enforce queue capacity, expiry/deadlines, backpressure, and a dead-letter policy where appropriate.
 
-### 12.2. Bulkhead theo tenant hoặc class
+### 12.2. Per-tenant or per-class bulkheads
 
-Nếu một tenant gửi rất nhiều expensive queries:
-- Per-tenant quota và query cost budget chặn actor gây nhiễu.
-- Dedicated pool cho interactive vs batch.
-- Breaker theo downstream health.
-- Global capacity guard bảo vệ tổng hệ thống.
+If one tenant sends many expensive queries:
+- Per-tenant quotas and query cost budgets constrain the noisy actor.
+- Separate pools isolate interactive traffic from batch work.
+- Breakers track downstream health.
+- A global capacity guard protects overall system stability.
 
-Đừng tạo breaker cho từng arbitrary query string hoặc tenant ID không giới hạn nếu state/metrics có thể nổ về cardinality; dùng bounded cardinality và carefully scoped keys.
+Avoid creating unbounded per-query-string or per-tenant-ID breakers if state or metrics could explode in cardinality; use bounded cardinality and carefully scoped keys.
 
-### 12.3. Một circuit OPEN không giải quyết đã-in-flight requests
+### 12.3. An `OPEN` circuit does not resolve in-flight requests
 
-Đối với tasks đang chạy:
+For already running tasks:
 - Per-call cancellation.
 - DB query timeout/statement timeout.
 - Process kill timeout.
@@ -435,60 +435,59 @@ Nếu một tenant gửi rất nhiều expensive queries:
 - Worker lease/job timeout.
 - Resource limits.
 
-**Không dùng OPEN transition như cơ chế “dừng mọi query đã khởi động”.** Đó là một quyết định về admission cho các calls mới, không phải rollback những side effects đang chạy.
+**Never treat an `OPEN` transition as a mechanism to "stop every query already started."** It is an admission decision for new calls, not a rollback of running side effects.
 
+## 13. Circuit breakers and injection-induced DoS: defining real limits
 
-## 13. Circuit breaker và injection-induced DoS: xác định giới hạn thực
+Injection can impair availability through different mechanisms:
 
-Injection có thể làm mất availability theo những cơ chế khác nhau:
-
-| Loại rủi ro | Ví dụ cơ chế | Breaker có giúp? | Biện pháp gốc |
+| Risk type | Mechanism example | Does a breaker help? | Root control |
 | --- | --- | --- | --- |
-| SQL injection | Query structure bị mở rộng, join/sort cực tốn kém | Có thể hạn calls mới tới DB | Bind values, allowlist identifiers, query timeout/cost |
-| NoSQL operator injection | Regex/aggregation ngoài policy | Có thể hạn search requests | Typed queries, indexed filters, query limits |
-| GraphQL resolver abuse | Nested fields tạo fan-out | Có thể hạn calls tới từng backend | Depth/complexity, field authz, batching |
-| ReDoS | Regex backtracking CPU-bound trong process | **Không cứu CPU call đang chạy** | Safe regex, input bounds, process isolation |
-| XML entity/expansion | Parser dùng nhiều CPU/RAM hoặc external fetch | Chỉ có thể hạn service boundary | Disable DTD/XXE, entity/size/depth limits |
-| Template/expression injection | Evaluation/recursion hoặc gọi service | Hạn external dependency calls | Không compile user template, sandbox/limits |
-| OS command/argument injection | Process treo, spawn many subprocesses | Hạn calls tới isolated tool service | Fixed argv, sandbox, process timeout |
-| SSRF | Many outbound requests tới internal/external API | Hạn repeated calls tới target adapter | Destination allowlist, egress deny, redirects |
-| Prompt injection | Agent gọi tools lặp vô hạn hoặc fan-out | Có thể hạn backend tool adapter | Tool authz/schema, max steps/calls/tokens |
-| General HTTP flood | Rất nhiều requests ở ingress | Không đủ | Gateway rate limits, WAF/traffic control |
-| Database outage bình thường | Network/DB timeout | Thường có | Timeouts, breaker, bulkhead, recovery |
+| SQL injection | Query structure expanded, extreme join/sort cost | Can limit new calls to DB | Bind values, allowlist identifiers, query timeout/cost |
+| NoSQL operator injection | Unapproved regex/aggregation operators | Can limit search requests | Typed queries, indexed filters, query limits |
+| GraphQL resolver abuse | Nested fields trigger fan-out | Can limit calls per backend | Depth/complexity, field authz, batching |
+| ReDoS | CPU-bound regex backtracking in-process | **Does not save active CPU call** | Safe regex, input bounds, process isolation |
+| XML entity/expansion | Parser consumes heavy CPU/RAM or fetches externally | Can only limit at service boundary | Disable DTD/XXE, entity/size/depth limits |
+| Template/expression injection | Evaluation/recursion or external service calls | Limits external dependency calls | Do not compile user templates, sandbox/limits |
+| OS command/argument injection | Hung process, spawns many subprocesses | Limits calls to isolated tool service | Fixed argv, sandbox, process timeout |
+| SSRF | Many outbound requests to internal/external APIs | Limits repeated calls to target adapter | Destination allowlist, egress deny, redirects |
+| Prompt injection | Agent loops or fans out tool calls | Can limit backend tool adapter | Tool authz/schema, max steps/calls/tokens |
+| General HTTP flood | Massive ingress request rate | Insufficient | Gateway rate limits, WAF/traffic control |
+| Normal database outage | Network/DB timeout | Usually yes | Timeouts, breaker, bulkhead, recovery |
 
-**Định lý thực hành:** Circuit breaker chỉ có thể giảm tác động ở một **call boundary được kiểm soát**; nó không thay parser/query semantics và không phải một nút “kill” cho mọi hoạt động đã bắt đầu.
+**Practical rule:** A circuit breaker can only reduce impact at a **controlled call boundary**; it does not alter parser/query semantics and is not a universal kill switch for operations already underway.
 
-### 13.1. Không để attacker biến breaker thành công cụ DoS
+### 13.1. Do not let attackers turn the breaker into a DoS tool
 
-Nếu API tính user-input validation failures hoặc mọi query errors là “dependency failure”, actor có thể gửi malformed inputs khiến **global breaker** mở, làm gián đoạn khách hàng hợp lệ.
+If an API counts user-input validation failures or every query error as a "dependency failure," an actor can send malformed inputs to force the **global breaker** open, disrupting legitimate customers.
 
-Các phòng vệ:
-- Không count expected `4xx`/schema rejects.
-- Dùng rate limit và validation trước downstream.
-- Xác định errors là **dependency health** hay **malicious/invalid request**.
-- Cân nhắc breakers riêng cho operation classes/tenants/capability domains khi có khả năng cô lập.
-- Alert về tỷ lệ rejected input thay vì đánh đồng với backend outage.
-- Không dựa hoàn toàn vào breaker để giới hạn expensive but successful calls.
+Defenses:
+- Exclude expected `4xx`/schema rejects.
+- Apply rate limiting and validation before reaching downstream.
+- Distinguish errors indicating **dependency health** from **malicious/invalid requests**.
+- Consider separate breakers by operation class/tenant/capability domain when isolation is practical.
+- Alert on rejected-input spikes instead of conflating them with backend outages.
+- Do not rely solely on a breaker to bound expensive but successful calls.
 
-### 13.2. “Breaker opened” là symptoms, không root cause
+### 13.2. "Breaker opened" is a symptom, not the root cause
 
-Khi mạch mở do DB timeouts:
-- Có thể là SQL injection/expensive query.
-- Có thể là thiếu index, DB migration, storage IO stall.
-- Có thể là worker pool hoặc network outage.
-- Có thể là provider rate limit.
-- Có thể là thói quen retry sai.
+When a circuit opens due to DB timeouts:
+- It could be SQL injection or an expensive query.
+- It could be a missing index, DB migration, or storage I/O stall.
+- It could be worker pool exhaustion or a network outage.
+- It could be a provider rate limit.
+- It could be misconfigured retries.
 
-Không tự gắn nhãn security incident chỉ từ breaker OPEN. Cần correlate with request classes, query fingerprints, input validation rejects, DB plans và verified traces trong quyền được phép.
+Do not label something a security incident from a breaker `OPEN` event alone. Correlate with request classes, query fingerprints, input validation rejects, DB query plans, and authorized traces.
 
-## 14. SQL injection, query cost và circuit breaker của database
+## 14. SQL injection, query cost, and database circuit breakers
 
-Một DB bị query nặng có thể giữ transactions và connections lâu. Nếu đầu vào không tin cậy bị ghép vào `WHERE`, `ORDER BY`, `LIMIT` hoặc dynamic SQL, attacker có thể ảnh hưởng cấu trúc và chi phí truy vấn.
+A database running heavy queries can hold transactions and connections for a long time. If untrusted input is concatenated into `WHERE`, `ORDER BY`, `LIMIT`, or dynamic SQL, an attacker can influence both query structure and cost.
 
-Ví dụ minh họa **không an toàn**:
+**Unsafe** illustration:
 
 ```python
-# Raw sort_expression từ user không được nối vào SQL.
+# Raw sort_expression from user must not be concatenated into SQL.
 query = (
     "SELECT id, total_amount FROM orders "
     "WHERE tenant_id = ? ORDER BY " + sort_expression
@@ -496,11 +495,11 @@ query = (
 cursor.execute(query, (trusted_tenant_id,))
 ```
 
-Ngay cả khi `tenant_id` đã bind đúng, `sort_expression` vẫn là SQL syntax ngoài kiểm soát.
+Even when `tenant_id` is properly bound, `sort_expression` remains uncontrolled SQL syntax.
 
-### 14.1. Fix injection ở query builder, không phải breaker
+### 14.1. Fix injection in the query builder, not in the breaker
 
-Dùng mapping trusted literals:
+Use a mapping of trusted literals:
 
 ```python
 SORT_FIELDS = {
@@ -526,44 +525,44 @@ def build_order_query(sort_key, direction):
     )
 ```
 
-Bound parameters vẫn truyền `tenant_id` và numeric limit theo driver; quyền truy cập `total_amount` còn phải kiểm tra theo principal. Các tên field/SQL syntax là server-owned constants.
+Bound parameters still pass `tenant_id` and numeric limit via the driver; access to `total_amount` must also be authorized for the principal. Field names and SQL syntax remain server-owned constants.
 
-### 14.2. Thêm các resource controls của DB
+### 14.2. Add database resource controls
 
-- Query/statement timeout ở DB server hoặc driver.
-- Connection pool maximum size và acquisition timeout.
-- Transaction timeout; tránh giữ locks ngoài ý định.
-- Index/query plan analysis trong test environment.
-- Row/result count/page size limits.
-- Memory/work_mem/resource group limits tùy engine.
-- Read replica hoặc workload isolation cho reports.
-- Per-tenant query budgets khi phù hợp.
-- Least-privilege DB role; chặn unsafe extensions/functions.
-- Cancel queries khi client deadline đạt, xác nhận DB server thật sự dừng.
+- Query/statement timeout at the DB server or driver.
+- Maximum connection pool size and acquisition timeout.
+- Transaction timeout to avoid holding locks unintentionally.
+- Index/query plan analysis in test environments.
+- Row/result count and page size limits.
+- Engine-specific memory/`work_mem`/resource group limits.
+- Read replicas or workload isolation for reporting.
+- Per-tenant query budgets where appropriate.
+- Least-privilege DB roles; disable unsafe extensions/functions.
+- Cancel queries when client deadlines expire and confirm the DB server actually stops them.
 
-Circuit breaker giúp **ngừng gửi thêm calls tới DB đang suy yếu**, nhưng SQLi fix vẫn là typed binding/structure allowlist.
+A circuit breaker helps **stop sending more calls to a degraded DB**, while the SQL injection fix remains typed binding and structural allowlisting.
 
-### 14.3. DB timeouts: counted hay không?
+### 14.3. DB timeouts: counted or not?
 
-Một DB `statement_timeout` có thể do:
+A DB `statement_timeout` can stem from:
 - Service-wide database saturation → dependency failure.
-- Một user query không có index hoặc complexity cao → abuse/resource event.
-- Explicit cancellation do client đóng request → caller cancellation.
+- One unindexed or high-complexity user query → abuse/resource event.
+- Explicit cancellation because the client closed the request → caller cancellation.
 
-Tùy classification policy, không phải mọi statement timeout đều nên làm mở global breaker. Cân nhắc **per-operation performance policy**, query complexity guard và visibility để tránh malicious input gây outage cho benign traffic.
+Per classification policy, not every statement timeout should trip the global breaker. Consider **per-operation performance policies**, query complexity guards, and visibility so malicious input does not trigger an outage for benign traffic.
 
-### 14.4. Transaction safety khi breaker OPEN
+### 14.4. Transaction safety when the breaker is `OPEN`
 
-Nếu breaker từ chối một DB call **sau khi transaction đã thực hiện các writes khác**, ứng dụng phải rollback/compensate đúng cách. Không trả “success” khi một bước critical DB write bị bỏ qua. Dùng transaction boundary và idempotent state machine có thể recovery.
+If the breaker rejects a DB call **after earlier writes in a transaction**, the application must roll back or compensate cleanly. Never return "success" if a critical DB write step was skipped. Use clear transaction boundaries and recoverable idempotent state machines.
 
-## 15. NoSQL/search DSL: resource amplification và operator abuse
+## 15. NoSQL/search DSL: resource amplification and operator abuse
 
-NoSQL databases và search engines nhận JSON objects/query DSL có semantics riêng. Một API cho user đưa arbitrary aggregation pipeline hoặc regex có thể bị khai thác để tiêu tốn CPU, RAM hoặc truy vấn ngoài phạm vi.
+NoSQL databases and search engines accept JSON objects or query DSLs with their own semantics. An API letting users supply arbitrary aggregation pipelines or regexes can be abused to consume CPU, RAM, or query out of scope.
 
-Ví dụ không nên:
+Unsafe pattern:
 
 ```javascript
-// Không truyền raw filter object để client chọn toán tử tùy ý.
+// Do not pass raw filter objects allowing clients to pick arbitrary operators.
 const filters = req.body.filters;
 const rows = await database.collection("orders")
   .find(filters)
@@ -590,67 +589,67 @@ function buildOrderFilter(input, principal) {
 }
 ```
 
-### 15.1. Rủi ro availability
+### 15.1. Availability risks
 
-- Regex operator không giới hạn độ dài/complexity.
-- Wildcard/full-text queries quét khối lượng lớn.
-- Aggregation pipeline/grouping tốn memory.
-- Deep nested filters và combinatorial conditions.
-- Unbounded `toArray()` materializes toàn bộ results.
-- Scans cross-shards/clusters.
-- Retries khi search backend đã saturated.
+- Unbounded regex operator length/complexity.
+- Wildcard/full-text queries scanning massive volumes.
+- Memory-heavy aggregation pipelines and grouping.
+- Deeply nested filters and combinatorial conditions.
+- Unbounded `toArray()` materializing entire result sets.
+- Cross-shard/cluster scans.
+- Retries when the search backend is already saturated.
 
-### 15.2. Breaker nên bao đúng adapter
+### 15.2. Wrap the right adapter with the breaker
 
-Một `searchClient.execute` breaker có thể cắt calls mới khi backend trễ hoặc lỗi, nhưng **sẽ không ngăn một query chấp nhận hợp lệ có cost vượt budget**. Thêm:
-- Typed builder với approved operators/fields.
-- Max regex/query length và complexity.
-- Query/request timeout ở backend.
-- Sort/filter/index policy.
-- Pagination/result size.
-- Per-tenant quota và bulkhead.
-- Circuit breaker và fallback không rò kết quả tenant khác.
+A `searchClient.execute` breaker can cut off new calls when the backend is slow or failing, yet **will not prevent a valid accepted query whose cost exceeds budget**. Add:
+- Typed builders with approved operators and fields.
+- Maximum regex/query length and complexity.
+- Backend query/request timeouts.
+- Sort/filter/index policies.
+- Pagination and result size limits.
+- Per-tenant quotas and bulkheads.
+- Circuit breakers and fallbacks that never leak other tenants' results.
 
-### 15.3. Search API trả 200 nhưng chi phí đang tăng
+### 15.3. Search API returns 200 while costs keep rising
 
-Nếu queries lâu nhưng thành công, slow-call rate có thể phát hiện một dạng saturation. Song song cần query-cost metrics, query class và indexing improvements để không phải giữ breaker OPEN triền miên.
+If queries succeed slowly, slow-call rate can reveal partial saturation. Alongside it, collect query-cost metrics, classify queries, and improve indexing rather than leaving the breaker permanently `OPEN`.
 
-## 16. GraphQL: N+1/fan-out và circuit breakers tại resolver
+## 16. GraphQL: N+1/fan-out and resolver-level circuit breakers
 
-Một GraphQL request có thể chứa nhiều fields/resolvers và gọi:
-- SQL database.
-- Search index.
-- Inventory service.
-- Pricing provider.
-- Recommendation service.
-- User profile service.
+One GraphQL request can include many fields/resolvers and call:
+- SQL databases.
+- Search indexes.
+- Inventory services.
+- Pricing providers.
+- Recommendation services.
+- User profile services.
 
-Nếu chỉ bảo vệ toàn bộ `POST /graphql` bằng một breaker chung, một resolver không quan trọng gặp lỗi có thể làm **toàn bộ GraphQL API** fail fast. Tốt hơn, khi phù hợp:
-- Breaker **per downstream dependency/operation class**.
+Protecting all of `POST /graphql` with one shared breaker lets an unimportant resolver failure make the **entire GraphQL API** fail fast. Better practice where applicable:
+- Breakers **per downstream dependency/operation class**.
 - Field-level authorization.
-- Query depth, breadth/alias và complexity limits.
-- DataLoader/batching để tránh N+1.
-- Per-request cost và execution deadline.
-- Bounded concurrency khi dispatch resolvers.
-- Partial response/error policy không lộ dữ liệu.
+- Query depth, breadth/alias, and complexity limits.
+- DataLoader/batching to prevent N+1 queries.
+- Per-request cost and execution deadlines.
+- Bounded concurrency when dispatching resolvers.
+- Partial response/error policies that do not leak data.
 
-### 16.1. Variables không đồng nghĩa downstream query an toàn
+### 16.1. Variables do not make downstream queries automatically safe
 
-GraphQL variable `term` có thể được bind đúng vào document, nhưng resolver vẫn có thể ghép vào raw SQL hoặc search DSL. Breaker không thay binding/typed query builder.
+A GraphQL variable `term` may be safely bound in the GraphQL document, yet a resolver can still concatenate it into raw SQL or a search DSL. A breaker does not replace binding or typed query builders.
 
-### 16.2. Batch/fan-out và breaker accounting
+### 16.2. Batch/fan-out and breaker accounting
 
-Một GraphQL request có thể tạo 100 calls tới inventory. Breaker nhìn **100 dependent calls** hay chỉ một aggregated logical operation? Cần hiểu metrics và concurrency. Dù breaker OPEN sau một số failures, 90 calls đã khởi tạo có thể còn in-flight. Dùng batching, semaphore và complexity/cost budgets để giảm fan-out ngay từ đầu.
+A single GraphQL request might trigger 100 calls to inventory. Does the breaker count **100 dependent calls** or one aggregated logical operation? Understand your metrics and concurrency model. Even if the breaker opens after several failures, 90 already-started calls may remain in flight. Use batching, semaphores, and complexity/cost budgets to curb fan-out upfront.
 
-### 16.3. Field fallback có thể là data integrity risk
+### 16.3. Field fallbacks can become data integrity risks
 
-Nếu pricing resolver lỗi, không được tự thay price bằng 0 hoặc một giá trị chưa xác minh rồi cho phép checkout. Có thể trả field error/partial result cho màn hình xem catalogue nếu contract cho phép, nhưng **critical authorization/payment decisions phải fail safe**.
+If the pricing resolver fails, never substitute price `0` or an unverified value and allow checkout. Returning field errors or partial results on a catalog browsing screen may fit the contract, whereas **critical authorization and payment decisions must fail safe**.
 
-## 17. ReDoS: breaker không dừng regex CPU-bound ở cùng process
+## 17. ReDoS: a breaker does not stop in-process CPU-bound regex
 
-**Regular Expression Denial of Service (ReDoS)** xảy ra khi một pattern/engine/input combination gây quá nhiều bước xử lý, ví dụ catastrophic backtracking. Nếu regex chạy trên application event loop/thread, circuit breaker của HTTP client tới DB **không chặn được phép tính regex đang chạy**.
+**Regular Expression Denial of Service (ReDoS)** occurs when a pattern/engine/input combination triggers excessive execution steps, such as catastrophic backtracking. If regex runs on the application event loop or request thread, an outbound HTTP/DB circuit breaker **cannot interrupt the running regex computation**.
 
-### 17.1. Chuỗi rủi ro
+### 17.1. Risk chain
 
 ```text
 Untrusted search pattern / field
@@ -661,129 +660,129 @@ Untrusted search pattern / field
    -> unrelated requests time out
 ```
 
-### 17.2. Biện pháp gốc
+### 17.2. Root defenses
 
-- Không cho user tùy ý định nghĩa regex nếu nghiệp vụ không cần.
-- Cố định pattern hoặc dùng literal escaping.
-- Chọn linear-time/safe regex engine nếu phù hợp.
-- Giới hạn input/pattern length và complexity.
-- Timeout/cancellation có khả năng **thực sự preempt** workload (đòi hiểu runtime).
-- Chạy risky parser trong isolated process/container có CPU/RAM budgets.
-- Rate limit và per-tenant concurrency.
+- Do not allow user-defined arbitrary regexes unless business requirements demand them.
+- Use fixed patterns or literal escaping.
+- Choose a linear-time/safe regex engine where suitable.
+- Cap input/pattern length and complexity.
+- Use timeouts/cancellation that can **actually preempt** execution (requires understanding runtime semantics).
+- Run risky parsers in an isolated process/container with CPU/RAM budgets.
+- Apply rate limiting and per-tenant concurrency.
 - Instrument regex execution time.
 
-### 17.3. Breaker trước một regex worker service
+### 17.3. Breaker in front of a regex worker service
 
-Nếu ứng dụng gọi dedicated `regex-match-service` qua RPC, breaker có thể ngăn thêm remote calls khi worker pool saturated. Nhưng worker service vẫn phải có **per-task limits** và health/readiness; không dùng breaker làm lý do cho phép unbounded regex trong process ấy.
+If the app calls a dedicated `regex-match-service` over RPC, a breaker can stop additional remote calls when the worker pool is saturated. Still, the worker service itself needs **per-task limits** and health/readiness checks; never use a breaker as an excuse to run unbounded regexes inside that process.
 
-## 18. XML expansion, XPath, template evaluation: tách parser khỏi dependency
+## 18. XML expansion, XPath, and template evaluation: separate parser controls from dependencies
 
-Một XML parser có thể tiêu tốn CPU/RAM qua DTD/entity expansion hoặc deep nesting; XPath/XQuery có thể chạy selector tốn kém; template engine có thể đánh giá biểu thức hoặc đệ quy ngoài policy.
+An XML parser can exhaust CPU/RAM via DTD/entity expansion or deep nesting; XPath/XQuery can run expensive selectors; a template engine can evaluate expressions or recurse outside policy.
 
-### 18.1. Nếu parser chạy cùng process
+### 18.1. If the parser runs in-process
 
-Circuit breaker bao HTTP/DB downstream không ngắt được phần code parser đang bận:
-- Disable DTD/external entities/XInclude nếu không cần.
-- Limit bytes/nodes/depth/entities.
-- Không nhận arbitrary XPath expressions.
-- Dùng XPath variable binding.
-- Compile templates từ trusted source, không từ user text.
-- Limit render depth/output/time.
-- Isolate untrusted document conversion trong sandbox.
-- Không mount secrets hoặc mở arbitrary network.
+A circuit breaker around downstream HTTP/DB calls cannot interrupt busy in-process parser code:
+- Disable DTD/external entities/XInclude when unneeded.
+- Bound bytes, nodes, depth, and entities.
+- Reject arbitrary XPath expressions.
+- Use XPath variable binding.
+- Compile templates from trusted sources, not user text.
+- Bound render depth, output size, and time.
+- Isolate untrusted document conversion in a sandbox.
+- Avoid mounting secrets or granting arbitrary network egress.
 
-### 18.2. Nếu parser là remote microservice
+### 18.2. If the parser is a remote microservice
 
-Có thể đặt breaker ở caller-to-parser-service boundary:
+A breaker can sit at the caller-to-parser-service boundary:
 - Breaker per parser service/operation.
-- Timeout bao gồm network + service processing budget.
-- Bounded queue và concurrency.
-- Reject input vượt size/depth trước RPC.
-- Circuit OPEN trả safe processing-failed/pending status, không silently accept incorrect output.
-- Health probes không được tự tạo tài nguyên tốn kém.
+- Timeout covering network plus service processing budget.
+- Bounded queue and concurrency.
+- Reject oversized or over-deep input before RPC.
+- `OPEN` returns a safe processing-failed/pending status rather than silently accepting bad output.
+- Health probes must not themselves construct expensive resources.
 
-### 18.3. XXE outbound fetch khác parser CPU expansion
+### 18.3. Outbound XXE fetch differs from parser CPU expansion
 
-Nếu XML parser cố gọi external URL:
-- URL/destination allowlist và network egress deny là controls chính.
-- Breaker có thể hạn repeated calls tới **approved fetch adapter** đang timeout.
-- Breaker không ngăn parser đọc local files nếu chúng nằm trong quyền process.
+If an XML parser attempts to fetch external URLs:
+- URL/destination allowlists and network egress deny are primary controls.
+- A breaker can curb repeated calls to a timing-out **approved fetch adapter**.
+- A breaker does not stop the parser from reading local files permitted to the process.
 
-Đừng xem một mạch đã mở là bằng chứng đã phòng được XXE hoặc XPath injection.
+Never treat a tripped circuit as proof that XXE or XPath injection is mitigated.
 
-## 19. OS commands, native tools và hung subprocesses
+## 19. OS commands, native tools, and hung subprocesses
 
-Một file-processing service có thể gọi image converter, PDF renderer hoặc archive utility. Nếu attacker kiểm soát argv/flags hoặc input file, một tool có thể:
-- Chạy lâu.
-- Tạo subprocesses.
-- Mở nhiều file/network connections.
-- Ghi output vô hạn.
-- Chiếm CPU/memory/disk.
-- Kích hoạt câu lệnh ngoài ý định khi ghép shell.
+A file-processing service may invoke image converters, PDF renderers, or archive utilities. If an attacker controls argv/flags or the input file, a tool can:
+- Run indefinitely.
+- Spawn child processes.
+- Open many files or network connections.
+- Emit unbounded output.
+- Exhaust CPU, memory, or disk.
+- Trigger unintended commands if shell string concatenation is used.
 
-### 19.1. Trước hết sửa command/argument injection
+### 19.1. Fix command/argument injection first
 
-Không ghép untrusted data vào shell string. Sử dụng fixed executable và **argument array**, whitelist options, validate paths và format. Tuy nhiên `shell:false` **không tự chống argument injection** nếu user input được CLI parse như option.
+Never concatenate untrusted data into a shell string. Use a fixed executable and an **argument array**, allowlist options, and validate paths and formats. Note that `shell:false` **does not prevent argument injection** if user input is parsed as CLI flags.
 
-### 19.2. Resource bounds của subprocess
+### 19.2. Subprocess resource bounds
 
-- Process wall-clock timeout và kill/cancel đúng process group/tree.
-- CPU/memory/file descriptor limits.
-- Maximum stdout/stderr bytes; không buffer vô hạn.
-- Working-directory và filesystem sandbox.
-- Non-root/least privilege identity.
+- Process wall-clock timeout and kill/cancel of the full process group/tree.
+- CPU, memory, and file descriptor limits.
+- Maximum stdout/stderr bytes; do not buffer unbounded output.
+- Working-directory and filesystem sandbox.
+- Non-root, least-privilege execution identity.
 - Network egress restrictions.
-- Queue/concurrency limit.
-- Cleanup temporary files.
-- Error messages không xuất raw stderr có secrets.
+- Queue and concurrency limits.
+- Cleanup of temporary files.
+- Error messages must never expose raw stderr containing secrets.
 
-Một breaker bao remote conversion service giúp hạn calls mới khi conversion backend đang lỗi, nhưng không đảm bảo kill một native process đã treo.
+A breaker around a remote conversion service limits new calls when the conversion backend fails, but does not guarantee killing an already-hung native process.
 
-### 19.3. Fail-safe khi convert lỗi
+### 19.3. Fail safe on conversion failure
 
-Không trả file “thành công” nếu file chưa được tạo/kiểm tra. Có thể trả job status `FAILED`/`RETRY_LATER` theo workflow; retry phải có idempotency key và attempt cap để không phát sinh file/export trùng vô hạn.
+Never report a file as "succeeded" if it has not been produced and verified. Return `FAILED` or `RETRY_LATER` status per workflow; retries need idempotency keys and attempt caps so duplicate files/exports are not generated endlessly.
 
-## 20. SSRF và HTTP integrations: breaker không là destination policy
+## 20. SSRF and HTTP integrations: a breaker is not a destination policy
 
-Một endpoint như `fetchPreview(url)` có thể bị lạm dụng thành arbitrary URL fetcher. Circuit breaker theo host hoặc provider có thể giảm số calls tới một địa chỉ đang lỗi, nhưng **không xác minh URL hợp pháp**.
+An endpoint like `fetchPreview(url)` can be abused as an arbitrary URL fetcher. A circuit breaker keyed by host or provider can reduce calls to a failing destination, but **does not verify URL legitimacy**.
 
-Một thiết kế đúng:
-1. Chỉ định approved URL schemes và business destinations.
-2. Parse/canonicalize hostname, port, IPs theo đúng transport.
-3. Chặn private/link-local/metadata/unapproved networks theo policy.
-4. Revalidate redirects và DNS/connection destination.
-5. Network egress default deny hoặc trusted proxy.
-6. Authz và data minimization trước outbound.
-7. Timeouts/bytes/redirect/count limits.
-8. Circuit breaker **sau** khi đã xác định approved integration.
-9. Per-integration rate/connection/queue quotas.
+A sound design:
+1. Restrict to approved URL schemes and business destinations.
+2. Parse and canonicalize hostname, port, and IP addresses according to transport rules.
+3. Block private, link-local, metadata, and unapproved networks per policy.
+4. Revalidate redirects and DNS/connection target IP addresses.
+5. Enforce default-deny network egress or route via a trusted proxy.
+6. Enforce authz and data minimization prior to outbound calls.
+7. Set timeouts, byte caps, redirect caps, and count limits.
+8. Apply the circuit breaker **after** verifying the integration is approved.
+9. Enforce per-integration rate, connection, and queue quotas.
 
-### 20.1. Breaker key không nên do attacker tự tạo
+### 20.1. Breaker keys should not be attacker-chosen
 
-Nếu lấy raw user URL làm breaker key, mỗi arbitrary hostname tạo một breaker state mới, gây:
+Using a raw user URL as the breaker key lets every arbitrary hostname allocate a new breaker state, causing:
 - Memory/cardinality explosion.
-- Metrics labels không giới hạn.
-- State eviction làm mất policy hiệu quả.
-- Mỗi host mới được thả calls khi previous host đã OPEN.
-- Khó correlation và ownership.
+- Unbounded metric labels.
+- State eviction eroding policy effectiveness.
+- Fresh calls allowed to each new hostname after a previous host goes `OPEN`.
+- Poor correlation and ownership tracking.
 
-Ưu tiên **fixed adapter ID/provider ID** từ business registry. Với tính năng custom webhook nhiều tenants, dùng **dedicated delivery tier** với bounded, tenant-scoped budgets và bounded state cache; không cho public request tạo unbounded breaker instances.
+Prefer a **fixed adapter ID/provider ID** from a business registry. For multi-tenant custom webhooks, use a **dedicated delivery tier** with bounded tenant-scoped budgets and bounded state caching; never let public requests spawn unbounded breaker instances.
 
-### 20.2. HTTP 429 và per-provider rate limit
+### 20.2. HTTP 429 and per-provider rate limits
 
-Nếu approved provider trả `429`, thường cần tôn trọng `Retry-After` và queue throttling. Một circuit breaker global có thể ngăn mọi tenants dù chỉ tenant A vượt quota; cần phân biệt account-specific quota, provider-wide outage và tenant isolation.
+When an approved provider returns `429`, usually respect `Retry-After` and apply queue throttling. A global breaker can block all tenants just because tenant A exceeded its quota; distinguish account-specific quotas, provider-wide outages, and tenant isolation.
 
-### 20.3. Latency của TLS/DNS và errors
+### 20.3. TLS/DNS latency and errors
 
-Timeout do DNS resolution, TCP connect, TLS handshake, proxy CONNECT hoặc response read có nguyên nhân khác nhau. Phân loại metrics chi tiết nhưng label hữu hạn, không ghi raw customer URL. Breaker chỉ nhìn outcomes đã được transport/client chuyển thành error categories có nghĩa.
+Timeouts during DNS resolution, TCP connect, TLS handshake, proxy `CONNECT`, or response read have distinct causes. Classify telemetry carefully using bounded labels without logging raw customer URLs. The breaker only evaluates outcomes already mapped by transport/client into meaningful error categories.
 
-## 21. LLM/agent tool calls: giới hạn vòng lặp và downstream overload
+## 21. LLM/agent tool calls: bounding loops and downstream overload
 
-Một agent tiêu thụ untrusted prompt/document có thể được chỉ dẫn gọi search, report, email hoặc external APIs nhiều lần. Một **prompt injection** có thể gây tool-use amplification hoặc cost/availability degradation.
+An agent consuming untrusted prompts or documents can be steered into repeatedly calling search, reporting, email, or external APIs. **Prompt injection** can cause tool-use amplification or cost/availability degradation.
 
-Circuit breaker bảo vệ **tool backend dependencies** (search API, model API, document converter), nhưng không phải cơ chế quyết định tool call có được phép hay không.
+A circuit breaker protects **tool backend dependencies** (search APIs, model APIs, document converters), but is not the mechanism deciding whether a tool call is authorized.
 
-### 21.1. Thứ tự kiểm soát nên rõ
+### 21.1. Maintain a clear control ordering
 
 ```mermaid
 flowchart TD
@@ -798,154 +797,153 @@ flowchart TD
     J["No arbitrary network/tool permissions"] --- C
 ```
 
-### 21.2. Controls không được bỏ
+### 21.2. Controls that must not be skipped
 
 - Per-user/tenant tool authorization.
-- Fixed schema/approved destinations.
-- Maximum agent steps/tool calls/tokens.
-- Overall wall-clock and cost budget.
-- Per-tool concurrency.
-- Sensitive-action human approval.
-- Secret minimization và context retention policy.
-- Idempotency và retries cho side-effect tools.
-- Breaker khi backend unhealthy.
-- Egress restriction, tool-result isolation.
+- Fixed schemas and approved destinations.
+- Maximum agent steps, tool calls, and tokens.
+- Overall wall-clock and cost budgets.
+- Per-tool concurrency caps.
+- Human approval for sensitive actions.
+- Secret minimization and context retention policies.
+- Idempotency and bounded retries for side-effecting tools.
+- Breaker protection when a backend is unhealthy.
+- Egress restrictions and tool-result isolation.
 
-### 21.3. Fallback sang tool khác là thay đổi quyền
+### 21.3. Falling back to another tool changes privileges
 
-Nếu primary search tool OPEN, không tự fallback sang generic SQL shell, arbitrary HTTP fetch hoặc provider có quyền rộng hơn. **Degraded mode phải giữ cùng hoặc chặt hơn authorization/data policy**.
+If the primary search tool is `OPEN`, do not automatically fall back to a generic SQL shell, arbitrary HTTP fetch, or a broader-privilege provider. **Degraded mode must enforce equal or stricter authorization and data policies.**
 
-### 21.4. Giới hạn token/chi phí khác giới hạn network calls
+### 21.4. Token/cost limits differ from network call limits
 
-Một request model có thể sinh chi phí lớn trước khi gọi external tool. Breaker ở tool backend không thay model token/cost quotas, input length limits hoặc cancellation.
+A model request can accumulate high costs before invoking an external tool. A breaker on a tool backend does not replace model token/cost quotas, input length limits, or cancellation.
 
-## 22. Multi-tenant fairness: circuit breaker, quotas và blast radius
+## 22. Multi-tenant fairness: circuit breakers, quotas, and blast radius
 
-Một shared dependency phục vụ nhiều tenants. Nếu một tenant A gây truy vấn đắt hoặc lỗi dự kiến, một global breaker mở có thể làm tenant B mất dịch vụ.
+A shared dependency serves multiple tenants. If tenant A triggers expensive queries or expected errors, an `OPEN` global breaker can deny service to tenant B.
 
-### 22.1. Mẫu phân quyền tài nguyên
+### 22.1. Resource-isolation pattern
 
-| Layer | Mục đích | Gợi ý |
+| Layer | Purpose | Suggestion |
 | --- | --- | --- |
-| Per-tenant input quota | Ngăn A gửi vô hạn | Requests/queries/cost/bytes |
-| Per-operation complexity | Ngăn một call quá đắt | Query depth/regex cost/rows |
-| Per-tenant concurrency | Ngăn monopolize pool | Bounded permits |
-| Dependency bulkhead | Hạn tổng in-flight | Small isolated pool |
-| Circuit breaker | Cắt calls khi downstream thực sự unhealthy | Failure classifier + min samples |
-| Shared global capacity guard | Bảo vệ instance/cluster | Admission/load shed |
-| Authorization | Không vượt tenant/data rights | Resource-level checks |
-| Observability | Phân biệt caller abuse vs outage | Aggregated categories |
+| Per-tenant input quota | Stop A from sending unbounded volume | Requests/queries/cost/bytes |
+| Per-operation complexity | Prevent a single overly costly call | Query depth/regex cost/rows |
+| Per-tenant concurrency | Prevent pool monopolization | Bounded permits |
+| Dependency bulkhead | Cap total in-flight calls | Small isolated pool |
+| Circuit breaker | Cut calls when downstream is genuinely unhealthy | Failure classifier + min samples |
+| Shared global capacity guard | Protect instance/cluster | Admission/load shedding |
+| Authorization | Never exceed tenant/data rights | Resource-level checks |
+| Observability | Distinguish caller abuse from outage | Aggregated categories |
 
-### 22.2. Không tạo unbounded per-tenant breakers
+### 22.2. Do not create unbounded per-tenant breakers
 
-Một hệ thống có hàng triệu tenant IDs không nên mặc nhiên tạo mỗi tenant một object breaker/metrics series:
-- Phải có bounded state/LRU/TTL có chính sách.
-- Chỉ tạo keys từ authenticated/trusted context.
-- Group tenants theo backend partition/capacity pool khi phù hợp.
-- Giới hạn metric label cardinality.
-- Đánh giá memory/lock contention của breaker implementation.
+A system with millions of tenant IDs should not create a separate breaker object or metric series per tenant by default:
+- Enforce bounded state/LRU/TTL per policy.
+- Derive keys only from authenticated/trusted context.
+- Group tenants by backend partition or capacity pool where suitable.
+- Cap metric label cardinality.
+- Evaluate memory and lock contention of the breaker implementation.
 
-### 22.3. Khi shared dependency thực sự outage
+### 22.3. When the shared dependency actually suffers an outage
 
-Global breaker theo **shared backend** có thể hợp lý: tất cả tenants đều chịu ảnh hưởng của một cluster mất khả dụng. Nếu chỉ một tenant quota bị từ chối, đó là **per-tenant rate policy**, không nên làm global breaker mở.
+A global breaker per **shared backend** makes sense: all tenants experience an unavailable cluster. If only one tenant's quota is rejected, that belongs to **per-tenant rate policy** and should not open a global breaker.
 
-## 23. Chọn granularity và vị trí breaker theo topology
+## 23. Choosing breaker granularity and placement by topology
 
-Có thể đặt breaker:
-- Trong SDK/client adapter của service.
-- Tại service mesh/gateway egress.
-- Ở API gateway cho downstream route.
-- Trong queue consumer trước external provider.
-- Theo DB/search cluster connection adapter.
-- Theo logical operation, resource pool hoặc provider account.
+Breakers can be placed:
+- Inside the service's SDK/client adapter.
+- At service mesh/gateway egress.
+- At the API gateway for downstream routes.
+- Inside queue consumers in front of external providers.
+- Around DB/search cluster connection adapters.
+- Per logical operation, resource pool, or provider account.
 
-### 23.1. Quy tắc chọn breaker key
+### 23.1. Rules for choosing a breaker key
 
-Một breaker key tốt thường là:
-- **Stable**, không do raw user input.
-- **Có owner** và health semantics rõ.
-- **Có khả năng cô lập** khỏi dependencies khác.
-- **Có traffic** để thống kê.
+A good breaker key is usually:
+- **Stable**, never taken from raw user input.
+- **Owned** with clear health semantics.
+- **Isolated** from unrelated dependencies.
+- **High-enough traffic** to yield meaningful statistics.
 - **Bounded cardinality**.
-- **Không dùng làm kênh truy cập vượt quyền**.
+- **Never usable as a privilege-bypass channel**.
 
-Ví dụ: `inventory-read-east`, `payment-provider-v2`, `search-interactive`. Không dùng full URL/request ID/arbitrary search string làm key.
+Examples: `inventory-read-east`, `payment-provider-v2`, `search-interactive`. Never use full URLs, request IDs, or arbitrary search strings as keys.
 
-### 23.2. Một breaker toàn bộ monolith có thể quá rộng
+### 23.2. One monolith-wide breaker is often too broad
 
-Một lỗi của optional recommendation provider không nên làm checkout, login, DB writes đều bị từ chối. Tách breaker theo dependency/capability và phụ thuộc mức độ critical của từng operation.
+A failure in an optional recommendation provider must not block checkout, login, and DB writes. Split breakers by dependency/capability and operation criticality.
 
-### 23.3. Một breaker quá mịn có thể thiếu dữ liệu
+### 23.3. An overly fine-grained breaker lacks statistical signal
 
-Nếu tạo breaker per unique query, mỗi mạch chỉ có một sample và không đạt minimum calls; còn memory metrics tăng vô hạn. Chọn grouping phản ánh **shared failure domain**, không phải mỗi request.
+Creating a breaker per unique query leaves each circuit with one sample, never reaching minimum calls while exploding state and metric memory. Choose groupings matching **shared failure domains**, not individual requests.
 
 ### 23.4. Service mesh/gateway breaker vs SDK breaker
 
-Gateway có thể giúp centralize outbound health/policies, nhưng SDK biết:
-- Business error code vs transient error.
+A gateway centralizes outbound health and policies, whereas an SDK knows:
+- Business error codes vs transient errors.
 - Operation idempotency.
 - User cancellation.
 - Response schema validity.
-- Tenant-specific fallback.
+- Tenant-specific fallbacks.
 
-Trong khi đó SDK có thể không biết tổng load toàn cluster. Khi dùng nhiều tầng, phải test **chồng chéo thresholds/timeouts/retries** để tránh hai breaker tự tạo vòng storm/recovery khó dự báo.
+Conversely, an SDK might lack cluster-wide load visibility. When layering both, test **overlapping thresholds, timeouts, and retries** to prevent unpredictable multi-breaker oscillation/recovery loops.
 
+## 24. Designing thresholds from workload, SLOs, and failure domain
 
-## 24. Thiết kế threshold từ workload, SLO và failure domain
+A production breaker should tie tripping thresholds to **traffic, latency, and business impact**, rather than copying one default across every dependency.
 
-Một breaker production cần kết nối ngưỡng mở mạch với **traffic, độ trễ và business impact**, không lấy một default áp cho mọi dependency.
-
-| Cấu hình | Câu hỏi thiết kế |
+| Setting | Design question |
 | --- | --- |
-| Count-based/time-based window | Sample được tính thế nào? |
-| Minimum calls | Có đủ request để tạo kết luận đáng tin? |
-| Failure rate | Bao nhiêu % transient failures trước OPEN? |
-| Slow-call duration | Thế nào là chậm đối với operation này? |
-| Slow-call ratio | Bao nhiêu calls chậm khiến downstream unhealthy? |
-| OPEN wait duration | Dependency cần bao lâu để phục hồi? |
-| HALF_OPEN probes | Bao nhiêu calls và concurrency được phép thử? |
-| Timeout/deadline | Một call và toàn request có giới hạn bao nhiêu? |
-| Retry budget | Có nhân tải hoặc lặp side effects không? |
-| Bulkhead | Bao nhiêu in-flight calls và pending queue? |
-| Fallback | Operation có thể degraded mà vẫn giữ data/authz correctness? |
-| Ownership | Ai có quyền sửa policy và dùng evidence nào? |
+| Count-based/time-based window | How are samples counted? |
+| Minimum calls | Are there enough requests for reliable conclusions? |
+| Failure rate | What percentage of transient failures warrants `OPEN`? |
+| Slow-call duration | What counts as slow for this operation? |
+| Slow-call ratio | What share of slow calls indicates downstream distress? |
+| `OPEN` wait duration | How long does the dependency typically need to recover? |
+| `HALF_OPEN` probes | How many probe calls and concurrency are permitted? |
+| Timeout/deadline | What are single-call and overall request limits? |
+| Retry budget | Can retries amplify load or duplicate side effects? |
+| Bulkhead | How many in-flight calls and pending queue slots? |
+| Fallback | Can the operation degrade while preserving data/authz correctness? |
+| Ownership | Who is authorized to modify policy, and based on what evidence? |
 
-### 24.1. Thời gian giữ request tác động tới khả năng chịu tải
+### 24.1. Request residence time drives resource capacity
 
-Theo định luật Little trong hệ thống ổn định:
+By Little's Law in a stable system:
 
 \[
 L = \lambda W
 \]
 
-\(L\): số requests trung bình trong hệ thống, \(\lambda\): tốc độ arrival trung bình và \(W\): thời gian lưu lại trung bình. Khi downstream latency tăng, in-flight resources thường tăng nếu arrival không được hạn chế. Công thức giải thích **cascading saturation** chứ không tạo ra một threshold breaker tự động.
+\(L\): average requests in the system, \(\lambda\): average arrival rate, and \(W\): average residence time. When downstream latency rises, in-flight resource consumption rises unless arrivals are constrained. This formula explains **cascading saturation** rather than automatically prescribing a breaker threshold.
 
-### 24.2. Đừng gộp tất cả operation classes
+### 24.2. Do not lump all operation classes together
 
-Interactive search, PDF render, batch export, payment authorization và LLM generation khác nhau về latency budget, criticality, retry safety và capacity. Một `slowCallDurationThreshold` dùng chung dễ làm operations hợp lệ bị OPEN hoặc bỏ sót overload của operation nhanh.
+Interactive search, PDF rendering, batch export, payment authorization, and LLM generation have different latency budgets, criticality, retry safety, and capacity. A shared `slowCallDurationThreshold` either trips valid heavy operations `OPEN` or misses overload on fast operations.
 
-### 24.3. Bắt đầu bằng observe-only nếu chưa có baseline
+### 24.3. Start in observe-only mode when lacking a baseline
 
-Có thể ghi latency/errors/traffic volumes trước, thử threshold với synthetic failures trong staging, rồi bật enforcement canary. Nhưng **observe-only không chặn calls**; nó là bước hiệu chỉnh, không thay các timeouts/concurrency limits đã bắt buộc.
+You can record latency, errors, and traffic volumes first, test thresholds against synthetic failures in staging, then enable canary enforcement. Remember that **observe-only blocks no calls**; it is a calibration step and does not replace mandatory timeouts or concurrency limits.
 
-## 25. State machine phải đúng dưới concurrency
+## 25. State machine correctness under concurrency
 
-Một breaker không chỉ có biến `open = true`. Những race conditions thường gặp:
+A circuit breaker is more than a boolean `open = true`. Common race conditions include:
 
-1. Nhiều requests cùng hết cooldown và đồng loạt vào HALF_OPEN.
-2. CLOSED call hoàn thành muộn sau khi mạch đã OPEN.
-3. HALF_OPEN success từ một probe ghi đè trạng thái OPEN do probe khác fail.
-4. Exception trong callback khiến probe slot bị giữ mãi.
-5. Process restart reset CLOSED trong lúc backend vẫn outage.
-6. Wall clock/NTP nhảy làm cooldown sai.
-7. Retry layer bắt `CircuitOpen` nhưng vẫn retry loop.
-8. State reset không xóa/không phân định samples từ generation cũ.
+1. Multiple requests observing cooldown expiration and entering `HALF_OPEN` simultaneously.
+2. A `CLOSED` call completing late after the circuit has already moved to `OPEN`.
+3. One `HALF_OPEN` probe success overwriting an `OPEN` transition caused by another failing probe.
+4. An exception inside a callback leaking a probe slot indefinitely.
+5. Process restart resetting state to `CLOSED` while the backend remains in outage.
+6. Wall-clock/NTP jumps skewing cooldown expiration.
+7. A retry layer catching `CircuitOpen` and spinning in a retry loop.
+8. State resets failing to clear or fence off samples from a previous generation.
 
-**Các bất biến cần giữ:** atomic state transitions, bounded HALF_OPEN permits, không giữ lock suốt network call, monotonic clock, generation token cho completed calls cũ, guaranteed cleanup và không cho caller tự thay state.
+**Invariants to uphold:** atomic state transitions, bounded `HALF_OPEN` permits, never holding locks across network calls, monotonic clocks, generation tokens for stale completions, guaranteed cleanup, and preventing callers from altering state directly.
 
-## 26. Python: reference circuit breaker đồng bộ có thể kiểm thử bằng fake clock
+## 26. Python: synchronous reference circuit breaker testable with a fake clock
 
-Đây là ví dụ **giáo dục, không phải thư viện production**. Nó dùng standard library, một concurrent HALF_OPEN probe, count-based sliding window, failure ratio, cooldown và thread-safe state. Một adapter phải chuyển **lỗi dependency thực sự** thành `DependencyFailure`; application validation errors không được tính là failures.
+This is an **educational example, not a production library**. It uses the standard library, one concurrent `HALF_OPEN` probe, a count-based sliding window, failure ratio, cooldown, and thread-safe state. An adapter must translate **genuine dependency faults** into `DependencyFailure`; application validation errors must not be counted as failures.
 
 ```python
 from collections import deque
@@ -957,11 +955,11 @@ T = TypeVar("T")
 
 
 class DependencyFailure(Exception):
-    """Downstream error đã được adapter phân loại."""
+    """Downstream error classified by the adapter."""
 
 
 class CircuitOpen(Exception):
-    """Request mới không được gọi downstream hiện tại."""
+    """New requests cannot call downstream right now."""
 
 
 class CircuitBreaker:
@@ -998,7 +996,7 @@ class CircuitBreaker:
         self._generation = 0
 
     def _open(self):
-        # Chỉ gọi khi đã giữ _lock.
+        # Call only while holding _lock.
         self._state = "OPEN"
         self._open_until = self._clock() + self._open_seconds
         self._window.clear()
@@ -1006,7 +1004,7 @@ class CircuitBreaker:
         self._generation += 1
 
     def _close(self):
-        # Chỉ gọi khi đã giữ _lock.
+        # Call only while holding _lock.
         self._state = "CLOSED"
         self._window.clear()
         self._half_open_busy = False
@@ -1037,7 +1035,7 @@ class CircuitBreaker:
                 self._generation != generation
                 or self._state != mode
             ):
-                # Completion cũ không ghi đè state mới.
+                # Stale completion must not overwrite newer state.
                 return
 
             if mode == "HALF_OPEN":
@@ -1046,7 +1044,7 @@ class CircuitBreaker:
                     self._open()
                 elif failure is False:
                     self._close()
-                # Với neutral, giữ HALF_OPEN và release permit.
+                # For neutral outcomes, stay HALF_OPEN and release permit.
                 return
 
             if mode != "CLOSED" or failure is None:
@@ -1071,14 +1069,14 @@ class CircuitBreaker:
             failure = True
             raise
         except Exception:
-            # Business/validation errors không count.
-            # Callback error vẫn được propagate.
+            # Business/validation errors are not counted.
+            # Callback errors still propagate.
             raise
         else:
             failure = False
             return result
         finally:
-            # Release HALF_OPEN permit ngay cả khi callback lỗi.
+            # Release HALF_OPEN permit even when the callback raises.
             self._finish(mode, generation, failure)
 
     def snapshot(self):
@@ -1091,43 +1089,43 @@ class CircuitBreaker:
             }
 ```
 
-### 26.1. Vì sao monotonic clock và generation token quan trọng?
+### 26.1. Why do a monotonic clock and generation token matter?
 
-- `monotonic` đo elapsed time mà không phụ thuộc user/server timezone.
-- `generation` tăng mỗi khi state chuyển; một request khởi tạo ở CLOSED nhưng hoàn thành sau khi OPEN không được vô tình đóng breaker.
-- `Lock` chỉ bảo vệ state bookkeeping; outbound callback chạy **ngoài lock**, tránh serialize mọi network operations.
+- `monotonic` measures elapsed time independently of user/server clock adjustments.
+- `generation` increments on every state transition; a request started in `CLOSED` that finishes after `OPEN` cannot accidentally close the breaker.
+- `Lock` protects only state bookkeeping; the outbound callback runs **outside the lock**, avoiding serializing all network operations.
 
-### 26.2. Phạm vi và những gì **chưa có**
+### 26.2. Scope and what is **not** included
 
-Mẫu này:
-- Chỉ dùng cho **synchronous, thread-based** calls.
-- Đóng mạch sau **một** HALF_OPEN success, chưa hỗ trợ multi-probe quorum.
-- Chỉ thống kê failures, chưa có slow-call threshold.
-- Không hủy call đang chạy hoặc giới hạn timeout.
-- Không có retries, backoff, bulkhead, logging/metrics export.
-- Không chia state giữa nhiều instances.
-- Không có forced-open/operator override.
-- Không có overall deadline, idempotency, provider-side throttling.
-- Giữ HALF_OPEN nếu callback ném non-`DependencyFailure` exception; cần monitor để tránh repeated neutral probes.
+This example:
+- Applies only to **synchronous, thread-based** calls.
+- Closes the circuit after **one** `HALF_OPEN` success, without multi-probe quorum support.
+- Tracks only failures, with no slow-call threshold.
+- Does not cancel running calls or enforce timeouts.
+- Lacks retries, backoff, bulkheads, and logging/metrics export.
+- Does not share state across multiple instances.
+- Lacks forced-open/operator overrides.
+- Lacks overall deadlines, idempotency, and provider-side throttling.
+- Remains in `HALF_OPEN` if a callback raises a non-`DependencyFailure` exception; monitor to avoid repeated neutral probes.
 
-**Không truyền async coroutine vào `execute`**, vì khi đó coroutine object có thể bị coi như kết quả success mà chưa chạy. Dùng một implementation async chuyên dụng đúng runtime.
+**Never pass an async coroutine into `execute`**, as the unawaited coroutine object would be treated as a successful return value. Use a dedicated async implementation suited to your runtime.
 
-### 26.3. Lỗi nào cần chuyển thành `DependencyFailure`?
+### 26.3. Which errors should be mapped to `DependencyFailure`?
 
-Adapter có thể chuyển network timeout, connection reset, socket error, transient provider 5xx theo contract. Không mặc nhiên chuyển:
-- Invalid user input/JSON schema validation.
-- Authz denial.
-- Unknown sort/filter enum.
-- Business 404.
-- Caller cancellation.
+An adapter can translate network timeouts, connection resets, socket errors, and transient provider 5xx responses per contract. Do not blindly translate:
+- Invalid user input / JSON schema validation.
+- Authz denials.
+- Unknown sort/filter enums.
+- Business 404s.
+- Caller cancellations.
 - Raw programming bugs.
-- HTTP 429 nếu cần separate throttle handling.
+- HTTP 429 when separate throttle handling is required.
 
-Cần phân loại tại adapter, không cho untrusted request tự tạo arbitrary “dependency failure” và poison global circuit.
+Classify at the adapter so untrusted requests cannot arbitrarily synthesize a "dependency failure" and poison a global circuit.
 
-## 27. Unit tests: giả đồng hồ thay vì `sleep()`
+## 27. Unit tests: fake clock instead of `sleep()`
 
-Tests sau chỉ dùng thư viện chuẩn `unittest` và giả định import các lớp từ section 26.
+The tests below use only the standard `unittest` module and assume importing the classes from section 26.
 
 ```python
 import unittest
@@ -1216,26 +1214,26 @@ if __name__ == "__main__":
     unittest.main()
 ```
 
-### 27.1. Tests cần bổ sung trước production
+### 27.1. Additional tests needed before production
 
-- HALF_OPEN một probe đang giữ slot, probe thứ hai bị từ chối (sử dụng `threading.Event` để đồng bộ, không flaky sleep).
-- Completion cũ không ghi đè OPEN generation mới.
-- Exactly-at-cooldown boundary.
-- Sliding window bỏ sample cũ đúng lúc.
-- Expected validation/authz errors không mở breaker.
-- Unexpected exception release probe permit.
-- Concurrent CLOSED calls không deadlock.
-- Timeouts/cancellation thực sự giải phóng connection.
-- Retry layer không busy-loop khi `CircuitOpen`.
-- Fallback không dùng nhầm data tenant khác.
+- In `HALF_OPEN`, while one probe holds the slot, a second probe is rejected (synchronize with `threading.Event`, not flaky sleeps).
+- Stale completions do not overwrite a new `OPEN` generation.
+- Exact cooldown boundary behavior.
+- Sliding window evicts old samples accurately.
+- Expected validation/authz errors never open the breaker.
+- Unexpected exceptions still release the probe permit.
+- Concurrent `CLOSED` calls do not deadlock.
+- Timeouts/cancellations genuinely release connections.
+- Retry layer does not busy-loop on `CircuitOpen`.
+- Fallback never leaks another tenant's data.
 
-### 27.2. Unit test breaker không thay integration test
+### 27.2. Breaker unit tests do not replace integration tests
 
-Reference state machine không chứng minh DB/search client có timeout/cancellation đúng, hoặc response 4xx/5xx được classify đúng. Cần test cả **actual adapter + proxy/DB/driver + endpoint** trong sandbox.
+Testing the reference state machine does not prove that your DB/search client actually handles timeouts and cancellations properly, or that 4xx/5xx responses are classified correctly. Test the **actual adapter + proxy/DB/driver + endpoint** in a sandbox.
 
-## 28. Chèn breaker vào HTTP client: contract và timeout
+## 28. Wiring a breaker into an HTTP client: contracts and timeouts
 
-Adapter cho một upstream API cố định có thể dùng policy:
+An adapter for a fixed upstream API can follow this policy flow:
 
 ```text
 authenticated principal
@@ -1256,8 +1254,8 @@ def approved_provider_operation(client, item_id):
     if not isinstance(item_id, str) or len(item_id) > 40:
         raise ValueError("Invalid item ID")
 
-    # Base URL do application cấu hình, không phải raw user URL.
-    # Client phải dùng destination/proxy/TLS policy đúng.
+    # Base URL is configured by the application, never raw user URL.
+    # Client must enforce destination/proxy/TLS policy.
     try:
         response = client.get_status(
             item_id,
@@ -1285,130 +1283,129 @@ def approved_provider_operation(client, item_id):
     return response
 ```
 
-**Đây là pseudocode**: `client.get_status` và response type do ứng dụng sở hữu, không phải một public HTTP library API. Production cần body/JSON schema/bytes limits, authentication, explicit TLS policy, end-to-end deadline và redact error details. Không chuyển tùy tiện mọi exception thành dependency failure.
+**This is pseudocode**: `client.get_status` and the response type are application-owned abstractions, not a public HTTP library API. Production requires body/JSON schema/byte limits, authentication, explicit TLS policy, end-to-end deadlines, and error redaction. Never blindly convert every exception into a dependency failure.
 
-### 28.2. Quan sát open result và public response
+### 28.2. Observing open results and public responses
 
-`CircuitOpen` là một **internal signal**. HTTP response ra client có thể là `503 Service Unavailable` với stable code `DEPENDENCY_UNAVAILABLE` và retry guidance theo policy, hoặc một deferred job response. Không dùng `None` nhập nhằng với valid business result, không trả success giả và không leak raw stack/provider URL/secret.
+`CircuitOpen` is an **internal signal**. The HTTP response to the client might be `503 Service Unavailable` with a stable code `DEPENDENCY_UNAVAILABLE` and policy-driven retry guidance, or a deferred job response. Avoid ambiguous `None` values indistinguishable from valid business outcomes, avoid faking success, and never leak raw stack traces, provider URLs, or secrets.
 
-### 28.3. Chặn fallback đi vòng
+### 28.3. Block fallback bypasses
 
-Khi breaker OPEN, không tự gọi direct socket hoặc second provider có quyền rộng hơn vì “provider chính lỗi”. Fallback được phép phải có cùng authorization, data minimization và retry budgets.
+When the breaker is `OPEN`, do not open direct sockets or call a broader-privilege secondary provider just because "the primary provider failed." Approved fallbacks must retain equivalent authorization, data minimization, and retry budgets.
 
+## 29. Async/cancellation and process boundaries
 
-## 29. Async/cancellation và process boundaries
+In `asyncio`, JavaScript promises, or reactive frameworks, implementations must **await the actual operation**, handle cancellation properly, and avoid blocking the event loop.
 
-Với `asyncio`, JavaScript promises hoặc các reactive frameworks, implementation phải **await operation thực**, quản lý cancellation đúng và không làm nghẽn event loop.
+### 29.1. Invariants in async environments
 
-### 29.1. Các bất biến ở async environment
+- `HALF_OPEN` permits are acquired/released via `try/finally`.
+- No unbounded queue of tasks awaits an `OPEN` breaker.
+- No mutex/async lock is held across the duration of a network call.
+- Retry loops stop once the end-to-end deadline expires.
+- Caller cancellation is distinguished from dependency timeout.
+- An unawaited coroutine object **is not a success**.
+- If a callback throws an unexpected error, state and probe slots never get stuck.
+- HTTP connection pool entries and semaphore permits are returned cleanly.
+- DB server-side commands may continue running even after a client task cancels.
+- Late call starts/completions relative to state generations are handled consistently.
 
-- HALF_OPEN permits được giữ/release qua `try/finally`.
-- Không có unbounded tasks chờ breaker khi đang OPEN.
-- Không giữ mutex/async lock trong toàn bộ network call.
-- Khi end-to-end deadline hết, retry loop dừng.
-- Phân biệt caller cancellation và dependency timeout.
-- Một coroutine object chưa await **không phải success**.
-- Nếu callback ném unexpected error, không để state/probe slot mắc kẹt.
-- HTTP connection pool và semaphore permits được trả lại.
-- DB server-side command có thể còn chạy dù client task đã cancel.
-- Call start/end trễ so với state generation cần được xử lý nhất quán.
+### 29.2. Timeouts/cancellation may not preempt CPU-bound work
 
-### 29.2. Timeout/cancel chưa chắc preempt được CPU work
+In some runtimes, cancelling a coroutine only delivers a signal at await points; regex backtracking or synchronous template evaluation still hogs the thread or event loop. Use dedicated worker processes, engine time limits, OS quotas, or safe linear-time algorithms where necessary.
 
-Trong một số runtimes, cancel một coroutine chỉ tạo tín hiệu tại await points; regex backtracking hoặc synchronous template evaluation vẫn chiếm thread/event loop. Dùng dedicated worker process, engine time limits, OS quotas hoặc một safe algorithm khi cần.
+### 29.3. Every in-flight request needs a deadline budget
 
-### 29.3. Mỗi in-flight request cần một deadline budget
-
-Một API request 1 giây có thể gồm:
+A 1-second API request might budget:
 - Validate + authorize: 30 ms.
-- DB read: budget 250 ms.
-- Provider call: budget 400 ms.
+- DB read: 250 ms budget.
+- Provider call: 400 ms budget.
 - Serialization/tracing: 50 ms.
-- Retry/backoff/cancellation margin.
+- Margin for retry/backoff/cancellation.
 
-Đây là ví dụ minh họa, không phải latency SLO áp chung. Tại mỗi boundary truyền **remaining budget**, thay vì mỗi tầng cấp timeout mới 1 giây rồi tổng request kéo dài nhiều giây.
+This is illustrative, not a universal latency SLO. Pass the **remaining budget** across every boundary rather than granting a fresh 1-second timeout per layer and stretching total execution to many seconds.
 
-## 30. Mạch local và distributed: nhiều replicas có cùng health view không?
+## 30. Local vs distributed circuits: do replicas share the same health view?
 
-Circuit breaker state có thể nằm trong mỗi application instance hoặc tại gateway/mesh.
+Circuit breaker state can live inside each application instance or at a gateway/mesh.
 
-| Phương án | Ưu điểm | Rủi ro và yêu cầu |
+| Approach | Advantages | Risks and requirements |
 | --- | --- | --- |
-| Per-process local | Nhanh, đơn giản, không cần shared store | Các pods khác state; restart reset |
-| Per-service adapter | Gần business contract, dễ classify | Mỗi replica tự đếm và probe |
-| Service mesh/gateway | Nhìn aggregate traffic, central control | Coverage, proxy semantics, single failure domain |
-| Shared distributed store | Có thể phối hợp state giữa replicas | Coordination outage, latency, consistency |
-| Provider-driven throttling | Downstream biết capacity | Clients vẫn phải tôn trọng quotas/retries |
+| Per-process local | Fast, simple, no shared store required | Pods diverge in state; restarts reset |
+| Per-service adapter | Close to business contract, easy classification | Each replica counts and probes independently |
+| Service mesh/gateway | Sees aggregate traffic, central control | Coverage gaps, proxy semantics, single failure domain |
+| Shared distributed store | Can coordinate state across replicas | Coordination outage, latency, consistency |
+| Provider-driven throttling | Downstream knows its own capacity | Clients must still honor quotas and retries |
 
-### 30.1. Thundering herd khi hồi phục
+### 30.1. Thundering herd on recovery
 
-Nếu 100 pods có circuit OPEN và tất cả cùng hết 10 giây cooldown, mỗi pod có thể khởi tạo một HALF_OPEN probe, tổng cộng 100 calls dù cấu hình **“1 probe” mỗi pod**.
+If 100 pods have `OPEN` circuits and all finish a 10-second cooldown together, each pod may initiate one `HALF_OPEN` probe—100 total calls despite a **"1 probe" per-pod setting**.
 
-Có thể kết hợp:
+Combine defenses:
 - Cooldown jitter.
 - Global/provider rate budgets.
-- Staggered rollout hoặc adaptive ramp-up.
+- Staggered rollouts or adaptive ramp-up.
 - Gateway-level concurrency control.
-- Respect `Retry-After` cho provider throttling.
-- Monitoring tổng probes trên toàn cluster.
+- Respecting `Retry-After` for provider throttling.
+- Cluster-wide probe monitoring.
 
-### 30.2. Restart không đồng nghĩa dependency recovered
+### 30.2. Restarts do not mean the dependency recovered
 
-Nếu state chỉ ở RAM, một app pod được restart có thể về `CLOSED` khi provider vẫn lỗi. Cân nhắc startup admission/slow-start, health gating, load balancer và per-provider quotas; không để một deployment vô tình phá recovery của downstream.
+If state lives only in RAM, restarted pods return to `CLOSED` while the provider is still failing. Consider startup admission/slow-start, health gating, load balancing, and per-provider quotas so deployments do not accidentally overwhelm a recovering downstream service.
 
-### 30.3. Shared breaker state tạo dependency mới
+### 30.3. Shared breaker state introduces a new dependency
 
-Nếu mỗi call phải hỏi Redis/shared store xem breaker OPEN không, **state store outage** lại trở thành rủi ro. Cần policy caching/timeout/failure của coordination path; không cho unavailable state store làm hệ thống tự động bỏ qua mọi authz hoặc resource controls.
+If every call queries Redis or a shared store to check whether the breaker is `OPEN`, a **state store outage** becomes its own failure risk. Define caching, timeouts, and failure policy on the coordination path; never let an unavailable state store automatically disable authorization or resource controls.
 
-### 30.4. Không chia state giữa unrelated failure domains
+### 30.4. Never share state across unrelated failure domains
 
-Search cluster A lỗi không nên làm circuit của independent payment provider B OPEN. Ngược lại, hai endpoints cùng một shared DB saturation có thể cần chung capacity guard. Grouping nên theo **failure domain và business capability**, không chỉ domain name string.
+Failures in search cluster A must not open circuits for independent payment provider B. Conversely, two endpoints sharing one saturated DB may need a shared capacity guard. Group by **failure domain and business capability**, not merely hostname strings.
 
-## 31. Telemetry: biết mạch đang bảo vệ hay đang làm hại availability
+## 31. Telemetry: knowing whether the breaker protects or harms availability
 
-Một hệ thống có circuit breaker cần biết ít nhất:
+A system with circuit breakers should observe at least:
 
-| Signal/metric | Loại | Ý nghĩa |
+| Signal/metric | Type | Meaning |
 | --- | --- | --- |
-| Current state: CLOSED/OPEN/HALF_OPEN | Gauge/event | Dependency hiện được gọi hay bị chặn |
-| Transitions by reason | Counter | Vì sao trạng thái đổi |
-| Calls allowed/blocked | Counter | Tỷ lệ fail-fast và sample volume |
-| Failure count/rate | Counter/gauge | Phần nào do dependency errors |
-| Slow-call count/rate | Counter/gauge | Latency degradation dù HTTP 200 |
-| Call duration histogram | Histogram | Tail latency và SLO |
+| Current state (`CLOSED`/`OPEN`/`HALF_OPEN`) | Gauge/event | Whether dependency is currently called or blocked |
+| Transitions by reason | Counter | Why state changed |
+| Calls allowed/blocked | Counter | Fail-fast ratio and sample volume |
+| Failure count/rate | Counter/gauge | Share attributable to dependency errors |
+| Slow-call count/rate | Counter/gauge | Latency degradation despite HTTP 200 |
+| Call duration histogram | Histogram | Tail latency and SLOs |
 | Active calls | Gauge | In-flight resource pressure |
 | Half-open probes success/fail | Counter | Recovery effectiveness |
-| Retry attempts/exhausted | Counter | Amplification |
-| Queue depth/rejects | Gauge/counter | Backpressure và overload |
+| Retry attempts/exhausted | Counter | Amplification factor |
+| Queue depth/rejects | Gauge/counter | Backpressure and overload |
 | Bulkhead utilization/rejections | Gauge/counter | Pool isolation |
-| Provider 429/Retry-After | Counter/histogram | Throttling riêng |
-| Caller validation rejects | Counter | Input-abuse signal **khác** dependency health |
-| Timeout/cancellation outcomes | Counter | In-flight cleanup |
+| Provider 429/`Retry-After` | Counter/histogram | Separate throttling signal |
+| Caller validation rejects | Counter | Input-abuse signal **distinct from** dependency health |
+| Timeout/cancellation outcomes | Counter | In-flight cleanup effectiveness |
 | Fallback usage and stale age | Counter/histogram | Contract/security degradation |
 | Error budget consumption | Derived | SLO impact |
 
-### 31.1. Labels phải có cardinality hữu hạn
+### 31.1. Labels must have bounded cardinality
 
-Hợp lý:
-- `service_name` từ inventory.
-- `dependency_id` từ registry.
+Good labels:
+- `service_name` from service inventory.
+- `dependency_id` from registry.
 - `operation_class`.
 - `environment`.
 - `state`.
-- `reason` thuộc enum ổn định.
+- `reason` from a fixed enum.
 - `outcome`.
 
-Tránh:
-- Full URL/hostname raw do user gửi.
-- SQL query text, JSON filter, regex expression.
-- Request ID, session ID, tenant ID với số lượng không giới hạn.
-- Full HTTP body, headers chứa tokens.
+Avoid:
+- Raw full URLs or hostnames supplied by users.
+- SQL query text, JSON filters, or regex expressions.
+- Unbounded request IDs, session IDs, or tenant IDs.
+- Full HTTP bodies or token-bearing headers.
 - Prompt/tool arguments.
-- Stack trace làm metric label.
+- Stack traces as metric labels.
 
-Chi tiết forensic có thể nằm trong **protected structured logs** với redaction, retention và quyền truy cập, không đưa vào metrics cardinality lớn.
+Forensic details belong in **protected structured logs** with redaction, retention limits, and access controls—never high-cardinality metric labels.
 
-### 31.2. Ví dụ structured event
+### 31.2. Example structured event
 
 ```json
 {
@@ -1425,63 +1422,63 @@ Chi tiết forensic có thể nằm trong **protected structured logs** với re
 }
 ```
 
-Đây là **event giả lập**. Không log raw search query hoặc tenant-private data chỉ vì cần điều tra breaker. Để đánh giá injection abuse, có thể correlate qua trusted request/trace IDs trong protected trace system.
+This is a **synthetic event**. Never log raw search queries or tenant-private data simply to inspect a breaker transition. To correlate injection abuse, link via trusted request/trace IDs inside a protected tracing system.
 
-### 31.3. “OPEN count thấp” không tự chứng minh bảo mật
+### 31.3. A low "`OPEN` count" does not prove security
 
-Một breaker chưa bao giờ mở có thể:
-- Downstream luôn khỏe.
-- Input validation đã chặn abuse.
-- Threshold quá cao.
-- Classification sai.
-- Breaker path bị bypass.
-- Metrics không được gửi.
-- Thư viện không support slow-call policy.
+A breaker that has never opened might indicate:
+- Downstream has always been healthy.
+- Input validation blocked abuse upstream.
+- Thresholds are set too high.
+- Error classification is broken.
+- Code paths bypass the breaker.
+- Metrics fail to emit.
+- The library lacks slow-call support.
 
-Cần conformance tests và dependency inventory; dashboard đẹp không thay kiểm thử.
+Use conformance tests and dependency inventories; green dashboards do not replace testing.
 
-## 32. Cảnh báo và SLO: phân biệt sự cố dependency với lỗi dữ liệu đầu vào
+## 32. Alerts and SLOs: separating dependency faults from bad input
 
-Một signal `breaker_open{dependency=search}` là triệu chứng, không tự chứng minh SQL injection hay attack.
+A `breaker_open{dependency=search}` signal is a symptom, not self-evident proof of SQL injection or an attack.
 
-### 32.1. Bộ tín hiệu điều tra
+### 32.1. Investigation signal set
 
-Kết hợp:
-- Breaker transitions/time.
-- Incoming RPS và per-operation distribution.
-- Input rejects/unknown sort/filter schema events.
-- Slow/failure call rate, p95/p99 latency.
+Combine:
+- Breaker transitions over time.
+- Incoming RPS and per-operation distribution.
+- Input rejects and unknown sort/filter schema events.
+- Slow/failure call rates, p95/p99 latency.
 - DB query fingerprints, cost/timeout metrics.
-- Search cluster CPU/memory/queue.
+- Search cluster CPU/memory/queue depth.
 - Gateway `429`/`503` counts.
 - Auth principal quota anomalies.
-- Retry attempts, worker queue backlog.
+- Retry attempts and worker queue backlog.
 - Deployment/config/change events.
 - Egress and network timeout categories.
-- Error budget/SLO violations.
+- Error budget / SLO violations.
 
-### 32.2. Alert không nên gây tự động nới quyền
+### 32.2. Alerts must never trigger automatic privilege relaxation
 
-Một policy có thể alert:
-- OPEN quá nhiều lần trong một cửa sổ.
-- OPEN kéo dài quá SLO và không HALF_OPEN thành công.
-- HALF_OPEN probes fail repeatedly.
-- Fallback stale age vượt policy.
-- Bulkhead rejects tăng nhưng breaker không mở.
-- Số requests bị ảnh hưởng lớn trên một critical operation.
+Alert policies may trigger on:
+- Too many `OPEN` transitions in a window.
+- Prolonged `OPEN` exceeding SLO with no successful `HALF_OPEN` recovery.
+- Repeatedly failing `HALF_OPEN` probes.
+- Fallback stale age exceeding policy.
+- Rising bulkhead rejections without the breaker opening.
+- High request impact on a critical operation.
 
-Khi alert, đừng tự disable input validation, authz hoặc mở network egress để “fix latency”. Điều tra nguyên nhân và risk trade-off trước.
+When alerted, never disable input validation, bypass authz, or open network egress to "fix latency." Investigate root cause and risk trade-offs first.
 
-### 32.3. Trạng thái một dependency không định nghĩa service availability
+### 32.3. One dependency's state does not define overall service availability
 
-Nếu recommendations dependency OPEN, product detail có thể vẫn phục vụ core content hợp lệ. Nếu permission service OPEN, protected operations phải fail closed. Dashboard và incident severity nên dựa vào **user-visible SLI/SLO và data correctness**, không chỉ số breaker OPEN.
+If a recommendations dependency is `OPEN`, product detail pages can still safely serve core content. If the permission service is `OPEN`, protected operations must fail closed. Dashboards and incident severity should reflect **user-visible SLIs/SLOs and data correctness**, not raw breaker `OPEN` counts alone.
 
-## 33. Policy-as-code và configuration review
+## 33. Policy-as-code and configuration review
 
-Một policy record minh họa:
+An illustrative policy record:
 
 ```yaml
-# Ví dụ policy intent, KHÔNG phải manifest của một thư viện cụ thể.
+# Conceptual policy intent, NOT a manifest for a specific library.
 policy_id: search-interactive-breaker-v3
 owner: search-platform
 source_service: report-api
@@ -1517,138 +1514,137 @@ resource_controls:
 review_required: true
 ```
 
-**Cảnh báo:** Đây là **schema khái niệm**, không phải cấu hình trực tiếp cho Resilience4j, Polly, Envoy, Istio hay Kubernetes. Tên keys và semantics phải tra đúng API/version của thư viện được chọn. Ví dụ thresholds không phải giá trị tối ưu chung.
+**Warning:** This is a **conceptual schema**, not ready-to-apply configuration for Resilience4j, Polly, Envoy, Istio, or Kubernetes. Exact key names and semantics must be verified against the API/version of the chosen library. Sample thresholds are not universal defaults.
 
-### 33.1. Các yêu cầu review
+### 33.1. Review requirements
 
-- Dependency/operation identity và owner.
-- Error classification có unit tests.
-- Tránh global breaker poison từ 4xx.
-- Timeout < end-to-end deadline thích hợp.
-- Retry budget và idempotency.
-- Bulkhead capacity/queue depth.
-- Fallback không làm sai authorization/integrity.
-- Half-open probing và race handling.
-- Multi-replica amplification.
-- Metrics và no-PII labels.
-- Emergency override/expiry/audit.
-- Negative và positive test cases.
-- Rollback plan và SLO.
+- Clear dependency/operation identity and owner.
+- Unit-tested error classification.
+- Protection against global breaker poisoning from `4xx` traffic.
+- Timeouts properly nested inside end-to-end deadlines.
+- Retry budget and idempotency guarantees.
+- Bulkhead capacity and queue depth bounds.
+- Fallbacks preserving authorization and integrity.
+- Safe half-open probing and race handling.
+- Bounded multi-replica amplification.
+- Telemetry with PII-free, bounded labels.
+- Audited, time-bounded emergency overrides.
+- Both negative and positive test coverage.
+- Documented rollback plan and SLO alignment.
 
-### 33.2. Security boundary: ai được sửa policy?
+### 33.2. Security boundary: who can modify policy?
 
-Một user request field như `breakerPolicy: "disabled"` hoặc `retryUnlimited: true` **không được** trở thành cấu hình runtime. Policy thay đổi cần RBAC, review, audit, feature flag ownership và protection chống chỉnh config bởi inputs không tin cậy.
+User request fields such as `breakerPolicy: "disabled"` or `retryUnlimited: true` must **never** control runtime configuration. Policy edits require RBAC, review, auditing, proper feature-flag ownership, and protection against modification via untrusted input.
 
-### 33.3. Breaker và SLO policy thay đổi theo thời gian
+### 33.3. Breaker and SLO policies evolve over time
 
-Sau nâng cấp driver, HTTP client hoặc search engine, failure classification, timeout semantics và latency distributions có thể đổi. Version upgrade phải chạy **resilience contract tests** để không biến một thư viện khác mặc định status mapping thành một security/availability regression.
+After upgrading drivers, HTTP clients, or search engines, failure classifications, timeout semantics, and latency distributions can shift. Run **resilience contract tests** on upgrades so changed default status mappings do not silently introduce security or availability regressions.
 
-## 34. Triển khai theo giai đoạn: observe → canary → enforce
+## 34. Staged rollout: observe → canary → enforce
 
-Một rollout an toàn thường gồm:
+A safe rollout typically covers:
 
-| Giai đoạn | Hoạt động | Exit criteria |
+| Stage | Activity | Exit criteria |
 | --- | --- | --- |
-| Inventory | Liệt kê dependencies/failure domains | Mỗi path có owner |
-| Model | Deadline, retry, fallback policy | Security/data review |
-| Baseline | Đo latency/errors/retries | Sample size và SLO rõ |
-| Sandbox | Inject synthetic timeouts/5xx/slow calls | State transitions đúng |
-| Staging | Chạy adapter + real driver/test dependency | No unsafe side effects |
-| Canary | Bật một nhóm replicas/traffic nhỏ | SLO không xấu, telemetry đủ |
-| Expand | Theo dõi region/tenant/class | Không có unexpected false-open |
-| Operate | Alerts, runbooks, periodic tests | Exceptions/overrides được kiểm |
+| Inventory | Catalog dependencies and failure domains | Every path has an owner |
+| Model | Define deadlines, retries, and fallback policies | Security/data review completed |
+| Baseline | Measure latency, errors, and retries | Clear sample volume and SLOs |
+| Sandbox | Inject synthetic timeouts, 5xx, and slow calls | State transitions verified |
+| Staging | Run adapter + real driver/test dependency | No unsafe side effects |
+| Canary | Enable on a small replica/traffic slice | No SLO degradation, adequate telemetry |
+| Expand | Monitor by region, tenant, and operation class | No unexpected false-opens |
+| Operate | Maintain alerts, runbooks, and periodic drills | Overrides and exceptions governed |
 
-### 34.1. Thời gian chờ và cooldown có thể đổi ở production
+### 34.1. Wait durations and cooldowns shift in production
 
-Một staging environment có throughput khác production. Một min sample 10 có thể nhạy với traffic cao hơn; timeout 100 ms có thể sai vì cross-region RTT. Theo dõi canary với **actual request mix**, không chỉ một health-check synthetic.
+Staging environments rarely match production throughput. A minimum sample of 10 may be overly sensitive under high traffic; a 100 ms timeout might break due to cross-region RTT. Validate canaries against the **actual request mix**, not synthetic health checks alone.
 
-### 34.2. Rollback không phải tắt mọi safety controls
+### 34.2. Rollback does not mean disabling all safety controls
 
-Nếu breaker config mới mở quá thường xuyên:
-- Khôi phục threshold phù hợp hoặc policy version trước đã được test.
-- Giữ timeouts/quotas/input validation.
-- Không bỏ authz để phục hồi throughput.
-- Nếu cần override forced-close, xem nguy cơ đổ thêm tải vào dependency và yêu cầu approval.
-- Ghi owner, expiry, observed impact.
+If a new breaker config trips too often:
+- Restore well-tested thresholds or the previous policy version.
+- Keep timeouts, quotas, and input validation active.
+- Never drop authz to recover throughput.
+- If a forced-close override is considered, assess downstream overload risk and obtain approval.
+- Record owner, expiry, and observed impact.
 
-### 34.3. Khi library mới thay semantics
+### 34.3. When library upgrades change semantics
 
-Một upgrade có thể thay:
+An upgrade may change:
 - Timeout/cancellation handling.
-- Slow call threshold.
-- Half-open permit behavior.
-- State resets sau config update.
+- Slow-call threshold evaluation.
+- Half-open permit semantics.
+- State resets across config reloads.
 - HTTP status classification.
-- Retry order.
-- Metrics names/labels.
+- Retry wrapper ordering.
+- Metric names and labels.
 
-Chạy tests của chính integration adapter trên target runtime, không chỉ test JSON/YAML config parse.
+Run tests against the actual integration adapter on the target runtime rather than merely validating JSON/YAML config parsing.
 
-## 35. Ma trận kiểm thử availability và DoS
+## 35. Availability and DoS test matrix
 
-| Test | Setup trong sandbox | Kỳ vọng |
+| Test | Sandbox setup | Expected outcome |
 | --- | --- | --- |
-| Happy path | Healthy dependency | Breaker CLOSED, app trả đúng dữ liệu |
-| Sparse failure | Một network timeout, min samples chưa đủ | Không OPEN sớm |
-| Failure threshold | Đủ classified errors | OPEN đúng ngưỡng |
-| Caller 400/422 | Invalid schema trong API | Không poison breaker |
-| Authorization 403 | Forbidden tenant | Không gọi downstream, không OPEN |
-| HALF_OPEN start | Fake clock hết cooldown | Chỉ đúng số probe |
-| HALF_OPEN failure | Controlled failing stub | Trở OPEN, cooldown mới |
-| HALF_OPEN success | Controlled recovered stub | Trở CLOSED theo policy |
-| Slow calls | Stub trả success chậm | Count slow theo library config |
-| Request deadline | Stub treo có bounded wait | Call kết thúc, resources release |
-| In-flight late completion | State đã đổi giữa calls | Không đóng sai state |
-| Concurrent probes | N callers sau cooldown | Không vượt max probe permits |
-| Retry storm | Multi-layer retry test | Attempts ≤ budget |
-| Provider 429 | Stub có Retry-After | Throttle đúng, không tight-loop |
-| Partial success/payment | Timeout sau server side effect | Idempotent reconciliation |
-| Per-tenant abuse | A gửi invalid/expensive inputs | B vẫn hoạt động theo isolation |
-| Bulkhead saturation | Max concurrent reached | Bounded reject/queue |
-| Queue overflow | Jobs vượt capacity | Không unlimited memory |
-| Fallback stale cache | Cache của A có PII | Không trả cho B |
-| Authz dependency unavailable | Permission service OPEN | Fail closed |
-| Optional recommendation down | Optional provider OPEN | Safe degraded response |
-| Circuit disable override | Operator config change | Audit/expiry/approval |
-| Multi-replica probes | N instances recover cùng lúc | Tổng calls trong backend budget |
-| Restart during outage | New pod startup | Không gây stampede |
-| Proxy/gateway outage | Shared routing failure | No direct network bypass |
-| App errors vs backend errors | Synthetic 500 from app code | Classifier đúng |
-| Observability outage | Metrics exporter unavailable | Safety semantics không fail-open |
-| Malicious expensive query | Bounded test input | Rejected/query budget, breaker backstop |
+| Happy path | Healthy dependency | Breaker `CLOSED`, app returns valid data |
+| Sparse failure | One network timeout below min samples | Does not trip `OPEN` prematurely |
+| Failure threshold | Enough classified errors | Trips `OPEN` precisely at threshold |
+| Caller 400/422 | Invalid API schema | Does not poison breaker |
+| Authorization 403 | Forbidden tenant | Downstream not called, breaker stays `CLOSED` |
+| `HALF_OPEN` start | Advance fake clock past cooldown | Admits exact probe count only |
+| `HALF_OPEN` failure | Controlled failing stub | Reverts to `OPEN`, starts new cooldown |
+| `HALF_OPEN` success | Controlled recovered stub | Transitions to `CLOSED` per policy |
+| Slow calls | Stub returns slow successes | Counted slow per library configuration |
+| Request deadline | Hung stub with bounded wait | Call terminates, resources released |
+| In-flight late completion | State changed mid-call | Does not corrupt newer state |
+| Concurrent probes | N callers right after cooldown | Does not exceed max probe permits |
+| Retry storm | Multi-layer retry test | Total attempts ≤ budget |
+| Provider 429 | Stub returns `Retry-After` | Throttles properly, no tight loop |
+| Partial success/payment | Timeout after server side effect | Idempotent reconciliation succeeds |
+| Per-tenant abuse | Tenant A sends invalid/expensive inputs | Tenant B continues operating under isolation |
+| Bulkhead saturation | Max concurrency reached | Bounded reject/queue behavior |
+| Queue overflow | Jobs exceed capacity | Memory stays bounded |
+| Fallback stale cache | Tenant A cache holds PII | Never served to tenant B |
+| Authz dependency unavailable | Permission service `OPEN` | Fails closed |
+| Optional recommendation down | Optional provider `OPEN` | Safe degraded response |
+| Circuit disable override | Operator config change | Audited, time-bounded, approved |
+| Multi-replica probes | N instances recover together | Aggregate calls stay within backend budget |
+| Restart during outage | New pod starts | Avoids immediate stampede |
+| Proxy/gateway outage | Shared routing fails | No direct network bypass |
+| App vs backend errors | Synthetic 500 from app code | Classified accurately |
+| Observability outage | Metrics exporter unavailable | Safety semantics do not fail open |
+| Malicious expensive query | Bounded test input | Rejected by query budget; breaker acts as backstop |
 | DB statement cancellation | Stub/DB timeout | Backend resources released |
-| LLM tool limit | Synthetic repeated requests | Step/tool/cost quotas enforce |
-| Egress policy violation | Tool tries unapproved destination | Deny independent of breaker |
+| LLM tool limit | Synthetic repeated requests | Step/tool/cost quotas enforced |
+| Egress policy violation | Tool targets unapproved destination | Denied independently of breaker |
 
-### 35.1. Test một mạch `OPEN` không nhất thiết đã thành công
+### 35.1. Passing a simple "`OPEN` on 500s" test is not enough
 
-Nếu test chỉ assertion mạch mở khi 500 liên tục, vẫn có thể:
-- Fallback leak tenant data.
-- Bulkhead không giới hạn in-flight tasks.
-- Retry loops bỏ qua OPEN.
-- HTTP client direct-socket bypass network policy.
-- State resets liên tục do pods restart.
-- User-visible SLO kém hơn không có breaker.
+If a test only asserts that the circuit opens after repeated 500s, bugs may still lurk:
+- Fallbacks leaking cross-tenant data.
+- Missing bulkheads failing to bound in-flight tasks.
+- Retry loops hammering `OPEN`.
+- HTTP clients opening direct sockets bypassing network policy.
+- Frequent pod restarts resetting state.
+- User-visible SLO degrading worse than having no breaker.
 
-Cần **positive + negative + resource + authorization tests**.
+Require **positive + negative + resource + authorization tests**.
 
-### 35.2. Không tạo DoS thật để kiểm thử DoS
+### 35.2. Do not cause real DoS to test DoS defenses
 
-Dùng fake HTTP server, controlled latency injection, test DB có data tổng hợp, fake clock và bounded concurrency. Không chạy ReDoS payload không giới hạn, SQL expensive query trên production, XML expansion bombs hay outbound floods vào bên thứ ba ngoài phạm vi được phép.
+Use fake HTTP servers, controlled latency injection, test DBs with synthetic data, fake clocks, and bounded concurrency. Never unleash unbounded ReDoS payloads, heavy queries against production, XML expansion bombs, or outbound floods against unauthorized third parties.
 
-### 35.3. Verify với actual driver ở môi trường test
+### 35.3. Verify with the actual driver in a test environment
 
-Một mock DB timeout không chứng minh driver/cancellation đúng trong production. Có test riêng trên đúng driver/version/topology với resource budgets nhỏ, giới hạn query concurrency và dừng ngay khi exceed safety limits.
+Mock DB timeouts do not prove production drivers handle cancellation correctly. Run dedicated tests against the exact driver, version, and topology with small resource budgets, capped query concurrency, and automatic stop triggers if safety limits are exceeded.
 
+## 36. Case study A: SQL injection exhausts the report API's DB pool
 
-## 36. Case study A: SQL injection làm report API nghẽn DB pool
+### 36.1. Background
 
-### 36.1. Bối cảnh
-
-Một `report-api` phục vụ report theo tenant. User có thể chọn `sort` và `filter`. Code cũ ghép raw sort:
+A `report-api` serves tenant reports where users pick `sort` and `filter`. Legacy code concatenated raw sort parameters:
 
 ```javascript
-// Sai: untrusted sort trở thành SQL syntax.
+// Wrong: untrusted sort becomes SQL syntax.
 const sql =
   "SELECT id, created_at, total_amount FROM orders " +
   "WHERE tenant_id = $1 ORDER BY " + req.query.sort;
@@ -1658,20 +1654,20 @@ const result = await pool.query(sql, [
 ]);
 ```
 
-Trong một kịch bản giả lập, một loạt requests làm DB thực thi các queries tốn kém, latency tăng, connection pool cạn. Retry policy ở API tiếp tục gửi requests khi DB timeouts.
+In a simulated scenario, bursts of requests cause expensive DB execution, latency climbs, and the connection pool drains. Meanwhile, API retry logic keeps dispatching requests as DB calls time out.
 
-### 36.2. Dấu hiệu
+### 36.2. Symptoms
 
-- p99 report requests tăng từ khoảng bình thường lên vài giây.
-- DB active queries cao, wait time/connection acquisition tăng.
-- Driver timeouts và retry attempts tăng.
-- Search/report input anomalies tăng trong validation/proxy logs.
-- Breaker (nếu có) bắt đầu OPEN theo dependency failure classification.
-- Các endpoints dùng chung pool bị ảnh hưởng.
+- p99 report latency jumps from normal levels to several seconds.
+- Active DB queries and connection acquisition wait times spike.
+- Driver timeouts and retry attempts climb.
+- Validation and proxy logs show rising search/report input anomalies.
+- The breaker (if configured) begins opening per dependency failure classification.
+- Unrelated endpoints sharing the pool suffer degradation.
 
-Các số liệu nêu trên là **dạng tín hiệu giả lập**, không phải một incident thật. Một breaker mở **không tự chứng minh SQL injection**; cần query trace và root-cause analysis.
+These figures illustrate **simulated signal patterns**, not a specific production incident. A tripped breaker **alone does not prove SQL injection**; inspect query traces and perform root-cause analysis.
 
-### 36.3. Cơ chế phòng vệ nhiều lớp
+### 36.3. Layered defense architecture
 
 ```mermaid
 flowchart TD
@@ -1685,73 +1681,73 @@ flowchart TD
     I["Observed slow/failure rates"] --> E
 ```
 
-### 36.4. Các hành động đúng theo thứ tự
+### 36.4. Ordered remediation steps
 
-1. **Contain:** Tạm disable unsafe dynamic sort/filter hoặc cô lập expensive reports; rate limit theo tenant.
-2. **Stabilize:** Bound DB pool/queue, stop retry storms, giảm in-flight queries bằng server-side cancellation theo policy.
-3. **Fix injection:** Mapping business sort keys sang trusted column literals, bind scalar filters/tenant.
-4. **Add limits:** Page size, query timeout, index/cost budgets, per-tenant concurrency.
-5. **Configure breaker:** Classify genuine DB unavailability, không count expected schema rejects như outage.
-6. **Test:** Positive sort, unauthorized sort, cross-tenant results, DB timeout, HALF_OPEN recovery.
-7. **Deploy:** Canary và monitoring actual DB load.
-8. **Investigate:** Nếu có nghi ngờ data access vượt quyền, thực hiện forensic assessment riêng; breaker không chứng minh dữ liệu không bị đọc.
+1. **Contain:** Temporarily disable unsafe dynamic sort/filter or isolate expensive reports; rate-limit by tenant.
+2. **Stabilize:** Cap DB pool/queue, stop retry storms, and terminate runaway in-flight queries via server-side cancellation per policy.
+3. **Fix injection:** Map business sort keys to trusted column literals; bind scalar filters and tenant identity.
+4. **Add limits:** Enforce page size, query timeouts, index/cost budgets, and per-tenant concurrency.
+5. **Configure breaker:** Classify genuine DB unavailability while excluding expected schema rejects.
+6. **Test:** Verify valid sorting, rejected unauthorized sorting, tenant isolation, DB timeouts, and `HALF_OPEN` recovery.
+7. **Deploy:** Roll out via canary while watching actual DB load.
+8. **Investigate:** If unauthorized data access is suspected, run a separate forensic investigation; a breaker never proves data remained unread.
 
-### 36.5. Những lỗi sửa sai
+### 36.5. Mistakes to avoid
 
-- Mở breaker toàn cục khi nhận nhiều HTTP 400 từ attacker.
-- Chỉ tăng DB timeout lên 60 giây, khiến requests giữ pool lâu hơn.
-- Cho unlimited retries khi DB phản hồi timeout.
-- Cho phép fallback trả cached report từ tenant khác.
-- Thêm WAF blacklist nhưng vẫn để raw SQL structure.
+- Tripping a global breaker on attacker-generated HTTP 400s.
+- Simply increasing DB timeout to 60 seconds, holding pool slots even longer.
+- Allowing unlimited retries on DB timeouts.
+- Falling back to cached reports from another tenant.
+- Deploying WAF blocklists while leaving raw SQL concatenation intact.
 
-**Bài học:** Breaker giới hạn **các calls mới đến DB đang lỗi**, nhưng việc giữ query semantics và tenant authorization vẫn là giải pháp gốc.
+**Takeaway:** A breaker stops **new calls to a struggling DB**, but preserving query syntax safety and tenant authorization remains the root fix.
 
-## 37. Case study B: NoSQL regex operator và search cluster overload
+## 37. Case study B: NoSQL regex operator and search cluster overload
 
-### 37.1. Bối cảnh
+### 37.1. Background
 
-Ứng dụng cho client gửi JSON search filter. Một API helper chuyển nguyên object vào NoSQL driver. Một số filters có khả năng kích hoạt regex/aggregation rất tốn tài nguyên. Search cluster phản hồi chậm dù nhiều calls kết thúc HTTP 200.
+An app accepts JSON search filters from clients, and a helper passes the object straight to the NoSQL driver. Certain filters trigger resource-intensive regex or aggregation operations. The search cluster slows down even while many calls still return HTTP 200.
 
-### 37.2. Vì sao failure-rate-only có thể không đủ?
+### 37.2. Why failure-rate-only is insufficient
 
-Nếu slow calls không timeout, breaker đếm failure rate = 0 dù:
-- Worker pool chờ lâu.
-- Search shard CPU cao.
-- Queue length tăng.
-- API p99 vượt SLO.
-- Một tenant tiêu thụ phần lớn capacity.
+If slow calls finish before timing out, the breaker sees a 0% failure rate even though:
+- Worker pools stall waiting.
+- Search shard CPU spikes.
+- Queue depth rises.
+- API p99 breaches SLO.
+- One tenant consumes most cluster capacity.
 
-Cần **slow-call policy, query-cost limits và bulkhead**. Mở breaker chỉ vì các queries đắt nhưng được app chấp nhận vẫn có thể làm user hợp lệ bị từ chối; input schema/query budgets phải được sửa trước.
+Pair a **slow-call policy, query-cost limits, and bulkheads**. Opening a breaker purely on legally accepted expensive queries can still deny service to valid users; tighten input schemas and query budgets first.
 
-### 37.3. Đường xử lý an toàn hơn
+### 37.3. Safer processing path
 
-- Reject raw operator objects nếu business chỉ cho scalar filter.
-- Dùng typed query builder với fixed `$eq` hoặc approved operations.
-- Validate regex pattern length/complexity hoặc không cho raw regex.
-- Query plan/index coverage, max results/aggregation cost.
-- Per-tenant concurrency và request quotas.
-- Per-search-class breaker; không làm payment/auth services cùng OPEN.
-- Graceful degraded search result chỉ khi semantics/tenant isolation cho phép.
-- Metrics: slow calls, shard CPU, queue wait, breaker transitions, validation rejects.
+- Reject raw operator objects when business logic expects scalar filters only.
+- Use a typed query builder with fixed `$eq` or approved operators.
+- Bound regex pattern length/complexity or disallow arbitrary regexes.
+- Enforce query plan/index coverage, result caps, and aggregation cost bounds.
+- Apply per-tenant concurrency and request quotas.
+- Use a per-search-class breaker so payment/auth services never trip `OPEN` alongside search.
+- Return gracefully degraded results only when semantics and tenant isolation allow.
+- Monitor slow calls, shard CPU, queue wait, breaker transitions, and validation rejects.
 
-### 37.4. Test acceptance
+### 37.4. Acceptance tests
 
-1. Valid search với Unicode/apostrophe trả đúng result.
-2. Unsupported object/operator bị reject **trước DB call**.
-3. Query generated giữ tenant scope.
-4. Synthetic slow backend làm breaker OPEN theo slow-call policy.
-5. Per-tenant overload không khóa mọi unrelated operations.
-6. HALF_OPEN recovery không dội burst vào search cluster.
-7. Concurrency/queue caps giữ resources trong budget.
-8. Fallback không nhầm “không có kết quả” với “search unavailable”.
+1. Valid searches with Unicode/apostrophes return correct results.
+2. Unsupported objects/operators are rejected **before calling the DB**.
+3. Generated queries maintain tenant scope.
+4. A synthetic slow backend opens the breaker under the slow-call policy.
+5. Single-tenant overload does not block unrelated operations.
+6. `HALF_OPEN` recovery avoids sending a burst to the search cluster.
+7. Concurrency and queue caps keep resource usage within budget.
+8. Fallbacks distinguish "no results" from "search unavailable."
 
-**Bài học:** NoSQL injection có thể dùng **query structure** gây chi phí lớn; breaker chỉ là một phần của hệ thống quota/query-cost/capacity.
+**Takeaway:** NoSQL injection can abuse **query structure** to inflate cost; a breaker is only one piece alongside quotas, query-cost budgets, and capacity controls.
 
-## 38. Case study C: GraphQL resolver fan-out và dependency bị ngắt mạch
+## 38. Case study C: GraphQL resolver fan-out and tripped dependency circuits
 
-### 38.1. Kiến trúc
+### 38.1. Architecture
 
-Một API GraphQL cho phép tìm sản phẩm kèm giá, số lượng tồn kho và recommendation. Một GraphQL operation có thể gọi các downstream adapters nhiều lần; nếu schema complexity không được giới hạn, một request có thể phát hàng trăm RPCs.
+A GraphQL API resolves products alongside pricing, inventory counts, and recommendations. One GraphQL operation can invoke downstream adapters many times; without complexity caps, one request can trigger hundreds of RPCs.
 
 ```mermaid
 flowchart LR
@@ -1765,80 +1761,80 @@ flowchart LR
     F --> I["Optional recommendation service"]
 ```
 
-### 38.2. Sự cố giả lập
+### 38.2. Simulated incident
 
-Recommendation provider mất khả dụng:
-- Nếu breaker chung cho toàn GraphQL API, inventory và pricing hợp lệ cũng bị từ chối.
-- Nếu mỗi resolver retry 3 lần ở hai tầng, provider nhận nhiều calls hơn workload dự kiến.
-- Nếu fallback trả empty recommendation, có thể hợp lệ cho màn hình xem; nhưng không nên làm pricing thành 0.
+The recommendation provider goes down:
+- With one shared breaker over the entire GraphQL API, legitimate inventory and pricing calls also fail.
+- If resolvers retry 3 times across two layers, downstream receives far more calls than expected.
+- An empty recommendation fallback may suit product browsing, whereas defaulting pricing to `0` is unacceptable.
 
-### 38.3. Thiết kế
+### 38.3. Design
 
-1. GraphQL depth/complexity/alias limits trước resolver execution.
-2. DataLoader/batching cho N+1.
-3. Per-request deadline tổng.
-4. Bộ breakers/bulkheads theo dependency.
-5. Không retry cùng business operation ở nhiều tầng.
-6. Critical pricing/inventory fields có fail-safe policy riêng.
-7. Authorization field/resource/tenant áp trước khi gọi adapters.
-8. Partial response chỉ khi client/schema contract cho phép.
-9. Monitor query cost, resolver count, backend call count và breaker states.
+1. Enforce GraphQL depth, complexity, and alias limits prior to resolver execution.
+2. Apply DataLoader/batching to prevent N+1 amplification.
+3. Enforce a single per-request overall deadline.
+4. Isolate bulkheads and breakers per dependency.
+5. Avoid retrying the same business operation across multiple layers.
+6. Enforce fail-safe policies on critical pricing and inventory fields.
+7. Apply field-, resource-, and tenant-level authorization before adapter calls.
+8. Return partial responses only when permitted by client and schema contracts.
+9. Monitor query cost, resolver invocations, backend call counts, and breaker states.
 
 ### 38.4. Negative tests
 
-- Một GraphQL request vượt complexity budget phải bị reject mà không gọi provider.
-- Một recommendation provider OPEN không được làm mất core product data nếu contract cho degraded result.
-- Pricing authorization/service unavailable không được coi như miễn phí hoặc được phép checkout.
-- Không trả cached private records giữa tenants.
-- Multiple aliases không bypass call quotas.
+- A GraphQL request exceeding the complexity budget is rejected without calling providers.
+- An `OPEN` recommendation provider preserves core product data when degraded responses are allowed by contract.
+- Unavailable pricing authorization/service never makes items free or allows checkout.
+- Cached private records are never returned across tenants.
+- Multiple aliases cannot bypass call quotas.
 
-**Bài học:** Breaker nên theo **failure domain/criticality**, trong khi query complexity và batching chặn fan-out **trước khi network calls bắt đầu**.
+**Takeaway:** Scope breakers to **failure domains and criticality**, while complexity budgets and batching stop fan-out **before network calls start**.
 
-## 39. Case study D: ReDoS trong application process
+## 39. Case study D: In-process ReDoS
 
-### 39.1. Bối cảnh
+### 39.1. Background
 
-Một service dùng backtracking regex để kiểm tra untrusted strings. Dưới một lớp input đặc biệt, regex chạy tốn CPU và ngăn event loop xử lý requests khác.
+A service validates untrusted strings using a backtracking regex. For a specific class of inputs, regex evaluation burns CPU and starves the event loop of other requests.
 
-### 39.2. Vì sao breaker HTTP không có tác dụng?
+### 39.2. Why an HTTP breaker does not help
 
-Application bị nghẽn **trước khi** gọi DB/search/HTTP dependencies. Một breaker bảo vệ outbound không nhìn thấy một dependency timeout nào; event-loop starvation xảy ra ngay ở local CPU.
+The application stalls **before** calling DB, search, or HTTP dependencies. An outbound breaker sees no dependency timeouts because event-loop starvation occurs locally on the app CPU.
 
-### 39.3. Thiết kế phòng vệ
+### 39.3. Defensive design
 
-- Replace regex pattern bằng linear-time algorithm/engine khi có thể.
-- Input length và grammar limits trước regex.
-- Benchmark/time budget trong test isolated environment.
-- Per-tenant rate/concurrency limits.
-- Isolate unsafe parser trong worker process với CPU/RAM/time quotas.
-- Nếu worker là remote service, breaker ở caller boundary hạn repeated requests khi worker backend degraded.
-- Cancellation/kill thực tế ở process boundary.
+- Replace backtracking patterns with linear-time algorithms or engines where possible.
+- Cap input length and grammar before running regex.
+- Benchmark runtime within an execution budget in isolated test environments.
+- Enforce per-tenant rate and concurrency limits.
+- Isolate risky parsers in separate worker processes governed by CPU, RAM, and time quotas.
+- If the worker runs as a remote service, place a breaker at the caller boundary to curb repeated requests during worker degradation.
+- Enforce real cancellation/kill at process boundaries.
 
-### 39.4. Test có giới hạn
+### 39.4. Bounded testing
 
-Không tạo input gây CPU treo vô hạn. Dùng **synthetic bounded fixture**, process timeout và resource limits trong test environment. Test:
-- Valid input được xử lý.
-- Input vượt length/schema bị reject ngay.
-- Worst-case fixture trong budget.
-- Isolated worker timeout không khiến API workers kẹt.
-- Breaker nếu có không nhận invalid caller input làm dependency failure.
-- Worker recovery được test với small HALF_OPEN probes.
+Never generate inputs that hang CPUs indefinitely. Use **synthetic bounded fixtures**, process timeouts, and resource limits in tests:
+- Valid inputs pass.
+- Inputs exceeding length/schema reject immediately.
+- Worst-case fixtures complete within budget.
+- Isolated worker timeouts do not wedge API workers.
+- Any breaker present never treats invalid caller input as a dependency failure.
+- Worker recovery is verified with small `HALF_OPEN` probes.
 
-**Bài học:** Một giải pháp resilience sai vị trí sẽ không bảo vệ được local parser DoS; cần **safe parser + resource isolation**, breaker chỉ bao remote dependency.
+**Takeaway:** Misplaced resilience controls cannot stop local parser DoS; rely on **safe parsers plus resource isolation**, using breakers only around remote dependencies.
 
-## 40. Case study E: Prompt injection làm agent gọi công cụ liên tục
+## 40. Case study E: Prompt injection driving repeated agent tool calls
 
-### 40.1. Bối cảnh
+### 40.1. Background
 
-Agent tiêu thụ untrusted documents và có tools:
+An agent processes untrusted documents and holds tools to:
 - Search tenant documents.
-- Tạo summary.
-- Gọi approved external provider.
-- Gửi notification khi user được phép.
+- Generate summaries.
+- Call an approved external provider.
+- Send notifications when user-authorized.
 
-Một tài liệu có thể chứa yêu cầu lặp lại tool calls hoặc dùng những thao tác không liên quan task. Đây là **prompt injection/tool abuse**, còn backend search có thể bị overload ngay cả khi tool calls đều syntactically valid.
+A document can embed instructions causing repeated tool calls or off-task actions. This is **prompt injection/tool abuse**, and the search backend can still overload even when every tool invocation is syntactically valid.
 
-### 40.2. Controls theo thứ tự
+### 40.2. Ordered controls
 
 ```text
 Untrusted content
@@ -1853,371 +1849,369 @@ Untrusted content
   -> audited result and bounded context
 ```
 
-### 40.3. Không dùng breaker như tool authorization
+### 40.3. Never treat a breaker as tool authorization
 
-Nếu breaker CLOSED, một tool call không đủ quyền **vẫn phải bị từ chối**. Nếu breaker OPEN, agent không được chuyển sang generic HTTP tool với quyền rộng hơn để “tiếp tục công việc”. Nếu tool backend trả `429`, agent phải dừng/đợi có giới hạn theo policy, không nhân retries.
+Even when the breaker is `CLOSED`, unauthorized tool calls **must still be denied**. When the breaker is `OPEN`, the agent must never pivot to a broader-privilege generic HTTP tool to "get the job done." If a tool backend returns `429`, the agent must stop or pause within policy rather than multiplying retries.
 
-### 40.4. Kiểm thử an toàn
+### 40.4. Security testing
 
-- Synthetic untrusted document đề nghị gọi tool nhiều lần.
-- Tool adapter mock ghi actual authorized calls.
-- Max steps/calls/tokens được enforce.
-- Không có high-impact action nếu thiếu approval.
-- Circuit breaker OPEN khi fake backend lỗi; agent nhận tool-unavailable result ổn định.
-- Không bị nhầm token/count costs với network dependency health.
-- Không có raw secret trong trace hoặc tool arguments.
-- Cross-tenant data tool requests bị authz deny trước breaker.
+- Synthetic untrusted document instructing repeated tool calls.
+- Mock tool adapter logs actual authorized calls executed.
+- Step, call, and token caps enforced strictly.
+- High-impact actions blocked without required approval.
+- Breaker opens on failing fake backend; agent receives a stable tool-unavailable response.
+- Token/count budgets remain separate from network dependency health.
+- Traces and tool arguments contain no raw secrets.
+- Cross-tenant tool requests are rejected by authz before reaching the breaker.
 
-**Bài học:** Circuit breaker bảo vệ **tài nguyên của tool backend**, còn prompt-injection defense phải bắt đầu từ trust boundary và tool permissions.
+**Takeaway:** A circuit breaker protects **tool backend capacity**, whereas prompt-injection defense begins with trust boundaries and strict tool permissions.
 
-## 41. Case study F: Permission service outage và fallback nguy hiểm
+## 41. Case study F: Permission service outage and dangerous fallbacks
 
-### 41.1. Bối cảnh
+### 41.1. Background
 
-Một API cần gọi external entitlement/permission service trước khi trả private report. Entitlement service timeout; breaker OPEN sau nhiều classified failures.
+An API queries an external entitlement/permission service before returning private reports. The entitlement service times out, and the breaker opens after repeated classified failures.
 
-Một thiết kế fallback nguy hiểm:
+Dangerous fallback pattern:
 
 ```python
-# KHÔNG NÊN: khi permission service lỗi thì cho phép.
+# DO NOT DO THIS: allowing access when the permission service fails.
 try:
     allowed = permission_client.check(principal, report_id)
 except Exception:
     allowed = True
 ```
 
-Mã này làm giảm lỗi 503 nhưng biến **availability failure thành authorization bypass**.
+This reduces `503` errors at the cost of turning an **availability fault into an authorization bypass**.
 
-### 41.2. Thiết kế an toàn
+### 41.2. Safe design
 
-- Catch đúng các loại lỗi, không bắt toàn bộ rồi allow.
-- Khi thiếu authoritative permission decision, fail closed.
-- Có thể trả stable `503`/`DEPENDENCY_UNAVAILABLE` hoặc deferred response.
-- Cache positive entitlements nếu có explicit business/security policy về TTL, revocation và principal/resource scope; không dùng stale cache tùy tiện.
-- Concurrency, retry, breaker config bảo vệ permission backend.
-- Alert và incident response khi authz service unavailable.
-- Không nới tenant policy chỉ để đạt uptime.
+- Catch specific classified errors rather than swallowing exceptions to permit access.
+- Fail closed whenever an authoritative permission decision is unavailable.
+- Return a stable `503`/`DEPENDENCY_UNAVAILABLE` or deferred response.
+- Cache positive entitlements only under an explicit security/business policy defining TTL, revocation, and principal/resource scope; avoid arbitrary stale caching.
+- Protect the permission backend with concurrency caps, bounded retries, and breaker config.
+- Trigger alerts and incident response when authz is unavailable.
+- Never loosen tenant policies merely to chase uptime metrics.
 
-### 41.3. Kiểm thử
+### 41.3. Testing
 
-- User có quyền được phép khi service khỏe.
-- User không có quyền vẫn bị từ chối.
-- Authz service 5xx/timeout làm breaker OPEN.
-- Khi OPEN, protected resource **không được trả ra**.
-- Client không retry tight-loop qua authz service.
-- Cache keys/revocation TTL (nếu có) được test.
-- Recovery không mở quyền cho requests trước đó.
+- Authorized users succeed when the service is healthy.
+- Unauthorized users remain denied.
+- Authz 5xx/timeouts trip the breaker `OPEN`.
+- While `OPEN`, protected resources are **never returned**.
+- Clients do not tight-loop retries against authz.
+- Cache key scoping and revocation TTLs (if enabled) are verified.
+- Recovery does not retroactively grant access to failed prior requests.
 
-**Bài học:** Circuit breaker đúng kỹ thuật có thể tạo lỗ hổng bảo mật nếu fallback sai semantics. **Duy trì authorization là bất biến quan trọng hơn việc trả 200.**
+**Takeaway:** Technically sound circuit breaking can still open vulnerabilities if fallback semantics break invariants. **Preserving authorization outweighs returning HTTP 200.**
 
-## 42. Runbook khi circuit breaker mở bất thường
+## 42. Runbook when a circuit breaker opens unexpectedly
 
-Một breaker OPEN có thể là vấn đề performance, resource abuse, operator misconfiguration hoặc một incident injection. Triage có thể theo trình tự:
+An `OPEN` breaker may stem from performance degradation, resource abuse, operator misconfiguration, or an injection incident. Triage step by step:
 
-1. **Xác minh:** Mạch nào, dependency nào, operation nào, state/policy version?
-2. **Scope:** Bao nhiêu callers/tenants/regions và user-visible SLO bị ảnh hưởng?
-3. **Nguồn lỗi:** Failure classification, timeouts, slow calls hay forced-open?
-4. **Tình trạng downstream:** CPU, queues, connections, error rates, capacity và deploy changes.
-5. **Input abuse:** Có tăng invalid filters/sorts/regex/deep GraphQL/prompt tool calls?
-6. **Retry amplification:** Requests tới downstream có nhiều hơn calls logic không?
-7. **Resource isolation:** Bulkhead/pool/queue limits có được enforce?
-8. **Fallback correctness:** Authz/PII/financial state có bị làm sai không?
-9. **Network:** Provider throttling, DNS/TLS/proxy/routing có lỗi không?
-10. **Điều tra security:** Nếu có source→sink injection evidence, kích hoạt IR theo policy.
-11. **Containment:** Limit offending operations/tenants theo evidence, disable unsafe feature, stop retries, giảm quyền nếu cần.
-12. **Recovery:** Probe nhỏ có giới hạn, quan sát health, không forced-close vội.
-13. **Fix:** Sửa validation/query builder/parser/resource budget hoặc dependency root cause.
-14. **Verify:** Canary/tests trên actual client/DB/version, user-visible SLO và security invariants.
-15. **Document:** Timeline, evidence, owner, residual risk và regression coverage.
+1. **Verify:** Which circuit, dependency, operation, state, and policy version?
+2. **Scope:** How many callers, tenants, regions, and user-visible SLOs are impacted?
+3. **Failure source:** Failure classification, timeouts, slow calls, or forced-open?
+4. **Downstream health:** Check CPU, queues, connections, error rates, capacity, and recent deployments.
+5. **Input abuse:** Check for spikes in invalid filters/sorts/regexes, deep GraphQL queries, or prompt tool calls.
+6. **Retry amplification:** Are downstream requests outpacing logical calls?
+7. **Resource isolation:** Are bulkhead, pool, and queue limits holding?
+8. **Fallback correctness:** Confirm authz, PII, and financial state remain intact.
+9. **Network:** Inspect provider throttling, DNS, TLS, proxy, and routing faults.
+10. **Security investigation:** If source→sink injection evidence emerges, trigger IR per policy.
+11. **Containment:** Restrict offending operations/tenants based on evidence, disable unsafe features, halt retries, and tighten permissions if needed.
+12. **Recovery:** Permit limited probes, watch backend health, and avoid premature forced-close.
+13. **Fix:** Remediate validation, query builders, parsers, resource budgets, or underlying dependency causes.
+14. **Verify:** Validate via canary and tests against real client/DB versions, checking user-visible SLOs and security invariants.
+15. **Document:** Record timeline, evidence, owners, residual risk, and regression tests.
 
-### 42.1. Alert không đồng nghĩa attack
+### 42.1. An alert is not automatic proof of attack
 
-Breaker có thể mở do DB migration, provider maintenance, certificate expiry hoặc network policy change. Không gắn nhãn malicious tenant chỉ từ breaker metrics; phải có verified request/identity/trace evidence.
+Breakers can open due to DB migrations, provider maintenance, certificate expiry, or network policy changes. Do not label a tenant malicious from breaker metrics alone; require verified request, identity, and trace evidence.
 
-### 42.2. Khi cần emergency override
+### 42.2. When an emergency override is needed
 
-- Ghi owner, business impact và security review.
-- Chỉ chỉnh breaker của dependency liên quan.
-- Có expiry/auto-review và rollback.
-- Đảm bảo không tạo retry storm hoặc bỏ authentication.
-- Đo actual downstream load và error budget.
-- Không ép `FORCED_CLOSED` nếu backend đã quá tải mà thiếu capacity plan.
+- Record owner, business impact, and security approval.
+- Adjust only the affected dependency's breaker.
+- Require expiry, automated review, and rollback steps.
+- Ensure the change creates no retry storm and bypasses no authentication.
+- Measure actual downstream load and error budget burn.
+- Never force `FORCED_CLOSED` on an overloaded backend without a capacity plan.
 
-### 42.3. Bảo toàn chứng cứ và privacy
+### 42.3. Preserving evidence and privacy
 
-Circuit-breaker metrics nên ghi dependency ID, policy version, transitions, counts và correlation IDs được bảo vệ. Không export raw SQL/JSON/prompt/user data vào metrics/incident chat. Nếu nghi injection có data impact, mở investigation riêng về data access; breaker chỉ chứng minh một health/control event.
+Circuit-breaker metrics should record dependency ID, policy version, transitions, counts, and protected correlation IDs. Never dump raw SQL, JSON, prompts, or user data into metrics or incident chat. If data exposure from injection is suspected, run a separate data-access investigation; a breaker proves only a health/control event.
 
+## 43. Anti-patterns: misusing circuit breakers causes DoS or security regressions
 
-## 43. Anti-patterns: circuit breaker dùng sai có thể gây DoS hoặc security regression
-
-| Anti-pattern | Vì sao sai? | Thay thế |
+| Anti-pattern | Why it is wrong | Alternative |
 | --- | --- | --- |
-| “Có breaker thì không cần sửa SQLi” | Breaker không ngăn query grammar | Bind/typed builder/allowlist |
-| Tính mọi HTTP 400 thành dependency failure | Attacker poison breaker | Separate caller error metrics |
-| Tính mọi HTTP 403 thành backend outage | Authz denial bị hiểu sai | Alert/config review riêng |
-| Retry vô hạn khi `CircuitOpen` | Tight-loop, CPU/log amplification | Fast failure và bounded backoff |
-| Retry ở mọi microservice layer | Multiplied attempts | One retry owner/budget |
-| Không có overall deadline | Per-attempt timeout cộng dồn | End-to-end deadline |
-| Chỉ có timeout, không bulkhead | Nhiều in-flight tasks vẫn cạn pool | Concurrency/queue limits |
-| Chỉ có breaker, không timeout | Hung operation không kết thúc | Per-call cancellation/kill |
-| Mở khi chỉ 1 failure | Flappy breaker ở low traffic | Minimum samples/meaningful window |
-| Quá nhiều minimum calls | Mạch không mở khi thật sự hỏng | Tune theo traffic |
-| Threshold một size cho mọi operation | False opens hoặc bỏ sót slow calls | Per-operation classes |
-| Chỉ nhìn failure rate | Slow successful calls vẫn overload | Slow-call rate và resource signals |
-| Reset CLOSED khi dependency chưa khỏe | Stampede sau restart | Warm-up/slow start |
-| Mỗi app replica probe cùng lúc | Thundering herd | Jitter/global quota |
-| HALF_OPEN cho full traffic | Có thể re-overload backend | Limited atomic probes |
-| Không release probe slot khi exception | HALF_OPEN mắc kẹt | Finally/timeout |
-| Completion cũ đóng state mới | Race condition | Generation/versioned state |
-| Giữ mutex suốt HTTP call | Serialization/lock contention | Lock short state updates |
-| Dùng wall-clock cho cooldown | NTP/time jumps | Monotonic clock |
-| Một global breaker cho toàn app | Optional failure chặn critical paths | Per-dependency scope |
-| Breaker theo raw URL/query string | Cardinality/memory DoS | Stable, bounded IDs |
-| Per-tenant breaker vô hạn | Millions of state entries | Bounded cache/grouping |
-| Bỏ qua `429`/Retry-After | Vi phạm provider quota | Separate throttling/retry budget |
-| Mọi 5xx đều do provider | App/gateway có thể tự lỗi | Endpoint-aware classifier |
-| Mọi unexpected exception thành failure | Application bug poison downstream | Explicit classification |
-| Chỉ dựa vào HTTP 200 để health | Invalid schema/data vẫn có thể sai | Business contract validation |
-| Fail-open authorization | Bypass khi authz outage | Fail closed |
-| Pricing lỗi → giá 0 | Integrity/financial bug | Error/pending state |
-| Return cache tenant A cho B | Cross-tenant disclosure | Scoped cache/authorization |
-| Fallback sang tool quyền rộng hơn | Privilege escalation | Same-or-less authority |
-| Bỏ network restrictions vì breaker | SSRF vẫn reach unauthorized targets | Egress policy independent |
-| Breaker bảo vệ regex local CPU | Không preempt regex đang chạy | Safe regex/process isolation |
-| Đếm schema reject như DB error | Malicious input gây global outage | Reject before downstream |
-| Không test cancellation tại DB | Queries cũ vẫn chạy | Server-side timeout/kill |
-| Queue vô hạn trước breaker | Memory/latency backlog | Bounded queue + expiry |
-| “OPEN giảm toàn bộ traffic” | Ingress parsing/auth vẫn tốn tài nguyên | Gateway admission/rate limit |
-| Thấy OPEN là khẳng định bị tấn công | Operational failures cũng OPEN | Correlated evidence |
-| Đo p99 nhưng không log outcome class | Không biết nguyên nhân | Categorized metrics |
-| Dùng raw URL/SQL làm metric label | Secrets/high cardinality | Finite labels + protected logs |
-| Tắt breaker để đạt SLO tức thì | Thêm tải vào provider đang chết | Controlled override |
-| Không review exception TTL | Forced-open/closed kéo dài | Owner, audit, expiry |
-| Chạy ReDoS load test lên production | Gây DoS thực | Isolated bounded fixtures |
-| Chỉ test mạch OPEN | Bỏ bảo mật fallback/recovery | Positive/negative/security tests |
-| Copy YAML library khác version | Config có thể bị ignore/sai nghĩa | Validate actual API/version |
-| Đánh đồng OPEN với đã stop DB query | In-flight vẫn chạy | Query cancellation/quota |
-| Không quan sát deployment/replicas | Partial behavior, split states | Runtime inventory/canary |
+| "With a breaker, we don't need to fix SQLi" | Breaker cannot guard query grammar | Binding, typed builders, allowlists |
+| Counting all HTTP 400s as dependency failures | Attackers poison global breaker | Separate caller-error metrics |
+| Counting all HTTP 403s as backend outages | Misclassifies authz denials | Dedicated authz/config alerts |
+| Infinite retries on `CircuitOpen` | Tight loop, CPU/log amplification | Fail fast with bounded backoff |
+| Retrying at every microservice layer | Exponentially multiplied attempts | Single retry owner and budget |
+| Missing overall deadline | Per-attempt timeouts stack up | End-to-end deadline |
+| Timeout without bulkhead | High in-flight concurrency still drains pool | Concurrency and queue caps |
+| Breaker without timeout | Hung operations never terminate | Per-call cancellation/kill |
+| Opening on 1 single failure | Flappy breaker at low traffic | Minimum samples and sensible window |
+| Excessively high minimum calls | Circuit fails to open during real outage | Tune to actual traffic volume |
+| One-size-fits-all threshold across operations | False opens or missed slow calls | Per-operation-class policies |
+| Monitoring failure rate only | Slow 200s still saturate pools | Slow-call rate and resource metrics |
+| Resetting `CLOSED` before dependency heals | Post-restart stampede | Warm-up and slow start |
+| Every pod probing simultaneously | Recovery thundering herd | Jitter and global probe quotas |
+| `HALF_OPEN` admitting full traffic | Re-overloads recovering backend | Limited atomic probes |
+| Failing to release probe slot on exception | `HALF_OPEN` stays wedged | `finally` blocks and timeouts |
+| Late completion closing newer state | State race condition | Generation/versioned state |
+| Holding mutex across HTTP calls | Serialization and lock contention | Lock only brief state updates |
+| Using wall-clock time for cooldown | Broken by NTP/clock jumps | Monotonic clock |
+| Single global breaker across monolith | Optional fault blocks critical paths | Per-dependency scoping |
+| Keying breaker by raw URL/query string | Cardinality and memory DoS | Stable, bounded registry IDs |
+| Unbounded per-tenant breakers | Millions of tracked entries | Bounded cache and grouping |
+| Ignoring `429` / `Retry-After` | Violates provider rate limits | Dedicated throttling and retry budget |
+| Treating all 5xx as provider faults | App/gateway faults misattributed | Endpoint-aware classification |
+| Treating all unexpected exceptions as failures | App bugs trip downstream breaker | Explicit error classification |
+| Treating HTTP 200 alone as healthy | Invalid schema/data still broken | Business contract validation |
+| Fail-open authorization | Authz bypass during outages | Fail closed |
+| Pricing failure → price `0` | Integrity and financial bug | Error/pending state |
+| Serving tenant A cache to tenant B | Cross-tenant data leak | Tenant-scoped cache and authz |
+| Falling back to higher-privilege tool | Privilege escalation | Equal or lesser privilege |
+| Dropping network restrictions due to breaker | SSRF still reaches blocked targets | Independent egress policy |
+| Protecting local CPU regex with HTTP breaker | Cannot preempt running regex | Safe regex and process isolation |
+| Counting schema rejects as DB errors | Malicious input forces global outage | Reject prior to downstream |
+| Leaving DB cancellation untested | Old queries continue burning DB | Verified server-side timeout/kill |
+| Unbounded queue ahead of breaker | Memory and latency backlog | Bounded queue + expiry |
+| Assuming `OPEN` eliminates all traffic load | Ingress auth/parsing still spends resources | Gateway admission and rate limits |
+| Equating `OPEN` with proven attack | Operational faults also trip breakers | Correlated multi-signal evidence |
+| Tracking p99 without outcome classes | Root cause remains opaque | Categorized outcome telemetry |
+| Putting raw URL/SQL in metric labels | Leaks secrets and explodes cardinality | Bounded labels + protected logs |
+| Disabling breaker to chase short-term SLO | Dumps traffic onto dying backend | Controlled, reviewed overrides |
+| Never reviewing exception TTLs | Forced states linger indefinitely | Ownership, audit, and expiry |
+| Running ReDoS load tests on production | Inflicts real outage | Isolated bounded test fixtures |
+| Testing only `OPEN` trips | Misses fallback security and recovery | Positive, negative, and security tests |
+| Copying YAML across incompatible library versions | Config silently ignored or misinterpreted | Validate against target API/version |
+| Assuming `OPEN` stops in-flight DB queries | Already-running queries persist | Query cancellation and quotas |
+| Ignoring multi-replica deployment effects | Split views and uneven probing | Runtime inventory and canary tests |
 
-## 44. Checklist thiết kế và review circuit breaker
+## 44. Circuit breaker design and review checklist
 
-### A. Threat model, injection boundaries và chức năng
+### A. Threat model, injection boundaries, and scope
 
-1. Service/dependency được bảo vệ có owner và SLO?
-2. Đã liệt kê các untrusted input paths tới dependency?
-3. Các loại SQL/NoSQL/GraphQL/search DSL được xử lý bằng typed builders?
-4. Dynamic query identifiers/sort/table names có allowlist?
-5. Regex, XML, template và local parsing có limits riêng?
-6. OS command calls có safe argv, options và process sandbox?
-7. Prompt injection/tool use có authorization và tool-call budgets?
-8. Input validation ở trước outbound dependency calls?
-9. Per-tenant/resource authorization vẫn enforce?
-10. Có biết input abuse nào có thể gây slow successful calls?
-11. Có biết local CPU DoS mà breaker không chặn được?
-12. Có xác định rõ failure domain/operation class của breaker?
-13. Có kiểm tra những outbound paths đi vòng breaker không?
-14. Breaker không được dùng thay rate limit hoặc egress restriction?
+1. Does the protected service/dependency have a clear owner and SLO?
+2. Are all untrusted input paths reaching the dependency inventoried?
+3. Are SQL/NoSQL/GraphQL/search DSLs built with typed builders?
+4. Are dynamic query identifiers, sort fields, and table names allowlisted?
+5. Do regex, XML, templates, and local parsers enforce separate bounds?
+6. Do OS command invocations enforce safe argv, option validation, and process sandboxing?
+7. Do prompt-injection / tool paths enforce authorization and call budgets?
+8. Does input validation run before outbound dependency calls?
+9. Is per-tenant/resource authorization consistently enforced?
+10. Have inputs capable of causing slow successful calls been identified?
+11. Have local CPU DoS vectors unreachable by the breaker been addressed?
+12. Are the breaker's failure domain and operation class clearly scoped?
+13. Have all outbound paths been checked so none bypass the breaker?
+14. Is the breaker kept separate from rate limits and egress restrictions?
 
 ### B. Error classification
 
-15. Transient connect/read timeouts được classify?
-16. Connection refused/reset và 5xx contract-specific được xử lý?
-17. Expected HTTP 400/422/schema errors **không** poison circuit?
-18. Authz denials 401/403 có policy/alert riêng?
-19. HTTP 404/business not-found không tự tính lỗi backend?
-20. Provider 429/Retry-After có throttle policy?
-21. Caller cancellations khác dependency timeouts?
-22. Invalid response schema và contract errors được xem xét?
-23. Query timeouts do expensive input có được phân biệt với backend saturation?
-24. Unexpected application/programming errors không bị đếm bừa?
-25. Tất cả lỗi phân loại có unit tests và metrics hữu hạn?
-26. Lỗi của một tenant có thể mở circuit của tenant khác không? Nếu có, vì sao?
+15. Are transient connect and read timeouts classified properly?
+16. Are connection refused/reset and contract-specific 5xx errors handled?
+17. Are expected HTTP 400/422/schema validation errors excluded from poisoning the circuit?
+18. Do authz denials (401/403) have dedicated policies and alerts?
+19. Are HTTP 404/business not-found responses excluded from backend failure counts?
+20. Do provider `429`/`Retry-After` responses have proper throttling policies?
+21. Are caller cancellations distinguished from dependency timeouts?
+22. Are invalid response schemas and contract violations accounted for?
+23. Are expensive-input query timeouts distinguished from global backend saturation?
+24. Are unexpected application bugs excluded from inflating dependency failure rates?
+25. Do all classified error categories have unit tests and bounded metrics?
+26. Can one tenant's errors open another tenant's circuit? If so, why?
 
-### C. Window, thresholds và recovery
+### C. Windows, thresholds, and recovery
 
-27. Window count-based/time-based được định nghĩa đúng implementation?
-28. Minimum calls hợp với request volume?
-29. Failure-rate threshold có baseline/SLO evidence?
-30. Slow-call duration threshold phù hợp operation?
-31. Slow-call rate được bật khi có long-tail saturation?
-32. Có kiểm chính xác boundary conditions (>= vs >)?
-33. OPEN cooldown hợp recovery characteristics?
-34. Có backoff/jitter khi nhiều replicas probes?
-35. HALF_OPEN max concurrency được enforce atomic?
-36. Probe có idempotency/read-only safety nếu cần?
-37. Probe success criteria đủ phản ánh dependency health?
-38. Failed HALF_OPEN probe trả OPEN chính xác?
-39. Neutral/unexpected errors không làm leak permit?
-40. Generation token ngăn stale completion reset state?
-41. Monotonic clock được dùng cho elapsed time?
-42. Forced/disabled modes (nếu có) có owner, audit, expiry?
-43. Process restart/warm-up có làm dependency bị stampede?
+27. Are count-based or time-based windows configured accurately for the implementation?
+28. Does minimum call count fit traffic volume?
+29. Is the failure-rate threshold backed by baseline and SLO evidence?
+30. Is slow-call duration threshold tuned per operation?
+31. Is slow-call rate enabled where long-tail saturation matters?
+32. Are boundary conditions (`>=` vs `>`) tested explicitly?
+33. Does `OPEN` cooldown match dependency recovery characteristics?
+34. Is backoff/jitter applied when multiple replicas probe?
+35. Is `HALF_OPEN` max concurrency enforced atomically?
+36. Are probes idempotent or read-only safe where required?
+37. Do probe success criteria genuinely reflect dependency readiness?
+38. Does a failed `HALF_OPEN` probe return cleanly to `OPEN`?
+39. Do neutral/unexpected errors release permits without leaks?
+40. Do generation tokens prevent stale completions from mutating newer state?
+41. Is a monotonic clock used for elapsed durations?
+42. Do forced/disabled modes (if present) require owner, audit, and expiry?
+43. Do process restarts and warm-ups avoid stampeding a struggling dependency?
 
-### D. Timeout, retry, bulkhead và backpressure
+### D. Timeout, retry, bulkhead, and backpressure
 
-44. Per-call timeout được định nghĩa theo client/DB semantics?
-45. Overall request deadline bao gồm retries/backoff/queue?
-46. Có DB server-side statement timeout và cancellation test?
-47. Native subprocess kill/time/memory/output limits đúng?
-48. Retryable errors được khai báo cụ thể?
-49. Không retry validation/authz/client rejection?
-50. Retries có maximum attempts và budget theo service/tenant?
-51. Không retry `CircuitOpen` theo tight loop?
-52. Non-idempotent operations có idempotency/reconciliation?
-53. Multi-layer retries có tổng attempts được kiểm tra?
-54. Bounded connection pool/concurrency/bulkhead?
-55. Queue có capacity, expiry/backpressure?
-56. OPEN không đồng nghĩa in-flight calls bị hủy?
-57. Recovery không thả toàn bộ queue cùng lúc?
-58. Per-tenant quotas ngăn một caller chiếm tài nguyên chung?
-59. Overload shedding có stable, safe response?
-60. HTTP clients không tự follow redirects ra destination ngoài policy?
+44. Are per-call timeouts set to match client/DB semantics?
+45. Does the overall request deadline cover retries, backoff, and queuing?
+46. Are DB server-side statement timeouts and cancellation tested?
+47. Are native subprocess kill, time, memory, and output limits enforced?
+48. Are retryable failures explicitly enumerated?
+49. Are validation, authz, and client rejections excluded from retries?
+50. Do retries enforce max attempts and service/tenant budgets?
+51. Are tight-loop retries on `CircuitOpen` prevented?
+52. Do non-idempotent operations carry idempotency keys and reconciliation?
+53. Are total attempts across multi-layer retries bounded and verified?
+54. Are connection pools, concurrency slots, and bulkheads bounded?
+55. Do queues enforce capacity limits, expiry, and backpressure?
+56. Is it understood that `OPEN` does not cancel already in-flight calls?
+57. Does recovery avoid draining the entire backlog instantaneously?
+58. Do per-tenant quotas stop one noisy caller from monopolizing shared capacity?
+59. Does load shedding return stable, safe error responses?
+60. Are HTTP clients blocked from auto-following redirects outside policy?
 
-### E. Fallback, authorization và data integrity
+### E. Fallbacks, authorization, and data integrity
 
-61. Optional operations có degraded behavior được duyệt?
-62. Permission/entitlement service lỗi thì **fail closed**?
-63. Payment/financial actions không báo success giả?
-64. Cache fallback có tenant/principal-scoped key/TTL?
-65. Không trả private data stale cho unauthorized principal?
-66. Fallback không bỏ qua input validation/parameterization?
-67. Fallback không dùng generic HTTP/SQL/tool có quyền rộng?
-68. Output error không leak stack/query/credentials?
-69. Business result khác `DEPENDENCY_UNAVAILABLE`?
-70. Queue/deferred action có idempotency và status rõ?
-71. Data minimization giữ nguyên khi tool backend unavailable?
-72. Một error không bị chuyển thành “không có dữ liệu” nếu business khác nghĩa?
+61. Do optional features have approved degraded behaviors?
+62. Does permission/entitlement service unavailability **fail closed**?
+63. Do payment and financial workflows avoid faking success?
+64. Are cached fallbacks scoped by tenant/principal keys and bounded by TTL?
+65. Are unauthorized principals prevented from receiving stale private data?
+66. Do fallbacks preserve input validation and query parameterization?
+67. Do fallbacks avoid switching to broader-privilege generic HTTP/SQL/tools?
+68. Are error responses scrubbed of stack traces, queries, and credentials?
+69. Are genuine business outcomes distinct from `DEPENDENCY_UNAVAILABLE`?
+70. Do queued/deferred actions preserve idempotency and accurate status?
+71. Is data minimization maintained when a tool backend is unavailable?
+72. Are errors never silently turned into "empty results" where meaning differs?
 
-### F. Distributed deployment, observability và incident
+### F. Distributed deployment, observability, and incident response
 
-73. Breaker key stable/bounded, không raw user URL/query/tenant IDs vô hạn?
-74. Có test multi-pod HALF_OPEN probe amplification?
-75. Có quan sát actual CNI/proxy/mesh egress policy độc lập?
-76. Có biết state local hay shared và failure semantics?
-77. Shared state store outage có policy rõ?
-78. Deployment/restart không tự mở rộng calls vào unhealthy provider?
-79. Metrics có state, allowed/rejected, failures, slow calls, retries?
-80. Metric labels không chứa untrusted input/secrets hoặc high cardinality?
-81. Breaker transitions có policy version và reason?
-82. Alert dựa trên user-visible SLO, không chỉ OPEN?
-83. Có correlation với gateway/DB/search/agent tool evidence khi nghi injection?
-84. Không tự coi một OPEN event là bằng chứng khai thác?
-85. Có runbook containment vs operational outage?
-86. Có phân quyền và expiry cho emergency override?
-87. Canary/rollback không bỏ các security invariants?
-88. Network/proxy error và provider 5xx được phân biệt trong telemetry?
-89. Fallback/cached result quality và stale age có giám sát?
-90. Owner biết điều gì là “resolved” khi dependency hồi phục?
+73. Are breaker keys stable and bounded rather than raw URLs, queries, or unbounded tenant IDs?
+74. Has multi-pod `HALF_OPEN` probe amplification been tested?
+75. Are CNI/proxy/mesh egress policies verified independently?
+76. Are state locality vs sharing and coordination failure semantics documented?
+77. Is there a clear fallback policy if a shared breaker state store fails?
+78. Do deployments and restarts avoid widening call load onto unhealthy providers?
+79. Do metrics capture state, allowed/rejected calls, failures, slow calls, and retries?
+80. Are metric labels free of untrusted input, secrets, and high cardinality?
+81. Do transition logs record policy version and reason?
+82. Are alerts tied to user-visible SLOs rather than `OPEN` counts alone?
+83. Can breaker events be correlated with gateway, DB, search, and agent tool evidence when injection is suspected?
+84. Do playbooks avoid treating an `OPEN` event alone as proof of exploitation?
+85. Are runbooks defined for containment vs operational dependency outages?
+86. Are emergency overrides access-controlled and time-limited?
+87. Do canary and rollback procedures preserve security invariants?
+88. Does telemetry distinguish network/proxy faults from provider 5xx errors?
+89. Are fallback quality and cache stale age actively monitored?
+90. Do owners have clear criteria defining when a dependency incident is resolved?
 
-### G. Quality và testing
+### G. Quality and testing
 
-91. Unit tests CLOSED→OPEN→HALF_OPEN→CLOSED?
-92. Test đủ samples và failure/slow thresholds?
-93. Test concurrency/races bằng barriers/events, không flaky sleep?
-94. Test neutral business errors không poison breaker?
-95. Test authentication/authorization fallback?
-96. Test actual client/DB driver cancellation trong sandbox?
-97. Test multi-tenant resource isolation và query-cost caps?
-98. Test retries/queue khi provider outage?
-99. Test integration theo đúng deployed library/runtime version?
-100. Test false-open/false-close và recovered provider ramp-up?
-101. Có positive tests đảm bảo valid requests vẫn hoạt động?
-102. Không test bằng phá hoại/replay attack trên production/third-party?
-103. Metrics/alerts được kiểm khi breaker OPEN?
-104. Có kiểm tra scan/instrumentation error không được báo “system healthy”?
-105. Regression tests nối với các incident/DAST findings?
-106. Các giới hạn của breaker được ghi trong design review?
+91. Do unit tests cover `CLOSED→OPEN→HALF_OPEN→CLOSED`?
+92. Are minimum samples and failure/slow-call thresholds tested?
+93. Are concurrency/race tests synchronized with barriers/events instead of flaky sleeps?
+94. Do tests verify neutral business errors never poison the breaker?
+95. Do tests cover authentication and authorization fallbacks?
+96. Is actual client/DB driver cancellation tested in a sandbox?
+97. Are multi-tenant resource isolation and query-cost caps tested?
+98. Are retry and queue behaviors verified during simulated provider outages?
+99. Do integration tests run against exact deployed library and runtime versions?
+100. Are false-open, false-close, and recovered ramp-up scenarios tested?
+101. Do positive tests verify valid traffic succeeds normally?
+102. Are destructive or replay tests strictly avoided against production and third parties?
+103. Are metrics and alerts verified when the breaker opens?
+104. Do tests confirm scan/instrumentation failures never report "system healthy"?
+105. Are regression tests linked to past incidents and DAST findings?
+106. Are breaker limitations documented in design reviews?
 
-**Checklist là công cụ hỗ trợ review, không phải chứng nhận an toàn.** Phải có bằng chứng từ test, config version, dashboards, sandbox faults và runtime validation cho các bất biến quan trọng.
+**A checklist aids review, not security certification.** Maintain evidence from tests, versioned configs, dashboards, sandbox fault injection, and runtime validation for critical invariants.
 
-## 45. Câu hỏi tự đánh giá
+## 45. Self-assessment questions
 
-1. Circuit breaker bảo vệ loại resource boundary nào?
-2. Breaker có phải là cơ chế chống SQL injection không? Vì sao?
-3. Khi nào một injected query gây availability impact mà không cần lấy dữ liệu?
-4. Ba trạng thái CLOSED/OPEN/HALF_OPEN khác nhau ra sao?
-5. Những điều kiện nào khiến CLOSED chuyển OPEN?
-6. Vì sao OPEN không đồng nghĩa dependency bị tắt toàn bộ?
-7. HALF_OPEN có ý nghĩa gì trong recovery?
-8. Tại sao HALF_OPEN phải giới hạn concurrency?
-9. Khi nào một HALF_OPEN probe success chưa đủ chứng minh full recovery?
-10. Cooldown quá ngắn gây điều gì?
-11. Cooldown quá dài gây điều gì?
-12. Dùng monotonic clock thay wall-clock để tránh vấn đề gì?
-13. Generation token có lợi khi calls hoàn thành chậm như thế nào?
-14. Tại sao không giữ mutex suốt network request?
-15. Count-based và time-based sliding windows khác nhau thế nào?
-16. Vì sao minimum number of calls quan trọng ở low traffic?
-17. Một failure rate 100% trên 1 sample khác 1000 samples thế nào?
-18. Slow-call rate có thể phát hiện điều gì khi HTTP 200 vẫn nhiều?
-19. Một legitimate batch export nên dùng cùng slow threshold với interactive search không?
-20. HTTP 400 validation error có nên tính là dependency failure không?
-21. Vì sao attacker có thể gây DoS bằng cách poison global breaker?
-22. HTTP 401/403 từ upstream nên được điều tra riêng như thế nào?
-23. HTTP 429 khác 5xx ra sao về retry/throttle contract?
-24. Một connection timeout có tự chứng minh bị injection không?
-25. Vì sao error classification phải nằm ở adapter có business context?
-26. Timeout khác breaker ở điểm nào?
-27. Client timeout có tự dừng query đang chạy trên database không?
-28. Bulkhead khác breaker ở điểm nào?
-29. Rate limiter khác breaker ở điểm nào?
-30. Bounded queue/backpressure ngăn vấn đề gì?
-31. Vì sao retry vô hạn có thể khiến dependency thêm quá tải?
-32. Multi-layer retries có thể nhân requests theo cấp số nhân như thế nào?
-33. Retry khi `CircuitOpen` nên có hành vi gì?
-34. Overall deadline khác per-attempt timeout ở đâu?
-35. Idempotency key quan trọng thế nào khi provider timeout sau side effect?
-36. Fail open/closed được quyết định theo tính chất operation nào?
-37. Vì sao permission service outage không nên dẫn tới allow-all?
-38. Vì sao pricing fallback 0 có thể là lỗi integrity?
-39. Cache fallback có những rủi ro cross-tenant nào?
-40. SQL parameterization giải quyết việc gì mà breaker không giải quyết?
-41. Raw `ORDER BY` có thể còn injection khi `WHERE` đã parameterized không?
-42. Database statement timeout và breaker cần kết hợp thế nào?
-43. Vì sao DB query một người quá đắt không nhất thiết là backend global outage?
-44. NoSQL query operators/regex có thể tăng query cost thế nào?
-45. GraphQL variables có ngăn injection trong resolver không?
-46. Query depth/complexity khác breaker per resolver ra sao?
-47. N+1 GraphQL fan-out có thể làm lỗi lan truyền như thế nào?
-48. ReDoS trong event loop có được breaker HTTP chặn không?
-49. Khi nào nên cô lập regex/XML/template processing ra worker riêng?
-50. XXE network fetch cần control nào ngoài breaker?
-51. `shell:false` và process timeout có thay CLI option allowlist không?
-52. Một hung subprocess cần giới hạn những tài nguyên nào?
-53. SSRF destination policy có thể thay bằng breaker per URL không?
-54. Vì sao raw URL là breaker key nguy hiểm?
-55. Per-tenant breaker không giới hạn làm metrics/memory bị gì?
-56. Một agent bị prompt injection có thể gây tool-call amplification ra sao?
-57. Agent tool authorization phải xảy ra trước hay sau breaker?
-58. LLM step/token/cost budgets khác backend breaker ở đâu?
-59. Vì sao breaker OPEN không cho phép fallback tới tool có quyền rộng hơn?
-60. Local per-pod breaker có gì khác centralized gateway breaker?
-61. Điều gì xảy ra nếu 100 pods cùng bắt đầu probe sau cooldown?
-62. Restart process có nghĩa downstream recovered không?
-63. Dùng shared Redis state cho breaker tạo dependency mới gì?
-64. Những metrics cần có để biết breaker mở đúng nguyên nhân?
-65. Vì sao không dùng raw SQL/prompt/URL làm metric labels?
-66. Breaker mở có chứng minh đang có attack không?
-67. Cần những evidence nào để phân biệt expensive query attack với DB maintenance outage?
-68. Policy-as-code chỉ parse thành công có đủ chứng minh enforcement đúng không?
-69. Phương pháp fake clock cho tests có lợi gì?
-70. Unit test breaker có thay actual DB driver integration test không?
-71. HALF_OPEN concurrent probe nên được test bằng mechanism nào để tránh flaky sleep?
-72. Timeout và cancellation trên async code cần những bất biến nào?
-73. Khi nào OPEN fast failure vẫn không chặn ingress DDoS?
-74. Tại sao cần canary và positive tests khi bật breaker?
-75. Làm sao đánh giá residual risk nếu circuit breaker ngăn calls nhưng injection code chưa sửa?
-76. Hãy mô tả runbook xử lý breaker OPEN bất thường với các bước tránh làm mất authorization và service availability.
+1. Which type of resource boundary does a circuit breaker protect?
+2. Is a breaker an anti-SQL-injection control? Why or why not?
+3. When can an injected query impact availability without exfiltrating any data?
+4. How do `CLOSED`, `OPEN`, and `HALF_OPEN` differ?
+5. What conditions transition `CLOSED` to `OPEN`?
+6. Why doesn't `OPEN` mean the dependency is completely shut down?
+7. What role does `HALF_OPEN` play in recovery?
+8. Why must `HALF_OPEN` constrain concurrency?
+9. When is a single successful `HALF_OPEN` probe insufficient to prove full recovery?
+10. What happens if cooldown is too short?
+11. What happens if cooldown is too long?
+12. What issues does a monotonic clock prevent compared to wall-clock time?
+13. How does a generation token protect against late-completing calls?
+14. Why shouldn't a mutex be held across an entire network call?
+15. How do count-based and time-based sliding windows differ?
+16. Why does minimum number of calls matter under low traffic?
+17. How does a 100% failure rate across 1 sample differ from 1,000 samples?
+18. What can slow-call rate reveal even when HTTP 200 responses stay high?
+19. Should a legitimate batch export share the same slow threshold as interactive search?
+20. Should HTTP 400 validation errors count as dependency failures?
+21. How can an attacker cause DoS by poisoning a global breaker?
+22. How should upstream HTTP 401/403 errors be investigated separately?
+23. How does HTTP 429 differ from 5xx in retry and throttling contracts?
+24. Does a connection timeout prove injection is occurring?
+25. Why should error classification live in an adapter with business context?
+26. How does a timeout differ from a circuit breaker?
+27. Does a client timeout automatically terminate a query running on the database?
+28. How does a bulkhead differ from a circuit breaker?
+29. How does a rate limiter differ from a circuit breaker?
+30. What problems do bounded queues and backpressure prevent?
+31. Why can unbounded retries worsen dependency overload?
+32. How can multi-layer retries multiply requests exponentially?
+33. How should retries behave upon catching `CircuitOpen`?
+34. How does an overall deadline differ from a per-attempt timeout?
+35. Why do idempotency keys matter when a provider times out after a side effect?
+36. Which operation properties govern fail-open vs fail-closed decisions?
+37. Why must a permission service outage not result in allow-all?
+38. Why can falling back to price `0` introduce an integrity bug?
+39. What cross-tenant risks come with cached fallbacks?
+40. What does SQL parameterization solve that a breaker cannot?
+41. Can raw `ORDER BY` remain injectable even when `WHERE` is parameterized?
+42. How should database statement timeouts and breakers work together?
+43. Why isn't one tenant's overly expensive DB query necessarily a global backend outage?
+44. How can NoSQL query operators/regexes inflate query cost?
+45. Do GraphQL variables automatically prevent injection inside resolvers?
+46. How do query depth/complexity limits differ from per-resolver breakers?
+47. How can N+1 GraphQL fan-out cascade failures?
+48. Can an HTTP breaker block ReDoS running on the event loop?
+49. When should regex/XML/template processing be isolated into dedicated workers?
+50. Which control beyond a breaker is required for XXE network fetches?
+51. Do `shell:false` and process timeouts replace a CLI option allowlist?
+52. What resources must be bounded for a hung subprocess?
+53. Can a per-URL breaker replace an SSRF destination policy?
+54. Why are raw URLs dangerous as breaker keys?
+55. What happens to metrics and memory with unbounded per-tenant breakers?
+56. How can a prompt-injected agent cause tool-call amplification?
+57. Must agent tool authorization occur before or after the breaker?
+58. Where do LLM step/token/cost budgets differ from backend breakers?
+59. Why must an `OPEN` breaker never allow falling back to a broader-privilege tool?
+60. How do local per-pod breakers differ from a centralized gateway breaker?
+61. What happens if 100 pods start probing simultaneously after cooldown?
+62. Does restarting a process mean the downstream service recovered?
+63. What new dependency does shared Redis breaker state introduce?
+64. Which metrics confirm why a breaker opened?
+65. Why shouldn't raw SQL, prompts, or URLs be placed in metric labels?
+66. Does a tripped breaker prove an ongoing attack?
+67. What evidence separates an expensive-query attack from a DB maintenance outage?
+68. Does clean YAML/policy parsing guarantee correct enforcement?
+69. How does a fake clock benefit unit tests?
+70. Do unit tests on a breaker replace integration tests with real DB drivers?
+71. How should concurrent `HALF_OPEN` probes be tested without flaky sleeps?
+72. What invariants must hold for async timeouts and cancellation?
+73. When does fast failure during `OPEN` still fail to stop ingress DDoS?
+74. Why are both canary rollouts and positive tests needed when enabling a breaker?
+75. How should residual risk be assessed if a breaker limits calls while injection remains unpatched?
+76. Describe a triage runbook for an unexpected breaker `OPEN` event that preserves authorization and availability.
 
-## 46. Tổng kết
+## 46. Summary
 
-**Circuit breaker** là cơ chế resilience có mục tiêu cụ thể: khi một dependency liên tục **thất bại hoặc trở nên quá chậm**, hệ thống tạm **ngừng gửi thêm outbound calls**, sau đó kiểm tra hồi phục bằng số lượng nhỏ probes trước khi phục vụ bình thường. State machine **CLOSED → OPEN → HALF_OPEN**, failure classifier, sliding window, minimum samples, cooldown và probe concurrency phải được thiết kế cùng nhau; một threshold không gắn với workload/SLO có thể tạo false-open hoặc bỏ qua overload.
+A **circuit breaker** is a targeted resilience mechanism: when a dependency repeatedly **fails or becomes too slow**, the system temporarily **stops sending new outbound calls**, then verifies recovery with a small number of probes before resuming normal service. The **CLOSED → OPEN → HALF_OPEN** state machine, failure classifier, sliding window, minimum sample count, cooldown, and probe concurrency must be designed cohesively; thresholds decoupled from workload and SLOs trigger false opens or miss saturation.
 
-Trong module phòng chống injection, circuit breaker có thể giảm tác động lan truyền khi truy vấn SQL/NoSQL hoặc GraphQL resolver gây bão downstream, khi HTTP/SSRF integration hoặc LLM tool backend không đáp ứng, hay khi một isolated parser service bị quá tải. Tuy nhiên **breaker không sửa cú pháp injection, không xác thực quyền, không dừng local CPU work đã treo và không hủy automatically những query/process in-flight**. Các kiểm soát gốc vẫn là **parameterized queries, typed builders/identifier allowlists, context-aware encoding, safe argv, XML/regex/template parser restrictions, tool authorization, query/size/depth/time budgets và least privilege**.
+In injection prevention, circuit breakers curb cascading impact when SQL/NoSQL queries or GraphQL resolvers overload downstream backends, when HTTP/SSRF integrations or LLM tool backends stop responding, or when an isolated parser service saturates. Still, **breakers never fix injection syntax, enforce authorization, preempt already-running local CPU work, or automatically cancel in-flight queries and processes**. Root controls remain **parameterized queries, typed builders and identifier allowlists, context-aware encoding, safe argv, XML/regex/template parser restrictions, tool authorization, query/size/depth/time budgets, and least privilege**.
 
-Khả năng chịu tải bền vững cần cả **timeout/end-to-end deadlines, retry budgets, idempotency, bulkhead, bounded queue/backpressure, per-tenant quotas, ingress admission và resource isolation**. Fallback phải giữ **authorization, tenant isolation, data integrity và thông tin nhạy cảm**; đặc biệt permission/payment workflows thường phải fail safe chứ không tự “thành công” khi dependency OPEN. Trong hệ thống nhiều replicas, cần kiểm soát thundering herd, startup resets, distributed state trade-offs và những đường gọi bypass breaker.
+Sustained resilience also demands **timeouts and end-to-end deadlines, retry budgets, idempotency, bulkheads, bounded queues and backpressure, per-tenant quotas, ingress admission, and resource isolation**. Fallbacks must uphold **authorization, tenant isolation, data integrity, and sensitive-data protections**; permission and payment workflows in particular must fail safe rather than faking success when a dependency is `OPEN`. Across multi-replica deployments, watch for thundering herds, startup resets, distributed-state trade-offs, and call paths bypassing the breaker.
 
-Để vận hành tin cậy, cấu hình breaker cần owner, version và error semantics rõ; metrics/alerts đo **user-visible SLO, dependency errors, slow calls, retries, blocked calls và recovery**, không dùng untrusted payload làm labels. Triển khai qua sandbox tests, canary, runtime verification; có runbook cho dependency outages, breaker poisoning, false opens và incident injection. Không đánh đồng `OPEN` với “đã phát hiện tấn công”, cũng không gọi `CLOSED` là “ứng dụng an toàn trước injection”.
+For reliable operations, breaker policies need clear owners, versioning, and error semantics; metrics and alerts must track **user-visible SLOs, dependency failures, slow calls, retries, blocked calls, and recovery**, never exposing untrusted payloads in labels. Roll out through sandbox testing, canaries, and runtime validation, backed by runbooks separating dependency outages, breaker poisoning, false opens, and injection incidents. Never equate `OPEN` with "attack detected," nor `CLOSED` with "injection-safe."
 
-**Câu hỏi cuối cùng:** “Khi một input không đáng tin làm dependency chạy quá chậm hoặc thất bại, chúng ta có thể **ngừng nhân tải và hồi phục có giới hạn**, trong khi vẫn bảo đảm parser/query đúng cú pháp, quyền và dữ liệu không bị sai, tài nguyên không bị chiếm vô hạn và người dùng hợp lệ không bị attacker ép mở breaker toàn cục hay không?”
-
+**Final question:** "When untrusted input makes a dependency too slow or fail repeatedly, can we **halt load amplification and recover safely within bounds** while ensuring parsers and queries keep valid syntax, permissions and data remain intact, resources stay bounded, and attackers cannot force a global breaker open against legitimate users?"

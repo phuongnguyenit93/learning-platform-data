@@ -1,32 +1,32 @@
-# Escalation quá hạn trong Access Recertification: chuyển cấp đúng người, xử lý đúng rủi ro và xác minh thu hồi
+# Overdue Escalation in Access Recertification: Routing to the Right Owner, Handling Risk Properly, and Verifying Revocation
 
-**Escalation quá hạn (overdue escalation)** trong **Access Recertification** là quy trình **phát hiện, nhắc nhở, chuyển cấp, can thiệp và theo dõi xử lý** những hạng mục rà soát quyền truy cập **không có quyết định hợp lệ hoặc chưa được khắc phục trước thời hạn cam kết**. Mục tiêu không chỉ là thúc đẩy người review bấm một nút trong hệ thống mà là bảo đảm **quyền có rủi ro không bị giữ vô thời hạn vì thiếu phản hồi**, các quyết định được đưa ra **đúng thẩm quyền** và những yêu cầu thu hồi **được thực thi thực sự**.
+**Overdue escalation** in **Access Recertification** is the process of **detecting, reminding, escalating, intervening, and tracking remediation** for access review items that **lack a valid decision or remain unremediated past their committed deadline**. The goal is not merely nudging reviewers to click a button, but ensuring **risky access is never retained indefinitely due to non-response**, decisions are made **with proper authority**, and revocation requests **are genuinely enforced**.
 
-Một chiến dịch recertification có thể gửi 2.000 mục cho các manager và application owner. Nếu 150 mục đã quá hạn, hệ thống cần biết **mục nào rủi ro cao, ai đang chịu trách nhiệm, nguyên nhân chậm, phải thông báo ai tiếp theo, có cần biện pháp hạn chế tạm thời không** và **khi nào được kết luận đã xử lý xong**. Những câu hỏi đó là phạm vi của overdue escalation.
+A recertification campaign might send 2,000 items to managers and application owners. If 150 items become overdue, the system must know **which items carry high risk, who is currently accountable, why they are delayed, whom to notify next, whether temporary restrictions are needed**, and **when the issue can be concluded as resolved**. Those questions define the scope of overdue escalation.
 
-Bài thuộc chương **Access recertification** của mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Ngữ cảnh lớn hơn là **quản lý vòng đời danh tính (IAM) theo Joiner–Mover–Leaver (JML)**: xác minh danh tính, tạo account, cấp quyền, rà soát khi thay đổi nhiệm vụ và thu hồi khi kết thúc quan hệ làm việc. Escalation phải nối dữ liệu từ **HR/VMS, IAM/IGA, IdP/SSO, SCIM, RBAC/ABAC, PAM/PIM, service account và kiểm toán** để tránh **quyền truy cập tồn dư**.
+This lesson belongs to the **Access recertification** chapter of module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. The broader context is **Joiner–Mover–Leaver (JML) IAM lifecycle management**: identity proofing, account creation, access provisioning, review upon duty changes, and revocation when a relationship ends. Escalation must connect data across **HR/VMS, IAM/IGA, IdP/SSO, SCIM, RBAC/ABAC, PAM/PIM, service accounts, and auditing** to prevent **residual access**.
 
-**Nguyên tắc cốt lõi:** **Quá hạn không tự đồng nghĩa “được giữ quyền”, cũng không luôn đồng nghĩa “xóa ngay quyền”**. Quyết định phụ thuộc **chính sách, rủi ro, loại quyền, trạng thái JML, khả năng xác minh và tác động vận hành**. Với quyền đặc quyền hoặc chủ thể đã Leaver, sự chậm trễ phải được xử lý như một vấn đề bảo mật có thời hạn; với hệ thống production phụ thuộc service account, cần kiểm soát bù trừ và kế hoạch thay đổi an toàn.
+**Core principle:** **Overdue neither automatically means “keep access” nor always means “delete access immediately.”** The decision depends on **policy, risk, access type, JML state, verifiability, and operational impact**. For privileged rights or Leaver subjects, delays must be treated as time-bound security issues; for production systems relying on service accounts, compensating controls and safe change plans are required.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **escalation quá hạn** và phân biệt nó với **reminder, reviewer reassignment, access certification, remediation và incident response**.
-2. Xác định các loại quá hạn: **chưa review, thiếu thông tin, chưa được phê duyệt, chưa thu hồi, chưa readback, ngoại lệ quá hạn**.
-3. Thiết kế **deadline, SLA/SLO nội bộ, timer, ngưỡng rủi ro, tuyến escalation và tiêu chí đóng** có thể kiểm toán.
-4. Tránh hai sai lầm: **auto-KEEP khi không ai phản hồi** và **auto-REVOKE mù quáng gây gián đoạn hệ thống quan trọng**.
-5. Chọn reviewer dự phòng, owner và cấp quản lý phù hợp; kiểm tra **ủy quyền, xung đột lợi ích/SoD** khi chuyển cấp.
-6. Phân biệt **review decision completion** với **remediation completion** và **verified effective access**.
-7. Liên hệ các sự kiện **Joiner–Mover–Leaver**, contractor, federated subject và workload/service account với ưu tiên escalation.
-8. Thiết kế thông báo, workflow, bảng điều khiển, log, bằng chứng và các phép đo chất lượng.
-9. Áp dụng quy trình escalation cho quyền **privileged, data export, token, session, direct grant và entitlement đa ứng dụng**.
+1. Explain **overdue escalation** and distinguish it from **reminders, reviewer reassignment, access certification, remediation, and incident response**.
+2. Classify overdue types: **unreviewed, missing info, unapproved, unrevoked, un-read-back, and expired exceptions**.
+3. Design auditable **deadlines, internal SLAs/SLOs, timers, risk thresholds, escalation paths, and closure criteria**.
+4. Avoid two mistakes: **auto-KEEP when nobody responds** and **blind auto-REVOKE disrupting critical systems**.
+5. Select backup reviewers, owners, and appropriate management levels; check **delegation, conflicts of interest/SoD** during escalation.
+6. Distinguish **review decision completion** from **remediation completion** and **verified effective access**.
+7. Connect **Joiner–Mover–Leaver** events, contractors, federated subjects, and workload/service accounts to escalation priorities.
+8. Design notifications, workflows, dashboards, logs, evidence, and quality metrics.
+9. Apply escalation workflows to **privileged access, data export, tokens, sessions, direct grants, and cross-app entitlements**.
 
-## 2. Access recertification là gì và escalation nằm ở đâu?
+## 2. What Is Access Recertification and Where Does Escalation Fit?
 
-**Access recertification** là quá trình một người hoặc bộ phận **có thẩm quyền** xác nhận lại những quyền đang được cấp: **còn cần, đúng phạm vi, phù hợp nhiệm vụ và chính sách hay không**. Nó thường là một loại access review được tổ chức theo chiến dịch, theo rủi ro hoặc theo sự kiện.
+**Access recertification** is the process by which an **authorized** person or body re-confirms existing granted entitlements: **whether they are still needed, properly scoped, aligned with duties, and compliant with policy**. It is typically an access review organized by campaign, risk, or event.
 
-Một item minh họa:
+An illustrative item:
 
 ~~~text
 Review item: RI-904
@@ -40,217 +40,217 @@ Status:       PENDING_REVIEW
 Risk:         HIGH
 ~~~
 
-Nếu hết hạn mà chưa có quyết định KEEP/REVOKE/MODIFY hợp lệ, item trở thành **review overdue**. Nếu reviewer đã chọn REVOKE nhưng target CRM vẫn cho export sau hạn xử lý, item là **remediation overdue**. Chúng đều cần escalation nhưng **không dùng cùng một kịch bản xử lý**.
+If the deadline passes without a valid KEEP/REVOKE/MODIFY decision, the item becomes **review overdue**. If the reviewer picked REVOKE yet the target CRM still allows export past the execution deadline, the item is **remediation overdue**. Both need escalation, yet **they do not follow the same playbook**.
 
-### 2.1. Phân biệt các hoạt động
+### 2.1. Distinguishing Activities
 
-| Hoạt động | Mục đích | Có thay thế escalation không? |
+| Activity | Purpose | Replaces Escalation? |
 |---|---|---|
-| **Reminder** | Nhắc người chịu trách nhiệm trước/gần hạn | Không; chỉ là bước giao tiếp |
-| **Escalation** | Chuyển trách nhiệm hoặc mức ưu tiên đến người có thẩm quyền cao/phù hợp hơn | Chính là cơ chế xử lý tồn đọng |
-| **Reassignment** | Chuyển item tới reviewer thay thế đủ thẩm quyền | Có thể là một hành động escalation |
-| **Certification decision** | KEEP, REVOKE, MODIFY, ESCALATE... | Chưa chứng minh quyền đã thay đổi |
-| **Remediation** | Gỡ hoặc giảm quyền theo quyết định | Có thể bị quá hạn riêng |
-| **Readback/verification** | Chứng minh target thực sự áp trạng thái mong muốn | Điều kiện đóng của nhiều item |
-| **Security incident** | Ứng phó khi có nghi vấn lạm dụng/compromise hoặc nguy cơ cấp bách | Có thể chạy đồng thời, không chờ campaign |
-| **Exception management** | Quản lý trường hợp chưa thể khắc phục ngay với risk owner và expiry | Không phải cách đóng item giả tạo |
+| **Reminder** | Alerts the accountable party before/near deadline | No; communication step only |
+| **Escalation** | Transfers accountability or priority to higher/more suitable authority | It is the backlog-resolution mechanism |
+| **Reassignment** | Moves item to an authorized alternate reviewer | Can be one action within escalation |
+| **Certification decision** | KEEP, REVOKE, MODIFY, ESCALATE... | Does not prove access changed |
+| **Remediation** | Removes or narrows access per decision | Can become overdue separately |
+| **Readback/verification** | Proves target genuinely applied desired state | Closure condition for many items |
+| **Security incident** | Responds to suspected abuse/compromise or urgent danger | Can run in parallel without waiting for campaign |
+| **Exception management** | Tracks cases not yet remediable with risk owner and expiry | Not a way to artificially close items |
 
-**“Đã gửi email nhắc” không phải “đã escalation thành công”.** Phải biết người được chuyển cấp đã nhận trách nhiệm, đưa ra hành động, và kết quả có được xác minh hay không.
+**“Reminder email sent” is not “escalation succeeded.”** You must know whether the escalated recipient accepted responsibility, took action, and whether the outcome was verified.
 
-## 3. Bốn đồng hồ thời hạn cần tách biệt
+## 3. Four Separate Deadline Clocks
 
-Một hệ thống có thể gắn một mục recertification với nhiều thời điểm:
+A system can bind a recertification item to multiple timestamps:
 
-1. **Review due time**: Hạn reviewer phải đưa ra quyết định hợp lệ.
-2. **Remediation due time**: Hạn áp quyết định REVOKE/MODIFY vào target.
-3. **Verification due time**: Hạn thu thập readback hoặc negative test theo chính sách.
-4. **Access expiry / JML effective time**: Mốc mà quyền **không còn được phép tồn tại**, độc lập với lịch campaign.
+1. **Review due time**: Deadline for the reviewer to submit a valid decision.
+2. **Remediation due time**: Deadline to apply REVOKE/MODIFY at the target.
+3. **Verification due time**: Deadline to capture readback or negative tests per policy.
+4. **Access expiry / JML effective time**: Moment access **is no longer allowed to exist**, independent of campaign schedule.
 
-Ví dụ:
+Example:
 
 ~~~text
-03/12    Campaign giao item cho reviewer
-08/12    Hạn reviewer quyết định
-09/12    Reviewer chọn REVOKE (đã trễ 1 ngày)
-10/12    Hạn connector gỡ quyền
-11/12    Target vẫn cho phép -> remediation overdue
-12/12    Hạn readback -> verification overdue
+03/12    Campaign assigns item to reviewer
+08/12    Reviewer decision deadline
+09/12    Reviewer selects REVOKE (already 1 day late)
+10/12    Connector access-removal deadline
+11/12    Target still allows -> remediation overdue
+12/12    Readback deadline -> verification overdue
 
-Nhưng:
-07/12    Contractor đã hết engagement.
-         Quyền contractor phải được xử lý theo
-         chính sách Leaver ngay từ 07/12,
-         KHÔNG đợi tới hạn campaign 08–12/12.
+However:
+07/12    Contractor's engagement ended.
+         Contractor access must be handled per
+         Leaver policy starting 07/12,
+         DO NOT wait for campaign deadlines 08–12/12.
 ~~~
 
-**Mốc sự kiện bảo mật có thể đến trước hạn review.** Một hệ thống escalation tốt không dùng deadline campaign để hợp thức hóa cửa sổ quyền sai sau Leaver.
+**Security event milestones can arrive before the review deadline.** A sound escalation system never uses a campaign deadline to legitimize an improper access window after Leaver.
 
-### 3.1. SLA, SLO và policy deadline
+### 3.1. SLA, SLO, and Policy Deadline
 
-- **Deadline:** Mốc cụ thể của item/campaign.
-- **SLA nội bộ:** Cam kết trách nhiệm và thời gian giữa các nhóm, nếu tổ chức thiết lập.
-- **SLO vận hành:** Mục tiêu đo chất lượng xử lý, có thể khác nghĩa vụ bắt buộc.
-- **Policy enforcement deadline:** Thời điểm quyền phải mất hiệu lực theo chính sách.
+- **Deadline:** Specific cutoff for an item/campaign.
+- **Internal SLA:** Accountability and timing commitment between teams, if established by the organization.
+- **Operational SLO:** Processing quality target, which may differ from mandatory obligations.
+- **Policy enforcement deadline:** Time when access must lose effect per policy.
 
-Không có quy tắc quốc tế chung rằng mọi item phải escalation sau “ba ngày”. Các khoảng xử lý phải được **business owner, IAM governance và security** thiết kế theo rủi ro và yêu cầu thực tế.
+There is no universal international rule requiring escalation after “three days.” Handling intervals must be designed by **business owners, IAM governance, and security** based on risk and operational realities.
 
-## 4. Các trạng thái quá hạn cần được phân loại
+## 4. Overdue States That Must Be Classified
 
-| Loại quá hạn | Biểu hiện | Owner thường liên quan | Hành động ưu tiên |
+| Overdue Type | Symptom | Typical Owners Involved | Priority Action |
 |---|---|---|---|
-| **Assignment overdue** | Item chưa có reviewer đủ thẩm quyền | Campaign owner, manager hierarchy | Chỉ định reviewer đúng |
-| **Decision overdue** | Reviewer chưa chọn KEEP/REVOKE/MODIFY | Reviewer, reviewer manager, resource owner | Nhắc, chuyển cấp, đánh giá rủi ro |
-| **Information overdue** | Thiếu bằng chứng, không rõ permission | App owner, IAM data steward | Bổ sung dữ liệu, không quyết định bừa |
-| **Approval overdue** | Đã đề nghị ngoại lệ nhưng người duyệt không trả lời | Risk owner, approver delegate | Escalate phê duyệt độc lập |
-| **Remediation overdue** | REVOKE/MODIFY chưa áp được | IAM provisioning, target owner | Sửa connector/target, bù trừ |
-| **Verification overdue** | Đã thao tác nhưng không xác minh quyền hiệu dụng | Target owner, verification team | Readback, negative test phù hợp |
-| **Exception expiry overdue** | Ngoại lệ hết TTL vẫn chưa đóng/đánh giá | Risk owner, security | Rà soát hoặc chặn theo policy |
-| **Ownership overdue** | Reviewer hoặc service owner đã Leaver | HR/VMS, service catalog owner | Reassign, ngăn quyền mồ côi |
+| **Assignment overdue** | Item lacks an authorized reviewer | Campaign owner, manager hierarchy | Assign the right reviewer |
+| **Decision overdue** | Reviewer has not chosen KEEP/REVOKE/MODIFY | Reviewer, reviewer manager, resource owner | Remind, escalate, assess risk |
+| **Information overdue** | Missing evidence, unclear permissions | App owner, IAM data steward | Supplement data, do not guess |
+| **Approval overdue** | Exception proposed yet approver unresponsive | Risk owner, approver delegate | Escalate independent approval |
+| **Remediation overdue** | REVOKE/MODIFY not yet applied | IAM provisioning, target owner | Fix connector/target, compensating control |
+| **Verification overdue** | Operation sent yet effective access unverified | Target owner, verification team | Readback, appropriate negative tests |
+| **Exception expiry overdue** | Exception past TTL still unclosed/unreviewed | Risk owner, security | Re-review or block per policy |
+| **Ownership overdue** | Reviewer or service owner became Leaver | HR/VMS, service catalog owner | Reassign, prevent orphan rights |
 
-**Không gộp các loại này thành một nhãn “PENDING”.** Nếu không có reason code, đội vận hành dễ gửi email nhầm người và bỏ lỡ quyền rủi ro cao đang còn hiệu lực.
+**Do not lump all of these under one “PENDING” label.** Without reason codes, operations teams easily email the wrong people and overlook high-risk access still in effect.
 
-## 5. Tại sao escalation quá hạn là một kiểm soát bảo mật?
+## 5. Why Is Overdue Escalation a Security Control?
 
-Recertification thường có nhiều đơn vị tham gia: manager hiểu nhiệm vụ, app owner hiểu permission, security hiểu SoD, IAM vận hành connector. Việc review bị tồn đọng có thể do người duyệt bận, rời công ty, không hiểu quyền hoặc dữ liệu nguồn sai.
+Recertification spans multiple groups: managers understand duties, app owners understand permissions, security understands SoD, and IAM operates connectors. Reviews stall when reviewers are busy, depart, misunderstand privileges, or source data is wrong.
 
-Không có escalation, những item này sẽ:
+Without escalation, such items will:
 
-- Tiếp tục được xem như **quyền hợp lệ do chưa ai bác bỏ**.
-- Tạo **privilege creep** sau Mover và khi dự án kết thúc.
-- Duy trì các quyền **admin/export/delete** không ai xác nhận.
-- Che giấu **account không còn owner**, service principal bỏ dùng.
-- Khiến campaign báo “đã xong” trong khi **REVOKE chưa áp**.
-- Tăng thời gian hệ thống chấp nhận **token/session/grant cũ**.
-- Để nguy cơ **SoD conflict, cross-tenant access** và ngoại lệ kéo dài.
+- Keep being treated as **valid access because nobody rejected them**.
+- Cause **privilege creep** after Mover and project completion.
+- Retain unconfirmed **admin/export/delete** rights.
+- Mask **ownerless accounts** and abandoned service principals.
+- Make campaigns report “done” while **REVOKE remains unapplied**.
+- Lengthen the window where systems accept **stale tokens/sessions/grants**.
+- Leave **SoD conflicts, cross-tenant access**, and lingering exceptions open.
 
-**Escalation tạo cơ chế trách nhiệm và xử lý**, nhưng chỉ hiệu quả nếu nó có **đầu ra xác minh được**. Gửi thông báo hàng ngày không tự làm tăng an toàn khi không ai có quyền giải quyết.
+**Escalation establishes accountability and resolution**, yet works only if it produces **verifiable outcomes**. Sending daily emails adds no security when nobody has authority to resolve the issue.
 
-## 6. Phân tầng rủi ro để chọn đường escalation
+## 6. Risk Stratification to Choose Escalation Paths
 
-Cùng quá hạn một ngày, quyền `wiki.read` và `production.admin` không nên được xử lý như nhau.
+One day overdue for `wiki.read` vs. `production.admin` must not receive the same handling.
 
-| Nhóm rủi ro minh họa | Ví dụ | Hướng escalation |
+| Illustrative Risk Tier | Example | Escalation Direction |
 |---|---|---|
-| **Thấp** | Đọc tài liệu nội bộ không nhạy cảm | Nhắc reviewer, chuyển owner theo lịch |
-| **Trung bình** | Sửa ticket/dữ liệu dự án có giới hạn | Escalate manager/app owner nếu thiếu quyết định |
-| **Cao** | Export dữ liệu nhạy cảm, access cross-project | Security/data owner phối hợp, hạn chế tạm thời khi cần |
-| **Rất cao/đặc quyền** | Cloud admin, IdP admin, signing key, production secret | Ưu tiên xử lý; có thể hạn chế/thu hồi trước theo policy |
-| **Đã mất eligibility** | Leaver, contractor hết hạn, compromised identity | Trigger JML/incident ngay; campaign không trì hoãn revoke |
+| **Low** | Reading non-sensitive internal docs | Remind reviewer, route to owner on schedule |
+| **Medium** | Editing limited project tickets/data | Escalate to manager/app owner if decision missing |
+| **High** | Exporting sensitive data, cross-project access | Security/data owner coordination, temporary limit if needed |
+| **Very high/privileged** | Cloud admin, IdP admin, signing keys, production secrets | Prioritize handling; may temporarily restrict/revoke upfront per policy |
+| **Lost eligibility** | Leaver, expired contractor, compromised identity | Trigger JML/incident immediately; campaign never delays revoke |
 
-### 6.1. Những yếu tố cần chấm rủi ro
+### 6.1. Risk-Scoring Factors
 
 - **Action:** read, write, export, approve, delete, administer.
-- **Resource:** production/staging, tenant, dự án, phân loại dữ liệu.
-- **Privilege reach:** Có thể cấp quyền cho người khác, sửa policy hoặc credential không?
+- **Resource:** production/staging, tenant, project, data classification.
+- **Privilege reach:** Can it grant access to others, alter policies, or access credentials?
 - **Subject:** Human, contractor, guest, service account, privileged persona.
 - **Identity state:** Active, suspended, Mover, engagement ended, unknown.
-- **Grant provenance:** Role chuẩn, direct grant, JIT, ngoại lệ, quyền không có owner.
-- **Authentication/session:** Có token/credential/phiên dài hạn không?
-- **Data confidence:** Snapshot, đồng bộ IdP/SCIM/target có đáng tin không?
-- **Remediation feasibility:** Gỡ an toàn được ngay hay cần phụ thuộc production?
-- **Threat intelligence:** Có dấu hiệu abuse/compromise đang diễn ra không?
+- **Grant provenance:** Standard role, direct grant, JIT, exception, unowned access.
+- **Authentication/session:** Are long-lived tokens/credentials/sessions present?
+- **Data confidence:** Are snapshot and IdP/SCIM/target sync trustworthy?
+- **Remediation feasibility:** Safe to remove immediately or has production dependencies?
+- **Threat intelligence:** Are signs of ongoing abuse/compromise present?
 
-**Risk tier không do requester/reviewer tự khai một cách tùy ý.** Nên dựa trên entitlement catalog, resource classification, chính sách, source-of-truth và security signals.
+**Risk tiers must not be arbitrarily self-declared by requesters/reviewers.** Base them on the entitlement catalog, resource classification, policies, sources of truth, and security signals.
 
-## 7. Ma trận escalation minh họa theo thời gian
+## 7. Illustrative Time-Based Escalation Matrix
 
-Một ma trận vận hành có thể thiết kế theo **T = hạn ra quyết định**, với các khoảng **chỉ là ví dụ cho bài học**:
+An operational matrix may anchor on **T = decision deadline**, with intervals **strictly illustrative for learning**:
 
-| Mốc minh họa | Trạng thái | Đối tượng nhận | Hành động |
+| Illustrative Milestone | State | Recipients | Action |
 |---|---|---|---|
-| **T−5 ngày làm việc** | Sắp đến hạn | Reviewer | Nhắc nhiệm vụ, danh sách item cần review |
-| **T−1 ngày** | Gần hạn | Reviewer và delegate đã đăng ký | Nêu mức ưu tiên và cách escalation |
-| **T** | Đến hạn | Reviewer/campaign owner | Xác nhận item chưa có quyết định |
-| **T+1 ngày** | Quá hạn mức 1 | Reviewer manager + app/data owner | Yêu cầu xử lý hoặc reassign có lý do |
-| **T+3 ngày** | Quá hạn mức 2 | IAM governance + risk owner | Quyết định hạn chế quyền/ngoại lệ theo rủi ro |
-| **T+5 ngày** | Quá hạn mức 3 | Security lead/đơn vị điều hành thích hợp | Kích hoạt quy trình xử lý tồn đọng nghiêm trọng |
-| **Sau quyết định REVOKE** | Remediation timer riêng | Connector/target owner | Áp thay đổi và xác minh trong SLA của loại quyền |
+| **T−5 business days** | Approaching due | Reviewer | Task reminder, list of items to review |
+| **T−1 day** | Nearly due | Reviewer and registered delegate | Highlight priority and escalation path |
+| **T** | Due | Reviewer/campaign owner | Flag undecided items |
+| **T+1 day** | Overdue Level 1 | Reviewer manager + app/data owner | Require action or justified reassignment |
+| **T+3 days** | Overdue Level 2 | IAM governance + risk owner | Decide risk-based restriction/exception |
+| **T+5 days** | Overdue Level 3 | Security lead/appropriate executive unit | Trigger critical backlog resolution |
+| **After REVOKE decision** | Separate remediation timer | Connector/target owner | Apply and verify within privilege SLA |
 
-**Các mốc trên không phải khuyến nghị bắt buộc hay con số chuẩn.** Đối với tài khoản Leaver hoặc đặc quyền có dấu hiệu bị lạm dụng, phải xử lý **ngay theo chính sách**, không đợi T+3/T+5. Với quyền thường gắn công việc sống, escalation có thể ưu tiên **reassignment và xác minh nhu cầu** trước khi gián đoạn hệ thống.
+**These milestones are neither mandatory recommendations nor universal numbers.** Leaver accounts or privileges showing signs of abuse must be handled **immediately per policy**, never waiting for T+3/T+5. For routine access tied to live jobs, escalation may prioritize **reassignment and need verification** before disrupting systems.
 
-### 7.1. Business days hay calendar days?
+### 7.1. Business Days or Calendar Days?
 
-Nên định nghĩa rõ:
+Explicitly define:
 
-- Hạn tính theo **ngày làm việc** hay **ngày dương lịch**.
-- Timezone, giờ kết thúc, ngày nghỉ và múi giờ của reviewer.
-- Khi nào timer dừng/tạm dừng hợp lệ: ví dụ chờ sửa dữ liệu nguồn có owner.
-- Có quyền gia hạn deadline không, ai phê duyệt và giới hạn bao nhiêu lần.
-- Mốc JML/thu hồi quyền theo chính sách **không bị kéo dài** chỉ vì gia hạn review.
+- Whether deadlines count **business days** or **calendar days**.
+- Timezone, cutoff hour, holidays, and reviewer timezone.
+- When timers may validly pause: e.g., awaiting source-data repair with an assigned owner.
+- Whether deadline extensions are permitted, who approves them, and how many times.
+- Policy-mandated JML/revocation milestones **must not be extended** merely because review deadlines moved.
 
-Tránh thay đổi `dueAt` trực tiếp để “xóa nợ quá hạn”; phải lưu **originalDueAt, extendedDueAt, extensionReason, approver và audit trail**.
+Avoid editing `dueAt` directly to “wipe overdue debt”; preserve **originalDueAt, extendedDueAt, extensionReason, approver, and audit trail**.
 
-## 8. Escalation cần định tuyến đến đúng người
+## 8. Escalation Must Route to the Right Person
 
-Tuyến escalations là **chuỗi trách nhiệm**, không chỉ là sơ đồ cấp bậc.
+Escalation paths represent an **accountability chain**, not merely an org chart.
 
 ~~~text
 Review item
-  ├─ Reviewer hiện tại
+  ├─ Current reviewer
   ├─ Reviewer delegate / backup reviewer
-  ├─ Manager hoặc sponsor có thẩm quyền
+  ├─ Authorized manager or sponsor
   ├─ Application / resource / data owner
   ├─ IAM campaign owner + connector owner
   ├─ Security / privileged access / SoD owner
-  └─ Risk owner và leadership theo mức nghiêm trọng
+  └─ Risk owner and leadership per severity
 ~~~
 
-### 8.1. Những trường hợp phải reassign
+### 8.1. Cases Requiring Reassignment
 
-- Reviewer đã **Leaver** hoặc engagement của reviewer đã hết.
-- Reviewer Mover, không còn phụ trách resource.
-- Reviewer đang nghỉ phép dài ngày; delegate được xác minh.
-- Reviewer có xung đột lợi ích, đang tự review quyền của mình.
-- Reviewer không biết entitlement nghĩa là gì, cần app owner.
-- Item không có owner hoặc bị gán nhầm do identity mapping sai.
+- Reviewer became **Leaver** or reviewer's engagement ended.
+- Reviewer became Mover and no longer manages the resource.
+- Reviewer is on extended leave; verified delegate exists.
+- Reviewer has a conflict of interest, reviewing their own access.
+- Reviewer lacks entitlement context; app owner needed.
+- Item is unowned or misassigned due to wrong identity mapping.
 
-**Không thay người review bằng một tài khoản generic admin** để đánh dấu KEEP hàng loạt. Reviewer mới phải có căn cứ thẩm quyền, scope và khả năng giải thích quyết định.
+**Never replace a reviewer with a generic admin account** to bulk-mark KEEP. The new reviewer must hold authority, scope, and ability to justify decisions.
 
-### 8.2. Quản lý reviewer delegation
+### 8.2. Managing Reviewer Delegation
 
-Một delegate có thể xử lý thay khi manager vắng, nhưng cần kiểm:
+A delegate can act while a manager is away, provided checks verify:
 
-1. Ai cấp ủy quyền và giới hạn thời gian?
-2. Delegate được xem những item/resource nào?
-3. Có quyền quyết định quyền nhạy cảm hay chỉ được chuyển tiếp?
-4. Có vi phạm SoD hoặc tự chứng nhận không?
-5. Audit lưu cả **reviewer ban đầu, delegate và decision actor** không?
+1. Who granted delegation and for what duration?
+2. Which items/resources may the delegate view?
+3. Can they decide on sensitive rights or only forward them?
+4. Does it create self-review or an SoD conflict?
+5. Does audit log both **original reviewer, delegate, and decision actor**?
 
-Delegation không nên trở thành cách bỏ kiểm soát “four-eyes” đối với đặc quyền.
+Delegation must never become a way to bypass “four-eyes” controls for high privileges.
 
-## 9. Workflow escalation từ phát hiện đến đóng
+## 9. Escalation Workflow from Detection to Closure
 
 ~~~mermaid
 flowchart TD
-    A["Campaign / Review item<br/>deadline + scope + owner"] --> B["Scheduler đánh giá<br/>clock + risk + JML state"]
-    B --> C{"Item đã có decision<br/>hợp lệ trước due?"}
-    C -->|Có| D{"Decision là<br/>KEEP hay REVOKE/MODIFY?"}
-    D -->|KEEP| K["Kiểm căn cứ + version<br/>Close review decision"]
-    D -->|REVOKE/MODIFY| R["Remediation timer<br/>Target update"]
-    C -->|Không| E["OVERDUE_REVIEW<br/>Risk-based escalation"]
-    E --> F{"Eligibility/sự cố<br/>đòi chặn khẩn?"}
-    F -->|Có| S["JML/Incident/PAM<br/>Xử lý ưu tiên ngay"]
-    F -->|Không| G["Reminder -> delegate<br/>manager -> owner/security"]
-    G --> H["Decision hoặc<br/>exception có approval"]
+    A["Campaign / Review item<br/>deadline + scope + owner"] --> B["Scheduler evaluates<br/>clock + risk + JML state"]
+    B --> C{"Valid decision before<br/>due time?"}
+    C -->|Yes| D{"Decision is<br/>KEEP or REVOKE/MODIFY?"}
+    D -->|KEEP| K["Verify basis + version<br/>Close review decision"]
+    D -->|REVOKE/MODIFY| R["Separate remediation timer<br/>Target update"]
+    C -->|No| E["OVERDUE_REVIEW<br/>Risk-based escalation"]
+    E --> F{"Eligibility/incident<br/>requires urgent block?"}
+    F -->|Yes| S["JML/Incident/PAM<br/>Immediate priority handling"]
+    F -->|No| G["Reminder -> delegate<br/>manager -> owner/security"]
+    G --> H["Decision or<br/>approved exception"]
     H --> D
     S --> R
-    R --> V["Readback role, ACL,<br/>token/session và API"]
-    V --> W{"Quyền hiệu dụng<br/>đạt desired state?"}
-    W -->|Có| X["VERIFIED_CLOSED<br/>Audit + evidence"]
-    W -->|Không / Unknown| Y["OVERDUE_REMEDIATION<br/>Owner + bù trừ + retry"]
+    R --> V["Readback role, ACL,<br/>token/session, and API"]
+    V --> W{"Effective access<br/>matches desired state?"}
+    W -->|Yes| X["VERIFIED_CLOSED<br/>Audit + evidence"]
+    W -->|No / Unknown| Y["OVERDUE_REMEDIATION<br/>Owner + compensating control + retry"]
     Y --> R
-    K --> Z["Theo dõi TTL,<br/>JML và recert tiếp"]
+    K --> Z["Monitor TTL,<br/>JML, and next recert"]
 ~~~
 
-**Sơ đồ mang tính tham khảo.** Một quyết định KEEP có thể cần đánh giá lại nếu trạng thái JML đổi trong lúc chờ; vì vậy không được “chốt” quyền dài hạn dựa trên dữ liệu cũ mà thiếu kiểm tra hiện hành.
+**Diagram is for reference.** A KEEP decision may require re-evaluation if JML state changes while waiting; therefore never “lock in” long-term access on stale data without current checks.
 
-### 9.1. Không đóng vì một email đã được gửi
+### 9.1. Do Not Close Just Because an Email Was Sent
 
-Trạng thái `ESCALATED` chỉ cho biết đã **bắt đầu chuyển cấp**. Các điều kiện đóng phải gắn với **decision hợp lệ** hoặc **remediation được xác minh**, tùy item và policy.
+Status `ESCALATED` only means **escalation began**. Closure conditions must tie to a **valid decision** or **verified remediation**, depending on item and policy.
 
-## 10. Mô hình trạng thái cho item quá hạn
+## 10. State Model for Overdue Items
 
-Một state machine minh họa:
+An illustrative state machine:
 
 ~~~text
 ASSIGNED
@@ -259,8 +259,8 @@ ASSIGNED
        ├── OVERDUE_L1
        ├── OVERDUE_L2
        ├── OVERDUE_L3
-       ├── NEEDS_INFORMATION (vẫn có owner/SLA)
-       ├── REASSIGNED (lưu lịch sử reviewer)
+       ├── NEEDS_INFORMATION (still has owner/SLA)
+       ├── REASSIGNED (retains reviewer history)
        └── DECISION_RECORDED
              ├── KEEP_VERIFIED_BY_POLICY
              ├── REVOKE_PENDING
@@ -280,60 +280,60 @@ EXCEPTION_APPROVAL_PENDING
   └── ESCALATED_TO_RISK_OWNER
 ~~~
 
-Các tên state không phải chuẩn của sản phẩm IGA nào. Điều quan trọng là **không mất lịch sử** khi item chuyển reviewer hoặc khi deadline được gia hạn. Một item có thể được gắn **cả decision overdue và high-risk flag**, và một item có thể cần reopen khi phát hiện quyền chưa thực sự biến mất.
+State names are not specific to any IGA product. What matters is **never losing history** when an item changes reviewers or extends a deadline. One item may carry **both decision-overdue and high-risk flags**, and an item may need reopening if access is found not to have disappeared.
 
-## 11. Cách xử lý khi reviewer không phản hồi
+## 11. Handling Unresponsive Reviewers
 
-Nếu item vẫn `PENDING_REVIEW` sau hạn:
+If an item stays `PENDING_REVIEW` past due:
 
-1. **Xác minh tình trạng item:** Có thật đang chờ quyết định không, hay hệ thống chưa nhận callback?
-2. **Kiểm trạng thái reviewer:** Vắng mặt, Mover, Leaver, thiếu quyền xem hoặc bị lỗi SSO?
-3. **Xác minh dữ liệu đủ:** Reviewer có thấy permission semantics, scope, account mapping không?
-4. **Nhắc có ngữ cảnh:** Nêu item/risk/deadline/next action.
-5. **Reassign hợp lệ:** Cho delegate, manager hoặc resource owner phù hợp.
-6. **Escalate theo risk:** Với quyền cao, security/risk owner cần xem xét hạn chế.
-7. **Ghi decision và provenance:** Người thực hiện, thời gian, nguồn/bằng chứng.
-8. **Đóng đúng chuẩn:** Decision completion không thay remediation verification.
+1. **Verify item status:** Is it genuinely awaiting a decision, or did the system drop a callback?
+2. **Check reviewer status:** Away, Mover, Leaver, lacking view permissions, or SSO error?
+3. **Verify data sufficiency:** Did the reviewer see permission semantics, scope, and account mapping?
+4. **Contextual reminder:** Include item/risk/deadline/next action.
+5. **Valid reassignment:** To delegate, manager, or appropriate resource owner.
+6. **Risk-based escalation:** For high privileges, security/risk owner must evaluate restriction.
+7. **Record decision and provenance:** Actor, timestamp, source/evidence.
+8. **Close properly:** Decision completion does not replace remediation verification.
 
-**Không có phản hồi không phải là một quyết định KEEP.** Nếu tổ chức có chính sách tự động xử lý item quá hạn, nó phải được **định nghĩa minh bạch, kiểm thử theo entitlement/risk và lưu quyết định chính sách**, không giả mạo chữ ký của reviewer.
+**No response is not a KEEP decision.** If an organization has an automated overdue policy, it must be **transparently defined, tested by entitlement/risk, and logged as a policy action**, never forging a reviewer's sign-off.
 
-## 12. Auto-KEEP hay auto-REVOKE sau deadline?
+## 12. Auto-KEEP or Auto-REVOKE After Deadline?
 
-Đây là quyết định thiết kế nhạy cảm.
+This is a sensitive design choice.
 
-### 12.1. Vì sao auto-KEEP nguy hiểm?
+### 12.1. Why Is Auto-KEEP Dangerous?
 
-Nếu mọi item không được duyệt đúng hạn tự chuyển sang KEEP:
+If all undecided overdue items flip to KEEP:
 
-- Quyền cũ của Mover vẫn tồn tại.
-- Contractor hết dự án có thể giữ quyền.
-- Standing admin và direct grants không có owner bị “chứng nhận” mặc định.
-- Báo cáo campaign trông hoàn tất dù **không có business validation**.
+- Old Mover access stays alive.
+- Contractors past project end keep access.
+- Standing admins and ownerless direct grants become “certified” by default.
+- Campaign reports look complete despite **zero business validation**.
 
-**Không nên dùng thiếu phản hồi như căn cứ cấp quyền.** Nếu chính sách doanh nghiệp có các trường hợp giữ tạm để tránh gián đoạn, hãy ghi **trạng thái tạm, căn cứ, mức rủi ro, owner, expiry và bù trừ**, không gọi đó là recertification đã được reviewer thực hiện.
+**Never use non-response as justification to retain access.** If enterprise policy permits temporary retention to prevent outages, record **temporary status, rationale, risk level, owner, expiry, and compensating controls**—never call it reviewer-executed recertification.
 
-### 12.2. Vì sao auto-REVOKE mù quáng cũng nguy hiểm?
+### 12.2. Why Is Blind Auto-REVOKE Also Dangerous?
 
-Nếu tự gỡ mọi grant quá hạn:
+If all overdue grants are automatically removed:
 
-- Service account thanh toán có thể ngừng hoạt động.
-- Backup/DR workflow có thể bị vô hiệu.
-- Nhân viên y tế/vận hành đang thực hiện nhiệm vụ hợp lệ có thể mất quyền.
-- Một role được dùng chung bởi nhiều nguồn có thể bị sửa sai scope.
+- A billing service account could stop running.
+- Backup/DR workflows could break.
+- Healthcare/operations staff on valid duties could lose access.
+- A shared role across sources could get mis-scoped.
 
-**Auto-revoke có thể phù hợp** với entitlement tạm đã có `expiresAt`, access không có căn cứ sau Leaver, hoặc policy rõ về quyền đặc biệt. Nhưng cần kiểm:
+**Auto-revoke may fit** temporary grants already holding `expiresAt`, unjustified post-Leaver access, or explicit policies on special privileges. Yet check:
 
-- Grant đã được phê duyệt có TTL/thời điểm kết thúc không?
-- Biện pháp thu hồi có đúng subject/resource và không xóa grant khác hợp lệ không?
-- Có bảo vệ dependency và bước triển khai an toàn cho workload không?
-- Có rollback/tái cấp **qua quy trình mới** nếu phát hiện sai không?
-- Có readback và alert khi target không thu hồi được không?
+- Does the approved grant have a TTL/end time?
+- Does removal hit the exact subject/resource without deleting another valid grant?
+- Are dependencies protected and safe rollout steps in place for workloads?
+- Is there rollback/re-grant **through a proper workflow** if an error occurs?
+- Are readback and alerts triggered when the target fails to revoke?
 
-**Chọn theo risk-based policy, không theo mong muốn làm đẹp tỷ lệ hoàn thành chiến dịch.**
+**Choose via risk-based policy, not a desire to polish campaign completion numbers.**
 
-## 13. Phân biệt quá hạn quyết định với quá hạn remediation
+## 13. Decision Overdue vs. Remediation Overdue
 
-Xét hai ví dụ:
+Consider two examples:
 
 **A. Decision overdue**
 
@@ -342,8 +342,8 @@ User: P-301
 Access: cloud.viewer@project-A
 Reviewer: Project owner
 Review due: 10/12 17:00
-Đến 11/12: Chưa KEEP/REVOKE/MODIFY
-Action: Escalate reviewer/delegate, xác minh nhiệm vụ.
+By 11/12: No KEEP/REVOKE/MODIFY
+Action: Escalate reviewer/delegate, verify duties.
 ~~~
 
 **B. Remediation overdue**
@@ -351,53 +351,53 @@ Action: Escalate reviewer/delegate, xác minh nhiệm vụ.
 ~~~text
 User: P-302
 Access: cloud.admin@production
-Decision: REVOKE (đã phê duyệt)
+Decision: REVOKE (approved)
 Remediation due: 10/12 18:00
-Đến 11/12: IAM đã gỡ group nhưng target vẫn cho admin
+By 11/12: IAM removed group yet target still grants admin
 Action: Escalate target/cloud owner + security,
-        xử lý token/session/direct grant và readback.
+        address tokens/sessions/direct grants and readback.
 ~~~
 
-Đối với B, gửi email cho reviewer để “duyệt lại” **không xử lý nguyên nhân chính**. Cần incident/remediation owner có khả năng chặn quyền ở target.
+For B, emailing the reviewer to “re-approve” **misses the root cause**. You need an incident/remediation owner capable of blocking access at the target.
 
-### 13.1. Ba mức “đã xong”
+### 13.1. Three Levels of “Done”
 
-| Mức hoàn tất | Cần có | Chưa chứng minh |
+| Completion Level | Requires | Does Not Prove |
 |---|---|---|
-| **Decision completed** | Reviewer hợp lệ chọn action có căn cứ | Target đã thay đổi |
-| **Remediation applied** | Lệnh gỡ/sửa quyền được target xác nhận theo contract | Mọi đường truy cập đã đúng |
-| **Verified closure** | Readback/kiểm quyền hiệu dụng đạt tiêu chí phạm vi | Không có bất kỳ đường chưa kiểm kê nào nếu inventory thiếu |
+| **Decision completed** | Authorized reviewer picks justified action | Target changed |
+| **Remediation applied** | Remove/modify command confirmed by target per contract | Every access path is right |
+| **Verified closure** | Readback/effective-access check passes scope criteria | Zero uninventoried paths if inventory is incomplete |
 
-Dashboard không nên gom cả ba thành một con số `completed`.
+Dashboards must not collapse all three into one `completed` number.
 
-## 14. Quyền đặc quyền quá hạn cần ưu tiên đặc biệt
+## 14. Overdue Privileged Access Needs Special Priority
 
-**Privileged access** gồm cloud admin, IdP/directory admin, quản trị DB, secret access, quyền sửa CI/CD và những permission có khả năng mở quyền gián tiếp.
+**Privileged access** includes cloud admin, IdP/directory admin, DB admin, secret access, CI/CD modification rights, and permissions able to expand access indirectly.
 
-Một item quá hạn có thể liên quan:
+An overdue item may involve:
 
-- **PIM eligible role:** Có thể kích hoạt đặc quyền về sau dù chưa ACTIVE.
-- **Active JIT grant:** Đang có quyền cao nhưng hết thời gian được duyệt.
-- **PAM session:** Phiên đặc quyền vẫn mở sau khi grant bị gỡ.
-- **Standing admin:** Không được review theo thời hạn.
-- **Break-glass:** Cần xác nhận owner, khả dụng, hạn chế và hậu kiểm.
-- **Privileged service principal:** Credential của workload có blast radius lớn.
+- **PIM eligible role:** Able to elevate later even if not currently ACTIVE.
+- **Active JIT grant:** Currently holds high rights past approved duration.
+- **PAM session:** Privileged session still open after grant removal.
+- **Standing admin:** Not reviewed on time.
+- **Break-glass:** Needs owner, availability, restriction, and post-audit verification.
+- **Privileged service principal:** Workload credential with a large blast radius.
 
-### 14.1. Ví dụ PIM eligible sau Mover
+### 14.1. Example: PIM Eligible After Mover
 
-Một nhân viên đã chuyển khỏi đội Cloud nhưng vẫn eligible cho `subscription-owner`. Campaign review đã quá hạn, reviewer cũ đã nghỉ. Không được mặc định rằng “chưa kích hoạt nên không nguy hiểm”: user có thể kích hoạt sau đó nếu hệ thống cho phép.
+An employee left the Cloud team yet remains eligible for `subscription-owner`. The review campaign is overdue and the old reviewer departed. Never assume “inactive means harmless”: the user can activate it later if the system allows.
 
-**Cần:** Reassign người review, kiểm HR Mover, xác minh eligibility hiện tại, áp policy hạn chế/rút quyền không còn căn cứ, kiểm khả năng kích hoạt và audit.
+**Needed:** Reassign reviewer, check HR Mover, verify current eligibility, apply policy to restrict/withdraw unjustified eligibility, check activation ability, and audit.
 
-### 14.2. Không cho escalation bỏ qua SoD
+### 14.2. Never Let Escalation Bypass SoD
 
-Một reviewer cao hơn trong sơ đồ tổ chức không nhất thiết có quyền **duyệt đặc quyền của chính họ**. Khi escalation tới cấp quản lý hoặc risk owner, vẫn phải kiểm **tách nhiệm vụ, quyền duyệt và dữ liệu chứng cứ**.
+Someone higher in the org chart does not automatically gain the right to **approve their own privileges**. Escalating to management or a risk owner must still check **separation of duties, approval authority, and evidence data**.
 
-## 15. Leaver: sự kiện bắt buộc không được chờ deadline campaign
+## 15. Leaver: Mandatory Event That Cannot Wait for Campaign Deadlines
 
-Nếu HR/VMS báo người dùng hoặc engagement đã **ENDED** vào 09:00, quyền công việc không còn căn cứ theo policy phải được xử lý từ **mốc Leaver**, không đợi reviewer trả lời vào ngày cuối campaign.
+If HR/VMS reports a user or engagement **ENDED** at 09:00, unjustified work access must be processed from the **Leaver cutoff**, without waiting for a reviewer to respond on the final day of the campaign.
 
-### 15.1. Luồng ưu tiên
+### 15.1. Priority Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -410,178 +410,178 @@ sequenceDiagram
     participant A as Security / Audit
 
     H->>I: Leaver event + effectiveAt
-    I->>C: Flag review item có Leaver risk
-    C->>C: Không chờ reviewer thông thường
-    I->>P: Disable/revoke account & role theo policy
+    I->>C: Flag review item with Leaver risk
+    C->>C: Do not wait for normal reviewer
+    I->>P: Disable/revoke account & roles per policy
     I->>T: Remove local ACL + token/session path
     P-->>I: Provisioning response
     T-->>I: Target response
-    I->>A: Yêu cầu xác minh quyền thực tế
+    I->>A: Request actual access verification
     A->>T: Readback + negative access check
-    T-->>A: DENY hoặc còn residual access
+    T-->>A: DENY or residual access remains
     A-->>C: VERIFIED / ESCALATE_REMEDIATION
 ~~~
 
-### 15.2. Quyền có thể tồn dư ở đâu?
+### 15.2. Where Can Residual Access Persist?
 
-- IdP disabled nhưng access token JWT còn hạn.
-- Local account vẫn active ở ứng dụng không dùng SSO.
-- Direct share hoặc ACL nằm ngoài SCIM.
-- PIM eligible role chưa bị gỡ.
-- PAM session hoặc SSH connection vẫn hoạt động.
-- PAT/API key, database credential, certificate hoặc secret đã biết.
-- Quyền kế thừa từ nhóm khác hoặc project membership chưa đồng bộ.
+- IdP disabled yet JWT access token remains unexpired.
+- Local account still active in non-SSO application.
+- Direct share or ACL outside SCIM.
+- PIM eligible role unremoved.
+- PAM session or SSH connection still open.
+- Known PAT/API key, database credential, certificate, or secret.
+- Inherited access from another group or unsynced project membership.
 
-**Không báo Leaver hoàn tất chỉ vì item review đã được chọn REVOKE.** Phải có **kết quả thu hồi thực tế** theo phạm vi target bắt buộc; lỗi còn mở cần owner, biện pháp bù trừ và thời hạn xử lý.
+**Never report Leaver complete simply because the review item was marked REVOKE.** Require **actual revocation results** across mandatory target scope; open failures require an owner, compensating controls, and remediation deadline.
 
-## 16. Mover: reviewer có thể quá hạn vì thông tin tổ chức đã thay
+## 16. Mover: Reviewers May Go Overdue Because Org Info Changed
 
-**Mover** thay đổi phòng ban, dự án, địa điểm hoặc trách nhiệm, nhưng canonical identity có thể giữ nguyên. Đây là nguyên nhân phổ biến của quyền tồn dư.
+**Mover** alters department, project, location, or duties while canonical identity may stay the same. It is a common source of residual access.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước Mover:
+Before Mover:
   subject=P-412, role=sales_manager@tenant-A
 
-Sau Mover:
+After Mover:
   subject=P-412, role=finance_reader@project-B
 
-Campaign snapshot cũ:
+Old campaign snapshot:
   Reviewer=Sales Manager
   Entitlement=quote.approve@tenant-A
 
-Vấn đề:
-  Sales Manager cũ có thể không còn trách nhiệm;
-  review item chưa được ai xử lý đúng hạn.
+Problem:
+  Old Sales Manager may no longer hold accountability;
+  review item remains unhandled past deadline.
 ~~~
 
-Cách xử lý:
+How to handle:
 
-1. Nhận event Mover từ nguồn có thẩm quyền.
-2. Cập nhật **reviewer routing** theo cả owner tài nguyên và manager mới.
-3. Xác định quyền Sales có còn căn cứ từ engagement khác không.
-4. Nếu không còn, REVOKE; nếu có bàn giao được duyệt, tạo ngoại lệ time-bound.
-5. Kiểm role mới, quyền cũ, direct ACL, group, token/cache.
-6. Readback tại target và sửa nguồn gây cấp lại quyền.
+1. Ingest Mover event from authoritative source.
+2. Update **reviewer routing** across both resource owner and new manager.
+3. Check whether Sales privileges remain justified under any other engagement.
+4. If not, REVOKE; if an approved handover exists, create a time-bound exception.
+5. Check new roles, old rights, direct ACLs, groups, and tokens/caches.
+6. Read back at target and fix any source causing re-provisioning.
 
-**Không giữ quyền Sales vì reviewer cũ chưa phản hồi**, và cũng không xóa quyền hợp lệ của một engagement khác chỉ vì job title chính thay đổi.
+**Never keep Sales access because the old reviewer failed to respond**, nor delete valid access of an independent engagement simply because the primary job title changed.
 
-## 17. Joiner và contractor: tránh “hợp thức hóa” quyền sai
+## 17. Joiner and Contractor: Avoid “Legitimizing” Wrong Access
 
-**Joiner** có thể được cấp quyền theo **role catalog/birthright policy**; recertification giúp phát hiện cấp sai hoặc ngoại lệ, nhưng không nên dùng review tương lai làm thay kiểm soát ban đầu.
+**Joiners** can receive access via **role catalog/birthright policy**; recertification helps catch over-provisioning or exceptions, yet future reviews must not substitute for upfront controls.
 
-Khi quá hạn review quyền Joiner:
+When a Joiner review is overdue:
 
-- Xác minh người mới đã identity proofing và có engagement đúng mốc.
-- So sánh quyền baseline với role/job assignment được duyệt.
-- Nếu target cấp quá scope, remediation theo policy thay vì chờ manager.
-- Xác định reviewer đúng sau thay đổi tổ chức.
-- Không “cấp như nhân viên cũ” để hoàn thành review nhanh.
+- Verify the new hire completed identity proofing and has an effective engagement.
+- Compare baseline access against approved role/job assignments.
+- If the target over-provisioned scope, remediate per policy rather than waiting on the manager.
+- Identify the right reviewer after org changes.
+- Do not “provision like the previous employee” just to finish the review fast.
 
-Với **contractor/guest/federated identities**, cần kiểm:
+For **contractor/guest/federated identities**, check:
 
-- Sponsor/engagement còn hiệu lực?
-- IdP issuer và subject mapping có đúng?
-- Quyền thuộc tenant/dự án nào?
-- Có ngày hết hạn hợp đồng sớm hơn review due date không?
-- Guest account/SCIM account có tồn tại sau khi engagement kết thúc không?
+- Are sponsor/engagement still active?
+- Are IdP issuer and subject mapping accurate?
+- Which tenant/project does the access cover?
+- Is the contract expiration earlier than the review due date?
+- Do guest/SCIM accounts persist after the engagement ends?
 
-**Khi contract hết hạn, thời điểm kết thúc engagement có thể là hạn chặn quyền quan trọng hơn deadline campaign.**
+**When a contract expires, the engagement end timestamp can be a more critical access cutoff than the campaign deadline.**
 
-## 18. Escalation cho service account và workload identity
+## 18. Escalation for Service Accounts and Workload Identities
 
-Một **service account** thường không có manager theo mô hình nhân sự. Workflow review phải định tuyến tới **technical owner, service owner, application owner hoặc nhóm chịu trách nhiệm deployment**, không tự gán ngẫu nhiên cho người tạo account.
+A **service account** typically lacks an HR line manager. Review workflows must route to the **technical owner, service owner, application owner, or deployment team**, rather than randomly assigning the account creator.
 
-### 18.1. Câu hỏi bắt buộc khi quá hạn
+### 18.1. Mandatory Questions When Overdue
 
-1. Workload/service còn hoạt động và có mục đích hợp lệ không?
-2. Ai sở hữu tài sản kỹ thuật hiện tại?
-3. Quyền đang xét là API scope, secret access, cloud role, database grant hay local account?
-4. Credential nào đang sử dụng? Có rotation/expiry không?
-5. Có liên quan production, thanh toán, backup hoặc quá trình khôi phục không?
-6. Có quyền dư thừa hoặc account không còn dependency?
-7. Người owner cũ đã Leaver thì ai nhận bàn giao?
-8. Có thể tạm hạn chế network/role hoặc thay credential an toàn không?
+1. Is the workload/service still active with a valid purpose?
+2. Who currently owns the technical asset?
+3. Is the access under review an API scope, secret access, cloud role, database grant, or local account?
+4. Which credentials are in use? Are rotation/expiry in place?
+5. Is it tied to production, payments, backups, or recovery?
+6. Are there excess privileges or accounts with zero dependencies?
+7. If the former owner became Leaver, who takes over?
+8. Can network/roles be temporarily restricted or credentials safely replaced?
 
-### 18.2. Tránh hai cực đoan
+### 18.2. Avoid Two Extremes
 
-**Không tự giữ mãi:** Workload không owner có `cloud.admin` không thể được đánh dấu KEEP chỉ vì có thể đang chạy.
+**Never keep forever:** An unowned workload holding `cloud.admin` cannot be marked KEEP just because it might be running.
 
-**Không tự xóa ngay:** Nếu workload xử lý thanh toán production, revoke mù quáng có thể gây outage. Cần **triage, tìm owner, kiểm dependency, kiểm soát bù trừ và kế hoạch thu hồi/giảm quyền**, với escalation phù hợp mức rủi ro.
+**Never delete immediately:** If a workload processes production payments, blind revocation can cause an outage. Perform **triage, find the owner, check dependencies, apply compensating controls, and plan revocation/reduction**, escalating according to risk.
 
-### 18.3. Owner Leaver không đồng nghĩa workload Leaver
+### 18.3. Owner Leaver Does Not Mean Workload Leaver
 
-Người triển khai service đã nghỉ nhưng workload vẫn hợp lệ thì cần **đổi ownership, xem lại secret từng được biết, rotate/revoke khi cần và đánh giá lại quyền**. Escalation nhắm vào việc **khôi phục trách nhiệm quản trị**, không tự suy ra xóa toàn bộ production identity.
+When a service deployer leaves while the workload remains valid, **transfer ownership, inspect previously known secrets, rotate/revoke as needed, and re-evaluate permissions**. Escalation aims to **restore governance accountability**, not blindly delete production identities.
 
-## 19. Escalation khi dữ liệu và connector bị lỗi
+## 19. Escalation When Data and Connectors Fail
 
-Một campaign có thể quá hạn vì reviewer **không thể đưa quyết định có căn cứ**: connector chưa lấy được permission, nested group chưa phân giải, account mapping không chắc hoặc entitlement name không có mô tả.
+A campaign can go overdue because the reviewer **cannot make a justified decision**: connectors failed to fetch permissions, nested groups were unresolved, account mapping is uncertain, or entitlement names lack descriptions.
 
-| Lỗi | Không nên làm | Cách xử lý |
+| Failure | Do Not Do | Proper Handling |
 |---|---|---|
-| Không đọc được local ACL | Coi user không có direct grant | Đánh dấu incomplete; giao app owner lấy dữ liệu |
-| Không biết account thuộc ai | Gán ngẫu nhiên theo email | Correlation qua identity source, điều tra owner |
-| Group `APP_GRP_07` khó hiểu | Yêu cầu manager bấm KEEP | Bổ sung entitlement dictionary, app owner review |
-| SCIM connector timeout | Đóng REVOKE vì lệnh đã gửi | Retry an toàn, readback, mở remediation escalation |
-| PDP/PEP lỗi | Cho PERMIT để khỏi gián đoạn | Fail-safe/degraded mode đã phê duyệt |
-| HR/VMS chưa đồng bộ Mover | Giữ policy cũ vô hạn | Kiểm effectiveAt, nguồn chính thức và reconciliation |
-| Session/token đã phát từ trước | Chỉ gỡ group IdP | Đánh giá token/phiên và quyền hiệu dụng ở RS |
+| Cannot read local ACLs | Assume user has no direct grants | Mark incomplete; task app owner to retrieve data |
+| Unknown account owner | Match randomly by email | Correlate via identity source, investigate owner |
+| Cryptic group `APP_GRP_07` | Tell manager to click KEEP | Enrich entitlement dictionary, app owner review |
+| SCIM connector timeout | Close REVOKE because command was sent | Safe retry, readback, open remediation escalation |
+| PDP/PEP failure | Return PERMIT to avoid disruption | Pre-approved fail-safe/degraded mode |
+| HR/VMS Mover sync delayed | Keep old policy indefinitely | Check `effectiveAt`, official source, and reconciliation |
+| Previously issued tokens/sessions | Only remove IdP group | Assess tokens/sessions and effective access at RS |
 
-**Thiếu dữ liệu không phải một quyết định KEEP.** Cần tách **data remediation SLA** khỏi **decision SLA**, nhưng không được dùng chờ sửa dữ liệu để trì hoãn một biện pháp thu hồi bắt buộc theo sự kiện Leaver/sự cố.
+**Missing data is not a KEEP decision.** Separate **data remediation SLA** from **decision SLA**, while never letting data-repair delays hold back mandatory revocation on Leaver/incident events.
 
-## 20. Escalation phối hợp với IdP, SSO, SCIM và RBAC/ABAC
+## 20. Escalation Coordinating with IdP, SSO, SCIM, and RBAC/ABAC
 
-Các lớp kỹ thuật thực hiện nhiệm vụ khác nhau:
+Technical layers fulfill distinct duties:
 
-| Thành phần | Vai trò trong overdue escalation | Giới hạn |
+| Component | Role in Overdue Escalation | Limitation |
 |---|---|---|
-| **HR/VMS** | Trạng thái person/engagement, mốc JML | Không biết mọi local entitlement |
-| **IAM/IGA** | Campaign, reviewer routing, policy, grant provenance, remediation | Không tự chứng minh target đã áp quyền |
-| **IdP/SSO** | Authentication/session, group/claim | SSO login không chứng minh role ứng dụng đúng |
-| **Directory** | Account và group/nested membership | Replica/cache có thể chậm cập nhật |
-| **SCIM/API connector** | Provision/deprovision users/groups/roles khi hỗ trợ | Không tự thu hồi mọi ACL/token |
-| **RBAC** | Role–permission assignment | Role name không đủ giải thích resource scope |
-| **ABAC/PBAC** | Policy theo subject/resource/action/context | Cần attribute đúng và đủ mới |
-| **PIM/PAM** | Eligibility, JIT activation, credential/session đặc quyền | Revoke eligible không tự chấm dứt mọi session |
-| **Target/PEP/RS** | Quyết định hiệu dụng tại hành động/tài nguyên | Cần kiểm mọi đường truy cập |
-| **Audit/monitoring** | Dấu vết escalation, quyết định và hiệu quả | Không thay kiểm soát phòng ngừa |
+| **HR/VMS** | Person/engagement status, JML milestones | Unaware of all local entitlements |
+| **IAM/IGA** | Campaigns, reviewer routing, policy, grant provenance, remediation | Does not prove target applied rights |
+| **IdP/SSO** | Authentication/sessions, groups/claims | SSO login does not prove app roles are right |
+| **Directory** | Accounts and group/nested memberships | Replicas/caches may lag updates |
+| **SCIM/API connector** | Provisions/deprovisions users/groups/roles where supported | Does not auto-revoke all ACLs/tokens |
+| **RBAC** | Role–permission assignments | Role name alone does not explain resource scope |
+| **ABAC/PBAC** | Policies over subject/resource/action/context | Requires accurate, sufficiently fresh attributes |
+| **PIM/PAM** | Eligibility, JIT activations, privileged credentials/sessions | Revoking eligibility does not terminate all sessions |
+| **Target/PEP/RS** | Effective decisions at action/resource | Must check every access path |
+| **Audit/monitoring** | Escalation, decision, and outcome trails | Does not replace preventive controls |
 
-### 20.1. Khi đã có quyết định REVOKE
+### 20.1. Once a REVOKE Decision Exists
 
 ~~~text
 Decision: REVOKE customer.export@tenant-A
   |
-  +-> IGA cập nhật desired state
-  +-> SCIM/API/gateway/target gỡ quyền
-  +-> IdP/Directory gỡ nhóm nếu là nguồn grant
-  +-> PAM/PIM xử lý privileged eligibility/grant nếu có
-  +-> Token/session/ACL được đánh giá theo policy
-  +-> Resource Server từ chối action ngoài căn cứ
-  +-> Readback + audit kết luận VERIFIED hoặc FAILED
+  +-> IGA updates desired state
+  +-> SCIM/API/gateway/target removes privilege
+  +-> IdP/Directory removes group if grant source
+  +-> PAM/PIM handles privileged eligibility/grants if any
+  +-> Tokens/sessions/ACLs evaluated per policy
+  +-> Resource Server denies unjustified actions
+  +-> Readback + audit conclude VERIFIED or FAILED
 ~~~
 
-Nếu một bước không hoàn tất, **escalation phải hướng tới owner của bước đó**, không gửi lại cùng một yêu cầu cho người đã hoàn thành quyết định nghiệp vụ.
+If a step stalls, **escalation must go to that step's owner**, not loop back to the person who already completed the business decision.
 
-## 21. Thiết kế chính sách escalation có cấu trúc
+## 21. Designing a Structured Escalation Policy
 
-Một policy cần trả lời:
+A policy must answer:
 
-- Item nào thuộc phạm vi?
-- Deadline được xác định từ đâu?
-- Khi nào gửi reminder và khi nào thực sự escalation?
-- Risk tier/subject kind nào được ưu tiên?
-- Tuyến reviewer/owner/delegate là ai?
-- Ai có quyền gia hạn, ngoại lệ và quyết định hạn chế tạm?
-- Tình huống nào bắt buộc gọi quy trình security incident hoặc Leaver?
-- Khi nào escalation lên cấp mới?
-- Khi nào item được tạm dừng hợp lệ và bằng chứng?
-- Khi nào được đóng là **DECISION_COMPLETE** hay **VERIFIED_CLOSED**?
+- Which items are in scope?
+- Where are deadlines derived from?
+- When are reminders sent vs. true escalations triggered?
+- Which risk tiers/subject kinds receive priority?
+- Who is the reviewer/owner/delegate chain?
+- Who holds authority for extensions, exceptions, and temporary restrictions?
+- Which situations mandate invoking security incident or Leaver workflows?
+- When does escalation advance to the next tier?
+- When can an item validly pause and with what evidence?
+- When does it close as **DECISION_COMPLETE** vs. **VERIFIED_CLOSED**?
 
-### 21.1. Mẫu YAML minh họa
+### 21.1. Illustrative YAML Sample
 
 ~~~yaml
-# Mẫu mô tả chính sách; KHÔNG phải schema chuẩn của một sản phẩm.
+# Policy illustration; NOT a standard schema for any product.
 policyId: access-recert-overdue-v1
 scope: corporate-access-recertification
 timezone: Asia/Ho_Chi_Minh
@@ -623,11 +623,11 @@ audit:
   preserveDecisionAndVerification: true
 ~~~
 
-**Chú ý:** Những mốc -2/+1/+3/+5 chỉ là dữ liệu giả lập phục vụ học tập. Cần chuyển thành policy thật theo giờ làm việc, lịch ngày nghỉ, mức rủi ro và yêu cầu vận hành của tổ chức.
+**Note:** Offsets `-2/+1/+3/+5` are simulated values for learning. Adapt real policies to business hours, holiday calendars, risk levels, and operational needs.
 
-## 22. Dữ liệu một item escalation: tách decision và remediation
+## 22. Overdue Item Data: Separating Decision and Remediation
 
-Ví dụ JSON:
+JSON example:
 
 ~~~json
 {
@@ -669,24 +669,24 @@ Ví dụ JSON:
 }
 ~~~
 
-**Dữ liệu chỉ minh họa.** Giá trị `decision=null` nghĩa là **chưa có quyết định**, không được diễn giải thành KEEP. `remediation.required=false` trong ví dụ phản ánh **chưa biết action**; khi reviewer chọn REVOKE/MODIFY cần tạo remediation item và timer riêng.
+**Illustrative data only.** `decision=null` means **no decision yet**, never interpreted as KEEP. `remediation.required=false` in the example reflects **unknown action so far**; once the reviewer chooses REVOKE/MODIFY, create a remediation item and separate timer.
 
-### 22.1. Thông tin cần bổ sung ở hệ thống thực
+### 22.1. Additional Data Needed in Real Systems
 
 - Reviewer/owner routing version, delegation approval.
-- SnapshotAt, data freshness và entitlement semantics.
-- Policy version và source của risk tier.
-- Lịch sử nhắc/escalation, phản hồi, reassignment và deadline extension.
-- JML event/effectiveAt và identity state được kiểm chứng.
-- SoD, security incident, exception reason và compensating controls.
-- Target state, connector response, quyền hiệu dụng, evidence ref.
-- Retention và quyền truy cập báo cáo theo chính sách.
+- `snapshotAt`, data freshness, and entitlement semantics.
+- Policy version and source of risk tier.
+- Reminder/escalation history, responses, reassignments, and deadline extensions.
+- Verified JML event/`effectiveAt` and identity state.
+- SoD, security incidents, exception rationale, and compensating controls.
+- Target state, connector responses, effective access, evidence references.
+- Retention and report access controls per policy.
 
-**Không lưu password, API token, private key hoặc hồ sơ nhân sự đầy đủ trong item.**
+**Do not store passwords, API tokens, private keys, or full HR files in items.**
 
-## 23. Mã giả xử lý overdue escalation an toàn
+## 23. Safe Overdue Escalation Pseudocode
 
-Ví dụ Python sau thể hiện **cách suy nghĩ về trạng thái và rủi ro**, không tự thao tác IAM/SCIM/PAM thật.
+The following Python example illustrates **state and risk reasoning**, without directly touching real IAM/SCIM/PAM systems.
 
 ~~~python
 from datetime import datetime
@@ -699,9 +699,9 @@ FINAL_STATES = {
 def evaluate_overdue(item, now: datetime, sources):
     """
     Pseudocode:
-    - sources cung cấp identity, engagement, risk,
-      reviewer routing và readback có thẩm quyền.
-    - Mọi hành động chỉ tạo task, không tự cấp/thu hồi.
+    - sources provide authoritative identity, engagement, risk,
+      reviewer routing, and readback.
+    - Actions only create tasks; they do not directly grant/revoke.
     """
     if item["status"] in FINAL_STATES:
         return {"action": "NONE", "reason": "ALREADY_FINAL"}
@@ -734,8 +734,8 @@ def evaluate_overdue(item, now: datetime, sources):
         return {"action": "WAIT_AND_MONITOR_REMEDIATION"}
 
     if item["decision"] == "KEEP":
-        # KEEP chỉ hợp lệ nếu người duyệt và trạng thái
-        # được xác nhận theo policy hiện hành.
+        # KEEP is valid only if approver and state
+        # are confirmed under current policy.
         if sources.keep_decision_is_valid(item, subject):
             return {"action": "CLOSE_REVIEW_DECISION"}
         return {
@@ -766,177 +766,177 @@ def evaluate_overdue(item, now: datetime, sources):
     }
 
 
-# Thiết kế production còn cần:
+# Production design still requires:
 # timezone/business-calendar, idempotency, concurrency,
-# retries, RBAC/SoD, signed evidence, audit và tests.
-# Mọi auto-revoke/temporary deny phải được policy phê duyệt,
-# không suy trực tiếp từ đoạn pseudocode này.
+# retries, RBAC/SoD, signed evidence, auditing, and tests.
+# Any auto-revoke/temporary deny must be approved by policy,
+# not inferred directly from this pseudocode.
 ~~~
 
-### 23.1. Hạn chế của mã minh họa
+### 23.1. Limitations of Illustrative Code
 
-- Không xử lý calendar ngày nghỉ/timezone cụ thể.
-- Không kết nối thực với HR/VMS, IdP, SCIM hoặc target.
-- Không mô hình hóa mọi loại grant/source và phiên/token.
-- Không kiểm race condition khi reviewer vừa quyết định cùng lúc scheduler chạy.
-- Không thực thi điều kiện phê duyệt ngoại lệ hay giới hạn production.
+- Does not implement specific holiday calendars/timezones.
+- Does not connect to real HR/VMS, IdP, SCIM, or targets.
+- Does not model all grant/source types and sessions/tokens.
+- Does not guard race conditions when a reviewer decides concurrently with the scheduler.
+- Does not enforce exception approval conditions or production restrictions.
 
-**Đặc biệt:** Đoạn mã không dùng để “auto-REVOKE vì quá hạn”. Nó chỉ **chọn luồng xử lý**, còn thay đổi quyền phải qua chính sách và công cụ có thẩm quyền.
+**Specifically:** The code does not “auto-REVOKE because overdue.” It only **selects a workflow branch**, while privilege changes must go through approved policies and authorized tools.
 
-## 24. Timezone, lịch làm việc và tính đúng hạn
+## 24. Timezones, Business Calendars, and Timeliness
 
-Thời gian là nguồn lỗi khó thấy khi nhiều nhóm ở các múi giờ khác nhau.
+Time handling is a subtle bug source across distributed teams.
 
-Giả sử:
+Suppose:
 
 ~~~text
 dueAt UTC:     2026-12-10T10:00:00Z
-dueAt tại VN:  2026-12-10T17:00:00+07:00
+dueAt in VN:   2026-12-10T17:00:00+07:00
 
-Nếu chỉ so chuỗi ngày "2026-12-10":
-  Có thể không biết item trễ từ 17:01.
+If comparing only date strings "2026-12-10":
+  May miss that the item is overdue starting 17:01.
 ~~~
 
-Thiết kế phù hợp:
+Sound design:
 
-1. Lưu timestamp có **offset/UTC rõ ràng**, hiển thị theo múi giờ của reviewer.
-2. Nếu dùng ngày làm việc, có **business calendar** được cấu hình và version.
-3. So sánh thời điểm hiện tại với deadline theo **instant**, không chỉ chuỗi ngày.
-4. Có độ trễ scheduler/idempotency để không bắn nhiều escalation trùng.
-5. Truy vết thay đổi deadline; không ghi đè original due.
-6. Nếu review đã hoàn tất ngay trước hạn nhưng event queue chậm, đối chiếu `decisionAt` đáng tin trước khi đánh dấu overdue.
+1. Store timestamps with explicit **offset/UTC**, formatted in the reviewer's timezone.
+2. When using business days, maintain a configured and versioned **business calendar**.
+3. Compare current time to deadline by **instant**, not date strings.
+4. Apply scheduler lag tolerances/idempotency to avoid duplicate escalation blasts.
+5. Track deadline edits; never overwrite original due.
+6. If a review finished right before due yet the event queue lagged, evaluate trusted `decisionAt` before flagging overdue.
 
-**Không kéo dài mốc Leaver hoặc expiry của đặc quyền chỉ vì reviewer ở múi giờ khác hoặc nghỉ lễ.** Các hạn bảo mật theo chính sách có thể yêu cầu xử lý xuyên ngày nghỉ.
+**Never extend Leaver cutoffs or privilege expiries simply because a reviewer sits in another timezone or is on holiday.** Security deadlines per policy may require continuous holiday execution.
 
-## 25. Chống race condition và thông báo lặp
+## 25. Preventing Race Conditions and Duplicate Alerts
 
-Một hệ thống có thể gặp:
+A system may encounter:
 
-- Reviewer chọn REVOKE lúc 17:00:00.
-- Scheduler đọc trạng thái cũ lúc 17:00:01.
-- Escalation được gửi tới cấp trên dù quyết định đã tồn tại.
-- Connector đang gỡ quyền nhưng một job khác ghi KEEP từ snapshot cũ.
+- Reviewer picks REVOKE at 17:00:00.
+- Scheduler reads stale state at 17:00:01.
+- Escalation fires to management despite a decision already existing.
+- Connector is removing access while another job writes KEEP from an old snapshot.
 
-Cần các cơ chế:
+Controls needed:
 
-- **Optimistic concurrency/version** cho review item.
-- **Idempotency key** cho notification, escalation và remediation.
-- Kiểm lại trạng thái **ngay trước hành động nhạy cảm**.
-- **Outbox/event processing** hoặc transactional boundary phù hợp.
-- Ngăn một quyết định KEEP từ snapshot cũ **reprovision** quyền đã thu hồi do Leaver.
-- Lưu event history và reason khi bỏ qua escalation đã lỗi thời.
+- **Optimistic concurrency/versioning** on review items.
+- **Idempotency keys** for notifications, escalations, and remediation.
+- Re-check state **right before sensitive actions**.
+- **Outbox/event processing** or appropriate transactional boundaries.
+- Prevent a KEEP decision from a stale snapshot from **reprovisioning** Leaver-revoked access.
+- Retain event history and reasons when skipping obsolete escalations.
 
-**Trạng thái an toàn mới nhất phải thắng snapshot cũ**, đặc biệt với Leaver, security hold và policy deny bắt buộc.
+**Latest safe state must prevail over stale snapshots**, especially for Leavers, security holds, and mandatory policy denies.
 
-## 26. Nội dung một thông báo escalation hữu ích
+## 26. Contents of a Useful Escalation Notification
 
-Thông báo phải **giúp người nhận hành động**, không chỉ gây áp lực.
+Notifications must **help recipients act**, not merely add pressure.
 
-### Nên có
+### Should Include
 
-- Campaign và review item/reference.
-- Tài nguyên/ứng dụng, permission và **phạm vi đủ để hiểu**.
-- Hạn gốc, số ngày/giờ trễ theo calendar đã chọn.
-- Mức rủi ro và trạng thái hiện tại.
-- Lý do chuyển cấp: reviewer không phản hồi, owner mất hiệu lực, connector fail...
-- Người chịu trách nhiệm và **hành động tiếp theo**.
-- Link nội bộ đến workflow có kiểm soát.
-- Deadline kế tiếp và kênh hỗ trợ/escalation.
-- Mã correlation và policy/version nếu cần cho audit.
+- Campaign and review item/reference.
+- Resource/application, permission, and **enough scope to understand**.
+- Original deadline and overdue days/hours per chosen calendar.
+- Risk tier and current state.
+- Escalation reason: unresponsive reviewer, invalid owner, connector failure...
+- Accountable party and **exact next action**.
+- Controlled internal link to the workflow.
+- Next deadline and support/escalation channel.
+- Correlation ID and policy/version if needed for audit.
 
-### Không nên có
+### Must Exclude
 
-- Access token, password, key hoặc secret.
-- Toàn bộ dữ liệu nhân sự/hợp đồng.
-- Thông tin khách hàng nhạy cảm không cần để đưa quyết định.
-- Link thực hiện “approve all” không có kiểm tra quyền.
-- Câu khẳng định “quyền đã bị thu hồi” khi chưa có readback.
+- Access tokens, passwords, keys, or secrets.
+- Full HR or contract files.
+- Sensitive customer details unneeded for the decision.
+- One-click “approve all” links bypassing authorization checks.
+- Claims that “access has been revoked” prior to readback.
 
-### 26.1. Hai tình huống phải có thông báo khác nhau
+### 26.1. Two Scenarios Need Different Messages
 
-**Decision overdue:** “Cần xác nhận quyền này còn có căn cứ không; nếu thiếu hiểu biết về role, chọn chuyển app owner.”
+**Decision overdue:** “Please confirm whether this access remains justified; if unfamiliar with the role, route to the app owner.”
 
-**Remediation overdue:** “Đã có quyết định thu hồi nhưng target vẫn còn quyền; đội connector/ứng dụng cần can thiệp, security đang giám sát biện pháp bù trừ.”
+**Remediation overdue:** “Revocation was decided yet the target still grants access; connector/app team intervention required, and security is monitoring compensating controls.”
 
-Nếu cả hai dùng cùng một mẫu “Bạn chưa duyệt”, remediation sẽ không được xử lý đúng người.
+If both send the generic template “You have not approved,” remediation never reaches the right technical team.
 
-## 27. Gia hạn deadline có kiểm soát
+## 27. Controlled Deadline Extensions
 
-Gia hạn đôi khi hợp lý: reviewer bị thiếu dữ liệu target, owner đang thay đổi hoặc phụ thuộc business workflow chưa thể xác minh. Nhưng gia hạn có thể bị lạm dụng để che giấu quá hạn.
+Extensions are sometimes legitimate: missing target data, changing owner, or an unverified business dependency. Yet extensions can be abused to mask overdue items.
 
-### Điều kiện tối thiểu
+### Minimum Conditions
 
-- **Lý do cụ thể** và bằng chứng thiếu dữ liệu/phụ thuộc.
-- **Người có thẩm quyền** cho phép gia hạn.
-- **Mốc hạn mới**, giới hạn số lần hoặc tổng thời gian theo policy.
-- **Rủi ro và kiểm soát tạm thời** trong thời gian chờ.
-- **Lịch sử bất biến**: original due, previous due, new due, approver, reason.
-- **Trigger theo JML/incident** tiếp tục hoạt động dù deadline review đổi.
-- Không chuyển trạng thái thành “đã recertified” do gia hạn.
+- **Specific rationale** and evidence of missing data/dependencies.
+- **Authorized party** approving the extension.
+- **New due milestone**, capped by max count or total duration per policy.
+- **Risk and interim controls** during the wait.
+- **Immutable history**: original due, previous due, new due, approver, reason.
+- **JML/incident triggers** stay active even if the review deadline shifts.
+- Extension must never change status to “recertified.”
 
-### 27.1. Gia hạn không phải risk acceptance tự động
+### 27.1. Extension Is Not Automatic Risk Acceptance
 
-Ví dụ review quyền export customer data quá hạn do data owner đang nghỉ, manager xin thêm 14 ngày. Gia hạn **không tự chứng minh quyền export hợp lệ trong 14 ngày đó**. Cần chính sách rủi ro quyết định có **giới hạn tạm thời, chuyển reviewer hoặc chặn thao tác nhạy cảm** hay không.
+For example, review of `customer.export` is overdue because the data owner is away, so a manager requests 14 more days. Granting the extension **does not prove export access is valid during those 14 days**. Risk policy must decide whether **temporary restriction, reviewer reassignment, or blocking sensitive actions** is needed.
 
-## 28. Ngoại lệ có thời hạn và kiểm soát bù trừ
+## 28. Time-Bound Exceptions and Compensating Controls
 
-Khi chưa thể thu hồi ngay, có thể cần **exception management** do risk owner chấp thuận.
+When immediate removal is infeasible, **exception management** approved by a risk owner may be required.
 
-Ví dụ production service account còn quyền đọc secret rộng; muốn giảm quyền nhưng cần thay deployment trước.
+For example, a production service account holds broad secret read access; narrowing it requires deployment changes first.
 
-Một ngoại lệ tối thiểu cần:
+An exception minimally needs:
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
 | **Exception ID** | EX-PRIV-2026-41 |
-| **Linked item** | RI-904 hoặc target remediation |
-| **Rủi ro** | Quyền secret vượt nhu cầu, có blast radius |
-| **Lý do chưa khắc phục** | Ứng dụng legacy cần thay config |
+| **Linked item** | RI-904 or target remediation |
+| **Risk** | Excess secret privilege with blast radius |
+| **Reason unremediated** | Legacy app requires config change |
 | **Owner/risk approver** | Service owner + security risk owner |
-| **Biện pháp bù trừ** | Network restriction, monitoring, limited credential use |
-| **Kế hoạch xử lý** | Migration managed identity và policy hẹp |
-| **Expiry/review date** | Mốc đã phê duyệt |
-| **Evidence** | Ticket change, test, readback khi đóng |
+| **Compensating controls** | Network restriction, monitoring, limited credential use |
+| **Remediation plan** | Migrate to managed identity and narrow policy |
+| **Expiry/review date** | Approved milestone |
+| **Evidence** | Change ticket, tests, readback at closure |
 
-**Ngoại lệ không đồng nghĩa rủi ro được xóa.** Dashboard nên hiển thị hạng mục chưa giải quyết và thời hạn ngoại lệ, không đưa vào mục VERIFIED_CLOSED.
+**An exception does not mean the risk disappeared.** Dashboards should surface open exceptions and expiries rather than counting them under `VERIFIED_CLOSED`.
 
-### 28.1. Khi ngoại lệ cũng quá hạn
+### 28.1. When Exceptions Also Expire
 
-Escalation mới cần được kích hoạt tới **risk owner và security**, kiểm lại tác động, biện pháp bù trừ và việc có cần chặn phần quyền rủi ro. Không gia hạn tự động không giới hạn.
+Trigger fresh escalation to **risk owner and security**, re-evaluating impact, compensating controls, and whether to block risky permissions. Never auto-renew indefinitely.
 
-## 29. Escalation và bảo vệ quyền riêng tư
+## 29. Escalation and Privacy Protection
 
-Danh sách recertification thường tiết lộ ai có quyền ở hệ thống nào. Với quyền cao, bản thân metadata đã nhạy cảm.
+Recertification lists reveal who holds access across systems. For high privileges, the metadata itself is sensitive.
 
-Nên:
+Practices:
 
-- Giới hạn người xem theo **reviewer assignment, resource ownership và need-to-know**.
-- Hiển thị **mức đủ để đưa quyết định**, không gửi mọi account ra email.
-- Dùng reference/link có kiểm soát thay vì đính kèm danh sách entitlement đầy đủ.
-- Không đưa mật khẩu, SSH key, token, secret vào notification, ticket hoặc log.
-- Bảo vệ access audit, retention, data minimization.
-- Khi reassign, rà soát lại người được quyền xem item.
-- Ghi cả **actor thực hiện decision** và reviewer được ủy quyền.
-- Tránh đưa toàn bộ thông tin vào công cụ hỗ trợ không có thẩm quyền xử lý.
+- Restrict visibility by **reviewer assignment, resource ownership, and need-to-know**.
+- Display **only what is needed to decide**, never emailing full account lists.
+- Use controlled references/links rather than attaching full entitlement rosters.
+- Keep passwords, SSH keys, tokens, and secrets out of notifications, tickets, and logs.
+- Enforce access auditing, retention, and data minimization.
+- On reassignment, re-check who may view the item.
+- Record both **decision actor** and delegated reviewer.
+- Avoid dumping full context into unauthorized ticketing tools.
 
-**Escalation không phải lý do nới rộng truy cập vào báo cáo IAM** cho mọi cấp quản lý không phụ trách tài nguyên.
+**Escalation is not an excuse to grant broad IAM report visibility** to every manager uninvolved with the resource.
 
-## 30. Kiểm toán escalation: chứng minh ai đã làm gì
+## 30. Auditing Escalation: Proving Who Did What
 
-Một audit record đủ tốt có thể trả lời:
+A complete audit record should answer:
 
-1. Quyền nào quá hạn, tại subject/account/target nào?
-2. Deadline gốc và deadline sửa đổi là gì?
-3. Vì sao bị coi là overdue và risk level nào áp dụng?
-4. Có bao nhiêu reminder/escalation; gửi tới ai, lúc nào?
-5. Reviewer/delegate nào thực sự ra quyết định và dựa vào dữ liệu nào?
-6. Có escalation lên security/risk owner không và quyết định thế nào?
-7. Nếu REVOKE/MODIFY, connector/target nhận lệnh gì?
-8. Quyền hiệu dụng đã mất hoặc được giảm scope khi nào?
-9. Ngoại lệ nào còn mở, owner và expiry là gì?
-10. Có Mover/Leaver xảy ra trong thời gian review khiến quyết định cũ không còn hiệu lực không?
+1. Which entitlement went overdue, for which subject/account/target?
+2. What were the original and modified deadlines?
+3. Why was it overdue and what risk level applied?
+4. How many reminders/escalations fired, to whom, and when?
+5. Which reviewer/delegate actually made the decision and on what data?
+6. Was it escalated to security/risk owner and what was decided?
+7. If REVOKE/MODIFY, what command did connector/target receive?
+8. When did effective access end or get scoped down?
+9. Which exceptions remain open, with what owners and expiries?
+10. Did Mover/Leaver occur mid-review invalidating older decisions?
 
-### 30.1. Ví dụ sự kiện audit
+### 30.1. Illustrative Audit Event
 
 ~~~json
 {
@@ -963,30 +963,30 @@ Một audit record đủ tốt có thể trả lời:
 }
 ~~~
 
-Đây là dữ liệu minh họa; không phải log của hệ thống thực. Trường `effectiveAccessVerified=false` không nói quyền **chắc chắn đang tồn tại** nếu readback chưa chạy; nó nói **chưa có bằng chứng xác minh**. Nên tách **unknown** khỏi **definitely still permitted** khi đánh giá rủi ro.
+Illustrative data only; not a real system log. `effectiveAccessVerified=false` does not state access **definitely still exists** if readback has not run; it states **verification evidence does not yet exist**. Separate **unknown** from **definitely still permitted** in risk assessments.
 
-## 31. Đo lường hiệu quả escalation quá hạn
+## 31. Measuring Overdue Escalation Effectiveness
 
-| Chỉ số | Định nghĩa gợi ý | Bẫy cần tránh |
+| Metric | Suggested Definition | Pitfall to Avoid |
 |---|---|---|
-| **Decision overdue rate** | Item chưa có decision hợp lệ sau hạn / item đến hạn | Không tính item giả/duplicate |
-| **Risk-weighted overdue backlog** | Item quá hạn phân theo mức rủi ro | Không chỉ đếm số lượng thấp rủi ro |
-| **Average overdue age** | Thời gian từ hạn gốc đến hiện tại/quyết định | Average che mất tail rất trễ |
-| **P95 overdue age** | Phân vị 95 của thời gian trễ | Cần báo riêng rất cao rủi ro |
-| **Escalation acknowledgment time** | Từ chuyển cấp đến khi owner xác nhận | Acknowledge không bằng remediation |
-| **Reassignment completion** | Item thiếu reviewer được gán đúng | Reviewer mới phải có thẩm quyền |
-| **Decision completion** | Item có decision hợp lệ | Không chứng minh target đã sửa |
-| **Remediation overdue rate** | Item REVOKE/MODIFY chưa áp trước hạn | Tách loại error: connector/target/policy |
-| **Verified closure rate** | Item đã có readback phù hợp | Không tính auto-close thiếu evidence |
-| **Leaver residual access time** | Từ effectiveAt Leaver tới khi quyền trái policy được chặn | Không dùng campaign due date thay mốc |
-| **Privileged overdue exposure** | Số/tuổi privileged rights chờ decision/remediation | Cần xét eligibility và session |
-| **Extension frequency** | Số lần/giai đoạn gia hạn của item | Gia hạn để che nợ vẫn phải bị phát hiện |
-| **Exception aging** | Ngoại lệ chưa được đóng và quá hạn | Không coi approved exception là fixed |
-| **Repeat overdue by owner** | Tồn đọng lặp theo team/ứng dụng | Phân tích workflow, data quality thay vì chỉ đổ lỗi |
-| **Notification noise** | Số thông báo trùng/không hành động | Thông báo nhiều chưa chắc nhanh hơn |
-| **Coverage gap** | Ứng dụng/direct grants/workload chưa có review | Không công bố 100% nếu inventory thiếu |
+| **Decision overdue rate** | Items lacking valid decision past due / items due | Do not count bogus/duplicate items |
+| **Risk-weighted overdue backlog** | Overdue items stratified by risk | Do not count only low-risk volume |
+| **Average overdue age** | Time from original due to now/decision | Averages hide extreme long tails |
+| **P95 overdue age** | 95th percentile delay | Report high-risk separately |
+| **Escalation acknowledgment time** | From escalation to owner acknowledgment | Acknowledgment does not equal remediation |
+| **Reassignment completion** | Unowned items properly reassigned | New reviewer must hold authority |
+| **Decision completion** | Items with valid decisions | Does not prove target changed |
+| **Remediation overdue rate** | REVOKE/MODIFY items unapplied past due | Separate error types: connector/target/policy |
+| **Verified closure rate** | Items with valid readback | Do not count un-evidenced auto-close |
+| **Leaver residual access time** | From Leaver `effectiveAt` to out-of-policy access blocked | Never substitute campaign due date |
+| **Privileged overdue exposure** | Count/age of privileged rights awaiting decision/remediation | Account for eligibility and sessions |
+| **Extension frequency** | Number/length of extensions per item | Detect extensions used to hide debt |
+| **Exception aging** | Open exceptions past due | Never count approved exceptions as fixed |
+| **Repeat overdue by owner** | Recurring backlogs by team/app | Analyze workflow and data quality instead of only blaming |
+| **Notification noise** | Duplicate/unactionable alerts | More alerts do not mean faster action |
+| **Coverage gap** | Unreviewed apps/direct grants/workloads | Never report 100% if inventory lacks coverage |
 
-### 31.1. Công thức kiểm tra một chỉ số
+### 31.1. Metric Check Formulas
 
 ~~~text
 DecisionOverdueRate =
@@ -998,11 +998,11 @@ VerifiedRemediationRate =
   / Count(REVOKE/MODIFY items requiring target change)
 ~~~
 
-Cần xác định mẫu số: item đã hủy đúng quy trình, duplicate, thiếu dữ liệu hoặc out-of-scope có được tính không? **Không được xóa item khỏi mẫu chỉ để làm tỷ lệ tốt hơn**; phải lưu lý do loại trừ có audit.
+Define the denominator: are properly cancelled items, duplicates, incomplete-data items, or out-of-scope items counted? **Never drop items from the sample just to improve ratios**; record audited exclusion reasons.
 
-### 31.2. Báo cáo theo tuổi và rủi ro
+### 31.2. Aging and Risk Reporting
 
-Một dashboard nên chia backlog như:
+A dashboard should break down backlog like:
 
 ~~~text
                    0-1d     2-3d      4-7d      >7d
@@ -1011,297 +1011,297 @@ MEDIUM               11         9         5         2
 HIGH                  3         4         3         2
 PRIVILEGED            1         1         1         0
 
-Đây là số giả lập. Trọng tâm hành động:
-  1 privileged item ở mức 4-7d có thể cấp bách
-  hơn 45 low-risk items trễ một ngày.
+Simulated numbers. Action priority:
+  1 privileged item at 4-7d can be more urgent
+  than 45 low-risk items 1 day overdue.
 ~~~
 
-Nếu biểu đồ chỉ xếp theo số lượng, đội vận hành dễ ưu tiên “làm đẹp” nhiều item ít rủi ro thay vì xử lý đặc quyền tồn dư.
+If charts sort only by volume, ops teams polish dozens of low-risk items while leaving privileged residual access open.
 
-## 32. Runbook cho decision overdue
+## 32. Runbook for Decision Overdue
 
-Một runbook ngắn:
+Brief runbook:
 
-1. **Đọc item và deadline** từ nguồn IGA; xác nhận snapshot, policy và risk.
-2. **Kiểm JML/incident**: Nếu Leaver, compromise hoặc quyền đặc quyền hết hạn, chuyển tuyến xử lý cấp bách.
-3. **Kiểm reviewer assignment**: Còn nhiệm vụ và thẩm quyền không?
-4. **Xác nhận dữ liệu**: Role, scope, grant provenance và owner có đủ để quyết định?
-5. **Thông báo đúng tuyến**: Nhắc, reassign hoặc escalation theo policy.
-6. **Ghi trạng thái**: Escalation level, reason, action owner, next action deadline.
-7. **Theo dõi**: Có decision hợp lệ, có phải review lại vì dữ liệu thay đổi không?
-8. **Kết thúc phần decision**: Chỉ khi KEEP/REVOKE/MODIFY có căn cứ; nếu cần remediation, mở bước tiếp theo.
-9. **Đối soát**: Tránh stale decision phục hồi quyền bị thu hồi theo Leaver.
+1. **Read item and deadline** from IGA; confirm snapshot, policy, and risk.
+2. **Check JML/incident**: If Leaver, compromise, or expired privilege, route urgently.
+3. **Check reviewer assignment**: Still in role and authorized?
+4. **Verify data**: Are role, scope, grant provenance, and owner sufficient to decide?
+5. **Notify the right chain**: Remind, reassign, or escalate per policy.
+6. **Record status**: Escalation level, reason, action owner, next action deadline.
+7. **Track**: Was a valid decision recorded, or is re-review needed due to changed data?
+8. **Close decision phase**: Only upon justified KEEP/REVOKE/MODIFY; if remediation needed, open next step.
+9. **Reconcile**: Prevent stale decisions from restoring Leaver-revoked rights.
 
-### 32.1. Nếu reviewer trả lời “không biết quyền này là gì”
+### 32.1. If Reviewer Answers “I Don't Know What This Privilege Is”
 
-Chuyển item tới app/data owner hoặc bổ sung catalog entitlement; **không yêu cầu reviewer bấm KEEP để hết hạn**. Đối với quyền cao chưa xác minh, risk owner cần quyết định biện pháp tạm thời.
+Transfer to the app/data owner or enrich the entitlement catalog; **never tell the reviewer to click KEEP to clear the deadline**. For unverified high privileges, the risk owner must decide interim controls.
 
-## 33. Runbook cho remediation overdue
+## 33. Runbook for Remediation Overdue
 
-Nếu đã có quyết định REVOKE/MODIFY:
+Once REVOKE/MODIFY is decided:
 
-1. Xác minh **decision, scope và target account mapping** chính xác.
-2. Kiểm lệnh đã gửi, request ID, retry và phản hồi của connector/target.
-3. Đọc quyền thực tế: role, group, direct ACL, inherited permission và target account.
-4. Nếu quyền vẫn còn, xác định nguồn: role khác, cache, local account, token, session, credential.
-5. Escalate tới **application/platform owner có quyền sửa**, security nếu rủi ro cao.
-6. Cân nhắc **compensating control**: chặn ở gateway/PEP, network restriction, session termination, risk hold theo policy.
-7. Thực thi thay đổi đúng scope, có idempotency và tránh gỡ grant khác hợp lệ.
-8. Readback/negative test, xác minh target đã đạt desired state.
-9. Lưu bằng chứng, close remediation; nếu chưa đạt, giữ **EXCEPTION_OPEN** với owner và hạn xử lý.
-10. Kiểm nguồn cấp để quyền không **tái xuất hiện** do sync từ directory/IdP hoặc automation.
+1. Verify exact **decision, scope, and target account mapping**.
+2. Check dispatched commands, request IDs, retries, and connector/target responses.
+3. Read actual access: roles, groups, direct ACLs, inherited permissions, and target accounts.
+4. If access remains, find why: another role, cache, local account, token, session, credential.
+5. Escalate to **authorized application/platform owner**, plus security if high risk.
+6. Consider **compensating controls**: gateway/PEP block, network restriction, session termination, risk hold per policy.
+7. Execute scoped change with idempotency while avoiding removing valid other grants.
+8. Run readback/negative test, verifying target reached desired state.
+9. Save evidence, close remediation; if unmet, keep **EXCEPTION_OPEN** with owner and deadline.
+10. Inspect grant source so access does not **reappear** via directory/IdP sync or automation.
 
-**Không gửi lại request cho business reviewer chỉ vì connector fail.** Cần owner có quyền can thiệp kỹ thuật, giữ nguyên audit của decision đã được phê duyệt.
+**Never bounce the request back to the business reviewer just because a connector failed.** Route to an owner with technical authority while preserving the approved decision's audit.
 
-## 34. Tình huống A: manager nghỉ phép, campaign chậm
+## 34. Scenario A: Manager on Leave, Campaign Delayed
 
-**Bối cảnh:** Một manager phải chứng nhận 250 quyền dự án. Đến deadline, còn 60 item chưa xử lý; manager nghỉ phép và không có delegate đăng ký. Phần lớn là quyền đọc thấp rủi ro, nhưng trong 60 item có hai quyền `customer.export`.
+**Context:** A manager must certify 250 project entitlements. At deadline, 60 items remain undecided; the manager is on leave without a registered delegate. Most are low-risk reads, yet 2 of the 60 are `customer.export`.
 
-**Cách phân tích:**
+**Analysis:**
 
-- Không tự auto-KEEP toàn bộ 60 quyền.
-- Chuyển hai quyền export cho data owner/security theo risk, cân nhắc hạn chế tạm nếu cần.
-- Manager hierarchy hoặc campaign owner xác nhận delegate có thẩm quyền review các quyền còn lại.
-- Bổ sung context/entitlement explanation để người review mới không bị buộc đoán.
-- Lưu original due và lịch sử reassign, không reset deadline để hết quá hạn trên dashboard.
-- Theo dõi decision + remediation riêng.
+- Do not auto-KEEP all 60 items.
+- Route the two export rights to the data owner/security per risk; consider temporary restriction if needed.
+- Management hierarchy or campaign owner confirms an authorized delegate for the remaining items.
+- Enrich context/entitlement descriptions so the new reviewer is not forced to guess.
+- Preserve original due and reassignment history rather than resetting deadlines to clear dashboard overdue counts.
+- Track decision + remediation separately.
 
-**Bài học:** **Escalation thay đổi người chịu trách nhiệm, không thay thế quyết định có căn cứ.**
+**Lesson:** **Escalation changes who is accountable; it does not replace justified decisions.**
 
-## 35. Tình huống B: reviewer đã chọn REVOKE nhưng SCIM timeout
+## 35. Scenario B: Reviewer Picked REVOKE Yet SCIM Timed Out
 
-**Bối cảnh:** Reviewer xác nhận contractor không còn cần tài khoản CRM. IAM gửi SCIM PATCH để gỡ nhóm. Connector báo timeout, campaign tự hiển thị “decision complete”. Contractor vẫn có local ACL và API chấp nhận access token cũ.
+**Context:** Reviewer confirmed a contractor no longer needs a CRM account. IAM sends SCIM PATCH to remove the group. Connector times out, yet the campaign UI shows “decision complete.” Contractor retains a local ACL and the API still accepts an old access token.
 
-**Cách xử lý:**
+**Handling:**
 
-1. Giữ decision REVOKE là hợp lệ nhưng **remediation chưa verified**.
-2. Xác định kết quả thực tế của PATCH, tránh retry gây thay đổi nhầm resource.
-3. Kiểm local ACL và application role không qua SCIM.
-4. Escalate application owner + connector owner; security tham gia theo mức rủi ro.
-5. Nếu engagement đã ENDED, chặn quyền theo luồng Leaver, không chờ campaign.
-6. Xử lý token/session và readback API sau thay đổi.
-7. Chỉ đóng khi kết quả thu hồi đạt policy hoặc ngoại lệ được ghi nhận và xử lý theo quy định.
+1. Keep the REVOKE decision valid while marking **remediation unverified**.
+2. Determine actual outcome of the PATCH so retries do not alter the wrong resource.
+3. Check local ACLs and app roles outside SCIM.
+4. Escalate to application owner + connector owner; engage security per risk level.
+5. If engagement ENDED, block via Leaver flow without waiting for campaign.
+6. Handle tokens/sessions and API readback after changes.
+7. Close only when revocation outcome satisfies policy or an exception is documented and governed.
 
-**Bài học:** **Quá hạn remediation là một loại sự cố riêng**, không được che bằng tỷ lệ review decision cao.
+**Lesson:** **Remediation overdue is a distinct failure class**, never hidden behind high review-decision completion.
 
-## 36. Tình huống C: PIM eligible admin sau Mover
+## 36. Scenario C: PIM Eligible Admin After Mover
 
-**Bối cảnh:** Kỹ sư Linh chuyển khỏi Cloud Operations nhưng còn `PIM eligible: subscription-owner`. Reviewer Cloud Manager đã Mover nên không trả lời; item quá hạn ba ngày. Linh chưa sử dụng role trong nhiều tháng.
+**Context:** Engineer Linh transferred out of Cloud Operations yet remains `PIM eligible: subscription-owner`. Reviewer Cloud Manager also became Mover and did not reply; item is 3 days overdue. Linh has not activated the role in months.
 
-**Rủi ro:** Dù không active, Linh có thể **kích hoạt đặc quyền** nếu điều kiện khác cho phép.
+**Risk:** Even inactive, Linh can **elevate privileges** if other conditions allow.
 
-**Cách xử lý:**
+**Handling:**
 
-- Kiểm Mover event và role eligibility hiện tại.
-- Phân loại quyền privileged risk thay vì coi unused là low risk.
-- Reassign đúng cloud/security owner, kiểm SoD.
-- Theo policy, tạm hạn chế/rút eligibility không còn căn cứ.
-- Xác minh không còn khả năng kích hoạt lại quyền, kiểm các active sessions/grants.
-- Lưu decision và verified readback.
+- Check Mover event and current role eligibility.
+- Classify as privileged risk rather than treating unused as low risk.
+- Reassign to the right cloud/security owner and check SoD.
+- Per policy, temporarily restrict/withdraw unjustified eligibility.
+- Verify inability to reactivate, and inspect active sessions/grants.
+- Record decision and verified readback.
 
-**Bài học:** **Rủi ro không chỉ là quyền đang dùng mà còn là quyền có thể kích hoạt trong tương lai.**
+**Lesson:** **Risk lies not only in currently used privileges, but also in privileges that can be activated in the future.**
 
-## 37. Tình huống D: service account production không có owner
+## 37. Scenario D: Ownerless Production Service Account
 
-**Bối cảnh:** `svc-invoice-batch` có quyền đọc secret ở production. Chủ sở hữu cũ đã Leaver, application catalog chưa cập nhật. Reviewer assignment thất bại và item quá hạn. Job vẫn chạy hàng đêm.
+**Context:** `svc-invoice-batch` can read production secrets. Former owner became Leaver and the application catalog was never updated. Reviewer assignment failed and the item went overdue. The job still runs nightly.
 
-**Cách xử lý:**
+**Handling:**
 
-1. Tìm service/workload qua deployment metadata, scheduler, logs và CMDB.
-2. Chỉ định owner mới có thẩm quyền, không ngẫu nhiên gán cho người tạo account.
-3. Phân tích blast radius của secret access; hạn chế và bảo vệ khi chờ.
-4. Xây kế hoạch credential rotation/scope reduction phù hợp dependency.
-5. Nếu workload đã ngừng, deprovision an toàn; nếu còn, chứng nhận quyền cần thiết với owner mới.
-6. Readback job và quyền, ghi ngoại lệ/risk trong thời gian chưa xử lý.
+1. Trace the service/workload via deployment metadata, scheduler, logs, and CMDB.
+2. Assign a new authorized owner rather than randomly picking the account creator.
+3. Assess blast radius of secret access; restrict and protect while waiting.
+4. Plan credential rotation/scope narrowing respecting dependencies.
+5. If workload is retired, deprovision safely; if active, certify needed rights with the new owner.
+6. Read back job and permissions; log exception/risk while unresolved.
 
-**Bài học:** **Escalation với non-human identity cần governance và vận hành**, không chỉ email manager của người đã nghỉ.
+**Lesson:** **Escalation for non-human identities requires governance and operations**, not merely emailing a departed employee's manager.
 
-## 38. Tình huống E: quá hạn và yêu cầu gia hạn giả tạo
+## 38. Scenario E: Overdue Items and Artificial Deadline Extensions
 
-**Bối cảnh:** Reviewer liên tục yêu cầu đổi `dueAt` sang cuối tháng vì “chưa có thời gian”. Hệ thống cho phép đổi hạn không lưu lý do; dashboard luôn báo 0 item overdue. Một quyền `billing.admin` tồn tại cả quý mà không có quyết định.
+**Context:** A reviewer repeatedly requests moving `dueAt` to month-end because “no time yet.” The system allows deadline changes without logging reasons; dashboards always report 0 overdue items. A `billing.admin` right sits undecided all quarter.
 
-**Cách xử lý:**
+**Handling:**
 
-- Bảo vệ `originalDueAt` và mọi lịch sử extension.
-- Cần approval/owner để gia hạn theo policy.
-- Risk-based escalation khi vượt ngưỡng tổng thời gian hoặc số lần.
-- Quyền admin phải được đánh giá ngay, không dùng gia hạn review để kéo dài quyền đặc biệt.
-- Đo **age since original due**, không chỉ age từ deadline mới.
-- Audit dữ liệu đã sửa và cải tiến kiểm soát workflow.
+- Protect `originalDueAt` and all extension history.
+- Require approval/owner for extensions per policy.
+- Trigger risk-based escalation when total time or extension count crosses thresholds.
+- Admin rights require immediate assessment rather than using review extensions to prolong special access.
+- Measure **age since original due**, not only age since revised deadline.
+- Audit modified data and strengthen workflow controls.
 
-**Bài học:** **Gia hạn deadline không được biến một khoản nợ bảo mật thành “đúng hạn” trên giấy.**
+**Lesson:** **Extending deadlines must not turn security debt into “on-time” on paper.**
 
-## 39. Tình huống F: một user có hai engagement
+## 39. Scenario F: One User With Two Engagements
 
-**Bối cảnh:** Contractor Hưng có dự án A và B. A kết thúc; quyền repo A quá hạn review. User vẫn đăng nhập SSO vì engagement B active. Reviewer của A không phản hồi, và hệ thống định disable toàn bộ account để “giải quyết quá hạn”.
+**Context:** Contractor Hung has projects A and B. A ends; repo A access is overdue review. User still logs in via SSO because engagement B is active. A's reviewer does not reply, and the system proposes disabling the entire account to “clear overdue.”
 
-**Vấn đề:** Có thể làm gián đoạn engagement B hợp lệ; ngược lại, giữ account active không phải lý do giữ quyền A.
+**Problem:** That disrupts valid engagement B; conversely, keeping the account active is no reason to retain project A access.
 
-**Cách xử lý:**
+**Handling:**
 
-1. Xác minh từng engagement và grant provenance.
-2. Thu hồi `repo.write@A`, các token/ACL liên quan đến A theo policy.
-3. Giữ `repo.read@B` nếu B còn căn cứ và scope đúng.
-4. Chuyển review quyền A tới app/data owner của A.
-5. Readback API A từ chối thao tác, B vẫn hoạt động hợp lệ.
-6. Lưu bằng chứng tách phạm vi và nguyên nhân escalation.
+1. Verify each engagement and grant provenance.
+2. Revoke `repo.write@A` and A-related tokens/ACLs per policy.
+3. Retain `repo.read@B` if B remains justified and properly scoped.
+4. Escalate A's review to A's app/data owner.
+5. Read back that API A denies actions while B continues working properly.
+6. Preserve scope-separation evidence and escalation cause.
 
-**Bài học:** Escalation cần nhắm **entitlement đúng nguồn**, không xử lý account theo kiểu tất cả hoặc không gì.
+**Lesson:** Escalation must target **source-specific entitlements**, not handle accounts all-or-nothing.
 
-## 40. Tình huống G: quyền đã gỡ nhưng tái xuất hiện sau đồng bộ
+## 40. Scenario G: Access Removed Yet Reappears After Sync
 
-**Bối cảnh:** Reviewer chọn REVOKE nhóm `finance-exporter`. IAM gỡ ở target, readback PASS. Sau một đêm, đồng bộ từ một nhóm directory cũ cấp lại role vì rule provisioning chưa sửa.
+**Context:** Reviewer picks REVOKE on `finance-exporter`. IAM removes it at target, readback PASSES. Overnight, sync from a legacy directory group re-grants the role because provisioning rules were left unfixed.
 
-**Phân tích:** Readback tại một thời điểm chưa đủ nếu **nguồn cấp quyền vẫn tiếp tục sinh grant**.
+**Analysis:** Point-in-time readback is insufficient if the **grant source keeps generating assignments**.
 
-**Cách xử lý:**
+**Handling:**
 
-- Truy grant provenance, role mapping và source-of-truth.
-- Sửa rule/assignment sai hoặc gỡ group ở nguồn có thẩm quyền.
-- Bổ sung reconciliation theo thời gian để phát hiện regrant.
-- Đảm bảo không phục hồi quyền đã bị thu hồi bởi event Mover/Leaver.
-- Gắn incident/problem record với item review và owner xử lý.
-- Xác minh lại target trong cửa sổ phù hợp rủi ro.
+- Trace grant provenance, role mapping, and source of truth.
+- Fix the faulty rule/assignment or remove the group at the authoritative source.
+- Add periodic reconciliation to detect regrants.
+- Ensure privileges revoked by Mover/Leaver events cannot be restored.
+- Link an incident/problem record to the review item and remediation owner.
+- Re-verify the target within a risk-appropriate window.
 
-**Bài học:** **Escalation nên xử lý nguyên nhân quyền tồn dư**, không chỉ đóng một lần sau PATCH thành công.
+**Lesson:** **Escalation should fix the root cause of residual access**, not close once after a single successful PATCH.
 
-## 41. Tình huống H: hết hạn review nhưng phát hiện truy cập bất thường
+## 41. Scenario H: Review Expired Yet Anomalous Access Detected
 
-**Bối cảnh:** Một quyền `data.export@all-tenants` đang overdue review. Monitoring báo subject thực hiện export bất thường ngoài giờ; risk owner nhận escalation.
+**Context:** `data.export@all-tenants` is overdue review. Monitoring alerts that the subject ran unusual off-hours exports; the risk owner receives the escalation.
 
-**Hành động:**
+**Action:**
 
-- Không chờ quyết định campaign định kỳ nếu có tín hiệu compromise.
-- Chuyển sang **security incident response** theo quy trình tổ chức.
-- Xác minh danh tính, token/session và phạm vi ảnh hưởng.
-- Có thể chặn tạm truy cập hoặc thu hồi quyền/credential theo policy.
-- Bảo toàn log và bằng chứng, tránh làm mất thông tin điều tra.
-- Tiếp tục review/remediation sau khi tình trạng an toàn được xác lập.
+- Do not wait for a periodic campaign decision when compromise signals appear.
+- Hand off to **security incident response** per organizational process.
+- Verify identity, tokens/sessions, and blast radius.
+- Temporarily block access or revoke credentials/rights per policy.
+- Preserve logs and evidence without destroying investigation clues.
+- Resume review/remediation once safe state is established.
 
-**Bài học:** Escalation là cơ chế **phát hiện và chuyển trách nhiệm**, không phải trần giới hạn của xử lý sự cố bảo mật.
+**Lesson:** Escalation is a **detection and accountability-routing mechanism**, not an upper limit on security incident response.
 
-## 42. Kiểm thử workflow escalation
+## 42. Testing the Escalation Workflow
 
-Trước khi triển khai, cần test cả tình huống bình thường lẫn edge cases:
+Before rollout, test normal flows and edge cases:
 
-| Test case | Kỳ vọng |
+| Test Case | Expectation |
 |---|---|
-| Reviewer hoàn tất trước dueAt | Không gửi overdue escalation |
-| Reviewer quyết định sát hạn, event đến chậm | Scheduler đối chiếu decisionAt, tránh escalation sai |
-| Item quá hạn, reviewer vẫn active | Nhắc/chuyển cấp theo policy |
-| Reviewer đã Leaver | Reassign đúng thẩm quyền, ghi audit |
-| Reviewer tự duyệt đặc quyền của mình | Chặn/đưa tới reviewer độc lập nếu policy quy định |
-| Chưa có owner của resource | Escalate ownership, không auto-KEEP |
-| Privileged entitlement quá hạn | Risk path, đánh giá hạn chế thích hợp |
-| Contractor đã ENDED trước due | JML revoke ưu tiên, không chờ review |
-| Service account production thiếu owner | Tìm dependency, risk owner, tránh revoke mù |
-| SCIM trả 200 nhưng local ACL còn | Remediation chưa verified |
-| Grant gỡ nhưng token cũ còn dùng được | Đánh giá session/token và quyền hiệu dụng |
-| Một user có hai engagement | Thu hồi đúng grant hết căn cứ, giữ phần hợp lệ |
-| Hai scheduler chạy đồng thời | Một escalation logic duy nhất với idempotency |
-| Deadline gia hạn | Lưu originalDueAt và approval, không mất history |
-| Policy exception hết hạn | Mở escalation mới, không auto-renew |
-| Campaign snapshot cũ chọn KEEP sau Leaver | Chặn/reopen, không tái cấp quyền |
-| Timezone UTC và Asia/Ho_Chi_Minh | So sánh đúng thời điểm thực |
-| Một target offline trong lúc readback | Giữ PENDING/UNKNOWN và owner, không đóng giả |
+| Reviewer completes before `dueAt` | No overdue escalation sent |
+| Reviewer decides near cutoff, event delayed | Scheduler checks `decisionAt`, avoids false escalation |
+| Item overdue, reviewer still active | Remind/escalate per policy |
+| Reviewer became Leaver | Reassign to authorized party, log audit |
+| Reviewer self-approves own privileges | Blocked/routed to independent reviewer if policy requires |
+| Missing resource owner | Escalate ownership, never auto-KEEP |
+| Overdue privileged entitlement | Risk path, evaluate appropriate restriction |
+| Contractor ENDED before due | JML revocation takes priority, do not wait for review |
+| Production service account lacks owner | Inspect dependencies, risk owner, avoid blind revoke |
+| SCIM returns 200 yet local ACL remains | Remediation unverified |
+| Grant removed yet old token still works | Evaluate sessions/tokens and effective access |
+| User holds two engagements | Revoke unjustified grant, retain valid portion |
+| Two schedulers run concurrently | Single escalation execution with idempotency |
+| Deadline extended | Preserve `originalDueAt` and approval, retain history |
+| Policy exception expired | Open fresh escalation, no auto-renew |
+| Stale campaign snapshot clicks KEEP after Leaver | Blocked/reopened, no re-provisioning |
+| UTC and Asia/Ho_Chi_Minh timezones | Accurate instant comparison |
+| Target offline during readback | Stay PENDING/UNKNOWN with owner, no fake closure |
 
-**Kiểm thử phải xét trạng thái quyền tại API/target**, không chỉ thông báo có hiển thị đúng hay không.
+**Tests must inspect permission states at APIs/targets**, not only whether notifications display properly.
 
-## 43. Câu hỏi tự kiểm tra
+## 43. Self-Check Questions
 
-**Câu 1.** Một item chưa có reviewer decision sau `dueAt`. Đây là loại quá hạn nào?
+**Question 1.** An item lacks a reviewer decision past `dueAt`. Which overdue category is this?
 
-**Gợi ý:** **Decision overdue**, cần xác minh reviewer/owner và escalation theo rủi ro.
+**Hint:** **Decision overdue**, requiring reviewer/owner verification and risk-based escalation.
 
-**Câu 2.** Reviewer đã chọn REVOKE, nhưng target vẫn cho truy cập. Có thể đóng campaign item không?
+**Question 2.** Reviewer selected REVOKE, yet the target still permits access. Can the campaign item close?
 
-**Gợi ý:** Không nếu mục tiêu yêu cầu mất quyền. Đây là **remediation/verification overdue**, cần xử lý tại target và readback.
+**Hint:** Not if the goal requires removing access. This is **remediation/verification overdue**, requiring target intervention and readback.
 
-**Câu 3.** Không ai trả lời nên hệ thống tự chọn KEEP. Vì sao nguy hiểm?
+**Question 3.** Nobody responded so the system auto-selected KEEP. Why is that dangerous?
 
-**Gợi ý:** Thiếu phản hồi không chứng minh business necessity, dễ duy trì quyền sau Mover/Leaver hoặc quyền đặc biệt sai.
+**Hint:** Lack of response proves no business necessity, easily perpetuating Mover/Leaver leftover access or improper privileges.
 
-**Câu 4.** Có nên auto-revoke mọi service account quá hạn review?
+**Question 4.** Should all overdue service accounts be auto-revoked?
 
-**Gợi ý:** Không mù quáng. Cần đánh giá workload, dependency, owner, rủi ro, biện pháp bù trừ và chính sách.
+**Hint:** Not blindly. Assess workload, dependencies, owner, risk, compensating controls, and policy.
 
-**Câu 5.** Nhân viên đã Leaver nhưng review due sau 10 ngày. Có thể đợi hết hạn campaign?
+**Question 5.** An employee became Leaver while review due is in 10 days. Can we wait for campaign expiry?
 
-**Gợi ý:** Không. Leaver event và mốc thu hồi theo policy có ưu tiên riêng.
+**Hint:** No. Leaver events and policy revocation milestones carry independent priority.
 
-**Câu 6.** Reviewer cũ cũng đã nghỉ việc. Escalation lên ai?
+**Question 6.** The old reviewer also departed. Who gets escalated to?
 
-**Gợi ý:** Reviewer delegate có thẩm quyền, resource/application owner hoặc tuyến quản trị IAM phù hợp; kiểm SoD, không gán ngẫu nhiên.
+**Hint:** Authorized reviewer delegate, resource/application owner, or appropriate IAM governance line; verify SoD, never assign randomly.
 
-**Câu 7.** Một user Mover vẫn có PIM eligible role. Dù chưa kích hoạt lần nào, có cần review khẩn không?
+**Question 7.** A Mover user still has a PIM eligible role. Though never activated, is urgent review needed?
 
-**Gợi ý:** Có thể cần, vì khả năng kích hoạt đặc quyền vẫn tồn tại và có thể không còn căn cứ.
+**Hint:** Likely yes, because the ability to elevate remains and may no longer be justified.
 
-**Câu 8.** Quyền gỡ khỏi IdP nhưng JWT cũ còn được API chấp nhận. Escalation thuộc loại gì?
+**Question 8.** Access removed from IdP yet an old JWT is accepted by the API. What kind of escalation is this?
 
-**Gợi ý:** Remediation/verification chưa hoàn tất theo yêu cầu policy; phải kiểm token/session và Resource Server.
+**Hint:** Incomplete remediation/verification against policy requirements; check tokens/sessions and the Resource Server.
 
-**Câu 9.** Gia hạn deadline có làm mất trạng thái overdue trong lịch sử không?
+**Question 9.** Does extending a deadline erase overdue history?
 
-**Gợi ý:** Không. Giữ originalDueAt, reason, approver, thời gian và số lần gia hạn để kiểm toán.
+**Hint:** No. Keep `originalDueAt`, reason, approver, timestamp, and extension count for audit.
 
-**Câu 10.** Vì sao cần phân biệt reviewer escalation và technical owner escalation?
+**Question 10.** Why separate reviewer escalation from technical owner escalation?
 
-**Gợi ý:** Reviewer ra quyết định; technical owner sửa target/connector. Đã REVOKE rồi thì email reviewer không sửa lỗi SCIM.
+**Hint:** Reviewers make governance decisions; technical owners fix targets/connectors. Once REVOKE is decided, emailing the reviewer will not fix SCIM errors.
 
-**Câu 11.** Tại sao item vừa được readback PASS vẫn có thể cần reconciliation sau đó?
+**Question 11.** Why might an item passing readback still need reconciliation later?
 
-**Gợi ý:** Directory group/rule provisioning hoặc automation có thể tái cấp quyền.
+**Hint:** Directory groups/provisioning rules or automation may re-grant the access.
 
-**Câu 12.** Những quyền export high risk và wiki read low risk cùng quá hạn hai ngày; có xử lý cùng thứ tự không?
+**Question 12.** High-risk export and low-risk wiki read are both two days overdue; handle in the same order?
 
-**Gợi ý:** Phân tầng risk và tác động; quyền export có thể cần ưu tiên cao hơn.
+**Hint:** Stratify by risk and impact; export privileges typically require higher priority.
 
-**Câu 13.** Tại sao missing connector data không được đánh dấu “no access”?
+**Question 13.** Why must missing connector data not be marked “no access”?
 
-**Gợi ý:** Unknown ≠ absent; cần sửa nguồn và không tạo chứng nhận giả.
+**Hint:** Unknown ≠ absent; repair the source and avoid false certification.
 
-**Câu 14.** Một contractor hết A nhưng còn B, escalation có nên disable toàn bộ account để hết overdue?
+**Question 14.** Contractor finished A yet keeps B; should escalation disable the whole account to clear overdue?
 
-**Gợi ý:** Không tự động. Thu hồi quyền A, giữ B nếu còn căn cứ, readback đúng scope.
+**Hint:** Not automatically. Revoke A access, keep B if justified, and read back exact scope.
 
-## 44. Checklist triển khai Escalation quá hạn
+## 44. Overdue Escalation Implementation Checklist
 
-- [ ] **Định nghĩa:** Phân biệt review overdue, remediation overdue, verification overdue và exception overdue?
-- [ ] **Deadline:** Có originalDueAt, currentDueAt, timezone, calendar và nguồn chính sách?
-- [ ] **Risk:** Ưu tiên theo permission, subject, resource, tenant, environment, SoD và JML?
-- [ ] **Nhắc vs chuyển cấp:** Định nghĩa ngưỡng reminder và escalation khác nhau?
-- [ ] **Owner:** Mọi item có reviewer và target owner còn thẩm quyền?
-- [ ] **Delegation:** Reassignment có approval/scope và không vi phạm SoD?
-- [ ] **Thông tin:** Reviewer thấy permission semantics, grant provenance, resource và risk?
-- [ ] **Không auto-KEEP:** Thiếu phản hồi không được giả là business certification?
-- [ ] **Auto-revoke:** Nếu áp dụng, có căn cứ policy, scope, kiểm dependency và xác minh target?
-- [ ] **Privileged:** Standing admin, PIM eligible, active JIT, PAM sessions được triage riêng?
-- [ ] **Joiner:** Role baseline sai không chờ recertification để sửa?
-- [ ] **Mover:** Quyền cũ và reviewer cũ được rà soát; token/cache được đánh giá?
-- [ ] **Leaver:** Revocation theo event không bị campaign deadline làm chậm?
-- [ ] **External:** Guest/contractor có sponsor, tenant và engagement hiệu lực?
-- [ ] **Workload:** Service account có service owner, credential và dependency được kiểm?
-- [ ] **IdP/SSO:** Authentication không bị nhầm với quyền effective tại ứng dụng?
-- [ ] **SCIM:** Provisioning response không bị nhầm với complete revoke?
-- [ ] **RBAC/ABAC:** Role và resource scope được kiểm tại PEP/RS?
-- [ ] **Data quality:** Unknown/missing data được xử lý bằng tuyến escalation riêng?
-- [ ] **JML precedence:** Stale KEEP không khôi phục quyền sau Leaver/security revoke?
-- [ ] **Extension:** Gia hạn có risk owner, reason, mốc mới và lịch sử bất biến?
-- [ ] **Exception:** Có owner, expiry, bù trừ và escalation khi quá hạn?
-- [ ] **Remediation:** Có task/change ID, retry an toàn, partial failure handling?
-- [ ] **Readback:** Kiểm role, group, direct ACL, credential, session/token theo phạm vi?
-- [ ] **Regrant:** Theo dõi quyền đã revoke có tái xuất hiện từ source khác?
-- [ ] **Audit:** Có item, deadlines, policy, actor/reviewer, escalation level và quyết định?
-- [ ] **Privacy:** Thông báo không chứa bí mật và chỉ gửi người có need-to-know?
-- [ ] **Metrics:** Tách decision completion, remediation completion, verified closure và tuổi backlog?
-- [ ] **Test:** Có unit/integration test cho timezone, concurrency, JML, SoD và target fail?
-- [ ] **Đóng item:** Chỉ kết luận VERIFIED khi đủ bằng chứng theo chính sách?
+- [ ] **Definitions:** Distinguish review overdue, remediation overdue, verification overdue, and exception overdue?
+- [ ] **Deadlines:** Maintain `originalDueAt`, `currentDueAt`, timezone, calendar, and policy source?
+- [ ] **Risk:** Prioritize by permission, subject, resource, tenant, environment, SoD, and JML?
+- [ ] **Remind vs. escalate:** Define distinct thresholds for reminders and escalations?
+- [ ] **Ownership:** Does every item have an authorized reviewer and target owner?
+- [ ] **Delegation:** Do reassignments have approval/scope without violating SoD?
+- [ ] **Context:** Do reviewers see permission semantics, grant provenance, resource, and risk?
+- [ ] **No auto-KEEP:** Non-response never treated as business certification?
+- [ ] **Auto-revoke:** If applied, backed by policy, scope, dependency checks, and target verification?
+- [ ] **Privileged:** Standing admin, PIM eligible, active JIT, and PAM sessions triaged separately?
+- [ ] **Joiner:** Erroneous baseline roles fixed without waiting for recertification?
+- [ ] **Mover:** Old access and old reviewers re-evaluated; tokens/caches assessed?
+- [ ] **Leaver:** Event-driven revocation never delayed by campaign deadlines?
+- [ ] **External:** Guests/contractors have active sponsors, tenants, and engagements?
+- [ ] **Workload:** Service accounts have checked service owners, credentials, and dependencies?
+- [ ] **IdP/SSO:** Authentication not confused with effective app permissions?
+- [ ] **SCIM:** Provisioning response not confused with complete revocation?
+- [ ] **RBAC/ABAC:** Roles and resource scopes verified at PEP/RS?
+- [ ] **Data quality:** Unknown/missing data routed via dedicated escalation paths?
+- [ ] **JML precedence:** Stale KEEP never restores access after Leaver/security revoke?
+- [ ] **Extensions:** Extensions carry risk owner, rationale, new due, and immutable history?
+- [ ] **Exceptions:** Carry owner, expiry, compensating controls, and escalation on expiry?
+- [ ] **Remediation:** Have task/change IDs, safe retries, and partial failure handling?
+- [ ] **Readback:** Check roles, groups, direct ACLs, credentials, and sessions/tokens in scope?
+- [ ] **Regrants:** Monitor whether revoked privileges reappear from other sources?
+- [ ] **Audit:** Capture item, deadlines, policy, actor/reviewer, escalation level, and decisions?
+- [ ] **Privacy:** Notifications contain no secrets and reach only need-to-know recipients?
+- [ ] **Metrics:** Separate decision completion, remediation completion, verified closure, and backlog age?
+- [ ] **Tests:** Cover timezone, concurrency, JML, SoD, and target failures with unit/integration tests?
+- [ ] **Closure:** Mark VERIFIED only with sufficient policy evidence?
 
-## 45. Kết luận
+## 45. Conclusion
 
-**Escalation quá hạn trong Access Recertification là cơ chế xử lý những quyền đang chờ xác nhận hoặc chờ khắc phục vượt thời hạn**, bằng cách phân loại rủi ro, chuyển đúng người chịu trách nhiệm, đặt hành động và kiểm chứng kết quả. Nó không phải “gửi thêm email nhắc” và càng không phải thủ thuật làm đẹp báo cáo bằng cách **auto-KEEP hoặc tự xóa hàng loạt**.
+**Overdue escalation in Access Recertification is the mechanism that resolves items awaiting certification or remediation past their deadlines**, by classifying risk, routing to the right accountable party, enforcing action, and verifying results. It is neither “sending extra reminder emails” nor a trick to polish reports via **auto-KEEP or blind mass deletion**.
 
-Trong thực hành, phải **tách hạn ra quyết định của reviewer khỏi hạn remediation và verified closure**, giữ lịch sử deadline, chống quyết định từ snapshot cũ và có tuyến ưu tiên cho **privileged access, Mover, Leaver, contractor và non-human identities**. **IAM/IGA** điều phối workflow; **HR/VMS** cung cấp trạng thái danh tính; **IdP/SSO, SCIM, PAM/PIM** phối hợp thay đổi quyền; **RBAC/ABAC/PEP/Resource Server** kiểm hành động thực tế; **audit và readback** chứng minh trạng thái cuối.
+In practice, **separate reviewer decision deadlines from remediation and verified closure deadlines**, preserve deadline history, block decisions from stale snapshots, and maintain priority paths for **privileged access, Movers, Leavers, contractors, and non-human identities**. **IAM/IGA** orchestrates workflows; **HR/VMS** provides identity states; **IdP/SSO, SCIM, PAM/PIM** coordinate privilege changes; **RBAC/ABAC/PEP/Resource Servers** enforce actual actions; **auditing and readback** prove final state.
 
-**Một escalation được giải quyết đúng không chỉ là “đã có người trả lời”, mà là “quyền được quyết định hợp lệ, hành động cần thiết đã được thực thi và quyền hiệu dụng đã được xác minh trong phạm vi bắt buộc”**. Đó là cách Access Recertification góp phần **cấp đúng quyền, xử lý trách nhiệm quá hạn và giảm quyền truy cập tồn dư trong vòng đời Joiner–Mover–Leaver**.
+**A properly resolved escalation is not merely “someone replied,” but “access received a valid decision, required actions executed, and effective access was verified within mandatory scope.”** That is how Access Recertification helps **grant the right access, resolve overdue accountability, and cut residual access across the Joiner–Mover–Leaver lifecycle**.

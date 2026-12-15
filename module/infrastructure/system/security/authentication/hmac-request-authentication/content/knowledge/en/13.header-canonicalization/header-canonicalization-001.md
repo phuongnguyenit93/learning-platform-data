@@ -1,25 +1,25 @@
-# Header name lowercase: Chuẩn hóa tên header khi ký HTTP request bằng HMAC
+# Header Name Lowercase: Normalizing Header Names When Signing HTTP Requests with HMAC
 
-Trong HTTP, **tên trường header (*field name*) không phân biệt chữ hoa và chữ thường**. Vì vậy `X-Key-Id`, `x-key-id` và `X-KEY-ID` là những cách viết của **cùng một tên trường** trong ngữ nghĩa HTTP. Nhưng hàm HMAC chỉ nhận **chuỗi byte**: nếu client ghép `X-Key-Id:...` vào canonical request còn server ghép `x-key-id:...`, hai bên sẽ tính ra hai MAC khác nhau dù cùng shared secret, HTTP method, URI và body.
+In HTTP, **header field names are case-insensitive**. Therefore, `X-Key-Id`, `x-key-id`, and `X-KEY-ID` are ways of writing **the same field name** in HTTP semantics. However, an HMAC function only accepts a **byte sequence**: if the client concatenates `X-Key-Id:...` into the canonical request while the server concatenates `x-key-id:...`, both sides will compute different MACs despite having the same shared secret, HTTP method, URI, and body.
 
-**Header name lowercase** là quy tắc canonicalization giúp loại bỏ sai khác không có ý nghĩa ở **tên header**: chuyển tên về chữ thường ASCII trước khi dựng chuỗi ký. Quy tắc này **không có nghĩa** tự đổi chữ hoa/thường, xóa khoảng trắng hoặc sắp xếp lại **giá trị header**. Quan trọng hơn, nó phải đi cùng chính sách về **danh sách header được ký, header trùng, thứ tự và nguồn dữ liệu tin cậy**.
+**Header name lowercase** is a canonicalization rule that eliminates meaningless differences in **header names**: converting the name to ASCII lowercase before building the string to sign. This rule **does not mean** automatically changing uppercase/lowercase, stripping whitespace, or reordering **header values**. More importantly, it must be accompanied by policies on the **list of signed headers, duplicate headers, ordering, and trusted data sources**.
 
-Bài thuộc chương **Header canonicalization** của module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Trong module này, người học thiết kế xác thực HTTP bằng **HMAC với shared secret**, canonical request chứa phương thức, URI, header hoặc body theo hợp đồng ký; xác minh chữ ký, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và phân biệt xác thực với phân quyền. Ở đây, điểm trọng tâm là **tên header ở dạng lowercase** và các điều kiện để quy tắc đó thực sự bảo vệ request.
+This lesson belongs to the **Header canonicalization** chapter of the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. In this module, learners design HTTP authentication using **HMAC with a shared secret**, where the canonical request contains the method, URI, headers, or body according to a signing contract; verify signatures, prevent replay using timestamps/nonces, manage key rotation, test proxies/gateways, and distinguish authentication from authorization. Here, the primary focus is **header names in lowercase form** and the conditions required for that rule to genuinely protect the request.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích tính **case-insensitive** của HTTP header field names, phân biệt với tính **case-sensitive** của byte trong HMAC và nhiều **header values**.
-2. Chuẩn hóa tên header về **lowercase ASCII**, không phụ thuộc locale và không sửa giá trị ngoài hợp đồng.
-3. Xây dựng tập header được ký theo thứ tự xác định; phát hiện header **trùng tên sau khi lowercase** và từ chối dạng nhập nhằng.
-4. Phân tích HTTP/1.1 so với HTTP/2/HTTP/3, pseudo-header, `Host`/`:authority`, OWS và những thay đổi do proxy/gateway.
-5. Viết ví dụ Java 17 sử dụng `javax.crypto.Mac`, xử lý nhiều biến thể chữ hoa của header name và xác minh full HMAC-SHA256.
-6. Đặt header canonicalization vào quy trình kiểm tra timestamp/nonce, key rotation, authorization và kiểm thử end-to-end.
+1. Explain the **case-insensitive** nature of HTTP header field names, distinguishing it from the **case-sensitive** nature of bytes in HMAC and many **header values**.
+2. Normalize header names to **lowercase ASCII**, independent of locale and without modifying values outside the contract.
+3. Construct the set of signed headers in a deterministic order; detect **duplicate header names after lowercasing** and reject ambiguous forms.
+4. Analyze HTTP/1.1 versus HTTP/2/HTTP/3, pseudo-headers, `Host`/`:authority`, OWS, and transformations caused by proxies/gateways.
+5. Write a Java 17 example using `javax.crypto.Mac`, handling multiple capitalization variants of header names and verifying the full HMAC-SHA256.
+6. Place header canonicalization within the workflow of timestamp/nonce checks, key rotation, authorization, and end-to-end testing.
 
-## 2. Header field name là gì?
+## 2. What Is a Header Field Name?
 
-Ví dụ một HTTP request:
+Example of an HTTP request:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -32,14 +32,14 @@ X-Nonce: Zq8DxKtUokcwPGNj3d_yvQ
 {"sku":"BK-42","quantity":2}
 ```
 
-Trong dòng `X-Key-Id: partner-a-202611`:
+In the line `X-Key-Id: partner-a-202611`:
 
-- `X-Key-Id` là **tên header field**.
-- Dấu `:` phân cách tên và giá trị trong cú pháp HTTP/1.1.
-- `partner-a-202611` là **giá trị** của trường đó. Giá trị này có thể là định danh credential cần khớp chính xác với registry.
-- Khoảng trắng sau dấu `:` thuộc cú pháp biểu diễn HTTP; cách nó được xử lý khi canonicalization **phải có quy tắc riêng**.
+- `X-Key-Id` is the **header field name**.
+- The `:` character separates the name and value in HTTP/1.1 syntax.
+- `partner-a-202611` is the **value** of that field. This value can be a credential identifier that must match the registry exactly.
+- Whitespace after the `:` belongs to HTTP representation syntax; how it is handled during canonicalization **must have its own rule**.
 
-Theo ngữ nghĩa HTTP, **field names là case-insensitive**. Các cách viết sau có cùng tên trường:
+According to HTTP semantics, **field names are case-insensitive**. The following spellings have the same field name:
 
 ```http
 X-Key-Id: partner-a-202611
@@ -47,25 +47,25 @@ x-key-id: partner-a-202611
 X-KEY-ID: partner-a-202611
 ```
 
-Ba dòng trên **không phải ví dụ nên gửi cả ba trong một request**. Nếu cùng xuất hiện, chúng là **nhiều lần xuất hiện của cùng field name**; đối với trường bảo mật như `x-key-id`, bài này sẽ **từ chối duplicate**, kể cả khi các giá trị giống nhau.
+The three lines above are **not an example of sending all three in one request**. If they appear together, they are **multiple occurrences of the same field name**; for security fields like `x-key-id`, this lesson will **reject duplicates**, even when the values are identical.
 
-### So sánh tên với giá trị
+### Comparing Names vs. Values
 
-| Dữ liệu | Có thể lowercase để canonicalize? | Giải thích |
+| Data | Can be lowercased for canonicalization? | Explanation |
 | --- | --- | --- |
-| `Content-Type` → `content-type` | **Có**, ở phần **field name**. | Tên header không phân biệt case. |
-| `X-Key-ID` → `x-key-id` | **Có**, ở phần **field name**. | `ID` trong **tên** chỉ là ký tự của tên trường. |
-| `partner-A-202611` → `partner-a-202611` | **Không**, trừ khi credential contract quy định như vậy. | Đây là **giá trị key ID**; đổi case có thể chọn credential khác. |
-| `X-Nonce` → `x-nonce` | **Có**, ở phần **field name**. | Giữ nguyên nonce ở phần value. |
-| `AbCd_9+/==` (giá trị chữ ký/Base64) | **Không**. | Base64 phân biệt chữ hoa/thường; đổi case tạo bytes khác. |
-| `"order-42-v7"` (giá trị `If-Match`) | **Không**. | ETag là token opaque; không được tùy tiện biến đổi. |
-| `Content-Type: Application/JSON` | **Không tự lowercase toàn bộ value**. | Một số cú pháp giá trị có quy tắc case-insensitive riêng, nhưng canonical contract V1 có thể yêu cầu đúng `application/json` và từ chối dạng khác. |
+| `Content-Type` → `content-type` | **Yes**, in the **field name** part. | Header names are case-insensitive. |
+| `X-Key-ID` → `x-key-id` | **Yes**, in the **field name** part. | `ID` in the **name** is just characters of the field name. |
+| `partner-A-202611` → `partner-a-202611` | **No**, unless the credential contract specifies so. | This is a **key ID value**; changing case may select a different credential. |
+| `X-Nonce` → `x-nonce` | **Yes**, in the **field name** part. | Preserve the nonce in the value part. |
+| `AbCd_9+/==` (signature/Base64 value) | **No**. | Base64 is case-sensitive; changing case produces different bytes. |
+| `"order-42-v7"` (`If-Match` value) | **No**. | ETag is an opaque token; must not be arbitrarily transformed. |
+| `Content-Type: Application/JSON` | **Do not automatically lowercase the entire value**. | Some value syntaxes have their own case-insensitive rules, but canonical contract V1 may require exact `application/json` and reject other forms. |
 
-**Nguyên tắc:** Hãy phân biệt **chuẩn hóa tên header theo cú pháp HTTP** và **chuẩn hóa giá trị theo từng header cụ thể**. Không thể áp dụng cùng một hàm lowercase cho cả hai.
+**Principle:** Distinguish between **normalizing header names according to HTTP syntax** and **normalizing values according to each specific header**. You cannot apply the same lowercase function to both.
 
-## 3. Vì sao lowercase tên header giúp HMAC ổn định?
+## 3. Why Does Lowercasing Header Names Make HMAC Stable?
 
-Giả sử client và server cùng dùng secret và thông điệp có một dòng header:
+Suppose the client and server share the same secret and the message has one header line:
 
 ```text
 X-Key-Id:partner-a-202611
@@ -75,62 +75,62 @@ X-Key-Id:partner-a-202611
 x-key-id:partner-a-202611
 ```
 
-Hai chuỗi khác byte (ký tự `X` và `x` có mã byte khác nhau); HMAC-SHA256 sẽ tạo hai tag khác nhau. Nhưng theo HTTP, chúng biểu diễn cùng tên trường, nên việc bị từ chối chỉ vì cách viết hoa tên là lỗi tương thích không cần thiết.
+The two strings have different bytes (`X` and `x` have different byte codes); HMAC-SHA256 will produce two different tags. However, according to HTTP, they represent the same field name, so being rejected solely because of name capitalization is an unnecessary compatibility failure.
 
-Với quy tắc lowercase ASCII, cả hai bên tạo ra cùng dạng:
+With the ASCII lowercase rule, both sides produce the same form:
 
 ```text
 x-key-id:partner-a-202611
 ```
 
-Cần áp dụng quy tắc này **trước khi nối các header vào canonical request**. Các bước cơ bản:
+This rule must be applied **before concatenating headers into the canonical request**. Basic steps:
 
-1. HTTP parser tin cậy cung cấp từng **field name** và **field value** đã được phân tích đúng cú pháp.
-2. Kiểm tra field name hợp lệ theo token grammar của HTTP; tên không được chứa khoảng trắng, dấu `:` hoặc ký tự điều khiển.
-3. Chuyển **chỉ tên** sang lowercase ASCII; tên chuẩn này dùng làm khóa tra cứu trường.
-4. Phát hiện trường bắt buộc bị thiếu hoặc xuất hiện **nhiều lần dưới bất kỳ cách viết hoa nào**.
-5. Kiểm tra **giá trị** theo hợp đồng riêng (độ dài, loại ký tự, định dạng, OWS, CR/LF).
-6. Ghép các cặp `lowercase-name:value` vào canonical request theo **thứ tự cố định được công bố**, rồi mã hóa UTF-8 và tính HMAC.
+1. A trusted HTTP parser provides each **field name** and **field value** already parsed according to syntax.
+2. Validate that the field name is valid according to HTTP token grammar; the name must not contain whitespace, `:`, or control characters.
+3. Convert **only the name** to lowercase ASCII; this canonical name is used as the field lookup key.
+4. Detect required fields that are missing or appear **multiple times under any capitalization**.
+5. Validate the **value** against its specific contract (length, character set, format, OWS, CR/LF).
+6. Concatenate the `lowercase-name:value` pairs into the canonical request in the **published fixed order**, then UTF-8 encode and compute the HMAC.
 
-### Chọn cách lowercase an toàn
+### Choosing a Safe Way to Lowercase
 
-Tên trường HTTP được định nghĩa bằng tập ký tự token ASCII; không nên dùng phép biến đổi Unicode tùy ý để chấp nhận tên không hợp lệ. Có thể làm một trong hai cách:
+HTTP field names are defined using the ASCII token character set; arbitrary Unicode transformations should not be used to accept invalid names. You can do one of two things:
 
-- Xác thực tên chỉ chứa ký tự `tchar` của HTTP, rồi áp dụng `name.toLowerCase(Locale.ROOT)`.
-- Hoặc chuyển trực tiếp từng ký tự ASCII `A`–`Z` thành `a`–`z`; giữ nguyên các ký tự token ASCII khác và **từ chối** đầu vào ngoài token grammar.
+- Validate that the name contains only HTTP `tchar` characters, then apply `name.toLowerCase(Locale.ROOT)`.
+- Or directly convert each ASCII character `A`–`Z` to `a`–`z`; preserve other ASCII token characters and **reject** input outside the token grammar.
 
-Tại sao không dùng `toLowerCase()` không đối số? Nó phụ thuộc **default locale** của JVM. Với locale có cách viết hoa đặc biệt, ví dụ Turkish, ký tự `I` có thể biến thành ký tự Unicode ngoài ASCII, khiến canonical bytes khác nhau giữa các môi trường. Dùng `Locale.ROOT` sau khi validate ASCII, hoặc dùng phép lowercase ASCII tường minh, để tránh lỗi này.
+Why not use `toLowerCase()` with no arguments? It depends on the JVM's **default locale**. With a locale that has special casing rules, such as Turkish, the character `I` can turn into a non-ASCII Unicode character, causing canonical bytes to differ across environments. Use `Locale.ROOT` after ASCII validation, or use explicit ASCII lowercasing, to avoid this bug.
 
-## 4. HTTP/1.1, HTTP/2 và HTTP/3 khác nhau thế nào?
+## 4. How Do HTTP/1.1, HTTP/2, and HTTP/3 Differ?
 
-| Giao thức | Quy tắc tên header | Tác động với canonical request |
+| Protocol | Header name rule | Impact on canonical request |
 | --- | --- | --- |
-| **HTTP/1.1** | Field names không phân biệt case; trên wire có thể viết `X-Key-Id` hoặc `x-key-id`. | Canonicalizer lowercase tên sau khi parser đọc, không coi khác case là tên khác. |
-| **HTTP/2** | Field names **phải dùng lowercase** khi mã hóa trong HTTP/2; tên có chữ hoa làm message malformed. Có pseudo-header như `:method`, `:path`, `:authority`. | Gateway cần từ chối message không hợp lệ ở tầng HTTP/2; HMAC contract dùng giá trị field hợp lệ và pseudo-header theo quy tắc rõ. |
-| **HTTP/3** | Field names trên HTTP/3 cũng dùng lowercase và có các pseudo-header liên quan. | Cần bảo toàn ngữ nghĩa khi gateway chuyển giữa HTTP/3 và HTTP/1.1. |
+| **HTTP/1.1** | Field names are case-insensitive; on the wire they can be written `X-Key-Id` or `x-key-id`. | The canonicalizer lowercases the name after the parser reads it, not treating case differences as different names. |
+| **HTTP/2** | Field names **must use lowercase** when encoded in HTTP/2; uppercase names make the message malformed. Has pseudo-headers like `:method`, `:path`, `:authority`. | The gateway must reject invalid messages at the HTTP/2 layer; the HMAC contract uses valid field values and pseudo-headers per clear rules. |
+| **HTTP/3** | Field names on HTTP/3 also use lowercase and have related pseudo-headers. | Semantics must be preserved when the gateway translates between HTTP/3 and HTTP/1.1. |
 
-Việc tên header bắt buộc lowercase trong HTTP/2/3 **không thay thế** contract HMAC. Một request HTTP/1.1 vẫn có thể tới gateway, và server vẫn cần xây canonical bytes ổn định. Ngược lại, server không được “sửa chữa” một HTTP/2 message malformed có tên chữ hoa rồi bỏ qua validation giao thức.
+The mandatory lowercase header names in HTTP/2/3 **do not replace** the HMAC contract. An HTTP/1.1 request can still reach the gateway, and the server still needs to build stable canonical bytes. Conversely, the server must not "repair" a malformed HTTP/2 message with uppercase names and bypass protocol validation.
 
-### Header thông thường và pseudo-header
+### Regular Headers vs. Pseudo-Headers
 
-`:method` và `:path` là **pseudo-header** trong HTTP/2/3, không phải field name thông thường để client tự tạo dưới tên `:method` trong HTTP/1.1. Contract HMAC phải xác định method và request target được lấy từ **thành phần HTTP đáng tin cậy**, không từ một header bất kỳ có tên giống như vậy.
+`:method` and `:path` are **pseudo-headers** in HTTP/2/3, not ordinary field names that a client can fabricate under the name `:method` in HTTP/1.1. The HMAC contract must specify that the method and request target are obtained from **trusted HTTP components**, not from an arbitrary header with a similar name.
 
-`Host` trong HTTP/1.1 và `:authority` trong HTTP/2/3 có thể liên quan đến host/virtual routing. Nếu host quyết định tenant hoặc resource, một giao thức ký phải ràng buộc **authority tin cậy** hoặc audience phù hợp theo quy tắc rõ ràng. Chỉ lowercase **tên** `host` không quyết định cách chuẩn hóa **giá trị host**, cổng, IDN hoặc TLS termination.
+`Host` in HTTP/1.1 and `:authority` in HTTP/2/3 can relate to host/virtual routing. If the host determines the tenant or resource, a signing protocol must bind the **trusted authority** or appropriate audience using explicit rules. Lowercasing only the **name** `host` does not determine how to normalize the **host value**, port, IDN, or TLS termination.
 
-Trong ví dụ V1 ở bài này, canonical request chứa audience cố định `orders-api-prod` và gateway kiểm tra host/authority được route đúng dịch vụ trước khi xác thực. Nếu một secret được dùng ở nhiều host có ngữ nghĩa khác nhau, phải mở rộng hợp đồng ký để bảo vệ host/authority có ý nghĩa, không dựa vào lowercase tên để chống cross-service replay.
+In the V1 example in this lesson, the canonical request contains a fixed audience `orders-api-prod` and the gateway verifies that host/authority is routed to the correct service before authentication. If a single secret is used across multiple hosts with different semantics, the signing contract must be extended to protect the meaningful host/authority, rather than relying on name lowercasing to prevent cross-service replay.
 
-## 5. Danh sách header được ký và thứ tự canonical
+## 5. Signed Header List and Canonical Order
 
-Để tránh việc thay đổi header có ảnh hưởng đến bảo mật mà chữ ký vẫn hợp lệ, giao thức nên **liệt kê chính xác các header được ký**. Hợp đồng minh họa **HMAC-SHA256-V1** cho endpoint `POST /v1/orders` dùng:
+To prevent security-impacting header modifications from keeping a signature valid, the protocol should **explicitly list the signed headers**. The illustrative **HMAC-SHA256-V1** contract for the `POST /v1/orders` endpoint uses:
 
-| Tên chuẩn lowercase | Giá trị kỳ vọng trong ví dụ | Tại sao phải ký? |
+| Canonical lowercase name | Expected value in example | Why sign it? |
 | --- | --- | --- |
-| `content-type` | `application/json` | Gắn chữ ký với cách diễn giải request body. |
-| `x-key-id` | `partner-a-202611` | Gắn request với credential version dùng để tra secret. |
-| `x-timestamp` | `2026-11-28T02:00:00Z` | Ngăn attacker thay timestamp mà giữ tag. |
-| `x-nonce` | `Zq8DxKtUokcwPGNj3d_yvQ` | Ngăn attacker thay nonce mà giữ tag; hỗ trợ chống replay. |
+| `content-type` | `application/json` | Binds the signature to how the request body is interpreted. |
+| `x-key-id` | `partner-a-202611` | Binds the request to the credential version used to look up the secret. |
+| `x-timestamp` | `2026-11-28T02:00:00Z` | Prevents attackers from altering the timestamp while keeping the tag. |
+| `x-nonce` | `Zq8DxKtUokcwPGNj3d_yvQ` | Prevents attackers from altering the nonce while keeping the tag; supports replay protection. |
 
-Bài chọn **thứ tự cố định** của các field được ký là:
+This lesson chooses a **fixed order** for the signed fields:
 
 ```text
 content-type
@@ -139,13 +139,13 @@ x-timestamp
 x-nonce
 ```
 
-Đây là quyết định của protocol V1; cũng có thể chọn sắp xếp từ điển (lexicographic order) nếu hợp đồng quy định, nhưng **không được mỗi client tự chọn một thứ tự**. Thứ tự xuất hiện trên HTTP wire **không quyết định** thứ tự trong canonical request V1.
+This is a decision of protocol V1; lexicographic order could also be chosen if specified by the contract, but **each client must not choose its own order**. The appearance order on the HTTP wire **does not determine** the order in the V1 canonical request.
 
-**Header signature** `X-Signature` được kiểm tra định dạng và tính duy nhất, nhưng không tự xuất hiện trong dữ liệu ký: nếu ký chính nó sẽ tạo vòng phụ thuộc. Vì vậy signed header set và các header cần validation không nhất thiết là một tập giống hệt nhau.
+The **signature header** `X-Signature` is validated for format and uniqueness, but does not itself appear in the signed data: signing it would create a circular dependency. Therefore, the signed header set and the headers requiring validation do not have to be identical sets.
 
-### Ví dụ case và order
+### Case and Order Example
 
-Hai request (giả sử các phần khác hoàn toàn giống nhau) phải tạo **cùng canonical header block**:
+Two requests (assuming all other parts are completely identical) must produce the **same canonical header block**:
 
 ```http
 Content-Type: application/json
@@ -161,7 +161,7 @@ content-TYPE: application/json
 x-key-id: partner-a-202611
 ```
 
-Cả hai tạo cùng block:
+Both produce the same block:
 
 ```text
 content-type:application/json
@@ -170,56 +170,56 @@ x-timestamp:2026-11-28T02:00:00Z
 x-nonce:Zq8DxKtUokcwPGNj3d_yvQ
 ```
 
-**Chú ý:** Header names lowercase và thứ tự cố định là hai quy tắc **riêng biệt**. Nếu đổi giá trị của `x-key-id` hay `x-nonce`, MAC phải thay đổi dù tên vẫn như cũ.
+**Note:** Lowercasing header names and fixed ordering are two **separate** rules. If the value of `x-key-id` or `x-nonce` changes, the MAC must change even though the name remains the same.
 
-## 6. Duplicate header, OWS và giá trị nhập nhằng
+## 6. Duplicate Headers, OWS, and Ambiguous Values
 
-Một hợp đồng bảo mật không thể chỉ chạy `toLowerCase()` rồi gọi là hoàn tất. Ví dụ request:
+A security contract cannot simply run `toLowerCase()` and call it done. Consider this request:
 
 ```http
 X-Key-Id: partner-a-202611
 x-key-id: partner-b-202611
 ```
 
-Hai dòng trên là **duplicate của cùng header name**, không phải hai credential độc lập. Nếu gateway chọn giá trị đầu, còn backend lấy giá trị cuối, hệ thống có thể xác minh một client nhưng thực thi dưới danh tính khác.
+These two lines are a **duplicate of the same header name**, not two independent credentials. If the gateway picks the first value while the backend takes the last value, the system could authenticate one client but execute under another identity.
 
-### Vì sao map thông thường có thể che mất duplicate?
+### Why Can a Standard Map Hide Duplicates?
 
-Đoạn Java sau **không thích hợp** làm nguồn bằng chứng cho việc header không bị trùng:
+The following Java snippet is **unsuitable** as evidence that a header is not duplicated:
 
 ```java
-// SAI nếu nguồn đã bị chuyển thành map trước khi kiểm tra duplicate:
+// WRONG if the source has already been converted to a map before checking duplicates:
 Map<String, String> receivedHeaders = requestAsMap;
-// "X-Key-Id" và "x-key-id" có thể thành hai key khác nhau
-// hoặc một key ghi đè key kia, tùy cách dựng map.
+// "X-Key-Id" and "x-key-id" may become two different keys
+// or one key overwrites the other, depending on how the map is built.
 ```
 
-Kể cả `TreeMap<>(String.CASE_INSENSITIVE_ORDER)` cũng có thể **ghi đè** một giá trị khi hai tên chỉ khác case, làm mất bằng chứng rằng client gửi duplicate. Nên dùng danh sách **từng lần xuất hiện của field** hoặc API HTTP cho phép phát hiện multiple values **trước khi** chuyển sang map canonical.
+Even `TreeMap<>(String.CASE_INSENSITIVE_ORDER)` can **overwrite** a value when two names differ only in case, losing evidence that the client sent a duplicate. You should use a list of **individual field occurrences** or an HTTP API that allows detecting multiple values **before** converting into a canonical map.
 
-Một số header được HTTP cho phép biểu diễn bằng nhiều field line hoặc danh sách phân tách dấu phẩy. Nhưng **không phải header nào cũng có quy tắc kết hợp giống nhau**. Với các field bảo mật V1 như `x-key-id`, `x-timestamp`, `x-nonce` và `x-signature`, chính sách đơn giản là **bắt buộc xuất hiện đúng một lần**, không tự ghép bằng dấu phẩy, không “lấy first/last”. Nếu HTTP framework đã gộp duplicate thành một chuỗi mà không thể phát hiện nguồn gốc, cần phát hiện và từ chối tại gateway/parser trước đó.
+Some headers are permitted by HTTP to be represented as multiple field lines or a comma-separated list. However, **not all headers share the same combination rules**. For V1 security fields such as `x-key-id`, `x-timestamp`, `x-nonce`, and `x-signature`, the simple policy is **requiring exactly one occurrence**, without comma-joining or "taking first/last". If the HTTP framework already merged duplicates into a single string without allowing origin detection, duplicates must be detected and rejected earlier at the gateway/parser.
 
-### OWS (optional whitespace)
+### OWS (Optional Whitespace)
 
-Trong HTTP/1.1, OWS thường là khoảng trắng ngang hoặc tab ở vị trí được ngữ pháp cho phép. Ví dụ:
+In HTTP/1.1, OWS is typically a horizontal space or tab at grammar-permitted positions. For example:
 
 ```http
 X-Key-Id: partner-a-202611
 X-Key-Id:    partner-a-202611
 ```
 
-Nếu tầng A loại bỏ OWS còn tầng B giữ nguyên chuỗi khác nhau, chữ ký có thể thất bại. Hợp đồng phải nêu rõ cách xử lý: **trim OWS đúng một lần theo định nghĩa** rồi ký, hoặc **từ chối** những biểu diễn không theo dạng được phép. V1 minh họa trong bài chọn **giá trị canonical không có leading/trailing whitespace**, và adapter phải làm cho việc kiểm tra đó có ý nghĩa ở ingress. Không được âm thầm `trim()` tất cả value, nhất là những giá trị mà khoảng trắng có ý nghĩa.
+If layer A strips OWS while layer B keeps different strings, verification may fail. The contract must clearly state how to handle it: **trim OWS once as defined** before signing, or **reject** representations not matching the allowed form. The V1 example in this lesson chooses **canonical values with no leading/trailing whitespace**, and the adapter must make that check meaningful at ingress. Do not silently `trim()` all values, especially values where whitespace is significant.
 
-### Header name có whitespace, CR/LF hoặc obs-fold
+### Header Names with Whitespace, CR/LF, or obs-fold
 
-Các chuỗi như `X-Key-Id : value` (khoảng trắng trước dấu hai chấm) hay xuống dòng nằm trong tên/giá trị không được phép “sửa” bằng hàm lowercase. Các vấn đề **header injection, HTTP request smuggling và obsolete line folding (obs-fold)** phải được HTTP parser/gateway xử lý đúng chuẩn, thường bằng cách từ chối dạng không phù hợp. Canonicalizer ở tầng ứng dụng **không thay thế** việc parse/framing HTTP an toàn.
+Strings like `X-Key-Id : value` (space before the colon) or newlines inside names/values must not be "fixed" with a lowercase function. **Header injection, HTTP request smuggling, and obsolete line folding (obs-fold)** issues must be properly handled by the HTTP parser/gateway, typically by rejecting non-conforming forms. An application-layer canonicalizer **does not replace** safe HTTP parsing/framing.
 
-### Giá trị nào có thể được canonicalize?
+### Which Values Can Be Canonicalized?
 
-Cách xử lý phụ thuộc vào từng field. Chẳng hạn, media type có một số thành phần được định nghĩa case-insensitive, trong khi key ID, nonce, ETag và Base64 có thể phân biệt case. Để đơn giản, V1 yêu cầu chính xác `Content-Type: application/json` về **giá trị sau khi adapter xử lý cú pháp HTTP**. Nếu muốn chấp nhận `Application/JSON`, phải đặc tả cách chuẩn hóa **media type value** riêng và kiểm thử; đừng lowercase tất cả các value.
+Handling depends on the specific field. For instance, a media type has some components defined as case-insensitive, whereas key ID, nonce, ETag, and Base64 can be case-sensitive. For simplicity, V1 requires exact `Content-Type: application/json` for the **value after the adapter handles HTTP syntax**. If you want to accept `Application/JSON`, you must specify how to normalize **media type values** separately and test it; do not lowercase all values.
 
-## 7. Canonical request V1 có header name lowercase
+## 7. Canonical Request V1 with Lowercase Header Names
 
-HTTP request mẫu:
+Sample HTTP request:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -233,7 +233,7 @@ X-Signature: v1=<BASE64_HMAC>
 {"sku":"BK-42","quantity":2}
 ```
 
-Canonical request được xây theo hợp đồng V1, trong đó tên header lowercase:
+The canonical request built per the V1 contract, with lowercase header names:
 
 ```text
 HMAC-SHA256-V1
@@ -247,25 +247,25 @@ x-nonce:Zq8DxKtUokcwPGNj3d_yvQ
 sha256:<LOWERCASE_HEX_SHA256_OF_RAW_BODY>
 ```
 
-Dòng body digest là **SHA-256 của raw body bytes**, không phải HMAC; nó được đưa vào canonical request để ký. Chuỗi `<...>` là placeholder cần thay bằng digest thật; `X-Signature` cũng là placeholder chứ không phải chữ ký hợp lệ.
+The body digest line is the **SHA-256 of the raw body bytes**, not an HMAC; it is included in the canonical request to be signed. The `<...>` strings are placeholders that must be replaced with the actual digest; `X-Signature` is also a placeholder rather than a valid signature.
 
-Quy tắc byte:
+Byte rules:
 
-1. Hai dòng đầu chính xác `HMAC-SHA256-V1` và audience `orders-api-prod`.
-2. Method chính xác `POST`; request target chính xác `/v1/orders` tại điểm xác minh đáng tin cậy.
-3. Các header được ký xuất hiện **một lần mỗi field**, được định dạng `lowercase-name:value` **không có dấu cách sau `:`**, theo thứ tự đã công bố.
-4. Các giá trị header phải thỏa hợp đồng riêng, không dùng `toLowerCase` cho value.
-5. Body digest viết hex chữ thường, từ **bytes body thực nhận**; không parse/serialize lại JSON.
-6. Dùng `\n` (LF) để nối các dòng, **không có LF ở cuối**, rồi UTF-8 encode canonical string.
-7. Client tính `HMAC-SHA256(secret, canonicalBytes)`, lấy **đầy đủ 32 byte** và chuyển thành Base64 chuẩn có padding, prefix `v1=`.
+1. The first two lines are exactly `HMAC-SHA256-V1` and audience `orders-api-prod`.
+2. Method is exactly `POST`; request target is exactly `/v1/orders` at the trusted verification point.
+3. Signed headers appear **once per field**, formatted as `lowercase-name:value` **with no space after `:`**, in the published order.
+4. Header values must satisfy their respective contracts, without applying `toLowerCase` to values.
+5. Body digest is written in lowercase hex, from the **actual received body bytes**; do not parse/re-serialize JSON.
+6. Use `\n` (LF) to join lines, **with no trailing LF**, then UTF-8 encode the canonical string.
+7. The client computes `HMAC-SHA256(secret, canonicalBytes)`, takes the **full 32 bytes**, and encodes them in standard padded Base64 with the prefix `v1=`.
 
-Nếu client chọn `x-key-id` còn server thấy `X-Key-Id`, hai bên vẫn tạo một dòng `x-key-id:...`. Nếu một value thay đổi, kể cả `partner-a` → `partner-A`, chữ ký cũ không còn hợp lệ.
+If the client chooses `x-key-id` while the server sees `X-Key-Id`, both sides still produce the line `x-key-id:...`. If a value changes, even `partner-a` → `partner-A`, the old signature is no longer valid.
 
-## 8. Java 17: canonical lowercase, chặn duplicate, tính HMAC
+## 8. Java 17: Canonical Lowercase, Blocking Duplicates, Computing HMAC
 
-Ví dụ dưới đây sử dụng Java 17 và JCA. Để tập trung vào header names, nó áp dụng **một endpoint minh họa duy nhất**: `POST /v1/orders`, `Content-Type` phải đúng `application/json`, các field bảo mật phải xuất hiện đúng một lần. Những field ngoài danh sách ký được phép tồn tại nếu HTTP adapter đã parse đúng, nhưng không có tác động đến canonical string V1.
+The example below uses Java 17 and JCA. To focus on header names, it applies to **a single illustrative endpoint**: `POST /v1/orders`, `Content-Type` must be exact `application/json`, and security fields must appear exactly once. Fields outside the signed list are allowed to exist if the HTTP adapter parsed them properly, but have no effect on the V1 canonical string.
 
-**Quan trọng:** `List<Header>` trong ví dụ là **các field occurrence sau khi HTTP parser tin cậy phân tích**, chưa bị map hoặc merge mất duplicate. Ở production phải lấy chúng từ API/adapter có khả năng phân biệt duplicate hoặc chặn tại ingress. Nếu framework đã xóa bằng chứng duplicate, class Java này không thể tự khôi phục.
+**Important:** `List<Header>` in the example represents **field occurrences after a trusted HTTP parser has parsed them**, before being mapped or merged in a way that loses duplicates. In production, they must be obtained from an API/adapter capable of distinguishing duplicates or blocked at ingress. If the framework has already erased duplicate evidence, this Java class cannot recover it on its own.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -305,7 +305,7 @@ public final class HeaderNameLowercaseHmacV1 {
                 || "!#$%&'*+-.^_\u0060|~".indexOf(c) >= 0;
     }
 
-    /** Chỉ lowercase ASCII field name, KHÔNG sửa field value. */
+    /** Lowercase ONLY the ASCII field name, DO NOT modify the field value. */
     public static String lowerName(String name) {
         if (name == null || name.isEmpty()) {
             throw new IllegalArgumentException("Missing header field name");
@@ -322,7 +322,7 @@ public final class HeaderNameLowercaseHmacV1 {
         return result.toString();
     }
 
-    /** Phát hiện duplicate dù cùng header khác kiểu viết hoa/thường. */
+    /** Detect duplicates even when the same header has different capitalization. */
     private static Map<String, String> trackedValues(List<Header> headers) {
         if (headers == null) {
             throw new IllegalArgumentException("Missing headers");
@@ -334,14 +334,14 @@ public final class HeaderNameLowercaseHmacV1 {
             }
             String lower = lowerName(header.name());
 
-            // HTTP parser vẫn phải chặn obs-fold/request smuggling sớm hơn.
+            // The HTTP parser must still block obs-fold/request smuggling earlier.
             if (header.value().indexOf('\r') >= 0
                     || header.value().indexOf('\n') >= 0) {
                 throw new IllegalArgumentException("Unsafe header value");
             }
 
             if (TRACKED.contains(lower)) {
-                // V1 yêu cầu ASCII không có OWS cho các value được chọn.
+                // V1 requires ASCII without OWS for selected values.
                 for (int i = 0; i < header.value().length(); i++) {
                     char c = header.value().charAt(i);
                     if (c < 0x21 || c > 0x7e) {
@@ -388,12 +388,12 @@ public final class HeaderNameLowercaseHmacV1 {
             throw new IllegalArgumentException("Invalid signed header value");
         }
         try {
-            Instant.parse(timestamp); // Chỉ parse, chưa check clock skew.
+            Instant.parse(timestamp); // Parse only, clock skew not checked yet.
         } catch (DateTimeParseException ex) {
             throw new IllegalArgumentException("Invalid timestamp", ex);
         }
 
-        // Nonce 128-bit được mã hóa Base64URL không padding.
+        // 128-bit nonce encoded in Base64URL without padding.
         try {
             byte[] nonce = Base64.getUrlDecoder().decode(nonceText);
             if (nonce.length != 16
@@ -423,7 +423,7 @@ public final class HeaderNameLowercaseHmacV1 {
 
     private static byte[] hmac(byte[] secret, byte[] canonical)
             throws GeneralSecurityException {
-        // Quy tắc provisioning của API ví dụ, không phải độ dài JCA bắt buộc.
+        // Provisioning rule of the example API, not a mandatory JCA length.
         if (secret == null || secret.length < 32) {
             throw new IllegalStateException("Invalid HMAC credential");
         }
@@ -443,7 +443,7 @@ public final class HeaderNameLowercaseHmacV1 {
         if (received == null) {
             return false;
         }
-        // Lấy signature qua cùng phép lowercase và kiểm tra duplicate.
+        // Retrieve signature through the same lowercasing and duplicate check.
         Map<String, String> values = trackedValues(received.headers());
         String header = values.get("x-signature");
         if (header == null || !header.startsWith(PREFIX)) {
@@ -467,7 +467,7 @@ public final class HeaderNameLowercaseHmacV1 {
     }
 
     public static void main(String[] args) throws Exception {
-        byte[] testKey = new byte[32]; // Chỉ dùng làm dữ liệu test.
+        byte[] testKey = new byte[32]; // Used only as test data.
         Arrays.fill(testKey, (byte) 0x5a);
         byte[] body = "{\"sku\":\"BK-42\",\"quantity\":2}"
                 .getBytes(StandardCharsets.UTF_8);
@@ -488,7 +488,7 @@ public final class HeaderNameLowercaseHmacV1 {
             throw new AssertionError("Valid request rejected");
         }
 
-        // Cùng HTTP fields, đảo thứ tự và thay cách viết hoa tên:
+        // Same HTTP fields, reversed order and changed name capitalization:
         Request differentlyCased = new Request(
                 "POST", "/v1/orders", List.of(
                     new Header("X-NONCE", "Zq8DxKtUokcwPGNj3d_yvQ"),
@@ -500,7 +500,7 @@ public final class HeaderNameLowercaseHmacV1 {
             throw new AssertionError("Header name case changed the MAC");
         }
 
-        // Đổi VALUE: không được lowercase/normalize giá trị để khớp.
+        // Changed VALUE: must not lowercase/normalize values to match.
         Request changedValue = new Request(
                 "POST", "/v1/orders", List.of(
                     new Header("content-type", "application/json"),
@@ -512,172 +512,172 @@ public final class HeaderNameLowercaseHmacV1 {
             throw new AssertionError("Tampered header value accepted");
         }
 
-        // Case-insensitive duplicate phải bị từ chối, không lấy first/last.
+        // Case-insensitive duplicate must be rejected, not taking first/last.
         List<Header> dup = new ArrayList<>(receivedHeaders);
         dup.add(new Header("x-key-id", "partner-a-202611"));
         try {
             verify(testKey, new Request("POST", "/v1/orders", dup, body));
             throw new AssertionError("Duplicate security header accepted");
         } catch (IllegalArgumentException expected) {
-            // Đúng chính sách: duplicate dù khác case.
+            // Correct policy: duplicate despite different case.
         }
         System.out.println("Header canonicalization checks passed");
     }
 }
 ```
 
-### Ý nghĩa của các bước trong code
+### Meaning of the Steps in the Code
 
-- `lowerName` chỉ chuyển `A`–`Z` sang `a`–`z`, từ chối ký tự không thuộc HTTP field-name token. Nó không phụ thuộc locale.
-- `trackedValues` xử lý **từng field occurrence** từ adapter, kiểm tra duplicate **sau khi lowercase**; các giá trị không bị ép sang chữ thường.
-- Canonical headers được ghép theo **thứ tự cố định**, không phải thứ tự nhận trên mạng. Vì vậy `X-Key-ID` và `x-key-id` khi xuất hiện **đơn lẻ** sẽ cho cùng MAC, dù vị trí các header trên wire khác nhau.
-- Header `x-signature` được kiểm tra duy nhất nhưng không nằm trong `canonicalBytes`. Thêm một signature thứ hai khác case bị từ chối.
-- `MessageDigest.isEqual` so raw HMAC bytes sau khi Base64 được giải mã; full tag phải dài **32 byte**.
-- Ví dụ yêu cầu secret production ≥32 byte vì **chính sách provisioning**, không phải vì mọi JCA provider đều bắt buộc khóa HMAC có độ dài này.
+- `lowerName` only converts `A`–`Z` to `a`–`z`, rejecting characters not belonging to HTTP field-name tokens. It is locale-independent.
+- `trackedValues` processes **each field occurrence** from the adapter, checking for duplicates **after lowercasing**; values are not forced to lowercase.
+- Canonical headers are concatenated in a **fixed order**, not the order received on the network. Thus `X-Key-ID` and `x-key-id` when appearing **individually** produce the same MAC, regardless of header positions on the wire.
+- The `x-signature` header is checked for uniqueness but is not included in `canonicalBytes`. Adding a second signature with different casing is rejected.
+- `MessageDigest.isEqual` compares raw HMAC bytes after Base64 decoding; the full tag must be **32 bytes** long.
+- The example requires production secrets ≥32 bytes due to **provisioning policy**, not because every JCA provider requires HMAC keys of this length.
 
-**Ranh giới của code:** đây là phần lõi để học header canonicalization, **không phải middleware production đầy đủ**. Nó giả định HTTP adapter đã xác thực cấu trúc request-line/framing, đã bảo toàn số lần xuất hiện của các header cần kiểm soát và giá trị được cung cấp có ý nghĩa như trên wire. Một API HTTP có thể tự loại OWS hoặc gộp header; nếu vậy gateway cần chặn nhập nhằng trước khi dữ liệu tới class Java. Code chưa chứng minh nonce thực sự ngẫu nhiên, chưa kiểm tra freshness bằng đồng hồ, chưa ghi nonce vào store, chưa tra credential registry và chưa kiểm tra quyền nghiệp vụ.
+**Boundaries of the code:** this is the core part for learning header canonicalization, **not full production middleware**. It assumes the HTTP adapter has validated request-line/framing structure, preserved the occurrence count of controlled headers, and that the provided values carry wire semantics. An HTTP API might strip OWS or merge headers automatically; if so, the gateway must block ambiguity before data reaches the Java class. The code does not yet prove the nonce is truly random, check freshness against a clock, record the nonce in a store, look up a credential registry, or perform business authorization checks.
 
-## 9. Tích hợp với Java Servlet, framework và gateway
+## 9. Integrating with Java Servlets, Frameworks, and Gateways
 
-Trong Java web, các API như `HttpServletRequest.getHeader("X-Key-Id")` thường hỗ trợ tìm tên theo kiểu case-insensitive. Nhưng việc đó **không bảo đảm** đã xử lý duplicate theo hợp đồng bảo mật.
+In Java web applications, APIs like `HttpServletRequest.getHeader("X-Key-Id")` typically support case-insensitive name lookup. However, that **does not guarantee** duplicates are handled according to the security contract.
 
-Ví dụ sai:
+Incorrect example:
 
 ```java
-// Lấy một value rồi ký: có thể bỏ sót duplicate tên khác case
-// hoặc các field line đã được container combine.
+// Fetching a single value to sign: may miss duplicates with different casing
+// or field lines already combined by the container.
 String keyId = request.getHeader("X-Key-Id");
 ```
 
-Cần xác minh hành vi cụ thể của HTTP container về:
+You must verify the exact behavior of the HTTP container regarding:
 
-1. Cách parser xử lý các field name với case khác nhau.
-2. `getHeaders(name)`, danh sách field values và khả năng giữ **từng lần xuất hiện**.
-3. Duplicate header có bị gộp dấu phẩy hoặc chọn giá trị trước/sau không.
-4. Có xảy ra normalization/trim OWS hoặc loại CRLF/obs-fold trước khi security filter chạy không.
-5. HTTP/2/3 pseudo-header và HTTP/1.1 `Host` được ánh xạ qua gateway như thế nào.
-6. Thứ tự filter/middleware: việc xác thực phải dựa vào cùng giá trị mà route và business logic sẽ dùng.
+1. How the parser handles field names with different casings.
+2. `getHeaders(name)`, the list of field values, and its ability to preserve **each individual occurrence**.
+3. Whether duplicate headers are comma-joined or if the first/last value is chosen.
+4. Whether OWS normalization/trimming or CRLF/obs-fold removal occurs before the security filter runs.
+5. How HTTP/2/3 pseudo-headers and HTTP/1.1 `Host` are mapped across the gateway.
+6. Filter/middleware ordering: verification must rely on the exact same values that routing and business logic will use.
 
-Nếu container không cho phát hiện duplicate đáng tin cậy, **đặt phép kiểm tra ở gateway/ingress sớm hơn**. Không dùng bản đồ header đã bị gộp làm bằng chứng rằng request an toàn. Cũng không tin một header như `X-Authenticated-Client` do client ngoài tự gửi: gateway phải loại nó và chỉ truyền principal đã xác thực qua kênh nội bộ tin cậy.
+If the container does not allow reliable duplicate detection, **place the check earlier at the gateway/ingress**. Do not use a merged header map as evidence that a request is safe. Also do not trust a header like `X-Authenticated-Client` sent by an external client: the gateway must strip it and only pass the verified principal over a trusted internal channel.
 
-### Trường hợp chuyển đổi giao thức
+### Protocol Translation Cases
 
-Giả sử client HTTP/1.1 gửi `X-Key-ID`, proxy HTTP/2 chuyển thành `x-key-id`. Đây là thay đổi về **cách viết tên** phù hợp với ngữ nghĩa HTTP; V1 lowercase tên giúp signature không đổi, miễn là **value không bị thay**, field occurrence được giữ đúng chính sách và canonical method/URI/body cũng không đổi.
+Suppose an HTTP/1.1 client sends `X-Key-ID`, and an HTTP/2 proxy converts it to `x-key-id`. This is a change in **name spelling** consistent with HTTP semantics; V1 name lowercasing keeps the signature unchanged, provided the **value is unchanged**, field occurrences adhere to policy, and canonical method/URI/body also remain unchanged.
 
-Ngược lại, nếu proxy gộp hai `x-key-id` thành một, thay thứ tự giá trị của header dạng list, tự trim/normalize giá trị không theo hợp đồng hoặc sửa raw URI, chỉ lowercase tên không thể cứu việc xác thực. Cần integration test qua đúng proxy và HTTP version đang triển khai.
+Conversely, if the proxy merges two `x-key-id` headers into one, reorders values of a list-like header, trims/normalizes values outside the contract, or alters the raw URI, lowercasing the name alone cannot rescue verification. Integration tests through the exact proxy and HTTP versions used in deployment are necessary.
 
-## 10. Chống replay: timestamp và nonce là header được ký
+## 10. Replay Protection: Timestamp and Nonce Are Signed Headers
 
-Hai field `x-timestamp` và `x-nonce` là ví dụ lý tưởng cho thấy **lowercase name không làm giảm yêu cầu bảo vệ value**.
+The two fields `x-timestamp` and `x-nonce` are ideal examples showing that **lowercasing names does not reduce the requirement to protect values**.
 
-- `X-Timestamp` hoặc `x-timestamp` đều canonical thành tên `x-timestamp`.
-- Giá trị `2026-11-28T02:00:00Z` được giữ nguyên, parse theo một định dạng UTC đã thống nhất và kiểm tra cửa sổ (ví dụ ±300 giây).
-- `X-Nonce` hoặc `x-nonce` đều canonical thành `x-nonce`.
-- Giá trị nonce phải được tạo bằng bộ sinh số ngẫu nhiên mật mã (ví dụ 128 bit, Base64URL không padding), được ký **đúng bytes** và chỉ sử dụng một lần cho credential tương ứng.
+- `X-Timestamp` or `x-timestamp` both canonicalize to the name `x-timestamp`.
+- The value `2026-11-28T02:00:00Z` is preserved, parsed in an agreed UTC format, and checked against a window (e.g., ±300 seconds).
+- `X-Nonce` or `x-nonce` both canonicalize to `x-nonce`.
+- The nonce value must be generated by a cryptographically secure random number generator (e.g., 128 bits, unpadded Base64URL), signed over its **exact bytes**, and used only once for the corresponding credential.
 
-Sau khi xác minh MAC, server claim `(keyId, nonce)` bằng thao tác **nguyên tử** trong kho nonce dùng chung giữa các instance, rồi mới thực thi nghiệp vụ. Với cửa sổ ±5 phút, timestamp nhanh hơn server 5 phút có thể còn hợp lệ tối đa khoảng **10 phút từ thời điểm nhận sớm nhất**. Vì thế nonce phải được giữ đến khi `timestamp + window` không còn hợp lệ, cộng biên an toàn; TTL cố định 5 phút từ khi nhận có thể không đủ.
+After verifying the MAC, the server claims `(keyId, nonce)` using an **atomic** operation in a nonce store shared across instances before executing business logic. With a ±5-minute window, a timestamp 5 minutes ahead of the server can remain valid for up to roughly **10 minutes from the earliest receipt time**. Therefore, the nonce must be retained until `timestamp + window` is no longer valid, plus a safety margin; a fixed 5-minute TTL from receipt time may be insufficient.
 
-Nếu nonce store lỗi và endpoint yêu cầu chống replay, hệ thống phải **fail closed**. Việc có HMAC đúng không tự ngăn gửi lại nguyên request; lowercase tên header không liên quan đến tính mới của nonce.
+If the nonce store fails and the endpoint requires replay protection, the system must **fail closed**. Having a valid HMAC does not automatically prevent replaying the same request; lowercasing header names is unrelated to nonce freshness.
 
-Khi client retry một thao tác tạo đơn, cần timestamp/nonce mới và tính lại chữ ký. Để tránh tác dụng nghiệp vụ bị lặp, dùng thêm **idempotency key** hoặc chính sách deduplication; nếu header idempotency ảnh hưởng quyết định xử lý, nó cũng phải thuộc tập header được ký trong phiên bản hợp đồng tương ứng.
+When a client retries an order-creation operation, it needs a fresh timestamp/nonce and must recompute the signature. To prevent duplicate business side effects, also use an **idempotency key** or deduplication policy; if the idempotency header affects processing decisions, it must also belong to the signed header set in the corresponding contract version.
 
-## 11. Key rotation và phân biệt xác thực với phân quyền
+## 11. Key Rotation and Distinguishing Authentication from Authorization
 
-Header `X-Key-Id` có thể được viết thành `x-key-id` trên wire mà không đổi ý nghĩa tên; nhưng **giá trị `keyId` phải chọn đúng secret**.
+The header `X-Key-Id` can be written as `x-key-id` on the wire without changing name meaning; however, the **`keyId` value must select the right secret**.
 
-| Key ID | Credential | Secret | Trạng thái |
+| Key ID | Credential | Secret | Status |
 | --- | --- | --- | --- |
-| `partner-a-202611` | Client `partner-a` | Secret A | ACTIVE trong thời gian overlap. |
-| `partner-a-202702` | Client `partner-a` | Secret B | ACTIVE mới. |
-| `partner-a-202608` | Client `partner-a` | Đã thu hồi | REVOKED; từ chối. |
+| `partner-a-202611` | Client `partner-a` | Secret A | ACTIVE during overlap period. |
+| `partner-a-202702` | Client `partner-a` | Secret B | New ACTIVE. |
+| `partner-a-202608` | Client `partner-a` | Revoked | REVOKED; reject. |
 
-Server dùng **một** secret theo `keyId`, không thử tất cả khóa khi MAC sai. Khi key bị revoke, các gateway/cache phải cập nhật trạng thái kịp thời. Việc lowercase **tên** `X-Key-ID` không cho phép lowercase hoặc tự sửa **giá trị** key ID. Nếu key ID mới khác chỉ một ký tự hoa, chính sách registry phải định nghĩa có khác credential hay không; không đoán từ cách viết của header name.
+The server uses **one** secret per `keyId`, without trying all keys when the MAC fails. When a key is revoked, gateways/caches must update status promptly. Lowercasing the **name** `X-Key-ID` does not permit lowercasing or altering the key ID **value**. If a new key ID differs by only one uppercase character, registry policy must define whether it is a different credential; do not guess from header name spelling.
 
-### Authentication và authorization
+### Authentication vs. Authorization
 
-- **Authentication:** một request với `x-key-id` đã được tra cứu hợp lệ, chữ ký HMAC được kiểm tra trên method, raw target, signed headers và raw body digest, timestamp/nonce đúng.
-- **Authorization:** principal `clientId` đã xác thực có quyền gọi method, resource, tenant và nghiệp vụ tương ứng hay không.
+- **Authentication:** a request with a validly looked-up `x-key-id`, an HMAC signature verified over method, raw target, signed headers, and raw body digest, plus valid timestamp/nonce.
+- **Authorization:** whether the authenticated principal `clientId` has permission to invoke the corresponding method, resource, tenant, and business operation.
 
-Ví dụ `partner-a` ký đúng `POST /v1/orders` nhưng thiếu quyền `orders:create`: authentication có thể thành công, **authorization phải từ chối**. Đừng dùng `X-Key-Id` chưa được xác minh để cấp quyền; cũng đừng coi mọi field `X-Authenticated-Client` từ mạng ngoài là principal đáng tin.
+For example, `partner-a` validly signs `POST /v1/orders` but lacks the `orders:create` permission: authentication may succeed, **authorization must deny**. Do not use an unverified `X-Key-Id` to grant permissions; and do not treat any `X-Authenticated-Client` field from an external network as a trusted principal.
 
-## 12. Ma trận kiểm thử header name lowercase
+## 12. Header Name Lowercase Test Matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| `X-Key-Id`, `x-key-id` và `X-KEY-ID` được gửi **riêng lẻ** với cùng value. | Tạo cùng canonical name `x-key-id`, cùng signature nếu các phần khác giống nhau. |
-| Header xuất hiện theo thứ tự khác trên wire. | Canonical signed-header order vẫn cố định, MAC không đổi. |
-| Đổi chữ hoa/thường **giá trị** `partner-a-202611` thành `partner-A-202611`. | MAC cũ không khớp hoặc registry từ chối credential theo contract. |
-| `Content-Type` và `content-type` cùng xuất hiện. | Từ chối duplicate theo policy V1. |
-| `X-Key-ID` và `x-key-id` cùng xuất hiện với **giá trị khác nhau**. | Từ chối trước khi dùng value để gắn principal. |
-| Hai `X-Signature` hoặc `X-Signature` + `x-signature`. | Từ chối duplicate; không chọn first/last. |
-| Header name chứa khoảng trắng, dấu `:` hoặc ký tự Unicode ngoài token grammar. | HTTP parser/canonicalizer từ chối; không tự lowercase rồi sửa. |
-| Value có CR, LF hoặc obs-fold, hoặc OWS không phù hợp policy. | Từ chối ở parser/ingress; không chấp nhận header injection. |
-| `content-type:Application/JSON` thay cho `application/json`. | V1 từ chối vì chính sách value yêu cầu dạng chính xác. |
-| `X-Nonce` đổi tên sang `x-nonce` nhưng giữ value. | MAC không đổi; vẫn phải kiểm tra freshness và nonce store. |
-| Nonce value thay đổi nhưng giữ chữ ký. | MAC không khớp. |
-| Timestamp quá cũ/quá xa tương lai dù MAC đúng. | Từ chối theo cửa sổ freshness. |
-| Gửi lại cùng nonce đến hai gateway đồng thời. | Claim nguyên tử chỉ cho một request tiếp tục. |
-| Key ID đã REVOKED hoặc thuộc audience khác. | Từ chối, không thử secret khác. |
-| HTTP/2 client gửi header name có chữ hoa. | HTTP/2 layer từ chối malformed message. |
-| Gateway HTTP/1.1 → HTTP/2 chuyển tên về lowercase mà giữ value. | V1 xác minh được nếu các phần khác không đổi và duplicate được kiểm soát. |
-| Proxy gộp/trộn field duplicate trước khi verifier nhận. | Test phải phát hiện và chặn ở ingress; không dựa vào map đã mất dữ liệu gốc. |
-| HMAC hợp lệ nhưng client thiếu quyền tạo đơn. | Authentication có thể thành công, authorization từ chối. |
+| `X-Key-Id`, `x-key-id`, and `X-KEY-ID` sent **individually** with the same value. | Produces the same canonical name `x-key-id`, same signature if other parts match. |
+| Headers appear in a different order on the wire. | Canonical signed-header order stays fixed, MAC unchanged. |
+| Changing capitalization of **value** `partner-a-202611` to `partner-A-202611`. | Old MAC mismatches or registry rejects credential per contract. |
+| `Content-Type` and `content-type` appear together. | Reject duplicate per V1 policy. |
+| `X-Key-ID` and `x-key-id` appear together with **different values**. | Reject before using value to bind principal. |
+| Two `X-Signature` headers or `X-Signature` + `x-signature`. | Reject duplicate; do not pick first/last. |
+| Header name contains whitespace, `:`, or Unicode characters outside token grammar. | HTTP parser/canonicalizer rejects; do not lowercase and repair. |
+| Value has CR, LF, or obs-fold, or OWS violating policy. | Reject at parser/ingress; do not accept header injection. |
+| `content-type:Application/JSON` instead of `application/json`. | V1 rejects because value policy requires exact form. |
+| `X-Nonce` renamed to `x-nonce` keeping the value. | MAC unchanged; still must check freshness and nonce store. |
+| Nonce value changed while keeping signature. | MAC mismatch. |
+| Timestamp too old/too far in future despite valid MAC. | Reject per freshness window. |
+| Replaying the same nonce to two gateways concurrently. | Atomic claim allows at most one request to proceed. |
+| Key ID is REVOKED or belongs to a different audience. | Reject, do not try another secret. |
+| HTTP/2 client sends header name with uppercase letters. | HTTP/2 layer rejects malformed message. |
+| Gateway HTTP/1.1 → HTTP/2 converts name to lowercase while preserving value. | V1 verifies if other parts are unchanged and duplicates are controlled. |
+| Proxy merges/combines duplicate fields before verifier receives them. | Tests must detect and block at ingress; do not rely on a map that lost original data. |
+| Valid HMAC but client lacks permission to create orders. | Authentication may succeed, authorization denies. |
 
-Để kiểm thử liên ngôn ngữ, hãy duy trì **test vector** gồm byte secret thử nghiệm, HTTP method, raw target, danh sách field occurrences, canonical lowercase name/value, signed-header order, raw body bytes, digest body, canonical UTF-8 string, MAC output dạng hex và signature Base64. Đừng dùng secret production trong các test vector hay log.
+For cross-language testing, maintain a **test vector** containing test secret bytes, HTTP method, raw target, list of field occurrences, canonical lowercase name/value, signed-header order, raw body bytes, body digest, canonical UTF-8 string, hex MAC output, and Base64 signature. Do not use production secrets in test vectors or logs.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài tập 1 — Cùng tên hay hai tên?
+### Exercise 1 — Same Name or Two Names?
 
-Trong cùng request có:
+In the same request, there are:
 
 ```http
 X-Key-Id: partner-a-202611
 x-key-id: partner-a-202611
 ```
 
-Có nên chuyển thành một entry trong `Map` rồi xác minh như bình thường?
+Should they be collapsed into one entry in a `Map` and verified normally?
 
-**Gợi ý đáp án:** Không. Đây là **hai occurrence của cùng field name** theo HTTP. Chính sách V1 yêu cầu đúng một occurrence cho field bảo mật, nên phải từ chối. Gộp map trước khi kiểm tra làm mất bằng chứng duplicate.
+**Answer hint:** No. These are **two occurrences of the same field name** according to HTTP. V1 policy requires exactly one occurrence for security fields, so it must be rejected. Merging into a map before checking erases duplicate evidence.
 
-### Bài tập 2 — Vì sao lowercasing value là lỗi?
+### Exercise 2 — Why Is Lowercasing Values a Bug?
 
-Client gửi `X-Key-Id: Partner-A` nhưng server tự biến toàn dòng thành `x-key-id:partner-a` để canonicalize. Rủi ro gì?
+A client sends `X-Key-Id: Partner-A` but the server converts the entire line to `x-key-id:partner-a` to canonicalize. What is the risk?
 
-**Gợi ý đáp án:** Server đã thay **giá trị** key ID, có thể chọn secret/credential khác. Lowercase chỉ được phép áp dụng với **header name**; value phải theo contract riêng và có thể phân biệt chữ hoa/thường.
+**Answer hint:** The server altered the key ID **value**, which could select a different secret/credential. Lowercasing may only be applied to the **header name**; values must follow their own contract and may be case-sensitive.
 
-### Bài tập 3 — HTTP/2 có cần canonical header names nữa không?
+### Exercise 3 — Does HTTP/2 Still Need Canonical Header Names?
 
-Một gateway nhận request HTTP/2 với tên header đã lowercase, sau đó chuyển sang HTTP/1.1 và backend xây HMAC từ `Content-Type`. Client ký `content-type`. Có thể mismatch không?
+A gateway receives an HTTP/2 request with header names already lowercased, then translates to HTTP/1.1 and the backend builds the HMAC from `Content-Type`. The client signed `content-type`. Can a mismatch occur?
 
-**Gợi ý đáp án:** Có nếu backend đưa tên gốc `Content-Type` thay vì canonical lowercase vào chuỗi ký. HTTP/2 yêu cầu lowercase trên wire, nhưng mọi bên vẫn phải dùng cùng hợp đồng canonicalization khi ký/xác minh.
+**Answer hint:** Yes, if the backend puts the raw name `Content-Type` instead of canonical lowercase into the string to sign. HTTP/2 mandates lowercase on the wire, but all parties must still use the same canonicalization contract when signing/verifying.
 
-### Bài tập 4 — Signed header order và wire order
+### Exercise 4 — Signed Header Order vs. Wire Order
 
-Client gửi `X-Nonce` trước `Content-Type`. Server nhận `Content-Type` trước `X-Nonce` do proxy đổi thứ tự. Có nên dùng thứ tự wire để dựng canonical request?
+The client sends `X-Nonce` before `Content-Type`. The server receives `Content-Type` before `X-Nonce` because a proxy reordered them. Should wire order be used to build the canonical request?
 
-**Gợi ý đáp án:** Không theo V1. Hợp đồng quy định thứ tự canonical cố định `content-type`, `x-key-id`, `x-timestamp`, `x-nonce`. Thứ tự wire không làm thay chữ ký nếu từng value còn nguyên và không có duplicate.
+**Answer hint:** No under V1. The contract mandates the fixed canonical order `content-type`, `x-key-id`, `x-timestamp`, `x-nonce`. Wire order does not alter the signature if each value remains intact and there are no duplicates.
 
-### Bài tập 5 — Header khác case có đủ chống replay không?
+### Exercise 5 — Is Different Header Casing Enough to Prevent Replay?
 
-Attacker ghi lại một request ký hợp lệ chứa `X-Nonce: ...`, rồi phát lại với tên `x-nonce` và cùng value. Nếu HMAC hợp lệ, hệ thống có được thực hiện nghiệp vụ lần hai không?
+An attacker captures a validly signed request containing `X-Nonce: ...`, then replays it with the name `x-nonce` and the same value. If the HMAC is valid, should the system execute the business operation a second time?
 
-**Gợi ý đáp án:** Không. Hai tên canonical thành cùng `x-nonce`, và **nonce value không đổi**. Kho nonce nguyên tử phải phát hiện đã dùng và từ chối request, dù HMAC hợp lệ.
+**Answer hint:** No. Both names canonicalize to the same `x-nonce`, and the **nonce value has not changed**. The atomic nonce store must detect reuse and reject the request, even though the HMAC is valid.
 
-## 14. Checklist triển khai và tổng kết
+## 14. Implementation Checklist and Summary
 
-Trước khi đưa HMAC header canonicalization vào production:
+Before deploying HMAC header canonicalization to production:
 
-- [ ] Đã định nghĩa rõ danh sách **signed headers** và thứ tự canonical theo **phiên bản giao thức**.
-- [ ] Field names được validate là HTTP token và lowercase **ASCII** ổn định, không phụ thuộc locale.
-- [ ] Chỉ lowercase **tên**, không tự sửa **giá trị**; từng value có chính sách rõ ràng.
-- [ ] Phát hiện duplicate **case-insensitively** trước khi dữ liệu bị gộp vào map, đặc biệt `keyId`, timestamp, nonce và signature.
-- [ ] Giá trị header được ký được xử lý OWS, CR/LF, obs-fold và dạng không hợp lệ theo đúng hợp đồng ở ingress.
-- [ ] Method, raw URI/path/query, body bytes, authority/audience và header values có cùng ý nghĩa tại verifier và backend.
-- [ ] HTTP/1.1, HTTP/2/3 và proxy/gateway chuyển đổi tên header đúng quy tắc, không làm mất duplicate hoặc thay value ngoài contract.
-- [ ] HMAC dùng secret của key ID ACTIVE, full tag được so sánh an toàn; credential không được ghi ra log.
-- [ ] Timestamp/nonce được ký và kiểm tra replay bằng kho dùng chung, key rotation có chính sách thu hồi.
-- [ ] Danh tính chỉ được gắn sau authentication; resource/tenant/scope vẫn cần authorization riêng.
-- [ ] Có unit test cùng test vector và **integration test qua HTTP stack thật**, không chỉ gọi `toLowerCase` với một chuỗi mẫu.
+- [ ] Clearly defined the list of **signed headers** and canonical order per **protocol version**.
+- [ ] Field names are validated as HTTP tokens and deterministically **ASCII** lowercased, independent of locale.
+- [ ] Lowercase **only names**, never auto-modify **values**; each value has an explicit policy.
+- [ ] Detect duplicates **case-insensitively** before data is merged into a map, especially `keyId`, timestamp, nonce, and signature.
+- [ ] Signed header values have OWS, CR/LF, obs-fold, and invalid forms handled according to the contract at ingress.
+- [ ] Method, raw URI/path/query, body bytes, authority/audience, and header values share the same meaning at the verifier and backend.
+- [ ] HTTP/1.1, HTTP/2/3, and proxies/gateways translate header names per rules without dropping duplicates or altering values outside the contract.
+- [ ] HMAC uses the secret of an ACTIVE key ID, full tags are compared safely; credentials are never written to logs.
+- [ ] Timestamp/nonce are signed and checked for replay via a shared store; key rotation has a revocation policy.
+- [ ] Identity is established only after authentication; resource/tenant/scope still require separate authorization.
+- [ ] Unit tests with test vectors and **integration tests through the real HTTP stack** are present, not just calling `toLowerCase` on a sample string.
 
-**Ghi nhớ:** *Header name lowercase* là một phép chuẩn hóa **tên trường HTTP**, giúp các biến thể `X-Key-Id`, `x-key-id` và `X-KEY-ID` tạo cùng tên `x-key-id` trong canonical request. Bản thân phép lowercase không giải quyết **duplicate headers**, **OWS**, **giá trị header**, **proxy rewrite**, **replay** hay **phân quyền**. Hợp đồng an toàn phải xác định cả **field nào được ký, thứ tự ký, cách kiểm tra value và ranh giới nơi request được diễn giải**.
+**Key takeaway:** *Header name lowercase* is an **HTTP field name** normalization step that ensures variants like `X-Key-Id`, `x-key-id`, and `X-KEY-ID` yield the same `x-key-id` name in the canonical request. Lowercasing alone does not solve **duplicate headers**, **OWS**, **header values**, **proxy rewrites**, **replay**, or **authorization**. A secure contract must specify **which fields are signed, signing order, value validation, and the boundary where the request is interpreted**.

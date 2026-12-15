@@ -1,141 +1,141 @@
-# Credential rotation trong giao tiếp service-to-service
+# Credential Rotation in Service-to-Service Communication
 
-> **Chương:** Service to service  
+> **Chapter:** Service to service  
 > **Module:** SECURITY_TOKEN_SECURITY_FUNDAMENTALS  
-> **Bối cảnh:** Vòng đời token bảo mật, JWT, opaque token, access token, refresh token, OAuth 2.0/OIDC, claims, scope, audience, lưu trữ, thu hồi và chống đánh cắp hoặc phát lại credential.
+> **Context:** Secure token lifecycles, JWTs, opaque tokens, access tokens, refresh tokens, OAuth 2.0/OIDC, claims, scopes, audiences, storage, revocation, and preventing credential theft or replay.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **credential rotation** và lý do một hệ thống service-to-service cần thay khóa/secret mà vẫn duy trì dịch vụ.
-2. Phân biệt rotation của **OAuth client secret, API key, khóa ký JWT, private_key_jwt, chứng chỉ mTLS, access token và refresh token**.
-3. Thiết kế quy trình cấp mới, phân phối, chuyển đổi, quan sát và thu hồi phiên bản cũ theo thời gian cụ thể.
-4. Kiểm tra **issuer, audience, scope, claims, thời hạn** và chính sách resource server sau rotation.
-5. Phân tích trường hợp credential bị lộ, xử lý token còn tồn tại và chống sử dụng lại token đã bị đánh cắp.
-6. Áp dụng các nguyên tắc với Java/Spring Boot, secret manager, nhiều replica và hạ tầng proxy/service mesh.
+1. Explain **credential rotation** and why a service-to-service system must replace keys/secrets while maintaining service availability.
+2. Distinguish rotation of **OAuth client secrets, API keys, JWT signing keys, `private_key_jwt`, mTLS certificates, access tokens, and refresh tokens**.
+3. Design a time-bounded process to provision, distribute, cut over, observe, and revoke old versions.
+4. Verify **issuer, audience, scope, claims, lifetime**, and resource server policies after rotation.
+5. Analyze credential compromise scenarios, handle still-existing tokens, and prevent reuse of stolen tokens.
+6. Apply these principles with Java/Spring Boot, secret managers, multiple replicas, and proxy/service mesh infrastructure.
 
-## 1. Credential rotation là gì?
+## 1. What Is Credential Rotation?
 
-**Credential** là bằng chứng được dùng để xác thực một bên hoặc thiết lập một quan hệ tin cậy. Nó có thể là một chuỗi bí mật, private key, chứng chỉ, hoặc credential tạm thời như access token. **Credential rotation** là quá trình đưa credential mới vào sử dụng và kết thúc việc sử dụng credential cũ theo chính sách.
+A **credential** is proof used to authenticate a party or establish a trust relationship. It may be a secret string, a private key, a certificate, or an ephemeral credential such as an access token. **Credential rotation** is the process of introducing a new credential into service and retiring the old credential per policy.
 
-Ví dụ, Payment Service dùng **client ID + client secret** để lấy **access token** từ Authorization Server qua OAuth 2.0 **client_credentials grant**, rồi gọi Orders API. Nếu client secret bị lộ trong log hoặc cấu hình, người có secret có thể thử xin access token. Rotation thay v1 bằng v2 giúp giới hạn thời gian secret cũ còn sử dụng được.
+For example, Payment Service uses **client ID + client secret** to obtain an **access token** from the Authorization Server via the OAuth 2.0 **`client_credentials` grant**, then calls Orders API. If the client secret leaks in logs or configs, anyone holding that secret can attempt to obtain access tokens. Rotating v1 to v2 limits how long the old secret remains usable.
 
 ~~~mermaid
 flowchart LR
-    S["Secret Manager<br/>client secret v1 → v2"] --> P["Payment Service"]
+    S["Secret Manager<br/>client secret v1 -> v2"] --> P["Payment Service"]
     P -->|"OAuth client authentication<br/>client_credentials"| AS["Authorization Server"]
     AS -->|"Access token: aud=orders-api"| P
     P -->|"Bearer access token"| O["Orders API"]
     O --> V["Token validation<br/>Scope + resource authorization"]
 ~~~
 
-Một yêu cầu quan trọng: thay **client secret** không đồng nghĩa đã thay **access token** đang lưu trong cache, và thay **khóa ký JWT** lại là một nghiệp vụ khác. Do đó phải xác định rõ **credential nào đang được xoay**, **ai phát hành**, **ai sử dụng**, **ai xác minh** và **khi nào phiên bản cũ hết hiệu lực**.
+A critical requirement: replacing a **client secret** does not automatically replace cached **access tokens**, and rotating **JWT signing keys** is a separate operation altogether. Therefore, you must clearly identify **which credential is being rotated**, **who issues it**, **who uses it**, **who verifies it**, and **when the old version expires**.
 
-### Mục đích của rotation
+### Purpose of Rotation
 
-- Giảm thời gian một secret/key có thể bị lạm dụng nếu bị sao chép hoặc đánh cắp.
-- Tự động làm mới credential ngắn hạn và tránh sự cố hết hạn bất ngờ.
-- Thay khóa/chứng chỉ khi thay chính sách mật mã, môi trường hoặc CA.
-- Thay thế credential của workload sau thay đổi quyền, chuyển service account hoặc xử lý sự cố.
-- Đảm bảo mô hình zero-trust giữa các service vẫn xác thực đúng danh tính từng workload.
+- Shrink the window during which a copied or stolen secret/key can be abused.
+- Automatically renew short-lived credentials and prevent unexpected expiration outages.
+- Replace keys/certificates when cryptographic policies, environments, or CAs change.
+- Replace workload credentials after permission changes, service account migrations, or incident response.
+- Ensure zero-trust models between services continue authenticating each workload's exact identity.
 
-Rotation là một phần của vòng đời credential; nó không thể thay thế quyền tối thiểu, quản lý secret, kiểm tra token và phân quyền tại resource server.
+Rotation is one part of the credential lifecycle; it cannot replace least privilege, secret management, token validation, and authorization at the resource server.
 
-## 2. Phân biệt các loại credential và cách rotation
+## 2. Distinguishing Credential Types and How Each Rotates
 
-| Đối tượng | Ai phát hành/giữ? | Bên xác minh | Cách thay đổi thường gặp |
+| Artifact | Who Issues/Holds It? | Verifying Party | Common Rotation Approach |
 |---|---|---|---|
-| **OAuth client secret** | Authorization Server quản lý; OAuth client giữ bí mật | Token endpoint | Cấp secret mới, đổi client đang sử dụng, vô hiệu hóa secret cũ |
-| **API key** | API provider/gateway cấp; service gọi API lưu key | API gateway hoặc backend | Tạo key mới, chuyển request, revoke key cũ |
-| **private_key_jwt** | OAuth client giữ private key, đăng ký public key | Authorization Server | Đăng ký public key v2, ký assertion bằng private key v2, loại key v1 |
-| **Khóa ký JWT access token** | Authorization Server giữ private key | Resource server tin public key/JWKS | Công bố public key mới, ký bằng key mới, giữ key kiểm tra cũ đến hết token hợp lệ |
-| **Chứng chỉ mTLS + private key** | PKI cấp; workload giữ private key | TLS peer | Cấp chứng chỉ/key mới, cập nhật trust, mở lại kết nối, loại chứng chỉ cũ |
-| **CA/trust anchor** | PKI operator | Client/server TLS hoặc token validator | Phân phối trust bundle mới trước, thay cert, loại CA cũ sau |
-| **JWT access token** | Authorization Server | Resource server xác minh chữ ký và claims | Token mới được phát hành và token cũ tự hết hạn hoặc bị vô hiệu theo chính sách |
-| **Opaque access token** | Authorization Server | Resource server introspection | Kiểm tra active/metadata; token mới cấp theo lifecycle |
-| **Refresh token** nếu có | Authorization Server | Token endpoint | Có thể dùng refresh-token rotation: dùng token hiện tại để lấy token kế tiếp, token cũ bị vô hiệu |
-| **Database/broker password** | Database/broker hoặc secret controller | Database/broker | Cấp password mới, làm mới connection pool, thu hồi password cũ |
+| **OAuth client secret** | Managed by Authorization Server; held secretly by OAuth client | Token endpoint | Issue new secret, switch active client, disable old secret |
+| **API key** | Issued by API provider/gateway; stored by calling service | API gateway or backend | Create new key, migrate requests, revoke old key |
+| **`private_key_jwt`** | OAuth client holds private key, registers public key | Authorization Server | Register public key v2, sign assertions with private key v2, remove key v1 |
+| **JWT access token signing key** | Authorization Server holds private key | Resource server trusting public key/JWKS | Publish new public key, sign with new key, retain old verification key until valid tokens expire |
+| **mTLS certificate + private key** | Issued by PKI; workload holds private key | TLS peer | Issue new cert/key, update trust, reopen connections, remove old cert |
+| **CA/trust anchor** | PKI operator | TLS client/server or token validator | Distribute new trust bundle first, swap certs, remove old CA afterward |
+| **JWT access token** | Authorization Server | Resource server verifying signature and claims | New token issued and old token expires naturally or is invalidated per policy |
+| **Opaque access token** | Authorization Server | Resource server introspection | Check active/metadata; new token issued per lifecycle |
+| **Refresh token** (if present) | Authorization Server | Token endpoint | May use refresh-token rotation: redeem current token to get next token, old token invalidated |
+| **Database/broker password** | Database/broker or secret controller | Database/broker | Issue new password, refresh connection pools, revoke old password |
 
-**Điểm cần nhớ:**
+**Points to remember:**
 
-- **Access token** mang quyền được cấp tới API; API phải kiểm tra issuer, audience, scope, thời hạn và chính sách nghiệp vụ.
-- **Client secret** dùng để xác thực OAuth client khi xin token, không phải token gọi Orders API.
-- **JWT signing private key** thuộc bên phát hành token; backend chỉ nên cần public key tin cậy.
-- **Refresh token** không được dùng trực tiếp làm credential gọi resource API. **Client credentials grant** thường không phát refresh token vì client có thể tự xác thực để xin access token mới.
-- **Chứng chỉ mTLS** xác thực peer của kết nối; không tự xác nhận quyền của người dùng hoặc quyền trên một đơn hàng.
+- **Access tokens** carry granted permissions to APIs; APIs must verify issuer, audience, scope, lifetime, and business policies.
+- **Client secrets** authenticate OAuth clients when requesting tokens, never to call Orders API directly.
+- **JWT signing private keys** belong to the token issuer; backends should only need trusted public keys.
+- **Refresh tokens** must never be used directly as credentials to call resource APIs. The **Client Credentials grant** normally does not issue refresh tokens because the client can re-authenticate on its own to obtain a new access token.
+- **mTLS certificates** authenticate connection peers; they do not inherently confirm user identity or permissions on a specific order.
 
-## 3. Mô hình trust và các bên liên quan
+## 3. Trust Model and Stakeholders
 
-Ví dụ mô hình giao tiếp:
+Example communication model:
 
 ~~~mermaid
 flowchart TD
-    PKI["PKI / CA<br/>Chứng chỉ workload"] --> P["Payment Service"]
+    PKI["PKI / CA<br/>Workload certificates"] --> P["Payment Service"]
     PKI --> O["Orders API"]
     SM["Secret Manager<br/>credential version"] --> P
     P -->|"mTLS + OAuth client credential"| AS["Authorization Server"]
-    AS -->|"Access token JWT hoặc opaque"| P
+    AS -->|"JWT or opaque access token"| P
     P -->|"mTLS + Bearer token"| O
-    O -->|"JWKS hoặc introspection"| AS
+    O -->|"JWKS or introspection"| AS
     O --> POL["Authorization policy<br/>scope/tenant/order"]
 ~~~
 
-Phân biệt các điểm xác thực:
+Distinguish the authentication checkpoints:
 
-1. **TLS/mTLS:** xác định đối tác kết nối qua chuỗi chứng chỉ và private-key proof.
-2. **OAuth client authentication:** xác định client được phép yêu cầu token, ví dụ bằng secret, private_key_jwt hoặc mTLS client authentication.
-3. **Access token validation:** API kiểm tra token đúng issuer, đúng API audience, chưa hết hạn, có quyền phù hợp.
-4. **Resource authorization:** dù token có scope hợp lệ, ứng dụng vẫn phải quyết định caller được thao tác trên đối tượng, tenant và trạng thái nghiệp vụ cụ thể hay không.
+1. **TLS/mTLS:** identifies the connection partner via certificate chain and private-key proof.
+2. **OAuth client authentication:** identifies the client allowed to request tokens—e.g., via secret, `private_key_jwt`, or mTLS client authentication.
+3. **Access token validation:** the API checks that the token has the right issuer, right API audience, has not expired, and carries appropriate permissions.
+4. **Resource authorization:** even with a valid scope, the application still decides whether the caller may act on the specific object, tenant, and business state.
 
-Rotation phải giữ nhất quán các ranh giới trên. Ví dụ Payment Service đổi chứng chỉ mTLS nhưng access token bị ràng buộc với chứng chỉ cũ; TLS kết nối thành công vẫn có thể khiến token bị từ chối vì sai binding.
+Rotation must preserve consistency across all boundaries above. For example, if Payment Service rotates its mTLS certificate while still holding an access token bound to the old certificate, the TLS connection succeeds yet the token will be rejected for a binding mismatch.
 
-## 4. Vòng đời chuẩn: tạo → phân phối → chuyển → thu hồi
+## 4. Standard Lifecycle: Create -> Distribute -> Cut Over -> Revoke
 
 ~~~mermaid
 flowchart LR
-    A["1. Lập inventory<br/>v1 đang được dùng ở đâu?"] --> B["2. Tạo v2<br/>lưu ở secret manager"]
-    B --> C["3. Kích hoạt v2<br/>vẫn chấp nhận v1 nếu hỗ trợ"]
-    C --> D["4. Canary / rollout<br/>kiểm tra token và API"]
-    D --> E["5. Quan sát<br/>xác minh mọi replica dùng v2"]
+    A["1. Build inventory<br/>where is v1 used?"] --> B["2. Create v2<br/>store in secret manager"]
+    B --> C["3. Activate v2<br/>keep accepting v1 if supported"]
+    C --> D["4. Canary / rollout<br/>verify tokens and APIs"]
+    D --> E["5. Observe<br/>verify all replicas use v2"]
     E --> F["6. Revoke v1<br/>negative test + audit"]
 ~~~
 
-### Những ràng buộc kỹ thuật
+### Technical Constraints
 
-- **Inventory:** liệt kê production/staging, replica, cronjob, worker, service account, connection pool, DR/failover và tích hợp đối tác.
-- **Quyền tối thiểu:** credential v2 chỉ được cấp những scope, role, audience cần thiết; không nhân tiện mở rộng quyền.
-- **Versioning:** lưu credential theo version ID hoặc alias có kiểm soát, bảo vệ từng version bằng ACL và audit.
-- **Overlap:** nhiều provider cho phép v1 và v2 cùng hợp lệ một thời gian; một số chỉ cho một secret. Phải kiểm tra khả năng thực tế trước khi chọn kế hoạch.
-- **Atomic switch:** khi thay client ID, secret và endpoint cùng lúc, một request phải dùng một snapshot cấu hình nhất quán.
-- **Observability:** đo lỗi token issuance, TLS handshake, 401/403, token/JWKS validation, các replica và phiên bản credential đang dùng.
-- **Rollback:** chỉ quay lại v1 nếu v1 còn hợp lệ và chưa bị nghi lộ. Sau khi v1 bị thu hồi, cần phương án phát credential mới nếu xảy ra lỗi.
+- **Inventory:** list production/staging, replicas, cronjobs, workers, service accounts, connection pools, DR/failover, and partner integrations.
+- **Least privilege:** credential v2 receives only the required scopes, roles, and audiences; never expand permissions opportunistically during rotation.
+- **Versioning:** store credentials by controlled version ID or alias, protecting every version with ACLs and auditing.
+- **Overlap:** many providers permit v1 and v2 simultaneously for a window; some allow only one active secret. Check real capabilities before selecting a plan.
+- **Atomic switch:** when changing client ID, secret, and endpoint together, a single request must read one consistent configuration snapshot.
+- **Observability:** measure token issuance failures, TLS handshakes, 401/403s, token/JWKS validation, active replicas, and credential versions in use.
+- **Rollback:** revert to v1 only if v1 remains valid and is not suspected of compromise. Once v1 is revoked, you need a procedure to issue a new authorized credential if errors occur.
 
-### Đồng hồ chuyển đổi
+### Transition Timeline
 
-Có thể mô tả tiến trình bằng:
+The timeline can be described with:
 
-- **T_create:** thời điểm tạo credential v2.
-- **T_accept:** issuer/API bắt đầu chấp nhận v2.
-- **T_switch:** workload chuyển request sang v2.
-- **T_revoke:** issuer/API ngừng chấp nhận v1.
-- **T_exp:** thời điểm token/certificate cuối cùng liên quan đến v1 hết hiệu lực.
+- **`T_create`:** timestamp when credential v2 is created.
+- **`T_accept`:** issuer/API begins accepting v2.
+- **`T_switch`:** workloads switch requests to v2.
+- **`T_revoke`:** issuer/API stops accepting v1.
+- **`T_exp`:** timestamp when the last token/certificate associated with v1 expires.
 
-Với một credential hỗ trợ chồng lấn, trình tự thường là **T_create ≤ T_accept ≤ T_switch ≤ T_revoke**. Nhưng **T_exp** của access token, JWT hoặc session TLS có thể nằm sau T_revoke của client secret. Cần tính riêng vòng đời từng đối tượng.
+For credentials supporting overlap, the order is usually **`T_create` <= `T_accept` <= `T_switch` <= `T_revoke`**. However, **`T_exp`** of issued access tokens, JWTs, or TLS sessions can extend past `T_revoke` of the client secret. Account for each artifact's lifecycle independently.
 
-## 5. Rotation của OAuth client secret trong client_credentials
+## 5. Rotating an OAuth Client Secret in `client_credentials`
 
-Giả định Payment Service có các replica **A, B, C**, dùng OAuth client **payment-service** để gọi **orders-api**.
+Suppose Payment Service runs replicas **A, B, C** using OAuth client **payment-service** to call **orders-api**.
 
-### Bước 1: Chuẩn bị trước khi tạo secret
+### Step 1: Pre-Creation Preparation
 
-Xác định client ID, grant type, token endpoint, phương thức client authentication (ví dụ **client_secret_basic**), scope, audience, môi trường. Kiểm tra Authorization Server có cho phép **nhiều secret đang hợp lệ** cho cùng client không và có cung cấp version/audit đáng tin cậy không.
+Identify the client ID, grant type, token endpoint, client authentication method (e.g., **`client_secret_basic`**), scope, audience, and environment. Check whether the Authorization Server permits **multiple simultaneously active secrets** for one client and provides reliable versioning/auditing.
 
-Với hệ thống có nhiều nhóm workload, phải tính cả batch job ít chạy, tác vụ chạy thủ công, service dự phòng và các bản triển khai chưa được rollout. Chỉ nhìn traffic hiện tại không chứng minh mọi instance đã đổi secret.
+In systems with many workload groups, account for rarely run batch jobs, manual tasks, standby services, and unrolled deployments. Checking live traffic alone does not prove every instance has rotated its secret.
 
-### Bước 2: Cấp v2 và giữ v1 trong cửa sổ overlap
+### Step 2: Provision v2 and Keep v1 During the Overlap Window
 
-Nếu provider hỗ trợ, tạo secret v2, lưu vào hệ thống quản lý secret, cho phép cả v1/v2 dùng để xác thực OAuth client tạm thời. Không gửi secret qua email/chat, không hardcode vào Git, manifest hoặc issue tracker.
+If the provider supports it, create secret v2, store it in the secret manager, and temporarily allow both v1 and v2 for OAuth client authentication. Never send secrets via email/chat, and never hardcode them in Git, manifests, or issue trackers.
 
 ~~~mermaid
 sequenceDiagram
@@ -146,50 +146,50 @@ sequenceDiagram
     participant P as Payment Service
     participant O as Orders API
 
-    Op->>AS: Tạo v2, tạm giữ v1 hợp lệ
-    Op->>SM: Lưu v2 với quyền truy cập giới hạn
-    SM-->>P: Phân phối v2
-    P->>AS: client_credentials, xác thực bằng v2
-    AS-->>P: access token cho orders-api
-    P->>O: API call dùng access token mới
-    O-->>P: Kết quả hợp lệ
-    Op->>Op: Xác nhận mọi replica dùng v2
-    Op->>AS: Vô hiệu hóa v1
-    P->>AS: Token request mới bằng v2
-    AS-->>P: Thành công
+    Op->>AS: Create v2, temporarily keep v1 valid
+    Op->>SM: Store v2 with restricted access
+    SM-->>P: Distribute v2
+    P->>AS: client_credentials, authenticate with v2
+    AS-->>P: access token for orders-api
+    P->>O: API call using new access token
+    O-->>P: Valid response
+    Op->>Op: Confirm every replica uses v2
+    Op->>AS: Disable v1
+    P->>AS: New token request using v2
+    AS-->>P: Success
 ~~~
 
-### Bước 3: Canary và rolling update
+### Step 3: Canary and Rolling Update
 
-Cho replica A nạp v2, gọi token endpoint để lấy token mới, dùng token đó gọi Orders API; kiểm tra **audience/scope/exp** và hành vi authorization. Sau khi canary đạt yêu cầu, rollout B và C.
+Have replica A load v2, call the token endpoint for a new token, and call Orders API with it; verify **audience/scope/exp** and authorization behavior. Once the canary passes, roll out B and C.
 
-Nếu service chỉ đọc biến môi trường lúc startup, cần rolling restart. Nếu secret provider hỗ trợ reload động, kiểm tra token request sau reload để chắc chắn **credential đang dùng đã đổi**.
+If the service reads environment variables only at startup, perform a rolling restart. If the secret provider supports dynamic reloading, test a fresh token request after reload to confirm the **active credential actually switched**.
 
-### Bước 4: Thu hồi v1
+### Step 4: Revoke v1
 
-Trước khi thu hồi, phải kiểm tra tất cả replica, worker, scheduled job, instance DR và phần mềm bên thứ ba liên quan đã nạp v2. Sau khi disable v1, thử cấp token bằng v1 và xác nhận thất bại; đồng thời v2 vẫn phải cấp token và gọi API được.
+Before revoking, verify all replicas, workers, scheduled jobs, DR instances, and relevant third-party software have loaded v2. After disabling v1, attempt token issuance with v1 and confirm it fails, while v2 continues issuing tokens and calling APIs.
 
-### Nhà cung cấp không hỗ trợ hai client secret đồng thời
+### When Providers Do Not Support Two Concurrent Client Secrets
 
-Không được giả định có overlap. Có thể phối hợp cutover tại một thời điểm được kiểm soát hoặc tạo **client registration mới** với quyền tương ứng rồi chuyển dần. Tuy nhiên, client registration mới có thể thay đổi **client_id**, subject, policy, audit và permission mapping; phải kiểm thử các ràng buộc downstream trước khi rollout.
+Never assume overlap exists. You can coordinate a cutover during a controlled window or create a **new client registration** with matching permissions and migrate gradually. However, a new client registration may alter **`client_id`**, subject, policies, audit logs, and permission mappings; test all downstream constraints before rolling out.
 
-Nếu buộc phải thay secret tại một thời điểm, cần đánh giá khả năng lỗi token issuance ngắn hạn, retry có giới hạn, pre-warmed token cache và hướng khôi phục. Không sử dụng token cache để che giấu việc ứng dụng chưa thực sự xác thực được bằng v2.
+If forced to swap secrets at a single point in time, evaluate short-lived token issuance failures, bounded retries, pre-warmed token caches, and recovery steps. Never use token caches to mask an application that cannot actually authenticate with v2.
 
-### Client secret đổi nhưng access token cũ vẫn còn?
+### Client Secret Rotated, Yet Old Access Tokens Still Work?
 
-**Có thể còn.** Access token có vòng đời độc lập:
+**They may still work.** Access tokens have independent lifecycles:
 
-- Với **JWT access token**, resource server có thể chỉ kiểm tra chữ ký và các claim như **iss**, **aud**, **exp**, **nbf**, **scope**; token đã phát hành có thể tiếp tục hợp lệ tới lúc hết hạn.
-- Với **opaque access token**, API có thể introspect trạng thái **active**, nhưng việc khóa client secret có vô hiệu hóa token đã phát hành hay không phụ thuộc Authorization Server.
-- Với token **sender-constrained**, ngoài token validity còn phải kiểm tra bằng chứng sở hữu khóa/chứng chỉ.
+- With **JWT access tokens**, resource servers may validate only the signature and claims like **iss**, **aud**, **exp**, **nbf**, **scope**; already-issued tokens can remain valid until expiry.
+- With **opaque access tokens**, APIs introspect **active** status, yet whether disabling a client secret invalidates previously issued tokens depends on the Authorization Server.
+- With **sender-constrained** tokens, proof of key/certificate possession is required in addition to token validity.
 
-Nếu secret v1 **bị lộ**, cần đánh giá các token đã được phát hành và dùng cơ chế thu hồi/denylist/introspection hoặc thay policy khi mức độ rủi ro yêu cầu. Chỉ đổi secret không đảm bảo xóa mọi quyền truy cập đang tồn tại.
+If secret v1 **was compromised**, assess already-issued tokens and apply revocation/denylists/introspection or policy changes if risk demands. Rotating the secret alone does not guarantee every existing access grant is erased.
 
-## 6. Rotation của khóa ký JWT và JWKS
+## 6. Rotating JWT Signing Keys and JWKS
 
-Authorization Server ký JWT bằng **private signing key**. API resource server xác minh bằng **public key** tương ứng lấy từ key set tin cậy, thường là **JWKS**.
+The Authorization Server signs JWTs with a **private signing key**. Resource server APIs verify with the corresponding **public key** fetched from a trusted key set, typically **JWKS**.
 
-JWT header có thể chứa **kid**:
+JWT headers may include **kid**:
 
 ~~~json
 {
@@ -199,16 +199,16 @@ JWT header có thể chứa **kid**:
 }
 ~~~
 
-**kid** chỉ giúp chọn khóa trong bộ khóa của issuer đã tin cậy. Resource server phải cấu hình rõ issuer, tập thuật toán cho phép, audience; không lấy thuật toán/key URL tự khai trong JWT để chấp nhận khóa không được tin cậy.
+**kid** merely selects a key within the trusted issuer's key set. Resource servers must explicitly configure the issuer, permitted algorithms, and audience; never follow self-declared algorithms or key URLs inside a JWT to accept untrusted keys.
 
-### Trình tự chuyển khóa ký không gián đoạn
+### Zero-Downtime Signing Key Rotation Sequence
 
-1. Tạo cặp key v2, giữ private key ở KMS/HSM hoặc kho được phép.
-2. **Công bố public key v2** qua JWKS cùng public key v1.
-3. Cho verifier làm mới JWKS hoặc đợi cache có khả năng tra v2; kiểm tra không còn lỗi **unknown kid**.
-4. Chuyển issuer sang ký JWT mới bằng private key v2 và **kid=v2**.
-5. Tiếp tục giữ public key v1 để các access token được ký bằng v1 còn hạn có thể được xác minh.
-6. Sau khi token v1 cuối cùng hết hạn và các verifier đồng bộ, loại public key v1 theo chính sách.
+1. Generate key pair v2, keeping the private key in KMS/HSM or an approved keystore.
+2. **Publish public key v2** via JWKS alongside public key v1.
+3. Have verifiers refresh JWKS or wait for caches to pick up v2; ensure zero **unknown kid** errors.
+4. Switch the issuer to sign new JWTs with private key v2 and **`kid=v2`**.
+5. Continue serving public key v1 so valid unexpired access tokens signed by v1 can still be verified.
+6. After the last v1-signed token expires and verifiers synchronize, remove public key v1 per policy.
 
 ~~~mermaid
 sequenceDiagram
@@ -217,52 +217,52 @@ sequenceDiagram
     participant RS as Resource Server
     AS->>J: Publish v1 public key + v2 public key
     RS->>J: Refresh/observe v2
-    AS->>AS: Start signing new JWT with private key v2
+    AS->>AS: Start signing new JWTs with private key v2
     AS-->>RS: JWT kid=v2
     RS->>RS: Validate token with trusted v2 public key
-    Note over AS,RS: Giữ v1 public key cho JWT v1 chưa hết hạn
-    AS->>J: Remove public key v1 khi an toàn
+    Note over AS,RS: Retain v1 public key for unexpired v1 JWTs
+    AS->>J: Remove public key v1 once safe
 ~~~
 
-Thời gian giữ v1 phải tính theo **access token maximum lifetime**, thời điểm token cuối cùng ký bằng v1, clock skew cho phép, việc phân phối và cache của verifier. Ví dụ TTL 15 phút không có nghĩa được bỏ public key v1 chỉ 15 phút sau khi tạo v2; thời điểm tính phải gắn với **token cuối cùng được phát hành bằng v1**.
+How long v1 is retained must account for **maximum access token lifetime**, when the last token signed by v1 was issued, allowed clock skew, distribution lag, and verifier caching. For example, a 15-minute TTL does not mean you can drop public key v1 15 minutes after creating v2; measure from the **last token issued with v1**.
 
-### Khi private signing key bị compromise
+### When a Private Signing Key Is Compromised
 
-Nếu private key v1 bị đánh cắp, kẻ tấn công có thể tạo JWT giả mà verifier vẫn xác nhận chữ ký hợp lệ. Trong trường hợp này, giữ v1 chỉ để tránh gián đoạn là rủi ro lớn. Cần xem xét loại bỏ v1 khỏi tập trusted keys ngay, buộc verifier refresh cache, thay key và xử lý token đang dùng, chấp nhận khả năng các phiên hợp lệ ký bằng v1 bị gián đoạn.
+If private key v1 is stolen, attackers can mint forged JWTs whose signatures verifiers will still accept. In that scenario, keeping v1 merely to avoid disruption is a major risk. Consider removing v1 from trusted keys immediately, forcing verifiers to flush caches, rotating keys, and handling active tokens, accepting potential disruption to valid v1-signed sessions.
 
-**Phân biệt:** đổi signing key của Authorization Server **không phải** đổi client secret của một OAuth client. Hai loại key có owner và phạm vi ảnh hưởng khác nhau.
+**Distinction:** rotating the Authorization Server's signing key is **not** rotating an OAuth client's client secret. The two keys have different owners and blast radii.
 
-## 7. Rotation của private_key_jwt
+## 7. Rotating `private_key_jwt`
 
-Với phương thức **private_key_jwt** trong OAuth 2.0, client gửi một **client assertion JWT** ký bằng private key để chứng minh danh tính tại token endpoint. Authorization Server xác minh bằng public key đã đăng ký.
+With **`private_key_jwt`** in OAuth 2.0, the client sends a **client assertion JWT** signed with its private key to prove identity at the token endpoint. The Authorization Server verifies it using the registered public key.
 
-Quy trình điển hình:
+Typical workflow:
 
-1. Client tạo key pair v2, không xuất private key vào log hoặc file công khai.
-2. Đăng ký public key v2 ở Authorization Server; nếu hỗ trợ, giữ public key v1 trong cửa sổ overlap.
-3. Client phát assertion mới ký bằng private key v2; kiểm tra **iss, sub, aud, exp, jti** đúng yêu cầu của token endpoint.
-4. Gọi token endpoint để xác nhận assertion mới được chấp nhận.
-5. Đảm bảo tất cả replica chuyển sang ký bằng v2 rồi loại public key v1.
+1. The client generates key pair v2 without exporting the private key to logs or public files.
+2. Register public key v2 at the Authorization Server; if supported, keep public key v1 during an overlap window.
+3. The client emits new assertions signed by private key v2; verify **`iss`, `sub`, `aud`, `exp`, `jti`** match token endpoint requirements.
+4. Call the token endpoint to confirm the new assertion is accepted.
+5. Ensure all replicas have switched to signing with v2, then remove public key v1.
 
-Client assertion phải có **thời hạn ngắn** và cơ chế giảm phát lại phù hợp. Không chuyển tiếp assertion qua log, message queue hoặc API khác. Nếu provider không hỗ trợ nhiều key, dùng kế hoạch cutover đồng bộ hoặc đăng ký client mới khi phù hợp.
+Client assertions must have **short lifetimes** and appropriate anti-replay protections. Never forward assertions through logs, message queues, or other APIs. If the provider does not support multiple keys, plan a synchronized cutover or register a new client where appropriate.
 
-## 8. Rotation chứng chỉ mTLS, trust bundle và token binding
+## 8. Rotating mTLS Certificates, Trust Bundles, and Token Binding
 
-mTLS xác thực **hai phía của kết nối** bằng chứng chỉ và bằng chứng sở hữu khóa riêng. Một workload có thể có chứng chỉ với danh tính SAN (ví dụ URI SAN kiểu SPIFFE ID), trust bundle và cơ chế gia hạn tự động.
+mTLS authenticates **both ends of a connection** using certificates and proof of private key possession. A workload may hold a certificate with a SAN identity (e.g., a SPIFFE ID URI SAN), a trust bundle, and automated renewal.
 
-### Quy trình thay certificate
+### Certificate Replacement Sequence
 
-1. Xác thực workload đang xin chứng chỉ mới; cấp key/cert v2 với SAN, thời hạn, Extended Key Usage phù hợp.
-2. Nếu thay CA, phân phối **trust anchor mới** đến peer trước khi chuyển sang cert do CA mới cấp.
-3. Service reload TLS material hoặc mở kết nối mới bằng v2; với connection pool/gRPC channel dài hạn cần chủ động xem xét kết nối cũ.
-4. Peer xác minh chain, SAN, mục đích sử dụng chứng chỉ và **workload authorization policy**.
-5. Sau khi xác nhận mọi kết nối mới sử dụng v2, vô hiệu hóa cert v1 và cập nhật trust bundle khi thích hợp.
+1. Authenticate the workload requesting a new certificate; issue key/cert v2 with appropriate SAN, lifetime, and Extended Key Usage.
+2. If rotating the CA, distribute the **new trust anchor** to peers before switching to certs issued by the new CA.
+3. Reload TLS material in the service or open fresh connections with v2; for long-lived connection pools/gRPC channels, proactively manage existing connections.
+4. Peers verify chain, SAN, certificate usage, and **workload authorization policy**.
+5. Once all new connections use v2, disable cert v1 and update trust bundles accordingly.
 
-**Lưu ý:** File keystore/certificate được thay trên disk không đảm bảo JVM, proxy hay service mesh đang sử dụng nội dung mới. TLS context có thể đã được nạp lúc startup. Phải kiểm tra cơ chế reload theo phiên bản framework và có rolling restart khi cần.
+**Note:** Replacing keystore/certificate files on disk does not guarantee the JVM, proxy, or service mesh is using the new contents. TLS contexts may have been loaded at startup. Verify reloading behavior for your framework version and perform rolling restarts when needed.
 
-### Certificate-bound access token
+### Certificate-Bound Access Tokens
 
-OAuth 2.0 có cơ chế **certificate-bound access token** (RFC 8705). Token có thể chứa thông tin ràng buộc:
+OAuth 2.0 defines **certificate-bound access tokens** (RFC 8705). A token can contain binding metadata:
 
 ~~~json
 {
@@ -276,42 +276,42 @@ OAuth 2.0 có cơ chế **certificate-bound access token** (RFC 8705). Token có
 }
 ~~~
 
-Đây là nội dung JSON minh họa; JWT thực tế cần được ký và kiểm tra đầy đủ.
+This is illustrative JSON; real JWTs must be properly signed and fully validated.
 
-Khi Payment Service thay **client certificate v1 → v2** mà vẫn dùng access token bị ràng buộc với **certificate v1**, resource server phải từ chối vì dấu vân tay **cnf.x5t#S256** không khớp chứng chỉ trên kết nối mTLS hiện tại.
+When Payment Service rotates **client certificate v1 -> v2** while continuing to send an access token bound to **certificate v1**, the resource server must reject it because **`cnf.x5t#S256`** does not match the certificate on the active mTLS connection.
 
-Giải pháp là **cấp access token mới ràng buộc với v2** rồi gọi API trên kết nối dùng cert v2. Không tắt kiểm tra **cnf** để làm rotation “thành công”, vì sẽ làm giảm khả năng chống sử dụng lại token bị đánh cắp.
+The fix is to **acquire a new access token bound to v2** and call the API over a connection using cert v2. Never disable **`cnf`** verification to make rotation “succeed”, as that undermines protection against stolen token reuse.
 
-### TLS termination tại gateway/service mesh
+### TLS Termination at Gateways/Service Meshes
 
-Nếu gateway terminate mTLS rồi chuyển ngữ cảnh danh tính tới backend qua header, backend chỉ nên tin header do gateway đáng tin tạo **sau khi xác thực client certificate**. Gateway phải loại mọi header cùng tên do client gửi; đoạn gateway → backend phải được bảo vệ và backend không thể bị bypass bằng đường mạng khác. Tin **X-Client-Cert** hoặc **X-Service-Name** do Internet client tự gửi là lỗi giả mạo danh tính.
+If a gateway terminates mTLS and passes identity context to a backend via headers, the backend should trust only headers generated by a trusted gateway **after verifying the client certificate**. The gateway must strip any client-supplied headers of the same name; the gateway -> backend link must be protected, and the backend must not be reachable via bypass network paths. Trusting **`X-Client-Cert`** or **`X-Service-Name`** self-supplied by Internet clients is an identity spoofing vulnerability.
 
-## 9. Refresh token rotation khác gì vòng đời access token?
+## 9. How Does Refresh Token Rotation Differ from the Access Token Lifecycle?
 
-Trong giao tiếp service-to-service thuần **client_credentials**, client thường nhận access token và tự xác thực lại khi cần token mới. Không nên tự giả định có refresh token.
+In pure **`client_credentials`** service-to-service communication, clients normally receive access tokens and re-authenticate themselves when new tokens are needed. Never assume refresh tokens exist.
 
-Nếu một backend giữ refresh token trong luồng đại diện người dùng hoặc OAuth grant khác, Authorization Server có thể sử dụng **refresh-token rotation**:
+If a backend holds refresh tokens in user-delegated flows or other OAuth grants, the Authorization Server may enforce **refresh-token rotation**:
 
-1. Client gửi refresh token hiện tại.
-2. Authorization Server xác minh, phát access token mới và **refresh token mới**.
-3. Refresh token cũ bị vô hiệu hóa sau khi sử dụng.
-4. Client lưu refresh token mới **bền vững và atomically**.
-5. Nếu refresh token cũ bị dùng lại, Authorization Server có thể phát hiện **reuse** và áp dụng chính sách khóa token family/phiên.
+1. Client sends the current refresh token.
+2. Authorization Server verifies it and issues a new access token plus a **new refresh token**.
+3. The old refresh token is invalidated upon use.
+4. Client persists the new refresh token **durably and atomically**.
+5. If the old refresh token is reused, the Authorization Server may detect **reuse** and enforce policies locking the token family/session.
 
-Hai replica cùng dùng refresh token v1 có thể gây race: một replica nhận v2, replica khác dùng lại v1 và kích hoạt reuse detection. Cần **single-flight/lock theo phiên**, lưu token mới atomically và xử lý lỗi mạng khi token endpoint đã đổi token nhưng response bị mất.
+Two replicas using refresh token v1 concurrently can race: one receives v2 while the other reuses v1 and triggers reuse detection. Enforce **single-flight/locking per session**, atomic persistence, and recovery for network errors when the token endpoint rotated the token yet the response was lost.
 
-### Không đồng nhất các khái niệm
+### Do Not Conflate Concepts
 
-- Lấy access token mới vì token cũ gần hết hạn là **access token renewal**.
-- Đổi OAuth client secret là **client credential rotation**.
-- Phát refresh token kế tiếp và vô hiệu token trước là **refresh-token rotation**.
-- Đổi private signing key/JWKS là **issuer signing key rotation**.
+- Acquiring a new access token because the old one is nearing expiry is **access token renewal**.
+- Replacing an OAuth client secret is **client credential rotation**.
+- Issuing the next refresh token and invalidating the prior one is **refresh-token rotation**.
+- Replacing private signing keys/JWKS is **issuer signing key rotation**.
 
-Các hoạt động có thể xảy ra gần nhau nhưng phải được giám sát và kiểm thử theo cơ chế riêng.
+These activities can happen close in time yet must be monitored and tested under their respective mechanisms.
 
-## 10. Cấu hình Spring Boot và điểm cần chú ý
+## 10. Spring Boot Configuration and Key Considerations
 
-Ví dụ Payment Service đăng ký OAuth 2.0 client dùng **client_credentials**:
+Example Payment Service registering an OAuth 2.0 client using **`client_credentials`**:
 
 ~~~yaml
 spring:
@@ -331,14 +331,14 @@ spring:
             token-uri: https://auth.internal.example/oauth2/token
 ~~~
 
-Tại runtime, **ORDERS_OAUTH_CLIENT_SECRET** nên được cung cấp qua hệ thống quản lý secret có RBAC, audit và cơ chế đưa secret vào ứng dụng an toàn. Không ghi giá trị thật vào YAML, Git, Dockerfile, CI log hoặc exception.
+At runtime, **`ORDERS_OAUTH_CLIENT_SECRET`** should be supplied by a secret management system with RBAC, auditing, and secure injection. Never place real values in YAML, Git, Dockerfiles, CI logs, or exceptions.
 
-**Điểm then chốt khi rotation:** cập nhật secret trong hệ thống quản lý **không mặc định** làm một tiến trình Java/Spring Boot đang chạy nạp lại giá trị. Nếu secret được đưa vào biến môi trường lúc khởi động, phải thực hiện **rolling restart** hoặc cơ chế refresh config đã được triển khai và kiểm chứng. Sau reload, chủ động tạo **token request mới** để xác nhận v2 thật sự được sử dụng; token đang cache có thể vẫn gọi API được bằng access token cũ và che giấu lỗi client secret.
+**Key point during rotation:** updating a secret in the secret manager **does not automatically** reload values inside a running Java/Spring Boot process. If secrets are injected via environment variables at startup, perform a **rolling restart** or use an implemented and verified dynamic config refresh mechanism. After reloading, actively trigger a **new token request** to confirm v2 is actually in use; cached access tokens can keep API calls succeeding with old tokens and hide client secret failures.
 
-### Tách việc đọc secret khỏi business logic
+### Decoupling Secret Reading from Business Logic
 
 ~~~java
-// Minh họa hợp đồng kiến trúc, không phải OAuth client hoàn chỉnh.
+// Illustrates architectural contract, not a complete OAuth client.
 public interface ClientCredentialProvider {
     ClientCredentialSnapshot current();
 }
@@ -349,165 +349,165 @@ public record ClientCredentialSnapshot(
         String versionId
 ) {}
 
-// Luồng ở lớp token client:
-// 1. Đọc một snapshot nhất quán từ provider.
-// 2. Gửi token request qua TLS và OAuth library đáng tin cậy.
-// 3. Xác minh token response, cache theo expires_in với biên an toàn.
-// 4. Khi versionId thay đổi, xin token mới bằng snapshot mới.
-// 5. Redact secret, Authorization header và access token khỏi log.
-// 6. Theo dõi lỗi invalid_client và token issuance theo version ID.
+// Flow at the token client layer:
+// 1. Read a consistent snapshot from the provider.
+// 2. Send token request over TLS using a trusted OAuth library.
+// 3. Validate token response, cache per expires_in with safety margin.
+// 4. When versionId changes, request a new token using the new snapshot.
+// 5. Redact secret, Authorization header, and access token from logs.
+// 6. Monitor invalid_client errors and token issuance by version ID.
 ~~~
 
-Đoạn trên thể hiện trách nhiệm kiến trúc. Trong thực tế nên dùng Spring Security OAuth2 Client phù hợp phiên bản dự án và cách quản lý credential runtime đã được thử nghiệm. Kiểu **char[]** không tự xóa hết bản sao bí mật khỏi heap hay log của thư viện; cần bảo vệ process, crash dump, file swap và quyền truy cập secret.
+This snippet illustrates architectural responsibilities. In practice, use the Spring Security OAuth2 Client version matching your project and tested runtime credential management. Using **`char[]`** does not automatically scrub every copy of a secret from the heap or library logs; still protect process access, crash dumps, swap files, and secret permissions.
 
-### Ba replica chuyển đổi như thế nào?
+### How Three Replicas Transition
 
-| Giai đoạn | Replica A | Replica B | Replica C | Issuer chấp nhận |
+| Phase | Replica A | Replica B | Replica C | Issuer Accepts |
 |---|---|---|---|---|
-| Trước rotation | v1 | v1 | v1 | v1 |
-| Đã cấp v2 | v1 | v1 | v1 | v1 + v2 |
+| Before rotation | v1 | v1 | v1 | v1 |
+| v2 provisioned | v1 | v1 | v1 | v1 + v2 |
 | Canary | v2 | v1 | v1 | v1 + v2 |
 | Rolling update | v2 | v2 | v2 | v1 + v2 |
-| Thu hồi | v2 | v2 | v2 | Chỉ v2 |
+| Revoked | v2 | v2 | v2 | v2 only |
 
-Đặc biệt chú ý **scheduled jobs, worker ít chạy, DR/failover** có thể không lộ lỗi cho tới khi cần xin token mới. Phải chủ động kiểm tra token issuance cho các nhóm workload đó.
+Pay special attention to **scheduled jobs, rarely invoked workers, and DR/failover**, which may not surface errors until they need a fresh token. Proactively test token issuance across all such workload groups.
 
-## 11. Runbook rotation có thể áp dụng
+## 11. Actionable Rotation Runbook
 
-### Giai đoạn A — Preflight
+### Phase A — Preflight
 
-1. Chỉ rõ credential v1, owner, issuer/provider, scope, audience, thời hạn, nơi lưu và các hệ thống phụ thuộc.
-2. Xác định provider có chấp nhận hai version đồng thời không; nếu không, thiết kế cutover/parallel registration.
-3. Chọn thời gian chuyển đổi, canary, rollback, chỉ số theo dõi và ngưỡng dừng rollout.
-4. Lấy baseline tỷ lệ token endpoint error, API 401/403, TLS handshake failure và tình trạng instance.
-5. Đảm bảo có negative test và không ghi secret vào công cụ vận hành.
+1. Identify credential v1, owner, issuer/provider, scope, audience, lifetime, storage locations, and dependent systems.
+2. Confirm whether the provider accepts two versions concurrently; if not, design cutover or parallel registration.
+3. Schedule the transition window, canary, rollback, monitoring metrics, and rollout abort thresholds.
+4. Capture baseline rates for token endpoint errors, API 401/403s, TLS handshake failures, and instance health.
+5. Ensure negative tests exist and zero secrets are recorded in operational tooling.
 
-### Giai đoạn B — Tạo v2
+### Phase B — Create v2
 
-1. Cấp credential mới qua hệ thống được phê duyệt.
-2. Lưu v2 vào secret manager, kiểm soát ACL và audit.
-3. Cấu hình bên xác minh chấp nhận v2; với JWT signing key, xuất bản **public key v2** trước.
-4. Chạy smoke test canary: OAuth client authentication, access token có **aud/scope/exp** đúng; mTLS xác minh peer/SAN đúng.
+1. Issue the new credential through an approved system.
+2. Store v2 in the secret manager with enforced ACLs and auditing.
+3. Configure verifiers to accept v2; for JWT signing keys, publish **public key v2** first.
+4. Run canary smoke tests: OAuth client authentication, access token with right **aud/scope/exp**; mTLS verifies right peer/SAN.
 
-### Giai đoạn C — Chuyển traffic
+### Phase C — Shift Traffic
 
-1. Chuyển một phần instance sang v2, chủ động xin token hoặc mở mTLS connection mới.
-2. Theo dõi invalid_client, unknown kid, 401/403, TLS error và latency.
-3. Mở rộng rollout đến mọi instance/batch/DR.
-4. Xác minh không còn workload cần thiết sử dụng v1.
-5. Với JWT và certificate-bound token, tính thêm thời hạn token, JWKS cache, connection lifetime và binding.
+1. Shift a subset of instances to v2, actively requesting new tokens or opening fresh mTLS connections.
+2. Watch for `invalid_client`, `unknown kid`, 401/403, TLS errors, and latency.
+3. Expand rollout to all instances/batch jobs/DR.
+4. Confirm no essential workloads remain on v1.
+5. For JWTs and certificate-bound tokens, account for token lifetimes, JWKS caches, connection lifetimes, and bindings.
 
-### Giai đoạn D — Kết thúc
+### Phase D — Finalize
 
-1. Vô hiệu hóa v1 khi đáp ứng điều kiện chuyển đổi và chính sách an toàn.
-2. Thử v1 thất bại, v2 hoạt động; xác nhận API vẫn phân quyền đúng.
-3. Xóa bản sao v1 ở nơi lưu, cập nhật metadata/audit và lịch rotation tiếp theo.
-4. Ghi nhận sự cố hoặc thiếu sót trong inventory nếu có.
+1. Disable v1 once transition criteria and safety policies are met.
+2. Verify v1 fails while v2 succeeds; verify API authorization still behaves properly.
+3. Remove v1 copies from storage, update metadata/audit records, and schedule the next rotation.
+4. Document any gaps or incidents uncovered in the inventory.
 
-**Rollback:** Trước khi revoke v1, có thể trở lại v1 nếu còn hợp lệ và không bị compromise. Sau revoke, rollback thường phải cấp mới credential được phép. Nếu credential cũ bị lộ, không phục hồi v1 chỉ để tiện khôi phục tính sẵn sàng.
+**Rollback:** Before revoking v1, you may revert to v1 if it remains valid and uncompromised. After revocation, rollback normally requires issuing a new authorized credential. If the old credential was compromised, never restore v1 merely for convenience to recover availability.
 
-## 12. Credential rotation định kỳ và xử lý credential bị lộ
+## 12. Scheduled Credential Rotation vs. Compromised Credential Response
 
-| Nội dung | Rotation định kỳ | Nghi credential đã bị đánh cắp |
+| Aspect | Scheduled Rotation | Suspected Credential Compromise |
 |---|---|---|
-| Mục tiêu | Giảm tuổi credential và bảo đảm lifecycle | Chặn ngay quyền của kẻ tấn công |
-| Overlap | Có thể chấp nhận ngắn hạn để tránh gián đoạn | Thu hẹp tối đa, đôi khi vô hiệu ngay |
-| Access token cũ | Có thể còn tới exp theo policy | Đánh giá revoke/introspection/denylist hoặc thay policy |
-| Signing key JWT cũ | Giữ public key kiểm tra đến khi token v1 hết hạn | Có thể buộc verifier không tin key cũ ngay |
-| mTLS cert cũ | Rotate có kế hoạch theo trust/connection | Cắt quyền, thu hồi cert hoặc khóa danh tính/đường kết nối |
-| Kiểm tra bổ sung | Canary, rollout, độ sẵn sàng | Audit log, phạm vi lộ, token issuance, khóa khác cùng bị ảnh hưởng |
+| Goal | Limit credential age and maintain lifecycle hygiene | Immediately block attacker access |
+| Overlap | Short overlap acceptable to avoid downtime | Minimize as much as possible; sometimes disable immediately |
+| Old access tokens | May remain valid until `exp` per policy | Evaluate revocation/introspection/denylists or policy updates |
+| Old JWT signing key | Retain verification public key until v1 tokens expire | May force verifiers to distrust old key immediately |
+| Old mTLS cert | Rotate systematically per trust/connection plan | Cut permissions, revoke cert, or block identity/connection paths |
+| Additional checks | Canary, rollout, availability | Audit logs, blast radius, token issuance, other co-exposed keys |
 
-Ví dụ client secret v1 lộ trong CI log: tạo v2 và thu hồi v1 chưa đủ nếu kẻ tấn công vẫn có quyền đọc CI log hoặc secret manager. Phải khắc phục **nguồn lộ** và đánh giá các access token đã cấp trước đó. Nếu private signing key của Authorization Server bị lộ, chỉ thay OAuth client secret sẽ không ngăn được việc tạo JWT giả.
+For example, if client secret v1 leaks in CI logs, creating v2 and revoking v1 is insufficient if the attacker still has read access to CI logs or the secret manager. You must fix the **leak source** and review previously issued access tokens. If the Authorization Server's private signing key is compromised, rotating an OAuth client secret alone will not stop forged JWTs.
 
-## 13. Monitoring và chẩn đoán lỗi
+## 13. Monitoring and Fault Diagnosis
 
-| Triệu chứng | Nguyên nhân cần điều tra |
+| Symptom | Cause to Investigate |
 |---|---|
-| Token endpoint báo **invalid_client** | Secret v1 đã hết hiệu lực, ID/secret không khớp, private_key_jwt sai key/audience |
-| API báo **401** | Access token invalid/hết hạn, sai issuer/audience, bị thu hồi, sai chữ ký |
-| API báo **403** | Caller xác thực được nhưng thiếu scope/role hoặc vi phạm resource authorization |
-| **unknown kid** | JWKS verifier chưa biết public key mới hoặc cấu hình issuer/key sai |
-| **signature verification failed** | Sai signing key, issuer hoặc token bị sửa |
-| **TLS handshake failed** | Thiếu client certificate, sai CA/SAN/EKU, cert hết hạn, private key không khớp |
-| mTLS thành công nhưng token bị từ chối | Có thể token bound với cert khác, sai audience hoặc scope |
-| Secret store đã cập nhật nhưng app vẫn lỗi | JVM/process chưa reload config, replica hoặc job bị bỏ sót |
-| Thay refresh token gây lỗi reuse | Hai replica refresh đồng thời hoặc client lưu refresh token mới thất bại |
+| Token endpoint reports **`invalid_client`** | Secret v1 disabled, ID/secret mismatch, `private_key_jwt` wrong key/audience |
+| API reports **401** | Invalid/expired access token, wrong issuer/audience, revoked, bad signature |
+| API reports **403** | Caller authenticated but lacks scope/role or violates resource authorization |
+| **`unknown kid`** | JWKS verifier hasn't fetched new public key or issuer/key config mismatch |
+| **`signature verification failed`** | Wrong signing key, wrong issuer, or tampered token |
+| **`TLS handshake failed`** | Missing client cert, wrong CA/SAN/EKU, expired cert, private key mismatch |
+| mTLS succeeds but token is rejected | Token may be bound to another cert, wrong audience, or missing scope |
+| Secret store updated yet app still fails | JVM/process hasn't reloaded config, or missed replica/job |
+| Refresh token rotation triggers reuse error | Two replicas refreshed concurrently or client failed to persist new refresh token |
 
-Không thể suy nguyên nhân chỉ từ HTTP status. TLS handshake failure có thể xảy ra **trước HTTP**, nên không phải lúc nào cũng có 401/403. Dùng trace ID, deployment version, thời điểm rotation và các sự kiện không chứa bí mật để xác minh.
+Causes cannot be inferred from HTTP status codes alone. TLS handshake failures occur **before HTTP**, so there may be no 401/403 at all. Use trace IDs, deployment versions, rotation timestamps, and secret-free events to verify.
 
-### Những lỗi vận hành phổ biến
+### Common Operational Mistakes
 
-- Tạo secret v2 nhưng **không xác nhận ứng dụng đã nạp và dùng v2**.
-- Xóa client secret v1 trước khi cronjob/DR chuyển đổi.
-- Ký JWT bằng key v2 trước khi verifier cập nhật JWKS.
-- Xóa public key v1 khi vẫn còn JWT ký bằng v1 hợp lệ.
-- Thay chứng chỉ nhưng connection pool tiếp tục dùng TLS session cũ.
-- Thay mTLS cert nhưng tiếp tục gửi certificate-bound token gắn với cert trước đó.
-- Bật logging HTTP headers ở token endpoint, vô tình ghi client secret hoặc access token.
-- Tắt hostname/certificate verification hoặc token-binding check để “chữa” lỗi rotation.
-- Không phân biệt credential đã bị lộ với credential chỉ đến kỳ thay.
+- Creating secret v2 without **confirming applications actually loaded and used v2**.
+- Deleting client secret v1 before cronjobs/DR switch over.
+- Signing JWTs with key v2 before verifiers refresh JWKS.
+- Removing public key v1 while valid v1-signed JWTs are still active.
+- Replacing certificates while connection pools keep reusing old TLS sessions.
+- Rotating an mTLS cert while continuing to send certificate-bound tokens tied to the prior cert.
+- Enabling HTTP header logging on the token endpoint, inadvertently recording client secrets or access tokens.
+- Disabling hostname/certificate verification or token-binding checks to “fix” rotation errors.
+- Failing to distinguish compromised credentials from credentials simply due for scheduled rotation.
 
-## 14. Các tình huống thực hành
+## 14. Practical Scenarios
 
-### Tình huống A — Secret đổi nhưng chỉ có một số replica lỗi
+### Scenario A — Secret Rotated, Yet Only Some Replicas Fail
 
-Payment Service có 12 replica. v2 đã lưu ở secret manager nhưng chỉ 8 replica được restart. Khi v1 bị thu hồi, 4 replica cũ gửi token request bằng v1 và nhận **invalid_client**. Trong vài phút đầu API vẫn có response thành công do token cũ còn cache.
+Payment Service runs 12 replicas. v2 is saved in the secret manager, yet only 8 replicas were restarted. Once v1 is revoked, the 4 older replicas send token requests with v1 and receive **`invalid_client`**. During the first few minutes, APIs still succeed using cached tokens.
 
-**Phân tích:** Lỗi nằm ở rollout và kiểm tra version trên từng instance. Giải pháp là xác minh việc nạp v2, thực hiện rolling update đầy đủ, ép kiểm thử token issuance và chỉ revoke sau khi xác nhận cả scheduled jobs/DR.
+**Analysis:** The bug lies in rollout and per-instance version verification. Fix by verifying v2 loading, completing the rolling update, forcing token-issuance checks, and revoking only after confirming scheduled jobs/DR too.
 
-### Tình huống B — JWT hợp lệ lại bị từ chối sau đổi khóa
+### Scenario B — Valid JWT Rejected After Key Rotation
 
-Authorization Server bắt đầu ký bằng v2 nhưng một số resource server vẫn cache JWKS chỉ chứa v1. Token có **kid=v2** gặp lỗi **unknown kid**.
+The Authorization Server begins signing with v2, while several resource servers still hold a cached JWKS containing only v1. Tokens with **`kid=v2`** fail with **`unknown kid`**.
 
-**Phân tích:** Cần công bố public key v2 sớm, chờ verifier đồng bộ hoặc hỗ trợ refresh key đáng tin cậy trước khi bắt đầu ký. Không bỏ qua xác minh JWT.
+**Analysis:** Publish public key v2 early, wait for verifiers to synchronize or support reliable key refresh before switching signing keys. Never disable JWT verification.
 
-### Tình huống C — mTLS cert mới, token cũ
+### Scenario C — New mTLS Cert, Old Token
 
-Payment Service dùng chứng chỉ v2 thành công khi TLS handshake nhưng vẫn có bearer access token với **cnf.x5t#S256** của cert v1. Order Service từ chối.
+Payment Service uses cert v2 successfully during the TLS handshake, yet sends a bearer access token with **`cnf.x5t#S256`** matching cert v1. Order Service rejects it.
 
-**Phân tích:** Phải cấp token mới ràng buộc với cert v2 rồi dùng trên kết nối cùng cert v2. Mismatch này là cơ chế bảo vệ đúng thiết kế.
+**Analysis:** Issue a new token bound to cert v2 and send it over a connection using cert v2. That mismatch rejection is the security control working as designed.
 
-### Tình huống D — Client secret lộ nhưng JWT vẫn gọi được API
+### Scenario D — Client Secret Compromised, Yet JWTs Still Call APIs
 
-Client secret v1 đã bị vô hiệu hóa. Tuy nhiên, một access token JWT ký đúng, chưa hết hạn và đã phát hành trước đó vẫn được API offline validator chấp nhận.
+Client secret v1 has been disabled. However, a properly signed, unexpired JWT access token issued earlier is still accepted by the API's offline validator.
 
-**Phân tích:** Client credential rotation và token revocation độc lập. Cần chính sách token lifetime, denylist/introspection hoặc cơ chế sender-constrained và phản ứng sự cố tương ứng.
+**Analysis:** Client credential rotation and token revocation are independent. Apply token lifetime policies, denylists/introspection, or sender-constrained mechanisms alongside matching incident response.
 
-## 15. Kiểm thử trước khi báo hoàn tất
+## 15. Pre-Completion Testing Matrix
 
-| Kịch bản kiểm thử | Kết quả mong đợi |
+| Test Scenario | Expected Result |
 |---|---|
-| v2 xin access token đúng token endpoint | Thành công với quyền, audience và expiry được cấp |
-| v1 xin token mới **sau revoke** | Bị từ chối |
-| Secret sai hoặc client assertion ký bằng key không đăng ký | Không thể xác thực OAuth client |
-| Access token sai issuer/audience/exp | Resource server từ chối |
-| JWT mới có **kid=v2** | Tất cả verifier mục tiêu xác minh được |
-| JWT v1 còn hạn trong overlap định kỳ | Được kiểm tra theo policy đã định |
-| Cert mTLS v2 có SAN chính xác | TLS handshake thành công |
-| Chứng chỉ từ CA không tin hoặc hostname không khớp | TLS client/server validation từ chối |
-| Client có chứng chỉ hợp lệ nhưng không đủ quyền | Authorization từ chối, không chỉ dựa vào TLS |
-| Token bound với cert v1 được gửi cùng cert v2 | Từ chối do **cnf** không khớp |
-| Replica ít traffic, batch job, DR | Chủ động xin token mới/kết nối mới bằng v2 thành công |
-| Refresh token cũ được dùng lại sau rotation | Áp dụng reuse detection và policy đã định |
-| Logging/tracing khi có lỗi | Không chứa client secret, private key, bearer/refresh token |
-| Rollback/cutover khi một replica restart giữa chừng | Dùng credential hợp lệ theo phiên bản nhất quán |
+| v2 requests access token at token endpoint | Succeeds with granted permissions, audience, and expiry |
+| v1 requests new token **after revocation** | Rejected |
+| Wrong secret or client assertion signed by unregistered key | Cannot authenticate OAuth client |
+| Access token with wrong issuer/audience/exp | Resource server rejects |
+| New JWT with **`kid=v2`** | Verified by all target verifiers |
+| Unexpired v1 JWT during scheduled overlap | Verified per defined policy |
+| mTLS cert v2 with exact SAN | TLS handshake succeeds |
+| Certificate from untrusted CA or hostname mismatch | TLS client/server validation rejects |
+| Client holds valid cert but insufficient permissions | Authorization rejects; does not rely on TLS alone |
+| Token bound to cert v1 sent with cert v2 | Rejected due to **`cnf`** mismatch |
+| Low-traffic replicas, batch jobs, DR | Actively acquire new tokens/open new connections with v2 successfully |
+| Old refresh token reused after rotation | Reuse detection and defined policy enforced |
+| Logging/tracing on failure | Contains no client secrets, private keys, or bearer/refresh tokens |
+| Rollback/cutover when a replica restarts mid-flight | Uses a consistent versioned credential |
 
-### Checklist cuối cùng
+### Final Checklist
 
-- Đã phân biệt client secret, API key, signing key, mTLS cert, access token và refresh token chưa?
-- Credential v2 có đúng **scope**, **audience**, danh tính workload, SAN và thời hạn không?
-- Tất cả replica, worker, job ít chạy và failover đã được kiểm thử với v2?
-- Với JWT: public key mới đã đến verifier trước khi ký mới, và key cũ còn được giữ đủ lâu để token hợp lệ hết hạn?
-- Với certificate-bound token: đã cấp token phù hợp certificate mới?
-- Với refresh-token rotation: có đồng bộ việc refresh và lưu token mới atomically?
-- Đã thử v1 thất bại sau revoke và v2 vẫn hoạt động?
-- Quy trình ứng phó credential bị lộ có đánh giá token đã phát hành, audit và nguồn rò rỉ?
-- Metric và log có phục vụ điều tra mà không vô tình tiết lộ credential?
+- Have you distinguished client secrets, API keys, signing keys, mTLS certs, access tokens, and refresh tokens?
+- Does credential v2 carry the right **scope**, **audience**, workload identity, SAN, and lifetime?
+- Have all replicas, workers, infrequent jobs, and failover paths been tested with v2?
+- For JWTs: did the new public key reach verifiers before signing with the new key, and is the old key retained long enough for valid tokens to expire?
+- For certificate-bound tokens: were tokens re-issued for the new certificate?
+- For refresh-token rotation: are refreshes synchronized and new tokens persisted atomically?
+- Have you verified v1 fails after revocation while v2 keeps working?
+- Does the compromised-credential procedure evaluate already-issued tokens, audits, and leak sources?
+- Do metrics and logs support investigation without inadvertently disclosing credentials?
 
-## 16. Tổng kết
+## 16. Summary
 
-**Credential rotation** trong service-to-service là quy trình phối hợp giữa **bên phát hành**, **workload sử dụng** và **bên xác minh**, gồm cấp credential mới, phân phối an toàn, chuyển đổi có giám sát, rồi thu hồi phiên bản cũ. Thời gian chồng lấn và hành vi thu hồi phụ thuộc từng loại credential.
+**Credential rotation** in service-to-service systems is a coordinated workflow across **issuers**, **consuming workloads**, and **verifiers**—encompassing provisioning new credentials, secure distribution, monitored cutover, and revoking old versions. Overlap windows and revocation behavior vary by credential type.
 
-OAuth client secret xác thực client để xin token; signing key của JWT xác nhận token do issuer phát hành; access token mang quyền tới resource API; refresh token, nếu được cấp, có cơ chế rotation và reuse detection riêng; mTLS certificate xác thực peer của kết nối. Không nên đồng nhất chúng hoặc cho rằng thay một secret đã vô hiệu hóa mọi access token.
+OAuth client secrets authenticate clients to obtain tokens; JWT signing keys attest that tokens came from the issuer; access tokens carry permissions to resource APIs; refresh tokens (when issued) have dedicated rotation and reuse-detection mechanisms; mTLS certificates authenticate connection peers. Never conflate them or assume rotating one secret invalidates every access token.
 
-Rotation chỉ hoàn tất khi **mọi phụ thuộc đã thực sự dùng credential mới**, **credential cũ bị vô hiệu hóa theo đúng chính sách**, và hệ thống vẫn kiểm tra đầy đủ **claims, issuer, audience, scope, workload identity, authorization và khả năng chống sử dụng lại token bị đánh cắp**.
+Rotation is complete only when **all dependents actively use the new credential**, **old credentials are disabled per policy**, and the system continues enforcing **claims, issuer, audience, scope, workload identity, authorization, and defenses against stolen token reuse**.

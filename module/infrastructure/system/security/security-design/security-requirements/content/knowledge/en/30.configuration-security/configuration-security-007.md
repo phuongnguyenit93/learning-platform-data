@@ -1,186 +1,186 @@
-# Actuator endpoint exposure — Đặc tả yêu cầu kiểm soát bề mặt quản trị
+# Actuator endpoint exposure — Specifying administrative surface control requirements
 
-## 1. Mục tiêu và phạm vi
+## 1. Objective and scope
 
-Spring Boot Actuator cung cấp các khả năng quan sát và quản trị ứng dụng như kiểm tra sức khỏe, xem metric, đọc thông tin vận hành hoặc thay đổi một số trạng thái lúc chạy. Những khả năng này hữu ích cho vận hành nhưng cũng tạo thêm bề mặt tấn công nếu được cung cấp cho sai đối tượng hoặc qua sai đường truy cập.
+Spring Boot Actuator provides application observability and management capabilities such as health checks, metrics viewing, reading operational info, or modifying certain runtime states. These capabilities help operations yet also create additional attack surface if exposed to the wrong audience or via the wrong access path.
 
-Một endpoint không sửa dữ liệu vẫn có thể làm lộ cấu trúc ứng dụng, tên dịch vụ phụ thuộc, cấu hình hoặc dữ liệu trong bộ nhớ. Một endpoint thay đổi trạng thái có thể làm tăng lượng log, gây suy giảm tài nguyên hoặc ảnh hưởng khả năng phục vụ. Vì vậy, yêu cầu bảo mật không thể dừng ở câu “bật Actuator cho monitoring”.
+An endpoint that modifies no data can still reveal application structure, dependency service names, configuration, or in-memory data. A state-modifying endpoint can increase log volume, degrade resources, or affect availability. Thus, security requirements cannot stop at "enable Actuator for monitoring."
 
-Trong chương **Configuration security**, bài học này hướng dẫn chuyển mục tiêu an toàn thông tin và mô hình đe dọa thành yêu cầu cụ thể cho bề mặt Actuator: endpoint nào được tồn tại, được cung cấp qua kênh nào, ai được truy cập, được thực hiện thao tác gì và kiểm chứng bằng cách nào.
+In the **Configuration security** chapter, this lesson guides translating information security goals and threat models into concrete requirements for the Actuator surface: which endpoints may exist, over which channels they are exposed, who may access them, which operations are permitted, and how to verify.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt việc endpoint tồn tại, được đưa ra một kênh quản trị và được chủ thể truy cập.
-- Lập danh mục endpoint cùng dữ liệu, tác động và mức độ nhạy cảm.
-- Đặc tả kiểm soát mạng, xác thực, phân quyền, logging và phục hồi.
-- Thiết kế health probe đủ dùng mà không làm lộ chi tiết vận hành.
-- Gắn yêu cầu với kiến trúc, tiêu chí kiểm thử và bằng chứng trước phát hành.
+- Distinguish an endpoint existing, being exposed on an admin channel, and being accessible to a principal.
+- Inventory endpoints along with their data, impact, and sensitivity level.
+- Specify network, authentication, authorization, logging, and recovery controls.
+- Design minimal health probes sufficient for routing without exposing operational details.
+- Link requirements to architecture, test criteria, and pre-release evidence.
 
-Tên endpoint và đường dẫn trong bài là ví dụ. Khả năng endpoint, phương thức HTTP, thuộc tính cấu hình và hành vi bảo mật phải được xác nhận theo phiên bản, dependency và bản triển khai thực tế. Bài học không giả định một bộ mặc định của framework luôn đúng cho mọi hệ thống.
+Endpoint names and paths in this lesson are examples. Endpoint capabilities, HTTP methods, configuration properties, and security behavior must be confirmed against the actual version, dependencies, and deployment. The lesson does not assume a framework's defaults are always right for every system.
 
-## 2. Exposure là một chuỗi điều kiện
+## 2. Exposure is a chain of conditions
 
-### 2.1. Bốn câu hỏi cần tách biệt
+### 2.1. Four questions to separate
 
-Khi đánh giá một endpoint, cần trả lời bốn câu hỏi:
+When evaluating an endpoint, answer four questions:
 
-1. **Có tồn tại không?** Dependency, cấu hình hoặc mã tùy chỉnh có tạo ra khả năng đó không?
-2. **Được cung cấp qua kênh nào?** HTTP, JMX hoặc một cơ chế quản trị khác có làm nó khả dụng không?
-3. **Đường truy cập có tới được không?** Ingress, reverse proxy, Service, cổng quản trị, địa chỉ bind và chính sách mạng có cho phép kết nối không?
-4. **Ai được sử dụng?** Xác thực và phân quyền có kiểm soát đúng chủ thể, thao tác và môi trường không?
+1. **Does it exist?** Do dependencies, configuration, or custom code create that capability?
+2. **Over which channel is it exposed?** Do HTTP, JMX, or another admin mechanism make it available?
+3. **Is the access path reachable?** Do ingress, reverse proxy, Service, management port, bind address, and network policy permit connections?
+4. **Who may use it?** Do authentication and authorization control the right principal, operation, and environment?
 
-Chỉ cần một lớp được hiểu sai, endpoint có thể bị truy cập ngoài dự định. Ngược lại, nhận HTTP 401 tại một đường dẫn không chứng minh endpoint thật sự tồn tại, vì lớp xác thực có thể chặn trước khi định tuyến.
+Misunderstanding just one layer can leave an endpoint unintentionally accessible. Conversely, receiving HTTP 401 at a path does not prove the endpoint actually exists, as the authentication layer may block before routing.
 
-| Biện pháp | Điều đạt được | Điều cần kiểm chứng thêm |
+| Measure | What it achieves | What else needs verification |
 | --- | --- | --- |
-| Không tạo hoặc vô hiệu hóa khả năng không cần | Giảm chức năng có thể bị khai thác | Không còn đường thay thế hoặc kênh khác cung cấp khả năng tương đương |
-| Allowlist endpoint trên HTTP | Giới hạn những endpoint được đưa ra HTTP | JMX, endpoint tùy chỉnh, alias và các cổng khác |
-| Tách cổng hoặc mạng quản trị | Thu hẹp đường có thể kết nối | Cổng có bị publish nhầm hoặc truy cập từ workload không được phép không |
-| Xác thực | Xác định danh tính chủ thể | Chủ thể đó có đúng quyền cho endpoint và thao tác không |
-| Phân quyền | Giới hạn hành động được phép | Chính sách có được áp dụng ở tất cả đường và phiên bản triển khai không |
+| Do not create or disable unneeded capabilities | Reduces exploitable functionality | No alternate path or other channel provides equivalent capability |
+| HTTP endpoint allowlist | Limits endpoints exposed over HTTP | JMX, custom endpoints, aliases, and other ports |
+| Separate management port or network | Narrows connectable paths | Whether port is accidentally published or reachable from unauthorized workloads |
+| Authentication | Identifies principal | Whether that principal holds the right permissions for the endpoint and action |
+| Authorization | Restricts permitted actions | Whether policy applies across all paths and deployed versions |
 
-Đổi base path sang một chuỗi khó đoán không thay thế các lớp trên. Tương tự, một cổng có tên “internal” không tự trở thành ranh giới bảo mật.
+Changing the base path to an obscure string does not replace the layers above. Likewise, a port named "internal" does not by itself become a security boundary.
 
-### 2.2. Endpoint chỉ đọc vẫn có tác động bảo mật
+### 2.2. Read-only endpoints still carry security impact
 
-| Nhóm khả năng minh họa | Dữ liệu hoặc tác động có thể có | Hướng yêu cầu |
+| Illustrative capability group | Potential data or impact | Requirement direction |
 | --- | --- | --- |
-| Health | Trạng thái tổng thể, thành phần và lỗi phụ thuộc | Chỉ trả mức chi tiết phù hợp với người gọi |
-| Info | Metadata ứng dụng, build hoặc nguồn mã tùy cấu hình | Chỉ công bố trường đã được phê duyệt |
-| Metrics và định dạng cho hệ thống thu thập | Tên thành phần, mẫu lưu lượng, nhãn và tình trạng tài nguyên | Giới hạn danh tính thu thập và kiểm soát dữ liệu trong nhãn |
-| Environment và configuration properties | Tên thuộc tính, cấu trúc và có thể có giá trị nhạy cảm | Không expose nếu không cần; che giá trị chỉ là một lớp bổ sung |
-| Mappings, beans hoặc thông tin cấu trúc | Route, kiểu thành phần và quan hệ nội bộ | Hạn chế theo nhu cầu chẩn đoán |
-| Thread dump hoặc heap dump | Ngữ cảnh chạy, stack, dữ liệu trong bộ nhớ | Đánh giá nhạy cảm cao và kiểm soát cả tài nguyên tiêu thụ |
-| Loggers hoặc thao tác quản trị có ghi | Thay đổi hành vi lúc chạy | Quyền riêng theo thao tác, audit và quy trình khẩn cấp |
-| Shutdown hoặc khả năng điều khiển vòng đời | Dừng hoặc gián đoạn dịch vụ | Không cung cấp nếu không có nhu cầu được phê duyệt |
+| Health | Overall status, components, and dependency errors | Return only detail level appropriate to caller |
+| Info | App metadata, build, or source info depending on config | Disclose only approved fields |
+| Metrics and collector formats | Component names, traffic patterns, labels, and resource state | Restrict collector identities and control label data |
+| Environment and configuration properties | Property names, structure, and possibly sensitive values | Do not expose unless needed; value masking is only an extra layer |
+| Mappings, beans, or structural info | Routes, component types, and internal relationships | Restrict per diagnostic need |
+| Thread dump or heap dump | Runtime context, stacks, in-memory data | Classify as highly sensitive and control resource consumption |
+| Loggers or state-changing admin actions | Altering runtime behavior | Per-operation permissions, audit, and emergency workflow |
+| Shutdown or lifecycle control capabilities | Stopping or disrupting the service | Do not provide without an approved need |
 
-Khả năng cụ thể phụ thuộc bản triển khai. Không suy luận rằng mọi endpoint trong bảng đều có sẵn hoặc được bật.
+Specific capabilities depend on the deployment. Never infer that every endpoint in the table is available or enabled.
 
-Việc che giá trị cấu hình không làm toàn bộ endpoint trở thành an toàn để công khai. Tên thuộc tính, cấu trúc và thông tin về thành phần vẫn có thể nhạy cảm; cơ chế che cũng không bảo đảm loại được mọi dữ liệu bí mật.
+Masking configuration values does not make the entire endpoint safe to make public. Property names, structure, and component info can remain sensitive; masking mechanisms also do not guarantee removing all secret data.
 
-## 3. Ví dụ xuyên suốt và mô hình đe dọa
+## 3. Running example and threat model
 
-Giả sử một dịch vụ thanh toán có API phục vụ khách hàng, bộ thu thập metric và nhóm vận hành. Hệ thống cần kiểm tra sức khỏe để định tuyến lưu lượng nhưng không có nhu cầu cung cấp dump bộ nhớ qua HTTP.
+Suppose a payment service has a customer-facing API, a metrics collector, and an operations team. The system needs health checks to route traffic but has no need to provide memory dumps over HTTP.
 
-Kiến trúc mục tiêu:
+Target architecture:
 
 ```mermaid
 flowchart LR
-    U["Internet hoặc client"] --> I["Ingress API công khai"]
-    I --> A["Cổng ứng dụng"]
-    Q["Nguồn probe được cho phép"] --> H["Health tối thiểu"]
-    M["Collector có danh tính"] --> N["Mạng quản trị"]
-    O["Người vận hành qua đường được kiểm soát"] --> N
-    N --> G["Cổng quản trị: xác thực và phân quyền"]
-    G --> P["Endpoint theo allowlist"]
-    G --> L["Audit và metric bảo mật"]
-    A --> B["Nghiệp vụ thanh toán"]
-    H --> S["Trạng thái được phép công bố"]
+    U["Internet or clients"] --> I["Public API ingress"]
+    I --> A["Application port"]
+    Q["Approved probe source"] --> H["Minimal health"]
+    M["Authenticated collector"] --> N["Management network"]
+    O["Operator via controlled path"] --> N
+    N --> G["Management port: auth and authz"]
+    G --> P["Allowlisted endpoints"]
+    G --> L["Audit and security metrics"]
+    A --> B["Payment business logic"]
+    H --> S["Disclosable status"]
 ```
 
-Sơ đồ mô tả ý định. Khi triển khai, phải xác định health nằm ở cổng nào, ai có thể kết nối và có route tương đương nào khác không.
+The diagram shows intent. During implementation, define which port health sits on, who can connect, and whether equivalent routes exist elsewhere.
 
-Các đe dọa chính:
+Key threats:
 
-| ID rủi ro | Tình huống | Tác động |
+| Risk ID | Scenario | Impact |
 | --- | --- | --- |
-| R-ACT-01 | Internet truy cập endpoint cấu hình hoặc dump | Lộ secret, dữ liệu khách hàng hoặc cấu trúc nội bộ |
-| R-ACT-02 | Workload khác đi thẳng tới cổng quản trị, bỏ qua ingress | Vượt kiểm soát chỉ đặt tại gateway |
-| R-ACT-03 | Credential monitoring được dùng cho thao tác quản trị | Leo thang từ quan sát sang thay đổi trạng thái |
-| R-ACT-04 | Health trả lỗi hoặc tên phụ thuộc cho người không có quyền | Lộ topology và hỗ trợ trinh sát |
-| R-ACT-05 | Thao tác chẩn đoán tốn tài nguyên bị gọi lặp | Suy giảm khả dụng hoặc làm đầy lưu trữ |
-| R-ACT-06 | Nâng cấp dependency hoặc profile làm mở thêm endpoint | Mở rộng bề mặt ngoài quy trình phê duyệt |
-| R-ACT-07 | Dữ liệu lấy từ endpoint bị lưu vào log, cache hoặc công cụ hỗ trợ | Rò rỉ thứ cấp dù đường truy cập ban đầu đã có xác thực |
+| R-ACT-01 | Internet accesses config or dump endpoints | Exposure of secrets, customer data, or internal structure |
+| R-ACT-02 | Another workload connects directly to management port, bypassing ingress | Bypassing controls placed only at the gateway |
+| R-ACT-03 | Monitoring credentials used for management write operations | Escalation from observation to state modification |
+| R-ACT-04 | Health returns errors or dependency names to unauthorized callers | Topology disclosure aiding reconnaissance |
+| R-ACT-05 | Resource-heavy diagnostic operations called repeatedly | Availability degradation or exhausting storage |
+| R-ACT-06 | Dependency or profile upgrade opens additional endpoints | Surface expansion outside approval workflow |
+| R-ACT-07 | Data fetched from endpoints saved to logs, caches, or support tools | Secondary leakage despite authenticated initial access path |
 
-Mục tiêu là giới hạn cả khả năng truy cập và mức thiệt hại sau khi một credential hoặc workload bị xâm nhập.
+The goal is limiting both access capability and blast radius after a credential or workload is compromised.
 
-## 4. Lập hợp đồng endpoint trước khi cấu hình
+## 4. Establishing an endpoint contract before configuring
 
-Mỗi môi trường cần một danh mục endpoint đã được phê duyệt. Danh mục không chỉ liệt kê tên mà phải mô tả giao diện thực tế và người sử dụng.
+Each environment needs an approved endpoint catalog. The catalog must not just list names; it must describe real interfaces and users.
 
-| Thuộc tính | Câu hỏi phải trả lời |
+| Attribute | Questions to answer |
 | --- | --- |
-| Khả năng và đường truy cập | Endpoint nào, base path nào, cổng nào và có alias không? |
-| Kênh | HTTP, JMX hay kênh quản trị khác? |
-| Phương thức hoặc thao tác | Đọc, ghi, tạo artifact, thay đổi trạng thái hay điều khiển vòng đời? |
-| Mục đích | Probe, metric, chẩn đoán hay ứng phó sự cố? |
-| Dữ liệu | Có metadata nội bộ, dữ liệu cá nhân hoặc secret không? |
-| Chủ thể | Collector, probe, người trực vận hành hay tài khoản dịch vụ nào? |
-| Quyền | Quyền theo endpoint, thao tác và môi trường là gì? |
-| Tài nguyên | Giới hạn tần suất, đồng thời, kích thước và thời gian xử lý nào phù hợp? |
-| Lưu vết | Sự kiện nào được audit, lưu ở đâu và bao lâu? |
-| Vòng đời | Ai sở hữu và khi nào phải xem xét lại? |
+| Capability and access path | Which endpoint, which base path, which port, and are there aliases? |
+| Channel | HTTP, JMX, or another management channel? |
+| Method or operation | Read, write, generate artifacts, alter state, or lifecycle control? |
+| Purpose | Probe, metrics, diagnostics, or incident response? |
+| Data | Does it contain internal metadata, personal data, or secrets? |
+| Principal | Which collector, probe, on-call operator, or service account? |
+| Permissions | What are the permissions by endpoint, operation, and environment? |
+| Resources | What rate, concurrency, size, and processing-time limits fit? |
+| Trail | Which events are audited, where stored, and for how long? |
+| Lifecycle | Who owns it and when must it be reviewed? |
 
-Một chính sách minh họa:
+An illustrative policy:
 
-| Khả năng | Chính sách của dịch vụ thanh toán |
+| Capability | Payment service policy |
 | --- | --- |
-| Health tối thiểu | Chỉ cho nguồn probe được cho phép; không trả chi tiết thành phần |
-| Metric phục vụ vận hành | Chỉ collector có danh tính; quyền đọc |
-| Thông tin build đã duyệt | Chỉ vận hành nội bộ nếu thực sự cần |
-| Environment, config properties, mappings | Không đưa ra HTTP trong triển khai thông thường |
-| Heap dump và thread dump qua HTTP | Không cung cấp trong cấu hình vận hành thông thường của ví dụ |
-| Thay đổi logger | Chỉ qua quy trình chẩn đoán khẩn cấp có phạm vi và audit |
-| Điều khiển dừng dịch vụ qua Actuator | Không cung cấp; dùng cơ chế điều phối đã được kiểm soát |
+| Minimal health | Only for approved probe sources; returns no component details |
+| Operational metrics | Only authenticated collectors; read-only |
+| Approved build info | Internal operations only if genuinely needed |
+| Environment, config properties, mappings | Not exposed over HTTP in normal deployments |
+| Heap dump and thread dump over HTTP | Not provided in the example's normal operational configuration |
+| Logger changes | Only via scoped, audited emergency diagnostic workflow |
+| Stopping service via Actuator | Not provided; use controlled orchestration mechanisms |
 
-Không sao chép bảng này thành chính sách chung cho mọi hệ thống. Một hệ thống khác có thể cần thread dump, nhưng phải đặc tả quyền, đường truy cập, giới hạn tài nguyên và xử lý artifact tương ứng.
+Do not copy this table as a universal policy for every system. Another system may need thread dumps, but must specify corresponding permissions, access paths, resource limits, and artifact handling.
 
-### 4.1. Dùng allowlist và từ chối mặc định
+### 4.1. Use allowlists and default deny
 
-Yêu cầu nên dựa trên tập khả năng được phê duyệt, thay vì expose toàn bộ rồi loại trừ vài tên đã biết.
+Requirements should rely on an approved set of capabilities rather than exposing everything and excluding a few known names.
 
-> **ACT-EXP-01:** Bản triển khai production chỉ được đưa ra HTTP những endpoint và thao tác có trong danh mục được phê duyệt. Endpoint mới do dependency, cấu hình hoặc mã tùy chỉnh bổ sung không được tự trở nên truy cập được.
+> **ACT-EXP-01:** Production deployments may expose over HTTP only endpoints and operations in the approved catalog. New endpoints added by dependencies, configuration, or custom code must not automatically become accessible.
 
-Tiêu chí kiểm chứng phải so sánh bề mặt thực tế với danh mục, không chỉ đọc một thuộc tính include. Cần xét endpoint tùy chỉnh, subpath, alias, cổng riêng và các route do proxy cung cấp.
+Verification criteria must compare the actual surface against the catalog, not just read an include property. Account for custom endpoints, subpaths, aliases, separate ports, and proxy-exposed routes.
 
-Không chỉ kiểm tra đường gốc hoặc trang discovery. Tắt trang liệt kê endpoint không làm các endpoint bên dưới tự biến mất.
+Do not check only the root path or discovery page. Disabling the endpoint-listing page does not make the underlying endpoints disappear.
 
-### 4.2. Kiểm soát kênh ngoài HTTP
+### 4.2. Controlling non-HTTP channels
 
-> **ACT-CHN-01:** Mỗi kênh quản trị ngoài HTTP phải được xác định rõ trạng thái cho phép, khả năng kết nối và cơ chế xác thực, phân quyền. Kênh không có mục đích vận hành được phê duyệt phải không được cung cấp ra ngoài phạm vi cho phép.
+> **ACT-CHN-01:** Every non-HTTP management channel must have explicitly defined enablement status, reachability, and auth/authz mechanisms. Channels without an approved operational purpose must not be exposed outside permitted scope.
 
-Nếu sử dụng JMX, cần phân biệt việc một MBean tồn tại cục bộ với việc có remote connector truy cập được. Cấu hình HTTP không thay thế đánh giá JMX, và việc tắt một endpoint web không chứng minh khả năng tương ứng đã bị loại khỏi mọi kênh.
+If JMX is used, distinguish a local MBean existing from an accessible remote connector. HTTP configuration does not replace JMX evaluation, and disabling a web endpoint does not prove the corresponding capability was removed from every channel.
 
-Không tự bật remote management chỉ để thuận tiện kiểm tra. Bằng chứng cần gồm cấu hình hiệu lực và khả năng kết nối của đúng bản triển khai.
+Do not auto-enable remote management merely for testing convenience. Evidence must include effective configuration and real reachability of the exact deployment.
 
-## 5. Yêu cầu mạng, xác thực và phân quyền
+## 5. Network, authentication, and authorization requirements
 
-### 5.1. Ranh giới mạng phải có bằng chứng
+### 5.1. Network boundaries require evidence
 
-Tách cổng quản trị có thể hỗ trợ kiểm soát mạng nhưng không tự ngăn truy cập. Cần xét địa chỉ bind, Service, ingress, proxy, cổng host, firewall và chính sách giữa workload.
+Separating the management port can support network controls without preventing access by itself. Examine bind addresses, Services, ingresses, proxies, host ports, firewalls, and inter-workload policies.
 
-> **ACT-NET-01:** Cổng quản trị không được truy cập từ Internet hoặc từ workload ngoài tập nguồn được phê duyệt. Mọi đường đi trực tiếp hoặc qua proxy phải tuân theo cùng giới hạn.
+> **ACT-NET-01:** The management port must not be reachable from the Internet or from workloads outside the approved source set. All direct or proxied paths must obey the same restriction.
 
-Bộ tiêu chí chấp nhận cần có:
+Acceptance criteria should include:
 
-- Kiểm tra từ vị trí ngoài ranh giới hệ thống.
-- Kiểm tra từ một workload nội bộ không được phép.
-- Kiểm tra từ collector hoặc nguồn vận hành được phép.
-- Kiểm tra đường trực tiếp tới cổng quản trị khi kiến trúc cho phép thực hiện phép thử đó.
-- Kiểm tra các route của proxy, bao gồm rewrite và alias.
-- Xác nhận chính sách vẫn đúng khi scale out hoặc thay instance.
+- Testing from outside the system boundary.
+- Testing from an unauthorized internal workload.
+- Testing from an authorized collector or operations source.
+- Testing direct paths to the management port when architecture permits executing that test.
+- Testing proxy routes, including rewrites and aliases.
+- Confirming policy still holds on scale-out or instance replacement.
 
-Nếu chỉ cho truy cập qua loopback, cần chỉ rõ thành phần nào cùng namespace mạng hoặc cùng máy có thể kết nối. Loopback không cô lập các tiến trình cùng quyền truy cập tương ứng và có thể làm collector từ xa không hoạt động.
+If access is restricted to loopback only, state clearly which components sharing the network namespace or host can connect. Loopback does not isolate processes with matching access rights and may prevent remote collectors from working.
 
-Với đường đi xuyên ranh giới mạng cần bảo vệ, phải yêu cầu TLS và xác minh peer phù hợp. Chỉ rõ nơi TLS kết thúc và đoạn nào còn lại; không mặc định đoạn từ proxy tới ứng dụng đã được bảo vệ.
+For paths crossing network boundaries needing protection, require TLS and appropriate peer verification. Specify where TLS terminates and which segments remain; do not assume the segment from proxy to application is already protected.
 
-### 5.2. Danh tính monitoring phải có quyền hẹp
+### 5.2. Monitoring identities must have narrow permissions
 
-> **ACT-ID-01:** Collector phải sử dụng danh tính riêng, có vòng đời credential và phạm vi truy cập phù hợp. Danh tính này chỉ được đọc những khả năng quan sát đã được phê duyệt, không được thực hiện thao tác quản trị có ghi.
+> **ACT-ID-01:** Collectors must use a dedicated identity with an appropriate credential lifecycle and access scope. This identity may read only approved observability capabilities and must not perform state-modifying admin operations.
 
-Tách danh tính theo môi trường và chức năng khi khả thi. Không dùng một tài khoản quản trị chung cho collector, dashboard và người vận hành.
+Separate identities by environment and function where feasible. Do not use one shared admin account for collectors, dashboards, and operators.
 
-Nếu dùng token, đặc tả cách xác minh, thời hạn, phạm vi và thu hồi phù hợp với loại token. Nếu dùng mTLS, đặc tả trust store, ánh xạ danh tính chứng thư và quyền được cấp. Có chứng thư hợp lệ không tự đồng nghĩa được đọc mọi endpoint.
+If tokens are used, specify verification, lifetime, scope, and revocation suited to the token type. If mTLS is used, specify trust stores, certificate identity mapping, and granted permissions. Holding a valid certificate does not automatically mean reading every endpoint.
 
-Credential không được đặt trong URL, source code hoặc log. Đường xoay vòng phải kiểm chứng credential mới hoạt động và credential cũ bị từ chối trong thời hạn mục tiêu đã chọn.
+Credentials must not be placed in URLs, source code, or logs. Rotation workflows must verify new credentials work and old credentials are rejected within the chosen target deadline.
 
-### 5.3. Phân quyền theo thao tác, không chỉ theo prefix
+### 5.3. Authorize by operation, not just by prefix
 
-Một chính sách “đã đăng nhập thì được vào toàn bộ đường dẫn quản trị” thường rộng hơn nhu cầu. Danh tính đọc metric không nên tự có quyền đổi logger hoặc lấy dump.
+A policy of "logged in means access to all management paths" is usually broader than needed. An identity reading metrics should not automatically have permission to alter loggers or take dumps.
 
-> **ACT-AUTHZ-01:** Với mỗi endpoint được cung cấp, hệ thống phải kiểm tra quyền cho đúng thao tác và môi trường trước khi thực hiện hoặc trả dữ liệu. Các đường dẫn con phải chịu chính sách tương ứng.
+> **ACT-AUTHZ-01:** For each exposed endpoint, the system must check permission for the exact operation and environment before executing or returning data. Subpaths must obey matching policies.
 
-Ví dụ chính sách logic, không phải cấu hình của một framework cụ thể:
+Example logical policy, not configuration for a specific framework:
 
 ```text
 probe identity or approved probe source:
@@ -197,34 +197,34 @@ all other endpoint/action combinations:
     deny
 ```
 
-Nếu ứng dụng dùng nhiều security filter chain hoặc có management context riêng, phải kiểm tra chain thực sự xử lý từng request. Một chain rộng được chọn trước có thể làm chính sách dành cho endpoint quản trị không được áp dụng.
+If the application uses multiple security filter chains or a separate management context, inspect which chain actually processes each request. A broad chain matched earlier can prevent the policy meant for management endpoints from being applied.
 
-Tương tự, một tùy chỉnh bảo mật của ứng dụng có thể thay đổi hành vi mà nhóm vận hành tưởng framework đang tự cung cấp. Bằng chứng phải đến từ kiểm thử bản chạy với cấu hình hiệu lực.
+Likewise, an application security customization can alter behavior that operations assumes the framework provides by default. Evidence must come from testing the running build with its effective configuration.
 
-### 5.4. Thao tác quản trị có ghi
+### 5.4. State-modifying management operations
 
-Nếu cung cấp thao tác đổi trạng thái, cần đặc tả thêm:
+If state-changing operations are provided, also specify:
 
-- Phương thức và kiểu nội dung được chấp nhận.
-- Xác thực và quyền riêng cho thao tác.
-- Kiểm tra giá trị đầu vào, phạm vi thay đổi và giới hạn tài nguyên.
-- Audit người thực hiện, thay đổi và kết quả.
-- Điều kiện phê duyệt hoặc sử dụng quyền khẩn cấp.
-- Cách phục hồi trạng thái sau chẩn đoán.
+- Accepted methods and content types.
+- Dedicated authentication and permissions for the operation.
+- Input value validation, change scope, and resource limits.
+- Audit of actor, change, and outcome.
+- Approval conditions or emergency privilege usage.
+- How to restore state after diagnostics.
 
-Nếu trình duyệt có thể gửi thao tác với credential tự động đính kèm, cần đánh giá CSRF và bảo vệ tương ứng. Không tắt CSRF trên phạm vi rộng chỉ để làm một thao tác quản trị hoạt động. Ngược lại, không mặc định mọi mô hình machine-to-machine có cùng cơ chế credential với phiên trình duyệt.
+If browsers can submit actions with automatically attached credentials, evaluate CSRF and protect accordingly. Never disable CSRF broadly just to make one admin action work. Conversely, do not assume every machine-to-machine model shares the same credential behavior as browser sessions.
 
-CORS cũng không thay thế xác thực hoặc kiểm soát mạng. Một client ngoài trình duyệt không bị ràng buộc bởi chính sách CORS của trình duyệt.
+CORS also does not replace authentication or network controls. Non-browser clients are not constrained by browser CORS policies.
 
-## 6. Health probe đủ dùng và không tiết lộ quá mức
+## 6. Minimal health probes without over-disclosure
 
-### 6.1. Tách trạng thái tối thiểu và chi tiết chẩn đoán
+### 6.1. Separating minimal status from diagnostic details
 
-Probe thường chỉ cần biết có nên tiếp tục chạy hoặc chuyển lưu lượng tới instance hay không. Nó không cần mật khẩu, stack trace hoặc tên cơ sở dữ liệu.
+Probes usually only need to know whether to keep running or route traffic to the instance. They do not need passwords, stack traces, or database names.
 
-> **ACT-HEALTH-01:** Phản hồi health dành cho nguồn không có quyền chẩn đoán chỉ được chứa trạng thái và các trường tối thiểu đã phê duyệt. Không được trả danh sách thành phần, thông báo lỗi nội bộ, URL kết nối hoặc stack trace.
+> **ACT-HEALTH-01:** Health responses for callers lacking diagnostic privileges must contain only status and approved minimal fields. Component lists, internal error messages, connection URLs, or stack traces must not be returned.
 
-Ví dụ phản hồi tối thiểu theo hợp đồng của hệ thống:
+Example minimal response per the system's contract:
 
 ```json
 {
@@ -232,175 +232,175 @@ Ví dụ phản hồi tối thiểu theo hợp đồng của hệ thống:
 }
 ```
 
-Đây là ví dụ về dữ liệu được phép, không phải yêu cầu mọi framework phải trả chính xác cùng một body.
+This is an example of permitted data, not a requirement that every framework return the exact same body.
 
-Nếu cần health chi tiết cho vận hành, phải có quyền hoặc đường truy cập riêng được kiểm chứng. Kiểm tra cả nhóm health, đường dẫn con và alias; việc đường gốc đã ẩn chi tiết không chứng minh mọi nhánh đều ẩn.
+If detailed health is needed for operations, it must have separate verifiable permissions or access paths. Check health groups, subpaths, and aliases as well; hiding details at the root path does not prove every branch hides them.
 
-### 6.2. Liveness và readiness có mục đích khác nhau
+### 6.2. Liveness and readiness serve different purposes
 
-- **Liveness** giúp quyết định tiến trình còn có khả năng hoạt động hay cần được khởi động lại.
-- **Readiness** giúp quyết định instance đã sẵn sàng nhận lưu lượng hay chưa.
+- **Liveness** helps decide whether the process is still capable of running or needs restarting.
+- **Readiness** helps decide whether the instance is ready to receive traffic.
 
-Không đưa mọi phụ thuộc bên ngoài vào liveness một cách máy móc. Khi một dịch vụ dùng chung gặp lỗi, restart hàng loạt instance có thể làm sự cố nặng hơn mà không phục hồi được phụ thuộc đó.
+Do not mechanically put every external dependency into liveness. When a shared service fails, mass-restarting instances can worsen the incident without recovering that dependency.
 
-Readiness cần phản ánh khả năng phục vụ theo kiến trúc cụ thể. Không phải mọi lỗi phụ thuộc đều làm mất toàn bộ khả năng phục vụ, và một readiness trả “sẵn sàng” sai cũng có thể khiến lưu lượng tiếp tục tới instance không phục vụ được.
+Readiness must reflect serving capability per the concrete architecture. Not every dependency failure removes all serving ability, and a readiness probe falsely returning "ready" can keep sending traffic to an unserviceable instance.
 
-Yêu cầu mẫu cho hệ thống minh họa:
+Example requirement for the illustrative system:
 
-> **ACT-PROBE-01:** Khi mất một phụ thuộc không thể phục hồi bằng restart ứng dụng, liveness không được tự chuyển sang trạng thái gây restart chỉ vì lỗi phụ thuộc đó. Readiness và hành vi nghiệp vụ phải tuân theo chính sách suy giảm đã được thiết kế.
+> **ACT-PROBE-01:** When losing a dependency that cannot be recovered by restarting the application, liveness must not transition to a restart-triggering state merely due to that dependency's failure. Readiness and business behavior must follow the designed degradation policy.
 
-Tiêu chí kiểm chứng cần mô phỏng lỗi phụ thuộc, quan sát kết quả probe, hành vi điều phối và tác động thực tế. Chỉ kiểm tra JSON health là chưa đủ.
+Verification criteria must simulate dependency failure and observe probe outputs, orchestrator behavior, and actual impact. Checking health JSON alone is insufficient.
 
-### 6.3. Không dùng “cho phép toàn bộ prefix” để mở probe
+### 6.3. Do not "permit the whole prefix" to open probes
 
-Nếu probe không dùng được cơ chế đăng nhập thông thường, cần cho phép đúng endpoint tối thiểu và đúng phạm vi nguồn. Không mở toàn bộ đường quản trị để làm một health check vượt qua.
+If probes cannot use standard login mechanisms, allow only the exact minimal endpoint and the exact source scope. Do not open the entire management path just to let a health check pass.
 
-Hợp đồng phải xác định phương thức, path sau rewrite, mã trạng thái và body được phép. Với endpoint quản trị được cung cấp và yêu cầu xác thực, có thể quy định 401 cho thiếu hoặc sai credential và 403 cho danh tính không đủ quyền. Với khả năng không được cung cấp, cần kiểm chứng nó không có route sử dụng được; không suy luận chỉ từ một mã lỗi.
+The contract must define allowed methods, post-rewrite paths, status codes, and bodies. For exposed management endpoints requiring auth, 401 may be specified for missing/bad credentials and 403 for insufficient privileges. For unexposed capabilities, verify no usable route exists; do not infer solely from a status code.
 
-## 7. Dữ liệu, tài nguyên và logging
+## 7. Data, resources, and logging
 
-### 7.1. Kiểm soát dữ liệu sau khi đọc
+### 7.1. Controlling data after reading
 
-Một dump hoặc phản hồi chẩn đoán có thể tiếp tục tồn tại trong browser download, proxy cache, object storage, hệ thống ticket hoặc log. Vì vậy, yêu cầu cần bao phủ toàn bộ vòng đời dữ liệu.
+A dump or diagnostic response can persist in browser downloads, proxy caches, object storage, ticketing systems, or logs. Requirements must therefore cover the full data lifecycle.
 
-> **ACT-DATA-01:** Artifact chẩn đoán có thể chứa dữ liệu nhạy cảm phải được phân loại, giới hạn người đọc, bảo vệ khi lưu và truyền, có thời hạn lưu cùng quy trình xóa. Không được tự đính kèm artifact vào kênh hỗ trợ không được phê duyệt.
+> **ACT-DATA-01:** Diagnostic artifacts that may contain sensitive data must be classified, reader-restricted, protected at rest and in transit, and have retention limits plus deletion procedures. Artifacts must not be attached to unapproved support channels.
 
-Nếu không có nhu cầu thu thập dump, lựa chọn tốt hơn là không cung cấp khả năng đó trên đường truy cập thông thường. Khi có nhu cầu khẩn cấp, dùng quy trình được kiểm soát với dữ liệu và quyền hạn rõ ràng.
+If collecting dumps is unnecessary, the better choice is not providing that capability on normal access paths. When an emergency need exists, use a controlled workflow with explicit data and privilege bounds.
 
-Với phản hồi nhạy cảm qua HTTP, cần đặc tả chính sách cache và cấu hình proxy tương ứng, ví dụ không lưu phản hồi chẩn đoán vào cache chia sẻ. Kiểm tra header thôi chưa đủ nếu một thành phần trung gian có quy tắc ghi đè.
+For sensitive HTTP responses, specify matching cache policies and proxy configs, e.g., not storing diagnostic responses in shared caches. Checking headers alone is insufficient if an intermediary has override rules.
 
-Metric cũng là dữ liệu. Không dùng email, token, URL chứa thông tin nhạy cảm hoặc định danh người dùng không giới hạn làm nhãn metric. Nhãn có cardinality cao còn có thể gây áp lực lên hệ thống thu thập.
+Metrics are data too. Never use emails, tokens, URLs containing sensitive info, or unbounded user IDs as metric labels. High-cardinality labels can also strain the collection system.
 
-### 7.2. Giới hạn tài nguyên theo khả năng
+### 7.2. Resource limits matched to capacity
 
-Giới hạn tần suất và đồng thời phải phù hợp từng endpoint:
+Rate and concurrency limits must fit each endpoint:
 
-- Probe cần hoạt động ổn định dưới tải nhưng không được trở thành đường gây cạn tài nguyên.
-- Metric cần giới hạn chi phí và kích thước phù hợp với chu kỳ scrape.
-- Thao tác tạo artifact phải xét CPU, bộ nhớ, dung lượng đĩa và thời gian giữ tài nguyên.
-- Timeout ở proxy không bảo đảm công việc tốn tài nguyên phía server đã dừng.
+- Probes must operate reliably under load without becoming a resource-exhaustion path.
+- Metrics need cost and size bounds appropriate for scrape intervals.
+- Artifact-generating operations must account for CPU, memory, disk space, and resource-hold time.
+- Proxy timeouts do not guarantee resource-heavy server-side work has stopped.
 
-Ví dụ yêu cầu dự án có thể quy định chỉ một tác vụ chẩn đoán tốn tài nguyên chạy trên một instance tại một thời điểm, hoặc cấm hoàn toàn khả năng đó qua HTTP. Giá trị giới hạn phải có thử tải hoặc bằng chứng năng lực tương ứng.
+For instance, project requirements might specify at most one resource-intensive diagnostic task running per instance at a time, or ban that capability over HTTP altogether. Limits must have load-test or capacity evidence.
 
-Không đặt hạn mức chung quá thấp khiến nguồn truy cập trái phép có thể làm probe hợp lệ bị từ chối. Cần cân nhắc tách nguồn, danh tính và tài nguyên dành cho từng mục đích.
+Do not set a shared quota so low that unauthorized callers can cause legitimate probes to be rejected. Consider separating sources, identities, and resources dedicated to each purpose.
 
-### 7.3. Audit đủ điều tra, không sao chép dữ liệu nhạy cảm
+### 7.3. Audit sufficient for investigation without copying sensitive data
 
-Audit cho thao tác nhạy cảm nên có:
+Audits for sensitive operations should include:
 
-- Danh tính hoặc thông tin nguồn phù hợp với mô hình xác thực.
-- Môi trường, dịch vụ, instance và endpoint hoặc loại thao tác.
-- Kết quả xác thực, phân quyền và thực hiện.
-- Thời gian, mã tương quan và mã sự cố nếu có.
-- Tham chiếu artifact được kiểm soát thay vì nội dung artifact.
+- Principal identity or source info matching the auth model.
+- Environment, service, instance, and endpoint or action type.
+- Authentication, authorization, and execution outcomes.
+- Timestamp, correlation ID, and incident ID if any.
+- Reference to a controlled artifact rather than artifact contents.
 
-Không ghi Authorization header, cookie phiên, credential, nguyên heap dump hoặc toàn bộ phản hồi cấu hình. Cần kiểm tra log ở gateway, ứng dụng, HTTP client, tracing và hệ thống audit.
+Never log Authorization headers, session cookies, credentials, full heap dumps, or complete config responses. Inspect logs across gateways, applications, HTTP clients, tracing, and audit systems.
 
-Thông tin nguồn chỉ đáng tin khi được lấy từ lớp phù hợp. Nếu dùng header chuyển tiếp địa chỉ, phải xác định proxy nào được tin; không coi mọi giá trị client tự gửi là địa chỉ thật.
+Source info is trustworthy only when extracted from the right layer. If using address-forwarding headers, specify which proxies are trusted; do not treat arbitrary client-sent values as real addresses.
 
-Ví dụ yêu cầu cảnh báo:
+Example alerting requirement:
 
-> **ACT-OBS-01:** Khi xuất hiện thao tác quản trị nhạy cảm ngoài cửa sổ được phê duyệt hoặc nhiều lần từ chối truy cập vượt ngưỡng, hệ thống phải gửi cảnh báo tới người trực trong thời hạn đã quy định, với metadata đã lọc.
+> **ACT-OBS-01:** When a sensitive management operation occurs outside approved windows or repeated access denials exceed threshold, the system must alert on-call responders within the specified deadline with filtered metadata.
 
-Ngưỡng và thời hạn phải được điền bằng số cụ thể trong đặc tả dự án. Kiểm thử phải xác nhận cảnh báo tới nơi nhận, không chỉ xác nhận có log.
+Thresholds and deadlines must be populated numerically in the project specification. Tests must confirm alerts reach recipients, not just that logs exist.
 
-## 8. Ma trận truy vết yêu cầu, kiến trúc và bằng chứng
+## 8. Matrix tracing requirements, architecture, and evidence
 
-| ID yêu cầu | Rủi ro chính | Hành vi bắt buộc | Điểm thực thi | Bằng chứng tiêu biểu |
+| Requirement ID | Primary risk | Mandatory behavior | Enforcement point | Representative evidence |
 | --- | --- | --- | --- | --- |
-| ACT-EXP-01 | R-ACT-01, R-ACT-06 | Chỉ cung cấp endpoint và thao tác đã duyệt | Cấu hình hiệu lực và endpoint tùy chỉnh | So sánh danh mục với bề mặt của bản chạy |
-| ACT-CHN-01 | R-ACT-02 | Kiểm soát cả HTTP và kênh quản trị khác | Cấu hình kênh và connector | Kiểm tra cấu hình, cổng và khả năng kết nối |
-| ACT-NET-01 | R-ACT-02 | Giới hạn nguồn và đường vào quản trị | Mạng, proxy, bind và Service | Phép thử từ nguồn được phép và không được phép |
-| ACT-ID-01 | R-ACT-03 | Danh tính monitoring riêng, có vòng đời | Cấp credential và xác thực | Kiểm tra scope, xoay vòng và thu hồi |
-| ACT-AUTHZ-01 | R-ACT-03 | Quyền theo endpoint, thao tác và môi trường | Security chain hoặc lớp phân quyền | Danh tính đọc metric không thực hiện được thao tác có ghi |
-| ACT-HEALTH-01 | R-ACT-04 | Health tối thiểu không chứa chi tiết nhạy cảm | Health responder và proxy | Kiểm tra body trên đường gốc, nhóm và alias |
-| ACT-PROBE-01 | R-ACT-05 | Probe không khuếch đại lỗi phụ thuộc | Health logic và điều phối | Mô phỏng lỗi, quan sát readiness, liveness và restart |
-| ACT-DATA-01 | R-ACT-07 | Kiểm soát vòng đời dữ liệu chẩn đoán | Kho artifact, cache và quy trình hỗ trợ | Kiểm tra quyền đọc, thời hạn và xử lý xóa |
-| ACT-OBS-01 | R-ACT-01, R-ACT-03 | Audit và cảnh báo có thể sử dụng | Observability pipeline | Sự kiện kiểm thử tạo cảnh báo đúng người nhận |
+| ACT-EXP-01 | R-ACT-01, R-ACT-06 | Expose only approved endpoints and operations | Effective config and custom endpoints | Compare catalog against running build's surface |
+| ACT-CHN-01 | R-ACT-02 | Control HTTP and other admin channels | Channel and connector config | Inspect configs, ports, and reachability |
+| ACT-NET-01 | R-ACT-02 | Restrict management sources and entry paths | Network, proxy, bind, and Service | Probes from allowed and disallowed sources |
+| ACT-ID-01 | R-ACT-03 | Dedicated monitoring identity with lifecycle | Credential issuance and auth | Check scopes, rotation, and revocation |
+| ACT-AUTHZ-01 | R-ACT-03 | Permissions by endpoint, action, and environment | Security chain or authz layer | Metric-reading identity cannot run write actions |
+| ACT-HEALTH-01 | R-ACT-04 | Minimal health contains no sensitive details | Health responder and proxy | Inspect body on root path, groups, and aliases |
+| ACT-PROBE-01 | R-ACT-05 | Probes do not amplify dependency failures | Health logic and orchestration | Simulate failure, observe readiness, liveness, and restarts |
+| ACT-DATA-01 | R-ACT-07 | Control diagnostic data lifecycle | Artifact store, cache, and support workflow | Verify read rights, retention, and deletion |
+| ACT-OBS-01 | R-ACT-01, R-ACT-03 | Usable audit and alerting | Observability pipeline | Test events trigger alerts to right recipients |
 
-Mỗi yêu cầu cần có chủ sở hữu, mức ưu tiên, điều kiện áp dụng và nơi lưu bằng chứng. Các giới hạn chưa đáp ứng cần được ghi thành rủi ro còn lại có người chịu trách nhiệm và thời hạn xem xét.
+Each requirement needs an owner, priority, applicability conditions, and evidence location. Unmet limitations must be recorded as residual risks with an accountable person and review deadline.
 
-Không đánh dấu một yêu cầu đạt chỉ vì “đã dùng Spring Security” hoặc “đã tách management port”. Cần chứng minh hành vi được yêu cầu trên đúng bản triển khai.
+Never mark a requirement met merely because "Spring Security is used" or "management port is separated." Prove the required behavior on the actual deployment.
 
-## 9. Kiểm chứng trước phát hành và khi có thay đổi
+## 9. Verification before release and on change
 
-### 9.1. Bộ kiểm chứng theo góc nhìn chủ thể
+### 9.1. Verification suite from principal perspectives
 
-Một bộ kiểm chứng có ý nghĩa phải thử nhiều danh tính và vị trí mạng:
+A meaningful verification suite must test multiple identities and network positions:
 
-| Kịch bản | Kết quả cần kiểm chứng |
+| Scenario | Result to verify |
 | --- | --- |
-| Client ngoài hệ thống gọi endpoint quản trị | Không truy cập được dữ liệu hoặc thao tác ngoài chính sách |
-| Workload nội bộ không được phép gọi thẳng cổng quản trị | Không vượt qua được ranh giới đã quy định |
-| Không có credential gọi endpoint được bảo vệ | Bị từ chối theo hợp đồng; không trả dữ liệu nhạy cảm |
-| Danh tính hợp lệ nhưng không có quyền endpoint | Bị từ chối; không có tác động phụ |
-| Collector gọi metric được phê duyệt | Đọc được dữ liệu cần thiết trong giới hạn tài nguyên |
-| Collector thử thao tác thay đổi trạng thái | Bị từ chối cả qua proxy và đường trực tiếp có liên quan |
-| Probe đọc health tối thiểu | Nhận đúng trạng thái và chỉ các trường được phép |
-| Người không có quyền thử health chi tiết hoặc subpath | Không nhận thêm thành phần, lỗi nội bộ hoặc topology |
-| Dependency hoặc endpoint tùy chỉnh mới được thêm | Không tự xuất hiện ngoài allowlist |
-| Credential bị thu hồi | Không tiếp tục dùng được vượt quá thời hạn đã đặc tả |
+| External client calls management endpoint | Cannot access out-of-policy data or operations |
+| Unauthorized internal workload calls management port directly | Cannot cross the defined boundary |
+| Unauthenticated call to protected endpoint | Rejected per contract; returns no sensitive data |
+| Valid identity lacking endpoint permission | Rejected; no side effects |
+| Collector calls approved metrics | Reads needed data within resource limits |
+| Collector tries state-modifying operation | Rejected via both proxy and relevant direct paths |
+| Probe reads minimal health | Receives right status and only permitted fields |
+| Unauthorized user tries detailed health or subpath | Receives no extra components, internal errors, or topology |
+| New dependency or custom endpoint added | Does not automatically appear outside allowlist |
+| Credential revoked | Cannot keep being used past specified deadline |
 
-Với thao tác có thể dừng dịch vụ hoặc tạo artifact nhạy cảm, cần dùng môi trường kiểm thử cô lập và dữ liệu thử nghiệm được phép. Không dùng secret hoặc dữ liệu khách hàng thật để chứng minh có thể bị lộ.
+For operations capable of stopping services or generating sensitive artifacts, use isolated test environments and permitted test data. Never use real secrets or customer data to prove exposure is possible.
 
-### 9.2. Kiểm tra định tuyến và cấu hình hiệu lực
+### 9.2. Checking routing and effective configuration
 
-Các biến thể sau dễ làm chính sách khác với dự định:
+These variants easily make policy diverge from intent:
 
-- Profile hoặc biến môi trường ghi đè cấu hình trong artifact.
-- Base path bị đổi hoặc proxy rewrite sang đường khác.
-- Management port xuất hiện trong một Service hoặc quy tắc publish không mong muốn.
-- Health được cung cấp thêm qua alias trên cổng ứng dụng.
-- Security filter chain khác nhau giữa main context và management context.
-- Path có dấu gạch chéo cuối, đường dẫn con hoặc dạng mã hóa được các lớp xử lý khác nhau.
-- Custom endpoint hoặc controller cung cấp dữ liệu quản trị ngoài nhóm Actuator dự kiến.
+- Profiles or environment variables overriding artifact configuration.
+- Base path changed or proxy rewriting to another path.
+- Management port appearing in an unintended Service or publish rule.
+- Health exposed additionally via alias on the application port.
+- Different security filter chains between main context and management context.
+- Trailing slashes, subpaths, or encoded path forms handled differently across layers.
+- Custom endpoints or controllers providing management data outside expected Actuator groups.
 
-Cần kiểm tra sự nhất quán giữa proxy và ứng dụng về cách xử lý path, tránh trường hợp lớp chặn kiểm tra một đường nhưng backend nhận đường khác. Không dựa vào phép so khớp chuỗi prefix thiếu ràng buộc.
+Check path-handling consistency between proxies and applications to prevent the blocking layer checking one path while the backend receives another. Do not rely on unconstrained prefix string matching.
 
-Một phản hồi 200 có thể là trang lỗi hoặc fallback HTML, không phải endpoint hoạt động. Một phản hồi 401 cũng có thể do lớp bảo vệ chung. Khi kết luận, phải kiểm tra đúng nội dung, tác động và điểm xử lý, không chỉ mã trạng thái.
+A 200 response can be an error page or HTML fallback, not an active endpoint. A 401 response can also come from a generic protection layer. When concluding, verify actual content, side effects, and handling point, not status codes alone.
 
-### 9.3. Chọn bằng chứng theo yêu cầu
+### 9.3. Selecting evidence per requirement
 
-- Kiểm thử tự động phù hợp cho phân quyền, định dạng health và trường dữ liệu được phép.
-- Kiểm thử tích hợp phù hợp cho security chain, endpoint thực tế và cấu hình hiệu lực.
-- Kiểm tra triển khai phù hợp cho đường mạng, TLS, Service và proxy.
-- Diễn tập phù hợp cho thu hồi credential, truy cập khẩn cấp và xử lý sự cố.
-- Đánh giá cấu hình và dependency phù hợp cho nguy cơ mở thêm khả năng khi nâng cấp.
+- Automated tests fit authorization, health formats, and permitted data fields.
+- Integration tests fit security chains, real endpoints, and effective configuration.
+- Deployment checks fit network paths, TLS, Services, and proxies.
+- Drills fit credential revocation, emergency access, and incident response.
+- Config and dependency reviews fit risks of exposing new capabilities on upgrade.
 
-Mock endpoint không chứng minh bản production không expose một khả năng khác. Quét cổng cũng không chứng minh danh tính monitoring có đúng quyền. Mỗi loại bằng chứng chỉ trả lời được một phần của yêu cầu.
+Mock endpoints do not prove production builds expose no other capabilities. Port scans also do not prove monitoring identities hold the right permissions. Each evidence type answers only part of a requirement.
 
-Đánh giá lại khi nâng cấp framework, thay dependency, thêm endpoint, đổi profile, đổi proxy, sửa security chain hoặc đổi mô hình mạng. Những thay đổi này có thể mở rộng bề mặt ngay cả khi mã nghiệp vụ không đổi.
+Re-evaluate when upgrading frameworks, swapping dependencies, adding endpoints, changing profiles, changing proxies, editing security chains, or changing network models. These changes can expand the surface even when business code is unchanged.
 
-## 10. Ứng phó sự cố và truy cập chẩn đoán khẩn cấp
+## 10. Incident response and emergency diagnostic access
 
-Nếu phát hiện endpoint nhạy cảm có thể truy cập ngoài chính sách, cần có runbook xác định rõ:
+If a sensitive endpoint is discovered reachable outside policy, a runbook must clearly specify:
 
-1. Chặn đường truy cập bị ảnh hưởng mà vẫn giữ khả năng quan sát cần thiết.
-2. Xác định endpoint, phương thức, môi trường và khoảng thời gian bị mở.
-3. Thu hồi credential hoặc phiên bị nghi ngờ; đánh giá secret nào có thể đã lộ.
-4. Kiểm tra audit và log ở các lớp, đồng thời bảo toàn bằng chứng.
-5. Đánh giá dữ liệu đã có thể được đọc, tải hoặc thay đổi.
-6. Khôi phục cấu hình đã kiểm chứng và thử lại các đường truy cập liên quan.
-7. Theo dõi sau phục hồi và đóng khoảng trống yêu cầu hoặc kiểm thử.
+1. Block the affected access path while preserving needed observability.
+2. Identify exposed endpoints, methods, environments, and exposure window.
+3. Revoke suspected credentials or sessions; assess which secrets may have been exposed.
+4. Inspect audits and logs across layers while preserving evidence.
+5. Assess data that could have been read, downloaded, or modified.
+6. Restore verified configuration and re-test relevant access paths.
+7. Monitor post-recovery and close requirement or test gaps.
 
-Đóng endpoint không thu hồi được dữ liệu đã bị tải. Nếu dump bộ nhớ hoặc cấu hình có thể chứa credential đã bị đọc, cần đánh giá và xoay vòng credential liên quan theo phạm vi sự cố.
+Closing an endpoint does not recall already-downloaded data. If memory dumps or configurations potentially containing credentials were read, evaluate and rotate relevant credentials per incident scope.
 
-Với truy cập khẩn cấp, cần nêu endpoint được mở, người được dùng, thời hạn, nguồn mạng, giới hạn thao tác và cách đóng lại. Cấu hình tạm phải có dấu vết và được kiểm chứng đã kết thúc.
+For emergency access, state opened endpoints, authorized users, duration, network sources, action limits, and closure method. Temporary configurations must leave trails and be verified ended.
 
-Ví dụ mục tiêu dự án có thể là thu hồi quyền chẩn đoán khẩn cấp trong vòng 15 phút kể từ khi kết thúc phiên hỗ trợ. Cần diễn tập thời gian thực tế, xét cả cache quyền, token còn hạn, proxy và phiên đã mở. Không chỉ xóa một người khỏi nhóm rồi mặc định quyền đã mất ở mọi lớp.
+For example, a project target might be revoking emergency diagnostic privileges within 15 minutes of ending a support session. Drill actual timing, accounting for permission caches, still-valid tokens, proxies, and open sessions. Never remove someone from a group and assume privileges vanished at every layer.
 
-## 11. Bài tập áp dụng
+## 11. Practice exercise
 
-Một dịch vụ xử lý đơn hàng cần health cho bộ cân bằng tải, metric cho collector và khả năng đổi log level khi điều tra lỗi. Nhóm phát triển đề xuất expose toàn bộ endpoint trên một cổng nội bộ để vận hành thuận tiện.
+An order-processing service needs health for load balancers, metrics for collectors, and the ability to change log levels when investigating bugs. The development team proposes exposing all endpoints on an internal port for operational convenience.
 
-Hãy xây dựng đặc tả thay thế gồm:
+Build an alternative specification containing:
 
-1. Danh mục endpoint, thao tác, dữ liệu và mục đích được phê duyệt.
-2. Sơ đồ các đường truy cập từ bên ngoài, workload nội bộ, collector và người vận hành.
-3. Ít nhất năm đe dọa, bao gồm lộ dữ liệu, vượt gateway, dùng sai quyền và cạn tài nguyên.
-4. Tám yêu cầu có ID, chủ sở hữu, điểm thực thi và tiêu chí chấp nhận.
-5. Chính sách health tối thiểu và health chi tiết, kèm hành vi khi phụ thuộc lỗi.
-6. Quy trình đổi log level có thời hạn, audit và cách trở về cấu hình vận hành.
-7. Bộ bằng chứng cho phép kết luận bản triển khai không mở endpoint ngoài danh mục.
+1. Catalog of approved endpoints, operations, data, and purposes.
+2. Diagram of access paths from outside, internal workloads, collectors, and operators.
+3. At least five threats, covering data exposure, gateway bypass, privilege misuse, and resource exhaustion.
+4. Eight requirements with IDs, owners, enforcement points, and acceptance criteria.
+5. Policies for minimal health and detailed health, plus behavior on dependency failure.
+6. Procedure for time-bounded log level changes, audit, and returning to operational config.
+7. Evidence suite allowing conclusion that the deployment opens no unlisted endpoints.
 
-Tự kiểm tra đặc tả bằng ba câu hỏi: một workload cùng mạng nhưng không có quyền có thể làm gì; credential collector bị lấy có thể gây thiệt hại đến đâu; và sau một lần nâng cấp, bằng chứng nào xác nhận bề mặt quản trị vẫn đúng phạm vi đã phê duyệt. Câu trả lời cần gắn với hành vi kiểm chứng được và thành phần thực thi cụ thể để trở thành yêu cầu bảo mật có thể dùng trong thiết kế, phát triển và vận hành.
+Self-check the specification with three questions: what can a co-networked unauthorized workload do; how far can a stolen collector credential cause damage; and after an upgrade, what evidence confirms the management surface stays within approved scope. Answers must tie to verifiable behavior and concrete enforcing components to become security requirements usable in design, development, and operations.

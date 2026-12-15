@@ -1,202 +1,202 @@
-# Thiết lập audit và alert
+# Setting Up Auditing and Alerting
 
-**Thiết lập audit và alert** là bài thực hành tổng hợp để biến các hoạt động xác thực thành bằng chứng có cấu trúc, lưu giữ đáng tin cậy và tín hiệu cảnh báo có thể hành động. Một hệ thống authentication có thể xác minh password, MFA, passkey, token và session đúng, nhưng vẫn khó phát hiện account takeover nếu không ghi nhận được ai đã làm gì, vào lúc nào, trên tài khoản nào, bằng phương thức nào và kết quả ra sao. Ngược lại, nếu ghi quá nhiều dữ liệu, audit store và SIEM có thể trở thành nơi tập trung password, OTP, session cookie, token và dữ liệu cá nhân.
+**Setting up auditing and alerting** is a capstone practice turning authentication activities into structured evidence, reliable storage, and actionable alert signals. An authentication system may validate passwords, MFA, passkeys, tokens, and sessions properly, yet still struggle to detect account takeover if it fails to record who did what, when, on which account, by which method, and with what outcome. Conversely, recording excessive data can turn the audit store and SIEM into a repository of passwords, OTPs, session cookies, tokens, and personal data.
 
-Trong bài này, người học sẽ thiết kế và triển khai một luồng hoàn chỉnh cho StudyHub: xác định sự kiện cần audit, chuẩn hóa event schema, phát event tại đúng điểm quyết định, vận chuyển và lưu trữ có kiểm soát, xây detection rule, gửi alert tới đúng người phụ trách và kiểm thử khả năng phát hiện cũng như phản ứng. Kết quả không chỉ là dashboard có nhiều biểu đồ; hệ thống phải giữ được bằng chứng, phát hiện được hành vi đáng ngờ và hướng dẫn đội vận hành hành động đúng.
+In this lesson, learners design and implement a complete workflow for StudyHub: identifying auditable events, standardizing event schemas, emitting events at the exact decision points, transporting and storing them with controls, building detection rules, routing alerts to the right owners, and testing detection and response capabilities. The result is not merely a dashboard full of charts; the system must preserve evidence, detect suspicious behavior, and guide operations teams to take the right actions.
 
-Bài học thuộc module **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Module giúp người học hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản; đồng thời mô hình hóa ranh giới tin cậy, phòng chống phishing, replay, lạm dụng đăng nhập và thiết kế luồng xác thực an toàn. Trong chương **Thực hành tổng hợp**, bài này kết nối các kiến thức đó thành một hệ thống audit và alert có thể vận hành.
+This lesson belongs to the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module. The module helps learners understand identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity linking, and account recovery—while modeling trust boundaries, preventing phishing, replay, and login abuse, and designing secure authentication flows. Within the **End-to-End Practice** chapter, this lesson connects those concepts into an operational auditing and alerting system.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài thực hành, người học có thể:
+After this practice, learners can:
 
-1. Xác định tài sản, threat scenario và authentication flow cần audit.
-2. Phân biệt security audit event, application log, metric, trace và alert.
-3. Xây event taxonomy cho login, password, MFA, passkey, token, session, recovery, identity link và admin action.
-4. Thiết kế schema có actor, subject, action, outcome, timestamp, correlation và policy context.
-5. Ngăn secret và dữ liệu cá nhân không cần thiết đi vào log, queue, SIEM, trace hoặc alert.
-6. Phát event tại điểm quyết định và bảo đảm event quan trọng không bị mất khi service crash.
-7. Xử lý duplicate, out-of-order, retry, schema evolution và event đến muộn.
-8. Bảo vệ audit store bằng phân quyền, encryption, integrity, retention và backup.
-9. Xây detection rule có window, grouping key, threshold, severity, confidence và owner.
-10. Thiết kế alert payload, deduplication, suppression, triage và incident runbook.
-11. Kiểm thử từ producer tới alert, bao gồm event loss, redaction, tamper, false positive và recovery.
-12. Đánh giá hiệu quả bằng coverage, detection latency, alert quality và response time.
+1. Identify assets, threat scenarios, and authentication flows requiring auditing.
+2. Distinguish security audit events, application logs, metrics, traces, and alerts.
+3. Build an event taxonomy for login, password, MFA, passkey, token, session, recovery, identity link, and admin actions.
+4. Design schemas with actor, subject, action, outcome, timestamp, correlation, and policy context.
+5. Prevent secrets and unnecessary personal data from entering logs, queues, SIEM, traces, or alerts.
+6. Emit events at decision points and guarantee critical events are not lost when services crash.
+7. Handle duplicates, out-of-order delivery, retries, schema evolution, and late-arriving events.
+8. Protect the audit store via access control, encryption, integrity, retention, and backups.
+9. Build detection rules with windows, grouping keys, thresholds, severity, confidence, and owners.
+10. Design alert payloads, deduplication, suppression, triage, and incident runbooks.
+11. Test end-to-end from producer to alert, including event loss, redaction, tampering, false positives, and recovery.
+12. Measure effectiveness using coverage, detection latency, alert quality, and response times.
 
-## 2. Bối cảnh thực hành: StudyHub
+## 2. Practice Context: StudyHub
 
-StudyHub có web app và mobile app. Người dùng là học viên, giảng viên hoặc quản trị viên tenant. Tài khoản có thể dùng password, passkey, TOTP hoặc push MFA. Một số luồng đăng nhập qua external identity provider bằng OAuth 2.0/OpenID Connect. Web app dùng session cookie; mobile app dùng access token và refresh token rotation. Người dùng có thể quản lý thiết bị, liên kết identity, đổi recovery contact và khôi phục tài khoản.
+StudyHub has a web app and a mobile app. Users are learners, instructors, or tenant admins. Accounts can use passwords, passkeys, TOTP, or push MFA. Some sign-in flows authenticate via external identity providers using OAuth 2.0/OpenID Connect. The web app uses session cookies; the mobile app uses access tokens and refresh token rotation. Users can manage devices, link identities, change recovery contacts, and recover accounts.
 
-### 2.1. Kiến trúc giả định
+### 2.1. Hypothetical Architecture
 
-| Thành phần | Trách nhiệm | Event cần phát |
+| Component | Responsibility | Events to Emit |
 | --- | --- | --- |
-| Web/Mobile Gateway | Nhận request và áp dụng rate limit | Request accepted/limited, client context. |
-| Identity Service | Điều phối login và policy | Login requested/success/failure, risk decision. |
-| Credential Store | Lưu password verifier và credential metadata | Credential changed/enrolled/revoked, không log secret. |
-| MFA Service | Tạo và xác minh challenge | Challenge issued/approved/denied/expired. |
-| Passkey Service | Xác minh WebAuthn registration/assertion | Registration/assertion success/failure. |
-| Authorization Server | Cấp và thu hồi token/grant | Token issued/rotated/revoked/reuse detected. |
-| Session Service | Tạo, rotate, expire và revoke session | Session lifecycle event. |
-| Recovery Service | Khôi phục tài khoản | Recovery requested/verified/completed/denied. |
-| Identity Link Service | Liên kết/gỡ external identity | Identity linked/unlinked/denied. |
-| Risk Engine | Phân tích tín hiệu và quyết định step-up/deny | Risk evaluated, step-up required, policy deny. |
-| Audit Outbox/Collector | Nhận, kiểm tra và vận chuyển event | Ingestion, schema rejection, queue health. |
-| Audit Store | Lưu record cần truy vết | Durable audit record, integrity checkpoint. |
-| Detection Engine/SIEM | Correlation và phát hiện hành vi | Detection match, alert created/suppressed. |
-| Notification/Case Service | Chuyển alert và quản lý xử lý | Alert delivered/acknowledged/escalated/closed. |
-| Course API | Kiểm tra quyền truy cập tài nguyên | Access allowed/denied cho hành động nhạy cảm. |
+| Web/Mobile Gateway | Receives requests and applies rate limits | Request accepted/limited, client context. |
+| Identity Service | Coordinates login and policy | Login requested/success/failure, risk decisions. |
+| Credential Store | Stores password verifiers and credential metadata | Credential changed/enrolled/revoked, never log secrets. |
+| MFA Service | Generates and verifies challenges | Challenge issued/approved/denied/expired. |
+| Passkey Service | Verifies WebAuthn registration/assertion | Registration/assertion success/failure. |
+| Authorization Server | Issues and revokes tokens/grants | Token issued/rotated/revoked/reuse detected. |
+| Session Service | Creates, rotates, expires, and revokes sessions | Session lifecycle events. |
+| Recovery Service | Account recovery | Recovery requested/verified/completed/denied. |
+| Identity Link Service | Links/unlinks external identities | Identity linked/unlinked/denied. |
+| Risk Engine | Analyzes signals and decides step-up/deny | Risk evaluated, step-up required, policy deny. |
+| Audit Outbox/Collector | Receives, validates, and transports events | Ingestion, schema rejection, queue health. |
+| Audit Store | Persists traceable records | Durable audit records, integrity checkpoints. |
+| Detection Engine/SIEM | Correlation and behavioral detection | Detection matches, alerts created/suppressed. |
+| Notification/Case Service | Routes alerts and manages handling | Alert delivered/acknowledged/escalated/closed. |
+| Course API | Enforces resource access permissions | Access allowed/denied for sensitive actions. |
 
-### 2.2. Luồng cần bảo vệ
+### 2.2. Flows to Protect
 
-- Login password: nhận request, kiểm tra account, verify password, áp risk policy, yêu cầu MFA nếu cần, tạo session/token.
-- Login passkey: tạo challenge, xác minh assertion, kiểm tra user verification và tạo session.
-- MFA: phát challenge, nhận approval/OTP, xác minh đúng transaction và giới hạn replay.
-- Token refresh: kiểm tra refresh token, rotate token family, phát hiện reuse.
-- Session: tạo, rotate, expire và revoke.
-- Credential management: thêm/gỡ passkey, TOTP, security key hoặc push factor.
-- Account recovery: yêu cầu proof, thay recovery factor và kết thúc recovery.
-- Identity linking: xác minh identity hiện tại và provider mới trước khi link.
-- Admin action: thay đổi authentication policy, reset factor hoặc hỗ trợ recovery.
+- Password login: receive request, check account, verify password, apply risk policy, demand MFA if needed, create session/token.
+- Passkey login: generate challenge, verify assertion, verify user verification, and create session.
+- MFA: issue challenge, receive approval/OTP, verify matching transaction, and limit replay.
+- Token refresh: validate refresh token, rotate token family, detect reuse.
+- Session: create, rotate, expire, and revoke.
+- Credential management: add/remove passkeys, TOTP, security keys, or push factors.
+- Account recovery: demand proof, replace recovery factor, and conclude recovery.
+- Identity linking: verify current identity and new provider prior to linking.
+- Admin actions: alter authentication policy, reset factors, or assist recovery.
 
-Không phải mỗi request đều cần một audit record dài. Hãy chọn các sự kiện có ý nghĩa bảo mật, quyết định policy, thay đổi trạng thái hoặc tạo bằng chứng điều tra. Metric và trace bổ sung khả năng vận hành nhưng không thay thế audit record bắt buộc.
+Not every request needs a verbose audit record. Select events carrying security significance, policy decisions, state changes, or investigative evidence. Metrics and traces complement operations yet never replace mandatory audit records.
 
-## 3. Phạm vi, tài sản và threat model
+## 3. Scope, Assets, and Threat Model
 
-Trước khi cấu hình công cụ, xác định điều gì cần phát hiện và hậu quả nếu không phát hiện.
+Before configuring tools, define what must be detected and the consequences of missing it.
 
-### 3.1. Tài sản
+### 3.1. Assets
 
-| Tài sản | Hậu quả nếu bị lạm dụng | Audit cần hỗ trợ |
+| Asset | Impact if Abused | Auditing Needed |
 | --- | --- | --- |
-| Account và identity | Account takeover, impersonation | Login, recovery, identity link và account state. |
-| Password verifier | Offline cracking nếu database bị lộ | Thay đổi credential và truy cập quản trị kho credential, không ghi verifier vào event. |
-| MFA factor | Bypass MFA, fatigue, factor takeover | Enrollment, challenge, approval, deny, remove và recovery. |
-| Passkey | Đăng nhập trái phép nếu credential bị liên kết sai | Registration, assertion, revoke và credential reference. |
-| Session | Duy trì quyền truy cập sau login | Created, rotated, expired, revoked và replay signal. |
-| Token/grant | API access và persistence | Issued, rotated, revoked, reuse và client/scope context. |
-| Recovery channel | Chiếm tài khoản qua reset | Contact change, proof, recovery completion và notification. |
-| Identity link | Đăng nhập qua provider không mong muốn | Issuer/subject reference, actor, subject và link state. |
-| Audit evidence | Mất khả năng điều tra hoặc che giấu hành động | Event completeness, integrity, access và retention. |
+| Account and identity | Account takeover, impersonation | Login, recovery, identity link, and account state. |
+| Password verifier | Offline cracking if database leaks | Credential changes and admin access to credential store, without logging verifiers. |
+| MFA factor | MFA bypass, fatigue, factor takeover | Enrollment, challenge, approval, denial, removal, and recovery. |
+| Passkey | Unauthorized sign-in if credential misbound | Registration, assertion, revocation, and credential reference. |
+| Session | Persistent post-login access | Created, rotated, expired, revoked, and replay signals. |
+| Token/grant | API access and persistence | Issued, rotated, revoked, reuse, and client/scope context. |
+| Recovery channel | Account takeover via reset | Contact change, proof, recovery completion, and notifications. |
+| Identity link | Sign-in through unintended provider | Issuer/subject reference, actor, subject, and link state. |
+| Audit evidence | Loss of investigative capability or cover-ups | Event completeness, integrity, access, and retention. |
 
-### 3.2. Threat scenario cần phát hiện
+### 3.2. Threat Scenarios to Detect
 
-1. Brute force: nhiều password được thử cho một account.
-2. Password spraying: một số password được thử trên nhiều account.
-3. Credential stuffing: cặp credential bị lộ được thử trên nhiều account.
-4. MFA fatigue: nhiều challenge được gửi rồi một challenge được approve.
-5. Enrollment takeover: session bị chiếm dùng để thêm authenticator mới.
-6. Recovery abuse: recovery contact hoặc factor bị thay trái phép.
-7. Token replay: refresh token đã rotate được dùng lại.
-8. Session abuse: session được sử dụng từ context rủi ro hoặc sau revoke.
-9. Identity-link abuse: external identity được liên kết mà không có proof phù hợp.
-10. Privileged misuse: admin thay đổi policy hoặc reset factor ngoài quy trình.
-11. Audit tampering/loss: event bị sửa, xóa, rơi hoặc pipeline ngừng phát.
-12. Alert fatigue: quá nhiều alert trùng hoặc ít context khiến analyst bỏ qua.
+1. Brute force: many passwords tried against one account.
+2. Password spraying: a few passwords tried across many accounts.
+3. Credential stuffing: leaked credential pairs tried across many accounts.
+4. MFA fatigue: repeated challenges sent until one is approved.
+5. Enrollment takeover: hijacked session used to enroll a new authenticator.
+6. Recovery abuse: recovery contact or factor changed unauthorizedly.
+7. Token replay: rotated refresh token reused.
+8. Session abuse: session used from risky context or after revocation.
+9. Identity-link abuse: external identity linked without proper proof.
+10. Privileged misuse: admin alters policy or resets factors out of process.
+11. Audit tampering/loss: events modified, deleted, dropped, or pipeline stops emitting.
+12. Alert fatigue: excessive duplicate or low-context alerts causing analysts to ignore them.
 
-### 3.3. Giả định và giới hạn
+### 3.3. Assumptions and Limits
 
-IP, geolocation, user-agent, device fingerprint và ASN là tín hiệu risk, không phải bằng chứng chắc chắn về danh tính. Một IP có thể đại diện cho nhiều người qua NAT; một người dùng có thể đổi mạng hoặc dùng VPN. Alert nên kết hợp nhiều tín hiệu, hành động thực tế, lịch sử account và policy outcome. Không tự động khóa tài khoản chỉ vì một IP lạ.
+IP, geolocation, user-agent, device fingerprint, and ASN are risk signals, not definitive proof of identity. One IP can represent many users behind NAT; one user can switch networks or use a VPN. Alerts should combine multiple signals, actual actions, account history, and policy outcomes. Never automatically lock accounts solely over an unfamiliar IP.
 
-## 4. Phân biệt audit, log, metric, trace và alert
+## 4. Distinguishing Audit, Log, Metric, Trace, and Alert
 
-| Loại dữ liệu | Trả lời câu hỏi | Ví dụ |
+| Data Type | Question Answered | Example |
 | --- | --- | --- |
-| Audit event | Ai đã làm gì, với đối tượng nào, lúc nào và kết quả gì? | Admin reset MFA cho một account. |
-| Application log | Code/service đã gặp điều gì khi chạy? | Credential database query timeout. |
-| Metric | Tần suất, tỷ lệ và độ trễ thay đổi ra sao? | Login failure rate trong 5 phút. |
-| Distributed trace | Một request đi qua service nào và chậm ở đâu? | Login từ gateway tới identity/MFA/session service. |
-| Alert | Tín hiệu nào cần người hoặc hệ thống xử lý? | Refresh token reuse trên token family. |
-| Incident/case | Ai đang điều tra, evidence nào được thu thập và xử lý đến đâu? | Case nghi ngờ account takeover. |
+| Audit event | Who did what, to which object, when, and with what result? | Admin reset MFA for an account. |
+| Application log | What did code/service encounter at runtime? | Credential database query timeout. |
+| Metric | How do frequency, rates, and latency change? | Login failure rate over 5 minutes. |
+| Distributed trace | Which services did a request traverse and where was it slow? | Login from gateway to identity/MFA/session services. |
+| Alert | Which signal requires human or automated action? | Refresh token reuse on a token family. |
+| Incident/case | Who is investigating, what evidence was gathered, and what is the status? | Suspected account takeover case. |
 
-Một audit event có schema và semantics ổn định. Application log thường phục vụ debug và có thể thay đổi theo code. Metric tổng hợp dữ liệu, không đủ để dựng lại một hành động cụ thể. Trace có thể sampling và không nên là nguồn duy nhất cho audit. Alert là kết quả của detection rule; không phải mọi event đều cần tạo alert.
+An audit event has a stable schema and semantics. Application logs serve debugging and change with code. Metrics aggregate counts and cannot reconstruct specific actions. Traces may be sampled and must not be the sole audit source. Alerts are detection rule outputs; not every event should raise an alert.
 
-## 5. Thiết kế event taxonomy
+## 5. Designing an Event Taxonomy
 
-Tên event phải ổn định, dễ query và không chứa dữ liệu động như email, IP hoặc username. Chọn quy ước nhất quán theo category và action/outcome.
+Event names must be stable, query-friendly, and free of dynamic data such as email, IP, or username. Adopt a consistent convention by category and action/outcome.
 
-| Category | Event type | Khi nào phát |
+| Category | Event Type | When Emitted |
 | --- | --- | --- |
-| authentication | login.requested | Login request được nhận. |
-| authentication | login.success | Toàn bộ authentication policy hoàn tất. |
-| authentication | login.failure | Flow kết thúc thất bại. |
-| authentication | password.verification.success | Password factor đúng, nhưng chưa chắc login hoàn tất. |
-| authentication | password.verification.failure | Password factor không hợp lệ. |
-| authentication | step_up.required | Policy yêu cầu xác thực tăng cường. |
-| mfa | challenge.issued | Challenge được tạo/gửi. |
-| mfa | challenge.approved | Challenge được xác minh thành công. |
-| mfa | challenge.denied | Người dùng từ chối hoặc factor không chấp nhận. |
-| mfa | challenge.expired | Challenge hết hạn. |
-| credential | passkey.enrolled | Passkey được xác minh và lưu thành công. |
-| credential | passkey.revoked | Passkey bị thu hồi. |
-| credential | totp.enrolled | TOTP factor được xác minh và kích hoạt. |
-| credential | factor.removed | Factor bị gỡ. |
-| token | access_token.issued | Access token được cấp. |
-| token | refresh_token.rotated | Refresh token được rotate. |
-| token | refresh_token.reuse_detected | Token đã rotate bị dùng lại. |
-| token | grant.revoked | Grant/token family bị thu hồi. |
-| session | session.created | Session được tạo. |
-| session | session.rotated | Session identifier được đổi. |
-| session | session.revoked | Session bị thu hồi. |
-| recovery | recovery.requested | Yêu cầu recovery được tiếp nhận. |
-| recovery | recovery.completed | Proof đạt và recovery commit. |
-| recovery | recovery.denied | Recovery bị từ chối. |
-| identity | identity.linked | External identity được liên kết. |
-| identity | identity.unlinked | External identity bị gỡ. |
-| account | recovery_contact.changed | Recovery contact thay đổi. |
-| admin | authentication_policy.changed | Admin thay đổi policy xác thực. |
-| authorization | resource.access.denied | Resource access bị từ chối. |
-| audit | event.ingestion.failed | Event không được ingest theo contract. |
-| audit | pipeline.coverage_gap | Có khoảng thời gian hoặc nguồn event bị thiếu. |
+| `authentication` | `login.requested` | Login request received. |
+| `authentication` | `login.success` | Entire authentication policy completed. |
+| `authentication` | `login.failure` | Flow ended in failure. |
+| `authentication` | `password.verification.success` | Password factor valid, though login may not yet be complete. |
+| `authentication` | `password.verification.failure` | Password factor invalid. |
+| `authentication` | `step_up.required` | Policy demanded elevated authentication. |
+| `mfa` | `challenge.issued` | Challenge generated/sent. |
+| `mfa` | `challenge.approved` | Challenge verified successfully. |
+| `mfa` | `challenge.denied` | User rejected or factor declined. |
+| `mfa` | `challenge.expired` | Challenge expired. |
+| `credential` | `passkey.enrolled` | Passkey verified and persisted. |
+| `credential` | `passkey.revoked` | Passkey revoked. |
+| `credential` | `totp.enrolled` | TOTP factor verified and activated. |
+| `credential` | `factor.removed` | Factor removed. |
+| `token` | `access_token.issued` | Access token issued. |
+| `token` | `refresh_token.rotated` | Refresh token rotated. |
+| `token` | `refresh_token.reuse_detected` | Already rotated token reused. |
+| `token` | `grant.revoked` | Grant/token family revoked. |
+| `session` | `session.created` | Session created. |
+| `session` | `session.rotated` | Session identifier changed. |
+| `session` | `session.revoked` | Session revoked. |
+| `recovery` | `recovery.requested` | Recovery request received. |
+| `recovery` | `recovery.completed` | Proof passed and recovery committed. |
+| `recovery` | `recovery.denied` | Recovery denied. |
+| `identity` | `identity.linked` | External identity linked. |
+| `identity` | `identity.unlinked` | External identity unlinked. |
+| `account` | `recovery_contact.changed` | Recovery contact updated. |
+| `admin` | `authentication_policy.changed` | Admin changed authentication policy. |
+| `authorization` | `resource.access.denied` | Resource access denied. |
+| `audit` | `event.ingestion.failed` | Event failed contract ingestion. |
+| `audit` | `pipeline.coverage_gap` | Time gap or missing event source detected. |
 
-### 5.1. Quy tắc semantics
+### 5.1. Semantic Rules
 
-- Phát event tại nơi quyết định được thực hiện, không chỉ tại UI.
-- Phân biệt attempt, factor result và final login result.
-- Chỉ phát login.success sau khi policy authentication hoàn tất; nếu session issuance là điều kiện thành công thì chờ session được tạo.
-- Dùng event riêng cho denied, failure, expired, cancelled và error nếu chúng có ý nghĩa khác nhau.
-- Không phát event thành công trước khi trạng thái được commit.
-- Event admin phải có actor và subject riêng.
-- Event recovery phải phân biệt request, proof verification và completion.
-- Ghi policy version để giải thích quyết định ở thời điểm xảy ra.
-- Định nghĩa owner và contract cho từng event type.
+- Emit events where decisions occur, not merely in the UI.
+- Distinguish attempts, factor results, and final login outcomes.
+- Emit `login.success` only after authentication policy completes; if session issuance is required for success, wait until the session is created.
+- Use distinct events for denied, failure, expired, cancelled, and error when their meanings differ.
+- Never emit success events before state commits.
+- Admin events must include separate actor and subject.
+- Recovery events must separate request, proof verification, and completion.
+- Record policy version to explain the decision at the time it occurred.
+- Define owners and contracts for every event type.
 
-### 5.2. Sự kiện không nên bị gộp
+### 5.2. Events That Must Not Be Conflated
 
-Password verification success không đồng nghĩa login success nếu MFA còn pending. MFA challenge issued không đồng nghĩa challenge đã tới thiết bị. Token request nhận được không đồng nghĩa token đã được cấp. Recovery requested không đồng nghĩa tài khoản đã được khôi phục. Identity link started không đồng nghĩa identity đã được liên kết.
+Password verification success does not equal login success while MFA is still pending. MFA challenge issued does not guarantee the challenge reached the device. Token request received does not mean a token was issued. Recovery requested does not mean the account was recovered. Identity link started does not mean an identity was linked.
 
-Nếu gộp các trạng thái này thành một event chung, dashboard và alert có thể đưa ra kết luận sai. Hãy phát event theo trạng thái thực tế, có outcome và reason code.
+Collapsing these states into one generic event leads dashboards and alerts to wrong conclusions. Emit events reflecting actual state with explicit outcomes and reason codes.
 
-## 6. Thiết kế event schema
+## 6. Designing the Event Schema
 
-Một event tối thiểu cần có định danh, loại sự kiện, thời gian, actor, subject, kết quả, nguồn phát và correlation. Thêm context theo nguyên tắc cần biết.
+A minimal event needs an identifier, event type, timestamp, actor, subject, outcome, emitting source, and correlation. Add context on a need-to-know basis.
 
-| Field | Mục đích | Quy tắc |
+| Field | Purpose | Rule |
 | --- | --- | --- |
-| event_id | Định danh duy nhất | Sinh ở producer hoặc outbox; ổn định khi retry. |
-| schema_version | Version schema | Consumer phải xử lý version được hỗ trợ. |
-| event_type | Taxonomy event | Không chứa PII/secret. |
-| occurred_at | Thời điểm producer ghi nhận sự kiện | UTC, server clock đồng bộ. |
-| observed_at | Thời điểm collector nhận event | Do collector bổ sung. |
-| actor | Principal/service thực hiện | Dùng internal reference. |
-| subject | Account/identity bị tác động | Dùng pseudonymous/internal reference. |
-| target | Credential/session/token/resource bị tác động | Reference không thể dùng để truy cập. |
-| outcome | success/failure/denied/pending/expired/error | Enum có tài liệu. |
-| reason_code | Lý do chuẩn hóa | Không chứa input hoặc secret. |
-| auth_method | Password/passkey/TOTP/certificate/SSO | Ghi phương thức thực tế. |
-| client_id | Ứng dụng gọi | Client đã đăng ký. |
-| source_service | Producer | Tên service và version. |
-| tenant_ref | Tenant liên quan | Chỉ ghi khi cần phân tách điều tra. |
-| network_context | Context mạng | Tối thiểu hóa, pseudonymize khi phù hợp. |
-| device_context | Platform/browser/device class | Không coi fingerprint là proof. |
-| session_ref | Tham chiếu session | Không phải raw cookie/session ID. |
-| credential_ref | Tham chiếu credential | Không phải password, seed hay private key. |
-| token_family_ref | Tham chiếu token family | Không phải token value. |
-| correlation_id | Liên kết các bước trong một flow | Không dùng làm secret. |
-| trace_id | Liên kết distributed trace | Audit không phụ thuộc trace sampling. |
-| policy_version | Policy đã quyết định | Hữu ích cho điều tra và reproducibility. |
+| `event_id` | Unique identifier | Generated at producer or outbox; stable across retries. |
+| `schema_version` | Schema version | Consumers must handle supported versions. |
+| `event_type` | Taxonomy event | Contains no PII/secrets. |
+| `occurred_at` | Time producer recorded event | UTC, synchronized server clock. |
+| `observed_at` | Time collector received event | Added by collector. |
+| `actor` | Acting principal/service | Use internal reference. |
+| `subject` | Affected account/identity | Use pseudonymous/internal reference. |
+| `target` | Affected credential/session/token/resource | Non-usable reference for access. |
+| `outcome` | `success`/`failure`/`denied`/`pending`/`expired`/`error` | Documented enum. |
+| `reason_code` | Standardized reason | Contains no input or secret. |
+| `auth_method` | `password`/`passkey`/`TOTP`/`certificate`/`SSO` | Record actual method. |
+| `client_id` | Calling application | Registered client. |
+| `source_service` | Producer | Service name and version. |
+| `tenant_ref` | Relevant tenant | Include only when needed for investigative isolation. |
+| `network_context` | Network context | Minimized, pseudonymized when fit. |
+| `device_context` | Platform/browser/device class | Never treat fingerprint as proof. |
+| `session_ref` | Session reference | Not raw cookie/session ID. |
+| `credential_ref` | Credential reference | Not password, seed, or private key. |
+| `token_family_ref` | Token family reference | Not token value. |
+| `correlation_id` | Links steps within a flow | Not used as a secret. |
+| `trace_id` | Links distributed trace | Auditing does not depend on trace sampling. |
+| `policy_version` | Governing policy | Useful for investigation and reproducibility. |
 
-### 6.1. Event mẫu
+### 6.1. Sample Event
 
 ~~~json
 {
@@ -235,62 +235,62 @@ Một event tối thiểu cần có định danh, loại sự kiện, thời gia
 }
 ~~~
 
-Đây là dữ liệu giả lập. Các reference là định danh nội bộ không dùng để xác thực. Nếu điều tra cần IP gốc hoặc định danh trực tiếp, lưu ở vùng dữ liệu riêng với quyền và retention chặt hơn; không mặc định đưa chúng vào mọi event hoặc alert.
+This is hypothetical data. References are internal identifiers unusable for authentication. If investigations need raw IPs or direct identifiers, store them in a separate zone with tighter access and retention; do not include them in every event or alert by default.
 
-### 6.2. Actor và subject
+### 6.2. Actor and Subject
 
-Actor là principal hoặc service thực hiện hành động. Subject là account/identity chịu tác động. Ví dụ admin reset MFA cho user: actor là admin, subject là user. Nếu risk engine tự động revoke session, actor có thể là risk-engine service và subject là account. Không gán mọi event cho user chỉ vì thao tác được khởi tạo từ UI.
+Actor is the principal or service performing the action. Subject is the affected account/identity. For instance, an admin resetting MFA for a user: actor is the admin, subject is the user. If the risk engine automatically revokes a session, actor may be the `risk-engine` service and subject is the account. Do not attribute every event to the user merely because it was UI-triggered.
 
-### 6.3. Outcome và reason code
+### 6.3. Outcome and Reason Code
 
-Outcome nên có tập enum nhỏ, ổn định: success, failure, denied, pending, expired, cancelled, error. Reason code như INVALID_CREDENTIAL, MFA_CHALLENGE_EXPIRED, TOKEN_REUSE, ACCOUNT_DISABLED hoặc RISK_POLICY_DENY giúp query và correlation.
+Outcome should use a small, stable enum: `success`, `failure`, `denied`, `pending`, `expired`, `cancelled`, `error`. Reason codes like `INVALID_CREDENTIAL`, `MFA_CHALLENGE_EXPIRED`, `TOKEN_REUSE`, `ACCOUNT_DISABLED`, or `RISK_POLICY_DENY` aid querying and correlation.
 
-Không đưa password người dùng nhập, OTP, stack trace, raw request hoặc nội dung support ticket vào reason code. UI có thể dùng thông báo chung để tránh account enumeration, trong khi audit event giữ reason code nội bộ.
+Never put user-entered passwords, OTPs, stack traces, raw requests, or support ticket text into reason codes. UI may show generic notices to prevent account enumeration while audit events retain internal reason codes.
 
-### 6.4. occurred_at và observed_at
+### 6.4. `occurred_at` and `observed_at`
 
-occurred_at là thời điểm producer ghi nhận hành động; observed_at là thời điểm collector nhận event. Hai timestamp giúp đo queue delay, clock skew và event đến muộn. Dùng UTC, đồng bộ server clock và không tin client timestamp là nguồn chuẩn. Nếu cần client time để điều tra, lưu riêng và đánh dấu untrusted.
+`occurred_at` is when the producer recorded the action; `observed_at` is when the collector received the event. Having both timestamps measures queue lag, clock skew, and late arrivals. Use UTC, synchronize server clocks, and never trust client timestamps as authoritative. If client time is needed for investigation, store it separately marked untrusted.
 
-## 7. Phân loại dữ liệu và redaction
+## 7. Data Classification and Redaction
 
-Audit event phải đủ dùng cho bảo mật nhưng không trở thành kho credential.
+Audit events must suffice for security without becoming a credential vault.
 
-### 7.1. Tuyệt đối không ghi raw secret
+### 7.1. Never Log Raw Secrets
 
-Không ghi:
-- Password hoặc password reset secret.
-- OTP/TOTP code, TOTP seed, QR provisioning URI.
-- Recovery code chưa sử dụng.
-- Access token, refresh token, ID token hoặc authorization code.
-- Session cookie, raw session ID hoặc CSRF secret.
-- API key, client secret, private key hoặc signing key.
-- PKCE code verifier, DPoP private key hoặc biometric template.
-- Authorization, Cookie và Set-Cookie header nguyên vẹn.
-- Request/response body có thể chứa secret.
+Never log:
+- Passwords or password reset secrets.
+- OTP/TOTP codes, TOTP seeds, QR provisioning URIs.
+- Unused recovery codes.
+- Access tokens, refresh tokens, ID tokens, or authorization codes.
+- Session cookies, raw session IDs, or CSRF secrets.
+- API keys, client secrets, private keys, or signing keys.
+- PKCE code verifiers, DPoP private keys, or biometric templates.
+- Intact `Authorization`, `Cookie`, and `Set-Cookie` headers.
+- Request/response bodies that may contain secrets.
 
-Không chỉ redaction ở dashboard. Secret phải được loại bỏ tại producer, framework logging, gateway, APM agent và collector trước khi ingest. Nếu secret đã vào queue hoặc storage, ẩn nó ở UI không giải quyết được sự cố.
+Do not redact only in the dashboard. Secrets must be stripped at the producer, logging framework, gateway, APM agent, and collector before ingestion. Once a secret enters a queue or storage, hiding it in the UI does not resolve the incident.
 
-### 7.2. PII và network context
+### 7.2. PII and Network Context
 
-Email, phone, IP, user-agent, vị trí và device identifier có thể là dữ liệu cá nhân. Trước khi ghi, xác định:
-- Mục đích phát hiện/điều tra.
-- Field tối thiểu cần dùng.
-- Ai được xem dữ liệu trực tiếp.
-- Có thể dùng internal reference hoặc pseudonymization không.
-- Retention bao lâu.
-- Cách xóa khỏi replica, index và export.
+Email, phone, IP, user-agent, location, and device identifiers may constitute personal data. Before logging, determine:
+- Detection/investigative purpose.
+- Minimal fields required.
+- Who can view direct data.
+- Whether internal references or pseudonymization can be used.
+- Retention period.
+- How to delete from replicas, indices, and exports.
 
-Pseudonymization không tự động biến dữ liệu thành anonymous. Nếu reference có thể liên kết ngược về người dùng, vẫn phải bảo vệ như dữ liệu cá nhân.
+Pseudonymization does not automatically make data anonymous. If references can link back to individuals, protect them as personal data.
 
-### 7.3. Kiểm thử redaction
+### 7.3. Testing Redaction
 
-Tạo test payload cố ý có marker giả lập ở các trường nhạy cảm, ví dụ TEST_PASSWORD_MARKER, TEST_TOKEN_MARKER và TEST_OTP_MARKER. Sau khi đi qua producer, collector, queue, storage, SIEM và alert, tìm marker ở mọi nơi. Kết quả mong đợi là không marker nào xuất hiện. Không dùng secret thật làm marker test.
+Construct test payloads intentionally populated with synthetic markers in sensitive fields, e.g., `TEST_PASSWORD_MARKER`, `TEST_TOKEN_MARKER`, and `TEST_OTP_MARKER`. After passing through producer, collector, queue, storage, SIEM, and alerts, search everywhere for those markers. Expected result: zero markers found. Never use real secrets as test markers.
 
-## 8. Phát event đáng tin cậy từ producer
+## 8. Reliably Emitting Events from Producers
 
-Event nên được tạo tại điểm quyết định hoặc thay đổi trạng thái. Không dựa vào frontend để tuyên bố login thành công.
+Events should be emitted at decision or state-change points. Never rely on the frontend to declare login success.
 
-### 8.1. Điểm phát trong login flow
+### 8.1. Emission Points in the Login Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -323,18 +323,18 @@ sequenceDiagram
     end
 ~~~
 
-Nếu session creation thất bại sau khi factor hợp lệ, phát event riêng cho lỗi provisioning/session. Không ghi login.success trước khi toàn bộ điều kiện thành công đã commit theo semantics của hệ thống.
+If session creation fails after a valid factor, emit a dedicated provisioning/session error event. Do not log `login.success` before all success criteria commit per system semantics.
 
-### 8.2. Transactional outbox
+### 8.2. Transactional Outbox
 
-Một lỗi phổ biến là cập nhật database thành công nhưng process crash trước khi gửi event, hoặc gửi event thành công rồi transaction database rollback. Transactional outbox giảm khoảng trống này:
+A common failure occurs when the database updates successfully but the process crashes before emitting the event, or the event publishes before the database transaction rolls back. A transactional outbox narrows this gap:
 
-1. Trong cùng transaction với thay đổi trạng thái, ghi audit event/outbox row.
-2. Commit state và outbox atomically.
-3. Worker đọc outbox và gửi event tới durable broker.
-4. Sau khi broker xác nhận, đánh dấu outbox row đã publish.
-5. Nếu worker crash, retry cùng event_id.
-6. Consumer deduplicate theo event_id.
+1. In the same transaction as the state change, write the audit event/outbox row.
+2. Commit state and outbox atomically.
+3. A worker reads the outbox and sends events to a durable broker.
+4. After broker acknowledgement, mark the outbox row published.
+5. If the worker crashes, retry with the same `event_id`.
+6. Consumers deduplicate by `event_id`.
 
 ~~~mermaid
 flowchart LR
@@ -348,15 +348,15 @@ flowchart LR
     C --> D[Detection engine]
 ~~~
 
-Outbox không tự bảo đảm mọi hệ thống exactly-once. Mô hình thường là at-least-once; consumer phải idempotent. Định nghĩa retention cho outbox, xử lý poison message và cảnh báo khi publish backlog tăng.
+An outbox does not automatically yield exactly-once across every system. The typical guarantee is at-least-once; consumers must be idempotent. Define outbox retention, handle poison messages, and alert when publish backlogs grow.
 
-### 8.3. Event producer authentication
+### 8.3. Event Producer Authentication
 
-Collector không nên tin event chỉ vì request tới từ mạng nội bộ. Dùng service identity/mTLS hoặc cơ chế workload identity phù hợp; giới hạn producer được phép phát event type nào; validate schema, size, timestamp range và source metadata. Không cho client browser tự gửi event login.success hoặc session.revoked để tạo audit evidence.
+Collectors must not trust events solely because requests come from an internal network. Use service identity/mTLS or suitable workload identity; restrict which event types each producer may emit; validate schema, size, timestamp range, and source metadata. Never let client browsers submit `login.success` or `session.revoked` events as audit evidence.
 
-## 9. Pipeline ingest, normalize và store
+## 9. Ingestion, Normalization, and Storage Pipeline
 
-Pipeline tham khảo:
+Reference pipeline:
 
 ~~~mermaid
 flowchart TD
@@ -371,171 +371,171 @@ flowchart TD
     A --> I[Investigation and reporting]
 ~~~
 
-### 9.1. Ingestion gateway
+### 9.1. Ingestion Gateway
 
-Gateway cần:
-- Xác thực producer.
-- Kiểm tra schema/version và event type allowlist.
-- Giới hạn kích thước, tốc độ và field cardinality.
-- Reject hoặc quarantine event không hợp lệ.
-- Gắn observed_at và ingestion metadata.
-- Redact/drop field không được phép.
-- Trả status rõ cho producer và theo dõi rejection.
+The gateway should:
+- Authenticate producers.
+- Validate schema/version and event type allowlist.
+- Enforce size, rate, and field cardinality limits.
+- Reject or quarantine invalid events.
+- Attach `observed_at` and ingestion metadata.
+- Redact/drop disallowed fields.
+- Return explicit statuses to producers and monitor rejections.
 
-Không âm thầm bỏ event sai schema. Quarantine cần quyền truy cập hẹp và retention ngắn; payload quarantine cũng phải redacted.
+Never silently drop schema-invalid events. Quarantine needs narrow access and short retention; quarantined payloads must also be redacted.
 
-### 9.2. Queue và consumer
+### 9.2. Queue and Consumer
 
-- Dùng durable queue cho event cần audit.
-- Có retry/backoff và dead-letter queue.
-- Theo dõi queue depth, oldest message age và publish failure.
-- Consumer dùng event_id để deduplicate.
-- Xử lý event đến muộn và out-of-order theo occurred_at/correlation.
-- Không giả định thứ tự arrival là thứ tự nghiệp vụ.
-- Có replay procedure và kiểm tra duplicate sau replay.
-- Giới hạn retry để poison event không chặn cả partition.
+- Use durable queues for auditable events.
+- Include retry/backoff and dead-letter queues.
+- Monitor queue depth, oldest message age, and publish failures.
+- Consumers deduplicate using `event_id`.
+- Handle late and out-of-order events by `occurred_at`/correlation.
+- Never assume arrival order matches business order.
+- Maintain a replay procedure and test for duplicates post-replay.
+- Cap retries so poison events do not block entire partitions.
 
-### 9.3. Audit store
+### 9.3. Audit Store
 
-Audit store cần:
-- Encryption in transit và at rest.
-- Append-only hoặc immutable retention khi phù hợp.
-- Tách quyền ingest, query, export, retention admin và deletion.
-- Audit mọi lần đọc/export và thay đổi policy.
-- Index theo event type, subject reference, time, correlation và tenant.
-- Backup độc lập và kiểm thử restore.
-- Retention theo mục đích, rủi ro và yêu cầu pháp lý.
-- Quy trình legal hold và xóa theo policy.
+The audit store needs:
+- Encryption in transit and at rest.
+- Append-only or immutable retention where appropriate.
+- Separation of ingest, query, export, retention admin, and deletion permissions.
+- Auditing of all reads/exports and policy changes.
+- Indexing by event type, subject reference, time, correlation, and tenant.
+- Independent backups and restore tests.
+- Retention by purpose, risk, and legal obligations.
+- Legal hold and policy-driven deletion processes.
 
-Không giữ mọi event vô thời hạn. Có thể tách security audit, operational telemetry và analytics để có retention/access policy khác nhau.
+Do not retain all events forever. Separate security audits, operational telemetry, and analytics to apply distinct retention/access policies.
 
-## 10. Tính toàn vẹn và khả năng truy vết
+## 10. Integrity and Traceability
 
-Audit chỉ có giá trị khi người điều tra có cơ sở tin rằng record không bị sửa hoặc xóa âm thầm.
+Audits are valuable only when investigators have grounds to trust records have not been silently altered or deleted.
 
-Các kiểm soát:
-- Append-only storage hoặc WORM/retention lock theo yêu cầu.
-- Tách quyền producer, storage administrator và investigator.
-- TLS cho truyền tải và encryption at rest.
-- Audit truy cập, export, delete, retention change và permission change.
-- Đồng bộ clock và theo dõi drift.
-- Hash/checkpoint/signature nếu threat model yêu cầu tamper evidence.
-- Backup ở failure domain độc lập và kiểm thử restore.
+Controls:
+- Append-only storage or WORM/retention locks per requirements.
+- Separation of duties among producer, storage administrator, and investigator.
+- TLS in transit and encryption at rest.
+- Auditing of access, exports, deletes, retention changes, and permission changes.
+- Synchronized clocks and drift monitoring.
+- Hashes/checkpoints/signatures if the threat model demands tamper evidence.
+- Backups in independent failure domains with restore drills.
 
-### 10.1. Hash chain minh họa
+### 10.1. Illustrative Hash Chain
 
 ~~~text
 record_hash[i] =
     H(canonical_event[i] || record_hash[i-1])
 ~~~
 
-Hash chain có thể phát hiện sửa record trong chuỗi, nhưng nếu attacker kiểm soát toàn bộ store và có thể viết lại cả chuỗi thì hash chain đơn lẻ không đủ. Cần checkpoint độc lập, signing key được bảo vệ hoặc immutable storage. Không tự nhận log là tamper-proof; mô tả đúng guarantee thực tế.
+A hash chain can detect tampering within the sequence, yet if an attacker controls the entire store and can rewrite the chain, a hash chain alone is insufficient. Independent checkpoints, protected signing keys, or immutable storage are needed. Do not claim logs are tamper-proof; accurately describe actual guarantees.
 
-### 10.2. Chain of custody
+### 10.2. Chain of Custody
 
-Khi mở incident:
-- Ghi incident ID và người thu thập evidence.
-- Giữ bản gốc read-only.
-- Ghi thời gian export, query và phạm vi dữ liệu.
-- Hash evidence package nếu cần.
-- Ghi mọi bản sao, chuyển giao và truy cập.
-- Không sửa event gốc để thêm nhận xét; tạo analyst note riêng.
-- Tách fact, hypothesis và conclusion.
+When opening an incident:
+- Record incident ID and evidence collector.
+- Keep original copies read-only.
+- Record export timestamps, queries, and data scope.
+- Hash evidence packages if required.
+- Log every copy, transfer, and access.
+- Never edit original events to add notes; create separate analyst notes.
+- Separate facts, hypotheses, and conclusions.
 
-## 11. Xây detection rule
+## 11. Building Detection Rules
 
-Detection rule biến chuỗi event thành tín hiệu cần xem xét. Mỗi rule phải xác định event đầu vào, window, grouping key, threshold/baseline, exclusions, severity, confidence, owner và runbook.
+Detection rules turn event streams into signals requiring review. Each rule must specify input events, window, grouping key, threshold/baseline, exclusions, severity, confidence, owner, and runbook.
 
-### 11.1. Login failure burst
+### 11.1. Login Failure Burst
 
-Phát hiện nhiều failure cho một account trong thời gian ngắn.
+Detects many failures against one account in a short period.
 
-| Thuộc tính | Thiết kế minh họa |
+| Attribute | Illustrative Design |
 | --- | --- |
-| Input | authentication.login.failure |
-| Window | 5 phút |
-| Grouping | subject_ref + client_id |
-| Threshold | Ví dụ 10 failure trong window |
-| Severity | Medium, tăng theo context |
-| Follow-up | Kiểm tra source diversity, sau đó có success hay không |
+| Input | `authentication.login.failure` |
+| Window | 5 minutes |
+| Grouping | `subject_ref` + `client_id` |
+| Threshold | e.g., 10 failures within window |
+| Severity | Medium, escalating with context |
+| Follow-up | Check source diversity and whether success followed |
 
-Không coi 10 là threshold production chung. Hiệu chỉnh theo baseline, tenant, client, traffic và rate limit hiện tại.
+Do not treat 10 as a universal production threshold. Tune against baselines, tenants, clients, traffic, and existing rate limits.
 
-### 11.2. Password spraying/credential stuffing
+### 11.2. Password Spraying / Credential Stuffing
 
-Phát hiện một nguồn hoặc nhóm nguồn thử nhiều account trong thời gian ngắn.
+Detects one source or source group probing many accounts in a short period.
 
-- Group theo source reference, client và time window.
-- Đếm distinct subject thay vì chỉ tổng request.
-- Kết hợp failure rate và success sau chuỗi failure.
-- So sánh theo ASN/network reputation nếu policy cho phép.
-- Giảm false positive từ NAT, corporate proxy, test traffic và shared devices.
-- Không chỉ dựa trên IP vì botnet có thể phân tán nguồn.
+- Group by source reference, client, and time window.
+- Count distinct subjects rather than just total requests.
+- Combine failure rates with successes following failure bursts.
+- Compare by ASN/network reputation if policy allows.
+- Reduce false positives from NAT, corporate proxies, test traffic, and shared devices.
+- Do not rely solely on IP since botnets distribute sources.
 
-### 11.3. MFA fatigue
+### 11.3. MFA Fatigue
 
-Phát hiện challenge liên tiếp bị deny/timeout rồi một challenge được approve.
+Detects repeated denied/timed-out challenges followed by an approval.
 
-- Input: mfa.challenge.issued, denied, expired, approved.
-- Group: subject_ref, factor_ref và login correlation.
-- Window: một khoảng ngắn theo policy.
-- Signal: số challenge, số deny/timeout, approve sau chuỗi bất thường.
-- Response: cooldown, step-up khác hoặc alert; không mặc định khóa account.
-- Context: app/client, challenge age, device reference và risk decision.
+- Input: `mfa.challenge.issued`, `denied`, `expired`, `approved`.
+- Group: `subject_ref`, `factor_ref`, and login correlation.
+- Window: short period per policy.
+- Signal: challenge count, deny/timeout count, approval after anomalous sequence.
+- Response: cooldown, alternate step-up, or alert; do not lock accounts by default.
+- Context: app/client, challenge age, device reference, and risk decision.
 
-### 11.4. Security change sau login rủi ro
+### 11.4. Security Changes After Risky Login
 
-Correlation các event:
-- Login success từ context mới hoặc risk score cao.
-- Recovery contact changed.
-- Identity linked.
+Correlate events:
+- `login.success` from a new context or high risk score.
+- `recovery_contact.changed`.
+- `identity.linked`.
 - Passkey/MFA factor enrolled.
 - Session/token created.
-- Sensitive API access ngay sau đó.
+- Sensitive API access immediately afterward.
 
-Một thay đổi đơn lẻ có thể hợp lệ. Tổ hợp nhiều thay đổi trong cùng flow/time window có thể tăng severity và yêu cầu review.
+A single change may be legitimate. A combination within the same flow/time window increases severity and warrants review.
 
-### 11.5. Refresh token reuse
+### 11.5. Refresh Token Reuse
 
-Khi refresh token đã rotate bị dùng lại:
-- Phát refresh_token.reuse_detected.
-- Group theo token_family_ref, client_id và subject_ref.
-- Revoke family/grant theo token policy.
-- Alert owner của authorization server.
-- Kiểm tra session/API activity liên quan.
-- Không đưa token value vào alert.
+When a rotated refresh token is reused:
+- Emit `refresh_token.reuse_detected`.
+- Group by `token_family_ref`, `client_id`, and `subject_ref`.
+- Revoke family/grant per token policy.
+- Alert authorization server owner.
+- Inspect related session/API activity.
+- Never include token values in alerts.
 
-### 11.6. Privileged action bất thường
+### 11.6. Unusual Privileged Actions
 
-Theo dõi:
-- Admin reset MFA hoặc recovery factor.
-- Authentication policy thay đổi.
-- Tạo/revoke API key hoặc grant.
-- Identity link thay đổi.
-- Bulk account unlock.
-- Export audit data hoặc thay retention/permission.
+Monitor:
+- Admin resetting MFA or recovery factors.
+- Authentication policy modifications.
+- Creating/revoking API keys or grants.
+- Identity link changes.
+- Bulk account unlocks.
+- Exporting audit data or altering retention/permissions.
 
-Alert cần actor, subject, target reference, reason/approval reference và policy version. Severity cao hơn nếu action ngoài change window, thiếu approval hoặc ảnh hưởng nhiều account.
+Alerts need actor, subject, target reference, reason/approval reference, and policy version. Severity increases if executed outside change windows, lacking approval, or affecting multiple accounts.
 
-### 11.7. Audit pipeline health
+### 11.7. Audit Pipeline Health
 
-Thiếu event cũng là một tín hiệu bảo mật. Theo dõi:
-- Producer im lặng bất thường.
+Missing events are also a security signal. Monitor:
+- Unusual producer silence.
 - Outbox backlog.
-- Queue lag và dead-letter count.
-- Schema rejection tăng.
-- Collector auth failure.
-- Event drop hoặc duplicate bất thường.
-- Detection engine không xử lý kịp.
-- Alert router delivery failure.
+- Queue lag and dead-letter counts.
+- Spikes in schema rejections.
+- Collector authentication failures.
+- Unusual event drops or duplicates.
+- Detection engine falling behind.
+- Alert router delivery failures.
 
-Không thể tin rằng “không có login failure” nếu producer đã ngừng phát event. Pipeline health phải được giám sát độc lập.
+You cannot trust “zero login failures” if producers stopped emitting events. Pipeline health must be monitored independently.
 
-## 12. Ví dụ detection query
+## 12. Detection Query Examples
 
-Các query dưới đây là pseudocode SQL để diễn đạt logic; cú pháp và window function cần điều chỉnh theo SIEM hoặc database thật.
+The queries below are SQL pseudocode expressing logic; syntax and window functions must be adapted to the actual SIEM or database.
 
-### 12.1. Login failure theo account
+### 12.1. Login Failures by Account
 
 ~~~sql
 SELECT
@@ -551,7 +551,7 @@ GROUP BY subject_ref, client_id
 HAVING COUNT(*) >= 10;
 ~~~
 
-### 12.2. Password spraying theo nguồn
+### 12.2. Password Spraying by Source
 
 ~~~sql
 SELECT
@@ -566,7 +566,7 @@ GROUP BY source_ref, client_id
 HAVING COUNT(DISTINCT subject_ref) >= 20;
 ~~~
 
-### 12.3. MFA fatigue signal
+### 12.3. MFA Fatigue Signal
 
 ~~~sql
 SELECT
@@ -587,7 +587,7 @@ HAVING SUM(CASE WHEN event_type IN
     THEN 1 ELSE 0 END) >= 1;
 ~~~
 
-### 12.4. Credential change sau login
+### 12.4. Credential Change After Login
 
 ~~~sql
 SELECT
@@ -611,9 +611,9 @@ WHERE l.event_type = 'authentication.login.success'
   );
 ~~~
 
-Query chỉ minh họa correlation; cần xử lý event duplicate, nhiều login flow song song, tenant boundary và event đến muộn. Nếu correlation_id không được giữ xuyên service, phải dùng transaction reference phù hợp, không ghép chỉ theo account và thời gian một cách mù quáng.
+This query only illustrates correlation; production must handle duplicate events, parallel login flows, tenant boundaries, and late arrivals. If `correlation_id` is not preserved across services, use an appropriate transaction reference rather than blindly joining by account and time alone.
 
-### 12.5. Refresh token reuse
+### 12.5. Refresh Token Reuse
 
 ~~~sql
 SELECT
@@ -626,208 +626,208 @@ WHERE event_type = 'token.refresh_token.reuse_detected'
   AND occurred_at >= CURRENT_TIMESTAMP - INTERVAL '1 hour';
 ~~~
 
-Event reuse nên được phát bởi authorization server tại nơi kiểm tra token lineage. Detection engine không tự suy ra reuse bằng cách lưu hoặc so sánh raw token.
+Reuse events should be emitted by the authorization server where token lineage is checked. The detection engine should not infer reuse by storing or comparing raw tokens.
 
-## 13. Alert design và routing
+## 13. Alert Design and Routing
 
-Alert là lời yêu cầu hành động. Một alert tốt cần nói rõ điều gì xảy ra, tại sao đáng quan tâm, evidence nào hỗ trợ, ai chịu trách nhiệm và bước tiếp theo là gì.
+An alert is a call to action. A good alert states clearly what happened, why it matters, what evidence supports it, who is responsible, and what next step to take.
 
-### 13.1. Alert payload
+### 13.1. Alert Payload
 
-| Field | Nội dung |
+| Field | Content |
 | --- | --- |
-| alert_id | ID duy nhất để deduplicate. |
-| rule_id/rule_version | Rule tạo alert. |
-| created_at | Thời điểm alert được tạo. |
-| severity | Informational/Low/Medium/High/Critical theo taxonomy nội bộ. |
-| confidence | Độ tin cậy của detection. |
-| subject_ref | Account/tenant bị ảnh hưởng. |
-| actor_ref | Actor nếu xác định được. |
-| event_refs | Các event hỗ trợ kết luận. |
-| time_window | Khoảng thời gian được phân tích. |
-| summary | Mô tả ngắn, không chứa secret. |
-| reason | Vì sao rule match. |
-| recommended_action | Bước triage/runbook. |
-| owner/team | Nhóm chịu trách nhiệm. |
-| case_ref | Incident/case nếu đã mở. |
+| `alert_id` | Unique ID for deduplication. |
+| `rule_id`/`rule_version` | Rule generating the alert. |
+| `created_at` | Alert creation timestamp. |
+| `severity` | Informational/Low/Medium/High/Critical per internal taxonomy. |
+| `confidence` | Confidence of the detection. |
+| `subject_ref` | Affected account/tenant. |
+| `actor_ref` | Actor if identified. |
+| `event_refs` | Supporting event references. |
+| `time_window` | Analyzed time interval. |
+| `summary` | Brief description without secrets. |
+| `reason` | Why the rule matched. |
+| `recommended_action` | Triage/runbook step. |
+| `owner`/`team` | Responsible team. |
+| `case_ref` | Associated incident/case if opened. |
 
-Không đưa raw token, cookie, OTP, email đầy đủ hoặc payload nhạy cảm vào notification channel. Alert có thể chứa link tới evidence query được bảo vệ bằng access control.
+Never send raw tokens, cookies, OTPs, full emails, or sensitive payloads into notification channels. Alerts can link to access-controlled evidence queries.
 
-### 13.2. Severity và confidence
+### 13.2. Severity and Confidence
 
-Severity phản ánh tác động tiềm tàng; confidence phản ánh độ mạnh của bằng chứng. Hai giá trị không giống nhau.
+Severity reflects potential impact; confidence reflects strength of evidence. The two values are not identical.
 
-| Severity | Ví dụ | Hành động |
+| Severity | Example | Action |
 | --- | --- | --- |
-| Critical | Refresh token reuse cùng dấu hiệu account takeover; privileged change không được phê duyệt | On-call security ngay, containment theo runbook. |
-| High | MFA fatigue rồi security factor change từ context rủi ro | Triage khẩn, xem xét step-up/revoke có kiểm soát. |
-| Medium | Login failure burst hoặc nhiều account bị thử | Theo dõi, rate limit/risk review. |
-| Low/Info | Browser/device mới hoặc một tín hiệu bất thường đơn lẻ | Ghi nhận và correlation thêm. |
+| Critical | Refresh token reuse with account takeover signs; unapproved privileged change | Page security on-call immediately, contain per runbook. |
+| High | MFA fatigue followed by security factor change from risky context | Urgent triage, evaluate controlled step-up/revocation. |
+| Medium | Login failure burst or multiple accounts probed | Monitor, review rate limits/risk rules. |
+| Low/Info | New browser/device or single anomalous signal | Record and correlate further. |
 
-Một signal severity cao nhưng confidence thấp có thể cần triage nhanh để xác minh, không tự động thực hiện hành động phá hủy. Một sự kiện có confidence cao nhưng tác động thấp có thể được xử lý theo queue thông thường.
+A high-severity but low-confidence signal may need rapid triage to verify rather than automatic destructive action. A high-confidence but low-impact event may follow normal queue handling.
 
-### 13.3. Deduplication và suppression
+### 13.3. Deduplication and Suppression
 
-- Gom alert cùng subject/rule/time window vào một case.
-- Giữ số lượng event và thời gian đầu/cuối để analyst không mất context.
-- Suppress có thời hạn, có owner và lý do.
-- Không suppress alert Critical chỉ vì đã có alert tương tự nếu event mới làm thay đổi phạm vi.
-- Có cơ chế mở lại case khi xuất hiện evidence mới.
-- Không để suppression che giấu pipeline outage hoặc producer silence.
+- Group alerts sharing subject/rule/time window into one case.
+- Retain event counts and first/last timestamps so analysts keep context.
+- Suppress only with time bounds, owners, and rationale.
+- Never suppress Critical alerts solely because a similar alert existed if new events expand scope.
+- Provide mechanisms to reopen cases when fresh evidence arrives.
+- Never allow suppression to mask pipeline outages or producer silence.
 
 ### 13.4. Routing
 
-| Alert type | Owner chính | Escalation |
+| Alert Type | Primary Owner | Escalation |
 | --- | --- | --- |
-| Login abuse | Identity Security Operations | Identity on-call nếu vượt threshold. |
-| MFA fatigue | Authentication team | Security incident commander nếu có approve bất thường. |
-| Token reuse | Authorization Server team | Security on-call và API owner. |
-| Recovery/identity link change | Account Security team | Support lead và incident commander khi có ATO. |
-| Admin policy change | IAM/platform security | Security lead và approver. |
-| Audit pipeline health | Observability/platform team | Security on-call nếu có coverage gap. |
+| Login abuse | Identity Security Operations | Identity on-call if threshold exceeded. |
+| MFA fatigue | Authentication team | Security incident commander if anomalous approval occurs. |
+| Token reuse | Authorization Server team | Security on-call and API owner. |
+| Recovery/identity link change | Account Security team | Support lead and incident commander upon ATO. |
+| Admin policy change | IAM/platform security | Security lead and approver. |
+| Audit pipeline health | Observability/platform team | Security on-call on coverage gaps. |
 
-Không gửi mọi alert tới mọi người. Routing theo owner giảm nhiễu và giúp xử lý nhanh hơn.
+Do not send every alert to everyone. Owner-based routing cuts noise and speeds response.
 
-## 14. Runbook triage cho alert account takeover
+## 14. Triage Runbook for Account Takeover Alerts
 
-Khi nhận alert có khả năng ATO:
+Upon receiving a potential ATO alert:
 
-1. Xác nhận alert không phải test, deployment hoặc duplicate.
-2. Kiểm tra rule version, severity, confidence và time window.
-3. Dựng timeline login, MFA, session, token, recovery, identity link và credential events.
-4. Tách facts đã xác nhận khỏi hypotheses.
-5. Xác định actor, subject, tenant, client, session reference và credential reference.
-6. Kiểm tra security changes sau login rủi ro.
-7. Xem API/resource activity sau thời điểm nghi ngờ.
-8. Đánh giá token/session còn hoạt động và revocation propagation.
-9. Xác minh người dùng qua kênh độc lập đã biết trước đó.
-10. Chọn containment theo phạm vi evidence; bảo toàn audit evidence.
-11. Ghi action, approver, timestamp và kết quả.
-12. Theo dõi recovery, thông báo và kiểm thử sau containment.
+1. Confirm the alert is not a test, deployment, or duplicate.
+2. Check rule version, severity, confidence, and time window.
+3. Build a timeline of login, MFA, session, token, recovery, identity link, and credential events.
+4. Separate verified facts from hypotheses.
+5. Identify actor, subject, tenant, client, session reference, and credential reference.
+6. Check security changes following risky logins.
+7. Review API/resource activity after the suspected timestamp.
+8. Assess active tokens/sessions and revocation propagation.
+9. Verify the user through a previously known independent channel.
+10. Execute containment scoped to evidence; preserve audit evidence.
+11. Record action, approver, timestamp, and outcome.
+12. Monitor post-containment recovery, notifications, and verification tests.
 
-Không yêu cầu người dùng gửi password, OTP, recovery code, private key hoặc session cookie. Không dùng recovery email vừa thay làm kênh xác minh duy nhất.
+Never ask users for passwords, OTPs, recovery codes, private keys, or session cookies. Never rely solely on a recently changed recovery email for verification.
 
-## 15. Alert pipeline và độ tin cậy vận hành
+## 15. Alert Pipeline and Operational Reliability
 
-Alert có thể bị mất sau khi detection match nếu router, email, paging hoặc case service lỗi. Theo dõi cả đường đi của alert:
+Alerts can still drop after a detection matches if routers, email, paging, or case services fail. Monitor the entire alert path:
 
 - Detection rule execution lag.
-- Match count và suppressed count.
-- Alert creation failure.
-- Notification delivery failure.
+- Match counts and suppressed counts.
+- Alert creation failures.
+- Notification delivery failures.
 - On-call acknowledgement latency.
-- Escalation timeout.
+- Escalation timeouts.
 - Case creation/closure status.
-- Dead-letter queue và retry count.
-- Alert deduplication ratio.
-- Rule error/compile failure.
+- Dead-letter queues and retry counts.
+- Alert deduplication ratios.
+- Rule errors/compile failures.
 - Event-to-alert latency.
 
-Với alert Critical, nên có delivery acknowledgement hoặc kênh dự phòng theo policy. Không coi việc gọi API notification thành công là người trực đã nhận alert. Alert cần trạng thái created, delivered, acknowledged, escalated và resolved.
+For Critical alerts, require delivery acknowledgements or backup channels per policy. Never equate an API 200 from a notification service with an on-call responder actually seeing the alert. Alerts need explicit states: created, delivered, acknowledged, escalated, and resolved.
 
-### 15.1. Giám sát chính hệ thống audit
+### 15.1. Monitoring the Audit System Itself
 
-| Chỉ số | Ý nghĩa | Khi cần cảnh báo |
+| Metric | Meaning | When to Alert |
 | --- | --- | --- |
-| Event production rate | Producer còn phát event không | Giảm bất thường so với baseline. |
-| Outbox backlog | Event chờ publish | Tăng liên tục hoặc vượt SLA. |
-| Queue lag | Consumer xử lý chậm | Event quá cũ trước khi searchable. |
-| Schema rejection | Event không hợp lệ | Tăng đột biến hoặc producer mới bị reject. |
-| Event drop | Bằng chứng bị mất | Bất kỳ event critical nào bị drop. |
-| Duplicate rate | Retry hoặc producer behavior | Tăng bất thường, ảnh hưởng counting. |
-| Clock drift | Timestamp có tin cậy không | Producer vượt tolerance. |
-| Redaction violation | Secret/PII lọt qua policy | Alert Critical và xử lý incident. |
-| Detection lag | Rule chưa xử lý event kịp | Vượt detection SLO. |
-| Alert delivery lag | Người xử lý nhận chậm | Vượt acknowledgement/escalation SLO. |
+| Event production rate | Are producers still emitting events? | Unusual drop vs. baseline. |
+| Outbox backlog | Events awaiting publish | Continuously growing or breaching SLA. |
+| Queue lag | Consumers processing slowly | Events too old before becoming searchable. |
+| Schema rejections | Invalid events | Spike or new producer failing. |
+| Event drops | Lost evidence | Any critical event dropped. |
+| Duplicate rate | Retries or producer behavior | Unusual spike skewing counts. |
+| Clock drift | Are timestamps reliable? | Producer exceeds tolerance. |
+| Redaction violations | Secrets/PII leaked past policy | Critical alert and incident response. |
+| Detection lag | Rules falling behind events | Breaching detection SLO. |
+| Alert delivery lag | Responders notified late | Breaching acknowledgement/escalation SLO. |
 
-Không dùng một dashboard tổng hợp để che việc một producer critical ngừng phát. Theo dõi từng service và event family quan trọng.
+Do not let one aggregate dashboard mask a critical producer going silent. Monitor each critical service and event family individually.
 
-## 16. Quyền truy cập, retention và privacy
+## 16. Access Control, Retention, and Privacy
 
-Audit data thường tập trung nhiều thông tin về tài khoản và hành vi. Phải thiết kế quyền truy cập theo least privilege.
+Audit data concentrates sensitive behavioral and account info. Design access by least privilege.
 
-- Producer chỉ được ghi event type được cấp phép.
-- Analyst chỉ đọc dữ liệu phục vụ case/role.
-- Export cần phê duyệt hoặc audit theo policy.
-- Storage administrator không mặc nhiên được sửa event.
-- Retention administrator và investigator nên là vai trò tách biệt khi phù hợp.
-- Mọi query, export, delete và policy change đều có audit.
-- Mã hóa storage, transport và backup.
-- Pseudonymize subject/network references khi không cần định danh trực tiếp.
-- Đặt retention theo loại event, mục đích và nghĩa vụ pháp lý.
-- Xóa đúng hạn khỏi primary store, index, replica, export và bản sao phân tích.
-- Legal hold cần owner, lý do và thời điểm kết thúc.
+- Producers can write only permitted event types.
+- Analysts read only data needed for their case/role.
+- Exports require approval or auditing per policy.
+- Storage administrators cannot implicitly modify events.
+- Retention administrators and investigators should be separate roles where appropriate.
+- Every query, export, deletion, and policy change is audited.
+- Encrypt storage, transport, and backups.
+- Pseudonymize subject/network references when direct identifiers are unnecessary.
+- Set retention by event type, purpose, and legal obligations.
+- Delete on schedule across primary stores, indices, replicas, exports, and analytical copies.
+- Legal holds need owners, rationale, and end dates.
 
-Không giữ event vô thời hạn chỉ để “phòng khi cần”. Privacy review cần tham gia khi thêm field network, device, location hoặc user behavior.
+Never keep events indefinitely “just in case.” Involve privacy reviews when adding network, device, location, or user behavior fields.
 
-## 17. Kế hoạch triển khai theo giai đoạn
+## 17. Phased Implementation Plan
 
-Một triển khai tốt nên bắt đầu từ các luồng có giá trị bảo mật cao và mở rộng sau khi schema/pipeline ổn định.
+A sound rollout starts with high-security-value flows and expands once schemas/pipelines stabilize.
 
-### Giai đoạn 1 — Inventory và contract
+### Phase 1 — Inventory and Contracts
 
-1. Liệt kê authentication flow và owner service.
-2. Chọn event taxonomy và semantics.
-3. Chốt schema version, enum, reference và privacy classification.
-4. Xác định event nào bắt buộc durable trước commit.
-5. Định nghĩa producer authentication và consumer contract.
-6. Review threat model và data retention.
+1. List authentication flows and owning services.
+2. Select event taxonomy and semantics.
+3. Finalize schema versions, enums, references, and privacy classifications.
+4. Determine which events must be durable prior to commit.
+5. Define producer authentication and consumer contracts.
+6. Review threat model and data retention.
 
-**Deliverable:** event catalog, schema contract, data classification và ownership map.
+**Deliverable:** event catalog, schema contracts, data classification, and ownership map.
 
-### Giai đoạn 2 — Instrument producer
+### Phase 2 — Instrument Producers
 
-1. Thêm event tại login, MFA, passkey, token, session, recovery và admin decision point.
-2. Ghi event vào transactional outbox cho state change quan trọng.
-3. Tạo stable event_id và correlation_id.
-4. Redact secret ở nguồn.
-5. Viết contract test và schema validation.
-6. Kiểm tra actor/subject/target semantics.
+1. Emit events at login, MFA, passkey, token, session, recovery, and admin decision points.
+2. Write events to transactional outboxes for critical state changes.
+3. Generate stable `event_id` and `correlation_id`.
+4. Redact secrets at the source.
+5. Write contract tests and schema validation.
+6. Verify actor/subject/target semantics.
 
-**Deliverable:** producer event coverage và test chứng minh không log secret.
+**Deliverable:** producer event coverage and tests proving no secrets are logged.
 
-### Giai đoạn 3 — Ingest và store
+### Phase 3 — Ingest and Store
 
-1. Xác thực producer.
-2. Validate schema/version và giới hạn payload.
-3. Gắn observed_at.
-4. Đẩy vào durable queue.
-5. Normalize và deduplicate.
-6. Lưu audit store với encryption, access control và integrity.
-7. Cấu hình backup, restore, retention và audit truy cập.
+1. Authenticate producers.
+2. Validate schema/version and cap payloads.
+3. Attach `observed_at`.
+4. Push to durable queues.
+5. Normalize and deduplicate.
+6. Persist to audit store with encryption, access controls, and integrity.
+7. Configure backups, restores, retention, and access auditing.
 
-**Deliverable:** pipeline có thể replay, đo lag và phát hiện event loss.
+**Deliverable:** replayable pipeline measuring lag and detecting event loss.
 
-### Giai đoạn 4 — Detection và alert
+### Phase 4 — Detection and Alerting
 
-1. Chọn rule ưu tiên theo threat model.
-2. Xây query/rule và test dữ liệu.
-3. Đặt threshold/baseline, grouping, suppression và severity.
-4. Tạo alert payload có evidence references.
-5. Route tới owner/on-call và case service.
-6. Viết runbook, escalation và acknowledgement.
-7. Đo false positive/negative và tuning có review.
+1. Prioritize rules from threat model.
+2. Build queries/rules and test datasets.
+3. Set thresholds/baselines, grouping, suppression, and severity.
+4. Build alert payloads with evidence references.
+5. Route to owners/on-call and case services.
+6. Write runbooks, escalation, and acknowledgement workflows.
+7. Measure false positives/negatives and tune under review.
 
-**Deliverable:** rule catalog, alert route, runbook và dashboard.
+**Deliverable:** rule catalog, alert routes, runbooks, and dashboards.
 
-### Giai đoạn 5 — Tabletop và production readiness
+### Phase 5 — Tabletop and Production Readiness
 
-1. Chạy kịch bản credential stuffing, MFA fatigue và token reuse.
-2. Giả lập queue outage, collector outage và notification outage.
-3. Kiểm thử redaction, duplicate, out-of-order và tamper evidence.
-4. Đo event-to-alert latency và response time.
-5. Kiểm thử restore/replay.
-6. Review privacy, access và retention.
-7. Chốt owner, SLO và release gate.
+1. Simulate credential stuffing, MFA fatigue, and token reuse.
+2. Simulate queue, collector, and notification outages.
+3. Test redaction, duplicates, out-of-order delivery, and tamper evidence.
+4. Measure event-to-alert latency and response time.
+5. Drill restores/replays.
+6. Review privacy, access, and retention.
+7. Finalize owners, SLOs, and release gates.
 
-**Deliverable:** test evidence, incident exercise report và go-live checklist.
+**Deliverable:** test evidence, incident exercise report, and go-live checklist.
 
-## 18. Bài thực hành chi tiết: triển khai cho StudyHub
+## 18. Detailed Practice: Implementing for StudyHub
 
-### 18.1. Yêu cầu đầu vào
+### 18.1. Input Requirements
 
-Team nhận các flow sau:
-- Login password + optional MFA.
+The team handles these flows:
+- Password login + optional MFA.
 - Passkey assertion.
 - TOTP enrollment/removal.
 - Push challenge approve/deny.
@@ -835,179 +835,179 @@ Team nhận các flow sau:
 - Session create/revoke/logout.
 - Recovery contact change/account recovery.
 - Identity link/unlink.
-- Admin reset MFA và authentication policy change.
-- Course API access tới tài liệu nhạy cảm.
+- Admin MFA reset and authentication policy changes.
+- Course API access to sensitive materials.
 
-Hãy tạo event catalog cho từng flow. Với mỗi event, ghi producer, trigger, actor, subject, target, outcome, reason code, correlation strategy, required durability và privacy classification.
+Create an event catalog for each flow. For each event, document producer, trigger, actor, subject, target, outcome, reason code, correlation strategy, required durability, and privacy classification.
 
-### 18.2. Thiết kế event catalog mẫu
+### 18.2. Sample Event Catalog Design
 
-| Event | Producer | Trigger | Durability | Alert candidate |
+| Event | Producer | Trigger | Durability | Alert Candidate |
 | --- | --- | --- | --- | --- |
-| login.failure | Identity Service | Password/MFA flow kết thúc thất bại | Durable queue | Có, theo correlation/window. |
-| login.success | Identity Service | Authentication policy hoàn tất | Durable audit | Không mặc định; dùng correlation. |
-| mfa.challenge.issued | MFA Service | Challenge tạo/gửi | Durable event | Có khi burst. |
-| mfa.challenge.denied | MFA Service | User deny | Durable event | Có khi fatigue pattern. |
-| passkey.enrolled | Passkey Service | Credential được verify và persist | Audit before/with commit | Có khi login risk cao. |
-| refresh_token.reuse_detected | Authorization Server | Token lineage phát hiện reuse | Critical durable | Có, High/Critical. |
-| session.revoked | Session Service | Session bị revoke | Critical durable | Có khi propagation breach. |
-| recovery_contact.changed | Recovery Service | Contact change commit | Critical durable | Có khi context rủi ro. |
-| identity.linked | Identity Link Service | Link commit | Critical durable | Có khi actor/session mới. |
-| admin.authentication_policy.changed | Admin Service | Policy change commit | Critical durable | Có, High/Critical. |
+| `login.failure` | Identity Service | Password/MFA flow ends in failure | Durable queue | Yes, by correlation/window. |
+| `login.success` | Identity Service | Authentication policy completes | Durable audit | No by default; used for correlation. |
+| `mfa.challenge.issued` | MFA Service | Challenge generated/sent | Durable event | Yes on burst. |
+| `mfa.challenge.denied` | MFA Service | User denies | Durable event | Yes on fatigue pattern. |
+| `passkey.enrolled` | Passkey Service | Credential verified and persisted | Audit before/with commit | Yes on high-risk login. |
+| `refresh_token.reuse_detected` | Authorization Server | Token lineage detects reuse | Critical durable | Yes, High/Critical. |
+| `session.revoked` | Session Service | Session revoked | Critical durable | Yes on propagation breach. |
+| `recovery_contact.changed` | Recovery Service | Contact change committed | Critical durable | Yes in risky context. |
+| `identity.linked` | Identity Link Service | Link committed | Critical durable | Yes for new actor/session. |
+| `admin.authentication_policy.changed` | Admin Service | Policy change committed | Critical durable | Yes, High/Critical. |
 
-### 18.3. Định nghĩa rule và test
+### 18.3. Defining Rules and Tests
 
-Với mỗi rule, tạo một record gồm:
-- Rule ID và version.
-- Mục tiêu phát hiện.
-- Event type và schema version.
-- Window, grouping key và threshold.
-- Exclusion/suppression.
-- Severity và confidence.
-- Hành động tự động nếu có, kèm điều kiện an toàn.
-- Owner, runbook và escalation.
-- Positive test, negative test và expected alert.
+For each rule, create a record containing:
+- Rule ID and version.
+- Detection objective.
+- Event types and schema versions.
+- Window, grouping key, and threshold.
+- Exclusions/suppression.
+- Severity and confidence.
+- Automated actions if any, with safety guards.
+- Owner, runbook, and escalation.
+- Positive tests, negative tests, and expected alerts.
 
-Ví dụ rule MFA fatigue:
-- Positive: cùng subject có nhiều challenge deny/expired rồi một approve trong window.
-- Negative: user có hai lần retry do mạng nhưng không có approve bất thường.
-- Expected: một alert gộp, có event references và không chứa OTP.
-- Response: analyst xác minh user và transaction; policy có thể cooldown hoặc yêu cầu factor chống phishing.
+Example MFA fatigue rule:
+- Positive: same subject sees multiple challenge denies/expirations followed by an approval inside the window.
+- Negative: user experiences two network retries without anomalous approval.
+- Expected: single grouped alert containing event references and no OTPs.
+- Response: analyst verifies user and transaction; policy may enforce cooldown or demand a phishing-resistant factor.
 
-### 18.4. Bảng kết quả triển khai
+### 18.4. Implementation Status Worksheet
 
-| Hạng mục | Trạng thái mẫu | Bằng chứng cần đính kèm |
+| Item | Sample Status | Required Evidence |
 | --- | --- | --- |
-| Event catalog | Chưa chạy | Catalog đã review và owner rõ. |
-| Schema contract | Chưa chạy | Schema version và contract test. |
-| Producer coverage | Chưa chạy | Event sample từ từng service. |
-| Secret redaction | Chưa chạy | Marker test không xuất hiện ở pipeline. |
-| Durable outbox | Chưa chạy | Crash/retry test và backlog metric. |
-| Audit store integrity | Chưa chạy | Access control, integrity check và restore test. |
-| Detection rules | Chưa chạy | Positive/negative test cho mỗi rule. |
-| Alert routing | Chưa chạy | Delivery/acknowledgement test. |
-| Runbooks | Chưa chạy | Owner, triage, containment và escalation. |
-| Privacy/retention | Chưa chạy | Field review, retention và deletion evidence. |
-| Tabletop | Chưa chạy | Timeline, decisions và action items. |
+| Event catalog | Not run | Reviewed catalog with explicit owners. |
+| Schema contracts | Not run | Schema versions and contract tests. |
+| Producer coverage | Not run | Sample events from every service. |
+| Secret redaction | Not run | Zero marker hits across pipeline. |
+| Durable outbox | Not run | Crash/retry tests and backlog metrics. |
+| Audit store integrity | Not run | Access controls, integrity checks, and restore tests. |
+| Detection rules | Not run | Positive/negative tests per rule. |
+| Alert routing | Not run | Delivery/acknowledgement tests. |
+| Runbooks | Not run | Owner, triage, containment, and escalation. |
+| Privacy/retention | Not run | Field reviews, retention, and deletion evidence. |
+| Tabletop | Not run | Timeline, decisions, and action items. |
 
-Đây là bảng mẫu cho người học điền sau khi thực hiện. Không đánh dấu PASS nếu chưa có bằng chứng.
+This worksheet is a template for learners to complete after execution. Never mark PASS without evidence.
 
-## 19. Bộ ca kiểm thử chấp nhận end-to-end
+## 19. End-to-End Acceptance Test Suite
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| AUD-01 | Password login success | Event factor success và login success đúng semantics. |
-| AUD-02 | Password sai | Failure event có reason code; không có password. |
-| AUD-03 | MFA pending | Không phát login success trước khi policy hoàn tất. |
-| AUD-04 | MFA deny/expire | Event riêng cho denied/expired. |
-| AUD-05 | Passkey enroll | Actor/subject/credential reference và outcome đúng; không có private key. |
-| AUD-06 | TOTP enrollment | Seed/QR/OTP không xuất hiện trong log hoặc queue. |
-| AUD-07 | Refresh rotation | Token family reference được ghi; raw token không được ghi. |
-| AUD-08 | Refresh token reuse | Critical event durable và alert được tạo. |
-| AUD-09 | Session revoke | Revoke event được ghi; replay session bị từ chối. |
-| AUD-10 | Recovery contact change | Actor/subject và old/new contact handling tuân privacy policy. |
-| AUD-11 | Identity link | Issuer/subject reference được ghi; không có ID token raw. |
-| AUD-12 | Admin reset MFA | Actor admin, subject user và approval reference đầy đủ. |
-| AUD-13 | Producer crash sau DB commit | Outbox phát event sau restart, không mất event. |
-| AUD-14 | Publisher retry | Event ID ổn định; consumer deduplicate. |
-| AUD-15 | Duplicate message | Không tạo hai audit record logic hoặc alert trùng. |
-| AUD-16 | Out-of-order event | Timeline dùng occurred_at/correlation, không dựa arrival order. |
-| AUD-17 | Unknown schema version | Reject/quarantine có audit; không silent drop. |
-| AUD-18 | Raw secret marker | Marker không xuất hiện ở storage, SIEM, alert hoặc artifact. |
-| AUD-19 | Collector authentication fail | Producer không được giả mạo; rejection được ghi nhận. |
-| AUD-20 | Queue outage | Outbox backlog được đo; event critical không bị mất âm thầm. |
-| AUD-21 | Audit store tamper attempt | Integrity/immutable control phát hiện hoặc ngăn theo guarantee. |
-| AUD-22 | Analyst không có quyền | Query/export bị từ chối và audit access event được tạo. |
-| AUD-23 | Retention expiry | Event bị xóa theo policy khỏi store/index/replica. |
-| AUD-24 | Login failure burst | Rule match và alert được deduplicate. |
-| AUD-25 | Password spraying | Rule đếm distinct accounts và không chỉ dựa IP. |
-| AUD-26 | MFA fatigue | Alert có challenge references và không có OTP. |
-| AUD-27 | Security change sau risky login | Correlation alert có event timeline. |
-| AUD-28 | Token reuse | Alert route tới authorization owner và runbook. |
-| AUD-29 | Privileged policy change | Alert high/critical theo policy, có actor và approval. |
-| AUD-30 | Producer im lặng | Pipeline health alert phát hiện coverage gap. |
-| AUD-31 | Detection engine lag | Detection SLO breach được cảnh báo. |
-| AUD-32 | Notification delivery fail | Alert được retry/escalate theo delivery policy. |
-| AUD-33 | Alert duplicate | Suppression/dedup giữ evidence và không mất severity escalation. |
-| AUD-34 | Alert acknowledge | Case chuyển trạng thái và lưu actor/time. |
-| AUD-35 | Tabletop ATO | Analyst dựng timeline, containment và recovery đúng runbook. |
-| AUD-36 | Backup restore | Integrity được xác minh; revoke state không bị hồi sinh. |
+| AUD-01 | Password login succeeds | Factor success and login success events match semantics. |
+| AUD-02 | Wrong password | Failure event has reason code; no password logged. |
+| AUD-03 | MFA pending | No `login.success` emitted before policy completes. |
+| AUD-04 | MFA deny/expire | Distinct events for denied/expired. |
+| AUD-05 | Passkey enroll | Actor/subject/credential reference and outcome accurate; no private key. |
+| AUD-06 | TOTP enrollment | Seed/QR/OTP absent from logs or queues. |
+| AUD-07 | Refresh rotation | Token family reference logged; raw tokens omitted. |
+| AUD-08 | Refresh token reuse | Durable critical event and alert created. |
+| AUD-09 | Session revoke | Revoke event logged; replayed session rejected. |
+| AUD-10 | Recovery contact change | Actor/subject and old/new contact handling obey privacy policy. |
+| AUD-11 | Identity link | Issuer/subject reference logged; no raw ID token. |
+| AUD-12 | Admin reset MFA | Admin actor, user subject, and approval reference present. |
+| AUD-13 | Producer crashes after DB commit | Outbox emits event after restart; zero events lost. |
+| AUD-14 | Publisher retry | Stable `event_id`; consumer deduplicates. |
+| AUD-15 | Duplicate message | No duplicate logical audit records or alerts created. |
+| AUD-16 | Out-of-order events | Timeline orders by `occurred_at`/correlation, not arrival order. |
+| AUD-17 | Unknown schema version | Audited reject/quarantine; no silent drop. |
+| AUD-18 | Raw secret marker | Marker absent from storage, SIEM, alerts, and artifacts. |
+| AUD-19 | Collector auth fails | Producers cannot spoof; rejection recorded. |
+| AUD-20 | Queue outage | Outbox backlog measured; critical events not silently dropped. |
+| AUD-21 | Audit store tamper attempt | Integrity/immutable controls detect or block per guarantee. |
+| AUD-22 | Unauthorized analyst | Query/export denied and audit access event created. |
+| AUD-23 | Retention expiry | Events purged per policy across store/indices/replicas. |
+| AUD-24 | Login failure burst | Rule matches and alerts deduplicate. |
+| AUD-25 | Password spraying | Rule counts distinct accounts and does not rely solely on IP. |
+| AUD-26 | MFA fatigue | Alert includes challenge references and no OTPs. |
+| AUD-27 | Security change after risky login | Correlation alert includes event timeline. |
+| AUD-28 | Token reuse | Alert routes to authorization owner and runbook. |
+| AUD-29 | Privileged policy change | High/critical alert per policy with actor and approval. |
+| AUD-30 | Silent producer | Pipeline health alert catches coverage gap. |
+| AUD-31 | Detection engine lag | Detection SLO breach triggers alert. |
+| AUD-32 | Notification delivery fails | Alert retried/escalated per delivery policy. |
+| AUD-33 | Duplicate alerts | Suppression/dedup preserves evidence and keeps severity escalations. |
+| AUD-34 | Alert acknowledged | Case transitions state and records actor/time. |
+| AUD-35 | ATO tabletop | Analysts reconstruct timeline, contain, and recover per runbook. |
+| AUD-36 | Backup restore | Integrity verified; revoked state is not resurrected. |
 
-### 19.1. Tiêu chí PASS end-to-end
+### 19.1. End-to-End PASS Criteria
 
-Một test không chỉ kiểm tra event xuất hiện ở producer. Cần chứng minh:
-1. Event được phát đúng semantics.
-2. Event không chứa secret/PII ngoài policy.
-3. Event tới durable store trong SLO.
-4. Duplicate/retry không làm sai kết quả.
-5. Detection rule match đúng dữ liệu.
-6. Alert được route và acknowledgement.
-7. Analyst có đủ evidence để triage.
-8. Runbook tạo ra hành động đúng và có audit.
-9. Revoke/containment có hiệu lực ở các service/region liên quan.
-10. Recovery không mở lại đường truy cập cũ.
+Tests must verify more than an event appearing at the producer. Prove:
+1. Event emitted with accurate semantics.
+2. Event contains no out-of-policy secrets/PII.
+3. Event reaches durable store within SLO.
+4. Duplicates/retries do not skew outcomes.
+5. Detection rules match accurately.
+6. Alerts route and receive acknowledgement.
+7. Analysts have sufficient evidence to triage.
+8. Runbooks drive correct actions with auditing.
+9. Revocation/containment takes effect across relevant services/regions.
+10. Recovery does not reopen old access paths.
 
-## 20. Đo lường hiệu quả
+## 20. Measuring Effectiveness
 
-Theo dõi chất lượng audit và alert qua các chỉ số:
+Track audit and alert quality through metrics:
 
-| Metric | Cách hiểu | Mục tiêu |
+| Metric | Interpretation | Target |
 | --- | --- | --- |
-| Event coverage | Tỷ lệ event dự kiến thực sự được nhận | Không có khoảng trống ở event critical. |
-| Event durability | Tỷ lệ event critical được ghi bền vững | Đạt SLO đã định. |
-| Event-to-search latency | Thời gian từ occurred_at tới khi searchable | Đủ nhanh cho threat window. |
-| Detection latency | Thời gian từ event đầu tiên tới rule match | Nằm trong detection SLO. |
-| Alert delivery latency | Từ alert creation tới delivery/ack | Đáp ứng on-call policy. |
-| False positive rate | Alert không cần hành động sau triage | Giảm mà không bỏ lọt threat. |
-| False negative rate | Threat scenario không tạo alert | Đo qua simulation/tabletop và incident review. |
-| Duplicate alert rate | Alert trùng cùng một pattern | Giảm nhiễu, giữ escalation mới. |
-| Mean time to acknowledge | Thời gian nhận alert | Theo severity/on-call target. |
-| Mean time to contain | Thời gian giới hạn tác động | Theo incident class. |
-| Redaction violation | Secret/PII bị ghi sai policy | Mục tiêu bằng 0. |
-| Audit query auditability | Query/export có record truy vết | 100% theo policy. |
+| Event coverage | Ratio of expected events actually received | Zero gaps on critical events. |
+| Event durability | Ratio of critical events durably persisted | Meets defined SLO. |
+| Event-to-search latency | Time from `occurred_at` to searchable | Fast enough for threat window. |
+| Detection latency | Time from initial event to rule match | Within detection SLO. |
+| Alert delivery latency | From alert creation to delivery/ack | Meets on-call policy. |
+| False positive rate | Alerts needing no action post-triage | Reduce without missing threats. |
+| False negative rate | Threat scenarios producing no alert | Measured via simulations/tabletops and incident reviews. |
+| Duplicate alert rate | Redundant alerts for same pattern | Reduce noise while preserving fresh escalations. |
+| Mean time to acknowledge | Time to claim alert | Per severity/on-call target. |
+| Mean time to contain | Time to limit blast radius | Per incident class. |
+| Redaction violations | Secrets/PII logged against policy | Target zero. |
+| Audit query auditability | Queries/exports logged | 100% per policy. |
 
-Không tối ưu bằng cách giảm số alert một cách máy móc. Alert ít hơn có thể là detection tốt hơn hoặc do producer bị mất event. Luôn xem cùng event coverage, simulation result và pipeline health.
+Never optimize by mechanically lowering alert volume. Fewer alerts might reflect sharper detection or silent event loss. Always evaluate alongside event coverage, simulation results, and pipeline health.
 
-## 21. Lỗi triển khai thường gặp
+## 21. Common Implementation Mistakes
 
-- **Chỉ ghi login success/failure:** bỏ sót factor change, recovery, token, session và admin action.
-- **Ghi event từ frontend:** client có thể giả mạo outcome.
-- **Gộp password success với login success:** sai semantics khi MFA pending.
-- **Không có actor/subject:** không biết ai thực hiện thay mặt ai.
-- **Thiếu event_id:** không deduplicate được retry.
-- **Chỉ có một timestamp:** khó phân biệt event delay và clock skew.
-- **Ghi raw token/OTP/cookie:** biến audit store thành kho credential.
-- **Redaction chỉ ở dashboard:** secret đã vào storage.
-- **Không có outbox:** event mất khi process crash giữa state commit và publish.
-- **Giả định exactly-once:** duplicate gây sai số và alert trùng.
-- **Không xử lý event out-of-order:** timeline sai.
-- **Không giám sát producer silence:** tưởng không có tấn công trong khi log bị mất.
-- **Threshold cố định:** tạo false positive hoặc bỏ lọt hành vi chậm.
-- **Chỉ group theo IP:** NAT/VPN/botnet làm detection kém chính xác.
-- **Alert không có owner/runbook:** không ai chịu trách nhiệm.
-- **Alert chứa PII/secret:** notification channel trở thành nơi rò dữ liệu.
-- **Suppression vô thời hạn:** che mất tín hiệu mới.
-- **Không audit analyst access:** evidence có thể bị lạm dụng.
-- **Retention vô hạn:** tăng privacy risk và chi phí.
-- **Không kiểm thử restore:** revocation state hoặc evidence có thể bị mất.
-- **Không đo alert acknowledgement:** alert được tạo nhưng không được xử lý.
+- **Logging only login success/failure:** misses factor changes, recovery, tokens, sessions, and admin actions.
+- **Emitting events from frontend:** clients can spoof outcomes.
+- **Conflating password success with login success:** wrong semantics while MFA is pending.
+- **Missing actor/subject:** cannot tell who acted on whose behalf.
+- **Missing `event_id`:** cannot deduplicate retries.
+- **Single timestamp:** hard to separate transport lag from clock skew.
+- **Logging raw tokens/OTPs/cookies:** turns the audit store into a credential vault.
+- **Dashboard-only redaction:** secrets already landed in storage.
+- **No outbox:** events lost when processes crash between state commit and publish.
+- **Assuming exactly-once:** duplicates corrupt counts and flood alerts.
+- **Ignoring out-of-order events:** distorted timelines.
+- **Not monitoring producer silence:** assuming zero attacks while logs are missing.
+- **Static thresholds:** trigger false positives or miss slow attacks.
+- **Grouping solely by IP:** NAT/VPN/botnets degrade accuracy.
+- **Alerts without owners/runbooks:** nobody takes responsibility.
+- **Alerts containing PII/secrets:** notification channels become data leaks.
+- **Indefinite suppression:** masks fresh signals.
+- **Un-audited analyst access:** evidence can be abused.
+- **Infinite retention:** increases privacy risk and cost.
+- **Untested restores:** revocation state or evidence can be lost.
+- **Not tracking alert acknowledgement:** alerts fire into a void.
 
-## 22. Tài liệu tham khảo và hướng đọc tiếp
+## 22. References and Further Reading
 
-- **OWASP Logging Cheat Sheet:** dữ liệu nên/không nên ghi, bảo vệ log và event design.
-- **OWASP Authentication Cheat Sheet:** password, MFA, re-authentication và account controls.
-- **OWASP Multifactor Authentication Cheat Sheet:** enrollment, recovery và factor management.
-- **OWASP Session Management Cheat Sheet:** session lifecycle, rotation và invalidation.
-- **OWASP OAuth 2.0 Cheat Sheet:** token, redirect và refresh-token protection.
-- **NIST SP 800-92 — Guide to Computer Security Log Management:** thu thập, phân tích, bảo vệ và vận hành log.
-- **NIST SP 800-53 — Security and Privacy Controls:** audit generation, review, protection và accountability.
-- **NIST SP 800-61 — Incident Response:** chuẩn bị, phát hiện, containment, recovery và lessons learned.
-- **OpenTelemetry Logs Data Model:** timestamp, resource, trace correlation và structured logs.
-- **RFC 6749, RFC 7009 và RFC 7662:** OAuth token issuance, revocation và introspection.
-- **OpenID Connect Core:** issuer, subject, nonce và identity validation.
-- **WebAuthn specification:** passkey registration và assertion verification.
-- **SIEM/detection engineering documentation:** correlation, rule testing, alert lifecycle và case management.
+- **OWASP Logging Cheat Sheet:** what to/not to log, log protection, and event design.
+- **OWASP Authentication Cheat Sheet:** passwords, MFA, re-authentication, and account controls.
+- **OWASP Multifactor Authentication Cheat Sheet:** enrollment, recovery, and factor management.
+- **OWASP Session Management Cheat Sheet:** session lifecycle, rotation, and invalidation.
+- **OWASP OAuth 2.0 Cheat Sheet:** token, redirect, and refresh-token protection.
+- **NIST SP 800-92 — Guide to Computer Security Log Management:** collection, analysis, protection, and log operations.
+- **NIST SP 800-53 — Security and Privacy Controls:** audit generation, review, protection, and accountability.
+- **NIST SP 800-61 — Incident Response:** preparation, detection, containment, recovery, and lessons learned.
+- **OpenTelemetry Logs Data Model:** timestamps, resources, trace correlation, and structured logs.
+- **RFC 6749, RFC 7009, and RFC 7662:** OAuth token issuance, revocation, and introspection.
+- **OpenID Connect Core:** issuer, subject, nonce, and identity validation.
+- **WebAuthn specification:** passkey registration and assertion verification.
+- **SIEM/detection engineering documentation:** correlation, rule testing, alert lifecycles, and case management.
 
-Khi triển khai thật, cần kiểm tra phiên bản chuẩn và tài liệu của nền tảng đang dùng. Event schema, retention, threshold, alert route và runbook phải được review theo threat model, dữ liệu thực tế và chính sách privacy của tổ chức. Các threshold trong bài chỉ là ví dụ học tập, không phải cấu hình production mặc định.
+In real implementations, verify standard versions and platform documentation. Event schemas, retention, thresholds, alert routes, and runbooks must be reviewed against organizational threat models, real data, and privacy policies. Thresholds in this lesson are educational examples, not default production settings.
 
-**Kết luận:** Thiết lập audit và alert là một chuỗi liên tục từ event producer tới hành động phản ứng. Event phải được phát đúng điểm quyết định, có schema và correlation ổn định, không chứa secret, được vận chuyển/lưu trữ bền vững và có thể truy vết. Detection rule cần kết hợp nhiều tín hiệu, có threshold được hiệu chỉnh, owner và runbook rõ. Chỉ khi kiểm thử được event coverage, redaction, integrity, detection, alert delivery và containment thì hệ thống mới chứng minh được khả năng phát hiện và xử lý lạm dụng xác thực.
+**Conclusion:** Setting up auditing and alerting is an unbroken chain from event producer to response action. Events must emit at decision points with stable schemas and correlation, zero secrets, durable transport/storage, and traceability. Detection rules need multi-signal correlation, calibrated thresholds, explicit owners, and runbooks. Only by testing event coverage, redaction, integrity, detection, alert delivery, and containment can a system prove its ability to detect and handle authentication abuse.

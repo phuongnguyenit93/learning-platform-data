@@ -1,240 +1,240 @@
 # URL encoding
 
-## 1. Vì sao URL encoding là một yêu cầu bảo mật?
+## 1. Why is URL encoding a security requirement?
 
-Một URL vừa chứa cấu trúc điều hướng vừa chứa dữ liệu. Các ký tự như `/`, `?`, `&`, `=` và `#` có vai trò cú pháp ở những vị trí nhất định. Nếu ứng dụng ghép trực tiếp dữ liệu không tin cậy vào URL, dữ liệu có thể bị hiểu thành cấu trúc mới.
+A URL contains both navigation structure and data. Characters such as `/`, `?`, `&`, `=`, and `#` have syntactic roles in specific positions. If an application concatenates untrusted data directly into a URL, data can be interpreted as new structure.
 
-Giả sử chức năng tìm kiếm tạo đường dẫn bằng cách nối chuỗi:
-
-```text
-/search?q= + nội_dung_tìm_kiếm
-```
-
-Người dùng nhập:
+Suppose a search feature builds a path by string concatenation:
 
 ```text
-máy chủ & sort=admin
+/search?q= + search_term
 ```
 
-Nếu ghép nguyên văn, dấu `&` có thể mở đầu một tham số khác thay vì thuộc nội dung tìm kiếm. Vấn đề không nằm ở việc chuỗi có “trông nguy hiểm” hay không, mà ở chỗ ứng dụng chưa bảo toàn ranh giới giữa dữ liệu và cú pháp.
+A user enters:
 
-URL encoding giúp biểu diễn dữ liệu trong thành phần URL phù hợp. Trong thiết kế yêu cầu bảo mật, phát biểu “hệ thống phải encode URL” vẫn chưa đủ. Yêu cầu cần chỉ rõ:
+```text
+server & sort=admin
+```
 
-- Dữ liệu thuộc path segment, query name, query value hay fragment.
-- Thành phần nào nhận dữ liệu thô và chịu trách nhiệm encode.
-- Charset và quy ước serialize, đặc biệt cách xử lý dấu cách và dấu cộng.
-- Những tầng nào parse, decode, chuẩn hóa và kiểm tra quyền.
-- Kết quả mong đợi khi gặp dữ liệu không hợp lệ hoặc biểu diễn nhập nhằng.
+If concatenated verbatim, the `&` can start another parameter instead of belonging to the search query. The issue is not whether the string "looks dangerous," but that the application failed to preserve the boundary between data and syntax.
 
-Mục tiêu của bài học là chuyển các quyết định đó thành hợp đồng đầu ra và tiêu chí chấp nhận có thể kiểm chứng. URL encoding không phải cơ chế mã hóa bí mật, xác thực hay phân quyền.
+URL encoding represents data within the appropriate URL component. In security requirements design, stating "the system must encode URLs" is not enough. The requirement must specify:
 
-## 2. Percent-encoding hoạt động trên byte
+- Whether data belongs to a path segment, query name, query value, or fragment.
+- Which component receives raw data and owns encoding.
+- Charset and serialization conventions, especially handling of spaces and plus signs.
+- Which layers parse, decode, normalize, and check authorization.
+- Expected outcomes when encountering invalid data or ambiguous representations.
 
-### 2.1. Dạng biểu diễn
+The goal of this lesson is to turn those decisions into verifiable output contracts and acceptance criteria. URL encoding is not a confidentiality encryption, authentication, or authorization mechanism.
 
-Percent-encoding biểu diễn một byte bằng dấu phần trăm và hai chữ số hexadecimal:
+## 2. Percent-encoding operates on bytes
+
+### 2.1. Representation form
+
+Percent-encoding represents a byte with a percent sign and two hexadecimal digits:
 
 ```text
 %HH
 ```
 
-Ví dụ:
+Examples:
 
-| Dữ liệu | Biểu diễn percent-encoded khi cần coi là dữ liệu |
+| Data | Percent-encoded representation when treated as data |
 |---|---|
-| Dấu cách | `%20` |
-| Dấu cộng `+` | `%2B` |
-| Dấu phần trăm `%` | `%25` |
-| Dấu và `&` | `%26` |
-| Dấu bằng `=` | `%3D` |
-| Dấu thăng `#` | `%23` |
-| Dấu gạch chéo `/` | `%2F` |
+| Space | `%20` |
+| Plus sign `+` | `%2B` |
+| Percent sign `%` | `%25` |
+| Ampersand `&` | `%26` |
+| Equals sign `=` | `%3D` |
+| Hash `#` | `%23` |
+| Forward slash `/` | `%2F` |
 
-Bảng này minh họa cách biểu diễn ký tự khi nó cần nằm trong dữ liệu. Nó không có nghĩa mọi ký tự trên luôn phải được encode ở mọi vị trí URL. Chẳng hạn, dấu `/` phân tách các segment của path phải giữ vai trò phân tách.
+This table illustrates how characters are represented when they must remain data. It does not mean every character above must always be encoded in every URL position. For example, `/` separating path segments must retain its separator role.
 
-`%2F` và `%2f` biểu diễn cùng một byte. Tuy nhiên, hệ thống ký request, tạo khóa cache hoặc so sánh chuỗi vẫn cần một quy ước biểu diễn thống nhất; tính tương đương sau decode không tự làm hai chuỗi byte giống nhau.
+`%2F` and `%2f` represent the same byte. However, systems signing requests, building cache keys, or comparing strings still need a unified representation convention; post-decode equivalence does not make two byte strings identical.
 
-### 2.2. Unicode phải được chuyển thành byte trước
+### 2.2. Unicode must be converted to bytes first
 
-Với dữ liệu văn bản sử dụng UTF-8:
+For text data using UTF-8:
 
 ```text
-Ký tự Unicode → byte UTF-8 → percent-encoding những byte cần encode
+Unicode character → UTF-8 bytes → percent-encode bytes needing encoding
 ```
 
-Ví dụ:
+Example:
 
 ```text
 đ → C4 91 → %C4%91
 ```
 
-Không thể coi `%HH` là mã Unicode của một ký tự bất kỳ. Một ký tự có thể cần nhiều byte, vì vậy cũng có nhiều nhóm `%HH`.
+`%HH` cannot be treated as an arbitrary Unicode code point. A single character may require multiple bytes, hence multiple `%HH` groups.
 
-Khi đặc tả API, nên xác định rõ văn bản query do ứng dụng sinh được serialize bằng UTF-8 và phía nhận diễn giải theo cùng hợp đồng. Tránh phụ thuộc charset mặc định của máy chạy hoặc để các dịch vụ tự chọn charset khác nhau.
+When specifying APIs, clearly state that application-generated query text is serialized with UTF-8 and the receiver interprets it under the same contract. Avoid relying on host default charsets or letting services choose different charsets independently.
 
-### 2.3. Tập ký tự unreserved
+### 2.3. Unreserved character set
 
-Các ký tự sau được gọi là unreserved trong cú pháp URI:
+The following characters are called unreserved in URI syntax:
 
 ```text
 A-Z a-z 0-9 - . _ ~
 ```
 
-Một encoder cho giá trị thành phần có thể giữ nguyên nhóm này và percent-encode các byte còn lại. Tuy nhiên, thư viện dành cho form có quy tắc serialize riêng; không nên suy ra mọi hàm mang tên “URL encode” đều trả về cùng một chuỗi.
+A component-value encoder may leave this group untouched and percent-encode remaining bytes. However, form-oriented libraries have distinct serialization rules; do not assume every function named "URL encode" returns the exact same string.
 
-Quan trọng hơn, encoder không quyết định dữ liệu có hợp lệ theo nghiệp vụ hay không. Chuỗi `..` chỉ chứa dấu chấm nhưng vẫn có thể mang ý nghĩa đặc biệt khi xuất hiện trong path. Đây là vấn đề của hợp đồng đường dẫn và validation, không được giải quyết chỉ bằng việc chạy encoder.
+More importantly, an encoder does not decide whether data is valid for business rules. The string `..` contains only periods yet can carry special meaning when appearing in a path. That is a path contract and validation concern, not solved merely by running an encoder.
 
-## 3. Encode thành phần, không encode toàn bộ URL đã ghép
+## 3. Encode components, not an already-assembled full URL
 
-Xét URL:
+Consider the URL:
 
 ```text
 https://portal.example/catalog/items?q=java&lang=vi#results
 ```
 
-Có thể phân biệt:
+We can distinguish:
 
-| Thành phần | Ví dụ | Quyết định thiết kế |
+| Component | Example | Design decision |
 |---|---|---|
-| Scheme | `https` | Thường do cấu hình tin cậy quyết định |
-| Authority/host | `portal.example` | Kiểm soát đích; không lấy từ query encoder |
-| Path | `/catalog/items` | Ghép bằng các segment có hợp đồng rõ ràng |
-| Query name | `q`, `lang` | Ưu tiên tên tham số cố định |
-| Query value | `java`, `vi` | Encode giá trị độc lập bằng cơ chế phù hợp |
-| Fragment | `results` | Do client xử lý; không tự gửi lên server trong HTTP request |
+| Scheme | `https` | Usually determined by trusted configuration |
+| Authority/host | `portal.example` | Control destination; never take from query encoder |
+| Path | `/catalog/items` | Assemble from segments with explicit contracts |
+| Query name | `q`, `lang` | Prefer fixed parameter names |
+| Query value | `java`, `vi` | Encode value independently with an appropriate mechanism |
+| Fragment | `results` | Handled by client; not automatically sent to server in HTTP requests |
 
-Cách làm không phù hợp:
+An unsuitable approach:
 
 ```text
 encode("https://portal.example/search?q=" + userInput)
 ```
 
-Cách làm mong muốn:
+The desired approach:
 
 ```text
-base URL tin cậy + tên tham số cố định + serialize(userInput như một query value)
+trusted base URL + fixed parameter name + serialize(userInput as a query value)
 ```
 
-Nếu encode cả URL bằng encoder cho một giá trị, dấu hai chấm, gạch chéo và dấu hỏi của cấu trúc cũng bị biến đổi. Nếu không encode gì, dữ liệu có thể thay đổi cấu trúc. Để tránh hai lỗi này, dùng API xây dựng URL hoặc URI có tham số thành phần rõ ràng.
+If an entire URL is encoded with a single-value encoder, structural colons, slashes, and question marks are also altered. If nothing is encoded, data can alter structure. To avoid both errors, use URL or URI builder APIs with explicit component parameters.
 
-Tên hàm chưa đủ để bảo đảm an toàn. Cần biết API nhận chuỗi thô hay chuỗi đã encoded. Một constructor nhận thành phần thô có thể encode lại dấu phần trăm nếu được truyền chuỗi đã encoded trước đó.
+Function names alone are insufficient for safety. You must know whether the API accepts raw strings or already-encoded strings. A constructor expecting raw components will re-encode percent signs if passed a pre-encoded string.
 
-### 3.1. Path segment không giống cả path
+### 3.1. A path segment is not the entire path
 
-Nếu một trường nghiệp vụ đại diện cho tên một đối tượng, cần xác định nó là:
+If a business field represents an object name, determine whether it is:
 
-- Một định danh opaque trong đúng một segment.
-- Một đường dẫn phân cấp gồm nhiều segment.
-- Một tên hiển thị chỉ dùng làm query value.
+- An opaque identifier within a single segment.
+- A hierarchical path spanning multiple segments.
+- A display name used only as a query value.
 
-Không được sử dụng encoder cho cả path rồi vô tình giữ lại dấu `/` trong dữ liệu vốn phải ở một segment.
+Do not use an encoder for an entire path and accidentally preserve `/` inside data that belongs to a single segment.
 
-Ngược lại, percent-encode dấu gạch chéo cũng chưa bảo đảm một segment được giữ nguyên qua mọi tầng. Reverse proxy, web server và router có thể có chính sách khác nhau đối với encoded slash. Hợp đồng phải quy định rõ cho phép hay từ chối và xác minh hành vi trên toàn tuyến.
+Conversely, percent-encoding slashes still does not guarantee a segment stays intact across all layers. Reverse proxies, web servers, and routers may have differing policies for encoded slashes. The contract must state whether to allow or reject them and verify behavior end-to-end.
 
-Với ID đối tượng, một lựa chọn dễ kiểm soát hơn là giới hạn định dạng ID, chẳng hạn chữ và số cùng dấu gạch ngang, thay vì cho phép dữ liệu đường dẫn tùy ý.
+For object IDs, a more controllable option is constraining the ID format, such as alphanumeric characters plus hyphens, instead of allowing arbitrary path data.
 
-### 3.2. Query value cần giữ nguyên một giá trị
+### 3.2. Query values must remain a single value
 
-Ví dụ, dữ liệu thô:
+For example, raw data:
 
 ```text
 A+B & C=1
 ```
 
-Có thể được serialize theo quy ước query dùng percent-encoding dấu cách:
+May be serialized per a query convention using percent-encoding for spaces:
 
 ```text
 q=A%2BB%20%26%20C%3D1
 ```
 
-Phía nhận phải khôi phục đúng một giá trị:
+The receiver must recover a single value:
 
 ```text
 A+B & C=1
 ```
 
-Dấu `&` và `=` trong dữ liệu không được tạo thêm cặp name/value. Dấu cộng trong dữ liệu không được biến thành dấu cách.
+The `&` and `=` in data must not create additional name/value pairs. Plus signs in data must not turn into spaces.
 
-Một query cũng có thể có tham số lặp, như `tag=a&tag=b`. Nếu API cho phép, hãy mô hình hóa rõ thành danh sách. Nếu API không cho phép, phải quyết định từ chối hoặc xử lý ra sao; encoding không giải quyết xung đột giữa “lấy giá trị đầu” và “lấy giá trị cuối”.
+A query may also contain repeated parameters, such as `tag=a&tag=b`. If the API allows this, model it explicitly as a list. If not allowed, decide whether to reject or how to handle it; encoding does not resolve conflicts between "take first value" and "take last value."
 
-## 4. Phân biệt percent-encoding và form encoding
+## 4. Distinguish percent-encoding and form encoding
 
-### 4.1. Vì sao có cả %20 và dấu cộng?
+### 4.1. Why do both `%20` and plus signs exist?
 
-Trong percent-encoding, dấu cách được biểu diễn bằng `%20`.
+In percent-encoding, a space is represented as `%20`.
 
-Trong quy ước `application/x-www-form-urlencoded`, dấu cách thường được serialize thành `+`, còn dấu cộng thực sự trong dữ liệu phải được encode thành `%2B`.
+In the `application/x-www-form-urlencoded` convention, spaces are commonly serialized as `+`, while literal plus signs in data must be encoded as `%2B`.
 
-Với chuỗi thô:
+For the raw string:
 
 ```text
 A+B C
 ```
 
-Hai biểu diễn có thể gặp:
+Two representations may be seen:
 
-| Quy ước | Biểu diễn |
+| Convention | Representation |
 |---|---|
-| Encode giá trị theo cách dùng `%20` cho dấu cách | `A%2BB%20C` |
+| Value encoding using `%20` for spaces | `A%2BB%20C` |
 | Form encoding | `A%2BB+C` |
 
-Không có quy tắc chung rằng dấu `+` ở mọi vị trí URL đều là dấu cách. Việc diễn giải đó gắn với bộ phân tích form/query áp dụng quy ước form; dấu cộng trong path không tự mang cùng ý nghĩa.
+There is no universal rule that `+` in every URL position means a space. That interpretation belongs to form/query parsers applying form conventions; a plus sign in a path does not automatically carry the same meaning.
 
-Nếu encoder và decoder khác quy ước, dữ liệu có thể bị thay đổi. Những trường thường chịu ảnh hưởng gồm từ khóa tìm kiếm, mã có dấu cộng, số điện thoại và token do một hệ thống khác cấp.
+If encoder and decoder use different conventions, data can be corrupted. Commonly affected fields include search keywords, codes containing plus signs, phone numbers, and tokens issued by another system.
 
-### 4.2. Không sửa chuỗi bằng thay thế tùy tiện
+### 4.2. Do not patch strings with ad-hoc replacements
 
-Những cách xử lý như:
+Approaches such as:
 
 ```text
 replace(" ", "%20")
 replace("&", "%26")
 ```
 
-không phải một encoder đầy đủ. Chúng bỏ sót Unicode, dấu phần trăm, dấu cộng, dấu thăng và nhiều trường hợp khác. Thứ tự thay thế còn có thể encode lại chính dấu phần trăm vừa tạo.
+are not complete encoders. They miss Unicode, percent signs, plus signs, hash signs, and many other cases. Replacement order can also re-encode newly introduced percent signs.
 
-Tương tự, không thay mọi `+` thành dấu cách trong một URL hoàn chỉnh. Thao tác đó làm hỏng dữ liệu ở những thành phần không dùng form encoding.
+Similarly, do not replace every `+` with a space across an entire URL. That corrupts data in components that do not use form encoding.
 
-Yêu cầu nên chọn một API serializer rõ ràng và ghi lại quy ước, thay vì mô tả một chuỗi thao tác thay thế ký tự.
+Requirements should choose an explicit serializer API and document the convention rather than describing a sequence of character replacements.
 
-## 5. Ranh giới encode và decode
+## 5. Encode and decode boundaries
 
-### 5.1. “Encode một lần” cần hiểu theo ngữ cảnh
+### 5.1. "Encode once" must be understood in context
 
-Một quy tắc hữu ích là: mỗi thành phần dữ liệu có đúng một chủ thể chịu trách nhiệm encode trước khi serialize nó vào URL.
+A useful rule is: each data component has exactly one owner responsible for encoding it before serializing into the URL.
 
-Quy tắc này không có nghĩa một dữ liệu không bao giờ được encode qua nhiều lớp biểu diễn. Ví dụ, một URL đầy đủ có thể là giá trị của tham số `returnUrl` trong URL khác:
+This rule does not mean data is never encoded across multiple representation layers. For example, a full URL can be the value of a `returnUrl` parameter inside another URL:
 
 ```text
-URL bên trong: /orders?id=10&view=summary
+Inner URL: /orders?id=10&view=summary
 
-URL bên ngoài:
+Outer URL:
 /login?returnUrl=%2Forders%3Fid%3D10%26view%3Dsummary
 ```
 
-Dấu `?` và `&` của URL bên trong phải trở thành dữ liệu của query bên ngoài. Mỗi lớp có một hợp đồng riêng và chỉ được tháo đúng lớp khi diễn giải.
+The `?` and `&` of the inner URL must become data of the outer query. Each layer has its own contract and must only unwrap its own layer upon interpretation.
 
-Vấn đề cần ngăn là encode lại ngoài ý muốn ở cùng một lớp, hoặc decode lặp đến khi chuỗi “không còn phần trăm”.
+What must be prevented is unintended re-encoding at the same layer, or looping decoding until the string "contains no percent signs."
 
 ### 5.2. Double encoding
 
-Nếu dữ liệu đã chứa:
+If data already contains:
 
 ```text
 %2F
 ```
 
-rồi được encode lại như dữ liệu thô, dấu phần trăm trở thành `%25`:
+and is encoded again as raw data, the percent sign becomes `%25`:
 
 ```text
 %252F
 ```
 
-Điều này có thể là kết quả đúng nếu người dùng thực sự nhập ba ký tự `%`, `2`, `F`. Nhưng nó là lỗi nếu code đã encode một dấu gạch chéo, rồi thư viện encode lần nữa ngoài dự kiến.
+This can be the right result if the user genuinely typed the three characters `%`, `2`, `F`. However, it is a bug if code encoded a slash and then a library encoded it again unexpectedly.
 
-Do đó, không thể kết luận chỉ từ chuỗi `%252F` rằng request là độc hại. Cần biết dữ liệu đầu vào, lớp biểu diễn và hợp đồng ở mỗi ranh giới.
+Therefore, one cannot conclude a request is malicious solely from `%252F`. You must know the input data, representation layers, and boundary contracts.
 
-Các mô hình dữ liệu nên dùng tên có ý nghĩa:
+Data models should use meaningful names:
 
 ```text
 rawSearchTerm
@@ -243,113 +243,113 @@ parsedQueryValue
 validatedRedirectTarget
 ```
 
-Tránh một biến chung `url` được dùng lẫn cho URL hoàn chỉnh, một query value và chuỗi đã encoded.
+Avoid a generic `url` variable reused interchangeably for a full URL, a query value, and an encoded string.
 
 ### 5.3. Double decoding
 
-Xét dữ liệu:
+Consider the data:
 
 ```text
 %252e%252e%252f
 ```
 
-Một lần percent-decode cho ra:
+One percent-decode yields:
 
 ```text
 %2e%2e%2f
 ```
 
-Một lần nữa có thể cho ra:
+Another decode can yield:
 
 ```text
 ../
 ```
 
-Nếu tầng kiểm tra quyền nhìn biểu diễn thứ nhất, còn tầng đọc file nhìn biểu diễn cuối, hai tầng có thể đưa ra kết luận khác nhau về tài nguyên được yêu cầu.
+If the authorization layer inspects the first representation while the file-reading layer inspects the final representation, the two layers can reach different conclusions about the requested resource.
 
-Thiết kế cần quy định biểu diễn chuẩn mà kiểm tra tài nguyên và phân quyền sử dụng. Không gọi decoder bổ sung trên giá trị mà framework đã decode, trừ khi hợp đồng dữ liệu có một lớp lồng nhau được thiết kế rõ ràng.
+The design must specify the canonical representation used by resource checks and authorization. Do not call extra decoders on values the framework already decoded, unless the data contract has an explicitly designed nested layer.
 
-Đối với đường dẫn file, còn phải có kiểm soát ánh xạ tài nguyên và giới hạn thư mục. URL decoding không thay thế các kiểm soát đó.
+For file paths, resource-mapping controls and directory confinement are still required. URL decoding does not replace those controls.
 
-### 5.4. Dữ liệu malformed
+### 5.4. Malformed data
 
-Các chuỗi như `%`, `%G1` hoặc `%2` không phải một nhóm percent-encoding hợp lệ. Chuỗi có percent-encoding hợp lệ về hexadecimal vẫn có thể tạo ra byte không hợp lệ theo UTF-8.
+Strings like `%`, `%G1`, or `%2` are not valid percent-encoding sequences. Strings with valid hex percent-encoding can still decode to invalid UTF-8 byte sequences.
 
-Đối với đầu vào được định nghĩa là văn bản UTF-8, hợp đồng nên xác định:
+For inputs defined as UTF-8 text, the contract should specify:
 
-- Ranh giới chịu trách nhiệm kiểm tra percent-encoding và UTF-8.
-- Cách từ chối đầu vào malformed bằng lỗi có kiểm soát.
-- Không tiếp tục diễn giải bằng một charset khác một cách im lặng.
-- Không dùng kết quả decode khác nhau cho phân quyền và truy cập tài nguyên.
+- Which boundary checks percent-encoding and UTF-8 validity.
+- How malformed inputs are rejected with controlled errors.
+- Not silently continuing interpretation with another charset.
+- Not using differing decode outputs for authorization versus resource access.
 
-Nếu có thành phần bắt buộc hỗ trợ giá trị byte không phải văn bản, phải mô hình hóa riêng thay vì áp dụng tùy tiện yêu cầu UTF-8 cho mọi loại dữ liệu.
+If a component must support non-text byte values, model it separately rather than loosely applying UTF-8 requirements to all data types.
 
-## 6. URL encoding không thay thế các kiểm soát khác
+## 6. URL encoding does not replace other controls
 
-### 6.1. Kiểm soát scheme và đích điều hướng
+### 6.1. Scheme and navigation destination controls
 
-Một chuỗi có thể được encode đúng về mặt cú pháp nhưng vẫn chỉ đến đích không được phép.
+A string can be syntactically well-encoded yet still point to a disallowed destination.
 
-Ví dụ, hệ thống có tính năng chuyển hướng sau đăng nhập. Chỉ encode `returnUrl` thành query value không bảo đảm đích chuyển hướng an toàn. Khi sử dụng giá trị đã parse, hệ thống vẫn phải kiểm tra hợp đồng đích: đường dẫn nội bộ hợp lệ hoặc origin trong danh sách cho phép.
+For instance, a system has a post-login redirect feature. Encoding `returnUrl` into a query value alone does not ensure a safe redirect target. When using the parsed value, the system must still enforce destination contracts: valid internal paths or origins on an allowlist.
 
-Tương tự, URL encoding không ngăn SSRF nếu server được phép gọi một URL do người dùng kiểm soát. Kiểm soát scheme, host, cổng, địa chỉ đích và các lần redirect thuộc yêu cầu riêng của tính năng gọi ra ngoài.
+Likewise, URL encoding does not prevent SSRF if the server is allowed to call a user-controlled URL. Controlling scheme, host, port, target address, and redirects belongs to dedicated requirements for outbound requests.
 
-Không viết yêu cầu:
+Do not write a requirement:
 
-> Mọi URL được encode nên không thể dẫn tới open redirect hoặc SSRF.
+> Every encoded URL should be unable to lead to open redirect or SSRF.
 
-Nên viết:
+Write instead:
 
-> Hệ thống serialize từng giá trị query bằng serializer đã chọn; trước khi điều hướng hoặc gọi ra ngoài, áp dụng chính sách đích theo chức năng.
+> The system serializes each query value using the chosen serializer; before redirecting or making outbound requests, apply the feature's destination policy.
 
-### 6.2. URL đặt trong HTML có thêm ngữ cảnh HTML
+### 6.2. URLs placed in HTML add an HTML context
 
-Khi đặt URL vào thuộc tính `href`, có hai việc khác nhau:
+When placing a URL into an `href` attribute, there are two distinct tasks:
 
-1. Xây dựng URL đúng cú pháp và đúng chính sách đích.
-2. Biểu diễn URL đó an toàn trong thuộc tính HTML.
+1. Construct a URL valid in syntax and destination policy.
+2. Represent that URL safely inside an HTML attribute.
 
-Ví dụ URL logic:
+Example logical URL:
 
 ```text
 /search?q=A%26B&lang=vi
 ```
 
-Trong HTML source, dấu `&` phân tách tham số thường được biểu diễn thành `&amp;` bởi HTML attribute encoder hoặc template engine:
+In HTML source, the `&` separating parameters is typically represented as `&amp;` by an HTML attribute encoder or template engine:
 
 ```html
-<a href="/search?q=A%26B&amp;lang=vi">Tìm kiếm</a>
+<a href="/search?q=A%26B&amp;lang=vi">Search</a>
 ```
 
-Trình duyệt diễn giải HTML entity để lấy giá trị URL. `%26` nằm trong giá trị `q`; `&amp;` phục vụ ngữ cảnh HTML. Hai cơ chế không thể thay thế cho nhau.
+The browser interprets the HTML entity to obtain the URL value. `%26` belongs inside the `q` value; `&amp;` serves the HTML context. The two mechanisms are not interchangeable.
 
-Không xây dựng chuỗi HTML bằng cách chèn URL tùy ý vào dấu nháy. Ưu tiên template tự escape thuộc tính hoặc API DOM với dữ liệu đã qua chính sách URL phù hợp. Việc gán thuộc tính bằng API DOM cũng không tự xác nhận scheme hoặc đích là an toàn.
+Do not build HTML strings by inserting arbitrary URLs inside quotes. Prefer attribute-autoescaping templates or DOM APIs using data validated under the appropriate URL policy. Assigning attributes via DOM APIs also does not validate whether schemes or destinations are safe.
 
-### 6.3. URL encoding không bảo vệ bí mật
+### 6.3. URL encoding does not protect secrets
 
-Percent-encoding là biểu diễn có thể đảo ngược, không phải encryption. Đổi:
+Percent-encoding is a reversible representation, not encryption. Turning:
 
 ```text
 token=abc+123
 ```
 
-thành:
+into:
 
 ```text
 token=abc%2B123
 ```
 
-không làm token bí mật hơn. Query có thể xuất hiện trong lịch sử trình duyệt, log, hệ thống giám sát hoặc những nơi ghi nhận URL. Yêu cầu về truyền credential, giới hạn thời gian sống và che dữ liệu nhạy cảm cần được thiết kế riêng.
+does not make the token more secret. Queries can appear in browser history, logs, monitoring systems, or anywhere URLs are recorded. Credential transmission, lifetime limits, and sensitive data masking require separate design.
 
-URL encoding cũng không làm một URL có thể được ghi nguyên vẹn vào log mà không cần kiểm soát dữ liệu nhạy cảm và định dạng log.
+URL encoding also does not make a URL safe to log verbatim without sensitive data and log format controls.
 
-## 7. Ví dụ Java: serialize một query value
+## 7. Java example: serializing a query value
 
-### 7.1. Dùng URLEncoder đúng mục đích
+### 7.1. Using URLEncoder for its intended purpose
 
-Trong Java, `URLEncoder` tạo biểu diễn theo quy ước form encoding. Nó phù hợp khi phía nhận query dùng quy ước tương ứng; không nên coi nó là encoder chung cho path hoặc toàn bộ URI.
+In Java, `URLEncoder` produces form-encoded representations. It is appropriate when the query receiver uses the corresponding convention; do not treat it as a general encoder for paths or entire URIs.
 
-Ví dụ dưới đây dùng overload nhận `Charset` trên Java 10 trở lên. Base URL và tên tham số là hằng do ứng dụng kiểm soát.
+The example below uses the `Charset` overload on Java 10 or later. The base URL and parameter name are constants controlled by the application.
 
 ```java
 import java.net.URI;
@@ -381,58 +381,58 @@ public final class SearchUrls {
 }
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 https://portal.example/search?q=A%2BB+%26+C%3D1
 ```
 
-Phía nhận áp dụng parser form/query tương ứng sẽ khôi phục một giá trị `q` bằng `A+B & C=1`.
+A receiver applying the corresponding form/query parser will recover a single `q` value equal to `A+B & C=1`.
 
-Những điểm của hợp đồng:
+Contract points:
 
-- Hàm `search` nhận dữ liệu thô, chưa percent-encode.
-- Chỉ encode giá trị của tham số `q`.
-- Charset được chỉ rõ là UTF-8.
-- Dấu cộng thật trở thành `%2B`; dấu cách trở thành `+`.
-- `URI.create` nhận chuỗi URL đã được serialize, không phải công cụ tự sửa dữ liệu query thô.
+- `search` accepts raw, non-percent-encoded data.
+- Only the value of the `q` parameter is encoded.
+- Charset is explicitly UTF-8.
+- Literal plus becomes `%2B`; space becomes `+`.
+- `URI.create` accepts an already-serialized URL string; it is not a tool to fix raw query data.
 
-Giới hạn độ dài, tập ký tự nghiệp vụ và chính sách cho trường rỗng phải được xác định ở yêu cầu đầu vào. Ví dụ này minh họa ranh giới serialization, không thay thế toàn bộ xử lý request.
+Length limits, business character sets, and empty-field policies must be specified in input requirements. This example illustrates a serialization boundary and does not replace full request handling.
 
-### 7.2. Không decode hai lần ở phía nhận
+### 7.2. Do not double-decode on the receiving side
 
-Với framework đã parse query thành tham số, giá trị trả về cho controller thường đã được decode theo cấu hình của framework.
+With a framework that already parses queries into parameters, the value delivered to the controller is usually already decoded per framework configuration.
 
-Ví dụ minh họa lỗi:
+Example illustrating the error:
 
 ```java
-// parsedValue đã do framework parse/decode từ query.
-// Gọi thêm URLDecoder tại đây có thể thay đổi nghĩa dữ liệu.
+// parsedValue was already parsed/decoded from query by the framework.
+// Calling URLDecoder again here can alter data meaning.
 String value = java.net.URLDecoder.decode(
         parsedValue,
         StandardCharsets.UTF_8
 );
 ```
 
-Nếu client gửi dữ liệu thô là `%2F`, serializer đúng có thể tạo `%252F`. Parser phía server khôi phục `%2F` là kết quả mong muốn của lớp query. Decode thêm có thể biến nó thành dấu `/`, làm mất dữ liệu gốc.
+If the client sent raw data `%2F`, a proper serializer can produce `%252F`. The server parser recovers `%2F`, which is the intended result of the query layer. Decoding again can turn it into `/`, corrupting the original data.
 
-Cách sửa yêu cầu không phải “cấm dấu phần trăm trong mọi dữ liệu”. Cần quy định controller nhận giá trị đã parse và không tự percent-decode lần nữa, trừ trường dữ liệu có lớp encoding lồng nhau được mô tả rõ.
+The fix in the requirement is not "ban percent signs in all data." Specify that controllers receive already-parsed values and must not percent-decode them again, unless a data field has an explicitly documented nested encoding layer.
 
-### 7.3. Thư viện builder cũng cần hợp đồng
+### 7.3. Builder libraries also require contracts
 
-Khi thay nối chuỗi bằng URI builder, hãy xác định một trong hai chế độ:
+When replacing string concatenation with a URI builder, identify one of the modes:
 
-| Chế độ đầu vào | Trách nhiệm |
+| Input mode | Responsibility |
 |---|---|
-| Builder nhận thành phần thô | Caller truyền dữ liệu thô; builder encode |
-| API nhận chuỗi URL đã serialize | Caller xây dựng đúng chuỗi; API parse theo hợp đồng |
-| API nhận thành phần đã encoded | Caller phải bảo đảm đã encode đúng ngữ cảnh và không encode lại |
+| Builder accepts raw components | Caller passes raw data; builder encodes |
+| API accepts serialized URL string | Caller constructs valid string; API parses per contract |
+| API accepts encoded components | Caller must ensure proper contextual encoding and avoid re-encoding |
 
-Không truyền `encodedValue` từ ví dụ trên vào một phương thức builder được tài liệu hóa là nhận query value thô. Thư viện có thể biến `%` thành `%25`, tạo double encoding ngoài dự kiến.
+Do not pass `encodedValue` from the earlier example into a builder method documented as accepting raw query values. The library may convert `%` to `%25`, causing unexpected double encoding.
 
-## 8. Ví dụ JavaScript: phân biệt URLSearchParams và encodeURIComponent
+## 8. JavaScript example: distinguishing URLSearchParams and encodeURIComponent
 
-### 8.1. Dùng URL và searchParams
+### 8.1. Using URL and searchParams
 
 ```javascript
 const rawSearchTerm = "A+B & C=1";
@@ -447,213 +447,213 @@ console.log(url.searchParams.get("q"));
 // A+B & C=1
 ```
 
-`URLSearchParams` serialize theo quy ước form, nên dấu cách có thể xuất hiện dưới dạng `+`. Dữ liệu truyền cho `.set()` là dữ liệu thô.
+`URLSearchParams` serializes per form convention, so spaces can appear as `+`. Data passed to `.set()` is raw data.
 
-Cách làm có nguy cơ encode hai lần:
+An approach risking double encoding:
 
 ```javascript
 url.searchParams.set("q", encodeURIComponent(rawSearchTerm));
 ```
 
-`encodeURIComponent` đã tạo chuỗi encoded, sau đó `URLSearchParams` lại coi dấu phần trăm là dữ liệu.
+`encodeURIComponent` produced an encoded string, and then `URLSearchParams` treated the percent signs as data.
 
-### 8.2. encodeURIComponent không phải công cụ kiểm tra URL an toàn
+### 8.2. encodeURIComponent is not a URL safety validator
 
 ```javascript
 const encodedValue = encodeURIComponent("A+B C");
 // A%2BB%20C
 ```
 
-Hàm này hữu ích khi biểu diễn một giá trị thành phần theo hợp đồng phù hợp, nhưng nó không parse và xác nhận một URL đầy đủ, không xác nhận origin và cũng không thay thế encoder cho thuộc tính HTML.
+This function is useful for representing a single component value under an appropriate contract, but it does not parse or validate a full URL, does not verify origins, and does not replace an HTML attribute encoder.
 
-Ngoài ra, các serializer có thể khác nhau ở một số ký tự được giữ nguyên. Nếu request cần chữ ký hoặc đối chiếu byte chính xác, chọn một thuật toán canonicalization cụ thể thay vì giả định kết quả của mọi thư viện là đồng nhất.
+Moreover, serializers may differ on certain preserved characters. If requests require signatures or exact byte matching, select a specific canonicalization algorithm instead of assuming every library produces identical output.
 
-## 9. Thiết kế nhất quán qua proxy, router và ứng dụng
+## 9. Consistent design across proxies, routers, and applications
 
-Một request thường đi qua nhiều tầng:
+A request typically traverses multiple layers:
 
 ```mermaid
 flowchart LR
-    A["Client serialize dữ liệu"] --> B["Gateway / reverse proxy"]
+    A["Client serializes data"] --> B["Gateway / reverse proxy"]
     B --> C["Web server / router"]
-    C --> D["Framework parse tham số"]
-    D --> E["Kiểm tra tài nguyên và quyền"]
-    E --> F["Thực hiện thao tác"]
+    C --> D["Framework parses parameters"]
+    D --> E["Resource and authorization checks"]
+    E --> F["Execute operation"]
 ```
 
-Rủi ro xuất hiện khi các tầng nhìn hai tài nguyên khác nhau từ cùng một request. Ví dụ:
+Risk appears when layers see two different resources from the same request. For example:
 
-- Gateway giữ nguyên encoded slash nhưng router decode trước khi chọn route.
-- Bộ lọc kiểm tra chuỗi còn `%2e`, trong khi thành phần truy cập file sử dụng chuỗi đã decode.
-- Bộ kiểm tra chữ ký sắp xếp hoặc encode query khác với phía sinh chữ ký.
-- Proxy và backend xử lý tham số lặp theo hai quy tắc khác nhau.
-- Cache xem hai URL là tương đương, trong khi backend diễn giải chúng khác nhau.
+- The gateway preserves encoded slashes while the router decodes them before route selection.
+- A filter inspects a string still containing `%2e`, while the file access component uses the decoded string.
+- A signature verifier sorts or encodes queries differently from the signer.
+- Proxy and backend handle repeated parameters under two different rules.
+- Cache treats two URLs as equivalent, while the backend interprets them differently.
 
-Yêu cầu cần mô tả chính sách chung và điểm thực thi. Không bắt buộc mọi tầng phải decode theo cùng một thao tác kỹ thuật; điều cần bảo đảm là không có khác biệt làm thay đổi tài nguyên, quyền hoặc dữ liệu nghiệp vụ.
+Requirements must describe the shared policy and enforcement points. All layers do not strictly need to perform the exact same technical decode step; what must be guaranteed is that no discrepancy alters the resource, permissions, or business data.
 
-### 9.1. Canonicalization và phân quyền
+### 9.1. Canonicalization and authorization
 
-Canonicalization là chọn biểu diễn chuẩn phục vụ một mục đích cụ thể. Không nên chuẩn hóa bằng cách decode mọi ký tự reserved trong toàn bộ URL, bởi thao tác đó có thể thay đổi cấu trúc.
+Canonicalization is choosing a canonical representation for a specific purpose. Do not normalize by decoding every reserved character across the entire URL, as doing so can alter structure.
 
-Một hợp đồng có thể quy định:
+A contract can specify:
 
-1. Parser phân tách thành phần theo quy tắc đã chọn.
-2. Thành phần dữ liệu được decode theo đúng lớp và charset.
-3. Validation áp dụng lên giá trị đã parse.
-4. Tài nguyên nghiệp vụ được xác định từ giá trị đã validation.
-5. Phân quyền và thực thi cùng sử dụng định danh tài nguyên đó.
+1. The parser splits components per chosen rules.
+2. Data components are decoded per proper layer and charset.
+3. Validation applies to parsed values.
+4. The business resource is resolved from validated values.
+5. Authorization and execution use that exact same resource identifier.
 
-Với query tìm kiếm, giá trị sau parse có thể dùng trực tiếp làm chuỗi tìm kiếm sau validation. Với path dẫn đến file, phải thêm các kiểm soát ánh xạ và truy cập file; không suy rộng một công thức chuẩn hóa cho mọi chức năng.
+For search queries, the post-parse value can be used directly as the search string after validation. For paths leading to files, resource-mapping and file-access controls must be added; do not generalize one normalization recipe for every feature.
 
-### 9.2. URL được ký hoặc dùng làm cache key
+### 9.2. Signed URLs or URLs used as cache keys
 
-Hai URL trả về cùng dữ liệu chưa chắc có cùng chuỗi byte:
+Two URLs yielding the same data may not share the same byte string:
 
 ```text
 ?q=A%20B
 ?q=A+B
 ```
 
-Nếu parser query dùng quy ước form, chúng có thể cho cùng giá trị `A B`. Nhưng cơ chế ký URL so sánh chuỗi thô có thể coi chúng khác nhau.
+If the query parser uses form conventions, they may produce the same value `A B`. However, a URL signing mechanism comparing raw strings may treat them as different.
 
-Hợp đồng chữ ký phải xác định thuật toán serialize, thứ tự tham số, cách xử lý tham số lặp, percent-encoding và representation dùng để ký. Không tự sửa URL sau khi ký nếu thuật toán không cho phép.
+Signature contracts must specify serialization algorithm, parameter ordering, repeated parameter handling, percent-encoding, and the exact representation signed. Do not modify a URL after signing unless the algorithm permits it.
 
-Cache cũng cần chính sách tương thích với backend; không tùy tiện xóa hoặc sắp xếp tham số mà chưa xác định ảnh hưởng đến ý nghĩa request.
+Caches also require policies compatible with the backend; do not arbitrarily drop or reorder parameters without determining the effect on request meaning.
 
-## 10. Chuyển quyết định thành yêu cầu có thể kiểm chứng
+## 10. Translating decisions into verifiable requirements
 
-### 10.1. Yêu cầu mơ hồ và yêu cầu cụ thể
+### 10.1. Vague vs. concrete requirements
 
-Yêu cầu mơ hồ:
+Vague requirement:
 
-> Hệ thống phải encode URL để chống injection.
+> The system must encode URLs to prevent injection.
 
-Yêu cầu cụ thể cho chức năng tìm kiếm:
+Concrete requirement for search:
 
-> Thành phần tạo liên kết tìm kiếm phải nhận từ khóa ở dạng văn bản thô và serialize nó thành đúng một query value của tham số q bằng UTF-8 theo quy ước form. Tên tham số và base URL do ứng dụng kiểm soát. Sau khi parser phía nhận xử lý, giá trị q phải bằng dữ liệu đầu vào được chấp nhận, bao gồm dấu cộng, dấu và, dấu bằng và Unicode.
+> The search-link builder must accept keywords as raw text and serialize them into a single query value of parameter q in UTF-8 using form convention. The parameter name and base URL are controlled by the application. After the receiving parser runs, the value of q must equal the accepted input, including plus signs, ampersands, equals signs, and Unicode.
 
-Yêu cầu về giải mã:
+Decoding requirement:
 
-> Controller nhận tham số đã parse từ framework và không percent-decode bổ sung giá trị q. Đầu vào malformed phải được xử lý bằng lỗi có kiểm soát tại ranh giới đã quy định, không chuyển sang một charset dự phòng một cách im lặng.
+> Controllers receive framework-parsed parameters and must not additionally percent-decode the value of q. Malformed input must be handled with a controlled error at the specified boundary, never silently falling back to another charset.
 
-Yêu cầu về đường dẫn:
+Path requirement:
 
-> Với route đối tượng dùng ID trong một path segment, ID phải tuân theo định dạng đã công bố. Gateway, router và ứng dụng phải áp dụng chính sách nhất quán đối với encoded slash và dot segment; request không hợp lệ không được ánh xạ sang một tài nguyên khác.
+> For object routes using an ID in a path segment, the ID must conform to the published format. Gateway, router, and application must apply a consistent policy for encoded slashes and dot segments; invalid requests must not map to a different resource.
 
-Những phát biểu này có điều kiện và kết quả quan sát được. Chúng không hứa rằng URL encoding tự giải quyết mọi loại injection.
+These statements have observable conditions and outcomes. They do not promise that URL encoding alone solves every kind of injection.
 
-### 10.2. Bảng truy vết rủi ro, yêu cầu và bằng chứng
+### 10.2. Risk, requirement, and evidence traceability table
 
-| Rủi ro | Yêu cầu | Bằng chứng chấp nhận |
+| Risk | Requirement | Acceptance evidence |
 |---|---|---|
-| Giá trị query tạo tham số mới | Serialize mỗi giá trị độc lập | Đầu vào chứa `&`, `=` vẫn cho đúng một giá trị logic |
-| Dấu cộng bị đổi thành dấu cách | Encoder và parser dùng cùng quy ước | Round trip giữ nguyên `A+B C` |
-| Unicode bị lỗi ký tự | Charset UTF-8 được chỉ rõ | Giá trị tiếng Việt khôi phục nguyên vẹn |
-| Double decoding đổi tài nguyên | Không decode lại tham số đã parse | Chuỗi gốc `%2F` vẫn là chuỗi `%2F` sau lớp query |
-| Khác biệt proxy/backend | Chính sách parse và route được kiểm chứng toàn tuyến | Các lớp không ánh xạ request sang tài nguyên khác nhau |
-| Chuyển hướng tới đích ngoài ý muốn | Kiểm tra đích độc lập với serialization | Đích không được phép bị từ chối dù encoding hợp lệ |
-| URL nhúng vào HTML sai ngữ cảnh | Encode thuộc tính bằng template/API phù hợp | Dữ liệu không thoát khỏi thuộc tính hoặc tạo thuộc tính mới |
-| Chữ ký không ổn định | Canonicalization được mô tả thống nhất | Cùng đầu vào logic cho representation ký đã định nghĩa |
+| Query value creates new parameter | Serialize each value independently | Input containing `&`, `=` yields a single logical value |
+| Plus sign turns into space | Encoder and parser share convention | Round-trip preserves `A+B C` |
+| Unicode character corruption | UTF-8 charset explicitly specified | Vietnamese values recover intact |
+| Double decoding shifts resource | Do not re-decode parsed parameters | Raw string `%2F` remains `%2F` after query layer |
+| Proxy/backend discrepancy | Parsing and routing policy verified end-to-end | Layers do not map requests to different resources |
+| Redirect to unintended target | Destination checks independent of serialization | Disallowed targets rejected despite valid encoding |
+| URL embedded in HTML in wrong context | Encode attribute via template/appropriate API | Data does not break out of attribute or create new attributes |
+| Unstable signatures | Canonicalization specified uniformly | Identical logical input produces defined signed representation |
 
-### 10.3. Phân công trách nhiệm
+### 10.3. Responsibility assignment
 
-Không nên giao chung “mọi bên tự encode URL”, vì caller, SDK và server có thể cùng encode một giá trị.
+Do not assign broadly "everyone encodes URLs themselves," as callers, SDKs, and servers might all encode the same value.
 
-Có thể phân công:
+Responsibilities can be assigned as:
 
-- Lớp nghiệp vụ cung cấp giá trị thô đã qua validation phù hợp.
-- Lớp tạo request chịu trách nhiệm serialize các thành phần.
-- Lớp HTTP/parser phía nhận chịu trách nhiệm parse và decode theo hợp đồng.
-- Lớp xác định tài nguyên dùng giá trị đã parse, áp dụng validation và phân quyền.
-- Lớp template chịu trách nhiệm encode thêm cho ngữ cảnh HTML khi hiển thị liên kết.
+- Business layer provides raw values after appropriate validation.
+- Request-building layer handles component serialization.
+- Receiving HTTP/parser layer handles parsing and decoding per contract.
+- Resource-resolution layer uses parsed values, applying validation and authorization.
+- Template layer handles additional encoding for HTML context when rendering links.
 
-SDK và API nên ghi rõ input là dữ liệu thô hay đã encoded. Với codebase lớn, có thể dùng kiểu dữ liệu hoặc wrapper phân biệt giá trị thô với URL hoàn chỉnh để giảm nhầm lẫn.
+SDKs and APIs should explicitly document whether inputs are raw or encoded. In large codebases, data types or wrappers distinguishing raw values from complete URLs can reduce confusion.
 
-## 11. Bộ tình huống chấp nhận cho URL encoding
+## 11. Acceptance scenario suite for URL encoding
 
-Các tình huống dưới đây là tiêu chí có thể dùng khi triển khai yêu cầu, không phải kết quả kiểm thử của một hệ thống cụ thể.
+The scenarios below are criteria usable when implementing requirements, not test results of a concrete system.
 
-| Dữ liệu hoặc tình huống | Kết quả mong đợi theo hợp đồng |
+| Data or scenario | Expected result per contract |
 |---|---|
-| Từ khóa `java security` | Một query value; khôi phục đúng dấu cách |
-| Từ khóa `A+B C` | Dấu cộng thật và dấu cách được phân biệt |
-| Từ khóa `a&role=admin` | Không sinh tham số `role` mới |
-| Từ khóa `x#details` | Dấu thăng thuộc giá trị, không vô tình tạo fragment |
-| Từ khóa `đăng nhập` | Round trip UTF-8 giữ nguyên văn bản |
-| Chuỗi gốc `%2F` | Sau một lớp query vẫn là ba ký tự `%2F` |
-| Query có `%`, `%G1`, `%2` | Xử lý malformed theo chính sách tại ranh giới đã chọn |
-| Byte decode không hợp lệ theo UTF-8 | Không âm thầm đổi charset hoặc tạo hai cách hiểu khác nhau |
-| Tham số lặp trái hợp đồng | Từ chối hoặc xử lý đúng quy tắc đã công bố |
-| Encoded slash trong route ID | Không tạo khác biệt tài nguyên giữa proxy và backend |
-| URL lồng trong `returnUrl` | Tháo đúng lớp query, rồi kiểm tra đích chuyển hướng |
-| URL hiển thị trong HTML | Tuân thủ cả hợp đồng URL lẫn ngữ cảnh thuộc tính |
-| Query quá dài | Từ chối có kiểm soát theo giới hạn đã định nghĩa |
+| Keyword `java security` | One query value; recovers space accurately |
+| Keyword `A+B C` | Literal plus sign and space distinguished |
+| Keyword `a&role=admin` | Does not spawn a new `role` parameter |
+| Keyword `x#details` | Hash stays in value, does not accidentally create fragment |
+| Keyword `đăng nhập` | UTF-8 round-trip preserves text |
+| Raw string `%2F` | Remains the three characters `%2F` after one query layer |
+| Query with `%`, `%G1`, `%2` | Malformed handling per policy at chosen boundary |
+| Bytes invalid under UTF-8 decoding | Does not silently switch charsets or create two interpretations |
+| Repeated parameter violating contract | Rejected or handled per published rule |
+| Encoded slash in route ID | Causes no resource discrepancy between proxy and backend |
+| Nested URL in `returnUrl` | Unwraps exact query layer, then validates redirect target |
+| URL displayed in HTML | Complies with both URL contract and attribute context |
+| Overly long query | Controlled rejection per defined limit |
 
-### 11.1. Round trip là cần nhưng chưa đủ
+### 11.1. Round-trip is necessary but insufficient
 
-Một tính chất hữu ích cho những giá trị văn bản được chấp nhận:
+A useful property for accepted text values:
 
 ```text
 parseQuery(serializeQuery(rawValue)) = rawValue
 ```
 
-Tính chất này cần áp dụng với đúng serializer và parser đã chọn, không phải một decoder tùy ý.
+This property must apply to the exact chosen serializer and parser, not an arbitrary decoder.
 
-Tuy nhiên, round trip thành công chưa chứng minh:
+However, a successful round-trip does not prove:
 
-- Đích URL được phép.
-- Người dùng có quyền truy cập tài nguyên.
-- URL không chứa thông tin nhạy cảm.
-- Proxy và backend thống nhất về route.
-- Liên kết được nhúng an toàn vào HTML.
+- The URL destination is permitted.
+- The user has permission to access the resource.
+- The URL contains no sensitive information.
+- Proxy and backend agree on routing.
+- The link is embedded safely in HTML.
 
-Do đó, nên kiểm tra thêm cấu trúc query, định danh tài nguyên và hành vi trên toàn tuyến khi chức năng có gateway/router.
+Therefore, also verify query structure, resource identifiers, and end-to-end behavior when the feature traverses gateways/routers.
 
-### 11.2. Chọn dữ liệu theo ranh giới
+### 11.2. Select data by boundary
 
-Thay vì chỉ thử một chuỗi “đặc biệt”, chọn dữ liệu đại diện cho từng ranh giới:
+Rather than trying just one "special" string, select data representative of each boundary:
 
-- Dấu phân tách query: `&`, `=`.
-- Dấu phân tách URL: `?`, `#`, `/`.
-- Khác biệt form: dấu cách và `+`.
-- Encoding: `%`, chuỗi giống percent-encoded và Unicode.
-- Chuẩn hóa đường dẫn: dot segment và encoded slash theo phạm vi route.
-- Chính sách nghiệp vụ: trường rỗng, độ dài tối đa và ID sai định dạng.
+- Query delimiters: `&`, `=`.
+- URL delimiters: `?`, `#`, `/`.
+- Form differences: space and `+`.
+- Encoding: `%`, percent-encoded-like sequences, and Unicode.
+- Path normalization: dot segments and encoded slashes per route scope.
+- Business policies: empty fields, max length, and malformed IDs.
 
-Cách chọn này giúp liên kết từng dữ liệu thử với một yêu cầu cụ thể, thay vì đánh giá chung rằng “đã thử ký tự nguy hiểm”.
+This selection links each test datum to a concrete requirement rather than vaguely claiming "tested dangerous characters."
 
-## 12. Những sai lầm thường gặp
+## 12. Common mistakes
 
-### 12.1. Encode ở đầu vào rồi lưu lâu dài
+### 12.1. Encode at input and store long-term
 
-Lưu `A%26B` vào cơ sở dữ liệu thay cho giá trị nghiệp vụ `A&B` khiến dữ liệu gắn với một ngữ cảnh đầu ra. Khi xuất sang HTML, JSON hoặc một API khác, ứng dụng có thể hiển thị sai hoặc encode lại.
+Storing `A%26B` in the database instead of the business value `A&B` binds data to a single output context. When exported to HTML, JSON, or another API, the application may display inaccurately or encode again.
 
-Thông thường, lưu biểu diễn nghiệp vụ gốc đã qua validation; encode sát thời điểm serialize vào URL. Nếu hệ thống phải lưu nguyên một URL đã serialize hoặc một chuỗi phục vụ chữ ký, hãy mô hình hóa đó là loại dữ liệu riêng.
+Normally, store the validated original business representation; encode close to URL serialization time. If the system must store an entire serialized URL or a signing string, model it as a distinct data type.
 
-### 12.2. Coi mọi encoder là tương đương
+### 12.2. Treating all encoders as equivalent
 
-`URLEncoder`, `URLSearchParams`, `encodeURIComponent` và URI builder có hợp đồng khác nhau. Việc chúng đều “làm được URL” không bảo đảm dùng hoán đổi được trong path, query hoặc thuật toán chữ ký.
+`URLEncoder`, `URLSearchParams`, `encodeURIComponent`, and URI builders have different contracts. That they all "handle URLs" does not guarantee interchangeability across paths, queries, or signature algorithms.
 
-Hãy xác định đầu vào, ngữ cảnh đầu ra và quy tắc decoder tương ứng trước khi chọn API.
+Identify input, output context, and corresponding decoder rules before choosing an API.
 
-### 12.3. Decode đến khi hết dấu phần trăm
+### 12.3. Decoding until no percent signs remain
 
-Đây là cách phá vỡ lớp biểu diễn và có thể thay đổi tài nguyên sau validation. Không thiết kế vòng lặp decode theo điều kiện “chuỗi còn %”.
+This breaks representation layers and can alter the resource after validation. Do not design decoding loops conditioned on "string still contains `%`."
 
-Nếu dữ liệu có lớp lồng nhau, mô tả số lớp và mục đích của từng lớp; mỗi thành phần chỉ diễn giải lớp do nó sở hữu.
+If data has nested layers, document the number of layers and each layer's purpose; each component interprets only the layer it owns.
 
-### 12.4. Kiểm tra quyền trước khi xác định đúng tài nguyên
+### 12.4. Checking authorization before resolving the exact resource
 
-Kiểm tra một path còn encoded rồi mở file từ path đã decode theo quy tắc khác có thể làm kiểm tra và thực thi nói về hai tài nguyên khác nhau.
+Checking an encoded path and then opening a file from a differently decoded path can make checks and execution refer to two different resources.
 
-Yêu cầu cần gắn phân quyền với định danh tài nguyên cuối cùng mà thao tác nghiệp vụ sử dụng, đồng thời kiểm soát các bước biến đổi trước đó.
+Requirements must bind authorization to the final resource identifier used by the business operation while controlling all preceding transformations.
 
-### 12.5. Cho rằng percent-encoding làm URL tin cậy
+### 12.5. Assuming percent-encoding makes a URL trusted
 
-Chuỗi encoded vẫn là dữ liệu không tin cậy cho đến khi được parse và kiểm tra theo chức năng. Encoding bảo toàn cú pháp; validation xác định giá trị được chấp nhận; kiểm tra đích và phân quyền quyết định thao tác được phép. Cần giữ rõ ba trách nhiệm này.
+An encoded string remains untrusted data until parsed and validated per function. Encoding preserves syntax; validation determines accepted values; destination and authorization checks decide permitted actions. Keep these three responsibilities distinct.
 
-## 13. Kết luận
+## 13. Conclusion
 
-URL encoding là cách biểu diễn dữ liệu ở ranh giới URL, không phải một thao tác “làm sạch” tổng quát. Thiết kế tốt xác định đúng thành phần, charset, serializer, parser và chủ thể chịu trách nhiệm cho từng lớp.
+URL encoding is a way of representing data at URL boundaries, not a general "cleaning" operation. Good design specifies components, charsets, serializers, parsers, and accountable owners for each layer.
 
-Một yêu cầu bảo mật có thể kiểm chứng phải chứng minh dữ liệu không làm thay đổi cấu trúc ngoài ý muốn, round trip giữ đúng giá trị và các tầng xử lý không diễn giải thành những tài nguyên khác nhau. Khi URL được điều hướng, gọi từ server hoặc nhúng vào HTML, các chính sách tương ứng vẫn phải được thực thi bên cạnh URL encoding.
+A verifiable security requirement must prove data does not alter structure unexpectedly, round-trips preserve values, and processing layers do not resolve to different resources. When URLs are navigated, fetched server-side, or embedded in HTML, the corresponding policies must still be enforced alongside URL encoding.

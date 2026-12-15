@@ -1,183 +1,183 @@
-# Signature key lifecycle (Vòng đời khóa ký số)
+# Signature key lifecycle
 
-Trong chương **Chữ ký số** của module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, *signature key lifecycle* là quá trình quản lý **cặp khóa phục vụ chữ ký số** từ lúc xác định mục đích, tạo khóa, phân phối khóa công khai, kích hoạt và sử dụng khóa riêng, đến xoay vòng, ngừng ký, thu hồi và hủy. Vòng đời còn bao gồm khả năng **kiểm chứng chữ ký đã phát hành trong quá khứ**, kể cả khi khóa riêng đã được ngừng sử dụng.
+In the **Digital signatures** chapter of the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, the *signature key lifecycle* is the process of managing a **digital signature key pair** from defining its purpose, generating keys, distributing the public key, activating and using the private key, through rotation, stopping signing, revocation, and destruction. The lifecycle also encompasses the ability to **verify signatures issued in the past**, even after the private key has been retired.
 
-Chữ ký số giúp phát hiện thay đổi đối với dữ liệu đã ký và kiểm tra rằng chữ ký phù hợp với một **khóa công khai đã được tin cậy**. Nó không tự mã hóa dữ liệu, không tự chứng minh người ký được phép thực hiện giao dịch, và không đảm bảo ý nghĩa pháp lý hoặc tính chống chối bỏ nếu thiếu cơ chế quản lý danh tính, thời điểm ký, quyền sử dụng khóa và bằng chứng kiểm toán. Trong thiết kế hệ thống, khóa ký riêng là tài sản nhạy cảm: lộ khóa riêng hoặc bị lạm dụng quyền gọi API ký có thể tạo ra chữ ký giả trông hoàn toàn hợp lệ về mặt mật mã.
+Digital signatures help detect changes to signed data and verify that a signature matches a **trusted public key**. They do not encrypt data by themselves, do not prove the signer is authorized to execute the transaction, and do not guarantee legal standing or non-repudiation without mechanisms managing identity, signing time, key usage rights, and audit evidence. In system design, a private signing key is a sensitive asset: leaking the private key or abusing signing API permissions can produce forged signatures that appear completely valid cryptographically.
 
-Bài này liên kết chữ ký bất đối xứng với mật mã đối xứng, **KMS/HSM**, phân quyền, chứng chỉ số và **PKI**, `kid`/JWKS, kiểm toán, khôi phục sự cố và khả năng nâng cấp thuật toán. Phần **envelope encryption** được dùng để đối chiếu vòng đời khóa ký với vòng đời khóa mã hóa.
+This lesson links asymmetric signatures with symmetric cryptography, **KMS/HSM**, authorization, digital certificates and **PKI**, `kid`/JWKS, auditing, incident recovery, and algorithm upgradability. **Envelope encryption** is referenced to contrast signing key lifecycles with encryption key lifecycles.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **private signing key**, **public verification key**, key ID, chứng chỉ số, trust anchor và các trạng thái vòng đời.
-- Thiết kế luồng cấp quyền ký, phát hành và xác minh, bao gồm khóa trong **KMS/HSM**, bảo vệ nội dung được ký và nhật ký kiểm toán.
-- Lập kế hoạch **rotation** không làm gián đoạn việc xác minh token, tài liệu và artifact đã ký bằng khóa cũ.
-- Giải thích sự khác nhau giữa **retire/disable**, **revoke certificate**, **compromise** và **destroy private key**.
-- Đánh giá rủi ro khi khóa riêng bị lộ, workload có quyền `Sign` bị chiếm quyền, hoặc thông tin `kid`/public key không được xác thực.
-- Xác định metadata và bằng chứng cần lưu để xác minh chữ ký lịch sử, ứng phó sự cố và hủy khóa đúng lúc.
+- Distinguish **private signing key**, **public verification key**, key ID, digital certificate, trust anchor, and lifecycle states.
+- Design signing authorization, issuance, and verification flows, including keys in **KMS/HSM**, signed-content protection, and audit logging.
+- Plan **rotation** without breaking verification of tokens, documents, and artifacts signed with old keys.
+- Explain differences among **retire/disable**, **revoke certificate**, **compromise**, and **destroy private key**.
+- Assess risks when a private key leaks, a workload with `Sign` access is compromised, or `kid`/public key info is unauthenticated.
+- Identify metadata and evidence required to verify historical signatures, respond to incidents, and destroy keys at the right time.
 
-## 2. Khóa ký nằm ở đâu trong hệ mật mã?
+## 2. Where do signing keys sit in a cryptographic system?
 
-Một cặp khóa ký số gồm **private key dùng tạo chữ ký** và **public key dùng xác minh**. Private key phải bí mật; public key có thể công bố, nhưng người xác minh phải chắc chắn khóa công khai đó gắn với **đúng danh tính hoặc issuer**.
+A digital signature key pair consists of a **private key used to create signatures** and a **public key used to verify**. The private key must stay secret; the public key can be published, yet verifiers must be certain that public key is bound to the **right identity or issuer**.
 
-| Đối tượng | Chức năng | Quy tắc vòng đời |
+| Object | Function | Lifecycle rules |
 | --- | --- | --- |
-| **Private signing key** | Tạo chữ ký mới. | Tạo an toàn, giữ bí mật, cấp quyền `Sign` chặt chẽ, ngừng ký khi đến hạn, hủy theo chính sách. |
-| **Public verification key** | Xác minh chữ ký theo thuật toán. | Công bố qua kênh tin cậy, có thể cần giữ lâu hơn private key để xác minh lịch sử. |
-| **Key ID / `kid`** | Chọn khóa/phiên bản ứng viên. | Phải gắn với namespace/issuer; không tự chứng minh khóa đáng tin hoặc cấp quyền sử dụng. |
-| **Certificate X.509** | Ràng buộc public key với danh tính theo cơ chế PKI. | Quản lý thời hạn, key usage, chuỗi chứng chỉ và trạng thái thu hồi riêng với vật liệu khóa. |
-| **Signature** | Kết quả ký các byte dữ liệu theo giao thức. | Cần lưu hoặc truyền kèm thuật toán/định danh khóa/định dạng phù hợp để xác minh. |
-| **Audit record** | Ghi sự kiện tạo, sử dụng, xoay, đổi policy và hủy khóa. | Bảo vệ tính toàn vẹn và thời gian lưu, không chứa private key hay bí mật nhạy cảm. |
+| **Private signing key** | Creates new signatures. | Generate securely, keep secret, strictly restrict `Sign` access, stop signing at end of term, destroy per policy. |
+| **Public verification key** | Verifies signatures per algorithm. | Publish via trusted channel; may need longer retention than the private key for historical verification. |
+| **Key ID / `kid`** | Selects candidate key/version. | Must be scoped to namespace/issuer; does not prove key trustworthiness or grant usage rights. |
+| **X.509 Certificate** | Binds public key to identity under PKI mechanisms. | Manage validity, key usage, certificate chain, and revocation status separately from key material. |
+| **Signature** | Result of signing data bytes per protocol. | Must be stored or transmitted with appropriate algorithm/key identifier/format for verification. |
+| **Audit record** | Logs key creation, usage, rotation, policy changes, and destruction. | Protect integrity and retention period; never include private keys or sensitive secrets. |
 
-Đối chiếu với các loại khóa khác:
+Comparison with other key types:
 
-- **Encryption key** (AES DEK, RSA/EC recipient key trong cơ chế mã hóa phù hợp) bảo vệ **bí mật nội dung**, khác mục đích với signing key.
-- **KEK** trong **envelope encryption** bảo vệ DEK được dùng để mã hóa dữ liệu; vòng đời KEK/DEK có thể cần **rewrap** hoặc **re-encrypt** dữ liệu. Xoay signing key thường cần **chuyển thao tác ký mới và quản lý khóa xác minh lịch sử**, không phải mã hóa lại toàn bộ tài liệu đã ký.
-- **HMAC key** là bí mật đối xứng dùng chung để tạo/kiểm tra MAC. Ai có secret cũng có thể tạo MAC, nên HMAC không cung cấp cách phân tách người ký và người xác minh như chữ ký số bất đối xứng.
+- **Encryption keys** (AES DEK, RSA/EC recipient keys in appropriate encryption schemes) protect **content confidentiality**, serving a different purpose from signing keys.
+- **KEKs** in **envelope encryption** protect DEKs used to encrypt data; KEK/DEK lifecycles may require **rewrapping** or **re-encrypting** data. Rotating a signing key normally requires **switching new signing operations and managing historical verification keys**, not re-encrypting every signed document.
+- **HMAC keys** are shared symmetric secrets for generating/checking MACs. Anyone holding the secret can produce a MAC, so HMAC does not separate signer from verifier the way asymmetric digital signatures do.
 
-Không tái sử dụng một private key cho nhiều mục đích không tương thích. Ví dụ khóa Ed25519 được tạo để ký, không dùng trực tiếp làm khóa AES hoặc khóa X25519 chỉ vì tên thuật toán có liên quan.
+Never reuse a private key for incompatible purposes. For example, an Ed25519 key generated for signing must not be used directly as an AES key or an X25519 key merely because the algorithm names look related.
 
-## 3. Mô hình vòng đời và trạng thái logic
+## 3. Lifecycle model and logical states
 
-Một vòng đời thực tế có thể mô hình hóa như sau:
+A practical lifecycle can be modeled as follows:
 
 ```mermaid
 flowchart TD
-    A["Định nghĩa policy và owner"] --> B["Sinh cặp khóa, đăng ký key ID"]
-    B --> C["Phân phối public key có xác thực"]
-    C --> D["Kích hoạt private key để ký mới"]
-    D --> E["Ký theo quyền và audit"]
-    E --> F{"Đến kỳ xoay / thay đổi rủi ro?"}
-    F -->|"Chưa"| E
-    F -->|"Rotation định kỳ"| G["Sinh và công bố khóa mới"]
-    G --> H["Chuyển ký mới sang khóa mới"]
-    H --> I["Khóa cũ: chỉ xác minh lịch sử"]
-    I --> J["Hết nhu cầu giữ private key"]
-    J --> K["Hủy private key, lưu chứng cứ cần thiết"]
-    F -->|"Nghi lộ hoặc lạm dụng"| L["Khóa quyền ký / ứng phó sự cố"]
-    L --> M["Thu hồi trust/chứng chỉ theo phạm vi"]
+    A["Define policy and owner"] --> B["Generate key pair, register key ID"]
+    B --> C["Distribute authenticated public key"]
+    C --> D["Activate private key for new signing"]
+    D --> E["Sign per permissions and audit"]
+    E --> F{"Rotation due / risk change?"}
+    F -->|"Not yet"| E
+    F -->|"Scheduled rotation"| G["Generate and publish new key"]
+    G --> H["Switch new signing to new key"]
+    H --> I["Old key: historical verification only"]
+    I --> J["Private key no longer needed"]
+    J --> K["Destroy private key, keep needed evidence"]
+    F -->|"Suspected leak or abuse"| L["Lock signing rights / incident response"]
+    L --> M["Revoke trust/certificate per scope"]
     M --> G
 ```
 
-Không phải dịch vụ nào cũng đặt tên và hỗ trợ chuyển trạng thái giống nhau. Bảng sau là **mô hình logic** để thiết kế chính sách, không phải API chuẩn của mọi KMS.
+Not every service names or supports the same state transitions. The table below is a **logical model** for policy design, not a universal KMS API standard.
 
-| Trạng thái logic | Có ký mới không? | Có xác minh chữ ký cũ không? | Giải thích |
+| Logical state | New signing allowed? | Old signatures verified? | Explanation |
 | --- | --- | --- | --- |
-| `PENDING` | Không | Có thể chưa có chữ ký | Khóa đã được tạo nhưng chưa kích hoạt; có thể công bố trước public key. |
-| `ACTIVE` | Có, nếu được cấp quyền | Có | Được dùng đúng mục đích, đúng phạm vi và thời hạn. |
-| `VERIFY_ONLY` / `RETIRED` | Không | Có thể có | Ngừng tạo chữ ký mới; vẫn giữ public key/trust cần thiết cho chữ ký lịch sử. |
-| `SUSPENDED` / `DISABLED` | Không | Phụ thuộc policy | Khóa tạm dừng để điều tra hoặc phục vụ sự cố; không mặc nhiên kết luận mọi chữ ký cũ sai. |
-| `COMPROMISED` | Không | Cần đánh giá bằng chứng | Có dấu hiệu private key bị lộ/lạm dụng; có thể không xác định chắc chữ ký nào là thật. |
-| `REVOKED` | Không | Phụ thuộc loại hệ thống, thời gian và bằng chứng | Thu hồi chứng chỉ/trust/quyền theo cơ chế phù hợp; không tương đương thao tác xóa vật liệu khóa. |
-| `DESTROYED` | Không | Có thể có bằng public key | Private key đã bị loại bỏ theo phạm vi đã kiểm soát; public key và chứng cứ có thể còn cần giữ. |
+| `PENDING` | No | Possibly no signatures yet | Key generated but not activated; public key may be pre-published. |
+| `ACTIVE` | Yes, if authorized | Yes | Used for intended purpose, scope, and validity period. |
+| `VERIFY_ONLY` / `RETIRED` | No | Possibly yes | Stopped creating new signatures; retains public key/trust needed for historical signatures. |
+| `SUSPENDED` / `DISABLED` | No | Policy-dependent | Key paused for investigation or incident handling; does not automatically mean all old signatures are wrong. |
+| `COMPROMISED` | No | Requires evidence evaluation | Signs of private key leakage/abuse; may be unable to tell which signatures are genuine. |
+| `REVOKED` | No | Depends on system type, time, and evidence | Certificate/trust/rights revoked per appropriate mechanism; not equivalent to deleting key material. |
+| `DESTROYED` | No | Possibly yes via public key | Private key eliminated within controlled scope; public key and evidence may still need retention. |
 
-**Hai thời hạn khác nhau:** *thời gian được phép tạo chữ ký mới* (*signing/usage cryptoperiod*) thường kết thúc sớm hơn *thời gian cần xác minh chữ ký lịch sử*. Không lấy ngày hết hạn khóa ký mới làm ngày xóa toàn bộ public key hoặc chứng chỉ liên quan.
+**Two distinct lifetimes:** *the period allowed to create new signatures* (*signing/usage cryptoperiod*) typically ends earlier than *the period needing to verify historical signatures*. Never use the new-signing expiration date as the date to wipe all related public keys or certificates.
 
-## 4. Giai đoạn 1 — Chính sách và phân loại signing key
+## 4. Phase 1 — Policy and signing key classification
 
-Trước khi tạo cặp khóa, cần xác định chính xác **chữ ký bảo vệ đối tượng nào** và ai có quyền yêu cầu ký.
+Before generating a key pair, determine precisely **what object the signature protects** and who is authorized to request signing.
 
-1. **Mục đích:** JWT/JWS, ký artifact, chữ ký tài liệu, chữ ký giao dịch, sự kiện kiểm toán, chứng chỉ CA hay khóa ký nội bộ. Mỗi loại có mô hình tin cậy khác nhau.
-2. **Owner và phạm vi:** ứng dụng nào sở hữu, môi trường dev/test/prod, tenant, danh tính workload, miền quyền hạn và người phê duyệt.
-3. **Thuật toán/profile:** chẳng hạn Ed25519, ECDSA P-256, RSA-PSS hoặc thuật toán được giao thức/chuẩn cho phép; quy định định dạng chữ ký và cách tạo signing input.
-4. **Cryptoperiod:** khi kích hoạt, mốc xoay, thời điểm ngừng ký, thời gian giữ public key/certificate và quy trình lưu chứng cứ.
-5. **Vòng đời sự cố:** cách khóa `Sign` ngay khi bị nghi lộ, truyền thông báo đến verifier, đánh giá token/tài liệu đã ký và cập nhật trust store.
-6. **Sẵn sàng và phục hồi:** nếu HSM/KMS lỗi thì hệ thống có phải từ chối ký? Có cần nhiều vùng sẵn sàng, cơ chế sao lưu hoặc khóa thay thế được phê duyệt không?
+1. **Purpose:** JWT/JWS, artifact signing, document signatures, transaction signatures, audit events, CA certificates, or internal signing keys. Each carries a different trust model.
+2. **Owner and scope:** which application owns it, dev/test/prod environment, tenant, workload identity, privilege domain, and approvers.
+3. **Algorithm/profile:** e.g., Ed25519, ECDSA P-256, RSA-PSS, or another protocol/standard-permitted algorithm; specify signature format and how signing input is built.
+4. **Cryptoperiod:** activation time, rotation schedule, end-of-signing time, public key/certificate retention period, and evidence archival workflow.
+5. **Incident lifecycle:** how to immediately lock `Sign` upon suspected leak, propagate notices to verifiers, evaluate signed tokens/documents, and update trust stores.
+6. **Availability and recovery:** if HSM/KMS fails, must the system reject signing? Are multi-region availability, backup mechanisms, or approved standby keys needed?
 
-Ví dụ một khóa dùng ký **JWT truy cập ngắn hạn** có cửa sổ xác minh khác một khóa dùng ký **hồ sơ lưu trữ hàng chục năm**. Đừng áp dụng cứng một lịch xoay hoặc chính sách hủy cho tất cả.
+For example, a key signing **short-lived access JWTs** has a different verification window from a key signing **records archived for decades**. Never force one rigid rotation schedule or destruction policy across all of them.
 
-### 4.1. Chính sách algorithm và định dạng signing input
+### 4.1. Algorithm policy and signing input format
 
-Việc ký bảo vệ **một chuỗi byte cụ thể**, không trực tiếp bảo vệ “ý nghĩa” của JSON/XML hay tài liệu. Nếu hai bên serialize khác nhau, chữ ký có thể không hợp lệ.
+Signing protects **a specific byte sequence**, not directly the "meaning" of JSON/XML or a document. If two parties serialize differently, verification can fail.
 
-- Chỉ định chính xác dữ liệu nào được ký, encoding UTF-8, canonicalization, thứ tự trường, version và domain separation.
-- Gắn ngữ cảnh như `purpose`, `issuer`, `tenant`, `documentType`, `protocolVersion` vào nội dung ký nếu giao thức cho phép.
-- Với API `Sign`, làm rõ đầu vào là **message** hay **digest**, để tránh hash hai lần hoặc ký một thứ khác với dữ liệu verifier kiểm tra.
-- Cố định **thuật toán được chấp nhận** ở phía verifier, không để header do đối thủ gửi tự quyết định loại khóa/thuật toán.
+- Specify exact signed data, UTF-8 encoding, canonicalization, field ordering, version, and domain separation.
+- Include context like `purpose`, `issuer`, `tenant`, `documentType`, `protocolVersion` in the signed content if allowed by the protocol.
+- For `Sign` APIs, clarify whether input is the **message** or a **digest**, avoiding double hashing or signing something different from what the verifier checks.
+- Fix **accepted algorithms** at the verifier; never let adversary-sent headers unilaterally dictate key types/algorithms.
 
-Ví dụ JWS ES256 dùng định dạng chữ ký ECDSA `R || S` với số byte cố định, trong khi một số API Java JCA trả ECDSA ASN.1 DER. Phải sử dụng thư viện JOSE hoặc chuyển định dạng chính xác; hai kiểu byte không được tráo đổi cho nhau.
+For instance, JWS `ES256` uses fixed-width ECDSA signature format `R || S`, whereas some Java JCA APIs return ECDSA ASN.1 DER. Use a JOSE library or convert formats precisely; the two byte representations are not interchangeable.
 
-## 5. Giai đoạn 2 — Sinh khóa và đăng ký định danh
+## 5. Phase 2 — Key generation and identity registration
 
-**Generation** quyết định liệu khóa riêng có đủ mạnh ngay từ đầu. Khóa riêng phải được tạo bằng CSPRNG, cơ chế tạo khóa được đánh giá hoặc HSM/KMS phù hợp; không dựng private key từ timestamp, UUID dễ đoán, seed dùng lại hay `java.util.Random`.
+**Generation** determines whether the private key is strong from the start. Private keys must be created via a CSPRNG, vetted key-generation mechanism, or appropriate HSM/KMS; never construct private keys from timestamps, predictable UUIDs, reused seeds, or `java.util.Random`.
 
-| Việc cần làm | Mục đích |
+| Action required | Purpose |
 | --- | --- |
-| Sinh cặp khóa đúng thuật toán, độ dài và tham số chuẩn. | Tránh khóa yếu hoặc không phù hợp profile chữ ký. |
-| Ưu tiên tạo private key bên trong KMS/HSM nếu yêu cầu non-exportable. | Giảm số nơi vật liệu khóa riêng xuất hiện. |
-| Gán key ID bất biến/namespace và, nếu hỗ trợ, version. | Truy vết chữ ký theo khóa và phiên bản, tránh tra nhầm tenant/môi trường. |
-| Gắn `purpose`, owner, trạng thái, thời điểm tạo, thời điểm kích hoạt/ngừng. | Hỗ trợ policy, rotation, báo cáo và kiểm toán. |
-| Kiểm chứng cặp khóa bằng thao tác ký/xác minh thử trong phạm vi cho phép. | Xác minh hệ thống vận hành được trước khi phát hành. |
+| Generate key pair with standard algorithm, length, and parameters. | Avoid weak keys or keys mismatched to the signature profile. |
+| Prefer generating the private key inside KMS/HSM if non-exportable is required. | Reduce places where private key material exists. |
+| Assign an immutable/namespaced key ID and, if supported, version. | Trace signatures to exact key and version; avoid tenant/environment mix-ups. |
+| Attach `purpose`, owner, state, creation timestamp, activation/retirement times. | Support policy, rotation, reporting, and auditing. |
+| Test the key pair with a trial sign/verify within allowed scope. | Verify operational readiness before release. |
 
-Một key ID thường là **nhãn tham chiếu**. Nó không nên chứa private key hay quyền truy cập. **Alias động** có thể trỏ đến khóa ký đang hoạt động, nhưng chữ ký được phát hành cần mang định danh hoặc cơ chế truy vết **khóa thực tế**, vì alias có thể chuyển sang khóa khác sau rotation.
+A key ID is normally a **reference label**. It must not contain the private key or grant access rights. A **dynamic alias** can point to the active signing key, yet issued signatures should carry an identifier or trace mechanism for the **actual physical key**, because the alias may shift to another key after rotation.
 
-Không được đồng nhất **số sê-ri chứng chỉ** với key ID: một cặp khóa có thể được gắn với chứng chỉ mới hoặc nhiều chứng chỉ tùy chính sách; khi gia hạn chứng chỉ cũng có thể đồng thời thay cặp khóa nhưng đó là hai quyết định quản trị riêng.
+Do not equate a **certificate serial number** with a key ID: a single key pair can receive a new certificate or multiple certificates depending on policy; during certificate renewal, the key pair may also be replaced, yet those are two distinct governance decisions.
 
-## 6. Giai đoạn 3 — Lưu private key, công bố public key và cấp quyền
+## 6. Phase 3 — Storing private keys, publishing public keys, and granting permissions
 
-### 6.1. Lưu trữ khóa riêng
+### 6.1. Private key storage
 
-Private signing key là thông tin mật và thường có quyền lực cao. Cơ chế bảo vệ phù hợp tùy mức độ nhạy cảm:
+A private signing key is confidential and often high-privilege. Appropriate protection depends on sensitivity:
 
-- **HSM/KMS:** sử dụng private key không xuất được khi dịch vụ hỗ trợ; workload gọi `Sign` qua danh tính đã xác thực. Một KMS có thể dùng HSM phía dưới, nhưng bảo đảm phần cứng, khả năng backup và API tùy sản phẩm.
-- **Keystore và secret store:** nếu buộc đặt khóa ở phía ứng dụng, phải có quyền truy cập tối thiểu, khóa được bảo vệ khi lưu, cơ chế cấp phát runtime, kiểm soát backup và giới hạn xuất ra bộ nhớ.
-- **Không nhúng khóa riêng** vào source, Git history, image container, config công khai, log, telemetry, dump lỗi hoặc ticket hỗ trợ.
-- **Sao lưu/khôi phục:** với private key non-exportable, dùng cơ chế dự phòng của nhà cung cấp hoặc chiến lược thay khóa, không giả định file backup thông thường có thể khôi phục được. Diễn tập quy trình trước sự cố.
+- **HSM/KMS:** use non-exportable private keys when supported; workloads invoke `Sign` via authenticated identities. A KMS may be backed by HSMs, though hardware guarantees, backup capabilities, and APIs vary by product.
+- **Keystores and secret stores:** if forced to place keys application-side, enforce least-privilege access, encryption at rest, runtime provisioning, backup controls, and memory exposure limits.
+- **Never embed private keys** in source code, Git history, container images, public configs, logs, telemetry, crash dumps, or support tickets.
+- **Backup/recovery:** for non-exportable private keys, rely on provider redundancy or a key-replacement strategy rather than assuming normal backup files can restore them. Rehearse recovery before an incident.
 
-Giữ private key trong HSM ngăn được nhiều rủi ro **trích xuất vật liệu khóa**, nhưng không ngăn một workload bị chiếm quyền sử dụng quyền `Sign` đang có để phát hành chữ ký thật. Vì vậy **quản lý nội dung ký** và quyền API quan trọng ngang với vị trí lưu khóa.
+Holding private keys in an HSM prevents many **key-material extraction** risks, yet does not stop a compromised workload from using its existing `Sign` permissions to issue real signatures. Hence **controlling signable content** and API permissions is just as critical as where the key is stored.
 
-### 6.2. Phân phối public key đúng miền tin cậy
+### 6.2. Distributing public keys within the right trust domain
 
-Có ba mô hình thường gặp:
+Three common models exist:
 
-| Mô hình | Cách bên xác minh nhận khóa | Kiểm tra bắt buộc |
+| Model | How verifiers receive keys | Mandatory checks |
 | --- | --- | --- |
-| **JWKS** cho issuer JWT/JWS | Tải tập public key từ endpoint được cấu hình tin cậy, chọn ứng viên theo `kid`. | Ràng buộc issuer, thuật toán, mục đích, `aud`/`exp`/`nbf`, chính sách cache, không tin URL/key do token tự đưa vào. |
-| **PKI X.509** | Dùng chứng chỉ của signer và chuỗi CA/trust anchor. | Chữ ký chứng chỉ, đường tin cậy, tên/danh tính, key usage/EKU, thời hạn và thu hồi thích hợp. |
-| **Pinning/trust store nội bộ** | Public key/fingerprint đã phân phối qua cấu hình, kênh triển khai được bảo vệ. | Quản lý phiên bản, cập nhật đồng bộ, chống rollback và phân quyền đổi trust store. |
+| **JWKS** for JWT/JWS issuers | Fetch public key set from trusted configured endpoint; pick candidates by `kid`. | Bind issuer, algorithm, purpose, `aud`/`exp`/`nbf`, cache policy; never trust URLs/keys supplied by tokens themselves. |
+| **X.509 PKI** | Use signer certificate and CA chain/trust anchor. | Certificate signatures, trust path, name/identity, key usage/EKU, validity period, and proper revocation. |
+| **Pinning / internal trust store** | Public key/fingerprint distributed via protected configuration or deployment channels. | Version management, synchronized updates, anti-rollback, and access control over trust store changes. |
 
-**Public key không cần giữ bí mật, nhưng bắt buộc phải xác thực.** Nếu ứng dụng tùy tiện tin một public key gửi kèm chữ ký, kẻ tấn công có thể tạo cặp khóa riêng rồi tự ký và tự gửi public key.
+**Public keys do not need secrecy, yet authentication is mandatory.** If an application carelessly trusts a public key sent alongside a signature, an attacker can generate their own key pair, self-sign, and attach their public key.
 
-## 7. Giai đoạn 4 — Kích hoạt và sử dụng khóa ký
+## 7. Phase 4 — Activating and using the signing key
 
-Một thao tác ký an toàn cần cả **ủy quyền nghiệp vụ** lẫn **quyền sử dụng khóa mật mã**. Quy trình tham khảo:
+A secure signing operation requires both **business authorization** and **cryptographic key usage permission**. Reference flow:
 
 ```mermaid
 sequenceDiagram
-    participant Client as Chủ thể yêu cầu
+    participant Client as Requesting subject
     participant App as Signing service
     participant Policy as Business policy/IAM
     participant KMS as KMS/HSM
     participant Audit as Audit log
-    Client->>App: Yêu cầu ký đối tượng và ngữ cảnh
-    App->>Policy: Xác thực người yêu cầu, mục đích, quyền
-    Policy-->>App: Cho phép / từ chối
-    App->>App: Chuẩn hóa chính xác dữ liệu cần ký
+    Client->>App: Request signing of object and context
+    App->>Policy: Authenticate requester, purpose, permissions
+    Policy-->>App: Allow / deny
+    App->>App: Canonicalize exact data to sign
     App->>KMS: Sign(keyId, message/digest, algorithm)
-    KMS->>KMS: Kiểm tra danh tính workload và key policy
-    KMS-->>App: Chữ ký hoặc lỗi
+    KMS->>KMS: Check workload identity and key policy
+    KMS-->>App: Signature or error
     App->>Audit: actor, keyId, requestId, purpose, outcome
-    App-->>Client: Chữ ký + keyRef + metadata giao thức
+    App-->>Client: Signature + keyRef + protocol metadata
 ```
 
-Cần phân chia quyền:
+Enforce separation of permissions:
 
-| Vai trò | Quyền phù hợp | Quyền không cấp mặc định |
+| Role | Appropriate permissions | Do not grant by default |
 | --- | --- | --- |
-| Signing workload | `Sign` bằng đúng khóa và mục đích. | Xuất private key, thay IAM/policy, xóa khóa. |
-| Verification service | Đọc public key đáng tin và xác minh chữ ký. | `Sign` hoặc lấy private key. |
-| Security/key admin | Tạo, xoay, vô hiệu hóa, lên lịch hủy theo xét duyệt. | Ký giao dịch nghiệp vụ tùy ý. |
-| Business approver | Phê duyệt đối tượng được ký và hạn mức. | Đọc hoặc xuất private key nếu không cần. |
-| Auditor | Xem log, metadata, chính sách và biến động quyền. | Ký, đổi policy hoặc xóa chứng cứ kiểm toán. |
+| Signing workload | `Sign` with specific key and purpose. | Export private key, edit IAM/policy, delete key. |
+| Verification service | Read trusted public keys and verify signatures. | `Sign` or read private keys. |
+| Security/key admin | Create, rotate, disable, schedule deletion with approval. | Arbitrarily sign business transactions. |
+| Business approver | Approve signable objects and limits. | Read or export private keys if unnecessary. |
+| Auditor | View logs, metadata, policies, and permission changes. | Sign, modify policies, or delete audit evidence. |
 
-**Nhật ký ký** có thể gồm `keyId`, `algorithm`, `actor`, `requestId`, `operation`, thời điểm và kết quả; khi cần truy nguyên nội dung, có thể lưu digest của **dữ liệu đã chuẩn hóa** hoặc tham chiếu giao dịch theo chính sách. Không log private key, API credentials hay plaintext nhạy cảm không cần thiết.
+**Signing logs** can include `keyId`, `algorithm`, `actor`, `requestId`, `operation`, timestamp, and outcome; when content traceability is needed, a digest of the **canonicalized data** or a transaction reference can be stored per policy. Never log private keys, API credentials, or unnecessary sensitive plaintext.
 
-**Hạn chế lạm dụng API:** ràng buộc loại dữ liệu được ký, xác thực giao dịch, giới hạn tốc độ, phê duyệt cho thao tác giá trị cao và cảnh báo gia tăng ký bất thường. Mỗi chữ ký phải phù hợp với quyền của chủ thể nghiệp vụ, không chỉ IAM của service.
+**Curbing API abuse:** constrain signable data types, validate transactions, apply rate limits, require approvals for high-value actions, and alert on anomalous signing spikes. Each signature must match the business subject's authorization, not merely the service's IAM role.
 
-### 7.1. Ví dụ Java 17: ký và xác minh Ed25519
+### 7.1. Java 17 example: signing and verifying Ed25519
 
-Đoạn mã dùng JCA để minh họa **hai quyền khác nhau**: tạo chữ ký cần private key, xác minh dùng public key. Đây là ví dụ đơn tiến trình với cặp khóa ngắn hạn trong bộ nhớ, **không phải** giải pháp lưu private key production.
+This snippet uses JCA to illustrate **two distinct capabilities**: creating signatures needs the private key, verifying uses the public key. This is a single-process example with an ephemeral in-memory key pair, **not** a production private-key storage solution.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -219,23 +219,23 @@ public class SigningLifecycleDemo {
 }
 ```
 
-Với Java/provider hỗ trợ Ed25519, kết quả dự kiến là `true` và `false`. Để dùng trong production còn cần **xác minh public key thuộc về signer được phép**, xử lý key ID/phiên bản, policy cho đúng loại message, chống replay khi giao thức yêu cầu và log. Không suy ra rằng việc tạo chữ ký thành công tự động khiến giao dịch hợp lệ.
+With Java/providers supporting Ed25519, expected output is `true` and `false`. Production use also requires **verifying the public key belongs to an authorized signer**, managing key ID/versions, enforcing policies per message type, preventing replay where protocol requires, and logging. Never infer that successful signature generation automatically makes the transaction valid.
 
-Khi chuyển sang KMS/HSM, code có thể **không nhận được đối tượng private key có thể xuất**. Thay vào đó ứng dụng gọi API `Sign` với key ID, thuật toán và message/digest theo hợp đồng dịch vụ; public key được xuất/phát hành qua API phù hợp để bên nhận kiểm tra.
+When moving to KMS/HSM, application code may **not receive an exportable private key object**. Instead, the application invokes the `Sign` API with key ID, algorithm, and message/digest per service contract; the public key is exported/published via an appropriate API for recipients to check.
 
-## 8. Giai đoạn 5 — Xoay vòng (rotation) và triển khai không gián đoạn
+## 8. Phase 5 — Rotation and zero-downtime rollout
 
-Rotation tạo cặp khóa ký mới và **chuyển việc ký mới** sang khóa mới. Xoay vòng định kỳ khác xử lý **khóa đã bị lộ**: khi nghi ngờ lộ, việc chỉ chờ đến hết chu kỳ bình thường có thể khiến kẻ tấn công tiếp tục phát hành chữ ký giả.
+Rotation creates a new signing key pair and **shifts new signing** to the new key. Scheduled rotation differs from handling a **compromised key**: when leakage is suspected, waiting until the normal cycle ends allows attackers to keep issuing forged signatures.
 
-Một quy trình xoay an toàn:
+A safe rotation workflow:
 
-1. **Prepare:** tạo private/public key mới, đăng ký `keyId` mới (hoặc version theo KMS), kiểm tra policy và phân phối public key đến nguồn tin cậy.
-2. **Publish-before-use:** đảm bảo các verifier có thể lấy public key mới trước khi signer bắt đầu dùng. Tính đến cache, propagation và vùng triển khai.
-3. **Switch signing:** chuyển signer sang dùng key mới cho mọi đối tượng mới; giữ log mốc chuyển và key ID trong metadata chữ ký.
-4. **Verification overlap:** bên xác minh có thể chấp nhận public key cũ và mới trong cửa sổ có giới hạn nếu chữ ký cũ vẫn còn giá trị sử dụng.
-5. **Retire old signing key:** thu hồi quyền `Sign` trên private key cũ; loại bỏ đường ký cũ khỏi alias động, pipeline và quyền fallback.
-6. **Retain evidence:** tiếp tục lưu public key/chứng chỉ, metadata, thông tin tin cậy và bằng chứng cần thiết để xác minh lịch sử.
-7. **Dispose:** chỉ hủy private key cũ khi đã xử lý nhu cầu dự phòng, điều tra sự cố, backup và chính sách lưu giữ.
+1. **Prepare:** create a new private/public key, register a new `keyId` (or KMS version), validate policy, and distribute the public key to trusted sources.
+2. **Publish-before-use:** ensure verifiers can retrieve the new public key before the signer starts using it. Account for caches, propagation, and deployment regions.
+3. **Switch signing:** switch the signer to the new key for all new objects; record the cutover point and key ID in signature metadata.
+4. **Verification overlap:** verifiers can accept both old and new public keys during a bounded window while old signatures remain valid.
+5. **Retire old signing key:** revoke `Sign` permissions on the old private key; remove the old signing path from dynamic aliases, pipelines, and fallback permissions.
+6. **Retain evidence:** continue retaining old public keys/certificates, metadata, trust info, and evidence needed for historical verification.
+7. **Dispose:** destroy the old private key only after addressing redundancy, incident investigation, backups, and retention policies.
 
 ```mermaid
 sequenceDiagram
@@ -243,87 +243,87 @@ sequenceDiagram
     participant Issuer as Issuer/Signer
     participant JWKS as JWKS/trust store
     participant API as Token verifier
-    Note over Issuer,API: Giai đoạn 1: token dùng kid=v1
-    Issuer->>KMS: Tạo signing key v2, kiểm tra Sign
+    Note over Issuer,API: Phase 1: tokens use kid=v1
+    Issuer->>KMS: Create signing key v2, verify Sign
     KMS-->>Issuer: keyId v2 + public key v2
-    Issuer->>JWKS: Công bố v2 cùng v1
-    API->>JWKS: Refresh danh sách public keys
+    Issuer->>JWKS: Publish v2 alongside v1
+    API->>JWKS: Refresh public key list
     JWKS-->>API: v1, v2
-    Issuer->>Issuer: Chuyển signer sang v2
-    Issuer-->>API: Token mới kid=v2
-    API->>API: Verify bằng public key v2
-    Note over Issuer,API: V1 chỉ còn để xác minh token cũ
-    Issuer->>KMS: Disable quyền Sign của v1
-    Note over API: Hết TTL token v1 + cache/skew theo chính sách
-    Issuer->>JWKS: Ngừng công bố v1 khi an toàn
+    Issuer->>Issuer: Switch signer to v2
+    Issuer-->>API: New token kid=v2
+    API->>API: Verify using public key v2
+    Note over Issuer,API: v1 remains only to verify old tokens
+    Issuer->>KMS: Disable Sign permission on v1
+    Note over API: Wait out v1 token TTL + cache/skew per policy
+    Issuer->>JWKS: Stop publishing v1 when safe
 ```
 
-### 8.1. Ví dụ: vòng đời JWT và JWKS
+### 8.1. Example: JWT and JWKS lifecycle
 
-Ví dụ issuer `https://id.example.test/` phát JWT có `kid=auth-2026-a`. Khi xoay sang `kid=auth-2026-b`, signer cần công bố public key `b` **trước** lúc phát hành token có `kid=b`.
+Suppose issuer `https://id.example.test/` issues JWTs with `kid=auth-2026-a`. When rotating to `kid=auth-2026-b`, the signer must publish public key `b` **before** issuing tokens with `kid=b`.
 
-Verifier cần cố định **issuer tin cậy** và nguồn JWKS; dùng `kid` chỉ để tìm khóa **trong tập đã tin**, kiểm tra signature, `alg` được chấp nhận, `aud`, `iss`, `exp`, `nbf` và các điều kiện ứng dụng. Không tải public key từ URL tự do do token cung cấp qua `kid`, `jku` hoặc `x5u` không được ràng buộc bởi chính sách.
+Verifiers must pin the **trusted issuer** and JWKS source; use `kid` only to find keys **within the trusted set**, validate the signature, allowed `alg`, `aud`, `iss`, `exp`, `nbf`, and application conditions. Never load public keys from arbitrary token-supplied URLs via `kid`, `jku`, or `x5u` unconstrained by policy.
 
-Cửa sổ overlap không có công thức duy nhất. Cần tính từ **thời hạn token tối đa**, độ lệch đồng hồ, thời gian phân phối, cache JWKS và trường hợp verifier mất kết nối; phía issuer cũng có thể cần ràng buộc thời điểm ngừng ký khóa cũ. Không nên giữ public key cũ vô thời hạn trong bộ trust của token nếu không còn lý do nghiệp vụ.
+There is no single formula for the overlap window. Calculate it from **maximum token lifetime**, clock skew, propagation time, JWKS caching, and offline verifier cases; the issuer may also need to enforce a cutoff for stopping old-key signing. Avoid leaving old public keys in token trust sets indefinitely without a business reason.
 
-### 8.2. Ví dụ: artifact hoặc tài liệu có chữ ký lâu dài
+### 8.2. Example: artifacts or documents with long-lived signatures
 
-Một file release `app.jar` có thể được ký qua manifest chứa SHA-256 của artifact, version, publisher và policy. Sau nhiều năm, private signing key ban đầu đã hủy nhưng hệ thống kiểm toán có thể vẫn cần:
+A release file `app.jar` can be signed via a manifest containing the artifact's SHA-256, version, publisher, and policy. Years later, the original private signing key has been destroyed, yet audit systems may still need:
 
-- byte manifest đã ký và chữ ký gốc;
-- public key/chứng chỉ tương ứng, thuật toán, key ID và định dạng ký;
-- chứng cứ đường tin cậy tại thời điểm có liên quan;
-- thông tin về thời điểm ký đáng tin cậy (nếu yêu cầu), trạng thái chứng chỉ, CRL/OCSP/bằng chứng được lưu theo quy trình;
-- hồ sơ audit liên hệ chữ ký với một quy trình phát hành được phê duyệt.
+- the signed manifest bytes and original signature;
+- the matching public key/certificate, algorithm, key ID, and signature format;
+- trust-path evidence at the relevant point in time;
+- trusted signing-time info (if required), certificate status, CRL/OCSP/evidence archived per procedure;
+- audit records linking the signature to an approved release workflow.
 
-Một timestamp do **người ký tự khai** không tự tạo bằng chứng về thời điểm đã ký; trường hợp cần chứng minh thời điểm có thể phải dùng dịch vụ dấu thời gian đáng tin hoặc quy trình ghi nhận độc lập phù hợp.
+A timestamp **self-declared by the signer** does not prove signing time by itself; where proof of time is needed, use a trusted timestamping service or an appropriate independent recording process.
 
-## 9. Giai đoạn 6 — Retire, revoke và hủy private key
+## 9. Phase 6 — Retire, revoke, and destroy the private key
 
-Các khái niệm dễ bị nhầm:
+Concepts often confused:
 
-| Hành động | Thực sự làm gì? | Không tự làm gì? |
+| Action | What does it actually do? | What does it not do by itself? |
 | --- | --- | --- |
-| **Retire / disable signing key** | Ngăn tạo chữ ký mới bằng private key cũ. | Không xóa chữ ký đã phát hành hoặc tự thông báo cho mọi verifier. |
-| **Revoke certificate** | Công bố việc chứng chỉ không còn được tin theo chính sách PKI. | Không tự hủy private key trên mọi bản sao hoặc tự xóa dữ liệu đã ký. |
-| **Remove public key from JWKS** | Verifier dùng JWKS hiện hành có thể không còn chọn khóa đó. | Không tự hủy private key hoặc xử lý mọi verifier đang cache key cũ. |
-| **Destroy private key** | Loại bỏ vật liệu khóa trong phạm vi kiểm soát (và xử lý các bản sao liên quan). | Không xóa được những chữ ký giả hoặc dữ liệu mà kẻ tấn công đã lấy trước đó. |
-| **Retain verification evidence** | Giữ public key/chứng chỉ và chứng cứ cần để xác minh lịch sử. | Không cho phép dùng private key cũ để ký thêm. |
+| **Retire / disable signing key** | Stops creating new signatures with the old private key. | Does not erase issued signatures or automatically notify every verifier. |
+| **Revoke certificate** | Announces the certificate is no longer trusted under PKI policy. | Does not destroy every private key copy or erase signed data. |
+| **Remove public key from JWKS** | Verifiers reading current JWKS may stop picking that key. | Does not destroy the private key or clear every verifier caching the old key. |
+| **Destroy private key** | Eliminates key material within controlled scope (and handles related copies). | Does not erase forged signatures or data an attacker previously extracted. |
+| **Retain verification evidence** | Keeps public keys/certificates and evidence needed for historical checks. | Does not allow using the old private key for additional signing. |
 
-Nếu dùng PKI, việc đánh giá chữ ký lịch sử có thể phụ thuộc thời điểm ký, thời điểm thu hồi, chính sách xác minh và mức tin cậy vào bằng chứng thời gian. **Không mặc định rằng tất cả chữ ký cũ đều không hợp lệ sau khi một chứng chỉ bị thu hồi**, cũng không mặc định mọi chữ ký cũ vẫn đáng tin khi private key đã bị lộ. Phải phân tích nguy cơ giả mạo trong khoảng thời gian liên quan.
+When using PKI, evaluating historical signatures may depend on signing time, revocation time, verification policy, and confidence in time evidence. **Do not assume all old signatures become invalid after a certificate is revoked**, nor assume all old signatures remain trustworthy when the private key leaked. Analyze forgery risk across the relevant timeframe.
 
-Hủy private key quá sớm có thể gây mất khả năng phục hồi hệ thống ký hoặc ảnh hưởng quy trình điều tra; hủy quá muộn duy trì bề mặt tấn công. Cần kiểm kê key replicas, vùng dự phòng, backup, tài khoản có quyền dùng key, môi trường test/prod và ràng buộc lưu trữ. Với KMS/HSM, thao tác hủy và thời gian chờ có thể phụ thuộc nhà cung cấp.
+Destroying a private key too early can eliminate signing system recovery options or hinder investigations; destroying it too late preserves an attack surface. Inventory key replicas, standby regions, backups, accounts authorized to use the key, test/prod environments, and retention constraints. With KMS/HSM, destruction operations and waiting periods depend on the provider.
 
-## 10. Giai đoạn 7 — Ứng phó lộ khóa hoặc lạm dụng quyền ký
+## 10. Phase 7 — Responding to key compromise or signing-permission abuse
 
-Có hai tình huống riêng:
+Two distinct scenarios exist:
 
-**Tình huống A: private signing key bị xuất/lộ.** Đối thủ có thể ký bên ngoài hệ thống; audit của KMS có thể **không thấy** những chữ ký đó. Chỉ khóa API `Sign` ở KMS là chưa đủ nếu đối thủ đã giữ bản sao private key.
+**Scenario A: private signing key was exported/leaked.** Adversaries can sign outside the system; KMS audits may **not see** those signatures. Locking the KMS `Sign` API alone is insufficient if the adversary already holds a copy of the private key.
 
-**Tình huống B: private key vẫn non-exportable trong HSM nhưng workload có quyền ký bị chiếm quyền.** Đối thủ không có private key thô nhưng có thể gọi `Sign` hợp lệ. Audit, phê duyệt nội dung ký và hạn mức trở thành nguồn điều tra quan trọng.
+**Scenario B: private key stays non-exportable in HSM, yet a workload with signing rights is hijacked.** The adversary lacks the raw private key yet can invoke legitimate `Sign` calls. Audits, signed-content approvals, and quotas become critical investigation sources.
 
-Một quy trình ứng phó tối thiểu:
+A minimum response workflow:
 
-1. **Cô lập:** chặn danh tính workload bị chiếm quyền, thu hồi token/credential và vô hiệu hóa thao tác ký bằng key nghi vấn khi phù hợp mức độ sự cố.
-2. **Khoanh vùng:** xác định `keyId`/version, hệ thống, issuer, tenant, certificate, signed object, thời gian nghi lộ và phạm vi chữ ký đã phát hành; đối chiếu audit ứng dụng và KMS.
-3. **Phát hành khóa mới:** tạo cặp khóa mới, bảo vệ private key, công bố public key bằng kênh tin cậy; chuyển ký mới.
-4. **Thu hồi tin cậy:** với PKI dùng cơ chế thu hồi chứng chỉ; với JWT/JWKS cần kế hoạch thay đổi trust, vô hiệu hóa token hoặc giảm cửa sổ chấp nhận; với artifact cần công bố cảnh báo và thay bằng bản phát hành được tin cậy.
-5. **Đánh giá lịch sử:** tìm chữ ký đáng nghi, đối chiếu dấu thời gian độc lập, log, yêu cầu nghiệp vụ và dữ liệu đối tượng; không coi mọi chữ ký khớp key cũ là chứng cứ đủ về người ký.
-6. **Khôi phục và phòng tái diễn:** sửa điểm xâm nhập, phân quyền lại, bổ sung giám sát, xác minh hệ thống và ghi lại kết quả điều tra.
+1. **Isolate:** block compromised workload identities, revoke tokens/credentials, and disable signing with the suspect key as appropriate to incident severity.
+2. **Scope:** identify `keyId`/version, systems, issuers, tenants, certificates, signed objects, suspected exposure window, and scope of issued signatures; correlate application and KMS audits.
+3. **Issue new key:** generate a new key pair, protect the private key, publish the public key via a trusted channel; switch new signing.
+4. **Revoke trust:** for PKI, use certificate revocation mechanisms; for JWT/JWKS, plan trust updates, token invalidation, or shortened acceptance windows; for artifacts, publish advisories and replace with trusted releases.
+5. **Assess history:** locate suspicious signatures, cross-check independent timestamps, logs, business requests, and object data; never treat every signature matching the old key as sufficient proof of the signer.
+6. **Recover and prevent recurrence:** fix the entry point, tighten permissions, add monitoring, verify systems, and document investigation findings.
 
-**Không thể “thu hồi một chữ ký” đã được sao chép chỉ bằng thay key ID**. Điều có thể làm là điều chỉnh **chính sách chấp nhận**, revoke certificate, cập nhật trust anchor, phản hồi sự cố và xử lý những đối tượng đã bị ký trái phép.
+**You cannot "revoke a signature" that was copied merely by changing a key ID.** What you can do is adjust **acceptance policies**, revoke certificates, update trust anchors, execute incident response, and remediate illegitimately signed objects.
 
-### 10.1. Một sự cố có ảnh hưởng đến chữ ký lịch sử không?
+### 10.1. Does an incident affect historical signatures?
 
-Câu trả lời phụ thuộc thời điểm và chứng cứ. Nếu private key bị lộ ở thời điểm không xác định, kẻ tấn công có thể tạo chữ ký giả và gắn timestamp tùy ý trong nội dung. Chứng cứ thời điểm ký từ nguồn đáng tin, nhật ký chống sửa, bản ghi phát hành và cơ chế xác minh dài hạn có thể giúp đánh giá chữ ký được tạo **trước** hay **sau** rủi ro.
+The answer depends on timing and evidence. If the private key leaked at an unknown time, an attacker could forge signatures and embed arbitrary timestamps inside the content. Signing-time evidence from a trusted source, tamper-evident logs, release records, and long-term validation mechanisms help assess whether a signature was created **before** or **after** the exposure.
 
-Không đưa ra quy tắc đơn giản rằng “chữ ký có ngày trước thu hồi thì chắc chắn hợp lệ”: ngày trong tài liệu có thể do bên ký tự khai; PKI và nghiệp vụ có quy tắc xác minh khác nhau. Cũng không đồng nhất dấu thời gian đáng tin với xác minh quyền nghiệp vụ.
+Avoid simplistic rules like "a signature dated before revocation is definitely valid": dates inside a document can be self-declared by the signer; PKI and business logic apply different verification rules. Also never equate a trusted timestamp with verification of business authorization.
 
-## 11. Ví dụ thiết kế: ký chứng từ thanh toán
+## 11. Design example: signing payment vouchers
 
-Một ứng dụng gồm `transaction-service`, `signing-service`, KMS/HSM và `verification-service`.
+An application comprises `transaction-service`, `signing-service`, KMS/HSM, and `verification-service`.
 
-Khi một yêu cầu thanh toán được duyệt, `transaction-service` gửi đối tượng ký gồm các trường như:
+Once a payment request is approved, `transaction-service` submits a signable object containing fields such as:
 
 ```json
 {
@@ -337,95 +337,95 @@ Khi một yêu cầu thanh toán được duyệt, `transaction-service` gửi �
 }
 ```
 
-Đây là **dữ liệu nghiệp vụ minh họa**, không phải định dạng ký chuẩn. Hệ thống cần một quy tắc serialization duy nhất (canonical JSON hoặc định dạng đã định), và `approvedAt` ở đây chỉ là trường nghiệp vụ; không tự chứng minh thời điểm ký đáng tin.
+This is **illustrative business data**, not a standard signature format. The system requires a single serialization rule (canonical JSON or a specified binary format), and `approvedAt` here is only a business field—it does not prove trusted signing time by itself.
 
-Luồng triển khai:
+Implementation flow:
 
 ```text
-1. transaction-service xác thực người yêu cầu, quyền duyệt và hạn mức.
-2. signing-service kiểm tra purpose, tenant, phiên bản schema và trạng thái duyệt.
-3. signing-service chuẩn hóa byte ký và chọn alias hiện hành theo policy.
-4. KMS kiểm tra quyền Sign và tạo chữ ký với private key không xuất được.
-5. Hệ thống lưu signature, actualKeyId, alg, schemaVersion,
-   canonical payload reference, requestId và audit record.
-6. verifier lấy public key từ trust store đã kiểm soát, kiểm tra signature.
-7. verifier kiểm tra giao dịch chưa hết hiệu lực, không bị replay,
-   chưa bị hủy ở cấp nghiệp vụ và nằm trong phạm vi tenant cho phép.
+1. transaction-service authenticates requester, approval rights, and limits.
+2. signing-service checks purpose, tenant, schema version, and approval state.
+3. signing-service canonicalizes signing bytes and selects current alias per policy.
+4. KMS checks Sign permission and creates signature with non-exportable private key.
+5. System stores signature, actualKeyId, alg, schemaVersion,
+   canonical payload reference, requestId, and audit record.
+6. verifier retrieves public key from controlled trust store, verifies signature.
+7. verifier confirms transaction is unexpired, not replayed,
+   not canceled at business level, and within allowed tenant scope.
 ```
 
-Khi xoay `key-a` sang `key-b`, đối tượng cũ tiếp tục mang `actualKeyId=key-a` hoặc định dạng tương đương để có thể xác minh. Không lưu **chỉ** alias `current-signing-key` làm tham chiếu duy nhất vì alias có thể đổi đích.
+When rotating `key-a` to `key-b`, old objects continue carrying `actualKeyId=key-a` or an equivalent identifier so they remain verifiable. Do not store **only** the alias `current-signing-key` as the sole reference because the alias target changes after rotation.
 
-Một registry khóa ký có thể quản lý metadata như sau:
+A signing key registry might track metadata as follows:
 
-| Trường | Ví dụ | Vai trò |
+| Field | Example | Role |
 | --- | --- | --- |
-| `keyId` | `payments-sign-v2` | Định danh khóa thực tế trong namespace đã xác định. |
-| `purpose` | `approved-payment` | Ngăn dùng khóa để ký loại đối tượng khác. |
-| `algorithm` | `Ed25519` | Ràng buộc thuật toán và định dạng verifier cần dùng. |
-| `state` | `ACTIVE` hoặc `VERIFY_ONLY` | Quyết định có còn cấp quyền ký mới không. |
-| `activeFrom` / `signUntil` | Mốc theo policy | Kiểm soát thời hạn dùng private key cho chữ ký mới. |
-| `publicKeyRef` | URI trong trust store | Giúp verifier tìm public key đã được xác thực. |
-| `certificateRef` | Tham chiếu chứng chỉ nếu dùng PKI | Theo dõi chuỗi tin cậy, thời hạn, trạng thái thu hồi. |
-| `owner` / `tenantScope` | `payments-prod` / `t-17` | Phân tách trách nhiệm và phạm vi quyền. |
+| `keyId` | `payments-sign-v2` | Identifies the concrete key in a defined namespace. |
+| `purpose` | `approved-payment` | Prevents using the key to sign other object types. |
+| `algorithm` | `Ed25519` | Pins the algorithm and format the verifier must use. |
+| `state` | `ACTIVE` or `VERIFY_ONLY` | Determines whether new signing rights remain active. |
+| `activeFrom` / `signUntil` | Policy-defined timestamps | Controls the window for using the private key for new signatures. |
+| `publicKeyRef` | URI in trust store | Helps verifiers locate the authenticated public key. |
+| `certificateRef` | Certificate reference if using PKI | Tracks trust chain, validity period, revocation status. |
+| `owner` / `tenantScope` | `payments-prod` / `t-17` | Separates accountability and permission scope. |
 
-Metadata có thể khác giữa sản phẩm và giao thức; mục tiêu là **đọc hiểu chữ ký lịch sử và truy vết quyền**, không phải áp đặt cùng schema lên mọi nền tảng.
+Metadata varies across products and protocols; the goal is **interpreting historical signatures and tracing permissions**, not forcing the exact same schema onto every platform.
 
-## 12. Phân biệt các chiến lược vòng đời theo loại chữ ký
+## 12. Distinguishing lifecycle strategies by signature type
 
-| Ngữ cảnh | Cửa sổ xác minh cũ | Cơ chế phân phối public key | Điểm cần chú ý |
+| Context | Historical verification window | Public key distribution mechanism | Key considerations |
 | --- | --- | --- | --- |
-| **JWT truy cập ngắn hạn** | Thường gắn với TTL token + cache/skew. | JWKS gắn với issuer. | Rotation trước khi dùng, kiểm tra `iss`, `aud`, `exp`, `alg`; ứng phó lộ key bằng chính sách token. |
-| **Artifact/software release** | Có thể lâu, qua nhiều lần triển khai. | Public key/trust store, chứng chỉ ký mã. | Ký manifest và hash artifact, chống rollback, giữ provenance và bằng chứng thời điểm. |
-| **Tài liệu lưu trữ lâu dài** | Có thể dài hơn lifetime chứng chỉ hoặc thuật toán. | PKI/certificate chain và bằng chứng tin cậy được lưu. | Timestamp đáng tin, thông tin thu hồi tại thời điểm liên quan, thay đổi thuật toán theo thời gian. |
-| **Giao dịch ứng dụng** | Theo thời gian lưu chứng từ và nghĩa vụ nghiệp vụ. | Trust registry theo tenant/issuer. | Quyền giao dịch, canonical payload, chống replay, audit từng yêu cầu ký. |
-| **Thông điệp giữa dịch vụ** | Theo TTL message và chính sách giao thức. | Service identity, certificate/trust store. | Xác thực workload, mục đích chữ ký, rotation đồng bộ và clock skew. |
+| **Short-lived access JWT** | Typically tied to token TTL + cache/skew. | JWKS bound to issuer. | Publish before use, check `iss`, `aud`, `exp`, `alg`; respond to key leaks via token policy. |
+| **Artifact/software release** | Can be long, spanning many deployments. | Public key/trust store, code-signing certificate. | Sign manifest and artifact hash, prevent rollback, retain provenance and time evidence. |
+| **Long-term archived documents** | May outlive certificate or algorithm lifetimes. | Archived PKI/certificate chains and trust evidence. | Trusted timestamps, revocation info at relevant time, algorithm migration over time. |
+| **Application transactions** | Matches record retention and business obligations. | Trust registry per tenant/issuer. | Transaction rights, canonical payload, anti-replay, audit per signing request. |
+| **Inter-service messages** | Matches message TTL and protocol policy. | Service identity, certificates/trust store. | Workload authentication, signature purpose, synchronized rotation, and clock skew. |
 
-Cùng một thuật toán Ed25519 hoặc ECDSA có thể phục vụ nhiều ngữ cảnh, nhưng **không nhất thiết cùng một cặp khóa**. Tách key theo purpose và môi trường giới hạn phạm vi thiệt hại nếu một ứng dụng bị xâm nhập.
+The same Ed25519 or ECDSA algorithm can serve multiple contexts, yet **not necessarily the same key pair**. Separating keys by purpose and environment limits blast radius if one application is compromised.
 
-## 13. Những sai lầm điển hình
+## 13. Typical mistakes
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Lưu private signing key trong Git, image hoặc log. | Kẻ có bản sao khóa có thể ký ngoài KMS. | Non-exportable khi phù hợp; secret management, kiểm tra rò rỉ và thay key khi lộ. |
-| Một workload có cả quyền `Sign`, `Disable`, `Delete`, `UpdatePolicy`. | Lạm dụng quyền và khó truy vết. | Phân tách nhiệm vụ, IAM tối thiểu, phê duyệt thao tác nguy hiểm. |
-| Tin public key gửi kèm chữ ký mà không kiểm tra nguồn. | Có thể chấp nhận chữ ký giả bằng khóa của đối thủ. | Trust store/issuer/cert chain đáng tin; `kid` chỉ chọn khóa ứng viên. |
-| Không công bố public key mới trước khi chuyển signer. | Token/chữ ký mới không được verifier nhận. | Chuẩn bị JWKS/trust/cert, tính cache và kiểm tra rollout. |
-| Xóa public key cũ ngay khi rotate. | Chữ ký/token chưa hết hạn không xác minh được. | Quy định verification overlap và giữ lịch sử khi cần. |
-| Cho private key cũ tiếp tục ký vô thời hạn. | Tăng bề mặt tấn công và khó tách giai đoạn key. | Chuyển mới và retire private key cũ theo policy. |
-| Đổi alias hoặc tên key mà không thay key material. | Vật liệu khóa nghi bị lộ vẫn còn sử dụng. | Sinh cặp khóa thật sự mới; cập nhật trust và quyền ký. |
-| Coi KMS/HSM đủ để chống ký trái phép. | Workload bị chiếm quyền vẫn gọi `Sign` hợp lệ. | Kiểm tra đầu vào, phân quyền nghiệp vụ, hạn mức và audit. |
-| Không phân biệt `Sign(message)` với `Sign(digest)`. | Băm hai lần hoặc ký dữ liệu không tương thích. | Theo hợp đồng API, cố định algorithm và signing input. |
-| Dùng chung key cho JWT, thanh toán, ký artifact. | Sự cố một miền lan sang nhiều ứng dụng. | Tách key theo purpose/tenant/issuer khi phù hợp. |
-| Coi trường ngày tự khai là timestamp chứng cứ. | Không chứng minh được thời điểm ký thật khi có tranh chấp. | Thu thập dấu thời gian và log đáng tin khi cần xác minh dài hạn. |
-| Revoke certificate rồi cho rằng mọi bản sao private key đã bị xóa. | Khóa vẫn có thể bị lạm dụng ở nơi còn bản sao. | Kết hợp thu hồi trust với vô hiệu hóa/xóa vật liệu theo phạm vi. |
-| Hủy private key nhận mã hóa và private signing key theo cùng chính sách. | Có thể mất khả năng giải mã dữ liệu cũ hoặc giữ private key ký quá lâu. | Phân loại mục đích: ký cần public key để verify; mã hóa có thể cần khóa riêng để decrypt. |
+| Storing private signing key in Git, images, or logs. | Anyone with a copy can sign outside KMS. | Non-exportable where suitable; secret management, leak scanning, and key replacement on leak. |
+| One workload holding `Sign`, `Disable`, `Delete`, and `UpdatePolicy`. | Privilege abuse and hard traceability. | Separation of duties, least-privilege IAM, approvals for dangerous ops. |
+| Trusting a public key sent alongside a signature without source checks. | May accept forged signatures under adversary's key. | Trusted trust store/issuer/cert chain; `kid` only selects candidate keys. |
+| Not publishing new public key before switching the signer. | New tokens/signatures rejected by verifiers. | Prepare JWKS/trust/certs, account for caches, and test rollout. |
+| Deleting old public keys immediately upon rotation. | Unexpired signatures/tokens fail verification. | Define verification overlap and retain history as needed. |
+| Letting old private keys keep signing indefinitely. | Expands attack surface and blurs key epochs. | Cut over and retire old private keys per policy. |
+| Changing alias or key name without replacing key material. | Suspected compromised key material stays in use. | Generate a genuinely new key pair; update trust and signing rights. |
+| Assuming KMS/HSM alone stops unauthorized signing. | Hijacked workload still makes valid `Sign` calls. | Input validation, business authorization, quotas, and auditing. |
+| Confusing `Sign(message)` with `Sign(digest)`. | Double hashing or incompatible signed data. | Follow API contract, pin algorithm and signing input. |
+| Sharing one key for JWTs, payments, and artifact signing. | Compromise in one domain spreads across apps. | Separate keys by purpose/tenant/issuer where appropriate. |
+| Treating self-declared date fields as evidentiary timestamps. | Cannot prove true signing time in disputes. | Collect trusted timestamps and logs when long-term verification is needed. |
+| Revoking a certificate and assuming all private key copies are gone. | Key can still be abused wherever copies remain. | Combine trust revocation with scoped material disabling/deletion. |
+| Destroying decryption private keys and signing private keys under one policy. | May lose ability to decrypt old data or keep signing private keys too long. | Classify by purpose: signing needs public keys to verify; encryption may need private keys to decrypt. |
 
-## 14. Checklist vận hành một signature key lifecycle
+## 14. Operational checklist for a signature key lifecycle
 
-1. **Định danh:** từng signing key có owner, purpose, issuer/tenant, environment, key ID/version và thuật toán rõ ràng?
-2. **Sinh khóa:** private key được tạo với CSPRNG/KMS/HSM phù hợp, có quy tắc export/backup và kiểm thử cặp khóa?
-3. **Phân quyền:** ai được `Sign`, ai được quản trị/xóa, ai xác minh? Có chính sách phê duyệt nội dung ký không?
-4. **Trust:** public key/JWKS/certificate được phân phối qua nguồn có xác thực, không nhận tùy tiện từ input chưa tin?
-5. **Signing input:** định dạng byte, version, hashing, encoding, thuật toán và domain separation đã được định nghĩa?
-6. **Audit:** có log lần ký, thao tác quản trị, key ID, actor, request ID và cảnh báo bất thường mà không lộ secret?
-7. **Rotation:** khóa mới được công bố trước, ký mới đã chuyển, khóa cũ bị ngừng ký và verifier còn kiểm tra được chữ ký hợp lệ cũ?
-8. **Revocation:** có cách ứng phó lộ private key, thu hồi certificate/trust, vô hiệu hóa token hoặc artifact theo từng giao thức?
-9. **Historical verification:** có giữ public key, cert chain, chứng cứ thời gian/trạng thái thu hồi và hồ sơ nghiệp vụ phù hợp chính sách?
-10. **Destruction:** đã kiểm kê key copies, backup, phụ thuộc và phê duyệt trước khi hủy private key?
-11. **Khả năng khôi phục:** đã diễn tập lỗi KMS/HSM và cơ chế chuyển sang khóa mới khi dịch vụ ký bị gián đoạn?
-12. **Khả năng nâng cấp:** có kế hoạch thay đổi thuật toán và định dạng khi chuẩn bảo mật hoặc yêu cầu thời gian lưu thay đổi?
+1. **Identification:** does each signing key have clear owner, purpose, issuer/tenant, environment, key ID/version, and algorithm?
+2. **Key generation:** is the private key created with proper CSPRNG/KMS/HSM, export/backup rules, and key-pair verification tests?
+3. **Authorization:** who can `Sign`, who administers/deletes, who verifies? Are there approval policies for signed content?
+4. **Trust:** are public keys/JWKS/certificates distributed via authenticated sources, never accepted arbitrarily from untrusted input?
+5. **Signing input:** are byte format, version, hashing, encoding, algorithm, and domain separation defined?
+6. **Auditing:** are signing calls, admin actions, key ID, actor, request ID logged, with anomaly alerts and no secret leakage?
+7. **Rotation:** are new keys pre-published, new signing switched, old keys stopped from signing, and verifiers able to validate valid old signatures?
+8. **Revocation:** is there a response plan for private key leaks, revoking certificates/trust, and invalidating tokens or artifacts per protocol?
+9. **Historical verification:** are public keys, cert chains, time/revocation evidence, and business records retained per policy?
+10. **Destruction:** are key copies, backups, dependencies, and approvals inventoried before destroying a private key?
+11. **Recoverability:** have KMS/HSM outages and mechanisms to fail over to a new key during signing disruptions been rehearsed?
+12. **Upgradability:** is there a plan to change algorithms and formats as security standards or retention requirements evolve?
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. Vì sao private signing key có thể bị hủy trong khi public verification key vẫn cần được lưu lại?
-2. Điểm khác biệt giữa xoay signing key và rewrap DEK khi xoay KEK trong envelope encryption là gì?
-3. Một JWT có `kid` khớp với khóa trong JWKS. Những bước nào vẫn cần làm để quyết định token hợp lệ?
-4. Vì sao nên công bố public key mới trước khi signer bắt đầu ký bằng private key mới?
-5. Khi HSM không cho xuất private key, vì sao một workload bị chiếm quyền vẫn có thể tạo chữ ký trái phép?
-6. Thu hồi chứng chỉ, ngừng quyền `Sign`, xóa key khỏi JWKS và hủy private key khác nhau thế nào?
-7. Nếu private key ký tài liệu bị lộ nhưng không biết chính xác thời điểm, có thể mặc định mọi chữ ký cũ đều đáng tin không? Cần loại chứng cứ nào?
-8. Tại sao chỉ lưu alias `current` với chữ ký cũ có thể gây lỗi sau rotation?
-9. Với tài liệu lưu dài hạn, vì sao `signedAt` do signer tự khai không đủ làm bằng chứng thời điểm ký?
-10. Làm sao tách quyền ký giao dịch, quyền quản trị KMS và quyền kiểm toán để giảm tác động khi một danh tính bị xâm nhập?
+1. Why can a private signing key be destroyed while its public verification key still needs to be kept?
+2. What is the difference between rotating a signing key and rewrapping DEKs when rotating a KEK in envelope encryption?
+3. A JWT has a `kid` matching a key in JWKS. What steps are still required to decide whether the token is valid?
+4. Why should a new public key be published before the signer starts signing with the new private key?
+5. When an HSM disallows exporting the private key, why can a compromised workload still create unauthorized signatures?
+6. How do revoking a certificate, revoking `Sign` permissions, removing a key from JWKS, and destroying a private key differ?
+7. If a document-signing private key leaks at an unknown time, can all old signatures be assumed trustworthy by default? What evidence is needed?
+8. Why can storing only the alias `current` with old signatures fail after rotation?
+9. For long-retained documents, why is a signer-declared `signedAt` insufficient as evidence of signing time?
+10. How can transaction signing rights, KMS admin rights, and audit rights be separated to reduce impact if one identity is compromised?
 
-**Ghi nhớ:** bảo vệ chữ ký số nghĩa là bảo vệ **toàn bộ vòng đời của quyền ký và độ tin cậy của khóa xác minh**. Tạo khóa mạnh chỉ là khởi đầu; hệ thống phải kiểm soát chủ thể và nội dung được ký, lưu khóa riêng an toàn, công bố khóa công khai đã xác thực, xoay khóa có giai đoạn chuyển tiếp, xử lý lộ khóa, lưu bằng chứng lịch sử và hủy private key đúng thời điểm.
+**Key takeaway:** Protecting digital signatures means protecting **the entire lifecycle of signing authority and verification key trustworthiness**. Generating strong keys is only the start; the system must govern who signs and what content is signed, store private keys securely, publish authenticated public keys, rotate keys with transition windows, handle key compromise, retain historical evidence, and destroy private keys at the proper time.

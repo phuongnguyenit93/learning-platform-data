@@ -1,118 +1,118 @@
-# Security control tại host, network và application
+# Security Controls at the Host, Network, and Application Layers
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt **security control** ở ba lớp **host**, **network** và **application** theo tài sản cần bảo vệ, vị trí thực thi và loại rủi ro được giảm thiểu.
-- Thiết kế các lớp phòng vệ bổ trợ nhau thay vì phụ thuộc vào một firewall, VPN hoặc WAF duy nhất.
-- Chọn biện pháp **ngăn chặn (preventive)**, **phát hiện (detective)** và **ứng phó/khôi phục (responsive/recovery)** cho một luồng truy cập cụ thể.
-- Hiểu cách kết hợp phân đoạn mạng, xác thực kết nối, kiểm soát quyền, ghi log và giám sát xâm nhập trong hệ thống on-premises, container hoặc cloud.
-- Xây dựng phương án kiểm chứng để xác nhận chính sách bảo vệ thực sự có hiệu lực.
+- Distinguish **security controls** across the **host**, **network**, and **application** layers by protected asset, enforcement point, and risk mitigated.
+- Design complementary defense layers instead of relying on a single firewall, VPN, or WAF.
+- Choose **preventive**, **detective**, and **responsive/recovery** controls for a specific access flow.
+- Understand how to combine network segmentation, connection authentication, access control, logging, and intrusion monitoring across on-premises, container, or cloud systems.
+- Build a verification plan to confirm protective policies are genuinely enforced.
 
-## 1. Security control là gì và vì sao cần nhiều lớp?
+## 1. What Are Security Controls and Why Are Multiple Layers Needed?
 
-**Security control** là cơ chế kỹ thuật hoặc quy trình được áp dụng nhằm giảm xác suất, phạm vi ảnh hưởng hoặc thời gian tồn tại của một rủi ro bảo mật. Ví dụ: cập nhật bản vá hệ điều hành, chỉ cho phép kết nối đến cổng cần thiết, kiểm tra quyền xem đơn hàng và cảnh báo khi tài khoản đăng nhập bất thường đều là security control.
+A **security control** is a technical mechanism or process applied to reduce the likelihood, blast radius, or dwell time of a security risk. For example, applying OS patches, allowing connections only to required ports, checking permission to view an order, and alerting on anomalous logins are all security controls.
 
-Ba mục tiêu thường được bảo vệ là **tính bí mật (confidentiality)**, **tính toàn vẹn (integrity)** và **tính sẵn sàng (availability)**. Một control có thể hỗ trợ nhiều mục tiêu nhưng hiếm khi giải quyết mọi vấn đề. Mã hóa TLS bảo vệ dữ liệu trên đường truyền nhưng không chứng minh người dùng được phép đọc tài nguyên. Firewall có thể chặn cổng cơ sở dữ liệu từ Internet nhưng không chặn được lỗi phân quyền trong API đã được cho phép truy cập.
+Three commonly protected objectives are **confidentiality**, **integrity**, and **availability**. A single control may support multiple objectives, yet rarely solves every problem. TLS encryption protects data in transit, yet does not prove the user is authorized to read a resource. A firewall can block a database port from the Internet, yet cannot block an authorization flaw inside an API permitted to receive traffic.
 
-**Defense in depth (phòng vệ nhiều lớp)** đặt các control ở nhiều điểm khác nhau trên đường đi của yêu cầu. Nếu một lớp bị vượt qua, lớp còn lại vẫn có khả năng hạn chế thiệt hại, phát hiện hành vi bất thường hoặc tạo thời gian cho đội vận hành ứng phó. Tư duy **zero trust** bổ sung nguyên tắc không mặc định tin cậy chỉ vì một thiết bị hay tài khoản nằm trong mạng nội bộ: mỗi truy cập cần được xác thực, cấp quyền phù hợp và có thể được đánh giá lại theo ngữ cảnh.
+**Defense in depth** places controls at multiple points along a request's path. If one layer is bypassed, remaining layers can still limit damage, detect anomalous behavior, or buy time for operations to respond. **Zero Trust** thinking adds the principle of never granting implicit trust merely because a device or account sits inside the internal network: every access must be authenticated, appropriately authorized, and re-evaluated in context.
 
-| Lớp | Đối tượng chủ yếu | Control điển hình | Giới hạn cần nhớ |
-| --- | --- | --- | --- |
-| **Host** | Máy chủ, VM, máy trạm, node container, hệ điều hành và tiến trình | Hardening, cập nhật bản vá, quyền tài khoản dịch vụ, EDR/HIDS, firewall host, kiểm soát file và log | Host an toàn vẫn có thể chạy ứng dụng mắc lỗi nghiệp vụ hoặc mở kết nối mạng không cần thiết. |
-| **Network** | Luồng giao tiếp giữa máy, subnet, dịch vụ và vùng tin cậy | ACL/firewall, security group, phân đoạn, VPN/TLS, DNS filtering, IDS/IPS, bảo vệ DDoS | Thiết bị mạng thường không hiểu đầy đủ danh tính người dùng và quy tắc nghiệp vụ trong dữ liệu ứng dụng. |
-| **Application** | API, web, dịch vụ nghiệp vụ, dữ liệu và phiên làm việc | Authentication, authorization, kiểm tra input, chống injection, bảo vệ session, rate limit, logging | Code an toàn không thay thế được việc vá OS, quản trị khóa bí mật hay hạn chế đường kết nối. |
+| Layer | Primary Target | Typical Controls | Limitations to Remember |
+|---|---|---|---|
+| **Host** | Servers, VMs, workstations, container nodes, OS, and processes | Hardening, patching, service account permissions, EDR/HIDS, host firewall, file and log controls | A hardened host can still run an app with business-logic bugs or open unneeded network connections. |
+| **Network** | Communication flows among hosts, subnets, services, and trust zones | ACLs/firewalls, security groups, segmentation, VPN/TLS, DNS filtering, IDS/IPS, DDoS protection | Network devices typically lack full visibility into user identity and business rules inside app payloads. |
+| **Application** | APIs, web apps, business services, data, and sessions | Authentication, authorization, input validation, injection defense, session protection, rate limiting, logging | Secure code does not replace OS patching, secret management, or restricting network paths. |
 
-Một control cũng có thể được phân theo chức năng: **ngăn chặn** (chặn truy cập trái phép), **phát hiện** (nhận biết hành vi đáng ngờ) và **ứng phó/khôi phục** (cách ly máy, thu hồi token, khôi phục dịch vụ). Một hệ thống khỏe mạnh cần đủ cả ba, cùng người hoặc hệ thống chịu trách nhiệm xử lý cảnh báo.
+Controls can also be grouped by function: **preventive** (blocking unauthorized access), **detective** (identifying suspicious activity), and **responsive/recovery** (isolating hosts, revoking tokens, restoring services). A healthy system requires all three, along with a person or system accountable for acting on alerts.
 
-## 2. Mô hình ví dụ: hệ thống đặt hàng trực tuyến
+## 2. Example Model: Online Ordering System
 
-Xét một hệ thống gồm reverse proxy công khai, API đặt hàng và cơ sở dữ liệu. Quản trị viên truy cập qua cổng quản trị riêng; người dùng cuối chỉ truy cập HTTPS. Đây là mô hình minh họa, không phải sơ đồ cấu hình sẵn cho mọi môi trường.
+Consider a system with a public reverse proxy, an order API, and a database. Administrators connect through a separate management gateway; end users access only HTTPS. This is an illustrative model, not a ready-made configuration blueprint for every environment.
 
 ```mermaid
 flowchart LR
-    U[Người dùng] -->|HTTPS 443| EDGE[Reverse proxy / WAF]
-    EDGE -->|Chỉ route API được phép| API[Ứng dụng đặt hàng]
-    API -->|TCP 5432| DB[(Cơ sở dữ liệu)]
-    ADM[Quản trị viên] -->|MFA + VPN / ZTNA| MGMT[Vùng quản trị]
-    MGMT -->|Kết nối quản trị giới hạn| API
-    MGMT -->|Kết nối quản trị giới hạn| DB
-    EDGE -. Log / cảnh báo .-> SIEM[Giám sát tập trung]
-    API -. Log / cảnh báo .-> SIEM
-    DB -. Log / cảnh báo .-> SIEM
+    U[Users] -->|HTTPS 443| EDGE[Reverse proxy / WAF]
+    EDGE -->|Allowed API routes only| API[Order application]
+    API -->|TCP 5432| DB[(Database)]
+    ADM[Administrators] -->|MFA + VPN / ZTNA| MGMT[Management zone]
+    MGMT -->|Restricted admin connections| API
+    MGMT -->|Restricted admin connections| DB
+    EDGE -. Logs / alerts .-> SIEM[Centralized monitoring]
+    API -. Logs / alerts .-> SIEM
+    DB -. Logs / alerts .-> SIEM
 ```
 
-Để quản lý rủi ro, trước hết xác định **tài sản** (tài khoản, đơn hàng, dữ liệu khách hàng, khóa bí mật), **điểm vào** (HTTPS, API quản trị, kết nối nội bộ), **ranh giới tin cậy** (Internet → vùng public → vùng ứng dụng → vùng dữ liệu) và **luồng dữ liệu hợp lệ**. Chẳng hạn, chỉ API mới cần kết nối đến DB ở cổng 5432; trình duyệt và reverse proxy không cần truy cập trực tiếp cổng này.
+To manage risk, first identify **assets** (accounts, orders, customer data, secret keys), **entry points** (HTTPS, admin APIs, internal links), **trust boundaries** (Internet → public zone → application zone → data zone), and **valid data flows**. For instance, only the API needs to connect to the DB on port 5432; browsers and the reverse proxy have no need to reach that port directly.
 
-Một yêu cầu `GET /api/orders/42` đi qua nhiều kiểm soát độc lập:
+A `GET /api/orders/42` request passes through multiple independent controls:
 
-1. Tại **network**, reverse proxy nhận HTTPS qua cổng đã công bố; firewall và phân đoạn không cho máy trên Internet kết nối thẳng đến database.
-2. Tại **host**, máy chạy reverse proxy/API giới hạn dịch vụ, quyền tiến trình, bản vá và kết nối không cần thiết; agent giám sát có thể phát hiện hành vi lạ.
-3. Tại **application**, API xác minh người gọi, kiểm tra người đó có quyền xem đơn hàng `42` và chỉ trả về trường dữ liệu được phép.
-4. Tại **giám sát**, sự kiện đăng nhập thất bại, truy cập bị từ chối và kết nối bất thường được đưa về nơi có thể đối chiếu và cảnh báo.
+1. At **network**, the reverse proxy accepts HTTPS on the published port; firewalls and segmentation prevent Internet hosts from connecting straight to the database.
+2. At **host**, the machine running the reverse proxy/API restricts active services, process privileges, patches, and unnecessary connections; monitoring agents can spot unusual behavior.
+3. At **application**, the API authenticates the caller, checks whether they have permission to view order `42`, and returns only permitted fields.
+4. At **monitoring**, failed logins, denied accesses, and unusual connections flow to a central place for correlation and alerting.
 
-Ba lớp có mối liên hệ chặt chẽ nhưng không đồng nhất: một request có thể đến đúng cổng và có TLS hợp lệ, song vẫn phải bị từ chối khi người dùng không sở hữu đơn hàng.
+The three layers are tightly linked yet distinct: a request may arrive on the right port over valid TLS and still be rejected because the user does not own the order.
 
-## 3. Security control tại host
+## 3. Security Controls at the Host Layer
 
-**Host security** bảo vệ nền tảng nơi ứng dụng chạy: máy vật lý, VM, máy trạm, máy chủ cơ sở dữ liệu và node vận hành container. Một máy bị chiếm quyền có thể trở thành bàn đạp di chuyển ngang ngay cả khi lưu lượng ban đầu vào hệ thống hoàn toàn hợp lệ.
+**Host security** protects the foundation where applications run: physical servers, VMs, workstations, database servers, and container nodes. A compromised host can become a pivot point for lateral movement even when initial incoming traffic appeared completely legitimate.
 
-### 3.1. Giảm bề mặt tấn công và vá lỗi
+### 3.1. Reducing Attack Surface and Patching
 
-- Chỉ cài gói, service và cổng lắng nghe cần cho chức năng; loại bỏ tài khoản mặc định, dịch vụ thử nghiệm và giao diện quản trị không sử dụng.
-- Dùng bản OS và runtime đang được hỗ trợ; theo dõi CVE, ưu tiên vá theo khả năng khai thác, mức độ lộ diện và tầm quan trọng tài sản. Có quy trình thử nghiệm, triển khai và khôi phục khi bản vá gây lỗi.
-- Cấu hình baseline bảo mật cho SSH/RDP, chính sách tài khoản, đồng bộ thời gian và nhật ký. Với SSH, ưu tiên khóa mạnh và giới hạn điểm nguồn; tài khoản quản trị nên đi qua MFA hoặc giải pháp truy cập quản trị hỗ trợ MFA.
-- Dùng **host firewall** để kiểm soát chiều vào và, khi cần, chiều ra ngay tại máy; chính sách của mạng không thay thế được firewall trên host, nhất là khi máy đổi môi trường mạng.
+- Install only packages, services, and listening ports required for functionality; remove default accounts, test services, and unused management interfaces.
+- Run supported OS and runtime versions; track CVEs and prioritize patches by exploitability, exposure, and asset criticality. Maintain testing, rollout, and rollback procedures if a patch breaks functionality.
+- Enforce security baselines for SSH/RDP, account policies, time synchronization, and logging. For SSH, prefer strong keys and source restrictions; admin accounts should require MFA or an MFA-backed admin access solution.
+- Use a **host firewall** to control inbound and, where appropriate, outbound traffic right on the machine; network policies do not replace host firewalls, especially when machines move across networks.
 
-Ví dụ, server API chỉ cần nhận kết nối từ reverse proxy và gửi truy vấn đến DB. Việc API cũng mở một dịch vụ debug trên mọi địa chỉ (`0.0.0.0`) là bề mặt tấn công dư thừa; cần tắt dịch vụ hoặc giới hạn truy cập bằng cả cấu hình host và policy mạng.
+For example, an API server only needs to accept connections from the reverse proxy and send queries to the DB. Leaving a debug service listening on all addresses (`0.0.0.0`) creates unnecessary attack surface; disable the service or restrict access via both host configuration and network policy.
 
-### 3.2. Giới hạn đặc quyền và bảo vệ bí mật
+### 3.2. Limiting Privileges and Protecting Secrets
 
-- Chạy dịch vụ bằng **tài khoản không có quyền administrator/root**; cấp quyền đọc/ghi thư mục và tài nguyên đúng nhu cầu. Tách tài khoản ứng dụng, triển khai và quản trị.
-- Lưu mật khẩu, khóa API và chứng thư trong cơ chế quản lý secret; tránh nhúng trong source code, image container hoặc log. Luân chuyển và thu hồi khi có sự cố.
-- Giới hạn quyền container, capability, mount và quyền truy cập socket/container runtime; cô lập workload và bảo vệ host chạy các workload ấy.
-- Mã hóa dữ liệu lưu trữ khi phù hợp với mô hình rủi ro, nhưng phải bảo vệ cả khóa và quyền truy cập vào dữ liệu sau khi giải mã.
+- Run services under **non-administrator/non-root accounts**; grant directory and resource read/write rights strictly by need. Separate application, deployment, and administrative accounts.
+- Store passwords, API keys, and certificates in a secrets manager; avoid hardcoding them in source code, container images, or logs. Rotate and revoke secrets during incidents.
+- Restrict container privileges, capabilities, mounts, and access to container runtime sockets; isolate workloads and protect the underlying host.
+- Encrypt data at rest where aligned with the risk model, while also protecting encryption keys and access to decrypted data.
 
-**Nguyên tắc least privilege** giúp giới hạn phạm vi thiệt hại: nếu API bị thực thi mã trái phép, tiến trình ứng dụng không nên có quyền sửa cấu hình hệ thống hoặc đọc khóa của dịch vụ khác.
+**Least privilege** limits blast radius: if an API suffers remote code execution, the app process should lack permission to alter system configuration or read secrets belonging to other services.
 
-### 3.3. Phát hiện và ứng phó ở host
+### 3.3. Detection and Response on the Host
 
-**HIDS** theo dõi dấu hiệu xâm nhập trên máy như log đăng nhập, thay đổi file hoặc tiến trình bất thường; **EDR** thường bổ sung thu thập hoạt động endpoint, điều tra và khả năng cô lập/quản lý phản ứng. Các thành phần này cần cấu hình, cập nhật và quy trình xử lý cảnh báo; cài agent đơn thuần chưa bảo đảm được phát hiện.
+**HIDS** monitors host intrusion indicators such as login logs, file changes, or anomalous processes; **EDR** typically adds endpoint telemetry collection, investigation, and isolation/response capabilities. These components require tuning, updates, and alert-handling procedures; installing an agent alone does not guarantee detection.
 
-Tín hiệu hữu ích gồm: service mới không có trong baseline, lệnh đặc quyền ngoài lịch bảo trì, file nhị phân bị thay đổi, tiến trình web server tạo shell bất thường hoặc host bắt đầu kết nối đến địa chỉ chưa từng xuất hiện. Nên đẩy log về nơi lưu tập trung với phân quyền và thời gian lưu phù hợp để giảm nguy cơ bị xóa dấu vết khi máy bị xâm nhập.
+Useful indicators include: new services absent from the baseline, privileged commands outside maintenance windows, modified binaries, web server processes spawning unexpected shells, or hosts initiating connections to previously unseen addresses. Ship logs to centralized storage with strict access controls and retention to reduce the risk of attackers wiping tracks on compromised hosts.
 
-## 4. Security control tại network
+## 4. Security Controls at the Network Layer
 
-Lớp network quyết định **ai/thiết bị/dịch vụ nào có thể nói chuyện với ai, qua giao thức và cổng nào**. Đây là trọng tâm của kiến trúc mạng an toàn: phân vùng, kiểm soát luồng vào/ra, xác thực kết nối, giảm cơ hội di chuyển ngang và quan sát lưu lượng.
+The network layer governs **which users/devices/services can talk to whom, over which protocols and ports**. This is the core of secure network architecture: zoning, ingress/egress control, connection authentication, curbing lateral movement, and monitoring traffic.
 
-### 4.1. Phân đoạn mạng và firewall
+### 4.1. Network Segmentation and Firewalls
 
-Phân biệt hai chiều lưu lượng:
+Distinguish two traffic directions:
 
-- **North–south:** giữa Internet/người dùng bên ngoài và các vùng mạng nội bộ, ví dụ người dùng → reverse proxy.
-- **East–west:** giữa các dịch vụ/vùng bên trong, ví dụ reverse proxy → API hoặc API → DB. Di chuyển ngang của kẻ tấn công thường diễn ra ở chiều này.
+- **North–south:** between the Internet/external users and internal zones, such as user → reverse proxy.
+- **East–west:** among internal services/zones, such as reverse proxy → API or API → DB. Lateral movement by attackers typically occurs here.
 
-**Segmentation** chia mạng thành vùng tin cậy hoặc vùng chức năng; **microsegmentation** thu hẹp thêm chính sách theo workload, nhãn hoặc danh tính dịch vụ. VLAN, subnet hay VPC là phương tiện phân chia nhưng **không tự động tạo được ranh giới bảo mật** nếu route và ACL vẫn cho phép giao tiếp tự do giữa các vùng.
+**Segmentation** partitions the network into trust or functional zones; **microsegmentation** narrows policies further to workloads, labels, or service identities. VLANs, subnets, or VPCs are partitioning mechanisms, yet **do not automatically create security boundaries** if routes and ACLs still allow unrestricted communication between zones.
 
-Firewall/ACL ở L3–L4 thường quyết định theo nguồn, đích, giao thức, cổng và trạng thái kết nối. Firewall **stateful** ghi nhận phiên hợp lệ để xử lý lưu lượng phản hồi; ACL **stateless** cần quy tắc chiều về tương ứng. L7 proxy/WAF có thể đọc ngữ cảnh HTTP ở điểm kết thúc TLS, nhưng không biết toàn bộ quan hệ sở hữu tài nguyên và quy tắc phân quyền trong ứng dụng.
+L3–L4 firewalls/ACLs typically decide based on source, destination, protocol, port, and connection state. **Stateful** firewalls track valid sessions to handle return traffic; **stateless** ACLs require explicit rules for return paths. L7 proxies/WAFs can inspect HTTP context at TLS termination, yet lack full visibility into resource ownership and application authorization rules.
 
-Ví dụ ma trận **allowlist** cho kiến trúc đặt hàng:
+Example **allowlist** matrix for the ordering architecture:
 
-| Nguồn | Đích | Cho phép | Lý do |
-| --- | --- | --- | --- |
-| Internet | Reverse proxy | TCP 443 | Phục vụ HTTPS công khai. |
-| Reverse proxy | API | Cổng API nội bộ đã khai báo | Chuyển yêu cầu hợp lệ qua vùng ứng dụng. |
-| API | Database | TCP 5432 | Truy vấn PostgreSQL; chỉ từ đúng workload. |
-| Quản trị đã xác thực | Cổng quản trị qua VPN/ZTNA | Cổng quản trị cần thiết | Truy cập vận hành có kiểm soát. |
-| Internet | Database | **Deny** | Không công bố dịch vụ dữ liệu ra ngoài. |
-| Workload khác | Database | **Deny** theo mặc định | Hạn chế truy cập trái phép và di chuyển ngang. |
+| Source | Destination | Allowed | Rationale |
+|---|---|---|---|
+| Internet | Reverse proxy | TCP 443 | Serves public HTTPS traffic. |
+| Reverse proxy | API | Declared internal API port | Forwards valid requests into application zone. |
+| API | Database | TCP 5432 | PostgreSQL queries; only from intended workloads. |
+| Authenticated admins | Admin gateway via VPN/ZTNA | Required admin port | Controlled operational access. |
+| Internet | Database | **Deny** | Do not expose data services externally. |
+| Other workloads | Database | **Default deny** | Prevent unauthorized access and lateral movement. |
 
-Ở chiều **egress**, không nên mặc định cho mọi server kết nối mọi địa chỉ Internet. Hạn chế destination và giao thức cho những nhu cầu có thật như cập nhật phần mềm, API đối tác hoặc DNS resolver được quản lý; kế hoạch egress cũng phải tính tới thay đổi địa chỉ của dịch vụ cloud và nhu cầu vận hành.
+For **egress**, avoid allowing every server to connect to any Internet address by default. Restrict destinations and protocols to genuine needs such as software updates, partner APIs, or managed DNS resolvers; egress plans must also account for cloud service IP changes and operational workflows.
 
-### 4.2. Ví dụ microsegmentation bằng Kubernetes NetworkPolicy
+### 4.2. Microsegmentation Example with Kubernetes NetworkPolicy
 
-Trong namespace `shop-prod`, giả sử API có label `app: order-api` và PostgreSQL có label `app: postgres`. Policy sau chỉ cho các Pod API cùng namespace **khởi tạo kết nối ingress** tới Pod database trên TCP 5432:
+In namespace `shop-prod`, suppose the API carries label `app: order-api` and PostgreSQL carries label `app: postgres`. The following policy permits only API pods in the same namespace to **initiate ingress connections** to database pods on TCP 5432:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -136,44 +136,44 @@ spec:
           port: 5432
 ```
 
-Các điểm cần kiểm tra khi áp dụng:
+Points to verify when applying:
 
-1. Policy chỉ áp dụng cho Pod mang label `app: postgres` trong namespace được chỉ định. Khi một Pod đã được chọn bởi NetworkPolicy ingress, các kết nối ingress chỉ được phép nếu được ít nhất một policy phù hợp cho phép.
-2. Cơ chế mạng/CNI của cluster **phải hỗ trợ thực thi NetworkPolicy**; việc Kubernetes nhận manifest không tự chứng minh luồng đã bị chặn.
-3. Policy này không đặt quy tắc **egress** cho Pod API; nếu hệ thống có chính sách egress mặc định deny, cần thêm quy tắc phù hợp ở phía API, kể cả luồng DNS nếu ứng dụng cần phân giải tên.
-4. NetworkPolicy kiểm soát kết nối mạng, không xác thực tài khoản PostgreSQL. DB vẫn cần cấp quyền cho user ứng dụng, kết nối mã hóa khi phù hợp và log truy cập.
+1. The policy selects only pods labeled `app: postgres` in the specified namespace. Once a pod is selected by an ingress NetworkPolicy, ingress connections are permitted only if allowed by at least one matching policy.
+2. The cluster's networking/CNI layer **must support NetworkPolicy enforcement**; Kubernetes accepting the manifest does not prove traffic is actually blocked.
+3. This policy sets no **egress** rules for the API pods; if the environment enforces a default-deny egress policy, corresponding egress rules must be added on the API side, including DNS flows if name resolution is needed.
+4. NetworkPolicy governs network connectivity, not PostgreSQL account authentication. The DB still requires app-scoped user permissions, encrypted connections where appropriate, and access logging.
 
-Ví dụ cũng áp dụng về mặt tư duy cho cloud security group và firewall giữa subnet: cho phép theo **nguồn cần thiết và đúng cổng**, kiểm tra ở cả hai đầu, rồi thử kết nối từ nguồn hợp lệ lẫn nguồn bị cấm.
+The same mindset applies to cloud security groups and inter-subnet firewalls: allow by **required source and exact port**, verify both ends, and test connections from both permitted and forbidden sources.
 
-### 4.3. Xác thực kết nối và bảo vệ lưu lượng
+### 4.3. Connection Authentication and Traffic Protection
 
-- **TLS/HTTPS** bảo vệ tính bí mật và toàn vẹn của dữ liệu trong quá trình truyền, đồng thời cho client xác minh danh tính server thông qua chứng thư được tin cậy và tên miền phù hợp. TLS không tự quyết định user được thao tác nghiệp vụ nào.
-- **Mutual TLS (mTLS)** cho cả hai phía xuất trình chứng thư, hữu ích cho service-to-service; cần chính sách cấp phát, luân chuyển, thu hồi chứng thư và ánh xạ danh tính dịch vụ sang quyền truy cập.
-- **VPN** tạo đường hầm được bảo vệ cho truy cập từ xa hoặc site-to-site. Người đã vào VPN vẫn cần được giới hạn tài nguyên và xác thực/ủy quyền tại ứng dụng; VPN không biến mọi endpoint thành an toàn.
-- **ZTNA** có thể cấp truy cập theo danh tính, thiết bị và ứng dụng cụ thể thay vì mở rộng toàn bộ mạng cho client. Thiết kế cụ thể tùy nhà cung cấp và mô hình tin cậy.
-- Trong Wi-Fi, dùng cơ chế xác thực và mã hóa phù hợp như WPA3-Enterprise/802.1X khi được hỗ trợ, cách ly guest khỏi mạng nội bộ và kiểm soát rogue access point.
+- **TLS/HTTPS** protects confidentiality and integrity of data in transit, while allowing clients to verify server identity via trusted certificates and matching domain names. TLS does not decide which business actions a user may perform.
+- **Mutual TLS (mTLS)** has both sides present certificates, helpful for service-to-service traffic; requires policies for certificate issuance, rotation, revocation, and mapping service identities to access rights.
+- **VPN** creates a protected tunnel for remote or site-to-site access. Users inside the VPN still require resource restrictions and app-level authentication/authorization; a VPN does not make every endpoint safe.
+- **ZTNA** can grant access per identity, device, and specific application rather than exposing an entire network to the client. Specific design depends on the provider and trust model.
+- In Wi-Fi, use appropriate authentication and encryption such as WPA3-Enterprise/802.1X where supported, isolate guests from internal networks, and monitor for rogue access points.
 
-**DNS** là một điểm bảo vệ riêng: quản lý resolver, log truy vấn cần thiết, xác minh cấu hình domain và lọc các miền độc hại bằng chính sách có kiểm soát. DNS filtering có thể giảm truy cập tới đích nguy hiểm nhưng không thay thế việc kiểm tra IP, HTTPS hoặc danh tính dịch vụ. **DNSSEC** giúp xác thực dữ liệu DNS khi chuỗi kiểm chứng được triển khai đúng; nó không mã hóa truy vấn DNS và không bảo đảm website được truy cập là an toàn.
+**DNS** is a distinct defense point: manage resolvers, log necessary queries, verify domain configs, and filter malicious domains under controlled policies. DNS filtering reduces connections to dangerous targets, yet does not replace IP, HTTPS, or service identity checks. **DNSSEC** authenticates DNS records when the validation chain is properly deployed; it does not encrypt DNS queries and does not guarantee a visited website is benign.
 
-### 4.4. IDS, IPS và DDoS
+### 4.4. IDS, IPS, and DDoS
 
-**NIDS** quan sát gói tin/luồng mạng để cảnh báo dấu hiệu tấn công; **NIPS** nằm trên đường xử lý phù hợp để có thể chặn lưu lượng theo luật. Phát hiện có thể dựa vào chữ ký, hành vi hoặc tương quan sự kiện. Lưu lượng TLS không được giải mã hạn chế mức quan sát nội dung; sử dụng metadata, log từ điểm kết thúc TLS và telemetry ứng dụng sẽ giúp bổ sung bức tranh.
+**NIDS** inspects packets/flows to alert on attack indicators; **NIPS** sits inline along the path to block traffic per rules. Detection can rely on signatures, behavior, or event correlation. Un-decrypted TLS limits payload visibility; metadata, logs from TLS termination points, and application telemetry help fill the picture.
 
-Khi triển khai IPS inline, cần cân bằng khả năng chặn với nguy cơ false positive và ảnh hưởng hiệu năng. Với tấn công DDoS, rate limiting ở edge, CDN/scrubbing, kiểm soát tài nguyên và kế hoạch ứng phó của nhà cung cấp có thể kết hợp; không thể kỳ vọng một host firewall đơn lẻ hấp thụ mọi mức lưu lượng.
+When deploying inline IPS, balance blocking capability against false-positive risk and performance overhead. For DDoS attacks, combine edge rate limiting, CDNs/scrubbing, resource limits, and provider response plans; a single host firewall cannot absorb arbitrary traffic floods.
 
-## 5. Security control tại application
+## 5. Security Controls at the Application Layer
 
-Application xử lý danh tính người dùng, ý nghĩa dữ liệu và quy tắc nghiệp vụ. Đây là nơi quyết định yêu cầu **có hợp lệ trong bối cảnh nghiệp vụ hay không**, ngay cả khi packet đã vượt qua network firewall.
+The application handles user identity, data semantics, and business rules. This is where the system decides whether a request is **business-valid**, even after packets have passed the network firewall.
 
-### 5.1. Authentication, authorization và session
+### 5.1. Authentication, Authorization, and Sessions
 
-- **Authentication (xác thực)** trả lời *người gọi là ai?* Ví dụ phiên đăng nhập, OAuth 2.0/OIDC hoặc danh tính máy trong giao tiếp nội bộ. Cần kiểm tra chữ ký, thời hạn, issuer/audience của token theo giao thức sử dụng; không tin cậy thông tin do client tự khai báo.
-- **Authorization (phân quyền)** trả lời *người gọi được làm gì với tài nguyên cụ thể?* Phải kiểm tra ở server cho từng thao tác và đối tượng. RBAC, ABAC hoặc kiểm tra quan hệ sở hữu đều có chỗ dùng tùy bài toán.
-- **Session/token security** bao gồm thời hạn phù hợp, thu hồi khi cần, cookie `Secure`/`HttpOnly`/`SameSite` theo mô hình xác thực, bảo vệ CSRF cho luồng dựa trên cookie và bảo vệ chống đánh cắp token.
+- **Authentication** answers *who is calling?* Examples include login sessions, OAuth 2.0/OIDC, or machine identities in internal calls. Verify token signatures, expiration, and issuer/audience per the protocol used; never trust client-asserted claims.
+- **Authorization** answers *what may the caller do with a specific resource?* Must be checked server-side for every action and object. RBAC, ABAC, or ownership checks each fit specific problems.
+- **Session/token security** includes appropriate lifetimes, revocation when needed, `Secure`/`HttpOnly`/`SameSite` cookie flags matching the auth model, CSRF protection for cookie-based flows, and token theft protections.
 
-Với endpoint `GET /api/orders/{id}`, chỉ xác minh token đã đăng nhập là **chưa đủ**. Sau khi tra cứu đơn hàng, server cần xác minh nó thuộc người gọi hoặc người gọi có vai trò được phép truy cập. Nếu bỏ qua bước này, người dùng có thể thay ID để đọc đơn của người khác (**Broken Object Level Authorization / IDOR**); firewall và TLS vẫn có thể xem lưu lượng là hợp lệ.
+For `GET /api/orders/{id}`, verifying a signed-in token is **not enough**. After loading the order, the server must confirm it belongs to the caller or that the caller holds a permitted role. Skipping this check lets users swap IDs to read others' orders (**Broken Object Level Authorization / IDOR**); firewalls and TLS would still view that traffic as valid.
 
-Mã giả nhấn mạnh vị trí kiểm tra quyền:
+Pseudocode highlighting where authorization belongs:
 
 ```text
 GET /api/orders/42
@@ -188,82 +188,82 @@ GET /api/orders/42
   return onlyPermittedFields(order)
 ```
 
-Quy tắc trả về `403` hay che giấu tài nguyên bằng `404` tùy chính sách chống lộ thông tin của ứng dụng. Dù lựa chọn nào, việc kiểm tra quyền vẫn phải diễn ra **tại backend**, không phụ thuộc vào nút bị ẩn trên giao diện.
+Whether to return `403` or conceal resource existence with `404` depends on the application's information-disclosure policy. Either way, authorization checks must run **on the backend**, never relying on hidden UI buttons.
 
-### 5.2. Bảo vệ đầu vào, phụ thuộc và API
+### 5.2. Protecting Inputs, Dependencies, and APIs
 
-Ứng dụng nên kiểm tra kiểu/độ dài/ràng buộc dữ liệu, sử dụng truy vấn có tham số để giảm SQL injection, encode output theo ngữ cảnh để hạn chế XSS, và kiểm soát truy cập file/URL để hạn chế SSRF hoặc path traversal. Không dùng regex hay escaping đơn giản làm cơ chế bảo vệ duy nhất cho mọi kiểu injection.
+Applications should validate data types/lengths/constraints, use parameterized queries to mitigate SQL injection, contextually encode output to curb XSS, and restrict file/URL access to mitigate SSRF or path traversal. Never rely on regexes or ad-hoc escaping as the sole defense against injection classes.
 
-Áp dụng thêm các control theo nguy cơ thực tế: giới hạn tần suất theo người dùng/IP/client, hạn chế kích thước request, chống brute force, cấu hình CORS theo nguồn được phép, security headers phù hợp, cập nhật thư viện, quản lý SBOM và quét lỗ hổng trong quá trình build/deploy. **WAF** có thể chặn một số mẫu tấn công web phổ biến, nhưng luật WAF không hiểu toàn bộ nghiệp vụ và không thay thế sửa lỗi tại code.
+Apply additional controls aligned to risk: per-user/IP/client rate limiting, request size bounds, brute-force protection, strict origin CORS settings, appropriate security headers, dependency updates, SBOM management, and vulnerability scanning in build/deploy pipelines. A **WAF** can block common web attack patterns, yet WAF rules do not understand full business logic and never replace fixing flaws in code.
 
-Các sự kiện cần ghi log gồm login thất bại, từ chối phân quyền, thay đổi quyền, truy cập dữ liệu nhạy cảm và lỗi bất thường. Log cần có thời gian, request ID/correlation ID, kết quả và danh tính đã chuẩn hóa; tránh ghi mật khẩu, token đầy đủ, thông tin thanh toán hoặc dữ liệu nhạy cảm không cần thiết.
+Events to log include failed logins, authorization denials, privilege changes, sensitive data access, and unusual errors. Logs need timestamps, request/correlation IDs, outcomes, and normalized identities; avoid logging passwords, full tokens, payment details, or unnecessary sensitive data.
 
-## 6. Ghép các control vào tình huống tấn công
+## 6. Mapping Controls to Attack Scenarios
 
-Giả sử kẻ tấn công chiếm được tài khoản người dùng thông thường và thử lấy đơn hàng của người khác, sau đó tìm cách mở kết nối đến DB. Mô hình ba lớp giúp đặt câu hỏi **mỗi chặng có control gì và nếu control đó thất bại thì điều gì xảy ra tiếp theo?**
+Suppose an attacker compromises a normal user account, tries fetching another user's order, and then tries opening a connection to the DB. The three-layer model prompts asking **which control sits at each stage, and what happens next if that control fails?**
 
-| Tình huống / nguy cơ | Host | Network | Application | Tín hiệu cần theo dõi |
-| --- | --- | --- | --- | --- |
-| Truy cập trái phép đơn hàng qua ID | Giới hạn quyền tiến trình API, bảo vệ log | Chỉ mở route HTTPS đến API | Kiểm tra quyền ở cấp đối tượng; trả dữ liệu tối thiểu | Nhiều lỗi 403/404, truy cập ID tuần tự, spike theo tài khoản |
-| Từ một workload bị chiếm quyền, thử truy cập DB | Tài khoản service không có đặc quyền hệ thống, EDR | Chỉ workload API hợp lệ được đến DB:5432; giới hạn east–west | DB user chỉ có quyền cần thiết; xác thực kết nối | Kết nối bị deny, truy vấn và login DB bất thường |
-| Tài khoản quản trị bị dò mật khẩu | Hardening SSH/RDP, theo dõi đăng nhập | Chỉ đường quản trị có xác thực mạnh, chặn nguồn không hợp lệ | MFA, rate limit và phân quyền quản trị | Login thất bại liên tiếp, thiết bị/vị trí lạ |
-| Ứng dụng có lỗ hổng thực thi lệnh | Giới hạn quyền runtime, patch/EDR, bảo vệ secret | Egress allowlist và phân đoạn giảm khả năng lan truyền | Vá lỗi đầu vào/thư viện; kiểm thử và WAF bổ trợ | Tiến trình con lạ, kết nối ra ngoài bất thường |
-| Dịch vụ public bị quá tải | Giới hạn tài nguyên và khả năng phục hồi host | CDN/DDoS protection, rate limit ở edge | Giới hạn request theo định danh, hàng đợi/backpressure | Request/giây, error rate, độ trễ, saturation |
+| Scenario / Risk | Host | Network | Application | Signals to Monitor |
+|---|---|---|---|---|
+| Unauthorized order access by ID | Restrict API process rights, protect logs | Open HTTPS route only to API | Object-level authorization; return minimal fields | Spikes in 403/404, sequential ID probing, per-account spikes |
+| Compromised workload probes DB | Non-privileged service account, EDR | Only valid API workloads reach DB:5432; east–west limits | DB user holds minimal privileges; connection auth | Denied connections, anomalous DB queries and logins |
+| Admin account password brute-forced | SSH/RDP hardening, login monitoring | Strongly authenticated admin path only, block invalid sources | MFA, rate limiting, and admin authorization | Consecutive failed logins, unfamiliar device/location |
+| App has command-execution flaw | Runtime privilege limits, patching/EDR, secret protection | Egress allowlist and segmentation limit spread | Patch input/library flaws; testing and supplemental WAF | Unexpected child processes, anomalous outbound connections |
+| Public service overloaded | Host resource limits and resilience | CDN/DDoS protection, edge rate limiting | Identity-based throttling, queues/backpressure | Requests/sec, error rate, latency, saturation |
 
-Ví dụ cho thấy kiểm soát một tầng có thể làm **giảm xác suất** xâm nhập, còn các tầng khác giúp **giới hạn phạm vi** khi một control bị vượt qua. Cần phân biệt **control dự kiến** với **control đã được xác minh hoạt động**.
+Examples show that one layer's controls can **reduce the likelihood** of intrusion while other layers **bound the impact** when a control is bypassed. Distinguish **intended controls** from **controls verified to be working**.
 
-## 7. Từ threat modeling đến thiết kế control
+## 7. From Threat Modeling to Control Design
 
-Một quy trình khả thi cho nhóm vận hành và phát triển:
+A practical workflow for operations and engineering teams:
 
-1. **Lập bản đồ tài sản và luồng dữ liệu:** xác định dữ liệu quan trọng, điểm vào, hệ thống nhận/gửi, tài khoản dịch vụ, đường quản trị và các bên thứ ba.
-2. **Xác định ranh giới tin cậy:** nơi request chuyển từ Internet vào vùng ứng dụng, từ API sang DB, từ tài khoản bình thường sang tác vụ đặc quyền, hoặc từ mạng on-premises sang cloud.
-3. **Mô hình hóa mối đe dọa:** có thể dùng STRIDE làm gợi ý — giả mạo danh tính, sửa đổi, chối bỏ, lộ dữ liệu, từ chối dịch vụ, leo thang đặc quyền. Gắn mỗi mối đe dọa với tài sản và điều kiện khai thác cụ thể.
-4. **Chọn control và người chịu trách nhiệm:** tại mỗi ranh giới, xác định lớp host/network/application ngăn chặn gì, lớp nào phát hiện và ai nhận cảnh báo. Ưu tiên theo rủi ro thực tế, không theo số lượng sản phẩm bảo mật.
-5. **Viết điều kiện kiểm chứng:** nguồn hợp lệ phải kết nối được, nguồn không hợp lệ phải bị chặn, người dùng không có quyền phải nhận phản hồi từ chối và sự kiện cần thiết phải xuất hiện trong hệ thống log.
-6. **Đánh giá định kỳ:** khi thêm API, subnet, tài khoản service hay nhà cung cấp cloud, cập nhật sơ đồ luồng và kiểm tra rule cũ còn cần thiết hay không.
+1. **Map assets and data flows:** identify critical data, entry points, senders/receivers, service accounts, admin paths, and third parties.
+2. **Identify trust boundaries:** where requests cross from Internet to app zone, API to DB, standard accounts to privileged tasks, or on-premises to cloud.
+3. **Model threats:** use STRIDE as a prompt—spoofing, tampering, repudiation, information disclosure, denial of service, elevation of privilege. Tie each threat to specific assets and exploitation conditions.
+4. **Select controls and owners:** at each boundary, specify what host/network/application prevents, what detects, and who receives alerts. Prioritize by real risk, not by count of security products.
+5. **Write verification criteria:** valid sources must connect, invalid sources must be blocked, unauthorized users must receive denials, and required events must appear in logs.
+6. **Review periodically:** when adding APIs, subnets, service accounts, or cloud providers, update flow diagrams and prune obsolete rules.
 
-Trong cloud, đặc biệt chú ý **mô hình chia sẻ trách nhiệm**: nhà cung cấp bảo vệ một phần hạ tầng, nhưng cấu hình IAM, security group, secret, workload và dữ liệu của khách hàng thường vẫn cần đội sử dụng quản lý. Các lớp này có thể hiện diện ở cloud firewall, host VM, Kubernetes NetworkPolicy, service mesh, API gateway và code ứng dụng.
+In the cloud, pay close attention to the **shared responsibility model**: the provider secures portions of infrastructure, while customer IAM, security groups, secrets, workloads, and data typically remain the customer's responsibility. These layers appear across cloud firewalls, VM hosts, Kubernetes NetworkPolicies, service meshes, API gateways, and application code.
 
-## 8. Kiểm chứng và giám sát hiệu lực
+## 8. Verifying and Monitoring Effectiveness
 
-Một chính sách viết đúng cú pháp chưa chắc đã có tác dụng. Ví dụ: rule được tạo ở nhầm security group, Pod có label khác dự kiến, agent log không gửi về hệ thống tập trung hoặc ingress đi vòng qua reverse proxy. Vì vậy cần kiểm tra cả **cấu hình**, **đường đi thực tế** và **kết quả truy cập**.
+A syntactically valid policy is not guaranteed to work. For instance, rules may be attached to the wrong security group, pods may carry unexpected labels, log agents may stop forwarding centrally, or ingress may bypass the reverse proxy. Therefore, verify **configurations**, **actual traffic paths**, and **access outcomes**.
 
-| Bài kiểm tra | Kỳ vọng | Lớp kiểm tra |
-| --- | --- | --- |
-| Từ máy ngoài Internet truy cập cổng DB | Không thiết lập được kết nối | Network |
-| Từ API hợp lệ truy vấn DB bằng tài khoản ứng dụng | Thành công, với quyền dữ liệu tối thiểu | Network + Application |
-| Từ workload khác cố kết nối DB | Bị từ chối kết nối; có telemetry phù hợp | Network + Detective control |
-| Người dùng A gọi API lấy đơn hàng của B | Bị từ chối ở backend, không lộ dữ liệu | Application |
-| Tiến trình API cố đọc secret quản trị host | Bị hệ điều hành từ chối | Host |
-| Đăng nhập thất bại nhiều lần trong môi trường thử nghiệm | Có log/cảnh báo đúng ngưỡng | Application + Monitoring |
-| Giả lập sự cố bằng bài diễn tập được phê duyệt | Đội vận hành nhận biết, cách ly và khôi phục theo playbook | Response + Recovery |
+| Test Case | Expectation | Layer Tested |
+|---|---|---|
+| Access DB port from Internet host | Cannot establish connection | Network |
+| Query DB from valid API using app account | Succeeds, with minimal data privileges | Network + Application |
+| Attempt DB connection from another workload | Connection denied; telemetry recorded | Network + Detective control |
+| User A calls API for User B's order | Denied on backend, no data leaked | Application |
+| API process attempts to read host admin secret | Denied by operating system | Host |
+| Multiple failed logins in test environment | Logs/alerts generated at expected threshold | Application + Monitoring |
+| Simulate incident via approved drill | Operations detects, isolates, and recovers per playbook | Response + Recovery |
 
-Quan sát vận hành nên theo dõi **số lần policy deny**, tỉ lệ lỗi 401/403, sự kiện EDR/IDS theo mức độ ưu tiên, số rule dư thừa, tuổi bản vá, độ trễ xử lý cảnh báo và khả năng nối các sự kiện qua request ID. Thống kê phải có baseline và ngữ cảnh để tránh nhầm một đợt deploy hợp lệ với xâm nhập. Việc thu thập và lưu log phải tuân thủ chính sách bảo mật, giới hạn truy cập và thời hạn lưu dữ liệu.
+Operational monitoring should track **policy deny counts**, 401/403 rates, prioritized EDR/IDS events, redundant rules, patch age, alert-handling latency, and event correlation via request IDs. Metrics require baselines and context to avoid mistaking a valid deployment for an intrusion. Log collection and storage must comply with security policies, access limits, and retention rules.
 
-Khi phát hiện xâm nhập, quy trình điển hình là: **xác minh cảnh báo → đánh giá phạm vi → cô lập endpoint hoặc workload/thu hồi thông tin xác thực → bảo toàn chứng cứ → khắc phục lỗ hổng → phục hồi và theo dõi tái diễn**. Cần kiểm tra tác động của hành động cô lập đối với dịch vụ quan trọng và có phương án rollback phù hợp.
+When an intrusion is detected, a typical workflow is: **verify alert → assess scope → isolate endpoint or workload / revoke credentials → preserve evidence → remediate root cause → recover and monitor for recurrence**. Evaluate the impact of isolation actions on critical services and maintain appropriate rollback plans.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common Misconceptions
 
-- **“Đã có firewall thì ứng dụng an toàn.”** Firewall mạng có thể cho phép đúng port HTTPS trong khi API vẫn có SQL injection, XSS hoặc lỗi phân quyền.
-- **“Dùng VPN là đã xác thực đủ.”** VPN có thể xác thực đường vào, song vẫn phải cấp quyền cho từng tài nguyên và kiểm soát máy/phiên đã kết nối.
-- **“Dùng TLS nghĩa là nội dung request đáng tin.”** TLS bảo vệ kênh truyền và xác thực endpoint theo cấu hình; nó không đảm bảo giá trị input hợp lệ hoặc người dùng có quyền truy cập dữ liệu.
-- **“Tách VLAN là đã chặn di chuyển ngang.”** Phải kiểm tra route, ACL/firewall và các kênh quản trị nối các vùng.
-- **“Có IDS/EDR là không cần hardening và patch.”** Agent chỉ có thể giảm thời gian phát hiện/ứng phó khi được vận hành tốt; nhiều lỗ hổng có thể bị khai thác trước khi sinh cảnh báo.
-- **“Default deny càng nhiều càng tốt mà không cần thử.”** Chính sách chặn cần đi kèm inventory luồng hợp lệ và kiểm thử; nếu bỏ sót DNS, health check hoặc dịch vụ phụ trợ, hệ thống có thể mất khả dụng.
+- **"We have a firewall, so the application is safe."** A network firewall can permit valid HTTPS port traffic while the API still contains SQL injection, XSS, or authorization flaws.
+- **"Using a VPN is enough authentication."** A VPN can authenticate network entry, yet per-resource authorization and endpoint/session controls are still required.
+- **"Using TLS means request contents are trustworthy."** TLS protects the transport channel and authenticates endpoints per config; it does not ensure inputs are valid or users are authorized to access data.
+- **"Separating VLANs blocks lateral movement."** You must inspect routes, ACLs/firewalls, and management channels bridging zones.
+- **"With IDS/EDR, hardening and patching aren't needed."** Agents only shorten detection/response times when well operated; many flaws can be exploited before alerts fire.
+- **"Default deny everything without testing."** Blocking policies must follow a valid-flow inventory and testing; overlooking DNS, health checks, or supporting services can cause outages.
 
-## 10. Bài tập áp dụng
+## 10. Applied Exercise
 
-Một dịch vụ báo cáo nội bộ sử dụng kiến trúc `Employee browser → API gateway → Report service → Database`. Nhân viên cần xem báo cáo của phòng mình; quản trị viên có quyền xuất báo cáo tổng hợp. Đội vận hành phát hiện Report service có thể kết nối tới mọi subnet và đang chạy bằng tài khoản hệ điều hành đặc quyền.
+An internal reporting service uses the architecture `Employee browser → API gateway → Report service → Database`. Employees need to view reports for their own department; administrators have permission to export consolidated reports. Operations discovers that `Report service` can connect to all subnets and is running under a privileged OS account.
 
-Hãy thực hiện ba yêu cầu:
+Complete three tasks:
 
-1. **Host:** đề xuất tối thiểu ba thay đổi để giảm khả năng chiếm quyền hoặc giảm thiệt hại nếu Report service bị khai thác.
-2. **Network:** vẽ các luồng được phép, chọn hai luồng cần chặn và giải thích vì sao phải kiểm tra cả inbound lẫn egress.
-3. **Application + monitoring:** mô tả cách kiểm tra nhân viên chỉ xem báo cáo thuộc phòng của mình và ba sự kiện nên ghi log/cảnh báo.
+1. **Host:** propose at least three changes to reduce compromise likelihood or limit damage if `Report service` is exploited.
+2. **Network:** draw permitted flows, pick two flows that must be blocked, and explain why both inbound and egress must be inspected.
+3. **Application + monitoring:** describe how to verify employees can view only their own department's reports, plus three events to log/alert on.
 
-**Gợi ý đánh giá:** thiết kế hợp lý thường có tài khoản service ít quyền, patch/host firewall và theo dõi tiến trình; gateway chỉ nói chuyện với Report service, service chỉ nói chuyện với DB/đích thực sự cần; API kiểm tra người dùng, vai trò và phạm vi phòng ban trên từng yêu cầu; cảnh báo về truy cập bị từ chối, truy vấn bất thường và kết nối mạng sai baseline. Luôn nêu cách kiểm chứng cả trường hợp **được phép** và **bị cấm**.
+**Evaluation hint:** a sound design includes a low-privilege service account, patching/host firewall, and process monitoring; gateway talks only to `Report service`, and the service talks only to the DB/genuinely needed targets; the API checks user, role, and department scope on every request; alerts fire on denied accesses, unusual queries, and off-baseline network connections. Always specify how to test both **allowed** and **blocked** cases.
 
-## Tổng kết kiến thức
+## Summary
 
-**Host** bảo vệ môi trường thực thi và giới hạn đặc quyền của tiến trình. **Network** bảo vệ đường kết nối, ranh giới tin cậy và khả năng di chuyển giữa các vùng. **Application** quyết định người dùng hoặc dịch vụ được làm gì với từng dữ liệu và chức năng. Kết hợp ba lớp với phân đoạn, firewall, VPN/mTLS, IDS/IPS, giám sát và diễn tập ứng phó tạo nên kiến trúc phòng vệ có thể kiểm chứng và cải tiến liên tục.
+**Host** protects the execution environment and limits process privileges. **Network** protects connection paths, trust boundaries, and movement across zones. **Application** decides what users or services can do with specific data and functions. Combining all three layers with segmentation, firewalls, VPN/mTLS, IDS/IPS, monitoring, and incident drills builds a verifiable, continuously improving defense architecture.

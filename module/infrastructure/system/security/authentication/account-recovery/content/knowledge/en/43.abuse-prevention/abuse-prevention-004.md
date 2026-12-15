@@ -1,195 +1,195 @@
 # Channel exhaustion abuse
 
-## 1. Khi recovery trở thành công cụ làm cạn kênh liên lạc
+## 1. When recovery becomes a tool to exhaust communication channels
 
-**Channel exhaustion abuse** là việc lạm dụng luồng khôi phục tài khoản để tiêu hao khả năng gửi, ngân sách hoặc sự chú ý của người nhận. Kẻ tấn công không nhất thiết phải đoán đúng mật khẩu hay lấy được OTP. Chỉ cần khiến hệ thống gửi quá nhiều email, SMS, push hoặc cuộc gọi cũng có thể gây thiệt hại.
+**Channel exhaustion abuse** is exploiting the account recovery flow to deplete sending capacity, budget, or recipient attention. Attackers do not necessarily need to guess a password or capture an OTP. Simply forcing the system to send excessive emails, SMS messages, push notifications, or voice calls can cause damage.
 
-Trong account recovery, một yêu cầu công khai thường kích hoạt công việc đắt hơn nhiều so với chi phí gửi request: tra tài khoản, tạo token, ghi dữ liệu, gọi nhà cung cấp, gửi lại khi lỗi và chuyển kênh khi không giao được. Sự chênh lệch này tạo ra khả năng khuếch đại.
+In account recovery, a single public request often triggers work far more expensive than the cost of sending the request: looking up accounts, generating tokens, writing data, calling providers, retrying on failure, and falling back across channels on delivery failure. This asymmetry creates amplification potential.
 
-Ví dụ: một người bị gửi dồn hàng loạt email đặt lại mật khẩu. Người đó khó tìm được thông điệp hợp lệ; đồng thời hàng đợi và quota gửi của dịch vụ bị chiếm dụng. Nếu hệ thống chuyển sang gọi điện mỗi khi SMS thất bại, sự cố có thể lan sang cả kênh dự phòng.
+For example: a user is flooded with password-reset emails. That person struggles to find the legitimate message, while the service's queues and sending quotas are consumed. If the system falls back to voice calls whenever SMS fails, the incident can spill over into backup channels as well.
 
-OWASP cảnh báo rằng yêu cầu quên mật khẩu tự động có thể làm ngập hộp thư hoặc SMS của một tài khoản, và đề xuất kiểm soát như giới hạn theo tài khoản hoặc CAPTCHA. Xem [OWASP — Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request).
+OWASP warns that automated forgot-password requests can flood an account's inbox or SMS and suggests controls such as per-account limits or CAPTCHA. See [OWASP — Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request).
 
-Mục tiêu phòng vệ gồm ba phần đồng thời:
+The defensive goal has three simultaneous parts:
 
-- Bảo vệ người dùng khỏi bị làm phiền và thao túng.
-- Giữ đủ năng lực recovery cho yêu cầu hợp lệ.
-- Hạn chế chi phí và ảnh hưởng đến hạ tầng phân phối.
+- Protect users from harassment and manipulation.
+- Preserve sufficient recovery capacity for legitimate requests.
+- Limit costs and impact on delivery infrastructure.
 
-Giảm lượng gửi bằng cách khóa mọi tài khoản đang bị nhắm tới có thể bảo vệ hóa đơn nhưng lại giúp kẻ tấn công gây từ chối dịch vụ. Vì vậy cần kiểm soát quyền tạo thông điệp, không mặc định biến người nhận thành đối tượng chịu phạt.
+Reducing send volume by locking every targeted account may protect the bill, but it helps attackers cause denial of service. Message creation authority must therefore be controlled rather than penalizing the recipient by default.
 
-## 2. Phân biệt các dạng cạn kiệt
+## 2. Distinguish the forms of exhaustion
 
-| Dạng lạm dụng | Tài nguyên bị tiêu hao | Hậu quả trong recovery |
+| Form of abuse | Resource depleted | Consequence in recovery |
 | --- | --- | --- |
-| Gửi dồn đến một người nhận | Hộp thư, điện thoại, sự chú ý | Người dùng bỏ qua thông điệp thật hoặc mất khả năng sử dụng kênh |
-| Gửi đến nhiều người nhận | Quota nhà cung cấp, ngân sách, worker | Yêu cầu hợp lệ bị chậm hoặc không được gửi |
-| Dội push phê duyệt | Sự chú ý và khả năng ra quyết định | Người dùng có thể bấm chấp thuận để ngừng bị làm phiền |
-| Lạm dụng SMS/cuộc gọi có tính phí | Ngân sách và tuyến phân phối | Chi phí tăng mà không có recovery hợp lệ tương ứng |
-| Lặp lại resend và fallback | Số lần dispatch trên mỗi giao dịch | Một yêu cầu ban đầu tạo nhiều lần gửi |
-| Làm đầy hàng đợi hỗ trợ | Thời gian nhân viên và hồ sơ cần xử lý | Trường hợp thực sự cần xác minh bị chậm |
+| Flooding a single recipient | Inbox, phone, attention | User misses real messages or loses ability to use the channel |
+| Sending to many recipients | Provider quota, budget, workers | Legitimate requests are delayed or fail to send |
+| Approval push bombing | Attention and decision-making capacity | User may tap approve just to stop the annoyance |
+| Paid SMS/voice abuse | Budget and delivery routes | Costs rise with no corresponding legitimate recovery |
+| Repeated resends and fallbacks | Dispatches per transaction | A single initial request generates many sends |
+| Filling support queues | Staff time and pending cases | Cases genuinely needing verification are delayed |
 
-Hai kiểu phân bố cần được nhận diện riêng:
+Two distribution patterns need to be recognized separately:
 
-**Tập trung:** nhiều nguồn cùng nhắm một tài khoản hoặc một địa chỉ nhận. Giới hạn theo IP khó bảo vệ nạn nhân trong trường hợp này.
+**Concentrated:** multiple sources target a single account or destination address. IP-based limits struggle to protect the victim in this case.
 
-**Dàn trải:** mỗi tài khoản hoặc số điện thoại chỉ nhận ít yêu cầu, nhưng tổng số đích rất lớn. Giới hạn theo tài khoản có thể không bảo vệ được ngân sách toàn dịch vụ.
+**Distributed:** each account or phone number receives few requests, but the total number of targets is huge. Per-account limits may fail to protect the service-wide budget.
 
-Một hệ thống thực tế có thể gặp cả hai cùng lúc. Không có một khóa rate limit duy nhất giải quyết được toàn bộ bài toán.
+A real-world system can face both simultaneously. No single rate-limit key solves the entire problem.
 
-Đối với push ngoài băng, NIST khuyến nghị giới hạn hợp lý tốc độ hoặc tổng số thông báo gửi đến thiết bị. Tài liệu cũng nêu rằng tạo bí mật xác thực mới không được đặt lại bộ đếm xác thực thất bại. Đây là hai ngân sách khác nhau: số lần gửi và số lần đoán bằng chứng. Xem [NIST — Out-of-Band Verifiers](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#oobver).
+For out-of-band push, NIST recommends reasonable limits on the rate or total number of notifications sent to a device. The specification also states that generating a new authentication secret must not reset the failed authentication attempt counter. These are two separate budgets: number of sends and number of evidence guesses. See [NIST — Out-of-Band Verifiers](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#oobver).
 
-## 3. Xem toàn bộ đường đi từ request đến lần gửi
+## 3. Examine the entire path from request to dispatch
 
-Không chỉ đếm request ở API. Cần nhìn thấy mọi nơi có thể tạo thêm thông điệp.
+Do not count only API requests. Visibility is needed everywhere a message can be generated.
 
 ~~~mermaid
 flowchart TD
-    A[Yêu cầu recovery công khai] --> B[Kiểm soát tiếp nhận]
-    B --> C[Tra tài khoản và kênh đã đăng ký]
-    C --> D[Gộp yêu cầu tương đương]
-    D --> E[Kiểm tra và giữ ngân sách gửi]
-    E --> F[Hàng đợi có giới hạn]
-    F --> G[Worker kiểm tra lại quyền gửi]
-    G --> H[Nhà cung cấp email SMS push voice]
-    H --> I[Trạng thái giao nhận]
-    I --> J{Có được gửi lại không?}
-    J -->|Có ngân sách và còn hạn| F
-    J -->|Không| K[Dừng hoặc chuyển quy trình đã định]
+    A[Public recovery request] --> B[Admission control]
+    B --> C[Look up account and registered channels]
+    C --> D[Coalesce equivalent requests]
+    D --> E[Check and reserve dispatch budget]
+    E --> F[Bounded queue]
+    F --> G[Worker re-verifies dispatch authority]
+    G --> H[Email SMS push voice providers]
+    H --> I[Delivery status]
+    I --> J{Allowed to resend?}
+    J -->|Budget available and valid| F
+    J -->|No| K[Stop or follow defined workflow]
 ~~~
 
-Một mô hình khuếch đại đơn giản:
+A simple amplification model:
 
 ~~~text
-số lần thử phân phối
-    = số yêu cầu đầu vào
-      × số kênh được kích hoạt
-      × số lần thử tối đa trên mỗi kênh
+delivery attempts
+    = incoming requests
+      × triggered channels
+      × maximum attempts per channel
 ~~~
 
-Ví dụ minh họa: 120 yêu cầu, mỗi yêu cầu gửi qua hai kênh và mỗi kênh có tối đa ba lần thử, có thể tạo đến 720 lần thử phân phối. Đây là số lần thử theo mô hình, không phải khẳng định tất cả đều được nhà cung cấp tính phí.
+Illustrative example: 120 requests, each sent across two channels with up to three attempts per channel, can produce up to 720 delivery attempts. This is a modeled attempt count, not an assertion that all of them are billed by the provider.
 
-Các đường thường bị bỏ sót:
+Frequently overlooked paths:
 
-- Nút “gửi lại mã” dùng endpoint khác với endpoint bắt đầu recovery.
-- Worker tự retry dù tầng API đã giới hạn.
-- Webhook báo lỗi làm tạo một thông điệp mới.
-- SMS thất bại dẫn đến cuộc gọi rồi email.
-- Nhân viên hỗ trợ bấm gửi từ công cụ nội bộ.
-- Một thay đổi ngôn ngữ hoặc mẫu thông điệp tạo khóa dedup khác.
-- Nhiều vùng triển khai mỗi vùng tự cho phép một quota đầy đủ.
+- The "resend code" button uses a different endpoint from recovery initiation.
+- Workers retry independently even though the API layer enforces limits.
+- Failure webhooks trigger creation of a new message.
+- Failed SMS triggers a voice call, then an email.
+- Support staff click send from an internal tool.
+- Changing language or message template produces a different deduplication key.
+- Multiple deployment regions each independently allow a full quota.
 
-Mọi đường gửi cần nằm trong chính sách chung. Giới hạn ở một endpoint không đủ nếu những đường khác vẫn gửi không có ngân sách.
+Every sending path must sit under a shared policy. Limiting one endpoint is insufficient if other paths continue sending without a budget.
 
-## 4. Lập ngân sách theo nhiều chiều
+## 4. Budget across multiple dimensions
 
-Một thiết kế minh họa có thể dùng các chiều sau:
+An illustrative design can use the following dimensions:
 
-| Chiều ngân sách | Vai trò | Lưu ý |
+| Budget dimension | Role | Considerations |
 | --- | --- | --- |
-| Nguồn yêu cầu | Hạn chế tự động hóa từ một nguồn | NAT, proxy và mạng di động có thể làm nhiều người dùng chung nguồn |
-| Tài khoản | Bảo vệ một chủ tài khoản khỏi bị nhắm tập trung | Không được biến hết quota gửi thành khóa đăng nhập |
-| Địa chỉ hoặc số nhận | Bảo vệ một kênh dù nhiều tài khoản cùng dùng | Không giả định một số điện thoại chỉ thuộc một tài khoản |
-| Giao dịch recovery | Giới hạn tổng resend, retry và fallback | Đổi kênh không được tạo ngân sách mới vô hạn |
-| Tenant hoặc nhóm khách hàng | Chia sẻ tài nguyên công bằng | Tránh để một tenant dùng hết năng lực chung |
-| Kênh và tuyến phân phối | Giới hạn tải và chi phí | SMS, voice, email có mức tiêu hao khác nhau |
-| Toàn dịch vụ | Chặn sự cố quy mô lớn | Cần cơ chế giữ năng lực cho công việc quan trọng |
+| Request source | Limit automation from one source | NAT, proxies, and mobile networks can put many users behind one source |
+| Account | Protect an account owner from concentrated targeting | Exhausting send quota must not turn into a login lockout |
+| Destination address or number | Protect a channel even if multiple accounts use it | Do not assume one phone number belongs to only one account |
+| Recovery transaction | Limit total resends, retries, and fallbacks | Switching channels must not create unlimited new budget |
+| Tenant or customer group | Share resources fairly | Prevent one tenant from exhausting shared capacity |
+| Channel and delivery route | Limit load and cost | SMS, voice, and email have different consumption rates |
+| Service-wide | Block large-scale incidents | Needs mechanisms to preserve capacity for critical work |
 
-Có thể kết hợp cửa sổ ngắn để chặn burst với cửa sổ dài để kiểm soát tổng lượng gửi. Một khoảng cooldown ngắn không thay thế được ngân sách theo giờ hoặc theo ngày nếu chi phí tiếp tục tích lũy.
+Short windows to block bursts can be combined with longer windows to control total send volume. A short cooldown does not replace hourly or daily budgets if costs continue to accumulate.
 
-Nếu dùng ngân sách theo trọng số:
+If using weighted budgets:
 
 ~~~text
-ngân sách tiêu hao
-    = tổng trọng số của những lần phân phối được giữ chỗ hoặc thực hiện
+budget consumed
+    = sum of weights of reserved or executed deliveries
 ~~~
 
-Trọng số cần phản ánh mục tiêu vận hành của hệ thống. Không nhất thiết mỗi lần gửi qua mọi kênh đều có giá như nhau. Khi đánh giá chi phí, cần tính cả công việc đang chờ có khả năng trở thành chi phí, không chỉ số đã xuất hiện trên hóa đơn.
+Weights should reflect the system's operational goals. Not every send across every channel necessarily costs the same. When evaluating cost, pending work likely to incur charges must be counted, not just what has already appeared on an invoice.
 
-Các ngưỡng phải được lựa chọn từ lưu lượng hợp lệ, khả năng phân phối, rủi ro và ngân sách của dịch vụ. Không có một con số chung phù hợp cho mọi hệ thống account recovery.
+Thresholds must be chosen from legitimate traffic, delivery capacity, risk, and service budget. No single number fits every account recovery system.
 
-### Định danh khóa một cách ổn định
+### Define stable key identifiers
 
-Một số điện thoại nên được chuẩn hóa theo quy tắc của ứng dụng trước khi dùng làm khóa. Với email, không tự ý xóa dấu chấm hoặc phần sau dấu cộng theo giả định áp dụng cho mọi nhà cung cấp; có thể gộp nhầm những địa chỉ thực sự khác nhau.
+Phone numbers should be normalized per application rules before being used as keys. For email, do not strip dots or everything after a plus sign under assumptions applied to every provider; genuinely distinct addresses could be merged by mistake.
 
-Có thể dùng HMAC với khóa do server quản lý để tạo định danh người nhận cho kho chống lạm dụng, thay vì lưu địa chỉ nguyên văn ở mọi bộ đếm. Định danh này vẫn có thể liên kết hoạt động của cùng người nhận, nên cần quyền truy cập và thời hạn lưu phù hợp.
+An HMAC with a server-managed key can derive recipient identifiers for anti-abuse stores rather than storing plaintext addresses in every counter. This identifier can still link activity for the same recipient, so appropriate access permissions and retention windows are needed.
 
-Không tin địa chỉ IP do client tự điền vào header. Hệ thống phải xác định nguồn từ chuỗi proxy tin cậy đã cấu hình.
+Do not trust client-populated IP headers. Systems must determine source from the configured trusted proxy chain.
 
-Một ví dụ ở tầng nhà cung cấp là Twilio Verify Service Rate Limits, cho phép ứng dụng cung cấp thuộc tính dùng làm khóa giới hạn. Cơ chế của nhà cung cấp có thể bổ sung kiểm soát, nhưng ứng dụng vẫn phải bao phủ những endpoint, hàng đợi và kênh thuộc hệ thống của mình. Xem [Twilio — Service Rate Limits](https://www.twilio.com/docs/verify/api/service-rate-limits).
+An example at the provider layer is Twilio Verify Service Rate Limits, which lets applications supply attributes used as rate-limit keys. Provider controls can supplement defenses, but applications must still cover their own endpoints, queues, and channels. See [Twilio — Service Rate Limits](https://www.twilio.com/docs/verify/api/service-rate-limits).
 
-## 5. Hết ngân sách gửi không đồng nghĩa mất quyền khôi phục
+## 5. Exhausting send budget does not mean losing recovery rights
 
-Đây là điểm khó nhất của phòng vệ theo người nhận: kẻ ngoài có thể cố tình dùng hết quota của nạn nhân trước khi nạn nhân cần recovery thật.
+This is the hardest part of recipient-based defense: outsiders can deliberately exhaust a victim's quota before the victim actually needs recovery.
 
-Cần tách các quyết định:
+Decisions must be separated:
 
-- Có cho tiếp nhận thêm công việc tốn tài nguyên không?
-- Có gửi thêm thông điệp không?
-- Có cho kiểm tra một bằng chứng đã phát hành không?
-- Có cho tiếp tục giao dịch đã được xác minh không?
-- Có thay đổi quyền truy cập của tài khoản không?
+- Should additional resource-intensive work be admitted?
+- Should another message be sent?
+- Should an already-issued piece of evidence be accepted for verification?
+- Should an already-verified transaction proceed?
+- Should account access permissions change?
 
-Một tài khoản đang bị spam có thể tạm thời không nhận thêm SMS, nhưng một recovery code hợp lệ đã lưu riêng hoặc một authenticator dự phòng vẫn cần được xử lý theo chính sách tương ứng. Không dùng trạng thái hết quota thông báo làm lý do tự động từ chối mọi bằng chứng hợp lệ.
+An account experiencing spam may temporarily stop receiving new SMS messages, yet a valid separately stored recovery code or a backup authenticator still needs to be processed under the appropriate policy. Do not use notification-quota exhaustion as a reason to automatically reject all valid evidence.
 
-Nếu người dùng đã có link còn hạn, không tự vô hiệu link đó chỉ vì một người ngoài bấm resend. Nếu mỗi lần bấm “quên mật khẩu” đều hủy mọi quyền trước, kẻ tấn công có thể liên tục đẩy chủ tài khoản ra khỏi luồng recovery.
+If the user already holds a valid link, do not automatically invalidate it just because an outsider clicked resend. If every "forgot password" click cancels prior grants, an attacker can continuously push the account owner out of the recovery flow.
 
-Có thể dành năng lực riêng cho ngữ cảnh đã có bằng chứng đáng tin hơn, nhưng việc phân loại phải do backend quyết định. Một cờ trusted=true trong request, cookie mới hoặc idempotency key do người gọi tự chọn không làm yêu cầu trở thành tin cậy.
+Dedicated capacity can be reserved for contexts with stronger evidence, but classification must be decided by the backend. A `trusted=true` flag in the request, a new cookie, or a caller-chosen idempotency key does not make a request trusted.
 
-Ngay cả yêu cầu đã xác thực cũng cần giới hạn. Session bị chiếm không được trở thành công cụ gửi thông điệp vô hạn.
+Even authenticated requests need limits. A compromised session must not become an unlimited message-sending tool.
 
-## 6. Gộp yêu cầu và thiết kế resend có giới hạn
+## 6. Coalesce requests and design bounded resends
 
-Gộp yêu cầu tương đương giúp giảm số lần gửi mà không cần tạo thêm thử thách cho người dùng trong mọi trường hợp.
+Coalescing equivalent requests reduces sends without introducing extra challenges for users in every case.
 
-Một khóa gộp minh họa:
+An illustrative coalescing key:
 
 ~~~text
 accountId / purpose / channel / destinationVersion / activeRecoveryWindow
 ~~~
 
-Khóa phải do máy chủ xây dựng từ thông tin chuẩn. Nếu khóa chỉ chứa requestId mới do client tạo, mỗi request mới vẫn có thể vượt qua gộp. Ngược lại, khóa quá rộng có thể gộp nhầm những giao dịch hoặc thao tác khác nhau.
+The key must be built server-side from canonical information. If the key contains a fresh client-generated `requestId`, each new request still bypasses coalescing. Conversely, an overly broad key can mistakenly collapse distinct transactions or operations.
 
-Các quy tắc hữu ích:
+Useful rules:
 
-1. Một giao dịch đang chờ có số lần gửi tối đa rõ ràng.
-2. Resend tuân theo khoảng chờ và ngân sách dài hạn.
-3. Retry của cùng một lần dispatch có định danh ổn định.
-4. Gửi lại không tự kéo dài vô hạn hạn của token.
-5. Gộp không cho người gọi thay địa chỉ nhận hoặc tập thay đổi đang chờ.
-6. Gửi lại mã không đặt lại ngân sách đoán mã.
-7. Thay kênh vẫn tiêu hao ngân sách của giao dịch gốc.
+1. A pending transaction has an explicit maximum number of sends.
+2. Resends obey cooldowns and long-term budgets.
+3. Retries of the same dispatch have a stable identifier.
+4. Resending does not automatically extend token lifetime indefinitely.
+5. Coalescing does not allow callers to change the destination address or pending change set.
+6. Resending a code does not reset the code-guessing budget.
+7. Switching channels still consumes budget from the original transaction.
 
-Gộp việc gửi không có nghĩa là có thể bỏ qua vòng đời bí mật. Nếu hệ thống chỉ lưu digest của token, không thể lấy lại raw token từ digest để gửi lại. Thiết kế phải quyết định rõ cách tạo hoặc giữ bí mật cần phân phối, thời hạn, bảo vệ dữ liệu và quan hệ giữa quyền mới với quyền cũ.
+Coalescing dispatches does not mean the secret lifecycle can be ignored. If the system stores only a token digest, the raw token cannot be retrieved from the digest to resend. Designs must explicitly decide how distributable secrets are created or retained, their lifetimes, data protection, and how new grants relate to old ones.
 
-Không chèn mật khẩu, OTP hoặc recovery token vào log để phục vụ resend. Lưu trạng thái công việc và lưu bí mật là hai trách nhiệm cần được thiết kế riêng.
+Do not write passwords, OTPs, or recovery tokens into logs to facilitate resends. Storing job state and storing secrets are two separate responsibilities that must be designed separately.
 
-## 7. Giữ chỗ ngân sách trước khi đưa công việc vào hàng đợi
+## 7. Reserve budget before enqueuing work
 
-Chỉ kiểm tra ngân sách sau khi đã gọi nhà cung cấp là quá muộn. Nếu có hàng nghìn công việc đang chờ và tất cả đều thấy ngân sách chưa bị trừ, chúng có thể cùng tạo chi phí khi worker chạy.
+Checking budgets only after calling the provider is too late. If thousands of queued jobs all saw remaining budget before execution, they can all incur costs simultaneously when workers run.
 
-Cần phân biệt:
+Distinguish:
 
-- **Admission:** có cho yêu cầu vào đường xử lý tiếp theo không?
-- **Reservation:** đã giữ phần ngân sách nào cho công việc đang chờ?
-- **Dispatch:** đã thực sự thử gửi ra ngoài chưa?
-- **Settlement:** kết quả cuối cùng tiêu hao bao nhiêu theo dữ liệu đáng tin?
+- **Admission:** should the request enter the next processing path?
+- **Reservation:** what budget share is held for pending work?
+- **Dispatch:** has an external send actually been attempted?
+- **Settlement:** how much did the final outcome consume per trusted data?
 
-Việc kiểm tra và giữ ngân sách phải chống được nhiều instance chạy đồng thời. Mẫu “đọc bộ đếm, thấy còn, rồi tăng” không nguyên tử có thể cho quá nhiều yêu cầu cùng vượt qua.
+Budget checking and reservation must withstand concurrent execution across multiple instances. A non-atomic "read counter, see remaining, then increment" pattern can allow too many requests through together.
 
-Một reservation cần gắn với định danh dispatch và có vòng đời rõ:
+A reservation should bind to a dispatch identifier and have a clear lifecycle:
 
 ~~~text
 RESERVED -> DISPATCHING -> ACCOUNTED
     |
-    -> RELEASED nếu chắc chắn chưa phát sinh lần gửi
+    -> RELEASED if definitely no send attempt occurred
 ~~~
 
-DISPATCHING có thể bao gồm trường hợp chưa biết nhà cung cấp đã nhận hay chưa. Không tự hoàn ngân sách ở trường hợp này chỉ vì HTTP timeout.
+`DISPATCHING` can include cases where it is unknown whether the provider received the request. Do not automatically refund budget in that case solely because of an HTTP timeout.
 
-### Minh họa trách nhiệm của service Java
+### Illustrative Java service responsibilities
 
-Các thành phần dưới đây là giả định để diễn tả thiết kế, không phải thư viện có sẵn:
+The components below are hypothetical to express the design, not existing library APIs:
 
 ~~~java
 PlanResult planRecoveryMessage(
@@ -214,7 +214,7 @@ PlanResult planRecoveryMessage(
         Instant deadline = policy.deliveryDeadline(flow);
         DeliveryCost cost = costs.estimate(channel, target);
 
-        // Kiểm tra và giữ mọi ngân sách bắt buộc một cách nguyên tử.
+        // Atomically check and reserve all required budgets.
         Reservation reservation = budgets.tryReserveAll(
             budgetKeys.forDelivery(flow, target, channel),
             cost,
@@ -235,157 +235,157 @@ PlanResult planRecoveryMessage(
 }
 ~~~
 
-Trong mô hình này, cập nhật reservation, kiểm soát trùng và ghi outbox phải có cùng bảo đảm nguyên tử, chẳng hạn cùng kho dữ liệu giao dịch. Chỉ đặt một lời gọi cache từ xa bên trong callback transaction không tạo ra transaction chung giữa hai hệ thống.
+In this model, updating reservations, checking duplicates, and writing the outbox must share the same atomicity guarantee, such as the same transactional data store. Simply placing a remote cache call inside a transaction callback does not create a joint transaction across two systems.
 
-Nếu dùng nhiều kho dữ liệu, cần giao thức giữ chỗ và đối soát riêng. Khi chưa chắc reservation có hiệu lực, không được cho worker gửi chỉ để tránh làm người dùng chờ.
+If multiple data stores are used, separate reservation and reconciliation protocols are needed. When a reservation's validity is uncertain, workers must not send merely to avoid making the user wait.
 
-PlanResult là kết quả nội bộ. Endpoint công khai không nhất thiết trả lại COALESCED hoặc SUPPRESSED, vì những giá trị này có thể làm lộ trạng thái tài khoản và người nhận.
+`PlanResult` is an internal outcome. Public endpoints should not necessarily return `COALESCED` or `SUPPRESSED`, as those values can disclose account and recipient state.
 
-Mỗi loại bộ đếm có ý nghĩa khác nhau. Ngân sách phân phối có thể được giải phóng khi chắc chắn chưa gửi; ngân sách chống lạm dụng đầu vào vẫn có thể tính lần yêu cầu bị chặn. Không hoàn mọi bộ đếm chỉ vì cuối cùng không có tin nhắn được gửi.
+Each counter type carries a different meaning. Delivery budget can be released when it is certain no send occurred; ingress anti-abuse budgets may still count blocked requests. Do not refund all counters simply because no message ended up being sent.
 
-## 8. Hàng đợi phải có giới hạn và thời hạn
+## 8. Queues must have bounds and deadlines
 
-Hàng đợi không làm công việc biến mất; nó chỉ chuyển chi phí sang tương lai. Một hàng đợi không giới hạn có thể gây cạn bộ nhớ, tăng thời gian chờ và tạo một đợt gửi dồn sau khi hệ thống phục hồi.
+Queues do not make work disappear; they only defer cost into the future. An unbounded queue can cause memory exhaustion, rising wait times, and a burst of sends once the system recovers.
 
-Theo mô hình tải đơn giản:
-
-~~~text
-nếu tốc độ công việc đi vào liên tục lớn hơn tốc độ xử lý,
-số công việc chờ sẽ tiếp tục tăng
-~~~
-
-Vì vậy cần giới hạn cả lượng công việc được nhận lẫn số đang chờ. Khi vượt ngưỡng, có thể gộp hoặc loại công việc gửi mới theo chính sách thay vì giữ vô hạn.
-
-Worker cần kiểm tra lại trước dispatch:
-
-- Giao dịch recovery còn đang hoạt động không?
-- Người nhận và phiên bản kênh có còn đúng không?
-- Thông điệp hoặc token còn đủ thời gian hữu ích để gửi không?
-- Reservation có còn hợp lệ và thuộc worker/operation này không?
-- Kênh hoặc tuyến phân phối đang bị dừng bảo vệ không?
-- Dispatch này đã được xử lý hay chưa?
-
-Nếu token đã hết hạn, gửi email chứa token đó không giúp người dùng khôi phục tài khoản. Cũng không được âm thầm kéo dài token chỉ vì thông điệp bị xếp hàng lâu.
-
-Có thể tách nhóm công việc theo tenant, kênh và mức tin cậy để phân phối công bằng. Một tenant bị tấn công không nên chiếm tất cả worker phục vụ tenant khác.
-
-Các thông báo về thay đổi bảo mật đã commit cần được phân biệt với email khởi tạo recovery công khai. Có thể dành năng lực riêng cho nhóm thông báo quan trọng này, nhưng client không được tự chọn nhãn “khẩn cấp” để đi vào hàng ưu tiên.
-
-Nếu năng lực dành riêng cũng bị ảnh hưởng, cần cảnh báo và phương án vận hành đã định. Không tuyên bố rằng dành một queue riêng sẽ bảo đảm giao nhận trong mọi sự cố nhà cung cấp.
-
-## 9. Retry và fallback có thể làm sự cố lớn hơn
-
-### Retry phải có ngân sách riêng hoặc được tính trong reservation
-
-Một lần timeout có thể mang hai ý nghĩa:
-
-- Nhà cung cấp chưa nhận công việc.
-- Nhà cung cấp đã nhận, nhưng phản hồi không tới ứng dụng.
-
-Gửi lại ngay có thể tạo thông điệp trùng. Nếu nhà cung cấp hỗ trợ idempotency phù hợp, dùng định danh ổn định theo hợp đồng của họ. Nếu không, hệ thống phải quản lý trạng thái chưa biết và cân nhắc nguy cơ gửi trùng; không mặc định mỗi retry đều miễn phí và an toàn.
-
-Retry cần có số lần tối đa, thời hạn kết thúc và giãn thời gian có độ ngẫu nhiên để tránh nhiều worker gọi lại đồng thời. Những lần thử này vẫn phải tuân theo ngân sách kênh và giao dịch.
-
-Callback giao nhận cần được xác thực theo cơ chế của nhà cung cấp và xử lý trùng an toàn. Một callback lỗi bị giả mạo không được kích hoạt chuỗi resend hoặc fallback vô hạn.
-
-### Fallback không phải lối thoát khỏi giới hạn
-
-Luồng sau nguy hiểm nếu từng bước có ngân sách riêng không liên kết:
+Under a simple load model:
 
 ~~~text
-SMS bị chặn -> gọi điện
-Cuộc gọi thất bại -> gửi email
-Email không xác nhận -> tạo push mới
-Push không phản hồi -> gọi lại
+if incoming work rate consistently exceeds processing rate,
+pending work will continue to grow
 ~~~
 
-Chuyển kênh phải là quyết định của chính sách: kênh đã đăng ký, bằng chứng cần thiết, số lần thử còn lại và tổng chi phí của giao dịch.
+Therefore, both admitted work and pending depth must be bounded. When thresholds are exceeded, new dispatch jobs can be coalesced or dropped per policy rather than held indefinitely.
 
-Một lỗi gửi không chứng minh danh tính người yêu cầu. Không chuyển sang phương thức yếu hơn chỉ vì kênh mạnh đang hết quota hoặc người gọi nói rằng họ không nhận được tin.
+Workers must re-check before dispatching:
 
-Phạm vi bảo vệ của nhà cung cấp cũng có giới hạn. Chẳng hạn tài liệu Twilio Verify Fraud Guard mô tả bảo vệ cho SMS và nêu rằng voice không nằm trong phạm vi hỗ trợ của cơ chế đó. Đây là ví dụ vì sao không nên suy rằng bảo vệ SMS tự bao phủ cuộc gọi fallback. Xem [Twilio — Verify Fraud Guard](https://www.twilio.com/docs/verify/preventing-toll-fraud/sms-fraud-guard).
+- Is the recovery transaction still active?
+- Are the recipient and channel version still accurate?
+- Does the message or token still have sufficient useful lifetime remaining to send?
+- Is the reservation still valid and owned by this worker/operation?
+- Is the channel or delivery route under a protective pause?
+- Has this dispatch already been processed?
 
-Khi mở lại một tuyến vừa bị ngắt, cần tăng lưu lượng có kiểm soát và bỏ công việc đã hết hạn. Đẩy toàn bộ backlog ngay lập tức có thể tạo một đợt cạn quota mới.
+If a token has expired, sending an email containing that token does not help the user recover the account. Nor should tokens be silently extended merely because the message sat in a queue for a long time.
 
-## 10. Thiết kế phản hồi không tiết lộ trạng thái kênh
+Work groups can be separated by tenant, channel, and trust level for fair scheduling. One tenant under attack should not monopolize all workers serving other tenants.
 
-Với endpoint recovery công khai, có thể trả thông điệp:
+Notifications about committed security changes must be distinguished from public recovery-initiation emails. Dedicated capacity can be reserved for this critical notification group, but clients must not be allowed to self-assign an "urgent" label to enter the priority lane.
 
-> Nếu yêu cầu hợp lệ và kênh đã đăng ký còn khả dụng, hướng dẫn sẽ được xử lý. Bạn có thể dùng phương thức khôi phục khác đã thiết lập trước.
+If dedicated capacity is also impacted, alerts and defined operational playbooks are required. Do not claim that dedicating a separate queue guarantees delivery across every provider outage.
 
-Thông điệp này không khẳng định chắc chắn email hoặc SMS đã được gửi. Nó phù hợp với cả trường hợp yêu cầu không tồn tại, được gộp hoặc không được gửi vì chính sách.
+## 9. Retries and fallbacks can amplify an incident
 
-Không trả chi tiết như:
+### Retries must have their own budget or count against the reservation
 
-- Tài khoản này đã dùng hết quota SMS.
-- Email này có ba yêu cầu đang chờ.
-- Số điện thoại kết thúc bằng các chữ số cụ thể đang bị nhà cung cấp chặn.
-- Hãy thử lại sau đúng số giây còn lại của quota người nhận.
+A timeout can mean two things:
 
-Những chi tiết đó có thể trở thành công cụ dò tài khoản hoặc theo dõi việc nạn nhân dùng recovery. Ngữ cảnh đã được xác minh có thể nhận hướng dẫn cụ thể hơn nếu được phân quyền phù hợp.
+- The provider never received the job.
+- The provider received it, but the response did not reach the application.
 
-Nếu giới hạn đầu vào theo nguồn gọi, hệ thống có thể dùng phản hồi quá nhiều yêu cầu mà không phụ thuộc tài khoản có tồn tại. Quy tắc bên ngoài cần nhất quán với mô hình chống enumeration; không chỉ dùng cùng câu chữ nhưng khác hẳn mã trạng thái, độ dài hoặc thời gian xử lý theo tài khoản.
+Retrying immediately can produce duplicate messages. If the provider supports appropriate idempotency, use a stable identifier per their contract. If not, the system must manage the unknown state and weigh duplicate-send risk; do not assume every retry is free and safe.
 
-Xử lý bất đồng bộ giúp tách phản hồi công khai khỏi kết quả gửi, nhưng không tự giải quyết mọi kênh rò thông tin. Tầng tiếp nhận vẫn phải giới hạn công việc tra cứu và không cho số định danh giả vô hạn làm đầy hàng đợi.
+Retries need a maximum attempt count, a hard cutoff deadline, and randomized backoff to avoid multiple workers calling back simultaneously. These attempts must still obey channel and transaction budgets.
 
-### CAPTCHA chỉ là một lớp tăng chi phí
+Delivery callbacks must be authenticated per the provider's mechanism and handled idempotently on duplicates. A spoofed failure callback must not trigger an infinite resend or fallback chain.
 
-CAPTCHA có thể giảm một số loại tự động hóa trước khi phát sinh công việc gửi. Nó không chứng minh người giải là chủ tài khoản, không thay thế ngân sách người nhận và không chặn mọi nguồn phân tán.
+### Fallback is not an escape hatch from limits
 
-Cần tính đến khả năng tiếp cận của người dùng. Khi một người không hoàn thành được CAPTCHA, đường thay thế phải là quy trình recovery có chính sách rõ, không phải nút bỏ qua mọi kiểm soát.
+The following flow is dangerous if each step has an unlinked separate budget:
 
-## 11. Bảo vệ kênh mà không làm yếu xác minh danh tính
+~~~text
+SMS blocked -> place voice call
+Voice call failed -> send email
+Email unconfirmed -> trigger new push
+Push unresponsive -> call again
+~~~
 
-Khi kênh bị quá tải, áp lực hỗ trợ thường tăng: người dùng không nhận được mã, nhân viên muốn gửi thủ công, hệ thống muốn bỏ một bước để tăng tỷ lệ hoàn tất.
+Channel switching must be a policy decision: registered channels, required evidence, remaining attempts, and total transaction cost.
 
-Đây là lúc cần giữ nguyên các ranh giới:
+A delivery failure does not prove the requester's identity. Do not switch to a weaker method simply because a stronger channel ran out of quota or the caller says they did not receive the message.
 
-- Không chấp nhận OTP sai vì người dùng đã thử nhiều lần.
-- Không bỏ xác nhận MFA chỉ vì push đang bị hạn chế.
-- Không nhận số điện thoại mới làm kênh đáng tin ngay trong yêu cầu chưa xác minh.
-- Không cho công cụ hỗ trợ gửi không giới hạn.
-- Không miễn kiểm soát toàn cục cho một địa chỉ chỉ vì đã được thêm vào danh sách cho phép.
-- Không coi “đã gửi thành công” là “đã xác minh chủ tài khoản”.
+Provider protections also have scope limits. For instance, Twilio Verify Fraud Guard documentation describes protection for SMS and notes that voice is not supported by that mechanism. This illustrates why you should not assume SMS protection automatically covers fallback voice calls. See [Twilio — Verify Fraud Guard](https://www.twilio.com/docs/verify/preventing-toll-fraud/sms-fraud-guard).
 
-Một ngoại lệ hợp lệ có thể có phạm vi và thời hạn giới hạn, do người có quyền phê duyệt và có nhật ký. Ngoại lệ cần giữ giới hạn chi phí và năng lực bắt buộc của hệ thống; không biến thành một cờ bỏ qua mọi lớp bảo vệ.
+When reopening a previously paused route, ramp traffic in a controlled manner and discard expired work. Flushing the entire backlog immediately can trigger a fresh quota exhaustion wave.
 
-Nếu tất cả kênh đáng tin đều không dùng được, người dùng có thể phải chờ hoặc chuyển sang quy trình xác minh khác. Không thể bảo đảm tự phục vụ ngay lập tức bằng cách chỉ giảm chuẩn xác minh. Thiết kế nên chuẩn bị phương thức dự phòng từ trước, như mã recovery hoặc authenticator bổ sung, thay vì sáng tác đường tắt khi sự cố xảy ra.
+## 10. Design responses that do not leak channel status
 
-## 12. Quan sát đúng tài nguyên và đúng kết quả
+On a public recovery endpoint, a response can say:
 
-Một dashboard chỉ có số request API sẽ bỏ qua phần lớn chi phí phía sau. Cần theo dõi các bước riêng:
+> If the request is valid and a registered channel is available, instructions will be processed. You may use another previously configured recovery method.
 
-| Nhóm chỉ số | Điều cần hiểu |
+This message does not assert for certain that an email or SMS was sent. It fits non-existing requests, coalesced requests, and policy-suppressed requests alike.
+
+Do not return details such as:
+
+- This account has used up its SMS quota.
+- This email has three pending requests.
+- The phone number ending in specific digits is blocked by the carrier.
+- Try again in the exact number of seconds left on the recipient's quota.
+
+Such details can become tools to enumerate accounts or monitor a victim's recovery usage. Authenticated contexts may receive more specific guidance if appropriately authorized.
+
+If ingress is throttled by caller source, the system can return a too-many-requests response independent of whether an account exists. External rules must align with the anti-enumeration model; do not use identical wording while varying status codes, payload lengths, or processing times by account.
+
+Asynchronous processing decouples public responses from delivery outcomes, but does not by itself eliminate all leakage channels. The admission layer still has to cap lookup work and prevent unlimited fake identifiers from filling queues.
+
+### CAPTCHA is only a cost-raising layer
+
+CAPTCHA can reduce some forms of automation before dispatch work is generated. It does not prove the solver is the account owner, does not replace recipient budgets, and does not block all distributed sources.
+
+User accessibility must be considered. When someone cannot complete a CAPTCHA, the fallback path must be a policy-governed recovery procedure, not a button that bypasses all controls.
+
+## 11. Protect channels without weakening identity verification
+
+When channels are overloaded, support pressure typically rises: users do not receive codes, staff want to send manually, and teams want to skip a step to raise completion rates.
+
+This is when boundaries must hold:
+
+- Do not accept a wrong OTP because the user tried many times.
+- Do not skip MFA confirmation because push is throttled.
+- Do not accept a new phone number as a trusted channel directly inside an unverified request.
+- Do not allow support tools unlimited sending.
+- Do not exempt an address from global controls merely because it was allowlisted.
+- Do not treat "delivered successfully" as "account owner verified."
+
+A valid exception may have bounded scope and duration, approved by someone with authority and logged. Exceptions must preserve required system cost and capacity limits; they must not become a flag bypassing every protection layer.
+
+If all trusted channels are unavailable, users may have to wait or move to an alternative verification process. Immediate self-service cannot be guaranteed merely by lowering verification standards. Designs should prepare backup methods in advance, such as recovery codes or secondary authenticators, rather than inventing shortcuts during an incident.
+
+## 12. Observe the right resources and outcomes
+
+A dashboard showing only API request counts misses most downstream costs. Steps must be tracked separately:
+
+| Metric group | What to understand |
 | --- | --- |
-| Yêu cầu đầu vào | Nguồn, tốc độ, số định danh được nhắm đến |
-| Quyết định nội bộ | Được gộp, bị trì hoãn, bị chặn theo ngân sách nào |
-| Công việc gửi | Đã giữ chỗ, đang chờ, đã dispatch, chưa biết kết quả |
-| Phân phối | Nhà cung cấp nhận, báo giao nhận, lỗi theo kênh |
-| Chi phí | Ước tính đã giữ, lượng được xác nhận, sai lệch cần đối soát |
-| Hiệu quả recovery | Số giao dịch duy nhất hoàn tất, thời gian hoàn tất, bỏ dở |
-| Tác động tới người dùng | Khiếu nại spam, yêu cầu hỗ trợ, trì hoãn hợp lệ |
-| Hạ tầng | Tuổi công việc lâu nhất, backlog, tốc độ retry và fallback |
+| Incoming requests | Sources, rates, targeted identifiers |
+| Internal decisions | Coalesced, delayed, blocked under which budget |
+| Dispatch jobs | Reserved, pending, dispatched, unknown outcome |
+| Delivery | Provider accepted, delivery callbacks, errors by channel |
+| Cost | Reserved estimates, confirmed usage, variance needing reconciliation |
+| Recovery effectiveness | Unique completed transactions, completion time, drop-offs |
+| User impact | Spam complaints, support tickets, legitimate delays |
+| Infrastructure | Oldest job age, backlog, retry and fallback rates |
 
-Một số tín hiệu đáng xem xét:
+Signals worth watching:
 
-- Tổng số gửi tăng nhanh trong khi số giao dịch recovery duy nhất hoàn tất không tăng tương ứng.
-- Một người nhận bị nhiều nguồn không liên quan nhắm tới.
-- Nhiều người nhận mới xuất hiện trong một tuyến phân phối với ít bước xác minh tiếp theo.
-- Tỷ lệ retry hoặc fallback tăng vượt thay đổi của lưu lượng gốc.
-- Quota gần hết dù ứng dụng vẫn trả phản hồi thành công cho nhiều request.
+- Total sends surge while unique completed recovery transactions do not rise correspondingly.
+- One recipient is targeted by many unrelated sources.
+- Many new recipients appear on a delivery route with few subsequent verification steps.
+- Retry or fallback rates climb faster than baseline traffic changes.
+- Quotas near exhaustion even though the application returns success for many requests.
 
-Không kết luận gian lận chỉ từ tỷ lệ hoàn tất thấp. Sự cố nhà mạng, email bị chậm hoặc lỗi ứng dụng cũng có thể tạo tín hiệu tương tự. Cần đối chiếu dữ liệu phân phối và tình trạng dịch vụ.
+Do not conclude fraud solely from low completion rates. Carrier outages, delayed email, or application bugs can produce similar signals. Delivery telemetry and service health must be cross-checked.
 
-Không đưa số điện thoại, email hay token trực tiếp vào nhãn metric có độ đa dạng không giới hạn. Ngoài rò dữ liệu, việc này còn có thể làm hệ thống quan sát cạn tài nguyên. Dùng chỉ số tổng hợp và nhật ký truy cập được kiểm soát để điều tra trường hợp cụ thể.
+Do not put phone numbers, emails, or tokens directly into unbounded-cardinality metric labels. Aside from data leakage, this can exhaust observability system resources. Use aggregated metrics and access-controlled logs to investigate specific cases.
 
-Giới hạn cả lượng sự kiện chống lạm dụng được ghi. Một request bị chặn không nên tạo hàng loạt email cảnh báo, hồ sơ hỗ trợ và log nặng, vì chính hoạt động phòng vệ có thể trở thành một bộ khuếch đại mới.
+Limit the volume of anti-abuse events logged as well. A blocked request should not trigger a flood of alert emails, support tickets, and heavy logs, because the defense itself could become a new amplifier.
 
-## 13. Ba tình huống vận dụng
+## 13. Three applied scenarios
 
-**Một người dùng bị gửi dồn email recovery:** gộp yêu cầu tương đương, giới hạn gửi theo tài khoản và người nhận, giữ hiệu lực của quyền hợp lệ đã phát hành theo chính sách. Người dùng vẫn có thể tiếp tục bằng bằng chứng hợp lệ; không khóa tài khoản chỉ vì người ngoài tạo nhiều request.
+**A user is flooded with recovery emails:** coalesce equivalent requests, cap sends per account and recipient, and keep valid already-issued grants active per policy. The user can still proceed with valid evidence; do not lock the account solely because outsiders generate many requests.
 
-**Lưu lượng SMS dàn trải làm tăng chi phí:** ngân sách toàn dịch vụ, theo tenant và tuyến phân phối giúp bổ sung cho giới hạn từng tài khoản. Chỉ gửi đến kênh được phép; các đường resend, retry và công cụ nội bộ đều đi qua cùng kiểm soát bắt buộc.
+**Distributed SMS traffic drives up costs:** service-wide, per-tenant, and per-route budgets supplement per-account limits. Send only to authorized channels; resends, retries, and internal tools all pass through the same mandatory controls.
 
-**Nhà cung cấp chậm rồi phục hồi:** không retry đồng loạt hoặc tự chuyển toàn bộ sang voice. Theo dõi trạng thái chưa biết, giữ ngân sách tương ứng, loại công việc hết hạn và phục hồi lưu lượng có kiểm soát.
+**Provider slows down then recovers:** do not retry everything at once or switch everything to voice. Track unknown state, hold corresponding budgets, drop expired jobs, and ramp traffic back up in a controlled manner.
 
-Nguyên tắc thiết kế là: **mỗi thông điệp recovery phải có lý do hợp lệ, người nhận được xác định từ nguồn tin cậy, ngân sách được kiểm soát và thời điểm kết thúc rõ ràng**. Bảo vệ kênh liên lạc phải đi cùng khả năng tiếp tục xác minh an toàn của chủ tài khoản.
+The design principle is: **every recovery message must have a valid reason, a recipient resolved from a trusted source, a controlled budget, and a clear expiration**. Protecting communication channels must go hand in hand with preserving safe verification continuation for the account owner.

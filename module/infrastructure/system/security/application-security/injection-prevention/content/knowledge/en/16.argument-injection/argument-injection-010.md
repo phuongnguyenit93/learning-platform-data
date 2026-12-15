@@ -1,37 +1,37 @@
-# Test argument edge case: kiểm thử các trường hợp biên của argument injection
+# Testing Argument Edge Cases: Testing Boundary Cases of Argument Injection
 
-> **Chương:** Argument injection  
-> **Bài học:** Test argument edge case  
-> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — tìm hiểu injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi. Phạm vi bao quát SQL/NoSQL, OS command, LDAP, XPath, template, XSS, prompt injection và cách phòng vệ bằng tham số hóa, output encoding, kiểm thử, giới hạn quyền theo ngữ cảnh.
+> **Chapter:** Argument injection  
+> **Lesson:** Test argument edge case  
+> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — exploring injection when untrusted data is interpreted as commands, queries, or execution syntax. Scope covers SQL/NoSQL, OS command, LDAP, XPath, templates, XSS, prompt injection, and defenses via parameterization, output encoding, testing, and context-aware privilege limits.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **shell command injection** với **argument/option injection** và giải thích vì sao `shell=False` không đủ cho mọi CLI.
-2. Xác định những **bất biến cần kiểm thử** về executable, ranh giới argv, option, subcommand, đường dẫn, quyền và side effect.
-3. Tạo bảng trường hợp biên cho ký tự `-`, `--`, ký tự mở đầu `@`, dấu bằng, khoảng trắng, Unicode, newline, NUL, tham số rỗng và dữ liệu lớn.
-4. Viết unit test và integration test an toàn bằng **command builder thuần**, fake executable hoặc process spy; không cần chạy chuỗi lệnh phá hoại.
-5. Áp dụng ví dụ với Python `subprocess`, Node.js `spawn/execFile`, Java `ProcessBuilder`, Bash và chú ý khác biệt Windows.
-6. Kiểm tra cả **đầu ra, exit status, timeout, resource limits, ủy quyền và side effect**, thay vì chỉ xác nhận tiến trình không crash.
-7. Tích hợp fuzz/property-based và kiểm thử hồi quy để phát hiện những đường gọi mới làm mất ranh giới dữ liệu–cú pháp.
+1. Distinguish **shell command injection** from **argument/option injection** and explain why `shell=False` is insufficient for every CLI.
+2. Identify **invariants to test** covering executables, argv boundaries, options, subcommands, paths, permissions, and side effects.
+3. Build edge-case tables for `-`, `--`, `@` prefixes, equals signs, spaces, Unicode, newlines, NUL, empty parameters, and oversized data.
+4. Write safe unit tests and integration tests using **pure command builders**, fake executables, or process spies—without running destructive command strings.
+5. Apply examples in Python `subprocess`, Node.js `spawn/execFile`, Java `ProcessBuilder`, Bash, and account for Windows differences.
+6. Verify **output, exit status, timeouts, resource limits, authorization, and side effects**, rather than merely confirming the process did not crash.
+7. Integrate fuzz/property-based and regression testing to catch new call paths that break the data–syntax boundary.
 
-## 1. Argument injection là gì?
+## 1. What Is Argument Injection?
 
-Một ứng dụng đôi khi gọi chương trình ngoài:
+An application sometimes invokes an external program:
 
 ```text
 my-tool --mode safe --input VALUE
 ```
 
-Nếu `VALUE` đến từ request, file, queue hoặc database, lập trình viên thường kỳ vọng nó chỉ là **dữ liệu của một tham số**. Nhưng chương trình được gọi có **trình phân tích đối số (argument/option parser)** riêng. Một giá trị bắt đầu bằng dấu gạch ngang, mang tiền tố đặc biệt, trông như đường dẫn hoặc chứa chuỗi điều khiển có thể bị parser hiểu là **option, subcommand, tên file, tên plugin hoặc cấu hình**.
+If `VALUE` comes from a request, file, queue, or database, developers usually expect it to be solely **one parameter's data**. Yet the invoked program has its own **argument/option parser**. A value starting with a dash, carrying a special prefix, looking like a path, or containing control sequences can be interpreted by the parser as an **option, subcommand, filename, plugin name, or configuration**.
 
-**Argument injection** xảy ra khi dữ liệu không tin cậy điều khiển ý nghĩa của các tham số ngoài phạm vi ứng dụng chủ định. Nó khác với, nhưng có thể đi cùng, **OS command injection**:
+**Argument injection** occurs when untrusted data steers parameter meaning beyond what the application intended. It differs from, yet can accompany, **OS command injection**:
 
-- **Shell injection:** dữ liệu bị shell diễn giải như `;`, pipeline, redirect, command substitution hoặc cú pháp shell khác.
-- **Argument/option injection:** dù không qua shell, chính executable vẫn diễn giải một argv element theo ngữ nghĩa option, pattern, file path hoặc cấu hình mạnh hơn ý định.
+- **Shell injection:** data is interpreted by a shell as `;`, pipelines, redirects, command substitution, or other shell syntax.
+- **Argument/option injection:** even without a shell, the executable itself interprets an argv element with stronger option, pattern, file-path, or configuration semantics than intended.
 
-Ví dụ một lời gọi Python không dùng shell:
+Example Python call without a shell:
 
 ```python
 subprocess.run(
@@ -40,29 +40,29 @@ subprocess.run(
 )
 ```
 
-Điều tốt là `user_input` được truyền như **một phần tử argv**, không tự biến thành một pipeline của shell. Tuy nhiên, nếu nó bắt đầu bằng `-`, `grep` có thể diễn giải thành **option** thay vì pattern. Đây là **lỗi ở tầng CLI parser**, không cần shell.
+The good part is `user_input` is passed as **one argv element**, not turning into a shell pipeline. However, if it starts with `-`, `grep` may interpret it as an **option** rather than a pattern. This is a **bug at the CLI parser layer**, requiring no shell.
 
-**Mục tiêu kiểm thử:** chứng minh dữ liệu vẫn đóng vai trò dự kiến **ở mọi parser mà nó đi qua**, và những giá trị không biểu diễn được an toàn sẽ bị từ chối có kiểm soát.
+**Testing goal:** prove data retains its intended role **across every parser it traverses**, and values that cannot be represented safely are rejected in a controlled manner.
 
-## 2. Test argument edge case không chỉ là “thử vài ký tự lạ”
+## 2. Testing Argument Edge Cases Is More Than "Trying a Few Weird Characters"
 
-Một bộ kiểm thử hữu ích phải có **hợp đồng đúng** của executable và **oracle** (tiêu chí quyết định pass/fail). Không đủ nếu chỉ thấy request trả HTTP 400 hoặc tool không crash.
+A useful test suite requires the executable's **exact contract** and an **oracle** (pass/fail criteria). Simply seeing a request return HTTP 400 or a tool not crash is insufficient.
 
-Một trường hợp như `--help` có thể là:
+A case like `--help` can be:
 
-- **Dữ liệu hợp lệ** nếu người dùng cần tìm đúng chuỗi “--help” trong một file.
-- **Option điều khiển** nếu đưa vào vị trí parser nhận option.
-- **Dữ liệu cần từ chối** nếu hợp đồng nghiệp vụ chỉ cho phép mã sản phẩm gồm chữ và số.
-- **Chuỗi literal trong một shell** nếu quote đúng nhưng vẫn có thể mang ý nghĩa option với executable.
+- **Valid data** if the user needs to search for the literal string "--help" in a file.
+- **Control option** if placed where the parser accepts options.
+- **Data to reject** if the business contract allows only alphanumeric product codes.
+- **Literal string inside a shell** if properly quoted yet still carrying option meaning to the executable.
 
-Bởi vậy mỗi test cần biết **use case, grammar CLI, vị trí argv và chính sách dữ liệu**.
+Thus every test must know the **use case, CLI grammar, argv position, and data policy**.
 
-Mục tiêu không phải cấm tất cả ký tự đặc biệt; một username, URL, tên file hoặc mẫu tìm kiếm có thể hợp lệ với khoảng trắng, dấu nháy hoặc dấu gạch ngang. Mục tiêu là **không trao quyền điều khiển ngoài hợp đồng**.
+The goal is not banning all special characters; a username, URL, filename, or search pattern may validly include spaces, quotes, or dashes. The goal is **not granting control authority outside the contract**.
 
-## 3. Chuỗi interpreter: dữ liệu đi qua những lớp nào?
+## 3. Interpreter Chain: Which Layers Does Data Pass Through?
 
 ```text
-Nguồn dữ liệu ngoài
+External data source
   request / database / queue / file / LLM tool result
                         |
                         v
@@ -75,13 +75,13 @@ Nguồn dữ liệu ngoài
               +---------+---------+
               |                   |
               v                   v
-          Có shell?          Không có shell?
+           Shell?             No shell?
           sh -c/cmd/etc.      spawn/execFile/execve
               |                   |
               +---------+---------+
                         |
                         v
-             Parser argv của executable
+             Executable's argv parser
                         |
              +----------+-----------+
              |          |           |
@@ -92,46 +92,46 @@ Nguồn dữ liệu ngoài
              +----------+-----------+
                         |
                         v
-               Side effect thật
+               Real side effects
                         |
                         v
              Exit status + output
                         |
                         v
-               API response/log
+                API response/log
 ```
 
-Một lỗi có thể nằm ở bất kỳ bước nào:
+A bug can sit at any step:
 
-1. Controller chấp nhận sai kiểu, ví dụ object thay vì string.
-2. Command builder ghép chuỗi rồi đưa vào shell.
-3. Code tạo argv list nhưng vô tình **tách** một giá trị thành nhiều token.
-4. Exe diễn giải giá trị như option hoặc subcommand.
-5. Exe mở đường dẫn ngoài workspace do traversal/symlink.
-6. Exe trả exit 0 nhưng tác động tới tài nguyên ngoài quyền.
-7. Wrapper/pipe che lỗi của bước trước.
-8. Log/response tiết lộ secret hoặc hiển thị output không an toàn.
+1. Controller accepts wrong type, e.g., object instead of string.
+2. Command builder concatenates strings and hands them to a shell.
+3. Code builds an argv list yet accidentally **splits** one value into multiple tokens.
+4. Executable interprets the value as an option or subcommand.
+5. Executable opens paths outside the workspace via traversal/symlinks.
+6. Executable returns exit 0 yet acts on unauthorized resources.
+7. Wrapper/pipe masks an earlier step's error.
+8. Logs/responses leak secrets or render unsafe output.
 
-Bộ test phải xác nhận **cơ chế tạo argv** và **hành vi executable thực tế**, không chỉ một trong hai.
+Test suites must verify both **the argv-building mechanism** and **real executable behavior**, not just one of the two.
 
-## 4. Mô hình bất biến (security invariants)
+## 4. Invariant Model (Security Invariants)
 
-Với một chức năng cố định `F` gọi công cụ `T` để xử lý giá trị `v`, hãy mô tả trước các bất biến:
+For a fixed feature `F` calling tool `T` to process value `v`, specify invariants upfront:
 
-| Bất biến | Cần đúng với mọi input được chấp nhận |
+| Invariant | Must hold for every accepted input |
 |---|---|
-| **Executable** | Luôn là chương trình được server phê duyệt; không phụ thuộc `v` |
-| **Không shell ngoài dự định** | Không đưa `v` vào `sh -c`, `cmd /c`, PowerShell `-Command` hoặc lệnh chuỗi khác |
-| **Ranh giới argv** | `v` giữ nguyên một giá trị hoặc được chuyển đổi bằng parser dữ liệu có định nghĩa, không phân tách thành option mới |
-| **Option cố định** | Các option điều khiển chỉ đến từ hằng số/enum server |
-| **Kết thúc option** | Nếu CLI hỗ trợ, vị trí `--` hoặc cú pháp nhận operand rõ ràng |
-| **Không response-file ngoài ý định** | Giá trị bắt đầu `@` không được mở thành file chỉ thị nếu chức năng không cho phép |
-| **Phạm vi đường dẫn** | Chỉ tác động file/resource đã được server kiểm tra quyền |
-| **Kết quả** | Exit code, output và side effect đúng contract |
-| **Giới hạn** | Input/output/process/timeout/CPU/memory không vượt ngân sách cho phép |
-| **Phân quyền** | Caller chỉ thực hiện hành động/tài nguyên được phép |
+| **Executable** | Always the server-approved program; independent of `v` |
+| **No unintended shell** | Never pass `v` into `sh -c`, `cmd /c`, PowerShell `-Command`, or other command strings |
+| **argv boundary** | `v` stays a single value or is converted by a defined data parser, never splitting into new options |
+| **Fixed options** | Control options come solely from server constants/enums |
+| **Option termination** | If CLI supports it, explicit `--` position or operand-receiving syntax |
+| **No unintended response-file** | Values starting with `@` are not opened as directive files unless allowed by feature |
+| **Path scope** | Acts only on files/resources authorized by the server |
+| **Results** | Exit code, output, and side effects match contract |
+| **Limits** | Input/output/process/timeout/CPU/memory stay within permitted budgets |
+| **Authorization** | Caller performs only permitted actions on permitted resources |
 
-Một mẫu tư duy quan trọng:
+A key mental model:
 
 ```text
 For every accepted v:
@@ -141,50 +141,50 @@ For every accepted v:
   effects(v) within authorized_resources
 ```
 
-Đây là **đặc tả kiểm thử**, không phải đoạn code chạy được. Với input không hợp lệ, kỳ vọng là **bị từ chối trước khi spawn**.
+This is a **test specification**, not runnable code. For invalid inputs, the expectation is **rejection before spawning**.
 
-## 5. Bắt đầu từ contract của công cụ, không bắt đầu từ payload
+## 5. Start from the Tool's Contract, Not from Payloads
 
-Trước khi viết test, cần trả lời:
+Before writing tests, answer:
 
-1. Executable nào được gọi, phiên bản nào, chạy trên Linux/macOS/Windows?
-2. Có parser option kiểu POSIX, GNU, custom hoặc subcommand không?
-3. Có hỗ trợ `--`, `-e`, `--option=value`, response file `@file` không?
-4. Các giá trị âm, chuỗi trống, dấu gạch ngang và Unicode được tool hiểu ra sao?
-5. Tool có tự gọi shell, nạp plugin/config hoặc truy cập network không?
-6. Path tương đối được tính theo working directory nào?
-7. Tool chạy dưới OS account nào, có quyền ghi/xóa gì?
-8. Mã thoát `0`/khác `0` có nghĩa gì theo từng thao tác?
-9. Tool có thể tạo child process và giữ tài nguyên sau timeout không?
-10. Output/diagnostic có thể chứa dữ liệu nhạy cảm hay ký tự điều khiển không?
+1. Which executable is called, which version, running on Linux/macOS/Windows?
+2. Does it have POSIX, GNU, custom, or subcommand-based option parsing?
+3. Does it support `--`, `-e`, `--option=value`, response files `@file`?
+4. How are negative values, empty strings, dashes, and Unicode interpreted by the tool?
+5. Does the tool itself invoke a shell, load plugins/configs, or access the network?
+6. Which working directory are relative paths resolved against?
+7. Under which OS account does the tool run, and what write/delete rights does it have?
+8. What do exit codes `0`/non-`0` mean per operation?
+9. Can the tool spawn child processes and hold resources after a timeout?
+10. Could output/diagnostics contain sensitive data or control characters?
 
-Không có một **danh sách ký tự xấu toàn cầu** áp cho mọi CLI. Một argument an toàn cho `grep -F -e` không mặc nhiên an toàn cho trình lưu trữ, trình biên dịch hoặc trình quản lý gói.
+There is no **universal bad-character list** applicable to every CLI. An argument safe for `grep -F -e` is not automatically safe for an archiver, compiler, or package manager.
 
-Bảng ở các phần sau là **lớp input cần kiểm thử**; kết quả mong đợi luôn phụ thuộc contract của chức năng.
+Tables in the following sections represent **input classes to test**; expected outcomes always depend on the feature's contract.
 
-## 6. Edge case nhóm A: đối số bắt đầu bằng dấu gạch ngang
+## 6. Edge Case Group A: Arguments Starting with a Dash
 
-Đây là nhóm kinh điển của **option injection**. Các chuỗi mẫu để kiểm thử trong môi trường vô hại:
+This is the classic **option injection** group. Sample strings to test in benign environments:
 
-| Giá trị dữ liệu | Nguy cơ cần kiểm tra |
+| Data value | Risk to verify |
 |---|---|
-| `-` | Nhiều CLI coi là stdin/stdout thay vì tên file |
-| `--` | Có thể là marker kết thúc option |
-| `-v` | Có thể là option một ký tự |
-| `--help` | Có thể bật nhánh trợ giúp và kết thúc sớm |
-| `--version` | Có thể đổi hành vi thành in version |
-| `--output=report.txt` | Có thể chỉ định file ghi ngoài ý định |
-| `-n` | Có thể bị hiểu như tùy chọn line number hoặc số |
-| `-1` | Có thể bị hiểu như số âm hay option |
-| `--unknown` | Có thể gây parser error; cần xử lý có kiểm soát |
+| `-` | Many CLIs treat it as stdin/stdout instead of a filename |
+| `--` | May act as an option-termination marker |
+| `-v` | May act as a single-character option |
+| `--help` | May trigger the help branch and exit early |
+| `--version` | May alter behavior to print version |
+| `--output=report.txt` | May specify an unintended output file |
+| `-n` | May be parsed as a line-number option or number |
+| `-1` | May be parsed as a negative number or an option |
+| `--unknown` | May trigger a parser error; needs controlled handling |
 
-**Điểm pass/fail:** với chức năng cho phép chuỗi literal, mỗi giá trị phải **giữ nghĩa dữ liệu**; với chức năng chỉ nhận mã định danh hạn chế, nó phải bị **reject ở API boundary** trước khi gọi tool.
+**Pass/fail criterion:** for features permitting literal strings, each value must **retain data meaning**; for features accepting only restricted identifiers, it must be **rejected at the API boundary** before calling the tool.
 
-Không đủ nếu assert process “trả lỗi”: nếu `--help` làm chương trình bỏ tác vụ hoặc in thông tin bất ngờ, đó vẫn là dấu hiệu **dữ liệu đã đổi ngữ nghĩa CLI**.
+Asserting merely that the process "returned an error" is insufficient: if `--help` makes the program skip its task or print unexpected info, that still signals **data altered CLI semantics**.
 
-### 6.1. Mẫu grep có chủ đích
+### 6.1. Intentional `grep` Pattern
 
-Với GNU/BSD `grep`, dùng `-e` để xác định pattern là operand, kể cả khi bắt đầu bằng `-`:
+With GNU/BSD `grep`, use `-e` to designate the pattern as an operand even when starting with `-`:
 
 ```python
 argv = [
@@ -196,33 +196,33 @@ argv = [
 ]
 ```
 
-`-F` chọn fixed-string, `-q` chỉ trả trạng thái có/không khớp, `-e` buộc argument sau là pattern, `--` kết thúc option trước file. Đây là **mẫu cụ thể cho grep**, không phải quy tắc có thể sao chép sang mọi executable.
+`-F` picks fixed-string mode, `-q` returns only match/no-match status, `-e` forces the following argument to be the pattern, and `--` ends options before the file. This is a **grep-specific pattern**, not a rule to copy blindly to every executable.
 
-## 7. Edge case nhóm B: `--` không phải lá bùa toàn năng
+## 7. Edge Case Group B: `--` Is Not an All-Powerful Talisman
 
-Nhiều command-line parser hỗ trợ `--` để đánh dấu **kết thúc phần option**, nhưng cần kiểm tra:
+Many command-line parsers support `--` to mark the **end of options**, yet check:
 
-- Executable cụ thể có thực sự hỗ trợ `--` không?
-- `--` có đứng **trước operand không tin cậy** không?
-- Công cụ có subcommand với parser khác sau `--` không?
-- Đối số có cú pháp đặc biệt **dù đã qua kết thúc option** không? Ví dụ `-` có thể vẫn chỉ stdin.
-- Wrapper hoặc thư viện có tự parse lại chuỗi thành option ở tầng sau không?
+- Does the specific executable actually support `--`?
+- Does `--` appear **before untrusted operands**?
+- Does the tool have subcommands with a different parser after `--`?
+- Do arguments have special syntax **even after options end**? For instance, `-` may still mean stdin.
+- Does a wrapper or library re-parse strings into options at a later layer?
 
-Ví dụ:
+Example:
 
 ```text
 tool --fixed-mode -- USER_VALUE
 ```
 
-Ở một parser hỗ trợ marker này, `USER_VALUE` thường không trở thành option. Nhưng nếu tool **tiếp tục diễn giải operand** như URL, pattern, mini-language, path hoặc tên plugin, `--` không biến nó thành dữ liệu an toàn theo mọi nghĩa.
+In a parser supporting this marker, `USER_VALUE` normally will not become an option. Yet if the tool **further interprets the operand** as a URL, pattern, mini-language, path, or plugin name, `--` does not make it safe data in every sense.
 
-**Test phải quan sát hành vi** của phiên bản tool đích. Chỉ assert builder đã chèn chuỗi `"--"` là một unit test hữu ích, nhưng chưa đủ làm integration test.
+**Tests must observe behavior** of the target tool version. Asserting solely that the builder inserted `"--"` is a useful unit test, yet insufficient as an integration test.
 
-## 8. Edge case nhóm C: response files và tiền tố đặc biệt
+## 8. Edge Case Group C: Response Files and Special Prefixes
 
-Một số công cụ, đặc biệt compiler/build tool, dùng tiền tố `@filename` để đọc thêm argument từ một **response file**. Khi đó một argv element nhìn giống một giá trị đơn lẻ lại có thể kích hoạt **parser thứ hai** đọc nội dung file.
+Some tools—especially compilers/build tools—use `@filename` prefixes to read extra arguments from a **response file**. Then an argv element looking like a single value can trigger a **second parser** reading file contents.
 
-Mẫu dữ liệu dùng để kiểm thử:
+Sample test data:
 
 ```text
 @fixture.txt
@@ -232,58 +232,58 @@ Mẫu dữ liệu dùng để kiểm thử:
 --input=@fixture.txt
 ```
 
-Không giả định mọi CLI có cú pháp `@file`; chỉ áp dụng nếu tool đích hỗ trợ. Khi tool có khả năng này, yêu cầu “argv list nên đã an toàn” là chưa đủ.
+Do not assume every CLI has `@file` syntax; apply only if the target tool supports it. When the tool has this capability, claiming "it's an argv list so it's safe" is insufficient.
 
-Các câu hỏi kiểm thử:
+Testing questions:
 
-1. Giá trị có tiền tố đặc biệt có bị reject theo contract không?
-2. Tool có mở file chỉ thị do input chọn không?
-3. Working directory và quyền đọc file có được giới hạn không?
-4. Nếu dùng response file do server tạo, file có được tạo với quyền phù hợp và được xóa an toàn không?
-5. Có kiểm soát độ dài, encoding, quoting và cú pháp bên trong response file không?
-6. Có nhánh tương tự trong launcher, package manager, compiler hoặc script không?
+1. Are values with special prefixes rejected per contract?
+2. Does the tool open directive files chosen by input?
+3. Are working directory and file read permissions restricted?
+4. If using server-generated response files, are files created with proper permissions and deleted safely?
+5. Are length, encoding, quoting, and syntax inside response files controlled?
+6. Do similar branches exist in launchers, package managers, compilers, or scripts?
 
-**Phòng vệ:** không nhận raw argv/response-file path từ client; nếu công cụ bắt buộc dùng response file, ứng dụng phải **tự tạo nội dung** từ các trường đã validate và lưu ở vị trí kiểm soát, hoặc dùng API thư viện thay thế.
+**Defense:** never accept raw argv/response-file paths from clients; if the tool strictly requires response files, the application must **generate contents itself** from validated fields and store them in controlled locations, or use a library API instead.
 
-## 9. Edge case nhóm D: dấu bằng và subcommand
+## 9. Edge Case Group D: Equals Signs and Subcommands
 
-Nhiều CLI hỗ trợ cả hai dạng:
+Many CLIs support both forms:
 
 ```text
 --output result.txt
 --output=result.txt
 ```
 
-Một số tool phân tích `key=value` hoặc `name:value` theo grammar riêng. Nếu ứng dụng ghép:
+Some tools parse `key=value` or `name:value` with custom grammars. If the application concatenates:
 
 ```python
 arg = "--output=" + user_value
 ```
 
-thì **option name** do server chọn, nhưng cần xét giá trị output có được phép chọn path không, có bị hiểu như option bổ sung bởi wrapper/parser tầng sau không và có ảnh hưởng file ngoài quyền không.
+then the **option name** is server-chosen, yet you must check whether the output value is allowed to pick paths, can be interpreted as extra options by downstream wrappers/parsers, or affects unauthorized files.
 
-Tương tự, với một công cụ có subcommand:
+Similarly, for a tool with subcommands:
 
 ```text
 tool inspect ITEM
 tool publish ITEM
 ```
 
-Nếu `inspect`/`publish` do user điều khiển thông qua một chuỗi không kiểm soát, caller có thể chọn **hành động khác** dù từng token nằm trong argv list.
+If `inspect`/`publish` is user-controlled through an unchecked string, callers can choose **another action** even though each token sits inside an argv list.
 
-Mẫu thiết kế an toàn:
+Safe design pattern:
 
-- API nhận `operation` thuộc enum như `inspect` hoặc `status`.
-- Server map enum sang **subcommand đã được duyệt**, với quyền tương ứng.
-- Giá trị operand được validate theo đúng operation.
-- Subcommand có side effect cần authorization riêng.
-- Test xác nhận giá trị ngoài enum **không spawn**.
+- API accepts `operation` from an enum such as `inspect` or `status`.
+- Server maps the enum to an **approved subcommand** with corresponding permissions.
+- Operand values are validated specifically for that operation.
+- Subcommands with side effects require dedicated authorization.
+- Tests confirm out-of-enum values **do not spawn**.
 
-**Argument injection không chỉ đến từ option bắt đầu `-`; nó có thể là chọn sai mode hoặc subcommand.**
+**Argument injection does not come only from options starting with `-`; it can also come from choosing the wrong mode or subcommand.**
 
-## 10. Edge case nhóm E: khoảng trắng, dấu nháy và shell metacharacters
+## 10. Edge Case Group E: Spaces, Quotes, and Shell Metacharacters
 
-Một input có thể chứa:
+An input may contain:
 
 ```text
 alpha beta
@@ -298,56 +298,56 @@ dollar$sign
 line1<NEWLINE>line2
 ```
 
-Trong bảng trên, `<TAB>` và `<NEWLINE>` là ký hiệu mô tả ký tự tab/xuống dòng, không phải chuỗi literal bắt buộc.
+In the listing above, `<TAB>` and `<NEWLINE>` denote tab/newline characters, not required literal strings.
 
-Khi chạy **không qua shell** và dùng API argv đúng, những ký tự này thường nằm trong **một phần tử đối số**. Nhưng có những rủi ro riêng:
+When running **without a shell** and using proper argv APIs, these characters normally remain inside **one argument element**. Still, distinct risks exist:
 
-- Ứng dụng tự gọi `split(" ")` làm một giá trị thành nhiều argument.
-- Wrapper dựng `sh -c` hoặc `cmd /c` ở bước kế tiếp.
-- Tool coi một argument là **expression** hoặc script và parse nó theo grammar khác.
-- Newline/control characters làm log nhiều dòng, khó phân biệt event.
-- Một số ký tự không hợp lệ theo hợp đồng nghiệp vụ dù không gây injection.
+- The application itself calls `split(" ")`, splitting one value into multiple arguments.
+- A wrapper builds `sh -c` or `cmd /c` in the next step.
+- The tool treats an argument as an **expression** or script and parses it under another grammar.
+- Newlines/control characters split logs across lines, making events hard to distinguish.
+- Certain characters are invalid under the business contract even without causing injection.
 
-Kiểm thử cần xác minh **giá trị giữ nguyên ranh giới argv**, đồng thời nếu chuỗi không hợp lệ theo schema thì bị từ chối có kiểm soát. Không nên cấm dấu nháy trong tên người chỉ vì code đã dùng shell command string sai.
+Tests must verify **values preserve argv boundaries**, while schema-invalid strings are rejected cleanly. Never forbid quotes in personal names simply because code misused a shell command string.
 
-## 11. Edge case nhóm F: ký tự NUL và chuỗi rỗng
+## 11. Edge Case Group F: NUL Characters and Empty Strings
 
 ### 11.1. NUL
 
-Ở nhiều process API, argv element **không thể chứa NUL byte**, vì cơ chế truyền đối số của hệ điều hành dùng chuỗi kết thúc NUL hoặc áp các ràng buộc tương tự. Python `subprocess` chẳng hạn có thể ném exception với embedded NUL.
+In many process APIs, argv elements **cannot contain NUL bytes**, because OS argument passing uses NUL-terminated strings or enforces similar constraints. Python `subprocess`, for example, can raise an exception on embedded NUL.
 
-Do đó:
+Therefore:
 
-- **Không cố escape NUL để đưa vào argv** và kỳ vọng tool nhận đúng dữ liệu.
-- Nếu contract cho phép nội dung binary/NUL, nên truyền qua **file/pipe/stdin** theo protocol phù hợp, không qua argv text.
-- Với string input mà không cần NUL, reject từ validation layer **trước spawn**.
+- **Never try to escape NUL to put it in argv** and expect the tool to receive intact data.
+- If the contract allows binary/NUL content, pass it via **files/pipes/stdin** per an appropriate protocol, not text argv.
+- For string inputs not needing NUL, reject at the validation layer **before spawn**.
 
-### 11.2. Empty string
+### 11.2. Empty String
 
-`""` là một argument có ý nghĩa riêng trong nhiều API, nhưng công cụ có thể:
+`""` is an argument with distinct meaning in many APIs, yet tools may:
 
-- Coi là pattern rỗng, dẫn tới match rộng.
-- Coi là đường dẫn rỗng và báo lỗi.
-- Dùng giá trị mặc định nguy hiểm.
-- Xử lý khác với argument bị bỏ qua hoàn toàn.
+- Treat it as an empty pattern, causing broad matches.
+- Treat it as an empty path and fail.
+- Fall back to dangerous defaults.
+- Handle it differently from a completely omitted argument.
 
-Test cần phân biệt:
+Tests must distinguish:
 
-| Input | Ý nghĩa kiểm tra |
+| Input | Test meaning |
 |---|---|
-| Missing | Trường không được gửi |
-| `null` | Giá trị null từ JSON |
-| `""` | Chuỗi rỗng thực sự |
-| `" "` | Một dấu cách |
+| Missing | Field was not sent |
+| `null` | JSON null value |
+| `""` | Actual empty string |
+| `" "` | Single space |
 | `"\t"` | Tab |
 | `"\n"` | Newline |
-| `"\u0000"` | NUL trong chuỗi |
+| `"\u0000"` | Embedded NUL in string |
 
-Đừng để fallback `value || default` vô tình gộp chuỗi rỗng với missing, nếu chúng có ý nghĩa nghiệp vụ khác nhau. Giữ contract rõ và test riêng từng trường hợp.
+Do not let `value || default` fallbacks accidentally conflate empty strings with missing values if they have different business meanings. Keep contracts explicit and test each case separately.
 
-## 12. Edge case nhóm G: Unicode và normalization
+## 12. Edge Case Group G: Unicode and Normalization
 
-Argument có thể chứa tiếng Việt, emoji, dấu kết hợp và ký tự nhìn giống ký tự ASCII:
+Arguments may contain Vietnamese text, emoji, combining marks, and characters visually resembling ASCII:
 
 ```text
 café
@@ -360,116 +360,116 @@ café
 😊
 ```
 
-Một số chuỗi trên **trông giống nhau** nhưng biểu diễn bằng Unicode code point khác nhau; ví dụ ký tự `é` dựng sẵn so với `e` + dấu kết hợp. Dấu trừ Unicode `−` khác ký tự `-` ASCII; en dash `–` cũng khác.
+Several strings above **look identical** yet use different Unicode code points; for example, precomposed `é` vs. `e` + combining acute accent. Unicode minus `−` differs from ASCII `-`; en dash `–` differs as well.
 
-Các rủi ro cần test:
+Risks to test:
 
-- Bộ validator và executable **khác cách normalization**.
-- API đếm theo byte, code point hoặc UTF-16 code unit khác nhau.
-- Argument được chuyển qua encoding hệ điều hành và bị thay thế/ký tự lỗi.
-- File path có normalization khác giữa filesystem và application.
-- Phân biệt chữ hoa/thường hoặc locale làm chọn sai tài nguyên.
-- Log hiển thị gây nhầm lẫn khi glyph gần giống nhau.
+- Validator and executable **differ in normalization**.
+- APIs count bytes, code points, or UTF-16 code units differently.
+- Arguments pass through OS encoding and get replaced/corrupted.
+- File paths differ in normalization between filesystem and application.
+- Case sensitivity or locale causes wrong resource selection.
+- Log display misleads readers when glyphs look nearly identical.
 
-Đừng áp normalization tùy tiện lên password, token hoặc ID có ngữ nghĩa nhạy cảm. Nếu sản phẩm định nghĩa normalization, hãy **chuẩn hóa một lần tại boundary**, kiểm tra lại sau chuyển đổi và dùng biểu diễn nhất quán từ validation đến sink.
+Never normalize passwords, tokens, or sensitive IDs arbitrarily. If the product defines normalization, **normalize once at the boundary**, revalidate after conversion, and use the consistent representation from validation through sink.
 
-**Oracle quan trọng:** nếu dữ liệu được phép, tool phải nhận **đúng chuỗi theo contract**, không chỉ “một chuỗi nhìn có vẻ giống”.
+**Important oracle:** if data is permitted, the tool must receive the **exact string per contract**, not merely "a string that looks similar".
 
-## 13. Edge case nhóm H: đường dẫn và file operand
+## 13. Edge Case Group H: Paths and File Operands
 
-Argument có thể là file path, thư mục, tên artifact hoặc URL. Khi đó nguy cơ không chỉ là option injection:
+Arguments can be file paths, directories, artifact names, or URLs. Risks then go beyond option injection:
 
-- Path traversal `../` hoặc `..\`.
-- Absolute path ngoài workspace.
-- Symlink trỏ ra ngoài vùng được phép.
-- Windows drive-relative path hoặc UNC path.
-- Path bắt đầu bằng `-` khiến tool hiểu như option.
-- Ký tự đặc biệt, tên file dành riêng hoặc path quá dài.
-- Race condition giữa lúc validate path và lúc tool mở file.
-- Input chỉ định output path gây **ghi đè file ngoài quyền**.
-- Nhiều tenant cùng dùng một filesystem path.
+- Path traversal `../` or `..\`.
+- Absolute paths outside the workspace.
+- Symlinks pointing outside permitted regions.
+- Windows drive-relative paths or UNC paths.
+- Paths starting with `-` causing the tool to treat them as options.
+- Special characters, reserved filenames, or overly long paths.
+- Race conditions between path validation and when the tool opens the file.
+- Input specifying output paths causing **unauthorized file overwrites**.
+- Multiple tenants sharing a single filesystem path.
 
-Ví dụ một API nhận `filename` rồi đưa vào `tool --input filename`. Dù đã có `--` và argv list, ứng dụng vẫn phải kiểm tra **đối tượng file mà caller được quyền truy cập**, đặc biệt khi symlink hoặc working directory có thể thay đổi.
+For example, an API accepts `filename` and passes it to `tool --input filename`. Even with `--` and an argv list, the application must check **the file object the caller is authorized to access**, especially when symlinks or working directories can change.
 
-Giải pháp ưu tiên:
+Preferred solutions:
 
-1. Không nhận path tuỳ ý nếu chỉ cần **resource ID**.
-2. Từ ID đã ủy quyền, server ánh xạ sang path nội bộ được quản lý.
-3. Dùng thư mục sandbox/quyền OS riêng cho tiến trình.
-4. Kiểm tra file type, symlink, existence và trạng thái theo threat model; tránh TOCTOU bằng handle/file-descriptor API khi có thể.
-5. Đối với output, ghi vào file tạm do server tạo rồi commit/rename theo policy.
-6. Test cross-tenant và tình huống file path thay đổi trong lúc xử lý.
+1. Never accept arbitrary paths when only a **resource ID** is needed.
+2. From an authorized ID, the server maps to a managed internal path.
+3. Use sandbox directories/dedicated OS privileges for the process.
+4. Check file type, symlinks, existence, and state per threat model; avoid TOCTOU with handle/file-descriptor APIs where possible.
+5. For output, write to server-created temp files then commit/rename per policy.
+6. Test cross-tenant access and scenarios where file paths change mid-processing.
 
-Không coi `path.resolve(...).startsWith(root)` đơn thuần là đủ; cần boundary path segment, symlink/realpath, platform case sensitivity và race condition.
+Never treat `path.resolve(...).startsWith(root)` alone as sufficient; check path-segment boundaries, symlinks/realpath, platform case sensitivity, and race conditions.
 
-## 14. Edge case nhóm I: URL, hostname và network operand
+## 14. Edge Case Group I: URLs, Hostnames, and Network Operands
 
-Một số CLI như client HTTP, trình chuyển đổi media, công cụ đồng bộ hoặc tải gói nhận URL. Khi đó một argument không bị shell diễn giải vẫn có thể làm chương trình truy cập network ngoài ý định.
+Some CLIs such as HTTP clients, media converters, sync tools, or package downloaders accept URLs. An argument not interpreted by a shell can still cause the program to make unintended network requests.
 
-Các tình huống kiểm thử:
+Test scenarios:
 
-- Scheme ngoài allowlist như `file:`, `ftp:` hoặc custom protocol.
-- Host nội bộ, localhost, metadata endpoint hoặc địa chỉ private ngoài chính sách.
-- Redirect sang domain/IP không được phép.
-- DNS rebinding hoặc đổi IP giữa validation và connection.
-- Userinfo, percent encoding, Unicode hostname và URL parser ambiguity.
-- URL có query chứa secret rồi bị log lại.
-- Exe tự đọc proxy config hoặc environment variables.
+- Schemes outside allowlist such as `file:`, `ftp:`, or custom protocols.
+- Internal hosts, localhost, metadata endpoints, or out-of-policy private addresses.
+- Redirects to disallowed domains/IPs.
+- DNS rebinding or IP changes between validation and connection.
+- Userinfo, percent encoding, Unicode hostnames, and URL parser ambiguities.
+- URLs with query strings containing secrets getting logged.
+- Executable automatically reading proxy configs or environment variables.
 
-Đây thường là vấn đề **SSRF/network capability**, không nhất thiết là argument injection thuần túy. Tuy nhiên, nếu input chọn URL hoặc protocol bằng argv của một tool mạnh, bài test phải xác minh **mọi side effect network nằm trong phạm vi đã cho phép**.
+This is usually an **SSRF/network capability** issue rather than pure argument injection. Still, if input chooses URLs or protocols via a powerful tool's argv, tests must confirm **all network side effects remain within permitted scope**.
 
-**Không có một validator URL chung cho mọi CLI.** Nếu ứng dụng phải gọi network, dùng client library với chính sách egress, redirect, DNS và credential phù hợp thường dễ kiểm soát hơn.
+**No single URL validator fits every CLI.** If the application must make network calls, using a client library with proper egress, redirect, DNS, and credential policies is usually easier to control.
 
-## 15. Edge case nhóm J: độ dài, số lượng và resource limits
+## 15. Edge Case Group J: Length, Count, and Resource Limits
 
-Một argument dài bất thường có thể:
+An abnormally long argument can:
 
-- Vượt giới hạn kích thước argv/environment khi khởi chạy.
-- Khiến parser CLI xử lý rất chậm.
-- Tạo pattern/regex tốn CPU.
-- Sinh output cực lớn hoặc child processes.
-- Làm log/metric tiêu tốn bộ nhớ.
-- Gây lỗi encoding hoặc truncation.
-- Khiến timeout và retry vô hạn.
+- Exceed argv/environment size limits on launch.
+- Make CLI parsers run very slowly.
+- Produce CPU-expensive patterns/regexes.
+- Generate massive output or child processes.
+- Cause logs/metrics to exhaust memory.
+- Trigger encoding or truncation errors.
+- Cause timeouts and infinite retries.
 
-Test có thể dùng các lớp độ dài **0, 1, max hợp lệ, max+1** và một số tình huống payload lớn có kiểm soát. Không cần tạo payload hàng gigabyte hay stress production.
+Tests can cover length classes **0, 1, max valid, max+1** and controlled large payloads. There is no need to generate gigabyte payloads or stress production.
 
-Giới hạn cần có ở nhiều lớp:
+Limits are needed at multiple layers:
 
 - API body/query length.
-- Mỗi argument: ký tự/byte theo contract.
-- Tổng số argument và tổng command-line/environment size.
-- Timeout và concurrency của subprocess.
-- Output byte limit; quota file tạm.
-- CPU/memory/process count/network egress nếu có sandbox.
-- Logging/tracing sampling và giới hạn field length.
+- Per argument: characters/bytes per contract.
+- Total argument count and total command-line/environment size.
+- Subprocess timeout and concurrency.
+- Output byte limit; temp file quotas.
+- CPU/memory/process count/network egress if sandboxed.
+- Logging/tracing sampling and field length limits.
 
-Một tiến trình trả exit code `0` không chứng minh đã dùng tài nguyên an toàn. **Resource exhaustion** là một mục tiêu kiểm thử độc lập.
+A process returning exit code `0` does not prove safe resource usage. **Resource exhaustion** is an independent test objective.
 
-## 16. POSIX và Windows: cùng “args array” không đồng nghĩa cùng parser
+## 16. POSIX and Windows: Same "Args Array" Does Not Mean Same Parser
 
-Trên POSIX/Linux, API như `execve` truyền argv dưới dạng danh sách các string có ranh giới rõ. Khi không qua shell, khoảng trắng thường không tự tách một argv element.
+On POSIX/Linux, APIs like `execve` pass argv as a list of strings with explicit boundaries. Without a shell, spaces normally do not split an argv element.
 
-Trên Windows, `CreateProcess` truyền một **command-line string** và chương trình đích có thể dùng quy tắc riêng để chuyển string ấy thành argv. Các runtime như Python, Node.js hoặc Java cố gắng quote/escape để bảo toàn argument, nhưng có thể có khác biệt với executable tự triển khai parser.
+On Windows, `CreateProcess` passes a **command-line string**, and the target program may use custom rules to turn that string into argv. Runtimes like Python, Node.js, or Java try to quote/escape to preserve arguments, yet discrepancies can occur with executables implementing custom parsers.
 
-Những ca nên có trong **CI Windows** khi ứng dụng hỗ trợ nền tảng này:
+Cases to include in **Windows CI** when the app supports that platform:
 
-- Argument kết thúc bằng backslash ngay trước dấu nháy.
-- Nhiều dấu nháy liên tiếp, chuỗi rỗng, tab/khoảng trắng.
+- Arguments ending with a backslash right before a quote.
+- Multiple consecutive quotes, empty strings, tabs/spaces.
 - Unicode/non-ASCII.
-- `.cmd`/`.bat` wrapper và ngữ nghĩa của `cmd.exe`.
-- Cú pháp PowerShell `-Command` so với API nhận argument trực tiếp.
-- Path chứa khoảng trắng hoặc ký tự đặc biệt.
-- Tên thiết bị dành riêng, UNC và file path normalization.
-- Executable tự parse command line không giống CRT chuẩn.
+- `.cmd`/`.bat` wrappers and `cmd.exe` semantics.
+- PowerShell `-Command` syntax vs. direct argument-taking APIs.
+- Paths with spaces or special characters.
+- Reserved device names, UNC, and file path normalization.
+- Executables parsing command lines differently from standard CRT.
 
-**Không chuyển nguyên kinh nghiệm Bash quoting sang Windows.** Cần test trên đúng OS/runtime/executable production.
+**Do not port Bash quoting habits straight to Windows.** Test on the exact production OS/runtime/executable.
 
-Đặc biệt, `.bat`/`.cmd` có thể được Windows vận hành thông qua command interpreter trong một số tình huống, kể cả khi caller nghĩ đang dùng API không shell; phải xem tài liệu runtime và tránh nhận đầu vào không tin cậy cho batch-wrapper nếu chưa kiểm soát quoting/grammar.
+In particular, `.bat`/`.cmd` can be executed by Windows through a command interpreter in some situations, even when callers think they are using a non-shell API; check runtime docs and avoid feeding untrusted inputs to batch wrappers without controlling quoting/grammar.
 
-## 17. Python: command builder thuần để unit test
+## 17. Python: Pure Command Builder for Unit Testing
 
-Mục tiêu đầu tiên là tách **quyết định tạo argv** khỏi việc chạy process. Ví dụ chức năng tìm literal trong file đã cố định:
+The first goal is separating the **decision to construct argv** from running the process. Example of literal search in a fixed file:
 
 ```python
 from pathlib import Path
@@ -496,7 +496,7 @@ def build_search_argv(term: str) -> list[str]:
     ]
 ```
 
-Lời gọi thật, nếu vẫn cần công cụ ngoài:
+Real call, if an external tool is still needed:
 
 ```python
 import subprocess
@@ -521,11 +521,11 @@ def contains_term(term: str) -> bool:
     raise RuntimeError("Search tool failed")
 ```
 
-**Lưu ý:** `/usr/bin/grep` là một giả định Linux, `grep -q` có thể trả thành công khi đã thấy match ngay cả khi có một số lỗi đọc ở vị trí khác, tùy implementation. Ví dụ dùng để minh họa tìm **có khớp hay không**, không phải kiểm chứng tính toàn vẹn của toàn file. Production cần xử lý riêng `TimeoutExpired`/`OSError` và chính sách log; builder chỉ giải quyết phần argv.
+**Note:** `/usr/bin/grep` is a Linux assumption; `grep -q` may return success once a match is seen even if read errors occur elsewhere, depending on implementation. The example illustrates **match/no-match checking**, not whole-file integrity verification. Production needs separate `TimeoutExpired`/`OSError` handling and logging policies; the builder only handles argv.
 
-**Cạnh biên quan trọng:** Trong các triển khai `grep` thông dụng, ngay cả với `-F`, một pattern chứa newline có thể được diễn giải thành **nhiều pattern**. Vì vậy builder chủ động từ chối `\r`/`\n`: một phần tử argv không mặc nhiên mang nghĩa một chuỗi literal duy nhất ở **parser riêng của executable**. Nếu nghiệp vụ cần tìm chuỗi có xuống dòng, nên dùng API xử lý dữ liệu trực tiếp thay vì ép nó vào `grep -e`.
+**Important edge case:** In common `grep` implementations, even with `-F`, a pattern containing a newline can be interpreted as **multiple patterns**. Hence the builder proactively rejects `\r`/`\n`: a single argv element does not automatically mean a single literal string in the **executable's own parser**. If business logic requires searching strings with newlines, use a direct data-processing API rather than forcing it into `grep -e`.
 
-### 17.1. Unit test bất biến argv
+### 17.1. argv Invariant Unit Tests
 
 ```python
 import pytest
@@ -570,11 +570,11 @@ def test_bad_input_is_rejected_before_spawn(bad):
         build_search_argv(bad)
 ```
 
-Test này bảo đảm builder **không tự phân tách term thành nhiều argument** hoặc thay executable/option. Nó **chưa** chứng minh parser của grep nhận mọi giá trị đúng nghĩa; cần integration test theo phiên bản CLI thật.
+These tests ensure the builder **does not split `term` into multiple arguments** or change the executable/options. They do **not yet** prove `grep`'s parser accepts every value with the right semantics; integration tests against the real CLI version are needed.
 
-## 18. Mock subprocess: xác minh không spawn sai
+## 18. Mocking `subprocess`: Verifying No Wrong Spawn
 
-Một test không nên chạy shell thật chỉ để chứng minh một hàm gọi `subprocess.run` đúng tham số. Có thể mock `run` rồi kiểm tra contract:
+A test should not run a real shell merely to prove a function calls `subprocess.run` with the right parameters. You can mock `run` and verify the contract:
 
 ```python
 from unittest.mock import patch
@@ -596,31 +596,31 @@ def test_subprocess_receives_exact_argv():
     assert kwargs["stdin"] == subprocess.DEVNULL
 ```
 
-`your_module` là placeholder tên module thực tế cần thay khi triển khai test. Trong dự án, cần bổ sung assert rằng **input không hợp lệ không gọi subprocess**, và rằng exception spawn/timeout không bị biến thành success.
+`your_module` is a placeholder for the actual module name to replace when writing tests. In projects, also assert that **invalid input does not invoke `subprocess`**, and that spawn/timeout exceptions are not turned into success.
 
-### Tránh test sai mục tiêu
+### Avoid Off-Target Tests
 
-Không test theo kiểu:
+Do not test like this:
 
 ```python
-# Anti-pattern: chỉ test rằng CLI trả nonzero là 'an toàn'.
+# Anti-pattern: merely asserting the CLI returns nonzero is 'safe'.
 assert subprocess.run(unsafe_shell_string, shell=True).returncode != 0
 ```
 
-Một shell command đã gây side effect không mong muốn có thể vẫn trả nonzero. Kết quả đúng cần được quyết định bằng **bất biến cấu trúc argv và tác động thật**, không bằng một mã thoát đơn lẻ.
+A shell command that already caused unintended side effects can still exit nonzero. Correctness must be decided by **argv structural invariants and actual effects**, not a single exit code.
 
-## 19. Integration test an toàn với fake executable nhận argv
+## 19. Safe Integration Tests with a Fake Executable Receiving argv
 
-Unit test builder có thể bỏ sót khác biệt giữa runtime và executable đích. Một **fake executable** trong thư mục test riêng có thể ghi lại những argument nó nhận, rồi thoát mà không thao tác với tài nguyên nhạy cảm.
+Builder unit tests can miss differences between the runtime and the target executable. A **fake executable** in a dedicated test directory can record the arguments it receives and exit without touching sensitive resources.
 
-Ví dụ Python script giả lập dùng **chỉ trong test**, không đọc file tùy ý và không gọi shell:
+Example dummy Python script used **only in tests**, reading no arbitrary files and invoking no shell:
 
 ```python
-# argv_probe.py -- executable kiểm thử vô hại.
+# argv_probe.py -- benign test executable.
 import json
 import sys
 
-# Chỉ serialize argv do runtime cung cấp, không diễn giải option.
+# Only serialize runtime-provided argv, without parsing options.
 payload = {
     "argc": len(sys.argv) - 1,
     "argv": sys.argv[1:]
@@ -632,7 +632,7 @@ sys.stdout.write(json.dumps(
 ))
 ```
 
-Test harness khởi chạy script với những đối số đầu vào:
+Test harness launches the script with input arguments:
 
 ```python
 import json
@@ -658,15 +658,15 @@ def test_probe_keeps_boundaries(probe_path):
     assert observed["argv"] == values
 ```
 
-`probe_path` trong ví dụ là fixture do test suite tạo ở **thư mục tạm đã kiểm soát**. Khi dùng thực tế, cần không để file từ người dùng ghi đè script probe; chỉ phục vụ kiểm thử phát triển.
+`probe_path` in the example is a fixture created by the test suite in a **controlled temporary directory**. In practice, ensure user-supplied files cannot overwrite the probe script; use strictly for dev testing.
 
-**Giới hạn của probe:** nó xác nhận ranh giới argv tới interpreter của probe. Nó **không kiểm chứng logic parser riêng của chương trình production**. Vì thế cần thêm một lớp integration test dùng executable thật trong **sandbox**, chỉ với fixture và quyền tối thiểu.
+**Limitation of the probe:** it verifies argv boundaries up to the probe's interpreter. It **does not verify the production program's own parser logic**. Thus add an integration test layer using the real executable in a **sandbox** with only fixtures and minimal privileges.
 
-Không dùng một chương trình thử có chức năng thực thi tùy ý command string; đó sẽ tạo thêm sink mới không cần thiết.
+Never use a test program capable of executing arbitrary command strings; that creates an unnecessary new sink.
 
-## 20. Integration test trên executable thật: quan sát ngữ nghĩa, không chỉ argv
+## 20. Integration Tests on the Real Executable: Observing Semantics, Not Just argv
 
-Một test end-to-end tối thiểu cho công cụ `grep` có thể dùng file fixture thuộc sandbox:
+A minimal end-to-end test for `grep` can use a sandboxed fixture file:
 
 ```text
 fixtures/catalog.txt:
@@ -676,30 +676,30 @@ a b
 Đà Nẵng
 ```
 
-Sau khi đã build argv bằng hàm an toàn, test các trường hợp:
+After building argv with the safe function, test cases:
 
-- `"alpha"` → có khớp.
-- `"--help"` → có khớp **nội dung**, không in help.
-- `"a b"` → có khớp đúng chuỗi gồm dấu cách.
-- `"not-present"` → không khớp, theo contract exit `1`.
-- `"-"` → chỉ được xử lý như pattern literal khi nằm sau `-e`; không đổi nguồn dữ liệu sang stdin.
-- Input không hợp lệ như NUL → bị reject trước khi gọi process.
-- File fixture không tồn tại → lỗi kỹ thuật, **không** thành no-match nếu contract yêu cầu phân biệt.
+- `"alpha"` → matches.
+- `"--help"` → matches **content**, does not print help.
+- `"a b"` → matches exact string including space.
+- `"not-present"` → no match, exit `1` per contract.
+- `"-"` → handled as literal pattern only when placed after `-e`; does not switch input source to stdin.
+- Invalid inputs like NUL → rejected before invoking process.
+- Missing fixture file → technical error, **not** no-match if the contract requires distinguishing them.
 
-**Tách các khẳng định:**
+**Separate assertions:**
 
-1. Unit: command builder tạo đúng argv.
-2. Integration: executable coi giá trị là data và trả đúng kết quả.
-3. Security: không có file/network/side effect ngoài sandbox.
-4. API: response, exit classification và logging đúng hợp đồng.
+1. Unit: command builder generates right argv.
+2. Integration: executable treats values as data and returns right results.
+3. Security: no file/network/side effects outside sandbox.
+4. API: response, exit classification, and logging match contract.
 
-Không chạy đối số nguy hiểm có khả năng ghi/xóa dữ liệu trên executable thật trong production. Dùng fixture, quyền hạn chế và command có hành vi vô hại.
+Never run dangerous arguments capable of writing/deleting data on real production executables. Use fixtures, restricted privileges, and benign commands.
 
-## 21. Node.js: kiểm thử spawn arguments
+## 21. Node.js: Testing `spawn` Arguments
 
-Node.js có `spawn(file, args, options)` và `execFile(file, args, ...)`. Khi không yêu cầu shell, chúng giúp tách executable với danh sách argument. Nhưng nếu gọi `exec(commandString)` hoặc bật `shell: true`, ranh giới này không còn được bảo đảm theo cách tương tự.
+Node.js provides `spawn(file, args, options)` and `execFile(file, args, ...)`. Without requesting a shell, they separate the executable from the argument list. Yet calling `exec(commandString)` or enabling `shell: true` removes that boundary guarantee in the same way.
 
-Ví dụ command builder:
+Command builder example:
 
 ```javascript
 const GREP = "/usr/bin/grep";
@@ -728,7 +728,7 @@ function buildGrepSpec(term) {
 }
 ```
 
-Test Node bằng `node:assert/strict`:
+Node tests with `node:assert/strict`:
 
 ```javascript
 const assert = require("node:assert/strict");
@@ -755,15 +755,15 @@ for (const bad of ["", "\0", "\r", "\n", null, {}, 123]) {
 }
 ```
 
-Production cần thêm timeout, quản lý signal/process tree, exit status, tài nguyên và quyền; `stdio: "ignore"` phù hợp ở đây vì `grep -q` không cần output. Đối với command khác, phải xử lý stdout/stderr để tránh deadlock hoặc mất dữ liệu cần thiết.
+Production needs timeouts, signal/process-tree management, exit statuses, resources, and permissions; `stdio: "ignore"` fits here because `grep -q` needs no output. For other commands, handle stdout/stderr to avoid deadlocks or losing needed data.
 
-### 21.1. Windows cần test riêng
+### 21.1. Windows Needs Separate Tests
 
-Node chuyển args thành command line phù hợp nền tảng, nhưng executable Windows có thể parse không theo quy tắc phổ biến. Các trường hợp `.cmd`/`.bat`, `windowsVerbatimArguments` và cách script launcher xử lý quote cần được test riêng trên Windows. Không bật `windowsVerbatimArguments` chỉ để “tránh escape” nếu không hiểu parser đích.
+Node converts args into a platform-appropriate command line, yet Windows executables may parse differently from common rules. `.cmd`/`.bat`, `windowsVerbatimArguments`, and how script launchers handle quotes must be tested specifically on Windows. Never enable `windowsVerbatimArguments` just to "avoid escaping" without understanding the target parser.
 
-## 22. Java: test ProcessBuilder command list
+## 22. Java: Testing `ProcessBuilder` Command Lists
 
-`ProcessBuilder` xây command từ danh sách phần tử. Có thể test **builder của ứng dụng** trước khi start:
+`ProcessBuilder` builds commands from a list of elements. You can test the **application's builder** before starting:
 
 ```java
 import java.util.List;
@@ -825,16 +825,16 @@ class SearchCommandTest {
 }
 ```
 
-Lời gọi thật có thể là `new ProcessBuilder(SearchCommand.build(term)).start()`, nhưng test ở đây chỉ xác minh **cấu trúc command**. Với process thật, phải xử lý `waitFor`, timeout, stream, exit code, quyền và side effect. Tránh test logic Java trên một JVM/OS duy nhất rồi suy ra mọi môi trường giống nhau.
+The real invocation may be `new ProcessBuilder(SearchCommand.build(term)).start()`, yet tests here only verify **command structure**. With real processes, handle `waitFor`, timeouts, streams, exit codes, permissions, and side effects. Avoid testing Java logic on a single JVM/OS and assuming every environment matches.
 
-## 23. Shell script: test boundary giữa positional argument và lệnh
+## 23. Shell Scripts: Testing Boundaries Between Positional Arguments and Commands
 
-Khi buộc phải dùng Bash script cố định, cách an toàn hơn là truyền input qua **positional parameter**, không tạo script source từ dữ liệu:
+When forced to use a fixed Bash script, a safer approach is passing input via **positional parameters**, never building script source from data:
 
 ```bash
 #!/usr/bin/env bash
 
-# Script cố định do đội phát triển kiểm soát.
+# Fixed script controlled by the development team.
 term=$1
 file=/srv/app/catalog.txt
 
@@ -851,24 +851,24 @@ else
 fi
 ```
 
-Các bất biến cần kiểm thử:
+Invariants to test:
 
-- `"$term"` truyền giá trị như **một argument**, không bị word splitting hoặc glob expansion.
-- `-e` giúp pattern bắt đầu bằng `-` không trở thành option của grep.
-- `"$file"` là đường dẫn do server chọn; nếu đường dẫn đến từ input, cần policy riêng.
-- Exit status được lưu **ngay sau** lệnh cần kiểm tra.
-- Kết quả `not-found` được phân biệt với `search-error`.
-- Script không chạy `eval`, không dùng `sh -c "$term"` và không tự dựng lệnh từ chuỗi raw.
+- `"$term"` passes the value as **one argument**, without word splitting or glob expansion.
+- `-e` keeps a dash-prefixed pattern from becoming a `grep` option.
+- `"$file"` is a server-chosen path; if paths come from input, separate policy is required.
+- Exit status is captured **immediately after** the checked command.
+- `not-found` is distinguished from `search-error`.
+- The script never runs `eval`, never uses `sh -c "$term"`, and never builds commands from raw strings.
 
-Dùng `set -e` đơn lẻ hoặc `|| true` không thay kiểm tra hợp đồng exit code. Với pipeline, cần xem `pipefail` và trạng thái từng bước; Bash khác `/bin/sh` ở các tính năng mở rộng.
+Using `set -e` alone or `|| true` does not replace exit-code contract checks. For pipelines, account for `pipefail` and per-stage status; Bash differs from `/bin/sh` in extended features.
 
-**Không phát sinh script test từ text người dùng rồi chạy.** Test shell quoting nên dựa vào một script cố định, argument dữ liệu và fake tool trong sandbox nếu cần.
+**Never generate test scripts from user text and run them.** Shell-quoting tests should rely on a fixed script, data arguments, and a fake tool in a sandbox if needed.
 
-## 24. Thêm property-based testing và fuzzing có ràng buộc
+## 24. Adding Property-Based Testing and Constrained Fuzzing
 
-Các test case thủ công rất quan trọng, nhưng khó bao hết tổ hợp ký tự. Property-based testing có thể sinh giá trị với khoảng trắng, dấu nháy, Unicode, ký tự điều khiển, tiền tố `-` và độ dài biên.
+Manual test cases are vital, yet struggle to cover all character combinations. Property-based testing can generate values with spaces, quotes, Unicode, control characters, `-` prefixes, and boundary lengths.
 
-Một property cho command builder:
+A property for the command builder:
 
 ```text
 For every valid term:
@@ -880,7 +880,7 @@ For every valid term:
   assert len(argv) is constant
 ```
 
-Ví dụ Python + Hypothesis, dành cho test builder thuần:
+Python + Hypothesis example, for pure builder testing:
 
 ```python
 from hypothesis import given, strategies as st
@@ -902,120 +902,120 @@ def test_argv_invariant_for_any_valid_term(term):
     assert len(argv) == 7
 ```
 
-Đây là **property test của cấu trúc argv**, không gọi executable thật với mọi chuỗi ngẫu nhiên. Cần lưu ý:
+This is a **property test of argv structure**, not invoking the real executable on every random string. Keep in mind:
 
-- Randomized test phải có seed/reproducibility và lưu **input tối giản** khi fail.
-- Giới hạn số case/thời gian trong CI.
-- Với integration fuzz, dùng fake executable hoặc sandbox để không thực thi side effect nguy hiểm.
-- Nếu ngôn ngữ/runtime không thể biểu diễn một số ký tự trên OS, phân loại rõ input nào **bị reject** thay vì cố ép chạy.
-- Input được xem là hợp lệ cho builder chưa chắc hợp lệ theo nghiệp vụ; nên có một lớp schema validation trước fuzz argument construction.
+- Randomized tests need seeds/reproducibility and save **minimized failing inputs**.
+- Cap case count/time in CI.
+- For integration fuzzing, use fake executables or sandboxes so no dangerous side effects execute.
+- If a language/runtime cannot represent certain characters on the OS, explicitly classify which inputs **are rejected** rather than forcing execution.
+- Inputs valid for the builder are not necessarily business-valid; maintain a schema validation layer before fuzzing argument construction.
 
-Một số lỗi chỉ xuất hiện ở **hai parser nối tiếp nhau** (ví dụ wrapper + executable). Khi đó cần fuzz từng lớp và kiểm tra ranh giới đầu-cuối, không chỉ kiểm tra mảng argv do code tự tạo.
+Some bugs only appear across **two consecutive parsers** (e.g., wrapper + executable). Fuzz each layer and test end-to-end boundaries, not only the code-constructed argv array.
 
-## 25. Test oracle: xác minh điều gì để tránh false positive?
+## 25. Test Oracles: What to Verify to Avoid False Positives?
 
-Một bảng test có tên “injection payload” có thể dẫn tới kết luận sai nếu **không định nghĩa expected behavior**.
+A test suite labeled "injection payloads" can lead to false conclusions if **expected behavior is undefined**.
 
-| Tín hiệu quan sát | Có đủ kết luận an toàn? | Lý do |
+| Observed signal | Enough to conclude safe? | Reason |
 |---|---|---|
-| HTTP `400` | Không | Có thể bị reject sau khi lệnh đã chạy |
-| Process exit code khác `0` | Không | Side effect ngoài ý định có thể đã xảy ra |
-| Không in output bất thường | Không | Tool vẫn có thể đọc/ghi file hoặc network |
-| `shell=False` | Chưa đủ | Argument/options, response file và path vẫn có grammar riêng |
-| Dùng `--` | Chưa đủ | Không phải tool nào hỗ trợ, parser khác còn tồn tại |
-| Có regex allowlist | Chưa đủ | Regex có thể kiểm tra ký tự nhưng không kiểm tra quyền/chức năng |
-| Builder giữ đúng argv | Một lớp PASS | Còn cần parser thật, quyền và side effect |
-| Integration test trong sandbox | Bằng chứng mạnh hơn | Phải bao phủ trường hợp biên và xác minh tài nguyên bị tác động |
-| Quyền OS tối thiểu | Giảm tác động | Không sửa input bị diễn giải sai thành option |
-| Output đúng schema + exit hợp lệ | Điều kiện cần | Vẫn cần authorization và path scope |
+| HTTP `400` | No | Might be rejected after the command already ran |
+| Non-zero process exit code | No | Unintended side effects may have occurred already |
+| No unusual output printed | No | Tool could still read/write files or network |
+| `shell=False` | Insufficient | Arguments/options, response files, and paths have their own grammars |
+| Uses `--` | Insufficient | Not every tool supports it; other parsers remain |
+| Regex allowlist present | Insufficient | Regex checks characters yet not permissions/features |
+| Builder preserves argv | One layer PASS | Still need real parser, permissions, and side effects |
+| Sandboxed integration test | Stronger evidence | Must cover edge cases and verify touched resources |
+| Least OS privilege | Reduces impact | Does not fix input being parsed as an option |
+| Valid output schema + valid exit | Necessary condition | Still requires authorization and path scoping |
 
-Test nên có cả **assert âm tính** (điều gì tuyệt đối không xảy ra) và **assert dương tính** (chức năng hợp lệ vẫn hoạt động). Chỉ chặn mọi input lạ không phải thiết kế tốt nếu nghiệp vụ yêu cầu hỗ trợ Unicode hoặc tên có dấu nháy.
+Tests should contain both **negative assertions** (what must never happen) and **positive assertions** (valid functionality still works). Blocking every unusual input is poor design if business logic requires Unicode or names with quotes.
 
-## 26. Ma trận test tổng hợp theo boundary
+## 26. Comprehensive Boundary Test Matrix
 
-| Nhóm | Input ví dụ | Test ở tầng nào? | Kỳ vọng |
+| Group | Example input | Tested at which layer? | Expectation |
 |---|---|---|---|
-| Option prefix | `-n`, `--help` | Builder + executable sandbox | Là data hoặc reject trước spawn |
-| End marker | `--` | Builder + parser | Không đổi mode ngoài contract |
-| Response file | `@fixture.txt` | CLI version được hỗ trợ | Không mở response file trái phép |
-| Whitespace | `a b`, tab, newline | Runtime argv probe | Một giá trị hoặc bị reject theo schema |
-| Quotes | `a'b`, `a"b` | Runtime argv probe | Không tạo command/source mới |
-| Metacharacters | `;`, `|`, `&`, `$` | Builder + process spy | Không có shell interpretation |
-| Empty/null | `""`, null, missing | Input validation | Chính sách rõ, không fallback nguy hiểm |
-| NUL | `"\u0000"` | Validation trước spawn | Bị reject |
-| Unicode | Tiếng Việt, emoji, combining | Encoding/OS matrix | Giá trị giữ đúng contract |
-| Path traversal | `../outside` | Path policy + sandbox | Không truy cập ngoài phạm vi |
-| Absolute/UNC path | File ngoài workspace | Authorization/path layer | Bị từ chối nếu không thuộc quyền |
-| URL/protocol | Scheme, redirect lạ | Network policy/integration | Không truy cập network ngoài scope |
-| Length | `max-1`, `max`, `max+1` | Validation + quota | Boundary nhất quán |
-| Exit status | `0`, no-match, error | Adapter/integration | Phân loại đúng |
-| Timeout | Tool treo giả lập | Process lifecycle | Hủy/thu dọn, không retry vô hạn |
-| Stdout/stderr | Output lớn hoặc chứa control chars | Output/log layer | Không tràn bộ nhớ/rò rỉ |
-| Multi-tenant | ID tài nguyên tenant khác | Authorization | Chặn trước khi chạy tool |
-| Stored value | Dữ liệu từ DB/queue | Job/consumer | Không tái tạo command string unsafe |
-| Wrapper | Script cố định gọi tool | Integration | Không che exit/error và không parse lại input |
+| Option prefix | `-n`, `--help` | Builder + sandboxed executable | Treated as data or rejected before spawn |
+| End marker | `--` | Builder + parser | Does not switch modes outside contract |
+| Response file | `@fixture.txt` | Supported CLI version | Cannot open unauthorized response file |
+| Whitespace | `a b`, tab, newline | Runtime argv probe | Single value or rejected per schema |
+| Quotes | `a'b`, `a"b` | Runtime argv probe | Creates no new commands/sources |
+| Metacharacters | `;`, `\|`, `&`, `$` | Builder + process spy | No shell interpretation |
+| Empty/null | `""`, null, missing | Input validation | Explicit policy, no dangerous fallback |
+| NUL | `"\u0000"` | Validation before spawn | Rejected |
+| Unicode | Vietnamese, emoji, combining | Encoding/OS matrix | Value preserved per contract |
+| Path traversal | `../outside` | Path policy + sandbox | No out-of-scope access |
+| Absolute/UNC path | File outside workspace | Authorization/path layer | Denied if unauthorized |
+| URL/protocol | Unusual schemes, redirects | Network policy/integration | No out-of-scope network access |
+| Length | `max-1`, `max`, `max+1` | Validation + quotas | Consistent boundary |
+| Exit status | `0`, no-match, error | Adapter/integration | Classified properly |
+| Timeout | Simulated hanging tool | Process lifecycle | Canceled/cleaned up, no infinite retries |
+| Stdout/stderr | Huge output or control chars | Output/log layer | No memory overflow/leaks |
+| Multi-tenant | Another tenant's resource ID | Authorization | Blocked before running tool |
+| Stored value | Data from DB/queue | Job/consumer | Never rebuilds unsafe command string |
+| Wrapper | Fixed script calling tool | Integration | Does not mask exits/errors or re-parse input |
 
-Khi ghi kết quả test, cần lưu **OS, runtime, phiên bản executable, cấu hình parser và đường gọi**. Một pass trên môi trường Linux không chứng minh hành vi đối với Windows batch script.
+When recording test results, record **OS, runtime, executable version, parser config, and call path**. A pass on Linux does not prove behavior for Windows batch scripts.
 
-## 27. Kiểm thử lỗi, timeout và hậu điều kiện
+## 27. Testing Errors, Timeouts, and Postconditions
 
-Command builder đúng vẫn có thể gây lỗi vận hành hoặc side effect sai phạm vi. Kiểm thử nên mô phỏng:
+Even a right command builder can trigger operational failures or out-of-scope side effects. Tests should simulate:
 
-1. **Executable không tồn tại**: spawn error, không biến thành “không tìm thấy dữ liệu”.
-2. **Permission denied**: lỗi quyền, không tự retry bằng tài khoản admin.
-3. **Exit code không hợp lệ**: fail closed, không tiếp tục bước phụ thuộc.
-4. **Signal/kill**: process bị ngắt, không coi là thành công.
-5. **Timeout**: hủy/thu dọn process theo contract; nếu có child process, kiểm tra lifecycle.
-6. **Output không đúng schema**: dù exit `0` vẫn không dùng kết quả.
-7. **File output chưa hoàn chỉnh**: không đánh dấu job thành công chỉ vì process đã kết thúc.
-8. **Retry sau timeout**: không tạo duplicate side effect khi thao tác không idempotent.
-9. **Concurrent requests**: không ghi đè artifact của request khác.
-10. **Log chứa dữ liệu lạ**: escape/giới hạn, không làm hỏng JSON logs hoặc hiển thị HTML.
+1. **Missing executable:** spawn error, never disguised as "no data found".
+2. **Permission denied:** permission error, never auto-retry under an admin account.
+3. **Invalid exit code:** fail closed, do not proceed to dependent steps.
+4. **Signal/kill:** interrupted process, never treated as success.
+5. **Timeout:** cancel/clean up process per contract; if child processes exist, verify lifecycle.
+6. **Schema-invalid output:** even on exit `0`, discard unusable result.
+7. **Incomplete output file:** do not mark job successful merely because the process exited.
+8. **Retry after timeout:** no duplicate side effects when operations are non-idempotent.
+9. **Concurrent requests:** never overwrite another request's artifacts.
+10. **Logs with unusual data:** escape/bound so JSON logs or HTML views are not corrupted.
 
-Đối với thao tác quan trọng như export, backup hoặc deploy, thêm **hậu điều kiện**: artifact tồn tại tại path thuộc quyền, kích thước/format/checksum đúng, commit/rename thành công và metadata được ghi nhận nhất quán.
+For critical operations like export, backup, or deploy, add **postconditions**: artifact exists at an authorized path, size/format/checksum are right, commit/rename succeeded, and metadata is recorded consistently.
 
-Exit code là **tín hiệu của process**, không thay kiểm tra kết quả cuối cùng.
+An exit code is a **process signal**, not a substitute for verifying final outcomes.
 
-## 28. Authorization và least privilege trong bài test
+## 28. Authorization and Least Privilege in Tests
 
-Một process có thể nhận argument hoàn toàn hợp lệ và trả exit `0`, nhưng vẫn làm việc trên **tài nguyên caller không được phép**. Đây là lỗi phân quyền, có thể đi cùng argument injection.
+A process can receive completely valid arguments and exit `0`, yet operate on **a resource the caller is not permitted to access**. That is an authorization flaw, which may accompany argument injection.
 
-Ví dụ một API nhận `reportId`:
+Example API accepting `reportId`:
 
 ```text
-User gửi reportId
+User sends reportId
        |
        v
-Service tra metadata + kiểm tra owner/tenant
+Service looks up metadata + checks owner/tenant
        |
        v
-Server xác định path đã được phép
+Server determines authorized path
        |
        v
-Command builder tạo argv
+Command builder builds argv
        |
        v
-Process ít quyền đọc/ghi tài nguyên phù hợp
+Low-privilege process reads/writes proper resource
 ```
 
-Test cần xác nhận:
+Tests must confirm:
 
-- Client không tự chỉ định executable hoặc working directory.
-- Một resource ID không thuộc quyền bị **chặn trước spawn**.
-- Tài khoản OS của subprocess chỉ có quyền cần thiết.
-- Exe không có quyền ghi/xóa trên vùng ngoài tác vụ.
-- Đường dẫn/URL được server chọn, không bị thay qua input.
-- File output không thể ghi đè file của tenant khác.
-- Audit record gắn với actor/request mà không lộ secret.
+- Clients cannot specify the executable or working directory.
+- Unauthorized resource IDs are **blocked before spawn**.
+- Subprocess OS account has only necessary privileges.
+- Executable has no write/delete rights outside task scope.
+- Paths/URLs are server-selected, unalterable via input.
+- Output files cannot overwrite another tenant's files.
+- Audit records tie to actor/request without leaking secrets.
 
-**Không coi exit `0` là bằng chứng đã phân quyền.** Cũng không xem việc một path tồn tại là người dùng được phép truy cập path đó.
+**Never treat exit `0` as proof of authorization.** Nor treat a path's existence as proof the user is allowed to access that path.
 
-## 29. Second-order argument injection và job nền
+## 29. Second-Order Argument Injection and Background Jobs
 
-Input có thể được lưu hợp lệ hôm nay nhưng thành argument nguy hiểm khi một job khác dùng lại:
+Input stored validly today can become a dangerous argument when another job reuses it:
 
 ```text
-Request lưu label hoặc filename
+Request saves label or filename
                |
                v
        Database / queue
@@ -1024,38 +1024,38 @@ Request lưu label hoặc filename
          Scheduled job
                |
                v
-  Chuyển label thành command argument
+  Converts label into command argument
                |
                v
-        CLI parser xử lý
+        CLI parser processes
 ```
 
-Một số lỗi thường gặp:
+Common bugs:
 
-- Job đọc tên file lưu trước đó rồi dùng làm path mà không kiểm tra owner.
-- Job ghép label vào một shell command.
-- Job dùng dữ liệu lưu để chọn subcommand/option.
-- Một công cụ sau nâng cấp bắt đầu hiểu prefix `@` hoặc option mới.
-- Bản ghi legacy chứa field không còn đúng schema hiện tại.
+- Job reads a previously stored filename and uses it as a path without checking ownership.
+- Job concatenates a label into a shell command.
+- Job uses stored data to pick subcommands/options.
+- After an upgrade, a tool begins recognizing `@` prefixes or new options.
+- Legacy records contain fields no longer matching the current schema.
 
-Phòng vệ và kiểm thử:
+Defense and testing:
 
-1. Lưu **dữ liệu có schema** và những enum operation được phép, không lưu raw command text.
-2. Validate khi ghi và **validate lại tại lúc sử dụng**, đặc biệt với record cũ.
-3. Builder do server kiểm soát, không đọc tên option/subcommand từ raw string.
-4. Khóa phiên bản/kiểm thử lại khi nâng executable, vì grammar có thể đổi.
-5. Test job/queue với các fixture edge case tương tự HTTP endpoint.
-6. Không giữ nhánh fallback gọi shell raw để “hỗ trợ bản ghi cũ”.
+1. Store **schema-validated data** and permitted operation enums, never raw command text.
+2. Validate on write and **revalidate at time of use**, especially for old records.
+3. Builders are server-controlled, never reading option/subcommand names from raw strings.
+4. Pin versions/re-test when upgrading executables, as grammars can change.
+5. Test jobs/queues with the same edge-case fixtures as HTTP endpoints.
+6. Never keep a raw-shell fallback branch to "support legacy records".
 
-Việc dữ liệu nằm trong database **không làm nó đáng tin hơn đối với CLI parser**.
+Residing in a database **does not make data more trustworthy to a CLI parser**.
 
-## 30. Case study: xuất một báo cáo bằng công cụ CLI
+## 30. Case Study: Exporting a Report via a CLI Tool
 
-### Bối cảnh
+### Context
 
-Một dịch vụ cung cấp chức năng xuất báo cáo. API nhận `reportId`, `format` và `downloadName`; một công cụ nội bộ đảm nhận tạo artifact.
+A service provides report exporting. The API receives `reportId`, `format`, and `downloadName`; an internal tool builds the artifact.
 
-Phiên bản cũ có mã dạng:
+The old version had code like:
 
 ```python
 command = (
@@ -1067,148 +1067,148 @@ command = (
 subprocess.run(command, shell=True)
 ```
 
-### Những vấn đề độc lập
+### Independent Flaws
 
-1. Lệnh được ghép qua shell.
-2. `report_id` có thể bị CLI coi như option/subcommand nếu đặt sai vị trí.
-3. `format` có thể chọn chức năng ngoài enum.
-4. `download_name` bị dùng như output path, có nguy cơ ghi đè tài nguyên.
-5. Không có kiểm tra quyền chủ sở hữu báo cáo.
-6. Không giới hạn output size, timeout và process privilege.
-7. Exit `0` có thể không chứng minh artifact đúng định dạng.
+1. Command concatenated through a shell.
+2. `report_id` can be treated by the CLI as an option/subcommand if misplaced.
+3. `format` can pick features outside the enum.
+4. `download_name` is used as an output path, risking resource overwrites.
+5. No report-owner authorization checks.
+6. No output size limits, timeouts, or process privilege limits.
+7. Exit `0` does not prove a properly formatted artifact.
 
-### Thiết kế cải thiện
+### Improved Design
 
-- API chỉ nhận **reportId có kiểu** và `format` từ enum `pdf/csv`.
-- Service kiểm tra quyền xem/export báo cáo theo tenant.
-- Server tạo một **artifact ID và output path** trong thư mục tạm được quản lý; không dùng `downloadName` làm đường dẫn ghi.
-- Server map `format` sang option cố định trong CLI contract.
-- Nếu công cụ có option `--report-id`, giá trị được truyền như một argument, và parser được kiểm thử với các edge case.
-- Process chạy với tài khoản ít quyền, working directory/environment cố định, timeout và quota.
-- Mã thoát, output format và artifact được kiểm tra; file kết quả được publish qua cơ chế có kiểm soát.
-- `downloadName`, nếu được dùng, chỉ trở thành **metadata hiển thị/Content-Disposition** sau xử lý tên file/header đúng ngữ cảnh, không phải tham số điều khiển filesystem.
-- Log chỉ lưu command template ID, trạng thái, request ID, không lưu raw command string chứa secret.
+- API accepts only **typed `reportId`** and `format` from enum `pdf/csv`.
+- Service checks report view/export permissions per tenant.
+- Server generates an **artifact ID and output path** in a managed temp directory; never uses `downloadName` as a write path.
+- Server maps `format` to fixed options in the CLI contract.
+- If the tool has `--report-id`, the value is passed as one argument and the parser is tested with edge cases.
+- Process runs under a low-privilege account, fixed working directory/environment, timeout, and quotas.
+- Exit code, output format, and artifact are verified; result file is published via a controlled mechanism.
+- `downloadName`, if used, becomes solely **display/Content-Disposition metadata** after context-appropriate filename/header handling, not a filesystem-control parameter.
+- Logs record only command template ID, status, and request ID—never raw command strings holding secrets.
 
-### Ma trận kiểm thử riêng
+### Dedicated Test Matrix
 
-| Request | Kỳ vọng |
+| Request | Expectation |
 |---|---|
-| `format="pdf"` | Map sang export PDF đã định |
-| `format="unknown"` | Reject trước spawn |
-| `reportId` thuộc tenant khác | Reject theo quyền |
-| `downloadName="--help"` | Metadata tên tải không điều khiển CLI |
-| `downloadName="../outside"` | Không thay được output path |
-| `downloadName` có Unicode/khoảng trắng | Header/tên tải được xử lý theo contract |
-| CLI timeout sau khi tạo file tạm | File tạm không bị publish như hoàn tất |
-| CLI trả `0` nhưng artifact sai định dạng | API báo lỗi xử lý, không trả file hỏng |
+| `format="pdf"` | Maps to defined PDF export |
+| `format="unknown"` | Rejected before spawn |
+| `reportId` of another tenant | Rejected per permissions |
+| `downloadName="--help"` | Download name metadata does not steer CLI |
+| `downloadName="../outside"` | Cannot alter output path |
+| `downloadName` with Unicode/spaces | Header/download name handled per contract |
+| CLI times out after creating temp file | Temp file is not published as complete |
+| CLI returns `0` yet artifact is malformed | API reports processing error, does not return corrupt file |
 
-**Điểm học quan trọng:** một lớp kiểm thử argument injection tốt phải đi tới **tác động của lệnh**, chứ không chỉ kiểm tra chuỗi argv.
+**Key lesson:** a good argument-injection test layer reaches **command effects**, not merely checking argv strings.
 
-## 31. Những hiểu nhầm phổ biến
+## 31. Common Misconceptions
 
-### “Đã dùng shell=False thì không còn injection”
+### "Already using `shell=False` means no more injection"
 
-`shell=False` tránh nhiều rủi ro shell interpretation, nhưng executable có thể tự parse option, response file, pattern, script hoặc path. Cần kiểm soát grammar CLI.
+`shell=False` avoids many shell-interpretation risks, yet the executable can still parse options, response files, patterns, scripts, or paths. CLI grammar must be controlled.
 
-### “Chỉ cần chèn -- trước input”
+### "Just insert `--` before input"
 
-`--` có ích khi executable hỗ trợ và đứng đúng vị trí. Nó không chặn response file, path traversal, URL scheme hoặc các parser ngoài lớp option.
+`--` helps when the executable supports it and it sits in the right position. It does not block response files, path traversal, URL schemes, or parsers outside the option layer.
 
-### “Escape dấu nháy là đủ”
+### "Escaping quotes is enough"
 
-Không. Quoting của shell không giải quyết parser option của executable. Ngược lại, muốn giữ một giá trị có dấu nháy hợp lệ, nên truyền argv riêng thay vì thay text thủ công.
+No. Shell quoting does not address the executable's option parser. Conversely, to preserve a valid value containing quotes, pass separate argv rather than manually editing text.
 
-### “Mọi chuỗi bắt đầu dấu - đều phải bị cấm”
+### "Every string starting with `-` must be banned"
 
-Không phải lúc nào cũng đúng. Nếu chức năng tìm kiếm literal cho phép `--help` như nội dung, phải truyền nó như pattern qua API option thích hợp. Validation cần theo nghiệp vụ, không dùng blacklist vô điều kiện.
+Not always right. If a literal search feature allows `--help` as content, pass it as a pattern via an appropriate API option. Validation should follow business rules, not unconditional blacklists.
 
-### “Test payload trả nonzero nghĩa là đã chặn thành công”
+### "Payload test returned nonzero means it was blocked"
 
-Không. Lệnh có thể đã thực hiện side effect rồi mới trả nonzero. Cần assert không có hành động ngoài phạm vi.
+No. The command may have already performed side effects before returning nonzero. Assert no out-of-scope actions occurred.
 
-### “Exit 0 là bằng chứng không có argument injection”
+### "Exit 0 proves there is no argument injection"
 
-Không. Một option ngoài ý định có thể thực thi và trả 0. Test phải xét executable/options và side effect.
+No. An unintended option can execute and return 0. Tests must inspect executables/options and side effects.
 
-### “Một test trên Linux đủ cho Windows”
+### "One test on Linux suffices for Windows"
 
-Không. Quoting, batch-wrapper, command-line parsing, path và filesystem khác nhau; cần ma trận theo OS được hỗ trợ.
+No. Quoting, batch wrappers, command-line parsing, paths, and filesystems differ; maintain matrices per supported OS.
 
-### “Input đã được lưu trong DB là trusted”
+### "Input already saved in DB is trusted"
 
-Không. Second-order argument injection xảy ra khi job lấy dữ liệu cũ và đưa vào CLI parser ở thời điểm khác.
+No. Second-order argument injection occurs when jobs pull old data and pass it into a CLI parser at another time.
 
-### “Regex chỉ cho chữ và số luôn là lời giải”
+### "Regex allowing only letters and digits is always the answer"
 
-Đôi khi policy mã định danh đúng là như vậy, nhưng nhiều use case cần dấu cách, Unicode hoặc ký tự khác. Hơn nữa regex không giải quyết quyền file, option parser hay việc chọn executable.
+Sometimes identifier policies match that, yet many use cases need spaces, Unicode, or other characters. Moreover, regexes do not solve file permissions, option parsers, or executable selection.
 
-### “Unit test command builder là đủ”
+### "Unit testing the command builder is enough"
 
-Builder test là lớp tốt, nhưng cần kiểm thử executable thật và quyền/side effect trong sandbox, đặc biệt khi tool có grammar riêng hoặc thay đổi theo phiên bản.
+Builder tests are a good layer, yet you must test the real executable and permissions/side effects in a sandbox, especially when tools have custom grammars or change across versions.
 
-## 32. Quy trình đưa test argument edge case vào CI
+## 32. Workflow for Integrating Argument Edge-Case Tests into CI
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. **Inventory** các lời gọi `subprocess`, `spawn/execFile`, `ProcessBuilder`, shell script, worker job và wrapper khác.
-2. **Ghi contract** cho mỗi executable: version, fixed options, operand types, exit statuses, side effects và quyền.
-3. **Tách command builder** thành hàm thuần và kiểm tra argv invariants bằng unit tests.
-4. **Dùng fake executable** để kiểm tra ranh giới argv trên các OS/runtime được hỗ trợ.
-5. **Integration test sandbox** với công cụ thật và fixture không có dữ liệu nhạy cảm.
-6. **Test malformed/unauthorized input** để xác nhận reject trước spawn.
-7. **Fuzz/property-based** với ký tự đặc biệt, Unicode, độ dài biên và input thiếu/null.
-8. **Test lỗi vận hành**: spawn failure, timeout, signal, output sai, wrapper/pipeline, permission.
-9. **Test side effects**: file/network/tenant ngoài scope không bị tác động.
-10. **Review thay đổi** khi nâng tool/runtime hoặc thêm option mới; cập nhật test fixtures và chính sách.
-11. **Giám sát production** bằng chỉ số trạng thái và request ID, không cần bật debug command string công khai.
-12. **Lưu regression case** từ mọi lỗi đã sửa vào test suite để tránh tái phát.
+1. **Inventory** calls to `subprocess`, `spawn/execFile`, `ProcessBuilder`, shell scripts, worker jobs, and other wrappers.
+2. **Document contracts** for each executable: version, fixed options, operand types, exit statuses, side effects, and permissions.
+3. **Extract command builders** into pure functions and verify argv invariants with unit tests.
+4. **Use fake executables** to check argv boundaries across supported OSes/runtimes.
+5. **Run sandboxed integration tests** with real tools and fixtures free of sensitive data.
+6. **Test malformed/unauthorized inputs** to confirm rejection before spawn.
+7. **Fuzz/property-test** with special characters, Unicode, boundary lengths, and missing/null inputs.
+8. **Test operational errors:** spawn failures, timeouts, signals, bad outputs, wrappers/pipelines, permissions.
+9. **Test side effects:** out-of-scope files/network/tenants remain untouched.
+10. **Review changes** when upgrading tools/runtimes or adding options; update test fixtures and policies.
+11. **Monitor production** with status metrics and request IDs, without exposing public debug command strings.
+12. **Save regression cases** from every fixed bug in the test suite to prevent recurrence.
 
-Tách test nhanh trong pull request và test tích hợp có sandbox theo lịch nếu cần; **không** chạy fuzz gây stress hoặc lệnh có khả năng thay đổi dữ liệu thật trên production.
+Separate fast tests in pull requests from scheduled sandboxed integration tests if needed; **never** run stress fuzzing or commands capable of altering real data in production.
 
-## 33. Checklist review cuối bài
+## 33. End-of-Lesson Review Checklist
 
-- [ ] Chức năng có cần gọi CLI không, hay thay được bằng API thư viện trực tiếp?
-- [ ] Executable và subcommand được chọn từ hằng số/allowlist do server kiểm soát?
-- [ ] Không dựng `sh -c`, `cmd /c`, PowerShell command string hoặc script text từ raw input?
-- [ ] Mỗi input được truyền như argument đúng kiểu, không bị `split`/interpolation làm lệch ranh giới?
-- [ ] Đã đọc grammar option của executable; có test input bắt đầu `-` và `--`?
-- [ ] Đã kiểm tra công cụ có response-file `@`, cấu hình/plugin/subcommand hoặc parser thứ hai không?
-- [ ] Nếu dùng `--`, đã xác minh hỗ trợ và vị trí đúng cho chính tool này?
-- [ ] Pattern/regex/URL/file path được xử lý theo **ngữ nghĩa dữ liệu** mà use case yêu cầu?
-- [ ] Có test whitespace, quotes, shell metacharacters, newline, Unicode, string rỗng, NUL và độ dài biên?
-- [ ] Có test POSIX và Windows nếu sản phẩm hỗ trợ cả hai?
-- [ ] Đường dẫn và tài nguyên được kiểm tra quyền theo tenant, symlink, traversal, working directory và output location?
-- [ ] Invalid input bị từ chối **trước khi spawn**, không chỉ sau khi executable trả lỗi?
-- [ ] Có unit test builder, argv-probe và integration test tool thật trong sandbox?
-- [ ] Có property-based test và regression case cho parser ambiguity/công cụ mới nâng version?
-- [ ] Có timeout, output size limit, quota và cleanup process tree phù hợp?
-- [ ] Exit status, output schema và hậu điều kiện được kiểm tra độc lập với argv?
-- [ ] Không trả raw stderr, command string, secret hoặc đường dẫn nội bộ ra HTTP response/log công khai?
-- [ ] Process chạy OS account ít quyền và network/filesystem scope tối thiểu?
-- [ ] Có test lỗi quyền, timeout, signal, output sai và side effect một phần?
-- [ ] Job/queue/config đã lưu cũng đi qua builder và validation khi sử dụng?
-- [ ] Test xác minh **không có side effect trái quyền**, không chỉ kỳ vọng response status?
+- [ ] Does the feature truly need a CLI, or can a direct library API replace it?
+- [ ] Are executables and subcommands picked from server-controlled constants/allowlists?
+- [ ] Are `sh -c`, `cmd /c`, PowerShell command strings, or script texts never built from raw input?
+- [ ] Is every input passed as a properly typed argument, never misaligned by `split`/interpolation?
+- [ ] Was the executable's option grammar read; were `-` and `--`-prefixed inputs tested?
+- [ ] Was the tool checked for `@` response files, configs/plugins/subcommands, or secondary parsers?
+- [ ] If using `--`, were support and exact position verified for this specific tool?
+- [ ] Are patterns/regexes/URLs/file paths handled per the **data semantics** required by the use case?
+- [ ] Were whitespace, quotes, shell metacharacters, newlines, Unicode, empty strings, NUL, and boundary lengths tested?
+- [ ] Were both POSIX and Windows tested if the product supports both?
+- [ ] Are paths and resources authorized per tenant, symlinks, traversal, working directory, and output location?
+- [ ] Is invalid input rejected **before spawning**, not merely after the executable errors?
+- [ ] Are there builder unit tests, argv-probe tests, and sandboxed real-tool integration tests?
+- [ ] Are there property-based tests and regression cases for parser ambiguity/new tool versions?
+- [ ] Are timeouts, output size limits, quotas, and process-tree cleanup in place?
+- [ ] Are exit statuses, output schemas, and postconditions verified independently of argv?
+- [ ] Are raw stderr, command strings, secrets, or internal paths kept out of public HTTP responses/logs?
+- [ ] Does the process run under a low-privilege OS account with minimal network/filesystem scope?
+- [ ] Were permission errors, timeouts, signals, malformed outputs, and partial side effects tested?
+- [ ] Do jobs/queues/stored configs also pass through builders and validation when used?
+- [ ] Do tests confirm **no unauthorized side effects**, not just expected response statuses?
 
-## 34. Liên hệ các nhóm injection khác
+## 34. Connections to Other Injection Classes
 
-**Test argument edge case** là ví dụ điển hình của cách tư duy theo **parser cuối cùng** trong module injection prevention.
+**Testing argument edge cases** exemplifies thinking in terms of the **final parser** in the injection prevention module.
 
-| Nhóm | Interpreter hoặc sink | Bất biến cần kiểm thử |
+| Class | Interpreter or sink | Invariant to test |
 |---|---|---|
-| **Argument injection** | CLI option parser, subcommand, response file, path/URL handler | Dữ liệu không biến thành lựa chọn điều khiển hay side effect ngoài quyền |
-| **OS command injection** | Shell interpreter | Dữ liệu không trở thành cú pháp shell; dùng executable/argv tách biệt |
-| **SQL injection** | SQL parser | Giá trị được bind; identifier động từ allowlist |
-| **NoSQL injection** | Filter/update/aggregation DSL | Không chấp nhận operator/tree ngoài schema |
-| **LDAP injection** | LDAP filter hoặc DN parser | Giá trị được escape/bind đúng; field/base được kiểm soát |
-| **XPath/XQuery injection** | XPath/XQuery expression evaluator | Bind biến hoặc cấu trúc expression cố định |
-| **Template injection** | Template engine | Template source đáng tin; dữ liệu không thành template code |
-| **XSS** | HTML/DOM/JavaScript interpreter | Output encode theo ngữ cảnh; markup không bị tạo từ text ngoài |
-| **Prompt injection** | Agent/LLM và tool invocation | Nội dung ngoài không thành chỉ thị; action/schema/authorization được server kiểm tra |
+| **Argument injection** | CLI option parser, subcommand, response file, path/URL handler | Data never turns into control choices or unauthorized side effects |
+| **OS command injection** | Shell interpreter | Data never becomes shell syntax; separate executable/argv |
+| **SQL injection** | SQL parser | Values are bound; dynamic identifiers from allowlist |
+| **NoSQL injection** | Filter/update/aggregation DSL | No out-of-schema operators/trees accepted |
+| **LDAP injection** | LDAP filter or DN parser | Values properly escaped/bound; fields/bases controlled |
+| **XPath/XQuery injection** | XPath/XQuery expression evaluator | Variable binding or fixed expression structure |
+| **Template injection** | Template engine | Trusted template source; data never becomes template code |
+| **XSS** | HTML/DOM/JavaScript interpreter | Context-aware output encoding; no markup built from external text |
+| **Prompt injection** | Agent/LLM and tool invocation | External content never becomes instructions; actions/schemas/authorization server-checked |
 
-Không có một hàm `sanitize(input)` chung giúp loại bỏ mọi rủi ro. Với CLI, phải kiểm tra **parser option và khả năng của executable đích**; với SQL dùng parameterization; với HTML dùng output encoding; với agent giới hạn quyền công cụ và kiểm tra hành động.
+No single `sanitize(input)` function removes every risk. For CLIs, inspect the **option parser and target executable capabilities**; for SQL use parameterization; for HTML use output encoding; for agents restrict tool privileges and verify actions.
 
-## 35. Ghi nhớ
+## 35. Key Takeaways
 
-**Test argument edge case** không chỉ là thử vài chuỗi như `--help` hoặc `;` rồi xem chương trình có crash không. Đó là quá trình kiểm chứng **executable cố định, ranh giới argv không đổi, option/subcommand do server quyết định, dữ liệu/đường dẫn đúng quyền và hậu điều kiện thực tế được xác minh**.
+**Testing argument edge cases** is more than trying a few strings like `--help` or `;` and checking whether the program crashes. It is the process of verifying **fixed executables, intact argv boundaries, server-decided options/subcommands, properly authorized data/paths, and verified real postconditions**.
 
-Bộ kiểm thử tốt bao phủ **ký tự bắt đầu option, response file, chuỗi rỗng/NUL, whitespace, Unicode, path, URL, lỗi process, timeout, output và nhiều OS**, bằng cách kết hợp unit test builder, argv probe, property-based tests và integration test sandbox. Quan trọng nhất, **`shell=False` và exit code `0` chỉ là hai tín hiệu cục bộ**: chúng không thay thế việc hiểu grammar CLI, kiểm soát quyền và xác nhận không có side effect ngoài dự kiến.
+A strong test suite covers **option-leading characters, response files, empty/NUL strings, whitespace, Unicode, paths, URLs, process errors, timeouts, outputs, and multiple OSes**, combining builder unit tests, argv probes, property-based tests, and sandboxed integration tests. Most importantly, **`shell=False` and exit code `0` are only two local signals**: they do not replace understanding CLI grammar, enforcing permissions, and confirming no unintended side effects occurred.

@@ -1,43 +1,43 @@
 # Data pseudonymization
 
-## 1. Giả danh hóa dữ liệu giải quyết vấn đề gì?
+## 1. What problem does data pseudonymization solve?
 
-**Giả danh hóa dữ liệu — data pseudonymization** — thay một hoặc nhiều định danh bằng giá trị thay thế, gọi là pseudonym, để giảm khả năng gắn dữ liệu đang xử lý với danh tính gốc. Chẳng hạn, kho phân tích lưu `learner_pseudo` thay vì email hoặc mã tài khoản vận hành. Cách hiểu này phù hợp với [định nghĩa pseudonymization của NIST](https://csrc.nist.gov/glossary/term/pseudonymization).
+**Data pseudonymization** replaces one or more identifiers with substitute values, called pseudonyms, to reduce the ability to tie processed data back to original identities. For instance, an analytics store holds `learner_pseudo` instead of operational emails or account IDs. This aligns with [NIST's definition of pseudonymization](https://csrc.nist.gov/glossary/term/pseudonymization).
 
-Giả danh hóa hữu ích khi cần phân tích nhiều sự kiện của cùng một chủ thể nhưng phần lớn bên xử lý không cần biết người đó là ai. Tuy nhiên, việc bỏ tên và email không tự làm dữ liệu trở thành vô danh. Bảng ánh xạ, khóa bí mật, quyền gọi dịch vụ biến đổi hoặc dữ liệu phụ trợ vẫn có thể giúp nhận ra chủ thể.
+Pseudonymization helps when multiple events of the same subject must be analyzed while most processors do not need to know who that person is. However, dropping names and emails does not automatically make data anonymous. Mapping tables, secret keys, permission to call transformation services, or auxiliary data can still identify subjects.
 
-Trong chương Data protection của module yêu cầu bảo mật, câu hỏi chính là: **ai được phép liên kết dữ liệu nào, trong phạm vi nào, bằng cơ chế nào và phải chứng minh điều đó ra sao?** Chọn một hàm biến đổi chỉ là một phần của câu trả lời.
+In the Data protection chapter of the security requirements module, the main question is: **who is permitted to link which data, within what scope, by what mechanism, and how must that be proven?** Picking a transformation function is only part of the answer.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt giả danh hóa với che hiển thị, mã hóa và ẩn danh hóa.
-- Chọn phạm vi ổn định của pseudonym theo mục đích xử lý và mô hình đe dọa.
-- Đặc tả bảo vệ khóa, bảng ánh xạ và quyền tái định danh.
-- Viết yêu cầu có thể kiểm thử cho pipeline dữ liệu, vòng đời và ứng phó sự cố.
+- Distinguish pseudonymization from display masking, encryption, and anonymization.
+- Choose pseudonym stability scope based on processing purpose and threat model.
+- Specify protections for keys, mapping tables, and re-identification permissions.
+- Write testable requirements for data pipelines, lifecycle, and incident response.
 
-Mọi tên, định danh, thời hạn và ngưỡng trong ví dụ dưới đây thuộc một hệ thống giả định; chúng không phải ngưỡng áp dụng chung.
+All names, identifiers, durations, and thresholds in the examples below belong to a hypothetical system; they are not universal thresholds.
 
-## 2. Phân biệt các khái niệm dễ nhầm
+## 2. Distinguish easily confused concepts
 
-| Khái niệm | Mục tiêu minh họa | Điều cần kiểm chứng |
+| Concept | Illustrative objective | What needs verification |
 |---|---|---|
-| Giả danh hóa | Phân tích theo chủ thể mà không cung cấp định danh gốc cho analyst | Phạm vi liên kết, thông tin bổ sung và quyền truy cập có bị giới hạn thực tế không? |
-| Che hiển thị — masking | Giao diện chỉ hiện một phần địa chỉ hoặc số điện thoại | API, export, DOM và log có còn lộ giá trị đầy đủ không? |
-| Mã hóa | Bảo vệ nội dung bằng khóa | Ai có thể giải mã và dữ liệu có bị giải mã tại nơi không cần thiết không? |
-| Ẩn danh hóa — anonymization | Giảm khả năng nhận diện theo mô hình rủi ro của việc sử dụng hoặc công bố dữ liệu | Có đánh giá khả năng nhận diện và liên kết bằng dữ liệu khác không? |
-| Phân quyền | Quyết định chủ thể nào được đọc hoặc thực hiện hành động | Quyền có được kiểm tra trên từng tài nguyên và tenant không? |
+| Pseudonymization | Analyze by subject without giving analysts original identifiers | Are linkage scope, auxiliary info, and access rights actually constrained? |
+| Display masking | UI shows only part of an address or phone number | Do APIs, exports, DOM, and logs still expose full values? |
+| Encryption | Protect content with keys | Who can decrypt, and is data decrypted where unnecessary? |
+| Anonymization | Reduce identifiability per risk model of data use or publication | Were identifiability and linkage with other data assessed? |
+| Authorization | Decide which subject may read or perform actions | Are permissions checked per resource and tenant? |
 
-Các biện pháp có thể phối hợp. Ví dụ, bảng ánh xạ được mã hóa; analyst chỉ được đọc tập dữ liệu đã giả danh; giao diện vận hành còn che bớt pseudonym khi không cần xem đầy đủ.
+Measures can work together. For example, mapping tables are encrypted; analysts read only pseudonymized datasets; operational UIs also mask pseudonyms when full display is unnecessary.
 
-Pseudonym không phải access token. Biết `learner_pseudo` không được mặc nhiên cho phép xem hồ sơ học viên. Một API nhận pseudonym vẫn phải xác thực, phân quyền và kiểm tra tenant như các API khác.
+A pseudonym is not an access token. Knowing `learner_pseudo` must not grant access to a learner's profile. An API accepting pseudonyms still requires authentication, authorization, and tenant checks like any other API.
 
-Cũng không nên coi mọi mã nội bộ là pseudonym có mức bảo vệ phù hợp. Mã tài khoản dùng chung giữa CRM, URL công khai, log và kho phân tích có thể trở thành cầu nối danh tính rất thuận tiện.
+Nor should every internal code be treated as a properly protected pseudonym. Account IDs shared across CRM, public URLs, logs, and analytics warehouses become convenient identity bridges.
 
-## 3. Tình huống: phân tích tiến độ học tập
+## 3. Scenario: learning progress analytics
 
-Một nền tảng học tập muốn đo tỷ lệ hoàn thành khóa học theo tuần. Nhóm phân tích cần nối sự kiện của cùng học viên trong một tenant, nhưng không cần email, tên thật hoặc mã tài khoản của hệ thống vận hành.
+A learning platform wants to measure weekly course completion rates. Analysts need to join events for the same learner within a tenant, without needing emails, real names, or operational account IDs.
 
-Sự kiện đầu vào minh họa:
+Illustrative input event:
 
 ```json
 {
@@ -50,7 +50,7 @@ Sự kiện đầu vào minh họa:
 }
 ```
 
-Dữ liệu đích minh họa:
+Illustrative target record:
 
 ```json
 {
@@ -62,96 +62,96 @@ Dữ liệu đích minh họa:
 }
 ```
 
-`ps_v3_example_only` chỉ minh họa định dạng, không phải đầu ra mật mã hợp lệ. Việc chuyển thời điểm sang tuần là một bước giảm độ chi tiết riêng, không phải tác dụng tự động của pseudonymization.
+`ps_v3_example_only` only illustrates formatting, not valid cryptographic output. Converting timestamps to weeks is a separate granularity-reduction step, not an automatic effect of pseudonymization.
 
-Các quyết định cần chốt trước khi triển khai:
+Decisions to lock before implementation:
 
-1. Pseudonym có ổn định trong toàn bộ báo cáo theo dõi tiến độ hay chỉ trong một đợt phân tích?
-2. Cùng tài khoản ở hai tenant có được liên kết không?
-3. Có được nối dữ liệu học tập với chiến dịch marketing không?
-4. Ai được phép tìm tài khoản gốc khi cần hỗ trợ hoặc điều tra?
-5. Bản export, bản sao lưu và môi trường kiểm thử được xử lý ra sao?
+1. Is the pseudonym stable across all progress-tracking reports or only within one analysis run?
+2. May the same account across two tenants be linked?
+3. May learning data be joined with marketing campaigns?
+4. Who is allowed to look up the original account for support or investigation?
+5. How are exports, backups, and test environments handled?
 
-Nếu yêu cầu nghiệp vụ chỉ cần số đếm theo nhóm, nên xem xét xuất dữ liệu tổng hợp thay vì tạo một tập dữ liệu cấp cá nhân có pseudonym ổn định. Không tạo khả năng liên kết dài hạn chỉ vì kỹ thuật đó thuận tiện.
+If business requirements need only group counts, consider outputting aggregated data instead of creating a person-level dataset with stable pseudonyms. Do not introduce long-term linkability merely because the technique is convenient.
 
-## 4. Mô hình đe dọa và thông tin bổ sung
+## 4. Threat model and auxiliary information
 
-Giả danh hóa phải gắn với một đối thủ và một ranh giới bảo vệ cụ thể. Không có một bảo đảm duy nhất bao phủ mọi khả năng xâm phạm.
+Pseudonymization must tie to a specific adversary and protection boundary. No single guarantee covers every compromise scenario.
 
-| Mã rủi ro | Tình huống | Hệ quả cần hạn chế |
+| Risk code | Scenario | Consequences to limit |
 |---|---|---|
-| R1 | Người nhận lấy được bản export đã giả danh | Nhận diện bằng định danh còn sót hoặc dữ liệu phụ trợ |
-| R2 | Người xử lý biết danh sách email hoặc số điện thoại có khả năng xuất hiện | Đoán đầu vào và đối chiếu pseudonym |
-| R3 | Hai bên cùng nhận pseudonym ổn định toàn hệ thống | Nối hai tập dữ liệu ngoài mục đích đã duyệt |
-| R4 | Tài khoản analyst gọi được dịch vụ ánh xạ hoặc đọc khóa | Tái định danh hàng loạt |
-| R5 | Pipeline lỗi và tự chuyển sang xuất dữ liệu gốc | Lộ định danh tại kho hoặc vùng trung gian |
-| R6 | Khôi phục backup hoặc chạy lại dữ liệu cũ | Làm sống lại mapping đã xóa hoặc liên kết đã bị hạn chế |
-| R7 | Cạnh tranh, va chạm hoặc chuẩn hóa sai | Gộp nhầm dữ liệu của hai chủ thể hoặc tách một chủ thể thành nhiều hồ sơ |
+| R1 | Recipient obtains pseudonymized export | Identification via leftover identifiers or auxiliary data |
+| R2 | Processor knows a list of likely emails or phone numbers | Guessing inputs and matching pseudonyms |
+| R3 | Two parties receive the same system-wide stable pseudonym | Joining two datasets beyond approved purpose |
+| R4 | Analyst account calls mapping service or reads keys | Bulk re-identification |
+| R5 | Pipeline fails and falls back to outputting original data | Identifier leakage in destination stores or staging |
+| R6 | Backup restore or old data replay | Resurrecting deleted mappings or restricted linkages |
+| R7 | Race conditions, collisions, or wrong normalization | Merging two subjects' data or splitting one subject into multiple profiles |
 
-Tài sản cần bảo vệ gồm định danh gốc, bảng ánh xạ, khóa, quyền gọi biến đổi, quyền tái định danh, chính tập dữ liệu đã giả danh và metadata giúp nối các tập dữ liệu.
+Assets needing protection include original identifiers, mapping tables, keys, transformation-call permissions, re-identification permissions, the pseudonymized dataset itself, and metadata aiding joins across datasets.
 
-**Quasi-identifier** là thuộc tính có thể hỗ trợ nhận diện khi kết hợp với thuộc tính khác; xem [định nghĩa của NIST](https://csrc.nist.gov/glossary/term/quasi_identifier). Trong ví dụ này, thời điểm học quá chi tiết, khóa học ít người tham gia hoặc mô tả tự do có thể làm một bản ghi dễ được đối chiếu với thông tin bên ngoài.
+A **quasi-identifier** is an attribute that can aid identification when combined with other attributes; see [NIST's definition](https://csrc.nist.gov/glossary/term/quasi_identifier). In this example, overly fine study timestamps, small courses, or free-text descriptions can make a record easy to match against external info.
 
-Do đó, yêu cầu không dừng ở việc đổi `accountId`. Cần đánh giá toàn bộ tập trường, khả năng nối dữ liệu và điều kiện truy cập. Nếu đối thủ chiếm cả kho phân tích lẫn kho ánh xạ, giả danh hóa bằng mapping không còn cung cấp ranh giới đã kỳ vọng giữa hai kho.
+Therefore, requirements do not stop at swapping `accountId`. Evaluate the entire field set, joinability, and access conditions. If an adversary compromises both the analytics store and mapping vault, mapping-based pseudonymization no longer provides the expected boundary between them.
 
-## 5. Phạm vi pseudonym là một quyết định kiến trúc
+## 5. Pseudonym scope is an architectural decision
 
-### 5.1. Tính ổn định và khả năng liên kết
+### 5.1. Stability and linkability
 
-Pseudonym ổn định giúp nối sự kiện theo thời gian, đồng thời cũng cho phép người nhận theo dõi cùng một chủ thể lâu hơn. Hai mục tiêu này phải được đánh đổi rõ ràng.
+Stable pseudonyms enable joining events over time, while also letting recipients track the same subject longer. These two goals require an explicit trade-off.
 
-Một profile có thể quy định:
+A profile might specify:
 
 ```text
-scope = tenant + mục đích đã duyệt + thế hệ dữ liệu
+scope = tenant + approved purpose + data generation
 ```
 
-Ví dụ, `learning-progress` và `marketing-analysis` là hai mục đích riêng. Nếu không có quyền nối hai mục đích, hệ thống phải dùng namespace, khóa hoặc mapping tách biệt phù hợp, đồng thời kiểm soát các đường nối khác.
+For example, `learning-progress` and `marketing-analysis` are two separate purposes. Without permission to join both purposes, the system must use separate namespaces, keys, or mappings accordingly, while controlling other join paths.
 
-Đổi pseudonym giữa hai tập dữ liệu chỉ loại bỏ một cầu nối trực tiếp. Các thuộc tính còn lại vẫn có thể cho phép liên kết; không tuyên bố rằng pseudonym khác nhau đồng nghĩa với hoàn toàn không thể nối dữ liệu.
+Changing pseudonyms between two datasets removes only one direct bridge. Remaining attributes may still allow linkage; do not claim different pseudonyms mean datasets are impossible to link.
 
-### 5.2. Ai quyết định scope?
+### 5.2. Who decides the scope?
 
-Dịch vụ tin cậy phải xác định tenant và purpose từ danh tính workload cùng policy. Không nhận nguyên giá trị `purpose` do người gọi tùy ý gửi rồi cấp pseudonym cho bất kỳ miền nào.
+A trusted service must determine tenant and purpose from workload identity and policy. Do not blindly accept caller-supplied `purpose` values and issue pseudonyms for arbitrary domains.
 
-Nếu analyst có thể gọi profile của một phòng ban khác với mọi định danh họ đoán được, việc tách profile gần như mất ý nghĩa.
+If an analyst can invoke another department's profile with any identifier they guess, separating profiles loses nearly all meaning.
 
-Cần đặc tả cả môi trường. Không dùng khóa, mapping hoặc pseudonym ổn định của production để tạo dữ liệu thử nghiệm nếu mục tiêu là cô lập môi trường phát triển khỏi danh tính thật.
+Environments must also be specified. Do not use production keys, mappings, or stable pseudonyms to create test data if the goal is isolating dev environments from real identities.
 
-### 5.3. Thay đổi định danh gốc
+### 5.3. Changes to original identifiers
 
-Email có thể thay đổi hoặc được cấp lại. Nếu mục tiêu là theo dõi cùng một tài khoản qua thời gian, đầu vào thường nên là định danh tài khoản ổn định trong hệ thống nguồn có thẩm quyền, thay vì email.
+Emails can change or be reassigned. If the goal is tracking the same account over time, input should usually be the stable internal account ID from the authoritative source rather than email.
 
-Phải xác định cách xử lý merge, split, xóa rồi tạo lại tài khoản và chuyển tenant. Không gộp hai chủ thể chỉ vì cùng chuỗi email xuất hiện ở các thời điểm khác nhau.
+Specify handling for merges, splits, account deletion followed by recreation, and tenant transfers. Never merge two subjects simply because the same email string appeared at different times.
 
-## 6. Chọn cơ chế theo nhu cầu, không chỉ theo tên thuật toán
+## 6. Choose mechanisms by need, not by algorithm name alone
 
-ENISA phân tích nhiều kỹ thuật và chính sách giả danh hóa, cùng các tấn công như dò từ điển và vét cạn; xem [Pseudonymisation techniques and best practices](https://www.enisa.europa.eu/publications/pseudonymisation-techniques-and-best-practices). Những lựa chọn dưới đây là thiết kế minh họa cho tình huống học tập, cần được cụ thể hóa theo mô hình rủi ro của từng hệ thống.
+ENISA analyzes pseudonymization techniques and policies alongside attacks such as dictionary probing and brute force; see [Pseudonymisation techniques and best practices](https://www.enisa.europa.eu/publications/pseudonymisation-techniques-and-best-practices). Choices below are illustrative designs for the learning scenario and must be tailored to each system's risk model.
 
-| Cơ chế | Phù hợp khi | Điều phải đặc tả thêm |
+| Mechanism | Suitable when | Additional requirements to specify |
 |---|---|---|
-| Token ngẫu nhiên và kho ánh xạ | Cần định danh thay thế ổn định và tra ngược có kiểm soát | Sinh ngẫu nhiên an toàn, duy nhất, tính nhất quán, quyền truy cập mapping |
-| HMAC trên định danh có ngữ cảnh | Cần tái tạo pseudonym ổn định mà không duy trì mapping cho việc biến đổi | Khóa bí mật, domain separation, chuẩn hóa đầu vào, giới hạn dịch vụ biến đổi |
-| Biến đổi bằng mã hóa có quản lý khóa | Có nhu cầu khôi phục đầu vào bằng quyền giải mã | Profile mã hóa, quản lý khóa, xác thực ngữ cảnh và kiểm soát giải mã |
-| Hash trực tiếp định danh dễ đoán | Không đủ để đáp ứng mục tiêu chống đoán trong ví dụ này | Phải thay đổi thiết kế thay vì chỉ kéo dài chuỗi hash |
+| Random token and mapping vault | Need stable substitute IDs with controlled reverse lookup | Cryptographic randomness, uniqueness, consistency, mapping access control |
+| Context-scoped HMAC over identifier | Need repeatable stable pseudonyms without storing mappings for transforms | Secret key, domain separation, input normalization, transform service restrictions |
+| Key-managed encryption transform | Need input recovery via decryption permission | Cryptographic profile, key management, context auth, decryption controls |
+| Direct hash of predictable identifiers | Insufficient to resist guessing in this example | Must change design rather than lengthening hash output |
 
-### 6.1. Vì sao `SHA-256(email)` không đủ?
+### 6.1. Why `SHA-256(email)` is insufficient
 
-Một bên biết các email có thể thử hash từng email rồi đối chiếu. Họ không cần đảo ngược thuật toán hash để tìm ra một giá trị có khả năng khớp.
+A party knowing candidate emails can hash each email and compare. They do not need to invert the hash function to find a likely match.
 
-Thêm một salt công khai không ngăn bên có salt thử lại từng ứng viên. Salt có thể phục vụ mục tiêu riêng trong một thiết kế, nhưng không được mô tả như một khóa bí mật mà người nhận không có.
+Adding a public salt does not stop anyone holding the salt from testing candidates. Salts can serve specific purposes in a design, but must not be described as a secret key recipients lack.
 
-Không tự xây dựng công thức `hash(secret + identifier)` rồi coi tương đương một cấu trúc keyed hash chuẩn. Nếu chọn HMAC, dùng thư viện mật mã và profile đã duyệt; [RFC 2104](https://www.rfc-editor.org/rfc/rfc2104.html#section-2) mô tả cấu trúc HMAC dựa trên hàm hash và khóa bí mật.
+Never invent `hash(secret + identifier)` and treat it as equivalent to a standard keyed-hash construction. If choosing HMAC, use vetted cryptographic libraries and approved profiles; [RFC 2104](https://www.rfc-editor.org/rfc/rfc2104.html#section-2) defines HMAC construction from hash functions and secret keys.
 
-### 6.2. HMAC cũng cần ranh giới sử dụng
+### 6.2. HMAC also needs usage boundaries
 
-HMAC không có thao tác giải mã để trả lại đầu vào. Tuy nhiên, bên có khóa có thể tính pseudonym cho các ứng viên rồi đối chiếu. Bên không có khóa nhưng được gọi dịch vụ biến đổi tùy ý cũng có thể khai thác dịch vụ như một oracle để thử các định danh.
+HMAC has no decryption operation returning the input. However, a party holding the key can compute pseudonyms for candidates and compare. A party without the key allowed to call the transform service arbitrarily can also exploit it as an oracle to probe identifiers.
 
-Vì vậy, bảo vệ khóa mà để API biến đổi mở rộng cho analyst vẫn không đạt mục tiêu R2 và R4. Rate limit hỗ trợ hạn chế lạm dụng; quyền gọi và phạm vi dữ liệu nguồn mới là các điều kiện thiết yếu của contract.
+Thus, protecting the key while leaving a transform API open to analysts still fails R2 and R4. Rate limits help curb abuse; call permissions and source-data scoping are essential parts of the contract.
 
-## 7. Ví dụ profile HMAC có phạm vi
+## 7. Example scoped HMAC profile
 
-Profile minh họa chọn HMAC-SHA-256 với khóa bí mật 256 bit được sinh bởi cơ chế mật mã, dùng toàn bộ đầu ra 256 bit và mã hóa thành base64url. Đây là một lựa chọn cho ví dụ, không phải tuyên bố mọi bài toán đều cần cùng tham số.
+The illustrative profile chooses HMAC-SHA-256 with a cryptographically generated 256-bit secret key, using the full 256-bit output encoded in base64url. This is a choice for the example, not a claim that every problem needs the same parameters.
 
 ```text
 createPseudonym(workloadIdentity, sourceRecord):
@@ -173,98 +173,98 @@ createPseudonym(workloadIdentity, sourceRecord):
     return policy.publicVersionPrefix + base64url(tag)
 ```
 
-Mã giả thể hiện contract, không phải triển khai thư viện. `lengthPrefixedUtf8Encode` biểu diễn từng trường có độ dài rõ ràng, tránh nhập nhằng như ghép `ab` với `c` và ghép `a` với `bc`. Chuẩn hóa, encoding và phiên bản phải được thống nhất giữa các producer.
+Pseudocode shows the contract, not a library implementation. `lengthPrefixedUtf8Encode` encodes each field with explicit length, avoiding ambiguities like concatenating `ab` + `c` vs. `a` + `bc`. Normalization, encoding, and versioning must match across producers.
 
-Những yêu cầu cần đi cùng profile:
+Accompanying requirements for the profile:
 
-- Không ghi khóa vào source code, cấu hình công khai, tập dữ liệu đích hoặc log.
-- Không xuất raw key cho consumer; quyền sử dụng khóa được giới hạn theo workload và profile.
-- Tenant, purpose và phiên bản được xác định theo policy tin cậy.
-- Không tự cắt ngắn đầu ra để phù hợp cột dữ liệu khi chưa đánh giá va chạm.
-- Không biến pseudonym thành bằng chứng xác thực hoặc quyền truy cập.
-- Có test vector cho encoding và tính ổn định của cùng profile.
+- Never write keys into source code, public configs, target datasets, or logs.
+- Never export raw keys to consumers; key usage permissions are scoped by workload and profile.
+- Tenant, purpose, and version are determined from trusted policy.
+- Do not truncate outputs to fit database columns without evaluating collisions.
+- Never turn pseudonyms into authentication proof or access credentials.
+- Maintain test vectors for encoding and stability within the same profile.
 
-Kiểm tra “hai đầu vào khác nhau cho hai đầu ra khác nhau” trên một tập mẫu không chứng minh hoàn toàn không có va chạm. Độ dài đầu ra, quy mô dữ liệu dự kiến và hậu quả va chạm phải nằm trong thiết kế.
+Checking “two distinct inputs produce two distinct outputs” on a sample set does not prove zero collisions. Output length, expected data scale, and collision impact belong in the design.
 
-Nếu vẫn cần tìm lại danh tính từ pseudonym, phải chỉ ra nguồn tra cứu có thẩm quyền hoặc một mapping được quản lý. Không thêm một endpoint “giải mã HMAC”, vì HMAC không cung cấp chức năng đó.
+If identity lookup from a pseudonym is still needed, point to an authoritative lookup source or managed mapping. Do not add an “HMAC decrypt” endpoint, since HMAC provides no such operation.
 
-## 8. Ví dụ kho ánh xạ cho token ngẫu nhiên
+## 8. Example mapping vault for random tokens
 
-Một phương án khác cấp token ngẫu nhiên trong mỗi scope và lưu quan hệ với chủ thể gốc. Contract của ví dụ yêu cầu cùng chủ thể trong cùng scope nhận một token ổn định, còn scope khác có mapping riêng.
+Another approach issues random tokens per scope and stores the relationship to the original subject. The example contract requires the same subject within the same scope to receive one stable token, while different scopes have separate mappings.
 
 ```text
 (scope, internalSubject) -> randomPseudonym
 (scope, randomPseudonym) -> protectedSourceReference
 ```
 
-Token có thể được sinh từ 128 bit ngẫu nhiên bằng CSPRNG trong profile minh họa. Kích thước này không thay thế kiểm tra duy nhất ở kho ánh xạ. Hai request cạnh tranh không được tạo hai mapping đang hoạt động cho cùng chủ thể nếu contract yêu cầu ổn định.
+Tokens can be generated from 128 random bits using a CSPRNG in the illustrative profile. That size does not replace uniqueness checks in the vault. Two concurrent requests must not create two active mappings for the same subject when stability is required.
 
-Luồng cấp phát cần bảo đảm:
+Issuance flow must guarantee:
 
-1. Xác thực workload và xác định scope được phép.
-2. Tìm mapping hiện hành trong kho được bảo vệ.
-3. Nếu chưa có, sinh ứng viên bằng CSPRNG và tạo mapping nguyên tử.
-4. Áp dụng ràng buộc duy nhất cho cả chủ thể trong scope và token trong scope theo thiết kế lưu trữ.
-5. Nếu xung đột do request khác đã tạo mapping, trả mapping đã được xác lập; nếu token va chạm với chủ thể khác, sinh lại theo giới hạn đã định.
-6. Nếu không hoàn tất được, dừng xử lý hoặc cách ly bản ghi; không trả định danh gốc làm giá trị thay thế.
+1. Authenticate workload and determine permitted scope.
+2. Look up active mapping in the protected vault.
+3. If absent, generate a CSPRNG candidate and create the mapping atomically.
+4. Enforce uniqueness constraints for both `(scope, subject)` and `(scope, token)` per storage design.
+5. On conflict because another request created the mapping, return the established mapping; if a token collides with another subject, regenerate within defined bounds.
+6. If unable to complete, halt processing or quarantine the record; never return original identifiers as fallback values.
 
-Cột tra cứu và chỉ mục trong vault cũng là dữ liệu nhạy cảm. Mã hóa một cột nhưng để một bản sao định danh gốc trong index, cache hoặc log vẫn làm lộ đường liên kết.
+Lookup columns and indexes in the vault are also sensitive data. Encrypting one column while leaving an original-identifier copy in an index, cache, or log still leaks the linkage path.
 
-Cần quyết định cách backup, khôi phục, sao chép và truy cập khẩn cấp cho cả vault. Chỉ chuyển mapping sang một database khác nhưng dùng cùng tài khoản có toàn quyền với kho phân tích chưa tạo được sự tách biệt như yêu cầu.
+Decide backup, recovery, replication, and emergency access for the vault as well. Moving mappings into another database while sharing a full-privilege account with the analytics store achieves no real separation.
 
-## 9. Kiến trúc tách dữ liệu và quyền tái định danh
+## 9. Data separation architecture and re-identification permissions
 
 ```mermaid
 flowchart LR
-    S[Hệ thống nguồn có định danh] --> P[Dịch vụ giả danh hóa]
-    P --> Q[Kiểm tra schema và policy]
-    Q --> A[Kho phân tích đã giả danh]
-    P --> V[Kho ánh xạ nếu profile cần]
-    P --> K[Dịch vụ quản lý khóa]
+    S[Source system with identifiers] --> P[Pseudonymization service]
+    P --> Q[Schema and policy validation]
+    Q --> A[Pseudonymized analytics store]
+    P --> V[Mapping vault if required by profile]
+    P --> K[Key management service]
     AN[Analyst] --> A
-    OP[Người xử lý được ủy quyền] --> R[Luồng tái định danh có kiểm soát]
+    OP[Authorized handler] --> R[Controlled re-identification flow]
     R --> V
-    R --> AU[Audit được bảo vệ]
+    R --> AU[Protected audit]
 ```
 
-Sơ đồ không ngụ ý mọi profile đều cần vault. Với HMAC, dịch vụ vẫn phụ thuộc nguồn định danh và quyền dùng khóa; với token ngẫu nhiên, vault là thành phần trọng yếu của việc duy trì liên kết.
+The diagram does not imply every profile needs a vault. With HMAC, the service still depends on identifier sources and key usage permissions; with random tokens, the vault is critical for maintaining linkage.
 
-Một ma trận quyền minh họa:
+An illustrative permission matrix:
 
-| Vai trò/workload | Đọc tập phân tích | Gửi dữ liệu nguồn để biến đổi | Tra ngược danh tính | Quản lý khóa |
+| Role/workload | Read analytics dataset | Submit source data to transform | Reverse-lookup identity | Key management |
 |---|---|---|---|---|
-| Analyst | Theo dataset được cấp | Không | Không | Không |
-| Pipeline đã được cấp profile | Không mặc định có quyền tùy ý | Chỉ nguồn và scope đã cấp | Không | Chỉ thao tác mật mã cần thiết |
-| Nhân sự xử lý vụ việc | Theo nhu cầu vụ việc | Không mặc định | Theo case, mục đích và thời hạn | Không |
-| Quản trị khóa | Không mặc định | Không mặc định | Không mặc định | Theo nhiệm vụ quản trị |
+| Analyst | Per granted dataset | No | No | No |
+| Profile-granted pipeline | Not broadly by default | Only granted sources and scope | No | Only needed crypto operations |
+| Case handler | Per case needs | Not by default | Per case, purpose, and duration | No |
+| Key administrator | Not by default | Not by default | Not by default | Per admin duties |
 
-Tách nhiệm vụ phải được thực thi bằng IAM, tài khoản dịch vụ, policy khóa và quyền mạng hoặc dữ liệu phù hợp. Đặt tên vai trò khác nhau không đủ nếu một tài khoản có thể tự cấp tất cả các quyền đó.
+Separation of duties must be enforced via IAM, service accounts, key policies, and network/data permissions. Giving roles different names is insufficient if one account can grant itself all those permissions.
 
-Luồng tái định danh cần ràng buộc vào case ID, mục đích, tenant, số lượng bản ghi và người yêu cầu. Hoạt động có rủi ro cao có thể yêu cầu xác thực tăng cường hoặc phê duyệt độc lập theo policy. Phản hồi chỉ trả thông tin cần cho vụ việc, không mặc nhiên xuất cả mapping.
+Re-identification flows must bind to case ID, purpose, tenant, record count, and requester. High-risk operations may require step-up authentication or independent approval per policy. Responses return only info needed for the case, never bulk-exporting the mapping.
 
-## 10. Pipeline, logging và hành vi khi lỗi
+## 10. Pipelines, logging, and failure behavior
 
-### 10.1. Schema đích phải là allowlist
+### 10.1. Target schemas must be allowlisted
 
-Không sao chép mọi trường từ đầu vào rồi chỉ xóa `email`. Một trường mới như `supportComment`, `profileUrl` hoặc `deviceDescription` có thể đưa định danh vào kho mà code biến đổi không biết.
+Do not copy all input fields and merely drop `email`. A new field like `supportComment`, `profileUrl`, or `deviceDescription` can inject identifiers into the store without the transform code knowing.
 
-Yêu cầu nên quy định schema đầu ra theo allowlist, quản lý thay đổi schema và đánh giá lại trường tự do. Lọc tên cột chỉ là một kiểm tra; định danh có thể nằm trong nội dung một trường được phép.
+Requirements should enforce allowlisted output schemas, schema change management, and re-evaluation of free-text fields. Filtering column names is only one check; identifiers can sit inside permitted fields' contents.
 
-Trong ví dụ, trường `email`, `accountId` và địa chỉ IP đầy đủ không có trong schema phân tích tiến độ đã duyệt. Nếu một mục đích khác thật sự cần các trường này, phải đi qua quyết định riêng và có kiểm soát tương ứng.
+In the example, `email`, `accountId`, and full IP address are absent from the approved progress-analytics schema. If another purpose truly needs them, it must go through a separate decision and matching controls.
 
-### 10.2. Không fallback sang dữ liệu gốc
+### 10.2. Never fall back to original data
 
-Khi dịch vụ khóa, vault hoặc policy không sẵn sàng, pipeline phải dừng hoặc đưa bản ghi vào vùng cách ly có bảo vệ. Không xuất `accountId` vào `learnerPseudo`, không dùng một khóa mặc định và không hash tạm bằng công thức khác mà consumer không biết.
+When the key service, vault, or policy is unavailable, the pipeline must stop or place records in protected quarantine. Never emit `accountId` into `learnerPseudo`, use a default key, or temporarily hash with an ad-hoc formula unknown to consumers.
 
-Vùng cách ly, dead-letter queue, payload retry và file tạm có thể chứa dữ liệu gốc. Chúng cần quyền truy cập, mã hóa, thời hạn lưu và quy trình xóa phù hợp với dữ liệu nguồn.
+Quarantine areas, dead-letter queues, retry payloads, and temp files can hold original data. They need access controls, encryption, retention periods, and deletion workflows matching source data.
 
-### 10.3. Log không trở thành kho ánh xạ thứ hai
+### 10.3. Logs must not become a second mapping vault
 
-Tránh log đồng thời định danh gốc và pseudonym. Không ghi raw payload, key material hoặc response tái định danh vào trace thông thường.
+Avoid logging original identifiers and pseudonyms together. Never write raw payloads, key material, or re-identification responses into ordinary traces.
 
-Audit có thể ghi sự kiện, workload hoặc người thao tác, profile, phiên bản policy, case ID, kết quả và mã lý do. Pseudonym trong audit cũng có thể hỗ trợ liên kết nên vẫn cần giới hạn truy cập và retention.
+Audits can record the event, workload or operator, profile, policy version, case ID, outcome, and reason code. Pseudonyms in audits can still aid linkage and therefore still require access restrictions and retention limits.
 
-Ví dụ sự kiện không chứa danh tính gốc:
+Example event without original identities:
 
 ```yaml
 eventType: REIDENTIFICATION_REQUEST_EVALUATED
@@ -278,54 +278,54 @@ reasonCode: PURPOSE_NOT_AUTHORIZED
 correlationId: trace-demo-913
 ```
 
-Nếu audit bắt buộc không ghi được, hành vi của thao tác tái định danh phải được định nghĩa trước. Không để một yêu cầu “mọi lần tra ngược đều có audit” bị bỏ qua chỉ vì hệ thống log lỗi.
+If mandatory auditing fails to record, behavior of the re-identification operation must be defined beforehand. Do not let a requirement that “every reverse lookup is audited” be bypassed simply because logging fails.
 
-## 11. Vòng đời: rotation, xóa và phục hồi
+## 11. Lifecycle: rotation, deletion, and recovery
 
-### 11.1. Phân biệt các loại thay khóa
+### 11.1. Distinguish types of key rotation
 
-Thay khóa bọc hoặc khóa mã hóa bảo vệ vault có thể giữ nguyên pseudonym nếu dữ liệu ánh xạ không đổi. Đổi khóa HMAC dùng tạo pseudonym thường làm đổi đầu ra cho cùng đầu vào.
+Rotating a wrapping or storage-encryption key protecting a vault can preserve pseudonyms if mapping data stays unchanged. Rotating an HMAC key used to generate pseudonyms typically changes outputs for the same input.
 
-Vì vậy, một yêu cầu “rotate key mỗi chu kỳ” phải nói rõ loại khóa, ảnh hưởng tới dữ liệu lịch sử và cách chuyển phiên bản. Không gộp mọi thao tác thay khóa vào một hành vi chung.
+Thus, a requirement to “rotate keys periodically” must specify key type, historical data impact, and version migration. Do not collapse all key rotations into one generic behavior.
 
-Nếu consumer cần nối dữ liệu cũ và mới, cơ chế chuyển đổi chính là một cầu nối nhạy cảm. Cần giới hạn người dùng, phạm vi và thời hạn của cầu nối; không xuất đồng thời hai thế hệ pseudonym cho mọi bên chỉ để thuận tiện migration.
+If consumers need to bridge old and new data, the conversion mechanism itself is a sensitive bridge. Constrain its users, scope, and lifetime; never publish two pseudonym generations simultaneously to everyone just for migration convenience.
 
-### 11.2. Retention và xóa
+### 11.2. Retention and deletion
 
-Phải có chính sách riêng cho dữ liệu nguồn, dataset đã giả danh, mapping, khóa, audit, file trung gian và backup. Giữ mapping lâu hơn dataset có thể không cần thiết; xóa mapping sớm hơn nhu cầu hợp lệ có thể làm mất khả năng hỗ trợ hoặc sửa dữ liệu.
+Maintain separate policies for source data, pseudonymized datasets, mappings, keys, audits, intermediate files, and backups. Keeping mappings longer than datasets may be unnecessary; deleting mappings earlier than legitimate need can break support or data correction.
 
-Xóa một mapping không tự chứng minh dataset đã trở thành vô danh. Các bản sao mapping, nguồn khác, thuộc tính gián tiếp hoặc pseudonym được dùng chung vẫn có thể cho phép liên kết.
+Deleting a mapping does not prove the dataset is anonymous. Copies of mappings, other sources, indirect attributes, or shared pseudonyms can still allow linkage.
 
-Hủy một khóa HMAC dùng chung để xử lý yêu cầu của một chủ thể có thể ảnh hưởng toàn bộ scope, và cũng không xóa những đầu ra đã phát hành. Cần thiết kế quy trình tìm, xóa hoặc hạn chế bản ghi theo yêu cầu cụ thể thay vì coi hủy khóa là thao tác xóa theo từng người.
+Destroying a shared HMAC key to fulfill one subject's request can impact an entire scope and still fails to remove already-published outputs. Design workflows to find, delete, or restrict records per request rather than treating key destruction as per-person deletion.
 
-### 11.3. Khôi phục và xử lý sự cố
+### 11.3. Recovery and incident handling
 
-Phục hồi backup phải tái áp dụng các quyết định xóa, thu hồi quyền và phiên bản policy liên quan trước khi đưa dữ liệu trở lại phục vụ. Một bản backup còn mapping không được vô tình mở lại luồng tra ngược đã bị loại bỏ.
+Backup restores must reapply deletions, permission revocations, and relevant policy versions before returning data to service. A backup still holding mappings must not inadvertently reopen removed reverse-lookup paths.
 
-Khi nghi lộ khóa hoặc vault, quy trình cần xác định scope bị ảnh hưởng, chặn quyền lạm dụng, bảo toàn bằng chứng, đánh giá dữ liệu đã xuất và quyết định tạo thế hệ pseudonym mới. Tạo thế hệ mới không thu hồi được bản export cũ đã ra khỏi quyền kiểm soát.
+When suspecting key or vault compromise, procedures must identify affected scope, block abused permissions, preserve evidence, assess exported data, and decide on creating a new pseudonym generation. Creating a new generation does not recall old exports that already left control.
 
-Phải thử khôi phục trong môi trường được cô lập. Không dùng thao tác restore như một đường đưa mapping production vào tài khoản phát triển có quyền rộng hơn.
+Test restores in isolated environments. Never use restore operations as a shortcut to bring production mappings into broader-privilege dev accounts.
 
-## 12. Chuyển rủi ro thành yêu cầu có thể nghiệm thu
+## 12. Turning risks into verifiable requirements
 
-Một yêu cầu đầy đủ nên nêu: đối tượng dữ liệu, mục đích, chủ thể được phép, ranh giới thực thi, hành vi khi lỗi, thước đo và bằng chứng. Không chỉ ghi “dữ liệu phải được pseudonymize”.
+A complete requirement should state: data subject/object, purpose, permitted principals, enforcement boundary, failure behavior, metrics, and evidence. Never just write “data must be pseudonymized.”
 
-Bộ yêu cầu dưới đây thuộc tình huống phân tích tiến độ học tập:
+The requirement set below belongs to the learning progress analytics scenario:
 
-| ID | Yêu cầu | Rủi ro và bằng chứng nghiệm thu |
+| ID | Requirement | Risks and acceptance evidence |
 |---|---|---|
-| PSEUDO-01 | Dataset tiến độ chỉ chứa các trường trong schema đã duyệt; không chứa định danh trực tiếp đã bị loại khỏi mục đích | R1, R5; kiểm schema và dữ liệu canary ở đầu ra cùng các nhánh lỗi |
-| PSEUDO-02 | Pseudonym ổn định trong cùng tenant, purpose và thế hệ; không dùng chung namespace giữa các scope cần tách | R3; test vector theo scope và rà soát các đường nối khác |
-| PSEUDO-03 | Profile tạo pseudonym và nguồn đầu vào được cấp theo workload; analyst không có quyền biến đổi tùy ý | R2, R4; kiểm policy thực tế và thử gọi với workload không được cấp |
-| PSEUDO-04 | Khóa và vault không nằm trong quyền đọc của consumer dataset; chỉ workload được cấp mới dùng thao tác cần thiết | R4; đối chiếu IAM, policy khóa, quyền database và thử truy cập bị từ chối |
-| PSEUDO-05 | Cấp token ngẫu nhiên bảo đảm mapping ổn định và duy nhất theo contract dù có request cạnh tranh | R7; kiểm trạng thái commit qua nhiều worker và thử xung đột |
-| PSEUDO-06 | Lỗi khóa, vault hoặc policy phải dừng xuất dữ liệu hoặc cách ly; không thay bằng định danh gốc | R5; fault injection trên từng phụ thuộc và kiểm kho đích, log, queue |
-| PSEUDO-07 | Tái định danh chỉ được thực hiện theo tenant, case và purpose hợp lệ, có audit theo policy | R4; ca được phép, bị từ chối, quyền hết hạn và audit không khả dụng |
-| PSEUDO-08 | Mỗi dataset có profile và phiên bản biến đổi xác định; migration không phát tán cầu nối ngoài người được cấp | R3, R6; kiểm manifest, consumer và dữ liệu hai thế hệ |
-| PSEUDO-09 | Chính sách retention, xóa và restore bao phủ cả mapping, dữ liệu trung gian và backup | R1, R6; diễn tập xóa và khôi phục theo phạm vi đã công bố |
-| PSEUDO-10 | Trước khi mở dataset cho bên nhận mới hoặc thêm thuộc tính có khả năng nhận diện, phải đánh giá lại rủi ro liên kết | R1, R3; hồ sơ thay đổi schema và đánh giá dữ liệu phụ trợ theo mô hình bên nhận |
+| PSEUDO-01 | Progress dataset contains only fields in approved schema; excludes direct identifiers removed from purpose | R1, R5; inspect schema and canary markers in outputs and error branches |
+| PSEUDO-02 | Pseudonyms are stable within same tenant, purpose, and generation; namespaces are not shared across separated scopes | R3; scoped test vectors and audit of alternate join paths |
+| PSEUDO-03 | Pseudonym profiles and input sources are granted per workload; analysts have no arbitrary transform permission | R2, R4; inspect effective policies and call with ungranted workloads |
+| PSEUDO-04 | Keys and vaults are excluded from dataset consumers' read rights; only granted workloads use needed operations | R4; reconcile IAM, key policies, DB permissions, and denied-access tests |
+| PSEUDO-05 | Random-token issuance guarantees stable, unique mappings per contract even under concurrent requests | R7; verify committed state across workers and force conflicts |
+| PSEUDO-06 | Key, vault, or policy failures halt publication or quarantine; never substitute original identifiers | R5; fault injection per dependency and inspect destination stores, logs, queues |
+| PSEUDO-07 | Re-identification executes only for valid tenant, case, and purpose with policy-compliant audit | R4; allowed, denied, expired-permission, and audit-unavailable cases |
+| PSEUDO-08 | Each dataset has a defined profile and transform version; migrations never expose bridges outside authorized users | R3, R6; inspect manifests, consumers, and dual-generation datasets |
+| PSEUDO-09 | Retention, deletion, and restore policies cover mappings, intermediate data, and backups | R1, R6; deletion and restore drills across published scope |
+| PSEUDO-10 | Before opening datasets to new recipients or adding identifying attributes, re-assess linkage risk | R1, R3; schema change records and auxiliary-data evaluation per recipient model |
 
-Ví dụ đặc tả chi tiết hơn cho một yêu cầu:
+More detailed specification example for one requirement:
 
 ```yaml
 id: PSEUDO-06
@@ -346,46 +346,46 @@ evidence:
 owner: data-platform
 ```
 
-Một canary không xuất hiện chỉ chứng minh ca thử đó không làm lộ giá trị đã cài, chưa chứng minh mọi kiểu định danh đều bị loại. Cần phối hợp kiểm tra schema, quyền, đường dữ liệu và các ca đại diện theo rủi ro.
+A missing canary only proves that test case did not leak the planted value; it does not prove all identifier types are excluded. Combine schema checks, permissions, data paths, and risk-representative cases.
 
-Các mục tiêu thời gian phải được gắn với kiến trúc. Chẳng hạn, nếu yêu cầu quyền tái định danh hết hiệu lực trên mọi instance trong tối đa 5 phút sau thu hồi, phải tính đến cache quyền, phiên đang hoạt động và credential của workload; không chỉ cập nhật một dòng policy ở nguồn.
+Timing goals must tie to architecture. For example, if requiring re-identification permissions to expire across all instances within at most 5 minutes of revocation, account for permission caches, active sessions, and workload credentials; do not merely update one policy row at the source.
 
-## 13. Ma trận kiểm thử và bằng chứng
+## 13. Test and evidence matrix
 
-Đây là các tiêu chí thiết kế kiểm thử, chưa phải kết quả QA của một triển khai cụ thể.
+These are test design criteria, not QA results of a specific implementation.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Cùng chủ thể, cùng profile hợp lệ, xử lý ở hai worker | Cùng pseudonym theo contract ổn định |
-| Cùng chủ thể nhưng tenant hoặc purpose khác cần cô lập | Không tái sử dụng cùng mapping/profile dùng chung; vector kiểm thử cho đầu ra theo scope |
-| Người gọi sửa tenant hoặc purpose trong payload | Không vượt qua scope được cấp bởi policy |
-| Analyst đọc vault, dùng khóa hoặc gọi API biến đổi | Bị từ chối ở điểm thực thi tương ứng |
-| Analyst dùng pseudonym làm ID trên API hồ sơ | Không nhận dữ liệu nếu không có quyền trên tài nguyên |
-| Hai yêu cầu tạo mapping cho cùng chủ thể chạy đồng thời | Chỉ một mapping hiệu lực theo contract |
-| Cơ chế sinh token trả ứng viên va chạm trong test | Không gán chung token cho hai chủ thể; retry có giới hạn hoặc lỗi an toàn |
-| Email thay đổi nhưng định danh tài khoản có thẩm quyền không đổi | Hành vi liên kết đúng profile đã công bố |
-| Xuất hiện trường mới hoặc PII trong trường tự do | Bị chặn, loại bỏ hoặc xử lý theo policy đã đặc tả trước khi xuất |
-| Vault, dịch vụ khóa hoặc policy lỗi | Không có đầu ra sử dụng định danh gốc để thay thế |
-| Luồng retry, dead-letter, crash và debug | Không phát tán dữ liệu gốc ngoài vùng được phép |
-| Tái định danh có case hợp lệ hoặc sai tenant | Chỉ trường hợp đủ điều kiện được trả thông tin tối thiểu |
-| Quyền tra ngược hết hạn hoặc bị thu hồi | Bị từ chối trong ngân sách thời gian đã đặc tả |
-| Rotation và migration giữa hai thế hệ | Consumer đúng phiên bản; cầu nối chỉ hiện diện trong phạm vi được cấp |
-| Restore backup sau khi có quyết định xóa/hạn chế | Quyết định được tái áp dụng trước khi phục vụ dữ liệu |
-| Kết hợp thuộc tính còn lại với dữ liệu phụ trợ trong đánh giá được phép | Rủi ro còn lại được ghi nhận và xử lý theo tiêu chí chia sẻ |
+| Same subject, same valid profile, processed on two workers | Same pseudonym per stability contract |
+| Same subject, different tenant or purpose needing isolation | Does not reuse shared mapping/profile; test vectors confirm scoped output |
+| Caller alters tenant or purpose in payload | Does not exceed policy-granted scope |
+| Analyst reads vault, uses keys, or calls transform API | Denied at corresponding enforcement point |
+| Analyst passes pseudonym as ID on profile API | Receives no data without resource permissions |
+| Two requests create mapping for same subject concurrently | Only one mapping effective per contract |
+| Token generator returns colliding candidate in test | Does not assign same token to two subjects; bounded retry or safe failure |
+| Email changes while authoritative account ID stays unchanged | Linkage behavior matches published profile |
+| New field or PII in free-text field appears | Blocked, stripped, or handled per specified policy before output |
+| Vault, key service, or policy fails | No output substitutes original identifiers |
+| Retry, dead-letter, crash, and debug flows | No original data leaks outside permitted zones |
+| Re-identification with valid case or wrong tenant | Only eligible case receives minimal info |
+| Reverse-lookup permission expires or is revoked | Denied within specified time budget |
+| Rotation and migration across two generations | Consumers use right version; bridge exists only within granted scope |
+| Backup restore after deletion/restriction decision | Decisions reapplied before serving data |
+| Combining remaining attributes with auxiliary data in permitted assessment | Residual risk recorded and handled per sharing criteria |
 
-Bằng chứng phải lấy ở đúng ranh giới. Một API trả `403` không chứng minh analyst không có đường đọc vault qua database, snapshot hoặc tài khoản vận hành khác. Một file đầu ra sạch cũng không chứng minh log và vùng trung gian sạch.
+Evidence must come from the right boundary. An API returning `403` does not prove analysts lack vault access via databases, snapshots, or other operational accounts. A clean output file also does not prove logs and staging areas are clean.
 
-Đối với dữ liệu dùng cho công bố hoặc chia sẻ rộng, cần đánh giá rủi ro theo mô hình chia sẻ và khả năng tái nhận diện thay vì dựa vào tên gọi “đã giả danh”. [NIST SP 800-188](https://csrc.nist.gov/pubs/sp/800/188/final) trình bày cách tiếp cận quản trị và đánh giá cho de-identification, trong đó có lựa chọn mô hình chia sẻ và thước đo rủi ro.
+For data intended for publication or wide sharing, assess risk by sharing model and re-identification likelihood rather than relying on the label “pseudonymized.” [NIST SP 800-188](https://csrc.nist.gov/pubs/sp/800/188/final) presents governance and evaluation approaches for de-identification, including sharing models and risk metrics.
 
-## 14. Những lỗi đặc tả thường gặp
+## 14. Common specification mistakes
 
-- **“Băm mọi email là xong.”** Thiếu mô hình đoán đầu vào, quyền gọi biến đổi và kiểm soát các trường khác.
-- **“Một pseudonym chung tiện cho mọi phòng ban.”** Tạo khả năng nối mục đích ngoài nhu cầu đã duyệt.
-- **“Vault ở server khác nên đã tách quyền.”** Chưa kiểm tài khoản chung, backup, IAM và quyền quản trị khóa.
-- **“HMAC không đảo ngược nên không thể nhận diện.”** Bỏ qua dò ứng viên qua khóa hoặc oracle và dữ liệu phụ trợ.
-- **“Rotate khóa không ảnh hưởng báo cáo.”** Chưa phân biệt khóa bảo vệ vault với khóa sinh pseudonym.
-- **“Không có tên nên đưa production vào môi trường test được.”** Chưa đánh giá mapping, khóa, hành vi và khả năng nối với production.
-- **“Xóa mapping là dữ liệu tự trở thành vô danh.”** Bỏ qua bản sao, dữ liệu gián tiếp và những đường nối khác.
-- **“Pseudonym khó đoán nên API không cần kiểm quyền.”** Nhầm định danh với credential và phân quyền.
+- **“Just hash all emails.”** Lacks input-guessing model, transform-call permissions, and controls on other fields.
+- **“One shared pseudonym is convenient for all departments.”** Creates purpose-linking capability beyond approved needs.
+- **“Vault is on another server so permissions are separated.”** Fails to check shared accounts, backups, IAM, and key admin rights.
+- **“HMAC is irreversible so identification is impossible.”** Ignores candidate probing via keys or oracles and auxiliary data.
+- **“Key rotation does not affect reports.”** Fails to distinguish vault-protection keys from pseudonym-generation keys.
+- **“No names means production data can go into test.”** Fails to evaluate mappings, keys, behavior, and production linkage.
+- **“Deleting mappings makes data anonymous.”** Ignores copies, indirect data, and other join paths.
+- **“Pseudonyms are hard to guess so APIs need no permission checks.”** Confuses identifiers with credentials and authorization.
 
-Một đặc tả tốt giữ được đúng khả năng liên kết cần cho nghiệp vụ, đồng thời chỉ rõ ai bị ngăn nhận diện, thông tin nào phải được giữ riêng và bảo đảm nào vẫn phải tồn tại khi lỗi, migration hoặc restore. Khi các điều kiện đó được liên kết với rủi ro và bằng chứng nghiệm thu, giả danh hóa trở thành một yêu cầu bảo vệ dữ liệu có thể triển khai và kiểm chứng.
+A good specification preserves exactly the linkability needed by the business while stating who is prevented from identifying subjects, which information must stay isolated, and which guarantees hold across errors, migrations, and restores. When those conditions tie to risks and acceptance evidence, pseudonymization becomes an implementable, verifiable data protection requirement.

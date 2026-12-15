@@ -1,224 +1,224 @@
-# Knowledge factor trong MFA: yếu tố người dùng biết và cách quản lý an toàn
+# Knowledge Factor in MFA: What Users Know and How to Manage It Safely
 
-**Knowledge factor (yếu tố kiến thức)** là nhóm yếu tố xác thực dựa trên **thông tin bí mật mà chủ thể biết**, thường được diễn đạt là *something you know*. Ví dụ điển hình gồm **mật khẩu (password)**, **cụm mật khẩu (passphrase)** và **mã PIN** trong những ngữ cảnh phù hợp. Trong **Multi-Factor Authentication (MFA)**, knowledge factor có thể được kết hợp với yếu tố thuộc nhóm khác, chẳng hạn một authenticator mật mã mà người dùng sở hữu, nhằm giảm khả năng kẻ tấn công đăng nhập chỉ bằng thông tin bí mật bị lộ.
+**Knowledge factor** is an authentication factor category based on **secret information that the principal knows**, commonly expressed as *something you know*. Typical examples include **passwords**, **passphrases**, and **PINs** in appropriate contexts. In **Multi-Factor Authentication (MFA)**, a knowledge factor can be combined with a factor from another category—such as a cryptographic authenticator the user possesses—to reduce the likelihood of an attacker logging in solely with exposed secret information.
 
-Tuy nhiên, **hai câu hỏi bí mật không tạo ra hai yếu tố MFA**, và **mật khẩu cộng PIN riêng biệt cũng không tự trở thành MFA** nếu cả hai đều chỉ là thông tin cần ghi nhớ. Chất lượng của MFA phụ thuộc vào **loại yếu tố, mức độc lập của các authenticator, cách ràng buộc với chủ thể, khả năng chống lừa đảo và an toàn của quy trình khôi phục**.
+However, **two secret questions do not create two MFA factors**, and **a password plus a separate PIN also do not automatically become MFA** if both are merely information to memorize. The quality of MFA depends on **factor types, authenticator independence, binding to the principal, phishing resistance, and the security of the recovery process**.
 
-Bài học thuộc chương **MFA** của mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, tìm hiểu quản lý vòng đời danh tính IAM theo mô hình **Joiner–Mover–Leaver**. Khi Joiner, người dùng được xác minh danh tính, tạo tài khoản và đăng ký phương thức xác thực. Khi Mover, chính sách và mức yêu cầu xác thực có thể thay đổi theo vai trò hoặc đặc quyền. Khi Leaver, tài khoản và các đường truy cập phải bị thu hồi phù hợp, bao gồm cả phiên và token đã cấp. Những thành phần **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ và kiểm toán** tạo thành ngữ cảnh vận hành cho knowledge factor.
+This lesson belongs to the **MFA** chapter of module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, which covers IAM identity lifecycle management under the **Joiner–Mover–Leaver** model. During Joiner, users undergo identity proofing, account creation, and authentication method enrollment. During Mover, authentication policies and requirement levels may change according to role or privilege. During Leaver, accounts and access paths must be appropriately revoked, including issued sessions and tokens. Components such as **IdP, SSO, SCIM, RBAC/ABAC, service accounts, and auditing** form the operational context for knowledge factors.
 
-**Điểm cốt lõi:** Knowledge factor là một cách chứng minh quyền kiểm soát tài khoản, **không phải bằng chứng đủ để xác minh nhân thân pháp lý, cũng không phải quyết định cấp quyền**. Phải phân biệt **identity proofing**, **authentication** và **authorization** trong toàn bộ vòng đời IAM.
+**Core point:** A knowledge factor is a way of proving account control, **not sufficient evidence to verify legal identity, nor an authorization decision**. One must distinguish **identity proofing**, **authentication**, and **authorization** across the entire IAM lifecycle.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa knowledge factor và phân biệt với **possession factor** (*something you have*) và **inherence factor** (*something you are*).
-2. Nhận biết password, passphrase, PIN và câu hỏi bảo mật; đánh giá được vai trò và giới hạn của từng loại.
-3. Giải thích vì sao **hai bước yêu cầu cùng nhóm kiến thức** không được coi là MFA thực sự.
-4. Mô tả một luồng đăng nhập có knowledge factor tại **IdP/SSO** và bước bổ sung yếu tố khác khi chính sách yêu cầu.
-5. Phân tích rủi ro phishing, credential stuffing, password spraying, lộ cơ sở dữ liệu mật khẩu và chiếm quy trình reset.
-6. Trình bày nguyên tắc chọn, truyền, lưu, kiểm chứng và thay đổi mật khẩu mà không làm lộ bí mật.
-7. Liên hệ vòng đời của authenticator với **Joiner–Mover–Leaver**, tài khoản dịch vụ, RBAC/ABAC và quản lý phiên/token.
-8. Thiết kế thông báo lỗi, kênh hỗ trợ và chỉ số kiểm toán vừa hữu ích vừa không tiết lộ dữ liệu nhạy cảm.
+1. Define the knowledge factor and distinguish it from the **possession factor** (*something you have*) and the **inherence factor** (*something you are*).
+2. Recognize passwords, passphrases, PINs, and security questions; evaluate the role and limitations of each type.
+3. Explain why **two steps requesting the same knowledge category** are not considered true MFA.
+4. Describe a login flow involving a knowledge factor at an **IdP/SSO** and adding another factor when policy requires.
+5. Analyze risks of phishing, credential stuffing, password spraying, password database leaks, and reset-process hijacking.
+6. Present principles for choosing, transmitting, storing, verifying, and changing passwords without exposing secrets.
+7. Connect authenticator lifecycle with **Joiner–Mover–Leaver**, service accounts, RBAC/ABAC, and session/token management.
+8. Design error messages, support channels, and audit metrics that are both useful and avoid leaking sensitive data.
 
-## 2. Knowledge factor là gì và chứng minh được điều gì?
+## 2. What is a knowledge factor and what does it prove?
 
-Giả sử hệ thống có một tài khoản thuộc về nhân viên An. Khi An nhập mật khẩu, hệ thống xác thực kiểm tra **người đang thao tác có cung cấp đúng bí mật gắn với tài khoản** hay không. Nếu kiểm tra thành công, hệ thống có một tín hiệu về quyền kiểm soát tài khoản, nhưng chưa thể suy ra chắc chắn người gõ mật khẩu là An: mật khẩu có thể bị đánh cắp, chia sẻ hoặc lừa cung cấp.
+Suppose a system has an account belonging to employee An. When An enters a password, the authentication system checks **whether the acting person supplies the exact secret bound to the account**. If the check succeeds, the system receives a signal of account control, yet cannot definitively conclude that the person typing the password is An: passwords can be stolen, shared, or tricked out of a user.
 
-Cần tách các khái niệm:
+Concepts must be separated:
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Examples |
 |---|---|---|
-| **Identity proofing** | Người đăng ký là ai và cơ sở xác minh đáng tin cậy đến đâu? | Xác minh danh tính trong onboarding |
-| **Identity/account** | Bí mật hoặc authenticator gắn với account nào? | `personId=P-1042` ánh xạ với account IdP |
-| **Knowledge factor** | Người đang xác thực có biết bí mật đã đăng ký không? | Mật khẩu hoặc PIN phù hợp ngữ cảnh |
-| **MFA** | Có bằng chứng từ hơn một nhóm yếu tố phù hợp không? | Mật khẩu + khóa bảo mật được sử dụng đúng giao thức |
-| **Authorization** | Account đã xác thực được làm gì? | Đọc báo cáo theo vai trò và dự án |
-| **Session/token** | Sau khi xác thực, khả năng truy cập được duy trì thế nào? | Cookie phiên, access token có thời hạn |
+| **Identity proofing** | Who is the registrant and how trustworthy is the verification basis? | Identity verification during onboarding |
+| **Identity/account** | Which account is the secret or authenticator bound to? | `personId=P-1042` mapped to an IdP account |
+| **Knowledge factor** | Does the authenticating person know the registered secret? | Password or context-appropriate PIN |
+| **MFA** | Is there evidence from more than one appropriate factor category? | Password + security key used via proper protocol |
+| **Authorization** | What is the authenticated account permitted to do? | Reading reports per role and project |
+| **Session/token** | After authentication, how is access maintained? | Session cookie, time-limited access token |
 
-**Biết đúng mật khẩu không mặc nhiên làm cho mọi tài nguyên được phép truy cập.** Ứng dụng vẫn phải áp RBAC/ABAC ở tầng nghiệp vụ/API. Tương tự, khi tài khoản của Leaver đã bị vô hiệu hóa, việc người đó còn nhớ mật khẩu không được trở thành lý do cho phép đăng nhập.
+**Knowing the right password does not automatically permit access to every resource.** Applications must still enforce RBAC/ABAC at the business/API layer. Similarly, when a Leaver's account has been disabled, the fact that they still remember the password must never become a reason to allow login.
 
-### 2.1. Các nhóm yếu tố xác thực
+### 2.1. Authentication factor categories
 
-| Nhóm | Ý nghĩa | Ví dụ | Điểm cần lưu ý |
+| Category | Meaning | Examples | Points to note |
 |---|---|---|---|
-| **Knowledge** | Thông tin bí mật người dùng biết | Password, passphrase, PIN | Có thể bị đoán, tái sử dụng, lừa tiết lộ |
-| **Possession** | Thiết bị hoặc authenticator người dùng kiểm soát | Khóa bảo mật vật lý, thiết bị giữ khóa riêng, ứng dụng tạo mã OTP | Cần bảo vệ khỏi mất/chiếm thiết bị, sao chép hoặc relay tùy cơ chế |
-| **Inherence** | Đặc điểm sinh trắc của cá nhân | Dấu vân tay, khuôn mặt trong thiết kế được phép | Có sai số, rủi ro riêng tư; thường dùng để mở khóa authenticator cục bộ |
+| **Knowledge** | Secret information the user knows | Password, passphrase, PIN | Can be guessed, reused, tricked into disclosure |
+| **Possession** | Device or authenticator the user controls | Physical security key, private-key device, OTP-generating app | Must be protected against loss/theft, copying, or relay depending on mechanism |
+| **Inherence** | Biometric characteristic of an individual | Fingerprint, face in permitted designs | Has error rates, privacy risks; often used to unlock an authenticator locally |
 
-Một mã dùng một lần **được sinh từ authenticator sở hữu** thường đóng vai trò bằng chứng của possession, dù người dùng phải *đọc và nhập mã*. Việc dùng tay gõ một con số không biến mã đó thành knowledge factor; **nguồn gốc và cơ chế kiểm chứng** mới quyết định loại yếu tố.
+A one-time code **generated from a possessed authenticator** typically serves as possession evidence, even though the user must *read and enter the code*. Manually typing digits does not turn that code into a knowledge factor; **the origin and verification mechanism** determine the factor category.
 
-## 3. Những loại knowledge factor thường gặp
+## 3. Common types of knowledge factors
 
-### 3.1. Password – mật khẩu
+### 3.1. Password
 
-Mật khẩu là chuỗi bí mật được người dùng ghi nhớ hoặc lưu trong **trình quản lý mật khẩu (password manager)**. Nó thường được kiểm tra bởi IdP hoặc dịch vụ xác thực phù hợp.
+A password is a secret string memorized by the user or stored in a **password manager**. It is typically checked by an IdP or appropriate authentication service.
 
-Ưu điểm là dễ triển khai và được nhiều hệ thống hỗ trợ. Hạn chế là người dùng có thể tái sử dụng giữa dịch vụ, bị lừa nhập vào trang giả, bị keylogger ghi lại hoặc để lộ qua dữ liệu bị đánh cắp.
+Advantages are ease of deployment and broad system support. Limitations are that users may reuse passwords across services, be tricked into entering them on fake pages, have them captured by keyloggers, or have them exposed via stolen data.
 
-**Password manager không làm mật khẩu “không còn là knowledge factor”** trong phân loại xác thực của hệ thống; nó giúp người dùng tạo và sử dụng bí mật dài, riêng biệt mà không phải tự nhớ tất cả. Tuy nhiên, an toàn của trình quản lý, thiết bị và quy trình khôi phục vẫn cần được đánh giá.
+**A password manager does not make a password "no longer a knowledge factor"** in the system's authentication classification; it helps users generate and use long, unique secrets without memorizing all of them. However, the security of the manager, device, and recovery process still needs evaluation.
 
-### 3.2. Passphrase – cụm mật khẩu
+### 3.2. Passphrase
 
-Passphrase là một dạng mật khẩu có thể gồm nhiều từ hoặc một câu dài. Khi được chọn từ nguồn đủ ngẫu nhiên và không dùng những câu dễ đoán, passphrase có thể mang lại **độ dài tốt** và dễ nhập hơn đối với một số người dùng.
+A passphrase is a type of password that may consist of multiple words or a long phrase. When chosen from a sufficiently random source without using predictable phrases, a passphrase can provide **good length** and be easier for some users to type.
 
-**Độ dài không tự bảo đảm mạnh** nếu cụm từ là câu nổi tiếng, tên tổ chức hoặc chuỗi thường gặp. Độ mạnh phụ thuộc vào cách tạo, mức phổ biến, bí mật còn được bảo vệ và cơ chế chống thử đoán.
+**Length does not automatically guarantee strength** if the phrase is a famous quote, organization name, or common string. Strength depends on generation method, popularity, continued secrecy, and brute-force resistance.
 
-### 3.3. PIN – mã số bí mật
+### 3.3. PIN – personal identification number
 
-PIN thường gồm một dãy số ngắn, nhưng **ngữ cảnh kiểm tra PIN rất quan trọng**:
+A PIN usually consists of a short string of digits, but **the verification context of a PIN is critical**:
 
-- **PIN kiểm tra từ xa như mật khẩu:** Nếu hệ thống cho nhập PIN trực tiếp để đăng nhập, PIN là knowledge factor và cần giới hạn thử đoán, kênh bảo vệ cùng chính sách phù hợp.
-- **PIN mở khóa authenticator cục bộ:** Ví dụ PIN trên khóa bảo mật hoặc thiết bị giữ passkey có thể kích hoạt khóa riêng được thiết bị bảo vệ. Trong trường hợp đó, máy chủ thường kiểm chứng **phản hồi mật mã của authenticator**, không nhận PIN. PIN là bước *user verification/activation* tại thiết bị, còn khóa bí mật và cơ chế possession có vai trò riêng.
+- **PIN verified remotely like a password:** If the system takes a PIN directly for login, the PIN is a knowledge factor and needs guess-rate limits, protected channels, and appropriate policies.
+- **PIN unlocking a local authenticator:** For example, a PIN on a security key or passkey-holding device can activate the device-protected private key. In that case, the server typically verifies the **cryptographic response of the authenticator**, without receiving the PIN. The PIN is a local *user verification/activation* step on the device, while the secret key and possession mechanism play their distinct roles.
 
-Không nên diễn giải “PIN + mật khẩu trên cùng biểu mẫu” là MFA chỉ vì người dùng nhập hai giá trị. Nếu cả hai là bí mật ghi nhớ được gửi đến cùng máy chủ, hệ thống vẫn đang dùng **hai knowledge secrets**, không phải hai nhóm yếu tố độc lập.
+"PIN + password on the same form" should not be interpreted as MFA simply because the user enters two values. If both are memorized secrets sent to the same server, the system is still using **two knowledge secrets**, not two independent factor categories.
 
-### 3.4. Câu hỏi bí mật (security questions)
+### 3.4. Security questions
 
-Các câu hỏi như “tên thú cưng đầu tiên”, “trường tiểu học” hoặc “nơi sinh” thường được gọi là **knowledge-based authentication (KBA)**. Nhưng đáp án có thể công khai, suy đoán được, được chia sẻ qua mạng xã hội hoặc không ổn định theo thời gian.
+Questions like "first pet's name," "elementary school," or "birthplace" are commonly referred to as **knowledge-based authentication (KBA)**. However, answers can be public, guessable, shared on social media, or unstable over time.
 
-**Không nên coi câu hỏi bảo mật tự khai là một yếu tố độc lập làm tăng từ password-only lên MFA.** Chúng cũng không nên là đường khôi phục mặc định cho tài khoản quan trọng: người biết hoặc tìm ra đáp án có thể chiếm account dù không có mật khẩu.
+**Self-declared security questions should not be treated as an independent factor elevating password-only to MFA.** They should also not be the default recovery path for important accounts: someone who knows or discovers the answers can take over the account even without the password.
 
-### 3.5. Mã khôi phục có cần được phân loại cẩn thận?
+### 3.5. Should recovery codes be classified carefully?
 
-Một **recovery code** được cấp ngẫu nhiên cho người dùng có thể là một loại bí mật hoặc phương tiện khôi phục theo thiết kế, nhưng **không được tự động gắn nhãn knowledge factor hay MFA** chỉ vì nó là chuỗi ký tự. Mức bảo đảm phụ thuộc vào cách mã được tạo, lưu, bảo vệ, sử dụng một lần và quy trình xác minh bổ sung.
+A **recovery code** issued randomly to a user can serve as a secret or recovery mechanism by design, yet **must not automatically be labeled a knowledge factor or MFA** simply because it is a character string. Assurance depends on how codes are generated, stored, protected, restricted to single use, and paired with additional verification workflows.
 
-Mã khôi phục, PIN và OTP đều có thể “trông như chuỗi số”, nhưng **vai trò bảo mật không giống nhau**. Cần phân loại theo cơ chế thay vì hình thức.
+Recovery codes, PINs, and OTPs can all "look like digit/character strings," yet their **security roles differ**. Classification must be based on mechanism rather than appearance.
 
-## 4. Hai bước không đồng nghĩa với MFA
+## 4. Two steps do not mean MFA
 
-**Two-step verification** mô tả số bước, còn **multi-factor authentication** mô tả số **nhóm yếu tố độc lập** được dùng trong xác thực theo thiết kế.
+**Two-step verification** describes the number of steps, whereas **multi-factor authentication** describes the number of **independent factor categories** used in authentication by design.
 
-| Tổ hợp | Có tự tạo MFA không? | Lý do |
+| Combination | Automatically forms MFA? | Reason |
 |---|---|---|
-| Mật khẩu + câu hỏi bí mật | **Không** | Cùng dựa vào thông tin người dùng biết |
-| Mật khẩu + PIN nhập từ xa | **Không** | Hai knowledge secrets |
-| Mật khẩu + mật khẩu khác | **Không** | Vẫn là cùng nhóm |
-| Mật khẩu + OTP từ authenticator sở hữu độc lập | **Có thể có** | Knowledge và possession nếu enrollment, ràng buộc và kiểm chứng đúng |
-| Mật khẩu + khóa bảo mật có thử thách mật mã | **Có thể có** | Knowledge và possession trong thiết kế phù hợp |
-| Khóa/passkey được bảo vệ bằng xác minh người dùng tại thiết bị | **Có thể đáp ứng MFA** | Cơ chế khóa sở hữu + PIN/sinh trắc kích hoạt theo khả năng authenticator và chính sách |
-| Mật khẩu + mã gửi qua email cùng account đã mở trong phiên | **Không nên mặc định coi là MFA mạnh** | Độc lập kênh và khả năng bị chiếm có thể không đáp ứng mục tiêu |
-| Mật khẩu + SMS OTP | **Có thể là hai nhóm** | Nhưng chống phishing, SIM swap và mức bảo đảm cần đánh giá riêng |
+| Password + secret question | **No** | Both rely on information the user knows |
+| Password + remotely entered PIN | **No** | Two knowledge secrets |
+| Password + another password | **No** | Still the same category |
+| Password + OTP from independent possessed authenticator | **Potentially yes** | Knowledge and possession if enrollment, binding, and verification are sound |
+| Password + security key with cryptographic challenge | **Potentially yes** | Knowledge and possession in an appropriate design |
+| Key/passkey protected by on-device user verification | **Can satisfy MFA** | Possessed key mechanism + activating PIN/biometric per authenticator capabilities and policy |
+| Password + code sent via email on the same logged-in session | **Should not default to strong MFA** | Channel independence and compromise resistance may fail to meet goals |
+| Password + SMS OTP | **Can be two categories** | However, phishing resistance, SIM swap, and assurance must be evaluated separately |
 
-**Phân biệt yếu tố độc lập với mức chống phishing:** Mật khẩu + TOTP thường là MFA theo nhóm yếu tố, nhưng mã vẫn có thể bị lừa người dùng cung cấp qua trang đăng nhập giả. MFA chống phishing như các cơ chế FIDO2/WebAuthn phù hợp thường bảo vệ tốt hơn trước kiểu tấn công đó.
+**Distinguish independent factors from phishing resistance:** Password + TOTP is typically MFA by factor categories, yet codes can still be tricked out of users via fake login pages. Phishing-resistant MFA such as proper FIDO2/WebAuthn mechanisms generally protects better against that attack.
 
-### 4.1. Ví dụ rõ ràng
+### 4.1. Clear example
 
-Một ứng dụng yêu cầu:
+An application asks to:
 
-1. Nhập mật khẩu.
-2. Trả lời “Tên người bạn thân nhất thời thơ ấu là gì?”.
+1. Enter a password.
+2. Answer "What is your childhood best friend's name?".
 
-Hai bước có thể khiến người dùng thấy nhiều kiểm tra hơn, nhưng **không làm hệ thống có hai nhóm yếu tố**. Một kẻ tấn công biết hoặc thu thập được cả hai bí mật có thể vượt qua luồng này mà không cần kiểm soát một authenticator khác.
+Two steps may make the user feel there are more checks, yet **they do not give the system two factor categories**. An attacker who knows or harvests both secrets can pass this flow without controlling another authenticator.
 
-### 4.2. Khi PIN tham gia vào passkey
+### 4.2. When a PIN participates in a passkey
 
-Trong một luồng WebAuthn, authenticator có thể yêu cầu PIN để mở khóa cục bộ rồi ký một thử thách phù hợp với **origin/RP ID** bằng khóa riêng. Dịch vụ không xác minh PIN như một bí mật đăng nhập riêng mà kiểm tra **chứng cứ mật mã từ authenticator**. Vì vậy cần đánh giá khả năng xác minh người dùng và các thuộc tính authenticator, không đơn giản đếm “PIN + chữ ký = hai biểu mẫu”.
+In a WebAuthn flow, the authenticator may require a PIN for local unlock and then sign a challenge bound to the **origin/RP ID** using a private key. The service does not verify the PIN as a separate login secret; instead, it checks **cryptographic evidence from the authenticator**. Therefore, user verification capabilities and authenticator attributes must be evaluated rather than naively counting "PIN + signature = two forms."
 
-## 5. Luồng đăng nhập có knowledge factor tại IdP
+## 5. Login flow with a knowledge factor at the IdP
 
-Trong doanh nghiệp dùng **SSO**, ứng dụng thường chuyển người dùng tới IdP. IdP kiểm tra tài khoản, phương thức xác thực và chính sách, sau đó trả kết quả cho ứng dụng qua giao thức OIDC hoặc SAML phù hợp.
+In an enterprise using **SSO**, applications typically redirect users to an IdP. The IdP verifies the account, authentication method, and policy, and then returns the result to the application via an appropriate OIDC or SAML protocol.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng mở ứng dụng"] --> B["Chuyển hướng IdP / SSO<br/>theo giao thức đã cấu hình"]
-    B --> C{"Account và engagement<br/>còn đủ điều kiện?"}
-    C -->|Không| X["Từ chối, ghi vết<br/>và hướng dẫn phù hợp"]
-    C -->|Có| D["Nhận knowledge factor<br/>qua kênh xác thực bảo vệ"]
-    D --> E{"Bí mật được kiểm chứng<br/>và không bị chặn?"}
-    E -->|Không| Y["Thông báo chung,<br/>giới hạn thử và theo dõi"]
-    E -->|Có| F{"Chính sách yêu cầu<br/>possession / step-up?"}
-    F -->|Có| G["Xác minh authenticator<br/>thuộc nhóm khác"]
-    G --> H{"Yếu tố bổ sung đạt?"}
-    H -->|Không| X
-    H -->|Có| I["IdP phát kết quả<br/>xác thực hợp lệ"]
-    F -->|Không| I
-    I --> J["Ứng dụng kiểm chứng<br/>token/assertion"]
-    J --> K["Thiết lập phiên có bảo vệ"]
-    K --> L["Ứng dụng/API kiểm tra<br/>RBAC/ABAC từng hành động"]
-    L --> M{"Đủ quyền và điều kiện?"}
-    M -->|Có| N["Cho phép trong phạm vi"]
-    M -->|Không| O["Từ chối hành động"]
+    A["User opens application"] --> B["Redirect to IdP / SSO<br/>per configured protocol"]
+    B --> C{"Account and engagement<br/>still eligible?"}
+    C -->|No| X["Deny, log audit trail,<br/>and provide appropriate guidance"]
+    C -->|Yes| D["Receive knowledge factor<br/>over protected auth channel"]
+    D --> E{"Secret verified<br/>and not blocked?"}
+    E -->|No| Y["Generic message,<br/>rate limit, and monitor"]
+    E -->|Yes| F{"Policy requires<br/>possession / step-up?"}
+    F -->|Yes| G["Verify authenticator<br/>from another category"]
+    G --> H{"Additional factor passes?"}
+    H -->|No| X
+    H -->|Yes| I["IdP issues valid<br/>authentication result"]
+    F -->|No| I
+    I --> J["Application verifies<br/>token/assertion"]
+    J --> K["Establish protected session"]
+    K --> L["App/API checks<br/>RBAC/ABAC per action"]
+    L --> M{"Sufficient permissions and conditions?"}
+    M -->|Yes| N["Allow within scope"]
+    M -->|No| O["Deny action"]
 ~~~
 
-**Sơ đồ mang tính khái niệm:** Không phải mọi phiên đều hỏi mật khẩu. IdP có thể chấp nhận phiên đã xác thực hợp lệ, yêu cầu passkey thay mật khẩu hoặc thực hiện bước tăng cường theo chính sách. Hình chỉ minh họa nhánh **knowledge factor** và cách nó kết hợp với các kiểm soát khác.
+**Conceptual diagram:** Not every session prompts for a password. The IdP may accept an already valid authenticated session, require a passkey instead of a password, or perform step-up according to policy. The figure illustrates only the **knowledge factor** branch and how it combines with other controls.
 
-### 5.1. Những gì phải được kiểm tra ngoài mật khẩu
+### 5.1. What must be checked besides the password
 
-- **Trạng thái account:** Active, disabled, locked, thời điểm hiệu lực, tình trạng Leaver.
-- **Chính sách rủi ro:** Nguồn đăng nhập, thiết bị, ứng dụng nhạy cảm, dấu hiệu bất thường.
-- **Authenticator được phép:** Người dùng đã đăng ký phương thức nào, yếu tố bổ sung có đủ mức bảo đảm?
-- **Giao thức liên kết:** RP/SP kiểm chứng chữ ký, issuer, audience, thời hạn và quan hệ giao dịch của token/assertion.
-- **Phiên ứng dụng:** Cookie/token được bảo vệ, có timeout và khả năng thu hồi theo chính sách.
-- **Authorization:** RBAC/ABAC kiểm tra vai trò, thuộc tính, phạm vi và trạng thái hiện hành.
+- **Account status:** Active, disabled, locked, effective dates, Leaver status.
+- **Risk policy:** Login source, device, sensitive application, anomaly indicators.
+- **Permitted authenticators:** Which methods the user has enrolled, and whether the additional factor provides sufficient assurance.
+- **Federation protocol:** RP/SP verifies signature, issuer, audience, expiration, and transaction binding of the token/assertion.
+- **Application session:** Protected cookies/tokens, with timeouts and revocation capability per policy.
+- **Authorization:** RBAC/ABAC checks roles, attributes, scopes, and current status.
 
-Ngay cả khi mật khẩu đã được kiểm chứng, ứng dụng vẫn có thể trả **403 Forbidden** đối với một thao tác không được phép. Đó không mặc nhiên là lỗi mật khẩu.
+Even when the password has been verified, an application may still return **403 Forbidden** for an unauthorized operation. That is not inherently a password failure.
 
-## 6. Độ mạnh của một knowledge factor phụ thuộc vào điều gì?
+## 6. What does the strength of a knowledge factor depend on?
 
-Một mật khẩu không chỉ có thuộc tính “đúng/sai”; còn có nhiều yếu tố ảnh hưởng đến khả năng bị đoán hoặc lộ:
+A password does not merely have a "right/wrong" property; multiple dimensions affect its likelihood of being guessed or exposed:
 
-| Chiều đánh giá | Câu hỏi cần xem xét |
+| Evaluation dimension | Questions to examine |
 |---|---|
-| **Độ dài và cách tạo** | Bí mật đủ khó đoán, không phải chuỗi/biểu thức phổ biến? |
-| **Tính duy nhất** | Có được dùng riêng cho dịch vụ này, tránh tái sử dụng? |
-| **Mức lộ** | Đã xuất hiện trong danh sách rò rỉ hoặc bị phơi bày qua thiết bị, log? |
-| **Cơ chế lưu trữ** | Verifier lưu dạng hash có salt bằng thuật toán phù hợp? |
-| **Giới hạn thử đoán** | Có rate limiting, phát hiện tấn công và xử lý lockout an toàn? |
-| **Kênh nhập/truyền** | Bí mật có được gửi qua kết nối được bảo vệ đến đúng IdP? |
-| **Khả năng chống phishing** | Người dùng có bị dẫn tới trang giả hoặc bị tấn công relay? |
-| **Đăng ký và khôi phục** | Kẻ khác có thể đặt lại mật khẩu bằng một quy trình yếu không? |
-| **Trạng thái vòng đời** | Khi Leaver, account/session có bị chặn dù bí mật vẫn đúng? |
+| **Length and generation** | Is the secret sufficiently hard to guess, not a common string/expression? |
+| **Uniqueness** | Is it used exclusively for this service, avoiding reuse? |
+| **Exposure** | Has it appeared in breach lists or been exposed via devices or logs? |
+| **Storage mechanism** | Does the verifier store it as a salted hash using an appropriate algorithm? |
+| **Guessing limits** | Are rate limiting, attack detection, and safe lockout handling present? |
+| **Input/transmission channel** | Is the secret sent over a protected connection to the genuine IdP? |
+| **Phishing resistance** | Can users be directed to fake sites or subjected to relay attacks? |
+| **Enrollment and recovery** | Could someone else reset the password through a weak workflow? |
+| **Lifecycle state** | Upon Leaver, are the account/sessions blocked even if the secret remains correct? |
 
-**Không tự đánh giá mật khẩu mạnh chỉ vì có chữ hoa, số và ký tự đặc biệt.** Một chuỗi theo mẫu dễ đoán như `CompanyName2026!` có thể trông “đủ loại ký tự” nhưng vẫn rất phổ biến hoặc suy đoán được.
+**Do not judge a password strong solely because it has uppercase letters, digits, and special characters.** A predictable pattern such as `CompanyName2026!` may appear to have "all character types" while remaining very common or easily guessable.
 
-## 7. Nguyên tắc thiết kế chính sách mật khẩu
+## 7. Principles for password policy design
 
-Chính sách phải phù hợp mức rủi ro và các tiêu chuẩn tổ chức áp dụng. Những thực hành thường có ích gồm:
+Policies must match risk levels and the standards adopted by the organization. Commonly helpful practices include:
 
-### 7.1. Ưu tiên độ dài và bí mật khó đoán
+### 7.1. Prioritize length and hard-to-guess secrets
 
-- Cho phép **mật khẩu dài và passphrase**; tránh giới hạn độ dài quá thấp khiến người dùng buộc phải dùng chuỗi ngắn.
-- Cho phép các ký tự phù hợp với giao diện; xử lý encoding và normalization rõ ràng, nhất quán.
-- Kiểm tra mật khẩu mới với **danh sách bí mật phổ biến, đã lộ hoặc dễ đoán**, theo phương thức bảo vệ dữ liệu thích hợp.
-- Khuyến khích tạo bí mật riêng biệt bằng **password manager**; cho phép người dùng dán mật khẩu và tích hợp autofill phù hợp.
-- Không yêu cầu mật khẩu trùng với tên, năm sinh, tên công ty hoặc các thông tin dễ suy ra.
+- Allow **long passwords and passphrases**; avoid low maximum length limits that force users into short strings.
+- Support interface-appropriate characters; handle encoding and normalization clearly and consistently.
+- Check new passwords against **lists of common, breached, or easily guessed secrets**, using appropriate data protection methods.
+- Encourage generating unique secrets with a **password manager**; allow pasting passwords and support proper autofill integration.
+- Do not encourage secrets overlapping with names, birth years, company names, or easily deduced info.
 
-### 7.2. Tránh quy tắc làm tăng ma sát mà ít lợi ích
+### 7.2. Avoid rules that add friction with little benefit
 
-Những yêu cầu đổi mật khẩu định kỳ cứng nhắc hoặc các mẫu ký tự bắt buộc quá phức tạp có thể khiến người dùng chuyển từ `Winter2026!` sang `Spring2027!` mà không thực sự giảm rủi ro.
+Rigid periodic password rotation requirements or overly complex mandatory character patterns can push users from `Winter2026!` to `Spring2027!` without actually reducing risk.
 
-Một chính sách hiện đại nên **đổi/reset khi có căn cứ bị lộ, nghi ngờ chiếm quyền, thay đổi authenticator hoặc lý do chính sách cụ thể**; không xem đổi mật khẩu thường xuyên là thay thế cho MFA hay giám sát. Quy định trong một số môi trường có thể khác, nên tổ chức phải xác nhận nghĩa vụ áp dụng.
+A modern policy should **change/reset when there is evidence of exposure, suspected compromise, authenticator changes, or specific policy grounds**; do not treat routine password rotation as a substitute for MFA or monitoring. Regulations in some environments may differ, so organizations must confirm applicable obligations.
 
-### 7.3. Bảo vệ lúc nhập và gửi
+### 7.3. Protect at entry and transmission
 
-- Chỉ nhập mật khẩu vào **trang/ứng dụng xác thực đáng tin cậy** qua kênh được bảo vệ.
-- Không gửi mật khẩu qua chat, email, tài liệu dự án hoặc ticket hỗ trợ.
-- Không yêu cầu người dùng đọc mật khẩu hay OTP cho helpdesk.
-- Không đưa bí mật vào URL, tham số truy vấn, analytics hoặc log.
-- Cân nhắc các thiết kế nhập liệu hỗ trợ người dùng kiểm tra lỗi đánh máy và tiếp cận phù hợp mà không làm lộ bí mật ngoài ý muốn.
+- Enter passwords only on **trusted authentication pages/apps** over protected channels.
+- Never send passwords over chat, email, project documents, or support tickets.
+- Never ask users to read passwords or OTPs to the helpdesk.
+- Never place secrets into URLs, query parameters, analytics, or logs.
+- Consider input designs that help users check typing errors and support accessibility without inadvertently exposing secrets.
 
-### 7.4. Không dùng password hint như đường lộ thông tin
+### 7.4. Do not use password hints as an information leak path
 
-Một gợi ý chứa tên, ngày sinh hoặc nửa mật khẩu có thể giúp kẻ tấn công thu hẹp không gian tìm kiếm. Nếu người dùng quên mật khẩu, nên có **quy trình reset an toàn** thay vì hiển thị hint tiết lộ bí mật.
+A hint containing a name, birthdate, or half a password can help attackers narrow the search space. If a user forgets their password, provide a **secure reset process** instead of displaying hints that disclose secrets.
 
-## 8. Kiểm chứng và lưu mật khẩu an toàn ở hệ thống xác thực
+## 8. Securely verifying and storing passwords in the authentication system
 
-Ứng dụng không nên lưu **mật khẩu nguyên văn (plaintext)** hoặc mã hóa có thể giải ngược như cơ chế kiểm chứng thông thường. Hệ thống xác thực nên lưu **password verifier được tạo bởi hàm băm mật khẩu chuyên dụng có salt**, cấu hình phù hợp môi trường và có thể nâng cấp theo thời gian.
+Applications should not store **plaintext passwords** or reversibly encrypted passwords as a standard verification mechanism. Authentication systems should store a **password verifier generated by a dedicated salted password hashing function**, appropriately configured for the environment and upgradable over time.
 
-### 8.1. Vì sao hash mật khẩu khác hash dữ liệu thông thường?
+### 8.1. Why is password hashing different from general data hashing?
 
-Các hàm hash nhanh như SHA-256 thuần túy không được thiết kế để làm chi phí thử đoán mật khẩu cao. Khi cơ sở dữ liệu bị lấy cắp, kẻ tấn công có thể thử rất nhiều mật khẩu ứng viên. **Password hashing/KDF** được thiết kế để tăng chi phí thử đoán; ví dụ các lựa chọn tùy môi trường gồm **Argon2id, scrypt, bcrypt hoặc PBKDF2** với tham số và cách sử dụng phù hợp.
+Fast hash functions like plain SHA-256 are not designed to make password guessing expensive. When a database is stolen, attackers can test vast numbers of candidate passwords. **Password hashing/KDF** is designed to raise guessing cost; examples of environment-dependent choices include **Argon2id, scrypt, bcrypt, or PBKDF2** with appropriate parameters and usage.
 
-- **Salt:** Giá trị riêng cho mỗi verifier giúp chống một số hình thức tái sử dụng kết quả dò và ngăn việc các mật khẩu giống nhau tạo verifier y hệt khi dùng đúng cơ chế.
-- **Cost parameters:** Cấu hình tăng chi phí tính toán theo khả năng vận hành và mức bảo vệ mong muốn.
-- **Pepper (nếu sử dụng):** Bí mật bổ sung được quản lý tách khỏi cơ sở dữ liệu, có thể giảm một số rủi ro khi chỉ dữ liệu bị lộ; không thay thế salt hay KDF.
-- **Migration:** Nâng cấp thuật toán/tham số có kiểm soát khi người dùng đăng nhập hoặc qua quy trình thay đổi phù hợp.
+- **Salt:** A per-verifier unique value that mitigates certain precomputed search reuse and prevents identical passwords from yielding identical verifiers when properly used.
+- **Cost parameters:** Configurations that increase computational cost according to operational capacity and desired protection level.
+- **Pepper (if used):** An additional secret managed separately from the database, which can reduce certain risks if only the database is exposed; does not replace salt or KDF.
+- **Migration:** Controlled upgrades of algorithms/parameters upon user login or via appropriate change workflows.
 
-### 8.2. Mã giả kiểm chứng
+### 8.2. Verification pseudocode
 
 ~~~python
-# Pseudocode: chỉ mô tả trách nhiệm, KHÔNG tự triển khai KDF.
+# Pseudocode: illustrates responsibilities only; DO NOT self-implement KDFs.
 def verify_knowledge_factor(account, supplied_password, verifier_service):
     if account is None or not account.login_eligible:
         return "AUTHENTICATION_DENIED"
@@ -226,7 +226,7 @@ def verify_knowledge_factor(account, supplied_password, verifier_service):
     if verifier_service.rate_limit_exceeded(account.id):
         return "AUTHENTICATION_DENIED"
 
-    # Password verifier chuyên dụng; dữ liệu bí mật không ghi log.
+    # Dedicated password verifier; secret data is never logged.
     is_valid = verifier_service.check_memorized_secret(
         supplied_password,
         stored_verifier=account.password_verifier
@@ -240,333 +240,333 @@ def verify_knowledge_factor(account, supplied_password, verifier_service):
     if not is_valid:
         return "AUTHENTICATION_DENIED"
 
-    # Chưa tạo session truy cập tài nguyên nếu MFA/chính sách
-    # còn đòi hỏi điều kiện xác thực khác.
+    # Do not create a resource-access session yet if MFA/policy
+    # still requires other authentication conditions.
     return "KNOWLEDGE_FACTOR_VERIFIED"
 ~~~
 
-Đoạn mã **không phải chương trình production**: việc phòng account enumeration, chống timing side-channel, quản lý lỗi và khóa tài khoản, MFA, session binding, transaction correlation, transport security và chính sách rủi ro phải do hệ thống/thư viện xác thực được triển khai và đánh giá đầy đủ.
+This snippet is **not production code**: preventing account enumeration, resisting timing side-channels, managing errors and lockouts, MFA, session binding, transaction correlation, transport security, and risk policies must be implemented and thoroughly evaluated via vetted authentication libraries/systems.
 
-**Không ghi giá trị `supplied_password`**, thông tin verifier có thể tái sử dụng hoặc mã khôi phục vào log. Đội hỗ trợ chỉ cần trạng thái, loại lỗi và correlation ID có bảo vệ.
+**Never log the value of `supplied_password`**, reusable verifier information, or recovery codes. Support teams only need status, error category, and a protected correlation ID.
 
-## 9. Những cuộc tấn công nhắm vào knowledge factor
+## 9. Attacks targeting knowledge factors
 
-| Kiểu tấn công | Cơ chế ở mức khái niệm | Biện pháp giảm thiểu |
+| Attack type | Conceptual mechanism | Mitigation measures |
 |---|---|---|
-| **Phishing** | Người dùng nhập bí mật vào trang giả hoặc bị lừa cung cấp | MFA chống phishing, nhận biết IdP thật, phát hiện liên kết nguy hiểm |
-| **Credential stuffing** | Dùng thông tin đăng nhập đã rò rỉ từ dịch vụ khác | Mật khẩu duy nhất, blocklist bí mật lộ, MFA, phát hiện tự động |
-| **Password spraying** | Thử một số mật khẩu phổ biến trên nhiều account | Rate limiting và phát hiện theo tập account/nguồn, điều tra bất thường |
-| **Online brute force** | Thử nhiều ứng viên trên account | Giới hạn tốc độ, chính sách lockout cân bằng chống DoS |
-| **Offline guessing** | Đoán từ cơ sở dữ liệu verifier bị đánh cắp | KDF có salt/cost phù hợp, bảo vệ cơ sở dữ liệu, phát hiện sự cố |
-| **Keylogging/malware** | Mã độc đọc thao tác nhập hoặc bộ nhớ thiết bị | Thiết bị tin cậy, giảm đặc quyền, phòng mã độc, MFA phù hợp |
-| **Shoulder surfing** | Người khác nhìn hoặc ghi lại khi nhập PIN/password | Bảo vệ thiết bị và môi trường nhập, giới hạn hiển thị |
-| **Social engineering** | Lừa helpdesk reset hoặc lấy bí mật | Quy trình hỗ trợ và recovery có kiểm chứng, đào tạo |
-| **Password reuse** | Một bí mật dùng cho nhiều hệ thống | Trình quản lý mật khẩu, chính sách dùng riêng, kiểm tra rò rỉ |
-| **Insider sharing** | Mật khẩu được chia sẻ cho đồng nghiệp/nhà thầu | Danh tính riêng, PAM, ghi vết và quy trình cấp quyền đúng |
+| **Phishing** | User enters secret on fake page or is tricked into providing it | Phishing-resistant MFA, recognizing real IdP, detecting malicious links |
+| **Credential stuffing** | Using credentials leaked from other services | Unique passwords, leaked-secret blocklists, MFA, automated detection |
+| **Password spraying** | Trying a few common passwords across many accounts | Rate limiting and detection across account sets/sources, anomaly investigation |
+| **Online brute force** | Trying many candidates on an account | Rate limiting, DoS-resistant balanced lockout policy |
+| **Offline guessing** | Guessing from a stolen verifier database | Properly salted/costed KDF, database protection, incident detection |
+| **Keylogging/malware** | Malware reading keystrokes or device memory | Trusted devices, reduced privileges, anti-malware, suitable MFA |
+| **Shoulder surfing** | Someone watching or recording PIN/password entry | Device and entry-environment protection, limiting display |
+| **Social engineering** | Tricking helpdesk into resetting or obtaining secrets | Verified support and recovery workflows, training |
+| **Password reuse** | Same secret used across multiple systems | Password manager, unique-password policy, breach checks |
+| **Insider sharing** | Passwords shared with colleagues/contractors | Individual identities, PAM, auditing, proper provisioning workflows |
 
-**MFA không xóa bỏ hoàn toàn các rủi ro trên.** Một trang phishing có thể lừa người dùng nhập mật khẩu và mã OTP, hoặc tấn công trực tiếp vào phiên đã xác thực. Cần kết hợp bảo vệ đăng nhập, thiết bị, session, token và authorization.
+**MFA does not completely eliminate these risks.** A phishing site can trick users into entering both password and OTP code, or attack the authenticated session directly. Login, device, session, token, and authorization protections must all work together.
 
-### 9.1. Rate limiting không đồng nghĩa khóa vĩnh viễn
+### 9.1. Rate limiting does not mean permanent lockout
 
-Giới hạn số lần thử giúp giảm khả năng đoán mật khẩu qua mạng, nhưng khóa tài khoản quá dễ có thể bị lạm dụng gây **từ chối dịch vụ (DoS)**. Thiết kế phải xét giới hạn theo account, địa chỉ nguồn, ngữ cảnh, chính sách mở khóa và theo dõi tấn công, không đơn giản cho phép một người bên ngoài khóa vĩnh viễn hàng loạt account.
+Limiting attempts reduces online password guessing, yet locking accounts too easily can be abused to cause **denial of service (DoS)**. Design must account for limits per account, source address, context, unlock policies, and attack monitoring, rather than simply letting an outsider permanently lock large numbers of accounts.
 
-### 9.2. Phòng lộ sự tồn tại của account
+### 9.2. Preventing account existence disclosure
 
-Các thông điệp như “Email này chưa từng tồn tại” hoặc “Mật khẩu đúng nhưng tài khoản đang bị khóa” có thể giúp kẻ tấn công liệt kê người dùng. Ở bề mặt công khai, nên dùng thông báo **đủ hướng dẫn nhưng không tiết lộ trạng thái nhạy cảm**; log nội bộ dành cho người được phép có thể chứa thông tin chi tiết hơn.
+Messages like "This email has never existed" or "Password is correct, but account is locked" can help attackers enumerate users. On public surfaces, use messages that are **helpful enough without leaking sensitive state**; internal logs accessible to authorized personnel can contain more detail.
 
-## 10. Kết hợp knowledge factor với possession factor
+## 10. Combining a knowledge factor with a possession factor
 
-Trong một mô hình phổ biến, IdP kiểm chứng password trước rồi yêu cầu một authenticator sở hữu. Hệ thống cần bảo đảm yếu tố bổ sung **đã được đăng ký hợp lệ với đúng identity**, được kiểm tra qua giao thức bảo vệ và không thể tự tạo mới trong cùng phiên rủi ro mà không có kiểm soát.
+In a common model, the IdP verifies the password first and then requests a possession authenticator. The system must ensure the additional factor **has been validly enrolled for the right identity**, is verified over a protected protocol, and cannot be newly self-registered in the same risky session without controls.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
-    participant B as Trình duyệt
+    actor U as User
+    participant B as Browser
     participant I as IdP
-    participant T as Authenticator sở hữu
-    participant A as Ứng dụng
+    participant T as Possession Authenticator
+    participant A as Application
 
-    U->>B: Mở ứng dụng
-    B->>A: Yêu cầu truy cập
-    A-->>B: Chuyển hướng IdP
-    B->>I: Bắt đầu giao dịch xác thực
-    I->>U: Yêu cầu mật khẩu nếu chính sách áp dụng
-    U->>I: Gửi knowledge factor qua kênh bảo vệ
-    I->>I: Kiểm chứng và kiểm tra rủi ro
-    I->>T: Bắt đầu challenge yếu tố sở hữu
-    T->>U: Yêu cầu tương tác/xác minh phù hợp
-    U->>T: Hoàn thành yêu cầu authenticator
-    T-->>I: Kết quả yếu tố sở hữu
-    I->>I: Kiểm chứng, đánh giá MFA và chính sách
-    I-->>B: Kết quả SSO có thể kiểm chứng
-    B->>A: Trả kết quả theo giao thức
-    A->>A: Kiểm chứng và tạo phiên
-    A-->>B: Phiên ứng dụng hợp lệ
+    U->>B: Open application
+    B->>A: Request access
+    A-->>B: Redirect to IdP
+    B->>I: Start authentication transaction
+    I->>U: Request password if policy applies
+    U->>I: Submit knowledge factor over protected channel
+    I->>I: Verify secret and assess risk
+    I->>T: Start possession factor challenge
+    T->>U: Request appropriate interaction/verification
+    U->>T: Complete authenticator prompt
+    T-->>I: Possession factor result
+    I->>I: Verify, evaluate MFA and policy
+    I-->>B: Verifiable SSO result
+    B->>A: Return result per protocol
+    A->>A: Verify and create session
+    A-->>B: Valid application session
 ~~~
 
-Sơ đồ minh họa, không quy định API giữa IdP và authenticator là mạng trực tiếp. Tùy WebAuthn, TOTP hay cơ chế khác, phần tử và kênh thực tế khác nhau.
+This diagram is illustrative and does not mandate direct network APIs between the IdP and authenticator. Depending on WebAuthn, TOTP, or other mechanisms, actual components and channels vary.
 
-### 10.1. Phân biệt “đã kiểm chứng password” với “MFA đã hoàn tất”
+### 10.1. Distinguish "password verified" from "MFA completed"
 
-Một hệ thống tốt theo dõi các trạng thái riêng:
+A sound system tracks distinct states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `PASSWORD_REQUIRED` | Cần knowledge factor trước khi tiếp tục |
-| `KNOWLEDGE_VERIFIED` | Bí mật đúng nhưng chính sách có thể chưa đạt |
-| `SECOND_FACTOR_REQUIRED` | Cần authenticator thuộc nhóm khác |
-| `MFA_VERIFIED` | Các điều kiện đa yếu tố đã đạt |
-| `STEP_UP_REQUIRED` | Hành động/ứng dụng cần mức xác thực mới hoặc mạnh hơn |
-| `LOGIN_DENIED` | Không đáp ứng điều kiện xác thực hoặc trạng thái tài khoản |
-| `SESSION_ESTABLISHED` | Ứng dụng đã kiểm chứng kết quả và tạo phiên hợp lệ |
+| `PASSWORD_REQUIRED` | Knowledge factor needed before proceeding |
+| `KNOWLEDGE_VERIFIED` | Secret is valid, though policy may not yet be satisfied |
+| `SECOND_FACTOR_REQUIRED` | Authenticator from another category required |
+| `MFA_VERIFIED` | Multi-factor conditions satisfied |
+| `STEP_UP_REQUIRED` | Action/application needs fresher or stronger authentication |
+| `LOGIN_DENIED` | Authentication conditions or account state not met |
+| `SESSION_ESTABLISHED` | Application verified the result and created a valid session |
 
-Tên trạng thái chỉ là **ví dụ thiết kế**; không phải schema chuẩn của một IdP cụ thể. Không cho phép hành động nhạy cảm chỉ dựa trên trạng thái `KNOWLEDGE_VERIFIED` nếu policy yêu cầu MFA.
+State names are **design examples only**; they are not a mandatory schema of any specific IdP. Sensitive actions must never be allowed based solely on `KNOWLEDGE_VERIFIED` if policy requires MFA.
 
-## 11. Knowledge factor và passkey: không nhầm PIN cục bộ với mật khẩu tài khoản
+## 11. Knowledge factor and passkeys: do not confuse local PIN with account password
 
-**Passkey/WebAuthn** dựa trên mật mã khóa công khai: authenticator giữ khóa riêng và ký thử thách ràng buộc với ứng dụng/nguồn gốc phù hợp. Người dùng có thể sử dụng PIN hoặc sinh trắc để **mở khóa authenticator**. Bên dịch vụ kiểm chứng chữ ký và các điều kiện WebAuthn, không cần nhận PIN bí mật như mật khẩu của tài khoản.
+**Passkeys/WebAuthn** are based on public-key cryptography: the authenticator holds a private key and signs a challenge bound to the appropriate application/origin. Users may use a PIN or biometric to **unlock the authenticator**. The service verifies the signature and WebAuthn conditions without needing to receive the secret PIN as an account password.
 
-| Cách đăng nhập | Vai trò của knowledge factor | Điều máy chủ xác minh chủ yếu |
+| Login method | Role of knowledge factor | What the server primarily verifies |
 |---|---|---|
-| Password-only | Mật khẩu tài khoản là bí mật dùng xác thực | Verifier mật khẩu |
-| Password + TOTP | Mật khẩu là knowledge; TOTP từ authenticator là yếu tố bổ sung phù hợp | Cả verifier mật khẩu và bằng chứng từ authenticator |
-| Password + FIDO2 security key | Mật khẩu là knowledge; khóa là possession | Mật khẩu + phản hồi mật mã/chính sách WebAuthn |
-| Passkey + PIN cục bộ | PIN kích hoạt hoặc xác minh người dùng tại authenticator | Phản hồi WebAuthn và cờ/thuộc tính theo policy |
-| Hai mật khẩu | Hai bí mật ghi nhớ | Hai verifier knowledge, **không phải MFA** |
+| Password-only | Account password is the authentication secret | Password verifier |
+| Password + TOTP | Password is knowledge; TOTP from authenticator is an appropriate additional factor | Both password verifier and evidence from authenticator |
+| Password + FIDO2 security key | Password is knowledge; key is possession | Password + cryptographic response / WebAuthn policy |
+| Passkey + local PIN | PIN activates or verifies user at the authenticator | WebAuthn response and flags/attributes per policy |
+| Two passwords | Two memorized secrets | Two knowledge verifiers, **not MFA** |
 
-Một số loại passkey có cơ chế đồng bộ giữa thiết bị. Chính sách bảo đảm cần đánh giá khả năng đồng bộ, bảo vệ tài khoản đồng bộ, user verification, nguồn gốc và cách recovery. **Không nên tự khẳng định mọi passkey luôn cùng mức bảo đảm hoặc luôn cần mật khẩu trước khi sử dụng.**
+Some types of passkeys support cross-device syncing. Assurance policies must evaluate sync capability, sync-account protection, user verification, origin, and recovery methods. **One should not automatically assert that all passkeys always carry the same assurance level or always require a password beforehand.**
 
-## 12. Khôi phục mật khẩu và thay đổi knowledge factor
+## 12. Password recovery and changing knowledge factors
 
-Quy trình **password reset/account recovery** là một đường truy cập đặc biệt nhạy cảm: nếu kẻ tấn công có thể đặt mật khẩu mới dễ dàng, MFA ở đăng nhập thông thường có thể bị vô hiệu hóa trên thực tế.
+The **password reset/account recovery** workflow is an especially sensitive access path: if an attacker can easily set a new password, MFA during normal login can effectively be undermined.
 
-### 12.1. Luồng reset cần làm gì?
+### 12.1. What must the reset flow do?
 
-1. Người dùng khởi tạo yêu cầu từ kênh chính thức; hệ thống tránh tiết lộ account có tồn tại hay không.
-2. Hệ thống áp chính sách chống lạm dụng, rate limiting và kiểm soát rủi ro.
-3. Người yêu cầu phải **chứng minh quyền được khôi phục** bằng quy trình có mức bảo đảm phù hợp, có thể cần authenticator đã đăng ký, quy trình hỗ trợ đáng tin cậy hoặc proofing lại khi cần.
-4. Nếu đủ điều kiện, người dùng đặt mật khẩu mới đáp ứng chính sách; verifier được cập nhật an toàn.
-5. Các phiên, token và authenticator liên quan được đánh giá để thu hồi, thay thế hoặc giữ theo chính sách; đặc biệt khi có dấu hiệu chiếm quyền.
-6. Hệ thống ghi log không chứa bí mật, thông báo qua kênh đáng tin cậy và cho người dùng đường hỗ trợ nếu không phải họ yêu cầu.
+1. The user initiates the request via an official channel; the system avoids disclosing whether the account exists.
+2. The system applies anti-abuse policies, rate limiting, and risk controls.
+3. The requester must **prove recovery eligibility** through a workflow of appropriate assurance, potentially requiring an enrolled authenticator, a trusted support process, or re-proofing when needed.
+4. If eligible, the user sets a new password meeting policy; the verifier is updated securely.
+5. Related sessions, tokens, and authenticators are evaluated for revocation, replacement, or retention per policy—especially when compromise is suspected.
+6. The system writes secret-free logs, notifies via a trusted channel, and provides a support path if the user did not initiate the request.
 
-**Không yêu cầu helpdesk nhận mật khẩu hiện tại hoặc OTP của người dùng.** Đường recovery không nên chỉ phụ thuộc vào các câu hỏi bảo mật dễ tìm đáp án nếu mức rủi ro đòi bảo đảm cao hơn.
+**Never require helpdesk staff to receive the user's current password or OTP.** Recovery paths should not rely solely on easily discoverable security questions if risk requires higher assurance.
 
-### 12.2. Mất authenticator không phải là lý do bỏ MFA vô điều kiện
+### 12.2. Losing an authenticator is not a reason to unconditionally drop MFA
 
-Khi người dùng đổi điện thoại, mất khóa bảo mật hoặc thiết bị hỏng, tổ chức cần **phương án enrollment lại có kiểm chứng**. Có thể chuẩn bị authenticator dự phòng, mã khôi phục được quản lý đúng cách hoặc quy trình xác minh qua bộ phận hỗ trợ. Tùy mức rủi ro, cần khóa authenticator cũ và phát hiện dấu hiệu account takeover.
+When a user changes phones, loses a security key, or experiences device failure, the organization needs a **verified re-enrollment option**. Backup authenticators, properly managed recovery codes, or support-verified workflows can be prepared. Depending on risk, old authenticators must be disabled and account-takeover indicators checked.
 
-Tạo một phương thức MFA mới chỉ vì người dùng biết mật khẩu có thể làm suy yếu MFA nếu mật khẩu đã bị lộ. Bảo vệ đường đăng ký và recovery ít nhất phải phù hợp với mức rủi ro của quyền truy cập mà nó mở ra.
+Creating a new MFA method merely because a user knows the password can weaken MFA if the password has already been exposed. Protecting enrollment and recovery paths must at least match the risk of the access they unlock.
 
-## 13. Knowledge factor trong vòng đời Joiner–Mover–Leaver
+## 13. Knowledge factors in the Joiner–Mover–Leaver lifecycle
 
-| Giai đoạn | Biến cố | Vận hành knowledge factor | Kiểm soát liên quan |
+| Phase | Event | Knowledge factor operations | Related controls |
 |---|---|---|---|
-| **Joiner** | Cá nhân được xác minh và đủ điều kiện tạo account | Thiết lập phương thức ban đầu qua kênh an toàn nếu dùng mật khẩu; khuyến khích authenticator mạnh | IdP, SSO, MFA enrollment, mốc hiệu lực |
-| **Mover** | Thay vai trò/dự án/địa điểm, mức rủi ro tăng | Xem xét yêu cầu MFA mạnh hơn hoặc step-up; không nhất thiết đổi mật khẩu chỉ vì đổi bộ phận | RBAC/ABAC, entitlement, session |
-| **Leaver** | Quan hệ hoặc hợp đồng hết hạn | Chặn account và đường truy cập theo chính sách; không chỉ đổi mật khẩu | Deprovision qua IdP/SCIM/API, session/token revocation |
-| **Rejoiner** | Cá nhân quay lại tổ chức | Xác minh đúng chủ thể, đánh giá lại authenticator/recovery và trạng thái account | Không phục hồi vô điều kiện quyền và credential cũ |
-| **Suspected compromise** | Nghi ngờ mật khẩu lộ/chiếm account | Reset/thu hồi credential và phiên, điều tra phương thức MFA theo quy trình | Incident response, kiểm toán, cảnh báo |
-| **Account recovery** | Quên bí mật, mất thiết bị | Xác minh lại quyền kiểm soát, enrollment an toàn, cập nhật verifier | Chống social engineering và bypass MFA |
+| **Joiner** | Individual is verified and eligible for account creation | Set initial method via secure channel if passwords are used; encourage strong authenticators | IdP, SSO, MFA enrollment, effective date |
+| **Mover** | Role/project/location changes, risk increases | Consider requiring stronger MFA or step-up; not necessarily rotating password just for department transfer | RBAC/ABAC, entitlements, sessions |
+| **Leaver** | Relationship or contract ends | Block account and access paths per policy; do not merely change password | Deprovisioning via IdP/SCIM/API, session/token revocation |
+| **Rejoiner** | Individual returns to the organization | Verify right principal, re-evaluate authenticators/recovery and account status | Do not unconditionally restore old permissions and credentials |
+| **Suspected compromise** | Password exposure / account compromise suspected | Reset/revoke credentials and sessions, investigate MFA methods per process | Incident response, audit, alerts |
+| **Account recovery** | Forgotten secret, lost device | Re-verify control, secure enrollment, update verifier | Anti-social-engineering and anti-MFA-bypass |
 
-### 13.1. Joiner: không gửi mật khẩu yếu để “làm nhanh onboarding”
+### 13.1. Joiner: do not send weak passwords to "speed up onboarding"
 
-Ví dụ HR đã xác nhận nhân viên Lan bắt đầu làm việc ngày 05/12. IAM có thể tạo account trước ngày bắt đầu, nhưng phải quản lý mốc kích hoạt và bảo đảm Lan nhận hướng dẫn đăng nhập từ kênh chính thức. Nếu tổ chức dùng mật khẩu ban đầu, quy trình kích hoạt phải bảo vệ bí mật, giới hạn sử dụng và yêu cầu thay hoặc đăng ký authenticator theo chính sách.
+For example, HR confirms employee Lan starts on 05/12. IAM may create the account before the start date, but must manage activation timing and ensure Lan receives login instructions from an official channel. If the organization uses an initial password, the activation process must protect the secret, restrict usage, and require changing it or enrolling an authenticator per policy.
 
-Cần kiểm tra **đúng người** nhận account: việc ai đó mở được email thông báo không tự chứng minh đã vượt qua identity proofing tương ứng.
+Verify that the **right person** receives the account: someone opening a notification email does not itself prove they passed appropriate identity proofing.
 
-### 13.2. Mover: quyền thay đổi không đồng nghĩa mật khẩu phải đổi
+### 13.2. Mover: changing permissions does not mean passwords must change
 
-An chuyển từ nhóm Sales sang Finance. An có thể tiếp tục dùng cùng mật khẩu/passkey để chứng minh quyền kiểm soát identity. IAM phải **tính lại quyền**, cấp phần cần thiết cho Finance và thu hồi quyền Sales không còn hợp lệ.
+An transfers from Sales to Finance. An can continue using the same password/passkey to prove identity control. IAM must **recalculate permissions**, grant what is needed for Finance, and revoke Sales permissions that are no longer valid.
 
-Nếu Finance chứa dữ liệu nhạy cảm, chính sách có thể yêu cầu MFA chống phishing hoặc step-up mới khi thực hiện thao tác quan trọng. Tuy nhiên, **chỉ đổi mật khẩu không tự thu hồi role, token hoặc quyền chia sẻ cũ**.
+If Finance holds sensitive data, policy may require phishing-resistant MFA or fresh step-up for critical actions. However, **merely changing a password does not automatically revoke old roles, tokens, or shared permissions**.
 
-### 13.3. Leaver: nhớ mật khẩu không được giúp tiếp tục truy cập
+### 13.3. Leaver: remembering the password must not enable continued access
 
-Khi contractor kết thúc hợp đồng, cần vô hiệu hóa quyền đăng nhập và các entitlement theo mốc quy định. Lệnh disable ở IdP có thể chặn login mới, nhưng **phiên ứng dụng, refresh token, personal access token hoặc account local** có thể còn tồn tại theo kiến trúc.
+When a contractor finishes their contract, login capability and entitlements must be disabled at the scheduled time. Disabling at the IdP blocks new logins, yet **application sessions, refresh tokens, personal access tokens, or local accounts** may persist depending on architecture.
 
-Không thể kết luận Leaver hoàn tất chỉ vì mật khẩu cũ đã bị đổi hoặc người dùng “không biết mật khẩu mới”. Hệ thống phải kiểm tra **khả năng truy cập thực tế**, quyền hiệu dụng tại ứng dụng và những credential/phiên cần xử lý.
+Leaver cannot be declared complete simply because the old password was changed or the user "does not know the new password." Systems must check **effective access**, effective permissions at applications, and credentials/sessions requiring cleanup.
 
-### 13.4. Rejoiner: không khôi phục mật khẩu/nhóm cũ một cách máy móc
+### 13.4. Rejoiner: do not mechanically restore old passwords/groups
 
-Một người trở lại sau một năm có thể có account đã disabled. Tổ chức có thể tái sử dụng hồ sơ identity hoặc account theo chính sách, nhưng phải kiểm tra trạng thái proofing, authenticator, liên hệ khôi phục, nhóm quyền và các đường truy cập cũ. Cần thiết lập lại phương thức xác thực nếu nguồn tin cậy không còn đầy đủ.
+Someone returning after a year may have a disabled account. The organization may reuse the identity record or account per policy, but must check proofing status, authenticators, recovery contacts, permission groups, and old access paths. Authentication methods must be re-established if trusted sources are no longer sufficient.
 
-## 14. IdP, SSO, SCIM, RBAC/ABAC và knowledge factor
+## 14. IdP, SSO, SCIM, RBAC/ABAC, and knowledge factors
 
-Bản đồ sau giúp thấy knowledge factor chỉ là **một thành phần** của quản trị danh tính:
+The following map helps show that the knowledge factor is only **one component** of identity management:
 
 ~~~mermaid
 flowchart LR
-    H["HR / VMS<br/>Joiner-Mover-Leaver"] --> I["IAM / IGA<br/>Identity, trạng thái, quyền"]
+    H["HR / VMS<br/>Joiner-Mover-Leaver"] --> I["IAM / IGA<br/>Identity, status, permissions"]
     I --> D["IdP<br/>Account + authenticator"]
-    D --> K["Knowledge verifier<br/>khi phương thức áp dụng"]
-    D --> F["MFA + SSO<br/>kết quả xác thực"]
-    I --> S["SCIM / API<br/>Cấp phát và thu hồi"]
-    S --> A["Ứng dụng / API<br/>Authorization RBAC/ABAC"]
+    D --> K["Knowledge verifier<br/>when method applies"]
+    D --> F["MFA + SSO<br/>authentication result"]
+    I --> S["SCIM / API<br/>Provisioning and revocation"]
+    S --> A["Applications / APIs<br/>RBAC/ABAC Authorization"]
     F --> A
-    A --> R["Đối soát quyền hiệu dụng<br/>session và token"]
+    A --> R["Reconcile effective access<br/>sessions and tokens"]
     R --> I
 ~~~
 
-| Thành phần | Liên hệ knowledge factor | Không thay thế được |
+| Component | Relationship to knowledge factor | Does not replace |
 |---|---|---|
-| **IdP** | Kiểm chứng password hoặc quản lý authenticator theo chính sách | Proofing ban đầu, authorization nghiệp vụ |
-| **SSO/OIDC/SAML** | Chuyển kết quả xác thực sang ứng dụng tin cậy | Tự cấp/thu hồi mọi quyền ứng dụng |
-| **SCIM/API** | Đồng bộ account, trạng thái và nhóm | Tự thu hồi mọi token hoặc xác minh password |
-| **RBAC** | Xác định quyền theo vai trò | Xác thực chủ thể đang đăng nhập |
-| **ABAC** | Xác định quyền theo thuộc tính/ngữ cảnh | Chứng minh mật khẩu hoặc thiết bị hợp lệ |
-| **Kiểm toán** | Ghi loại yếu tố, kết quả và quyết định chính sách | Được phép ghi mật khẩu, OTP hay mã bí mật nguyên văn |
+| **IdP** | Verifies passwords or manages authenticators per policy | Initial proofing, business authorization |
+| **SSO/OIDC/SAML** | Transmits authentication results to trusted apps | Granting/revoking all app permissions automatically |
+| **SCIM/API** | Syncs accounts, statuses, and groups | Automatically revoking all tokens or verifying passwords |
+| **RBAC** | Determines permissions by role | Authenticating the logging-in principal |
+| **ABAC** | Determines permissions by attributes/context | Proving a valid password or device |
+| **Audit** | Logs factor types, results, and policy decisions | Allowed to log plaintext passwords, OTPs, or secret codes |
 
-### 14.1. SSO giảm số mật khẩu, không tự làm MFA
+### 14.1. SSO reduces password count, does not automatically create MFA
 
-SSO cho phép nhiều ứng dụng dựa vào một phiên IdP hợp lệ, giảm nhu cầu đăng nhập riêng và số bí mật cần quản lý. Tuy vậy, nếu IdP chỉ dùng mật khẩu và không yêu cầu yếu tố khác, **việc truy cập ba ứng dụng bằng SSO không tự biến thành MFA**.
+SSO lets multiple applications rely on a single valid IdP session, reducing separate logins and the number of secrets to manage. Even so, if the IdP uses only a password and requires no other factor, **accessing three apps via SSO does not turn it into MFA**.
 
-Một lý do thiết kế MFA ở IdP là đặt điểm kiểm soát nhất quán cho nhiều ứng dụng, sau đó để ứng dụng yêu cầu step-up khi hành động nhạy cảm cần mức bảo đảm cao hơn.
+One reason to design MFA at the IdP is to establish a consistent control point for multiple apps, while letting applications request step-up when sensitive actions require higher assurance.
 
-### 14.2. SCIM không nên đồng bộ mật khẩu một cách tùy tiện
+### 14.2. SCIM should not arbitrarily sync passwords
 
-Một số hệ thống và giao thức có trường liên quan mật khẩu, nhưng **không nên mặc định sao chép mật khẩu IdP xuống mọi ứng dụng**. Truy cập liên kết qua SSO hoặc cơ chế provisioning được thiết kế phù hợp thường giúp giới hạn nơi bí mật phải xuất hiện. Khả năng hỗ trợ từng trường và phương thức authentication ở ứng dụng đích cần được đánh giá riêng.
+Some systems and protocols have password-related fields, but **IdP passwords should not by default be copied down to every application**. Federated access via SSO or properly designed provisioning mechanisms generally limits where secrets must appear. Field support and authentication methods at target applications must be assessed individually.
 
-## 15. Knowledge factor và tài khoản dịch vụ
+## 15. Knowledge factors and service accounts
 
-**Service account/workload identity** là danh tính không thuộc một người tương tác qua bàn phím. Hệ thống không nên thiết kế job chạy ban đêm bằng cách lưu mật khẩu nhân viên trong file cấu hình hoặc yêu cầu người trực ca nhập OTP mỗi lần job khởi động.
+**Service accounts / workload identities** are identities that do not belong to a human interacting via a keyboard. Systems should not design nightly jobs by storing an employee's password in a configuration file or requiring an on-call engineer to type an OTP each time a job starts.
 
-Các cơ chế phù hợp hơn có thể gồm:
+More appropriate mechanisms may include:
 
-| Ngữ cảnh | Phương thức nên cân nhắc | Trách nhiệm |
+| Context | Mechanism to consider | Responsibility |
 |---|---|---|
-| Dịch vụ chạy trên nền tảng hỗ trợ managed identity | Danh tính workload do nền tảng cung cấp | Xác định owner, quyền và môi trường |
-| Dịch vụ gọi API theo cơ chế OAuth | Client credentials với client authentication thích hợp | Giới hạn scope, audience và quản lý credential |
-| Dịch vụ chứng minh khóa riêng | mTLS/chứng thư hoặc token ràng buộc với khóa | Quản trị khóa, certificate và revocation |
-| Legacy job cần secret | Secret manager, credential riêng cho workload | Rotate, giảm quyền, log và kế hoạch loại bỏ secret tĩnh |
+| Service running on a platform supporting managed identities | Platform-provided workload identity | Define owner, permissions, and environment |
+| Service calling APIs via OAuth | Client credentials with appropriate client authentication | Limit scopes, audience, and manage credentials |
+| Service proving a private key | mTLS/certificates or key-bound tokens | Manage keys, certificates, and revocation |
+| Legacy job needing a secret | Secret manager, workload-specific credential | Rotate, minimize permissions, log, and plan removal of static secrets |
 
-Credential máy **không phải knowledge factor của một nhân viên** chỉ vì được viết dưới dạng chuỗi trong cấu hình. Cần phân loại đúng danh tính workload, owner kỹ thuật, phạm vi API và vòng đời credential.
+A machine credential **is not an employee's knowledge factor** simply because it is written as a string in config. One must properly classify workload identity, technical owner, API scope, and credential lifecycle.
 
-Khi người quản trị service account rời tổ chức, phải kiểm tra họ có từng biết hoặc tải secret hay không; **thu hồi quyền quản lý và xoay vòng credential khi rủi ro/chính sách yêu cầu**, đồng thời bảo vệ tính liên tục của workload. Không tự xóa một account máy đang phục vụ production mà chưa đánh giá phụ thuộc.
+When the administrator of a service account leaves the organization, verify whether they ever knew or downloaded the secret; **revoke management privileges and rotate credentials when risk/policy requires**, while protecting workload continuity. Never delete a machine account serving production without assessing dependencies.
 
-## 16. Tình huống thực hành 1: mật khẩu và câu hỏi bí mật
+## 16. Practical scenario 1: password and security question
 
-**Bối cảnh:** Một hệ thống nội bộ yêu cầu nhân viên đăng nhập bằng password. Sau khi nhập đúng, hệ thống hỏi “Tên thú cưng đầu tiên của bạn?” và quảng cáo là “MFA hai lớp”.
+**Context:** An internal system requires employees to log in with a password. After valid entry, the system asks "What is your first pet's name?" and advertises it as "two-layer MFA."
 
-**Phân tích:**
+**Analysis:**
 
-1. Password là knowledge factor.
-2. Đáp án câu hỏi bí mật cũng là kiến thức, thường không phải bí mật chất lượng cao.
-3. Hai bước không tự tạo hai nhóm yếu tố; nhãn “MFA” gây hiểu lầm.
-4. Kẻ tấn công có thể thu thập thông tin đời tư hoặc dữ liệu từ nguồn khác để tìm đáp án.
-5. Cần đánh giá chuyển sang authenticator thuộc nhóm khác có cơ chế phù hợp rủi ro, ưu tiên chống phishing khi có thể.
+1. Password is a knowledge factor.
+2. The secret question answer is also knowledge, and typically not a high-quality secret.
+3. Two steps do not automatically create two factor categories; the "MFA" label is misleading.
+4. Attackers can gather personal background details or data from other sources to find the answer.
+5. One should evaluate moving to an authenticator from a different category with risk-appropriate mechanisms, prioritizing phishing resistance where possible.
 
-**Bài học:** MFA là vấn đề **cấu trúc yếu tố và chất lượng kiểm chứng**, không phải số màn hình hỏi thông tin.
+**Lesson:** MFA is a matter of **factor structure and verification quality**, not the number of screens asking for information.
 
-## 17. Tình huống thực hành 2: password reset trở thành điểm yếu
+## 17. Practical scenario 2: password reset becomes the weak point
 
-**Bối cảnh:** Hệ thống của doanh nghiệp yêu cầu password + security key để đăng nhập. Khi quên mật khẩu, người dùng chỉ cần trả lời câu hỏi bí mật và nhận mật khẩu mới qua email do họ tự khai trước đó. Một nhà thầu đã rời dự án vẫn biết đáp án câu hỏi của account.
+**Context:** An enterprise system requires password + security key to log in. When forgetting a password, users only answer a secret question and receive a new password via an email they previously self-declared. A contractor who left the project still knows the account's question answer.
 
-**Rủi ro:** Quy trình recovery có thể **bỏ qua nhiều kiểm soát MFA của luồng thông thường**. Nếu email hoặc dữ liệu KBA bị chiếm, account có thể được đặt lại trái phép. Với Leaver, bản thân account không còn điều kiện truy cập nên recovery cũng **không được mở lại** quyền làm việc.
+**Risk:** The recovery workflow can **bypass many MFA controls of the normal login flow**. If the email or KBA data is compromised, the account can be reset without authorization. For a Leaver, the account itself is no longer eligible for access, so recovery must **never reopen** working access.
 
-**Hướng xử lý:**
+**Remediation:**
 
-- Bảo đảm account và engagement đang đủ điều kiện **trước khi cho phép recovery**.
-- Dùng quy trình khôi phục có xác minh thích hợp và kênh đã được bảo vệ; không tự tin vào một câu hỏi bí mật.
-- Giới hạn yêu cầu reset, ghi log, cảnh báo sự kiện rủi ro.
-- Đánh giá thu hồi phiên, authenticator và token đã phát trước đó nếu nghi ngờ account takeover.
-- Tách reset knowledge factor khỏi quyết định cấp quyền và kích hoạt tài khoản.
+- Ensure the account and engagement are eligible **before allowing recovery**.
+- Use a recovery workflow with appropriate verification and protected channels; do not rely solely on a secret question.
+- Rate-limit reset requests, log, and alert on risky events.
+- Evaluate revoking previously issued sessions, authenticators, and tokens if account takeover is suspected.
+- Separate knowledge factor reset from permission assignment and account activation decisions.
 
-## 18. Tình huống thực hành 3: đổi vai trò nhưng phiên cũ còn quyền
+## 18. Practical scenario 3: role change but old session retains permissions
 
-**Bối cảnh:** Thu chuyển từ Sales sang Finance. Thu vẫn biết password và hoàn tất MFA đúng; ứng dụng vẫn còn phiên chứa quyền xem dữ liệu khách hàng của Sales.
+**Context:** Thu transfers from Sales to Finance. Thu still knows the password and completes MFA properly; the application still holds a session containing permissions to view Sales customer data.
 
-**Vấn đề không nằm ở đâu?** Không nhất thiết nằm ở password. Người dùng có thể xác thực đúng là Thu, nhưng quyền nghiệp vụ không được cập nhật.
+**Where is the problem not?** Not necessarily in the password. The user can validly authenticate as Thu, yet business permissions were not updated.
 
-**Cần làm gì?**
+**What needs to be done?**
 
-1. Xác nhận sự kiện Mover từ nguồn có thẩm quyền.
-2. Cập nhật RBAC/ABAC, gỡ quyền Sales không còn hợp lệ; thêm quyền Finance có căn cứ.
-3. Đồng bộ qua IdP, SCIM/API hoặc cơ chế từng ứng dụng.
-4. Kiểm tra phiên, token và cache chứa claim cũ; áp giới hạn thu hồi theo chính sách.
-5. Readback quyền hiệu dụng ở ứng dụng và API, không chỉ nhìn kết quả login.
-6. Nếu Finance cần mức bảo đảm cao hơn, yêu cầu step-up/authenticator phù hợp nhưng không lấy MFA làm thay thế authorization.
+1. Confirm the Mover event from an authoritative source.
+2. Update RBAC/ABAC, remove invalid Sales permissions; add justified Finance permissions.
+3. Sync via IdP, SCIM/API, or per-application mechanisms.
+4. Check sessions, tokens, and caches holding stale claims; enforce revocation limits per policy.
+5. Perform readback of effective permissions in apps and APIs, not merely checking login results.
+6. If Finance requires higher assurance, require appropriate step-up/authenticators without using MFA as a substitute for authorization.
 
-**Kết luận:** **Knowledge factor đúng + MFA đúng** vẫn có thể đi kèm **authorization sai** nếu Mover không xử lý quyền cũ.
+**Conclusion:** **Correct knowledge factor + correct MFA** can still coexist with **wrong authorization** if Mover does not handle old permissions.
 
-## 19. Kiểm toán và chỉ số chất lượng liên quan knowledge factor
+## 19. Auditing and quality metrics related to knowledge factors
 
-Không nên lưu mật khẩu hay PIN để “làm bằng chứng”. Log nên chỉ thể hiện **yếu tố nào được yêu cầu, kết quả thành công/thất bại, chính sách nào áp dụng và nguồn dữ liệu danh tính**.
+Passwords or PINs must not be stored "as evidence." Logs should show only **which factor was requested, success/failure result, which policy applied, and the identity data source**.
 
-| Nhóm | Bằng chứng hữu ích | Không được mặc định lưu |
+| Category | Useful evidence | Must not be stored by default |
 |---|---|---|
-| Sự kiện đăng nhập | Correlation ID, thời điểm, client, trạng thái | Plaintext password, OTP, PIN |
-| Kiểm chứng yếu tố | Knowledge verified/failed, loại authenticator theo chính sách | Giá trị bí mật hoặc password verifier có thể lạm dụng |
-| MFA/step-up | Yêu cầu và kết quả, mức bảo đảm nếu có | Dữ liệu sinh trắc thô không cần thiết |
-| Rủi ro | Tín hiệu tấn công, rate limit, cảnh báo bất thường | Thông tin thiết bị/vị trí quá mức cần thiết |
-| Recovery | Ai yêu cầu, phương thức xác minh, kết quả, người phê duyệt | Recovery code nguyên văn |
-| JML | Account/engagement có hiệu lực, lần đổi quyền, mốc Leaver | Toàn bộ hồ sơ HR hoặc giấy tờ cá nhân |
-| Session/token | Trạng thái, ID tham chiếu bảo vệ, thời điểm thu hồi | Token có thể dùng trực tiếp |
+| Login events | Correlation ID, timestamp, client, status | Plaintext password, OTP, PIN |
+| Factor verification | Knowledge verified/failed, authenticator type per policy | Secret values or abusable password verifiers |
+| MFA/step-up | Requirement and result, assurance level if applicable | Unnecessary raw biometric data |
+| Risk | Attack signals, rate limits, anomaly alerts | Excessive device/location details |
+| Recovery | Who requested, verification method, result, approver | Plaintext recovery codes |
+| JML | Effective account/engagement, permission changes, Leaver milestone | Full HR files or personal ID documents |
+| Session/token | Status, protected reference ID, revocation time | Directly usable tokens |
 
-Một số chỉ số gợi ý:
+Suggested metrics:
 
-- **MFA coverage:** Tỷ lệ account/ứng dụng thuộc phạm vi bắt buộc đang đáp ứng chính sách yếu tố.
-- **Phishing-resistant coverage:** Tỷ lệ truy cập nhạy cảm sử dụng authenticator chống phishing khi chính sách yêu cầu.
-- **Password reset rate:** Số lần reset và nguyên nhân; phân biệt nhu cầu hợp lệ với dấu hiệu tấn công.
-- **Account recovery exception rate:** Tỷ lệ trường hợp cần hỗ trợ thủ công hoặc kiểm tra bổ sung, theo rủi ro.
-- **Credential compromise incidents:** Sự kiện bí mật bị lộ, password spraying/stuffing và biện pháp phản ứng.
-- **Time to revoke after Leaver:** Từ thời điểm chấm dứt tới khi mọi đường truy cập bắt buộc không còn hiệu lực.
-- **Authentication failure analysis:** Phân tích theo nguyên nhân mà không làm lộ account tồn tại hay bí mật.
-- **User support impact:** Trở ngại đăng nhập, mất authenticator, khả năng tiếp cận và thời gian khắc phục an toàn.
+- **MFA coverage:** Percentage of in-scope required accounts/apps meeting factor policy.
+- **Phishing-resistant coverage:** Percentage of sensitive accesses using phishing-resistant authenticators when required by policy.
+- **Password reset rate:** Reset count and reasons; distinguish legitimate need from attack indicators.
+- **Account recovery exception rate:** Rate of cases needing manual support or additional verification, by risk.
+- **Credential compromise incidents:** Exposed secret events, password spraying/stuffing, and response measures.
+- **Time to revoke after Leaver:** From termination effective time until all required access paths are no longer valid.
+- **Authentication failure analysis:** Analysis by cause without exposing account existence or secrets.
+- **User support impact:** Login friction, lost authenticators, accessibility, and safe remediation time.
 
-**Không có một ngưỡng duy nhất phù hợp mọi môi trường.** Đánh giá thành công phải kết hợp **mức bảo đảm xác thực, tính an toàn của recovery, khả năng truy cập hợp lệ và trạng thái quyền thực tế**.
+**There is no single threshold suitable for every environment.** Evaluating success must combine **authentication assurance, recovery security, legitimate accessibility, and actual permission state**.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-check questions
 
-**Câu 1.** Ứng dụng yêu cầu mật khẩu và PIN riêng để đăng nhập. Đây đã là MFA chưa?
+**Question 1.** An application requires a password and a separate PIN to log in. Is this already MFA?
 
-**Gợi ý:** Chưa. Nếu cả hai chỉ là thông tin người dùng biết, hệ thống đang sử dụng hai knowledge secrets.
+**Hint:** No. If both are merely information the user knows, the system is using two knowledge secrets.
 
-**Câu 2.** Người dùng nhập mã TOTP từ ứng dụng xác thực. Vì sao mã không được phân loại đơn giản là “knowledge” chỉ vì người dùng nhìn thấy nó?
+**Question 2.** A user enters a TOTP code from an authenticator app. Why is the code not simply classified as "knowledge" just because the user sees it?
 
-**Gợi ý:** Loại yếu tố phụ thuộc **authenticator tạo mã và cơ chế kiểm chứng**, không chỉ cách mã được nhập.
+**Hint:** Factor category depends on **the authenticator generating the code and the verification mechanism**, not just how the code is entered.
 
-**Câu 3.** PIN dùng để mở khóa passkey khác PIN gửi trực tiếp tới server ở điểm nào?
+**Question 3.** How does a PIN used to unlock a passkey differ from a PIN sent directly to the server?
 
-**Gợi ý:** PIN cục bộ kích hoạt/kiểm chứng người dùng tại authenticator; server thường kiểm chứng phản hồi mật mã. PIN từ xa có thể được dùng như knowledge secret tại verifier.
+**Hint:** A local PIN activates/verifies the user at the authenticator; the server usually verifies a cryptographic response. A remote PIN may be used as a knowledge secret at the verifier.
 
-**Câu 4.** Một kẻ tấn công biết password nhưng không có khóa bảo mật. MFA giúp gì?
+**Question 4.** An attacker knows the password but lacks the security key. How does MFA help?
 
-**Gợi ý:** Yếu tố sở hữu được xác minh độc lập có thể ngăn đăng nhập chỉ bằng password; mức bảo vệ tùy phương thức và các đường recovery/phiên.
+**Hint:** An independently verified possession factor can block password-only logins; protection level depends on the method and recovery/session paths.
 
-**Câu 5.** Có nên yêu cầu mọi nhân viên đổi password khi chuyển từ Sales sang Finance?
+**Question 5.** Should every employee be forced to change their password when moving from Sales to Finance?
 
-**Gợi ý:** Không phải mặc định. Phải cập nhật quyền RBAC/ABAC và đánh giá yêu cầu authenticator/step-up theo vai trò mới; đổi mật khẩu khi có căn cứ chính sách hoặc rủi ro.
+**Hint:** Not by default. RBAC/ABAC permissions must be updated and authenticator/step-up requirements evaluated for the new role; rotate passwords when justified by policy or risk.
 
-**Câu 6.** Người đã nghỉ việc còn nhớ đúng mật khẩu nhưng account bị disable. Có nên cho đăng nhập?
+**Question 6.** A departed employee still remembers the right password, but the account is disabled. Should login be allowed?
 
-**Gợi ý:** Không. Trạng thái Leaver và chính sách truy cập phải được thực thi; cần xử lý cả phiên/token và account đích còn tồn dư.
+**Hint:** No. Leaver status and access policies must be enforced; residual sessions/tokens and target accounts must also be addressed.
 
-**Câu 7.** Nhân viên quên mật khẩu, helpdesk xin mã OTP để “xác minh nhanh”. Cách đó có phù hợp không?
+**Question 7.** An employee forgets their password, and the helpdesk asks for an OTP code for "quick verification." Is this appropriate?
 
-**Gợi ý:** Không nên yêu cầu người dùng tiết lộ OTP hoặc mật khẩu cho nhân viên hỗ trợ. Phải dùng quy trình recovery chính thức có bảo vệ.
+**Hint:** Users must never be asked to disclose OTPs or passwords to support staff. Formal protected recovery workflows must be used.
 
-**Câu 8.** Một service account chạy job hằng đêm cần gọi API. Nên dùng mật khẩu cá nhân của trưởng nhóm không?
+**Question 8.** A service account running a nightly job needs to call an API. Should the team lead's personal password be used?
 
-**Gợi ý:** Không. Cần danh tính workload riêng, credential và owner kỹ thuật được quản lý, quyền tối thiểu và kế hoạch thu hồi.
+**Hint:** No. A dedicated workload identity, managed credential and technical owner, least privilege, and a revocation plan are required.
 
-## 21. Checklist thiết kế knowledge factor trong IAM
+## 21. Checklist for designing knowledge factors in IAM
 
-- [ ] **Phân loại đúng:** Password, passphrase và PIN được hiểu theo cơ chế; không nhầm hai bí mật ghi nhớ thành MFA.
-- [ ] **Identity:** Account gắn đúng subject đã được proofing và nguồn quản lý có thẩm quyền.
-- [ ] **Mật khẩu:** Cho phép bí mật khó đoán, dùng riêng; hỗ trợ password manager và hạn chế bí mật phổ biến/đã lộ.
-- [ ] **Truyền và lưu:** Không ghi plaintext password; dùng kênh bảo vệ, KDF/password verifier có salt và tham số phù hợp.
-- [ ] **Đăng nhập:** Có chống đoán trực tuyến, bảo vệ chống enumeration và xử lý lockout an toàn.
-- [ ] **MFA:** Khi policy yêu cầu, authenticator từ nhóm khác được đăng ký/kiểm chứng đúng; cân nhắc chống phishing.
-- [ ] **PIN/passkey:** Đã phân biệt PIN thiết bị cục bộ với knowledge secret gửi tới server, không “đếm đôi” yếu tố.
-- [ ] **Recovery:** Reset mật khẩu/đổi authenticator được xác minh theo rủi ro, không chỉ dựa câu hỏi bí mật.
-- [ ] **IdP/SSO:** Ứng dụng kiểm chứng kết quả OIDC/SAML, không nhầm authentication với provisioning hoặc authorization.
-- [ ] **RBAC/ABAC:** API kiểm tra entitlement hiện hành, kể cả khi knowledge factor và MFA đã đạt.
-- [ ] **Joiner:** Chỉ kích hoạt account đúng thời điểm, enrollment và hướng dẫn đăng nhập từ kênh chính thức.
-- [ ] **Mover:** Đánh giá lại role, scope, step-up và phiên chứa quyền cũ; không chỉ đổi mật khẩu.
-- [ ] **Leaver:** Disable/deprovision, xử lý phiên/token và account local, đối soát quyền truy cập tồn dư.
-- [ ] **Service account:** Không dùng credential con người cho workload; owner, quyền và vòng đời bí mật rõ ràng.
-- [ ] **Kiểm toán:** Có kết quả xác thực, policy version, correlation ID nhưng không thu thập bí mật.
-- [ ] **Tính tiếp cận:** Người dùng có phương án đăng nhập/khôi phục an toàn khi mất thiết bị hoặc khó sử dụng phương thức mặc định.
+- [ ] **Proper classification:** Password, passphrase, and PIN are understood by mechanism; never mistake two memorized secrets for MFA.
+- [ ] **Identity:** Accounts bind to the right proofed subject and authoritative management source.
+- [ ] **Passwords:** Allow hard-to-guess, unique secrets; support password managers and restrict common/breached secrets.
+- [ ] **Transmission and storage:** Never log plaintext passwords; use protected channels and salted KDF/password verifiers with appropriate parameters.
+- [ ] **Login:** Include online guessing protection, enumeration resistance, and safe lockout handling.
+- [ ] **MFA:** When required by policy, enroll/verify authenticators from other categories properly; consider phishing resistance.
+- [ ] **PIN/passkey:** Distinguish local device PINs from knowledge secrets sent to the server; avoid "double counting" factors.
+- [ ] **Recovery:** Password resets / authenticator changes are verified according to risk, not solely via secret questions.
+- [ ] **IdP/SSO:** Applications verify OIDC/SAML results without confusing authentication with provisioning or authorization.
+- [ ] **RBAC/ABAC:** APIs check current entitlements even when knowledge factor and MFA pass.
+- [ ] **Joiner:** Activate accounts only at the right time, with enrollment and login instructions via official channels.
+- [ ] **Mover:** Re-evaluate roles, scopes, step-up, and sessions carrying stale permissions; do not merely change passwords.
+- [ ] **Leaver:** Disable/deprovision, handle sessions/tokens and local accounts, reconcile residual access.
+- [ ] **Service accounts:** Do not use human credentials for workloads; maintain clear owners, permissions, and secret lifecycles.
+- [ ] **Auditing:** Capture authentication results, policy version, and correlation IDs without collecting secrets.
+- [ ] **Accessibility:** Provide users safe login/recovery options when devices are lost or default methods are hard to use.
 
-**Ghi nhớ:** **Knowledge factor** là yếu tố xác thực dựa trên **thông tin bí mật mà chủ thể biết**, điển hình là password, passphrase hoặc PIN theo ngữ cảnh. Hai knowledge secrets **không tự tạo MFA**; MFA cần các nhóm yếu tố phù hợp và cơ chế kiểm chứng an toàn. Trong quản lý vòng đời IAM, knowledge factor phải được bảo vệ từ **Joiner** (đăng ký), qua **Mover** (điều chỉnh yêu cầu theo rủi ro) đến **Leaver** (vô hiệu hóa tài khoản và thu hồi phiên/token). Kết hợp **IdP/SSO, SCIM, RBAC/ABAC, kiểm toán và quản trị tài khoản dịch vụ** mới giúp bảo vệ truy cập hợp lệ mà không giữ lại quyền dư thừa.
+**Key takeaway:** **Knowledge factor** is an authentication factor category based on **secret information a principal knows**, typically a password, passphrase, or context-appropriate PIN. Two knowledge secrets **do not automatically create MFA**; MFA requires appropriate factor categories and secure verification mechanisms. In IAM lifecycle management, knowledge factors must be protected from **Joiner** (enrollment), through **Mover** (adjusting requirements to risk), to **Leaver** (disabling accounts and revoking sessions/tokens). Only by combining **IdP/SSO, SCIM, RBAC/ABAC, auditing, and service account governance** can valid access be protected without retaining excessive permissions.

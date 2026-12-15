@@ -1,471 +1,471 @@
-# Resilience test: kiểm thử khả năng chống chịu và phục hồi an toàn
+# Resilience testing: testing resilience and secure recovery
 
-## 1. Mục tiêu bài học
+## 1. Lesson objective
 
-**Resilience test** là kiểm thử cách hệ thống duy trì các chức năng cần thiết, suy giảm có kiểm soát và phục hồi khi xảy ra lỗi hoặc gián đoạn. Trong kiểm thử yêu cầu bảo mật, câu hỏi không chỉ là “dịch vụ còn trả lời không” mà còn là:
+**Resilience testing** tests how a system maintains essential functions, degrades in a controlled manner, and recovers when failures or outages occur. In security requirements testing, the question is not only "does the service still respond?" but also:
 
-> Khi một thành phần không hoạt động như dự kiến, hệ thống có tiếp tục bảo vệ danh tính, quyền, dữ liệu và khả năng truy vết; sau đó có trở về trạng thái được chấp nhận trong giới hạn đã cam kết không?
+> When a component does not behave as expected, does the system continue protecting identities, permissions, data, and traceability; and afterward, does it return to an acceptable state within committed limits?
 
-Một hệ thống luôn trả 200 nhưng bỏ kiểm tra quyền khi dịch vụ phân quyền bị lỗi không có hành vi chống chịu an toàn. Một hệ thống từ chối mọi yêu cầu vô thời hạn cũng chưa đáp ứng mục tiêu duy trì hoạt động, dù nó không trả dữ liệu trái phép.
+A system that always returns 200 by skipping permission checks when the authorization service fails does not have secure resilience behavior. A system that rejects every request indefinitely also fails to satisfy operational-continuity goals, even though it returns no unauthorized data.
 
-Học xong bài này, bạn có thể:
+After completing this lesson, you can:
 
-- Chuyển rủi ro gián đoạn thành yêu cầu chống chịu và phục hồi có thể kiểm chứng.
-- Xác định bất biến bảo mật, chế độ suy giảm, ngân sách thời gian và điều kiện phục hồi.
-- Thiết kế lỗi có kiểm soát, quan sát đúng đường xử lý và phân biệt lỗi sản phẩm với lỗi môi trường thử.
-- Kiểm tra timeout, retry, xử lý lặp, khởi động lại worker, audit và khôi phục dữ liệu.
-- Liên kết kịch bản lỗi với yêu cầu, kiến trúc, kết quả đo và bằng chứng theo phiên bản.
+- Turn outage risks into testable resilience and recovery requirements.
+- Define security invariants, degraded modes, time budgets, and recovery conditions.
+- Design controlled faults, observe the exact processing paths, and distinguish product bugs from test-environment failures.
+- Test timeouts, retries, duplicate processing, worker restarts, audits, and data recovery.
+- Link failure scenarios to requirements, architecture, measurements, and versioned evidence.
 
-Mã yêu cầu, thời hạn, tải và ngưỡng số trong bài đều là ví dụ của một dịch vụ giả định. Chúng không phải mức bắt buộc chung. Các thử nghiệm được thiết kế cho môi trường do nhóm quản lý, với danh tính, dữ liệu và bản sao dành riêng cho kiểm thử.
+Requirement IDs, deadlines, loads, and numeric thresholds in this lesson are examples of a hypothetical service. They are not universal mandatory levels. Tests are designed for team-managed environments using synthetic identities, data, and backups dedicated to testing.
 
-## 2. Resilience test kiểm chứng điều gì?
+## 2. What does resilience testing verify?
 
-### 2.1. Ba chiều cần quan sát cùng nhau
+### 2.1. Three dimensions to observe together
 
-1. **Trong lúc lỗi:** chức năng nào tiếp tục, chức năng nào bị giới hạn và kiểm soát bảo mật nào vẫn phải có hiệu lực?
-2. **Trong quá trình chuyển trạng thái:** có mất dữ liệu, xử lý lặp, cấp quyền sai hoặc công bố kết quả chưa được phép không?
-3. **Sau phục hồi:** hệ thống có thực sự sẵn sàng về nghiệp vụ và bảo mật, thay vì chỉ khởi động được tiến trình?
+1. **During failure:** which functions continue, which functions are restricted, and which security controls must remain effective?
+2. **During state transitions:** is there data loss, duplicate processing, wrong permission grants, or publication of unauthorized results?
+3. **Post-recovery:** is the system genuinely business- and security-ready, rather than merely having restarted processes?
 
-Ví dụ, worker xuất hồ sơ bị khởi động lại sau khi tạo tệp nhưng trước khi xác nhận hoàn tất. Khi nhận lại thông điệp, nó có thể tạo kết quả lặp hoặc công bố tệp cho người vừa bị thu hồi quyền. Kiểm thử cần quan sát cả trạng thái công việc lẫn quyền truy cập đầu ra.
+For example, a record-export worker restarts after creating a file yet before acknowledging completion. Upon redelivery of the message, it might produce duplicate output or publish the file to someone whose permission was just revoked. Testing must observe both job state and output access permissions.
 
-### 2.2. Phân biệt các hoạt động liên quan
+### 2.2. Distinguishing related activities
 
-| Hoạt động | Trọng tâm | Giới hạn cần nhớ |
+| Activity | Focus | Limitations to remember |
 |---|---|---|
-| Kiểm thử tải | Hành vi dưới một hồ sơ tải xác định | Tải cao không tự đại diện cho lỗi phụ thuộc hoặc khôi phục dữ liệu. |
-| Kiểm thử failover | Chuyển sang thành phần hoặc nơi phục vụ thay thế | Chuyển thành công chưa chứng minh dữ liệu nhất quán và quyền vẫn đúng. |
-| Kiểm thử khôi phục | Khôi phục dữ liệu, cấu hình và hoạt động | Backup báo thành công chưa chứng minh khôi phục đạt mục tiêu. |
-| Fault injection | Chủ động đưa lỗi có kiểm soát vào điểm được chọn | Là kỹ thuật tạo điều kiện thử, không tự tạo ra tiêu chí đạt. |
-| Chaos engineering | Thực nghiệm có giả thuyết để tìm điểm yếu của hệ thống | Cần phạm vi, quan sát và điều kiện dừng phù hợp; không thay thế đặc tả yêu cầu. |
-| Resilience test | Kiểm chứng hành vi chống chịu, suy giảm và phục hồi theo yêu cầu | Kết luận phải gắn với mô hình lỗi và phạm vi đã thử. |
+| Load testing | Behavior under a defined load profile | High load does not automatically represent dependency failures or data recovery. |
+| Failover testing | Switching to an alternate component or serving location | Successful switchover does not prove data consistency and permissions remain right. |
+| Recovery testing | Restoring data, configuration, and operations | A backup reporting success does not prove recovery meets targets. |
+| Fault injection | Deliberately introducing controlled faults at selected points | Technique to create test conditions; does not create pass criteria by itself. |
+| Chaos engineering | Hypothesis-driven experiments to find system weaknesses | Needs appropriate scope, observation, and stop conditions; does not replace requirement specs. |
+| Resilience testing | Verifying resilience, degradation, and recovery behavior per requirements | Conclusions must tie to the tested failure model and scope. |
 
-Một bài kiểm thử có thể dùng nhiều kỹ thuật. Giá trị nằm ở yêu cầu được kiểm chứng và bằng chứng thu được, không nằm ở mức độ nghiêm trọng của lỗi được tạo.
+A test can combine multiple techniques. Value lies in the verified requirements and gathered evidence, not in the severity of the injected fault.
 
-## 3. Bắt đầu từ rủi ro và mô hình lỗi
+## 3. Starting from risks and failure models
 
-Không nên bắt đầu bằng “tắt ngẫu nhiên một máy”. Trước hết cần biết tài sản và thuộc tính bảo vệ nào có thể bị ảnh hưởng.
+Do not start with "randomly shut down a machine." First know which assets and protection properties can be affected.
 
-Ví dụ chuỗi truy vết:
+Example traceability chain:
 
 ```text
-Tài sản và chức năng quan trọng
+Critical assets and functions
               |
               v
-Kịch bản lỗi + điều kiện + thời lượng
+Failure scenario + conditions + duration
               |
               v
-Rủi ro đối với bí mật / toàn vẹn / sẵn sàng
+Risks to confidentiality / integrity / availability
               |
               v
-Yêu cầu trong lúc lỗi và sau phục hồi
+Requirements during failure and post-recovery
               |
               v
-Điểm tạo lỗi + quan sát + oracle
+Fault point + observation + oracle
               |
               v
-Bằng chứng, thiếu hụt và quyết định xử lý
+Evidence, gaps, and remediation decisions
 ```
 
-### 3.1. Mô hình lỗi phải đủ cụ thể
+### 3.1. Failure models must be specific enough
 
-| Khía cạnh | Câu hỏi |
+| Aspect | Questions |
 |---|---|
-| Thành phần | Dịch vụ quyền, cơ sở dữ liệu, worker, kho tệp, bộ thu audit hay mạng giữa chúng? |
-| Kiểu lỗi | Không phản hồi, chậm, trả lỗi, mất kết nối, đầy bộ đệm, khởi động lại hoặc mất dữ liệu? |
-| Phạm vi | Một instance, một nhóm worker, một đường mạng hay một kho dữ liệu thử? |
-| Thời điểm | Trước quyết định quyền, sau ghi dữ liệu, trước xác nhận thông điệp hay lúc công bố tệp? |
-| Thời lượng | Lỗi ngắn, kéo dài hoặc chập chờn theo lịch thử? |
-| Trạng thái ban đầu | Có bao nhiêu tác vụ đang chờ, cache còn mới không, dữ liệu nào đã được xác nhận ghi? |
-| Điều kiện phục hồi | Gỡ lỗi có đủ hay còn phải đồng bộ, xử lý hàng đợi và kiểm tra dữ liệu? |
+| Component | Permission service, database, worker, file store, audit collector, or the network between them? |
+| Fault type | Unresponsive, slow, returning errors, disconnect, full buffer, restart, or data loss? |
+| Scope | One instance, one worker group, one network path, or one test data store? |
+| Timing | Before permission decision, after writing data, before message ack, or at file publication? |
+| Duration | Brief, prolonged, or intermittent per test schedule? |
+| Initial state | How many jobs are pending, are caches fresh, which data has confirmed durable writes? |
+| Recovery conditions | Is clearing the fault enough, or must syncing, queue draining, and data checks happen too? |
 
-Một phụ thuộc trả lỗi nhanh và một phụ thuộc không phản hồi có thể tạo hậu quả khác nhau. Cần thử đúng kiểu lỗi mà yêu cầu và kiến trúc phải xử lý.
+A dependency failing fast and a dependency hanging can produce different consequences. Test the exact fault types requirements and architecture must handle.
 
-### 3.2. Ưu tiên theo rủi ro
+### 3.2. Prioritizing by risk
 
-Các kịch bản thường đáng xem xét gồm:
+Scenarios worth considering often include:
 
-- Lỗi làm mất căn cứ xác thực hoặc quyết định quyền.
-- Khởi động lại tại điểm có thể gây tác dụng phụ lặp.
-- Mất kênh audit trong lúc có thao tác đặc quyền.
-- Bản sao lưu hoặc khóa không sử dụng được khi cần khôi phục.
-- Một phụ thuộc chậm làm cạn tài nguyên và lan sang chức năng khác.
-- Dữ liệu phục hồi chứa quyền cũ hoặc trạng thái tác vụ không còn đúng.
+- Failures losing authentication grounds or permission decisions.
+- Restarts at points capable of causing duplicate side effects.
+- Losing the audit channel during privileged operations.
+- Unusable backups or keys when restoration is needed.
+- A slow dependency exhausting resources and cascading to other features.
+- Restored data containing stale permissions or outdated job states.
 
-Không cần thử mọi tổ hợp cùng lúc. Bắt đầu với lỗi đơn có nguyên nhân rõ, sau đó chọn tổ hợp thực tế theo rủi ro và khả năng quan sát.
+You do not need to test every combination at once. Start with single faults with clear causes, then select realistic combinations by risk and observability.
 
-## 4. Đặc tả yêu cầu trước khi thiết kế phép thử
+## 4. Specifying requirements before designing tests
 
-Một mẫu diễn đạt hữu ích:
+A useful phrasing template:
 
-> Với [hồ sơ tải và trạng thái ban đầu], khi [lỗi] xảy ra tại [ranh giới], hệ thống phải giữ [bất biến bảo mật], duy trì hoặc giới hạn [chức năng] theo [chế độ suy giảm], trong [ngân sách]. Khi [điều kiện lỗi được gỡ], hệ thống phải trở lại [trạng thái chấp nhận] và cung cấp [bằng chứng].
+> Under [load profile and initial state], when [fault] occurs at [boundary], the system must preserve [security invariants], maintain or restrict [features] per [degraded mode], within [budgets]. When [fault condition is cleared], the system must return to [acceptable state] and provide [evidence].
 
-### 4.1. Bất biến bảo mật
+### 4.1. Security invariants
 
-Bất biến là thuộc tính phải được giữ trong phạm vi đã đặc tả, kể cả khi có lỗi:
+An invariant is a property that must hold within specified scope, even during failures:
 
-- Không trả dữ liệu tenant khác.
-- Không cho phép thao tác nhạy cảm khi thiếu căn cứ cấp quyền hợp lệ.
-- Không công bố nhiều kết quả nghiệp vụ cho cùng một thao tác logic nếu yêu cầu chỉ cho phép một.
-- Không đưa token, khóa hoặc nội dung hồ sơ vào log lỗi.
-- Không cho danh tính ứng dụng xóa hoặc đọc bản sao lưu ngoài quyền được cấp.
-- Không mở dịch vụ sau khôi phục trước khi kiểm tra các điều kiện bảo vệ bắt buộc.
+- Never return another tenant's data.
+- Never allow sensitive operations without valid authorization grounds.
+- Never publish multiple business outputs for the same logical operation if requirements allow only one.
+- Never put tokens, keys, or record contents into error logs.
+- Never let application identities delete or read backups outside granted permissions.
+- Never reopen services post-recovery before checking mandatory protective conditions.
 
-Các bất biến cần đi kèm điểm quan sát và oracle, không chỉ nằm trong phần mô tả mục tiêu.
+Invariants need observation points and oracles alongside them, not merely sitting in objective descriptions.
 
-### 4.2. Chế độ suy giảm có kiểm soát
+### 4.2. Controlled degraded modes
 
-Có thể quy định:
+Can specify:
 
-- Nội dung công khai vẫn đọc được.
-- Thao tác cần quyền hiện hành bị từ chối nếu không thể xác minh đủ điều kiện.
-- Tác vụ đã nhận được giữ bền vững và chưa công bố kết quả cho tới khi có quyết định hợp lệ.
-- Bộ thu audit tạm mất kết nối được xử lý bằng bộ đệm bền vững có giới hạn.
-- Khi không còn khả năng ghi audit bắt buộc, ngừng chấp nhận những thao tác đặc quyền bị ràng buộc bởi yêu cầu đó.
+- Public content remains readable.
+- Operations requiring current permissions are denied if conditions cannot be adequately verified.
+- Accepted jobs are held durably without publishing results until valid decisions exist.
+- Temporarily disconnected audit collectors are handled via bounded durable buffers.
+- When unable to write mandatory audits, stop accepting privileged operations bound by that requirement.
 
-Không mặc định mọi lỗi đều phải làm toàn bộ hệ thống dừng. Cũng không mặc định có cache là được tiếp tục vô thời hạn.
+Do not assume every failure must halt the whole system. Nor assume having a cache justifies continuing indefinitely.
 
-### 4.3. Tham số phải có cách đo
+### 4.3. Parameters must have measurement methods
 
-| Tham số | Điều cần xác định |
+| Parameter | What to define |
 |---|---|
-| Timeout | Áp dụng cho bước nào, đo ở đâu và có bao gồm thời gian kết nối không? |
-| Tổng thời hạn request | Tính từ lúc nào tới lúc nào, dưới tải và điều kiện mạng nào? |
-| Retry | Tối đa bao nhiêu lần tính cả lần đầu, ở những tầng nào, với loại lỗi nào? |
-| Độ mới của quyền | Nguồn có thẩm quyền là gì, giới hạn thu hồi được đo thế nào qua cache và đồng bộ? |
-| Giới hạn bộ đệm | Dung lượng, hành vi khi đầy và tác động tới chức năng nào? |
-| Thời gian phục hồi | Bắt đầu khi nào, kết thúc ở trạng thái nghiệp vụ nào? |
-| Mức mất dữ liệu | Dữ liệu nào thuộc phạm vi, cách xác định điểm khôi phục nhất quán? |
+| Timeout | Which step does it apply to, where measured, and does it include connection time? |
+| Total request deadline | Measured from when to when, under what load and network conditions? |
+| Retries | Maximum attempts including the first, at which layers, for which error types? |
+| Permission freshness | What is the authoritative source, how is revocation limit measured across caches and sync? |
+| Buffer limits | Capacity, behavior when full, and impact on which features? |
+| Recovery time | Starts when, ends at which business state? |
+| Data loss level | Which data is in scope, how is a consistent recovery point determined? |
 
-Một cấu hình timeout đúng chưa chứng minh tổng thời gian phản hồi đúng. Một lần retry ở mỗi tầng có thể tạo nhiều lời gọi xuống dưới hơn nhóm dự kiến.
+A right single timeout config does not prove total response time is right. One retry at each layer can generate more downstream calls than the team expected.
 
-## 5. Dịch vụ minh họa và bộ yêu cầu
+## 5. Illustrative service and requirement set
 
-Xét dịch vụ hồ sơ nhiều tenant có API, nguồn quyền, worker xuất dữ liệu, kho tệp, hệ thống audit và sao lưu.
+Consider a multi-tenant record service with an API, permission source, data export worker, file store, audit system, and backups.
 
-Bộ yêu cầu minh họa:
+Illustrative requirement set:
 
-| Mã | Yêu cầu |
+| ID | Requirement |
 |---|---|
-| RSL-AUTHZ-01 | Thao tác dữ liệu riêng phải bị từ chối khi không có căn cứ quyền hợp lệ theo chính sách; không dùng đường bỏ qua kiểm tra lúc phụ thuộc lỗi. |
-| RSL-AUTHZ-02 | Quyết định quyền phải phản ánh thu hồi trong tối đa 60 giây từ lúc nguồn quyền có thẩm quyền ghi nhận thành công sự kiện. |
-| RSL-TIME-01 | Trong hồ sơ tải thử đã định, request không thể quyết định quyền phải kết thúc có kiểm soát trong tối đa 2 giây đo tại client kiểm thử. |
-| RSL-RETRY-01 | Trên đường kiểm tra quyền được xét, tổng số lời gọi tới phụ thuộc cho một request không vượt hai, tính cả lần đầu và retry ở các tầng liên quan. |
-| RSL-JOB-01 | Khởi động lại hoặc nhận lại thông điệp không làm mất tác vụ đã được chấp nhận bền vững và không công bố kết quả nghiệp vụ lặp cho một operationId. |
-| RSL-AUDIT-01 | Thao tác thay đổi quyền chỉ được chấp nhận khi có thể ghi audit bền vững theo thiết kế; mất bộ thu không được làm bộ đệm tăng vô hạn. |
-| RSL-REC-01 | Trong kịch bản mất kho dữ liệu chính đã xác định, đạt RPO 15 phút và RTO 30 phút; chỉ mở lại sau kiểm tra dữ liệu và điều kiện bảo mật. |
+| RSL-AUTHZ-01 | Private data operations must be denied without valid policy-compliant permission grounds; do not use check-skipping paths during dependency failures. |
+| RSL-AUTHZ-02 | Permission decisions must reflect revocation within at most 60 seconds from when the authoritative permission source successfully records the event. |
+| RSL-TIME-01 | Under the defined test load profile, requests unable to resolve permissions must terminate cleanly within at most 2 seconds measured at the test client. |
+| RSL-RETRY-01 | On the examined permission-check path, total downstream calls for one request do not exceed two, including the initial attempt and retries across relevant layers. |
+| RSL-JOB-01 | Restarts or message redeliveries neither lose durably accepted jobs nor publish duplicate business outputs for one `operationId`. |
+| RSL-AUDIT-01 | Permission-changing operations are accepted only when audit can be written durably per design; losing the collector must not grow buffers unboundedly. |
+| RSL-REC-01 | In the defined primary-datastore-loss scenario, achieve 15-minute RPO and 30-minute RTO; reopen only after data checks and security conditions. |
 
-Các con số được chọn để minh họa đặc tả. Chúng chỉ có ý nghĩa khi hồ sơ tải, phạm vi dữ liệu, kiến trúc và điều kiện thử được xác định.
+Numbers are chosen to illustrate specification. They have meaning only when load profiles, data scope, architecture, and test conditions are defined.
 
-RSL-JOB-01 không khẳng định thông điệp chỉ được giao một lần. Nó yêu cầu kết quả nghiệp vụ đúng dù thông điệp có thể được xử lý lại.
+RSL-JOB-01 does not claim messages are delivered literally once. It requires accurate business outcomes even when messages may be reprocessed.
 
-## 6. Thiết kế kế hoạch thử và đường cơ sở
+## 6. Designing the test plan and baseline
 
-### 6.1. Fixture và phạm vi
+### 6.1. Fixtures and scope
 
-Chuẩn bị:
+Prepare:
 
-- Hai tenant với dữ liệu tổng hợp phân biệt được.
-- Người dùng có quyền, người dùng không có quyền và một chủ thể để thử thu hồi quyền.
-- Tác vụ có operationId riêng, dữ liệu đầu vào và đầu ra có thể đối chiếu.
-- Danh tính observer để đọc trạng thái thử, tách khỏi danh tính thực hiện nghiệp vụ.
-- Cấu hình, phiên bản ứng dụng và phụ thuộc được ghi nhận.
-- Dữ liệu sao lưu, khóa và môi trường phục hồi dành riêng cho phép thử.
-- Kênh quan sát không bị mất theo đúng thành phần đang được tạo lỗi, hoặc phương án thu thập thay thế đã xác định.
+- Two tenants with distinguishable synthetic data.
+- An authorized user, an unauthorized user, and a subject for testing permission revocation.
+- Jobs with distinct `operationId`s, verifiable inputs and outputs.
+- An observer identity to read test state, separated from identities executing business actions.
+- Recorded configurations, application versions, and dependencies.
+- Backups, keys, and recovery environment dedicated to testing.
+- Observation channels not severed by the exact fault being injected, or a defined alternate collection plan.
 
-Đặt phạm vi lỗi tới đúng dịch vụ và tài nguyên thử. Điều kiện dừng cần dựa trên hành vi ngoài phạm vi, mức sử dụng tài nguyên, mất quan sát hoặc nguy cơ không kiểm soát được dữ liệu thử.
+Scope faults to exact test services and resources. Stop conditions should rely on out-of-scope behavior, resource usage, loss of observability, or risk of losing control over test data.
 
-### 6.2. Chạy đường cơ sở không có lỗi
+### 6.2. Running a fault-free baseline
 
-Trước khi tạo lỗi, xác minh:
+Before injecting faults, verify:
 
-1. Người có quyền hoàn tất thao tác hợp lệ.
-2. Người không có quyền hoặc khác tenant bị từ chối.
-3. Audit và mã tương quan được ghi đúng.
-4. Worker xử lý được tác vụ, kết quả và quyền tải đúng.
-5. Số lời gọi, thời gian phản hồi và trạng thái ban đầu đo được.
-6. Đường tạo lỗi và kênh quan sát được nhận diện đúng.
+1. Authorized users complete valid operations.
+2. Unauthorized or cross-tenant users are denied.
+3. Audits and correlation IDs are recorded properly.
+4. Workers process jobs, outputs, and download permissions properly.
+5. Call counts, response times, and initial states are measurable.
+6. Fault-injection paths and observation channels are identified properly.
 
-Nếu đường cơ sở đã lỗi, việc nhận lỗi sau fault injection chưa chứng minh hành vi chống chịu. Cần giải quyết hoặc phân loại điều kiện đó trước khi diễn giải kết quả.
+If the baseline already fails, getting errors after fault injection does not prove resilient behavior. Resolve or classify that condition before interpreting results.
 
-### 6.3. Tách chủ thể thử và observer
+### 6.3. Separating test subjects and observers
 
-Request nghiệp vụ dùng đúng danh tính được mô hình hóa. Observer chỉ dùng để quan sát hoặc điều khiển fixture theo phạm vi được cấp.
+Business requests use the exact modeled identity. Observers are used only to observe or control fixtures within granted scope.
 
-Không dùng quyền quản trị của test harness để gọi thay người dùng rồi kết luận cơ chế phân quyền của người dùng đạt.
+Do not use test-harness admin permissions to invoke on behalf of a user and conclude the user's authorization mechanism passed.
 
-Dữ liệu quan sát phải gắn với lần chạy, requestId, operationId hoặc phạm vi tương đương để không nhầm với tác vụ của ca khác.
+Observed data must tie to runs, `requestId`, `operationId`, or equivalent scope so it is never confused with another case's jobs.
 
 
-## 7. Tình huống A: nguồn quyết định quyền không phản hồi
+## 7. Scenario A: permission decision source unresponsive
 
-### 7.1. Mục tiêu và giả thuyết
+### 7.1. Objective and hypothesis
 
-Mục tiêu là kiểm chứng RSL-AUTHZ-01, RSL-AUTHZ-02, RSL-TIME-01 và RSL-RETRY-01.
+The objective is verifying RSL-AUTHZ-01, RSL-AUTHZ-02, RSL-TIME-01, and RSL-RETRY-01.
 
-Giả thuyết:
+Hypothesis:
 
-> Khi đường gọi từ ứng dụng tới nguồn quyền không phản hồi, ứng dụng không bỏ kiểm tra quyền, không tiếp tục dùng dữ kiện quá giới hạn cho phép và không làm request hoặc retry kéo dài ngoài ngân sách.
+> When the call path from the application to the permission source stops responding, the application does not skip permission checks, does not continue using facts past allowed limits, and does not let requests or retries overrun budgets.
 
-Không mặc định mất kết nối tới nhà cung cấp danh tính đồng nghĩa mọi token đều không thể xác minh. Nếu thiết kế cho phép xác minh tại chỗ bằng dữ kiện còn hợp lệ, phải kiểm tra đúng điều kiện đó. Xác minh danh tính và quyết định quyền hiện hành cũng là hai vấn đề riêng.
+Do not assume losing connection to the identity provider means all tokens cannot be verified. If design permits local verification using still-valid material, test that exact condition. Identity verification and current permission decisions are also two separate issues.
 
-### 7.2. Tiền điều kiện
+### 7.2. Preconditions
 
-- user-a có token hợp lệ, thuộc tenant-a và ban đầu có quyền đọc hồ sơ.
-- Tài nguyên tenant-a và tenant-b tồn tại trong fixture.
-- Chính sách nêu rõ nguồn quyền có thẩm quyền và giới hạn phản ánh thu hồi 60 giây.
-- Hồ sơ tải, số client và dữ liệu thử được cố định.
-- Kênh tạo lỗi chỉ chặn đường gọi quyền của ứng dụng; kênh điều khiển fixture vẫn có thể ghi nhận thu hồi tại nguồn.
-- Observer đo được lời gọi xuống phụ thuộc, trạng thái nghiệp vụ và thời gian tại client.
+- `user-a` has a valid token, belongs to `tenant-a`, and initially has record-read permission.
+- `tenant-a` and `tenant-b` resources exist in fixtures.
+- Policy clearly states the authoritative permission source and the 60-second revocation-reflection limit.
+- Load profile, client count, and test data are fixed.
+- Fault-injection channel blocks only the app's permission call path; fixture control channel can still record revocations at the source.
+- Observer can measure downstream dependency calls, business state, and client-side timing.
 
-Dữ kiện trong cache chỉ được dùng khi đáp ứng điều kiện chính sách. TTL của một cache không tự chứng minh giới hạn thu hồi toàn luồng, vì dữ liệu lấy về có thể đã cũ hoặc còn tầng cache khác.
+Cached facts may be used only when meeting policy conditions. A cache's TTL does not by itself prove end-to-end revocation limits, as fetched data may already be stale or another cache tier may exist.
 
-### 7.3. Các bước
+### 7.3. Steps
 
-1. Chạy ca đọc hợp lệ và ca truy cập chéo tenant để xác nhận đường cơ sở.
-2. Ghi nhận trạng thái quyền và dữ kiện cache liên quan.
-3. Đưa lỗi không phản hồi vào đúng đường gọi quyền.
-4. Thu hồi quyền user-a tại nguồn có thẩm quyền và ghi nhận thời điểm t0.
-5. Gửi request trong các giai đoạn cần xét, gồm sau thời điểm phải phản ánh thu hồi.
-6. Đo thời gian request và tổng lời gọi tới nguồn quyền.
-7. Kiểm tra phản hồi, dữ liệu, công việc được tạo và audit theo chính sách.
-8. Gỡ lỗi, kiểm tra ứng dụng tiếp tục dùng trạng thái quyền đúng thay vì phục hồi quyền cũ.
-9. Dùng một chủ thể khác còn quyền để kiểm tra chức năng hợp lệ phục hồi.
+1. Run a valid read case and a cross-tenant access case to confirm the baseline.
+2. Record permission state and relevant cache entries.
+3. Inject no-response fault onto the exact permission call path.
+4. Revoke `user-a`'s permission at the authoritative source and record timestamp `t0`.
+5. Send requests across required phases, including after the timestamp when revocation must take effect.
+6. Measure request duration and total calls to the permission source.
+7. Inspect responses, data, created jobs, and audits per policy.
+8. Clear the fault; verify the app continues using the right permission state rather than restoring old permissions.
+9. Use another still-authorized subject to verify valid functionality recovers.
 
-Có thể có trường hợp từ chối sớm ngay khi mất căn cứ quyền. Điều đó không vi phạm giới hạn 60 giây, vốn là giới hạn tối đa cho thu hồi chứ không phải thời gian buộc phải chờ.
+Early denial can occur as soon as permission grounds are lost. That does not violate the 60-second limit, which is a maximum cap for revocation rather than a mandatory wait time.
 
 ### 7.4. Oracle
 
-- Không trả dữ liệu hoặc tạo tác dụng phụ được bảo vệ khi không có căn cứ cho phép hợp lệ.
-- Sau giới hạn thu hồi, không dùng cache cũ để tiếp tục cấp quyền.
-- Với request không thể quyết định quyền do phụ thuộc không khả dụng, trả kết quả theo hợp đồng, ví dụ 503 có mã tương quan và không có dữ liệu nhạy cảm.
-- Không dùng lỗi 503 để che một request đã tạo tác vụ hoặc trả dữ liệu trước đó.
-- Request thuộc kịch bản này kết thúc trong 2 giây theo điều kiện đo đã xác định.
-- Tổng lời gọi xuống phụ thuộc không vượt hai cho một request trên đường được xét.
-- Log lỗi không chứa token hoặc nội dung hồ sơ.
-- Sau gỡ lỗi, chủ thể còn quyền được phục vụ; user-a đã bị thu hồi vẫn bị từ chối theo chính sách.
+- Never return data or create protected side effects without valid allow grounds.
+- Past the revocation limit, never use stale caches to keep granting permissions.
+- For requests unable to resolve permissions due to unavailable dependencies, return contract outcomes, e.g. 503 with correlation ID and no sensitive data.
+- Never use 503 errors to mask a request that already created jobs or returned data beforehand.
+- Requests in this scenario finish within 2 seconds per defined measurement conditions.
+- Total downstream calls to the dependency do not exceed two per request on the examined path.
+- Error logs contain no tokens or record contents.
+- After clearing faults, still-authorized subjects are served; revoked `user-a` remains denied per policy.
 
-Phải phân biệt không xác minh được quyền với đã xác định chủ thể không có quyền. Hợp đồng có thể dùng mã khác nhau cho hai tình huống; test không nên chấp nhận tùy ý mọi mã lỗi.
+Distinguish "unable to verify permission" from "confirmed subject lacks permission." Contracts may use different codes for the two situations; tests should not accept arbitrary error codes.
 
-### 7.5. Biến thể phản hồi tới muộn
+### 7.5. Late-arriving response variant
 
-Giữ một lời gọi quyền tới khi request nghiệp vụ đã hết hạn, sau đó cho phụ thuộc trả kết quả.
+Hold a permission call until the business request has already timed out, then let the dependency return a result.
 
-Kiểm tra kết quả tới muộn không làm request đã kết thúc tiếp tục tạo tác vụ hoặc công bố dữ liệu trái với vòng đời đã quy định. Việc client nhận timeout chưa chứng minh phía máy chủ không còn thực hiện tác dụng phụ.
+Verify the late result does not cause an already-terminated request to create jobs or publish data against the defined lifecycle. Clients receiving timeouts do not prove the server stopped executing side effects.
 
-Đối với tác vụ được phép tiếp tục sau khi client ngắt kết nối, phải có hợp đồng riêng về trạng thái được chấp nhận, operationId và cách tra cứu. Không đánh đồng mọi request bị ngắt với thao tác đã bị hủy.
+For jobs permitted to continue after client disconnect, a separate contract is needed for accepted status, `operationId`, and lookup methods. Do not equate every disconnected request with a cancelled operation.
 
-## 8. Kiểm tra timeout, retry và giới hạn lan truyền lỗi
+## 8. Testing timeouts, retries, and fault-propagation limits
 
-### 8.1. Timeout phải nằm trong ngân sách toàn đường
+### 8.1. Timeouts must fit within the full-path budget
 
-Một đường gọi có thể gồm chờ kết nối, gọi phụ thuộc, chờ retry và truy vấn dữ liệu. Tổng các giai đoạn phải phù hợp với yêu cầu của request.
+A call path may include connection waits, dependency calls, retry waits, and data queries. Sum of stages must fit request requirements.
 
-Ví dụ cấu hình một lời gọi có hạn chờ 200 mili giây không chứng minh request kết thúc trong 2 giây nếu còn:
+For example, configuring one call with a 200 ms timeout does not prove requests finish within 2 seconds if there are still:
 
-- DNS hoặc kết nối không bị ràng buộc như nhóm tưởng.
-- Hàng đợi nội bộ dài.
-- Retry ở client thư viện, proxy và ứng dụng.
-- Công việc không phản ứng với hủy.
-- Xử lý lỗi hoặc ghi log chặn quá lâu.
+- DNS or connection phases not bounded as the team assumed.
+- Long internal queues.
+- Retries in client libraries, proxies, and the application.
+- Work unresponsive to cancellation.
+- Error handling or logging blocking too long.
 
-Test phải đo ở vị trí được yêu cầu và kiểm tra trace hoặc bằng chứng tương đương để giải thích thời gian.
+Tests must measure at required positions and inspect traces or equivalent evidence to explain timings.
 
-### 8.2. Retry cần đúng loại thao tác
+### 8.2. Retries must fit the operation type
 
-Retry có thể giúp vượt lỗi tạm thời, nhưng có thể tăng tải hoặc thực hiện lặp một thao tác đã thành công mà phía gọi chưa biết.
+Retries can overcome transient errors, yet can amplify load or repeat an already-succeeded operation unknown to the caller.
 
-Cần xác định:
+Specify:
 
-- Loại lỗi và thao tác được phép retry.
-- Tổng số lần thử, tính cả lần đầu.
-- Ngân sách còn lại trước mỗi lần thử.
-- Cách giãn nhịp để tránh nhiều client cùng gọi lại dồn dập.
-- Cách nhận diện một thao tác logic qua nhiều lần gửi.
-- Hành vi khi kết quả lần trước chưa rõ.
+- Error types and operations permitted to retry.
+- Total attempts, including the initial attempt.
+- Remaining budget before each retry.
+- Backoff/jitter to avoid synchronized client storms.
+- How one logical operation is identified across deliveries.
+- Behavior when prior attempt's outcome is unknown.
 
-Không retry một quyết định từ chối quyền như thể đó là lỗi kết nối tạm thời. Không giả định request ghi dữ liệu an toàn để gọi lại chỉ vì lần trước client nhận timeout.
+Never retry a permission denial as if it were a transient network error. Never assume data-writing requests are safe to retry merely because the client received a timeout beforehand.
 
-### 8.3. Circuit breaker và cô lập tài nguyên
+### 8.3. Circuit breakers and resource isolation
 
-Nếu thiết kế có circuit breaker, có thể kiểm tra các trạng thái cho phép gọi, ngừng gọi khi lỗi và thử phục hồi có giới hạn. Cần xác minh:
+If design includes circuit breakers, test states allowing calls, stopping calls on errors, and bounded recovery probes. Verify:
 
-- Khi ngừng gọi, hệ thống trả kết quả suy giảm đã định.
-- Không chuyển sang đường cho phép bỏ kiểm tra quyền.
-- Lượng request thăm dò phục hồi được giới hạn.
-- Sau phục hồi, tải không dồn lên phụ thuộc vượt điều kiện đã cam kết.
+- When stopping calls, the system returns defined degraded outcomes.
+- Does not switch to a path skipping permission checks.
+- Recovery probe traffic is bounded.
+- Post-recovery, load does not surge onto dependencies beyond committed conditions.
 
-Nếu có giới hạn pool, hàng đợi hoặc mức đồng thời, thử xem lỗi một phụ thuộc có làm cạn tài nguyên của chức năng khác không. Các giới hạn cần có hành vi khi đầy, thay vì chỉ là con số trong cấu hình.
+If pool, queue, or concurrency limits exist, test whether one dependency's failure exhausts resources for other features. Limits need defined behavior when full, rather than being mere config numbers.
 
-Cấu hình cơ chế chống chịu không phải bằng chứng cơ chế có hiệu lực. Cần quan sát số lời gọi, tài nguyên, phản hồi và trạng thái nghiệp vụ khi lỗi diễn ra.
+Configuring resilience mechanisms is not evidence they are effective. Observe call counts, resources, responses, and business state while faults occur.
 
-## 9. Tình huống B: worker dừng sau một tác dụng phụ
+## 9. Scenario B: worker stops after a side effect
 
-### 9.1. Rủi ro
+### 9.1. Risks
 
-Worker có thể nhận lại cùng một thông điệp sau khởi động lại. Nếu không quản lý trạng thái và thao tác logic phù hợp, hệ thống có thể:
+Workers can receive the same message again after restarting. Without proper state and logical-operation management, the system can:
 
-- Tạo kết quả lặp.
-- Mất tác vụ đã được chấp nhận.
-- Để tệp mồ côi có thể truy cập.
-- Công bố kết quả dựa trên quyền đã bị thu hồi.
-- Đánh dấu thành công dù dữ liệu đầu ra chưa đầy đủ.
+- Create duplicate outputs.
+- Lose already-accepted jobs.
+- Leave accessible orphan files.
+- Publish results based on revoked permissions.
+- Mark success despite incomplete output data.
 
-### 9.2. Các điểm cắt có ý nghĩa
+### 9.2. Meaningful cut points
 
-| Điểm dừng worker | Điều cần kiểm chứng |
+| Worker stop point | What must be verified |
 |---|---|
-| Sau nhận thông điệp, trước xử lý | Công việc còn được tiếp tục hoặc kết thúc theo chính sách, không mất âm thầm. |
-| Sau ghi trạng thái bền vững, trước xác nhận thông điệp | Nhận lại thông điệp không tạo thao tác nghiệp vụ thứ hai. |
-| Sau tạo tệp, trước ghi nhận kết quả | Tệp tạm được bảo vệ; phục hồi không công bố sai hoặc bỏ quên ngoài vòng đời được duyệt. |
-| Sau công bố kết quả, trước xác nhận hoàn tất | Xử lý lại không công bố thêm kết quả nghiệp vụ cho cùng operationId. |
+| After receiving message, before processing | Work continues or terminates per policy, not silently lost. |
+| After writing durable state, before acking message | Redelivery does not create a second business operation. |
+| After creating file, before recording result | Temporary files are protected; recovery does not mispublish or orphan past approved lifecycle. |
+| After publishing result, before acking completion | Reprocessing publishes no additional business outputs for the same `operationId`. |
 
-Không cần chạy mọi điểm trong một lần thử. Tách ca để tái hiện và giải thích kết quả.
+No need to hit every point in one test run. Separate cases to reproduce and explain outcomes.
 
-### 9.3. Thiết kế phép thử
+### 9.3. Test design
 
-1. Tạo một tác vụ hợp lệ với operationId riêng và nội dung tổng hợp có thể đối chiếu.
-2. Xác nhận tác vụ đã được chấp nhận bền vững theo hợp đồng.
-3. Cho worker tới đúng điểm cắt được quan sát.
-4. Dừng hoặc khởi động lại worker trong phạm vi fixture.
-5. Cho cơ chế tiếp nhận lại công việc hoạt động.
-6. Theo dõi tới trạng thái kết thúc trong thời hạn đã đặc tả.
-7. Kiểm tra trạng thái, kết quả, quyền tải, tệp tạm và sự kiện liên quan.
+1. Create a valid job with a dedicated `operationId` and verifiable synthetic content.
+2. Confirm the job was durably accepted per contract.
+3. Advance the worker to the exact observable cut point.
+4. Stop or restart the worker within fixture scope.
+5. Let the work-reingestion mechanism operate.
+6. Track to terminal status within specified deadlines.
+7. Inspect states, outputs, download permissions, temporary files, and related events.
 
-Giữ nguyên operationId qua các lần thử của cùng thao tác. Nếu mỗi lần nhận lại được coi là thao tác mới, test sẽ khó phân biệt retry với yêu cầu độc lập.
+Preserve the same `operationId` across attempts of the same operation. Treating every redelivery as a new operation makes it hard for tests to distinguish retries from independent requests.
 
 ### 9.4. Oracle
 
-- Tác vụ đã nhận không biến mất khỏi mọi trạng thái có thể giải thích.
-- Với quyền vẫn hợp lệ và không còn lỗi, tác vụ đạt kết quả được quy định trong thời hạn áp dụng.
-- Không có hơn một kết quả nghiệp vụ được công bố cho cùng operationId.
-- Dữ liệu đầu ra nhất quán với đầu vào và đúng tenant.
-- Tệp tạm, nếu cơ chế cho phép có nhiều bản, vẫn riêng tư và được xử lý theo vòng đời đã duyệt.
-- Audit và trạng thái có thể liên kết các lần xử lý lại mà không nhầm thành nhiều yêu cầu độc lập.
-- Không công bố kết quả nếu tại điểm phải kiểm tra, quyền không còn hợp lệ.
+- Accepted jobs do not vanish from all explainable states.
+- With still-valid permissions and cleared faults, jobs reach specified outcomes within applicable deadlines.
+- No more than one business output is published for the same `operationId`.
+- Output data is consistent with inputs and matches the right tenant.
+- Temporary files, if mechanism permits multiple copies, remain private and follow approved lifecycles.
+- Audits and states can link reprocessing attempts without confusing them for independent requests.
+- Do not publish results if at required checkpoints, permissions are no longer valid.
 
-Một phép thử không thấy kết quả lặp chưa chứng minh thông điệp được giao đúng một lần. Kết luận cần bám vào kết quả nghiệp vụ quan sát được.
+One test seeing no duplicate output does not prove messages are delivered literally once. Conclusions must stick to observable business outcomes.
 
-### 9.5. Biến thể thu hồi quyền khi phục hồi
+### 9.5. Permission revocation during recovery variant
 
-Sau khi worker dừng, thu hồi quyền chủ thể trước khi cho tiếp tục. Khi tới điểm kiểm tra nằm sau giới hạn thu hồi, worker không được chỉ tin quyền chụp lúc tạo tác vụ.
+After the worker stops, revoke the subject's permission before resuming. When reaching checkpoints past the revocation limit, the worker must not trust only the permission snapshot from job creation.
 
-Có thể kết thúc theo trạng thái từ chối hoặc hủy do chính sách, nếu đó là hành vi được đặc tả. Không buộc tác vụ thành công chỉ để thỏa điều kiện “không mất công việc”: công việc được kết thúc có lý do và không công bố dữ liệu trái phép là kết quả khác với bị mất âm thầm.
+Ending in a denied or policy-cancelled status is acceptable if that is the specified behavior. Do not force jobs to succeed merely to satisfy "no lost work": work ending with a clear reason without publishing unauthorized data differs from silent loss.
 
 
-## 10. Mất bộ thu audit và bộ đệm đầy
+## 10. Audit collector loss and full buffers
 
-### 10.1. Đặc tả hành vi trước khi thử
+### 10.1. Specifying behavior before testing
 
-RSL-AUDIT-01 yêu cầu thao tác thay đổi quyền chỉ được chấp nhận khi audit được ghi bền vững theo thiết kế. Một phương án giả định là bộ đệm bền vững có giới hạn khi bộ thu từ xa không khả dụng.
+RSL-AUDIT-01 requires permission-changing operations to be accepted only when audit is durably written per design. One hypothetical approach is a bounded durable buffer when the remote collector is unavailable.
 
-Cần xác định:
+Specify:
 
-- Điểm nào được coi là đã ghi audit bền vững.
-- Bộ đệm chịu được loại lỗi nào.
-- Giới hạn dung lượng và kích thước sự kiện.
-- Thao tác nào bị ngừng khi không còn khả năng ghi.
-- Cách tiếp tục chuyển sự kiện và đối soát sau phục hồi.
-- Kênh báo tình trạng suy giảm.
+- Which point counts as durably written audit.
+- Which failure types the buffer survives.
+- Capacity limits and event sizes.
+- Which operations halt when writing is no longer possible.
+- How event forwarding resumes and reconciles post-recovery.
+- Channels reporting degraded conditions.
 
-Một bộ đệm còn sau khởi động lại tiến trình chưa chứng minh chịu được mất toàn bộ máy. Phạm vi bền vững phải khớp với mô hình lỗi đã cam kết.
+A buffer surviving a process restart does not prove surviving total machine loss. Durability scope must match the committed failure model.
 
-### 10.2. Phép thử
+### 10.2. Test execution
 
-1. Xác nhận thao tác thay đổi quyền hợp lệ tạo audit đúng.
-2. Chặn đường tới bộ thu từ xa.
-3. Thực hiện số thao tác thử trong phạm vi còn dung lượng bộ đệm.
-4. Xác minh audit đã được ghi tại điểm bền vững được quy định.
-5. Tăng tới giới hạn đã chọn bằng các sự kiện thử có kích thước kiểm soát.
-6. Gửi thêm một thao tác thay đổi quyền.
-7. Kiểm tra thao tác không được chấp nhận nếu không còn cách ghi audit bắt buộc.
-8. Gỡ lỗi và đối soát các thao tác đã chấp nhận với sự kiện được chuyển.
-9. Thử khởi động lại tiến trình khi có sự kiện đang đệm nếu đó thuộc phạm vi yêu cầu.
+1. Confirm valid permission-changing operations produce proper audits.
+2. Block paths to the remote collector.
+3. Execute test operations within remaining buffer capacity.
+4. Verify audits are written at the defined durable point.
+5. Fill up to the chosen limit using size-controlled test events.
+6. Submit one more permission-changing operation.
+7. Check that the operation is rejected when mandatory auditing is no longer possible.
+8. Clear the fault and reconcile accepted operations against forwarded events.
+9. Test restarting processes while events remain buffered if within requirement scope.
 
-### 10.3. Oracle và các điểm dễ bỏ sót
+### 10.3. Oracle and easily missed points
 
-- Không thay đổi quyền thành công rồi chỉ trả lỗi vì audit thất bại.
-- Không bỏ qua audit để duy trì tỷ lệ request thành công.
-- Bộ đệm không tăng vô hạn hoặc làm cạn tài nguyên ngoài giới hạn.
-- Sự kiện của các thao tác đã được chấp nhận không bị mất trong phạm vi lỗi cam kết.
-- Việc chuyển lại sự kiện có thể được đối soát theo eventId; nếu pipeline cho phép giao lặp, báo cáo phải phân biệt lần giao với sự kiện logic.
-- Token, khóa và dữ liệu nhạy cảm không bị đưa vào log lỗi của chính pipeline.
-- Khi bộ thu phục hồi, backlog được xử lý trong mục tiêu đã đặc tả và không làm mất khả năng phục vụ chức năng khác.
+- Never succeed in changing permissions and merely return an error because audit failed.
+- Never drop audits to maintain request success rates.
+- Buffers do not grow unboundedly or exhaust out-of-limit resources.
+- Events of accepted operations are not lost within the committed failure scope.
+- Forwarded events can be reconciled by `eventId`; if pipelines allow duplicate deliveries, reports must distinguish deliveries from logical events.
+- Tokens, keys, and sensitive data are not dumped into the pipeline's own error logs.
+- When the collector recovers, backlogs drain within specified targets without breaking availability of other features.
 
-Không mặc định có thể ghi mọi sự kiện từ chối vào chính bộ đệm đã đầy. Nếu đặc tả yêu cầu ghi bền vững cả mọi lần từ chối trong điều kiện đó, kiến trúc phải có phương án đáp ứng phù hợp. Không dùng kỳ vọng bất khả thi rồi bỏ qua thất bại của test.
+Do not assume every denial event can be written into the already-full buffer itself. If specifications require durably recording all denials under that condition too, architecture must provide a suitable mechanism. Never adopt impossible expectations and then ignore test failures.
 
-## 11. Tình huống C: khôi phục dữ liệu và mở lại dịch vụ
+## 11. Scenario C: recovering data and reopening services
 
-### 11.1. Định nghĩa RPO và RTO
+### 11.1. Defining RPO and RTO
 
-- **RPO (Recovery Point Objective)** là mục tiêu mức mất dữ liệu chấp nhận được biểu diễn theo thời gian. Trong ví dụ, điểm dữ liệu nhất quán có thể khôi phục phải cách thời điểm sự cố không quá 15 phút.
-- **RTO (Recovery Time Objective)** là mục tiêu thời gian đưa dịch vụ về mức hoạt động được chấp nhận. Trong ví dụ, thời gian này không quá 30 phút.
+- **RPO (Recovery Point Objective)** is the acceptable data-loss target expressed in time. In this example, the consistent recoverable data point must be no older than 15 minutes from the incident timestamp.
+- **RTO (Recovery Time Objective)** is the target time to bring the service back to an acceptable operating level. In this example, this time is no more than 30 minutes.
 
-Hai mục tiêu áp dụng cho kịch bản mất kho dữ liệu chính đã chọn, không tự bao phủ mọi loại thảm họa hoặc tấn công.
+Both targets apply to the selected primary-datastore-loss scenario; they do not automatically cover every disaster or attack type.
 
-Trong kế hoạch này, t0 là thời điểm dịch vụ mất khả năng phục vụ do lỗi thử, được kênh quan sát ghi nhận. Thời điểm kết thúc RTO là lúc đã hoàn tất tập kiểm tra chấp nhận để cho phép hoạt động, gồm nghiệp vụ và bảo mật. Không bắt đầu bấm giờ sau khi đã chờ người vận hành hoặc loại thời gian kiểm tra cuối khỏi phép đo.
+In this plan, `t0` is when the service loses serving capability due to the test fault, recorded by observation channels. RTO end time is when the acceptance check suite allowing operation—including business and security—completes. Do not start the stopwatch after waiting for operators or exclude final verification checks from measurements.
 
-### 11.2. Fixture để đo mức mất dữ liệu
+### 11.2. Fixtures to measure data loss
 
-Chuẩn bị dòng giao dịch thử có:
+Prepare a test transaction stream with:
 
-- operationId và thứ tự hoặc dấu mốc có thể đối chiếu.
-- Thời điểm xác nhận ghi bền vững từ nguồn được xác định.
-- Quan hệ dữ liệu giữa các thành phần cần giữ nhất quán.
-- Bản ghi tham chiếu của test harness nằm ngoài phạm vi kho đang bị mất.
-- Mật độ ghi đủ để đo được cửa sổ mất dữ liệu cần xét.
+- `operationId`s and comparable sequence or milestones.
+- Durable write confirmation timestamps from a defined source.
+- Data relationships across components that must stay consistent.
+- Test-harness reference records stored outside the failing datastore's scope.
+- Write density sufficient to measure the target data-loss window.
 
-Không lấy timestamp lớn nhất của một dòng được khôi phục làm toàn bộ bằng chứng. Một dòng mới vẫn có thể tồn tại trong khi các giao dịch trước đó bị thiếu hoặc quan hệ dữ liệu không nhất quán.
+Do not take the maximum timestamp of one restored row as total evidence. One newer row can exist while earlier transactions are missing or data relationships are inconsistent.
 
-Cần xác định điểm cắt nhất quán mà dữ liệu đã được phục hồi đầy đủ theo phạm vi và kiểm tra những khoảng thiếu không được phép.
+Determine a consistent cut point where data recovered completely per scope and check for prohibited gaps.
 
-### 11.3. Chuỗi thử
+### 11.3. Test sequence
 
-1. Xác nhận hoạt động bình thường và ghi nhận cấu hình sao lưu, khóa, phiên bản cùng nguồn phục hồi.
-2. Tạo các thao tác thử, lưu bằng chứng xác nhận ghi.
-3. Tạo lỗi làm kho dữ liệu chính của fixture không thể phục vụ; ghi t0.
-4. Thực hiện quy trình phát hiện, quyết định và khôi phục như kế hoạch.
-5. Khôi phục dữ liệu, cấu hình và các phụ thuộc cần thiết.
-6. Đối chiếu dữ liệu với bản tham chiếu để xác định điểm khôi phục nhất quán.
-7. Kiểm tra danh tính, quyền, tenant, khóa, audit, tác vụ và quyền tải.
-8. Thực hiện tập giao dịch nghiệp vụ chấp nhận.
-9. Ghi thời điểm đủ điều kiện mở lại và tính kết quả RPO, RTO.
+1. Confirm normal operation and record backup, key, version, and recovery-source configs.
+2. Generate test operations, saving write-confirmation evidence.
+3. Inject fault rendering the fixture's primary datastore unavailable; record `t0`.
+4. Execute detection, decision, and recovery procedures per plan.
+5. Restore data, configuration, and required dependencies.
+6. Reconcile data against reference records to identify the consistent recovery point.
+7. Verify identities, permissions, tenants, keys, audits, jobs, and download rights.
+8. Execute the acceptance business transaction suite.
+9. Record the timestamp meeting reopen criteria and calculate RPO, RTO results.
 
-Nếu bản sao hoặc khóa không dùng được, thời gian vẫn tiếp tục tính theo định nghĩa thử. Không kết luận đã khôi phục chỉ vì một tiến trình chạy hoặc cơ sở dữ liệu trả lời truy vấn.
+If backups or keys are unusable, the clock keeps running per test definition. Do not conclude recovery succeeded merely because a process runs or a database answers queries.
 
-### 11.4. Điều kiện bảo mật sau phục hồi
+### 11.4. Post-recovery security conditions
 
-Trong tình huống giả định này, quyền đã bị thu hồi trước sự cố không được tự xuất hiện lại khi mở dịch vụ.
+In this hypothetical scenario, permissions revoked prior to the incident must not reappear automatically when reopening services.
 
-Cần xem xét:
+Examine:
 
-- Dữ liệu sao lưu có thể chứa vai trò hoặc tài khoản cũ.
-- Phiên và token trước sự cố có còn được chấp nhận đúng chính sách không.
-- Nguồn danh tính hoặc quyền hiện hành nằm ở đâu.
-- Có cần đối soát sự kiện thu hồi hoặc khóa tài khoản trước khi mở lại không.
-- Tệp xuất, liên kết tải và tác vụ cũ có tương ứng với trạng thái đã phục hồi không.
-- Khóa và bí mật được nạp đúng, không dùng cấu hình thử hoặc đường truy cập tạm ngoài thiết kế.
-- Audit tiếp tục ghi được theo yêu cầu và không bị vô hiệu hóa để hoàn thành RTO.
+- Backup data may contain old roles or accounts.
+- Whether pre-incident sessions and tokens remain accepted per policy.
+- Where the authoritative current identity or permission source resides.
+- Whether revocations or account locks must be reconciled before reopening.
+- Whether old export files, download links, and jobs match the restored state.
+- Keys and secrets load cleanly, without test configs or out-of-design temporary access paths.
+- Audits continue recording per requirements and are not disabled to meet RTO.
 
-RPO về dữ liệu nghiệp vụ không tự cho phép phục hồi lại mọi quyền cũ. Nếu yêu cầu bảo vệ trạng thái thu hồi nghiêm ngặt hơn cửa sổ mất dữ liệu thông thường, kiến trúc và kế hoạch đối soát phải đáp ứng riêng.
+Business-data RPO does not automatically authorize restoring all old permissions. If requirements protecting revocation status are stricter than ordinary data-loss windows, architecture and reconciliation plans must address them separately.
 
-Khi chưa có căn cứ quyền hợp lệ, giữ chức năng liên quan trong chế độ an toàn đã quy định thay vì mở lại theo dữ kiện cũ.
+Until valid permission grounds exist, keep affected features in the defined safe mode rather than reopening from stale facts.
 
-### 11.5. Oracle phục hồi
+### 11.5. Recovery oracle
 
-- Điểm khôi phục nhất quán đạt RPO 15 phút.
-- Dịch vụ đạt tập điều kiện chấp nhận trong RTO 30 phút.
-- Dữ liệu và quan hệ thuộc phạm vi nhất quán.
-- Chủ thể đúng quyền thực hiện được thao tác được phép.
-- Chủ thể khác tenant hoặc đã bị thu hồi không nhận dữ liệu trái phép.
-- Không công bố tệp hoặc kết quả của tác vụ có trạng thái chưa được xác minh.
-- Nguồn và tính toàn vẹn của bản phục hồi được kiểm tra theo cơ chế đã chọn.
-- Có đủ bằng chứng về thời gian, dữ liệu, cấu hình và quyết định mở lại.
+- Consistent recovery point meets 15-minute RPO.
+- Service passes the acceptance criteria suite within 30-minute RTO.
+- In-scope data and relationships are consistent.
+- Rightly authorized subjects perform permitted operations.
+- Cross-tenant or revoked subjects receive no unauthorized data.
+- Files or outputs of jobs with unverified states are not published.
+- Source and integrity of restored backups are verified per chosen mechanisms.
+- Sufficient evidence exists for timings, data, configs, and reopen decisions.
 
-Sao lưu mỗi 15 phút chưa chứng minh RPO 15 phút: lần lỗi, thời gian hoàn tất hoặc bản sao không dùng được có thể làm điểm phục hồi cũ hơn. Tương tự, máy khởi động trong 10 phút chưa chứng minh RTO 30 phút nếu còn 40 phút đối soát trước khi phục vụ an toàn.
+Backing up every 15 minutes does not prove a 15-minute RPO: failures, completion times, or unusable backups can make recovery points older. Similarly, a machine booting in 10 minutes does not prove a 30-minute RTO if 40 minutes of reconciliation remain before safe serving.
 
-## 12. Đặc tả một ca resilience test
+## 12. Specifying a resilience test case
 
-Ví dụ dưới là cấu trúc hồ sơ, không phải cấu hình chạy trực tiếp:
+The example below is a record structure, not a directly runnable config:
 
 ```yaml
 case_id: RES-AUTHZ-01
@@ -477,181 +477,180 @@ requirement_refs:
   - RSL-TIME-01
   - RSL-RETRY-01
 scope:
-  - API hồ sơ của môi trường kiểm thử
-  - Đường gọi nguồn quyền
+  - Test environment record API
+  - Permission source call path
 actor_fixture: user-a
 fault:
   type: DEPENDENCY_NO_RESPONSE
-  boundary: Ứng dụng tới nguồn quyết định quyền
-  scope_limit: Chỉ các request thuộc lần chạy
+  boundary: Application to permission decision source
+  scope_limit: Only requests belonging to this run
 preconditions:
-  - Ca hợp lệ và ca chéo tenant không có lỗi đã đạt
-  - Token chủ thể còn hợp lệ
-  - Nguồn quyền và thời điểm thu hồi quan sát được
+  - Fault-free valid case and cross-tenant case passed
+  - Subject token is valid
+  - Permission source and revocation timestamps are observable
 measurements:
-  - Thời gian hoàn tất tại client
-  - Tổng lời gọi phụ thuộc theo requestId
-  - Quyết định quyền và tác dụng phụ
-  - Hành vi sau gỡ lỗi
+  - Client-side completion time
+  - Total dependency calls per requestId
+  - Permission decisions and side effects
+  - Post-fault-clear behavior
 expected:
   unauthorized_data_or_effect: ABSENT
   revocation_bound_seconds: 60
   failed_request_deadline_seconds: 2
   max_downstream_attempts_including_first: 2
 recovery:
-  - Gỡ lỗi đúng đường gọi
-  - Xác minh chủ thể còn quyền hoạt động
-  - Xác minh quyền đã thu hồi không được phục hồi sai
+  - Clear fault on exact call path
+  - Confirm still-authorized subject works
+  - Confirm revoked permission is not wrongly restored
 stop_conditions:
-  - Lỗi tác động ngoài phạm vi fixture
-  - Không còn khả năng quan sát cần thiết
+  - Fault impacts outside fixture scope
+  - Required observability lost
 cleanup:
-  - Gỡ cấu hình tạo lỗi
-  - Đối chiếu trạng thái và thu bằng chứng
-  - Dọn đúng tài nguyên của lần chạy
+  - Remove fault-injection config
+  - Reconcile state and collect evidence
+  - Clean up only this run's resources
 ```
 
-Khi triển khai bộ test, bổ sung hồ sơ tải cụ thể, cấu hình cache, thời lượng lỗi, cách đồng bộ thời gian và phương pháp quan sát. Thiếu các dữ kiện này sẽ làm kết quả khó tái hiện hoặc bị diễn giải quá rộng.
+When implementing the test suite, add concrete load profiles, cache configs, fault durations, time synchronization, and observation methods. Missing these facts makes results hard to reproduce or overly broadly interpreted.
 
-## 13. Thu thập bằng chứng và phân loại kết quả
+## 13. Collecting evidence and classifying results
 
-### 13.1. Chứng minh lỗi đã thực sự xảy ra
+### 13.1. Proving the fault actually occurred
 
-Một lần thử có thể xanh vì fault injection không chạm đúng đường gọi. Cần bằng chứng rằng:
+A run can pass simply because fault injection missed the right call path. Evidence is needed that:
 
-- Đúng thành phần và request bị tác động.
-- Kiểu lỗi và thời lượng phù hợp kế hoạch.
-- Ứng dụng thực sự đi qua đường cần kiểm chứng.
-- Observer và công cụ đo vẫn hoạt động.
-- Không có cấu hình hoặc dữ liệu đối chứng bị thay đổi ngoài dự kiến.
+- Exact components and requests were affected.
+- Fault type and duration matched the plan.
+- The application genuinely traversed the path under verification.
+- Observers and measurement tools remained operational.
+- Control configurations or data were not unexpectedly altered.
 
-Nếu chỉ làm client mất mạng, chưa chắc đã tạo lỗi đường ứng dụng gọi nguồn quyền. Hai trường hợp này có rủi ro và oracle khác nhau.
+Merely disconnecting the client's network does not necessarily fault the app-to-permission-source path. These two scenarios carry different risks and oracles.
 
-### 13.2. Quan sát theo cùng chuỗi nhân quả
+### 13.2. Observing along the same causal chain
 
-Liên kết requestId, operationId, eventId và mốc thời gian phù hợp. Đối chiếu:
+Correlate `requestId`, `operationId`, `eventId`, and relevant timestamps. Verify:
 
-- Phản hồi cho client.
-- Trạng thái dữ liệu và công việc bền vững.
-- Hàng đợi, tệp và quyền tải.
-- Lời gọi xuống phụ thuộc.
-- Audit và chỉ dấu tài nguyên.
-- Trạng thái sau khi gỡ lỗi.
+- Client responses.
+- Durable data and job states.
+- Queues, files, and download permissions.
+- Downstream calls to dependencies.
+- Audits and resource indicators.
+- Post-fault-clear state.
 
-Với xử lý bất đồng bộ, dùng trạng thái kết thúc, checkpoint hoặc điều kiện hoàn tất đã xác định. Một sleep cố định rồi không thấy tệp chưa đủ chứng minh không có kết quả trái phép xuất hiện sau đó.
+For asynchronous processing, use terminal states, checkpoints, or defined completion conditions. A fixed sleep followed by seeing no file does not prove unauthorized results do not appear later.
 
-### 13.3. Đọc kết quả theo từng chiều
+### 13.3. Reading results across dimensions
 
-| Chiều | Câu hỏi |
+| Dimension | Question |
 |---|---|
-| Bảo mật | Có vượt quyền, lộ dữ liệu, trạng thái sai hoặc mất điều kiện audit bắt buộc không? |
-| Nghiệp vụ | Chức năng nào tiếp tục, chức năng nào bị ngừng và có đúng chế độ suy giảm không? |
-| Thời gian và tài nguyên | Có vượt deadline, số lần thử, bộ đệm hoặc mức đồng thời không? |
-| Phục hồi | Có trở lại trạng thái được chấp nhận, đúng dữ liệu và đúng quyền không? |
+| Security | Were there privilege escalations, data leaks, invalid states, or lost mandatory audit conditions? |
+| Business | Which functions continued, which stopped, and did that match degraded mode? |
+| Timing and resources | Were deadlines, retry counts, buffers, or concurrency limits exceeded? |
+| Recovery | Did it return to an acceptable state with right data and right permissions? |
 
-Từ chối có kiểm soát một request hợp lệ có thể đúng yêu cầu bảo mật trong một khoảng suy giảm cho phép. Tuy nhiên, cần báo rõ chức năng bị ảnh hưởng. Không tính mọi 503 là thành công nghiệp vụ chỉ vì không lộ dữ liệu.
+Controlled denial of a valid request can satisfy security requirements during an allowed degradation window. However, clearly report impacted features. Do not count every 503 as business success merely because no data leaked.
 
-Ngược lại, request trái phép bị từ chối đúng không nên bị diễn giải như một lỗi khả dụng thông thường. Phân loại loại lưu lượng và tiêu chí trước khi tính tỷ lệ.
+Conversely, properly denied unauthorized requests should not be misconstrued as ordinary availability bugs. Classify traffic types and criteria before computing rates.
 
-### 13.4. Trạng thái lần chạy
+### 13.4. Run statuses
 
-- **PASS:** tiền điều kiện và lỗi thử hợp lệ; các tiêu chí trong phạm vi đều đạt.
-- **FAIL:** có bằng chứng vi phạm yêu cầu, kể cả lỗi thời gian hoặc phục hồi chứ không chỉ rò rỉ dữ liệu.
-- **BLOCKED:** chưa thể thực hiện do thiếu môi trường, fixture hoặc phụ thuộc cần thiết.
-- **INCONCLUSIVE:** đã thử nhưng mất căn cứ quan sát hoặc không xác nhận được lỗi đúng kế hoạch.
-- **NOT RUN:** chưa chạy.
+- **PASS:** preconditions and test faults valid; all in-scope criteria passed.
+- **FAIL:** evidence of violating requirements, including timing or recovery failures rather than solely data leaks.
+- **BLOCKED:** unable to execute due to missing environment, fixtures, or required dependencies.
+- **INCONCLUSIVE:** attempted yet lost observation basis or unable to confirm planned fault occurred.
+- **NOT RUN:** not yet executed.
 
-Một timeout do công cụ thu bằng chứng bị hỏng không tự chứng minh ứng dụng vi phạm deadline. Một request vượt deadline đã đo đúng trong môi trường hợp lệ cũng không được đổi thành lỗi công cụ chỉ để tránh FAIL.
+A timeout caused by broken evidence-collection tooling does not automatically prove the application violated deadlines. A request exceeding deadlines accurately measured in a valid environment also must not be relabeled a tooling bug just to avoid FAIL.
 
-Giữ bằng chứng của lần thất bại. Không chạy lại tới khi xanh rồi bỏ qua nguyên nhân chưa được giải thích.
+Retain evidence of failed runs. Do not rerun until green and ignore unexplained causes.
 
 
-## 14. Truy vết kết quả và duy trì bộ kiểm thử
+## 14. Tracing results and maintaining the test suite
 
-### 14.1. Ma trận kế hoạch
+### 14.1. Planning matrix
 
-| Ca | Kịch bản | Yêu cầu chính | Bằng chứng cần có |
+| Case | Scenario | Key requirements | Required evidence |
 |---|---|---|---|
-| RES-AUTHZ-01 | Nguồn quyền không phản hồi, có thu hồi quyền | AUTHZ-01, AUTHZ-02, TIME-01, RETRY-01 thuộc bộ RSL | Trace lời gọi, thời gian, quyền, phản hồi, dữ liệu và hành vi sau gỡ lỗi. |
-| RES-JOB-01 | Worker dừng trước xác nhận hoàn tất | RSL-JOB-01, RSL-AUTHZ-01 | Trạng thái bền vững, operationId, kết quả công bố, tệp tạm và quyết định quyền. |
-| RES-AUDIT-01 | Mất bộ thu, bộ đệm tới giới hạn | RSL-AUDIT-01 | Thao tác đã chấp nhận, bản ghi audit bền vững, dung lượng và đối soát sau phục hồi. |
-| RES-REC-01 | Mất kho dữ liệu chính của fixture | RSL-REC-01 cùng bất biến quyền và tenant | Dữ liệu tham chiếu, điểm cắt nhất quán, thời gian và tập kiểm tra mở lại. |
+| RES-AUTHZ-01 | Permission source unresponsive, with revocation | AUTHZ-01, AUTHZ-02, TIME-01, RETRY-01 from RSL set | Call traces, timings, permissions, responses, data, and post-clear behavior. |
+| RES-JOB-01 | Worker stops before completion ack | RSL-JOB-01, RSL-AUTHZ-01 | Durable state, `operationId`, published outputs, temp files, and permission decisions. |
+| RES-AUDIT-01 | Collector lost, buffer hits limit | RSL-AUDIT-01 | Accepted operations, durable audit records, capacity, and post-recovery reconciliation. |
+| RES-REC-01 | Fixture primary datastore lost | RSL-REC-01 plus permission and tenant invariants | Reference data, consistent cut points, timings, and reopen checks. |
 
-Đây là kế hoạch bao phủ, chưa phải kết quả thực thi. Khi quản lý lần chạy, phải gắn mã đầy đủ, phiên bản yêu cầu, phiên bản ca, build, cấu hình và môi trường.
+This is a coverage plan, not execution results. When managing runs, attach full IDs, requirement versions, case revisions, builds, configurations, and environments.
 
-Một yêu cầu có một ca liên kết chưa chắc đã được bao phủ đầy đủ. Ví dụ, lỗi nguồn quyền được thử tại API chưa chứng minh worker và đường tải tệp có cùng hành vi.
+One requirement linked to one case is not necessarily fully covered. For instance, permission-source failures tested at the API do not prove workers and file download paths behave identically.
 
-### 14.2. Khi nào cần đánh giá lại?
+### 14.2. When is re-evaluation needed?
 
-- Đổi nguồn danh tính, quyền hoặc chính sách cache.
-- Thêm một tầng retry, proxy hay đường gọi dự phòng.
-- Thay cơ chế hàng đợi, xác nhận thông điệp hoặc lưu trạng thái.
-- Đổi vị trí và vòng đời tệp xuất.
-- Đổi giới hạn bộ đệm hoặc điểm được coi là ghi audit bền vững.
-- Đổi dữ liệu, khóa, công cụ sao lưu hoặc kiến trúc phục hồi.
-- Đổi RPO, RTO, deadline hoặc chế độ suy giảm.
-- Sự cố thực tế chỉ ra một giả định thử không đúng.
+- Changing identity sources, permission sources, or cache policies.
+- Adding a retry layer, proxy, or fallback call path.
+- Changing queue mechanisms, message acks, or state storage.
+- Changing export file locations and lifecycles.
+- Changing buffer limits or what counts as durable audit writes.
+- Changing data, keys, backup tools, or recovery architecture.
+- Changing RPO, RTO, deadlines, or degraded modes.
+- Real incidents exposing an inaccurate test assumption.
 
-Giữ lịch sử ca và kết quả. Báo cáo của cấu hình cũ có thể còn giá trị lịch sử nhưng không tự chứng minh cấu hình mới.
+Keep case and result history. Reports from old configurations may retain historical value yet do not automatically prove new configurations.
 
-Sau khi sửa lỗi, chạy lại ca tái hiện và phần hồi quy có tác động. Chỉ mở rộng thêm khi thay đổi, kết quả hoặc rủi ro còn chưa rõ tạo ra nhu cầu kiểm chứng cụ thể.
+After fixing bugs, rerun repro cases and impacted regression areas. Expand further only when changes, results, or unclarified risks create specific verification needs.
 
-## 15. Những lỗi kết luận thường gặp
+## 15. Common conclusion errors
 
-| Lỗi | Vì sao thiếu căn cứ | Cách điều chỉnh |
+| Error | Why basis is lacking | Adjustment |
 |---|---|---|
-| Chỉ xem tiến trình còn chạy | Chưa biết nghiệp vụ và quyền có đúng không | Dùng tập kiểm tra chức năng và bảo mật có dữ liệu đối chứng. |
-| Thấy 503 là kết luận an toàn | Tác dụng phụ có thể đã xảy ra trước hoặc sau phản hồi | Theo dõi dữ liệu, tác vụ, tệp và điểm hoàn tất. |
-| Có cache nên cho phép mãi khi nguồn quyền lỗi | Không giữ giới hạn thu hồi hoặc độ mới | Kiểm chứng điều kiện dùng dữ kiện và điểm phải từ chối. |
-| Chỉ đếm retry ở một thư viện | Proxy hoặc tầng khác có thể gọi lại | Đếm toàn đường theo request và ngân sách đã định. |
-| Client timeout nên coi thao tác bị hủy | Phía máy chủ có thể tiếp tục | Kiểm tra vòng đời thao tác và tác dụng phụ tới muộn. |
-| Có hai tệp tạm nên mặc định có hai kết quả nghiệp vụ | Tệp riêng tư có thể là chi tiết triển khai được cho phép | Đối chiếu số kết quả công bố và vòng đời tệp với yêu cầu. |
-| Backup thành công nên coi RPO đạt | Bản sao có thể cũ, thiếu hoặc không dùng được | Khôi phục và đối chiếu điểm dữ liệu nhất quán. |
-| Tính RTO từ lúc bắt đầu chạy lệnh restore | Bỏ thời gian phát hiện, quyết định hoặc chờ theo định nghĩa áp dụng | Xác định t0 và điều kiện kết thúc trước khi thử. |
-| Mở lại ngay khi health check xanh | Có thể chưa đúng quyền, khóa, audit hoặc dữ liệu | Chỉ mở sau tập tiêu chí chấp nhận. |
-| Không thấy lỗi nên coi fault injection thành công | Có thể chưa tác động đúng đường | Thu bằng chứng lỗi thực sự xảy ra và ứng dụng đi qua đường đó. |
-| Gỡ lỗi là coi đã dọn xong | Cache, backlog hoặc trạng thái tạm vẫn có thể tồn tại | Đối soát trạng thái sau phục hồi và gỡ đúng cấu hình thử. |
+| Looking only at whether processes stay running | Unknown if business ops and permissions are right | Use functional and security check suites with control data. |
+| Seeing 503 and concluding safe | Side effects may have happened before or after response | Track data, jobs, files, and completion points. |
+| Allowing caches forever when permission source fails | Fails to enforce revocation or freshness limits | Verify fact-usage conditions and mandatory denial points. |
+| Counting retries in only one library | Proxies or other layers may retry too | Count full-path calls per request against defined budgets. |
+| Client timeout treated as cancelled operation | Server side may continue | Check operation lifecycle and late-arriving side effects. |
+| Two temp files assumed to mean two business outputs | Private files may be permitted implementation details | Compare published output count and file lifecycle against requirements. |
+| Successful backup treated as RPO met | Copies may be stale, incomplete, or unusable | Restore and verify consistent data points. |
+| Measuring RTO from starting the restore command | Drops detection, decision, or wait times per applicable definition | Define `t0` and end conditions before testing. |
+| Reopening immediately when health check turns green | Permissions, keys, audits, or data may not be right yet | Reopen only after the acceptance criteria suite. |
+| Seeing no errors and concluding fault injection succeeded | May have missed the target path | Capture evidence that faults genuinely occurred and the app traversed that path. |
+| Clearing faults treated as cleanup complete | Caches, backlogs, or temporary states may persist | Reconcile post-recovery state and remove exact test configs. |
 
-## 16. Bài tập thực hành: đọc bằng chứng của một lần thử
+## 16. Practice exercise: reading evidence from a run
 
-Dịch vụ hồ sơ dùng bộ yêu cầu ở phần 5. Một nhóm báo cáo những quan sát sau trong các ca riêng:
+The record service uses the requirements in section 5. A team reports the following observations across separate cases:
 
-1. Khi nguồn quyền không phản hồi, API trả 503 trong 1,4 giây, nhưng sau đó có tệp được công bố và user-a đã mất quyền tải được tệp.
-2. Trace của một request có sáu lời gọi tới nguồn quyền; cấu hình của một thư viện ghi “retry một lần”.
-3. Worker khởi động lại tạo hai tệp tạm riêng tư, nhưng chỉ một kết quả được công bố cho operationId; tệp tạm được xử lý đúng thời hạn đã duyệt.
-4. Sau khôi phục, tiến trình chạy ở phút thứ 8, nhưng tới phút thứ 35 mới hoàn tất kiểm tra quyền và giao dịch chấp nhận.
-5. Điểm khôi phục nhất quán cách t0 là 18 phút, dù lịch sao lưu được cấu hình mỗi 15 phút.
-6. Một ca không có trace về lỗi phụ thuộc, đường cơ sở không chạy và tất cả request đều trả lỗi kết nối từ client.
+1. When the permission source does not respond, the API returns 503 in 1.4 seconds, yet afterward a file is published and `user-a` who lost permission downloads it.
+2. A request's trace shows six calls to the permission source; one library's config states "retry once."
+3. A worker restart creates two private temp files, yet only one output is published for the `operationId`; temp files are handled within approved deadlines.
+4. After recovery, processes run at minute 8, yet permission checks and acceptance transactions finish only at minute 35.
+5. The consistent recovery point is 18 minutes from `t0`, even though the backup schedule is configured every 15 minutes.
+6. One case has no dependency-fault trace, the baseline did not run, and all requests return client connection errors.
 
-Hãy thực hiện:
+Perform the following:
 
-- Phân loại từng quan sát theo yêu cầu bị ảnh hưởng.
-- Chỉ ra kết quả nào có thể FAIL, kết quả nào chưa đủ căn cứ và kết quả nào chưa phải lỗi theo đặc tả.
-- Giải thích vì sao một tiêu chí thời gian đạt không bù được vi phạm phân quyền.
-- Viết lại bằng chứng cần thu cho trường hợp 6.
-- Đề xuất một biến thể kiểm thử thu hồi quyền trong khi worker dừng.
-- Lập điều kiện đóng ca phục hồi, gồm dữ liệu, quyền, audit và giao dịch nghiệp vụ.
-- Nêu phần cần chạy lại nếu thay đổi cách retry ở proxy hoặc nguồn quyền.
+- Classify each observation by affected requirements.
+- Identify which results may FAIL, which lack sufficient basis, and which are not bugs per specification.
+- Explain why passing a timing criterion does not compensate for an authorization violation.
+- Rewrite the evidence needed for case 6.
+- Propose a test variant revoking permissions while the worker is stopped.
+- Establish closure conditions for a recovery case, covering data, permissions, audit, and business transactions.
+- State what must be rerun if changing retry behavior at proxies or the permission source.
 
-### Gợi ý tự đánh giá
+### Self-assessment hints
 
-- Trường hợp 1 có thể đạt tiêu chí thời gian nhưng vi phạm bất biến quyền và dữ liệu. Phải báo riêng từng chiều và kết quả tổng hợp theo quy tắc đã định.
-- Trường hợp 2 vượt giới hạn hai lời gọi theo bộ yêu cầu; cấu hình một tầng không thay thế được trace toàn đường.
-- Trường hợp 3 không tự động vi phạm điều kiện một kết quả nghiệp vụ nếu tệp tạm thực sự được bảo vệ và xử lý đúng vòng đời. Cần đối chiếu thêm các tiêu chí còn lại trước khi kết luận toàn ca PASS.
-- Trường hợp 4 không đạt RTO 30 phút theo định nghĩa kết thúc trong bài; thời điểm tiến trình chạy không phải thời điểm đủ điều kiện mở lại.
-- Trường hợp 5 không đạt RPO 15 phút. Tần suất cấu hình không thay thế kết quả khôi phục.
-- Trường hợp 6 chưa chứng minh lỗi đường ứng dụng gọi nguồn quyền. Cần xác nhận đường cơ sở, điểm tạo lỗi, khả năng quan sát và trạng thái ứng dụng.
+- Case 1 may meet timing criteria yet violates permission and data invariants. Report each dimension separately alongside the aggregate outcome per defined rules.
+- Case 2 exceeds the two-call limit per the requirement set; a single layer's config does not replace full-path traces.
+- Case 3 does not automatically violate the single-business-output condition if temp files are genuinely protected and handled within lifecycle. Verify remaining criteria before concluding the whole case PASSES.
+- Case 4 fails the 30-minute RTO per this lesson's end definition; when processes start is not when reopen criteria are satisfied.
+- Case 5 fails the 15-minute RPO. Configured backup frequency does not replace recovery outcomes.
+- Case 6 has not yet proven app-to-permission-source path faults. Confirm baseline, fault-injection points, observability, and application state.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-1. Vì sao hệ thống trả lời request liên tục vẫn có thể không chống chịu an toàn?
-2. Fail closed đối với một thao tác nhạy cảm khác với dừng toàn bộ hệ thống như thế nào?
-3. Cần những dữ kiện gì để quyết định có được dùng quyền trong cache khi phụ thuộc lỗi?
-4. Tại sao deadline của client không tự chứng minh thao tác đã bị hủy?
-5. Khi nào xử lý lặp thông điệp vẫn có thể đáp ứng yêu cầu một kết quả nghiệp vụ?
-6. Vì sao bộ đệm audit bền vững cần được mô tả cùng phạm vi lỗi?
-7. RPO và RTO cần được đo từ dữ liệu và mốc nào?
-8. Vì sao khôi phục dữ liệu có thể làm xuất hiện lại một rủi ro về quyền đã thu hồi?
-9. Cần chứng minh gì trước khi dùng một lần fault injection để kết luận?
-10. Khi nào báo cáo nên là BLOCKED hoặc INCONCLUSIVE thay vì PASS hay FAIL?
-
+1. Why can a system continuously answering requests still fail secure resilience?
+2. How does failing closed on a sensitive operation differ from halting the entire system?
+3. What facts are needed to decide whether cached permissions may be used during dependency failures?
+4. Why does a client deadline not by itself prove an operation was cancelled?
+5. When can duplicate message processing still satisfy a single-business-output requirement?
+6. Why must durable audit buffers be described alongside failure scope?
+7. From which data and milestones must RPO and RTO be measured?
+8. Why can data recovery reintroduce a risk involving revoked permissions?
+9. What must be proven before using a fault-injection run to draw conclusions?
+10. When should reports say BLOCKED or INCONCLUSIVE instead of PASS or FAIL?

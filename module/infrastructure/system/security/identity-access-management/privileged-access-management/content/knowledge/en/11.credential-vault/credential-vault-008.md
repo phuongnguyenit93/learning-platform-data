@@ -1,57 +1,57 @@
-# Vault versioning
+# Vault Versioning
 
-## 1. Vì sao vault cần quản lý phiên bản?
+## 1. Why Does a Vault Need Versioning?
 
-Trong hệ thống quản lý truy cập đặc quyền (Privileged Access Management, PAM), credential thay đổi theo thời gian: mật khẩu quản trị được luân chuyển, SSH key được thay thế, API key được cấp mới hoặc một giá trị bị nhập sai cần được xử lý. Nếu mỗi lần thay đổi chỉ ghi đè giá trị trước đó, nhóm vận hành khó biết ai đã thay đổi, consumer nào còn dùng giá trị cũ và trạng thái nào đã dẫn tới sự cố.
+In a Privileged Access Management (PAM) system, credentials change over time: administrative passwords rotate, SSH keys are replaced, API keys are newly issued, or an erroneous value needs remediation. If every change simply overwrote the previous value, operations teams could barely tell who changed what, which consumers still used old values, or which state led to an incident.
 
-Vault versioning là cơ chế lưu và quản lý các phiên bản của đối tượng secret cùng metadata, quan hệ và trạng thái cần thiết. Nó giúp truy vết thay đổi, điều phối chuyển đổi và hỗ trợ khôi phục theo chính sách. Giá trị quan trọng nhất không phải là có nhiều bản sao, mà là biết phiên bản nào được phép cấp phát, phiên bản nào thực sự còn dùng được trên hệ thống đích và ai được quyền truy cập chúng.
+Vault versioning is the mechanism for storing and managing versions of a secret object along with necessary metadata, relationships, and states. It supports change traceability, transition orchestration, and policy-driven recovery. The foremost value is not having many copies, but knowing which version is permitted for issuance, which version actually works on target systems, and who may access them.
 
-Ví dụ, mật khẩu tài khoản dịch vụ `svc-reporting-prod` đã đổi từ phiên bản V7 sang V8. Vault còn giữ V7 để đối soát, nhưng cơ sở dữ liệu chỉ chấp nhận mật khẩu V8. Việc chọn V7 trong giao diện không làm cơ sở dữ liệu quay lại mật khẩu cũ. Ngược lại, nếu connector chưa đổi mật khẩu đích, lưu V8 thành công chưa chứng minh V8 đăng nhập được.
+For example, the service account password for `svc-reporting-prod` rotated from version `V7` to `V8`. The vault retains `V7` for reconciliation, while the database accepts only password `V8`. Selecting `V7` in the UI does not revert the database to the old password. Conversely, if the connector has not changed the target password yet, saving `V8` successfully does not prove `V8` can authenticate.
 
-Bài học thuộc chương Vault, tập trung vào tài khoản quản trị, danh tính dịch vụ và hạ tầng nhạy cảm. Versioning cần gắn với least privilege, rotation, cấp quyền có thời hạn, giám sát phiên và bằng chứng kiểm toán. Các mô hình trong bài là thiết kế tham khảo, không phải hợp đồng API hay tên trạng thái bắt buộc của một sản phẩm cụ thể.
+This lesson belongs to the Vault chapter and focuses on administrative accounts, service identities, and sensitive infrastructure. Versioning must tie to least privilege, rotation, time-bound grants, session monitoring, and audit evidence. Models in this lesson are reference designs, not API contracts or mandatory state names of a specific product.
 
-## 2. Phân biệt bốn loại thay đổi
+## 2. Distinguishing Four Types of Changes
 
-| Khái niệm | Thay đổi điều gì? | Không tự bảo đảm điều gì? |
+| Concept | What Changes? | What Is Not Automatically Guaranteed? |
 |---|---|---|
-| Phiên bản secret | Giá trị hoặc nội dung credential được vault quản lý | Credential đó đã có hiệu lực trên đích |
-| Revision của đối tượng hoặc metadata | Policy reference, trạng thái, con trỏ cấp phát hoặc thuộc tính quản lý | Giá trị secret đã được thay trên đích |
-| Rotation credential | Mật khẩu, khóa hoặc quyền xác thực thực tế | Mọi consumer đã chuyển và mọi phiên cũ đã kết thúc |
-| Rotation khóa mã hóa | Khóa bảo vệ dữ liệu lưu trữ hoặc khóa bao bọc | Mật khẩu, SSH key hay API key đã bị lộ mất hiệu lực |
+| Secret version | Credential value or content managed by the vault | That the credential is valid on the target |
+| Object or metadata revision | Policy reference, status, issuance pointer, or management attributes | That the secret value was changed on the target |
+| Credential rotation | Actual password, key, or authentication privilege | That all consumers switched and all old sessions ended |
+| Encryption key rotation | Keys protecting stored data or wrapping keys | That compromised passwords, SSH keys, or API keys lost validity |
 
-Backup là cơ chế khôi phục dữ liệu theo phạm vi và thời điểm sao lưu. Nó khác với lịch sử phiên bản trong kho đang hoạt động. Versioning không thay backup, còn backup không thay cơ chế điều phối rotation và consumer.
+Backup is a data recovery mechanism scoped by backup point-in-time. It differs from version history in the active datastore. Versioning does not replace backups, and backups do not replace orchestration of rotation and consumers.
 
-Cũng cần phân biệt credential tĩnh với credential được cấp động. Một đối tượng mật khẩu tĩnh có thể có một phiên bản đang được cấp phát cho các consumer. Với credential động, mỗi lần cấp có thể tạo một danh tính hoặc lease riêng, có hạn và phạm vi riêng. Không nên ép mọi lease vào mô hình một con trỏ “current” dùng chung rồi làm mất thông tin chủ thể và thời hạn.
+Also distinguish static credentials from dynamically issued credentials. A static password object may have one version currently issued to consumers. For dynamic credentials, each issuance can create a distinct identity or lease with its own expiration and scope. Never force every lease into a shared "current" pointer model and discard subject and lifetime information.
 
-## 3. Mô hình dữ liệu của phiên bản
+## 3. Version Data Model
 
-### 3.1. Object reference và version reference
+### 3.1. Object Reference and Version Reference
 
-Object reference định danh đối tượng credential ổn định, ví dụ credential của một tài khoản dịch vụ. Version reference định danh một nội dung cụ thể trong lịch sử đối tượng đó. Consumer có thể yêu cầu phiên bản đang được cấp phát hoặc, nếu được phép, một phiên bản xác định.
+An object reference identifies a stable credential object, such as a service account's credential. A version reference identifies a specific content revision within that object's history. Consumers may request the currently issued version or, if permitted, a specific version.
 
-Định danh phiên bản có thể là số hoặc một ID không mang thứ tự. Không mặc định mọi nền tảng dùng bộ đếm chung hoặc số lớn nhất luôn là phiên bản được phép sử dụng. Một phiên bản mới nhất theo thời gian có thể chỉ là ứng viên đang chờ xác minh.
+Version identifiers may be numeric or unordered IDs. Never assume all platforms share a global counter or that the highest number is always permitted for use. The newest version chronologically might merely be a candidate awaiting verification.
 
-Mỗi phiên bản nên có nội dung bất biến theo mô hình đã chọn. Nếu cần sửa giá trị secret, tạo phiên bản mới thay vì thay nội dung của phiên bản cũ nhưng giữ nguyên ID. Metadata trạng thái có thể thay đổi theo quy trình, nhưng cần lịch sử ai thay đổi, lúc nào và vì sao.
+Each version should have immutable content under the chosen model. To correct a secret value, create a new version instead of altering an existing version's content under the same ID. Status metadata may change per workflow, but requires history showing who changed it, when, and why.
 
-### 3.2. Các trường cần quản lý
+### 3.2. Fields to Manage
 
-| Nhóm dữ liệu | Nội dung minh họa | Mục đích |
+| Data Group | Illustrative Content | Purpose |
 |---|---|---|
-| Phạm vi | Tenant, object reference, tài nguyên và tài khoản đích | Tránh dùng nhầm phiên bản cho đối tượng hoặc tenant khác |
-| Định danh | Version reference, revision của đối tượng | Truy vết và kiểm soát cập nhật cạnh tranh |
-| Nguồn gốc | Actor, thời điểm tạo, operation ID, lý do | Giải thích phiên bản hình thành từ đâu |
-| Trạng thái cấp phát | Ứng viên, được công bố, ngừng cấp phát | Phân biệt giá trị mới lưu với giá trị được phép sử dụng |
-| Xác minh đích | Kết quả, thời điểm, tài nguyên và cách xác minh | Biết credential đã được kiểm tra ở đâu và khi nào |
-| Vòng đời | Hết hạn, đánh dấu xóa, hủy nội dung, căn cứ lưu giữ | Quản lý khả năng truy cập và lưu dữ liệu |
-| Quan hệ | Phiên bản trước, operation rotation, consumer liên quan | Đối soát quá trình chuyển đổi |
+| Scope | Tenant, object reference, target resource and account | Prevent using the wrong version for another object or tenant |
+| Identity | Version reference, object revision | Traceability and concurrent-update control |
+| Provenance | Actor, creation timestamp, operation ID, reason | Explain how the version originated |
+| Issuance state | Candidate, published, retired from issuance | Distinguish newly stored values from values allowed for use |
+| Target verification | Outcome, timestamp, resource, verification method | Know where and when the credential was checked |
+| Lifecycle | Expiration, marked deleted, content destroyed, retention basis | Manage accessibility and data retention |
+| Relationships | Previous version, rotation operation, related consumers | Reconcile transition progress |
 
-Một kết quả “valid” cần gắn thời điểm và phạm vi kiểm tra. Credential có thể bị đổi ngoài PAM sau đó, nên một lần xác minh thành công không phải bằng chứng có hiệu lực mãi mãi.
+A "valid" result must bind a timestamp and verification scope. Credentials can be changed outside PAM afterward, so one successful verification does not prove perpetual validity.
 
-Không dùng giá trị secret hoặc một hash mật khẩu được công khai như ID đối soát trong log. Các giá trị có độ ngẫu nhiên thấp có thể bị dò từ hash. Opaque version reference và operation ID thường đã đủ để nối bằng chứng mà không đưa nội dung secret ra ngoài.
+Do not use secret values or public password hashes as reconciliation IDs in logs. Low-entropy values can be guessed from hashes. Opaque version references and operation IDs typically suffice to correlate evidence without exposing secret content.
 
-### 3.3. Con trỏ cấp phát và nội dung lịch sử
+### 3.3. Issuance Pointer and Historical Content
 
-Ví dụ metadata sau không chứa secret và không phải cấu hình của sản phẩm cụ thể:
+The metadata example below contains no secrets and is not a specific product's configuration:
 
 ```json
 {
@@ -74,77 +74,77 @@ Ví dụ metadata sau không chứa secret và không phải cấu hình của s
 }
 ```
 
-`SUPERSEDED` ở đây chỉ nói phiên bản không còn được cấp phát mặc định. Muốn biết credential cũ đã bị thu hồi trên đích hay chưa, phải có trạng thái và bằng chứng ở quy trình thực thi. Không suy ra từ một nhãn trong vault.
+`SUPERSEDED` here only means the version is no longer issued by default. Knowing whether the old credential was revoked on the target requires execution-flow state and evidence—never infer it from a vault label.
 
-## 4. Ba trạng thái cần theo dõi độc lập
+## 4. Three States to Track Independently
 
-Một thiết kế dễ kiểm soát cần tách ba câu hỏi:
+A controllable design separates three questions:
 
-1. **Vault lưu gì?** Phiên bản đã được ghi đầy đủ, được bảo vệ và có thể đọc theo quyền hay chưa?
-2. **Vault cấp phát gì?** Phiên bản nào được trả cho một consumer trong ngữ cảnh hiện tại?
-3. **Hệ thống đích chấp nhận gì?** Credential nào thực sự xác thực được, còn hiệu lực hoặc đã bị thu hồi?
+1. **What does the vault store?** Is the version fully written, protected, and readable per permissions?
+2. **What does the vault issue?** Which version is returned to a consumer in the current context?
+3. **What does the target system accept?** Which credential actually authenticates, remains valid, or has been revoked?
 
-Ba trạng thái có thể lệch nhau trong lúc rotation hoặc khi lỗi xảy ra. Chẳng hạn V8 đã được lưu ở trạng thái chờ nhưng đích vẫn dùng V7; hoặc đích đã đổi sang V8 nhưng thao tác công bố chưa hoàn tất. Thiết kế phải biểu diễn được trạng thái chuyển tiếp thay vì chỉ có một cờ thành công hoặc thất bại.
+These three states can diverge during rotation or upon failure. For instance, `V8` may be saved in a pending state while the target still uses `V7`; or the target switched to `V8` while publication failed to complete. Designs must represent transitional states rather than a single success/failure flag.
 
 ```mermaid
 flowchart LR
-    A[Phiên bản ứng viên được bảo vệ] --> B[Thay đổi hoặc cấp credential trên đích]
-    B --> C[Xác minh đúng phiên bản trên đích]
-    C --> D[Công bố theo điều kiện]
-    D --> E[Consumer chuyển và kiểm tra]
-    E --> F[Thu hồi cũ và đối soát]
+    A[Protected candidate version] --> B[Change or issue credential on target]
+    B --> C[Verify exact version on target]
+    C --> D[Publish conditionally]
+    D --> E[Consumers switch and verify]
+    E --> F[Revoke old and reconcile]
 ```
 
-Đây là luồng khái niệm, không phải thứ tự cố định cho mọi loại credential. Ví dụ, có nền tảng sinh API key ở phía đích và chỉ trả secret một lần; khi đó phải tiếp nhận, lưu an toàn và xử lý lỗi ngay trong quy trình cấp key, thay vì giả định vault luôn sinh được giá trị trước.
+This is a conceptual flow, not a fixed order for all credential types. For example, some platforms generate API keys on the target side and return the secret only once; there, you must ingest, safely persist, and handle errors immediately during key issuance rather than assuming the vault always generates values beforehand.
 
-## 5. Dùng versioning trong rotation
+## 5. Using Versioning in Rotation
 
-### 5.1. Tài khoản chỉ có một mật khẩu hoạt động
+### 5.1. Accounts Supporting Only One Active Password
 
-Giả sử hai job báo cáo dùng một tài khoản cơ sở dữ liệu chỉ chấp nhận một mật khẩu. Một kế hoạch chuyển từ V7 sang V8 cần phối hợp cả vault, connector và consumer:
+Suppose two reporting jobs share a database account that accepts only one password. Moving from `V7` to `V8` requires coordinating vault, connector, and consumers:
 
-| Thời điểm minh họa | Vault | Hệ thống đích | Consumer |
+| Illustrative Time | Vault | Target System | Consumer |
 |---|---|---|---|
-| 09:00 | V7 được cấp phát | Chấp nhận V7 | Các job hoạt động bình thường |
-| 09:04 | Đặt trạng thái chuyển đổi, chuẩn bị V8 được bảo vệ | Chưa đổi | Tạm dừng job và kiểm soát yêu cầu mở mới theo kế hoạch |
-| 09:05 | V8 là ứng viên, chưa cấp phát thông thường | Chấp nhận V7 | Đã sẵn sàng nạp phiên bản mới |
-| 09:06 | Lưu kết quả thao tác và xác minh V8 | Đổi sang V8 | Chưa khôi phục công việc trước khi đủ kiểm tra |
-| 09:07 | Công bố V8 theo điều kiện; V7 ngừng cấp phát | Xác minh V8 bằng kết nối mới | Cả hai job lấy đúng V8 và được thử chức năng |
-| 09:10 | Hoàn tất đối soát, lưu bằng chứng | Không còn chấp nhận mật khẩu V7 theo cơ chế đích | Khôi phục công việc và theo dõi lỗi |
+| 09:00 | `V7` issued | Accepts `V7` | Jobs run normally |
+| 09:04 | Enter transition state, prepare protected `V8` | Unchanged | Pause jobs and control new opens per plan |
+| 09:05 | `V8` is candidate, not yet normally issued | Accepts `V7` | Ready to load new version |
+| 09:06 | Save operation result and verify `V8` | Switched to `V8` | Hold resuming work until checks pass |
+| 09:07 | Publish `V8` conditionally; stop issuing `V7` | Verify `V8` with fresh connection | Both jobs fetch `V8` and undergo functional check |
+| 09:10 | Complete reconciliation, store evidence | No longer accepts `V7` password per target mechanism | Resume work and monitor errors |
 
-Các thời điểm chỉ minh họa trình tự. Độ dài cửa sổ phụ thuộc hệ thống, không phải khuyến nghị cố định. Khoảng giữa đổi đích và chuyển consumer cần được thiết kế rõ: tạm dừng tác vụ, ngăn mở kết nối mới hoặc áp dụng cơ chế chuyển đổi mà nền tảng hỗ trợ. Không giả định luôn có thể đổi một mật khẩu duy nhất mà không gây gián đoạn.
+Timestamps illustrate sequence only. Window length depends on the system, not fixed recommendations. The gap between changing the target and switching consumers must be explicitly designed: pausing tasks, blocking new connections, or applying platform-supported transition mechanics. Never assume a single password can always be swapped without disruption.
 
-Nếu credential mới do vault hoặc thành phần tin cậy sinh, cơ chế quản lý cần bảo vệ và có thể phục hồi giá trị đó trước khoảng lỗi mà đích đã đổi nhưng vault chưa hoàn tất trạng thái. Không dùng file tạm không được kiểm soát để giữ giá trị ứng viên.
+If new credentials are generated by the vault or a trusted component, management must protect and recover that value across failures where the target changed yet the vault did not finalize state. Never use uncontrolled temporary files to stage candidate values.
 
-Một phản hồi timeout sau lời gọi đổi mật khẩu không chứng minh đích chưa đổi. Cần operation ID, trạng thái đang chờ và xác minh có giới hạn. Không liên tiếp tạo V9, V10 rồi reset đích vì mỗi lần chưa nhận được phản hồi.
+A timeout response after calling password-change does not prove the target did not change. Use operation IDs, pending states, and bounded verification. Never blindly mint `V9`, `V10`, and repeatedly reset the target simply because responses did not arrive.
 
-### 5.2. Nhiều credential có thể cùng hiệu lực
+### 5.2. Multiple Credentials Valid Simultaneously
 
-Với nền tảng hỗ trợ nhiều API key hoặc nhiều public key, có thể tạo credential mới, xác minh, chuyển consumer rồi thu hồi credential cũ. Versioning cần phản ánh khoảng chồng lấn có giới hạn và kết quả từng đích, không chỉ một nhãn “đã rotate”.
+On platforms supporting multiple API keys or multiple public keys, you can create the new credential, verify it, migrate consumers, and then revoke the old credential. Versioning must reflect bounded overlap windows and per-target results, not just a single "rotated" label.
 
-Nếu phía đích chỉ trả giá trị API key một lần, phải xử lý việc lưu an toàn ngay khi cấp. Khi nhận phản hồi không đầy đủ hoặc mất giá trị, có thể cần đối soát key ID và thu hồi key mới bị bỏ dở theo khả năng nền tảng. Không giả định có thể lấy lại secret từ metadata.
+If the target returns an API key value only once, handle secure persistence immediately upon issuance. When receiving partial responses or losing a value, reconcile by key ID and revoke abandoned new keys per platform capabilities. Never assume secrets can be recovered from metadata.
 
-Với SSH key được tin trên nhiều máy, mỗi binding khóa, tài khoản và tài nguyên cần được xác minh riêng. Xóa private key cũ khỏi vault không tự xóa public key cũ trên các máy. Lịch sử phiên bản có thể hỗ trợ truy vết fingerprint và quá trình thay khóa, nhưng việc thu hồi vẫn phải thực thi ở nguồn cấp quyền có hiệu lực.
+For SSH keys trusted across multiple hosts, each key, account, and resource binding must be verified separately. Deleting an old private key from the vault does not remove the old public key from hosts. Version history can help trace fingerprints and key transitions, while revocation must still be enforced at the authoritative trust source.
 
-### 5.3. Không coi một lần ghi vault là giao dịch toàn hệ thống
+### 5.3. Never Treat a Vault Write as a System-Wide Transaction
 
-Vault có thể bảo đảm một cập nhật cục bộ nguyên tử trong phạm vi triển khai của nó, nhưng không mặc định có giao dịch chung với máy chủ, cơ sở dữ liệu và mọi consumer. Quy trình rotation cần xử lý lỗi một phần, thử lại có kiểm soát và đối soát trạng thái thực tế.
+The vault may guarantee an atomic local update within its deployment scope, yet does not implicitly share a transaction with servers, databases, and all consumers. Rotation workflows must handle partial failures, controlled retries, and actual-state reconciliation.
 
-Nếu phiên bản mới đã dùng được nhưng consumer lỗi, có thể hoàn tất chuyển đổi bằng cách sửa consumer. Nếu credential đích không khớp giá trị trong vault, cần quy trình reconcile có thẩm quyền. Không dùng versioning để che trạng thái mất đồng bộ hoặc tự động báo thành công chỉ vì đã tạo được version ID.
+If the new version works yet consumers fail, complete the transition by fixing consumers. If the target credential disagrees with the vault value, run an authoritative reconciliation workflow. Never use versioning to mask state drift or auto-report success simply because a version ID was created.
 
-## 6. Cập nhật cạnh tranh và compare-and-set
+## 6. Concurrent Updates and Compare-and-Set
 
-### 6.1. Nguy cơ lost update
+### 6.1. Lost Update Risk
 
-Hai tác nhân có thể cùng đọc revision 42 của một đối tượng. Tác nhân A muốn công bố V8, tác nhân B muốn công bố V9. Nếu cả hai ghi mà không điều kiện, lần ghi sau có thể thay con trỏ và trạng thái mà không biết về thay đổi trước.
+Two actors might simultaneously read revision 42 of an object. Actor A wants to publish `V8`; Actor B wants to publish `V9`. If both write unconditionally, the second write can overwrite the pointer and state without knowing about the prior change.
 
-Compare-and-set (CAS) hoặc cơ chế cập nhật có điều kiện yêu cầu trạng thái hiện tại vẫn khớp điều kiện đã đọc. Ví dụ, công bố V8 chỉ thành công nếu revision của đối tượng vẫn là 42. Sau khi A thành công, B phải nhận xung đột, đọc lại và đánh giá tiếp; không tự thử lại bằng một tùy chọn ghi đè vô điều kiện.
+Compare-and-set (CAS) or conditional updates require current state to match the previously read condition. For instance, publishing `V8` succeeds only if the object's revision is still 42. Once A succeeds, B receives a conflict, re-reads, and re-evaluates; never auto-retry with an unconditional overwrite option.
 
-Revision của đối tượng khác với version reference của secret. Điều kiện CAS cần đúng ngữ nghĩa: tạo phiên bản mới và công bố phiên bản có thể là hai thao tác khác nhau. Không lấy số phiên bản trong một màn hình rồi giả định nó luôn bảo vệ được mọi thay đổi metadata.
+Object revision differs from secret version reference. CAS conditions must carry the right semantics: creating a new version and publishing a version may be distinct operations. Do not grab a version number from one screen and assume it protects all metadata edits.
 
-### 6.2. Công bố theo điều kiện
+### 6.2. Conditional Publication
 
-Mã giả sau minh họa điểm kiểm soát, không phải mã triển khai hoàn chỉnh:
+The pseudocode below illustrates control points, not production-ready code:
 
 ```text
 publish_candidate(principal, tenant, object_ref, candidate_ref, expected_revision):
@@ -165,226 +165,225 @@ publish_candidate(principal, tenant, object_ref, candidate_ref, expected_revisio
     commit
 ```
 
-Điều kiện công bố có thể khác theo chiến lược consumer, nhưng phải được định nghĩa rõ. Bằng chứng xác minh cần đúng đích, đúng phiên bản và đủ mới theo chính sách. Việc thu hồi quyền quản trị hoặc thay đổi trạng thái tenant cũng cần được xét ở thời điểm phù hợp, không chỉ lúc bắt đầu tác vụ.
+Publication conditions may vary by consumer strategy, but must be explicitly defined. Verification evidence must match the target, exact version, and policy freshness requirements. Revocation of admin privileges or tenant state changes must also be evaluated at the right time, not solely at task start.
 
-CAS bảo vệ cập nhật trong kho trạng thái; nó không tự ngăn hai tiến trình cùng đổi mật khẩu trên đích. Cần điều phối operation, quyền gọi connector và trạng thái tài khoản thực tế. Khóa có thời hạn cũng không đủ nếu một worker cũ vẫn có thể tiếp tục thao tác sau khi khóa hết hạn; thiết kế cần cách ngăn hoặc nhận diện kết quả cũ theo khả năng tích hợp.
+CAS protects updates in the state store; it does not prevent two processes from changing the target password concurrently. Coordinate operations, connector permissions, and actual account state. Timed locks are likewise insufficient if a stale worker can continue acting after lock expiry; designs need fencing or stale-result detection per integration capabilities.
 
 ### 6.3. Idempotency
 
-Một yêu cầu tạo phiên bản hoặc công bố bị mất phản hồi có thể được gửi lại. Khóa chống trùng cần gắn với tenant, đối tượng, loại thao tác và nội dung yêu cầu tương ứng. Cùng khóa và cùng yêu cầu trả lại kết quả đã có hoặc trạng thái đang chờ; cùng khóa với yêu cầu khác phải bị xử lý như xung đột.
+A version-creation or publication request whose response was lost may be retried. Idempotency keys must bind to tenant, object, operation type, and corresponding request content. Same key and same request return the existing result or pending status; same key with different request content must fail as a conflict.
 
-Không tạo một phiên bản mới cho mỗi lần HTTP retry rồi xem lịch sử dài là bằng chứng rotation đã diễn ra nhiều lần. Versioning phải phân biệt lần thử truyền thông với thay đổi nghiệp vụ thực sự. Sự kiện bất đồng bộ chỉ nên chứa tham chiếu cần thiết, không mang giá trị secret để tiện đồng bộ.
+Do not mint a new version per HTTP retry and treat a long history as proof of frequent rotations. Versioning must distinguish transport retries from real business changes. Asynchronous events should carry only required references, never secret values for sync convenience.
 
-## 7. Consumer đọc phiên bản như thế nào?
+## 7. How Do Consumers Read Versions?
 
-### 7.1. Theo phiên bản được công bố hoặc pin phiên bản
+### 7.1. Reading Published Versions vs. Pinning Versions
 
-| Cách đọc | Phù hợp khi | Rủi ro cần quản lý |
+| Read Mode | Suitable When | Risks to Manage |
 |---|---|---|
-| Đọc phiên bản đang được phép cấp phát | Consumer cần theo rotation được quản lý | Phải xử lý cache, chuyển phiên bản và quyền đọc hiện hành |
-| Pin version reference | Một tác vụ cần biết chính xác dữ liệu đã dùng | Phiên bản có thể hết hiệu lực trên đích, bị thu hồi hoặc không còn được phép đọc |
-| Đọc lịch sử để điều tra | Người có thẩm quyền cần đối soát sự cố | Không nên mở rộng thành quyền dùng lại credential cũ tùy ý |
+| Read currently permitted published version | Consumers must follow managed rotations | Must handle caches, version transitions, and current read rights |
+| Pin version reference | A task needs to know the exact data used | Version may expire on target, be revoked, or lose read permission |
+| Read history for investigation | Authorized staff must reconcile an incident | Should not expand into arbitrary reuse of old credentials |
 
-Pin một phiên bản giúp truy vết, không tạo quyền truy cập vĩnh viễn. Consumer vẫn cần được phép đọc phiên bản đó và dùng credential trên đích. Với credential hết hạn hoặc bị thu hồi, một version ID còn tồn tại trong vault không làm nó hợp lệ trở lại.
+Pinning a version aids traceability; it does not create perpetual access rights. Consumers still require authorization to read that version and use the credential on the target. For expired or revoked credentials, an existing version ID in the vault does not make them valid again.
 
-Từ “latest” có thể được sản phẩm định nghĩa khác nhau. Nếu nó là phiên bản mới được lưu gần nhất, dùng nó trực tiếp có thể lấy phải ứng viên chưa kiểm tra. Hợp đồng consumer cần nói rõ đọc phiên bản được công bố hay đọc bản ghi mới nhất theo thời gian.
+"Latest" may be defined differently across products. If it means the most recently stored version, reading it directly can fetch an unverified candidate. Consumer contracts must state clearly whether they read the published version or the chronologically newest record.
 
-### 7.2. Cache và kết nối đang hoạt động
+### 7.2. Caches and Active Connections
 
-Cache cần gắn đủ tenant, object, version và ngữ cảnh quyền liên quan, có hạn và cách cập nhật. Khi policy thu hồi quyền, khả năng tiếp tục dùng bản sao trong cache là một giới hạn thực tế cần được xem xét. Không coi việc xóa cache ở một tiến trình là đã xóa mọi bản sao credential.
+Caches must key on tenant, object, version, and relevant permission context, with defined TTLs and refresh rules. When policy revokes access, continued use of cached copies is a practical limitation to account for. Never treat clearing one process's cache as erasing all credential copies.
 
-Kết nối cơ sở dữ liệu hoặc SSH đã mở có thể tiếp tục hoạt động sau khi credential thay đổi. Vì vậy, phép thử consumer sau rotation phải có lần xác thực mới. Kết quả một job trên connection pool cũ chưa chứng minh đã chuyển sang phiên bản mới.
+Already-open database or SSH connections may continue functioning after a credential changes. Therefore, post-rotation consumer checks must perform fresh authentications. A job succeeding on an existing connection pool does not prove it switched to the new version.
 
-Nếu consumer gặp lỗi xác thực, có thể nạp lại phiên bản theo cơ chế được cho phép, nhưng phải giới hạn retry và hiểu nguyên nhân. Không thử lần lượt mọi phiên bản lịch sử để tìm giá trị còn đăng nhập được; việc này có thể khóa tài khoản, dùng lại credential đã thu hồi hoặc che mất drift.
+On authentication failure, a consumer may reload the version via permitted mechanisms, but must bound retries and diagnose causes. Never loop through all historical versions trying to find one that still logs in; doing so can lock accounts, reuse revoked credentials, or hide drift.
 
-Nếu cần nhất quán trong một tác vụ nhiều bước, có thể chốt version reference lúc bắt đầu và ghi vào bằng chứng. Khi tác vụ kéo dài qua hạn quyền, phải có quy tắc gia hạn, cấp credential mới hoặc dừng; không dùng pinning để vượt giới hạn thời gian JIT.
+For consistency across a multi-step job, pin the version reference at start and record it in evidence. When a job outlives permission expiration, apply renewal, new-credential issuance, or stop rules; never use pinning to bypass JIT time limits.
 
-## 8. Khôi phục dữ liệu khác với rollback credential
+## 8. Data Recovery Differs from Credential Rollback
 
-### 8.1. Ba việc dễ bị gọi chung là restore
+### 8.1. Three Actions Commonly Conflated as "Restore"
 
-| Thao tác | Tác động trong vault | Việc vẫn phải xác minh |
+| Action | Impact in Vault | What Still Must Be Verified |
 |---|---|---|
-| Mở lại một phiên bản bị đánh dấu xóa | Có thể cho đọc lại nội dung nếu cơ chế hỗ trợ và policy cho phép | Credential có còn hiệu lực, còn được phép dùng hay không |
-| Sao chép nội dung cũ thành phiên bản mới | Tạo một thay đổi có nguồn gốc từ lịch sử | Đích có chấp nhận giá trị đó và consumer có chuyển đúng không |
-| Khôi phục từ backup | Đưa dữ liệu về trạng thái của bản sao | Sai lệch với đích, quyền đã thu hồi và các thay đổi sau thời điểm sao lưu |
+| Reopen a soft-deleted version | May allow re-reading content if supported and permitted by policy | Whether credential remains valid and permitted for use |
+| Copy old content as a new version | Creates a new change derived from history | Whether target accepts that value and consumers switch properly |
+| Restore from backup | Reverts data to backup state | Drift against target, revoked rights, and changes after backup time |
 
-Ngữ nghĩa cụ thể phụ thuộc nền tảng. Thiết kế vận hành phải nêu rõ thao tác đang thực hiện, không dùng một nút “Restore” để suy ra đã khôi phục toàn bộ đường xác thực.
+Exact semantics depend on platform. Operational design must state which action is occurring, never relying on a single "Restore" button to infer the entire auth path was restored.
 
-Nếu chọn mô hình sao chép nội dung V7 thành V9, giữ V7 bất biến và ghi nguồn gốc của V9, actor, lý do và operation ID. V9 là một phiên bản mới về mặt lịch sử, nhưng giá trị có thể vẫn là mật khẩu cũ. Một ID mới không làm credential cũ trở nên an toàn hoặc hợp lệ.
+If choosing to copy `V7`'s content into `V9`, keep `V7` immutable and record `V9`'s provenance, actor, reason, and operation ID. `V9` is a new historical version, yet its value may still be the old password. A new ID does not make an old credential safe or valid.
 
-### 8.2. Điều kiện trước khi dùng lại nội dung cũ
+### 8.2. Preconditions Before Reusing Old Content
 
-Cần kiểm tra ít nhất:
+Verify at least:
 
-- Phiên bản còn nội dung có thể khôi phục theo cơ chế được phép, chưa bị hủy ngoài khả năng phục hồi đã công bố.
-- Người thực hiện có quyền trên đúng tenant, đối tượng, phiên bản và loại thao tác.
-- Giá trị cũ không bị nghi lộ, không thuộc diện cấm sử dụng lại và phù hợp chính sách hiện hành.
-- Có kế hoạch xử lý hệ thống đích, consumer và khoảng gián đoạn nếu cần đổi lại credential.
-- Có phép thử đầu cuối, giới hạn retry và phương án khôi phục độc lập.
+- Content remains recoverable via permitted mechanisms and was not destroyed beyond published recoverability.
+- Actor holds permission on the right tenant, object, version, and action type.
+- Old value is not suspected compromised, not barred from reuse, and complies with current policy.
+- Plans exist for handling target systems, consumers, and outage windows if credentials must change back.
+- End-to-end checks, bounded retries, and independent recovery plans exist.
 
-Nếu V7 đã bị nghi lộ, hướng xử lý thường cần một credential mới được kiểm soát và thu hồi giá trị cũ trên đích. Không khôi phục V7 chỉ vì nó từng là phiên bản hoạt động ổn định.
+If `V7` is suspected compromised, remediation usually requires a controlled new credential and revoking the old value on the target. Never restore `V7` simply because it used to work reliably.
 
-Với tài khoản một mật khẩu, đưa nội dung V7 vào V9 chưa thay mật khẩu đích đang là V8. Nếu thực sự cần thay đích, phải thực hiện qua quy trình được ủy quyền và xác minh lại. Với API key đã bị thu hồi hoặc SSH key đã bị loại trust, việc đọc lại private material từ vault cũng không khôi phục quyền trên đích.
+For single-password accounts, copying `V7` into `V9` does not change the target password currently set to `V8`. If changing the target is genuinely necessary, execute via authorized workflows and re-verify. For revoked API keys or untrusted SSH keys, re-reading private material from the vault does not restore target access either.
 
-### 8.3. Tránh rollback mù khi sự cố xảy ra
+### 8.3. Avoid Blind Rollback During Incidents
 
-Consumer lỗi có thể do cache, sai endpoint, tài khoản bị khóa, quyền tác vụ không đủ hoặc sai cấu hình. Không mặc định mọi lỗi sau rotation đều cần quay về phiên bản trước.
+Consumer failures can stem from caching, wrong endpoints, locked accounts, insufficient task privileges, or bad configs. Never assume every post-rotation error calls for reverting to the previous version.
 
-Một quy trình xử lý nên xác định phiên bản đích đang chấp nhận, phiên bản vault đang cấp phát và phiên bản từng consumer thực sự dùng. Từ đó chọn hoàn tất chuyển đổi, sửa consumer, reconcile hoặc cấp credential mới. Trạng thái chưa biết cần được đối soát thay vì tự động đổi con trỏ qua lại giữa các giá trị.
+An incident workflow should identify what version the target accepts, what the vault issues, and what each consumer actually used. From there, choose completing the cutover, fixing consumers, reconciling, or issuing a new credential. Reconcile unknown states instead of flipping pointers back and forth across values.
 
-## 9. Phân quyền đối với lịch sử phiên bản
+## 9. Authorizing Access to Version History
 
-### 9.1. Quyền đọc hiện tại không mặc định bao gồm lịch sử
+### 9.1. Current Read Rights Do Not Inherently Include History
 
-Các phiên bản cũ có thể chứa credential đã từng có quyền rộng, private key chưa thu hồi ở hết mọi nơi hoặc dữ liệu nhạy cảm được xóa khỏi phiên bản hiện tại. Vì vậy, lịch sử là một bề mặt truy cập cần quản lý riêng.
+Old versions may hold credentials that once had broad rights, private keys not yet revoked everywhere, or sensitive data scrubbed from the current version. History is therefore a distinct access surface requiring dedicated governance.
 
-| Năng lực | Đối tượng có thể cần | Kiểm soát cần xem xét |
+| Capability | Who Might Need It | Controls to Consider |
 |---|---|---|
-| Sử dụng phiên bản được công bố | Workload hoặc broker thực hiện tác vụ | Đúng tenant, object, mục đích và ngữ cảnh |
-| Xem metadata lịch sử | Người vận hành hoặc điều tra được giao | Không tiết lộ nội dung secret hoặc dữ liệu tenant khác |
-| Đọc nội dung phiên bản cũ | Nhóm khôi phục hoặc điều tra được ủy quyền | Giới hạn phiên bản, thời gian, lý do và bằng chứng |
-| Tạo ứng viên | Tác nhân nhập hoặc rotation | Không tự có quyền công bố hoặc đọc toàn bộ lịch sử |
-| Công bố hoặc khôi phục | Vai trò quản lý theo quy trình | Kiểm tra điều kiện, phân tách trách nhiệm theo rủi ro |
-| Hủy nội dung phiên bản | Vai trò vòng đời dữ liệu | Phạm vi rõ, xác nhận ảnh hưởng và bằng chứng |
+| Use published version | Workload or broker executing tasks | Exact tenant, object, purpose, and context |
+| View historical metadata | Assigned operator or investigator | Do not expose secret content or other tenants' data |
+| Read old version content | Authorized recovery or investigation team | Scope versions, timeframe, justification, and evidence |
+| Create candidates | Onboarding or rotation agent | Cannot self-publish or read full history |
+| Publish or restore | Management role per workflow | Condition checks and risk-based separation of duties |
+| Destroy version content | Data lifecycle role | Clear scope, impact confirmation, and evidence |
 
-Các năng lực này là mô hình quyền tham khảo. Nếu sản phẩm không tách được một số quyền, cần ghi nhận và dùng kiểm soát bổ sung; không tuyên bố đã phân tách chỉ vì tài liệu đặt tên vai trò khác nhau.
+These capabilities form a reference authorization model. If a product cannot split certain rights, document the gap and apply compensating controls; never claim separation merely because documentation assigns different role names.
 
-Kiểm tra quyền trên lịch sử phải dùng policy hiện hành, không tự phục hồi quyền đọc vì người dùng từng có quyền lúc phiên bản được tạo. Việc gia nhập một nhóm mới cũng không nhất thiết cho phép xem mọi credential trong quá khứ.
+History permission checks must evaluate current policy—never restore read access merely because a user held permissions when the version was created. Joining a new group also should not automatically grant access to all historical credentials.
 
-### 9.2. Mọi đường đọc đều cần giữ phạm vi
+### 9.2. Every Read Path Must Preserve Scope
 
-API đọc theo version reference, export, preview, restore, sao lưu và công cụ hỗ trợ đều có thể dẫn tới nội dung lịch sử. Kiểm tra tenant, object và quyền phiên bản ở phía máy chủ. Một version ID hợp lệ thuộc đối tượng khác không được chấp nhận chỉ vì cùng số thứ tự.
+APIs reading by version reference, exports, previews, restores, backups, and support tools can all reach historical content. Enforce tenant, object, and version checks server-side. A valid version ID belonging to another object must never be accepted just because sequence numbers match.
 
-Danh sách phiên bản và metadata cũng cần giới hạn. Tên tài nguyên, người tạo và thời điểm thay đổi có thể tiết lộ thông tin vận hành dù giá trị secret được che. Không chỉ lọc giao diện mà để API tìm kiếm hoặc file export chứa lịch sử ngoài quyền.
+Version lists and metadata also require scoping. Resource names, creators, and change timestamps can expose operational detail even when secret values are masked. Do not filter only in the UI while leaving search APIs or export files containing unauthorized history.
 
-### 9.3. Credential nhiều thành phần
+### 9.3. Multi-Component Credentials
 
-Một đối tượng có thể cần nhiều trường phối hợp, chẳng hạn private key và tham chiếu passphrase, hoặc danh tính tài khoản và giá trị xác thực. Versioning cần bảo toàn quan hệ giữa các thành phần; đọc private key mới cùng passphrase cũ có thể làm consumer lỗi.
+An object may require multiple coordinated fields, such as a private key and passphrase reference, or account identity and authentication value. Versioning must preserve consistency across components; reading a new private key with an old passphrase can break consumers.
 
-Cần định nghĩa thế nào là một phiên bản nhất quán và cách tham chiếu tới thành phần ở đối tượng khác. Thay đổi metadata nhạy cảm như tài nguyên đích cũng cần quy trình và xác minh, không để người sửa một trường endpoint đưa credential cũ tới máy chủ không được phép.
+Define what constitutes a consistent version and how cross-object component references work. Changes to sensitive metadata like target resources also require workflow and verification—never let someone alter an endpoint field to steer an old credential toward an unauthorized host.
 
-## 10. Giữ, xóa mềm và hủy phiên bản
+## 10. Retention, Soft Deletion, and Destruction of Versions
 
-### 10.1. Trạng thái lưu giữ khác trạng thái hiệu lực
+### 10.1. Retention State Differs from Validity State
 
-Một phiên bản có thể ngừng cấp phát nhưng vẫn được giữ cho điều tra. Nó cũng có thể bị đánh dấu xóa trong vault nhưng credential còn hợp lệ trên đích. Cần theo dõi riêng việc lưu nội dung, cho phép đọc và thu hồi khả năng xác thực.
+A version may stop being issued yet remain retained for investigation. It may also be marked deleted in the vault while the credential remains valid on the target. Track content retention, read eligibility, and authentication revocation separately.
 
-| Trạng thái hoặc thao tác minh họa | Ý nghĩa có thể thiết kế | Không được suy ra |
+| Illustrative State or Action | Possible Design Meaning | What Must Not Be Inferred |
 |---|---|---|
-| Ngừng cấp phát | Không trả mặc định cho consumer thông thường | Credential đã bị thu hồi |
-| Xóa mềm | Nội dung được giữ nhưng đường đọc thông thường bị chặn, có khả năng mở lại theo policy | Mọi bản sao đã biến mất |
-| Hủy nội dung tại kho đang hoạt động | Không còn đọc hoặc mở lại nội dung qua cơ chế đó | Backup, export hoặc cache không còn dữ liệu |
-| Xóa đối tượng | Loại đối tượng theo quy trình vòng đời | Tài khoản đích đã bị vô hiệu hóa |
+| Retired from issuance | Not returned by default to normal consumers | That the credential was revoked |
+| Soft-deleted | Content retained but normal reads blocked; reopenable per policy | That all copies vanished |
+| Destroyed in active store | No longer readable or reopenable via that mechanism | That backups, exports, or caches lack the data |
+| Object deleted | Object removed per lifecycle workflow | That the target account was disabled |
 
-Đây là ngữ nghĩa cần được xác nhận khi dùng nền tảng cụ thể. Một từ như “delete” hoặc “destroy” trong API không tự mô tả toàn bộ phạm vi dữ liệu ngoài dịch vụ.
+These semantics must be confirmed on the specific platform. Words like "delete" or "destroy" in an API do not inherently describe data outside the service.
 
-Nếu xóa phiên bản đang được công bố, hệ thống cần hành vi rõ ràng: từ chối thao tác khi chưa chuyển, chuyển theo quy trình được duyệt hoặc dừng cấp phát có kiểm soát. Không âm thầm chọn một phiên bản cũ hơn chỉ vì nó còn đọc được.
+If deleting a currently published version, the system needs explicit behavior: deny before cutover, transition via approved workflow, or halt issuance cleanly. Never silently fall back to an older version simply because it remains readable.
 
-### 10.2. Chính sách retention
+### 10.2. Retention Policies
 
-Số lượng và thời gian giữ phiên bản nên dựa trên nhu cầu khôi phục, điều tra, rủi ro secret tồn tại lâu và phụ thuộc consumer. Không giữ mọi private key mãi mãi chỉ vì có thể cần rollback, cũng không tự hủy phiên bản còn cần cho quy trình chuyển đổi chưa hoàn tất.
+Version counts and retention durations should reflect recovery needs, investigation requirements, long-lived secret exposure risk, and consumer dependencies. Never keep every private key forever merely for hypothetical rollback, nor destroy versions still needed by incomplete transitions.
 
-Các điều kiện cần xem xét trước khi hủy gồm trạng thái công bố, operation đang chờ, consumer pin phiên bản, yêu cầu lưu bằng chứng và phạm vi thu hồi trên đích. Nếu credential bị lộ, việc thu hồi quyền xác thực có thể cần thực hiện ngay dù vẫn giữ metadata hoặc nội dung theo quy trình điều tra; phụ thuộc consumer không phải lý do bỏ qua ứng phó.
+Checks before destruction include publication state, pending operations, version-pinned consumers, evidence retention rules, and target revocation status. If a credential is compromised, revoking target auth may need to happen immediately even if metadata or content is retained for forensics; consumer dependencies are not an excuse to delay response.
 
-Giới hạn số phiên bản có thể gây lỗi khi tạo ứng viên hoặc dẫn tới tự dọn dữ liệu theo cách sản phẩm định nghĩa. Cần kiểm tra chính sách và dung lượng trước khi thay đổi đích. Không để quy trình đã đổi mật khẩu rồi mới biết vault không thể lưu phiên bản mới hoặc vừa tự loại mất dữ liệu phục hồi cần thiết.
+Version count limits can cause errors when creating candidates or trigger automatic pruning per product rules. Verify policy and capacity before changing targets. Never let a workflow change a target password only to discover the vault cannot store the new version or just auto-pruned needed recovery data.
 
-### 10.3. Mã hóa và hủy dữ liệu
+### 10.3. Encryption and Data Destruction
 
-Lưu nhiều phiên bản làm tăng lượng secret cần bảo vệ. Dữ liệu, khóa giải mã, bản sao và quyền sử dụng khóa đều cần được quản lý. Đổi khóa bao bọc có thể không tạo phiên bản credential mới vì giá trị xác thực trên đích không đổi.
+Retaining many versions increases the volume of secrets requiring protection. Data, decryption keys, copies, and key usage rights all require management. Rotating a wrapping key may not create a new credential version because the target authentication value did not change.
 
-Nếu dùng hủy khóa như cách làm mất khả năng giải mã, phải xác định khóa đó bảo vệ những phiên bản và tenant nào, còn bản sao khóa ở đâu và có dữ liệu đã xuất hay không. Hủy một khóa dùng chung có thể ảnh hưởng nhiều đối tượng; xóa một mục metadata không chứng minh mọi bản sao secret đã được xóa.
+When using key destruction to render data undecryptable, identify which versions and tenants that key protects, where key copies remain, and whether data was exported. Destroying a shared key can affect many objects; deleting a metadata entry does not prove all secret copies were erased.
 
-## 11. Versioning khi khôi phục từ backup
+## 11. Versioning When Restoring from Backup
 
-Một bản sao lưu lúc V7 đang được công bố có thể được khôi phục sau khi đích đã đổi sang V8. Vault mới khôi phục sẽ có dữ liệu cũ và có thể thiếu giá trị cần để truy cập đích. Lịch sử phiên bản trong bản sao cũng chỉ phản ánh những gì đã được sao lưu tại thời điểm đó.
+A backup taken when `V7` was published may be restored after the target already rotated to `V8`. The restored vault will hold stale data and may lack the value needed to access the target. Version history inside the backup also reflects only what was backed up at that time.
 
-Quy trình phục hồi cần xác định phạm vi và độ cũ của bản sao, khóa giải mã cần thiết, trạng thái tài khoản đích và các thay đổi quyền sau thời điểm sao lưu. Có thể cần giữ hệ thống trong trạng thái đối soát, chưa cho rotation tự động hoặc cấp phát đại trà trước khi xác minh.
+Recovery procedures must determine backup scope and staleness, required decryption keys, target account state, and permission changes after backup time. The system may need to remain in a reconciliation state before enabling automatic rotation or broad issuance.
 
-Không tự đổi đích về V7 để làm nó khớp dữ liệu khôi phục, đặc biệt khi V7 đã bị thu hồi vì nghi lộ. Cần dùng đường quản lý độc lập hoặc quy trình reconcile được ủy quyền để thiết lập credential mới và lưu, xác minh đúng cách.
+Never reset the target back to `V7` just to match restored data, especially if `V7` was revoked due to suspected compromise. Use independent management paths or authorized reconciliation workflows to establish a new credential, store it, and verify it properly.
 
-Backup cũng có thể làm sống lại policy, token hoặc trạng thái operation đã cũ. Khôi phục dữ liệu không mặc định phục hồi quyền sử dụng trước kia. Cần đối soát các trạng thái ủy quyền, lease và phiên theo kiến trúc, giữ bằng chứng phục hồi và ngăn sự kiện cũ công bố lại phiên bản đã bị thu hồi.
+Backups can also resurrect old policies, tokens, or operation states. Restoring data does not inherently restore prior usage rights. Reconcile authorization, lease, and session states per architecture, preserve recovery evidence, and prevent stale events from republishing revoked versions.
 
-Một phiên bản đã bị hủy theo phạm vi cam kết có thể không còn khả năng phục hồi. Không lập kế hoạch dựa trên giả định luôn có backup cứu được mọi trường hợp; khả năng và giới hạn khôi phục phải được kiểm tra theo chính sách lưu dữ liệu và khóa.
+A version destroyed within committed scope may no longer be recoverable. Never plan assuming a backup can always rescue every case; recovery capabilities and limits must be tested against data and key retention policies.
 
-## 12. Bằng chứng kiểm toán và quan sát vận hành
+## 12. Audit Evidence and Operational Observability
 
-Versioning cần giúp trả lời các câu hỏi cụ thể: ai tạo V8, vì sao tạo, V8 được công bố khi nào, consumer nào dùng nó, V7 ngừng cấp phát lúc nào và quyền của V7 trên đích đã bị thu hồi ra sao.
+Versioning must help answer concrete questions: who created `V8`, why, when `V8` was published, which consumers used it, when `V7` stopped being issued, and how `V7`'s rights on the target were revoked.
 
-Chuỗi bằng chứng có thể có dạng:
+An evidence chain may take the form:
 
 ```text
-Yêu cầu thay đổi
-    -> operation rotation hoặc nhập credential
-    -> object reference và candidate version
-    -> kết quả thay đổi, xác minh trên đích
-    -> quyết định công bố và revision
-    -> lần cấp phát hoặc phiên của consumer
-    -> ngừng cấp phát, thu hồi cũ và lưu giữ
+Change request
+    -> rotation or credential-import operation
+    -> object reference and candidate version
+    -> target change and verification result
+    -> publication decision and revision
+    -> consumer issuance or session
+    -> retirement from issuance, old revocation, and retention
 ```
 
-Một sự kiện hữu ích thường có tenant, object reference, version reference, actor, thời điểm phía máy chủ, loại thao tác, kết quả, mã lý do và operation ID. Với công bố, ghi tham chiếu trước và sau cùng revision hoặc điều kiện liên quan. Với phiên quản trị, nối thêm danh tính người dùng thực tế, grant và session ID khi có.
+A useful event typically includes tenant, object reference, version reference, actor, server-side timestamp, action type, outcome, reason code, and operation ID. For publication, record before-and-after references plus revision or relevant conditions. For admin sessions, link actual human identity, grant, and session ID where available.
 
-Cần ghi các quyết định từ chối hoặc thao tác thất bại quan trọng, nhất là truy cập lịch sử, export, restore và hủy nội dung. Người vận hành phải phân biệt một request đã bị từ chối, một tác vụ đang chờ và một thay đổi đích có kết quả chưa biết.
+Record important deny decisions and failures, especially history reads, exports, restores, and content destruction. Operators must distinguish a denied request, a pending task, and a target change with an unknown outcome.
 
-Không ghi secret, private key, passphrase hoặc token sử dụng được vào log. Phản hồi lỗi và dữ liệu debug cũng cần được kiểm soát; việc che trường secret trong giao diện chưa đủ nếu trace connector vẫn ghi giá trị. Quyền xem audit và quyền sửa hoặc xóa bằng chứng phải được quản lý phù hợp.
+Never log secrets, private keys, passphrases, or usable tokens. Error responses and debug data also require control; masking secret fields in the UI is insufficient if connector traces still print values. Audit viewing rights and log modification/deletion rights must be governed properly.
 
-Có thể theo dõi số ứng viên tồn đọng, thời gian từ tạo đến công bố, xung đột CAS, consumer còn pin phiên bản cũ, lỗi xác thực sau chuyển đổi và các lần đọc lịch sử bất thường. Một lần đọc secret từ vault không chứng minh mọi lần dùng sau đó đều đã được quan sát; cần kết hợp bằng chứng tại broker hoặc hệ thống đích theo mô hình sử dụng.
+Track backlogged candidates, time from creation to publication, CAS conflicts, consumers still pinned to old versions, post-cutover auth errors, and unusual history reads. A vault secret read does not prove all subsequent uses were observed; combine evidence at brokers or target systems per usage model.
 
-Đối với rotation, chỉ số thành công cần dựa trên trạng thái đã cam kết: ghi secret thành công, đích đã xác minh, consumer đã chuyển hoặc toàn bộ quy trình đã kết thúc là các mốc khác nhau. Không gộp chúng thành một con số mà không nói rõ ý nghĩa.
+For rotation, success metrics must reflect committed milestones: secret write succeeded, target verified, consumers switched, or full workflow completed are distinct milestones. Never collapse them into one number without stating what it measures.
 
-## 13. Ma trận kiểm tra thiết kế
+## 13. Design Test Matrix
 
-Các tình huống dưới đây dùng để kiểm tra trong môi trường được phép, bằng credential giả hoặc tài khoản lab. Chúng không yêu cầu thực hiện trên hệ thống production.
+The scenarios below test designs in authorized environments using dummy credentials or lab accounts. They are not instructions to run against live production systems.
 
-| Tình huống | Hành vi cần đạt | Bằng chứng chính |
+| Scenario | Required Behavior | Key Evidence |
 |---|---|---|
-| Tạo V8 làm ứng viên | Lưu được nhưng consumer thông thường chưa tự đọc V8 | Trạng thái, quyền đọc và con trỏ công bố |
-| Công bố V8 sau kiểm tra hợp lệ | Chuyển tham chiếu có điều kiện, giữ lịch sử V7 | Revision, audit và kết quả xác minh |
-| Hai người cùng cập nhật từ một revision | Chỉ cập nhật thỏa điều kiện thành công; bên còn lại nhận xung đột | Kết quả CAS và con trỏ cuối cùng |
-| Gửi lại cùng yêu cầu sau mất phản hồi | Không tạo phiên bản hoặc operation mới ngoài ý muốn | Khóa chống trùng và kết quả đã lưu |
-| Người chỉ có quyền hiện tại yêu cầu V7 | Chỉ đọc được nếu có quyền lịch sử tương ứng | Quyết định phía máy chủ, không chỉ trạng thái nút giao diện |
-| Người tenant A đưa version ID của B | Không đọc, export hoặc khôi phục được nội dung B | Phạm vi truy vấn, quyết định và phản hồi không tiết lộ thừa |
-| Đích đã đổi nhưng phản hồi timeout | Giữ trạng thái chưa biết và đối soát có kiểm soát | Operation ID, xác minh đích, không reset lặp mù |
-| Consumer vẫn dùng kết nối cũ | Không coi đây là bằng chứng V8 đã được dùng | Kết quả một lần xác thực mới và version reference thực tế |
-| Phiên bản đang công bố bị yêu cầu xóa | Hành vi theo chính sách, không tự fallback sang giá trị cũ | Quyết định và trạng thái cấp phát |
-| Khôi phục nội dung V7 thành V9 | Giữ nguồn gốc, đánh giá lại quyền và hiệu lực đích | Lịch sử V9, kiểm tra policy và kết quả đầu cuối |
-| V7 đã nghi bị lộ | Không tự dùng lại V7 để sửa lỗi consumer | Quyết định ứng phó, credential mới và thu hồi trên đích |
-| Restore bản sao chỉ có V7 trong khi đích ở V8 | Chưa cấp phát hoặc rotate đại trà trước khi đối soát | Trạng thái phục hồi và quy trình reconcile được phép |
-| Phiên bản bị hủy tại kho hoạt động | Không đọc hoặc mở lại qua đường đã cam kết; phạm vi backup được giải thích | Kết quả API và chính sách lưu dữ liệu, khóa |
+| Create `V8` as candidate | Stored, yet normal consumers do not auto-read `V8` | Status, read permissions, publication pointer |
+| Publish `V8` after valid checks | Conditionally switches reference while keeping `V7` history | Revision, audit, verification result |
+| Two actors update from same revision | Only conditional update succeeds; other receives conflict | CAS outcome and final pointer |
+| Resend same request after lost response | Does not mint unwanted extra versions or operations | Idempotency key and saved result |
+| Actor with current-only access requests `V7` | Readable only if corresponding history permission exists | Server-side decision, not just UI button state |
+| Tenant A user supplies B's version ID | Cannot read, export, or restore B's content | Query scope, decision, non-disclosing response |
+| Target changed but response timed out | Retains unknown state and reconciles safely | Operation ID, target verification, no blind resets |
+| Consumer still uses old connection | Not treated as proof `V8` is in use | Result of a fresh authentication and actual version reference |
+| Deletion requested for published version | Follows policy; no silent fallback to old value | Decision and issuance state |
+| Restore `V7` content as `V9` | Preserves provenance; re-evaluates policy and target validity | `V9` history, policy check, end-to-end test |
+| `V7` suspected compromised | Never reused to fix consumer errors | Incident decision, new credential, target revocation |
+| Restore backup having only `V7` while target is `V8` | Held from broad issuance or rotation until reconciled | Recovery status and authorized reconcile workflow |
+| Version destroyed in active store | Unreadable/unreopenable via committed path; backup scope explained | API result and data/key retention policy |
 
-Ngoài API chính, kiểm tra đường đọc theo version, export, công cụ hỗ trợ, job nền và cache. Một phép thử giao diện thành công không chứng minh các đường khác có cùng kiểm soát. Bằng chứng nên chỉ ra thành phần thực thi và giới hạn quan sát được, thay vì chỉ đánh dấu một ô “đã bật versioning”.
+Beyond primary APIs, test versioned read paths, exports, support tools, background jobs, and caches. A passing UI test does not prove other paths share the same controls. Evidence should pinpoint enforcing components and observed limits rather than checking a "versioning enabled" box.
 
-## 14. Tiêu chí nghiệm thu
+## 14. Acceptance Criteria
 
-Một thiết kế versioning cho credential có thể được bàn giao khi các điểm sau đã rõ:
+A credential versioning design is ready for handover when the following are clear:
 
-- [ ] Phân biệt object reference, version reference, revision và operation rotation; biết thành phần nào tạo và kiểm tra từng ID.
-- [ ] Nội dung phiên bản không bị thay âm thầm dưới cùng ID; lịch sử metadata và thay đổi trạng thái có thể truy vết.
-- [ ] Hợp đồng consumer nêu rõ đọc phiên bản được công bố hay bản mới lưu nhất, và cách xử lý pinning.
-- [ ] Có cơ chế bảo vệ ứng viên, xác minh đúng đích, công bố theo điều kiện và xử lý lỗi một phần.
-- [ ] CAS hoặc kiểm soát cạnh tranh có ngữ nghĩa rõ; không nhầm kiểm soát dữ liệu vault với khóa thao tác trên hệ thống đích.
-- [ ] Retry có idempotency và đối soát; không tạo nhiều phiên bản để che một kết quả chưa biết.
-- [ ] Quyền đọc hiện tại, lịch sử, tạo, công bố, khôi phục và hủy được giới hạn theo tenant và khả năng thực tế của nền tảng.
-- [ ] Consumer được kiểm tra bằng xác thực mới sau chuyển đổi, có hạn cache và quy tắc xử lý lỗi.
-- [ ] Rotation hoặc thu hồi trên đích được chứng minh riêng với việc ngừng cấp phát hay xóa phiên bản trong vault.
-- [ ] Retention, xóa mềm, hủy nội dung và backup có phạm vi cùng giới hạn được công bố rõ.
-- [ ] Khôi phục không làm sống lại credential bị lộ hoặc quyền đã thu hồi; có kế hoạch reconcile độc lập.
-- [ ] Audit nối được phiên bản với yêu cầu, actor, đích và consumer mà không lưu giá trị secret.
+- [ ] Object reference, version reference, revision, and rotation operation are distinct; you know which component generates and checks each ID.
+- [ ] Version content cannot silently change under the same ID; metadata and state transitions are traceable.
+- [ ] Consumer contracts state explicitly whether they read published or chronologically newest records, plus pinning behavior.
+- [ ] Mechanisms exist to protect candidates, verify the right target, publish conditionally, and handle partial failures.
+- [ ] CAS or concurrency control has clear semantics; vault data locking is not confused with locking target-system actions.
+- [ ] Retries are idempotent and reconciled; extra versions are never created to mask unknown outcomes.
+- [ ] Current read, history read, create, publish, restore, and destroy rights are scoped by tenant and actual platform capability.
+- [ ] Consumers are verified with fresh authentication after cutover, with cache limits and error-handling rules.
+- [ ] Target rotation or revocation is verified separately from stopping issuance or deleting versions in the vault.
+- [ ] Retention, soft deletion, content destruction, and backups have explicitly published scopes and limits.
+- [ ] Recovery never revives compromised credentials or revoked rights; an independent reconcile plan exists.
+- [ ] Audit correlates versions with requests, actors, targets, and consumers without storing secret values.
 
-Nếu nền tảng chưa hỗ trợ một cơ chế, ghi nhận giới hạn và quy trình bổ sung. Ví dụ, không có thao tác công bố riêng có thể đòi hỏi điểm điều phối khác hoặc tách đối tượng ứng viên khỏi đối tượng cấp phát theo thiết kế được hỗ trợ. Không tự giả định các nhãn minh họa trong bài tồn tại sẵn dưới dạng tính năng sản phẩm.
+If a platform lacks a mechanism, document the limitation and compensating process. For example, lacking a separate publish action may require another coordination point or separating candidate objects from issued objects per supported design. Never assume illustrative labels in this lesson exist out-of-the-box as product features.
 
-## 15. Bài thực hành thiết kế
+## 15. Design Practice Exercise
 
-Giả sử vault lưu credential cho hai job báo cáo, tài khoản đích chỉ có một mật khẩu hoạt động. V7 đang được dùng và cần chuyển sang V8. Dùng dữ liệu giả để xây dựng:
+Suppose a vault stores credentials for two reporting jobs whose target account supports only one active password. `V7` is active and needs to transition to `V8`. Using dummy data, construct:
 
-1. Bảng metadata cho đối tượng và hai phiên bản, phân biệt trạng thái lưu, công bố và hiệu lực đích.
-2. Trình tự chuyển đổi, gồm bảo vệ ứng viên, tạm dừng hoặc điều phối consumer, đổi đích, xác minh và kiểm tra bằng kết nối mới.
-3. Tình huống hai tác nhân cùng đọc revision 42, chỉ ra điều kiện cập nhật và cách xử lý bên gặp xung đột.
-4. Quy tắc cho workload đọc phiên bản hiện tại, nhóm điều tra đọc lịch sử và người được hủy nội dung.
-5. Phương án khi đích đã đổi sang V8 nhưng vault chưa hoàn tất công bố do mất phản hồi.
-6. Phương án khi một consumer còn pin V7 và V7 vừa bị đánh dấu nghi lộ; không dùng việc pin làm lý do trì hoãn thu hồi cần thiết.
-7. Kế hoạch phục hồi từ bản sao cũ, cùng bằng chứng cần để tránh cấp phát credential sai hoặc quyền đã thu hồi.
+1. A metadata table for the object and two versions, distinguishing stored, published, and target-effective states.
+2. A transition sequence covering candidate protection, pausing or coordinating consumers, changing the target, verifying, and checking via a fresh connection.
+3. A scenario where two actors concurrently read revision 42, specifying update conditions and conflict handling.
+4. Access rules for workloads reading the current version, investigators reading history, and staff permitted to destroy content.
+5. A plan when the target switched to `V8` yet the vault failed to complete publication due to a lost response.
+6. A plan when one consumer pins `V7` and `V7` is suddenly flagged as suspected compromised; do not use pinning as an excuse to delay required revocation.
+7. A recovery plan from an older backup, including evidence needed to prevent issuing stale credentials or revoked permissions.
 
-Đầu ra cần giải thích được tại mỗi thời điểm vault giữ gì, consumer được nhận gì và đích chấp nhận gì. Khi ba trạng thái đó được quản lý rõ, versioning mới hỗ trợ vòng đời credential trong PAM một cách có thể vận hành và kiểm chứng.
-
+Outputs must explain at every moment what the vault holds, what consumers receive, and what the target accepts. Only when those three states are clearly governed does versioning support the PAM credential lifecycle in an operable, verifiable way.

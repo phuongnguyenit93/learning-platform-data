@@ -1,254 +1,254 @@
 # Key access policy
 
-Trong chương **Access control cho key** của module SECURITY_KEY_MANAGEMENT_FUNDAMENTALS, bài học này giải thích cách xây dựng chính sách kiểm soát quyền truy cập khóa mật mã. Key access policy xác định chủ thể nào được phép thực hiện thao tác nào trên khóa nào, trong điều kiện nào và với mục đích gì. Chính sách tốt giới hạn quyền theo nguyên tắc tối thiểu, tách quyền sử dụng khóa khỏi quyền quản trị vòng đời, áp dụng kiểm soát ở KMS/HSM và ứng dụng, đồng thời tạo audit trail đủ để điều tra.
+In the **Key access control** chapter of the SECURITY_KEY_MANAGEMENT_FUNDAMENTALS module, this lesson explains how to build an access control policy for cryptographic keys. A key access policy defines which principal is allowed to perform which operation on which key, under what conditions, and for what purpose. A good policy restricts permissions according to the principle of least privilege, separates key usage permissions from lifecycle administration permissions, enforces controls at both the KMS/HSM and the application, and produces an audit trail sufficient for investigation.
 
-## 1. Key access policy là gì?
+## 1. What is a key access policy?
 
-**Key access policy** là tập hợp quy tắc quyết định ai hoặc thành phần nào được phép sử dụng hay quản trị một cryptographic key. Chính sách có thể được thực thi bởi KMS, HSM, hệ điều hành, ứng dụng hoặc nhiều lớp phối hợp.
+A **key access policy** is a set of rules that determines who or which component is allowed to use or administer a cryptographic key. Policies can be enforced by a KMS, an HSM, the operating system, the application, or multiple layers working together.
 
-Một policy thường trả lời năm câu hỏi:
+A policy typically answers five questions:
 
-1. **Principal:** ai đang yêu cầu? Ví dụ user, service account, workload identity, application role hoặc administrator.
-2. **Resource:** khóa nào hoặc nhóm khóa nào bị tác động?
-3. **Action:** principal muốn làm gì? Ví dụ encrypt, decrypt, sign, verify, wrap, unwrap, rotate hoặc delete.
-4. **Context:** yêu cầu đến từ môi trường, tenant, region, workload, thời điểm hoặc điều kiện nào?
-5. **Decision:** cho phép, từ chối hay yêu cầu phê duyệt bổ sung?
+1. **Principal:** who is making the request? For example, a user, service account, workload identity, application role, or administrator.
+2. **Resource:** which key or group of keys is affected?
+3. **Action:** what does the principal want to do? For example, encrypt, decrypt, sign, verify, wrap, unwrap, rotate, or delete.
+4. **Context:** from which environment, tenant, region, workload, time, or under what conditions does the request originate?
+5. **Decision:** allow, deny, or require additional approval?
 
-Policy cần gắn quyền với mục đích sử dụng cụ thể. Một service chỉ cần giải mã dữ liệu đơn hàng không nên mặc nhiên có quyền export key, thay đổi policy hoặc xóa key. Người quản trị key policy cũng không nhất thiết cần quyền đọc plaintext của dữ liệu ứng dụng.
+A policy must bind permissions to a specific intended usage. A service that only needs to decrypt order data should not automatically have permission to export keys, change policies, or delete keys. Similarly, a key policy administrator does not necessarily need permission to read the plaintext of application data.
 
-Key access policy là một phần của key management. Nó bổ sung cho quy trình tạo, cấp phát, lưu trữ, sử dụng, rotation, thu hồi và destruction bằng cách xác định ai được thực hiện từng thao tác trong suốt vòng đời.
+Key access policy is part of key management. It complements the processes of generation, provisioning, storage, usage, rotation, revocation, and destruction by defining who is allowed to perform each operation throughout the lifecycle.
 
-## 2. Phân biệt authentication và authorization
+## 2. Distinguishing authentication and authorization
 
-Hai bước này trả lời hai câu hỏi khác nhau:
+These two steps answer two different questions:
 
-- **Authentication:** xác định principal là ai hoặc workload nào đang gửi yêu cầu.
-- **Authorization:** quyết định principal đã được xác thực có được thực hiện action trên key cụ thể hay không.
+- **Authentication:** determines who the principal is or which workload is sending the request.
+- **Authorization:** decides whether an authenticated principal is permitted to perform an action on a specific key.
 
-Ví dụ, workload identity có thể chứng minh request đến từ service thanh toán. Điều đó không có nghĩa service này được phép dùng mọi key trong tài khoản. Authorization cần kiểm tra key ID, action, tenant, môi trường và policy tương ứng.
+For example, workload identity can prove that a request originates from the payment service. That does not mean this service is allowed to use every key in the account. Authorization needs to check the key ID, action, tenant, environment, and corresponding policy.
 
-Không dùng tên service do request tự khai làm bằng chứng danh tính. Principal phải được xác thực bằng cơ chế tin cậy như workload identity, certificate, token ngắn hạn hoặc thông tin xác thực được cấp bởi nền tảng.
+Do not use a self-asserted service name in a request as proof of identity. The principal must be authenticated using a trusted mechanism such as workload identity, a certificate, a short-lived token, or credentials issued by the platform.
 
-## 3. Các thành phần của một policy
+## 3. Components of a policy
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| Principal | Danh tính hoặc vai trò yêu cầu | order-service-prod |
-| Resource | Key ID, key version hoặc nhóm key | key/orders-data-prod |
-| Action | Thao tác mật mã hoặc quản trị | Decrypt |
-| Context/condition | Điều kiện bổ sung | tenant=merchant-42, environment=production |
-| Effect | Kết quả quy tắc | Allow hoặc Deny |
-| Scope | Phạm vi áp dụng | Một key, một project, một account hoặc một key family |
-| Validity | Thời gian hoặc trạng thái hiệu lực | Active, thời hạn grant, emergency disable |
+| Principal | Requesting identity or role | order-service-prod |
+| Resource | Key ID, key version, or key group | key/orders-data-prod |
+| Action | Cryptographic or administrative operation | Decrypt |
+| Context/condition | Additional conditions | tenant=merchant-42, environment=production |
+| Effect | Rule outcome | Allow or Deny |
+| Scope | Applicability scope | A single key, a project, an account, or a key family |
+| Validity | Effective duration or state | Active, grant duration, emergency disable |
 
-Policy nên dùng định danh ổn định cho principal và key. Tránh dựa vào tên hiển thị có thể đổi hoặc alias không được kiểm soát. Alias hữu ích cho vận hành, nhưng quyết định authorization cần được ràng buộc với resource ID thực tế và trạng thái hiện tại của key.
+Policies should use stable identifiers for principals and keys. Avoid relying on mutable display names or uncontrolled aliases. Aliases are useful for operations, but authorization decisions need to be bound to the actual resource ID and the current state of the key.
 
-## 4. Các action cần kiểm soát
+## 4. Actions that need control
 
-Không nên coi “được truy cập key” là một quyền duy nhất. Các thao tác có mức rủi ro khác nhau:
+“Having access to a key” should not be treated as a single permission. Operations carry different risk levels:
 
-| Nhóm | Action điển hình | Rủi ro nếu cấp quá rộng |
+| Category | Typical actions | Risk if granted too broadly |
 |---|---|---|
-| Sử dụng dữ liệu | Encrypt, decrypt, encrypt/decrypt data | Có thể làm lộ plaintext hoặc mã hóa dữ liệu trái phép |
-| Xác thực và ký | Sign, verify, MAC, derive | Có thể giả mạo chữ ký/MAC hoặc tạo khóa con ngoài mục đích |
-| Quản lý khóa bao | Wrap, unwrap | Có thể lấy lại DEK hoặc làm lộ key material được bọc |
-| Tạo và nhập | Generate, import, create replica | Có thể tạo key không theo policy hoặc đưa key material không tin cậy vào hệ thống |
-| Truy xuất | Get public key, describe key, list versions | Có thể tiết lộ metadata hoặc cấu trúc tài sản |
-| Quản trị | Update policy, create grant, change tags, enable/disable | Có thể mở rộng quyền cho principal khác hoặc làm gián đoạn dịch vụ |
-| Vòng đời | Rotate, schedule deletion, cancel deletion, destroy | Có thể làm mất khả năng giải mã hoặc phá vỡ trust |
-| Xuất khóa | Export, backup, restore | Có thể tạo bản sao key material ngoài miền bảo vệ |
+| Data usage | Encrypt, decrypt, encrypt/decrypt data | May expose plaintext or encrypt data without authorization |
+| Authentication and signing | Sign, verify, MAC, derive | May forge signatures/MACs or derive subkeys outside intended purpose |
+| Wrapping key management | Wrap, unwrap | May recover DEKs or expose wrapped key material |
+| Creation and import | Generate, import, create replica | May create non-compliant keys or introduce untrusted key material into the system |
+| Retrieval | Get public key, describe key, list versions | May disclose metadata or asset structure |
+| Administration | Update policy, create grant, change tags, enable/disable | May expand permissions for other principals or disrupt service |
+| Lifecycle | Rotate, schedule deletion, cancel deletion, destroy | May cause loss of decryption capability or break trust |
+| Key export | Export, backup, restore | May create copies of key material outside the protection domain |
 
-Quyền verify public signature thường ít nhạy cảm hơn quyền sign, vì verify dùng public key. Với HMAC, verify vẫn cần shared secret; principal có quyền verify HMAC thường cũng có khả năng tạo MAC. Policy cần phản ánh khác biệt này thay vì chỉ dựa vào tên action.
+Permission to verify a public signature is usually less sensitive than permission to sign, because verification uses the public key. For HMAC, verification still requires the shared secret; a principal with HMAC verification permission is often also capable of generating a MAC. Policies must reflect this difference rather than relying solely on action names.
 
-## 5. Nguyên tắc least privilege
+## 5. Principle of least privilege
 
-**Least privilege** yêu cầu mỗi principal chỉ có những quyền tối thiểu cần cho nhiệm vụ cụ thể. Khi áp dụng cho key access:
+**Least privilege** requires each principal to have only the minimum permissions necessary for a specific task. When applied to key access:
 
-- Cấp quyền theo từng key hoặc nhóm key có cùng purpose, không cấp wildcard toàn bộ key nếu không cần.
-- Tách quyền encrypt và decrypt nếu workload chỉ cần một chiều.
-- Tách quyền sign khỏi quyền quản trị key.
-- Không cấp export nếu ứng dụng có thể dùng key handle hoặc API mật mã.
-- Giới hạn quyền theo tenant, environment, service identity và context.
-- Cấp quyền tạm thời khi chỉ cần cho một tác vụ triển khai hoặc phục hồi.
-- Thu hồi grant khi workload, user hoặc integration ngừng hoạt động.
+- Grant permissions per key or group of keys sharing the same purpose; do not grant wildcards across all keys unless necessary.
+- Separate encrypt and decrypt permissions if a workload only needs one direction.
+- Separate signing permissions from key administration permissions.
+- Do not grant export if the application can use a key handle or cryptographic API.
+- Restrict permissions by tenant, environment, service identity, and context.
+- Grant temporary permissions when only needed for a deployment or recovery task.
+- Revoke grants when a workload, user, or integration is decommissioned.
 
-Ví dụ, một service ghi dữ liệu có thể chỉ cần Encrypt bằng key của tenant tương ứng; service đọc dữ liệu có thể cần Decrypt nhưng không cần thay đổi policy. Một key administrator có thể quản lý metadata và rotation nhưng không cần quyền decrypt dữ liệu nghiệp vụ.
+For example, a data-writing service might only need `Encrypt` using the corresponding tenant's key; a data-reading service might need `Decrypt` without needing to modify the policy. A key administrator might manage metadata and rotation without needing permission to decrypt business data.
 
-Least privilege cần được đánh giá cả theo khả năng kết hợp quyền. Một principal có thể không có quyền export key nhưng có quyền decrypt mọi ciphertext do attacker gửi; trong một số hệ thống, điều đó vẫn có thể trở thành decryption oracle. Hãy giới hạn cả dữ liệu, context và số lượng operation.
+Least privilege must also be evaluated for permission combinations. A principal might not have permission to export a key, yet have permission to decrypt any ciphertext submitted by an attacker; in some systems, that can still act as a decryption oracle. Restrict the data, context, and number of operations as well.
 
-## 6. Default deny và cách đánh giá policy
+## 6. Default deny and policy evaluation
 
-Một thiết kế an toàn thường áp dụng **default deny**: nếu không có quy tắc cho phép rõ ràng thì từ chối. Điều này giúp quyền mới không tự động xuất hiện khi một key hoặc principal được thêm vào.
+A secure design generally applies **default deny**: if there is no explicit allow rule, deny the request. This ensures new permissions do not automatically appear when a key or principal is added.
 
-Thứ tự đánh giá thường cần xác định rõ:
+The evaluation order usually needs to be clearly defined:
 
-1. Xác thực principal và nguồn credential.
-2. Kiểm tra key có tồn tại, đang active và cho phép action hay không.
-3. Áp dụng các deny rule bắt buộc.
-4. Đánh giá allow rule theo principal, resource, action và condition.
-5. Kiểm tra grant, boundary, organization policy hoặc guardrail cấp cao hơn.
-6. Trả quyết định và ghi audit.
+1. Authenticate the principal and credential source.
+2. Check whether the key exists, is active, and allows the action.
+3. Apply mandatory deny rules.
+4. Evaluate allow rules by principal, resource, action, and condition.
+5. Check grants, boundaries, organization policies, or higher-level guardrails.
+6. Return the decision and record an audit event.
 
-Nhiều nền tảng dùng quy tắc explicit deny có ưu tiên cao hơn allow; một số hệ thống có thêm permission boundary, organization policy hoặc grant. Không giả định mọi KMS/HSM đánh giá policy giống nhau. Phải đọc đúng mô hình authorization của nền tảng đang dùng và kiểm thử các trường hợp allow, deny, thiếu context và xung đột policy.
+Many platforms use explicit deny rules that take precedence over allow rules; some systems also have permission boundaries, organization policies, or grants. Do not assume all KMS/HSM platforms evaluate policies identically. Always read the exact authorization model of the platform in use and test allow, deny, missing-context, and policy-conflict cases.
 
 ~~~mermaid
 flowchart TD
-    A[Request principal + key + action] --> B{Principal đã xác thực?}
-    B -->|Không| X[Từ chối]
-    B -->|Có| C{Key active và action hợp lệ?}
-    C -->|Không| X
-    C -->|Có| D{Có explicit deny?}
-    D -->|Có| X
-    D -->|Không| E{Có allow rule khớp resource và context?}
-    E -->|Không| X
-    E -->|Có| F{Guardrail hoặc grant cho phép?}
-    F -->|Không| X
-    F -->|Có| G[Cho phép operation]
-    G --> H[Audit decision và operation]
+    A[Request principal + key + action] --> B{Principal authenticated?}
+    B -->|No| X[Deny]
+    B -->|Yes| C{Key active and action valid?}
+    C -->|No| X
+    C -->|Yes| D{Explicit deny present?}
+    D -->|Yes| X
+    D -->|No| E{Allow rule matches resource and context?}
+    E -->|No| X
+    E -->|Yes| F{Guardrail or grant permits?}
+    F -->|No| X
+    F -->|Yes| G[Allow operation]
+    G --> H[Audit decision and operation]
 ~~~
 
-Đây là mô hình tư duy tổng quát. Cách một sản phẩm thực hiện policy evaluation có thể khác; policy engine cần được kiểm chứng bằng tài liệu và thử nghiệm thực tế.
+This is a general mental model. How a specific product performs policy evaluation may differ; the policy engine must be verified against documentation and practical testing.
 
-## 7. RBAC và ABAC cho key access
+## 7. RBAC and ABAC for key access
 
-Hai mô hình phổ biến có thể được kết hợp:
+Two common models can be combined:
 
-| Mô hình | Cách cấp quyền | Điểm mạnh | Rủi ro cần quản lý |
+| Model | How permissions are granted | Strengths | Risks to manage |
 |---|---|---|---|
-| RBAC (Role-Based Access Control) | Gán quyền cho role rồi gán principal vào role | Dễ chuẩn hóa theo chức năng và đội vận hành | Role quá rộng hoặc tích lũy nhiều role |
-| ABAC (Attribute-Based Access Control) | Đánh giá thuộc tính principal, resource, action và context | Quyền linh hoạt theo tenant, môi trường, purpose | Attribute sai, thiếu hoặc do caller tự kiểm soát |
-| Hybrid | Role xác định nhóm action, condition giới hạn resource/context | Dễ mở rộng mà vẫn có ràng buộc chi tiết | Policy phức tạp, cần kiểm thử đầy đủ |
+| RBAC (Role-Based Access Control) | Assign permissions to a role, then assign principals to the role | Easy to standardize by function and operations team | Overly broad roles or role accumulation |
+| ABAC (Attribute-Based Access Control) | Evaluate attributes of principal, resource, action, and context | Flexible permissions by tenant, environment, and purpose | Incorrect, missing, or caller-controlled attributes |
+| Hybrid | Roles define action groups; conditions restrict resource/context | Scalable while maintaining granular constraints | Complex policies requiring thorough testing |
 
-Ví dụ RBAC: role order-reader có quyền decrypt trên key dành cho dữ liệu đơn hàng. Ví dụ ABAC: chỉ cho phép nếu principal thuộc order-service, key có tag purpose=orders, environment=production và request context có tenant phù hợp.
+RBAC example: the `order-reader` role has decrypt permission on keys dedicated to order data. ABAC example: allow only if the principal belongs to `order-service`, the key has tags `purpose=orders` and `environment=production`, and the request context has a matching tenant.
 
-Không dùng tag hoặc attribute do chính caller tùy ý gửi để tự cấp quyền. Các thuộc tính quyết định authorization phải đến từ nguồn tin cậy, được bảo vệ khỏi sửa đổi trái phép và có quy tắc xử lý khi thiếu dữ liệu.
+Do not use tags or attributes arbitrarily supplied by the caller to grant permissions to itself. Attributes driving authorization decisions must come from trusted sources, be protected against unauthorized modification, and have rules for handling missing data.
 
-## 8. Tách quyền sử dụng khóa và quyền quản trị
+## 8. Separating key usage from administrative permissions
 
-Một nguyên tắc quan trọng là tách **data-plane permissions** khỏi **control-plane permissions**:
+An important principle is separating **data-plane permissions** from **control-plane permissions**:
 
-- Data plane là các thao tác sử dụng key để encrypt, decrypt, sign, verify, wrap hoặc unwrap.
-- Control plane là các thao tác tạo key, thay đổi policy, cấp grant, gắn tag, bật/tắt, rotate hoặc schedule deletion.
+- Data plane covers operations that use a key to encrypt, decrypt, sign, verify, wrap, or unwrap.
+- Control plane covers operations to create keys, modify policies, issue grants, attach tags, enable/disable, rotate, or schedule deletion.
 
-Một service ứng dụng thường chỉ cần data-plane permission trên một số key nhất định. Nhóm quản trị nền tảng có thể cần control-plane permission nhưng không cần đọc plaintext. Một nhóm security có thể phê duyệt policy hoặc giám sát audit mà không cần trực tiếp sử dụng key.
+An application service typically only needs data-plane permissions on specific keys. A platform administration team might need control-plane permissions without needing to read plaintext. A security team might approve policies or monitor audits without needing to use keys directly.
 
-| Vai trò | Quyền nên có | Quyền thường không cần |
+| Role | Permissions to grant | Permissions usually not needed |
 |---|---|---|
-| Application workload | Operation tối thiểu trên key cụ thể | Update policy, create grant, delete key, export |
-| Key operator | Quản lý trạng thái, rotation theo quy trình | Decrypt dữ liệu nghiệp vụ mặc định |
-| Security approver | Review policy, phê duyệt thay đổi nhạy cảm | Dùng key cho workload |
-| Auditor | Đọc audit log và metadata cần thiết | Sign, decrypt, export key |
-| Break-glass administrator | Quyền khẩn cấp có kiểm soát và thời hạn | Sử dụng thường xuyên hoặc không ghi audit |
+| Application workload | Minimum operations on specific keys | Update policy, create grant, delete key, export |
+| Key operator | Manage key state, perform procedural rotation | Decrypt business data by default |
+| Security approver | Review policies, approve sensitive changes | Use keys for workloads |
+| Auditor | Read audit logs and required metadata | Sign, decrypt, export keys |
+| Break-glass administrator | Controlled, time-bound emergency permissions | Routine usage or un-audited access |
 
-Tách quyền giúp giảm nguy cơ một tài khoản bị chiếm quyền vừa thay policy, vừa cấp quyền cho chính nó và sử dụng key để lấy dữ liệu.
+Separating permissions reduces the risk that a single compromised account can modify a policy, grant permissions to itself, and use the key to extract data.
 
-## 9. Separation of duties và dual control
+## 9. Separation of duties and dual control
 
-**Separation of duties** phân chia các bước nhạy cảm giữa nhiều vai trò. **Dual control** yêu cầu ít nhất hai người hoặc hai principal độc lập tham gia trước khi thao tác quan trọng được thực hiện.
+**Separation of duties** divides sensitive steps across multiple roles. **Dual control** requires at least two independent people or principals to participate before a critical operation is executed.
 
-Các thao tác có thể cần dual control:
+Operations that may require dual control:
 
-- Thay đổi key policy cho key production quan trọng.
-- Tạo grant rộng hoặc cấp quyền cho principal mới.
-- Export hoặc restore key backup.
-- Thay đổi quorum hoặc security domain của HSM.
-- Schedule deletion hoặc hủy CA/master key.
-- Phê duyệt emergency access.
+- Changing the key policy for critical production keys.
+- Creating broad grants or granting access to a new principal.
+- Exporting or restoring key backups.
+- Changing the quorum or security domain of an HSM.
+- Scheduling deletion or destroying a CA/master key.
+- Approving emergency access.
 
-Ví dụ, một operator tạo yêu cầu rotate key; một approver khác xác nhận phạm vi, dependency và kế hoạch rollback. HSM có thể yêu cầu M-of-N custodians để thực hiện ceremony quản trị. Cần lưu danh tính từng người, thời điểm và nội dung phê duyệt.
+For example, an operator creates a key rotation request; another approver verifies scope, dependencies, and the rollback plan. An HSM may require M-of-N custodians to perform an administrative ceremony. Each participant's identity, timestamp, and approval details must be recorded.
 
-Không phải mọi thao tác đều cần nhiều người. Áp dụng dual control cho thao tác rủi ro cao, có khả năng gây mất dữ liệu hoặc mở rộng quyền, để tránh làm quy trình vận hành thông thường quá chậm.
+Not every operation requires multiple people. Apply dual control to high-risk operations capable of causing data loss or privilege escalation, so routine operational workflows are not unnecessarily slowed down.
 
-## 10. Context-aware access và ràng buộc theo mục đích
+## 10. Context-aware access and purpose constraints
 
-Policy có thể giới hạn quyền theo context ngoài principal và key:
+Policies can restrict permissions based on context beyond principal and key:
 
-- Environment: production, staging hoặc development.
-- Tenant/account/project: chỉ dữ liệu thuộc miền đã được cấp.
-- Workload identity: service cụ thể, namespace hoặc workload attestation.
-- Region hoặc network boundary: chỉ từ vùng triển khai được phê duyệt.
-- Time window: grant tạm thời hoặc thao tác trong cửa sổ bảo trì.
-- Key purpose: encryption, signing, tokenization hoặc backup.
-- Data context: tenant ID, record type hoặc application ID được ràng buộc với ciphertext.
+- Environment: production, staging, or development.
+- Tenant/account/project: only data belonging to the assigned domain.
+- Workload identity: specific service, namespace, or workload attestation.
+- Region or network boundary: only from approved deployment regions.
+- Time window: temporary grants or operations within maintenance windows.
+- Key purpose: encryption, signing, tokenization, or backup.
+- Data context: tenant ID, record type, or application ID bound to the ciphertext.
 
-Một số KMS hỗ trợ encryption context: tập cặp key-value được gắn vào thao tác encrypt/decrypt và được xác thực như AAD. Có thể dùng context condition trong policy để giới hạn decrypt chỉ khi encryption context khớp.
+Some KMS platforms support encryption context: a set of key-value pairs attached to encrypt/decrypt operations and authenticated as AAD. Context conditions can be used in policies to restrict decryption only when the encryption context matches.
 
-Encryption context không phải bí mật; nó thường được truyền cùng request và có thể xuất hiện trong audit log. Không đưa password, access token hoặc dữ liệu nhạy cảm vào context. Giá trị context cần được chuẩn hóa và tái tạo chính xác khi decrypt; nếu khác nhau, operation có thể thất bại.
+Encryption context is not secret; it is often transmitted with the request and may appear in audit logs. Do not put passwords, access tokens, or sensitive data into the context. Context values must be canonicalized and reproduced identically during decryption; if they differ, the operation may fail.
 
-Context chỉ có giá trị bảo vệ nếu được xác định từ nguồn tin cậy. Nếu caller được tự chọn tenant ID tùy ý và policy chỉ kiểm tra sự hiện diện của trường đó, attacker có thể khai tenant khác. Cần ràng buộc context với danh tính và quyền nghiệp vụ đã xác thực.
+Context only provides protection if it is derived from a trusted source. If a caller can arbitrarily choose any tenant ID and the policy only checks for the presence of that field, an attacker can claim a different tenant. Context must be bound to an authenticated identity and verified business authorization.
 
-## 11. Key policy, IAM policy và grant
+## 11. Key policies, IAM policies, and grants
 
-Trong KMS, quyền truy cập có thể được biểu diễn qua nhiều lớp:
+In a KMS, access permissions may be expressed across multiple layers:
 
-- **Key policy:** policy gắn trực tiếp với key, xác định principal và action được phép.
-- **Identity/IAM policy:** policy gắn với user, role hoặc workload identity.
-- **Grant:** quyền có phạm vi cụ thể được cấp cho principal hoặc dịch vụ, thường có thể thu hồi.
-- **Organization policy/permission boundary:** guardrail giới hạn quyền tối đa hoặc cấm một số thao tác.
-- **Application authorization:** kiểm tra quyền nghiệp vụ trước khi gọi KMS.
+- **Key policy:** policy attached directly to a key, specifying allowed principals and actions.
+- **Identity/IAM policy:** policy attached to a user, role, or workload identity.
+- **Grant:** specifically scoped permissions issued to a principal or service, usually revocable.
+- **Organization policy/permission boundary:** guardrails limiting maximum permissions or prohibiting certain operations.
+- **Application authorization:** business-level permission checks before calling the KMS.
 
-Không phải nền tảng nào cũng có tất cả các lớp trên hoặc kết hợp chúng theo cùng cách. Một số hệ thống yêu cầu key policy trực tiếp cho phép principal; một số hệ thống đánh giá identity policy cùng resource policy. Hãy xác định mô hình thực tế và tránh suy luận rằng một IAM allow luôn đủ.
+Not every platform has all of these layers or combines them in the same way. Some systems require the key policy to directly permit a principal; others evaluate identity policies alongside resource policies. Identify the actual model and avoid assuming an IAM allow alone is always sufficient.
 
-Grant nên có scope, grantee, operation, thời hạn hoặc cơ chế retire nếu nền tảng hỗ trợ. Tránh grant wildcard, grant không có owner hoặc grant tồn tại sau khi workload bị xóa.
+Grants should have a scope, grantee, operations, expiration, or retirement mechanism if supported by the platform. Avoid wildcard grants, ownerless grants, or grants that persist after a workload is deleted.
 
-## 12. Policy cho các loại key khác nhau
+## 12. Policies for different key types
 
-Policy cần phản ánh purpose và loại key:
+Policies must reflect the purpose and type of the key:
 
-| Loại key | Principal thường dùng | Action cần kiểm soát |
+| Key type | Typical principal | Actions to control |
 |---|---|---|
-| Data Encryption Key (DEK) | Application hoặc crypto service | Encrypt/decrypt dữ liệu, thường thông qua envelope encryption |
-| Key Encryption Key (KEK) | KMS/HSM và workload được ủy quyền | Wrap/unwrap DEK, rotate KEK |
-| HMAC/signing key | Signing service hoặc webhook service | MAC/sign; hạn chế principal có quyền tạo tag |
-| TLS private key | TLS endpoint hoặc HSM-backed service | Sign handshake; hạn chế export và quyền ký tùy ý |
-| CA private key | PKI service và custodians | Issue/sign certificate theo ceremony và policy chặt |
-| Backup key | Backup/restore service và custodian | Wrap/unwrap backup, restore theo phê duyệt |
+| Data Encryption Key (DEK) | Application or crypto service | Encrypt/decrypt data, typically via envelope encryption |
+| Key Encryption Key (KEK) | KMS/HSM and authorized workloads | Wrap/unwrap DEKs, rotate KEK |
+| HMAC/signing key | Signing service or webhook service | MAC/sign; restrict principals allowed to generate tags |
+| TLS private key | TLS endpoint or HSM-backed service | Sign handshake; restrict export and arbitrary signing |
+| CA private key | PKI service and custodians | Issue/sign certificates under strict ceremony and policy |
+| Backup key | Backup/restore service and custodian | Wrap/unwrap backups, restore with approval |
 
-Không dùng một key cho nhiều mục đích chỉ để giảm số lượng key. Purpose separation giúp policy rõ ràng, rotation độc lập và giới hạn tác động khi một service hoặc key bị compromise.
+Do not use a single key for multiple purposes just to reduce key count. Purpose separation keeps policies clear, enables independent rotation, and limits impact if a service or key is compromised.
 
-## 13. Kiểm soát export và non-exportable key
+## 13. Export controls and non-exportable keys
 
-Export là thao tác rủi ro cao vì tạo bản sao key material ngoài KMS/HSM. Với nhiều workload, ứng dụng chỉ cần gọi encrypt/decrypt/sign bằng key handle, không cần đọc raw key.
+Export is a high-risk operation because it creates copies of key material outside the KMS/HSM. For many workloads, the application only needs to invoke encrypt/decrypt/sign using a key handle without reading the raw key.
 
-Các lựa chọn:
+Options include:
 
-- Non-exportable key: key material không được xuất khỏi thiết bị hoặc dịch vụ.
-- Wrapped export: chỉ cho phép export ở dạng được mã hóa bằng wrapping key được kiểm soát.
-- No export: policy từ chối export cho mọi principal ứng dụng.
-- Controlled backup/restore: backup theo quy trình riêng, có dual control và audit.
+- Non-exportable key: key material cannot be exported from the device or service.
+- Wrapped export: export is only allowed in encrypted form using a controlled wrapping key.
+- No export: policy denies export for all application principals.
+- Controlled backup/restore: backups follow a dedicated process with dual control and audit.
 
-Non-exportable không đồng nghĩa không thể bị lạm dụng. Nếu principal có quyền decrypt, kẻ tấn công chiếm được principal có thể yêu cầu KMS decrypt dữ liệu. Nếu principal có quyền sign, attacker có thể yêu cầu tạo chữ ký giả dù không lấy được private key. Do đó, cần kiểm soát operation, context, rate, data scope và ứng dụng gọi key.
+Non-exportable does not mean impossible to abuse. If a principal has decrypt permission, an attacker who compromises that principal can ask the KMS to decrypt data. If a principal has sign permission, an attacker can ask it to forge signatures even without extracting the private key. Therefore, operations, context, rate, data scope, and calling applications must all be controlled.
 
-## 14. Key access trong envelope encryption
+## 14. Key access in envelope encryption
 
-Envelope encryption thường dùng DEK để mã hóa dữ liệu và KEK để wrap DEK. Ứng dụng không cần quyền export KEK; nó chỉ cần quyền gọi wrap/unwrap hoặc KMS decrypt trên wrapped DEK.
+Envelope encryption typically uses a DEK to encrypt data and a KEK to wrap the DEK. The application does not need permission to export the KEK; it only needs permission to call wrap/unwrap or KMS decrypt on the wrapped DEK.
 
-Một policy an toàn có thể quy định:
+A secure policy can specify:
 
-1. Workload chỉ được dùng một KEK cụ thể trong môi trường production.
-2. Workload chỉ được unwrap DEK khi encryption context khớp tenant và purpose.
-3. Workload không được export KEK, update key policy hoặc schedule deletion.
-4. Chỉ key operator được rotate KEK theo quy trình.
-5. Chỉ backup/restore role được dùng quyền phục hồi theo phê duyệt.
-6. Audit ghi principal, key ID, operation, context và kết quả.
+1. The workload may only use a specific KEK in the production environment.
+2. The workload may only unwrap DEKs when the encryption context matches the tenant and purpose.
+3. The workload cannot export the KEK, update key policies, or schedule deletion.
+4. Only key operators may rotate the KEK according to procedure.
+5. Only backup/restore roles may use recovery permissions upon approval.
+6. Audits record principal, key ID, operation, context, and outcome.
 
 ~~~mermaid
 flowchart TD
     A[Application workload] --> B[Request unwrap DEK]
     B --> C[Authorization: principal + key + action + context]
-    C -->|Allow| D[KMS/HSM dùng KEK]
-    C -->|Deny| X[Từ chối và audit]
-    D --> E[DEK được trả về hoặc dùng qua handle]
-    E --> F[Ứng dụng mã hóa/giải mã dữ liệu]
+    C -->|Allow| D[KMS/HSM uses KEK]
+    C -->|Deny| X[Deny and audit]
+    D --> E[DEK returned or used via handle]
+    E --> F[Application encrypts/decrypts data]
     F --> G[Ciphertext + wrapped DEK]
     G --> H[Storage]
 ~~~
 
-Nếu ứng dụng nhận DEK dạng plaintext trong bộ nhớ, cần giảm thời gian tồn tại, giới hạn heap dump và quyền truy cập tiến trình. Khi provider hỗ trợ thao tác trong HSM/KMS, cân nhắc giữ key operation bên trong dịch vụ.
+If the application receives a plaintext DEK in memory, minimize its lifetime and restrict heap dumps and process access. When the provider supports performing operations inside the HSM/KMS, consider keeping key operations inside the service.
 
-## 15. Ví dụ policy theo nguyên tắc tối thiểu
+## 15. Example policy following least privilege
 
-Giả sử hệ thống có key dùng để bảo vệ dữ liệu đơn hàng production. Order service cần decrypt DEK đã wrap cho tenant của nó. Một policy logic có thể mô tả:
+Suppose a system has a key protecting production order data. The order service needs to decrypt wrapped DEKs for its tenants. A logical policy can be described as:
 
 ~~~yaml
 policy_name: order-data-decrypt
@@ -272,139 +272,139 @@ rules:
       - schedule_deletion
 ~~~
 
-Đây là pseudo-policy để minh họa mô hình, không phải schema dùng trực tiếp cho một KMS cụ thể. Trong triển khai thực tế, cần ánh xạ principal, resource, action và condition vào cú pháp chính thức của nền tảng. Quy tắc deny phải được bảo đảm có hiệu lực trong mô hình policy evaluation đang dùng.
+This is a pseudo-policy to illustrate the model, not a schema directly usable on a specific KMS. In an actual implementation, map principal, resource, action, and conditions into the official syntax of the platform. Deny rules must be ensured to take effect in the active policy evaluation model.
 
-Policy này không tự chứng minh tenant context là hợp lệ. Ứng dụng phải xác thực caller và lấy tenant từ nguồn tin cậy trước khi tạo request KMS. Nếu tenant context do client tự gửi mà không được kiểm tra, condition có thể bị lợi dụng.
+This policy alone does not prove the tenant context is valid. The application must authenticate the caller and obtain the tenant from a trusted source before constructing the KMS request. If the tenant context is sent by the client unchecked, the condition can be exploited.
 
-## 16. Kiểm soát ở ứng dụng và ở KMS/HSM
+## 16. Controls at the application and at the KMS/HSM
 
-Nên thực thi defense in depth:
+Defense in depth should be enforced:
 
-- **Application layer:** xác thực user, kiểm tra quyền nghiệp vụ, tenant ownership, record access và mục đích yêu cầu.
-- **Workload identity layer:** xác thực service, cấp credential ngắn hạn và giới hạn scope.
-- **KMS/HSM layer:** kiểm tra principal, key, action, context, key state và policy.
-- **Infrastructure layer:** giới hạn network, host, process identity, filesystem và quyền quản trị.
-- **Audit/monitoring layer:** ghi nhận thao tác, phát hiện bất thường và cảnh báo.
+- **Application layer:** authenticate users, verify business permissions, tenant ownership, record access, and request purpose.
+- **Workload identity layer:** authenticate services, issue short-lived credentials, and limit scope.
+- **KMS/HSM layer:** verify principal, key, action, context, key state, and policy.
+- **Infrastructure layer:** restrict network, host, process identity, filesystem, and administrative privileges.
+- **Audit/monitoring layer:** log operations, detect anomalies, and raise alerts.
 
-KMS/HSM không hiểu đầy đủ ngữ cảnh nghiệp vụ của ứng dụng. Ví dụ, KMS có thể biết order-service được phép decrypt bằng key orders-kek, nhưng không biết user cuối có quyền xem order 123 hay không. Ứng dụng vẫn phải kiểm tra quyền đó trước khi gọi decrypt.
+A KMS/HSM does not fully understand the application's business context. For example, a KMS might know `order-service` is allowed to decrypt with `orders-kek`, but it does not know whether the end user is permitted to view order 123. The application must still verify that permission before calling decrypt.
 
-Ngược lại, chỉ kiểm tra authorization ở ứng dụng là chưa đủ nếu credential của ứng dụng bị lộ. Policy ở KMS/HSM tạo thêm ranh giới để hạn chế key và operation mà credential có thể sử dụng.
+Conversely, checking authorization only at the application is insufficient if the application's credentials are compromised. Policies at the KMS/HSM establish an additional boundary limiting which keys and operations those credentials can use.
 
-## 17. Audit và giám sát key access
+## 17. Auditing and monitoring key access
 
-Audit trail cần đủ thông tin để trả lời ai đã làm gì, với key nào, khi nào, từ đâu và kết quả ra sao.
+An audit trail needs enough information to answer who did what, to which key, when, from where, and with what outcome.
 
-Các trường hữu ích:
+Useful fields:
 
-- Timestamp và request/correlation ID.
-- Principal hoặc workload identity đã xác thực.
-- Key ID, key version và purpose.
-- Action được yêu cầu.
-- Decision: allow hoặc deny.
-- Context/condition đã áp dụng ở mức không nhạy cảm.
-- Nguồn request, region hoặc workload metadata.
-- Kết quả operation và mã lỗi.
-- Tham chiếu change ticket/approval nếu là thao tác quản trị.
+- Timestamp and request/correlation ID.
+- Authenticated principal or workload identity.
+- Key ID, key version, and purpose.
+- Requested action.
+- Decision: allow or deny.
+- Applied context/conditions at a non-sensitive level.
+- Request source, region, or workload metadata.
+- Operation result and error code.
+- Reference to change ticket/approval if it is an administrative operation.
 
-Không ghi raw key material, pepper, password, access token hoặc plaintext nhạy cảm vào audit log. Encryption context cũng không nên chứa bí mật vì có thể được ghi lại.
+Do not log raw key material, peppers, passwords, access tokens, or sensitive plaintext into audit logs. Encryption context should also not contain secrets since it may be logged.
 
-Các tín hiệu cần giám sát:
+Signals to monitor:
 
-- Principal lần đầu truy cập một key hoặc truy cập key ngoài lịch.
-- Tăng đột biến decrypt, unwrap hoặc sign.
-- Denied request tăng mạnh hoặc nhiều lần thử key ID.
-- Policy/grant thay đổi ngoài cửa sổ bảo trì.
-- Key được export, schedule deletion hoặc restore.
-- Workload đã nghỉ nhưng vẫn dùng key.
-- Operation từ region, network hoặc identity không thường lệ.
+- A principal accessing a key for the first time or outside normal schedules.
+- Sudden spikes in decrypt, unwrap, or sign operations.
+- Sharp increases in denied requests or repeated attempts across key IDs.
+- Policy/grant changes outside maintenance windows.
+- Keys being exported, scheduled for deletion, or restored.
+- Retired workloads still using keys.
+- Operations from unusual regions, networks, or identities.
 
-Log cần được bảo vệ khỏi sửa đổi và xóa trái phép; quyền đọc audit nên tách khỏi quyền sử dụng key. Đặt cảnh báo theo mức độ quan trọng và có người chịu trách nhiệm xử lý.
+Logs must be protected against unauthorized modification and deletion; audit read permissions should be separated from key usage permissions. Configure alerts by severity with assigned owners responsible for handling them.
 
-## 18. Cấp quyền tạm thời và break-glass access
+## 18. Temporary grants and break-glass access
 
-Một số thao tác cần quyền nâng cao trong thời gian ngắn, ví dụ điều tra sự cố, restore dữ liệu hoặc chuyển đổi key. Không nên cấp quyền thường trực chỉ để đáp ứng tình huống hiếm.
+Some operations require elevated permissions for a short time, such as incident investigation, data restoration, or key migration. Permanent permissions should not be granted just to cover rare situations.
 
-Quy trình tạm thời có thể gồm:
+A temporary access process can include:
 
-1. Người yêu cầu nêu lý do, key, action và thời hạn.
-2. Owner hoặc security approver xác nhận phạm vi.
-3. Cấp credential/grant ngắn hạn với scope tối thiểu.
-4. Bắt buộc MFA hoặc xác thực mạnh cho thao tác quản trị nếu nền tảng hỗ trợ.
-5. Giám sát thao tác trong thời gian quyền có hiệu lực.
-6. Tự động hết hạn hoặc thu hồi grant.
-7. Review audit sau khi hoàn tất.
+1. The requester states the reason, key, action, and duration.
+2. The owner or security approver confirms the scope.
+3. Short-lived credentials/grants are issued with minimum scope.
+4. Require MFA or strong authentication for administrative operations if supported by the platform.
+5. Monitor operations while the permission is active.
+6. Automatically expire or revoke the grant.
+7. Review audit logs after completion.
 
-Break-glass account cần được bảo vệ riêng, không dùng cho công việc hàng ngày, có kiểm soát truy cập vật lý hoặc xác thực mạnh, cảnh báo khi sử dụng và quy trình hậu kiểm. Không để tài khoản khẩn cấp trở thành đường vòng bỏ qua mọi policy.
+Break-glass accounts must be protected separately, never used for daily work, have physical access controls or strong authentication, trigger alerts when used, and undergo post-incident review. Do not allow emergency accounts to become a bypass around all policies.
 
-## 19. Key state và access policy trong vòng đời
+## 19. Key state and access policy across the lifecycle
 
-Quyền truy cập phải xét cả trạng thái của key:
+Access permissions must also consider the state of the key:
 
-| Trạng thái key hoặc chế độ policy | Cách policy nên xử lý |
+| Key state or policy mode | How the policy should handle it |
 |---|---|
-| Pending creation | Chỉ cho phép thao tác provisioning được phê duyệt |
-| Enabled/active | Cho phép action đúng purpose và principal |
-| Disabled | Từ chối operation sử dụng key; chỉ cho phép quản trị cần thiết |
-| Rotation in progress | Cho phép version mới và version cũ theo kế hoạch chuyển tiếp |
-| Retired-use policy (decrypt-only/verify-only) | Chặn tạo dữ liệu mới; giữ quyền đọc/xác minh có giới hạn nếu cần |
-| Compromised | Cô lập, disable hoặc revoke theo incident response |
-| Pending deletion | Chặn operation mới theo policy và kiểm tra dependency |
-| Destroyed | Không còn key material để sử dụng; audit và metadata lịch sử vẫn được giữ theo policy |
+| Pending creation | Only allow approved provisioning operations |
+| Enabled/active | Allow actions matching purpose and principal |
+| Disabled | Deny key usage operations; allow only necessary administration |
+| Rotation in progress | Allow new and old versions according to the transition plan |
+| Retired-use policy (decrypt-only/verify-only) | Block creating new data; retain limited read/verify access if needed |
+| Compromised | Isolate, disable, or revoke per incident response |
+| Pending deletion | Block new operations per policy and check dependencies |
+| Destroyed | No key material remains to use; historical audit and metadata retained per policy |
 
-Một key đã disable không nhất thiết đã bị hủy; một key đang pending deletion cũng chưa chắc đã được zeroize. Policy và monitoring cần phản ánh chính xác trạng thái, không suy luận rằng thao tác disable đã kết thúc vòng đời.
+A disabled key is not necessarily destroyed; a key pending deletion is not necessarily zeroized yet. Policies and monitoring must accurately reflect the state and not assume that disabling ends the lifecycle.
 
-## 20. Kiểm thử key access policy
+## 20. Testing key access policies
 
-Không chỉ kiểm thử trường hợp được phép. Cần kiểm thử cả các tình huống bị từ chối và trường hợp policy thay đổi:
+Do not test only the allowed cases. Both denied scenarios and policy change scenarios must be tested:
 
-- Principal đúng, key đúng, action đúng và context hợp lệ: phải allow.
-- Principal đúng nhưng key khác: phải deny.
-- Principal đúng nhưng action quá quyền: phải deny.
-- Context thiếu, sai tenant hoặc sai environment: phải deny.
-- Key disabled, compromised hoặc destroyed: phải deny operation sử dụng.
-- Principal đã bị thu hồi hoặc credential hết hạn: phải deny.
-- Có explicit deny xung đột với allow: kết quả phải theo semantics đã định nghĩa.
-- Workload cũ đã nghỉ: không còn grant hoặc quyền hiệu lực.
-- Key rotation: principal chỉ dùng được version trong giai đoạn cho phép.
-- Break-glass: có approval, expiry, audit và hậu kiểm.
+- Correct principal, correct key, correct action, and valid context: must allow.
+- Correct principal but different key: must deny.
+- Correct principal but excessive action: must deny.
+- Missing context, wrong tenant, or wrong environment: must deny.
+- Key disabled, compromised, or destroyed: must deny usage operations.
+- Revoked principal or expired credential: must deny.
+- Explicit deny conflicting with allow: outcome must follow defined semantics.
+- Retired old workload: no remaining grants or effective permissions.
+- Key rotation: principal can only use versions in the permitted phase.
+- Break-glass: has approval, expiry, audit, and post-review.
 
-Nên dùng policy simulator hoặc môi trường thử nghiệm nếu nền tảng hỗ trợ. Kiểm thử cả API trực tiếp và đường gọi qua ứng dụng, vì application authorization và KMS authorization có thể cho kết quả khác nhau.
+Use a policy simulator or test environment if supported by the platform. Test both direct API calls and paths through the application, because application authorization and KMS authorization can yield different results.
 
-## 21. Các sai lầm thường gặp
+## 21. Common mistakes
 
-- **Cấp quyền wildcard:** principal có thể dùng nhiều key hơn nhu cầu.
-- **Gộp quyền sign/decrypt với quản trị:** một credential bị lộ có thể vừa sử dụng key vừa mở rộng quyền.
-- **Dùng một role cho mọi workload:** khó giới hạn tenant và blast radius.
-- **Tin caller-provided context:** attacker tự khai tenant hoặc purpose để thỏa điều kiện.
-- **Không có default deny:** key mới hoặc principal mới có thể nhận quyền ngoài dự kiến.
-- **Chỉ kiểm soát ở ứng dụng:** credential bị lộ có thể gọi KMS trực tiếp.
-- **Chỉ dựa vào KMS:** bỏ qua quyền nghiệp vụ của user cuối trong ứng dụng.
-- **Cho rằng non-exportable là đủ:** attacker vẫn có thể gọi sign/decrypt qua API nếu có quyền.
-- **Grant không có owner hoặc expiry:** quyền tồn tại sau khi workload không còn cần.
-- **Không audit denied operation:** bỏ lỡ tín hiệu dò quét và cấu hình sai.
-- **Không review policy định kỳ:** quyền tích lũy theo thời gian.
-- **Không tính key state:** cho phép dùng key disabled hoặc tiếp tục dùng key compromised.
-- **Break-glass không hậu kiểm:** quyền khẩn cấp trở thành đường truy cập thường trực.
+- **Granting wildcard permissions:** principals can use more keys than needed.
+- **Bundling sign/decrypt with administration:** one compromised credential can both use keys and expand permissions.
+- **Using one role for all workloads:** makes it difficult to restrict tenants and blast radius.
+- **Trusting caller-provided context:** attackers self-assert a tenant or purpose to satisfy conditions.
+- **Lacking default deny:** new keys or principals might receive unintended permissions.
+- **Controlling only at the application:** compromised credentials can call the KMS directly.
+- **Relying solely on the KMS:** neglecting end-user business authorization inside the application.
+- **Assuming non-exportable is enough:** attackers can still call sign/decrypt via the API if permitted.
+- **Grants without owners or expiry:** permissions persist after workloads no longer need them.
+- **Not auditing denied operations:** missing signals of probing and misconfiguration.
+- **Not reviewing policies periodically:** permissions accumulate over time.
+- **Ignoring key state:** allowing use of disabled keys or continued use of compromised keys.
+- **Break-glass without post-review:** emergency permissions turn into permanent access paths.
 
-## 22. Checklist thiết kế Key access policy
+## 22. Key access policy design checklist
 
-- [ ] Mỗi key có owner, purpose, environment và classification rõ ràng.
-- [ ] Principal được xác thực bằng workload/user identity tin cậy.
-- [ ] Policy xác định rõ resource, action và context.
-- [ ] Default deny được áp dụng; explicit deny có semantics rõ ràng.
-- [ ] Quyền encrypt/decrypt/sign/verify/wrap/unwrap được tách phù hợp.
-- [ ] Quyền data plane và control plane được phân tách.
-- [ ] Least privilege được áp dụng theo key, tenant và environment.
-- [ ] RBAC/ABAC attributes đến từ nguồn tin cậy.
-- [ ] Quyền export bị cấm hoặc có phê duyệt và wrapping phù hợp.
-- [ ] Key policy, IAM policy, grant và guardrail được kiểm tra cùng nhau.
-- [ ] Có separation of duties và dual control cho thao tác rủi ro cao.
-- [ ] Application authorization và KMS/HSM authorization cùng được thực thi.
-- [ ] Key state, rotation, disable, revoke và deletion được phản ánh trong policy.
-- [ ] Audit ghi principal, key ID, action, context và decision mà không ghi bí mật.
-- [ ] Có cảnh báo cho truy cập bất thường, policy change và thao tác quản trị nhạy cảm.
-- [ ] Grant tạm thời có expiry; break-glass có approval và hậu kiểm.
-- [ ] Có test allow, deny, context mismatch, revoked identity và rotation.
-- [ ] Policy được review định kỳ và mỗi thay đổi có owner/bằng chứng.
+- [ ] Each key has a clear owner, purpose, environment, and classification.
+- [ ] Principals are authenticated using trusted workload/user identities.
+- [ ] Policies clearly specify resource, action, and context.
+- [ ] Default deny is enforced; explicit deny has clear semantics.
+- [ ] Encrypt/decrypt/sign/verify/wrap/unwrap permissions are appropriately separated.
+- [ ] Data-plane and control-plane permissions are separated.
+- [ ] Least privilege is applied per key, tenant, and environment.
+- [ ] RBAC/ABAC attributes originate from trusted sources.
+- [ ] Export permissions are prohibited or have appropriate approval and wrapping.
+- [ ] Key policies, IAM policies, grants, and guardrails are evaluated together.
+- [ ] Separation of duties and dual control exist for high-risk operations.
+- [ ] Both application authorization and KMS/HSM authorization are enforced.
+- [ ] Key state, rotation, disable, revoke, and deletion are reflected in policies.
+- [ ] Audits log principal, key ID, action, context, and decision without logging secrets.
+- [ ] Alerts exist for anomalous access, policy changes, and sensitive administrative operations.
+- [ ] Temporary grants have expiry; break-glass has approval and post-review.
+- [ ] Tests cover allow, deny, context mismatch, revoked identity, and rotation.
+- [ ] Policies are reviewed periodically and every change has an owner/evidence.
 
-Key access policy xác định ranh giới giữa principal, key và thao tác mật mã trong từng ngữ cảnh. Chính sách an toàn cần default deny, least privilege, tách quyền sử dụng khỏi quyền quản trị, ràng buộc theo purpose và context, đồng thời thực thi ở cả ứng dụng lẫn KMS/HSM. Khi policy gắn với vòng đời key, có audit đáng tin cậy và được kiểm thử cả trường hợp allow lẫn deny, tổ chức giảm nguy cơ lạm dụng khóa, lộ dữ liệu và mất khả năng phục hồi.
+Key access policy defines the boundary between principals, keys, and cryptographic operations in each context. A secure policy requires default deny, least privilege, separation of usage permissions from administrative permissions, constraints by purpose and context, and enforcement at both the application and the KMS/HSM. When policies are tied to the key lifecycle, backed by reliable auditing, and tested for both allow and deny cases, organizations reduce the risk of key misuse, data exposure, and loss of recoverability.

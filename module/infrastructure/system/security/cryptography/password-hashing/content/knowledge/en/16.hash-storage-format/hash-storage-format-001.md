@@ -1,122 +1,122 @@
-# Password hash record: cấu trúc và định dạng lưu trữ an toàn
+# Password hash record: structure and safe storage format
 
-## 1. Password hash record là gì?
+## 1. What is a password hash record?
 
-**Password hash record** là bản ghi chứa đủ dữ liệu để hệ thống **xác minh** một mật khẩu được nhập sau này, mà không phải lưu mật khẩu ở dạng rõ hoặc dạng mã hóa có thể giải mã. Một record tốt không chỉ chứa dãy byte kết quả băm, mà còn mô tả chính xác **thuật toán, tham số chi phí, salt và phiên bản định dạng** cần thiết để lặp lại phép xác minh.
+A **password hash record** is a record containing sufficient data for a system to **verify** a password entered later, without having to store the password in plaintext or in a decryptable encrypted form. A good record does not contain only the raw hash output bytes, but also accurately describes the **algorithm, cost parameters, salt, and format version** needed to repeat the verification computation.
 
-Bài **“Password hash record”** thuộc chương **Định dạng lưu trữ** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Module giúp lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, so sánh Argon2id, bcrypt, scrypt, PBKDF2; thực hành dùng salt, điều chỉnh chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập. Việc thiết kế record chính xác là điều kiện để các cơ chế đó **vẫn hoạt động sau nhiều năm và nhiều lần nâng cấp thuật toán**.
+The **“Password hash record”** lesson belongs to the **Hash Storage Format** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. This module helps store and verify passwords safely against offline guessing attacks, distinguish password hashing from general encryption, compare Argon2id, bcrypt, scrypt, and PBKDF2; practice using salts, tuning computational cost, upgrading hashes, and protecting the login flow. Designing the record properly is a prerequisite for these mechanisms to **continue working across many years and multiple algorithm upgrades**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Liệt kê dữ liệu tối thiểu cần thiết trong một password hash record và phân biệt với các dữ liệu **không bao giờ được lưu**.
-- Đọc định dạng **PHC string** của Argon2id và **Modular Crypt Format (MCF)** thường gặp ở bcrypt.
-- Thiết kế định dạng có phiên bản cho scrypt/PBKDF2 khi thư viện chỉ trả về byte dẫn xuất.
-- Xác minh mật khẩu với **salt và tham số của chính record đã lưu**, không dùng nhầm cấu hình hiện hành.
-- Đặt giới hạn khi đọc record để tránh chi phí KDF tùy ý gây quá tải.
-- Nâng cấp thuật toán hoặc work factor bằng rehash sau đăng nhập đúng và cập nhật dữ liệu có điều kiện.
+- List the minimum data required in a password hash record and distinguish it from data that **must never be stored**.
+- Read the **PHC string** format of Argon2id and the **Modular Crypt Format (MCF)** commonly seen in bcrypt.
+- Design a versioned format for scrypt/PBKDF2 when a library returns only derived bytes.
+- Verify passwords using the **salt and parameters of the stored record itself**, rather than mistakenly using the current configuration.
+- Enforce limits when reading a record to prevent arbitrary KDF costs from causing overload.
+- Upgrade the algorithm or work factor by rehashing after a valid login and performing a conditional database update.
 
-## 2. Vì sao chỉ lưu một digest là chưa đủ?
+## 2. Why is storing only a digest not enough?
 
-Giả sử cơ sở dữ liệu lưu một giá trị:
+Suppose a database stores a single value:
 
 ```text
-password_hash = "dãy hex bất kỳ"
+password_hash = "arbitrary hex string"
 ```
 
-Từ dãy hex đó không thể suy ra một cách đáng tin cậy liệu ứng dụng đã dùng SHA-256, PBKDF2-HMAC-SHA512, scrypt hay Argon2id; nếu dùng KDF còn cần biết salt, số vòng lặp, bộ nhớ và phiên bản. Hai kết quả cùng 32 byte **không có nghĩa được tạo bằng cùng thuật toán**.
+From that hex string alone, it is impossible to reliably infer whether the application used SHA-256, PBKDF2-HMAC-SHA512, scrypt, or Argon2id; if a KDF was used, you also need to know the salt, iteration count, memory, and version. Two 32-byte outputs **do not mean they were produced by the same algorithm**.
 
-Với password KDF, mô hình khái quát là:
+For a password KDF, the general model is:
 
 ```text
-          password vừa nhập
+          newly entered password
                  |
                  v
-      [Password KDF được chỉ định] <--- algorithm/version
-                 ^                <--- cost parameters
-                 |                <--- salt của record
+      [Specified Password KDF] <--- algorithm/version
+                 ^             <--- cost parameters
+                 |             <--- record's salt
                  |
-          derived_hash mới
+          new derived_hash
                  |
            verify/compare
                  |
-        derived_hash đã lưu
+         stored derived_hash
 ```
 
-Ở bước đăng ký, hệ thống **sinh salt ngẫu nhiên mới** và dùng cấu hình KDF được phê duyệt để tạo record. Ở bước đăng nhập, hệ thống **đọc record cũ**, kiểm tra format/giới hạn, rồi xác minh bằng salt và tham số trong record. Không tự sinh salt mới khi kiểm tra mật khẩu; nếu làm vậy digest sẽ thường khác dù người dùng nhập đúng.
+During registration, the system **generates a new random salt** and uses the approved KDF configuration to create the record. During login, the system **reads the existing record**, checks its format/limits, and then verifies using the salt and parameters inside the record. Never generate a new salt when checking a password; doing so will normally produce a different digest even when the user enters the correct password.
 
-Khi bảng dữ liệu bị đánh cắp, đối thủ có thể dùng chính record này để thử đoán mật khẩu **ngoại tuyến**. Vì vậy record phải được bảo vệ khỏi truy cập trái phép, nhưng bảo mật không thể dựa vào việc giấu tên thuật toán, salt hay tham số. Giá trị phòng vệ đến từ **mật khẩu khó đoán** và **password KDF có chi phí thích hợp**.
+If the database table is stolen, an attacker can use this very record to attempt **offline** password guessing. Therefore, the record must be protected from unauthorized access, but security cannot rely on hiding the algorithm name, salt, or parameters. Protective value comes from **hard-to-guess passwords** and a **password KDF with an appropriate cost**.
 
-## 3. Những trường cấu thành record
+## 3. Fields that make up a record
 
-| Trường / thành phần | Cần lưu? | Vai trò và lưu ý |
+| Field / component | Store? | Role and notes |
 | --- | --- | --- |
-| **Algorithm / variant** | **Có** | Ví dụ `argon2id`, `bcrypt`, `scrypt` hoặc `pbkdf2-hmac-sha512`; không suy từ độ dài digest. |
-| **Algorithm version** | Khi thuật toán có phiên bản | Ví dụ `v=19` của Argon2; cho biết cách thuật toán đã xử lý dữ liệu. |
-| **Cost parameters** | **Có** | Argon2id: `m,t,p`; bcrypt: `cost`; scrypt: `N,r,p`; PBKDF2: PRF và `iterations`. |
-| **Salt** | **Có** | Byte ngẫu nhiên riêng cho mỗi bản hash, được lưu cùng record; không cần bí mật. |
-| **Derived hash / tag** | **Có** | Giá trị dẫn xuất dùng để xác minh; không phải mật khẩu và không thể giải mã về mật khẩu gốc. |
-| **Output length** | Khi không cố định bởi format | Ví dụ `dklen=32` của PBKDF2/scrypt; giúp diễn giải đúng byte kết quả. |
-| **Record schema version** | Nên có khi dùng format riêng | Phân biệt các cách tuần tự hóa và quy tắc parse của ứng dụng. |
-| **Pepper key ID** | Tùy thiết kế | Chỉ là định danh phiên bản khóa nếu dùng pepper; **không lưu chính pepper** trong record. |
-| **Account ID / thời điểm thay đổi** | Tách ở metadata DB | Dùng để liên kết tài khoản, kiểm toán, quản lý cập nhật; không phải đầu vào thay thế salt. |
+| **Algorithm / variant** | **Yes** | For example `argon2id`, `bcrypt`, `scrypt`, or `pbkdf2-hmac-sha512`; do not infer from digest length. |
+| **Algorithm version** | When the algorithm has versions | For example Argon2's `v=19`; indicates how the algorithm processed the data. |
+| **Cost parameters** | **Yes** | Argon2id: `m,t,p`; bcrypt: `cost`; scrypt: `N,r,p`; PBKDF2: PRF and `iterations`. |
+| **Salt** | **Yes** | Unique random bytes for each hash, stored alongside the record; does not need to be secret. |
+| **Derived hash / tag** | **Yes** | Derived value used for verification; not the password and cannot be decrypted back to the original password. |
+| **Output length** | When not fixed by the format | For example `dklen=32` for PBKDF2/scrypt; helps interpret the output bytes correctly. |
+| **Record schema version** | Recommended when using a custom format | Distinguishes the application's serialization layouts and parsing rules. |
+| **Pepper key ID** | Design-dependent | Only a key version identifier if a pepper is used; **do not store the pepper itself** in the record. |
+| **Account ID / modification timestamp** | Separate in DB metadata | Used to link accounts, audit, and manage updates; not an input to replace the salt. |
 
-Các giá trị **không nên lưu trong password hash record**:
+Values that **should not be stored in a password hash record**:
 
-- Mật khẩu dạng rõ, gợi ý có thể khôi phục mật khẩu hoặc mật khẩu đã mã hóa đối xứng chỉ để đăng nhập.
-- Khóa bí mật của dịch vụ, pepper hoặc nội dung bí mật của HSM.
-- Dữ liệu phiên (session token, refresh token), mã OTP, câu hỏi khôi phục hoặc thông tin xác thực khác không thuộc record.
-- Một bản mật khẩu “tạm” dùng để thực hiện rehash về sau.
+- Plaintext passwords, recoverable password hints, or symmetrically encrypted passwords just for login.
+- Service secret keys, peppers, or secret HSM contents.
+- Session data (session tokens, refresh tokens), OTP codes, recovery questions, or other authentication material that does not belong in the record.
+- A “temporary” copy of the password kept to perform a rehash later.
 
-**Thuật toán và tham số là metadata công khai về mặt mật mã**, nhưng cả record vẫn là **dữ liệu nhạy cảm về bảo mật**: người đọc được nó có thể tiến hành tấn công dò đoán ngoại tuyến. Vì vậy cần phân quyền chặt, kiểm soát backup và tránh xuất record ra log/telemetry.
+**The algorithm and parameters are cryptographically public metadata**, yet the entire record remains **security-sensitive data**: anyone who can read it can launch an offline guessing attack. Therefore, enforce strict access permissions, control backups, and avoid emitting records to logs/telemetry.
 
-## 4. Định dạng PHC string của Argon2id
+## 4. Argon2id's PHC string format
 
-Nhiều thư viện Argon2 lưu toàn bộ dữ liệu xác minh trong một chuỗi tự mô tả theo **PHC string format**:
+Many Argon2 libraries store all verification data in a self-describing string following the **PHC string format**:
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=1$<salt_b64>$<hash_b64>
 ```
 
-Các đoạn `<...>` là ký hiệu giữ chỗ, **không phải chuỗi hash hợp lệ**.
+The `<...>` segments are placeholders, **not a valid hash string**.
 
-| Thành phần | Diễn giải |
+| Component | Interpretation |
 | --- | --- |
-| `argon2id` | Biến thể Argon2 dùng cho password hashing. |
-| `v=19` | Phiên bản Argon2 `0x13`, không phải số phiên bản schema DB. |
-| `m=65536` | Tổng memory cost 65.536 KiB, tương đương 64 MiB. |
-| `t=3` | Time cost / số lượt xử lý trong Argon2. |
-| `p=1` | Mức song song của Argon2; không đồng nghĩa tổng bộ nhớ nhân `p`. |
-| `<salt_b64>` | Salt đã mã hóa dạng text theo quy tắc Base64 của format. |
-| `<hash_b64>` | Tag / derived hash đã mã hóa dạng text. |
+| `argon2id` | Argon2 variant used for password hashing. |
+| `v=19` | Argon2 version `0x13`, not a DB schema version number. |
+| `m=65536` | Total memory cost of 65,536 KiB, equivalent to 64 MiB. |
+| `t=3` | Time cost / number of passes in Argon2. |
+| `p=1` | Parallelism degree of Argon2; does not mean total memory multiplied by `p`. |
+| `<salt_b64>` | Salt encoded as text according to the format's Base64 rules. |
+| `<hash_b64>` | Tag / derived hash encoded as text. |
 
-Trong PHC Argon2id, salt và derived hash thường được mã hóa bằng **Base64 không đệm**. Salt 16 byte thường cho 22 ký tự Base64 không có dấu `=`; hash 32 byte thường cho 43 ký tự. Số ký tự Base64 **không phải** số byte của salt hay tag gốc.
+In Argon2id PHC strings, the salt and derived hash are usually encoded using **unpadded Base64**. A 16-byte salt typically yields 22 Base64 characters without `=`; a 32-byte hash typically yields 43 characters. The Base64 character count is **not** the byte length of the underlying salt or tag.
 
-Điểm cần phân biệt:
+Key distinctions:
 
-- **`m` là bộ nhớ lúc tính KDF**, không phải số byte cần lưu trong database.
-- **Salt** thường công khai trong chính PHC string, không cần cột bí mật riêng.
-- **Derived hash** có kích thước khác salt và không cho biết mật khẩu dài hay ngắn.
-- **Phiên bản thuật toán** (như `v=19`) khác **phiên bản định dạng record của ứng dụng** nếu ứng dụng đóng gói PHC trong JSON.
+- **`m` is memory used during KDF computation**, not the number of bytes to store in the database.
+- **The salt** is normally public inside the PHC string itself and does not need a separate secret column.
+- **The derived hash** has a different size from the salt and does not reveal whether the password is long or short.
+- **The algorithm version** (such as `v=19`) is distinct from **the application's record format version** if the application wraps the PHC string inside JSON.
 
-Với Argon2id và thư viện cấp cao hỗ trợ định dạng này, cách đơn giản là **lưu nguyên chuỗi được trả về** và dùng `verify` của thư viện. Đừng tự cắt một đoạn chuỗi để chỉ lưu digest; làm vậy mất salt và tham số cần để xác minh.
+With Argon2id and high-level libraries that support this format, the simplest approach is to **store the returned string verbatim** and use the library's `verify` function. Do not slice out a piece of the string to store only the digest; doing so loses the salt and parameters required for verification.
 
-## 5. Bcrypt MCF, scrypt và PBKDF2: không phải thuật toán nào cũng chung format
+## 5. Bcrypt MCF, scrypt, and PBKDF2: not every algorithm shares the same format
 
-### 5.1. Bcrypt: cấu trúc MCF
+### 5.1. Bcrypt: MCF structure
 
-Một chuỗi bcrypt thường có dạng:
+A bcrypt string typically looks like:
 
 ```text
-$2b$12$<53-ky-tu-ma-hoa-salt-va-hash>
+$2b$12$<53-chars-encoding-salt-and-hash>
 ```
 
-Trong một dạng bcrypt thường gặp, chuỗi dài **60 ký tự ASCII**, bắt đầu bằng định danh thuật toán `2b`, sau đó là cost `12` và phần mã hóa salt + kết quả. Các định danh `2a`, `2b`, `2y` xuất hiện trong những hệ thống khác nhau và có lịch sử tương thích riêng; verifier phải hỗ trợ **đúng biến thể đã dùng**, không thay tiền tố tùy ý.
+In a common bcrypt form, the string is **60 ASCII characters** long, starting with the algorithm identifier `2b`, followed by cost `12` and the encoded salt + hash output. Identifiers `2a`, `2b`, and `2y` appear across different systems and have specific compatibility histories; the verifier must support **the exact variant used**, without arbitrarily replacing the prefix.
 
-Bcrypt sử dụng cách mã hóa riêng tương tự Base64 chứ **không thể giả định** tương đương Base64 chuẩn của JSON hoặc PHC. Hãy lưu chuỗi bcrypt do thư viện tạo và gọi API `verify` tương ứng. Một số triển khai bcrypt chỉ xử lý **72 byte đầu** của mật khẩu; cần hiểu hành vi của thư viện đang dùng thay vì tự cắt dữ liệu gây mất thông tin.
+Bcrypt uses its own Base64-like encoding and **cannot be assumed** equivalent to standard JSON or PHC Base64. Store the bcrypt string produced by the library and call the corresponding `verify` API. Some bcrypt implementations only process the **first 72 bytes** of a password; understand the behavior of the library you use rather than truncating data yourself and losing information.
 
-### 5.2. scrypt: thông số cần lưu rõ ràng
+### 5.2. scrypt: parameters must be stored explicitly
 
-Khi gọi một API scrypt mức thấp như `hashlib.scrypt`, ứng dụng thường nhận được **byte dẫn xuất**, không tự động nhận một record tự mô tả. Nếu phải thiết kế format riêng, cần lưu `N,r,p`, salt và độ dài đầu ra, ví dụ:
+When calling a low-level scrypt API such as `hashlib.scrypt`, the application normally receives **derived bytes**, not a self-describing record automatically. If you must design a custom format, you need to store `N,r,p`, the salt, and the output length, for example:
 
 ```json
 {
@@ -131,11 +131,11 @@ Khi gọi một API scrypt mức thấp như `hashlib.scrypt`, ứng dụng thư
 }
 ```
 
-Đây là **format ứng dụng minh họa**, không phải một chuẩn tuần tự hóa scrypt phổ quát. Các trường trong dấu `<...>` là chỗ giữ chỗ. Nếu một thư viện cung cấp encoding đã được kiểm chứng, nên ưu tiên dùng format của thư viện để tránh tự xây parser/serializer.
+This is an **illustrative application format**, not a universal scrypt serialization standard. Fields in `<...>` are placeholders. If a library provides a vetted encoding, prefer using the library's format to avoid building your own parser/serializer.
 
-### 5.3. PBKDF2: PRF và số vòng là metadata quan trọng
+### 5.3. PBKDF2: PRF and iteration count are critical metadata
 
-PBKDF2-HMAC-SHA256 và PBKDF2-HMAC-SHA512 có thể cùng trả về digest 32 byte; chúng **không tương đương**. Một record PBKDF2 cần nêu rõ PRF, số vòng lặp, salt và `dklen`:
+PBKDF2-HMAC-SHA256 and PBKDF2-HMAC-SHA512 can both return a 32-byte digest; they are **not equivalent**. A PBKDF2 record must explicitly state the PRF, iteration count, salt, and `dklen`:
 
 ```json
 {
@@ -148,24 +148,24 @@ PBKDF2-HMAC-SHA256 và PBKDF2-HMAC-SHA512 có thể cùng trả về digest 32 b
 }
 ```
 
-Giá trị `350000` chỉ minh họa định dạng metadata, **không phải work factor khuyến nghị cố định**. Số vòng phù hợp cần được lựa chọn theo hướng dẫn hiện hành, yêu cầu môi trường và benchmark.
+The value `350000` only illustrates the metadata format, **not a fixed recommended work factor**. An appropriate iteration count must be chosen based on current guidance, environment requirements, and benchmarks.
 
-**Không so sánh những con số tham số giữa các thuật toán như thể cùng thang đo**: `Argon2id t=3`, `bcrypt cost=12`, `scrypt N=32768` và `PBKDF2 iterations=350000` điều khiển các loại chi phí khác nhau.
+**Do not compare parameter numbers across algorithms as if they were on the same scale**: `Argon2id t=3`, `bcrypt cost=12`, `scrypt N=32768`, and `PBKDF2 iterations=350000` control different types of cost.
 
-### 5.4. Bảng so sánh format lưu trữ
+### 5.4. Storage format comparison table
 
-| Thuật toán | Format thường gặp | Những phần phải đọc khi verify |
+| Algorithm | Common format | Parts that must be read during verification |
 | --- | --- | --- |
-| **Argon2id** | PHC string có phiên bản, `m,t,p`, salt, tag. | Biến thể/version, tham số, salt, tag. |
-| **bcrypt** | Chuỗi bcrypt MCF chứa tiền tố, cost, salt và hash. | Biến thể, cost, phần salt/hash đúng encoding. |
-| **scrypt** | Format của thư viện hoặc schema ứng dụng rõ ràng. | `N,r,p`, salt, `dklen`, digest và schema version. |
-| **PBKDF2-HMAC** | Format của thư viện hoặc schema ứng dụng rõ ràng. | PRF, iterations, salt, `dklen`, digest và schema version. |
+| **Argon2id** | Versioned PHC string, `m,t,p`, salt, tag. | Variant/version, parameters, salt, tag. |
+| **bcrypt** | Bcrypt MCF string containing prefix, cost, salt, and hash. | Variant, cost, properly encoded salt/hash section. |
+| **scrypt** | Library format or explicit application schema. | `N,r,p`, salt, `dklen`, digest, and schema version. |
+| **PBKDF2-HMAC** | Library format or explicit application schema. | PRF, iterations, salt, `dklen`, digest, and schema version. |
 
-Không nên định tuyến verifier **chỉ dựa vào độ dài chuỗi**. Ví dụ bcrypt thường có độ dài cố định, nhưng một chuỗi giả có cùng độ dài vẫn có thể không hợp lệ. Bộ parser phải kiểm tra đầy đủ prefix, giới hạn tham số và cú pháp trước khi gọi KDF.
+Do not route the verifier **based solely on string length**. For example, bcrypt typically has a fixed length, yet a forged string of the same length can still be invalid. The parser must validate the full prefix, parameter bounds, and syntax before invoking the KDF.
 
-## 6. Thiết kế cột cơ sở dữ liệu cho password hash record
+## 6. Database column design for password hash records
 
-Một thiết kế đơn giản với Argon2id là lưu **một chuỗi PHC duy nhất** trong cột đủ rộng. Ví dụ SQL mang tính minh họa theo cú pháp PostgreSQL:
+A simple design with Argon2id is to store a **single PHC string** in a sufficiently wide column. Illustrative SQL example using PostgreSQL syntax:
 
 ```sql
 CREATE TABLE account_credentials (
@@ -176,37 +176,37 @@ CREATE TABLE account_credentials (
 );
 ```
 
-- `password_hash_record` là **nguồn dữ liệu xác minh chính**. Với Argon2id, nó chứa trọn PHC string. Không cần tách `salt` sang cột riêng nếu không có nhu cầu cụ thể.
-- `record_revision` dùng cho kiểm soát ghi đồng thời hoặc *optimistic locking* khi đổi mật khẩu/rehash.
-- `password_updated_at` hỗ trợ nghiệp vụ quản trị và rà soát; **không phải salt** và không được ghép vào mật khẩu làm salt.
-- Kiểu `TEXT` tránh việc cắt chuỗi PHC khi thay đổi độ dài salt hoặc digest; vẫn phải có giới hạn kích thước ở tầng ứng dụng.
+- `password_hash_record` is the **primary source of verification data**. With Argon2id, it holds the complete PHC string. There is no need to split `salt` into a separate column unless there is a specific requirement.
+- `record_revision` is used for concurrency control or *optimistic locking* during password changes/rehashes.
+- `password_updated_at` supports administrative workflows and auditing; it is **not a salt** and must not be concatenated to the password as a salt.
+- The `TEXT` type avoids truncating the PHC string when salt or digest lengths change; a size limit must still be enforced at the application layer.
 
-Nếu phải dùng nhiều thuật toán, có thể lưu các record có nhãn định dạng nhận diện rõ ràng; ví dụ chuỗi PHC cho Argon2id và một JSON phiên bản hóa cho legacy scrypt/PBKDF2. Tuy nhiên, phải chỉ định **quy tắc điều phối verifier không nhập nhằng** và có giới hạn; không dùng JSON không có `schema`/ `scheme` hoặc các prefix tự chế dễ va chạm nhau.
+If multiple algorithms must be supported, you can store records with clearly distinguishable format labels; for instance, PHC strings for Argon2id and a versioned JSON format for legacy scrypt/PBKDF2. However, you must specify **unambiguous, bounded verifier dispatch rules**; avoid unversioned JSON lacking `schema`/`scheme` or ad-hoc prefixes that can collide.
 
-Ở hệ thống thực tế, khóa ngoại, ràng buộc dữ liệu, kiểu định danh, kiểm toán và truy cập bảng cần đi theo thiết kế DB hiện có. Đừng buộc một bảng ứng dụng đã tồn tại phải dùng SQL trên nếu nền tảng không phải PostgreSQL.
+In production systems, foreign keys, data constraints, identifier types, auditing, and table access must follow existing DB design. Do not force an existing application table to use the SQL above if the platform is not PostgreSQL.
 
-### Record có cần cột `algorithm` riêng?
+### Does the record need a separate `algorithm` column?
 
-Không bắt buộc nếu format đã **tự mô tả đầy đủ** như PHC. Một cột chỉ mục `algorithm` có thể hữu ích cho thống kê/migration, nhưng nếu có thì cần đảm bảo nó **không mâu thuẫn** với dữ liệu ở `password_hash_record`. Verifier không được tin một giá trị cột do hệ thống khác đặt sai rồi dùng thuật toán yếu hơn để kiểm tra record.
+It is not mandatory if the format is already **fully self-describing** like PHC. An indexed `algorithm` column can be useful for metrics/migration, but if present, you must ensure it **does not contradict** the data inside `password_hash_record`. The verifier must not trust an incorrect column value set by another system and verify the record with a weaker algorithm.
 
-## 7. Đọc record an toàn: parse trước khi chạy KDF
+## 7. Reading records safely: parse before running the KDF
 
-Password hash record là dữ liệu nhạy cảm nhưng vẫn phải được coi là **dữ liệu đầu vào cần kiểm tra**. Một bản ghi bị hỏng hoặc bị chỉnh sửa có thể mang thuật toán không hỗ trợ, salt lỗi, hash ngắn bất thường hoặc work factor cực lớn. Nếu chuyển nguyên tham số tùy ý vào KDF, ứng dụng có thể phải dùng rất nhiều CPU/RAM rồi rơi vào từ chối dịch vụ.
+A password hash record is sensitive data, yet it must still be treated as **input that requires validation**. A corrupted or tampered record may carry an unsupported algorithm, malformed salt, abnormally short hash, or an extreme work factor. Passing arbitrary parameters straight into the KDF can force the application to consume excessive CPU/RAM and fall into denial of service.
 
-Những bước quan trọng:
+Key steps:
 
-1. **Giới hạn độ dài record** trước khi parse. Không chấp nhận một chuỗi dài hàng MB chỉ vì cột DB dùng `TEXT`.
-2. **Nhận diện format và thuật toán đúng cách**, theo danh sách thuật toán còn được phép xác minh; không fallback sang SHA-256 hoặc một hash nhanh khi format không nhận diện được.
-3. **Kiểm tra phiên bản và profile tham số**: thuật toán, `m,t,p`, `cost`, `N,r,p`, iterations, `dklen` phải thuộc miền được hỗ trợ.
-4. **Kiểm tra salt và digest**: cách mã hóa, ký tự hợp lệ, độ dài đã giải mã và khả năng tương thích thư viện.
-5. **Gọi verifier tin cậy**, cho nó đọc salt/params từ record khi format tự mô tả; hoặc truyền đúng dữ liệu đã parse khi API mức thấp được dùng.
-6. **Từ chối an toàn** record không hợp lệ và giám sát lỗi nội bộ; không log mật khẩu, pepper hoặc toàn bộ record.
+1. **Limit record length** before parsing. Do not accept a multi-megabyte string simply because the DB column uses `TEXT`.
+2. **Identify the format and algorithm properly**, against an allowlist of algorithms still permitted for verification; do not fall back to SHA-256 or a fast hash when the format is unrecognized.
+3. **Validate the version and parameter profile**: the algorithm, `m,t,p`, `cost`, `N,r,p`, iterations, and `dklen` must belong to the supported domain.
+4. **Validate the salt and digest**: encoding, valid characters, decoded byte length, and library compatibility.
+5. **Invoke a trusted verifier**, letting it read the salt/params from the record when the format is self-describing; or passing the validated parsed data when a low-level API is used.
+6. **Fail closed** on invalid records and monitor internal errors; do not log passwords, peppers, or full records.
 
-Lưu ý rằng `m,t,p` có thể thay đổi **hợp pháp** khi thư viện/nhóm hạ tầng nâng cấp. Vì vậy danh sách profile được phép phải hỗ trợ **những cấu hình cũ đã thực sự sử dụng**, không ép mọi bản ghi cũ phải giống cấu hình tạo hash mới.
+Note that `m,t,p` can **legitimately** change when libraries or infrastructure teams upgrade. Therefore, the allowed profile list must support **older configurations that were actually used in production**, rather than forcing every legacy record to match the current hash-creation configuration.
 
-### Ví dụ triển khai có giới hạn bằng `argon2-cffi`
+### Bounded implementation example with `argon2-cffi`
 
-Ví dụ sau minh họa cách chỉ chấp nhận **Argon2id v=19** với hai profile đã được phê duyệt, salt 16 byte và tag 32 byte. Các profile là **giá trị demo**, không phải khuyến nghị triển khai sản xuất. Trong ứng dụng thật, cần chọn dựa trên chuẩn, benchmark, lịch sử cấu hình và thử tải.
+The following example demonstrates accepting only **Argon2id v=19** with two approved profiles, a 16-byte salt, and a 32-byte tag. The profiles are **demo values**, not production deployment recommendations. In a real application, choose them based on standards, benchmarks, configuration history, and load testing.
 
 ```python
 import re
@@ -215,12 +215,12 @@ from argon2.low_level import Type
 
 CURRENT = (65536, 3, 1)  # m (KiB), t, p; demo
 ALLOWED_PROFILES = {
-    (32768, 2, 1),  # Ví dụ profile legacy
+    (32768, 2, 1),  # Legacy profile example
     CURRENT,
 }
 
-# Định dạng demo của riêng ứng dụng: salt 16 B -> 22 char;
-# hash 32 B -> 43 char trong Base64 không đệm.
+# Application-specific demo format: 16 B salt -> 22 chars;
+# 32 B hash -> 43 chars in unpadded Base64.
 PHC_ARGON2ID = re.compile(
     r"\A\$argon2id\$v=19\$m=([0-9]{1,7}),t=([0-9]{1,3}),"
     r"p=([0-9]{1,3})\$([A-Za-z0-9+/]{22})\$([A-Za-z0-9+/]{43})\Z"
@@ -247,7 +247,7 @@ def approved_argon2id_record(stored_hash: str) -> bool:
 
 
 def create_hash(password: str) -> str:
-    # Thư viện tạo salt ngẫu nhiên mới trong mỗi lời gọi.
+    # The library generates a new random salt on each call.
     return hasher.hash(password)
 
 
@@ -255,7 +255,7 @@ def verify_and_prepare_upgrade(password: str, stored_hash: str):
     if not approved_argon2id_record(stored_hash):
         return False, None
     try:
-        # verify đọc đúng salt và profile đã nhúng trong stored_hash.
+        # verify reads the exact salt and profile embedded in stored_hash.
         hasher.verify(stored_hash, password)
         upgrade = hasher.check_needs_rehash(stored_hash)
     except (exceptions.VerificationError, exceptions.InvalidHashError):
@@ -264,55 +264,55 @@ def verify_and_prepare_upgrade(password: str, stored_hash: str):
     return True, hasher.hash(password) if upgrade else None
 ```
 
-Đây là **ví dụ verifier giới hạn một tập record cụ thể**, không phải bộ parser PHC tổng quát. Regex có chủ ý chỉ nhận một thứ tự trường, một độ dài salt/tag và một phiên bản được ứng dụng demo hỗ trợ. Một PHC string hợp lệ do thư viện khác tạo có thể bị từ chối; nếu hệ thống cần nhiều biến thể hợp lệ, phải dùng parser đáng tin và danh sách profile đã phê duyệt tương ứng. Regex chỉ sàng lọc cú pháp, còn thư viện Argon2 vẫn cần kiểm tra nội dung thực sự hợp lệ.
+This is an **example of a verifier restricted to a specific set of records**, not a general-purpose PHC parser. The regex intentionally accepts only one field order, one salt/tag length, and one version supported by the demo application. Valid PHC strings generated by other libraries might be rejected; if a system needs multiple valid variants, use a trusted parser and a corresponding list of approved profiles. Regex only screens syntax, while the Argon2 library still needs to validate actual content validity.
 
-Trong tầng ứng dụng, việc từ chối hash lỗi phải được ghi nhận như **lỗi bản ghi/bảo mật cần điều tra**, không đánh đồng hoàn toàn với việc người dùng nhập sai. Ví dụ không triển khai rate limit, kiểm tra trạng thái tài khoản, bảo vệ timing hoặc MFA; các chức năng đó phải tồn tại trong hệ thống đăng nhập hoàn chỉnh.
+At the application layer, rejecting a malformed hash must be recorded as a **record/security error requiring investigation**, not conflated entirely with a user entering the wrong password. The example omits rate limiting, account status checks, timing protection, and MFA; those controls must exist in a complete login system.
 
-## 8. Vòng đời record: tạo, xác minh, thay mật khẩu và rehash
+## 8. Record lifecycle: creation, verification, password change, and rehash
 
-Một password hash record được **tạo mới** khi đăng ký, đổi mật khẩu, đặt lại mật khẩu hoặc nâng cấp hash sau khi xác minh đúng. Không nên lưu lại salt cũ chỉ vì account ID vẫn như trước.
+A password hash record is **newly created** upon registration, password change, password reset, or hash upgrade after successful verification. Do not reuse an old salt merely because the account ID remains the same.
 
-| Sự kiện | Cách xử lý record |
+| Event | How to handle the record |
 | --- | --- |
-| **Đăng ký** | Dùng thuật toán/cost hiện hành, sinh salt mới và lưu toàn bộ record. |
-| **Đăng nhập** | Đọc record cũ; xác minh bằng chính thuật toán, salt và cost đã lưu. |
-| **Đăng nhập đúng, hash lỗi thời** | Tạo record mới bằng salt mới và cấu hình hiện hành; ghi cập nhật có điều kiện. |
-| **Đổi mật khẩu** | Sau khi hoàn tất bước xác thực/quy trình cho phép, băm mật khẩu mới với salt mới, cập nhật record. |
-| **Đặt lại mật khẩu** | Băm mật khẩu mới và lưu record mới; xử lý phiên/công cụ khôi phục theo chính sách. |
-| **Khôi phục backup** | Phải khôi phục **đúng cặp salt + hash + tham số**; không thay một trường riêng lẻ. |
-| **Di chuyển từ KDF cũ** | Verify theo format/thuật toán cũ; nếu đúng thì băm **mật khẩu vừa nhập** bằng KDF mới. |
+| **Registration** | Use the current algorithm/cost, generate a new salt, and store the full record. |
+| **Login** | Read the existing record; verify using the exact stored algorithm, salt, and cost. |
+| **Valid login, outdated hash** | Create a new record with a new salt and current configuration; perform a conditional update. |
+| **Password change** | After completing the authorized authentication/workflow step, hash the new password with a new salt and update the record. |
+| **Password reset** | Hash the new password and store a new record; handle sessions/recovery tokens per policy. |
+| **Backup restore** | Must restore the **exact matching salt + hash + parameters tuple**; never replace a single field independently. |
+| **Migration from a legacy KDF** | Verify using the legacy format/algorithm; if valid, hash the **newly entered password** with the new KDF. |
 
 ```mermaid
 flowchart TD
-    A["Nhận mật khẩu qua kênh an toàn"] --> B["Đọc password hash record"]
-    B --> C["Kiểm tra format, thuật toán, cost có được hỗ trợ?"]
-    C -- "Không" --> X["Từ chối an toàn và ghi lỗi nội bộ"]
-    C -- "Có" --> D["Verify bằng salt/params cũ"]
-    D --> E{"Mật khẩu đúng?"}
-    E -- "Không" --> F["Từ chối và áp dụng bảo vệ đăng nhập"]
-    E -- "Có" --> G{"Record cần nâng cấp?"}
-    G -- "Có" --> H["Tạo record mới với salt và cost mới"]
-    H --> I["Cập nhật có điều kiện theo record cũ"]
-    I --> J["Tiếp tục trạng thái tài khoản và MFA"]
-    G -- "Không" --> J
-    J --> K["Chỉ cấp phiên khi mọi điều kiện được đáp ứng"]
+    A["Receive password over secure channel"] --> B["Read password hash record"]
+    B --> C["Are format, algorithm, and cost supported?"]
+    C -- "No" --> X["Fail closed and log internal error"]
+    C -- "Yes" --> D["Verify with stored salt/params"]
+    D --> E{"Password correct?"}
+    E -- "No" --> F["Reject and apply login protections"]
+    E -- "Yes" --> G{"Record needs upgrade?"}
+    G -- "Yes" --> H["Create new record with new salt and new cost"]
+    H --> I["Conditional update against old record"]
+    I --> J["Proceed with account status and MFA"]
+    G -- "No" --> J
+    J --> K["Issue session only when all conditions are met"]
 ```
 
-### Vì sao nâng cấp hash cần mật khẩu gốc vừa nhập?
+### Why does upgrading a hash require the original password just entered?
 
-Từ một bản hash Argon2id hoặc PBKDF2 đã lưu, không thể tạo được hash tương đương của **chính mật khẩu gốc** dưới tham số hay thuật toán mới nếu không có mật khẩu. Không nên lấy chuỗi hash cũ làm mật khẩu đầu vào của thuật toán mới rồi coi đó là migration chuẩn.
+From a stored Argon2id or PBKDF2 hash alone, you cannot produce an equivalent hash of the **original password** under new parameters or a new algorithm without the password itself. Do not feed the old hash string as the password input to the new algorithm and treat that as a proper migration.
 
-Khi người dùng nhập đúng mật khẩu, hệ thống tạm thời có bí mật cần thiết để tính record mới. Lúc đó:
+When the user enters the correct password, the system temporarily holds the secret needed to compute the new record. At that moment:
 
-1. Verify hash cũ bằng cấu hình đã lưu.
-2. Kiểm tra hash cần nâng cấp hay không (`check_needs_rehash` của Argon2 hoặc chính sách tương đương).
-3. Băm mật khẩu vừa nhập bằng thuật toán/cost mới và **salt mới**.
-4. Ghi thay thế **có điều kiện** để không ghi đè một thao tác đổi mật khẩu đồng thời.
-5. Chỉ cấp phiên khi các điều kiện xác thực khác như MFA hoàn tất.
+1. Verify the old hash using the stored configuration.
+2. Check whether the hash needs upgrading (Argon2's `check_needs_rehash` or an equivalent policy).
+3. Hash the entered password with the new algorithm/cost and a **new salt**.
+4. Perform a **conditional** replacement write so you do not overwrite a concurrent password change.
+5. Issue a session only once other authentication requirements such as MFA are satisfied.
 
-### Cập nhật có điều kiện: tránh ghi đè hash mới
+### Conditional updates: avoiding overwriting a newer hash
 
-Ví dụ SQL mang tính minh họa:
+Illustrative SQL example:
 
 ```sql
 UPDATE account_credentials
@@ -325,132 +325,132 @@ WHERE user_id = :user_id
   AND password_hash_record = :old_record;
 ```
 
-Ứng dụng cần kiểm tra số hàng bị cập nhật. Nếu là **0**, bản ghi đã thay đổi hoặc điều kiện không còn đúng; không được cưỡng bức ghi `new_record` đè lên mật khẩu mới. Sử dụng **tham số truy vấn được bind**, không ghép SQL chứa record hay mật khẩu. Khi dùng cột với collation đặc biệt hoặc format JSON, cần bảo đảm điều kiện so sánh record đúng tính chất byte/phiên bản mong muốn.
+The application must check the number of updated rows. If it is **0**, the record has already changed or the condition no longer holds; do not force-write `new_record` over a newer password. Use **bound query parameters**, never concatenate SQL containing records or passwords. When using columns with special collations or JSON formats, ensure the record comparison enforces the intended byte/version semantics.
 
-Việc lưu record mới cũng phải nhất quán với phần metadata khác trong giao dịch DB. Nếu có nhiều yếu tố xác thực, không được dùng việc rehash thành công làm dấu hiệu rằng tất cả bước xác thực đã được hoàn thành.
+Saving the new record must also remain consistent with other metadata within the DB transaction. If multiple authentication factors exist, never treat a successful rehash as a signal that all authentication steps are complete.
 
-## 9. Thiết kế migration nhiều thuật toán
+## 9. Designing multi-algorithm migrations
 
-Trong hệ thống tồn tại lâu năm có thể có nhiều thế hệ record:
+A long-lived system may contain multiple generations of records:
 
 ```text
-Thế hệ cũ       PBKDF2-HMAC-SHA256 + salt + iterations cũ
-Thế hệ kế tiếp  bcrypt MCF + cost khác
-Hiện hành        Argon2id PHC + m/t/p hiện hành
+Legacy generation  PBKDF2-HMAC-SHA256 + salt + legacy iterations
+Next generation    bcrypt MCF + different cost
+Current            Argon2id PHC + current m/t/p
 ```
 
-Không chuyển đổi **vô điều kiện** toàn bộ record cũ bằng cách tính lại hash từ hash đã lưu. Thay vào đó, verifier chỉ chấp nhận những thuật toán legacy còn được cho phép, có cách phân biệt format rõ ràng:
+Do not **unconditionally** convert all old records by re-hashing the stored hash. Instead, the verifier accepts only legacy algorithms that remain permitted, using clear format differentiation:
 
 ```text
 identify(record)
    |
-   +-- Argon2id PHC --> kiểm tra params --> verify Argon2id
+   +-- Argon2id PHC --> validate params --> verify Argon2id
    |
-   +-- bcrypt MCF  --> kiểm tra variant/cost --> verify bcrypt
+   +-- bcrypt MCF  --> validate variant/cost --> verify bcrypt
    |
-   +-- legacy JSON PBKDF2/scrypt --> kiểm tra schema/profile --> verify đúng KDF
+   +-- legacy JSON PBKDF2/scrypt --> validate schema/profile --> verify exact KDF
    |
-   +-- không biết/không hợp lệ --> từ chối, không fallback
+   +-- unknown/invalid --> reject, no fallback
 ```
 
-Nếu mật khẩu nhập vào khớp record cũ, tạo **Argon2id PHC mới** theo cấu hình hiện hành. Giới hạn thời gian cho giai đoạn chấp nhận legacy, giám sát tỷ lệ record cũ và có quy trình đặt lại mật khẩu cho tài khoản không đăng nhập trong thời gian dài.
+If the entered password matches the old record, create a **new Argon2id PHC** under the current configuration. Set a time limit for the legacy acceptance window, monitor the percentage of legacy records remaining, and maintain a password reset process for accounts that have not logged in for a long time.
 
-Đối với các bản ghi lịch sử, phải xử lý cả dữ liệu không chuẩn: salt từng được mã hóa khác cách, vòng lặp không được lưu, bcrypt có tiền tố đặc biệt, hoặc một phần hệ thống từng xử lý Unicode khác nhau. **Không đoán để verify hoặc âm thầm hạ cấp thuật toán**; cần xác minh từ cấu trúc hệ thống cũ đã được kiểm chứng và có kế hoạch khôi phục tài khoản.
+For historical records, you must also account for non-standard data: salts encoded differently in the past, unrecorded iteration counts, bcrypt prefixes with special variants, or legacy subsystems that handled Unicode differently. **Do not guess in order to verify or silently downgrade the algorithm**; verify against documented legacy system behavior and provide an account recovery plan.
 
-### Đổi định dạng record khác với đổi thuật toán
+### Changing the record format vs. changing the algorithm
 
-- **Đổi định dạng**: chuyển metadata từ nhiều cột sang chuỗi tự mô tả trong khi vẫn giữ nguyên giá trị thuật toán/salt/hash. Có thể thực hiện nếu biết cách ánh xạ **chính xác**, không thay đổi kết quả kiểm tra.
-- **Đổi KDF/cost**: cần tạo một derived hash mới; thông thường phải có mật khẩu gốc vừa được xác minh hoặc dùng quy trình đặt lại.
+- **Changing the format**: moving metadata from multiple columns into a self-describing string while preserving the exact algorithm/salt/hash values. This can be done if you know the **exact** mapping and do not alter verification behavior.
+- **Changing the KDF/cost**: requires generating a new derived hash; normally this requires the newly verified original password or a reset flow.
 
-Việc đặt tên `v1`, `v2` cho schema của ứng dụng **không** có nghĩa thuật toán mật mã tự thay đổi phiên bản. Phải quản lý riêng hai khái niệm để tránh lỗi tương thích.
+Naming application schemas `v1`, `v2` does **not** mean the cryptographic algorithm itself changes version. Manage the two concepts separately to avoid compatibility bugs.
 
-## 10. Pepper và các trường nhạy cảm nằm ngoài record
+## 10. Pepper and sensitive fields outside the record
 
-**Salt** và tham số work factor có thể nằm trong record. **Pepper** là bí mật bổ sung ở mức dịch vụ hoặc nhóm hệ thống và phải được bảo vệ ngoài database chứa password hash — ví dụ trong hệ thống quản lý khóa/HSM theo thiết kế được đánh giá.
+The **salt** and work factor parameters can live inside the record. A **pepper** is an additional service-level or cluster-level secret that must be protected outside the database containing password hashes — for example, in a key management system/HSM following a reviewed design.
 
-| Thành phần | Được đặt trong record? | Mục đích |
+| Component | Stored inside the record? | Purpose |
 | --- | --- | --- |
-| Salt ngẫu nhiên của hash | **Có** | Làm các hash độc lập, cản tính sẵn kết quả dùng chung. |
-| Algorithm/version/cost | **Có** | Cho phép xác minh chính xác và nâng cấp theo thời gian. |
-| Derived hash | **Có** | Đối chiếu ứng viên mật khẩu. |
-| Pepper bí mật | **Không** | Tạo thêm trở ngại nếu database hash bị lộ nhưng pepper vẫn an toàn. |
-| Pepper key ID | Có thể, nếu thiết kế cần | Nhận diện phiên bản khóa khi xoay vòng, không tiết lộ giá trị khóa. |
+| Per-hash random salt | **Yes** | Makes hashes independent and hinders shared precomputation. |
+| Algorithm/version/cost | **Yes** | Enables accurate verification and upgrades over time. |
+| Derived hash | **Yes** | Checks candidate passwords against the stored record. |
+| Secret pepper | **No** | Adds a barrier if the hash database is leaked while the pepper remains safe. |
+| Pepper key ID | Optional, if required by design | Identifies the key version during rotation without exposing the key value. |
 
-Pepper không đơn giản là “salt được giấu kín”. Thiết kế có pepper phải cân nhắc cách dùng HMAC/khóa, phân tách bí mật, rotation và trường hợp mất khóa. **Không** ghi pepper vào cùng một JSON với salt/hash, bởi như vậy mất đi lợi thế khi chỉ database bị lộ.
+A pepper is not simply a “hidden salt”. A peppered design must consider HMAC/key usage, secret isolation, key rotation, and key loss scenarios. **Do not** write the pepper into the same JSON as the salt/hash, because doing so nullifies its benefit when only the database is compromised.
 
-## 11. Bảo mật lưu trữ và quan sát vận hành
+## 11. Storage security and operational observability
 
-Password hash record không phải mật khẩu dạng rõ, nhưng **không phải dữ liệu công khai cho mọi thành phần**. Những biện pháp cơ bản:
+A password hash record is not a plaintext password, yet it is **not public data for every component**. Fundamental safeguards:
 
-- Giới hạn quyền đọc/ghi bảng xác thực theo vai trò ứng dụng và tách biệt tài khoản dịch vụ.
-- Bảo vệ bản sao lưu, export, snapshot, crash dump và kênh đồng bộ dữ liệu; kiểm soát quyền truy cập tương đương dữ liệu sản xuất.
-- Không xuất toàn bộ record, salt/hash hoặc mật khẩu vào log, tracing, exception, analytics, email hay URL. Nếu cần thống kê, ghi tên thuật toán, nhóm cost và số lượng record mà không kèm dữ liệu xác thực.
-- Có kiểm soát thay đổi schema/định dạng, migration có kiểm thử, backup và phương án rollback; tránh thay đổi metadata khiến account không thể đăng nhập.
-- Xử lý record lỗi theo cơ chế **fail closed**, theo dõi cảnh báo nội bộ và dùng phản hồi người dùng chung để tránh lộ sự tồn tại tài khoản.
-- Giới hạn số phép KDF chạy cùng lúc để tránh CPU/RAM bị chiếm hết bởi đăng nhập giả mạo; kết hợp rate limit, MFA và quản lý phiên an toàn.
+- Restrict read/write permissions on authentication tables by application role and isolate service accounts.
+- Protect backups, exports, snapshots, crash dumps, and data sync channels; enforce access controls equivalent to production data.
+- Never emit full records, salts/hashes, or passwords to logs, traces, exceptions, analytics, emails, or URLs. If statistics are needed, record the algorithm name, cost tier, and record counts without authentication material.
+- Control schema/format changes with tested migrations, backups, and rollback plans; avoid metadata changes that break user logins.
+- Handle malformed records **fail closed**, monitor internal alerts, and return generic user responses to avoid disclosing account existence.
+- Limit concurrent KDF operations to prevent CPU/RAM exhaustion from spoofed logins; combine with rate limiting, MFA, and secure session management.
 
-**Mã hóa ổ đĩa / mã hóa database at rest** có thể bổ sung bảo vệ trước một số tình huống lộ thiết bị hoặc bản sao, nhưng không thay thế việc dùng password KDF. Nếu đối thủ lấy được bản record đã giải mã, họ vẫn có thể thử đoán mật khẩu ngoại tuyến.
+**Disk encryption / database encryption at rest** can add protection against certain device or backup theft scenarios, but it does not replace using a password KDF. If an attacker obtains decrypted records, they can still attempt offline password guessing.
 
-## 12. Lỗi thiết kế thường gặp
+## 12. Common design mistakes
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Correct approach |
 | --- | --- | --- |
-| Chỉ lưu digest, không lưu salt hoặc cost. | Khó hoặc không thể verify khi thay đổi tham số. | Lưu record đủ thuật toán, phiên bản, tham số, salt và tag. |
-| Giả định chuỗi 64 ký tự hex luôn là SHA-256. | Có thể định tuyến sai thuật toán hoặc bỏ qua metadata. | Dùng format tự mô tả/nhãn scheme rõ ràng. |
-| Lấy salt mới ở endpoint đăng nhập rồi so chuỗi mới với record cũ. | Mật khẩu đúng cũng thường không khớp. | Verify với salt đã lưu. |
-| Cắt ngắn PHC string để vừa cột `VARCHAR(60)`. | Mất tag hoặc metadata, làm record không hợp lệ. | Thiết kế cột đủ rộng, có kiểm tra chiều dài hợp lệ ở tầng ứng dụng. |
-| Đổi `m,t,p` hay iterations bằng cách sửa văn bản record. | Digest cũ không tương ứng với tham số mới; verify sai. | Rehash khi biết mật khẩu đúng, dùng salt mới. |
-| Nhận cost tùy ý từ record mà không giới hạn. | Có thể gây quá tải CPU/RAM và DoS. | Danh sách profile được cho phép, giới hạn tài nguyên và kiểm soát đồng thời. |
-| Cho parser fallback sang MD5/SHA-1 nếu không nhận diện được record. | Tạo đường hạ cấp nguy hiểm và khó kiểm soát. | Từ chối format không hỗ trợ; chỉ cho phép migration đã phê duyệt. |
-| Lưu pepper chung với record. | Khi DB lộ, pepper cũng lộ và mất tác dụng bổ sung. | Quản lý pepper tách rời trong hệ thống bí mật. |
-| Ghi hash đầy đủ vào log để debug đăng nhập. | Làm tăng bề mặt rò rỉ dữ liệu có thể dùng dò đoán ngoại tuyến. | Log metadata/ID sự kiện đã giới hạn, không log record. |
-| Rehash rồi ghi đè record bất kể trạng thái hiện tại. | Có thể ghi đè mật khẩu mới trong race condition. | Cập nhật có điều kiện với revision/old hash. |
-| Dùng cùng một format tùy tiện cho bcrypt và Argon2id. | Mất thông tin biến thể, salt encoding và thông số khác nhau. | Tôn trọng encoding của thư viện và các schema rõ ràng. |
+| Storing only the digest without salt or cost. | Difficult or impossible to verify when parameters change. | Store a complete record with algorithm, version, parameters, salt, and tag. |
+| Assuming a 64-char hex string is always SHA-256. | Can misroute the algorithm or ignore metadata. | Use a self-describing format or explicit scheme label. |
+| Generating a new salt on the login endpoint and comparing the new string with the old record. | Even correct passwords will usually fail to match. | Verify using the stored salt. |
+| Truncating a PHC string to fit a `VARCHAR(60)` column. | Loses the tag or metadata, rendering the record invalid. | Design a sufficiently wide column and validate valid lengths at the application layer. |
+| Changing `m,t,p` or iterations by editing the record text. | The old digest no longer matches the new parameters; verification fails. | Rehash when the correct password is known, using a new salt. |
+| Accepting arbitrary costs from the record without bounds. | Can cause CPU/RAM exhaustion and DoS. | Enforce an allowlist of profiles, resource limits, and concurrency controls. |
+| Letting the parser fall back to MD5/SHA-1 when a record is unrecognized. | Creates a dangerous and hard-to-control downgrade path. | Reject unsupported formats; permit only approved migrations. |
+| Storing the pepper together with the record. | If the DB leaks, the pepper leaks too and loses its extra value. | Manage the pepper separately in a secrets system. |
+| Logging full hashes to debug login issues. | Expands the leak surface usable for offline guessing. | Log bounded event metadata/IDs, never log the record. |
+| Rehashing and overwriting the record regardless of current state. | Can overwrite a newer password during a race condition. | Perform conditional updates checking revision/old hash. |
+| Using the same ad-hoc format for both bcrypt and Argon2id. | Loses variant information, salt encoding, and distinct parameters. | Respect library encodings and explicit schemas. |
 
-## 13. Tình huống thực hành
+## 13. Practical scenarios
 
-**Tình huống A — Hash đã lưu bỗng ngắn hơn.** Bảng được đổi từ cột `TEXT` sang `VARCHAR(60)` do đội phát triển nghĩ mọi password hash có độ dài như bcrypt.
+**Scenario A — Stored hashes suddenly look shorter.** A table was altered from a `TEXT` column to `VARCHAR(60)` because developers assumed all password hashes have bcrypt's length.
 
-*Phân tích:* PHC Argon2id thường dài hơn và có thể thay đổi kích thước khi thông số hoặc độ dài salt/tag thay đổi. Cần kiểm tra lại kiểu cột, bảo toàn chuỗi hoàn chỉnh, kiểm soát lỗi ghi/truncation và thử đăng nhập bằng các record mẫu từ nhiều thế hệ.
+*Analysis:* Argon2id PHC strings are typically longer and can vary in size when parameters or salt/tag lengths change. Verify column types, preserve complete strings, monitor write/truncation errors, and test logins against sample records from multiple generations.
 
-**Tình huống B — Không đăng nhập được sau khi tăng cost Argon2id.** Mã xác minh dùng `hash(password)` với cấu hình mới rồi so chuỗi với hash đã lưu.
+**Scenario B — Logins fail after increasing Argon2id cost.** Verification code calls `hash(password)` with the new configuration and compares strings against the stored hash.
 
-*Phân tích:* Hàm `hash` tạo salt mới, cost mới và chuỗi mới, nên không thể dùng cách so chuỗi. Phải gọi `verify(old_record, password)` để xác minh theo salt và cost cũ, sau đó `check_needs_rehash` và ghi record mới có điều kiện.
+*Analysis:* The `hash` function generates a new salt, new cost, and new string, so string comparison cannot work. Call `verify(old_record, password)` to verify under the old salt and cost, then `check_needs_rehash`, and conditionally write the new record.
 
-**Tình huống C — Đội di chuyển PBKDF2 sang Argon2id.** Họ định duyệt mọi record rồi lấy `PBKDF2_digest` làm “password” cho Argon2id để không cần chờ người dùng đăng nhập.
+**Scenario C — A team migrates from PBKDF2 to Argon2id.** They plan to iterate over all records and pass `PBKDF2_digest` as the “password” to Argon2id so they do not have to wait for users to log in.
 
-*Phân tích:* Cách này không tạo Argon2id hash của mật khẩu gốc, thay đổi ngữ nghĩa xác minh và có thể giữ những điểm yếu khác. Phải verify mật khẩu thật bằng PBKDF2 đúng metadata cũ rồi mới tạo Argon2id hash. Với tài khoản lâu không đăng nhập, có thể cần quy trình đặt lại mật khẩu.
+*Analysis:* This does not produce an Argon2id hash of the original password, changes verification semantics, and can preserve other weaknesses. You must verify the real password with PBKDF2 using the old metadata before creating an Argon2id hash. For accounts that rarely log in, a password reset workflow may be required.
 
-**Tình huống D — Tấn công làm tài khoản chờ rất lâu.** Một bản record Argon2id bị sửa thành giá trị `m` cực lớn; ứng dụng chuyển thẳng chuỗi vào verifier.
+**Scenario D — An attack causes accounts to hang for a long time.** An Argon2id record is altered to an enormous `m` value; the application passes the string straight into the verifier.
 
-*Phân tích:* Record phải được kiểm tra trước khi cấp phát tài nguyên. Giới hạn format, phiên bản và bộ tham số đã phê duyệt, đồng thời dùng kiểm soát KDF đồng thời, rate limit và giám sát bộ nhớ/CPU. Lỗi cấu hình cần được ghi nhận nội bộ nhưng không tiết lộ record hoặc thông số nhạy cảm trong phản hồi.
+*Analysis:* Records must be validated before allocating resources. Restrict the format, version, and approved parameter sets, and apply KDF concurrency limits, rate limits, and CPU/memory monitoring. Configuration errors should be recorded internally without exposing sensitive records or parameters in responses.
 
-### Checklist thiết kế password hash record
+### Password hash record design checklist
 
-- [ ] Mỗi record chứa đủ thuật toán, phiên bản (nếu có), cost, salt và derived hash.
-- [ ] Dùng PHC string cho Argon2id và encoding chuẩn của thư viện cho bcrypt khi có thể.
-- [ ] Nếu tự đóng gói scrypt/PBKDF2, có schema/version, PRF hoặc tham số tương ứng, `dklen`, encoding rõ ràng.
-- [ ] Sinh salt bằng CSPRNG cho mỗi record mới; verify bằng salt **đã lưu**.
-- [ ] Không lưu mật khẩu dạng rõ, mã hóa hai chiều chỉ để login, hoặc pepper trong record.
-- [ ] Parser có giới hạn kích thước, giới hạn cost và danh sách các thuật toán/profile hợp lệ.
-- [ ] Không fallback sang hash yếu hoặc tự suy thuật toán từ độ dài digest.
-- [ ] Cột DB và serializer bảo toàn đầy đủ chuỗi; có kiểm thử format của nhiều thế hệ.
-- [ ] Rehash sau khi mật khẩu được xác minh đúng, tạo salt mới và cập nhật có điều kiện.
-- [ ] Giám sát lỗi record mà không log mật khẩu, salt/hash đầy đủ hay bí mật của dịch vụ.
-- [ ] Bảo vệ DB/backup, kết hợp rate limit, MFA và quản lý phiên.
-- [ ] Đánh giá lại cấu hình KDF và lộ trình loại bỏ format/thuật toán legacy theo thời gian.
+- [ ] Every record contains full algorithm, version (if applicable), cost, salt, and derived hash.
+- [ ] Use PHC strings for Argon2id and standard library encoding for bcrypt whenever possible.
+- [ ] If wrapping scrypt/PBKDF2 manually, include schema/version, corresponding PRF or parameters, `dklen`, and explicit encoding.
+- [ ] Generate salts with a CSPRNG for every new record; verify using the **stored** salt.
+- [ ] Never store plaintext passwords, two-way encryption just for login, or peppers inside the record.
+- [ ] Parser enforces size limits, cost bounds, and an allowlist of valid algorithms/profiles.
+- [ ] Never fall back to weak hashes or infer the algorithm from digest length.
+- [ ] DB columns and serializers preserve the entire string; multi-generation format tests are in place.
+- [ ] Rehash only after valid password verification, generating a new salt and updating conditionally.
+- [ ] Monitor record errors without logging passwords, full salts/hashes, or service secrets.
+- [ ] Protect the DB/backups, and combine with rate limiting, MFA, and session management.
+- [ ] Periodically review KDF configurations and the retirement roadmap for legacy formats/algorithms.
 
-## 14. Kết luận
+## 14. Conclusion
 
-**Password hash record** không đơn thuần là “cột chứa dãy ký tự hash”. Đó là một **gói thông tin xác minh có phiên bản**, cho phép hệ thống tái hiện đúng phép tính mật mã: thuật toán, tham số, salt và kết quả dẫn xuất. Với Argon2id và bcrypt, thư viện thường cung cấp chuỗi hash tự mô tả; với scrypt và PBKDF2, ứng dụng có thể cần lưu các trường bổ sung theo một format rõ ràng.
+A **password hash record** is not simply a “column holding a string of hash characters”. It is a **versioned verification bundle** enabling the system to reproduce the exact cryptographic computation: algorithm, parameters, salt, and derived output. For Argon2id and bcrypt, libraries typically provide self-describing hash strings; for scrypt and PBKDF2, the application may need to store additional fields in an explicit format.
 
-Record được thiết kế đúng cho phép xác minh mật khẩu cũ, tăng work factor và di chuyển sang thuật toán mới mà không phá đăng nhập. Nó phải được parse có giới hạn, lưu nguyên vẹn, bảo vệ khỏi rò rỉ và cập nhật an toàn. **Salt riêng, password KDF phù hợp, mật khẩu khó đoán, MFA và bảo vệ luồng đăng nhập** vẫn là những lớp phòng vệ song hành, không thể thay thế lẫn nhau.
+A properly designed record supports verifying legacy passwords, raising work factors, and migrating to new algorithms without breaking logins. It must be parsed with bounds, stored intact, protected against leaks, and updated safely. **Unique salts, an appropriate password KDF, hard-to-guess passwords, MFA, and login flow protections** remain complementary defense layers that cannot substitute for one another.
 
-### Tài liệu tham khảo
+### References
 
-- RFC 9106, [Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications](https://www.rfc-editor.org/rfc/rfc9106) — tham số và phiên bản Argon2, yêu cầu salt.
-- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — định dạng/hash, salt, work factor, nâng cấp thuật toán.
-- [argon2-cffi documentation](https://argon2-cffi.readthedocs.io/) — `PasswordHasher.hash`, `verify` và `check_needs_rehash`.
-- RFC 7914, [The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914) — các tham số scrypt `N,r,p`.
-- RFC 8018, [PKCS #5: Password-Based Cryptography Specification Version 2.1](https://www.rfc-editor.org/rfc/rfc8018) — PBKDF2, PRF, salt và iteration count.
-- NIST, [SP 800-63B: Digital Identity Guidelines](https://pages.nist.gov/800-63-4/sp800-63b.html) — lưu trữ và xác minh bí mật xác thực.
+- RFC 9106, [Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications](https://www.rfc-editor.org/rfc/rfc9106) — Argon2 parameters and versions, salt requirements.
+- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — hash formats, salts, work factors, algorithm upgrades.
+- [argon2-cffi documentation](https://argon2-cffi.readthedocs.io/) — `PasswordHasher.hash`, `verify`, and `check_needs_rehash`.
+- RFC 7914, [The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914) — scrypt `N,r,p` parameters.
+- RFC 8018, [PKCS #5: Password-Based Cryptography Specification Version 2.1](https://www.rfc-editor.org/rfc/rfc8018) — PBKDF2, PRF, salt, and iteration count.
+- NIST, [SP 800-63B: Digital Identity Guidelines](https://pages.nist.gov/800-63-4/sp800-63b.html) — storage and verification of memorized secrets.

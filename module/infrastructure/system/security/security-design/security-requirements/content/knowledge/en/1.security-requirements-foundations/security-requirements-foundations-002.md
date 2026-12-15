@@ -1,207 +1,207 @@
-# Khác biệt giữa security requirement và security control
+# Difference Between a Security Requirement and a Security Control
 
-## 1. Vì sao cần phân biệt?
+## 1. Why Distinguish Them?
 
-Một nhóm phát triển ghi trong tài liệu: “Dùng JWT, bật HTTPS, thêm MFA và cài công cụ giám sát”. Danh sách này nêu một số biện pháp bảo vệ, nhưng chưa trả lời đầy đủ:
+A development team writes in its documentation: “Use JWT, enable HTTPS, add MFA, and install a monitoring tool.” This list names several protective measures, yet does not fully answer:
 
-- Tài sản nào cần được bảo vệ và trước hành vi đe dọa nào?
-- Ai được phép thực hiện hành động nào, trên đối tượng nào?
-- Mức bảo vệ cần đạt là gì, trong phạm vi và điều kiện nào?
-- Dựa vào kết quả kiểm tra nào để chấp nhận hệ thống?
+- Which asset needs protection and against which threat behavior?
+- Who is allowed to perform which action, on which object?
+- What level of protection must be achieved, within which scope and conditions?
+- Based on which check results will the system be accepted?
 
-Nếu chỉ chọn công cụ, nhóm có thể triển khai đúng công cụ nhưng vẫn bỏ sót hành vi cần bảo vệ. Ví dụ, API xác minh được chữ ký JWT nhưng vẫn trả đơn hàng của người khác khi người dùng đổi `orderId`.
+If the team only picks tools, it can implement the tools correctly and still miss the behavior that needed protection. For example, an API verifies JWT signatures yet still returns someone else’s order when a user changes `orderId`.
 
-Nếu chỉ nêu mong muốn “dữ liệu phải an toàn”, nhóm lại thiếu căn cứ để thiết kế và kiểm thử. Cần chuyển mục tiêu an toàn thông tin và mô hình đe dọa thành yêu cầu cụ thể, rồi chọn biện pháp đáp ứng yêu cầu ấy.
+If the team only states a wish such as “data must be safe,” it lacks a basis for design and testing. Information security objectives and threat models must be translated into concrete requirements, and then controls are chosen to satisfy those requirements.
 
-Trong chương **Nền tảng yêu cầu bảo mật**, bài này làm rõ hai khái niệm:
+In the **Security Requirements Foundations** chapter, this lesson clarifies two concepts:
 
-> **Security requirement** là điều kiện hoặc hành vi bảo mật mà hệ thống, tổ chức hay quy trình bắt buộc phải đáp ứng trong một phạm vi xác định.
+> A **security requirement** is a security condition or behavior that a system, organization, or process must satisfy within a defined scope.
 >
-> **Security control** là biện pháp được lựa chọn và vận hành để phòng ngừa, phát hiện, ứng phó hoặc khôi phục trước rủi ro bảo mật.
+> A **security control** is a measure selected and operated to prevent, detect, respond to, or recover from a security risk.
 
-Có thể dịch tương ứng là **yêu cầu bảo mật** và **biện pháp kiểm soát bảo mật**. Quan hệ cốt lõi là: yêu cầu xác định nghĩa vụ cần đáp ứng; biện pháp giúp thực hiện nghĩa vụ đó.
+The core relationship is: the requirement defines the obligation to meet; the control helps fulfill that obligation.
 
-## 2. Phân biệt theo vai trò của từng khái niệm
+## 2. Distinguishing by the Role of Each Concept
 
-| Khía cạnh | Security requirement | Security control |
+| Aspect | Security requirement | Security control |
 | --- | --- | --- |
-| Câu hỏi chính | Điều gì bắt buộc phải đúng? | Dùng biện pháp nào để đạt và duy trì điều đó? |
-| Vai trò | Làm căn cứ thiết kế, nghiệm thu và quản lý thay đổi | Tác động vào rủi ro hoặc hỗ trợ đáp ứng yêu cầu |
-| Cách mô tả thường gặp | Chủ thể, hành động, tài sản, điều kiện, giới hạn, kết quả mong đợi | Cơ chế, quy trình, cấu hình, trách nhiệm vận hành |
-| Ví dụ | Người dùng chỉ được đọc đơn hàng thuộc phạm vi họ được cấp quyền | Kiểm tra quyền ở máy chủ và truy vấn dữ liệu theo phạm vi được phép |
-| Cách đánh giá | Đối chiếu hành vi thực tế với tiêu chí chấp nhận | Kiểm tra tính phù hợp, triển khai, cấu hình, phạm vi bao phủ và vận hành |
-| Lý do thay đổi | Thay đổi rủi ro, nghiệp vụ, nghĩa vụ hoặc mức bảo vệ cần đạt | Thay đổi kiến trúc, công nghệ, cách tấn công hoặc hiệu quả vận hành |
+| Primary question | What must strictly hold true? | Which measure is used to achieve and maintain it? |
+| Role | Serves as the basis for design, sign-off, and change management | Acts on risk or supports meeting the requirement |
+| Common description | Principal, action, asset, condition, limit, expected outcome | Mechanism, procedure, configuration, operational ownership |
+| Example | Users may only read orders within their granted permission scope | Check permissions on the server and filter data queries by allowed scope |
+| Evaluation method | Compare actual behavior against acceptance criteria | Check suitability, implementation, configuration, coverage, and operation |
+| Reason for change | Changes in risk, business rules, obligations, or required protection level | Changes in architecture, technology, attack methods, or operational effectiveness |
 
-Bảng này diễn tả vai trò, không tạo ra ranh giới tuyệt đối theo từ ngữ. Không thể kết luận một câu là requirement hay control chỉ vì nó có chữ “phải”, “mã hóa” hoặc tên một sản phẩm.
+This table describes roles rather than creating an absolute boundary based on wording. You cannot conclude whether a sentence is a requirement or a control merely because it contains “must,” “encryption,” or a product name.
 
-### 2.1. Requirement không chỉ là mong muốn chung
+### 2.1. A Requirement Is Not Just a General Wish
 
-“Mọi dữ liệu phải được bảo vệ” là mục tiêu định hướng. Nó thiếu phạm vi dữ liệu, loại truy cập, điều kiện bảo vệ và căn cứ kiểm chứng.
+“All data must be protected” is a directional goal. It lacks data scope, access types, protection conditions, and verification basis.
 
-“Người dùng chưa xác thực không được đọc nội dung đơn hàng qua các API dành cho khách hàng” là một yêu cầu cụ thể hơn: đã nêu chủ thể, tài sản, kênh truy cập và hành vi bị cấm.
+“Unauthenticated users must not read order contents through customer-facing APIs” is a more concrete requirement: it states the principal, asset, access channel, and prohibited behavior.
 
-Yêu cầu có thể mang tính:
+A requirement can be:
 
-- **Chức năng:** hệ thống từ chối một thao tác không được cấp quyền, ghi nhận một sự kiện hoặc thu hồi một phiên.
-- **Chất lượng hay ràng buộc vận hành:** thời gian thu hồi có hiệu lực, thời gian phát hiện, giới hạn mất dữ liệu hoặc thời gian khôi phục.
+- **Functional:** the system denies an unauthorized operation, logs an event, or revokes a session.
+- **Quality or operational constraint:** revocation propagation time, detection time, maximum data loss limit, or recovery time.
 
-Không nên mặc định mọi yêu cầu bảo mật đều là “phi chức năng”.
+One should not assume every security requirement is “non-functional.”
 
-### 2.2. Control không chỉ là phần mềm
+### 2.2. A Control Is Not Just Software
 
-Biện pháp kiểm soát có thể thuộc nhiều dạng:
+Controls can take multiple forms:
 
-- **Kỹ thuật:** kiểm tra quyền truy cập, mã hóa, giới hạn tốc độ, sao lưu, cô lập mạng.
-- **Quản trị và quy trình:** phê duyệt cấp quyền, rà soát quyền định kỳ, phân công người xử lý cảnh báo.
-- **Vật lý:** kiểm soát ra vào khu vực chứa thiết bị hoặc bảo vệ phương tiện sao lưu.
+- **Technical:** access permission checks, encryption, rate limiting, backups, network isolation.
+- **Administrative and procedural:** access grant approvals, periodic access reviews, assigning alert handlers.
+- **Physical:** access control for areas housing equipment or protecting backup media.
 
-Một control còn có thể gồm nhiều thành phần phối hợp. “Ứng phó với đăng nhập bất thường” có thể cần dữ liệu sự kiện, quy tắc phát hiện, cảnh báo, người trực và quy trình xử lý. Chỉ cài bộ thu thập log chưa hoàn thành toàn bộ biện pháp đó.
+A control can also consist of multiple coordinated components. “Responding to anomalous logins” may require event data, detection rules, alerts, on-call responders, and handling procedures. Installing a log collector alone does not complete that entire control.
 
-### 2.3. Một cơ chế có thể được viết thành yêu cầu bắt buộc
+### 2.3. A Mechanism Can Be Written as a Mandatory Requirement
 
-Xét hai câu:
+Consider two sentences:
 
-- “MFA là một control tăng cường xác thực.”
-- “Tài khoản quản trị bắt buộc sử dụng MFA trước khi truy cập trang quản trị.”
+- “MFA is a control that strengthens authentication.”
+- “Administrative accounts must use MFA before accessing the admin portal.”
 
-Câu thứ nhất phân loại biện pháp. Câu thứ hai đặt nghĩa vụ triển khai và áp dụng biện pháp ấy cho một phạm vi cụ thể. Chúng có thể cùng đúng.
+The first sentence classifies a measure. The second places an obligation to deploy and enforce that measure for a specific scope. Both can be true at the same time.
 
-Một yêu cầu có thể chỉ định cơ chế vì chính sách nội bộ, hợp đồng, ràng buộc tích hợp hoặc quyết định kiến trúc đã được chấp thuận. Khi đó cần ghi rõ nguồn ràng buộc và điều kiện áp dụng. Đừng loại bỏ yêu cầu chỉ vì nó chứa tên một control.
+A requirement may mandate a mechanism because of internal policy, contracts, integration constraints, or approved architectural decisions. In that case, document the source of the constraint and its applicability conditions. Do not discard a requirement just because it names a control.
 
-Tuy nhiên, câu “bật MFA” vẫn có thể thiếu khả năng kiểm chứng nếu chưa biết áp dụng cho ai, ở luồng nào, xử lý tài khoản khôi phục ra sao và các đường truy cập thay thế có được bao phủ hay không.
+However, “enable MFA” can still lack verifiability if it is not yet known who it applies to, in which flows, how recovery accounts are handled, and whether alternate access paths are covered.
 
-## 3. Từ rủi ro đến yêu cầu, biện pháp và bằng chứng
+## 3. From Risk to Requirement, Control, and Evidence
 
-Một chuỗi lập luận hữu ích là:
+A useful chain of reasoning is:
 
-**Tài sản và bối cảnh → đe dọa và rủi ro → mục tiêu bảo vệ → yêu cầu → biện pháp → thiết kế và triển khai → kiểm chứng và bằng chứng.**
+**Assets and context → threats and risks → protection objectives → requirements → controls → design and implementation → verification and evidence.**
 
-Các phần không đồng nghĩa với nhau:
+These elements are not synonymous:
 
-| Thành phần | Ví dụ trong hệ thống quản lý đơn hàng |
+| Element | Example in an order management system |
 | --- | --- |
-| Tài sản | Nội dung đơn hàng và thông tin giao nhận của khách hàng |
-| Đe dọa | Người dùng đã đăng nhập thay mã đơn hàng để đọc dữ liệu ngoài quyền của mình |
-| Rủi ro | Rò rỉ thông tin khách hàng và mất tính bí mật của dữ liệu giao dịch |
-| Mục tiêu | Duy trì cách ly truy cập giữa khách hàng và giữa các tenant |
-| Yêu cầu | Máy chủ phải từ chối đọc đơn hàng nếu chủ thể không có quyền với đơn đó |
-| Biện pháp | Xác thực chủ thể, đánh giá quyền theo đối tượng và giới hạn truy vấn theo phạm vi tin cậy |
-| Thiết kế/triển khai | Lớp dịch vụ thực thi chính sách; lớp truy cập dữ liệu áp dụng điều kiện tenant và quyền sở hữu |
-| Kiểm chứng | Thử truy cập hợp lệ, đổi mã đơn, đổi tenant, truy cập qua đường xuất dữ liệu |
-| Bằng chứng | Kết quả kiểm thử và bản ghi quyết định truy cập đã loại bỏ dữ liệu nhạy cảm không cần thiết |
+| Asset | Order contents and customer shipping information |
+| Threat | A logged-in user alters the order ID to read data outside their permission |
+| Risk | Exposure of customer information and loss of transaction data confidentiality |
+| Objective | Maintain access isolation between customers and between tenants |
+| Requirement | The server must deny reading an order if the principal lacks permission for that order |
+| Control | Authenticate the principal, evaluate object-level permission, and scope queries to the trusted boundary |
+| Design/implementation | Service layer enforces policy; data access layer applies tenant and ownership conditions |
+| Verification | Test authorized access, swapped order ID, swapped tenant, and data export paths |
+| Evidence | Test results and access decision records with unnecessary sensitive data stripped |
 
-Yêu cầu không tự tạo ra sự bảo vệ nếu chưa được triển khai. Control cũng không tự chứng minh đã đáp ứng yêu cầu chỉ vì tên của nó xuất hiện trong tài liệu.
+A requirement does not create protection on its own if it has not been implemented. Nor does a control prove a requirement is met merely because its name appears in documentation.
 
-Ví dụ, “có hệ thống phân quyền” chưa chứng minh hệ thống đã kiểm tra quyền trên mọi đường truy cập dữ liệu. Cần biết chính sách nào được thực thi, ở đâu và kiểm thử nào xác nhận việc thực thi đó.
+For example, “has an authorization system” does not prove the system checks permissions on every data access path. One must know which policy is enforced, where it is enforced, and which tests confirm that enforcement.
 
-### Quan hệ thường là nhiều–nhiều
+### The Relationship Is Often Many-to-Many
 
-Một yêu cầu có thể cần nhiều control. Để ngăn đọc đơn hàng ngoài quyền, có thể cần xác thực, phân quyền theo đối tượng, xác định tenant ở máy chủ và bảo vệ các đường tải tệp.
+One requirement may need multiple controls. Preventing unauthorized order reads may require authentication, object-level authorization, server-side tenant resolution, and protection of file download paths.
 
-Một control cũng có thể hỗ trợ nhiều yêu cầu. Dịch vụ quản lý danh tính có thể hỗ trợ yêu cầu xác thực, thu hồi phiên và truy vết danh tính.
+One control can also support multiple requirements. An identity management service can support authentication requirements, session revocation, and identity traceability.
 
-Vì vậy, không nên ép mỗi yêu cầu phải ghép với đúng một control. Cần lưu được các liên kết và giải thích phần nghĩa vụ mà mỗi control thực hiện.
+Therefore, do not force every requirement to map to exactly one control. Track the links and explain what share of the obligation each control fulfills.
 
-## 4. Cách viết một requirement đủ rõ để triển khai và kiểm chứng
+## 4. How to Write a Requirement Clear Enough to Implement and Verify
 
-Một mẫu tư duy đơn giản:
+A simple thinking template:
 
-> Trong **phạm vi/điều kiện** đã xác định, **hệ thống hoặc vai trò chịu trách nhiệm** phải thực hiện **hành vi bảo vệ** đối với **tài sản/chủ thể**, với **giới hạn hoặc kết quả** được mô tả rõ.
+> Within the defined **scope/condition**, the **responsible system or role** must perform the **protective behavior** for the **asset/principal**, with clearly described **limits or outcomes**.
 
-Để yêu cầu có thể đưa vào phát triển, nên ghi thêm:
+To make a requirement ready for development, also record:
 
-| Trường | Tác dụng |
+| Field | Purpose |
 | --- | --- |
-| Mã yêu cầu | Dùng để tham chiếu nhất quán trong thiết kế, công việc và kiểm thử |
-| Nguồn và lý do | Liên kết tới rủi ro, chính sách hoặc quyết định có căn cứ |
-| Phạm vi | Xác định API, luồng nghiệp vụ, dữ liệu, vai trò và môi trường áp dụng |
-| Nội dung bắt buộc | Nêu điều kiện phải đáp ứng |
-| Tiêu chí chấp nhận | Xác định kết quả quan sát được để đánh giá đạt hoặc không đạt |
-| Giả định và ngoại lệ | Làm rõ điều kiện phụ thuộc, giới hạn và quyết định chấp thuận |
-| Người chịu trách nhiệm | Xác định ai triển khai, kiểm chứng và tiếp nhận thay đổi |
+| Requirement ID | Used for consistent referencing across design, tasks, and tests |
+| Source and rationale | Links to risks, policies, or justified decisions |
+| Scope | Identifies applicable APIs, business flows, data, roles, and environments |
+| Mandatory content | States the condition that must be met |
+| Acceptance criteria | Defines observable outcomes to judge pass or fail |
+| Assumptions and exceptions | Clarifies dependencies, limitations, and approved exceptions |
+| Owner | Identifies who implements, verifies, and handles changes |
 
-Không cần lặp toàn bộ bảng trong mọi câu yêu cầu; có thể quản lý những thông tin này thành các trường liên kết.
+You do not need to repeat the entire table in every requirement sentence; this information can be managed as linked fields.
 
-### 4.1. “Đo được” không phải lúc nào cũng cần một con số
+### 4.1. “Measurable” Does Not Always Require a Number
 
-“Người dùng của tenant A không được đọc đơn hàng của tenant B qua API dành cho khách hàng” có thể kiểm tra theo kết quả cho phép/từ chối và dữ liệu trả về.
+“Users in tenant A must not read orders of tenant B via the customer API” can be tested via allow/deny outcomes and returned data.
 
-“Quyền truy cập phải được thu hồi nhanh chóng” cần một giới hạn thời gian và điểm bắt đầu tính thời gian, chẳng hạn từ lúc thay đổi quyền được ghi nhận thành công.
+“Access permissions must be revoked quickly” needs a time limit and a starting point for measurement, such as from when the permission change is successfully recorded.
 
-Hai dạng yêu cầu đều có thể kiểm chứng. Đừng thêm số liệu tùy ý chỉ để khiến câu văn có vẻ định lượng. Khi cần ngưỡng thời gian, dung lượng hay tần suất, phải chọn theo rủi ro, tác động nghiệp vụ và năng lực hệ thống.
+Both forms of requirements are verifiable. Do not add arbitrary numbers just to make phrasing look quantitative. When time, capacity, or frequency thresholds are needed, choose them based on risk, business impact, and system capability.
 
-Các giá trị số trong bài này là **giả định để minh họa cách viết**, không phải mức mặc định cho mọi hệ thống.
+Numeric values in this lesson are **hypothetical examples to illustrate phrasing**, not default levels for every system.
 
-### 4.2. Mô tả cả hành vi hợp lệ và hành vi bị cấm
+### 4.2. Describe Both Valid and Prohibited Behavior
 
-Yêu cầu chỉ viết “phải từ chối truy cập trái phép” dễ dẫn tới kiểm thử chỉ có tình huống bị chặn. Một hệ thống từ chối mọi yêu cầu cũng vượt qua phép thử hẹp đó.
+A requirement stating only “must deny unauthorized access” easily leads to tests containing only blocked scenarios. A system that rejects every request would pass that narrow test.
 
-Cần bổ sung tiêu chí cho phép đúng chủ thể thực hiện đúng hành động. Mục tiêu là thực thi đúng chính sách, gồm cả cho phép và từ chối.
+Criteria allowing the right principal to perform the right action must be added. The goal is to enforce the policy accurately, covering both allow and deny cases.
 
-### 4.3. Nêu rõ điều kiện lỗi khi chúng ảnh hưởng đến nghĩa vụ
+### 4.3. Specify Error Conditions When They Affect the Obligation
 
-Nếu dịch vụ phân quyền không phản hồi, hệ thống có cho phép đọc dữ liệu không? Nếu gửi sự kiện kiểm toán thất bại, giao dịch nghiệp vụ được tiếp tục, xếp hàng hay bị từ chối?
+If the authorization service does not respond, does the system allow reading data? If sending an audit event fails, does the business transaction proceed, queue, or get rejected?
 
-Không có một câu trả lời chung phù hợp mọi luồng. Với thao tác đọc dữ liệu nhạy cảm trong ví dụ này, yêu cầu sẽ quy định từ chối khi không thể xác lập quyết định cho phép. Với logging, cần cân bằng yêu cầu kiểm toán, tính sẵn sàng và cơ chế đệm; quyết định phải được nêu rõ theo loại thao tác.
+There is no single general answer fitting every flow. For reading sensitive data in this example, the requirement specifies denying when an allow decision cannot be established. For logging, audit needs, availability, and buffering mechanisms must be balanced; the decision must be stated explicitly by operation type.
 
-## 5. Ví dụ xuyên suốt: bảo vệ đơn hàng trong ứng dụng nhiều tenant
+## 5. End-to-End Example: Protecting Orders in a Multi-Tenant Application
 
-Giả sử một ứng dụng cung cấp API:
+Suppose an application exposes the API:
 
 ```http
 GET /api/orders/{orderId}
 ```
 
-Mỗi tenant là một tổ chức khách hàng sử dụng ứng dụng. Một người có thể được cấp quyền trong một hoặc nhiều tenant. API này dành cho khách hàng đọc đơn của chính mình trong tenant đang truy cập. Các luồng hỗ trợ vận hành có chính sách và yêu cầu riêng.
+Each tenant is a customer organization using the application. A person may be granted access in one or more tenants. This API is intended for customers to read their own orders in the active tenant. Operational support flows have separate policies and requirements.
 
-### 5.1. Mô tả rủi ro
+### 5.1. Risk Description
 
-Người dùng đã đăng nhập có thể thay `orderId`, tham số tenant hoặc thông tin do trình duyệt gửi lên để yêu cầu đơn hàng ngoài phạm vi được cấp quyền.
+A logged-in user can alter `orderId`, tenant parameters, or browser-submitted data to request orders outside their granted scope.
 
-Điểm cần bảo vệ là **quan hệ giữa chủ thể, hành động và đơn hàng**, không chỉ trạng thái “đã đăng nhập”.
+What needs protection is the **relationship between principal, action, and order**, not merely the “logged in” state.
 
-### 5.2. Đặc tả yêu cầu
+### 5.2. Requirement Specification
 
-**SR-ORD-01 — Kiểm soát quyền đọc đơn hàng**
+**SR-ORD-01 — Order Read Access Control**
 
-Đối với API đọc đơn hàng dành cho khách hàng, máy chủ chỉ được trả nội dung đơn khi đồng thời thỏa mãn:
+For the customer-facing order read API, the server may return order contents only when all of the following hold simultaneously:
 
-1. Chủ thể đã được xác thực bằng thông tin xác thực hợp lệ.
-2. Chủ thể có quyền hoạt động trong tenant đang truy cập.
-3. Đơn hàng thuộc tenant đó.
-4. Chủ thể có quyền đọc đơn hàng theo chính sách đã định; trong ví dụ này là đơn thuộc chính chủ thể đó.
-5. Máy chủ xác lập được một quyết định cho phép trước khi trả dữ liệu.
+1. The principal is authenticated with valid credentials.
+2. The principal is authorized to operate within the active tenant.
+3. The order belongs to that tenant.
+4. The principal has permission to read the order under the defined policy; in this example, the order belongs to that principal.
+5. The server establishes an allow decision before returning data.
 
-Máy chủ phải từ chối yêu cầu nếu một điều kiện không thỏa mãn hoặc không xác định được. Quyết định không được dựa riêng vào tenant, chủ sở hữu hay vai trò do máy khách tự khai báo.
+The server must deny the request if any condition is unsatisfied or cannot be determined. Decisions must not rely solely on client-asserted tenant, owner, or role values.
 
-Yêu cầu này nêu chính sách cần đạt. Nó chưa bắt buộc phải dùng một framework hoặc một sản phẩm phân quyền cụ thể.
+This requirement states the policy to achieve. It does not mandate using a specific authorization framework or product.
 
-### 5.3. Tiêu chí chấp nhận
+### 5.3. Acceptance Criteria
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Observable outcome |
 | --- | --- |
-| Người dùng có quyền đọc đơn của mình trong tenant hợp lệ | Trả đúng dữ liệu được phép |
-| Chưa xác thực hoặc thông tin xác thực không hợp lệ | Từ chối và không trả nội dung đơn |
-| Người dùng A yêu cầu đơn của người dùng B trong cùng tenant | Từ chối và không trả nội dung đơn |
-| Người dùng tenant A yêu cầu đơn thuộc tenant B | Từ chối và không trả nội dung đơn |
-| Máy khách sửa header tenant nhưng không có quyền với tenant đó | Không mở rộng được phạm vi truy cập |
-| Không xác lập được quyết định phân quyền | Từ chối và không trả nội dung đơn |
+| User has permission to read their own order in a valid tenant | Returns only the authorized data |
+| Unauthenticated or invalid credentials | Denies and returns no order contents |
+| User A requests user B’s order in the same tenant | Denies and returns no order contents |
+| User in tenant A requests an order belonging to tenant B | Denies and returns no order contents |
+| Client modifies tenant header without access to that tenant | Does not expand access scope |
+| Unable to establish authorization decision | Denies and returns no order contents |
 
-Hợp đồng API cần chọn cách phản hồi lỗi phù hợp, bao gồm mã trạng thái và nội dung phản hồi. Việc dùng 403 hay cách che giấu sự tồn tại bằng 404 cần được quy định nhất quán cho luồng tương ứng; một mã lỗi riêng lẻ không đủ chứng minh dữ liệu đã được bảo vệ.
+The API contract must choose appropriate error responses, including status codes and response bodies. Using 403 or hiding existence with 404 must be defined consistently for the corresponding flow; a single status code alone does not prove data is protected.
 
-Cũng cần xác định phạm vi “nội dung đơn”: không để thông tin bị từ chối xuất hiện trong phần thân lỗi, trường phụ hoặc đường trả dữ liệu khác. Phép thử cho một endpoint chỉ cung cấp bằng chứng trong phạm vi endpoint và tình huống đã thử, không chứng minh mọi đường truy cập đều an toàn.
+The scope of “order contents” must also be defined: ensure denied information does not leak into error bodies, secondary fields, or other data return paths. Tests for one endpoint provide evidence only within the tested endpoint and scenarios, not proof that every access path is safe.
 
-### 5.4. Chọn các control đáp ứng yêu cầu
+### 5.4. Selecting Controls to Satisfy the Requirement
 
-Nhóm có thể lựa chọn một tập biện pháp:
+The team can select a set of controls:
 
-- Xác minh thông tin xác thực và xây dựng ngữ cảnh chủ thể đáng tin cậy ở máy chủ.
-- Kiểm tra quan hệ giữa chủ thể và tenant, kể cả khi máy khách gửi tenant muốn truy cập.
-- Đánh giá quyền `read` trên đơn hàng cụ thể trước khi trả dữ liệu.
-- Giới hạn truy vấn dữ liệu theo tenant và chủ sở hữu theo chính sách của API này.
-- Áp dụng cùng chính sách cho tải tệp đính kèm, xuất dữ liệu và những đường đọc liên quan nếu chúng thuộc phạm vi yêu cầu.
+- Verify credentials and construct a trusted principal context on the server.
+- Verify the relationship between principal and tenant, even when the client sends the desired tenant.
+- Evaluate `read` permission on the specific order before returning data.
+- Scope data queries by tenant and owner according to this API’s policy.
+- Apply the same policy to attachment downloads, data exports, and related read paths if they fall within the requirement scope.
 
-Truy vấn giới hạn phạm vi có thể được minh họa như sau:
+A scoped query can be illustrated as follows:
 
 ```sql
 SELECT order_id, status, total_amount
@@ -211,240 +211,240 @@ WHERE order_id = :requested_order_id
   AND customer_id = :authenticated_customer_id;
 ```
 
-Các tham số phải được bind an toàn. `authorized_tenant_id` phải được máy chủ xác minh theo quyền của chủ thể; `authenticated_customer_id` phải đến từ ngữ cảnh xác thực tin cậy.
+Parameters must be bound safely. `authorized_tenant_id` must be verified by the server against the principal’s permissions; `authenticated_customer_id` must come from a trusted authentication context.
 
-Điều kiện truy vấn trên là một chi tiết triển khai control cho chính sách hẹp của ví dụ. Nó chưa bao quát các vai trò được ủy quyền, quyền đọc thay mặt, bộ nhớ đệm, tệp xuất hoặc những kiến trúc khác. Nếu chính sách thay đổi, thiết kế phải thay đổi tương ứng.
+The query condition above is a control implementation detail for the example’s narrow policy. It does not cover delegated roles, read-on-behalf permissions, caches, export files, or other architectures. If the policy changes, the design must change accordingly.
 
-Sử dụng truy vấn tham số hóa hỗ trợ phòng ngừa SQL injection. Riêng việc bind tham số không giải quyết truy cập sai quyền nếu truy vấn vẫn chỉ lọc theo `order_id`. Hai biện pháp phục vụ các nghĩa vụ khác nhau dù cùng nằm trong một đoạn truy cập dữ liệu.
+Using parameterized queries helps prevent SQL injection. Binding parameters alone does not resolve unauthorized access if the query still filters only by `order_id`. Two controls serve different obligations even when they sit in the same data access snippet.
 
-### 5.5. Minh họa phép kiểm chứng
+### 5.5. Verification Illustration
 
 ```text
 Given:
-  Khách hàng A thuộc tenant T1 và sở hữu đơn O1.
-  Khách hàng B thuộc tenant T1 và sở hữu đơn O2.
-  Khách hàng C thuộc tenant T2 và sở hữu đơn O3.
+  Customer A belongs to tenant T1 and owns order O1.
+  Customer B belongs to tenant T1 and owns order O2.
+  Customer C belongs to tenant T2 and owns order O3.
 
 When / Then:
-  A đọc O1 trong T1 -> cho phép, trả nội dung O1.
-  A đọc O2 trong T1 -> từ chối, không trả nội dung O2.
-  A đọc O3 trong T1 -> từ chối, không trả nội dung O3.
-  A tự khai tenant T2 để đọc O3 -> từ chối.
-  Chủ thể chưa xác thực đọc O1 -> từ chối.
+  A reads O1 in T1 -> allowed, returns O1 contents.
+  A reads O2 in T1 -> denied, returns no O2 contents.
+  A reads O3 in T1 -> denied, returns no O3 contents.
+  A self-asserts tenant T2 to read O3 -> denied.
+  Unauthenticated principal reads O1 -> denied.
 ```
 
-Đây là mô tả kiểm thử, không phải control dùng để quyết định quyền trong môi trường vận hành. Nó cung cấp bằng chứng về một số hành vi yêu cầu.
+This is a test description, not a runtime control used to decide permissions in production. It provides evidence for certain required behaviors.
 
-Kiểm thử trong quy trình phát triển cũng có thể được tổ chức như một biện pháp kiểm soát phòng ngừa lỗi. Nhưng vai trò đó khác với control thực thi quyền tại thời điểm người dùng gọi API. Cần nói rõ đang xét biện pháp ở vòng đời phát triển hay cơ chế bảo vệ khi hệ thống chạy.
+Testing in the development process can also be organized as a preventive control against defects. However, that role differs from the runtime control enforcing permissions when users call the API. Be clear about whether you are examining a development-lifecycle measure or a runtime protection mechanism.
 
-## 6. Các ví dụ theo nhóm yêu cầu bảo mật
+## 6. Examples Across Security Requirement Categories
 
-Bảng sau cho thấy cách tách nghĩa vụ, biện pháp và bằng chứng. Mỗi dòng là điểm khởi đầu cho đặc tả chi tiết hơn, không phải danh sách đầy đủ để nghiệm thu một hệ thống.
+The following table shows how to separate obligations, controls, and evidence. Each row is a starting point for more detailed specification, not a complete checklist to sign off a system.
 
-| Nhóm | Requirement minh họa | Control có thể lựa chọn | Cách kiểm chứng phù hợp |
+| Category | Illustrative requirement | Possible controls | Appropriate verification |
 | --- | --- | --- | --- |
-| Xác thực | Mọi đường truy cập quản trị trong phạm vi phải yêu cầu MFA; ngoại lệ phải được xác định và chấp thuận rõ | Tích hợp nhà cung cấp danh tính, chính sách MFA, cơ chế quản lý ngoại lệ | Thử đăng nhập qua các đường truy cập đã liệt kê, phiên mới và luồng khôi phục |
-| Phân quyền | Khách hàng chỉ được đọc đơn hàng thuộc phạm vi quyền đã cấp | Kiểm tra quyền theo đối tượng, giới hạn truy vấn theo tenant và chủ sở hữu | Thử đúng quyền, sai chủ sở hữu, sai tenant và đường đọc liên quan |
-| Dữ liệu | Bản sao lưu chứa dữ liệu khách hàng phải được mã hóa; quyền đọc bản sao lưu không tự cấp quyền sử dụng khóa giải mã | Mã hóa sao lưu, quản lý khóa tách quyền, kiểm soát danh tính vận hành | Kiểm tra bản sao lưu, cấu hình quyền và khả năng giải mã bằng từng vai trò thử nghiệm |
-| Logging | Thay đổi quyền quản trị phải tạo sự kiện kiểm toán chứa người thao tác, đối tượng, thời gian, kết quả và mã tương quan; không ghi mật khẩu hay token | Sự kiện kiểm toán có cấu trúc, danh sách trường cho phép, kiểm soát truy cập log | Thực hiện thay đổi quyền, đối chiếu sự kiện, thử dữ liệu chứa bí mật và kiểm tra đầu ra |
-| Phục hồi | Sau sự cố thuộc kịch bản đã định, dịch vụ phải được khôi phục trong RTO và đáp ứng RPO đã phê duyệt | Sao lưu, lưu bản sao phù hợp, quy trình phục hồi, diễn tập | Thực hiện phục hồi thử, đo thời gian, đối chiếu điểm dữ liệu và kiểm tra chức năng |
+| Authentication | Every administrative access path in scope must require MFA; exceptions must be explicitly defined and approved | Identity provider integration, MFA policy, exception management mechanism | Test logins across listed access paths, new sessions, and recovery flows |
+| Authorization | Customers may read only orders within granted permission scope | Object-level permission checks, query scoping by tenant and owner | Test valid access, wrong owner, wrong tenant, and related read paths |
+| Data | Backups containing customer data must be encrypted; permission to read backups does not automatically grant permission to use decryption keys | Backup encryption, separated key permissions, operational identity controls | Inspect backups, permission configurations, and decryption capability using test roles |
+| Logging | Administrative permission changes must generate audit events containing actor, target, time, outcome, and correlation ID; no passwords or tokens logged | Structured audit events, allowed-field list, log access controls | Perform permission changes, reconcile events, test with secret-bearing inputs, and inspect outputs |
+| Recovery | After an incident within a defined scenario, the service must recover within approved RTO and meet approved RPO | Backups, appropriate copy storage, recovery procedures, drills | Perform test recovery, measure times, reconcile data points, and verify functions |
 
-### 6.1. Xác thực không thay thế phân quyền
+### 6.1. Authentication Does Not Replace Authorization
 
-Xác thực giúp xác định chủ thể theo mức tin cậy của cơ chế đang dùng. Phân quyền xác định chủ thể có được thực hiện một hành động trên một tài nguyên hay không.
+Authentication identifies the principal at the trust level of the mechanism used. Authorization determines whether that principal may perform an action on a specific resource.
 
-JWT có thể là một phần của cơ chế xác thực hoặc mang thông tin phục vụ phân quyền. Việc nhận được một token không tự chứng minh quyền đọc mọi tài nguyên. Kiểm tra chữ ký cũng chưa đủ nếu các điều kiện xác thực cần thiết khác không được kiểm tra theo thiết kế.
+A JWT may be part of an authentication mechanism or carry information used for authorization. Receiving a token does not automatically prove permission to read every resource. Verifying a signature is also insufficient if other required validation conditions are not checked per the design.
 
-Tương tự, MFA làm tăng mức bảo vệ cho xác thực nhưng không tự sửa lỗi API đọc đơn hàng sai chủ sở hữu.
+Similarly, MFA increases protection for authentication, yet does not fix an API bug that reads another owner’s order.
 
-### 6.2. “Mã hóa dữ liệu” cần được tách theo phạm vi
+### 6.2. “Encrypt Data” Must Be Split by Scope
 
-Một yêu cầu về bảo vệ dữ liệu cần nói rõ đang áp dụng cho:
+A data protection requirement must specify whether it applies to:
 
-- Dữ liệu truyền giữa các thành phần.
-- Dữ liệu lưu trong cơ sở dữ liệu, tệp hoặc bộ nhớ đệm.
-- Bản sao lưu và bản xuất.
-- Khóa và quyền thực hiện giải mã.
+- Data transmitted between components.
+- Data stored in databases, files, or caches.
+- Backups and exports.
+- Keys and permission to perform decryption.
 
-Mã hóa bản sao lưu không ngăn API trả dữ liệu cho người không có quyền sau khi ứng dụng đã giải mã hợp lệ. Mỗi control có phạm vi và giả định riêng.
+Backup encryption does not stop an API from returning data to an unauthorized person after the application has validly decrypted it. Each control has its own scope and assumptions.
 
-Nếu chỉ nói “dùng mã hóa mạnh”, nhóm vẫn chưa biết dữ liệu nào được bảo vệ, ai có thể giải mã và cần đưa ra bằng chứng gì.
+Saying only “use strong encryption” still leaves the team unaware of which data is protected, who can decrypt it, and what evidence must be produced.
 
-### 6.3. Logging cần nghĩa vụ về nội dung lẫn vận hành
+### 6.3. Logging Requires Both Content and Operational Obligations
 
-“Có log” có thể chỉ nghĩa là có tệp ghi lỗi. Yêu cầu kiểm toán cần xác định sự kiện cần ghi, các trường cần thiết, ai được xem, cách bảo vệ tính toàn vẹn và thời gian lưu.
+“Has logs” may mean nothing more than having an error log file. An audit requirement must define events to record, required fields, who may view them, integrity protection, and retention period.
 
-Nếu đặt thời gian lưu 90 ngày trong một ví dụ nghiệp vụ, cần giải thích đó là quyết định của bối cảnh đó. Không được biến nó thành một mặc định cho mọi loại dữ liệu. Việc lưu giữ cũng cần cân nhắc lượng dữ liệu nhạy cảm và quyền truy cập.
+If a 90-day retention period is set in a business example, explain that it is a decision for that context. Do not turn it into a default for every data type. Retention must also weigh sensitive data volume and access permissions.
 
-Log không tự trở thành khả năng phát hiện nếu chưa có quy tắc theo dõi và người xử lý. Muốn phát hiện hoặc phản ứng trong một khoảng thời gian thì cần viết thêm nghĩa vụ và biện pháp tương ứng.
+Logs do not automatically become detection capability without monitoring rules and responders. If detection or response within a timeframe is required, write corresponding obligations and controls.
 
-### 6.4. Có bản sao lưu chưa chứng minh khả năng phục hồi
+### 6.4. Having Backups Does Not Prove Recoverability
 
-- **RPO — Recovery Point Objective:** giới hạn mất dữ liệu chấp nhận được, thường biểu diễn bằng khoảng thời gian giữa điểm dữ liệu khôi phục và sự cố.
-- **RTO — Recovery Time Objective:** mục tiêu về thời gian khôi phục dịch vụ hoặc chức năng trong phạm vi đã định.
+- **RPO — Recovery Point Objective:** acceptable data loss limit, usually expressed as the time interval between the recovered data point and the incident.
+- **RTO — Recovery Time Objective:** target time to restore a service or function within a defined scope.
 
-Ví dụ minh họa: RPO 15 phút và RTO 2 giờ. Một yêu cầu sử dụng hai giá trị này cần chỉ rõ loại sự cố, dữ liệu và chức năng áp dụng, thời điểm bắt đầu/kết thúc phép đo và điều kiện phụ thuộc.
+Illustrative example: 15-minute RPO and 2-hour RTO. A requirement using these two values must specify the incident type, applicable data and functions, start/end measurement milestones, and dependencies.
 
-“Sao lưu hằng đêm” là một quyết định biện pháp. Riêng biện pháp này không đủ cơ sở để đáp ứng RPO 15 phút. Ngay cả khi lịch sao lưu phù hợp, vẫn cần kiểm chứng khả năng đọc bản sao, truy cập khóa, khôi phục dữ liệu và đưa chức năng cần thiết hoạt động trở lại.
+“Nightly backup” is a control decision. That control alone cannot satisfy a 15-minute RPO. Even with a suitable backup schedule, one must still verify the ability to read copies, access keys, restore data, and bring required functions back online.
 
-## 7. Liên kết yêu cầu với kiến trúc và tiêu chí kiểm thử
+## 7. Linking Requirements to Architecture and Test Criteria
 
-Một bảng truy vết giúp tránh hai khoảng trống: yêu cầu không có biện pháp thực hiện, và biện pháp đã cài nhưng không rõ phục vụ nghĩa vụ nào.
+A traceability table helps avoid two gaps: a requirement with no implementing control, and an installed control whose obligation is unclear.
 
-| Mã rủi ro | Mã yêu cầu | Biện pháp/điểm thực thi | Bằng chứng dự kiến |
+| Risk ID | Requirement ID | Control / enforcement point | Expected evidence |
 | --- | --- | --- | --- |
-| R-ORD-01: đọc đơn sai quyền | SR-ORD-01 | Kiểm tra chủ thể, tenant và quyền đọc tại dịch vụ đơn hàng | Kết quả thử các trường hợp cho phép và từ chối |
-| R-AUD-01: không truy được thay đổi quyền | SR-AUD-01 | Phát sự kiện kiểm toán tại thao tác cấp/thu hồi quyền | Sự kiện mẫu và kết quả kiểm tra trường bắt buộc |
-| R-REC-01: mất dữ liệu sau sự cố | SR-REC-01 | Sao lưu và phục hồi trong phạm vi sự cố xác định | Biên bản phục hồi có số đo RPO/RTO thực tế |
+| R-ORD-01: unauthorized order read | SR-ORD-01 | Check principal, tenant, and read permission in the order service | Test results for allow and deny cases |
+| R-AUD-01: untraceable permission changes | SR-AUD-01 | Emit audit event on grant/revoke permission operations | Sample events and required-field validation results |
+| R-REC-01: data loss after incident | SR-REC-01 | Backups and recovery within defined incident scope | Recovery report with actual measured RPO/RTO |
 
-Các mã trong bảng là mã minh họa. Trong dự án, cần liên kết chúng tới mô tả yêu cầu và rủi ro thật.
+The IDs in the table are illustrative. In a project, link them to real requirement and risk descriptions.
 
-### 7.1. Yêu cầu cần được phân bổ vào các thành phần thực thi
+### 7.1. Requirements Must Be Allocated to Enforcement Components
 
-Với SR-ORD-01, cần biết thành phần nào:
+For SR-ORD-01, it must be clear which component:
 
-- Xác thực chủ thể.
-- Xác minh tenant và quyền của chủ thể.
-- Chặn trả dữ liệu khi không có quyết định cho phép.
-- Áp dụng chính sách cho truy vấn, cache và tệp xuất nếu nằm trong phạm vi.
+- Authenticates the principal.
+- Verifies the principal’s tenant and permissions.
+- Blocks data return when no allow decision exists.
+- Enforces the policy for queries, caches, and export files if in scope.
 
-Nếu mọi thành phần đều giả định thành phần khác đã kiểm tra quyền, yêu cầu có thể không được thực thi ở đâu.
+If every component assumes another component already checked permissions, the requirement may end up enforced nowhere.
 
-Ngược lại, nếu có nhiều lớp bảo vệ, cần xác định lớp nào chịu trách nhiệm chính và lớp nào bổ sung. Có nhiều control không có nghĩa là nghĩa vụ đã rõ hoặc các lớp luôn độc lập với nhau.
+Conversely, if there are multiple layers of defense, identify which layer holds primary responsibility and which layers are supplementary. Having many controls does not mean obligations are clear or layers are independent.
 
-### 7.2. Tiêu chí chấp nhận quyết định bằng chứng cần thu thập
+### 7.2. Acceptance Criteria Determine Which Evidence to Collect
 
-| Câu hỏi cần trả lời | Bằng chứng phù hợp |
+| Question to answer | Appropriate evidence |
 | --- | --- |
-| Chính sách có bao phủ đúng chủ thể và tài sản không? | Rà soát yêu cầu, ma trận quyền, mô hình luồng truy cập |
-| Mã nguồn có thực thi quyết định đúng chỗ không? | Rà soát thiết kế và mã tại điểm trả dữ liệu hoặc thực hiện thao tác |
-| Hệ thống có thực sự từ chối truy cập sai quyền không? | Kiểm thử tích hợp hoặc kiểm thử hành vi trên môi trường phù hợp |
-| Control có hoạt động khi có lỗi không? | Kết quả kiểm thử điều kiện lỗi đã định |
-| Khả năng phục hồi có đáp ứng mục tiêu không? | Kết quả diễn tập phục hồi và số đo |
+| Does the policy cover the right principals and assets? | Review of requirements, permission matrix, and access flow model |
+| Does the source code enforce decisions in the right place? | Design and code review at data return or operation execution points |
+| Does the system actually deny unauthorized access? | Integration or behavioral tests in an appropriate environment |
+| Does the control work under failure conditions? | Results of testing defined error conditions |
+| Does recoverability meet targets? | Recovery drill results and measurements |
 
-Không có một loại bằng chứng nào thay thế được mọi loại khác. Ảnh chụp cấu hình bật phân quyền chưa chứng minh không tồn tại đường truy cập bỏ qua. Một báo cáo quét không có phát hiện cũng không chứng minh mọi yêu cầu đã đạt.
+No single type of evidence replaces all others. A screenshot showing authorization enabled does not prove no bypass path exists. A scan report with zero findings also does not prove every requirement is met.
 
-## 8. Theo dõi riêng trạng thái yêu cầu và trạng thái control
+## 8. Tracking Requirement Status and Control Status Separately
 
-Các trạng thái sau trả lời những câu hỏi khác nhau:
+The following statuses answer different questions:
 
-- **Đã đặc tả yêu cầu:** đã ghi rõ nghĩa vụ và tiêu chí chấp nhận.
-- **Đã chọn biện pháp:** đã có phương án đáp ứng cùng phạm vi, giả định.
-- **Đã triển khai biện pháp:** cơ chế hoặc quy trình đã tồn tại.
-- **Đã kiểm chứng yêu cầu:** đã có bằng chứng phù hợp với tiêu chí chấp nhận.
-- **Đang vận hành hiệu quả:** có bằng chứng control tiếp tục hoạt động trong điều kiện thực tế.
+- **Requirement specified:** obligations and acceptance criteria are clearly documented.
+- **Control selected:** an approach to meet it is chosen along with scope and assumptions.
+- **Control implemented:** the mechanism or procedure exists.
+- **Requirement verified:** evidence matching the acceptance criteria has been collected.
+- **Operating effectively:** evidence shows the control continues to work under live conditions.
 
-Ví dụ, ứng dụng đã tích hợp nhà cung cấp danh tính nhưng vẫn còn một đường quản trị cũ không yêu cầu MFA. Khi đó một control đã được triển khai, còn yêu cầu MFA cho mọi đường quản trị trong phạm vi chưa được chứng minh là đạt.
+For example, the application integrated an identity provider, yet a legacy admin path still does not require MFA. In that case, a control has been implemented, while the MFA requirement for all admin paths in scope has not yet been proven met.
 
-Cũng không nên kết luận “đã kiểm thử một lần” đồng nghĩa “sẽ luôn đạt”. Thay đổi cấu hình, quyền, kiến trúc hoặc cách vận hành có thể làm control mất hiệu quả. Bằng chứng cần gắn với phiên bản và bối cảnh kiểm chứng.
+Nor should one conclude “tested once” means “will always pass.” Changes to configuration, permissions, architecture, or operations can render a control ineffective. Evidence must be tied to the version and verification context.
 
-## 9. Xử lý khi control không đáp ứng requirement
+## 9. Handling Cases Where a Control Does Not Meet the Requirement
 
-Giả sử yêu cầu là quyền quản trị bị thu hồi phải hết hiệu lực trong 60 giây kể từ khi thao tác thu hồi được ghi nhận thành công. Thiết kế chỉ dùng token tự chứa có hiệu lực 60 phút, và hệ thống không kiểm tra trạng thái thu hồi trong khoảng đó.
+Suppose a requirement states that revoked admin permissions must expire within 60 seconds after the revocation operation is recorded successfully. The design uses only self-contained tokens valid for 60 minutes, and the system does not check revocation status during that interval.
 
-Khi ấy, chỉ giảm quyền trong cơ sở dữ liệu có thể chưa đủ để đáp ứng yêu cầu. Cần đánh giá đường thực thi quyền thực tế.
+In that case, merely reducing permissions in the database may not satisfy the requirement. The actual permission enforcement path must be evaluated.
 
-Có ba hướng xử lý:
+There are three ways to handle this:
 
-1. **Bổ sung hoặc thay đổi control:** kiểm tra trạng thái quyền phù hợp, hỗ trợ thu hồi hoặc điều chỉnh thiết kế phiên.
-2. **Làm rõ hoặc sửa yêu cầu có căn cứ:** nếu điểm bắt đầu tính thời gian, phạm vi thao tác hay giả định đang mơ hồ, sửa qua người có thẩm quyền và đánh giá tác động.
-3. **Ghi nhận ngoại lệ và chấp nhận rủi ro:** nếu chưa đáp ứng được, cần người có thẩm quyền quyết định, phạm vi, thời hạn và biện pháp bù đắp nếu có.
+1. **Add or modify controls:** check current permission status appropriately, support revocation, or adjust session design.
+2. **Clarify or revise the requirement with justification:** if measurement start points, operation scope, or assumptions are ambiguous, update them through an authorized owner and assess impact.
+3. **Record an exception and accept risk:** if it cannot be met yet, an authorized decision-maker must define scope, duration, and compensating controls if any.
 
-Không được tự sửa yêu cầu cho khớp với công cụ rồi đánh dấu đã đạt. Một biện pháp bù đắp như cảnh báo thao tác sau thu hồi cũng không tự tương đương với ngăn chặn thao tác; phải đánh giá phần rủi ro còn lại.
+Do not rewrite a requirement to match a tool just to mark it passed. A compensating control such as alerting on post-revocation actions is also not automatically equivalent to blocking the action; residual risk must be evaluated.
 
-Chấp nhận rủi ro là một quyết định quản trị. Nó không làm cho hành vi hệ thống tự nhiên thỏa mãn yêu cầu ban đầu.
+Risk acceptance is a governance decision. It does not make system behavior satisfy the original requirement on its own.
 
-## 10. Những nhầm lẫn thường gặp và cách sửa
+## 10. Common Confusions and How to Fix Them
 
-| Cách diễn đạt hoặc kết luận | Vấn đề | Cách cải thiện |
+| Phrasing or conclusion | Problem | How to improve |
 | --- | --- | --- |
-| “Hệ thống phải bảo mật tốt” | Không biết nghĩa vụ, phạm vi và điều kiện nghiệm thu | Chia thành yêu cầu theo tài sản, hành động và tình huống đe dọa |
-| “Dùng JWT nên đã đáp ứng yêu cầu xác thực và phân quyền” | Gộp công nghệ, cơ chế xác thực và chính sách quyền thành một kết luận | Chỉ rõ việc xác minh danh tính và quyết định quyền trên từng hành động |
-| “Ẩn nút xóa là đã phân quyền” | Giao diện không kiểm soát được yêu cầu gọi trực tiếp | Máy chủ thực thi quyền xóa trước khi thay đổi dữ liệu |
-| “Có HTTPS nên dữ liệu đã an toàn” | Chưa xác định các chặng truyền, dữ liệu lưu và quyền đọc dữ liệu | Viết yêu cầu theo phạm vi cần bảo vệ, chọn control cho từng phạm vi |
-| “Mã hóa bằng thuật toán X” là yêu cầu đầy đủ | Có thể thiếu dữ liệu áp dụng, quản lý khóa và quyền giải mã | Bổ sung phạm vi, nguồn ràng buộc, điều kiện vận hành và bằng chứng |
-| “Đã cài công cụ logging nên đáp ứng kiểm toán” | Chưa biết có đủ sự kiện, trường dữ liệu và khả năng truy xuất hay không | Kiểm tra nghĩa vụ về sự kiện, dữ liệu, quyền đọc và lưu giữ |
-| “Có lịch backup nên đạt yêu cầu phục hồi” | Lịch thực hiện không chứng minh khôi phục thành công | Phục hồi thử và đo kết quả theo kịch bản cùng RPO/RTO |
-| “Có test phân quyền nên hệ thống luôn đúng” | Bằng chứng bị giới hạn bởi phạm vi, dữ liệu và phiên bản đã thử | Liên kết test với yêu cầu và bổ sung bằng chứng phù hợp khi thay đổi |
+| “The system must have good security” | Unknown obligations, scope, and sign-off conditions | Break into requirements by asset, action, and threat scenario |
+| “Used JWT, so authentication and authorization requirements are met” | Conflates technology, authentication mechanism, and permission policy into one conclusion | Specify identity verification and permission decisions per action |
+| “Hiding the delete button is authorization” | UI does not control direct API calls | Server enforces delete permission before modifying data |
+| “HTTPS is enabled, so data is safe” | Transmission hops, stored data, and data read permissions are unaddressed | Write requirements by scope to protect, select controls per scope |
+| “Encrypt with algorithm X” is a complete requirement | May miss target data, key management, and decryption permissions | Add scope, constraint source, operational conditions, and evidence |
+| “Installed a logging tool, so audit is satisfied” | Unknown whether events, fields, and retrieval capability are sufficient | Check obligations for events, data, read access, and retention |
+| “Has a backup schedule, so recovery requirement is met” | Execution schedule does not prove successful restoration | Test recovery and measure outcomes by scenario with RPO/RTO |
+| “Has authorization tests, so the system is always right” | Evidence is bounded by tested scope, data, and version | Link tests to requirements and add appropriate evidence on change |
 
-## 11. Áp dụng sự phân biệt trong vòng đời phát triển
+## 11. Applying the Distinction in the Development Lifecycle
 
-### Khi phân tích
+### During Analysis
 
-Bắt đầu từ tài sản, luồng nghiệp vụ, ranh giới tin cậy và tình huống đe dọa. Chuyển rủi ro cần xử lý thành nghĩa vụ cụ thể, thống nhất chủ thể và tiêu chí chấp nhận.
+Start from assets, business flows, trust boundaries, and threat scenarios. Turn risks to be addressed into concrete obligations, agreeing on principals and acceptance criteria.
 
-Ví dụ: từ “người dùng đổi mã để đọc đơn khác” chuyển thành yêu cầu về quyền đọc theo đối tượng và tenant. Không dừng ở việc đưa tên một thư viện phân quyền vào backlog.
+For example, turn “users swap IDs to read other orders” into a requirement on object- and tenant-level read permissions. Do not stop at putting the name of an authorization library into the backlog.
 
-### Khi thiết kế
+### During Design
 
-Chọn control dựa trên nghĩa vụ, kiến trúc và các ràng buộc đã có. Ghi rõ điểm thực thi, dữ liệu tin cậy, phụ thuộc và hành vi khi lỗi.
+Select controls based on obligations, architecture, and existing constraints. Document enforcement points, trusted data, dependencies, and error behavior.
 
-Ví dụ: nếu quyền được quyết định ở tầng dịch vụ, cần bảo đảm các đường trả dữ liệu trong phạm vi thực sự đi qua quyết định đó.
+For example, if permissions are decided at the service layer, ensure all data-returning paths in scope actually pass through that decision.
 
-### Khi triển khai và kiểm chứng
+### During Implementation and Verification
 
-Liên kết công việc triển khai với mã yêu cầu. Kiểm thử hành vi cho phép, từ chối, trường hợp biên và điều kiện lỗi có liên quan. Thu thập bằng chứng phù hợp với tiêu chí đã thống nhất.
+Link implementation tasks to requirement IDs. Test allowed behavior, denied behavior, boundary cases, and relevant failure conditions. Collect evidence matching agreed criteria.
 
-Không dùng kết quả “cài đặt thành công” làm kết luận nghiệm thu cho một yêu cầu về hành vi.
+Do not use “installation succeeded” as sign-off for a behavioral requirement.
 
-### Khi vận hành và thay đổi
+### During Operations and Change
 
-Theo dõi hiệu quả của control, xử lý thay đổi quyền và cấu hình, kiểm tra lại những nghĩa vụ bị ảnh hưởng.
+Monitor control effectiveness, handle permission and configuration changes, and re-verify affected obligations.
 
-Ví dụ, thêm chức năng xuất đơn hàng có thể mở một đường đọc dữ liệu mới. Yêu cầu cách ly tenant vẫn còn, nhưng phạm vi triển khai và kiểm chứng cần được cập nhật cho đường xuất dữ liệu.
+For example, adding an order export feature can open a new data read path. The tenant isolation requirement remains, yet implementation scope and verification must be updated for the export path.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-### Bài 1: Phân loại theo vai trò
+### Exercise 1: Classify by Primary Role
 
-Hãy phân loại các câu sau theo vai trò chính:
+Classify the following sentences by their primary role:
 
-1. “Khách hàng không được đọc đơn hàng của khách hàng khác.”
-2. “Thêm điều kiện tenant và chủ sở hữu vào truy vấn đọc đơn.”
-3. “Rò rỉ dữ liệu giao nhận gây ảnh hưởng tới khách hàng.”
-4. “Kiểm thử A đọc đơn của B phải bị từ chối.”
-5. “Tài khoản quản trị bắt buộc dùng MFA trước khi vào trang quản trị.”
+1. “Customers must not read other customers’ orders.”
+2. “Add tenant and owner conditions to the order read query.”
+3. “Shipping data leakage impacts customers.”
+4. “Test that A reading B’s order is denied.”
+5. “Administrative accounts must use MFA before entering the admin portal.”
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-1. Requirement về phân quyền; cần bổ sung phạm vi và chính sách nếu hệ thống có các vai trò được ủy quyền.
-2. Một control và quyết định triển khai; hiệu quả phụ thuộc nguồn tham số và độ bao phủ.
-3. Mô tả tác động của rủi ro; chưa phải nghĩa vụ cụ thể.
-4. Một phép kiểm chứng; cần đối chiếu thêm nội dung phản hồi và kiểm thử truy cập hợp lệ.
-5. Requirement quy định áp dụng một control cụ thể. Cần làm rõ các đường truy cập, khôi phục và ngoại lệ.
+1. An authorization requirement; needs additional scope and policy details if the system has delegated roles.
+2. A control and implementation decision; effectiveness depends on parameter provenance and path coverage.
+3. A risk impact description; not yet a concrete obligation.
+4. A verification check; also needs response body inspection and valid-access testing.
+5. A requirement mandating a specific control. Access paths, recovery, and exceptions must still be clarified.
 
-### Bài 2: Viết lại câu mơ hồ
+### Exercise 2: Rewrite a Vague Sentence
 
-Câu ban đầu:
+Initial sentence:
 
-> “Phải có logging bảo mật.”
+> “There must be security logging.”
 
-Một cách viết rõ hơn:
+A clearer phrasing:
 
-> Mỗi thao tác cấp hoặc thu hồi quyền quản trị phải tạo sự kiện kiểm toán chứa mã chủ thể thực hiện, mã đối tượng, loại thay đổi, thời gian, kết quả và mã tương quan. Sự kiện không được chứa mật khẩu hoặc token truy cập.
+> Every grant or revocation of administrative permission must generate an audit event containing the acting principal ID, target ID, change type, timestamp, outcome, and correlation ID. The event must not contain passwords or access tokens.
 
-**Control có thể chọn:** phát sự kiện có cấu trúc tại điểm thay đổi quyền, cho phép một tập trường xác định, phân quyền ghi/đọc kho kiểm toán.
+**Candidate controls:** emit structured events at permission change points, allowlist a defined set of fields, and restrict write/read access to the audit store.
 
-**Tiêu chí chấp nhận ban đầu:** thực hiện cấp và thu hồi quyền; kiểm tra sự kiện tương ứng, trường bắt buộc và việc loại bỏ bí mật.
+**Initial acceptance criteria:** perform permission grant and revocation; verify corresponding events, required fields, and secret exclusion.
 
-Đặc tả vẫn cần bổ sung thời gian sự kiện phải xuất hiện, cách xử lý lỗi ghi, quyền truy xuất, bảo vệ tính toàn vẹn và thời gian lưu theo bối cảnh. Việc nhận ra các khoảng trống này giúp tách yêu cầu cần hoàn thiện khỏi công cụ đã chọn.
+The specification still needs event appearance latency, write-failure handling, retrieval permissions, integrity protection, and context-based retention period. Recognizing these gaps helps separate requirements needing refinement from chosen tools.
 
-### Bài 3: Đánh giá một giải pháp
+### Exercise 3: Evaluate a Solution
 
-Một nhóm nói: “Đã bật HTTPS và MFA, vì vậy khách hàng không thể đọc đơn của người khác.”
+A team says: “HTTPS and MFA are enabled, so customers cannot read other people’s orders.”
 
-**Đánh giá:** hai control này chưa đủ căn cứ cho kết luận. Cần một yêu cầu về quyền đọc đơn và các control thực thi quan hệ giữa chủ thể với đơn hàng. Bằng chứng phù hợp gồm kiểm thử đúng quyền, sai chủ sở hữu, sai tenant và các đường đọc thuộc phạm vi.
+**Evaluation:** these two controls do not justify that conclusion. An order read permission requirement and controls enforcing the relationship between principal and order are needed. Appropriate evidence includes testing valid access, wrong owner, wrong tenant, and all read paths in scope.
 
-## 13. Câu hỏi rà soát nhanh khi làm việc
+## 13. Quick Review Questions While Working
 
-Khi gặp một phát biểu bảo mật, lần lượt hỏi:
+When encountering a security statement, ask in order:
 
-1. Đây là mục tiêu, nghĩa vụ, biện pháp, chi tiết triển khai hay bằng chứng?
-2. Nó bảo vệ tài sản nào trước tình huống nào?
-3. Phạm vi, chủ thể và điều kiện đã rõ chưa?
-4. Nếu là requirement, điều gì quan sát được giúp xác định đạt hoặc không đạt?
-5. Nếu là control, nó thực hiện phần nào của requirement, ở đâu và phụ thuộc vào điều gì?
-6. Đã kiểm tra cả hành vi được phép lẫn hành vi bị cấm chưa?
-7. Khi control lỗi hoặc kiến trúc thay đổi, nghĩa vụ nào có thể không còn được đáp ứng?
+1. Is this an objective, obligation, control, implementation detail, or evidence?
+2. Which asset does it protect against which scenario?
+3. Are the scope, principals, and conditions clear?
+4. If it is a requirement, what observable result determines pass or fail?
+5. If it is a control, which part of which requirement does it fulfill, where, and what does it depend on?
+6. Have both allowed and prohibited behaviors been tested?
+7. When a control fails or architecture changes, which obligations might no longer be met?
 
-Yêu cầu rõ giúp nhóm chọn và đánh giá biện pháp. Biện pháp phù hợp biến yêu cầu thành hành vi bảo vệ cụ thể. Liên kết hai phần với rủi ro, kiến trúc và bằng chứng giúp quyết định bảo mật có thể giải thích, kiểm chứng và cập nhật trong suốt vòng đời phát triển.
+Clear requirements help the team choose and evaluate controls. Appropriate controls turn requirements into concrete protective behavior. Linking both to risks, architecture, and evidence makes security decisions explainable, verifiable, and updatable throughout the development lifecycle.

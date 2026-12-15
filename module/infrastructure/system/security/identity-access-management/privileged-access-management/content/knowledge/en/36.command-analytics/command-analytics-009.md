@@ -1,67 +1,67 @@
-# Phát hiện command ngoài giờ
+# After-hours command detection
 
-## 1. Mục tiêu và phạm vi trong PAM
+## 1. Objectives and scope in PAM
 
-Trong quản lý truy cập đặc quyền (Privileged Access Management — PAM), một command có thể hoàn toàn quen thuộc nhưng vẫn cần được xem xét nếu xuất hiện vào thời điểm không phù hợp. Ví dụ, thao tác kiểm tra trạng thái dịch vụ lúc 09:00 của ca làm việc khác với cùng thao tác lúc 02:00 từ một phiên quản trị không có lịch trực hoặc phiếu thay đổi tương ứng.
+In Privileged Access Management (PAM), a command may be completely familiar yet still warrant review if it appears at an inappropriate time. For example, a service status check at 09:00 during a work shift differs from the same operation at 02:00 from an administrative session lacking a corresponding on-call schedule or change ticket.
 
-Phát hiện command ngoài giờ là đối chiếu thời điểm command thực thi với lịch hoạt động đã được xác định cho đúng danh tính, tài nguyên và loại công việc. Kết quả tạo ra một tín hiệu để điều tra hoặc áp dụng chính sách. Nó không tự chứng minh command độc hại, người dùng vi phạm hay tài khoản đã bị chiếm quyền.
+After-hours command detection compares command execution time against an established activity schedule for the exact identity, resource, and work type. The result produces a signal for investigation or policy application. It does not by itself prove the command is malicious, the user violated rules, or the account was compromised.
 
-Bài học đặt tín hiệu thời gian trong bối cảnh PAM: danh tính cá nhân và tài khoản dịch vụ, quyền tối thiểu, quyền cấp đúng lúc (JIT), phạm vi thao tác được phép (JEA), phiên đặc quyền và bằng chứng kiểm toán. Mục tiêu là xác định command nào thực sự xảy ra ngoài phạm vi thời gian được phép, xử lý được lịch vận hành thực tế và giữ đủ ngữ cảnh để người trực ra quyết định.
+This lesson places timing signals in PAM context: human identities and service accounts, least privilege, Just-In-Time (JIT) access, Just Enough Administration (JEA), privileged sessions, and audit evidence. The goal is identifying which commands genuinely occurred outside permitted timeframes, handling real-world operational schedules, and preserving sufficient context for responders to decide.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt thời gian thực thi command với thời gian bắt đầu phiên và thời gian hệ thống nhận log.
-- Xây dựng lịch theo múi giờ, ngày làm việc, ca qua nửa đêm, ngày nghỉ và cửa sổ bảo trì.
-- Đối chiếu ngoại lệ theo đúng danh tính, tài nguyên, loại hành động và thời hạn phê duyệt.
-- Thiết kế kết quả phát hiện có lý do, phiên bản chính sách và trạng thái thiếu dữ liệu.
-- Tổ chức cảnh báo và phản ứng theo rủi ro mà vẫn giữ bằng chứng của hoạt động hợp lệ.
+- Distinguish command execution time from session start time and log ingestion time.
+- Build schedules handling timezones, workdays, overnight shifts, holidays, and maintenance windows.
+- Reconcile exceptions by exact identity, resource, action type, and approval duration.
+- Design detection outputs carrying rationale, policy versions, and missing-data states.
+- Organize alerts and responses by risk while retaining evidence of legitimate activity.
 
-## 2. “Ngoài giờ” là ngoài lịch nào?
+## 2. "After-hours" relative to which schedule?
 
-### 2.1. Không có một lịch duy nhất cho mọi tài khoản
+### 2.1. There is no single schedule for every account
 
-Quy tắc “sau 18:00 là bất thường” chỉ có ý nghĩa khi đã xác định giờ đó thuộc múi giờ nào và áp dụng cho nhóm hoạt động nào. Một doanh nghiệp có kỹ sư ở nhiều quốc gia, ca trực đêm, công việc sao lưu và tài khoản tự động hóa sẽ cần nhiều lịch khác nhau.
+A rule "after 18:00 is anomalous" makes sense only after defining which timezone that hour belongs to and which activity group it applies to. An enterprise with engineers across multiple countries, night shifts, backup jobs, and automation accounts needs multiple distinct schedules.
 
-| Đối tượng | Lịch tham chiếu phù hợp | Điều cần kiểm tra thêm |
+| Subject | Appropriate reference schedule | Additional checks needed |
 |---|---|---|
-| Quản trị viên làm giờ hành chính | Lịch của vai trò vận hành và phạm vi tài nguyên được giao | Phiên PAM, MFA, thiết bị nguồn, phiếu công việc |
-| Người trực sự cố | Ca trực được phân công và phạm vi được phép xử lý | Người thực hiện có đúng người trực, sự cố có tồn tại |
-| Tài khoản dịch vụ | Lịch workload hoặc đặc tả hoạt động liên tục | Danh tính máy, nguồn chạy, loại command, thay đổi lịch |
-| Tài khoản triển khai | Cửa sổ phát hành đã được phê duyệt | Mã thay đổi, môi trường, tác vụ cho phép |
-| Tài khoản khẩn cấp | Chính sách break-glass và tình huống được kích hoạt | Lý do, người xác nhận, thời hạn, giám sát tăng cường |
+| Business-hours administrators | Schedule of operational role and assigned resource scope | PAM session, MFA, source device, work ticket |
+| Incident on-call responders | Assigned on-call shift and authorized handling scope | Is actor the actual on-call person, does the incident exist |
+| Service accounts | Workload schedule or continuous-operation specification | Host identity, execution source, command type, schedule changes |
+| Deployment accounts | Approved release window | Change ID, environment, permitted tasks |
+| Emergency accounts | Break-glass policy and triggered situation | Rationale, verifier, duration, heightened monitoring |
 
-Tài khoản dịch vụ hoạt động 24/7 không nên bị gán lịch hành chính của chủ sở hữu. Tuy vậy, “được phép hoạt động 24/7” cũng không có nghĩa mọi command từ tài khoản đó đều hợp lệ. Một kết nối tương tác mới hoặc hành động nằm ngoài nhiệm vụ workload vẫn là tín hiệu riêng cần phát hiện.
+A service account operating 24/7 must not be assigned its owner's business-hours schedule. Even so, "permitted to run 24/7" does not mean every command from that account is valid. A new interactive connection or an action outside workload duties remains a separate signal to detect.
 
-### 2.2. Tách ba câu hỏi
+### 2.2. Separate three questions
 
-Một thiết kế rõ ràng trả lời độc lập ba câu hỏi:
+A clear design answers three questions independently:
 
-1. Command có nằm trong lịch vận hành thông thường không?
-2. Nếu không, có ngoại lệ hợp lệ bao phủ đúng command này không?
-3. Dù trong hay ngoài lịch, command có dấu hiệu rủi ro khác không?
+1. Does the command fall within the normal operational schedule?
+2. If not, does a valid exception cover this exact command?
+3. Whether inside or outside the schedule, does the command show other risk indicators?
 
-Ví dụ, command lúc 20:00 có thể nằm ngoài lịch thông thường nhưng được một cửa sổ bảo trì hợp lệ bao phủ. Kết quả nên giữ cả hai thông tin: `outside_baseline=true` và `approved_exception=true`. Không nên biến sự kiện đó thành “trong giờ hành chính”, vì như vậy sẽ làm mất dấu vết về hoạt động ngoài giờ.
+For example, a command at 20:00 may lie outside normal hours yet be covered by a valid maintenance window. The output should keep both facts: `outside_baseline=true` and `approved_exception=true`. Do not turn that event into "business hours," as doing so erases the audit trail of after-hours activity.
 
-Ngược lại, command lúc 10:00 có thể nằm đúng lịch nhưng vẫn sử dụng quyền quá rộng. Tín hiệu thời gian không thay thế việc kiểm tra quyền, loại hành động hoặc tài nguyên đích.
+Conversely, a command at 10:00 may fit the schedule yet still use overly broad privileges. Timing signals do not replace checking privileges, action types, or target resources.
 
-## 3. Mô hình dữ liệu tối thiểu
+## 3. Minimal data model
 
-Bộ phát hiện cần dữ liệu đủ để nối command với phiên và với chính sách. Chỉ có chuỗi command và một cột giờ thường chưa đủ.
+The detector needs sufficient data to join commands with sessions and policies. A command string and one time column are usually insufficient.
 
-| Nhóm | Trường minh họa | Ý nghĩa |
+| Group | Illustrative fields | Meaning |
 |---|---|---|
-| Định danh sự kiện | `event_id`, `source_id` | Phân biệt sự kiện và nguồn phát sinh |
-| Thời gian | `event_time`, `ingested_at` | Thời điểm command xảy ra và thời điểm nhận log |
-| Liên kết phiên | `session_id`, `grant_id` | Nối với phiên PAM và lần cấp quyền JIT |
-| Danh tính | `actor_id`, `effective_account`, `actor_type` | Ai thực hiện, dùng tài khoản nào, là người hay workload |
-| Tài nguyên | `resource_id`, `environment` | Máy, cơ sở dữ liệu hoặc dịch vụ đích |
-| Hành động | `command_category`, `execution_result` | Loại hành động và kết quả quan sát được |
-| Ngữ cảnh | `change_id`, `incident_id`, `source_device` | Thay đổi, sự cố, thiết bị nguồn |
-| Chất lượng | `timestamp_quality`, `capture_mode` | Độ tin cậy thời gian và cách thu command |
+| Event identity | `event_id`, `source_id` | Distinguishes events and originating sources |
+| Time | `event_time`, `ingested_at` | When command occurred and when log was received |
+| Session link | `session_id`, `grant_id` | Joins to PAM session and JIT privilege grant |
+| Identity | `actor_id`, `effective_account`, `actor_type` | Who acted, which account was used, human or workload |
+| Resource | `resource_id`, `environment` | Target host, database, or service |
+| Action | `command_category`, `execution_result` | Action category and observed outcome |
+| Context | `change_id`, `incident_id`, `source_device` | Change, incident, source device |
+| Quality | `timestamp_quality`, `capture_mode` | Timestamp reliability and command capture method |
 
-`actor_id` và `effective_account` không đồng nghĩa. Một kỹ sư tên An có thể dùng tài khoản quản trị dùng chung thông qua PAM. Nếu chỉ đối chiếu lịch của tài khoản dùng chung, hệ thống không biết ai thực hiện command hoặc người đó có đang trực hay không.
+`actor_id` and `effective_account` are not synonymous. An engineer named An might use a shared administrative account through PAM. Checking only the shared account's schedule leaves the system unaware who executed the command or whether that person was on shift.
 
-Một sự kiện chuẩn hóa minh họa:
+An illustrative normalized event:
 
 ```json
 {
@@ -84,74 +84,74 @@ Một sự kiện chuẩn hóa minh họa:
 }
 ```
 
-Nếu chính sách sử dụng múi giờ `Asia/Ho_Chi_Minh`, thời điểm thực thi ở trên tương ứng 18:15 theo giờ địa phương của chính sách. Trường `ingested_at` cho biết log đến chậm ba giây; nó không được dùng thay cho giờ thực thi.
+If policy uses the `Asia/Ho_Chi_Minh` timezone, the execution time above corresponds to 18:15 in policy local time. `ingested_at` shows the log arrived three seconds late; it must never substitute for execution time.
 
-`command_category` là nhãn do bước chuẩn hóa hoặc phân loại hành động cung cấp. Không nên nhận nhãn do bên gửi không đáng tin cậy tự khai rồi coi đó là sự thật. Khi thiếu khả năng phân loại, giữ trạng thái không xác định và cho người điều tra xem bằng chứng phù hợp quyền truy cập.
+`command_category` is a label supplied by normalization or action classification. Do not accept self-declared labels from untrusted senders as truth. When classification capability is lacking, retain an unknown state and allow investigators to view evidence per access permissions.
 
-## 4. Chuẩn hóa thời gian trước khi áp dụng quy tắc
+## 4. Normalizing time before applying rules
 
-### 4.1. Dùng thời điểm thực thi của từng command
+### 4.1. Use execution time of each command
 
-Giả sử một phiên PAM mở lúc 17:20, trong khi lịch thông thường kết thúc lúc 17:30. Command chạy lúc 17:40 vẫn nằm ngoài giờ dù phiên được mở trong giờ.
+Suppose a PAM session opens at 17:20, while normal hours end at 17:30. A command running at 17:40 is still after-hours even though the session opened during work hours.
 
-Tương tự, một phiên mở lúc 07:50 và command thực thi lúc 08:40 có thể nằm trong lịch bắt đầu lúc 08:30. Giờ mở phiên là ngữ cảnh bổ sung, không phải đại diện cho mọi command trong phiên.
+Similarly, a session opened at 07:50 with a command executed at 08:40 may fall inside a schedule starting at 08:30. Session open time is supplemental context, not a proxy for every command inside the session.
 
-Nếu nguồn chỉ có thời gian đăng nhập hoặc thời gian kết thúc phiên, hệ thống chỉ có thể đánh giá phiên. Không nên báo rằng đã xác định chính xác command ngoài giờ khi chưa có timestamp ở cấp command.
+If a source provides only login time or session end time, the system can evaluate only the session. Do not report having accurately identified after-hours commands without command-level timestamps.
 
-### 4.2. Giữ thời điểm tuyệt đối và múi giờ chính sách
+### 4.2. Preserve absolute instants and policy timezones
 
-Lưu thời điểm thực thi dưới dạng một instant có ý nghĩa tuyệt đối, chẳng hạn timestamp UTC có hậu tố `Z`. Khi đánh giá lịch, chuyển instant đó sang múi giờ do chính sách chỉ định.
+Store execution time as an instant with absolute meaning, such as a UTC timestamp with a `Z` suffix. When evaluating schedules, convert that instant into the policy-specified timezone.
 
-Không lấy múi giờ từ terminal của người dùng làm căn cứ cho quyền truy cập. Người vận hành có thể thay cấu hình máy cá nhân, trong khi lịch được phép cần xuất phát từ chính sách đã quản lý.
+Never take the timezone from a user's terminal as the basis for access rights. An operator can change personal machine settings, whereas permitted schedules must come from managed policies.
 
-Một bản ghi quyết định nên lưu:
+A decision record should retain:
 
-- Timestamp gốc và timestamp đã chuẩn hóa.
-- Múi giờ của chính sách.
-- Giờ địa phương đã dùng khi đối chiếu.
-- ID và phiên bản lịch.
-- Lý do chọn lịch đó cho danh tính và tài nguyên.
+- Raw timestamp and normalized timestamp.
+- Policy timezone.
+- Local time used during comparison.
+- Schedule ID and version.
+- Rationale for selecting that schedule for the identity and resource.
 
-Tên múi giờ theo vùng địa lý giúp mô tả chính sách theo giờ dân sự. Offset cố định như `+07:00` đủ biểu diễn một thời điểm cụ thể nhưng không thay thế đầy đủ một lịch khu vực có thể thay đổi offset theo mùa hoặc theo lịch sử.
+Regional timezone names express policies in civil time. Fixed offsets like `+07:00` suffice to represent a single instant, yet cannot fully replace a regional calendar whose offset can shift seasonally or historically.
 
-### 4.3. Ca qua nửa đêm và ngày nghỉ
+### 4.3. Overnight shifts and holidays
 
-Với ca từ 22:00 thứ Sáu đến 02:00 thứ Bảy, đoạn sau 00:00 thuộc ngày lịch thứ Bảy nhưng vẫn thuộc ca bắt đầu thứ Sáu. Quy tắc phải mô tả cách neo ca; không thể chỉ kiểm tra “thứ Sáu và giờ lớn hơn 22”.
+For a shift from 22:00 Friday to 02:00 Saturday, the portion after 00:00 falls on calendar Saturday yet still belongs to the shift starting Friday. Rules must specify how shifts are anchored; you cannot simply check "Friday and hour greater than 22."
 
-Một cách diễn đạt theo giờ địa phương:
+One way to express this in local time:
 
 ```text
-Nếu start < end:
-    thuộc ca khi ngày sự kiện là ngày bắt đầu ca
-    và start <= giờ sự kiện < end
+If start < end:
+    in shift when event date is shift start date
+    and start <= event time < end
 
-Nếu start > end:
-    thuộc ca nếu:
-      - đúng ngày bắt đầu ca và giờ sự kiện >= start
-      hoặc
-      - đúng ngày kế tiếp và giờ sự kiện < end
+If start > end:
+    in shift if:
+      - exact shift start date and event time >= start
+      or
+      - exact next date and event time < end
 
-Nếu start == end:
-    cấu hình không rõ nghĩa; không tự suy thành ca 24 giờ
+If start == end:
+    ambiguous configuration; do not silently infer a 24-hour shift
 ```
 
-Đối với ngày nghỉ, phải quyết định rõ ngày nghỉ đóng cả ngày dân sự hay hủy toàn bộ ca có ngày bắt đầu là ngày nghỉ. Hai cách có thể tạo kết quả khác nhau cho ca qua nửa đêm. Chọn một cách theo nhu cầu vận hành, ghi trong chính sách và đưa vào tập ví dụ kiểm chứng.
+For holidays, decide explicitly whether a holiday closes the entire civil day or cancels the entire shift whose start date falls on the holiday. The two rules can yield different outcomes for overnight shifts. Pick one per operational need, document it in policy, and include it in verification test cases.
 
-Một cửa sổ đã phê duyệt bằng hai instant cụ thể sẽ ít mơ hồ hơn một chuỗi mô tả như “đêm thứ Sáu”. Cần chuyển yêu cầu phê duyệt thành thời điểm bắt đầu và kết thúc rõ ràng trước khi áp dụng.
+An approved window expressed via two concrete instants is far less ambiguous than a descriptive string like "Friday night." Convert approval requests into explicit start and end instants before enforcement.
 
-### 4.4. Giờ mùa hè, log trễ và đồng hồ lệch
+### 4.4. Daylight saving time, late logs, and skewed clocks
 
-Ở khu vực có thay đổi giờ mùa hè, một giờ địa phương có thể không tồn tại hoặc xuất hiện hai lần. Khi sự kiện có instant đáng tin cậy, việc chuyển sang giờ địa phương vẫn xác định được thời điểm thực tế. Tuy nhiên, chính sách phải nói rõ một khung giờ lặp có bao phủ cả hai lần xuất hiện hay chỉ một lần.
+In regions observing daylight saving time (DST), a local hour may not exist or may occur twice. When an event has a trustworthy instant, converting to local time still identifies the exact instant. However, policy must clarify whether a repeated hour covers both occurrences or only one.
 
-Một lịch biểu diễn bằng giờ dân sự có thể bao phủ cả hai lần của giờ lặp. Nếu yêu cầu vận hành chỉ cho phép một lần cụ thể, hãy biểu diễn cửa sổ đó bằng instant hoặc offset đã xác minh.
+A schedule expressed in civil time might cover both occurrences of a repeated hour. If operational needs permit only one specific occurrence, express that window using instants or verified offsets.
 
-Với log đến muộn, đánh giá theo `event_time`, đồng thời gắn cờ độ trễ. Với timestamp không có offset hoặc múi giờ nguồn chưa được xác định, không tự gán múi giờ máy xử lý.
+For late-arriving logs, evaluate by `event_time` while attaching a latency flag. For timestamps lacking offsets or with unknown source timezones, do not assume the processing server's timezone.
 
-Nếu đồng hồ nguồn có dấu hiệu sai lệch hoặc timestamp nằm bất thường trong tương lai, trả về trạng thái chất lượng thời gian không đủ tin cậy. “Không đánh giá được” phải là một kết quả nhìn thấy được, không được âm thầm chuyển thành “trong giờ”.
+If a source clock shows signs of skew or timestamps lie anomalously in the future, return an untrusted time-quality state. "Unable to evaluate" must be a visible outcome, never silently turned into "in-hours."
 
-## 5. Biểu diễn chính sách và ngoại lệ
+## 5. Representing policies and exceptions
 
-Một chính sách minh họa cho nhóm quản trị ứng dụng:
+An illustrative policy for an application operations team:
 
 ```yaml
 policy_id: pam-app-operators-hours
@@ -179,11 +179,11 @@ exception_requirements:
   require_active_at_event_time: true
 ```
 
-Đây là cấu trúc minh họa cho bài học, không phải schema của một sản phẩm PAM cụ thể.
+This is an illustrative structure for the lesson, not the schema of a specific PAM product.
 
-Với khoảng `[08:30, 17:30)`, command đúng 08:30 thuộc lịch; command đúng 17:30 nằm ngoài lịch. Dùng nhất quán khoảng bao gồm đầu và loại trừ cuối giúp tránh việc hai cửa sổ liền nhau cùng nhận một thời điểm biên.
+With interval `[08:30, 17:30)`, a command at exactly 08:30 belongs to the schedule; a command at exactly 17:30 is outside the schedule. Consistently using start-inclusive, end-exclusive intervals avoids adjacent windows both claiming a boundary timestamp.
 
-Một ngoại lệ bảo trì cần cụ thể hơn việc có một mã phiếu:
+A maintenance exception needs more specificity than merely carrying a ticket ID:
 
 ```yaml
 exception_id: exception-demo-42
@@ -201,61 +201,61 @@ approval:
 revoked_at: null
 ```
 
-Ngoại lệ trên chỉ bao phủ đúng người, đúng tài nguyên và đúng nhóm hành động, trong khoảng 18:30 đến trước 19:30 theo múi giờ chính sách. Command lúc 18:15 không được bao phủ. Command trên tài nguyên khác cũng không được bao phủ.
+The exception above covers only the exact person, resource, and action group, from 18:30 until before 19:30 in the policy timezone. A command at 18:15 is not covered. Commands on other resources are also not covered.
 
-Hệ thống thực tế cần kiểm tra nguồn phê duyệt có thẩm quyền, người phê duyệt có phù hợp quy tắc phân tách nhiệm vụ và ngoại lệ có bị thu hồi hay không. Người dùng chỉ nhập một `change_id` vào phiên chưa đủ chứng minh quyền thực hiện.
+Real systems must check authoritative approval sources, whether the approver satisfies separation-of-duties rules, and whether the exception was revoked. A user merely typing a `change_id` into a session is insufficient to prove execution rights.
 
-Khi xử lý log trễ hoặc phát lại dữ liệu, hãy xác định rõ chính sách đang trả lời câu hỏi nào:
+When processing late logs or replaying data, clarify which question the policy is answering:
 
-- “Tại thời điểm command chạy, người dùng có ngoại lệ hợp lệ không?” cần trạng thái phê duyệt và thu hồi tại thời điểm đó.
-- “Nếu cùng hành vi xảy ra bây giờ thì có được phép không?” sử dụng chính sách hiện tại và là một phép mô phỏng khác.
+- "At command execution time, did the user hold a valid exception?" requires approval and revocation states as of that time.
+- "If the same behavior happened now, would it be permitted?" uses current policy and is a separate simulation.
 
-Không trộn hai kết quả rồi đưa ra kết luận kiểm toán. Phê duyệt được bổ sung sau sự kiện có thể là một ghi chú xử lý, nhưng không làm thay đổi sự thật rằng tại lúc thực thi chưa có phê duyệt tương ứng.
+Do not mix the two results to produce audit conclusions. A post-event retroactive approval can serve as a handling note, yet does not alter the fact that no corresponding approval existed at execution time.
 
-## 6. Luồng phát hiện từ command đến cảnh báo
+## 6. Detection flow from command to alert
 
 ```mermaid
 flowchart TD
-    A[Nhận command event] --> B[Chuẩn hóa danh tính, tài nguyên, thời gian]
-    B --> C{Đủ dữ liệu đáng tin cậy?}
-    C -->|Không| D[UNKNOWN và lý do thiếu dữ liệu]
-    C -->|Có| E[Chọn chính sách có hiệu lực tại event time]
-    E --> F{Trong lịch thông thường?}
-    F -->|Có| G[IN_BASELINE]
-    F -->|Không| H[Đối chiếu ngoại lệ đúng phạm vi]
-    H --> I{Ngoại lệ hợp lệ?}
-    I -->|Có| J[OUTSIDE_BASELINE_APPROVED]
-    I -->|Không| K[OUTSIDE_BASELINE_UNAPPROVED]
-    D --> L[Lưu bằng chứng và đánh giá rủi ro]
+    A[Receive command event] --> B[Normalize identity, resource, time]
+    B --> C{Sufficient reliable data?}
+    C -->|No| D[UNKNOWN and missing-data reason]
+    C -->|Yes| E[Select policy active at event time]
+    E --> F{Inside normal schedule?}
+    F -->|Yes| G[IN_BASELINE]
+    F -->|No| H[Check scoped exceptions]
+    H --> I{Valid exception?}
+    I -->|Yes| J[OUTSIDE_BASELINE_APPROVED]
+    I -->|No| K[OUTSIDE_BASELINE_UNAPPROVED]
+    D --> L[Store evidence and assess risk]
     G --> L
     J --> L
     K --> L
-    L --> M[Điều tra hoặc phản ứng theo chính sách]
+    L --> M[Investigate or respond per policy]
 ```
 
-### 6.1. Thứ tự xử lý
+### 6.1. Processing sequence
 
-Bước đầu là xác minh timestamp, danh tính và tài nguyên. Nếu chưa định danh được người thực hiện hoặc không có lịch phù hợp, trả về `UNKNOWN` kèm lý do.
+The first step validates timestamp, identity, and resource. If the actor cannot be identified or no matching schedule exists, return `UNKNOWN` with rationale.
 
-Sau đó chọn chính sách. Một người có thể thuộc nhiều nhóm; nếu nhiều chính sách cùng khớp nhưng mâu thuẫn, cần quy tắc ưu tiên đã định trước. Không tùy tiện chọn chính sách đầu tiên từ kết quả truy vấn.
+Next, select the policy. One person may belong to multiple groups; if multiple policies match and conflict, apply a predefined precedence rule. Do not arbitrarily pick the first policy returned by a query.
 
-Tiếp theo, đối chiếu lịch thông thường và ngoại lệ. Ngoại lệ phải đúng phạm vi và có hiệu lực tại thời điểm command. Chỉ sau khi có kết quả thời gian mới kết hợp các tín hiệu khác để đặt mức độ cảnh báo.
+Next, compare against the normal schedule and exceptions. Exceptions must match scope and be active at command time. Only after obtaining timing results should other signals be combined to set alert severity.
 
-Cuối cùng, ghi một bản đánh giá có thể truy lại. Nếu sau này thay đổi lịch, bản đánh giá cũ vẫn cần giải thích được vì sao hệ thống đã đưa ra quyết định ở thời điểm xử lý.
+Finally, record a traceable evaluation. If schedules change later, old evaluations must still explain why the system reached its decision at processing time.
 
-### 6.2. Chống lặp và xử lý lại
+### 6.2. Deduplication and reprocessing
 
-Một nguồn có thể gửi lại cùng command event. Khử trùng theo ID ổn định kết hợp định danh nguồn, không chỉ theo chuỗi command và timestamp. Hai command giống nhau trong cùng một giây có thể là hai lần thực thi thật.
+A source may resend the same command event. Deduplicate using stable IDs combined with source identifiers, not solely by command string and timestamp. Two identical commands within the same second can be two real executions.
 
-Nếu đánh giá lại khi bổ sung dữ liệu hoặc đổi quy tắc, giữ phiên bản đánh giá và quan hệ với sự kiện gốc. Tránh tạo nhiều cảnh báo độc lập cho cùng một sự kiện chỉ vì pipeline được chạy lại.
+If re-evaluating upon supplemental data or rule changes, preserve evaluation versions and links to original events. Avoid creating multiple independent alerts for the same event simply because the pipeline re-ran.
 
-Khi command đến sai thứ tự, vẫn dùng thời điểm xảy ra của nó. Phát hiện muộn cần ghi rõ độ trễ và tác động: một command xảy ra hai giờ trước không đồng nghĩa phiên hiện tại vẫn đang mở để có thể ngắt.
+When commands arrive out of order, still use their occurrence time. Late detections must state latency and impact explicitly: a command occurring two hours ago does not mean the session is still open to be terminated.
 
-## 7. Ví dụ Java: phân loại lịch và ngoại lệ có phạm vi
+## 7. Java example: schedule classification and scoped exceptions
 
-Ví dụ dưới đây dùng các kiểu ngày giờ của Java để minh họa một lịch hành chính ban ngày và một ngoại lệ đã được hệ thống tin cậy xác nhận. Ví dụ không kết nối PAM, không thực thi command và không tự cấp quyền.
+The example below uses Java date/time types to illustrate a daytime office schedule and an exception verified by a trusted system. The example does not connect to PAM, execute commands, or self-grant privileges.
 
-Phạm vi ví dụ cố ý giới hạn ở lịch `start < end`, một danh tính đã chuẩn hóa, một tài nguyên và một loại command. Lịch trực qua nửa đêm, lịch sử phê duyệt, lựa chọn chính sách và đánh giá mức độ rủi ro cần được xử lý ở các thành phần tương ứng trong hệ thống thực tế.
+Scope is intentionally limited to `start < end` schedules, one normalized identity, one resource, and one command type. Overnight shifts, approval history, policy selection, and risk assessment must be handled in corresponding components in real systems.
 
 ```java
 import java.time.DayOfWeek;
@@ -416,7 +416,7 @@ public class AfterHoursCommandDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 IN_BASELINE
@@ -425,30 +425,30 @@ OUTSIDE_BASELINE_APPROVED
 OUTSIDE_BASELINE_UNAPPROVED
 ```
 
-Ở trường hợp thứ ba, command xảy ra lúc 18:45, nằm ngoài lịch hành chính nhưng trong ngoại lệ đúng phạm vi. Trường hợp thứ tư giữ nguyên thời điểm và người thực hiện, chỉ đổi tài nguyên; ngoại lệ không còn bao phủ.
+In the third case, the command occurs at 18:45, outside office hours yet inside a properly scoped exception. The fourth case keeps the same time and actor, changing only the resource; the exception no longer covers it.
 
-Giá trị `approvedAtEventTime` không phải dữ liệu người dùng tự nhập. Thành phần phân giải ngoại lệ phải xác định nó từ nguồn phê duyệt tin cậy và trạng thái lịch sử. Nếu không truy cập được nguồn này, cần biểu diễn “chưa xác minh được ngoại lệ” trong mô hình kết quả thực tế; không được mặc định coi danh sách ngoại lệ rỗng là bằng chứng chắc chắn chưa từng có phê duyệt.
+`approvedAtEventTime` is not user-entered data. The exception resolution component must determine it from trusted approval sources and historical states. If that source is unreachable, represent "unable to verify exception" in the actual result model; never default an empty exception list to proof that no approval ever existed.
 
-Tương tự, `IN_BASELINE` chỉ nói về lịch. Ví dụ không kiểm tra JIT grant, tính hợp lệ của phiên, quyền truy cập hay mức độ nhạy cảm của command. Những kiểm tra đó vẫn cần thực hiện độc lập.
+Likewise, `IN_BASELINE` speaks only to schedule. The example does not verify JIT grants, session validity, access rights, or command sensitivity. Those checks must still run independently.
 
-## 8. Từ tín hiệu thời gian đến mức độ ưu tiên
+## 8. From timing signals to priority level
 
-Ngoài giờ thường là một yếu tố tăng mức cần chú ý. Mức ưu tiên còn phụ thuộc môi trường, loại hành động, nguồn truy cập và sự phù hợp với nhiệm vụ.
+After-hours is typically a factor elevating attention. Priority also depends on environment, action type, access source, and alignment with duties.
 
-| Tình huống minh họa | Kết quả thời gian | Hướng xử lý |
+| Illustrative scenario | Timing outcome | Handling direction |
 |---|---|---|
-| Đọc trạng thái trong cửa sổ bảo trì đúng phạm vi | Ngoài lịch, có ngoại lệ | Lưu bằng chứng và tiếp tục các kiểm tra khác |
-| Đọc trạng thái ngoài lịch, chưa có ngữ cảnh công việc | Ngoài lịch, chưa có ngoại lệ xác minh | Yêu cầu người trực xác minh danh tính và mục đích |
-| Thay đổi quyền nhạy cảm ngoài lịch, grant đã hết hạn | Ngoài lịch cùng vi phạm quyền | Ưu tiên cao theo chính sách ứng phó |
-| Workload chạy đúng lịch tự động đã đăng ký | Trong lịch workload | Đánh giá hành vi và danh tính máy như bình thường |
-| Timestamp không đáng tin cậy trên tài nguyên quan trọng | Không đánh giá được lịch | Điều tra chất lượng log cùng các tín hiệu hiện có |
-| Break-glass đang được kích hoạt hợp lệ | Theo chính sách khẩn cấp | Theo dõi tăng cường và hậu kiểm riêng |
+| Status read during scoped maintenance window | Out of schedule, has exception | Retain evidence and continue other checks |
+| Status read out of schedule, no work context yet | Out of schedule, no verified exception | Request responder verify identity and purpose |
+| Sensitive privilege change out of schedule, expired grant | Out of schedule plus privilege violation | High priority per response policy |
+| Workload running per registered automation schedule | Within workload schedule | Evaluate behavior and host identity normally |
+| Untrusted timestamp on critical resource | Unable to evaluate schedule | Investigate log quality alongside available signals |
+| Validly activated break-glass | Per emergency policy | Heightened monitoring and separate post-audit |
 
-Các mức ưu tiên cụ thể do tổ chức quy định; bảng không phải bộ ngưỡng chung cho mọi hệ thống.
+Concrete priority levels are defined by the organization; this table is not a universal threshold set for every system.
 
-Có thể dùng điểm tổng hợp để xếp thứ tự điều tra, nhưng phải giữ các thành phần lý do. Một con số đơn lẻ khó giải thích vì sao hai command được xử lý khác nhau.
+Composite scores can order investigations, yet component reasons must be preserved. A single number poorly explains why two commands are handled differently.
 
-Ví dụ:
+Example:
 
 ```text
 reason_codes:
@@ -458,15 +458,15 @@ reason_codes:
   - JIT_GRANT_EXPIRED
 ```
 
-Mã `NO_SCOPED_EXCEPTION_CONFIRMED` chỉ phù hợp khi đã kiểm tra đầy đủ nguồn ngoại lệ tin cậy. Nếu nguồn bị lỗi, dùng một lý do riêng như `EXCEPTION_LOOKUP_UNAVAILABLE`, để người trực không nhầm lỗi hạ tầng thành vi phạm của người dùng.
+`NO_SCOPED_EXCEPTION_CONFIRMED` is appropriate only after thoroughly checking trusted exception sources. If the source errors out, use a distinct code such as `EXCEPTION_LOOKUP_UNAVAILABLE` so responders do not mistake infrastructure errors for user violations.
 
-Không giảm mức rủi ro của hành động nhạy cảm xuống thấp chỉ vì có lịch bảo trì. Ngoại lệ thời gian không thay thế quyền thực hiện command đó.
+Do not downgrade the risk of a sensitive action to low merely because a maintenance schedule exists. Time exceptions do not replace authorization to execute that command.
 
-## 9. Phản ứng trong hệ thống PAM
+## 9. Response within a PAM system
 
-### 9.1. Thông tin cần có trong cảnh báo
+### 9.1. Information needed inside an alert
 
-Một cảnh báo hữu ích giúp người trực hiểu ngay chuyện gì xảy ra và đối chiếu được bằng chứng:
+A useful alert helps responders immediately grasp what happened and verify evidence:
 
 ```yaml
 alert_type: PAM_COMMAND_OUTSIDE_BASELINE
@@ -478,7 +478,7 @@ resource_id: app-prod-01
 event_time: "2026-11-23T11:15:00Z"
 policy_timezone: Asia/Ho_Chi_Minh
 local_event_time: "2026-11-23T18:15:00+07:00"
-baseline_description: "Thứ Hai–Thứ Sáu, [08:30, 17:30)"
+baseline_description: "Monday–Friday, [08:30, 17:30)"
 policy_id: pam-app-operators-hours
 policy_version: 7
 schedule_result: OUTSIDE_BASELINE_UNAPPROVED
@@ -488,129 +488,129 @@ reason_codes:
 evidence_reference: evidence-demo-001
 ```
 
-Nội dung này là dữ liệu minh họa. Trong triển khai, liên kết bằng chứng cần được kiểm soát truy cập; cảnh báo qua kênh phổ thông không nên chứa credential, token hoặc toàn bộ tham số có thể mang dữ liệu nhạy cảm.
+This content is illustrative data. In deployment, evidence links must be access-controlled; alerts over general channels should not contain credentials, tokens, or full parameters that could carry sensitive data.
 
-### 9.2. Chọn phản ứng theo quyền hạn và khả năng quan sát
+### 9.2. Choosing responses by authority and observability
 
-Có thể bắt đầu bằng ghi nhận và cảnh báo, sau đó tăng dần mức tự động hóa khi lịch và ngoại lệ đủ tin cậy. Các hành động như yêu cầu xác minh bổ sung, thu hồi grant hoặc kết thúc phiên cần tuân theo chính sách ứng phó đã được phê duyệt.
+You can start with logging and alerting, then gradually raise automation as schedules and exceptions prove reliable. Actions such as requiring step-up verification, revoking grants, or terminating sessions must follow approved response policies.
 
-Cần phân biệt phát hiện sau thực thi với kiểm soát trước thực thi:
+Distinguish post-execution detection from pre-execution control:
 
-- Log command được gửi sau khi command chạy chỉ hỗ trợ phát hiện và phản ứng tiếp theo. Cảnh báo không thể hoàn tác hành động đã xảy ra.
-- Muốn chặn trước khi thực thi cần một điểm cưỡng chế phù hợp trên đường thực hiện hành động và có dữ liệu để quyết định đúng lúc.
-- Thu hồi quyền trong kho cấp phát chưa chắc kết thúc một phiên hoặc token đang có hiệu lực. Phải biết cơ chế của tài nguyên đích và kiểm tra kết quả thực tế.
+- Command logs sent after a command runs support only detection and subsequent response. Alerts cannot undo actions that already occurred.
+- Blocking before execution requires an appropriate enforcement point on the action execution path and timely data to decide.
+- Revoking privileges in a vault/provisioning store may not end an active session or valid token. You must know target-resource mechanisms and verify actual outcomes.
 
-Một command đọc thông tin ngoài giờ không nên luôn dẫn đến ngắt phiên ngay lập tức. Với hành động nhạy cảm, phiên không xác định người thực hiện hoặc dấu hiệu chiếm quyền, chính sách có thể yêu cầu phản ứng mạnh hơn.
+An after-hours read-only command should not always trigger immediate session termination. For sensitive actions, unattributed sessions, or signs of takeover, policy may require stronger responses.
 
-Đối với tài khoản dịch vụ, ngắt đột ngột có thể gây gián đoạn workload. Chọn phản ứng phù hợp với loại danh tính, mức rủi ro và phương án vận hành đã được xác lập.
+For service accounts, abrupt termination can disrupt workloads. Choose responses suited to identity type, risk level, and established operational procedures.
 
-### 9.3. Trình tự điều tra
+### 9.3. Investigation sequence
 
-Người trực nên nối sự kiện với phiên PAM, xác nhận người thực hiện và đối chiếu lịch trực hoặc thay đổi tại thời điểm sự kiện. Sau đó kiểm tra grant, phạm vi command, tài nguyên và các sự kiện trước/sau có liên quan.
+Responders should join the event to the PAM session, confirm the actor, and reconcile on-call or change schedules at event time. Next, verify grants, command scope, resources, and relevant preceding/following events.
 
-Khi xác định hoạt động hợp lệ, ghi rõ căn cứ và nguyên nhân hệ thống chưa nhận biết được ngoại lệ. Khi xác định vi phạm, ghi lại hành động ứng phó và kết quả xác minh.
+When confirming legitimate activity, document rationale and why the system did not recognize an exception. When confirming a violation, document response actions and verification outcomes.
 
-Không dùng kết quả đóng cảnh báo để tự động mở rộng lịch vĩnh viễn. Một lần làm việc muộn được chấp nhận không đồng nghĩa mọi command tương lai cùng giờ đều được phép.
+Do not use alert-closure outcomes to permanently auto-expand schedules. One accepted late work session does not mean all future commands at the same hour are permitted.
 
-## 10. Hạn chế nhiễu mà không làm mất tín hiệu
+## 10. Limiting noise without losing signals
 
-### 10.1. Ngoại lệ hẹp, có thời hạn
+### 10.1. Narrow, time-bounded exceptions
 
-Ưu tiên ngoại lệ theo một danh tính, một tập tài nguyên và một tập hành động xác định. Tránh cấu hình “bỏ qua mọi hoạt động của nhóm quản trị sau giờ làm”, vì điều đó loại bỏ chính tín hiệu cần quan sát.
+Prefer exceptions scoped to one identity, one resource set, and one action set. Avoid configuring "ignore all admin group activity after hours," as that removes the exact signal needing observation.
 
-Ngoại lệ cần người chịu trách nhiệm, thời điểm hết hạn và lý do. Khi hết thời hạn, tự kết thúc hiệu lực theo chính sách. Nếu công việc lặp lại thường xuyên, xem xét sửa lịch chính thức qua quy trình quản lý thay đổi thay vì gia hạn ngoại lệ không giới hạn.
+Exceptions need an accountable owner, expiration time, and rationale. Upon expiration, validity ends automatically per policy. If work recurs frequently, consider modifying official schedules via change management rather than extending exceptions indefinitely.
 
-### 10.2. Lịch sử hành vi chỉ là nguồn tham khảo
+### 10.2. Behavioral history is only a reference
 
-Nếu một người thường xuyên chạy command lúc 23:00, đó là bằng chứng về thói quen, không tự động là bằng chứng được phép.
+If someone frequently runs commands at 23:00, that is evidence of habit, not automatic proof of authorization.
 
-Có thể dùng lịch sử để đề xuất rà soát lịch trực hoặc xác định mức độ khác thường so với chính người dùng. Tuy nhiên, cần tách lịch được phê duyệt khỏi baseline thống kê. Hành vi không được phép không nên dần trở thành hợp lệ chỉ vì đã xuất hiện nhiều lần.
+History can inform schedule reviews or measure deviation relative to the user themselves. However, separate approved schedules from statistical baselines. Unauthorized behavior must not gradually become valid simply through repetition.
 
-### 10.3. Nhóm cảnh báo nhưng giữ từng command
+### 10.3. Group alerts while preserving individual commands
 
-Một phiên có hàng trăm command ngoài giờ có thể tạo quá nhiều thông báo. Có thể nhóm theo phiên, danh tính, tài nguyên và khoảng thời gian phù hợp để giảm số thông báo.
+A session with hundreds of after-hours commands can generate excessive notifications. Group by session, identity, resource, and appropriate time interval to reduce notification volume.
 
-Nhóm cảnh báo không đồng nghĩa xóa bằng chứng. Giữ thời điểm đầu/cuối, số lượng sự kiện, các loại hành động và liên kết đến từng command. Một hành động nhạy cảm mới trong nhóm cần có khả năng nâng mức ưu tiên dù nhóm đã được thông báo trước đó.
+Grouping alerts does not mean deleting evidence. Keep start/end timestamps, event counts, action categories, and links to individual commands. A new sensitive action inside the group must be able to elevate priority even if the group was notified earlier.
 
-Khoảng nhóm cũng không phải cửa sổ được phép. Nó chỉ là cách trình bày cho vận hành.
+Grouping intervals are also not permitted windows. They are solely an operational presentation technique.
 
-## 11. Bộ tình huống biên cần dự liệu
+## 11. Edge-case test scenarios to anticipate
 
-Bảng sau sử dụng lịch hành chính `Asia/Ho_Chi_Minh`, thứ Hai đến thứ Sáu, `[08:30, 17:30)`, trừ khi tình huống ghi khác.
+The table below uses the `Asia/Ho_Chi_Minh` office schedule, Monday through Friday, `[08:30, 17:30)`, unless noted otherwise.
 
-| Tình huống | Kết quả mong đợi | Điều cần bảo toàn |
+| Scenario | Expected outcome | What to preserve |
 |---|---|---|
-| Command thứ Hai lúc 08:29:59 | Ngoài lịch | Không làm tròn thành 08:30 |
-| Command thứ Hai đúng 08:30:00 | Trong lịch | Bao gồm đầu khoảng |
-| Command thứ Hai đúng 17:30:00 | Ngoài lịch | Loại trừ cuối khoảng |
-| Phiên mở 17:20, command chạy 17:40 | Ngoài lịch | Dùng giờ command |
-| Command lúc 16:00, log đến 20:00 cùng ngày | Trong lịch, có độ trễ | Giữ cả event time và ingestion time |
-| Command vào ngày nghỉ đã cấu hình | Ngoài lịch thông thường | Dùng đúng phiên bản lịch nghỉ |
-| Command 18:45, ngoại lệ 18:30–19:30 đúng phạm vi | Ngoài lịch, có ngoại lệ | Không đổi thành trong baseline |
-| Cùng thời điểm, tài nguyên khác ngoại lệ | Ngoài lịch, không được ngoại lệ bao phủ | Đối chiếu resource ID |
-| Command đúng thời điểm kết thúc ngoại lệ | Không còn được ngoại lệ bao phủ | Loại trừ cuối khoảng |
-| Timestamp thiếu offset và nguồn chưa có múi giờ | Không đánh giá được | Không đoán múi giờ |
-| Nguồn phê duyệt không truy cập được | Chưa xác minh được ngoại lệ | Không kết luận chắc chắn thiếu phê duyệt |
-| Hai nguồn gửi lại cùng một event ID của cùng nguồn gốc | Một sự kiện, xử lý chống lặp | Không nhân số command thực tế |
-| Tài khoản workload chạy theo lịch riêng | Dùng lịch workload | Không dùng lịch hành chính của người sở hữu |
-| Ca 22:00–02:00, command 01:00 ngày kế tiếp | Theo phần đuôi ca, nếu lịch cho phép | Neo ca và quy tắc ngày nghỉ |
-| Giờ địa phương lặp do đổi giờ mùa hè | Theo quy tắc đã công bố | Giữ instant và offset của sự kiện |
+| Monday command at 08:29:59 | Out of schedule | Do not round up to 08:30 |
+| Monday command at exact 08:30:00 | In schedule | Inclusive interval start |
+| Monday command at exact 17:30:00 | Out of schedule | Exclusive interval end |
+| Session opened 17:20, command ran 17:40 | Out of schedule | Use command time |
+| Command at 16:00, log arrived 20:00 same day | In schedule, lagged | Retain both event time and ingestion time |
+| Command on a configured holiday | Outside normal schedule | Use exact holiday-calendar version |
+| Command 18:45, scoped exception 18:30–19:30 | Out of schedule, has exception | Do not flip to in-baseline |
+| Same time, resource outside exception | Out of schedule, uncovered by exception | Verify resource ID |
+| Command at exact exception end time | No longer covered by exception | Exclusive interval end |
+| Timestamp missing offset and source lacks timezone | Unable to evaluate | Do not guess timezone |
+| Approval source unreachable | Exception not yet verified | Do not definitively conclude approval absent |
+| Two sources resend same event ID from same origin | One event, deduplicated | Do not multiply real command counts |
+| Workload account runs on its own schedule | Use workload schedule | Do not use owner's business-hours schedule |
+| Shift 22:00–02:00, command 01:00 next day | Inside shift tail, if schedule permits | Shift anchor and holiday rule |
+| Repeated local hour due to DST transition | Per published rule | Retain event instant and offset |
 
-Nếu lịch không tồn tại hoặc xung đột, kết quả cần nêu nguyên nhân. Không thể đánh giá đúng ngoài giờ nếu chưa xác định được lịch được phép.
+If schedules are missing or conflicting, outputs must state the reason. After-hours cannot be evaluated accurately without establishing the permitted schedule.
 
-## 12. Bằng chứng và đo lường hiệu quả
+## 12. Evidence and effectiveness measurement
 
-Để phục vụ kiểm toán và ứng phó sự cố, lưu liên kết giữa command gốc, dữ liệu chuẩn hóa và quyết định. Thông tin quan trọng gồm timestamp, danh tính, tài khoản hiệu lực, phiên, grant, tài nguyên, kết quả command, chính sách và trạng thái ngoại lệ đã dùng.
+For auditing and incident response, preserve linkage among raw commands, normalized data, and decisions. Key details include timestamps, identity, effective account, session, grant, resource, command outcome, policy, and exception state used.
 
-Khi cần lưu command đầy đủ, kiểm soát quyền truy cập vì tham số có thể chứa dữ liệu nhạy cảm. Có thể dùng bản đã che dữ liệu để gửi cảnh báo và bản bằng chứng được bảo vệ để điều tra. Việc che dữ liệu cần được ghi nhận; không âm thầm thay thế chứng cứ gốc rồi tuyên bố hai bản giống nhau.
+When full commands must be stored, enforce access controls because parameters can carry sensitive data. Redacted versions can be used for alerts while protected evidence serves investigations. Redaction must be logged; never silently replace raw evidence and claim the two versions are identical.
 
-Các chỉ số nên giúp nhìn thấy cả hiệu quả phát hiện và chất lượng dữ liệu:
+Metrics should surface both detection effectiveness and data quality:
 
-| Chỉ số | Cách hiểu |
+| Metric | Interpretation |
 |---|---|
-| Tỷ lệ command đánh giá được lịch | Số command có kết quả xác định chia tổng command trong phạm vi |
-| Tỷ lệ `UNKNOWN` theo lý do | Chỉ ra thiếu timestamp, lịch, danh tính hoặc nguồn ngoại lệ |
-| Độ trễ phát hiện | Khoảng từ event time đáng tin cậy đến khi tạo phát hiện |
-| Tỷ lệ cảnh báo được xác nhận vi phạm | Cần kết quả điều tra, không suy từ mức ưu tiên ban đầu |
-| Ngoại lệ hết hạn nhưng còn được sử dụng | Chỉ ra lỗi đồng bộ hoặc lỗi áp dụng thời hạn |
-| Tỷ lệ cảnh báo hợp lệ về nghiệp vụ nhưng thiếu ngữ cảnh | Giúp cải thiện tích hợp lịch trực và quản lý thay đổi |
+| Schedule-evaluable command rate | Commands with deterministic outcome divided by total in-scope commands |
+| `UNKNOWN` rate by reason | Pinpoints missing timestamps, schedules, identities, or exception sources |
+| Detection latency | Interval from trusted event time to detection generation |
+| Confirmed-violation alert rate | Requires investigation outcomes, not inferred from initial priority |
+| Expired exceptions still in use | Indicates synchronization errors or duration-enforcement bugs |
+| Business-valid alerts lacking context | Helps improve on-call and change-management integrations |
 
-Không chỉ đo số cảnh báo giảm đi. Số cảnh báo giảm vì mất log hoặc mở ngoại lệ quá rộng là kết quả xấu dù bảng điều khiển có vẻ yên tĩnh hơn.
+Do not measure only declining alert counts. Fewer alerts due to dropped logs or overly broad exceptions is a bad outcome even if dashboards look quieter.
 
-Khi tính độ trễ, tách riêng sự kiện có đồng hồ nguồn không đáng tin cậy. Giá trị âm hoặc quá lớn có thể phản ánh lỗi timestamp, không phải tốc độ thực của bộ phát hiện.
+When computing latency, separate events with untrusted source clocks. Negative or huge values may reflect timestamp bugs rather than true detector speed.
 
-## 13. Bài tập vận dụng
+## 13. Applied exercise
 
-Một nhóm quản trị ứng dụng làm việc thứ Hai đến thứ Sáu từ 08:30 đến trước 17:30 theo `Asia/Ho_Chi_Minh`. Người dùng `user-an` có một ngoại lệ đọc trạng thái trên `app-prod-01` từ 18:30 đến trước 19:30 ngày 23/11/2026. Nguồn phê duyệt đã được xác minh và chưa bị thu hồi trong khoảng đó.
+An application operations team works Monday through Friday from 08:30 to before 17:30 `Asia/Ho_Chi_Minh`. User `user-an` holds a status-read exception on `app-prod-01` from 18:30 to before 19:30 on 2026-11-23. The approval source is verified and unrevoked during that interval.
 
-Xem các sự kiện sau:
+Review these events:
 
-| Sự kiện | Thời điểm địa phương | Tài nguyên và ngữ cảnh |
+| Event | Local time | Resource and context |
 |---|---|---|
-| A | 17:29 | Đọc trạng thái trên `app-prod-01` |
-| B | 17:40 | Cùng phiên đã mở lúc 17:00, đọc trạng thái trên `app-prod-01` |
-| C | 18:45 | Đọc trạng thái trên `app-prod-01` |
-| D | 18:45 | Đọc trạng thái trên `db-prod-02` |
-| E | 19:30 | Đọc trạng thái trên `app-prod-01` |
-| F | Không xác định | Log chỉ có chuỗi giờ không offset, chưa xác định múi giờ nguồn |
+| A | 17:29 | Status read on `app-prod-01` |
+| B | 17:40 | Same session opened at 17:00, status read on `app-prod-01` |
+| C | 18:45 | Status read on `app-prod-01` |
+| D | 18:45 | Status read on `db-prod-02` |
+| E | 19:30 | Status read on `app-prod-01` |
+| F | Unknown | Log has only a time string without offset; source timezone unknown |
 
-Hãy phân loại kết quả thời gian, chỉ ra lý do và đề xuất thông tin cần đưa vào cảnh báo.
+Classify timing outcomes, state reasons, and propose information to include in alerts.
 
-Hướng giải thích:
+Explanation guide:
 
-- A nằm trong baseline; các kiểm tra quyền và hành vi vẫn áp dụng.
-- B nằm ngoài baseline vì xét thời điểm command 17:40, không xét riêng giờ mở phiên.
-- C nằm ngoài baseline nhưng được ngoại lệ đúng phạm vi bao phủ.
-- D nằm ngoài baseline và ngoại lệ không bao phủ tài nguyên này.
-- E nằm ngoài baseline và ở đúng cuối khoảng nên ngoại lệ đã hết hiệu lực.
-- F cần `UNKNOWN` cùng lý do thiếu ngữ cảnh thời gian; chưa đủ dữ liệu để kết luận trong hoặc ngoài giờ.
+- A is within baseline; privilege and behavioral checks still apply.
+- B is outside baseline because command time 17:40 is evaluated, not session open time alone.
+- C is outside baseline yet covered by the scoped exception.
+- D is outside baseline and the exception does not cover this resource.
+- E is outside baseline and sits right at interval end, so the exception has expired.
+- F requires `UNKNOWN` with reason missing time context; insufficient data to conclude in-hours or after-hours.
 
-Nếu thêm một sự kiện lúc 18:45 nhưng loại hành động khác với đọc trạng thái, cần kiểm tra phạm vi hành động của ngoại lệ. Có cùng người, cùng máy và cùng giờ chưa đủ để được bao phủ.
+If another event is added at 18:45 with an action type different from status reading, verify the exception's action scope. Matching person, host, and hour alone is insufficient for coverage.
 
-## 14. Những điểm cần ghi nhớ
+## 14. Key takeaways
 
-Phát hiện command ngoài giờ bắt đầu từ lịch được phép, không bắt đầu từ một con số giờ cố định áp dụng cho mọi người. Lịch phải gắn với danh tính, tài nguyên, múi giờ và loại công việc.
+After-hours command detection starts from permitted schedules, not from one fixed hour applied universally to everyone. Schedules must bind to identity, resource, timezone, and work type.
 
-Đánh giá từng command theo thời điểm thực thi đáng tin cậy. Giữ riêng kết quả ngoài baseline, ngoại lệ đã xác minh và các dấu hiệu rủi ro khác. Khi dữ liệu không đủ, trả về trạng thái chưa xác định có lý do.
+Evaluate each command by its reliable execution time. Keep outside-baseline outcomes, verified exceptions, and other risk indicators separate. When data is insufficient, return an undetermined state with rationale.
 
-Trong PAM, tín hiệu này chỉ phát huy tác dụng khi nối được với phiên, grant JIT, phạm vi thao tác, lịch trực hoặc thay đổi và bằng chứng. Kết quả tốt là một quyết định có thể giải thích và điều tra, cùng phản ứng tương xứng với rủi ro của hành động.
+In PAM, this signal becomes effective only when joined with sessions, JIT grants, operation scope, on-call or change schedules, and evidence. A good result is an explainable, investigable decision paired with a response proportional to the action's risk.

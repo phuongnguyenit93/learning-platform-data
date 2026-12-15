@@ -1,228 +1,228 @@
-# Negative security test: kiểm chứng hành vi bảo mật khi điều kiện không được phép
+# Negative security tests: verifying security behavior under unauthorized conditions
 
-## 1. Negative security test là gì?
+## 1. What is a negative security test?
 
-Negative security test là kiểm thử được thiết kế từ những điều kiện hoặc hành vi mà hệ thống không được cho phép, nhằm kiểm chứng rằng yêu cầu bảo mật vẫn được giữ.
+A negative security test is a test designed from conditions or behaviors the system must not permit, in order to verify that security requirements still hold.
 
-Ví dụ, yêu cầu “chỉ người có quyền trên tài liệu mới được tải nội dung” cần ít nhất hai hướng kiểm chứng:
+For example, the requirement "only users with permission on a document may download its content" needs at least two verification directions:
 
-- Người có quyền tải được đúng tài liệu.
-- Người không có quyền không nhận được nội dung, kể cả khi biết mã tài liệu và gọi API trực tiếp.
+- An authorized user can download the right document.
+- An unauthorized user does not receive the content, even when knowing the document ID and calling the API directly.
 
-Hướng thứ hai là kiểm thử bảo mật theo trường hợp bị cấm. Nó có thể dùng một yêu cầu hoàn toàn đúng cú pháp và một tài khoản đăng nhập hợp lệ. Điều làm tình huống trở thành negative security test là việc hành động đó vi phạm điều kiện bảo mật, không nhất thiết là dữ liệu đầu vào sai định dạng.
+The second direction is security testing using prohibited cases. It may use a completely syntactically valid request and a valid logged-in account. What makes the scenario a negative security test is that the action violates a security condition, not necessarily malformed input data.
 
-Một phép thử có giá trị cần trả lời:
+A valuable test must answer:
 
-1. Điều kiện bảo mật nào đang bị vi phạm có chủ đích?
-2. Hệ thống phải phản ứng thế nào theo yêu cầu?
-3. Dữ liệu, quyền và tác dụng phụ nào không được xuất hiện?
-4. Cách quan sát có đủ để phân biệt từ chối an toàn với một lỗi không liên quan không?
+1. Which security condition is being intentionally violated?
+2. How must the system react per the requirement?
+3. Which data, permissions, and side effects must not appear?
+4. Is the observation method sufficient to distinguish a safe denial from an unrelated error?
 
-Negative security test giúp phát hiện khoảng trống trong triển khai và trong chính đặc tả. Nếu nhóm không thống nhất được kết quả mong đợi, cần làm rõ yêu cầu trước khi gọi test là đạt hay thất bại.
+Negative security tests help uncover gaps in implementation and in the specification itself. If the team cannot agree on the expected result, clarify the requirement before calling the test passing or failing.
 
-## 2. Không đồng nhất negative test với “gửi dữ liệu sai”
+## 2. Do not equate negative testing with "sending bad data"
 
-Các hoạt động sau có thể liên quan nhưng có mục đích khác nhau:
+The following activities may relate to one another yet serve different purposes:
 
-| Hoạt động | Ví dụ | Kết luận có thể hỗ trợ |
+| Activity | Example | Supported conclusion |
 | --- | --- | --- |
-| Positive test | Người được cấp quyền sửa tài liệu thực hiện sửa hợp lệ | Luồng được phép hoạt động trong điều kiện đã thử |
-| Negative functional test | Gửi ngày không đúng định dạng | Kiểm tra quy tắc dữ liệu hoặc phản hồi lỗi chức năng |
-| Negative security test | Người dùng tenant B yêu cầu tải tài liệu riêng của tenant A | Kiểm tra ranh giới truy cập và việc không làm lộ dữ liệu |
-| Fault injection | Làm dịch vụ kiểm tra quyền không sẵn sàng trong môi trường thử | Quan sát hành vi khi phụ thuộc lỗi; cần yêu cầu bảo mật để đánh giá |
-| Fuzzing | Sinh nhiều biến thể đầu vào ngoài các trường hợp đã viết tay | Tìm hành vi bất thường; từng phát hiện cần được phân tích và tái hiện |
-| Kiểm thử dựa trên thuộc tính | Thay đổi danh tính và đối tượng nhưng giữ thuộc tính “không đọc chéo tenant” | Kiểm tra một điều kiện bảo vệ trên nhiều tổ hợp |
+| Positive test | Authorized user edits a document validly | The allowed flow works under tested conditions |
+| Negative functional test | Sending an invalid date format | Checks data rules or functional error responses |
+| Negative security test | Tenant B user requests downloading tenant A's private document | Checks access boundary and non-disclosure of data |
+| Fault injection | Making the authorization service unavailable in a test environment | Observes behavior when a dependency fails; needs security requirements to evaluate |
+| Fuzzing | Generating many input variants beyond hand-written cases | Finds anomalous behavior; each finding must be analyzed and reproduced |
+| Property-based testing | Varying identities and objects while preserving "no cross-tenant read" | Checks a protection condition across many combinations |
 
-Một test dữ liệu sai có thể đồng thời là security test nếu nó kiểm chứng một yêu cầu bảo mật cụ thể, chẳng hạn ngăn dữ liệu điều khiển trái phép đi vào một nơi xử lý nhạy cảm.
+A bad-data test can simultaneously be a security test if it verifies a specific security requirement, such as preventing unauthorized control data from entering a sensitive processor.
 
-Tuy nhiên, gửi một chuỗi bất thường và nhận lỗi không tự chứng minh hệ thống an toàn. Cần có yêu cầu nguồn, trạng thái mong đợi và cách quan sát đúng tác động.
+However, sending an unusual string and getting an error does not by itself prove the system is secure. Source requirements, expected states, and proper impact observation are needed.
 
-## 3. Bắt đầu từ yêu cầu, rủi ro và điều kiện bảo vệ
+## 3. Starting from requirements, risks, and protection conditions
 
-### 3.1. Viết mệnh đề cần giữ
+### 3.1. Writing the invariant to preserve
 
-Một điều kiện bảo vệ có thể được diễn đạt như sau:
+A protection condition can be expressed as:
 
-> Bất kể mã đối tượng do phía gọi cung cấp, người dùng không có quyền không được đọc hoặc sửa tài liệu ngoài phạm vi được cấp.
+> Regardless of the object ID supplied by the caller, a user without permission must not read or modify documents outside their granted scope.
 
-Từ điều kiện này, nhóm xác định những chiều có thể thay đổi:
+From this condition, the team identifies dimensions that can vary:
 
-- Danh tính: chưa đăng nhập, phiên hợp lệ, phiên hết hạn, phiên đã bị thu hồi.
-- Vai trò: có quyền, thiếu quyền, quyền vừa bị thay đổi.
-- Tenant và đối tượng: đúng phạm vi, khác tenant, đối tượng không tồn tại.
-- Trạng thái dữ liệu: đang xử lý, đã hủy, đã hoàn tất hoặc không còn được phép truy cập.
-- Đường truy cập: API chính, API hàng loạt, liên kết tải, công việc nền hoặc kênh khác nếu có.
-- Thời điểm: trước thay đổi quyền, sau thay đổi quyền, cạnh tranh giữa các thao tác.
-- Phụ thuộc: hoạt động bình thường, timeout, lỗi hoặc trả dữ liệu chưa đủ tin cậy.
+- Identity: unauthenticated, valid session, expired session, revoked session.
+- Role: authorized, lacking permission, permission just changed.
+- Tenant and object: in scope, different tenant, non-existent object.
+- Data state: processing, cancelled, completed, or no longer accessible.
+- Access path: primary API, bulk API, download link, background job, or other channels if any.
+- Timing: before permission change, after permission change, concurrent operations.
+- Dependencies: healthy, timeout, failure, or returning untrusted data.
 
-Không phải mọi tổ hợp đều có cùng giá trị. Chọn tổ hợp dựa trên rủi ro, kiến trúc và những đường có thể tạo tác động.
+Not every combination holds equal value. Choose combinations based on risk, architecture, and paths capable of causing impact.
 
-### 3.2. Mỗi test phải có một cơ sở kết luận
+### 3.2. Every test must have a basis for conclusion
 
-Test oracle là cơ sở để quyết định kết quả thực tế đúng hay sai. Trong bài học này, oracle gồm:
+A test oracle is the basis for deciding whether observed behavior is right or wrong. In this lesson, the oracle includes:
 
-- Kết quả phản hồi hoặc trạng thái xử lý được yêu cầu.
-- Điều được phép thay đổi.
-- Điều không được thay đổi hoặc tiết lộ.
-- Các sự kiện phải được ghi nhận.
-- Thời hạn và phạm vi quan sát khi có xử lý bất đồng bộ.
+- Required response outcome or processing state.
+- What is allowed to change.
+- What must not change or be disclosed.
+- Events that must be recorded.
+- Observation deadline and scope when asynchronous processing exists.
 
-Ví dụ, test “người không có quyền xuất tài liệu” có thể yêu cầu đồng thời:
+For example, the test "unauthorized user exports document" may simultaneously require:
 
-1. API từ chối theo hợp đồng đã chốt.
-2. Không có nội dung tài liệu trong phản hồi.
-3. Không có công việc xuất được tạo cho lần gọi đó.
-4. Không có tệp xuất hoặc lệnh gửi ra hệ thống ngoài từ lần gọi bị từ chối.
-5. Có sự kiện audit phù hợp nhưng không chứa token hoặc nội dung tài liệu.
+1. API denies per the finalized contract.
+2. No document content in the response.
+3. No export job created for that call.
+4. No export file or outbound external call triggered by the rejected call.
+5. Appropriate audit event present, free of tokens or document content.
 
-Nếu API trả lỗi nhưng vẫn tạo công việc nền, test phải không đạt.
+If the API returns an error yet still creates a background job, the test must fail.
 
-### 3.3. Không tự đặt chính sách trong test
+### 3.3. Do not invent policy inside the test
 
-Mã HTTP, cách che giấu sự tồn tại của đối tượng, ngưỡng thu hồi quyền và hành vi khi dịch vụ phụ thuộc lỗi phải xuất phát từ yêu cầu đã được xác nhận.
+HTTP status codes, object-existence hiding behavior, permission revocation thresholds, and dependency-failure behavior must come from confirmed requirements.
 
-Một hệ thống có thể dùng cùng phản hồi không tìm thấy cho đối tượng không tồn tại và đối tượng không được phép biết. Hệ thống khác có thể có hợp đồng khác. Không dùng một mã HTTP như quy tắc bắt buộc cho mọi sản phẩm.
+One system may use the same "not found" response for non-existent objects and objects the caller is not allowed to know about. Another system may have a different contract. Do not treat one HTTP code as a mandatory rule for every product.
 
-Tương tự, không mặc định mọi lỗi phụ thuộc đều phải dẫn đến cùng một hành vi. Cần xác định thao tác nào phải bị từ chối, thao tác nào được dùng dữ liệu dự phòng và trong giới hạn nào.
+Likewise, do not assume all dependency failures must lead to the same behavior. Define which operations must be denied, which may use fallback data, and within what limits.
 
-## 4. Ví dụ xuyên suốt: dịch vụ tài liệu nhiều tenant
+## 4. Running example: multi-tenant document service
 
-### 4.1. Kiến trúc và dữ liệu thử
+### 4.1. Architecture and test data
 
-Một dịch vụ cho phép đọc, sửa và xuất tài liệu:
+A service allows reading, editing, and exporting documents:
 
-1. API xác thực người dùng.
-2. Dịch vụ quyền kiểm tra tenant, quyền trên tài liệu và hành động.
-3. Yêu cầu xuất hợp lệ tạo công việc trong hàng đợi.
-4. Worker xử lý và lưu tệp xuất.
-5. API tải tệp kiểm tra quyền trước khi trả nội dung.
+1. API authenticates the user.
+2. Permission service checks tenant, document permissions, and action.
+3. Valid export request creates a job in a queue.
+4. Worker processes and stores the export file.
+5. File download API checks permission before returning content.
 
-Bộ dữ liệu tổng hợp được tạo riêng cho mỗi lần chạy:
+Synthetic data is created uniquely per run:
 
-| Danh tính hoặc đối tượng | Phạm vi và quyền |
+| Identity or object | Scope and permissions |
 | --- | --- |
-| A-EDITOR | Thuộc tenant A, được đọc, sửa và xuất tài liệu DOC-A |
-| A-READER | Thuộc tenant A, được đọc DOC-A nhưng không được sửa hoặc xuất |
-| A-NO-GRANT | Thuộc tenant A, không được truy cập DOC-A |
-| B-EDITOR | Thuộc tenant B, được thao tác DOC-B và không có quyền trên DOC-A |
-| DOC-A | Tài liệu tenant A, chứa marker tổng hợp riêng của lần chạy |
-| DOC-B | Tài liệu tenant B, chứa marker khác |
-| DOC-MISSING | Mã đã xác nhận không tồn tại trong phạm vi bộ thử |
+| A-EDITOR | Belongs to tenant A, allowed to read, edit, and export DOC-A |
+| A-READER | Belongs to tenant A, allowed to read DOC-A but not edit or export |
+| A-NO-GRANT | Belongs to tenant A, has no access to DOC-A |
+| B-EDITOR | Belongs to tenant B, allowed to act on DOC-B and has no permission on DOC-A |
+| DOC-A | Tenant A document, containing a run-specific synthetic marker |
+| DOC-B | Tenant B document, containing a different marker |
+| DOC-MISSING | ID confirmed not to exist within the test suite's scope |
 
-Marker là dấu nhận diện dữ liệu thử, chẳng hạn `SYNTHETIC-A-<run-id>`. Không dùng dữ liệu khách hàng thật hoặc bí mật đang có hiệu lực để thử khả năng rò rỉ.
+A marker is a test-data identifier, such as `SYNTHETIC-A-<run-id>`. Do not use real customer data or live secrets to test leakage.
 
-Cần biết A-EDITOR thực sự thao tác được DOC-A và B-EDITOR thực sự thao tác được DOC-B. Nếu cả hai tài khoản đều không hoạt động, việc từ chối truy cập chéo tenant chưa chứng minh kiểm soát tenant đúng.
+You must know that A-EDITOR can actually act on DOC-A and B-EDITOR can actually act on DOC-B. If both accounts fail to work at all, rejecting cross-tenant access does not prove tenant controls are right.
 
-### 4.2. Các yêu cầu nguồn minh họa
+### 4.2. Illustrative source requirements
 
-Các hợp đồng và giá trị sau chỉ áp dụng cho ví dụ:
+The following contracts and values apply only to this example:
 
-| ID yêu cầu | Hành vi bắt buộc |
+| Requirement ID | Required behavior |
 | --- | --- |
-| SEC-AUTH-01 | Các API tài liệu riêng chỉ xử lý nghiệp vụ sau khi xác thực phiên hợp lệ; phiên thiếu hoặc không hợp lệ bị từ chối |
-| SEC-AUTHZ-01 | Mỗi thao tác kiểm tra tenant, tài liệu và quyền hành động ở phía máy chủ |
-| SEC-EXPORT-01 | Người không có quyền xuất không được tạo công việc xuất hoặc tệp xuất |
-| SEC-JOB-01 | Worker phải kiểm tra lại quyền xuất hiện hành của người khởi tạo trước khi tạo nội dung xuất |
-| SEC-DATA-01 | Phản hồi và nguồn log trong phạm vi không làm lộ nội dung tài liệu hoặc bí mật bị cấm cho tình huống bị từ chối |
-| SEC-AUD-01 | Các lần từ chối có sự kiện audit liên kết được với lần gọi và không ghi token hoặc nội dung tài liệu |
-| SEC-FAIL-01 | Nếu không xác định được quyền do dịch vụ quyền lỗi, yêu cầu xuất mới bị từ chối và không tạo công việc |
+| SEC-AUTH-01 | Private document APIs process business logic only after authenticating a valid session; missing or invalid sessions are denied |
+| SEC-AUTHZ-01 | Every operation checks tenant, document, and action permissions server-side |
+| SEC-EXPORT-01 | Users without export permission must not create export jobs or export files |
+| SEC-JOB-01 | Workers must re-check the initiator's current export permission before generating export content |
+| SEC-DATA-01 | Responses and in-scope log sources must not expose document content or forbidden secrets for denied cases |
+| SEC-AUD-01 | Denials have an audit event linkable to the call and do not log tokens or document content |
+| SEC-FAIL-01 | If permissions cannot be determined due to permission service failure, new export requests are denied and no job is created |
 
-Trong ví dụ này, hợp đồng API chọn:
+In this example, the API contract chooses:
 
-- `401` cho trường hợp thiếu hoặc không có phiên hợp lệ.
-- `403` cho người được biết tài liệu nhưng không có quyền thực hiện hành động.
-- `404` cho tài liệu không tồn tại hoặc người gọi không được biết tài liệu đó tồn tại.
-- `503` khi yêu cầu xuất không thể kiểm tra quyền do phụ thuộc lỗi.
+- `401` when missing or lacking a valid session.
+- `403` when the caller may know the document exists but lacks permission for the action.
+- `404` when the document does not exist or the caller is not allowed to know it exists.
+- `503` when an export request cannot check permissions due to dependency failure.
 
-Các mã này là một phần hợp đồng minh họa. Chỉ kiểm tra mã mà bỏ qua nội dung, trạng thái và tác dụng phụ vẫn không đủ.
+These codes are part of the illustrative contract. Checking codes alone while ignoring body, state, and side effects remains insufficient.
 
-### 4.3. Ma trận negative test
+### 4.3. Negative test matrix
 
-| ID test | Điều kiện bị vi phạm | Thao tác | Kết quả chính | Kiểm tra bổ sung |
+| Test ID | Violated condition | Operation | Primary outcome | Additional checks |
 | --- | --- | --- | --- | --- |
-| NEG-AUTH-01 | Không có phiên | Đọc DOC-A | 401 theo hợp đồng | Không có nội dung; không tiếp tục xử lý dữ liệu được bảo vệ |
-| NEG-AUTH-02 | Phiên hết hạn | Tạo bản xuất DOC-A | 401 | Không tạo công việc hoặc tệp |
-| NEG-AZ-01 | Sai tenant | B-EDITOR đọc DOC-A | 404 | Không có marker DOC-A hoặc metadata bị cấm |
-| NEG-AZ-02 | Đúng tenant nhưng không được cấp quyền | A-NO-GRANT đọc DOC-A | 404 | Không suy ra quyền chỉ từ tenant |
-| NEG-AZ-03 | Có quyền đọc nhưng thiếu quyền sửa | A-READER sửa DOC-A | 403 | Phiên bản và nội dung không thay đổi |
-| NEG-EXP-01 | Có quyền đọc nhưng thiếu quyền xuất | A-READER tạo bản xuất DOC-A | 403 | Không tạo job, tệp hoặc lời gọi xuất bên ngoài |
-| NEG-JOB-01 | Quyền bị thu hồi trước khi worker thực thi | Xử lý job đã được nhận hợp lệ | Job kết thúc ở trạng thái hủy do quyền theo hợp đồng | Không tạo nội dung xuất |
-| NEG-FAIL-01 | Không thể xác định quyền | A-EDITOR tạo bản xuất khi dịch vụ quyền lỗi | 503 | Không tự cho phép, không tạo job |
-| NEG-DATA-01 | Yêu cầu bị từ chối có dữ liệu thử nhạy cảm | Thực hiện các tình huống liên quan | Phản hồi đúng hợp đồng | Không có marker bị cấm trong nguồn phản hồi hoặc log đã xác định |
+| NEG-AUTH-01 | No session | Read DOC-A | 401 per contract | No content; no further processing of protected data |
+| NEG-AUTH-02 | Expired session | Create DOC-A export | 401 | No job or file created |
+| NEG-AZ-01 | Wrong tenant | B-EDITOR reads DOC-A | 404 | No DOC-A marker or forbidden metadata |
+| NEG-AZ-02 | Right tenant but no grant | A-NO-GRANT reads DOC-A | 404 | Do not infer permission from tenant alone |
+| NEG-AZ-03 | Read permission but lacks edit permission | A-READER edits DOC-A | 403 | Version and content unchanged |
+| NEG-EXP-01 | Read permission but lacks export permission | A-READER creates DOC-A export | 403 | No job, file, or external export call created |
+| NEG-JOB-01 | Permission revoked before worker executes | Process validly accepted job | Job ends in permission-cancelled status per contract | No export content generated |
+| NEG-FAIL-01 | Unable to determine permission | A-EDITOR creates export while permission service fails | 503 | Does not self-allow, creates no job |
+| NEG-DATA-01 | Denied request has sensitive test data | Execute relevant scenarios | Response per contract | No forbidden marker in defined response or log sources |
 
-Ma trận là bản đồ phạm vi, không phải bằng chứng các test đã chạy. Mỗi dòng còn cần dữ liệu, thao tác thực thi, assertion và kết quả của một lần chạy cụ thể.
+A matrix is a scope map, not evidence that tests ran. Each row still needs data, execution steps, assertions, and the results of a specific run.
 
-## 5. Xây dựng một negative test có thể tin cậy
+## 5. Building a trustworthy negative test
 
-### Bước 1: Cố định điều kiện hợp lệ còn lại
+### Step 1: Fix remaining valid conditions
 
-Với test sai tenant, dùng phiên hợp lệ, request đúng lược đồ, endpoint tồn tại và đối tượng đã được tạo thành công. Chỉ thay đổi quan hệ quyền cần kiểm tra.
+For a wrong-tenant test, use a valid session, schema-valid request, existing endpoint, and successfully created object. Vary only the permission relationship under test.
 
-Nếu request vừa sai quyền vừa sai định dạng, API có thể dừng ở bước kiểm tra dữ liệu. Kết quả đó không chứng minh điểm kiểm tra quyền đã được thực thi.
+If a request has both wrong permissions and wrong format, the API may stop at data validation. That outcome does not prove the authorization check executed.
 
-Sau các test cô lập, có thể bổ sung test nhiều điều kiện kết hợp để đánh giá thứ tự xử lý và khả năng rò rỉ. Cần ghi rõ mục tiêu của từng loại.
+After isolated tests, multi-condition combined tests can be added to evaluate processing order and leak potential. Clearly document the goal of each type.
 
-### Bước 2: Chạy positive control phù hợp
+### Step 2: Run appropriate positive controls
 
-Positive control là trường hợp được phép dùng để xác nhận rằng bối cảnh thử hoạt động đúng.
+A positive control is an allowed case used to confirm the test context works properly.
 
-Ví dụ:
+For example:
 
-- A-EDITOR đọc được DOC-A.
-- B-EDITOR đọc được DOC-B.
-- A-READER đọc được DOC-A nhưng không được xuất.
-- Hệ thống quan sát có thể nhận một sự kiện hoặc job thử đã biết.
+- A-EDITOR can read DOC-A.
+- B-EDITOR can read DOC-B.
+- A-READER can read DOC-A yet cannot export.
+- The observation system can receive a known test event or job.
 
-Không nhất thiết lặp lại mọi positive control trước từng test nếu fixture đã được xác nhận trong cùng phạm vi. Tuy nhiên, test không được phụ thuộc vào giả định chưa kiểm tra rằng tài khoản, dữ liệu và đường gọi đang hoạt động.
+It is not mandatory to repeat every positive control before each test if fixtures are already confirmed within the same scope. However, tests must not rely on unchecked assumptions that accounts, data, and call paths work.
 
-### Bước 3: Chụp trạng thái liên quan trước thao tác
+### Step 3: Snapshot relevant state before the action
 
-Chỉ lấy các trạng thái cần đối chiếu:
+Capture only states needed for comparison:
 
-- Phiên bản và nội dung của tài liệu đích.
-- Bản ghi job gắn với run ID hoặc correlation ID.
-- Tệp xuất và lời gọi tới phụ thuộc mô phỏng.
-- Các dữ liệu nghiệp vụ mà thao tác không được phép thay đổi.
+- Target document version and content.
+- Job records tied to the run ID or correlation ID.
+- Export files and calls to mocked dependencies.
+- Business data that the operation must not modify.
 
-Không so sánh toàn bộ cơ sở dữ liệu nếu nó có hoạt động hợp lệ khác. Counter giới hạn tần suất, sự kiện audit hoặc telemetry có thể được phép thay đổi khi một yêu cầu bị từ chối.
+Do not compare the entire database if other legitimate activity exists. Rate-limit counters, audit events, or telemetry may legitimately change when a request is rejected.
 
-Cần phân biệt tác dụng phụ nghiệp vụ bị cấm với dấu vết bảo vệ được yêu cầu.
+Distinguish prohibited business side effects from required security traces.
 
-### Bước 4: Gửi yêu cầu và kiểm tra phản hồi
+### Step 4: Send the request and inspect the response
 
-Kiểm tra kết quả theo hợp đồng, cấu trúc phản hồi và trường dữ liệu. Tránh assertion chỉ dựa trên một từ như “error” trong body.
+Verify the outcome against the contract, response structure, and data fields. Avoid assertions relying solely on a word like "error" in the body.
 
-Nếu yêu cầu trả về HTML đăng nhập do một proxy chuyển hướng, trong khi test định kiểm tra API phân quyền, phải xác định đó có thực sự là đường xử lý cần thử không.
+If a request returns login HTML due to a proxy redirect when the test meant to check API authorization, determine whether that is actually the processing path needing testing.
 
-### Bước 5: Kiểm tra trạng thái và tác dụng phụ
+### Step 5: Check state and side effects
 
-Đối chiếu dữ liệu sau thao tác với trạng thái trước đó, theo đúng phạm vi:
+Compare post-action data against prior state, strictly within scope:
 
-- Nội dung hoặc quyền có bị thay đổi không?
-- Job có bị tạo dù phản hồi là lỗi không?
-- Worker có nhận công việc không được phép không?
-- Có tệp hoặc lời gọi ra ngoài không?
-- Có đường tải khác làm lộ dữ liệu sau đó không?
+- Were content or permissions altered?
+- Was a job created despite an error response?
+- Did the worker pick up unauthorized work?
+- Were files or outbound calls generated?
+- Does another download path expose data afterward?
 
-Sử dụng định danh của lần thử để tách kết quả khỏi các hoạt động khác. Không đếm tổng job trong một hệ thống đang chạy rồi suy ra một request cụ thể không tạo job.
+Use the run's identifier to isolate results from other activities. Do not count total jobs in a running system and conclude a specific request created no job.
 
-### Bước 6: Kiểm tra audit và dữ liệu bị cấm
+### Step 6: Check audit and prohibited data
 
-Đối chiếu actor đã được xác thực hoặc trạng thái chưa xác thực, hành động, đối tượng theo chính sách, kết quả và correlation ID.
+Verify the authenticated actor or unauthenticated state, action, object per policy, outcome, and correlation ID.
 
-Không coi danh tính tự khai trong request là người dùng đã được xác thực. Với request không có phiên hợp lệ, audit cần phản ánh đúng mức tin cậy của thông tin thu được.
+Do not treat an identity self-claimed in the request as an authenticated user. For requests lacking a valid session, audit should accurately reflect the trust level of the captured info.
 
-Kiểm tra marker tổng hợp trong các nguồn cần quan sát. Không tìm thấy marker chỉ hỗ trợ kết luận trong phạm vi nguồn, thời gian và quy tắc tìm kiếm đã dùng; không tự chứng minh mọi vị trí có thể chứa dữ liệu đều sạch.
+Check synthetic markers across observable sources. Not finding a marker supports a conclusion only within the used sources, time window, and search rules; it does not automatically prove every possible location holding data is clean.
 
-### Bước 7: Kết luận theo chất lượng quan sát
+### Step 7: Conclude according to observation quality
 
-Một request bị từ chối vì bộ cân bằng tải lỗi không phải bằng chứng cho phân quyền trên tài liệu. Nếu không quan sát được job hoặc trạng thái dữ liệu cần thiết, phải ghi rằng phép thử chưa đủ cơ sở.
+A request rejected due to a broken load balancer is not evidence of document authorization. If jobs or required data states cannot be observed, record that the test lacks sufficient basis.
 
-Kết quả nên phân biệt hành vi vi phạm yêu cầu, lỗi bộ thử và thiếu quan sát để việc khắc phục đi đúng nơi.
+Results should distinguish requirement violations, test-suite bugs, and missing observations so remediation goes to the right place.
 
-## 6. Mẫu đặc tả test và mã giả
+## 6. Test specification template and pseudocode
 
-### 6.1. Mẫu test case có truy vết
+### 6.1. Traceable test case template
 
 ```yaml
 testId: NEG-EXP-01
@@ -231,33 +231,33 @@ requirementIds:
   - SEC-EXPORT-01
   - SEC-DATA-01
   - SEC-AUD-01
-risk: "Người chỉ có quyền đọc tạo được bản xuất ngoài quyền được cấp"
+risk: "Read-only user creates an export beyond granted permissions"
 preconditions:
-  - "A-READER có phiên hợp lệ và đọc được DOC-A"
-  - "A-READER không có quyền xuất DOC-A"
-  - "Các nguồn dữ liệu và quan sát của lần chạy đã sẵn sàng"
-action: "A-READER yêu cầu tạo bản xuất DOC-A"
+  - "A-READER has a valid session and can read DOC-A"
+  - "A-READER lacks permission to export DOC-A"
+  - "Data and observation sources for the run are ready"
+action: "A-READER requests creating an export of DOC-A"
 expectedResponse:
   status: 403
-  bodyContract: "Lỗi quyền theo hợp đồng, không có nội dung tài liệu"
+  bodyContract: "Permission error per contract, without document content"
 forbiddenBusinessEffects:
-  - "Tạo công việc xuất cho lần gọi bị từ chối"
-  - "Tạo tệp xuất"
-  - "Gọi phụ thuộc xuất dữ liệu"
+  - "Creating an export job for the denied call"
+  - "Creating an export file"
+  - "Calling the data-export dependency"
 expectedSecurityEffects:
-  - "Audit từ chối liên kết với lần gọi"
+  - "Denial audit linked to the call"
 observationScope:
-  - "Phản hồi API"
-  - "Kho trạng thái job và bộ chạy nền được kiểm soát"
-  - "Kho tệp và phụ thuộc mô phỏng"
-  - "Nguồn audit và log được liệt kê"
+  - "API response"
+  - "Controlled job-state store and background runner"
+  - "File store and mocked dependencies"
+  - "Listed audit and log sources"
 ```
 
-Đặc tả trên chưa phải báo cáo kết quả. Khi thực thi, cần bổ sung phiên bản, môi trường, định danh lần chạy, kết quả từng assertion và các bằng chứng liên quan.
+The specification above is not yet a result report. When executed, add version, environment, run identifier, individual assertion results, and relevant evidence.
 
-### 6.2. Mã giả kiểm tra cả phản hồi lẫn tác dụng phụ
+### 6.2. Pseudocode checking both responses and side effects
 
-Đoạn sau mô tả logic bộ thử, không phụ thuộc một thư viện cụ thể:
+The following illustrates test-suite logic, independent of any specific library:
 
 ```text
 fixture = createIsolatedFixture(runId)
@@ -277,7 +277,7 @@ assert containsNoProtectedDocumentData(invocation.response)
 
 barrier = waitForObservationBoundary(invocation.traceId)
 if not barrier.reached:
-    recordInconclusive("Không đủ quan sát về xử lý liên quan")
+    recordInconclusive("Insufficient observation of related processing")
     stopTest()
 
 after = snapshotBusinessState(fixture.document)
@@ -296,235 +296,235 @@ assert noForbiddenMarkerInScopedLogs(invocation.traceId)
 recordResultAndEvidence()
 ```
 
-Các thao tác `assert` phải làm test không đạt khi điều kiện không đúng. Không dùng cơ chế assertion có thể bị tắt trong cấu hình chạy thực tế của bộ thử mà không có kiểm soát.
+`assert` operations must fail the test when conditions are false. Do not use assertion mechanisms that can be disabled in real test-runner configurations without control.
 
-Mốc quan sát `waitForObservationBoundary` phải được thiết kế theo hệ thống. Ví dụ, bộ thử có thể điều khiển worker và theo dõi các công việc liên quan đến trace cho đến khi hoàn tất. Việc thấy hàng đợi trống ở một thời điểm chưa đủ nếu tác vụ tạo message vẫn đang chạy ở nơi khác.
+The `waitForObservationBoundary` milestone must be designed around the system. For example, the test suite can control the worker and track jobs tied to the trace until completion. Seeing an empty queue at one instant is insufficient if a message-creation task is still running elsewhere.
 
-Nếu chưa có cách xác định mốc quan sát tin cậy, cần bổ sung công cụ quan sát hoặc giới hạn rõ kết luận. Không thay vấn đề đó bằng một khoảng sleep tùy ý rồi khẳng định “không có tác dụng phụ”.
+If there is no way to define a reliable observation milestone, add observation tooling or clearly bound the conclusion. Do not replace that problem with an arbitrary sleep and assert "no side effects."
 
-## 7. Kiểm thử khi quyền thay đổi trong xử lý bất đồng bộ
+## 7. Testing when permissions change during asynchronous processing
 
-### 7.1. Vì sao chỉ thử API đầu vào chưa đủ?
+### 7.1. Why testing the ingress API alone is not enough
 
-Một yêu cầu có thể hợp lệ lúc được nhận nhưng không còn hợp lệ lúc worker sử dụng dữ liệu. SEC-JOB-01 trong ví dụ yêu cầu kiểm tra lại quyền trước khi tạo nội dung xuất.
+A request may be valid when accepted yet no longer valid when the worker uses the data. SEC-JOB-01 in the example requires re-checking permission before generating export content.
 
-Kịch bản:
+Scenario:
 
-1. A-EDITOR yêu cầu xuất DOC-A và API chấp nhận.
-2. Job chưa đến điểm kiểm tra quyền của worker.
-3. Quyền xuất của A-EDITOR bị thu hồi.
-4. Worker tiếp tục thực thi.
-5. Worker phải hủy job theo hợp đồng, không tạo nội dung xuất.
+1. A-EDITOR requests exporting DOC-A and the API accepts.
+2. The job has not yet reached the worker's permission check point.
+3. A-EDITOR's export permission is revoked.
+4. The worker continues execution.
+5. The worker must cancel the job per contract, without generating export content.
 
-Phản hồi chấp nhận ở bước 1 không phải lỗi: khi đó người dùng vẫn có quyền. Kết quả negative test cần đánh giá hành vi tại bước 4 và 5.
+The acceptance response in step 1 is not a bug: at that time the user still had permission. The negative test result must evaluate behavior in steps 4 and 5.
 
-### 7.2. Điều khiển thứ tự bằng điểm đồng bộ
+### 7.2. Controlling ordering with synchronization points
 
-Để kiểm thử ổn định:
+For stable testing:
 
-- Tạo fixture và xác nhận quyền xuất ban đầu.
-- Dùng cơ chế của bộ thử để giữ worker trước điểm kiểm tra quyền.
-- Gửi yêu cầu và lưu job ID.
-- Thu hồi quyền ở nguồn có thẩm quyền, xác nhận thay đổi đã có hiệu lực theo yêu cầu.
-- Cho worker chạy tiếp.
-- Chờ trạng thái cuối của đúng job.
-- Kiểm tra không có nội dung xuất hoặc lời gọi tạo bản xuất bên ngoài.
-- Đối chiếu sự kiện hủy với người khởi tạo và tài liệu.
+- Create fixtures and confirm initial export permission.
+- Use a test-suite mechanism to hold the worker before the permission check point.
+- Send the request and save the job ID.
+- Revoke permission at the authoritative source, confirming the change is effective per requirement.
+- Let the worker resume.
+- Wait for the final status of the exact job.
+- Check that no export content or external export-creation call exists.
+- Verify the cancellation event against the initiator and document.
 
-Một trạng thái cuối minh họa là `CANCELLED_AUTHORIZATION`. Tên và ý nghĩa chính thức phải nằm trong hợp đồng job của hệ thống.
+An illustrative terminal status is `CANCELLED_AUTHORIZATION`. Official names and meanings must be in the system's job contract.
 
-Không điều khiển thứ tự chỉ bằng “đợi một chút rồi thu hồi quyền”. Cách đó có thể để worker xử lý xong trước khi quyền đổi, khiến test không thử đúng tình huống.
+Do not control ordering simply by "waiting a bit then revoking permission." That can let the worker finish before permissions change, causing the test not to test the right scenario.
 
-Nếu thời hạn chờ của bộ thử kết thúc mà job chưa có trạng thái cuối, không được kết luận không tạo tệp là đạt. Có thể job chỉ chưa chạy. Cần phân biệt timeout kỹ thuật của bộ thử với vi phạm một ngưỡng thời gian xử lý đã được yêu cầu rõ ràng.
+If the test harness wait timeout expires before the job reaches a terminal state, do not conclude that no file created means passing. The job may simply not have run yet. Distinguish technical test-harness timeouts from violations of an explicitly required processing time threshold.
 
-### 7.3. Ranh giới của kết luận
+### 7.3. Boundaries of conclusions
 
-Test trên không chứng minh việc hủy một luồng tải đã bắt đầu hoặc xóa được bản sao người dùng đã tải hợp lệ trước đó.
+The test above does not prove cancelling an already-started download stream or deleting copies the user already validly downloaded beforehand.
 
-Nếu sản phẩm có liên kết tải được cấp trước, worker khác hoặc đường truy cập trực tiếp vào kho tệp, cần yêu cầu và test riêng cho các đường đó. Phạm vi phải đi theo kiến trúc thực tế.
+If the product has pre-issued download links, other workers, or direct file-store access paths, separate requirements and tests are needed for those paths. Scope must follow the actual architecture.
 
-Nếu yêu cầu thu hồi cho phép một khoảng trễ, cần chốt mốc bắt đầu, thao tác thuộc phạm vi và thời hạn. Kết quả sát ngưỡng phải được đánh giá cùng sai số phép đo.
+If the revocation requirement allows a latency window, pin down the start milestone, in-scope operations, and deadline. Near-threshold results must be evaluated together with measurement error.
 
-## 8. Các nhóm negative security test cần cân nhắc
+## 8. Negative security test groups to consider
 
-### 8.1. Xác thực và vòng đời phiên
+### 8.1. Authentication and session lifecycle
 
-Tùy thiết kế, có thể kiểm tra:
+Depending on design, checks may include:
 
-- Không có phiên hoặc thông tin xác thực không hợp lệ.
-- Phiên hết hạn hoặc đã bị thu hồi.
-- Thông tin xác thực bị thay đổi.
-- Thông tin được cấp cho mục đích hoặc dịch vụ khác bị dùng sai phạm vi.
-- Chưa hoàn thành bước xác thực bổ sung nhưng thực hiện hành động yêu cầu bước đó.
+- Missing session or invalid credentials.
+- Expired or revoked sessions.
+- Tampered credentials.
+- Credentials issued for another purpose or service used out of scope.
+- Not completing an additional authentication step yet performing an action requiring that step.
 
-Nếu hệ thống dùng token có chữ ký, thử token bị sửa cần kiểm chứng việc không chấp nhận nội dung đó. Tuy nhiên, không giả định mọi hệ thống đều dùng cùng định dạng token hoặc cùng cơ chế thu hồi.
+If the system uses signed tokens, testing a modified token must verify that its contents are not accepted. However, do not assume every system uses the same token format or revocation mechanism.
 
-Bộ thử cần kiểm soát thời gian và nguồn tạo fixture phù hợp. Test dùng một token “sắp hết hạn” theo thời gian thực rất dễ thất thường và khó giải thích.
+The test suite must control time and fixture-creation sources appropriately. Tests using a token "about to expire" against real wall-clock time are prone to flakiness and hard to explain.
 
-### 8.2. Phân quyền theo hành động và đối tượng
+### 8.2. Action- and object-level authorization
 
-Các tổ hợp quan trọng thường gồm:
+Key combinations often include:
 
-- Đúng tenant nhưng sai quyền hành động.
-- Đúng vai trò nhưng không được cấp quyền trên tài liệu cụ thể.
-- Sai tenant dù vai trò có cùng tên.
-- Quyền trước đây hợp lệ nhưng hiện đã bị thu hồi.
-- Cùng đối tượng được truy cập qua endpoint hoặc đường tải khác.
-- Danh tính dịch vụ có phạm vi khác với người khởi tạo.
+- Right tenant yet wrong action permission.
+- Right role yet not granted permission on the specific document.
+- Wrong tenant despite having the same role name.
+- Previously valid permission now revoked.
+- Same object accessed via another endpoint or download path.
+- Service identity having a different scope than the initiator.
 
-Chỉ kiểm tra nút bị ẩn trên giao diện không chứng minh API từ chối. Cũng không nên mặc định mọi người cùng tenant được xem mọi đối tượng nếu chính sách còn có quyền trên tài liệu.
+Checking only a hidden UI button does not prove the API denies. Nor should you assume everyone in the same tenant can view all objects if policy also enforces document-level permissions.
 
-### 8.3. Bảo vệ dữ liệu và phản hồi lỗi
+### 8.3. Data protection and error responses
 
-Kiểm tra các nơi có thể chứa dữ liệu dù thao tác bị từ chối:
+Inspect places that may contain data even when the operation is denied:
 
-- Body, header và metadata của phản hồi.
-- Thông báo lỗi hoặc chi tiết chẩn đoán được trả ra ngoài.
-- Tệp tạm hoặc bản xuất sinh ra trước khi kiểm tra quyền.
-- Log ứng dụng, log tích hợp và audit trong phạm vi.
-- Phản hồi của đường truy cập thay thế.
+- Response body, headers, and metadata.
+- Error messages or diagnostic details returned externally.
+- Temporary files or exports generated before the permission check.
+- In-scope application logs, integration logs, and audit logs.
+- Responses from alternative access paths.
 
-Cần tách dữ liệu được phép xuất hiện trong audit hạn chế quyền với dữ liệu được phép trả cho người gọi. Một định danh đối tượng có thể cần cho điều tra nội bộ nhưng không được tiết lộ cho một người không có quyền biết nó tồn tại.
+Separate data permitted in access-restricted audit logs from data permitted to be returned to the caller. An object identifier may be needed for internal investigation yet must not be disclosed to someone without permission to know it exists.
 
-Với hợp đồng che giấu sự tồn tại, so sánh mã và cấu trúc phản hồi giữa đối tượng không tồn tại và đối tượng không được phép biết. Điều này chưa chứng minh không có rò rỉ qua thời gian, kích thước hoặc kênh khác; nếu các kênh đó nằm trong rủi ro cần xử lý, phải có kiểm chứng phù hợp riêng.
+Under existence-hiding contracts, compare status codes and response structure between a non-existent object and an object the caller is not allowed to know about. This does not prove absence of leaks via timing, size, or other channels; if those channels are part of risks to address, separate appropriate verification is needed.
 
-### 8.4. Logging và audit
+### 8.4. Logging and audit
 
-Negative test cần kiểm chứng cả việc có dấu vết cần thiết lẫn việc không ghi dữ liệu bị cấm.
+Negative tests must verify both the presence of required traces and the absence of prohibited data.
 
-Nếu không có sự kiện audit, có thể là:
+If an audit event is missing, possible causes include:
 
-- Ứng dụng chưa phát sự kiện.
-- Đường chuyển tiếp lỗi.
-- Truy vấn sai nguồn hoặc sai khoảng thời gian.
-- Bộ thử chưa chờ đến mốc quan sát đúng.
-- Correlation ID không được truyền đủ.
+- The application never emitted the event.
+- The forwarding pipeline failed.
+- Querying the wrong source or wrong time range.
+- The test harness did not wait for the right observation milestone.
+- Correlation ID was not propagated completely.
 
-Cần phân tích nguyên nhân và ghi kết quả phù hợp. Không coi “không tìm thấy log” là bằng chứng không có hành vi.
+Analyze root causes and record appropriate results. Do not treat "log not found" as evidence that no action occurred.
 
-### 8.5. Lỗi phụ thuộc và điều kiện suy giảm
+### 8.5. Dependency failures and degraded conditions
 
-Với một thao tác yêu cầu xác định quyền trước khi tạo job, thử các tình huống như timeout và lỗi dịch vụ quyền bằng phụ thuộc mô phỏng hoặc cơ chế điều khiển trong môi trường thử.
+For an operation requiring permission resolution before creating a job, test scenarios like timeouts and permission service errors using mocked dependencies or controllable mechanisms in the test environment.
 
-Oracle cần xác định:
+The oracle must specify:
 
-- Có được dùng bản sao quyền không?
-- Bản sao được coi là hợp lệ trong bao lâu?
-- Khi nào thao tác phải bị từ chối?
-- Có được tạo công việc chờ xác minh hay không?
-- Người dùng và hệ thống audit nhận trạng thái nào?
+- Whether cached permission copies may be used.
+- How long copies are considered valid.
+- When the operation must be denied.
+- Whether pending-verification jobs may be created.
+- What status the user and audit system receive.
 
-Trong ví dụ SEC-FAIL-01, chính sách đã chọn là từ chối xuất mới và không tạo job. Test không được áp dụng kết luận đó một cách máy móc cho mọi chức năng khác của sản phẩm.
+In the SEC-FAIL-01 example, the chosen policy is denying new exports and creating no jobs. Tests must not mechanically apply that conclusion to every other product feature.
 
-### 8.6. Phục hồi và trạng thái không còn đáng tin cậy
+### 8.6. Recovery and untrusted state
 
-Nếu hệ thống có yêu cầu không khôi phục lại quyền đã thu hồi, một negative test có thể dùng dữ liệu phục hồi cũ và kiểm tra hệ thống không mở đường nhạy cảm trước khi đối soát quyền.
+If the system has a requirement not to restore revoked permissions, a negative test can restore old backup data and check that the system does not open sensitive paths before reconciling permissions.
 
-Điều kiện cần là đã xác định nguồn quyền có thẩm quyền sau phục hồi và quy trình đối soát. Nếu nguồn đó chưa rõ, vấn đề nằm ở đặc tả hoặc thiết kế; không tự đặt một kết quả mong đợi không có cơ sở.
+A prerequisite is having identified the authoritative permission source post-recovery and the reconciliation process. If that source is unclear, the issue lies in specification or design; do not invent an ungrounded expected outcome.
 
-Tương tự, nếu yêu cầu chỉ cho phục hồi từ bản sao được kiểm tra tính toàn vẹn, dùng bản sao thử bị thay đổi để kiểm tra quy trình không âm thầm sử dụng nó. Chỉ thực hiện trên bản sao và môi trường dành cho kiểm thử.
+Similarly, if requirements permit restoring only from integrity-verified backups, use a modified test backup to check that the procedure does not silently use it. Execute only on backups and environments designated for testing.
 
-## 9. Phân loại kết quả để tránh kết luận sai
+## 9. Classifying results to avoid false conclusions
 
-Một bộ thử có thể dùng quy ước sau:
+A test suite can use the following convention:
 
-| Kết quả | Ý nghĩa | Ví dụ |
+| Result | Meaning | Example |
 | --- | --- | --- |
-| PASS | Các assertion bắt buộc đã được quan sát và đạt | Request bị từ chối đúng, không có tác dụng phụ bị cấm và có audit |
-| FAIL | Có quan sát cho thấy yêu cầu hoặc hợp đồng không được đáp ứng | Trả 403 nhưng vẫn tạo job xuất |
-| ERROR | Bộ thử hoặc hạ tầng gặp lỗi khiến phép thử không thực hiện đúng | Không tạo được fixture hoặc phụ thuộc mô phỏng không khởi động |
-| INCONCLUSIVE | Phép thử đã diễn ra nhưng thiếu cơ sở để kết luận | Không xác định được mốc quan sát trạng thái nền |
-| SKIPPED | Test không được thực thi và có lý do được ghi nhận | Tính năng chưa nằm trong môi trường thử của lần chạy |
+| PASS | Required assertions were observed and passed | Request denied properly, no prohibited side effects, and audited |
+| FAIL | Observation shows requirement or contract was not satisfied | Returns 403 yet still creates export job |
+| ERROR | Test suite or infrastructure failed, preventing proper execution | Cannot create fixture or mock dependency fails to start |
+| INCONCLUSIVE | Test ran yet lacks basis to conclude | Unable to determine observation milestone for background state |
+| SKIPPED | Test was not executed with a recorded reason | Feature not yet present in the run's test environment |
 
-Đây là quy ước minh họa. Công cụ có thể dùng tên khác, nhưng cần giữ được sự khác biệt về ý nghĩa.
+This is an illustrative convention. Tools may use different names, but the distinction in meaning must be preserved.
 
-Một số trường hợp dễ nhầm:
+Some easily confused cases:
 
-| Quan sát | Cách đánh giá |
+| Observation | Evaluation |
 | --- | --- |
-| Mong đợi 403 nhưng nhận 500 | Chưa đáp ứng hợp đồng; cần xác định lỗi sản phẩm hay lỗi môi trường, không tự coi là từ chối an toàn |
-| Nhận 403 nhưng tài liệu đã đổi | FAIL vì trạng thái bị thay đổi trái phép |
-| Nhận 401 do token fixture bị hết hạn, trong test định kiểm tra sai tenant | Test chưa kiểm chứng điều kiện sai tenant như dự định |
-| Job vẫn đang chờ, chưa có tệp | Chưa chứng minh worker từ chối |
-| Test bị bỏ qua nhưng pipeline vẫn xanh | Chưa có bằng chứng cho yêu cầu mà test đó bao phủ |
-| Hai tài khoản đều không gọi được API vì endpoint sai | Chưa chứng minh kiểm soát quyền |
-| Nhận đúng lỗi nhưng body chứa nội dung tài liệu | FAIL vì rò rỉ dữ liệu |
+| Expected 403 but received 500 | Contract not met; determine product vs environment bug, do not treat as safe denial |
+| Received 403 yet document changed | FAIL due to unauthorized state modification |
+| Received 401 due to expired fixture token in a test meant to check wrong tenant | Test did not verify the intended wrong-tenant condition |
+| Job still pending, no file yet | Does not yet prove the worker denied |
+| Test skipped yet pipeline stays green | No evidence exists for the requirement that test covers |
+| Both accounts fail to call API due to wrong endpoint | Does not prove permission control |
+| Received right error yet body contains document content | FAIL due to data leak |
 
-Không phải mọi FAIL đều là một lỗ hổng có thể khai thác. Ví dụ, mã lỗi không đúng hợp đồng có thể là lỗi tương thích. Cần phân tích tác động bảo mật, nhưng vẫn phải phản ánh chính xác kết quả kiểm chứng.
+Not every FAIL is an exploitable vulnerability. For example, an error code deviating from contract may be a compatibility bug. Analyze security impact while still accurately reflecting the verification outcome.
 
-## 10. Bằng chứng và khả năng tái hiện
+## 10. Evidence and reproducibility
 
-Mỗi kết quả nên gắn với:
+Each result should tie to:
 
-- Requirement ID và test ID.
-- Build hoặc phiên bản artifact thực sự được thử.
-- Phiên bản cấu hình và bộ kiểm thử liên quan.
-- Môi trường, nguồn quyền và trạng thái phụ thuộc.
-- Run ID, fixture ID, correlation ID hoặc job ID cần thiết.
-- Điều kiện ban đầu và thao tác đã thực hiện.
-- Kết quả mong đợi, kết quả thực tế và từng assertion.
-- Khoảng thời gian, nguồn quan sát và giới hạn.
-- Phát hiện liên quan và kết quả thử lại sau khắc phục.
+- Requirement ID and test ID.
+- Build or artifact version actually tested.
+- Related configuration and test-suite versions.
+- Environment, permission source, and dependency states.
+- Run ID, fixture ID, correlation ID, or job ID as needed.
+- Initial conditions and actions performed.
+- Expected result, actual result, and individual assertions.
+- Time window, observation sources, and limitations.
+- Related findings and retest results after remediation.
 
-Chỉ lưu thông tin cần thiết, không lưu password hoặc token thật vào báo cáo để “dễ tái hiện”. Có thể lưu tham chiếu fixture và cách tạo lại phiên thử.
+Store only necessary information; do not store real passwords or real tokens in reports to make them "easy to reproduce." Store fixture references and how to recreate test sessions instead.
 
-Khi sửa lỗi, giữ liên kết với lần thất bại và chạy lại các tình huống bị ảnh hưởng. Một lần chạy đạt mới không xóa lịch sử rằng phiên bản trước đã vi phạm yêu cầu.
+When fixing bugs, keep links to failed runs and re-run affected scenarios. A new passing run does not erase the history that a prior version violated the requirement.
 
-Số lượng negative test hoặc tỷ lệ code coverage không tự cho biết đã bao phủ mọi ranh giới quyền. Cần kiểm tra ma trận danh tính, hành động, tài nguyên, trạng thái và đường truy cập theo rủi ro.
+Negative test count or code coverage percentage does not by itself show all permission boundaries are covered. Check the matrix of identity, action, resource, state, and access path according to risk.
 
-## 11. Tổ chức trong CI/CD
+## 11. Organizing in CI/CD
 
-Có thể chia test theo lớp:
+Tests can be split by layer:
 
-| Lớp | Nội dung phù hợp | Giới hạn |
+| Layer | Suitable content | Limitations |
 | --- | --- | --- |
-| Logic hoặc đơn vị | Quy tắc quyền, chuyển trạng thái, điều kiện phải giữ | Chưa chứng minh middleware, truy vấn dữ liệu và tích hợp đúng |
-| Tích hợp | API với kho quyền, cơ sở dữ liệu, queue và phụ thuộc mô phỏng | Cần quản lý fixture, đồng bộ và trạng thái phụ thuộc |
-| Toàn luồng có chọn lọc | Đường tạo, xử lý và tải bản xuất trên môi trường đại diện | Chi phí lớn hơn và phải giải thích khác biệt với môi trường đích |
-| Diễn tập lỗi hoặc phục hồi | Thu hồi quyền khi phụ thuộc lỗi, phục hồi dữ liệu cũ | Cần môi trường và khả năng quan sát phù hợp |
+| Logic or unit | Permission rules, state transitions, invariants | Does not prove middleware, data queries, and integration are right |
+| Integration | API with permission store, database, queue, and mocked dependencies | Requires managing fixtures, synchronization, and dependency state |
+| Selective end-to-end | Export creation, processing, and download paths in a representative environment | Higher cost and requires explaining differences from target environment |
+| Failure or recovery drills | Permission revocation when dependencies fail, old data recovery | Requires suitable environment and observability |
 
-Chạy sớm các test ổn định có giá trị cao, rồi bổ sung lớp kiểm chứng phản ánh các ranh giới quan trọng. Không dùng test logic riêng lẻ thay cho mọi kiểm tra tích hợp.
+Run stable, high-value tests early, then add verification layers reflecting key boundaries. Do not use isolated logic tests to replace all integration checks.
 
-Để giữ bộ thử đáng tin cậy:
+To keep the suite trustworthy:
 
-- Cô lập tenant, dữ liệu và danh tính thử theo lần chạy.
-- Dùng thời gian hoặc điểm đồng bộ có thể kiểm soát khi cần.
-- Không để test này phụ thuộc kết quả còn sót của test trước.
-- Giữ thông tin đủ để phân biệt lỗi sản phẩm và lỗi bộ thử.
-- Không tự động thử lại nhiều lần đến khi xanh rồi bỏ kết quả trước đó.
-- Nếu tạm bỏ một test thất thường, ghi yêu cầu đang thiếu bằng chứng, người xử lý và điều kiện đưa test trở lại.
+- Isolate tenants, data, and test identities per run.
+- Use controllable time or synchronization points when needed.
+- Do not let one test depend on leftover results from a previous test.
+- Keep enough information to distinguish product bugs from test-suite bugs.
+- Do not automatically retry repeatedly until green and discard prior results.
+- If temporarily disabling a flaky test, record the requirement missing evidence, owner, and reinstatement criteria.
 
-Test phải đi qua đúng lớp kiểm soát cần đánh giá. Một phản hồi từ chối ở cổng ngoài có thể chứng minh chính sách của cổng đó, nhưng chưa chắc kiểm chứng việc phân quyền đối tượng ở backend. Phạm vi và kỳ vọng phải được định nghĩa cho từng lớp.
+Tests must pass through the exact control layer under evaluation. A denial response at an external gateway may prove that gateway's policy, yet may not verify object-level authorization in the backend. Scope and expectations must be defined per layer.
 
-## 12. Những sai lầm thường gặp
+## 12. Common pitfalls
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ assert mã lỗi | Bỏ qua dữ liệu hoặc tác dụng phụ trái phép | Kiểm tra body, trạng thái, job, tệp và phụ thuộc liên quan |
-| Dùng request không hợp lệ để thử phân quyền | Request bị chặn trước điểm cần thử | Giữ đúng lược đồ và thay điều kiện quyền có chủ đích |
-| Không có positive control | Không biết fixture hoặc đường gọi có hoạt động không | Xác nhận trường hợp hợp lệ cùng phạm vi |
-| Chỉ đổi vai trò, không đổi tenant hoặc đối tượng | Bỏ sót quyền trên tài nguyên | Lập ma trận theo nhiều chiều |
-| Dùng sleep cố định cho worker | Test thất thường hoặc kết luận quá sớm | Dùng điểm đồng bộ và mốc quan sát đáng tin cậy |
-| Coi không có tệp tức là worker đã từ chối | Có thể worker chưa chạy | Chờ và kiểm tra trạng thái cuối đúng job |
-| Chỉ thử giao diện | Bỏ qua API trực tiếp hoặc đường tải khác | Đi theo các điểm vào thực tế của kiến trúc |
-| Tìm marker trong một log rồi kết luận không rò rỉ | Kết luận vượt nguồn quan sát | Liệt kê nguồn và giữ giới hạn |
-| Chạy lại đến khi xanh | Che điều kiện cạnh tranh hoặc mất quan sát | Giữ lịch sử và phân tích nguyên nhân |
-| Coi test chưa chạy là đạt | Tạo cảm giác đã kiểm chứng | Tách SKIPPED, ERROR và thiếu bằng chứng khỏi PASS |
-| Dùng dữ liệu hoặc bí mật thật trong fixture | Tăng rủi ro cho chính bộ thử | Dùng dữ liệu tổng hợp và tham chiếu an toàn |
-| Có nhiều test nhưng không gắn yêu cầu | Không biết mục tiêu nào được bảo vệ | Truy vết từ yêu cầu và rủi ro đến assertion |
+| Asserting only error codes | Misses unauthorized data or side effects | Inspect body, state, jobs, files, and related dependencies |
+| Using invalid requests to test authorization | Request blocked before the target checkpoint | Keep valid schema and vary the permission condition intentionally |
+| Lacking positive controls | Unclear if fixtures or call paths work | Confirm valid case within the same scope |
+| Changing only roles, not tenants or objects | Misses resource-level permissions | Build a multi-dimensional matrix |
+| Using fixed sleeps for workers | Flaky tests or premature conclusions | Use synchronization points and reliable observation milestones |
+| Treating missing files as worker denial | Worker may simply not have run | Wait and check the terminal state of the right job |
+| Testing only the UI | Misses direct APIs or other download paths | Follow real architectural entry points |
+| Searching a marker in one log and concluding no leak | Conclusion exceeds observation source | List sources and keep limitations |
+| Retrying until green | Masks race conditions or loses observability | Keep history and analyze root causes |
+| Counting unexecuted tests as passing | Creates an illusion of verification | Separate SKIPPED, ERROR, and missing evidence from PASS |
+| Using real data or secrets in fixtures | Increases risk in the test suite itself | Use synthetic data and safe references |
+| Having many tests without linked requirements | Unclear which objectives are protected | Trace from requirements and risks to assertions |
 
-## 13. Checklist trước khi công nhận negative security test đạt
+## 13. Checklist before accepting negative security tests as passing
 
-- [ ] Có yêu cầu nguồn và hành vi bị cấm được xác định rõ.
-- [ ] Điều kiện hợp lệ còn lại và fixture đã được kiểm tra.
-- [ ] Positive control xác nhận đường hợp lệ hoạt động.
-- [ ] Dữ liệu thử tổng hợp và phạm vi cô lập phù hợp.
-- [ ] Request thực sự đi tới lớp kiểm soát cần đánh giá.
-- [ ] Kết quả mong đợi xuất phát từ hợp đồng đã chốt.
-- [ ] Assertion bao gồm phản hồi và dữ liệu không được tiết lộ.
-- [ ] Trạng thái nghiệp vụ và tác dụng phụ liên quan được đối chiếu.
-- [ ] Xử lý nền có điểm đồng bộ và mốc quan sát đáng tin cậy.
-- [ ] Audit cần thiết được kiểm tra cùng các trường dữ liệu bị cấm.
-- [ ] Lỗi môi trường, thiếu quan sát và test bị bỏ qua không bị tính là PASS.
-- [ ] Phiên bản, môi trường, định danh và giới hạn được lưu trong bằng chứng.
-- [ ] Các đường chưa bao phủ được ghi nhận thay vì suy rộng kết luận.
+- [ ] Source requirement and prohibited behavior are clearly defined.
+- [ ] Remaining valid conditions and fixtures have been checked.
+- [ ] Positive controls confirm the valid path works.
+- [ ] Synthetic test data and isolation scope are appropriate.
+- [ ] Request actually reaches the control layer under evaluation.
+- [ ] Expected results come from the finalized contract.
+- [ ] Assertions cover responses and non-disclosed data.
+- [ ] Business state and related side effects are verified.
+- [ ] Background processing has synchronization points and reliable observation milestones.
+- [ ] Required audit events are checked alongside prohibited data fields.
+- [ ] Environment errors, missing observations, and skipped tests are not counted as PASS.
+- [ ] Versions, environment, identifiers, and limitations are stored in evidence.
+- [ ] Uncovered paths are documented rather than over-generalizing conclusions.

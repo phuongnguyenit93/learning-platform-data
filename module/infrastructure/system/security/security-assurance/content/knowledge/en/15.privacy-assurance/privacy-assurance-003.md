@@ -1,82 +1,82 @@
-# Sensitive data – Nhận diện và bảo đảm bảo vệ dữ liệu nhạy cảm
+# Sensitive data – Identifying and assuring protection of sensitive data
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích **sensitive data (dữ liệu nhạy cảm)** trong phạm vi **privacy assurance**; phân biệt dữ liệu cá nhân, dữ liệu cá nhân cần bảo vệ tăng cường, bí mật doanh nghiệp, thông tin xác thực và dữ liệu nhạy cảm **theo ngữ cảnh**.
-- Phân loại dữ liệu dựa trên **mục đích xử lý, khả năng định danh, khả năng liên kết, mức độ gây hại, chủ thể có quyền và bối cảnh pháp lý áp dụng**, thay vì chỉ dựa vào tên cột.
-- Lập **data inventory**, sơ đồ luồng dữ liệu và ranh giới tin cậy; phát hiện dữ liệu nhạy cảm ở API, database, cache, queue, logs, traces, analytics, AI, backup, môi trường thử và bên thứ ba.
-- Lựa chọn security/privacy controls cho **thu thập, sử dụng, chia sẻ, lưu giữ, truy cập, mã hóa, che giấu, giả danh, xóa và ứng phó sự cố**.
-- Thiết kế các yêu cầu và bài test có thể kiểm chứng, bao gồm **positive/negative authorization**, việc chặn rò rỉ ở log, phân tách tenant, vòng đời bản sao và quản trị secret/key.
-- Xây dựng hồ sơ **security assurance** theo chuỗi **risk → objective → requirement → control → test → evidence → finding → remediation/retest**, gắn đúng phiên bản và môi trường vận hành.
-- Xác định vai trò quyết định, tình huống ngoại lệ, trigger đánh giá lại và chỉ số giám sát, không đồng nhất “có policy” với “đã chứng minh control hiệu quả”.
+- Explain **sensitive data** within the scope of **privacy assurance**; distinguish personal data, personal data requiring heightened protection, confidential business data, credentials, and **contextually** sensitive data.
+- Classify data based on **processing purpose, identifiability, linkability, harm potential, authorized subjects, and applicable legal context**, rather than relying solely on column names.
+- Build a **data inventory**, data flow diagrams, and trust boundaries; detect sensitive data in APIs, databases, caches, queues, logs, traces, analytics, AI, backups, test environments, and third parties.
+- Select security/privacy controls for **collection, use, sharing, retention, access, encryption, masking, pseudonymization, deletion, and incident response**.
+- Design verifiable requirements and tests, including **positive/negative authorization**, preventing log leakage, tenant isolation, copy lifecycles, and secret/key governance.
+- Build a **security assurance** record following **risk → objective → requirement → control → test → evidence → finding → remediation/retest**, tied to the exact version and operational environment.
+- Identify decision roles, exception scenarios, reassessment triggers, and monitoring metrics, without equating "having a policy" with "proven control effectiveness".
 
-## 1. Sensitive data là gì?
+## 1. What is sensitive data?
 
-**Sensitive data** là dữ liệu mà việc truy cập, tiết lộ, kết hợp, sửa đổi hoặc xử lý ngoài phạm vi cho phép có thể gây tác động đáng kể đến cá nhân, tổ chức, hoạt động kinh doanh hoặc hệ thống. Trong **privacy assurance**, trọng tâm là **quyền, lợi ích và tác động đến người mà dữ liệu liên quan**, đồng thời xem xét yêu cầu bảo mật và quản trị để kiểm soát rủi ro.
+**Sensitive data** is data whose unauthorized access, disclosure, combination, modification, or out-of-scope processing can cause significant impact on individuals, organizations, business operations, or systems. In **privacy assurance**, the focus is on **rights, interests, and impacts on the people to whom the data relates**, while examining security and governance requirements to control risk.
 
-Không có một danh sách “sensitive data” duy nhất áp dụng cho mọi công ty, ngành nghề và quốc gia. Một trường dữ liệu cần được đánh giá theo **quy định thực sự áp dụng, mục đích và bối cảnh xử lý, khả năng định danh và hậu quả nếu bị sử dụng sai**.
+There is no single list of "sensitive data" applying to every company, industry, and country. A data field must be evaluated according to **actually applicable regulations, processing purpose and context, identifiability, and consequences if misused**.
 
-Ví dụ:
+For example:
 
-- Địa chỉ nhà kết hợp lịch sử mua hàng có thể tiết lộ thói quen cá nhân và tăng rủi ro khi rò rỉ.
-- Mã định danh nội bộ tưởng vô hại có thể kết nối với dữ liệu khách hàng ở hệ thống khác.
-- Dữ liệu vị trí theo thời gian có thể suy ra nơi ở, thói quen hoặc sự hiện diện tại một địa điểm nhạy cảm.
-- Dữ liệu sức khỏe, sinh trắc học, tình trạng tài chính và một số thông tin đời sống riêng tư thường đòi hỏi xem xét và bảo vệ tăng cường.
-- Một token truy cập không nhất thiết là “dữ liệu cá nhân” về nội dung, nhưng là **bí mật an ninh quan trọng** vì người có token có thể truy cập dữ liệu cá nhân.
+- Home address combined with purchase history can reveal personal habits and increase risk upon leakage.
+- A seemingly harmless internal identifier may connect to customer data in another system.
+- Time-series location data can infer residence, habits, or presence at a sensitive venue.
+- Health, biometric, financial status, and certain private-life information typically demand heightened review and protection.
+- An access token is not necessarily "personal data" by content, yet it is a **critical security secret** because anyone holding the token can access personal data.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, mục tiêu là xây dựng phương pháp đánh giá **có bằng chứng** rằng hệ thống đáp ứng mục tiêu bảo mật: từ đánh giá rủi ro và yêu cầu đến các security controls, kiểm thử, audit và khắc phục. Với sensitive data, cần chứng minh **dữ liệu được xử lý đúng phạm vi, đúng actor, đúng mục đích, đúng thời hạn và đúng biện pháp bảo vệ**, không chỉ có dấu checkbox “encrypted”.
+In module **SECURITY_SECURITY_ASSURANCE**, the goal is to establish an **evidence-based** evaluation method proving the system meets security objectives: from risk assessment and requirements to security controls, testing, auditing, and remediation. For sensitive data, you must prove **data is processed within scope, by authorized actors, for approved purposes, within retention limits, and with appropriate protections**, not merely checking an "encrypted" box.
 
-### Phân biệt thuật ngữ
+### Distinguishing terminology
 
-| Thuật ngữ | Trọng tâm | Lưu ý trong đánh giá |
-| --- | --- | --- |
-| **Personal data** | Dữ liệu liên quan đến cá nhân được xác định hoặc có thể xác định theo quy tắc áp dụng | Có thể định danh gián tiếp khi kết hợp nhiều nguồn |
-| **Sensitive personal data / special categories** | Các loại dữ liệu cá nhân được văn bản áp dụng hoặc tổ chức xác định cần bảo vệ cao hơn | Danh mục, điều kiện và nghĩa vụ **phụ thuộc khu vực pháp lý**, không tự suy một danh sách toàn cầu |
-| **Confidential business data** | Bí mật công nghệ, hợp đồng, chiến lược, tài sản doanh nghiệp | Có thể rất nhạy cảm dù không liên quan cá nhân |
-| **Credentials / secrets** | Khóa riêng, mật khẩu, API key, bearer token, recovery codes | Cần bảo vệ vì có thể mở quyền truy cập; không log hay xuất để làm “bằng chứng” |
-| **Derived/inferred data** | Điểm rủi ro, hồ sơ phân loại, dữ liệu suy luận, embeddings | Cần đánh giá khả năng suy ra thông tin nhạy cảm hoặc liên kết danh tính |
-| **Pseudonymized data** | Dữ liệu thay định danh nhưng còn khả năng liên kết lại | **Không tự động** trở thành dữ liệu ẩn danh |
-| **Anonymized data** | Dữ liệu đã xử lý để không còn nhận dạng theo tiêu chí phù hợp | Phải đánh giá bối cảnh và nguy cơ tái nhận dạng; không chỉ bỏ tên/email |
-| **Masked/redacted data** | Giá trị bị che hoặc cắt ở một điểm xử lý | Bản gốc có thể vẫn tồn tại tại nguồn, log, cache hoặc backup |
+| Term | Focus | Assessment note |
+|---|---|---|
+| **Personal data** | Data relating to an identified or identifiable individual under applicable rules | Can be indirectly identifying when combining multiple sources |
+| **Sensitive personal data / special categories** | Categories of personal data determined by applicable texts or organization to need higher protection | Categories, conditions, and obligations **depend on jurisdiction**; do not infer a single global list |
+| **Confidential business data** | Trade secrets, contracts, strategy, corporate assets | Can be highly sensitive even if unrelated to individuals |
+| **Credentials / secrets** | Private keys, passwords, API keys, bearer tokens, recovery codes | Must be protected as they grant access; do not log or export as "evidence" |
+| **Derived/inferred data** | Risk scores, classification profiles, inferred data, embeddings | Must evaluate ability to infer sensitive info or link identities |
+| **Pseudonymized data** | Data with identifiers replaced while still linkable | **Does not automatically** become anonymized data |
+| **Anonymized data** | Data processed to no longer be identifiable under appropriate criteria | Must evaluate context and re-identification risk; not just dropping name/email |
+| **Masked/redacted data** | Values hidden or truncated at one processing point | Originals may still exist at source, logs, cache, or backups |
 
-**Nhạy cảm không chỉ là thuộc tính của một field.** Độ nhạy có thể xuất hiện từ **quan hệ** giữa các field, phạm vi population, độ chính xác, lịch sử theo thời gian và quyền của bên nhận.
+**Sensitivity is not merely an attribute of a single field.** Sensitivity can emerge from **relationships** between fields, population scope, precision, historical timeline, and recipient permissions.
 
-## 2. Vì sao privacy assurance phải nhìn khác một bảng phân loại tĩnh?
+## 2. Why privacy assurance must look beyond a static classification table
 
-Một tổ chức thường có hệ phân loại như Public, Internal, Confidential, Restricted. Đó là nền tảng tốt, nhưng chưa đủ nếu chỉ đặt nhãn lên database rồi không kiểm tra hệ thống xử lý thực tế.
+Organizations often have classification tiers such as Public, Internal, Confidential, Restricted. That is a good foundation, yet insufficient if labels are only placed on databases without checking actual system processing.
 
-### Bốn câu hỏi bổ sung
+### Four additional questions
 
-1. **Đối tượng dữ liệu là ai?** Khách hàng, nhân viên, người dùng, đối tác, trẻ em hoặc người có khả năng bị tác động đặc biệt trong bối cảnh cụ thể.
-2. **Những kết luận nào có thể suy ra?** Một tập vị trí, tìm kiếm, lịch sử giao dịch hoặc metadata có thể tiết lộ điều nhạy cảm dù không chứa trường tên `healthCondition`.
-3. **Ai nhận và sử dụng dữ liệu cho mục đích gì?** Cùng một trường có thể phù hợp cho đội chăm sóc khách hàng nhưng không phù hợp đưa vào công cụ analytics bên thứ ba.
-4. **Điều gì xảy ra nếu người khác biết, sửa hoặc xử lý sai?** Lộ riêng tư, phân biệt đối xử, gian lận, theo dõi trái phép, nguy cơ cho cá nhân hoặc hậu quả nghiệp vụ.
+1. **Who are the data subjects?** Customers, employees, users, partners, children, or people subject to special impact in a specific context.
+2. **What conclusions can be inferred?** A set of locations, searches, transaction histories, or metadata can reveal sensitive details even without a column named `healthCondition`.
+3. **Who receives and uses the data, and for what purpose?** The same field may be appropriate for customer care yet inappropriate to send to a third-party analytics tool.
+4. **What happens if others learn, alter, or mishandle it?** Privacy exposure, discrimination, fraud, unauthorized tracking, risk to individuals, or business consequences.
 
-### Ba lớp quyết định phân loại
+### Three layers of classification decisions
 
-| Lớp | Câu hỏi | Đầu ra cần thiết |
-| --- | --- | --- |
-| **Phân loại theo quy định/nghĩa vụ** | Dữ liệu thuộc loại nào theo văn bản và phạm vi áp dụng? | Căn cứ/điều khoản được người có trách nhiệm xác nhận |
-| **Phân loại theo nội dung và khả năng liên kết** | Có định danh trực tiếp, gián tiếp, dữ liệu suy luận, secret hay nhóm dữ liệu đặc biệt không? | Data catalog, linkability/inference assessment |
-| **Phân loại theo bối cảnh và hậu quả** | Actor, mục đích, thời điểm, độ chi tiết, người nhận và khả năng gây hại thế nào? | Risk scenario, impact, control requirements |
+| Layer | Question | Required output |
+|---|---|---|
+| **Classification by regulation/obligation** | Which category does data fall under per applicable texts and scope? | Basis/clauses confirmed by accountable role |
+| **Classification by content and linkability** | Are there direct/indirect identifiers, inferred data, secrets, or special data groups? | Data catalog, linkability/inference assessment |
+| **Classification by context and consequence** | What are the actors, purposes, timing, granularity, recipients, and harm potential? | Risk scenario, impact, control requirements |
 
-**Ví dụ:** một chuỗi `customerSegment=VIP` có thể mang ít ý nghĩa trong một thống kê tổng hợp, nhưng nếu được liên kết với danh tính và lịch sử giao dịch, nó có thể ảnh hưởng quyền riêng tư, cách phục vụ hoặc khả năng suy luận tình trạng kinh tế. Không phân loại dựa duy nhất vào tên `segment`.
+**Example:** a string `customerSegment=VIP` may carry little meaning in an aggregate statistic, yet if linked to identity and transaction history, it can affect privacy, service treatment, or ability to infer economic status. Do not classify based solely on the name `segment`.
 
-### Không tự biến khuyến nghị kỹ thuật thành lời khẳng định pháp lý
+### Do not turn technical guidance into legal assertions
 
-Các chế độ bảo vệ quyền riêng tư có thể yêu cầu điều kiện riêng khi xử lý dữ liệu đặc biệt, thông báo, căn cứ xử lý, lưu giữ hoặc chuyển dữ liệu. **Bài học không đặt ra một nghĩa vụ pháp lý áp dụng chung** hoặc thời hạn lưu cố định; thiết kế thực cần được Data/Privacy/Legal Owner kiểm tra theo khu vực, hợp đồng, ngành và tình huống cụ thể.
+Privacy protection regimes may impose distinct conditions when processing special data, notices, legal bases, retention, or transfers. **This lesson does not establish universal legal obligations** or fixed retention periods; real designs must be checked by Data/Privacy/Legal Owners per region, contract, industry, and specific situation.
 
-## 3. Nhận diện sensitive data trong toàn bộ vòng đời
+## 3. Identifying sensitive data across the entire lifecycle
 
-Một trường có thể được bảo vệ tốt trong database chính nhưng bị sao chép sang những nơi ít được theo dõi hơn: event bus, cache, DLQ, logs, traces, object storage, hệ thống thử nghiệm, notebook phân tích, công cụ AI hoặc vendor.
+A field may be well protected in the primary database yet copied to less monitored places: event buses, caches, DLQs, logs, traces, object storage, test systems, analytics notebooks, AI tools, or vendors.
 
-### Bản đồ vòng đời
+### Lifecycle map
 
 ~~~mermaid
 flowchart TD
-    SUB["Chủ thể dữ liệu / nguồn được phép"] --> IN["Collection / API ingestion"]
+    SUB["Data subject / authorized source"] --> IN["Collection / API ingestion"]
     IN --> APP["Spring Boot services"]
     APP --> DB[("Database")]
     APP --> CACHE[("Cache / Search")]
@@ -86,7 +86,7 @@ flowchart TD
     APP --> VENDOR["Third-party service"]
     DB --> BACKUP[("Backup / DR replicas")]
     QUEUE --> ANALYTICS["Analytics / ML / Feature store"]
-    OUT --> USER["Người nhận / đối tác"]
+    OUT --> USER["Recipients / partners"]
     DB --> PURGE["Retention / deletion"]
     CACHE --> PURGE
     QUEUE --> PURGE
@@ -95,191 +95,191 @@ flowchart TD
     ANALYTICS --> PURGE
 ~~~
 
-Đây là DFD minh họa. Trong hệ thống thật, mỗi đường cần chỉ rõ **tài sản, actor, trust boundary, dữ liệu, mục đích, quyền, người nhận, thời hạn và hình thức bảo vệ**.
+This is an illustrative DFD. In a real system, each path must specify **assets, actors, trust boundaries, data, purpose, permissions, recipients, duration, and protection methods**.
 
-### Các bước inventory có thể kiểm chứng
+### Verifiable inventory steps
 
-1. Liệt kê **hệ thống và nguồn dữ liệu**: schema, APIs, object stores, brokers, logs, SaaS, pipelines.
-2. Thu thập **mục đích xử lý đã duyệt** và danh mục data classes/owners.
-3. Xác định **field và derived data**: không chỉ PII dễ nhận dạng, mà cả metadata, join keys, embeddings, scoring.
-4. Vẽ luồng **ingress, nội bộ, egress và bản sao**; ghi ranh giới tenant/môi trường/khu vực/đối tác.
-5. Kiểm tra **điều kiện truy cập**: user role, workload identity, resource policy, debug access, BI queries, operator privileges.
-6. So sánh **design với actual runtime**: manifest, config, query, event schema, logging flags, sample đã được làm sạch.
-7. Ghi **điểm chưa đủ chứng cứ**: vùng chưa scan, vendor chưa phản hồi, cache chưa inventory, backup chưa xác minh.
-8. Gán owner và thời điểm review; tạo trigger khi thêm field, service, tenant, region hoặc recipient.
+1. Enumerate **systems and data sources**: schemas, APIs, object stores, brokers, logs, SaaS, pipelines.
+2. Gather **approved processing purposes** and lists of data classes/owners.
+3. Identify **fields and derived data**: not just obvious PII, but also metadata, join keys, embeddings, scoring.
+4. Map **ingress, internal, egress, and copy flows**; record tenant/environment/region/partner boundaries.
+5. Inspect **access conditions**: user roles, workload identities, resource policies, debug access, BI queries, operator privileges.
+6. Compare **design against actual runtime**: manifests, configs, queries, event schemas, logging flags, sanitized samples.
+7. Record **insufficient-evidence areas**: unscanned zones, unresponsive vendors, uninventoried caches, unverified backups.
+8. Assign owners and review dates; create triggers when adding fields, services, tenants, regions, or recipients.
 
-### Mẫu data inventory tối thiểu
+### Minimum data inventory template
 
-| Field | Cần trả lời |
-| --- | --- |
-| Data class và sensitivity | Dữ liệu nào, nhạy cảm theo căn cứ và ngữ cảnh nào? |
-| Purpose và approved uses | Vì sao xử lý, có giới hạn sử dụng thứ cấp không? |
-| Data subject và source | Liên quan ai, thu ở đâu, có được xác minh chính xác không? |
-| Store/copy/recipient | Có những bản sao nào và ai là owner? |
-| Actors và effective permissions | User/service/vendor nào đọc, sửa, chuyển hoặc xóa? |
+| Field | Must answer |
+|---|---|
+| Data class and sensitivity | What data, sensitive under which basis and context? |
+| Purpose and approved uses | Why processed; are there secondary-use limits? |
+| Data subject and source | Who does it relate to, where collected, is accuracy verified? |
+| Store/copy/recipient | Which copies exist and who owns them? |
+| Actors and effective permissions | Which users/services/vendors read, modify, transfer, or delete? |
 | Protection | Encryption, access, segmentation, redaction, DLP, key governance |
-| Retention/deletion | Khi nào kết thúc mục đích, rule/hold/backup xử lý thế nào? |
-| Control/evidence refs | Yêu cầu, test và hiện vật chứng minh ở môi trường nào? |
-| Open gaps | Chỗ nào chưa kiểm tra hoặc đã phát hiện sai lệch? |
+| Retention/deletion | When does purpose end; how are rules/holds/backups handled? |
+| Control/evidence refs | Which requirements, tests, and evidence artifacts in which environment? |
+| Open gaps | Where has verification not occurred or discrepancies been found? |
 
-**Một data dictionary có 100% field names không chứng minh đã thấy 100% dữ liệu**, nếu raw payload ở logging agent, API legacy hay replica không nằm trong phạm vi khảo sát.
+**A data dictionary with 100% of field names does not prove 100% of data has been seen**, if raw payloads in logging agents, legacy APIs, or replicas were outside the survey scope.
 
-## 4. Phân loại theo mức độ phơi lộ và nguy cơ suy luận
+## 4. Classifying by exposure level and inference risk
 
-### Ví dụ dữ liệu cần đánh giá trong ứng dụng
+### Examples of data to evaluate in applications
 
-| Dữ liệu | Vì sao có thể nhạy cảm | Rủi ro thường gặp |
-| --- | --- | --- |
-| Tên + email + số điện thoại | Có thể định danh/liên lạc cá nhân | Lạm dụng liên lạc, phishing, kết hợp với nguồn khác |
-| Địa chỉ chính xác và thời điểm giao hàng | Liên hệ vị trí và lịch sinh hoạt | Theo dõi, suy đoán nơi ở/vắng mặt |
-| Lịch sử mua hàng hoặc giao dịch | Có thể bộc lộ sở thích và tình trạng kinh tế | Hồ sơ hóa hành vi, lộ giao dịch |
-| Dữ liệu sức khỏe | Có thể gây hậu quả nghiêm trọng khi sử dụng sai | Lộ tình trạng sức khỏe, phân biệt đối xử trong một số bối cảnh |
-| Hình ảnh sinh trắc học hoặc template xác thực | Có thể gắn danh tính lâu dài | Lạm dụng danh tính/khó thay đổi nếu bị lộ |
-| Thiết bị, IP, vị trí, ad identifiers | Có thể liên kết người dùng qua thời gian | Tracking, re-identification |
-| Fraud score hoặc mô hình phân loại | Có thể suy ra thông tin và ảnh hưởng quyết định với cá nhân | Dùng sai mục đích, rò logic, thiên lệch |
-| Export CSV của khách hàng | Tập nhiều bản ghi nhạy cảm ở một nơi | Tải về ngoài phạm vi, URL còn hiệu lực quá lâu |
-| Token/session/secret | Trao khả năng truy cập dù bản thân không là PII | Account takeover, truy cập hàng loạt |
-| Hash/embedding/feature vector | Có thể hỗ trợ khôi phục/liên kết thông tin | Linkability, membership inference theo hệ thống |
-| Security audit log | Có danh tính, IP, hành động nhạy cảm | Lộ hoạt động, tạo hồ sơ theo dõi, sửa/xóa bằng chứng |
+| Data | Why it can be sensitive | Common risks |
+|---|---|---|
+| Name + email + phone number | Can identify/contact individuals | Contact abuse, phishing, linking with other sources |
+| Exact address and delivery time | Links location and daily schedule | Tracking, inferring residence/absence |
+| Purchase or transaction history | Can reveal preferences and economic status | Behavioral profiling, transaction exposure |
+| Health data | Can cause severe harm if misused | Health status exposure, discrimination in some contexts |
+| Biometric images or auth templates | Can permanently tie to identity | Identity abuse / hard to rotate if leaked |
+| Device, IP, location, ad identifiers | Can link users over time | Tracking, re-identification |
+| Fraud score or classification model | Can infer info and affect decisions on individuals | Misuse, logic leakage, bias |
+| Customer CSV export | Concentrates many sensitive records in one place | Out-of-scope download, URL valid too long |
+| Token/session/secret | Grants access even if not PII itself | Account takeover, bulk access |
+| Hash/embedding/feature vector | Can assist recovery/linking of info | Linkability, membership inference depending on system |
+| Security audit log | Contains identity, IP, sensitive actions | Activity exposure, tracking profile creation, tampering/deleting evidence |
 
-**Một trường có mức rủi ro nhỏ khi đứng riêng có thể trở thành dữ liệu rất nhạy cảm khi kết hợp với nhóm khác.** Không nên xây hệ thống phân loại chỉ dựa vào regex `email|phone|password` rồi tuyên bố mọi dữ liệu nhạy cảm đã được quản lý.
+**A low-risk field alone can become highly sensitive when combined with other groups.** Do not build a classification system relying solely on regex `email|phone|password` and declare all sensitive data managed.
 
-### Dữ liệu phái sinh và suy luận
+### Derived and inferred data
 
-Ví dụ nhóm ML xây mô hình dự báo churn từ lịch sử giao dịch. Output `churnProbability` có thể gắn với user ID, kết hợp với dữ liệu thu nhập hoặc vị trí. Dù không lưu raw transactions trong feature store, hệ thống vẫn cần đánh giá **tính nhạy cảm của profile, quyền truy cập, thời hạn, sử dụng thứ cấp và khả năng lạm dụng**.
+For example, an ML team builds a churn prediction model from transaction history. The output `churnProbability` may attach to a user ID and combine with income or location data. Even without storing raw transactions in the feature store, the system must assess **profile sensitivity, access permissions, duration, secondary use, and misuse potential**.
 
-Một embedding không tự vô hại vì con người không đọc được trực tiếp. Có thể tồn tại rủi ro truy xuất, liên kết, suy ra membership hoặc phục hồi thông tin tùy mô hình và dữ liệu. Cần áp dụng threat model phù hợp, không tự kết luận mọi vector là dữ liệu ẩn danh.
+An embedding is not harmless simply because humans cannot read it directly. Retrieval, linkage, membership inference, or information recovery risks may exist depending on the model and data. Apply appropriate threat modeling rather than assuming every vector is anonymized data.
 
-## 5. Từ mục đích xử lý tới privacy control objectives
+## 5. From processing purpose to privacy control objectives
 
-Bảo vệ dữ liệu nhạy cảm bắt đầu bằng việc xác định **mục đích được phép** và **mức thông tin cần cho mục đích**.
+Protecting sensitive data starts with defining **permitted purposes** and **the level of information needed for the purpose**.
 
-Giả sử ứng dụng cần hiển thị trạng thái đơn hàng.
+Suppose an application needs to display order status.
 
-| Trường | Xem trạng thái đơn | Xử lý giao hàng có phê duyệt | Điều tra sự cố được phép |
-| --- | --- | --- | --- |
-| `orderId` | Cần | Cần | Có thể cần |
-| `status` | Cần | Cần | Tùy trường hợp |
-| `customerEmail` | Không mặc định | Có thể cần cho kênh thông báo | Theo scope điều tra |
-| `deliveryAddress` | Không cần để xem trạng thái | Có thể cần cho giao nhận | Chỉ trong trường hợp liên quan |
-| `paymentDetails` | Không cần | Không mặc định | Không mặc định; cần scope riêng |
-| `fraudRiskScore` | Không cần hiển thị | Không cần mặc định | Có thể liên quan nhưng cần thẩm quyền |
-| `auditEventId` | Không cần hiển thị | Không mặc định | Có thể cần truy vết |
-| `userAccessToken` | Không cần | Không cần | Không được sử dụng như “bằng chứng” ở dạng raw |
+| Field | View order status | Approved delivery handling | Authorized incident investigation |
+|---|---|---|---|
+| `orderId` | Needed | Needed | May be needed |
+| `status` | Needed | Needed | Case-dependent |
+| `customerEmail` | Not by default | May be needed for notification channel | Per investigation scope |
+| `deliveryAddress` | Not needed to view status | May be needed for logistics | Only when relevant |
+| `paymentDetails` | Not needed | Not by default | Not by default; needs separate scope |
+| `fraudRiskScore` | No need to display | Not needed by default | May be relevant but needs authority |
+| `auditEventId` | No need to display | Not by default | May be needed for tracing |
+| `userAccessToken` | Not needed | Not needed | Never used as raw "evidence" |
 
-Từ bảng này thiết lập mục tiêu:
+From this table, establish objectives:
 
-- **OBJ-PRIV-01:** xử lý chỉ những trường cần thiết cho use case đã được duyệt.
-- **OBJ-CONF-01:** người/service chỉ truy cập được sensitive data trong phạm vi quyền.
-- **OBJ-INT-01:** dữ liệu và quyết định xử lý có kiểm tra nguồn, toàn vẹn và tính đúng đắn cần thiết.
-- **OBJ-TRACE-01:** hành động đặc biệt có audit trail đủ cho điều tra nhưng không ghi raw sensitive payload thừa.
-- **OBJ-LIFE-01:** dữ liệu/bản sao có vòng đời, retention và deletion phù hợp với mục đích/nghĩa vụ.
-- **OBJ-ACCOUNT-01:** những claim về privacy controls có nguồn bằng chứng, owner, thời điểm và phạm vi rõ.
+- **OBJ-PRIV-01:** process only fields necessary for approved use cases.
+- **OBJ-CONF-01:** users/services access sensitive data strictly within permission scope.
+- **OBJ-INT-01:** data and processing decisions have required source, integrity, and accuracy checks.
+- **OBJ-TRACE-01:** privileged actions have audit trails sufficient for investigation without logging excess raw sensitive payloads.
+- **OBJ-LIFE-01:** data/copies have lifecycles, retention, and deletion matching purpose/obligations.
+- **OBJ-ACCOUNT-01:** claims about privacy controls have clear evidence sources, owners, timestamps, and scope.
 
-**“Cần cho nghiệp vụ” không tự động “được phép chia sẻ cho bất kỳ bên nhận nào”.** Một trường cần trong backend vẫn có thể không được gửi tới UI, logs, analytics hoặc đối tác.
+**"Needed for business" does not automatically mean "permitted to share with any recipient".** A field needed in the backend may still be barred from UI, logs, analytics, or partners.
 
-## 6. Threat modeling cho sensitive data
+## 6. Threat modeling for sensitive data
 
-### Đặt ra các kịch bản cụ thể
+### Formulating concrete scenarios
 
-| Risk ID | Kịch bản | Tài sản/ảnh hưởng | Control cần thiết |
-| --- | --- | --- | --- |
-| RISK-SD-01 | User tenant A lấy hồ sơ của tenant B do API chỉ kiểm tra role chung | Bí mật dữ liệu, quyền riêng tư | Object/tenant-level authorization, negative tests |
-| RISK-SD-02 | API trả thừa địa chỉ/email trong DTO và gateway log raw response | Lan truyền dữ liệu không cần | DTO allowlist, logging policy và sampling |
-| RISK-SD-03 | Worker dùng wildcard IAM role đọc mọi bucket | Workload compromise làm lộ dữ liệu diện rộng | Scoped IAM, workload identity, deny tests |
-| RISK-SD-04 | BI export chứa thông tin định danh trong bucket public | Dữ liệu bị tiết lộ ngoài phạm vi | Export approval, storage policy, object lifecycle |
-| RISK-SD-05 | Debug trace chứa bearer token | Mạo danh user/service, truy cập tiếp | Không log secrets, rotate, incident response |
-| RISK-SD-06 | Dataset giả danh ghép với bảng mapping không kiểm soát | Tái liên kết danh tính | Segregate mappings, purpose/access, reidentification review |
-| RISK-SD-07 | Backup phục hồi đưa dữ liệu đã xóa quay lại hệ thống hoạt động | Truy cập ngoài vòng đời | Backup lifecycle, post-restore reconciliation |
-| RISK-SD-08 | Nhà cung cấp có quyền dùng dữ liệu cho mục đích chưa duyệt | Secondary use và tăng phơi lộ | Contract/data-flow review, processor controls, evidence |
-| RISK-SD-09 | Internal operator tải toàn bộ danh sách khách khi chỉ cần một đơn | Lộ tập dữ liệu lớn, abuse | Least privilege, query limits, approval/monitoring |
-| RISK-SD-10 | Mô hình phân tích tạo profile nhạy cảm ngoài mục đích | Phân loại/suy luận sai mục đích | Purpose review, derived-data governance, access controls |
+| Risk ID | Scenario | Asset/impact | Required control |
+|---|---|---|---|
+| RISK-SD-01 | Tenant A user retrieves tenant B's record because API only checks generic role | Data confidentiality, privacy | Object/tenant-level authorization, negative tests |
+| RISK-SD-02 | API returns extra address/email in DTO and gateway logs raw response | Unnecessary data propagation | DTO allowlist, logging policy, and sampling |
+| RISK-SD-03 | Worker uses wildcard IAM role to read every bucket | Workload compromise causes wide data breach | Scoped IAM, workload identity, deny tests |
+| RISK-SD-04 | BI export containing identifiers placed in public bucket | Out-of-scope data disclosure | Export approval, storage policy, object lifecycle |
+| RISK-SD-05 | Debug trace contains bearer token | User/service impersonation, further access | Never log secrets, rotate, incident response |
+| RISK-SD-06 | Pseudonymized dataset joined with uncontrolled mapping table | Identity re-linking | Segregate mappings, purpose/access, re-identification review |
+| RISK-SD-07 | Backup restore brings deleted data back into active system | Out-of-lifecycle access | Backup lifecycle, post-restore reconciliation |
+| RISK-SD-08 | Vendor holds rights to use data for unapproved purposes | Secondary use and increased exposure | Contract/data-flow review, processor controls, evidence |
+| RISK-SD-09 | Internal operator downloads entire customer list when needing one order | Large dataset breach, abuse | Least privilege, query limits, approval/monitoring |
+| RISK-SD-10 | Analytics model builds sensitive profile outside purpose | Out-of-purpose classification/inference | Purpose review, derived-data governance, access controls |
 
-### Attack path qua nhiều lớp
+### Multi-layer attack path
 
 ~~~mermaid
 flowchart LR
-    A["Attacker lấy credential hỗ trợ"] --> B["Support API có role hợp lệ"]
-    B --> C["Thiếu kiểm tra resource/tenant"]
-    C --> D["Endpoint trả full customer profile"]
-    D --> E["Proxy và APM ghi raw response"]
-    E --> F["Log warehouse nhiều người đọc"]
+    A["Attacker steals support credential"] --> B["Support API accepts valid role"]
+    B --> C["Missing resource/tenant check"]
+    C --> D["Endpoint returns full customer profile"]
+    D --> E["Proxy and APM log raw response"]
+    E --> F["Log warehouse readable by many"]
     D --> G["CSV export / object storage"]
-    F --> H["Rò rỉ, profiling hoặc sử dụng sai mục đích"]
+    F --> H["Leakage, profiling, or misuse"]
     G --> H
 ~~~
 
-Chặn một nhánh bằng TLS **không sửa được** các thiếu hụt khác: quyền cấp đối tượng, payload thừa, log raw response và storage access. Một privacy assurance case phải nhận diện **đúng đường gây hại**, không chỉ đánh dấu “HTTPS enabled”.
+Blocking one branch with TLS **does not fix** the other gaps: object-level authorization, excess payloads, raw response logging, and storage access. A privacy assurance case must identify **the real harm pathways**, rather than just ticking "HTTPS enabled".
 
-### Quyết định ưu tiên rủi ro
+### Risk prioritization decisions
 
-Xem xét **độ nhạy, kích thước population, khả năng tái liên kết, actor có thể truy cập, exposure mạng, thời gian phơi lộ, blast radius, hiệu lực control hiện tại và độ tin cậy của bằng chứng**. Không dùng đơn thuần số lượng field PII làm điểm rủi ro; một trường chứa dữ liệu định danh sinh trắc học có thể nghiêm trọng hơn nhiều field cấu hình ít nhạy cảm.
+Consider **sensitivity, population size, re-linkability, accessible actors, network exposure, exposure duration, blast radius, current control effectiveness, and evidence reliability**. Do not use PII field count alone as a risk score; one field containing biometric identifiers can be more severe than many low-sensitivity configuration fields.
 
-## 7. Data minimization cho sensitive data: chỉ lấy và truyền những gì cần
+## 7. Data minimization for sensitive data: take and transmit only what is needed
 
-Tối thiểu hóa giúp giảm lượng dữ liệu có thể bị xâm nhập, lộ hoặc sử dụng sai. Với sensitive data, cần thực hiện **tại nguồn và tại mỗi ranh giới**, không chỉ lúc serialize HTTP response.
+Minimization reduces the amount of data that can be compromised, leaked, or misused. For sensitive data, apply it **at the source and at every boundary**, not just when serializing HTTP responses.
 
-### Hướng thực hiện
+### Implementation guidance
 
-1. **Request:** định nghĩa request DTO có allowlist, xác thực input, tránh yêu cầu thêm dữ liệu không có mục đích.
-2. **Business logic:** không lấy trường nhạy cảm vào memory/cache khi tác vụ không cần.
-3. **Database:** projection và filter theo **trusted tenant/resource scope** thay vì `SELECT *`.
-4. **Response:** response DTO riêng theo use case, user role và mục đích; không serialize JPA Entity.
-5. **Events:** publish schema theo consumer purpose; không gửi nguyên customer profile mặc định.
-6. **Logs/APM:** chỉ phát metadata cần cho phát hiện, truy vết và vận hành; loại raw token/payload.
-7. **Analytics:** dùng aggregate/độ chính xác phù hợp, đánh giá nhóm nhỏ và khả năng tái nhận dạng.
-8. **Export:** chọn đúng cột, population, quyền, thời hạn link và vị trí lưu.
-9. **Copies:** giảm dataflow và các bản sao không owner; áp dụng retention/deletion cho dữ liệu cũ.
+1. **Request:** define request DTOs with allowlists, validate inputs, avoid requesting extra data without purpose.
+2. **Business logic:** do not load sensitive fields into memory/cache when the task does not need them.
+3. **Database:** use projections and filters by **trusted tenant/resource scope** rather than `SELECT *`.
+4. **Response:** dedicated response DTOs per use case, user role, and purpose; never serialize JPA Entities.
+5. **Events:** publish schemas by consumer purpose; do not send full customer profiles by default.
+6. **Logs/APM:** emit only metadata needed for detection, tracing, and operations; strip raw tokens/payloads.
+7. **Analytics:** use appropriate aggregates/precision; assess small cohorts and re-identification risk.
+8. **Export:** select exact columns, population, permissions, link expiry, and storage location.
+9. **Copies:** reduce dataflows and ownerless copies; apply retention/deletion to stale data.
 
-### Vì sao DTO nhỏ vẫn chưa đủ?
+### Why a small DTO alone is insufficient
 
-Nếu controller tạo `CustomerView(email=null)` nhưng repository đã load toàn bộ lịch sử sức khỏe/địa chỉ, APM log vẫn ghi raw entity hoặc một event consumer nhận profile đầy đủ, thì chỉ có **HTTP response** được tối thiểu. Không được kết luận **end-to-end minimization PASS**.
+If a controller builds `CustomerView(email=null)` yet the repository loaded full health/address history, APM logs still record raw entities, or an event consumer receives the full profile, only the **HTTP response** was minimized. You cannot conclude **end-to-end minimization PASS**.
 
-### Cách ghi nhận một quyết định
+### How to record a decision
 
-Mỗi field nhạy cảm nên có:
-- ID data class, mô tả nội dung, nơi dùng và nguồn.
-- Mục đích/căn cứ xử lý được người có trách nhiệm xác nhận.
-- Actor/recipient cần trường đó; cách cấp quyền và thời hạn.
-- Phương án ít chi tiết hơn được cân nhắc và lý do chấp nhận/không chấp nhận.
-- Reviewer và version policy/data contract.
-- Test/evidence ở môi trường liên quan, cùng hạn chế cần đánh giá thêm.
+Each sensitive field should have:
+- Data class ID, content description, usage locations, and source.
+- Processing purpose/basis confirmed by accountable party.
+- Actors/recipients needing the field; permission grant method and duration.
+- Less granular alternatives considered and rationale for accepting/rejecting.
+- Reviewer and policy/data contract version.
+- Tests/evidence in relevant environments, plus limitations needing further review.
 
-## 8. Bảo vệ truy cập: authorization, purpose và field-level disclosure
+## 8. Access protection: authorization, purpose, and field-level disclosure
 
-**Authentication** trả lời “ai đang gọi?”. **Authorization** trả lời “người/service này có được làm gì trên tài nguyên nào?”. Với sensitive data, còn cần xem **mục đích được phê duyệt và phạm vi dữ liệu được phép tiết lộ**.
+**Authentication** answers "who is calling?". **Authorization** answers "what can this person/service do on which resource?". For sensitive data, also check **approved purpose and permitted disclosure scope**.
 
-### Ví dụ sự khác biệt
+### Examples of the distinction
 
-- Một support agent được xem `orderStatus` để hỗ trợ, nhưng không mặc nhiên được tải `customerHealthRecord` nếu dữ liệu này tồn tại.
-- Một user được xem **hồ sơ của chính họ** khi được xác thực, nhưng không thể sửa hồ sơ người khác chỉ bằng thay `customerId`.
-- Một background worker có quyền xử lý dữ liệu cho một job được phê duyệt, nhưng không được tự lấy toàn bộ customer table.
-- Một auditor cần xem một số sự kiện để chứng minh control, nhưng không nhất thiết cần raw token, mật khẩu hay payload.
+- A support agent may view `orderStatus` to assist, yet does not automatically get to load `customerHealthRecord` if such data exists.
+- A user may view **their own profile** when authenticated, yet cannot edit someone else's profile simply by changing `customerId`.
+- A background worker may process data for an approved job, yet must not freely read the entire customer table.
+- An auditor needs to inspect certain events to prove controls, yet does not necessarily need raw tokens, passwords, or payloads.
 
-### Policy decision nên xét nhiều thuộc tính
+### Policy decisions should evaluate multiple attributes
 
-| Thuộc tính | Ví dụ | Sai lầm nếu bỏ qua |
-| --- | --- | --- |
-| Authenticated principal | User/workload ID đáng tin | Tin `X-User-ID` từ client |
-| Role và quyền hiệu lực | Support agent, case reviewer, customer owner | Chỉ dựa vào tên role chung |
-| Resource và ownership | Record thuộc tenant/người nào | BOLA/IDOR, cross-tenant leak |
-| Sensitivity label | Restricted, special handling, secret | Một policy cho mọi data class |
-| Purpose/case context | Case hỗ trợ đã được duyệt, thao tác user tự phục vụ | Dùng chuỗi `purpose=support` do client tự khai |
-| Session/device/risk | Authn level, thời gian, điều kiện truy cập nếu cần | Dùng session cũ/đường khẩn cấp ngoài policy |
-| Data contract | Những field được phép hiển thị | Endpoint trả full entity |
-| Audit/approval | Ai cho phép và lý do | Quyền đặc biệt không truy vết |
+| Attribute | Example | Failure if omitted |
+|---|---|---|
+| Authenticated principal | Trusted user/workload ID | Trusting `X-User-ID` from client |
+| Role and effective permissions | Support agent, case reviewer, customer owner | Relying only on generic role names |
+| Resource and ownership | Which tenant/person owns the record | BOLA/IDOR, cross-tenant leak |
+| Sensitivity label | Restricted, special handling, secret | One policy for all data classes |
+| Purpose/case context | Approved support case, self-service action | Trusting client-supplied `purpose=support` string |
+| Session/device/risk | Authn level, timing, access conditions if needed | Using stale sessions/emergency paths outside policy |
+| Data contract | Fields allowed to be displayed | Endpoint returns full entity |
+| Audit/approval | Who authorized and why | Untraced special privileges |
 
-**Purpose string trong API không phải căn cứ tin cậy.** Nếu endpoint nhận `purpose=incident` từ client rồi tự cấp quyền xem hồ sơ nhạy cảm, đó là một đường leo thang. Case assignment, phê duyệt và danh tính caller phải được **kiểm chứng phía server** từ hệ thống thẩm quyền.
+**A `purpose` string in an API is not a trusted basis.** If an endpoint accepts `purpose=incident` from a client and grants access to sensitive records, that is an escalation path. Case assignment, approval, and caller identity must be **verified server-side** from an authoritative system.
 
-### Phân tách nhiệm vụ
+### Separation of duties
 
-Một người có quyền tạo dataset, cấp quyền truy cập và xóa audit logs có thể che giấu việc sử dụng sai dữ liệu. Kiểm soát separation of duties (SoD) nên xem cả **quyền kỹ thuật ở cloud/IAM và quyền nghiệp vụ**, các ngoại lệ khẩn cấp có thời hạn, người phê duyệt và bằng chứng sau sử dụng.
+Someone able to create datasets, grant access permissions, and delete audit logs can conceal data misuse. Separation of duties (SoD) controls should examine both **cloud/IAM technical privileges and business permissions**, time-bound emergency exceptions, approvers, and post-use evidence.
 
-## 9. Java 17 / Spring Boot: quyết định tiết lộ thông tin nhạy cảm
+## 9. Java 17 / Spring Boot: sensitive contact disclosure decisions
 
-Ví dụ dưới đây minh họa **policy quyết định khi nào có thể trả thông tin liên hệ đầy đủ**. Nó không tự đưa ra kết luận pháp lý về căn cứ xử lý và không dùng một field `purpose` tự khai từ request làm quyền.
+The example below illustrates **a policy deciding when full contact info may be returned**. It does not make legal conclusions on lawful bases and does not trust a self-declared `purpose` field from a request as authorization.
 
-### 9.1. Policy thuần Java, kiểm thử độc lập được
+### 9.1. Pure Java policy, independently testable
 
 ~~~java
 import java.util.Objects;
@@ -319,14 +319,14 @@ public final class ContactDisclosurePolicy {
             return false;
         }
 
-        // Self-service: đã xác minh đúng chủ thể và tenant.
+        // Self-service: verified subject and tenant match.
         if (purpose == Purpose.SELF_SERVICE) {
             return actor.principalId() != null &&
                     actor.principalId().equals(subject.principalId());
         }
 
-        // Hệ thống bên ngoài policy này phải kiểm tra case assignment,
-        // quyền theo vai trò và phê duyệt/điều kiện áp dụng tại server.
+        // Systems outside this policy must verify case assignment,
+        // role permissions, and applicable approvals/conditions on server.
         return purpose == Purpose.APPROVED_SUPPORT_CASE
                 && actor.trainedSupportOperator()
                 && caseVerifiedByServer;
@@ -334,9 +334,9 @@ public final class ContactDisclosurePolicy {
 }
 ~~~
 
-**Giới hạn quan trọng:** biến `caseVerifiedByServer` chỉ được lấy từ **trạng thái case đã được hệ thống xác minh**, không được gán theo một boolean do client gửi. `trainedSupportOperator` phải tương ứng quyền hiệu lực đã kiểm chứng, không dựa trên header tự khai. Kiểm tra cùng tenant chỉ là một phần của chính sách: hệ thống hỗ trợ xuyên tenant cần **mô hình ủy quyền khác được đánh giá riêng**, không bỏ kiểm tra.
+**Critical boundary:** `caseVerifiedByServer` must come strictly from **server-verified case state**, never assigned from a client-sent boolean. `trainedSupportOperator` must match verified effective permissions, not a self-declared header. Checking same-tenant is only part of the policy: cross-tenant support systems require a **distinctly assessed authorization model**, not skipping checks.
 
-### 9.2. Unit tests minh họa với JUnit 5
+### 9.2. Illustrative unit tests with JUnit 5
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -398,333 +398,333 @@ class ContactDisclosurePolicyTest {
 }
 ~~~
 
-Các test chỉ kiểm chứng **logic hàm với input giả định**. Chúng không chứng minh user/token đã được xác thực, case assignment là đáng tin hoặc database không trả dữ liệu nhạy cảm qua endpoint khác. Muốn có assurance phải thêm **integration tests và runtime verification**.
+These tests only verify **function logic with assumed inputs**. They do not prove the user/token was authenticated, case assignment is trustworthy, or the database does not return sensitive data via another endpoint. Assurance requires adding **integration tests and runtime verification**.
 
-### 9.3. DTO tách mục đích, tránh trả Entity
+### 9.3. Purpose-separated DTOs, avoiding Entity returns
 
 ~~~java
-// DTO dành cho tính năng chỉ cần xem trạng thái yêu cầu hỗ trợ.
+// DTO for features needing only support request status.
 public record SupportCaseSummary(
         String caseId,
         String status,
         java.time.Instant updatedAt) {}
 
-// DTO nhạy cảm chỉ dành cho hành động disclosure đã được cấp quyền.
+// Sensitive DTO strictly for authorized disclosure actions.
 public record ContactDetails(
         String subjectId,
         String email,
         String phone) {}
 ~~~
 
-Controller/service thực tế nên **chỉ tạo `ContactDetails` sau khi policy phía server cho phép**. Đừng serialize nguyên entity rồi trông chờ UI ẩn trường bằng CSS; dữ liệu vẫn đã được truyền tới trình duyệt, proxy và công cụ quan sát.
+Real controllers/services should **construct `ContactDetails` only after the server-side policy allows it**. Never serialize the entire entity and rely on UI CSS to hide fields; data has already been transmitted to the browser, proxies, and observability tools.
 
-### 9.4. Những điều code chưa chứng minh
+### 9.4. What code alone does not prove
 
-- Luồng authentication, token issuer/audience và session có hợp lệ không?
-- Data Subject/tenant lấy từ nguồn nào, có đúng record trong database không?
-- Role support đã qua review và có scope tối thiểu chưa?
-- Case được phê duyệt thật hay chỉ có cờ trong request?
-- HTTP response, cache, access logs và tracing có chứa email/phone ngoài policy không?
-- Quyền export, BI, vendor và backup có thể bỏ qua policy trong service không?
-- Xử lý revocation, time-bounded access và audit event đã được test chưa?
+- Are the authentication flow, token issuer/audience, and session valid?
+- Where are Data Subject/tenant sourced from, and do they match database records?
+- Has the support role been reviewed with minimal scope?
+- Is the case genuinely approved or just a flag in the request?
+- Do HTTP responses, caches, access logs, and tracing contain out-of-policy emails/phones?
+- Can export, BI, vendor, and backup permissions bypass service policies?
+- Have revocation, time-bounded access, and audit events been tested?
 
-Bằng chứng phải mở rộng **qua trust boundaries**, không dừng ở unit test `true/false`.
+Evidence must extend **across trust boundaries**, not stop at `true/false` unit tests.
 
-## 10. Mã hóa dữ liệu nhạy cảm: đúng mục tiêu, đúng key, đúng chỗ
+## 10. Encrypting sensitive data: right goal, right key, right place
 
-Mã hóa là control quan trọng cho **confidentiality**, nhưng không tự hoàn tất privacy assurance.
+Encryption is a key control for **confidentiality**, yet does not complete privacy assurance by itself.
 
 ### 10.1. Encryption in transit
 
-- Dùng TLS phù hợp giữa các bên có ranh giới tin cậy, không chỉ gateway phía Internet.
-- Xác thực endpoint/certificate và cấu hình trust phù hợp; không vô hiệu hóa certificate verification để “chạy được”.
-- Xem đường kết nối giữa service–database, service–queue, service–object storage, replication và vendor.
-- Nếu TLS termination ở proxy, phải xác định cách bảo vệ đoạn proxy–backend.
-- Có bằng chứng config **runtime**, bài test truy cập bất thường và certificate/rotation lifecycle.
+- Use appropriate TLS across trust boundaries, not only at the Internet-facing gateway.
+- Validate endpoints/certificates and configure trust properly; never disable certificate verification to "make it work".
+- Inspect connections between service–database, service–queue, service–object storage, replication, and vendors.
+- If TLS terminates at a proxy, define how the proxy–backend leg is protected.
+- Maintain **runtime** config evidence, abnormal-access tests, and certificate/rotation lifecycles.
 
-**TLS không hạn chế ai được phép xem dữ liệu sau khi request được chấp nhận.** Một API over HTTPS vẫn có thể trả dữ liệu tenant khác hoặc truyền quá nhiều thuộc tính.
+**TLS does not restrict who may view data once a request is accepted.** An API over HTTPS can still return another tenant's data or transmit too many attributes.
 
 ### 10.2. Encryption at rest
 
-- Xác định phạm vi: database volume, table/column, application-level, object store và backup.
-- Quản lý khóa bằng cơ chế phù hợp, có **owner, quyền sử dụng, rotation, backup, revocation/destruction policy và audit**.
-- Tách quyền xem dữ liệu và quyền thay đổi key/policy khi rủi ro yêu cầu.
-- Kiểm tra cả **bản sao**: snapshot, restore copy, export, cache persist, temporary files và storage của bên thứ ba.
-- Đánh giá giới hạn: mã hóa ổ đĩa/volume bảo vệ một số kịch bản, nhưng không ngăn người có quyền database/application đọc plaintext khi đang xử lý.
+- Define scope: database volumes, table/column, application-level, object stores, and backups.
+- Manage keys via proper mechanisms with **owner, usage permissions, rotation, backup, revocation/destruction policy, and audit**.
+- Separate data viewing permissions from key/policy modification permissions when risk requires.
+- Check **copies** too: snapshots, restore copies, exports, persisted caches, temporary files, and third-party storage.
+- Assess limits: disk/volume encryption protects some scenarios, yet does not stop someone with database/application access from reading plaintext during processing.
 
-Không tự viết thuật toán mã hóa, không tự tạo giao thức bảo quản key, không dùng hashing không phù hợp làm “mã hóa” dữ liệu cần đọc lại. Ưu tiên thư viện và dịch vụ cryptography được đánh giá phù hợp với yêu cầu.
+Do not invent cryptographic algorithms, build custom key-custody protocols, or use improper hashing as "encryption" for data that must be read back. Prefer cryptography libraries and services evaluated to fit requirements.
 
-### 10.3. Độ phù hợp của cryptographic control
+### 10.3. Appropriateness of cryptographic controls
 
-| Mục tiêu | Cách tiếp cận khả dĩ | Điều phải kiểm chứng |
-| --- | --- | --- |
-| Bảo vệ kênh khi truyền | TLS với xác thực server hoặc mTLS theo rủi ro | Trust, config, downgrade/bypass, tất cả đường liên quan |
-| Bảo vệ bản sao lưu | Encryption at rest và kiểm soát quyền backup | Key access, restore process, backup lifecycle |
-| Hạn chế người vận hành hạ tầng đọc trường nhạy cảm | Application/field-level encryption hoặc tách dịch vụ xử lý | Key separation, nơi giải mã, quyền truy cập plaintext |
-| Hạn chế lan truyền định danh | Tokenization hoặc pseudonymization | Kho mapping, khả năng đổi ngược, quyền, liên kết dữ liệu |
-| Bảo vệ mật khẩu xác thực | Password hashing thích hợp cùng salt và chính sách hiện hành | Không lưu plaintext, migration/credential compromise response |
-| Chứng minh integrity/evidence | Hash/signature/audit chain trong mô hình tin cậy | Nguồn tạo, key ownership, đối chiếu, chống sửa cả evidence |
+| Objective | Possible approach | What must be verified |
+|---|---|---|
+| Protect channel in transit | TLS with server authentication or mTLS per risk | Trust, config, downgrade/bypass, all relevant paths |
+| Protect backup copies | Encryption at rest and backup access control | Key access, restore process, backup lifecycle |
+| Restrict infra operators from reading sensitive fields | Application/field-level encryption or isolated processing service | Key separation, decryption point, plaintext access permissions |
+| Limit identifier propagation | Tokenization or pseudonymization | Mapping store, reversibility, permissions, data linkage |
+| Protect authentication passwords | Suitable password hashing with salt and current policy | No plaintext storage, migration/credential compromise response |
+| Prove integrity/evidence | Hashes/signatures/audit chains within a trust model | Creation source, key ownership, verification, anti-tampering for evidence |
 
-**Hash một email không tự ẩn danh.** Với không gian giá trị có thể đoán được, một hash tĩnh có thể bị thử từ điển hoặc dùng liên kết giữa các datasets. Phải đánh giá mục đích, khả năng đảo/suy đoán và dữ liệu kết hợp.
+**Hashing an email does not automatically anonymize it.** With a guessable value space, a static hash can be dictionary-attacked or used to link across datasets. Evaluate purpose, reversibility/guessability, and combined data.
 
-## 11. Tokenization, pseudonymization, masking và ẩn danh
+## 11. Tokenization, pseudonymization, masking, and anonymization
 
-Các phương pháp này khác nhau về mức độ giảm khả năng nhận dạng và mô hình vận hành.
+These methods differ in how much they reduce identifiability and in their operational models.
 
-### 11.1. Masking cho một tình huống hiển thị
+### 11.1. Masking for a display scenario
 
-Ví dụ support agent chỉ cần xác nhận khách hàng đang dùng đúng email mà không cần đọc toàn bộ địa chỉ. Có thể cho hiển thị một gợi ý đã được duyệt; nhưng **gợi ý cũng có thể làm lộ thông tin** với một số loại dữ liệu. Cần đo rủi ro, độ dễ đoán, population và khả năng kết hợp.
+For example, a support agent only needs to confirm a customer is using the right email without reading the whole address. Displaying an approved hint may help; yet **hints can also leak information** for some data types. Measure risk, guessability, population, and combinability.
 
-Không tự dùng “hiển thị bốn chữ số cuối” cho mọi loại dữ liệu. Bốn chữ số cuối của một trường có không gian giá trị nhỏ có thể đủ để xác định cá nhân trong một bối cảnh cụ thể.
+Do not blindly apply "show last four digits" to all data types. The last four digits of a field with a small value space can suffice to identify an individual in a specific context.
 
 ### 11.2. Pseudonymization
 
-Thay mã khách hàng bằng ID giả danh có thể giảm lộ định danh trực tiếp. Tuy nhiên nếu tồn tại **mapping table**, khóa tái liên kết hoặc các nguồn khác ghép được, dữ liệu vẫn có rủi ro quyền riêng tư. Control phải xét:
-- Ai có quyền đọc mapping và những dataset nào?
-- Có dùng cùng pseudonym ở nhiều mục đích/đối tác khiến liên kết không mong muốn?
-- Key/mapping được giữ và thu hồi thế nào?
-- Dataset có trường gián tiếp nhận dạng khác không?
-- Khi xóa/điều chỉnh hồ sơ, những bản phái sinh nào bị ảnh hưởng?
+Replacing customer IDs with pseudonymous IDs can reduce direct identifier exposure. However, if a **mapping table**, re-linking key, or joinable auxiliary sources exist, privacy risk remains. Controls must consider:
+- Who can read the mapping and which datasets?
+- Is the same pseudonym reused across purposes/partners enabling unwanted linkage?
+- How are keys/mappings retained and revoked?
+- Does the dataset contain other indirectly identifying fields?
+- When deleting/rectifying a record, which derived copies are affected?
 
-### 11.3. Anonymization và aggregation
+### 11.3. Anonymization and aggregation
 
-Để kết luận dữ liệu đã được ẩn danh theo tiêu chí áp dụng, cần **đánh giá khả năng tái nhận dạng trong bối cảnh thực**, không chỉ xóa tên/email. Aggregate theo ngày/quận có thể vẫn lộ hành vi một người nếu nhóm quá nhỏ hoặc truy vấn chồng chéo làm rò dữ liệu.
+To conclude data is anonymized under applicable criteria, you must **assess re-identification risk in the real context**, not just drop names/emails. Daily/district aggregates can still expose one person's behavior if cohorts are tiny or overlapping queries leak data.
 
-Với mô hình thống kê hoặc ML, có thể cần các kỹ thuật bảo vệ riêng tư bổ sung, kiểm soát truy vấn hoặc giới hạn kết quả. Không tự khẳng định kỹ thuật nào là bảo đảm tuyệt đối nếu chưa đánh giá dữ liệu, attacker và các giới hạn của phương pháp.
+For statistical or ML models, additional privacy-preserving techniques, query controls, or output limits may be needed. Never claim any technique provides an absolute guarantee without assessing data, adversaries, and method limitations.
 
-## 12. Logs, traces, metrics và security evidence
+## 12. Logs, traces, metrics, and security evidence
 
-Những hệ thống dùng để **bảo đảm bảo mật** cũng có thể chứa dữ liệu nhạy cảm. Ví dụ JWT raw, thông tin thanh toán hoặc nội dung phiếu hỗ trợ được ghi vào log, rồi chuyển tới SIEM/SaaS có nhiều người được phép xem.
+Systems used for **security assurance** can themselves contain sensitive data. For instance, raw JWTs, payment details, or support ticket contents logged and forwarded to a SIEM/SaaS readable by many people.
 
-### 12.1. Cần ghi điều gì?
+### 12.1. What should be logged?
 
-Để truy vết hành động nhạy cảm, thường cần metadata như:
-- Event/action ID, loại hành động, outcome/decision.
-- Principal/service đã xác thực và role/đường cấp quyền ở mức cần thiết.
-- Resource reference hoặc correlation ID ít tiết lộ hơn payload.
-- Thời điểm, môi trường, phiên bản deployment và nguồn sự kiện.
-- Lý do/phê duyệt khi xử lý đặc biệt, ID của hồ sơ case.
-- Tình trạng reject/denied và sự kiện thay đổi quyền/chính sách.
+To trace sensitive actions, metadata is typically needed such as:
+- Event/action ID, action type, outcome/decision.
+- Authenticated principal/service and role/authorization path at necessary granularity.
+- Resource reference or correlation ID revealing less than payloads.
+- Timestamp, environment, deployment version, and event source.
+- Reason/approval for privileged processing, case record ID.
+- Reject/denied statuses and permission/policy change events.
 
-**Không lưu raw password, refresh token, access token, private key hoặc full sensitive payload** chỉ để thuận tiện tìm lỗi.
+**Never store raw passwords, refresh tokens, access tokens, private keys, or full sensitive payloads** merely for debugging convenience.
 
-### 12.2. Anti-pattern Java
+### 12.2. Java anti-pattern
 
 ~~~java
-// Không nên: request có thể chứa dữ liệu cá nhân và token.
+// Avoid: request may contain personal data and tokens.
 log.info("Support request received: {}", request);
 ~~~
 
-Ưu tiên phát một **structured event** được thiết kế rõ nội dung:
+Prefer emitting an explicitly designed **structured event**:
 
 ~~~java
-// logEventId, actorReference và caseReference phải đến từ nguồn
-// đáng tin; các biến này là giá trị minh họa đã được xác định.
+// logEventId, actorReference, and caseReference must come from
+// trusted sources; these variables are defined illustrative values.
 log.info("sensitive_contact_access event={} actorRef={} caseRef={} result={}",
         logEventId, actorReference, caseReference, "allowed");
 ~~~
 
-Không nên coi format string trên là bảo vệ toàn diện: một ID có thể vẫn liên kết đến cá nhân; lưu log theo **purpose, permission, retention và classification** thích hợp, kiểm tra nguồn collector và tránh log nhầm PII trong `toString()` hoặc exception message.
+Do not treat the format string above as complete protection: an ID can still link to an individual; store logs under appropriate **purpose, permissions, retention, and classification**, check collector sources, and avoid accidental PII logging in `toString()` or exception messages.
 
-### 12.3. Kiểm thử logging end-to-end
+### 12.3. End-to-end logging tests
 
-Một phép test có giá trị:
-1. Gửi request test với **marker giả** được thiết kế để phát hiện rò thông tin.
-2. Kiểm tra app logs, reverse proxy, gateway, tracing/APM, queue/DLQ và log collector trong scope.
-3. Xác nhận marker nhạy cảm **không xuất hiện trái quy tắc**, nhưng security event cần thiết vẫn đến đầy đủ.
-4. Xác minh quyền xem log, retention, người sở hữu và sự cố mất log.
-5. Gắn test run với deployment/config version và nơi thu evidence.
+A worthwhile test:
+1. Send a test request with a **synthetic marker** designed to detect info leaks.
+2. Inspect app logs, reverse proxy, gateway, tracing/APM, queue/DLQ, and log collectors in scope.
+3. Confirm sensitive markers **do not appear against policy**, while necessary security events still arrive completely.
+4. Verify log viewing permissions, retention, owners, and log-loss alerts.
+5. Tie the test run to deployment/config version and evidence location.
 
-**Log trống không đồng nghĩa kiểm soát tốt.** Collector có thể bị lỗi hoặc mất quyền đọc nguồn, nên phải đồng thời kiểm tra **telemetry completeness**. Một cơ chế chỉ trả “không tìm thấy PII” nhưng đã mất 70% nguồn log là bằng chứng không đủ.
+**Empty logs do not mean good controls.** A collector may have failed or lost read permissions on a source, so **telemetry completeness** must be verified simultaneously. A check returning "no PII found" after losing 70% of log sources is insufficient evidence.
 
-### 12.4. Privacy của chính bằng chứng audit
+### 12.4. Privacy of audit evidence itself
 
-Bằng chứng assurance có thể chứa danh tính, hành động, risk profile hoặc thông tin khách hàng. Nên dùng **metadata, hash/digest có mục đích, marker test, counts, schema/version, sanitized report**, thay vì sao chép toàn bộ bản ghi nhạy cảm vào ticket hoặc spreadsheet audit.
+Assurance evidence can contain identities, actions, risk profiles, or customer details. Use **metadata, purposeful hashes/digests, test markers, counts, schemas/versions, sanitized reports**, rather than copying full sensitive records into tickets or audit spreadsheets.
 
-Cần quản lý owner, access, integrity, retention và chain of custody khi phục vụ điều tra. **Giữ chứng cứ đúng mục đích** không đồng nghĩa giữ raw data mãi mãi.
+Manage owners, access, integrity, retention, and chain of custody for investigations. **Keeping evidence for its purpose** does not mean keeping raw data forever.
 
-## 13. Sensitive data ở non-production và trong CI/CD
+## 13. Sensitive data in non-production and CI/CD
 
-Test và staging không tự động ít nhạy cảm. Một staging chứa bản sao hồ sơ khách hàng thật có thể mang **rủi ro gần production**, nhất là nếu public ingress, account dùng chung hoặc vendor truy cập rộng.
+Test and staging environments are not automatically low-sensitivity. A staging environment holding a copy of real customer records can carry **near-production risk**, especially with public ingress, shared accounts, or broad vendor access.
 
-### Các đường lộ thường gặp
+### Common exposure paths
 
-| Đường | Ví dụ lỗi | Yêu cầu |
-| --- | --- | --- |
-| Database snapshot | Clone production sang dev laptop | Data-owner approval, dữ liệu giả/đã xử lý phù hợp, quyền và vòng đời |
-| Test fixtures | Commit CSV khách hàng vào repository | Fixture tổng hợp, secret/PII scanning, xử lý dữ liệu đã lộ |
-| CI pipeline | In request body hoặc token vào build logs | Log minimization, quyền CI, redaction tại nguồn |
-| Staging gateway | Bật debug raw response khi test | Config policy, effective runtime check |
-| Preview environment | URL công khai, data tồn đọng sau PR | Access isolation, TTL/decommission |
-| Data science notebook | Copy dữ liệu vào workspace cá nhân | Controlled datasets, scope, output/share review |
-| Vendor sandbox | Dùng dữ liệu thật vì thiếu fixture | Hợp đồng/mục đích, test data strategy, chứng cứ xóa |
-| Backup của test | Snapshot tồn tại sau khi staging bị xóa | Retention/backup inventory và purge |
+| Path | Failure example | Requirement |
+|---|---|---|
+| Database snapshot | Cloning production to a dev laptop | Data-owner approval, synthetic/properly treated data, permissions, and lifecycle |
+| Test fixtures | Committing customer CSVs to repository | Synthetic fixtures, secret/PII scanning, handling exposed data |
+| CI pipeline | Printing request bodies or tokens in build logs | Log minimization, CI permissions, source-level redaction |
+| Staging gateway | Enabling raw response debugging during tests | Config policy, effective runtime check |
+| Preview environment | Public URLs, leftover data after PR | Access isolation, TTL/decommission |
+| Data science notebook | Copying data to personal workspace | Controlled datasets, scope, output/share review |
+| Vendor sandbox | Using real data due to missing fixtures | Contract/purpose, test data strategy, deletion evidence |
+| Test backups | Snapshots surviving after staging deletion | Retention/backup inventory and purge |
 
-**Một tập dữ liệu “đã ẩn tên” chưa chắc ẩn danh.** Nếu còn ngày sinh đầy đủ, vị trí hoặc ID liên kết với CRM, rủi ro vẫn tồn tại. Muốn dùng dữ liệu sản xuất để test cần có phương pháp và thẩm quyền phù hợp, không tự coi là hợp lệ.
+**A "de-named" dataset is not necessarily anonymous.** If full birth dates, locations, or CRM-linkable IDs remain, risk persists. Using production data for testing requires appropriate methods and authority, never assumed valid by default.
 
-### Chiến lược test data
+### Test data strategy
 
-Ưu tiên:
-- Synthetic fixtures có cấu trúc giống nghiệp vụ nhưng không chứa người thật.
-- Dataset đã được xử lý phù hợp cho mục đích kiểm thử, có đánh giá khả năng tái liên kết.
-- Identifier cố ý không hợp lệ hoặc domain test như `example.invalid`.
-- Quy trình phân quyền, hạn lưu, xóa và kiểm chứng khi test kết thúc.
-- Negative tests về quyền, tenant và log với **marker giả**, không cần dữ liệu thật.
+Prioritize:
+- Synthetic fixtures matching business structure without containing real people.
+- Datasets suitably treated for testing, with re-linkability assessed.
+- Intentionally invalid identifiers or test domains like `example.invalid`.
+- Workflows for permissions, retention limits, deletion, and verification upon test completion.
+- Negative tests for permissions, tenants, and logs using **synthetic markers**, needing no real data.
 
-Nếu test phải dựa vào đặc tính hiếm trong dữ liệu thật, tài liệu hóa lý do, phạm vi giới hạn và các control bổ sung; không mặc định dùng toàn bộ bản sao production.
+If tests must rely on rare properties in real data, document the reason, bounded scope, and compensating controls; never default to copying all of production.
 
-## 14. Chia sẻ và chuyển sensitive data tới bên thứ ba
+## 14. Sharing and transferring sensitive data to third parties
 
-Các tổ chức thường gửi dữ liệu tới đối tác giao hàng, dịch vụ thanh toán, CRM, analytics, identity provider hoặc SaaS monitoring. Đây là **trust boundary** riêng, không chỉ là lời gọi HTTP.
+Organizations often send data to delivery partners, payment services, CRMs, analytics, identity providers, or monitoring SaaS. This is a distinct **trust boundary**, not merely an HTTP call.
 
-### Câu hỏi đánh giá
+### Assessment questions
 
-1. Ai là bên nhận, vai trò và trách nhiệm được xác định thế nào theo bối cảnh áp dụng?
-2. Mục đích chia sẻ và trường dữ liệu **thực sự cần** của bên nhận là gì?
-3. Bên nhận có được sử dụng cho mục đích phụ, lưu tiếp, chia sẻ tiếp hoặc huấn luyện mô hình không? Những điều khoản nào được áp dụng?
-4. Dữ liệu đi qua vùng địa lý, lưu trữ, backup và nhà thầu phụ nào?
-5. Những identity/API keys được cấp quyền như thế nào? Có giới hạn theo hành động/resource và ngày hết hạn không?
-6. Có cơ chế bảo vệ khi truyền/lưu, log, incident response và xóa theo hợp đồng không?
-7. Ai có thể thu thập evidence bên nhận và kiểm chứng lời khẳng định?
-8. Nếu nhà cung cấp thay đổi API, scope hoặc subprocessor thì trigger review ở đâu?
+1. Who is the recipient, and how are roles and responsibilities defined per applicable context?
+2. What is the sharing purpose and which data fields are **actually needed** by the recipient?
+3. May the recipient use data for secondary purposes, retain onward, sub-share, or train models? What terms apply?
+4. Through which geographic regions, storage, backups, and subcontractors does data pass?
+5. How are identities/API keys authorized? Are they scoped by action/resource with expiration dates?
+6. Are there protections in transit/at rest, logs, incident response, and contractual deletion?
+7. Who can collect recipient evidence and verify claims?
+8. If the provider changes APIs, scopes, or subprocessors, where is the review trigger?
 
-Không kết luận “vendor compliant” chỉ dựa vào badge trên website. Cần bằng chứng phù hợp **đúng dịch vụ/phạm vi/thời kỳ**, xem các giới hạn, ngoại lệ và quyền của tổ chức đối với dữ liệu.
+Do not conclude "vendor compliant" based solely on a website badge. Require evidence matching **the exact service/scope/period**, examining limitations, exceptions, and the organization's rights over the data.
 
-### Outbound schema contract
+### Outbound schema contracts
 
-Một phương án thực tiễn là định nghĩa **schema field allowlist cho từng vendor use case**, rồi có contract/integration tests đảm bảo không phát sinh trường nhạy cảm mới khi Entity được mở rộng.
+A practical approach is defining a **schema field allowlist per vendor use case**, backed by contract/integration tests ensuring no new sensitive fields leak when an Entity expands.
 
-Với webhook, nếu bên nhận chỉ cần `trackingId` và `deliveryStatus`, đừng gửi kèm toàn bộ hồ sơ người mua. Chữ ký webhook bảo vệ tính toàn vẹn và nguồn gửi trong một mô hình, nhưng **không chứng minh dữ liệu được chia sẻ là cần thiết**.
+For webhooks, if the recipient only needs `trackingId` and `deliveryStatus`, do not attach the entire buyer profile. Webhook signatures protect integrity and sender authenticity in a model, yet **do not prove shared data is necessary**.
 
-## 15. Data retention, deletion và legal hold
+## 15. Data retention, deletion, and legal holds
 
-Sensitive data cần có **retention rule theo loại dữ liệu, mục đích và nghĩa vụ**, cùng lifecycle cho bản sao. Thời hạn không thể được chọn bằng nguyên tắc “dữ liệu nhạy cảm phải xóa sau X ngày” áp dụng cho mọi trường hợp.
+Sensitive data needs **retention rules by data type, purpose, and obligations**, plus copy lifecycles. Timeframes cannot be chosen by a blanket "sensitive data must be deleted after X days" rule across all cases.
 
-### Những loại bản sao cần xét
+### Copy types to examine
 
-- Database chính, archive và replica.
-- Cache và search index.
-- Object storage chứa file tạm, export hoặc attachment.
-- Queue retry, DLQ, event replay.
-- Logs, traces, SIEM, security evidence repository.
-- Data warehouse, feature store, ML training snapshots.
-- Backup, DR replica, restore copy.
-- Vendor copies và hệ thống bên thứ ba.
+- Primary database, archives, and replicas.
+- Caches and search indices.
+- Object storage holding temporary files, exports, or attachments.
+- Queue retries, DLQs, event replays.
+- Logs, traces, SIEM, security evidence repositories.
+- Data warehouses, feature stores, ML training snapshots.
+- Backups, DR replicas, restore copies.
+- Vendor copies and third-party systems.
 
-### Trình tự xử lý khi đến hạn
+### Handling sequence upon expiry
 
 ~~~mermaid
 flowchart TD
-    A["Data class + policy version + deadline"] --> B{"Có hold/điều kiện giữ hợp lệ?"}
-    B -- "Có" --> H["Bảo quản đúng scope, review và giới hạn truy cập"]
-    B -- "Không" --> C{"Đến hạn và rule đủ rõ?"}
-    C -- "Không/thiếu" --> R["REVIEW, không xóa theo phỏng đoán"]
-    C -- "Có" --> D["Purge/anonymize/archive theo rule đã duyệt"]
-    D --> E["Xử lý bản sao/caches/events liên quan"]
-    E --> F["Reconcile storage và xác minh quyền truy xuất"]
-    F --> G["Lưu evidence tối thiểu, finding nếu có lỗi"]
+    A["Data class + policy version + deadline"] --> B{"Valid hold/retention condition?"}
+    B -- "Yes" --> H["Preserve in exact scope, review, and restrict access"]
+    B -- "No" --> C{"Expired and rule clear?"}
+    C -- "No/unclear" --> R["REVIEW, do not delete by guesswork"]
+    C -- "Yes" --> D["Purge/anonymize/archive per approved rule"]
+    D --> E["Handle related copies/caches/events"]
+    E --> F["Reconcile storage and verify access rights"]
+    F --> G["Save minimal evidence, finding if error"]
     H --> A
 ~~~
 
-**TTL không phải bằng chứng đã xóa.** `expiresAt` chỉ biểu thị điều kiện. Cần kiểm tra job, backlog, lỗi từng store và quyền tải thực tế. Một bản backup có thể được xử lý theo chu kỳ khác với dữ liệu sống; quy trình restore phải tránh **làm sống lại bản ghi đã hết hạn hoặc đã bị xóa hợp lệ**.
+**TTL is not proof of deletion.** `expiresAt` only expresses a condition. Check jobs, backlogs, per-store errors, and actual download permissions. A backup may operate on a different cycle than live data; restore workflows must avoid **resurrecting expired or validly deleted records**.
 
-### Trường hợp legal/preservation hold
+### Legal/preservation holds
 
-Một hold có thể yêu cầu giữ dữ liệu liên quan đến điều tra/tranh chấp trong phạm vi được phép. Nhưng hold cần **thẩm quyền, lý do, phạm vi, thời điểm, review và điều kiện dỡ**. Không dùng hold để kéo dài mọi dữ liệu vô hạn, cũng không xóa mù khi vụ việc cần bảo toàn evidence.
+A hold may require preserving data related to an investigation/dispute within permitted scope. Yet holds require **authority, rationale, scope, timestamp, review, and release conditions**. Do not use holds to keep all data indefinitely, nor blindly delete when a matter requires preserving evidence.
 
-### Data subject requests và yêu cầu liên quan
+### Data subject requests and related requests
 
-Yêu cầu truy cập, chỉnh sửa, xóa hoặc hạn chế xử lý có thể xuất hiện tùy quyền và quy định áp dụng. Quy trình cần:
-- Xác minh danh tính/người đại diện theo mức độ rủi ro.
-- Tra cứu phạm vi dữ liệu và bản sao có thể xử lý, không bỏ sót nguồn phái sinh.
-- Kiểm tra **các ngoại lệ, nghĩa vụ và thời hạn hợp lệ** thay vì áp dụng quyền một cách máy móc.
-- Thực hiện đúng thao tác ở data stores liên quan, xác minh kết quả.
-- Bảo vệ đáp ứng và audit trail khỏi tiết lộ dữ liệu của người khác.
-- Nêu giới hạn kỹ thuật/ngoại lệ đã được phê duyệt và nơi cần review.
+Requests for access, correction, deletion, or processing restriction may arise depending on applicable rights and regulations. Workflows must:
+- Verify identity/representative proportionate to risk.
+- Look up processable data scope and copies, without missing derived sources.
+- Check **valid exceptions, obligations, and deadlines** rather than applying rights mechanically.
+- Execute the right operation on relevant data stores and verify outcomes.
+- Protect responses and audit trails from exposing others' data.
+- State technical limits/approved exceptions and where review is needed.
 
-Đừng tự cho phép người gửi email bất kỳ nhận toàn bộ hồ sơ nhạy cảm chỉ vì yêu cầu “hãy gửi dữ liệu của tôi”. Đây là một **kịch bản identity/authorization** cần kiểm chứng riêng.
+Never allow any arbitrary email sender to receive a full sensitive profile merely for requesting "please send my data". This is an **identity/authorization scenario** requiring dedicated verification.
 
-## 16. Requirements và security controls có thể đánh giá
+## 16. Assessable requirements and security controls
 
-Một yêu cầu như “sensitive data phải được bảo vệ tốt” không thể đánh giá. Cần chia thành control objectives đo được và gắn nguồn bằng chứng.
+A requirement like "sensitive data must be well protected" is unassessable. Break it into measurable control objectives tied to evidence sources.
 
-| Requirement ID | Yêu cầu minh họa | Control | Phép kiểm chứng |
-| --- | --- | --- | --- |
-| **SD-REQ-01** | Data classes nhạy cảm trong service production có owner, purpose, source và copy inventory | Data catalog, DFD review | Đối chiếu schema/API/storage/inventory, xử lý gaps |
-| **SD-REQ-02** | Dữ liệu nhạy cảm chỉ được tiết lộ theo actor/resource/purpose đã được duyệt | Fine-grained authorization | Positive/negative tests, cross-tenant và case approval |
-| **SD-REQ-03** | API/queue/vendor chỉ gửi field nằm trong approved contract | DTO và schema allowlist | Contract tests, runtime payload sample an toàn |
-| **SD-REQ-04** | Dữ liệu trên các ranh giới yêu cầu bảo vệ kênh được truyền có kiểm soát | TLS/mTLS và endpoint trust | Effective config, kết nối không hợp lệ bị chặn |
-| **SD-REQ-05** | Sensitive stores và bản sao có bảo vệ lưu/key management theo policy | Encryption, KMS, access separation | Effective config, quyền key, restore test |
-| **SD-REQ-06** | Logs/traces không lưu raw secret hoặc payload nhạy cảm ngoài phạm vi | Source logging policy, field filtering | Synthetic marker test, collector sample, coverage |
-| **SD-REQ-07** | Service identities và admin roles chỉ có quyền tối thiểu | IAM policy, role review, JIT | Effective grants, deny tests, access review |
-| **SD-REQ-08** | Non-prod không dùng dữ liệu thật trái quy tắc | Synthetic test data và transfer gate | Fixture scan, environment inventory, review |
-| **SD-REQ-09** | Export/temp data và bản sao được giữ/xóa đúng policy | TTL + purge + reconciliation + backup lifecycle | Test deadline, storage negative access, job evidence |
-| **SD-REQ-10** | Chia sẻ với bên thứ ba theo purpose, scope và approval | Vendor agreement/control register | Contract, outbound test, review recipient |
-| **SD-REQ-11** | Derived/analytics data có phân loại và đánh giá linkability | Derived-data catalog, aggregation/re-id review | Assessment, query/test, permissions |
-| **SD-REQ-12** | Cấu hình hoặc schema đổi phải trigger privacy risk review | CI contract gates, change management | PR, DFD update, tests, deployment validation |
-| **SD-REQ-13** | Yêu cầu của data subject được xác minh danh tính và thực hiện đúng phạm vi | Request workflow, authorization và copy tracking | Test impersonation, completion evidence |
-| **SD-REQ-14** | Control failed hoặc evidence missing không được báo PASS | Evidence register và finding workflow | Assessment report, reviewer, corrective action |
+| Requirement ID | Illustrative requirement | Control | Verification check |
+|---|---|---|---|
+| **SD-REQ-01** | Sensitive data classes in prod services have owner, purpose, source, and copy inventory | Data catalog, DFD review | Reconcile schemas/APIs/storage/inventory, handle gaps |
+| **SD-REQ-02** | Sensitive data disclosed only per approved actor/resource/purpose | Fine-grained authorization | Positive/negative tests, cross-tenant and case approval |
+| **SD-REQ-03** | APIs/queues/vendors send only fields in approved contracts | DTO and schema allowlists | Contract tests, safe runtime payload samples |
+| **SD-REQ-04** | Data across channel-protected boundaries transmitted with control | TLS/mTLS and endpoint trust | Effective config, invalid connections blocked |
+| **SD-REQ-05** | Sensitive stores and copies have storage/key-management protection per policy | Encryption, KMS, access separation | Effective config, key permissions, restore tests |
+| **SD-REQ-06** | Logs/traces store no raw secrets or out-of-scope sensitive payloads | Source logging policy, field filtering | Synthetic marker tests, collector samples, coverage |
+| **SD-REQ-07** | Service identities and admin roles have least privilege | IAM policy, role review, JIT | Effective grants, deny tests, access reviews |
+| **SD-REQ-08** | Non-prod uses no real data against rules | Synthetic test data and transfer gate | Fixture scans, environment inventory, reviews |
+| **SD-REQ-09** | Exports/temp data and copies retained/deleted per policy | TTL + purge + reconciliation + backup lifecycle | Deadline tests, negative storage access, job evidence |
+| **SD-REQ-10** | Third-party sharing aligns with purpose, scope, and approval | Vendor agreement/control register | Contracts, outbound tests, recipient reviews |
+| **SD-REQ-11** | Derived/analytics data classified and linkability assessed | Derived-data catalog, aggregation/re-id review | Assessments, queries/tests, permissions |
+| **SD-REQ-12** | Config or schema changes trigger privacy risk review | CI contract gates, change management | PRs, DFD updates, tests, deployment validation |
+| **SD-REQ-13** | Data subject requests identity-verified and executed in right scope | Request workflow, authorization, and copy tracking | Impersonation tests, completion evidence |
+| **SD-REQ-14** | Failed controls or missing evidence never reported PASS | Evidence register and finding workflow | Assessment reports, reviewers, corrective actions |
 
-Tùy framework và nghĩa vụ áp dụng, một số yêu cầu có thể cần mức mạnh hơn hoặc bằng chứng riêng. **Không tự coi đây là bảng chuẩn pháp lý**; đây là cấu trúc kỹ thuật để học cách lập assurance case.
+Depending on applicable frameworks and obligations, some requirements may need stronger levels or dedicated evidence. **Do not treat this as a legal standard table**; it is a technical structure for learning how to build an assurance case.
 
-## 17. Thiết kế bộ kiểm thử nhạy cảm theo rủi ro
+## 17. Designing risk-based sensitive data tests
 
-### Các kiểm thử chức năng và bảo mật
+### Functional and security tests
 
 | Test ID | Scenario | Expected result |
-| --- | --- | --- |
-| **SD-T01** | Actor đọc dữ liệu nhạy cảm của chính mình trong use case được phép | Chỉ nhận field thuộc contract và quyền hợp lệ |
-| **SD-T02** | Actor tenant A yêu cầu record tenant B | Bị từ chối; không rò dữ liệu qua body, cache hay lỗi |
-| **SD-T03** | Support agent có role nhưng chưa có approved case | Không được tiết lộ raw contact |
-| **SD-T04** | Client tự gửi `purpose=incident` hoặc fake role header | Không được tăng quyền |
-| **SD-T05** | Entity thêm field nhạy cảm nhưng DTO/schema chưa duyệt | API/queue không tự tăng field |
-| **SD-T06** | Request có field ngoài hợp đồng, ví dụ `paymentToken` | Bị từ chối hoặc bỏ qua an toàn, không lưu/chuyển ngoài scope |
-| **SD-T07** | Truy cập DB/storage trực tiếp bằng service role ngoài resource được phép | Bị từ chối theo effective IAM policy |
-| **SD-T08** | Đổi cấu hình TLS hoặc issuer/trust | Peer/token không hợp lệ bị chặn; đường được phép vẫn hoạt động |
-| **SD-T09** | Synthetic request với marker “PII” giả | Không rò marker trái policy ở logs/traces/APM |
-| **SD-T10** | Collector hoặc scanner mất quyền và trả ít dữ liệu | Phát hiện missing source; không ghi PASS |
-| **SD-T11** | File export hết hạn, có link cũ và bản copy | Không tải được ngoài thời hạn; purge/reconcile theo rule |
-| **SD-T12** | Backup cũ được restore vào môi trường thử | Không mở rộng quyền; retention/deletion được kiểm tra lại |
-| **SD-T13** | Thêm consumer mới vào event chứa sensitive data | Trigger data purpose review và kiểm soát consumer quyền |
-| **SD-T14** | BI aggregate nhóm nhỏ có khả năng suy ra cá nhân | Bị hạn chế, xử lý theo approved re-id risk rule |
-| **SD-T15** | DSR/access request do người không có quyền gửi | Không tiết lộ record, có xác minh danh tính và audit |
-| **SD-T16** | Cấp quyền khẩn cấp và kết thúc sự cố | Quyền có hạn, thao tác được ghi nhận, revoke được kiểm chứng |
-| **SD-T17** | Vendor outbound schema thêm field nhạy cảm | Review/gate hoặc test phát hiện chưa phê duyệt |
-| **SD-T18** | Production config drift bật debug body logging | Alert/finding và remediation/retest |
-| **SD-T19** | Purge job mất kết nối storage | Không báo thành công giả, retry/backlog, evidence |
-| **SD-T20** | Chuyển từ staging sang prod với cấu hình khác | Bằng chứng đúng runtime/deployment, không suy PASS từ staging |
+|---|---|---|
+| **SD-T01** | Actor reads own sensitive data in an authorized use case | Receives only contract fields and valid permissions |
+| **SD-T02** | Tenant A actor requests tenant B record | Denied; no data leaked via body, cache, or errors |
+| **SD-T03** | Support agent has role without approved case | Raw contact not disclosed |
+| **SD-T04** | Client supplies `purpose=incident` or fake role header | No privilege escalation |
+| **SD-T05** | Entity adds sensitive field while DTO/schema unapproved | API/queue does not auto-add field |
+| **SD-T06** | Request contains out-of-contract field, e.g., `paymentToken` | Rejected or safely ignored, not stored/forwarded out of scope |
+| **SD-T07** | Direct DB/storage access via service role outside allowed resources | Denied per effective IAM policy |
+| **SD-T08** | Change TLS config or issuer/trust | Invalid peer/token blocked; valid paths still work |
+| **SD-T09** | Synthetic request with fake "PII" marker | Marker does not leak against policy in logs/traces/APM |
+| **SD-T10** | Collector or scanner loses permissions and returns sparse data | Missing source detected; never marked PASS |
+| **SD-T11** | Expired export file with old link and copy | Cannot download past expiry; purged/reconciled per rule |
+| **SD-T12** | Old backup restored into test environment | Permissions not expanded; retention/deletion re-checked |
+| **SD-T13** | New consumer added to event carrying sensitive data | Triggers data purpose review and consumer permission checks |
+| **SD-T14** | Small-cohort BI aggregate capable of inferring individual | Restricted, handled per approved re-id risk rule |
+| **SD-T15** | DSR/access request submitted by unauthorized person | Record not disclosed; identity verification and audit occur |
+| **SD-T16** | Emergency access granted and incident closed | Access bounded, actions logged, revocation verified |
+| **SD-T17** | Vendor outbound schema adds sensitive field | Review/gate or test catches unapproved addition |
+| **SD-T18** | Production config drift enables debug body logging | Alert/finding and remediation/retest |
+| **SD-T19** | Purge job loses storage connection | Does not report false success; retry/backlog, evidence |
+| **SD-T20** | Moving from staging to prod with different config | Evidence matches actual runtime/deployment, not inferred PASS from staging |
 
-### Cần test những gì ngoài trường hợp “happy path”?
+### What to test beyond the "happy path"?
 
-- **Coverage:** endpoints/API versions, tenants, internal APIs, jobs, admin paths, object storage và vendor routes.
-- **Identity:** user, support, system account, break-glass, impersonation hoặc subject representation.
-- **Context:** purpose, approved case, sở hữu tài nguyên, quyền theo vai trò và điều kiện thời gian.
-- **Failure modes:** issuer/collector/KMS lỗi, token hết hạn, backup restore, queue retry, network bypass.
-- **Data contract:** field-level allowlist, population, data generated/inferred và độ chính xác.
-- **Operational reality:** cấu hình đang chạy, deploy đúng build, cache/replica, evidence freshness.
-- **Negative tests:** thao tác bị cấm thực sự bị từ chối, không chỉ “test chính chạy 200 OK”.
+- **Coverage:** API endpoints/versions, tenants, internal APIs, jobs, admin paths, object storage, and vendor routes.
+- **Identity:** users, support, system accounts, break-glass, impersonation, or subject representation.
+- **Context:** purpose, approved cases, resource ownership, role permissions, and time conditions.
+- **Failure modes:** issuer/collector/KMS failure, expired tokens, backup restores, queue retries, network bypasses.
+- **Data contracts:** field-level allowlists, population, generated/inferred data, and accuracy.
+- **Operational reality:** running configuration, right build deployed, caches/replicas, evidence freshness.
+- **Negative tests:** prohibited actions are genuinely denied, not merely "main test returns 200 OK".
 
-Test phải dùng tài nguyên/dữ liệu **được cấp phép**, tránh thao tác nguy hiểm hoặc ghi thêm dữ liệu nhạy cảm vào CI/logs. Với một production-like test, ghi rõ môi trường nào đã được thử để kết luận không vượt quá phạm vi.
+Tests must use **authorized resources/data**, avoiding destructive actions or writing extra sensitive data into CI/logs. For production-like tests, state exactly which environment was tested so conclusions do not overreach scope.
 
-## 18. Evidence register và kết luận có căn cứ
+## 18. Evidence register and substantiated conclusions
 
-### Chuỗi kiểm chứng mẫu
+### Illustrative verification chain
 
 ~~~text
-RISK-SD-01: User tenant A xem dữ liệu nhạy cảm tenant B
-  -> OBJ-CONF-01: Không tiết lộ ngoài quyền tài nguyên/tenant
-  -> SD-REQ-02: Field-level và object-level authorization
+RISK-SD-01: Tenant A user views tenant B sensitive data
+  -> OBJ-CONF-01: No disclosure outside resource/tenant authorization
+  -> SD-REQ-02: Field-level and object-level authorization
   -> CTRL-SD-01: Trusted identity + resource ownership + purpose policy
-  -> SD-T02 / SD-T03: Cross-tenant và unapproved-case negative tests
-  -> EV-SD-01: Policy, CI test, runtime deployment, review
-  -> FIND-SD-01: Nếu support API còn đường bypass
-  -> REMED-SD-01: Sửa policy/controller, deploy, test lại
-  -> RISK-REVIEW-01: Giới hạn còn lại và phê duyệt
+  -> SD-T02 / SD-T03: Cross-tenant and unapproved-case negative tests
+  -> EV-SD-01: Policy, CI tests, runtime deployment, review
+  -> FIND-SD-01: If support API still has a bypass path
+  -> REMED-SD-01: Fix policy/controller, deploy, retest
+  -> RISK-REVIEW-01: Remaining limits and approval
 ~~~
 
-### Mẫu YAML evidence record
+### YAML evidence record template
 
-Các trường `<...>` là placeholder, **không phải bằng chứng đã được thu thập**. Không ghi raw PII/secret vào ví dụ hoặc hồ sơ nếu không cần thiết.
+Fields `<...>` are placeholders, **not collected evidence**. Never put raw PII/secrets into examples or records unless necessary.
 
 ~~~yaml
 assessment_id: SD-ASSURANCE-001
@@ -774,221 +774,221 @@ reassessment_triggers:
   - "Security incident, privacy request, drift or audit finding"
 ~~~
 
-### Ba nhóm bằng chứng
+### Three evidence categories
 
-| Nhóm | Ví dụ | Chưa đủ để suy ra |
-| --- | --- | --- |
-| **Design** | Data classification, DFD, purpose–field matrix, policy và owner | Production thực tế đang triển khai như tài liệu |
-| **Implementation/test** | PR, schema, DTO, query, SAST, contract/negative tests | Không có route cũ, log/bản sao nào ngoài test |
-| **Operational effectiveness** | Effective IAM/config, sanitized runtime sampling, access deny, purge, monitoring | Mọi thời điểm, region, tenant và vendor chưa xét đều an toàn |
+| Category | Examples | Insufficient to infer |
+|---|---|---|
+| **Design** | Data classification, DFD, purpose–field matrix, policy, and owner | That actual production is deployed as documented |
+| **Implementation/test** | PRs, schemas, DTOs, queries, SAST, contract/negative tests | That no legacy routes, logs/copies exist outside tests |
+| **Operational effectiveness** | Effective IAM/configs, sanitized runtime sampling, access denials, purges, monitoring | That unexamined times, regions, tenants, and vendors are safe |
 
-Một dashboard ghi `encryption=enabled` có thể là **implementation evidence** cho một control, nhưng chưa đủ chứng minh **purpose, authorization, key separation, data minimization, retention và response an toàn**.
+A dashboard showing `encryption=enabled` may be **implementation evidence** for one control, yet fails to prove **purpose, authorization, key separation, data minimization, retention, and safe responses**.
 
-### Trạng thái kết luận
+### Conclusion statuses
 
-- **PASS:** có bằng chứng đủ cho requirement trong phạm vi/môi trường/kỳ đã đánh giá.
-- **FAIL:** có dữ liệu kiểm chứng cho thấy control không đáp ứng, ví dụ cross-tenant disclosure.
-- **INCONCLUSIVE:** thiếu nguồn quan sát, vendor không có evidence hoặc chưa kiểm tra bản sao quan trọng.
-- **NOT_RUN / OVERDUE:** hoạt động chưa diễn ra hoặc trễ lịch đánh giá.
-- **EXCEPTION_APPROVED:** quyết định quản trị với phạm vi/thời hạn, không tự biến control FAIL thành PASS.
+- **PASS:** sufficient evidence for the requirement within the assessed scope/environment/period.
+- **FAIL:** verifiable data shows control does not meet criteria, e.g., cross-tenant disclosure.
+- **INCONCLUSIVE:** missing observation sources, vendor lacks evidence, or critical copies untested.
+- **NOT_RUN / OVERDUE:** activity has not occurred or is past assessment schedule.
+- **EXCEPTION_APPROVED:** governance decision with scope/timeframe; does not turn a FAIL control into PASS.
 
-**Bằng chứng mới không đồng nghĩa bằng chứng tốt.** Một report vừa chạy nhưng đã mất quyền đọc các bucket nhạy cảm có thể trả “0 findings”; cần kiểm chứng **source health, population coverage và sự phù hợp của test**.
+**Fresh evidence does not equal good evidence.** A newly run report that lost read permission on sensitive buckets may return "0 findings"; verify **source health, population coverage, and test relevance**.
 
-## 19. Privacy impact assessment và sự tham gia của các vai trò
+## 19. Privacy impact assessment and role participation
 
-Với thay đổi có thể gây ảnh hưởng đáng kể đến quyền riêng tư, có thể cần **privacy impact assessment (PIA)** hoặc **data protection impact assessment (DPIA)** theo chính sách/nghĩa vụ áp dụng. Không mặc định mọi thay đổi đều cần cùng biểu mẫu hoặc một ngưỡng cố định; yêu cầu và thẩm quyền phụ thuộc bối cảnh.
+For changes likely to significantly impact privacy, a **privacy impact assessment (PIA)** or **data protection impact assessment (DPIA)** may be required per applicable policies/obligations. Do not assume every change needs the same form or a fixed threshold; requirements and authority depend on context.
 
-### Những câu hỏi cốt lõi của một assessment
+### Core questions of an assessment
 
-1. **Mục đích:** dùng dữ liệu để làm gì; có hoạt động xử lý mới/thứ cấp không?
-2. **Tính cần thiết:** tại sao cần từng loại dữ liệu, độ chi tiết, số lượng và thời hạn đó?
-3. **Rủi ro cá nhân:** điều gì có thể gây hại cho chủ thể, kể cả suy luận/profiling và quyết định tự động nếu có?
-4. **Data flows:** nguồn, receiver, vendor, region, environments, derived data, backup/retention.
-5. **Threat/control:** actor, trust boundary, likelihood/impact và các biện pháp hiện tại.
-6. **Residual risk:** sau kiểm soát còn điểm nào chưa xử lý, ai có thẩm quyền quyết định?
-7. **Security/privacy testing:** negative tests, contract tests, data inventory verification và bằng chứng runtime.
-8. **Chủ thể bị ảnh hưởng:** có cách xử lý yêu cầu, phản hồi, khiếu nại hoặc sự cố thích hợp không?
-9. **Review và change triggers:** điều gì khiến kết luận cũ không còn hiệu lực?
+1. **Purpose:** what is data used for; is there a new/secondary processing activity?
+2. **Necessity:** why are each data type, granularity, volume, and duration needed?
+3. **Individual risks:** what can harm subjects, including inference/profiling and automated decisions if any?
+4. **Data flows:** sources, receivers, vendors, regions, environments, derived data, backups/retention.
+5. **Threats/controls:** actors, trust boundaries, likelihood/impact, and current measures.
+6. **Residual risk:** what remains unaddressed after controls, and who holds decision authority?
+7. **Security/privacy testing:** negative tests, contract tests, data inventory verification, and runtime evidence.
+8. **Affected subjects:** are there appropriate ways to handle requests, feedback, complaints, or incidents?
+9. **Review and change triggers:** what invalidates previous conclusions?
 
-### Trách nhiệm điển hình
+### Typical responsibilities
 
-| Vai trò | Trách nhiệm chính | Bằng chứng cung cấp |
-| --- | --- | --- |
-| **Business/Product Owner** | Xác định mục đích, nhu cầu nghiệp vụ và phạm vi use case | Approved purpose, acceptance criteria |
-| **Data Owner / Data Steward** | Phân loại dữ liệu, owner bản sao, decision field-level | Catalog, purpose–field mapping, inventory |
-| **Privacy / Legal / Compliance** | Đối chiếu nghĩa vụ, quyền, điều kiện xử lý và assessment theo bối cảnh | Review, obligations, decisions |
-| **Security/AppSec** | Threat modeling, control objectives, test design, phân tích residual risk | Risk register, control mapping, findings |
-| **Developer / Tech Lead** | DTO, authorization, query/event/log contract, tests và remediation | PR, CI test, artifact IDs |
-| **Ops / SRE / Platform** | IAM, KMS, TLS, storage, backup, logging, runtime config, evidence | Effective policies, deployment, monitoring |
-| **Vendor / Procurement Owner** | Quản lý đối tác xử lý dữ liệu, điều khoản/luồng và đánh giá | Vendor agreement, control evidence |
-| **Risk Owner / Thẩm quyền** | Quyết định ưu tiên, ngoại lệ, risk treatment theo quyền hạn | Acceptance/exception records |
-| **Assessor / Audit** | Đánh giá design và operating effectiveness, giới hạn và retest | Audit trail, review report |
+| Role | Main responsibilities | Evidence provided |
+|---|---|---|
+| **Business/Product Owner** | Define purpose, business need, and use-case scope | Approved purpose, acceptance criteria |
+| **Data Owner / Data Steward** | Classify data, own copies, field-level decisions | Catalog, purpose–field mapping, inventory |
+| **Privacy / Legal / Compliance** | Cross-check obligations, rights, processing conditions, and contextual assessments | Reviews, obligations, decisions |
+| **Security/AppSec** | Threat modeling, control objectives, test design, residual risk analysis | Risk register, control mapping, findings |
+| **Developer / Tech Lead** | DTOs, authorization, query/event/log contracts, tests, and remediation | PRs, CI tests, artifact IDs |
+| **Ops / SRE / Platform** | IAM, KMS, TLS, storage, backups, logging, runtime configs, evidence | Effective policies, deployments, monitoring |
+| **Vendor / Procurement Owner** | Manage data processors, terms/flows, and assessments | Vendor agreements, control evidence |
+| **Risk Owner / Authority** | Decide priorities, exceptions, risk treatment within authority | Acceptance/exception records |
+| **Assessor / Audit** | Evaluate design and operating effectiveness, limitations, and retests | Audit trail, review reports |
 
-Một tổ chức nhỏ có thể gộp vài vai trò, nhưng vẫn cần xác định **ai đề xuất, ai phê duyệt, ai triển khai, ai review độc lập khi cần và ai chấp nhận residual risk**. Người viết API không mặc nhiên có quyền tự quyết dùng dữ liệu nhạy cảm vào một mục đích mới.
+A small organization may combine some roles, yet must still identify **who proposes, who approves, who implements, who conducts independent review when needed, and who accepts residual risk**. The API author does not automatically have authority to decide to use sensitive data for a new purpose.
 
-## 20. Case study: sensitive data trong report-service đa tenant
+## 20. Case study: sensitive data in multi-tenant `report-service`
 
-### Bối cảnh
+### Context
 
-Dịch vụ `report-service` viết bằng Java/Spring Boot cung cấp báo cáo tài chính cho nhiều khách hàng. Các thành phần:
-- `report-api` và một `export-worker` trên Kubernetes.
-- PostgreSQL chứa giao dịch, email liên lạc, metadata tài khoản.
-- Queue và object storage cho file CSV tạm.
-- API gateway, APM/tracing và SIEM.
-- Data warehouse dùng cho số liệu sản phẩm.
-- Backup/DR ở một vùng khác.
-- Một vendor hỗ trợ ticket; nhóm support có quyền tìm báo cáo khách hàng.
+The `report-service` written in Java/Spring Boot provides financial reports to multiple customers. Components:
+- `report-api` and an `export-worker` on Kubernetes.
+- PostgreSQL storing transactions, contact emails, account metadata.
+- Queue and object storage for temporary CSV files.
+- API gateway, APM/tracing, and SIEM.
+- Data warehouse used for product metrics.
+- Backup/DR in another region.
+- A ticket support vendor; the support team can search customer reports.
 
-Khi review, nhóm nhận thấy:
-1. API `GET /reports/{id}` trả nguyên `ReportEntity` gồm email, số tài khoản đã được lưu rút gọn, điểm rủi ro nội bộ.
-2. Support role có quyền xem tài liệu của mọi tenant nhưng không cần case được phê duyệt.
-3. APM lưu raw request/response cho một endpoint export khi debug.
-4. CSV sau khi hết hạn vẫn tồn tại tại bucket backup phụ, không có owner.
-5. Data warehouse dùng một pseudonym chung trên các sản phẩm, có thể liên kết profile với CRM.
-6. Test staging dùng ảnh chụp database sản xuất chứa dữ liệu liên hệ thật.
-7. Dashboard chỉ hiển thị `TLS=ON` và `DB_ENCRYPTED=YES`.
+During review, the team observes:
+1. API `GET /reports/{id}` returns the full `ReportEntity` including email, truncated stored account number, and internal risk score.
+2. Support role can view documents of all tenants without needing an approved case.
+3. APM stores raw requests/responses for an export endpoint during debugging.
+4. Expired CSVs remain in a secondary backup bucket without an owner.
+5. Data warehouse uses a shared pseudonym across products, allowing profiles to link with CRM.
+6. Staging tests use a production database snapshot containing real contact details.
+7. Dashboard only displays `TLS=ON` and `DB_ENCRYPTED=YES`.
 
-### Phân tích finding
+### Finding analysis
 
-| Finding | Vì sao control hiện tại chưa đủ? | Evidence phải tìm |
-| --- | --- | --- |
-| **F-SD-01:** response thừa field | TLS không chứng minh field cần thiết hoặc được phép tiết lộ | Response contract, field mapping, runtime sample |
-| **F-SD-02:** support cross-tenant | Role hợp lệ chưa chứng minh purpose/case/resource authorization | Effective role, case approval policy, negative tests |
-| **F-SD-03:** APM raw payload | Bản sao nhạy cảm ở pipeline khác, có người nhận rộng | Runtime APM config, trace sample, access, retention |
-| **F-SD-04:** bucket backup chứa CSV cũ | Object lifecycle tại bucket chính không bao phủ bản sao | Store inventory, purge/backups, reconciling evidence |
-| **F-SD-05:** liên kết pseudonym | Giả danh chưa đủ ngăn profiling hoặc tái nhận dạng | Join key review, mapping permissions, derived-data assessment |
-| **F-SD-06:** staging dùng dữ liệu thật | Non-prod không tự được miễn yêu cầu bảo vệ | Data transfer approval, fixtures, IAM, cleanup |
-| **F-SD-07:** dashboard xanh nhưng scope hẹp | Hai thông số không chứng minh privacy control effectiveness | Requirement mapping, control/test/evidence coverage |
+| Finding | Why current controls are insufficient? | Evidence to gather |
+|---|---|---|
+| **F-SD-01:** excess response fields | TLS does not prove fields are necessary or permitted for disclosure | Response contract, field mapping, runtime sample |
+| **F-SD-02:** support cross-tenant | Valid role does not prove purpose/case/resource authorization | Effective roles, case approval policy, negative tests |
+| **F-SD-03:** APM raw payloads | Sensitive copies in another pipeline with broad recipients | Runtime APM config, trace samples, access, retention |
+| **F-SD-04:** backup bucket holds old CSVs | Object lifecycle on primary bucket does not cover copies | Store inventory, purges/backups, reconciliation evidence |
+| **F-SD-05:** pseudonym linkage | Pseudonymization insufficient to prevent profiling or re-identification | Join key review, mapping permissions, derived-data assessment |
+| **F-SD-06:** staging uses real data | Non-prod is not automatically exempt from protection requirements | Data transfer approvals, fixtures, IAM, cleanup |
+| **F-SD-07:** green dashboard with narrow scope | Two metrics do not prove privacy control effectiveness | Requirement mapping, control/test/evidence coverage |
 
-### Kế hoạch remediation
+### Remediation plan
 
-1. **Xác nhận rủi ro và scope:** Data Owner/Privacy/Security phân loại các trường nhạy cảm, tenant, bản sao và đường dữ liệu; xem có dấu lộ đã xảy ra cần incident response không.
-2. **Giảm phơi lộ ngay nếu cần:** giới hạn support privilege, debug logging và download route theo quy trình được duyệt, đồng thời giữ hiện vật điều tra cần thiết.
-3. **Sửa dữ liệu và API contract:** tạo response DTO cho use case, projection ở database, không trả field risk score/email ngoài mục đích.
-4. **Sửa authorization:** policy theo actor + case assignment + tenant/resource, không tin purpose/tenant do client tự khai; test các trường hợp denied.
-5. **Xử lý telemetry:** bỏ raw body/header ở nguồn và APM; tạo synthetic marker kiểm tra collector; đánh giá bản log cũ theo retention/hold.
-6. **Sửa export và các bản sao:** quản lý object TTL, download authorization, bucket inventory, backup lifecycle và reconciliation; kiểm tra restore.
-7. **Đánh giá analytics:** giới hạn khả năng liên kết pseudonyms, phân quyền mapping, kiểm tra nhóm nhỏ và mục đích dataset.
-8. **Thay test data:** dùng synthetic fixtures hoặc giải pháp giảm nhận dạng phù hợp; kiểm kê bản clone đã tồn tại.
-9. **Deploy + verify:** gắn PR, build digest, deployment, actual config, IAM, test results và reviewer; không chỉ kết luận từ staging.
-10. **Đóng finding có căn cứ:** retest các đường đã sửa, ghi rõ các vendor/store chưa kiểm chứng, residual risk, owner và hạn review.
+1. **Confirm risk and scope:** Data Owner/Privacy/Security classify sensitive fields, tenants, copies, and data paths; check if exposure signs require incident response.
+2. **Reduce exposure immediately if needed:** restrict support privileges, debug logging, and download routes per approved workflow, while preserving necessary investigation artifacts.
+3. **Fix data and API contracts:** create use-case response DTOs, database projections, stop returning out-of-purpose risk scores/emails.
+4. **Fix authorization:** policy by actor + case assignment + tenant/resource, never trust client-supplied purpose/tenant; test denied cases.
+5. **Handle telemetry:** drop raw bodies/headers at source and APM; run synthetic marker checks on collectors; assess old logs per retention/holds.
+6. **Fix exports and copies:** manage object TTLs, download authorization, bucket inventory, backup lifecycles, and reconciliation; test restores.
+7. **Evaluate analytics:** restrict pseudonym linkability, authorize mappings, check small cohorts and dataset purposes.
+8. **Replace test data:** use synthetic fixtures or suitable de-identification solutions; inventory existing clones.
+9. **Deploy + verify:** attach PRs, build digests, deployments, actual configs, IAM, test results, and reviewers; never conclude solely from staging.
+10. **Substantiated finding closure:** retest fixed paths, list unverified vendors/stores, residual risk, owners, and review dates.
 
-### Viết assurance claim đúng phạm vi
+### Writing properly scoped assurance claims
 
-**Không nên viết:** “Dữ liệu khách hàng hoàn toàn được bảo vệ vì toàn bộ database đã mã hóa.”
+**Do not write:** "Customer data is completely protected because the entire database is encrypted."
 
-**Có thể viết nếu có bằng chứng:** “Trong phạm vi production `report-api` bản triển khai D được đánh giá, response của endpoint báo cáo chỉ gồm field được Data Owner phê duyệt; actor không có case/tenant quyền phù hợp bị từ chối; logs/APM thuộc phạm vi đã kiểm tra không chứa raw payload nhạy cảm; file export quá hạn ở các bucket được kiểm kê đã được xử lý theo policy. Các bản sao, vendor hoặc trường hợp chưa kiểm chứng được liệt kê.”
+**Can write if evidenced:** "Within the evaluated production `report-api` deployment D, report endpoint responses contain only fields approved by the Data Owner; actors lacking appropriate case/tenant authorization are denied; inspected in-scope logs/APM contain no raw sensitive payloads; expired export files in inventoried buckets have been handled per policy. Unverified copies, vendors, or cases are listed."
 
-Claim không phải bảo đảm tuyệt đối. Nó là **kết luận dựa trên chứng cứ** tại thời điểm, môi trường, phiên bản và phạm vi xác định.
+A claim is not an absolute guarantee. It is an **evidence-based conclusion** at a defined point in time, environment, version, and scope.
 
-## 21. Đánh giá liên tục, phát hiện drift và chỉ số
+## 21. Continuous assessment, drift detection, and metrics
 
-### Khi nào cần đánh giá lại?
+### When is reassessment needed?
 
-| Trigger | Việc cần làm | Evidence cần cập nhật |
-| --- | --- | --- |
-| API/Entity thêm field | Kiểm tra purpose, schema, DTO, query, log/event và người nhận | Data catalog, PR, contract tests |
-| Thêm vendor/analytics consumer | Review data sharing, mục đích, scope, retention | DFD, vendor control, outbound tests |
-| IAM/role/service account thay đổi | Review quyền hiệu lực, SoD, tenant exposure | Actual IAM policy, positive/negative tests |
-| Bật debug/APM/tracing mới | Kiểm tra raw payload/header, source health | Runtime config, sanitized log tests |
-| Tạo staging hoặc copy dữ liệu thật | Data classification, bảo vệ, cleanup | Transfer approval, fixture/data checks |
-| Thay key/KMS/TLS | Xem trust, key access, restore và rotation | Effective encryption config, tests |
-| Thay backup/DR/lifecycle | Bản sao nhạy cảm còn tồn tại/chuyển vùng nào | Backup policy, restore/purge verification |
-| Data subject request hoặc incident | Kiểm tra identity, inventory, evidence preservation | Workflow records, test và finding |
-| Derived model/feature mới | Re-identification và purpose review | Dataset inventory, model/data assessment |
-| Finding hoặc ngoại lệ hết hạn | Reassess residual risk, sửa, retest và approval | Remediation, evidence, decision |
+| Trigger | Action needed | Evidence to update |
+|---|---|---|
+| API/Entity adds field | Check purpose, schema, DTO, query, log/event, and recipients | Data catalog, PR, contract tests |
+| Adding vendor/analytics consumer | Review data sharing, purpose, scope, retention | DFD, vendor controls, outbound tests |
+| IAM/role/service account changes | Review effective permissions, SoD, tenant exposure | Actual IAM policies, positive/negative tests |
+| New debug/APM/tracing enabled | Check raw payloads/headers, source health | Runtime configs, sanitized log tests |
+| Creating staging or copying real data | Data classification, protection, cleanup | Transfer approvals, fixture/data checks |
+| Changing keys/KMS/TLS | Check trust, key access, restore, and rotation | Effective encryption configs, tests |
+| Changing backup/DR/lifecycle | Which sensitive copies remain/move regions | Backup policies, restore/purge verification |
+| Data subject request or incident | Check identity, inventory, evidence preservation | Workflow records, tests, and findings |
+| New derived model/feature | Re-identification and purpose review | Dataset inventory, model/data assessment |
+| Finding or exception expires | Reassess residual risk, fix, retest, and approve | Remediation, evidence, decision |
 
-### Metrics cần diễn giải có giới hạn
+### Metrics requiring bounded interpretation
 
-| Metric | Hữu ích để đo | Không chứng minh |
-| --- | --- | --- |
-| % sensitive data classes có owner/purpose | Độ bao phủ catalog và quản trị | Dữ liệu đã được tối thiểu hay an toàn |
-| % flows có test và runtime evidence | Mức quan sát thực tế | Mọi luồng chưa được tìm đều an toàn |
-| Số unauthorized/cross-tenant disclosure findings | Rủi ro đã phát hiện | “0 finding” = không có rủi ro |
-| % privileged access được review | Bao phủ review | Mọi quyền hiệu lực đã phù hợp |
-| % logs qua synthetic data-leak tests | Kiểm soát ghi dữ liệu ngoài chính sách | Các nguồn log chưa được scan đã sạch |
-| Số bản sao/bucket không owner | Shadow data cần xử lý | Ít bản sao hơn luôn ít rủi ro hơn |
-| Thời gian từ finding tới verified retest | Khả năng khắc phục và xác minh | Ticket Done = issue đã biến mất |
-| Tỷ lệ purge backlog và backup coverage | Vòng đời dữ liệu | Dữ liệu đã xóa đúng mọi nơi |
-| Số ngoại lệ/hold quá hạn | Quyết định quản trị cần xử lý | Có exception thì control PASS |
-| Freshness của evidence | Hiện vật còn gần runtime không | Report mới tự động đáng tin |
+| Metric | Useful for measuring | Does not prove |
+|---|---|---|
+| % sensitive data classes with owner/purpose | Catalog and governance coverage | That data is minimized or safe |
+| % flows with tests and runtime evidence | Actual observability level | That undiscovered flows are safe |
+| Number of unauthorized/cross-tenant disclosure findings | Discovered risks | "0 findings" = zero risk |
+| % privileged access reviewed | Review coverage | That all effective permissions are appropriate |
+| % logs passing synthetic data-leak tests | Controlling out-of-policy logging | That unscanned log sources are clean |
+| Number of ownerless copies/buckets | Shadow data needing handling | Fewer copies always means lower risk |
+| Time from finding to verified retest | Remediation and verification capability | Ticket Done = issue vanished |
+| Purge backlog rate and backup coverage | Data lifecycle | Data deleted properly everywhere |
+| Number of overdue exceptions/holds | Governance decisions needing action | Having an exception means control PASS |
+| Evidence freshness | How close artifacts are to runtime | A new report is automatically trustworthy |
 
-**Không đặt KPI “giảm số field càng nhiều càng tốt”** khi nó có thể phá yêu cầu nghiệp vụ hoặc bằng chứng cần giữ. Mục tiêu là **đúng dữ liệu, đúng mục đích, đúng chủ thể, đúng quyền, đúng thời gian, với kiểm chứng đáng tin**.
+**Do not set a KPI to "reduce field count as much as possible"** when doing so breaks business needs or required evidence preservation. The goal is **right data, right purpose, right subject, right permission, right time, with trustworthy verification**.
 
-## 22. Bài tập thực hành
+## 22. Practical exercise
 
-**Tình huống:** một nền tảng Java/Spring Boot xử lý hồ sơ khách hàng. Hệ thống có API hồ sơ, queue thông báo, Redis cache, audit logs, data warehouse, file export, công cụ support, môi trường staging và backup. Các vấn đề:
-- `GET /customers/{id}` trả email, địa chỉ chính xác, lịch sử đơn, điểm rủi ro nội bộ trong mọi response.
-- Support role có thể đọc hồ sơ mọi tenant, chỉ khai báo `purpose=support` trong request.
-- Consumer analytics nhận cả số điện thoại và lịch sử thanh toán dù chỉ cần doanh thu theo ngày.
-- Gateway log lưu `Authorization` header.
-- Staging dùng bản sao database khách hàng thật không có lịch xóa.
-- Một file CSV export tạm hết hạn vẫn tải được bằng URL cũ.
-- Một bảng giả danh trong warehouse có khóa mapping mà quá nhiều tài khoản BI đọc được.
-- Risk dashboard hiển thị “privacy compliant” vì storage đã bật encryption.
+**Scenario:** a Java/Spring Boot platform processes customer profiles. The system has a profile API, notification queue, Redis cache, audit logs, data warehouse, file exports, support tool, staging environment, and backups. Issues:
+- `GET /customers/{id}` returns email, exact address, order history, internal risk score in every response.
+- Support role can read profiles of any tenant, merely declaring `purpose=support` in the request.
+- Analytics consumer receives both phone numbers and payment history even though it only needs daily revenue.
+- Gateway logs store the `Authorization` header.
+- Staging uses a real customer database copy with no deletion schedule.
+- An expired temporary CSV export file can still be downloaded via its old URL.
+- A pseudonymized table in the warehouse has a mapping key readable by too many BI accounts.
+- The risk dashboard displays "privacy compliant" because storage encryption is enabled.
 
-### Yêu cầu
+### Tasks
 
-1. **Phân loại** ít nhất tám trường/loại dữ liệu theo sensitivity, mục đích, chủ thể liên quan và rủi ro liên kết; chỉ rõ vì sao hash hoặc pseudonym có thể vẫn nhạy cảm.
-2. Lập **data flow diagram** với các trust boundaries quan trọng, gồm API, tenant, queue, logs, analytics, staging và backup.
-3. Viết **ba risk scenarios** mô tả actor, điểm vào, dữ liệu, đường gây hại và hậu quả.
-4. Thiết kế **Purpose–Data Matrix** cho chức năng xem profile, hỗ trợ có case được duyệt và thống kê tổng hợp.
-5. Đề xuất **năm security/privacy controls** cùng requirements có thể kiểm tra.
-6. Viết **ít nhất tám tests**, trong đó có cross-tenant, fake purpose, field allowlist, token/log leakage, queue, export, staging data và warehouse re-linking.
-7. Giải thích vì sao encryption at rest, TLS và pseudonymization **không đủ để chấm PASS toàn bộ**.
-8. Lập evidence register mẫu gồm data owner, field purpose, actual IAM/config, deployment, tests, reviewer và limitations.
-9. Xác định cách xử lý bản sao cũ/backup mà vẫn tôn trọng retention/hold phù hợp.
-10. Phân vai Data Owner, Privacy/Legal, Developer, Ops/SRE, Security, Risk Owner và Assessor trong các quyết định xử lý.
+1. **Classify** at least eight fields/data types by sensitivity, purpose, related subjects, and linkage risk; explain why hashes or pseudonyms can still be sensitive.
+2. Draw a **data flow diagram** with key trust boundaries, including API, tenant, queue, logs, analytics, staging, and backups.
+3. Write **three risk scenarios** describing actor, entry point, data, harm pathway, and consequences.
+4. Design a **Purpose–Data Matrix** for viewing profiles, approved-case support, and aggregate statistics.
+5. Propose **five security/privacy controls** with verifiable requirements.
+6. Write **at least eight tests**, covering cross-tenant, fake purpose, field allowlists, token/log leakage, queues, exports, staging data, and warehouse re-linking.
+7. Explain why encryption at rest, TLS, and pseudonymization **are insufficient to score an overall PASS**.
+8. Draft a sample evidence register including data owner, field purpose, actual IAM/config, deployment, tests, reviewer, and limitations.
+9. Define how to handle old copies/backups while respecting appropriate retention/holds.
+10. Assign roles among Data Owner, Privacy/Legal, Developer, Ops/SRE, Security, Risk Owner, and Assessor in treatment decisions.
 
-### Gợi ý hướng giải
+### Solution hints
 
-| Vấn đề | Kiểm soát đúng hướng | Bằng chứng cần có |
-| --- | --- | --- |
-| API trả nhiều field | Response DTO theo use case và actor, query projection phù hợp | API contract tests, runtime response, field mapping |
-| Support tin `purpose` | Server-side case approval, object/tenant authorization | Policy, approved-case test và fake-purpose negative test |
-| Analytics nhận raw dữ liệu | Consumer purpose schema, aggregate, giới hạn link keys | Data product approval, event sample, query review |
-| Gateway log token | Ngừng log tại nguồn, đánh giá token đã lộ, rotate/revoke khi cần | Config diff, synthetic log test, sanitized incident record |
-| Staging dùng dữ liệu thật | Dữ liệu giả/đã xử lý phù hợp và vòng đời bản sao | Data-transfer record, scan, access/cleanup evidence |
-| File CSV quá hạn còn tải | Expiry enforcement, purge, copy inventory và reconciliation | Negative download test, job/storage evidence |
-| Mapping pseudonym rộng quyền | Giới hạn mapping, tách nhiệm vụ, review joinability | Effective access test, derived-data assessment |
-| Dashboard dựa vào encryption | Map thêm purpose/access/log/retention/recipient controls | Control/evidence coverage, findings, reviewer |
+| Issue | Control in the right direction | Required evidence |
+|---|---|---|
+| API returns excessive fields | Response DTOs per use case and actor, appropriate query projections | API contract tests, runtime responses, field mapping |
+| Support trusts `purpose` | Server-side case approval, object/tenant authorization | Policy, approved-case test, and fake-purpose negative test |
+| Analytics receives raw data | Consumer purpose schemas, aggregates, restricted link keys | Data product approval, event samples, query reviews |
+| Gateway logs tokens | Stop logging at source, assess exposed tokens, rotate/revoke as needed | Config diffs, synthetic log tests, sanitized incident record |
+| Staging uses real data | Synthetic/properly treated data and copy lifecycles | Data-transfer records, scans, access/cleanup evidence |
+| Expired CSV still downloadable | Expiry enforcement, purges, copy inventory, and reconciliation | Negative download tests, job/storage evidence |
+| Broad pseudonym mapping access | Restrict mapping, separate duties, review joinability | Effective access tests, derived-data assessment |
+| Dashboard relies on encryption | Map purpose/access/log/retention/recipient controls as well | Control/evidence coverage, findings, reviewer |
 
-### Câu hỏi nâng cao
+### Advanced question
 
-Một team nói: “Chúng tôi đã bỏ email khỏi response và thay customer ID bằng hash, vì vậy dữ liệu trong analytics không còn nhạy cảm.” Nhưng cùng một hash được dùng ở ba sản phẩm, và nhân viên có thể kết hợp thời gian/địa điểm để nhận ra một cá nhân.
+A team says: "We removed email from the response and replaced customer ID with a hash, so data in analytics is no longer sensitive." Yet the same hash is used across three products, and staff can combine time/location to identify an individual.
 
-**Bạn sẽ đánh giá claim nào PASS, claim nào FAIL hoặc INCONCLUSIVE?**
+**Which claim would you score PASS, and which FAIL or INCONCLUSIVE?**
 
-**Hướng trả lời:** có thể kiểm chứng **response field giảm**, nhưng không suy ra **dataset đã ẩn danh**. Phải đánh giá linkability, reidentification risk, quyền truy cập, mục đích, dataset khác và các đường nhận dữ liệu; kết luận trên bằng chứng đúng phạm vi. Một thay đổi tốt ở HTTP response không khắc phục tự động rủi ro của warehouse.
+**Answer guidance:** you may verify **reduced response fields**, yet cannot infer the **dataset is anonymized**. You must evaluate linkability, re-identification risk, access rights, purpose, other datasets, and receiving paths; base conclusions on properly scoped evidence. A good change in an HTTP response does not automatically remediate warehouse risks.
 
-## 23. Những sai lầm thường gặp
+## 23. Common mistakes
 
-| Nhận định sai | Vấn đề | Thực hành phù hợp |
-| --- | --- | --- |
-| “Sensitive data chỉ là email và số điện thoại.” | Dữ liệu nhạy cảm còn từ ngữ cảnh, suy luận, vị trí, profile, secret | Xem nội dung, linkability, rủi ro và obligations |
-| “Dữ liệu được mã hóa nên có thể chia sẻ rộng.” | Encryption không chứng minh quyền hay mục đích | Purpose, actor/resource authorization, contracts |
-| “Một bản hash/ID giả đã ẩn danh hoàn toàn.” | Có thể bị suy đoán hoặc liên kết | Pseudonym mapping và re-identification assessment |
-| “Support đã đăng nhập là được đọc mọi hồ sơ.” | Authentication không chứng minh quyền cấp đối tượng/mục đích | Server-side case approval, tenant/resource checks |
-| “Không ghi PII trong app logs nên SIEM sạch.” | Proxy/APM/queue/vendor có thể lưu raw payload | E2E inventory, marker tests, source completeness |
-| “Collector báo 0 dữ liệu nhạy cảm tức là không có.” | Có thể thiếu quyền hoặc nguồn log đang ngắt | Health/population coverage, INCONCLUSIVE nếu thiếu |
-| “Đã có vault/KMS nên secrets không thể lộ.” | Ứng dụng/log có thể đọc hoặc in plaintext | Least privilege, logging controls, runtime tests |
-| “Dữ liệu staging không cần chuẩn production.” | Có thể chứa dữ liệu thật và public endpoints | Phân loại theo data/exposure, tách môi trường |
-| “Bớt trường trên UI là data minimization end-to-end.” | API, database và event có thể vẫn xử lý thừa | Contract/query/event/log validation |
-| “Xóa row database là đã thực hiện deletion.” | Có cache, backup, warehouse, DLQ, vendor | Copy inventory, lifecycle/reconciliation |
-| “Legal hold đồng nghĩa giữ mọi dữ liệu vô hạn.” | Hold phải có thẩm quyền, scope và điều kiện dỡ | Hold registry, review, xử lý khi kết thúc |
-| “Có quyền truy xuất dữ liệu của tôi thì ai gửi yêu cầu cũng được nhận.” | Có thể tiết lộ dữ liệu cho kẻ giả mạo | Identity verification, case workflow, audit |
-| “Privacy audit chỉ cần policy và màn hình cấu hình.” | Control có thể drift hoặc không bao phủ route thực | Runtime evidence, negative tests, retest |
-| “Exception được duyệt nghĩa là control đã đạt.” | Risk acceptance không thay effective security control | Báo FAIL/INCONCLUSIVE riêng và residual risk |
-| “Bài test staging chứng minh production đạt.” | Quyền, data, log, vendor, version có thể khác | Scope/deployment verification |
-| “Đã đóng PR thì finding cũng đã được sửa.” | Fix có thể chưa deploy hoặc thiếu copy/route | Runtime retest và evidence hậu khắc phục |
-| “100% data classes được phân loại là đủ.” | Phân loại không chứng minh mục đích/quyền/thời hạn | Mapping kiểm soát trên luồng và đánh giá định kỳ |
+| Wrong assumption | Problem | Appropriate practice |
+|---|---|---|
+| "Sensitive data is just email and phone number." | Sensitivity also arises from context, inference, location, profiles, secrets | Inspect content, linkability, risk, and obligations |
+| "Data is encrypted so it can be shared widely." | Encryption proves neither permission nor purpose | Purpose, actor/resource authorization, contracts |
+| "A hash/pseudonym ID is completely anonymous." | Can be guessed or linked | Pseudonym mappings and re-identification assessments |
+| "Authenticated support staff may read all records." | Authentication does not prove object/purpose-level rights | Server-side case approvals, tenant/resource checks |
+| "App logs have no PII so SIEM is clean." | Proxies/APM/queues/vendors may store raw payloads | E2E inventory, marker tests, source completeness |
+| "Collector reports 0 sensitive data so none exists." | May lack permissions or log source may be disconnected | Health/population coverage, INCONCLUSIVE if missing |
+| "We have vault/KMS so secrets cannot leak." | Apps/logs may read or print plaintext | Least privilege, logging controls, runtime tests |
+| "Staging data does not need production standards." | May hold real data and public endpoints | Classify by data/exposure, isolate environments |
+| "Removing fields on UI is end-to-end minimization." | APIs, databases, and events may still over-process | Contract/query/event/log validation |
+| "Deleting a DB row completes deletion." | Caches, backups, warehouses, DLQs, vendors remain | Copy inventory, lifecycle/reconciliation |
+| "Legal hold means keeping all data forever." | Holds require authority, scope, and release conditions | Hold registry, review, handle upon closure |
+| "With right of access, anyone requesting gets it." | Could disclose data to impersonators | Identity verification, case workflows, audit |
+| "Privacy audits only need policies and config screens." | Controls can drift or miss real routes | Runtime evidence, negative tests, retests |
+| "Approved exception means the control passed." | Risk acceptance does not replace effective security controls | Report FAIL/INCONCLUSIVE separately plus residual risk |
+| "Staging tests prove production passes." | Permissions, data, logs, vendors, versions may differ | Scope/deployment verification |
+| "PR closed means the finding is fixed." | Fix may be undeployed or miss copies/routes | Runtime retest and post-remediation evidence |
+| "100% of data classes classified is enough." | Classification proves neither purpose/permissions/retention | Map controls across flows and assess periodically |
 
-## Ghi nhớ
+## Takeaways
 
-- **Sensitive data là khái niệm phụ thuộc nội dung, ngữ cảnh, khả năng liên kết và hậu quả**, không chỉ một danh sách tên field cố định.
-- Privacy assurance cần biết **dữ liệu gì, của ai, vì mục đích nào, đang ở đâu, ai truy cập, được giữ bao lâu và kiểm chứng bằng cách nào**.
-- **Authentication, encryption, masking và pseudonymization không tự chứng minh authorization, purpose limitation, minimization, deletion hoặc anonymization.** Các mục tiêu cần được kiểm tra độc lập.
-- Dữ liệu nhạy cảm có thể tồn tại trong **derived profiles, queue/DLQ, logs/APM, exports, analytics/ML, backup, staging và vendor** dù API/database chính được bảo vệ.
-- Chương trình **SECURITY_SECURITY_ASSURANCE** phải nối **risk → requirement → control → test → evidence → audit/finding → remediation/retest**, gắn scope, environment, version, time, reviewer và limitations.
-- **Không có bằng chứng đủ không được tự chấm PASS**; báo FAIL/INCONCLUSIVE và xử lý đúng thẩm quyền, nhất là khi thiếu population hoặc kiểm chứng bản sao.
-- **Privacy assurance là hoạt động liên tục** theo vòng đời dữ liệu và thay đổi hệ thống: thêm field, role, consumer, vendor, model, cấu hình log hoặc backup đều có thể làm mất hiệu lực của kết luận cũ.
+- **Sensitive data is a concept dependent on content, context, linkability, and consequences**, not merely a fixed list of field names.
+- Privacy assurance needs to know **what data, whose, for what purpose, where it lives, who accesses it, how long it is kept, and how it is verified**.
+- **Authentication, encryption, masking, and pseudonymization do not prove authorization, purpose limitation, minimization, deletion, or anonymization.** Objectives must be verified independently.
+- Sensitive data can exist in **derived profiles, queues/DLQs, logs/APM, exports, analytics/ML, backups, staging, and vendors** even when primary APIs/databases are protected.
+- A **SECURITY_SECURITY_ASSURANCE** program must connect **risk → requirement → control → test → evidence → audit/finding → remediation/retest**, attached to scope, environment, version, time, reviewer, and limitations.
+- **Without sufficient evidence, never score PASS**; report FAIL/INCONCLUSIVE and handle under proper authority, especially when population coverage or copy verification is missing.
+- **Privacy assurance is a continuous activity** across the data lifecycle and system changes: adding fields, roles, consumers, vendors, models, log configs, or backups can all invalidate prior conclusions.

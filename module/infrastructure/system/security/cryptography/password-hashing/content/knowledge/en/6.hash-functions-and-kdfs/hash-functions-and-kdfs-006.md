@@ -1,224 +1,224 @@
-# Preimage resistance: khả năng chống tìm tiền ảnh của hàm băm
+# Preimage Resistance: Resistance to Inverting a Hash Function
 
-## 1. Định nghĩa và ý nghĩa
+## 1. Definition and Meaning
 
-**Preimage resistance** (tính kháng tìm tiền ảnh) là thuộc tính bảo mật của hàm băm mật mã (*cryptographic hash function*): khi chỉ biết giá trị băm đích **y**, kẻ tấn công phải rất khó tìm **bất kỳ** thông điệp **x** nào thỏa mãn:
+**Preimage resistance** is a security property of a cryptographic hash function: given only a target hash value **y**, an attacker must find it computationally infeasible to discover **any** message **x** satisfying:
 
 \[
 H(x)=y
 \]
 
-Trong đó **H** là hàm băm và **x** là *preimage* (tiền ảnh) của **y**. “Khó” nói về **chi phí tính toán** trong một mô hình tấn công cụ thể, chứ không phải khẳng định không có đầu vào như vậy hay không ai có thể thử đoán thành công.
+Here **H** is the hash function and **x** is a *preimage* of **y**. "Hard" refers to **computational cost** under a specific attack model, rather than claiming no such input exists or no one can succeed by guessing.
 
-Hàm băm mật mã biến thông điệp có độ dài thay đổi thành một chuỗi bit có độ dài cố định. Ví dụ, SHA-256 trả về **256 bit**. Tính thuận từ đầu vào sang hash hiệu quả; không có thao tác giải mã ngược hash như khi giải mã dữ liệu AES bằng khóa.
+A cryptographic hash function transforms a variable-length message into a fixed-length bit string. For example, SHA-256 outputs **256 bits**. Computing forward from input to hash is efficient; there is no reverse decryption operation for a hash comparable to decrypting AES data with a key.
 
 ~~~text
-Đầu vào x  -- hàm băm H -->  Giá trị băm y
-Biết x: tính H(x) dễ.
-Chỉ biết y: khó tìm x bất kỳ để H(x) = y.
+Input x  -- hash function H -->  Hash value y
+Knowing x: computing H(x) is easy.
+Knowing only y: finding any x such that H(x) = y is hard.
 ~~~
 
-**Không thể giải mã trực tiếp** khác với **không thể đoán đầu vào**. Nếu nghi ngờ đầu vào là một mật khẩu phổ biến, kẻ tấn công có thể thử ngay chuỗi đó, băm lại và so sánh. Đây là điểm kết nối giữa preimage resistance và chủ đề lưu mật khẩu trong module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**.
+**Inability to decrypt directly** differs from **inability to guess the input**. If an attacker suspects the input is a common password, they can try that string, hash it, and compare. This is the link between preimage resistance and password storage in the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module.
 
-> **Mục tiêu học tập:** Phân biệt khả năng chống tìm tiền ảnh của hàm băm với khả năng bảo vệ mật khẩu trước dò đoán ngoại tuyến, từ đó hiểu vì sao cần salt, tham số chi phí và thuật toán password hashing chuyên dụng như Argon2id.
+> **Learning objective:** Distinguish a hash function's preimage resistance from password protection against offline guessing, thereby understanding why salts, cost parameters, and dedicated password hashing algorithms such as Argon2id are necessary.
 
-## 2. Vì sao hàm băm không có phép đảo ngược tổng quát?
+## 2. Why Do Hash Functions Lack a General Inverse?
 
-Một hàm băm có đầu ra cố định **n bit** chỉ có tối đa \(2^n\) giá trị đầu ra, trong khi có vô số thông điệp đầu vào dài tùy ý. Theo nguyên lý Dirichlet, nhiều thông điệp sẽ có chung kết quả băm. Vì thế không thể xây dựng một phép đảo ngược duy nhất, chính xác cho tất cả đầu vào.
+A hash function with a fixed **n-bit** output has at most \(2^n\) possible output values, whereas there are infinitely many arbitrary-length input messages. By the pigeonhole principle, multiple messages must share the same hash output. Consequently, no unique, exact inverse operation can be constructed for all inputs.
 
-Tuy nhiên, **không có phép đảo ngược duy nhất không tự động đồng nghĩa với an toàn mật mã**. Một hàm có thể không khả nghịch nhưng vẫn rất dễ tìm một tiền ảnh. Ví dụ giả định hàm chỉ trả về byte đầu tiên của thông điệp: nó mất thông tin, song việc dựng một đầu vào phù hợp cực kỳ dễ.
+However, **lacking a unique inverse does not automatically imply cryptographic security**. A function can be non-invertible yet trivial to find a preimage for. For example, a hypothetical function returning only the first byte of a message loses information, yet constructing a matching input is trivial.
 
-Với hàm băm lý tưởng có đầu ra n bit, nếu chỉ biết một digest ngẫu nhiên và không tận dụng được cấu trúc đặc biệt, tấn công tìm tiền ảnh tổng quát có độ phức tạp tham chiếu **bậc \(2^n\)** phép thử để có xác suất thành công đáng kể. Đây là đánh giá theo mô hình lý tưởng; thời gian thực tế còn tùy hàm, tài nguyên và điều kiện đầu vào.
+For an ideal hash function with an n-bit output, given only a random digest and no exploitable structure, a generic preimage attack has a reference complexity of **order \(2^n\)** trials for a significant probability of success. This is an ideal-model assessment; actual time depends on the function, resources, and input conditions.
 
-Với SHA-256, mức tham chiếu cho *generic preimage attack* là khoảng \(2^{256}\), một không gian tính toán cực lớn. Nhưng không nên suy ra rằng việc tìm **mật khẩu** của một người sau khi biết hash SHA-256 cũng luôn cần từng ấy phép tính: mật khẩu con người thường chỉ nằm trong một tập ứng viên nhỏ và phân bố không đều.
+For SHA-256, the reference level for a *generic preimage attack* is around \(2^{256}\), an immense computational space. Yet you must not conclude that finding someone's **password** from a SHA-256 hash always requires that much work: human passwords typically belong to a small candidate set with a highly uneven distribution.
 
-## 3. Preimage, second-preimage và collision resistance
+## 3. Preimage, Second-Preimage, and Collision Resistance
 
-Ba thuộc tính bảo mật này có điểm khởi đầu và mục tiêu khác nhau:
+These three security properties have different starting points and objectives:
 
-| Thuộc tính | Thông tin kẻ tấn công có | Mục tiêu | Mức công việc tổng quát tham chiếu |
+| Property | What the Attacker Has | Objective | Reference Generic Work Level |
 | --- | --- | --- | --- |
-| **Preimage resistance** | Một hash đích **y** | Tìm **x** sao cho \(H(x)=y\) | Bậc \(2^n\) |
-| **Second-preimage resistance** | Một thông điệp cụ thể **x** | Tìm **x' khác x** với \(H(x')=H(x)\) | Thường bậc \(2^n\) trong mô hình lý tưởng |
-| **Collision resistance** | Chỉ biết thuật toán H | Tìm **bất kỳ cặp** **x khác x'** có cùng hash | Bậc \(2^{n/2}\) theo hiệu ứng sinh nhật |
+| **Preimage resistance** | A target hash **y** | Find **x** such that \(H(x)=y\) | Order \(2^n\) |
+| **Second-preimage resistance** | A specific message **x** | Find **x' distinct from x** with \(H(x')=H(x)\) | Typically order \(2^n\) in the ideal model |
+| **Collision resistance** | Only knowledge of algorithm H | Find **any pair** **x distinct from x'** with the same hash | Order \(2^{n/2}\) via the birthday bound |
 
-Ở đây **n** là độ dài đầu ra tính theo bit. Với second-preimage, có những phân tích chuyên biệt cho thông điệp dài hoặc cấu trúc hàm băm cụ thể, vì vậy con số trong bảng là ước lượng tổng quát, không phải bảo đảm cho mọi trường hợp.
+Here **n** is the output length in bits. For second-preimage resistance, specialized analyses apply to long messages or specific hash constructions, so the figures in the table are general estimates rather than guarantees for every scenario.
 
 ~~~text
 Preimage:
-  Biết y                  -> Tìm x sao cho H(x) = y.
+  Given y                 -> Find x such that H(x) = y.
 
 Second preimage:
-  Biết trước x            -> Tìm x' != x sao cho H(x') = H(x).
+  Given x                 -> Find x' != x such that H(x') = H(x).
 
 Collision:
-  Tự chọn cả x và x'      -> Tìm x != x' nhưng H(x) = H(x').
+  Choose both x and x'    -> Find x != x' where H(x) = H(x').
 ~~~
 
-Vì collision cho phép tự chọn **cả hai** thông điệp, bài toán này dễ hơn về nguyên lý so với tìm một tiền ảnh cho hash đích cố định. **Tìm được một collision không tự động có nghĩa là có thể tìm preimage cho mọi digest.**
+Because collision attacks allow choosing **both** messages, the problem is fundamentally easier than finding a preimage for a fixed target hash. **Finding a collision does not automatically mean preimages can be found for arbitrary digests.**
 
 ~~~mermaid
 flowchart TD
-    A["Muốn đánh giá thuộc tính nào?"] --> B{"Attacker được biết gì?"}
-    B -->|"Chỉ có digest y"| C["Preimage: tìm x với H(x) = y"]
-    B -->|"Đã biết thông điệp x"| D["Second-preimage: tìm x' khác x"]
-    B -->|"Tự chọn cả hai thông điệp"| E["Collision: tìm cặp x và x'"]
+    A["Which property to evaluate?"] --> B{"What does the attacker know?"}
+    B -->|"Only digest y"| C["Preimage: find x where H(x) = y"]
+    B -->|"Known message x"| D["Second-preimage: find x' distinct from x"]
+    B -->|"Chooses both messages"| E["Collision: find pair x and x'"]
 ~~~
 
-### Tính khuếch tán (avalanche effect) có đủ chưa?
+### Is the Avalanche Effect Enough?
 
-Khi thay đổi một bit đầu vào khiến nhiều bit đầu ra đổi theo, ta nói hash có tính *avalanche*. Đây là đặc tính hữu ích nhưng **không phải bằng chứng đầy đủ của preimage resistance**. Việc hash trông ngẫu nhiên không chứng minh rằng mật khẩu đầu vào khó bị đoán.
+When flipping one input bit causes many output bits to change, the hash exhibits the *avalanche effect*. This is a useful property, yet **not sufficient proof of preimage resistance**. A hash looking random does not prove the input password is hard to guess.
 
-## 4. Vì sao SHA-256 không thích hợp để lưu mật khẩu trực tiếp?
+## 4. Why Is SHA-256 Unsuitable for Storing Passwords Directly?
 
-Giả sử hệ thống lưu:
+Suppose a system stores:
 
 ~~~text
 password_hash = SHA256(password)
 ~~~
 
-Kẻ tấn công đánh cắp cơ sở dữ liệu và biết thuật toán. Họ không cần giải ngược SHA-256. Thay vào đó, họ thử những mật khẩu phổ biến:
+An attacker steals the database and knows the algorithm. They do not need to invert SHA-256. Instead, they test common passwords:
 
 ~~~text
-Hash mục tiêu = SHA256("123456")
+Target hash = SHA256("123456")
 
-Ứng viên      So với hash mục tiêu
-"password"    Không khớp
-"qwerty"      Không khớp
-"123456"      Khớp
+Candidate     Compared to target hash
+"password"    Mismatch
+"qwerty"      Mismatch
+"123456"      Match
 ~~~
 
-SHA-256 không “bị phá” trong tình huống này. Điểm yếu là mật khẩu **123456** rất dễ đoán, và SHA-256 được thiết kế để tính **nhanh**, giúp việc thử hàng loạt ứng viên rẻ.
+SHA-256 is not "broken" here. The weakness is that **123456** is easily guessable, and SHA-256 is designed to compute **fast**, making bulk candidate testing inexpensive.
 
-Ba khái niệm cần tách riêng:
+Three concepts must be separated:
 
-- **Độ dài digest:** SHA-256 trả về 256 bit; SHA-512 trả về 512 bit.
-- **Entropy mật khẩu:** độ bất ngờ của mật khẩu trước kiến thức và phương pháp đoán của kẻ tấn công.
-- **Chi phí thử một ứng viên:** CPU, bộ nhớ và thời gian cần để kiểm tra một mật khẩu đoán thử.
+- **Digest length:** SHA-256 returns 256 bits; SHA-512 returns 512 bits.
+- **Password entropy:** unpredictability of the password given the attacker's knowledge and guessing strategy.
+- **Cost to test one candidate:** CPU, memory, and time needed to check a guessed password.
 
-Nếu một bí mật được chọn đều trong một triệu khả năng, entropy lý thuyết của nó chỉ vào khoảng:
+If a secret is chosen uniformly from one million possibilities, its theoretical entropy is only about:
 
 \[
-H_{\mathrm{pw}}=\log_2(10^6)\approx19{,}9\text{ bit}.
+H_{\mathrm{pw}}=\log_2(10^6)\approx19.9\text{ bits}.
 \]
 
-Việc băm bằng SHA-256 **không biến entropy khoảng 19,9 bit thành 256 bit**. Với mật khẩu con người tự chọn, giả định chọn ngẫu nhiên đều thường còn sai: tên người thân, mẫu bàn phím, từ phổ biến, năm sinh và mật khẩu từng bị lộ xuất hiện với tần suất cao.
+Hashing with SHA-256 **does not turn roughly 19.9 bits of entropy into 256 bits**. For human-chosen passwords, even the uniform random assumption fails: family names, keyboard patterns, common words, birth years, and previously breached passwords appear at high frequency.
 
-**Kết luận kỹ thuật:** Preimage resistance của SHA-256 với đầu vào không đoán được vẫn có ý nghĩa mật mã; nhưng nó không đáp ứng yêu cầu **chống dò mật khẩu ngoại tuyến** nếu được sử dụng trực tiếp trên mật khẩu do con người chọn.
+**Technical conclusion:** SHA-256's preimage resistance for unpredictable inputs remains cryptographically sound; however, it does not satisfy **offline password guessing resistance** when applied directly to human-chosen passwords.
 
-## 5. Mô hình tấn công ngoại tuyến
+## 5. The Offline Attack Model
 
-Một tình huống quan trọng trong bảo vệ dữ liệu xác thực:
+A critical scenario in protecting authentication data:
 
-1. Kẻ tấn công có bản sao bảng người dùng chứa password hash, có thể kèm salt và tham số.
-2. Họ biết hoặc suy ra thuật toán băm; thiết kế an toàn không được dựa vào việc giấu tên thuật toán.
-3. Họ tạo danh sách mật khẩu ứng viên từ dữ liệu phổ biến, từ điển, mẫu và các vụ lộ mật khẩu trước.
-4. Họ tính giá trị xác minh tương ứng cho từng ứng viên và so với bản ghi đã đánh cắp.
-5. Nếu tìm được ứng viên khớp, họ có thể thử đăng nhập vào hệ thống hoặc những nơi khác mà người dùng tái sử dụng mật khẩu.
+1. The attacker obtains a copy of the users table containing password hashes, possibly along with salts and parameters.
+2. They know or deduce the hashing algorithm; secure design must never depend on hiding the algorithm name.
+3. They generate a candidate password list from popular lists, dictionaries, patterns, and prior data breaches.
+4. They compute the corresponding verification value for each candidate and compare against the stolen records.
+5. Upon finding a match, they can attempt to log into the system or other services where the user reused the password.
 
 ~~~mermaid
 flowchart LR
-    A["Bản ghi hash bị lộ"] --> B["Đọc hash, salt, cost"]
-    C["Ứng viên mật khẩu"] --> D["Tính bằng hàm / KDF tương ứng"]
+    A["Leaked hash record"] --> B["Read hash, salt, cost"]
+    C["Password candidate"] --> D["Compute with matching function / KDF"]
     B --> D
-    D --> E{"Kết quả có khớp?"}
-    E -->|"Không"| F["Thử ứng viên khác"]
+    D --> E{"Result matches?"}
+    E -->|"No"| F["Try another candidate"]
     F --> D
-    E -->|"Có"| G["Ứng viên mật khẩu được chấp nhận"]
+    E -->|"Yes"| G["Accepted password candidate"]
 ~~~
 
-Đây là **offline password cracking**: mỗi lần thử diễn ra trên tài nguyên của kẻ tấn công. Rate limit, CAPTCHA và khóa tạm thời tài khoản bảo vệ **đăng nhập trực tuyến**, nhưng không thể giới hạn số phép hash được tính ngoại tuyến sau khi dữ liệu đã rò rỉ.
+This is **offline password cracking**: every trial runs on the attacker's resources. Rate limiting, CAPTCHAs, and temporary account lockouts protect **online logins**, but cannot restrict the number of hashes computed offline after data has leaked.
 
-Về lý thuyết, một giá trị hash có thể có nhiều tiền ảnh khác nhau. Với password verifier, nếu một ứng viên khác được hàm xác minh chấp nhận, nó có thể đủ để giả mạo thông tin xác thực. Tuy nhiên, trong bối cảnh mật khẩu yếu và hash hiện đại có đầu ra dài, trường hợp thực tế thường là **tìm ra chính mật khẩu người dùng đã chọn**, thay vì tấn công collision tùy ý.
+In theory, a hash value can have multiple preimages. For a password verifier, if an alternate candidate is accepted by the verification function, it may suffice to spoof credentials. Still, with weak passwords and modern long-output hashes, the practical outcome is almost always **recovering the exact password the user chose**, rather than mounting an arbitrary collision attack.
 
-## 6. Salt giúp gì và không giúp gì?
+## 6. What Does a Salt Help With—and What Does It Not?
 
-**Salt** là giá trị ngẫu nhiên, riêng cho mỗi lần tạo password hash. Bản ghi được tạo theo mô hình:
+A **salt** is a random value unique to each password hash creation. Records are created according to the model:
 
 \[
 \text{verifier}=\operatorname{PasswordKDF}(\text{password},\text{salt},\text{cost}).
 \]
 
 ~~~text
-An:   KDF("cung-mat-khau", salt_A, cost) -> verifier_A
-Bình: KDF("cung-mat-khau", salt_B, cost) -> verifier_B
+An:   KDF("same-password", salt_A, cost) -> verifier_A
+Binh: KDF("same-password", salt_B, cost) -> verifier_B
 
-salt_A != salt_B  =>  verifier_A thường khác verifier_B
+salt_A != salt_B  =>  verifier_A generally differs from verifier_B
 ~~~
 
-Salt ngăn việc sử dụng cùng một bảng tính sẵn trên nhiều tài khoản. Nếu hash không có salt, attacker có thể lập danh sách hash hoặc **rainbow table** rồi tái sử dụng trên nhiều cơ sở dữ liệu dùng cùng công thức. Khi mỗi bản ghi có salt ngẫu nhiên đủ dài, một bảng cho salt này không tra cứu trực tiếp được bản ghi có salt khác.
+Salts prevent reusing the same precomputed table across multiple accounts. Without salts, an attacker can build a hash list or **rainbow table** and reuse it across many databases using the same formula. When each record has a sufficiently long random salt, a table built for one salt cannot directly look up records with another salt.
 
-Tuy nhiên:
+However:
 
-- Salt **không phải bí mật**; thường được lưu chung với hash.
-- Salt **không làm tăng entropy của mật khẩu** và không ngăn thử đoán riêng một bản ghi khi kẻ tấn công biết salt.
-- Salt **không tự biến SHA-256 thành thuật toán chậm** hay tạo ra mức cost phù hợp.
-- Salt không thay đổi định nghĩa của preimage resistance đối với bản thân SHA-256.
+- Salts are **not secret**; they are normally stored alongside the hash.
+- Salts **do not increase password entropy** and do not prevent guessing against an individual record once the attacker knows its salt.
+- Salts **do not turn SHA-256 into a slow algorithm** or establish an appropriate cost level.
+- Salts do not alter the definition of preimage resistance for SHA-256 itself.
 
-Hãy để thư viện password hashing sinh salt ngẫu nhiên, độc lập cho mỗi hash, thường tối thiểu khoảng 128 bit theo thiết kế thư viện. Không dùng timestamp, tên tài khoản, số thứ tự hay một hằng số chung thay salt. Khi đổi hoặc đặt lại mật khẩu, tạo salt mới; khi xác minh, dùng lại **salt đã lưu**.
+Let the password hashing library generate an independent random salt per hash, typically at least around 128 bits per library design. Never substitute timestamps, usernames, sequence numbers, or a global constant for a salt. On password change or reset, generate a new salt; during verification, reuse the **stored salt**.
 
-## 7. Password KDF bổ sung điều gì so với hash thông thường?
+## 7. What Does a Password KDF Add Over a General Hash?
 
-**Key derivation function** (KDF) là hàm dẫn xuất khóa. Các **password-based KDF** xử lý đầu vào có entropy thấp như mật khẩu với salt và tham số chi phí, nhằm tăng công sức cần thiết cho mỗi lần thử đoán.
+A **Key Derivation Function** (KDF) derives keys. **Password-based KDFs** process low-entropy inputs such as passwords with a salt and cost parameters to raise the effort required per guess.
 
-| Thuật toán | Ý nghĩa trong bài toán lưu mật khẩu | Lưu ý vận hành |
+| Algorithm | Role in Password Storage | Operational Notes |
 | --- | --- | --- |
-| **SHA-256 / SHA-3 trực tiếp** | Là hàm băm mật mã có mục tiêu chống tìm tiền ảnh, nhưng chạy nhanh nên không phù hợp để kiểm tra hàng loạt mật khẩu đoán thử | **Không dùng trực tiếp** làm password hash |
-| **Argon2id** | Password KDF dùng bộ nhớ và thời gian, cho phép điều chỉnh tài nguyên mỗi phép thử | Thường ưu tiên cho hệ thống mới; cần đo bộ nhớ, số lượt, song song |
-| **scrypt** | KDF tốn bộ nhớ, làm giảm lợi thế thử đồng thời nhiều ứng viên | Cần cấu hình các tham số chi phí phù hợp |
-| **bcrypt** | Password hashing có tham số cost tăng lượng tính toán | Phổ biến trong hệ thống cũ; chú ý giới hạn đầu vào khoảng 72 **byte** ở nhiều triển khai |
-| **PBKDF2** | KDF dùng nhiều vòng HMAC/PRF để tăng chi phí CPU | Có ích khi yêu cầu tương thích hoặc tuân thủ; cần cập nhật số vòng lặp |
+| **Direct SHA-256 / SHA-3** | Cryptographic hash targeting preimage resistance, but fast execution makes it unsuitable for checking bulk password guesses | **Do not use directly** as a password hash |
+| **Argon2id** | Memory- and time-consuming password KDF allowing per-trial resource tuning | Typically preferred for new systems; benchmark memory, passes, and parallelism |
+| **scrypt** | Memory-intensive KDF reducing parallel candidate-testing advantages | Configure appropriate cost parameters |
+| **bcrypt** | Password hashing with a cost parameter scaling computational work | Common in legacy systems; note the ~72-**byte** input limit in many implementations |
+| **PBKDF2** | KDF using many HMAC/PRF iterations to increase CPU cost | Useful for compatibility or compliance requirements; keep iteration counts updated |
 
-Không nên nói “SHA-256 không có preimage resistance, còn Argon2id thì có”. SHA-256 có thiết kế chống tìm tiền ảnh rất mạnh trong trường hợp phù hợp. **Khác biệt khi lưu mật khẩu** nằm ở chi phí thử ứng viên, khả năng buộc tiêu thụ tài nguyên và cách kết hợp salt cùng tham số.
+Do not say "SHA-256 lacks preimage resistance, whereas Argon2id has it." SHA-256 has a very strong preimage-resistant design for appropriate inputs. **The difference for password storage** lies in per-candidate testing cost, forced resource consumption, and structured handling of salts and parameters.
 
-Khi chọn **cost**, phải cân bằng giữa:
+When selecting **cost**, balance:
 
-- Tăng chi phí dò đoán ngoại tuyến cho kẻ tấn công.
-- Độ trễ hợp lý cho người dùng đăng nhập hợp lệ.
-- Dung lượng RAM/CPU ở mức tải cao, tránh tự tạo rủi ro cạn tài nguyên trước các yêu cầu đăng nhập ồ ạt.
-- Khả năng nâng cấp cấu hình qua thời gian và xác minh hash cũ có tham số khác.
+- Increasing offline guessing cost for attackers.
+- Reasonable latency for legitimate users logging in.
+- Peak RAM/CPU usage under high load, avoiding self-inflicted resource exhaustion against bursts of login requests.
+- Ability to upgrade settings over time and verify legacy hashes with older parameters.
 
-Không có một con số cost tối ưu cho tất cả hệ thống; cần benchmark hạ tầng thực, giới hạn tài nguyên thích hợp và sử dụng thư viện đã được phân tích bảo mật.
+There is no single optimal cost across all systems; benchmark on real infrastructure, enforce appropriate resource limits, and use security-reviewed libraries.
 
-## 8. Ví dụ Python: vì sao mật khẩu yếu dễ đoán
+## 8. Python Example: Why Weak Passwords Are Easy to Guess
 
-Đoạn mã chỉ minh họa một tập bốn ứng viên cố định. Nó cho thấy các phép tính **SHA-256 trực tiếp** có thể xác minh một mật khẩu phổ biến mà không cần thao tác “giải mã hash”. Đây là bài học về **đầu vào dễ đoán**, không phải cách lưu mật khẩu an toàn.
+This snippet only illustrates a fixed set of four candidates. It shows how **direct SHA-256** computations can verify a common password without needing a "hash decryption" operation. This is a lesson about **guessable inputs**, not secure password storage.
 
 ~~~python
 import hashlib
 
-weak_password = "123456"  # Ví dụ giả lập; không dùng làm bí mật thật.
+weak_password = "123456"  # Simulated example; never use as a real secret.
 target_hash = hashlib.sha256(weak_password.encode("utf-8")).hexdigest()
 
 for candidate in ["qwerty", "password", "123456", "hello"]:
     candidate_hash = hashlib.sha256(candidate.encode("utf-8")).hexdigest()
     if candidate_hash == target_hash:
-        print("Ứng viên khớp:", candidate)
+        print("Matching candidate:", candidate)
         break
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
-Ứng viên khớp: 123456
+Matching candidate: 123456
 ~~~
 
-Đoạn mã không đo tốc độ phá mật mã, cũng không cho thấy SHA-256 có lỗ hổng preimage. Nó chỉ xác nhận tính chất: **khi kẻ tấn công đoán được bí mật, họ có thể kiểm tra ngay ứng viên**. Lưu trữ bằng SHA-256 không thiết lập chi phí password hashing chuyên dụng.
+The snippet neither measures cracking speed nor demonstrates a preimage flaw in SHA-256. It merely confirms a basic property: **when an attacker guesses the secret, they can verify the candidate immediately**. Storing with SHA-256 imposes no dedicated password hashing cost.
 
-## 9. Ví dụ lưu và xác minh bằng Argon2id
+## 9. Example: Storing and Verifying with Argon2id
 
-Python có thể dùng thư viện **argon2-cffi**, nơi hàm `hash()` tự sinh salt và lưu thuật toán, tham số, salt, kết quả trong một chuỗi. Hàm `verify()` phân tích chuỗi đã lưu và xác minh mật khẩu người dùng gửi lên.
+Python can use the **argon2-cffi** library, where `hash()` generates a salt and stores the algorithm, parameters, salt, and result in a single string. `verify()` parses the stored string and verifies the user-submitted password.
 
 ~~~python
-# Cài đặt: pip install argon2-cffi
+# Install: pip install argon2-cffi
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 
-hasher = PasswordHasher()  # Chọn cấu hình cụ thể sau benchmark.
+hasher = PasswordHasher()  # Choose specific settings after benchmarking.
 
 
 def create_password_record(password: str) -> str:
-    # Chỉ lưu chuỗi hash trả về, không lưu mật khẩu gốc.
+    # Store only the returned hash string, never the original password.
     return hasher.hash(password)
 
 
@@ -230,7 +230,7 @@ def verify_password(
     except (InvalidHashError, VerificationError):
         return False, None
 
-    # Sau xác minh thành công, nâng cấp hash nếu cấu hình thay đổi.
+    # After successful verification, upgrade hash if settings changed.
     upgraded = (
         hasher.hash(submitted_password)
         if hasher.check_needs_rehash(stored_hash)
@@ -239,60 +239,60 @@ def verify_password(
     return True, upgraded
 ~~~
 
-Một luồng ứng dụng thực tế sẽ:
+A real application flow will:
 
-1. **Đăng ký hoặc đổi mật khẩu:** gọi `create_password_record()`, lưu chuỗi kết quả. Thư viện tạo salt ngẫu nhiên mới.
-2. **Đăng nhập:** lấy hash đang hiệu lực, dùng `verify_password()`. Nếu không khớp, trả lỗi chung và không cấp phiên.
-3. **Nâng cấp cấu hình:** nếu nhận được hash mới, cập nhật bản ghi có kiểm tra phiên bản để tránh ghi đè một lần đổi mật khẩu khác xảy ra đồng thời.
-4. **Bảo vệ luồng đăng nhập:** triển khai TLS, giới hạn tốc độ, MFA khi phù hợp, phát hiện bất thường và không bao giờ ghi mật khẩu vào log.
+1. **Register or change password:** call `create_password_record()` and save the resulting string. The library creates a new random salt.
+2. **Log in:** fetch the active hash and call `verify_password()`. On mismatch, return a generic error and do not issue a session.
+3. **Upgrade settings:** if a new hash is returned, update the record with a version/concurrency check to avoid overwriting a simultaneous password change.
+4. **Protect the login flow:** enforce TLS, rate limiting, MFA where suitable, anomaly detection, and never write passwords to logs.
 
-`check_needs_rehash()` chỉ so với cấu hình **hiện tại** của đối tượng thư viện; nó không biết thế nào là “mạnh nhất”. Cần quản lý cấu hình và benchmark có chủ đích, tránh việc nâng cấp thư viện vô tình làm thay đổi cost theo hướng không mong muốn.
+`check_needs_rehash()` compares only against the library object's **current** settings; it does not know what is "strongest." Manage configuration intentionally and benchmark deliberately, avoiding accidental cost shifts when upgrading library versions.
 
-## 10. Những khái niệm dễ nhầm với preimage resistance
+## 10. Concepts Easily Confused with Preimage Resistance
 
-| Khái niệm | Vai trò | Điều không được suy diễn |
+| Concept | Role | What Must Not Be Inferred |
 | --- | --- | --- |
-| **Preimage resistance** | Khó tìm đầu vào từ một digest được cho trước | Không bảo đảm mật khẩu phổ biến không bị đoán |
-| **Collision resistance** | Khó tìm hai đầu vào bất kỳ có cùng hash | Một collision không đồng nghĩa giải ngược mọi digest |
-| **Avalanche effect** | Thay đổi nhỏ ở đầu vào thường làm nhiều bit đầu ra đổi | Không tự chứng minh mức khó tìm tiền ảnh |
-| **Salt** | Hạn chế tái sử dụng dữ liệu tính trước giữa các bản ghi | Không cần giấu; không làm tăng entropy mật khẩu |
-| **Pepper** | Bí mật bổ sung được quản lý tách khỏi cơ sở dữ liệu | Không thay thế salt, cost hay mật khẩu mạnh |
-| **Mã hóa đối xứng** | Cho bên giữ khóa khả năng giải mã dữ liệu | Không phải cơ chế mặc định để lưu verifier mật khẩu |
-| **Password hashing / KDF** | Xác minh mật khẩu bằng cách làm mỗi lần đoán tốn tài nguyên | Không biến mật khẩu quá dễ đoán thành bí mật mạnh |
+| **Preimage resistance** | Hard to find an input from a given digest | Does not guarantee common passwords will not be guessed |
+| **Collision resistance** | Hard to find any two inputs with the same hash | A collision does not imply inverting arbitrary digests |
+| **Avalanche effect** | Small input changes usually flip many output bits | Does not by itself prove preimage difficulty |
+| **Salt** | Curbs reuse of precomputed data across records | Does not need hiding; does not raise password entropy |
+| **Pepper** | Additional secret managed separately from the database | Does not replace salts, cost, or strong passwords |
+| **Symmetric encryption** | Allows key holders to decrypt data | Not the default mechanism for storing password verifiers |
+| **Password hashing / KDF** | Verifies passwords by making each guess resource-intensive | Does not turn an easily guessable password into a strong secret |
 
-Pepper có thể giúp giảm thiệt hại nếu chỉ dữ liệu hash bị lộ mà bí mật cấp hệ thống vẫn an toàn. Nhưng pepper cần quản lý khóa, xoay vòng và khôi phục riêng; không nên tự ghép một thuật toán tùy biến khi chưa có thiết kế được thẩm định.
+A pepper can reduce damage if only the hash data leaks while the system-level secret stays safe. Yet peppers require dedicated key management, rotation, and recovery; do not assemble a custom scheme without vetted design review.
 
-### Tình huống phân tích
+### Scenario Analysis
 
-| Hệ thống | Đánh giá |
+| System | Assessment |
 | --- | --- |
-| Lưu `SHA256(password)` và chỉ yêu cầu 8 ký tự | Dễ bị dò từ điển; output 256 bit không sửa được entropy thấp |
-| Lưu `SHA256(salt + password)` với salt riêng | Chống dùng chung bảng tính sẵn tốt hơn, nhưng phép thử vẫn quá nhanh |
-| Dùng Argon2id và salt riêng nhưng cho phép `123456` | Cost tăng chi phí thử, song ứng viên phổ biến vẫn có xác suất khớp rất cao |
-| Rehash cùng mật khẩu đã bị lộ bằng cost cao hơn | Không vô hiệu hóa mật khẩu bị lộ; phải đổi hoặc thu hồi bí mật |
-| Mật khẩu sinh ngẫu nhiên dài + Argon2id có cost phù hợp | Kết hợp độ khó đoán của đầu vào với chi phí tính thử |
+| Stores `SHA256(password)` requiring only 8 characters | Vulnerable to dictionary attacks; 256-bit output cannot fix low entropy |
+| Stores `SHA256(salt + password)` with unique salts | Better resistance to shared precomputed tables, but trials remain too fast |
+| Uses Argon2id and unique salts while allowing `123456` | Cost raises trial expense, yet common candidates still have high match probability |
+| Rehashes an already-compromised password at higher cost | Does not invalidate the leaked password; must change or revoke the secret |
+| Long randomly generated password + suitably costed Argon2id | Combines input unpredictability with computational verification cost |
 
-## 11. Kiểm tra trước khi triển khai
+## 11. Pre-Deployment Checklist
 
-- [ ] Phân biệt preimage, second-preimage và collision resistance khi đọc tài liệu mật mã.
-- [ ] Không suy “mật khẩu có 256 bit entropy” chỉ vì SHA-256 trả về digest 256 bit.
-- [ ] Không dùng SHA-256, SHA-3, MD5 hoặc SHA-1 trực tiếp để lưu mật khẩu.
-- [ ] Ưu tiên password KDF đáng tin cậy như Argon2id; đánh giá scrypt, bcrypt và PBKDF2 theo điều kiện cụ thể.
-- [ ] Để thư viện sinh salt ngẫu nhiên riêng cho mỗi hash và lưu đủ metadata để xác minh sau này.
-- [ ] Benchmark chi phí tính toán và mức RAM/CPU tại tải đăng nhập dự kiến; có kế hoạch tăng cost dần.
-- [ ] Hỗ trợ mật khẩu/passphrase dài, từ chối mật khẩu bị lộ hoặc phổ biến, không chỉ dựa vào công thức ký tự hình thức.
-- [ ] Xác minh hash bằng API thư viện và xử lý lỗi an toàn, không tự tạo salt mới cho mỗi lần verify.
-- [ ] Bảo vệ đăng nhập trực tuyến bằng giới hạn tốc độ, TLS và MFA khi phù hợp.
-- [ ] Chuẩn bị quy trình đổi mật khẩu, nâng cấp hash và xử lý sự cố khi dữ liệu hash đã bị đánh cắp.
+- [ ] Distinguish preimage, second-preimage, and collision resistance when reading cryptographic documentation.
+- [ ] Never assume "a password has 256 bits of entropy" merely because SHA-256 outputs a 256-bit digest.
+- [ ] Never use SHA-256, SHA-3, MD5, or SHA-1 directly to store passwords.
+- [ ] Prefer a vetted password KDF such as Argon2id; evaluate scrypt, bcrypt, and PBKDF2 based on concrete constraints.
+- [ ] Let the library generate a unique random salt per hash and store full metadata for future verification.
+- [ ] Benchmark computational cost and RAM/CPU usage under expected login load; maintain a plan to increase cost over time.
+- [ ] Support long passwords/passphrases, reject breached or common passwords, and avoid relying solely on rigid character-composition rules.
+- [ ] Verify hashes with the library API and handle errors safely without generating a fresh salt on each verification.
+- [ ] Protect online logins with rate limiting, TLS, and MFA where appropriate.
+- [ ] Prepare workflows for password changes, hash upgrades, and incident response if hash data is stolen.
 
-## 12. Tự kiểm tra kiến thức
+## 12. Knowledge Self-Check
 
-1. **Preimage resistance yêu cầu gì?** Khi chỉ có digest đích, phải khó tìm bất kỳ đầu vào nào tạo ra digest đó.
-2. **Preimage khác second-preimage ở đâu?** Second-preimage bắt đầu với một thông điệp cụ thể và tìm thông điệp khác có cùng hash; preimage chỉ bắt đầu với digest.
-3. **Tại sao collision có mức tổng quát bậc \(2^{n/2}\)?** Vì kẻ tấn công tự chọn cả hai thông điệp và tận dụng hiệu ứng sinh nhật.
-4. **Vì sao `SHA256("123456")` vẫn dễ bị dò?** Mật khẩu có thể đoán trước từ danh sách phổ biến và SHA-256 tính nhanh.
-5. **Salt có làm mật khẩu thêm entropy không?** Không; nó làm kết quả mỗi bản ghi khác nhau, khiến bảng tính trước khó tái sử dụng.
-6. **Argon2id thêm điều gì khi lưu mật khẩu so với SHA-256?** Cơ chế password KDF với salt và chi phí thời gian/bộ nhớ có thể điều chỉnh.
-7. **Nếu mật khẩu đã bị kẻ tấn công biết, nâng cost và rehash có đủ không?** Không; phải đổi hoặc thu hồi mật khẩu đó và xử lý các phiên có nguy cơ.
+1. **What does preimage resistance require?** Given only a target digest, it must be computationally hard to find any input that produces that digest.
+2. **How does preimage differ from second-preimage resistance?** Second-preimage starts with a specific message and seeks another message with the same hash; preimage starts only with the digest.
+3. **Why does collision resistance generally scale at \(2^{n/2}\)?** Because the adversary chooses both messages and exploits the birthday effect.
+4. **Why is `SHA256("123456")` still easy to crack?** The password is predictable from common lists and SHA-256 computes quickly.
+5. **Does a salt add entropy to a password?** No; it makes each record's output distinct, preventing easy reuse of precomputed tables.
+6. **What does Argon2id add for password storage over SHA-256?** A password KDF mechanism with salts and tunable time/memory cost.
+7. **If an attacker already knows a password, is raising cost and rehashing enough?** No; that password must be changed or revoked and affected sessions addressed.
 
-**Ghi nhớ:** Preimage resistance là tính chất quan trọng của **hàm băm mật mã**, nhưng **khả năng chống dò đoán mật khẩu** còn phụ thuộc độ khó đoán của bí mật và chi phí mỗi phép thử. Salt làm giảm lợi thế tính trước; Argon2id và các password KDF khác làm phép thử tốn tài nguyên; kiểm soát đăng nhập và quản lý vòng đời mật khẩu hoàn thiện các lớp bảo vệ.
+**Key takeaway:** Preimage resistance is an essential property of **cryptographic hash functions**, yet **resistance to password guessing** also depends on secret unpredictability and per-trial cost. Salts diminish precomputation advantages; Argon2id and other password KDFs make trials resource-intensive; login controls and password lifecycle management complete the defense layers.

@@ -1,85 +1,85 @@
-# Reauthentication — Xác thực lại trong vòng đời phiên
+# Reauthentication — Re-Authenticating Within the Session Lifecycle
 
-## 1. Vì sao một phiên hợp lệ vẫn có thể cần xác thực lại?
+## 1. Why Might a Valid Session Still Require Reauthentication?
 
-Reauthentication là việc yêu cầu người dùng cung cấp lại bằng chứng xác thực đáp ứng chính sách, dù trước đó đã có một lần đăng nhập. Mục tiêu có thể là xác nhận người dùng vẫn hiện diện, làm mới bằng chứng đã cũ hoặc đáp ứng yêu cầu trước một thao tác nhạy cảm.
+Reauthentication is requiring a user to re-provide authentication evidence meeting policy, even though they previously logged in. The goal may be confirming the user is still present, refreshing stale evidence, or meeting requirements before a sensitive operation.
 
-Ví dụ, An đăng nhập cổng nhân sự buổi sáng rồi để máy mở. Đến buổi chiều, trình duyệt vẫn có cookie phiên. Cookie giúp server nhận ra phiên, nhưng không tự chứng minh người đang thao tác vẫn là An hoặc bằng chứng MFA ban đầu còn đủ mới để thay đổi tài khoản nhận lương.
+For example, An logs in to the HR portal in the morning and leaves the machine open. By afternoon, the browser still has the session cookie. The cookie helps the server recognize the session, but does not by itself prove the person operating the machine is still An or that the initial MFA evidence is fresh enough to change the payroll bank account.
 
-NIST mô tả xác thực lại định kỳ nhằm xác nhận sự hiện diện tiếp tục của người dùng trong phiên, với các giới hạn tổng thể và không hoạt động được áp dụng theo chính sách assurance. [Nguồn: NIST SP 800-63B-4, Reauthentication](https://pages.nist.gov/800-63-4/sp800-63b.html#reauthentication).
+NIST describes periodic reauthentication to confirm the user's continued presence within a session, with overall and inactivity limits applied per assurance policy. [Source: NIST SP 800-63B-4, Reauthentication](https://pages.nist.gov/800-63-4/sp800-63b.html#reauthentication).
 
-Trong hệ thống IAM, reauthentication tạo thêm một sự kiện xác thực có thể kiểm chứng. Nó không tự cấp thêm vai trò, không khôi phục tài khoản đã bị vô hiệu hóa và không chứng minh mọi hành động tiếp theo đều đã được người dùng phê duyệt.
+In an IAM system, reauthentication produces an additional verifiable authentication event. It does not by itself grant additional roles, restore a disabled account, or prove every subsequent action was approved by the user.
 
-## 2. Phân biệt với refresh, step-up và recovery
+## 2. Distinguishing from Refresh, Step-Up, and Recovery
 
-| Cơ chế | Câu hỏi chính | Kết quả có thể có |
+| Mechanism | Key Question | Possible Outcome |
 | --- | --- | --- |
-| Authentication ban đầu | Chủ thể có kiểm soát authenticator của tài khoản không? | Thiết lập ngữ cảnh xác thực ban đầu |
-| Reauthentication | Có bằng chứng xác thực mới đáp ứng yêu cầu hiện tại không? | Làm mới hoặc tái thiết lập ngữ cảnh phù hợp |
-| Step-up authentication | Có cần mức hoặc phương thức xác thực khác để làm việc này không? | Thu thập thêm bằng chứng hoặc dùng phương thức đáp ứng chính sách cao hơn |
-| Refresh token | Client còn được phép xin token mới không? | Token mới theo quyền và điều kiện được cấp |
-| Authorization | Chủ thể được phép tác động tài nguyên nào? | Cho phép hoặc từ chối hành động cụ thể |
-| Account recovery | Khi không dùng được authenticator hiện có, làm sao khôi phục quyền kiểm soát? | Quyền khôi phục hoặc thiết lập credential theo quy trình riêng |
+| Initial authentication | Does the subject control an authenticator of the account? | Establish initial authentication context |
+| Reauthentication | Is there fresh authentication evidence satisfying current requirements? | Refresh or re-establish appropriate context |
+| Step-up authentication | Is a different authentication level or method required for this task? | Collect additional evidence or use a method meeting higher policy |
+| Refresh token | Is the client still permitted to request a new token? | New token per granted permissions and conditions |
+| Authorization | Which resources is the subject allowed to act on? | Permit or deny the specific action |
+| Account recovery | When existing authenticators cannot be used, how is control restored? | Recovery capability or credential setup via separate flow |
 
-Reauthentication và step-up có thể diễn ra trong cùng một luồng nhưng không đồng nghĩa. Nhập lại mật khẩu vừa mới có thể đáp ứng yêu cầu độ mới cho một thao tác, trong khi vẫn không đáp ứng yêu cầu MFA chống phishing của thao tác khác.
+Reauthentication and step-up can occur within the same flow yet are not synonymous. Re-entering a password may satisfy freshness requirements for one action while still failing to meet the phishing-resistant MFA requirement of another action.
 
-Một access token mới phát hành cũng chưa chứng minh người dùng vừa cung cấp bằng chứng mới. Nếu token được cấp qua refresh token hoặc từ phiên IdP đã có, thời điểm phát hành và thời điểm người dùng thực sự xác thực có thể rất khác nhau.
+A newly issued access token also does not prove the user just provided fresh evidence. If a token was issued via a refresh token or from an existing IdP session, issuance time and actual user authentication time can differ significantly.
 
-## 3. Khi nào nên kích hoạt reauthentication?
+## 3. When Should Reauthentication Be Triggered?
 
-Các nhóm tình huống thường gặp gồm hết giới hạn thời gian, thay đổi credential, thao tác có tác động lớn và tín hiệu rủi ro. OWASP khuyến nghị xác thực lại cho chức năng nhạy cảm hoặc sau các sự kiện như recovery, thay đổi thông tin bảo mật và hành vi đáng ngờ. [Nguồn: OWASP Authentication Cheat Sheet, Reauthentication After Risk Events](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#reauthentication-after-risk-events).
+Common categories include time limit expiration, credential changes, high-impact operations, and risk signals. OWASP recommends reauthentication for sensitive functions or after events such as recovery, security info changes, and suspicious behavior. [Source: OWASP Authentication Cheat Sheet, Reauthentication After Risk Events](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#reauthentication-after-risk-events).
 
-Trong cổng nhân sự giả định, nhóm IAM có thể xác định chính sách như sau:
+In the hypothetical HR portal, the IAM team may define policies as follows:
 
-| Tình huống | Yêu cầu cần được đánh giá |
+| Scenario | Requirement to Evaluate |
 | --- | --- |
-| Phiên chạm inactivity hoặc overall timeout | Không tiếp tục dùng ngữ cảnh cũ cho tài nguyên bảo vệ |
-| Đổi mật khẩu, email khôi phục hoặc phương thức MFA | Có bằng chứng phù hợp từ người được phép quản lý credential |
-| Thay tài khoản nhận lương | Có xác thực đủ mới và phạm vi xác nhận đúng thao tác |
-| Cấp hoặc thay vai trò quản trị | Có quyền quản trị hiện hành và mức xác thực được yêu cầu |
-| Đăng nhập hoặc thao tác có tín hiệu bất thường | Đánh giá rủi ro để yêu cầu bằng chứng bổ sung hoặc từ chối |
-| Sau recovery liên quan đến nghi chiếm tài khoản | Đánh giá lại credential, phiên và quyền được phép tiếp tục |
+| Session hits inactivity or overall timeout | Do not continue using old context for protected resources |
+| Changing password, recovery email, or MFA methods | Suitable evidence from someone authorized to manage credentials |
+| Changing payroll bank account | Sufficiently fresh authentication and confirmation scope matching exact operation |
+| Granting or changing admin roles | Current admin permissions and required authentication level |
+| Login or operation with anomalous signals | Evaluate risk to require additional evidence or deny |
+| After recovery related to suspected compromise | Re-evaluate credentials, sessions, and permissions allowed to continue |
 
-Tín hiệu mạng hoặc thiết bị hỗ trợ quyết định rủi ro, không tự trở thành bằng chứng danh tính. Ví dụ, đổi IP có thể do mạng di động; giữ nguyên IP cũng không chứng minh trình duyệt chưa bị chiếm.
+Network or device signals support risk decisions; they do not become identity evidence on their own. For instance, an IP change can be caused by a mobile network; keeping the same IP also does not prove the browser has not been compromised.
 
-Không đặt yêu cầu chỉ ở nút bấm của giao diện. Nếu backend vẫn xử lý request trực tiếp khi thiếu bằng chứng cần thiết, hộp thoại “vui lòng xác thực lại” không tạo ra kiểm soát truy cập.
+Do not place the requirement only on a UI button. If the backend still processes direct requests when required evidence is missing, a "please reauthenticate" modal creates no access control.
 
-## 4. Đánh giá đúng chủ thể, độ mới và phương thức
+## 4. Evaluating Subject, Freshness, and Method Properly
 
-Một kết quả reauthentication chỉ có ích khi đáp ứng đồng thời các chiều mà chính sách yêu cầu.
+A reauthentication result is only useful when it simultaneously satisfies all dimensions required by policy.
 
-| Chiều đánh giá | Câu hỏi phải trả lời | Ví dụ sai |
+| Evaluation Dimension | Question to Answer | Incorrect Example |
 | --- | --- | --- |
-| Chủ thể và ngữ cảnh | Bằng chứng thuộc đúng tài khoản, tenant và giao dịch không? | Đăng nhập tài khoản khác trong popup rồi nâng phiên hiện tại |
-| Độ mới | Bằng chứng được tạo đủ gần thời điểm thực hiện hành động không? | Dùng sự kiện MFA từ hôm trước để đổi factor |
-| Phương thức hoặc assurance | Loại bằng chứng có đáp ứng yêu cầu của hành động không? | Mật khẩu mới nhập nhưng hành động yêu cầu MFA chống phishing |
-| Trạng thái hiện tại | Tài khoản, credential và quyền còn hợp lệ không? | Vai trò đã bị thu hồi nhưng grant xác thực lại vẫn được coi là quyền quản trị |
+| Subject and context | Does evidence belong to the exact account, tenant, and transaction? | Logging in with another account in a popup and elevating current session |
+| Freshness | Was evidence created recently enough relative to action time? | Using yesterday's MFA event to replace a factor |
+| Method or assurance | Does evidence type satisfy the action's requirement? | Freshly entered password when action requires phishing-resistant MFA |
+| Current status | Are account, credentials, and permissions still valid? | Role was revoked yet reauth grant is still treated as admin permission |
 
-Ví dụ, cổng nhân sự chọn yêu cầu một sự kiện xác thực phù hợp trong 5 phút gần nhất khi thay thông tin nhận lương. Con số này là quyết định minh họa của sản phẩm, không phải mốc bắt buộc từ mọi chuẩn.
+For example, the HR portal chooses to require a suitable authentication event within the last 5 minutes when changing payroll payout info. This number is an illustrative product decision, not a mandatory milestone from every standard.
 
 ```text
-đủ mới ⇔ server_now - verified_authentication_time <= allowed_age
+sufficiently fresh ⇔ server_now - verified_authentication_time <= allowed_age
 ```
 
-Thời điểm phải đến từ sự kiện được server xác minh hoặc nguồn danh tính tin cậy, không phải đồng hồ do client tự gửi. Cần định nghĩa sai lệch đồng hồ cho phép, xử lý thời điểm bất hợp lý trong tương lai và ranh giới khi bằng chứng vừa hết hạn.
+The timestamp must come from a server-verified event or trusted identity source, not a client-sent clock. Allowed clock skew, handling nonsensical future timestamps, and boundaries where evidence just expired must be defined.
 
-Không duy trì một timestamp chung `lastMfaAt` rồi cập nhật nó sau mọi lần nhập lại mật khẩu. Nên biết sự kiện nào thỏa chính sách nào; làm mới bằng chứng mức thấp không tự làm mới bằng chứng mức cao.
+Do not maintain a single generic `lastMfaAt` timestamp and update it after every password re-entry. Know which event satisfies which policy; refreshing low-level evidence does not automatically refresh high-level evidence.
 
-## 5. Chọn phương thức phù hợp với tài khoản và mục đích
+## 5. Choosing Methods Appropriate to Account and Purpose
 
-Reauthentication có thể sử dụng mật khẩu hiện tại, authenticator MFA đã gắn, passkey hoặc một phương thức được chấp nhận khác. Lựa chọn cần dựa trên chính sách và khả năng đã đăng ký, thay vì luôn ép mọi tài khoản phải nhập mật khẩu cục bộ.
+Reauthentication can use the current password, an enrolled MFA authenticator, a passkey, or another accepted method. Choices should rely on policy and registered capabilities, rather than always forcing every account to enter a local password.
 
-Tài khoản SSO hoặc passwordless có thể không có mật khẩu tại ứng dụng. Tạo thêm một mật khẩu cục bộ chỉ để phục vụ hộp thoại xác thực lại sẽ tạo thêm credential và đường truy cập cần quản lý.
+SSO or passwordless accounts may have no local password at the application. Creating an extra local password just to serve a reauthentication dialog creates another credential and access path to manage.
 
-Nếu mục tiêu là chống phiên bị lấy cắp, chỉ trình lại cookie đang có chưa cung cấp bằng chứng độc lập mới. Nếu mục tiêu yêu cầu chống phishing, một OTP nhập lại vẫn có thể không đáp ứng dù mã còn mới và thuộc đúng tài khoản.
+If the goal is defending against a stolen session, merely re-presenting the existing cookie provides no fresh independent evidence. If the goal requires phishing resistance, a re-entered OTP may still not satisfy policy even if the code is fresh and belongs to the right account.
 
-Không có quy tắc rằng mọi lần reauthentication đều bắt buộc lặp lại toàn bộ factor. NIST cho phép một trường hợp AAL2 sử dụng mật khẩu hoặc so sánh sinh trắc cùng session secret khi inactivity timeout đã xảy ra nhưng overall timeout chưa hết; AAL3 có yêu cầu khác. Việc áp dụng phải đúng điều kiện, không khái quát thành “một factor luôn đủ”. [Nguồn: NIST SP 800-63B-4, AAL2 và AAL3 Reauthentication](https://pages.nist.gov/800-63-4/sp800-63b.html#aal2).
+There is no rule that every reauthentication must always repeat all factors. NIST permits an AAL2 case using a password or biometric match alongside the session secret when inactivity timeout occurred while overall timeout has not yet expired; AAL3 has different requirements. Application must match exact conditions, never generalizing to "one factor is always enough." [Source: NIST SP 800-63B-4, AAL2 and AAL3 Reauthentication](https://pages.nist.gov/800-63-4/sp800-63b.html#aal2).
 
-Khi không dùng được phương thức yêu cầu, hệ thống cần chuyển sang recovery hoặc một ngoại lệ được quản lý. Không tự thay bằng câu hỏi bảo mật hoặc một nút xác nhận đơn giản mà vẫn giữ nguyên nhãn assurance.
+When the required method cannot be used, the system must transition to recovery or a managed exception. Do not automatically substitute security questions or a simple confirmation button while keeping the same assurance label.
 
-## 6. Ràng buộc giao dịch xác thực lại ở server
+## 6. Binding Reauthentication Transactions on the Server
 
-Đối với một hành động nhạy cảm, backend có thể tạo giao dịch xác thực lại độc lập với việc render hộp thoại. Ví dụ bản ghi:
+For a sensitive action, the backend can create a reauthentication transaction independent of rendering the dialog. Example record:
 
 ```text
 reauth_transaction_id
@@ -98,48 +98,48 @@ state
 challenge_reference
 ```
 
-Đây là mô hình minh họa, không phải schema của module hoặc của một giao thức chuẩn. Tài khoản và phiên phải được xác định từ ngữ cảnh đã được backend chấp nhận. Client không được đổi chúng để xác thực cho người khác.
+This is an illustrative model, not a schema of the module or a standard protocol. Account and session must be determined from a backend-accepted context. Clients must not change them to authenticate for someone else.
 
-Các trạng thái có thể gồm `PENDING`, `VERIFIED`, `CONSUMED`, `EXPIRED` và `CANCELLED`. Bằng chứng chỉ được sử dụng trong mục đích và thời hạn được cho phép. Một challenge đăng nhập không được dùng lại như challenge phê duyệt thay factor nếu thiết kế không có ràng buộc tương ứng.
+States may include `PENDING`, `VERIFIED`, `CONSUMED`, `EXPIRED`, and `CANCELLED`. Evidence may only be used for the permitted purpose and lifetime. A login challenge must not be reused as an approval challenge for replacing factors unless the design has corresponding bindings.
 
-Với WebAuthn hoặc OTP, dùng thư viện và quy trình xác minh của phương thức đó. Không dùng một trường `reauthenticated=true` hoặc kết quả “thành công” do frontend tự khai. Đối với xác thực qua IdP, kết quả cũng phải đi qua kiểm tra giao thức và chủ thể.
+With WebAuthn or OTP, use that method's verification library and flow. Do not use a `reauthenticated=true` field or a frontend-claimed "success" result. For authentication via an IdP, results must also pass protocol and subject checks.
 
-Nếu sau thành công server xoay session ID, giao dịch cần được chuyển liên kết có kiểm soát sang phiên mới. Không giữ một grant có thể được trình từ mọi phiên khác của cùng người dùng, trừ khi chính sách chủ động thiết kế phạm vi như vậy.
+If the server rotates the session ID upon success, the transaction needs controlled re-association to the new session. Do not keep a grant presentable from any other session of the same user, unless policy actively designs that scope.
 
-## 7. Tách sự kiện xác thực khỏi quyền thực hiện hành động
+## 7. Separating Authentication Events from Action Execution Authority
 
-Có hai cách sử dụng kết quả thường gặp:
+There are two common ways to use the result:
 
-- Cập nhật authentication context của phiên để ghi nhận một sự kiện mới, với phương thức và thời điểm đã kiểm chứng.
-- Cấp một grant ngắn hạn cho hành động hoặc nhóm hành động đã định nghĩa.
+- Updating the session's authentication context to record a fresh event, with verified method and timestamp.
+- Issuing a short-lived grant for a defined action or action group.
 
-Không phải mọi sản phẩm đều cần grant riêng cho mỗi lần thao tác. Tuy nhiên, khi dùng grant, cần mô tả rõ nó cho phép việc gì, trong phiên nào, có dùng một lần hay không và điều gì làm nó mất hiệu lực.
+Not every product needs a separate grant for every operation. However, when using grants, clearly describe what it permits, in which session, whether it is single-use, and what invalidates it.
 
-Ví dụ, một grant cho phép thay email khôi phục không nên dùng để xóa một authenticator hoặc cấp vai trò quản trị. Nếu dữ liệu nghiệp vụ thay đổi sau khi người dùng xác nhận, phải kiểm tra lại sự tương ứng với hành động mà họ định thực hiện.
+For example, a grant allowing changing a recovery email should not be usable to delete an authenticator or grant admin roles. If business data changes after the user confirms, re-verify correspondence with the action they intend to perform.
 
-Ràng buộc grant với hành động ở server giúp ngăn nhầm mục đích, nhưng không tự biến một lần đăng nhập thành chữ ký mật mã cho toàn bộ nội dung giao dịch. Với yêu cầu phê duyệt nội dung cụ thể, cần thiết kế transaction authorization phù hợp và hiển thị dữ liệu cần xác nhận một cách tin cậy.
+Binding grants to actions on the server helps prevent purpose confusion, yet does not turn a login into a cryptographic signature over all transaction contents. When specific content approval is required, design appropriate transaction authorization and reliably display data to be confirmed.
 
-## 8. Luồng xử lý tham chiếu
+## 8. Reference Processing Flow
 
-Một luồng xác thực lại cho thao tác nhạy cảm có thể đi theo trình tự:
+A reauthentication flow for a sensitive operation may follow this sequence:
 
 ```text
-Người dùng yêu cầu hành động
+User requests action
         ↓
-Backend kiểm tra quyền và chính sách xác thực
-        ↓ thiếu bằng chứng đủ mới hoặc phù hợp
-Tạo giao dịch reauthentication có phạm vi, challenge và thời hạn
+Backend checks permissions and authentication policy
+        ↓ missing sufficiently fresh or suitable evidence
+Create scoped reauthentication transaction with challenge and expiration
         ↓
-Xác minh bằng chứng mới qua phương thức được chấp nhận
+Verify fresh evidence via accepted method
         ↓
-Ghi sự kiện hoặc grant phía server
+Record server-side event or grant
         ↓
-Backend kiểm tra lại hành động và tiêu thụ grant theo chính sách
+Backend re-checks action and consumes grant per policy
         ↓
-Thực hiện thao tác và ghi audit không chứa bí mật
+Execute operation and log audit without secrets
 ```
 
-Mã giả cho hành động dùng grant một lần:
+Pseudocode for an action using a one-time grant:
 
 ```text
 executeSensitiveAction(actor, action, grantReference):
@@ -160,100 +160,100 @@ executeSensitiveAction(actor, action, grantReference):
     commit
 ```
 
-Mã giả giả định `grantReference` được xử lý như dữ liệu không tin cậy và không cho phép bỏ qua kiểm tra chủ sở hữu. Nó không triển khai xác minh mật mã hoặc mọi chi tiết repository.
+The pseudocode assumes `grantReference` is handled as untrusted data and does not allow bypassing ownership checks. It does not implement cryptographic verification or all repository details.
 
-Tiêu thụ grant và ghi thay đổi cần có quan hệ nguyên tử phù hợp. Nếu thao tác gọi hệ thống ngoài, không thể giả định transaction database tự bao phủ cả hệ thống đó; cần cơ chế điều phối, outbox hoặc idempotency theo nghiệp vụ.
+Grant consumption and state changes must have appropriate atomic relationships. If the operation calls an external system, one cannot assume a database transaction automatically covers that external system; orchestration, outbox, or business idempotency mechanisms are needed.
 
-Hai request cạnh tranh không được cùng dùng một grant một lần để thực hiện hai hành động. Nếu một request timeout sau khi đã commit, retry cần tìm được kết quả theo hợp đồng idempotency thay vì tạo tác động lặp hoặc tùy tiện mở lại grant.
+Two competing requests must not both use a single-use grant to perform two actions. If a request times out after committing, retries must locate the result per an idempotency contract rather than creating duplicate effects or arbitrarily reopening the grant.
 
-## 9. Reauthentication qua SSO/OIDC
+## 9. Reauthentication via SSO/OIDC
 
-Ứng dụng và IdP quản lý phiên riêng. Redirect về IdP có thể nhận kết quả từ phiên SSO đang tồn tại mà không có tương tác xác thực mới. Vì vậy, “đã đi qua trang đăng nhập của IdP” chưa chứng minh yêu cầu reauthentication đã được đáp ứng.
+Applications and IdPs manage separate sessions. Redirecting to the IdP may return a result from an existing SSO session without fresh authentication interaction. Thus, "having gone through the IdP login page" does not prove reauthentication requirements were met.
 
-OIDC cung cấp `max_age` để yêu cầu độ mới của xác thực; khi dùng tham số này, ID Token trả về phải có `auth_time`. `prompt=login` yêu cầu xác thực lại, còn `acr` mô tả authentication context. Tham số yêu cầu không thay thế việc kiểm tra kết quả thực nhận. [Nguồn: OpenID Connect Core 1.0, Authentication Request](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest).
+OIDC provides `max_age` to request authentication freshness at the OP; when using this parameter, the returned ID Token must include `auth_time`. `prompt=login` requests reauthentication, while `acr` describes the authentication context. Request parameters do not replace checking the actual received result. [Source: OpenID Connect Core 1.0, Authentication Request](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest).
 
-Ví dụ chính sách cổng nhân sự: ứng dụng yêu cầu sự kiện phù hợp không quá 5 phút và một authentication context đã thống nhất với IdP. Khi callback tới, backend phải kiểm tra token và giao dịch OIDC, sau đó xác minh rằng chủ thể vẫn là tài khoản đang cần xác thực lại.
+HR portal policy example: the application requires a suitable event no older than 5 minutes and an authentication context agreed upon with the IdP. When the callback arrives, the backend must verify the token and OIDC transaction, then verify the subject is still the exact account needing reauthentication.
 
-Chủ thể liên kết cần được nhận diện theo issuer và subject đã được thiết lập phù hợp, không chỉ dựa vào email hiển thị. Nếu popup IdP chuyển sang tài khoản khác, đó không phải bằng chứng xác thực lại cho tài khoản hiện tại.
+Federated subjects must be identified by properly established issuer and subject, not solely by display email. If the IdP popup switches to another account, that is not reauthentication evidence for the current account.
 
-Không dùng `iat` làm thời điểm người dùng xác thực: nó là thời điểm phát hành token. Cũng không coi claim chung `amr=["mfa"]` là mô tả đủ cho mọi yêu cầu, chẳng hạn phishing resistance; cần hợp đồng về ý nghĩa các giá trị với IdP.
+Do not use `iat` as when the user authenticated: it is token issuance time. Also do not treat a generic `amr=["mfa"]` claim as sufficient description for every requirement, such as phishing resistance; an agreement on claim value semantics with the IdP is required.
 
-`acr_values` chỉ yêu cầu các context theo ưu tiên trong OIDC Core, nên ứng dụng vẫn phải đánh giá `acr` thực nhận. Nếu bằng chứng thiếu, quá cũ hoặc không đáp ứng, dừng hành động nhạy cảm và xử lý theo chính sách thay vì tự hạ yêu cầu.
+`acr_values` only requests contexts in order of preference in OIDC Core, so the application must still evaluate the actual `acr` received. If evidence is missing, too old, or fails to meet requirements, halt the sensitive action and handle per policy rather than silently downgrading requirements.
 
-Sau callback, tiếp tục bảo vệ CSRF, ràng buộc giao dịch, đích điều hướng và session fixation theo thiết kế của ứng dụng. Không nhận một URL quay lại tùy ý rồi chuyển hướng kèm credential hoặc grant tới đó.
+After the callback, continue protecting CSRF, transaction binding, navigation target, and session fixation per application design. Do not accept an arbitrary return URL and redirect with credentials or grants to it.
 
-## 10. API OAuth có thể báo yêu cầu xác thực mới
+## 10. OAuth APIs Can Signal Fresh Authentication Requirements
 
-Resource server có thể nhận access token hợp lệ về chữ ký, thời hạn và đối tượng nhận, nhưng sự kiện xác thực gắn với token vẫn quá cũ hoặc chưa đủ mức cho tài nguyên.
+A resource server may receive an access token valid in signature, expiration, and audience, yet the authentication event bound to the token is still too old or insufficient for the resource.
 
-RFC 9470 định nghĩa lỗi `insufficient_user_authentication` cùng tham số challenge như `max_age` và `acr_values` để truyền đạt yêu cầu này. Ví dụ dưới minh họa yêu cầu độ mới tối đa 300 giây. [Nguồn: RFC 9470, Authentication Requirements Challenge](https://www.rfc-editor.org/rfc/rfc9470.html#section-3).
+RFC 9470 defines the `insufficient_user_authentication` error alongside challenge parameters such as `max_age` and `acr_values` to communicate this requirement. The example below illustrates a maximum age requirement of 300 seconds. [Source: RFC 9470, Authentication Requirements Challenge](https://www.rfc-editor.org/rfc/rfc9470.html#section-3).
 
 ```http
 HTTP/1.1 401 Unauthorized
 WWW-Authenticate: Bearer error="insufficient_user_authentication", max_age="300"
 ```
 
-Header không tự thực hiện reauthentication. Client cần đi qua authorization server theo luồng thích hợp rồi trình token đáp ứng yêu cầu; resource server kiểm tra lại bằng chứng gắn với token mới. Không chỉ retry request bằng nguyên token hoặc âm thầm refresh mà không đáp ứng độ mới được yêu cầu.
+The header does not perform reauthentication by itself. The client must go through the authorization server via an appropriate flow and present a token meeting the requirement; the resource server re-checks the evidence bound to the new token. Do not merely retry the request with the same token or silently refresh without satisfying the required freshness.
 
-Phải phân biệt thiếu mức xác thực với thiếu quyền. Nếu người dùng không có quyền sửa tài nguyên, thực hiện MFA thêm lần nữa không tự tạo quyền đó. API cần quyết định và mô tả lỗi phù hợp, đồng thời tránh vòng lặp yêu cầu xác thực vô hạn cho một thao tác vốn bị cấm.
+Insufficient authentication level must be distinguished from insufficient permissions. If the user lacks permission to edit a resource, performing MFA again does not create that permission. APIs must decide and describe errors properly, while avoiding infinite authentication loops for an inherently forbidden operation.
 
-Không mặc định mọi OAuth client đều có người dùng hiện diện. Workload dùng danh tính máy cần một chính sách credential và quyền riêng; không ép job nền mở màn hình nhập mật khẩu người dùng để giải quyết một vấn đề phân quyền của workload.
+Do not assume every OAuth client has a user present. Workloads using machine identities need separate credential and permission policies; do not force a background job to open a user password prompt to solve a workload authorization problem.
 
-## 11. Bảo vệ endpoint xác thực lại và vòng đời phiên
+## 11. Protecting Reauthentication Endpoints and Session Lifecycle
 
-Endpoint reauthentication cũng là endpoint xác thực, cần kênh được bảo vệ, giới hạn thử, kiểm tra challenge và xử lý lỗi không tiết lộ bí mật. Không log mật khẩu, OTP, assertion nguyên vẹn, session cookie hoặc grant có thể sử dụng.
+Reauthentication endpoints are also authentication endpoints, needing protected channels, rate limiting, challenge checks, and error handling that reveals no secrets. Do not log passwords, OTPs, intact assertions, session cookies, or usable grants.
 
-Với phiên dùng cookie, cần chống CSRF cho các thay đổi trạng thái và hành động nhạy cảm. Yêu cầu nhập lại credential không thay thế toàn bộ bảo vệ CSRF hoặc XSS. Giao diện nên giúp người dùng nhận ra họ đang xác thực cho dịch vụ và mục đích nào.
+For cookie-using sessions, CSRF protection is needed for state changes and sensitive actions. Requiring credential re-entry does not replace all CSRF or XSS protections. The UI should help users recognize which service and purpose they are authenticating for.
 
-Các lần thử thất bại phải được ghi nhận bền vững. Không tăng bộ đếm trong transaction rồi rollback nó mỗi khi trả lỗi. Nếu có nhiều request song song, giới hạn phải được thực thi ở server theo tài khoản, phiên hoặc giao dịch cùng các tín hiệu thích hợp.
+Failed attempts must be recorded persistently. Do not increment a counter inside a transaction and roll it back whenever returning an error. If multiple requests run in parallel, limits must be enforced on the server per account, session, or transaction with appropriate signals.
 
-Sau reauthentication, dùng cơ chế session manager để cập nhật ngữ cảnh và thay session identifier khi chính sách yêu cầu, đặc biệt khi chuyển mức bảo vệ. Bí mật hoặc context cũ không được tự tiếp tục mở quyền mới. Không tự nâng toàn bộ phiên trên mọi thiết bị chỉ vì một phiên vừa xác thực lại.
+After reauthentication, use the session manager mechanism to update context and rotate the session identifier when policy requires, especially when changing protection levels. Old secrets or contexts must not continue unlocking new privileges. Do not automatically elevate all sessions on all devices just because one session just reauthenticated.
 
-Đổi mật khẩu, thay factor hoặc recovery còn có thể yêu cầu thu hồi các phiên khác. Phạm vi đó là một quyết định an ninh riêng với việc cấp grant cho hành động hiện tại; cần được thực thi ở mọi node và thành phần nhận token liên quan.
+Changing passwords, replacing factors, or recovery may also require revoking other sessions. That scope is a separate security decision from issuing a grant for the current action; it must be enforced across all relevant nodes and token-accepting components.
 
-Khi phát hiện dấu hiệu tài khoản hoặc authenticator đã bị xâm phạm, không coi việc đối thủ tiếp tục trình được credential là đủ để kết thúc xử lý sự cố. Cần đánh giá thu hồi, recovery và trạng thái tài khoản theo bằng chứng đang có.
+When signs appear that an account or authenticator was compromised, do not treat an adversary's continued ability to present credentials as sufficient to close incident handling. Revocation, recovery, and account status must be evaluated based on available evidence.
 
-## 12. Trải nghiệm người dùng và kiểm toán
+## 12. User Experience and Auditing
 
-Giao diện nên giải thích ngắn gọn mục đích: “Xác thực lại để thay email khôi phục” rõ ràng hơn một hộp nhập mật khẩu xuất hiện không có ngữ cảnh. Cho phép phương thức phù hợp với tài khoản, kể cả SSO hoặc passkey khi được hỗ trợ.
+The UI should briefly explain the purpose: "Reauthenticate to change recovery email" is clearer than a password box appearing with no context. Allow methods suitable for the account, including SSO or passkeys when supported.
 
-Nếu người dùng hủy xác thực lại cho một hành động, ứng dụng không được thực hiện hành động đó. Tùy chính sách và tình trạng phiên, họ có thể tiếp tục những chức năng ít nhạy cảm hơn; không bắt buộc mọi lần hủy đều phải đăng xuất toàn bộ hệ thống.
+If the user cancels reauthentication for an action, the application must not execute that action. Depending on policy and session status, they may continue less sensitive functions; not every cancellation must force a full system logout.
 
-Khi dịch vụ xác thực tạm lỗi, thông báo và giữ thao tác chưa hoàn tất. Không tự cấp grant thành công để giảm lỗi giao diện. Các luồng ngoại lệ vận hành cần phạm vi và kiểm soát riêng.
+When the authentication service temporarily fails, inform the user and keep the operation incomplete. Do not automatically grant success to reduce UI errors. Operational exception flows need separate scope and controls.
 
-Audit có thể ghi chủ thể, lý do yêu cầu, phương thức đã xác minh, thời điểm, phiên bản chính sách, mục đích grant và kết quả hành động. Một mã tham chiếu sự kiện giúp liên kết bằng chứng với thao tác mà không phát lại credential.
+Audits can record subject, trigger reason, verified method, timestamp, policy version, grant purpose, and action outcome. An event reference helps link evidence to the operation without replaying credentials.
 
-Các chỉ số có ích gồm tỷ lệ hủy, thất bại, challenge hết hạn, callback sai chủ thể, số lần lặp step-up và grant bị từ chối vì quyền đã thay đổi. Chúng giúp phân biệt lỗi tích hợp với hành vi lạm dụng mà không cần thu thập dữ liệu xác thực thô.
+Useful metrics include cancellation rates, failures, expired challenges, subject-mismatch callbacks, repeated step-up counts, and grants denied because permissions changed. They help distinguish integration bugs from abuse without collecting raw authentication data.
 
-## 13. Tình huống kiểm chứng thiết kế
+## 13. Design Verification Scenarios
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Cookie hợp lệ nhưng bằng chứng quá cũ cho hành động | Backend yêu cầu xác thực lại, chưa thực hiện hành động |
-| Token mới có `iat` mới nhưng `auth_time` cũ | Không coi bằng chứng là vừa được tạo |
-| Đúng chủ thể, đủ mới nhưng phương thức không đáp ứng | Yêu cầu phương thức phù hợp hoặc từ chối |
-| IdP trả tài khoản khác | Không nâng phiên của tài khoản ban đầu |
-| Client sửa boolean hoặc thời điểm xác thực | Không tạo được context hay grant hợp lệ |
-| Dùng grant đổi email để xóa MFA | Bị từ chối do sai mục đích |
-| Quyền bị thu hồi sau khi cấp grant | Hành động vẫn bị từ chối khi kiểm tra lại quyền |
-| Dữ liệu tài nguyên thay đổi sau bước xác nhận | Phát hiện phiên bản không khớp và xử lý lại theo chính sách |
-| Hai request cùng dùng grant một lần | Chỉ một tác động nghiệp vụ hợp lệ |
-| Người dùng hủy hoặc challenge hết hạn | Hành động không được thực hiện |
-| Tắt JavaScript và gọi API trực tiếp | Yêu cầu reauthentication vẫn được thực thi |
-| Bật log chẩn đoán | Không lộ credential, cookie hoặc grant sử dụng được |
+| Valid cookie yet evidence too old for action | Backend requires reauthentication; action not executed yet |
+| New token has fresh `iat` yet old `auth_time` | Evidence not treated as newly created |
+| Right subject and fresh, yet method fails requirements | Requires suitable method or denies |
+| IdP returns a different account | Does not elevate original account's session |
+| Client modifies boolean or auth timestamp | Cannot create valid context or grant |
+| Using email-change grant to delete MFA | Rejected due to wrong purpose |
+| Permission revoked after grant issuance | Action still denied upon permission re-check |
+| Resource data changed after confirmation step | Version mismatch detected and handled per policy |
+| Two requests simultaneously use a single-use grant | Only one valid business effect occurs |
+| User cancels or challenge expires | Action is not executed |
+| Disabling JavaScript and calling API directly | Reauthentication requirement is still enforced |
+| Diagnostic logging enabled | No credentials, cookies, or usable grants exposed |
 
-Cần kiểm tra cả ranh giới thời gian, callback từ IdP và tình huống cạnh tranh. Việc hiện hộp thoại rồi quay lại trang thành công chỉ chứng minh luồng giao diện hoạt động, chưa chứng minh backend ràng buộc bằng chứng đúng cách.
+Time boundaries, IdP callbacks, and contention scenarios must all be tested. Showing a dialog and returning to a success page only proves the UI flow runs, not that the backend binds evidence properly.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercise
 
-Một cổng quản trị yêu cầu nhập lại mật khẩu trước khi thay vai trò. Frontend lưu `reauthenticated=true` trong trình duyệt trong 30 phút; API chỉ kiểm tra cờ đó. Với tài khoản SSO, ứng dụng dùng thời điểm `iat` của ID Token làm thời điểm xác thực mới. Quyền quản trị không được kiểm tra lại sau khi popup hoàn tất.
+An admin portal requires re-entering a password before changing roles. The frontend stores `reauthenticated=true` in the browser for 30 minutes; the API only checks that flag. For SSO accounts, the application uses the ID Token's `iat` timestamp as the new authentication time. Admin permissions are not re-checked after the popup completes.
 
-Hãy thiết kế lại và giải thích:
+Redesign and explain:
 
-1. Những dữ liệu nào phải do server quản lý để biết đúng chủ thể, phương thức và độ mới?
-2. Vì sao token mới hoặc cờ frontend không đủ chứng minh reauthentication?
-3. Luồng SSO phải yêu cầu và kiểm tra bằng chứng nào khi callback quay về?
-4. Grant cần phạm vi và cách tiêu thụ ra sao để không dùng cho hành động khác hoặc hai lần cạnh tranh?
-5. Nếu vai trò bị thu hồi giữa lúc xác thực lại và thực hiện thao tác, backend phải quyết định thế nào?
+1. Which data must be server-managed to accurately know subject, method, and freshness?
+2. Why are a new token or a frontend flag insufficient to prove reauthentication?
+3. What evidence must the SSO flow request and verify when the callback returns?
+4. What scope and consumption rules does the grant need so it cannot be used for another action or twice concurrently?
+5. If the role is revoked between reauthentication and action execution, how must the backend decide?
 
-Phương án cần chỉ rõ sự kiện xác thực nào đã được kiểm chứng, nó được dùng ở đâu và trong bao lâu. Reauthentication bảo vệ vòng đời danh tính khi kết quả của nó được ràng buộc với đúng phiên và chính sách, còn quyền truy cập luôn được đánh giá tại thời điểm thực hiện hành động.
+The plan must specify which authentication event was verified, where it is usable, and for how long. Reauthentication protects the identity lifecycle when its result is bound to the right session and policy, while access permissions are always evaluated at the time the action executes.

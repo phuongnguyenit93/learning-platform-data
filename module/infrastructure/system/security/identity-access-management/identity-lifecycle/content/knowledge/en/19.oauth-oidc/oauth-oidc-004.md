@@ -1,115 +1,115 @@
-# Client trong OAuth 2.0 và OpenID Connect: Vai trò, bảo mật và vòng đời IAM
+# Clients in OAuth 2.0 and OpenID Connect: Roles, Security, and IAM Lifecycle
 
-Trong **OAuth 2.0**, **Client** là ứng dụng yêu cầu quyền truy cập vào tài nguyên được bảo vệ, thay mặt **resource owner** hoặc trong những luồng dành riêng cho chính ứng dụng. Client có thể là một ứng dụng web, ứng dụng di động, ứng dụng chạy trong trình duyệt, dịch vụ backend hoặc một tiến trình tự động. Trong **OpenID Connect (OIDC)**, client cũng thường được gọi là **Relying Party (RP)** khi sử dụng IdP/OpenID Provider để xác thực người dùng.
+In **OAuth 2.0**, a **Client** is an application requesting access to protected resources on behalf of a **resource owner** or in flows dedicated to the application itself. A client can be a web application, mobile app, browser-based application, backend service, or automated process. In **OpenID Connect (OIDC)**, the client is also commonly called a **Relying Party (RP)** when using an IdP/OpenID Provider to authenticate users.
 
-Client **không đồng nghĩa với người dùng**, không phải API lưu dữ liệu, và cũng không mặc nhiên là một account quản trị. Nó là **một vai trò trong giao thức**. Cùng một sản phẩm phần mềm có thể đóng vai client khi gọi API khác, đồng thời đóng vai resource server khi nhận yêu cầu từ một client khác. Hiểu đúng client giúp thiết kế đăng nhập SSO, cấp quyền API và quản lý danh tính phi con người an toàn.
+A client **is not synonymous with a user**, is not the API storing data, and is not automatically an administrative account. It is **a protocol role**. The same software product can act as a client when calling another API while simultaneously acting as a resource server when receiving requests from another client. Understanding clients accurately enables designing safe SSO login, API authorization, and non-human identity management.
 
-Bài học thuộc chương **OAuth và OIDC** của module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`. Nội dung liên kết đăng ký client tại IdP, luồng OAuth/OIDC, token, RBAC/ABAC, provisioning qua SCIM và vòng đời **Joiner–Mover–Leaver (JML)**. Mục tiêu là phân biệt quyền của **con người** với quyền của **ứng dụng**, bảo vệ thông tin xác thực client, và giảm quyền truy cập tồn dư khi người dùng, người sở hữu ứng dụng hoặc chính ứng dụng thay đổi vòng đời.
+This lesson belongs to the **OAuth and OIDC** chapter of the `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE` module. It connects client registration at the IdP, OAuth/OIDC flows, tokens, RBAC/ABAC, provisioning via SCIM, and the **Joiner–Mover–Leaver (JML)** lifecycle. The objective is to distinguish **human** permissions from **application** permissions, protect client credentials, and reduce residual access when users, application owners, or the applications themselves change lifecycle states.
 
-Sau bài học, bạn có thể nhận diện OAuth/OIDC client trong kiến trúc, chọn loại client và luồng phù hợp, hiểu cách dùng `client_id`, redirect URI, PKCE và client authentication, kiểm tra ranh giới giữa ID token và access token, và quản trị client từ lúc đăng ký đến khi ngừng hoạt động.
+After this lesson, you can identify OAuth/OIDC clients in an architecture, choose suitable client types and flows, understand how to use `client_id`, redirect URIs, PKCE, and client authentication, verify the boundary between ID tokens and access tokens, and govern clients from registration through decommissioning.
 
-## 1. Client là ai trong mô hình OAuth 2.0?
+## 1. Who Is the Client in the OAuth 2.0 Model?
 
-OAuth 2.0 thường được giải thích bằng bốn vai trò:
+OAuth 2.0 is commonly explained using four roles:
 
-| Vai trò | Chức năng | Ví dụ |
+| Role | Function | Example |
 | --- | --- | --- |
-| **Resource Owner** | Chủ thể có thẩm quyền cho phép truy cập tài nguyên; trong tình huống người dùng, thường là chính người dùng hoặc cơ chế chính sách đại diện | Nhân viên có quyền xem những đơn hàng được giao |
-| **Client** | Ứng dụng yêu cầu token để truy cập tài nguyên theo phạm vi được phép | Giao diện quản lý đơn hàng hoặc dịch vụ tạo báo cáo |
-| **Authorization Server (AS)** | Xác thực và đánh giá yêu cầu ủy quyền, phát token theo chính sách | Dịch vụ OAuth của IdP |
-| **Resource Server (RS)** | API/hệ thống chứa tài nguyên, kiểm tra access token và quyền trước khi phục vụ request | API đơn hàng, API báo cáo |
+| **Resource Owner** | Entity authorized to permit resource access; in user scenarios, typically the user themselves or a policy mechanism acting on their behalf | An employee permitted to view assigned orders |
+| **Client** | Application requesting tokens to access resources within permitted scopes | Order management UI or report generation service |
+| **Authorization Server (AS)** | Authenticates and evaluates authorization requests, issuing tokens per policy | IdP's OAuth service |
+| **Resource Server (RS)** | API/system holding resources, validating access tokens and permissions before serving requests | Orders API, Reporting API |
 
-Sơ đồ minh họa khi nhân viên dùng ứng dụng web để xem dữ liệu:
+Diagram illustrating an employee using a web application to view data:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant C as Client / ứng dụng web
+    participant U as User
+    participant C as Client / Web App
     participant AS as Authorization Server / IdP
     participant RS as Resource Server / API
-    U->>C: Mở chức năng xem đơn hàng
-    C->>AS: Bắt đầu yêu cầu ủy quyền
-    AS->>U: Xác thực và kiểm tra chính sách/consent
-    U->>AS: Hoàn tất bước được yêu cầu
-    AS-->>C: Authorization code qua redirect hợp lệ
-    C->>AS: Đổi code lấy token theo luồng bảo vệ
-    AS-->>C: Token trong phạm vi được cấp
-    C->>RS: Gọi API kèm access token
-    RS->>RS: Xác minh token và quyền trên tài nguyên
-    RS-->>C: Trả dữ liệu được phép
-    C-->>U: Hiển thị kết quả
+    U->>C: Open view-orders feature
+    C->>AS: Initiate authorization request
+    AS->>U: Authenticate and check policy/consent
+    U->>AS: Complete required step
+    AS-->>C: Authorization code via valid redirect
+    C->>AS: Exchange code for tokens via protected flow
+    AS-->>C: Tokens within granted scope
+    C->>RS: Call API with access token
+    RS->>RS: Validate token and resource permissions
+    RS-->>C: Return authorized data
+    C-->>U: Display result
 ```
 
-Sơ đồ giả định luồng **Authorization Code**; cấu hình bảo vệ như PKCE, state, nonce và xác thực client được trình bày ở phần sau.
+The diagram assumes the **Authorization Code** flow; safeguards such as PKCE, `state`, `nonce`, and client authentication are covered later.
 
-### Client không phải người dùng
+### A Client Is Not a User
 
-Nếu nhân viên An mở ứng dụng `orders-web`, **An** là danh tính con người, còn **`orders-web` là client**. Khi An nghỉ việc, quyền đăng nhập và quyền dữ liệu của An phải bị chặn theo JML. Điều đó **không có nghĩa** phải xóa client `orders-web`: ứng dụng có thể vẫn phục vụ những nhân viên khác.
+If employee An opens the `orders-web` application, **An** is the human identity, while **`orders-web` is the client**. When An leaves the organization, An's login and data permissions must be blocked under JML. That **does not mean** deleting the `orders-web` client: the application may still serve other employees.
 
-Ngược lại, khi `orders-web` ngừng vận hành, tổ chức cần thu hồi hoặc ngừng đăng ký client, quyền API, redirect URI, credential và tích hợp của ứng dụng, **không xóa các tài khoản nhân viên còn làm việc**.
+Conversely, when `orders-web` is retired, the organization must revoke or deregister the client, API permissions, redirect URIs, credentials, and application integrations, **not delete active employees' accounts**.
 
-### OAuth 2.0 không tự là giao thức đăng nhập
+### OAuth 2.0 Is Not Itself a Login Protocol
 
-OAuth giải quyết **ủy quyền truy cập tài nguyên**. OIDC bổ sung lớp **xác thực**, trong đó client có thể yêu cầu scope `openid` và nhận **ID token** để kiểm tra kết quả đăng nhập. Không nên suy ra danh tính người dùng chỉ từ việc một client nhận được access token cho API bất kỳ. Cũng không nên sử dụng ID token làm access token tại resource server.
+OAuth solves **delegated resource access**. OIDC adds the **authentication** layer, where the client can request the `openid` scope and receive an **ID token** to verify the login outcome. Never infer user identity merely because a client received an access token for an arbitrary API. Nor should an ID token be used as an access token at a resource server.
 
-## 2. Một ứng dụng có thể đóng nhiều vai trò
+## 2. One Application Can Play Multiple Roles
 
-Ví dụ sản phẩm OrderHub có ba thành phần:
+Consider the OrderHub product with three components:
 
-1. **OrderHub Web** là client OIDC để nhân viên đăng nhập qua IdP.
-2. **Orders API** là resource server, nhận access token và kiểm tra quyền trên đơn hàng.
-3. **OrderSync Worker** là client chạy nền, gọi API báo cáo theo lịch mà không có phiên người dùng tương tác.
+1. **OrderHub Web** is an OIDC client for employees to log in via the IdP.
+2. **Orders API** is a resource server receiving access tokens and checking order permissions.
+3. **OrderSync Worker** is a background client calling the reporting API on a schedule without an interactive user session.
 
-Đây là **ba bối cảnh bảo mật khác nhau**. Dùng cùng một client registration, secret và quyền API cho mọi thành phần chỉ để dễ triển khai có thể tạo đặc quyền rộng, khó thu hồi riêng từng thành phần và khó giải thích bản ghi kiểm toán.
+These are **three distinct security contexts**. Reusing a single client registration, secret, and API permission set across all components merely for deployment convenience can create overly broad privileges, complicate per-component revocation, and obscure audit logs.
 
-| Thành phần | Vai trò giao thức | Chủ thể liên quan | Quyền cần có |
+| Component | Protocol Role | Associated Subject | Required Permissions |
 | --- | --- | --- | --- |
-| OrderHub Web | OIDC RP/OAuth client | Người dùng đang đăng nhập | Những scope cần thiết và quyền nghiệp vụ của người dùng |
-| Orders API | Resource server | Chủ thể được biểu diễn bởi access token hợp lệ | Kiểm tra audience, scope/role, resource và action |
-| OrderSync Worker | OAuth client cho machine-to-machine | Danh tính của workload | Quyền ứng dụng được cấp riêng, giới hạn đúng API và môi trường |
+| OrderHub Web | OIDC RP / OAuth client | Logged-in user | Required scopes and user business permissions |
+| Orders API | Resource server | Principal represented by valid access token | Validate audience, scope/role, resource, and action |
+| OrderSync Worker | Machine-to-machine OAuth client | Workload identity | Dedicated app-only permissions scoped to right API and environment |
 
-Một client có thể truy cập nhiều API, nhưng từng API phải biết token nào dành cho mình. **Token có audience của API A không tự hợp lệ ở API B**, ngay cả khi cả hai dùng cùng IdP.
+A client may access multiple APIs, yet each API must know which tokens belong to it. **A token whose audience is API A is not valid at API B**, even if both share the same IdP.
 
-## 3. Public client và confidential client
+## 3. Public Clients vs. Confidential Clients
 
-OAuth phân loại client dựa vào **khả năng bảo vệ thông tin xác thực** và cách nó được triển khai, không dựa vào việc ứng dụng có nhiều người dùng hay có kết nối Internet.
+OAuth classifies clients based on **their ability to protect credentials** and how they are deployed, not on how many users an app has or whether it connects to the Internet.
 
-| Loại | Đặc điểm | Ví dụ | Điều cần nhớ |
+| Type | Characteristics | Examples | Key Points |
 | --- | --- | --- | --- |
-| **Public client** | Không thể bảo vệ client secret như một bí mật chỉ ứng dụng hợp lệ biết | SPA chạy trong browser, phần mã ứng dụng di động phân phối cho người dùng | Không coi secret nhúng trong JavaScript/app package là bí mật; dùng PKCE và bảo vệ redirect |
-| **Confidential client** | Có thành phần server kiểm soát được credential và có thể xác thực với AS | Web backend lưu secret trong vault, backend job chạy trong hạ tầng quản lý | Bảo vệ secret/chứng chỉ/khóa; client authentication phải đúng cấu hình |
-| **Client kết hợp** | Một sản phẩm có frontend public và backend confidential | SPA có Backend-for-Frontend (BFF) | Xác định **thành phần nào thực sự là OAuth client** ở mỗi luồng |
+| **Public client** | Cannot protect a client secret as something known only to the legitimate app | Browser-based SPA, mobile app binaries distributed to users | Do not treat secrets embedded in JavaScript/app packages as confidential; use PKCE and protect redirects |
+| **Confidential client** | Has a server component controlling credentials and able to authenticate to the AS | Web backend storing secrets in a vault, backend job running on managed infrastructure | Protect secrets/certificates/keys; client authentication must be properly configured |
+| **Hybrid/combined client** | Product having a public frontend and a confidential backend | SPA with Backend-for-Frontend (BFF) | Identify **which component actually acts as the OAuth client** in each flow |
 
-**`client_id` không phải bí mật.** Nó thường có thể xuất hiện trong URL yêu cầu ủy quyền, cấu hình ứng dụng và log được kiểm soát. Tính bí mật và quyền xác thực phải đến từ cơ chế được thiết kế phù hợp, không phải từ việc cố giấu client ID.
+**`client_id` is not a secret.** It routinely appears in authorization request URLs, app configurations, and controlled logs. Confidentiality and authentication authority must come from properly designed mechanisms, not from trying to hide the client ID.
 
-### Vì sao secret trong SPA hoặc app di động không an toàn?
+### Why Are Secrets in SPAs or Mobile Apps Insecure?
 
-JavaScript gửi xuống trình duyệt có thể được xem bởi người dùng; file cài đặt ứng dụng di động có thể bị trích xuất. Một `client_secret` nhúng trong đó không thể chứng minh request đến từ bản ứng dụng tin cậy. Vì thế, **public client không nên dùng một secret tĩnh được phân phối cùng ứng dụng như bằng chứng xác thực client**.
+JavaScript delivered to a browser can be inspected by users; mobile app installation files can be extracted. A `client_secret` embedded inside cannot prove a request came from a trusted app build. Therefore, **public clients should not use a static secret distributed with the application as proof of client authentication**.
 
-Với public client hỗ trợ Authorization Code, nên dùng **PKCE**, redirect URI được kiểm soát và biện pháp bảo vệ phiên phù hợp. Với backend confidential, **PKCE vẫn hữu ích và thường nên được áp dụng**, nhưng nó **không thay thế** client authentication khi AS yêu cầu xác thực confidential client.
+For public clients supporting Authorization Code, use **PKCE**, controlled redirect URIs, and suitable session protections. For confidential backends, **PKCE remains useful and should generally be applied**, though it **does not replace** client authentication when the AS requires confidential client authentication.
 
-### Cân nhắc BFF cho ứng dụng web
+### Considering BFF for Web Applications
 
-Trong mô hình **Backend-for-Frontend (BFF)**, trình duyệt duy trì một session được bảo vệ với backend, còn backend thực hiện luồng OAuth và quản lý token theo chính sách. Cách này giảm nhu cầu để access/refresh token tiếp xúc trực tiếp với JavaScript phía browser, nhưng cũng đòi hỏi **cookie bảo vệ, chống CSRF, session storage và kiểm soát API backend**. BFF không tự khắc phục lỗi XSS, session hijacking hoặc phân quyền sai.
+In the **Backend-for-Frontend (BFF)** pattern, the browser maintains a protected session with the backend, while the backend executes OAuth flows and manages tokens per policy. This reduces the need to expose access/refresh tokens directly to browser JavaScript, yet also demands **protected cookies, CSRF defenses, session storage, and backend API controls**. BFF does not automatically fix XSS, session hijacking, or broken authorization.
 
-## 4. Client registration: Đăng ký ứng dụng tại Authorization Server
+## 4. Client Registration: Registering an Application at the Authorization Server
 
-Trước khi tham gia OAuth/OIDC, client thường được **đăng ký** với Authorization Server hoặc IdP. Registration mô tả danh tính ứng dụng, các endpoint và những cơ chế được phép sử dụng. Một số môi trường hỗ trợ đăng ký thủ công, một số có API hoặc **dynamic client registration** với quy trình phê duyệt riêng.
+Before participating in OAuth/OIDC, a client is usually **registered** with the Authorization Server or IdP. Registration describes the application's identity, endpoints, and allowed mechanisms. Some environments support manual registration, while others offer APIs or **dynamic client registration** with dedicated approval workflows.
 
-| Thuộc tính cấu hình | Vai trò | Kiểm soát cần có |
+| Configuration Field | Role | Required Controls |
 | --- | --- | --- |
-| `client_id` | Định danh client do AS cấp | Gắn với đúng ứng dụng/tenant; không dùng như mật khẩu |
-| Client type | Public hoặc confidential theo khả năng triển khai | Không khai confidential để hợp thức hóa secret nhúng trong SPA |
-| `redirect_uris` | Đích hợp lệ nhận authorization response | Kiểm tra chính xác theo quy định, tránh wildcard và open redirect |
-| Allowed grant types | Các luồng client được sử dụng | Chỉ bật luồng cần thiết; không mặc định bật mọi grant |
-| `token_endpoint_auth_method` | Phương thức xác thực client ở token endpoint | Phù hợp public/confidential và năng lực IdP |
-| Scopes/permissions | Phạm vi OAuth mà client có thể yêu cầu | Tuân theo chính sách, consent/phê duyệt; không cấp scope rộng vô cớ |
-| `post_logout_redirect_uris` | Địa chỉ trở về sau RP-Initiated Logout nếu có | Phải đăng ký/kiểm tra; không redirect đến URL tùy ý |
-| Chủ sở hữu và môi trường | Người/nhóm chịu trách nhiệm, dev/test/prod | Tách quyền và credential giữa môi trường |
-| Credential metadata | Loại khóa, hết hạn, phiên bản, cách xoay vòng | Không đưa secret thật vào tài liệu cấu hình công khai |
-| Danh mục API/audience | API mục tiêu hoặc tài nguyên được duyệt | Không mặc nhiên cho client truy cập mọi API cùng issuer |
+| `client_id` | Client identifier issued by AS | Bound to the right app/tenant; never used as a password |
+| Client type | Public or confidential based on deployment capability | Never declare confidential to legitimize a secret embedded in an SPA |
+| `redirect_uris` | Valid destinations for authorization responses | Validate strictly per spec, avoid wildcards and open redirects |
+| Allowed grant types | Flows the client may use | Enable only needed flows; never enable all grants by default |
+| `token_endpoint_auth_method` | Client authentication method at the token endpoint | Aligned with public/confidential status and IdP capabilities |
+| Scopes/permissions | OAuth scopes the client may request | Follow policy, consent/approval; never grant overly broad scopes arbitrarily |
+| `post_logout_redirect_uris` | Return addresses after RP-Initiated Logout if supported | Must be registered/validated; never redirect to arbitrary URLs |
+| Owner and environment | Accountable person/team, dev/test/prod | Isolate permissions and credentials across environments |
+| Credential metadata | Key type, expiration, version, rotation method | Never embed real secrets in public configuration docs |
+| API/audience catalog | Target APIs or approved resources | Never allow a client to access every API under an issuer by default |
 
-Một bản ghi khái niệm:
+Conceptual record:
 
 ```yaml
 applicationName: orders-web
@@ -131,51 +131,51 @@ allowedScopes:
 credentialRef: vault://commerce/orders-web/oauth-key
 ```
 
-Đây là **schema minh họa**, không phải mẫu cấu hình bắt buộc của OAuth/OIDC hoặc một sản phẩm IdP cụ thể. Giá trị `credentialRef` chỉ là tham chiếu giả định; **không được chèn private key hoặc client secret thật vào tài liệu**.
+This is an **illustrative schema**, not a mandatory template for OAuth/OIDC or any specific IdP product. The `credentialRef` value is a hypothetical reference; **real private keys or client secrets must never be inserted into documentation**.
 
-### Nguyên tắc redirect URI
+### Redirect URI Principles
 
-Redirect URI cần được đăng ký và kiểm tra theo cơ chế chuẩn. Một redirect tới `https://orders.example.org/auth/callback` không đồng nghĩa client được tùy ý chuyển mã ủy quyền tới `https://evil.example.org/collect` hoặc một URL chứa tham số điều hướng không được kiểm soát.
+Redirect URIs must be registered and verified using standard mechanisms. A redirect to `https://orders.example.org/auth/callback` does not mean the client may arbitrarily forward authorization codes to `https://evil.example.org/collect` or to a URL containing uncontrolled navigation parameters.
 
-**Open redirect** hoặc xác minh redirect URI không đúng có thể làm lộ authorization code. Trong ứng dụng di động, nên dùng những phương án callback được nền tảng hỗ trợ và bảo vệ (ví dụ claimed HTTPS redirect/OS app links khi phù hợp); URI scheme riêng có thể gặp rủi ro bị ứng dụng khác chiếm. Không suy ra tính an toàn chỉ từ tên miền hoặc đường dẫn nhìn có vẻ quen thuộc.
+**Open redirects** or improper redirect URI validation can leak authorization codes. In mobile apps, use platform-supported and protected callback mechanisms (such as claimed HTTPS redirects / OS app links when suitable); custom URI schemes risk hijacking by other apps. Never infer safety solely from a familiar-looking domain or path.
 
-## 5. Client tham gia Authorization Code Flow như thế nào?
+## 5. How Does a Client Participate in Authorization Code Flow?
 
-Với ứng dụng tương tác cần xác thực người dùng qua OIDC, **Authorization Code Flow kết hợp PKCE** là lựa chọn phổ biến. Luồng tách việc điều hướng người dùng tại browser khỏi việc đổi code lấy token ở token endpoint.
+For interactive applications needing user authentication via OIDC, **Authorization Code Flow combined with PKCE** is a common choice. The flow separates user browser redirection from exchanging the code for tokens at the token endpoint.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant C as OAuth/OIDC Client
     participant AS as Authorization Server / IdP
     participant RS as Resource Server
-    U->>C: Truy cập ứng dụng
-    C->>C: Sinh state, nonce khi cần và PKCE verifier/challenge
-    C-->>U: Chuyển tới authorization endpoint
-    U->>AS: Yêu cầu authorization_code với code_challenge
-    AS->>U: Xác thực và áp chính sách/consent
-    U->>AS: Hoàn tất yêu cầu
-    AS-->>U: Redirect với code và state
-    U->>C: Callback đã đăng ký
-    C->>C: Kiểm tra state, issuer/ngữ cảnh và callback
-    C->>AS: Đổi code với code_verifier; xác thực client nếu cần
-    AS-->>C: Access token và ID token trong luồng OIDC
-    C->>C: Xác minh ID token, thiết lập session phù hợp
-    C->>RS: Gọi API bằng access token
-    RS->>RS: Kiểm tra token và quyền tài nguyên
-    RS-->>C: Trả dữ liệu đúng phạm vi
+    U->>C: Access application
+    C->>C: Generate state, nonce when needed, and PKCE verifier/challenge
+    C-->>U: Redirect to authorization endpoint
+    U->>AS: Request authorization_code with code_challenge
+    AS->>U: Authenticate and enforce policy/consent
+    U->>AS: Complete request
+    AS-->>U: Redirect with code and state
+    U->>C: Registered callback
+    C->>C: Check state, issuer/context, and callback
+    C->>AS: Exchange code with code_verifier; authenticate client if needed
+    AS-->>C: Access token and ID token in OIDC flow
+    C->>C: Validate ID token, establish proper session
+    C->>RS: Call API with access token
+    RS->>RS: Validate token and resource permissions
+    RS-->>C: Return properly scoped data
 ```
 
-### 5.1. `state`: liên kết request với callback
+### 5.1. `state`: Correlating Request and Callback
 
-Client sinh `state` khó đoán và lưu sự liên kết với phiên/đợt đăng nhập đang chờ. Khi trình duyệt quay về callback, client kiểm tra giá trị đó để chống trộn lẫn response và một số dạng tấn công CSRF/login CSRF. Không được nhận authorization code ở callback mà **không xác minh request ban đầu thuộc đúng phiên đang chờ**, kể cả khi code có vẻ hợp lệ.
+The client generates an unpredictable `state` and stores its association with the pending login session/attempt. When the browser returns to the callback, the client checks that value to prevent response mix-ups and certain CSRF/login CSRF attacks. Never accept an authorization code at a callback without **verifying that the initial request belongs to the pending session**, even if the code looks valid.
 
-### 5.2. PKCE: bảo vệ authorization code
+### 5.2. PKCE: Protecting the Authorization Code
 
-**Proof Key for Code Exchange (PKCE)** dùng một `code_verifier` khó đoán do client sinh và `code_challenge` tính từ verifier, thường theo phương pháp **`S256`**. Client gửi challenge lúc bắt đầu authorization, rồi chứng minh sở hữu verifier khi đổi authorization code.
+**Proof Key for Code Exchange (PKCE)** uses a client-generated unpredictable `code_verifier` and a `code_challenge` derived from the verifier, usually via the **`S256`** method. The client sends the challenge when starting authorization, then proves possession of the verifier when exchanging the authorization code.
 
 ```text
-client tạo code_verifier ngẫu nhiên đủ mạnh
+client generates sufficiently strong random code_verifier
 code_challenge = BASE64URL(SHA256(ASCII(code_verifier)))
 code_challenge_method = S256
 
@@ -189,300 +189,300 @@ authorization request:
     code_challenge=<CALCULATED_CHALLENGE>
     code_challenge_method=S256
 
-token request sau callback:
+token request after callback:
     grant_type=authorization_code
     code=<RECEIVED_CODE>
     redirect_uri=https://orders.example.org/auth/callback
     code_verifier=<ORIGINAL_VERIFIER>
-    ...client authentication nếu là confidential client
+    ...client authentication if confidential client
 ```
 
-Các placeholder **không phải token hoặc secret thật**. Client cần ràng buộc verifier và state với đúng giao dịch đăng nhập, bảo vệ storage và loại bỏ dữ liệu tạm khi hoàn tất. **PKCE không phải là một cách đăng nhập thay người dùng** và không cấp quyền API: nó giúp ngăn việc kẻ khác đổi một authorization code bị chặn/đánh cắp.
+Placeholders are **not real tokens or secrets**. The client must bind the verifier and `state` to the specific login transaction, protect storage, and discard temporary values upon completion. **PKCE is not a substitute for user login** and grants no API permissions: it helps prevent another party from exchanging an intercepted/stolen authorization code.
 
-### 5.3. `nonce`: liên kết kết quả xác thực OIDC
+### 5.3. `nonce`: Binding the OIDC Authentication Outcome
 
-Trong OIDC, `nonce` là giá trị client có thể gửi để ràng buộc ID token với yêu cầu xác thực, đặc biệt quan trọng trong các cấu hình có yêu cầu chống replay. Nếu dùng nonce, client phải so sánh chính xác giá trị tương ứng trong ID token. **`state` và `nonce` phục vụ các mục đích liên quan nhưng không đồng nhất**: state liên kết authorization response với client session, còn nonce liên kết ID token với yêu cầu xác thực OIDC.
+In OIDC, `nonce` is a value the client can send to bind an ID token to an authentication request, particularly important in configurations requiring replay protection. When `nonce` is used, the client must compare the exact matching value in the ID token. **`state` and `nonce` serve related but distinct purposes**: `state` links the authorization response to the client session, whereas `nonce` links the ID token to the OIDC authentication request.
 
-### 5.4. Token endpoint và xác thực client
+### 5.4. Token Endpoint and Client Authentication
 
-Một **confidential client** thường xác thực tại token endpoint bằng phương thức mà AS cho phép, ví dụ client secret trong cơ chế HTTP Basic được hỗ trợ, JWT assertion ký bằng khóa riêng (`private_key_jwt`) hoặc mTLS trong cấu hình phù hợp. Một **public client** không thể chứng minh bí mật client tĩnh đã được giữ kín; AS phải thiết kế grant, redirect URI và PKCE tương ứng.
+A **confidential client** typically authenticates at the token endpoint using an AS-permitted method, such as a client secret in supported HTTP Basic auth, a JWT assertion signed with a private key (`private_key_jwt`), or mTLS in an appropriate configuration. A **public client** cannot prove a static client secret remained confidential; the AS must design grants, redirect URIs, and PKCE accordingly.
 
-**Client authentication không thay thế user authentication.** Việc `orders-web` chứng minh nó là client hợp lệ không có nghĩa nhân viên An đã được xác thực, và cũng không chứng minh An có quyền phê duyệt đơn hàng.
+**Client authentication does not replace user authentication.** `orders-web` proving it is a valid client does not mean employee An has been authenticated, nor does it prove An is allowed to approve orders.
 
-## 6. Client phải kiểm tra token đúng mục đích
+## 6. Clients Must Validate Tokens for Their Intended Purpose
 
-OIDC bổ sung **ID token** cho kết quả xác thực; OAuth dùng **access token** để gọi API. **Refresh token** (nếu được cấp) giúp client xin token mới theo chính sách.
+OIDC adds the **ID token** for authentication results; OAuth uses the **access token** to call APIs. A **refresh token** (if issued) helps the client acquire new tokens under policy.
 
-| Token | Bên thường sử dụng | Cần kiểm tra |
+| Token | Typical Consumer | What to Verify |
 | --- | --- | --- |
-| **ID token** | OIDC client/RP | Chữ ký hoặc xác thực phù hợp, issuer, audience (client ID), thời hạn, nonce khi áp dụng, các điều kiện theo luồng |
-| **Access token** | Resource server/API | Token hợp lệ đối với API: issuer, audience/resource, thời hạn, scope/role, điều kiện tài nguyên và chính sách |
-| **Refresh token** | Client tại token endpoint | Bảo vệ như credential; chỉ cấp/lưu dùng theo chính sách, hỗ trợ rotation/revocation phù hợp |
-| **Authorization code** | Client đổi một lần tại token endpoint | Ngắn hạn, liên kết client/redirect URI và PKCE; không phải token API |
+| **ID token** | OIDC client/RP | Signature or proper validation, issuer, audience (client ID), expiry, `nonce` when applicable, flow conditions |
+| **Access token** | Resource server/API | Valid for the API: issuer, audience/resource, expiry, scope/role, resource conditions, and policy |
+| **Refresh token** | Client at token endpoint | Protect like a credential; issue/store/use per policy, support rotation/revocation appropriately |
+| **Authorization code** | Exchanged once by client at token endpoint | Short-lived, bound to client/redirect URI and PKCE; not an API token |
 
-### 6.1. ID token chứng minh điều gì?
+### 6.1. What Does an ID Token Prove?
 
-ID token cho RP biết IdP đã thực hiện xác thực theo giao thức và thông tin claim được bảo vệ. Khi kiểm tra, client cần đối chiếu tối thiểu **`iss`**, **`aud`**, **`exp`**, và những claim khác mà OIDC yêu cầu tùy ngữ cảnh. Nếu có nhiều `aud`, cách xử lý `azp` phải tuân theo OIDC Core khi áp dụng. `sub` là định danh chủ thể **trong phạm vi issuer**; việc liên kết local user nên dựa trên cặp `(iss, sub)`, không tự suy từ email hoặc tên hiển thị.
+An ID token tells the RP that the IdP performed authentication per protocol and that the claims are integrity-protected. Upon validation, the client must check at minimum **`iss`**, **`aud`**, **`exp`**, and any other claims required by OIDC depending on context. If multiple `aud` entries exist, `azp` handling must follow OIDC Core when applicable. `sub` identifies the subject **within the issuer's scope**; local user linking should rely on the `(iss, sub)` pair rather than inferring from email or display name.
 
-Ví dụ một ID token có `aud=orders-web-prod` được phát cho OrderHub Web **không phải** token cho `orders-api`. Không được gửi ID token đó cho API để chứng minh quyền đọc dữ liệu.
+For instance, an ID token with `aud=orders-web-prod` issued to OrderHub Web is **not** a token for `orders-api`. Never send that ID token to an API to prove data read access.
 
-### 6.2. Access token không phải cam kết mọi quyền
+### 6.2. An Access Token Does Not Guarantee Every Permission
 
-Một access token có thể chứa hoặc tham chiếu scope như `orders.read`, nhưng API vẫn phải kiểm tra **tài nguyên cụ thể**: người dùng có được xem đơn hàng của chi nhánh khác không, chủ thể có bị khóa không, chính sách ABAC có giới hạn dự án không. Phân quyền chỉ dựa vào việc token “có chữ ký hợp lệ” là thiếu.
+An access token may contain or reference a scope like `orders.read`, yet the API must still verify **specific resources**: whether the user may view orders from another branch, whether the subject is locked, or whether ABAC policies restrict projects. Authorizing solely because a token “has a valid signature” is insufficient.
 
-Token có thể là JWT hoặc dạng opaque. **Client không được mặc định có thể giải mã/diễn giải access token để lấy thông tin đăng nhập**; cách phát hành và kiểm tra do AS/RS quyết định. Với JWT tự chứa, phải hiểu rằng quyền và trạng thái có thể thay đổi trước khi token hết hạn; giải pháp giới hạn thời hạn, kiểm tra trạng thái hoặc revoke phụ thuộc rủi ro và hạ tầng.
+Tokens can be JWTs or opaque strings. **Clients must not assume they can decode/interpret access tokens to extract login information**; issuance and validation formats are determined by the AS/RS. With self-contained JWTs, understand that permissions and status can change before token expiration; solutions capping lifetimes, checking state, or revoking depend on risk and infrastructure.
 
-### 6.3. Refresh token thuộc về vòng đời credential
+### 6.3. Refresh Tokens Belong to the Credential Lifecycle
 
-Client cần xác định có thực sự cần refresh token hay không. Nếu được cấp, phải bảo vệ khỏi rò rỉ, hạn chế thời hạn/phạm vi, thực hiện rotation hoặc sender-constraining khi AS hỗ trợ và áp dụng chính sách hiện hành. **Refresh token của client public** thường cần những biện pháp bảo vệ đặc biệt vì không có secret client tĩnh đáng tin.
+The client must determine whether it truly needs a refresh token. If issued, protect it from leakage, restrict lifetime/scope, perform rotation or sender-constraining when supported by the AS, and follow current policy. **Refresh tokens for public clients** generally require special safeguards since there is no reliable static client secret.
 
-Không lưu refresh token trong URL, log hoặc source code. Với browser, phải đánh giá XSS, session theft và mô hình lưu trữ phù hợp; với backend, lưu credential ở nơi được kiểm soát, phân quyền và kiểm tra việc hủy sau logout/Leaver.
+Never store refresh tokens in URLs, logs, or source code. For browsers, evaluate XSS, session theft, and suitable storage models; for backends, store credentials in controlled, permissioned stores and verify destruction after logout/Leaver.
 
-## 7. Client Credentials: client gọi API bằng danh tính ứng dụng
+## 7. Client Credentials: Client Calling an API with an Application Identity
 
-Không phải mọi OAuth client đại diện cho một người dùng đang tương tác. Một job chạy mỗi đêm có thể sử dụng **Client Credentials Grant** để nhận access token nhằm truy cập API đã được cấp quyền cho chính client.
+Not every OAuth client represents an interactive user. A nightly job can use the **Client Credentials Grant** to obtain an access token for calling APIs authorized to the client itself.
 
 ```mermaid
 sequenceDiagram
     participant Job as ReportSync Worker / Client
     participant AS as Authorization Server
     participant API as Reporting API
-    Job->>AS: Token request với grant_type=client_credentials
-    Job->>AS: Xác thực client bằng phương thức đã đăng ký
-    AS->>AS: Kiểm tra định danh app và quyền API
-    AS-->>Job: Access token giới hạn scope/audience/thời hạn
-    Job->>API: Gọi API với access token
-    API->>API: Xác minh client principal, token và permission
-    API-->>Job: Kết quả phù hợp chính sách
+    Job->>AS: Token request with grant_type=client_credentials
+    Job->>AS: Authenticate client using registered method
+    AS->>AS: Validate app identity and API permissions
+    AS-->>Job: Access token limited in scope/audience/lifetime
+    Job->>API: Call API with access token
+    API->>API: Validate client principal, token, and permissions
+    API-->>Job: Policy-compliant result
 ```
 
-| Tiêu chí | Authorization Code + OIDC | Client Credentials |
+| Criterion | Authorization Code + OIDC | Client Credentials |
 | --- | --- | --- |
-| Có người dùng tương tác? | Thường có | Không cần |
-| Chủ thể của quyền | Theo ngữ cảnh người dùng/ủy quyền, chính sách và client | Danh tính ứng dụng/workload |
-| Có ID token để đăng nhập người dùng? | Có thể có trong OIDC | Thông thường không có ID token cho người dùng |
-| Client có tự nhận quyền của người dùng? | Không; quyền bị giới hạn theo AS và RS | Không; chỉ quyền application-only được cấp |
-| Ứng dụng phù hợp | Web app đăng nhập, mobile/SPA với bảo vệ phù hợp | Backend job, tích hợp service-to-service |
+| Interactive user present? | Usually yes | Not needed |
+| Permission subject | Per user/delegation context, policy, and client | Application/workload identity |
+| ID token for user login? | May be present in OIDC | Normally no user ID token |
+| Does client inherit user permissions? | No; permissions bounded by AS and RS | No; only granted application-only permissions |
+| Suitable applications | Web app login, mobile/SPA with proper safeguards | Backend jobs, service-to-service integrations |
 
-**Client Credentials Grant thường không phát refresh token** vì client có thể xác thực lại để lấy access token mới theo chính sách. Không nên cấp một token có quyền `admin` toàn bộ tenant chỉ để một job đọc một bảng báo cáo.
+**Client Credentials Grant usually does not issue refresh tokens** since the client can reauthenticate to obtain a new access token per policy. Do not grant a token with tenant-wide `admin` privileges just so a job can read a single reporting table.
 
-### Delegated access và application-only access không đồng nghĩa
+### Delegated Access and Application-Only Access Are Not the Same
 
-Nếu ứng dụng gọi API **thay mặt nhân viên An**, API phải bảo vệ quyền theo An và context được ủy quyền. Nếu `report-sync-prod` gọi API bằng danh tính máy, API phải đánh giá quyền của chính workload đó.
+If an app calls an API **on behalf of employee An**, the API must enforce permissions for An and the delegated context. If `report-sync-prod` calls an API using a machine identity, the API must evaluate the permissions of that workload itself.
 
-Một lỗi thiết kế nguy hiểm là nhận request của nhân viên có quyền thấp, sau đó backend dùng token application-only với đặc quyền cao để làm thao tác mà **không kiểm tra quyền của người gửi ban đầu**. Đây có thể là dạng *confused deputy*. Phải xác định rõ vì sao backend được phép thay mặt user hoặc thực hiện công việc của ứng dụng và áp kiểm tra ở điểm thực thi.
+A dangerous design flaw is accepting a request from a low-privilege employee and then having the backend use a high-privilege application-only token to perform the action **without checking the original sender's permissions**. This can create a *confused deputy* vulnerability. Clearly establish why the backend is authorized to act on behalf of a user or run application work, and enforce checks at the enforcement point.
 
-## 8. Scope, consent, audience và role của client
+## 8. Client Scope, Consent, Audience, and Roles
 
-Một client có thể **yêu cầu** scope nhưng không có nghĩa AS phải **cấp** mọi scope được yêu cầu. Quyền hiệu lực phụ thuộc đăng ký client, tư cách người dùng (nếu có), phê duyệt, chính sách, đối tác, ứng dụng đích và tài nguyên.
+A client can **request** scopes, which does not mean the AS must **grant** all requested scopes. Effective permissions depend on client registration, user eligibility (if any), approvals, policies, partners, target apps, and resources.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Scope** | Nhãn mô tả phạm vi ủy quyền được yêu cầu/cấp | `orders.read` |
-| **Consent** | Bước đồng ý của chủ thể hoặc admin theo chính sách nền tảng | Người dùng/administrator chấp thuận truy cập được phép |
-| **Audience/resource** | API hoặc bên nhận dự định của token | `orders-api` |
-| **App role / entitlement** | Quyền ứng dụng được gán cho user hoặc client | `order.viewer`, `report.writer` |
-| **ABAC condition** | Điều kiện theo thuộc tính và bối cảnh | Chỉ xem đơn hàng thuộc `branchId` được giao |
+| **Scope** | Label describing the requested/granted authorization scope | `orders.read` |
+| **Consent** | Subject or admin agreement step per platform policy | User/administrator approves permitted access |
+| **Audience/resource** | Intended API or recipient of the token | `orders-api` |
+| **App role / entitlement** | Application permissions assigned to a user or client | `order.viewer`, `report.writer` |
+| **ABAC condition** | Attribute- and context-based rule | View orders only for assigned `branchId` |
 
-**Consent không phải tấm vé vượt quyền.** Người dùng có thể đồng ý cho ứng dụng truy cập dữ liệu, nhưng nếu chính sách tổ chức cấm ứng dụng bên ngoài đọc toàn bộ hồ sơ nhân sự, AS và RS vẫn phải thực thi giới hạn. Với các scope nhạy cảm, tổ chức cần chủ sở hữu API, luồng phê duyệt và rà soát consent theo mức rủi ro.
+**Consent is not a bypass ticket.** A user may consent to an app accessing data, yet if organizational policy forbids external apps from reading full HR dossiers, the AS and RS must enforce those limits. For sensitive scopes, organizations need API owners, approval workflows, and risk-based consent reviews.
 
-Một ứng dụng gọi API hợp lệ phải có token dành cho đúng API và có quyền thực hiện **hành động cụ thể**, trên **đối tượng cụ thể**. Phân quyền đích không thể dựa duy nhất vào tên client hoặc một scope chung như `access`.
+A valid API call requires a token intended for the right API and permission to execute a **specific action** on a **specific object**. Target authorization cannot rely solely on a client's name or a generic scope like `access`.
 
-## 9. Bảo mật client: Các lỗi thường gặp
+## 9. Client Security: Common Mistakes
 
-| Lỗi | Hậu quả | Biện pháp |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Nhúng `client_secret` trong JavaScript/browser | Ai cũng có thể trích xuất secret | Dùng public client + PKCE hoặc kiến trúc backend phù hợp |
-| Dùng cùng secret cho dev/test/prod | Lộ môi trường thấp kéo theo rủi ro production | Đăng ký/credential riêng theo môi trường |
-| Redirect URI quá rộng hoặc open redirect | Có thể làm lộ authorization code | Đăng ký URI chặt chẽ, xác minh theo chuẩn |
-| Thiếu kiểm tra `state` | Tăng nguy cơ CSRF/login mix-up | Ràng buộc state với yêu cầu/phiên đang chờ |
-| Thiếu/không kiểm tra PKCE | Code bị chặn có thể bị đổi trong một số tình huống | Sử dụng PKCE S256 và verifier hợp lệ |
-| Chấp nhận ID token sai `aud` hoặc `iss` | Client chấp nhận token không dành cho mình | Xác minh issuer, audience, chữ ký và claim theo luồng |
-| Dùng ID token để gọi API | Nhầm xác thực với ủy quyền | API chỉ chấp nhận access token dành đúng resource |
-| Không kiểm tra audience ở API | Token cho dịch vụ khác được sử dụng sai mục đích | Resource server xác minh token và resource binding |
-| Lưu token/secret vào log | Lộ credential qua hệ thống quan sát | Redact, phân quyền log, dùng vault và quản lý thời hạn |
-| Cấp scope hoặc role app-only quá rộng | Workload có đặc quyền không cần thiết | Least privilege, chủ sở hữu và rà soát định kỳ |
-| Không kiểm soát refresh token | Token tồn tại lâu sau thay đổi danh tính | Rotation/revoke/lifetime và quản trị session theo rủi ro |
-| Bỏ quên client không còn dùng | Secret, token và quyền API vẫn tồn tại | Inventory, owner, decommission và đối soát |
-| Dùng một client cho mọi tenant/app | Khó tách quyền, dễ nhầm phiên/issuer | Tách đăng ký hoặc ràng buộc tenant và issuer rõ ràng |
+| Embedding `client_secret` in JavaScript/browser | Anyone can extract the secret | Use public client + PKCE or suitable backend architecture |
+| Sharing one secret across dev/test/prod | Lower-environment leak compromises production | Separate registrations/credentials per environment |
+| Overbroad redirect URI or open redirect | Can leak authorization codes | Strict URI registration, standard-compliant validation |
+| Missing `state` verification | Increases CSRF/login mix-up risk | Bind `state` to pending request/session |
+| Missing/unchecked PKCE | Intercepted codes can be exchanged in some cases | Use PKCE S256 and valid verifiers |
+| Accepting ID tokens with wrong `aud` or `iss` | Client accepts tokens not meant for it | Validate issuer, audience, signature, and claims per flow |
+| Using ID tokens to call APIs | Confuses authentication with authorization | API accepts only access tokens targeting the right resource |
+| Skipping audience validation at the API | Tokens for other services are misused | Resource server validates token and resource binding |
+| Logging tokens/secrets | Credentials exposed via observability stack | Redact, restrict log access, use vaults, manage lifetimes |
+| Overbroad scopes or app-only roles | Workload holds unnecessary privileges | Least privilege, owners, and periodic reviews |
+| Uncontrolled refresh tokens | Tokens outlive identity changes | Rotation/revocation/lifetime and risk-based session governance |
+| Forgotten unused clients | Secrets, tokens, and API permissions linger | Inventory, owners, decommissioning, and reconciliation |
+| Sharing one client across all tenants/apps | Hard to isolate permissions, prone to session/issuer mix-up | Separate registrations or bind tenant and issuer explicitly |
 
-### Tránh các luồng không phù hợp với ứng dụng mới
+### Avoid Flows Unsuited to New Applications
 
-Với triển khai mới, cần ưu tiên các luồng được khuyến nghị bởi thực hành bảo mật OAuth hiện đại. **Implicit grant** và **Resource Owner Password Credentials (password grant)** thường không phù hợp cho thiết kế ứng dụng mới vì hạn chế bảo vệ token hoặc buộc client xử lý mật khẩu người dùng. Không nên dùng password grant để “đơn giản hóa SSO” hay để backend biết mật khẩu IdP của người dùng.
+For new deployments, prioritize flows recommended by modern OAuth security practices. **Implicit grant** and **Resource Owner Password Credentials (password grant)** are generally inappropriate for new application designs due to token-protection weaknesses or forcing clients to handle user passwords. Never use password grant to “simplify SSO” or let a backend learn users' IdP passwords.
 
-**PKCE và xác thực client có chức năng khác nhau**: PKCE ràng buộc code với client khởi tạo luồng; xác thực confidential client chứng minh danh tính client cho AS. Cần áp đúng biện pháp chứ không thay thế tùy tiện.
+**PKCE and client authentication serve distinct functions**: PKCE binds a code to the flow-initiating client; confidential client authentication proves client identity to the AS. Apply each appropriately rather than arbitrarily substituting one for the other.
 
-## 10. Quản lý vòng đời client như một đối tượng IAM
+## 10. Managing Client Lifecycle as an IAM Object
 
-Client registration có **vòng đời riêng** với vòng đời người dùng:
+A client registration has **its own lifecycle**, distinct from user lifecycles:
 
 ```mermaid
 flowchart TD
-    A[Đề xuất ứng dụng và xác định owner] --> B[Đánh giá mục đích, dữ liệu và scope]
-    B --> C[Đăng ký client và cấu hình grant/redirect]
-    C --> D[Cấp credential hoặc phương thức xác thực client]
-    D --> E[Kiểm thử OAuth/OIDC và quyền API]
-    E --> F[Vận hành, giám sát và rà soát]
-    F --> G{Ứng dụng còn cần thiết?}
-    G -- Có --> H[Xoay vòng credential, cập nhật scope/owner]
+    A[Propose app and assign owner] --> B[Assess purpose, data, and scopes]
+    B --> C[Register client and configure grants/redirects]
+    C --> D[Provision client credentials or auth method]
+    D --> E[Test OAuth/OIDC and API permissions]
+    E --> F[Operate, monitor, and review]
+    F --> G{App still needed?}
+    G -- Yes --> H[Rotate credentials, update scopes/owner]
     H --> F
-    G -- Không --> I[Thu hồi token/credential, gỡ quyền và tích hợp]
-    I --> J[Đối soát API, lưu audit, ngừng đăng ký client]
+    G -- No --> I[Revoke tokens/credentials, remove permissions and integrations]
+    I --> J[Reconcile APIs, retain audit, deregister client]
 ```
 
-### Giai đoạn đăng ký
+### Registration Phase
 
-Ghi lại **ai sở hữu client**, ứng dụng/môi trường, mục đích, API cần truy cập, loại dữ liệu, nguồn cấu hình, quyền phê duyệt và thời hạn. Với ứng dụng của bên thứ ba, cần đánh giá rủi ro nhà cung cấp, scope/consent, phương án thu hồi và việc chuyển dữ liệu theo chính sách.
+Record **who owns the client**, application/environment, purpose, target APIs, data classification, config source, approvals, and validity period. For third-party apps, assess vendor risk, scope/consent, revocation plans, and data transfers per policy.
 
-### Giai đoạn vận hành
+### Operations Phase
 
-Theo dõi lượt cấp token, lỗi client authentication, thay đổi redirect URI, phạm vi đã được cấp, secret/chứng chỉ sắp hết hạn và hoạt động truy cập bất thường. **Không ghi access token, refresh token hoặc secret thật vào log.** Có quy trình thay đổi cấu hình với kiểm thử và rollback/bù trừ phù hợp, không sửa trực tiếp production mà không biết ảnh hưởng tới người dùng.
+Monitor token issuance counts, client authentication failures, redirect URI changes, granted scopes, expiring secrets/certificates, and anomalous access activity. **Never log real access tokens, refresh tokens, or secrets.** Follow change control with testing and rollback/compensation rather than editing production directly without knowing user impact.
 
-### Giai đoạn xoay vòng credential
+### Credential Rotation Phase
 
-Với confidential client dùng secret/chứng chỉ, kế hoạch xoay vòng cần bảo đảm ứng dụng chuyển sang credential mới và **credential cũ thực sự hết hiệu lực**:
+For confidential clients using secrets/certificates, rotation plans must ensure the app switches to the new credential and **the old credential actually becomes invalid**:
 
-1. Xác minh client, owner, môi trường, API phụ thuộc và thời gian cần thay.
-2. Tạo credential mới trong hệ thống quản lý bí mật hoặc hệ thống khóa được phê duyệt.
-3. Cập nhật ứng dụng nhận credential qua kênh bảo vệ và triển khai có kiểm soát.
-4. Kiểm thử client authentication và việc gọi API ở quyền tối thiểu.
-5. Thu hồi/đặt hết hạn credential cũ theo cửa sổ chuyển đổi; kiểm tra không còn sử dụng.
-6. Ghi audit và cảnh báo nếu ứng dụng tiếp tục dùng credential cũ.
+1. Verify client, owner, environment, dependent APIs, and rotation schedule.
+2. Generate the new credential in an approved secrets or key management system.
+3. Deliver the credential to the app via a protected channel and controlled deployment.
+4. Test client authentication and API calls at least privilege.
+5. Revoke/expire the old credential after the transition window; verify it is no longer used.
+6. Log audit records and alert if the app continues attempting to use the old credential.
 
-Nếu hệ thống không cho chạy song song hai credential, cần có phương án bảo trì thích hợp. Đừng coi việc secret mới hoạt động là bằng chứng secret cũ đã bị hủy.
+If a system does not support overlapping dual credentials, plan an appropriate maintenance window. Never treat the new secret working as proof that the old secret was destroyed.
 
-### Giai đoạn ngừng ứng dụng
+### Decommissioning Phase
 
-Khi một ứng dụng ngừng sử dụng, phải rà soát client registration, grants, consent, client credential, redirect URI, service principal, quyền API, webhook/tích hợp và token còn hiệu lực. Thao tác **delete client** không chắc tự hủy mọi bearer token đã phát hành ở mọi resource server. Tổ chức cần xác minh phạm vi thu hồi và thời hạn token còn tồn dư.
+When an application is retired, review client registrations, grants, consents, client credentials, redirect URIs, service principals, API permissions, webhooks/integrations, and live tokens. Simply clicking **delete client** may not immediately destroy all issued bearer tokens across every resource server. The organization must verify revocation scope and remaining token lifetimes.
 
-## 11. Client trong Joiner–Mover–Leaver
+## 11. Clients in Joiner–Mover–Leaver
 
-### 11.1. Joiner: nhân viên nhận quyền sử dụng ứng dụng, không sở hữu client mặc định
+### 11.1. Joiner: Employees Receive App Access, Not Default Client Ownership
 
-Khi HRIS xác minh nhân viên mới, IAM có thể tạo account tại IdP, cấp nhóm và entitlement để nhân viên đăng nhập ứng dụng OIDC. Nếu ứng dụng đã có client registration ổn định, **không cần tạo một client OAuth mới cho từng nhân viên** chỉ để đăng nhập.
+When HRIS verifies a new employee, IAM can create an IdP account and grant groups and entitlements so the employee logs into OIDC apps. If an app already has a stable client registration, **there is no need to create a new OAuth client per employee** just for login.
 
-Ví dụ nhân viên bán hàng mới được cấp `crm.viewer` trên ứng dụng CRM. CRM là client OIDC dùng IdP; nhân viên là subject của phiên xác thực. SCIM có thể provision tài khoản tại CRM, còn OAuth/OIDC phục vụ xác thực và token. **Có quyền đăng nhập CRM không tự có nghĩa nhân viên là owner của client hoặc được cấp client secret.**
+For example, a new sales employee receives `crm.viewer` on the CRM app. CRM is the OIDC client using the IdP; the employee is the authentication session subject. SCIM may provision the CRM account, while OAuth/OIDC handles authentication and tokens. **Having CRM login access does not make the employee an owner of the client or grant them the client secret.**
 
-### 11.2. Mover: đổi vai trò, đánh giá delegated permission và quyền owner
+### 11.2. Mover: Role Changes, Evaluating Delegated Permissions and Owner Rights
 
-Khi nhân viên chuyển bộ phận, IAM tính lại role, group và phạm vi dữ liệu. **Client ứng dụng có thể giữ nguyên**, còn quyền của người dùng thay đổi tại IdP/API. Nếu ứng dụng lưu role hoặc claim trong session/token lâu, cần kiểm soát độ trễ áp quyền mới.
+When an employee transfers departments, IAM recalculates roles, groups, and data scopes. **The application client may remain unchanged**, while the user's permissions change at the IdP/API. If the app caches roles or claims in long-lived sessions/tokens, control the lag in enforcing new permissions.
 
-Nếu nhân viên từng là người **sở hữu hoặc quản trị** client registration, Mover còn phải rà soát quyền sửa redirect URI, tạo secret, phê duyệt consent, triển khai production và xem log. Nhân viên chuyển khỏi nhóm phát triển không nên tiếp tục là owner của client production chỉ vì tài khoản IdP vẫn hoạt động.
+If the employee previously **owned or administered** a client registration, Mover must also review permissions to edit redirect URIs, generate secrets, approve consents, deploy to production, and view logs. An employee leaving the development team should not remain owner of a production client simply because their IdP account stays active.
 
-### 11.3. Leaver: thu hồi quyền của người dùng và quản trị client theo hai nhánh
+### 11.3. Leaver: Revoking User Access and Client Governance Along Two Tracks
 
-Khi một nhân viên nghỉ việc:
+When an employee leaves the organization:
 
-1. Đối chiếu đúng danh tính và `effectiveAt` từ nguồn HR có thẩm quyền.
-2. Khóa đăng nhập/thu hồi phiên và quyền người dùng tại IdP/ứng dụng theo chính sách.
-3. Gỡ nhóm, role, quyền trực tiếp, consent hoặc các đường ủy quyền còn hiệu lực phụ thuộc vào người nghỉ việc.
-4. Rà soát token, phiên và account cục bộ; không coi IdP disabled là bằng chứng mọi API không còn truy cập được.
-5. Nếu người đó là **client owner/admin**, chuyển owner và thu hồi quyền quản trị client registration.
-6. Nếu người đó **biết secret/chứng chỉ/khóa của client**, đánh giá xoay vòng credential, đặc biệt nếu đã rời nhóm cần biết bí mật.
-7. Đối soát quyền của chính ứng dụng; chỉ ngừng client nếu ứng dụng thực sự không còn cần thiết.
+1. Match the exact identity and `effectiveAt` from the authoritative HR source.
+2. Lock login / revoke user sessions and permissions at IdP/apps per policy.
+3. Remove groups, roles, direct permissions, consents, or active delegated grants tied to the departing person.
+4. Review tokens, sessions, and local accounts; do not treat IdP disablement as proof all APIs are inaccessible.
+5. If the person was a **client owner/admin**, transfer ownership and revoke client registration admin rights.
+6. If the person **knew client secrets/certificates/keys**, evaluate rotating credentials, especially when departing the team that holds secrets.
+7. Reconcile the application's own permissions; retire the client only if the application itself is no longer needed.
 
-**Không vô hiệu hóa một client dùng chung chỉ vì một nhân viên sử dụng ứng dụng nghỉ việc**. Cũng **không bỏ qua** các client, service principal và credential kỹ thuật mà người nghỉ việc từng quản lý.
+**Do not disable a shared client merely because one user of the app left.** Equally, **do not overlook** clients, service principals, and technical credentials the departing person previously managed.
 
-### 11.4. Rehire và contractor
+### 11.4. Rehire and Contractors
 
-Với nhân viên được tuyển lại, liên kết danh tính phải dựa trên ID ổn định và quyết định có thẩm quyền, không dựa vào email hoặc username trùng. Quyền ứng dụng, consent đặc biệt và quyền quản trị client phải được đánh giá lại. Nhà thầu/đối tác cần có thời hạn, owner hoặc sponsor, đồng thời phải thu hồi quyền người dùng và quyền client kỹ thuật do hợp đồng đó tạo ra khi hết hiệu lực.
+For rehired employees, identity linking must rely on a stable ID and authoritative decisions, never matching emails or usernames. App permissions, special consents, and client admin rights must be re-evaluated. Contractors/partners need expiration dates and owners or sponsors, and both user permissions and technical client permissions created for that contract must be revoked upon expiration.
 
-## 12. SCIM, SSO và client registration khác nhau ra sao?
+## 12. How SCIM, SSO, and Client Registration Differ
 
-Một lỗi kiến trúc hay gặp là cho rằng “đã tích hợp SCIM nên OAuth client cũng được quản lý đầy đủ” hoặc “đã đăng nhập SSO nên ứng dụng đã được cấp đúng entitlement”.
+A common architectural error is assuming “SCIM is integrated so OAuth clients are fully managed” or “SSO login works so the app already granted the right entitlements.”
 
-| Công nghệ / đối tượng | Phục vụ việc gì? | Không tự thay thế |
+| Technology / Artifact | What Does It Serve? | What It Does Not Replace |
 | --- | --- | --- |
-| **OAuth client registration** | Xác định ứng dụng được phép tham gia luồng OAuth và cấu hình quyền/cách xác thực client | Tài khoản người dùng và role nội bộ của SaaS |
-| **OIDC / SSO** | Xác thực người dùng qua IdP và truyền kết quả xác thực theo giao thức | Quyền cụ thể trên từng dữ liệu của ứng dụng |
-| **OAuth access token** | Cho client gọi API theo phạm vi được cấp | Xác nhận mọi quyền nghiệp vụ của con người |
-| **SCIM** | Provision/đồng bộ người dùng, nhóm và một số thuộc tính/quyền ở ứng dụng đích | Đăng ký OAuth client hoặc xóa session/token một cách phổ quát |
-| **RBAC/ABAC** | Tính và thực thi quyền theo role, thuộc tính và ngữ cảnh | Xác thực danh tính của client hoặc người dùng |
-| **PAM / JIT** | Quản lý đặc quyền, cấp quyền đúng lúc và thời hạn | Phương thức bảo vệ client secret hoặc kiểm tra token |
+| **OAuth client registration** | Identifies an app allowed in OAuth flows and configures client permissions/auth method | User accounts and internal SaaS roles |
+| **OIDC / SSO** | Authenticates users via IdP and conveys authentication results per protocol | Fine-grained permissions on individual app records |
+| **OAuth access token** | Enables a client to call APIs within granted scopes | Verifying all human business permissions |
+| **SCIM** | Provisions/syncs users, groups, and certain target app attributes/roles | Registering OAuth clients or universally clearing sessions/tokens |
+| **RBAC/ABAC** | Computes and enforces permissions by role, attributes, and context | Authenticating the identity of clients or users |
+| **PAM / JIT** | Governs privileges, just-in-time and time-bound grants | Client secret protection or token validation |
 
-Khi API của một ứng dụng cần gọi ứng dụng khác, còn cần phân biệt **principal là người dùng hay workload**. Client ID là khóa tham chiếu app, nhưng danh tính máy và các quyền được cấp có thể được biểu diễn bằng service principal hoặc mô hình khác tùy nhà cung cấp IdP.
+When one app's API calls another app, also distinguish whether the **principal is a user or a workload**. Client ID is the app reference key, while machine identities and granted permissions may be represented by service principals or other models depending on the IdP vendor.
 
-## 13. Tình huống thực hành: Web client và workload client
+## 13. Practical Scenario: Web Client and Workload Client
 
-Giả sử doanh nghiệp sử dụng:
+Suppose an enterprise operates:
 
-- **`orders-web-prod`**: web client confidential có backend, nhân viên đăng nhập qua OIDC, gọi `orders-api` thay mặt người dùng.
-- **`report-sync-prod`**: workload client dùng Client Credentials để ghi báo cáo tổng hợp vào `reporting-api`.
-- **`orders-api`** và **`reporting-api`**: resource server, mỗi API tự kiểm tra audience và permission.
+- **`orders-web-prod`**: confidential web client with a backend; employees log in via OIDC and call `orders-api` on the user's behalf.
+- **`report-sync-prod`**: workload client using Client Credentials to write summary reports to `reporting-api`.
+- **`orders-api`** and **`reporting-api`**: resource servers, each independently checking audience and permissions.
 
-| Thời điểm | Sự kiện | Kiểm soát đúng | Lỗi dễ gặp |
+| Milestone | Event | Right Control | Common Mistake |
 | --- | --- | --- | --- |
-| Joiner | Nhân viên An được giao xử lý đơn | An có account/role `orders.viewer`, sử dụng client `orders-web-prod` đã có | Tạo client secret riêng cho An hoặc cấp toàn quyền API chỉ vì login thành công |
-| Mover | An chuyển sang báo cáo | Gỡ quyền sửa đơn, cấp quyền báo cáo theo chính sách; kiểm tra session/token cũ | Chỉ cấp role mới nhưng giữ quyền sửa đơn cũ |
-| Owner thay đổi | Người quản lý `report-sync-prod` chuyển đội | Chuyển owner, thu hồi quyền tạo secret của người cũ và rà soát credential | Để owner cũ còn quyền quản trị OAuth client production |
-| Leaver | An nghỉ việc | Chặn access của An, xử lý session/token và quyền ứng dụng | Xóa `orders-web-prod` làm gián đoạn toàn bộ nhân viên |
-| Decommission | Dịch vụ ReportSync ngừng hoạt động | Gỡ app-only grant, thu hồi secret/chứng chỉ, dừng cấp token và đối soát API | Chỉ tắt job nhưng để client và quyền API tồn tại |
+| Joiner | Employee An is assigned order handling | An gets account/role `orders.viewer`, uses existing `orders-web-prod` client | Creating a dedicated client secret for An or granting full API rights on login alone |
+| Mover | An transfers to reporting | Remove order-edit rights, grant reporting rights per policy; inspect old sessions/tokens | Granting new role while keeping old order-edit rights |
+| Owner change | Maintainer of `report-sync-prod` switches teams | Transfer ownership, revoke old owner's secret-creation rights, review credentials | Leaving old owner with admin rights on production OAuth client |
+| Leaver | An leaves | Block An's access, handle sessions/tokens and app permissions | Deleting `orders-web-prod`, disrupting all employees |
+| Decommission | ReportSync service shuts down | Remove app-only grants, revoke secrets/certs, stop minting tokens, reconcile APIs | Disabling only the job while leaving client and API permissions intact |
 
-### Hai lỗi cần phân tích
+### Two Mistakes to Analyze
 
-**Lỗi A — secret xuất hiện trong bundle frontend.** Nhóm phát triển lưu `client_secret` trong mã JavaScript gửi tới browser vì cấu hình IdP yêu cầu. Secret bị người dùng trích xuất. Cách sửa không đơn thuần là đổi secret rồi tiếp tục nhúng: phải **đổi mô hình client** cho phù hợp (public + PKCE hoặc backend confidential), thu hồi secret cũ và kiểm tra dấu hiệu lạm dụng.
+**Mistake A — secret exposed in frontend bundle.** The dev team puts `client_secret` in JavaScript shipped to browsers because the IdP setup asked for one. Users extract the secret. The fix is not merely rotating the secret and keeping it embedded: you must **switch to the right client model** (public + PKCE or confidential backend), revoke the old secret, and inspect for abuse.
 
-**Lỗi B — backend dùng client credentials cho request của người dùng mà bỏ qua phân quyền.** An chỉ được đọc đơn của chi nhánh A, nhưng `orders-web-prod` gọi API bằng token app-only có quyền toàn bộ đơn rồi trả dữ liệu theo `branchId` do An tự gửi. Nếu backend không kiểm tra danh tính, phạm vi được phép và tài nguyên cụ thể, client có thể trở thành *confused deputy*. Phải ràng buộc authorization của người dùng ở backend/API hoặc dùng delegated flow phù hợp.
+**Mistake B — backend uses client credentials for user requests without authorization checks.** An may only read branch A orders, yet `orders-web-prod` calls the API using an app-only token with access to all orders and filters by a `branchId` supplied by An. If the backend skips verifying An's identity, allowed scope, and specific resource, the client acts as a *confused deputy*. Enforce user authorization in the backend/API or use a proper delegated flow.
 
-## 14. Kiểm toán và đo chất lượng quản trị client
+## 14. Auditing and Measuring Client Governance Quality
 
-Một bản ghi quản trị client nên truy được **owner, môi trường, quyền được phê duyệt, cấu hình grant, phiên bản policy, redirect URI, thay đổi credential, thời điểm và người thực thi**. Log hoạt động cần đủ để điều tra nhưng **không chứa client secret, private key, refresh token, authorization code hoặc access token thật**.
+A client governance record should trace **owner, environment, approved permissions, grant configuration, policy version, redirect URIs, credential changes, timestamps, and actors**. Activity logs must suffice for investigation while **excluding real client secrets, private keys, refresh tokens, authorization codes, or access tokens**.
 
-| Chỉ số | Điều cần theo dõi |
+| Metric | What to Watch |
 | --- | --- |
-| Client không có owner hợp lệ | Khả năng bỏ sót credential và quyền ứng dụng khi người phụ trách nghỉ việc |
-| Client không sử dụng nhưng vẫn enabled | Nguy cơ app registration/service principal và API grant tồn dư |
-| Credential hết hạn, không được xoay vòng | Nguy cơ gián đoạn hoặc bí mật bị bỏ quên |
-| Số scope/role vượt nhu cầu | Rủi ro quyền API quá rộng, đặc biệt application-only |
-| Lỗi client authentication và token endpoint | Secret sai/hết hạn, cấu hình lỗi hoặc dấu hiệu tấn công |
-| Số redirect URI thay đổi hoặc chưa phê duyệt | Nguy cơ chuyển authorization response sai đích |
-| Tỷ lệ app sử dụng Authorization Code + PKCE đúng cấu hình | Chất lượng bảo vệ các luồng tương tác |
-| Quyền quản trị client tồn dư sau Mover/Leaver | Rủi ro nhân sự không còn nhiệm vụ vẫn sửa được client production |
-| Access token còn hiệu lực sau disable/decommission | Khoảng chênh giữa trạng thái client và quyền API thực tế |
-| Tỷ lệ đối soát các service principal/API grant | Độ phủ quản trị danh tính phi con người |
+| Clients without a valid owner | Risk of orphaned credentials and app permissions when maintainers leave |
+| Unused clients still enabled | Risk of residual app registrations/service principals and API grants |
+| Expired, unrotated credentials | Risk of outages or neglected secrets |
+| Scopes/roles exceeding needs | Overbroad API privilege risk, especially application-only |
+| Client auth and token endpoint errors | Wrong/expired secrets, misconfiguration, or attack indicators |
+| Modified or unapproved redirect URIs | Risk of diverting authorization responses to rogue targets |
+| Share of apps using properly configured Auth Code + PKCE | Protection quality across interactive flows |
+| Residual client admin rights after Mover/Leaver | Risk of off-duty staff modifying production clients |
+| Access tokens valid after disable/decommission | Gap between client status and actual API enforcement |
+| Reconciliation rate for service principals/API grants | Non-human identity governance coverage |
 
-Các chỉ số nên được chia theo **mức rủi ro, môi trường production, loại client và độ nhạy cảm của API**, không chỉ tổng số client. Một workload có quyền ghi dữ liệu tài chính có thể quan trọng hơn nhiều client thử nghiệm không giữ dữ liệu nhạy cảm.
+Metrics should be segmented by **risk tier, production environment, client type, and API sensitivity**, not just raw client counts. A workload with write access to financial data matters far more than dozens of test clients holding no sensitive data.
 
-### Checklist trước khi đưa client vào production
+### Pre-Production Client Checklist
 
-1. Đã xác định thành phần nào là client, AS, RS và chủ thể người dùng/workload chưa?
-2. Client được phân loại public/confidential dựa trên **khả năng giữ bí mật thực tế** chưa?
-3. Client registration có owner, môi trường, redirect URI, allowed grant và scope được phê duyệt chưa?
-4. Với authorization code, đã sử dụng PKCE và kiểm tra state/nonce/ngữ cảnh khi cần chưa?
-5. Với confidential client, credential có nằm trong vault, dùng client authentication phù hợp và có kế hoạch rotation không?
-6. Đã xác minh ID token bằng issuer, audience, signature, expiry và các claim OIDC theo luồng chưa?
-7. API có kiểm tra access token đúng audience, quyền và phạm vi tài nguyên thay vì chỉ kiểm tra chữ ký chưa?
-8. Có tách quyền delegated user khỏi quyền application-only và tránh confused deputy chưa?
-9. Refresh token, cookie và session có thời hạn/thu hồi phù hợp; không ghi token vào URL hoặc log chưa?
-10. Khi Mover/Leaver hoặc đổi owner, hệ thống có xử lý quyền người dùng **và** quyền quản trị client riêng biệt không?
-11. Có đối soát client cũ, app-only grant, secret hết hạn, quyền API và tài khoản dịch vụ không?
+1. Have you identified which components are client, AS, RS, and user/workload subjects?
+2. Is the client classified public/confidential based on **actual ability to keep secrets confidential**?
+3. Does the client registration have an approved owner, environment, redirect URIs, allowed grants, and scopes?
+4. For authorization code flows, are PKCE and `state`/`nonce`/context checks implemented as needed?
+5. For confidential clients, are credentials stored in a vault, using proper client authentication, with a rotation plan?
+6. Are ID tokens validated for issuer, audience, signature, expiry, and OIDC claims per flow?
+7. Do APIs validate access token audience, permissions, and resource scope rather than signature alone?
+8. Are delegated user permissions separated from application-only permissions to prevent confused deputy?
+9. Do refresh tokens, cookies, and sessions have proper lifetimes/revocation, with no tokens in URLs or logs?
+10. Upon Mover/Leaver or owner change, does the system handle user permissions **and** client governance permissions separately?
+11. Are stale clients, app-only grants, expired secrets, API permissions, and service accounts reconciled?
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** Một SPA có `client_id` và `client_secret` nằm trong JavaScript, rồi tự xưng là confidential client. Phân loại đó có đáng tin không?
+**Question 1.** An SPA includes `client_id` and `client_secret` in JavaScript and declares itself a confidential client. Is that classification trustworthy?
 
-**Trả lời:** Không. JavaScript phân phối đến browser không thể giữ secret như bí mật của riêng ứng dụng hợp lệ. Nên thiết kế public client dùng PKCE hoặc chuyển phần client cần giữ credential sang backend thích hợp.
+**Answer:** No. JavaScript distributed to browsers cannot keep a secret known only to the legitimate application. Design it as a public client using PKCE or move the credential-holding client logic to an appropriate backend.
 
-**Câu 2.** Client có access token chứa `orders.read`. Người dùng có tự động được đọc mọi đơn hàng không?
+**Question 2.** A client holds an access token containing `orders.read`. Is the user automatically allowed to read all orders?
 
-**Trả lời:** Không. API cần kiểm tra audience, scope/role, danh tính hoặc workload principal và quyền trên từng đơn hàng, kể cả điều kiện RBAC/ABAC.
+**Answer:** No. The API must verify audience, scope/role, user or workload principal, and permissions on individual orders, including RBAC/ABAC conditions.
 
-**Câu 3.** Vì sao `state`, `nonce` và PKCE không thể thay thế lẫn nhau?
+**Question 3.** Why cannot `state`, `nonce`, and PKCE replace one another?
 
-**Trả lời:** State liên kết authorization response với giao dịch client; nonce ràng buộc ID token với yêu cầu xác thực OIDC khi áp dụng; PKCE ràng buộc việc đổi authorization code với client đã khởi tạo. Chúng bảo vệ các rủi ro khác nhau.
+**Answer:** `state` links an authorization response to the client transaction; `nonce` binds an ID token to an OIDC authentication request when applicable; PKCE binds authorization code exchange to the initiating client. They mitigate distinct risks.
 
-**Câu 4.** Khi nhân viên dùng ứng dụng CRM nghỉ việc, có cần xóa OAuth client CRM không?
+**Question 4.** When an employee who uses the CRM app leaves the company, should the CRM OAuth client be deleted?
 
-**Trả lời:** Không, nếu CRM còn phục vụ người dùng khác. Cần thu hồi quyền/phiên của nhân viên, còn client registration được quản lý theo vòng đời của chính ứng dụng.
+**Answer:** No, if CRM still serves other users. Revoke the employee's permissions and sessions, while managing the client registration under the application's own lifecycle.
 
-**Câu 5.** Client Credentials Grant có chứng minh một người dùng đã đăng nhập không?
+**Question 5.** Does Client Credentials Grant prove that a user logged in?
 
-**Trả lời:** Không. Đây là luồng cho quyền của client/workload, không phải phiên xác thực người dùng. Không dùng app-only token như bằng chứng ủy quyền của một nhân viên cụ thể.
+**Answer:** No. It is a flow for client/workload permissions, not a user authentication session. Never treat an app-only token as authorization proof from a specific employee.
 
-**Câu 6.** Một client đã bị disable nhưng resource server vẫn chấp nhận JWT access token còn hạn. Có thể coi việc thu hồi quyền API đã hoàn tất chưa?
+**Question 6.** A client has been disabled, yet the resource server still accepts an unexpired JWT access token. Can API access revocation be considered complete?
 
-**Trả lời:** Chưa chắc. Phải xác minh cơ chế thu hồi/chặn token tại resource server, thời hạn còn hiệu lực và trạng thái các grant/credential liên quan.
+**Answer:** Not necessarily. You must verify token revocation/blocking mechanisms at the resource server, remaining validity windows, and the state of related grants/credentials.
 
-## Kết luận
+## Conclusion
 
-**Client là ứng dụng tham gia OAuth 2.0 để yêu cầu quyền truy cập tài nguyên và, trong OIDC, có thể là Relying Party sử dụng IdP để xác thực người dùng.** Thiết kế an toàn bắt đầu từ phân biệt client với user và API, chọn public/confidential đúng khả năng giữ secret, đăng ký redirect/grant/scope chặt chẽ, dùng Authorization Code + PKCE cho luồng tương tác phù hợp, xác thực client khi cần và kiểm tra ID token/access token đúng mục đích. Client Credentials phục vụ danh tính ứng dụng, không đại diện mặc định cho người dùng. Trong quản lý vòng đời IAM, **Joiner–Mover–Leaver của con người và vòng đời client/service principal phải được theo dõi riêng nhưng liên kết qua owner, quyền, token và kiểm toán**. Chỉ khi có cơ chế bảo vệ credential, thu hồi quyền tại API và đối soát kết quả, tổ chức mới giảm được quyền truy cập tồn dư mà không làm gián đoạn ứng dụng hợp lệ.
+**A Client is an application participating in OAuth 2.0 to request resource access and, in OIDC, may serve as a Relying Party using an IdP to authenticate users.** Secure design starts by distinguishing clients from users and APIs, picking public/confidential based on real secret-holding capability, strictly registering redirects/grants/scopes, using Authorization Code + PKCE for suitable interactive flows, authenticating clients when required, and validating ID tokens and access tokens for their intended roles. Client Credentials serves application identities, not default user representation. In IAM lifecycle governance, **human Joiner–Mover–Leaver and client/service principal lifecycles must be tracked separately yet linked through owners, permissions, tokens, and auditing**. Only with credential protection, API-side revocation, and result reconciliation can an organization cut residual access without disrupting legitimate applications.

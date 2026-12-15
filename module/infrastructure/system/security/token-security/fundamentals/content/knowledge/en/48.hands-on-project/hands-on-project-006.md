@@ -1,77 +1,77 @@
-# Bảo vệ endpoint bằng method security
+# Protect Endpoints with Method Security
 
-> **Chương:** Dự án thực hành  
+> **Chapter:** Hands-on Project  
 > **Module:** SECURITY_TOKEN_SECURITY_FUNDAMENTALS  
-> **Bối cảnh:** Nắm mô hình tin cậy và vòng đời token bảo mật; phân biệt JWT, opaque token, access token và refresh token trong xác thực, phân quyền và OAuth 2.0/OIDC; phát hành, kiểm tra claims, scope, audience, lưu trữ, thu hồi và phòng chống token bị đánh cắp hoặc phát lại.
+> **Context:** Master trust models and secure token lifecycles; distinguish JWTs, opaque tokens, access tokens, and refresh tokens in authentication, authorization, and OAuth 2.0/OIDC; issuance, claim validation, scopes, audience, storage, revocation, and preventing token theft or replay.
 
-## Mục tiêu dự án
+## Project Objectives
 
-Xây dựng một **Orders API** bằng Java và Spring Boot, dùng OAuth 2.0 Resource Server để xác thực access token JWT và Spring Method Security để bảo vệ từng thao tác nghiệp vụ.
+Build an **Orders API** with Java and Spring Boot, using OAuth 2.0 Resource Server to validate JWT access tokens and Spring Method Security to protect individual business operations.
 
-Khi hoàn thành, ứng dụng có hai endpoint:
+Upon completion, the application has two endpoints:
 
-- `GET /api/orders/{orderId}`: chỉ principal có scope `orders.read` và thuộc đúng tenant mới đọc được đơn hàng.
-- `POST /api/orders/{orderId}/cancel`: chỉ principal có scope `orders.cancel` và thuộc đúng tenant mới hủy được đơn hàng.
+- `GET /api/orders/{orderId}`: only principals with scope `orders.read` and belonging to the matching tenant can read the order.
+- `POST /api/orders/{orderId}/cancel`: only principals with scope `orders.cancel` and belonging to the matching tenant can cancel the order.
 
-Dự án cần chứng minh được các trường hợp:
+The project must prove the following cases:
 
-- Không có token: trả `401 Unauthorized`.
-- Token không hợp lệ, sai issuer hoặc audience: bị từ chối ở bước xác thực.
-- Token hợp lệ nhưng thiếu scope: trả `403 Forbidden`.
-- Token có scope nhưng tenant không sở hữu đơn hàng: trả `403 Forbidden`.
-- Token có đúng scope và tenant: thao tác được thực hiện.
-- Service được gọi qua Spring proxy để method security thực sự chạy.
+- No token: returns `401 Unauthorized`.
+- Invalid token, wrong issuer, or wrong audience: rejected at the authentication step.
+- Valid token missing scope: returns `403 Forbidden`.
+- Token with scope but tenant does not own the order: returns `403 Forbidden`.
+- Token with matching scope and tenant: operation succeeds.
+- Service is invoked through a Spring proxy so method security actually executes.
 
-Dự án dùng JWT để minh họa. Với opaque access token, có thể thay JWT decoder bằng introspection và giữ nguyên các quy tắc method authorization ở service layer.
+The project uses JWTs for illustration. With opaque access tokens, you can replace the JWT decoder with introspection while keeping the same method authorization rules at the service layer.
 
-## 1. Kiến trúc và luồng xử lý
+## 1. Architecture and Processing Flow
 
 ~~~mermaid
 flowchart TD
-    C["Client gửi Bearer access token"] --> F["Spring Security Filter Chain"]
+    C["Client sends Bearer access token"] --> F["Spring Security Filter Chain"]
     F --> V["JWT Decoder<br/>signature + issuer + audience + time"]
-    V -->|Hợp lệ| A["JwtAuthenticationToken<br/>subject + tenant + authorities"]
-    V -->|Không hợp lệ| X["401 Unauthorized"]
+    V -->|Valid| A["JwtAuthenticationToken<br/>subject + tenant + authorities"]
+    V -->|Invalid| X["401 Unauthorized"]
     A --> E["Orders Controller"]
     E --> M["OrderService Spring proxy"]
     M --> P["@PreAuthorize"]
     P --> S["Scope check"]
     P --> T["Tenant/object policy"]
-    S -->|Thiếu scope| D["403 Forbidden"]
-    T -->|Sai tenant| D
-    S -->|Đạt| T
-    T -->|Đạt| R["Repository + business logic"]
+    S -->|Missing scope| D["403 Forbidden"]
+    T -->|Wrong tenant| D
+    S -->|Pass| T
+    T -->|Pass| R["Repository + business logic"]
     R --> O["HTTP response"]
 ~~~
 
-Các lớp có trách nhiệm riêng:
+Each layer has distinct responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Authorization Server | Xác thực user/client và phát hành access token |
-| JWT decoder | Xác minh chữ ký, issuer, audience và thời hạn |
-| SecurityContext | Giữ principal và authorities đã được xác minh |
-| Controller | Nhận HTTP request và gọi service |
-| Method security | Kiểm tra scope và policy trước khi chạy nghiệp vụ |
-| OrderAccessPolicy | So khớp tenant trong token với tenant của đơn hàng |
-| Repository | Đọc và cập nhật dữ liệu |
-| Test suite | Chứng minh allow/deny ở cả HTTP và method layer |
+| Authorization Server | Authenticates users/clients and issues access tokens |
+| JWT decoder | Verifies signature, issuer, audience, and lifetime |
+| SecurityContext | Holds the verified principal and authorities |
+| Controller | Receives HTTP requests and delegates to services |
+| Method security | Evaluates scopes and policies before running business logic |
+| OrderAccessPolicy | Matches the tenant in the token against the order's tenant |
+| Repository | Reads and updates data |
+| Test suite | Proves allow/deny behavior at both HTTP and method layers |
 
-Method security là lớp authorization ở service. Nó không thay thế JWT validation, tenant membership hoặc kiểm tra trạng thái nghiệp vụ.
+Method security is an authorization layer at the service boundary. It does not replace JWT validation, tenant membership verification, or business state checks.
 
-## 2. Yêu cầu môi trường
+## 2. Environment Requirements
 
-- Java 17 trở lên.
-- Maven 3.9 trở lên.
+- Java 17 or higher.
+- Maven 3.9 or higher.
 - Spring Boot 3.x.
-- Một Authorization Server/OIDC Provider có thể phát hành JWT access token và công bố JWKS.
-- Một IDE hỗ trợ Java, hoặc terminal có Maven.
+- An Authorization Server/OIDC Provider capable of issuing JWT access tokens and publishing JWKS.
+- A Java-capable IDE, or a terminal with Maven.
 
-Các ví dụ dùng Spring Boot 3.5.0 và Spring Security do Spring Boot quản lý phiên bản. Nếu repository của bạn đã có version catalog hoặc parent POM riêng, hãy dùng phiên bản Spring Boot/Security được dự án hỗ trợ và giữ nguyên cấu hình tương đương.
+Examples use Spring Boot 3.5.0 and Spring Security versions managed by Spring Boot. If your repository already has a custom version catalog or parent POM, use the Spring Boot/Security versions supported by your project and keep the equivalent configuration.
 
-## 3. Khởi tạo project và dependency
+## 3. Initialize Project and Dependencies
 
-Tạo project Maven với cấu trúc:
+Create a Maven project with the structure:
 
 ~~~text
 token-method-security-lab/
@@ -99,7 +99,7 @@ token-method-security-lab/
             └── RequiredAudienceValidatorTest.java
 ~~~
 
-Tạo `pom.xml`:
+Create `pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -169,7 +169,7 @@ Tạo `pom.xml`:
 </project>
 ~~~
 
-Tạo application class:
+Create the application class:
 
 ~~~java
 package com.example.orders;
@@ -186,9 +186,9 @@ public class OrdersApplication {
 }
 ~~~
 
-## 4. Cấu hình issuer, audience và JWKS
+## 4. Configure Issuer, Audience, and JWKS
 
-Tạo `src/main/resources/application.yml`:
+Create `src/main/resources/application.yml`:
 
 ~~~yaml
 spring:
@@ -214,17 +214,17 @@ security:
     jwk-set-uri: https://auth.example.test/realms/orders-lab/protocol/openid-connect/certs
 ~~~
 
-Ba giá trị issuer, audience và JWKS URI là cấu hình mẫu. Khi chạy với Authorization Server thật, thay chúng bằng issuer và JWKS URI đã đăng ký, được xác minh từ cấu hình tin cậy. Không lấy JWKS URI từ claim hoặc header do request gửi lên.
+The three values—issuer, audience, and JWKS URI—are sample configurations. When running against a real Authorization Server, replace them with registered issuer and JWKS URIs verified from a trusted configuration source. Never read the JWKS URI from a claim or header sent by the request.
 
-- `issuer`: giá trị `iss` mà API chấp nhận.
-- `audience`: identifier của Orders API.
-- `jwk-set-uri`: endpoint chứa public keys để xác minh chữ ký JWT.
+- `issuer`: the `iss` value accepted by the API.
+- `audience`: identifier of the Orders API.
+- `jwk-set-uri`: endpoint containing public keys to verify JWT signatures.
 
-Không đưa client secret hoặc private key vào file cấu hình đã commit. Lab này dùng resource server xác minh access token; private signing key thuộc Authorization Server.
+Never put client secrets or private keys into committed configuration files. This lab uses a resource server verifying access tokens; the private signing key belongs to the Authorization Server.
 
-## 5. Bật Spring Method Security và kiểm tra JWT
+## 5. Enable Spring Method Security and Validate JWTs
 
-Tạo `RequiredAudienceValidator.java`:
+Create `RequiredAudienceValidator.java`:
 
 ~~~java
 package com.example.orders.config;
@@ -260,9 +260,9 @@ public final class RequiredAudienceValidator
 }
 ~~~
 
-Validator này yêu cầu audience của token chứa `orders-api`. Nó không tự xác minh chữ ký hoặc issuer; những kiểm tra đó được kết hợp trong decoder.
+This validator requires the token audience to contain `orders-api`. It does not verify signature or issuer by itself; those checks are combined in the decoder.
 
-Tạo `SecurityConfig.java`:
+Create `SecurityConfig.java`:
 
 ~~~java
 package com.example.orders.config;
@@ -298,8 +298,8 @@ public class SecurityConfig {
             )
             .oauth2ResourceServer(resourceServer -> resourceServer
                 .jwt(jwt -> {
-                    // Authorities từ scope sẽ được ánh xạ theo mặc định
-                    // thành SCOPE_<scope-name>.
+                    // Authorities from scopes are mapped by default
+                    // to SCOPE_<scope-name>.
                 })
             );
 
@@ -336,15 +336,15 @@ public class SecurityConfig {
 }
 ~~~
 
-`@EnableMethodSecurity` bật các interceptor cho `@PreAuthorize`, `@PostAuthorize` và các annotation method security khác. `JwtValidators.createDefaultWithIssuer` kiểm tra issuer và các validator thời gian mặc định; `RequiredAudienceValidator` bổ sung kiểm tra audience.
+`@EnableMethodSecurity` enables interceptors for `@PreAuthorize`, `@PostAuthorize`, and other method security annotations. `JwtValidators.createDefaultWithIssuer` checks the issuer and default time validators; `RequiredAudienceValidator` adds audience validation.
 
-Cấu hình `STATELESS` phù hợp với API dùng bearer access token và không dựa vào session cookie. Nếu ứng dụng dùng cookie authentication hoặc browser session, cần đánh giá CSRF theo kiến trúc thực tế trước khi tắt bảo vệ CSRF.
+The `STATELESS` configuration suits APIs using bearer access tokens rather than session cookies. If the application uses cookie authentication or browser sessions, evaluate CSRF according to the actual architecture before disabling CSRF protection.
 
-Trong cấu hình trên, scope claim được Spring Resource Server ánh xạ thành authority có prefix `SCOPE_`. Ví dụ `orders.read` trở thành `SCOPE_orders.read`.
+In the configuration above, the `scope` claim is mapped by Spring Resource Server into authorities prefixed with `SCOPE_`. For example, `orders.read` becomes `SCOPE_orders.read`.
 
-## 6. Tạo dữ liệu đơn hàng
+## 6. Create Order Data
 
-Tạo `OrderEntity.java`:
+Create `OrderEntity.java`:
 
 ~~~java
 package com.example.orders.order;
@@ -394,7 +394,7 @@ public class OrderEntity {
 }
 ~~~
 
-Tạo `OrderRepository.java`:
+Create `OrderRepository.java`:
 
 ~~~java
 package com.example.orders.order;
@@ -406,7 +406,7 @@ public interface OrderRepository
 }
 ~~~
 
-Tạo response DTO `OrderResponse.java`:
+Create response DTO `OrderResponse.java`:
 
 ~~~java
 package com.example.orders.order;
@@ -426,11 +426,11 @@ public record OrderResponse(
 }
 ~~~
 
-Trong ứng dụng thực tế, không nhất thiết trả tenant ID ra response. DTO ở đây giữ field để bài lab dễ quan sát dữ liệu test; có thể bỏ field này nếu API contract không cần công khai tenant.
+In a real application, it is not always necessary to return the tenant ID in the response. The DTO here keeps the field so the lab makes test data easy to observe; remove this field if the API contract does not need to expose the tenant.
 
-## 7. Viết tenant access policy
+## 7. Write the Tenant Access Policy
 
-Tạo `OrderAccessPolicy.java`:
+Create `OrderAccessPolicy.java`:
 
 ~~~java
 package com.example.orders.security;
@@ -486,15 +486,15 @@ public class OrderAccessPolicy {
 }
 ~~~
 
-Policy chỉ đọc `tenant_id` từ `JwtAuthenticationToken` do resource server tạo sau khi token được xác minh. Nó không tin `X-Tenant-Id`, query parameter hoặc tenant ID trong request body.
+The policy reads `tenant_id` solely from the `JwtAuthenticationToken` created by the resource server after the token is verified. It does not trust `X-Tenant-Id`, query parameters, or a tenant ID in the request body.
 
-Trong hệ thống nhiều tenant thật, cần xác minh membership và trạng thái tenant theo policy. Nếu user có thể thuộc nhiều tenant, claim phải thể hiện tenant context đã được chọn hợp lệ hoặc service phải tra membership server-side. Khi không thể xác minh tenant, policy trả `false` để từ chối.
+In real multi-tenant systems, membership and tenant status must be verified per policy. If a user can belong to multiple tenants, the claim must represent a validly selected tenant context or the service must look up membership server-side. When the tenant cannot be verified, the policy returns `false` to deny access.
 
-Ví dụ này truy vấn tenant của order để minh họa. Với dữ liệu lớn, có thể tối ưu bằng repository query có tenant predicate và transaction phù hợp, miễn tenant ID vẫn đến từ Authentication đã xác minh.
+This example queries the order's tenant for illustration. For large datasets, optimize with repository queries containing a tenant predicate and appropriate transactions, provided the tenant ID still comes from the verified `Authentication`.
 
-## 8. Bảo vệ nghiệp vụ tại OrderService
+## 8. Protect Business Logic in OrderService
 
-Tạo `OrderService.java`:
+Create `OrderService.java`:
 
 ~~~java
 package com.example.orders.order;
@@ -552,18 +552,18 @@ public class OrderService {
 }
 ~~~
 
-Hai phương thức có hai điều kiện độc lập:
+Both methods enforce two independent conditions:
 
-- `hasAuthority(...)` kiểm tra scope của access token.
-- `@orderAccess.canAccess(...)` kiểm tra tenant của principal với tenant của order.
+- `hasAuthority(...)` verifies the access token's scope.
+- `@orderAccess.canAccess(...)` verifies the principal's tenant against the order's tenant.
 
-`@P("orderId")` giúp SpEL nhận diện tên tham số method ổn định. Có thể dùng compiler option `-parameters` theo quy ước của dự án, nhưng cần bảo đảm parameter name được giữ trong bytecode.
+`@P("orderId")` helps SpEL resolve the method parameter name reliably. You can use the `-parameters` compiler option per project conventions, provided parameter names are preserved in bytecode.
 
-Method security hoạt động khi lời gọi đi qua Spring proxy. Controller sẽ inject `OrderService` từ Spring context nên lời gọi đi qua proxy. Không tự tạo service bằng `new` hoặc gọi method được bảo vệ qua self-invocation trong cùng bean.
+Method security works when calls pass through a Spring proxy. The controller injects `OrderService` from the Spring context so calls pass through the proxy. Never instantiate the service with `new` or invoke protected methods via self-invocation within the same bean.
 
-## 9. Tạo REST controller
+## 9. Create the REST Controller
 
-Tạo `OrderController.java`:
+Create `OrderController.java`:
 
 ~~~java
 package com.example.orders.order;
@@ -600,11 +600,11 @@ public class OrderController {
 }
 ~~~
 
-Controller không tự đọc scope hoặc tenant header. Nó chuyển request tới service đã được bảo vệ bằng method security. Cách này giúp các caller khác như message consumer hoặc service nội bộ có thể dùng cùng policy nếu cũng gọi bean qua proxy và cung cấp Authentication phù hợp.
+The controller does not read scopes or tenant headers itself. It forwards the request to the service protected by method security. This allows other callers such as message consumers or internal services to share the same policy if they also invoke the bean through the proxy with an appropriate `Authentication`.
 
-## 10. Viết kiểm thử endpoint security
+## 10. Write Endpoint Security Tests
 
-Dùng `MockMvc` và Spring Security Test để tạo JWT Authentication giả trong request. Tạo `OrderEndpointSecurityTest.java`:
+Use `MockMvc` and Spring Security Test to construct a simulated JWT `Authentication` on the request. Create `OrderEndpointSecurityTest.java`:
 
 ~~~java
 package com.example.orders;
@@ -734,11 +734,11 @@ class OrderEndpointSecurityTest {
 }
 ~~~
 
-Các test trên xác nhận filter chain, controller và method security phối hợp đúng với Authentication được dựng cho test. Chúng không xác minh chữ ký JWT thật vì `jwt()` tạo Authentication giả và bỏ qua decoder/JWKS.
+These tests verify that the filter chain, controller, and method security work together with a test-constructed `Authentication`. They do not verify real JWT signatures because `jwt()` creates a simulated `Authentication` and bypasses the decoder/JWKS.
 
-## 11. Kiểm thử audience validator
+## 11. Test the Audience Validator
 
-Tạo `RequiredAudienceValidatorTest.java`:
+Create `RequiredAudienceValidatorTest.java`:
 
 ~~~java
 package com.example.orders;
@@ -803,23 +803,23 @@ class RequiredAudienceValidatorTest {
 }
 ~~~
 
-Unit test này kiểm tra riêng audience validator. Để kiểm tra issuer, chữ ký và thời hạn, cần test decoder với JWT được ký bằng test key hoặc một Authorization Server test. Không dùng `jwt()` postprocessor để kết luận decoder đã xác minh token thật.
+This unit test validates the audience validator in isolation. To verify issuer, signature, and lifetime, test the decoder with JWTs signed by a test key or a test Authorization Server. Never use the `jwt()` post-processor to conclude that the decoder validated a real token.
 
-## 12. Chạy project và gọi API
+## 12. Run the Project and Call the API
 
-Chạy test:
+Run the tests:
 
 ~~~bash
 mvn test
 ~~~
 
-Chạy ứng dụng:
+Run the application:
 
 ~~~bash
 mvn spring-boot:run
 ~~~
 
-Để gọi API thật, cần có Authorization Server phù hợp với `issuer`, `audience` và JWKS URI trong cấu hình. Tạo access token có các claim tương đương:
+To call the real API, you need an Authorization Server matching the `issuer`, `audience`, and JWKS URI in the configuration. Issue an access token with equivalent claims:
 
 ~~~json
 {
@@ -832,9 +832,9 @@ mvn spring-boot:run
 }
 ~~~
 
-Đây là payload minh họa, không phải token có thể sử dụng. Token thật phải được Authorization Server ký và resource server xác minh.
+This is an illustrative payload, not a usable token. Real tokens must be signed by the Authorization Server and verified by the resource server.
 
-Gọi endpoint bằng access token thật:
+Call the endpoint with a real access token:
 
 ~~~bash
 curl -i \
@@ -842,7 +842,7 @@ curl -i \
   http://localhost:8080/api/orders/order-a1
 ~~~
 
-Hủy đơn hàng:
+Cancel the order:
 
 ~~~bash
 curl -i -X POST \
@@ -850,87 +850,87 @@ curl -i -X POST \
   http://localhost:8080/api/orders/order-a1/cancel
 ~~~
 
-Không đưa token thật vào source code, shell history, ticket hoặc log chia sẻ. Nếu dùng terminal tương tác, hãy lấy token từ secret manager hoặc công cụ đăng nhập an toàn.
+Never put real tokens into source code, shell history, tickets, or shared logs. If using an interactive terminal, obtain tokens from a secret manager or secure login tool.
 
-## 13. Bảng kết quả mong đợi
+## 13. Expected Results Table
 
-| Request | Token scope | Tenant claim | Order tenant | Kết quả |
+| Request | Token Scope | Tenant Claim | Order Tenant | Result |
 |---|---|---|---|---|
 | GET order-a1 | orders.read | tenant-a | tenant-a | 200 |
 | GET order-b1 | orders.read | tenant-a | tenant-b | 403 |
 | GET order-a1 | profile.read | tenant-a | tenant-a | 403 |
-| GET order-a1 | orders.read | thiếu | tenant-a | 403 |
+| GET order-a1 | orders.read | missing | tenant-a | 403 |
 | POST cancel order-a1 | orders.cancel | tenant-a | tenant-a | 200 |
 | POST cancel order-a1 | orders.read | tenant-a | tenant-a | 403 |
-| GET order-a1 | Không có token | — | tenant-a | 401 |
-| GET order-a1 | JWT sai issuer/audience/chữ ký | tenant-a | tenant-a | 401 |
+| GET order-a1 | No token | — | tenant-a | 401 |
+| GET order-a1 | JWT with wrong issuer/audience/signature | tenant-a | tenant-a | 401 |
 
-Ở lab này, request sai tenant trả 403. API khác có thể chọn 404 để hạn chế tiết lộ resource có tồn tại; nếu chọn cách đó, hãy giữ hành vi nhất quán cho resource ngoài tenant và resource không tồn tại.
+In this lab, wrong-tenant requests return 403. Other APIs may choose 404 to minimize leaking resource existence; if choosing that approach, maintain consistent behavior between out-of-tenant resources and nonexistent resources.
 
-## 14. Những lỗi cần chủ động thử
+## 14. Pitfalls to Actively Test
 
-### Chỉ bảo vệ controller
+### Protecting Only the Controller
 
-Nếu chỉ thêm kiểm tra ở controller, một message consumer hoặc service khác có thể gọi trực tiếp service và bỏ qua kiểm soát. Đặt `@PreAuthorize` ở service method giúp mọi lời gọi đi qua Spring proxy chịu cùng policy.
+If checks are placed only in the controller, a message consumer or another service can invoke the service directly and bypass controls. Placing `@PreAuthorize` on service methods ensures every call routed through the Spring proxy enforces the same policy.
 
-### Tự tạo service bằng new
+### Instantiating the Service with `new`
 
-Nếu test khởi tạo `new OrderService(repository)`, method security interceptor không chạy. Test phải inject Spring-managed bean hoặc đi qua HTTP endpoint như project này.
+If a test creates `new OrderService(repository)`, the method security interceptor will not run. Tests must inject the Spring-managed bean or go through HTTP endpoints as shown in this project.
 
-### Self-invocation
+### Self-Invocation
 
-Một method trong cùng bean gọi `this.otherProtectedMethod()` có thể không đi qua proxy. Chuyển method được bảo vệ sang bean riêng hoặc tổ chức lời gọi qua Spring proxy.
+A method inside the same bean calling `this.otherProtectedMethod()` can bypass the proxy. Move protected methods into a separate bean or structure calls so they pass through the Spring proxy.
 
-### Tin tenant header
+### Trusting Tenant Headers
 
-Thử gửi `X-Tenant-Id: tenant-b` trong khi JWT mang `tenant_id=tenant-a`. Policy của lab không đọc header nên request vẫn chỉ được đánh giá theo tenant claim đã xác minh.
+Try sending `X-Tenant-Id: tenant-b` while the JWT carries `tenant_id=tenant-a`. The lab's policy ignores headers, so the request is still evaluated strictly by the verified tenant claim.
 
-### Bỏ audience validator
+### Removing the Audience Validator
 
-Tạm bỏ `RequiredAudienceValidator`, sau đó gửi token có issuer và chữ ký hợp lệ nhưng audience dành cho API khác. Test decoder phải phát hiện lỗi cấu hình này. Không để thay đổi thử nghiệm được đưa vào production.
+Temporarily remove `RequiredAudienceValidator`, then send a token with a valid issuer and signature whose audience targets another API. Decoder tests must catch this misconfiguration. Never let test-only modifications reach production.
 
-### Nhầm role và scope
+### Confusing Roles and Scopes
 
-`SCOPE_orders.read` là authority được ánh xạ từ scope. `ROLE_ORDER_MANAGER` là authority theo convention role. Không dùng `hasRole('SCOPE_orders.read')` hoặc tự thêm `ROLE_` vào scope.
+`SCOPE_orders.read` is an authority mapped from a scope. `ROLE_ORDER_MANAGER` is an authority following role convention. Never use `hasRole('SCOPE_orders.read')` or prepend `ROLE_` to scopes.
 
-### Dùng ID token thay access token
+### Using an ID Token Instead of an Access Token
 
-ID token thường có audience là OIDC client. Orders API phải từ chối token không có audience `orders-api` và chỉ chấp nhận access token theo profile đã cấu hình.
+ID tokens typically carry the OIDC client as their audience. The Orders API must reject tokens lacking the `orders-api` audience and accept only access tokens matching the configured profile.
 
-## 15. Mở rộng dự án
+## 15. Extending the Project
 
-Sau khi các test cơ bản chạy thành công, có thể mở rộng theo các hướng:
+Once the baseline tests pass, you can extend along these directions:
 
-1. **Role claim:** thêm `roles: ["ORDER_MANAGER"]`, viết converter ánh xạ thành `ROLE_ORDER_MANAGER` và yêu cầu cả scope lẫn role cho thao tác hủy.
-2. **Membership lookup:** kiểm tra user còn thuộc tenant trong database hoặc policy service thay vì chỉ dựa vào tenant claim snapshot.
-3. **Opaque token:** thay JWT decoder bằng `OpaqueTokenIntrospector`, kiểm tra `active`, issuer, audience và scope từ introspection response.
-4. **Token revocation:** thêm test khi access token hoặc session bị thu hồi; xác định cache TTL và SLA propagation.
-5. **Token exchange:** để Orders Service lấy token mới dành cho Inventory API với audience `inventory-api` và scope `inventory.read`.
-6. **Audit:** ghi event allow/deny với subject reference được pseudonymize; không ghi raw token hoặc Authorization header.
-7. **Database isolation:** bổ sung tenant predicate hoặc PostgreSQL Row-Level Security để có lớp bảo vệ dữ liệu ở database.
-8. **Concurrency:** chạy request tenant A và tenant B đồng thời để phát hiện rò rỉ SecurityContext hoặc tenant context.
+1. **Role claim:** add `roles: ["ORDER_MANAGER"]`, write a converter mapping it to `ROLE_ORDER_MANAGER`, and require both scope and role for cancellations.
+2. **Membership lookup:** verify that the user still belongs to the tenant in a database or policy service rather than relying solely on a tenant claim snapshot.
+3. **Opaque token:** replace the JWT decoder with `OpaqueTokenIntrospector`, validating `active`, issuer, audience, and scopes from the introspection response.
+4. **Token revocation:** add tests for when an access token or session is revoked; define cache TTL and propagation SLA.
+5. **Token exchange:** enable Orders Service to obtain a new token for Inventory API with audience `inventory-api` and scope `inventory.read`.
+6. **Audit:** log allow/deny events with pseudonymized subject references; never log raw tokens or Authorization headers.
+7. **Database isolation:** add tenant predicates or PostgreSQL Row-Level Security as a database-layer defense.
+8. **Concurrency:** run concurrent requests for tenant A and tenant B to detect SecurityContext or tenant context leaks.
 
-Khi thêm role claim, hãy giữ semantics tách biệt: scope xác định capability của API; role thể hiện trách nhiệm nghiệp vụ; tenant và object policy xác định phạm vi dữ liệu.
+When adding role claims, keep semantics distinct: scopes define API capabilities; roles represent business responsibilities; tenant and object policies define data boundaries.
 
-## 16. Tiêu chí hoàn thành
+## 16. Completion Criteria
 
-- [ ] Ứng dụng khởi động và cấu hình Resource Server.
-- [ ] JWT decoder xác minh chữ ký, issuer, audience và thời gian.
-- [ ] `@EnableMethodSecurity` được bật.
-- [ ] `GET` yêu cầu `SCOPE_orders.read`.
-- [ ] `POST cancel` yêu cầu `SCOPE_orders.cancel`.
-- [ ] Tenant policy đọc tenant từ Authentication đã xác minh.
-- [ ] Tenant A không đọc hoặc hủy order thuộc tenant B.
-- [ ] Test không token trả 401.
-- [ ] Test thiếu scope hoặc sai tenant trả 403.
-- [ ] Test hợp lệ trả dữ liệu hoặc cập nhật trạng thái đúng.
-- [ ] Test ghi rõ `jwt()` postprocessor bỏ qua chữ ký/JWKS validation.
-- [ ] Không log raw access token, refresh token hoặc secret.
+- [ ] Application starts and configures Resource Server.
+- [ ] JWT decoder verifies signature, issuer, audience, and timestamps.
+- [ ] `@EnableMethodSecurity` is enabled.
+- [ ] `GET` requires `SCOPE_orders.read`.
+- [ ] `POST cancel` requires `SCOPE_orders.cancel`.
+- [ ] Tenant policy reads the tenant from the verified `Authentication`.
+- [ ] Tenant A cannot read or cancel orders belonging to tenant B.
+- [ ] Missing-token test returns 401.
+- [ ] Missing-scope or wrong-tenant tests return 403.
+- [ ] Valid tests return data or update status accurately.
+- [ ] Tests explicitly note that the `jwt()` post-processor skips signature/JWKS validation.
+- [ ] Never log raw access tokens, refresh tokens, or secrets.
 
-## 17. Tổng kết
+## 17. Summary
 
-Dự án đã kết hợp xác thực JWT ở Spring Security Resource Server với authorization ở service layer bằng `@PreAuthorize`. JWT decoder kiểm tra chữ ký, issuer, audience và thời hạn; Spring ánh xạ scope thành authority; `OrderAccessPolicy` kiểm tra tenant; `OrderService` thực thi nghiệp vụ sau khi mọi điều kiện được đáp ứng.
+This project combined JWT verification in Spring Security Resource Server with service-layer authorization using `@PreAuthorize`. The JWT decoder validates signature, issuer, audience, and lifetime; Spring maps scopes into authorities; `OrderAccessPolicy` checks the tenant; and `OrderService` executes business logic only after all conditions pass.
 
-Điểm quan trọng là method security phải chạy qua Spring proxy và kiểm tra quyền trên tài nguyên cụ thể. Một token có chữ ký hợp lệ hoặc có scope phù hợp vẫn không được đọc dữ liệu của tenant khác. Bộ test cần phân biệt rõ kiểm thử method authorization bằng JWT giả với kiểm thử decoder bằng JWT ký thật.
+The key point is that method security must execute through a Spring proxy and check permissions on the specific resource. A token with a valid signature or matching scope must still never read another tenant's data. The test suite must clearly distinguish method authorization tests using simulated JWTs from decoder tests using real signed JWTs.
 
-**Kết quả cần đạt:** endpoint chỉ thực hiện nghiệp vụ khi access token đến từ issuer tin cậy, dành cho đúng audience, còn hiệu lực, có scope cần thiết và principal được phép thao tác trên đúng tenant/resource.
+**Expected outcome:** endpoints execute business logic only when the access token comes from a trusted issuer, targets the right audience, is within its validity window, carries the required scope, and the principal is authorized to operate on that exact tenant/resource.

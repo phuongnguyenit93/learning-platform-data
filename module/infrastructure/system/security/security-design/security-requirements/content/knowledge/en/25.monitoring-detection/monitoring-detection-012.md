@@ -1,168 +1,168 @@
 # Security dashboard
 
-## 1. Dashboard bảo mật cần trả lời điều gì?
+## 1. What must a security dashboard answer?
 
-Security dashboard là giao diện tổng hợp trạng thái bảo mật, tín hiệu phát hiện và tình trạng xử lý để người có trách nhiệm đưa ra quyết định. Giá trị của dashboard nằm ở việc giúp người dùng xác định **rủi ro nào cần chú ý, bằng chứng có đáng tin không, ai cần hành động và hành động trong thời hạn nào**.
+A security dashboard is an interface aggregating security posture, detection signals, and handling status so accountable people can make decisions. Its value lies in helping users determine **which risks need attention, whether evidence is trustworthy, who must act, and within what timeframe**.
 
-Trong chương **Monitoring và detection** của module yêu cầu bảo mật, mục tiêu không dừng ở việc chọn biểu đồ. Người đặc tả cần chuyển mục tiêu an toàn thông tin và mô hình đe dọa thành các yêu cầu cụ thể, đo được, kiểm chứng được đối với dữ liệu, chỉ số, quyền truy cập và hành vi của dashboard.
+In the **Monitoring and Detection** chapter of the security requirements module, the goal does not stop at picking charts. Specifiers must translate security objectives and threat models into concrete, measurable, verifiable requirements for dashboard data, metrics, access permissions, and behavior.
 
-Một màn hình có nhiều số liệu vẫn có thể dẫn đến quyết định sai nếu:
+A screen packed with numbers can still drive wrong decisions if:
 
-- Tổng số cảnh báo giảm vì nguồn log bị mất, nhưng màn hình lại hiển thị màu xanh.
-- Hai cảnh báo cho cùng một sự kiện bị đếm thành hai sự cố độc lập.
-- Người quản trị chỉ nhìn thấy tenant của mình ở bảng chi tiết, nhưng biểu đồ tổng hợp lại chứa dữ liệu tenant khác.
-- Chỉ số phản ứng nhanh lên vì những sự cố chưa xử lý bị loại khỏi mẫu tính.
-- Người xem biết có vấn đề nhưng không biết ai chịu trách nhiệm hoặc mở hồ sơ xử lý ở đâu.
+- Total alert counts drop because a log source died, yet the screen stays green.
+- Two alerts for the same event are counted as two independent incidents.
+- An administrator sees only their tenant in detail tables, yet summary charts include other tenants' data.
+- Response-time metrics look faster because unhandled incidents were excluded from the sample.
+- Viewers see an issue exists without knowing who owns it or where to open the case.
 
-Vì vậy, dashboard phải được đặc tả như một phần của hệ thống kiểm soát bảo mật: có đầu vào, quy tắc tính toán, giới hạn độ tin cậy, quyền truy cập và tiêu chí nghiệm thu.
+Therefore, dashboards must be specified as part of security controls: with inputs, calculation rules, trustworthiness bounds, access controls, and acceptance criteria.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Liên kết từng thành phần dashboard với rủi ro và quyết định cần hỗ trợ.
-2. Định nghĩa chỉ số có đơn vị, mẫu số, phạm vi và quy tắc xử lý dữ liệu thiếu.
-3. Viết yêu cầu về độ mới, độ đầy đủ và tính nhất quán của dữ liệu.
-4. Đặc tả phân quyền, bảo vệ dữ liệu và nhật ký kiểm toán cho dashboard.
-5. Xây dựng tiêu chí kiểm thử cho trạng thái bình thường, trạng thái suy giảm và truy cập trái quyền.
+1. Link each dashboard component to risks and decisions to support.
+2. Define metrics with units, denominators, scopes, and missing-data rules.
+3. Write requirements for data freshness, completeness, and consistency.
+4. Specify authorization, data protection, and audit logging for dashboards.
+5. Construct test criteria for normal states, degraded states, and unauthorized access.
 
-## 2. Phân biệt dashboard, detection và điều phối xử lý
+## 2. Distinguishing dashboards, detection, and handling coordination
 
-Các thành phần này có liên hệ nhưng đảm nhiệm những trách nhiệm khác nhau:
+These components interconnect yet hold distinct responsibilities:
 
-| Thành phần | Trách nhiệm chính | Câu hỏi điển hình |
+| Component | Primary responsibility | Typical question |
 |---|---|---|
-| Thu thập và lưu trữ sự kiện | Nhận, chuẩn hóa, giữ bằng chứng theo chính sách | Sự kiện nào đã xảy ra và nguồn có gửi đầy đủ không? |
-| Detection | Đánh giá sự kiện theo quy tắc hoặc mô hình để tạo phát hiện | Hành vi này có dấu hiệu vi phạm hay tấn công không? |
-| Dashboard | Tổng hợp và trình bày bằng chứng phục vụ quyết định | Rủi ro nào đang tồn tại, dữ liệu có mới không và cần làm gì? |
-| Thông báo và điều phối | Chuyển tín hiệu đến người trực, quản lý phân công và thời hạn | Ai phải nhận và xác nhận xử lý? |
-| Quản lý sự cố | Theo dõi điều tra, khống chế, phục hồi và kết luận | Vấn đề được giải quyết ra sao và còn việc gì tồn đọng? |
+| Event collection and storage | Ingest, normalize, and retain evidence per policy | Which events occurred, and are sources sending completely? |
+| Detection | Evaluate events against rules or models to emit detections | Does this behavior show signs of violation or attack? |
+| Dashboard | Aggregate and present evidence to support decisions | Which risks exist, is data fresh, and what needs doing? |
+| Notification and coordination | Route signals to on-call teams, manage assignments and deadlines | Who must receive and acknowledge handling? |
+| Incident management | Track investigation, containment, recovery, and closure | How was the issue resolved, and what remains open? |
 
-Một dashboard có thể cung cấp thao tác xác nhận, phân công hoặc mở hồ sơ sự cố. Nếu có, các thao tác đó cần yêu cầu phân quyền và kiểm toán riêng. Việc một cảnh báo xuất hiện trên dashboard không chứng minh rằng người trực đã nhận thông báo, cũng không chứng minh rằng sự cố đã được xử lý.
+A dashboard may offer actions to acknowledge, assign, or open incident cases. If so, those actions need separate authorization and audit requirements. An alert appearing on a dashboard neither proves an on-call responder received notification nor proves the incident is handled.
 
-Tương tự, dashboard hiển thị ít cảnh báo không đủ để kết luận hệ thống an toàn. Có thể chưa có hành vi đáng ngờ, nhưng cũng có thể detection không bao phủ rủi ro hoặc chuỗi thu thập đang hỏng.
+Similarly, a dashboard showing few alerts is insufficient to conclude the system is safe. There may be no suspicious activity, or detection may miss risks, or the collection pipeline may be broken.
 
-## 3. Bắt đầu từ rủi ro và quyết định
+## 3. Starting from risks and decisions
 
-Giả sử một nền tảng SaaS phục vụ nhiều tenant, có tài khoản quản trị, API xuất dữ liệu và dịch vụ quản lý khóa. Mô hình đe dọa đã xác định các rủi ro sau:
+Suppose a multi-tenant SaaS platform has admin accounts, data-export APIs, and a key-management service. Threat modeling identified these risks:
 
-| Rủi ro | Bằng chứng cần quan sát | Quyết định dashboard cần hỗ trợ |
+| Risk | Evidence to observe | Decisions the dashboard must support |
 |---|---|---|
-| Chiếm đoạt tài khoản quản trị | Chuỗi đăng nhập đáng ngờ, thay đổi MFA, phiên có đặc quyền | Điều tra tài khoản nào trước; có cần khống chế phiên không? |
-| Lạm dụng quyền xuất dữ liệu | Tác vụ xuất bất thường và kết quả thực thi | Có cần dừng tác vụ, xác minh mục đích hoặc mở sự cố không? |
-| Thay đổi đặc quyền ngoài quy trình | Sự kiện cấp quyền, người thực hiện, hồ sơ phê duyệt | Thay đổi nào cần được xác minh hoặc thu hồi? |
-| Mất khả năng quan sát | Heartbeat, lỗi thu thập, độ trễ, nguồn bắt buộc bị thiếu | Đang có khoảng mù ở đâu và đội nào phải phục hồi nguồn? |
-| Phản ứng chậm với sự cố | Mốc phát hiện, phân công, xác nhận và khống chế | Hồ sơ nào đã vượt thời hạn và cần được nâng cấp xử lý? |
+| Admin account takeover | Suspicious login streaks, MFA edits, privileged sessions | Which account to investigate first; whether sessions need containment? |
+| Abuse of export privileges | Anomalous export jobs and execution outcomes | Whether to halt jobs, verify purpose, or open incidents? |
+| Out-of-band privilege changes | Privilege-grant events, actors, approval records | Which changes need verification or revocation? |
+| Loss of observability | Heartbeats, collection errors, lag, missing mandatory sources | Where blind spots exist, and which team must restore sources? |
+| Slow incident response | Detection, assignment, acknowledgment, and containment timestamps | Which cases exceeded deadlines and require escalation? |
 
-Mỗi thành phần trên màn hình nên có câu trả lời rõ cho bốn câu hỏi:
+Every element on screen should clearly answer four questions:
 
-1. **Hỗ trợ rủi ro nào?** Liên kết đến mã rủi ro hoặc kịch bản đe dọa.
-2. **Ai sử dụng?** Người trực vận hành bảo mật, chủ dịch vụ, quản trị tenant hay người quản lý.
-3. **Hỗ trợ hành động nào?** Điều tra, khôi phục nguồn, phân công hoặc đánh giá ưu tiên.
-4. **Dựa vào bằng chứng gì?** Nguồn dữ liệu, quy tắc tính và giới hạn quan sát.
+1. **Which risk does it support?** Link to risk IDs or threat scenarios.
+2. **Who uses it?** On-call SOC analysts, service owners, tenant admins, or security managers.
+3. **Which action does it support?** Investigation, source recovery, assignment, or triage prioritization.
+4. **On what evidence?** Data sources, calculation rules, and observation bounds.
 
-Nếu không xác định được quyết định cần hỗ trợ, chỉ số đó thường chưa đủ cơ sở để trở thành yêu cầu bắt buộc.
+If you cannot name the decision supported, that metric usually lacks justification to become a mandatory requirement.
 
-## 4. Xác định người dùng và phạm vi quan sát
+## 4. Defining users and observation scope
 
-Không phải mọi vai trò đều cần cùng một màn hình hay cùng mức chi tiết.
+Not all roles need the same views or detail levels.
 
-| Vai trò | Nội dung cần thấy | Giới hạn điển hình |
+| Role | What they need to see | Typical restrictions |
 |---|---|---|
-| Nhân sự SOC đang trực | Phát hiện cần xử lý, tuổi cảnh báo, mức ưu tiên, sức khỏe nguồn | Chỉ truy cập phạm vi tổ chức và tenant được giao |
-| Chủ dịch vụ | Rủi ro, nguồn lỗi, công việc quá hạn của dịch vụ mình | Không mặc nhiên xem dữ liệu dịch vụ khác |
-| Quản trị tenant | Tín hiệu và trạng thái xử lý thuộc tenant mình | Không được suy ra số liệu của tenant khác |
-| Người quản lý bảo mật | Xu hướng, mức bao phủ, tiến độ khắc phục và tồn đọng | Dữ liệu tổng hợp; xem chi tiết nhạy cảm cần quyền riêng |
-| Kiểm toán viên | Bằng chứng lịch sử, định nghĩa chỉ số và dấu vết thay đổi | Quyền đọc giới hạn thời gian, không có quyền điều hành |
+| On-call SOC staff | Actionable detections, alert age, priority, source health | Access restricted to assigned organizations and tenants |
+| Service owner | Risks, broken sources, overdue items for their service | Do not view other services' data by default |
+| Tenant admin | Signals and handling statuses for their tenant | Must not infer figures belonging to other tenants |
+| Security manager | Trends, coverage, remediation progress, and backlogs | Aggregated data; sensitive detail requires separate permission |
+| Auditor | Historical evidence, metric definitions, and change trails | Time-bounded read access, no operational control rights |
 
-Phạm vi phải áp dụng đồng nhất cho số tổng, biểu đồ, bộ lọc, danh sách gợi ý, dữ liệu tải xuống và trang chi tiết. Che một cột trên giao diện không tạo ra ranh giới phân quyền nếu API vẫn trả dữ liệu đó.
+Scope must apply uniformly across totals, charts, filters, autocomplete suggestions, downloaded files, and detail pages. Hiding a UI column creates no authorization boundary if APIs still return that data.
 
-Ngoài vai trò, cần xác định môi trường được quan sát. Số liệu production, staging và môi trường thử nghiệm không nên được trộn mà thiếu nhãn hoặc bộ lọc rõ ràng. Các tín hiệu từ diễn tập cũng cần được nhận diện để không làm sai đánh giá vận hành thực tế.
+Beyond roles, define observed environments. Production, staging, and test metrics must not mix without explicit labels or filters. Drill signals must also be identifiable so they do not skew real operational evaluations.
 
-## 5. Thiết kế các lớp thông tin
+## 5. Designing information layers
 
-Một bố cục hữu ích thường gồm các lớp sau, được điều chỉnh theo vai trò:
+A useful layout typically comprises these layers, tailored by role:
 
-### 5.1. Phạm vi và chất lượng dữ liệu
+### 5.1. Scope and data quality
 
-Hiển thị tổ chức, tenant, môi trường, dịch vụ, cửa sổ thời gian, múi giờ, thời điểm tính gần nhất và trạng thái dữ liệu. Người xem cần thấy ngay mình đang nhìn phạm vi nào và dữ liệu có đủ mới để hành động hay không.
+Display organization, tenant, environment, service, time window, time zone, last computation timestamp, and data status. Viewers must immediately see which scope they are viewing and whether data is fresh enough for action.
 
-Thông báo “cập nhật lúc 10:05” phải nói rõ đó là lúc giao diện tải lại, lúc phép tổng hợp hoàn tất hay lúc nguồn gửi dữ liệu. Ba mốc này có ý nghĩa khác nhau.
+Saying "updated at 10:05" must clarify whether that was UI refresh time, aggregation completion time, or when sources last sent data. Those three timestamps carry different meanings.
 
-### 5.2. Những việc cần hành động
+### 5.2. Actionable items
 
-Ưu tiên các phát hiện đang mở, chưa được phân công, vượt hạn hoặc có ảnh hưởng lớn. Mỗi dòng cần đủ ngữ cảnh để định tuyến công việc: loại rủi ro, đối tượng bị ảnh hưởng, người phụ trách, tuổi phát hiện, thời hạn và liên kết đến hồ sơ.
+Prioritize open, unassigned, overdue, or high-impact detections. Each row needs enough context to route work: risk category, affected entity, owner, detection age, deadline, and case links.
 
-Mức độ nghiêm trọng của phát hiện và mức ưu tiên xử lý nên được phân biệt nếu tổ chức dùng cả hai. Mức ưu tiên có thể còn phụ thuộc vào độ quan trọng của tài sản và trạng thái khai thác. Dashboard phải sử dụng cùng định nghĩa với hệ thống xử lý, tránh tự tính một mức khác mà không công bố quy tắc.
+Separate detection severity from handling priority if the organization uses both. Priority may also depend on asset criticality and exploitation status. Dashboards must share definitions with handling systems rather than inventing undisclosed priority scales.
 
-### 5.3. Tình trạng kiểm soát và độ bao phủ
+### 5.3. Control posture and coverage
 
-Cho biết tài sản nào đã có nguồn sự kiện, nguồn nào đang khỏe, detection nào hoạt động và khoảng mù nào chưa được xử lý. Không gộp mọi dạng bao phủ thành một tỷ lệ duy nhất rồi gọi là “mức an toàn”.
+Show which assets have event sources, which sources are healthy, which detections are active, and which blind spots remain unaddressed. Never collapse all coverage types into one percentage and call it "security posture score."
 
-### 5.4. Xu hướng và hiệu quả phản ứng
+### 5.4. Trends and response effectiveness
 
-Trình bày xu hướng theo cửa sổ thời gian nhất quán, kèm kích thước mẫu và các thay đổi có ảnh hưởng. Ví dụ, số cảnh báo tăng sau khi bổ sung nguồn mới cần được phân biệt với số cảnh báo tăng trên cùng một tập tài sản.
+Present trends over consistent time windows alongside sample sizes and impactful changes. For instance, rising alerts after onboarding a new source must be distinguished from rising alerts across a fixed asset set.
 
-### 5.5. Đường dẫn đến bằng chứng
+### 5.5. Paths to evidence
 
-Cho phép đi từ số tổng hợp đến tập phát hiện tương ứng, rồi đến hồ sơ hoặc sự kiện được phép xem. Bộ lọc và ngữ cảnh thời gian phải được giữ khi chuyển trang. Không đưa toàn bộ payload nhạy cảm lên màn hình tổng quan chỉ để thuận tiện điều tra.
+Allow drilling from summary totals to matching detection sets, then to authorized cases or events. Preserve filters and time context across navigation. Never dump full sensitive payloads onto overview screens just for triage convenience.
 
-## 6. Viết hợp đồng cho từng chỉ số
+## 6. Writing contracts for each metric
 
-Tên chỉ số chưa phải là đặc tả. Ví dụ “số cảnh báo nghiêm trọng” chưa nói rõ đếm cảnh báo đang mở hay mọi cảnh báo được tạo, có gộp trùng không và thuộc phạm vi nào.
+A metric name is not a specification. For example, "critical alert count" leaves open whether it counts open alerts or all created alerts, whether duplicates merge, and within what scope.
 
-Mỗi chỉ số cần có tối thiểu:
+Every metric requires at least:
 
-| Thuộc tính | Nội dung phải làm rõ |
+| Attribute | What must be clarified |
 |---|---|
-| Mục đích | Rủi ro và quyết định được hỗ trợ |
-| Đơn vị đếm | Sự kiện, phát hiện, tài khoản, tài sản hay hồ sơ sự cố |
-| Phạm vi | Tenant, dịch vụ, môi trường và quyền của người xem |
-| Công thức | Tử số, mẫu số, quy tắc làm tròn và đơn vị |
-| Cửa sổ thời gian | Theo thời điểm xảy ra, tiếp nhận, tạo phát hiện hay đóng hồ sơ |
-| Nguồn | Hệ thống có thẩm quyền và phiên bản định nghĩa |
-| Dữ liệu ngoại lệ | Trùng lặp, đến muộn, thiếu mốc thời gian, trạng thái chưa kết thúc |
-| Chất lượng | Độ mới tối đa, điều kiện đầy đủ và cách hiển thị khi suy giảm |
-| Hành động | Chủ sở hữu và liên kết điều tra hoặc xử lý |
+| Purpose | Supported risk and decision |
+| Counting unit | Events, detections, accounts, assets, or incident cases |
+| Scope | Tenant, service, environment, and viewer permissions |
+| Formula | Numerator, denominator, rounding rules, and units |
+| Time window | By occurrence, ingestion, detection creation, or case closure |
+| Source | Authoritative systems and definition version |
+| Exceptional data | Duplicates, late arrivals, missing timestamps, unclosed states |
+| Quality | Max freshness, completeness conditions, and degraded display |
+| Action | Owner and link to investigate or handle |
 
-### 6.1. Đếm phát hiện đang mở
+### 6.1. Counting open detections
 
-Ví dụ định nghĩa:
+Example definition:
 
-> Tại thời điểm chụp trạng thái T, đếm số `finding_id` duy nhất có mức nghiêm trọng High hoặc Critical, chưa ở trạng thái kết thúc, thuộc phạm vi được phép xem của người dùng. Phát hiện đã bị gộp vào bản ghi khác không được đếm lần thứ hai.
+> At snapshot timestamp T, count unique `finding_id` values with High or Critical severity, not in a closed state, within the viewer's authorized scope. Detections merged into another record are not counted twice.
 
-Đây là chỉ số tồn đọng tại thời điểm T. Nó khác với “số phát hiện được tạo trong 24 giờ qua”, vốn là chỉ số dòng phát sinh. Với chỉ số tồn đọng, cần nói rõ các phát hiện cũ hơn cửa sổ biểu đồ có còn được tính hay không; nếu loại chúng, số tồn đọng có thể bị giảm giả tạo.
+This is a backlog metric at time T. It differs from "detections created in the past 24 hours," which is an inflow metric. For backlogs, specify whether detections older than the chart window remain counted; excluding them artificially shrinks backlogs.
 
-### 6.2. Đo độ bao phủ nguồn log
+### 6.2. Measuring log source coverage
 
-Một công thức ví dụ:
+An example formula:
 
 ```text
-required_sources = tập nguồn bắt buộc trong phạm vi tại thời điểm T
-healthy_sources  = các nguồn trong required_sources thỏa điều kiện khỏe
+required_sources = mandatory sources in scope at time T
+healthy_sources  = sources in required_sources meeting health criteria
 
 coverage_percent = 100 × count(healthy_sources) / count(required_sources)
 ```
 
-Điều kiện “khỏe” phải được đặc tả riêng. Chẳng hạn, nguồn đã được xác thực, có heartbeat trong giới hạn quy định, không bị báo lỗi thu thập và có độ trễ nằm trong ngưỡng cho phép. Các ngưỡng phụ thuộc loại nguồn và mục tiêu vận hành.
+"Healthy" criteria require separate specification—for example, authenticated source, heartbeat within bounds, zero collection errors, and lag inside limits. Thresholds depend on source types and operational goals.
 
-Nếu mẫu số bằng 0, hiển thị **không áp dụng** hoặc **chưa xác định**, tùy lý do. Không tự hiển thị 100%. Nếu danh mục nguồn bắt buộc không tải được, đó là trạng thái thiếu dữ liệu, không phải tập nguồn rỗng hợp lệ.
+If the denominator is zero, display **not applicable** or **undetermined**, depending on cause. Never default to 100%. If the mandatory-source catalog fails to load, that is a missing-data state, not a valid empty source set.
 
-Các nguồn được miễn tạm thời cần có người phê duyệt, lý do và ngày hết hạn. Nếu chính sách cho phép loại khỏi mẫu số, dashboard vẫn phải hiển thị riêng số nguồn đang được miễn để người xem hiểu tỷ lệ.
+Temporarily exempted sources require approvers, rationales, and expiration dates. If policy permits excluding them from denominators, dashboards must still separately display the count of exempted sources so viewers understand the percentage.
 
-### 6.3. Tách các dạng bao phủ
+### 6.3. Separating coverage dimensions
 
-- **Bao phủ tài sản:** bao nhiêu tài sản thuộc phạm vi đã được đưa vào danh mục và có chủ sở hữu?
-- **Bao phủ telemetry:** bao nhiêu nguồn bắt buộc đang cung cấp dữ liệu theo hợp đồng?
-- **Bao phủ detection:** bao nhiêu kịch bản đe dọa yêu cầu đã có cơ chế phát hiện được kiểm thử?
+- **Asset coverage:** how many in-scope assets are inventoried and assigned owners?
+- **Telemetry coverage:** how many mandatory sources deliver data per contract?
+- **Detection coverage:** how many required threat scenarios have tested detection mechanisms?
 
-Một nguồn có dữ liệu không chứng minh rằng kịch bản tấn công đã có detection hiệu quả. Tương tự, một quy tắc được bật không chứng minh rằng dữ liệu đầu vào của nó đang đầy đủ.
+A live data source does not prove an attack scenario has effective detection. Likewise, an enabled rule does not prove its input data is complete.
 
-### 6.4. Đo thời gian phát hiện và phản ứng
+### 6.4. Measuring detection and response times
 
-Các thuật ngữ như MTTD hoặc MTTR dễ gây hiểu nhầm nếu không chỉ rõ hai mốc bắt đầu và kết thúc. “Phản ứng” có thể nghĩa là xác nhận, phân công, khống chế hoặc phục hồi; các mốc này không thay thế nhau.
+Terms like MTTD or MTTR easily mislead unless start and end milestones are explicit. "Response" might mean acknowledgment, assignment, containment, or recovery; those milestones are not interchangeable.
 
-Ví dụ hợp đồng chỉ số:
+Example metric contracts:
 
 ```text
 detection_delay = detected_at - first_relevant_event_at
@@ -170,295 +170,295 @@ ack_delay       = first_acknowledged_at - detected_at
 containment_age = contained_at - detected_at
 ```
 
-Trong đó:
+Where:
 
-- `first_relevant_event_at` là mốc sự kiện liên quan sớm nhất đã xác định được trong điều tra, không mặc nhiên là lúc cuộc tấn công thật sự bắt đầu.
-- `detected_at` là lúc hệ thống có thẩm quyền tạo phát hiện, không phải lúc dashboard tải bản ghi.
-- `first_acknowledged_at` là lần xác nhận hợp lệ đầu tiên theo quy trình.
-- `contained_at` là mốc khống chế được ghi nhận theo tiêu chí của loại sự cố.
+- `first_relevant_event_at` is the earliest relevant event identified during investigation, not automatically when the attack truly began.
+- `detected_at` is when the authoritative system created the detection, not when the dashboard loaded the record.
+- `first_acknowledged_at` is the first valid workflow acknowledgment.
+- `contained_at` is the containment timestamp recorded per incident-type criteria.
 
-Khi hiển thị trung bình hoặc p95, phải cho biết cửa sổ lấy mẫu, số mẫu hợp lệ và quy tắc chọn tập hồ sơ. Ví dụ chọn các hồ sơ được phát hiện trong tuần, tính thời gian khống chế cho phần đã khống chế tại thời điểm chốt, đồng thời trình bày riêng số hồ sơ chưa khống chế và tuổi của chúng.
+When showing averages or p95, state the sampling window, valid sample count, and cohort selection rules. For instance, select cases detected this week, compute containment times for those contained by cutoff time, and display uncontained counts and their ages separately.
 
-Nếu bỏ toàn bộ hồ sơ chưa hoàn tất mà không công bố, chỉ số có thể đẹp lên dù tồn đọng tăng. Nếu không có mẫu hợp lệ, hiển thị “chưa đủ dữ liệu”, không hiển thị 0 giây. Các khoảng thời gian âm do lệch đồng hồ phải được đánh dấu lỗi dữ liệu và đưa vào thống kê chất lượng, không âm thầm sửa thành 0.
+Dropping all incomplete cases without disclosure makes metrics look better even as backlogs grow. Without valid samples, display "insufficient data" rather than zero seconds. Negative durations from clock skew must be flagged as data errors in quality stats, never silently clamped to zero.
 
-Chỉ số từ các trường hợp đã phát hiện cũng không đo được những hành vi tấn công chưa từng được phát hiện. Đây là giới hạn cần được nêu khi diễn giải hiệu quả detection.
+Metrics from detected cases also cannot measure undetected attacks. State that limitation when interpreting detection effectiveness.
 
-## 7. Đặc tả thời gian, độ mới và tính nhất quán
+## 7. Specifying timing, freshness, and consistency
 
-### 7.1. Phân biệt các mốc thời gian
+### 7.1. Distinguishing timestamps
 
-Một chuỗi xử lý thường có nhiều mốc:
+A processing chain typically has multiple timestamps:
 
 ```text
 event_time → received_at → normalized_at → detected_at → aggregated_at → viewed_at
 ```
 
-Các mốc giúp phân biệt độ trễ của nguồn, pipeline, detection, phép tổng hợp và giao diện. Nếu chỉ lưu thời điểm tải trang, không thể xác định tại sao người dùng đang nhìn thấy dữ liệu cũ.
+Timestamps separate latency from sources, pipelines, detection, aggregation, and UIs. Saving only page-load times makes it impossible to diagnose why users see stale data.
 
-Yêu cầu cần quy định cách lưu và hiển thị múi giờ. Một lựa chọn là lưu mốc thời gian theo UTC, hiển thị múi giờ được chọn kèm nhãn rõ ràng. Bộ lọc thời gian cần được hiểu nhất quán giữa dashboard, trang chi tiết và file xuất.
+Requirements must govern timezone storage and display. One option is storing UTC timestamps and displaying selected time zones with clear labels. Time filters must behave identically across dashboards, detail pages, and exports.
 
-Cửa sổ tổng hợp nên có quy tắc biên rõ ràng, ví dụ `[start, end)`: bao gồm `start`, không bao gồm `end`. Nhờ đó, một bản ghi ở đúng ranh giới hai cửa sổ không bị đếm hai lần.
+Aggregation windows need clear boundary rules, e.g. `[start, end)`: inclusive of `start`, exclusive of `end`. That prevents records on exact window boundaries from being double-counted.
 
-### 7.2. Tách độ mới của giao diện khỏi độ mới của nguồn
+### 7.2. Separating UI refresh from source freshness
 
-Tự tải lại mỗi 30 giây không có nghĩa dữ liệu chỉ trễ 30 giây. Giao diện có thể tải thành công một phép tổng hợp đã cũ hàng giờ.
+Auto-refreshing every 30 seconds does not mean data is only 30 seconds behind. The UI might smoothly reload an aggregation that is hours stale.
 
-Một bộ yêu cầu minh họa có thể quy định:
+An illustrative requirement set might specify:
 
-- Trong điều kiện tải đã định nghĩa, p95 thời gian từ khi API tiếp nhận phát hiện hợp lệ đến khi phát hiện có thể truy vấn trên dashboard không vượt quá 120 giây, đo trên cửa sổ vận hành 24 giờ và công bố số mẫu.
-- Nếu phép tổng hợp gần nhất cũ hơn 5 phút, widget phải hiển thị “dữ liệu cũ”, kèm thời điểm tính gần nhất.
-- Nguồn mất heartbeat quá giới hạn của loại nguồn phải được đánh dấu suy giảm, kể cả khi dashboard vẫn truy vấn thành công.
+- Under defined load, p95 duration from when APIs ingest valid detections until detections are queryable on the dashboard must not exceed 120 seconds, measured over a 24-hour operational window with sample count published.
+- If the latest aggregation is older than 5 minutes, widgets must display "stale data" alongside the last computation time.
+- Sources missing heartbeats past source-type bounds must be flagged degraded even when dashboard queries succeed.
 
-Các con số trên là ví dụ đặc tả, không phải ngưỡng chuẩn áp dụng cho mọi hệ thống. Khi đưa vào dự án, cần chọn chúng theo rủi ro, tốc độ hành động cần thiết và khả năng của kiến trúc.
+These numbers are specification examples, not universal standards for every system. Choose them based on risk, required action speed, and architectural capability.
 
-### 7.3. Xử lý dữ liệu đến muộn và trùng lặp
+### 7.3. Handling late-arriving data and duplicates
 
-Với dữ liệu đến muộn, cần xác định:
+For late data, define:
 
-1. Cửa sổ nào được tính lại và trong bao lâu.
-2. Số liệu được coi là tạm thời hay đã chốt ở thời điểm nào.
-3. Người xem nhận biết việc hiệu chỉnh lịch sử bằng cách nào.
-4. Bản xuất trước đó có còn là ảnh chụp lịch sử hay được tạo lại theo dữ liệu mới.
+1. Which windows recompute and for how long.
+2. When figures count as provisional vs. finalized.
+3. How viewers spot historical revisions.
+4. Whether prior exports stay point-in-time snapshots or regenerate from new data.
 
-Với bản ghi trùng, cần khóa định danh và quy tắc hợp nhất. Không mặc nhiên khử trùng theo nội dung thông điệp, vì hai sự kiện độc lập có thể có cùng nội dung. Nếu nguồn không có định danh đáng tin cậy, phải nêu giới hạn của phương pháp thay thế.
+For duplicates, define identity keys and merge rules. Never deduplicate solely by message text, as two independent events can share identical messages. Without trusted source IDs, state the bounds of alternative methods.
 
-Các widget liên quan nên dùng cùng thời điểm chụp trạng thái hoặc công bố chênh lệch. Nếu thẻ tổng hiển thị 18 phát hiện nhưng danh sách có 20 do thời điểm truy vấn khác nhau, người xem cần được biết đây là cập nhật mới hay lỗi không nhất quán.
+Related widgets should share snapshot timestamps or disclose discrepancies. If a summary card shows 18 detections while the table lists 20 due to differing query times, viewers need to know whether that is a fresh update or an inconsistency bug.
 
-## 8. Mô hình dữ liệu và luồng kiến trúc
+## 8. Data model and architectural flow
 
-Một luồng khái quát:
+An overview flow:
 
 ```mermaid
 flowchart LR
-    S[Nguồn sự kiện] --> P[Tiếp nhận và chuẩn hóa]
+    S[Event sources] --> P[Ingestion and normalization]
     P --> D[Detection]
-    D --> F[Kho phát hiện]
-    I[Hệ thống quản lý sự cố] --> A[Tổng hợp chỉ số]
+    D --> F[Detection store]
+    I[Incident management system] --> A[Metric aggregation]
     F --> A
-    C[Danh mục tài sản và nguồn bắt buộc] --> A
-    H[Trạng thái pipeline và heartbeat] --> A
-    A --> Q[API kiểm tra quyền và phạm vi]
+    C[Asset and mandatory source catalog] --> A
+    H[Pipeline health and heartbeats] --> A
+    A --> Q[Permission and scope API]
     Q --> U[Security dashboard]
-    U --> W[Hồ sơ điều tra được phép xem]
+    U --> W[Authorized investigation cases]
 ```
 
-Sơ đồ mô tả trách nhiệm logic, không bắt buộc phải triển khai thành từng dịch vụ riêng. Tuy nhiên, đặc tả cần xác định hệ thống nào có thẩm quyền cho từng loại dữ liệu:
+This diagram illustrates logical responsibilities rather than mandating separate microservices. However, specifications must identify which system is authoritative for each data type:
 
-| Loại dữ liệu | Nguồn có thẩm quyền cần xác định |
+| Data category | Authoritative source to define |
 |---|---|
-| Mức nghiêm trọng và trạng thái phát hiện | Hệ thống quản lý phát hiện |
-| Phân công, xác nhận, khống chế và đóng hồ sơ | Hệ thống điều phối hoặc quản lý sự cố |
-| Tài sản trong phạm vi và chủ sở hữu | Danh mục tài sản đã được phê duyệt |
-| Nguồn bắt buộc và ngoại lệ | Danh mục nguồn cùng hồ sơ phê duyệt |
-| Sức khỏe pipeline | Giám sát pipeline và cơ chế heartbeat |
-| Quyền xem và thao tác | Hệ thống danh tính và chính sách phân quyền |
+| Detection severity and status | Detection management system |
+| Assignment, ack, containment, and case closure | Coordination or incident management system |
+| In-scope assets and owners | Approved asset catalog |
+| Mandatory sources and exceptions | Source catalog plus approval records |
+| Pipeline health | Pipeline monitoring and heartbeats |
+| View and action permissions | Identity system and authorization policies |
 
-Hợp đồng dữ liệu tối thiểu thường cần định danh ổn định, tenant, môi trường, nguồn, các mốc thời gian liên quan, trạng thái, phiên bản schema và tham chiếu bằng chứng. Các trường cụ thể phụ thuộc loại bản ghi. Không yêu cầu lưu tràn lan dữ liệu cá nhân hoặc nội dung bí mật chỉ để làm dashboard.
+Minimum data contracts usually require stable IDs, tenant, environment, source, relevant timestamps, status, schema version, and evidence references. Exact fields depend on record types. Never mandate storing sprawling personal data or secrets merely to feed dashboards.
 
-Dashboard không nên tự tạo bản sao trạng thái có thể chỉnh sửa độc lập với hệ thống xử lý mà thiếu quy tắc đồng bộ và giải quyết xung đột. Nếu một người xác nhận cảnh báo trong hệ thống điều phối, dashboard cần phản ánh trạng thái đó theo giới hạn độ trễ đã cam kết.
+Dashboards should not maintain independent editable state copies lacking sync and conflict-resolution rules. When someone acknowledges an alert in the coordination system, dashboards must reflect that state within committed latency limits.
 
-## 9. Dashboard cũng là một bề mặt cần bảo vệ
+## 9. Dashboards are also an attack surface to protect
 
-### 9.1. Xác thực và quản lý phiên
+### 9.1. Authentication and session management
 
-Đặc tả cần liên kết dashboard với chính sách danh tính hiện hành: điều kiện đăng nhập, yêu cầu MFA theo vai trò hoặc mức rủi ro, thời hạn phiên và phản ứng khi tài khoản bị thu hồi quyền.
+Tie dashboards to active identity policies: login conditions, role- or risk-based MFA, session lifetimes, and reactions when privileges are revoked.
 
-Nếu có thao tác nhạy cảm như xuất bằng chứng diện rộng hoặc thay đổi ngưỡng, cần xác định có yêu cầu xác thực lại hay không. Không chỉ yêu cầu “dashboard có đăng nhập” rồi bỏ ngỏ các phiên đã tồn tại sau khi quyền thay đổi.
+For sensitive actions like broad evidence exports or threshold edits, specify whether re-authentication is required. Do not merely specify "dashboard requires login" while leaving existing sessions open after privileges change.
 
-### 9.2. Phân quyền ở phía máy chủ
+### 9.2. Server-side authorization
 
-Phạm vi truy vấn phải được xác định từ danh tính và quyền đã xác minh. Các tham số `tenant_id`, `service_id`, `finding_id` do client gửi chỉ là đầu vào yêu cầu, không phải bằng chứng về quyền sở hữu.
+Query scopes must derive from verified identities and permissions. Client-supplied parameters like `tenant_id`, `service_id`, or `finding_id` are merely request inputs, never proof of ownership.
 
-Yêu cầu phân quyền phải áp dụng cho:
+Enforce authorization across:
 
-- API tổng hợp, API chi tiết và cơ chế truy vấn tùy biến nếu có.
-- Tìm kiếm, gợi ý bộ lọc, phân trang và liên kết truy cập trực tiếp.
-- Dữ liệu lưu trong cache, tác vụ tạo báo cáo và file tải xuống.
-- Kênh cập nhật trực tiếp hoặc tác vụ nền tiếp tục chạy sau khi quyền thay đổi.
+- Summary APIs, detail APIs, and custom query mechanisms if present.
+- Search, filter suggestions, pagination, and direct-access links.
+- Cached data, report-generation tasks, and downloadable files.
+- Live update streams or background jobs continuing after permission changes.
 
-Khóa cache phải phân biệt đầy đủ các yếu tố ảnh hưởng đến quyền xem. Khi quyền bị thu hồi, hành vi vô hiệu hóa phiên, cache và bản tải xuống phải tuân theo yêu cầu đã định nghĩa. Với báo cáo tạo bất đồng bộ, cần kiểm tra quyền khi nhận yêu cầu và khi cấp quyền tải kết quả.
+Cache keys must incorporate every factor affecting view permissions. When permissions are revoked, invalidation of sessions, caches, and downloads must follow defined rules. For asynchronous reports, check permissions both at request intake and at download grant.
 
-### 9.3. Tối thiểu hóa dữ liệu
+### 9.3. Data minimization
 
-Màn hình tổng quan có thể chỉ cần mã định danh tài khoản, loại sự kiện, dịch vụ và mức ưu tiên. Email đầy đủ, địa chỉ IP, vị trí hoặc nội dung truy vấn chỉ nên xuất hiện khi phục vụ nhu cầu đã xác định và người dùng có quyền tương ứng.
+Overview screens may need only account IDs, event types, services, and priorities. Full emails, IP addresses, locations, or query texts should appear only when serving defined needs for authorized viewers.
 
-Không đưa mật khẩu, token truy cập, khóa bí mật hoặc dữ liệu xác thực thô vào dashboard. Dữ liệu dùng để điều tra cần có quy tắc che, thời hạn giữ, nơi lưu và cách thu hồi truy cập. Nhãn “nội bộ” không thay thế những yêu cầu này.
+Never expose passwords, access tokens, secret keys, or raw authentication data on dashboards. Investigative data needs masking rules, retention limits, storage locations, and revocation paths. Labeling something "internal" does not replace these requirements.
 
-File xuất cần được kiểm soát như một sản phẩm dữ liệu riêng: trường được phép xuất, giới hạn phạm vi, thời hạn liên kết tải, người được tải và dấu vết kiểm toán. Nếu hỗ trợ định dạng bảng tính, nội dung do nguồn không tin cậy cung cấp phải được xử lý để không bị thực thi như công thức khi mở bằng ứng dụng bảng tính.
+Exported files need control as distinct data products: permitted columns, scope caps, download-link expirations, permitted downloaders, and audit trails. For spreadsheet formats, sanitize untrusted-source strings so spreadsheet apps do not execute them as formulas.
 
-### 9.4. Coi nội dung log là đầu vào không tin cậy
+### 9.4. Treat log contents as untrusted input
 
-Tên tài khoản, user-agent, URL hoặc mô tả sự kiện có thể chứa nội dung do đối tượng bên ngoài kiểm soát. Giao diện phải hiển thị chúng bằng cơ chế mã hóa đầu ra phù hợp, không thực thi HTML hoặc script được chèn trong sự kiện.
+Account names, user-agents, URLs, or event descriptions can contain externally controlled strings. UIs must render them with proper output encoding rather than executing injected HTML or scripts.
 
-Liên kết đến bằng chứng phải được tạo theo quy tắc cho phép, không mặc nhiên biến mọi chuỗi trong log thành liên kết có thể mở. Truy vấn và bộ lọc cũng cần được kiểm soát để tránh đầu vào làm thay đổi ngữ nghĩa truy vấn hoặc vượt phạm vi dữ liệu.
+Links to evidence must follow allowlist construction rules rather than turning arbitrary log strings into clickable URLs. Queries and filters must also be constrained so inputs cannot alter query semantics or cross data scopes.
 
-### 9.5. Kiểm toán thao tác nhạy cảm
+### 9.5. Auditing sensitive operations
 
-Cần xác định các hành động bắt buộc ghi audit, ví dụ thay đổi cấu hình chỉ số, sửa ngưỡng, thay đổi quyền, xem bằng chứng nhạy cảm, tạo báo cáo và tải file xuất. Mỗi bản ghi cần cho biết ai, thực hiện hành động gì, trên phạm vi nào, lúc nào, kết quả và mã liên kết yêu cầu.
+Define actions requiring audits: metric config changes, threshold edits, permission changes, sensitive evidence views, report generation, and file downloads. Each record must state who acted, what action, in which scope, when, outcome, and correlation request ID.
 
-Chính sách phải xác định trường hợp bắt buộc dừng thao tác nếu không ghi được audit, và trường hợp có thể ghi bù qua hàng đợi bền vững. Không tuyên bố “mọi thao tác đều có audit” nếu chưa đặc tả hành vi khi nơi lưu audit mất kết nối.
+Policies must state when operations must halt if auditing fails vs. when durable queues allow deferred writes. Never claim "all actions are audited" without specifying behavior when audit sinks disconnect.
 
-## 10. Trạng thái lỗi phải có ý nghĩa bảo mật
+## 10. Error states must carry security meaning
 
-Một widget nên phân biệt ít nhất các trạng thái sau:
+A widget should distinguish at least these states:
 
-| Trạng thái | Ý nghĩa | Cách trình bày cần có |
+| State | Meaning | Required presentation |
 |---|---|---|
-| Có dữ liệu hợp lệ | Có kết quả trong phạm vi và đạt điều kiện chất lượng | Giá trị, phạm vi, thời điểm tính |
-| Không có phát hiện | Phép tính thành công và bằng chứng đủ cho kết luận trong phạm vi đó | Giá trị 0 kèm trạng thái chất lượng |
-| Chưa có dữ liệu | Chưa thu được dữ liệu cần thiết | Lý do và bước cấu hình hoặc điều tra |
-| Dữ liệu cũ | Có kết quả trước đó nhưng quá giới hạn độ mới | Nhãn cũ, mốc cập nhật cuối và ảnh hưởng |
-| Dữ liệu một phần | Chỉ một phần nguồn hoặc phạm vi có kết quả | Phần bị thiếu và phạm vi còn quan sát được |
-| Truy vấn lỗi | Không tính được kết quả | Trạng thái lỗi và cách thử lại hoặc liên hệ |
-| Không có quyền | Người dùng không được xem nội dung | Thông báo theo chính sách, tránh tiết lộ đối tượng nhạy cảm |
+| Valid data available | Result within scope meeting quality criteria | Value, scope, computation timestamp |
+| Zero detections | Calculation succeeded with complete evidence in scope | Value 0 with quality status |
+| No data yet | Required data not yet collected | Reason and configuration or investigation steps |
+| Stale data | Prior result exists yet exceeded freshness limit | Stale badge, last update time, and impact |
+| Partial data | Only part of sources or scope yielded results | Missing portion and remaining observable scope |
+| Query error | Could not compute result | Error state and retry or contact info |
+| Unauthorized | User lacks permission to view contents | Policy-compliant message avoiding sensitive object leaks |
 
-Một nguồn ít phát sinh sự kiện có thể hoạt động bình thường dù lâu chưa có sự kiện nghiệp vụ mới. Vì vậy, đánh giá sức khỏe nguồn nên dựa trên hợp đồng heartbeat, tín hiệu pipeline hoặc cơ chế kiểm tra phù hợp; không chỉ dựa vào mốc sự kiện cuối cùng.
+Low-volume sources can operate healthily even with long gaps between business events. Assess source health via heartbeats, pipeline signals, or checks rather than relying solely on the last business event timestamp.
 
-Nếu nhiều widget dùng cùng một nguồn bị lỗi, có thể hiển thị thông báo chung, nhưng vẫn phải đánh dấu các chỉ số chịu ảnh hưởng. Không thay giá trị lỗi bằng 0 và không giữ màu xanh mà thiếu nhãn dữ liệu cũ.
+If multiple widgets share one failing source, a shared notice can appear while still flagging all affected metrics. Never replace error values with 0 and never keep green indicators lacking stale badges.
 
-Khi phục hồi sau gián đoạn, dashboard cần cho biết khoảng thời gian đã được nạp bù hay còn thiếu. Việc trang tải được trở lại không chứng minh rằng mọi sự kiện trong thời gian mất kết nối đã được khôi phục.
+After outage recovery, dashboards must indicate which spans were backfilled vs. still missing. A dashboard reloading cleanly does not prove all events during disconnection were recovered.
 
-## 11. Bộ yêu cầu minh họa có thể kiểm chứng
+## 11. Illustrative verifiable requirements
 
-Các yêu cầu dưới đây áp dụng cho hệ thống SaaS giả định ở phần trước. Mã và ngưỡng dùng để minh họa cách đặc tả; khi áp dụng cần liên kết tới rủi ro, chính sách và năng lực thực tế của dự án.
+These requirements apply to the earlier hypothetical SaaS platform. IDs and thresholds illustrate specification style; when applied, link them to project risks, policies, and real capacities.
 
-| Mã | Yêu cầu | Bằng chứng nghiệm thu chính |
+| ID | Requirement | Key acceptance evidence |
 |---|---|---|
-| SD-01 | Dashboard phải hiển thị tenant, môi trường, cửa sổ thời gian, múi giờ và thời điểm tính cho dữ liệu đang xem | Kiểm tra giao diện và đối chiếu bộ lọc với truy vấn |
-| SD-02 | Mọi API, cache và kết quả xuất phải giới hạn dữ liệu theo quyền hiện hành; không trả số tổng hoặc bản ghi ngoài phạm vi | Kiểm thử hai tenant qua API, liên kết trực tiếp, cache và xuất dữ liệu |
-| SD-03 | Số phát hiện đang mở phải đếm `finding_id` duy nhất, dùng tập trạng thái kết thúc đã công bố và giữ các hồ sơ cũ chưa đóng trong tổng tồn đọng | Bộ dữ liệu có bản ghi trùng, hồ sơ cũ, hồ sơ đã gộp và hồ sơ đã đóng |
-| SD-04 | Widget bao phủ nguồn phải dùng danh mục nguồn bắt buộc tại thời điểm chụp; hiển thị riêng nguồn miễn trừ và không trả 100% khi không xác định được mẫu số | Đối chiếu danh mục, ngoại lệ còn hạn, hết hạn và lỗi tải danh mục |
-| SD-05 | Widget có phép tổng hợp cũ hơn 5 phút phải hiển thị nhãn dữ liệu cũ và thời điểm thành công cuối; nguồn mất heartbeat phải có trạng thái suy giảm | Ngắt luồng dữ liệu trong môi trường kiểm thử và quan sát chuyển trạng thái |
-| SD-06 | Chỉ số thời gian phải hiển thị số mẫu hợp lệ, số hồ sơ chưa kết thúc và định nghĩa hai mốc đo | Đối chiếu tập mẫu có hồ sơ mở, thiếu mốc và đồng hồ lệch |
-| SD-07 | Liên kết từ chỉ số tới danh sách chi tiết phải giữ phạm vi và ngữ nghĩa thời gian; số lượng phải khớp trong cùng ảnh chụp dữ liệu | Đối chiếu tổng, phân trang và bản xuất trên một snapshot |
-| SD-08 | Nội dung sự kiện phải được hiển thị như dữ liệu; payload chứa HTML hoặc script không được thực thi | Kiểm thử đầu vào có ký tự đặc biệt tại mọi vị trí trình bày liên quan |
-| SD-09 | Thao tác sửa cấu hình, xuất dữ liệu và xem bằng chứng nhạy cảm phải có audit theo hợp đồng; hành vi khi audit lỗi phải được xác định | Đối chiếu audit với thao tác thành công, bị từ chối và lỗi ghi audit |
-| SD-10 | Sau khi phục hồi nguồn, dashboard phải biểu thị phần dữ liệu đã nạp bù và khoảng thiếu còn lại trước khi xác nhận phạm vi đã đầy đủ | Diễn tập gián đoạn, nạp bù và đối chiếu tập sự kiện đã biết |
+| SD-01 | Dashboard must display tenant, environment, time window, timezone, and computation time for viewed data | UI inspection and matching filters against backend queries |
+| SD-02 | All APIs, caches, and exports must constrain data to active permissions; return no out-of-scope totals or records | Dual-tenant tests across APIs, direct links, caches, and exports |
+| SD-03 | Open detection counts must count unique `finding_id` values using published closed states and keep older unclosed cases in backlog totals | Datasets with duplicates, stale cases, merged cases, and closed cases |
+| SD-04 | Source-coverage widgets must use snapshot-time mandatory catalogs; display exemptions separately and never return 100% when denominator is undetermined | Reconcile catalog, active/expired exemptions, and catalog load failures |
+| SD-05 | Widgets with aggregations older than 5 minutes must show stale badges and last success time; lost-heartbeat sources show degraded states | Cut data streams in test environments and observe state transitions |
+| SD-06 | Timing metrics must show valid sample counts, open-case counts, and definitions of both measurement points | Datasets containing open cases, missing timestamps, and skewed clocks |
+| SD-07 | Drill-down links from metrics to detail lists must preserve scope and time semantics; counts must match within the same data snapshot | Compare totals, pagination, and exports on one snapshot |
+| SD-08 | Event content must render as data; payloads carrying HTML or script must not execute | Input tests with special characters across every rendering surface |
+| SD-09 | Config edits, exports, and sensitive evidence views must audit per contract; behavior when audit fails must be defined | Reconcile audits across succeeded, denied, and audit-write-failure runs |
+| SD-10 | Post-outage recovery must indicate backfilled spans vs. remaining gaps before confirming full scope | Outage drills, backfills, and reconciliation against known event sets |
 
-Yêu cầu hiệu năng cũng cần dữ liệu tải cụ thể. Ví dụ “dashboard tải dưới 3 giây” chỉ có thể kiểm chứng nếu quy định số người dùng đồng thời, quy mô dữ liệu, bộ lọc, phân vị, điểm bắt đầu và điểm kết thúc phép đo. Tốc độ hiển thị không được đạt bằng cách bỏ kiểm tra quyền hoặc bỏ nhãn dữ liệu một phần.
+Performance requirements also need specific load details. "Dashboard loads under 3 seconds" is verifiable only when specifying concurrent users, data scale, filters, percentiles, start points, and end points. Rendering speed must never come from skipping permission checks or dropping partial-data labels.
 
-## 12. Liên kết yêu cầu với rủi ro, kiến trúc và kiểm thử
+## 12. Linking requirements to risks, architecture, and testing
 
-Một ma trận truy vết giúp giải thích vì sao yêu cầu tồn tại và kiểm soát nào chịu trách nhiệm thực hiện:
+A traceability matrix explains why requirements exist and which controls enforce them:
 
-| Kịch bản rủi ro | Yêu cầu liên quan | Điểm thực thi trong kiến trúc | Kiểm thử cần có |
+| Risk scenario | Related requirements | Architectural enforcement points | Required tests |
 |---|---|---|---|
-| Tenant A nhìn thấy số liệu tenant B | SD-02, SD-07 | API, lớp chính sách, cache và xuất báo cáo | Thay tham số, dùng lại cache, truy cập liên kết trực tiếp |
-| Nguồn log bị tắt nhưng màn hình vẫn báo bình thường | SD-04, SD-05 | Heartbeat, giám sát pipeline và lớp tổng hợp | Mất nguồn, lỗi danh mục, dữ liệu cũ và nguồn yên lặng hợp lệ |
-| Tồn đọng bị đánh giá thấp | SD-03, SD-06 | Kho phát hiện, hệ thống sự cố và công thức chỉ số | Trùng lặp, hồ sơ cũ chưa đóng, hồ sơ mở lại và thiếu mốc |
-| Nội dung log chiếm quyền trình duyệt người trực | SD-08 | Thành phần hiển thị và bộ tạo liên kết | Payload không tin cậy ở bảng, tooltip và trang chi tiết |
-| Thay đổi ngưỡng làm che khuất tình trạng xấu | SD-09 | Cấu hình có phiên bản và hệ thống audit | Thay đổi có quyền, trái quyền và lỗi lưu audit |
-| Phục hồi thiếu dữ liệu nhưng báo cáo vẫn được coi là đầy đủ | SD-05, SD-10 | Kho dữ liệu, cơ chế nạp bù và trạng thái chất lượng | Gián đoạn có khoảng thiếu đã biết và nạp bù từng phần |
+| Tenant A views tenant B metrics | SD-02, SD-07 | API, policy layer, caches, and report exports | Parameter tampering, cache reuse, direct links |
+| Log source disabled yet screen stays green | SD-04, SD-05 | Heartbeats, pipeline monitoring, and aggregation layer | Lost sources, catalog errors, stale data, and legitimate quiet sources |
+| Backlogs underestimated | SD-03, SD-06 | Detection store, incident system, and metric formulas | Duplicates, old unclosed cases, reopened cases, and missing timestamps |
+| Log contents hijack responder's browser | SD-08 | Rendering components and link builders | Untrusted payloads in tables, tooltips, and detail pages |
+| Threshold edits mask bad posture | SD-09 | Versioned configs and audit system | Authorized edits, unauthorized edits, and audit storage failures |
+| Recovery misses data yet reports claim completeness | SD-05, SD-10 | Data store, backfill mechanisms, and quality statuses | Outages with known gaps and partial backfills |
 
-Việc một yêu cầu có nhiều điểm thực thi không làm trách nhiệm trở nên tự động rõ ràng. Cần ghi chủ sở hữu yêu cầu và đội chịu trách nhiệm từng phần, đặc biệt với quyền truy cập xuyên qua API, cache và file xuất.
+Having multiple enforcement points does not make ownership automatically clear. Document requirement owners and per-component teams, especially for permissions spanning APIs, caches, and file exports.
 
-## 13. Ví dụ tiêu chí nghiệm thu
+## 13. Acceptance criteria examples
 
-### 13.1. Cách ly tenant ở số tổng và chi tiết
-
-```gherkin
-Given người dùng chỉ có quyền xem tenant A
-And snapshot dữ liệu chứa 3 phát hiện đang mở của A và 7 của B
-When người dùng mở dashboard cho tenant A
-Then thẻ tổng phát hiện đang mở hiển thị 3
-And danh sách chi tiết chỉ chứa 3 phát hiện của A
-And API không trả các bản ghi hoặc số tổng của B
-
-When người dùng gửi trực tiếp yêu cầu cho tenant B
-Then yêu cầu bị từ chối theo hợp đồng phân quyền
-And phản hồi không cung cấp dữ liệu bảo mật của B
-```
-
-Lặp lại kịch bản với cache đã được làm nóng bằng người dùng có quyền khác, tác vụ xuất bất đồng bộ và liên kết đến một phát hiện cụ thể. Kiểm tra giao diện đơn thuần chưa đủ chứng minh cách ly dữ liệu.
-
-### 13.2. Không biến mất dữ liệu thành số 0
+### 13.1. Tenant isolation in totals and details
 
 ```gherkin
-Given widget đã tính thành công lúc 10:00 UTC
-And giới hạn độ mới của phép tổng hợp là 5 phút
-And nguồn dữ liệu sau đó không cập nhật được
-When người dùng xem widget lúc 10:06 UTC
-Then widget hiển thị nhãn dữ liệu cũ
-And hiển thị thời điểm tính thành công cuối là 10:00 UTC
-And không trình bày giá trị cũ như kết quả hiện tại còn hợp lệ
-And không thay lỗi dữ liệu bằng giá trị 0
+Given a user authorized only to view tenant A
+And a data snapshot contains 3 open detections for A and 7 for B
+When the user opens the dashboard for tenant A
+Then the open-detection total card displays 3
+And the detail list contains only A's 3 detections
+And the API returns no records or totals for B
+
+When the user sends a direct request for tenant B
+Then the request is denied per the authorization contract
+And the response leaks no security data of B
 ```
 
-Thêm trường hợp một nguồn không phát sinh sự kiện nghiệp vụ nhưng heartbeat vẫn hợp lệ để xác minh hệ thống không nhầm “yên lặng” với “hỏng”.
+Repeat with caches warmed by differently privileged users, async export jobs, and direct links to specific detections. UI-only checks cannot prove data isolation.
 
-### 13.3. Tính đúng bao phủ nguồn
+### 13.2. Never turn missing data into zero
+
+```gherkin
+Given a widget computed successfully at 10:00 UTC
+And the aggregation freshness limit is 5 minutes
+And the data source subsequently fails to update
+When a user views the widget at 10:06 UTC
+Then the widget displays a stale-data badge
+And displays last successful computation time as 10:00 UTC
+And does not present stale values as currently valid
+And does not replace data errors with 0
+```
+
+Add a case where a source emits zero business events yet keeps valid heartbeats, verifying the system does not confuse "quiet" with "broken."
+
+### 13.3. Accurate source coverage calculation
 
 ```text
-Danh mục đã xác minh: 10 nguồn bắt buộc, không có miễn trừ.
-Tại snapshot T: 8 nguồn khỏe, 2 nguồn mất heartbeat.
-Kết quả mong đợi: 8/10 = 80%, kèm danh sách 2 nguồn suy giảm.
+Verified catalog: 10 mandatory sources, zero exemptions.
+At snapshot T: 8 healthy sources, 2 missing heartbeats.
+Expected result: 8/10 = 80%, listing the 2 degraded sources.
 
-Ở lần truy vấn sau, danh mục nguồn không tải được.
-Kết quả mong đợi: báo không xác định được mẫu số hoặc dữ liệu cũ;
-không coi danh mục lỗi là 0 nguồn để hiển thị 100%.
+On the next query, the source catalog fails to load.
+Expected result: report undetermined denominator or stale data;
+do not treat a failed catalog as 0 sources to show 100%.
 ```
 
-### 13.4. Chỉ số phản ứng có hồ sơ chưa kết thúc
+### 13.4. Response metrics with open cases
 
 ```text
-Tập hồ sơ được phát hiện trong cửa sổ đã chọn: 5 hồ sơ.
-Tại thời điểm chốt: 3 hồ sơ đã khống chế, 2 hồ sơ chưa khống chế.
-Thời gian từ phát hiện đến khống chế của 3 hồ sơ: 10, 20, 30 phút.
+Cases detected within selected window: 5 cases.
+At cutoff time: 3 contained, 2 uncontained.
+Detection-to-containment durations of the 3 cases: 10, 20, 30 minutes.
 
-Kết quả mong đợi:
-- Trung bình của nhóm đã khống chế: 20 phút, số mẫu 3.
-- Hiển thị riêng 2 hồ sơ chưa khống chế cùng tuổi hiện tại.
-- Nhãn chỉ số công bố rõ phép tính chỉ áp dụng cho nhóm đã khống chế.
+Expected result:
+- Average of contained group: 20 minutes, sample count 3.
+- Display the 2 uncontained cases separately with current ages.
+- Metric label explicitly states calculation applies only to contained cases.
 ```
 
-Không dùng 20 phút để khẳng định rằng cả 5 hồ sơ đều đã được khống chế trong khoảng thời gian đó. Nếu chỉ số dùng một cohort khác, tiêu chí nghiệm thu phải thay đổi tương ứng.
+Do not use 20 minutes to claim all 5 cases were contained within that timeframe. If metrics use a different cohort, update acceptance criteria accordingly.
 
-### 13.5. Biên thời gian, trùng lặp và dữ liệu đến muộn
+### 13.5. Time boundaries, duplicates, and late-arriving data
 
-Tạo dữ liệu kiểm thử có bản ghi đúng tại `start`, đúng tại `end`, một bản gửi lại cùng định danh và một bản đến muộn. Xác minh quy tắc `[start, end)`, khử trùng và tính lại cửa sổ đã công bố. Các kết quả phải khớp giữa số tổng và drill-down khi dùng cùng snapshot.
+Create test data containing records at exact `start`, exact `end`, a redelivered record with identical ID, and a late-arriving record. Verify `[start, end)` rules, deduplication, and published window recomputation. Totals and drill-downs must reconcile on the same snapshot.
 
-## 14. Các lỗi đặc tả thường gặp
+## 14. Common specification mistakes
 
-| Cách đặc tả dễ gây lỗi | Vấn đề | Cách làm rõ |
+| Error-prone specification | Problem | Clarification |
 |---|---|---|
-| “Dashboard phải hiển thị thời gian thực” | Không có điểm đo hoặc giới hạn độ trễ | Chỉ rõ mốc bắt đầu, mốc kết thúc, phân vị, tải và cửa sổ đo |
-| “Mọi chỉ số phải xanh khi không có cảnh báo” | Có thể che khuất mất telemetry | Tách trạng thái rủi ro khỏi trạng thái chất lượng dữ liệu |
-| “Tỷ lệ bảo mật đạt 95%” | Không rõ mẫu số và ý nghĩa | Đặt tên theo đúng đại lượng đo; công bố tài sản, nguồn hoặc kịch bản trong phạm vi |
-| “Chỉ quản trị viên thấy nút xuất” | API xuất vẫn có thể bị gọi trực tiếp | Yêu cầu kiểm tra quyền phía máy chủ và kiểm tra quyền tải kết quả |
-| “Giảm cảnh báo nghĩa là detection tốt hơn” | Có thể do mất nguồn hoặc thay quy tắc | Hiển thị thay đổi nguồn, phạm vi, phiên bản quy tắc và chất lượng dữ liệu |
-| “MTTR giảm nên phản ứng đã tốt lên” | Có thể bỏ hồ sơ chưa đóng hoặc đổi cách chọn mẫu | Định nghĩa cohort, mốc đo, số mẫu và phần tồn đọng |
-| “Không cần lưu lịch sử định nghĩa chỉ số” | Báo cáo các kỳ có thể không so sánh được | Gắn phiên bản và đánh dấu các thay đổi phá vỡ khả năng so sánh |
-| “Màn hình khôi phục được là dữ liệu đã đầy đủ” | Có thể còn khoảng thiếu sau gián đoạn | Đối chiếu nạp bù và hiển thị độ đầy đủ theo thời gian |
+| "Dashboard must show realtime" | No measurement points or latency bounds | State start, end, percentiles, load, and measurement window |
+| "All indicators green when zero alerts" | Can mask lost telemetry | Separate risk posture from data quality status |
+| "Security score hits 95%" | Unclear denominator and meaning | Name exact measured quantity; publish assets, sources, or scenarios in scope |
+| "Only admins see the export button" | Export API may still accept direct calls | Mandate server-side authorization and download-time permission checks |
+| "Fewer alerts means better detection" | Might reflect lost sources or edited rules | Display source changes, scope, rule versions, and data quality |
+| "Lower MTTR means faster response" | Might drop open cases or alter sampling | Define cohort, timestamps, sample size, and open backlog |
+| "No need to version metric definitions" | Period comparisons become invalid | Version metrics and flag comparability-breaking changes |
+| "Screen recovered means data complete" | Post-outage gaps may remain | Reconcile backfills and show completeness over time |
 
-Một lỗi khác là cho phép người quản trị tự đổi ngưỡng ngay trên dashboard mà không ghi phiên bản hoặc audit. Khi đó, một vấn đề vẫn tồn tại nhưng cách phân loại đã thay đổi. Yêu cầu quản trị cấu hình cần quy định người được sửa, phạm vi ảnh hưởng, thời điểm hiệu lực và cách giải thích thay đổi trên chuỗi xu hướng.
+Another mistake is letting admins adjust thresholds straight on the dashboard without versioning or audits. Problems persist while classifications quietly shift. Configuration governance requirements must define who may edit, impact scope, effective times, and how trend charts annotate shifts.
 
-## 15. Đưa dashboard vào vòng đời phát triển
+## 15. Integrating dashboards into the development lifecycle
 
-Ở giai đoạn phân tích, xuất phát từ tài sản quan trọng, kịch bản đe dọa và quyết định vận hành. Ghi rõ đối tượng sử dụng, phạm vi xem và chủ sở hữu từng chỉ số.
+During analysis, start from critical assets, threat scenarios, and operational decisions. Document target users, view scopes, and owners for every metric.
 
-Ở giai đoạn thiết kế, hoàn thiện hợp đồng dữ liệu, nguồn có thẩm quyền, công thức, ngữ nghĩa thời gian, ranh giới phân quyền và trạng thái suy giảm. Kiến trúc cần hỗ trợ những yêu cầu này thay vì để giao diện tự suy luận từ dữ liệu rời rạc.
+During design, finalize data contracts, authoritative sources, formulas, time semantics, authorization boundaries, and degraded states. Architecture must support these directly rather than forcing UIs to infer from fragmented data.
 
-Ở giai đoạn triển khai, liên kết thành phần giao diện và truy vấn với mã yêu cầu. Duy trì phiên bản của định nghĩa chỉ số, schema và quy tắc tổng hợp để có thể giải thích sự khác biệt giữa các lần phát hành.
+During implementation, trace UI elements and queries to requirement IDs. Version metric definitions, schemas, and aggregation rules so cross-release differences remain explainable.
 
-Ở giai đoạn nghiệm thu, dùng tập dữ liệu biết trước kết quả, kiểm thử phân quyền xuyên suốt và chủ động tạo gián đoạn. Đối chiếu số tổng, chi tiết, export và audit trong cùng phạm vi đo.
+During acceptance, use known-answer datasets, test end-to-end authorization, and actively inject outages. Reconcile totals, details, exports, and audits across the same measurement scope.
 
-Ở giai đoạn vận hành, theo dõi chính sức khỏe dashboard: lỗi truy vấn, tuổi phép tổng hợp, nguồn thiếu, lỗi tính chỉ số và thất bại ghi audit. Một dashboard bảo mật có thể cần cơ chế giám sát độc lập để người trực vẫn biết khi chính dashboard mất khả năng cung cấp thông tin.
+During operations, monitor dashboard health itself: query errors, aggregation ages, missing sources, metric errors, and audit-write failures. Security dashboards may need independent monitoring so responders still know when the dashboard itself loses information capability.
 
-Khi thêm tài sản, đổi nguồn hoặc điều chỉnh quy trình sự cố, cần đánh giá lại mẫu số, thời hạn, quyền truy cập và khả năng so sánh lịch sử. Những thay đổi này có thể làm ý nghĩa chỉ số thay đổi dù giao diện không thay đổi.
+When adding assets, changing sources, or updating incident workflows, re-evaluate denominators, deadlines, access permissions, and historical comparability. Those changes alter metric meanings even if the UI looks untouched.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-check exercise
 
-Một dashboard báo “0 cảnh báo Critical” và “100% nguồn hoạt động”. Trong cùng thời điểm, dịch vụ xuất dữ liệu mất kết nối gửi log đã 20 phút; danh mục nguồn mới cũng chưa được đồng bộ vào phép tổng hợp.
+A dashboard reports "0 Critical alerts" and "100% active sources." Simultaneously, the data-export service lost log connectivity 20 minutes ago, and a newly added source catalog has not synced into aggregations yet.
 
-Hãy viết đặc tả trả lời các câu hỏi:
+Write specifications answering:
 
-1. Hai con số trên có đủ bằng chứng để được hiển thị như kết quả hiện tại hợp lệ không?
-2. Nguồn có thẩm quyền nào xác định tập nguồn bắt buộc? Dashboard xử lý danh mục cũ ra sao?
-3. Những widget nào bị ảnh hưởng khi mất log từ dịch vụ xuất dữ liệu?
-4. Người trực cần nhìn thấy thời điểm nào, khoảng thiếu nào và liên kết xử lý nào?
-5. Làm thế nào chứng minh trạng thái được phục hồi sau khi kết nối trở lại và dữ liệu được nạp bù?
-6. Quản trị viên của một tenant được thấy phần thông tin nào trong sự cố này?
+1. Are those two numbers backed by sufficient evidence to display as valid current results?
+2. Which authoritative source defines mandatory sources? How should the dashboard handle stale catalogs?
+3. Which widgets are impacted when logs from the data-export service drop?
+4. Which timestamps, gap intervals, and handling links must responders see?
+5. How do you prove recovery after connectivity returns and data backfills?
+6. Which parts of this information may a single tenant's admin view during the outage?
 
-Một hướng trả lời hợp lý phải tách “không có phát hiện trong dữ liệu quan sát được” khỏi “đã có đủ dữ liệu để đánh giá phạm vi yêu cầu”. Nó cũng phải chỉ rõ điều kiện thoát trạng thái suy giảm, thay vì chỉ đổi màu khi lần truy vấn kế tiếp thành công.
+A sound answer separates "no detections in observed data" from "sufficient data available to assess required scope." It also specifies exact conditions to exit degraded states rather than turning green as soon as one query succeeds.
 
-Security dashboard phục vụ tốt việc quản lý rủi ro khi mỗi con số có định nghĩa, mỗi kết luận có giới hạn bằng chứng và mỗi trạng thái đáng chú ý dẫn đến một hành động có chủ sở hữu. Đây là cơ sở để biến nhu cầu quan sát bảo mật thành yêu cầu gắn được với kiến trúc và kiểm thử trong vòng đời phát triển.
+Security dashboards serve risk management well when every number has a definition, every conclusion carries evidence limits, and every notable state leads to an owned action. This grounds security visibility in requirements tied directly to architecture and verification throughout the development lifecycle.

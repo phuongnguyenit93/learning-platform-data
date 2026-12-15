@@ -1,118 +1,118 @@
-# Key size và mức độ an toàn của khóa mật mã
+# Key Size and Cryptographic Key Security Strength
 
-**Key size** (kích thước khóa) là độ dài biểu diễn của khóa, thường được đo bằng bit. Đây là một yếu tố quan trọng khi lựa chọn thuật toán mật mã, nhưng không thể dùng riêng con số này để kết luận một khóa an toàn đến đâu. Mức độ an toàn thực tế còn phụ thuộc thuật toán, cấu trúc toán học, cách sinh khóa, tham số, provider, cách sử dụng và thời gian cần bảo vệ dữ liệu.
+**Key size** is the representation length of a key, typically measured in bits. It is an important factor when selecting cryptographic algorithms, yet this number alone cannot determine how secure a key is. Actual security depends on the algorithm, mathematical structure, key generation method, parameters, provider, usage patterns, and how long the data must remain protected.
 
-Trong quản lý khóa, lựa chọn kích thước phù hợp ảnh hưởng trực tiếp đến khả năng chống tấn công, hiệu năng, khả năng tương thích và kế hoạch xoay vòng. Khóa quá ngắn có thể bị phá bằng năng lực tính toán hiện có; khóa quá dài có thể làm tăng chi phí mà không đem lại mức bảo vệ tương xứng nếu thuật toán hoặc cách triển khai là điểm yếu.
+In key management, choosing the right size directly impacts attack resistance, performance, compatibility, and rotation planning. Keys that are too short can be broken with existing computing power; overly long keys raise costs without proportional security gains if the algorithm or implementation is the weak link.
 
-## 1. Kích thước khóa và security strength
+## 1. Key Size and Security Strength
 
-Kích thước khóa thường mô tả số bit trong khóa hoặc tham số chính của thuật toán. Ví dụ:
+Key size typically describes the bit count of a key or primary algorithm parameter. For example:
 
-- AES-128 sử dụng khóa bí mật dài 128 bit.
-- RSA-3072 có modulus dài 3072 bit.
-- Đường cong elliptic P-256 sử dụng trường hữu hạn có kích thước 256 bit.
+- AES-128 uses a 128-bit secret key.
+- RSA-3072 has a 3072-bit modulus.
+- Elliptic curve P-256 operates over a 256-bit finite field.
 
-**Security strength** là mức độ khó ước tính để phá một cơ chế mật mã, thường được quy đổi thành số bit an toàn tương đương. Hai thuật toán có khóa dài 256 bit không nhất thiết cung cấp cùng mức an toàn. Tìm kiếm vét cạn khóa AES-128 có không gian khóa lý tưởng \(2^{128}\), trong khi phá RSA không phải là thử mọi chuỗi bit của modulus; nó liên quan đến bài toán phân tích thừa số nguyên.
+**Security strength** is the estimated difficulty of breaking a cryptographic mechanism, usually expressed in equivalent security bits. Two algorithms with 256-bit keys do not necessarily deliver the same security strength. Exhaustive key search against AES-128 has an ideal key space of \(2^{128}\), whereas breaking RSA is not testing every bit string of the modulus; it relates to integer factorization.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Key size | Độ dài khóa hoặc tham số khóa được biểu diễn bằng bit. |
-| Key space | Số giá trị khóa có thể có; phụ thuộc cách sinh và cấu trúc khóa. |
-| Security strength | Mức chống tấn công ước tính của thuật toán với kích thước và tham số cụ thể. |
-| Block size | Kích thước khối dữ liệu mà thuật toán khối xử lý; không phải kích thước khóa. |
-| Output/tag size | Độ dài đầu ra của hàm băm hoặc thẻ xác thực; không đồng nhất với độ dài khóa. |
+| Key size | Length of the key or key parameter expressed in bits. |
+| Key space | Number of possible key values; depends on generation and key structure. |
+| Security strength | Estimated resistance against attacks for an algorithm with given size and parameters. |
+| Block size | Size of data blocks processed by a block cipher; not the key size. |
+| Output/tag size | Length of a hash output or authentication tag; distinct from key length. |
 
-Ví dụ AES luôn có block size 128 bit, dù khóa AES có thể dài 128, 192 hoặc 256 bit. Với RSA, con số 3072 bit là độ dài modulus, không phải mức an toàn 3072 bit. Với ECC, P-256 có tham số trường 256 bit nhưng mức an toàn cổ điển ước tính khoảng 128 bit.
+For example, AES always has a 128-bit block size, whether the AES key is 128, 192, or 256 bits. For RSA, 3072 bits is the modulus length, not 3072 bits of security strength. For ECC, P-256 uses a 256-bit field parameter, yet its classical security strength is estimated around 128 bits.
 
-## 2. Kích thước khóa tham khảo theo thuật toán
+## 2. Reference Key Sizes by Algorithm
 
-Các con số dưới đây là mốc tham khảo phổ biến cho hệ thống cổ điển. Chính sách tổ chức, tiêu chuẩn áp dụng, thời hạn bảo vệ dữ liệu và yêu cầu tương thích có thể yêu cầu lựa chọn khác. Luôn xác minh phiên bản tiêu chuẩn và cấu hình provider được dùng trong môi trường thực tế.
+The figures below are common benchmarks for classical systems. Organizational policy, applicable standards, data protection lifetimes, and compatibility requirements may mandate different choices. Always verify standard versions and provider configurations used in production.
 
-### Thuật toán đối xứng
+### Symmetric Algorithms
 
-| Thuật toán | Kích thước khóa | Mức an toàn và ghi chú |
-|---|---:|---|
-| AES-128 | 128 bit | Mức an toàn cổ điển xấp xỉ 128 bit; thường đáp ứng tốt nhiều hệ thống hiện đại. |
-| AES-192 | 192 bit | Mức an toàn cổ điển xấp xỉ 192 bit; ít phổ biến hơn AES-128 và AES-256. |
-| AES-256 | 256 bit | Mức an toàn cổ điển xấp xỉ 256 bit; thường được chọn khi cần biên an toàn lớn hoặc thời hạn bảo vệ dài. |
-
-AES có block size cố định 128 bit. Tăng khóa từ 128 lên 256 bit làm tăng không gian tìm kiếm khóa lý tưởng, nhưng không làm block size tăng lên 256 bit. Khi sử dụng AES-GCM, ngoài kích thước khóa còn phải bảo đảm nonce duy nhất dưới cùng khóa và dùng thẻ xác thực đủ dài.
-
-### Thuật toán bất đối xứng
-
-| Họ thuật toán | Kích thước/tham số | Mức an toàn cổ điển tham khảo |
-|---|---:|---:|
-| RSA | 2048 bit modulus | Khoảng 112 bit |
-| RSA | 3072 bit modulus | Khoảng 128 bit |
-| RSA | 7680 bit modulus | Khoảng 192 bit |
-| RSA | 15360 bit modulus | Khoảng 256 bit |
-| ECC P-256 | Trường 256 bit | Khoảng 128 bit |
-| ECC P-384 | Trường 384 bit | Khoảng 192 bit |
-| ECC P-521 | Trường 521 bit | Khoảng 256 bit |
-| Ed25519 | Bộ tham số cố định, khóa công khai mã hóa 32 byte | Khoảng 128 bit |
-
-Các mức trên là quy đổi ước tính theo các nhóm tham số chuẩn phổ biến, không phải bảo đảm rằng mọi triển khai với cùng con số đều an toàn như nhau. RSA-2048 thường được xem là mức sàn cho nhiều triển khai hiện nay, còn RSA-3072 thường được chọn khi mục tiêu là khoảng 128 bit an toàn cổ điển. ECC có thể đạt mức an toàn tương đương với khóa ngắn hơn RSA, nhưng cần dùng đường cong được chuẩn hóa và provider đã được kiểm chứng.
-
-Không nên tăng kích thước RSA tùy tiện để thay thế việc chọn đúng thuật toán. RSA-4096 không cung cấp mức an toàn gấp đôi RSA-2048, trong khi chi phí tạo khóa, ký, giải mã và bắt tay TLS tăng đáng kể. Nếu cần mức an toàn cao hơn, hãy chọn tham số dựa trên chuẩn và đánh giá hiệu năng.
-
-### HMAC và khóa dùng cho MAC
-
-Với HMAC-SHA-256, kích thước khóa là độ dài bí mật đầu vào cho HMAC, còn 256 bit là độ dài đầu ra băm. Một khóa ngẫu nhiên 256 bit thường là lựa chọn phù hợp cho nhiều mục đích HMAC-SHA-256. Không dùng chuỗi mật khẩu do người dùng chọn làm khóa HMAC trực tiếp; cần sinh khóa ngẫu nhiên hoặc dùng KDF phù hợp nếu đầu vào bắt buộc là mật khẩu.
-
-Khi cắt ngắn thẻ MAC để tiết kiệm dung lượng, độ dài thẻ ảnh hưởng đến khả năng giả mạo và phải tuân theo tiêu chuẩn cùng chính sách của giao thức. Không suy ra độ an toàn của MAC chỉ từ độ dài khóa hoặc độ dài hash.
-
-## 3. Vì sao không thể so sánh các con số trực tiếp?
-
-Mỗi họ thuật toán dựa trên một bài toán toán học khác nhau:
-
-- AES dựa trên việc chống tìm kiếm khóa và các dạng phân tích mật mã đối với mạng thay thế-hoán vị.
-- RSA dựa trên độ khó phân tích thừa số của một số nguyên lớn.
-- ECC dựa trên độ khó của bài toán logarithm rời rạc trên đường cong elliptic.
-- HMAC dựa trên khóa bí mật kết hợp với hàm băm.
-
-Do đó, AES-256 không phải là “mạnh gấp đôi” RSA-2048 chỉ vì con số 256 lớn hơn 2048 theo một cách so sánh đơn giản. Cần so sánh theo security strength ước tính và theo mô hình đe dọa. Bảng quy đổi trong tiêu chuẩn giúp chọn các tham số có mức bảo vệ tương đương.
-
-Ngoài thuật toán, độ an toàn thực tế còn có thể bị giới hạn bởi:
-
-- Khóa được sinh từ nguồn ngẫu nhiên yếu hoặc bị dự đoán.
-- Khóa có cấu trúc, entropy thấp hoặc bị tái sử dụng sai mục đích.
-- Nonce/IV bị lặp trong chế độ yêu cầu duy nhất.
-- Khóa riêng bị xuất, sao chép hoặc lộ qua log và bộ nhớ.
-- Provider có lỗi, thuật toán bị cấu hình sai hoặc tham số không phù hợp.
-- Giao thức để lộ thông tin qua thông báo lỗi, timing hoặc side channel.
-
-Một khóa dài không thể bù đắp cho những lỗi thiết kế này.
-
-## 4. Chọn kích thước khóa theo yêu cầu hệ thống
-
-Khi chọn key size, cần xác định mục tiêu bảo vệ và giới hạn vận hành:
-
-1. **Mức an toàn cần đạt:** xác định security strength mục tiêu theo chính sách và loại dữ liệu.
-2. **Thời gian bảo vệ:** dữ liệu cần giữ bí mật nhiều năm có thể cần biên an toàn lớn hơn dữ liệu ngắn hạn.
-3. **Thuật toán và giao thức:** chọn tham số nằm trong khuyến nghị của chuẩn và tương thích với TLS, chữ ký, mã hóa lưu trữ hoặc giao thức liên quan.
-4. **Hiệu năng:** đánh giá chi phí tạo khóa, mã hóa, giải mã, ký, xác minh và trao đổi khóa.
-5. **Khả năng tương thích:** kiểm tra JDK, provider, HSM, KMS, thư viện và các hệ thống đối tác.
-6. **Vòng đời:** tính đến việc xoay vòng, di trú, giải mã dữ liệu cũ và hủy khóa.
-
-Ví dụ định hướng:
-
-| Nhu cầu | Lựa chọn thường gặp | Điều cần xác minh |
+| Algorithm | Key size | Security strength and notes |
 |---|---|---|
-| Mã hóa dữ liệu ứng dụng | AES-128 hoặc AES-256 với GCM | Chính sách bảo vệ, nonce, tag và năng lực provider. |
-| Chữ ký RSA tương thích rộng | RSA-3072 | Hỗ trợ của đối tác, thuật toán chữ ký và thời gian ký/xác minh. |
-| Chữ ký hoặc trao đổi khóa EC | P-256 hoặc P-384 | Giao thức, đường cong được hỗ trợ và yêu cầu mức an toàn. |
-| Chữ ký hiện đại với Ed25519 | Ed25519 | Phiên bản JDK/provider và khả năng tương thích hệ thống liên quan. |
-| Xác thực thông điệp | HMAC-SHA-256 với khóa ngẫu nhiên | Độ dài khóa, độ dài tag và cách phân phối khóa. |
+| AES-128 | 128 bits | Classical security strength ~128 bits; adequate for many modern systems. |
+| AES-192 | 192 bits | Classical security strength ~192 bits; less common than AES-128 and AES-256. |
+| AES-256 | 256 bits | Classical security strength ~256 bits; often chosen when a larger safety margin or long protection lifetime is required. |
 
-Đây là các điểm xuất phát để đánh giá, không phải cấu hình áp dụng tự động cho mọi hệ thống. Đặc biệt, tiêu chuẩn ngành hoặc yêu cầu chứng nhận có thể quy định bộ thuật toán và kích thước khóa cụ thể.
+AES has a fixed 128-bit block size. Increasing the key from 128 to 256 bits enlarges the ideal key search space, but does not increase block size to 256 bits. When using AES-GCM, beyond key size, ensure unique nonces under the same key and use sufficiently long authentication tags.
 
-## 5. Tạo khóa với kích thước chỉ định trong Java
+### Asymmetric Algorithms
 
-Trong JCA, mỗi loại khóa có API tạo riêng. Kích thước được truyền vào API phải phù hợp với thuật toán và provider.
+| Algorithm family | Size/parameters | Reference classical security strength |
+|---|---:|---:|
+| RSA | 2048-bit modulus | Roughly 112 bits |
+| RSA | 3072-bit modulus | Roughly 128 bits |
+| RSA | 7680-bit modulus | Roughly 192 bits |
+| RSA | 15360-bit modulus | Roughly 256 bits |
+| ECC P-256 | 256-bit field | Roughly 128 bits |
+| ECC P-384 | 384-bit field | Roughly 192 bits |
+| ECC P-521 | 521-bit field | Roughly 256 bits |
+| Ed25519 | Fixed parameter set, 32-byte encoded public key | Roughly 128 bits |
 
-### Tạo khóa AES
+These levels are estimated equivalents for standard parameter groups, not guarantees that every implementation sharing the same bit count is equally secure. RSA-2048 is often viewed as a baseline floor for many current deployments, while RSA-3072 is frequently chosen when targeting ~128-bit classical security. ECC achieves equivalent security with shorter keys than RSA, provided standardized curves and vetted providers are used.
+
+Do not arbitrarily inflate RSA sizes instead of choosing the right algorithm. RSA-4096 does not deliver double the security of RSA-2048, while key generation, signing, decryption, and TLS handshake costs increase significantly. When higher security is needed, choose parameters based on standards and performance benchmarks.
+
+### HMAC and MAC Keys
+
+For HMAC-SHA-256, key size is the input secret length to HMAC, while 256 bits is the hash output length. A random 256-bit key is generally suitable for many HMAC-SHA-256 uses. Never pass a user-chosen password string directly as an HMAC key; generate random keys or use a suitable KDF when the input must be a password.
+
+When truncating a MAC tag to save space, tag length affects forgery resistance and must adhere to protocol standards and policies. Never infer MAC security solely from key length or hash length.
+
+## 3. Why Cannot Numbers Be Compared Directly?
+
+Each algorithm family relies on a distinct mathematical problem:
+
+- AES relies on resistance against key search and cryptanalysis of substitution-permutation networks.
+- RSA relies on the difficulty of factoring large integers.
+- ECC relies on the difficulty of the elliptic curve discrete logarithm problem.
+- HMAC relies on a secret key combined with a hash function.
+
+Thus, AES-256 is not "twice as weak" or incomparable by raw digits against RSA-2048 simply because 256 vs 2048 differs numerically. Compare by estimated security strength and threat model. Equivalency tables in standards help pick parameters offering comparable protection.
+
+Beyond the algorithm, effective security can be bounded by:
+
+- Keys generated from weak or predictable randomness.
+- Structured keys, low entropy, or keys reused across improper purposes.
+- Repeated nonces/IVs in modes requiring uniqueness.
+- Private keys exported, copied, or leaked via logs and memory.
+- Buggy providers, misconfigured algorithms, or invalid parameters.
+- Protocols leaking data via error messages, timing, or side channels.
+
+A long key cannot compensate for these design flaws.
+
+## 4. Choosing Key Size by System Requirements
+
+When selecting key size, establish protection objectives and operational bounds:
+
+1. **Target security level:** determine target security strength per policy and data classification.
+2. **Protection lifetime:** data needing confidentiality for many years may need larger margins than ephemeral data.
+3. **Algorithms and protocols:** pick parameters recommended by standards and compatible with TLS, signatures, storage encryption, or relevant protocols.
+4. **Performance:** evaluate costs of key generation, encryption, decryption, signing, verification, and key exchange.
+5. **Compatibility:** verify JDK, providers, HSM, KMS, libraries, and partner systems.
+6. **Lifecycle:** account for rotation, migration, decrypting historical data, and key destruction.
+
+Guiding examples:
+
+| Need | Common choice | What to verify |
+|---|---|---|
+| Application data encryption | AES-128 or AES-256 with GCM | Protection policy, nonce, tag, and provider capabilities. |
+| Broadly compatible RSA signatures | RSA-3072 | Partner support, signature algorithm, and sign/verify latency. |
+| EC signatures or key exchange | P-256 or P-384 | Protocol, supported curves, and security strength requirements. |
+| Modern signatures with Ed25519 | Ed25519 | JDK/provider version and connected system compatibility. |
+| Message authentication | HMAC-SHA-256 with random key | Key length, tag length, and key distribution method. |
+
+These are starting points for assessment, not automatic configs for every system. In particular, industry standards or certification mandates may prescribe exact algorithm suites and key sizes.
+
+## 5. Generating Keys with Specified Sizes in Java
+
+In JCA, each key type has its own generation API. The size passed to the API must fit the algorithm and provider.
+
+### Generating an AES Key
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -129,9 +129,9 @@ public class AesKeyCreation {
 }
 ~~~
 
-Lệnh **generator.init(256)** yêu cầu khóa AES 256 bit. Provider có thể từ chối kích thước không hỗ trợ hoặc bị chính sách mật mã của runtime giới hạn. Ứng dụng không nên tự chuyển khóa thành chuỗi hoặc ghi khóa ra log để kiểm tra.
+`generator.init(256)` requests a 256-bit AES key. The provider may reject unsupported sizes or sizes blocked by runtime cryptographic policy. Applications should not convert keys to strings or log them for inspection.
 
-### Tạo cặp khóa RSA
+### Generating an RSA Key Pair
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -150,9 +150,9 @@ public class RsaKeyCreation {
 }
 ~~~
 
-Với RSA, **initialize(3072)** chỉ định độ dài modulus. Thời gian sinh khóa có thể đáng kể hơn so với khóa đối xứng. Trong môi trường thực tế, nếu khóa cần được bảo vệ trong HSM, hãy dùng cơ chế sinh khóa của thiết bị/provider thay vì sinh trong JVM rồi xuất khóa riêng vào thiết bị.
+For RSA, `initialize(3072)` specifies the modulus length. Key generation time can be significantly higher than for symmetric keys. In production environments, if keys must be protected in an HSM, use the device/provider's native key generation instead of generating inside the JVM and importing the private key into hardware.
 
-### Tạo cặp khóa EC theo đường cong chuẩn
+### Generating an EC Key Pair Using a Standard Curve
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -171,13 +171,13 @@ public class EcKeyCreation {
 }
 ~~~
 
-Với EC, nên chỉ định tên đường cong chuẩn thay vì truyền một con số tùy ý. **secp256r1** còn được gọi là NIST P-256. Không phải mọi provider đều hỗ trợ cùng danh sách đường cong; hãy kiểm tra trên JDK và HSM đích.
+For EC, specify a standard named curve rather than passing an arbitrary bit count. **secp256r1** is also known as NIST P-256. Not every provider supports the same curve list; verify against your target JDK and HSM.
 
-## 6. Kiểm tra kích thước khóa trong Java
+## 6. Inspecting Key Size in Java
 
-Kích thước cần được đọc theo loại khóa. Không thể dùng một phép đo chung cho mọi thuật toán.
+Key size must be inspected according to key type. No single measurement fits all algorithms.
 
-### Kiểm tra modulus RSA
+### Checking RSA Modulus
 
 ~~~java
 import java.security.Key;
@@ -185,15 +185,15 @@ import java.security.interfaces.RSAKey;
 
 public static int rsaModulusBits(Key key) {
     if (!(key instanceof RSAKey)) {
-        throw new IllegalArgumentException("Không phải khóa RSA");
+        throw new IllegalArgumentException("Not an RSA key");
     }
     return ((RSAKey) key).getModulus().bitLength();
 }
 ~~~
 
-**getModulus().bitLength()** trả về độ dài modulus RSA. Có thể dùng cho khóa công khai hoặc khóa riêng triển khai giao diện RSAKey.
+`getModulus().bitLength()` returns the RSA modulus length. It works for public or private keys implementing the RSAKey interface.
 
-### Kiểm tra kích thước trường EC
+### Checking EC Field Size
 
 ~~~java
 import java.security.Key;
@@ -201,7 +201,7 @@ import java.security.interfaces.ECKey;
 
 public static int ecFieldBits(Key key) {
     if (!(key instanceof ECKey)) {
-        throw new IllegalArgumentException("Không phải khóa EC");
+        throw new IllegalArgumentException("Not an EC key");
     }
     return ((ECKey) key).getParams()
             .getCurve()
@@ -210,9 +210,9 @@ public static int ecFieldBits(Key key) {
 }
 ~~~
 
-Đây là kích thước trường của tham số đường cong, không phải security strength. Ví dụ P-256 có field size 256 bit nhưng mức an toàn cổ điển khoảng 128 bit.
+This returns the field size of the curve parameters, not security strength. For example, P-256 has a 256-bit field size yet ~128 bits of classical security.
 
-### Kiểm tra giới hạn độ dài khóa của Cipher
+### Checking Cipher Key Length Limits
 
 ~~~java
 import javax.crypto.Cipher;
@@ -223,88 +223,88 @@ System.out.println("Maximum allowed AES key size: "
         + maxAllowedBits);
 ~~~
 
-**getMaxAllowedKeyLength** trả về giới hạn tối đa được chính sách mật mã của runtime cho phép đối với transformation. Giá trị này không chứng minh provider hỗ trợ mọi độ dài nhỏ hơn, cũng không cho biết kích thước của một khóa cụ thể. Cần khởi tạo Cipher bằng khóa thực tế hoặc kiểm tra khả năng của provider để xác minh tương thích.
+`getMaxAllowedKeyLength` returns the maximum length permitted by the runtime's cryptographic policy for the transformation. This value does not prove a specific provider supports every smaller length, nor does it report the size of a concrete key. Initialize Cipher with an actual key or check provider capabilities to confirm compatibility.
 
-Với khóa bí mật, **SecretKey.getEncoded()** có thể trả về byte array chứa key material, nhưng cũng có thể trả về null nếu khóa không thể xuất. Không nên gọi getEncoded chỉ để đo kích thước đối với khóa nhạy cảm hoặc khóa nằm trong HSM. Hãy lưu metadata về thuật toán và kích thước đã yêu cầu/cấp phát tại thời điểm tạo khóa, hoặc dùng thuộc tính do KMS/HSM cung cấp.
+For secret keys, `SecretKey.getEncoded()` may return a byte array containing key material, or null if the key is non-exportable. Avoid calling getEncoded just to measure length on sensitive keys or HSM-resident keys. Store metadata about requested/provisioned algorithm and size at generation time, or query attributes provided by KMS/HSM.
 
-## 7. Kích thước khóa ảnh hưởng đến hiệu năng và tương thích
+## 7. How Key Size Impacts Performance and Compatibility
 
-Tăng kích thước khóa thường làm tăng chi phí tính toán hoặc kích thước dữ liệu giao thức, nhưng mức tăng phụ thuộc thuật toán:
+Increasing key size generally raises computational overhead or protocol payload size, though the impact varies by algorithm:
 
-- **AES:** khóa dài hơn có thể tăng số vòng xử lý và chi phí mã hóa; ảnh hưởng thực tế phụ thuộc CPU, phần cứng tăng tốc và provider.
-- **RSA:** modulus lớn hơn làm các phép toán khóa riêng và một số thao tác khóa công khai tốn kém hơn; chữ ký và dữ liệu trao đổi cũng có thể lớn hơn.
-- **ECC:** đường cong lớn hơn thường tăng chi phí phép toán điểm và kích thước khóa/chữ ký, nhưng thường nhỏ hơn RSA ở mức an toàn tương đương.
-- **HMAC:** khóa dài hơn không nhất thiết làm mỗi lần tính MAC chậm hơn đáng kể; cần chọn độ dài phù hợp với hàm băm và chính sách.
+- **AES:** longer keys can increase round count and encryption cost; real-world impact depends on CPU, hardware acceleration, and provider.
+- **RSA:** larger moduli make private key operations and some public key operations more expensive; signatures and exchanged payloads also grow.
+- **ECC:** larger curves increase point arithmetic cost and key/signature sizes, though they remain much smaller than RSA at equivalent security.
+- **HMAC:** longer keys do not necessarily slow individual MAC calculations noticeably; pick lengths matching the hash function and policy.
 
-Kích thước khóa cũng ảnh hưởng khả năng tương thích. Một hệ thống cũ có thể không hỗ trợ AES-256, đường cong EC mới hoặc thuật toán chữ ký hiện đại. Provider trong HSM có thể hỗ trợ một tập tham số hẹp hơn provider phần mềm. Vì vậy, cần kiểm thử end-to-end giữa các thành phần thay vì chỉ kiểm tra mã ứng dụng.
+Key size also affects compatibility. Legacy systems may lack support for AES-256, newer EC curves, or modern signature algorithms. HSM providers may support a narrower parameter set than software providers. Therefore, run end-to-end tests across components rather than testing application code in isolation.
 
-Không nên tự hạ kích thước khóa để vượt qua lỗi tương thích trong sản xuất. Trước hết xác định thành phần nào từ chối thuật toán hoặc tham số, sau đó nâng cấp provider, runtime hoặc cấu hình giao thức theo lộ trình được phê duyệt.
+Never reduce key size simply to bypass compatibility errors in production. First determine which component rejects the algorithm or parameter, then upgrade the provider, runtime, or protocol configuration per an approved roadmap.
 
-## 8. Chính sách JDK và Provider
+## 8. JDK and Provider Policies
 
-JDK có thể áp dụng chính sách giới hạn thuật toán và kích thước khóa. Các giới hạn này có thể đến từ:
+The JDK may enforce policies restricting algorithms and key sizes. These limits can stem from:
 
-- Chính sách mật mã của runtime và cấu hình triển khai.
-- Provider đang được chọn cho transformation hoặc KeyPairGenerator.
-- Provider HSM/KMS và chính sách quản trị thiết bị.
-- Tiêu chuẩn chứng nhận hoặc chế độ vận hành đặc biệt.
-- Quy tắc từ thư viện hoặc giao thức ở tầng ứng dụng.
+- Runtime cryptographic policies and deployment configurations.
+- The provider selected for a transformation or KeyPairGenerator.
+- HSM/KMS providers and device governance policies.
+- Certification standards or special operational modes.
+- Application-layer library or protocol rules.
 
-Từ JDK 9, chính sách unlimited-strength thường được bật mặc định trong JDK tiêu chuẩn, nhưng cấu hình runtime, provider và bản phân phối cụ thể vẫn cần được xác minh. Với các phiên bản JDK cũ hơn hoặc môi trường đã tùy biến, giới hạn có thể khác.
+Since JDK 9, unlimited-strength policy is generally enabled by default in standard JDKs, though specific runtime configurations, providers, and distributions still need verification. On older JDKs or customized environments, limits may vary.
 
-Ứng dụng nên chỉ định thuật toán và tham số rõ ràng, kiểm tra khả năng trên môi trường đích, ghi nhận provider được dùng và có kiểm thử khi nâng cấp JDK. Không ép provider yếu hoặc bật lại thuật toán lỗi thời chỉ để duy trì khả năng tương thích.
+Applications should explicitly specify algorithms and parameters, verify capabilities on the target environment, log the provider used, and run tests during JDK upgrades. Never force a weak provider or re-enable obsolete algorithms solely to preserve compatibility.
 
-## 9. Kích thước khóa và vòng đời quản lý khóa
+## 9. Key Size and the Key Management Lifecycle
 
-Key size không chỉ là quyết định tại thời điểm tạo khóa. Nó ảnh hưởng đến toàn bộ vòng đời:
+Key size is not merely a generation-time choice. It affects the entire lifecycle:
 
-| Giai đoạn | Kiểm soát liên quan đến kích thước khóa |
+| Phase | Key-size related controls |
 |---|---|
-| Tạo | Chọn thuật toán, độ dài và tham số được phê duyệt; sinh khóa bằng nguồn ngẫu nhiên phù hợp. |
-| Cấp phát | Kiểm tra kích thước và thuật toán trước khi cấp cho dịch vụ hoặc đối tác. |
-| Lưu trữ | Lưu metadata về thuật toán, kích thước, phiên bản và mục đích; bảo vệ key material. |
-| Sử dụng | Provider phải hỗ trợ kích thước; theo dõi hiệu năng và số lần sử dụng theo chính sách. |
-| Xoay vòng | Chuyển sang khóa mới có tham số phù hợp; duy trì khả năng xử lý dữ liệu được tạo bởi khóa cũ trong thời gian chuyển tiếp. |
-| Thu hồi | Ngừng chấp nhận khóa hoặc chứng thư không còn đáp ứng chính sách; đánh giá dữ liệu và hệ thống phụ thuộc. |
-| Hủy | Hủy key material và bản sao theo quy trình; lưu bằng chứng hoàn tất và metadata kiểm toán cần thiết. |
+| Generation | Select approved algorithm, length, and parameters; generate using a suitable random source. |
+| Distribution | Validate key size and algorithm before provisioning to services or partners. |
+| Storage | Persist metadata on algorithm, size, version, and purpose; protect key material. |
+| Usage | Provider must support the size; monitor performance and invocation counts per policy. |
+| Rotation | Transition to a new key with compliant parameters; retain ability to process legacy data during transition. |
+| Revocation | Stop accepting keys or certificates failing current policy; assess dependent data and systems. |
+| Destruction | Destroy key material and copies per procedure; keep completion proof and required audit metadata. |
 
-Khi chính sách tăng mức an toàn, không phải lúc nào cũng có thể chỉ tăng kích thước của khóa hiện tại. Có thể phải tạo cặp khóa mới, cấp chứng thư mới, cập nhật cấu hình giao thức và phân phối lại trust anchor. Với dữ liệu đã mã hóa bằng khóa đối xứng cũ, cần quyết định giải mã rồi mã hóa lại, hoặc duy trì khả năng đọc khóa cũ trong một thời gian được kiểm soát.
+When policy raises security minimums, you cannot simply enlarge an existing key in place. You may need to generate a new key pair, issue new certificates, update protocol configurations, and redistribute trust anchors. For data encrypted with an old symmetric key, decide whether to decrypt and re-encrypt or retain read access to the old key for a controlled window.
 
-Đối với envelope encryption, DEK và KEK có vai trò khác nhau. Kích thước DEK cần phù hợp với thuật toán mã hóa dữ liệu; KEK cần đáp ứng chính sách bảo vệ khóa và khả năng của KMS/HSM. Khi thay KEK, dịch vụ có thể hỗ trợ rewrap DEK mà không phải mã hóa lại toàn bộ dữ liệu. Khi thay DEK, thường cần mã hóa lại dữ liệu hoặc duy trì cơ chế đọc các phiên bản cũ.
+In envelope encryption, DEKs and KEKs serve distinct roles. DEK size must match the data encryption algorithm; KEK must satisfy key protection policy and KMS/HSM capabilities. When rotating a KEK, the service may support rewrapping DEKs without re-encrypting all data. When rotating a DEK, re-encrypting data or maintaining multi-version decryption mechanisms is typically required.
 
-## 10. Kích thước khóa trong bối cảnh hậu lượng tử
+## 10. Key Size in a Post-Quantum Context
 
-Các mức security strength của RSA và ECC ở trên dựa trên giả định an toàn cổ điển. Máy tính lượng tử đủ lớn, có khả năng sửa lỗi, có thể dùng thuật toán Shor để phá các hệ mật mã khóa công khai dựa trên phân tích thừa số và logarithm rời rạc, bao gồm RSA và ECC. Tăng RSA từ 2048 lên 4096 bit không giải quyết được điểm yếu nền tảng này.
+The classical security strengths of RSA and ECC listed above rely on classical hardness assumptions. A sufficiently large, fault-tolerant quantum computer could run Shor's algorithm to break public-key systems based on integer factorization and discrete logarithms, including RSA and ECC. Increasing RSA from 2048 to 4096 bits does not resolve this underlying vulnerability.
 
-Với thuật toán đối xứng như AES, thuật toán Grover có thể giảm bậc tìm kiếm khóa lý tưởng, nhưng tác động thực tế khác với việc phá RSA/ECC bằng Shor. AES-256 thường được xem xét khi cần biên an toàn dài hạn. Với dữ liệu cần bảo mật trong nhiều năm, tổ chức nên theo dõi lộ trình chuẩn hóa hậu lượng tử và lập kế hoạch di trú thuật toán.
+For symmetric algorithms like AES, Grover's algorithm can reduce ideal key-search complexity, though the practical impact differs from Shor's break of RSA/ECC. AES-256 is commonly considered when long-term safety margins are needed. For data requiring secrecy over many years, organizations should track post-quantum standardization roadmaps and plan algorithm migrations.
 
-Khóa của thuật toán hậu lượng tử có kích thước và đặc tính hoàn toàn khác RSA/ECC. Không so sánh trực tiếp số byte của public key, private key hoặc ciphertext hậu lượng tử với số bit khóa AES/RSA để suy ra security strength. Cần dùng bộ tham số chuẩn hóa và hướng dẫn chuyển đổi của tổ chức tiêu chuẩn, nhà cung cấp JDK/provider và nền tảng KMS/HSM.
+Post-quantum algorithm keys have completely different sizes and properties compared to RSA/ECC. Never compare byte counts of post-quantum public keys, private keys, or ciphertexts directly against AES/RSA bit counts to infer security strength. Rely on standardized parameter sets and transition guidance from standards bodies, JDK/provider vendors, and KMS/HSM platforms.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-**Đánh đồng key size với security strength.** AES-256, RSA-3072 và P-256 không thể so sánh chỉ bằng con số bit. Hãy dùng bảng quy đổi security strength theo chuẩn phù hợp.
+**Equating key size with security strength.** AES-256, RSA-3072, and P-256 cannot be compared by bit count alone. Use standard security-strength equivalency tables.
 
-**Tăng kích thước khóa mà bỏ qua thuật toán.** Khóa dài không cứu được thuật toán lỗi thời, mode không an toàn hoặc triển khai sai. Cần đánh giá toàn bộ bộ thuật toán và giao thức.
+**Increasing key size while ignoring the algorithm.** A long key cannot rescue an obsolete algorithm, insecure mode, or broken implementation. Evaluate the entire cipher suite and protocol.
 
-**Dùng khóa ngắn để cải thiện hiệu năng mà không đánh giá rủi ro.** Việc giảm từ RSA-3072 xuống RSA-2048 hoặc từ AES-256 xuống AES-128 phải có căn cứ về security strength, thời hạn bảo vệ và chính sách.
+**Using shorter keys for performance without risk assessment.** Dropping from RSA-3072 to RSA-2048 or AES-256 to AES-128 must be justified against security strength, protection duration, and policy.
 
-**Đọc getEncoded để kiểm tra mọi khóa.** Khóa HSM có thể không xuất được; thao tác này có thể tạo bản sao key material trong bộ nhớ. Dùng metadata hoặc API quản trị khóa.
+**Calling getEncoded to inspect every key.** HSM keys may be non-exportable; calling this can materialize copies of key material in memory. Rely on metadata or key management APIs.
 
-**Nhầm độ dài khóa với độ dài dữ liệu mã hóa.** AES-256 vẫn dùng block size 128 bit; ciphertext dài hơn bản rõ chủ yếu do nonce, tag, padding hoặc metadata của định dạng.
+**Confusing key length with encrypted data length.** AES-256 still uses a 128-bit block size; ciphertext exceeds plaintext primarily due to nonces, tags, padding, or format metadata.
 
-**Không kiểm tra giới hạn provider.** Một transformation có thể được JDK nhận diện nhưng provider cụ thể không hỗ trợ độ dài khóa cần thiết. Hãy thử trên đúng provider và thiết bị sản xuất.
+**Not checking provider limits.** A transformation may be recognized by the JDK yet unsupported by a specific provider at the required key length. Test on the exact production provider and hardware.
 
-## 12. Checklist lựa chọn và vận hành key size
+## 12. Key Size Selection and Operations Checklist
 
-- [ ] Đã xác định mức security strength mục tiêu và thời gian cần bảo vệ dữ liệu.
-- [ ] Kích thước khóa phù hợp với thuật toán, chuẩn và chính sách tổ chức.
-- [ ] Đã phân biệt key size với block size, output size và security strength.
-- [ ] Khóa được sinh bằng API/provider và nguồn ngẫu nhiên phù hợp.
-- [ ] JDK, provider, HSM/KMS và các đối tác hỗ trợ tham số đã chọn.
-- [ ] Đã đo hiệu năng ở tải thực tế và kiểm tra kích thước dữ liệu giao thức.
-- [ ] Metadata lưu thuật toán, kích thước, phiên bản và mục đích khóa.
-- [ ] Có kế hoạch xoay vòng và di trú khi chính sách thay đổi.
-- [ ] Có phương án xử lý khóa cũ, dữ liệu cũ, thu hồi và hủy.
-- [ ] Đã đánh giá lộ trình hậu lượng tử nếu dữ liệu cần bảo vệ dài hạn.
+- [ ] Target security strength and required data protection lifetime are established.
+- [ ] Key size matches the algorithm, standards, and organizational policy.
+- [ ] Key size is distinguished from block size, output size, and security strength.
+- [ ] Keys are generated via approved APIs/providers and suitable random sources.
+- [ ] JDK, providers, HSM/KMS, and partners support the selected parameters.
+- [ ] Performance is benchmarked under realistic load and protocol payload sizes are checked.
+- [ ] Metadata stores algorithm, size, version, and key purpose.
+- [ ] Rotation and migration plans exist for when policy changes.
+- [ ] Procedures cover handling legacy keys, legacy data, revocation, and destruction.
+- [ ] Post-quantum roadmap is evaluated if data requires long-term protection.
 
-Kích thước khóa là một tham số thiết kế quan trọng nhưng chỉ có ý nghĩa khi được đặt trong ngữ cảnh thuật toán và mô hình đe dọa. Trong Java, cần chọn kích thước qua API phù hợp, xác minh khả năng của JDK/provider, lưu metadata và quản lý việc nâng cấp theo vòng đời. Một quyết định đúng cân bằng được mức an toàn, hiệu năng, tương thích và khả năng duy trì bảo vệ dữ liệu lâu dài.
+Key size is a critical design parameter that only carries meaning alongside the algorithm and threat model. In Java, select sizes via proper APIs, verify JDK/provider capabilities, store metadata, and manage upgrades across the lifecycle. A sound decision balances security strength, performance, compatibility, and sustainable long-term data protection.

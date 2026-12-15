@@ -1,201 +1,201 @@
-# Memory cost: chi phí bộ nhớ trong password hashing
+# Memory cost: memory expenses in password hashing
 
-## 1. Memory cost là gì?
+## 1. What is memory cost?
 
-**Memory cost** là lượng bộ nhớ một thuật toán cần để xử lý một phép tính, đặc biệt trong quá trình tạo và xác minh password hash. Với hàm dẫn xuất khóa từ mật khẩu (*password KDF*) có tính **memory-hard**, việc tăng yêu cầu bộ nhớ có thể làm đối thủ tốn thêm tài nguyên khi muốn thử hàng loạt mật khẩu song song.
+**Memory cost** is the amount of memory an algorithm requires to process a single computation, particularly during password hash generation and verification. For a **memory-hard** password key derivation function (*password KDF*), increasing the memory requirement can force an adversary to spend more resources when attempting to test many passwords in parallel.
 
-Bài **Memory cost** nằm trong chương **Memory hardness**, thuộc module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Mục tiêu của module là lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, so sánh Argon2id, bcrypt, scrypt, PBKDF2, đồng thời thực hành dùng salt, điều chỉnh chi phí, nâng cấp hash và bảo vệ đăng nhập.
+The **Memory cost** lesson sits in the **Memory hardness** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. The module's goal is storing and verifying passwords securely against offline guessing, distinguishing password hashing from standard encryption, comparing Argon2id, bcrypt, scrypt, and PBKDF2, and practicing salting, cost tuning, hash upgrades, and login protection.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **memory cost**, **time cost**, băng thông bộ nhớ, độ trễ và mức song song.
-- Giải thích vì sao memory-hard KDF có thể làm tăng chi phí của tấn công đoán mật khẩu ngoại tuyến trên CPU, GPU và phần cứng chuyên dụng.
-- Đọc và hiệu chỉnh tham số bộ nhớ của **Argon2id** và **scrypt**, phân biệt với tham số chi phí của **bcrypt** và **PBKDF2**.
-- Ước lượng ngân sách RAM khi nhiều yêu cầu đăng nhập chạy đồng thời và xác định rủi ro từ chối dịch vụ.
-- Thiết kế quy trình benchmark, giới hạn tài nguyên và nâng cấp hash an toàn.
+- Distinguish **memory cost**, **time cost**, memory bandwidth, latency, and parallelism.
+- Explain why a memory-hard KDF can raise the cost of offline password guessing attacks on CPUs, GPUs, and specialized hardware.
+- Read and tune the memory parameters of **Argon2id** and **scrypt**, and contrast them with the cost parameters of **bcrypt** and **PBKDF2**.
+- Estimate RAM budgets when multiple login requests run concurrently and identify denial-of-service risks.
+- Design a safe benchmarking, resource-limiting, and hash-upgrading workflow.
 
-## 2. Vì sao cần memory hardness?
+## 2. Why is memory hardness needed?
 
-Giả sử hệ thống lưu `SHA256(password)`. SHA-256 được thiết kế để xử lý dữ liệu nhanh, với dung lượng trạng thái nhỏ. Nếu bảng hash bị lộ, đối thủ có thể chạy rất nhiều phép băm mật khẩu ứng viên trên phần cứng của mình. Thêm salt ngẫu nhiên khiến kết quả cho các tài khoản khác nhau, nhưng **không làm riêng từng phép SHA-256 đủ chậm**.
+Suppose a system stores `SHA256(password)`. SHA-256 is designed to process data rapidly with a small internal state. If the hash table is leaked, an adversary can run huge numbers of candidate password hashes on their own hardware. Adding a random salt makes outputs differ across accounts, but **does not make each individual SHA-256 call slow enough**.
 
-Password KDF tăng chi phí của từng phép thử. Trong đó:
+A password KDF raises the cost of each attempt. Within this:
 
-- **Time cost** tăng lượng công việc hoặc số lượt tính toán.
-- **Memory cost** yêu cầu một vùng bộ nhớ làm việc đáng kể cho mỗi phép tính.
-- **Memory hardness** là đặc tính thiết kế khiến việc giảm lượng bộ nhớ sử dụng có thể buộc thuật toán phải làm thêm công việc đáng kể hoặc chịu các đánh đổi khác.
+- **Time cost** increases the amount of work or number of computation passes.
+- **Memory cost** requires a substantial working memory region per computation.
+- **Memory hardness** is a design property ensuring that reducing memory usage forces the computation to perform substantial extra work or accept other trade-offs.
 
-Vì vậy, thuật toán memory-hard có thể khiến việc mở rộng lên hàng nghìn phép thử đồng thời đòi hỏi nhiều RAM/VRAM, băng thông bộ nhớ và năng lượng hơn. Đây là một cách gây áp lực lên **chi phí triển khai tấn công**, ngoài việc tăng số vòng tính toán.
+As a result, a memory-hard algorithm can force scaling to thousands of concurrent attempts to demand significantly more RAM/VRAM, memory bandwidth, and power. This puts pressure on **attack deployment cost**, in addition to raising computation round counts.
 
-### Minh họa ràng buộc khi thử song song
+### Illustrating constraints under parallel guessing
 
-Giả sử một cấu hình KDF cần khoảng **64 MiB bộ nhớ làm việc** cho mỗi phép thử. Nếu muốn chạy đồng thời:
+Suppose a KDF configuration requires roughly **64 MiB of working memory** per attempt. To run concurrently:
 
-| Số phép thử đang chạy | Bộ nhớ làm việc theo phép nhân đơn giản |
+| Active attempts | Working memory by simple multiplication |
 | ---: | ---: |
 | 1 | 64 MiB |
 | 10 | 640 MiB |
-| 100 | 6.400 MiB (tương đương 6,25 GiB) |
-| 1.000 | 62,5 GiB |
+| 100 | 6,400 MiB (equivalent to 6.25 GiB) |
+| 1,000 | 62.5 GiB |
 
-Các con số chỉ là **ước lượng vùng nhớ KDF**, chưa tính bộ nhớ của hệ điều hành, runtime, thư viện, hàng đợi hoặc buffer. Chúng cũng không có nghĩa mọi cuộc tấn công đều bắt buộc giữ đúng mức đó: đối thủ có thể phân lượt xử lý, dùng nhiều thiết bị hoặc chấp nhận các **đánh đổi thời gian–bộ nhớ**. Bộ nhớ càng lớn không đồng nghĩa một cách cơ học với an toàn tuyệt đối.
+These numbers are only **estimates of the KDF memory region**, excluding OS, runtime, library, queue, or buffer memory. Nor do they mean every attack must retain that exact footprint: an adversary can batch work, use multiple devices, or accept **time–memory trade-offs**. Larger memory does not mechanically equate to absolute security.
 
-## 3. CPU, GPU và đánh đổi thời gian–bộ nhớ
+## 3. CPUs, GPUs, and time–memory trade-offs
 
-GPU và các bộ tăng tốc có thể thực hiện nhiều phép tính song song. Với hàm băm nhanh, việc nhân số lõi xử lý thường giúp tăng tốc thử đoán đáng kể. Một KDF memory-hard buộc mỗi phép thử cần thêm vùng nhớ làm việc và các lần truy cập dữ liệu, khiến **dung lượng/băng thông bộ nhớ** trở thành ràng buộc bên cạnh số lõi tính toán.
+GPUs and accelerators can execute many computations in parallel. With fast hashes, multiplying compute cores typically yields a massive guessing speedup. A memory-hard KDF forces each attempt to require an additional working memory region and data accesses, making **memory capacity and bandwidth** constraints alongside compute core counts.
 
 ```mermaid
 flowchart TD
-    A["Đối thủ có bảng password hash và salt"] --> B["Tạo danh sách mật khẩu ứng viên"]
-    B --> C["Muốn kiểm tra nhiều ứng viên đồng thời"]
-    C --> D{"KDF yêu cầu bộ nhớ lớn?"}
-    D -- "Không" --> E["Chủ yếu bị giới hạn bởi phép tính và phần cứng"]
-    D -- "Có" --> F["Cần thêm bộ nhớ, băng thông và tài nguyên cho mỗi phép thử"]
-    F --> G["Chạy ít phép song song hơn hoặc dùng thêm tài nguyên"]
-    G --> H["Có thể chọn đánh đổi giảm bộ nhớ, tăng tính toán"]
-    E --> I["Kiểm tra ứng viên với hash mục tiêu"]
+    A["Adversary holds password hashes and salts"] --> B["Generate candidate password list"]
+    B --> C["Wants to test many candidates concurrently"]
+    C --> D{"Does the KDF require large memory?"}
+    D -- "No" --> E["Mainly bounded by compute operations and hardware"]
+    D -- "Yes" --> F["Requires more memory, bandwidth, and resources per attempt"]
+    F --> G["Run fewer parallel attempts or provision more resources"]
+    G --> H["May choose trade-off: less memory, more computation"]
+    E --> I["Check candidates against target hash"]
     H --> I
 ```
 
-**Time–memory trade-off** (đánh đổi thời gian–bộ nhớ) nghĩa là một cách triển khai hoặc tấn công có thể tiết kiệm bộ nhớ bằng việc tính lại một phần dữ liệu, nhưng phải trả thêm thời gian, phép tính hoặc chi phí khác. Các thuật toán memory-hard cố gắng làm cho những đánh đổi như vậy **đủ tốn kém**.
+A **time–memory trade-off** means an implementation or attack can save memory by recomputing part of the data, at the expense of additional time, operations, or other costs. Memory-hard algorithms strive to make such trade-offs **sufficiently expensive**.
 
-Điều này cần được hiểu chính xác:
+This must be understood accurately:
 
-1. Memory hardness **không khiến GPU bất lực**. GPU vẫn có VRAM và băng thông lớn; đối thủ có thể trang bị nhiều GPU hoặc phần cứng khác.
-2. Không thể suy ra tốc độ của đối thủ chỉ từ số MiB cấu hình trên máy chủ. Cần xét thuật toán, phiên bản, tham số, hiệu quả triển khai, ngân sách và khả năng tối ưu phần cứng.
-3. Mục tiêu là **tăng chi phí kinh tế và tài nguyên** của việc thử mật khẩu; không có cấu hình nào bảo đảm mật khẩu phổ biến sẽ không bị tìm ra ở phép thử đầu.
-4. Việc chia bộ nhớ thành các khối và tạo phụ thuộc giữa các lần truy cập là một phần thiết kế của KDF. Chỉ tự cấp phát một mảng lớn cạnh lời gọi SHA-256 **không tạo ra** password KDF memory-hard.
+1. Memory hardness **does not render GPUs helpless**. GPUs still have large VRAM and high bandwidth; an adversary can provision multiple GPUs or other hardware.
+2. You cannot deduce an adversary's guessing speed solely from the number of MiB configured on the server. You must consider the algorithm, version, parameters, implementation efficiency, budget, and hardware optimization potential.
+3. The goal is to **raise the economic and resource cost** of password guessing; no configuration guarantees a common password will not be found on the first attempt.
+4. Dividing memory into blocks and creating dependencies between accesses is part of the KDF's design. Simply allocating a large array next to a SHA-256 call **does not produce** a memory-hard password KDF.
 
-## 4. Memory cost trong Argon2id
+## 4. Memory cost in Argon2id
 
-**Argon2id** là biến thể Argon2 được sử dụng phổ biến cho password hashing. Nó kết hợp các đặc điểm truy cập bộ nhớ nhằm cân bằng khả năng chống các kiểu tấn công liên quan đến bộ nhớ và hạn chế một số kênh rò rỉ qua mẫu truy cập. Khi chọn cho hệ thống mới, cần dùng thư viện được bảo trì thay vì tự triển khai thuật toán.
+**Argon2id** is the Argon2 variant widely used for password hashing. It combines memory-access characteristics to balance resistance against memory-related attacks while limiting certain side-channel leaks through access patterns. When choosing it for a new system, use a maintained library rather than implementing the algorithm yourself.
 
-Ba tham số thường gặp:
+Three commonly seen parameters:
 
-| Tham số | Ý nghĩa | Đơn vị/diễn giải |
+| Parameter | Meaning | Unit / interpretation |
 | --- | --- | --- |
-| `m` hoặc `memory_cost` | Ngân sách bộ nhớ của một phép Argon2 | Thường biểu diễn bằng **KiB** trong định dạng PHC và các API phổ biến. |
-| `t` hoặc `time_cost` | Số lượt xử lý bộ nhớ | Không phải số mili giây; cùng `t` có thể chạy nhanh/chậm khác nhau trên các máy. |
-| `p` hoặc `parallelism` | Số làn xử lý song song | Ảnh hưởng cách chia công việc và hiệu năng; **không phải hệ số trực tiếp nhân tổng bộ nhớ `m`**. |
+| `m` or `memory_cost` | Memory budget for a single Argon2 call | Usually expressed in **KiB** in PHC format and common APIs. |
+| `t` or `time_cost` | Number of memory passes | Not a count of milliseconds; the same `t` can run faster/slower on different machines. |
+| `p` or `parallelism` | Number of parallel lanes | Affects work partitioning and performance; **not a direct multiplier on total memory `m`**. |
 
-Ví dụ một chuỗi hash dạng PHC:
+Example of a PHC-formatted hash string:
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=1$<salt_encoded>$<hash_encoded>
 ```
 
-Ở đây:
+Here:
 
-- `m=65536` KiB = **64 MiB** bộ nhớ được cấu hình cho **toàn phép Argon2id**.
-- `t=3` là số lượt xử lý.
-- `p=1` là một làn song song.
-- Các đoạn `<...>` là chỗ giữ chỗ, không phải salt hoặc hash thực.
+- `m=65536` KiB = **64 MiB** of memory configured for **the entire Argon2id operation**.
+- `t=3` is the number of passes.
+- `p=1` is one parallel lane.
+- The `<...>` segments are placeholders, not a real salt or hash.
 
-Khi tăng `p` từ 1 lên 2 mà giữ nguyên `m`, **không được tự suy luận** bộ nhớ tổng từ 64 MiB thành 128 MiB. Argon2 phân bố bộ nhớ làm việc theo các làn; ngoài vùng nhớ thuật toán, triển khai thực tế còn có overhead và cách cấp phát riêng. Các tham số cũng có ràng buộc hợp lệ theo chuẩn/thư viện.
+When increasing `p` from 1 to 2 while keeping `m` fixed, **do not assume** total memory doubles from 64 MiB to 128 MiB. Argon2 distributes working memory across lanes; beyond the algorithmic memory region, real implementations also have their own overhead and allocations. Parameters also have validity constraints per the standard/library.
 
-### Điều gì xảy ra khi tăng `m`?
+### What happens when increasing `m`?
 
-Tăng `m` có thể làm một phép tính khó tổ chức hơn trên phần cứng có bộ nhớ hạn chế, song cũng khiến máy chủ xác minh hợp lệ cần cấp nhiều RAM hơn. Độ trễ tăng thế nào còn phụ thuộc `t`, `p`, băng thông bộ nhớ, số lõi và mức tranh chấp tài nguyên. Vì vậy **không có quy tắc “tăng gấp đôi `m` là bảo mật tăng gấp đôi”**.
+Increasing `m` can make a computation harder to organize on memory-constrained hardware, but it also requires the verifying server to allocate more RAM. How much latency rises also depends on `t`, `p`, memory bandwidth, core count, and resource contention. Thus **there is no rule that "doubling `m` doubles security"**.
 
-Một cách so sánh khi benchmark là giữ hai tham số còn lại cố định và đo các mức, chẳng hạn `m=32768`, `65536`, `131072` KiB. Đây chỉ là **các điểm đo minh họa** (32, 64, 128 MiB), không phải mức bắt buộc hoặc khuyến nghị dùng cho mọi ứng dụng.
+One way to compare when benchmarking is to hold the other two parameters constant and measure levels such as `m=32768`, `65536`, `131072` KiB. These are purely **illustrative measurement points** (32, 64, 128 MiB), not mandatory levels or universal recommendations for every application.
 
-Ngoài ra, `m` là **mức bộ nhớ của một phép tính**, không phải dung lượng dùng để lưu một password hash trong cơ sở dữ liệu. Chuỗi hash đã lưu vẫn nhỏ; bộ nhớ lớn chỉ cần trong quá trình chạy hàm tạo/verify.
+Additionally, `m` is the **memory footprint during a single computation**, not the storage size of a password hash in the database. The stored hash string remains small; large memory is only needed while running hash creation or verification.
 
-## 5. Memory cost trong scrypt
+## 5. Memory cost in scrypt
 
-**scrypt** cũng là password KDF được thiết kế để yêu cầu đáng kể bộ nhớ khi tính toán. Các tham số thường dùng là:
+**scrypt** is also a password KDF designed to require substantial memory during computation. Its common parameters are:
 
-| Tham số | Vai trò |
+| Parameter | Role |
 | --- | --- |
-| `N` | Hệ số chi phí chính; trong giao diện scrypt thông dụng, `N` là lũy thừa của 2 và lớn hơn 1. |
-| `r` | Kích thước khối tương đối, ảnh hưởng đáng kể đến vùng nhớ làm việc. |
-| `p` | Tham số song song hóa công việc, làm thay đổi lượng phép tính; không mặc nhiên làm vùng nhớ chính nhân `p` trong mọi triển khai. |
+| `N` | Primary cost factor; in standard scrypt interfaces, `N` is a power of 2 greater than 1. |
+| `r` | Relative block size, heavily affecting the working memory region. |
+| `p` | Work parallelization parameter, changing total operations; does not automatically multiply the primary memory region by `p` in all implementations. |
 
-Với cấu hình scrypt thông dụng, có thể ước lượng **vùng nhớ lớn chủ đạo** theo công thức:
+With typical scrypt configurations, the **dominant working memory region** can be estimated as:
 
 \[
-M_{\mathrm{core}}\approx128\times N\times r\ \text{byte}.
+M_{\mathrm{core}}\approx128\times N\times r\ \text{bytes}.
 \]
 
-Ví dụ, `N = 2^{15} = 32768`, `r = 8`:
+For example, `N = 2^{15} = 32768`, `r = 8`:
 
 \[
 128\times32768\times8
-=33\,554\,432\ \text{byte}
+=33\,554\,432\ \text{bytes}
 =32\ \text{MiB}.
 \]
 
-Đây **không phải tổng mức RAM thực tế chính xác** của mọi API: còn buffer, overhead, cách xử lý song song và bộ nhớ ứng dụng. `p` ảnh hưởng lượng công việc và cách triển khai; việc nhiều lời gọi scrypt đồng thời sẽ làm nhu cầu RAM tổng tăng theo số tác vụ thực sự đang chạy.
+This is **not the exact total real-world RAM** of every API: there are buffers, overhead, parallelization handling, and application memory. `p` affects total work and implementation behavior; multiple concurrent scrypt calls will increase total RAM demand according to the number of tasks actually running.
 
-Không tự chấp nhận tham số `N, r, p` từ chuỗi dữ liệu chưa được kiểm soát mà không giới hạn, vì cấu hình vượt ngân sách RAM/CPU có thể làm treo quy trình xác minh. Hãy dùng thư viện đã được kiểm chứng và giới hạn những cấu hình được phép.
+Do not blindly accept `N, r, p` parameters from untrusted strings without bounds, because configurations exceeding RAM/CPU budgets can stall verification. Use vetted libraries and restrict allowed configurations.
 
-## 6. Đặt memory cost trong tương quan với các KDF khác
+## 6. Putting memory cost in context with other KDFs
 
-| Thuật toán | Đặc điểm về bộ nhớ | Cách hiệu chỉnh chi phí | Vị trí trong lựa chọn |
+| Algorithm | Memory characteristics | Cost tuning | Role in selection |
 | --- | --- | --- | --- |
-| **Argon2id** | Memory-hard, cho phép đặt ngân sách bộ nhớ và số lượt. | Chỉnh `m,t,p` đồng thời với benchmark latency, RAM và throughput. | Thường là lựa chọn ưu tiên cho hệ thống mới khi thư viện/hạ tầng hỗ trợ. |
-| **scrypt** | Memory-hard với yêu cầu vùng nhớ lớn phụ thuộc `N,r`. | Chỉnh `N,r,p` và giới hạn tài nguyên. | Lựa chọn phù hợp khi không sử dụng được Argon2id hoặc có ràng buộc tương thích. |
-| **bcrypt** | Chi phí chính gắn với tính toán và work factor, vùng nhớ tương đối nhỏ. | Chỉnh cost; tăng một bậc thường làm công việc xấp xỉ gấp đôi. | Phổ biến ở hệ thống cũ; cần chú ý giới hạn đầu vào 72 byte ở nhiều triển khai. |
-| **PBKDF2-HMAC** | Không có tham số memory cost lớn tương đương Argon2id/scrypt. | Chỉnh số vòng lặp và lựa chọn PRF/HMAC. | Hữu ích khi có yêu cầu chuẩn hóa hoặc tương thích cụ thể. |
-| **SHA-256 đơn lẻ** | Dùng vùng nhớ nhỏ, chạy nhanh. | Không có work factor chuẩn dành cho mật khẩu. | **Không dùng trực tiếp** để lưu mật khẩu, dù có ghép salt. |
+| **Argon2id** | Memory-hard, allows setting memory budget and pass count. | Tune `m,t,p` alongside latency, RAM, and throughput benchmarks. | Often the preferred choice for new systems when supported by libraries/infrastructure. |
+| **scrypt** | Memory-hard with large memory requirements depending on `N,r`. | Tune `N,r,p` and enforce resource limits. | Suitable choice when Argon2id cannot be used or compatibility constraints apply. |
+| **bcrypt** | Primary cost tied to computation and work factor, relatively small memory footprint. | Tune cost; incrementing by one roughly doubles the work. | Common in legacy systems; watch the 72-byte input limit in many implementations. |
+| **PBKDF2-HMAC** | No large memory cost parameter comparable to Argon2id/scrypt. | Tune iteration count and choose PRF/HMAC. | Useful when specific standardization or compatibility requirements apply. |
+| **Standalone SHA-256** | Uses tiny memory, runs fast. | No standard password work factor. | **Do not use directly** for password storage, even with a salt. |
 
-Các thuật toán được thiết kế với mục đích và cấu trúc khác nhau. Không thể so sánh mức bảo vệ chỉ bằng các số như `m=65536`, `N=32768`, `cost=12` hay `iterations=600000`. Cần xem chuẩn, tình huống tấn công và phép đo tương ứng.
+These algorithms are designed with different goals and structures. Protection levels cannot be compared merely by raw numbers like `m=65536`, `N=32768`, `cost=12`, or `iterations=600000`. One must inspect the corresponding standards, attack scenarios, and measurements.
 
-**Salt** là dữ liệu ngẫu nhiên, riêng cho từng password hash, được lưu kèm hash và không cần bí mật. Nó ngăn việc dùng chung kết quả băm sẵn giữa nhiều tài khoản, còn memory cost làm tăng chi phí của từng phép thử KDF. **Pepper** nếu có là bí mật bổ sung được quản lý tách khỏi cơ sở dữ liệu, có vai trò khác salt và không thể thay thế memory hardness.
+A **salt** is random data, unique per password hash, stored alongside the hash and does not need to be secret. It prevents sharing precomputed hash results across multiple accounts, whereas memory cost raises the expense of each KDF attempt. A **pepper**, if present, is an additional secret managed separately from the database; it serves a different role from a salt and cannot replace memory hardness.
 
-## 7. Memory cost và ngân sách tài nguyên khi đăng nhập
+## 7. Memory cost and resource budgets during login
 
-Chi phí bộ nhớ không chỉ áp dụng cho đối thủ: máy chủ xác minh mật khẩu cũng phải thực hiện cùng KDF. Khi nhiều người đăng nhập đồng thời, số tác vụ KDF đang chạy có thể trở thành yếu tố quyết định sức chứa dịch vụ.
+Memory cost does not apply solely to the adversary: the password-verifying server must execute the exact same KDF. When many users log in concurrently, the number of running KDF tasks can become the decisive factor for service capacity.
 
-Giả sử một instance chạy Argon2id với `m=65536` KiB (64 MiB). Chỉ tính phần bộ nhớ thuật toán:
+Suppose an instance runs Argon2id with `m=65536` KiB (64 MiB). Counting only algorithmic memory:
 
 \[
 M_{\mathrm{KDF,total}}\approx C\times64\ \text{MiB}
 \]
 
-trong đó `C` là số lời gọi KDF **đang sử dụng bộ nhớ cùng lúc**, không phải tổng số HTTP request trong hàng đợi.
+where `C` is the number of KDF calls **concurrently holding memory**, not the total number of HTTP requests queued.
 
-| `C`: lời gọi đồng thời | RAM cho vùng KDF (ước lượng) |
+| `C`: concurrent calls | RAM for KDF regions (estimate) |
 | ---: | ---: |
 | 8 | 512 MiB |
 | 16 | 1 GiB |
 | 32 | 2 GiB |
-| 50 | 3,125 GiB |
-| 100 | 6,25 GiB |
+| 50 | 3.125 GiB |
+| 100 | 6.25 GiB |
 
-Một máy có 4 GiB RAM không nên tự giả định có thể chạy 50 phép verify 64 MiB đồng thời: hệ điều hành, runtime, truy vấn DB, hàng đợi và các request khác đều dùng bộ nhớ. Việc cấp phát hoặc giải phóng bộ nhớ của thư viện cũng có overhead. **Cần đo bộ nhớ cực đại của tiến trình**, thay vì chỉ nhân đúng `m` rồi coi đó là giới hạn tuyệt đối.
+A machine with 4 GiB of RAM should not blindly assume it can run 50 concurrent 64 MiB verifications: the OS, runtime, DB queries, queues, and other requests all consume memory. Library memory allocation and deallocation also carry overhead. **Process peak memory must be measured**, rather than merely multiplying `m` and treating it as a hard limit.
 
-### Độ trễ và thông lượng là hai đại lượng khác nhau
+### Latency and throughput are two distinct quantities
 
-Một phép verify mất 150 ms không có nghĩa máy chủ có thể phục vụ chính xác `1/0,15` yêu cầu mỗi giây. Khi có nhiều worker, throughput chịu ảnh hưởng của CPU, băng thông bộ nhớ, số lời gọi đồng thời, hàng đợi và tranh chấp tài nguyên.
+A single verification taking 150 ms does not mean the server can serve exactly `1/0.15` requests per second. Across multiple workers, throughput is shaped by CPU, memory bandwidth, concurrent calls, queues, and resource contention.
 
-Ví dụ, nếu đang có 40 lời gọi KDF hoạt động ở mức 64 MiB/lời gọi, vùng nhớ làm việc ước tính là 2,5 GiB. Nếu giới hạn KDF đang chạy chỉ là 8, những yêu cầu còn lại phải chờ trong hàng đợi có giới hạn hoặc bị điều tiết theo chính sách; không nên khởi chạy tất cả ngay lập tức.
+For example, if 40 KDF calls are active at 64 MiB/call, the estimated working memory is 2.5 GiB. If the active KDF concurrency cap is 8, the remaining requests must wait in a bounded queue or be throttled by policy; all of them should not be launched immediately.
 
-### Bảo vệ khỏi quá tải do đăng nhập thất bại
+### Protecting against overload from failed logins
 
-Kẻ tấn công có thể liên tục gửi mật khẩu sai để buộc máy chủ chạy KDF tốn bộ nhớ, ngay cả khi chưa biết tài khoản thật. Vì vậy, khi tăng memory cost cần triển khai đồng thời:
+An attacker can continuously submit wrong passwords to force the server to execute memory-expensive KDFs, even without knowing real accounts. Therefore, raising memory cost must be paired with:
 
-1. **Rate limit đa tín hiệu** theo tài khoản, IP và dấu hiệu rủi ro để hạn chế đăng nhập tự động, tránh phụ thuộc duy nhất vào IP.
-2. **Giới hạn số KDF thực sự chạy đồng thời**, kích thước hàng đợi, thời gian chờ và tổng ngân sách RAM.
-3. **Giới hạn kích thước dữ liệu đầu vào và tham số KDF được phép**, đặc biệt khi phải hỗ trợ định dạng hash cũ.
-4. **Giám sát độ trễ, lỗi cấp phát bộ nhớ, CPU/RAM, lỗi 429/503 và tỷ lệ đăng nhập thất bại** theo cách không ghi mật khẩu.
-5. **Thông báo lỗi đăng nhập phù hợp**, tránh lộ tài khoản tồn tại và không tạo cơ chế khóa có thể bị lạm dụng để ngăn người dùng hợp lệ.
+1. **Multi-signal rate limiting** by account, IP, and risk signals to curb automated logins without relying solely on IP.
+2. **Caps on genuinely concurrent KDF calls**, queue size, wait timeouts, and total RAM budget.
+3. **Limits on input data size and allowed KDF parameters**, especially when supporting legacy hash formats.
+4. **Monitoring latency, memory allocation errors, CPU/RAM, 429/503 responses, and login failure rates** without logging passwords.
+5. **Appropriate login error messages**, avoiding account enumeration and avoiding lockout mechanisms easily abused to block legitimate users.
 
-Khi xử lý tài khoản không tồn tại bằng dummy hash để giảm chênh lệch thời gian, thao tác giả lập KDF cũng tiêu tốn CPU/RAM. Thiết kế này phải nằm trong cùng ngân sách tài nguyên và giới hạn tốc độ của đường đăng nhập.
+When handling non-existent accounts using a dummy hash to reduce timing discrepancies, the simulated KDF operation also consumes CPU/RAM. This design must share the same resource budget and rate limits on the login path.
 
-## 8. Đo và chọn memory cost trên môi trường thật
+## 8. Measuring and choosing memory cost in a real environment
 
-Một cấu hình “an toàn” còn phụ thuộc phần cứng, tình huống tải và mức bảo vệ cần đạt. Do đó không lấy duy nhất thông số từ laptop của lập trình viên làm quyết định production. Có thể dùng quy trình:
+A "secure" configuration also depends on hardware, load profile, and target protection level. Therefore, never take measurements solely from a developer's laptop as a production decision. You can follow this process:
 
-1. **Chọn điểm khởi đầu** dựa trên tài liệu bảo mật và phiên bản thư viện hiện hành, ví dụ OWASP Password Storage Cheat Sheet và RFC 9106 với Argon2id.
-2. **Thử một số bộ tham số** trên nhóm máy giống production; thay `m` và đánh giá cùng `t,p` rõ ràng.
-3. **Đo riêng lẻ** thời gian tạo hash và verify với dữ liệu thử, có warm-up và nhiều lần lặp để giảm nhiễu.
-4. **Đo dưới tải thực tế**, ghi latency p50/p95/p99, throughput, RAM cực đại, CPU, mức chờ hàng đợi và lỗi khi quá tải.
-5. **Kiểm tra kịch bản xấu**: nhiều yêu cầu sai cùng lúc, nhiều account, thao tác tạo/đổi mật khẩu, các phiên chạy trên máy cấu hình thấp.
-6. **Chọn cấu hình phù hợp ngân sách** và ghi lại quyết định; xem lại theo chu kỳ khi phần cứng, thư viện, nguy cơ hoặc tải thay đổi.
+1. **Pick a starting point** based on security guidance and current library versions, such as the OWASP Password Storage Cheat Sheet and RFC 9106 for Argon2id.
+2. **Test several parameter sets** on production-like machines; vary `m` and evaluate explicitly alongside `t` and `p`.
+3. **Measure individually** hash generation and verification times using test data, with warm-up and multiple iterations to reduce noise.
+4. **Measure under realistic load**, recording p50/p95/p99 latency, throughput, peak RAM, CPU, queue wait, and failure behavior under overload.
+5. **Test worst-case scenarios**: bursts of invalid requests, many distinct accounts, password creation/change flows, and runs on lower-spec nodes.
+6. **Select a configuration within budget** and document the decision; review periodically as hardware, libraries, threats, or load change.
 
-### Ví dụ đo thời gian Argon2id bằng Python
+### Example: timing Argon2id with Python
 
-Ví dụ sử dụng `argon2-cffi`. Các mức memory cost chỉ là **dữ liệu thử nghiệm minh họa**, cần cân nhắc khả năng RAM của máy thử. Mỗi lần hash tạo salt ngẫu nhiên riêng và dữ liệu mật khẩu thử do CSPRNG sinh, không dùng mật khẩu thật:
+This example uses `argon2-cffi`. The memory cost levels are **illustrative test values** and must be weighed against the test machine's RAM capacity. Each hash generates a unique random salt and test password data is generated via CSPRNG—never use real passwords:
 
 ```python
 from statistics import median
@@ -232,40 +232,40 @@ for mem_kib in [32 * 1024, 64 * 1024]:
     print(mem_kib // 1024, "MiB:", measure_verify(mem_kib), "ms median")
 ```
 
-Đoạn code chỉ đo **thời gian verify đơn lẻ**, không đo RAM thực tế hoặc tính p95/p99 dưới tải. Để đánh giá memory cost, cần bổ sung số liệu **peak resident memory / working set** từ hệ điều hành hoặc hệ thống quan sát phù hợp. Công cụ đo bộ nhớ Python chỉ theo dõi cấp phát đối tượng Python có thể bỏ sót vùng nhớ native của thư viện Argon2. Không chạy benchmark tạo tải cao trên hệ thống production phục vụ người dùng.
+This snippet measures only **single-call verify latency**, not actual RAM or p95/p99 under load. To evaluate memory cost, add **peak resident memory / working set** metrics from the OS or proper observability tooling. Python-only memory profilers tracking Python object allocations may miss native memory allocated by the Argon2 library. Never run heavy load benchmarks on production systems serving live users.
 
-### Bảng ghi nhận kết quả thử nghiệm
+### Experiment result recording template
 
-| Trường cần ghi | Ví dụ loại dữ liệu, không phải kết quả đo |
+| Field to record | Example data type (not actual test results) |
 | --- | --- |
-| KDF và phiên bản thư viện | Argon2id, phiên bản ứng dụng/thư viện |
-| Tham số | `m`, `t`, `p` |
-| Hạ tầng | Số core, giới hạn RAM, số instance/worker |
-| Latency | Median, p95, p99 khi verify |
-| Bộ nhớ | Peak RSS/working set của tiến trình, bộ nhớ KDF mỗi tác vụ |
-| Tải | Số request/giây, số tác vụ KDF chạy đồng thời, độ sâu hàng đợi |
-| Hành vi khi quá tải | Timeout, lỗi từ chối, số lần hạn chế tốc độ |
-| Quyết định | Cấu hình được chấp nhận, lý do, ngày cần rà soát |
+| KDF and library version | Argon2id, application/library version |
+| Parameters | `m`, `t`, `p` |
+| Infrastructure | Core count, RAM limit, instance/worker count |
+| Latency | Median, p95, p99 during verify |
+| Memory | Process peak RSS/working set, KDF memory per task |
+| Load | Requests/sec, concurrent KDF tasks, queue depth |
+| Overload behavior | Timeouts, rejection errors, rate-limit counts |
+| Decision | Accepted configuration, rationale, next review date |
 
-## 9. Memory cost trong vòng đời lưu và xác minh mật khẩu
+## 9. Memory cost in the password storage and verification lifecycle
 
-Tham số bộ nhớ phải được lưu kèm hash hoặc trong metadata tương đương. Khi đăng nhập, verifier **đọc tham số của bản hash cũ**, không tự đổi `m` thành tham số mới rồi hy vọng kết quả khớp.
+Memory parameters must be stored alongside the hash or in equivalent metadata. At login, the verifier **reads the parameters of the old hash**, rather than swapping in the new `m` and hoping it matches.
 
 ```mermaid
 flowchart TD
-    A["Người dùng nhập mật khẩu"] --> B["Lấy hash có algorithm, salt, m/t/p"]
-    B --> C["Xác minh bằng tham số của hash đã lưu"]
-    C --> D{"Mật khẩu đúng?"}
-    D -- "Không" --> E["Trả lỗi đăng nhập chung và ghi nhận sự kiện"]
-    D -- "Có" --> F{"Cấu hình hash đã cũ?"}
-    F -- "Không" --> I["Tiếp tục kiểm tra tài khoản và MFA"]
-    F -- "Có" --> G["Tạo hash mới với memory cost hiện hành, salt mới"]
-    G --> H["Cập nhật có điều kiện dựa trên hash cũ"]
+    A["User enters password"] --> B["Fetch hash with algorithm, salt, m/t/p"]
+    B --> C["Verify using stored hash parameters"]
+    C --> D{"Password matches?"}
+    D -- "No" --> E["Return generic login error and log event"]
+    D -- "Yes" --> F{"Hash configuration outdated?"}
+    F -- "No" --> I["Proceed to account checks and MFA"]
+    F -- "Yes" --> G["Generate new hash with current memory cost, new salt"]
+    G --> H["Conditional update anchored on old hash"]
     H --> I
-    I --> J["Chỉ cấp phiên khi mọi điều kiện đều đạt"]
+    I --> J["Issue session only after all conditions pass"]
 ```
 
-Ví dụ API `argon2-cffi` hỗ trợ phát hiện hash cần nâng cấp:
+Example of the `argon2-cffi` API supporting detection of hashes needing upgrade:
 
 ```python
 from argon2 import PasswordHasher, exceptions
@@ -292,66 +292,66 @@ def verify_and_prepare_upgrade(password: str, old_hash: str):
     return True, None
 ```
 
-Hàm trả `(True, new_hash)` khi mật khẩu đúng và hash cần nâng cấp, còn `(True, None)` nếu đã đáp ứng cấu hình. Khi lưu `new_hash`, ứng dụng nên cập nhật có điều kiện trên `old_hash` để không ghi đè mật khẩu vừa được đổi bởi một phiên khác. Việc rehash tạo **salt mới** cùng tham số mới.
+The function returns `(True, new_hash)` when the password is correct and the hash needs upgrading, and `(True, None)` if it already meets the configuration. When saving `new_hash`, the application should perform a conditional update on `old_hash` so it does not overwrite a password just changed by another session. Rehashing generates a **new salt** alongside the new parameters.
 
-Nếu bản ghi cũ dùng bcrypt, scrypt hoặc PBKDF2, phải xác minh bằng **đúng thuật toán/định dạng cũ**, sau đó mới tạo Argon2id hash từ mật khẩu vừa nhập. Không thể chuyển trực tiếp bản hash cũ thành hash Argon2id mà không biết mật khẩu. Với tài khoản lâu không đăng nhập, có thể cần quy trình đặt lại mật khẩu.
+If a legacy record uses bcrypt, scrypt, or PBKDF2, it must be verified using the **exact legacy algorithm/format**, and only then can an Argon2id hash be generated from the entered password. You cannot convert an old hash directly into an Argon2id hash without knowing the password. Accounts that have not logged in for a long time may require a password reset flow.
 
-Việc tăng memory cost không phải giải pháp đủ khi mật khẩu yếu hoặc đã bị lộ. Phải kết hợp mật khẩu khó đoán, kiểm tra mật khẩu phổ biến/đã rò rỉ, salt ngẫu nhiên, MFA và quản lý phiên phù hợp.
+Increasing memory cost is not a sufficient solution when passwords are weak or already compromised. It must be combined with hard-to-guess passwords, checks against common/leaked passwords, random salts, MFA, and proper session management.
 
-## 10. Sai lầm thường gặp và cách xử lý
+## 10. Common pitfalls and mitigations
 
-| Sai lầm | Hậu quả hoặc hiểu lầm | Cách làm phù hợp |
+| Mistake | Consequence or misconception | Appropriate practice |
 | --- | --- | --- |
-| “Memory-hard nghĩa là GPU không thể dò mật khẩu.” | GPU vẫn có VRAM và đối thủ có thể đầu tư nhiều phần cứng. | Đánh giá theo chi phí tấn công thực tế; tránh hứa hẹn an toàn tuyệt đối. |
-| “Tăng `p` Argon2id từ 1 lên 2 làm tổng RAM `m` tăng gấp đôi.” | Nhầm mức song song với tham số tổng bộ nhớ. | Đọc đúng đơn vị `m`, cách chia làn và đo overhead thực tế. |
-| “Memory cost là kích thước bản hash lưu trong DB.” | Hash được lưu nhỏ hơn nhiều so với vùng RAM lúc tính toán. | Phân biệt dữ liệu lưu trữ với tài nguyên tính KDF. |
-| “Đã có 16 byte salt nên không cần memory cost.” | Salt không ngăn thử mật khẩu phổ biến của một bản ghi. | Kết hợp salt riêng với password KDF và mật khẩu khó đoán. |
-| “Càng tăng RAM càng tốt.” | Có thể gây OOM/DoS khi nhiều người cùng đăng nhập. | Benchmark và giới hạn số phép tính đồng thời. |
-| “Chỉ nhân `N*r*p` là có RAM chính xác của scrypt.” | Công thức vùng nhớ chủ đạo phụ thuộc chủ yếu vào `N,r`; còn overhead và cách xử lý `p`. | Dùng công thức ước lượng đúng rồi đo peak memory. |
-| “Dùng tham số của cấu hình hiện tại để verify tất cả hash cũ.” | Có thể xác minh sai hoặc làm tài khoản cũ không đăng nhập được. | Lấy thuật toán, salt và tham số từ từng hash; rehash sau khi mật khẩu đúng. |
-| “Bảo vệ khỏi dò đoán ngoại tuyến bằng rate limit đăng nhập.” | Rate limit không hạn chế phép thử trên bản hash bị đánh cắp. | Dùng KDF phù hợp; bảo vệ riêng đường đăng nhập và dữ liệu xác thực. |
-| “Một lần verify mất 200 ms, nên tốc độ đoán của đối thủ chỉ là 5 lần/giây.” | Bỏ qua nhiều lõi, GPU, phần cứng phân tán và tối ưu tấn công. | Xem 200 ms là số liệu phía máy chủ, không phải giới hạn toàn cục của đối thủ. |
+| "Memory-hard means GPUs cannot crack passwords." | GPUs still have VRAM and adversaries can provision multiple devices. | Evaluate by realistic attack cost; avoid absolute security promises. |
+| "Increasing Argon2id `p` from 1 to 2 doubles total RAM `m`." | Confuses parallelism with the total memory parameter. | Read `m` units correctly, understand lane partitioning, and measure real overhead. |
+| "Memory cost is the size of the hash stored in the DB." | The stored hash is far smaller than the RAM working set during computation. | Distinguish stored data from KDF computation resources. |
+| "Having a 16-byte salt eliminates the need for memory cost." | Salt does not prevent guessing common passwords against a single record. | Combine unique salts with a password KDF and hard-to-guess passwords. |
+| "More RAM is always better." | Can cause OOM/DoS when many users log in concurrently. | Benchmark and cap concurrent computations. |
+| "Simply multiplying `N*r*p` gives exact scrypt RAM." | Dominant memory depends mainly on `N,r`; plus overhead and `p` handling. | Use the proper estimation formula and measure peak memory. |
+| "Use current configuration parameters to verify all old hashes." | Causes failed verifications or locks out older accounts. | Parse algorithm, salt, and parameters from each hash; rehash after valid login. |
+| "Protect against offline guessing using login rate limits." | Rate limits do not restrict attempts against a stolen hash dump. | Use an appropriate KDF; separately protect the login path and credential storage. |
+| "One verify takes 200 ms, so an attacker can only guess 5 times/second." | Ignores multi-core, GPUs, distributed hardware, and attack optimizations. | Treat 200 ms as a server metric, not a global ceiling on the adversary. |
 
-## 11. Bài tập tình huống
+## 11. Scenario exercises
 
-**Tình huống A — Server thiếu RAM sau khi đổi cấu hình.** Một dịch vụ tăng `m` của Argon2id từ 64 lên 128 MiB và cho phép 60 phép verify chạy đồng thời.
+**Scenario A — Server runs out of RAM after config change.** A service raises Argon2id `m` from 64 to 128 MiB and permits 60 concurrent verify calls.
 
-*Phân tích:* Chỉ vùng nhớ KDF đã có thể cần khoảng **7,5 GiB**, chưa kể runtime, DB và các dịch vụ khác. Cần kiểm tra số lời gọi đang hoạt động, ngân sách RAM mỗi instance, giới hạn đồng thời và thời gian chờ. Việc giảm đồng thời hoặc điều chỉnh tham số theo benchmark có thể cần thiết.
+*Analysis:* The KDF memory alone may require roughly **7.5 GiB**, excluding runtime, DB, and other services. You must inspect active call counts, per-instance RAM budgets, concurrency limits, and wait timeouts. Lowering concurrency or tuning parameters via benchmarks may be required.
 
-**Tình huống B — Người dùng có mật khẩu `123456`.** Hash được lưu bằng Argon2id với `m` lớn và salt riêng.
+**Scenario B — User has password `123456`.** The hash is stored using Argon2id with large `m` and a unique salt.
 
-*Phân tích:* Memory cost làm phép thử đắt hơn, nhưng nếu đối thủ kiểm tra đúng mật khẩu ở ứng viên đầu tiên, họ vẫn tìm được mật khẩu rất sớm. Cần chặn mật khẩu phổ biến/đã bị lộ, khuyến khích mật khẩu dài, duy nhất và bổ sung MFA.
+*Analysis:* Memory cost makes each attempt more expensive, but if the adversary tests that password among their first candidates, they will still find it very early. You must block common/breached passwords, encourage long, unique passwords, and add MFA.
 
-**Tình huống C — So sánh hai phương án trên laptop.** PBKDF2 và Argon2id đều mất 120 ms cho một phép verify; đội dự án kết luận hai phương án có sức chống GPU giống nhau.
+**Scenario C — Comparing two options on a laptop.** PBKDF2 and Argon2id both take 120 ms for one verify; the project team concludes both options have identical GPU resistance.
 
-*Phân tích:* Cùng latency trên CPU không chứng minh cùng chi phí tấn công. Argon2id có ràng buộc bộ nhớ, còn PBKDF2 chủ yếu dùng vòng lặp tính toán; phải đánh giá thêm đặc tính thuật toán, phần cứng và khả năng mở rộng tấn công.
+*Analysis:* Equal CPU latency does not prove equal attack cost. Argon2id imposes a memory constraint whereas PBKDF2 primarily relies on computation loops; you must evaluate algorithmic properties, hardware, and attack scalability as well.
 
-**Tình huống D — Tài khoản cũ không đăng nhập sau khi cập nhật memory cost.** Ứng dụng tạo một hash Argon2id mới bằng salt mới và so chuỗi với bản hash cũ.
+**Scenario D — Legacy accounts fail to log in after updating memory cost.** The application computes a new Argon2id hash with a new salt and string-compares it against the stored old hash.
 
-*Phân tích:* Dùng API `verify` để đọc tham số và salt từ bản hash đã lưu. Chỉ sau khi xác minh đúng mới tạo hash với memory cost mới và salt mới, rồi cập nhật có điều kiện.
+*Analysis:* Use the `verify` API to read parameters and salt from the stored hash. Only after successful verification should you create a hash with the new memory cost and a new salt, then conditionally update it.
 
-### Checklist triển khai memory cost
+### Memory cost deployment checklist
 
-- [ ] Hiểu memory hardness như một cách tăng chi phí tấn công, không phải cam kết GPU không thể xử lý.
-- [ ] Chọn password KDF phù hợp, ưu tiên Argon2id khi thư viện và hạ tầng hỗ trợ; dùng salt ngẫu nhiên riêng cho mỗi hash.
-- [ ] Phân biệt `m,t,p` của Argon2id và `N,r,p` của scrypt; dùng đúng đơn vị bộ nhớ.
-- [ ] Ước lượng bộ nhớ làm việc và đo peak RAM, latency, throughput khi có nhiều verify đồng thời.
-- [ ] Giới hạn tốc độ, độ dài đầu vào, số tác vụ KDF đang chạy và kích thước hàng đợi.
-- [ ] Kiểm tra giới hạn hợp lệ của tham số KDF đọc từ dữ liệu lưu trữ.
-- [ ] Lưu thuật toán/phiên bản/chi phí/salt trong hash hoặc metadata có phiên bản để xác minh lâu dài.
-- [ ] Nâng cấp hash khi mật khẩu được xác minh đúng, tạo salt mới và cập nhật có điều kiện.
-- [ ] Kết hợp phòng thủ ngoại tuyến với mật khẩu mạnh, bảo vệ backup, MFA và giám sát đăng nhập.
-- [ ] Đánh giá lại cấu hình khi lượng người dùng, phần cứng hoặc hướng dẫn bảo mật thay đổi.
+- [ ] Understand memory hardness as a way to raise attack costs, not a guarantee that GPUs cannot process it.
+- [ ] Select an appropriate password KDF, preferring Argon2id when libraries and infrastructure support it; use a unique random salt per hash.
+- [ ] Distinguish Argon2id `m,t,p` from scrypt `N,r,p`; use the correct memory units.
+- [ ] Estimate working memory and measure peak RAM, latency, and throughput under concurrent verification.
+- [ ] Enforce rate limits, input length bounds, active KDF task caps, and queue size limits.
+- [ ] Validate bounds on KDF parameters read from stored data.
+- [ ] Store algorithm/version/cost/salt in the hash or versioned metadata for long-term verification.
+- [ ] Upgrade hashes upon valid password verification, generating a new salt and performing a conditional update.
+- [ ] Pair offline defense with strong passwords, backup protection, MFA, and login monitoring.
+- [ ] Re-evaluate configurations when user volume, hardware, or security guidance changes.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-**Memory cost là ngân sách bộ nhớ của phép tạo hoặc xác minh password hash.** Với Argon2id và scrypt, mức tiêu thụ bộ nhớ được dùng như một nguồn lực khiến việc kiểm tra nhiều mật khẩu song song trở nên đắt đỏ hơn. Nó bổ sung cho time cost và salt trong mô hình chống dò đoán ngoại tuyến, nhưng không thay thế độ khó đoán của mật khẩu.
+**Memory cost is the memory budget of creating or verifying a password hash.** With Argon2id and scrypt, memory consumption serves as a resource constraint that makes testing many passwords in parallel more expensive. It complements time cost and salts in an offline-guessing defense model, but does not replace password unpredictability.
 
-Máy chủ hợp lệ cũng trả cùng chi phí bộ nhớ, nên mỗi quyết định tăng `m` hoặc `N,r` phải đi kèm phép đo dưới tải, ngân sách RAM, giới hạn KDF đồng thời và biện pháp chống DoS. Hệ thống phải xác minh từng bản hash bằng tham số đã lưu, sau đó nâng cấp lên cấu hình mới khi có mật khẩu đúng.
+Legitimate servers pay the exact same memory cost, so every decision to raise `m` or `N,r` must be accompanied by load measurements, RAM budgeting, concurrent KDF limits, and anti-DoS controls. Systems must verify each hash using its stored parameters, then upgrade to the new configuration once the correct password is provided.
 
-### Tài liệu tham khảo
+### References
 
-- RFC 9106, [Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications](https://www.rfc-editor.org/rfc/rfc9106) — thiết kế, tham số bộ nhớ, thời gian và mức song song của Argon2.
-- RFC 7914, [The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914) — cơ chế và tham số `N,r,p` của scrypt.
-- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — lựa chọn KDF, hiệu chỉnh work factor và di chuyển hash.
-- NIST, [SP 800-63B: Digital Identity Guidelines](https://pages.nist.gov/800-63-4/sp800-63b.html) — bảo vệ và xác minh mật khẩu.
+- RFC 9106, [Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications](https://www.rfc-editor.org/rfc/rfc9106) — design, memory, time, and parallelism parameters of Argon2.
+- RFC 7914, [The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914) — scrypt mechanics and `N,r,p` parameters.
+- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — KDF selection, work-factor tuning, and hash migration.
+- NIST, [SP 800-63B: Digital Identity Guidelines](https://pages.nist.gov/800-63-4/sp800-63b.html) — password protection and verification.

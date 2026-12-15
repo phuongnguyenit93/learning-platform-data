@@ -1,215 +1,215 @@
-# Data disclosure khác data access
+# Data Disclosure Differs from Data Access
 
-**Chương:** Chia sẻ và tiết lộ dữ liệu  
-**Module:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích và giảm thu thập đến thông báo minh bạch, quyền của chủ thể, Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+**Chapter:** Data Sharing and Disclosure  
+**Module:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the entire personal data lifecycle, from purpose specification and collection minimization to transparent notice, data subject rights, Privacy by Design, sharing governance, retention, deletion, and privacy impact assessments.
 
-Một quản trị viên doanh nghiệp của LearnHub có tài khoản được gán quyền xem tiến độ các khóa do công ty phân công. Trong một bản phát hành, endpoint báo cáo vô tình trả thêm lịch sử khóa người học **tự mua**, ghi chú yêu cầu hỗ trợ và điểm dự đoán “nguy cơ bỏ học”. Nhật ký chưa ghi nhận ai đã bấm “Tải xuống”, nhưng những trường này đã được trả về trong response cho trình duyệt của quản trị viên. Đây là **data access**, **data disclosure**, hay cả hai?
+An enterprise administrator at LearnHub has an account authorized to view progress on company-assigned courses. In a new release, the reporting endpoint accidentally returns **self-purchased** course history, support request notes, and a predicted "dropout risk" score. Logs do not show anyone clicking "Download," yet those fields were returned in the response to the administrator's browser. Is this **data access**, **data disclosure**, or both?
 
-Một kỹ sư khác cần đọc log an toàn để xử lý sự cố đăng nhập. Họ được cấp quyền tạm và chỉ đọc các mã lỗi trong phạm vi ticket. Có người cho rằng “cứ có ai truy cập dữ liệu là đã tiết lộ dữ liệu ra ngoài”. Kết luận đó cũng không chính xác.
+Another engineer needs to read security logs to investigate a login incident. They are granted temporary access and only read error codes within the ticket's scope. Someone claims "whenever anyone accesses data, data has been disclosed externally." That conclusion is also inaccurate.
 
-**Data access (truy cập dữ liệu)** và **data disclosure (tiết lộ/cung cấp dữ liệu cho bên nhận)** liên quan chặt chẽ, có thể xảy ra đồng thời, nhưng là **hai góc nhìn khác nhau về một luồng xử lý**:
+**Data access** and **data disclosure** (revealing or providing data to a recipient) are closely related and can occur simultaneously, yet they represent **two distinct perspectives on a processing flow**:
 
-- **Access** hỏi: **chủ thể nào có thể hoặc đã đọc, lấy, sửa, sử dụng dữ liệu nào, qua quyền/kênh nào, trong bối cảnh nào?**
-- **Disclosure** hỏi: **dữ liệu nào đã được bộc lộ, truyền, công bố hoặc làm sẵn có cho bên nhận nào, vì mục đích gì, và với phạm vi/điều kiện nào?**
+- **Access** asks: **which actor can or did read, retrieve, modify, or use which data, through which permissions/channels, in what context?**
+- **Disclosure** asks: **which data was revealed, transmitted, published, or made available to which recipient, for what purpose, and under what scope/conditions?**
 
-Một lần truy cập nội bộ có kiểm soát **không tự đồng nghĩa tiết lộ cho bên thứ ba**. Ngược lại, khi server trả dữ liệu dư cho một bên nhận, **việc cung cấp/tiết lộ có thể đã xảy ra dù không có hành động tải file riêng biệt**. Ranh giới cụ thể của các thuật ngữ, thế nào là “bên nhận” và trường hợp nào có nghĩa vụ pháp lý phụ thuộc **luật áp dụng và vai trò thực tế của các bên**.
+Controlled internal access **does not automatically constitute third-party disclosure**. Conversely, when a server returns excess data to a recipient, **provision/disclosure may already have occurred even without a separate file download action**. Exact boundaries of these terms, what qualifies as a "recipient," and when legal obligations arise depend on **applicable law and the actual roles of the parties**.
 
-> **Lưu ý pháp lý:** Trong nhiều chế độ bảo vệ dữ liệu, *truy cập*, *tiết lộ bằng truyền dữ liệu* hoặc *làm sẵn có dữ liệu* đều có thể là những hình thức **xử lý dữ liệu cá nhân**, nhưng các định nghĩa và hệ quả cụ thể không hoàn toàn giống nhau. “Disclosure” không mặc nhiên đồng nghĩa *vi phạm*, *data breach*, *bán dữ liệu*, *chuyển dữ liệu xuyên biên giới* hay *đòi hỏi đồng ý trong mọi trường hợp*. Tài liệu này là khung học tập và thực hành quản trị, không thay tư vấn pháp lý hoặc xác định tư cách controller/processor theo luật liên quan.
+> **Legal Notice:** Under many data protection regimes, *access*, *disclosure by transmission*, or *making data available* can all constitute forms of **processing personal data**, though specific definitions and legal consequences vary. "Disclosure" does not automatically mean a *violation*, *data breach*, *sale of data*, *cross-border transfer*, or *universal consent requirement*. This document is an educational and governance framework, not legal advice or a determination of controller/processor status under relevant law.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Định nghĩa và phân biệt **quyền truy cập**, **sự kiện truy cập**, **tiết lộ**, **chia sẻ**, **truyền**, **công bố công khai**, **bên nhận** và **vi phạm dữ liệu**.
-2. Phân tích trường hợp **chỉ có access**, **access kèm disclosure**, **disclosure xảy ra khi chưa thấy log đọc**, và **truy cập/tiết lộ không được phép**.
-3. Biết vì sao **RBAC/least privilege/need-to-know** là cần nhưng **không đủ** để kiểm soát bên nhận, mục đích, payload và vòng đời bản sao.
-4. Thiết lập quy tắc cho luồng **nội bộ, B2B/B2C, API, SDK, analytics, nhà cung cấp, tệp export, email, AI và dữ liệu suy luận**.
-5. Phân biệt **quyền được truy cập dữ liệu của chủ thể dữ liệu** với quyền truy cập kỹ thuật của nhân viên.
-6. Lập **data flow/recipient map, purpose–data–recipient matrix, kiểm soát trước disclosure, audit và hồ sơ quyết định**.
-7. Nhận diện **privacy harm** của tiết lộ sai bối cảnh, ngay cả khi không có tấn công hoặc rò rỉ hệ thống.
-8. Kiểm thử được giao diện, API, dữ liệu downstream và bản sao; biết khi nào cần chuyển cấp đánh giá **Privacy/Legal, Security, PIA/DPIA hoặc incident response**.
+1. Define and distinguish **access entitlement**, **access event**, **disclosure**, **sharing**, **transmission**, **public publication**, **recipient**, and **data breach**.
+2. Analyze cases involving **access only**, **access with disclosure**, **disclosure occurring without visible read logs**, and **unauthorized access/disclosure**.
+3. Understand why **RBAC/least privilege/need-to-know** are necessary but **insufficient** to govern recipients, purposes, payloads, and copy lifecycles.
+4. Establish rules for **internal, B2B/B2C, API, SDK, analytics, vendor, file export, email, AI, and inferred data** flows.
+5. Distinguish a **data subject's right of access** from an employee's technical access permissions.
+6. Build **data flow/recipient maps, purpose–data–recipient matrices, pre-disclosure controls, audits, and decision records**.
+7. Identify **privacy harms** from out-of-context disclosure, even without an external attack or system breach.
+8. Test UIs, APIs, downstream data, and copies; recognize when to escalate to **Privacy/Legal, Security, PIA/DPIA, or incident response**.
 
-## 2. Data access: ba nghĩa cần tách ra
+## 2. Data Access: Three Meanings to Separate
 
-Trong vận hành, “access” có thể được dùng cho ba điều không giống nhau:
+In operations, "access" is used for three distinct things:
 
-| Cách dùng | Ý nghĩa | Ví dụ | Bằng chứng cần tìm |
+| Usage | Meaning | Example | Evidence to Seek |
 |---|---|---|---|
-| **Access entitlement / capability** | Một chủ thể **có quyền hoặc khả năng** truy cập. | Role Support có permission đọc trạng thái khóa. | Policy RBAC/ABAC, grant, hiệu lực, phạm vi. |
-| **Access attempt** | Một yêu cầu **được gửi tới** hệ thống để truy cập. | Agent gọi API hồ sơ ngoài ticket. | Request log, decision allow/deny, correlation. |
-| **Actual access / retrieval** | Dữ liệu **được truy xuất, trả về hoặc sử dụng**. | Endpoint trả trạng thái ghi danh cho nhân viên hỗ trợ. | Response, access event, query, resource/field scope. |
+| **Access entitlement / capability** | A subject **has permission or ability** to access. | Support role has permission to read course status. | RBAC/ABAC policy, grants, validity, scope. |
+| **Access attempt** | A request **is sent to** the system to access. | Agent calls profile API outside a ticket. | Request logs, allow/deny decisions, correlation. |
+| **Actual access / retrieval** | Data **is retrieved, returned, or used**. | Endpoint returns enrollment status to support agent. | Responses, access events, queries, resource/field scope. |
 
-Không thể kết luận “đã đọc hết dữ liệu” chỉ từ việc **có quyền SELECT**. Ngược lại, chỉ dựa vào log click UI không thể chứng minh dữ liệu chưa từng đi vào **response, cache, batch job hay export**.
+You cannot conclude someone "read all data" solely from having **SELECT permission**. Conversely, UI click logs alone cannot prove data never entered a **response, cache, batch job, or export**.
 
-### Access không chỉ là xem bằng mắt
+### Access Is More Than Viewing with Eyes
 
-Access có thể gồm truy vấn API, đọc database, lấy bản sao từ cache, xử lý tự động bởi dịch vụ, đọc qua SDK, mở file hoặc truy xuất dữ liệu để tính toán. Người nhận không nhất thiết phải thấy bảng hiển thị: **máy cũng có thể truy cập và xử lý dữ liệu cá nhân**.
+Access can include API queries, database reads, cache retrievals, automated service processing, SDK reads, opening files, or retrieving data for computation. The recipient need not see a rendered table: **machines can also access and process personal data**.
 
-### Quyền truy cập luôn phải có phạm vi
+### Access Rights Must Always Be Scoped
 
-Một quyền `learner.read` không tự giải quyết **bản ghi nào, trường nào, tenant nào, mục đích nào, thời điểm nào và ai được tiếp tục nhận kết quả**. Các điều kiện này cần được kiểm chứng khi hệ thống thực hiện quyền.
+A permission like `learner.read` does not by itself resolve **which records, which fields, which tenant, which purpose, when, and who may receive results downstream**. These conditions must be verified when the system enforces permissions.
 
-## 3. Data disclosure: “làm dữ liệu sẵn có cho ai?” là câu hỏi trọng tâm
+## 3. Data Disclosure: "To Whom Is Data Made Available?" Is the Core Question
 
-Trong bài, **disclosure** được dùng theo nghĩa thực hành: **một hoạt động làm thông tin được truyền, bộc lộ, công bố hoặc sẵn có cho một bên nhận hoặc nhóm người nhận xác định**, bao gồm hoạt động chủ động và một số trường hợp ngoài ý muốn. Phân định pháp lý chính xác phải theo luật áp dụng.
+In this lesson, **disclosure** is used practically: **an activity making information transmitted, revealed, published, or available to an identified recipient or group of recipients**, covering both intentional activities and certain unintended cases. Exact legal classifications follow applicable law.
 
-Các hình thức thường gặp:
+Common forms include:
 
-- **Truyền có cấu trúc:** API gửi hồ sơ tới dịch vụ/đối tác, B2B report, webhook.
-- **Cung cấp qua giao diện:** dashboard trả thông tin cho người được cấp quyền.
-- **Xuất bản sao:** CSV, PDF, báo cáo email, file được tải hoặc đẩy vào kho của bên khác.
-- **Công khai:** hồ sơ/cột dữ liệu bị đưa lên trang, bucket hoặc đường dẫn công khai.
-- **Tiết lộ trong lời nói hoặc văn bản:** Support gửi screenshot hoặc chuyển tiếp ticket có nội dung riêng tư.
-- **Làm sẵn có dữ liệu:** cấp quyền chia sẻ rộng cho thư mục chứa dữ liệu; cần đánh giá liệu dữ liệu đã được tiết lộ trong khung pháp luật/thực tế cụ thể hay mới tạo nguy cơ truy cập.
-- **Tiết lộ ngoài dự kiến:** API trả trường dư, giao nhầm recipient, báo cáo chéo tenant hoặc log bị gửi tới bên không có quyền.
+- **Structured transmission:** API sending profiles to a service/partner, B2B reports, webhooks.
+- **UI delivery:** dashboard returning information to an authorized user.
+- **Copy export:** CSV, PDF, emailed reports, downloaded files, or files pushed into another party's storage.
+- **Publication:** profiles/columns exposed on a public page, bucket, or link.
+- **Verbal or written disclosure:** Support sending screenshots or forwarding tickets with private content.
+- **Making data available:** granting broad share permissions to a folder containing data; evaluate whether data was already disclosed under specific law/facts or merely exposed to access risk.
+- **Unintended disclosure:** API returning excess fields, misdirected recipient, cross-tenant report, or logs sent to an unauthorized party.
 
-**Không cần một sự kiện “download” mới có disclosure**. Nếu response đã chứa các trường không phù hợp và được gửi cho trình duyệt của một bên nhận, luồng cung cấp dữ liệu đã xảy ra. Tuy nhiên, **khả năng truy cập chưa được dùng** và **việc bên nhận đã thực sự xem/thu thập** là hai sự kiện khác nhau; trong đánh giá cần tránh suy diễn thiếu bằng chứng.
+**No "download" event is needed for disclosure to occur.** If a response contains inappropriate fields and is sent to a recipient's browser, a data-provision flow has already occurred. However, **unused access capability** and **whether the recipient actually viewed/collected it** are distinct events; avoid unverified inferences in assessments.
 
-## 4. So sánh trực diện: access và disclosure
+## 4. Direct Comparison: Access vs. Disclosure
 
-| Chiều so sánh | Data access | Data disclosure |
+| Dimension | Data Access | Data Disclosure |
 |---|---|---|
-| **Câu hỏi cốt lõi** | Ai hoặc dịch vụ nào có thể/đã truy cập dữ liệu? | Dữ liệu được cung cấp/làm sẵn có cho bên nhận nào? |
-| **Trọng tâm** | Quyền và hành vi truy cập tài nguyên. | Ranh giới người nhận, nội dung được tiết lộ và mục đích cung cấp. |
-| **Sự kiện thường thấy** | SQL query, GET API, đọc file, mở ticket. | API response cho client, gửi email, xuất CSV, cấp link chia sẻ, webhook vendor. |
-| **Không nhất thiết có** | Không nhất thiết có bên nhận **mới hoặc bên ngoài**. | Không nhất thiết có thao tác tải xuống hay click đọc riêng biệt. |
-| **Kiểm soát nổi bật** | Authentication, authorization, scope, JIT, least privilege. | Purpose/recipient review, field minimization, contract, channel, transfer, retention. |
-| **Bằng chứng điển hình** | Access grants, decision logs, resource IDs, thời hạn role. | Data flow, recipient list, payload, delivery logs, share permissions, export inventory. |
-| **Rủi ro đặc trưng** | Đọc sai người, quyền thừa, lạm dụng quyền nội bộ. | Chia sẻ sai đối tượng, tiết lộ ngoài mục đích, bản sao mất kiểm soát. |
-| **Quan hệ với pháp luật** | Có thể là hoạt động xử lý cần điều kiện phù hợp. | Có thể là hoạt động xử lý với nghĩa vụ riêng về người nhận, thông báo, hợp đồng hoặc chuyển dữ liệu. |
+| **Core question** | Who or which service can/did access the data? | Which data is provided/made available to which recipient? |
+| **Focus** | Permissions and resource-access behavior. | Recipient boundaries, disclosed content, and provision purpose. |
+| **Typical events** | SQL query, GET API, file read, opening ticket. | API response to client, sending email, CSV export, sharing link, vendor webhook. |
+| **Not strictly required** | Does not require a **new or external** recipient. | Does not require a separate download or click-to-read action. |
+| **Prominent controls** | Authentication, authorization, scope, JIT, least privilege. | Purpose/recipient review, field minimization, contracts, channels, transfers, retention. |
+| **Typical evidence** | Access grants, decision logs, resource IDs, role expiry. | Data flows, recipient lists, payloads, delivery logs, share permissions, export inventory. |
+| **Characteristic risks** | Wrong person reading, excessive privileges, insider abuse. | Wrong recipient sharing, out-of-purpose exposure, uncontrolled copies. |
+| **Legal relationship** | Can be a processing activity requiring appropriate conditions. | Can be a processing activity carrying distinct recipient, notice, contract, or transfer duties. |
 
-**Điểm quan trọng:** access và disclosure là **hai lăng kính bổ sung**, không phải hai tập hoàn toàn tách rời. Một nhân viên đọc dữ liệu người học qua API có thể đồng thời là một hoạt động làm dữ liệu sẵn có cho người nhận trong phạm vi nội bộ theo cách hiểu pháp lý nhất định. Để phân tích thực tế, nên mô tả **ai biết được thông tin gì, thông qua luồng nào, trước và sau đó ai kiểm soát** thay vì tranh luận chỉ bằng một nhãn.
+**Key point:** access and disclosure are **two complementary lenses**, not mutually exclusive sets. An employee reading learner data via an API can simultaneously represent making data available to an internal recipient under certain legal interpretations. In practice, describe **who learned what information, through which flow, and who controls it before and after** rather than arguing over a single label.
 
-## 5. Ma trận bốn tình huống để tránh nhầm lẫn
+## 5. Four-Scenario Matrix to Avoid Confusion
 
-| Tình huống | Access | Disclosure | Phân tích |
+| Scenario | Access | Disclosure | Analysis |
 |---|---|---|---|
-| Kỹ sư được gán role đọc log nhưng chưa thực hiện truy vấn. | **Có entitlement**, chưa xác nhận actual access. | Chưa đủ bằng chứng có luồng cung cấp dữ liệu cụ thể. | Kiểm tra quyền có cần thiết và nguy cơ khả dụng. |
-| Support mở đúng ticket và nhận trạng thái khóa tối thiểu. | **Actual access có kiểm soát**. | Dữ liệu được cung cấp trong luồng hỗ trợ nội bộ; cách phân loại disclosure phụ thuộc bối cảnh/luật. | Kiểm soát nhiệm vụ, purpose, field và người nhận. |
-| API B2B trả điểm AI ngoài phạm vi cho client. | Có **retrieval/delivery**, dù UI ẩn điểm. | **Đã đưa thông tin vào response tới bên nhận**, có nguy cơ disclosure ngoài phạm vi. | Kiểm tra raw payload, client/cache và hậu quả. |
-| Dữ liệu cá nhân được đưa lên trang công khai nhưng chưa biết ai truy cập. | Chưa chứng minh lượt đọc cụ thể. | Dữ liệu **được làm sẵn có cho công chúng**; cần đánh giá sự kiện/luật. | Không dùng “không thấy download” để kết luận vô hại. |
-| Dữ liệu đã xử lý thành kết quả tổng hợp phù hợp và chia sẻ trong giới hạn đã xác minh. | Hệ thống có truy cập nguồn để tổng hợp. | Có chia sẻ **kết quả**; tính chất dữ liệu và nghĩa vụ tùy khả năng nhận diện/bối cảnh. | Kiểm tra nhóm nhỏ, bộ lọc và tái nhận diện. |
-| Người học tự xem hồ sơ của chính mình. | Có actual access theo quyền. | Hệ thống cung cấp dữ liệu cho chính người học; không thể mặc định là “tiết lộ trái phép”. | Kiểm soát xác minh danh tính và không trả dữ liệu người khác. |
+| Engineer is assigned a log-reading role but has run no queries. | **Entitlement exists**, actual access unconfirmed. | Insufficient evidence of a concrete data-provision flow. | Check if permission is necessary and assess exposure risk. |
+| Support opens the right ticket and receives minimal course status. | **Controlled actual access**. | Data provided in an internal support flow; disclosure classification depends on context/law. | Control task, purpose, fields, and recipient. |
+| B2B API returns out-of-scope AI scores to client. | **Retrieval/delivery occurred**, even if UI hides the score. | **Information placed in response to recipient**, risk of out-of-scope disclosure. | Inspect raw payload, client/cache, and consequences. |
+| Personal data is placed on a public page, unknown who visited. | Specific reads unproven. | Data **made available to the public**; assess event/law. | Do not use "no download seen" to conclude harmlessness. |
+| Data processed into valid aggregate results and shared within verified limits. | System accessed source to aggregate. | **Results** shared; data nature and duties depend on identifiability/context. | Check small groups, filters, and re-identification. |
+| Learner views their own profile. | Actual access under permissions. | System provides data to the learner themselves; cannot be labeled "unauthorized disclosure" by default. | Verify identity and ensure others' data is not returned. |
 
-**Không dùng bảng như một định nghĩa pháp lý bất biến.** Nó giúp phân tích **sự kiện truy cập, dữ liệu được cung cấp và bên nhận**, từ đó tham vấn đúng quy định áp dụng.
+**Do not treat the table as an immutable legal definition.** It helps analyze **access events, provided data, and recipients**, enabling consultation against applicable rules.
 
-## 6. Disclosure không đồng nghĩa data breach
+## 6. Disclosure Does Not Mean Data Breach
 
-**Data disclosure** có thể là một hoạt động hợp lệ trong dịch vụ, ví dụ gửi thông báo tới chính người dùng, cung cấp thông tin cho đơn vị xử lý theo chỉ dẫn phù hợp, hoặc báo cáo đào tạo theo phạm vi đã xác định.
+**Data disclosure** can be a legitimate service operation—such as sending notifications to the user themselves, providing info to a processor under valid instructions, or delivering training reports within defined scope.
 
-**Personal data breach** trong các khung pháp luật thường gắn với **sự cố an toàn** dẫn đến những hậu quả như tiết lộ/truy cập trái phép, mất mát, thay đổi hoặc hủy dữ liệu; cách định nghĩa và nghĩa vụ báo cáo thay đổi theo luật.
+A **personal data breach** in legal frameworks typically ties to a **security incident** leading to consequences such as unauthorized disclosure/access, loss, alteration, or destruction of data; exact definitions and reporting duties vary by law.
 
-| Trường hợp | Có thể là disclosure? | Có nhất thiết là breach? |
+| Case | Could It Be Disclosure? | Necessarily a Breach? |
 |---|---|---|
-| Hệ thống gửi email nhắc học tối thiểu cho đúng người và theo điều kiện hợp lệ. | Có hoạt động cung cấp nội dung. | **Không**, nếu đúng phạm vi và bảo vệ cần thiết. |
-| Báo cáo doanh nghiệp chứa khóa B2C tự mua ngoài phạm vi. | Có khả năng disclosure không phù hợp. | Cần **đánh giá sự kiện và định nghĩa pháp lý**; không tự kết luận/loại trừ. |
-| Tài khoản bị chiếm quyền đọc hồ sơ. | Có thể là truy cập hoặc tiết lộ trái phép. | Có thể kích hoạt quy trình incident/breach, cần xem bằng chứng. |
-| Nhân viên có quyền hợp lệ dùng hồ sơ cho mục đích HR chưa được đánh giá. | Có thể có sử dụng/tiết lộ sai mục đích. | Không phải mọi sai mục đích đều là **security breach** theo cùng định nghĩa; vẫn có thể là vi phạm quyền riêng tư. |
-| API đặt dữ liệu ở public URL không bảo vệ. | Có thể làm dữ liệu sẵn có ngoài ý muốn. | Cần xử lý như sự kiện rủi ro; đánh giá khả năng truy cập, dữ liệu, tác hại và luật. |
+| System sends minimal study reminder email to the right person under valid conditions. | Content provision activity occurred. | **No**, if within scope with needed safeguards. |
+| Enterprise report includes out-of-scope self-purchased B2C courses. | Potentially inappropriate disclosure. | Requires **evaluating the event and legal definitions**; do not auto-conclude or auto-exclude. |
+| Account compromised to read profiles. | Likely unauthorized access or disclosure. | May trigger incident/breach workflows; examine evidence. |
+| Authorized employee uses profiles for an unassessed HR purpose. | Likely improper use/disclosure. | Not every purpose misuse is a **security breach** by the same definition; may still be a privacy violation. |
+| API exposes data on an unprotected public URL. | Likely unintended availability. | Handle as a risk event; assess accessibility, data, harm, and law. |
 
-**Không chờ xác định xong thuật ngữ breach mới ngăn lộ dữ liệu đang xảy ra.** Phối hợp Security/Privacy để hạn chế luồng, bảo toàn bằng chứng cần thiết và đánh giá nghĩa vụ phản hồi theo pháp luật/quy trình.
+**Do not wait for final "breach" terminology determination before stopping an ongoing leak.** Coordinate Security/Privacy to contain the flow, preserve needed evidence, and assess response duties under law/process.
 
-## 7. Disclosure không đồng nghĩa bán dữ liệu, consent hoặc chuyển xuyên biên giới
+## 7. Disclosure Does Not Mean Selling Data, Consent, or Cross-Border Transfer
 
-Ba sự nhầm lẫn phổ biến:
+Three common misconceptions:
 
-1. **“Disclosure = bán dữ liệu”: sai.** Tiết lộ có thể xảy ra khi gửi API cho nhà cung cấp, chia sẻ nội bộ, trao trả cho chủ thể hoặc báo cáo cho đối tác, dù không có giao dịch bán.
-2. **“Mọi disclosure đều cần consent”: không có quy tắc toàn cầu như vậy.** Căn cứ/điều kiện xử lý phù hợp phải được đánh giá theo hoạt động, luật và quan hệ thực tế; đồng ý hợp lệ chỉ là một cơ chế trong những bối cảnh nhất định.
-3. **“Disclosure = chuyển dữ liệu ra nước ngoài”: sai.** Tiết lộ có thể diễn ra trong cùng hệ thống hoặc cùng quốc gia; chuyển dữ liệu xuyên biên giới có điều kiện riêng khi phát sinh.
+1. **"Disclosure = selling data": false.** Disclosure can occur when calling a vendor API, sharing internally, returning data to a subject, or reporting to a partner, with no sale involved.
+2. **"All disclosure requires consent": no such universal rule exists.** The appropriate lawful basis/processing condition must be assessed per activity, law, and actual relationship; valid consent is only one mechanism in specific contexts.
+3. **"Disclosure = cross-border data transfer": false.** Disclosure can happen within the same system or the same country; cross-border transfers carry distinct conditions when they occur.
 
-Một hoạt động có thể **đồng thời** là disclosure, chia sẻ với bên nhận và chuyển dữ liệu xuyên biên giới; cũng có thể chỉ là cung cấp dữ liệu cho người học mà không có bên xử lý nước ngoài. Hãy đánh giá **dòng chảy thực tế**, không gắn sẵn kết luận từ tên thuật ngữ.
+One activity can **simultaneously** be disclosure, sharing with a recipient, and a cross-border transfer; or it can simply be providing data to a learner with no overseas processor. Assess the **actual flow**, rather than attaching preset conclusions from a term's name.
 
-## 8. Ai là bên nhận? Phân biệt người dùng, nhân viên và tổ chức
+## 8. Who Is the Recipient? Distinguishing Users, Staff, and Organizations
 
-Để xác định disclosure, cần biết **ai được làm cho biết/sẵn có dữ liệu** và người đó có vai trò gì trong hoạt động.
+To assess disclosure, determine **to whom data is made known/available** and their role in the activity.
 
-| Bên nhận có thể có | Ví dụ | Điều cần đánh giá |
+| Potential Recipient | Example | What to Assess |
 |---|---|---|
-| **Chính chủ thể dữ liệu** | Học viên tải thông tin tài khoản của mình. | Xác minh, phạm vi quyền, tránh dữ liệu người khác. |
-| **Nhân viên/bộ phận nội bộ** | Support đọc ticket, Finance đọc giao dịch. | Need-to-know, mục đích, role, nhiệm vụ và giới hạn trường. |
-| **Khách hàng B2B** | Admin doanh nghiệp xem tiến độ đào tạo. | Chỉ chương trình được phép, người nhận và dữ liệu liên quan. |
-| **Nhà cung cấp dịch vụ** | Email vendor gửi lời nhắc, cloud hosting lưu dữ liệu. | Vai trò, hợp đồng, chỉ dẫn, biện pháp, subprocessor, retention. |
-| **Đối tác kinh doanh độc lập** | Đơn vị được cung cấp một tập dữ liệu theo mục đích riêng. | Căn cứ và điều kiện chia sẻ, tư cách mỗi bên, người nhận, thông báo. |
-| **Cơ quan có thẩm quyền** | Yêu cầu cung cấp thông tin theo quy trình pháp luật. | Thẩm quyền, căn cứ, phạm vi, bảo vệ và bằng chứng. |
-| **Công chúng/người dùng Internet** | Trang/bucket/API công khai dữ liệu. | Cơ sở công bố, rủi ro tái sử dụng và sai mục đích. |
-| **Hệ thống tự động/AI tool** | Prompt hoặc webhook gửi dữ liệu tới một dịch vụ ngoài. | Nhà cung cấp, đầu vào/đầu ra, lưu để training, bên nhận phụ. |
+| **The data subject** | Learner downloads their account info. | Verification, rights scope, avoiding others' data. |
+| **Internal staff/department** | Support reads ticket, Finance reads transaction. | Need-to-know, purpose, role, task, and field limits. |
+| **B2B customer** | Enterprise admin views training progress. | Only authorized programs, recipients, and relevant data. |
+| **Service vendor** | Email vendor sends reminders, cloud hosting stores data. | Role, contract, instructions, measures, subprocessors, retention. |
+| **Independent business partner** | Entity provided a dataset for its own purpose. | Basis and sharing conditions, each party's status, recipients, notice. |
+| **Competent authority** | Information request under statutory procedure. | Authority, basis, scope, safeguards, and evidence. |
+| **General public/Internet users** | Public page/bucket/API exposing data. | Basis for publication, reuse and misuse risks. |
+| **Automated system/AI tool** | Prompt or webhook sending data to an external service. | Vendor, inputs/outputs, training storage, onward recipients. |
 
-**Nhân viên cùng công ty** không vì thế có quyền biết tất cả. **Một dịch vụ trong cùng hệ thống** cũng không tự được dùng dữ liệu cho mục đích mới. Ranh giới tổ chức, hạ tầng và pháp lý phải được mô tả riêng để tránh ngộ nhận.
+**Employees of the same company** do not thereby hold rights to know everything. **A service within the same system** does not automatically gain rights to use data for new purposes. Organizational, infrastructure, and legal boundaries must be documented separately to prevent false assumptions.
 
-## 9. Controller, processor, recipient và “third party”
+## 9. Controller, Processor, Recipient, and "Third Party"
 
-Trong các khung pháp lý có các thuật ngữ này, chúng phục vụ **những chức năng khác nhau**:
+In legal frameworks containing these terms, they serve **distinct functions**:
 
-- **Controller:** chủ thể/tổ chức quyết định mục đích và phương tiện xử lý theo định nghĩa pháp luật liên quan.
-- **Processor:** xử lý dữ liệu thay mặt controller theo điều kiện và chỉ dẫn phù hợp.
-- **Recipient:** bên mà dữ liệu được tiết lộ/cung cấp; một số luật có quy tắc và ngoại lệ cụ thể trong định nghĩa.
-- **Third party:** có thể là khái niệm pháp lý riêng, **không đồng nghĩa mọi recipient** hoặc mọi processor.
+- **Controller:** entity/organization determining purposes and means of processing per relevant legal definitions.
+- **Processor:** processes data on behalf of the controller under appropriate conditions and instructions.
+- **Recipient:** party to whom data is disclosed/provided; some laws include specific rules and exceptions in the definition.
+- **Third party:** can be a distinct legal concept, **not synonymous with every recipient** or every processor.
 
-Một tổ chức có thể đóng vai trò khác nhau theo **từng hoạt động**. Bên bán nền tảng B2B có thể xử lý tiến độ theo chỉ dẫn trong một hoạt động, nhưng quyết định mục đích xử lý tài khoản riêng trong một hoạt động khác. **Tên hợp đồng hoặc nhãn “vendor” không đủ để kết luận**.
+An organization may play different roles across **different activities**. A B2B platform vendor might process progress on instructions in one activity, yet determine purposes for its own account processing in another. **Contract titles or the label "vendor" are insufficient to conclude.**
 
-### Ví dụ so sánh
+### Comparison Examples
 
-| Luồng | Câu hỏi cần hỏi | Điều không được mặc định |
+| Flow | Questions to Ask | What Not to Assume |
 |---|---|---|
-| LearnHub → email vendor | Vendor có dùng dữ liệu chỉ để gửi thư hay cho mục đích riêng? | “Vendor” luôn là processor trong mọi hoạt động. |
-| LearnHub → báo cáo cho doanh nghiệp A | Doanh nghiệp quyết định gì về dữ liệu, phạm vi và người học? | “Khách hàng trả tiền” nên được nhận mọi dữ liệu. |
-| LearnHub → công cụ AI bên ngoài | Có lưu prompt/output, training hoặc nhà thầu phụ không? | “AI API” chỉ đọc tạm rồi tự xóa mọi thứ. |
-| LearnHub → bộ phận Security nội bộ | Người nhận có nhiệm vụ và quyền gì? | Mọi chuyển giao nội bộ đều hợp lệ vì cùng tổ chức. |
+| LearnHub → email vendor | Does the vendor use data only to send mail or for its own purposes? | "Vendor" is always a processor in all activities. |
+| LearnHub → report to Enterprise A | What does the enterprise decide about data, scope, and learners? | "Paying customer" gets to receive all data. |
+| LearnHub → external AI tool | Are prompts/outputs stored, trained on, or sent to subcontractors? | "AI API" only reads temporarily and deletes everything. |
+| LearnHub → internal Security team | What tasks and permissions do the recipients hold? | All internal handoffs are valid because it's the same org. |
 
-**Khi chưa xác định được vai trò pháp lý, không tự phát hành luồng chia sẻ** dựa trên suy đoán. Giao Privacy/Legal các facts về **mục đích, quyết định, người nhận, nguồn, hợp đồng và data flow** để đánh giá.
+**When legal roles are undetermined, do not launch a sharing flow** based on guesses. Provide Privacy/Legal with facts on **purpose, decisions, recipients, sources, contracts, and data flows** for evaluation.
 
-## 10. Nội bộ cũng có disclosure hoặc dùng sai phạm vi
+## 10. Internal Flows Also Involve Disclosure or Scope Misuse
 
-Một nguyên tắc hữu ích là: **“cùng doanh nghiệp” không bảo đảm “cùng nhiệm vụ/mục đích”**.
+A useful rule: **"same enterprise" does not guarantee "same task/purpose."**
 
-Ví dụ:
-- Support chuyển ticket có thông tin sức khỏe cho Marketing để chọn gói quảng cáo.
-- Security cung cấp log đăng nhập cho HR để xếp hạng năng suất.
-- Data team xuất tập huấn luyện có dữ liệu hỗ trợ riêng tư cho nhóm ML khác.
-- Product gửi screenshot có email và điểm bài thi thật vào kênh thảo luận lớn.
+Examples:
+- Support passes tickets containing health info to Marketing to select ad segments.
+- Security provides login logs to HR to rank productivity.
+- Data team exports training datasets containing private support data to another ML team.
+- Product posts screenshots with real emails and exam scores into a large discussion channel.
 
-Các tình huống có thể làm thông tin **được biết hoặc sẵn có cho nhóm người nhận mới**, đồng thời phát sinh hoạt động dùng dữ liệu mới. Kiểm tra theo **luồng và mục đích**, không chỉ đơn vị nào sở hữu server.
+These scenarios can make information **known or available to a new group of recipients**, while creating a new data-use activity. Inspect by **flow and purpose**, not merely which unit owns the server.
 
-### Những kiểm soát thường cần
+### Controls Typically Needed
 
-- Phân quyền theo nhiệm vụ/ticket, role và mục đích.
-- Hạn chế trường và bản ghi trước khi chia sẻ.
-- Chọn kênh cộng tác có phân quyền phù hợp.
-- Ngăn sao chép production vào môi trường thử nghiệm không kiểm soát.
-- Rà soát quyền khi nhân viên chuyển bộ phận.
-- Có data use agreement/nội quy và đào tạo phù hợp.
-- Audit ở mức đủ để xác định actor, action, recipient, không lưu raw payload không cần.
+- Permissions scoped by task/ticket, role, and purpose.
+- Restricting fields and records prior to sharing.
+- Selecting collaboration channels with appropriate permissions.
+- Preventing uncontrolled copying of production into test environments.
+- Reviewing permissions when employees transfer departments.
+- Appropriate data use agreements/internal rules and training.
+- Auditing sufficient to identify actor, action, and recipient without storing unnecessary raw payloads.
 
-**Audit sau khi chia sẻ không thể thay việc giới hạn trước khi dữ liệu được tiếp nhận.**
+**Post-sharing audits cannot replace pre-receipt access restrictions.**
 
-## 11. B2B/B2C: cùng email, khác quyền và người nhận
+## 11. B2B/B2C: Same Email, Different Permissions and Recipients
 
-Một người học có thể vừa tự mua khóa B2C vừa tham gia khóa do doanh nghiệp A phân công. Doanh nghiệp có thể cần báo cáo tình trạng chương trình đào tạo, nhưng không tự được nhận **mọi hoạt động học cá nhân**.
+A learner may both self-purchase B2C courses and take courses assigned by Enterprise A. The enterprise may need program status reports, yet does not automatically receive **all personal learning activity**.
 
-### Bảng phân định
+### Boundary Table
 
-| Dữ liệu | Nhu cầu cung cấp có thể có | Điều không tự suy ra |
+| Data | Potential Provision Need | What Not to Infer |
 |---|---|---|
-| Trạng thái hoàn thành khóa được A phân công. | Báo cáo cho admin có quyền theo chương trình A khi điều kiện xử lý phù hợp. | Mọi admin cùng email domain có quyền. |
-| Lịch sử khóa B2C tự mua. | Phục vụ chính học viên trong quan hệ dịch vụ cá nhân. | Admin A được xem vì người học là nhân viên. |
-| Ticket hỗ trợ riêng tư. | Giải quyết yêu cầu được giao. | Gửi nguyên văn cho quản lý đào tạo. |
-| Log an toàn của tài khoản. | Bảo vệ truy cập và điều tra theo mục đích. | Dùng để chấm năng suất. |
-| Điểm AI dự đoán bỏ khóa. | Hỗ trợ học viên nếu hoạt động được đánh giá. | Đưa vào báo cáo HR như sự thật về năng lực. |
-| Dữ liệu thanh toán cá nhân. | Hóa đơn/hoàn tiền hoặc quyền của người học. | Chuyển cho doanh nghiệp dù giao dịch không liên quan. |
+| Completion status of A-assigned courses. | Report to authorized program A admins when processing conditions fit. | Every admin sharing an email domain has access. |
+| Self-purchased B2C course history. | Serves the learner themselves in a personal service relationship. | Admin A can view because the learner is an employee. |
+| Private support ticket. | Resolve the assigned request. | Forward verbatim to training managers. |
+| Account security logs. | Protect access and investigate per purpose. | Use to score employee productivity. |
+| AI dropout prediction score. | Assist learner if activity is assessed. | Put into HR reports as an objective fact about competence. |
+| Personal payment data. | Invoicing/refunds or learner rights. | Pass to enterprise even though transaction is unrelated. |
 
-### Access khác disclosure ở đâu?
+### Where Access Differs from Disclosure
 
-- **Access control:** kiểm tra role `B2B_PROGRAM_ADMIN`, tenant A, chương trình P1 và các bản ghi thực sự thuộc P1.
-- **Disclosure control:** xác định **cột được cung cấp** cho admin A, **mục đích báo cáo**, hành vi API/CSV, giới hạn người nhận và bản sao/retention.
-- **Legal/privacy review:** xác định quan hệ và các điều kiện xử lý theo luật; cả hai loại kiểm soát kỹ thuật không thay thế review này.
+- **Access control:** verifies role `B2B_PROGRAM_ADMIN`, Tenant A, Program P1, and records genuinely belonging to P1.
+- **Disclosure control:** defines **columns provided** to Admin A, **reporting purpose**, API/CSV behavior, recipient limits, and copies/retention.
+- **Legal/privacy review:** determines relationships and statutory processing conditions; neither technical control replaces this review.
 
-**Giao diện không hiển thị một trường không có nghĩa trường chưa được disclosed.** Phải kiểm tra **API response và bản xuất**.
+**A UI hiding a field does not mean the field was not disclosed.** Inspect **API responses and exported files**.
 
-## 12. Hành trình dữ liệu: vị trí access và disclosure trong một flow
+## 12. Data Journey: Where Access and Disclosure Sit in a Flow
 
 ~~~mermaid
 flowchart LR
-    U["Người học B2C/B2B"] --> APP["Web/App"]
+    U["B2C/B2B Learner"] --> APP["Web/App"]
     APP --> AUTH["Identity + authorization"]
     APP --> LS["Learning Service"]
     LS --> DB["Progress DB"]
@@ -225,25 +225,25 @@ flowchart LR
     REP --> RIGHTS
 ~~~
 
-**Các điểm access** có thể là app đọc tiến độ, Data job đọc event, Support tra cứu DB, admin gọi API. **Các điểm disclosure** cần xem riêng khi dữ liệu **đi tới recipient mới hoặc được làm sẵn có**: notification vendor, báo cáo admin, export CSV, công cụ phân tích và dịch vụ tích hợp.
+**Access points** might be the app reading progress, Data jobs reading events, Support querying the DB, or admins calling APIs. **Disclosure points** require distinct scrutiny whenever data **moves to a new recipient or is made available**: notification vendors, admin reports, CSV exports, analytics tools, and integrated services.
 
-### Câu hỏi cho mỗi mũi tên
+### Questions for Every Arrow
 
-1. **Loại dữ liệu** nào di chuyển? Trường, bản ghi, định danh và suy luận?
-2. **Mục đích** của luồng và điều kiện pháp luật liên quan là gì?
-3. **Actor và recipient** là ai? Có quan hệ controller/processor hoặc bên nhận độc lập không?
-4. **Access scope** nào giới hạn đúng người/tenant/program?
-5. **Disclosure scope** nào giới hạn payload, bên nhận và khả năng chuyển tiếp?
-6. **Thông báo/lựa chọn** có phù hợp, được triển khai đúng lúc khi cần?
-7. **Dữ liệu nằm ở đâu sau đó**, ai giữ, giữ bao lâu và xử lý quyền thế nào?
-8. Có **bản sao/cache/log/AI output** mới cần đánh giá không?
-9. Chuyện gì xảy ra nếu **bị gửi sai** và ai có trách nhiệm phản ứng?
+1. **What data** moves? Fields, records, identifiers, and inferences?
+2. **What is the purpose** of the flow and relevant legal conditions?
+3. **Who are the actor and recipient**? Is there a controller/processor relationship or independent recipient?
+4. **What access scope** restricts the right person/tenant/program?
+5. **What disclosure scope** restricts payloads, recipients, and forwarding?
+6. **Are notices/choices** appropriate and deployed at the right time where needed?
+7. **Where does data reside afterward**, who keeps it, for how long, and how are rights handled?
+8. Are there new **copies/caches/logs/AI outputs** requiring assessment?
+9. What happens if **misdirected**, and who is accountable for responding?
 
-**Vẽ đường dữ liệu mà không ghi recipient/purpose vẫn chưa đủ cho một disclosure review**. Ngược lại, một policy chia sẻ bằng văn bản không chứng minh payload thực tế.
+**Drawing data arrows without recording recipients/purposes is still insufficient for a disclosure review.** Conversely, a written sharing policy does not prove actual payloads.
 
-## 13. API response có thể là disclosure ngay cả khi UI “không hiện”
+## 13. An API Response Can Be Disclosure Even When the UI "Does Not Show It"
 
-Một lỗi thường gặp trong ứng dụng là backend trả về **full entity**, frontend chỉ chọn vài trường để hiển thị.
+A common application flaw is the backend returning a **full entity** while the frontend picks only a few fields to display.
 
 ~~~json
 {
@@ -256,315 +256,315 @@ Một lỗi thường gặp trong ứng dụng là backend trả về **full ent
 }
 ~~~
 
-Trong dashboard báo cáo doanh nghiệp, **ba trường đầu** có thể phục vụ mục đích được đánh giá; ba trường sau **không tự phù hợp**. Nếu JSON trên được truyền tới client của admin doanh nghiệp, dữ liệu đã **được cung cấp qua response**. Không thể lấy việc UI chỉ render `completion_state` làm bằng chứng rằng không có disclosure của các trường khác.
+In an enterprise reporting dashboard, the **first three fields** may serve an evaluated purpose; the last three **are not automatically appropriate**. If the JSON above is transmitted to the enterprise admin's client, data has been **provided via the response**. Rendering only `completion_state` in the UI cannot serve as evidence that no disclosure of the other fields occurred.
 
-### Hướng khắc phục
+### Remediation Approach
 
-- Áp **response allowlist** ở server theo use case và recipient.
-- Kiểm tra row/tenant/program scope trước khi truy vấn/trả kết quả.
-- Tách các DTO/endpoint theo mục đích; tránh trả full profile cho mọi vai trò.
-- Thử bằng **network inspector, integration tests và contract tests**, không chỉ ảnh chụp giao diện.
-- Xem cache, GraphQL query, batch API và CSV export có lặp lại dữ liệu dư không.
-- Khi phát hiện tiết lộ ngoài phạm vi đã xảy ra, phối hợp đầu mối sự cố/privacy để **đánh giá và hạn chế tác động**, không chỉ sửa UI.
+- Enforce a server-side **response allowlist** per use case and recipient.
+- Check row/tenant/program scope before querying/returning results.
+- Separate DTOs/endpoints by purpose; avoid returning full profiles to every role.
+- Test using **network inspectors, integration tests, and contract tests**, not just UI screenshots.
+- Check caches, GraphQL queries, batch APIs, and CSV exports for repeated excess fields.
+- When out-of-scope disclosure has already occurred, coordinate incident/privacy contacts to **assess and contain impact**, not merely patch the UI.
 
-## 14. Access grant chưa dùng và URL chia sẻ chưa được nhấp
+## 14. Unused Access Grants and Unclicked Share URLs
 
-Cần phân biệt hai tầng chứng cứ:
+Distinguish two levels of evidence:
 
-- **Capability/exposure:** có quyền hoặc một URL/file đã được làm sẵn có cho nhóm người có khả năng truy cập.
-- **Confirmed retrieval:** có bằng chứng request, response, download hoặc cách nhận nội dung cụ thể.
+- **Capability/exposure:** a permission exists or a URL/file was made available to a group with potential access.
+- **Confirmed retrieval:** evidence of a request, response, download, or specific content receipt.
 
-### Ba trường hợp
+### Three Cases
 
-1. Quyền vào thư mục hồ sơ được cấp nhầm cho nhóm lớn; log không cho thấy ai mở. Tổ chức **phải đánh giá nguy cơ sẵn có và mức phơi bày**, không tự tuyên bố “chưa có disclosure” chỉ vì không có log đọc.
-2. Một signed URL chứa dữ liệu cá nhân được gửi tới sai email, người nhận chưa nhấp. **Liên kết và quyền có thể đã được tiết lộ**, tác hại phụ thuộc khả năng dùng, nội dung và bằng chứng; nên thu hồi link và chuyển đánh giá.
-3. API đã trả body có dữ liệu dư cho client. Ngay cả khi client không render, có **bằng chứng delivery** ở mức response, nên không thể xem chỉ là “quyền lý thuyết”.
+1. Permissions to a profile folder are mistakenly granted to a large group; logs show nobody opened it. The organization **must assess availability risk and exposure**, rather than claiming "no disclosure" simply because read logs are empty.
+2. A signed URL containing personal data is emailed to the wrong address; the recipient has not clicked yet. **The link and access capability may already have been disclosed**; harm depends on usability, content, and evidence; revoke the link and escalate for assessment.
+3. An API returned a body with excess fields to a client. Even if the client did not render them, there is **delivery evidence** at the response level, so it cannot be dismissed as merely "theoretical access."
 
-**Tránh cả hai kết luận cực đoan:** “không có click nghĩa là không hề có rủi ro” và “bất cứ ai có quyền đều chắc chắn đã đọc mọi hồ sơ”. Thu thập chứng cứ tương xứng và phân loại rủi ro trung thực.
+**Avoid both extreme conclusions:** "no click means zero risk" and "anyone with access definitely read every record." Gather proportionate evidence and classify risk honestly.
 
-## 15. Export và download tạo thêm một vòng đời dữ liệu
+## 15. Exports and Downloads Create a New Data Lifecycle
 
-Access tới dashboard thường nằm trong hệ thống có session, authorization và audit. **Export** đưa dữ liệu vào file có thể tiếp tục tồn tại trên thiết bị, email, ổ dùng chung hoặc nhà cung cấp khác, kể cả sau khi role bị thu hồi.
+Dashboard access usually stays inside a system with sessions, authorization, and audits. **Exporting** puts data into files that can persist on devices, email, shared drives, or other vendors, even after roles are revoked.
 
-| Bước | Access control cần xem | Disclosure control cần xem |
+| Step | Access Control to Check | Disclosure Control to Check |
 |---|---|---|
-| Người dùng mở dashboard. | Role, tenant, record, field. | Dữ liệu nào được cung cấp trên màn hình/response? |
-| Nhấn Export CSV. | Có **permission export** riêng không? | Có giảm cột/dòng, đúng recipient và mục đích không? |
-| Tạo file nền. | Job/service account được truy xuất gì? | Có thêm trường từ join khác không, có ghi file ở bucket rộng không? |
-| Cấp URL tải. | URL có scope, TTL, xác thực phù hợp không? | Có làm file sẵn có cho bên khác không? |
-| File được chuyển tiếp. | App role có thể không còn kiểm soát file. | Người nhận mới, hợp đồng, điều kiện và tác hại? |
-| Hết mục đích. | Thu hồi quyền link/file khi khả thi. | Retention, xóa bản sao, xử lý yêu cầu quyền và bằng chứng. |
+| User opens dashboard. | Role, tenant, record, field. | Which data is provided on screen/response? |
+| Clicks Export CSV. | Is there a separate **export permission**? | Are columns/rows minimized, and recipient/purpose right? |
+| Background file generation. | What can the job/service account retrieve? | Do joins add extra fields, or is the file written to a broad bucket? |
+| Issuing download URL. | Does the URL have proper scope, TTL, and authentication? | Does it make the file available to other parties? |
+| File is forwarded. | App roles may no longer control the file. | New recipients, contracts, conditions, and harms? |
+| Purpose ends. | Revoke link/file access where feasible. | Retention, copy deletion, rights handling, and evidence. |
 
-**Role `report.read` không nên tự đồng nghĩa `report.export` hoặc `report.share_external`.** Export phải có policy theo **action, người nhận và dữ liệu được tiết lộ**.
+**Role `report.read` should not automatically imply `report.export` or `report.share_external`.** Exports require policies per **action, recipient, and disclosed data**.
 
-## 16. Nhà cung cấp dịch vụ: access kỹ thuật và disclosure cần quản trị cùng nhau
+## 16. Service Vendors: Technical Access and Disclosure Must Be Governed Together
 
-Khi LearnHub tích hợp dịch vụ gửi email, hosting, phân tích hoặc hỗ trợ, nhà cung cấp có thể được **truy cập** dữ liệu qua API/hệ thống hoặc **nhận** dữ liệu đã chuyển tới họ. Quyền kỹ thuật chỉ là một phần của câu chuyện; cần xem mục đích, vai trò pháp lý và toàn vòng đời.
+When LearnHub integrates email, hosting, analytics, or support services, vendors may **access** data via APIs/systems or **receive** data pushed to them. Technical permissions are only part of the picture; examine purpose, legal roles, and full lifecycle.
 
-### Những câu hỏi trước khi mở luồng
+### Pre-Flow Questions
 
-| Nhóm câu hỏi | Ví dụ cần trả lời | Bằng chứng có thể cần |
+| Question Group | Example to Answer | Potential Evidence Needed |
 |---|---|---|
-| **Mục đích** | Vendor giúp gửi email nhắc hạn khóa hay tự phân tích khách hàng? | Tài liệu chức năng, data flow, phạm vi dịch vụ. |
-| **Loại dữ liệu** | Có cần email đích, template, khóa; có cần điểm/ghi chú không? | Field allowlist, schema request/response. |
-| **Vai trò các bên** | Vendor xử lý theo chỉ dẫn hay có mục đích riêng? | Đánh giá Privacy/Legal và điều khoản phù hợp. |
-| **Quyền kỹ thuật** | API key/service account có thể đọc/ghi gì? | Scope/permissions và test. |
-| **Disclosure** | Những trường nào thực tế được gửi/làm sẵn có? | Payload trace đã giảm dữ liệu, integration test. |
-| **Bên phụ** | Có subprocessor hoặc dịch vụ khác nhận dữ liệu không? | Danh sách nguồn nhận và cơ chế thông báo/thay đổi. |
-| **Địa điểm** | Xử lý/lưu ở đâu và có chuyển dữ liệu cần điều kiện riêng không? | Data location/transfer review theo luật. |
-| **Lưu giữ/quyền** | Vendor giữ dữ liệu bao lâu, xử lý xóa/sửa hoặc kết thúc hợp đồng thế nào? | Retention, DPA/hợp đồng, workflow và xác nhận phù hợp. |
-| **Sự cố** | Ai thông báo, cô lập và cung cấp bằng chứng khi có gửi sai? | Incident/escalation contact và điều kiện hợp đồng. |
+| **Purpose** | Does the vendor send course reminders or perform its own customer analytics? | Feature docs, data flows, service scope. |
+| **Data categories** | Are destination email, template, course needed; are grades/notes needed? | Field allowlist, request/response schemas. |
+| **Party roles** | Does the vendor process on instructions or have its own purpose? | Privacy/Legal review and appropriate clauses. |
+| **Technical permissions** | What can the API key/service account read/write? | Scopes/permissions and tests. |
+| **Disclosure** | Which fields are actually sent/made available? | Minimized payload traces, integration tests. |
+| **Sub-parties** | Do subprocessors or other services receive data? | Recipient chain list and notice/change mechanisms. |
+| **Locations** | Where is it processed/stored, and are there transfers needing specific conditions? | Data location/transfer review per law. |
+| **Retention/rights** | How long does the vendor keep data, and how does it handle erasure/rectification or termination? | Retention, DPA/contract, workflows, and verification. |
+| **Incidents** | Who notifies, isolates, and supplies evidence upon misdelivery? | Incident/escalation contacts and contract terms. |
 
-### Data minimization cho dịch vụ thông báo
+### Data Minimization for Notification Services
 
-Một payload giả định:
+A hypothetical payload:
 
 ~~~json
 {
   "delivery_template": "ASSIGNED_COURSE_REMINDER",
   "destination_ref": "VERIFIED_DESTINATION_REFERENCE",
-  "course_display_label": "Bao ve du lieu",
+  "course_display_label": "Data Protection",
   "due_date": "2026-12-15"
 }
 ~~~
 
-Không tự gửi `full_learner_profile`, `support_ticket_content`, `risk_score` hoặc toàn bộ câu trả lời bài thi cho vendor gửi thư. **Mỗi field được cung cấp tạo thêm phạm vi disclosure cần có lý do**.
+Do not automatically send `full_learner_profile`, `support_ticket_content`, `risk_score`, or full exam answers to a mail vendor. **Every provided field expands the disclosure scope requiring justification**.
 
-### Đừng dừng ở contract
+### Do Not Stop at the Contract
 
-Hợp đồng phù hợp **không tự bảo đảm SDK hoặc API đang tuân thủ**. Có thể đã ký thỏa thuận cho mục đích gửi email, nhưng thư viện lại gửi IP, device ID và event ngoài schema. Cần **kiểm tra network, quyền SDK, event và retention thực tế**, đặc biệt sau phiên bản nâng cấp.
+An appropriate contract **does not guarantee an SDK or API is compliant**. An agreement may be signed for sending emails while a library sends IPs, device IDs, and out-of-schema events. **Inspect actual network traffic, SDK permissions, events, and retention**, especially after upgrades.
 
-## 17. API keys, SDK và truy cập tự động có thể làm lộ dữ liệu
+## 17. API Keys, SDKs, and Automated Access Can Expose Data
 
-**Máy truy cập dữ liệu cũng là access.** Một SDK hoặc service account có thể âm thầm nhận và gửi thông tin cá nhân mà người dùng không nhìn thấy.
+**Machine data access is still access.** An SDK or service account can silently receive and transmit personal information unseen by users.
 
-### Ba kịch bản
+### Three Scenarios
 
-1. **Phân tích sản phẩm:** SDK thu thời điểm mở bài, ID thiết bị và sự kiện click rồi gửi tới nền tảng bên ngoài. Có access tại client, truyền qua mạng và disclosure tới recipient được cấu hình.
-2. **AI API:** một nhân viên dán ticket chứa thông tin sức khỏe vào prompt của công cụ bên ngoài. Có hoạt động cung cấp dữ liệu cho một bên nhận mới, bất kể bên đó gọi là “assistant”.
-3. **Báo cáo nội bộ:** warehouse service token được cấp quyền đọc nhiều bảng, nhưng job định kỳ chỉ tính tổng hợp và gửi kết quả cho dashboard. Cần đánh giá **access nguồn**, đồng thời xem **nội dung được cung cấp** trong dashboard có khả năng tái nhận diện hay không.
+1. **Product analytics:** An SDK captures lesson-open times, device IDs, and click events, sending them to an external platform. There is client-side access, network transmission, and disclosure to configured recipients.
+2. **AI API:** An employee pastes a ticket containing health info into an external tool's prompt. Data is provided to a new recipient regardless of whether it is labeled an "assistant."
+3. **Internal reporting:** A warehouse service token can read many tables, yet a scheduled job computes aggregates and sends results to a dashboard. Assess **source access**, while checking whether **provided dashboard content** is re-identifiable.
 
-### Yêu cầu kiểm soát
+### Required Controls
 
-- **Service principal riêng** theo môi trường/chức năng, quyền tối thiểu.
-- **Allowlist event và dữ liệu**, phân tách các mục đích đáng tách.
-- Review **thời điểm SDK khởi chạy** và điều kiện xử lý hoạt động tùy chọn khi cần.
-- Không nhận nguồn claim về tenant/role từ client mà không xác minh.
-- Hạn chế dữ liệu trong log, retry queue, dead-letter queue và công cụ quan sát.
-- Test **payload trước/sau bản cập nhật SDK**; có trigger review vendor.
-- Xem điều khoản dùng lại dữ liệu, training/retention và quyền của chủ thể khi có AI.
-- Nếu không đủ điều kiện xử lý, **không bật luồng** chỉ vì hệ thống có thể kết nối.
+- **Dedicated service principals** per environment/function, least privilege.
+- **Event and data allowlists**, separating distinct purposes.
+- Review **when SDKs initialize** and processing conditions for optional activities where required.
+- Never accept unverified client claims about tenant/role.
+- Minimize data in logs, retry queues, dead-letter queues, and observability tools.
+- Test **payloads before/after SDK updates**; establish vendor review triggers.
+- Review data reuse, training/retention terms, and subject rights when AI is involved.
+- If processing conditions are unmet, **do not enable the flow** just because the systems can connect.
 
-## 18. Mục đích và căn cứ: “được đọc” không đồng nghĩa “được tiết lộ”
+## 18. Purpose and Basis: "Allowed to Read" Does Not Mean "Allowed to Disclose"
 
-Một tổ chức có thể có dữ liệu cá nhân **hợp lệ cho mục đích A** nhưng việc cung cấp cho bên nhận để phục vụ **mục đích B** vẫn cần đánh giá riêng.
+An organization may hold personal data **validly for Purpose A**, yet providing it to a recipient for **Purpose B** still requires separate assessment.
 
-| Dữ liệu | Mục đích ban đầu | Đề xuất mới | Câu hỏi cần xác minh |
+| Data | Initial Purpose | New Proposal | Questions to Verify |
 |---|---|---|---|
-| Email | Đăng nhập/khôi phục tài khoản. | Chuyển cho đối tác quảng cáo. | Mục đích, căn cứ, người nhận, minh bạch, lựa chọn và luật áp dụng? |
-| Tiến độ B2B | Thực hiện chương trình đào tạo. | Cung cấp cho quản lý nhân sự để chấm kỷ luật. | Tác động, quan hệ lao động, tính tương xứng, điều kiện mới? |
-| Log an toàn | Phát hiện sự cố. | Báo cáo giờ làm việc. | Có mục đích mới và nghĩa vụ bảo vệ nhân viên không? |
-| Ticket Support | Giải quyết yêu cầu. | Huấn luyện mô hình AI bên thứ ba. | Dữ liệu bất ngờ/nhạy cảm, vai trò bên nhận, căn cứ, giảm dữ liệu? |
-| Điểm AI | Đề xuất hỗ trợ học. | Xuất cho doanh nghiệp như đánh giá năng lực. | Độ tin cậy, quyền, hệ quả và quyết định tự động khi liên quan? |
-| Dữ liệu giao dịch | Thanh toán/chứng từ. | Chia sẻ cho nhà cung cấp gửi thư marketing. | Có thực sự cần cùng dữ liệu, căn cứ và phạm vi không? |
+| Email | Login/account recovery. | Transfer to ad partner. | Purpose, basis, recipient, transparency, choice, and applicable law? |
+| B2B progress | Deliver training program. | Provide to HR managers for disciplinary scoring. | Impact, employment context, proportionality, new conditions? |
+| Security logs | Incident detection. | Working-hours reporting. | Is there a new purpose and employee protection duties? |
+| Support tickets | Resolve inquiries. | Train third-party AI model. | Unexpected/sensitive data, recipient role, basis, data reduction? |
+| AI scores | Recommend study support. | Export to enterprise as competence evaluation. | Reliability, rights, consequences, automated decisions where relevant? |
+| Transaction data | Billing/receipts. | Share with marketing mail provider. | Is the exact same data truly needed, plus basis and scope? |
 
-### Hai lỗi suy luận phổ biến
+### Two Common Logical Errors
 
-**Lỗi 1:** “Kỹ sư có quyền SELECT nên được gửi dữ liệu cho đối tác.” — Quyền kỹ thuật **không tạo mục đích hoặc căn cứ xử lý mới**.
+**Error 1:** "The engineer has SELECT permission, so they can send data to the partner." — Technical permissions **do not create new processing purposes or lawful bases**.
 
-**Lỗi 2:** “Khách hàng đồng ý với điều khoản dịch vụ nên mọi disclosure đều hợp lệ.” — Cần xem **đối tượng, thông tin, tính chất đồng ý khi sử dụng, mục đích cụ thể, quyền và luật áp dụng**; không coi một checkbox là giấy phép vô hạn.
+**Error 2:** "Customers agreed to the Terms of Service, so every disclosure is valid." — Examine **subjects, disclosures, nature of consent when used, specific purposes, rights, and applicable law**; do not treat one checkbox as an unlimited license.
 
-## 19. Minh bạch: người dùng cần biết điều gì về disclosure?
+## 19. Transparency: What Must Users Know About Disclosure?
 
-Một thiết kế minh bạch phải giúp cá nhân **hiểu dữ liệu nào được xử lý, mục đích, loại bên nhận và quyền liên quan** theo phạm vi luật yêu cầu và thực tế hoạt động.
+A transparent design must help individuals **understand which data is processed, purposes, recipient categories, and related rights** per statutory requirements and operational reality.
 
-### Nội dung cần được kiểm tra
+### Content to Verify
 
-1. **Dữ liệu:** trường, nhóm dữ liệu hoặc thông tin suy luận có liên quan.
-2. **Mục đích:** vì sao việc cung cấp cho bên nhận cần thiết, có nhiều mục đích đáng tách không.
-3. **Người nhận:** loại tổ chức/bộ phận/đối tác và chi tiết phù hợp yêu cầu pháp luật.
-4. **Căn cứ/điều kiện xử lý:** phù hợp với hoạt động và luật áp dụng, không tự chế.
-5. **Thời điểm:** thông tin xuất hiện trước hoặc đúng ngữ cảnh khi có yêu cầu.
-6. **Lựa chọn:** có cơ chế đồng ý/từ chối/rút hoặc kiểm soát khác khi phù hợp.
-7. **Lưu giữ và quyền:** dữ liệu có thể tồn tại ở đâu, giữ theo tiêu chí nào, cách yêu cầu quyền.
-8. **Thay đổi:** nếu thêm bên nhận hoặc mục đích đáng kể, khi nào cần cập nhật thông báo/review.
+1. **Data:** relevant fields, categories, or inferred information.
+2. **Purpose:** why provision to the recipient is necessary, and whether multiple purposes merit separation.
+3. **Recipients:** types of organizations/departments/partners and details meeting legal standards.
+4. **Lawful basis/processing conditions:** aligned with the activity and applicable law, not invented.
+5. **Timing:** information appears beforehand or in context when required.
+6. **Choice:** consent/opt-out/withdrawal mechanisms or other controls where appropriate.
+7. **Retention and rights:** where data may reside, retention criteria, how to exercise rights.
+8. **Changes:** if significant recipients or purposes are added, when notices/reviews must update.
 
-### Layered notice
+### Layered Notices
 
-Có thể dùng bản ngắn gần điểm thu hoặc điểm chia sẻ, dẫn tới thông tin chi tiết. Ví dụ cạnh chức năng báo cáo cho doanh nghiệp:
+Use concise summaries near collection or sharing points linking to detailed notices. For example, beside an enterprise reporting toggle:
 
-> “Trạng thái hoàn thành những khóa do doanh nghiệp phân công có thể được hiển thị cho quản trị viên chương trình được ủy quyền. Khóa bạn tự mua không nằm trong báo cáo này.”
+> "Completion status for courses assigned by your enterprise may be visible to authorized program administrators. Courses you purchase yourself are excluded from this report."
 
-Đây là **một câu UX minh họa**; tổ chức cần kiểm tra câu chữ khớp **luật áp dụng, hợp đồng, đối tượng thực và payload thật**. Nếu API vẫn gửi lịch sử khóa cá nhân, thông báo này **sai sự thật**, dù viết rõ ràng.
+This is an **illustrative UX statement**; the organization must ensure wording matches **applicable law, contracts, actual audience, and real payloads**. If the API still returns personal course history, this notice is **untrue**, regardless of how clearly written.
 
-## 20. Consent và disclosure: không dùng một trạng thái cho mọi thứ
+## 20. Consent and Disclosure: Do Not Use One Status for Everything
 
-Khi một hoạt động **thực sự dựa trên đồng ý** theo luật áp dụng, hệ thống cần quản lý sự đồng ý theo phạm vi cụ thể, thay đổi/rút lại và đồng bộ với nơi xử lý. Nhưng **không phải mọi disclosure đều dựa trên consent**, và không được ép dùng consent nếu không phù hợp.
+When an activity **genuinely relies on consent** under applicable law, systems must manage consent within specific scope, changes/withdrawals, and sync with processing points. Yet **not all disclosures rely on consent**, and consent must not be forced where inappropriate.
 
-| Tình huống | Điều cần xác định | Lỗi cần tránh |
+| Scenario | What to Determine | Error to Avoid |
 |---|---|---|
-| Nhận bản tin tùy chọn từ bên thứ ba. | Mục đích, bên nhận, điều kiện đồng ý khi áp dụng. | Gộp với tạo tài khoản và bật sẵn mọi lựa chọn. |
-| Gửi email dịch vụ thiết yếu. | Căn cứ/điều kiện xử lý phù hợp cho mục đích dịch vụ. | Mặc định gọi mọi thông báo là marketing hoặc mọi hoạt động cần consent. |
-| Rút đồng ý cho analytics tùy chọn. | Hoạt động nào phụ thuộc trạng thái đó, cách dừng theo luật. | Chỉ tắt UI nhưng SDK/queue tiếp tục gửi. |
-| Báo cáo chương trình B2B. | Quan hệ tổ chức, căn cứ, phạm vi bên nhận và minh bạch. | Cho rằng doanh nghiệp trả tiền hoặc một checkbox của nhân viên cho quyền xem mọi lịch sử. |
-| Yêu cầu cung cấp theo pháp luật. | Thẩm quyền, mục đích, phạm vi và quy định liên quan. | Tự đòi consent cho mọi yêu cầu hoặc cung cấp vô điều kiện. |
+| Receiving optional third-party newsletters. | Purpose, recipient, consent conditions where applicable. | Bundling with sign-up and pre-enabling all choices. |
+| Sending essential service emails. | Lawful basis/conditions suited to service delivery. | Labeling all notices as marketing or assuming all activities need consent. |
+| Withdrawing consent for optional analytics. | Which activities depend on that state, how to stop per law. | Turning off UI while SDK/queue keeps sending. |
+| B2B program reporting. | Organizational relationship, basis, recipient scope, transparency. | Assuming paying enterprises or an employee checkbox grants full-history access. |
+| Statutory disclosure request. | Authority, purpose, scope, and relevant rules. | Demanding consent for every request or disclosing unconditionally. |
 
-**Trạng thái `CONSENT_GRANTED` không thay thế authorization**. Nó không cho bất kỳ nhân viên hay vendor đọc dữ liệu ngoài phạm vi. Ngược lại, quyền `report.export` không thay sự đồng ý khi một hoạt động thực sự có điều kiện đồng ý.
+**Status `CONSENT_GRANTED` does not replace authorization.** It does not let any employee or vendor read data out of scope. Conversely, permission `report.export` does not replace consent when an activity genuinely requires consent.
 
-## 21. Quyền truy cập của chủ thể dữ liệu khác “data access” kỹ thuật
+## 21. Data Subject Access Rights Differ from Technical "Data Access"
 
-Cụm “data access” còn xuất hiện trong **quyền của chủ thể dữ liệu được truy cập dữ liệu cá nhân của mình** (*right of access*, trong các chế độ luật có quy định). Đây là **quyền pháp lý của cá nhân**, không phải permission `SELECT` trong IAM.
+The phrase "data access" also appears in **a data subject's right to access their personal data** (*right of access*, in legal regimes providing it). This is an **individual's legal right**, not a `SELECT` permission in IAM.
 
-| Ngữ cảnh | “Access” nghĩa gì? | Kiểm soát/đầu ra |
+| Context | What Does "Access" Mean? | Control/Output |
 |---|---|---|
-| **Role của nhân viên** | Nhân viên/dịch vụ được phép đọc hay thao tác tài nguyên nào. | RBAC/ABAC/ReBAC, session, ticket, field filtering. |
-| **Admin doanh nghiệp** | Actor B2B được xem thông tin trong scope hợp lệ. | Tenant/program/recipient-purpose controls. |
-| **Người học dùng sản phẩm** | Truy cập tài khoản và tiến độ của mình. | Xác thực, record ownership, API response an toàn. |
-| **Yêu cầu quyền của chủ thể** | Cá nhân yêu cầu thông tin/bản sao liên quan theo luật. | Intake, xác minh, tìm dữ liệu, ngoại lệ, phản hồi và bảo vệ người thứ ba. |
+| **Employee role** | Which resources an employee/service may read or act upon. | RBAC/ABAC/ReBAC, sessions, tickets, field filtering. |
+| **Enterprise admin** | B2B actor viewing information within valid scope. | Tenant/program/recipient-purpose controls. |
+| **Learner using product** | Accessing their own account and progress. | Authentication, record ownership, safe API responses. |
+| **Data subject rights request** | Individual requesting related information/copies under law. | Intake, verification, data discovery, exceptions, response, third-party protection. |
 
-### Một yêu cầu quyền có thể tạo disclosure hợp lệ
+### A Rights Request Can Trigger Valid Disclosure
 
-Khi LearnHub cung cấp bản sao dữ liệu cho chính người học theo yêu cầu được xác minh, đây là **hoạt động cung cấp dữ liệu**; khác hoàn toàn với việc Support đọc hồ sơ để xử lý ticket. Cần bảo vệ **đúng người nhận**, tránh kẻ mạo danh hoặc người khác xem được tài liệu khi link tải không an toàn.
+When LearnHub provides a data copy to the learner upon a verified request, this is a **data-provision activity**—entirely different from Support reading a profile to resolve a ticket. Protect **the exact recipient**, preventing impersonators or unauthorized viewers if download links are insecure.
 
-**Không từ chối một yêu cầu quyền hợp lệ chỉ vì dữ liệu nội bộ mang nhãn RESTRICTED.** Cần áp dụng điều kiện/exceptions đúng luật và một kênh cung cấp an toàn.
+**Do not deny a valid rights request merely because internal data is labeled RESTRICTED.** Apply statutory conditions/exceptions and use a secure delivery channel.
 
-## 22. Khi xử lý yêu cầu xóa/sửa, người nhận downstream vẫn quan trọng
+## 22. When Handling Erasure/Rectification, Downstream Recipients Still Matter
 
-Nếu dữ liệu đã được cung cấp cho các hệ thống hoặc bên nhận khác, việc sửa/xóa tại nguồn **không tự sửa tất cả bản sao**.
+If data has been provided to other systems or recipients, rectifying/deleting at the source **does not automatically fix all copies**.
 
-### Ví dụ
+### Example
 
-Một học viên phát hiện tiến độ khóa sai, yêu cầu chỉnh. LearnHub cập nhật Learning DB nhưng bản báo cáo B2B đã xuất hôm trước và một bảng BI còn chứa trạng thái cũ. Người học vẫn có thể chịu tác động từ **disclosure cũ hoặc dữ liệu dẫn xuất lỗi thời**.
+A learner spots an inaccurate course progress record and requests correction. LearnHub updates the Learning DB, yet a B2B report exported yesterday and a BI table still hold the old status. The learner can still suffer impact from **past disclosure or stale derived data**.
 
-### Quy trình cần đánh giá
+### Process to Evaluate
 
-1. Xác minh yêu cầu và phạm vi quyền tương xứng.
-2. Xác định **dữ liệu gốc**, nguyên nhân sai và bản ghi cần sửa.
-3. Xác định các **bên nhận và bản sao** có liên quan; không chỉ người đã đọc trên UI.
-4. Đánh giá nghĩa vụ thông báo/cập nhật downstream theo luật, quan hệ và khả năng thực tế.
-5. Thực hiện sửa/xóa/hạn chế theo phạm vi được phê duyệt; đối soát kết quả.
-6. Với export đã phát hành, xác định **cách xử lý/báo bên nhận** phù hợp quy trình.
-7. Phản hồi chính xác trạng thái hoàn tất, một phần hoặc ngoại lệ có căn cứ.
-8. Lưu bằng chứng tối thiểu, không tạo thêm bản sao dữ liệu riêng tư không cần thiết.
+1. Verify the request and proportionate rights scope.
+2. Identify **source data**, cause of inaccuracy, and records to update.
+3. Identify relevant **recipients and copies**, not just who viewed the UI.
+4. Assess duties to notify/update downstream based on law, relationships, and feasibility.
+5. Execute rectification/erasure/restriction within approved scope; reconcile results.
+6. For already-issued exports, determine **how to handle/notify recipients** per procedure.
+7. Respond accurately regarding completion, partial status, or justified exceptions.
+8. Store minimal evidence without creating unnecessary private-data copies.
 
-**Không hứa “đã xóa khắp nơi” khi mới xóa database chính**. Đồng thời không tự xóa tất cả chứng từ hoặc chứng cứ có nghĩa vụ giữ hợp lệ; từng loại dữ liệu cần đánh giá riêng.
+**Never promise "deleted everywhere" when only the primary database was deleted.** Simultaneously, do not delete documents or records subject to valid retention obligations; evaluate each data category separately.
 
-## 23. Disclosure và retention: nơi nhận mới tạo vòng đời mới
+## 23. Disclosure and Retention: New Destinations Create New Lifecycles
 
-Chia sẻ dữ liệu có thể tạo thêm **lịch lưu giữ, bản sao, log, cache và nghĩa vụ phối hợp**.
+Sharing data can create additional **retention schedules, copies, logs, caches, and coordination duties**.
 
-| Nơi dữ liệu đến | Rủi ro vòng đời | Cần có |
+| Where Data Goes | Lifecycle Risk | What Is Needed |
 |---|---|---|
-| Browser/client của bên nhận. | Cache, extension, download, screenshot. | Giảm payload, chỉ render/return đúng dữ liệu, cache policy. |
-| File CSV tải xuống. | Lưu ổ cứng, chia sẻ email, mất kiểm soát quyền. | Giới hạn trường/dòng, thời hạn và hướng dẫn xử lý bản sao. |
-| Kho BI. | Nhiều analyst, join định danh, retention khác nguồn. | Dataset access, purpose, TTL/tiêu chí và lineage. |
-| Vendor gửi email. | Hệ thống log queue, lịch gửi, nhà thầu phụ. | Hợp đồng, minimization, retention, quyền và incident process. |
-| SDK analytics. | Thu thêm identifiers/event ngoài chức năng cốt lõi. | Schema/purpose gating, kiểm tra network và bản sao. |
-| AI tool/model. | Prompt lưu lại, đầu ra/embedding dẫn xuất, khả năng dùng để train. | Đánh giá nhà cung cấp, mục đích, lineage, thời hạn và quyền. |
-| Shared drive. | Quyền kế thừa không mong muốn, link công khai. | Role/ACL, access review, thu hồi và xóa bản sao. |
-| Backup. | Khôi phục dữ liệu đã xóa hoặc thông tin bị hạn chế. | Quy tắc restore, thời hạn, quyền và trạng thái theo chính sách. |
+| Recipient browser/client. | Caches, extensions, downloads, screenshots. | Minimize payloads, render/return only needed data, cache policy. |
+| Downloaded CSV files. | Saved on hard drives, emailed, loss of access control. | Limit fields/rows, retention terms, and copy-handling instructions. |
+| BI warehouse. | Multiple analysts, identity joins, retention differing from source. | Dataset access, purpose, TTL/criteria, and lineage. |
+| Email vendor. | Queue logs, send schedules, subcontractors. | Contracts, minimization, retention, rights, and incident processes. |
+| Analytics SDK. | Capturing extra identifiers/events beyond core features. | Schema/purpose gating, network and copy inspection. |
+| AI tools/models. | Saved prompts, derived outputs/embeddings, training use. | Vendor assessment, purpose, lineage, retention, and rights. |
+| Shared drives. | Unintended inherited permissions, public links. | Roles/ACLs, access reviews, revocation, and copy deletion. |
+| Backups. | Restoring erased data or restricted information. | Restore rules, retention, permissions, and policy-state checks. |
 
-**Chỉ số an toàn không chỉ là “đã mã hóa”**. Dữ liệu mã hóa ở vendor vẫn có thể được xử lý/dùng cho mục đích sai hoặc tồn tại quá lâu; cần quản lý cả **quyền xử lý** lẫn **quyền tiếp cận**.
+**Security metrics go beyond "encrypted."** Encrypted data at a vendor can still be processed/used for the wrong purpose or kept too long; govern both **processing rights** and **access rights**.
 
-## 24. Chuyển dữ liệu xuyên biên giới: câu hỏi riêng khi có disclosure
+## 24. Cross-Border Data Transfers: Distinct Questions Upon Disclosure
 
-Một luồng có thể đưa dữ liệu đến bên nhận hoặc hạ tầng ở quốc gia khác, nhưng **không nên đánh đồng mọi truy cập từ xa với một kết luận pháp lý duy nhất về transfer**. Các luật có định nghĩa, cơ chế và điều kiện riêng.
+A flow may send data to recipients or infrastructure in another country, yet **do not equate every remote access with a single legal conclusion about transfer**. Laws carry distinct definitions, mechanisms, and conditions.
 
-### Fact sheet nên cung cấp cho Privacy/Legal
+### Fact Sheet to Supply to Privacy/Legal
 
-- Tổ chức/bên nhận và vai trò trong từng hoạt động.
-- Nguồn, điểm đến, nơi lưu, nơi truy cập hoặc hỗ trợ từ xa.
-- Dữ liệu và nhóm chủ thể, tính nhạy cảm, số lượng/tần suất.
-- Mục đích, căn cứ, mối quan hệ hợp đồng và bên nhận phụ.
-- Kênh truyền, biện pháp kỹ thuật/tổ chức, quyền và retention.
-- Quyền của chủ thể, khả năng nhận phản hồi và xử lý sự cố.
-- Các quốc gia/chế độ pháp lý liên quan và thay đổi dự kiến.
+- Receiving organization/party and role in each activity.
+- Source, destination, storage locations, remote access or support locations.
+- Data categories and subject groups, sensitivity, volume/frequency.
+- Purpose, basis, contractual relationships, and onward recipients.
+- Transmission channels, technical/organizational measures, rights, and retention.
+- Subject rights, response capability, and incident handling.
+- Relevant jurisdictions/legal regimes and planned changes.
 
-**Không tự phê duyệt chuyển dữ liệu chỉ vì đường truyền TLS**. TLS giúp bảo vệ truyền thông; không thay điều kiện pháp luật về chuyển, hợp đồng, người nhận hoặc sử dụng ngoài mục đích.
+**Never approve a transfer merely because the transport uses TLS.** TLS protects communications; it does not replace statutory transfer rules, contracts, recipients, or out-of-purpose restrictions.
 
-## 25. Tiết lộ cho cơ quan có thẩm quyền và bên yêu cầu theo luật
+## 25. Disclosure to Competent Authorities and Statutory Requesters
 
-Có thể phát sinh yêu cầu cung cấp dữ liệu từ cơ quan nhà nước, tòa án hoặc các bên có thẩm quyền theo quy trình. Cần phân biệt **yêu cầu** với **điều kiện phải hoặc được cung cấp**.
+Requests for data may arrive from government agencies, courts, or competent bodies under legal procedures. Distinguish a **request** from the **conditions requiring or permitting provision**.
 
-### Nguyên tắc quy trình
+### Procedural Principles
 
-1. Xác minh nguồn yêu cầu và **thẩm quyền** trong phạm vi luật áp dụng.
-2. Chuyển tới đầu mối **Legal/Privacy/Security** có thẩm quyền xem xét.
-3. Xác định **mục đích, phạm vi dữ liệu, mốc thời gian, tài khoản/người bị ảnh hưởng**.
-4. Đánh giá có cần **giới hạn trường, bản ghi, thời kỳ** hoặc yêu cầu làm rõ không.
-5. Dùng **kênh cung cấp phù hợp**, hạn chế người nhận và giữ bằng chứng.
-6. Đánh giá nghĩa vụ thông tin cho chủ thể, điều kiện bảo mật/ngoại lệ theo luật.
-7. Xem lịch giữ tài liệu yêu cầu và bản sao dữ liệu đã cung cấp.
-8. Bảo toàn chứng cứ cần thiết, không tự hủy hoặc sửa dữ liệu để tránh yêu cầu hợp lệ.
+1. Verify the request source and **legal authority** under applicable law.
+2. Escalate to authorized **Legal/Privacy/Security** contacts for review.
+3. Determine **purpose, data scope, timeframe, and affected accounts/persons**.
+4. Assess whether to **limit fields, records, periods**, or seek clarification.
+5. Use an **appropriate delivery channel**, restrict recipients, and preserve evidence.
+6. Assess notice duties to subjects and confidentiality/statutory exceptions.
+7. Check retention schedules for request records and copies of disclosed data.
+8. Preserve required evidence; never alter or destroy data to evade a valid request.
 
-**Không mặc định mọi yêu cầu có chữ “cơ quan” đều hợp lệ**; cũng không tự từ chối một yêu cầu bắt buộc chỉ vì hợp đồng nội bộ cấm disclosure. Quyết định phải do người có thẩm quyền theo quy trình thực tế.
+**Do not assume every request bearing an "agency" label is valid**; nor automatically refuse a mandatory order simply because internal contracts bar disclosure. Decisions must come from authorized personnel following actual procedures.
 
-## 26. Dữ liệu suy luận và AI: recipient cần hiểu giới hạn kết quả
+## 26. Inferred Data and AI: Recipients Need to Understand Output Limits
 
-AI tạo các điểm, nhãn hoặc suy luận gắn cá nhân. Dữ liệu **không do người dùng trực tiếp khai** vẫn có thể là dữ liệu cá nhân và có thể gây tác hại khi được cung cấp cho bên nhận.
+AI generates scores, labels, or inferences attached to individuals. Data **not directly provided by users** can still be personal data and cause harm when disclosed to recipients.
 
 ### Case: `dropout_risk_score`
 
-Ban đầu LearnHub dùng điểm suy luận để **đề xuất lời nhắc hỗ trợ người học**. Sau đó khách hàng doanh nghiệp muốn đưa điểm vào báo cáo nhân sự.
+Initially, LearnHub used the inferred score to **suggest study-reminder support for learners**. Later, an enterprise customer wants to include the score in HR reports.
 
-| Vấn đề | Access lens | Disclosure lens |
+| Issue | Access Lens | Disclosure Lens |
 |---|---|---|
-| Người xem | Ai có role đọc bảng model output? | HR/manager có phải bên nhận được phép cho mục đích này? |
-| Dữ liệu | Model output gắn learner ID và đặc trưng đầu vào gì? | Cần cung cấp điểm cá nhân hay chỉ kết quả tổng hợp/phương án khác? |
-| Mục đích | Analyst đọc để đánh giá chất lượng model? | Báo cáo HR là mục đích/bối cảnh mới với hậu quả khác? |
-| Độ tin cậy | Người dùng/analyst có thấy version, confidence và hạn chế không? | Bên nhận có thể hiểu suy luận là “người này thiếu năng lực” không? |
-| Quyền | Người học sửa dữ liệu gốc, hỏi/đề nghị xem xét thế nào khi áp dụng? | Điểm đã gửi tới nơi nhận sẽ được cập nhật/hạn chế thế nào nếu sai? |
-| Lưu giữ | Model store giữ output bao lâu? | Warehouse/HR export giữ và dùng lại ra sao? |
+| Viewers | Who has the role to read model output tables? | Are HR/managers authorized recipients for this purpose? |
+| Data | What learner IDs and input features link to model output? | Need individual scores or only aggregate results/other options? |
+| Purpose | Analysts reading to evaluate model quality? | Is HR reporting a new purpose/context with different consequences? |
+| Reliability | Do users/analysts see version, confidence, and limitations? | Might recipients interpret the score as "this person lacks competence"? |
+| Rights | How do learners fix source data or request review where applicable? | How are scores already sent to recipients updated/restricted if inaccurate? |
+| Retention | How long does the model store keep outputs? | How do warehouses/HR exports retain and reuse them? |
 
-**Tương quan không phải nguyên nhân.** Việc một model dự đoán nguy cơ bỏ khóa không chứng minh thái độ, năng lực hay hành vi lao động của người học. Trước khi disclosure cho bên nhận có quyền lực đối với cá nhân, cần **xem mục đích, tính cần thiết, tác hại, giới hạn sử dụng và PIA/DPIA khi có điều kiện**.
+**Correlation is not causation.** A model predicting dropout risk does not prove a learner's attitude, competence, or workplace performance. Before disclosing to recipients holding power over individuals, **review purpose, necessity, harms, usage limits, and PIA/DPIA where conditions apply**.
 
-## 27. Báo cáo tổng hợp cũng cần xem khả năng suy diễn
+## 27. Aggregate Reports Still Require Inference Checks
 
-Có lúc không cần cung cấp dữ liệu từng cá nhân; báo cáo **tổng hợp** có thể đáp ứng mục đích và giảm rủi ro. Tuy nhiên không phải mọi bảng “không chứa tên” đều thật sự ẩn danh.
+Sometimes individual data need not be disclosed; **aggregate** reports can meet the goal and lower risk. However, not every table "without names" is genuinely anonymous.
 
-### Ví dụ
+### Example
 
-Doanh nghiệp A có một nhóm học **ba người**. Dashboard cho chọn chi nhánh, phòng ban và khóa, rồi trả “2/3 người chưa hoàn thành”. Khi kết hợp với danh sách phân công đã biết, quản trị viên có thể suy ra **cá nhân còn lại**. Nếu hiển thị nhiều bộ lọc chồng lấn, rủi ro tăng.
+Enterprise A has a **three-person** learning cohort. A dashboard lets admins filter by branch, department, and course, returning "2/3 incomplete." Combined with known assignment lists, an admin can deduce **the remaining individual**. Overlapping filters increase this risk.
 
-### Quy tắc xem xét
+### Review Rules
 
-- Mức tổng hợp có **đủ nhóm**, nhưng không chỉ dựa vào một con số ngưỡng chung cho mọi bối cảnh.
-- Có thể kết hợp nhiều báo cáo để **tái nhận diện** không?
-- Người nhận có **thông tin ngoài hệ thống** giúp suy ra cá nhân?
-- Các bộ lọc có tạo nhóm chỉ một vài người không?
-- Có thể giảm số chiều, làm mờ độ chính xác hoặc gộp kỳ dữ liệu mà vẫn đạt mục đích?
-- Người nhận có quyền tái sử dụng/tạo phân tích mới không?
-- Khi dữ liệu thay đổi, dashboard có thể “difference attack” qua so sánh hai lần không?
+- Does aggregation have **sufficient group size**, without relying on one universal threshold for every context?
+- Can multiple reports be combined to **re-identify** individuals?
+- Does the recipient hold **external information** enabling individual deduction?
+- Do filters create cohorts of just a few people?
+- Can dimensions be reduced, precision coarsened, or periods merged while meeting the purpose?
+- Does the recipient have rights to reuse/build new analyses?
+- When data changes, does the dashboard allow a "difference attack" comparing two runs?
 
-**Không tự tuyên bố dữ liệu đã ẩn danh** chỉ vì xóa cột email. Cần đánh giá khả năng nhận diện trong bối cảnh bên nhận, kỹ thuật và mục đích.
+**Do not claim data is anonymous** simply by dropping the email column. Assess identifiability in light of the recipient's context, techniques, and purpose.
 
-## 28. Ma trận quyết định disclosure trước khi triển khai
+## 28. Pre-Deployment Disclosure Decision Matrix
 
-Một **disclosure review** nên tập trung vào câu hỏi khác với một **access request** thông thường.
+A **disclosure review** focuses on different questions than a routine **access request**.
 
-| Trường | Cần ghi | Câu hỏi quyết định |
+| Field | What to Record | Decision Question |
 |---|---|---|
-| `processing_activity` | Hoạt động và mục đích cụ thể. | Disclosure phục vụ mục đích nào; có mục đích mới không? |
-| `data_subjects` | Ai bị ảnh hưởng? | B2C, B2B, nhân viên, trẻ em hoặc người thứ ba? |
-| `data_categories` | Trường, suy luận, mức nhận diện. | Có thể giảm dữ liệu và độ chi tiết không? |
-| `source_and_lineage` | Dữ liệu từ đâu và đã biến đổi gì? | Dữ liệu có được dùng tiếp theo điều kiện phù hợp không? |
-| `recipient` | Ai hoặc loại bên nhận. | Vai trò các bên, quyền truy cập và mục đích riêng? |
-| `legal_review` | Căn cứ/điều kiện pháp luật và hợp đồng. | Cần thông báo, đồng ý, thỏa thuận hoặc cơ chế khác? |
-| `access_scope` | Actor, role, tenant, bản ghi, field/action. | Có cần JIT, SoD, export permission riêng không? |
-| `disclosure_method` | API, report, file, email, SDK, link. | Có rủi ro chuyển tiếp hoặc chia sẻ rộng không? |
-| `location_and_transfer` | Điểm xử lý/lưu trữ liên quan. | Có điều kiện chuyển dữ liệu nào cần đánh giá? |
-| `retention` | Thời hạn/tiêu chí, bản sao, deletion workflow. | Sau disclosure dữ liệu tồn tại ở đâu? |
-| `rights_and_correction` | Truy cập/sửa/xóa/rút lựa chọn khi liên quan. | Có thể phối hợp downstream không? |
-| `risk_and_mitigation` | Đường dẫn tác hại và biện pháp. | Cần PIA/DPIA hoặc review chuyên môn? |
-| `verification` | Test, bằng chứng, Owner, phiên bản. | Payload và các bên nhận thực tế có khớp tài liệu? |
+| `processing_activity` | Specific activity and purpose. | What purpose does disclosure serve; is there a new purpose? |
+| `data_subjects` | Who is affected? | B2C, B2B, employees, children, or third parties? |
+| `data_categories` | Fields, inferences, identifiability level. | Can data and granularity be reduced? |
+| `source_and_lineage` | Where data originates and what transforms occurred? | Is downstream reuse aligned with conditions? |
+| `recipient` | Who or which recipient category. | Roles of parties, access rights, independent purposes? |
+| `legal_review` | Statutory bases/conditions and contracts. | Are notice, consent, agreements, or other mechanisms needed? |
+| `access_scope` | Actor, role, tenant, records, fields/actions. | Are JIT, SoD, or separate export permissions needed? |
+| `disclosure_method` | API, report, file, email, SDK, link. | Is there forwarding or broad-sharing risk? |
+| `location_and_transfer` | Relevant processing/storage points. | Are there transfer conditions requiring evaluation? |
+| `retention` | Periods/criteria, copies, deletion workflows. | Where does data persist post-disclosure? |
+| `rights_and_correction` | Access/rectification/erasure/choice withdrawal where relevant. | Can downstream coordination occur? |
+| `risk_and_mitigation` | Harm pathways and safeguards. | Is a PIA/DPIA or specialist review needed? |
+| `verification` | Tests, evidence, owner, version. | Do actual payloads and recipients match documentation? |
 
-### Quy tắc phê duyệt
+### Approval Rule
 
-Một access grant có thể được phê duyệt cho **người làm nhiệm vụ**; disclosure tới **bên nhận hoặc mục đích mới** có thể yêu cầu **review khác**. Đừng dùng một cờ `APPROVED=true` thiếu scope cho mọi hoạt động, tenant, vendor và phiên bản.
+An access grant may be approved for **an employee's task**; disclosure to a **new recipient or purpose** may require a **separate review**. Never use an unscoped `APPROVED=true` flag across all activities, tenants, vendors, and versions.
 
-## 29. Data contract YAML cho một luồng disclosure
+## 29. YAML Data Contract for a Disclosure Flow
 
-Mẫu dưới minh họa cách nối **mục đích, dữ liệu, người nhận, access và vòng đời**. Đây là **DRAFT**, không phải chính sách được duyệt.
+The template below illustrates linking **purpose, data, recipients, access, and lifecycle**. This is a **DRAFT**, not an approved policy.
 
 ~~~yaml
 flow_id: LEARNHUB_ASSIGNED_PROGRESS_TO_B2B_V1
@@ -620,15 +620,15 @@ review_triggers:
   - retention_change
 ~~~
 
-### Đọc mẫu cho đúng
+### Reading the Template Properly
 
-- **Access policy** cho phép admin có nhiệm vụ lấy đúng bản ghi và trường.
-- **Disclosure policy** xác định tập dữ liệu được cung cấp cho bên nhận, **mục đích và điều kiện**.
-- **Privacy/Legal review** là bước đánh giá điều kiện luật, không phải một chú thích có thể bỏ qua.
-- `PENDING`/`TO_BE_APPROVED`/`BLOCK_UNTIL_REQUIRED_CONDITIONS_AND_TESTS_PASS` là trạng thái **chưa sẵn sàng phát hành**.
-- Contract cần được thực thi ở API, CSV, batch, cache và các đường thực; YAML **không tự bảo vệ dữ liệu** nếu code vẫn trả full profile.
+- **Access policy** allows task-assigned admins to retrieve exact records and fields.
+- **Disclosure policy** defines the dataset provided to recipients, **purpose, and conditions**.
+- **Privacy/Legal review** evaluates statutory conditions, not an optional comment to skip.
+- `PENDING` / `TO_BE_APPROVED` / `BLOCK_UNTIL_REQUIRED_CONDITIONS_AND_TESTS_PASS` denote states **not ready for release**.
+- The contract must be enforced across APIs, CSVs, batches, caches, and live routes; YAML **does not protect data** if code still returns full profiles.
 
-## 30. Giả mã: kiểm tra disclosure không dừng ở role
+## 30. Pseudocode: Disclosure Checks Do Not Stop at Roles
 
 ~~~text
 function discloseTrainingProgress(actorContext, request):
@@ -680,339 +680,339 @@ function discloseTrainingProgress(actorContext, request):
     return safeResponse(records)
 ~~~
 
-**Giả mã không phải production code hay cơ chế quyết định pháp lý.** Cần bổ sung xử lý lỗi, transaction, authorization theo từng record, chống BOLA/IDOR, policy caching, batch jobs, thời hạn, không lộ sự tồn tại hồ sơ ngoài quyền, chống injection, audit đúng mục đích và kiểm thử downstream. **Không tin recipient/purpose/tenant do client tự khai** khi chưa đối chiếu nguồn quyền đáng tin.
+**Pseudocode is not production code or a legal decision engine.** Add error handling, transactions, per-record authorization, BOLA/IDOR prevention, policy caching, batch job handling, expirations, non-disclosure of out-of-scope record existence, injection prevention, purpose-bound auditing, and downstream testing. **Never trust client-declared recipient/purpose/tenant** without verifying against trusted authoritative sources.
 
-## 31. Audit access và audit disclosure: hai lăng kính bằng chứng
+## 31. Auditing Access vs. Auditing Disclosure: Two Evidence Lenses
 
-**Access log** giúp biết ai hoặc dịch vụ nào gọi tài nguyên, với quyết định quyền và kết quả gì. **Disclosure evidence** cần giúp xác định dữ liệu nào đã được cung cấp **cho recipient nào, qua kênh nào và theo phạm vi nào**. Hai loại bằng chứng có thể nằm cùng một hệ thống, nhưng không thể thay thế hoàn toàn cho nhau.
+**Access logs** show who or which service called a resource, with what authorization decision and result. **Disclosure evidence** must clarify which data was provided **to which recipient, through which channel, and under what scope**. Both types of evidence may sit in the same system, yet cannot fully substitute for each other.
 
-| Bằng chứng | Access lens | Disclosure lens | Lưu ý privacy |
+| Evidence | Access Lens | Disclosure Lens | Privacy Note |
 |---|---|---|---|
-| Actor reference. | Ai gửi request? | Actor nào đại diện cho bên nhận? | Không log thêm tên/PII nếu mã tham chiếu là đủ. |
-| Permission/policy version. | Quyền nào đã cho phép hay từ chối? | Quy tắc công bố/chia sẻ nào được áp dụng? | Không ghi token/secret. |
-| Resource identifier/scope. | Truy cập bản ghi, tenant, chương trình nào? | Bản ghi thuộc recipient/program nào được đưa ra? | Dùng mã tham chiếu có quyền bảo vệ. |
-| Action. | Read, export, share, update? | Response, file, email, webhook hay public link? | Action name không chứng minh payload. |
-| Field set/schema. | Dữ liệu nào được truy vấn? | Cột/trường nào thực sự được cung cấp? | Có thể lưu phiên bản allowlist thay vì dữ liệu thô. |
-| Purpose/activity. | Nhiệm vụ nào yêu cầu truy cập? | Disclosure phục vụ mục đích đã đánh giá nào? | ID phải liên kết hồ sơ xử lý thực. |
-| Recipient/endpoint. | Service hoặc actor đích? | Ai có thể nhận và chuyển tiếp? | Hạn chế lộ thông tin recipient trong log. |
-| Timestamp/correlation. | Truy cập khi nào? | Gửi/nhận/cấp link khi nào? | Thời hạn và quyền xem log rõ. |
-| Delivery state. | Request có được trả kết quả? | Gửi thành công, vendor ACK hay link active? | ACK không chứng minh người nhận đọc bằng mắt. |
-| Export reference. | File nào được tạo, bởi ai? | Bản sao đến đâu, hết hạn thế nào? | Không đính kèm nguyên file vào audit. |
+| Actor reference. | Who sent the request? | Which actor represents the recipient? | Do not log extra names/PII if reference IDs suffice. |
+| Permission/policy version. | Which permission allowed or denied? | Which disclosure/sharing rule applied? | Do not record tokens/secrets. |
+| Resource identifier/scope. | Which record, tenant, or program was accessed? | Which recipient/program records were emitted? | Use protected reference IDs. |
+| Action. | Read, export, share, update? | Response, file, email, webhook, or public link? | Action name alone does not prove payload. |
+| Field set/schema. | Which data was queried? | Which columns/fields were actually provided? | Store allowlist version instead of raw data. |
+| Purpose/activity. | Which task requested access? | Which assessed purpose did disclosure serve? | IDs must link to real processing records. |
+| Recipient/endpoint. | Target service or actor? | Who can receive and forward? | Limit exposing recipient details in logs. |
+| Timestamp/correlation. | When was it accessed? | When was it sent/received/link issued? | Clear retention and log-view permissions. |
+| Delivery state. | Was the request answered? | Delivery succeeded, vendor ACK, or link active? | ACK does not prove human reading. |
+| Export reference. | Which file was created, by whom? | Where did copies go, how do they expire? | Never attach entire files to audits. |
 
-### Bằng chứng phải nói đúng mức
+### Evidence Must State Precision Honestly
 
-- **“Permission granted”** không chứng minh đã có download.
-- **“HTTP 200 và body có trường X”** có thể chứng minh response mang trường X, không chứng minh người xem đã đọc bằng mắt.
-- **“Email provider accepted”** không chứng minh recipient đã mở thư.
-- **“Public link active”** chứng minh dữ liệu có trạng thái phơi bày/khả dụng; ai đã tải là câu hỏi khác.
-- **“Xóa DB chính thành công”** không chứng minh file export hoặc vendor đã xóa.
+- **"Permission granted"** does not prove a download occurred.
+- **"HTTP 200 and body contains field X"** can prove the response carried field X, not that a human visually read it.
+- **"Email provider accepted"** does not prove the recipient opened the message.
+- **"Public link active"** proves an exposed/available state; who downloaded it is a separate question.
+- **"Primary DB deletion succeeded"** does not prove exported files or vendors deleted copies.
 
-Không ghi **nguyên payload cá nhân** chỉ để chứng minh disclosure nếu có thể dùng **schema/version, field-set reference, scope, correlation, số bản ghi và evidence hạn chế**. Ngay cả hash có thể giúp tái liên kết trong bối cảnh nào đó, nên cần kiểm soát quyền và thời hạn.
+Do not record **full personal payloads** just to prove disclosure when **schema/version, field-set reference, scope, correlation, record count, and bounded evidence** suffice. Even hashes can assist re-linkage in certain contexts, requiring access and retention controls.
 
-## 32. Khi nghi có disclosure sai: ứng phó có trách nhiệm
+## 32. When Suspecting Improper Disclosure: Responsible Response
 
-Báo cáo “admin A nhìn thấy dữ liệu khóa cá nhân B2C” không nên được đóng thành bug UI trước khi xác minh **payload và bên nhận**.
+A report that "Admin A saw B2C personal course data" should not be closed as a UI bug before verifying **payload and recipient**.
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện dữ liệu ngoài phạm vi"] --> B["Cô lập luồng, thu hồi quyền/link khi phù hợp"]
-    B --> C["Bảo toàn log, schema và chứng cứ cần thiết"]
-    C --> D["Xác định dữ liệu, chủ thể, recipient, khoảng thời gian"]
-    D --> E["Tách capability, actual delivery và confirmed retrieval"]
-    E --> F["Privacy/Legal/Security đánh giá nghĩa vụ và tác hại"]
-    F --> G["Sửa API, role, field, recipient và downstream"]
-    G --> H["Đối soát bản sao, vendor, export và yêu cầu quyền"]
-    H --> I["Thông báo/phản hồi đúng thẩm quyền nếu cần"]
-    I --> J["Postmortem, regression tests và kiểm tra lại"]
+    A["Out-of-scope data detected"] --> B["Contain flow, revoke access/links where appropriate"]
+    B --> C["Preserve necessary logs, schemas, and evidence"]
+    C --> D["Identify data, subjects, recipients, and timeframe"]
+    D --> E["Separate capability, actual delivery, and confirmed retrieval"]
+    E --> F["Privacy/Legal/Security assess obligations and harms"]
+    F --> G["Fix API, roles, fields, recipients, and downstream"]
+    G --> H["Reconcile copies, vendors, exports, and rights requests"]
+    H --> I["Notify/respond under proper authority if required"]
+    I --> J["Postmortem, regression tests, and re-verification"]
 ~~~
 
-### Tám câu hỏi
+### Eight Questions
 
-1. **Dữ liệu gì** được cung cấp: tên, email, khóa tự mua, ticket, điểm AI, thông tin nhạy cảm?
-2. **Ai nhận hoặc có khả năng nhận**: admin B2B, vendor, link công khai, người nội bộ?
-3. **Có bằng chứng gì** về delivery, retrieval, download hoặc forwarding? Mức chắc chắn đến đâu?
-4. **Mục đích và recipient được duyệt** khác thực tế như thế nào?
-5. **Tác hại nào** có thể xảy ra đối với người học: mất quyền tự chủ, danh dự, cơ hội, an toàn?
-6. **Có bản sao và downstream nào** phải cô lập, cập nhật hay xử lý?
-7. **Ai có thẩm quyền** đánh giá nghĩa vụ thông báo, khiếu nại, giữ chứng cứ, phản hồi?
-8. **Biện pháp nào** giải quyết nguyên nhân thay vì chỉ che trường trên giao diện?
+1. **What data** was provided: names, emails, self-purchased courses, tickets, AI scores, sensitive info?
+2. **Who received or could receive it**: B2B admins, vendors, public links, internal staff?
+3. **What evidence exists** of delivery, retrieval, download, or forwarding? With what certainty?
+4. **How do approved purposes and recipients** differ from reality?
+5. **What harms** could learners face: loss of autonomy, reputation, opportunities, safety?
+6. **Which copies and downstream points** must be contained, updated, or handled?
+7. **Who holds authority** to assess notification duties, complaints, evidence holds, and responses?
+8. **Which controls** fix the root cause instead of merely hiding UI fields?
 
-Không tự xóa chứng cứ cần cho điều tra, cũng không sao chép dữ liệu riêng tư sang nhiều nhóm chat để “minh họa”. Dùng kênh incident phân quyền, thời hạn hợp lý và thông tin tối thiểu. **Disclosure sai không nhất thiết có nguyên nhân là hacker**; có thể do mục đích không phù hợp, role quá rộng, DTO dư trường hoặc link chia sẻ nhầm.
+Do not delete evidence needed for investigation, nor copy private data into numerous chat channels "for illustration." Use permissioned incident channels with reasonable retention and minimal data. **Improper disclosure does not require a hacker**; it can stem from an invalid purpose, overly broad roles, excess-field DTOs, or misshared links.
 
-## 33. RACI: ai quản trị access, ai quản trị disclosure?
+## 33. RACI: Who Governs Access vs. Disclosure?
 
-Ma trận sau là **ví dụ phân vai nội bộ**, không thiết lập tư cách controller/processor hoặc quyền của DPO. **R** = thực hiện, **A** = chịu trách nhiệm kết quả theo quy trình, **C** = tham vấn, **I** = nhận thông tin.
+The following matrix is an **internal role-assignment example**; it does not establish controller/processor status or DPO powers. **R** = Responsible, **A** = Accountable within workflow, **C** = Consulted, **I** = Informed.
 
-| Công việc | Product/Business | Data Owner | Privacy/Legal | Engineering/IAM | Security/Vendor Ops |
+| Task | Product/Business | Data Owner | Privacy/Legal | Engineering/IAM | Security/Vendor Ops |
 |---|---|---|---|---|---|
-| Xác định mục đích của tính năng. | **A/R** | C | C | C | I |
-| Chọn dữ liệu tối thiểu và recipient nghiệp vụ. | **R** | **A** theo dữ liệu | C | C | C |
-| Đánh giá căn cứ, notice, quyền, transfer, hợp đồng theo luật. | C | C | **A/R** theo thẩm quyền | C | C |
-| Thiết kế actor role, tenant, row/field access. | C | C | C | **A/R** | C |
-| Thiết kế data contract API/export/webhook. | **A** readiness sản phẩm | C | C | **R** triển khai | C |
-| Thẩm định vendor và nhà thầu phụ. | C | C | C/R pháp lý | C | **A/R** theo cơ cấu tổ chức |
-| Kiểm thử access, payload, recipient và download. | **A** sản phẩm | C | C | **R** | R/C |
-| Retention và quyền ở downstream. | C | **A** dữ liệu | C | **R** | R vận hành |
-| Ứng phó disclosure sai hoặc incident. | C | C | C/A về nghĩa vụ khi phân công | R khắc phục | **A/R** điều phối |
-| Rà soát khi thêm người nhận/mục đích/AI/SDK. | **R** khởi tạo | C | **A/R** chuyên môn | R/C | C |
+| Define feature purpose. | **A/R** | C | C | C | I |
+| Select minimal data and business recipients. | **R** | **A** on data | C | C | C |
+| Assess basis, notices, rights, transfers, contracts per law. | C | C | **A/R** per authority | C | C |
+| Design actor roles, tenant, row/field access. | C | C | C | **A/R** | C |
+| Design API/export/webhook data contracts. | **A** product readiness | C | C | **R** implement | C |
+| Vet vendors and subprocessors. | C | C | C/R legal | C | **A/R** per org structure |
+| Test access, payloads, recipients, and downloads. | **A** product | C | C | **R** | R/C |
+| Downstream retention and rights. | C | **A** data | C | **R** | R operations |
+| Respond to improper disclosure or incident. | C | C | C/A on duties when assigned | R fix | **A/R** coordinate |
+| Review when adding recipients/purposes/AI/SDKs. | **R** initiate | C | **A/R** specialist | R/C | C |
 
-Khi một hoạt động lớn có nhiều A, cần phân rã thành các quyết định con **có chủ trách nhiệm rõ**. RACI không thể dùng để chuyển toàn bộ nghĩa vụ pháp lý của tổ chức cho một nhân viên hoặc miễn điều kiện bắt buộc.
+When a major activity involves multiple A's, decompose it into sub-decisions with **clear single-owner accountability**. RACI cannot shift an organization's statutory duties onto one employee or waive mandatory conditions.
 
-## 34. Case study: disclosure sai phạm vi trong LearnHub
+## 34. Case Study: Out-of-Scope Disclosure in LearnHub
 
-### 34.1. Bối cảnh
+### 34.1. Context
 
-LearnHub cung cấp khóa B2C và chương trình đào tạo B2B. Doanh nghiệp A có admin được phép xem **trạng thái hoàn thành các khóa do A phân công**. Học viên H cũng tự mua một khóa nhạy cảm về đời sống riêng và từng gửi ticket hỏi cách sửa tên. Đội Data đang thử nghiệm điểm AI dự đoán “nguy cơ bỏ khóa”.
+LearnHub offers B2C courses and B2B training programs. Enterprise A has an admin authorized to view **completion status of courses assigned by A**. Learner H also self-purchased a sensitive personal-life course and once sent a support ticket asking how to correct their name. The Data team is testing an AI "dropout risk" score.
 
-Bản phát hành mới thay DTO gọn bằng việc serialize toàn bộ `LearnerProfile` vào response dashboard. UI chỉ hiển thị **tên khóa và trạng thái**, nhưng JSON mang thêm khóa tự mua, ghi chú ticket và điểm AI.
+A new release replaces the lean DTO by serializing the full `LearnerProfile` into the dashboard response. The UI renders only **course name and status**, yet the JSON carries self-purchased courses, ticket notes, and the AI score.
 
-### 34.2. Nhìn theo access
+### 34.2. Access View
 
-- Admin A có role `B2B_PROGRAM_ADMIN` còn hiệu lực không? **Có**.
-- Admin có quyền xem tiến độ chương trình A không? **Có**, trong phạm vi đã đánh giá.
-- API đã lọc đúng tenant/program/record? **Không đầy đủ**.
-- Có field allowlist ở backend? **Không**.
-- Có log admin đã tải CSV? **Chưa có**; nhưng response đã được gửi.
+- Does Admin A hold an active `B2B_PROGRAM_ADMIN` role? **Yes**.
+- Is the admin allowed to view Program A progress? **Yes**, within assessed scope.
+- Did the API filter tenant/program/records properly? **Incompletely**.
+- Was there a backend field allowlist? **No**.
+- Are there logs of the admin downloading CSV? **None yet**; however, the response was sent.
 
-**Kết luận:** Role hợp lệ không đủ để chứng minh access đúng bản ghi, đúng trường và đúng mục đích.
+**Conclusion:** A valid role does not prove access was scoped to the right records, fields, and purpose.
 
-### 34.3. Nhìn theo disclosure
+### 34.3. Disclosure View
 
-- **Recipient:** trình duyệt/phiên của admin doanh nghiệp A.
-- **Thông tin:** tiến độ chương trình và cả khóa B2C, ticket, điểm AI.
-- **Mục đích ban đầu:** báo cáo đào tạo được phân công, không mặc định bao gồm trường dư.
-- **Kênh:** JSON API response, không cần click download.
-- **Rủi ro tiếp diễn:** client cache, copy network body, export, forwarding, AI/BI downstream.
-- **Có phải breach/vi phạm pháp lý?** Cần Privacy/Legal/Security đánh giá dữ liệu, bằng chứng, hậu quả và luật áp dụng.
+- **Recipient:** Enterprise A admin's browser/session.
+- **Information:** program progress plus B2C courses, tickets, and AI scores.
+- **Original purpose:** reporting assigned training, excluding excess fields by default.
+- **Channel:** JSON API response, requiring no download click.
+- **Ongoing risks:** client cache, copying network body, exports, forwarding, downstream AI/BI.
+- **Is it a breach/legal violation?** Privacy/Legal/Security must assess data, evidence, consequences, and applicable law.
 
-### 34.4. Ma trận sửa thiết kế
+### 34.4. Remediation Design Matrix
 
-| Hạng mục | Trước | Sau |
+| Item | Before | After |
 |---|---|---|
-| Trạng thái hoàn thành khóa A. | Trong response. | Giữ đúng trường khi mục đích/quyền phù hợp. |
-| Khóa B2C tự mua. | Bị gửi cùng profile. | Tách khỏi query/report B2B. |
-| Ticket hỗ trợ. | Có trong serialized object. | Không trả trong dashboard; giới hạn role/case. |
-| Điểm AI. | Trả như trường có sẵn. | Không xuất mặc định; review riêng nếu đề xuất. |
-| Quyền B2B. | Role global, scope thiếu. | Tenant/program/record authorization tại backend. |
-| Export CSV. | Tái dùng full object. | Permission và schema riêng; quản lý bản sao/retention. |
-| Audit. | Chỉ có “opened dashboard”. | Field schema/version, recipient scope, trạng thái delivery. |
-| Privacy notice. | Mô tả báo cáo theo chương trình. | Kiểm tra code thực tế khớp nội dung công bố. |
+| Course A completion status. | In response. | Retain exact field where purpose/rights fit. |
+| Self-purchased B2C courses. | Sent inside profile. | Isolate from B2B queries/reports. |
+| Support tickets. | Inside serialized object. | Exclude from dashboard; restrict by role/case. |
+| AI score. | Returned as available field. | Do not export by default; separate review if proposed. |
+| B2B permissions. | Global role, missing scope. | Backend tenant/program/record authorization. |
+| CSV export. | Reused full object. | Separate permission and schema; govern copies/retention. |
+| Auditing. | Only "opened dashboard." | Field schema/version, recipient scope, delivery state. |
+| Privacy notice. | Describes program reporting. | Verify live code matches published wording. |
 
-### 34.5. Hành động cần thực hiện
+### 34.5. Required Actions
 
-1. Cô lập luồng tiết lộ thừa khi cần, theo quy trình có thẩm quyền.
-2. Bảo toàn chứng cứ tối thiểu: phiên bản API, response schema, actor/tenant, khoảng thời gian, file export liên quan.
-3. Phân tích **actual delivery** thay vì chỉ xem role và lượt tải CSV.
-4. Nhờ Privacy/Legal/Security đánh giá tác hại, luật và thông báo khi áp dụng.
-5. Sửa query và DTO: chỉ đúng row theo chương trình và field allowlist.
-6. Kiểm tra BI, cache, vendor, báo cáo định kỳ và bản xuất đã phát hành.
-7. Regression test với học viên có B2C/B2B, ticket và AI score.
-8. Thêm release gate để **trường/người nhận/mục đích mới** kích hoạt review.
+1. Contain the excess-disclosure flow as needed via authorized procedure.
+2. Preserve minimal evidence: API version, response schema, actor/tenant, timeframe, related exports.
+3. Analyze **actual delivery** rather than looking solely at roles and CSV download counts.
+4. Engage Privacy/Legal/Security to assess harm, law, and notifications where applicable.
+5. Fix queries and DTOs: exact program rows and field allowlist only.
+6. Check BI, caches, vendors, scheduled reports, and already-issued exports.
+7. Add regression tests with learners holding B2C/B2B courses, tickets, and AI scores.
+8. Add release gates so **new fields/recipients/purposes** trigger review.
 
-### 34.6. Bài học
+### 34.6. Lesson
 
-Một hệ thống có thể **“access allowed” theo RBAC nhưng “disclosure out of scope” theo mục đích và recipient**. Vì vậy **authorization test** và **payload/recipient review** phải đi cùng nhau. Không tìm được lượt tải xuống **không đủ** để khẳng định dữ liệu chưa được cung cấp.
+A system can be **"access allowed" under RBAC yet "disclosure out of scope" under purpose and recipient**. Thus **authorization tests** and **payload/recipient reviews** must work together. Finding zero download logs is **insufficient** to assert data was not provided.
 
-## 35. Bộ kiểm thử access và disclosure
+## 35. Access and Disclosure Test Suite
 
-Dùng dữ liệu giả/tổng hợp khi có thể; test cần kiểm tra **body, field set, scope, người nhận và trạng thái downstream**, không chỉ ảnh UI.
+Use synthetic/mock data where possible; tests must verify **bodies, field sets, scope, recipients, and downstream state**, not just UI screenshots.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Outcome |
 |---|---|---|
-| **AD-01** | Chưa xác thực gọi API tiến độ. | Backend từ chối, không trả hồ sơ. |
-| **AD-02** | Học viên đổi ID sang người khác. | Ngăn BOLA/IDOR bằng quyền bản ghi. |
-| **AD-03** | Admin A đổi `tenant_id` thành B. | Không trả dữ liệu B. |
-| **AD-04** | Người học có B2C và B2B. | Chỉ trường/chương trình có quyền trong response. |
-| **AD-05** | UI ẩn ticket nhưng API trả ticket. | Contract test phát hiện và chặn. |
-| **AD-06** | Role read gọi API export. | Cần action/policy export riêng. |
-| **AD-07** | CSV tạo từ full database object. | Field allowlist chặn cột/dòng ngoài phạm vi. |
-| **AD-08** | Signed URL báo cáo gửi nhầm. | Có đường thu hồi, đánh giá recipient và sự cố. |
-| **AD-09** | Link công khai nhưng chưa có click log. | Phân biệt exposure và confirmed retrieval. |
-| **AD-10** | API mang trường dư, UI không render. | Nhận diện delivery, không coi chỉ lỗi hiển thị. |
-| **AD-11** | Email vendor nhận full learner profile. | Giảm payload theo mục đích; đánh giá điều kiện. |
-| **AD-12** | SDK update thêm device ID. | Change review và network/schema regression. |
-| **AD-13** | Analytics tùy chọn vẫn gửi sau rút đồng ý khi áp dụng. | Đồng bộ SDK/event/queue/vendor theo điều kiện. |
-| **AD-14** | Marketing và thông báo dịch vụ bị gộp. | Tách purpose, căn cứ và lựa chọn liên quan. |
-| **AD-15** | Data dùng ticket Support để training AI. | Đánh giá mục đích mới, dữ liệu và recipient. |
-| **AD-16** | AI score mới xuất cho HR. | Chặn đến khi đánh giá điều kiện/tác hại. |
-| **AD-17** | Nhóm dashboard chỉ hai người, nhiều bộ lọc. | Xem rủi ro suy diễn/tái nhận diện. |
-| **AD-18** | Người học yêu cầu bản sao dữ liệu. | Xác minh, đúng scope/kênh, bảo vệ người thứ ba. |
-| **AD-19** | Người học sửa tiến độ; BI/export còn cũ. | Đối soát downstream theo nghĩa vụ phù hợp. |
-| **AD-20** | Xóa tại nguồn nhưng vendor chưa phản hồi. | Không báo “đã xóa mọi nơi” sai trạng thái. |
-| **AD-21** | Log request chứa dữ liệu riêng tư. | Giảm log, bảo vệ quyền và retention. |
-| **AD-22** | Vendor token bị thu hồi chưa có hiệu lực. | Revoke và kiểm tra đường truy cập thực. |
-| **AD-23** | Thêm subprocessor/nơi lưu ở nước khác. | Review contract, recipient, transfer khi cần. |
-| **AD-24** | Yêu cầu cung cấp pháp lý chưa xác thực thẩm quyền. | Không tự gửi, chuyển Legal/Privacy. |
-| **AD-25** | Chỉ có permission logs, thiếu field-set evidence. | Ghi nhận bất định và cải thiện bằng chứng. |
-| **AD-26** | Nhân viên gửi screenshot vào group chat rộng. | Giảm dữ liệu/kênh, xử lý sự cố chia sẻ. |
-| **AD-27** | Role còn sau khi nhân viên nghỉ. | Thu hồi và xác minh token/session/downstream. |
-| **AD-28** | Log an toàn được dùng chấm năng suất. | Phát hiện purpose mismatch và review. |
-| **AD-29** | API thêm trường mới nhưng notice chưa cập nhật. | Review hoạt động và test data flow/UX. |
-| **AD-30** | Audit chỉ ghi “HTTP 200”, không field schema. | Có chứng cứ tối thiểu xác định phạm vi cung cấp. |
+| **AD-01** | Unauthenticated call to progress API. | Backend denies, returns no profiles. |
+| **AD-02** | Learner swaps ID to another user. | Record-level permissions block BOLA/IDOR. |
+| **AD-03** | Admin A switches `tenant_id` to B. | Returns no Tenant B data. |
+| **AD-04** | Learner has both B2C and B2B courses. | Only authorized fields/programs in response. |
+| **AD-05** | UI hides ticket while API returns ticket. | Contract test detects and blocks. |
+| **AD-06** | Read role calls export API. | Requires separate export action/policy. |
+| **AD-07** | CSV built from full database object. | Field allowlist blocks out-of-scope columns/rows. |
+| **AD-08** | Signed report URL misdirected. | Revocation path, recipient and incident assessment. |
+| **AD-09** | Public link with no click logs. | Distinguishes exposure from confirmed retrieval. |
+| **AD-10** | API carries excess fields unrendered by UI. | Identified as delivery, not merely display bug. |
+| **AD-11** | Email vendor receives full learner profile. | Minimize payload per purpose; assess conditions. |
+| **AD-12** | SDK update adds device ID. | Change review and network/schema regression. |
+| **AD-13** | Optional analytics still fires after consent withdrawal where applicable. | Sync SDK/events/queues/vendors per conditions. |
+| **AD-14** | Marketing and service notices bundled. | Separate purposes, bases, and relevant choices. |
+| **AD-15** | Data team uses Support tickets to train AI. | Assess new purpose, data, and recipient. |
+| **AD-16** | New AI score exported to HR. | Block until conditions/harms are assessed. |
+| **AD-17** | Dashboard group of two people with many filters. | Check inference/re-identification risk. |
+| **AD-18** | Learner requests data copy. | Verify identity, right scope/channel, protect third parties. |
+| **AD-19** | Learner corrects progress; BI/exports stay stale. | Reconcile downstream per appropriate obligations. |
+| **AD-20** | Deleted at source while vendor has not responded. | Do not misreport "deleted everywhere." |
+| **AD-21** | Request logs contain private data. | Minimize logs, protect permissions and retention. |
+| **AD-22** | Revoked vendor token still works. | Revoke and verify live access paths. |
+| **AD-23** | Adding subprocessor/storage in another country. | Review contract, recipient, transfer where needed. |
+| **AD-24** | Unverified legal disclosure request claiming authority. | Do not auto-send; escalate to Legal/Privacy. |
+| **AD-25** | Only permission logs exist, missing field-set evidence. | Record uncertainty and improve evidence. |
+| **AD-26** | Staff posts screenshot in wide group chat. | Minimize data/channels, handle sharing incident. |
+| **AD-27** | Role persists after employee leaves. | Revoke and verify tokens/sessions/downstream. |
+| **AD-28** | Security logs used to score productivity. | Detect purpose mismatch and review. |
+| **AD-29** | API adds fields without updating notice. | Review activity and test data flow/UX. |
+| **AD-30** | Audit logs only "HTTP 200" without field schema. | Record minimal evidence defining provision scope. |
 
-**PASS** phải dựa trên hành vi thật, không chỉ checkbox “đã xem policy”. Nếu test FAIL, cần chỉ rõ **tác hại với cá nhân, nguồn, recipient và cách ngăn tái phát**.
+**PASS** must rely on real behavior, not a "policy reviewed" checkbox. If a test FAILS, specify **harm to individuals, source, recipient, and recurrence prevention**.
 
-## 36. Theo dõi hiệu lực disclosure controls
+## 36. Monitoring Effectiveness of Disclosure Controls
 
-Chỉ số tốt đo **chất lượng ranh giới và bằng chứng**, không đơn thuần “ít disclosure nhất” vì cung cấp dữ liệu đúng quyền/mục đích cũng có thể cần cho dịch vụ hoặc quyền cá nhân.
+Good metrics measure **boundary and evidence quality**, not merely "fewest disclosures," since valid/authorized provision may be needed for service delivery or individual rights.
 
-| Chỉ số | Điều muốn biết | Lưu ý |
+| Metric | What It Checks | Note |
 |---|---|---|
-| Luồng thiếu recipient, purpose hoặc Owner. | Có điểm mù trong inventory không? | Metadata có mặt không chứng minh payload đúng. |
-| Field ngoài allowlist ở API/SDK/export. | Có gửi dư dữ liệu? | Một field nhạy cảm có thể nghiêm trọng hơn nhiều lỗi nhỏ. |
-| Truy cập cross-tenant/program bị chặn/phát hiện. | Có rò dữ liệu B2B/B2C không? | Không phát hiện lỗi có thể do test chưa đủ. |
-| Export thiếu retention và người nhận rõ. | Bản sao có mất kiểm soát? | Không mặc định mọi export đều bất hợp pháp. |
-| Vendor/SDK thay đổi không qua review. | Có recipient hoặc purpose mới? | Update ít code vẫn có thể đổi data flow. |
-| Notice không khớp thực tế xử lý. | Người dùng có được thông tin đúng không? | Văn bản rõ không bù cho API sai. |
-| DSAR còn chờ ở downstream. | Có tìm/sửa/xóa đúng nơi không? | Ticket đóng không chứng minh mọi bản sao đã xử lý. |
-| Đánh giá rủi ro/PIA/DPIA còn hạng mục bắt buộc. | Hoạt động tác động cao có phát hành sớm? | Cần xem luật và điều kiện áp dụng. |
-| Khả năng phân biệt capability/delivery/retrieval. | Có điều tra trung thực được không? | Không cần ghi raw PII để có bằng chứng. |
-| Quyền export/access grant quá hạn. | Người nhận có quyền không còn cần? | IAM chỉ là một phần disclosure governance. |
+| Flows missing recipient, purpose, or owner. | Are there inventory blind spots? | Metadata presence does not prove payload accuracy. |
+| Out-of-allowlist fields in APIs/SDKs/exports. | Is excess data being sent? | One sensitive field can outweigh many minor bugs. |
+| Cross-tenant/program access blocked/detected. | Are there B2B/B2C data leaks? | Zero detections may mean insufficient testing. |
+| Exports lacking retention and clear recipients. | Are copies uncontrolled? | Not all exports are unlawful by default. |
+| Vendor/SDK changes bypassing review. | Are there new recipients or purposes? | Minor code updates can alter data flows. |
+| Notices mismatching live processing. | Are users accurately informed? | Clear prose cannot compensate for buggy APIs. |
+| DSARs pending downstream. | Are we finding/updating/deleting in the right places? | Closed tickets do not prove copies were handled. |
+| Risk/PIA/DPIA reviews with open blockers. | Are high-impact activities shipping early? | Check applicable law and conditions. |
+| Ability to distinguish capability/delivery/retrieval. | Can investigations stay truthful? | Raw PII is not required for evidence. |
+| Expired export/access grants. | Do recipients keep unneeded permissions? | IAM is only one part of disclosure governance. |
 
-## 37. Những nhầm lẫn và anti-pattern
+## 37. Common Confusions and Anti-Patterns
 
-1. **“Access và disclosure là một.”** Chúng liên quan nhưng hỏi những khía cạnh khác nhau.
-2. **“Có role thì được chia sẻ.”** Role không tự cấp purpose/recipient mới.
-3. **“Không click Download thì không disclosure.”** API, email, webhook hoặc link công khai có thể làm dữ liệu sẵn có.
-4. **“Có quyền đọc tức chắc chắn đã đọc.”** Capability khác confirmed retrieval.
-5. **“Disclosure luôn là breach.”** Có disclosure hợp lệ; nghĩa vụ tùy sự kiện/luật.
-6. **“Mọi disclosure đều cần consent.”** Cần xác định cơ sở xử lý phù hợp.
-7. **“Disclosure là bán dữ liệu.”** Có nhiều luồng dịch vụ/quyền khác không phải bán.
-8. **“Chỉ bên ngoài công ty mới là recipient.”** Nội bộ cũng cần giới hạn người nhận/mục đích.
-9. **“Processor luôn đồng nghĩa third party.”** Khái niệm pháp lý có phạm vi khác nhau.
-10. **“Vendor có TLS nên gửi mọi trường được.”** Security không thay minimization.
-11. **“TLS đủ cho transfer.”** Còn điều kiện luật, hợp đồng, mục đích, người nhận.
-12. **“UI không hiện tức không disclosure.”** API/body/cache có thể chứa.
-13. **“CSV giống dashboard.”** Export tạo bản sao và người nhận mới.
-14. **“Khách hàng B2B trả tiền nên xem mọi dữ liệu.”** Cần scope chương trình.
-15. **“Cùng email thì gộp B2C/B2B.”** Có thể làm sai recipient.
-16. **“Log an toàn là dữ liệu kỹ thuật nên dùng cho HR.”** Mục đích khác cần đánh giá.
-17. **“Ẩn email là đã ẩn danh.”** ID, nhóm nhỏ và nguồn ngoài có thể tái nhận diện.
-18. **“AI score chỉ là số.”** Đầu ra gắn người có thể gây tác hại lớn.
-19. **“DPA ký rồi SDK gửi gì cũng được.”** Cần test payload và subprocessor.
-20. **“Xóa DB chính là xóa mọi bản sao.”** Export/BI/vendor/backup vẫn có thể tồn tại.
-21. **“Access log đủ điều tra disclosure.”** Cần field, recipient và delivery evidence.
-22. **“Không có log đọc nên không có rủi ro.”** Exposure phải được đánh giá riêng.
-23. **“DSAR đòi cấp toàn quyền DB cho nhân viên.”** Có thể truy xuất theo case.
-24. **“Privacy notice hay là đủ.”** Phải đúng với xử lý thực tế.
-25. **“Bảng tổng hợp tự động an toàn.”** Nhóm nhỏ có thể suy ra cá nhân.
-26. **“Chỉ đếm số record.”** Một thông tin nhạy cảm lộ sai người cũng có thể gây hại.
-27. **“Hợp đồng hoàn thành disclosure review.”** Kỹ thuật và vận hành phải khớp.
-28. **“Đánh giá low risk là miễn điều kiện bắt buộc.”** Không đúng.
-29. **“Không khiếu nại nghĩa là không disclosure sai.”** Người dùng có thể không biết.
-30. **“Không thu hồi được file thì khỏi quản lý export.”** Càng cần giảm dữ liệu trước xuất.
+1. **"Access and disclosure are identical."** They relate closely yet ask different questions.
+2. **"Having a role permits sharing."** Roles do not create new purposes or recipients.
+3. **"No Download click means no disclosure."** APIs, emails, webhooks, or public links can make data available.
+4. **"Read permission means certainly read."** Capability differs from confirmed retrieval.
+5. **"Disclosure is always a breach."** Valid disclosures exist; duties depend on event/law.
+6. **"Every disclosure needs consent."** Determine the appropriate processing basis.
+7. **"Disclosure means selling data."** Many service/rights flows are not sales.
+8. **"Only external parties are recipients."** Internal teams also need recipient/purpose bounds.
+9. **"Processor always means third party."** Legal concepts have distinct scopes.
+10. **"Vendor uses TLS so any field can be sent."** Security does not replace minimization.
+11. **"TLS suffices for transfers."** Statutory rules, contracts, purposes, and recipients remain.
+12. **"UI hides it, so no disclosure."** APIs/bodies/caches may contain it.
+13. **"CSV equals dashboard."** Exports create copies and new recipients.
+14. **"B2B customer pays, so they can view everything."** Program scoping is required.
+15. **"Same email merges B2C/B2B."** Can misroute to the wrong recipient.
+16. **"Security logs are technical data, so HR can use them."** Different purpose requires assessment.
+17. **"Hiding email makes it anonymous."** IDs, small groups, and external sources allow re-identification.
+18. **"AI scores are just numbers."** Outputs tied to people can cause major harm.
+19. **"DPA signed, so the SDK can send anything."** Test payloads and subprocessors.
+20. **"Deleting primary DB deletes all copies."** Exports/BI/vendors/backups may persist.
+21. **"Access logs suffice for disclosure investigations."** Fields, recipients, and delivery evidence are needed.
+22. **"No read logs means zero risk."** Exposure must be assessed independently.
+23. **"DSAR requires giving staff full DB access."** Retrieval can be case-scoped.
+24. **"A well-written privacy notice is enough."** It must match live processing.
+25. **"Aggregate tables are automatically safe."** Small cohorts can deduce individuals.
+26. **"Only record counts matter."** One sensitive record exposed to the wrong party can cause harm.
+27. **"A signed contract completes disclosure review."** Technical and operational reality must match.
+28. **"Low risk waives mandatory conditions."** False.
+29. **"No complaints means no improper disclosure."** Users may simply not know.
+30. **"If files cannot be retracted, why govern exports?"** All the more reason to minimize before export.
 
-## 38. Bài tập có lời giải
+## 38. Worked Exercises
 
-### Bài 1 — Có quyền nhưng chưa truy vấn
+### Exercise 1 — Permission Granted but Never Queried
 
-**Tình huống:** kỹ sư được permission đọc kho log có IP; chưa có log truy vấn.
+**Scenario:** An engineer holds permission to read a log store containing IPs; no query logs exist.
 
-**Lời giải gợi ý:** Đây là **access entitlement**, chưa đủ bằng chứng actual retrieval. Xem nhu cầu, scope và thời hạn; không khẳng định người đó đã đọc hoặc tiết lộ mọi log.
+**Suggested solution:** This is an **access entitlement**, insufficient to prove actual retrieval. Review necessity, scope, and expiry; do not claim the person read or disclosed all logs.
 
-### Bài 2 — UI chỉ hiện một cột
+### Exercise 2 — UI Shows One Column Only
 
-**Tình huống:** admin B2B chỉ thấy completion state nhưng JSON có email cá nhân và khóa B2C.
+**Scenario:** A B2B admin sees only completion state, yet JSON carries personal emails and B2C courses.
 
-**Lời giải gợi ý:** Có bằng chứng dữ liệu **đã được cung cấp qua API response**. Cần field/row filtering tại server, kiểm tra ảnh hưởng và downstream; ẩn UI không đủ.
+**Suggested solution:** Evidence shows data **was provided via the API response**. Implement server-side field/row filtering, assess impact and downstream; hiding UI elements is insufficient.
 
-### Bài 3 — Vendor nhận quá nhiều trường
+### Exercise 3 — Vendor Receives Excess Fields
 
-**Tình huống:** để gửi thư, vendor nhận full learner profile, ticket và điểm AI.
+**Scenario:** To send mail, a vendor receives full learner profiles, tickets, and AI scores.
 
-**Lời giải gợi ý:** Kiểm tra purpose, loại bên nhận/processor, data contract, minimization, retention và luật áp dụng. Mã hóa không biện minh cho dữ liệu dư.
+**Suggested solution:** Review purpose, recipient/processor type, data contract, minimization, retention, and applicable law. Encryption does not justify excess data.
 
-### Bài 4 — Link chưa có click
+### Exercise 4 — Link Has Zero Clicks
 
-**Tình huống:** báo cáo dữ liệu cá nhân nằm ở URL công khai nhiều giờ, không có download log.
+**Scenario:** A personal-data report sat at a public URL for hours with no download logs.
 
-**Lời giải gợi ý:** Không chứng minh ai đã đọc, nhưng có **exposure/làm sẵn có** cần xử lý và đánh giá. Thu hồi link, bảo toàn bằng chứng và xem hậu quả/nghĩa vụ.
+**Suggested solution:** Does not prove who read it, yet represents **exposure/availability** requiring response and assessment. Revoke link, preserve evidence, and review impact/obligations.
 
-### Bài 5 — HR muốn điểm AI
+### Exercise 5 — HR Wants AI Scores
 
-**Tình huống:** khách hàng muốn dùng `dropout_risk_score` để quyết định kỷ luật.
+**Scenario:** A customer wants to use `dropout_risk_score` for disciplinary decisions.
 
-**Lời giải gợi ý:** Có thể là mục đích/recipient mới. Cần review tác hại, độ tin cậy, quyền người học, điều kiện pháp lý và PIA/DPIA khi phù hợp. Role admin không tự cấp phép disclosure.
+**Suggested solution:** Likely a new purpose/recipient. Review harms, reliability, learner rights, legal conditions, and PIA/DPIA where appropriate. Admin roles do not authorize this disclosure.
 
-### Bài 6 — Support đọc đúng ticket
+### Exercise 6 — Support Reads Assigned Ticket
 
-**Tình huống:** agent được phân công và chỉ mở dữ liệu cần giải quyết một ticket.
+**Scenario:** An agent is assigned a ticket and opens only the data needed to resolve it.
 
-**Lời giải gợi ý:** Có actual access nội bộ; không tự gọi là external breach. Xem nhiệm vụ, need-to-know, quyền và audit. Việc phân loại disclosure chính xác cần bối cảnh pháp luật.
+**Suggested solution:** Controlled internal actual access; not an external breach by default. Check task, need-to-know, permissions, and auditing. Exact disclosure classification depends on legal context.
 
-### Bài 7 — Người học xin bản sao dữ liệu
+### Exercise 7 — Learner Requests a Copy of Data
 
-**Tình huống:** học viên yêu cầu nhận thông tin được lưu về mình.
+**Scenario:** A learner asks to receive stored information about themselves.
 
-**Lời giải gợi ý:** Đây là **quyền truy cập của chủ thể dữ liệu** theo luật, không phải permission của nhân viên. Xác minh danh tính, phạm vi, dữ liệu người khác và kênh cung cấp.
+**Suggested solution:** This is a **data subject right of access** under law, not a staff permission. Verify identity, scope, others' data, and delivery channel.
 
-### Bài 8 — SDK thêm device identifier
+### Exercise 8 — SDK Adds Device Identifier
 
-**Tình huống:** SDK cập nhật tự động gửi thêm ID thiết bị tới đối tác.
+**Scenario:** An updated SDK automatically sends device IDs to a partner.
 
-**Lời giải gợi ý:** Luồng disclosure đã đổi. Review schema/network, purpose, recipient, notice/consent khi cần, hợp đồng, thời hạn và các bản sao.
+**Suggested solution:** The disclosure flow changed. Review schema/network, purpose, recipient, notice/consent where required, contracts, retention, and copies.
 
-### Bài 9 — Báo cáo nhóm hai người
+### Exercise 9 — Report on a Two-Person Group
 
-**Tình huống:** dashboard chỉ nói 1/2 người chưa hoàn thành, quản lý biết cả hai nhân viên.
+**Scenario:** Dashboard states 1/2 incomplete, and the manager knows both employees.
 
-**Lời giải gợi ý:** Có thể suy ra cá nhân; đánh giá khả năng tái nhận diện, bộ lọc, mức tổng hợp và nhu cầu xem theo người. Không mặc định phi cá nhân.
+**Suggested solution:** Individual deduction is possible; assess re-identification, filters, aggregation level, and whether per-person viewing is needed. Do not assume non-personal.
 
-### Bài 10 — Sửa nguồn, export vẫn sai
+### Exercise 10 — Source Fixed, Export Stale
 
-**Tình huống:** DB đã sửa tiến độ nhưng bản export B2B chưa được đối soát.
+**Scenario:** DB fixed progress, yet the B2B export was never reconciled.
 
-**Lời giải gợi ý:** Xem recipient và downstream; cân nhắc nghĩa vụ cập nhật/correction, xử lý bản sao và phản hồi đúng trạng thái.
+**Suggested solution:** Check recipients and downstream; evaluate correction/update duties, copy handling, and accurate status replies.
 
-### Bài 11 — Security log chuyển HR
+### Exercise 11 — Security Logs Passed to HR
 
-**Tình huống:** HR muốn dùng log đăng nhập an toàn để chấm năng suất.
+**Scenario:** HR wants security login logs to score productivity.
 
-**Lời giải gợi ý:** Quyền đọc log cho an toàn không tự cho phép mục đích mới. Xem điều kiện xử lý nhân viên, độ tin cậy của log và phương án ít xâm phạm.
+**Suggested solution:** Permission to read logs for security does not authorize a new purpose. Review employee processing conditions, log reliability, and less intrusive options.
 
-### Bài 12 — Email tự xưng cơ quan yêu cầu cung cấp dữ liệu
+### Exercise 12 — Email Claiming to Be an Authority Requests Data
 
-**Tình huống:** bên gửi yêu cầu toàn bộ học viên nhưng không có xác minh thẩm quyền.
+**Scenario:** Sender asks for all learner records without verified authority.
 
-**Lời giải gợi ý:** Chuyển Legal/Privacy, xác minh nguồn, mục đích và phạm vi; không gửi ngay hoặc từ chối vô điều kiện. Nếu được/bắt buộc cung cấp, giới hạn dữ liệu và bảo vệ kênh.
+**Suggested solution:** Escalate to Legal/Privacy; verify source, purpose, and scope; neither send immediately nor refuse unconditionally. If permitted/compelled, minimize data and protect the channel.
 
-## 39. Checklist trước khi cung cấp dữ liệu cho bên nhận
+## 39. Pre-Disclosure Checklist
 
-- [ ] Đã tách **access entitlement, actual access, delivery và confirmed retrieval**?
-- [ ] Biết **dữ liệu nào được cung cấp, cho recipient nào, qua kênh nào và vì sao**?
-- [ ] Đã xác định loại dữ liệu cá nhân, suy luận và khả năng liên kết/tái nhận diện?
-- [ ] **Mục đích/căn cứ/điều kiện pháp luật** đã được đánh giá theo hoạt động?
-- [ ] **Vai trò các bên, hợp đồng và recipient** rõ ràng?
-- [ ] Có **purpose–data–recipient matrix** và field allowlist?
-- [ ] Nguồn dữ liệu và lineage, nhất là dữ liệu AI, đã được xác định?
-- [ ] Đã thử **giảm trường, dùng aggregate hoặc hạn chế độ chi tiết**?
-- [ ] RBAC/ABAC/ReBAC, row/field/tenant/program được kiểm tra tại backend?
-- [ ] Đã tách read, export, share và quyền cấp link?
-- [ ] Có ngăn dùng dữ liệu ngoài **mục đích ban đầu** chỉ vì actor có role?
-- [ ] **API, JSON, event, SDK, CSV, cache** được test payload thật?
-- [ ] Dữ liệu **B2C cá nhân** không tự đi vào báo cáo doanh nghiệp?
-- [ ] Ticket, log, AI score và dữ liệu nhạy cảm không tự đi tới recipient mới?
-- [ ] Notice, đồng ý/lựa chọn/rút lại khi áp dụng có đúng với luồng thực?
-- [ ] Vendor/subprocessor có hợp đồng, điều kiện, payload và retention đã xem?
-- [ ] Luồng xử lý qua nhiều quốc gia có được đánh giá transfer theo luật liên quan?
-- [ ] Yêu cầu từ cơ quan có thẩm quyền được xác minh đúng quy trình?
-- [ ] Signed URL, shared folder, export có scope/kênh/TTL phù hợp?
-- [ ] Có Owner và **retention** cho nguồn và bản sao/downstream?
-- [ ] Có đường xử lý quyền truy cập/sửa/xóa/hạn chế ở nơi nhận?
-- [ ] Đã đánh giá tác hại với cá nhân khi bên nhận **hiểu sai hoặc dùng sai** dữ liệu?
-- [ ] Có xem nhu cầu PIA/DPIA khi bối cảnh và luật yêu cầu?
-- [ ] Audit đủ recipient, field schema, scope, delivery state mà không giữ raw PII dư?
-- [ ] Có thể phân biệt quyền được cấp, dữ liệu đã gửi và người thực sự đã đọc?
-- [ ] Có incident playbook cho disclosure sai, cô lập, bằng chứng, khắc phục?
-- [ ] Negative tests có sai tenant, sai người, dư field, link công khai, SDK update, export?
-- [ ] RACI và release gate, Owner giải quyết blocker đã rõ?
-- [ ] Thêm recipient/mục đích/model/field/địa điểm có trigger review lại?
-- [ ] Không kết luận an toàn chỉ vì role hợp lệ hoặc thiếu log download?
+- [ ] Separated **access entitlement, actual access, delivery, and confirmed retrieval**?
+- [ ] Know **which data is provided, to which recipient, via which channel, and why**?
+- [ ] Identified personal data categories, inferences, and linkability/re-identification risks?
+- [ ] **Purposes/bases/legal conditions** assessed per activity?
+- [ ] **Party roles, contracts, and recipients** clear?
+- [ ] Have a **purpose–data–recipient matrix** and field allowlist?
+- [ ] Data sources and lineage, especially AI data, identified?
+- [ ] Attempted **field reduction, aggregation, or granularity limits**?
+- [ ] RBAC/ABAC/ReBAC, row/field/tenant/program checks enforced at backend?
+- [ ] Separated read, export, share, and link-creation permissions?
+- [ ] Prevented out-of-purpose reuse simply because an actor holds a role?
+- [ ] **APIs, JSON, events, SDKs, CSVs, and caches** tested against real payloads?
+- [ ] Personal **B2C** data prevented from entering enterprise reports?
+- [ ] Tickets, logs, AI scores, and sensitive data barred from reaching new recipients automatically?
+- [ ] Notices, consent/choices/withdrawals (where applicable) match live flows?
+- [ ] Vendors/subprocessors reviewed for contracts, conditions, payloads, and retention?
+- [ ] Cross-border processing flows assessed for transfers under relevant law?
+- [ ] Competent authority requests verified via proper procedure?
+- [ ] Signed URLs, shared folders, and exports have appropriate scope/channels/TTL?
+- [ ] Owners and **retention** defined for sources and copies/downstream?
+- [ ] Mechanisms exist to handle access/rectification/erasure/restriction at recipients?
+- [ ] Harm to individuals assessed if recipients **misinterpret or misuse** data?
+- [ ] Reviewed PIA/DPIA needs where context and law require?
+- [ ] Audits capture recipients, field schemas, scope, and delivery states without excess raw PII?
+- [ ] Can distinguish granted permissions, sent data, and actual reading?
+- [ ] Incident playbook exists for improper disclosure, containment, evidence, and remediation?
+- [ ] Negative tests cover wrong tenant, wrong person, excess fields, public links, SDK updates, and exports?
+- [ ] RACI, release gates, and blocker-resolution owners clearly assigned?
+- [ ] Adding recipients/purposes/models/fields/locations triggers re-review?
+- [ ] Never conclude safety solely from valid roles or missing download logs?
 
-## 40. Tóm tắt và ghi nhớ
+## 40. Summary and Key Takeaways
 
-**Data access** nhìn vào **chủ thể và khả năng/hành vi truy cập**. **Data disclosure** nhìn vào **dữ liệu được bộc lộ, cung cấp hoặc làm sẵn có cho bên nhận**, với mục đích và hậu quả của luồng ấy. Hai khái niệm **có thể chồng lấn**; đánh giá chính xác cần sự kiện cụ thể, chứng cứ và luật áp dụng, không chỉ role RBAC hoặc nút tải file.
+**Data access** looks at **actors and access capability/behavior**. **Data disclosure** looks at **data revealed, provided, or made available to recipients**, along with the flow's purpose and consequences. The two concepts **can overlap**; accurate assessment requires concrete events, evidence, and applicable law—not merely RBAC roles or download buttons.
 
-Chuỗi câu hỏi thực hành: **Ai có quyền? → Ai thực sự truy cập? → Dữ liệu nào được trả/gửi/làm sẵn có? → Bên nhận là ai? → Mục đích và điều kiện phù hợp không? → Payload có tối thiểu không? → Bản sao đi đâu, giữ đến khi nào? → Cá nhân thực hiện quyền/sửa sai thế nào? → Bằng chứng nào xác nhận kết quả?**
+Practical chain of questions: **Who has permission? → Who actually accessed it? → Which data was returned/sent/made available? → Who is the recipient? → Are purpose and conditions valid? → Is the payload minimal? → Where do copies go and how long are they kept? → How do individuals exercise rights/fix errors? → What evidence confirms the outcome?**
 
-**Thông điệp cuối:** Một hệ thống bảo vệ quyền riêng tư không dừng ở “người xem có role hợp lệ”. Hệ thống phải bảo đảm **đúng người được truy cập, đúng dữ liệu được tiết lộ cho đúng bên nhận, đúng mục đích, đúng phạm vi, đúng thời điểm và có bằng chứng kiểm chứng xuyên suốt vòng đời dữ liệu cá nhân**.
+**Final message:** A privacy-protecting system does not stop at "the viewer has a valid role." It must ensure **the right person accesses, the right data is disclosed to the right recipient, for the right purpose, within the right scope, at the right time, with verifiable evidence across the personal data lifecycle**.

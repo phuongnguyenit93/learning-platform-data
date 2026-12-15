@@ -1,94 +1,94 @@
-# Identity duplicate — Danh tính trùng lặp
+# Identity duplicate
 
-## 1. Danh tính trùng lặp là gì?
+## 1. What is a duplicate identity?
 
-An tự đăng ký tài khoản bằng email cá nhân để dùng cổng cộng tác. Khi An trở thành nhân viên, hệ thống nhân sự cấp phát thêm một hồ sơ danh tính và tài khoản bằng email công ty. Sau đó, một ứng dụng tạo tài khoản cục bộ khi An đăng nhập SSO lần đầu vì không tìm thấy liên kết tới hồ sơ đã có.
+An self-registers an account with a personal email to use a collaboration portal. When An becomes an employee, the HR system provisions an additional identity profile and corporate email account. Later, an application creates a local account when An logs in via SSO for the first time because it fails to find a link to an existing profile.
 
-Cùng một người có thể đang được biểu diễn bằng nhiều bản ghi không được liên kết đúng. Một hồ sơ bị vô hiệu hóa khi nghỉ việc, trong khi hồ sơ khác vẫn giữ quyền. Quản lý xem lịch sử một tài khoản và tưởng đã thu hồi toàn bộ truy cập, nhưng An còn có thể dùng tài khoản còn lại.
+One person may now be represented by multiple unlinked records. One profile is disabled upon resignation, while another profile retains permissions. A manager reviews one account's history assuming all access was revoked, yet An can still use the remaining account.
 
-**Identity duplicate là tình trạng một chủ thể được biểu diễn bởi nhiều bản ghi danh tính một cách ngoài ý muốn trong phạm vi mà hệ thống cần nhận diện và quản lý nhất quán.** Có thể gọi là danh tính trùng lặp. Vấn đề không chỉ là số lượng bản ghi, mà là hệ thống không biết những bản ghi nào thực sự thuộc cùng một chủ thể và vòng đời nào phải được phối hợp.
+**An identity duplicate is a situation where one subject is unintentionally represented by multiple identity records within a scope that the system needs to identify and manage consistently.** This can be referred to as duplicate identities. The problem is not merely record count, but that the system does not know which records belong to the same subject and which lifecycles must coordinate.
 
-Trước khi kết luận “trùng”, cần xác định phạm vi và mô hình dữ liệu. Một người có tài khoản làm việc và tài khoản quản trị riêng có thể là thiết kế hợp lệ. Hai người trùng họ tên lại là hai chủ thể khác nhau. Gộp nhầm trường hợp này có thể trao dữ liệu hoặc quyền của người này cho người kia.
+Before concluding "duplicate," clarify scope and data model. One person holding a work account and a separate admin account may be an intentional design. Two people sharing a full name are two distinct subjects. Wrongfully merging that case hands one person's data or permissions to another.
 
-Trong IAM, xử lý danh tính trùng liên quan trực tiếp đến nhận diện chủ thể, cấp phát tài khoản, liên kết danh tính, xác thực, phân quyền, thu hồi và kiểm toán. Mục tiêu là tạo liên kết chính xác và quản lý vòng đời đúng, không phải làm cho cơ sở dữ liệu có ít dòng nhất.
+In IAM, handling duplicate identities directly connects to subject resolution, account provisioning, identity linking, authentication, authorization, revocation, and auditing. The goal is accurate linking and proper lifecycle management, not minimizing database row counts.
 
-## 2. Phân biệt các trường hợp dễ nhầm
+## 2. Distinguish easily confused cases
 
-| Trường hợp | Ví dụ | Có phải danh tính trùng ngoài ý muốn không? |
+| Case | Example | Is it an unintended duplicate identity? |
 | --- | --- | --- |
-| Một người có hai hồ sơ danh tính không được liên kết trong cùng miền quản lý | Tự đăng ký trước, sau đó được cấp phát thêm hồ sơ thứ hai | Có thể là trùng cần điều tra |
-| Một người có nhiều tài khoản đúng mục đích | Tài khoản công việc và tài khoản quản trị tách biệt | Không nhất thiết; cần giữ sự phân tách theo chính sách |
-| Hai người trùng tên | Hai nhân viên cùng tên Nguyễn Minh An | Không; tên giống nhau không chứng minh cùng người |
-| Nhiều người dùng chung một địa chỉ liên hệ | Hộp thư nhóm của bộ phận | Không được coi cùng người chỉ vì email giống nhau |
-| Một danh tính được đồng bộ sang nhiều ứng dụng | Hồ sơ IAM có tài khoản liên kết ở cổng tài liệu và kho mã | Thường là mô hình cấp phát bình thường nếu liên kết rõ ràng |
-| Một người tham gia nhiều tổ chức | Cùng chuyên gia làm việc cho hai khách hàng | Các quan hệ và quyền phải giữ đúng phạm vi; không tự gộp giữa các tổ chức |
-| Một tên đăng nhập bị cấp lại cho người khác | Người mới nhận địa chỉ email trước đây của người đã nghỉ | Không phải cùng danh tính; liên kết nhầm có thể làm lộ dữ liệu cũ |
-| Kẻ giả mạo dùng thông tin của người thật | Hồ sơ mới có tên và thông tin giống nạn nhân | Có thể là gian lận, không phải cơ sở để gộp tài khoản |
+| One person has two unlinked identity profiles in the same management domain | Self-registered first, then provisioned a second profile | Potentially a duplicate needing investigation |
+| One person has multiple purposeful accounts | Work account and separated admin account | Not necessarily; maintain separation per policy |
+| Two people share a name | Two employees both named Nguyen Minh An | No; identical names do not prove same person |
+| Multiple people share one contact address | Department group mailbox | Must not be treated as same person just for matching email |
+| One identity synced to multiple applications | IAM profile with linked accounts in doc portal and code repo | Usually normal provisioning if links are clear |
+| One person participates in multiple organizations | Same specialist working for two clients | Relationships and permissions must keep scope; never auto-merge across orgs |
+| A login name reassigned to someone else | New hire receives email previously held by departed staff | Not the same identity; mis-linking can expose old data |
+| Impersonator uses a real person's info | New profile matching victim's name and details | Potentially fraud, not a basis to merge accounts |
 
-Cần phân biệt **bản ghi giống nhau**, **nhiều tài khoản của cùng người** và **nhiều hồ sơ danh tính ngoài ý muốn**. Chúng đòi hỏi quyết định khác nhau.
+Distinguish **similar records**, **multiple accounts of the same person**, and **unintended multiple identity profiles**. They demand different decisions.
 
-Một lỗi nghiêm trọng là coi việc khớp một số thuộc tính như kết luận chắc chắn. Một lỗi khác là xóa tất cả tài khoản phụ của cùng người mà không xem chúng có phục vụ việc tách đặc quyền, phân tách nhiệm vụ hoặc các quan hệ hợp lệ hay không.
+One serious mistake is treating matching attributes as definitive proof. Another is deleting all secondary accounts of the same person without checking whether they serve privilege separation, separation of duties, or valid independent relationships.
 
-## 3. Vì sao danh tính trùng xuất hiện?
+## 3. Why do duplicate identities occur?
 
-### 3.1. Nhiều đường tạo tài khoản không dùng chung cơ chế liên kết
+### 3.1. Multiple creation paths lack shared linking mechanisms
 
-Người dùng tự đăng ký, hệ thống nhân sự cấp phát, quản trị viên tạo thủ công và ứng dụng tạo tài khoản khi đăng nhập lần đầu có thể chạy độc lập. Mỗi luồng chỉ kiểm tra dữ liệu cục bộ của mình rồi tạo hồ sơ mới.
+User self-registration, HR provisioning, manual admin creation, and first-login app account creation may run independently. Each flow queries only its local data before creating a new profile.
 
-Nếu các luồng không thống nhất cách xác định chủ thể, cùng một người có thể nhận nhiều hồ sơ ngay cả khi từng luồng riêng lẻ đều hoạt động theo thiết kế.
+Without unified subject resolution across flows, one person can accumulate multiple profiles even when every individual flow behaves as designed.
 
-### 3.2. Dùng thuộc tính thay đổi được làm khóa danh tính
+### 3.2. Using mutable attributes as identity keys
 
-Email, tên hiển thị, tên đăng nhập và đơn vị công tác có thể thay đổi. Khi email công ty của An đổi, một bộ đồng bộ chỉ tìm theo email mới có thể không thấy tài khoản cũ và tạo tài khoản khác.
+Emails, display names, usernames, and departments can change. When An's corporate email changes, a sync job looking up only by the new email may miss the old account and create another.
 
-Chiều ngược lại cũng nguy hiểm: email cũ được cấp cho người khác, hệ thống tìm thấy tài khoản lịch sử rồi liên kết người mới với tài khoản đó. Vì vậy, tránh tạo trùng và tránh gộp nhầm phải được giải quyết cùng nhau.
+The reverse is equally dangerous: an old email is reassigned to someone else, the system finds the historical account, and links the new person to it. Therefore, preventing duplicate creation and preventing wrongful merges must be solved together.
 
-### 3.3. Thử lại, xử lý đồng thời và sự kiện đến muộn
+### 3.3. Retries, concurrency, and late-arriving events
 
-Hai yêu cầu có thể cùng kiểm tra “chưa có hồ sơ” trước khi một trong hai ghi dữ liệu. Một callback hoặc yêu cầu cấp phát có thể bị gửi lại khi mạng lỗi. Nếu mỗi lần đều tạo mới, hệ thống phát sinh bản ghi trùng.
+Two requests can simultaneously check "no profile exists yet" before either writes. A callback or provisioning request can resend during network errors. Creating a new record each time produces duplicates.
 
-Sự kiện cũ cũng có thể tạo lại tài khoản đã được xử lý nếu hệ thống không giữ đủ thông tin liên kết và vòng đời. Việc xóa một hồ sơ phụ chưa giải quyết nguyên nhân nếu bộ đồng bộ tiếp tục coi nó là tài khoản còn thiếu.
+Stale events can also recreate already-handled accounts if the system lacks sufficient linking and lifecycle tracking. Deleting a secondary profile does not fix root cause if the sync job keeps treating it as missing.
 
-### 3.4. Thay đổi nguồn và tổ chức
+### 3.4. Source and organizational changes
 
-Di chuyển hệ thống nhân sự, thay nhà cung cấp danh tính, tiếp nhận lại nhân viên hoặc hợp nhất tổ chức có thể tạo định danh nguồn mới. Không phải mọi bản ghi có khóa mới đều là người mới; cũng không phải mọi bản ghi có thông tin giống nhau đều là cùng người.
+Migrating HR systems, switching identity providers, rehiring staff, or corporate mergers can introduce new source identifiers. Not every record with a new key is a new person; nor is every record with similar details the same person.
 
-Việc chuyển đổi cần một kế hoạch ánh xạ có bằng chứng và phạm vi rõ ràng. Không dùng thao tác “nếu email bằng nhau thì gộp” làm quy tắc chung cho toàn bộ quá trình.
+Migrations need a mapping plan with explicit evidence and scope. Never apply an "if emails match, merge" rule across the board.
 
-## 4. Mô hình danh tính giúp tránh nhầm lẫn
+## 4. Identity model that avoids confusion
 
-### 4.1. Tách chủ thể, tài khoản và quan hệ
+### 4.1. Separate subject, account, and relationship
 
-Một mô hình dễ hiểu có thể gồm:
+A clear model may include:
 
-- **Chủ thể nội bộ:** biểu diễn người hoặc thực thể được IAM quản lý.
-- **Tài khoản:** phương tiện tham gia một hệ thống, có vòng đời và mục đích riêng.
-- **Quan hệ tổ chức:** người đó tham gia với tư cách nào, trong phạm vi và thời gian nào.
-- **Liên kết nguồn:** ánh xạ bản ghi của một nguồn tới chủ thể hoặc tài khoản nội bộ.
-- **Phương thức xác thực:** được đăng ký cho một tài khoản theo điều kiện cụ thể.
-- **Quyền:** được cấp cho phạm vi và nhiệm vụ, không chỉ vì bản ghi thuộc cùng một người.
+- **Internal subject:** represents a person or entity managed by IAM.
+- **Account:** means to participate in a system, with its own lifecycle and purpose.
+- **Organizational relationship:** in what capacity, scope, and timeframe the person participates.
+- **Source binding:** maps a source's record to an internal subject or account.
+- **Authentication method:** registered to an account under specific conditions.
+- **Permissions:** granted for scope and duties, not merely because records belong to the same person.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```mermaid
 flowchart TD
-    P[Chủ thể An] --> R[Quan hệ nhân viên tổ chức A]
-    P --> U[Tài khoản làm việc]
-    P --> A[Tài khoản quản trị riêng]
+    P[Subject An] --> R[Employee relationship org A]
+    P --> U[Work account]
+    P --> A[Separate admin account]
     R --> U
-    U --> D[Quyền đọc tài liệu dự án]
-    A --> G[Đặc quyền có điều kiện và phê duyệt riêng]
-    H[Hồ sơ nguồn nhân sự] --> P
-    I[Định danh từ nhà cung cấp đăng nhập] --> U
+    U --> D[Project doc read access]
+    A --> G[Privileges with separate conditions and approvals]
+    H[HR source profile] --> P
+    I[Identifier from login provider] --> U
 ```
 
-Hai tài khoản trong sơ đồ không cần bị gộp chỉ vì cùng thuộc An. Liên kết về cùng chủ thể có thể hỗ trợ quản lý vòng đời, trong khi ranh giới tài khoản và đặc quyền vẫn được duy trì.
+The two accounts in the diagram do not need merging merely because both belong to An. Linking under the same subject supports lifecycle governance while keeping account and privilege boundaries intact.
 
-### 4.2. Khóa liên kết phải có phạm vi
+### 4.2. Linking keys must be scoped
 
-Một mã nhân sự thường chỉ có ý nghĩa trong nguồn và phạm vi cấp phát tương ứng. Một định danh đăng nhập bên ngoài phải được hiểu cùng bên phát hành và ngữ cảnh áp dụng. Chuỗi `0042` từ hai nguồn khác nhau không tự đại diện cho cùng người.
+An employee ID usually carries meaning only within its issuing source and scope. An external login identifier must be interpreted with its issuer and context. The string `0042` from two different sources does not represent the same person.
 
-Ví dụ mô hình liên kết nguồn nội bộ:
+Example internal source-linking model:
 
 ```json
 {
@@ -102,303 +102,303 @@ Ví dụ mô hình liên kết nguồn nội bộ:
 }
 ```
 
-Đây là mô hình minh họa, không phải định dạng chuẩn của giao thức. Ý chính là giữ nguồn, phạm vi và quyết định liên kết thay vì chỉ lưu một giá trị email.
+This is an illustrative model, not a standard protocol format. The core idea is preserving source, scope, and linking decisions rather than storing only an email value.
 
-Trong phạm vi ánh xạ được thiết kế, một định danh nguồn đang có hiệu lực không nên trỏ đồng thời tới nhiều chủ thể nội bộ trái với mô hình. Nếu có lịch sử chuyển đổi hoặc quan hệ qua nhiều tổ chức, cần biểu diễn rõ các khoảng hiệu lực và phạm vi; không áp đặt một ràng buộc toàn cục tùy ý làm mất những quan hệ hợp lệ.
+Within a designed mapping scope, an active source identifier should not point concurrently to multiple internal subjects against the model. When transitions or multi-organization history exist, represent effective windows and scopes explicitly; never impose an arbitrary global constraint that breaks valid relationships.
 
-### 4.3. Liên kết dữ liệu khác liên kết đăng nhập
+### 4.3. Data links differ from login links
 
-Một tham chiếu cho biết hai bản ghi cần được xem cùng trong báo cáo không có nghĩa mọi phương thức xác thực của chúng được quyền đăng nhập vào cùng tài khoản. Một ánh xạ hồ sơ cũng không tự cấp quyền truy cập tài nguyên.
+A reference showing two records belong together in reports does not mean all their authentication methods should log into the same account. A profile mapping also does not grant resource access.
 
-Phải xác định riêng:
+Determine separately:
 
-1. Những bản ghi nào mô tả cùng chủ thể?
-2. Tài khoản nào tiếp tục tồn tại và phục vụ mục đích gì?
-3. Định danh đăng nhập hoặc phương thức xác thực nào được phép truy cập tài khoản nào?
-4. Quyền nào phù hợp với công việc và quan hệ hiện tại?
+1. Which records describe the same subject?
+2. Which accounts remain active and for what purpose?
+3. Which login identifiers or authentication methods may access which accounts?
+4. Which permissions fit current duties and relationships?
 
-Không biến một bảng “bí danh” dùng cho tra cứu dữ liệu thành một cơ chế tự động cho mọi credential truy cập tài khoản chính.
+Never turn an "alias" table meant for data lookup into an automatic mechanism letting any credential access the primary account.
 
-## 5. Phát hiện bản ghi nghi trùng
+## 5. Detecting suspected duplicate records
 
-### 5.1. Tạo ứng viên trước, kết luận sau
+### 5.1. Generate candidates first, conclude later
 
-Phát hiện trùng thường bắt đầu bằng cách tìm các bản ghi đáng kiểm tra. Hệ thống có thể dùng các tín hiệu như:
+Duplicate detection typically begins by finding records worth reviewing. Systems may use signals such as:
 
-- Nhiều hồ sơ cùng tham chiếu một định danh ổn định từ nguồn được chấp nhận.
-- Hai yêu cầu cấp phát cùng tương ứng một bản ghi nguồn.
-- Một thay đổi email làm xuất hiện hồ sơ mới trong khi hồ sơ cũ vẫn tồn tại.
-- Nhiều hồ sơ có tổ hợp thuộc tính giống nhau trong cùng phạm vi.
-- Người dùng hoặc chủ hệ thống báo họ đang có nhiều tài khoản ngoài ý muốn.
+- Multiple profiles referencing the same stable identifier from an accepted source.
+- Two provisioning requests matching the same source record.
+- An email change spawning a new profile while the old profile stays active.
+- Multiple profiles sharing identical attribute combinations in the same scope.
+- Users or system owners reporting unintended multiple accounts.
 
-**Một ứng viên nghi trùng không phải kết luận cùng người.** Tín hiệu tìm kiếm có thể nhạy để giảm bỏ sót, còn quyết định gộp hoặc liên kết cần tiêu chí phù hợp với hậu quả của sai lầm.
+**A suspected duplicate candidate is not a same-person conclusion.** Search signals can be sensitive to reduce misses, while merge or link decisions need criteria matching the cost of mistakes.
 
-### 5.2. Giá trị của từng tín hiệu
+### 5.2. Value of each signal
 
-| Tín hiệu | Có thể giúp gì? | Giới hạn |
+| Signal | How it helps | Limitations |
 | --- | --- | --- |
-| Cùng định danh nguồn ổn định trong đúng phạm vi | Phát hiện hai hồ sơ có thể được tạo từ cùng một bản ghi | Cần kiểm tra nguồn, việc ánh xạ và khả năng lỗi dữ liệu |
-| Cùng email | Tìm ứng viên và phát hiện thay đổi luồng đăng ký | Email có thể dùng chung, thay đổi, bị cấp lại hoặc chưa được kiểm chứng |
-| Cùng tên, ngày sinh hoặc thuộc tính nhận dạng | Hỗ trợ đối chiếu theo chính sách | Có thể trùng tự nhiên hoặc bị sao chép; không đủ để tự động gộp mọi trường hợp |
-| Cùng thiết bị hoặc địa chỉ mạng | Hỗ trợ một số điều tra ngữ cảnh | Nhiều người có thể dùng chung; một người cũng có thể dùng nhiều thiết bị |
-| Người dùng kiểm soát cả hai tài khoản | Hỗ trợ một quy trình liên kết tài khoản có kiểm soát | Chứng minh quyền kiểm soát tại thời điểm kiểm tra, chưa tự chứng minh mọi thông tin đời thực |
-| Cùng ảnh hoặc tài liệu | Có thể chỉ ra bằng chứng được dùng lại | Có thể là giả mạo, dữ liệu bị đánh cắp hoặc bằng chứng không đủ chất lượng |
+| Same stable source ID within right scope | Detects two profiles potentially created from one record | Must verify source, mapping, and possible data error |
+| Same email | Finds candidates and catches registration flow shifts | Emails can be shared, changed, reassigned, or unverified |
+| Same name, DOB, or identifying attributes | Assists policy-based reconciliation | Can collide naturally or be copied; insufficient for blanket auto-merge |
+| Same device or network address | Assists contextual investigation | Shared by multiple people; one person uses multiple devices |
+| User controls both accounts | Supports controlled account linking workflows | Proves control at check time, not all real-world profile claims |
+| Same photo or document | Can indicate reused evidence | May be forged, stolen, or insufficient quality |
 
-Không nên thu thêm dữ liệu nhạy cảm chỉ vì muốn tăng số trường để so khớp. Cần biết tín hiệu nào thực sự hỗ trợ mục tiêu và thông tin nào được phép sử dụng trong phạm vi dịch vụ.
+Do not collect additional sensitive data merely to add more matching fields. Know which signals genuinely serve the goal and which information is permitted within service scope.
 
-### 5.3. Chuẩn hóa không phải chứng minh
+### 5.3. Normalization is not proof
 
-Chuẩn hóa khoảng trắng, cách biểu diễn tên hoặc mã tổ chức có thể giúp tìm ứng viên. Tuy nhiên, chuẩn hóa quá mạnh có thể làm các giá trị khác nhau trở nên giống nhau.
+Normalizing whitespace, name formatting, or organization codes helps find candidates. However, overly aggressive normalization can make distinct values appear identical.
 
-Không mặc nhiên xóa dấu, bỏ mọi ký tự đặc biệt hoặc biến đổi định danh của mọi nguồn theo cùng một cách. Quy tắc phải phù hợp với ngữ nghĩa của trường. Giá trị chuẩn hóa phục vụ so khớp nên được phân biệt với giá trị gốc và không tự trở thành khóa chứng minh chủ thể.
+Do not blindly strip diacritics, remove all special characters, or transform identifiers from all sources identically. Rules must match field semantics. Normalized matching values should be kept distinct from original values and never become proof keys for subject identity.
 
-## 6. Đánh giá bằng chứng và ra quyết định
+## 6. Evaluating evidence and making decisions
 
-### 6.1. Hai loại sai cần quản lý
+### 6.1. Two error types to manage
 
-**Gộp nhầm** xảy ra khi hệ thống kết luận hai chủ thể khác nhau là một. Hậu quả có thể là người này nhận quyền, dữ liệu hoặc phương thức khôi phục của người kia; lịch sử cũng bị diễn giải sai.
+**False merges** occur when the system concludes two different subjects are one. Consequences include one person receiving another's permissions, data, or recovery channels, plus misattributed history.
 
-**Bỏ sót trùng** xảy ra khi hệ thống không nhận ra hai hồ sơ thực sự thuộc cùng một chủ thể. Hậu quả có thể là thu hồi không đầy đủ, quyền phân tán, báo cáo sai và trải nghiệm đăng nhập khó hiểu.
+**Missed duplicates** occur when the system fails to recognize two profiles actually belong to one subject. Consequences include incomplete revocation, fragmented permissions, inaccurate reporting, and confusing logins.
 
-Cách cân bằng phụ thuộc rủi ro của dịch vụ. Với dữ liệu hoặc quyền nhạy cảm, tác hại của gộp nhầm có thể rất lớn. Không nên chọn ngưỡng tự động chỉ dựa vào mong muốn giảm số lượng hồ sơ.
+Balancing them depends on service risk. For sensitive data or permissions, false merges can be severely damaging. Never choose automation thresholds merely to shrink profile counts.
 
-### 6.2. Tách xác nhận chủ thể khỏi xác nhận quyền kiểm soát
+### 6.2. Separate subject confirmation from proof of control
 
-Trong dịch vụ cho phép liên kết hai tài khoản, yêu cầu xác thực lại trên cả hai tài khoản có thể là điều kiện quan trọng. Các bước cần gắn với đúng giao dịch, có thời hạn và được kiểm tra phía máy chủ.
+In services permitting account linking, requiring re-authentication on both accounts can be an important condition. Steps must bind to the exact transaction, be time-limited, and be server-verified.
 
-Tuy nhiên, kiểm soát cả hai tài khoản không tự chứng minh người dùng là chủ thể đời thực mà cả hai hồ sơ khai báo. Một tài khoản có thể bị chiếm hoặc được người khác ủy quyền sử dụng. Nếu quyết định ảnh hưởng dữ liệu nhạy cảm, danh tính nhân viên hay đặc quyền, có thể cần nguồn có thẩm quyền và kiểm chứng bổ sung theo chính sách.
+However, controlling both accounts does not prove the user is the real-world person claimed on both profiles. One account could be compromised or delegated. If decisions impact sensitive data, employee identities, or privileges, authoritative sources and policy-based checks may be required.
 
-Không cho phép chỉ đăng nhập tài khoản A rồi nhập email của B để nhận quyền của B. Việc kênh liên hệ trùng nhau cũng không thay thế toàn bộ quy trình liên kết.
+Never allow logging into account A and merely typing B's email to claim B's permissions. Overlapping contact channels also never replace the full linking workflow.
 
-### 6.3. Xử lý mâu thuẫn
+### 6.3. Resolving conflicts
 
-Hai hồ sơ có thể cùng tên nhưng có các quan hệ tổ chức khác nhau. Trước tiên cần xem đó là mâu thuẫn dữ liệu hay hai quan hệ hợp lệ của cùng người. Nguồn nhân sự có thẩm quyền về quan hệ nhân viên không nhất thiết có thẩm quyền về tài khoản cá nhân trước đó.
+Two profiles may share a name yet hold different organizational relationships. First determine whether it is a data conflict or two valid relationships of one person. HR authority over employment relationships does not imply authority over a prior personal account.
 
-Nếu bằng chứng không đủ, giữ trạng thái chưa kết luận và chuyển tới bên có trách nhiệm. Không chọn giá trị cập nhật gần nhất chỉ để có một hồ sơ hoàn chỉnh; nguồn mới hơn chưa chắc đáng tin hơn hoặc có cùng ý nghĩa.
+When evidence is insufficient, leave status inconclusive and route to the responsible party. Never pick the most recently updated value just to produce a complete profile; a newer source is not necessarily more trustworthy or equivalent in meaning.
 
-Một điểm số so khớp có thể hỗ trợ phân loại, nhưng không phải bằng chứng độc lập. Nếu dùng tự động hóa, cần biết hệ thống được đánh giá trên những trường hợp nào, loại lỗi nào có thể xuất hiện và khi nào phải chuyển sang rà soát.
+Match scores can assist triage, not serve as independent proof. If automating, know which cases the system was evaluated on, which error modes appear, and when human review is mandatory.
 
-## 7. Các cách xử lý không chỉ có gộp
+## 7. Handling options beyond merging
 
-| Cách xử lý | Khi phù hợp | Điều cần giữ |
+| Option | When appropriate | What to preserve |
 | --- | --- | --- |
-| Giữ riêng và đánh dấu đã xác nhận khác chủ thể | Có bằng chứng hai người khác nhau | Tránh liên tục đưa cùng cặp vào hàng chờ mà không có tín hiệu mới |
-| Liên kết về cùng chủ thể, giữ tài khoản riêng | Một người có nhiều tài khoản đúng mục đích | Ranh giới xác thực, quyền và vai trò của từng tài khoản |
-| Chọn một hồ sơ quản lý chính và chuyển liên kết có kiểm soát | Hai hồ sơ ngoài ý muốn thực sự thuộc cùng chủ thể | Nguồn gốc, lịch sử, kế hoạch quyền và kết quả từng bước |
-| Ngừng sử dụng tài khoản dư sau khi chuyển đổi phù hợp | Một tài khoản không còn cần thiết | Không để tài khoản dư tiếp tục truy cập hoặc bị tự động tạo lại |
-| Giữ trạng thái cần điều tra | Dữ liệu mâu thuẫn, nghi giả mạo hoặc chưa đủ bằng chứng | Không trao quyền từ hồ sơ này sang hồ sơ kia khi chưa có cơ sở |
+| Keep separate and mark confirmed distinct subjects | Evidence shows two different people | Avoid repeatedly queueing the same pair without new signals |
+| Link under same subject, keep accounts separate | One person has multiple purposeful accounts | Authentication, permission, and role boundaries per account |
+| Select primary profile and migrate links safely | Two unintended profiles truly belong to same subject | Provenance, history, permission plan, and per-step outcomes |
+| Retire redundant account after proper migration | One account is no longer needed | Prevent redundant account from accessing or auto-recreating |
+| Hold in investigation state | Conflicting data, suspected fraud, or insufficient proof | Never transfer permissions between profiles without basis |
 
-Chọn hồ sơ chính là một quyết định quản lý dữ liệu. Nó không làm mọi giá trị trong hồ sơ đó trở thành đúng, và cũng không đồng nghĩa mọi quyền của hồ sơ phụ phải được chuyển sang.
+Choosing a primary profile is a data governance decision. It does not make every field in that profile accurate, nor mean all permissions from secondary profiles should transfer.
 
-Các thuộc tính cần được giải quyết theo từng nguồn và ý nghĩa. Ví dụ, giữ tên hiển thị người dùng mong muốn có thể phù hợp cho giao diện, nhưng đơn vị công tác dùng trong phân quyền cần được lấy từ nguồn được giao trách nhiệm.
+Attributes must be resolved per source and meaning. Keeping a user-preferred display name can suit the UI, while organizational unit used for authorization must come from the accountable source.
 
-## 8. Quy trình xử lý một cặp danh tính nghi trùng
+## 8. Workflow for handling a suspected duplicate pair
 
 ```mermaid
 flowchart TD
-    A[Phát hiện hoặc tiếp nhận báo cáo] --> B[Tạo hồ sơ điều tra trong phạm vi xác định]
-    B --> C[Thu thập nguồn gốc và bằng chứng cần thiết]
-    C --> D{Kết luận về chủ thể?}
-    D -->|Khác chủ thể| E[Giữ riêng và ghi lý do]
-    D -->|Chưa rõ| F[Rà soát hoặc bổ sung có kiểm soát]
+    A[Detect or receive report] --> B[Create investigation case within defined scope]
+    B --> C[Gather provenance and required evidence]
+    C --> D{Conclusion on subject?}
+    D -->|Different subjects| E[Keep separate and record reason]
+    D -->|Unclear| F[Review or supplement under control]
     F --> C
-    D -->|Cùng chủ thể| G[Chọn cách liên kết hoặc hợp nhất phù hợp]
-    G --> H[Lập kế hoạch tài khoản, dữ liệu, xác thực và quyền]
-    H --> I[Phê duyệt và kiểm tra lại trạng thái hiện tại]
-    I --> J[Áp dụng thay đổi có điều phối]
-    J --> K[Đối soát từng hệ thống đích]
-    K --> L[Ngừng đường truy cập dư khi cần]
-    L --> M[Theo dõi và giữ lịch sử quyết định]
+    D -->|Same subject| G[Choose appropriate linking or merge approach]
+    G --> H[Plan accounts, data, authentication, and permissions]
+    H --> I[Approve and re-check current state]
+    I --> J[Apply coordinated changes]
+    J --> K[Reconcile each target system]
+    K --> L[Retire redundant access paths when needed]
+    L --> M[Monitor and preserve decision history]
 ```
 
-### 8.1. Ghi nhận phạm vi và chặn thay đổi gây nhầm
+### 8.1. Record scope and prevent confusing edits
 
-Hồ sơ xử lý cần có định danh giao dịch, những bản ghi đang xét, tổ chức liên quan, lý do và bên chịu trách nhiệm. Chỉ người hoặc dịch vụ có nhiệm vụ phù hợp mới được xem và thực hiện thay đổi.
+Cases need transaction IDs, evaluated records, organizations involved, reason, and accountable owner. Only appropriately authorized staff or services may view and apply changes.
 
-Tùy rủi ro, có thể cần tạm hạn chế một số thao tác nhạy cảm trong lúc chuyển đổi, chẳng hạn thay liên kết đăng nhập hoặc thêm phương thức khôi phục. Không phải mọi nghi trùng đều cần khóa toàn bộ tài khoản; quyết định phải dựa trên bằng chứng và hậu quả.
+Depending on risk, sensitive actions like changing login bindings or adding recovery methods may be temporarily restricted during transition. Not every suspected duplicate requires locking whole accounts; decisions must rest on evidence and impact.
 
-### 8.2. Lập kế hoạch riêng cho dữ liệu, xác thực và quyền
+### 8.2. Plan separately for data, authentication, and permissions
 
-Một kế hoạch cần trả lời:
+A plan must answer:
 
-1. Bản ghi hoặc định danh nội bộ nào tiếp tục làm điểm tham chiếu quản lý?
-2. Các liên kết nguồn được giữ hoặc chuyển như thế nào?
-3. Tài khoản nào tồn tại, tài khoản nào ngừng sử dụng?
-4. Dữ liệu nghiệp vụ, quyền sở hữu và quan hệ tài nguyên được xử lý ra sao?
-5. Phương thức xác thực và khôi phục nào được chấp nhận, thu hồi hoặc đăng ký lại?
-6. Quyền hiện tại được tính từ nguồn, quan hệ và phê duyệt nào?
-7. Các ứng dụng đích cần áp dụng thay đổi theo thứ tự nào?
+1. Which record or internal identifier remains the management anchor?
+2. How are source bindings kept or migrated?
+3. Which accounts stay active and which retire?
+4. How are business data, ownership, and resource relationships handled?
+5. Which authentication and recovery methods are accepted, revoked, or re-registered?
+6. From which sources, relationships, and approvals are current permissions calculated?
+7. In what order must target applications apply changes?
 
-**Không lấy hợp của mọi quyền từ các hồ sơ rồi cấp vào tài khoản chính.** Cũng không mặc nhiên lấy giao của mọi quyền vì cách đó có thể bỏ quyền hợp lệ mà không giải quyết đúng nguồn gốc. Cần tính lại kế hoạch theo nhu cầu và chính sách hiện tại.
+**Never take the union of all permissions across profiles and grant them to the primary account.** Nor blindly take the intersection, which can drop valid rights without fixing root cause. Recompute the plan for current needs and policies.
 
-Nếu một tài khoản có quyền quản trị còn tài khoản kia là tài khoản công việc thường ngày, việc cùng chủ thể không phải lý do phá bỏ sự tách biệt. RBAC, ABAC, phân tách nhiệm vụ và quyền có thời hạn vẫn phải được duy trì.
+If one account holds admin rights and the other is a daily work account, sharing a subject is no reason to collapse separation. RBAC, ABAC, separation of duties, and time-bound permissions must be maintained.
 
-### 8.3. Không hợp nhất phương thức xác thực một cách cơ học
+### 8.3. Do not mechanically merge authentication methods
 
-Mật khẩu, passkey, khóa bảo mật, bí mật dùng chung hoặc mã khôi phục không phải những trường dữ liệu hồ sơ thông thường. Giữ tất cả chúng làm đường đăng nhập vào tài khoản chính có thể giữ lại cả đường truy cập của bên không còn được tin cậy.
+Passwords, passkeys, security keys, shared secrets, or recovery codes are not ordinary profile fields. Keeping all of them as login paths into the primary account can retain paths held by untrusted parties.
 
-Cần xác định phương thức nào thuộc đúng chủ thể, đúng tài khoản và vẫn đáp ứng chính sách. Một số trường hợp cần thu hồi hoặc yêu cầu đăng ký lại. Không hiển thị hay trao đổi mật khẩu và bí mật giữa các hồ sơ để “kiểm tra chúng có giống nhau”.
+Determine which methods belong to the right subject, right account, and remain policy-compliant. Some cases require revocation or re-registration. Never display or exchange passwords and secrets across profiles to "check if they match."
 
-Các phiên, token và đường khôi phục cũng phải được đánh giá. Nếu tài khoản phụ bị ngừng sử dụng, cần xử lý khả năng truy cập đã phát hành theo kiến trúc của từng hệ thống. Tắt đăng nhập mới chưa chắc làm mọi phiên cũ mất hiệu lực ngay.
+Sessions, tokens, and recovery paths must also be evaluated. When retiring a secondary account, handle issued access capabilities per each system's architecture. Disabling new logins does not necessarily invalidate old sessions instantly.
 
-### 8.4. Áp dụng và đối soát có kiểm soát
+### 8.4. Controlled execution and reconciliation
 
-Trước khi thực thi, kiểm tra dữ liệu và quyết định vẫn phù hợp. Nếu hồ sơ đã nhận sự kiện nghỉ việc, điều kiện chặn mới hoặc thay đổi quyền quan trọng, cần đánh giá lại kế hoạch thay vì tiếp tục theo một ảnh chụp cũ.
+Before execution, verify data and decisions remain valid. If a profile received a resignation event, a new blocking hold, or a major permission change, re-evaluate the plan rather than applying a stale snapshot.
 
-Trong phạm vi dữ liệu cục bộ, bảo vệ cập nhật liên kết bằng giao dịch hoặc điều kiện phiên bản phù hợp. Với nhiều hệ thống đích, cần theo dõi từng bước, thử lại an toàn và đối soát; không giả định mọi nơi cùng tham gia một giao dịch nguyên tử.
+Locally, protect binding updates with appropriate transactions or version conditions. Across multiple target systems, track steps, retry safely, and reconcile; never assume all targets participate in one atomic transaction.
 
-Nếu chuyển liên kết nguồn xong nhưng vô hiệu hóa tài khoản phụ thất bại, không báo toàn bộ xử lý đã hoàn tất. Phải biết đường truy cập nào còn tồn tại và áp dụng giới hạn phù hợp trong lúc xử lý.
+If source links moved yet disabling the secondary account failed, never report full completion. Know which access paths persist and enforce appropriate restrictions during remediation.
 
-### 8.5. Giữ lịch sử mà không giữ đường truy cập dư
+### 8.5. Preserve history without leaving extra access paths
 
-Không nên xóa sạch hồ sơ phụ ngay khi bắt đầu để làm báo cáo đẹp hơn. Có thể cần giữ bản ghi lịch sử hoặc trạng thái ngừng sử dụng để đối soát và ngăn nguồn tạo lại.
+Do not wipe secondary profiles immediately at the start just to make reports look cleaner. Retaining historical records or retired statuses may be necessary for reconciliation and preventing source recreation.
 
-Các sự kiện kiểm toán cũ nên giữ định danh tài khoản, chủ thể và nguồn tại thời điểm phát sinh. Báo cáo hiện tại có thể tra cứu liên kết đã được xác nhận, nhưng không viết lại mọi sự kiện cũ thành “đã xảy ra dưới tài khoản chính” nếu điều đó làm mất sự thật lịch sử.
+Past audit events should preserve the account ID, subject, and source at occurrence time. Current reports can follow confirmed links, yet should not rewrite all old events as having "occurred under the primary account" if doing so distorts historical truth.
 
-Nếu dùng ánh xạ tới hồ sơ quản lý chính, cần tránh vòng lặp và chuỗi không rõ nghĩa. Việc đi theo ánh xạ để tra cứu lịch sử không tự cho phép một tài khoản đăng nhập bằng credential của tài khoản khác.
+When following mappings to a primary profile, avoid cycles and ambiguous chains. Following mappings for historical lookup must never let one account log in using another account's credentials.
 
-## 9. Ví dụ xuyên suốt: tài khoản tự đăng ký và tài khoản nhân viên
+## 9. End-to-end example: self-registered account and employee account
 
-### 9.1. Tình huống ban đầu
+### 9.1. Initial situation
 
-An có tài khoản cộng tác trước khi trở thành nhân viên. Sau khi tiếp nhận, nguồn nhân sự tạo hồ sơ nhân viên mới. Hai hồ sơ cùng thuộc An nhưng chưa liên kết; ứng dụng dự án cũng có hai tài khoản cục bộ.
+An had a collaboration account before becoming an employee. After onboarding, HR created a new employee profile. Both profiles belong to An yet are unlinked; the project app also holds two local accounts.
 
-Tài khoản cộng tác còn quyền đọc Phoenix theo lời mời cũ. Tài khoản nhân viên có quyền cơ bản và đang được xét tham gia Atlas. Một báo cáo phát hiện thông tin giống nhau đưa hai hồ sơ vào danh sách nghi trùng.
+The collaboration account still has Phoenix read permissions from an old invitation. The employee account has baseline rights and is slated for Atlas. A report flagging similar details places both profiles on a suspected duplicate list.
 
-### 9.2. Đánh giá thay vì gộp ngay theo tên
+### 9.2. Evaluate instead of merging immediately by name
 
-Bên xử lý kiểm tra nguồn gốc và liên kết với hồ sơ nhân sự, đồng thời thực hiện quy trình xác nhận phù hợp cho tài khoản cộng tác. Việc tên giống nhau chỉ giúp tìm ứng viên, không phải lý do duy nhất để chuyển quyền.
+The handler verifies provenance and HR profile links while running an appropriate verification workflow for the collaboration account. Matching names only surfaced candidates, not sole justification to transfer permissions.
 
-Nếu chỉ tìm thấy email trùng nhưng không chứng minh được liên kết, hồ sơ phải tiếp tục ở trạng thái chưa kết luận. Nếu có dấu hiệu tài khoản cộng tác đã bị người khác kiểm soát, cần xử lý vấn đề đó trước khi trao bất kỳ khả năng truy cập mới nào.
+If only matching emails are found without proving the link, profiles stay inconclusive. If signs suggest someone else controlled the collaboration account, resolve that issue before granting any new access.
 
-### 9.3. Lập kế hoạch hiện tại
+### 9.3. Build the current plan
 
-Sau khi có đủ cơ sở xác nhận cùng chủ thể, tổ chức chọn một hồ sơ quản lý chính và lập kế hoạch:
+With sufficient evidence confirming the same subject, the organization picks a primary profile and builds a plan:
 
-| Hạng mục | Cách xử lý minh họa |
+| Item | Illustrative handling |
 | --- | --- |
-| Liên kết nhân sự | Gắn đúng hồ sơ nguồn vào chủ thể quản lý chính |
-| Tài khoản cộng tác | Ngừng sử dụng sau các bước chuyển đổi và kiểm tra cần thiết |
-| Quyền Phoenix cũ | Xem lại theo quan hệ hiện tại; không mặc nhiên chuyển tiếp |
-| Quyền Atlas | Chỉ cấp khi có tư cách thành viên hoặc phê duyệt tương ứng |
-| Dữ liệu do tài khoản cộng tác tạo | Xử lý quyền sở hữu theo chính sách tài nguyên, giữ dấu vết tác giả gốc |
-| Phương thức xác thực | Chọn các phương thức đáp ứng chính sách; thu hồi hoặc đăng ký lại khi cần |
-| Lịch sử kiểm toán | Giữ tài khoản gốc và quyết định liên kết để đối soát |
+| HR link | Bind exact source profile to primary managed subject |
+| Collaboration account | Retire after transition steps and required checks |
+| Old Phoenix permissions | Review under current relationship; do not transfer by default |
+| Atlas permissions | Grant only upon matching membership or approval |
+| Data created by collaboration account | Handle ownership per resource policy, keeping original author trail |
+| Authentication methods | Select policy-compliant methods; revoke or re-register when needed |
+| Audit history | Retain original account and link decision for reconciliation |
 
-### 9.4. Đồng bộ và kết thúc
+### 9.4. Sync and finalize
 
-Hệ thống cập nhật liên kết ở IAM và các ứng dụng đích, xác nhận tài khoản dư không còn đường truy cập ngoài ý muốn. Nguồn cấp phát được điều chỉnh để không tiếp tục tạo lại tài khoản phụ.
+The system updates bindings in IAM and target apps, confirming the redundant account holds no unintended access paths. Provisioning sources are adjusted so they do not recreate the secondary account.
 
-Nếu sau này An nghỉ việc, các tài khoản cần chịu tác động phải được tìm theo liên kết và quan hệ hiện tại. Tài khoản quản trị riêng, nếu có, vẫn giữ ranh giới riêng nhưng phải nằm trong phạm vi thu hồi phù hợp.
+If An later resigns, affected accounts must be located via current links and relationships. Separate admin accounts, if any, keep their separate boundary yet fall inside appropriate revocation scope.
 
-Kết quả tốt không chỉ là còn một hồ sơ hiển thị trên giao diện. Kết quả cần là nhận diện đúng chủ thể, quyền hiện tại đúng và vòng đời được thực thi đầy đủ trên các đường truy cập liên quan.
+A good result is not merely one profile showing in the UI. It is accurate subject identification, accurate current permissions, and complete lifecycle enforcement across relevant access paths.
 
-## 10. Ngăn trùng từ luồng đăng ký và cấp phát
+## 10. Prevent duplicates at registration and provisioning flows
 
-### 10.1. Dùng định danh nguồn ổn định và liên kết có trách nhiệm
+### 10.1. Use stable source identifiers and accountable linking
 
-Luồng cấp phát nên tìm theo liên kết nguồn đã được xác lập, thay vì coi email là khóa toàn cục của con người. Khi email đổi, cập nhật thuộc tính phù hợp; không tự tạo người mới chỉ vì khóa tìm kiếm dựa trên email không còn khớp.
+Provisioning flows should look up established source bindings instead of treating email as a global human key. When email changes, update the attribute appropriately; never create a new person just because an email lookup no longer matches.
 
-Khi nguồn cấp định danh mới hoặc quan hệ mới, cần xem chính sách liên kết và vòng đời. Không đoán rằng cùng tên là cùng người, cũng không đoán rằng khóa mới luôn nghĩa là chủ thể mới.
+When a source issues new identifiers or relationships, consult linking and lifecycle policies. Never guess that same name means same person, nor assume a new key always means a new subject.
 
-### 10.2. Xử lý đồng thời ngay tại nơi lưu liên kết
+### 10.2. Handle concurrency directly where bindings are stored
 
-Một chuỗi “kiểm tra chưa tồn tại rồi tạo” không đủ khi nhiều yêu cầu chạy đồng thời. Cần cơ chế bảo vệ tính duy nhất theo đúng khóa và phạm vi trong kho dữ liệu, kết hợp xử lý xung đột và nhận diện yêu cầu gửi lại.
+A "check not exists then create" sequence fails when requests run concurrently. Enforce uniqueness on exact keys and scopes in the data store, paired with conflict handling and duplicate-request detection.
 
-Các điều kiện thiết kế có thể diễn đạt như sau:
+Design conditions can be expressed as:
 
 ```text
-Trong phạm vi một ánh xạ nguồn đang có hiệu lực:
-    cùng source + namespace + sourceSubjectId
-    không được tạo nhiều chủ thể đích ngoài ý muốn.
+Within an active source mapping scope:
+    same source + namespace + sourceSubjectId
+    must not create multiple target subjects unintentionally.
 
-Với cùng một yêu cầu cấp phát được gửi lại:
-    trả hoặc tiếp tục kết quả đã có,
-    không tự tạo thêm chủ thể hay tài khoản.
+For the same resent provisioning request:
+    return or resume the existing result,
+    never create extra subjects or accounts.
 
-Nếu phát hiện xung đột liên kết:
-    chuyển sang xử lý xung đột có kiểm soát,
-    không ghi đè chủ thể hiện có theo dữ liệu từ người gửi.
+If a link conflict is detected:
+    route to controlled conflict handling,
+    never overwrite an existing subject using caller data.
 ```
 
-Đây là các bất biến minh họa. Ràng buộc cụ thể phụ thuộc mô hình phạm vi, lịch sử và loại tài khoản; không dùng chúng để cấm mọi tài khoản hợp lệ của cùng người.
+These are illustrative invariants. Specific constraints depend on scope models, history, and account types; never use them to forbid valid multiple accounts for the same person.
 
-### 10.3. Kiểm soát cấp phát khi đăng nhập SSO lần đầu
+### 10.3. Control provisioning on first SSO login
 
-Ứng dụng tạo tài khoản đúng lúc khi người dùng đăng nhập cần hiểu định danh bên ngoài, bên phát hành và ánh xạ nội bộ. Không tự liên kết tài khoản cũ chỉ vì claim email bằng nhau.
+Applications creating accounts just-in-time on user login must understand external identifiers, issuers, and internal mappings. Never auto-link old accounts merely on matching email claims.
 
-Trong liên kết danh tính và OIDC, một định danh chủ thể phải được hiểu trong ngữ cảnh phát hành tương ứng. Cùng người có thể nhận các định danh khác nhau ở các phạm vi khác nhau; các giá trị giống nhau từ hai bên phát hành cũng không tự nói đến cùng người.
+In federated identity and OIDC, a subject identifier must be interpreted within its issuing context. One person can receive different identifiers across scopes; identical strings from two issuers do not imply the same person.
 
-Một token được kiểm tra hợp lệ hỗ trợ tin cậy phản hồi theo giao thức, nhưng không tự chứng minh mọi thông tin đời thực hoặc cho phép hợp nhất quyền. OAuth/OIDC và SSO không thay thế chính sách liên kết tài khoản.
+A validated token supports trusting the protocol response, yet does not prove real-world claims or authorize permission merging. OAuth/OIDC and SSO do not replace account linking policy.
 
-### 10.4. Đóng nguyên nhân tạo trùng
+### 10.4. Close the root cause of duplicates
 
-Sau khi xử lý một cặp, cần biết vì sao nó xuất hiện. Có thể phải sửa cấu hình ánh xạ, đường tạo thủ công, luồng đăng ký hoặc cách xử lý sự kiện thử lại.
+After resolving a pair, determine why it appeared. Mapping configs, manual creation paths, registration flows, or retry event handling may need fixes.
 
-Giữ tham chiếu cần thiết cho tài khoản đã ngừng sử dụng giúp phân biệt “đã xử lý” với “chưa từng tồn tại”. Sự kiện cũ không được tạo lại quyền đã thu hồi hoặc tài khoản đã kết thúc chỉ vì một lần đồng bộ không thấy bản ghi đang hoạt động.
+Keeping necessary references for retired accounts distinguishes "already handled" from "never existed." Stale events must not recreate revoked permissions or closed accounts simply because a sync missed an active record.
 
-## 11. Khi phát hiện đã gộp nhầm
+## 11. When a wrongful merge is discovered
 
-Gộp nhầm cần được xử lý như một sai lệch có thể ảnh hưởng truy cập và dữ liệu, không chỉ là lỗi hiển thị. Trước tiên xác định những tài khoản, phương thức xác thực, phiên, quyền và tài nguyên nào đã bị liên kết sai.
+Wrongful merges must be treated as discrepancies potentially impacting access and data, not mere display bugs. First identify which accounts, authentication methods, sessions, permissions, and resources were mis-linked.
 
-Tùy phạm vi và rủi ro, các bước có thể gồm:
+Depending on scope and risk, steps may include:
 
-1. Giới hạn đường truy cập bị ảnh hưởng và ngăn tiếp tục chuyển quyền hoặc dữ liệu.
-2. Bảo toàn bằng chứng và lịch sử quyết định để xác định thay đổi đã xảy ra.
-3. Khôi phục mô hình chủ thể và liên kết đúng theo nguồn được kiểm tra.
-4. Thu hồi hoặc thay thế các khả năng xác thực, khôi phục và phiên bị ảnh hưởng khi cần.
-5. Tính lại quyền cho từng chủ thể và đối soát từng hệ thống đích.
-6. Đánh giá dữ liệu hoặc hành động đã bị truy cập sai và xử lý theo quy trình của tổ chức.
+1. Restrict affected access paths and stop further permission or data transfer.
+2. Preserve evidence and decision history to identify what changed.
+3. Restore accurate subject models and bindings per verified sources.
+4. Revoke or replace affected authentication, recovery, and session capabilities when needed.
+5. Recompute permissions per subject and reconcile each target system.
+6. Assess wrongfully accessed data or actions and handle per organizational procedure.
 
-Tách lại hai bản ghi không thể làm người nhận quên dữ liệu đã xem hoặc tự đảo ngược mọi hành động đã thực hiện. Vì vậy, kế hoạch phục hồi cần dựa trên tác động thực tế, không chỉ trên khả năng hoàn tác một cập nhật cơ sở dữ liệu.
+Splitting two records cannot make a recipient un-see viewed data or undo executed actions. Recovery plans must address actual impact, not just database update rollback.
 
-Đây cũng là lý do nên giữ nguồn gốc, kế hoạch chuyển đổi và lịch sử theo thời gian. Một nút “undo merge” không có đủ thông tin về các tác động phía sau sẽ tạo cảm giác phục hồi sai.
+This also explains why provenance, migration plans, and time-stamped history must be kept. An "undo merge" button lacking awareness of downstream effects creates false confidence in recovery.
 
-## 12. Bảo vệ dữ liệu và kiểm toán
+## 12. Data protection and auditing
 
-Quá trình tìm trùng có thể tập hợp dữ liệu từ nhiều nguồn và khiến người rà soát nhìn thấy thông tin mà bình thường họ không cần truy cập. Phạm vi xem dữ liệu phải gắn với nhiệm vụ; dữ liệu của các tổ chức khác nhau không được vô tình mở chung chỉ để tiện so khớp.
+Duplicate detection can aggregate data from multiple sources, potentially exposing information reviewers normally need not access. Data visibility must match duties; different organizations' data must never be opened together merely for matching convenience.
 
-Các nguyên tắc cần xem xét:
+Principles to consider:
 
-- Chỉ sử dụng thuộc tính cần thiết cho quyết định và mục đích đã xác định.
-- Hạn chế đưa tài liệu nhận dạng hoặc bằng chứng gốc vào danh sách hàng loạt.
-- Bảo vệ dữ liệu so khớp, tham chiếu nguồn và kết quả điều tra khi truyền và lưu.
-- Không ghi mật khẩu, token hay bí mật xác thực vào log hoặc hồ sơ xử lý.
-- Có thời gian lưu phù hợp cho ứng viên, bằng chứng và quyết định đã kết thúc.
-- Phân quyền riêng cho việc xem ứng viên, kết luận cùng chủ thể và thực thi chuyển đổi nếu rủi ro yêu cầu.
+- Use only attributes needed for the decision and defined purpose.
+- Limit exposing identity documents or raw evidence in bulk lists.
+- Protect matching data, source references, and investigation records in transit and at rest.
+- Never write passwords, tokens, or authentication secrets into logs or case records.
+- Set appropriate retention periods for candidates, evidence, and closed decisions.
+- Separate permissions for viewing candidates, concluding same subject, and executing transitions if risk warrants.
 
-Dấu vết kiểm toán nên cho biết ai hoặc dịch vụ nào phát hiện cặp nghi trùng, bằng chứng và chính sách nào được sử dụng, quyết định do ai phê duyệt, những liên kết và quyền nào thay đổi, kết quả ở từng đích ra sao.
+Audit trails should show which person or service detected the candidate pair, which evidence and policy applied, who approved, which links and permissions changed, and per-target outcomes.
 
-Lưu cả những kết luận “khác chủ thể” hoặc “chưa đủ bằng chứng” ở mức cần thiết giúp giải thích vì sao không gộp. Một quyết định có thể cần xem lại khi có thông tin mới, nhưng không nên bị ghi đè mà mất lý do ban đầu.
+Retaining "different subjects" or "insufficient evidence" conclusions at appropriate detail helps explain why profiles were not merged. Decisions may be revisited with new info, yet must not be overwritten in a way that erases initial reasoning.
 
-## 13. Đo lường chất lượng và mở rộng sang workload
+## 13. Measuring quality and extending to workloads
 
-### 13.1. Không đo thành công bằng số hồ sơ đã xóa
+### 13.1. Do not measure success by deleted profile counts
 
-Những chỉ báo có ích gồm:
+Useful indicators include:
 
-- Số ứng viên nghi trùng theo nguồn phát sinh và nguyên nhân.
-- Tỷ lệ ứng viên được xác nhận cùng chủ thể, khác chủ thể hoặc chưa rõ.
-- Số trường hợp gộp nhầm đã được xác nhận và tác động của chúng.
-- Trường hợp bỏ sót được phát hiện qua thu hồi, đối soát hoặc phản hồi người dùng.
-- Thời gian xử lý và số yêu cầu chuyển đổi chưa hoàn tất ở các đích.
-- Tỷ lệ tài khoản phụ bị tạo lại sau xử lý.
-- Sai lệch quyền hoặc khả năng truy cập còn tồn tại sau chuyển đổi.
+- Suspected duplicate candidates by originating source and cause.
+- Rates of candidates confirmed same subject, different subjects, or unclear.
+- Confirmed wrongful merges and their impact.
+- Missed duplicates caught during revocation, reconciliation, or user reports.
+- Resolution time and unfinished transition requests across targets.
+- Rate of secondary accounts recreated after handling.
+- Permission drift or leftover access capabilities post-transition.
 
-Nếu đánh giá thuật toán so khớp bằng độ chính xác hoặc mức bao phủ, cần một tập trường hợp có kết luận đáng tin và biết phạm vi đánh giá. Chỉ thống kê các cặp đã được duyệt không đủ để suy ra đã tìm thấy mọi bản ghi trùng trong toàn bộ hệ thống.
+Evaluating matching algorithms by precision or recall requires a reliable ground-truth dataset and clear evaluation scope. Counting approved pairs alone cannot prove all duplicates across the system were found.
 
-Giảm số hồ sơ có thể chỉ phản ánh việc xóa nhiều dữ liệu, không phản ánh chất lượng nhận diện hay an toàn truy cập.
+Shrinking profile counts may simply reflect aggressive deletion rather than accurate identification or access safety.
 
-### 13.2. Workload cũng cần phân biệt bản sao và danh tính riêng
+### 13.2. Workloads also require distinguishing copies from distinct identities
 
-Hai dịch vụ cùng tên hoặc dùng cùng mã nguồn không nhất thiết là một workload cần gộp danh tính. Môi trường phát triển và sản xuất thường cần ranh giới quyền khác nhau; các bản triển khai cũng có thể có mục đích và vòng đời riêng.
+Two services sharing a name or codebase do not necessarily share an identity to merge. Development and production environments usually require different permission boundaries; deployments can also carry distinct purposes and lifecycles.
 
-Khi nghi workload bị tạo danh tính trùng, cần đối chiếu nguồn cấp phát, môi trường, chủ sở hữu chịu trách nhiệm và mục đích hoạt động. Không gộp một tài khoản dịch vụ với tài khoản của người vận hành chỉ vì cùng email liên hệ.
+When suspecting duplicate workload identities, reconcile provisioning source, environment, accountable owner, and operational purpose. Never merge a service account with an operator's account merely because they share a contact email.
 
-Bài học chung là nhận diện chủ thể phải dựa trên mô hình và bằng chứng phù hợp. Sự giống nhau của tên, nhãn hoặc người sở hữu chưa đủ để hợp nhất đường xác thực và quyền.
+The overarching lesson is that subject resolution must rest on models and appropriate evidence. Similarity in names, labels, or owners is insufficient to merge authentication paths and permissions.
 
-## 14. Điểm cần ghi nhớ
+## 14. Key takeaways
 
-Identity duplicate xuất hiện khi một chủ thể có nhiều bản ghi danh tính ngoài ý muốn trong một phạm vi cần quản lý nhất quán. Phát hiện trùng chỉ tạo ứng viên; quyết định liên kết hoặc hợp nhất cần bằng chứng về đúng chủ thể và hiểu rõ mô hình tài khoản.
+Identity duplicates occur when one subject unintentionally holds multiple identity records within a scope needing consistent management. Duplicate detection only yields candidates; linking or merge decisions require evidence of the right subject and a clear grasp of the account model.
 
-Xử lý tốt phải tách dữ liệu hồ sơ, liên kết đăng nhập, phương thức xác thực, quyền và lịch sử kiểm toán. Quyền cần được tính theo quan hệ hiện tại, tài khoản hợp lệ có thể tiếp tục được tách riêng, và đường tạo trùng phải được sửa để lỗi không tái diễn. Trong toàn bộ quá trình, tránh gộp nhầm quan trọng không kém việc tìm ra các bản ghi còn sót.
+Good handling separates profile data, login bindings, authentication methods, permissions, and audit history. Permissions must be computed from current relationships, legitimate separate accounts can remain separate, and duplicate-creating paths must be fixed so errors do not recur. Throughout the process, avoiding false merges is just as critical as finding missed records.

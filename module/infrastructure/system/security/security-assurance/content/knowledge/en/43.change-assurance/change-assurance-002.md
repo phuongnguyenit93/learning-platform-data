@@ -1,122 +1,122 @@
-# Change risk: đánh giá rủi ro của thay đổi trong Security Assurance
+# Change risk: assessing the risk of change in Security Assurance
 
-**Change risk (rủi ro của thay đổi)** là khả năng một thay đổi đối với hệ thống, cấu hình, mã nguồn, dữ liệu, hạ tầng, quy trình hoặc phụ thuộc bên ngoài gây ra hậu quả không mong muốn, làm sai lệch các yêu cầu về bảo mật, tính toàn vẹn, khả dụng, quyền riêng tư hoặc khả năng vận hành. Trong **Change assurance**, nhiệm vụ không chỉ là phê duyệt cho phép thay đổi được thực hiện, mà là **xác định điều gì có thể sai, kiểm soát rủi ro theo mức tác động và thu thập bằng chứng sau triển khai rằng các mục tiêu an ninh vẫn được đáp ứng**.
+**Change risk** is the likelihood that a change to a system, configuration, source code, data, infrastructure, process, or external dependency causes unintended consequences that deviate from security, integrity, availability, privacy, or operational requirements. In **Change assurance**, the task is not merely to approve a change for execution, but to **identify what could go wrong, control risk according to impact, and collect post-deployment evidence that security objectives remain met**.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, Change risk kết nối risk assessment, security requirements, security controls, kiểm thử, audit và remediation với những thay đổi diễn ra liên tục trong SDLC và production. Một bản cập nhật không tạo ra finding mới trên scanner vẫn có thể làm giảm an toàn nếu vô hiệu hóa audit logging, mở rộng IAM role, làm lỗi mã hóa backup hoặc tạo một đường xuất dữ liệu không được threat model đề cập.
+In the **SECURITY_SECURITY_ASSURANCE** module, Change risk connects risk assessment, security requirements, security controls, testing, audits, and remediation to ongoing changes across the SDLC and production. An update that generates no new scanner findings can still reduce safety if it disables audit logging, broadens an IAM role, breaks backup encryption, or introduces a data export path unaddressed by the threat model.
 
-> Câu hỏi cốt lõi: **“Thay đổi này có thể làm sai yêu cầu bảo mật nào, phạm vi ảnh hưởng lớn đến đâu, bằng chứng trước và sau thay đổi có đủ để cho phép triển khai và xác nhận an toàn hay chưa?”**
+> Core question: **"Which security requirements could this change violate, how large is the blast radius, and is pre- and post-change evidence sufficient to authorize deployment and confirm safety?"**
 
-**Change risk không đồng nghĩa change size.** Một thay đổi một dòng trong network policy có thể phơi bày toàn bộ database, trong khi một bản cập nhật nhiều nghìn dòng ở giao diện ít đặc quyền có thể có tác động an ninh thấp hơn. Phương pháp đánh giá phải dựa vào **mối đe dọa, tài sản, đường phụ thuộc, tác động nghiệp vụ và khả năng phát hiện/phục hồi**, thay vì chỉ đếm số dòng code hoặc thời gian triển khai.
+**Change risk is not synonymous with change size.** A one-line change in a network policy can expose an entire database, whereas a multi-thousand-line update in a low-privilege interface may carry lower security impact. Assessment methods must be grounded in **threats, assets, dependency paths, business impact, and detectability/recoverability**, rather than merely counting lines of code or deployment duration.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Định nghĩa **change risk**, phân biệt rủi ro nội tại (*inherent risk*) và rủi ro còn lại (*residual risk*), phân biệt rủi ro của thay đổi với lỗi vận hành thông thường.
-2. Nhận diện các chiều tác động: confidentiality, integrity, availability, identity, data protection, logging, resilience, compliance và phụ thuộc bên ngoài.
-3. Phân tích **blast radius**, trust boundary, đường phụ thuộc và các thay đổi có khả năng tạo lỗi chung (*common-mode failure*).
-4. Áp dụng quy trình đánh giá thay đổi dựa trên rủi ro từ đề nghị, impact analysis, phê duyệt, kiểm thử, rollout tới post-change verification.
-5. Thiết kế checklist, các cổng kiểm soát (*change gates*) và phép kiểm tra tương xứng mức rủi ro; phân biệt standard, normal và emergency change khi tổ chức sử dụng các nhóm này.
-6. Chuẩn bị rollout, canary, rollback hoặc forward fix an toàn và đánh giá những tình huống không thể rollback dữ liệu.
-7. Xây dựng bộ bằng chứng có thể kiểm toán, theo dõi drift và đánh giá lại security assurance khi hệ thống thay đổi.
-8. Phân tích một tình huống thay đổi IAM và một tình huống migration dữ liệu với quyết định GO/NO-GO có điều kiện.
+1. Define **change risk**, distinguish *inherent risk* from *residual risk*, and distinguish change risk from routine operational failures.
+2. Identify impact dimensions: confidentiality, integrity, availability, identity, data protection, logging, resilience, compliance, and external dependencies.
+3. Analyze **blast radius**, trust boundaries, dependency paths, and changes capable of causing *common-mode failure*.
+4. Apply a risk-based change assessment workflow from proposal, impact analysis, approval, testing, and rollout to post-change verification.
+5. Design checklists, *change gates*, and checks commensurate with risk levels; distinguish standard, normal, and emergency changes when an organization uses these categories.
+6. Prepare safe rollouts, canaries, rollbacks, or forward fixes, and evaluate scenarios where data cannot be rolled back.
+7. Build an auditable evidence bundle, monitor drift, and reassess security assurance when systems change.
+8. Analyze an IAM change scenario and a data migration scenario with conditional GO/NO-GO decisions.
 
 ---
 
-## 2. Change risk là gì và những quyết định nào cần hỗ trợ?
+## 2. What is change risk and which decisions must it support?
 
-Một **change** là bất kỳ điều chỉnh được quản lý nào làm thay đổi trạng thái hệ thống hoặc cách nó vận hành, chẳng hạn triển khai release, đổi cấu hình mạng, thay IdP, cập nhật schema, rotate key, thay nhà cung cấp, tăng quyền cho service account hay sửa quy trình xử lý sự cố.
+A **change** is any managed adjustment that alters system state or how it operates—such as deploying a release, changing network configs, swapping an IdP, updating a schema, rotating keys, changing a vendor, elevating a service account's privileges, or revising an incident response procedure.
 
-**Change risk** được đánh giá theo các tình huống bất lợi có thể phát sinh vì thay đổi đó:
+**Change risk** is evaluated around adverse scenarios that may arise from that change:
 
-- **Tạo lỗ hổng mới:** sửa API route khiến kiểm tra tenant ownership bị bỏ qua.
-- **Làm yếu control hiện có:** đổi cấu hình logging khiến một vùng production không gửi audit event.
-- **Làm mất khả năng đáp ứng:** rotate khóa khiến hệ thống không giải mã được backup.
-- **Tạo gián đoạn nghiệp vụ:** thay firewall rule cắt đường thanh toán hoặc backup.
-- **Làm sai hoặc mất dữ liệu:** migration không tương thích ghi dữ liệu vào cột sai, rollback xóa bản ghi mới.
-- **Tăng quyền quá mức:** cập nhật IAM policy từ quyền trên một bucket sang quyền trên cả account.
-- **Làm thay đổi trách nhiệm:** chuyển workload sang nhà cung cấp mới nhưng thiếu điều khoản lưu giữ log, ứng phó sự cố hoặc quyền kiểm toán.
+- **Introducing new vulnerabilities:** modifying an API route causes tenant ownership checks to be bypassed.
+- **Weakening existing controls:** changing logging config stops a production region from sending audit events.
+- **Losing recoverability:** rotating keys prevents the system from decrypting backups.
+- **Causing business disruption:** modifying firewall rules cuts payment or backup paths.
+- **Corrupting or losing data:** an incompatible migration writes data to the wrong column, or rollback deletes new records.
+- **Over-privileging:** updating an IAM policy from single-bucket access to account-wide access.
+- **Shifting responsibilities:** migrating workloads to a new vendor lacking log retention, incident response, or audit rights clauses.
 
-Kết quả đánh giá change risk cần giúp ra các quyết định:
+Change risk assessment outputs must support these decisions:
 
-| Quyết định | Câu hỏi bảo đảm |
+| Decision | Assurance question |
 |---|---|
-| **Cho phép thiết kế thay đổi?** | Vấn đề và mục tiêu là gì, có phương án ít rủi ro hơn không? |
-| **Cho phép triển khai?** | Những điều kiện kiểm soát và bằng chứng trước triển khai đã đạt chưa? |
-| **Chọn chiến lược rollout?** | Canary, theo từng vùng hay toàn bộ; nếu thất bại ảnh hưởng bao nhiêu? |
-| **Kích hoạt rollback hoặc containment?** | Trigger nào, ai có quyền quyết định, bước khôi phục có an toàn không? |
-| **Xác nhận thay đổi hoàn tất?** | Hệ thống đang chạy đúng artifact/config và security controls còn hiệu lực? |
-| **Chấp nhận rủi ro còn lại?** | Ai đủ thẩm quyền, giới hạn và thời hạn ra sao, tiếp tục giám sát thế nào? |
+| **Allow the change design?** | What is the problem and objective, and is there a lower-risk alternative? |
+| **Allow deployment?** | Have control conditions and pre-deployment evidence been met? |
+| **Select rollout strategy?** | Canary, per-region, or all-at-once; if it fails, how much is affected? |
+| **Trigger rollback or containment?** | What are the triggers, who has authority, and are recovery steps safe? |
+| **Confirm change completion?** | Is the system running the right artifact/config and do security controls remain effective? |
+| **Accept residual risk?** | Who holds authority, what are the limits and duration, and how is ongoing monitoring done? |
 
-Đánh giá rủi ro của thay đổi khác với **risk assessment tổng thể** của hệ thống: change risk tập trung vào **mức chênh lệch** giữa trạng thái trước và sau thay đổi, cả những rủi ro mới lẫn rủi ro hiện hữu bị làm trầm trọng thêm. Tuy nhiên nó phải dựa trên risk register, yêu cầu nghiệp vụ và threat model đã có; không đánh giá một thay đổi như thể tồn tại tách rời kiến trúc.
+Change risk assessment differs from a system's **overall risk assessment**: change risk focuses on the **delta** between pre-change and post-change states, covering both new risks and existing risks that are exacerbated. Still, it must build upon the existing risk register, business requirements, and threat model rather than evaluating a change as if it existed in isolation from the architecture.
 
-## 3. Inherent risk, residual risk và mức độ tin cậy
+## 3. Inherent risk, residual risk, and confidence levels
 
-Ba câu hỏi thường bị nhầm:
+Three commonly confused concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Inherent change risk** | Rủi ro của kịch bản thay đổi trước khi xét các biện pháp giảm thiểu đang được đánh giá | Đổi KMS key policy có thể làm mất quyền giải mã dữ liệu và backup |
-| **Control effectiveness** | Biện pháp kiểm soát thực tế có giảm khả năng/tác động như kỳ vọng không? | Có thử giải mã bằng key version cũ/mới, có đường phục hồi khẩn cấp |
-| **Residual change risk** | Rủi ro còn lại sau các biện pháp bảo vệ, với những giả định và giới hạn đã nêu | Rủi ro lỗi tương thích với một hệ thống bên thứ ba chưa test đầy đủ |
-| **Assurance confidence** | Độ đáng tin của kết luận đánh giá dựa trên lập luận và bằng chứng | Test đúng release, dữ liệu đại diện, đủ đường phụ thuộc, review độc lập |
+| **Inherent change risk** | Risk of the change scenario before considering the mitigations under evaluation | Changing a KMS key policy could break decryption of data and backups |
+| **Control effectiveness** | Do practical control measures actually reduce likelihood/impact as expected? | Tested decryption with old/new key versions; emergency recovery path exists |
+| **Residual change risk** | Remaining risk after safeguards, with stated assumptions and limitations | Compatibility risk with a third-party system not fully tested |
+| **Assurance confidence** | Reliability of the assessment conclusion based on reasoning and evidence | Tested on exact release, representative data, full dependency paths, independent review |
 
-**Residual risk thấp không thể được khẳng định chỉ vì đã viết một kế hoạch rollback.** Cần xem rollback có chạy được, đủ quyền truy cập, dữ liệu tương thích và hoàn thành trong mức gián đoạn chấp nhận được hay không. Mặt khác, một kết luận có confidence cao có thể chỉ ra thay đổi **vẫn có rủi ro cao và chưa nên triển khai**.
+**Low residual risk cannot be claimed solely because a rollback plan was written.** You must check whether rollback can actually execute, has sufficient access permissions, maintains data compatibility, and finishes within an acceptable disruption budget. Conversely, a high-confidence conclusion may show that a change **remains high-risk and should not yet be deployed**.
 
-Một hồ sơ tốt ghi cả **mức rủi ro**, **độ chắc chắn của đánh giá**, **bằng chứng hỗ trợ** và **rủi ro chưa kiểm chứng**, thay vì chỉ một nhãn “Low/Medium/High”.
+A good record captures **risk level**, **assessment confidence**, **supporting evidence**, and **untested risks**, rather than just a "Low/Medium/High" label.
 
-## 4. Những loại thay đổi tác động mạnh đến bảo mật
+## 4. Types of changes with high security impact
 
-Không phải mọi thay đổi đều cần cùng quy trình chuyên sâu. Phân loại ban đầu giúp chọn phép thử phù hợp.
+Not every change requires the same in-depth process. Initial classification helps select appropriate checks.
 
-| Loại thay đổi | Kịch bản rủi ro cần chú ý | Ví dụ evidence |
+| Change type | Risk scenarios to watch | Evidence examples |
 |---|---|---|
-| **Application/code** | Bypass authz, injection, lỗi validation, business logic | Diff, code review, security tests, runtime smoke |
-| **IAM/identity** | Privilege escalation, mất quyền dịch vụ, lỗi cấp/thu hồi | Role policy diff, access simulation, audit logs |
-| **Network/ingress** | Mở cổng, thay trust boundary, vô hiệu microsegmentation | Firewall/IaC diff, flow validation, exposure checks |
-| **Secrets/KMS/crypto** | Lộ khóa, mất khả năng giải mã, sai rotation | Key version mapping, decrypt test, log và rollback |
-| **Data/schema** | Sai integrity, mất dữ liệu, tăng thời gian downtime | Migration rehearsal, checksum, row counts, reconciliation |
-| **Infrastructure/cloud** | Thay vùng, account, control plane, image và phụ thuộc | Architecture diff, artifact integrity, configuration state |
-| **CI/CD/supply chain** | Artifact không tin cậy, quyền deploy quá rộng, thiếu signing | Pipeline policy, provenance, approval, artifact verification |
-| **Logging/monitoring** | Blind spot, thiếu dấu vết audit, alert không phát | Test event end-to-end, ingestion count, alert test |
-| **Backup/DR** | Không restore, sai RTO/RPO, failback không an toàn | Restore drill, dependency tests, dữ liệu và IAM checks |
-| **Third-party/vendor** | Mất quyền kiểm toán, API incompatibility, thiếu SLA | Vendor assessment, contracts, integration tests |
-| **Process/policy** | Approval bypass, trách nhiệm không rõ, exception sai quyền | Policy version, walkthrough, operating evidence |
+| **Application/code** | Authz bypass, injection, validation flaws, business logic | Diff, code review, security tests, runtime smoke |
+| **IAM/identity** | Privilege escalation, service outage, provisioning/revocation flaws | Role policy diff, access simulation, audit logs |
+| **Network/ingress** | Open ports, shifted trust boundaries, disabled microsegmentation | Firewall/IaC diff, flow validation, exposure checks |
+| **Secrets/KMS/crypto** | Key exposure, loss of decryption, broken rotation | Key version mapping, decrypt tests, logs, and rollback |
+| **Data/schema** | Broken integrity, data loss, extended downtime | Migration rehearsal, checksums, row counts, reconciliation |
+| **Infrastructure/cloud** | Changed regions, accounts, control planes, images, and dependencies | Architecture diff, artifact integrity, configuration state |
+| **CI/CD/supply chain** | Untrusted artifacts, overly broad deploy rights, missing signing | Pipeline policy, provenance, approvals, artifact verification |
+| **Logging/monitoring** | Blind spots, missing audit trails, alerts failing to fire | End-to-end test events, ingestion counts, alert tests |
+| **Backup/DR** | Restore failure, missed RTO/RPO, unsafe failback | Restore drills, dependency tests, data and IAM checks |
+| **Third-party/vendor** | Loss of audit rights, API incompatibility, missing SLA | Vendor assessments, contracts, integration tests |
+| **Process/policy** | Approval bypass, unclear accountability, improper exceptions | Policy versions, walkthroughs, operating evidence |
 
-Cùng một change có thể ảnh hưởng **nhiều lớp**. Ví dụ đổi IdP có thể làm thay đổi MFA, trust của token, cấp quyền, hệ thống log, tài khoản dịch vụ, đường break-glass và khả năng khôi phục DR. Vì vậy đánh giá phải xét quan hệ giữa các control, không chỉ component được sửa.
+A single change can affect **multiple layers**. Changing an IdP, for instance, can affect MFA, token trust, provisioning, logging systems, service accounts, break-glass paths, and DR recoverability. Thus, assessment must inspect relationships across controls, not just the edited component.
 
-## 5. Xác định phạm vi và blast radius của thay đổi
+## 5. Scoping and blast radius of a change
 
-**Blast radius** là tập tài sản, chức năng, người dùng hoặc dữ liệu có thể chịu tác động khi thay đổi thất bại hoặc bị khai thác. Không chỉ cần biết “đổi service nào” mà còn phải biết **service đó có thể gây hiệu ứng gì cho nơi khác**.
+**Blast radius** is the set of assets, functions, users, or data that may be impacted if a change fails or is exploited. You must know not just "which service changes" but **what cascading effects that service can trigger elsewhere**.
 
-### 5.1. Bản đồ đối tượng chịu ảnh hưởng
+### 5.1. Mapping impacted entities
 
-Một phạm vi change nên ghi:
+A change scope should document:
 
-- Service/business capability, owner và tác động đến các quy trình cốt lõi.
-- Production/staging/DR, cloud account, region, cluster, network segment và tenant.
-- Data classification, lượng dữ liệu, customer segment và các luồng chia sẻ.
-- IdP, IAM roles, secrets, KMS, DNS, database, API gateway và monitoring dependency.
-- Các dependency upstream/downstream, queue, cache, batch jobs, webhooks, vendor APIs.
-- Cơ chế rollout/canary, bản cũ còn chạy, điểm rollback và trạng thái dữ liệu tương thích.
-- Thời kỳ triển khai, lượng traffic lúc thay đổi, lịch backup/DR và các thay đổi khác đang diễn ra.
+- Service/business capabilities, owners, and impact on core processes.
+- Production/staging/DR, cloud accounts, regions, clusters, network segments, and tenants.
+- Data classifications, data volumes, customer segments, and sharing flows.
+- IdP, IAM roles, secrets, KMS, DNS, databases, API gateways, and monitoring dependencies.
+- Upstream/downstream dependencies, queues, caches, batch jobs, webhooks, vendor APIs.
+- Rollout/canary mechanisms, coexisting old versions, rollback points, and data compatibility states.
+- Deployment window, traffic volume during change, backup/DR schedules, and concurrent changes.
 
-Một cấu hình trên thư viện dùng chung có thể tác động nhiều ứng dụng hơn những mục được ghi trong change ticket. Đối chiếu **inventory, IaC, runtime dependency và owner** để xác minh phạm vi.
+A configuration change in a shared library may impact more applications than listed in the change ticket. Cross-check **inventory, IaC, runtime dependencies, and owners** to verify scope.
 
-### 5.2. Các chiều cần khảo sát
+### 5.2. Dimensions to examine
 
-| Chiều blast radius | Câu hỏi |
+| Blast radius dimension | Question |
 |---|---|
-| **Data** | Có đọc/ghi/xóa dữ liệu quan trọng? Dữ liệu có thể được phục hồi đúng điểm không? |
-| **Privilege** | Principal nào có thêm hoặc mất quyền? Có quyền kế thừa và tài khoản khẩn cấp không? |
-| **Exposure** | Có mở đường từ Internet/tenant khác sang nội bộ không? |
-| **Availability** | Có tạo single point of failure, timeout, chậm queue hay mất kết nối? |
-| **Integrity** | Có gây sai schema, xử lý lặp, split-brain hoặc mất thứ tự giao dịch? |
-| **Observability** | Có khiến log/alert/trace hoặc security telemetry bị thiếu không? |
-| **Recovery** | Có phá backward compatibility, backup decrypt, rollback/failback không? |
-| **Shared dependency** | Có ảnh hưởng nhiều dịch vụ do IdP, KMS, DNS, CI hoặc cloud account chung? |
+| **Data** | Does it read/write/delete critical data? Can data be restored to the exact point? |
+| **Privilege** | Which principals gain or lose permissions? What about inherited rights and emergency accounts? |
+| **Exposure** | Does it open paths from the Internet or other tenants into internal systems? |
+| **Availability** | Could it introduce a single point of failure, timeouts, queue stalls, or dropped connections? |
+| **Integrity** | Could it break schemas, duplicate processing, cause split-brain, or corrupt transaction ordering? |
+| **Observability** | Could it cause missing logs/alerts/traces or security telemetry? |
+| **Recovery** | Could it break backward compatibility, backup decryption, or rollback/failback? |
+| **Shared dependency** | Could it affect multiple services via shared IdP, KMS, DNS, CI, or cloud accounts? |
 
-### 5.3. Sơ đồ minh họa
+### 5.3. Illustrative diagram
 
 ~~~mermaid
 flowchart LR
@@ -132,345 +132,345 @@ flowchart LR
     H --> K["Security audit logs"]
 ~~~
 
-Nếu nhóm chỉ kiểm tra việc IdP ký token mới thành công mà chưa kiểm tra gateway, batch jobs và DR, phạm vi đánh giá **chưa đủ** cho một quyết định có thể ảnh hưởng toàn hệ thống.
+If a team only verifies that the IdP signs new tokens successfully without checking the gateway, batch jobs, and DR, the assessment scope is **insufficient** for a decision capable of impacting the entire system.
 
-## 6. Phân tích những thay đổi làm vượt trust boundary
+## 6. Analyzing changes that cross trust boundaries
 
-Một **trust boundary** là ranh giới giữa các vùng khác nhau về mức tin cậy, quyền, dữ liệu hoặc cơ chế xác thực. Thay đổi đi qua ranh giới này thường cần scrutiny cao hơn.
+A **trust boundary** separates zones that differ in trust level, privileges, data, or authentication mechanisms. Changes crossing this boundary typically demand heightened scrutiny.
 
-Ví dụ:
+Examples:
 
-- Mở một API nội bộ ra Internet hoặc cho đối tác.
-- Cho phép một workload truy cập secrets của service khác.
-- Chuyển database sang account khác có chính sách IAM/KMS mới.
-- Cho phép admin production đăng nhập qua kênh chưa có MFA tương đương.
-- Thay đổi logic xác định tenant từ token claim sang query parameter.
-- Thêm cơ chế export bulk data từ một hệ thống vốn chỉ có truy vấn đơn lẻ.
-- Mở trust relationship giữa hai môi trường hoặc hai nhà cung cấp.
+- Exposing an internal API to the Internet or to partners.
+- Allowing a workload to access another service's secrets.
+- Moving a database to another account with new IAM/KMS policies.
+- Allowing production admins to sign in via a channel lacking equivalent MFA.
+- Changing tenant-identification logic from a token claim to a query parameter.
+- Adding a bulk data export mechanism to a system previously restricted to single-record queries.
+- Opening a trust relationship between two environments or two vendors.
 
-Mô hình hóa theo dữ liệu:
+Data-flow modeling:
 
 ~~~text
 Before:
   User -> AuthN -> API policy -> Service -> DB record
-  (tenant identity được lấy từ token đã xác minh)
+  (tenant identity is derived from a verified token)
 
 After:
   User -> AuthN -> New gateway -> Service -> DB record
-  (tenant identifier có thể truyền từ request header)
+  (tenant identifier may be passed via a request header)
 
 Risk question:
-  Header có được chứng thực/bảo vệ tại gateway không?
-  Service có tin giá trị do client tự đặt không?
-  Route khác có bỏ qua new gateway được không?
-  Log và audit trail có còn ghi đúng principal/tenant không?
+  Is the header authenticated/protected at the gateway?
+  Does the service trust client-supplied values?
+  Can other routes bypass the new gateway?
+  Do logs and audit trails still record the accurate principal/tenant?
 ~~~
 
-Một thay đổi nhìn như “di chuyển trách nhiệm sang gateway” có thể tạo **bypass** nếu backend tin dữ liệu không đáng tin hoặc có đường truy cập thẳng. Cần thử luồng đầu-cuối trên đúng cấu hình.
+A change that looks like "offloading responsibility to the gateway" can create a **bypass** if the backend trusts untrusted data or has a direct access path. End-to-end flows must be tested on the exact configuration.
 
-## 7. Phương pháp đánh giá rủi ro dựa trên kịch bản
+## 7. Scenario-based risk assessment method
 
-Chấm điểm rủi ro chỉ có ích sau khi xác định **sự kiện có thể xảy ra**. Một câu “deployment risk = High” không đủ để chọn cách giảm thiểu.
+Risk scoring is useful only after identifying **events that can happen**. A statement like "deployment risk = High" is inadequate for selecting mitigations.
 
-### 7.1. Viết risk statement
+### 7.1. Writing a risk statement
 
-Mẫu:
+Template:
 
-> **Do [change] trong điều kiện [context/threat], [failure/abuse scenario] có thể xảy ra, dẫn tới [security/operational impact] trên [assets/business process], vì [dependency/weakness].**
+> **Because of [change] under [context/threat], [failure/abuse scenario] could occur, resulting in [security/operational impact] on [assets/business process], due to [dependency/weakness].**
 
-Ví dụ:
+Example:
 
-> Do thay policy KMS khi chuyển vùng storage, workload DR có thể không giải mã được backup nếu vai trò khôi phục không có quyền dùng key version cũ, làm chậm phục hồi và có khả năng vượt RTO.
+> Because of changing the KMS policy during storage region migration, DR workloads may fail to decrypt backups if the recovery role lacks permissions on older key versions, delaying recovery and potentially breaching RTO.
 
-Hoặc:
+Or:
 
-> Do thay cấu hình ingress từ allowlist sang broad CIDR, endpoint quản trị có thể được truy cập từ ngoài mạng được duyệt, làm tăng khả năng tấn công và lạm dụng quyền.
+> Because of changing ingress configuration from an allowlist to a broad CIDR, administrative endpoints could become reachable from outside approved networks, increasing the likelihood of attack and privilege abuse.
 
-Mỗi kịch bản cần nối với điều kiện kiểm thử hoặc biện pháp quản trị, không chỉ ghi vào bảng để đủ thủ tục.
+Each scenario should link to test conditions or governance measures, rather than sitting in a table solely for compliance paperwork.
 
-### 7.2. Ước lượng tác động và khả năng
+### 7.2. Estimating impact and likelihood
 
-Một mô hình định tính ví dụ:
+An illustrative qualitative model:
 
-| Tác động | Minh họa |
+| Impact | Illustration |
 |---|---|
-| **Low** | Gián đoạn nhỏ, không ảnh hưởng dữ liệu nhạy cảm, có đường phục hồi đơn giản |
-| **Medium** | Ảnh hưởng một dịch vụ không trọng yếu hoặc một nhóm người dùng giới hạn |
-| **High** | Gián đoạn nghiệp vụ chính, mất/biến đổi dữ liệu quan trọng, lộ dữ liệu nhạy cảm |
-| **Critical** | Ảnh hưởng diện rộng, quyền đặc biệt ở quy mô lớn, rủi ro nghiêm trọng đến nghĩa vụ/trust hoặc khả năng phục hồi |
+| **Low** | Minor disruption, no sensitive data impact, simple recovery path |
+| **Medium** | Affects a non-critical service or a limited group of users |
+| **High** | Core business disruption, loss/alteration of critical data, sensitive data exposure |
+| **Critical** | Widespread impact, privileged access at scale, severe risk to obligations/trust or recoverability |
 
-Khả năng xảy ra có thể xem xét **độ phức tạp của thay đổi**, mức độ mới, phụ thuộc, kinh nghiệm triển khai, threat exposure, test coverage, lịch sử incident và khả năng cùng lỗi. Không có một thang xác suất chung chính xác cho mọi môi trường. Những nhãn này là **ví dụ**, cần dùng định nghĩa risk methodology của tổ chức.
+Likelihood can consider **change complexity**, novelty, dependencies, implementation experience, threat exposure, test coverage, incident history, and common-mode failure potential. There is no single universal probability scale accurate across all environments. These labels are **examples**; apply the organization's own risk methodology definitions.
 
-Độ dễ phát hiện và khả năng phục hồi cũng quan trọng. Một lỗi khiến logging tắt nhưng dịch vụ vẫn trả HTTP 200 có thể khó phát hiện hơn lỗi gây crash. Rollback dễ thực hiện trong ba phút có thể giảm tác động; ngược lại schema migration không thể đảo ngược có thể làm tăng mức rủi ro đáng kể.
+Detectability and recoverability also matter. A bug that disables logging while the service keeps returning HTTP 200 can be harder to detect than a crash. A clean three-minute rollback lowers impact; conversely, an irreversible schema migration substantially increases risk.
 
-### 7.3. Risk register thay đổi
+### 7.3. Change risk register
 
-| Scenario | Inherent risk | Controls dự kiến | Residual risk / uncertainty |
+| Scenario | Inherent risk | Planned controls | Residual risk / uncertainty |
 |---|---|---|---|
-| Sai policy IAM mở quyền đọc secret | High | Policy lint, diff review, access simulation, canary | Cần kiểm tra service account ngoài inventory |
-| KMS rotation làm hỏng restore | High | Decrypt test trên backup cũ/mới, failback key plan | Chưa thử vendor backup connector |
-| Schema migration ghi dữ liệu sai | Critical | Rehearsal trên dữ liệu đại diện, reconciliation, staged rollout | Rollback dữ liệu còn hạn chế |
-| Thay logging pipeline mất sự kiện | High | Test event end-to-end và alarm khi ingestion dừng | Một legacy source chưa có đối soát đầy đủ |
+| Faulty IAM policy grants secret read | High | Policy lint, diff review, access simulation, canary | Must check service accounts outside inventory |
+| KMS rotation breaks restore | High | Decrypt test on old/new backups, key failback plan | Vendor backup connector untested |
+| Schema migration writes corrupt data | Critical | Rehearsal on representative data, reconciliation, staged rollout | Data rollback remains limited |
+| Logging pipeline change drops events | High | End-to-end test event and alarm on ingestion halt | One legacy source lacks full reconciliation |
 
-**Rủi ro còn lại** phải có lý do, owner và bằng chứng. Nếu thiếu thông tin trọng yếu, kết quả có thể là **chưa đủ cơ sở đánh giá**, không nên tự hạ rủi ro vì công việc đang gấp.
+**Residual risk** must state rationale, owner, and evidence. When critical information is missing, the outcome may be **insufficient basis to assess**; never downgrade risk merely because work is urgent.
 
-## 8. Phân loại change để chọn mức kiểm soát
+## 8. Classifying changes to select control levels
 
-Một số tổ chức dùng nhóm **standard**, **normal** và **emergency change**, nhưng tên và quy tắc có thể khác. Không được suy ra một loại “standard” mặc định ít rủi ro nếu điều kiện thay đổi vượt ngoài mẫu đã chuẩn hóa.
+Some organizations categorize **standard**, **normal**, and **emergency changes**, though names and rules may vary. Never assume a "standard" category is low-risk by default if change conditions exceed the standardized template.
 
-| Loại thay đổi tham khảo | Đặc điểm | Cách kiểm soát |
+| Reference change type | Characteristics | Control approach |
 |---|---|---|
-| **Standard** | Lặp lại, phạm vi ổn định, thủ tục có sẵn, rủi ro và test đã được phê duyệt | Kiểm tra điều kiện đúng mẫu, giám sát, phát hiện ngoại lệ |
-| **Normal** | Cần impact/risk review riêng cho phiên thay đổi | Đánh giá, approve, test, rollback, theo dõi |
-| **Emergency** | Cần hành động nhanh để giảm sự cố/rủi ro trước mắt | Quy trình ủy quyền khẩn cấp, evidence tối thiểu thiết yếu, review hậu triển khai |
-| **Material/high-risk** | Ảnh hưởng control trọng yếu, dữ liệu hoặc blast radius lớn | Review sâu, thử độc lập, phân giai đoạn, quyền phê duyệt cao hơn theo quy tắc tổ chức |
+| **Standard** | Repeatable, stable scope, established procedure, pre-approved risks and tests | Verify adherence to template, monitor, detect exceptions |
+| **Normal** | Requires dedicated impact/risk review for the change instance | Assess, approve, test, rollback, monitor |
+| **Emergency** | Requires rapid action to reduce imminent incident/risk | Emergency authorization path, essential minimum evidence, post-deploy review |
+| **Material/high-risk** | Impacts critical controls, data, or large blast radius | Deep review, independent testing, phased rollout, higher approval authority per org rules |
 
-Một change được lặp lại nhiều lần có thể trở thành standard sau khi có **bằng chứng rủi ro và runbook đủ tốt**, nhưng nếu thay asset, control, dữ liệu hay preconditions thì cần đánh giá lại. Emergency change không phải giấy phép bỏ audit trail, không thực hiện post-change verification hoặc không khắc phục rủi ro do chính thay đổi khẩn cấp tạo ra.
+A frequently repeated change can become standard once **risk evidence and runbooks are mature**, yet changing assets, controls, data, or preconditions demands re-evaluation. Emergency change is not a license to abandon audit trails, skip post-change verification, or leave risks created by the emergency change itself unaddressed.
 
-## 9. Quy trình Change Assurance có thể kiểm chứng
+## 9. Verifiable Change Assurance workflow
 
 ~~~mermaid
 flowchart TD
-    A["Change request + business/security objective"] --> B["Scope và dependency inventory"]
+    A["Change request + business/security objective"] --> B["Scope and dependency inventory"]
     B --> C["Risk scenarios + threat/control impact"]
-    C --> D["Test plan, rollout, rollback và monitoring"]
-    D --> E{"Pre-change evidence đủ và approval đúng cấp?"}
-    E -- "Không" --> F["NO-GO / bổ sung hoặc risk decision"]
-    E -- "Có" --> G["Controlled deployment"]
+    C --> D["Test plan, rollout, rollback, and monitoring"]
+    D --> E{"Pre-change evidence sufficient and approval at right level?"}
+    E -- "No" --> F["NO-GO / supplement or risk decision"]
+    E -- "Yes" --> G["Controlled deployment"]
     G --> H["Health, functional, security & data checks"]
     H --> I{"Meets acceptance and guardrails?"}
-    I -- "Không" --> J["Containment / rollback / forward fix theo kế hoạch"]
+    I -- "No" --> J["Containment / rollback / forward fix per plan"]
     J --> K["Incident/change review"]
-    I -- "Có" --> L["Post-change verification và evidence"]
-    L --> M["Assurance update, closure và monitoring"]
+    I -- "Yes" --> L["Post-change verification and evidence"]
+    L --> M["Assurance update, closure, and monitoring"]
     K --> M
-    M --> N["Feedback vào risk register, tests và runbook"]
+    M --> N["Feedback into risk register, tests, and runbooks"]
 ~~~
 
-**Đầu vào:** thay đổi có owner, lý do, danh mục tài sản, security requirements, ảnh hưởng và người có quyền quyết định.
+**Inputs:** change has owner, rationale, asset inventory, security requirements, impacts, and decision authority.
 
-**Trước triển khai:** có risk assessment, risk appetite/threshold thích hợp, test plan, tiêu chí GO/NO-GO, kế hoạch thông tin, rollback/forward fix và verification.
+**Pre-deployment:** includes risk assessment, appropriate risk appetite/thresholds, test plan, GO/NO-GO criteria, communication plan, rollback/forward-fix, and verification.
 
-**Trong triển khai:** ghi ai làm gì, lúc nào, vào đâu, có đúng phạm vi được phê duyệt không; giám sát guardrails và chặn mở rộng ngoài kế hoạch.
+**During deployment:** logs who did what, when, where, and whether it stayed within approved scope; monitors guardrails and blocks unplanned expansion.
 
-**Sau triển khai:** kiểm tra ứng dụng, dữ liệu, IAM, logging, DR, các control được đánh giá là có thể bị ảnh hưởng; lập bằng chứng có nguồn và cập nhật assurance status.
+**Post-deployment:** checks applications, data, IAM, logging, DR, and controls assessed as potentially affected; compiles sourced evidence and updates assurance status.
 
-Nếu điều kiện chặn chưa đạt, kết luận phù hợp là **NO-GO hoặc chờ phê duyệt quyết định rủi ro**. Không nên báo “passed” chỉ vì thao tác triển khai không trả lỗi.
+If blocking conditions are unmet, the appropriate conclusion is **NO-GO or pending risk decision approval**. Do not report "passed" merely because deployment execution returned no errors.
 
-## 10. Thiết kế cổng GO/NO-GO theo mức rủi ro
+## 10. Designing risk-based GO/NO-GO gates
 
-Một cổng thay đổi không phải danh sách checkbox mang tính hình thức; nó phải gắn với kịch bản rủi ro và điều kiện đo được.
+A change gate is not a pro-forma checklist; it must tie directly to risk scenarios and measurable conditions.
 
-### 10.1. Các cổng thường gặp
+### 10.1. Common gates
 
-| Gate | Nội dung kiểm tra | Bằng chứng phù hợp |
+| Gate | Verification content | Appropriate evidence |
 |---|---|---|
-| **G1: Scope & impact** | Tài sản, người dùng, môi trường, dependency và trust boundary đủ rõ | Inventory, architecture diff, blast-radius review |
-| **G2: Risk & ownership** | Kịch bản rủi ro, mức tác động, phương án xử lý, owner và người duyệt | Risk assessment, change approval, exception link |
-| **G3: Security requirements** | Control trọng yếu có tiêu chí nghiệm thu sau thay đổi | Mapping requirement–control–test |
-| **G4: Test readiness** | Positive/negative, regression, integration và security tests phù hợp | Kết quả CI, test plan, vulnerability/security review |
-| **G5: Deployment integrity** | Artifact đáng tin, version, quyền triển khai và supply-chain controls | Build provenance, image digest, change authorization |
-| **G6: Rollout/rollback** | Cơ chế giảm blast radius, điều kiện dừng và đường phục hồi đã được thử | Rehearsal, runbook, canary/rollback decision |
-| **G7: Observability** | Có chỉ số nghiệp vụ và an ninh để phát hiện lệch mục tiêu | Synthetic tests, SIEM events, monitoring coverage |
-| **G8: Post-change verification** | Bằng chứng chứng minh hệ thống thật đang đạt tiêu chí | Runtime config, tests, logs, reviewer sign-off |
+| **G1: Scope & impact** | Assets, users, environments, dependencies, and trust boundaries clear | Inventory, architecture diff, blast-radius review |
+| **G2: Risk & ownership** | Risk scenarios, impact level, treatment plan, owner, and approvers | Risk assessment, change approval, exception links |
+| **G3: Security requirements** | Critical controls have post-change acceptance criteria | Requirement–control–test mapping |
+| **G4: Test readiness** | Appropriate positive/negative, regression, integration, and security tests | CI results, test plan, vulnerability/security review |
+| **G5: Deployment integrity** | Trusted artifacts, versions, deploy rights, and supply-chain controls | Build provenance, image digest, change authorization |
+| **G6: Rollout/rollback** | Blast-radius reduction mechanisms, stop conditions, and tested recovery paths | Rehearsal, runbook, canary/rollback decision |
+| **G7: Observability** | Business and security metrics available to detect target deviation | Synthetic tests, SIEM events, monitoring coverage |
+| **G8: Post-change verification** | Evidence proving the live system meets criteria | Runtime config, tests, logs, reviewer sign-off |
 
-Các gate có thể được tự động hóa một phần trong CI/CD và change workflow, nhưng phải có cơ chế xem xét trường hợp **tool không bao phủ đúng phạm vi**. Một cổng “SAST xanh” chưa chứng minh an toàn IAM, data migration hoặc khả năng phục hồi.
+Gates can be partially automated in CI/CD and change workflows, provided there is a mechanism to handle cases where **tools do not cover the right scope**. A "green SAST" gate does not prove IAM security, data migration safety, or recoverability.
 
-### 10.2. Điều kiện chặn trọng yếu
+### 10.2. Critical blocking conditions
 
-Với change rủi ro cao, một số điều kiện nên là **bắt buộc** theo chính sách tổ chức. Ví dụ:
+For high-risk changes, certain conditions should be **mandatory** per organizational policy. Examples:
 
-- Không có phương án khôi phục dữ liệu chấp nhận được khi thay đổi có khả năng ghi đè dữ liệu không đảo ngược.
-- Không chứng minh được người/role triển khai có quyền phù hợp hoặc không có phê duyệt cần thiết.
-- Thiếu phép thử xác thực/phân quyền cho thay đổi đi qua trust boundary.
-- Monitoring không đủ để phát hiện trạng thái lỗi vốn là tiền đề của rollback.
-- Một backup hoặc đường phục hồi bắt buộc chưa từng được restore thử ở điều kiện phù hợp.
+- No acceptable data recovery plan when a change could irreversibly overwrite data.
+- Inability to verify the deploying person/role holds proper rights or lacks required approval.
+- Missing authentication/authorization checks for a change crossing a trust boundary.
+- Insufficient monitoring to detect failure states that serve as rollback triggers.
+- A mandatory backup or recovery path has never been restore-tested under relevant conditions.
 
-Không nên “bù điểm” bằng hàng chục test giao diện PASS khi một gate bảo vệ dữ liệu trọng yếu đang FAIL.
+Do not "compensate" with dozens of passing UI tests while a critical data-protection gate is FAILING.
 
-## 11. Threat modeling ở phạm vi thay đổi
+## 11. Change-scoped threat modeling
 
-Không nhất thiết làm lại toàn bộ threat model cho mỗi commit. Tuy nhiên change đáng kể cần **delta threat modeling**: so trạng thái trước và sau để tìm các attack path, trust boundary và security assumptions mới hoặc bị thay đổi.
+Redoing the full threat model for every commit is unnecessary. However, significant changes need **delta threat modeling**: comparing before and after states to uncover new or altered attack paths, trust boundaries, and security assumptions.
 
-Một quy trình rút gọn:
+An abridged workflow:
 
-1. Vẽ data flow trước/sau cho thành phần thay đổi.
-2. Nhận diện principal, role, resource, dữ liệu nhạy cảm và trust boundaries mới.
-3. Tìm abuse cases: ai có thể gọi API, tạo dữ liệu, sửa tham số, lạm dụng quyền, làm sai log?
-4. Xét lỗi vô tình: cấu hình trôi, timeout, retry, migration lỗi, thiếu backup.
-5. Kiểm tra control gắn với từng đường: authn, authz, validation, encryption, integrity, logging, detection, DR.
-6. Chuyển các threat quan trọng thành **test hoặc acceptance criteria**, có owner.
-7. Ghi những threat ngoài phạm vi và quyết định residual risk.
+1. Draw before/after data flows for the changing components.
+2. Identify principals, roles, resources, sensitive data, and new trust boundaries.
+3. Find abuse cases: who can call APIs, create data, tamper with parameters, abuse privileges, or corrupt logs?
+4. Examine inadvertent faults: config drift, timeouts, retries, failed migrations, missing backups.
+5. Check controls along each path: authn, authz, validation, encryption, integrity, logging, detection, DR.
+6. Convert critical threats into **tests or acceptance criteria** with owners.
+7. Document out-of-scope threats and residual risk decisions.
 
-Ví dụ đổi từ lưu file riêng theo tenant sang shared object storage:
+Example of moving from per-tenant dedicated file storage to shared object storage:
 
-| Câu hỏi | Trước | Sau |
+| Question | Before | After |
 |---|---|---|
-| Ranh giới dữ liệu | Storage riêng theo tenant | Dùng chung bucket và path prefix |
-| Authorization | Bucket/role riêng | Policy theo tenant và object prefix |
-| Nguy cơ mới | Sai quyền trên một tenant | Một policy lỗi có thể lộ nhiều tenant |
-| Test cần thêm | Đọc/ghi trong tenant | Cross-tenant object access, signed URL, listing, backup |
-| Evidence | Config IAM và test cũ | Config diff, policy evaluation, negative tests, logs mới |
+| Data boundary | Dedicated storage per tenant | Shared bucket and path prefixes |
+| Authorization | Dedicated bucket/role | Policy per tenant and object prefix |
+| New danger | Misconfigured permission on one tenant | One faulty policy can expose multiple tenants |
+| Tests to add | Read/write within tenant | Cross-tenant object access, signed URLs, listing, backups |
+| Evidence | Old IAM config and tests | Config diff, policy evaluation, negative tests, new logs |
 
-Thay đổi giúp tiết kiệm tài nguyên nhưng làm tăng blast radius có thể vẫn được chấp nhận nếu control và mức rủi ro còn lại được chứng minh phù hợp. **Đánh giá rủi ro không đồng nghĩa luôn từ chối thay đổi.**
+A change that saves resources yet increases blast radius can still be accepted if controls and residual risk are proven acceptable. **Risk assessment does not equate to always rejecting changes.**
 
-## 12. Kiểm thử trước thay đổi: kiểm tra những gì?
+## 12. Pre-change testing: what to verify?
 
-Bộ test nên bắt nguồn từ **các failure scenarios đã xác định**, không chỉ từ chức năng mới.
+Test suites should derive from **identified failure scenarios**, not solely from new features.
 
-### 12.1. Functional và regression
+### 12.1. Functional and regression
 
-- Luồng nghiệp vụ chính và dữ liệu vào/ra ở điều kiện bình thường.
-- Trường hợp biên, retry, timeout, idempotency, batch job và async event.
-- Backward compatibility với client và service phiên bản cũ.
-- Performance/load của các luồng có thể tăng đáng kể.
-- Failover và phục hồi khi thay đổi dependency, network hoặc storage.
+- Core business flows and input/output data under normal conditions.
+- Edge cases, retries, timeouts, idempotency, batch jobs, and async events.
+- Backward compatibility with older clients and service versions.
+- Performance/load on flows expected to grow significantly.
+- Failover and recovery when dependencies, networking, or storage change.
 
 ### 12.2. Security tests
 
-- **Authentication:** token signature, expiry, audience, MFA và các kênh khẩn cấp khi liên quan.
-- **Authorization:** quyền trên object/tenant, role đặc biệt, policy inheritance, đường bypass.
-- **Data protection:** TLS, mã hóa at rest, key/secret access, dữ liệu trong log.
-- **Supply chain:** build integrity, package source, dependency vulnerability và quyền của pipeline.
-- **Logging/detection:** test event đi từ nguồn đến SIEM, alert phát khi điều kiện được giả lập an toàn.
-- **Configuration drift:** policy thực tế so với baseline, security defaults có còn hiệu lực?
+- **Authentication:** token signatures, expiry, audience, MFA, and emergency channels where relevant.
+- **Authorization:** object/tenant permissions, privileged roles, policy inheritance, bypass paths.
+- **Data protection:** TLS, encryption at rest, key/secret access, data in logs.
+- **Supply chain:** build integrity, package sources, dependency vulnerabilities, and pipeline permissions.
+- **Logging/detection:** test events traveling from source to SIEM, alerts firing under safe simulation.
+- **Configuration drift:** effective policies vs. baseline; do security defaults remain enforced?
 - **Operational security:** credential rotation, break-glass, incident response, backup/DR.
 
-### 12.3. Negative tests và positive tests
+### 12.3. Negative tests and positive tests
 
-Một security fix đổi policy IAM cần **negative tests** để xác minh tài khoản ngoài quyền không truy cập được, nhưng cũng cần **positive tests** để xác nhận service đúng quyền vẫn hoạt động. Nếu tất cả request đều bị từ chối, có thể đã giảm một nguy cơ truy cập trái quyền nhưng làm hỏng nghiệp vụ.
+A security fix altering an IAM policy needs **negative tests** to verify unauthorized accounts cannot gain access, as well as **positive tests** to confirm legitimately authorized services keep working. Rejecting every request may eliminate unauthorized access risk while breaking business operations.
 
-Đối với thay đổi production nhạy cảm, nên dùng tài khoản và dữ liệu thử được phê duyệt, môi trường đại diện và những phương pháp xác minh không gây hại. Không thực hiện thử nghiệm tấn công phá hoại hoặc migration dữ liệu thật khi chưa có phê duyệt, giới hạn và cơ chế khôi phục.
+For sensitive production changes, use approved test accounts/data, representative environments, and non-destructive verification methods. Do not run destructive attack tests or live data migrations without approval, bounds, and recovery mechanisms.
 
-## 13. Rollout an toàn: giảm blast radius trong khi triển khai
+## 13. Safe rollout: reducing blast radius during deployment
 
-Chiến lược rollout có thể giảm xác suất và tác động của lỗi, nhưng không loại bỏ nghĩa vụ xác minh.
+Rollout strategies reduce the probability and impact of faults, yet do not eliminate the duty to verify.
 
-| Chiến lược | Ưu điểm | Điểm cần chú ý |
+| Strategy | Benefits | Watchouts |
 |---|---|---|
-| **Canary** | Thử với tỷ lệ traffic hoặc số instance nhỏ | Canary phải đại diện; không nên chỉ dùng user ít quyền nếu rủi ro ở admin |
-| **Blue–green** | Có hai môi trường để chuyển traffic | State/data migration và dependency dùng chung vẫn có thể không rollback |
-| **Rolling deployment** | Giảm gián đoạn, triển khai từng instance | Tương thích giữa version cũ/mới, queue, session và cache |
-| **Feature flag** | Tắt chức năng mới khi có lỗi | Flag phải có chủ sở hữu, quyền, trạng thái nhất quán và không tạo đường bypass |
-| **Region/account staged rollout** | Hạn chế ảnh hưởng theo vùng/tài khoản | Rủi ro lệch cấu hình hoặc failover sang vùng chưa tương thích |
-| **Shadow/dry-run** | Quan sát behavior trước khi thực thi toàn bộ | Không được ghi dữ liệu nhạy cảm hoặc tạo side effect ngoài ý muốn |
+| **Canary** | Tests with small traffic share or few instances | Canary must be representative; don't test only low-privilege users if risk is in admin flows |
+| **Blue–green** | Two environments for traffic switching | State/data migrations and shared dependencies still may not roll back |
+| **Rolling deployment** | Reduces downtime, updates instance by instance | Compatibility across old/new versions, queues, sessions, and caches |
+| **Feature flag** | Turns off new functionality on error | Flags need owners, permissions, consistent state, and no bypass paths |
+| **Region/account staged rollout** | Limits impact by region/account | Risk of config skew or failing over to an incompatible region |
+| **Shadow/dry-run** | Observes behavior before full execution | Must not write sensitive data or cause unintended side effects |
 
-Một canary báo “không lỗi HTTP” chưa đủ nếu thay đổi làm sai kết quả giao dịch, lộ dữ liệu trong log hoặc bỏ kiểm tra authorization. **Guardrails phải đo thuộc tính có thể bị ảnh hưởng**, gồm cả tín hiệu bảo mật.
+A canary reporting "no HTTP errors" is insufficient if the change corrupts transactions, leaks data into logs, or skips authorization checks. **Guardrails must measure properties that could be affected**, including security signals.
 
-### 13.1. Guardrails theo kịch bản
+### 13.1. Scenario-based guardrails
 
-Ví dụ đổi authorization policy:
+Example of changing an authorization policy:
 
 ~~~text
 Pre-change:
-  - Baseline allowed/denied requests theo role và tenant.
+  - Baseline allowed/denied requests by role and tenant.
   - Baseline login failures, privilege events, latency.
-  - Xác minh log từ mọi account liên quan đến SIEM.
+  - Verify logs from all relevant accounts reach SIEM.
 
 During canary:
-  - Negative test từ tenant sai phải bị từ chối, không lộ object data.
-  - Positive test của user hợp lệ phải thành công.
-  - Tăng 5xx/4xx bất thường vượt ngưỡng được duyệt => điều tra/dừng.
-  - IAM changes và policy denials phải được ghi log.
+  - Negative test from wrong tenant must be denied without leaking object data.
+  - Positive test for valid user must succeed.
+  - Abnormal 5xx/4xx spike above approved threshold => investigate/halt.
+  - IAM changes and policy denials must be logged.
 
 Before full rollout:
-  - Kết quả canary phù hợp criteria, không có blocker.
-  - Người được ủy quyền xác nhận tiếp tục.
+  - Canary results meet criteria with no blockers.
+  - Authorized person confirms continuation.
 
 After rollout:
-  - Runtime policy/version ở tất cả tài sản thuộc scope được xác nhận.
-  - Repeat security tests và giám sát cửa sổ đủ đại diện.
+  - Runtime policy/version confirmed across all in-scope assets.
+  - Repeat security tests and monitor across a sufficiently representative window.
 ~~~
 
-Ngưỡng, thời gian chờ và tiêu chí dừng phải được phê duyệt cho hệ thống cụ thể; không có một tỷ lệ canary hoặc một ngưỡng 5xx phù hợp với mọi dịch vụ.
+Thresholds, wait times, and stop criteria must be approved for the specific system; no single canary percentage or 5xx threshold fits every service.
 
-## 14. Rollback có thể thất bại: phải đánh giá rủi ro của chính rollback
+## 14. Rollback can fail: assess the risk of rollback itself
 
-**Rollback** không phải luôn là đường về trạng thái an toàn. Một số thay đổi gây tác động không đảo ngược hoặc tạo trạng thái hỗn hợp.
+**Rollback** is not always a path back to safety. Some changes cause irreversible effects or create mixed states.
 
-### 14.1. Các vấn đề điển hình
+### 14.1. Typical issues
 
-- **Schema/data migration:** release cũ không đọc được schema mới; rollback code nhưng data đã biến đổi.
-- **Key rotation:** backup hoặc token cũ không được giải mã/xác minh nếu key version cũ bị vô hiệu quá sớm.
-- **IAM tightening:** rollback mở lại quyền không an toàn; hoặc khóa nhầm tài khoản dùng thực hiện rollback.
-- **Network/DR:** chuyển primary qua lại có thể gây split-brain, trùng ghi hoặc mất dữ liệu.
-- **Feature flag:** tắt UI không xóa dữ liệu đã được tạo bởi feature.
-- **Third-party API:** provider đổi trạng thái, khách hàng không thể tự khôi phục endpoint cũ.
+- **Schema/data migration:** old release cannot read the new schema; code rolls back while data stays transformed.
+- **Key rotation:** backups or old tokens fail decryption/verification if old key versions are disabled prematurely.
+- **IAM tightening:** rollback reopens insecure privileges; or locks out the account needed to execute rollback.
+- **Network/DR:** flipping primary back and forth can trigger split-brain, duplicate writes, or data loss.
+- **Feature flag:** turning off UI does not delete data already created by the feature.
+- **Third-party API:** provider changed state; customer cannot unilaterally restore the old endpoint.
 
-Cần thiết kế:
+Must design:
 
-1. **Điểm khôi phục** và bản backup đã thử với dữ liệu đại diện.
-2. **Compatibility window** giữa version cũ và mới; khi cần dùng expand–migrate–contract.
-3. **Forward-fix strategy** nếu không thể quay lại an toàn.
-4. **Decision authority** và điều kiện dừng/downgrade/cô lập.
-5. **Data reconciliation** sau rollback/forward fix.
-6. **Audit trail** của quyết định và các thao tác.
+1. **Recovery points** and backups tested with representative data.
+2. **Compatibility window** between old and new versions; use expand–migrate–contract when warranted.
+3. **Forward-fix strategy** if safe return is impossible.
+4. **Decision authority** and stop/downgrade/isolation conditions.
+5. **Data reconciliation** after rollback/forward fix.
+6. **Audit trail** of decisions and actions.
 
-Đối với hành động ảnh hưởng dữ liệu, không nên chỉ kiểm tra “service starts” sau rollback; phải kiểm tra **tính toàn vẹn và nghiệp vụ**.
+For data-impacting actions, do not merely check "service starts" after rollback; verify **integrity and business correctness**.
 
-### 14.2. Rollback vs forward fix
+### 14.2. Rollback vs. forward fix
 
-| Tình huống | Rollback có phù hợp? | Tiêu chí cần xác minh |
+| Scenario | Is rollback suitable? | Criteria to verify |
 |---|---|---|
-| UI bug không thay data contract | Có thể dễ | Route/version/behavior cũ hoạt động |
-| Network policy khiến API timeout | Có thể, nếu còn đường quản trị | Network exposure không mở quá quyền, logs và traffic ổn |
-| Migration dữ liệu không đảo ngược | Có thể không | Restore/reconciliation, kết quả dữ liệu, nghiệp vụ |
-| Lộ credential | Quay lại secret cũ có thể nguy hiểm | Rotation, revoke, session invalidation, monitoring |
-| Security patch fix CVE | Rollback có thể mở lại lỗ hổng | Risk decision, containment, phương án forward fix |
+| UI bug not changing data contract | Likely easy | Old routes/version/behavior work |
+| Network policy causing API timeouts | Possible, if admin path remains | Network exposure does not over-grant; logs and traffic stable |
+| Irreversible data migration | Likely no | Restore/reconciliation, data results, business functions |
+| Exposed credential | Reverting to old secret can be dangerous | Rotation, revocation, session invalidation, monitoring |
+| Security patch fixing CVE | Rollback may reopen vulnerability | Risk decision, containment, forward-fix plan |
 
-Một kế hoạch rollback đáng tin cần **được kiểm tra** và chỉ rõ điều kiện mà rollback bị cấm hoặc cần phê duyệt riêng.
+A reliable rollback plan must **be tested** and explicitly state conditions under which rollback is prohibited or requires special approval.
 
-## 15. Emergency change và security assurance trong áp lực thời gian
+## 15. Emergency changes and security assurance under time pressure
 
-Khi đang có incident nghiêm trọng, tổ chức có thể phải thay cấu hình nhanh để giảm thiệt hại. Tuy nhiên quy trình khẩn cấp cần giữ những yếu tố tối thiểu:
+During a severe incident, an organization may need rapid configuration changes to limit damage. Still, emergency processes must retain essential elements:
 
-- Người có thẩm quyền kích hoạt emergency change và người làm, được ghi nhận.
-- Phạm vi, mục tiêu và hành động dự kiến; giới hạn quyền khi thao tác.
-- Các kịch bản rủi ro trọng yếu và biện pháp giảm thiểu nhanh.
-- Test quan trọng nhất trước khi làm nếu khả thi, ví dụ xác nhận tài khoản vận hành vẫn truy cập được.
-- Kế hoạch thông báo, giám sát và điều kiện rollback/containment.
-- Ghi log, thời điểm, phiên bản, thao tác thực tế và người phê duyệt.
-- **Post-change review** và bổ sung evidence sau khi tình huống đã ổn định.
-- CAP để xử lý các sai khác tạm và quyền/cổng mở khẩn cấp.
+- Authorized activator and executor of the emergency change, recorded.
+- Scope, objective, and planned actions; privilege limits during execution.
+- Critical risk scenarios and rapid mitigations.
+- Most crucial pre-checks if feasible, e.g., confirming operational accounts retain access.
+- Notification, monitoring, and rollback/containment conditions.
+- Logging of timestamps, versions, actual actions, and approvers.
+- **Post-change review** and supplemental evidence once stabilized.
+- CAP to address temporary deviations and emergency ports/permissions opened.
 
-Ví dụ emergency block một domain có dấu hiệu độc hại phải cân nhắc tính đúng của indicator, ảnh hưởng đến dependency hợp lệ và khả năng rollback. Emergency không tự nghĩa là được phép vô hiệu logging hoặc bỏ mọi phân tách nhiệm vụ.
+For example, emergency blocking of a malicious-looking domain must weigh indicator accuracy, impact on legitimate dependencies, and rollback feasibility. Emergency never automatically permits disabling logging or dropping all separation of duties.
 
-Nếu một biện pháp khẩn cấp tạo ngoại lệ đối với security baseline, quản lý ngoại lệ theo phạm vi, thời gian, quyền phê duyệt và điều kiện kết thúc được tổ chức cho phép. **Không dùng nhãn emergency để hợp thức hóa mọi thay đổi lâu dài.**
+If an emergency measure introduces an exception to the security baseline, manage the exception by scope, duration, approval authority, and closure conditions permitted by the organization. **Never use the emergency label to legitimize permanent changes.**
 
-## 16. Post-change verification: điều gì mới được tính là hoàn tất?
+## 16. Post-change verification: what actually counts as complete?
 
-Quá trình triển khai thành công về mặt công cụ chỉ là một bằng chứng. Trước khi kết luận change thành công, cần xác minh:
+Tool-level deployment success is only one piece of evidence. Before concluding a change succeeded, verify:
 
-1. **Đúng artifact/config:** đối chiếu commit, image digest, policy version, runtime instance/region/account.
-2. **Đúng phạm vi:** không có instance canary hoặc vùng dự phòng còn bản không tương thích.
-3. **Chức năng:** luồng nghiệp vụ chính, tích hợp và data contract hoạt động theo tiêu chí.
-4. **Bảo mật:** IAM, authn/authz, network, encryption, keys, secrets, audit logging và monitoring không suy giảm ngoài các ngoại lệ được duyệt.
-5. **Data integrity:** số bản ghi, checksum/đối soát, queue, transaction side effects, dữ liệu không trùng/mất.
-6. **Hiệu năng/availability:** latency, error rate, throughput, backlog và khả năng phục hồi phù hợp.
-7. **Regression:** negative và positive tests cho các control bị ảnh hưởng.
-8. **Residual risk:** vấn đề còn tồn tại được ghi, owner và thời hạn; nếu cần approval, phải có trước khi tuyên bố chấp nhận.
-9. **Sign-off:** reviewer có năng lực và quyền phù hợp kết luận theo phạm vi.
-10. **Follow-up:** tiếp tục quan sát ở cửa sổ phù hợp, có trigger đánh giá lại.
+1. **Right artifact/config:** match commit, image digest, policy version, runtime instance/region/account.
+2. **Right scope:** no canary instance or standby region left on an incompatible version.
+3. **Functionality:** core business flows, integrations, and data contracts operate per criteria.
+4. **Security:** IAM, authn/authz, network, encryption, keys, secrets, audit logging, and monitoring show no degradation beyond approved exceptions.
+5. **Data integrity:** record counts, checksums/reconciliation, queues, transaction side effects, no duplicate/lost data.
+6. **Performance/availability:** latency, error rate, throughput, backlog, and recoverability are appropriate.
+7. **Regression:** negative and positive tests for impacted controls.
+8. **Residual risk:** remaining issues documented with owner and deadline; if approval is needed, obtain it before declaring acceptance.
+9. **Sign-off:** competent reviewer with appropriate authority concludes per scope.
+10. **Follow-up:** continue monitoring across an appropriate window with re-evaluation triggers.
 
-Không nhất thiết tất cả change phải được thử bằng cùng số lượng phép kiểm tra; **bộ kiểm tra phải phù hợp với rủi ro và loại thay đổi**. Một điều chỉnh nhãn giao diện không cần full DR drill nếu không ảnh hưởng recovery, nhưng thay KMS hoặc backup policy có thể cần thử restore, không chỉ smoke test UI.
+Not every change needs the exact same number of checks; **test suites must match risk and change type**. Adjusting a UI label does not require a full DR drill if recovery is unaffected, whereas changing KMS or backup policies may require restore testing rather than just UI smoke tests.
 
-### 16.1. Phân biệt các trạng thái
+### 16.1. Distinguishing statuses
 
-| Trạng thái | Có thể khẳng định | Chưa thể khẳng định |
+| Status | What can be asserted | What cannot yet be asserted |
 |---|---|---|
-| **PLANNED / APPROVED** | Kế hoạch được xem xét/phê duyệt | Thay đổi đã chạy đúng |
-| **IMPLEMENTED** | Thao tác triển khai đã thực hiện | Hệ thống đáp ứng criteria mới |
-| **TECHNICALLY VALIDATED** | Kiểm thử thành phần hoặc artifact đạt | End-to-end và vận hành trong mọi scope |
-| **POST-CHANGE VERIFIED** | Bộ tiêu chí đã duyệt đạt trong phạm vi và thời điểm | Mọi kịch bản chưa thử đều an toàn |
-| **PARTIALLY VERIFIED** | Một phần scope/test đạt | Toàn bộ thay đổi đạt |
-| **NOT DEMONSTRATED** | Chưa đủ bằng chứng | Không tự kết luận lỗi không tồn tại |
-| **FAILED / ROLLED BACK** | Có tiêu chí không đạt hoặc quyết định khôi phục | Rollback đã giải quyết mọi side effect nếu chưa kiểm tra |
+| **PLANNED / APPROVED** | Plan reviewed/approved | Change already works correctly |
+| **IMPLEMENTED** | Deployment actions executed | System meets new criteria |
+| **TECHNICALLY VALIDATED** | Component or artifact tests pass | End-to-end and operational across all scope |
+| **POST-CHANGE VERIFIED** | Approved criteria met within scope and point in time | All untested scenarios are safe |
+| **PARTIALLY VERIFIED** | Part of scope/tests passed | Entire change passes |
+| **NOT DEMONSTRATED** | Insufficient evidence | Cannot assume defects do not exist |
+| **FAILED / ROLLED BACK** | Criteria unmet or recovery decided | Rollback resolved all side effects if untested |
 
-Một change có thể “deployment successful” nhưng “security verification failed”. Hai kết luận nên tồn tại riêng để tránh số liệu đẹp nhưng thực tế không đảm bảo.
+A change can be "deployment successful" yet "security verification failed." Keep both conclusions separate to avoid rosy metrics masking weak assurance.
 
-## 17. Evidence và truy vết trong change assurance
+## 17. Evidence and traceability in change assurance
 
-Bộ bằng chứng tốt nối từ yêu cầu tới quyết định:
+A solid evidence bundle connects requirements to decisions:
 
 ~~~text
 Risk / Security objective
@@ -489,29 +489,29 @@ Post-change security / functional / data verification
           ↓
 Risk decision / assurance conclusion
           ↓
-Monitoring, incident/finding, CAP và review
+Monitoring, incident/finding, CAP and review
 ~~~
 
-Một **change assurance record** nên có:
+A **change assurance record** should contain:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Change ID, version | Mã duy nhất, lịch sử phiên bản |
-| Requested goal & business owner | Tại sao cần thay đổi và ai sở hữu kết quả |
-| Asset/tenant/region/role inventory | Phạm vi thực |
-| Baseline | Cấu hình, controls, chỉ số và bản trước thay đổi |
-| Risk scenarios | Sự kiện bất lợi, khả năng/tác động, uncertainty |
-| Requirements & acceptance | Tiêu chí chức năng, bảo mật, availability/data |
+| Change ID, version | Unique identifier, version history |
+| Requested goal & business owner | Why change is needed and who owns the outcome |
+| Asset/tenant/region/role inventory | Actual scope |
+| Baseline | Pre-change configuration, controls, metrics, and versions |
+| Risk scenarios | Adverse events, likelihood/impact, uncertainties |
+| Requirements & acceptance | Functional, security, availability/data criteria |
 | Planned controls | Tests, rollout, guardrails, rollback/forward fix |
-| Approvals and exceptions | Ai phê duyệt, ngoại lệ nào, thời hạn |
+| Approvals and exceptions | Who approved, which exceptions, expiry |
 | Build/deploy evidence | Commit, artifact, image digest, environment, timestamp |
-| Verification | Test ID, expected/actual, kết quả, source evidence |
+| Verification | Test ID, expected/actual, outcome, evidence source |
 | Decision & reviewer | GO/NO-GO, post-change acceptance, residual risk |
-| Follow-up triggers | Monitoring, audit finding, incident, thay đổi mới |
+| Follow-up triggers | Monitoring, audit findings, incidents, new changes |
 
-### 17.1. Mẫu YAML minh họa
+### 17.1. Illustrative YAML template
 
-Các dữ liệu và đường dẫn dưới đây là **giả định**, không phải approval hoặc test có thật.
+Data and paths below are **hypothetical**, not real approvals or tests.
 
 ~~~yaml
 change_assurance:
@@ -579,17 +579,17 @@ change_assurance:
       - "material-authentication-incident"
 ~~~
 
-Mẫu cố ý dùng PENDING/NOT_DEMONSTRATED để minh họa rằng **chưa có bằng chứng thì không thể tự đánh dấu PASS**. Một file YAML có trường “approved” chỉ là dữ liệu được khai báo; phải có liên kết tới phê duyệt thực tế và đúng thẩm quyền.
+The template intentionally uses PENDING/NOT_DEMONSTRATED to illustrate that **without evidence, PASS cannot be self-assigned**. A YAML file with an "approved" field is only declared data; it must link to real, properly authorized approvals.
 
-Evidence nhạy cảm về host, quyền IAM, khóa, network hoặc dữ liệu khách hàng nên được lưu trong kho hạn chế truy cập, có version, integrity control và audit trail. Báo cáo nên tham chiếu ID thay vì sao chép secrets vào tài liệu phát hành rộng.
+Sensitive evidence regarding hosts, IAM rights, keys, networks, or customer data should be stored in a restricted-access vault with versioning, integrity controls, and an audit trail. Reports should reference IDs rather than copying secrets into broadly shared documents.
 
-## 18. Case study A: thay đổi IAM policy cho dịch vụ thanh toán
+## 18. Case study A: changing IAM policy for a payment service
 
-Đây là **tình huống giả định để học**.
+This is a **hypothetical scenario for learning**.
 
-### 18.1. Đề xuất thay đổi
+### 18.1. Proposed change
 
-Dịch vụ checkout cần thêm quyền đọc một secret mới để kết nối payment processor. Đội triển khai định thay role hiện tại bằng một policy có quyền rộng hơn để kịp release:
+The checkout service needs read permission on a new secret to connect to a payment processor. The implementation team plans to replace the current role with a broader policy to make the release deadline:
 
 ~~~text
 Before:
@@ -602,222 +602,222 @@ Reason given:
   "Simplifies configuration and avoids permission errors."
 ~~~
 
-**Rủi ro:** nếu checkout service bị chiếm quyền hoặc workflow tạo role sai, attacker có thể đọc secrets của nhiều dịch vụ không liên quan. Thay đổi làm tăng **blast radius**, vượt least privilege và có thể không phù hợp yêu cầu kiểm soát access.
+**Risk:** if the checkout service is compromised or a workflow misconfigures the role, an attacker can read secrets belonging to unrelated services. The change increases **blast radius**, violates least privilege, and may fail access-control requirements.
 
-### 18.2. Risk assessment và alternative design
+### 18.2. Risk assessment and alternative design
 
-| Phương án | Lợi ích | Rủi ro/giới hạn |
+| Option | Benefits | Risks/limitations |
 |---|---|---|
-| Policy cho toàn cloud account | Dễ triển khai ngay | Blast radius lớn; khó chấp nhận nếu không có căn cứ |
-| Policy cho chính xác secret cần đọc | Least privilege, giảm tác động | Cần quản lý version/ARN và deployment cẩn thận |
-| Secret broker chuyên dụng | Tách quyền và giám sát tập trung | Phức tạp thêm, cần đánh giá availability và trust |
-| Tạm cấp quyền rộng với ngoại lệ | Có thể giảm delay | Vẫn phải đánh giá rủi ro, quyền duyệt, hạn và compensating controls; không mặc định hợp lệ |
+| Account-wide policy | Easy to deploy immediately | Large blast radius; hard to justify without strong grounds |
+| Policy scoped to exact required secret | Least privilege, minimizes impact | Requires careful version/ARN management and deployment |
+| Dedicated secret broker | Separates permissions and centralizes monitoring | Added complexity; must assess availability and trust |
+| Temporary broad access with exception | Can reduce delay | Still requires risk review, approval authority, expiry, and compensating controls; not valid by default |
 
-Nhóm chọn phương án **giới hạn đúng secret**. Security requirements ghi: role chỉ được đọc secret thuộc phạm vi chức năng checkout và mọi thay đổi quyền được audit.
+The team chooses **scoping to the exact secret**. Security requirements state: the role may only read secrets within the checkout functional scope and all permission changes are audited.
 
-### 18.3. Gates và kiểm thử
+### 18.3. Gates and testing
 
-1. Kiểm tra IAM policy diff và quyền kế thừa của role; không có quyền đọc wildcard ngoài scope.
-2. Chạy policy evaluation bằng principal của checkout và secret hợp lệ.
-3. **Positive test:** checkout đọc được secret được cấp quyền và thực hiện giao dịch thử.
-4. **Negative test:** checkout không đọc được secret thử thuộc dịch vụ khác.
-5. Xác minh log đọc secret và thay policy được thu thập.
-6. Đối chiếu role policy trên account/region production sau rollout.
-7. Kiểm tra rollback không tái cấp wildcard hay làm mất khả năng xử lý giao dịch.
-8. Ghi evidence và người phê duyệt.
+1. Inspect the IAM policy diff and inherited permissions of the role; no out-of-scope wildcard reads.
+2. Run policy evaluation using the checkout principal and valid secret.
+3. **Positive test:** checkout reads the authorized secret and completes a test transaction.
+4. **Negative test:** checkout cannot read a test secret belonging to another service.
+5. Verify secret read logs and policy change logs are collected.
+6. Reconcile role policies across production accounts/regions post-rollout.
+7. Verify rollback does not re-grant wildcards or break transaction processing.
+8. Record evidence and approver.
 
-Nếu mọi kiểm tra đạt, có cơ sở đánh giá thay đổi phù hợp trong scope. Nếu chỉ có policy diff nhưng chưa có runtime test, có thể ghi **implementation reviewed; operating behavior not demonstrated**.
+If all checks pass, there is basis to judge the change suitable within scope. If only a policy diff exists without runtime tests, record **implementation reviewed; operating behavior not demonstrated**.
 
-### 18.4. Kịch bản xảy ra sai lệch trong canary
+### 18.4. Deviation scenario during canary
 
-Giả sử canary xuất hiện lỗi: dịch vụ vẫn không đọc được secret dù policy đã đổi. Đội điều tra thấy KMS policy của khóa dùng mã hóa secret chưa cấp quyền giải mã cho checkout role. Khi ấy **không nên nới quyền đọc secret lên toàn account** để chữa triệu chứng.
+Suppose canary hits an error: the service still cannot read the secret despite the policy update. Investigation reveals the KMS policy for the key encrypting the secret has not granted decrypt access to the checkout role. In that situation, **do not widen secret-read permissions to the whole account** to treat the symptom.
 
-Cần đánh giá đúng dependency IAM–KMS, bổ sung kiểm thử quyền tối thiểu trên KMS key và cập nhật threat/risk assessment. Đây là ví dụ về việc **điều kiện tưởng nhỏ ở một lớp có thể tác động các control khác**.
+Properly assess the IAM–KMS dependency, add least-privilege tests on the KMS key, and update the threat/risk assessment. This illustrates how **a seemingly small condition at one layer can impact other controls**.
 
-## 19. Case study B: schema migration và tính toàn vẹn dữ liệu
+## 19. Case study B: schema migration and data integrity
 
-Một nhóm cần thay đổi cấu trúc bảng đơn hàng từ cột trạng thái chuỗi sang mã chuẩn hóa, đồng thời cập nhật API. Tính toàn vẹn và khả dụng là mục tiêu trọng yếu.
+A team needs to migrate the orders table from a string status column to standardized codes while updating the API. Integrity and availability are core objectives.
 
 ### 19.1. Failure scenarios
 
-- Migration map sai một giá trị trạng thái, khiến đơn hàng “đã hoàn tất” bị phân loại “chưa thanh toán”.
-- Worker phiên bản cũ và mới ghi cùng bản ghi theo hai schema khác nhau.
-- Re-run migration tạo sự kiện thanh toán trùng hoặc thay đổi dữ liệu đã đối soát.
-- Rollback code nhưng dữ liệu đã được chuyển đổi không đảo ngược.
-- Backup trước migration tồn tại nhưng chưa thử restore/đối chiếu.
-- Audit logging của thay đổi dữ liệu không được duy trì khi chạy migration.
+- Migration mis-maps a status value, turning "completed" orders into "unpaid."
+- Old and new workers write the same record under two different schemas.
+- Re-running the migration emits duplicate payment events or alters reconciled data.
+- Code rolls back while migrated data cannot be reversed.
+- Pre-migration backup exists yet has never been restore-tested/reconciled.
+- Audit logging of data changes is not preserved during migration.
 
-### 19.2. Điều kiện GO/NO-GO
+### 19.2. GO/NO-GO conditions
 
-| Gate | Tiêu chí |
+| Gate | Criteria |
 |---|---|
-| Migration design | Có mapping rõ, idempotency, giới hạn tài nguyên, thứ tự triển khai |
-| Data backup/recovery | Có restore point phù hợp và đã thử recovery theo rủi ro |
-| Rehearsal | Đã thử trên dữ liệu có quy mô và phân bố đại diện |
-| Integrity checks | Row count, checksum/đối soát, trạng thái nghiệp vụ cốt lõi đạt |
-| Compatibility | Old/new services phối hợp trong rollout hoặc có cửa sổ cắt chuyển |
-| Monitoring | Có cảnh báo giao dịch trùng, backlog, DB errors và bất thường dữ liệu |
-| Rollback/forward fix | Có quyết định khi không thể đảo ngược dữ liệu, owner và runbook |
-| Approval | Business/data/security owners chấp nhận mức rủi ro theo thẩm quyền |
+| Migration design | Clear mapping, idempotency, resource limits, deployment order |
+| Data backup/recovery | Suitable restore point and recovery tested per risk |
+| Rehearsal | Tested on data with representative scale and distribution |
+| Integrity checks | Row counts, checksums/reconciliation, core business statuses pass |
+| Compatibility | Old/new services coordinate during rollout or use a cutover window |
+| Monitoring | Alerts for duplicate transactions, backlog, DB errors, and data anomalies |
+| Rollback/forward fix | Decision when data is irreversible, owner, and runbook |
+| Approval | Business/data/security owners accept risk level per authority |
 
-Một kế hoạch có thể chọn **expand–migrate–contract**: thêm schema mới tương thích, triển khai ứng dụng đọc được cả hai dạng, chuyển dữ liệu có đối soát, rồi mới loại bỏ dạng cũ khi chứng minh an toàn. Không phải mọi migration phù hợp chiến lược này, nhưng nó minh họa cách giảm rủi ro phiên bản hỗn hợp.
+A plan may choose **expand–migrate–contract**: add compatible new schema, deploy app able to read both forms, migrate data with reconciliation, then remove old form only once proven safe. Not every migration suits this strategy, yet it illustrates reducing mixed-version risk.
 
-### 19.3. Kết quả giả định
+### 19.3. Hypothetical outcome
 
-Ở lần rehearsal đầu, 0,2% bản ghi trạng thái hiếm không được map đúng. Dù 99,8% bản ghi hợp lệ, nếu phần sai nằm ở trạng thái thanh toán quan trọng thì không thể dùng trung bình tỷ lệ để bỏ qua. Cần **NO-GO**, sửa mapping, bổ sung regression tests và xác minh toàn bộ tập liên quan.
+In the first rehearsal, 0.2% of rare status records mis-mapped. Even though 99.8% of records were valid, if the errors hit critical payment statuses, average rates cannot justify ignoring them. **NO-GO** is required—fix the mapping, add regression tests, and verify the entire relevant set.
 
-Sau khi sửa, thử lại với dữ liệu đủ representative, đối soát đúng trạng thái, chứng minh idempotency và khôi phục được, nhóm mới có cơ sở trình phê duyệt. Phân tích phải lưu rõ scope và thời kỳ; một rehearsal thành công không bảo đảm mọi lỗi production đều không tồn tại.
+After fixing, retest on sufficiently representative data, reconcile statuses accurately, prove idempotency and recoverability, and only then seek approval. Analysis must record scope and period; one successful rehearsal does not guarantee zero production defects.
 
-## 20. Change risk liên hệ với audit, exception và remediation
+## 20. How change risk connects to audit, exceptions, and remediation
 
-### 20.1. Với audit và evidence
+### 20.1. With audits and evidence
 
-Audit có thể kiểm tra:
+Audits may verify:
 
-- Thay đổi có được phê duyệt đúng trước khi triển khai hay không.
-- Security impact assessment có bao phủ control ảnh hưởng và rủi ro?
-- Có bằng chứng test, rollout, post-change verification và separation of duties?
-- Emergency changes có review hậu triển khai?
-- Các ngoại lệ và quyết định rủi ro có hợp lệ, không hết hạn?
-- Những phát hiện do thay đổi gây ra có CAP và retest?
+- Whether changes were properly approved prior to deployment.
+- Whether security impact assessments covered affected controls and risks.
+- Whether test, rollout, post-change verification, and separation of duties evidence exists.
+- Whether emergency changes had post-deployment reviews.
+- Whether exceptions and risk decisions are valid and unexpired.
+- Whether change-induced findings have CAPs and retests.
 
-Một “change approved” cho biết có quyết định quản trị, không tự chứng minh thực thi tuân thủ.
+A "change approved" status indicates a governance decision, not compliant execution by itself.
 
-### 20.2. Với exception management
+### 20.2. With exception management
 
-Nếu change buộc phải tạm không đáp ứng một security baseline, cần tách **change approval** và **security exception/risk acceptance**. Phạm vi ngoại lệ phải nêu control, tài sản, môi trường, thời gian, compensating controls, người duyệt và điều kiện kết thúc. Không dùng phê duyệt thay đổi để miễn mọi yêu cầu bảo mật khác.
+If a change must temporarily deviate from a security baseline, separate **change approval** from **security exception/risk acceptance**. Exception scope must state control, assets, environments, duration, compensating controls, approver, and exit criteria. Do not use change approval to waive unrelated security requirements.
 
-### 20.3. Với remediation
+### 20.3. With remediation
 
-Một bản vá lỗ hổng là **change**, và bản vá cũng có change risk. Cần cân bằng việc giảm rủi ro của lỗ hổng với nguy cơ regression khi triển khai. Tuy vậy “bản vá gây rủi ro triển khai” không tự là lý do bỏ vá vô thời hạn; nếu trì hoãn, phải xử lý qua quyết định rủi ro có thời hạn và bằng chứng.
+A vulnerability patch is a **change**, and patches carry change risk too. Balance reducing vulnerability risk against deployment regression risk. However, "the patch carries deployment risk" is not a reason to defer patching indefinitely; if delayed, govern it via a time-bound risk decision with evidence.
 
-Một remediation chỉ được xác minh đã sửa khi:
-- Đúng bản vá/config tới đúng tài sản.
-- Finding ban đầu không còn tái hiện theo phép thử phù hợp.
-- Negative/positive/regression tests và những điều kiện bắt buộc đã đạt.
-- Có review/evidence và residual risk được ghi rõ.
+A remediation is verified fixed only when:
+- The right patch/config reaches the right assets.
+- The original finding no longer reproduces under appropriate tests.
+- Negative/positive/regression tests and mandatory conditions pass.
+- Review/evidence exist and residual risk is explicitly documented.
 
-### 20.4. Với assurance case
+### 20.4. With the assurance case
 
-Một thay đổi có thể làm vô hiệu một claim hoặc evidence trước đó. Ví dụ claim “mọi endpoint đều dùng authorization middleware phiên bản M” cần được đánh giá lại khi framework/router đổi phiên bản. Nên gắn **change ID → impacted controls → assurance claims → evidence → retest result** để chủ động biết phần case cần cập nhật.
+A change can invalidate a previous claim or evidence. For example, the claim "all endpoints use authorization middleware version M" must be re-evaluated when the framework/router upgrades. Link **change ID → impacted controls → assurance claims → evidence → retest result** to proactively know which parts of the case need updating.
 
-## 21. Metrics và giám sát hiệu quả change assurance
+## 21. Metrics and monitoring change assurance effectiveness
 
-Một chương trình có thể theo dõi các chỉ số:
+A program can track these metrics:
 
-| Chỉ số | Giá trị | Cảnh báo khi diễn giải |
+| Metric | Value | Interpretation caveats |
 |---|---|---|
-| **Change failure rate** | Tỷ lệ thay đổi gây sự cố hoặc cần khắc phục sau triển khai theo định nghĩa | Cần thống nhất mẫu số và phân nhóm mức rủi ro |
-| **Security regression rate** | Bao nhiêu thay đổi tạo suy giảm security control được phát hiện | Số tăng có thể do kiểm tra tốt hơn; cần xem bối cảnh |
-| **Pre-change gate coverage** | Tỷ lệ change có security gates phù hợp | Không chỉ đếm đủ trường trên form |
-| **Post-change verification completion** | Tỷ lệ change đã được chứng minh đáp ứng điều kiện | Cần xét chất lượng, scope và thời gian evidence |
-| **Unreviewed high-risk changes** | Những change có tác động lớn thiếu đánh giá/approval | Ưu tiên xử lý thay vì che bằng tỷ lệ tổng |
-| **Rollback/forward-fix effectiveness** | Khả năng khôi phục sau failure | Kết luận phải gồm dữ liệu, bảo mật và nghiệp vụ |
-| **Risk exception age** | Thời gian kéo dài sai khác so với baseline | Phải xét hạn phê duyệt và biện pháp bù trừ |
-| **Change-induced audit findings** | Kiểm soát bị suy yếu sau thay đổi | Kết nối root cause với kiểm soát trong pipeline |
-| **Evidence freshness** | Evidence còn phù hợp release/config hiện hành | Evidence nhiều nhưng cũ không tăng assurance |
+| **Change failure rate** | Share of changes causing incidents or needing post-deploy remediation per definition | Align denominator and stratify by risk tier |
+| **Security regression rate** | How many changes caused detected security control degradations | An increase may reflect better testing; check context |
+| **Pre-change gate coverage** | Share of changes with appropriate security gates | Do not just count filled form fields |
+| **Post-change verification completion** | Share of changes proven to meet conditions | Examine evidence quality, scope, and timing |
+| **Unreviewed high-risk changes** | High-impact changes lacking assessment/approval | Prioritize fixing rather than hiding in overall ratios |
+| **Rollback/forward-fix effectiveness** | Recoverability after failure | Conclusions must cover data, security, and business |
+| **Risk exception age** | Duration of deviation from baseline | Check approval expiry and compensating controls |
+| **Change-induced audit findings** | Controls weakened after changes | Link root cause to pipeline controls |
+| **Evidence freshness** | Whether evidence remains valid for current releases/configs | Abundant yet stale evidence adds zero assurance |
 
-Không nên tối ưu một chỉ số theo cách làm giảm bảo mật, ví dụ giảm change failure rate bằng cách **không triển khai bản vá cấp bách** hoặc báo tất cả rollback thành “success”. Cần đọc số liệu theo loại change, độ trọng yếu và phạm vi rủi ro.
+Never optimize one metric in a way that lowers security—such as cutting change failure rate by **skipping urgent patches** or reporting every rollback as "success." Interpret metrics by change type, criticality, and risk scope.
 
-## 22. Anti-patterns: sai lầm phổ biến khi đánh giá Change risk
+## 22. Anti-patterns: common mistakes when assessing Change risk
 
-| Sai lầm | Vì sao nguy hiểm | Cách sửa |
+| Mistake | Why dangerous | Fix |
 |---|---|---|
-| Chấm change risk chỉ theo số dòng code | Bỏ qua một dòng IAM/network có blast radius lớn | Dựa vào asset, threat, security property và impact |
-| Không có dependency map | Không biết ảnh hưởng lên KMS/IdP/DR/vendor | Architecture review và dependency inventory |
-| Thay policy nhưng chỉ test UI | Không xác nhận authz/identity enforcement | Negative/positive security tests |
-| CI xanh là đủ để GO | CI có thể thiếu scenario hoặc sai config | Mapping risk–test và production equivalence |
-| Chỉ thử staging nhưng kết luận toàn production | Khác IAM, keys, network, workload | Config diff, artifact proof, production-safe checks |
-| Rollback chưa được thử | Không khôi phục được khi xảy ra lỗi | Rehearsal, backup/restore, quyết định forward fix |
-| Canary không đại diện | Bỏ qua role hiếm hoặc đường export | Chọn canary và synthetic cases theo rủi ro |
-| Chỉ theo dõi latency/5xx | Không phát hiện lộ dữ liệu hoặc mất logging | Security guardrails, data checks và business signals |
-| Nới quyền quá rộng để chữa lỗi kết nối | Tạo lỗ hổng mới nghiêm trọng | Tìm dependency root cause, least privilege |
-| Không quản lý mixed-version window | Schema/protocol mismatch và sai dữ liệu | Compatibility plan, staged deployment |
-| Không đánh giá tác động lên evidence/assurance case | Dùng test/claim lỗi thời | Invalidate/retest các claim liên quan |
-| Emergency change không có dấu vết | Không audit được, quyền tạm còn sót | Minimal logging, approval và post-review |
-| “Phê duyệt thay đổi” được hiểu là “chấp nhận mọi rủi ro” | Sai thẩm quyền và thiếu điều kiện ngoại lệ | Tách change approval với risk acceptance |
-| Đóng ticket ngay khi deploy xong | Chưa chứng minh security controls còn hiệu lực | Post-change verification và sign-off |
-| Chỉ tính rủi ro từng change riêng | Hai thay đổi cùng lúc có thể tạo lỗi chung | Change calendar và cumulative-risk review |
-| Không có trigger ngừng rollout | Lỗi lan rộng trước khi phản ứng | Guardrails, kill-switch và decision authority |
-| Không xác minh data integrity sau migration | HTTP 200 nhưng dữ liệu sai | Reconciliation, transaction sampling và audit |
-| Không quản lý secrets/log trong evidence | Tăng rủi ro lộ thông tin | Evidence references, RBAC, retention |
+| Scoring change risk solely by lines of code | Misses a single IAM/network line with huge blast radius | Base on assets, threats, security properties, and impact |
+| Lacking a dependency map | Unknown effects on KMS/IdP/DR/vendors | Architecture review and dependency inventory |
+| Changing policy yet testing only UI | Fails to verify authz/identity enforcement | Negative/positive security tests |
+| Green CI equals GO | CI may lack scenarios or use wrong configs | Risk–test mapping and production equivalence |
+| Testing only staging then concluding for production | Differs in IAM, keys, network, workload | Config diffs, artifact proof, production-safe checks |
+| Untested rollback | Unable to recover when errors strike | Rehearsal, backup/restore, forward-fix decision |
+| Unrepresentative canary | Skips rare roles or export paths | Select canary and synthetic cases by risk |
+| Monitoring only latency/5xx | Misses data leaks or lost logging | Security guardrails, data checks, and business signals |
+| Broadening permissions to fix connection errors | Introduces severe new vulnerabilities | Find dependency root cause, enforce least privilege |
+| Failing to manage mixed-version windows | Schema/protocol mismatches and data corruption | Compatibility plan, staged deployment |
+| Ignoring impact on evidence/assurance cases | Relies on outdated tests/claims | Invalidate/retest related claims |
+| Emergency changes lacking audit trail | Unauditable; temporary privileges linger | Minimal logging, approval, and post-review |
+| "Change approval" read as "accept all risk" | Wrong authority and missing exception conditions | Separate change approval from risk acceptance |
+| Closing tickets immediately upon deploy | Security controls not yet proven effective | Post-change verification and sign-off |
+| Assessing each change in isolation | Two concurrent changes can cause common-mode failure | Change calendar and cumulative-risk review |
+| Lacking rollout stop triggers | Errors spread before anyone reacts | Guardrails, kill switches, and decision authority |
+| Skipping data integrity verification post-migration | HTTP 200 yet corrupted data | Reconciliation, transaction sampling, and audits |
+| Mishandling secrets/logs in evidence | Raises information disclosure risk | Evidence references, RBAC, retention |
 
-## 23. Bài tập thực hành
+## 23. Practical exercises
 
-### Tình huống A — Mở rộng quyền để kịp release
+### Scenario A — Expanding permissions to meet a release deadline
 
-Một đội dự định đổi IAM role từ quyền đọc một secret thành quyền đọc mọi secret trong production account vì phát hiện lỗi permission ở staging.
+A team plans to change an IAM role from reading one secret to reading all secrets in the production account after hitting a permission error in staging.
 
-1. Viết risk statement rõ **threat, condition, asset và impact**.
-2. Vẽ phạm vi ảnh hưởng tới API, KMS, các service khác và đường quản trị.
-3. Đề xuất phương án ít rủi ro hơn và các negative/positive tests.
-4. Định nghĩa ít nhất năm GO/NO-GO gates.
-5. Nếu đội đề xuất ngoại lệ tạm thời, cần những điều kiện và quyền phê duyệt nào?
-6. Viết kết luận post-change verification có hạn chế rõ ràng.
+1. Write a clear risk statement specifying **threat, condition, asset, and impact**.
+2. Map the blast radius across APIs, KMS, other services, and administrative paths.
+3. Propose lower-risk options along with negative/positive tests.
+4. Define at least five GO/NO-GO gates.
+5. If the team proposes a temporary exception, what conditions and approval authority are required?
+6. Write a post-change verification conclusion with clear limitations.
 
-### Tình huống B — Rotate khóa xác thực
+### Scenario B — Rotating authentication keys
 
-Một nền tảng chuẩn bị rotate signing key ở IdP. Gateway đã hỗ trợ khóa mới, nhưng hai batch worker cũ chỉ chấp nhận khóa trước và DR site chưa được thử.
+A platform is preparing to rotate signing keys at the IdP. The gateway supports the new key, yet two legacy batch workers accept only the old key and the DR site has not been tested.
 
-1. Nêu ít nhất bốn failure/abuse scenarios.
-2. Phân tích blast radius và dependency; giải thích vì sao gateway PASS chưa đủ.
-3. Xây dựng compatibility window và rollback/forward-fix strategy.
-4. Thiết kế security tests, business tests và DR tests phù hợp.
-5. Khi nào phải dừng rollout, và ai ra quyết định theo thẩm quyền?
-6. Cần evidence nào để xác nhận key cũ được thu hồi **đúng thời điểm** và service hợp lệ vẫn hoạt động?
+1. List at least four failure/abuse scenarios.
+2. Analyze blast radius and dependencies; explain why gateway PASS is insufficient.
+3. Design a compatibility window and rollback/forward-fix strategy.
+4. Design appropriate security, business, and DR tests.
+5. When must rollout halt, and who decides under authority?
+6. What evidence confirms the old key was revoked **at the right time** while valid services keep running?
 
-### Tình huống C — Migration dữ liệu không thể rollback dễ dàng
+### Scenario C — Data migration that cannot easily roll back
 
-Một migration thay định dạng trạng thái đơn hàng cho 5 triệu bản ghi. Rehearsal với 100.000 dòng cho thấy 99,9% mapping đúng; 0,1% còn lại là các trạng thái thanh toán hiếm nhưng quan trọng. Business owner muốn GO vì tỷ lệ thành công cao.
+A migration alters order status formatting for 5 million records. A rehearsal with 100,000 rows shows 99.9% accurate mapping; the remaining 0.1% are rare yet critical payment statuses. The business owner wants GO because of the high success rate.
 
-1. Vì sao tỷ lệ tổng hợp không chứng minh migration an toàn?
-2. Nêu mục tiêu integrity và tiêu chí dữ liệu theo từng nhóm trạng thái.
-3. Đề xuất dữ liệu rehearsal đại diện, reconciliation và kiểm thử idempotency.
-4. Đề xuất cách giới hạn blast radius, compatibility và forward fix.
-5. Viết một quyết định **NO-GO có bằng chứng**, gồm blocker và action.
-6. Điều kiện gì cho phép đánh giá lại để GO?
+1. Why does the aggregate percentage not prove the migration is safe?
+2. State integrity objectives and data criteria per status group.
+3. Propose representative rehearsal data, reconciliation, and idempotency tests.
+4. Propose ways to limit blast radius, maintain compatibility, and forward-fix.
+5. Write an **evidence-backed NO-GO decision**, including blockers and actions.
+6. What conditions allow reassessment toward GO?
 
-### Tình huống D — Thay đổi khẩn cấp làm mất logging
+### Scenario D — Emergency change drops logging
 
-Trong một sự cố, đội vận hành tạm chặn một đường API nguy hiểm và vô tình đổi network policy khiến log từ một cloud account không về SIEM trong 6 giờ. Dịch vụ phục hồi và HTTP success rate đạt mục tiêu.
+During an incident, ops temporarily blocks a dangerous API path and accidentally alters a network policy, cutting logs from one cloud account to SIEM for 6 hours. The service recovers and HTTP success rate meets targets.
 
-1. Vì sao service availability PASS không đủ kết luận change assurance đạt?
-2. Cần kiểm tra lại logging coverage, time window và security control nào?
-3. Làm thế nào phân biệt evidence về **khắc phục hiện tại** với **khoảng trống 6 giờ trong quá khứ**?
-4. Nêu trách nhiệm review emergency change và cập nhật risk/incident records.
-5. Thiết kế CAP và tiêu chí xác minh để tránh mất log khi dùng runbook tương tự.
-6. Nêu trạng thái change/finding phù hợp khi log đã phục hồi nhưng dữ liệu lịch sử không thể lấy lại.
+1. Why does passing service availability not suffice to conclude change assurance passes?
+2. Which logging coverage, time windows, and security controls must be rechecked?
+3. How do you separate evidence of **current remediation** from the **past 6-hour gap**?
+4. State emergency change review responsibilities and risk/incident record updates.
+5. Design a CAP and verification criteria to avoid log loss when using similar runbooks.
+6. State the appropriate change/finding status once logs recover yet historical data cannot be retrieved.
 
-**Gợi ý:** Trong mọi tình huống, cần giữ bốn loại kết luận tách biệt: **có được phép thay đổi không**, **thay đổi đã triển khai tới đâu**, **kiểm soát đã được kiểm chứng trong phạm vi nào**, và **rủi ro còn lại được quyết định ra sao**. Không dùng “approved”, “deployed” và “secure” như những từ đồng nghĩa.
+**Hint:** In every scenario, keep four conclusions separate: **whether the change is authorized**, **how far the change has been deployed**, **within what scope controls are verified**, and **how residual risk is decided**. Never treat "approved," "deployed," and "secure" as synonyms.
 
-## 24. Checklist sử dụng khi thực hiện change risk assessment
+## 24. Checklist for performing change risk assessment
 
-Trước khi đưa một change có tác động bảo mật đáng kể vào production, đối chiếu:
+Before moving a change with significant security impact into production, verify:
 
-- [ ] Mục đích, owner, thời gian và yêu cầu nghiệp vụ đã rõ.
-- [ ] Asset, role, account, region, dữ liệu và dependency được kiểm kê.
-- [ ] Security objectives, controls và trust boundaries chịu ảnh hưởng được xác định.
-- [ ] Các kịch bản xấu nhất hợp lý và common-mode failure đã được xem xét.
-- [ ] Inherent risk, mitigations, uncertainty và residual risk được ghi với lý do.
-- [ ] Người phê duyệt phù hợp cấp rủi ro và nghĩa vụ áp dụng.
-- [ ] Tập test phản ánh các failure scenarios; có negative, positive và regression.
-- [ ] Artifact, deployment provenance và environment equivalence kiểm tra được.
-- [ ] Monitoring/guardrails có thể phát hiện lỗi nghiệp vụ, dữ liệu và bảo mật.
-- [ ] Canary/staged rollout và điều kiện GO/NO-GO đã được chốt.
-- [ ] Rollback/forward fix và phục hồi dữ liệu đã được đánh giá, thử ở mức phù hợp.
-- [ ] Có người chịu trách nhiệm thực hiện, quyết định dừng và thông báo sự cố.
-- [ ] Sau triển khai có evidence đúng release, đủ scope, có reviewer.
-- [ ] Mọi ngoại lệ/rủi ro còn lại có owner, thời hạn và phê duyệt theo thẩm quyền.
-- [ ] Assurance case, runbook, threat model và inventory được cập nhật khi thay đổi tác động.
+- [ ] Purpose, owner, timing, and business requirements are clear.
+- [ ] Assets, roles, accounts, regions, data, and dependencies are inventoried.
+- [ ] Impacted security objectives, controls, and trust boundaries are identified.
+- [ ] Plausible worst-case scenarios and common-mode failures have been considered.
+- [ ] Inherent risk, mitigations, uncertainties, and residual risk are recorded with rationale.
+- [ ] Approvers match the risk tier and applicable obligations.
+- [ ] Test suite reflects failure scenarios; includes negative, positive, and regression tests.
+- [ ] Artifacts, deployment provenance, and environment equivalence are verifiable.
+- [ ] Monitoring/guardrails can detect business, data, and security faults.
+- [ ] Canary/staged rollout and GO/NO-GO conditions are locked in.
+- [ ] Rollback/forward fix and data recovery are assessed and tested to an appropriate level.
+- [ ] Owners exist for execution, stop decisions, and incident notifications.
+- [ ] Post-deployment evidence covers the exact release, full scope, and reviewer sign-off.
+- [ ] All exceptions/residual risks have owners, deadlines, and authorized approvals.
+- [ ] Assurance case, runbooks, threat model, and inventory are updated when impacted.
 
-Checklist này không thay thế đánh giá chuyên môn hoặc nghĩa vụ cụ thể của tổ chức; nó giúp đảm bảo những câu hỏi cốt lõi không bị bỏ qua.
+This checklist does not replace professional judgment or organization-specific obligations; it ensures core questions are not overlooked.
 
-## 25. Ghi nhớ
+## 25. Key takeaways
 
-**Change risk** là rủi ro phát sinh khi chuyển hệ thống từ trạng thái hiện tại sang trạng thái mới. Đánh giá tốt phải bắt đầu từ **mục tiêu bảo mật và tài sản cần bảo vệ**, xác định đường thay đổi có thể làm suy yếu control, phân tích blast radius và dependency, rồi thiết kế bằng chứng để xác minh các biện pháp giảm thiểu có hiệu quả.
+**Change risk** is the risk introduced when transitioning a system from its current state to a new state. Sound assessment starts with **security objectives and assets to protect**, identifies paths where changes could weaken controls, analyzes blast radius and dependencies, and designs evidence to verify mitigations work.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, chuỗi truy vết cần duy trì là:
+In **SECURITY_SECURITY_ASSURANCE**, the traceability chain to uphold is:
 
-**Security objective / Risk → Change scope và impact → Threat/failure scenarios → Control và risk decision → Test + rollout/rollback gates → Deployment evidence → Post-change verification → Residual risk / findings → Monitoring và đánh giá lại.**
+**Security objective / Risk → Change scope and impact → Threat/failure scenarios → Control and risk decision → Test + rollout/rollback gates → Deployment evidence → Post-change verification → Residual risk / findings → Monitoring and reassessment.**
 
-Một change không được coi là “an toàn vì đã được phê duyệt” hoặc “hoàn thành vì pipeline xanh”. Kết luận change assurance đáng tin phải nói rõ **thay đổi điều gì, rủi ro tác động tới đâu, đã kiểm tra bằng những dữ liệu nào, kết quả và giới hạn ra sao, ai quyết định và điều gì sẽ kích hoạt xem xét lại**.
+A change is never "safe because it was approved" or "complete because the pipeline is green." A credible change assurance conclusion clearly states **what changed, how far risks reach, what data was tested, what the results and limitations are, who decided, and what will trigger reassessment**.

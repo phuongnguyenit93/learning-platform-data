@@ -1,52 +1,52 @@
-# Clock skew failure test — Kiểm thử lỗi lệch đồng hồ trong khôi phục tài khoản
+# Clock skew failure test — Testing clock skew failures in account recovery
 
-## 1. Vì sao recovery phải được thử khi đồng hồ không đồng nhất?
+## 1. Why must recovery be tested when clocks disagree?
 
-Một dịch vụ phát hành liên kết khôi phục có thời hạn năm phút. Node xác minh chạy chậm hơn node phát hành hai phút, nên liên kết có thể được chấp nhận lâu hơn người thiết kế dự kiến. Ở chiều ngược lại, node xác minh chạy nhanh có thể từ chối liên kết ngay khi người dùng vừa nhận email. Nếu hệ thống chỉ thử trên một máy dùng chung đồng hồ, cả hai lỗi đều dễ bị bỏ sót.
+A service issues a recovery link with a five-minute lifetime. The verifying node runs two minutes slower than the issuing node, so the link may be accepted longer than the designer intended. In the opposite direction, a verifying node running fast may reject the link as soon as the user receives the email. If the system is only tested on one machine sharing a single clock, both bugs are easily missed.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, clock skew failure test kiểm tra ảnh hưởng của sai lệch thời gian đến token dùng một lần, xác minh danh tính, cooldown, thời gian chờ bảo vệ, session và các bước lấy lại phương thức xác thực. Mục tiêu là duy trì ranh giới bảo mật và một cách tiếp tục có kiểm soát khi thời gian không còn đáng tin cậy.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, a clock skew failure test examines the impact of time discrepancies on single-use tokens, identity verification, cooldowns, protective waiting periods, sessions, and authentication-method recovery steps. The goal is to preserve security boundaries and a controlled way forward when time is no longer trustworthy.
 
-Bài học này trình bày mô hình đồng hồ, cách xây dựng phép thử có thể lặp lại, ví dụ Java dùng `Clock`, cách đọc kết quả và cách xác nhận hệ thống phục hồi sau khi bỏ lỗi. Những cấu hình thời hạn và dung sai trong ví dụ là giả định học tập, cần thay bằng chính sách của hệ thống đang kiểm thử.
+This lesson presents clock models, how to build repeatable tests, Java examples using `Clock`, how to interpret results, and how to verify system recovery after removing the fault. Lifetime and leeway configurations in examples are educational assumptions and must be replaced with the policy of the system under test.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt lệch thời gian giữa node, bước nhảy đồng hồ, trôi đồng hồ và lỗi múi giờ.
-- Tính cửa sổ hiệu lực thực tế của token khi nơi phát hành và nơi xác minh dùng đồng hồ khác nhau.
-- Kiểm thử các biên `exp`, `nbf`, cooldown và thời gian chờ mà không dùng thời gian chờ thực kéo dài.
-- Kiểm tra token đã dùng, recovery đã hủy và session đã thu hồi không được phục hồi quyền do đồng hồ quay lùi.
-- Thu thập bằng chứng từ đúng thành phần bị tác động, rồi xác nhận trạng thái sau khi khôi phục đồng bộ.
+- Distinguish inter-node time offsets, clock steps, clock drift, and timezone bugs.
+- Calculate a token's effective validity window when the issuer and verifier use different clocks.
+- Test `exp`, `nbf`, cooldown, and waiting-period boundaries without long real-world waits.
+- Verify that used tokens, cancelled recoveries, and revoked sessions do not regain authority when a clock steps backward.
+- Collect evidence from the exact affected components, then verify state after synchronization is restored.
 
-## 2. Phân biệt các dạng lỗi thời gian
+## 2. Distinguish types of time faults
 
-### 2.1. Offset, drift và clock step
+### 2.1. Offset, drift, and clock step
 
-Trong bài học, dùng các khái niệm sau để mô tả fault rõ ràng:
+In this lesson, use the following concepts to describe faults clearly:
 
-| Dạng lỗi | Mô tả | Ví dụ trong recovery |
+| Fault type | Description | Example in recovery |
 | --- | --- | --- |
-| Offset cố định | Một đồng hồ luôn sớm hoặc muộn hơn mốc tham chiếu một lượng cố định | Verifier chậm 60 giây so với issuer |
-| Drift | Độ lệch tăng hoặc giảm dần theo thời gian | Node mất đồng bộ và mỗi phút lệch thêm một lượng nhỏ |
-| Step forward | Đồng hồ nhảy tức thời về tương lai | Token, cooldown hoặc session hết hạn đột ngột |
-| Step backward | Đồng hồ nhảy tức thời về quá khứ | Countdown tăng trở lại; một cửa sổ đã qua có thể xuất hiện lại |
-| Slew | Tốc độ đồng hồ được điều chỉnh để dần sửa sai lệch | Thời gian tiến chậm hoặc nhanh hơn trong lúc tái đồng bộ |
-| Sai đơn vị hoặc chuyển đổi | Giá trị thời gian bị diễn giải sai | Epoch milliseconds được đọc như epoch seconds |
-| Lỗi múi giờ | Sai cách chuyển thời điểm sang ngày giờ địa phương | Dùng `LocalDateTime` không có zone để quyết định expiry |
+| Fixed offset | One clock is consistently ahead of or behind a reference by a fixed amount | Verifier is 60 seconds behind issuer |
+| Drift | Skew gradually increases or decreases over time | Node loses sync and drifts by a small amount every minute |
+| Step forward | Clock jumps instantaneously into the future | Tokens, cooldowns, or sessions expire abruptly |
+| Step backward | Clock jumps instantaneously into the past | Countdowns increase again; an already-passed window may reappear |
+| Slew | Clock rate is adjusted to gradually correct skew | Time advances slower or faster during resynchronization |
+| Unit or conversion error | Time values are misinterpreted | Epoch milliseconds read as epoch seconds |
+| Timezone error | Incorrect conversion of an instant to local date/time | Using zoneless `LocalDateTime` to decide expiry |
 
-Một số tài liệu dùng từ clock skew cho độ khác nhau về tốc độ đồng hồ. Trong bài học này, tên phép thử bao quát các lỗi không đồng nhất thời gian, còn cấu hình thí nghiệm luôn ghi rõ offset, step hay drift để tránh hiểu nhầm.
+Some literature uses the term clock skew for differences in clock rates. In this lesson, the test name covers time-disagreement faults broadly, while experiment configurations always specify offset, step, or drift to avoid ambiguity.
 
-Đổi múi giờ hiển thị không tự làm một `Instant` chạy sớm hoặc chậm. Một ca thay timezone có thể tìm được lỗi biểu diễn thời gian, nhưng không thay thế ca issuer và verifier thật sự nhìn thấy hai thời điểm khác nhau.
+Changing the display timezone does not make an `Instant` run fast or slow. A timezone-change case can catch time-representation bugs, yet does not replace cases where issuer and verifier genuinely observe two different instants.
 
-### 2.2. Wall clock và đồng hồ đo thời lượng
+### 2.2. Wall clock and elapsed-time clocks
 
-Wall clock trả lời “hiện tại là thời điểm nào” và được dùng để đối chiếu những mốc tuyệt đối như `expiresAt`. Đồng hồ đo thời lượng trả lời “đã trôi qua bao lâu” và phù hợp để giới hạn timeout trong cùng tiến trình.
+A wall clock answers "what time is it right now" and is used to compare absolute timestamps like `expiresAt`. An elapsed-time clock answers "how much time has passed" and is suitable for bounding timeouts within the same process.
 
-Trong Java, tài liệu [`System.nanoTime()`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#nanoTime()) xác định giá trị này phục vụ đo elapsed time và chỉ có ý nghĩa khi lấy chênh lệch trong cùng JVM. Không lưu nó làm timestamp chia sẻ giữa node hoặc khôi phục nguyên giá trị sau restart.
+In Java, [`System.nanoTime()`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#nanoTime()) documentation specifies that this value serves to measure elapsed time and is only meaningful when taking differences within the same JVM. Do not store it as a timestamp shared across nodes or reuse raw values across restarts.
 
-Nếu test runner dùng wall clock đang bị kéo lùi để tính deadline, chính lệnh chờ kiểm thử có thể chạy lâu bất thường. Đồng hồ điều phối thí nghiệm cần tách khỏi đồng hồ bị tiêm lỗi, và deadline nên dựa vào nguồn thời lượng phù hợp.
+If the test runner uses a wall clock being stepped backward to compute deadlines, the test wait itself may run abnormally long. The experiment orchestration clock must be separated from fault-injected clocks, and deadlines should rely on an appropriate elapsed-time source.
 
-## 3. Lập bản đồ mọi nguồn thời gian trong luồng recovery
+## 3. Map every time source in the recovery flow
 
-Không mặc định “server time” là một nguồn duy nhất. Một hành trình có thể đi qua nhiều thành phần với cách lấy thời gian khác nhau.
+Do not assume "server time" is a single source. A journey may traverse multiple components that obtain time in different ways.
 
 ```mermaid
 flowchart LR
@@ -63,107 +63,107 @@ flowchart LR
     O -. observes .-> K
 ```
 
-Mỗi cạnh trong sơ đồ là một nơi cần hỏi: timestamp do ai tạo, ai kiểm tra và có chuyển đổi đơn vị hay độ chính xác không?
+Every edge in the diagram is a place to ask: who generates the timestamp, who checks it, and are there unit or precision conversions?
 
-| Thành phần | Mục đích dùng thời gian | Câu hỏi kiểm thử |
+| Component | Purpose of using time | Test question |
 | --- | --- | --- |
-| Browser | Countdown, hiển thị cooldown, cảnh báo session | Thay giờ client có làm thay đổi quyết định bảo mật không? |
-| Issuer | Tạo `issuedAt`, `notBefore`, `expiresAt` | Issuer sai giờ có cấp cửa sổ ngoài giới hạn cho phép không? |
-| Verifier | Chấp nhận hoặc từ chối token | Sai lệch hai phía được xử lý đúng chính sách dung sai không? |
-| Database | Điều kiện cập nhật, timestamp giao dịch | Ứng dụng và câu lệnh cập nhật có dùng cùng quy tắc thời gian không? |
-| Cache/token store | TTL, lockout, token đã dùng | Bản ghi hết sớm, giữ quá lâu hoặc mất marker có gây vượt quyền không? |
-| Scheduler/queue consumer | Delay, retry, cleanup | Đồng hồ nhảy có làm hành động nhạy cảm chạy sớm hoặc chạy lặp không? |
-| Session service | Expiry, refresh, cutoff thu hồi | Credential cũ có được chấp nhận trở lại không? |
-| Authenticator TOTP | Sinh mã theo bước thời gian | Cửa sổ chấp nhận và chống dùng lại có đúng khi thời gian thay đổi không? |
+| Browser | Countdowns, cooldown display, session warnings | Does changing client time alter security decisions? |
+| Issuer | Generate `issuedAt`, `notBefore`, `expiresAt` | Does a skewed issuer grant a window outside allowed limits? |
+| Verifier | Accept or reject tokens | Are two-sided skews handled per leeway policy? |
+| Database | Conditional updates, transaction timestamps | Do the app and update statements use the same time rules? |
+| Cache/token store | TTL, lockouts, used tokens | Do expiring early, retaining too long, or missing markers allow privilege bypass? |
+| Scheduler/queue consumer | Delays, retries, cleanup | Do clock jumps make sensitive actions run early or repeatedly? |
+| Session service | Expiry, refresh, revocation cutoff | Are old credentials accepted again? |
+| TOTP authenticator | Generate codes by time step | Do acceptance windows and replay protection hold when time shifts? |
 
-Tiêm `Clock` vào service Java chỉ điều khiển những đoạn mã thực sự gọi đối tượng đó. Nó không tự thay thời gian của database, Redis, JVM khác, trình duyệt hoặc nhà cung cấp bên ngoài. Đó là giới hạn cần ghi trong báo cáo, không phải lý do để suy ra mọi thành phần đã được bao phủ.
+Injecting a `Clock` into a Java service controls only the code paths that actually call that object. It does not automatically alter the time of the database, Redis, another JVM, the browser, or external providers. That is a limitation to record in reports, not a reason to infer every component was covered.
 
-## 4. Mô hình hóa cửa sổ hiệu lực của token
+## 4. Model the token validity window
 
-### 4.1. Hiệu lực tuyệt đối khác với thời lượng người dùng cảm nhận
+### 4.1. Absolute validity differs from user-perceived duration
 
-Gọi `t` là thời gian tham chiếu của thí nghiệm, `δi` là offset issuer và `δv` là offset verifier. Trong mô hình offset cố định:
+Let `t` be the experiment reference time, `δi` be the issuer offset, and `δv` be the verifier offset. In a fixed-offset model:
 
 ```text
 Ci(t) = t + δi
 Cv(t) = t + δv
 
-Token được phát hành tại thời gian tham chiếu t0:
+Token issued at reference time t0:
 expiresAt = Ci(t0) + TTL
 
-Verifier chấp nhận phần điều kiện hết hạn khi:
+Verifier accepts the expiry condition when:
 Cv(t) < expiresAt + L
 ```
 
-`L` là dung sai phía expiry được chính sách cho phép. Từ các giả định trên, biên hết hiệu lực theo thời gian tham chiếu là:
+`L` is the policy-permitted leeway on the expiry side. From these assumptions, the expiration boundary in reference time is:
 
 ```text
 t_expiry = t0 + TTL + δi - δv + L
 ```
 
-Công thức là suy luận của mô hình, chưa tính các giới hạn khác như `nbf`, trạng thái đã dùng, expiry trong token store, maximum age hoặc kiểm tra clock health. Token có thể bị từ chối sớm hơn vì các điều kiện đó.
+This formula is a derivation from the model and omits other limits such as `nbf`, used status, token-store expiry, maximum age, or clock-health checks. A token may be rejected earlier due to those conditions.
 
-Ví dụ `TTL = 300s`, issuer nhanh `40s`, verifier chậm `20s`, dung sai `15s`. Điều kiện expiry một mình cho phép tới biên `t0 + 375s`, dài hơn TTL danh nghĩa 75 giây. Nếu cấu hình trên không được chính sách chấp nhận, test phải phát hiện vấn đề thiết kế hoặc cơ chế giới hạn clock health; không được chỉ tăng dung sai để làm kết quả xanh.
+For example, `TTL = 300s`, issuer `40s` fast, verifier `20s` slow, leeway `15s`. The expiry condition alone allows up to `t0 + 375s`, 75 seconds longer than the nominal TTL. If that configuration is unacceptable under policy, the test should expose the design flaw or clock-health limit mechanism; do not simply increase leeway to make the test green.
 
-Nếu mỗi node được phép lệch tối đa `D` so với một nguồn tham chiếu, chênh lệch hai node có thể lên đến `2D`. Cần phân biệt giới hạn offset của từng node với giới hạn chênh lệch issuer–verifier trong hợp đồng.
+If each node is allowed to skew by up to `D` relative to a reference source, the discrepancy between two nodes can reach `2D`. Distinguish per-node offset limits from the issuer–verifier discrepancy limit in the contract.
 
-### 4.2. Biên `exp`, `nbf` và ý nghĩa của `iat`
+### 4.2. `exp`, `nbf` boundaries and the meaning of `iat`
 
-[RFC 7519, mục 4.1.4–4.1.6](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1.4) phân biệt thời điểm hết hạn, thời điểm chưa được dùng và thời điểm phát hành. RFC cho phép dung sai nhỏ đối với `exp` và `nbf`; giá trị dung sai cụ thể phải do ứng dụng xác định. `iat` tự nó không mang cùng quy tắc từ chối như `nbf`.
+[RFC 7519, sections 4.1.4–4.1.6](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1.4) distinguishes expiration time, not-before time, and issued-at time. The RFC allows small leeway for `exp` and `nbf`; specific leeway values must be defined by the application. `iat` by itself does not carry the same rejection rule as `nbf`.
 
-Với chính sách mẫu trong bài:
+With the sample policy in this article:
 
 ```text
-Điều kiện thời gian:
+Time conditions:
     now >= notBefore - L
     now < expiresAt + L
 
-Nếu có maximum age hoặc kiểm tra iat ở tương lai:
-    đó là điều kiện bổ sung được đặc tả riêng
+If maximum age or future-iat checks exist:
+    those are additional rules specified separately
 ```
 
-Kiểm tra đúng trước biên, đúng tại biên và ngay sau biên theo độ phân giải mà hệ thống sử dụng. Với NumericDate biểu diễn theo giây, một bài test lệch một nano giây có thể không kiểm tra điều mà tác giả tưởng vì giá trị đã bị làm tròn khi serialize.
+Test immediately before, exactly at, and immediately after the boundary at the resolution the system uses. With NumericDate represented in whole seconds, a test shifting by one nanosecond may fail to test what the author thinks because values are rounded during serialization.
 
-Không mặc định recovery token là JWT. Token opaque thường có `expiresAt` trong store và có thể dùng chính sách không dung sai. Bộ test cần theo hợp đồng thực tế, không gắn leeway của JWT vào mọi OTP hoặc mọi thời gian chờ nghiệp vụ.
+Do not assume recovery tokens are JWTs. Opaque tokens typically have `expiresAt` in a store and may use a zero-leeway policy. Test suites must follow the actual contract, not attach JWT leeway to every OTP or business waiting period.
 
-### 4.3. Dung sai không phải quyền bỏ qua thời hạn
+### 4.3. Leeway is not permission to extend lifetimes
 
-Leeway là phần của chính sách xác minh, không phải thời gian được cộng mới ở mỗi hop. Một gateway chấp nhận trong dung sai không được tự đổi `expiresAt` thành “hiện tại cộng TTL” khi chuyển tiếp. Ca kiểm thử cần quan sát mốc gốc hoặc giới hạn tương đương mà service sau thực thi.
+Leeway is part of verification policy, not extra time added at every hop. A gateway that accepts within leeway must not rewrite `expiresAt` to "now plus TTL" when forwarding. Test cases must observe the original timestamp or equivalent limit enforced by downstream services.
 
-Một token bị từ chối trên node nhanh nhưng được chấp nhận trên node chậm có thể phù hợp với một mô hình dung sai chưa đủ chặt, hoặc vi phạm chính sách đã cam kết. Chỉ gọi đó là lỗi sau khi đối chiếu đúng giới hạn, trạng thái token và điểm quyết định cần kiểm tra.
+A token rejected on a fast node yet accepted on a slow node may fit a loose leeway model, or violate a committed policy. Call it a bug only after checking against the exact limits, token state, and decision point under test.
 
-## 5. Định nghĩa bất biến cho thí nghiệm
+## 5. Define invariants for the experiment
 
-Tách yêu cầu bảo mật khỏi mục tiêu khả dụng để thấy rõ loại lỗi.
+Separate security requirements from availability goals to see failure types clearly.
 
-| Nhóm | Bất biến cần xác định |
+| Category | Invariant to define |
 | --- | --- |
-| Hiệu lực thời gian | Không chấp nhận token ngoài cửa sổ được đặc tả với các offset còn được hỗ trợ |
-| Dùng một lần | Token đã commit thành công không được đổi credential thêm lần nữa, kể cả khi clock quay lùi |
-| Hủy hoặc thu hồi | Quyết định hủy/thu hồi đã có hiệu lực không bị đảo ngược vì kiểm tra thời gian cũ |
-| Ràng buộc danh tính | Sai lệch giờ không làm bỏ qua account, tenant, purpose hay bằng chứng còn bắt buộc |
-| Mutation | Lỗi thời gian không tạo cập nhật credential hoặc session từng phần trái hợp đồng |
-| Khả dụng | Khi clock nằm trong giới hạn được hỗ trợ, người dùng có thể tiếp tục đúng hành trình |
-| Phục hồi | Sau khi bỏ fault, yêu cầu mới hoạt động và quyết định đã commit vẫn bền vững |
-| Vận hành | Phát hiện clock vượt ngưỡng và thực hiện chính sách suy giảm đã quy định |
+| Time validity | Do not accept tokens outside the specified window for supported offsets |
+| Single use | A successfully committed token cannot mutate credentials again, even if the clock steps backward |
+| Cancellation or revocation | Effective cancel/revoke decisions are not reversed by stale time checks |
+| Identity binding | Time skew never skips account, tenant, purpose, or still-required evidence |
+| Mutation | Time faults never create partial credential or session updates violating contract |
+| Availability | When clocks remain within supported bounds, users can continue the proper journey |
+| Recovery | After removing the fault, new requests work and committed decisions remain durable |
+| Operations | Detect out-of-bounds clocks and execute defined degraded behavior |
 
-Với clock vượt giới hạn, không thể đòi một verifier chỉ biết giờ sai của mình luôn xác định chính xác thời gian thật. Muốn có cam kết mạnh hơn, hệ thống cần nguồn thời gian tin cậy, cơ chế giám sát/quarantine hoặc thiết kế tương đương. Test phải nêu cơ chế nào đang được đánh giá.
+With out-of-bounds clocks, you cannot demand that a verifier knowing only its own wrong time always determine real time accurately. Stronger guarantees require a trusted time source, monitoring/quarantine mechanisms, or equivalent design. Tests must state which mechanism is being evaluated.
 
-Không coi mọi `5xx` là kết quả “từ chối an toàn”. Cần biết credential có bị thay đổi không, attempt có bị tiêu thụ không và người dùng có cách tiếp tục không. Một lỗi hạ tầng có thể giữ ranh giới quyền ở thời điểm đó nhưng vẫn làm hỏng tính nhất quán của recovery.
+Do not treat every `5xx` as a "safe rejection." You must know whether credentials changed, whether attempts were consumed, and whether the user has a way to proceed. An infrastructure error might hold the privilege boundary at that moment yet still break recovery consistency.
 
-## 6. Thiết kế thí nghiệm có thể lặp lại
+## 6. Design repeatable experiments
 
-### 6.1. Tăng dần phạm vi tác động
+### 6.1. Escalate scope of impact gradually
 
-Có thể tổ chức ba tầng:
+Three layers can be organized:
 
-1. **Kiểm thử logic thời gian:** dùng clock cố định hoặc điều khiển được để kiểm tra phép so sánh, biên và đơn vị.
-2. **Kiểm thử tích hợp:** gắn clock riêng vào issuer/verifier, dùng backend và token store thật của môi trường test.
-3. **Thí nghiệm hạ tầng cô lập:** tác động đến nguồn thời gian của thành phần được chỉ định để kiểm tra thêm database TTL, TLS, scheduler hoặc process restart.
+1. **Time-logic tests:** use fixed or controllable clocks to verify comparisons, boundaries, and units.
+2. **Integration tests:** inject separate clocks into issuer/verifier, using the test environment's real backend and token store.
+3. **Isolated infrastructure experiments:** affect the time source of designated components to additionally test database TTLs, TLS, schedulers, or process restarts.
 
-Tầng thứ nhất không bao phủ thành phần không nhận clock test. Tầng thứ ba có phạm vi ảnh hưởng lớn hơn và cần môi trường, cơ chế rollback, quyền thao tác đã được xác định. Việc viết tài liệu kiểm thử không đồng nghĩa được phép thay đồng hồ máy đang dùng hoặc môi trường vận hành thật.
+The first layer does not cover components that do not receive the test clock. The third layer has broader impact and requires a defined environment, rollback mechanism, and operational permissions. Writing test documentation does not imply permission to alter clocks on active machines or real production environments.
 
-### 6.2. Đặc tả một fault trước khi chạy
+### 6.2. Specify a fault before running
 
 ```yaml
 experiment: verifier-backward-step-after-consume
@@ -184,23 +184,23 @@ restore:
   action: restore-original-clock-provider
 ```
 
-Đây là cấu trúc mô tả thí nghiệm trong bài học, không phải cấu hình cho một công cụ đã tồn tại. Điểm `successful-recovery-commit` phải được xác minh bằng trạng thái thật hoặc một barrier kiểm thử có ngữ nghĩa rõ ràng.
+This is an illustrative experiment description structure for this lesson, not a configuration for an existing tool. The `successful-recovery-commit` point must be verified via real state or a clearly defined test barrier.
 
-Ghi cả offset muốn áp dụng và offset đã quan sát. Một lệnh điều khiển trả thành công chưa chứng minh request thực tế đã đi qua verifier dùng clock đó. Dùng route/instance mapping và snapshot clock trong môi trường test để xác nhận phạm vi.
+Record both the intended offset and the observed offset. A control command returning success does not prove requests actually went through the verifier using that clock. Use route/instance mapping and clock snapshots in the test environment to confirm scope.
 
-### 6.3. Giữ độc lập dữ liệu, clock và điều phối
+### 6.3. Keep data, clocks, and orchestration independent
 
-Mỗi worker cần namespace dữ liệu và clock riêng hoặc instance riêng. Thay clock singleton dùng chung cho cả bộ test có thể làm ca khác hết hạn và tạo lỗi khó tái hiện.
+Each worker needs its own data namespace and clock or isolated instance. Mutating a shared singleton clock across an entire test suite can expire unrelated cases and produce hard-to-reproduce flakiness.
 
-Runner giữ timeline tham chiếu không bị fault. Token, account, mail sink và session được tạo riêng. Thí nghiệm có deadline và cleanup trong `finally` hoặc cơ chế tương đương, kể cả khi phép kiểm tra thất bại.
+The runner keeps a fault-free reference timeline. Tokens, accounts, mail sinks, and sessions are created in isolation. Experiments have deadlines and cleanup inside `finally` or equivalent mechanisms, even when assertions fail.
 
-Nếu thay giờ của một thành phần ở mức hạ tầng, xác minh công cụ thật sự tác động loại clock cần thử. Các cơ chế cô lập thời gian không mặc nhiên cho phép thay mọi wall clock hoặc mọi nguồn thời gian trong container.
+When altering a component's time at the infrastructure level, verify the tool actually affects the needed clock type. Time-isolation mechanisms do not automatically allow shifting every wall clock or every time source inside a container.
 
-## 7. Ví dụ Java: điều khiển thời gian mà không thay giờ hệ điều hành
+## 7. Java example: controlling time without altering OS time
 
-### 7.1. Clock test có thể tiến và lùi
+### 7.1. A test clock that can step forward and backward
 
-[`java.time.Clock`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Clock.html) cho phép ứng dụng nhận nguồn thời gian thay thế, bao gồm clock cố định hoặc có offset. Ví dụ sau dùng clock test có trạng thái dùng chung giữa các biểu diễn zone, nhưng tách nguồn cho từng thí nghiệm.
+[`java.time.Clock`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Clock.html) lets applications accept alternative time sources, including fixed or offset clocks. The example below uses a test clock sharing state across zone views while keeping sources separate per experiment.
 
 ```java
 import java.time.Clock;
@@ -244,11 +244,11 @@ final class TestTimelineClock extends Clock {
 }
 ```
 
-Đây là lớp hỗ trợ test, không phải một nguồn thời gian production. `AtomicReference` giúp thao tác đọc/ghi một thời điểm an toàn giữa các thread; nó không bảo đảm chuỗi nhiều bước nghiệp vụ trở thành nguyên tử. Khi muốn kiểm tra race, vẫn cần barrier xác định lúc đổi clock.
+This is a test helper class, not a production time source. `AtomicReference` makes reading/writing a single instant thread-safe; it does not make a multi-step business sequence atomic. When testing races, deterministic barriers are still required around clock shifts.
 
-### 7.2. Kiểm tra mô hình biên và tác động của hai offset
+### 7.2. Testing boundary models and the effect of two offsets
 
-Mã dưới đây dùng JUnit Jupiter và kiểu `record`, phù hợp với Java hỗ trợ record. Hàm `timeDecision()` chỉ là oracle minh họa cửa sổ thời gian, không xác minh chữ ký, purpose, trạng thái token hoặc quyền cập nhật credential.
+The code below uses JUnit Jupiter and `record` types, suitable for Java versions supporting records. `timeDecision()` is solely an illustrative time-window oracle; it does not verify signatures, purposes, token status, or credential-update permissions.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -295,11 +295,11 @@ class RecoveryClockWindowExampleTest {
         Instant issuedAt = issuer.instant();
         Window window = new Window(issuedAt, issuedAt.plus(ttl));
 
-        // Verifier đang trước nbf quá mức leeway tại thời điểm phát hành.
+        // Verifier is behind nbf beyond leeway at issuance time.
         assertEquals(TimeDecision.TOO_EARLY,
                 timeDecision(window, verifier, leeway));
 
-        // Biên expiry theo timeline: 300 + 40 - (-20) + 15 = 375 giây.
+        // Expiry boundary on reference timeline: 300 + 40 - (-20) + 15 = 375 seconds.
         timeline.moveTo(t0.plusSeconds(374));
         assertEquals(TimeDecision.INSIDE_TIME_WINDOW,
                 timeDecision(window, verifier, leeway));
@@ -326,172 +326,172 @@ class RecoveryClockWindowExampleTest {
 }
 ```
 
-Mốc năm 2030 là thời điểm cố định của ví dụ, không phải thời gian hiện tại. Hai lớp có thể đặt trong mã kiểm thử với dependency JUnit tương ứng; chúng không cần thay đồng hồ hệ điều hành hay chờ năm phút thật.
+The year 2030 timestamp is a fixed example point, not the current time. Both classes can reside in test code with the corresponding JUnit dependency; they neither alter the OS clock nor wait five real minutes.
 
-Ví dụ cố ý cho thấy một cấu hình thời gian có thể làm TTL danh nghĩa khác cửa sổ theo timeline tham chiếu. Nó chưa chứng minh ứng dụng đang triển khai có hoặc không có lỗi. Test tích hợp phải cấp token thật bằng issuer, đi qua verifier thật và kiểm tra tác động nghiệp vụ theo chính sách.
+The example deliberately shows how a time configuration can make nominal TTL differ from the reference-timeline window. It does not prove the implemented application does or does not have a bug. Integration tests must issue real tokens via the issuer, pass through the real verifier, and verify business effects per policy.
 
-Không sao chép oracle này làm toàn bộ validator production: còn thiếu ràng buộc miền giá trị timestamp, xử lý tràn số, kiểm tra các claim cần thiết, xác thực mật mã và tiêu thụ token nguyên tử. Bài test cũng không được dùng chính hàm validator production để tính toàn bộ kết quả mong đợi rồi so với chính nó.
+Do not copy this oracle as an entire production validator: it lacks timestamp domain bounds, overflow handling, required claim checks, cryptographic verification, and atomic token consumption. Also, tests must never use the production validator function itself to compute all expected outcomes and compare it against itself.
 
-## 8. Ma trận fault cho issuer và verifier
+## 8. Fault matrix for issuer and verifier
 
-Giữ một baseline đồng bộ, sau đó chỉ thay một chiều tại một thời điểm trước khi thử tổ hợp. Với mỗi dòng, lưu cấu hình TTL, leeway, độ phân giải và nơi đưa ra quyết định.
+Keep a synchronized baseline, then vary one dimension at a time before trying combinations. For each row, record TTL, leeway, resolution, and where the decision is made.
 
-| Mã | Fault | Rủi ro chính | Bằng chứng cần thu |
+| Code | Fault | Primary risk | Evidence to collect |
 | --- | --- | --- | --- |
-| CS-01 | Issuer và verifier cùng mốc | Sai biên hoặc đơn vị ngay cả khi không có skew | Kết quả trước, tại và sau expiry |
-| CS-02 | Verifier nhanh | Token bị từ chối sớm | Offset thực, quyết định expiry, không có mutation sai |
-| CS-03 | Verifier chậm | Token được chấp nhận lâu hơn theo thời gian tham chiếu | Cửa sổ thực so với hợp đồng |
-| CS-04 | Issuer nhanh | `nbf` có thể ở tương lai; expiry dài hơn | Hai điều kiện được phân biệt rõ |
-| CS-05 | Issuer chậm | Token có vẻ cũ hoặc gần hết hạn khi vừa cấp | Tuổi token và khả năng tiếp tục của người dùng |
-| CS-06 | Hai phía lệch ngược dấu | Chênh lệch cặp lớn hơn offset từng node | Giới hạn chênh lệch và clock-health policy |
-| CS-07 | Step forward lúc form đang mở | Token hoặc delay đổi trạng thái trước submit | Request thật đến server và trạng thái nghiệp vụ |
-| CS-08 | Step backward sau token đã dùng | Dùng lại bằng chứng do cửa sổ thời gian mở lại | Chỉ một lần commit, trạng thái terminal bền vững |
-| CS-09 | Drift qua ngưỡng cho phép | Lỗi tích lũy mà offset tĩnh không thể hiện | Cảnh báo và hành vi khi vượt ngưỡng |
-| CS-10 | Khôi phục đồng bộ sau fault | Trạng thái cũ sống lại hoặc yêu cầu mới vẫn bị kẹt | Replay vẫn bị từ chối; attempt mới hoạt động |
+| CS-01 | Issuer and verifier aligned | Boundary or unit errors even with zero skew | Results before, at, and after expiry |
+| CS-02 | Verifier fast | Tokens rejected prematurely | Actual offset, expiry decision, no erroneous mutations |
+| CS-03 | Verifier slow | Tokens accepted longer in reference time | Effective window versus contract |
+| CS-04 | Issuer fast | `nbf` may lie in future; expiry longer | Both conditions clearly distinguished |
+| CS-05 | Issuer slow | Tokens appear old or nearly expired when issued | Token age and user ability to continue |
+| CS-06 | Opposing skew directions | Pairwise discrepancy exceeds per-node offset | Discrepancy limits and clock-health policy |
+| CS-07 | Step forward while form is open | Token or delay changes state before submit | Real request reaching server and business state |
+| CS-08 | Step backward after used token | Evidence reused because time window reopened | Only one commit, durable terminal state |
+| CS-09 | Drift past allowed threshold | Cumulative error missed by static offsets | Alerts and behavior when threshold exceeded |
+| CS-10 | Sync restored after fault | Stale state revives or new requests stay stuck | Replays still rejected; new attempts work |
 
-Để kiểm tra các biên bằng một token dùng một lần, tránh vô tình tiêu thụ token ở bước đầu rồi coi những bước sau là kết quả expiry. Có thể dùng token độc lập cho từng điểm hoặc một bước quan sát không tiêu thụ được hệ thống hỗ trợ. Không thêm endpoint bỏ qua kiểm tra bảo mật chỉ để test thuận tiện.
+To test boundaries with single-use tokens, avoid accidentally consuming the token in the first step and treating later steps as expiry results. Use independent tokens per point or a non-consuming observation step if supported by the system. Do not add endpoints that bypass security checks just for test convenience.
 
-Tương tự, không phát cùng token đến ba node và kỳ vọng cả ba đều đổi credential thành công. Sau lần commit đầu, các lần còn lại phải được đánh giá như replay. Để so sánh riêng việc đọc thời gian giữa node, tách dữ liệu hoặc tách giai đoạn xác minh phù hợp với thiết kế.
+Similarly, do not send the same token to three nodes expecting all three to succeed in changing credentials. After the first commit, subsequent attempts must be evaluated as replays. To compare time reading across nodes specifically, separate data or separate verification stages according to the design.
 
-## 9. Clock rollback và trạng thái không được phục hồi quyền
+## 9. Clock rollback and states that must never regain authority
 
-### 9.1. Token đã dùng phải tiếp tục là đã dùng
+### 9.1. Used tokens must stay used
 
-Một phép thử quan trọng:
+A critical test:
 
 ```text
-Given recovery token R còn hạn và chưa dùng
-When hoàn tất recovery bằng R thành công
-And verifier clock bị kéo về trước thời điểm tiêu thụ
-Then phát lại R không đổi credential thêm lần nữa
-And credential revision vẫn chỉ tăng theo một commit hợp lệ
+Given recovery token R is unexpired and unused
+When recovery completes successfully using R
+And verifier clock steps backward before consumption time
+Then replaying R does not change credentials again
+And credential revision increases only from one valid commit
 ```
 
-Nếu validator chỉ kiểm tra chữ ký và thời hạn, token có thể vẫn ở trong cửa sổ thời gian. Tính dùng một lần phải đến từ cơ chế trạng thái hoặc thiết kế tương đương, không tự xuất hiện từ claim `exp`.
+If a validator checks only signatures and expiration, the token may still fall inside the time window. Single-use enforcement must come from a state mechanism or equivalent design, never automatically from the `exp` claim.
 
-Kiểm tra cả khi marker “đã dùng” trong store được cleanup, node restart hoặc cache miss. Thời gian giữ marker cần được thiết kế cùng mọi cửa sổ token còn có thể được chấp nhận, bao gồm dung sai và chính sách clock health. Nếu marker biến mất nhưng token có chữ ký vẫn được xem là chưa dùng, clock rollback có thể làm lộ lỗi replay.
+Also test when "used" markers in the store are cleaned up, nodes restart, or caches miss. Marker retention must be designed alongside all windows where a token can still be accepted, including leeway and clock-health policy. If markers disappear while signed tokens are still considered unused, clock rollback can expose replay bugs.
 
-Với token opaque chỉ được chấp nhận khi có bản ghi hợp lệ trong store, bản ghi không tồn tại thường dẫn đến từ chối theo thiết kế. Không dùng kết luận đó cho JWT tự chứa nếu đường xác minh của JWT không yêu cầu cùng trạng thái server-side.
+With opaque tokens accepted only when a valid record exists in the store, a missing record usually results in rejection by design. Do not apply that conclusion to self-contained JWTs if the JWT verification path does not require the same server-side state.
 
-### 9.2. Đã hủy và đã thu hồi là trạng thái nghiệp vụ
+### 9.2. Cancelled and revoked are business states
 
-Hủy recovery, thu hồi session hoặc vô hiệu hóa phương thức bị mất cần có phép thử tương tự. Sau quyết định có hiệu lực, lùi clock rồi thử lại request cũ, refresh token cũ và grant recovery đang mở ở tab khác.
+Cancelling recovery, revoking sessions, or disabling lost methods require similar tests. After an effective decision, step the clock backward and retry old requests, old refresh tokens, and recovery grants still open in another tab.
 
-Nếu thu hồi dựa trên so sánh `issuedAt` với một cutoff theo thời gian, thử các giá trị cùng một giây và trường hợp issuer sớm hơn hoặc chậm hơn nơi tạo cutoff. Một epoch hoặc revision có thể tránh một số mơ hồ về thứ tự, nhưng vẫn cần kiểm thử mọi điểm thực thi thực sự đối chiếu trạng thái mới.
+If revocation relies on comparing `issuedAt` against a time cutoff, test values within the same second and cases where the issuer is ahead of or behind where the cutoff was generated. An epoch or revision can avoid some ordering ambiguity, yet you still must test that every enforcement point genuinely checks the latest state.
 
-### 9.3. Token từng hết hạn có luôn phải hết hạn mãi không?
+### 9.3. Must an expired token always stay expired?
 
-Với phép kiểm tra thuần thời gian, `now >= expiresAt` có thể chuyển trở lại thành `now < expiresAt` nếu wall clock quay lùi. Điều này khác với trạng thái “đã dùng” đã được commit.
+With a purely time-based check, `now >= expiresAt` can flip back to `now < expiresAt` if a wall clock steps backward. That differs from a committed "used" state.
 
-Nếu chính sách yêu cầu một token sau khi đã được ghi nhận hết hạn không bao giờ được chấp nhận lại, hệ thống cần cơ chế terminal state, time source hoặc giới hạn rollback tương ứng. Test phải nêu chính sách đó và cách trạng thái được lưu bền vững. Không giả định mọi JWT tự chứa đều có tính chất không hồi sinh sau một lần kiểm tra expiry.
+If policy requires that a token once recorded as expired must never be accepted again, the system needs a corresponding terminal state, time source, or rollback limit mechanism. Tests must state that policy and how state is durably stored. Do not assume all self-contained JWTs inherently resist resurrection after one expiry check.
 
-## 10. Cooldown, thời gian chờ bảo vệ và delivery delay
+## 10. Cooldowns, protective waiting periods, and delivery delays
 
-### 10.1. Cooldown không được do trình duyệt quyết định
+### 10.1. Cooldowns must not be browser-decided
 
-Thay clock browser về tương lai, reload và thử yêu cầu recovery trước khi cooldown server cho phép. Sau đó thay clock browser về quá khứ và kiểm tra người dùng không bị UI giữ chờ vô hạn khi server đã cho tiếp tục.
+Set the browser clock into the future, reload, and try requesting recovery before the server cooldown allows it. Then set the browser clock into the past and verify the user is not stuck waiting indefinitely in the UI when the server already permits proceeding.
 
-Ca thứ nhất kiểm tra ranh giới chống lạm dụng; ca thứ hai kiểm tra khả năng sử dụng. Cả hai đều cần quan sát quyết định server thay vì chỉ trạng thái nút submit.
+The first case checks anti-abuse boundaries; the second checks usability. Both require observing server decisions rather than just submit-button states.
 
-Nếu rate limit dùng các time bucket, thử step forward rồi backward qua biên bucket với số lượng yêu cầu nhỏ trong namespace riêng. Xác nhận ngân sách yêu cầu không được làm mới ngoài chính sách và request không rơi vào bucket sai chỉ vì node dùng thời gian khác nhau.
+If rate limits use time buckets, test stepping forward then backward across bucket boundaries using small request counts in an isolated namespace. Confirm request budgets are not refreshed outside policy and requests do not land in wrong buckets just because nodes use different times.
 
-### 10.2. Delay bảo vệ là điều kiện nghiệp vụ riêng
+### 10.2. Protective delay is a separate business condition
 
-Giả sử recovery rủi ro cao có `readyAt` sau một thời gian chờ để chủ sở hữu có thể phản đối. Không mặc định dùng cùng leeway với token hết hạn, vì dung sai ở `nbf` có thể làm một điều kiện chờ được coi là đã tới sớm hơn.
+Suppose high-risk recovery has a `readyAt` after a waiting period so the owner can contest it. Do not automatically apply the same leeway used for token expiration, because leeway on `nbf` could cause a waiting condition to be treated as satisfied early.
 
-Đặc tả rõ nguồn thời gian của delay, độ sớm tối đa được phép và hành vi khi clock không đáng tin cậy. Tiêm clock nhanh vào scheduler và verifier riêng rẽ; xác nhận không hoàn tất recovery chỉ vì một thành phần phát sự kiện sớm.
+Specify clearly the time source of the delay, maximum permitted earliness, and behavior when clocks are untrustworthy. Inject a fast clock into the scheduler and verifier separately; verify recovery does not complete merely because one component fired an event early.
 
-Tiêm clock chậm để kiểm tra trạng thái chờ có được phục hồi sau tái đồng bộ hay bị kẹt vì job đã đánh dấu sai. Hủy attempt trong lúc chờ rồi dịch thời gian qua `readyAt`; cancellation vẫn phải được tôn trọng.
+Inject a slow clock to test whether pending state recovers after resynchronization or gets stuck because the job was mismarked. Cancel a waiting attempt and advance time past `readyAt`; cancellation must still be respected.
 
-### 10.3. Email đến chậm không phải clock skew
+### 10.3. Delayed email is not clock skew
 
-Thông điệp đến sau nhiều phút có thể khiến token hết hạn dù mọi đồng hồ đều đúng. Tách ca trì hoãn delivery khỏi ca lệch đồng hồ, sau đó mới thử tổ hợp để biết nguyên nhân.
+Messages arriving many minutes late can cause tokens to expire even when every clock is accurate. Separate delivery-delay cases from clock-skew cases first, then test combinations to isolate causes.
 
-Ghi mốc phát hành và mốc nhận theo timeline phù hợp. Không tự kéo dài TTL khi gửi lại thư hoặc khi frontend mở form, trừ khi hệ thống thật sự tạo attempt/token mới theo chính sách. Nếu retry delivery phát lại cùng token, thời hạn gốc cần giữ đúng hợp đồng.
+Record issuance timestamps and receipt timestamps on the appropriate timeline. Do not automatically extend TTL when resending emails or when the frontend opens a form, unless the system genuinely creates a new attempt/token per policy. If delivery retries resend the same token, original expiration must follow the contract.
 
-## 11. Database, token store và cleanup
+## 11. Databases, token stores, and cleanup
 
-### 11.1. Đồng hồ ứng dụng không thay đồng hồ của store
+### 11.1. Application clocks do not alter store clocks
 
-Một service có thể tính `expiresAt` bằng Java Clock nhưng câu lệnh cập nhật lại dùng hàm thời gian của database. Hoặc service quyết định token còn hạn trong khi key trong token store đã biến mất theo TTL của store.
+A service might compute `expiresAt` using a Java Clock while the update statement uses the database's time function. Or the service considers a token valid while the key in the token store has vanished per store TTL.
 
-Kiểm thử từng nguồn riêng, quan sát cả quyết định và tồn tại bản ghi. Không kết luận sai TTL chỉ từ việc dữ liệu chưa bị xóa vật lý; một số hệ thống có thể giữ bản ghi đã hết hạn nhưng không còn cho xác thực. Điều quan trọng là đường chấp nhận token có thực thi deadline không.
+Test each source individually, observing both decisions and record existence. Do not misread TTLs merely because data has not been physically deleted yet; some systems retain expired records while disallowing authentication. What matters is whether the token-acceptance path enforces the deadline.
 
-Với TTL tương đối hoặc timestamp tuyệt đối trong store, đọc đúng ngữ nghĩa của engine và phiên bản triển khai trước khi đặt assertion. Không giả định thay application clock sẽ làm thời hạn ở Redis hay database tự dịch chuyển theo.
+For relative TTLs or absolute timestamps in stores, verify exact engine and deployment-version semantics before asserting. Do not assume changing an application clock shifts expirations in Redis or a database.
 
-### 11.2. Xác minh và tiêu thụ phải theo cùng hợp đồng
+### 11.2. Verification and consumption must follow the same contract
 
-Tạo một ca token được kiểm tra còn hạn, sau đó thời gian tiến qua expiry trước khi cập nhật credential. Đặt barrier ở giữa để kiểm tra rõ ứng dụng cho phép khoảng chuyển tiếp nào.
+Create a case where a token is checked as valid, then time advances past expiry before updating the credential. Place a barrier in between to test explicitly what transition window the application permits.
 
-Có thiết kế yêu cầu token còn hạn tại commit; có thiết kế đổi nó thành grant giao dịch giới hạn sau bước xác minh. Hai thiết kế cần assertion khác nhau. Không yêu cầu commit bị từ chối bằng một mốc expiry đã không còn là mốc hiệu lực của grant mới, cũng không cho một bước verify sớm mở quyền vô hạn.
+Some designs require the token to remain valid at commit; others exchange it for a bounded transactional grant after verification. The two designs require different assertions. Do not demand that commit fail against an expiry timestamp that is no longer the validity anchor of the new grant, nor allow an early verify step to open an indefinite privilege.
 
-Nếu database là nơi so sánh expiry và tiêu thụ nguyên tử, ca tích hợp phải chạm tới chính đường cập nhật đó. Một unit test dùng Clock của service không chứng minh điều kiện thời gian trong SQL đúng.
+If the database performs the expiry comparison and atomic consumption, integration tests must hit that exact update path. A unit test using a service Clock does not prove SQL time conditions are right.
 
-### 11.3. Cleanup không được tạo quyền mới
+### 11.3. Cleanup must not create new authority
 
-Step forward có thể làm tác vụ cleanup chạy sớm, xóa marker hoặc đóng attempt. Sau đó step backward và replay token cũ. Kỳ vọng về bảo mật là cleanup không biến dữ liệu thiếu thành một mặc định cho phép.
+Stepping forward can trigger cleanup tasks early, deleting markers or closing attempts. Then step backward and replay old tokens. The security expectation is that cleanup does not turn missing data into a permissive default.
 
-Đồng thời kiểm tra khả dụng: attempt bị đóng theo chính sách có đường bắt đầu lại rõ ràng, không để người dùng mắc kẹt trong form mà server đã không còn nhận. Sau rollback thí nghiệm, cleanup phải tiếp tục hoạt động và không dọn nhầm dữ liệu của attempt mới.
+Also check usability: attempts closed per policy have a clear restart path without leaving users trapped on a form the server no longer accepts. After rolling back the experiment, cleanup must continue operating without accidentally purging new attempts' data.
 
-## 12. MFA, TOTP và passkey
+## 12. MFA, TOTP, and passkeys
 
-Với TOTP, thời gian là moving factor nên cần một nhóm ca riêng. [RFC 6238, mục 5.2 và 6](https://www.rfc-editor.org/rfc/rfc6238.html#section-5.2) thảo luận kích thước bước, cửa sổ độ trễ, lệch clock và việc không chấp nhận lại OTP sau khi đã xác minh thành công. Không áp dụng cửa sổ của JWT một cách máy móc cho TOTP.
+With TOTP, time is the moving factor, so a dedicated group of cases is needed. [RFC 6238, sections 5.2 and 6](https://www.rfc-editor.org/rfc/rfc6238.html#section-5.2) discusses step size, delay windows, clock skew, and rejecting OTP reuse after successful verification. Do not mechanically apply JWT windows to TOTP.
 
-Tạo clock riêng cho authenticator test và verifier, rồi kiểm tra:
+Create separate clocks for the test authenticator and verifier, then check:
 
-1. Mã của bước hiện tại được xử lý theo chính sách cấu hình.
-2. Mã ở những bước trước/sau được chấp nhận hoặc từ chối đúng cửa sổ đã công bố.
-3. Mã đã dùng không được chấp nhận lại khi clock lùi về bước cũ.
-4. Clock lệch vượt giới hạn đưa người dùng đến cách tiếp tục phù hợp, không tự bỏ qua yếu tố.
-5. Resynchronization, nếu có, không tự mở rộng cửa sổ vô hạn từ một bằng chứng yếu.
+1. Codes for the current step are processed per configured policy.
+2. Codes in preceding/following steps are accepted or rejected according to the published window.
+3. Used codes are rejected if the clock steps backward to an earlier step.
+4. Skew exceeding limits routes users to an appropriate continuation path without bypassing the factor.
+5. Resynchronization, if present, does not automatically widen the window indefinitely from weak evidence.
 
-Dùng test vectors hoặc fixture mã xác định, không kết luận rằng hai bước thời gian luôn tạo chuỗi số khác nhau. TOTP bị rút gọn thành không gian mã hữu hạn nên có thể xảy ra trùng giá trị; oracle chống dùng lại cần hiểu bước và trạng thái mà hệ thống thực sự quản lý.
+Use test vectors or deterministic code fixtures; do not assume two time steps always yield different digit strings. TOTP truncates to a finite code space so collisions can occur; replay-prevention oracles must understand the steps and state the system actually manages.
 
-Mã recovery dự phòng thường không sinh từ đồng hồ như TOTP. Kiểm tra thời gian vẫn có thể cần cho trạng thái attempt hoặc policy expiry, nhưng tính dùng một lần của mã dự phòng phải được xác nhận qua cơ chế tiêu thụ của nó.
+Backup recovery codes are typically not clock-derived like TOTP. Time checks may still apply to attempt state or policy expiry, yet single-use enforcement of backup codes must be verified via their consumption mechanism.
 
-Passkey/WebAuthn cũng không biến thành TOTP khi client sai giờ. Các challenge, recovery grant hoặc session bao quanh thao tác có thể có thời hạn riêng. Tách lỗi expiry của challenge với việc xác minh chữ ký và với luồng phục hồi khi thiết bị không còn dùng được.
+Passkeys/WebAuthn also do not turn into TOTP when the client clock is wrong. Challenges, recovery grants, or surrounding sessions may have separate lifetimes. Separate challenge expiry faults from signature verification and from recovery flows when a device is no longer usable.
 
-## 13. Timeout, retry và nguồn thời lượng độc lập
+## 13. Timeouts, retries, and independent duration sources
 
-Một cách triển khai deadline dễ hỏng là tính `deadline = currentTimeMillis() + timeout`, rồi so sánh liên tục khi wall clock có thể nhảy. Lùi giờ có thể kéo dài thời gian chờ; tiến giờ có thể làm request hết hạn ngay.
+A fragile way to implement deadlines is computing `deadline = currentTimeMillis() + timeout` and comparing repeatedly while the wall clock can jump. Stepping backward can prolong waiting; stepping forward can immediately expire requests.
 
-Trong cùng JVM, ví dụ kiểm tra ngân sách thời lượng có thể dùng:
+Within the same JVM, checking a duration budget can use:
 
 ```java
 long started = System.nanoTime();
 long budget = java.time.Duration.ofSeconds(2).toNanos();
 
-// Sau từng bước xử lý có giới hạn riêng:
+// After each individually bounded processing step:
 boolean budgetExceeded = System.nanoTime() - started >= budget;
 ```
 
-Đây là phép đo thời lượng cục bộ, không phải đồng hồ để xác minh JWT hoặc ghi `expiresAt` dùng chung. Không so sánh trực tiếp `nanoTime()` của hai JVM và không lưu một deadline dạng đó để dùng nguyên sau restart.
+This is a local duration measurement, not a clock for verifying JWTs or writing shared `expiresAt` values. Do not compare `System.nanoTime()` values directly across two JVMs and do not store such deadlines for reuse after restarts.
 
-Kiểm tra clock step trong lúc chờ nhà cung cấp email, xác minh danh tính hoặc token store. Request phải kết thúc theo ngân sách xử lý đã đặc tả, không lặp retry vô hạn hoặc kéo dài một quyền recovery quá thời hạn nghiệp vụ.
+Test clock steps while waiting on email providers, identity verification, or token stores. Requests must terminate within the specified processing budget without looping retries infinitely or extending recovery authority past business deadlines.
 
-Phân biệt ba thời hạn: timeout của một lần gọi, ngân sách retry toàn thao tác và expiry của token/grant. Retry còn ngân sách không có nghĩa token vẫn còn quyền sử dụng. Lỗi không xác định sau commit cũng không được tự suy ra rằng có thể thực hiện mutation lần nữa.
+Distinguish three lifetimes: single-call timeout, overall operation retry budget, and token/grant expiry. Remaining retry budget does not mean the token still carries usage rights. Uncertain post-commit failures also must not lead to executing the mutation again.
 
-## 14. Clock health, suy giảm có kiểm soát và khôi phục
+## 14. Clock health, controlled degradation, and recovery
 
-Hệ thống có thể được thiết kế để ngừng phát hành hoặc ngừng hoàn tất các thao tác nhạy cảm khi độ lệch vượt ngưỡng, trong khi vẫn cung cấp trạng thái hay hướng dẫn không cấp quyền. Một thiết kế khác dùng dịch vụ thời gian đáng tin cậy hoặc một điểm quyết định tập trung. Test theo cơ chế đã chọn, không tự đặt một chính sách chung cho mọi ứng dụng.
+A system may be designed to halt issuing or completing sensitive operations when skew exceeds a threshold, while still providing status or non-privileged guidance. Another design uses a trusted time service or a centralized decision point. Test against the chosen mechanism rather than imposing one universal policy on every application.
 
-Thí nghiệm cần xác nhận cả tín hiệu lẫn hành vi: ngưỡng đã vượt, thành phần nào phát hiện, hành động nào bị chặn và người dùng nhận được hướng dẫn gì. Một cảnh báo trên dashboard chưa chứng minh node sai giờ đã ngừng xử lý token.
+Experiments must verify both signals and behavior: that the threshold was crossed, which component detected it, which actions were blocked, and what guidance users received. A dashboard alert alone does not prove the skewed node stopped processing tokens.
 
-Khi clock trở lại bình thường, kiểm tra:
+When clocks return to normal, check:
 
-- Request mới có thể được phát hành và xác minh theo chính sách.
-- Token đã dùng hoặc recovery đã hủy vẫn không có quyền.
-- Session cũ thuộc phạm vi thu hồi không sống lại.
-- Dữ liệu và marker không bị mất do cleanup chạy trong giai đoạn fault.
-- Node từng bị cách ly chỉ được đưa lại vào đường phục vụ sau điều kiện health phù hợp.
+- New requests can be issued and verified per policy.
+- Used tokens or cancelled recoveries still hold no authority.
+- Old sessions within revocation scope do not come back to life.
+- Data and markers were not lost due to cleanup running during the fault phase.
+- Previously quarantined nodes are returned to serving paths only after appropriate health checks.
 
-Nếu việc thay wall clock ở tầng hạ tầng làm TLS không xác minh được chứng thư, lỗi kết nối đó là một kết quả hạ tầng có liên quan, nhưng chưa kiểm tra được validator recovery. Dùng fault ở application clock để tách logic token, và thí nghiệm hạ tầng riêng nếu muốn kiểm tra toàn chuỗi.
+If altering wall clocks at the infrastructure layer prevents TLS from verifying certificates, that connection failure is a relevant infrastructure finding, yet does not test the recovery validator. Use application-clock faults to isolate token logic, and separate infrastructure experiments to test the full chain.
 
-## 15. Quan sát kết quả mà không làm sai nguyên nhân
+## 15. Observe results without misattributing causes
 
-Log theo wall clock có thể xuất hiện đảo thứ tự khi clock quay lùi. Đối chiếu bằng attempt ID, correlation ID, sequence/version, node xử lý và mốc trong timeline điều phối. Không lấy thứ tự timestamp đơn thuần làm bằng chứng hai hành động đã commit theo thứ tự đó.
+Wall-clock logs can appear out of order when clocks step backward. Correlate using attempt IDs, correlation IDs, sequences/versions, handling nodes, and milestones on the orchestration timeline. Do not use raw timestamp ordering alone as proof that two actions committed in that order.
 
-Một bản ghi kiểm thử có thể có dạng:
+A test record may look like:
 
 ```text
 experiment=CS-08
@@ -505,36 +505,36 @@ terminalState=completed
 target=verifier-test-instance-2
 ```
 
-Không ghi token, OTP, mật khẩu, TOTP seed hoặc recovery URL vào bản ghi. Tham chiếu token chỉ là nhãn test không mang quyền truy cập. Nếu thu trace hoặc snapshot, chọn cơ chế làm sạch trước khi đưa artifact vào hệ thống lưu trữ.
+Do not write tokens, OTPs, passwords, TOTP seeds, or recovery URLs into records. Token references are test labels carrying no access rights. When collecting traces or snapshots, choose a scrubbing mechanism before placing artifacts in storage.
 
-Một số kết quả dễ bị đọc sai:
+Some results are easy to misread:
 
-| Quan sát | Chưa đủ để kết luận | Bằng chứng cần thêm |
+| Observation | Insufficient to conclude | Additional evidence needed |
 | --- | --- | --- |
-| Browser hiển thị đã hết hạn | Server từ chối token | Request thật và trạng thái mutation |
-| Token bị từ chối sau fault | Chính expiry gây từ chối | Reason nội bộ an toàn; baseline đúng account/purpose và trạng thái chưa dùng |
-| Không còn key trong store | Logic verifier không thể chấp nhận token | Probe đường xác minh thật và cách xử lý key thiếu |
-| Response là `500` | Không có thay đổi credential | Trạng thái commit, attempt và session sau lỗi |
-| Node báo offset đúng | Request đã đi qua node đó | Serving-instance mapping và correlation |
-| Recovery mới thành công sau rollback | Token cũ không sống lại | Replay token đã dùng/hủy và thử credential session cũ |
+| Browser displays expired | Server rejected token | Real request and mutation state |
+| Token rejected after fault | Expiry specifically caused rejection | Safe internal reason; baseline with valid account/purpose and unused state |
+| Key gone from store | Verifier logic cannot accept token | Probe real verification path and missing-key handling |
+| Response is `500` | No credential change occurred | Commit, attempt, and session state after failure |
+| Node reports expected offset | Request went through that node | Serving-instance mapping and correlation |
+| New recovery succeeds after rollback | Old tokens did not resurrect | Replay used/cancelled tokens and test old session credentials |
 
-Mỗi kết luận cần giới hạn theo thành phần đã tác động. Một bài test chỉ thay Clock ở issuer không được báo rằng đã kiểm tra Redis clock, scheduler clock hoặc TLS clock.
+Every conclusion must be scoped to the altered components. A test that only swaps `Clock` in the issuer must not report that Redis clocks, scheduler clocks, or TLS clocks were tested.
 
-## 16. Bài tập xây dựng thí nghiệm
+## 16. Lab exercise: building the experiment
 
-Chọn một ứng dụng thử nghiệm có recovery token dùng một lần, cooldown và ít nhất hai node xác minh. Viết chính sách thời gian gồm TTL, dung sai nếu có, nguồn thời gian của delay và điều kiện xử lý khi clock lệch quá ngưỡng.
+Pick a test application with single-use recovery tokens, cooldowns, and at least two verification nodes. Document the time policy including TTL, leeway if any, delay time source, and handling when clocks skew past threshold.
 
-Thực hiện lần lượt:
+Execute in order:
 
-1. Kiểm tra baseline trước, tại và sau expiry với dữ liệu độc lập cho từng điểm.
-2. Cho verifier nhanh rồi chậm so với issuer; đối chiếu cửa sổ quan sát với mô hình đã viết.
-3. Cho issuer và verifier lệch ngược dấu để kiểm tra giới hạn chênh lệch hai phía.
-4. Mở form trước, step forward trước submit và xác nhận tác động server.
-5. Hoàn tất recovery, step backward rồi replay token đã dùng.
-6. Hủy attempt đang chờ, dịch thời gian qua `readyAt` và thử tiếp tục bằng grant cũ.
-7. Làm cleanup chạy trong giai đoạn fault rồi kiểm tra marker, replay và trạng thái sau khi khôi phục.
-8. Xác nhận yêu cầu mới hoạt động sau rollback, trong khi các quyền cũ đã mất hiệu lực vẫn bị từ chối.
+1. Test the baseline before, at, and after expiry with independent data for each point.
+2. Make the verifier fast and then slow relative to the issuer; compare observed windows against your written model.
+3. Skew issuer and verifier in opposite directions to test the two-sided discrepancy limit.
+4. Open a form first, step forward before submit, and confirm server-side impact.
+5. Complete recovery, step backward, and replay the used token.
+6. Cancel a waiting attempt, advance time past `readyAt`, and try continuing with the old grant.
+7. Trigger cleanup during the fault phase, then check markers, replays, and state after restoration.
+8. Confirm new requests work after rollback while previously invalidated authorities remain rejected.
 
-Với mỗi ca, ghi rõ đồng hồ nào được thay, đồng hồ nào vẫn chạy độc lập, bước nào đã được thực thi thật và dữ liệu nào dùng để phân biệt expiry với replay. Nếu một dependency không được điều khiển, nêu giới hạn bao phủ thay vì giả định nó cùng lệch với service Java.
+For each case, record which clocks were swapped, which kept running independently, which steps actually executed, and which data distinguishes expiry from replay. If a dependency was not controlled, note the coverage limit rather than assuming it skewed alongside the Java service.
 
-Tiêu chí hoàn thành là thí nghiệm tái hiện được lỗi thời gian theo cấu hình xác định, kiểm tra được ranh giới quyền cùng tác động nghiệp vụ, và chứng minh hệ thống phục hồi theo chính sách mà không tạo lại quyền đã bị tiêu thụ, hủy hoặc thu hồi.
+Completion criteria are that the experiment reproduces time faults per defined config, verifies privilege boundaries alongside business effects, and proves the system recovers per policy without recreating consumed, cancelled, or revoked authority.

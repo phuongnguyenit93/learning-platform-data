@@ -1,250 +1,250 @@
 # Form input
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định các điểm nhận dữ liệu từ form và những ranh giới tin cậy trong luồng xử lý.
-- Phân biệt validation cú pháp, validation ngữ nghĩa, authorization và output encoding.
-- Thiết kế kiểm tra input ở phía server theo allowlist, schema, kiểu dữ liệu và quy tắc nghiệp vụ.
-- Nhận diện rủi ro injection, XSS, CSRF, parameter tampering, mass assignment, SSRF và cạn kiệt tài nguyên.
-- Chuẩn hóa dữ liệu đúng thời điểm mà không làm mất ý nghĩa hoặc tạo khác biệt giữa các lớp xử lý.
-- Bảo vệ truy vấn database, template, lệnh hệ điều hành và các tích hợp nhận dữ liệu từ form.
-- Thiết kế lỗi, logging, rate limit và kiểm thử form input trong phạm vi được phê duyệt.
+- Identify form data entry points and trust boundaries in the processing flow.
+- Distinguish syntactic validation, semantic validation, authorization, and output encoding.
+- Design server-side input checks based on allowlists, schemas, data types, and business rules.
+- Recognize risks of injection, XSS, CSRF, parameter tampering, mass assignment, SSRF, and resource exhaustion.
+- Normalize data at the right time without losing meaning or creating discrepancies between processing layers.
+- Protect database queries, templates, OS commands, and integrations that consume data from forms.
+- Design error handling, logging, rate limiting, and form input testing within an approved scope.
 
-## 1. Form input trong input attack surface
+## 1. Form input in the input attack surface
 
-**Form input** là dữ liệu được gửi từ người dùng hoặc hệ thống khác tới ứng dụng thông qua biểu mẫu và các giao diện nhận dữ liệu. Dữ liệu có thể được nhập trong trường văn bản, ô tìm kiếm, lựa chọn, checkbox, trường số, ngày giờ, địa chỉ, bộ lọc, cấu hình hoặc nội dung nhiều dòng.
+**Form input** is data sent from users or other systems to an application through forms and data-receiving interfaces. Data may be entered in text fields, search boxes, selections, checkboxes, numeric fields, date/time fields, addresses, filters, configurations, or multi-line content.
 
-Form không chỉ tồn tại trên trang HTML. Một ứng dụng có thể nhận cùng dữ liệu qua API, ứng dụng di động, webhook, import, request tự tạo hoặc tích hợp bên thứ ba. Vì vậy, mọi giá trị đến từ client đều phải được xem là không đáng tin cậy cho tới khi server xác minh theo ngữ cảnh.
+Forms do not exist only on HTML pages. An application may receive the same data via APIs, mobile apps, webhooks, imports, crafted requests, or third-party integrations. Therefore, all values coming from the client must be treated as untrusted until verified by the server in context.
 
-Một luồng form thường gồm:
+A form flow typically consists of:
 
-1. Trình duyệt hoặc client thu thập dữ liệu.
-2. Request đi qua mạng, CDN, reverse proxy hoặc API gateway.
-3. Backend phân tích content type và deserialize dữ liệu.
-4. Validation kiểm tra cấu trúc, kiểu và quy tắc nghiệp vụ.
-5. Authorization xác định người gửi có quyền thực hiện thao tác trên đối tượng nào.
-6. Dữ liệu được truy vấn, lưu trữ hoặc chuyển tới dịch vụ khác.
-7. Kết quả được render thành HTML, JSON, email, báo cáo hoặc lệnh xử lý.
+1. The browser or client collects data.
+2. The request passes through the network, CDN, reverse proxy, or API gateway.
+3. The backend parses the content type and deserializes the data.
+4. Validation checks structure, types, and business rules.
+5. Authorization determines which operations the sender is permitted to perform on which objects.
+6. Data is queried, stored, or forwarded to other services.
+7. The result is rendered into HTML, JSON, email, reports, or processing commands.
 
-Mỗi bước có thể tạo ra rủi ro nếu dữ liệu bị hiểu khác nhau, được sử dụng trong sai ngữ cảnh hoặc vượt quá giới hạn dự kiến. Một form đăng ký đơn giản cũng có thể là điểm vào cho SQL injection, stored XSS, account enumeration, mass assignment hoặc lạm dụng nghiệp vụ.
+Each step can introduce risk if data is interpreted differently, used in the wrong context, or exceeds expected limits. Even a simple registration form can be an entry point for SQL injection, stored XSS, account enumeration, mass assignment, or business logic abuse.
 
-### 1.1. Phạm vi của form input
+### 1.1. Scope of form input
 
-Bề mặt tấn công bao gồm:
+The attack surface includes:
 
-- Trường nhập liệu và lựa chọn trên giao diện.
-- Hidden field, query parameter, path parameter và header liên quan.
-- JSON body, URL-encoded form, multipart form và nested object.
-- Các giá trị được client tự tạo hoặc sửa bằng công cụ bên ngoài.
-- Trường tự động điền, giá trị mặc định và dữ liệu từ browser storage.
-- API nhận dữ liệu từ mobile app, webhook hoặc hệ thống tích hợp.
-- Bộ parser, validator, ORM, template engine và các thư viện xử lý.
-- Các dịch vụ nhận dữ liệu sau validation như database, queue, email, search hoặc external API.
+- Input fields and selections on the user interface.
+- Hidden fields, query parameters, path parameters, and related headers.
+- JSON bodies, URL-encoded forms, multipart forms, and nested objects.
+- Values generated by the client or modified with external tools.
+- Autofill fields, default values, and data from browser storage.
+- APIs receiving data from mobile apps, webhooks, or integrated systems.
+- Parsers, validators, ORMs, template engines, and processing libraries.
+- Services consuming data after validation such as databases, queues, email, search, or external APIs.
 
-Việc một trường bị ẩn hoặc bị khóa trên giao diện không làm nó trở thành dữ liệu đáng tin. Người dùng có thể sửa request trước khi gửi.
+The fact that a field is hidden or disabled in the UI does not make it trusted data. Users can modify the request before sending it.
 
-### 1.2. Ví dụ về một form
+### 1.2. Example of a form
 
-Một form tạo đơn hàng có thể nhận:
+An order creation form may accept:
 
-| Trường | Dữ liệu | Kiểm soát cần có |
+| Field | Data | Required control |
 |---|---|---|
-| Product ID | Định danh sản phẩm | Sản phẩm tồn tại và được phép bán |
-| Quantity | Số lượng | Số nguyên trong giới hạn nghiệp vụ |
-| Delivery address | Địa chỉ giao hàng | Kiểu, độ dài và quyền sử dụng địa chỉ |
-| Discount code | Mã giảm giá | Trạng thái, thời hạn, số lần sử dụng |
-| Total price | Tổng tiền | Tính lại ở server từ dữ liệu có thẩm quyền |
-| User ID | Chủ thể tạo đơn | Lấy từ danh tính đã xác thực, không tin giá trị client |
+| Product ID | Product identifier | Product exists and is allowed for sale |
+| Quantity | Quantity | Integer within business limits |
+| Delivery address | Delivery address | Type, length, and permission to use the address |
+| Discount code | Discount code | Status, expiration, and usage count |
+| Total price | Total amount | Recalculated on the server from authoritative data |
+| User ID | Subject creating the order | Derived from the authenticated identity, never trust client value |
 
-Nếu client gửi giá sản phẩm hoặc tổng tiền, server không được dùng trực tiếp làm giá trị quyết định thanh toán. Server cần lấy giá từ nguồn có thẩm quyền và tính lại tổng tiền.
+If the client sends product prices or total amounts, the server must not use them directly as authoritative payment values. The server must retrieve prices from an authoritative source and recalculate the total amount.
 
-## 2. Threat model và ranh giới tin cậy
+## 2. Threat model and trust boundaries
 
-Trước khi chọn quy tắc validation, hãy xác định nguồn dữ liệu, tài sản bị tác động và những thành phần sẽ sử dụng input.
+Before choosing validation rules, identify the data sources, affected assets, and components that will consume the input.
 
-### 2.1. Actor và nguồn input
+### 2.1. Actors and input sources
 
-| Nguồn | Ví dụ | Rủi ro cần xem xét |
+| Source | Example | Risks to consider |
 |---|---|---|
-| Người dùng đã đăng nhập | Hồ sơ, đơn hàng, bình luận | Sửa trường ngoài quyền, injection, lạm dụng nghiệp vụ |
-| Người dùng ẩn danh | Tìm kiếm, liên hệ, đăng ký | Spam, brute force, enumeration và resource exhaustion |
-| Nhân viên | Form quản trị, import dữ liệu | Tài khoản bị chiếm, thao tác nhầm, quyền quá rộng |
-| Ứng dụng di động | JSON request hoặc form data | Client version cũ, dữ liệu bị sửa, validation không đồng nhất |
-| Hệ thống đối tác | Webhook hoặc API tích hợp | Credential bị lộ, schema sai, retry hoặc payload giả |
-| Job nội bộ | Dữ liệu từ queue hoặc batch | Dữ liệu đầu vào đã bị biến đổi hoặc không còn đúng trạng thái |
+| Authenticated user | Profile, orders, comments | Modifying out-of-scope fields, injection, business logic abuse |
+| Anonymous user | Search, contact, registration | Spam, brute force, enumeration, and resource exhaustion |
+| Staff | Admin forms, data import | Account takeover, accidental actions, overly broad privileges |
+| Mobile application | JSON requests or form data | Outdated client versions, tampered data, inconsistent validation |
+| Partner system | Webhooks or integration APIs | Compromised credentials, invalid schemas, retries, or forged payloads |
+| Internal job | Data from queues or batches | Input data already transformed or no longer in a valid state |
 
-Dữ liệu từ một hệ thống nội bộ vẫn có thể không đáng tin nếu nó bắt nguồn từ user input, được ghi vào queue trước khi kiểm tra hoặc có thể bị thay đổi bởi workload khác.
+Data from an internal system can still be untrusted if it originated from user input, was written to a queue before verification, or can be altered by another workload.
 
-### 2.2. Tài sản cần bảo vệ
+### 2.2. Assets to protect
 
-- Tài khoản, danh tính và thông tin xác thực.
-- Dữ liệu cá nhân, hồ sơ, đơn hàng, thanh toán và dữ liệu nghiệp vụ.
-- Quyền sở hữu object, tenant và quan hệ giữa các bản ghi.
-- Database, search index, queue, cache và object storage.
-- Tính toàn vẹn của quy tắc nghiệp vụ và trạng thái giao dịch.
-- Availability của ứng dụng, parser và các dịch vụ phụ thuộc.
-- Secret, cấu hình và tài nguyên hạ tầng mà input có thể tác động gián tiếp.
-- Log, audit trail và dữ liệu dùng cho điều tra.
+- Accounts, identities, and authentication credentials.
+- Personal data, profiles, orders, payments, and business data.
+- Object ownership, tenant boundaries, and relationships between records.
+- Databases, search indexes, queues, caches, and object storage.
+- Integrity of business rules and transaction states.
+- Availability of the application, parsers, and dependent services.
+- Secrets, configurations, and infrastructure resources that input can indirectly affect.
+- Logs, audit trails, and data used for investigation.
 
-### 2.3. Ranh giới tin cậy
+### 2.3. Trust boundaries
 
-Ranh giới thường xuất hiện khi:
+Boundaries typically appear when:
 
-- Dữ liệu đi từ browser hoặc mobile client vào backend.
-- Request đi qua gateway tới service.
-- Dữ liệu được deserialize thành object hoặc model.
-- Input được ghép vào query, template hoặc command.
-- Backend gửi URL hoặc payload tới hệ thống bên ngoài.
-- Dữ liệu được lưu rồi hiển thị cho người dùng khác.
-- Một service chuyển dữ liệu sang queue hoặc worker.
+- Data travels from a browser or mobile client into the backend.
+- A request passes through a gateway to a service.
+- Data is deserialized into objects or models.
+- Input is interpolated into queries, templates, or commands.
+- The backend sends a URL or payload to an external system.
+- Data is stored and later displayed to other users.
+- A service forwards data to a queue or worker.
 
-Tại mỗi ranh giới, ghi rõ thành phần nào xác thực dữ liệu, thành phần nào kiểm tra quyền và thành phần nào chịu trách nhiệm encode khi sử dụng dữ liệu. Không mặc định rằng validation ở frontend hoặc gateway đã bảo vệ mọi service phía sau.
+At each boundary, document which component validates data, which component checks permissions, and which component is responsible for encoding when using the data. Do not assume that frontend or gateway validation protects every downstream service.
 
-## 3. Validation: cú pháp, ngữ nghĩa và nghiệp vụ
+## 3. Validation: syntactic, semantic, and business rules
 
-Validation là quá trình kiểm tra dữ liệu có phù hợp với hợp đồng của trường và hành động đang thực hiện hay không. Validation nên được thực hiện ở server, ngay tại ranh giới nhận dữ liệu và trước khi input được sử dụng.
+Validation is the process of verifying whether data conforms to the contract of the field and the action being performed. Validation should be performed on the server, right at the data ingestion boundary and before the input is used.
 
 ### 3.1. Syntactic validation
 
-Validation cú pháp kiểm tra hình dạng và kiểu của dữ liệu:
+Syntactic validation checks the shape and type of data:
 
-- Trường số có đúng định dạng số không.
-- Ngày có đúng định dạng được hỗ trợ không.
-- Email hoặc hostname có cú pháp phù hợp không.
-- Chuỗi có độ dài và encoding cho phép không.
-- JSON có đúng schema, kiểu và cấu trúc không.
-- Enum có nằm trong tập giá trị được hỗ trợ không.
+- Is a numeric field in valid numeric format?
+- Is a date in a supported format?
+- Does an email or hostname have valid syntax?
+- Does a string comply with allowed length and encoding?
+- Does JSON match the schema, types, and structure?
+- Is an enum within the set of supported values?
 
-Ví dụ, quantity phải là số nguyên dương; một giá trị như 2.5 hoặc chuỗi chứa ký tự ngoài định dạng không nên được ép kiểu âm thầm.
+For example, `quantity` must be a positive integer; a value such as `2.5` or a string containing out-of-format characters should not be silently coerced.
 
 ### 3.2. Semantic validation
 
-Validation ngữ nghĩa kiểm tra giá trị có hợp lý trong ngữ cảnh:
+Semantic validation checks whether a value makes sense in context:
 
-- Ngày kết thúc không sớm hơn ngày bắt đầu.
-- Số lượng không vượt số lượng tồn kho.
-- Mã quốc gia tồn tại trong danh mục được hỗ trợ.
-- Tệp hoặc loại nội dung phù hợp với chức năng.
-- Khoảng thời gian không vượt giới hạn nghiệp vụ.
-- Địa chỉ giao hàng thuộc vùng phục vụ.
+- The end date is not earlier than the start date.
+- The quantity does not exceed available inventory.
+- The country code exists in the supported catalog.
+- The file or content type matches the intended functionality.
+- The time range does not exceed business limits.
+- The delivery address belongs to the service area.
 
-Một giá trị đúng cú pháp vẫn có thể sai ngữ nghĩa. Ví dụ, ngày 31/02 có thể được parse theo cách không mong muốn; số lượng 1.000.000 là số nguyên nhưng không hợp lệ với một đơn hàng.
+A syntactically valid value can still be semantically invalid. For example, the date `31/02` may be parsed unexpectedly; a quantity of `1,000,000` is an integer but invalid for a single order.
 
 ### 3.3. Business-rule validation
 
-Validation nghiệp vụ kiểm tra hành động có được phép theo trạng thái và chính sách:
+Business-rule validation checks whether an action is permitted according to current state and policy:
 
-- Người dùng có thể thay đổi trạng thái đơn hàng này không?
-- Mã giảm giá còn hiệu lực và có đủ điều kiện không?
-- Người dùng đã sử dụng hết hạn mức chưa?
-- Tài khoản có được phép thêm người dùng vào nhóm này không?
-- Giao dịch đã hoàn tất hay đã bị hủy?
-- Một trường có được sửa sau khi bản ghi đã được phê duyệt không?
+- Can the user change this order's status?
+- Is the discount code still valid and are eligibility conditions met?
+- Has the user exhausted their quota?
+- Is the account allowed to add users to this group?
+- Is the transaction already completed or cancelled?
+- Can a field be edited after the record has been approved?
 
-Business validation cần được thực hiện ở server và trong transaction phù hợp để tránh race condition. Kiểm tra số lần sử dụng mã giảm giá rồi cập nhật sau đó mà không có kiểm soát đồng thời có thể cho phép nhiều request cùng vượt qua điều kiện.
+Business validation must be performed on the server and within an appropriate transaction to avoid race conditions. Checking discount code usage count and updating it later without concurrency control can allow multiple concurrent requests to bypass the condition.
 
-### 3.4. Validation không thay thế authorization
+### 3.4. Validation does not replace authorization
 
-Validation xác định dữ liệu có hợp lệ theo schema và nghiệp vụ. Authorization xác định principal có quyền thực hiện hành động trên tài nguyên cụ thể.
+Validation determines whether data is valid against schema and business rules. Authorization determines whether the principal has permission to perform an action on a specific resource.
 
-Một user ID có thể đúng định dạng và tồn tại nhưng người gửi vẫn không được quyền sửa user đó. Không dùng “ID hợp lệ” làm bằng chứng quyền truy cập.
+A user ID may be well-formed and exist, yet the sender still lacks permission to edit that user. Do not use a "valid ID" as proof of access permission.
 
-### 3.5. Allowlist thay vì blacklist
+### 3.5. Allowlist instead of blacklist
 
-Ưu tiên xác định tập giá trị hoặc cấu trúc được phép:
+Prefer defining the set of allowed values or structures:
 
-- Enum có danh sách giá trị rõ.
-- Kiểu số có min/max và precision.
-- Chuỗi có giới hạn độ dài và tập ký tự theo use case.
-- Sort field lấy từ danh sách cột cho phép.
-- URL chỉ tới host hoặc scheme được phê duyệt khi chức năng cần truy cập URL.
-- JSON chỉ chứa các thuộc tính mà endpoint hỗ trợ.
+- Enums with an explicit list of values.
+- Numeric types with min/max and precision.
+- Strings with length limits and character sets tailored to the use case.
+- Sort fields selected from an allowed column list.
+- URLs restricted to approved hosts or schemes when the feature requires URL access.
+- JSON containing only properties supported by the endpoint.
 
-Blacklist các chuỗi như dấu nháy, dấu chấm phẩy hoặc từ khóa SQL không thể thay thế validation và parameterization. Kẻ gửi có thể mã hóa, biến đổi hoặc khai thác cú pháp khác.
+Blacklisting strings such as quotes, semicolons, or SQL keywords cannot replace validation and parameterization. Senders can encode, transform, or exploit alternative syntax.
 
-## 4. Canonicalization, encoding và Unicode
+## 4. Canonicalization, encoding, and Unicode
 
-Dữ liệu có thể có nhiều cách biểu diễn cùng một giá trị. Nếu gateway, validator, database và service chuẩn hóa khác nhau, attacker có thể khai thác sự không nhất quán.
+Data can have multiple representations for the same value. If the gateway, validator, database, and service normalize differently, attackers can exploit the inconsistency.
 
-### 4.1. Chuẩn hóa đúng thời điểm
+### 4.1. Normalize at the right time
 
-Xác định dạng canonical cho từng loại dữ liệu và áp dụng trước khi so sánh hoặc kiểm tra chính sách. Ví dụ:
+Define a canonical form for each data type and apply it before comparison or policy checks. For example:
 
-- Trim khoảng trắng ở trường mà nghiệp vụ không phân biệt khoảng trắng đầu/cuối.
-- Chuẩn hóa định dạng ngày và múi giờ.
-- Chuyển hostname về dạng chuẩn theo quy tắc DNS/IDNA.
-- Chuẩn hóa Unicode theo chính sách của trường.
-- Chuẩn hóa dấu phân cách và decimal separator theo locale được hỗ trợ.
+- Trim whitespace on fields where business logic does not distinguish leading/trailing spaces.
+- Normalize date formats and time zones.
+- Convert hostnames to canonical form according to DNS/IDNA rules.
+- Normalize Unicode according to the field's policy.
+- Normalize grouping and decimal separators according to supported locales.
 
-Không tự ý biến đổi nội dung mà người dùng mong muốn giữ nguyên, chẳng hạn mật khẩu hoặc văn bản có ý nghĩa về khoảng trắng. Cần định nghĩa rõ trường nào được normalize và trường nào giữ nguyên byte/character sequence.
+Do not arbitrarily transform content that users expect to preserve verbatim, such as passwords or text where whitespace is significant. Clearly define which fields are normalized and which retain the exact byte/character sequence.
 
-### 4.2. Unicode và ký tự nhìn giống nhau
+### 4.2. Unicode and visually similar characters
 
-Unicode có thể biểu diễn ký tự bằng nhiều chuỗi code point tương đương hoặc ký tự nhìn giống nhau nhưng khác mã. Điều này có thể ảnh hưởng so sánh username, domain, file name hoặc tên tổ chức.
+Unicode can represent characters using multiple equivalent code point sequences or visually similar characters with different code points. This can affect comparisons of usernames, domains, file names, or organization names.
 
-Với identifier, dùng quy tắc chuẩn hóa và policy ký tự rõ ràng. Nếu hỗ trợ IDN, xử lý theo chuẩn phù hợp và lưu dạng chuẩn cùng dạng hiển thị khi cần. Không dựa hoàn toàn vào mắt người để xác định hai tên có giống nhau.
+For identifiers, use clear normalization rules and character policies. If IDN is supported, handle it according to the appropriate standard and store both the canonical form and display form when needed. Do not rely solely on human visual inspection to determine whether two names are identical.
 
-### 4.3. Decode đúng số lần
+### 4.3. Decode the exact number of times
 
-Không decode dữ liệu nhiều lần tùy tiện. Ví dụ, chuỗi URL-encoded có thể bị giải mã ở proxy rồi tiếp tục giải mã ở ứng dụng, tạo ra giá trị khác với giá trị đã validation.
+Do not decode data arbitrarily multiple times. For example, a URL-encoded string might be decoded at the proxy and then decoded again by the application, producing a value different from the validated value.
 
-Xác định lớp nào chịu trách nhiệm parse/decode và bảo đảm validator cùng thành phần sử dụng dữ liệu nhìn thấy cùng một biểu diễn. Không dùng các bộ decode lặp để “làm sạch” input.
+Identify which layer is responsible for parsing/decoding and ensure the validator and the data consumer see the exact same representation. Do not use repeated decoding loops to "clean" input.
 
-### 4.4. Validation không phải output encoding
+### 4.4. Validation is not output encoding
 
-Validation kiểm tra input có được chấp nhận hay không. Output encoding bảo vệ khi dữ liệu được đưa vào một ngữ cảnh như HTML, JavaScript, URL, CSS hoặc attribute. Một chuỗi hợp lệ theo nghiệp vụ vẫn có thể chứa ký tự cần encode khi render.
+Validation checks whether input is acceptable. Output encoding protects data when placed into a context such as HTML, JavaScript, URL, CSS, or an attribute. A business-valid string can still contain characters that require encoding when rendered.
 
-Không cố loại bỏ mọi ký tự đặc biệt để ngăn XSS. Hãy encode theo đúng ngữ cảnh đầu ra và dùng template engine có auto-escaping phù hợp.
+Do not try to strip all special characters to prevent XSS. Encode according to the exact output context and use a template engine with appropriate auto-escaping.
 
-## 5. Các định dạng form và parser
+## 5. Form formats and parsers
 
-Backend có thể nhận dữ liệu qua nhiều content type. Mỗi loại có cách parse và giới hạn riêng.
+The backend may receive data across multiple content types. Each type has its own parsing behavior and limits.
 
-| Content type | Ví dụ | Kiểm soát |
+| Content type | Example | Controls |
 |---|---|---|
-| application/x-www-form-urlencoded | Form HTML thông thường | Giới hạn kích thước, số trường, duplicate parameter |
-| multipart/form-data | Form có tệp đính kèm | Giới hạn boundary, số part, kích thước và thời gian |
-| application/json | API hoặc SPA | Schema, độ sâu object, số phần tử, kiểu dữ liệu |
-| text/plain | Nội dung văn bản | Encoding, độ dài và use case rõ |
-| application/xml | Tích hợp XML | Parser an toàn, tắt external entity nếu không cần |
-| Custom content type | Payload đặc thù | Hợp đồng, parser và giới hạn được xác định |
+| `application/x-www-form-urlencoded` | Standard HTML form | Size limits, field count, duplicate parameters |
+| `multipart/form-data` | Form with file attachments | Boundary limits, part count, size, and timeout |
+| `application/json` | API or SPA | Schema, object depth, element count, data types |
+| `text/plain` | Text content | Encoding, length, and clear use case |
+| `application/xml` | XML integration | Safe parser, disable external entities if unneeded |
+| Custom content type | Specialized payload | Defined contract, parser, and limits |
 
-### 5.1. Duplicate parameter và parameter pollution
+### 5.1. Duplicate parameters and parameter pollution
 
-Một request có thể gửi cùng tên trường nhiều lần, ví dụ hai giá trị cho role hoặc amount. Các framework có thể chọn giá trị đầu, giá trị cuối, ghép thành mảng hoặc xử lý khác nhau.
+A request may send the same field name multiple times, such as two values for `role` or `amount`. Frameworks may pick the first value, the last value, combine them into an array, or handle them differently.
 
-Định nghĩa rõ hành vi cho từng trường. Với trường đơn trị, từ chối duplicate nếu framework hoặc kiến trúc có thể diễn giải mơ hồ. Đặc biệt cẩn trọng khi proxy, gateway và backend parse duplicate parameter khác nhau.
+Explicitly define behavior for each field. For single-valued fields, reject duplicates if the framework or architecture could interpret them ambiguously. Be especially careful when proxies, gateways, and backends parse duplicate parameters differently.
 
-### 5.2. Nested object và độ sâu
+### 5.2. Nested objects and depth
 
-JSON hoặc form có thể chứa object lồng nhau, array và map. Giới hạn:
+JSON or forms can contain nested objects, arrays, and maps. Limit:
 
-- Tổng kích thước body.
-- Số trường và số phần tử array.
-- Độ sâu nested object.
-- Độ dài key và value.
-- Kiểu dữ liệu và thuộc tính được phép.
-- Số lượng duplicate key nếu parser hỗ trợ.
+- Total body size.
+- Number of fields and array elements.
+- Nested object depth.
+- Key and value lengths.
+- Allowed data types and properties.
+- Number of duplicate keys if supported by the parser.
 
-Độ sâu quá lớn hoặc cấu trúc phức tạp có thể gây cạn stack, memory hoặc CPU. Không deserialize payload không giới hạn thành object lớn trước khi kiểm tra kích thước.
+Excessive depth or complex structures can exhaust stack, memory, or CPU. Do not deserialize unbounded payloads into large objects before checking size.
 
-### 5.3. Content type và parser consistency
+### 5.3. Content type and parser consistency
 
-Không chỉ tin Content-Type do client khai báo. Server cần chọn parser theo endpoint contract và từ chối loại nội dung không được hỗ trợ. Tránh để gateway parse một kiểu nhưng backend parse một kiểu khác.
+Do not rely solely on the client-declared `Content-Type`. The server must select a parser based on the endpoint contract and reject unsupported content types. Avoid having the gateway parse one type while the backend parses another.
 
-Nếu endpoint nhận JSON, không âm thầm chấp nhận XML hoặc form encoding chỉ vì framework tự động deserialize. Mỗi endpoint nên có content type và schema rõ.
+If an endpoint expects JSON, do not silently accept XML or form encoding simply because the framework auto-deserializes them. Each endpoint should have an explicit content type and schema.
 
-## 6. Injection: dữ liệu không được trở thành cú pháp
+## 6. Injection: data must not become syntax
 
-Injection xảy ra khi input bị diễn giải như một phần của ngôn ngữ hoặc lệnh thay vì dữ liệu. Rủi ro phụ thuộc vào nơi input được sử dụng.
+Injection occurs when input is interpreted as part of a language or command rather than as data. Risk depends on where the input is used.
 
 ### 6.1. SQL injection
 
-Không ghép chuỗi input trực tiếp vào SQL. Dùng parameterized query hoặc prepared statement để tách dữ liệu khỏi câu lệnh.
+Do not concatenate input strings directly into SQL. Use parameterized queries or prepared statements to separate data from the statement.
 
-Ví dụ an toàn về nguyên tắc:
+Principled safe example:
 
 ~~~sql
 SELECT id, display_name
@@ -252,337 +252,336 @@ FROM customers
 WHERE email = ?
 ~~~
 
-Giá trị email được truyền qua parameter binding của driver. Không xây query bằng cách nối chuỗi với dữ liệu do client gửi.
+The `email` value is passed via driver parameter binding. Never construct queries by concatenating client-supplied data.
 
-Tên cột, sort direction hoặc tên bảng thường không thể parameterize như giá trị. Với các trường đó, dùng allowlist ánh xạ từ lựa chọn client sang identifier cố định do server kiểm soát.
+Column names, sort directions, or table names usually cannot be parameterized like values. For those fields, use an allowlist mapping client selections to fixed server-controlled identifiers.
 
-ORM không tự động bảo vệ mọi trường hợp nếu ứng dụng dùng raw query hoặc API nối chuỗi. Review cả query builder, stored procedure và dynamic filter.
+ORMs do not automatically protect every case if the application uses raw queries or string-concatenation APIs. Review query builders, stored procedures, and dynamic filters as well.
 
 ### 6.2. Cross-Site Scripting (XSS)
 
-Input được lưu và hiển thị sau đó có thể gây stored XSS. Input phản hồi ngay trong trang có thể gây reflected XSS; dữ liệu trong browser có thể gây DOM-based XSS nếu được đưa vào sink nguy hiểm.
+Stored and subsequently displayed input can cause stored XSS. Input reflected immediately on a page can cause reflected XSS; data in the browser can cause DOM-based XSS if passed to a dangerous sink.
 
-Kiểm soát:
+Controls:
 
-- Encode output theo ngữ cảnh HTML, attribute, URL hoặc JavaScript.
-- Dùng template engine có auto-escaping và tránh API render HTML thô.
-- Không đưa input vào DOM bằng cơ chế diễn giải HTML nếu không cần.
-- Nếu cần rich text, dùng sanitizer được duy trì với allowlist tag/attribute.
-- Áp dụng Content Security Policy như lớp phòng vệ bổ sung.
-- Kiểm tra các luồng dữ liệu stored, search result, email preview và admin console.
+- Encode output according to HTML, attribute, URL, or JavaScript context.
+- Use template engines with auto-escaping and avoid raw HTML rendering APIs.
+- Do not insert input into the DOM via HTML-interpreting mechanisms unless necessary.
+- If rich text is required, use a maintained sanitizer with a tag/attribute allowlist.
+- Apply Content Security Policy as an additional defense layer.
+- Inspect stored data flows, search results, email previews, and admin consoles.
 
-Validation chuỗi không thay thế output encoding. Một tên hiển thị hợp lệ vẫn phải được encode khi render.
+String validation does not replace output encoding. A valid display name must still be encoded when rendered.
 
 ### 6.3. Command injection
 
-Nếu form input được dùng trong lệnh hệ điều hành, không ghép nó vào shell command. Ưu tiên API hoặc thư viện chuyên dụng thay cho shell. Nếu buộc phải gọi process, truyền executable và từng argument qua API tách biệt, dùng allowlist, không bật shell interpolation và giới hạn quyền của process.
+If form input is used in OS commands, never concatenate it into a shell command. Prefer dedicated APIs or libraries over spawning a shell. If invoking a process is unavoidable, pass the executable and individual arguments through separate API parameters, use an allowlist, disable shell interpolation, and restrict process privileges.
 
-Không cho người dùng cung cấp tùy ý đường dẫn executable, option hoặc fragment lệnh. Chạy process trong môi trường có quyền tối thiểu, giới hạn tài nguyên và kiểm soát filesystem/network.
+Do not allow users to supply arbitrary executable paths, options, or command fragments. Run processes in a least-privilege environment with resource limits and filesystem/network controls.
 
-### 6.4. Template, LDAP và các ngôn ngữ khác
+### 6.4. Templates, LDAP, and other languages
 
-Input có thể đi vào template engine, LDAP filter, XPath, expression language, search query hoặc hệ thống báo cáo. Mỗi ngữ cảnh cần cách parameterize hoặc encode riêng.
+Input may enter template engines, LDAP filters, XPath, expression languages, search queries, or reporting systems. Each context requires its own parameterization or encoding approach.
 
-Không dùng một hàm “sanitize” chung cho mọi sink. Một chuỗi được encode cho HTML không nhất thiết an toàn trong SQL, shell, LDAP hoặc JavaScript.
+Do not use a single generic "sanitize" function for every sink. A string encoded for HTML is not necessarily safe in SQL, shell, LDAP, or JavaScript.
 
-## 7. Mass assignment và parameter tampering
+## 7. Mass assignment and parameter tampering
 
 ### 7.1. Mass assignment
 
-Mass assignment xảy ra khi backend tự động gán mọi thuộc tính từ request vào model hoặc object. Nếu model có trường nội bộ như role, owner ID, account status, price hoặc approval state, client có thể gửi thêm trường mà giao diện không hiển thị.
+Mass assignment occurs when the backend automatically binds all request properties onto a model or object. If the model has internal fields such as `role`, `owner ID`, `account status`, `price`, or `approval state`, the client can supply extra fields not shown in the UI.
 
-Biện pháp:
+Controls:
 
-- Dùng request DTO hoặc schema riêng cho từng endpoint.
-- Chỉ bind các trường được phép.
-- Không deserialize trực tiếp vào domain model chứa thuộc tính nhạy cảm.
-- Gán owner, tenant, role và trạng thái từ context server-side.
-- Tách API cập nhật thông tin thông thường khỏi thao tác quản trị.
-- Kiểm tra quyền riêng cho các trường nhạy cảm.
+- Use a dedicated request DTO or schema for each endpoint.
+- Bind only allowed fields.
+- Do not deserialize directly into domain models containing sensitive properties.
+- Assign `owner`, `tenant`, `role`, and status from server-side context.
+- Separate standard profile/data update APIs from administrative operations.
+- Enforce separate permission checks for sensitive fields.
 
-Ví dụ, endpoint cập nhật hồ sơ có thể cho phép display name và phone; không được nhận role, is_admin hoặc account_status từ cùng payload.
+For example, a profile update endpoint may allow `display name` and `phone`; it must never accept `role`, `is_admin`, or `account_status` from the same payload.
 
 ### 7.2. Parameter tampering
 
-Client có thể sửa hidden field, ID, giá, discount, quantity, role hoặc trạng thái. Hidden input chỉ là cách hiển thị giao diện, không phải kiểm soát bảo mật.
+Clients can modify hidden fields, IDs, prices, discounts, quantities, roles, or statuses. Hidden inputs are merely a UI presentation mechanism, not a security control.
 
-Server cần tính lại hoặc truy vấn lại giá trị có thẩm quyền. Ví dụ, khi đặt hàng, server lấy giá hiện tại từ catalog, kiểm tra tồn kho và tính tổng tiền; không dùng total do client gửi.
+The server must recalculate or re-query authoritative values. For example, when placing an order, the server retrieves current prices from the catalog, checks inventory, and computes the total amount; it never uses the `total` sent by the client.
 
-### 7.3. Overposting và field allowlist
+### 7.3. Overposting and field allowlists
 
-Mỗi endpoint cần schema input riêng. Với update một phần, xác định trường nào có thể thay đổi và cách xử lý trường bị bỏ qua. Không cho phép client sửa trường quản trị chỉ vì framework hỗ trợ cập nhật model động.
+Each endpoint needs its own input schema. For partial updates, specify which fields may change and how omitted fields are handled. Do not allow clients to modify administrative fields merely because the framework supports dynamic model updates.
 
-### 7.4. Race condition và quy tắc trạng thái
+### 7.4. Race conditions and state rules
 
-Một form có thể gửi request lặp hoặc nhiều request đồng thời. Các thao tác như đổi email, sử dụng coupon, chuyển trạng thái, rút tiền hoặc phê duyệt cần kiểm tra trạng thái hiện tại và cập nhật nguyên tử.
+A form may submit duplicate requests or multiple concurrent requests. Operations such as changing email, redeeming coupons, transitioning state, withdrawing funds, or approving requests must check current state and update atomically.
 
-Dùng transaction, optimistic concurrency, idempotency key hoặc cơ chế khóa phù hợp. Không dựa vào trạng thái hiển thị trên browser làm nguồn sự thật.
+Use transactions, optimistic concurrency, idempotency keys, or appropriate locking mechanisms. Do not rely on the state displayed in the browser as the source of truth.
 
-## 8. CSRF và xác thực request form
+## 8. CSRF and form request verification
 
-Cross-Site Request Forgery (CSRF) có thể xảy ra khi browser tự gửi credential như session cookie cùng request được kích hoạt từ một trang khác.
+Cross-Site Request Forgery (CSRF) can occur when a browser automatically sends credentials such as session cookies alongside a request triggered from another site.
 
-Nếu form dùng cookie authentication, áp dụng biện pháp chống CSRF phù hợp:
+If a form uses cookie authentication, apply appropriate anti-CSRF controls:
 
-- CSRF token được ràng buộc với session hoặc transaction.
-- Cookie SameSite phù hợp với luồng điều hướng.
-- Kiểm tra Origin hoặc Referer theo policy khi có thể.
-- Dùng method và semantics HTTP phù hợp; không thay đổi dữ liệu bằng GET.
-- Không dựa vào CORS như biện pháp CSRF duy nhất.
-- Với API dùng Bearer token không tự động gửi bởi browser, đánh giá riêng cách token được lưu và các đường XSS.
+- CSRF tokens bound to the session or transaction.
+- `SameSite` cookie attributes aligned with navigation flows.
+- `Origin` or `Referer` checks according to policy when applicable.
+- Proper HTTP methods and semantics; never modify data via `GET`.
+- Do not rely on CORS as the sole CSRF defense.
+- For APIs using Bearer tokens not automatically sent by browsers, separately evaluate how tokens are stored and potential XSS paths.
 
-CSRF protection không thay thế authentication hoặc authorization. Một request có CSRF token hợp lệ vẫn phải được kiểm tra quyền trên object.
+CSRF protection does not replace authentication or authorization. A request with a valid CSRF token must still undergo object-level permission checks.
 
-### 8.1. Form thay đổi trạng thái
+### 8.1. State-changing forms
 
-Các hành động nhạy cảm như đổi email, thêm người nhận thanh toán, thay mật khẩu, cấp quyền hoặc xóa dữ liệu có thể cần xác thực lại, MFA hoặc confirmation theo rủi ro. Không dùng một xác nhận giao diện đơn giản làm bằng chứng danh tính.
+Sensitive actions such as changing an email address, adding a payment recipient, changing a password, granting permissions, or deleting data may require re-authentication, MFA, or risk-based confirmation. Do not treat a simple UI confirmation dialog as proof of identity.
 
-## 9. URL và input dùng để gọi dịch vụ khác
+## 9. URLs and inputs used to call other services
 
-Một số form cho phép nhập URL, hostname, webhook destination, avatar URL hoặc địa chỉ callback. Khi backend dùng giá trị đó để tạo request, input có thể trở thành SSRF vector.
+Some forms accept URLs, hostnames, webhook destinations, avatar URLs, or callback addresses. When the backend uses that value to make an outbound request, the input can become an SSRF vector.
 
-Nếu chức năng cần truy cập URL:
+If the feature must fetch a URL:
 
-- Ưu tiên allowlist host hoặc provider.
-- Chỉ cho phép scheme cần thiết, thường là HTTPS.
-- Phân tích URL bằng thư viện chuẩn, không tự tách chuỗi.
-- Kiểm tra DNS và địa chỉ IP sau phân giải.
-- Chặn loopback, link-local, private network và metadata endpoint theo kiến trúc.
-- Xử lý redirect an toàn và kiểm tra lại đích ở từng bước.
-- Giới hạn timeout, response size và số redirect.
-- Dùng egress proxy hoặc network policy.
-- Không chuyển credential nội bộ, cookie hoặc header nhạy cảm tới host bên ngoài.
+- Prefer an allowlist of hosts or providers.
+- Allow only required schemes, typically HTTPS.
+- Parse URLs with a standard library rather than custom string splitting.
+- Inspect DNS resolution and resolved IP addresses.
+- Block loopback, link-local, private networks, and metadata endpoints per architecture policy.
+- Handle redirects safely and re-verify the destination at every hop.
+- Limit timeouts, response sizes, and redirect counts.
+- Use an egress proxy or network policy.
+- Do not forward internal credentials, cookies, or sensitive headers to external hosts.
 
-Nếu form chỉ cần lưu URL để hiển thị, không nhất thiết phải để server truy cập URL đó. Tách chức năng lưu dữ liệu khỏi chức năng fetch nội dung.
+If a form only needs to store a URL for display, the server does not necessarily need to fetch that URL. Separate data storage functionality from content-fetching functionality.
 
-## 10. Giới hạn tài nguyên và chống lạm dụng
+## 10. Resource limits and abuse prevention
 
-Input hợp lệ về cú pháp vẫn có thể gây quá tải nếu quá lớn, quá phức tạp hoặc được gửi với tần suất cao.
+Syntactically valid input can still cause overload if it is too large, overly complex, or sent at high frequency.
 
-### 10.1. Giới hạn kích thước
+### 10.1. Size limits
 
-Áp dụng giới hạn cho:
+Apply limits to:
 
-- Tổng request body.
-- Độ dài từng trường.
-- Số trường.
-- Số phần tử array.
-- Độ sâu object.
-- Kích thước chuỗi sau decode.
-- Số lượng file hoặc part nếu form hỗ trợ upload.
-- Số lượng kết quả tìm kiếm hoặc filter.
+- Total request body.
+- Length of each field.
+- Number of fields.
+- Number of array elements.
+- Object depth.
+- Decoded string size.
+- Number of files or parts if the form supports uploads.
+- Number of search or filter results.
 
-Giới hạn cần nhất quán giữa CDN, gateway, framework và service. Tránh tình trạng lớp ngoài chấp nhận body lớn nhưng backend giữ toàn bộ trong memory.
+Limits must be consistent across CDN, gateway, framework, and service layers. Avoid situations where an outer layer accepts a large body while the backend buffers the entire payload in memory.
 
-### 10.2. ReDoS và parser complexity
+### 10.2. ReDoS and parser complexity
 
-Regular expression phức tạp có thể gây thời gian xử lý tăng mạnh với chuỗi được tạo có chủ đích. Dùng regex đơn giản, giới hạn độ dài trước khi match và chọn thư viện có hành vi thời gian dự đoán được.
+Complex regular expressions can cause processing time to spike dramatically on crafted strings. Use simple regexes, enforce length limits before matching, and choose libraries with predictable time complexity.
 
-Parser XML/JSON, markdown, rich text và archive cũng cần giới hạn độ sâu, số node, thời gian và memory. Không parse dữ liệu tùy ý bằng cấu hình cho phép external entity hoặc tải tài nguyên ngoài nếu không cần.
+XML/JSON, Markdown, rich text, and archive parsers also need limits on depth, node count, time, and memory. Do not parse arbitrary data with configurations that enable external entities or external resource loading when unnecessary.
 
-### 10.3. Rate limit và abuse control
+### 10.3. Rate limiting and abuse control
 
-Áp dụng giới hạn theo user, tenant, IP, client hoặc hành động. Các form đăng nhập, tìm kiếm, gửi OTP, đăng ký, bình luận và tạo tài nguyên có thể cần policy khác nhau.
+Apply limits per user, tenant, IP, client, or action. Forms for login, search, OTP delivery, registration, comments, and resource creation may require different policies.
 
-Theo dõi burst, retry, duplicate submit và automation. Rate limit nên kết hợp quota nghiệp vụ, bot mitigation và idempotency khi cần. Không chỉ dựa vào IP vì nhiều người dùng hợp lệ có thể chia sẻ một địa chỉ mạng.
+Monitor bursts, retries, duplicate submissions, and automation. Rate limiting should be combined with business quotas, bot mitigation, and idempotency when appropriate. Do not rely solely on IP addresses, as many legitimate users may share a single network address.
 
-### 10.4. Chi phí downstream
+### 10.4. Downstream cost
 
-Một form tìm kiếm có thể kích hoạt truy vấn đắt; một bộ lọc có thể tạo query phức tạp; một webhook URL có thể làm server tải dữ liệu lớn. Giới hạn số filter, sort, page size, timeout database, số lần gọi dịch vụ và ngân sách xử lý.
+A search form can trigger expensive queries; a filter can generate complex queries; a webhook URL can cause the server to download large payloads. Limit the number of filters, sorts, page size, database timeouts, service call counts, and processing budgets.
 
-## 11. Error handling và phản hồi validation
+## 11. Error handling and validation responses
 
-Lỗi cần giúp người dùng sửa dữ liệu nhưng không tiết lộ thông tin nội bộ hoặc dữ liệu của người khác.
+Errors should help users fix invalid data without disclosing internal details or other users' data.
 
-### 11.1. Thông báo lỗi an toàn
+### 11.1. Safe error messages
 
-- Nêu trường hoặc quy tắc không đạt theo mức cần thiết.
-- Không trả stack trace, SQL, đường dẫn filesystem, secret hoặc cấu hình nội bộ.
-- Không tiết lộ account có tồn tại hay không nếu điều đó hỗ trợ enumeration.
-- Không phản chiếu input nguy hiểm vào HTML mà không encode.
-- Không trả dữ liệu nhạy cảm từ object không thuộc quyền người gửi.
+- State which field or rule failed at the required level of detail.
+- Never return stack traces, SQL, filesystem paths, secrets, or internal configurations.
+- Do not reveal whether an account exists if doing so facilitates enumeration.
+- Do not reflect dangerous input into HTML without encoding.
+- Do not return sensitive data from objects not owned by the sender.
 
-### 11.2. Mã lỗi và cấu trúc
+### 11.2. Error codes and structure
 
-API có thể trả lỗi validation có cấu trúc, ví dụ mã lỗi, field path và thông báo chung. Không đưa nội dung request đầy đủ vào response. Giữ format nhất quán để client hiển thị lỗi đúng trường.
+APIs may return structured validation errors, such as an error code, field path, and generic message. Do not include the full request payload in the response. Keep the format consistent so clients can display errors on the appropriate fields.
 
-### 11.3. Không làm lộ quy tắc bảo mật quá mức
+### 11.3. Avoid over-exposing security rules
 
-Một số lỗi nghiệp vụ có thể tiết lộ giới hạn nội bộ, trạng thái tài khoản hoặc điều kiện fraud. Xác định mức chi tiết phù hợp cho người dùng và lưu chi tiết kỹ thuật ở log có kiểm soát.
+Some business errors can reveal internal limits, account states, or fraud rules. Determine an appropriate level of detail for users and store technical details in access-controlled logs.
 
-## 12. Logging, monitoring và dữ liệu cá nhân
+## 12. Logging, monitoring, and personal data
 
-### 12.1. Sự kiện nên ghi
+### 12.1. Events to log
 
-- Endpoint, method và request/correlation ID.
-- Actor, client và tenant đã xác minh.
-- Kết quả validation theo field hoặc rule ID.
-- Quyết định authorization.
-- Kết quả nghiệp vụ như accepted, rejected hoặc duplicate.
-- Loại lỗi parser hoặc downstream service.
-- Số byte, số trường hoặc số phần tử ở mức cần thiết.
-- Dấu hiệu rate limit, automation hoặc input bất thường.
+- Endpoint, method, and request/correlation ID.
+- Verified actor, client, and tenant.
+- Validation outcome by field or rule ID.
+- Authorization decision.
+- Business outcome such as accepted, rejected, or duplicate.
+- Parser or downstream service error category.
+- Byte size, field count, or element count at the necessary level.
+- Indicators of rate limiting, automation, or anomalous input.
 
-Không mặc định ghi toàn bộ request body. Form có thể chứa password, OTP, token, dữ liệu cá nhân, thông tin thanh toán hoặc tài liệu nhạy cảm.
+Do not log the entire request body by default. Forms may contain passwords, OTPs, tokens, personal data, payment information, or sensitive documents.
 
-### 12.2. Redaction và retention
+### 12.2. Redaction and retention
 
-- Che hoặc loại bỏ password, token, secret và mã xác thực.
-- Giảm dữ liệu cá nhân trong log.
-- Giới hạn quyền truy cập log.
-- Đặt retention theo mục đích và chính sách.
-- Bảo vệ log khỏi sửa hoặc xóa trái phép.
-- Dùng identifier/correlation ID thay vì sao chép payload nhạy cảm.
+- Mask or strip passwords, tokens, secrets, and verification codes.
+- Minimize personal data in logs.
+- Restrict log access permissions.
+- Set retention periods aligned with purpose and policy.
+- Protect logs against unauthorized modification or deletion.
+- Use identifiers/correlation IDs instead of copying sensitive payloads.
 
-### 12.3. Dấu hiệu cần cảnh báo
+### 12.3. Signals that warrant alerting
 
-- Tăng đột biến validation failure hoặc parser error.
-- Nhiều request có duplicate parameter hoặc schema bất thường.
-- Một principal liên tục sửa field ngoài allowlist.
-- Giá trị amount, quantity hoặc discount vượt ngưỡng.
-- Nhiều lần thử enumeration hoặc brute force.
-- Request tạo query/processing time bất thường.
-- Form URL import cố truy cập destination không được phép.
-- Một tenant tạo lượng lớn tài nguyên hoặc request đắt.
+- Spikes in validation failures or parser errors.
+- High volume of requests with duplicate parameters or abnormal schemas.
+- A principal repeatedly attempting to modify fields outside the allowlist.
+- `amount`, `quantity`, or `discount` values exceeding thresholds.
+- Repeated enumeration or brute-force attempts.
+- Requests causing abnormal query/processing times.
+- URL import forms attempting to access disallowed destinations.
+- A tenant generating a high volume of resources or expensive requests.
 
-## 13. Kiểm thử form input có phạm vi
+## 13. Scoped form input testing
 
-Kiểm thử cần xác định rõ ứng dụng, endpoint, môi trường, tài khoản thử nghiệm, trường dữ liệu, giới hạn và dữ liệu được phép sử dụng. Không thử payload trên hệ thống hoặc dữ liệu ngoài phạm vi phê duyệt.
+Testing must clearly define the application, endpoints, environment, test accounts, data fields, limits, and permitted test data. Never test payloads against systems or data outside the approved scope.
 
-| Nhóm | Trường hợp cần xác minh | Kết quả mong đợi |
+| Category | Cases to verify | Expected outcome |
 |---|---|---|
-| Type validation | Gửi chuỗi vào trường số hoặc kiểu sai | Bị từ chối có kiểm soát |
-| Boundary | Giá trị min/max, rỗng, quá dài, số âm | Đúng quy tắc đã định |
-| Unicode | Ký tự kết hợp, IDN, ký tự nhìn giống nhau | Chuẩn hóa và so sánh nhất quán |
-| Duplicate parameters | Gửi một trường đơn trị nhiều lần | Bị từ chối hoặc xử lý theo hợp đồng rõ |
-| Nested input | Object quá sâu hoặc quá nhiều phần tử | Bị giới hạn an toàn |
-| Mass assignment | Gửi thêm role, owner ID hoặc trạng thái | Trường không được phép bị bỏ qua/từ chối |
-| Parameter tampering | Sửa giá, tổng tiền hoặc tenant ID | Server tính lại và kiểm tra quyền |
-| SQL injection | Input đi vào filter/search | Query parameterized, không đổi cấu trúc ngoài ý muốn |
-| XSS | Nội dung được lưu và render | Output được encode/sanitize theo ngữ cảnh |
-| CSRF | Request cookie-auth từ origin khác | Không thay đổi trạng thái trái phép |
-| SSRF | URL tới host/địa chỉ không được phép | Server không truy cập destination bị chặn |
-| ReDoS/resource | Chuỗi dài hoặc cấu trúc phức tạp | Timeout và resource limit hoạt động |
-| Business logic | Coupon, quantity, trạng thái hoặc retry | Quy tắc được thực thi nguyên tử |
-| Error handling | Parser hoặc downstream lỗi | Không lộ stack trace, secret hoặc dữ liệu khác |
-| Logging | Input chứa token hoặc PII | Dữ liệu nhạy cảm được redacted |
+| Type validation | Sending strings into numeric fields or wrong types | Rejected in a controlled manner |
+| Boundary | Min/max values, empty, oversized, negative numbers | Matches defined rules |
+| Unicode | Combining characters, IDN, visually similar characters | Normalized and compared consistently |
+| Duplicate parameters | Sending a single-valued field multiple times | Rejected or handled per explicit contract |
+| Nested input | Overly deep objects or too many elements | Safely bounded |
+| Mass assignment | Sending extra `role`, `owner ID`, or `status` | Disallowed fields ignored/rejected |
+| Parameter tampering | Modifying price, total amount, or tenant ID | Server recalculates and checks permissions |
+| SQL injection | Input flowing into filters/search | Parameterized query, no unintended structure changes |
+| XSS | Content stored and rendered | Output encoded/sanitized per context |
+| CSRF | Cookie-authenticated request from another origin | No unauthorized state change |
+| SSRF | URL pointing to disallowed host/address | Server does not access blocked destination |
+| ReDoS/resource | Long strings or complex structures | Timeouts and resource limits engage |
+| Business logic | Coupons, quantities, states, or retries | Rules enforced atomically |
+| Error handling | Parser or downstream failures | No stack traces, secrets, or other users' data exposed |
+| Logging | Input containing tokens or PII | Sensitive data is redacted |
 
-### 13.1. Kiểm thử sau thay đổi
+### 13.1. Re-testing after changes
 
-Đánh giá lại khi:
+Re-evaluate when:
 
-- Thêm trường hoặc thay schema.
-- Thay parser, framework hoặc thư viện validation.
-- Thay đổi query, template hoặc hệ thống downstream.
-- Thêm filter, sort, URL import hoặc webhook destination.
-- Thay đổi quyền object, tenant hoặc role mapping.
-- Thay đổi giới hạn body, field length hoặc rate limit.
-- Thay đổi cách log, redaction hoặc error response.
+- Adding fields or changing schemas.
+- Changing parsers, frameworks, or validation libraries.
+- Changing queries, templates, or downstream systems.
+- Adding filters, sorts, URL imports, or webhook destinations.
+- Changing object permissions, tenant isolation, or role mappings.
+- Changing body size limits, field lengths, or rate limits.
+- Changing logging, redaction, or error responses.
 
-Mỗi phát hiện cần liên kết endpoint, field, actor, rule, bằng chứng, owner và kết quả xác minh lại.
+Each finding must link the endpoint, field, actor, rule, evidence, owner, and re-verification result.
 
-## 14. Ví dụ: form cập nhật thông tin khách hàng
+## 14. Example: customer profile update form
 
-Giả sử một ứng dụng cho phép người dùng cập nhật tên hiển thị, số điện thoại và địa chỉ liên hệ. Client gửi JSON tới API hồ sơ.
+Suppose an application allows users to update their display name, phone number, and contact address. The client sends JSON to the profile API.
 
-### 14.1. Hợp đồng input
+### 14.1. Input contract
 
-Các trường được phép:
+Allowed fields:
 
-- display_name: chuỗi có giới hạn độ dài.
-- phone: chuỗi theo định dạng được hỗ trợ.
-- contact_address: object có schema rõ.
-- locale: một giá trị trong danh sách hỗ trợ.
+- `display_name`: string with length limits.
+- `phone`: string matching a supported format.
+- `contact_address`: object with a defined schema.
+- `locale`: a value from the supported list.
 
-Các trường không được client sửa qua endpoint này:
+Fields clients must not modify via this endpoint:
 
-- user_id.
-- tenant_id.
-- role.
-- account_status.
-- email_verified.
-- created_at.
-- internal_risk_score.
+- `user_id`.
+- `tenant_id`.
+- `role`.
+- `account_status`.
+- `email_verified`.
+- `created_at`.
+- `internal_risk_score`.
 
-Server lấy user và tenant từ identity context đã xác thực, kiểm tra quyền cập nhật hồ sơ và chỉ bind các trường cho phép.
+The server retrieves user and tenant from the authenticated identity context, verifies permission to update the profile, and binds only the allowed fields.
 
-### 14.2. Luồng xử lý
+### 14.2. Processing flow
 
-1. Xác thực token/session.
-2. Xác định subject và tenant từ context server-side.
-3. Parse JSON với giới hạn kích thước, độ sâu và content type.
-4. Kiểm tra schema và từ chối thuộc tính không được hỗ trợ theo hợp đồng.
-5. Chuẩn hóa trường được phép.
-6. Kiểm tra quy tắc nghiệp vụ và authorization trên hồ sơ.
-7. Cập nhật trong transaction phù hợp.
-8. Ghi audit event với actor, field thay đổi và correlation ID.
-9. Render dữ liệu đã lưu bằng output encoding phù hợp.
+1. Authenticate token/session.
+2. Determine subject and tenant from server-side context.
+3. Parse JSON with size, depth, and content-type limits.
+4. Validate schema and reject unsupported properties per contract.
+5. Normalize allowed fields.
+6. Verify business rules and authorization on the profile.
+7. Update within an appropriate transaction.
+8. Record an audit event with actor, changed fields, and correlation ID.
+9. Render stored data using context-appropriate output encoding.
 
-### 14.3. Các tình huống cần ngăn chặn
+### 14.3. Scenarios to prevent
 
-- Client gửi tenant ID của tổ chức khác.
-- Client thêm role hoặc account_status vào JSON.
-- display_name chứa nội dung có thể gây XSS khi render.
-- phone có định dạng không được hỗ trợ.
-- Hai request cập nhật đồng thời ghi đè dữ liệu.
-- Request lặp tạo nhiều audit event hoặc kích hoạt workflow lặp.
-- Error response trả chi tiết database hoặc dữ liệu nội bộ.
+- Client sends another organization's tenant ID.
+- Client adds `role` or `account_status` to the JSON.
+- `display_name` contains content capable of causing XSS when rendered.
+- `phone` uses an unsupported format.
+- Two concurrent update requests overwrite data.
+- Repeated requests create duplicate audit events or trigger duplicate workflows.
+- Error responses return database details or internal data.
 
-### 14.4. Kiểm soát theo lớp
+### 14.4. Layered controls
 
-| Lớp | Kiểm soát |
+| Layer | Control |
 |---|---|
-| Edge/API | TLS, content type, body size và rate limit |
-| Parser | Schema, depth, duplicate key và type |
-| Identity | Subject/tenant từ context đã xác minh |
+| Edge/API | TLS, content type, body size, and rate limits |
+| Parser | Schema, depth, duplicate keys, and types |
+| Identity | Subject/tenant from verified context |
 | Authorization | Object-level permission |
-| Domain logic | Allowlisted fields, business rules, transaction |
-| Data access | Parameterized query và least privilege |
+| Domain logic | Allowlisted fields, business rules, transactions |
+| Data access | Parameterized queries and least privilege |
 | Output | Contextual encoding |
-| Operations | Audit, redaction, alert và incident response |
+| Operations | Audit, redaction, alerts, and incident response |
 
-## 15. Sai lầm thường gặp
+## 15. Common mistakes
 
-- **Chỉ validate ở frontend:** request có thể được tạo hoặc sửa ngoài giao diện.
-- **Tin hidden field:** client có thể thay user ID, price, role hoặc trạng thái.
-- **Dùng blacklist ký tự:** không thể bao phủ mọi cách mã hóa và ngữ cảnh injection.
-- **Coi validation là output encoding:** dữ liệu hợp lệ vẫn có thể gây XSS khi render.
-- **Bind trực tiếp request vào domain model:** dễ tạo mass assignment.
-- **Không kiểm tra object authorization:** ID đúng định dạng vẫn có thể thuộc người khác.
-- **Parse request không giới hạn:** nested object, body lớn hoặc regex phức tạp gây DoS.
-- **Decode nhiều lần:** gateway và backend có thể nhìn thấy giá trị khác nhau.
-- **Ghép input vào SQL hoặc shell:** biến dữ liệu thành cú pháp thực thi.
-- **Tin Content-Type hoặc schema client khai báo:** metadata không chứng minh nội dung.
-- **Không xử lý duplicate parameter:** proxy và backend có thể diễn giải khác nhau.
-- **Dùng CORS thay cho CSRF protection:** hai cơ chế giải quyết vấn đề khác nhau.
-- **Trả lỗi quá chi tiết:** làm lộ account, cấu hình, query hoặc dữ liệu.
-- **Log toàn bộ request:** có thể lưu password, OTP, token và PII.
-- **Không kiểm tra race condition:** các request đồng thời có thể vượt quy tắc nghiệp vụ.
+- **Validating only on the frontend:** requests can be crafted or modified outside the UI.
+- **Trusting hidden fields:** clients can alter user ID, price, role, or status.
+- **Using character blacklists:** cannot cover every encoding and injection context.
+- **Treating validation as output encoding:** valid data can still cause XSS when rendered.
+- **Binding requests directly into domain models:** easily introduces mass assignment.
+- **Skipping object authorization:** a well-formed ID can still belong to someone else.
+- **Unbounded request parsing:** deep objects, large bodies, or complex regexes cause DoS.
+- **Multiple decoding passes:** gateway and backend may see different values.
+- **Concatenating input into SQL or shell:** turns data into executable syntax.
+- **Trusting client-declared Content-Type or schema:** metadata does not prove content.
+- **Ignoring duplicate parameters:** proxy and backend may interpret them differently.
+- **Using CORS instead of CSRF protection:** the two mechanisms solve different problems.
+- **Returning overly detailed errors:** leaks accounts, configuration, queries, or data.
+- **Logging full requests:** may store passwords, OTPs, tokens, and PII.
+- **Ignoring race conditions:** concurrent requests can bypass business rules.
 
-## 16. Checklist rà soát Form input
+## 16. Form input review checklist
 
-- [ ] Mỗi form và endpoint có owner, mục đích và schema rõ.
-- [ ] Tất cả input từ client được xem là không đáng tin.
-- [ ] Validation server-side kiểm tra kiểu, cú pháp, ngữ nghĩa và quy tắc nghiệp vụ.
-- [ ] Allowlist được dùng cho enum, field, sort, filter và destination.
-- [ ] Authorization được kiểm tra riêng theo principal, tenant và object.
-- [ ] Hidden field và giá trị client không được dùng làm nguồn sự thật cho quyền hoặc giá.
-- [ ] Request DTO/schema giới hạn thuộc tính; không bind trực tiếp vào model nhạy cảm.
-- [ ] Canonicalization, Unicode và URL decoding nhất quán giữa các lớp.
-- [ ] Duplicate parameter, duplicate key và nested object có policy rõ.
-- [ ] SQL query dùng parameter binding; identifier động dùng allowlist.
-- [ ] Output được encode theo ngữ cảnh; rich text được sanitize theo allowlist.
-- [ ] Lệnh hệ điều hành không được tạo bằng nối chuỗi từ input.
-- [ ] URL do người dùng nhập có SSRF controls nếu server truy cập URL đó.
-- [ ] CSRF được xử lý cho form dựa trên cookie authentication.
-- [ ] Body size, field length, depth, array count, timeout và rate được giới hạn.
-- [ ] Business state và thao tác đồng thời được bảo vệ bằng transaction/idempotency phù hợp.
-- [ ] Error response không lộ stack trace, secret hoặc dữ liệu ngoài quyền.
-- [ ] Log redacts password, token, OTP và dữ liệu cá nhân không cần thiết.
-- [ ] Có cảnh báo cho validation abuse, enumeration, injection signal và resource exhaustion.
-- [ ] Kiểm thử được thực hiện trong phạm vi phê duyệt và sau thay đổi.
+- [ ] Every form and endpoint has a clear owner, purpose, and schema.
+- [ ] All client input is treated as untrusted.
+- [ ] Server-side validation checks type, syntax, semantics, and business rules.
+- [ ] Allowlists are used for enums, fields, sorts, filters, and destinations.
+- [ ] Authorization is checked separately by principal, tenant, and object.
+- [ ] Hidden fields and client values are not used as the source of truth for permissions or prices.
+- [ ] Request DTOs/schemas restrict properties; requests are not bound directly to sensitive models.
+- [ ] Canonicalization, Unicode, and URL decoding are consistent across layers.
+- [ ] Duplicate parameters, duplicate keys, and nested objects have clear policies.
+- [ ] SQL queries use parameter binding; dynamic identifiers use allowlists.
+- [ ] Output is contextually encoded; rich text is sanitized via allowlists.
+- [ ] OS commands are never constructed via string concatenation from input.
+- [ ] User-entered URLs have SSRF controls if the server fetches them.
+- [ ] CSRF is handled for forms relying on cookie authentication.
+- [ ] Body size, field length, depth, array count, timeouts, and rates are bounded.
+- [ ] Business state and concurrent operations are protected by appropriate transactions/idempotency.
+- [ ] Error responses do not leak stack traces, secrets, or out-of-scope data.
+- [ ] Logs redact passwords, tokens, OTPs, and unnecessary personal data.
+- [ ] Alerts exist for validation abuse, enumeration, injection signals, and resource exhaustion.
+- [ ] Testing is performed within approved scope and after changes.
 
-## Kết luận
+## Conclusion
 
-Form input là điểm tiếp nhận dữ liệu không đáng tin và có thể ảnh hưởng tới database, template, dịch vụ tích hợp, quyền truy cập và quy tắc nghiệp vụ. Bảo vệ form cần validation server-side, canonicalization nhất quán, authorization theo object, parameterization, output encoding, giới hạn tài nguyên và kiểm soát hành vi nghiệp vụ. Dữ liệu cần được xử lý theo đúng ngữ cảnh sử dụng và không được biến thành cú pháp thực thi ngoài ý muốn. Khi schema, trust boundary, logging và kiểm thử được duy trì theo từng endpoint, tổ chức có thể giảm injection, XSS, CSRF, parameter tampering và các hình thức lạm dụng input khác.
-
+Form input is an entry point for untrusted data that can affect databases, templates, integrated services, access controls, and business rules. Securing forms requires server-side validation, consistent canonicalization, object-level authorization, parameterization, output encoding, resource limits, and business-behavior controls. Data must be handled according to its usage context and never allowed to become unintended executable syntax. When schemas, trust boundaries, logging, and testing are maintained per endpoint, organizations can reduce injection, XSS, CSRF, parameter tampering, and other forms of input abuse.

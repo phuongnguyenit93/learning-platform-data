@@ -1,27 +1,27 @@
-# Header order: thứ tự header trong canonical request dùng HMAC
+# Header Order: Header Ordering in Canonical Requests Using HMAC
 
-HTTP cho phép bên gửi, proxy và thư viện HTTP biểu diễn nhiều **header field** theo các thứ tự khác nhau. Tuy nhiên, **HMAC-SHA256** xác thực **một dãy byte cụ thể**: đổi vị trí hai dòng trong canonical request thì byte đầu vào thay đổi và chữ ký thường thay đổi theo. Vì vậy, khi thiết kế HMAC request authentication, phải phân biệt rõ **thứ tự header trên đường truyền (wire order)** và **thứ tự header được chọn để ký (canonical order)**.
+HTTP allows senders, proxies, and HTTP libraries to represent multiple **header fields** in different orders. However, **HMAC-SHA256** authenticates **a specific byte sequence**: swapping the position of two lines in the canonical request alters the input bytes and usually alters the signature accordingly. Therefore, when designing HMAC request authentication, you must clearly distinguish between **header order on the wire (wire order)** and **header order chosen for signing (canonical order)**.
 
-Bài **Header order** thuộc chương **Header canonicalization** trong module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**. Module xây dựng xác thực HTTP request bằng shared secret và canonical request chứa method, URI, các header hoặc body theo hợp đồng ký. Việc chọn thứ tự header ảnh hưởng trực tiếp tới khả năng client và verifier tính cùng chữ ký, nhất là khi đi qua proxy/gateway, chuyển đổi HTTP/1.1 ↔ HTTP/2, xử lý header trùng, timestamp/nonce và giai đoạn key rotation.
+The **Header order** lesson belongs to the **Header canonicalization** chapter in the **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION** module. The module builds HTTP request authentication using a shared secret and a canonical request containing method, URI, headers, or body under a signing contract. Choosing header order directly affects the ability of the client and verifier to compute the same signature, especially when traversing proxies/gateways, translating HTTP/1.1 ↔ HTTP/2, handling duplicate headers, timestamps/nonces, and during key rotation.
 
-**Kết luận định hướng:** Với các header đơn trị đã được allowlist, nên quy định **một thứ tự canonical cố định**, độc lập với thứ tự các dòng header khi nhận. Tuyệt đối không tự ý **sắp xếp các giá trị của header lặp** nếu thứ tự giá trị có ý nghĩa; trường hợp khó chuẩn hóa nên được từ chối hoặc phải có hợp đồng ký riêng. Header hợp lệ về chữ ký cũng chưa thay thế kiểm tra phân quyền.
+**Guiding conclusion:** For single-valued allowlisted headers, specify **one fixed canonical order**, independent of the order header lines arrive. Never arbitrarily **sort values of repeated headers** if value order carries meaning; ambiguous cases should be rejected or have their own signing contract. A valid header signature also does not replace authorization checks.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao thứ tự các **header khác tên** thường không quyết định HTTP semantics, nhưng byte canonical dùng HMAC lại phụ thuộc thứ tự.
-2. Phân biệt thứ tự field name với thứ tự **nhiều field line cùng tên**, và giải thích vì sao tùy tiện gộp/sort duplicate có thể làm sai nghĩa.
-3. Thiết kế danh sách signed headers cố định, chuẩn hóa **tên** về chữ thường ASCII và dựng canonical theo **thứ tự đã công bố**.
-4. Từ chối signed header trùng/mơ hồ, header bị gộp ngoài contract, giá trị có CR/LF, và dữ liệu bị proxy rewrite.
-5. Thực hành Java 17 sử dụng `Mac`, `MessageDigest`, `HttpRequest` để ký và verify dù các header độc lập bị đảo vị trí.
-6. Kết hợp header order với timestamp/nonce, body digest, key rotation, trust boundary và authorization.
+1. Explain why the order of **differently named headers** usually does not determine HTTP semantics, yet canonical bytes used for HMAC depend on order.
+2. Distinguish field name order from the order of **multiple field lines with the same name**, and explain why arbitrarily merging/sorting duplicates can distort meaning.
+3. Design a fixed signed header list, normalize **names** to ASCII lowercase, and build canonical strings in the **published order**.
+4. Reject duplicate/ambiguous signed headers, headers merged outside the contract, values containing CR/LF, and proxy-rewritten data.
+5. Practice Java 17 using `Mac`, `MessageDigest`, and `HttpRequest` to sign and verify even when independent headers are reordered.
+6. Combine header order with timestamp/nonce, body digest, key rotation, trust boundaries, and authorization.
 
-## 2. Hai loại “thứ tự” cần tách bạch
+## 2. Two Types of "Order" to Keep Separate
 
-### 2.1. Thứ tự header field line trên HTTP request
+### 2.1. Header Field Line Order on an HTTP Request
 
-Hai request sau có thể mang cùng thông tin ứng dụng:
+The following two requests can carry the exact same application information:
 
 ~~~http
 POST /v1/payments?currency=VND HTTP/1.1
@@ -47,13 +47,13 @@ Content-Type: application/json
 {"orderId":"ord-1","amount":1000}
 ~~~
 
-Ở ví dụ, **đầu mục khác tên** được thay đổi thứ tự. `Content-Length` chỉ để minh họa framing; không phải đầu vào của hợp đồng ký được trình bày dưới đây. Với các trường khác tên, hệ thống không nên dựa vào thứ tự vị trí khi chúng được truyền qua nhiều HTTP hop.
+In the example, **differently named headers** change order. `Content-Length` is merely to illustrate framing; it is not an input to the signing contract presented below. For differently named fields, systems should not rely on positional order as they pass through multiple HTTP hops.
 
-Điều này **không có nghĩa mọi thứ tự header đều vô nghĩa**. Trong HTTP field model, **thứ tự các giá trị thuộc nhiều field line cùng tên có thể quan trọng**; khi được phép gộp chúng thành danh sách, việc gộp phải giữ nguyên thứ tự các giá trị. Một số field, đặc biệt `Set-Cookie` trong response, còn có quy tắc đặc biệt và không nên áp một phép gộp chung. Không thể từ câu “header order không quan trọng” suy ra “có thể sort tất cả header và value tùy ý”.
+This **does not mean all header ordering is meaningless**. In the HTTP field model, **the order of values across multiple field lines with the same name can matter**; when merging them into a list is allowed, merging must preserve value order. Some fields, especially `Set-Cookie` in responses, also have special rules and should not use a generic merge. You cannot infer from "header order doesn't matter" that "all headers and values can be sorted arbitrarily".
 
-### 2.2. Thứ tự trong chuỗi canonical HMAC
+### 2.2. Order in the Canonical HMAC String
 
-Nếu hai phía tạo hai chuỗi sau:
+If two sides construct these two strings:
 
 ~~~text
 content-type:application/json
@@ -67,26 +67,26 @@ content-type:application/json
 x-client-id:partner-42
 ~~~
 
-thì byte UTF-8 của chúng **khác nhau**, dù các cặp tên/giá trị giống hệt. Vì vậy:
+then their UTF-8 bytes are **different**, despite identical name/value pairs. Hence:
 
 ~~~text
 HMAC_SHA256(secret, canonicalA) != HMAC_SHA256(secret, canonicalB)
 ~~~
 
-trong trường hợp thông thường. Không phải HMAC bị lỗi; **hai phía đã ký hai thông điệp khác nhau**.
+in the general case. HMAC is not broken; **the two sides signed two different messages**.
 
-| Khái niệm | Thực chất | Quy tắc triển khai |
+| Concept | Essence | Implementation rule |
 | --- | --- | --- |
-| Wire header order | Vị trí các field line trong HTTP message | Không dùng làm thứ tự HMAC cho các header độc lập. |
-| Header name canonicalization | Ví dụ `X-Timestamp` → `x-timestamp` | Định nghĩa cách chuẩn hóa tên, kiểm tra tên ASCII hợp lệ. |
-| Signed header set | Danh sách tên header bắt buộc nằm trong chữ ký | Lấy từ **hợp đồng và policy server**, không để client tự ý giảm phạm vi ký. |
-| Canonical header order | Vị trí các dòng name:value trong canonical string | Cố định trong hợp đồng hoặc sort theo quy tắc chính xác đã thống nhất. |
-| Header value order | Thứ tự các phần tử trong header đa trị | Giữ ngữ nghĩa gốc; không tự sort, trộn hoặc gộp không đúng field. |
-| Pseudo-header order | Metadata HTTP/2, HTTP/3 như `:method`, `:path` | Tuân theo yêu cầu protocol; không coi là header tùy ý của ứng dụng. |
+| Wire header order | Position of field lines in the HTTP message | Do not use as HMAC order for independent headers. |
+| Header name canonicalization | E.g., `X-Timestamp` → `x-timestamp` | Define name normalization, validate valid ASCII names. |
+| Signed header set | List of required header names included in the signature | Taken from **contract and server policy**, never let clients reduce signing scope arbitrarily. |
+| Canonical header order | Position of `name:value` lines in the canonical string | Fixed in contract or sorted by an agreed exact rule. |
+| Header value order | Order of elements in multi-valued headers | Preserve original semantics; do not auto-sort, mix, or improperly merge fields. |
+| Pseudo-header order | HTTP/2, HTTP/3 metadata such as `:method`, `:path` | Follow protocol requirements; do not treat as arbitrary application headers. |
 
-## 3. Vì sao cần canonical order?
+## 3. Why Is Canonical Order Needed?
 
-Tưởng tượng client gửi request có:
+Imagine a client sends a request with:
 
 ~~~text
 X-Key-Id: key-2026-11
@@ -94,7 +94,7 @@ Content-Type: application/json
 X-Client-Id: partner-42
 ~~~
 
-Client duyệt map header theo thứ tự thêm vào và ký. Verifier lại dùng một map khác duyệt theo thứ tự:
+The client iterates its header map in insertion order and signs. The verifier uses another map iterating in a different order:
 
 ~~~text
 Content-Type: application/json
@@ -102,66 +102,66 @@ X-Client-Id: partner-42
 X-Key-Id: key-2026-11
 ~~~
 
-Khi hai bên nối các dòng mà **không quy định thứ tự**, chữ ký có thể khác dù không có tấn công. Tệ hơn, một proxy được phép sắp xếp lại các field line khiến việc xác minh thất bại ngẫu nhiên. Tạo canonical order khắc phục tính không xác định này.
+When both sides join lines **without specifying an order**, signatures can differ even without an attack. Worse, a proxy allowed to reorder field lines causes random verification failures. Defining a canonical order eliminates this non-determinism.
 
-Có hai cách hợp lệ khi áp dụng nhất quán:
+There are two valid approaches when applied consistently:
 
-1. **Fixed order**: hợp đồng phiên bản V1 chỉ rõ thứ tự từng signed header, ví dụ `content-type` rồi `x-client-id` rồi `x-content-sha256`, v.v.
-2. **Sort theo quy tắc xác định**: chuẩn hóa header name thành ASCII lowercase, sắp xếp tên theo thứ tự từ điển dựa trên **byte ASCII**, sau đó dựng dòng canonical theo tên đã sort.
+1. **Fixed order**: a V1 contract explicitly specifies the order of each signed header, e.g., `content-type` then `x-client-id` then `x-content-sha256`, etc.
+2. **Deterministic sorting**: normalize header names to ASCII lowercase, sort names lexicographically by **ASCII bytes**, then build canonical lines in sorted name order.
 
-Với một tập header cố định, hai cách có thể tạo ra cùng kết quả, nhưng **không được giả định chúng luôn tương đương**: thứ tự một danh sách định trước có thể khác thứ tự lexicographic. Cần công bố một quy tắc duy nhất và có test vectors để ngăn hai implementation tự diễn giải.
+For a fixed set of headers, the two approaches might yield the same output, yet **must not be assumed always equivalent**: a predefined list order may differ from lexicographic order. Publish a single rule and provide test vectors so two implementations do not interpret differently.
 
-### 3.1. Vì sao tránh lặp tùy ý các trường?
+### 3.1. Why Avoid Arbitrary Field Subsets?
 
-Một số giao thức dùng signed-header-list như:
+Some protocols use a signed-header-list such as:
 
 ~~~text
 signed-headers:content-type;x-client-id;x-content-sha256;x-key-id;x-nonce;x-timestamp
 ~~~
 
-Danh sách này phải do **hợp đồng** xác định hoặc được server kiểm tra theo **allowlist bắt buộc**, gồm cả thứ tự. Nếu client được gửi:
+This list must be defined by the **contract** or checked by the server against a **mandatory allowlist**, including order. If the client were allowed to send:
 
 ~~~text
 signed-headers:x-timestamp
 ~~~
 
-và verifier vì “tương thích” mà chỉ xác minh timestamp, thì client/proxy có thể đổi method, URI hoặc body không được ký. Vấn đề **scope ký** nguy hiểm hơn việc đảo thứ tự header.
+and the verifier for "compatibility" only verified timestamp, a client/proxy could alter the unsigned method, URI, or body. The **signing scope** problem is more dangerous than reordering headers.
 
-**Quy ước bài này:** signed headers là một tập **cố định**, có tên ASCII lowercase và thứ tự lexical ascending. Không có negotiation tự do từ client; server tự dựng và bắt buộc đúng tập đó.
+**This lesson's convention:** signed headers form a **fixed** set, with ASCII lowercase names in ascending lexical order. There is no free negotiation from the client; the server builds and enforces that exact set.
 
-## 4. Hợp đồng ký HMAC-HEADER-ORDER-V1
+## 4. Signing Contract `HMAC-HEADER-ORDER-V1`
 
-Với endpoint tạo thanh toán, ví dụ định nghĩa:
+For a payment creation endpoint, define an example:
 
-| Thành phần | Quy tắc |
+| Component | Rule |
 | --- | --- |
-| Version | `HMAC-HEADER-ORDER-V1`, literal duy nhất |
-| Method | `POST` chính xác, phân biệt hoa/thường |
-| Request target | Raw path + raw query theo đúng request được xử lý |
-| Audience | `payments-api` từ policy verifier |
-| Signed header set | Chính xác **6 header** ở bảng dưới, không thiếu/không trùng |
-| Signed name | Chữ thường ASCII từ tên field |
-| Header value | **Một** giá trị đã kiểm tra; không CR/LF/HTAB hoặc SP ở đầu/cuối trong contract minh họa |
-| Dòng header canonical | `name:value`, không có SP sau dấu `:` |
-| Thứ tự | Sort **ASCII lexicographic ascending** trên tên chữ thường |
-| Delimiter | LF (byte `0A`), **không** có LF cuối |
-| Body | SHA-256 của đúng body bytes, hex chữ thường |
-| Signature | HMAC-SHA256, tag đầy đủ 32 byte, Base64 chuẩn có padding |
+| Version | `HMAC-HEADER-ORDER-V1`, single literal |
+| Method | Exact `POST`, case-sensitive |
+| Request target | Raw path + raw query matching the processed request |
+| Audience | `payments-api` from verifier policy |
+| Signed header set | Exactly the **6 headers** in the table below, none missing/duplicated |
+| Signed name | ASCII lowercase from field name |
+| Header value | **One** validated value; no CR/LF/HTAB or leading/trailing SP in illustrative contract |
+| Canonical header line | `name:value`, no SP after `:` |
+| Order | Sort **ASCII lexicographic ascending** on lowercase names |
+| Delimiter | LF (byte `0A`), **no** trailing LF |
+| Body | SHA-256 of exact body bytes, lowercase hex |
+| Signature | HMAC-SHA256, full 32-byte tag, standard padded Base64 |
 
-### 4.1. Danh sách header được ký và thứ tự chuẩn
+### 4.1. Signed Header List and Canonical Order
 
-| Vị trí | Tên canonical | Giá trị ví dụ | Vì sao ký? |
+| Position | Canonical name | Example value | Why sign? |
 | ---: | --- | --- | --- |
-| 1 | `content-type` | `application/json` | Bảo vệ cách diễn giải body. |
-| 2 | `x-client-id` | `partner-42` | Ràng buộc danh tính client/key lookup. |
-| 3 | `x-content-sha256` | `<64-hex-lowercase>` | Ràng buộc body bytes. |
-| 4 | `x-key-id` | `key-2026-11` | Chọn đúng phiên bản shared secret. |
-| 5 | `x-nonce` | `<32-hex-lowercase>` | Chống replay khi server claim nonce. |
-| 6 | `x-timestamp` | `<unix-epoch-seconds>` | Kiểm tra cửa sổ thời gian. |
+| 1 | `content-type` | `application/json` | Protects body interpretation. |
+| 2 | `x-client-id` | `partner-42` | Binds client identity/key lookup. |
+| 3 | `x-content-sha256` | `<64-hex-lowercase>` | Binds body bytes. |
+| 4 | `x-key-id` | `key-2026-11` | Selects the exact shared secret version. |
+| 5 | `x-nonce` | `<32-hex-lowercase>` | Prevents replay when server claims nonce. |
+| 6 | `x-timestamp` | `<unix-epoch-seconds>` | Validates time window. |
 
-`content-type` đứng trước `x-*`; trong nhóm `x-*`, `x-client-id` trước `x-content-sha256` vì ký tự `l` của `client` đứng trước `o` của `content`. Sort theo **tên canonical**, không sort theo giá trị và không sort theo vị trí header trên wire.
+`content-type` comes before `x-*`; within the `x-*` group, `x-client-id` precedes `x-content-sha256` because `l` in `client` precedes `o` in `content`. Sort by **canonical name**, not by value and not by wire header position.
 
-### 4.2. Dữ liệu canonical hoàn chỉnh
+### 4.2. Complete Canonical Data
 
 ~~~text
 HMAC-HEADER-ORDER-V1
@@ -177,7 +177,7 @@ x-nonce:<32-hex-lowercase>
 x-timestamp:<unix-epoch-seconds>
 ~~~
 
-Các chuỗi `<...>` là placeholder, không được ký nguyên văn. Client điền giá trị thực, nối đúng thứ tự và tính:
+The `<...>` strings are placeholders, not signed literally. The client fills in real values, joins in exact order, and computes:
 
 ~~~text
 bodyHash       = lowerHex(SHA256(actualBodyBytes))
@@ -186,107 +186,107 @@ tagBytes       = HMAC_SHA256(sharedSecretBytes, canonicalBytes)
 signatureB64   = Base64_standard_padded(tagBytes)
 ~~~
 
-Hợp đồng này **không** đưa `X-Signature` vào danh sách signed headers (tránh vòng tự ký). Những header do HTTP stack thêm tự động như `Content-Length`, `User-Agent` hoặc `Connection` không được đưa vào chữ ký nếu hợp đồng không chỉ định. Nhưng **không ký** một trường có ảnh hưởng bảo mật có thể tạo lỗ hổng: mọi header quyết định route, quyền, nội dung giải mã, tenant hoặc method override phải được ký hoặc bị hệ thống từ chối/kiểm soát độc lập.
+This contract **does not** include `X-Signature` in the signed headers list (avoiding a self-signing loop). Headers automatically added by the HTTP stack such as `Content-Length`, `User-Agent`, or `Connection` are not included in the signature unless specified by the contract. However, **not signing** a security-impacting field can create a vulnerability: any header governing routing, permissions, content decoding, tenant, or method override must be signed or independently rejected/controlled by the system.
 
-### 4.3. Thứ tự dòng signature và thứ tự trong HTTP không bắt buộc trùng
+### 4.3. Signature Line Order and HTTP Wire Order Need Not Match
 
-Client có thể đặt header `X-Timestamp` ở đầu HTTP message và `Content-Type` ở gần cuối. Verifier vẫn dùng thứ tự **6 dòng cố định như bảng**. Đây là ưu điểm của canonical order: không bị phụ thuộc thứ tự hiển thị của field line qua các hop.
+A client may place `X-Timestamp` at the start of the HTTP message and `Content-Type` near the end. The verifier still uses the **fixed 6-line order shown in the table**. This is the benefit of canonical order: independence from field line display order across hops.
 
-HMAC chỉ bảo vệ những trường đã ký với **giá trị mà verifier thực sự dùng**. Nếu gateway thêm `Content-Encoding: gzip`, sửa `Host` hay đổi raw URI trước verify, tính ổn định của header order không tự giải quyết khác biệt representation. Cần thiết kế trust boundary và ràng buộc cả method, URI/body/audience.
+HMAC only protects signed fields with the **values the verifier actually uses**. If a gateway adds `Content-Encoding: gzip`, modifies `Host`, or alters the raw URI before verify, header-order stability alone will not resolve representation differences. Trust boundaries must be designed and method, URI/body/audience bound as well.
 
-## 5. Header trùng tên: không được tự gộp hoặc sort value
+## 5. Duplicate Header Names: Do Not Auto-Merge or Sort Values
 
-### 5.1. Các header khác tên và header cùng tên không giống nhau
+### 5.1. Differently Named Headers vs. Same-Name Headers Are Not Alike
 
-Ví dụ hai field line có cùng tên:
+Example of two field lines sharing the same name:
 
 ~~~http
 X-Client-Id: partner-42
 x-client-id: partner-99
 ~~~
 
-Tên field HTTP **không phân biệt hoa/thường**, nên đây là **hai lần xuất hiện của cùng header name**. Một số thư viện giữ danh sách hai giá trị; thư viện khác có thể gộp hoặc lấy giá trị đầu/cuối. Nếu signer/verifier chọn khác nhau, có thể xảy ra **header ambiguity** và sai lệch identity/authorization.
+HTTP field names are **case-insensitive**, so these are **two occurrences of the same header name**. Some libraries keep a list of two values; others may merge them or take the first/last value. If signer and verifier choose differently, **header ambiguity** and identity/authorization mismatches can happen.
 
-**Chính sách bài này:** với mỗi signed header trong 6 tên bắt buộc, chỉ chấp nhận **chính xác một field line và một giá trị**. Không chấp nhận repeated field, kể cả cùng giá trị:
+**This lesson's policy:** for each signed header in the 6 required names, accept **exactly one field line and one value**. Do not accept repeated fields, even with identical values:
 
 ~~~http
 X-Timestamp: 1795831200
 x-timestamp: 1795831200
 ~~~
 
-Trên một số HTTP stack, hai field line có thể được gộp trước khi ứng dụng nhận. Khi đó code ứng dụng chỉ nhìn thấy một string không có nghĩa đầu vào gốc đã thực sự đơn trị. Cần đặt strict validation **tại parser/ingress có khả năng quan sát** số field line, hoặc sử dụng parser được cấu hình reject duplicate security-sensitive fields ngay từ đầu.
+On some HTTP stacks, two field lines may be merged before the application receives them. In that case, application code seeing a single string does not mean the original input was truly single-valued. Strict validation must be placed **at a parser/ingress able to observe** field line counts, or a parser configured to reject duplicate security-sensitive fields upfront must be used.
 
-### 5.2. Cấm “sort mọi value” như một thuật toán chuẩn hóa chung
+### 5.2. Forbid "Sort All Values" as a Generic Normalization Algorithm
 
-Xét một field đa trị mà thứ tự có ý nghĩa:
+Consider a multi-valued field where order carries meaning:
 
 ~~~http
 Accept: application/json
 Accept: text/plain
 ~~~
 
-Trong những field có cấu trúc list, nhiều field line cùng tên đôi khi có thể gộp thành danh sách, nhưng **không tự hoán đổi thứ tự các giá trị**; thứ tự có thể ảnh hưởng ưu tiên hoặc ngữ nghĩa do field định nghĩa. Một phương án ký list-valued header phải nói rõ **cú pháp list, cách gộp, xử lý quoted strings, whitespace và thứ tự**. Chỉ sort field **names** không tạo quyền sort field **values**.
+In list-structured fields, multiple field lines with the same name may sometimes be merged into a list, yet **do not arbitrarily swap value order**; order can affect preference or field-defined semantics. A strategy for signing list-valued headers must specify **list syntax, merging method, quoted-string handling, whitespace, and ordering**. Sorting field **names** alone does not grant license to sort field **values**.
 
-Các field như `Set-Cookie` (response) hoặc `Cookie` (request) càng cần tuân theo quy tắc riêng, không thể dùng chung hàm `String.join(",")` cho mọi header. Nếu không thực sự cần ký chúng, tốt hơn là thiết kế signed set đơn trị rõ ràng, tránh nhập nhằng.
+Fields like `Set-Cookie` (response) or `Cookie` (request) especially follow their own rules and cannot share a generic `String.join(",")` across all headers. Unless signing them is truly required, designing a clear single-valued signed set is preferable to avoid ambiguity.
 
-### 5.3. CR/LF, whitespace và parser differential
+### 5.3. CR/LF, Whitespace, and Parser Differentials
 
-Một số khác biệt nhỏ có thể làm canonical sai:
+Small differences can break canonicalization:
 
-| Tình huống | Nguy cơ | Chính sách minh họa |
+| Situation | Risk | Illustrative policy |
 | --- | --- | --- |
-| `Content-Type` / `content-type` | Cùng field name nhưng khác case ở wire | Lowercase **tên** thành `content-type`. |
-| `Content-Type: application/json` / `Content-Type:application/json` | Whitespace cú pháp có thể được parser xử lý khác nhau | Chấp nhận giá trị đã parse không có SP ngoài, dựng `content-type:application/json`. |
-| Value `application/json ` với SP cuối | Client/server có thể trim khác nhau | Reject nếu SP thực sự là một phần của value được quan sát theo contract. |
-| Hai `x-nonce` hoặc `x-timestamp` | Một hop lấy giá trị đầu, hop khác lấy cuối | Reject duplicate tại trust boundary. |
-| CR/LF trong value | Header injection, nhập nhằng dòng | Reject, không ghép vào canonical. |
-| HTAB hoặc obs-fold | Khác biệt giữa parser, dễ tạo request smuggling | Reject cho signed fields của hợp đồng. |
-| Header value `a,b` so với hai field `a`, `b` | Có thể mang ngữ nghĩa khác đối với từng field | Không chấp nhận dạng đa trị cho signed headers trong bài. |
-| Header không ký điều khiển nghiệp vụ | Proxy có thể thay mà HMAC vẫn đúng | Ký, cấm hoặc kiểm soát nó độc lập. |
+| `Content-Type` / `content-type` | Same field name but different case on wire | Lowercase **name** to `content-type`. |
+| `Content-Type: application/json` / `Content-Type:application/json` | Syntactic whitespace may be handled differently by parsers | Accept parsed value without outer SP, construct `content-type:application/json`. |
+| Value `application/json ` with trailing SP | Client/server may trim differently | Reject if SP is actually observed as part of value per contract. |
+| Two `x-nonce` or `x-timestamp` | One hop takes first value, another takes last | Reject duplicates at trust boundary. |
+| CR/LF in value | Header injection, line ambiguity | Reject, do not concatenate into canonical string. |
+| HTAB or obs-fold | Parser differences, prone to request smuggling | Reject for signed fields in contract. |
+| Header value `a,b` vs. two fields `a`, `b` | May carry different semantics per field | Disallow multi-value forms for signed headers in this lesson. |
+| Unsigned header controlling business logic | Proxy can alter while HMAC stays valid | Sign, forbid, or control independently. |
 
-HTTP header values có nhiều quy tắc cú pháp riêng. Hợp đồng **một giá trị ASCII với không SP/HTAB thừa** ở đây chỉ áp dụng cho **6 header đã chọn**, không được tự suy ra rằng mọi HTTP header value đều phải được xử lý như vậy.
+HTTP header values have many field-specific syntax rules. The **single ASCII value with no extra SP/HTAB** contract here applies only to the **6 selected headers** and must not be generalized to imply every HTTP header value must be handled that way.
 
-## 6. HTTP/1.1, HTTP/2/3 và proxy: thứ tự có thể thay đổi ở đâu?
+## 6. HTTP/1.1, HTTP/2/3, and Proxies: Where Can Order Change?
 
 ~~~mermaid
 flowchart LR
-    A["Client: headers theo thứ tự A"] --> B["Proxy HTTP/2 hoặc gateway"]
-    B --> C["Backend: headers theo thứ tự B"]
-    C --> D["Parse và kiểm tra signed headers"]
-    D --> E["Sắp xếp canonical names cố định"]
-    E --> F["HMAC verify và replay checks"]
+    A["Client: headers in order A"] --> B["HTTP/2 proxy or gateway"]
+    B --> C["Backend: headers in order B"]
+    C --> D["Parse and validate signed headers"]
+    D --> E["Sort fixed canonical names"]
+    E --> F["HMAC verify and replay checks"]
 ~~~
 
-Đối với HTTP/2/HTTP/3, `:method`, `:path`, `:authority` là **pseudo-headers** có vị trí và cú pháp riêng theo protocol, không được tự hiểu như các header ứng dụng thông thường. Khi dịch sang HTTP/1.1, gateway có thể tạo request line và `Host` từ các pseudo-header. Việc tên header HTTP/2 được truyền dưới dạng chữ thường **không** có nghĩa giá trị method `POST` cũng cần đổi chữ thường.
+For HTTP/2/HTTP/3, `:method`, `:path`, `:authority` are **pseudo-headers** with protocol-specific positioning and syntax, and must not be treated as ordinary application headers. When translating to HTTP/1.1, the gateway can build the request line and `Host` from pseudo-headers. The fact that HTTP/2 header names are transmitted in lowercase **does not** mean the method value `POST` should also be lowercased.
 
-Tuy nhiên, với signed headers đơn trị, verifier vẫn phải dựng **cùng canonical order** độc lập với thứ tự do HTTP/1.1 request line, HTTP/2 header block hay framework map cung cấp.
+However, for single-valued signed headers, the verifier must still produce the **same canonical order** regardless of the order provided by an HTTP/1.1 request line, HTTP/2 header block, or framework map.
 
-| Tình huống | Điều gì có thể xảy ra? | Biện pháp |
+| Situation | What can happen? | Measure |
 | --- | --- | --- |
-| Reverse proxy đổi thứ tự field line khác tên | HMAC sai nếu lấy thứ tự wire | Sort/fixed order trên signed names. |
-| Proxy hạ case tên header | `X-Nonce` thành `x-nonce` | Quy định lowercase **header name**, không thay value. |
-| Proxy gộp duplicate field line | Mất thông tin số lần xuất hiện và thứ tự value | Từ chối security-sensitive duplicate ở ingress đáng tin trước gộp. |
-| HTTP/2 → HTTP/1.1 chuyển `:authority`/`:path` | Host/route/raw URI có thể bị rewrite | Xác định rõ method/raw URI/audience ở trust boundary. |
-| Gateway trim/normalize header value | Giá trị được ký có thể khác | Phân định parser và contract value normalization. |
-| Gateway thêm `X-Verified: true` | Backend có thể tin sai danh tính | Xóa header từ nguồn ngoài; hop gateway→backend có xác thực, chặn bypass. |
-| Proxy nén/giải nén body | SHA-256 body bytes khác | Ràng buộc Content-Encoding hoặc reject transform không được hợp đồng cho phép. |
-| Proxy sửa header không được ký nhưng dùng để route | Chuyển client tới tài nguyên khác | Bổ sung vào signed scope hoặc cấm sử dụng dữ liệu đó để quyết định bảo mật. |
+| Reverse proxy reorders differently named field lines | HMAC fails if wire order is used | Sort/fixed order on signed names. |
+| Proxy lowercases header names | `X-Nonce` becomes `x-nonce` | Mandate lowercase **header name**, do not alter value. |
+| Proxy merges duplicate field lines | Loses occurrence count and value order | Reject security-sensitive duplicates at trusted ingress before merging. |
+| HTTP/2 → HTTP/1.1 translates `:authority`/`:path` | Host/route/raw URI may be rewritten | Clearly determine method/raw URI/audience at trust boundary. |
+| Gateway trims/normalizes header values | Signed value may differ | Separate parser behavior from contract value normalization. |
+| Gateway adds `X-Verified: true` | Backend may trust spoofed identity | Strip external headers; authenticate gateway→backend hop, block bypass. |
+| Proxy compresses/decompresses body | SHA-256 of body bytes differs | Bind Content-Encoding or reject transforms not permitted by contract. |
+| Proxy alters unsigned header used for routing | Routes client to different resource | Add to signed scope or forbid using that data for security decisions. |
 
-**Điểm then chốt:** Thứ tự canonical không thay thế quyết định về **những field nào phải ký** và **server đọc chúng ở đâu**. Nếu client ký giá trị `X-Timestamp` nhưng backend thực thi theo một trường `X-Effective-Timestamp` không ký thì vẫn có lỗ hổng, dù danh sách đã sort đúng.
+**Key takeaway:** Canonical order does not replace deciding **which fields must be signed** and **where the server reads them**. If the client signs `X-Timestamp` but the backend executes using an unsigned `X-Effective-Timestamp` field, a vulnerability remains even if the list is sorted properly.
 
-## 7. Java 17: ký header không phụ thuộc thứ tự trên wire
+## 7. Java 17: Signing Headers Independent of Wire Order
 
-Ví dụ Java 17 sau triển khai trực tiếp hợp đồng **HMAC-HEADER-ORDER-V1** và mô phỏng một verifier. Dữ liệu mô phỏng là `List<Header>` giữ được **thứ tự và trường trùng** để minh họa. Đây không phải parser HTTP production; trong hệ thống thật, phải bắt duplicate tại ingress trước khi HTTP library gộp chúng.
+The Java 17 example below directly implements the **HMAC-HEADER-ORDER-V1** contract and simulates a verifier. Simulated data uses `List<Header>` preserving **order and duplicate fields** for illustration. This is not a production HTTP parser; in real systems, duplicates must be caught at ingress before an HTTP library merges them.
 
-Hàm `canonical(...)` không duyệt list theo thứ tự đầu vào. Nó:
+The `canonical(...)` function does not iterate the list in input order. It:
 
-1. Chuyển tên signed header về lowercase bằng `Locale.ROOT`, chỉ cho phép tập tên **đã định nghĩa**.
-2. Reject duplicate signed header dù tên khác case.
-3. Kiểm tra các giá trị đúng format; đặc biệt body digest phải khớp với **body bytes thực nhận**.
-4. Dựng dòng `signed-headers` và các dòng `name:value` theo **SIGNED_ORDER** bất biến.
-5. HMAC trên **byte UTF-8** của canonical string.
+1. Lowercases signed header names via `Locale.ROOT`, permitting only the **defined** set of names.
+2. Rejects duplicate signed headers even if names differ in case.
+3. Validates value formats; specifically, the body digest must match the **actual received body bytes**.
+4. Builds the `signed-headers` line and `name:value` lines per immutable **SIGNED_ORDER**.
+5. Computes HMAC over the **UTF-8 bytes** of the canonical string.
 
-### 7.1. Chương trình đầy đủ
+### 7.1. Complete Program
 
 ~~~java
 import java.net.URI;
@@ -334,7 +334,7 @@ public final class HeaderOrderHmacExample {
         List<Header> headers, byte[] body, String signature
     ) {}
 
-    // Chỉ dùng để chứng minh replay trong một JVM, chưa có TTL.
+    // Only to demonstrate replay within one JVM, no TTL yet.
     static final class DemoNonceStore {
         private final Set<String> seen = ConcurrentHashMap.newKeySet();
 
@@ -345,26 +345,26 @@ public final class HeaderOrderHmacExample {
 
     static Map<String, String> checkedHeaders(List<Header> lines) {
         if (lines == null) {
-            throw new IllegalArgumentException("Thiếu HTTP headers");
+            throw new IllegalArgumentException("Missing HTTP headers");
         }
         Map<String, String> signed = new HashMap<>();
         for (Header line : lines) {
             if (line == null || line.name() == null ||
                 line.value() == null) {
-                throw new IllegalArgumentException("Header null");
+                throw new IllegalArgumentException("Null header");
             }
 
             String name = line.name().toLowerCase(Locale.ROOT);
-            // Demo từ chối header điều khiển biến đổi nội dung/method.
+            // Demo rejects headers controlling content/method transformation.
             if (name.equals("content-encoding") ||
                 name.equals("x-http-method-override")) {
                 throw new IllegalArgumentException(
-                    "Header không được phép với contract"
+                    "Header disallowed by contract"
                 );
             }
             if (!SIGNED_ORDER.contains(name)) {
-                // Other HTTP headers được xử lý theo policy của ingress.
-                // Không ngầm tin chúng khi route/authorize.
+                // Other HTTP headers are handled per ingress policy.
+                // Do not implicitly trust them for routing/authorization.
                 continue;
             }
             String value = line.value();
@@ -375,10 +375,10 @@ public final class HeaderOrderHmacExample {
                 value.indexOf('\r') >= 0 ||
                 value.indexOf('\n') >= 0) {
                 throw new IllegalArgumentException(
-                    "Signed header value không canonical"
+                    "Non-canonical signed header value"
                 );
             }
-            // putIfAbsent phân biệt duplicate kể cả X-NONCE/x-nonce.
+            // putIfAbsent catches duplicates including X-NONCE/x-nonce.
             if (signed.putIfAbsent(name, value) != null) {
                 throw new IllegalArgumentException(
                     "Duplicate signed header: " + name
@@ -387,7 +387,7 @@ public final class HeaderOrderHmacExample {
         }
         if (signed.size() != SIGNED_ORDER.size()) {
             throw new IllegalArgumentException(
-                "Thiếu một hoặc nhiều signed headers"
+                "Missing one or more signed headers"
             );
         }
         if (!"application/json".equals(signed.get("content-type")) ||
@@ -397,7 +397,7 @@ public final class HeaderOrderHmacExample {
             !signed.get("x-nonce").matches("[0-9a-f]{32}") ||
             !signed.get("x-timestamp").matches("[1-9][0-9]{0,18}")) {
             throw new IllegalArgumentException(
-                "Signed header sai format/policy"
+                "Signed header invalid format/policy"
             );
         }
         return signed;
@@ -416,13 +416,13 @@ public final class HeaderOrderHmacExample {
         if (!METHOD.equals(method) || !TARGET.equals(rawTarget) ||
             body == null) {
             throw new IllegalArgumentException(
-                "Method/URI/body không đúng contract"
+                "Method/URI/body violates contract"
             );
         }
         Map<String, String> headers = checkedHeaders(headerLines);
         String actualBodyHash = sha256Hex(body);
         if (!actualBodyHash.equals(headers.get("x-content-sha256"))) {
-            throw new IllegalArgumentException("Body hash không khớp");
+            throw new IllegalArgumentException("Body hash mismatch");
         }
 
         StringBuilder text = new StringBuilder();
@@ -432,12 +432,12 @@ public final class HeaderOrderHmacExample {
             .append("audience:").append(AUDIENCE).append('\n')
             .append("signed-headers:")
             .append(String.join(";", SIGNED_ORDER));
-        // Không dùng thứ tự xuất hiện của headerLines.
+        // Do not use appearance order of headerLines.
         for (String name : SIGNED_ORDER) {
             text.append('\n').append(name).append(':')
                 .append(headers.get(name));
         }
-        return text.toString(); // Không có LF ở cuối.
+        return text.toString(); // No trailing LF.
     }
 
     static byte[] hmac(byte[] secret, String canonical)
@@ -459,7 +459,7 @@ public final class HeaderOrderHmacExample {
             clock.instant().getEpochSecond()
         );
 
-        // Thứ tự list cố ý KHÔNG theo alphabet.
+        // List order intentionally NOT alphabetical.
         List<Header> lines = List.of(
             new Header("X-Timestamp", timestamp),
             new Header("X-Nonce", nonce),
@@ -502,7 +502,7 @@ public final class HeaderOrderHmacExample {
             return false;
         }
         long now = clock.instant().getEpochSecond();
-        // Window demo: quá khứ tối đa 300 s, tương lai tối đa 60 s.
+        // Demo window: max 300 s past, max 60 s future.
         if (timestamp < now - 300 || timestamp > now + 60) {
             return false;
         }
@@ -522,7 +522,7 @@ public final class HeaderOrderHmacExample {
         if (!MessageDigest.isEqual(expected, supplied)) {
             return false;
         }
-        // Claim nonce sau khi MAC hợp lệ; production dùng store chung có TTL.
+        // Claim nonce after valid MAC; production uses shared store with TTL.
         return nonces.claim(
             headers.get("x-client-id"), headers.get("x-nonce")
         );
@@ -530,13 +530,13 @@ public final class HeaderOrderHmacExample {
 
     public static void main(String[] args) throws Exception {
         byte[] secret = new byte[32];
-        RNG.nextBytes(secret); // Secret test trong một tiến trình.
+        RNG.nextBytes(secret); // Test secret within one process.
         Clock fixed = Clock.fixed(
             Instant.parse("2026-11-28T02:00:00Z"), ZoneOffset.UTC
         );
         SignedRequest request = sign(secret, fixed);
 
-        // Tạo HttpRequest với đúng các header theo thứ tự client có.
+        // Build HttpRequest with headers in exact client order.
         URI uri = URI.create(
             "https://api.example.test" + request.rawTarget()
         );
@@ -547,9 +547,9 @@ public final class HeaderOrderHmacExample {
         }
         HttpRequest httpRequest = builder
             .header("X-Signature", request.signature())
-            .build(); // Không gửi ra mạng trong ví dụ.
+            .build(); // Not sent over network in example.
 
-        // Wire-order đảo ngược, signature không đổi vì canonical order cố định.
+        // Reversed wire order, signature unchanged due to fixed canonical order.
         List<Header> reversed = new ArrayList<>(request.headers());
         Collections.reverse(reversed);
         SignedRequest reordered = new SignedRequest(
@@ -558,10 +558,10 @@ public final class HeaderOrderHmacExample {
         );
         if (!verify(request, secret, fixed, new DemoNonceStore()) ||
             !verify(reordered, secret, fixed, new DemoNonceStore())) {
-            throw new AssertionError("Đảo header order phải vẫn hợp lệ");
+            throw new AssertionError("Reversing header order must remain valid");
         }
 
-        // Header trùng bị reject kể cả khác chữ hoa/thường.
+        // Duplicate headers rejected even with different capitalization.
         List<Header> duplicated = new ArrayList<>(request.headers());
         duplicated.add(new Header(
             "x-nonce", checkedHeaders(request.headers()).get("x-nonce")
@@ -571,10 +571,10 @@ public final class HeaderOrderHmacExample {
             request.body(), request.signature()
         );
         if (verify(duplicateRequest, secret, fixed, new DemoNonceStore())) {
-            throw new AssertionError("Duplicate signed header phải bị từ chối");
+            throw new AssertionError("Duplicate signed header must be rejected");
         }
 
-        // Đổi giá trị header đã ký nhưng giữ tag cũ.
+        // Alter signed header value while keeping old tag.
         List<Header> modified = new ArrayList<>();
         for (Header h : request.headers()) {
             modified.add(h.name().equalsIgnoreCase("X-Client-Id")
@@ -586,13 +586,13 @@ public final class HeaderOrderHmacExample {
             request.body(), request.signature()
         );
         if (verify(tampered, secret, fixed, new DemoNonceStore())) {
-            throw new AssertionError("Thay signed header phải bị từ chối");
+            throw new AssertionError("Altering signed header must be rejected");
         }
 
         DemoNonceStore replay = new DemoNonceStore();
         if (!verify(request, secret, fixed, replay) ||
             verify(request, secret, fixed, replay)) {
-            throw new AssertionError("Replay phải bị từ chối");
+            throw new AssertionError("Replay must be rejected");
         }
         System.out.println("PASS: " + httpRequest.method()
             + ", canonical header order/duplicate/tampering/replay");
@@ -600,123 +600,123 @@ public final class HeaderOrderHmacExample {
 }
 ~~~
 
-### 7.2. Những điều ví dụ cố ý chưa xử lý
+### 7.2. Things the Example Deliberately Does Not Handle
 
-- `List<Header>` mô phỏng raw field lines để bắt duplicate, nhưng `java.net.http.HttpRequest` và server frameworks có thể chuẩn hóa/ghép header. **Server production** phải quyết định chặn duplicate tại ingress/parser có khả năng thấy field lines gốc; sau khi đã gộp, ứng dụng khó chứng minh sự đơn trị.
-- Hàm `checkedHeaders` chấp nhận các header ngoài signed set để minh họa sự tồn tại của HTTP metadata. Không được dùng bất kỳ header **không ký** nào để quyết định route, identity, tenant, content decoding hay authorization mà không có kiểm soát phù hợp.
-- Ví dụ reject `Content-Encoding` và `X-HTTP-Method-Override` vì body và method có hợp đồng cố định. Nếu một ứng dụng hỗ trợ chúng, phải đưa nội dung/ý nghĩa bảo mật vào phạm vi ký và chính sách parser.
-- `DemoNonceStore` dùng chung trong một JVM, **không có TTL**; production phải có shared atomic store với TTL đến hết cửa sổ timestamp và bảo đảm hoạt động giữa các replica.
-- Client và verifier trong ví dụ dùng cùng secret ngẫu nhiên để test. Production cần secret manager, tra khóa theo client ID + key ID, kiểm tra audience, trạng thái active/revoked, ngày hết hạn và rotation.
-- `TARGET` và `METHOD` cố định cho một endpoint để minh họa; một API thật cần canonical raw URI/query trên request đã nhận, kiểm tra route, parser/encoding, body bytes và authorization.
+- `List<Header>` simulates raw field lines to catch duplicates, but `java.net.http.HttpRequest` and server frameworks may normalize/merge headers. A **production server** must enforce blocking duplicates at ingress/parser where original field lines are visible; once merged, the application can hardly prove uniqueness.
+- `checkedHeaders` allows headers outside the signed set to illustrate the existence of HTTP metadata. Do not use any **unsigned** header to determine routing, identity, tenant, content decoding, or authorization without proper controls.
+- The example rejects `Content-Encoding` and `X-HTTP-Method-Override` because body and method have fixed contracts. If an application supports them, their content/security meaning must be brought into the signing scope and parser policy.
+- `DemoNonceStore` is shared inside a single JVM, **without TTL**; production must have a shared atomic store with TTL covering the timestamp window and working across replicas.
+- Client and verifier in the example use the same random secret for testing. Production requires a secret manager, key lookup by client ID + key ID, and checks for audience, active/revoked status, expiration date, and rotation.
+- `TARGET` and `METHOD` are fixed to one endpoint for illustration; a real API needs canonical raw URI/query from the received request, route checking, parser/encoding, body bytes, and authorization.
 
-## 8. Thứ tự field và kiểm tra byte HMAC
+## 8. Field Order and Checking HMAC Bytes
 
-**Không được đồng nhất “đúng thứ tự field” với “chắc chắn chữ ký đúng”.** Còn nhiều nguyên nhân làm byte canonical lệch:
+**Never equate "correct field order" with "guaranteed valid signature".** Many other causes can make canonical bytes diverge:
 
-| Nguyên nhân | Ví dụ | Khắc phục |
+| Cause | Example | Fix |
 | --- | --- | --- |
-| Khác thứ tự signed names | Client sort lexical; verifier theo thứ tự map | Cố định `SIGNED_ORDER` bằng contract và test. |
-| Khác chữ hoa/thường của **name** | `X-Key-Id` vs `x-key-id` | Dùng ASCII lowercase cho tên canonical. |
-| Khác **value** | `application/json` vs `application/json; charset=utf-8` | Phải định nghĩa policy value chính xác, không tự coi tương đương. |
-| Thừa SP sau dấu `:` | `x-client-id: partner-42` vs `x-client-id:partner-42` | Canonical line không có SP sau `:`. |
-| LF và CRLF | Một bên dùng LF, bên kia CRLF | Nối dòng đúng một byte LF, không lấy newline OS. |
-| Có LF cuối | Một bên thêm xuống dòng sau header cuối | Contract định nghĩa **không có** LF cuối. |
-| Body JSON serialize lại | Whitespace hoặc thứ tự JSON field khác | SHA-256 trên đúng body bytes client gửi. |
-| URI rewrite | Proxy decode `%2F` thành `/` hoặc reorder query | Ký đúng raw target và verify tại trust boundary. |
-| Key ID sai | Verifier chọn secret khác | Ràng buộc key ID trong canonical và key store. |
-| Timestamp/nonce bị sửa | HMAC không khớp | Đưa cả hai field vào signed set và thực thi replay checks. |
+| Different order of signed names | Client sorts lexically; verifier follows map order | Fix `SIGNED_ORDER` via contract and tests. |
+| Different capitalization of **name** | `X-Key-Id` vs `x-key-id` | Use ASCII lowercase for canonical names. |
+| Different **value** | `application/json` vs `application/json; charset=utf-8` | Define exact value policy, do not assume equivalence. |
+| Extra SP after `:` | `x-client-id: partner-42` vs `x-client-id:partner-42` | Canonical line has no SP after `:`. |
+| LF vs CRLF | One side uses LF, the other CRLF | Join lines with exact one LF byte, do not use OS newline. |
+| Trailing LF | One side appends newline after last header | Contract defines **no** trailing LF. |
+| JSON body re-serialized | Whitespace or JSON field order differs | SHA-256 on exact body bytes sent by client. |
+| URI rewrite | Proxy decodes `%2F` to `/` or reorders query | Sign exact raw target and verify at trust boundary. |
+| Wrong Key ID | Verifier picks different secret | Bind key ID in canonical string and key store. |
+| Altered timestamp/nonce | HMAC mismatch | Include both fields in signed set and enforce replay checks. |
 
-### 8.1. Chiến lược debug an toàn
+### 8.1. Safe Debugging Strategy
 
-Khi HMAC không khớp giữa client/server, đừng log nguyên secret hoặc body thanh toán. Trong môi trường test với dữ liệu giả, có thể so sánh:
+When HMAC mismatches between client/server, never log raw secrets or payment bodies. In a test environment with dummy data, you can compare:
 
-1. Contract version, method và raw URI.
-2. **Danh sách signed names** theo thứ tự; xác nhận cả hai cùng định nghĩa và không có duplicate.
-3. Từng giá trị đã ký sau parser, độ dài chuỗi và byte UTF-8, có hay không whitespace/delimiter bất thường.
-4. SHA-256 của body bytes thực gửi/nhận, cùng Content-Type và Content-Encoding policy.
-5. Key ID/audience, timestamp/nonce, kết quả Base64 decode và **độ dài tag 32 byte**.
+1. Contract version, method, and raw URI.
+2. **Signed names list** in order; confirm both sides define the same list with no duplicates.
+3. Each signed value after the parser, string length and UTF-8 bytes, presence or absence of unusual whitespace/delimiters.
+4. SHA-256 of actually sent/received body bytes, along with Content-Type and Content-Encoding policy.
+5. Key ID/audience, timestamp/nonce, Base64 decoding result, and **32-byte tag length**.
 
-Ở production, log có kiểm soát những thông tin không nhạy cảm như request ID, mã lỗi, version và **danh sách tên header**. Giá trị header nhạy cảm, chữ ký và digest của dữ liệu bí mật cũng có thể cần được hạn chế trong log; không xuất dữ liệu bí mật để “debug nhanh”.
+In production, log controlled non-sensitive info such as request ID, error code, version, and **list of header names**. Sensitive header values, signatures, and digests of secret data may also need to be restricted in logs; never dump secrets for "quick debugging".
 
-## 9. Replay, key rotation và authorization không phụ thuộc header order
+## 9. Replay, Key Rotation, and Authorization Independent of Header Order
 
-### 9.1. Timestamp và nonce
+### 9.1. Timestamp and Nonce
 
-Nếu một proxy chụp lại request hợp lệ rồi phát lại nguyên bản trong thời gian cho phép, **HMAC và canonical order vẫn đúng**. Để chống replay:
+If a proxy captures a valid request and replays it verbatim within the allowed window, **HMAC and canonical order remain valid**. To prevent replay:
 
-1. Ký `x-timestamp` và `x-nonce` trong canonical theo thứ tự cố định.
-2. Server kiểm tra timestamp dựa trên **server clock** với một cửa sổ đã định, ví dụ quá khứ tối đa 300 giây và tương lai tối đa 60 giây.
-3. **Sau khi HMAC hợp lệ**, claim nonce nguyên tử trong store chia sẻ giữa replica; nonce trùng phải bị từ chối.
-4. TTL nonce phải bao phủ toàn bộ khoảng thời gian request còn được chấp nhận, kể cả trường hợp timestamp đi trước đồng hồ server trong ngưỡng cho phép.
+1. Sign `x-timestamp` and `x-nonce` in the canonical string in fixed order.
+2. The server checks timestamp against the **server clock** within a defined window, e.g., max 300 seconds in the past and max 60 seconds in the future.
+3. **After valid HMAC**, atomically claim the nonce in a store shared across replicas; duplicate nonces must be rejected.
+4. Nonce TTL must cover the entire interval the request remains acceptable, including cases where the timestamp is ahead of the server clock within allowed limits.
 
-Đối với thao tác có side effect như `POST /v1/payments`, retry **nonce mới** có thể tạo một chữ ký hợp lệ cho cùng nghiệp vụ. Cần **idempotency key** được ký và xử lý nguyên tử trong tầng nghiệp vụ để ngăn giao dịch trùng.
+For operations with side effects like `POST /v1/payments`, retrying with a **new nonce** can produce a valid signature for the same business action. A signed **idempotency key** processed atomically in the business layer is needed to prevent duplicate transactions.
 
-### 9.2. Key rotation
+### 9.2. Key Rotation
 
-Đừng dùng thứ tự các header trên wire để chọn key. Verifier phải lấy đúng `x-client-id` và `x-key-id` **đơn trị**, tra key store theo cặp identity/key ID và kiểm tra **thuật toán, audience, thời hạn, trạng thái thu hồi**. Trong giai đoạn rotation, server có thể cho phép key cũ/mới trong một cửa sổ chuyển đổi rõ ràng nhưng vẫn áp dụng **cùng hợp đồng canonical** hoặc version được quy định theo key.
+Do not use header wire order to select keys. The verifier must extract the single-valued `x-client-id` and `x-key-id`, look up the key store by identity/key ID pair, and check **algorithm, audience, expiration, and revocation status**. During rotation, the server may allow old/new keys within a clear transition window while still enforcing the **same canonical contract** or per-key specified version.
 
-Không tự thử mọi key với mọi thuật toán và mọi thứ tự header cho tới khi có một chữ ký khớp. Cách “fallback” đó vừa tốn tài nguyên, vừa có nguy cơ tạo đường downgrade, chấp nhận những representation không rõ ràng.
+Do not automatically try every key with every algorithm and every header order until a signature matches. Such a "fallback" wastes resources and risks creating a downgrade path that accepts ambiguous representations.
 
-### 9.3. Xác thực khác phân quyền
+### 9.3. Authentication Differs from Authorization
 
-HMAC đúng chứng minh request phù hợp với secret và những byte **đã ký**; không chứng minh client được phép dùng mọi tenant, resource hoặc action. Backend vẫn phải:
+A valid HMAC proves the request matches the secret and **signed bytes**; it does not prove the client is allowed to access every tenant, resource, or action. The backend must still:
 
-- Ràng buộc identity đã xác thực với tenant, roles/scopes và resource.
-- Dùng đúng method/URI/body đã được ký và xác minh khi định tuyến.
-- Từ chối client có chữ ký hợp lệ nhưng vượt quyền.
+- Bind the authenticated identity to tenant, roles/scopes, and resource.
+- Use the exact signed and verified method/URI/body when routing.
+- Reject clients with a valid signature that exceed their permissions.
 
-Việc sort header đúng cách không thể sửa một lỗi **authorization** hoặc một **header không ký** được backend tin nhầm là danh tính.
+Properly sorting headers cannot fix an **authorization** bug or an **unsigned header** mistakenly trusted as identity by the backend.
 
-## 10. Ma trận kiểm thử header order
+## 10. Header Order Test Matrix
 
-Tạo client và verifier test có shared secret riêng. Kiểm tra đơn vị trong một JVM trước, sau đó kiểm thử tích hợp thực tế qua HTTP/1.1, HTTP/2 và gateway. Với test replay, giữ nguyên nonce; test độc lập khác cần nonce mới.
+Create a test client and verifier with a dedicated shared secret. Run unit tests in one JVM first, then real integration tests across HTTP/1.1, HTTP/2, and the gateway. For replay tests, keep the same nonce; other independent tests need fresh nonces.
 
-| Ca kiểm thử | Đầu vào/thao tác | Kết quả mong đợi |
+| Test case | Input/operation | Expected result |
 | --- | --- | --- |
-| Happy path | Đủ 6 signed headers, body/URI/method đúng | Canonical và tag khớp; tiếp tục freshness/nonce/authorization. |
-| Đảo wire order | Đảo tất cả field line khác tên | **Cùng canonical HMAC**, nếu giá trị/meaning không đổi. |
-| Header name khác case | `X-Nonce` thay bằng `x-nonce` | Dựng cùng tên canonical; không đổi tag. |
-| Đảo canonical order sai hợp đồng | Verifier ký theo thứ tự map tùy ý | Test phải thất bại; sửa implementation theo `SIGNED_ORDER`. |
-| Thiếu signed header | Bỏ `x-key-id` hoặc `x-content-sha256` | Reject, không tự loại khỏi signed set. |
-| Duplicate khác case | `X-Timestamp` và `x-timestamp` | Reject tại ingress/parser; không tùy chọn value đầu/cuối. |
-| Duplicate giống giá trị | Hai `X-Nonce` trùng nhau | Reject theo single-value contract. |
-| Gộp value | Một header `x-client-id: partner-42, partner-99` | Reject vì sai format/identity policy. |
-| Value OWS | SP cuối hoặc HTAB bên trong header được ký | Reject theo hợp đồng minh họa. |
-| CRLF injection | Chèn newline vào signed value | Parser hoặc validation reject trước verify. |
-| Trường không ký điều khiển method | Thêm `X-HTTP-Method-Override: DELETE` | Reject, không để thay effective method. |
-| Content encoding không cho phép | Thêm `Content-Encoding: gzip` | Reject, không chuyển đổi body âm thầm. |
-| Body sửa sau khi ký | Thay JSON amount | SHA-256/body hash và HMAC mismatch. |
-| URI sửa sau khi ký | Thay query `currency=VND` | HMAC mismatch hoặc reject route. |
-| HTTP/1.1 ↔ HTTP/2 | Field name viết thường và field order có thể đổi | Cùng canonical cho dữ liệu đã ký; pseudo-header được xử lý theo contract. |
-| Header từ proxy không tin | Client đặt `X-Verified: true` | Không bypass xác minh/authorization. |
-| Key rotation | Key ID active, overlap, revoked | Chọn đúng secret theo policy; key revoked bị từ chối. |
-| Replay tuần tự | Gửi lại cùng signature/timestamp/nonce | Request sau bị từ chối dù HMAC đúng. |
-| Replay song song | Hai replica nhận cùng nonce | Tối đa một atomic claim thành công. |
-| Thiếu quyền | HMAC hợp lệ nhưng tenant khác | Authentication có thể PASS, **authorization DENY**. |
+| Happy path | All 6 signed headers, valid body/URI/method | Canonical and tag match; proceed to freshness/nonce/authorization. |
+| Reverse wire order | Reverse all differently named field lines | **Same canonical HMAC**, if values/meaning unchanged. |
+| Different header name case | `X-Nonce` replaced by `x-nonce` | Produces same canonical name; tag unchanged. |
+| Wrong canonical order violating contract | Verifier signs in arbitrary map order | Test must fail; fix implementation per `SIGNED_ORDER`. |
+| Missing signed header | Omit `x-key-id` or `x-content-sha256` | Reject, do not auto-remove from signed set. |
+| Case-different duplicate | `X-Timestamp` and `x-timestamp` | Reject at ingress/parser; do not pick first/last value. |
+| Identical-value duplicate | Two identical `X-Nonce` headers | Reject per single-value contract. |
+| Merged values | Single header `x-client-id: partner-42, partner-99` | Reject due to format/identity policy violation. |
+| Value OWS | Trailing SP or internal HTAB in signed header | Reject per illustrative contract. |
+| CRLF injection | Inject newline into signed value | Parser or validation rejects before verify. |
+| Unsigned field controlling method | Add `X-HTTP-Method-Override: DELETE` | Reject, do not alter effective method. |
+| Disallowed content encoding | Add `Content-Encoding: gzip` | Reject, do not silently transform body. |
+| Body altered after signing | Change JSON amount | SHA-256/body hash and HMAC mismatch. |
+| URI altered after signing | Change `currency=VND` query | HMAC mismatch or route rejection. |
+| HTTP/1.1 ↔ HTTP/2 | Field names lowercased and field order may change | Same canonical for signed data; pseudo-headers handled per contract. |
+| Header from untrusted proxy | Client sets `X-Verified: true` | Cannot bypass verification/authorization. |
+| Key rotation | Key ID active, overlap, revoked | Select right secret per policy; revoked key rejected. |
+| Sequential replay | Resend exact signature/timestamp/nonce | Subsequent request rejected despite valid HMAC. |
+| Concurrent replay | Two replicas receive same nonce | At most one atomic claim succeeds. |
+| Missing permission | Valid HMAC but different tenant | Authentication may PASS, **authorization DENY**. |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao hai request có cùng tập **header khác tên** nhưng khác thứ tự wire vẫn nên tạo cùng HMAC trong hợp đồng bài này?
-2. Khác biệt giữa **sort header names** và **sort các value của repeated header** là gì?
-3. Hai field line `X-Client-Id` và `x-client-id` có phải hai tên khác nhau không? Vì sao verifier cần reject duplicate?
-4. Nếu client gửi danh sách signed headers chỉ có `x-timestamp` và server chấp nhận, kẻ tấn công có thể tác động đến những trường nào không được ký?
-5. Trong HTTP/2, `:method` và `:path` nên được đưa vào canonical như ordinary headers hay theo method/request-target của hợp đồng?
-6. HMAC hợp lệ sau khi đảo header order có bảo đảm request không bị replay không? Cần dùng thêm gì?
-7. Tại sao một client có chữ ký đúng trên `POST /v1/payments` vẫn có thể bị từ chối khi thanh toán hộ tenant khác?
+1. Why should two requests with the same set of **differently named headers** in different wire order still produce the same HMAC under this lesson's contract?
+2. What is the difference between **sorting header names** and **sorting values of a repeated header**?
+3. Are two field lines `X-Client-Id` and `x-client-id` two different names? Why must the verifier reject duplicates?
+4. If a client sends a signed headers list containing only `x-timestamp` and the server accepts it, which unsigned fields can an attacker manipulate?
+5. In HTTP/2, should `:method` and `:path` be put into canonical form as ordinary headers or via the contract's method/request-target?
+6. Does a valid HMAC after reversing header order guarantee the request is not replayed? What else is needed?
+7. Why might a client with a valid signature on `POST /v1/payments` still be rejected when paying on behalf of another tenant?
 
-## 11. Checklist triển khai
+## 11. Implementation Checklist
 
-- [ ] Xác định rõ **wire header order** khác **canonical header order**; không dựa vào thứ tự duyệt map hoặc field line để ký.
-- [ ] Công bố fixed/sorted order và test vectors trong signing contract; cùng thứ tự tại signer/verifier.
-- [ ] Chốt **signed header set** bắt buộc, không cho client bỏ field bảo mật; ràng buộc method, raw URI, body digest và audience.
-- [ ] Chuẩn hóa **tên header** thành ASCII lowercase; không tự chuẩn hóa value sai với semantics của field.
-- [ ] Với signed headers đơn trị, reject duplicate case-insensitive, field bị gộp mơ hồ, CR/LF, HTAB và OWS ngoài contract tại ingress.
-- [ ] Không sort/gộp repeated values một cách chung chung; field đa trị nếu cần ký phải có contract riêng bảo toàn thứ tự và cách parse.
-- [ ] Định nghĩa một delimiter LF, không LF cuối, encoding UTF-8 và định dạng name:value chính xác.
-- [ ] HTTP/1.1, HTTP/2/3 và proxy/gateway phải dẫn tới cùng dữ liệu đã ký; pseudo-headers/authority/path có xử lý riêng.
-- [ ] Secret được quản lý theo client ID/key ID, audience, thời hạn và rotation; không fallback qua nhiều key/algorithm/ordering.
-- [ ] Timestamp và nonce nằm trong signed set; nonce store chung nguyên tử có TTL; idempotency bảo vệ side effect.
-- [ ] Backend chỉ tin identity qua ranh giới xác thực và thực thi **authorization** theo method, tenant và tài nguyên.
-- [ ] Kiểm thử reorder, duplicate, HTTP protocol translation, body/URI rewrite, replay, key rotation và đường bypass gateway.
+- [ ] Clearly distinguish **wire header order** from **canonical header order**; do not rely on map iteration or field line order for signing.
+- [ ] Publish fixed/sorted order and test vectors in the signing contract; identical order at signer/verifier.
+- [ ] Lock down the mandatory **signed header set**, forbidding clients from dropping security fields; bind method, raw URI, body digest, and audience.
+- [ ] Normalize **header names** to ASCII lowercase; do not auto-normalize values inconsistently with field semantics.
+- [ ] For single-valued signed headers, reject case-insensitive duplicates, ambiguously merged fields, CR/LF, HTAB, and out-of-contract OWS at ingress.
+- [ ] Do not generically sort/merge repeated values; multi-valued fields if signed must have a dedicated contract preserving order and parsing rules.
+- [ ] Define a single LF delimiter, no trailing LF, UTF-8 encoding, and exact `name:value` format.
+- [ ] HTTP/1.1, HTTP/2/3, and proxies/gateways must yield the same signed data; pseudo-headers/authority/path have dedicated handling.
+- [ ] Secrets are managed by client ID/key ID, audience, expiration, and rotation; no fallback across multiple keys/algorithms/orderings.
+- [ ] Timestamp and nonce are in the signed set; shared atomic nonce store has TTL; idempotency protects side effects.
+- [ ] Backend trusts identity only across the authenticated boundary and enforces **authorization** by method, tenant, and resource.
+- [ ] Test reordering, duplicates, HTTP protocol translation, body/URI rewrites, replay, key rotation, and gateway bypass paths.
 
-**Ghi nhớ:** **Header order** trong xác thực HMAC là **thứ tự byte của signed header lines trong canonical request**, không phải thứ tự ngẫu nhiên mà HTTP stack nhận được. Quy định danh sách tên được ký, sort tên theo một quy tắc thống nhất, từ chối header trùng/mơ hồ và bảo toàn ý nghĩa giá trị. Một canonical order chính xác giúp chữ ký ổn định qua proxy, nhưng bảo mật còn cần phạm vi ký đầy đủ, secret an toàn, timestamp/nonce, quản lý key và phân quyền.
+**Remember:** **Header order** in HMAC authentication is the **byte order of signed header lines in the canonical request**, not the arbitrary order received by the HTTP stack. Define the signed name list, sort names by a consistent rule, reject duplicate/ambiguous headers, and preserve value meaning. Accurate canonical order stabilizes signatures across proxies, while security still requires full signing scope, secure secrets, timestamp/nonce, key management, and authorization.

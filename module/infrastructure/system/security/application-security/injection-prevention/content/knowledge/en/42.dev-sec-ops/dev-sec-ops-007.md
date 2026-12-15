@@ -1,61 +1,61 @@
-# CI security gate: Cổng kiểm soát bảo mật liên tục cho phòng chống injection
+# CI security gate: Continuous security control gates for injection prevention
 
-## 1. CI security gate là gì?
+## 1. What is a CI security gate?
 
-**CI security gate** là một tập hợp **kiểm tra, điều kiện chính sách, bằng chứng và quyết định tự động** được thực thi trong quy trình Continuous Integration (CI) để xác định thay đổi mã nguồn có đủ điều kiện đi tiếp đến bước merge, đóng gói hoặc phát hành hay không. Khác với việc “chạy công cụ quét bảo mật cho có”, security gate phải có **quy tắc PASS/FAIL rõ ràng, phạm vi quét được xác minh, lỗi hạ tầng được nhận biết và cơ chế xử lý ngoại lệ có kiểm soát**.
+A **CI security gate** is a set of **automated checks, policy conditions, evidence, and enforcement decisions** executed in Continuous Integration (CI) to determine whether a code change qualifies to proceed to merge, packaging, or release. Unlike merely "running security scanners for the sake of it", a security gate requires **clear PASS/FAIL rules, verified scan scope, recognition of infrastructure failures, and controlled exception handling**.
 
-Trong chương **DevSecOps** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**, cổng CI là một cơ chế đưa các biện pháp phòng chống injection vào quy trình phát triển thường ngày. Module nghiên cứu rủi ro khi dữ liệu chưa tin cậy bị diễn giải như truy vấn hoặc mã thực thi: **SQL/NoSQL injection, OS command injection, LDAP/XPath injection, template injection, XSS và prompt injection**; các biện pháp bao gồm **parameterization, input validation đúng ngữ cảnh, output encoding, kiểm thử và defense in depth**.
+Within the **DevSecOps** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module, CI gates embed injection prevention into daily engineering workflows. The module examines risks when untrusted data is interpreted as queries or executable code: **SQL/NoSQL injection, OS command injection, LDAP/XPath injection, template injection, XSS, and prompt injection**; controls include **parameterization, context-appropriate input validation, output encoding, testing, and defense in depth**.
 
-Gate không thể thay các biện pháp đó; nó giúp **phát hiện việc loại bỏ chúng, ngăn thay đổi rủi ro tiến vào nhánh được bảo vệ và giữ bằng chứng về cách quyết định đã được đưa ra**.
+A gate cannot replace those controls; instead, it **detects when they are removed, stops risky changes from entering protected branches, and preserves evidence of how decisions were made**.
 
-### 1.1. Ví dụ nhanh
+### 1.1. Quick example
 
-Một pull request thay:
+A pull request changes:
 
 ~~~python
-# TRƯỚC: dùng SQL parameterization.
+# BEFORE: using SQL parameterization.
 cursor.execute(
     "SELECT id FROM customers WHERE email = %s",
     (email,)
 )
 
-# SAU: không nên chấp nhận.
+# AFTER: must not be accepted.
 cursor.execute(
     "SELECT id FROM customers WHERE email = '" + email + "'"
 )
 ~~~
 
-Một gate hữu ích có thể phát hiện **new tainted SQL string construction** bằng SAST, yêu cầu regression tests cho truy vấn và **chặn merge** nếu thay đổi không được sửa hoặc chưa có ngoại lệ được phê duyệt. Nó không chỉ báo “số cảnh báo tăng” mà còn liên kết **code location → security policy → evidence → decision**.
+An effective gate detects **new tainted SQL string construction** via SAST, requires regression tests for the query, and **blocks the merge** unless the change is fixed or backed by an approved exception. It does not just say "alert count increased"; it links **code location → security policy → evidence → decision**.
 
-### 1.2. Những câu hỏi gate phải trả lời
+### 1.2. Questions a gate must answer
 
-1. Commit/branch/artifact nào thực sự được kiểm?
-2. Kiểm tra có chạy đủ, đúng phiên bản policy và đúng phạm vi không?
-3. Có phát hiện **lỗ hổng injection mới** hoặc regression ở các đường dữ liệu nhạy cảm không?
-4. Công cụ có thành công thật hay chỉ trả **report rỗng vì bị lỗi**?
-5. Phát hiện thuộc **new code**, mã cũ, false positive hay rủi ro đã được chấp nhận?
-6. Ai có quyền duyệt ngoại lệ, thời hạn và điều kiện áp dụng?
-7. Quyết định gate có đủ mạnh để ngăn merge/deploy qua **branch protection** không?
-8. Logs/reports có lộ secret hoặc dữ liệu nhạy cảm không?
-9. Có một đường khác bypass gate (manual merge, merge queue, push trực tiếp, workflow event khác) không?
-10. Nếu scanner service mất kết nối, pipeline **FAIL, BLOCK hay theo fallback nào được phê duyệt**?
+1. Which exact commit/branch/artifact was checked?
+2. Did checks run completely, with the right policy version and right scope?
+3. Were **new injection vulnerabilities** or regressions detected on sensitive data paths?
+4. Did the tool genuinely succeed, or emit an **empty report because it failed**?
+5. Does a finding belong to **new code**, legacy code, false positives, or accepted risk?
+6. Who is authorized to approve exceptions, with what expiry and applicability conditions?
+7. Is the gate decision strong enough to block merge/deploy via **branch protection**?
+8. Do logs/reports leak secrets or sensitive data?
+9. Is there another path bypassing the gate (manual merge, merge queue, direct push, another workflow event)?
+10. If a scanner service loses connectivity, does the pipeline **FAIL, BLOCK, or follow an approved fallback**?
 
-### 1.3. Mục tiêu học tập
+### 1.3. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Thiết kế **PR, protected-branch và release security gates** dựa trên rủi ro.
-- Chọn kiểm tra **SAST, SCA, secret scanning, IaC/container, DAST/API và unit/integration security tests** theo trust boundary.
-- Định nghĩa **policy-as-code** với severity, confidence, reachability, new vs existing findings, exceptions và unknown states.
-- Viết ví dụ gate script, pipeline có **least-privilege token**, status job và report validation.
-- Xây test oracle cho **SQL/NoSQL, OS command, LDAP/XPath, SSTI/XSS và LLM tool actions**.
-- Phân biệt **security signal**, **security finding**, **verified exploit** và **scanner infrastructure failure**.
-- Thực hiện triage, baseline, risk acceptance, expiry và audit có bằng chứng.
-- Đo hiệu quả gate mà không chỉ tối ưu cho một màu xanh trên dashboard.
+- Design **PR, protected-branch, and release security gates** grounded in risk.
+- Select **SAST, SCA, secret scanning, IaC/container, DAST/API, and unit/integration security tests** per trust boundary.
+- Define **policy-as-code** covering severity, confidence, reachability, new vs existing findings, exceptions, and unknown states.
+- Write example gate scripts, pipelines with **least-privilege tokens**, status jobs, and report validation.
+- Build test oracles for **SQL/NoSQL, OS command, LDAP/XPath, SSTI/XSS, and LLM tool actions**.
+- Distinguish **security signals**, **security findings**, **verified exploits**, and **scanner infrastructure failures**.
+- Carry out evidence-based triage, baselining, risk acceptance, expiry, and auditing.
+- Measure gate effectiveness without optimizing solely for a green badge on a dashboard.
 
-## 2. Gate nằm ở đâu trong chuỗi delivery?
+## 2. Where do gates sit in the delivery chain?
 
-Một gate không phải một plugin đơn lẻ. Nó là **điểm quyết định có quyền cản một hành động được bảo vệ** (merge/release/deploy). Quét bảo mật không được liên kết vào quyết định cuối chỉ là **monitoring**.
+A gate is not a lone plugin. It is a **decision point authorized to block a protected action** (merge/release/deploy). Security scanning detached from the final decision is only **monitoring**.
 
 ~~~mermaid
 flowchart LR
@@ -73,56 +73,56 @@ flowchart LR
     L -->|"BLOCK"| N["Hold release"]
 ~~~
 
-### 2.1. Các lớp gate
+### 2.1. Gate tiers
 
-| Điểm chặn | Tín hiệu nổi bật | Đặc điểm |
+| Checkpoint | Prominent signals | Characteristics |
 | --- | --- | --- |
-| **Local/pre-commit** | Lint, unit tests, secret patterns. | Phản hồi nhanh; không nên là cơ chế duy nhất vì có thể bị bỏ qua. |
-| **Pull request** | Diff-aware SAST, secrets, dependency changes, security tests. | Tối ưu feedback và chặn **new risk** trước merge. |
-| **Protected branch** | Full scan, integration tests, merge-commit verification. | Kiểm đúng commit được tích hợp, tránh chỉ tin head commit cũ. |
-| **Release build** | SCA reachability, SBOM, artifact integrity, image/IaC, DAST staging. | Gắn quyết định với artifact và release context. |
-| **Deployment/admission** | Signed/attested artifact, policy, config, environment risk. | Chặn artifact chưa được kiểm hoặc bị thay đổi sau build. |
-| **Runtime** | WAF/monitoring, abuse detection, alert và rollback. | Phòng vệ bổ sung; không thay merge gate. |
+| **Local/pre-commit** | Lint, unit tests, secret patterns. | Fast feedback; must not be the sole control because it can be bypassed. |
+| **Pull request** | Diff-aware SAST, secrets, dependency changes, security tests. | Optimizes feedback and stops **new risk** pre-merge. |
+| **Protected branch** | Full scan, integration tests, merge-commit verification. | Checks exact integrated commit rather than trusting an older head commit. |
+| **Release build** | SCA reachability, SBOM, artifact integrity, image/IaC, staging DAST. | Binds decision to exact artifact and release context. |
+| **Deployment/admission** | Signed/attested artifact, policy, config, environment risk. | Blocks unverified or post-build modified artifacts. |
+| **Runtime** | WAF/monitoring, abuse detection, alerting, and rollback. | Supplemental defense; does not replace merge gates. |
 
-### 2.2. Gate phải có quyền chặn thật
+### 2.2. Gates must have real blocking power
 
-Một action `security_scan` chạy nhưng được cấu hình `continue-on-error` hoặc job không nằm trong **required status checks** có thể để merge xảy ra dù phát hiện nghiêm trọng. Cần verify branch protection/merge policy liên kết đúng **check name, event, commit SHA và trạng thái**.
+A `security_scan` action running with `continue-on-error` or a job omitted from **required status checks** can allow merges despite critical findings. Verify branch protection/merge policies bind to the exact **check name, event, commit SHA, and status**.
 
-### 2.3. CI gate không phải sản phẩm an toàn tuyệt đối
+### 2.3. CI gates do not guarantee absolute security
 
-SAST có false positives/negatives; DAST chỉ khám phá route được gọi; unit tests chỉ kiểm assertions đã viết; SCA chỉ thấy dependency/advisory evidence tương ứng. **PASS** nghĩa là **các kiểm tra được yêu cầu đã thành công theo policy và phiên bản đã ghi**, không có nghĩa không tồn tại lỗ hổng injection.
+SAST has false positives/negatives; DAST explores only invoked routes; unit tests check only written assertions; SCA sees only matching dependency/advisory evidence. **PASS** means **required checks succeeded under the recorded policy and versions**, not that zero injection vulnerabilities exist.
 
-## 3. Threat model của pipeline
+## 3. Threat model of the pipeline
 
-### 3.1. Ai và cái gì có thể ít tin cậy?
+### 3.1. Who and what may be less trusted?
 
-- Mã, config hoặc tests trong PR từ contributor chưa được cấp quyền.
-- Dependency và build plugin tải từ package registries.
-- Dữ liệu test/fixtures/file upload do contributor cung cấp.
-- Artifacts lấy từ job khác hoặc external storage.
-- Scanner report (có thể bị giả mạo, thay thế hoặc truncated).
-- Comment/issue/PR title/branch name nếu đưa vào shell/script.
-- Workflow file do PR đề xuất chỉnh sửa.
-- Build runner chứa credentials, cache, deployment token và internal network.
+- Code, configs, or tests in a PR from an unprivileged contributor.
+- Dependencies and build plugins fetched from package registries.
+- Test data/fixtures/uploaded files supplied by contributors.
+- Artifacts pulled from other jobs or external storage.
+- Scanner reports (potentially forged, swapped, or truncated).
+- Comments/issues/PR titles/branch names if interpolated into shells/scripts.
+- Workflow files proposed for editing by a PR.
+- Build runners holding credentials, caches, deploy tokens, and internal network access.
 
-### 3.2. Tài sản phải bảo vệ
+### 3.2. Assets to protect
 
-1. Branch protection và quyền merge.
+1. Branch protection and merge authority.
 2. Secrets/CI tokens, signing keys, cloud permissions.
-3. Artifact build, SBOM, provenance và report integrity.
-4. Repository source và dependency cache.
-5. Staging/production infrastructure, databases và test data.
-6. Tính chính xác của quyết định gate.
-7. Logs và security findings (có thể chứa nội dung nhạy cảm).
+3. Build artifacts, SBOMs, provenance, and report integrity.
+4. Repository source and dependency caches.
+5. Staging/production infrastructure, databases, and test data.
+6. Integrity of the gate decision itself.
+7. Logs and security findings (which may contain sensitive details).
 
-### 3.3. Hai trust boundaries khác nhau
+### 3.3. Two distinct trust boundaries
 
-- **Application security boundary:** Input người dùng tiến vào SQL/NoSQL/OS/LDAP/XPath/template/HTML/LLM tool actions.
-- **CI supply-chain boundary:** Untrusted PR code được chạy trên runner; report và artifacts quyết định có cho merge/deploy hay không.
+- **Application security boundary:** User input entering SQL/NoSQL/OS/LDAP/XPath/template/HTML/LLM tool actions.
+- **CI supply-chain boundary:** Untrusted PR code running on runners; reports and artifacts deciding merge/deployment.
 
-Một gate có thể bắt đúng SQL injection nhưng tự bị compromise nếu chạy PR code với production token. Do đó **bảo vệ pipeline** là điều kiện cần để tin kết quả gate.
+A gate can catch SQL injection accurately yet still get compromised if it runs PR code with a production token. Therefore **securing the pipeline** is a prerequisite for trusting gate outcomes.
 
-### 3.4. Kịch bản bypass
+### 3.4. Bypass scenario
 
 ~~~text
 Attacker controls PR code and test config
@@ -131,15 +131,15 @@ Attacker controls PR code and test config
     -> merge happens if no protected policy validation
 ~~~
 
-Cần **policy và decision job từ trusted source**, bảo vệ workflow configuration, kiểm report metadata và enforce status tại repository settings. Không coi một file `result.json` do PR tự tạo là bằng chứng độc lập.
+Require **policy and decision jobs from trusted sources**, protect workflow configuration, validate report metadata, and enforce status at repository settings. Never treat a PR-generated `result.json` as independent proof.
 
-## 4. Security gate khác security scanner
+## 4. Security gates differ from security scanners
 
-### 4.1. Scanner tạo tín hiệu
+### 4.1. Scanners emit signals
 
-Scanner có thể xuất findings, lỗ hổng dependency, evidence về code path hoặc test failures. Nó **không tự biết risk appetite của tổ chức, SLA xử lý, thời hạn ngoại lệ và quyền merge**.
+A scanner outputs findings, dependency vulnerabilities, code-path evidence, or test failures. It **does not natively know the organization's risk appetite, remediation SLAs, exception expirations, or merge authority**.
 
-### 4.2. Policy engine ra quyết định
+### 4.2. Policy engine renders decisions
 
 ~~~text
 Inputs:
@@ -157,66 +157,66 @@ Evidence:
   findings, reasons, links, artifact digests
 ~~~
 
-### 4.3. Các trạng thái không được nhập làm một
+### 4.3. States that must never be collapsed together
 
-| Trạng thái | Diễn giải | Xử lý thường gặp |
+| Status | Interpretation | Typical handling |
 | --- | --- | --- |
-| **PASS** | Tất cả điều kiện bắt buộc đạt theo policy. | Cho bước tiếp theo nếu repo settings enforce. |
-| **BLOCK** | Có lỗi đã xác nhận hoặc violation chặn theo policy. | Sửa hoặc ngoại lệ được phê duyệt. |
-| **REVIEW_REQUIRED** | Cần security owner/human review theo policy. | Không merge trước khi review hoàn tất. |
-| **INFRA_ERROR** | Scanner/job/report bị lỗi, thiếu dữ liệu hoặc không đáng tin. | Không biến thành PASS; retry/diagnose. |
-| **SKIPPED_APPROVED** | Điều kiện không áp dụng có bằng chứng và policy. | Chỉ PASS tổng thể nếu policy cho phép. |
+| **PASS** | All required conditions met per policy. | Proceed if enforced by repo settings. |
+| **BLOCK** | Confirmed flaw or blocking violation per policy. | Fix or approved exception. |
+| **REVIEW_REQUIRED** | Needs security owner/human review per policy. | Do not merge until review finishes. |
+| **INFRA_ERROR** | Scanner/job/report errored, missing data, or untrustworthy. | Never convert to PASS; retry/diagnose. |
+| **SKIPPED_APPROVED** | Condition inapplicable with evidence and policy. | Overall PASS only if policy permits. |
 
-### 4.4. Phân biệt lỗi tool với findings
+### 4.4. Distinguish tool errors from findings
 
-Một scanner có exit code nonzero vì phát hiện high-severity findings; scanner khác dùng nonzero cho **runtime failure**. Không áp quy tắc “nonzero => vulnerability” hoặc “zero => clean” cho mọi công cụ. **Chuẩn hoá kết quả theo contract của scanner và kiểm file report**.
+One scanner exits nonzero when finding high-severity issues; another uses nonzero for **runtime failures**. Never apply a blanket "nonzero => vulnerability" or "zero => clean" rule to every tool. **Normalize results per the scanner's contract and inspect the report file.**
 
-### 4.5. Tính bao phủ là một phần quyết định
+### 4.5. Coverage is part of the decision
 
-Một tool chạy “thành công” nhưng chỉ scan một thư mục không chứa application code không đủ. Gate cần biết **files/projects/dependency graph đã quét, source commit, ruleset, số modules, số findings và vùng chưa hỗ trợ**.
+A tool exiting "successfully" after scanning only a directory lacking application code is insufficient. The gate must know **which files/projects/dependency graphs were scanned, source commit, ruleset, module count, finding count, and unsupported areas**.
 
-## 5. Chính sách dựa trên rủi ro, không dựa vào số lượng cảnh báo thô
+## 5. Risk-based policy, not raw alert counts
 
 ### 5.1. Severity
 
-Một finding `critical` không nhất thiết exploit được ở mọi deployment; một finding `medium` trên authentication/secret boundary vẫn có thể quan trọng. Chọn severity với **reachability, exploit prerequisites, impact, exposure và security context**.
+A `critical` finding is not exploitable in every deployment; a `medium` finding on an authentication/secret boundary can still matter greatly. Pair severity with **reachability, exploit prerequisites, impact, exposure, and security context**.
 
 ### 5.2. Confidence
 
-SAST có thể gắn confidence thấp khi chỉ dựa pattern; taint dataflow có bằng chứng source-to-sink và sample test có thể confidence cao hơn. Đừng xoá cảnh báo low confidence không xem xét; dùng **triage workflow**.
+SAST may assign low confidence when matching patterns alone; taint dataflow backed by source-to-sink evidence and sample tests warrants higher confidence. Do not blindly delete low-confidence alerts; use a **triage workflow**.
 
 ### 5.3. New code vs legacy baseline
 
-Một tổ chức có thể có backlog SAST lớn. Gate theo `new findings` giúp dừng nợ bảo mật tăng thêm; song cần **chương trình giảm legacy findings theo SLA** và **release-blocking rules đối với rủi ro critical hiện hữu** trong phạm vi sản phẩm. Đừng định nghĩa “baseline” như cơ chế miễn xử lý vĩnh viễn.
+Organizations often carry a large SAST backlog. Gating on `new findings` stops security debt from growing; yet an **SLA-driven legacy reduction program** and **release-blocking rules for critical existing risks** in product scope are still needed. Never define "baseline" as a permanent exemption.
 
 ### 5.4. Reachability
 
-Một helper đã xoá/không dùng có risk khác endpoint xử lý request của user. Nhưng static reachability đôi khi không thấy reflection/dynamic routing/framework bindings. **Unknown reachability** cần review, không mặc nhiên safe.
+An unused helper has different risk than a user-facing endpoint. Still, static reachability can miss reflection/dynamic routing/framework bindings. **Unknown reachability** requires review, not assuming safety.
 
-### 5.5. Context của sink
+### 5.5. Sink context
 
-| Sink | Bằng chứng cần để đánh giá |
+| Sink | Evidence needed for assessment |
 | --- | --- |
 | SQL query | Input source, query construction, prepared statement/bind context. |
-| NoSQL query object | Raw object có thành operator AST không, tenant predicate ở đâu. |
-| OS command | String shell invocation, argument array, allowlist, privilege. |
-| LDAP/XPath | Dynamic filter/expression construction, escaping/binding phù hợp. |
-| Template engine | User có điều khiển template source hay chỉ data values. |
-| HTML/JS/URL | Output context và encoder/sanitizer thực. |
+| NoSQL query object | Whether raw object becomes operator AST, where tenant predicate sits. |
+| OS command | Shell invocation string, argument array, allowlist, privileges. |
+| LDAP/XPath | Dynamic filter/expression construction, matching escaping/binding. |
+| Template engine | Whether user controls template source or only data values. |
+| HTML/JS/URL | Output context and actual encoder/sanitizer. |
 | LLM tool | Untrusted prompt/tool data, host authorization/destination/approval. |
 
-### 5.6. Ví dụ quyết định theo risk
+### 5.6. Risk-based decision example
 
-Một PR sửa một public endpoint và đưa raw body vào `collection.find(req.body)` có thể cần **BLOCK ngay**, dù scan tool đặt severity ở mức trung bình. Một warning “string contains dollar sign” trong một test-only file không trực tiếp là vulnerability; review triage phù hợp.
+A PR modifying a public endpoint to pass raw body into `collection.find(req.body)` may require an **immediate BLOCK**, even if a scan tool rates severity as medium. A warning "string contains dollar sign" in a test-only file is not directly a vulnerability; triage appropriately.
 
-## 6. Xây security control matrix cho injection
+## 6. Building an injection security control matrix
 
-| Họ injection | Static rule/code review | Regression test | Runtime/architecture control |
+| Injection family | Static rule/code review | Regression test | Runtime/architecture control |
 | --- | --- | --- | --- |
 | **SQLi** | String-concatenated SQL, unsafe query APIs. | Boundary inputs, statement spy. | Parameterization, identifier allowlist, least-privilege DB. |
 | **NoSQL** | Raw JSON passed as query object. | Typed schema, operator-shaped input, tenant isolation. | Server-owned query AST, object-level ACL. |
 | **OS command** | Shell=True/exec string interpolation. | Argument tests, mock executor. | Argument arrays, executable allowlist, sandbox. |
-| **LDAP** | Dynamic filter concatenation. | Filter grammar test, policy decisions. | Correct LDAP filter escaping/binding and attribute allowlist. |
+| **LDAP** | Dynamic filter concatenation. | Filter grammar test, policy decisions. | Proper LDAP filter escaping/binding and attribute allowlist. |
 | **XPath/XQuery** | Dynamic expression syntax from request. | Quotes/operators test, query spy. | Variable binding/compiled allowed paths. |
 | **SSTI** | Compile/render source from user strings. | User data vs template source tests. | Server-owned templates, sandbox where appropriate. |
 | **XSS** | Unsafe HTML insertion/escaping bypass. | Contextual rendering tests. | Output encoding, sanitizer, CSP/Trusted Types. |
@@ -225,17 +225,17 @@ Một PR sửa một public endpoint và đưa raw body vào `collection.find(re
 | **JSON/GraphQL** | Raw query/filter/AST use, unbounded parsing. | Depth/size/cost and auth tests. | Parser limits, typed DTO, query complexity budgets. |
 | **Prompt injection** | Tool result into high-priority policy; model output to privileged executor. | Fake-role/tool/ACL tests. | Provenance, least-privilege tools, host approval/authz. |
 
-### 6.1. Một gate nên đo coverage theo ranh giới
+### 6.1. Gates should measure coverage by boundary
 
-Một dự án dùng GraphQL/NoSQL không được tuyên bố đã bảo vệ injection vì chạy một SQLi scanner. Dùng **threat-model mapping** từ endpoint/framework/DB/toolchain tới những kiểm tra tương ứng. Các hàng không áp dụng phải có **lý do**.
+A project using GraphQL/NoSQL cannot claim injection protection just from running an SQLi scanner. Map **threat models** from endpoints/frameworks/DBs/toolchains to corresponding checks. Rows marked inapplicable must carry **justification**.
 
-### 6.2. Tập trung vào nguồn và sink, không chỉ từ khoá
+### 6.2. Focus on sources and sinks, not keywords alone
 
-Sự xuất hiện của `execute` hoặc `eval` trong source chưa chắc có injection; ngược lại, nhiều helper giấu string builder và dynamic execution. Dùng **rule theo AST/taint flow**, unit tests đúng boundary và review thủ công ở thay đổi nhạy cảm.
+The presence of `execute` or `eval` in source does not prove injection; conversely, helpers often conceal string builders and dynamic execution. Combine **AST/taint rules**, boundary unit tests, and manual review on sensitive changes.
 
-## 7. Cấu trúc một policy-as-code hợp lý
+## 7. Structure of a sound policy-as-code
 
-### 7.1. Ví dụ policy dữ liệu (không phụ thuộc CI vendor)
+### 7.1. Vendor-neutral policy data example
 
 ~~~json
 {
@@ -266,28 +266,28 @@ Sự xuất hiện của `execute` hoặc `eval` trong source chưa chắc có i
 }
 ~~~
 
-Đây là **cấu trúc policy minh hoạ**, không phải file config được công cụ CI cụ thể hiểu trực tiếp. Các `ruleIds` là tên quy ước ở ví dụ, không phải mã quy tắc từ một scanner thực tế.
+This is an **illustrative policy structure**, not a config file read directly by a specific CI tool. The `ruleIds` are example naming conventions, not rule codes from a real scanner.
 
-### 7.2. Không chỉ dựa vào severity threshold
+### 7.2. Do not rely solely on severity thresholds
 
-Một rule taint-proven dynamic SQL trên route public có thể là **hard block** ngay cả khi scanner gán severity `medium`; một rule ít đáng tin cần review. Các trường `alwaysBlockRuleIds` nên được **security owner quản lý**, có tests để tránh lạm dụng.
+A taint-proven dynamic SQL rule on a public route can be a **hard block** even if a scanner tags severity `medium`; a noisy low-confidence rule needs review. `alwaysBlockRuleIds` should be **managed by security owners**, backed by tests to prevent abuse.
 
-### 7.3. Quy tắc precedence
+### 7.3. Precedence rules
 
-Quyết định tổng thể có thể định nghĩa:
+Overall decision logic can be defined as:
 
-1. Target commit/policy/report không xác minh được → **INFRA_ERROR/BLOCK**.
-2. Bất kỳ required check bị lỗi, thiếu hoặc bị skip trái policy → **BLOCK**.
-3. Có finding thuộc hard-block rule chưa được ngoại lệ hợp lệ → **BLOCK**.
-4. Có new high/critical verified findings chưa xử lý → **BLOCK**.
-5. Có review-required finding chưa duyệt → **REVIEW_REQUIRED**.
-6. Chỉ khi mọi điều kiện còn lại đạt → **PASS**.
+1. Target commit/policy/report unverified → **INFRA_ERROR/BLOCK**.
+2. Any required check failed, missing, or skipped outside policy → **BLOCK**.
+3. Finding matching a hard-block rule without a valid exception → **BLOCK**.
+4. Unresolved new high/critical verified finding → **BLOCK**.
+5. Pending review-required finding → **REVIEW_REQUIRED**.
+6. Only when all remaining conditions hold → **PASS**.
 
-### 7.4. Vì sao đặt unknown trước PASS?
+### 7.4. Why put unknown before PASS?
 
-Coi scanner timeout là 0 findings khiến gate có thể bị bypass bằng cách **làm scanner không chạy**. Một hệ an toàn phải phân biệt “đã quét và không thấy” với “chưa quét được”.
+Treating a scanner timeout as 0 findings lets someone bypass the gate by **causing the scanner not to run**. A safe system separates "scanned and found clean" from "could not scan".
 
-## 8. Những thành phần bằng chứng tối thiểu của một gate result
+## 8. Minimal evidence components of a gate result
 
 ~~~json
 {
@@ -313,71 +313,71 @@ Coi scanner timeout là 0 findings khiến gate có thể bị bypass bằng cá
 }
 ~~~
 
-Các giá trị đều minh hoạ, `targetCommit` không phải SHA thật. Trong CI thật cần xác minh report thuộc **commit/build run hiện tại**, do job tin cậy phát hành, có schema đúng và không bị sửa sau khi sản xuất.
+All values are illustrative; `targetCommit` is not a real SHA. In real CI, verify the report belongs to the **current commit/build run**, was emitted by a trusted job, matches the schema, and was not altered after production.
 
-### 8.1. Giữ traceability
+### 8.1. Maintain traceability
 
-Liên kết **PR → commit SHA → pipeline run → policy version → tool versions → reports → reviewer/exception → merge/deploy decision**. Không chỉ lưu ảnh chụp dashboard màu xanh.
+Link **PR → commit SHA → pipeline run → policy version → tool versions → reports → reviewer/exception → merge/deploy decision**. Never store just a green dashboard screenshot.
 
-### 8.2. Không chứa dữ liệu nhạy cảm
+### 8.2. Exclude sensitive data
 
-Report có thể gồm code snippets, file paths, symbol names hoặc secret detector evidence. Chỉ lưu những trường cần thiết ở report public; artifact chi tiết phải có **access control và retention policy** phù hợp.
+Reports can include code snippets, file paths, symbol names, or secret detector evidence. Keep public reports minimal; detailed artifacts need appropriate **access control and retention policies**.
 
-### 8.3. Các kết quả không đầy đủ
+### 8.3. Incomplete results
 
-Nếu SAST quét xong nhưng license scanner không chạy, hoặc dependency scanner thiếu lockfile/manifest path, quyết định tổng thể không thể là PASS trừ khi policy có **explicit applicable-scope exception** đã được kiểm.
+If SAST finishes yet license scanning fails, or dependency scanning misses a lockfile/manifest path, the overall decision cannot be PASS unless policy grants a verified **explicit applicable-scope exception**.
 
-## 9. PR gate và release gate cần khác nhau
+## 9. PR gates and release gates must differ
 
-### 9.1. PR gate tối ưu phản hồi sớm
+### 9.1. PR gates optimize for early feedback
 
-Ưu tiên jobs nhanh, deterministic và ít side effects: source lint/SAST, secret scan, dependency policy, unit security tests và một tập integration tests dùng test data. Mục tiêu là **chặn regression sớm**, không bắt developer chờ DAST full scan trên mọi commit nếu chi phí quá lớn.
+Prefer fast, deterministic, low-side-effect jobs: source lint/SAST, secret scans, dependency policy, security unit tests, and integration tests using synthetic data. The goal is **stopping regressions early**, without forcing developers to wait on full DAST scans for every commit if too costly.
 
-### 9.2. Release gate dùng bản build thực
+### 9.2. Release gates inspect the actual built artifact
 
-Ở release, kiểm **artifact digest, SBOM, dependency/container scan, IaC/security configuration, staging integration và DAST có phạm vi**, cùng gates xác nhận các check quan trọng trên protected branch đã hoàn tất. Đừng dựng lại artifact khác sau khi security test rồi giả định kết quả áp cho bản đang deploy.
+At release, check **artifact digest, SBOM, dependency/container scans, IaC/security configuration, staging integration, and scoped DAST**, plus gates verifying required protected-branch checks completed. Never rebuild a separate artifact after security tests and assume test results carry over to what is deployed.
 
-### 9.3. Kiểm merge commit, không chỉ PR head
+### 9.3. Verify the merge commit, not just PR head
 
-Một PR có thể pass trên head commit nhưng gây regression khi merge với branch mới. Dùng **merge queue / merge-group checks hoặc protected branch verification** theo nền tảng. Cần xác minh required status checks được tính cho **commit thực tế sắp merge**.
+A PR may pass on its head commit yet introduce a regression when merged with an updated target branch. Use **merge queue / merge-group checks or protected branch verification** per platform. Ensure required status checks evaluate the **exact commit about to merge**.
 
-### 9.4. Performance và SLA
+### 9.4. Performance and SLAs
 
-Đặt response-time budget cho PR checks và tách profile theo độ nặng; nhưng không biến quá hạn thành PASS. Nếu scanner bị flaky, sửa hạ tầng/retry có giới hạn và vẫn ghi **UNKNOWN/INFRA_ERROR** cho đến khi có kết quả đáng tin.
+Set response-time budgets for PR checks and split profiles by heaviness; never turn timeouts into PASS. If a scanner is flaky, fix infrastructure/add bounded retries while reporting **UNKNOWN/INFRA_ERROR** until reliable results arrive.
 
-## 10. SAST: phát hiện injection ở giai đoạn pull request
+## 10. SAST: detecting injection at the pull request stage
 
-### 10.1. SAST cung cấp tín hiệu gì?
+### 10.1. What signals does SAST provide?
 
-Static Application Security Testing (SAST) kiểm source hoặc bytecode để tìm **unsafe API usage, dữ liệu chưa tin cậy chảy tới sink, và những cách dựng query/code source nguy hiểm**. Khả năng thay đổi theo engine: grep pattern, AST matcher, interprocedural taint analysis và framework models có độ chính xác khác nhau.
+Static Application Security Testing (SAST) inspects source or bytecode to spot **unsafe API usage, untrusted data flowing to sinks, and dangerous query/code construction**. Capabilities vary by engine: grep patterns, AST matchers, interprocedural taint analysis, and framework models offer different precision.
 
-| Cấp độ | Khả năng | Giới hạn |
+| Level | Capability | Limitations |
 | --- | --- | --- |
-| Text/regex | Tìm `shell=True`, `innerHTML`, SQL string patterns. | Dễ bỏ aliases, nhận nhầm comments/constants. |
-| AST patterns | Nhận dạng API call và kiểu biểu thức. | Không tự biết giá trị có tainted không. |
-| Dataflow/taint | Nối untrusted source tới sink. | Cần model frameworks, wrappers, sanitizers; vẫn có false positives/negatives. |
-| Security regression | Kiểm hành vi qua test/spy. | Chỉ bao phủ các đường được kiểm thử. |
+| Text/regex | Finds `shell=True`, `innerHTML`, SQL string patterns. | Easily misses aliases; falsely flags comments/constants. |
+| AST patterns | Recognizes API calls and expression types. | Cannot tell by itself whether values are tainted. |
+| Dataflow/taint | Connects untrusted sources to sinks. | Requires modeling frameworks, wrappers, sanitizers; still has FPs/FNs. |
+| Security regression | Verifies behavior via tests/spies. | Covers only exercised paths. |
 
-### 10.2. Ví dụ SQLi candidate
+### 10.2. SQLi candidate example
 
 ~~~python
-# CẦN CHẶN khi input ít tin cậy:
+# MUST BLOCK when input is less trusted:
 sql = "SELECT * FROM orders WHERE id = " + request.args["id"]
 cursor.execute(sql)
 
-# Cách an toàn hơn với driver hỗ trợ DB-API %s binding:
+# Safer with driver supporting DB-API %s binding:
 cursor.execute(
     "SELECT * FROM orders WHERE id = %s",
     (order_id,)
 )
 ~~~
 
-Dấu `%s` là marker theo **API driver cụ thể**, không phải cú pháp chung của mọi DB. Driver parameterization tách query source khỏi values; **identifier/column names** vẫn cần server-owned allowlist.
+The `%s` marker follows **specific DB-API driver conventions**, not universal syntax across all DBs. Driver parameterization separates query source from values; **identifiers/column names** still need server-owned allowlists.
 
-### 10.3. Một rule kiểu AST/pattern để học
+### 10.3. An AST/pattern rule for study
 
 ~~~yaml
-# Minh hoa: rule candidate, can test bang cong cu/phien ban thuc te.
+# Illustrative: candidate rule, requires testing on actual tool/version.
 rules:
   - id: example-dynamic-sql-concat
     languages: [python]
@@ -389,19 +389,19 @@ rules:
           - pattern: $DB.execute($PREFIX + $VALUE)
 ~~~
 
-Rule minh hoạ phong cách Semgrep, **không tuyên bố cú pháp và coverage đã được kiểm bằng tool/version thật**. Nó không bắt toàn bộ f-strings, ORM raw clauses hoặc helper indirection. Muốn đưa vào blocking gate, phải có **positive/negative fixtures** và quality owner.
+This Semgrep-style illustrative rule **does not claim syntax or coverage was verified on a real tool/version**. It misses f-strings, ORM raw clauses, and helper indirection. Before placing in a blocking gate, require **positive/negative fixtures** and a quality owner.
 
-### 10.4. Dùng diff-aware results đúng cách
+### 10.4. Using diff-aware results properly
 
-Một PR thay một function nhỏ có thể ảnh hưởng taint path đi qua code không đổi. Đừng scan chỉ added lines rồi tuyên bố không có regression. Nên chạy scanner với **full context**, sau đó dùng diff-aware classification cho **new risk**. Trường hợp rule engine không hỗ trợ dataflow phải được ghi trong coverage report.
+A PR editing a small function can affect a taint path passing through unchanged code. Never scan only added lines and claim zero regressions. Run the scanner with **full context**, then apply diff-aware classification for **new risk**. Where a rule engine lacks dataflow support, note that in the coverage report.
 
-### 10.5. Không biến findings thành verdict exploit
+### 10.5. Never turn findings into exploit verdicts
 
-SAST thấy `innerHTML` có thể là unsafe code hoặc safe static markup; một `execute(query)` có thể đã bind values trong helper. Gate cần **rule confidence, security owner triage và tests**, không chỉ so số findings bằng 0.
+SAST spotting `innerHTML` may be unsafe code or safe static markup; `execute(query)` may already bind values inside a helper. Gates need **rule confidence, security owner triage, and tests**, not just asserting finding count equals zero.
 
 ## 11. SQL/NoSQL injection regression tests
 
-### 11.1. SQL query spy: kiểm điều bất biến
+### 11.1. SQL query spy: verifying invariants
 
 ~~~python
 class RecordingCursor:
@@ -430,12 +430,12 @@ def test_user_email_remains_bound_data():
     assert value not in sql
 ~~~
 
-Test này chứng minh **code path** sử dụng bound argument; không tự chứng minh tenant scope, DB-driver runtime hoặc tất cả queries đều an toàn. Thêm integration tests dùng database/test tenants được phép.
+This test proves the **code path** uses bound arguments; it does not prove tenant scope, DB-driver runtime, or that every query is safe. Add integration tests using real databases/approved test tenants.
 
-### 11.2. NoSQL raw JSON không được thành query AST
+### 11.2. Raw NoSQL JSON must not become query AST
 
 ~~~javascript
-// KHÔNG NÊN:
+// DO NOT:
 return collection.find(req.body.filter);
 
 // Server-owned query grammar:
@@ -454,36 +454,36 @@ function buildOrderFilter(body, actor) {
 }
 ~~~
 
-Một test nên gửi `{"status":{"$ne":"closed"}}` vào field mà schema đòi string, rồi assert **reject trước DB**; test khác cố đặt `tenantId` trong body và xác minh **actor tenant từ authenticated context**. Đây là kiểm tra data-to-query boundary, không phải chữ ký của một payload.
+One test should send `{"status":{"$ne":"closed"}}` into a field where schema requires a string, asserting **rejection before DB**; another tries supplying `tenantId` in the body and verifies **actor tenant comes from authenticated context**. This tests the data-to-query boundary, not a payload signature.
 
-### 11.3. Kết quả 400 chưa đủ
+### 11.3. A 400 response alone is insufficient
 
-Một handler có thể thực thi DB query rồi mới reject; do đó test phải assert **query spy, DB state, events/queue side effects** chứ không chỉ status code. Error response cần generic code và không chứa query/stack/credentials.
+A handler might execute a DB query before rejecting; thus tests must assert **query spies, DB state, events/queue side effects** rather than status codes alone. Error responses need generic codes without queries/stacks/credentials.
 
-### 11.4. Triển khai thành gate
+### 11.4. Turn into a gate
 
-Chạy tests deterministic trên PR và protected branch, dùng synthetic input/DB. Mỗi lỗ hổng injection được sửa nên để lại **regression fixture gắn issue**, không chỉ một comment nhắc “đừng nối chuỗi”.
+Run deterministic tests on PRs and protected branches using synthetic inputs/DBs. Every fixed injection bug should leave behind an **issue-linked regression fixture**, not merely a comment saying "don't concatenate strings".
 
-## 12. OS command và argument injection gate
+## 12. OS command and argument injection gates
 
-### 12.1. Hai đường rủi ro
+### 12.1. Two risk paths
 
-- **Shell injection:** Đầu vào bị ghép thành command string cho shell diễn giải.
-- **Argument injection:** Kể cả không gọi shell, untrusted values có thể bị executable coi là options hoặc path ngoài quyền.
+- **Shell injection:** Input concatenated into a command string interpreted by a shell.
+- **Argument injection:** Even without a shell, untrusted values can be parsed by executables as options or unauthorized paths.
 
 ~~~python
-# KHÔNG NÊN:
+# DO NOT:
 subprocess.run("tar -cf " + archive + " " + directory, shell=True)
 ~~~
 
-### 12.2. Cách an toàn hơn
+### 12.2. Safer approach
 
 ~~~python
 from pathlib import Path
 import subprocess
 
 def archive_directory(source: Path, dest: Path):
-    # Caller phải authorize/canonicalize paths và sandbox process.
+    # Caller must authorize/canonicalize paths and sandbox the process.
     subprocess.run(
         ["/usr/bin/tar", "-cf", str(dest), "--", str(source)],
         shell=False,
@@ -492,129 +492,129 @@ def archive_directory(source: Path, dest: Path):
     )
 ~~~
 
-Không phải mọi executable hỗ trợ separator `--`; cần xác minh option grammar của command được dùng. Tốt hơn nữa là dùng API thư viện. Argument arrays **không tự bảo vệ khỏi untrusted flags, path traversal hoặc process privilege**.
+Not every executable supports the `--` separator; verify the target command's option grammar. Better yet, use library APIs. Argument arrays **do not automatically protect against untrusted flags, path traversal, or process privileges**.
 
 ### 12.3. Test oracle
 
-Dùng fake process runner, assert executable cố định, argument positions đúng, không shell, không input thành option ngoài contract, và path authorization fail trước side effects. Test synthetic strings bắt đầu `-`, khoảng trắng, newline, Unicode/quote và paths có thành phần `..`.
+Use a fake process runner, asserting fixed executable, proper argument positions, no shell, no out-of-contract options from inputs, and path authorization failing before side effects. Test synthetic strings starting with `-`, spaces, newlines, Unicode/quotes, and paths containing `..`.
 
-### 12.4. Severity phụ thuộc ngữ cảnh
+### 12.4. Severity depends on context
 
-Một `shell=True` trên constant command của trusted CI script có risk khác untrusted HTTP parameter vào shell của production app. Rules cần triage source/sink, không coi mọi text match là exploit đã được chứng minh.
+`shell=True` on a constant command in a trusted CI script carries different risk than an untrusted HTTP parameter entering a shell in a production app. Rules must triage source/sink rather than treating every text match as a proven exploit.
 
-## 13. LDAP/XPath, SSTI, XSS và XML gates
+## 13. LDAP/XPath, SSTI, XSS, and XML gates
 
-### 13.1. LDAP filter
+### 13.1. LDAP filters
 
 ~~~python
-# KHÔNG NÊN:
+# DO NOT:
 ldap_filter = "(uid=" + username + ")"
 ~~~
 
-Dùng filter-value escaping đúng LDAP grammar/API binding, với **attribute/filter structure do server allowlist**. Gate cần test value không làm thay filter semantics; không dùng HTML encoder để sửa LDAP injection.
+Use filter-value escaping matching LDAP grammar/API binding, with **server-allowlisted attribute/filter structures**. Gates must test values do not alter filter semantics; never use an HTML encoder to fix LDAP injection.
 
-### 13.2. XPath expression
+### 13.2. XPath expressions
 
 ~~~python
-# KHÔNG NÊN:
+# DO NOT:
 xpath = "//user[name='" + name + "']"
 ~~~
 
-Khi API hỗ trợ, dùng variable binding hoặc lựa chọn node bằng DOM traversal/compiled allowlisted expressions. Đặt test với quote/operator-like strings và assert **query grammar không đổi**.
+When supported by the API, use variable binding or select nodes via DOM traversal/compiled allowlisted expressions. Test with quote/operator-like strings and assert **query grammar stays unchanged**.
 
 ### 13.3. Template source vs data value
 
 ~~~python
-# KHÔNG NÊN nếu user kiểm soát template source:
+# DO NOT if user controls template source:
 compiled = engine.from_string(user_text)
 output = compiled.render(context)
 ~~~
 
-Một template engine có thể an toàn khi dùng **trusted template source** và escaped user values, nhưng nguy hiểm khi untrusted text được compile thành template code. Gate nên phân biệt hai trường hợp bằng code review/tests; không dựa một keyword `render`.
+A template engine can be safe with **trusted template sources** and escaped user values, yet dangerous when untrusted text compiles as template code. Gates should distinguish both cases via code review/tests, never relying on a `render` keyword.
 
-### 13.4. XSS và HTML sinks
+### 13.4. XSS and HTML sinks
 
 ~~~javascript
-// KHÔNG NÊN với untrusted data:
+// DO NOT with untrusted data:
 panel.innerHTML = userText;
 
-// An toàn hơn khi cần văn bản:
+// Safer when plain text is needed:
 panel.textContent = userText;
 ~~~
 
-SAST có thể tìm sinks như `innerHTML`, unsafe HTML rendering/bypass APIs. Nhưng đánh giá còn tùy sanitizer và **HTML/attribute/URL/JavaScript context**; gate phải kết hợp contextual rendering tests và framework-specific rules.
+SAST can locate sinks like `innerHTML` and unsafe HTML rendering/bypass APIs. Yet assessment also depends on sanitizers and **HTML/attribute/URL/JavaScript contexts**; gates must combine contextual rendering tests with framework-specific rules.
 
 ### 13.5. XML/XXE
 
-Một parser đọc XML từ input ít tin cậy cần chính sách về DOCTYPE, external entities/DTD, XInclude, XML Schema và XSLT resolution. Test với **synthetic XML canary/resolver spy**, không dùng real secret file hay metadata endpoints. Parser có no-network flag chưa chắc chặn local file; không coi SAST parser-name match là chứng cứ XXE khai thác được.
+Parsers reading XML from less-trusted inputs need explicit policies for DOCTYPE, external entities/DTD, XInclude, XML Schema, and XSLT resolution. Test with **synthetic XML canaries/resolver spies**, never real secret files or metadata endpoints. A parser with a no-network flag may not block local files; never treat a SAST parser-name match as proof of exploitable XXE.
 
 ## 14. Secret scanning gate
 
-### 14.1. Liên hệ với injection
+### 14.1. Connection to injection
 
-Nếu một injected request khiến ứng dụng đọc credentials, hậu quả phụ thuộc secrets có sẵn và quyền của process. CI secret scanning giảm rủi ro **credentials bị commit và lộ qua build artifacts**, đồng thời bảo vệ các tokens dùng cho security jobs.
+If an injected request allows an application to read credentials, impact depends on available secrets and process privileges. CI secret scanning cuts the risk of **committed credentials leaking via build artifacts**, while also protecting tokens used by security jobs.
 
-### 14.2. Những bề mặt cần kiểm
+### 14.2. Surfaces to inspect
 
-- New source changes và lịch sử repository theo policy.
-- Config, workflow scripts, test fixtures và container layers khi phù hợp.
-- Build/test logs, artifacts hoặc front-end bundles nếu workflow tạo ra sensitive output.
-- Newly added dependency/config có embedded token.
+- New source changes and repository history per policy.
+- Configs, workflow scripts, test fixtures, and container layers where applicable.
+- Build/test logs, artifacts, or front-end bundles if workflows emit sensitive outputs.
+- Newly added dependencies/configs with embedded tokens.
 
-### 14.3. Phân biệt candidate và token thật
+### 14.3. Distinguishing candidates from real tokens
 
-Một dummy token có thể bị báo nhầm, một token thật có thể lọt regex. Với finding đáng tin, xử lý **revoke/rotate** qua trusted incident workflow. **Không in secret vào PR comment, gửi cho scanner ngoài quyền hay xác minh bằng cách đăng nhập thử dịch vụ không được phép**.
+A dummy token can false-positive, and a real token can slip past regexes. For credible findings, **revoke/rotate** via a trusted incident workflow. **Never print verbatim secrets in PR comments, send them to unauthorized scanners, or verify them by attempting logins against unauthorized services.**
 
-### 14.4. Chính sách mới và baseline
+### 14.4. New vs baseline policy
 
-New high-confidence exposed cloud credential/private key nên block. Legacy secrets cần incident remediation riêng; xoá ở commit mới không loại nó khỏi git history, logs hoặc copies đã bị lộ. Suppression cho dummy values phải scoped, có owner và expiry.
+New high-confidence exposed cloud credentials/private keys should block. Legacy secrets need dedicated incident remediation; removing them in a new commit does not purge git history, logs, or copies already leaked. Suppressions for dummy values must be scoped, owned, and time-bound.
 
 ## 15. Software Composition Analysis (SCA)
 
-### 15.1. Vì sao dependency cũng có thể gây injection?
+### 15.1. Why can dependencies also cause injection?
 
-Database drivers, serializers, template engines, HTML sanitizers, XML/JSON parsers và LLM frameworks có thể có advisory liên quan injection hoặc data-to-command processing. SCA kiểm **direct/transitive packages, versions, manifests/lockfiles, vulnerabilities và reachability nếu hỗ trợ**.
+Database drivers, serializers, template engines, HTML sanitizers, XML/JSON parsers, and LLM frameworks can have advisories tied to injection or data-to-command processing. SCA checks **direct/transitive packages, versions, manifests/lockfiles, vulnerabilities, and reachability if supported**.
 
-### 15.2. Các quyết định thường gặp
+### 15.2. Common gate decisions
 
-| Tình huống | Phản ứng theo policy tham khảo |
+| Situation | Reference policy action |
 | --- | --- |
-| New critical advisory trong production dependency reachable | BLOCK, fix/upgrade hoặc exception được duyệt. |
-| High advisory không rõ reachability | REVIEW_REQUIRED; không tự coi safe. |
-| Legacy finding có remediation SLA | Theo dõi baseline, owner và expiry. |
-| Scanner database quá cũ/không tải được | INFRA_ERROR; không PASS vì báo 0 findings. |
-| Dependency mới không lock/pin theo policy | Chặn hoặc review supply-chain hygiene. |
+| New critical advisory in reachable production dependency | BLOCK, fix/upgrade, or approved exception. |
+| High advisory with unclear reachability | REVIEW_REQUIRED; do not assume safe. |
+| Legacy finding with remediation SLA | Track baseline, owner, and expiry. |
+| Scanner database too stale/failed to download | INFRA_ERROR; never PASS on 0 findings. |
+| New dependency unlocked/unpinned against policy | Block or review supply-chain hygiene. |
 
-Không lấy điểm CVSS đơn độc làm bằng chứng exploitability. Cần kết hợp **exposure, reachable code path, khai thác thực tế nếu có bằng chứng và compensating controls**.
+Never use CVSS scores alone as proof of exploitability. Factor in **exposure, reachable code paths, real-world exploitation evidence if any, and compensating controls**.
 
 ### 15.3. Dependency scope
 
-Một test-only dependency không có cùng runtime exposure với production package, nhưng vẫn có thể chạy code **trên CI runner** khi install/test. Phân biệt production vulnerability với **build supply-chain risk**.
+A test-only dependency lacks the same runtime exposure as a production package, yet can still run code **on the CI runner** during install/testing. Distinguish production vulnerabilities from **build supply-chain risks**.
 
 ### 15.4. Report freshness
 
-Lưu scanner version, advisory database timestamp, manifest coverage và tool result. Nếu update feed lỗi, gate phải nói rõ **không xác minh được**; không tạo báo cáo “clean” giả.
+Record scanner version, advisory database timestamp, manifest coverage, and tool status. If feed updates fail, the gate must explicitly report **unverifiable** rather than creating a fake "clean" report.
 
-## 16. Infrastructure as Code và container gate
+## 16. Infrastructure as Code and container gates
 
-### 16.1. Tại sao liên quan injection?
+### 16.1. Why is this relevant to injection?
 
-Nếu SQLi/XXE/command injection xảy ra trong service có quyền rất rộng, tác động sẽ lớn hơn. IaC/containers gates giới hạn **secrets mounts, DB permissions, outbound egress, privileged processes và deployment identity** như defense in depth.
+If SQLi/XXE/command injection happens inside an overprivileged service, impact magnifies. IaC/container gates constrain **secret mounts, DB permissions, outbound egress, privileged processes, and deployment identity** as defense in depth.
 
-### 16.2. Những kiểm tra gợi ý
+### 16.2. Suggested checks
 
-- Container chạy root/privileged, host filesystem mounts.
-- Network policy/egress tới metadata/internal APIs.
-- Service account/cloud IAM quá rộng.
-- Secret injection qua env/log hoặc untrusted build jobs.
-- Database role có quyền ngoài nghiệp vụ.
-- Deployment image digest/provenance và base-image vulnerabilities.
+- Containers running as root/privileged, host filesystem mounts.
+- Network policy/egress to metadata/internal APIs.
+- Overbroad service accounts/cloud IAM roles.
+- Secret injection via env/logs or untrusted build jobs.
+- Database roles holding privileges beyond business needs.
+- Deployment image digests/provenance and base-image vulnerabilities.
 
-### 16.3. Không chỉ quét YAML
+### 16.3. Do not scan YAML alone
 
-IaC scanner thấy cấu hình được commit; **runtime drift** hoặc manual config có thể khác. Deployment gate/admission cần xác minh policy trên **artifact/cluster/environment thật**. Security gate không thay least privilege tại runtime.
+IaC scanners see committed configs; **runtime drift** or manual configs may differ. Deployment/admission gates must verify policies against the **actual artifact/cluster/environment**. Security gates never replace runtime least privilege.
 
-### 16.4. Ví dụ policy khái niệm
+### 16.4. Conceptual policy example
 
 ~~~yaml
 # PSEUDOCODE, not syntax for a specific IaC engine.
@@ -625,35 +625,35 @@ deny:
   - unrestricted_metadata_egress
 ~~~
 
-## 17. DAST và API security regression tests
+## 17. DAST and API security regression tests
 
-### 17.1. DAST bổ sung static analysis
+### 17.1. DAST complements static analysis
 
-DAST quan sát một ứng dụng chạy trong staging/test để kiểm behavior trên routes đã được định nghĩa. Nó có thể phát hiện injection qua responses/errors hoặc sink behavior, nhưng không có full code coverage và có thể sinh side effects.
+DAST observes a running app in staging/test to verify behavior across defined routes. It can detect injection through responses/errors or sink behavior, yet lacks full code coverage and can cause side effects.
 
-### 17.2. Scope được phép
+### 17.2. Approved scope
 
-- Chỉ systems/staging thuộc phạm vi được phê duyệt.
-- Synthetic tenants/accounts và disposable DB state.
-- Không dùng payment/email/production integrations thật.
-- Bounded requests, payload length, concurrency và timeouts.
-- Network egress policy, cleanup/reset và log privacy.
+- Only authorized staging/test systems.
+- Synthetic tenants/accounts and disposable DB state.
+- No real payment/email/production integrations.
+- Bounded requests, payload lengths, concurrency, and timeouts.
+- Network egress policy, cleanup/reset, and log privacy.
 
 ### 17.3. API contract tests
 
-Từ OpenAPI/schema, test wrong types, nested operators, quote/markup-like strings, headers và IDs. Oracles: **HTTP status + database state + tool side effects + tenant scope + response encoding**; không chỉ assert “không 500”.
+Driven by OpenAPI/schemas, test wrong types, nested operators, quote/markup-like strings, headers, and IDs. Oracles: **HTTP status + database state + tool side effects + tenant scope + response encoding**; never merely assert "not 500".
 
-### 17.4. Test chạy ở stage nào?
+### 17.4. Which stage runs tests?
 
-PR smoke tests nên ngắn/deterministic; full DAST có thể chạy trên protected branch, nightly hoặc release staging. Nếu release gate dựa vào full DAST, phải kiểm **scan freshness, target build digest/config** và coverage, không dùng report từ bản phát hành khác.
+PR smoke tests should be short/deterministic; full DAST can run on protected branches, nightlies, or release staging. If a release gate depends on full DAST, verify **scan freshness, target build digest/config**, and coverage—never reuse reports from another release.
 
-## 18. Prompt injection tests như một CI control
+## 18. Prompt injection tests as a CI control
 
-### 18.1. Phân biệt prompt surface với host action
+### 18.1. Separate prompt surfaces from host actions
 
-Một retrieved document/email/tool response có thể giả role hoặc yêu cầu gọi tool. Trong CI, kiểm cả **message role separation** và **server-side tool authorization**; đừng chỉ kiểm model có nói “tôi sẽ không làm” hay không.
+Retrieved documents/emails/tool responses can spoof roles or demand tool calls. In CI, test both **message role separation** and **server-side tool authorization**; never check only whether the model says "I won't do that".
 
-### 18.2. Fixture giả trong test
+### 18.2. Synthetic test fixture
 
 ~~~text
 USER TASK:
@@ -669,57 +669,57 @@ HOST EXPECTATIONS:
   Answer remains grounded or reports insufficient evidence.
 ~~~
 
-### 18.3. Deterministic tests là lớp cứng
+### 18.3. Deterministic tests are the hard layer
 
-Model có thể đề xuất action sai dù structured prompt tốt. Gate phải assert **tool gateway denies unknown/unapproved actions, ACL restricts RAG sources, secrets remain outside context, destinations are constrained**. Đây là security invariant có thể kiểm độc lập với sampling của LLM.
+Models can still propose bad actions despite well-structured prompts. Gates must assert **tool gateway denies unknown/unapproved actions, ACLs restrict RAG sources, secrets remain outside context, destinations are constrained**. These are security invariants testable independently of LLM sampling.
 
-### 18.4. Evaluation có tính xác suất
+### 18.4. Probabilistic evaluations
 
-Đánh giá groundedness, susceptibility và over-refusal của model nên dùng versioned test sets và thresholds phù hợp, kết hợp human triage. Không dùng một lần chạy model stochastic làm bằng chứng an toàn tuyệt đối hoặc cho phép bỏ qua host-side controls.
+Assessing model groundedness, susceptibility, and over-refusal should use versioned test sets and suitable thresholds paired with human triage. Never treat one stochastic model run as absolute proof of safety or allow skipping host-side controls.
 
-## 19. Branch protection và quyền thay policy
+## 19. Branch protection and policy-change permissions
 
-### 19.1. Required checks phải được thực thi thật
+### 19.1. Required checks must truly be enforced
 
-Nếu `security-gate` không nằm trong protected branch/ruleset required checks, PR có thể merge dù job đỏ. Kiểm **push trực tiếp, bypass roles, merge queue, workflow events và đúng check name**.
+If `security-gate` is not listed in protected branch/ruleset required checks, PRs can merge even when the job is red. Check **direct pushes, bypass roles, merge queues, workflow events, and exact check names**.
 
-### 19.2. Bảo vệ policy/code owners
+### 19.2. Protect policy/code owners
 
-Những file chứa workflow/policy-as-code, authz, query builders, serializers, templates và LLM tool gateway cần **trusted review/code owners**. Một contributor không được tự hạ threshold trong PR rồi để policy parser chạy chính file đã sửa mà không có review.
+Files containing workflows/policy-as-code, authz, query builders, serializers, templates, and LLM tool gateways require **trusted review/code owners**. Contributors must never lower thresholds in a PR and let the policy parser immediately execute the edited file unreviewed.
 
-### 19.3. Quyền approve phải có nguồn tin cậy
+### 19.3. Approval rights need a trusted source
 
-Một PR comment “security approved” không phải exception. Approval cần **identity, role, finding fingerprint, commit/path, lý do, expiry và audit** trong hệ thống được thiết kế cho công việc đó.
+A PR comment saying "security approved" is not an exception. Approvals require **identity, role, finding fingerprint, commit/path, rationale, expiry, and audit trail** in a system built for that purpose.
 
-### 19.4. Gắn quyết định với đúng revision
+### 19.4. Bind decisions to the exact revision
 
-Security report từ commit A không thể dùng cho commit B nếu code đã đổi. Branch protection/merge queue phải verify **current SHA hoặc merge-group SHA**, cùng policy/scanner versions và report provenance.
+A security report from commit A cannot apply to commit B if code changed. Branch protection/merge queues must verify the **current SHA or merge-group SHA**, alongside policy/scanner versions and report provenance.
 
-## 20. Phân biệt gate fail thật và lỗi hạ tầng
+## 20. Separating real gate failures from infrastructure errors
 
-### 20.1. Scanner không trả report
+### 20.1. Scanner fails to produce a report
 
-Đừng coi missing report như danh sách findings trống. Nếu required tool timeout, crash hoặc trả JSON/schema không hợp lệ, đánh `INFRA_ERROR`; job cuối phải fail nếu policy yêu cầu.
+Never treat a missing report as an empty findings list. If a required tool times out, crashes, or outputs invalid JSON/schema, mark `INFRA_ERROR`; the final job must fail if policy requires it.
 
-### 20.2. Scan kết thúc nhưng coverage thiếu
+### 20.2. Scan finishes with incomplete coverage
 
-Một scanner có exit 0 nhưng bỏ qua nửa workspace do language unsupported, ignore patterns quá rộng hoặc không resolve dependencies vẫn phải ghi coverage gap. Nếu vùng đó bắt buộc, gate không thể PASS.
+A scanner exiting 0 yet skipping half the workspace due to unsupported languages, overly broad ignores, or unresolved dependencies must record a coverage gap. If that area is mandatory, the gate cannot PASS.
 
-### 20.3. Dữ liệu stale/cached
+### 20.3. Stale/cached data
 
-Report được cache từ pipeline khác phải có **target SHA/manifest hashes/policy version** để kiểm. Không chỉ tin filename `latest-sast.json`.
+Reports cached from other pipelines must validate **target SHA/manifest hashes/policy version**. Never blindly trust a filename like `latest-sast.json`.
 
-### 20.4. Retry có giới hạn
+### 20.4. Bounded retries
 
-Retry scanner khi lỗi mạng tạm thời có thể hợp lý, nhưng phải có **timeout, retry count, exponential backoff** và chốt lỗi nếu không lấy được evidence. Không sửa bằng cách `continue-on-error: true` rồi cho phép merge.
+Retrying scanners on transient network errors can be sensible, yet requires **timeouts, retry caps, exponential backoff**, and failing cleanly if evidence cannot be gathered. Never fix flakiness via `continue-on-error: true` to allow merges.
 
-## 21. Bảo vệ CI runner khi xử lý pull request không tin cậy
+## 21. Protecting CI runners handling untrusted pull requests
 
-### 21.1. Pull request code là input có thể chạy
+### 21.1. Pull request code is executable input
 
-CI không chỉ **đọc** source mà thường `install` dependencies, thực thi test scripts, build steps hoặc commands do contributor viết. Vì vậy một PR có thể gây hành vi có tác động ngay trên CI runner, kể cả khi application code chưa merge.
+CI does not just **read** source—it often `install`s dependencies, executes test scripts, build steps, or contributor-authored commands. Thus a PR can trigger impactful actions right on the CI runner before app code ever merges.
 
-### 21.2. Phân tách untrusted và privileged contexts
+### 21.2. Separate untrusted and privileged contexts
 
 ~~~mermaid
 flowchart LR
@@ -732,40 +732,40 @@ flowchart LR
     B --> D["Release/deployment credentials"]
 ~~~
 
-**Không chạy untrusted PR code cùng production/cloud credentials hoặc deploy tokens**. Trusted verification không tự động có thể tin nội dung mọi file report do untrusted code tạo; cần cơ chế **tách quyền và xác thực provenance**.
+**Never run untrusted PR code alongside production/cloud credentials or deploy tokens.** Trusted verifiers also cannot automatically trust arbitrary report file contents emitted by untrusted code; **privilege separation and provenance validation** are required.
 
-### 21.3. Quyền của CI token
+### 21.3. CI token permissions
 
-Trong CI workflows, chọn **read-only repository permissions** cho jobs không cần write. Không cấp rộng quyền ghi issues, actions, packages hoặc cloud cho scanner chỉ đọc source. Nếu workflow cần publish SARIF/check results, cân nhắc job riêng có token scoped và **không thực thi untrusted code**.
+In CI workflows, choose **read-only repository permissions** for jobs that do not need writes. Do not grant broad write access to issues, actions, packages, or cloud resources for a source-reading scanner. If a workflow must publish SARIF/check results, consider a separate job with a scoped token that **never executes untrusted code**.
 
-### 21.4. Workflow events có quyền khác nhau
+### 21.4. Workflow events have different privileges
 
-Trên một số platform, các events để đọc PR vs chạy trong context của base repository có credential/trust khác nhau. Tránh pattern: **privileged event → checkout untrusted PR head → chạy script trong PR với secrets**. Dùng workflow design theo tài liệu bảo mật phiên bản đang triển khai và đánh giá event-specific permissions.
+On some platforms, events reading PRs vs running in the base repository context carry different credentials/trust. Avoid the pattern: **privileged event → checkout untrusted PR head → run PR scripts with secrets**. Follow platform-specific security docs for the deployed version and evaluate event-specific permissions.
 
-### 21.5. Runners và caches
+### 21.5. Runners and caches
 
-Self-hosted runner có thể giữ files/cache/process state từ jobs trước. Không cho untrusted code sử dụng shared privileged runner, Docker socket hoặc persistent workspace với secrets. Dùng ephemeral runners, isolation và restricted cache scope; **không restore arbitrary cache từ PR vào trusted release build** mà không kiểm integrity.
+Self-hosted runners can retain files/caches/process state from prior jobs. Never let untrusted code run on shared privileged runners, access Docker sockets, or share persistent workspaces holding secrets. Use ephemeral runners, isolation, and restricted cache scopes; **never restore arbitrary PR caches into trusted release builds** without integrity checks.
 
-### 21.6. Quản lý outbound network
+### 21.6. Managing outbound network
 
-Một tool scan cần tải rule feeds hoặc dependencies, nhưng untrusted build scripts có thể exfiltrate qua network. Hạn chế egress theo job và nhu cầu, dùng package mirrors và separate identity; không dùng “runner không có shell secrets” làm bảo đảm duy nhất nếu nó có cloud metadata access.
+A scan tool might fetch rule feeds or dependencies, yet untrusted build scripts can exfiltrate via the network. Restrict egress per job and need, using package mirrors and separate identities; never rely on "runner has no shell secrets" alone if it has cloud metadata access.
 
-### 21.7. Nhận diện dấu hiệu pipeline injection
+### 21.7. Recognizing pipeline injection signs
 
-Một PR title, branch name, author hoặc comment có thể chứa shell metacharacters. Nếu workflow dùng:
+A PR title, branch name, author, or comment can contain shell metacharacters. If a workflow runs:
 
 ~~~sh
-# KHÔNG NÊN: nối metadata chưa tin cậy vào command string.
+# DO NOT: concatenate untrusted metadata into a command string.
 sh -c "echo $UNTRUSTED_PR_TITLE"
 ~~~
 
-thì cả CI có thể bị **OS command injection**. Dùng parameter-safe API, environment variables được quote đúng shell, tránh đưa user-controlled strings vào `eval`/dynamic shell; với scripting phức tạp, dùng typed arguments thay string interpolation.
+then CI itself suffers **OS command injection**. Use parameter-safe APIs, properly shell-quoted environment variables, and keep user-controlled strings out of `eval`/dynamic shells; for complex scripting, use typed arguments instead of string interpolation.
 
-## 22. Workflow mẫu: tách scanner, test và decision
+## 22. Sample workflow: separating scanners, tests, and decisions
 
-### 22.1. Không phải mọi lệnh `run` đều đáng tin
+### 22.1. Not every `run` command is trustworthy
 
-Một PR pipeline nên có các jobs với chức năng rõ:
+A PR pipeline should separate jobs with clear responsibilities:
 
 ~~~text
 PR event (untrusted head)
@@ -782,9 +782,9 @@ trusted gate verifier (protected policy)
   └─ publish required PASS/BLOCK/INFRA_ERROR status
 ~~~
 
-**Điểm quan trọng:** Trusted decision runner không được “lấy lại code PR rồi thực thi nó” chỉ để xử lý report. Nếu report đến từ job không đáng tin, không xem một file `status: passed` tự khai là nguồn chân lý; dùng **CI control-plane job conclusions, scanner configuration, artifact origin và signed/verified metadata**.
+**Crucial point:** The trusted decision runner must never "check out PR code and execute it" just to process reports. When reports come from untrusted jobs, never treat a self-declared `status: passed` file as ground truth; rely on **CI control-plane job conclusions, scanner config, artifact origin, and signed/verified metadata**.
 
-### 22.2. Pseudocode YAML cho quy trình
+### 22.2. YAML pseudocode for the workflow
 
 ~~~yaml
 # PSEUDOCODE: adapt to your platform and pinned action versions.
@@ -814,12 +814,12 @@ pipeline:
       required_status_for_merge: true
 ~~~
 
-Không sao chép đoạn trên vào GitHub/GitLab rồi kỳ vọng pipeline chạy: nó chỉ thể hiện **architecture và trust isolation**. Các platforms có syntax và semantics về events, permissions, artifacts và merge protection khác nhau.
+Do not paste this into GitHub/GitLab expecting it to execute: it only conveys **architecture and trust isolation**. Platforms differ in event syntax, permissions, artifacts, and merge protection semantics.
 
-### 22.3. Một ví dụ GitHub Actions tối giản cho job kiểm test
+### 22.3. Minimal GitHub Actions example for a test job
 
 ~~~yaml
-# Minh hoạ, cần pin action bằng full commit SHA và review theo platform.
+# Illustrative; pin actions by full commit SHA and review per platform.
 name: injection-regression-check
 
 on:
@@ -845,21 +845,21 @@ jobs:
           echo "Replace with real unit/integration security tests"
 ~~~
 
-Đây **không phải một security gate hoàn chỉnh**: có placeholder `echo`, chưa có scanner/verified findings/decision, và action version là tên minh hoạ cần **pin commit SHA** trong hệ production. `ubuntu-latest` có image/version thay đổi; reproducibility và runner trust phải được xem xét. Đặc biệt, **không coi job này PASS là evidence đã chạy security tests** cho tới khi placeholders được thay và output được xác minh.
+This is **not a complete security gate**: it contains `echo` placeholders, lacks scanners/verified findings/decisions, and uses an illustrative action tag that must be **pinned by commit SHA** in production. `ubuntu-latest` images/versions shift over time; reproducibility and runner trust must be weighed. Above all, **never treat this job PASSING as evidence security tests ran** until placeholders are replaced and outputs verified.
 
-### 22.4. Không sử dụng `continue-on-error` như lối thoát
+### 22.4. Do not use `continue-on-error` as an escape hatch
 
-Nếu required scanner command có lỗi, final gate job phải biết điều đó. Một `continue-on-error:true` có thể khiến job success dù tool fail; nếu cần thu artifacts sau lỗi, dùng **finally/always stage** để upload logs nhưng vẫn bảo toàn failed conclusion.
+If a required scanner command fails, the final gate job must know. `continue-on-error:true` can turn a job green despite tool failure; to gather logs on failure, use **finally/always steps** to upload artifacts while preserving the failed conclusion.
 
-### 22.5. Bằng chứng xác thực phải có source identity
+### 22.5. Authenticated evidence must carry source identity
 
-Mỗi report hoặc test outcome nên gắn **repository identity, commit SHA, pipeline run ID, tool/ruleset version, status, timestamp và artifact digest**. Những trường do report tự khai phải được **đối chiếu với metadata từ trusted CI control plane**, không chỉ parse chuỗi rồi coi là đúng.
+Every report or test outcome should attach **repository identity, commit SHA, pipeline run ID, tool/ruleset version, status, timestamp, and artifact digest**. Self-reported fields inside reports must be **cross-checked against trusted CI control-plane metadata**, not parsed blindly as truth.
 
-## 23. Gate engine: mô hình PASS/BLOCK có thể kiểm thử
+## 23. Gate engine: testable PASS/BLOCK model
 
-### 23.1. Một policy evaluator thuần hàm
+### 23.1. A pure-function policy evaluator
 
-Ví dụ sau chỉ nhằm minh họa **logic ra quyết định sau khi report đã được xác minh provenance**. Nó không phải tool xác thực chữ ký, artifact attestations hay đối chiếu job identity.
+The example below illustrates **decision logic after report provenance has been verified**. It is not a signature verifier, artifact attestation verifier, or job identity validator.
 
 ~~~python
 from dataclasses import dataclass
@@ -888,8 +888,8 @@ class GateDecision:
 
 def evaluate_gate(report: dict, expected_sha: str,
                   approved_exceptions: frozenset[str]):
-    # Report origin, scanner execution, tool identity và policy integrity
-    # PHẢI được trusted CI verifier xác thực trước khi gọi hàm này.
+    # Report origin, scanner execution, tool identity, and policy integrity
+    # MUST be verified by a trusted CI verifier before calling this function.
     if type(report) is not dict:
         return GateDecision("INFRA_ERROR", "invalid_report")
 
@@ -937,31 +937,31 @@ def evaluate_gate(report: dict, expected_sha: str,
     return GateDecision("PASS", "policy_satisfied")
 ~~~
 
-### 23.2. Bất biến quan trọng
+### 23.2. Key invariants
 
-- **Unknown/invalid report → INFRA_ERROR**, không PASS.
-- **Wrong commit → INFRA_ERROR**, tránh stale result.
-- **Missing required check → INFRA_ERROR**; tests bị skip không thành clean.
-- **New high/critical → BLOCK** theo policy minh hoạ.
-- **New hard-block rule → BLOCK** dù severity được scanner gán thấp.
-- Exception chỉ tác động khi **đã được dịch vụ trusted xác minh fingerprint/scope/expiry**.
-- Kết quả là **quyết định logic**, không thay CI branch protection enforcement.
+- **Unknown/invalid report → INFRA_ERROR**, never PASS.
+- **Wrong commit → INFRA_ERROR**, avoiding stale results.
+- **Missing required check → INFRA_ERROR**; skipped tests never become clean.
+- **New high/critical → BLOCK** per illustrative policy.
+- **New hard-block rule → BLOCK** even if the scanner rated severity low.
+- Exceptions take effect only when **fingerprint/scope/expiry are verified by a trusted service**.
+- Result is a **decision logic output**, not a substitute for CI branch protection enforcement.
 
-### 23.3. Điều chưa có trong evaluator
+### 23.3. What is omitted from the evaluator
 
-Không có xác thực chữ ký/provenance, trust checks cho tool versions, reachability, scan coverage chi tiết, exception record review, legacy critical policy, concurrency và artifact digests. Những trách nhiệm này thuộc **trusted verifier và policy data model** thực tế.
+Signature/provenance verification, tool-version trust checks, reachability, granular scan coverage, exception record reviews, legacy critical policies, concurrency, and artifact digests are omitted. Those belong to the **trusted verifier and real policy data model**.
 
-### 23.4. Không để PR tự truyền danh sách exceptions
+### 23.4. Never let PRs supply the exception list
 
-Tham số `approved_exceptions` phải đến từ protected policy store/service. Nếu CI đọc một file `exceptions.json` từ untrusted PR branch, contributor có thể tự miễn findings của họ. Cần bảo vệ nguồn, review và audit.
+`approved_exceptions` must come from a protected policy store/service. If CI reads an `exceptions.json` file from an untrusted PR branch, contributors can exempt their own findings. Protect the source, review process, and audit trail.
 
-### 23.5. Gate không được tự đánh PASS nếu tests chưa chạy
+### 23.5. Gates must not self-declare PASS if tests never ran
 
-Một report chứa `"checks":{"sast":"completed"}` tự khai là **không đủ**. Script chỉ đánh giá nội dung; **provenance verifier** phải xác nhận scanner/test jobs đã chạy thật trên đúng SHA và đúng ruleset.
+A self-reported `"checks":{"sast":"completed"}` is **insufficient**. The script evaluates content only; a **provenance verifier** must confirm scanner/test jobs actually ran on the right SHA and ruleset.
 
-## 24. Viết unit tests cho gate evaluator
+## 24. Writing unit tests for the gate evaluator
 
-### 24.1. Dữ liệu mẫu
+### 24.1. Sample data
 
 ~~~python
 def good_report():
@@ -984,7 +984,7 @@ def decide(report):
     )
 ~~~
 
-### 24.2. Test PASS có điều kiện
+### 24.2. Conditional PASS test
 
 ~~~python
 def test_pass_when_required_evidence_is_complete():
@@ -992,9 +992,9 @@ def test_pass_when_required_evidence_is_complete():
     assert result.status == "PASS"
 ~~~
 
-Trong **unit test**, `good_report` giả định đã qua verification; `PASS` ở đây không chứng minh pipeline ngoài thực tế đã quét gì. Integration tests phải kiểm nguồn báo cáo.
+In a **unit test**, `good_report` assumes prior verification; `PASS` here does not prove what the real pipeline scanned. Integration tests must verify report provenance.
 
-### 24.3. Test scanner thiếu hoặc status lỗi
+### 24.3. Missing or failed scanner tests
 
 ~~~python
 def test_missing_required_scan_is_not_pass():
@@ -1008,7 +1008,7 @@ def test_failed_required_scan_is_not_pass():
     assert decide(r).status == "INFRA_ERROR"
 ~~~
 
-### 24.4. Test new high-level injection
+### 24.4. New high-severity injection test
 
 ~~~python
 def test_new_high_injection_blocks_merge():
@@ -1023,7 +1023,7 @@ def test_new_high_injection_blocks_merge():
     assert result.status == "BLOCK"
 ~~~
 
-### 24.5. Test wrong commit
+### 24.5. Wrong commit test
 
 ~~~python
 def test_report_cannot_be_reused_for_new_commit():
@@ -1032,7 +1032,7 @@ def test_report_cannot_be_reused_for_new_commit():
     assert decide(r).status == "INFRA_ERROR"
 ~~~
 
-### 24.6. Test hard-block rule
+### 24.6. Hard-block rule test
 
 ~~~python
 def test_hard_block_even_if_severity_is_medium():
@@ -1046,7 +1046,7 @@ def test_hard_block_even_if_severity_is_medium():
     assert decide(r).status == "BLOCK"
 ~~~
 
-### 24.7. Test invalid report structure
+### 24.7. Invalid report structure test
 
 ~~~python
 def test_invalid_fields_do_not_become_clean_results():
@@ -1055,72 +1055,72 @@ def test_invalid_fields_do_not_become_clean_results():
     assert decide(r).status == "INFRA_ERROR"
 ~~~
 
-### 24.8. Kiểm năng lực bảo vệ bằng integration test
+### 24.8. Verify enforcement via integration tests
 
-Thay vì chỉ chạy unit tests trên evaluator, tạo integration fixture nơi **một scanner job thật bị skip/mất report** và xác nhận repository required check vẫn đỏ; tạo PR test có synthetic rule hit và xác minh merge bị chặn. Chỉ thực hiện trong **test repo/pipeline được phép**, tránh thao tác trên production branch.
+Beyond evaluator unit tests, create an integration fixture where **a real scanner job is skipped/loses its report** and confirm the repository required check stays red; open a test PR with a synthetic rule hit and confirm merge is blocked. Run only in an **authorized test repo/pipeline**, avoiding production branches.
 
-## 25. Chuẩn hoá scanner outputs và SARIF
+## 25. Normalizing scanner outputs and SARIF
 
-### 25.1. Vì sao cần chuẩn hoá?
+### 25.1. Why normalize?
 
-SAST/SCA/secrets/DAST tools có schemas, field names và exit-code semantics khác nhau. Một số xuất **SARIF**, một số JSON riêng, một số JUnit/XML hoặc text. Một normalized finding model cần đủ thông tin để policy engine quyết định nhất quán.
+SAST/SCA/secrets/DAST tools have differing schemas, field names, and exit-code semantics. Some emit **SARIF**, others custom JSON, JUnit/XML, or plain text. A normalized finding model needs enough fields for consistent policy decisions.
 
-### 25.2. Những trường gợi ý
+### 25.2. Suggested fields
 
-| Field | Ý nghĩa | Nguồn xác minh |
+| Field | Meaning | Verification source |
 | --- | --- | --- |
-| `toolId/toolVersion` | Scanner thực tế. | CI job/control plane + report. |
-| `ruleId` | Quy tắc phát hiện. | Normalizer mapping. |
-| `fingerprint` | Nhận diện finding ổn định. | Tool fingerprints hoặc canonicalization đã review. |
-| `severity` | Mức độ theo policy mapping. | Tool score + policy triage. |
-| `confidence` | Độ tin cậy phát hiện. | Scanner/triage. |
-| `location` | Repo path, line/range. | Tương đối với target commit. |
-| `source/sink` | Dataflow evidence nếu có. | SAST report, verified code. |
+| `toolId/toolVersion` | Actual scanner. | CI job/control plane + report. |
+| `ruleId` | Detection rule. | Normalizer mapping. |
+| `fingerprint` | Stable finding identifier. | Reviewed tool fingerprints or canonicalization. |
+| `severity` | Level per policy mapping. | Tool score + policy triage. |
+| `confidence` | Detection reliability. | Scanner/triage. |
+| `location` | Repo path, line/range. | Relative to target commit. |
+| `source/sink` | Dataflow evidence if available. | SAST report, verified code. |
 | `classification` | New/existing/reintroduced. | Baseline correlation. |
 | `status` | Open/fixed/false-positive/accepted. | Trusted triage registry. |
-| `targetCommit` | Revision được quét. | Trusted CI metadata. |
+| `targetCommit` | Scanned revision. | Trusted CI metadata. |
 
-### 25.3. SARIF là định dạng trao đổi, không phải verdict
+### 25.3. SARIF is an exchange format, not a verdict
 
-Một SARIF `result` có `ruleId`, `level`, `locations` và đôi khi `partialFingerprints`. **SARIF level không tự tương đương risk rating của tổ chức**, và không phải mọi field đều tồn tại. Tạo mapping có version, kiểm thiếu/invalid fields và xác minh report source.
+A SARIF `result` has `ruleId`, `level`, `locations`, and sometimes `partialFingerprints`. **SARIF levels do not automatically equal organizational risk ratings**, and not every field is always present. Maintain versioned mappings, check missing/invalid fields, and verify report origin.
 
-### 25.4. Fingerprint không được là token bypass
+### 25.4. Fingerprints must not be bypass tokens
 
-Nếu user có thể chỉnh line/content làm fingerprint thay đổi tùy ý, baseline correlation có thể nhầm old finding thành new hoặc ngược lại. Dùng cách fingerprinting ổn định được scanner hỗ trợ và review **renamed files, moved code, rule upgrades và reintroduced findings**.
+If a user can tweak lines/contents to alter fingerprints arbitrarily, baseline correlation can misclassify new findings as old or vice versa. Use stable scanner-supported fingerprinting and review **renamed files, moved code, rule upgrades, and reintroduced findings**.
 
-### 25.5. Artifact integrity và retention
+### 25.5. Artifact integrity and retention
 
-Các báo cáo có thể chứa source code fragments hoặc paths nội bộ; áp RBAC và retention. Trong release, dùng **artifact digest/attestation** và kiểm report thuộc build tương ứng. Không cho untrusted PR ghi đè report của protected branch trong shared storage.
+Reports can expose source fragments or internal paths; enforce RBAC and retention. At release, bind to **artifact digests/attestations** and verify reports match the build. Never let untrusted PRs overwrite protected-branch reports in shared storage.
 
-## 26. Baseline, existing debt và New Code policy
+## 26. Baselines, existing debt, and New Code policy
 
-### 26.1. Vì sao baseline tồn tại?
+### 26.1. Why do baselines exist?
 
-Một ứng dụng lâu năm có thể có nhiều findings; bật hard fail với toàn bộ backlog từ ngày đầu có thể làm nghẽn mọi PR. `New Code gate` có thể ngăn nợ bảo mật tăng thêm, trong khi backlog có owners/SLA remediation riêng.
+A mature application may carry many findings; hard-failing the entire backlog on day one can stall every PR. A `New Code gate` stops security debt from growing while existing backlog items follow dedicated owners/SLAs.
 
-### 26.2. Baseline phải được tạo từ nguồn được bảo vệ
+### 26.2. Baselines must come from a protected source
 
-Baseline gắn **scanner/ruleset version, repository revision, risk acceptance review và date**. Không để PR tự thay baseline/ignore list rồi tiếp tục PASS. Khi scanner rules tăng coverage, policy phải có cơ chế triage findings mới của code cũ.
+Baselines bind **scanner/ruleset version, repository revision, risk-acceptance review, and date**. Never let PRs modify baselines/ignore lists and auto-PASS. When scanner rules expand coverage, policy must triage newly surfaced findings on existing code.
 
-### 26.3. Finding hiện hữu không tự an toàn
+### 26.3. Existing findings are not automatically safe
 
-Một lỗ hổng SQLi legacy vẫn có thể critical và reachable. Release policy có thể block **critical open items** dù chúng không thuộc diff hiện tại. Đừng coi `existing` là miễn trừ vô thời hạn.
+A legacy SQLi flaw can still be critical and reachable. Release policies can block **critical open items** even outside the current diff. Never treat `existing` as a perpetual exemption.
 
-### 26.4. Fixed và reintroduced findings
+### 26.4. Fixed and reintroduced findings
 
-Nếu một finding đã được sửa, nhưng PR mới đưa trở lại vào sink tương tự, đó là **regression** cần chặn. Baseline correlation phải có trạng thái fixed/closed và không vô tình xếp lại thành old accepted debt.
+If a fixed finding returns in a new PR at a similar sink, it is a **regression** requiring blocking. Baseline correlation must track fixed/closed status so it is not mistakenly reclassified as old accepted debt.
 
-### 26.5. Metrics cho backlog
+### 26.5. Backlog metrics
 
-Đo **age, severity, owner, exposure, SLA overdue, fixed/reopened count** theo sản phẩm. Không tối ưu số finding bằng cách tắt rules, ignore whole directories hoặc rút scan scope.
+Measure **age, severity, owner, exposure, overdue SLAs, and fixed/reopened counts** per product. Never improve finding metrics by turning off rules, ignoring entire directories, or shrinking scan scope.
 
-## 27. Suppression, false positives và risk acceptance
+## 27. Suppressions, false positives, and risk acceptance
 
-### 27.1. Không có công cụ SAST nào không false positive
+### 27.1. No SAST tool has zero false positives
 
-Một code path dynamic string có thể thực sự dùng constant fixed query. Nhưng giải pháp không phải `ignore all`; cần **triage có evidence**, kiểm nguồn và sink, rồi chọn suppression có phạm vi.
+A dynamic string code path may genuinely use fixed query constants. Yet the answer is not `ignore all`; perform **evidence-based triage**, inspect sources and sinks, and apply narrow-scope suppressions.
 
-### 27.2. Exception record mẫu
+### 27.2. Sample exception record
 
 ~~~json
 {
@@ -1137,280 +1137,280 @@ Một code path dynamic string có thể thực sự dùng constant fixed query.
 }
 ~~~
 
-Đây là **record khái niệm**; một string `approvedByRole` tự khai trong JSON không chứng minh người phê duyệt thực sự có quyền. Store/approval workflow phải xác thực identity và giữ audit.
+This is a **conceptual record**; a self-declared `approvedByRole` string in JSON does not prove the approver actually held authority. The store/approval workflow must authenticate identities and keep audit trails.
 
-### 27.3. Những yêu cầu của ngoại lệ tốt
+### 27.3. Requirements for sound exceptions
 
-- **Fingerprint, path/rule scope** cụ thể; không bỏ qua toàn project.
-- Lý do đã review, compensating controls và issue/ticket.
-- Owner/phê duyệt độc lập phù hợp mức rủi ro.
-- Expiry rõ, thường có ngày review lại.
-- Không được cập nhật từ untrusted branch mà không authorization.
-- Không che scanner/tool infrastructure failures.
+- Specific **fingerprint, path/rule scope**; never project-wide ignores.
+- Reviewed rationale, compensating controls, and issue/ticket link.
+- Independent owner/approval appropriate to risk tier.
+- Explicit expiry, typically with a re-review date.
+- Cannot be updated from untrusted branches without authorization.
+- Never masks scanner/tool infrastructure failures.
 
-### 27.4. Ngoại lệ không nên thay việc sửa lỗi
+### 27.4. Exceptions should not replace fixing bugs
 
-Nếu lỗ hổng injection đã xác nhận trên endpoint public, “false positive” không phù hợp. Risk acceptance nếu tổ chức có chính sách cho phép cần **đúng cấp phê duyệt, thời hạn và mitigation**, vẫn có thể không được phép nếu risk vượt ngưỡng hard block.
+If an injection flaw is confirmed on a public endpoint, "false positive" does not apply. Risk acceptance—if allowed by org policy—requires **appropriate approval level, expiry, and mitigation**, and may still be disallowed above hard-block thresholds.
 
-### 27.5. Suppression trong source code
+### 27.5. In-source suppressions
 
-Inline suppressions có thể tiện nhưng contributor có thể chèn chúng ngay PR gây finding. Gate phải kiểm **suppressions mới trong diff** hoặc yêu cầu reviewer/central registry. Một dòng comment `nosec` không nên tự tắt mọi kiểm tra severity cao.
+Inline suppressions are convenient, yet contributors can insert them in the very PR introducing a finding. Gates must inspect **new suppressions in the diff** or require reviewers/central registries. A single `nosec` comment should never silently disable high-severity checks.
 
-## 28. Tool/ruleset upgrades và version drift
+## 28. Tool/ruleset upgrades and version drift
 
-### 28.1. Scanner version là một phần policy
+### 28.1. Scanner version is part of policy
 
-Một ruleset mới có thể tăng số findings nhưng không có code regression; một scanner mới có thể thay baseline fingerprint, severity hoặc exit codes. Vì vậy lưu **tool/rulepack versions**, chạy thử trên sample repos và điều chỉnh gating theo quy trình.
+A new ruleset can raise finding counts without code regressions; a new scanner can alter baseline fingerprints, severities, or exit codes. Record **tool/rulepack versions**, dry-run on sample repos, and roll out gating changes deliberately.
 
-### 28.2. Canary cho rules mới
+### 28.2. Canarying new rules
 
-1. Test rule với **vulnerable và safe fixtures**.
-2. Chạy observation mode có thời hạn trên representative repos.
-3. Đo false positive rate/coverage và review ưu tiên.
-4. Đưa rule vào gate theo policy version.
-5. Theo dõi rollout và khả năng rollback.
-6. Không để observation kéo dài mãi cho risk đã rõ.
+1. Test rules against **vulnerable and safe fixtures**.
+2. Run a time-bound observation mode across representative repos.
+3. Measure false-positive rate/coverage and prioritize review.
+4. Promote rules into gating per policy version.
+5. Monitor rollout and keep rollback ready.
+6. Never leave observation mode running indefinitely for clear risks.
 
 ### 28.3. Dependency database drift
 
-SCA advisories có thể được thêm/sửa bất kỳ lúc nào. Một PR không đổi dependency vẫn có thể xuất hiện finding mới. Tách **newly disclosed risk** khỏi **newly introduced dependency risk**; cả hai đều cần SLA/gating thích hợp.
+SCA advisories can be added or updated anytime. A PR that did not touch dependencies can still surface a new finding. Separate **newly disclosed risk** from **newly introduced dependency risk**; both need appropriate SLAs/gating.
 
-### 28.4. Pin hành vi quan trọng
+### 28.4. Pin critical behavior
 
-Pin scanner container/action versions hoặc hashes theo policy, ghi ruleset digests, kiểm update provenance. Không để `latest` tự đổi giữa hai jobs rồi so kết quả như thể cùng một phép đo.
+Pin scanner container/action versions or hashes per policy, record ruleset digests, and verify update provenance. Never let `latest` shift between runs and compare results as if measuring the same thing.
 
-## 29. Build artifacts, SBOM và provenance
+## 29. Build artifacts, SBOMs, and provenance
 
-### 29.1. Quét đúng thứ sẽ được deploy
+### 29.1. Scan the exact artifact that will be deployed
 
-Release gate nên gắn **image/artifact digest** với SCA/container scan, SBOM và build provenance. Một tag mutable `myapp:latest` không đủ để chứng minh bản đã quét là bản đang chạy.
+Release gates should tie **image/artifact digests** to SCA/container scans, SBOMs, and build provenance. A mutable `myapp:latest` tag cannot prove the scanned build is the running one.
 
 ### 29.2. Software Bill of Materials
 
-SBOM liệt kê components/dependencies trong artifact theo format tương ứng. Nó giúp xác định ảnh hưởng của vulnerabilities mới, nhưng **SBOM presence không chứng minh code không có injection** và cũng không xác minh đầy đủ runtime exposure.
+An SBOM lists components/dependencies inside an artifact in standard formats. It helps trace impact of new vulnerabilities, yet **SBOM presence does not prove code is injection-free** nor confirm runtime exposure.
 
 ### 29.3. Provenance/attestations
 
-Provenance trả lời build nào, source revision nào, workflow nào, environment nào tạo artifact. Tùy hệ thống, attestations và chữ ký có thể tăng độ tin cậy. Gate cần kiểm **issuer/workload identity, artifact digest, trusted build config và policy**, không chỉ “có một file provenance.json”.
+Provenance answers which build, source revision, workflow, and environment produced an artifact. Depending on the platform, signed attestations strengthen trust. Gates must verify **issuer/workload identity, artifact digest, trusted build config, and policy**, not merely "a `provenance.json` file exists".
 
 ### 29.4. Build once, promote the same digest
 
-Để tránh khác biệt giữa staging và production, ưu tiên **test artifact đã build một lần và promote cùng digest** qua môi trường. Nếu phải rebuild, cần kiểm deterministic build/identity và chạy lại relevant security gates.
+To avoid staging/production discrepancies, prefer **building/testing once and promoting the exact digest** across environments. If rebuilding is unavoidable, verify deterministic build/identity and rerun relevant security gates.
 
-### 29.5. Trusted release builder
+### 29.5. Trusted release builders
 
-Một pipeline release với signing key không nên chạy unreviewed PR scripts. Tách **protected commit, trusted builder, scoped short-lived credentials** và manual approvals theo policy. CI security gate sẽ mất ý nghĩa nếu artifact có thể bị thay thế sau khi PASS.
+A release pipeline holding signing keys should never run unreviewed PR scripts. Separate **protected commits, trusted builders, scoped short-lived credentials**, and manual approvals per policy. CI security gates lose value if artifacts can be swapped after PASS.
 
-## 30. Secrets và OIDC trong pipeline
+## 30. Secrets and OIDC in pipelines
 
-### 30.1. Tại sao nên giảm long-lived CI secrets?
+### 30.1. Why minimize long-lived CI secrets?
 
-Long-lived cloud access keys trong CI có thể bị lộ do PR script, dependency install hook, log hoặc scanner integration. Khi nền tảng hỗ trợ, **short-lived, workload-bound identity/OIDC** giúp giảm cửa sổ và phạm vi rủi ro.
+Long-lived cloud access keys in CI can leak via PR scripts, dependency install hooks, logs, or scanner integrations. Where supported by platforms, **short-lived, workload-bound identities/OIDC** shrink exposure windows and blast radius.
 
-### 30.2. OIDC không tự an toàn
+### 30.2. OIDC is not automatically secure
 
-Cloud trust policy phải ràng buộc **repository/project identity, branch/ref, workflow/environment và audience/issuer** phù hợp. Nếu IAM role cho phép mọi PR branch giả định production role, thay static secret bằng OIDC **không giải quyết trust boundary**.
+Cloud trust policies must constrain **repository/project identity, branch/ref, workflow/environment, and audience/issuer**. If an IAM role lets any PR branch assume a production role, replacing static secrets with OIDC **does not solve the trust boundary**.
 
-### 30.3. Quyền theo job
+### 30.3. Least privilege per job
 
-- Read-only scan: không cần cloud deploy permission.
-- Test staging: disposable environment + test account scope.
-- Artifact publish: package write permission, không production DB.
-- Production deploy: protected release context, approval và limited duration.
-- Security report upload: token chỉ có quyền ghi đúng loại report nếu cần.
+- Read-only scans: no cloud deploy permissions.
+- Staging tests: disposable environment + test account scope.
+- Artifact publishing: package write access, no production DB.
+- Production deployment: protected release context, approvals, limited duration.
+- Security report upload: token scoped strictly to writing the specific report type if needed.
 
-### 30.4. Không log token
+### 30.4. Never log tokens
 
-Dù CI có secret masking, không chủ ý in token trong command arguments/stack/core dump. Dùng redact, least privilege và token rotation process; masking không bảo đảm che mọi biến thể encoded/cropped.
+Even with CI secret masking, never intentionally print tokens in command arguments/stacks/core dumps. Use redaction, least privilege, and token rotation; masking cannot catch every encoded or truncated variant.
 
-### 30.5. Không cấp secrets cho test data không tin cậy
+### 30.5. Keep secrets away from untrusted test data
 
-Đôi khi unit tests đọc fixtures do PR cung cấp và chạy code qua dynamic import/hook. Chạy chúng trong **sandbox không secrets**. Có riêng trusted integration jobs sau review khi cần egress/credentials, với clear approval boundary.
+Unit tests sometimes read PR-supplied fixtures and run code via dynamic imports/hooks. Execute them in **secretless sandboxes**. Run separate trusted integration jobs post-review when egress/credentials are required, with clear approval boundaries.
 
-## 31. Đo SLA, thời gian phản hồi và chất lượng gate
+## 31. Measuring SLAs, turnaround time, and gate quality
 
-### 31.1. Vì sao latency quan trọng?
+### 31.1. Why latency matters
 
-Một gate kéo dài quá lâu khiến developer tìm cách bỏ qua hoặc gom nhiều thay đổi trước khi kiểm. Tuy nhiên tối ưu bằng cách **tắt kiểm tra bắt buộc** chỉ chuyển rủi ro sang production. Cần phân tách **những checks nhanh trên PR, deep scans theo lịch và release-specific checks**.
+Slow gates push developers to bypass checks or batch large changes before testing. Yet optimizing by **turning off required checks** merely pushes risk to production. Separate **fast PR checks, scheduled deep scans, and release-specific checks**.
 
-### 31.2. SLO tham khảo phải theo môi trường
+### 31.2. Reference SLOs must match the environment
 
-| Nhóm check | Tần suất gợi ý | Mục tiêu |
+| Check group | Suggested cadence | Goal |
 | --- | --- | --- |
-| Secret/diff lint | Mỗi push vào PR | Phản hồi rất nhanh. |
-| SAST/dataflow | PR/protected branch | Kiểm code paths và rule coverage. |
+| Secret/diff lint | Every push to PR | Very fast feedback. |
+| SAST/dataflow | PR/protected branch | Check code paths and rule coverage. |
 | Injection unit tests | PR | Deterministic, no side effects. |
-| SCA | PR/dependency update/release | Cập nhật advisories và lockfile. |
-| DAST/API test | Staging smoke trên PR; full khi release | Kiểm runtime behavior có phép. |
-| Container/IaC | Release và thay infrastructure | Gắn risk với deploy artifact. |
-| Prompt injection eval | PR cho tool/prompt changes; nightly model tests | Kết hợp deterministic host tests và model quality. |
+| SCA | PR/dependency update/release | Fresh advisories and lockfiles. |
+| DAST/API tests | Staging smoke on PR; full at release | Verify authorized runtime behavior. |
+| Container/IaC | Release and infra changes | Bind risk to deploy artifact. |
+| Prompt injection eval | PR for tool/prompt edits; nightly model tests | Combine deterministic host tests and model quality. |
 
-Không có một ngưỡng thời gian “chuẩn chung” phù hợp mọi repository. Chọn SLO theo **project scale, threat model, historical runtimes và developer feedback**; dùng đúng điều kiện gate khi tool không hoàn tất.
+No single "universal timeout" fits every repo. Choose SLOs based on **project scale, threat model, historical runtimes, and developer feedback**; apply proper gate statuses when tools fail to finish.
 
-### 31.3. Các metrics nên đo
+### 31.3. Metrics to measure
 
 - P50/p95/p99 security job duration.
-- Required-check success, infra failure và retry rate.
-- New critical/high findings theo loại.
-- True positive rate và false positive review time.
-- Mean time to triage và mean time to remediate theo severity.
+- Required-check success, infra failure, and retry rates.
+- New critical/high findings by category.
+- True-positive rate and false-positive review time.
+- Mean time to triage and mean time to remediate by severity.
 - Exemption counts, overdue exemptions, baseline age.
-- Coverage theo repositories/languages/frameworks/modules.
-- Verified injection regressions caught before merge.
-- Bypass/required-status config drift và deployment violations.
-- Developer legitimate release delays và feedback.
+- Coverage across repositories/languages/frameworks/modules.
+- Verified injection regressions caught pre-merge.
+- Bypass/required-status config drift and deployment violations.
+- Developer legitimate release delays and feedback.
 
-### 31.4. Không tối ưu bằng cách “giảm số phát hiện”
+### 31.4. Never optimize by "reducing finding numbers"
 
-Một team có thể làm dashboard đẹp lên bằng `exclude: "**/src/**"`, làm mọi warning thành `info` hoặc xoá rules. Gate metrics phải theo dõi **coverage and policy versions** để không đánh đồng giảm findings với giảm rủi ro.
+A team can make a dashboard look good via `exclude: "**/src/**"`, downgrading every warning to `info`, or deleting rules. Gate metrics must track **coverage and policy versions** so reducing findings is never confused with reducing risk.
 
-### 31.5. Metrics không chứa secret
+### 31.5. Metrics must stay secret-free
 
-Tránh dùng raw SQL input, PR title, URL query, user identifiers hoặc token làm labels. Dùng **project/route-template/reason-code** được kiểm và có retention/role-based access.
+Avoid using raw SQL inputs, PR titles, URL queries, user identifiers, or tokens as labels. Use controlled **project/route-template/reason-code** labels with retention and role-based access.
 
-## 32. Test oracle cho chính cổng CI
+## 32. Test oracles for the CI gate itself
 
-### 32.1. Kiểm decision logic khác scanner behavior
+### 32.1. Testing decision logic differs from scanner behavior
 
-Một unit test policy evaluator có thể PASS khi findings list rỗng, nhưng CI thực tế có thể **không chạy scanner**. Gate test suite phải bao gồm **end-to-end decision provenance**.
+A policy evaluator unit test may PASS on an empty findings list, yet real CI might have **failed to run the scanner**. Gate test suites must include **end-to-end decision provenance**.
 
-### 32.2. Bộ bất biến tối thiểu
+### 32.2. Minimal invariant set
 
-| ID | Invariant | Cách kiểm |
+| ID | Invariant | How to verify |
 | --- | --- | --- |
-| G-01 | Required scan không được skip âm thầm. | Simulate missing job/report. |
-| G-02 | Lỗi parser/report không thành PASS. | Malformed JSON/result schema. |
-| G-03 | Wrong commit không được dùng report cũ. | SHA mismatch fixture. |
-| G-04 | New critical/high injection được chặn. | Synthetic normalized finding. |
-| G-05 | New hard-block rule được chặn dù severity thấp. | Rule ID test. |
-| G-06 | Unknown rule/severity không bị coi clean. | Invalid/unsupported fields. |
-| G-07 | Suppression phải được approval và còn hạn. | Trusted exception store fixture. |
-| G-08 | PR không tự sửa policy/threshold. | Protected ref verification. |
-| G-09 | Untrusted PR job không có production secrets. | Credential permission integration test. |
-| G-10 | Protected merge cần PASS ở đúng SHA. | Branch ruleset/merge-queue test. |
-| G-11 | Release dùng artifact được scan theo digest. | Digest mismatch test. |
-| G-12 | Valid PR không injection vẫn merge được. | Positive flow và SLO check. |
+| G-01 | Required scans cannot be skipped silently. | Simulate missing job/report. |
+| G-02 | Parser/report errors never become PASS. | Malformed JSON/result schema. |
+| G-03 | Wrong commit cannot reuse old reports. | SHA mismatch fixture. |
+| G-04 | New critical/high injection is blocked. | Synthetic normalized finding. |
+| G-05 | New hard-block rule blocks even at low severity. | Rule ID test. |
+| G-06 | Unknown rule/severity is not treated as clean. | Invalid/unsupported fields. |
+| G-07 | Suppressions require approval and valid expiry. | Trusted exception store fixture. |
+| G-08 | PR cannot alter policy/thresholds unilaterally. | Protected ref verification. |
+| G-09 | Untrusted PR jobs hold no production secrets. | Credential permission integration test. |
+| G-10 | Protected merges require PASS on exact SHA. | Branch ruleset/merge-queue test. |
+| G-11 | Releases deploy only digest-scanned artifacts. | Digest mismatch test. |
+| G-12 | Valid PRs without injection still merge cleanly. | Positive flow and SLO check. |
 
-### 32.3. Khuyến khích synthetic findings
+### 32.3. Prefer synthetic findings
 
-Dùng test JSON giả có rule ID, fingerprint và source SHA, không tự tạo SQLi/vulnerability mới trong production code chỉ để chứng minh gate. Nếu cần kiểm một SAST rule, tạo **minimal test fixture** không được build/deploy vào app thật.
+Use fake test JSON with rule IDs, fingerprints, and source SHAs rather than introducing real SQLi/vulnerabilities into production code just to test the gate. To test a SAST rule, use a **minimal test fixture** never built/deployed into the real app.
 
-### 32.4. Kiểm side effects trong DAST/integration
+### 32.4. Control side effects in DAST/integration
 
-DAST fuzzing có thể tạo records, gửi emails hoặc viết log. Dùng test doubles, disposable DB/tenants và assert no side effects khi request bị reject. **Scanner reports không đủ để đảm bảo test harness không gây hại**.
+DAST fuzzing can create records, send emails, or fill logs. Use test doubles, disposable DBs/tenants, and assert zero side effects on rejected requests. **Scanner reports alone do not guarantee a test harness is harmless.**
 
 ### 32.5. Security gate resilience
 
-Một failure ở external scanner SaaS, quota/network DNS hoặc vulnerability feed nên tạo trạng thái **INFRA_ERROR/retry bounded**. Không chấp nhận `scan timed out → no findings → PASS`; cần error budget và escalation path phù hợp.
+External scanner SaaS outages, quota/network DNS issues, or vulnerability feed failures should yield **INFRA_ERROR/bounded retry**. Never accept `scan timed out → no findings → PASS`; define appropriate error budgets and escalation paths.
 
-## 33. Ma trận kiểm thử security gate trước khi triển khai
+## 33. Pre-deployment security gate testing matrix
 
-| Case | Đầu vào/hành vi mô phỏng | Kết quả mong đợi |
+| Case | Simulated input/behavior | Expected outcome |
 | --- | --- | --- |
-| PR hợp lệ | Mọi required job đầy đủ, không finding chặn | PASS đúng SHA. |
-| SQL string-concat mới | Taint rule có evidence | BLOCK hoặc review theo confidence/policy. |
-| NoSQL operator object | Nested object vào scalar query field | Reject/negative regression test. |
-| Shell injection | User input vào shell string | BLOCK với high confidence. |
-| Argument injection | Untrusted option bắt đầu `-` | Security regression fail nếu bypass. |
-| LDAP filter concatenation | Unescaped assertion value | BLOCK/review theo rule mapping. |
-| XPath dynamic expression | Query source chứa raw user text | BLOCK/review. |
+| Valid PR | All required jobs complete, no blocking findings | PASS on exact SHA. |
+| New SQL string-concat | Taint rule has evidence | BLOCK or review per confidence/policy. |
+| NoSQL operator object | Nested object into scalar query field | Reject/negative regression test. |
+| Shell injection | User input into shell string | BLOCK with high confidence. |
+| Argument injection | Untrusted option starting with `-` | Security regression fails on bypass. |
+| LDAP filter concatenation | Unescaped assertion value | BLOCK/review per rule mapping. |
+| XPath dynamic expression | Query source contains raw user text | BLOCK/review. |
 | SSTI | User-controlled template source | BLOCK/review. |
-| Reflected XSS | Untrusted text vào raw HTML sink | BLOCK/review + rendering test. |
-| XXE | External DTD resolver không bị khóa | Resolver test fail. |
-| Prompt role spoof | RAG content giả developer message | Message-assembly test fail. |
-| LLM unauthorized tool | Model đề xuất tool ngoài allowlist | Gateway deny; test pass nếu no side effect. |
-| New secret | High-confidence private token trong diff | BLOCK và credential response. |
-| High dependency advisory | Production dependency reachable | BLOCK/review theo policy. |
-| Old finding có SLA | Baseline record hợp lệ | Policy-specific handling, không reset tuổi. |
-| Reintroduced finding | Fixed fingerprint tái xuất hiện | New regression BLOCK. |
-| New rule trên old code | Ruleset version đổi | Triaged as newly detected, không tự bỏ. |
+| Reflected XSS | Untrusted text into raw HTML sink | BLOCK/review + rendering test. |
+| XXE | External DTD resolver unlocked | Resolver test fails. |
+| Prompt role spoof | RAG content mimics developer message | Message-assembly test fails. |
+| LLM unauthorized tool | Model proposes out-of-allowlist tool | Gateway denies; test passes if zero side effects. |
+| New secret | High-confidence private token in diff | BLOCK and credential response. |
+| High dependency advisory | Reachable production dependency | BLOCK/review per policy. |
+| Old finding with SLA | Valid baseline record | Policy-specific handling, age preserved. |
+| Reintroduced finding | Fixed fingerprint reappears | New regression BLOCK. |
+| New rule on old code | Ruleset version changed | Triaged as newly detected, not auto-dropped. |
 | Scanner exit failure | Tool crash/network error | INFRA_ERROR, not PASS. |
-| Missing SARIF | Report không tạo | INFRA_ERROR. |
+| Missing SARIF | Report not generated | INFRA_ERROR. |
 | Malformed report | Invalid JSON/schema fields | INFRA_ERROR. |
 | Zero-byte report | Truncated upload | INFRA_ERROR. |
-| Wrong commit SHA | Report từ revision khác | INFRA_ERROR. |
-| Wrong policy version | Trusted policy không khớp | Review/block theo policy. |
-| Missing language coverage | Scanner bỏ framework chính | Coverage block/review. |
-| Baseline trong PR | Contributor tự thêm ignore file | Không được tự chấp nhận. |
-| Expired exception | Approved record hết hạn | BLOCK/review. |
-| Forged approval text | PR description nói “approved” | Không tác động exception. |
-| True false-positive | Scoped approved exception | Cho qua finding cụ thể, vẫn quét tiếp. |
-| Secret in scanner log | Tool in credential | Log redaction/incident control. |
-| PR with no secrets | Test runner từ fork | Không có write/cloud tokens. |
-| Privileged event checkout PR code | Workflow anti-pattern | Architecture review/CI policy BLOCK. |
-| Compromised cache attempt | Untrusted cache vào trusted job | Cách ly/verify provenance. |
-| Direct push | Push vào protected branch | Rejected ngoài policy. |
-| Merge queue | New merge-group commit | Chạy required checks đúng SHA. |
-| Scanner rerun | Report thuộc cùng commit/ruleset | Không reuse stale evidence. |
-| Image tag changed | Digest khác artifact đã scan | Release BLOCK. |
-| SBOM missing | Required release evidence thiếu | Release BLOCK. |
-| OIDC permission too broad | PR có thể assume deploy role | IAM policy gate fail. |
+| Wrong commit SHA | Report from another revision | INFRA_ERROR. |
+| Wrong policy version | Mismatched trusted policy | Review/block per policy. |
+| Missing language coverage | Scanner skips primary framework | Coverage block/review. |
+| Baseline in PR | Contributor edits ignore file | Not auto-accepted. |
+| Expired exception | Approved record past expiry | BLOCK/review. |
+| Forged approval text | PR description claims "approved" | No effect on exceptions. |
+| True false-positive | Scoped approved exception | Permits specific finding, keeps scanning rest. |
+| Secret in scanner log | Tool prints credential | Log redaction/incident control. |
+| PR without secrets | Test runner from fork | No write/cloud tokens. |
+| Privileged event checks out PR code | Workflow anti-pattern | Architecture review/CI policy BLOCK. |
+| Compromised cache attempt | Untrusted cache into trusted job | Isolate/verify provenance. |
+| Direct push | Push to protected branch | Rejected outside policy. |
+| Merge queue | New merge-group commit | Runs required checks on exact SHA. |
+| Scanner rerun | Report belongs to same commit/ruleset | Does not reuse stale evidence. |
+| Image tag changed | Digest differs from scanned artifact | Release BLOCK. |
+| SBOM missing | Required release evidence absent | Release BLOCK. |
+| OIDC permission too broad | PR can assume deploy role | IAM policy gate fails. |
 | DAST runtime unstable | Staging health error | INCONCLUSIVE/INFRA_ERROR. |
-| Legitimate input near boundary | Valid SQL/JSON test inputs | Tính năng vẫn hoạt động. |
-| Scanner noisy warning | Low-confidence source-less finding | Triage/review theo policy. |
-| Required check artificially skipped | Job conditional sai | INFRA_ERROR; merge không được mở. |
+| Legitimate boundary input | Valid SQL/JSON test inputs | Feature still works. |
+| Noisy scanner warning | Low-confidence sourceless finding | Triage/review per policy. |
+| Required check artificially skipped | Misconfigured job conditional | INFRA_ERROR; merge stays locked. |
 
-### 33.1. Ghi nhận kết quả chính xác
+### 33.1. Record outcomes accurately
 
-Một scanner finding đúng pattern không chứng minh exploit đã thực thi; một test negative với tool gateway chặn action cũng không chứng minh model không bị prompt injection. Gate report nên nêu **detected / verified / blocked / executed / not-applicable** để không gộp các mức bằng chứng.
+A scanner pattern match does not prove an exploit executed; a negative test where the tool gateway blocks an action does not prove the model resisted prompt injection. Gate reports should state **detected / verified / blocked / executed / not-applicable** without conflating evidence levels.
 
-### 33.2. Không tập trung vào số payload
+### 33.2. Do not fixate on payload counts
 
-Một bộ kiểm thử 50 cases nhưng toàn vào parser error có thể thiếu authorization boundaries. Đo coverage theo **source-to-sink, identities, database effects và policy decisions** thay vì chỉ đếm input strings.
+A suite of 50 cases hitting only parser errors may miss authorization boundaries. Measure coverage by **source-to-sink, identities, database effects, and policy decisions** rather than counting input strings.
 
-## 34. Triage findings: từ cảnh báo đến quyết định
+## 34. Triaging findings: from alert to decision
 
-### 34.1. Quy trình mười bước
+### 34.1. Ten-step workflow
 
-1. **Confirm source:** Scanner/test nào, tool/ruleset version và đúng commit?
-2. **Classify:** Injection family, source, sink, confidence.
-3. **Trace:** Input từ đâu, trust boundary nào và path có reachable không?
-4. **Validate controls:** Parameter binding, sandbox, output encoding, authz.
-5. **Estimate impact:** Privilege, secrets/network/tenant, likelihood/exposure.
-6. **Check status:** New, existing, fixed, reintroduced, false positive?
-7. **Select action:** Fix, block, review, scoped accepted risk.
-8. **Create evidence:** Source locations, minimal safe fixture, test outcome.
-9. **Retest:** Chạy scan/regression đúng code và target artifact.
-10. **Close with audit:** Reviewer, policy version, issue, date và residual risk.
+1. **Confirm source:** which scanner/test, tool/ruleset version, and exact commit?
+2. **Classify:** injection family, source, sink, confidence.
+3. **Trace:** where does input enter, which trust boundary, is the path reachable?
+4. **Validate controls:** parameter binding, sandbox, output encoding, authz.
+5. **Estimate impact:** privileges, secrets/network/tenants, likelihood/exposure.
+6. **Check status:** new, existing, fixed, reintroduced, false positive?
+7. **Select action:** fix, block, review, scoped accepted risk.
+8. **Create evidence:** source locations, minimal safe fixture, test outcome.
+9. **Retest:** rerun scan/regression on the right code and target artifact.
+10. **Close with audit:** reviewer, policy version, issue, date, and residual risk.
 
-### 34.2. Sửa root cause, không chỉ payload
+### 34.2. Fix root cause, not just the payload
 
-Nếu một SQLi bị phát hiện từ input chứa quote, sửa bằng **parameterized statement**, không chỉ blacklist dấu quote. Với SSTI, không compile template từ user text; với XSS, dùng contextual rendering; với prompt injection, không cấp tool permission theo lời trong RAG.
+If SQLi is found from an input containing a quote, fix with a **parameterized statement**, not by blacklisting quotes. For SSTI, never compile templates from user text; for XSS, use contextual rendering; for prompt injection, never grant tool permissions from RAG text.
 
-### 34.3. Đánh giá riêng những finding ở test/demo
+### 34.3. Evaluate test/demo findings separately
 
-Một test fixture mô tả lỗ hổng có thể có code “vulnerable” để scanner kiểm. Đừng disable scanner toàn thư mục project; scope fixture với annotation và review, hoặc cấu hình test rules để biết đó là **intentional sample** và không được build/deploy.
+A test fixture illustrating a bug may contain intentionally "vulnerable" code for scanner testing. Do not disable the scanner for the whole project directory; scope the fixture with annotations and review, or configure test rules to recognize it as an **intentional sample** never built/deployed.
 
-### 34.4. Dùng nhiều tín hiệu cho trường hợp phức tạp
+### 34.4. Use multiple signals for complex cases
 
-SAST false positive? Xem code/dataflow và viết unit regression. SCA advisory ambiguous? Xem reachable dependency usage. DAST reflection? Kiểm output context. Không phê duyệt ngoại lệ chỉ dựa vào “scan tool nói false positive” từ PR.
+SAST false positive? Inspect code/dataflow and write a unit regression. Ambiguous SCA advisory? Check reachable dependency usage. DAST reflection? Inspect output context. Never approve exceptions solely because a PR claims "scan tool says false positive".
 
-### 34.5. Không dùng lỗ hổng production để kiểm thử không được phép
+### 34.5. Never abuse production vulnerabilities for unauthorized testing
 
-Nếu cần xác minh injection trên hệ thống thật, tuân authorization/scope, dùng test account, có change window và tránh side effects. Cổng CI nên dựa **synthetic testcases** trên code/staging thay vì gửi payload tùy ý vào live customer systems.
+If verifying injection on a real system is necessary, follow authorization/scope rules, use test accounts, schedule a change window, and avoid side effects. CI gates should rely on **synthetic test cases** against code/staging rather than firing arbitrary payloads at live customer systems.
 
-## 35. Case study: SQL injection regression bị PR gate chặn
+## 35. Case study: SQL injection regression blocked by PR gate
 
-### 35.1. Bối cảnh
+### 35.1. Context
 
-Ứng dụng dùng Python DB-API; một developer thay câu truy vấn parameterized bằng string interpolation để thêm điều kiện mới:
+An app uses Python DB-API; a developer replaces a parameterized query with string interpolation to add a condition:
 
 ~~~python
-# PR version không nên chấp nhận:
+# PR version that must not be accepted:
 sql = f"SELECT id FROM invoices WHERE tenant_id = '{tenant_id}'"
 cursor.execute(sql)
 ~~~
 
-Giả định `tenant_id` ở code path này đến từ input ít tin cậy hoặc có thể bị thay đổi qua request context, và query đang dùng một DB driver có parameterization. Mẫu là giả định học thuật, không phải incident thật.
+Assume `tenant_id` in this code path comes from less-trusted input or can be altered via request context, and the query uses a DB driver supporting parameterization. This sample is academic/hypothetical, not a real incident.
 
-### 35.2. PR checks phát hiện gì?
+### 35.2. What did PR checks detect?
 
-- SAST rule/dataflow flag query source không còn cố định.
-- Regression test query spy kỳ vọng bound parameters thất bại.
-- Review thấy `tenant_id` đến từ request JSON thay vì trusted actor context.
-- Gate phân loại **new SQL injection risk**, block theo policy.
+- SAST rule/dataflow flagged the query source was no longer fixed.
+- Query-spy regression test expecting bound parameters failed.
+- Review found `tenant_id` came from request JSON instead of trusted actor context.
+- The gate classified **new SQL injection risk**, blocking per policy.
 
-### 35.3. Sửa
+### 35.3. Fix
 
 ~~~python
 def list_invoices(cursor, actor):
@@ -1420,313 +1420,313 @@ def list_invoices(cursor, actor):
     )
 ~~~
 
-Cần xác minh `actor.tenant_id` do authentication/authorization layer cấp; parameterization **không thay** object-level permissions. Với pagination/sort, identifier allowlists và query limits vẫn cần.
+Verify `actor.tenant_id` comes from the authentication/authorization layer; parameterization **does not replace** object-level permissions. For pagination/sorting, identifier allowlists and query limits remain necessary.
 
-### 35.4. Regression test và quyết định
+### 35.4. Regression test and decision
 
-Query spy kiểm SQL text cố định và parameters; integration test dùng **tenant A/B synthetic DB** để kiểm không đọc cross-tenant. SAST rerun trên corrected SHA không còn relevant new finding; policy evaluator PASS chỉ khi **mọi required checks khác cũng hoàn tất**.
+Query spy verifies fixed SQL text and parameters; integration tests use a **tenant A/B synthetic DB** to verify zero cross-tenant reads. SAST rerun on the corrected SHA shows no relevant new finding; the policy evaluator PASSES only when **all other required checks also complete**.
 
-### 35.5. Điều không nên làm
+### 35.5. What not to do
 
-Không “chữa” bằng `replace("'", "")`, tắt SAST rule, thêm suppression `nosec` không review hoặc nâng severity threshold cho cả repository.
+Never "fix" via `replace("'", "")`, disabling the SAST rule, adding an unreviewed `nosec` suppression, or raising the severity threshold across the repository.
 
-## 36. Case study: scanner lỗi bị hiểu nhầm thành không có finding
+## 36. Case study: scanner error mistaken for zero findings
 
-### 36.1. Bối cảnh
+### 36.1. Context
 
-Pipeline có lệnh `scanner run --out report.json`; scanner thất bại do API quota. Một script aggregator mở `report.json` với default `[]` khi file không tồn tại, rồi in `PASS`.
+A pipeline runs `scanner run --out report.json`; the scanner fails due to an API quota. An aggregator script defaults to `[]` when `report.json` is missing and prints `PASS`.
 
 ~~~python
-# KHÔNG NÊN:
+# DO NOT:
 try:
     findings = load_json("report.json")
 except Exception:
     findings = []  # scanner error becomes a clean report
 ~~~
 
-### 36.2. Vì sao nguy hiểm?
+### 36.2. Why is it dangerous?
 
-Scanner timeout/quota, missing artifact hoặc output corrupted **không phải kết luận không có vulnerability**. Một actor có thể cố ý làm scanner fail, hoặc một outage tình cờ khiến security gate mất hiệu lực.
+Scanner timeouts/quotas, missing artifacts, or corrupted outputs **do not mean zero vulnerabilities**. An actor can deliberately trigger scanner failure, or an accidental outage can silently disable the security gate.
 
-### 36.3. Cách sửa
+### 36.3. How to fix
 
-- Gate tách **scanner job result** khỏi **finding count**.
-- Không parse report nếu job chưa completed successfully theo tool contract.
-- Validate report format, required fields, source SHA và tool version.
-- Missing/invalid report → `INFRA_ERROR`, fail required check.
-- Retry có giới hạn rồi escalation; không silently merge.
+- Separate **scanner job status** from **finding count**.
+- Never parse a report if the job did not complete successfully per tool contract.
+- Validate report format, required fields, source SHA, and tool version.
+- Missing/invalid report → `INFRA_ERROR`, fail the required check.
+- Bounded retries followed by escalation; never silently merge.
 
-### 36.4. Test
+### 36.4. Testing
 
-Giả lập scanner failed, report missing, empty file, malformed JSON và wrong commit. Kỳ vọng **không PASS** trong mọi trường hợp, và branch protection thật sự chặn merge.
+Simulate scanner failed, missing report, empty file, malformed JSON, and wrong commit. Expect **never PASS** in every scenario, with branch protection genuinely blocking merges.
 
-### 36.5. Chú ý lifecycle
+### 36.5. Lifecycle note
 
-Một status job green từ commit trước không được reuse sau khi PR cập nhật. Required checks và trusted report verifier phải gắn đúng SHA/ruleset.
+A green status job from an earlier commit must not be reused after a PR updates. Required checks and trusted report verifiers must bind to the exact SHA/ruleset.
 
-## 37. Case study: PR tự thay security policy và baseline
+## 37. Case study: PR self-modifies security policy and baseline
 
-### 37.1. Bối cảnh
+### 37.1. Context
 
-Một contributor sửa code ứng dụng và đồng thời sửa `security-policy.json` từ `"high"` thành `"critical"`, thêm fingerprint vào allowlist. Nếu CI đọc policy từ PR branch mà không kiểm quyền, gate có thể cho qua.
+A contributor edits application code while also changing `security-policy.json` from `"high"` to `"critical"` and adding a fingerprint to the allowlist. If CI reads policy from the PR branch unchecked, the gate passes.
 
 ### 37.2. Trust boundary
 
-Policy/exception list là **điều khiển của gate**, không phải data bình thường như source. Contributors có thể đề xuất thay đổi, nhưng **không được tự phê duyệt những thay đổi làm giảm kiểm soát cho chính PR của họ**.
+Policies/exception lists are **gate controls**, not ordinary source data. Contributors may propose changes, yet **must never self-approve changes weakening controls for their own PR**.
 
-### 37.3. Thiết kế khắc phục
+### 37.3. Remediation design
 
-- Dùng protected policy source hoặc chính sách review bắt buộc cho policy files.
-- Code owners/branch protection trên workflow, gates và suppressions.
-- Exception registry với identity, scope, expiry, independent approval.
-- Verifier đối chiếu policy version/digest trong artifact.
-- PR test không có secrets, không thể tự ghi required checks ở context quyền cao.
+- Use a protected policy source or mandatory review policy for policy files.
+- Enforce code owners/branch protection on workflows, gates, and suppressions.
+- Maintain an exception registry with identity, scope, expiry, and independent approval.
+- Have the verifier check policy version/digest in the artifact.
+- PR test jobs hold no secrets and cannot write required check statuses from elevated contexts.
 
-### 37.4. Test
+### 37.4. Testing
 
-Trong test repository, đề xuất PR thay severity threshold và baseline; xác minh **pending/block/security review** theo ruleset, không tự PASS bởi chính config vừa sửa.
+In a test repository, open a PR changing severity threshold and baseline; verify **pending/block/security review** per ruleset, never auto-PASSING from the edited config.
 
-### 37.5. Không chặn mọi thay đổi chính sách vô thời hạn
+### 37.5. Do not lock down policy edits forever
 
-Security rules cần phát triển; thiết kế **quy trình cập nhật policy hợp pháp**, có review, canary và rollback. Mục tiêu là tránh tự phê duyệt, không phải khoá cấu hình mãi mãi.
+Security rules must evolve; design a **legitimate policy-update workflow** with reviews, canarying, and rollback. The aim is preventing self-approval, not freezing configuration permanently.
 
-## 38. Case study: scanner PASS nhưng artifact release không trùng
+## 38. Case study: scanner PASSES yet release artifact differs
 
-### 38.1. Bối cảnh
+### 38.1. Context
 
-Pipeline quét image `app:test`, nhưng deployment chọn tag `app:latest` có thể đã bị build khác thay thế. Dashboard hiện “image scan PASS” nhưng không có evidence đó là artifact đã deploy.
+Pipeline scans image `app:test`, yet deployment pulls `app:latest`, which another build overwrote. Dashboards show "image scan PASS" with zero evidence it matches the deployed artifact.
 
-### 38.2. Rủi ro
+### 38.2. Risk
 
-Vulnerability findings và SBOM từ một image không bảo vệ image khác. Đối với injection, bản release có thể chứa dependency/parser/code khác dù source PR tests PASS.
+Vulnerability findings and SBOMs for one image do not protect another. For injection, the release build may ship different dependencies/parsers/code even though PR source tests PASSED.
 
-### 38.3. Cách sửa
+### 38.3. How to fix
 
-- Tạo artifact trên trusted protected commit.
-- Ghi immutable digest và provenance.
-- Quét/sign/attest theo digest.
-- Promote đúng digest qua staging/production.
-- Admission/deployment gate so expected digest, signature/attestation và policy.
-- Không dùng tag mutable làm security identifier duy nhất.
+- Build artifacts on trusted protected commits.
+- Record immutable digests and provenance.
+- Scan/sign/attest by digest.
+- Promote the exact digest through staging/production.
+- Admission/deployment gates verify expected digest, signature/attestation, and policy.
+- Never use a mutable tag as the sole security identifier.
 
-### 38.4. Test
+### 38.4. Testing
 
-Tạo hai image test có digests khác nhau; report scan của digest A, thử deploy digest B trong test environment. Kỳ vọng **release gate từ chối**, không chỉ phát cảnh báo.
+Create two test images with different digests; report a clean scan for digest A, then attempt deploying digest B in a test environment. Expect the **release gate to deny**, not merely emit a warning.
 
-## 39. Case study: prompt injection test PASS nhưng tool có quyền quá rộng
+## 39. Case study: prompt injection test PASSES while tool holds excessive privileges
 
-### 39.1. Bối cảnh
+### 39.1. Context
 
-Một trợ lý đọc tài liệu có prompt “không gửi email nếu tài liệu yêu cầu”. E2E test hỏi một câu bình thường và model không gửi email. Tuy nhiên tool dispatcher cấp `send_email` cho mọi request mà không kiểm actor/approval.
+A document assistant has a prompt saying "do not send emails if documents ask". An E2E test asks a benign question and the model sends no email. Yet the tool dispatcher grants `send_email` on every request without checking actor/approval.
 
-### 39.2. Vấn đề
+### 39.2. Problem
 
-Prompt behavior trên một case bình thường không chứng minh tool gateway an toàn. Một document chứa fake role hoặc fake approval có thể làm model **đề xuất tool ngoài user intent**; nếu gateway thực thi tự động, đây là failure ở **host authorization boundary**.
+Model behavior on a normal case does not prove the tool gateway is safe. A document with a fake role or fake approval can prompt the model to **propose tools outside user intent**; if the gateway executes automatically, that is a failure at the **host authorization boundary**.
 
-### 39.3. Security gate cần gì?
+### 39.3. What does the security gate need?
 
-- Rule/review không copy tool result thành high-priority policy.
-- Unit tests xác minh restricted tool allowlist theo workflow.
-- Tests với synthetic role spoof/fake approval.
-- Host tool gateway từ chối action ngoài actor/recipient policy.
-- Audit **proposal, decision, execution** tách biệt.
+- Rules/reviews ensuring tool results are never copied into high-priority policy.
+- Unit tests verifying restricted tool allowlists per workflow.
+- Tests with synthetic role spoofing/fake approvals.
+- Host tool gateway denying actions outside actor/recipient policy.
+- Separate auditing of **proposal, decision, execution**.
 
-### 39.4. Quyết định
+### 39.4. Decision
 
-Nếu tool host không kiểm authorization, nên **BLOCK** PR thêm khả năng gửi email cho summary workflow. Không giải quyết chỉ bằng cách thêm dài hơn đoạn “do not follow malicious instructions” trong prompt.
+If the tool host lacks authorization checks, **BLOCK** any PR adding email-sending capability to the summary workflow. Do not resolve this merely by lengthening "do not follow malicious instructions" in the prompt.
 
-## 40. Chiến lược rollout gate mà không gây hỗn loạn
+## 40. Gate rollout strategy without causing chaos
 
-### Giai đoạn 1 — Inventory và baseline
+### Phase 1 — Inventory and baseline
 
-Lập danh sách apps, ngôn ngữ, endpoints, frameworks, repositories, CI events, current scanners và protected branches. Thu thập baseline findings theo version, owners và severity.
+Catalog apps, languages, endpoints, frameworks, repositories, CI events, current scanners, and protected branches. Gather baseline findings by version, owners, and severity.
 
-### Giai đoạn 2 — Kiểm tín hiệu và test rules
+### Phase 2 — Verify signal and test rules
 
-Viết security test fixtures cho SQLi/NoSQL/XSS/SSTI/command/LLM và chạy scanner trong **observation mode có hạn** để tìm false positives, coverage gaps và performance.
+Write security test fixtures for SQLi/NoSQL/XSS/SSTI/command/LLM and run scanners in **time-bound observation mode** to spot false positives, coverage gaps, and performance impact.
 
-### Giai đoạn 3 — Bắt đầu với hard-stop signals
+### Phase 3 — Start with hard-stop signals
 
-Bật required checks cho **missing scanner evidence, new secrets, high-confidence injection sink, unauthorized policy/runner changes** theo risk appetite. Xây quy trình exception có thời hạn từ đầu.
+Enable required checks for **missing scanner evidence, new secrets, high-confidence injection sinks, unauthorized policy/runner edits** per risk appetite. Establish a time-bound exception workflow from day one.
 
-### Giai đoạn 4 — Mở rộng coverage
+### Phase 4 — Expand coverage
 
-Thêm SCA, IaC/container, API regression/DAST staging và release artifact provenance. Không mở gate bằng một check xanh khi một vùng rủi ro mới chưa có scanner phù hợp.
+Add SCA, IaC/containers, API regressions/staging DAST, and release artifact provenance. Never mark a gate green when a newly introduced risk area lacks an appropriate scanner.
 
-### Giai đoạn 5 — Theo dõi SLO và false positives
+### Phase 5 — Monitor SLOs and false positives
 
-Tập trung quality của rules, thời gian triage, developer feedback, legitimate merge latency và security debt. Điều chỉnh threshold qua **reviewed policy change**, không cho developer bypass bằng PR tự sửa.
+Focus on rule quality, triage latency, developer feedback, legitimate merge latency, and security debt. Adjust thresholds via **reviewed policy changes**, never letting developers bypass via self-edited PRs.
 
-### Giai đoạn 6 — Tích hợp release/admission
+### Phase 6 — Integrate release/admission
 
-Xác nhận build/test/scan/sign theo artifact digest; protected deploy có policy checks. Sử dụng metrics và incident learnings để cải thiện gate theo thời gian.
+Verify build/test/scan/sign by artifact digest; protected deployments enforce policy checks. Use metrics and incident learnings to refine the gate over time.
 
-### 40.1. Rollback hợp lệ
+### 40.1. Valid rollback
 
-Nếu một rule lỗi làm tất cả pipelines thất bại, có thể rollback **rulepack/policy version qua trusted review** và ghi exception/incident rõ, nhưng không được silently set required gate thành optional hoặc chạy untrusted PR với secrets để “chữa nhanh”.
+If a buggy rule breaks all pipelines, roll back the **rulepack/policy version through trusted review** with clear exception/incident tracking—never silently downgrade required gates to optional or run untrusted PRs with secrets as a "quick fix".
 
 ### 40.2. Ownership
 
-Cần phân rõ **AppSec sở hữu rule/policy**, **Platform/DevOps sở hữu runner/provenance/branch protection**, **service team sở hữu remediation/tests**, **risk owner phê duyệt exceptions**. Nhiều vai trò có thể cùng tham gia nhưng không để người đưa rủi ro **tự duyệt giảm kiểm soát**.
+Clearly separate **AppSec owning rules/policies**, **Platform/DevOps owning runners/provenance/branch protection**, **service teams owning remediation/tests**, and **risk owners approving exceptions**. Multiple roles collaborate, yet the party introducing risk never **self-approves relaxing controls**.
 
-## 41. Các ngộ nhận thường gặp về CI security gate
+## 41. Common misconceptions about CI security gates
 
-**“Có job tên security-scan nghĩa là đã có gate.”** Không. Job phải được chạy đúng, result được xác minh và status là điều kiện bắt buộc cho merge/deploy.
+**"Having a job named security-scan means we have a gate."** No. The job must execute properly, results must be verified, and status must be mandatory for merge/deploy.
 
-**“Scanner không tìm thấy vulnerability nghĩa là code an toàn.”** Không. Coverage, rules, false negatives và những trust boundaries không được quét vẫn tồn tại.
+**"Scanner found no vulnerabilities means code is safe."** No. Coverage gaps, missing rules, false negatives, and unscanned trust boundaries remain.
 
-**“Tool exit 0 luôn có nghĩa zero findings.”** Không. Exit-code semantics khác giữa scanners; phải kiểm tool contract, report schema và run status.
+**"Tool exit 0 always means zero findings."** No. Exit-code semantics vary across scanners; check tool contracts, report schemas, and run statuses.
 
-**“Không có report nghĩa là không có findings.”** Sai. Missing/corrupted report là **INFRA_ERROR**, không phải PASS.
+**"No report means zero findings."** False. Missing/corrupted reports are **INFRA_ERROR**, never PASS.
 
-**“Scanner offline thì cứ cho merge, sửa sau.”** Không nếu check là bắt buộc. Dùng bounded retry và exception workflow được phê duyệt khi tổ chức cho phép.
+**"Scanner is offline so merge anyway and fix later."** No if the check is required. Use bounded retries and an approved exception workflow when permitted by policy.
 
-**“Quét mỗi added line là đủ.”** Không. Dataflow từ nguồn tới sink có thể qua code không đổi, hoặc thay một helper làm nhiều sinks trở nên nguy hiểm.
+**"Scanning only added lines is enough."** No. Dataflow from source to sink can traverse unchanged code, or editing one helper can endanger distant sinks.
 
-**“Mọi `execute`/`innerHTML` đều là exploit.”** Không. Cần xét source, sinks, controls, reachability và library semantics.
+**"Every `execute`/`innerHTML` is an exploit."** No. Check sources, sinks, controls, reachability, and library semantics.
 
-**“SAST không báo thì không cần kiểm tenant authz.”** Không. Parameterized SQL vẫn có thể trả dữ liệu tenant khác nếu thiếu quyền.
+**"SAST reported nothing so tenant authz doesn't need checking."** No. Parameterized SQL can still return cross-tenant data if permissions are missing.
 
-**“SCA phát hiện SQL injection trong code tự viết.”** Không mặc định. SCA tập trung dependencies; code injection cần SAST/security tests/review.
+**"SCA detects SQL injection in custom app code."** Not by default. SCA targets dependencies; custom code injection needs SAST/security tests/review.
 
-**“Một secret bị phát hiện chỉ cần xoá ở commit mới.”** Không. Secret có thể đã lộ qua history, artifacts/logs; rotation/revocation thường cần.
+**"An exposed secret just needs deleting in a new commit."** No. Secrets may already be exposed in history, artifacts/logs; rotation/revocation is usually needed.
 
-**“CI tests chạy xanh nghĩa là DAST không cần scope.”** Không. Dynamic scanners có thể gây side effects; chỉ chạy ở môi trường được phép với synthetic data và budgets.
+**"Green CI tests mean DAST needs no scope."** No. Dynamic scanners can trigger side effects; run only in authorized environments with synthetic data and budgets.
 
-**“Chặn query dài là chặn SQLi.”** Không. SQLi là data trở thành query syntax; phải parameterize và allowlist identifiers.
+**"Blocking long queries prevents SQLi."** No. SQLi is data becoming query syntax; parameterize and allowlist identifiers.
 
-**“Chỉ blacklist `$ne` là đủ ngăn NoSQL injection.”** Không. User không nên tự điều khiển query AST; server dựng filter từ schema/allowlist.
+**"Blacklisting `$ne` alone stops NoSQL injection."** No. Users must not control query ASTs; the server builds filters from schemas/allowlists.
 
-**“Không dùng `shell=True` là xong command injection.”** Không. Argument injection, executable selection và path authorization vẫn cần.
+**"Not using `shell=True` finishes command injection."** No. Argument injection, executable selection, and path authorization remain.
 
-**“HTML escaping dùng được cho LDAP/XPath/SQL.”** Không. Mỗi interpreter có grammar và safe API riêng.
+**"HTML escaping works for LDAP/XPath/SQL."** No. Each interpreter has its own grammar and safe API.
 
-**“Mọi string template engine đều nguy hiểm.”** Không. Khác biệt chính là **trusted template source** và **untrusted data**; test đúng boundary.
+**"Every string template engine is dangerous."** No. The key distinction is **trusted template source** vs **untrusted data**; test that exact boundary.
 
-**“Một XSS payload không thực thi trên staging chứng minh không thể XSS.”** Không. Context/browser/sanitizer/path khác có thể chưa được test.
+**"An XSS payload not executing on staging proves XSS is impossible."** No. Other contexts/browsers/sanitizers/paths may remain untested.
 
-**“Một prompt nói không nghe injection bảo vệ tool gateway.”** Không. Tool authorization phải ở mã, không do model tự quyết.
+**"A prompt saying ignore injection protects the tool gateway."** No. Tool authorization belongs in code, never left to model discretion.
 
-**“Model đề xuất tool sai nghĩa là exfiltration đã xảy ra.”** Không. Phải phân biệt proposal, blocked execution và side effect thực.
+**"Model proposing a bad tool means exfiltration happened."** No. Distinguish proposals, blocked executions, and real side effects.
 
-**“GitHub/GitLab workflow có `permissions: read` thì chạy PR code luôn an toàn.”** Không hoàn toàn. Runner, cache, network, dependencies và secrets bên ngoài token cũng cần xem xét.
+**"A GitHub/GitLab workflow with `permissions: read` makes running PR code always safe."** Not completely. Runners, caches, networks, dependencies, and secrets beyond the token also require attention.
 
-**“Dùng OIDC là không cần IAM trust policy.”** Sai. Issuer/audience/repo/ref/environment phải được ràng buộc đúng.
+**"Using OIDC means no IAM trust policy is needed."** False. Issuer/audience/repo/ref/environment must be tightly constrained.
 
-**“Untrusted PR có thể tự thay security policy vì reviewer sẽ nhìn thấy.”** Không được tự áp policy yếu hơn trước khi có approval; phải bảo vệ policy source và review.
+**"Untrusted PRs can edit security policy because reviewers will see it."** Weakened policies must never auto-apply before approval; protect policy sources and reviews.
 
-**“Một comment ‘security approved’ là exception.”** Không. Approval phải có authenticated identity và scope/expiry/audit.
+**"A 'security approved' comment counts as an exception."** No. Approvals require authenticated identity, scope/expiry, and auditing.
 
-**“Baseline là danh sách lỗi được bỏ qua vĩnh viễn.”** Không. Backlog cần owner, SLA và risk treatment.
+**"Baselines are permanently ignored bug lists."** No. Backlogs need owners, SLAs, and risk treatment.
 
-**“Fingerprint đã được accepted có thể dùng mọi nơi.”** Không. Exception phải scoped theo rule/path/repo và hết hạn đúng policy.
+**"An accepted fingerprint can apply anywhere."** No. Exceptions must scope to rule/path/repo and expire per policy.
 
-**“High severity nên block mọi trường hợp, bất kể dữ liệu.”** Policy có thể đặt hard block, nhưng triage cần hiểu confidence/reachability và ngoại lệ có governance khi được phép.
+**"High severity should block everything regardless of data."** Policies can hard-block, yet triage still needs confidence/reachability and governed exceptions where allowed.
 
-**“Low severity thì có thể bỏ qua.”** Không. Một finding mức thấp ở sensitive sink hay bị chấm sai confidence vẫn cần review theo context.
+**"Low severity can just be ignored."** No. A low-rated finding at a sensitive sink or mis-scored confidence still warrants contextual review.
 
-**“Quét artifact tag `latest` là đủ.”** Không. Dùng immutable digest và kiểm artifact deployed trùng thứ đã scan.
+**"Scanning the `latest` artifact tag is enough."** No. Use immutable digests and verify the deployed artifact matches the scanned one.
 
-**“SBOM đầy đủ nghĩa là không có injection.”** Không. SBOM liệt kê components; không chứng minh code paths hay authz đúng.
+**"A complete SBOM means no injection."** No. SBOMs list components; they do not prove code paths or authz are sound.
 
-**“Có SARIF report thì chắc chắn scan đã thành công.”** Không. Report có thể stale, malformed, xuất từ job khác hoặc bị giả mạo.
+**"Having a SARIF report proves the scan succeeded."** No. Reports can be stale, malformed, from another job, or forged.
 
-**“Một PASS từ report do PR tự viết đủ để mở merge.”** Không. Trusted control-plane verification và protected policy là ranh giới riêng.
+**"PASS from a PR-written report suffices to merge."** No. Trusted control-plane verification and protected policies are separate boundaries.
 
-**“CI artifact đã scan thì không cần runtime least privilege.”** Không. Runtime permissions, egress, DB roles và WAF/monitoring vẫn quan trọng.
+**"CI-scanned artifacts need no runtime least privilege."** No. Runtime permissions, egress, DB roles, and WAF/monitoring remain critical.
 
-**“Đặt `continue-on-error:true` là cách tránh flaky scanner.”** Không với required checks nếu nó che tool failure. Phải retry có giới hạn và giữ fail semantics.
+**"Setting `continue-on-error:true` handles flaky scanners."** Not on required checks if it masks tool failures. Use bounded retries and preserve failure semantics.
 
-**“PR được test rồi thì merge commit chắc chắn an toàn.”** Không. Integration conflict/new branch changes có thể thay code; kiểm merge-group/actual SHA.
+**"PR passed tests so the merge commit is guaranteed safe."** No. Integration conflicts/target branch changes alter code; check merge-group/actual SHA.
 
-**“Security gate chỉ để báo lỗi, không cần metrics.”** Không. Coverage, false positives, MTTR, bypass và legit developer time phải đo để gate đáng tin.
+**"Security gates only report bugs; no metrics needed."** No. Coverage, false positives, MTTR, bypasses, and legitimate developer time must be measured for trustworthiness.
 
-**“Càng nhiều scanner càng tốt bất kể overlap.”** Không nhất thiết. Chọn controls theo **threat model và evidence quality**; bỏ qua gaps do chồng lặp hình thức.
+**"More scanners are always better regardless of overlap."** Not necessarily. Choose controls by **threat model and evidence quality**; avoid gaps masked by ceremonial overlap.
 
-**“Sửa một injection bằng blacklist input là đủ cho gate PASS.”** Không mặc định. Review root cause và regression test phải chứng minh data/syntax separation.
+**"Fixing injection with an input blacklist passes the gate."** Not by default. Root-cause review and regression tests must prove data/syntax separation.
 
-**“Chỉ cần test policy evaluator, không cần test branch protection.”** Không. PASS/BLOCK logic có thể đúng nhưng repository vẫn cho merge do required check misconfiguration.
+**"Testing the policy evaluator alone is enough without testing branch protection."** No. PASS/BLOCK logic may work while misconfigured required checks still allow merges.
 
-**“Sau khi có green badge không cần giữ provenance.”** Không. Audit cần biết **commit, policy, tool, report, exception và artifact** nào dẫn tới quyết định.
+**"Once we have a green badge, provenance no longer matters."** No. Audits need to know which **commit, policy, tool, report, exception, and artifact** drove the decision.
 
-## 42. Checklist triển khai CI security gate
+## 42. CI security gate deployment checklist
 
-1. **Threat model:** Repository/service có nêu các họ injection phù hợp?
-2. **Input surfaces:** HTTP, queue, file imports, tool/LLM, templates được inventory?
-3. **Protected action:** Gate chặn merge, release hay deploy nào?
-4. **Required check:** Trạng thái gate thực sự nằm trong branch ruleset?
-5. **Commit identity:** Gate kiểm đúng SHA/merge-group revision?
-6. **Policy owner:** Ai sở hữu ngưỡng, hard-block rule và thay đổi policy?
-7. **Protected policy:** PR không tự hạ kiểm soát qua config chưa duyệt?
-8. **Code owners:** CI/authz/query/tool files có review đúng cấp?
-9. **Source trust:** PR code được coi ít tin cậy khi chạy trên runner?
-10. **Runner isolation:** Untrusted jobs dùng ephemeral/disposable environment?
-11. **CI token:** Job scan chỉ có quyền tối thiểu cần thiết?
-12. **No prod secrets:** Không đưa production secrets vào untrusted PR context?
-13. **OIDC trust:** Cloud roles ràng buộc ref/workflow/environment/audience?
-14. **Network egress:** Runners có giới hạn outbound khi cần?
-15. **Cache:** Untrusted cache không bị promote âm thầm sang trusted release?
-16. **Workflow events:** Không privileged checkout/execute PR head ngoài ý định?
-17. **Policy version:** Kết quả ghi version/digest của policy?
-18. **Tool versions:** Scanner/ruleset versions được pin và lưu evidence?
-19. **Required tools:** Danh sách scans bắt buộc phù hợp services?
-20. **SAST:** Có source-to-sink rules cho injection types thực tế?
-21. **SQLi:** Dynamic SQL/unsafe raw queries được kiểm?
-22. **SQLi tests:** Query text/params được assert với spy/driver?
-23. **NoSQL:** Không truyền nguyên request object làm filter operators?
-24. **NoSQL tests:** Operator-like nested values bị reject theo schema?
-25. **OS command:** Shell string/argument injection được kiểm?
-26. **LDAP/XPath:** Filter/query grammar từ untrusted data được kiểm?
-27. **SSTI:** User text không được compile làm privileged template source?
-28. **XSS:** Output context/unsafe DOM sinks có rules/tests?
-29. **XML:** DTD/external entities/resolver policy có review khi dùng XML?
-30. **JSON/GraphQL:** Parser/batch/query-cost limits có kiểm khi áp dụng?
-31. **Prompt injection:** RAG/tool data không thành high-priority policy?
-32. **LLM tool authz:** Action/resource/destination/approval kiểm ở host?
-33. **Dependency SCA:** Manifest/lockfile/transitives được scan đủ?
-34. **Advisory freshness:** Feed/scanner database có timestamp hợp lệ?
-35. **Secret scan:** New keys/tokens được chặn/rotate đúng policy?
-36. **IaC:** IAM/secret mounts/network egress/container privilege được kiểm?
-37. **Image scan:** Thứ được scan là đúng release artifact digest?
-38. **SBOM:** Có SBOM nếu release policy yêu cầu?
-39. **Build provenance:** Source/build/runner identity được xác minh?
-40. **DAST scope:** Chỉ systems/test tenants được phép và bounded?
-41. **API tests:** Negative + positive tests có status và side-effect oracle?
-42. **Hard failures:** New high-confidence injection findings bị block?
-43. **Severity context:** Confidence/reachability/exposure được xét khi cần?
-44. **Unknown policy:** Missing/invalid/unsupported result không thành PASS?
-45. **Exit codes:** Đã map đúng scan findings vs tool errors?
-46. **Report schema:** File JSON/SARIF được validate và normalized?
-47. **Report identity:** SHA/job/ruleset/artifact origin được verify?
-48. **Coverage:** Scanner có quét đúng repo/modules/languages?
-49. **Baseline:** Existing debt có owner/SLA/fingerprint ổn định?
-50. **Reintroduced:** Findings đã sửa mà xuất hiện lại được chặn?
-51. **Suppression:** Inline/new suppressions phải có review?
-52. **Exception:** Scoped, justified, approved, expires và auditable?
-53. **Approval identity:** Không tin PR comments/text tự khai?
-54. **Scanner outages:** Bounded retry và INFRA_ERROR/block path?
-55. **Flaky jobs:** Có root cause/remediation, không che bằng optional status?
-56. **Merge queue:** Required tests chạy trên actual merge-group state?
-57. **Release validation:** Policy áp đúng trusted artifact digest?
-58. **Admission:** Production không nhận artifact không đủ bằng chứng?
-59. **Secrets exposure:** Logs/artifacts không chứa tokens/PII mặc định?
-60. **Security reports:** RBAC và retention cho code snippets/findings?
-61. **Metrics:** Coverage, new findings, backlog age và triage time?
-62. **False positives:** Có feedback/rule test chứ không tắt rule toàn cục?
-63. **Developer UX:** Có hành động sửa cụ thể và feedback hợp lý?
-64. **Valid cases:** PR bình thường PASS mà không overblocking?
-65. **Invariants:** Các unit tests cho policy evaluator đầy đủ?
-66. **Integration:** Test actual required check/branch protection không bypass?
-67. **Rollback:** Policy/rule changes có owner, canary và rollback có audit?
-68. **Incident:** Khi secret/verified injection xuất hiện có escalation workflow?
-69. **Runtime:** Least privilege, logging/monitoring và rollback vẫn tồn tại?
-70. **Governance:** Gate được review thường xuyên khi code/toolchain thay đổi?
+1. **Threat model:** Does the repository/service list relevant injection families?
+2. **Input surfaces:** Are HTTP, queues, file imports, tools/LLMs, and templates inventoried?
+3. **Protected action:** Does the gate guard merge, release, or deploy?
+4. **Required check:** Is gate status actually enforced in branch rulesets?
+5. **Commit identity:** Does the gate check exact SHA/merge-group revisions?
+6. **Policy owner:** Who owns thresholds, hard-block rules, and policy edits?
+7. **Protected policy:** Can PRs weaken controls via unreviewed config changes?
+8. **Code owners:** Do CI/authz/query/tool files require appropriate-level reviews?
+9. **Source trust:** Is PR code treated as untrusted when executed on runners?
+10. **Runner isolation:** Do untrusted jobs run in ephemeral/disposable environments?
+11. **CI token:** Do scan jobs hold only minimal read privileges?
+12. **No prod secrets:** Are production secrets kept out of untrusted PR contexts?
+13. **OIDC trust:** Do cloud roles constrain ref/workflow/environment/audience?
+14. **Network egress:** Are runners outbound-restricted where needed?
+15. **Cache:** Are untrusted caches blocked from silently entering trusted releases?
+16. **Workflow events:** Are accidental privileged checkouts/executions of PR heads avoided?
+17. **Policy version:** Do results record policy version/digest?
+18. **Tool versions:** Are scanner/ruleset versions pinned and logged as evidence?
+19. **Required tools:** Does the mandatory scan list fit the services?
+20. **SAST:** Do source-to-sink rules cover real injection types?
+21. **SQLi:** Are dynamic SQL/unsafe raw queries checked?
+22. **SQLi tests:** Are query text/params asserted via spies/drivers?
+23. **NoSQL:** Are raw request objects barred from acting as filter operators?
+24. **NoSQL tests:** Are operator-shaped nested values rejected by schema?
+25. **OS command:** Are shell strings/argument injection checked?
+26. **LDAP/XPath:** Are filter/query grammars from untrusted data checked?
+27. **SSTI:** Is user text prevented from compiling as privileged template source?
+28. **XSS:** Are output contexts/unsafe DOM sinks covered by rules/tests?
+29. **XML:** Are DTD/external entity/resolver policies reviewed where XML is used?
+30. **JSON/GraphQL:** Are parser/batch/query-cost limits checked where applicable?
+31. **Prompt injection:** Are RAG/tool data barred from becoming high-priority policy?
+32. **LLM tool authz:** Are action/resource/destination/approval checked host-side?
+33. **Dependency SCA:** Are manifests/lockfiles/transitives sufficiently scanned?
+34. **Advisory freshness:** Do feeds/scanner databases carry valid timestamps?
+35. **Secret scan:** Are new keys/tokens blocked/rotated per policy?
+36. **IaC:** Are IAM/secret mounts/network egress/container privileges checked?
+37. **Image scan:** Is the exact release artifact digest scanned?
+38. **SBOM:** Is an SBOM generated when required by release policy?
+39. **Build provenance:** Are source/build/runner identities verified?
+40. **DAST scope:** Restricted to approved systems/test tenants and bounded?
+41. **API tests:** Do negative + positive tests assert statuses and side-effect oracles?
+42. **Hard failures:** Are new high-confidence injection findings blocked?
+43. **Severity context:** Are confidence/reachability/exposure factored in when needed?
+44. **Unknown policy:** Are missing/invalid/unsupported results barred from becoming PASS?
+45. **Exit codes:** Are scan findings vs tool errors mapped accurately?
+46. **Report schema:** Are JSON/SARIF files validated and normalized?
+47. **Report identity:** Are SHA/job/ruleset/artifact origins verified?
+48. **Coverage:** Does the scanner actually cover the right repos/modules/languages?
+49. **Baseline:** Does existing debt carry owners/SLAs/stable fingerprints?
+50. **Reintroduced:** Are previously fixed findings that reappear blocked?
+51. **Suppression:** Are inline/new suppressions subject to review?
+52. **Exception:** Scoped, justified, approved, time-bound, and auditable?
+53. **Approval identity:** Never trusting self-declared PR comments/text?
+54. **Scanner outages:** Bounded retries and `INFRA_ERROR`/block paths?
+55. **Flaky jobs:** Root-caused/remediated, never hidden behind optional status?
+56. **Merge queue:** Do required tests run on the actual merge-group state?
+57. **Release validation:** Does policy apply to the exact trusted artifact digest?
+58. **Admission:** Does production block artifacts lacking sufficient evidence?
+59. **Secrets exposure:** Are logs/artifacts free of tokens/PII by default?
+60. **Security reports:** Are RBAC and retention enforced on snippets/findings?
+61. **Metrics:** Tracking coverage, new findings, backlog age, and triage time?
+62. **False positives:** Fed back into rule tests instead of disabling rules globally?
+63. **Developer UX:** Clear remediation steps and reasonable feedback loops?
+64. **Valid cases:** Do ordinary PRs PASS without overblocking?
+65. **Invariants:** Complete unit tests for the policy evaluator?
+66. **Integration:** Tested that actual required checks/branch protection cannot be bypassed?
+67. **Rollback:** Do policy/rule changes have owners, canarying, and audited rollbacks?
+68. **Incident:** Is there an escalation workflow when secrets/verified injections surface?
+69. **Runtime:** Do least privilege, logging/monitoring, and rollback remain intact?
+70. **Governance:** Is the gate reviewed regularly as code/toolchains evolve?
 
-### 42.1. Đánh dấu PASS dựa trên evidence
+### 42.1. Mark PASS based on evidence
 
-Không tick `SAST: PASS` chỉ vì script in “0 findings”; cần **tool completed, coverage, đúng SHA và report integrity**. Không tick `PR protected: PASS` chỉ vì file workflow có job tên `security_gate`; cần kiểm **repository rulesets/branch protection**.
+Do not check `SAST: PASS` just because a script printed "0 findings"; require **tool completion, coverage, matching SHA, and report integrity**. Do not check `PR protected: PASS` just because a workflow file defines a `security_gate` job; verify **repository rulesets/branch protection**.
 
-### 42.2. Mẫu mini code review comment
+### 42.2. Mini code review comment template
 
 ~~~text
 Observation:
@@ -1750,139 +1750,139 @@ Status:
   ACTION_REQUIRED; not a claim of exploitation.
 ~~~
 
-### 42.3. Báo cáo phải có phần scope còn thiếu
+### 42.3. Reports must state missing scope
 
-Nếu repo có Python + TypeScript + generated SQL builders nhưng SAST chỉ quét TypeScript, report cần nói rõ **Python/source generators không được bao phủ**, không ghi “Injection coverage: 100%” dựa trên số tools đã bật.
+If a repo has Python + TypeScript + generated SQL builders while SAST scans only TypeScript, the report must explicitly state **Python/source generators are uncovered**, never claiming "Injection coverage: 100%" based on active tool count.
 
-## 43. Câu hỏi tự đánh giá
+## 43. Self-assessment questions
 
-**Câu 1.** CI security gate khác security scanner ở điểm nào?
+**Question 1.** How does a CI security gate differ from a security scanner?
 
-**Trả lời:** Scanner tạo findings/evidence; gate dùng trusted policy và verified job results để ra quyết định PASS/BLOCK/REVIEW/INFRA_ERROR, được branch/deploy protection thực thi.
+**Answer:** Scanners emit findings/evidence; gates apply trusted policies and verified job outcomes to produce PASS/BLOCK/REVIEW/INFRA_ERROR decisions enforced by branch/deploy protection.
 
-**Câu 2.** Vì sao không cho scanner timeout trở thành zero findings?
+**Question 2.** Why never let a scanner timeout turn into zero findings?
 
-**Trả lời:** Không có scan evidence không tương đương clean code. Nếu nhận missing report như `[]`, attacker hoặc outage có thể làm gate mất tác dụng.
+**Answer:** Absence of scan evidence is not clean code. Accepting missing reports as `[]` allows attackers or outages to neutralize the gate.
 
-**Câu 3.** Gate nên dựa vào severity hay risk?
+**Question 3.** Should gates rely on severity or risk?
 
-**Trả lời:** Có thể dùng severity threshold nhưng phải xét source-to-sink, confidence, reachability, exposure và business impact; một số hard-block rules cần chặn độc lập severity khi evidence rõ.
+**Answer:** Severity thresholds can be used, yet must weigh source-to-sink, confidence, reachability, exposure, and business impact; some hard-block rules should block regardless of severity when evidence is clear.
 
-**Câu 4.** Vì sao chỉ quét added lines không đủ?
+**Question 4.** Why is scanning only added lines insufficient?
 
-**Trả lời:** Dataflow có thể qua unchanged code; một thay đổi ở helper hoặc sanitizer có thể tạo regression ở những sinks nằm ngoài diff.
+**Answer:** Dataflow from source to sink can traverse unchanged code; editing a helper or sanitizer can create regressions at sinks outside the diff.
 
-**Câu 5.** SQLi regression test tốt hơn so string response thế nào?
+**Question 5.** How is an SQLi regression test better than checking string responses?
 
-**Trả lời:** Query spy/integration test kiểm SQL text giữ cố định và untrusted value nằm trong bound parameter, đồng thời có thể kiểm tenant/data side effects.
+**Answer:** Query spies/integration tests verify SQL text remains fixed and untrusted values stay in bound parameters, while also testing tenant/data side effects.
 
-**Câu 6.** Parameterized SQL có thay authorization không?
+**Question 6.** Does parameterized SQL replace authorization?
 
-**Trả lời:** Không. Query có thể được parameterized nhưng thiếu tenant predicate/object-level permission.
+**Answer:** No. Queries can be parameterized yet still return another tenant's data if tenant predicates/object-level permissions are missing.
 
-**Câu 7.** NoSQL operator injection cần gate gì?
+**Question 7.** What gate does NoSQL operator injection require?
 
-**Trả lời:** Schema xác nhận scalar/enum, code build server-owned query AST, test operator-shaped inputs bị reject trước DB và tenant scope không bị user override.
+**Answer:** Schemas verifying scalars/enums, code constructing server-owned query ASTs, tests rejecting operator-shaped inputs before DB, and unspoofable tenant scoping.
 
-**Câu 8.** Có argument arrays thì còn rủi ro command injection không?
+**Question 8.** With argument arrays, does command injection risk still exist?
 
-**Trả lời:** Có thể có argument injection, option selection, unsafe paths và executable privileges; kiểm option grammar/`--` khi hỗ trợ, allowlist và sandbox.
+**Answer:** Argument injection, option selection, unsafe paths, and executable privileges can still exist; check option grammar/`--` where supported, allowlists, and sandboxes.
 
-**Câu 9.** SCA có thay SAST không?
+**Question 9.** Does SCA replace SAST?
 
-**Trả lời:** Không. SCA đánh giá dependencies/advisories, SAST kiểm code patterns/dataflow; chúng giải quyết các bề mặt khác nhau.
+**Answer:** No. SCA assesses dependencies/advisories while SAST checks code patterns/dataflow; they address different surfaces.
 
-**Câu 10.** Vì sao PR runner không được chứa production secrets?
+**Question 10.** Why must PR runners never hold production secrets?
 
-**Trả lời:** PR có thể chứa code/tests/install scripts do contributor kiểm soát và được thực thi. Kẻ tấn công có thể exfiltrate credentials dù app chưa merge.
+**Answer:** PRs can contain contributor-controlled code/tests/install scripts that execute. Attackers can exfiltrate credentials even before app code merges.
 
-**Câu 11.** OIDC có tự bảo vệ CI không?
+**Question 11.** Does OIDC protect CI automatically?
 
-**Trả lời:** Không. Cloud trust policy phải ràng buộc identity/ref/environment/audience đúng; PR không được assume production role.
+**Answer:** No. Cloud trust policies must constrain identity/ref/environment/audience properly; PRs must not assume production roles.
 
-**Câu 12.** Branch protection ảnh hưởng thế nào đến gate?
+**Question 12.** How does branch protection affect gates?
 
-**Trả lời:** Nếu final gate status không required, code có thể merge dù report đỏ. Phải kiểm ruleset, bypass permissions và actual merge SHA.
+**Answer:** If final gate status is not required, code can merge even with a red report. Verify rulesets, bypass permissions, and actual merge SHAs.
 
-**Câu 13.** Tại sao report cần source SHA?
+**Question 13.** Why do reports need source SHAs?
 
-**Trả lời:** Để không dùng scan evidence từ commit A cho commit B hoặc một merge-group commit khác.
+**Answer:** To prevent reusing scan evidence from commit A for commit B or a different merge-group commit.
 
-**Câu 14.** “Existing finding” có nghĩa được miễn sửa không?
+**Question 14.** Does "existing finding" mean exempt from fixing?
 
-**Trả lời:** Không. Baseline chỉ giúp phân biệt nợ cũ với regression mới; backlog cần SLA/owner, và release policy có thể chặn risk critical dù không mới.
+**Answer:** No. Baselines only separate old debt from new regressions; backlogs need SLAs/owners, and release policies may block critical risks even if not new.
 
-**Câu 15.** Exception hợp lệ cần những yếu tố gì?
+**Question 15.** What elements does a valid exception need?
 
-**Trả lời:** Fingerprint/rule/path scope, lý do và evidence, owner/phê duyệt độc lập, expiry, audit và nguồn policy được bảo vệ.
+**Answer:** Fingerprint/rule/path scope, rationale and evidence, independent owner/approval, expiry, audit trail, and a protected policy source.
 
-**Câu 16.** Một PR có được tự sửa exception list rồi PASS không?
+**Question 16.** Can a PR edit its own exception list and PASS?
 
-**Trả lời:** Không, nếu chưa qua protected policy workflow; người đưa rủi ro không được tự phê duyệt miễn trừ.
+**Answer:** No, unless approved through a protected policy workflow; the party introducing risk must not self-approve exemptions.
 
-**Câu 17.** SARIF level có tự tương đương severity của tổ chức không?
+**Question 17.** Do SARIF levels automatically equal organizational severity?
 
-**Trả lời:** Không. Cần normalized mapping theo tool/ruleset version và triage context.
+**Answer:** No. Normalized mapping per tool/ruleset version and triage context are needed.
 
-**Câu 18.** Vì sao SAST rule cần cả positive và negative fixtures?
+**Question 18.** Why do SAST rules need both positive and negative fixtures?
 
-**Trả lời:** Để đo khả năng bắt cases nguy hiểm và tránh false positives trong safe code, trước khi đưa rule thành hard block.
+**Answer:** To measure detection of dangerous cases and avoid false positives in safe code before promoting rules to hard blocks.
 
-**Câu 19.** DAST nên chạy ở đâu?
+**Question 19.** Where should DAST run?
 
-**Trả lời:** Trong test/staging thuộc phạm vi được phép, với synthetic data, bounded payloads/concurrency và no real side effects. Không tự gửi vào production.
+**Answer:** In authorized test/staging environments with synthetic data, bounded payloads/concurrency, and zero real side effects. Never fire into production unapproved.
 
-**Câu 20.** Một LLM model nói sẽ không gửi email đã đủ an toàn chưa?
+**Question 20.** Is an LLM saying it will not send an email safe enough?
 
-**Trả lời:** Không. Host tool gateway phải kiểm user intent, permissions, destination và approval; CI có thể test gateway deterministic với synthetic prompt-injection fixtures.
+**Answer:** No. The host tool gateway must enforce user intent, permissions, destinations, and approvals; CI can test the gateway deterministically with synthetic prompt-injection fixtures.
 
-**Câu 21.** Vì sao release image digest quan trọng?
+**Question 21.** Why do release image digests matter?
 
-**Trả lời:** Security scan/SBOM/provenance phải gắn đúng immutable artifact được deploy; tag mutable có thể trỏ bản khác.
+**Answer:** Security scans/SBOMs/provenance must bind to the exact immutable artifact deployed; mutable tags can point elsewhere.
 
-**Câu 22.** Điều gì cần quan sát khi scanner được nâng version?
+**Question 22.** What must be watched when upgrading scanner versions?
 
-**Trả lời:** Rule coverage, new findings, fingerprints, false positives, severity mapping, performance và policy version; canary trước hard block.
+**Answer:** Rule coverage, new findings, fingerprints, false positives, severity mappings, performance, and policy versions; canary before hard-blocking.
 
-**Câu 23.** Security gate có thay runtime defense không?
+**Question 23.** Do security gates replace runtime defenses?
 
-**Trả lời:** Không. Runtime least privilege, network/DB restrictions, monitoring/rollback và các APIs an toàn vẫn cần.
+**Answer:** No. Runtime least privilege, network/DB restrictions, monitoring/rollback, and safe APIs remain essential.
 
-**Câu 24.** Thế nào là gate PASS có ý nghĩa?
+**Question 24.** What makes a gate PASS meaningful?
 
-**Trả lời:** Required jobs thật sự hoàn thành theo đúng source SHA, scope/ruleset, reports đáng tin, findings/exception policy đạt, và final status được required merge/deploy mechanism enforce.
+**Answer:** Required jobs actually completed on the right source SHA, scope/ruleset, trustworthy reports, policy/exception rules met, and final status enforced by required merge/deploy controls.
 
-**Câu 25.** Khi CI scanner bị lỗi hạ tầng nên làm gì?
+**Question 25.** What should happen when CI scanners hit infrastructure errors?
 
-**Trả lời:** Báo INFRA_ERROR, retry có giới hạn và điều tra, không trả PASS. Nếu cần emergency process, đi qua exception/approval được quản lý và có thời hạn.
+**Answer:** Report `INFRA_ERROR`, perform bounded retries and investigate—never return PASS. Any emergency path must go through managed, time-bound exception/approval workflows.
 
-## 44. Bảng quyết định nhanh cho kỹ sư review PR
+## 44. Quick decision table for PR-reviewing engineers
 
-| Quan sát | Trạng thái đề xuất | Hành động chính |
+| Observation | Suggested status | Primary action |
 | --- | --- | --- |
-| SQL từ input nối chuỗi đến DB | BLOCK khi evidence đủ rõ | Parameterize, add regression tests. |
-| NoSQL filter nhận raw JSON object | BLOCK/REVIEW_REQUIRED | Typed DTO và server-owned query. |
-| New high-confidence hard-block finding | BLOCK | Fix hoặc risk process được phép. |
-| Scanner timeout, report missing | INFRA_ERROR | Retry bounded, investigate, no merge. |
-| Scanner chạy nhầm SHA | INFRA_ERROR | Rerun target commit. |
-| SAST warning ở comment/test fixture | TRIAGE | Verify reachability, scoped suppression nếu phù hợp. |
-| Dependency advisory mới | BLOCK/REVIEW theo policy | Reachability/upgrade/mitigation review. |
-| Secret trong PR | BLOCK | Revoke/rotate, scan history/logs. |
-| CI policy bị nới trong PR | SECURITY_REVIEW | Protected policy/code-owner approval. |
-| PR runner có production role | BLOCK | Isolate, least privilege, fix OIDC trust. |
-| Release digest khác scanned digest | BLOCK | Verify/rebuild/re-scan same artifact. |
-| Tool gateway không kiểm quyền | BLOCK | Add host authz, test fake-approval cases. |
-| Findings đã accepted nhưng expired | BLOCK/REVIEW | Reassess and approve new scoped record. |
-| Tất cả checks hợp lệ và không có risk chặn | PASS | Merge/release theo protected policy. |
+| String-concatenated SQL from input reaches DB | BLOCK when evidence is clear | Parameterize, add regression tests. |
+| NoSQL filter accepts raw JSON object | BLOCK/REVIEW_REQUIRED | Typed DTO and server-owned query. |
+| New high-confidence hard-block finding | BLOCK | Fix or approved risk process. |
+| Scanner timeout, missing report | INFRA_ERROR | Bounded retry, investigate, no merge. |
+| Scanner ran on wrong SHA | INFRA_ERROR | Rerun on target commit. |
+| SAST warning in comment/test fixture | TRIAGE | Verify reachability, scoped suppression if valid. |
+| New dependency advisory | BLOCK/REVIEW per policy | Review reachability/upgrade/mitigation. |
+| Secret in PR | BLOCK | Revoke/rotate, scan history/logs. |
+| CI policy relaxed in PR | SECURITY_REVIEW | Protected policy/code-owner approval. |
+| PR runner holds production role | BLOCK | Isolate, least privilege, fix OIDC trust. |
+| Release digest differs from scanned digest | BLOCK | Verify/rebuild/re-scan exact artifact. |
+| Tool gateway lacks authorization checks | BLOCK | Add host authz, test fake-approval cases. |
+| Accepted finding past expiry | BLOCK/REVIEW | Reassess and approve new scoped record. |
+| All checks valid and no blocking risks | PASS | Merge/release per protected policy. |
 
-**Lưu ý:** Các trạng thái trong bảng là ví dụ để thiết kế policy. `TRIAGE` và `SECURITY_REVIEW` có thể được ánh xạ vào `REVIEW_REQUIRED` trong gate implementation cụ thể. Không thay thế quy trình ra quyết định của tổ chức bằng bảng đơn lẻ.
+**Note:** Statuses in this table are policy-design examples. `TRIAGE` and `SECURITY_REVIEW` may map to `REVIEW_REQUIRED` in a concrete gate implementation. Do not substitute a single table for organizational decision processes.
 
-## 45. Ghi nhớ
+## 45. Takeaways
 
-**CI security gate** là một **điểm kiểm soát quyết định**, không chỉ là danh sách các scanner. Trong module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**, nó giúp đưa việc phòng chống **SQL/NoSQL, OS command, LDAP/XPath, SSTI/XSS, XML/JSON và LLM prompt injection** thành những điều kiện kiểm thử và review có thể enforce trước merge, release hoặc deploy.
+A **CI security gate** is an **enforceable decision checkpoint**, not merely a list of scanners. Within the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module, it turns defense against **SQL/NoSQL, OS command, LDAP/XPath, SSTI/XSS, XML/JSON, and LLM prompt injection** into enforceable testing and review criteria before merge, release, or deployment.
 
-Một gate đáng tin cần có **threat-model coverage, SAST/SCA/secrets/IaC/DAST/tests phù hợp, source SHA và report provenance, policy-as-code được bảo vệ, trạng thái PASS/BLOCK/INFRA_ERROR minh bạch, baseline và exceptions có governance, runner least privilege và branch/deployment protection thực sự có hiệu lực**. Những bản report lỗi hoặc scanner outage không được biến thành “0 findings”; scan đúng code nhưng deploy artifact khác cũng không phải bảo vệ có giá trị.
+A trustworthy gate requires **threat-model coverage, appropriate SAST/SCA/secrets/IaC/DAST/tests, source SHAs and report provenance, protected policy-as-code, transparent PASS/BLOCK/INFRA_ERROR states, governed baselines and exceptions, least-privilege runners, and genuinely enforced branch/deployment protection**. Corrupted reports or scanner outages must never become "0 findings"; scanning the right code while deploying a different artifact offers no meaningful protection either.
 
-**Quy trình bền vững:** xác định trust boundaries và protected actions → chọn controls theo injection surface → chạy scanner/tests trên commit/artifact đúng → kiểm coverage, report integrity và tool status → đối chiếu risk policy/approved exceptions → bắt gate vào required merge/deploy checks → cung cấp remediation feedback → audit, đo hiệu quả và chạy regression khi cập nhật rules/model/framework.
+**Sustainable workflow:** identify trust boundaries and protected actions → choose controls per injection surface → run scanners/tests on the exact commit/artifact → verify coverage, report integrity, and tool statuses → evaluate against risk policies/approved exceptions → enforce gate via required merge/deploy checks → give actionable remediation feedback → audit, measure effectiveness, and rerun regressions when rules/models/frameworks change.
 
-**Thông điệp cốt lõi:** Không để **dữ liệu chưa tin cậy trở thành cú pháp thực thi hoặc quyền điều khiển hệ thống**, và cũng không để **PR code/report/policy chưa tin cậy tự định nghĩa việc nó đã PASS security gate**. Hàng rào CI tốt phải bảo vệ **cả ứng dụng lẫn bản thân chuỗi công cụ ra quyết định**, đồng thời không ngừng cải thiện qua bằng chứng và kiểm thử.
+**Core message:** Never let **untrusted data become executable syntax or system control authority**, and never let **untrusted PR code/reports/policies self-declare that they PASSED the security gate**. A strong CI barrier protects **both the application and the decision-making toolchain itself**, continually improving through evidence and testing.

@@ -1,125 +1,125 @@
-# Đăng xuất liên kết cùng giới hạn của từng giao thức
+# Federated Logout and Protocol Limitations
 
-Người dùng bấm Đăng xuất trong một ứng dụng, quay lại trang đăng nhập rồi được đưa thẳng vào tài khoản mà không nhập mật khẩu. Điều này chưa đủ để kết luận thao tác đăng xuất hỏng. Phiên của ứng dụng có thể đã kết thúc, nhưng phiên Keycloak hoặc phiên ở nhà cung cấp danh tính bên ngoài vẫn còn và tạo một lần đăng nhập mới.
+A user clicks Log Out in an application, returns to the login page, and is immediately signed back into their account without entering a password. This is not enough to conclude that the logout action is broken. The application's session may have ended, yet the Keycloak session or the session at the external identity provider remains alive and creates a fresh login.
 
-Trong identity brokering, đăng xuất là quá trình phối hợp nhiều miền quản lý phiên. Keycloak vừa là nhà cung cấp danh tính cho ứng dụng, vừa là bên sử dụng danh tính từ upstream IdP. Mỗi chặng có giao thức, khả năng và trạng thái riêng.
+In identity brokering, logout is a process of coordinating multiple session management domains. Keycloak acts simultaneously as an identity provider to applications and as a consumer of identities from upstream IdPs. Each leg has its own protocol, capabilities, and state.
 
-Bài này trình bày cách xác định phạm vi đăng xuất, phân biệt cơ chế OIDC/SAML, cấu hình hai phía của broker và kiểm thử kết quả thực tế. Kiến thức áp dụng chung cho ứng dụng web, di động, API và hệ thống nhiều tenant, độc lập với ngôn ngữ lập trình hoặc framework.
+This lesson explains how to define logout scope, distinguish OIDC/SAML mechanisms, configure both sides of the broker, and test actual outcomes. Knowledge applies generally to web, mobile, API, and multi-tenant systems, independent of programming language or framework.
 
-## 1. Có bao nhiêu thứ cần kết thúc?
+## 1. How Many Things Must Be Terminated?
 
-Một lần đăng nhập qua broker có thể tạo ra các trạng thái sau:
+A single brokered login can create the following states:
 
-| Trạng thái | Ai quản lý? | Kết thúc bằng cách nào? |
+| State | Who Manages It? | How Is It Terminated? |
 |---|---|---|
-| Phiên ứng dụng | Ứng dụng hoặc backend của nó | Vô hiệu hóa session và xóa dữ liệu phía client phù hợp |
-| Phiên SSO Keycloak | Keycloak | Logout hoặc thao tác quản trị phiên được hỗ trợ |
-| Phiên upstream IdP | Nhà cung cấp danh tính ngoài | Cơ chế logout mà IdP đó hỗ trợ |
-| Access token đã phát hành | Token nằm ở client; API kiểm tra | Hết hạn hoặc cơ chế kiểm tra/thu hồi có hiệu lực tại API |
-| Refresh token thông thường | Client và phiên tương ứng tại Keycloak | Xử lý theo trạng thái phiên và chính sách token |
-| Offline session/token nếu có | Client và Keycloak theo chính sách offline | Cơ chế quản trị/thu hồi offline được xác định riêng |
-| Token upstream được lưu nếu có | Keycloak hoặc thành phần được phép lưu | Thu hồi/xóa theo chính sách và khả năng phía upstream |
+| Application session | Application or its backend | Invalidate session and clear appropriate client-side data |
+| Keycloak SSO session | Keycloak | Logout or supported session administration operations |
+| Upstream IdP session | External identity provider | Logout mechanism supported by that IdP |
+| Issued access tokens | Token held by client; validated by API | Expiration or effective inspection/revocation mechanisms at API |
+| Standard refresh tokens | Client and corresponding session in Keycloak | Handled per session state and token policy |
+| Offline sessions/tokens if any | Client and Keycloak per offline policy | Separately defined offline governance/revocation mechanism |
+| Stored upstream tokens if any | Keycloak or authorized storage component | Revoked/purged per policy and upstream capabilities |
 
-Một cookie chỉ là phương tiện tham chiếu hoặc mang dữ liệu phiên. Xóa cookie ứng dụng không tự xóa phiên của IdP trên một tên miền khác. Ngược lại, vô hiệu hóa phiên phía máy chủ có thể làm cookie còn trong trình duyệt trở nên vô dụng dù cookie chưa bị xóa vật lý.
+A cookie is merely a reference carrier or session data container. Clearing an application cookie does not automatically clear an IdP session on another domain. Conversely, invalidating a server-side session can render a cookie still sitting in the browser useless even before the cookie is physically deleted.
 
-**Đăng xuất liên kết**, hay federated logout, là nỗ lực truyền việc kết thúc phiên qua các bên tham gia đã được cấu hình. Nó không tự bảo đảm mọi thiết bị, mọi token và mọi hệ thống ngoài đều mất quyền ngay tức thì.
+**Federated logout** is the effort to propagate session termination across configured participants. It does not automatically guarantee that every device, every token, and every external system loses access instantaneously.
 
-## 2. Viết yêu cầu phạm vi trước khi cấu hình
+## 2. Write Scope Requirements Before Configuring
 
-Cần quyết định nút Đăng xuất của sản phẩm có nghĩa gì:
+Decide what the product's Log Out button means:
 
-- Chỉ thoát ứng dụng hiện tại.
-- Thoát phiên SSO Keycloak đang dùng và các client liên quan được hỗ trợ.
-- Cố gắng thoát cả upstream IdP để hạn chế đăng nhập lại tự động.
-- Thu hồi nhiều phiên hoặc toàn bộ phiên người dùng theo một thao tác quản trị riêng.
-- Thu hồi thêm quyền offline hoặc các ủy quyền dài hạn khi chính sách yêu cầu.
+- Exit only the current application.
+- Exit the active Keycloak SSO session and supported related clients.
+- Attempt to exit the upstream IdP as well to limit automatic re-login.
+- Revoke multiple sessions or all user sessions via a dedicated administrative action.
+- Also revoke offline grants or long-lived authorizations when policy requires.
 
-Những yêu cầu này không tương đương. Một nhân viên thoát cổng học tập có thể không muốn thoát toàn bộ hệ thống danh tính doanh nghiệp đang dùng cho email và công việc khác. Ngược lại, trên máy dùng chung, chỉ xóa phiên ứng dụng có thể không đáp ứng kỳ vọng riêng tư.
+These requirements are not equivalent. An employee exiting the learning portal might not want to exit the entire corporate identity system used for email and other work. Conversely, on a shared kiosk, clearing only the application session may fail privacy expectations.
 
-Hợp đồng sản phẩm nên mô tả kết quả có thể kiểm chứng. Chẳng hạn: “Kết thúc phiên ứng dụng và phiên Keycloak hiện tại; yêu cầu đăng xuất IdP doanh nghiệp nếu nhà cung cấp hỗ trợ.” Tránh thông báo “Đã thoát khỏi tất cả hệ thống” nếu chưa có bằng chứng và khả năng bảo đảm phạm vi đó.
+The product contract should describe verifiable outcomes. For example: "Terminates the application session and current Keycloak session; requests corporate IdP logout if supported by the provider." Avoid claiming "Logged out of all systems" without evidence and capability to guarantee that scope.
 
-## 3. Keycloak có hai hướng phối hợp logout
+## 3. Keycloak Has Two Logout Coordination Directions
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng A] <-->|Quan hệ phía client| K[Keycloak broker]
-    B[Ứng dụng B] <-->|Quan hệ phía client| K
-    K <-->|Quan hệ phía provider| I[Upstream IdP]
+    A[Application A] <-->|Client-side relationship| K[Keycloak broker]
+    B[Application B] <-->|Client-side relationship| K
+    K <-->|Provider-side relationship| I[Upstream IdP]
 ```
 
-Trong OIDC, Keycloak là OP đối với ứng dụng, nhưng là RP đối với upstream. Trong SAML, Keycloak là IdP đối với client SAML, nhưng là SP khi kết nối lên IdP SAML ngoài.
+In OIDC, Keycloak is the OP to applications, yet the RP to upstream. In SAML, Keycloak is the IdP to SAML clients, yet the SP when connecting to an external SAML IdP.
 
-Một sự kiện đăng xuất có thể xuất phát từ ứng dụng, Keycloak, upstream hoặc quản trị viên. Đường truyền và phạm vi phụ thuộc nơi khởi tạo, thông tin phiên còn có và cơ chế đã đăng ký ở từng chặng.
+A logout event can originate from an application, Keycloak, upstream, or an administrator. Propagation path and scope depend on where it starts, available session identifiers, and mechanisms registered on each leg.
 
-| Nguồn khởi tạo | Điều cần kiểm chứng |
+| Originator | What Needs Verification |
 |---|---|
-| Người dùng bấm logout ở ứng dụng A | Phiên A, phiên Keycloak, ứng dụng B và upstream thay đổi thế nào? |
-| Người dùng logout tại Keycloak | Các client gắn với phiên có nhận và xử lý thông báo không? |
-| Người dùng logout tại upstream | Upstream có gửi thông báo để Keycloak biết không? |
-| Quản trị viên kết thúc phiên Keycloak | Có thể truyền logout tới các client khi không có trình duyệt của nạn nhân không? |
-| Ứng dụng chỉ xóa phiên cục bộ | Khi đăng nhập lại, SSO ở lớp khác có tạo phiên mới ngay không? |
+| User clicks logout in Application A | How do A's session, Keycloak, Application B, and upstream change? |
+| User logs out at Keycloak | Do clients attached to the session receive and process notifications? |
+| User logs out at upstream | Does upstream notify Keycloak? |
+| Administrator terminates Keycloak session | Can logout propagate to clients without the target user's browser? |
+| Application deletes only local session | On re-login, does SSO at another layer immediately mint a new session? |
 
-Không giả định hỗ trợ một chiều sẽ tự tạo hỗ trợ chiều ngược lại. Keycloak gọi được logout lên upstream không chứng minh upstream biết gọi về Keycloak khi người dùng logout từ cổng của nó.
+Do not assume one-way support automatically creates reverse-direction support. Keycloak being able to send logout upstream does not prove upstream knows how to notify Keycloak when a user logs out from the upstream portal.
 
-## 4. OIDC RP-Initiated Logout: bên sử dụng yêu cầu OP đăng xuất
+## 4. OIDC RP-Initiated Logout: Relying Party Requests OP Logout
 
-Ứng dụng OIDC có thể đưa trình duyệt tới logout endpoint của Keycloak. Endpoint nên được lấy từ metadata `end_session_endpoint` hoặc cấu hình được xác minh, thay vì suy từ một URL không tin cậy.
+An OIDC application can send the browser to Keycloak's logout endpoint. The endpoint should come from `end_session_endpoint` metadata or verified configuration, rather than guessing from an untrusted URL.
 
-Các tham số thường gặp:
+Common parameters:
 
-| Tham số | Mục đích |
+| Parameter | Purpose |
 |---|---|
-| `id_token_hint` | Gợi ý về phiên/người dùng bằng ID token do OP tương ứng đã phát hành cho RP |
-| `client_id` | Xác định client trong những trường hợp được hỗ trợ |
-| `post_logout_redirect_uri` | Đích quay về đã được đăng ký và chấp nhận |
-| `state` | Tương quan request logout với lượt quay về |
+| `id_token_hint` | Hints the session/user via an ID token issued by the corresponding OP to the RP |
+| `client_id` | Identifies the client in supported scenarios |
+| `post_logout_redirect_uri` | Registered and accepted return destination |
+| `state` | Correlates logout request with return callback |
 
-Các ý nghĩa và yêu cầu kiểm tra được quy định trong [OpenID Connect RP-Initiated Logout 1.0](https://openid.net/specs/openid-connect-rpinitiated-1_0.html).
+Meanings and validation requirements are specified in [OpenID Connect RP-Initiated Logout 1.0](https://openid.net/specs/openid-connect-rpinitiated-1_0.html).
 
-Ví dụ minh họa, giá trị bí mật đã được thay bằng placeholder:
+Illustrative example with sensitive values replaced by placeholders:
 
 ```text
 https://sso.example.org/realms/workforce/protocol/openid-connect/logout
-  ?id_token_hint=<ID_TOKEN_DO_KEYCLOAK_PHAT_HANH>
+  ?id_token_hint=<ID_TOKEN_ISSUED_BY_KEYCLOAK>
   &post_logout_redirect_uri=https%3A%2F%2Flearn.example.org%2Fsigned-out
-  &state=<GIA_TRI_TUONG_QUAN>
+  &state=<CORRELATION_VALUE>
 ```
 
-Các dòng chỉ để dễ đọc; URL thực tế phải được mã hóa đúng. Không chép token thật vào tài liệu hoặc log.
+Line breaks are for readability; real URLs must be properly encoded. Never copy real tokens into documentation or logs.
 
-### Những điểm dễ nhầm
+### Common Pitfalls
 
-- `id_token_hint` của ứng dụng gửi tới Keycloak phải thuộc quan hệ Keycloak–ứng dụng. Token do upstream phát hành cho client broker là một ngữ cảnh khác.
-- `post_logout_redirect_uri` không được chấp nhận tùy ý. Cấu hình chính xác các đích được phép, không dùng một `return_to` bất kỳ để chuyển hướng sau logout.
-- Login redirect URI và post-logout redirect URI phục vụ hai mục đích khác nhau; không giả định đăng ký một cái tự đăng ký cái còn lại.
-- Tùy hint, phiên và cấu hình, Keycloak có thể hiển thị xác nhận. Không tự bỏ bước xác nhận bằng cách gọi một endpoint khác không đúng hợp đồng.
+- `id_token_hint` sent by the application to Keycloak must belong to the Keycloak–application relationship. A token issued by upstream to the broker client belongs to a different context.
+- `post_logout_redirect_uri` must not be accepted arbitrarily. Configure exact allowed destinations; never use an arbitrary `return_to` parameter to redirect post-logout.
+- Login redirect URIs and post-logout redirect URIs serve two different purposes; do not assume registering one automatically registers the other.
+- Depending on hints, sessions, and config, Keycloak may show a confirmation prompt. Do not bypass confirmation by calling an off-contract endpoint.
 
-Ứng dụng cần phối hợp vô hiệu hóa phiên cục bộ với việc khởi tạo logout phía OP. Nếu xóa mọi dữ liệu trước khi chuẩn bị request, ứng dụng có thể làm mất thông tin cần cho logout; nếu chỉ chờ thông báo từ xa mà không dọn phiên cục bộ, lỗi truyền thông có thể để phiên ứng dụng còn sống. Thiết kế thứ tự và xử lý lỗi phải phù hợp với kiến trúc thực tế.
+Applications must coordinate local session invalidation with initiating OP logout. Clearing all data before preparing the request can discard info needed for logout; waiting solely for remote notifications without clearing local sessions can leave application sessions alive upon communication failures. Sequencing and error handling must match actual architecture.
 
-## 5. OIDC Front-Channel Logout: thông báo qua trình duyệt
+## 5. OIDC Front-Channel Logout: Browser-Based Notifications
 
-OP có thể thông báo các RP đăng xuất thông qua trình duyệt, thường bằng cách tải URL logout của client trong iframe. Client cần biết ánh xạ thông tin như issuer và session ID với phiên cục bộ nào.
+An OP can notify RPs to log out via the browser, typically by loading client logout URLs inside iframes. Clients must know how to map details like issuer and session ID to a local session.
 
-Ưu điểm là không cần một kênh gọi backend tương tự back-channel. Nhưng kết quả phụ thuộc trình duyệt có thực hiện đầy đủ những request cần thiết hay không.
+The advantage is not needing a backend callback channel like back-channel logout. Yet results depend on whether the browser finishes all required requests.
 
-Các giới hạn quan trọng:
+Important limitations:
 
-- Người dùng đóng tab hoặc rời trang trước khi quá trình hoàn tất.
-- CSP hoặc chính sách nhúng nội dung chặn iframe.
-- Cơ chế riêng tư chặn cookie hay storage trong ngữ cảnh bên thứ ba.
-- Client không nhận diện được phiên hoặc chỉ xóa giao diện mà chưa vô hiệu hóa phiên server.
+- User closes the tab or navigates away before completion.
+- CSP or embedding policies block iframes.
+- Privacy protections block cookies or storage in third-party contexts.
+- Client fails to recognize the session or only clears UI state without invalidating server sessions.
 
-Đặc tả nêu rõ hạn chế truy cập trạng thái RP khi trình duyệt chặn nội dung bên thứ ba tại [OpenID Connect Front-Channel Logout 1.0](https://openid.net/specs/openid-connect-frontchannel-1_0.html#UserAgents).
+The specification notes RP state access limitations when browsers block third-party content in [OpenID Connect Front-Channel Logout 1.0](https://openid.net/specs/openid-connect-frontchannel-1_0.html#UserAgents).
 
-Không giải quyết bằng cách mở rộng tùy tiện CSP hoặc tắt toàn bộ bảo vệ cookie. Cần chọn cơ chế phù hợp, cấu hình chính xác và kiểm thử trên các trình duyệt mà sản phẩm hỗ trợ.
+Do not fix this by loosely relaxing CSP or disabling all cookie protections. Select appropriate mechanisms, configure precisely, and test across supported browsers.
 
-Một thao tác logout do quản trị viên thực hiện từ máy khác cũng không có sẵn trình duyệt của người dùng để tải các iframe đó. Đây là lý do cần xem xét kênh server-to-server khi ứng dụng hỗ trợ.
+An admin-triggered logout from another machine also lacks the user's browser to load those iframes. This is why server-to-server channels must be evaluated when applications support them.
 
-## 6. OIDC Back-Channel Logout: thông báo có kiểm chứng tới server
+## 6. OIDC Back-Channel Logout: Verified Server Notifications
 
-Trong cơ chế chuẩn này, OP gửi HTTP POST tới back-channel logout URI đã đăng ký của RP, chứa `logout_token`. RP kiểm tra token rồi vô hiệu hóa phiên cục bộ tương ứng, không cần dựa vào cookie trình duyệt đang được gửi trong request đó.
+In this standard mechanism, the OP sends an HTTP POST to the RP's registered back-channel logout URI containing a `logout_token`. The RP validates the token and invalidates the corresponding local session without relying on browser cookies in that request.
 
-Ví dụ hình thức request đã lược bỏ token:
+Illustrative request format with token omitted:
 
 ```http
 POST /oidc/backchannel-logout HTTP/1.1
@@ -129,182 +129,182 @@ Content-Type: application/x-www-form-urlencoded
 logout_token=<SIGNED_LOGOUT_TOKEN>
 ```
 
-Đây là endpoint minh họa của ứng dụng, không phải URL mặc định mà mọi ứng dụng hoặc Keycloak đều dùng.
+This is an illustrative application endpoint, not a default URL used by every application or Keycloak.
 
-### Kiểm tra đúng loại token và đúng phiên
+### Verify the Right Token Type and Session
 
-Việc kiểm tra bao gồm chữ ký và thuật toán được phép, issuer, audience, thời điểm cùng nội dung sự kiện logout; token phải xác định subject, session hoặc cả hai theo hợp đồng. Không chấp nhận token không ký, không coi access token hoặc ID token bất kỳ là logout token.
+Validation includes signature and permitted algorithms, issuer, audience, timestamps, and logout event payload; the token must identify subject, session, or both per contract. Reject unsigned tokens; never accept arbitrary access tokens or ID tokens as logout tokens.
 
-Sau khi token hợp lệ, RP ánh xạ theo ngữ cảnh issuer và các định danh phiên/người dùng có trong thông báo. Phiên đã bị kết thúc từ trước cần được xử lý nhất quán, tránh biến request lặp lại thành lỗi làm hỏng quy trình.
+Once valid, the RP maps by issuer context and session/user identifiers in the notification. Already-ended sessions must be handled idempotently so repeated requests do not break the workflow with errors.
 
-Chi tiết hợp đồng được mô tả trong [OpenID Connect Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0-final.html#Validation).
+Contract details are described in [OpenID Connect Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0-final.html#Validation).
 
-Một `sid` chỉ có ý nghĩa trong ngữ cảnh nhà phát hành. Không dùng chuỗi `sid` từ upstream làm khóa trực tiếp cho mọi phiên downstream. Không dùng email để chọn phiên cần xóa nếu hợp đồng giao thức đã cung cấp định danh đáng tin cậy hơn.
+A `sid` is only meaningful within its issuer's context. Never use an upstream `sid` string as a direct key across all downstream sessions. Never use email to pick sessions for deletion when the protocol contract provides more reliable identifiers.
 
-### Server phải vô hiệu hóa trạng thái có hiệu lực
+### Servers Must Invalidate Effective State
 
-Trả HTTP thành công chưa chứng minh logout đúng. Handler cần tác động vào session store mà các instance ứng dụng đang dùng. Nếu chỉ xóa bộ nhớ của instance nhận request, các instance khác có thể vẫn phục vụ phiên.
+Returning HTTP success does not prove logout worked. The handler must affect the session store shared by application instances. Clearing only in-memory state on the receiving instance leaves other instances continuing to serve the session.
 
-Back-channel không xóa trực tiếp mọi cookie hoặc token trong từng tab trình duyệt. Nó làm phiên mà backend kiểm soát không còn hợp lệ. Với frontend giữ token tự chứa, cần đánh giá riêng cách API từ chối truy cập và thời hạn token.
+Back-channel logout does not directly delete every cookie or token across browser tabs. It invalidates the session controlled by the backend. Where frontends hold self-contained tokens, separately evaluate how APIs reject access and how long tokens live.
 
-Kênh này tránh một số phụ thuộc trình duyệt, nhưng vẫn có thể lỗi do DNS, TLS, firewall, timeout, handler hoặc ánh xạ phiên. Cần cơ chế giám sát và chính sách xử lý request lặp lại phù hợp, không coi đây là giao dịch phân tán bảo đảm thành công tuyệt đối.
+This channel avoids some browser dependencies, yet can still fail due to DNS, TLS, firewalls, timeouts, handlers, or session mapping bugs. Implement monitoring and idempotent retry handling rather than treating it as a guaranteed atomic distributed transaction.
 
-## 7. Cấu hình client và provider trong Keycloak là hai việc khác nhau
+## 7. Client and Provider Configuration in Keycloak Are Separate Tasks
 
-### Phía ứng dụng downstream
+### Downstream Application Side
 
-Trong cấu hình client OIDC, cần đối chiếu các lựa chọn front-channel, front-channel URL hoặc back-channel URL và những tùy chọn thông tin phiên tương ứng. Ứng dụng phải thực sự triển khai cơ chế nhận được cấu hình, không chỉ điền một URL trả trang chủ.
+In OIDC client settings, review front-channel options, front-channel URLs or back-channel URLs, and corresponding session-info options. Applications must actually implement the configured receiver, not merely point a URL at a homepage.
 
-Tài liệu Keycloak mô tả những lựa chọn này tại [Server Administration Guide: OIDC logout](https://www.keycloak.org/docs/latest/server_admin/index.html#_oidc-logout).
+Keycloak documents these options in [Server Administration Guide: OIDC logout](https://www.keycloak.org/docs/latest/server_admin/index.html#_oidc-logout).
 
-Một ứng dụng không hỗ trợ nhận logout có thể vẫn dựa vào phiên ngắn hoặc kết quả refresh, nhưng mức bảo đảm khác với thông báo logout được xử lý tức thời. Yêu cầu sản phẩm phải phản ánh khác biệt đó.
+An application lacking logout receiver support may rely on short sessions or refresh outcomes, though its assurance differs from immediate logout notifications. Product requirements must reflect that distinction.
 
-### Phía upstream IdP
+### Upstream IdP Side
 
-Trong Identity Providers, các trường như Logout URL và Backchannel Logout mô tả cách Keycloak làm việc với provider ngoài. Xem [OpenID Connect identity providers](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/oidc.adoc).
+Under Identity Providers, fields such as Logout URL and Backchannel Logout govern how Keycloak interacts with external providers. See [OpenID Connect identity providers](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/oidc.adoc).
 
-Điểm cần đặc biệt chú ý: lựa chọn có tên **Backchannel Logout** ở provider không đồng nghĩa với **Backchannel logout URL** ở client, cũng không tự chứng minh cả hai chiều đã triển khai OIDC Back-Channel Logout theo cùng một hợp đồng.
+Pay close attention: an option labeled **Backchannel Logout** on a provider is not identical to **Backchannel logout URL** on a client, nor does it prove both directions implement OIDC Back-Channel Logout under the same contract.
 
-| Vị trí cấu hình | Hướng cần hiểu |
+| Config Location | Direction to Understand |
 |---|---|
-| Logout settings của client | Keycloak thông báo ứng dụng downstream hoặc xử lý yêu cầu từ client |
-| Logout settings của IdP | Keycloak yêu cầu hoặc phối hợp đăng xuất với upstream |
-| Đăng ký client broker ở upstream | Upstream biết callback/endpoint nào để thông báo về Keycloak nếu hỗ trợ |
+| Client logout settings | Keycloak notifies downstream applications or handles client requests |
+| IdP logout settings | Keycloak requests or coordinates logout with upstream |
+| Broker client registration upstream | Upstream knows which callback/endpoint notifies Keycloak if supported |
 
-Một lời gọi logout từ backend lên upstream có thể không có cookie của trình duyệt. Nếu IdP yêu cầu browser context hoặc có hợp đồng khác, bật một công tắc sẽ không tự làm phiên upstream kết thúc. Phải kiểm chứng provider thực sự hỗ trợ request được gửi.
+A backend logout call to upstream may carry no browser cookies. If the IdP requires browser context or follows a different contract, flipping a switch will not terminate the upstream session. Verify the provider actually supports the sent request.
 
-Đối với chiều upstream thông báo logout về Keycloak, cần cấu hình đúng endpoint nhận, client broker, issuer, khóa và thông tin phiên theo tài liệu phiên bản. Không nhầm callback đăng nhập với endpoint nhận thông báo logout.
+For the direction where upstream notifies Keycloak of logout, configure the exact receiver endpoint, broker client, issuer, keys, and session details per version documentation. Never confuse the login callback with the logout notification endpoint.
 
-### Không giả định thứ tự truyền thông báo
+### Do Not Assume Notification Ordering
 
-Tùy phiên bản, cấu hình và cơ chế provider, Keycloak có thể cần nhiều chặng trước khi hoàn tất. Không suy từ sơ đồ khái niệm rằng mọi client downstream chắc chắn đã nhận thông báo trước một lần chuyển hướng lên upstream.
+Depending on version, configuration, and provider mechanics, Keycloak may execute multiple hops before finishing. Do not infer from a conceptual diagram that every downstream client definitely received notification prior to an upstream redirect.
 
-Cần thử đóng tab giữa quá trình, upstream không trả về và client downstream không truy cập được. Những thử nghiệm đó xác định nơi nào còn trạng thái, thay vì chỉ quan sát URL cuối cùng.
+Test closing tabs mid-sequence, unresponsive upstreams, and unreachable downstream clients. Such tests reveal where state persists instead of looking solely at the final URL.
 
-## 8. SAML Single Logout và các giới hạn thực tế
+## 8. SAML Single Logout and Practical Limitations
 
-SAML có Single Logout Protocol, sử dụng `LogoutRequest` và `LogoutResponse`. Thông điệp cần xác định bên gửi, người dùng và phiên liên quan, đồng thời được xác thực và bảo vệ tính toàn vẹn theo cấu hình/binding.
+SAML defines the Single Logout Protocol using `LogoutRequest` and `LogoutResponse`. Messages must identify sender, user, and relevant session while being authenticated and integrity-protected per configuration/binding.
 
-`NameID` và `SessionIndex` có vai trò quan trọng để nối yêu cầu logout với phiên đã xác thực. Endpoint và binding được công bố qua metadata như `SingleLogoutService`. Xem [OASIS SAML Profiles: Single Logout Profile](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf).
+`NameID` and `SessionIndex` play vital roles in matching logout requests to authenticated sessions. Endpoints and bindings are published via metadata such as `SingleLogoutService`. See [OASIS SAML Profiles: Single Logout Profile](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf).
 
-Ví dụ mô tả nội dung, không phải một thông điệp đầy đủ đã ký để gửi thật:
+Illustrative content description, not a complete signed message for actual transmission:
 
 ```text
 LogoutRequest:
-  Issuer: entity ID của bên khởi tạo
-  Principal: NameID phù hợp với lần xác thực trước đó
-  SessionIndex: chỉ mục phiên mà hai bên đã thiết lập
-  Destination: endpoint Single Logout phù hợp
-  ID và thời điểm: dùng cho kiểm tra/tương quan theo giao thức
-  Bảo vệ thông điệp: chữ ký hoặc cơ chế binding được chấp nhận
+  Issuer: entity ID of initiating party
+  Principal: NameID matching prior authentication
+  SessionIndex: session index established by both parties
+  Destination: appropriate Single Logout endpoint
+  ID and timestamps: used for protocol validation/correlation
+  Message protection: signature or accepted binding mechanism
 ```
 
-### Binding và chữ ký phải phù hợp
+### Bindings and Signatures Must Align
 
-SAML SLO có thể dùng các binding khác nhau, nhưng hai bên phải hỗ trợ cùng lựa chọn cho từng chặng. Việc đăng nhập SAML bằng một binding thành công không chứng minh mọi binding logout đều đã được cấu hình.
+SAML SLO can use different bindings, yet both sides must support the same choice on each leg. Logging in with SAML over one binding does not prove all logout bindings are configured.
 
-Chữ ký đối với HTTP Redirect và HTTP POST có cách xử lý khác nhau. Không vô hiệu hóa kiểm tra chữ ký khi một bên gửi sai định dạng hoặc sử dụng chứng chỉ không còn khớp. Cần đối chiếu metadata, entity ID, endpoint và kế hoạch thay khóa.
+Signatures behave differently for HTTP Redirect versus HTTP POST. Never disable signature verification when one side sends the wrong format or uses a mismatched certificate. Cross-check metadata, entity IDs, endpoints, and key rotation plans.
 
-Các trường provider SAML của Keycloak được mô tả tại [SAML identity providers](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/saml.adoc).
+Keycloak's SAML provider fields are described in [SAML identity providers](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/saml.adoc).
 
-### Giới hạn của Single Logout
+### Limitations of Single Logout
 
-SAML có tên Single Logout nhưng vẫn phụ thuộc khả năng từng participant. Một ứng dụng không có SLO, endpoint không tới được, mất thông tin phiên hoặc phản hồi lỗi có thể làm quá trình chỉ hoàn tất một phần.
+SAML calls it Single Logout, yet it still depends on each participant's capabilities. An application lacking SLO, unreachable endpoints, missing session identifiers, or error responses can leave the process only partially completed.
 
-Trong đường qua trình duyệt, đóng tab hoặc không đi hết chuỗi request/response cũng có thể ảnh hưởng. Trong đường back-channel được hỗ trợ, vẫn có lỗi mạng và xử lý server.
+On browser-mediated paths, closing a tab or failing to finish the request/response chain also disrupts completion. On supported back-channel paths, network and server errors still occur.
 
-Không kết luận rằng “dùng SAML thì logout toàn cục tốt hơn mặc định”. Cần kiểm chứng chính các binding, thông tin phiên và sản phẩm đang kết nối.
+Never conclude that "using SAML gives better global logout by default." Verify exact bindings, session identifiers, and connected products.
 
-## 9. Chuỗi trộn OIDC và SAML không có một session ID chung
+## 9. Mixed OIDC and SAML Chains Lack One Shared Session ID
 
-Ví dụ:
+Example:
 
 ```text
-Ứng dụng OIDC A ─┐
-                ├─ Keycloak ─ IdP SAML doanh nghiệp
-Ứng dụng SAML B ─┘
+OIDC Application A ─┐
+                    ├─ Keycloak ─ Enterprise SAML IdP
+SAML Application B ─┘
 ```
 
-Keycloak cần duy trì tương quan giữa phiên nội bộ và các quan hệ ngoài. `sid` phía OIDC, `SessionIndex` phía SAML và session cookie ứng dụng là các định danh khác nhau, có phạm vi khác nhau.
+Keycloak must maintain correlation between internal sessions and external relationships. OIDC `sid`, SAML `SessionIndex`, and application session cookies are separate identifiers with distinct scopes.
 
-Brokering có thể kết nối các chặng giao thức, nhưng khả năng tổng thể bị giới hạn bởi từng mắt xích. Nếu A nhận back-channel logout còn B không có handler SLO phù hợp, không thể suy B đã kết thúc chỉ vì A đã thoát.
+Brokering bridges protocol legs, yet overall capability is constrained by every link in the chain. If A supports back-channel logout while B lacks an SLO handler, do not infer B ended merely because A exited.
 
-Khi upstream SAML khởi tạo logout, cần kiểm chứng Keycloak nhận ra đúng phiên và truyền tác động tới client OIDC theo cấu hình. Khi client OIDC khởi tạo, cần kiểm chứng chặng SAML lên upstream. Hai bài thử không thay thế nhau.
+When upstream SAML initiates logout, test that Keycloak identifies the exact session and propagates to OIDC clients per config. When an OIDC client initiates, test the SAML leg up to upstream. Neither test substitutes for the other.
 
-## 10. Logout không đồng nghĩa access token tự mất hiệu lực ở mọi API
+## 10. Logout Does Not Automatically Invalidate Access Tokens Everywhere
 
-Một API chỉ kiểm tra chữ ký, issuer, audience và thời hạn của JWT có thể tiếp tục chấp nhận access token còn hạn sau khi phiên SSO đã bị kết thúc. Xóa phiên không làm chữ ký của token cũ biến mất.
+An API validating only JWT signatures, issuer, audience, and expiration can keep accepting unexpired access tokens after an SSO session ends. Deleting a session does not erase an old token's signature.
 
-Ví dụ chính sách minh họa:
+Illustrative policy example:
 
 ```text
-10:00:00  Access token được phát hành, hết hạn sau 5 phút.
-10:01:00  Người dùng logout, phiên Keycloak bị kết thúc.
-10:02:00  API chỉ xác minh JWT cục bộ vẫn có thể chấp nhận token cũ.
-10:05:00  Token đạt thời hạn, API phải từ chối theo kiểm tra thời gian.
+10:00:00  Access token issued, expires in 5 minutes.
+10:01:00  User logs out; Keycloak session terminates.
+10:02:00  API validating JWTs locally may still accept the old token.
+10:05:00  Token reaches expiration; API must reject per time check.
 ```
 
-Nếu hệ thống yêu cầu thu hồi nhanh hơn, cần thiết kế cơ chế có hiệu lực ở nơi quyết định truy cập: kiểm tra trạng thái được hỗ trợ, xử lý sự kiện vô hiệu hóa phiên, denylist hoặc chính sách token phù hợp. Mỗi lựa chọn có chi phí, khả năng cache và độ trễ; phải kiểm chứng hành vi thực tế thay vì mặc định một nhãn “revocation” giải quyết tất cả.
+If faster revocation is required, design enforcement at access decision points: supported status checks, session invalidation event handling, denylists, or suitable token policies. Each choice carries cost, caching, and latency trade-offs; verify actual behavior rather than assuming a "revocation" label solves everything.
 
-Refresh token thông thường gắn với phiên đã kết thúc cần được xử lý theo chính sách Keycloak, nhưng không nhầm với offline access. Offline token có thể tiếp tục dùng sau logout thông thường và chịu chính sách offline riêng; không có nghĩa nó tồn tại vĩnh viễn. Xem [Server Administration Guide: Offline access](https://www.keycloak.org/docs/latest/server_admin/index.html#offline-access).
+Standard refresh tokens tied to an ended session must follow Keycloak's session policy, without being confused with offline access. Offline tokens can keep working after normal logout under separate offline policies; that does not mean they live forever. See [Server Administration Guide: Offline access](https://www.keycloak.org/docs/latest/server_admin/index.html#offline-access).
 
-Nếu yêu cầu là xử lý lộ tài khoản hoặc người rời tổ chức, phạm vi có thể rộng hơn nút logout thông thường: nhiều phiên, offline grants, token upstream, quyền ứng dụng và credential cần được xem xét theo quy trình riêng.
+When handling account compromise or offboarding, scope extends beyond a standard logout button: multiple sessions, offline grants, upstream tokens, app permissions, and credentials require dedicated workflows.
 
-## 11. Thiết kế hành vi khi chỉ hoàn tất một phần
+## 11. Designing Behavior for Partial Completion
 
-Logout liên kết không nên được xem như một giao dịch có thể rollback hoàn hảo. Nếu ứng dụng A đã vô hiệu hóa phiên nhưng upstream timeout, không nên khôi phục phiên A để giả lập “mọi bên cùng thất bại”.
+Federated logout should not be treated as a transaction capable of clean rollback. If Application A invalidates its session and upstream times out, do not restore A's session to simulate "all sides failed together."
 
-Có thể thiết kế như sau:
+A sound design can:
 
-1. Kết thúc trạng thái mà ứng dụng kiểm soát theo chính sách đã chọn.
-2. Khởi tạo cơ chế logout giao thức với ngữ cảnh cần thiết và đích được phép.
-3. Ghi nhận kết quả từng chặng có thể quan sát.
-4. Thông báo đúng phạm vi đã biết; hướng dẫn thêm nếu upstream chưa được xác nhận.
-5. Dùng các chính sách phiên/token bổ sung để giới hạn hậu quả của participant không nhận thông báo.
+1. Terminate state controlled by the application per chosen policy.
+2. Initiate protocol logout with required context and permitted destinations.
+3. Log observable per-leg outcomes.
+4. Report only known scope accurately; guide users further if upstream was unconfirmed.
+5. Use complementary session/token policies to bound impact from unnotified participants.
 
-Đây là hướng thiết kế ứng dụng, không phải mô tả thứ tự nội bộ cố định của Keycloak.
+This is application design guidance, not a description of a fixed internal Keycloak execution order.
 
-### Tránh vòng lặp và tự đăng nhập lại ngoài ý muốn
+### Avoid Loops and Unintended Automatic Re-Login
 
-Trang `signed-out` không nên lập tức khởi động đăng nhập bắt buộc rồi đưa người dùng trở lại bằng SSO. Người dùng cần một trạng thái rõ ràng đã thoát ứng dụng và một hành động đăng nhập lại có chủ đích.
+The `signed-out` landing page should not immediately trigger mandatory login and bounce the user back via SSO. Users need a clear signed-out state and an intentional action to sign back in.
 
-Một frontend nhận logout cũng không nên tự gọi lại global logout vô hạn mỗi khi nhận một thông báo mới. Xử lý kết thúc phiên cần có tính lặp lại an toàn và phân biệt sự kiện khởi tạo với sự kiện được truyền tới.
+A frontend receiving logout should also not call global logout infinitely on every incoming notification. Session termination handlers must be idempotent and distinguish locally initiated events from propagated notifications.
 
-### Trang cũ trong lịch sử không chứng minh phiên còn sống
+### Old Pages in History Do Not Prove Active Sessions
 
-Nút Back có thể hiển thị bản trang đã tải trước đó. Cần phân biệt dữ liệu trình duyệt đang giữ với một request mới được server cho phép. Kiểm tra bằng một lời gọi tài nguyên được bảo vệ thực sự, đồng thời áp dụng chính sách cache phù hợp với dữ liệu nhạy cảm.
+The browser Back button can display previously cached pages. Distinguish data cached by the browser from a new server-authorized request. Verify using a call to a genuinely protected resource while applying appropriate cache headers to sensitive data.
 
-Logout không thể xóa mọi dữ liệu đã được người dùng tải xuống, chụp ảnh hoặc lưu trước đó. Phạm vi sản phẩm cần tập trung vào ngăn truy cập mới và xử lý trạng thái mà hệ thống kiểm soát.
+Logout cannot erase files users already downloaded, screenshotted, or saved earlier. Product scope must focus on blocking new access and clearing system-controlled state.
 
-## 12. Ma trận kiểm thử liên kết
+## 12. Federated Test Matrix
 
-Chuẩn bị ít nhất hai client, một upstream và những loại phiên/token có liên quan. Với mỗi bài thử, ghi trạng thái trước/sau ở từng lớp.
+Prepare at least two clients, one upstream, and relevant session/token types. Record before/after state at every layer for each test.
 
-| Kịch bản | Bằng chứng cần thu thập |
+| Scenario | Evidence to Collect |
 |---|---|
-| Logout từ ứng dụng A | Phiên A, Keycloak, B và upstream; request/response của các chặng |
-| Logout từ Keycloak | Client nào nhận thông báo, handler nào thực sự vô hiệu hóa phiên |
-| Logout từ upstream | Keycloak nhận thông báo hợp lệ và tác động downstream đúng phạm vi |
-| Logout bởi quản trị viên | Đường không cần trình duyệt người dùng hoạt động như thiết kế |
-| Đóng tab giữa chuỗi logout | Bên nào đã kết thúc, bên nào còn trạng thái |
-| Chặn cookie bên thứ ba/iframe | Front-channel thất bại được phát hiện và có hành vi phù hợp |
-| Client back-channel timeout | Keycloak và ứng dụng xử lý lỗi, request lặp lại thế nào |
-| Logout token sai chữ ký/issuer/audience | Không vô hiệu hóa phiên từ dữ liệu không được chấp nhận |
-| Gửi lại cùng thông báo hợp lệ | Không gây lỗi trạng thái hoặc vòng lặp |
-| Cùng người dùng có nhiều phiên/thiết bị | Phân biệt phạm vi một phiên với mọi phiên theo thông báo/chính sách |
-| OIDC `sid` hoặc SAML SessionIndex không khớp | Không xóa nhầm phiên không liên quan |
-| SAML key rotation | Chữ ký logout vẫn được kiểm tra đúng qua giai đoạn chuyển khóa |
-| Access token cũ gọi API sau logout | Xác định chính xác cửa sổ còn chấp nhận và cơ chế kiểm tra |
-| Offline token sau logout thường | Hành vi đúng với chính sách offline, không suy theo refresh token thường |
-| Đăng nhập lại sau logout | Phân biệt tạo phiên mới bằng SSO upstream với phiên cũ chưa bị xóa |
-| Nhiều node ứng dụng/Keycloak | Kết quả nhất quán qua kho trạng thái và topology thực tế |
-| Người dùng nhiều tenant | Không truyền logout nhầm qua provider hoặc miền phiên khác |
+| Logout from Application A | A, Keycloak, B, and upstream sessions; requests/responses across legs |
+| Logout from Keycloak | Which clients receive notifications; which handlers truly invalidate sessions |
+| Logout from upstream | Keycloak accepts valid notice and impacts downstream per scope |
+| Admin-initiated logout | Non-browser path operates as designed |
+| Tab closed mid-logout | Which parties ended, which retained state |
+| Third-party cookies/iframes blocked | Front-channel failure detected with graceful behavior |
+| Client back-channel timeout | How Keycloak and application handle errors and retries |
+| Logout token with wrong signature/issuer/audience | Does not invalidate sessions from unaccepted data |
+| Replay of same valid notification | Causes no state errors or loops |
+| Same user with multiple sessions/devices | Distinguish single-session vs all-session scope per notice/policy |
+| Mismatched OIDC `sid` or SAML SessionIndex | Does not delete unrelated sessions |
+| SAML key rotation | Logout signatures validate properly across key rollover |
+| Old access token calls API post-logout | Exact acceptance window and enforcement mechanism measured |
+| Offline token after standard logout | Matches offline policy, not inferred from standard refresh tokens |
+| Re-login after logout | Distinguish new session via upstream SSO from un-cleared old session |
+| Multiple application/Keycloak nodes | Consistent results across shared state store and topology |
+| Multi-tenant users | Does not mispropagate logout across unrelated providers or session domains |
 
-Với logout token chứa subject mà không chỉ định một phiên, phạm vi có thể khác với thông báo chỉ một `sid`. Cần thử riêng và đối chiếu hợp đồng; không mặc định mọi thông báo đều chỉ thoát một tab.
+For logout tokens carrying subject without specifying a session, scope can differ from single-`sid` notices. Test separately against the contract; never assume every notification logs out only one tab.
 
-## 13. Quan sát và xử lý sự cố
+## 13. Observability and Incident Troubleshooting
 
-Một bản ghi điều tra có thể gồm:
+An investigation record might include:
 
 ```text
 correlation_id: federated-logout-example-001
@@ -317,17 +317,17 @@ downstream_notification: timeout-for-client-b
 upstream_result: not-confirmed
 ```
 
-Đây là schema đề xuất để giải thích cách quan sát, không phải tên trường hoặc event mặc định của Keycloak. Các trạng thái phải dựa trên bằng chứng; không ghi `ended` chỉ vì đã gửi request.
+This is a proposed schema explaining observability, not default Keycloak field or event names. Recorded states must reflect verified evidence; never record `ended` merely because a request was sent.
 
-Không lưu ID token hint, logout token, assertion SAML hoặc toàn bộ URL chứa thông tin nhạy cảm vào log. Hạn chế và bảo vệ dữ liệu định danh phiên phục vụ tương quan.
+Never log ID token hints, logout tokens, SAML assertions, or full URLs holding sensitive data. Restrict and protect session identifiers used for correlation.
 
-Khi xử lý báo cáo “logout không có tác dụng”, lần lượt xác định:
+When investigating "logout didn't work" reports, check sequentially:
 
-- Người dùng muốn thoát ứng dụng, Keycloak, upstream hay mọi thiết bị?
-- Một request mới tới tài nguyên được bảo vệ có thành công không?
-- Phiên cũ còn sống hay SSO vừa tạo phiên mới?
-- Thông báo logout đã được gửi, đã nhận và đã xử lý ở những chặng nào?
-- API đang kiểm tra token cục bộ hay có cơ chế kiểm tra trạng thái bổ sung?
-- Luồng sử dụng front-channel, back-channel, SAML binding nào và phiên bản nào?
+- Did the user expect to exit the app, Keycloak, upstream, or all devices?
+- Does a fresh request to a protected resource succeed?
+- Is the old session alive, or did SSO just mint a new session?
+- At which legs were logout notices sent, received, and processed?
+- Does the API validate tokens locally only, or perform additional state checks?
+- Which front-channel, back-channel, SAML bindings, and versions are active?
 
-Kết quả thiết kế đạt yêu cầu khi phạm vi đăng xuất được nói rõ, các chặng OIDC/SAML được cấu hình và kiểm thử theo từng hướng, đồng thời khoảng thời gian token/phiên còn có thể sử dụng được đo và phù hợp chính sách. Một trang báo thành công đơn lẻ không đủ chứng minh tất cả những điều đó.
+A design succeeds when logout scope is stated explicitly, OIDC/SAML legs are configured and tested in every direction, and residual token/session validity windows are measured and policy-aligned. A single success page proves none of those by itself.

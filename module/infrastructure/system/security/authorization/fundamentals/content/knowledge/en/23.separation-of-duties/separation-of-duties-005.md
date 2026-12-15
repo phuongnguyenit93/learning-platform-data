@@ -1,149 +1,149 @@
-# Two-person rule: quy tắc hai người trong phân quyền và phê duyệt nhạy cảm
+# Two-person rule: the two-person principle in authorization and sensitive approvals
 
-Một nhân viên kế toán tạo yêu cầu chuyển tiền đến tài khoản nhà cung cấp. Nếu chính nhân viên đó có thể tạo yêu cầu, phê duyệt và cho hệ thống chi tiền mà không có kiểm soát độc lập, sai sót hoặc hành vi gian lận có thể trở thành giao dịch hoàn tất. Tương tự, một quản trị viên có thể tự cấp role đặc quyền, tự chấp thuận việc xóa dữ liệu hoặc tự thay đổi policy bảo mật.
+An accounting employee creates a payment transfer request to a vendor's account. If that same employee can create the request, approve it, and have the system disburse funds without independent control, human error or fraud can become a completed transaction. Similarly, an administrator could self-grant a privileged role, self-approve data deletion, or self-modify security policies.
 
-**Two-person rule** (quy tắc hai người) là cơ chế buộc một hoạt động nhạy cảm cần có **sự tham gia hợp lệ của ít nhất hai con người độc lập** theo một vai trò và trình tự được xác định trước khi tạo hiệu lực. Trong nhiều hệ thống, đây là mô hình **maker–checker**: một người khởi tạo yêu cầu, một người khác xem xét/phê duyệt. Trong những hệ thống khác, chính bước phê duyệt yêu cầu **hai người duyệt khác nhau**, và người khởi tạo có thể là người thứ ba.
+The **two-person rule** is a mechanism requiring a sensitive operation to have **valid participation from at least two independent humans** in defined roles and sequence before taking effect. In many systems, this takes the **maker–checker** form: one person initiates the request, and another person reviews/approves it. In other systems, the approval step itself requires **two different approvers**, and the initiator may be a third person.
 
-**Điểm then chốt:** Không phải cứ có hai nút Approve, hai request hoặc hai user ID là đáp ứng quy tắc hai người. Hệ thống phải xác minh **danh tính thực**, **quyền của từng người**, **sự độc lập của họ**, **nội dung chính xác được phê duyệt**, **trạng thái hiện hành**, **phạm vi tenant** và **bằng chứng phê duyệt hợp lệ** trước khi thực thi.
+**Key point:** Merely having two Approve buttons, two requests, or two user IDs does not satisfy the two-person rule. The system must verify **real identities**, **each person's permissions**, **their independence**, **the exact content approved**, **current state**, **tenant scope**, and **valid approval evidence** before execution.
 
-Bài học thuộc chương **Separation of duties**, module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Nội dung liên hệ mô hình **subject – action – resource – context**, authentication khác authorization, scoped RBAC, ABAC, quyền theo object và tenant, thực thi tại server, quản lý policy, audit và kiểm thử lỗ hổng truy cập.
+This lesson belongs to the **Separation of duties** chapter, module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. The content connects the **subject – action – resource – context** model, authentication vs. authorization, scoped RBAC, ABAC, object- and tenant-level permissions, server-side enforcement, policy management, auditing, and access-control vulnerability testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích two-person rule, **four-eyes principle**, **maker–checker**, **dual authorization** và mối liên hệ với **separation of duties (SoD)**.
-2. Phân biệt **một người lập + một người duyệt** với **hai reviewer độc lập**, tránh nhầm số lượng người tham gia.
-3. Xác định các vai trò requester, reviewer, approver, executor, resource owner, auditor và principal workload.
-4. Thiết kế permission cho từng action và scoped role/tenant, không tin danh tính hoặc approval do client khai.
-5. Ngăn self-approval, tài khoản phụ cùng một con người, delegation thiếu kiểm soát, bypass GraphQL/API nội bộ và double approval.
-6. Ràng buộc approval vào **nội dung bất biến** của yêu cầu: resource/action/tenant/payload, revision hoặc digest.
-7. Xây dựng workflow có trạng thái, thời hạn, chống thay đổi đồng thời, reauthorization, database transaction và outbox.
-8. Phân biệt Deny với Indeterminate, xử lý PDP/PIP unavailable, role bị thu hồi và policy version drift theo hướng fail closed.
-9. Áp dụng rule cho thanh toán, thay role, thay ownership, xóa dữ liệu, export, batch job và khẩn cấp.
-10. Thiết kế audit, chỉ số vận hành và ma trận kiểm thử xác minh **không có side effect** trước khi đủ bằng chứng.
+1. Explain the two-person rule, **four-eyes principle**, **maker–checker**, **dual authorization**, and their relationship to **separation of duties (SoD)**.
+2. Distinguish **one creator + one approver** from **two independent reviewers**, avoiding miscounting participants.
+3. Identify the roles of requester, reviewer, approver, executor, resource owner, auditor, and workload principal.
+4. Design per-action permissions and scoped roles/tenants without trusting client-declared identities or approvals.
+5. Prevent self-approval, secondary accounts of the same person, uncontrolled delegation, internal API/GraphQL bypasses, and double approvals.
+6. Bind approvals to **immutable content** of the request: resource/action/tenant/payload, revision, or digest.
+7. Build stateful workflows with expiration, concurrency protection, reauthorization, database transactions, and outbox.
+8. Distinguish Deny from Indeterminate, and handle unavailable PDP/PIP, revoked roles, and policy version drift in a fail-closed manner.
+9. Apply rules to payments, role changes, ownership transfers, data deletion, exports, batch jobs, and emergencies.
+10. Design audits, operational metrics, and a test matrix verifying **no side effects** before sufficient evidence exists.
 
-## 2. Two-person rule là gì?
+## 2. What is the two-person rule?
 
-Quy tắc hai người yêu cầu một hành động nhất định chỉ được hoàn tất khi thỏa **điều kiện tham gia độc lập của ít nhất hai người**. Trong thực hành authorization, nó thường biến một hành động trực tiếp thành một **workflow nhiều bước** có quyết định quyền riêng ở từng bước.
+The two-person rule requires a designated action to complete only when **independent participation of at least two people** is satisfied. In authorization practice, it typically turns a direct action into a **multi-step workflow** with distinct permission decisions at each step.
 
-Ví dụ hành động **payment:release**:
+Example for **payment:release**:
 
-1. **Maker** tạo yêu cầu chi trả cho hóa đơn I-101.
-2. **Checker** khác maker xác minh người nhận, số tiền, chứng từ, policy và phê duyệt.
-3. **Executor** là dịch vụ có thẩm quyền thực hiện thanh toán sau khi các điều kiện đã được xác minh lại.
-4. Audit liên kết cả yêu cầu, quyết định và kết quả thực thi.
+1. **Maker** creates a payout request for invoice I-101.
+2. **Checker** (different from maker) verifies beneficiary, amount, documents, and policy, and approves.
+3. **Executor** is an authorized service that executes the payment after conditions are re-verified.
+4. Audit links request, decisions, and execution outcome.
 
-Mô hình đó có hai người **tham gia quyết định nghiệp vụ**, dù executor có thể là workload tự động. Workload không được tính như một “người thứ hai” chỉ vì nó dùng service account khác.
+This model has two humans **participating in business decisions**, even though the executor may be an automated workload. A workload does not count as a "second person" merely because it uses a different service account.
 
-### 2.1. Những thuật ngữ gần nhau
+### 2.1. Related terms
 
-| Thuật ngữ | Trọng tâm | Lưu ý |
+| Term | Focus | Note |
 |---|---|---|
-| **Separation of duties (SoD)** | Phân tách trách nhiệm để giảm xung đột lợi ích | Có thể là ràng buộc role hoặc từng giao dịch |
-| **Two-person rule** | Ít nhất hai người độc lập phải tham gia hành động nhạy cảm | Chính sách phải định nghĩa cách đếm người |
-| **Four-eyes principle** | Một cặp mắt khác xem xét trước khi thực thi | Thường tương ứng maker–checker |
-| **Maker–checker** | Người lập và người kiểm tra/phê duyệt tách biệt | Maker không tự duyệt giao dịch của mình |
-| **Dual authorization** | Hai sự cho phép độc lập theo policy | Có thể nghĩa là hai reviewer, tùy đặc tả |
-| **Quorum / M-of-N** | Cần M approval hợp lệ trong N approver khả dụng | Phải quy định danh tính, scope và chống trùng |
-| **Dual control** | Hai người cùng kiểm soát thao tác hoặc vật liệu nhạy cảm | Có thể yêu cầu thực hiện đồng thời, không chỉ approval bất đồng bộ |
+| **Separation of duties (SoD)** | Separating responsibilities to reduce conflicts of interest | Can be role-based or per-transaction constraints |
+| **Two-person rule** | At least two independent humans must participate in a sensitive action | Policy must define how people are counted |
+| **Four-eyes principle** | Another pair of eyes inspects before execution | Often corresponds to maker–checker |
+| **Maker–checker** | Creator and verifier/approver are separate | Maker does not self-approve own transaction |
+| **Dual authorization** | Two independent authorizations per policy | May mean two reviewers, depending on spec |
+| **Quorum / M-of-N** | Requires M valid approvals out of N eligible approvers | Must specify identity, scope, and deduplication |
+| **Dual control** | Two people jointly controlling an operation or sensitive material | May require simultaneous presence/action, not just async approval |
 
-Không có một cấu hình duy nhất mặc định cho mọi sản phẩm. Trước khi lập trình, hãy viết thành **điều kiện kiểm chứng được**: ai được khởi tạo, cần bao nhiêu reviewer, người khởi tạo có được tính không, phải độc lập ở mức nào, và approval hết hiệu lực khi nào.
+There is no single default configuration for every product. Before coding, write **verifiable conditions**: who may initiate, how many reviewers are needed, whether the initiator counts, what degree of independence is required, and when approvals expire.
 
-### 2.2. Hai trường hợp cần phân biệt rõ
+### 2.2. Two cases that must be clearly distinguished
 
-| Policy | Số người tối thiểu | Điều kiện |
+| Policy | Minimum humans | Condition |
 |---|---:|---|
-| Maker + một checker | **2 người** | Requester R khác reviewer A; A được quyền duyệt |
-| Maker + hai checker | **3 người** | R, A, B là ba người khác nhau; A/B đều được quyền duyệt |
-| Hai reviewer, requester có thể là một reviewer | **2 người** | A và B khác nhau; requester chỉ được tính nếu policy cho phép |
-| Hai người đồng thực thi thao tác | **2 người** | Có thể cần xác thực/hiện diện đồng thời hoặc phiên thao tác ngắn hạn |
+| Maker + one checker | **2 people** | Requester R differs from reviewer A; A is authorized to approve |
+| Maker + two checkers | **3 people** | R, A, B are three distinct people; A/B are authorized to approve |
+| Two reviewers, requester may be one reviewer | **2 people** | A and B are distinct; requester counts only if policy allows |
+| Two people co-executing an operation | **2 people** | May require concurrent authentication/presence or short-lived operation session |
 
-**Quy tắc đếm:** Nếu policy cấm requester duyệt, thì hai approval độc lập của reviewer **cần ít nhất ba người** tính cả requester. Đừng gọi nhầm “hai approval” là “hai người tổng cộng”.
+**Counting rule:** If policy forbids the requester from approving, then two independent reviewer approvals **require at least three people** including the requester. Do not mistakenly call "two approvals" "two people total."
 
-## 3. Vì sao cần two-person rule?
+## 3. Why is the two-person rule needed?
 
-Đây là một **kiểm soát rủi ro** đối với hành động có tác động lớn, đặc biệt khi một người có thể gây thiệt hại hoặc bỏ qua kiểm soát nếu được làm trọn quy trình.
+This is a **risk control** for high-impact actions, especially where one person could cause harm or bypass controls if allowed to complete the entire workflow alone.
 
-Một số tình huống:
+Examples:
 
-- Chi tiền, duyệt hoàn tiền, đổi tài khoản nhận tiền của nhà cung cấp.
-- Cấp GlobalAdmin/TenantOwner, thay đổi cấu hình authentication hoặc policy authorization.
-- Xóa dữ liệu khối lượng lớn, tắt audit, xuất thông tin cá nhân nhạy cảm.
-- Chuyển ownership của tenant hoặc dự án quan trọng.
-- Thay đổi khóa mã hóa, xoay khóa hệ thống trọng yếu, thao tác recovery.
-- Triển khai thay đổi production có nguy cơ cao theo quy trình vận hành.
+- Disbursing funds, approving refunds, changing vendor bank accounts.
+- Granting GlobalAdmin/TenantOwner, changing authentication configuration or authorization policies.
+- Bulk data deletion, disabling audits, exporting sensitive personal information.
+- Transferring ownership of a tenant or critical project.
+- Changing encryption keys, rotating critical system keys, recovery operations.
+- Deploying high-risk production changes under operational procedures.
 
-Two-person rule giúp **giảm rủi ro một người đơn lẻ** tự tạo và tự hợp thức hóa một thao tác, nhưng không bảo đảm tuyệt đối không gian lận. Hai người có thể thông đồng; thiết bị/tài khoản có thể bị chiếm; reviewer có thể phê duyệt hình thức. Nó cần kết hợp least privilege, đào tạo reviewer, bằng chứng minh bạch, giám sát và giới hạn nghiệp vụ.
+The two-person rule **reduces the risk of a single individual** unilaterally creating and legitimizing an action, though it does not guarantee zero fraud. Two people can collude; devices/accounts can be compromised; reviewers can rubber-stamp approvals. It must be paired with least privilege, reviewer training, transparent evidence, monitoring, and business limits.
 
-### 3.1. Authentication không thay authorization
+### 3.1. Authentication does not replace authorization
 
-- **AuthN** trả lời người đang xác thực có phải U-29 không.
-- **AuthZ** trả lời U-29 có quyền **payment:approve** trên yêu cầu P-701 thuộc tenant T-ALPHA không.
-- **SoD** trả lời U-29 có độc lập với requester và những approver đã tham gia không.
+- **AuthN** answers whether the authenticated caller is U-29.
+- **AuthZ** answers whether U-29 has **payment:approve** permission on request P-701 in tenant T-ALPHA.
+- **SoD** answers whether U-29 is independent of the requester and previously participating approvers.
 
-Một token hợp lệ của requester không phải bằng chứng checker đã đồng ý. Tương tự, hai token hợp lệ không chứng minh hai người độc lập nếu cùng một người sở hữu cả hai danh tính.
+A valid token belonging to the requester is not evidence that a checker agreed. Likewise, two valid tokens do not prove two independent people if the same person owns both identities.
 
-## 4. Ví dụ xuyên suốt: duyệt chi trả ở SaaS nhiều tenant
+## 4. Running example: payout approval in multi-tenant SaaS
 
-Giả sử hệ thống có T-ALPHA và T-BETA.
+Suppose the system has T-ALPHA and T-BETA.
 
-| Principal | Danh tính con người | Role / scope |
+| Principal | Human identity | Role / scope |
 |---|---|---|
-| **U-17 / An** | Person H-17 | PaymentMaker tại T-ALPHA |
-| **U-29 / Bình** | Person H-29 | PaymentReviewer tại T-ALPHA |
-| **U-34 / Chi** | Person H-34 | PaymentReviewer tại T-ALPHA |
-| **U-70 / Dũng** | Person H-70 | PaymentReviewer tại T-BETA |
-| **U-88 / An-alt** | **Cũng Person H-17** | Tài khoản phụ của An, cần nhận diện theo identity linking |
-| **payment-worker** | Workload, **không phải người** | Thực thi payment job đã được phép |
+| **U-17 / An** | Person H-17 | PaymentMaker in T-ALPHA |
+| **U-29 / Binh** | Person H-29 | PaymentReviewer in T-ALPHA |
+| **U-34 / Chi** | Person H-34 | PaymentReviewer in T-ALPHA |
+| **U-70 / Dung** | Person H-70 | PaymentReviewer in T-BETA |
+| **U-88 / An-alt** | **Also Person H-17** | An's alternate account, identified via identity linking |
+| **payment-worker** | Workload, **not a person** | Executes authorized payment jobs |
 
-Các yêu cầu chi trả:
+Payout requests:
 
-| Payment request | Tenant | Requester | Amount (đơn vị nhỏ nhất) | Người nhận | Status |
+| Payment request | Tenant | Requester | Amount (minor units) | Payee | Status |
 |---|---|---|---:|---|---|
-| **PAY-101** | T-ALPHA | U-17/H-17 | 5.000.000 | Vendor V-01 | pending |
-| **PAY-102** | T-ALPHA | U-17/H-17 | 50.000.000 | Vendor V-02 | pending |
-| **PAY-201** | T-BETA | U-70/H-70 | 7.000.000 | Vendor V-09 | pending |
+| **PAY-101** | T-ALPHA | U-17/H-17 | 5,000,000 | Vendor V-01 | pending |
+| **PAY-102** | T-ALPHA | U-17/H-17 | 50,000,000 | Vendor V-02 | pending |
+| **PAY-201** | T-BETA | U-70/H-70 | 7,000,000 | Vendor V-09 | pending |
 
-Chính sách ví dụ:
+Example policy:
 
-- Request nhỏ hơn **10.000.000 đơn vị nhỏ nhất**: maker + **một reviewer độc lập**.
-- Request từ **10.000.000 trở lên**: maker + **hai reviewer độc lập**.
-- Requester không được duyệt request của mình; người có cùng **humanId** với requester cũng không được tính.
-- Reviewer phải có permission **payment:approve** tại tenant của payment, membership active và không thuộc danh sách xung đột.
-- Người nhận tiền, số tiền, currency, tenant, chứng từ và action phải **được ràng buộc với nội dung đã phê duyệt**.
-- Approval bị hủy hiệu lực nếu payload trọng yếu thay đổi hoặc có revoke/policy change vượt freshness contract.
-- Worker chỉ chi tiền khi trạng thái, số approval và policy **được kiểm tra lại**.
+- Requests below **10,000,000 minor units**: maker + **one independent reviewer**.
+- Requests **10,000,000 or above**: maker + **two independent reviewers**.
+- Requester must not approve their own request; anyone sharing the same **humanId** as the requester also does not count.
+- Reviewer must hold **payment:approve** permission in the payment's tenant, have an active membership, and not appear on conflict lists.
+- Payee, amount, currency, tenant, documents, and action must **bind to the approved content**.
+- Approval is invalidated if material payload changes or if revocation/policy changes exceed the freshness contract.
+- Worker only disburses funds when state, approval count, and policy **are re-verified**.
 
-Ví dụ:
+Examples:
 
-| Request/chuỗi hành động | Kỳ vọng |
+| Request/action sequence | Expected |
 |---|---|
-| An tạo PAY-101, Bình duyệt | Có thể đủ điều kiện thực thi sau recheck |
-| An tạo PAY-101, An tự duyệt | Deny |
-| An tạo PAY-101, An-alt duyệt | Deny vì cùng humanId=H-17 |
-| An tạo PAY-102, Bình duyệt | Chưa đủ: cần reviewer thứ hai |
-| An tạo PAY-102, Bình và Chi duyệt | Có thể đủ nếu hai approval còn hiệu lực |
-| An tạo PAY-102, Bình nhấn Approve hai lần | Vẫn chỉ một reviewer hợp lệ |
-| Dũng reviewer của T-BETA duyệt PAY-101 | Deny do sai tenant |
-| Đổi tài khoản người nhận sau khi Bình duyệt | Không thực thi theo approval cũ |
+| An creates PAY-101, Binh approves | Eligible for execution after recheck |
+| An creates PAY-101, An self-approves | Deny |
+| An creates PAY-101, An-alt approves | Deny due to same humanId=H-17 |
+| An creates PAY-102, Binh approves | Insufficient: needs second reviewer |
+| An creates PAY-102, Binh and Chi approve | Eligible if both approvals remain valid |
+| An creates PAY-102, Binh clicks Approve twice | Still only one valid reviewer |
+| Dung (reviewer in T-BETA) approves PAY-101 | Deny due to wrong tenant |
+| Payee account changed after Binh approved | Do not execute under old approval |
 
-Các con số chỉ để học cách chọn policy theo mức rủi ro; production phải quy định **tiền tệ, minor units, ngưỡng, quy đổi và version** để không bị phân nhỏ/chuyển đổi gây bypass.
+The numbers only illustrate risk-tiered policy selection; production must specify **currency, minor units, thresholds, conversion, and versions** so splitting or currency conversion cannot bypass rules.
 
-## 5. Mô hình subject – action – resource – context
+## 5. The subject – action – resource – context model
 
-Một quyết định duyệt phải dựa trên đầy đủ bốn thành phần:
+An approval decision must rely on all four components:
 
-| Thành phần | Thuộc tính minh họa | Ý nghĩa |
+| Component | Illustrative attributes | Meaning |
 |---|---|---|
-| **Subject** | reviewerUserId, humanId, enabled, roles, membership | Ai đang duyệt, có độc lập và có quyền không? |
-| **Action** | payment:approve | Hành động đang được đề nghị |
-| **Resource** | PaymentIntent PAY-102, tenant, requester, amount, digest | Nội dung và phạm vi cụ thể |
-| **Context** | policyVersion, approval state, timestamp, assurance, prior approvals | Điều kiện để duyệt hợp lệ |
-| **Effect** | Permit/Deny/Indeterminate | Kết quả policy |
-| **Enforcement** | Approval row và chuyển trạng thái nếu hợp lệ | Có hay không có side effect |
+| **Subject** | reviewerUserId, humanId, enabled, roles, membership | Who is approving, are they independent and authorized? |
+| **Action** | payment:approve | Action being proposed |
+| **Resource** | PaymentIntent PAY-102, tenant, requester, amount, digest | Specific content and scope |
+| **Context** | policyVersion, approval state, timestamp, assurance, prior approvals | Conditions for valid approval |
+| **Effect** | Permit/Deny/Indeterminate | Policy outcome |
+| **Enforcement** | Approval row and state transition if valid | Whether side effects occur |
 
-Một policy mô tả điều kiện:
+A policy describing conditions:
 
 ~~~text
 PERMIT payment:approve IF
@@ -161,168 +161,168 @@ PERMIT payment:approve IF
 ELSE DO NOT PERMIT
 ~~~
 
-**Đây là policy minh họa**, không phải cú pháp của một engine cụ thể. Với hai reviewer, điều kiện **reviewer khác requester** phải áp dụng cho **từng người**, đồng thời hai reviewer cũng phải khác nhau.
+**This is an illustrative policy**, not syntax of a specific engine. With two reviewers, the condition **reviewer differs from requester** must apply to **each person**, and the two reviewers must also differ from each other.
 
-### 5.1. Phân quyền cấp chức năng và cấp tài nguyên
+### 5.1. Function-level and resource-level permissions
 
-Permission **payment:approve** chỉ cho quyền được xét thao tác phê duyệt. Nó không bảo đảm được duyệt **mọi payment**. PEP/PDP vẫn phải kiểm tra tenant, scope, amount, creator/requester, trạng thái, người nhận và policy tương ứng.
+The **payment:approve** permission only grants eligibility to evaluate the approval operation. It does not grant permission to approve **every payment**. The PEP/PDP must still check tenant, scope, amount, creator/requester, status, payee, and applicable policies.
 
-Permission **payment:create** cũng không tự cấp **payment:approve** hay **payment:release**. UI hiển thị nút Approve không phải quyết định bảo mật cuối cùng.
+The **payment:create** permission also does not grant **payment:approve** or **payment:release**. The UI showing an Approve button is never the final security decision.
 
-### 5.2. Explicit Deny và thiếu thuộc tính
+### 5.2. Explicit Deny and missing attributes
 
-Nếu không biết requesterHumanId, reviewerHumanId hoặc membership mới nhất do PIP lỗi, PDP **không có cơ sở trả Permit**. Tùy thiết kế có thể trả Indeterminate rồi PEP từ chối thao tác. Không cho phép dựa trên “không chứng minh được là cùng người”.
+If `requesterHumanId`, `reviewerHumanId`, or the latest membership is unknown due to a PIP error, the PDP **has no basis to return Permit**. Depending on design, it may return Indeterminate and the PEP denies the operation. Never permit on the grounds that "same person could not be proven."
 
-## 6. Static SoD và Dynamic SoD
+## 6. Static SoD and Dynamic SoD
 
-**Separation of duties** có thể được áp dụng ở cấp role hoặc cấp giao dịch.
+**Separation of duties** can be enforced at the role level or the transaction level.
 
 ### 6.1. Static Separation of Duties (SSD)
 
-SSD hạn chế việc **gán đồng thời** các role xung đột cho cùng một principal hoặc cùng một người.
+SSD restricts **simultaneous assignment** of conflicting roles to the same principal or the same person.
 
-Ví dụ:
+Example:
 
 ~~~text
-PaymentMaker và PaymentReviewer không được đồng thời
-gán cho cùng humanId trong cùng tenant nếu policy SSD yêu cầu.
+PaymentMaker and PaymentReviewer must not be simultaneously
+assigned to the same humanId in the same tenant if SSD policy requires.
 ~~~
 
-Điều này giúp giảm xung đột từ giai đoạn quản trị role. Tuy nhiên, nếu một user được quyền maker ở tenant A và reviewer ở tenant B, hai role đó không nhất thiết xung đột vì **scope khác nhau**.
+This reduces conflicts from the role-administration stage. However, if a user holds maker in tenant A and reviewer in tenant B, those two roles do not necessarily conflict because their **scopes differ**.
 
 ### 6.2. Dynamic Separation of Duties (DSD)
 
-DSD cho phép một người có thể mang nhiều năng lực nhưng **không được dùng những năng lực xung đột trên cùng giao dịch**.
+DSD allows one person to hold multiple capabilities while **forbidding exercising conflicting capabilities on the same transaction**.
 
-Ví dụ một trưởng phòng được cấp cả PaymentMaker và PaymentReviewer tại T-ALPHA để linh hoạt vận hành. Khi trưởng phòng tự tạo PAY-101, policy **vẫn cấm họ phê duyệt PAY-101**. Với request do người khác tạo, họ có thể review nếu đáp ứng tất cả điều kiện.
+For example, a department head is granted both PaymentMaker and PaymentReviewer in T-ALPHA for operational flexibility. When the department head creates PAY-101 themselves, policy **still forbids them from approving PAY-101**. For requests created by others, they may review if all conditions are satisfied.
 
-### 6.3. Vì sao DSD rất quan trọng?
+### 6.3. Why is DSD so important?
 
-Chỉ cấm cùng một người có hai role có thể không giải quyết:
+Merely forbidding one person from holding two roles may fail to address:
 
-- User có tài khoản phụ do cùng người kiểm soát.
-- User được reviewer role sau khi khởi tạo request.
-- User dùng quyền impersonation để “duyệt hộ”.
-- User được ủy quyền động hoặc chuyển team.
-- Một người thao tác bằng service account hoặc dùng session của người khác.
+- A user having an alternate account controlled by the same person.
+- A user receiving the reviewer role after initiating a request.
+- A user using impersonation permissions to "approve on behalf of someone."
+- Dynamic delegation or team transfers.
+- One person acting via a service account or using someone else's session.
 
-**Kiểm tra role assignment** là cần nhưng **không thay kiểm tra danh tính/quan hệ của từng giao dịch**.
+**Checking role assignments** is necessary, **but does not replace checking per-transaction identities/relationships**.
 
-### 6.4. SSD và DSD có thể bổ sung nhau
+### 6.4. SSD and DSD can complement each other
 
-| Cơ chế | Ngăn điều gì? | Không tự giải quyết |
+| Mechanism | What it prevents | What it does not solve alone |
 |---|---|---|
-| SSD | Gán role maker/reviewer xung đột theo policy | Độc lập giữa các approval trong một giao dịch |
-| DSD | Một người tự thực hiện các bước xung đột trên cùng object | Xung đột role rộng hoặc tài khoản phụ nếu identity không thống nhất |
-| Two-person workflow | Yêu cầu bằng chứng tham gia độc lập trước commit | Thông đồng, sai dữ liệu, malware, token bị chiếm |
-| Step-up AuthN | Tăng độ chắc chắn danh tính trước approval | Không tự cấp quyền và không chứng minh độc lập |
-| Audit | Truy vết ai làm gì, khi nào | Không ngăn side effect nếu PEP bỏ qua policy |
+| SSD | Assigning conflicting maker/reviewer roles per policy | Independence across approvals on a single transaction |
+| DSD | One person executing conflicting steps on the same object | Broad role conflicts or alternate accounts if identity is unlinked |
+| Two-person workflow | Requires independent participation evidence before commit | Collusion, bad data, malware, compromised tokens |
+| Step-up AuthN | Increases identity assurance before approval | Does not grant permissions or prove independence |
+| Audit | Traces who did what and when | Does not block side effects if PEP skips policy |
 
-## 7. “Hai người” nghĩa là hai danh tính con người thực sự
+## 7. "Two people" means two genuine human identities
 
-Một yêu cầu căn bản của two-person rule là xác định **đơn vị đếm**.
+A fundamental requirement of the two-person rule is defining **the counting unit**.
 
-Không nên mặc định:
+Never assume:
 
-- Hai JWT khác nhau ⇒ hai người.
-- Hai user ID khác nhau ⇒ hai người.
-- Hai browser/session khác nhau ⇒ hai người.
-- Một user + một service account ⇒ hai người.
-- Hai lần approve của cùng reviewer ⇒ hai người.
-- Một reviewer và tài khoản impersonated của họ ⇒ hai người.
+- Two different JWTs ⇒ two people.
+- Two different user IDs ⇒ two people.
+- Two different browsers/sessions ⇒ two people.
+- One user + one service account ⇒ two people.
+- Two approvals from the same reviewer ⇒ two people.
+- One reviewer and their impersonated account ⇒ two people.
 
 ### 7.1. Canonical human identity
 
-Một cách mô hình hóa:
+One way to model this:
 
 ~~~text
 account U-17 -> human H-17
-account U-88 -> human H-17  (tài khoản phụ)
+account U-88 -> human H-17  (alternate account)
 account U-29 -> human H-29
 account U-34 -> human H-34
-service payment-worker -> workload W-7 (không phải human)
+service payment-worker -> workload W-7 (not a human)
 ~~~
 
-Trong những hệ thống không có nhiều tài khoản/impersonation, **userId** có thể đủ cho rule đã được chấp thuận. Nhưng nếu yêu cầu thật là **hai con người độc lập**, nên có một identity binding đáng tin: employeeId, directory person key, identity lifecycle hoặc assurance phù hợp.
+In systems without multiple accounts or impersonation, **userId** may suffice for an approved rule. But if the real requirement is **two independent humans**, a trusted identity binding is needed: employeeId, directory person key, identity lifecycle, or appropriate assurance.
 
-**Không tự suy cùng một người chỉ từ tên, email hoặc IP.** Trái lại, hai người ở cùng văn phòng có thể dùng mạng chung. Identity linking phải được quản lý, có cơ chế sửa sai và tuân thủ chính sách riêng tư.
+**Never infer the same person solely from name, email, or IP.** Conversely, two people in the same office may share a network. Identity linking must be governed, have error-correction mechanisms, and comply with privacy policies.
 
-### 7.2. Impersonation và delegated approval
+### 7.2. Impersonation and delegated approval
 
-Nếu người quản trị hỗ trợ impersonate U-29, audit và PDP cần biết:
+If a support admin is allowed to impersonate U-29, audit and PDP need to know:
 
-- **realActorId / realHumanId**: người thật đang thao tác.
-- **effectiveSubjectId**: user được đại diện.
-- **delegationId / impersonationReason**: bằng chứng và scope của quyền đại diện.
+- **realActorId / realHumanId**: the real person acting.
+- **effectiveSubjectId**: the user being represented.
+- **delegationId / impersonationReason**: evidence and scope of delegation rights.
 
-Nếu actor thật là chính maker, không được tính lần approve đó là một reviewer độc lập chỉ vì effectiveSubjectId khác. Delegation cũng không tự miễn điều kiện reviewer độc lập.
+If the real actor is the maker themselves, that approval must not count as an independent reviewer merely because `effectiveSubjectId` differs. Nor does delegation automatically waive independent-reviewer conditions.
 
-### 7.3. Reviewer bị chiếm tài khoản
+### 7.3. Compromised reviewer accounts
 
-Two-person rule giả định các bên đủ độc lập và được xác thực. Với hành động rủi ro cao, có thể yêu cầu MFA/step-up, device assurance hoặc ký duyệt có ràng buộc hành động. Điều này **không thay thế** scoped permission hay kiểm tra độc lập, nhưng giúp giảm rủi ro tài khoản bị chiếm.
+The two-person rule assumes participants are genuinely independent and authenticated. For high-risk actions, MFA/step-up, device assurance, or action-bound approval signing may be required. This **does not replace** scoped permissions or independence checks, but reduces account-takeover risk.
 
-## 8. Kiến trúc PEP, PDP, PIP và PAP
+## 8. Architecture: PEP, PDP, PIP, and PAP
 
-Một hệ thống có thể dùng bốn trách nhiệm:
+A system can separate four responsibilities:
 
-- **PEP (Policy Enforcement Point):** API, workflow service, worker và database boundary chặn request không có Permit.
-- **PDP (Policy Decision Point):** Đánh giá maker/checker, scoped RBAC, ABAC, tenant, mức tiền, request digest và các xung đột.
-- **PIP (Policy Information Point):** Nguồn membership, role, human identity binding, workflow state, resource metadata và trạng thái revoke.
-- **PAP (Policy Administration Point):** Quản lý phiên bản policy, threshold, vai trò, rule SoD, hiệu lực và approval của chính policy.
+- **PEP (Policy Enforcement Point):** API, workflow service, worker, and database boundaries blocking requests without Permit.
+- **PDP (Policy Decision Point):** evaluates maker/checker, scoped RBAC, ABAC, tenant, amount, request digest, and conflicts.
+- **PIP (Policy Information Point):** source of memberships, roles, human identity bindings, workflow state, resource metadata, and revocation status.
+- **PAP (Policy Administration Point):** manages policy versions, thresholds, roles, SoD rules, effective dates, and approvals of the policy itself.
 
 ~~~mermaid
 flowchart TD
-    A["Maker: đề nghị hành động nhạy cảm"] --> B["API PEP: xác thực và tạo intent"]
+    A["Maker: proposes sensitive action"] --> B["API PEP: authenticate and create intent"]
     B --> C["PDP: create permission + tenant/object"]
     C --> D{"Permit?"}
-    D -- "Không" --> X["Không tạo yêu cầu hợp lệ"]
-    D -- "Có" --> E["Intent bất biến với revision/digest"]
+    D -- "No" --> X["Do not create valid request"]
+    D -- "Yes" --> E["Immutable intent with revision/digest"]
     E --> F["Checker 1: AuthN + PEP + PDP"]
-    F --> G["Reviewers distinct + đủ scope + approval valid"]
-    G --> H{"Đủ quorum theo policy?"}
-    H -- "Chưa" --> E
-    H -- "Đủ" --> I["Execution PEP: revalidate state/versions"]
-    I --> J{"Permit + điều kiện còn đúng?"}
-    J -- "Không" --> Y["Blocked/expired/reapproval"]
-    J -- "Có" --> K["Commit side effect + audit/outbox"]
+    F --> G["Distinct reviewers + scope + valid approval"]
+    G --> H{"Quorum met per policy?"}
+    H -- "Not yet" --> E
+    H -- "Yes" --> I["Execution PEP: revalidate state/versions"]
+    I --> J{"Permit + conditions still hold?"}
+    J -- "No" --> Y["Blocked/expired/reapproval"]
+    J -- "Yes" --> K["Commit side effect + audit/outbox"]
 ~~~
 
-**PDP trả Permit không tự thực thi hành động.** PEP phải đảm bảo approval áp dụng đúng request, không có trạng thái hoặc policy mới làm mất hiệu lực, và không có đường khác (REST, GraphQL, CLI, worker) bỏ qua kiểm soát.
+**PDP returning Permit does not execute the action.** The PEP must ensure the approval applies to the exact request, no new state or policy invalidated it, and no alternate path (REST, GraphQL, CLI, worker) bypasses controls.
 
-### 8.1. Trusted context không đến từ request body
+### 8.1. Trusted context never comes from the request body
 
-Client có thể gửi **approvedBy=U-29**, **humanId=H-29**, **isReviewed=true** hoặc **requiresTwoPeople=false**. Những field này **không phải chứng cứ**, vì client có thể sửa chúng. Server xác định principal từ AuthN và lấy workflow state từ database đáng tin.
+Clients might send **approvedBy=U-29**, **humanId=H-29**, **isReviewed=true**, or **requiresTwoPeople=false**. Those fields **are not evidence**, because the client can alter them. The server determines the principal from AuthN and reads workflow state from a trusted database.
 
-## 9. Workflow chuẩn: yêu cầu, review, sẵn sàng, thực thi
+## 9. Standard workflow: request, review, ready, execute
 
-Một mô hình cơ bản:
+A basic model:
 
-1. **Request:** Maker khởi tạo action nhạy cảm trên resource được phép, chỉ định dữ liệu đích và mục đích.
-2. **Freeze:** Server tạo revision/digest cho nội dung chính xác sẽ thực thi.
-3. **Review:** Reviewer đọc nội dung, nhận biết rủi ro và quyết định approve/reject bằng danh tính của mình.
-4. **Validate independence:** Server kiểm tra reviewer khác maker và các reviewer trước đó theo canonical identity.
-5. **Quorum:** Server tính đủ số reviewer **hợp lệ** theo policy, không chỉ đếm số dòng.
-6. **Execution:** Service revalidate quyền, state, digest, resource version và các điều kiện nghiệp vụ gần thời điểm commit.
-7. **Audit/notify:** Ghi kết quả thực tế và phát event sau commit.
+1. **Request:** Maker initiates a sensitive action on an authorized resource, specifying target data and purpose.
+2. **Freeze:** Server creates a revision/digest of the exact content to be executed.
+3. **Review:** Reviewer inspects content, recognizes risk, and decides to approve/reject under their own identity.
+4. **Validate independence:** Server verifies reviewer differs from maker and prior reviewers by canonical identity.
+5. **Quorum:** Server counts sufficient **valid** reviewers per policy, not merely row count.
+6. **Execution:** Service revalidates permissions, state, digest, resource version, and business conditions close to commit time.
+7. **Audit/notify:** Records actual outcome and emits events post-commit.
 
-Không có bước nào được phép nhảy thẳng từ **Pending** sang **Executed** chỉ vì client gửi số lượng approval tự khai.
+No step may jump directly from **Pending** to **Executed** merely because the client submitted a self-declared approval count.
 
-### 9.1. Sơ đồ trạng thái
+### 9.1. State diagram
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Draft: Maker tạo bản nháp
-    Draft --> PendingReview: Submit + đóng băng nội dung
-    PendingReview --> PendingReview: Reviewer hợp lệ approve, chưa đủ quorum
-    PendingReview --> Ready: Đủ quorum và điều kiện hợp lệ
-    PendingReview --> Rejected: Reviewer có quyền reject
-    PendingReview --> Cancelled: Requester hủy theo policy
-    PendingReview --> Expired: Hết hạn
-    Ready --> Executing: Execution PEP revalidate
-    Ready --> Cancelled: Hủy trước thực thi nếu policy cho
-    Ready --> Expired: Approval hết hiệu lực
-    Executing --> Executed: Commit thành công
-    Executing --> Failed: Thực thi lỗi có kiểm soát
+    [*] --> Draft: Maker creates draft
+    Draft --> PendingReview: Submit + freeze content
+    PendingReview --> PendingReview: Valid reviewer approves, quorum not yet met
+    PendingReview --> Ready: Quorum and conditions met
+    PendingReview --> Rejected: Authorized reviewer rejects
+    PendingReview --> Cancelled: Requester cancels per policy
+    PendingReview --> Expired: Expired
+    Ready --> Executing: Execution PEP revalidates
+    Ready --> Cancelled: Cancel before execution if policy permits
+    Ready --> Expired: Approval expired
+    Executing --> Executed: Commit succeeds
+    Executing --> Failed: Controlled execution failure
     Executed --> [*]
     Rejected --> [*]
     Cancelled --> [*]
@@ -330,32 +330,32 @@ stateDiagram-v2
     Failed --> [*]
 ~~~
 
-Sơ đồ chỉ minh họa. Trạng thái **Ready** là điều kiện để bắt đầu revalidation, **không tự là bằng chứng vĩnh viễn được thực thi**. Một số hệ thống có thể gộp Ready/Executing nếu toàn bộ action và approvals nằm trong cùng transaction. Nếu thao tác bất đồng bộ, phải định nghĩa retry và terminal state rõ.
+The diagram is illustrative. The **Ready** state is a precondition to begin revalidation, **not permanent proof of execution authorization**. Some systems merge Ready/Executing if the entire action and approvals sit in a single transaction. For asynchronous operations, define retries and terminal states explicitly.
 
-### 9.2. Ai có thể hủy hoặc sửa?
+### 9.2. Who can cancel or edit?
 
-- Maker có thể được phép hủy pending request.
-- Reviewer có thể reject theo policy.
-- Admin có thể suspend/expire request qua workflow riêng.
-- Việc **sửa payload trọng yếu** sau khi có approval phải tạo revision mới và **vô hiệu hóa approval cũ** hoặc yêu cầu review lại theo policy.
-- Không cho client tự chỉnh state **Ready** hoặc **Executed**.
+- Maker may be permitted to cancel a pending request.
+- Reviewer may reject per policy.
+- Admin may suspend/expire a request via a separate workflow.
+- **Material payload edits** after approvals exist must create a new revision and **invalidate old approvals** or require re-review per policy.
+- Never allow clients to directly set state to **Ready** or **Executed**.
 
-## 10. Một approval phải gắn với nội dung chính xác
+## 10. An approval must bind to exact content
 
-Lỗi nguy hiểm: Bình duyệt thanh toán **5.000.000** đến nhà cung cấp V-01, sau đó An đổi số tiền thành **50.000.000** hoặc đổi tài khoản ngân hàng, nhưng backend vẫn coi approval cũ hợp lệ.
+Dangerous bug: Binh approves a **5,000,000** payment to vendor V-01, then An changes the amount to **50,000,000** or changes the bank account, yet the backend still treats the old approval as valid.
 
-Approval cần ràng buộc ít nhất:
+An approval must bind at least:
 
-- **tenantId** và **intentId**;
-- **resource/action cụ thể**;
+- **tenantId** and **intentId**;
+- **specific resource/action**;
 - **request revision**;
-- các trường trọng yếu như amount/currency/recipient/payment destination;
-- **immutable request digest** hoặc snapshot chuẩn hóa;
-- requester/initiator và policy requirement;
-- thời điểm approval, thời hạn, reviewer identity và policy version;
-- phiên bản resource/attribute nếu quyết định phụ thuộc chúng.
+- material fields such as amount/currency/recipient/payment destination;
+- **immutable request digest** or canonicalized snapshot;
+- requester/initiator and policy requirements;
+- approval timestamp, expiry, reviewer identity, and policy version;
+- resource/attribute versions if the decision depends on them.
 
-### 10.1. Ví dụ payload được đóng băng
+### 10.1. Frozen payload example
 
 ~~~json
 {
@@ -376,53 +376,53 @@ Approval cần ràng buộc ít nhất:
 }
 ~~~
 
-**amountMinor** ở đây là số nguyên theo đơn vị nhỏ nhất do schema tiền tệ/quy tắc hệ thống định nghĩa. Không dùng float không kiểm soát hoặc chuỗi số tiền được client tự diễn giải khác nhau.
+**amountMinor** here is an integer in minor units defined by the currency schema/system rules. Never use unchecked floats or amount strings interpreted arbitrarily by the client.
 
-### 10.2. Canonicalization và digest
+### 10.2. Canonicalization and digests
 
-Một digest có thể được tạo từ biểu diễn **canonical** của các trường trọng yếu. Thực tế cần quy định:
+A digest can be generated from a **canonical** representation of material fields. In practice, specify:
 
-1. Tên trường, thứ tự, kiểu, Unicode, số, timezone, null/default và cách serialize.
-2. Những trường nào bắt buộc được ràng buộc (đặc biệt account version, recipient và amount).
-3. Cách tăng revision khi thay đổi.
-4. Cách lưu snapshot và digest tại server, không tin hash do client gửi.
-5. Cách so sánh phiên bản trước khi execute.
+1. Field names, ordering, types, Unicode, numbers, timezones, null/default handling, and serialization.
+2. Which fields must be bound (especially account version, recipient, and amount).
+3. How revisions increment on modification.
+4. How snapshots and digests are stored on the server, never trusting client-submitted hashes.
+5. How versions are compared before execution.
 
-**Hash không tự là chữ ký số, không chứng minh reviewer đã duyệt.** Nó chỉ là công cụ nhận diện nội dung, trong khi chứng cứ approval đến từ action được server xác thực, lưu có kiểm soát hoặc chữ ký mật mã được thiết kế riêng.
+**A hash is not a digital signature and does not prove a reviewer approved.** It only identifies content, while approval evidence comes from a server-authenticated action stored under control or a purpose-built cryptographic signature.
 
-### 10.3. Policy thay đổi sau approval
+### 10.3. Policy changes after approval
 
-Nếu một rule mới tăng ngưỡng reviewer hoặc cấm giao dịch, việc giữ approval cũ không mặc nhiên cho phép execute. Cần quy tắc rõ: re-evaluate theo policy hiện hành, minimum policy version, hoặc pin policy revision theo hợp đồng được phê duyệt; **không dùng policy cũ để bypass guardrail mới bắt buộc**.
+If a new rule raises the reviewer threshold or forbids the transaction, keeping an old approval must not automatically allow execution. Define explicit rules: re-evaluate against current policy, enforce minimum policy version, or pin policy revision per approved contract; **never use an old policy to bypass mandatory new guardrails**.
 
-## 11. Thiết kế policy: bao nhiêu reviewer và ai đủ điều kiện?
+## 11. Policy design: how many reviewers and who qualifies?
 
-Một policy SoD có thể được định nghĩa bằng các nhóm điều kiện:
+An SoD policy can be defined via these condition groups:
 
-| Điều kiện | Ví dụ |
+| Condition | Example |
 |---|---|
-| Subject hoạt động | user.enabled=true, membership active |
-| Scope | payment reviewer role tại đúng tenant |
-| Action | payment:approve trên PaymentIntent |
-| Rủi ro/threshold | payment amount, currency, classification |
-| Independence | reviewerHumanId khác requesterHumanId |
-| Unique reviewers | Mỗi humanId chỉ được tính một lần |
-| Delegation | Người đại diện không phá độc lập thực |
-| Conflict of interest | Người hưởng lợi không tự review nếu policy cấm |
-| State | Intent pending, chưa expired |
-| Revision | Approval cho current revision/digest |
-| Assurance | MFA/step-up đủ mới nếu risk yêu cầu |
-| Version | PDP/PIP có policy/attribute đủ mới |
-| Explicit Deny | Guardrail không bị override bởi role rộng |
+| Active subject | user.enabled=true, membership active |
+| Scope | payment reviewer role in exact tenant |
+| Action | payment:approve on PaymentIntent |
+| Risk/threshold | payment amount, currency, classification |
+| Independence | reviewerHumanId differs from requesterHumanId |
+| Unique reviewers | Each humanId counts at most once |
+| Delegation | Representative does not break real independence |
+| Conflict of interest | Beneficiary does not self-review if policy forbids |
+| State | Intent pending, not expired |
+| Revision | Approval targets current revision/digest |
+| Assurance | Fresh MFA/step-up if risk requires |
+| Version | PDP/PIP have sufficiently fresh policy/attributes |
+| Explicit Deny | Guardrails not overridden by broad roles |
 
-### 11.1. Tính quorum theo approval hợp lệ
+### 11.1. Computing quorum from valid approvals
 
-Với hai reviewer, điều kiện đúng không phải:
+For two reviewers, the right condition is not:
 
 ~~~text
 count(approval_rows) >= 2
 ~~~
 
-mà gần hơn:
+but closer to:
 
 ~~~text
 eligible_approvals =
@@ -440,19 +440,19 @@ can_execute = eligible_approvals.count >= required_reviewer_count
               AND resource/action/request still valid
 ~~~
 
-Lựa chọn có revalidate **từng reviewer ở thời điểm execute** hay dùng approval authorization snapshot còn hạn phải được nêu rõ trong policy. Với hành động rủi ro cao, việc xác minh quyền còn hiệu lực và version/freshness thường quan trọng; không nên mặc định approval cũ vĩnh viễn.
+Whether to revalidate **each reviewer at execution time** or rely on a still-valid approval authorization snapshot must be stated explicitly in policy. For high-risk actions, verifying still-valid permissions and version/freshness is usually critical; never assume old approvals remain valid forever.
 
-### 11.2. Không “đếm người” bằng role name
+### 11.2. Do not "count people" by role name
 
-Một người có cả **FinanceApprover** và **SecurityApprover** không tự trở thành hai reviewer độc lập chỉ vì có hai role. Nếu policy yêu cầu một reviewer thuộc Finance và một reviewer thuộc Security, cần **hai humanId khác nhau** và mỗi người có role phù hợp cho vị trí tương ứng.
+One person holding both **FinanceApprover** and **SecurityApprover** does not become two independent reviewers merely by having two roles. If policy requires one reviewer from Finance and one from Security, it needs **two different humanIds**, each holding the appropriate role for their seat.
 
-### 11.3. Approval theo department/team
+### 11.3. Department/team-based approvals
 
-Một rule có thể yêu cầu checker không thuộc nhóm tạo request, hoặc cần hai bộ phận độc lập. Khi đó identity distinct vẫn cần, nhưng **chưa đủ**: phải kiểm tra department, reporting relationship hoặc conflict-of-interest rule từ PIP tin cậy. Không tin department do client gửi.
+A rule may require checkers outside the requesting team, or two independent departments. Then distinct identity is necessary **but insufficient**: check department, reporting relationships, or conflict-of-interest rules from a trusted PIP. Never trust a client-supplied department.
 
-## 12. Mô hình dữ liệu: intent, reviewer và execution
+## 12. Data model: intent, reviewer, and execution
 
-Một schema PostgreSQL minh họa:
+Illustrative PostgreSQL schema:
 
 ~~~sql
 CREATE TABLE payment_intents (
@@ -499,50 +499,50 @@ CREATE INDEX payment_approvals_intent_lookup
 ON payment_approvals (tenant_id, intent_id, intent_revision);
 ~~~
 
-**Giới hạn schema:** Đây là khung mô hình hóa, không phải đủ mọi constraint để triển khai production. Khóa chính của approvals ngăn một **reviewerHumanId** ghi hai approval cùng revision, nhưng:
+**Schema limitations:** This is a modeling skeleton, not complete with all constraints for production deployment. The approvals primary key prevents one **reviewerHumanId** from recording two approvals on the same revision, yet:
 
-- Không tự bảo đảm reviewer khác requester: cần policy và kiểm tra transaction hoặc ràng buộc DB phù hợp.
-- Không xác minh reviewerHumanId chính chủ: identity binding phải đến từ AuthN/IAM.
-- Không ngăn client dùng API khác sửa payload hoặc status: cần quyền ghi, immutable revisions và transaction.
-- Không bảo đảm đủ hai reviewer hợp lệ chỉ qua COUNT: quorum evaluator phải kiểm tra effect, digest, version, revoke/expiry và conflict rule.
-- Không xác minh role/tenant membership: cần PIP/PDP.
-- Không chống replay bên ngoài nếu job/side effect không idempotent.
+- It does not automatically enforce reviewer ≠ requester: requires policy and transaction checks or suitable DB constraints.
+- It does not verify authentic reviewerHumanId: identity binding must come from AuthN/IAM.
+- It does not stop clients from using another API to modify payload or status: requires write permissions, immutable revisions, and transactions.
+- It does not guarantee two valid reviewers via `COUNT` alone: the quorum evaluator must check effect, digest, version, revocation/expiry, and conflict rules.
+- It does not verify role/tenant membership: requires PIP/PDP.
+- It does not prevent external replays if jobs/side effects are non-idempotent.
 
-### 12.1. Tách Requester và Reviewer thành dữ liệu không thể tự khai
+### 12.1. Making Requester and Reviewer non-self-declared
 
-Tại lúc tạo intent, **requester_user_id** và **requester_human_id** do server lấy từ principal đã xác thực và nguồn identity. Khi approval, **reviewer_user_id/reviewer_human_id** được lấy từ session reviewer hiện tại. Không chấp nhận client gửi approval thay người khác.
+When creating an intent, **requester_user_id** and **requester_human_id** are populated by the server from the authenticated principal and identity store. At approval time, **reviewer_user_id/reviewer_human_id** come from the current reviewer's session. Never accept approvals submitted by a client on someone else's behalf.
 
-### 12.2. Approval là quan hệ với revision, không chỉ payment ID
+### 12.2. Approval relates to revision, not just payment ID
 
-Một payment có thể có nhiều revision. Approval cho revision 2 không áp dụng tự động cho revision 3 dù intentId không đổi. Nếu thay target account hoặc amount, tăng revision và trạng thái trở về PendingReview hoặc tạo intent mới.
+A payment may have multiple revisions. Approval for revision 2 does not automatically apply to revision 3 even though `intentId` stays the same. Changing target account or amount increments the revision and returns state to PendingReview or creates a new intent.
 
-### 12.3. Quyền quản lý record approvals
+### 12.3. Permissions to manage approval records
 
-Không nên cho requester tự DELETE payment_approvals hoặc UPDATE effect/status. Reviewer chỉ được thực hiện approve/reject/revoke qua API có chính sách; executor có quyền ghi kết quả nhưng không được tự chế dữ liệu approval đã được người khác xác thực.
+Requesters should never be allowed to `DELETE payment_approvals` or `UPDATE effect/status`. Reviewers may only approve/reject/revoke through policy-enforced APIs; executors can record execution outcomes but must never fabricate approval records attributed to others.
 
-### 12.4. Audit và transactional outbox
+### 12.4. Audit and transactional outbox
 
-Nên có audit/outbox ghi **cùng transaction** với các thay đổi trạng thái được coi là quyết định hoặc side effect quan trọng. Publisher gửi event sau commit, có retry/idempotency. Event **PaymentReleased** tuyệt đối không được publish trước khi commit giao dịch thành công.
+Write audit/outbox **in the same transaction** as state transitions considered critical decisions or side effects. Publishers dispatch events after commit, with retries/idempotency. A **PaymentReleased** event must never be published before the transaction commits successfully.
 
-## 13. State transition và kiểm tra quyền ở mỗi bước
+## 13. State transitions and permission checks at each step
 
-Một state machine có các transition được phép:
+A state machine with permitted transitions:
 
-| Current state | Action | Next state | Quyền/guardrail |
+| Current state | Action | Next state | Permission/guardrail |
 |---|---|---|---|
-| PendingReview | approve | PendingReview/Ready | Reviewer độc lập, scope, digest, expiry |
-| PendingReview | reject | Rejected | Reviewer có quyền reject |
-| PendingReview | cancel | Cancelled | Requester hoặc admin theo policy |
+| PendingReview | approve | PendingReview/Ready | Independent reviewer, scope, digest, expiry |
+| PendingReview | reject | Rejected | Authorized reviewer rejects |
+| PendingReview | cancel | Cancelled | Requester or admin per policy |
 | PendingReview | expire | Expired | Trusted scheduler/time policy |
-| Ready | execute | Executing/Executed | Revalidate quorum và resource |
-| Ready | revoke approval | PendingReview hoặc blocked | Hợp đồng revoke rõ |
-| Executing | commit success | Executed | Thực tế side effect thành công |
-| Executing | failure | Failed/retryable | Không tạo trạng thái thành công giả |
-| Executed | execute lại | Không đổi | Idempotent, không chi trả lặp |
+| Ready | execute | Executing/Executed | Revalidate quorum and resource |
+| Ready | revoke approval | PendingReview or blocked | Explicit revocation contract |
+| Executing | commit success | Executed | Side effect actually succeeded |
+| Executing | failure | Failed/retryable | Do not create fake success state |
+| Executed | re-execute | Unchanged | Idempotent, no duplicate payout |
 
-### 13.1. Không cho client tự đặt Ready
+### 13.1. Never let clients set Ready directly
 
-Body như sau phải bị từ chối hoặc bỏ qua theo schema:
+Payloads like this must be rejected or ignored by schema:
 
 ~~~json
 {
@@ -554,26 +554,26 @@ Body như sau phải bị từ chối hoặc bỏ qua theo schema:
 }
 ~~~
 
-Những trường này không phải bằng chứng. Chỉ server workflow được cập nhật state sau khi kiểm tra approval records đáng tin.
+These fields are not evidence. Only the server workflow may update state after validating trusted approval records.
 
-### 13.2. Reject không phải chỉ là một approval âm
+### 13.2. Reject is not just a negative approval
 
-Một policy có thể quy định **một reject đóng request** hoặc cần số phản đối nhất định. Phải định nghĩa rõ. Không để code đếm hai dòng gồm một approved và một rejected thành “đủ hai approval”.
+A policy might specify that **one rejection closes the request** or require a certain number of objections. Define this explicitly. Never let code count two rows consisting of one approved and one rejected as "two approvals met."
 
-### 13.3. Expiry và thu hồi
+### 13.3. Expiry and revocation
 
-Approval có thể hết hạn riêng với intent. Nếu một reviewer bị thu hồi role hoặc một tài liệu bị đổi classification, policy cần xác định approval trước còn hợp lệ không. Đừng âm thầm cho execute chỉ vì trạng thái Ready đã được lưu.
+Approvals may expire separately from the intent. If a reviewer has their role revoked or a document's classification changes, policy must specify whether prior approvals remain valid. Never silently execute merely because the `Ready` state was saved earlier.
 
-## 14. TypeScript: tính điều kiện hai người
+## 14. TypeScript: computing the two-person condition
 
-Ví dụ dưới tập trung vào **định danh người thật**, nội dung được duyệt và độ hợp lệ của reviewer.
+The example below focuses on **real human identity**, approved content, and reviewer validity.
 
 ~~~ts
 type Effect = "Permit" | "Deny" | "Indeterminate";
 
 type Principal = {
   userId: string;
-  humanId: string;       // Được identity service xác minh
+  humanId: string;       // Verified by identity service
   enabled: boolean;
 };
 
@@ -654,22 +654,22 @@ function countMatchingDistinctApprovals(
 }
 ~~~
 
-**Giới hạn có chủ đích:** Hai hàm này **chỉ kiểm tra phần độc lập và dữ liệu approval đã được tin cậy**. Chúng **không cấp Permit cuối cùng**; còn phải kiểm tra reviewer có scoped permission, membership active, conflict-of-interest, assurance, approval còn hiệu lực và policy hiện hành. Dữ liệu **humanId** không được nhận từ body và có thể cần cơ chế mapping account aliases.
+**Intentional limitations:** These two functions **only check independence and trusted approval data**. They **do not grant the final Permit**; you must still verify the reviewer's scoped permissions, active membership, conflicts of interest, assurance, non-revoked approvals, and current policy. **humanId** must never come from the body and may require account-alias mapping mechanisms.
 
-### 14.1. Không thay đánh giá bằng số user ID
+### 14.1. Do not substitute user ID count
 
-Nếu U-17 và U-88 cùng person H-17, hai account IDs vẫn chỉ đại diện một người. **countMatchingDistinctApprovals** dùng Set của humanId để tránh đếm trùng, nhưng cần **identity binding đáng tin**; nếu userId/humanId do client tự quyết thì logic này không có giá trị bảo mật.
+If U-17 and U-88 share person H-17, two account IDs still represent only one person. **countMatchingDistinctApprovals** uses a Set of `humanId` to prevent double counting, but requires **trusted identity binding**; if `userId`/`humanId` are client-chosen, this logic offers zero security value.
 
-## 15. TypeScript/Express: endpoint Approve có PEP
+## 15. TypeScript/Express: Approve endpoint with PEP
 
-Giả định:
+Assumptions:
 
-- **requireAuthentication** xác thực principal và humanId từ hệ thống tin cậy.
-- **resolveTenantContext** xác minh membership ở tenant.
-- **tx.intents.lockWithinTenant** khóa intent trong transaction.
-- **authorization.decide** thực hiện policy reviewer theo subject/action/resource/context.
-- **tx.approvals** lưu approval ràng buộc revision/digest và unique reviewerHumanId.
-- **tx.auditOutbox** ghi dấu vết thay đổi trạng thái.
+- **requireAuthentication** verifies principal and humanId from a trusted system.
+- **resolveTenantContext** verifies membership in the tenant.
+- **tx.intents.lockWithinTenant** locks the intent inside the transaction.
+- **authorization.decide** evaluates reviewer policy across subject/action/resource/context.
+- **tx.approvals** persists the approval bound to revision/digest and unique reviewerHumanId.
+- **tx.auditOutbox** records state-change trails.
 
 ~~~ts
 app.post(
@@ -679,8 +679,8 @@ app.post(
     const reviewer = req.principal as Principal;
     const observed = req.body?.observedDigest;
 
-    // Client chứng minh họ đang duyệt đúng nội dung họ đã xem;
-    // server tự xác minh digest khớp record có thẩm quyền.
+    // Client confirms they are approving the exact content they viewed;
+    // server independently verifies digest matches authoritative record.
     if (typeof observed !== "string" || observed.length > 128) {
       return res.status(422).json({ code: "INVALID_REVIEW_PAYLOAD" });
     }
@@ -745,7 +745,7 @@ app.post(
           revokedAtMs: null
         }];
 
-        // Đây là trạng thái ứng viên; executor còn phải revalidate.
+        // Candidate state only; executor must still revalidate.
         if (countMatchingDistinctApprovals(intent, nextApprovals) >=
             intent.requiredReviewerCount) {
           await tx.intents.markReadyIfRevision({
@@ -775,47 +775,47 @@ app.post(
       }
       return res.status(200).json({ reviewRecorded: true });
     } catch {
-      // Bao gồm unique conflict/DB failure; không tự coi là approved.
+      // Includes unique conflict/DB failure; never report approved.
       return res.status(503).json({ code: "REVIEW_NOT_RECORDED" });
     }
   }
 );
 ~~~
 
-**Code mang tính minh họa và chưa thể chạy độc lập.** Ứng dụng thực cần typed errors, transaction timeout, membership/version freshness, role scope, check reviewer không có conflict, chữ ký/step-up khi cần và chống replay/idempotency theo contract. Để tránh giữ database locks quá lâu, có thể đánh giá policy sơ bộ trước transaction rồi **kiểm tra lại hoặc áp dụng version fence** tại điểm ghi. Không được giảm mức kiểm tra chỉ để giảm latency.
+**Code is illustrative and not standalone runnable.** Real applications need typed errors, transaction timeouts, membership/version freshness, role scope, conflict checks on the reviewer, signatures/step-up when needed, and replay/idempotency protection per contract. To avoid holding database locks too long, policy can be pre-evaluated before the transaction and then **re-checked or guarded with a version fence** at write time. Never lower check rigor just to reduce latency.
 
-### 15.1. Vì sao observedDigest chỉ là điều kiện, không là quyền?
+### 15.1. Why is observedDigest a precondition, not a permission?
 
-Client gửi observedDigest để xác nhận họ đang duyệt một revision cụ thể. Nó **không chứng minh danh tính** và không thay thế permission. Server phải so với snapshot được lưu; không lấy digest từ client làm nguồn sự thật.
+The client sends `observedDigest` to confirm they are approving a specific revision. It **does not prove identity** and does not replace permissions. The server compares against the stored snapshot; never treat a client-provided digest as the source of truth.
 
-Một reviewer cố tình duyệt mà không đọc nội dung vẫn có thể gửi digest họ thấy từ một nguồn khác. Nếu yêu cầu assurance cao, quy trình có thể cần giao diện hiển thị diff, step-up và ký giao dịch có bind nội dung, nhưng không có giải pháp UI nào tự bảo đảm người đó đã thật sự đọc cẩn thận.
+A reviewer intending to rubber-stamp without reading content could still submit a digest obtained elsewhere. When high assurance is needed, the workflow may require diff-display UI, step-up, and content-bound transaction signing, though no UI measure alone guarantees the person read carefully.
 
-### 15.2. Uniqueness cần enforcement ở DB
+### 15.2. Uniqueness needs DB-level enforcement
 
-Hai request approve đồng thời của cùng reviewer không được tạo hai hàng có thể được đếm. **Unique constraint theo humanId + intentId + revision** là lớp bảo vệ quan trọng bên cạnh kiểm tra bằng code. Trả 409/conflict hoặc idempotent result theo hợp đồng; không biến duplicate thành approval thứ hai.
+Two concurrent approve requests from the same reviewer must never create two rows that get counted. A **unique constraint on humanId + intentId + revision** is an important safeguard alongside code checks. Return 409/conflict or an idempotent result per contract; never turn a duplicate into a second approval.
 
-### 15.3. Approval chưa thực hiện chi trả
+### 15.3. Approval has not executed payout yet
 
-Response **reviewRecorded: true** chỉ xác nhận server đã ghi nhận một review hợp lệ; nó **không có nghĩa tiền đã được chuyển**. Workflow cần xử lý trạng thái Ready/Executed riêng, và client không được suy từ 200 của Approve thành 200 của PaymentRelease.
+A response **reviewRecorded: true** only confirms the server recorded one valid review; it **does not mean funds have been transferred**. Workflows must manage Ready/Executed states separately, and clients must never infer HTTP 200 on Approve means HTTP 200 on PaymentRelease.
 
-## 16. Execution PEP: chỉ thực thi khi đủ điều kiện
+## 16. Execution PEP: execute only when all conditions are met
 
-Worker hoặc endpoint cuối cùng phải tự kiểm tra **hai người thực sự** và tính hợp lệ hiện hành, ngay cả khi intent.status=ready.
+The final worker or endpoint must independently verify **two genuine humans** and current validity, even when `intent.status=ready`.
 
-### 16.1. Điều kiện trước commit
+### 16.1. Preconditions before commit
 
-- Intent và action đúng, tenant đã xác minh, chưa executed/cancelled/expired.
-- Payload canonical và digest không thay đổi, đúng revision.
-- Tập reviewer đạt quorum **theo chính sách hiện hành có hiệu lực**.
-- Reviewer distinct theo humanId, khác requester nếu rule yêu cầu.
-- Mọi reviewer có approval hợp lệ, đúng tenant, action và digest; không bị revoke.
-- Actor/delegation/assurance và resource state đủ mới theo contract.
-- Payment recipient, invoice, account version, currency/amount và hạn mức vẫn phù hợp.
-- Executor workload chỉ được phép thi hành loại job/scope này.
-- Không có explicit Deny hoặc policy/tenant suspension.
-- Side effect diễn ra **một lần**, có audit và idempotency.
+- Intent and action match, tenant verified, not already executed/cancelled/expired.
+- Canonical payload and digest unchanged, exact revision.
+- Reviewer set meets quorum **under the currently effective policy**.
+- Reviewers are distinct by `humanId`, and differ from requester if rule requires.
+- Every reviewer has a valid approval matching tenant, action, and digest; none revoked.
+- Actor/delegation/assurance and resource state are sufficiently fresh per contract.
+- Payment recipient, invoice, account version, currency/amount, and limits remain valid.
+- Executor workload is permitted to execute this job type/scope.
+- No explicit Deny or policy/tenant suspension applies.
+- Side effect happens **once**, with audit and idempotency.
 
-### 16.2. Pseudocode cho execute
+### 16.2. Execution pseudocode
 
 ~~~ts
 async function executeReadyPayment(
@@ -831,8 +831,8 @@ async function executeReadyPayment(
       tenantId, intentId, revision: intent.revision
     });
 
-    // Giả định evaluator trả Permit chỉ khi đã kiểm tra số người,
-    // role/membership, SoD, resource version, digest và policy version.
+    // Assume evaluator returns Permit only after checking headcount,
+    // role/membership, SoD, resource version, digest, and policy version.
     const decision = await policy.evaluateExecution({
       worker, intent, approvals, tenantId
     });
@@ -859,114 +859,114 @@ async function executeReadyPayment(
 }
 ~~~
 
-Đây là **pseudocode kiến trúc**. Hàm **payments.applyOnceIfCurrent** phải bao gồm điều kiện cập nhật hoặc lưu ledger có unique idempotency identity và các ràng buộc nghiệp vụ thích hợp. Với chuyển tiền qua nhà cung cấp bên ngoài, **không thể đảm bảo atomicity giữa database nội bộ và API bên ngoài** chỉ bằng một DB transaction; cần workflow trạng thái, idempotency của payment provider, transactional outbox và reconciliation. Không tuyên bố thanh toán thật đã thành công trước khi hệ thống có bằng chứng từ provider.
+This is **architectural pseudocode**. **payments.applyOnceIfCurrent** must enforce conditional updates or ledger writes with unique idempotency keys and appropriate business constraints. For transfers via external providers, **atomicity between the internal database and external API cannot be guaranteed** by a single DB transaction; stateful workflows, provider idempotency, transactional outboxes, and reconciliation are needed. Never claim a real payment succeeded before obtaining evidence from the provider.
 
-### 16.3. Không chỉ tin approvalCount được lưu
+### 16.3. Do not trust stored `approvalCount` alone
 
-Một counter **approvedCount=2** là dữ liệu dẫn xuất, có thể bị lỗi thời hoặc bị ghi nhầm. Executor nên tính/quyết định dựa trên các approval records hợp lệ và identity binding, revision/digest, quyền hiện hành. Nếu cache quorum, cần tính nhất quán và version fence tương ứng.
+A counter **approvedCount=2** is derived data that can become stale or be miswritten. The executor should compute/decide from valid approval records alongside identity bindings, revision/digest, and current permissions. If quorum is cached, consistency and version fencing are required.
 
-## 17. Transaction, TOCTOU và thay đổi đồng thời
+## 17. Transactions, TOCTOU, and concurrent changes
 
-**Time-of-check to time-of-use (TOCTOU)** xảy ra khi dữ liệu dùng để đánh giá không còn đúng lúc thực thi.
+**Time-of-check to time-of-use (TOCTOU)** occurs when facts used during evaluation no longer hold at execution time.
 
-Ví dụ:
+Example:
 
-1. Bình duyệt PAY-102 tại revision 3, amount 50.000.000.
-2. An sửa beneficiary account và tạo revision 4.
-3. Chi duyệt revision 4.
-4. Một worker cẩu thả đếm approval của Bình ở revision 3 và Chi ở revision 4 thành “hai người”.
-5. Worker chi trả revision 4 mà **chưa đủ hai approval cho revision 4**.
+1. Binh approves PAY-102 at revision 3, amount 50,000,000.
+2. An edits the beneficiary account, creating revision 4.
+3. Chi approves revision 4.
+4. A careless worker counts Binh's approval on revision 3 and Chi's on revision 4 as "two people."
+5. The worker pays out revision 4 without **two approvals on revision 4**.
 
-**Giải pháp:** Chỉ đếm approval thuộc **cùng intent revision/digest**; thay payload trọng yếu phải invalid/review lại.
+**Solution:** Count only approvals belonging to **the same intent revision/digest**; material payload edits must invalidate/require re-review.
 
 ### 17.1. Concurrent approvals
 
-Bình và Chi cùng approve trong hai request. Transaction khóa intent hoặc dùng concurrency control và unique constraints để không mất dữ liệu hoặc chuyển Ready sớm/sai.
+Binh and Chi approve in two requests simultaneously. Transactions lock the intent or use concurrency control and unique constraints so no data is lost and Ready is not triggered prematurely/erroneously.
 
-### 17.2. Concurrent revision edit
+### 17.2. Concurrent revision edits
 
-Một request thay payload cùng lúc approval được ghi. Nếu không khóa intent hoặc kiểm tra revision, approval có thể nhắm nội dung cũ nhưng được gắn lên nội dung mới. Cần serialization, expected revision và state machine.
+One request alters the payload while an approval is being written. Without locking the intent or checking revision, the approval could target old content yet attach to new content. Serialization, expected revisions, and state machines are needed.
 
-### 17.3. Membership/reviewer role bị revoke
+### 17.3. Membership/reviewer role revoked
 
-Row lock intent không khóa IAM ngoài database. Một reviewer có thể bị thu hồi role trong khi worker đang revalidate. Cần đặt **revocation latency/freshness contract**, minimum membership/policy version hoặc cách kiểm tra nhất quán khác. Với thao tác rất nhạy cảm, không dùng last-known-good Permit ngoài contract.
+Row-locking the intent does not lock an external IAM system. A reviewer could lose their role while a worker is revalidating. Establish a **revocation latency/freshness contract**, minimum membership/policy versions, or other consistency checks. For very sensitive operations, do not accept last-known-good Permits outside contract.
 
-### 17.4. Expiration gần thời điểm execute
+### 17.4. Expiration close to execution time
 
-Nếu approval chỉ hợp lệ đến 10:00:00 mà worker chạy lúc 10:00:01, không thể coi nó còn hợp lệ vì request đã được đưa vào queue trước đó. Xác định mốc thời gian được dùng, trusted clock, timezone và transaction boundary.
+If an approval is only valid until 10:00:00 and the worker runs at 10:00:01, do not treat it as valid merely because the job entered the queue earlier. Define the evaluation timestamp, trusted clock, timezone, and transaction boundary.
 
-## 18. Quản lý role, cấp quyền và two-person rule
+## 18. Role management, privilege grants, and the two-person rule
 
-Một ví dụ ngoài thanh toán: **cấp role TenantAdmin hoặc GlobalAdmin**.
+An example beyond payments: **granting TenantAdmin or GlobalAdmin roles**.
 
-Một workflow có thể yêu cầu:
+A workflow may require:
 
-- Requester có **role:assignment:request** trong tenant phù hợp.
-- Approver có **role:assignment:approve** và độc lập với requester/beneficiary theo policy.
-- Target user, target role và tenant được kiểm tra bằng nguồn tin cậy.
-- Role GlobalAdmin không thể cấp qua endpoint TenantAdmin thông thường.
-- Approval bind với **targetUserId, targetRole, tenantId, expiry và các điều kiện**.
-- Execution service revalidate quyền của các bên và target assignment trước khi ghi.
+- Requester holds **role:assignment:request** in the right tenant.
+- Approver holds **role:assignment:approve** and is independent of requester/beneficiary per policy.
+- Target user, target role, and tenant are verified from trusted sources.
+- GlobalAdmin cannot be granted via ordinary TenantAdmin endpoints.
+- Approval binds to **targetUserId, targetRole, tenantId, expiry, and conditions**.
+- Execution service revalidates all parties' permissions and target assignment before writing.
 
-### 18.1. Không tự duyệt quyền của mình
+### 18.1. Do not self-approve one's own privileges
 
-Một người có thể khởi tạo yêu cầu nâng quyền cho chính họ nhưng bị cấm approve nó; với role đặc biệt, policy còn có thể **cấm self-request** hoặc yêu cầu thêm người độc lập. Quy tắc phải được xác định trước, không suy rằng hễ có reviewer thứ hai là mọi self-benefit được phép.
+Someone may initiate a privilege-elevation request for themselves while being barred from approving it; for special roles, policy may even **forbid self-requests** or require additional independent people. Rules must be predefined, never assuming that having a second reviewer allows every self-benefit.
 
-### 18.2. Người được cấp role có được làm checker?
+### 18.2. Can the role recipient act as checker?
 
-Nếu targetUser chính là một reviewer, họ có xung đột lợi ích. Policy có thể cấm beneficiary duyệt, bất kể họ không phải requester. Để bảo vệ chức năng này, cần kiểm tra **requester, approver, beneficiary và các quan hệ**.
+If `targetUser` is also a reviewer, they have a conflict of interest. Policy may forbid the beneficiary from approving, even if they were not the requester. To enforce this, check **requester, approver, beneficiary, and their relationships**.
 
-### 18.3. Approval của chính policy thay đổi
+### 18.3. Approvals for policy changes themselves
 
-Nếu một người sửa quy định quorum từ 2 thành 1 rồi tự phê duyệt payment, two-person rule bị bypass ở **PAP** thay vì API payment. Các thay đổi policy nhạy cảm cũng cần review/approval tách trách nhiệm, version/audit và quyền phát hành tối thiểu.
+If someone changes the quorum rule from 2 to 1 and then self-approves a payment, the two-person rule was bypassed at the **PAP** instead of the payment API. Sensitive policy changes also require separated review/approval, versioning/auditing, and least-privilege publishing authority.
 
-## 19. Two-person rule cho owner transfer, xóa dữ liệu và export
+## 19. Two-person rule for owner transfer, data deletion, and export
 
-| Action | Vì sao nhạy cảm? | Bằng chứng cần bind |
+| Action | Why is it sensitive? | Evidence to bind |
 |---|---|---|
-| **tenant:transfer_owner** | Thay quyền quản trị tài sản tổ chức | Source/target owner, tenant, consent, approval |
-| **document:bulk_delete** | Có thể xóa nhiều tài nguyên | Tenant, query snapshot, item IDs/scope, số lượng |
-| **customer_data:export** | Rủi ro lộ dữ liệu lớn | Tenant, loại dữ liệu, field, filter, recipient, expiry |
-| **policy:publish** | Có thể nới rộng cấp quyền | Diff, hash policy, actor/reviewer, version |
-| **key:rotate** | Ảnh hưởng bảo mật và khả dụng | Key ID, environment, scope, lịch áp dụng |
-| **billing:refund** | Rủi ro tài chính | Amount, currency, beneficiary, invoice, requester |
+| **tenant:transfer_owner** | Transfers administrative control of organizational assets | Source/target owner, tenant, consent, approval |
+| **document:bulk_delete** | Can wipe many resources | Tenant, query snapshot, item IDs/scope, count |
+| **customer_data:export** | Large-scale data exfiltration risk | Tenant, data types, fields, filters, recipient, expiry |
+| **policy:publish** | Can broaden privilege grants | Diff, policy hash, actor/reviewer, version |
+| **key:rotate** | Impacts security and availability | Key ID, environment, scope, schedule |
+| **billing:refund** | Financial risk | Amount, currency, beneficiary, invoice, requester |
 
-**Quyền checker không tự cho quyền trên mọi object.** Một reviewer T-ALPHA không thể duyệt bulk export của T-BETA chỉ vì cùng dùng hành động export. Với dữ liệu cấp object/field, cả yêu cầu và execution cần giữ tenant/object/field scope.
+**Checker permission does not grant access to every object.** A T-ALPHA reviewer cannot approve a T-BETA bulk export merely because both use the export action. For object/field-level data, both request and execution must enforce tenant/object/field scopes.
 
-### 19.1. Bulk action đòi hỏi định nghĩa phạm vi bất biến
+### 19.1. Bulk actions require an immutable scope definition
 
-Nếu request là “xóa mọi tài liệu match filter X”, danh sách đối tượng có thể thay đổi khi job chạy. Hợp đồng cần xác định duyệt một **snapshot item IDs** hay một **live query có giới hạn được phê duyệt**, và revalidate mỗi item nếu policy phụ thuộc object-level attributes. Không cho approve một filter hẹp rồi execute với filter rộng hơn.
+If a request says "delete all documents matching filter X," the matching item list can change by the time the job runs. The contract must specify whether the approval covers a **snapshot of item IDs** or an **approved bounded live query**, and revalidate each item if policy depends on object-level attributes. Never approve a narrow filter and execute with a broader one.
 
-### 19.2. Export và kết quả job
+### 19.2. Exports and job results
 
-Phê duyệt tạo export không tự cấp quyền cho ai tải file sau đó. Job status, result và signed URL cần object-level/field-level authorization riêng, thời hạn và audit. Workload dùng service account rộng vẫn phải tuân thủ authorization đã được phê duyệt cho job.
+Approving creation of an export does not automatically grant everyone permission to download the resulting file. Job status, results, and signed URLs need separate object-level/field-level authorization, expiration, and auditing. Workloads using broad service accounts must still obey the authorization approved for the job.
 
-## 20. UI review: cần thấy đúng nội dung, nhưng quyết định ở server
+## 20. Review UI: show exact content, decide on server
 
-Một UI đúng nên trình bày rõ:
+A proper UI should clearly display:
 
 - Requester, tenant, action, resource.
-- Số tiền và đơn vị tiền tệ; người nhận và tài khoản nhận tiền đã che hợp lý.
-- Khác biệt giữa version hiện tại với phiên bản trước, nếu request được sửa.
-- Nhóm rủi ro, policy áp dụng, số reviewer đã chấp thuận và số còn cần.
-- Thời hạn, các ràng buộc và tác dụng sau execute.
-- Nút Approve/Reject theo quyền hiện hành và cơ chế step-up nếu cần.
+- Amount and currency; payee and appropriately masked destination account.
+- Diff between the current version and prior version if the request was edited.
+- Risk tier, applicable policy, number of approving reviewers, and remaining required count.
+- Expiration, constraints, and post-execution effects.
+- Approve/Reject buttons based on current permissions, plus step-up mechanisms when needed.
 
-Tuy nhiên:
+However:
 
-- **Ẩn nút Approve cho requester không thay server-side Deny.**
-- **Disable nút ở frontend không bảo vệ direct HTTP hoặc GraphQL mutation.**
-- Không serialize payload nhạy cảm cho reviewer không có quyền xem.
-- Không tin giá trị “2 of 2” gửi từ client như một quyết định authorization.
-- Khi server báo request stale, bắt reviewer tải lại snapshot/digest trước khi duyệt.
+- **Hiding Approve for the requester does not replace server-side Deny.**
+- **Disabling buttons in the frontend does not protect against direct HTTP or GraphQL mutations.**
+- Do not serialize sensitive payloads to reviewers lacking view permission.
+- Do not trust a "2 of 2" value sent from the client as an authorization decision.
+- When the server reports the request is stale, force the reviewer to reload the snapshot/digest before approving.
 
-### 20.1. UX không được giả thành chứng cứ
+### 20.1. UX must not masquerade as evidence
 
-Một checkbox “Tôi đã xem kỹ” có thể hỗ trợ quy trình, nhưng không chứng minh nội dung thật sự đã được đọc. Chính sách có thể yêu cầu reviewer xác nhận, step-up và hiển thị diff rõ, nhưng server vẫn phải kiểm tra danh tính/permission và nội dung.
+A "I have carefully reviewed this" checkbox can assist workflow, but does not prove content was actually read. Policy may require explicit confirmation, step-up, and clear diff display, while the server still enforces identity/permissions and content binding.
 
-## 21. Bảo vệ REST, GraphQL, worker và internal API
+## 21. Protecting REST, GraphQL, workers, and internal APIs
 
-Two-person rule thường bị bỏ qua ở đường truy cập thứ hai:
+The two-person rule is often bypassed via secondary access paths:
 
 ~~~graphql
 mutation {
@@ -976,119 +976,119 @@ mutation {
 }
 ~~~
 
-Nếu REST release được bảo vệ nhưng GraphQL resolver trực tiếp gọi paymentRepo.release, checker có thể bị bỏ qua. Tương tự, một admin batch endpoint hoặc internal worker API có thể ghi trạng thái Executed mà không kiểm tra approvals.
+If REST release is guarded while a GraphQL resolver calls `paymentRepo.release` directly, the checker can be bypassed. Similarly, an admin batch endpoint or internal worker API could write `Executed` without checking approvals.
 
-**Yêu cầu:** Tất cả entry point dẫn đến cùng side effect phải sử dụng **cùng domain enforcement** và kiểm tra quorum trước execute.
+**Requirement:** Every entry point leading to the same side effect must share **the same domain enforcement** and verify quorum before execution.
 
-### 21.1. Direct database update
+### 21.1. Direct database updates
 
-Database credential ứng dụng không nên được cấp quyền UPDATE tùy ý mọi trạng thái nhạy cảm nếu có thể tách role/store procedure hoặc dùng controlled service. RLS/column constraints/unique idempotency keys có thể giảm rủi ro, nhưng **không tự hiểu quy tắc người thật độc lập**, vì vậy PEP vẫn cần kiểm tra workflow.
+Application database credentials should not hold arbitrary `UPDATE` access to sensitive states if roles/stored procedures or controlled services can isolate them. RLS/column constraints/unique idempotency keys reduce risk, **but do not understand real-human independence rules**, so the PEP must still enforce workflow rules.
 
-### 21.2. Background worker
+### 21.2. Background workers
 
-Một worker được phép chuyển tiền về mặt kỹ thuật không có nghĩa mọi job trong queue đã được two-person approved. Worker phải xác minh nguồn job, tenant, digest, revision, quorum, policy, expiry và replay trước side effect.
+A worker technically authorized to disburse funds does not imply every queued job has two-person approval. The worker must verify job provenance, tenant, digest, revision, quorum, policy, expiry, and replay protection before side effects.
 
-### 21.3. Webhook và callback
+### 21.3. Webhooks and callbacks
 
-Một callback của payment provider có thể thông báo trạng thái chi trả đã hoàn tất. Webhook signature và idempotency phải được xác minh. Không để webhook chứa **approvedCount=2** do bên ngoài gửi tự thay cho quyết định reviewer nội bộ.
+A payment provider callback may notify that payout completed. Webhook signatures and idempotency must be verified. Never allow an external webhook containing **approvedCount=2** to replace internal reviewer decisions.
 
 ### 21.4. Service delegation
 
-Nếu một internal service gọi thay người dùng, hệ thống phải ghi **real actor**, delegated scope, user identity và workload identity. Không tính service và human requester như “hai người” trong two-person rule.
+When an internal service calls on behalf of a user, the system must record the **real actor**, delegated scope, user identity, and workload identity. Never count a service and a human requester as "two people" under the two-person rule.
 
-## 22. Fail closed, 401/403/404/409/503 và trạng thái lỗi
+## 22. Fail closed, 401/403/404/409/503, and error states
 
-| Tình huống | Hành vi phù hợp | Bất biến |
+| Situation | Appropriate behavior | Invariant |
 |---|---|---|
-| Chưa AuthN | 401/challenge | Không ghi approval |
-| Reviewer thiếu permission đúng tenant | 403/404 theo policy | Không có approval hợp lệ |
-| Reviewer trùng requesterHumanId | Deny | Không tăng quorum |
-| Reviewer đã approve revision này | 409/idempotent theo contract | Không tính hai lần |
-| Tenant/resource sai scope | 404 hoặc 403 nhất quán | Không lộ dữ liệu tenant khác |
-| Digest/revision không khớp | 409/412, yêu cầu review lại | Không áp approval cũ lên nội dung mới |
-| Intent expired/cancelled | 409/410 hoặc trạng thái hợp đồng | Không thực thi |
-| Quorum chưa đủ | Pending/Ready=false | Không commit side effect |
-| PDP/PIP unavailable | 503/Indeterminate | Không dùng Permit thiếu căn cứ |
-| Transaction conflict | 409 hoặc retryable | Không thực thi hai lần |
-| Đã executed và request lặp | Trả kết quả idempotent nếu đúng identity | Không chi trả lặp |
+| Unauthenticated | 401/challenge | No approval written |
+| Reviewer lacks permission in tenant | 403/404 per policy | No valid approval |
+| Reviewer matches requesterHumanId | Deny | Quorum does not increase |
+| Reviewer already approved this revision | 409/idempotent per contract | Not counted twice |
+| Out-of-scope tenant/resource | Consistent 404 or 403 | Leaks no data from other tenants |
+| Digest/revision mismatch | 409/412, require re-review | Old approval not applied to new content |
+| Intent expired/cancelled | 409/410 or contract status | No execution |
+| Quorum unmet | Pending/Ready=false | No side effect committed |
+| PDP/PIP unavailable | 503/Indeterminate | Never use ungrounded Permit |
+| Transaction conflict | 409 or retryable | No double execution |
+| Already executed on repeat request | Return idempotent result if identity matches | No duplicate payout |
 
-**Fail closed** không bắt buộc trả 403 cho mọi lỗi. Nó có nghĩa là **khi không có Permit hợp lệ và đủ bằng chứng độc lập, PEP không tạo side effect**. Log vận hành cần phân biệt **Deny** do policy với **Indeterminate** do thiếu dữ liệu hoặc lỗi hệ thống.
+**Fail closed** does not require returning 403 for every error. It means **without a valid Permit and sufficient independence evidence, the PEP produces zero side effects**. Operational logs must distinguish policy **Deny** from **Indeterminate** caused by missing data or system failures.
 
-### 22.1. Không rò rỉ danh tính/tenant qua lỗi
+### 22.1. Do not leak identities/tenants via errors
 
-Nếu reviewer ở T-BETA cố duyệt PAY-102 của T-ALPHA, response không nên tiết lộ số tiền, tên nhà cung cấp hoặc danh sách reviewer đã duyệt. Có thể trả 404 thống nhất, trong khi audit nội bộ ghi reason code phù hợp.
+If a reviewer in T-BETA tries to approve PAY-102 in T-ALPHA, the response must not reveal the amount, vendor name, or list of approving reviewers. A uniform 404 can be returned while internal audits log the specific reason code.
 
-## 23. Cache, revoke và policy-version drift
+## 23. Caching, revocation, and policy-version drift
 
-Các nguồn quyết định có thể thay đổi:
+Decision inputs can change:
 
-- Reviewer bị thu hồi role hoặc rời tenant.
-- Requester bị khóa account.
-- Policy tăng reviewer count hoặc bổ sung conflict-of-interest Deny.
-- Intent đổi digest/revision.
-- Payment chuyển trạng thái hoặc beneficiary account thay đổi.
-- Identity binding phát hiện hai user accounts cùng một humanId.
-- Approval bị revoked hoặc expired.
+- Reviewer has their role revoked or leaves the tenant.
+- Requester's account is locked.
+- Policy increases reviewer count or adds a conflict-of-interest Deny.
+- Intent changes digest/revision.
+- Payment transitions state or beneficiary account changes.
+- Identity binding discovers two user accounts share one humanId.
+- Approval is revoked or expires.
 
-### 23.1. Không cache Permit vô hạn
+### 23.1. Never cache Permits indefinitely
 
-Cache key cho decision phải đủ subject, action, tenant, resource, revision/digest, policyVersion và context có liên quan. TTL không thể thay cơ chế revoke nếu policy yêu cầu hiệu lực nhanh. Với execution nhạy cảm, nên re-evaluate hoặc dùng version fence từ các nguồn authoritative.
+Decision cache keys must include subject, action, tenant, resource, revision/digest, policyVersion, and relevant context. TTL cannot replace revocation if policy demands fast effect. For sensitive execution, re-evaluate or use version fences from authoritative sources.
 
-### 23.2. Version fence cho approvals
+### 23.2. Version fencing for approvals
 
-Approval có thể lưu policyVersion, identityVersion, membershipVersion và intentRevision. Executor cần xác minh các version còn đáp ứng **minimum effective version** hoặc contract reauthorization. Một dòng approval cũ không được dùng để bypass policy mới bắt buộc hai checker.
+Approvals can store `policyVersion`, `identityVersion`, `membershipVersion`, and `intentRevision`. The executor must verify versions still meet **minimum effective versions** or reauthorization contracts. An old approval row must never bypass a newly mandated two-checker policy.
 
-### 23.3. Event đến sai thứ tự
+### 23.3. Out-of-order events
 
-Event **ApprovalRevoked v4** có thể đến trước event **Approved v3** tại cache. Consumer không được dùng event v3 muộn để phục hồi approval đã bị thu hồi. Dùng monotonic sequence, idempotent handlers, reconciliation và cảnh báo consumer lag.
+An **ApprovalRevoked v4** event may arrive at a cache before **Approved v3**. Consumers must not let a late v3 event restore a revoked approval. Use monotonic sequences, idempotent handlers, reconciliation, and consumer-lag alerts.
 
 ### 23.4. Multi-region
 
-Nếu hai PDP/PEP region khác nhau quan sát approvals hoặc membership ở phiên bản khác nhau, một vùng có thể nghĩ Ready sớm. Với transfer/payment nhạy cảm, cần cơ chế consistency/fence rõ, hoặc block khi không xác minh được quorum và quyền hiện hành.
+If two PDP/PEP regions observe approvals or memberships at different versions, one region might think Ready too early. For sensitive transfers/payments, enforce explicit consistency/fencing mechanisms, or block whenever quorum and current permissions cannot be verified.
 
-## 24. Break-glass và ngoại lệ khẩn cấp
+## 24. Break-glass and emergency exceptions
 
-Một tình huống khẩn cấp có thể không có reviewer khả dụng. **Không âm thầm tắt two-person rule** bằng cờ request **force=true** hoặc cho GlobalAdmin tự approve trong code thường.
+In an emergency, no reviewer may be available. **Never silently disable the two-person rule** via a request flag **force=true** or by letting GlobalAdmin self-approve in normal code paths.
 
-Nếu tổ chức cho phép **break-glass**, phải thiết kế một workflow riêng được phê duyệt:
+If an organization permits **break-glass**, design a dedicated approved workflow:
 
-- Điều kiện kích hoạt và loại sự cố đủ nghiêm trọng.
-- Quyền đặc biệt tạm thời, scope tối thiểu, expiry và step-up AuthN.
-- Cơ chế ghi nhận người kích hoạt, lý do, bằng chứng và thông báo.
-- Giới hạn action có thể thực hiện; một số action có thể tuyệt đối không cho bypass.
-- Review hậu kiểm độc lập và cảnh báo gần thời gian thực.
-- Thu hồi quyền khẩn cấp khi kết thúc sự cố.
+- Trigger conditions and severity threshold for incidents.
+- Temporary special permissions, minimal scope, expiration, and step-up AuthN.
+- Mechanism recording activator, reason, evidence, and notifications.
+- Limits on allowed actions; some actions may be strictly non-bypassable.
+- Independent post-hoc review and near-real-time alerting.
+- Revocation of emergency privileges once the incident ends.
 
-**Break-glass không phải là một lần tuân thủ two-person rule theo nghĩa thông thường.** Nó là một **ngoại lệ có kiểm soát**, phải được công bố và giám sát theo chính sách tổ chức; không đánh dấu audit là “dual approval fulfilled” nếu thực tế không đủ người.
+**Break-glass is not ordinary compliance with the two-person rule.** It is a **controlled exception** that must be declared and monitored per organizational policy; never mark audits as "dual approval fulfilled" when fewer than two humans participated.
 
-## 25. Audit, non-repudiation và quan sát vận hành
+## 25. Auditing, non-repudiation, and operational observability
 
-Một sự kiện audit cho two-person workflow cần đủ để trả lời:
+An audit event for a two-person workflow must be sufficient to answer:
 
-- Ai khởi tạo? UserId và humanId xác thực như thế nào?
-- Ai review? Danh tính thực, role, tenant, phương thức xác thực và phạm vi?
-- Nội dung nào được review? Revision/digest, amount/currency, resource IDs?
-- Quyết định ra sao? Permit, Deny, Indeterminate, reason code, policy version?
-- Approval còn hiệu lực tại lúc execute không?
-- Ai/worker nào thực thi? Kết quả thật, transaction/job/provider ID?
-- Có revoke, retry, break-glass, conflict hay sửa payload không?
+- Who initiated? How were userId and humanId authenticated?
+- Who reviewed? Real identity, role, tenant, authentication method, and scope?
+- What content was reviewed? Revision/digest, amount/currency, resource IDs?
+- What was the decision? Permit, Deny, Indeterminate, reason code, policy version?
+- Was the approval still valid at execution time?
+- Who/which worker executed? Actual outcome, transaction/job/provider ID?
+- Were there revocations, retries, break-glass, conflicts, or payload edits?
 
-| Audit field | Ví dụ | Giá trị |
+| Audit field | Example | Value |
 |---|---|---|
-| tenantId | T-ALPHA | Ranh giới quyền |
-| intentId / revision | PAY-102 / 3 | Yêu cầu chính xác |
-| payloadDigest | sha256:... | Nội dung được ràng buộc |
+| tenantId | T-ALPHA | Permission boundary |
+| intentId / revision | PAY-102 / 3 | Exact request |
+| payloadDigest | sha256:... | Bound content |
 | requesterUserId / requesterHumanId | U-17 / H-17 | Maker |
 | reviewerUserId / reviewerHumanId | U-29 / H-29 | Checker |
-| action | payment:approve | Hành động |
-| policyVersion | v13 | Chính sách áp dụng |
-| decision | Permit | Kết quả PDP |
-| effectRecorded | approved | Sự kiện workflow |
-| requiredReviewerCount | 2 | Quorum theo rule |
+| action | payment:approve | Action |
+| policyVersion | v13 | Applied policy |
+| decision | Permit | PDP result |
+| effectRecorded | approved | Workflow event |
+| requiredReviewerCount | 2 | Rule quorum |
 | requestId / timestamp | req-901 / UTC | Correlation |
-| executionOutcome | pending/executed/blocked | Side effect thực |
+| executionOutcome | pending/executed/blocked | Actual side effect |
 
-Ví dụ một approval event:
+Example approval event:
 
 ~~~json
 {
@@ -1108,192 +1108,192 @@ Ví dụ một approval event:
 }
 ~~~
 
-### 25.1. Audit không tự là chữ ký số
+### 25.1. Auditing is not automatically a digital signature
 
-Một log có thể xác minh hệ thống ghi nhận action, nhưng **không tự bảo đảm không thể chối bỏ về mặt pháp lý**. Nếu có yêu cầu **non-repudiation** nghiêm ngặt, cần giải pháp chữ ký số, key protection, transaction signing, retention và tiêu chuẩn phù hợp; các biện pháp này bổ sung cho AuthZ/SoD.
+A log proves the system recorded an action, **but does not automatically guarantee legal non-repudiation**. Where strict **non-repudiation** is required, apply digital signatures, key protection, transaction signing, retention, and appropriate standards; those controls complement AuthZ/SoD.
 
-### 25.2. Bảo vệ dữ liệu audit
+### 25.2. Protecting audit data
 
-Không log raw token, OTP, password, toàn số tài khoản ngân hàng hoặc dữ liệu cá nhân không cần. Audit có thể lưu masked beneficiary, digest và reference đến bản ghi được mã hóa/bảo vệ. Quyền đọc audit và retention phải có policy riêng.
+Do not log raw tokens, OTPs, passwords, full bank account numbers, or unnecessary personal data. Audits may store masked beneficiaries, digests, and references to encrypted/protected records. Audit read access and retention require dedicated policies.
 
-### 25.3. Metric và cảnh báo
+### 25.3. Metrics and alerts
 
-- Tỷ lệ self-approval và duplicate-human bị từ chối.
-- Số request còn chờ reviewer, tuổi pending, tỷ lệ expired/rejected.
-- Phân bố requiredReviewerCount theo loại hành động/risk.
-- Số intent Ready nhưng bị chặn khi execute do reauthorization.
-- Số approval có digest/revision không khớp.
-- Độ trễ giữa reviewer cuối và execution.
-- Số hành động nhạy cảm thiếu audit/approval (mục tiêu: 0).
-- Tỷ lệ PDP/PIP timeout, stale membership, policy-version drift.
-- Số break-glass, lý do và tỷ lệ hậu kiểm hoàn tất.
-- Duplicate provider payment/retry conflict và reconciliation findings.
+- Rate of rejected self-approvals and duplicate-human attempts.
+- Count of requests awaiting reviewers, pending age, expired/rejected rates.
+- Distribution of `requiredReviewerCount` by action/risk type.
+- Count of Ready intents blocked at execution by reauthorization.
+- Count of approvals with digest/revision mismatches.
+- Latency between final reviewer and execution.
+- Count of sensitive actions missing audit/approval (target: 0).
+- PDP/PIP timeout rate, stale memberships, policy-version drift.
+- Break-glass count, reasons, and post-review completion rate.
+- Duplicate provider payments/retry conflicts and reconciliation findings.
 
-Các chỉ số không thay kết luận điều tra; nhiều Deny có thể do UI lỗi thời, cấu hình sai hoặc hành vi đáng ngờ.
+Metrics do not replace investigation conclusions; high Deny counts could reflect stale UIs, misconfiguration, or suspicious activity.
 
-## 26. Những lỗi thường gặp khi triển khai two-person rule
+## 26. Common mistakes when implementing the two-person rule
 
-### Lỗi 1: Hai account được coi là hai con người
+### Mistake 1: Treating two accounts as two humans
 
-An dùng U-17 tạo request và U-88 approve, dù cả hai cùng humanId H-17. **Sửa:** Canonical identity, identity linking, kiểm tra độc lập ở server.
+An uses U-17 to create a request and U-88 to approve, even though both share humanId H-17. **Fix:** Canonical identity, identity linking, server-side independence checks.
 
-### Lỗi 2: Hai lần Approve của một reviewer
+### Mistake 2: Two Approve clicks from one reviewer
 
-Bình nhấn nút hai lần và approvedCount tăng 2. **Sửa:** Unique constraint theo humanId+intentRevision, quorum tính từ approvals distinct.
+Binh clicks twice and `approvedCount` increments to 2. **Fix:** Unique constraint on humanId+intentRevision, quorum computed from distinct approvals.
 
-### Lỗi 3: Dựa vào tên role nhưng không kiểm tra tenant
+### Mistake 3: Relying on role name without checking tenant
 
-PaymentReviewer của T-BETA duyệt thanh toán T-ALPHA. **Sửa:** Role assignment scoped và resource tenant xác minh.
+PaymentReviewer of T-BETA approves a T-ALPHA payment. **Fix:** Scoped role assignments and verified resource tenant.
 
-### Lỗi 4: Chỉ chặn nút self-approval ở frontend
+### Mistake 4: Blocking self-approval only on the frontend
 
-Maker ẩn nút nhưng gọi POST /approve trực tiếp. **Sửa:** PEP/PDP kiểm tra requesterHumanId khác reviewerHumanId.
+Maker hides the button yet calls POST /approve directly. **Fix:** PEP/PDP checks `requesterHumanId != reviewerHumanId`.
 
-### Lỗi 5: Tin approvedBy hoặc isApproved từ body
+### Mistake 5: Trusting `approvedBy` or `isApproved` from the body
 
-Client gửi JSON mạo danh approver. **Sửa:** Lấy danh tính review từ AuthN và lưu record tại server.
+Client sends JSON impersonating an approver. **Fix:** Derive reviewer identity from AuthN and store records on server.
 
-### Lỗi 6: Không bind approval vào payload
+### Mistake 6: Not binding approval to payload
 
-Người nhận/số tiền bị đổi sau review và vẫn execute. **Sửa:** Immutable revision/digest và reapproval khi thay đổi trọng yếu.
+Payee/amount is changed after review and still executes. **Fix:** Immutable revision/digest and re-approval upon material changes.
 
-### Lỗi 7: Đếm tất cả approval rows
+### Mistake 7: Counting all approval rows
 
-Một dòng rejected và một dòng approved bị tính là hai. **Sửa:** Quorum chỉ gồm approval hợp lệ effect=approved, đúng digest/revision, không revoked/expired.
+One rejected row and one approved row get counted as two. **Fix:** Quorum counts only valid approvals with `effect=approved`, matching digest/revision, neither revoked nor expired.
 
-### Lỗi 8: Chỉ dựa vào Ready flag
+### Mistake 8: Relying solely on a Ready flag
 
-Worker thấy status=ready rồi trả tiền, bỏ qua role/revoke/expiry. **Sửa:** Execution PEP revalidate quorum, context và resource state.
+Worker sees `status=ready` and pays out, ignoring role/revocation/expiry. **Fix:** Execution PEP revalidates quorum, context, and resource state.
 
-### Lỗi 9: Cho requester thay đổi requiredReviewerCount
+### Mistake 9: Letting requester alter `requiredReviewerCount`
 
-Client gửi reviewerCount=1 để bỏ người thứ hai. **Sửa:** Threshold từ policy có version, không từ input.
+Client sends `reviewerCount=1` to drop the second person. **Fix:** Threshold comes from versioned policy, never from input.
 
-### Lỗi 10: Reviewer ủy quyền cho chính maker
+### Mistake 10: Reviewer delegates to the maker themselves
 
-Một account delegation được dùng để che realActor. **Sửa:** Audit và policy dựa trên realHumanId/effectiveSubject, không phá SoD.
+A delegation account is used to mask `realActor`. **Fix:** Audits and policies evaluate `realHumanId`/`effectiveSubject` without breaking SoD.
 
-### Lỗi 11: Gộp actor và service account thành hai người
+### Mistake 11: Counting actor + service account as two people
 
-Một user và worker có hai principal IDs nhưng worker không phải reviewer con người. **Sửa:** Tách workload execution khỏi human approvals.
+A user and a worker have two principal IDs, yet a worker is not a human reviewer. **Fix:** Separate workload execution from human approvals.
 
-### Lỗi 12: Không ngăn sửa approval record
+### Mistake 12: Failing to protect approval records from modification
 
-Maker hoặc job có thể update approval table trực tiếp. **Sửa:** Least-privilege DB role, domain service, validation và audit.
+Maker or a job can update the approval table directly. **Fix:** Least-privilege DB roles, domain services, validation, and auditing.
 
-### Lỗi 13: Transaction ghi thanh toán trước khi kiểm tra quorum
+### Mistake 13: Transaction writes payment before checking quorum
 
-API trả 403 vì thiếu reviewer nhưng đã tạo transfer. **Sửa:** Kiểm tra trước side effect, transaction/outbox và test DB/provider.
+API returns 403 for missing reviewer yet already created the transfer. **Fix:** Check before side effects, transaction/outbox, and DB/provider tests.
 
-### Lỗi 14: GraphQL hoặc batch API không có SoD
+### Mistake 14: GraphQL or batch API lacks SoD
 
-REST yêu cầu checker nhưng GraphQL mutation releasePayment cập nhật trực tiếp. **Sửa:** Cùng enforcement domain cho mọi entry point.
+REST requires a checker while a GraphQL mutation `releasePayment` updates directly. **Fix:** Shared domain enforcement across all entry points.
 
-### Lỗi 15: Quên thay đổi policy hoặc reviewer bị thu hồi
+### Mistake 15: Forgetting policy changes or revoked reviewers
 
-Approval được ghi khi reviewer còn quyền, worker chạy lâu sau khi permission bị revoked. **Sửa:** Freshness/version contract, reauthorization tại execute.
+Approval was recorded while the reviewer had permissions, and the worker runs long after permissions were revoked. **Fix:** Freshness/version contract, reauthorization at execution.
 
-### Lỗi 16: Break-glass giả dual approval
+### Mistake 16: Break-glass masquerading as dual approval
 
-Một emergency override được ghi là “2 approvals” dù chỉ một người. **Sửa:** Loại sự kiện riêng, đánh dấu ngoại lệ, giám sát/hậu kiểm.
+An emergency override is logged as "2 approvals" despite only one person acting. **Fix:** Separate event type, flag exception, monitor/post-review.
 
-### Lỗi 17: Hai reviewer cùng lợi ích xung đột
+### Mistake 17: Two reviewers share a conflict of interest
 
-Hai người khác nhau nhưng cả hai là beneficiary hoặc cùng chịu lợi ích bị policy cấm. **Sửa:** Conflict-of-interest ABAC, không chỉ distinct IDs.
+Two different people, yet both are beneficiaries or share a policy-prohibited interest. **Fix:** Conflict-of-interest ABAC, not just distinct IDs.
 
-### Lỗi 18: Coi step-up MFA là người thứ hai
+### Mistake 18: Treating step-up MFA as a second person
 
-Một reviewer xác thực hai yếu tố không phải hai người. **Sửa:** Phân biệt authentication factors và independent human approvals.
+One reviewer completing two-factor authentication does not equal two people. **Fix:** Distinguish authentication factors from independent human approvals.
 
-## 27. Ma trận kiểm thử two-person rule
+## 27. Two-person rule test matrix
 
-Fixtures: U-17/H-17 là maker của T-ALPHA; U-88/H-17 là tài khoản phụ; U-29/H-29 và U-34/H-34 là reviewers T-ALPHA; U-70/H-70 là reviewer T-BETA. PAY-101 yêu cầu một reviewer độc lập; PAY-102 yêu cầu hai reviewer độc lập. Chỉ dùng dữ liệu giả trên hệ thống được phép kiểm thử.
+Fixtures: U-17/H-17 is maker in T-ALPHA; U-88/H-17 is alternate account; U-29/H-29 and U-34/H-34 are reviewers in T-ALPHA; U-70/H-70 is reviewer in T-BETA. PAY-101 requires one independent reviewer; PAY-102 requires two independent reviewers. Use only synthetic data on authorized test systems.
 
-| # | Tình huống | Kết quả mong đợi |
+| # | Scenario | Expected outcome |
 |---|---|---|
-| 1 | Caller chưa đăng nhập gọi approve | 401/chặn, không ghi approval |
-| 2 | U-17 tạo PAY-101 hợp lệ | PendingReview, chưa chi trả |
-| 3 | U-17 tự approve PAY-101 | Deny SELF_APPROVAL |
-| 4 | U-88/H-17 approve PAY-101 | Deny, cùng người thực |
-| 5 | U-29/H-29 approve PAY-101 | Có thể đủ quorum một reviewer |
-| 6 | U-29 approve PAY-101 hai lần | Chỉ một approval, không đếm trùng |
-| 7 | U-29 và U-34 approve PAY-102 | Có thể đủ hai reviewer khi các điều kiện khác thỏa |
-| 8 | Chỉ U-29 approve PAY-102 | Chưa Ready, không chi tiền |
-| 9 | U-29 approve hai lần PAY-102 | Vẫn chỉ một reviewer |
-| 10 | U-29 approve PAY-102 bằng hai user accounts cùng H-29 | Chỉ một humanId |
-| 11 | U-17 và U-29 approve PAY-102 | Không đủ, maker không được tính |
-| 12 | U-70 T-BETA approve PAY-102 T-ALPHA | Deny tenant scope |
-| 13 | User không có payment:approve gọi endpoint | Deny chức năng |
-| 14 | Reviewer có role ở project khác | Deny ngoài resource scope |
-| 15 | Reviewer có role nhưng membership suspended | Deny |
-| 16 | Reviewer identity binding unknown | Không Permit |
-| 17 | Reviewer có quyền nhưng action/amount vượt hạn mức | Deny |
-| 18 | Reviewer có conflict-of-interest với beneficiary | Deny theo policy |
-| 19 | Reviewer dùng session maker impersonation | Kiểm tra realHumanId, không phá SoD |
-| 20 | Delegated approval do chính maker thực hiện | Không tạo reviewer độc lập |
-| 21 | Body gửi approvedBy=U-29 từ U-17 | Không giả mạo approval |
-| 22 | Body gửi reviewerHumanId=H-29 tùy ý | Bỏ qua hoặc reject, lấy từ trusted identity |
-| 23 | Body gửi requiredReviewerCount=1 | Không giảm quorum |
-| 24 | Body gửi status=ready hoặc force=true | Không chuyển state |
-| 25 | Reviewer approve khi intent expired | Không ghi approval |
-| 26 | Reviewer approve intent cancelled/rejected | Không ghi approval |
-| 27 | Reviewer approve revision cũ | Conflict, không tính vào revision mới |
-| 28 | An đổi amount sau Bình approve | Approval cũ không còn đủ điều kiện |
-| 29 | An đổi beneficiary account sau Bình approve | Bắt review lại |
-| 30 | An đổi currency sau approval | Không dùng approval cũ |
-| 31 | Digest do client gửi không khớp server | Không ghi approval |
-| 32 | Approval record có digest khác current | Executor không đếm |
-| 33 | Một approval approved, một rejected | Không đủ hai approval |
-| 34 | Một approval bị revoked | Không tính quorum |
-| 35 | Approval hết hạn trước execution | Không thực thi nếu policy yêu cầu còn hạn |
-| 36 | Reviewer role bị revoked trước execute | Reauthorization theo policy; không dùng Permit lỗi thời |
-| 37 | Maker bị disabled sau request | Kiểm tra theo policy execution hiện hành |
-| 38 | Tenant suspended trước execute | Không chi trả trái policy |
-| 39 | PDP/PIP unavailable lúc approve | Không ghi approval như Permit |
-| 40 | PDP/PIP unavailable lúc execute | Không chi trả |
-| 41 | PDP dùng policy version cũ cho quorum | Version fence/revalidation chặn |
-| 42 | Cùng humanId từ hai IdP identities | Link identity chính xác, không đếm trùng |
-| 43 | Hai reviewer approve đồng thời | Unique + transaction, không mất/quá đếm |
-| 44 | Request sửa revision trong lúc approve | Không attach approval vào revision sai |
-| 45 | Hai executor chạy cùng Ready intent | Chỉ một side effect, chống duplicate |
-| 46 | Transaction rollback sau approval insert | Không lưu review hoặc state sai |
-| 47 | Audit/outbox ghi thất bại khi bắt buộc | Không commit giả thành công |
-| 48 | Payment provider timeout rồi retry | Không chi trả lặp, reconciliation/idempotency |
-| 49 | Worker nhận job PAY-102 giả thiếu approvals | Không tự tin queue là Permit |
-| 50 | REST release bị chặn nhưng GraphQL release không | Test FAIL nếu bypass |
-| 51 | Batch approval chứa request ngoài tenant | Không tính/ghi request ngoài scope |
-| 52 | Payment release endpoint chỉ có UI guard | Direct HTTP test phải bị Deny |
-| 53 | Approver GET review details của tenant khác | Deny object/field level |
-| 54 | Response error lộ beneficiary/số tiền tenant khác | Test FAIL |
-| 55 | Break-glass hợp lệ theo quy trình đặc biệt | Audit ghi loại ngoại lệ riêng |
-| 56 | Break-glass không có scope/expiry | Deny |
-| 57 | Người sửa policy reviewerCount rồi tự execute | PAP change governance/SoD chặn |
-| 58 | Role target GlobalAdmin được tự phê duyệt bởi beneficiary | Deny theo privileged grant policy |
-| 59 | Approval dành cho tenant A được tái dùng ở tenant B | Không cross-tenant |
-| 60 | Audit approval hợp lệ | Có actor/humanId/intent/revision/digest/policyVersion |
-| 61 | Audit execution | Có quorum evidence và outcome thật |
-| 62 | API trả 403 nhưng payment đã released | Test FAIL: side effect |
-| 63 | UI hiện Ready sớm do cache | Execution PEP vẫn chặn thiếu quorum |
-| 64 | Event revoke v4 đến trước event approve v3 | Không khôi phục approval cũ |
-| 65 | M-of-N policy cần Finance + Security hai người | Cùng một người hai role không được tính hai |
-| 66 | Chỉ đếm userId nhưng cùng humanId | Test FAIL, phải đếm canonical human identity |
+| 1 | Unauthenticated caller invokes approve | 401/blocked, no approval recorded |
+| 2 | U-17 creates valid PAY-101 | PendingReview, no payout |
+| 3 | U-17 self-approves PAY-101 | Deny SELF_APPROVAL |
+| 4 | U-88/H-17 approves PAY-101 | Deny, same real human |
+| 5 | U-29/H-29 approves PAY-101 | May meet one-reviewer quorum |
+| 6 | U-29 approves PAY-101 twice | Only one approval, no double counting |
+| 7 | U-29 and U-34 approve PAY-102 | May meet two-reviewer quorum if other conditions pass |
+| 8 | Only U-29 approves PAY-102 | Not Ready, no payout |
+| 9 | U-29 approves PAY-102 twice | Still only one reviewer |
+| 10 | U-29 approves PAY-102 with two user accounts sharing H-29 | Only one humanId |
+| 11 | U-17 and U-29 approve PAY-102 | Insufficient, maker does not count |
+| 12 | U-70 of T-BETA approves PAY-102 of T-ALPHA | Deny tenant scope |
+| 13 | User lacking payment:approve calls endpoint | Deny function |
+| 14 | Reviewer holds role in another project | Deny out of resource scope |
+| 15 | Reviewer holds role but membership suspended | Deny |
+| 16 | Reviewer identity binding unknown | No Permit |
+| 17 | Reviewer has role but action/amount exceeds limit | Deny |
+| 18 | Reviewer has conflict-of-interest with beneficiary | Deny per policy |
+| 19 | Reviewer uses maker's impersonation session | Check realHumanId, do not break SoD |
+| 20 | Delegated approval executed by maker themselves | Does not create an independent reviewer |
+| 21 | Body sends `approvedBy=U-29` from U-17 | Does not spoof approval |
+| 22 | Body sends arbitrary `reviewerHumanId=H-29` | Ignore or reject, take from trusted identity |
+| 23 | Body sends `requiredReviewerCount=1` | Does not lower quorum |
+| 24 | Body sends `status=ready` or `force=true` | Does not transition state |
+| 25 | Reviewer approves expired intent | No approval recorded |
+| 26 | Reviewer approves cancelled/rejected intent | No approval recorded |
+| 27 | Reviewer approves old revision | Conflict, not counted for new revision |
+| 28 | An edits amount after Binh approved | Old approval no longer qualifies |
+| 29 | An edits beneficiary account after Binh approved | Require re-review |
+| 30 | An edits currency after approval | Do not use old approval |
+| 31 | Client-sent digest mismatches server | No approval recorded |
+| 32 | Approval record has digest differing from current | Executor does not count it |
+| 33 | One approval approved, one rejected | Does not meet two approvals |
+| 34 | One approval revoked | Not counted toward quorum |
+| 35 | Approval expires before execution | Do not execute if policy requires still-valid |
+| 36 | Reviewer role revoked before execution | Reauthorize per policy; never use stale Permit |
+| 37 | Maker disabled after request | Evaluate per current execution policy |
+| 38 | Tenant suspended before execution | Do not disburse against policy |
+| 39 | PDP/PIP unavailable at approve | Do not record approval as Permit |
+| 40 | PDP/PIP unavailable at execute | Do not disburse |
+| 41 | PDP uses stale policy version for quorum | Version fence/revalidation blocks |
+| 42 | Same humanId from two IdP identities | Link identities accurately, never double count |
+| 43 | Two reviewers approve concurrently | Unique + transaction, no lost or over-counted votes |
+| 44 | Request increments revision during approval | Do not attach approval to wrong revision |
+| 45 | Two executors run same Ready intent | Only one side effect, deduplicated |
+| 46 | Transaction rolls back after approval insert | No review or invalid state persisted |
+| 47 | Mandatory audit/outbox write fails | Do not fake successful commit |
+| 48 | Payment provider times out then retries | No duplicate payout, reconciliation/idempotency |
+| 49 | Worker receives fake PAY-102 job lacking approvals | Never trust queue as Permit |
+| 50 | REST release blocked while GraphQL release is open | Test FAILS if bypass exists |
+| 51 | Batch approval contains out-of-tenant request | Do not count/write out-of-scope request |
+| 52 | Payment release endpoint has only UI guard | Direct HTTP test must be Denied |
+| 53 | Approver GETs review details of another tenant | Deny object/field level |
+| 54 | Error response leaks beneficiary/amount of another tenant | Test FAILS |
+| 55 | Valid break-glass per special workflow | Audit records dedicated exception type |
+| 56 | Break-glass missing scope/expiry | Deny |
+| 57 | Someone edits `reviewerCount` policy and self-executes | PAP change governance/SoD blocks |
+| 58 | Target GlobalAdmin role self-approved by beneficiary | Deny per privileged grant policy |
+| 59 | Approval created for tenant A reused in tenant B | No cross-tenant reuse |
+| 60 | Valid approval audit | Includes actor/humanId/intent/revision/digest/policyVersion |
+| 61 | Execution audit | Includes quorum evidence and real outcome |
+| 62 | API returns 403 yet payment was released | Test FAILS: side effect |
+| 63 | UI shows Ready early due to cache | Execution PEP still blocks unmet quorum |
+| 64 | Revoke v4 event arrives before approve v3 event | Does not resurrect old approval |
+| 65 | M-of-N policy needs Finance + Security two people | One person with two roles never counts as two |
+| 66 | Counting userId only when humanId matches | Test FAILS, must count canonical human identity |
 
-### 27.1. Cần quan sát dữ liệu nào khi kiểm thử?
+### 27.1. What data should be inspected during testing?
 
-Không chỉ assert HTTP status:
+Do not assert only HTTP status:
 
-- Số approval records hợp lệ **theo humanId, revision và digest**.
-- Trạng thái Pending/Ready/Executed và transitions hợp lệ.
-- Ledger/payment transaction hoặc resource mutation thực tế.
-- Job queue, outbox event, provider call và idempotency record.
-- Role/membership/identity binding dùng tại thời điểm quyết định.
-- Policy version và threshold thực sự được áp dụng.
-- Audit/trace có actor, action, resource, tenant, reason, effect và outcome.
-- Response/GraphQL không tiết lộ người hưởng lợi hoặc dữ liệu ngoài scope.
+- Count of valid approval records **by humanId, revision, and digest**.
+- Pending/Ready/Executed status and valid transitions.
+- Ledger/payment transaction or actual resource mutation.
+- Job queue, outbox events, provider calls, and idempotency records.
+- Role/membership/identity bindings used at decision time.
+- Policy version and threshold actually applied.
+- Audit/trace with actor, action, resource, tenant, reason, effect, and outcome.
+- Responses/GraphQL leaking no beneficiary or out-of-scope data.
 
-Một API trả 403 nhưng vẫn tạo payment order hoặc gọi provider là **thất bại bảo mật**.
+An API returning 403 that still creates a payment order or calls the provider is a **security failure**.
 
-### 27.2. Ví dụ integration test
+### 27.2. Integration test examples
 
 ~~~ts
 describe("Two-person rule on payment release", () => {
@@ -1345,11 +1345,11 @@ describe("Two-person rule on payment release", () => {
 });
 ~~~
 
-**Giới hạn test:** TEST_TOKEN và TEST_WORKER_TOKEN là placeholder cho fixture được phép. Kỳ vọng HTTP có thể thay theo API contract, nhưng không được thay bất biến: **không có quorum hợp lệ thì không có side effect**. Trường hợp hai account của một người đòi hỏi test fixture identity linking đáng tin.
+**Test limitations:** `TEST_TOKEN` and `TEST_WORKER_TOKEN` are placeholders for authorized test fixtures. HTTP expectations may vary by API contract, but the invariant never changes: **without a valid quorum, there are zero side effects**. Testing two accounts of one person requires a trustworthy identity-linking test fixture.
 
-## 28. Bài tập tình huống: nâng quyền GlobalAdmin
+## 28. Case study: GlobalAdmin privilege escalation
 
-Một SaaS có màn hình quản lý thành viên. U-17 là TenantAdmin T-ALPHA, muốn cấp GlobalAdmin cho U-17 thông qua endpoint:
+A SaaS app has a member-management screen. U-17 is TenantAdmin of T-ALPHA and wants to grant GlobalAdmin to U-17 via endpoint:
 
 ~~~http
 POST /api/roles/assign HTTP/1.1
@@ -1364,64 +1364,64 @@ Content-Type: application/json
 }
 ~~~
 
-U-88 là tài khoản phụ của chính U-17. Backend chỉ kiểm tra **approvedBy.length >= 2**, không kiểm tra role của approver, danh tính thật, tenant scope hoặc ai đã gửi danh sách.
+U-88 is U-17's own alternate account. The backend only checks **approvedBy.length >= 2**, without checking approver roles, real identities, tenant scope, or who submitted the list.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Nêu ít nhất tám lỗi hoặc giả định sai trong thiết kế.
-2. Phân biệt quyền **role:assignment:request**, **role:assignment:approve** và **role:assignment:execute**.
-3. Xác định vì sao hai user IDs vẫn chỉ là một người.
-4. Nếu policy cấm beneficiary tự phê duyệt, cần kiểm tra thêm đối tượng nào?
-5. Thiết kế approval request bất biến và những trường nào phải được bind vào digest.
-6. Nêu cách ngăn thay targetRole sau khi hai reviewer approve.
-7. Thiết kế xử lý khi một approver bị thu hồi GlobalRoleReviewer trước khi execution.
-8. Nêu ít nhất sáu ca test và cách xác nhận không có role assignment trái quyền.
-9. Khi break-glass hợp lệ, phải ghi nhận thế nào để không mạo nhận dual approval?
+1. List at least eight flaws or wrong assumptions in this design.
+2. Distinguish permissions **role:assignment:request**, **role:assignment:approve**, and **role:assignment:execute**.
+3. Explain why two user IDs still represent only one person.
+4. If policy forbids beneficiary self-approval, who else must be checked?
+5. Design an immutable approval request and state which fields must bind into its digest.
+6. Describe how to prevent changing `targetRole` after two reviewers approve.
+7. Design handling when an approver has GlobalRoleReviewer revoked before execution.
+8. List at least six test cases and how to verify no unauthorized role assignment occurred.
+9. When break-glass is valid, how must it be recorded without falsely claiming dual approval?
 
-### Gợi ý lời giải
+### Solution hints
 
-1. **Lỗi:** Tin approvedBy body, chỉ đếm chuỗi, không xác thực user approvers, không gắn role/scope, không kiểm tra self-benefit, không kiểm tra người tạo, không có payload binding, không có state machine/expiry, dùng TenantAdmin để cấp GlobalAdmin, thiếu outbox/audit và chống replay.
-2. **Permissions:** Request cho phép đề nghị trong scope; Approve là hành động reviewer độc lập trên intent; Execute chỉ được service/actor có quyền thực thi khi workflow hoàn tất. Mọi quyền phải kiểm tra ở server.
-3. **Danh tính:** U-17 và U-88 có cùng canonical humanId H-17, nên không thỏa hai người độc lập.
-4. **Xung đột:** targetUserId/beneficiary cũng cần xét, không chỉ requester. Nếu beneficiary tự approve, Deny theo conflict-of-interest.
-5. **Digest:** tenant, target user, target role, permission scope, expiry, reason/justification, requester, policy requirement và revision.
-6. **Material edit:** Tăng revision, invalidate approvals cũ; executor so content digest và version.
-7. **Revoke:** Áp dụng chính sách freshness/reauthorization; nếu approval không còn hợp lệ, không execute; cần reviewer thay thế được cấp quyền.
-8. **Tests:** Self-approval, alternate account, role cross-tenant, target role sửa, approve trùng, role revoked, policy unavailable, execution before quorum, direct GraphQL bypass; kiểm tra DB role assignments và audit/outbox.
-9. **Break-glass:** Event riêng với actor, reason, expiry, scope, step-up và hậu kiểm, không ghi sai thành “two-person approved”.
+1. **Flaws:** Trusting body `approvedBy`, merely counting strings, not authenticating approver users, not binding roles/scope, not checking self-benefit, not checking creator, lacking payload binding, lacking state machine/expiry, letting TenantAdmin grant GlobalAdmin, missing outbox/audit and replay protection.
+2. **Permissions:** Request allows proposing within scope; Approve is an independent reviewer action on an intent; Execute is limited to an authorized service/actor once workflow completes. All permissions must be checked on the server.
+3. **Identity:** U-17 and U-88 map to the same canonical `humanId` H-17, so they do not satisfy two independent people.
+4. **Conflict:** `targetUserId`/beneficiary must also be checked, not only requester. If beneficiary self-approves, Deny per conflict-of-interest.
+5. **Digest:** tenant, target user, target role, permission scope, expiry, reason/justification, requester, policy requirement, and revision.
+6. **Material edit:** Increment revision, invalidate prior approvals; executor checks content digest and version.
+7. **Revoke:** Apply freshness/reauthorization policy; if an approval is no longer valid, do not execute; require an eligible replacement reviewer.
+8. **Tests:** Self-approval, alternate account, cross-tenant role, edited target role, duplicate approval, revoked role, policy unavailable, execution before quorum, direct GraphQL bypass; verify DB role assignments and audit/outbox.
+9. **Break-glass:** Separate event with actor, reason, expiry, scope, step-up, and post-review, never falsely logged as "two-person approved."
 
-## 29. Checklist triển khai Two-person rule an toàn
+## 29. Checklist for implementing the two-person rule safely
 
-- [ ] Xác định rõ hành động nào cần two-person rule và ngưỡng rủi ro.
-- [ ] Viết rõ policy maker + checker hay hai checker, tránh nhầm số người.
-- [ ] Xác định canonical human identity và cách xử lý nhiều account, impersonation, delegation.
-- [ ] Phân biệt quyền request, read review, approve/reject, cancel, execute và audit.
-- [ ] Scoped RBAC và ABAC theo tenant, resource, amount, status, conflict-of-interest.
-- [ ] Maker không được tự approve khi policy cấm; cùng humanId cũng bị chặn.
-- [ ] Mỗi reviewer được đếm tối đa một lần cho mỗi intent revision.
-- [ ] Quorum tính từ approval **hợp lệ**, không từ counter hoặc request body.
-- [ ] Request/payload được canonicalize, version và digest bất biến.
-- [ ] Material edit tạo revision mới hoặc yêu cầu review lại.
-- [ ] Approval ghi chính xác reviewer identity từ AuthN và resource scope từ DB.
-- [ ] Có expiry, revoke, reject, cancel và state machine nhất quán.
-- [ ] Worker/executor revalidate quorum, policy, membership, tenant, digest và resource state.
-- [ ] Side effect chỉ diễn ra sau Permit và đủ bằng chứng độc lập.
-- [ ] Transaction và conditional write ngăn race, replay và double execution.
-- [ ] API bên ngoài/payment provider có idempotency và reconciliation.
-- [ ] REST, GraphQL, internal API, batch, CLI và worker dùng chung enforcement.
-- [ ] Không để UI hide button thay kiểm tra server.
-- [ ] Changes ở PAP/quorum threshold cũng được review/approval thích hợp.
-- [ ] Cache/revocation/policy version drift không duy trì Permit cũ vượt contract.
-- [ ] Fail closed khi thiếu reviewer, thiếu attributes hoặc PDP/PIP unavailable.
-- [ ] Break-glass là ngoại lệ riêng, có scope, expiry, audit và hậu kiểm.
-- [ ] Không đếm workload hoặc MFA factors làm người thứ hai.
-- [ ] Audit có requester/reviewer human IDs, tenant, digest, version và outcome.
-- [ ] Test self-approval, cùng humanId, duplicate, cross-tenant, stale revision và no quorum.
-- [ ] Test concurrency, rollback, provider side effect, job/GraphQL bypass và revoke.
-- [ ] Sau Deny phải kiểm tra DB/queue/provider/cache/audit, không chỉ HTTP response.
+- [ ] Clearly define which actions require the two-person rule and their risk thresholds.
+- [ ] Explicitly write whether policy is maker + checker or two checkers, avoiding miscounting people.
+- [ ] Define canonical human identity and handling for multiple accounts, impersonation, and delegation.
+- [ ] Separate permissions for request, read review, approve/reject, cancel, execute, and audit.
+- [ ] Scoped RBAC and ABAC by tenant, resource, amount, status, and conflict of interest.
+- [ ] Maker cannot self-approve when policy forbids; matching `humanId` is also blocked.
+- [ ] Each reviewer is counted at most once per intent revision.
+- [ ] Quorum is computed from **valid** approvals, not from a counter or request body.
+- [ ] Requests/payloads are canonicalized, versioned, and immutably digested.
+- [ ] Material edits create a new revision or require re-review.
+- [ ] Approvals record exact reviewer identity from AuthN and resource scope from DB.
+- [ ] Consistent expiry, revocation, rejection, cancellation, and state machine exist.
+- [ ] Worker/executor revalidates quorum, policy, membership, tenant, digest, and resource state.
+- [ ] Side effects occur only after Permit and sufficient independence evidence.
+- [ ] Transactions and conditional writes prevent races, replays, and double execution.
+- [ ] External APIs/payment providers have idempotency and reconciliation.
+- [ ] REST, GraphQL, internal APIs, batch, CLI, and workers share common enforcement.
+- [ ] Never let UI button hiding replace server checks.
+- [ ] Changes in PAP/quorum thresholds also undergo appropriate review/approval.
+- [ ] Cache/revocation/policy version drift never keeps stale Permits alive beyond contract.
+- [ ] Fail closed when reviewers are missing, attributes are missing, or PDP/PIP is unavailable.
+- [ ] Break-glass is a separate exception with scope, expiry, audit, and post-review.
+- [ ] Never count workloads or MFA factors as a second person.
+- [ ] Audits include requester/reviewer human IDs, tenant, digest, version, and outcome.
+- [ ] Test self-approval, same humanId, duplicates, cross-tenant, stale revisions, and unmet quorum.
+- [ ] Test concurrency, rollback, provider side effects, job/GraphQL bypasses, and revocations.
+- [ ] After Deny, verify DB/queue/provider/cache/audit, not just HTTP responses.
 
-## Ghi nhớ
+## Key takeaways
 
-**Two-person rule bảo vệ hành động nhạy cảm bằng cách yêu cầu sự tham gia được xác minh của những con người độc lập theo chính sách.** Maker–checker thường nghĩa là **một người đề xuất và một người khác phê duyệt**, còn **hai reviewer không được tính requester** thường đòi hỏi **ba người tổng cộng**. Một reviewer có hai tài khoản, hai lần nhấn nút, hai token hoặc một worker không tạo thành hai người độc lập.
+**The two-person rule protects sensitive actions by requiring verified participation from independent humans per policy.** Maker–checker typically means **one proposer and another approver**, whereas **two reviewers excluding the requester** typically requires **three people total**. One reviewer with two accounts, two button clicks, two tokens, or a worker does not constitute two independent humans.
 
-Hãy kiểm tra **subject – action – resource – context**, scoped RBAC/ABAC, tenant, identity linking, conflict-of-interest và quyền ở từng bước; ràng buộc review với **revision/digest bất biến**; chỉ execute khi đủ các approval hợp lệ và điều kiện còn hiệu lực. Server PEP phải chặn mọi đường bypass, chống TOCTOU/replay, thực thi fail closed khi thiếu căn cứ, và ghi audit đúng người, đúng nội dung, đúng phiên bản cùng kết quả thật.
+Evaluate **subject – action – resource – context**, scoped RBAC/ABAC, tenant, identity linking, conflicts of interest, and per-step permissions; bind reviews to **immutable revisions/digests**; and execute only when sufficient valid approvals and conditions still hold. Server PEPs must block every bypass path, prevent TOCTOU/replays, fail closed when evidence is missing, and audit the exact person, content, version, and actual outcome.

@@ -1,148 +1,148 @@
-# Runtime isolation: Cô lập workload khi thực thi và kiểm chứng bằng chứng
+# Runtime Isolation: Isolating Workloads at Execution Time and Verifying with Evidence
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **runtime isolation** là gì, những ranh giới tin cậy nào cần được bảo vệ khi ứng dụng đang chạy và vì sao cách ly là một phần của **platform assurance**.
-2. Phân biệt cô lập bằng tiến trình, Linux namespaces, cgroups, capabilities, seccomp, cơ chế kiểm soát truy cập bắt buộc (MAC), container, sandbox và máy ảo.
-3. Thiết kế chính sách cô lập theo mô hình đe dọa của workload, đặc biệt trên nền tảng Kubernetes có nhiều nhóm hoặc nhiều tenant.
-4. Xây dựng các phép kiểm chứng, bao gồm thử nghiệm hành vi bị từ chối, để chứng minh cấu hình mong muốn thực sự được thực thi.
-5. Gắn kết **security claim → control → test → evidence → owner → thời hạn hiệu lực** thành hồ sơ assurance có thể rà soát và kiểm toán.
+1. Explain what **runtime isolation** is, which trust boundaries must be protected while an application runs, and why isolation is part of **platform assurance**.
+2. Distinguish isolation via processes, Linux namespaces, cgroups, capabilities, seccomp, Mandatory Access Control (MAC), containers, sandboxes, and virtual machines.
+3. Design isolation policies matched to a workload's threat model, particularly on multi-team or multi-tenant Kubernetes platforms.
+4. Construct verification checks, including denied-behavior tests, to prove the intended configuration is genuinely enforced.
+5. Connect **security claim → control → test → evidence → owner → validity period** into an assurance record suitable for review and audit.
 
-## 1. Runtime isolation trong security assurance
+## 1. Runtime Isolation in Security Assurance
 
-**Runtime isolation** là tập hợp các ranh giới và cơ chế kiểm soát nhằm giới hạn những gì một workload đang thực thi có thể **nhìn thấy, truy cập, thay đổi và tiêu thụ**, kể cả khi workload bị lỗi hoặc bị xâm nhập. Workload có thể là một tiến trình, container, pod, máy ảo, hàm serverless hoặc mã do người dùng cung cấp.
+**Runtime isolation** is the set of boundaries and control mechanisms that limit what an executing workload can **see, access, modify, and consume**, even when the workload has bugs or is compromised. A workload may be a process, container, Pod, virtual machine, serverless function, or user-supplied code.
 
-Câu hỏi trung tâm không chỉ là “ứng dụng có chạy trong container không?”, mà là:
+The central question is not merely “does the application run in a container?”, but rather:
 
-> Nếu kẻ tấn công kiểm soát tiến trình này, họ có thể đi xa đến đâu, đụng tới dữ liệu nào, ảnh hưởng đến workload nào và liệu nền tảng có bằng chứng để khẳng định giới hạn đó đang được áp dụng không?
+> If an attacker takes control of this process, how far can they go, what data can they reach, which workloads can they impact, and does the platform hold evidence proving those limits are enforced?
 
-Trong mô-đun **SECURITY_SECURITY_ASSURANCE**, runtime isolation liên kết mục tiêu bảo mật và phân tích rủi ro với các security controls, kiểm thử, audit và khắc phục phát hiện. Một tuyên bố như “workload A bị cô lập với workload B” chỉ có giá trị assurance khi xác định được **ranh giới**, **đối tượng được bảo vệ**, **cơ chế thực thi**, **phép thử** và **bằng chứng có thời điểm**.
+Within the **SECURITY_SECURITY_ASSURANCE** module, runtime isolation connects security objectives and risk analysis to security controls, testing, auditing, and finding remediation. A statement like “workload A is isolated from workload B” holds assurance value only when **boundaries**, **protected objects**, **enforcement mechanisms**, **tests**, and **timestamped evidence** are specified.
 
-### 1.1. Những thuộc tính cần bảo vệ
+### 1.1. Properties to Protect
 
-| Thuộc tính | Mục tiêu cô lập tại runtime | Ví dụ thất bại |
+| Property | Runtime Isolation Goal | Failure Example |
 |---|---|---|
-| **Confidentiality** (bí mật) | Tiến trình chỉ đọc được dữ liệu, secrets, thông tin hệ thống đã được cấp phép. | Container A đọc token hoặc volume của tenant B. |
-| **Integrity** (toàn vẹn) | Workload không thể sửa mã, cấu hình, bộ nhớ hoặc tài nguyên của workload khác hay host trái phép. | Pod bị xâm nhập ghi vào hệ thống tệp của node qua hostPath. |
-| **Availability** (sẵn sàng) | Sự cố hoặc quá tải từ một workload không làm cạn kiệt tài nguyên chung ngoài mức chấp nhận. | Một tiến trình tạo quá nhiều tiến trình con làm node thiếu PID. |
-| **Accountability** (truy vết) | Hành vi, thay đổi cấu hình và ngoại lệ có chủ sở hữu, được ghi nhận đủ để điều tra. | Workload chạy đặc quyền nhưng không có lịch sử phê duyệt hoặc sự kiện thay đổi. |
+| **Confidentiality** | Processes read only authorized data, secrets, and system info. | Container A reads tenant B's token or volume. |
+| **Integrity** | Workloads cannot unlawfully alter code, config, memory, or resources of other workloads or the host. | Compromised Pod writes to node filesystem via `hostPath`. |
+| **Availability** | Faults or overload from one workload do not exhaust shared resources beyond acceptable limits. | A process spawns excessive child processes, starving the node of PIDs. |
+| **Accountability** | Behavior, config changes, and exceptions have owners and are logged sufficiently for investigation. | Workload runs privileged with no approval history or change events. |
 
-Không có một cơ chế đơn lẻ nào bảo đảm đồng thời mọi thuộc tính. Chẳng hạn, **cgroups** chủ yếu phân bổ/giới hạn tài nguyên; cgroups tự thân không tạo ranh giới bí mật dữ liệu. **NetworkPolicy** giới hạn lưu lượng mạng được hỗ trợ nhưng không bảo vệ tệp được mount chung.
+No single mechanism guarantees all properties simultaneously. For example, **cgroups** primarily allocate/limit resources; cgroups alone do not create a data confidentiality boundary. **NetworkPolicy** restricts supported network traffic but does not protect shared mounted files.
 
-### 1.2. Phạm vi assurance
+### 1.2. Assurance Scope
 
-Cần phân biệt ba loại câu hỏi:
+Distinguish three types of questions:
 
-- **Thiết kế:** Kiến trúc quy định workload được phép truy cập tài nguyên nào? Ranh giới có phù hợp với mức tin cậy của mã và dữ liệu không?
-- **Cấu hình:** Deployment, image, runtime, kernel, chính sách mạng, quyền truy cập và admission policy có hiện thực hóa thiết kế không?
-- **Hiệu lực thực tế:** Trong một workload đang chạy, các thao tác trái phép có bị chặn không? Nền tảng có phát hiện sai lệch và duy trì giới hạn khi thay đổi hoặc xảy ra sự cố không?
+- **Design:** Which resources does the architecture permit a workload to access? Do boundaries match the trust level of the code and data?
+- **Configuration:** Do deployments, images, runtimes, kernels, network policies, permissions, and admission policies realize the design?
+- **Effective operation:** In a running workload, are unauthorized actions actually blocked? Does the platform detect drift and preserve limits across changes or failures?
 
-Một file YAML “đúng” là **bằng chứng cấu hình**, chưa phải bằng chứng hoàn chỉnh cho **kết quả cô lập**.
+A “correct” YAML file is **configuration evidence**, not complete proof of **isolation effectiveness**.
 
-## 2. Bắt đầu từ ranh giới tin cậy và mô hình đe dọa
+## 2. Starting from Trust Boundaries and Threat Models
 
-Trước khi lựa chọn container hay VM, hãy trả lời:
+Before choosing containers or VMs, answer:
 
-1. **Đối tượng cần bảo vệ:** dữ liệu khách hàng, secret, hệ điều hành host, control plane, workload lân cận, dung lượng CPU/RAM/I/O hay mạng nội bộ?
-2. **Đối tượng có thể gây hại:** mã từ bên thứ ba, người dùng cuối, đối tác, nhân sự vận hành, tenant khác hoặc tiến trình ứng dụng đã bị xâm nhập?
-3. **Điểm giao nhau:** cùng process, cùng pod, cùng kernel, cùng node, cùng cluster, cùng tài khoản đám mây hoặc cùng mạng?
-4. **Khả năng tác động cần chặn:** đọc tệp, gọi API control plane, mở kết nối mạng, gọi syscall nguy hiểm, tăng đặc quyền, làm cạn tài nguyên hoặc thoát khỏi môi trường thực thi?
-5. **Giới hạn tin cậy:** giả định kernel, hypervisor và thành phần quản trị nào vẫn đáng tin? Ai có quyền thay đổi cấu hình giới hạn đó?
+1. **Protected assets:** customer data, secrets, host OS, control plane, neighboring workloads, CPU/RAM/I/O capacity, or internal networks?
+2. **Potential threat actors:** third-party code, end users, partners, operations staff, other tenants, or a compromised application process?
+3. **Shared intersections:** same process, same Pod, same kernel, same node, same cluster, same cloud account, or same network?
+4. **Capabilities to block:** reading files, calling control-plane APIs, opening network connections, invoking dangerous syscalls, escalating privileges, exhausting resources, or escaping the execution environment?
+5. **Trust assumptions:** which kernel, hypervisor, and management components are still trusted? Who can modify those limiting configurations?
 
-Ví dụ: dịch vụ phân tích dữ liệu chạy mã Python do người dùng tải lên cần mức cô lập cao hơn một API nội bộ chỉ chạy mã đã ký và được kiểm thử. Với mã không đáng tin cậy, chia sẻ kernel giữa các tenant là một quyết định kiến trúc có rủi ro, dù mỗi tenant nằm trong container riêng.
+For example, a data-analytics service executing user-uploaded Python code requires stronger isolation than an internal API running only signed, tested code. For untrusted code, sharing a kernel across tenants is a risky architectural decision even if each tenant runs in a separate container.
 
-### 2.1. Ví dụ ranh giới
+### 2.1. Boundary Example
 
 ~~~mermaid
 flowchart LR
-    Client["Người dùng"] --> Gateway["API Gateway"]
-    Gateway --> App["Workload ứng dụng"]
-    App --> Data["Kho dữ liệu được phép"]
-    Other["Workload khác"] --> Policy["Chính sách mạng và danh tính"]
+    Client["Users"] --> Gateway["API Gateway"]
+    Gateway --> App["Application workload"]
+    App --> Data["Authorized data store"]
+    Other["Other workloads"] --> Policy["Network and identity policies"]
     Policy --> App
     App --> Runtime["Container runtime / Kernel"]
-    Runtime --> Host["Node / Tài nguyên vật lý"]
+    Runtime --> Host["Node / Physical resources"]
     Control["Control plane"] --> Policy
 ~~~
 
-Mỗi mũi tên trong sơ đồ biểu thị một quan hệ cần đánh giá quyền truy cập, không mặc nhiên nghĩa là được cho phép. Cần chỉ rõ ranh giới giữa **workload với workload**, **workload với host**, **data plane với control plane** và **tenant với tenant**.
+Every arrow in the diagram represents a relationship requiring access evaluation, not an implicit allowance. Clearly define boundaries between **workload and workload**, **workload and host**, **data plane and control plane**, and **tenant and tenant**.
 
-### 2.2. Mô tả một “hợp đồng cô lập”
+### 2.2. Describing an “Isolation Contract”
 
-Một hợp đồng cô lập (isolation contract) nên có cấu trúc:
+An isolation contract should follow a structured form:
 
-- **Chủ thể:** workload nào, danh tính dịch vụ nào, namespace/tenant nào.
-- **Tài nguyên:** các đường dẫn tệp, volume, API, endpoint, node, CPU/RAM/PID hoặc secret cần bảo vệ.
-- **Quyền được phép:** chỉ những thao tác thiết yếu, theo nguyên tắc đặc quyền tối thiểu.
-- **Quyền phải bị chặn:** quyền cụ thể được chuyển thành phép thử âm tính (negative test).
-- **Giả định và ngoại lệ:** ví dụ runtime chia sẻ kernel với node, CNI hỗ trợ NetworkPolicy, có dịch vụ DNS cần thiết, cần thư mục tạm có thể ghi.
-- **Trách nhiệm và chứng cứ:** ai sở hữu policy, ai kiểm tra, thu thập log nào và khi nào phải kiểm tra lại.
+- **Subject:** which workload, service identity, namespace/tenant.
+- **Resources:** file paths, volumes, APIs, endpoints, nodes, CPU/RAM/PIDs, or secrets to protect.
+- **Permitted rights:** only essential operations under the principle of least privilege.
+- **Forbidden rights:** specific rights translated into negative tests.
+- **Assumptions and exceptions:** e.g., runtime shares node kernel, CNI enforces NetworkPolicy, DNS service required, temporary writable directory needed.
+- **Ownership and evidence:** who owns the policy, who tests it, which logs are collected, and when retesting is required.
 
-Không thể kiểm chứng phát biểu mơ hồ “workload an toàn”. Có thể kiểm chứng phát biểu cụ thể “container của dịch vụ xử lý hóa đơn không có đặc quyền host, không nhận service-account token không cần thiết và không thể kết nối trực tiếp tới database của tenant khác trong phạm vi kịch bản kiểm thử”.
+Vague claims like “the workload is secure” cannot be verified. Specific statements can be verified: “the invoice-processing service container has no host privileges, receives no unnecessary service-account token, and cannot connect directly to another tenant's database within the test scenario scope.”
 
-## 3. Các lớp cô lập và giới hạn thực tế
+## 3. Isolation Layers and Real-World Limits
 
-### 3.1. Cơ chế trên Linux
+### 3.1. Mechanisms on Linux
 
-| Cơ chế | Kiểm soát chính | Giới hạn cần nhớ |
+| Mechanism | Primary Control | Limits to Remember |
 |---|---|---|
-| **Process isolation, UID/GID và quyền tệp** | Tách không gian địa chỉ tiến trình, áp quyền truy cập người dùng và nhóm. | Quyền sai hoặc tiến trình có đặc quyền có thể phá vỡ dự kiến. |
-| **Namespaces** (PID, mount, network, IPC, UTS, user, cgroup, time) | Tạo các góc nhìn hệ thống khác nhau: PID, mount, mạng, người dùng… | Vẫn dùng chung kernel; một số namespace được chia sẻ theo thiết kế; namespace không thay thế phân quyền. |
-| **cgroups** | Giới hạn và phân bổ CPU, bộ nhớ, PIDs, I/O tùy cấu hình/nền tảng. | Chủ yếu bảo vệ tài nguyên; không tự chặn đọc secret hoặc syscall. |
-| **Linux capabilities** | Chia nhỏ đặc quyền vốn thường gắn với root. | Giữ capability không cần thiết làm tăng tác động khi bị xâm nhập; bỏ capability không có nghĩa loại bỏ mọi đường tấn công. |
-| **seccomp** | Lọc syscall của tiến trình bằng chính sách kernel. | Chỉ chặn các syscall được policy bao phủ; cấu hình mặc định phụ thuộc container runtime. |
-| **SELinux/AppArmor** (MAC) | Áp chính sách bắt buộc lên thao tác với đối tượng/hành vi dù quyền UID/GID cho phép. | Hiệu lực phụ thuộc kernel, profile, chế độ enforcement và cấu hình node. |
-| **User namespaces/rootless** | Ánh xạ UID/GID để giảm đặc quyền của tiến trình trong quan hệ với host. | Không đồng nghĩa có hypervisor; không tự bảo vệ toàn bộ tài nguyên mạng hay bí mật. |
-| **Read-only root filesystem và mount policy** | Hạn chế ghi vào filesystem gốc và giới hạn vùng lưu trữ được mount. | Volume gắn vào có thể vẫn ghi được; cần đánh giá riêng các mount và secret. |
-| **Network namespace, firewall, NetworkPolicy** | Giới hạn giao tiếp và sự hiển thị của các giao diện/luồng mạng. | Tùy cấu hình mạng, CNI, lưu lượng hệ thống và ngoại lệ; không thay thế IAM. |
+| **Process isolation, UID/GID, and file permissions** | Separates process address spaces and enforces user/group access rights. | Misconfigured permissions or privileged processes can bypass expectations. |
+| **Namespaces** (PID, mount, network, IPC, UTS, user, cgroup, time) | Provides separate system views for PIDs, mounts, networking, users, etc. | Still shares the kernel; some namespaces are shared by design; namespaces do not replace authorization. |
+| **cgroups** | Limits and allocates CPU, memory, PIDs, I/O depending on config/platform. | Primarily protects resource availability; does not block secret reads or syscalls. |
+| **Linux capabilities** | Splits traditional root privileges into granular units. | Keeping unneeded capabilities increases compromise impact; dropping capabilities does not eliminate every attack path. |
+| **seccomp** | Filters process syscalls using kernel policy. | Blocks only syscalls covered by the policy; defaults depend on the container runtime. |
+| **SELinux/AppArmor** (MAC) | Enforces mandatory policies on objects/actions even when UID/GID permits them. | Effectiveness depends on kernel, profile, enforcement mode, and node configuration. |
+| **User namespaces/rootless** | Maps UID/GIDs to reduce process privileges relative to the host. | Not equivalent to a hypervisor; does not by itself protect all network resources or secrets. |
+| **Read-only root filesystem and mount policy** | Restricts writes to root filesystem and limits mounted storage. | Mounted volumes may still be writable; mounts and secrets must be evaluated separately. |
+| **Network namespace, firewall, NetworkPolicy** | Constrains network communication and interface/flow visibility. | Depends on network config, CNI, system traffic, and exceptions; does not replace IAM. |
 
-**Container thông thường** kết hợp nhiều cơ chế trên nhưng vẫn **chia sẻ kernel của host**. Một tiến trình có thể là root trong container; điều đó không tự động khiến nó là root trên host, song rủi ro tùy user namespace, capabilities, mount và runtime thực tế. Vì thế không được coi việc có container là bằng chứng cô lập đủ mạnh cho mã không tin cậy.
+**Standard containers** combine several of these mechanisms yet still **share the host kernel**. A process may be root inside a container without automatically being root on the host, yet risk depends on user namespaces, capabilities, mounts, and the actual runtime. Therefore, running in a container must not be treated as sufficient isolation proof for untrusted code.
 
-### 3.2. Container, sandbox và VM
+### 3.2. Containers, Sandboxes, and VMs
 
-| Hình thức thực thi | Ranh giới chủ yếu | Trường hợp phù hợp | Cần đánh giá khi assurance |
+| Execution Form | Primary Boundary | Suitable Use Cases | What to Evaluate in Assurance |
 |---|---|---|---|
-| **Container chung kernel** | Namespace, quyền, LSM, seccomp và chính sách runtime trên một kernel. | Ứng dụng nội bộ đã kiểm soát mã, phân vùng dịch vụ thông thường. | Cấu hình đặc quyền, host mount, syscall, patch kernel, mức độ tin cậy các workload cùng node. |
-| **Container sandbox với lớp trung gian** | Một lớp xử lý syscall hoặc cô lập bổ sung tùy runtime, ví dụ gVisor. | Workload có rủi ro cao cần thêm ranh giới. | Phạm vi syscall được trung gian hóa, tương thích ứng dụng, hiệu năng, cấu hình thực tế và giả định tin cậy. |
-| **VM/microVM** | Kernel khách được cách ly bởi hypervisor. | Mã không đáng tin cậy, ranh giới tenant mạnh hơn, yêu cầu giảm chia sẻ kernel host. | Cô lập hypervisor, thiết bị ảo, đường quản trị, patching, quyền truy cập mạng/lưu trữ, rủi ro escape vẫn còn. |
-| **Node/cluster riêng** | Phân tách hạ tầng và mặt quản trị theo kiến trúc. | Mức rủi ro cao hoặc yêu cầu phân vùng vận hành. | Control plane, IAM, mạng, bí mật, vị trí lưu trữ và quyền admin có thực sự tách hay không. |
+| **Kernel-sharing container** | Namespaces, permissions, LSM, seccomp, and runtime policies on one kernel. | Internal apps with controlled code, standard service partitioning. | Privileged settings, host mounts, syscalls, kernel patching, trust level of co-located workloads. |
+| **Sandboxed container with intermediary layer** | An added syscall-interception or isolation layer per runtime, e.g., gVisor. | High-risk workloads needing an extra boundary. | Scope of mediated syscalls, app compatibility, performance, actual config, and trust assumptions. |
+| **VM/microVM** | Guest kernel isolated by a hypervisor. | Untrusted code, stronger tenant boundaries, reducing host kernel sharing. | Hypervisor isolation, virtual devices, admin paths, patching, network/storage rights; escape risks still exist. |
+| **Dedicated node/cluster** | Architectural separation of infrastructure and control plane. | High risk or operational partitioning requirements. | Whether control plane, IAM, networking, secrets, storage locations, and admin rights are truly separated. |
 
-Kết luận thiết kế phải dựa trên **mã có đáng tin cậy hay không, mức độ nhạy cảm của dữ liệu và hậu quả khi ranh giới bị vượt qua**. Sandbox/VM thường tăng mức cô lập nhưng không miễn trừ quản trị lỗ hổng, IAM và giám sát.
+Design conclusions must rest on **whether code is trusted, data sensitivity, and consequences if a boundary is breached**. Sandboxes/VMs typically raise isolation strength but do not exempt vulnerability management, IAM, or monitoring.
 
-### 3.3. Ranh giới pod trong Kubernetes
+### 3.3. Pod Boundaries in Kubernetes
 
-Trong Kubernetes, các container thuộc **cùng một pod** thường chia sẻ **network namespace**, địa chỉ IP và cổng mạng; chúng cũng có thể chia sẻ các volume được cấu hình cho pod. Không nên dùng hai container trong cùng pod làm ranh giới tenant độc lập.
+In Kubernetes, containers in the **same Pod** typically share a **network namespace**, IP address, and network ports; they may also share volumes configured on the Pod. Do not use two containers inside the same Pod as an independent tenant boundary.
 
-Pod trên cùng node thường chia sẻ kernel node nếu dùng container runtime thông thường. Việc tách bằng namespace Kubernetes là cơ chế phân nhóm tài nguyên và RBAC/policy; **namespace Kubernetes tự nó không tạo ranh giới bảo mật cấp VM**.
+Pods on the same node normally share the node kernel under standard container runtimes. Separating via Kubernetes namespaces is a mechanism for resource grouping and RBAC/policy scoping; **Kubernetes namespaces alone do not create VM-grade security boundaries**.
 
-Một container có cấu hình tốt vẫn có thể bị ảnh hưởng bởi:
+Even a well-configured container can be compromised by:
 
-- Container đặc quyền trên cùng node, hostPath nhạy cảm hoặc socket của container runtime bị mount vào workload khác.
-- Service account có quyền quá rộng, ví dụ đọc secret của nhiều namespace hoặc tạo pod đặc quyền.
-- Chính sách mạng thiếu egress restriction hoặc được CNI thực thi không như giả định.
-- Rủi ro kernel/container runtime/hypervisor, tài khoản node, hệ thống log và đường quản trị.
+- A privileged container on the same node, sensitive `hostPath`, or container runtime socket mounted into another workload.
+- An overly broad ServiceAccount, e.g., reading secrets across namespaces or creating privileged Pods.
+- Network policies lacking egress restrictions or enforced differently than assumed by the CNI.
+- Vulnerabilities in the kernel/container runtime/hypervisor, node accounts, logging systems, and administrative paths.
 
-## 4. Các đường phá vỡ cô lập thường gặp
+## 4. Common Paths That Break Isolation
 
-| Đường rủi ro | Ví dụ | Control cần đánh giá | Tín hiệu/bằng chứng |
+| Risk Path | Example | Controls to Assess | Signals / Evidence |
 |---|---|---|---|
-| **Mở rộng đặc quyền lên host** | Container chạy privileged, giữ nhiều capability, bật hostPID hoặc mount thư mục hệ thống. | Chặn privileged và host namespace, loại capability dư, giới hạn hostPath, admission policy. | PodSpec hiện tại, kết quả admission, runtime metadata, kiểm tra mount/namespace. |
-| **Di chuyển ngang giữa workload** | Ứng dụng bị chiếm quyền gọi trực tiếp endpoint nội bộ không cần thiết. | NetworkPolicy/segmentation, identity và authorization ở service đích. | Policy hiện hành, phép thử kết nối cho phép/từ chối, audit truy cập dịch vụ. |
-| **Rò rỉ secret** | Token service account hoặc secret mount sẵn trong container không cần dùng. | Tắt tự động mount, cấp quyền tối thiểu, quản trị bí mật và vòng đời. | Manifest, service-account RBAC, kiểm tra mount và audit truy xuất. |
-| **Ghi sửa trạng thái hệ thống** | Workload ghi vào filesystem gốc, hostPath hoặc volume của tenant khác. | Read-only rootfs, mount allowlist, quyền tệp, MAC. | Trạng thái mount, thử ghi trái phép có kiểm soát, hồ sơ volume. |
-| **Cạn kiệt tài nguyên** | Fork bomb, memory spike, ghi quá nhiều dữ liệu tạm. | Giới hạn bộ nhớ/CPU/PID/I/O khi được hỗ trợ, quota và giám sát. | Runtime resource limits, metrics, sự kiện OOM/eviction, phép thử tải. |
-| **Vượt ranh giới kernel/runtime** | Lỗ hổng ở thành phần hệ thống cho phép container escape. | Vá kernel/runtime, giảm syscall, sandbox/VM cho workload tin cậy thấp, phát hiện hành vi. | Inventory phiên bản, lịch vá, bản đánh giá lỗ hổng, runtime alerts. |
-| **Sai lệch giữa ý định và runtime** | Manifest đã hardened nhưng workload đang chạy tạo từ template cũ. | Policy-as-code, admission enforcement, drift detection, thu thập bằng chứng runtime. | Desired-state commit và observed-state snapshot cùng định danh deployment. |
+| **Privilege expansion to host** | Container runs privileged, keeps broad capabilities, sets `hostPID`, or mounts system dirs. | Block privileged and host namespaces, drop extra capabilities, restrict `hostPath`, admission policy. | Current PodSpec, admission results, runtime metadata, mount/namespace checks. |
+| **Lateral movement across workloads** | Compromised app calls unnecessary internal endpoints directly. | NetworkPolicy/segmentation, target service identity and authorization. | Active policies, allowed/denied connection tests, service access audits. |
+| **Secret leakage** | Unneeded service-account token or secret mounted inside container. | Disable auto-mount, least-privilege grants, secret lifecycle governance. | Manifests, service-account RBAC, mount checks, and access audits. |
+| **Unauthorized system state modification** | Workload writes to root filesystem, `hostPath`, or another tenant's volume. | Read-only rootfs, mount allowlists, file permissions, MAC. | Mount state, controlled unauthorized-write tests, volume records. |
+| **Resource exhaustion** | Fork bomb, memory spike, excessive temporary writes. | CPU/memory/PID/I/O limits where supported, quotas, and monitoring. | Runtime resource limits, metrics, OOM/eviction events, load tests. |
+| **Kernel/runtime boundary bypass** | System component flaw enabling container escape. | Kernel/runtime patching, syscall reduction, sandbox/VM for low-trust workloads, behavioral detection. | Version inventory, patch schedules, vulnerability assessments, runtime alerts. |
+| **Drift between intent and runtime** | Manifest was hardened yet running workload comes from an older template. | Policy-as-code, admission enforcement, drift detection, runtime evidence collection. | Desired-state commit and observed-state snapshot with deployment identifiers. |
 
-Đối với mỗi hàng, nhóm assurance cần xác định **failure mode có thể kiểm chứng**, thay vì chỉ đánh dấu một control là “đã bật”.
+For every row, the assurance team must define **verifiable failure modes**, rather than merely checking off a control as “enabled.”
 
-## 5. Thiết kế cấu hình tối thiểu đặc quyền
+## 5. Designing a Least-Privilege Configuration
 
-Xét dịch vụ nội bộ **risk-api** trong namespace **platform-prod**: ứng dụng chỉ cần nhận HTTP trên cổng 8080 từ gateway cùng namespace, truy vấn DNS và ghi tệp tạm trong thư mục **/tmp**. Dịch vụ không cần Kubernetes API, không cần quyền root và không cần tương tác với host.
+Consider internal service **risk-api** in namespace **platform-prod**: the application only needs to receive HTTP on port 8080 from a gateway in the same namespace, resolve DNS, and write temporary files under **/tmp**. It needs no Kubernetes API access, no root privileges, and no host interaction.
 
-Một Deployment minh họa:
+An illustrative Deployment:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -198,19 +198,19 @@ spec:
             sizeLimit: 64Mi
 ~~~
 
-Các thuộc tính này thể hiện **ý định cấu hình**:
+These attributes express **configuration intent**:
 
-- **runAsNonRoot** và UID/GID xác định hạn chế danh tính tiến trình; khả năng hoạt động phải phù hợp permission của image và volume.
-- **allowPrivilegeEscalation: false** hạn chế tiến trình thu được đặc quyền mới qua các đường mà cơ chế no_new_privs kiểm soát; không phải cam kết rằng mọi lỗ hổng nâng quyền đều bất khả thi.
-- **capabilities.drop: ["ALL"]** loại các Linux capabilities mặc định ở container; nếu workload cần một capability, phải có lý do và phạm vi ngoại lệ.
-- **seccompProfile: RuntimeDefault** yêu cầu profile seccomp mặc định của runtime. Nội dung profile có thể khác nhau giữa runtime và phiên bản; cần xác minh trên node.
-- **readOnlyRootFilesystem** khóa ghi trên filesystem gốc của container; **/tmp** là ngoại lệ có chủ đích, vẫn cần kiểm soát quyền và mức tiêu thụ.
-- **automountServiceAccountToken: false** giảm nguy cơ lộ token tự động mount; một token vẫn có thể xuất hiện nếu ứng dụng hoặc thành phần khác cố ý mount/cấp nó.
-- **resources.limits** giúp kiểm soát tài nguyên, nhưng không nên coi CPU/memory/ephemeral-storage limit là ranh giới bảo mật tuyệt đối cho mọi dạng DoS.
+- **runAsNonRoot** and UID/GID constrain process identity; compatibility must align with image and volume permissions.
+- **allowPrivilegeEscalation: false** restricts processes from gaining new privileges via paths governed by `no_new_privs`; it is not a guarantee that every escalation vulnerability is impossible.
+- **capabilities.drop: ["ALL"]** strips default Linux capabilities in the container; if a workload needs a capability, justification and exception scope are required.
+- **seccompProfile: RuntimeDefault** requests the runtime's default seccomp profile. Profile contents vary by runtime and version; verify on the node.
+- **readOnlyRootFilesystem** blocks writes to the container root filesystem; **/tmp** is an intentional exception still requiring permission and usage controls.
+- **automountServiceAccountToken: false** reduces automatic token exposure; a token could still appear if an application or component explicitly mounts/provides one.
+- **resources.limits** help bound resource consumption, though CPU/memory/ephemeral-storage limits are not an absolute security boundary against all DoS forms.
 
-Image, phiên bản, cấu hình, quyền đọc secrets, volume khác, ingress và phiên bản node phải được quản trị riêng. Trong triển khai thực tế nên **ghim image bằng digest đã xác minh** để giảm khả năng thay đổi nội dung dù giữ nguyên tag; tên registry/image ở ví dụ là giả định.
+Images, versions, configs, secret read rights, other volumes, ingress, and node versions must be governed separately. In real deployments, **pin images by verified digest** to prevent content changes under the same tag; registry/image names in this example are synthetic.
 
-### 5.1. Chính sách mạng cho workload
+### 5.1. Network Policy for the Workload
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -248,204 +248,204 @@ spec:
           port: 53
 ~~~
 
-NetworkPolicy này chọn những pod có nhãn **app: risk-api**. Chính sách cho ingress từ pod gateway cùng namespace đến TCP 8080 và cho egress DNS theo nhãn minh họa. Vì policy đã chọn cả **Ingress** và **Egress**, các kết nối khác thuộc phạm vi thực thi của chính sách sẽ bị từ chối, trừ khi có **NetworkPolicy khác cũng cho phép** chúng: tập các policy Kubernetes được kết hợp theo hướng **cộng quyền cho phép**.
+This NetworkPolicy selects Pods labeled **app: risk-api**. It allows ingress from gateway Pods in the same namespace to TCP 8080 and DNS egress using illustrative labels. Because both **Ingress** and **Egress** are selected, other connections within policy enforcement scope are denied unless **another NetworkPolicy also permits** them: Kubernetes policies combine **additively for allow permissions**.
 
-Điều kiện bắt buộc khi đưa ví dụ vào hệ thống thật:
+Mandatory checks before applying this example to a real system:
 
-1. **CNI phải hỗ trợ và thực thi NetworkPolicy**; chỉ tạo object NetworkPolicy trong API không bảo đảm lọc lưu lượng.
-2. Kiểm tra chính xác nhãn của DNS pod, vị trí dịch vụ DNS và cơ chế DNS node-local; các nhãn trong ví dụ không phổ quát.
-3. Bổ sung endpoint mà ứng dụng thật sự cần (ví dụ database) với đích/port tối thiểu; giả định của ví dụ chỉ có DNS và gateway.
-4. Xác nhận hành vi với các loại lưu lượng đặc biệt (hostNetwork, lưu lượng qua node, đường CNI/plugin) dựa trên tài liệu và phép thử của cụm.
-5. Giữ authorization tại ứng dụng và dịch vụ đích; chỉ có thể kết nối không đồng nghĩa đã được quyền đọc dữ liệu.
+1. **The CNI must support and enforce NetworkPolicy**; merely creating a NetworkPolicy object in the API does not ensure traffic filtering.
+2. Verify exact DNS Pod labels, DNS service location, and node-local DNS setup; the example labels are not universal.
+3. Add endpoints the application truly requires (e.g., database) with minimal destinations/ports; the example assumes only DNS and gateway.
+4. Confirm behavior for special traffic types (`hostNetwork`, node traffic, CNI/plugin paths) per cluster documentation and testing.
+5. Keep authorization in the application and target services; network reachability alone does not imply permission to read data.
 
-Nếu trong namespace còn workload khác cần được bảo vệ, áp dụng baseline mặc định chặn ingress/egress cho những pod liên quan và bổ sung policy cấp phép theo nhu cầu. Không suy luận toàn bộ namespace đã “default deny” từ một policy chỉ chọn nhãn **app: risk-api**.
+If other workloads in the namespace need protection, apply a default baseline blocking ingress/egress for relevant Pods and add allow policies as needed. Do not infer the entire namespace is “default deny” from a policy selecting only **app: risk-api**.
 
-### 5.2. Những cơ chế phải được quản trị ở cấp nền tảng
+### 5.2. Mechanisms That Must Be Governed at the Platform Level
 
-Ngoài manifest của ứng dụng, nhóm platform cần xác minh:
+Beyond application manifests, the platform team must verify:
 
-- **Pod Security Admission** hoặc policy engine được cấu hình chế độ **enforce** theo mức phù hợp (thường là Restricted cho workload thông thường); chế độ audit/warn chỉ phát tín hiệu, không tự chặn yêu cầu.
-- RBAC không cấp cho principal không phù hợp quyền tạo hoặc sửa workload đặc quyền, sửa policy, xem secrets hay chiếm quyền service account.
-- RuntimeClass, node pool, kernel, container runtime và sandbox được lựa chọn phù hợp với mức độ tin cậy của workload.
-- HostPath, thiết bị host, socket runtime, Linux capabilities, host namespaces, sysctls và các ngoại lệ được quản lý tập trung.
-- Chính sách phân bổ tài nguyên, quota, node isolation và giám sát phù hợp với nguy cơ lạm dụng CPU/RAM/PID/I/O.
-- Tài khoản quản trị, cơ chế truy cập node, control plane, secret store, audit log và agent quan sát không trở thành đường vòng quanh ranh giới workload.
+- **Pod Security Admission** or a policy engine configured in **enforce** mode at the appropriate level (typically Restricted for standard workloads); `audit`/`warn` modes emit signals without blocking requests.
+- RBAC prevents inappropriate principals from creating/modifying privileged workloads, altering policies, reading secrets, or impersonating service accounts.
+- `RuntimeClass`, node pools, kernels, container runtimes, and sandboxes match the workload's trust level.
+- `hostPath`, host devices, runtime sockets, Linux capabilities, host namespaces, sysctls, and exceptions are centrally governed.
+- Resource allocation policies, quotas, node isolation, and monitoring align with CPU/RAM/PID/I/O abuse risks.
+- Admin accounts, node access paths, the control plane, secret stores, audit logs, and observability agents do not become bypass paths around workload boundaries.
 
-Trong môi trường nhiều tenant hoặc chạy mã không đáng tin cậy, cân nhắc **sandbox/VM hoặc phân tách node/cluster** và ghi nhận rõ giả định tin cậy của từng lớp. Không coi admission policy là lá chắn trước lỗi kernel hoặc quyền quản trị cấp host.
+In multi-tenant environments or when running untrusted code, consider **sandboxes/VMs or dedicated nodes/clusters** and document each layer's trust assumptions. Never treat an admission policy as a shield against kernel flaws or host-level administrative rights.
 
-## 6. Chuyển kiểm soát thành bằng chứng assurance
+## 6. Turning Controls into Assurance Evidence
 
-Cách làm phù hợp là thiết lập chuỗi truy vết:
+The proper approach establishes a traceability chain:
 
 ~~~mermaid
 flowchart LR
     Threat["Threat / Risk"] --> Claim["Security claim"]
-    Claim --> Control["Control được áp dụng"]
-    Control --> Test["Phép thử / Quan sát"]
-    Test --> Evidence["Bằng chứng có thời điểm"]
-    Evidence --> Review["Kết luận và ngoại lệ"]
-    Review --> Recheck["Theo dõi thay đổi / Kiểm tra lại"]
+    Claim --> Control["Applied control"]
+    Control --> Test["Test / Observation"]
+    Test --> Evidence["Timestamped evidence"]
+    Evidence --> Review["Conclusion and exceptions"]
+    Review --> Recheck["Monitor changes / Retest"]
     Recheck --> Claim
 ~~~
 
-Mỗi **security claim** nên cụ thể, giới hạn phạm vi và có điều kiện chấp nhận rõ ràng.
+Each **security claim** should be specific, bounded in scope, and backed by clear acceptance criteria.
 
-| Claim kiểm chứng | Kiểm soát chính | Bài kiểm tra và tiêu chí chấp nhận | Bằng chứng cần giữ |
+| Verification Claim | Primary Controls | Tests and Acceptance Criteria | Evidence to Retain |
 |---|---|---|---|
-| **C1 — Không có đặc quyền host** | Admission enforce, cấm privileged/host namespace, hạn chế capabilities, hostPath. | Không pod nào thuộc phạm vi có trường đặc quyền bị cấm; yêu cầu tạo pod vi phạm bị admission từ chối. | Bản policy và phiên bản, kết quả thử admission, snapshot PodSpec đang chạy. |
-| **C2 — Giới hạn thao tác tiến trình** | UID/GID không root, seccomp, LSM, read-only rootfs. | Thao tác ghi vào đường dẫn hệ thống ngoài vùng được phép thất bại; trạng thái runtime cho thấy profile áp dụng. | Cấu hình và metadata runtime, log thử nghiệm, phiên bản image/node/runtime. |
-| **C3 — Không truy cập mạng ngoài allowlist** | NetworkPolicy được CNI thực thi, quyền tại dịch vụ đích. | Kết nối từ nguồn được phép thành công; từ nguồn/đích ngoài chính sách thất bại trong thời hạn timeout đã quy định. | Policy đã áp dụng, nhãn pod/namespace, kết quả flow test và flow logs phù hợp. |
-| **C4 — Không lộ token dư thừa** | Không auto-mount token, RBAC theo đặc quyền tối thiểu. | Workload không có token mount không cần thiết; danh tính dịch vụ không thể gọi API bị cấm. | Manifest/mount snapshot, role binding, kết quả API authorization test. |
-| **C5 — Có giới hạn tác động tài nguyên** | Request/limit/quota, chính sách PID/I/O của node/runtime theo khả năng nền tảng. | Thử tải được kiểm soát không làm workload khác vượt ngưỡng SLO đã định; cảnh báo tài nguyên hoạt động. | Cấu hình giới hạn, dashboard metrics, kết quả thử tải và sự kiện OOM/eviction. |
-| **C6 — Phát hiện thay đổi làm yếu cô lập** | Policy-as-code, admission, drift monitoring, audit. | Thay đổi vi phạm bị chặn hoặc phát hiện trong SLA theo định nghĩa; ngoại lệ có owner/ngày hết hạn. | Báo cáo CI, audit event, snapshot desired/observed state, hồ sơ ngoại lệ. |
+| **C1 — No host privileges** | Admission enforce, ban privileged/host namespaces, restrict capabilities, `hostPath`. | No in-scope Pod carries banned privileged fields; creating a violating Pod is denied by admission. | Policy text and version, admission test results, running PodSpec snapshot. |
+| **C2 — Constrained process actions** | Non-root UID/GID, seccomp, LSM, read-only rootfs. | Writes to system paths outside permitted areas fail; runtime state shows active profiles. | Runtime configs and metadata, test logs, image/node/runtime versions. |
+| **C3 — No network access outside allowlist** | CNI-enforced NetworkPolicy, target-service authorization. | Connections from allowed sources succeed; out-of-policy sources/destinations fail within defined timeout. | Applied policies, Pod/namespace labels, flow test results, and relevant flow logs. |
+| **C4 — No redundant token exposure** | Disable auto-mounted tokens, least-privilege RBAC. | Workload has no unnecessary mounted tokens; service identity fails forbidden API calls. | Manifest/mount snapshots, role bindings, API authorization test results. |
+| **C5 — Bounded resource impact** | Requests/limits/quotas, node/runtime PID/I/O policies per platform capability. | Controlled load tests do not push co-located workloads past SLO thresholds; resource alerts fire. | Limit configs, metrics dashboards, load test results, and OOM/eviction events. |
+| **C6 — Detect isolation-weakening changes** | Policy-as-code, admission, drift monitoring, auditing. | Violating changes are blocked or detected within defined SLA; exceptions have owners/expiries. | CI reports, audit events, desired/observed state snapshots, exception records. |
 
-Một claim có thể **đạt trong phạm vi thử nghiệm**, nhưng vẫn có **rủi ro tồn dư**. Ví dụ, thử kết nối mạng thất bại không chứng minh kernel không có lỗ hổng; một kết quả chạy lệnh thành công cũng không bảo đảm policy còn nguyên sau lần deploy tiếp theo.
+A claim can **pass within test scope** while retaining **residual risk**. For example, a failed network connection test does not prove the kernel is bug-free; a passing command check does not guarantee the policy survives the next deployment.
 
-### 6.1. Quy trình kiểm chứng ba lớp
+### 6.1. Three-Layer Verification Workflow
 
-**Lớp A — Kiểm tra cấu hình trước triển khai**
+**Layer A — Pre-Deployment Configuration Checks**
 
-- Phân tích manifest/Helm/Kustomize sau render, cùng policy áp dụng cho namespace.
-- Kiểm tra tất cả container, init container và ephemeral container theo chính sách tương ứng.
-- Kiểm tra securityContext, service account, RBAC, host namespace, volume, capability, seccomp, RuntimeClass, network policy và tài nguyên.
-- Thử một manifest vi phạm trong môi trường kiểm thử để xác nhận **admission enforce** thực sự từ chối; một chính sách chỉ ở chế độ audit chưa đáp ứng claim chặn.
-- Ghi lại commit, digest image, phiên bản rule/policy, kết quả và thời điểm.
+- Inspect rendered manifests/Helm/Kustomize along with namespace-applicable policies.
+- Inspect all regular, init, and ephemeral containers against relevant policies.
+- Check `securityContext`, service accounts, RBAC, host namespaces, volumes, capabilities, seccomp, `RuntimeClass`, network policies, and resources.
+- Submit a violating manifest in a test environment to confirm **admission enforce** actually denies it; an audit-only policy does not satisfy a blocking claim.
+- Record commit, image digest, rule/policy version, result, and timestamp.
 
-**Lớp B — Kiểm tra trạng thái đã triển khai**
+**Layer B — Deployed-State Checks**
 
-- Lấy snapshot pod hiện tại và đối chiếu với manifest mong muốn; phân biệt template của Deployment với PodSpec thực đang chạy.
-- Kiểm tra node/runtime, phiên bản kernel, cấu hình sandbox, seccomp/LSM enforcement và các ngoại lệ phù hợp.
-- Kiểm tra service account thực tế, volume, nhãn pod/namespace, NetworkPolicy và CNI.
-- Chú ý workload đang chạy có thể được tạo trước một thay đổi admission policy; enforce policy khi tạo pod không tự chỉnh lại pod cũ.
+- Snapshot running Pods and compare against desired manifests; distinguish Deployment templates from actual running PodSpecs.
+- Inspect node/runtime, kernel version, sandbox setup, seccomp/LSM enforcement, and valid exceptions.
+- Inspect actual service accounts, volumes, Pod/namespace labels, NetworkPolicies, and CNI.
+- Remember running workloads may predate an admission policy change; Pod-creation enforcement does not automatically retrofit older Pods.
 
-Ví dụ lệnh quan sát trong cluster được ủy quyền:
+Example observation commands in an authorized cluster:
 
 ~~~bash
 kubectl -n platform-prod get deploy risk-api -o yaml
 kubectl -n platform-prod get pods -l app=risk-api -o wide
 kubectl -n platform-prod get networkpolicy risk-api-isolation -o yaml
 kubectl get namespace platform-prod --show-labels
-kubectl -n platform-prod describe pod <ten-pod-thuc-te>
+kubectl -n platform-prod describe pod <actual-pod-name>
 ~~~
 
-Nếu image có shell và công cụ cần thiết, có thể kiểm tra thêm:
+If the image includes a shell and necessary utilities, you can inspect further:
 
 ~~~bash
-kubectl -n platform-prod exec <ten-pod-thuc-te> -c api -- id
-kubectl -n platform-prod exec <ten-pod-thuc-te> -c api -- cat /proc/self/status
+kubectl -n platform-prod exec <actual-pod-name> -c api -- id
+kubectl -n platform-prod exec <actual-pod-name> -c api -- cat /proc/self/status
 ~~~
 
-Trường **Seccomp** trong **/proc/self/status** có thể cho biết seccomp đang lọc (giá trị 2); cần kết hợp thêm policy/profile và runtime metadata để biết tập syscall nào thực sự bị giới hạn. **CapEff** là một dấu hiệu về effective capabilities tại thời điểm quan sát. Container image dạng distroless có thể không chứa shell, **id** hoặc **cat**; khi đó sử dụng công cụ quan sát phù hợp từ node/runtime hoặc một test workload được cấu hình cùng profile. Không thêm công cụ debug vào production image chỉ để đáp ứng ví dụ này.
+The **Seccomp** field in **/proc/self/status** can show whether seccomp filtering is active (value `2`); combine with policies/profiles and runtime metadata to know which syscalls are actually restricted. **CapEff** indicates effective capabilities at observation time. Distroless container images may omit a shell, `id`, or `cat`; in that case use appropriate node/runtime inspection tools or a test workload configured with the same profile. Never add debug tools to production images just to run this example.
 
-**Lớp C — Kiểm tra hành vi**
+**Layer C — Behavioral Testing**
 
-Chỉ thử trong phạm vi môi trường, tài khoản và workload đã cho phép; với phép thử gây tải hoặc ảnh hưởng dịch vụ, dùng môi trường cô lập và ngưỡng dừng rõ ràng.
+Test only within authorized environments, accounts, and workloads; for load-inducing or service-impacting tests, use isolated environments with clear stop thresholds.
 
-| Phép thử | Kết quả kỳ vọng | Vì sao cần cả phép thử dương tính |
+| Test | Expected Result | Why Positive Tests Are Also Needed |
 |---|---|---|
-| Gửi HTTP từ gateway hợp lệ tới cổng 8080 của risk-api. | **Cho phép** và có phản hồi ứng dụng hợp lệ. | Tránh đánh giá “an toàn” vì policy chặn nhầm toàn bộ traffic. |
-| Kết nối từ một pod không được phép trong cùng namespace đến risk-api. | **Bị chặn** tại ranh giới mạng theo chính sách. | Chứng minh quy tắc ingress có tác dụng. |
-| Kết nối từ risk-api đến endpoint bất kỳ ngoài allowlist. | **Bị chặn** theo chính sách egress, trong môi trường CNI hỗ trợ. | Phân biệt lọc mạng thực tế với việc chỉ có object policy. |
-| Truy vấn DNS tới dịch vụ DNS hợp lệ. | **Cho phép**. | Xác nhận ngoại lệ DNS vẫn phục vụ chức năng ứng dụng. |
-| Từ tiến trình ứng dụng thử ghi vào đường dẫn hệ thống ngoài vùng được phép. | **Thất bại**; ghi vào /tmp được phép nếu ứng dụng cần. | Phân biệt rootfs read-only và volume được phép ghi. |
-| Kiểm tra token và gọi API Kubernetes bị cấm bằng danh tính workload nếu có. | Không có token dư thừa; yêu cầu không được cấp quyền bị **từ chối**. | Chứng minh IAM và mount policy có hiệu lực thay vì chỉ xét cờ cấu hình. |
-| Tạo pod kiểm thử vi phạm policy admission bằng tài khoản đại diện nhà phát triển. | API từ chối với lý do policy cụ thể. | Chứng minh ranh giới quản trị không thể bị bỏ qua qua quy trình triển khai thông thường. |
+| Send HTTP from an authorized gateway to port 8080 of `risk-api`. | **Allowed** with valid application response. | Prevents marking “secure” simply because a policy blocks all traffic by mistake. |
+| Connect from an unauthorized Pod in the same namespace to `risk-api`. | **Blocked** at the network boundary per policy. | Proves ingress rules take effect. |
+| Connect from `risk-api` to an arbitrary endpoint outside the allowlist. | **Blocked** per egress policy in a CNI-enforced environment. | Distinguishes real packet filtering from mere policy objects. |
+| Query DNS against the valid DNS service. | **Allowed**. | Confirms DNS exceptions still support application functionality. |
+| From the application process, attempt writing to a system path outside allowed locations. | **Fails**; writes to `/tmp` succeed if needed by the app. | Distinguishes read-only rootfs from authorized writable volumes. |
+| Inspect tokens and call forbidden Kubernetes APIs using workload identity if present. | No redundant token; ungranted API calls **denied**. | Proves IAM and mount policies work rather than checking config flags alone. |
+| Create a test Pod violating admission policy using a developer-representative account. | API rejects with specific policy reason. | Proves governance boundaries cannot be bypassed via normal deploy flows. |
 
-Khi một phép thử âm tính thất bại, phải phân biệt **bị chặn thật sự** với lỗi DNS, lỗi dịch vụ, lỗi kết nối ngẫu nhiên hoặc lỗi công cụ kiểm thử. Ghi rõ nguồn, đích, route, thời điểm, timeout, mã lỗi và flow log để tránh kết luận sai.
+When a negative test fails to connect, distinguish **genuinely blocked** from DNS failures, downed services, transient network errors, or test-tool errors. Record source, destination, route, timestamp, timeout, error code, and relevant flow logs to prevent false conclusions.
 
-### 6.2. Bằng chứng cần có tính tái lập
+### 6.2. Evidence Must Be Reproducible
 
-Một bộ bằng chứng mẫu cho từng lần phát hành có thể gồm:
+A sample evidence bundle per release might look like:
 
 ~~~text
 assurance/runtime-isolation/
   release-id.txt                 # workload, namespace, commit, image digest
-  isolation-contract.md          # ranh giới, tài nguyên, quyền và giả định
-  risk-assessment.md             # threat, mức rủi ro, chấp nhận rủi ro
-  desired-manifests.yaml         # cấu hình sau render
-  observed-pod-spec.yaml         # trạng thái runtime tại thời điểm kiểm tra
-  policy-admission-result.json   # tên policy, mode, quyết định, timestamp
-  network-test-results.json      # nguồn, đích, kết quả allow/deny
-  runtime-check-results.json     # UID, capability, seccomp, rootfs, mount
+  isolation-contract.md          # boundaries, resources, rights, and assumptions
+  risk-assessment.md             # threats, risk levels, risk acceptance
+  desired-manifests.yaml         # rendered configuration
+  observed-pod-spec.yaml         # runtime state at inspection time
+  policy-admission-result.json   # policy name, mode, decision, timestamp
+  network-test-results.json      # source, destination, allow/deny outcomes
+  runtime-check-results.json     # UID, capabilities, seccomp, rootfs, mounts
   cluster-versions.txt           # CNI, Kubernetes, runtime, kernel
-  exceptions.csv                 # ngoại lệ, lý do, owner, thời hạn
-  review-decision.md             # quyết định, người duyệt, rủi ro còn lại
+  exceptions.csv                 # exceptions, rationale, owner, expiration
+  review-decision.md             # decision, approver, residual risk
 ~~~
 
-Đây là **cấu trúc minh họa**, không phải một định dạng bắt buộc. Chỉ lưu dữ liệu cần thiết; không đưa token, khóa bí mật hoặc thông tin nhạy cảm vào báo cáo thử nghiệm. Dùng nơi lưu có kiểm soát quyền, thời hạn lưu và khả năng truy vết chỉnh sửa.
+This is an **illustrative structure**, not a mandatory format. Store only necessary data; exclude tokens, secret keys, or sensitive information from test reports. Use storage with access control, retention periods, and edit audit trails.
 
-Một bản ghi kiểm chứng phải cho phép người đánh giá khác trả lời: **đã kiểm tra workload nào, trên cluster/node/runtime nào, bằng chính sách phiên bản nào, thử điều gì, quan sát kết quả gì và kết luận áp dụng đến khi nào**.
+A verification record must let another assessor answer: **which workload was checked, on which cluster/node/runtime, under which policy version, what was tested, what was observed, and until when the conclusion applies**.
 
-## 7. Duy trì cô lập khi runtime thay đổi
+## 7. Maintaining Isolation as Runtime Changes
 
-Runtime isolation không phải cấu hình làm một lần rồi kết thúc. Ranh giới có thể yếu đi khi:
+Runtime isolation is not a one-time setup. Boundaries weaken when:
 
-- Một nhóm bật privileged để khắc phục sự cố rồi quên gỡ ngoại lệ.
-- Nâng cấp Kubernetes, container runtime, CNI hoặc kernel khiến hành vi enforcement thay đổi.
-- Deployment đổi nhãn khiến NetworkPolicy không còn chọn đúng pod.
-- Thay service account hoặc thêm volume làm workload có quyền mới.
-- Thêm container phụ, ephemeral container để debug hoặc thay đổi RuntimeClass.
-- Workload chuyển sang node pool mới với cấu hình seccomp/LSM khác.
-- Một policy NetworkPolicy khác cấp thêm luồng vào/ra ngoài allowlist ban đầu.
+- A team enables `privileged` to troubleshoot an incident and forgets to remove the exception.
+- Kubernetes, container runtime, CNI, or kernel upgrades change enforcement behavior.
+- A Deployment changes labels so a NetworkPolicy no longer selects the right Pods.
+- Swapping a service account or adding a volume grants the workload new rights.
+- Adding a sidecar, an ephemeral debug container, or changing `RuntimeClass`.
+- A workload migrates to a new node pool with different seccomp/LSM settings.
+- Another NetworkPolicy grants additional ingress/egress flows beyond the original allowlist.
 
-### 7.1. Vòng kiểm soát liên tục
+### 7.1. Continuous Control Loop
 
-1. **Define:** Chốt isolation contract, mức rủi ro và owner cho từng loại workload.
-2. **Prevent:** Enforce policy tại pipeline, admission, RBAC và cấu hình node/runtime.
-3. **Verify:** Kết hợp kiểm tra desired state, observed state và thử hành vi cho ranh giới quan trọng.
-4. **Detect:** Theo dõi policy drift, privileged container, cấu hình mount, bất thường syscall, hành vi mạng và tài nguyên.
-5. **Respond:** Khoanh vùng workload, thu thập chứng cứ, khắc phục nguyên nhân, kiểm tra tác động lên các workload cùng ranh giới tin cậy.
-6. **Reassess:** Chạy lại thử nghiệm sau thay đổi chính sách, phiên bản runtime, kiến trúc, phân loại dữ liệu hoặc kết quả phát hiện mới.
+1. **Define:** lock down the isolation contract, risk tier, and owner for each workload class.
+2. **Prevent:** enforce policies in pipelines, admission, RBAC, and node/runtime configs.
+3. **Verify:** combine checks on desired state, observed state, and behavioral tests at critical boundaries.
+4. **Detect:** monitor policy drift, privileged containers, mount settings, syscall anomalies, network behavior, and resource usage.
+5. **Respond:** quarantine workloads, preserve evidence, fix root causes, and assess impact on co-located workloads sharing the trust boundary.
+6. **Reassess:** re-run tests after changes to policies, runtime versions, architecture, data classification, or new findings.
 
-Nên phân công rõ: **platform team** sở hữu baseline runtime/node/CNI, **application team** sở hữu quyền và nhu cầu kết nối của workload, **security/assurance team** sở hữu tiêu chí và phương pháp kiểm chứng, **risk owner** phê duyệt rủi ro tồn dư. Các vai trò thực tế có thể gộp, nhưng trách nhiệm không nên bị bỏ trống.
+Assign roles clearly: **platform team** owns runtime/node/CNI baselines, **application team** owns workload permissions and connectivity needs, **security/assurance team** owns criteria and verification methods, and **risk owner** approves residual risk. Roles can overlap in practice, provided no responsibility goes unowned.
 
-### 7.2. Quản lý ngoại lệ
+### 7.2. Exception Management
 
-Một ngoại lệ, ví dụ ứng dụng cần ghi vào đường dẫn tạm hoặc giữ một capability, phải ghi rõ:
+An exception—such as an application needing to write to a temporary path or retain a capability—must specify:
 
-- Workload và môi trường áp dụng; quyền đặc biệt cụ thể.
-- Lý do kinh doanh/kỹ thuật và phương án thay thế đã đánh giá.
-- Threat và tài nguyên bị ảnh hưởng; control bù trừ.
-- Người phê duyệt, người chịu trách nhiệm, ngày hết hạn và sự kiện kích hoạt kiểm tra lại.
-- Kiểm thử xác minh ngoại lệ không mở rộng vượt phạm vi đã được chấp thuận.
+- Affected workload and environment; exact special privilege.
+- Business/technical justification and evaluated alternatives.
+- Threat and affected resources; compensating controls.
+- Requester, approver, owner, expiration date, and reassessment triggers.
+- Verification tests confirming the exception does not expand beyond approved scope.
 
-Không dùng “ứng dụng vẫn chạy tốt” làm lý do duy nhất để giữ đặc quyền.
+Never use “the app works fine this way” as the sole justification for keeping privileges.
 
-## 8. Tình huống phân tích: chạy mã của khách hàng
+## 8. Analytical Scenario: Running Customer Code
 
-Một nền tảng cho khách hàng gửi mã phân tích dữ liệu; mỗi job chạy trong container và xử lý dữ liệu của chính khách hàng. Kỹ sư đề xuất “mỗi tenant một namespace Kubernetes và bật default deny ingress” rồi tuyên bố đạt runtime isolation.
+A platform lets customers submit data-analysis jobs; each job runs in a container processing that customer's own data. An engineer proposes “one Kubernetes namespace per tenant with default-deny ingress” and declares runtime isolation achieved.
 
-**Đánh giá:**
+**Assessment:**
 
-- **Tài sản/rủi ro:** mã người dùng là không đáng tin cậy; rò rỉ dữ liệu chéo tenant, truy cập host, khai thác kernel, lấy secret, làm cạn tài nguyên và lạm dụng egress đều đáng xét.
-- **Khoảng trống kiến trúc:** namespace Kubernetes và network policy không cô lập kernel hoặc quyền truy cập node; default deny ingress chưa kiểm soát egress, secrets, volume hay tài nguyên.
-- **Thiết kế mạnh hơn:** cân nhắc sandbox/VM hoặc node pool tách biệt phù hợp mức rủi ro; service account tối thiểu; giới hạn network/volume/syscall; timeout và resource quota; mã và đầu ra được kiểm soát; control plane và IAM phân tách theo phạm vi cần thiết.
-- **Bằng chứng cần thu:** policy enforce, cấu hình runtime/VM, kết quả thử đọc chéo tenant, thử egress/ingress, thử quyền API, thử resource abuse có kiểm soát, theo dõi kernel/runtime patching, logs và ngoại lệ.
-- **Quyết định:** chỉ có thể tuyên bố một ranh giới được assurance khi các phép thử và giả định tương ứng đạt yêu cầu. Nếu chưa xác thực sandbox hoặc node isolation, ghi nhận rủi ro tồn dư thay vì đánh dấu “đã cô lập hoàn toàn”.
+- **Assets/risks:** user code is untrusted; cross-tenant data leakage, host access, kernel exploits, secret theft, resource exhaustion, and egress abuse are all significant risks.
+- **Architectural gaps:** Kubernetes namespaces and NetworkPolicies do not isolate the kernel or node access; default-deny ingress does not constrain egress, secrets, volumes, or resources.
+- **Stronger design:** consider sandboxes/VMs or isolated node pools matching risk level; minimal service accounts; network/volume/syscall restrictions; timeouts and resource quotas; controlled inputs/outputs; appropriately separated control plane and IAM.
+- **Evidence to collect:** enforced policies, runtime/VM configs, cross-tenant read tests, egress/ingress tests, API permission tests, controlled resource-abuse tests, kernel/runtime patch tracking, logs, and exceptions.
+- **Decision:** an isolation boundary can be declared assured only once corresponding tests and assumptions pass. Until sandboxing or node isolation is verified, document residual risk rather than marking “fully isolated.”
 
-Câu hỏi thực hành: nếu attacker kiểm soát toàn bộ user code trong job, đâu là lớp ngăn attacker đọc secret của tenant khác? Đâu là lớp ngăn đọc host filesystem? Đâu là lớp hạn chế ảnh hưởng DoS? Với mỗi lớp, hãy chỉ ra **một bằng chứng cấu hình** và **một kết quả thử hành vi**.
+Practice question: if an attacker controls all user code inside a job, what layer stops them from reading another tenant's secrets? What layer stops them from reading the host filesystem? What layer bounds DoS impact? For each layer, name **one configuration evidence item** and **one behavioral test outcome**.
 
-## 9. Sai lầm thường gặp
+## 9. Common Misconceptions
 
-1. **“Container là ranh giới bảo mật tuyệt đối.”** Container thường chia sẻ kernel; chất lượng ranh giới phụ thuộc nhiều cơ chế và việc cập nhật runtime/host.
-2. **“Đặt workload vào namespace Kubernetes riêng là đủ.”** Namespace tổ chức tài nguyên và hỗ trợ chính sách, không thay thế tách kernel, IAM hoặc bảo vệ control plane.
-3. **“Có cgroups nghĩa là dữ liệu đã được cô lập.”** cgroups chủ yếu hạn chế tài nguyên; bảo mật dữ liệu cần quyền, mount, network và identity tương ứng.
-4. **“NetworkPolicy đang tồn tại nên chắc chắn có hiệu lực.”** CNI phải thực thi; selector, policy cộng quyền, DNS và ngoại lệ node cần được kiểm tra thực tế.
-5. **“root filesystem read-only nghĩa là không ghi được bất cứ đâu.”** Một volume được mount vẫn có thể ghi, và host mount phải kiểm tra riêng.
-6. **“seccomp RuntimeDefault có nội dung giống nhau trên mọi cluster.”** Profile phụ thuộc runtime và phiên bản; cần ghi nhận môi trường kiểm tra.
-7. **“Đã vượt bài kiểm tra cấu hình thì không cần test hành vi.”** Admission policy có thể chỉ audit; pod đang chạy có thể khác template hoặc được tạo trước khi policy cập nhật.
-8. **“Một lần pass có giá trị mãi mãi.”** Rủi ro đổi theo image, policy, runtime, node, CNI và quyền của principal.
+1. **“Containers are an absolute security boundary.”** Containers normally share the kernel; boundary strength depends on multiple mechanisms and runtime/host patching.
+2. **“Putting workloads in separate Kubernetes namespaces is enough.”** Namespaces organize resources and scope policies; they do not replace kernel separation, IAM, or control-plane protection.
+3. **“Having cgroups means data is isolated.”** cgroups primarily constrain resources; data confidentiality requires permissions, mounts, networking, and identity controls.
+4. **“A NetworkPolicy exists so it is definitely enforced.”** CNI enforcement, selectors, additive policies, DNS, and node exceptions must be tested in practice.
+5. **“A read-only root filesystem means nothing can be written anywhere.”** Mounted volumes remain writable, and host mounts must be assessed separately.
+6. **“seccomp `RuntimeDefault` is identical on every cluster.”** Profiles depend on runtime and version; record the test environment.
+7. **“Passing config checks eliminates the need for behavioral tests.”** Admission policies may be audit-only; running Pods may differ from templates or predate policy updates.
+8. **“Passing once remains valid forever.”** Risk shifts with images, policies, runtimes, nodes, CNIs, and principal permissions.
 
-## 10. Checklist trước khi kết luận đạt assurance
+## 10. Checklist Before Concluding Assurance
 
-- [ ] Xác định rõ workload, tenant, tài nguyên, ranh giới tin cậy, giả định và tác động khi thất bại.
-- [ ] Chọn mức cô lập tương ứng với độ tin cậy của mã và mức nhạy cảm của dữ liệu.
-- [ ] Có baseline cho đặc quyền, host namespaces, capabilities, seccomp/MAC, quyền tệp và mount.
-- [ ] Kiểm soát service account, RBAC, secrets, quyền admin và khả năng sửa policy.
-- [ ] Xác nhận giới hạn mạng, bao gồm egress, được hạ tầng mạng thực thi đúng.
-- [ ] Có giới hạn và giám sát tài nguyên thích hợp; nêu rõ các trường hợp không được bảo vệ.
-- [ ] Kiểm tra cả cấu hình mong muốn, trạng thái đang chạy và hành vi cho phép/từ chối.
-- [ ] Thu thập bằng chứng có thời điểm, phiên bản, phạm vi, tiêu chí chấp nhận và người đánh giá.
-- [ ] Ghi nhận ngoại lệ, rủi ro tồn dư và thời điểm phải kiểm chứng lại.
+- [ ] Workloads, tenants, resources, trust boundaries, assumptions, and failure impact are clearly defined.
+- [ ] Isolation level matches code trustworthiness and data sensitivity.
+- [ ] Baselines cover privileges, host namespaces, capabilities, seccomp/MAC, file permissions, and mounts.
+- [ ] Service accounts, RBAC, secrets, admin rights, and policy-edit rights are controlled.
+- [ ] Network limits, including egress, are verified enforced by the actual network infrastructure.
+- [ ] Resource limits and monitoring are appropriate, with unprotected cases documented.
+- [ ] Desired config, running state, and allow/deny behavior are all tested.
+- [ ] Collected evidence records timestamps, versions, scope, acceptance criteria, and assessor.
+- [ ] Exceptions, residual risk, and re-verification dates are recorded.
 
-**Điểm cốt lõi:** runtime isolation là một tập hợp ranh giới có điều kiện, không phải một nhãn công nghệ. Trong platform assurance, chất lượng của tuyên bố cô lập được quyết định bởi tính rõ ràng của threat model, mức phù hợp của các control và **bằng chứng rằng những thao tác vượt quyền thực sự bị ngăn chặn trong môi trường đang vận hành**.
+**Core takeaway:** runtime isolation is a set of conditional boundaries, not a technology label. In platform assurance, the strength of an isolation claim is determined by the clarity of the threat model, the appropriateness of the controls, and **evidence that out-of-bounds actions are genuinely blocked in the operating environment**.

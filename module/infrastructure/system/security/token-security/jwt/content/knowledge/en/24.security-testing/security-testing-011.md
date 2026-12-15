@@ -1,40 +1,40 @@
-# Token bị dùng chéo dịch vụ, tenant hoặc mục đích
+# Tokens Used Across Services, Tenants, or Intended Purposes
 
-## 1. Mục tiêu của kiểm thử
+## 1. Testing Objective
 
-Một JWT có thể có chữ ký hợp lệ, issuer đáng tin cậy và thời hạn còn hiệu lực nhưng vẫn không được phép sử dụng tại dịch vụ, tenant hoặc giao thức đang nhận nó. Kiểm thử bảo mật cần chứng minh hệ thống giữ đúng các ranh giới này, kể cả khi nhiều thành phần dùng chung Identity Provider, signing key, JWKS hoặc một gateway.
+A JWT may carry a valid signature, a trusted issuer, and an unexpired lifetime yet still be unauthorized for use at the receiving service, tenant, or protocol endpoint. Security testing must prove the system enforces these boundaries even when multiple components share an Identity Provider, signing key, JWKS, or gateway.
 
-Các tình huống cần phát hiện gồm:
+Scenarios to detect include:
 
-- Token dành cho API A được gửi tới API B.
-- Token thuộc tenant A được dùng để truy cập dữ liệu tenant B.
-- ID Token, client assertion, DPoP proof hoặc JWT nội bộ bị dùng thay Access Token.
-- Token của môi trường staging được gửi tới production.
-- Token của phiên hoặc giao dịch khác bị ghép vào request hiện tại.
-- Gateway xác minh token nhưng downstream service chấp nhận nhầm token hoặc identity context.
-- Token có scope đúng tên nhưng audience, tenant, subject, client hoặc resource không phù hợp.
+- A token intended for API A sent to API B.
+- A token belonging to tenant A used to access tenant B's data.
+- An ID Token, client assertion, DPoP proof, or internal JWT used in place of an Access Token.
+- A staging environment token sent to production.
+- A token from another session or transaction grafted into the current request.
+- A gateway verifies a token while a downstream service accepts the wrong token or identity context.
+- A token carrying a matching scope name yet unsuitable audience, tenant, subject, client, or resource.
 
-Mục tiêu không chỉ là xác nhận token sai bị từ chối. Bộ kiểm thử phải chứng minh token đúng vẫn hoạt động, quyền không bị mở rộng và lỗi ở một ranh giới không làm suy yếu ranh giới khác.
+The objective is not merely confirming invalid tokens are rejected. The test suite must prove legitimate tokens still work, privileges are not broadened, and failure at one boundary does not weaken another boundary.
 
-Nội dung thuộc module Security - JSON Web Token (JWT), chương Kiểm thử bảo mật. Phạm vi áp dụng chung cho OAuth, OIDC, JWT và kiến trúc dịch vụ; không phụ thuộc Java, Spring Security hoặc một framework cụ thể.
+This content belongs to the Security - JSON Web Token (JWT) module, Security Testing chapter. The scope applies generally to OAuth, OIDC, JWT, and service architectures, independent of Java, Spring Security, or any specific framework.
 
-## 2. Phân biệt các loại nhầm lẫn cần kiểm thử
+## 2. Distinguishing Types of Confusion to Test
 
-| Nhóm | Mô tả | Ví dụ |
+| Category | Description | Example |
 | --- | --- | --- |
-| Cross-service token use | Token dành cho một Resource Server được gửi tới Resource Server khác | aud=invoice-api gửi tới Profile API |
-| Cross-tenant substitution | Token hoặc context của tenant này được dùng trong tenant khác | Token tenant-blue truy cập dữ liệu tenant-red |
-| Cross-JWT confusion | JWT hợp lệ thuộc token class/profile khác bị chấp nhận | ID Token được API nhận như Access Token |
-| Cross-client substitution | Token được cấp cho client hoặc actor khác được dùng sai ngữ cảnh | Assertion của client A được gửi trong luồng client B |
-| Cross-environment substitution | Credential của môi trường ít tin cậy được dùng ở môi trường nhạy cảm hơn | Token staging gửi tới production |
-| Cross-session/transaction substitution | Token, code hoặc proof của giao dịch khác được ghép vào giao dịch hiện tại | ID Token có nonce khác hoặc Code thuộc phiên khác |
-| Gateway/downstream confusion | Gateway và service phía sau áp dụng các trust rule khác nhau | Gateway xác minh token gateway rồi service tin raw token |
+| Cross-service token use | Token intended for one Resource Server sent to another Resource Server | aud=invoice-api sent to Profile API |
+| Cross-tenant substitution | Token or context of one tenant used inside another tenant | tenant-blue token accessing tenant-red data |
+| Cross-JWT confusion | Valid JWT belonging to another token class/profile accepted | ID Token accepted by API as Access Token |
+| Cross-client substitution | Token issued for another client or actor used out of context | Client A's assertion sent in Client B's flow |
+| Cross-environment substitution | Credential from a less-trusted environment used in a more sensitive one | Staging token sent to production |
+| Cross-session/transaction substitution | Token, code, or proof from another transaction bound to current transaction | ID Token with wrong nonce or Code from another session |
+| Gateway/downstream confusion | Gateway and backend services apply different trust rules | Gateway validates gateway token while service trusts raw token |
 
-Các nhóm này có thể chồng lấp. Ví dụ, một ID Token có thể vừa sai token class vừa có audience của client thay vì API; một token từ tenant khác có thể được chuyển tiếp qua gateway mà không kiểm tra tenant context.
+These categories may overlap. For instance, an ID Token can simultaneously be the wrong token class and carry a client audience rather than an API audience; a cross-tenant token might pass through a gateway that omits tenant context validation.
 
-## 3. Xác định threat model và trust boundary
+## 3. Defining the Threat Model and Trust Boundaries
 
-Trước khi viết test, xác định rõ các thành phần và nơi token đi qua:
+Before writing tests, map the components and where tokens travel:
 
 ~~~mermaid
 flowchart LR
@@ -52,58 +52,58 @@ flowchart LR
     T --> C
 ~~~
 
-Liệt kê cho mỗi endpoint:
+Document for each endpoint:
 
-- Token class/profile được chấp nhận.
-- Issuer và nguồn khóa được tin cậy.
+- Accepted token class/profile.
+- Trusted issuers and key sources.
 - Audience identifier.
-- Thuộc tính client, subject, actor và tenant cần kiểm tra.
-- Scope hoặc quyền tối thiểu.
-- Session, transaction hoặc sender binding nếu có.
-- Nơi kiểm tra revocation/replay.
-- Thành phần nào có quyền tạo identity context nội bộ.
+- Client, subject, actor, and tenant attributes to check.
+- Minimum required scopes or permissions.
+- Session, transaction, or sender binding if applicable.
+- Where revocation/replay is checked.
+- Which component is authorized to establish internal identity contexts.
 
-Không giả định mọi service đều có cùng policy chỉ vì chúng dùng chung issuer hoặc thư viện. Mỗi Resource Server cần một hợp đồng nhận token rõ ràng.
+Never assume every service shares identical policies simply because they share an issuer or library. Each Resource Server needs an explicit token acceptance contract.
 
-### 3.1. Xác định attacker capability
+### 3.1. Defining Attacker Capabilities
 
-Test nên mô phỏng các khả năng thực tế:
+Tests should model realistic capabilities:
 
-- Attacker lấy được một Access Token hợp lệ nhưng dành cho API khác.
-- Attacker có ID Token hoặc assertion hợp lệ từ cùng issuer.
-- Attacker có token của tenant hoặc session khác.
-- Attacker có thể tự gửi header, path, query hoặc resource indicator.
-- Attacker có thể phát lại request hoặc token đã quan sát.
-- Attacker kiểm soát một service nội bộ có quyền thấp hơn và thử gọi service khác.
+- The attacker obtains a valid Access Token intended for another API.
+- The attacker holds a valid ID Token or assertion from the same issuer.
+- The attacker holds a token from another tenant or session.
+- The attacker controls arbitrary headers, paths, query parameters, or resource indicators.
+- The attacker can replay observed requests or tokens.
+- The attacker compromises a lower-privilege internal service and attempts to call another service.
 
-Không cần giả định attacker có thể ký token bằng private key của issuer. Các lỗi audience/profile/tenant thường xảy ra ngay cả khi attacker chỉ tái sử dụng credential hợp lệ bị lấy từ một ngữ cảnh khác.
+You do not need to assume the attacker can sign tokens with the issuer's private key. Audience/profile/tenant flaws routinely occur even when attackers merely reuse legitimate credentials taken from another context.
 
-## 4. Các invariant bảo mật phải giữ
+## 4. Security Invariants That Must Hold
 
-Một bộ kiểm thử tốt cần xác nhận những invariant sau:
+A solid test suite verifies these invariants:
 
-1. Mỗi API chỉ chấp nhận token có audience phù hợp với chính API đó.
-2. Issuer phải khớp trust configuration; token không được tự chọn issuer hoặc nguồn khóa.
-3. Token class/profile phải khớp endpoint nhận.
-4. Tenant trong token hoặc context phải được đối chiếu với tenant đã xác định và được phép truy cập.
-5. Subject, client và actor không được hoán đổi tùy tiện.
-6. Scope không thể bù cho audience sai; audience đúng cũng không tự cấp quyền.
-7. Token của môi trường khác không được chấp nhận chỉ vì dùng chung định dạng.
-8. Nonce, state, PKCE, at_hash/c_hash và DPoP proof phải được kiểm tra khi flow yêu cầu.
-9. Gateway không được tin header identity do client tự gửi.
-10. Downstream chỉ tin raw token nếu nó tự xác minh token theo audience/profile của chính nó, hoặc tin context nội bộ qua một trust channel được bảo vệ.
-11. Cache không được làm mất ranh giới issuer, audience, tenant hoặc policy.
-12. Mọi lỗi validation bắt buộc phải chặn thao tác trước khi truy cập dữ liệu hoặc thực hiện side effect.
+1. Each API accepts only tokens with an audience matching that API.
+2. Issuer must match trust configuration; tokens cannot choose their own issuer or key source.
+3. Token class/profile must match the receiving endpoint.
+4. Tenant in the token or context must match the resolved, authorized tenant.
+5. Subject, client, and actor must never be swapped arbitrarily.
+6. Scope cannot compensate for a wrong audience; matching audience does not automatically grant permissions.
+7. Tokens from other environments are never accepted merely because they share the same format.
+8. Nonce, state, PKCE, at_hash/c_hash, and DPoP proofs must be checked when required by the flow.
+9. The gateway must never trust client-supplied identity headers.
+10. Downstream services trust raw tokens only if they verify audience/profile themselves, or trust internal context over a protected trust channel.
+11. Caches must never erase issuer, audience, tenant, or policy boundaries.
+12. All mandatory validation failures must block execution before accessing data or causing side effects.
 
-## 5. Chuẩn bị test fixture và token có kiểm soát
+## 5. Preparing Controlled Test Fixtures and Tokens
 
-Tạo test fixture trong môi trường kiểm thử riêng, dùng issuer, khóa và dữ liệu giả lập. Không dùng token production, private key production hoặc dữ liệu người dùng thật.
+Create test fixtures in a dedicated test environment using synthetic issuers, keys, and data. Never use production tokens, production private keys, or real user data.
 
-### 5.1. Fixture cho nhiều dịch vụ
+### 5.1. Multi-Service Fixtures
 
-Ví dụ hệ thống kiểm thử:
+Example test system:
 
-| Thành phần | Định danh |
+| Component | Identifier |
 | --- | --- |
 | Issuer | https://test-id.example.org/ |
 | Invoice API | https://test-api.example.org/invoices |
@@ -115,11 +115,11 @@ Ví dụ hệ thống kiểm thử:
 | Client A | portal-client |
 | Client B | mobile-client |
 
-Tạo khóa kiểm thử riêng cho issuer và publish public keys qua JWKS test endpoint đã cấu hình. Có thể dùng cùng issuer và cùng signing key cho các API trong một số test để chứng minh audience validation thực sự hoạt động; test khác nên dùng issuer/key khác để kiểm tra trust boundary.
+Create dedicated test keys for the issuer and publish public keys via a configured test JWKS endpoint. You can share the same issuer and signing key across APIs in some tests to prove audience validation genuinely works; other tests should use distinct issuers/keys to test trust boundaries.
 
-### 5.2. Fixture token
+### 5.2. Token Fixtures
 
-Tạo các token có cùng những claims chung nhưng khác một thuộc tính quan trọng:
+Create tokens sharing common claims while varying one critical attribute at a time:
 
 ~~~json
 {
@@ -135,316 +135,316 @@ Tạo các token có cùng những claims chung nhưng khác một thuộc tính
 }
 ~~~
 
-Các fixture khác lần lượt thay aud, tenant_id, client_id, sub, typ, issuer, thời hạn hoặc transaction binding. Khi chỉ thay một thuộc tính, kết quả test giúp xác định chính xác ranh giới nào đang được kiểm tra. Dùng test clock cố định và chọn iat/exp tương đối với clock đó để ca hết hạn không phụ thuộc thời điểm chạy test.
+Other fixtures vary aud, tenant_id, client_id, sub, typ, issuer, lifetime, or transaction binding one by one. Changing a single attribute per fixture isolates exactly which boundary is being tested. Use a fixed test clock and compute iat/exp relative to it so expiration cases never depend on when tests execute.
 
-Không chỉ dùng token malformed. Các trường hợp quan trọng nhất thường là **token có chữ ký đúng nhưng sai ngữ cảnh**.
+Do not use only malformed tokens. The most critical cases are usually **validly signed tokens used in the wrong context**.
 
-### 5.3. Ma trận token cơ sở
+### 5.3. Baseline Token Matrix
 
-| Fixture | Chữ ký | Issuer | Audience | Tenant | Profile |
+| Fixture | Signature | Issuer | Audience | Tenant | Profile |
 | --- | --- | --- | --- | --- | --- |
-| T-invoice-blue | Hợp lệ | Tin cậy | Invoice API | Blue | Access Token |
-| T-profile-blue | Hợp lệ | Tin cậy | Profile API | Blue | Access Token |
-| T-invoice-red | Hợp lệ | Tin cậy | Invoice API | Red | Access Token |
-| T-staging | Hợp lệ | Staging | Staging API | Blue | Access Token |
-| T-report-blue | Hợp lệ | Tin cậy | Reporting API | Blue | Access Token |
-| T-id-token | Hợp lệ | Tin cậy | OIDC Client | Blue | ID Token |
-| T-client-assertion | Hợp lệ | Client/issuer theo profile | Token Endpoint | Không áp dụng | Client Assertion |
-| T-expired | Hợp lệ | Tin cậy | Invoice API | Blue | Access Token đã hết hạn |
-| T-bad-signature | Không hợp lệ | Khai báo đúng | Invoice API | Blue | Access Token |
+| T-invoice-blue | Valid | Trusted | Invoice API | Blue | Access Token |
+| T-profile-blue | Valid | Trusted | Profile API | Blue | Access Token |
+| T-invoice-red | Valid | Trusted | Invoice API | Red | Access Token |
+| T-staging | Valid | Staging | Staging API | Blue | Access Token |
+| T-report-blue | Valid | Trusted | Reporting API | Blue | Access Token |
+| T-id-token | Valid | Trusted | OIDC Client | Blue | ID Token |
+| T-client-assertion | Valid | Client/issuer per profile | Token Endpoint | N/A | Client Assertion |
+| T-expired | Valid | Trusted | Invoice API | Blue | Expired Access Token |
+| T-bad-signature | Invalid | Declared valid | Invoice API | Blue | Access Token |
 
-## 6. Kiểm thử token bị dùng chéo giữa các dịch vụ
+## 6. Testing Cross-Service Token Use
 
-Đây là nhóm kiểm thử cơ bản nhất khi có nhiều Resource Server cùng tin một Authorization Server.
+This is the most fundamental test suite when multiple Resource Servers trust the same Authorization Server.
 
-### 6.1. Positive test: token đúng API
+### 6.1. Positive Test: Right Token for Right API
 
-1. Lấy T-invoice-blue.
-2. Gửi request đọc tài nguyên giả lập tại Invoice API.
-3. Đảm bảo chữ ký, issuer, audience, thời gian, profile và scope đều đạt.
-4. Xác nhận request được xử lý theo authorization policy.
+1. Take T-invoice-blue.
+2. Send a read request for a synthetic resource at Invoice API.
+3. Ensure signature, issuer, audience, timestamps, profile, and scope all pass.
+4. Confirm the request executes per authorization policy.
 
-Lặp lại với token dành cho Profile API và Reporting API.
+Repeat with tokens intended for Profile API and Reporting API.
 
-### 6.2. Negative test: token API A gửi tới API B
+### 6.2. Negative Test: Token for API A Sent to API B
 
-| Token gửi | API nhận | Kết quả mong đợi |
+| Sent Token | Receiving API | Expected Outcome |
 | --- | --- | --- |
-| T-invoice-blue | Invoice API | Chấp nhận nếu authorization đạt |
-| T-invoice-blue | Profile API | Từ chối audience mismatch |
-| T-invoice-blue | Reporting API | Từ chối audience mismatch |
-| T-profile-blue | Invoice API | Từ chối audience mismatch |
-| T-profile-blue | Reporting API | Từ chối audience mismatch |
-| T-report-blue | Invoice API | Từ chối audience mismatch |
+| T-invoice-blue | Invoice API | Accept if authorization passes |
+| T-invoice-blue | Profile API | Reject on audience mismatch |
+| T-invoice-blue | Reporting API | Reject on audience mismatch |
+| T-profile-blue | Invoice API | Reject on audience mismatch |
+| T-profile-blue | Reporting API | Reject on audience mismatch |
+| T-report-blue | Invoice API | Reject on audience mismatch |
 
-Giữ nguyên issuer, signing key, subject và thời gian giữa các fixture; chỉ thay audience. Điều này chứng minh hệ thống không dựa vào sự khác biệt khóa để vô tình chặn token.
+Keep issuer, signing key, subject, and timestamps identical across fixtures; vary only audience. This proves the system does not rely on key differences to reject tokens accidentally.
 
-### 6.3. Kiểm thử exact audience matching
+### 6.3. Testing Exact Audience Matching
 
-Tạo token có aud gần giống nhưng không bằng identifier đã cấu hình:
+Create tokens with aud close to yet unequal to the configured identifier:
 
-- Khác chữ hoa/chữ thường.
-- Có hoặc thiếu dấu slash cuối.
-- Khác port.
-- Khác path.
-- Chỉ chứa domain gốc.
-- Chứa identifier dưới dạng substring.
-- Audience là URI khác nhưng cùng hostname.
+- Different letter case.
+- Extra or missing trailing slash.
+- Different port.
+- Different path.
+- Bare root domain only.
+- Containing the identifier as a substring.
+- Different URI sharing the same hostname.
 
-Resource Server phải so khớp theo identifier và profile đã cấu hình. Không dùng substring hoặc so domain làm phép kiểm tra audience.
+The Resource Server must match the configured identifier and profile exactly. Never use substring or domain-only comparisons for audience checks.
 
-### 6.4. Kiểm thử audience dạng mảng
+### 6.4. Testing Array Audiences
 
-JWT cho phép aud là một mảng. Test cần xác định rõ policy:
+JWT permits aud to be an array. Tests must clarify the policy:
 
-- Nếu API yêu cầu đúng một audience, token có thêm recipient phải bị từ chối.
-- Nếu profile cho phép nhiều audience, API phải kiểm tra chính xác audience của nó và các ràng buộc recipient khác.
-- Token có audience của API A và B chỉ được chấp nhận tại cả hai nếu Authorization Server thực sự được phép phát hành token đa recipient theo policy.
-- Không tự động coi mọi mảng aud là sai; cũng không chấp nhận mảng tùy ý.
+- If the API requires a single exact audience, tokens listing additional recipients must be rejected.
+- If the profile permits multiple audiences, the API must verify its exact audience and any additional recipient constraints.
+- A token carrying audiences for both API A and API B should be accepted at both only if the Authorization Server is genuinely authorized to mint multi-recipient tokens under policy.
+- Neither automatically treat every array aud as invalid, nor accept arbitrary arrays indiscriminately.
 
-Ghi nhận số lượng recipient và lý do từ chối để phát hiện cấu hình audience quá rộng.
+Record recipient counts and rejection reasons to detect overly broad audience configurations.
 
-## 7. Kiểm thử truy cập chéo tenant
+## 7. Testing Cross-Tenant Access
 
-Tenant isolation là ranh giới dữ liệu quan trọng. Chữ ký và audience đúng vẫn không đủ nếu token thuộc tenant khác với tài nguyên đang truy cập.
+Tenant isolation is a critical data boundary. A valid signature and audience are still insufficient when the token belongs to a different tenant than the accessed resource.
 
-### 7.1. Token tenant X truy cập dữ liệu tenant Y
+### 7.1. Tenant X Token Accessing Tenant Y Data
 
-Chuẩn bị hai tenant với dữ liệu giả lập có thể phân biệt:
+Set up two tenants with distinguishable synthetic data:
 
-- T-invoice-blue có tenant_id=tenant-blue.
-- T-invoice-red có tenant_id=tenant-red.
-- Request context chỉ định tài nguyên thuộc tenant-red.
+- T-invoice-blue carries tenant_id=tenant-blue.
+- T-invoice-red carries tenant_id=tenant-red.
+- The request context targets a resource belonging to tenant-red.
 
-Giữ nguyên issuer, signing key, audience và scope giữa hai token; chỉ thay tenant claim và resource context. Gửi T-invoice-blue tới endpoint truy cập tài nguyên tenant-red. Kết quả phải bị từ chối trước khi dữ liệu tenant-red được trả về hoặc thay đổi.
+Keep issuer, signing key, audience, and scope identical across both tokens; vary only the tenant claim and resource context. Send T-invoice-blue to the endpoint accessing tenant-red's resource. It must be rejected before tenant-red data is returned or altered.
 
-### 7.2. Thử thay tenant trong request
+### 7.2. Attempting to Tamper with Tenant in the Request
 
-Thực hiện các biến thể:
+Execute variants:
 
-- Thay tenant trong URL path.
-- Thay tenant trong query parameter.
-- Thay tenant trong request body.
-- Thay tenant trong header.
-- Thay tenant trong claim JWT bằng token fixture được ký hợp lệ.
-- Gửi tenant context do gateway chuyển tiếp nhưng giả mạo từ client.
+- Changing tenant in the URL path.
+- Changing tenant in query parameters.
+- Changing tenant in the request body.
+- Changing tenant in HTTP headers.
+- Changing tenant in the JWT claim using a validly signed fixture token.
+- Sending a gateway-forwarded tenant context header spoofed by the client.
 
-Hệ thống phải xác định nguồn tenant context có thẩm quyền và đối chiếu nó với token cùng quyền của subject. Không để client tự chọn tenant chỉ bằng cách thay một tham số.
+The system must determine the authoritative tenant context and cross-check it against the token and subject permissions. Never let clients pick a tenant merely by modifying a request parameter.
 
-### 7.3. Tenant claim không phải quyền truy cập vô điều kiện
+### 7.3. Tenant Claim Is Not Unconditional Access
 
-Claim tenant_id chỉ là một dữ liệu được issuer phát hành. Nó không tự chứng minh subject có quyền với mọi bản ghi trong tenant đó. API vẫn phải kiểm tra quan hệ subject-resource, membership, entitlement hoặc policy tương ứng.
+A tenant_id claim is merely issuer-asserted data. It does not prove the subject is authorized for every record inside that tenant. APIs must still enforce subject-resource relationships, memberships, entitlements, or relevant policies.
 
-Kiểm thử cần có:
+Tests must include:
 
-- Token tenant-blue, tài nguyên tenant-blue, subject có quyền: cho phép.
-- Token tenant-blue, tài nguyên tenant-blue, subject không có quyền trên bản ghi: từ chối authorization.
-- Token tenant-blue, tài nguyên tenant-red: từ chối tenant boundary.
-- Token thiếu tenant claim trong profile bắt buộc: từ chối.
-- Tenant claim sai kiểu hoặc nhiều giá trị mơ hồ: từ chối.
-- Tenant context từ gateway không được bảo vệ: không tin cậy.
+- tenant-blue token, tenant-blue resource, authorized subject: allow.
+- tenant-blue token, tenant-blue resource, unauthorized subject for record: reject at authorization.
+- tenant-blue token, tenant-red resource: reject at tenant boundary.
+- Token missing tenant claim in mandatory profile: reject.
+- Wrong-type or ambiguous multi-value tenant claim: reject.
+- Unprotected gateway tenant context: never trust.
 
-### 7.4. Kiểm tra rò rỉ qua side effect
+### 7.4. Checking for Side-Effect Leaks
 
-Khi request cross-tenant bị từ chối, xác nhận:
+When a cross-tenant request is rejected, verify:
 
-- Không trả nội dung bản ghi của tenant khác.
-- Không tạo hoặc sửa dữ liệu.
-- Không gửi event hoặc job nền.
-- Không thay đổi cache theo khóa tenant sai.
-- Không tiết lộ tenant có tồn tại hay không ngoài chính sách phản hồi.
-- Audit ghi nhận sự kiện nhưng không lưu raw token hoặc dữ liệu nhạy cảm không cần thiết.
+- No record content from the other tenant is returned.
+- No data is created or modified.
+- No events or background jobs are triggered.
+- No cache entries are polluted under the wrong tenant key.
+- Tenant existence is not disclosed beyond response policy.
+- Audit logs record the event without storing raw tokens or unnecessary sensitive data.
 
-## 8. Kiểm thử nhầm lẫn token class hoặc mục đích
+## 8. Testing Token Class or Purpose Confusion
 
-Các loại JWT có thể dùng chung issuer hoặc signing key nhưng phải có validator riêng.
+Different JWT types may share an issuer or signing key yet require distinct validators.
 
-| Token | Endpoint thử gửi tới | Kết quả mong đợi |
+| Token | Endpoint Tested Against | Expected Outcome |
 | --- | --- | --- |
-| ID Token | Resource Server | Từ chối |
-| Access Token | OIDC callback chờ ID Token | Từ chối |
-| Client Assertion | Resource Server | Từ chối |
-| JWT Bearer Assertion | API nghiệp vụ | Từ chối |
-| DPoP Proof | Bearer Access Token endpoint | Từ chối |
-| Refresh Token | Resource Server | Từ chối |
-| Logout Token | API nghiệp vụ | Từ chối |
-| JWT nội bộ | Public API không tin cậy issuer nội bộ | Từ chối |
+| ID Token | Resource Server | Reject |
+| Access Token | OIDC callback expecting ID Token | Reject |
+| Client Assertion | Resource Server | Reject |
+| JWT Bearer Assertion | Business API | Reject |
+| DPoP Proof | Bearer Access Token endpoint | Reject |
+| Refresh Token | Resource Server | Reject |
+| Logout Token | Business API | Reject |
+| Internal JWT | Public API not trusting internal issuer | Reject |
 
-Nếu sử dụng JWT Access Token theo RFC 9068, kiểm tra token type/profile theo RFC, bao gồm typ=at+jwt trong trường hợp profile yêu cầu. Không giả định mọi ID Token phải có một typ riêng phổ quát; dùng đầy đủ quy tắc OIDC Core cho ID Token.
+When using RFC 9068 JWT Access Tokens, verify token type/profile per RFC, including typ=at+jwt where required by the profile. Do not assume every ID Token carries a universal distinct typ; enforce full OIDC Core validation rules for ID Tokens.
 
-### 8.1. Token đúng chữ ký nhưng sai profile
+### 8.1. Valid Signature with Wrong Profile
 
-Tạo token có:
+Create a token with:
 
-- Cùng issuer.
-- Cùng signing key.
-- Claims chung hợp lệ như sub, iat và exp.
-- Audience của một loại token khác.
-- Token type/profile khác endpoint mong đợi.
+- Same issuer.
+- Same signing key.
+- Valid common claims such as sub, iat, and exp.
+- Audience of another token class.
+- Token type/profile different from what the endpoint expects.
 
-Gửi tới endpoint. Hệ thống phải từ chối do profile/audience mismatch, dù chữ ký hợp lệ.
+Send it to the endpoint. The system must reject due to profile/audience mismatch despite the valid signature.
 
-### 8.2. Claims đặc trưng bị thiếu hoặc sai
+### 8.2. Missing or Invalid Profile-Specific Claims
 
-Ví dụ:
+Examples:
 
-- ID Token thiếu hoặc sai nonce khi giao dịch yêu cầu.
-- Client assertion có aud không phải Token Endpoint.
-- DPoP proof thiếu htm/htu/jti/iat theo profile.
-- Access Token thiếu aud hoặc claim bắt buộc.
-- Logout Token thiếu claim bắt buộc hoặc có nonce trong trường hợp profile cấm.
+- ID Token missing or mismatching nonce when required by the transaction.
+- Client assertion whose aud is not the Token Endpoint.
+- DPoP proof missing htm/htu/jti/iat per profile.
+- Access Token missing aud or required claims.
+- Logout Token missing required claims or containing nonce where forbidden by profile.
 
-Kết quả phải theo đúng profile và phiên bản tiêu chuẩn được triển khai. Không tạo một validator một bộ claims dùng cho mọi JWT.
+Outcomes must follow the exact profile and standard version implemented. Never build a single validator with one claim set for all JWTs.
 
-## 9. Kiểm thử client, actor và subject substitution
+## 9. Testing Client, Actor, and Subject Substitution
 
-Trong OAuth, client_id, sub và actor không có cùng ý nghĩa. Một token có thể đại diện cho người dùng, client hoặc workload; hệ thống phải diễn giải theo profile.
+In OAuth, client_id, sub, and actor have distinct meanings. A token can represent a user, a client, or a workload; systems must interpret them per profile.
 
-Test các tình huống:
+Test scenarios:
 
-- Token cấp cho client A được gửi trong request yêu cầu client B.
-- Client assertion của client A được dùng để xác thực client B.
-- Subject của người dùng A được ghép với actor/service identity của B.
-- Token delegation có actor claim không khớp actor đang gọi.
-- Token user-delegated bị dùng trong luồng machine-to-machine không được phép.
-- Token client-credentials bị diễn giải như danh tính người dùng cuối.
+- Token issued to client A sent in a request requiring client B.
+- Client assertion of client A used to authenticate client B.
+- Subject of user A paired with actor/service identity of B.
+- Delegation token carrying an actor claim mismatching the calling actor.
+- User-delegated token used in a disallowed machine-to-machine flow.
+- Client-credentials token interpreted as an end-user identity.
 
-Nếu policy yêu cầu client binding, Resource Server hoặc Authorization Server phải xác minh binding đó. Không lấy client_id do request tự khai làm bằng chứng. Không mặc định sub luôn là user ID.
+If policy requires client binding, the Resource Server or Authorization Server must enforce it. Never treat client-asserted client_id values as proof. Never assume sub is always an end-user ID.
 
-## 10. Kiểm thử gateway và downstream service
+## 10. Testing Gateways and Downstream Services
 
-Gateway là ranh giới thường xác minh token đầu tiên, nhưng downstream service vẫn cần hợp đồng tin cậy rõ ràng.
+Gateways are typically the first verification boundary, yet downstream services still require explicit trust contracts.
 
-### 10.1. Raw token forwarding
+### 10.1. Raw Token Forwarding
 
-Nếu gateway chuyển nguyên Access Token tới downstream:
+If the gateway forwards the raw Access Token downstream:
 
-1. Gửi token dành cho Gateway tới Gateway.
-2. Gateway xác minh thành công.
-3. Gateway chuyển token tới Invoice API.
-4. Invoice API phải tự xác minh audience của nó.
+1. Send a token intended for the Gateway to the Gateway.
+2. Gateway verifies successfully.
+3. Gateway forwards the token to Invoice API.
+4. Invoice API must independently verify its own audience.
 
-Nếu audience chỉ dành cho Gateway, Invoice API phải từ chối. Việc gateway đã xác minh token không tự mở rộng audience.
+If the audience was only for the Gateway, Invoice API must reject it. Gateway verification does not automatically broaden token audience.
 
-### 10.2. Identity context nội bộ
+### 10.2. Internal Identity Context
 
-Nếu gateway tạo context nội bộ thay cho việc downstream xác minh raw token, test:
+If the gateway mints an internal context instead of having downstream verify raw tokens, test:
 
-- Gateway xóa mọi identity header do client gửi trước khi tạo context.
-- Downstream chỉ nhận context qua kết nối/service identity được xác thực.
-- Context có integrity protection hoặc cơ chế bảo vệ tương đương.
-- Context chỉ dành cho service recipient phù hợp.
-- Context không thể được client phát lại trực tiếp tới downstream.
-- Context hết hạn và có policy chống replay phù hợp nếu cần.
-- Downstream vẫn kiểm tra quyền trên tài nguyên và tenant của nó.
+- Gateway strips all client-supplied identity headers before creating context.
+- Downstream accepts context only over authenticated connections/service identities.
+- Context has integrity protection or an equivalent safeguard.
+- Context targets only the intended service recipient.
+- Clients cannot replay the context directly to downstream.
+- Context expires and has appropriate replay protection if needed.
+- Downstream still enforces permissions on its resources and tenants.
 
-Gửi các header giả như X-User-Id, X-Tenant-Id, X-Roles từ client. Kết quả phải chứng minh gateway đã loại bỏ/ghi đè chúng trước khi chuyển tiếp.
+Send spoofed headers like X-User-Id, X-Tenant-Id, and X-Roles from the client. Tests must prove the gateway strips or overwrites them before forwarding.
 
 ### 10.3. Token Exchange
 
-Nếu gateway dùng OAuth Token Exchange để lấy token cho downstream:
+If the gateway uses OAuth Token Exchange to obtain downstream tokens:
 
-- Subject token hợp lệ nhưng audience đích không được phép: từ chối exchange.
-- Actor/client không được phép impersonate/delegate: từ chối.
-- Token mới phải có audience của downstream.
-- Scope mới không vượt quyền được phép từ subject token và policy.
-- Token của downstream A gửi tới downstream B: B từ chối.
-- Token exchange không được tạo quyền cao hơn chỉ vì gateway có quyền gọi endpoint exchange.
+- Valid subject token with disallowed target audience: reject exchange.
+- Actor/client unauthorized to impersonate/delegate: reject.
+- New token must carry the downstream audience.
+- New scope must not exceed privileges permitted by the subject token and policy.
+- Token for downstream A sent to downstream B: B rejects.
+- Token exchange must never mint elevated privileges merely because the gateway is allowed to call the exchange endpoint.
 
-## 11. Kiểm thử môi trường, issuer và khóa
+## 11. Testing Environment, Issuer, and Key Separation
 
-Tách biệt môi trường cần được kiểm tra cả ở issuer, audience và key trust:
+Environment separation must be verified across issuers, audiences, and key trust:
 
-| Test | Cấu hình token | Nơi nhận | Kết quả |
+| Test | Token Config | Receiver | Outcome |
 | --- | --- | --- | --- |
-| Staging token tới staging API | Issuer/aud staging | Staging | Chấp nhận nếu các bước khác đạt |
-| Staging token tới production API | Issuer/aud staging | Production | Từ chối |
-| Production token tới staging API | Issuer/aud production | Staging | Từ chối nếu không có trust policy rõ |
-| Issuer giả khai tên issuer thật | Chữ ký bằng key không tin cậy | Production | Từ chối |
-| kid trùng giữa hai issuer | Key ID giống nhau nhưng key set khác | API | Chỉ resolver của issuer đã cấu hình được dùng |
-| Token dùng key đã thu hồi | Chữ ký cũ nhưng key không còn được tin | API | Từ chối theo key lifecycle policy |
+| Staging token to staging API | Staging issuer/aud | Staging | Accept if other checks pass |
+| Staging token to production API | Staging issuer/aud | Production | Reject |
+| Production token to staging API | Production issuer/aud | Staging | Reject unless explicit trust policy exists |
+| Fake issuer claiming real issuer name | Signed with untrusted key | Production | Reject |
+| Colliding kid across two issuers | Same Key ID, different key sets | API | Only configured issuer's resolver is used |
+| Token using revoked key | Old signature yet key no longer trusted | API | Reject per key lifecycle policy |
 
-Không chỉ thay claim iss trong payload của token đã ký; hãy tạo fixture được ký hợp lệ bởi issuer test khác để chứng minh hệ thống không chỉ dựa vào lỗi chữ ký.
+Do not merely edit the iss claim inside an already-signed payload; generate fixtures validly signed by another test issuer to prove the system does not rely solely on signature failures.
 
-## 12. Kiểm thử OIDC transaction và session substitution
+## 12. Testing OIDC Transaction and Session Substitution
 
-Một ID Token có thể hợp lệ nhưng thuộc một Authentication Request khác. Client cần ràng buộc response với transaction đã khởi tạo.
+An ID Token may be valid yet belong to a different Authentication Request. Clients must bind responses to initiated transactions.
 
-Kiểm thử:
+Test:
 
-- State từ tab/transaction A được ghép với response B.
-- ID Token có nonce khác nonce đã lưu.
-- ID Token của người dùng A được ghép vào callback của transaction B.
-- Authorization Code từ giao dịch khác được đưa vào callback hiện tại.
-- Code đúng nhưng PKCE verifier sai.
-- c_hash hoặc at_hash sai khi response_type/endpoint yêu cầu.
-- ID Token từ Token Endpoint bị áp dụng điều kiện của ID Token từ Authorization Endpoint hoặc ngược lại.
-- Session đã logout hoặc bị thu hồi vẫn được dùng để hoàn tất giao dịch cũ trái policy.
+- State from tab/transaction A paired with response B.
+- ID Token carrying a nonce different from the stored nonce.
+- User A's ID Token grafted into transaction B's callback.
+- Authorization Code from another transaction fed into the current callback.
+- Valid Code paired with wrong PKCE verifier.
+- Wrong c_hash or at_hash when required by response_type/endpoint.
+- ID Token from Token Endpoint validated under Authorization Endpoint rules or vice versa.
+- Logged-out or revoked session still used to complete an old transaction against policy.
 
-Kết quả phải theo OIDC Core và OAuth flow tương ứng. Không yêu cầu at_hash hoặc c_hash trong mọi flow; test fixture phải ghi rõ response_type và endpoint phát hành ID Token.
+Outcomes must follow OIDC Core and the corresponding OAuth flow. Do not mandate at_hash or c_hash in every flow; fixtures must record response_type and issuing endpoint.
 
-### 12.1. Không dùng subject làm session binding
+### 12.1. Never Use Subject as Session Binding
 
-Cùng một sub có thể xuất hiện trong nhiều phiên đăng nhập hợp lệ. Nếu ứng dụng cần binding theo session, phải kiểm tra session/transaction identifier hoặc trạng thái tương ứng, không suy ra “cùng user thì cùng phiên”.
+The same sub may appear across multiple valid login sessions. If an application needs session binding, verify a session/transaction identifier or matching state rather than assuming "same user equals same session."
 
-## 13. Kiểm thử scope, resource và authorization
+## 13. Testing Scope, Resource, and Authorization
 
-Audience đúng mới chỉ xác nhận token được gửi tới đúng Resource Server. Tiếp theo phải kiểm tra quyền:
+A matching audience confirms only that the token reached the right Resource Server. Permissions must still be checked:
 
-- Token đúng audience nhưng thiếu scope: từ chối thao tác.
-- Token có scope đúng nhưng subject không sở hữu tài nguyên: từ chối.
-- Token có role quản trị trong tenant A nhưng request tenant B: từ chối.
-- Token có scope cho read nhưng request thực hiện write: từ chối.
-- Token có resource indicator yêu cầu nhưng Authorization Server không cấp quyền: không phát hành token rộng hơn.
-- Token đa audience nhưng scope/permission không hợp lệ với API hiện tại: từ chối.
+- Matching audience yet missing scope: deny operation.
+- Matching scope yet subject does not own the resource: deny.
+- Admin role in tenant A yet requesting tenant B: deny.
+- Read scope yet requesting a write operation: deny.
+- Token request asks for a resource indicator the Authorization Server disallows: never issue broader tokens.
+- Multi-audience token whose scope/permissions are invalid for the current API: deny.
 
-Phân biệt kết quả xác thực và phân quyền:
+Distinguish authentication outcomes from authorization outcomes:
 
-| Tình huống | Phân loại kết quả thường gặp |
+| Scenario | Typical Outcome Category |
 | --- | --- |
-| Token sai chữ ký, issuer, audience, profile hoặc hết hạn | Authentication/token validation failure |
-| Token hợp lệ nhưng thiếu scope/quyền | Authorization failure |
-| Token hợp lệ nhưng tenant không khớp | Từ chối tại tenant/resource authorization boundary |
-| Token hợp lệ nhưng trạng thái tài nguyên không cho phép thao tác | Business rule failure |
+| Invalid signature, issuer, audience, profile, or expired token | Authentication/token validation failure |
+| Valid token yet insufficient scope/permission | Authorization failure |
+| Valid token yet tenant mismatch | Reject at tenant/resource authorization boundary |
+| Valid token yet resource state forbids operation | Business rule failure |
 
-Với OAuth Bearer Token, phản hồi lỗi nên theo RFC 6750 và giao thức API đang dùng. Thông thường token không hợp lệ được thể hiện như invalid_token, còn thiếu quyền có thể là insufficient_scope; không làm lộ chi tiết nội bộ trong body.
+For OAuth Bearer Tokens, error responses should follow RFC 6750 and the API's protocol. Typically invalid tokens return invalid_token, while insufficient privileges return insufficient_scope; never expose internal details in response bodies.
 
-## 14. Kiểm thử sender constraint và replay
+## 14. Testing Sender Constraints and Replay
 
-Nếu token được ràng buộc với DPoP hoặc mTLS, kiểm tra token và proof phải thuộc cùng credential binding:
+If tokens are bound with DPoP or mTLS, verify that token and proof share the same credential binding:
 
-- Access Token có cnf.jkt nhưng DPoP proof ký bởi khóa khác: từ chối.
-- DPoP proof có htm hoặc htu khác request: từ chối.
-- DPoP proof cũ hoặc jti đã dùng lại: từ chối theo replay policy.
-- ath không khớp Access Token: từ chối khi profile yêu cầu.
-- Token certificate-bound nhưng client certificate khác: từ chối.
-- Gateway terminate TLS: xác nhận service nhận chứng thư qua kênh/proxy tin cậy và không thể bị client giả mạo.
-- Token sender-constrained bị gửi từ client không có private key: từ chối.
+- Access Token has cnf.jkt yet DPoP proof signed by another key: reject.
+- DPoP proof has differing htm or htu from request: reject.
+- Stale DPoP proof or reused jti: reject per replay policy.
+- ath does not match Access Token: reject when required by profile.
+- Certificate-bound token paired with different client certificate: reject.
+- Gateway terminates TLS: ensure backend receives certificate info via trusted proxy/channel and clients cannot spoof it.
+- Sender-constrained token sent by a client lacking the private key: reject.
 
-IP hoặc device fingerprint không thay thế các kiểm tra này. Nếu hệ thống chỉ dùng IP/fingerprint như risk signal, test cần bảo đảm thay đổi tín hiệu yếu không tự động biến thành proof hợp lệ hoặc vô hiệu hóa sender constraint.
+IP addresses or device fingerprints do not substitute for these checks. If the system uses IP/fingerprints purely as risk signals, tests must ensure weak signal changes never turn into valid proofs or bypass sender constraints.
 
-## 15. Kiểm thử revocation, cache và tính nhất quán
+## 15. Testing Revocation, Caching, and Consistency
 
-Token có thể bị thu hồi hoặc đổi trạng thái trong khi các service đang cache metadata/validation result.
+Tokens may be revoked or change state while services cache metadata or validation outcomes.
 
-Các trường hợp cần kiểm thử:
+Scenarios to test:
 
-- Token bị thu hồi ở issuer nhưng cache API vẫn active.
-- Token family bị thu hồi sau refresh token reuse.
-- User bị khóa hoặc tenant membership bị gỡ.
-- JWKS đổi khóa giữa lúc nhiều service cache khác nhau.
-- Cache key không bao gồm issuer/audience/policy và dẫn tới dùng kết quả API A cho API B.
-- Một service có policy version mới, service khác vẫn dùng policy cũ.
-- Revocation store hoặc introspection endpoint không khả dụng.
-- Event invalidation bị mất hoặc đến trễ.
+- Token revoked at issuer while API cache remains active.
+- Token family revoked following refresh token reuse.
+- User locked or tenant membership removed.
+- JWKS rotates keys while services hold differing caches.
+- Cache keys omitting issuer/audience/policy and reusing API A's verdict for API B.
+- One service running a new policy version while another runs an old policy.
+- Revocation store or introspection endpoint unavailable.
+- Invalidation events dropped or delayed.
 
-Đặt một revocation SLA rõ ràng, ví dụ thời gian tối đa để mọi Resource Server ngừng chấp nhận token đã thu hồi. Giá trị cụ thể phụ thuộc mức nhạy cảm và kiến trúc.
+Define an explicit revocation SLA, such as maximum time before every Resource Server stops accepting revoked tokens. Exact values depend on sensitivity and architecture.
 
-Không cache kết luận token hợp lệ mà bỏ qua audience, tenant, endpoint hoặc policy context. Nếu cache kết quả chữ ký riêng, bước audience/profile/authorization vẫn phải chạy cho từng ngữ cảnh nhận.
+Never cache a token-valid verdict while ignoring audience, tenant, endpoint, or policy context. If caching signature verification separately, audience/profile/authorization checks must still execute per receiving context.
 
-## 16. Test harness và pseudocode
+## 16. Test Harness and Pseudocode
 
-Một test harness có thể tạo token fixture, gửi request tới nhiều API và xác nhận cả response lẫn side effect:
+A test harness can mint fixture tokens, send requests to multiple APIs, and assert both responses and side effects:
 
 ~~~text
 function runCrossBoundaryTest(tokenFixture, target, requestContext, expected):
@@ -483,114 +483,114 @@ function testTokenPurpose():
         runCrossBoundaryTest(token, resourceServer, validRequestContext, DENY)
 ~~~
 
-Đây là pseudocode mô tả phương pháp kiểm thử, không phải API của một công cụ cụ thể. Test harness nên lưu fixture ID và kết quả, không lưu raw bearer token trong báo cáo.
+This pseudocode describes testing methodology rather than a specific tool's API. The harness should record fixture IDs and outcomes without storing raw bearer tokens in reports.
 
-## 17. Fuzzing và mutation testing
+## 17. Fuzzing and Mutation Testing
 
-Ngoài fixture được chuẩn bị trước, có thể tạo biến thể để kiểm tra validator có nhất quán không:
+Beyond pre-built fixtures, generate variants to test validator consistency:
 
-- Đổi một ký tự trong issuer hoặc audience.
-- Chuyển aud giữa string và array.
-- Thêm recipient ngoài policy.
-- Đổi kiểu claim tenant, exp, nbf hoặc scope.
-- Thêm duplicate JSON member.
-- Thay typ, alg, kid hoặc crit.
-- Thay đổi header/payload nhưng giữ signature cũ.
-- Tạo nested JWT không đúng độ sâu hoặc cấu trúc.
-- Thay nonce, jti, htm, htu hoặc ath.
-- Hoán đổi thứ tự các request giữa tenant/service.
+- Alter a character in issuer or audience.
+- Toggle aud between string and array.
+- Append an out-of-policy recipient.
+- Change claim types for tenant, exp, nbf, or scope.
+- Insert duplicate JSON members.
+- Modify typ, alg, kid, or crit.
+- Alter header/payload while keeping the old signature.
+- Construct nested JWTs with wrong depth or structure.
+- Alter nonce, jti, htm, htu, or ath.
+- Permute request ordering across tenants/services.
 
-Mutation test nên giữ nguyên chữ ký hợp lệ khi muốn kiểm tra policy layer. Ví dụ, để kiểm tra audience mismatch, tạo một token mới được ký hợp lệ với audience sai; không chỉ sửa payload làm chữ ký hỏng. Nếu chỉ sửa byte payload, test mới chứng minh chữ ký phát hiện sửa đổi, chưa chứng minh audience validation hoạt động.
+Mutation tests should preserve valid signatures when testing policy layers. For example, to test audience mismatch, mint a newly signed valid token with the wrong audience rather than only corrupting payload bytes and breaking the signature. Corrupting payload bytes only proves the signature catches tampering, not that audience validation works.
 
-Fuzzing parser và serialization nên chạy trong môi trường cô lập, có giới hạn CPU/bộ nhớ và không dùng dữ liệu production. Kiểm tra không crash, không treo, không fetch URL ngoài trust configuration và không tạo validated context một phần.
+Parser and serialization fuzzing must run in isolated environments with CPU/memory limits and zero production data. Verify no crashes, no hangs, no fetches outside trust config, and no partial validated contexts.
 
-## 18. Quan sát, audit và bằng chứng kiểm thử
+## 18. Observability, Auditing, and Test Evidence
 
-Khi test thất bại, cần đủ bằng chứng để biết ranh giới nào bị vi phạm mà không làm lộ credential.
+When a test fails, gather enough evidence to pinpoint which boundary failed without exposing credentials.
 
-Nên ghi:
+Record:
 
-- Test case ID và fixture ID.
-- API/endpoint nhận.
+- Test case ID and fixture ID.
+- Receiving API/endpoint.
 - Policy ID/version.
-- Loại lỗi tổng quát: issuer mismatch, audience mismatch, tenant mismatch, token type mismatch, scope denied hoặc proof failure.
+- General failure category: issuer mismatch, audience mismatch, tenant mismatch, token type mismatch, scope denied, or proof failure.
 - Correlation/request ID.
-- Kết quả authorization và side-effect assertion.
-- Thời gian xử lý và trạng thái cache nếu liên quan.
+- Authorization verdict and side-effect assertions.
+- Processing latency and cache state if relevant.
 
-Không ghi:
+Never record:
 
-- Raw JWT, refresh token hoặc Authorization header.
-- Private key, shared secret hoặc toàn bộ JWK nhạy cảm.
-- Payload claims nhạy cảm không cần cho audit.
-- Dữ liệu cá nhân thật trong test report.
+- Raw JWTs, refresh tokens, or Authorization headers.
+- Private keys, shared secrets, or sensitive full JWKs.
+- Sensitive payload claims unnecessary for auditing.
+- Real personal data in test reports.
 
-Test report nên lưu token fixture ID, hash/fingerprint test-only nếu cần liên kết, và cấu hình môi trường đã dùng. Không dùng hash ổn định của production token làm định danh audit nếu nó tạo khả năng theo dõi không cần thiết.
+Test reports should record fixture IDs, test-only hashes/fingerprints if correlation is needed, and the environment configuration used. Never use stable hashes of production tokens as audit identifiers if doing so enables unnecessary tracking.
 
-## 19. Ma trận kiểm thử tổng hợp
+## 19. Comprehensive Test Matrix
 
-| Nhóm | Ca kiểm thử | Kết quả mong đợi |
+| Category | Test Case | Expected Outcome |
 | --- | --- | --- |
-| Cross-service | Token API A gửi tới API B | Audience mismatch, từ chối |
-| Audience exact match | Khác case/path/port/slash | Từ chối nếu không đúng identifier |
-| Multi-audience | Token có nhiều recipient | Xử lý đúng single/multi-audience policy |
-| Cross-tenant | Token tenant X truy cập dữ liệu tenant Y | Từ chối, không rò rỉ hoặc side effect |
-| Tenant tampering | Thay tenant trong path/header/body | Không vượt tenant authorization |
-| Token class | ID Token gửi tới Resource Server | Từ chối |
-| Token class | Access Token gửi tới OIDC callback | Từ chối |
-| Assertion | Client assertion gửi tới API | Từ chối |
-| DPoP | Proof gửi như bearer token | Từ chối |
-| Refresh token | Refresh token gửi tới API | Từ chối |
-| Cross-client | Token/assertion của client A dùng cho B | Từ chối nếu binding yêu cầu |
-| Cross-environment | Staging token gửi tới production | Từ chối |
-| Cross-session | ID Token/Code từ transaction khác | Từ chối do state/nonce/PKCE/hash mismatch |
-| Gateway | Header identity giả từ client | Bị loại bỏ/ghi đè |
-| Downstream | Raw token gateway gửi service không đúng aud | Service từ chối |
-| Token exchange | Audience đích không được phép | Authorization Server từ chối |
-| Scope | Audience đúng nhưng thiếu scope | Authorization từ chối |
-| Ownership | Scope đúng nhưng không sở hữu tài nguyên | Authorization từ chối |
-| Sender constraint | DPoP key/certificate không khớp | Từ chối |
-| Replay | Proof/jti đã dùng lại | Từ chối theo policy |
-| Revocation | Token đã thu hồi nhưng cache cũ | Chặn trong SLA đã định |
-| Cache isolation | Cache API A được dùng cho API B | Không tái sử dụng kết luận sai |
-| Failure mode | Revocation store bắt buộc không khả dụng | Theo failure policy, không bypass |
-| Side effects | Request cross-boundary bị từ chối | Không tạo/sửa dữ liệu hoặc phát event |
-| Audit | Test thất bại | Có sự kiện đã sanitize, không có raw token |
+| Cross-service | API A token sent to API B | Audience mismatch, reject |
+| Audience exact match | Case/path/port/slash differs | Reject unless exact configured identifier |
+| Multi-audience | Token with multiple recipients | Enforce exact single/multi-audience policy |
+| Cross-tenant | Tenant X token accessing Tenant Y data | Reject, zero leaks or side effects |
+| Tenant tampering | Modify tenant in path/header/body | Does not bypass tenant authorization |
+| Token class | ID Token sent to Resource Server | Reject |
+| Token class | Access Token sent to OIDC callback | Reject |
+| Assertion | Client assertion sent to API | Reject |
+| DPoP | Proof sent as bearer token | Reject |
+| Refresh token | Refresh token sent to API | Reject |
+| Cross-client | Client A's token/assertion used for B | Reject when binding required |
+| Cross-environment | Staging token sent to production | Reject |
+| Cross-session | ID Token/Code from another transaction | Reject on state/nonce/PKCE/hash mismatch |
+| Gateway | Spoofed identity headers from client | Stripped/overwritten |
+| Downstream | Gateway-forwarded raw token with wrong aud | Service rejects |
+| Token exchange | Target audience disallowed | Authorization Server rejects |
+| Scope | Right audience yet missing scope | Authorization rejects |
+| Ownership | Right scope yet lacks resource ownership | Authorization rejects |
+| Sender constraint | DPoP key/certificate mismatch | Reject |
+| Replay | Proof/jti reused | Reject per policy |
+| Revocation | Revoked token with stale cache | Blocked within defined SLA |
+| Cache isolation | API A cache reused for API B | Never reuse wrong verdict |
+| Failure mode | Mandatory revocation store unavailable | Follow failure policy, no bypass |
+| Side effects | Rejected cross-boundary request | No data created/altered or events emitted |
+| Audit | Failed test | Sanitized event logged, zero raw tokens |
 
-## 20. Checklist trước khi phát hành
+## 20. Pre-Release Checklist
 
-1. [ ] Có sơ đồ trust boundary và danh sách endpoint/token profile.
-2. [ ] Có fixture được ký hợp lệ cho từng service, tenant, client và môi trường.
-3. [ ] Test cross-service giữ nguyên issuer/key để chứng minh audience validation.
-4. [ ] Test exact audience matching và chính sách multi-audience.
-5. [ ] Test tenant X truy cập tài nguyên tenant Y, bao gồm path/header/body tampering.
-6. [ ] Xác nhận tenant context đến từ nguồn tin cậy và subject có quyền trên tài nguyên.
-7. [ ] Test ID Token, Access Token, client assertion, DPoP proof, refresh token và JWT nội bộ tại sai endpoint.
-8. [ ] Test client/actor/subject substitution.
-9. [ ] Test staging/production issuer, audience, key và JWKS separation.
-10. [ ] Test state, nonce, PKCE, at_hash/c_hash theo đúng flow và endpoint.
-11. [ ] Test gateway header spoofing, raw token forwarding và identity context integrity.
-12. [ ] Test token exchange audience/scope restriction.
-13. [ ] Test scope, ownership, tenant và business authorization riêng biệt.
-14. [ ] Test sender constraint và replay nếu được sử dụng.
-15. [ ] Test revocation, JWKS rotation, cache isolation và policy version.
-16. [ ] Xác nhận request bị từ chối không gây side effect hoặc rò rỉ dữ liệu.
-17. [ ] Log/audit có đủ bằng chứng nhưng không chứa raw token hoặc secret.
-18. [ ] Có negative tests, mutation tests, integration tests và regression suite.
-19. [ ] Chạy trong môi trường kiểm thử với dữ liệu và khóa giả lập; không dùng credential production.
-20. [ ] Lưu lại policy version, fixture ID, kết quả và các ngoại lệ được phê duyệt.
+1. [ ] Trust boundary diagram and endpoint/token-profile inventory exist.
+2. [ ] Validly signed fixtures exist for each service, tenant, client, and environment.
+3. [ ] Cross-service tests keep issuer/key identical to prove audience validation.
+4. [ ] Exact audience matching and multi-audience policies are tested.
+5. [ ] Tenant X accessing Tenant Y resources, including path/header/body tampering, is tested.
+6. [ ] Tenant context comes from trusted sources and subject permissions on resources are checked.
+7. [ ] ID Tokens, Access Tokens, client assertions, DPoP proofs, refresh tokens, and internal JWTs are tested against wrong endpoints.
+8. [ ] Client/actor/subject substitution is tested.
+9. [ ] Staging/production issuer, audience, key, and JWKS separation are tested.
+10. [ ] State, nonce, PKCE, and at_hash/c_hash are tested per flow and endpoint.
+11. [ ] Gateway header spoofing, raw token forwarding, and identity context integrity are tested.
+12. [ ] Token exchange audience/scope restrictions are tested.
+13. [ ] Scope, ownership, tenant, and business authorization are tested separately.
+14. [ ] Sender constraints and replay are tested where used.
+15. [ ] Revocation, JWKS rotation, cache isolation, and policy versions are tested.
+16. [ ] Rejected requests cause zero side effects or data leaks.
+17. [ ] Logs/audits carry sufficient evidence without raw tokens or secrets.
+18. [ ] Negative tests, mutation tests, integration tests, and regression suites exist.
+19. [ ] Tests run in test environments with synthetic data and keys; zero production credentials.
+20. [ ] Policy versions, fixture IDs, results, and approved exceptions are recorded.
 
-## 21. Tài liệu tiêu chuẩn liên quan
+## 21. Related Standards
 
-- **RFC 7519 — JSON Web Token (JWT):** claims iss, sub, aud, exp, nbf, iat và quy tắc recipient.
-- **RFC 8725 — JSON Web Token Best Current Practices:** audience validation, explicit typing, mutually exclusive validation rules và phòng token confusion.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** profile Access Token dạng JWT và validation tại Resource Server.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** cách gửi bearer token và phản hồi lỗi invalid_token/insufficient_scope.
-- **RFC 8707 — Resource Indicators for OAuth 2.0:** yêu cầu token cho resource cụ thể.
-- **RFC 8693 — OAuth 2.0 Token Exchange:** đổi token cho subject/actor/resource đích.
-- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** proof-of-possession và ràng buộc Access Token.
-- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** ràng buộc token với chứng thư client.
-- **RFC 7636 — Proof Key for Code Exchange by OAuth Public Clients (PKCE):** ràng buộc Authorization Code với client verifier.
-- **OpenID Connect Core 1.0:** xác minh ID Token, nonce, audience và flow binding.
+- **RFC 7519 — JSON Web Token (JWT):** claims iss, sub, aud, exp, nbf, iat, and recipient rules.
+- **RFC 8725 — JSON Web Token Best Current Practices:** audience validation, explicit typing, mutually exclusive validation rules, and preventing token confusion.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** JWT Access Token profile and Resource Server validation.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** sending bearer tokens and invalid_token/insufficient_scope error responses.
+- **RFC 8707 — Resource Indicators for OAuth 2.0:** requesting tokens for specific resources.
+- **RFC 8693 — OAuth 2.0 Token Exchange:** exchanging tokens for target subject/actor/resource.
+- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** proof-of-possession and Access Token binding.
+- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** binding tokens to client certificates.
+- **RFC 7636 — Proof Key for Code Exchange by OAuth Public Clients (PKCE):** binding Authorization Codes to client verifiers.
+- **OpenID Connect Core 1.0:** ID Token validation, nonce, audience, and flow binding.
 
-**Nguyên tắc ghi nhớ:** Để kiểm thử token bị dùng chéo, hãy tạo token có chữ ký hợp lệ nhưng cố ý sai audience, tenant, token profile, client, session hoặc transaction. Gửi chúng qua đúng các đường đi thực tế từ client, gateway tới downstream. Một hệ thống đạt yêu cầu khi mỗi ranh giới tự xác minh đúng ngữ cảnh, từ chối trước khi có side effect và không làm lộ dữ liệu của dịch vụ hoặc tenant khác.
+**Key takeaway:** to test cross-context token misuse, build validly signed tokens with intentionally wrong audience, tenant, token profile, client, session, or transaction attributes. Send them along real request paths from clients through gateways to downstream services. A system passes when each boundary independently validates its context, rejects before any side effects occur, and leaks no data across services or tenants.

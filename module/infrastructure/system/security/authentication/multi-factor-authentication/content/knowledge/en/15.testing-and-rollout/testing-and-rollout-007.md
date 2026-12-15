@@ -1,49 +1,49 @@
-# Ma trận kiểm thử theo phương thức, loại tài khoản và chính sách
+# Test Matrix by Method, Account Type, and Policy
 
-## 1. Vì sao một ca đăng nhập thành công chưa đủ
+## 1. Why One Successful Login Case Is Not Enough
 
-Một ứng dụng có thể xác thực TOTP đúng với nhân viên nhưng lại cho quản trị viên dùng SMS dù chính sách yêu cầu phương thức chống phishing; hoặc từ chối người dùng hợp lệ trong khi cho service account đăng nhập qua giao diện người dùng. Ma trận kiểm thử phải bao phủ **ba chiều kết hợp**: phương thức xác thực, loại tài khoản và chính sách áp dụng. Thêm chiều trạng thái phiên, thiết bị, rủi ro và giai đoạn vòng đời để kiểm tra các ranh giới thật sự.
+An application may verify TOTP properly for employees while letting administrators use SMS despite policy mandating phishing-resistant methods; or reject legitimate users while allowing a service account to log in through the user UI. A test matrix must cover **three combined dimensions**: authentication method, account type, and applicable policy. Add session state, device, risk, and lifecycle stage dimensions to test real boundaries.
 
-Mục tiêu không phải tạo mọi tổ hợp toán học bằng mọi giá. Cần ưu tiên các tổ hợp có thể làm giảm bảo đảm, tạo ngoại lệ sai, bỏ qua MFA hoặc khiến người dùng không thể đăng nhập. Ma trận phải giúp giải thích tại sao một yêu cầu được chấp nhận hay từ chối và xác minh quyết định đó ở máy chủ.
+The objective is not to generate every mathematical permutation at any cost. Prioritize combinations capable of lowering assurance, creating improper exceptions, skipping MFA, or locking out users. The matrix must explain why a request was accepted or denied and verify that decision on the server.
 
-## 2. Chuẩn hóa thuật ngữ và biến đầu vào
+## 2. Standardizing Terms and Input Variables
 
-**Phương thức** không luôn tương đương **yếu tố**. Mật khẩu và PIN đều thường thuộc nhóm kiến thức; OTP được gửi SMS có hạn chế chống phishing và rủi ro SIM swap; TOTP do người dùng nhập cũng dễ bị phishing proxy; khóa FIDO2/passkey với kiểm tra origin/RP ID có khả năng chống phishing theo cách OTP không có. Sinh trắc học kích hoạt khóa cục bộ không có nghĩa server nhận và lưu mẫu vân tay.
+**Method** does not always equal **factor**. Passwords and PINs generally both belong to the knowledge category; SMS-delivered OTPs have phishing-resistance limitations and SIM-swap risks; user-entered TOTP is also vulnerable to real-time phishing proxies; FIDO2/passkeys with origin/RP ID validation offer phishing resistance that OTPs lack. Biometrics unlocking a local key do not mean the server receives and stores fingerprint templates.
 
-**Loại tài khoản** cần tách ít nhất:
-- Người dùng thường trong tổ chức; người dùng khách/đối tác; nhân viên tuyến đầu.
-- Quản trị viên đặc quyền và người phê duyệt giao dịch nhạy cảm.
-- Tài khoản phục hồi/truy cập khẩn cấp do quy trình riêng quản lý.
-- Tài khoản dịch vụ và workload identity: không áp dụng lưu đồ MFA tương tác như tài khoản con người.
-- Tài khoản chưa đăng ký MFA, đã đăng ký, bị khóa, đang bị điều tra sự cố hoặc có ngoại lệ có thời hạn.
+**Account types** must separate at least:
+- Standard internal users; guest/partner users; frontline staff.
+- Privileged administrators and sensitive transaction approvers.
+- Recovery/emergency access accounts governed by dedicated processes.
+- Service accounts and workload identities: do not apply interactive human MFA flows.
+- Accounts not yet enrolled in MFA, enrolled, locked, under incident investigation, or holding a time-bounded exception.
 
-**Chính sách** cần ghi thành yêu cầu có thể kiểm thử: phương thức được phép, mức bảo đảm tối thiểu, thời gian xác thực mới nhất, nhóm tài nguyên, thiết bị đáng tin, đánh giá rủi ro và cơ chế recovery. “MFA enabled” là trạng thái cấu hình, không phải bảo đảm rằng phiên cụ thể đã thỏa một chính sách cụ thể.
+**Policies** must be stated as testable requirements: permitted methods, minimum assurance level, maximum authentication age, resource groups, trusted devices, risk evaluation, and recovery mechanisms. "MFA enabled" is a configuration flag, not proof that a given session satisfied a specific policy.
 
-## 3. Thiết kế ma trận có thứ tự ưu tiên
+## 3. Designing a Prioritized Matrix
 
-Một bộ tối thiểu minh họa:
+An illustrative minimal set:
 
-| Tài khoản | Phương thức / trạng thái | Chính sách | Kết quả dự kiến |
+| Account | Method / state | Policy | Expected result |
 | --- | --- | --- | --- |
-| Nhân viên | TOTP hợp lệ | MFA cơ bản cho tài nguyên thường | Có thể cho phép nếu policy chấp nhận TOTP |
-| Nhân viên | Password + PIN | Yêu cầu hai yếu tố độc lập | Từ chối; không phải hai factor |
-| Quản trị viên | SMS OTP | Bắt buộc phishing-resistant | Từ chối dù OTP đúng |
-| Quản trị viên | Passkey phù hợp, UV thỏa | Bắt buộc phishing-resistant | Cho phép khi tất cả ràng buộc và phiên đúng |
-| Đối tác | Khóa FIDO2 chưa đăng ký | Enrollment và login | Không nhận credential chưa được bind vào tài khoản |
-| Người dùng đã đăng ký | Mã OTP từ phiên khác | MFA cho phiên hiện tại | Từ chối |
-| User có ngoại lệ đã hết hạn | SMS/các bước yếu | Policy mạnh hiện hành | Từ chối ngoại lệ cũ |
-| Service account | Không có thao tác người dùng | Chính sách workload | Áp dụng credential workload riêng, không “bypass” policy của con người |
-| Người dùng mất thiết bị | Recovery token hợp lệ | Quy trình phục hồi | Bắt buộc kiểm tra một lần, TTL và bằng chứng nhận dạng |
+| Employee | Valid TOTP | Baseline MFA for standard resources | May allow if policy accepts TOTP |
+| Employee | Password + PIN | Requires two independent factors | Deny; not two factors |
+| Administrator | SMS OTP | Mandatory phishing-resistant | Deny even if OTP is valid |
+| Administrator | Compliant passkey, UV met | Mandatory phishing-resistant | Allow when all bindings and session are valid |
+| Partner | Unregistered FIDO2 key | Enrollment and login | Reject credential not bound to account |
+| Enrolled user | OTP from another session | MFA for current session | Deny |
+| User with expired exception | SMS/weak steps | Active strong policy | Deny expired exception |
+| Service account | No human interaction | Workload policy | Apply dedicated workload credentials, do not "bypass" human policy |
+| User losing device | Valid recovery token | Recovery process | Enforce single use, TTL, and identity evidence |
 
-Thêm các ô âm tính: không có factor, token không đủ scope, yếu tố đã thu hồi, tài khoản bị vô hiệu, sai tenant, phiên bị hủy, thử sai quá giới hạn, phương thức bị tắt và request giả mạo chỉ đổi trường JSON.
+Add negative cells: missing factor, insufficient token scope, revoked factor, disabled account, wrong tenant, cancelled session, exceeded attempt limits, disabled method, and forged requests modifying only a JSON field.
 
-Mỗi ô phải được định nghĩa đủ cụ thể để kiểm thử được. Cột “cho phép” phải dẫn tới phạm vi phiên/claim phù hợp, không chỉ HTTP 200; cột “từ chối” phải xác nhận không tồn tại bất kỳ token hay cookie hậu xác thực hợp lệ.
+Each cell must be defined specifically enough to test. The "allow" column must yield appropriate session scope/claims, not just HTTP 200; the "deny" column must confirm no valid post-authentication token or cookie exists.
 
-## 4. Policy engine và nguồn chuẩn quyết định
+## 4. Policy Engine and Authoritative Decision Source
 
-Trong hệ thống thực tế, chính sách có thể nằm ở IdP, ứng dụng, bộ gateway hoặc kết hợp. Phải xác định nguồn quyết định chuẩn và tránh “split brain”: IdP yêu cầu passkey nhưng API nội bộ chỉ kiểm tra trường mfa=true do client gửi. Máy chủ phải kiểm tra assurance/trust theo kết quả xác thực có thể kiểm chứng, phiên và audience, không tin claim tự khai từ trình duyệt.
+In real systems, policy may live in the IdP, application, API gateway, or a combination. Establish an authoritative decision source and prevent "split brain": where the IdP demands a passkey yet an internal API merely trusts `mfa=true` sent by the client. The server must verify assurance/trust from verifiable authentication outputs, sessions, and audiences rather than trusting self-asserted browser claims.
 
-Thiết kế một hàm quyết định để kiểm thử bằng cùng bộ quy tắc:
+Design a decision function to test against the same rule set:
 
 ~~~text
 authorize(request, account, session, policy):
@@ -57,15 +57,15 @@ authorize(request, account, session, policy):
     return ALLOW only if every applicable requirement passed
 ~~~
 
-Đây là pseudocode khái niệm, không phải triển khai sản xuất. So sánh mức bảo đảm không nhất thiết là phép toán số đơn giản: cần bảng ánh xạ phương thức và kết quả thực tế, tránh coi một chuỗi “AAL2” do client gửi là chứng cứ.
+This is conceptual pseudocode, not production implementation. Comparing assurance levels is not necessarily simple numeric arithmetic: maintain a mapping table of methods and actual outcomes rather than treating a client-sent "AAL2" string as proof.
 
-## 5. Chiến lược tạo dữ liệu test
+## 5. Test Data Generation Strategy
 
-Tách dữ liệu theo tenant để thử account mix-up. Với mỗi tài khoản, chuẩn bị phương tiện test giả/lab, không dùng bí mật thật. Seed credential với các trạng thái: active, pending confirmation, revoked, expired, lost, compromised. Seed session với các trạng thái: chưa MFA, đã MFA, hết hạn, thỏa bảo đảm thấp, thỏa bảo đảm cao, step-up cũ và phiên tạo trên thiết bị khác.
+Isolate data by tenant to test account mix-ups. For each account, prepare synthetic/lab factors without real secrets. Seed credentials in states: active, pending confirmation, revoked, expired, lost, compromised. Seed sessions in states: pre-MFA, post-MFA, expired, low-assurance satisfied, high-assurance satisfied, stale step-up, and sessions created on other devices.
 
-Dùng **pairwise testing** để giảm số tổ hợp cho kiểm thử hồi quy, nhưng bắt buộc giữ toàn bộ tổ hợp rủi ro cao theo threat model: quản trị+phương thức yếu; recovery+thay phương tiện; trust-device+policy mới; cross-tenant+SSO; API cũ+MFA bắt buộc. Không để thuật toán pairwise bỏ sót những case này.
+Use **pairwise testing** to reduce permutations for regression testing, while mandating retention of every high-risk combination from the threat model: admin + weak method; recovery + method replacement; trusted device + new policy; cross-tenant + SSO; legacy API + mandatory MFA. Never let a pairwise algorithm drop these cases.
 
-Ví dụ manifest test dễ mở rộng:
+Example extensible test manifest:
 
 ~~~yaml
 - case: ADMIN_SMS_DENIED
@@ -85,38 +85,38 @@ Ví dụ manifest test dễ mở rộng:
     audit_reason: policy_satisfied
 ~~~
 
-YAML chỉ là fixture minh họa; cấu trúc hệ thống có thể khác. Tránh đưa seed secrets vào commit hoặc log CI.
+YAML is an illustrative fixture; system structures may vary. Avoid committing seed secrets or printing them in CI logs.
 
-## 6. Các cổng kiểm tra trước khi đánh dấu PASS
+## 6. Verification Gates Before Marking PASS
 
-Với case thành công, xác minh: tài khoản đúng, tenant đúng, chính sách version đúng, phương thức đã verify thật, challenge chưa hết hạn/chưa dùng, assurance/claim được cấp chính xác, cookie được bảo vệ và audit event có correlation ID. Với case từ chối, kiểm tra không có token được cấp, không có session cũ vô tình nâng cấp, không có API phụ trả kết quả thành công và thông báo lỗi không tiết lộ yếu tố bí mật.
+For passing cases, verify: right account, right tenant, right policy version, method genuinely verified, challenge unexpired/unconsumed, accurate assurance/claims issued, protected cookies, and audit event containing a correlation ID. For denial cases, check no token is issued, no old session is accidentally elevated, no secondary API returns success, and error messages do not leak secret factors.
 
-Đặc biệt kiểm thử **tính nhất quán giữa giao diện và API**. Cùng một chính sách được gọi qua web, mobile, CLI, GraphQL/REST và các endpoint legacy phải cho kết quả tương đương. Một giao diện ẩn nút SMS không đủ; attacker vẫn có thể gọi API để yêu cầu method=sms.
+Especially test **consistency between UI and API**. The same policy invoked via web, mobile, CLI, GraphQL/REST, and legacy endpoints must produce equivalent outcomes. Hiding the SMS button in the UI is insufficient; attackers can still call the API requesting `method=sms`.
 
-Nếu tổ chức có trusted-device hoặc remember-device, thử thay thiết bị, reset cookie, mất khóa, thay policy, hết hạn và đăng nhập account khác trên cùng máy. Không biến một cookie trình duyệt thành quyền bỏ qua mọi step-up vô thời hạn.
+If the organization uses trusted-device or remember-device features, test switching devices, resetting cookies, losing keys, policy changes, expiration, and signing into another account on the same machine. Never turn a browser cookie into an indefinite waiver of all step-up checks.
 
-## 7. Trạng thái chuyển tiếp và thay đổi chính sách
+## 7. State Transitions and Policy Changes
 
-Ma trận không chỉ xét snapshot. Xây chuỗi chuyển trạng thái:
+Matrices must examine more than static snapshots. Build transition chains:
 
-1. Tài khoản mới → đăng ký yếu tố → xác minh đăng ký → phiên đầu tiên.
-2. Yếu tố bị báo mất → thu hồi → đăng nhập bằng yếu tố cũ → thử đăng ký yếu tố mới.
-3. Nhóm người dùng chuyển sang policy mạnh hơn → session cũ còn sống → truy cập tài nguyên yêu cầu step-up.
-4. Người dùng có ngoại lệ tạm → hết hạn ngoại lệ → thử dùng token có claim cũ.
-5. SSO provider đổi cấu hình → downstream app nhận claim cũ → yêu cầu session mới đủ assurance.
+1. New account -> enroll factor -> verify enrollment -> first session.
+2. Factor reported lost -> revoke -> log in with old factor -> attempt to enroll new factor.
+3. User group migrates to stronger policy -> old session still alive -> access resource requiring step-up.
+4. User with temporary exception -> exception expires -> attempt using token with old claims.
+5. SSO provider changes configuration -> downstream app receives old claims -> require new session with sufficient assurance.
 
-Bằng chứng phải cho thấy policy mới áp dụng ở ranh giới tài nguyên, bao gồm session refresh. Không giả định logout hoặc đăng nhập mới luôn diễn ra ngay sau thay đổi cấu hình.
+Evidence must show the new policy takes effect at the resource boundary, including session refreshes. Never assume logout or fresh login always occurs immediately after a configuration change.
 
-## 8. Phân quyền kiểm thử và bảo vệ dữ liệu
+## 8. Test Permissions and Data Protection
 
-Fixture test phải sử dụng tenant/account riêng, không dùng điện thoại thật hay backup code của người dùng sản xuất. Người chạy CI chỉ có quyền tạo dữ liệu test, không được tự thay policy production. Thu thập log mà không lưu raw OTP, recovery code, private key hoặc dữ liệu sinh trắc học. Dấu thời gian được đồng bộ; hệ thống ghi rõ phiên bản ứng dụng, policy và provider.
+Test fixtures must use dedicated tenants/accounts, never real phones or production users' backup codes. CI runners should only have permission to create test data, never modify production policies. Collect logs without storing raw OTPs, recovery codes, private keys, or biometric data. Synchronize timestamps; record exact application, policy, and provider versions.
 
-Khi test thất bại, báo cáo phải chỉ rõ đầu vào, precondition, expected, actual, cách tái hiện, ảnh hưởng tới bảo đảm và owner xử lý. Không ghi “MFA bị lỗi” chung chung vì sẽ không thể xác định nơi sửa.
+When a test fails, reports must specify inputs, preconditions, expected, actual, reproduction steps, assurance impact, and remediation owner. Avoid vague notes like "MFA failed" because they cannot pinpoint what to fix.
 
-## 9. Bài tập và checklist
+## 9. Exercise and Checklist
 
-**Bài tập:** Cho một công ty có hai tenant, hai nhóm tài khoản, ba phương thức TOTP/SMS/passkey và ba policy baseline/privileged/step-up. Tạo 12 case ưu tiên, trong đó có ít nhất bốn case negative về bypass hoặc downgrade. Thêm trạng thái thiết bị bị mất, ngoại lệ hết hạn và phiên SSO đã cũ. Giải thích cách chọn bộ tối thiểu mà vẫn bao phủ rủi ro cao.
+**Exercise:** Given a company with two tenants, two account groups, three methods (TOTP/SMS/passkey), and three policies (baseline/privileged/step-up), create 12 prioritized test cases including at least four negative cases for bypass or downgrade. Add lost-device state, expired exception, and stale SSO session. Explain how to pick the minimal set while still covering high risks.
 
-**Checklist nghiệm thu:** mọi loại tài khoản có chính sách rõ; phương thức không bị đếm sai yếu tố; có test positive/negative; kiểm tra binding user/tenant/session; kiểm tra enforcement ở API; có test recovery/enrollment; có bằng chứng claim/assurance/freshness; không còn đường vòng; và thất bại được ghi đủ dữ kiện để điều tra.
+**Acceptance checklist:** every account type has a clear policy; methods do not miscount factors; positive/negative tests exist; user/tenant/session bindings verified; API enforcement tested; recovery/enrollment tested; claims/assurance/freshness evidence collected; zero bypasses remain; and failures are documented with enough detail to investigate.
 
-Một ma trận tốt biến lời hứa “MFA bắt buộc” thành tập mệnh đề kiểm chứng được: ai, dùng phương thức gì, vào tài nguyên nào, trong trạng thái và thời điểm nào, với kết quả gì.
+A strong matrix turns the promise "MFA is mandatory" into verifiable assertions: who, using which method, on which resource, in what state and timeframe, with what outcome.

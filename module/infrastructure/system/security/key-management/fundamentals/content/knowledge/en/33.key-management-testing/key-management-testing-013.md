@@ -1,104 +1,104 @@
-# Test failure khi KMS unavailable
+# Test failure when KMS is unavailable
 
-**Test failure khi KMS unavailable** là hoạt động kiểm thử hành vi của ứng dụng và quy trình vận hành khi Key Management Service không thể phục vụ một hoặc nhiều yêu cầu mật mã. Tình huống này có thể xuất hiện do KMS ngừng hoạt động, mất kết nối mạng, lỗi DNS/TLS, throttling, hết quota, sai quyền, lỗi vùng triển khai hoặc sự cố ở HSM/backend phía sau KMS.
+**Test failure when KMS is unavailable** is the activity of testing application behavior and operational procedures when a Key Management Service cannot serve one or more cryptographic requests. This situation can arise from KMS outages, network disconnections, DNS/TLS errors, throttling, quota exhaustion, misconfigured permissions, regional deployment failures, or failures in the HSM/backend behind KMS.
 
-KMS thường nằm trên đường đi của các thao tác tạo data key, unwrap key, giải mã dữ liệu, ký hoặc xác minh. Khi KMS không sẵn sàng, ứng dụng có thể không đọc được dữ liệu cũ, không tạo được dữ liệu mới hoặc không hoàn thành giao dịch. Một thiết kế an toàn cần xác định operation nào được phép tiếp tục bằng tài nguyên đã có, operation nào phải dừng, cách retry có giới hạn, cách chuyển vùng khi được hỗ trợ và cách khôi phục sau outage.
+KMS typically sits on the critical path of data key generation, key unwrapping, data decryption, signing, or verification. When KMS is unavailable, applications may be unable to read historical data, create new protected data, or complete transactions. A secure design must specify which operations may proceed using existing resources, which operations must halt, how bounded retries work, how regional failover operates when supported, and how to recover post-outage.
 
-Bài học thuộc phạm vi **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, chương **Kiểm thử key management**. Nội dung kết nối kiểm thử KMS outage với vòng đời khóa: tạo, cấp phát, lưu trữ, sử dụng, backup, restore, xoay vòng, thu hồi và hủy; đồng thời xét mật mã đối xứng, bất đối xứng, chữ ký số, envelope encryption, KMS/HSM, kiểm soát truy cập và kiểm toán.
+This lesson belongs to **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, chapter **Key management testing**. It connects KMS outage testing with the key lifecycle—creation, provisioning, storage, usage, backup, restore, rotation, revocation, and destruction—across symmetric cryptography, asymmetric cryptography, digital signatures, envelope encryption, KMS/HSM, access control, and auditing.
 
-## 1. Vì sao phải kiểm thử KMS unavailable?
+## 1. Why test KMS unavailability?
 
-KMS là dependency bảo mật và availability. Nếu ứng dụng không xử lý outage đúng cách, hệ thống có thể:
+KMS is both a security dependency and an availability dependency. If an application handles outages poorly, the system can:
 
-- Mất khả năng giải mã dữ liệu dù ciphertext vẫn còn nguyên.
-- Không tạo được DEK mới để mã hóa dữ liệu.
-- Không unwrap được DEK đã lưu trong backup hoặc object storage.
-- Không ký được giao dịch hoặc artifact bằng private key trong HSM.
-- Retry vô hạn, làm tăng tải và kéo dài outage.
-- Tự chuyển sang software key hoặc thuật toán yếu để tiếp tục chạy.
-- Trả lỗi không rõ ràng, khiến người vận hành không phân biệt outage với lỗi quyền.
-- Làm mất dữ liệu do ghi trạng thái nghiệp vụ trước khi operation mật mã hoàn tất.
-- Không thể khôi phục vì key version hoặc recovery path đã bị xóa.
+- Lose the ability to decrypt data even while ciphertext remains intact.
+- Fail to generate new DEKs for encrypting new data.
+- Fail to unwrap DEKs stored in backups or object storage.
+- Fail to sign transactions or artifacts using private keys inside HSMs.
+- Retry infinitely, amplifying load and prolonging the outage.
+- Silently switch to software keys or weak algorithms to stay running.
+- Return ambiguous errors, leaving operators unable to distinguish outages from permission errors.
+- Lose data by committing business state before mandatory cryptographic operations finish.
+- Become unrecoverable because key versions or recovery paths were deleted.
 
-Kiểm thử giúp xác định ranh giới giữa tính sẵn sàng và tính bảo mật. Ứng dụng cần tiếp tục các chức năng không phụ thuộc KMS nếu có thể, đồng thời dừng an toàn những operation không thể thực hiện đúng policy.
+Testing defines the boundary between availability and security. Applications should preserve KMS-independent functions where possible while safely halting operations that cannot execute within policy.
 
-## 2. KMS unavailable có nhiều dạng
+## 2. KMS unavailability takes many forms
 
-Không nên xem mọi lỗi KMS là cùng một loại outage. Các nhóm thường gặp:
+Do not treat all KMS failures as the same type of outage. Common categories:
 
-| Nhóm lỗi | Ví dụ | Hành vi cần kiểm tra |
+| Failure group | Example | Behavior to test |
 |---|---|---|
-| Service outage | Endpoint KMS trả 5xx hoặc không phục vụ | Timeout, retry có giới hạn, alert và recovery |
-| Network failure | Mất route, firewall chặn, packet loss | Deadline, connection timeout, circuit breaker |
-| DNS/TLS failure | Không resolve endpoint, certificate hoặc handshake lỗi | Phân biệt lỗi kết nối và lỗi xác thực |
-| Throttling/quota | Request vượt rate limit hoặc quota | Backoff, jitter, admission control |
-| Authentication failure | Token hết hạn, workload identity lỗi | Làm mới identity theo policy; không retry mù |
-| Authorization denied | Principal không có quyền hoặc key policy từ chối | Fail closed, cảnh báo cấu hình/quyền |
-| Resource/key error | Key ID sai, version không tồn tại, key disabled | Báo lỗi chính xác; không coi là outage |
-| Backend/HSM issue | HSM session hết hạn, partition unavailable | Tái lập session hoặc fail theo policy |
-| Regional failure | Region hoặc endpoint KMS không truy cập được | Failover chỉ theo kiến trúc đã kiểm thử |
-| Partial degradation | Một operation hoặc một key bị lỗi, phần còn lại hoạt động | Xác định phạm vi và tránh mở rộng outage |
+| Service outage | KMS endpoint returns 5xx or is unreachable | Timeouts, bounded retries, alerting, and recovery |
+| Network failure | Lost route, firewall block, packet loss | Deadlines, connection timeouts, circuit breakers |
+| DNS/TLS failure | Endpoint fails to resolve, certificate or handshake error | Distinguish connectivity errors from authentication errors |
+| Throttling/quota | Requests exceed rate limits or quotas | Backoff, jitter, admission control |
+| Authentication failure | Expired token, broken workload identity | Refresh identity per policy; do not retry blindly |
+| Authorization denied | Principal lacks permission or key policy denies | Fail closed, alert on configuration/permission issues |
+| Resource/key error | Wrong key ID, missing version, key disabled | Report exact error; do not treat as outage |
+| Backend/HSM issue | Expired HSM session, unavailable partition | Re-establish session or fail per policy |
+| Regional failure | KMS region or endpoint unreachable | Failover strictly per tested architecture |
+| Partial degradation | One operation or one key fails while others work | Scope blast radius and avoid expanding outage |
 
-Một lỗi AccessDenied không phải bằng chứng KMS đang unavailable. InvalidCiphertext cũng không phải lỗi cần retry. Phân loại đúng exception giúp tránh che giấu lỗi policy hoặc dữ liệu bằng retry vô ích.
+An AccessDenied error is not proof that KMS is unavailable. InvalidCiphertext is also not a retryable error. Classifying exceptions accurately prevents masking policy or data bugs behind futile retries.
 
-## 3. Phân biệt control plane và data plane
+## 3. Distinguishing control plane and data plane
 
-Một số KMS tách API quản trị khỏi API thực hiện operation mật mã. Control plane có thể quản lý key, policy, alias hoặc rotation; data plane xử lý encrypt, decrypt, sign, wrap và unwrap. Tùy sản phẩm, hai mặt phẳng có thể có availability và endpoint riêng.
+Some KMS platforms separate administrative APIs from cryptographic operation APIs. The control plane manages keys, policies, aliases, or rotations; the data plane handles encrypt, decrypt, sign, wrap, and unwrap. Depending on the product, the two planes may have separate availability guarantees and endpoints.
 
-Ví dụ, việc tạo key mới có thể thất bại trong khi một số operation dùng key đã tồn tại vẫn hoạt động; hoặc data plane có thể bị gián đoạn trong khi API quản trị vẫn đọc được metadata. Không được giả định hành vi này giống nhau giữa các nhà cung cấp.
+For example, creating a new key may fail while operations on existing keys continue working; conversely, the data plane may suffer disruption while administrative APIs still read metadata. Never assume this behavior is identical across vendors.
 
-Khi thiết kế test, ghi rõ operation và endpoint nào đang được làm lỗi. Kiểm thử riêng create/rotate/policy change và encrypt/decrypt/sign/unwrap để biết outage ảnh hưởng đến luồng nào.
+When designing tests, specify which operation and endpoint is being faulted. Test create/rotate/policy changes separately from encrypt/decrypt/sign/unwrap to know which flows an outage affects.
 
-## 4. Xác định operation phụ thuộc KMS
+## 4. Identifying KMS-dependent operations
 
-Lập dependency map cho từng luồng nghiệp vụ:
+Build a dependency map for each business flow:
 
-| Operation | Dependency KMS thường gặp | Tác động nếu unavailable |
+| Operation | Common KMS dependency | Impact if unavailable |
 |---|---|---|
-| GenerateDataKey | Tạo DEK và wrapped DEK | Không thể mã hóa object mới nếu không có DEK hợp lệ |
-| Encrypt | Mã hóa trực tiếp bằng KMS key | Không thể hoàn thành encryption request |
-| Decrypt | Giải mã ciphertext hoặc wrapped DEK | Không đọc được dữ liệu cần KMS |
-| Wrap/unwrap | Bảo vệ hoặc mở bọc key material | Không thể chuyển/khôi phục DEK |
-| Sign | HSM/KMS thực hiện chữ ký | Không thể tạo chữ ký mới |
-| Verify | Có thể dùng public key local hoặc dịch vụ xác minh | Có thể tiếp tục nếu public key và policy cho phép |
-| Rotate | Tạo version hoặc cập nhật key material | Rotation bị chậm; cần theo dõi trạng thái |
-| Backup/restore | Backup package, KEK và recovery API | Có thể không tạo hoặc không khôi phục được bản sao |
+| GenerateDataKey | Generate DEK and wrapped DEK | Cannot encrypt new objects without a valid DEK |
+| Encrypt | Direct encryption using KMS key | Cannot complete encryption requests |
+| Decrypt | Decrypt ciphertext or wrapped DEK | Cannot read KMS-protected data |
+| Wrap/unwrap | Protect or unwrap key material | Cannot transfer/recover DEKs |
+| Sign | HSM/KMS executes signature | Cannot issue new signatures |
+| Verify | May use local public key or verification service | May continue if public key and policy allow |
+| Rotate | Create version or update key material | Rotation delayed; track status |
+| Backup/restore | Backup packages, KEKs, and recovery APIs | May be unable to create or restore backups |
 
-Không phải mọi verify đều cần KMS. Nếu public key/certificate đã được phân phối và tin cậy, ứng dụng có thể xác minh chữ ký cục bộ. Tương tự, encryption/decryption bằng DEK đã có trong bộ nhớ có thể tiếp tục trong phạm vi policy; điều đó không có nghĩa có thể bỏ qua KMS vô thời hạn.
+Not every verify requires KMS. If public keys/certificates are distributed and trusted, applications can verify signatures locally. Likewise, encryption/decryption using an in-memory DEK may continue within policy scope; that does not mean KMS can be bypassed indefinitely.
 
-## 5. Xác định security invariant khi KMS lỗi
+## 5. Defining security invariants during KMS failures
 
-Trước khi viết test, định nghĩa điều gì tuyệt đối phải đúng:
+Before writing tests, define what must hold unconditionally:
 
-- Không export hoặc ghi private/secret key ra file plaintext để né outage.
-- Không chuyển từ HSM sang software provider ngoài policy.
-- Không hạ thuật toán, key size, padding hoặc xác thực dữ liệu.
-- Không bỏ qua authorization, tenant scope hoặc encryption context.
-- Không trả plaintext nếu chưa xác thực thành công ciphertext/tag.
-- Không ghi password, token, DEK hoặc plaintext vào log.
-- Không đánh dấu giao dịch thành công trước khi operation bắt buộc hoàn tất.
-- Không xóa key version còn cần cho dữ liệu hoặc backup hợp lệ.
-- Mọi fallback, cache hoặc failover phải được định nghĩa và kiểm thử trước.
+- Never export or write private/secret keys to plaintext files to bypass outages.
+- Never switch from HSM to software providers outside policy.
+- Never downgrade algorithms, key sizes, padding, or data authentication.
+- Never skip authorization, tenant scoping, or encryption context checks.
+- Never return plaintext before ciphertext/tag authentication succeeds.
+- Never log passwords, tokens, DEKs, or plaintext.
+- Never mark transactions successful before mandatory cryptographic operations complete.
+- Never delete key versions still needed for valid data or backups.
+- Any fallback, cache, or failover must be pre-defined and pre-tested.
 
-Các invariant này giúp đánh giá test không chỉ theo tiêu chí “service còn trả response”, mà còn theo việc hệ thống có giữ đúng ranh giới bảo vệ khóa hay không.
+These invariants ensure tests evaluate not only "does the service still return a response," but whether the system preserves key protection boundaries.
 
-## 6. Fail closed và graceful degradation
+## 6. Fail closed and graceful degradation
 
-**Fail closed** nghĩa là từ chối operation nhạy cảm khi không thể xác minh hoặc thực hiện nó theo policy. Ví dụ, nếu cần unwrap DEK để đọc dữ liệu mà KMS không sẵn sàng và không có DEK cache hợp lệ, ứng dụng phải trả lỗi thay vì trả dữ liệu chưa được xác thực.
+**Fail closed** means rejecting sensitive operations when they cannot be verified or executed per policy. For example, if unwrapping a DEK is required to read data while KMS is unavailable and no valid DEK cache exists, the application must return an error rather than unauthenticated data.
 
-**Graceful degradation** nghĩa là chỉ tạm ngừng phần phụ thuộc KMS, còn chức năng độc lập vẫn có thể hoạt động. Ví dụ:
+**Graceful degradation** means pausing only KMS-dependent paths while independent features continue operating. For instance:
 
-- Trang tra cứu dữ liệu công khai vẫn phục vụ.
-- Người dùng có thể xem metadata không mã hóa.
-- Queue nhận yêu cầu có thể lưu công việc để xử lý sau nếu nghiệp vụ cho phép.
-- Verify chữ ký bằng public key đã tin cậy vẫn có thể tiếp tục.
-- Dữ liệu đã được giải mã hợp lệ trong session có thể dùng trong giới hạn thời gian và policy.
+- Public data lookup pages continue serving.
+- Users can view unencrypted metadata.
+- Ingestion queues buffer jobs for deferred processing if business rules permit.
+- Signature verification using trusted public keys continues.
+- Data already decrypted legitimately within a session remains usable within time and policy bounds.
 
-Không được hiểu graceful degradation là bỏ kiểm soát mật mã. Nếu một operation bắt buộc cần private key trong HSM, ứng dụng phải báo chưa thể ký khi HSM unavailable.
+Never interpret graceful degradation as dropping cryptographic controls. If an operation strictly requires an HSM private key, the application must report signing unavailability when the HSM is unavailable.
 
-## 7. Fail open có thể tạo lỗ hổng
+## 7. Fail open can create vulnerabilities
 
-Một anti-pattern là khi KMS lỗi, ứng dụng tự chuyển sang khóa cục bộ:
+An anti-pattern occurs when an application automatically switches to a local key upon KMS failure:
 
 ~~~text
 try:
@@ -107,171 +107,171 @@ catch KmsUnavailable:
     decrypt_with_local_key(ciphertext)
 ~~~
 
-Nếu local key không thuộc kiến trúc đã phê duyệt, fallback này có thể làm lộ key material, tạo hai nguồn khóa không đồng bộ hoặc phá vỡ audit. Tương tự, không được bỏ qua GCM tag validation, dùng ECB, tắt hostname verification hoặc chấp nhận chữ ký không xác minh được chỉ để giữ availability.
+If the local key is outside the approved architecture, this fallback can leak key material, introduce out-of-sync key sources, or break audits. Likewise, never skip GCM tag validation, fall back to ECB, disable hostname verification, or accept unverified signatures just to maintain availability.
 
-Fallback chỉ hợp lệ khi có backend dự phòng được thiết kế trước, với key identity, policy, protection level, audit và recovery tương đương. Cơ chế chuyển backend phải được kiểm thử cả chiều chuyển đi lẫn quay về.
+Fallbacks are valid only with a pre-designed standby backend offering equivalent key identity, policy, protection level, auditing, and recovery. Backend switching must be tested in both failover and failback directions.
 
-## 8. Retry có giới hạn và exponential backoff
+## 8. Bounded retries and exponential backoff
 
-Retry hữu ích với lỗi tạm thời như timeout, throttling hoặc 5xx có thể phục hồi. Không retry vô hạn. Một chính sách thường gồm:
+Retries help with transient failures such as timeouts, throttling, or recoverable 5xx responses. Never retry infinitely. A standard policy includes:
 
-- Giới hạn số lần thử.
-- Exponential backoff để tăng khoảng chờ sau mỗi lần lỗi.
-- Jitter để nhiều instance không retry cùng thời điểm.
-- Deadline tổng cho operation, bao gồm thời gian queue và network.
-- Phân loại lỗi có thể retry và không thể retry.
-- Tôn trọng retry-after nếu dịch vụ trả về và SDK hỗ trợ.
-- Ghi attempt count và kết quả mà không ghi dữ liệu bí mật.
+- Maximum attempt limit.
+- Exponential backoff increasing wait intervals after each failure.
+- Jitter preventing multiple instances from retrying simultaneously.
+- Overall operation deadline encompassing queueing and network time.
+- Classification of retryable vs. non-retryable errors.
+- Honoring retry-after headers when returned by the service and supported by the SDK.
+- Recording attempt counts and outcomes without logging secret data.
 
-Không retry các lỗi như AccessDenied, InvalidCiphertext, invalid parameter hoặc key không tồn tại, trừ khi tài liệu dịch vụ xác định rõ một trường hợp eventual consistency có thể phục hồi.
+Never retry errors like AccessDenied, InvalidCiphertext, invalid parameters, or missing keys, unless service docs explicitly document a recoverable eventual-consistency window.
 
-## 9. Idempotency và retry an toàn
+## 9. Idempotency and safe retries
 
-Retry một operation có side effect có thể tạo kết quả trùng lặp. Ví dụ, yêu cầu tạo key hoặc GenerateDataKey có thể tạo nhiều key/data key nếu request trước đã hoàn tất nhưng response bị mất.
+Retrying an operation with side effects can create duplicate results. For example, key creation or GenerateDataKey requests may spawn extra keys/data keys if the prior request succeeded yet its response was lost.
 
-Khi API hỗ trợ idempotency token/request token, dùng token ổn định cho cùng một logical request. Nếu API không hỗ trợ, thiết kế workflow để có thể tra cứu kết quả trước khi tạo lại, hoặc chấp nhận và quản lý các artifact trùng lặp theo cách an toàn.
+When APIs support idempotency tokens/request tokens, supply a stable token per logical request. If unsupported, design workflows to query prior outcomes before recreating, or safely manage/discard duplicate artifacts.
 
-Decrypt thường là operation đọc, nhưng vẫn có thể tạo chi phí và audit event lặp. Sign có thể tạo nhiều chữ ký hoặc audit event. Không giả định mọi operation mật mã đều có thể retry vô điều kiện.
+Decrypt is normally a read operation, yet still incurs cost and duplicate audit events. Sign can generate multiple signatures or audit records. Never assume every cryptographic operation is unconditionally retryable.
 
-## 10. Timeout, deadline và circuit breaker
+## 10. Timeouts, deadlines, and circuit breakers
 
-Timeout ngăn một request chờ KMS vô hạn. Nên cấu hình riêng:
+Timeouts prevent requests from waiting indefinitely on KMS. Configure separately:
 
 - Connection timeout.
 - TLS/handshake timeout.
 - Read/response timeout.
-- Deadline tổng của nghiệp vụ.
-- Timeout khi lấy token/identity nếu dependency này cũng có thể lỗi.
+- Overall business deadline.
+- Token/identity retrieval timeout when identity dependencies can also fail.
 
-Circuit breaker có thể ngừng gửi request mới tới KMS sau khi tỷ lệ lỗi vượt ngưỡng, cho phép backend phục hồi và tránh khuếch đại outage. Sau thời gian chờ, half-open probe kiểm tra có thể phục hồi hay chưa.
+Circuit breakers stop sending new requests to KMS once failure rates cross a threshold, allowing backends to recover and avoiding outage amplification. After a cooldown period, half-open probes test whether service has recovered.
 
-Circuit breaker không thay thế timeout hoặc retry. Nếu breaker mở, ứng dụng cần trả lỗi có thể phân loại hoặc đưa công việc vào queue có giới hạn. Không giữ request/thread vô hạn trong khi breaker đang mở.
+Circuit breakers do not replace timeouts or retries. When the breaker is open, applications should return classified errors or enqueue work with bounded capacity. Never hold threads/requests indefinitely while a breaker is open.
 
-## 11. Bulkhead và kiểm soát tải
+## 11. Bulkheads and load shedding
 
-Một outage KMS có thể chiếm hết thread pool nếu mọi request đều chờ timeout. Bulkhead tách tài nguyên cho các nhóm operation:
+A KMS outage can exhaust thread pools if every request blocks waiting for timeouts. Bulkheads isolate resources per operation group:
 
-- Pool riêng cho KMS-dependent operation.
-- Giới hạn concurrent request và queue length.
-- Admission control khi quá tải.
-- Hạn chế retry đồng thời trên mọi instance.
-- Ưu tiên operation khôi phục hoặc nghiệp vụ quan trọng theo policy.
+- Dedicated pools for KMS-dependent operations.
+- Limits on concurrent requests and queue depths.
+- Admission control under overload.
+- Caps on concurrent retries across all instances.
+- Priority for recovery or critical business operations per policy.
 
-Không để queue tăng vô hạn. Queue phải có giới hạn, thời gian sống và chính sách từ chối khi quá tải. Công việc bị từ chối cần được trả trạng thái rõ ràng để caller có thể thử lại sau.
+Never allow queues to grow unbounded. Queues need capacity limits, TTLs, and overload rejection policies. Rejected work must receive clear status codes so callers can retry later.
 
-## 12. Envelope encryption khi KMS unavailable
+## 12. Envelope encryption when KMS is unavailable
 
-Trong envelope encryption, KMS thường tạo DEK và trả về plaintext DEK tạm thời cùng wrapped DEK. Ứng dụng dùng plaintext DEK để mã hóa dữ liệu, lưu ciphertext và wrapped DEK.
+In envelope encryption, KMS typically generates a DEK and returns a temporary plaintext DEK alongside a wrapped DEK. The application encrypts data with the plaintext DEK and stores ciphertext plus wrapped DEK.
 
-Khi KMS unavailable:
+When KMS is unavailable:
 
-- Không tạo được DEK mới nếu không có nguồn DEK hợp lệ khác đã được phê duyệt.
-- Không unwrap được DEK đã lưu để đọc dữ liệu nếu plaintext DEK không có trong cache hợp lệ.
-- Có thể tiếp tục xử lý bằng DEK đã cache trong phạm vi TTL, scope và policy cho phép.
-- Không được ghi plaintext DEK ra disk hoặc log để kéo dài khả năng hoạt động.
-- Khi cache hết hạn hoặc process restart, operation lại phụ thuộc KMS.
+- New DEKs cannot be generated unless another approved valid DEK source exists.
+- Stored DEKs cannot be unwrapped to read data unless a valid cached plaintext DEK exists.
+- Processing may continue with cached DEKs strictly within policy-permitted TTL, scope, and limits.
+- Plaintext DEKs must never be written to disk or logs to extend availability.
+- Once cache expires or processes restart, operations depend on KMS again.
 
 ~~~mermaid
 flowchart TD
-    A["Workload cần mã hóa"] --> B["Yêu cầu KMS GenerateDataKey"]
-    B --> C{"KMS sẵn sàng?"}
-    C -- "Có" --> D["Plaintext DEK + wrapped DEK"]
-    D --> E["Mã hóa dữ liệu"]
-    E --> F["Lưu ciphertext + wrapped DEK"]
-    C -- "Không" --> G["Kiểm tra DEK cache được phép"]
-    G --> H{"Cache hợp lệ?"}
-    H -- "Có" --> E
-    H -- "Không" --> I["Từ chối / queue theo policy"]
+    A["Workload needs encryption"] --> B["Request KMS GenerateDataKey"]
+    B --> C{"KMS available?"}
+    C -- "Yes" --> D["Plaintext DEK + wrapped DEK"]
+    D --> E["Encrypt data"]
+    E --> F["Store ciphertext + wrapped DEK"]
+    C -- "No" --> G["Check permitted DEK cache"]
+    G --> H{"Cache valid?"}
+    H -- "Yes" --> E
+    H -- "No" --> I["Reject / queue per policy"]
 ~~~
 
-DEK cache cần giới hạn theo thời gian, số lần sử dụng, tenant và data scope. Cache phải được bảo vệ trong memory, không chia sẻ nhầm giữa tenant và được xóa theo best effort khi hết hạn hoặc khi ứng dụng đóng. Cache không thay thế key lifecycle hoặc revocation policy.
+DEK caches must be bounded by time, usage count, tenant, and data scope. Protect caches in memory, prevent cross-tenant sharing, and zeroize on expiration or application shutdown on a best-effort basis. Caching does not supersede key lifecycle or revocation policies.
 
-## 13. Cân nhắc cache DEK
+## 13. DEK caching considerations
 
-Cache plaintext DEK giúp giảm latency và cho phép một số operation tiếp tục khi KMS tạm thời không sẵn sàng. Đổi lại, plaintext key tồn tại lâu hơn trong memory và có thể tiếp tục được dùng sau khi quyền ở KMS đã bị revoke.
+Caching plaintext DEKs reduces latency and lets some operations continue during brief KMS outages. The tradeoff is keeping plaintext keys in memory longer, potentially continuing use after KMS permissions were revoked.
 
-Trước khi cho phép cache, cần xác định:
+Before enabling caching, define:
 
-- TTL tối đa và idle timeout.
-- Giới hạn số object hoặc số operation trên mỗi DEK.
-- Scope theo tenant, application và purpose.
-- Cách xử lý khi key bị revoke hoặc compromise.
-- Có được dùng cache trong outage hay chỉ khi KMS healthy.
-- Cách bảo vệ memory, heap dump, crash dump và swap.
-- Cách xóa cache và audit việc sử dụng cache.
+- Maximum TTL and idle timeout.
+- Maximum objects or operations per DEK.
+- Scoping by tenant, application, and purpose.
+- Behavior when a key is revoked or compromised.
+- Whether cache use is permitted during outages or only while KMS is healthy.
+- Protection for memory, heap dumps, crash dumps, and swap.
+- Cache eviction and auditing of cache usage.
 
-Nếu policy yêu cầu mọi operation phải được KMS authorize trực tiếp, không được dùng cache để vượt policy đó. Nếu cache được phép, outage test phải xác minh đúng TTL và behavior sau khi cache hết hạn.
+If policy requires every operation to be authorized directly by KMS, never use caches to bypass that policy. Where caching is permitted, outage tests must verify exact TTLs and post-expiration behavior.
 
-## 14. Decrypt dữ liệu cũ khi KMS unavailable
+## 14. Decrypting historical data when KMS is unavailable
 
-Đối với dữ liệu đã mã hóa, ứng dụng thường cần unwrap DEK bằng KEK trong KMS. Nếu KMS unavailable và không có plaintext DEK cache hợp lệ, ứng dụng không thể giải mã.
+For already-encrypted data, applications typically must unwrap the DEK with the KEK in KMS. If KMS is unavailable and no valid cached plaintext DEK exists, the application cannot decrypt.
 
-Test cần xác minh:
+Tests must verify:
 
-- Ciphertext vẫn nguyên vẹn và không bị ghi đè bằng dữ liệu rỗng.
-- Wrapped DEK và key ID/version được giữ lại để thử lại sau.
-- Không trả một phần plaintext trước khi xác thực AEAD hoàn tất.
-- API trả lỗi tạm thời hoặc trạng thái pending phù hợp.
-- Sau khi KMS phục hồi, cùng object có thể giải mã thành công.
-- Không có fallback sang key khác không đúng version hoặc tenant.
+- Ciphertext stays intact and is not overwritten with empty data.
+- Wrapped DEKs and key IDs/versions are preserved for later retries.
+- No partial plaintext is returned before AEAD authentication completes.
+- APIs return appropriate transient errors or pending statuses.
+- Once KMS recovers, the same object decrypts successfully.
+- No fallback to another key with a wrong version or tenant.
 
-Với AES-GCM, không trả plaintext cho caller trước khi tag xác thực thành công. Nếu giải mã streaming, phải thiết kế buffer/commit sao cho dữ liệu chưa được xác thực không bị tiêu thụ như kết quả hợp lệ.
+With AES-GCM, never release plaintext to callers prior to successful tag verification. For streaming decryption, design buffering/commits so unauthenticated data is never consumed as valid output.
 
-## 15. Sign và verify khi HSM/KMS unavailable
+## 15. Signing and verification when HSM/KMS is unavailable
 
-Nếu private signing key nằm trong HSM/KMS, sign thường cần backend thực hiện operation. Khi backend unavailable, giao dịch hoặc artifact cần chữ ký phải dừng hoặc chuyển sang queue theo nghiệp vụ. Không dùng private key local dự phòng trừ khi kiến trúc đã phê duyệt.
+If the private signing key resides in an HSM/KMS, signing typically requires the backend to execute the operation. When the backend is unavailable, transactions or artifacts needing signatures must halt or enqueue per business rules. Never use a standby local private key unless explicitly approved by architecture.
 
-Verify có thể tiếp tục cục bộ nếu public key/certificate đã có sẵn và còn hợp lệ. Tuy nhiên, kiểm tra certificate status hoặc revocation có thể phụ thuộc OCSP/CRL service riêng; test phải phân biệt lỗi KMS với lỗi PKI/status service.
+Verification can continue locally if public keys/certificates are already available and valid. However, checking certificate status or revocation may depend on separate OCSP/CRL services; tests must distinguish KMS errors from PKI/status service errors.
 
-Không chấp nhận chữ ký chỉ vì KMS không sẵn sàng. Không hạ thuật toán hoặc bỏ qua xác minh certificate chain để hoàn tất giao dịch.
+Never accept a signature merely because KMS is unavailable. Never downgrade algorithms or skip certificate path validation to push transactions through.
 
-## 16. Multi-region và failover
+## 16. Multi-region and failover
 
-Một số nền tảng hỗ trợ multi-region key, replica hoặc regional endpoint. Failover chỉ an toàn khi đã xác minh:
+Some platforms support multi-region keys, replicas, or regional endpoints. Failover is safe only after verifying:
 
-- Key ở region dự phòng thực sự tương thích với ciphertext và key version cần dùng.
-- Replication đã hoàn tất và policy đồng bộ.
-- Principal/role ở region dự phòng có đúng quyền.
-- Encryption context, tenant và key purpose không thay đổi.
-- Audit event được ghi ở cả hai region và có thể tương quan.
-- Quota, latency và network path đã được kiểm thử.
-- Quy trình failback không ghi đè hoặc làm mất dữ liệu.
+- Keys in the standby region are truly compatible with the needed ciphertexts and key versions.
+- Replication has completed and policies are synchronized.
+- Principals/roles in the standby region hold matching permissions.
+- Encryption contexts, tenants, and key purposes remain unchanged.
+- Audit events are recorded in both regions and can be correlated.
+- Quotas, latency, and network paths have been tested.
+- Failback workflows do not overwrite or lose data.
 
-Không giả định hai key cùng alias ở hai region là cùng key material. Cũng không giả định mọi KMS hỗ trợ chuyển ciphertext giữa region. Phải dùng mô hình multi-region/key replication được tài liệu nhà cung cấp hỗ trợ.
+Never assume two keys with identical aliases in two regions share identical key material. Never assume every KMS allows decrypting ciphertexts across regions. Use multi-region/key replication models explicitly supported by vendor documentation.
 
-## 17. Backup và recovery khi KMS outage
+## 17. Backups and recovery during KMS outages
 
-KMS outage có thể làm backup job hoặc restore job thất bại:
+KMS outages can fail backup jobs or restore jobs:
 
-- Backup cần KMS để tạo/wrap DEK.
-- Restore cần KMS để unwrap DEK hoặc phục hồi key package.
-- HSM backup có thể cần quorum/operator và thiết bị tương thích.
-- Key version cũ có thể cần giữ suốt thời hạn retention.
+- Backups needing KMS to generate/wrap DEKs.
+- Restores needing KMS to unwrap DEKs or recover key packages.
+- HSM backups potentially requiring quorum/operators and compatible hardware.
+- Old key versions needing retention throughout retention periods.
 
-Không xóa ciphertext hoặc wrapped DEK khi KMS tạm thời không truy cập được. Không schedule destruction key chỉ để giải phóng tài nguyên trong lúc incident. Recovery plan phải ghi key ID/version, backend, region, owner, approver và phương án khôi phục KMS.
+Never delete ciphertexts or wrapped DEKs while KMS is temporarily unreachable. Never schedule key destruction merely to free resources during an incident. Recovery plans must record key ID/version, backend, region, owner, approver, and KMS recovery procedures.
 
-Diễn tập restore cần kiểm tra cả trường hợp KMS healthy, KMS primary unavailable và recovery backend được kích hoạt theo quy trình.
+Restore drills must test healthy KMS, primary KMS unavailable, and activating the recovery backend per procedure.
 
-## 18. Java: xử lý lỗi KMS ở lớp ứng dụng
+## 18. Java: application-layer KMS error handling
 
-Trong Java, KMS SDK hoặc provider thường bọc lỗi dịch vụ thành exception riêng; JCA engine có thể phát sinh GeneralSecurityException, InvalidKeyException hoặc ProviderException tùy backend. Không phân loại outage chỉ bằng exception message.
+In Java, KMS SDKs or providers typically wrap service errors in specific exceptions; JCA engines may throw GeneralSecurityException, InvalidKeyException, or ProviderException depending on backend. Never classify outages solely by exception message strings.
 
-Nên ánh xạ lỗi tại adapter KMS thành nhóm rõ ràng:
+Map errors in the KMS adapter into clear categories:
 
-| Nhóm ứng dụng | Ví dụ | Hướng xử lý |
+| Application group | Example | Handling strategy |
 |---|---|---|
-| Transient unavailable | Timeout, connection reset, service 5xx | Retry bounded, breaker và alert |
-| Throttled | Rate limit hoặc quota tạm thời | Backoff, giảm tải và queue giới hạn |
-| Access denied | IAM/key policy từ chối | Fail closed, sửa quyền qua change process |
-| Invalid request | Key ID, context hoặc parameter sai | Không retry mù; sửa request |
-| Key state | Disabled, pending deletion hoặc not found | Dừng operation và kiểm tra lifecycle |
-| Integrity/authentication | Invalid tag hoặc invalid ciphertext | Không retry sang key khác; xử lý như dữ liệu không hợp lệ |
+| Transient unavailable | Timeouts, connection resets, 5xx responses | Bounded retry, circuit breaker, and alert |
+| Throttled | Rate limit or temporary quota | Backoff, load shedding, and bounded queueing |
+| Access denied | IAM/key policy denial | Fail closed, fix permissions via change process |
+| Invalid request | Wrong key ID, context, or parameters | Do not retry blindly; fix request |
+| Key state | Disabled, pending deletion, or not found | Halt operation and inspect lifecycle |
+| Integrity/authentication | Invalid tag or invalid ciphertext | Do not retry other keys; handle as invalid data |
 
-Adapter không nên trả một exception chung cho mọi lỗi. Caller cần biết operation có thể retry hay không, nhưng không cần nhận secret value hoặc chi tiết credential.
+Adapters should not throw a single generic exception for all failures. Callers need to know whether an operation is retryable without receiving secret values or credential details.
 
-## 19. Ví dụ Java: retry có giới hạn
+## 19. Java example: bounded retries
 
-Đoạn mã sau minh họa adapter với các exception đã được phân loại. Các interface/exception là kiểu ứng dụng giả định; khi triển khai, ánh xạ chúng từ SDK KMS thực tế:
+The snippet below illustrates an adapter with classified exceptions. Interfaces/exceptions are hypothetical application types; map them from your actual KMS SDK in implementation:
 
 ~~~java
 import java.util.concurrent.ThreadLocalRandom;
@@ -321,11 +321,11 @@ byte[] decryptWithRetry(KmsClient kms, byte[] wrappedDek)
 }
 ~~~
 
-Ví dụ chỉ retry lỗi tạm thời và có số lần thử hữu hạn. Trong ứng dụng thực tế, cần thêm deadline tổng, timeout cho từng request, metric và cancellation. AccessDenied, invalid ciphertext, invalid parameter và key state error không được đưa vào nhóm retryable. Caller phải xử lý failure cuối cùng theo policy, không chuyển sang local key.
+This example retries only transient errors up to a finite attempt count. In real applications, add overall deadlines, per-request timeouts, metrics, and cancellation. AccessDenied, invalid ciphertext, invalid parameters, and key state errors must never be placed in the retryable group. Callers must handle final failures per policy rather than switching to local keys.
 
-## 20. Không dùng JCA provider fallback để né outage
+## 20. Never use JCA provider fallback to bypass outages
 
-Nếu ứng dụng yêu cầu HSM provider để ký, lỗi HSM không nên khiến code tự chọn provider phần mềm:
+If an application requires an HSM provider for signing, an HSM error must never make code silently select a software provider:
 
 ~~~java
 Provider hsmProvider = Security.getProvider("ApprovedHsmProvider");
@@ -340,175 +340,175 @@ signer.update(payload);
 byte[] signature = signer.sign();
 ~~~
 
-Tên provider và thuật toán là ví dụ. Nếu provider không sẵn sàng hoặc operation thất bại, ứng dụng phải trả lỗi có phân loại. Provider dự phòng chỉ được dùng nếu đã được phê duyệt và có key, policy, audit, protection level cùng quy trình chuyển đổi rõ ràng.
+Provider and algorithm names are examples. If the provider is unavailable or the operation fails, the application must return a classified error. Standby providers may be used only when approved with explicit key, policy, audit, protection level, and transition procedures.
 
-## 21. Health check và readiness
+## 21. Health checks and readiness
 
-Không nên gọi KMS liên tục từ liveness probe của mọi instance. Điều đó có thể tạo tải lớn, gây throttling và làm outage nặng hơn.
+Do not call KMS continuously from every instance's liveness probe. That can generate heavy traffic, trigger throttling, and worsen outages.
 
-Phân biệt:
+Distinguish:
 
-- **Liveness:** process còn sống và event loop/thread pool hoạt động.
-- **Readiness:** instance có thể nhận loại traffic hiện tại theo dependency và policy.
-- **Dependency health:** trạng thái KMS endpoint, latency và error rate từ probe có giới hạn.
+- **Liveness:** the process is alive and event loops/thread pools are responsive.
+- **Readiness:** the instance can serve current traffic per dependencies and policies.
+- **Dependency health:** KMS endpoint status, latency, and error rates from rate-limited probes.
 
-Một instance có thể còn sống nhưng không ready cho endpoint cần decrypt. Nếu ứng dụng có cả endpoint không phụ thuộc KMS và endpoint phụ thuộc KMS, có thể dùng readiness theo capability hoặc trả trạng thái unavailable riêng cho nhóm operation đó.
+An instance may be alive yet not ready for decrypt-dependent endpoints. If an application serves both KMS-independent and KMS-dependent endpoints, expose capability-based readiness or return separate unavailability statuses for that operation group.
 
-Probe nên có timeout, tần suất thấp, jitter và cache trạng thái ngắn. Không dùng một health probe thành công để bảo đảm operation tiếp theo chắc chắn thành công.
+Probes need timeouts, low frequency, jitter, and short status caching. Never treat a passing health probe as a guarantee that the next operation will succeed.
 
-## 22. Observability trong outage
+## 22. Observability during outages
 
-Trong thời gian KMS unavailable, cần ghi và đo:
+During KMS unavailability, log and measure:
 
-- Số request theo operation và outcome.
-- Timeout, 5xx, throttling, AccessDenied và invalid request riêng biệt.
-- Retry attempt, retry exhaustion và circuit breaker state.
+- Request counts by operation and outcome.
+- Timeouts, 5xx, throttling, AccessDenied, and invalid requests separately.
+- Retry attempts, retry exhaustion, and circuit breaker states.
 - KMS latency p50/p95/p99.
-- Queue depth, rejected request và bulkhead saturation.
-- DEK cache hit/miss, TTL và số operation dùng cache.
-- Key ID/version ở dạng metadata, không có key material.
-- Region/backend đang được dùng.
-- Thời điểm bắt đầu, phục hồi và thời gian ổn định sau phục hồi.
+- Queue depth, rejected requests, and bulkhead saturation.
+- DEK cache hits/misses, TTLs, and cache-served operations.
+- Key IDs/versions as metadata, with no key material.
+- Active region/backend.
+- Outage start, recovery, and post-recovery stabilization timestamps.
 
-Log không được chứa plaintext DEK, KEK, password, token, plaintext dữ liệu hoặc ciphertext nhạy cảm không cần thiết. Dùng request ID để nối event ứng dụng với audit KMS.
+Logs must never contain plaintext DEKs, KEKs, passwords, tokens, data plaintext, or unnecessary sensitive ciphertexts. Use request IDs to correlate application events with KMS audits.
 
-## 23. Fault injection và môi trường kiểm thử
+## 23. Fault injection and test environments
 
-Có thể mô phỏng KMS outage bằng nhiều cách:
+KMS outages can be simulated in several ways:
 
-- Mock/fake KMS trả timeout, 5xx, throttling hoặc AccessDenied.
-- Test double cho KMS client để kiểm soát thứ tự lỗi và phục hồi.
-- Proxy test có thể reset connection, delay hoặc drop packet.
-- DNS test environment trả lỗi resolve hoặc endpoint không hợp lệ.
-- HSM simulator hoặc test partition để kiểm tra session/backend behavior.
-- Chaos test trên staging với giới hạn blast radius.
-- Regional endpoint test theo quy trình failover đã phê duyệt.
+- Mock/fake KMS returning timeouts, 5xx, throttling, or AccessDenied.
+- Test doubles for the KMS client to control failure/recovery sequences.
+- Test proxies that reset connections, add delay, or drop packets.
+- Test DNS environments returning resolution failures or invalid endpoints.
+- HSM simulators or test partitions to test session/backend behavior.
+- Controlled blast-radius chaos tests in staging.
+- Regional endpoint tests following approved failover procedures.
 
-Không vô hiệu hóa KMS production hoặc chặn mạng production để thử nghiệm nếu chưa có change/chaos plan được phê duyệt. HSM simulator không chứng minh đầy đủ behavior của thiết bị thật; vẫn cần test tương thích trên môi trường phần cứng phù hợp.
+Never disable production KMS or block production networks to test without an approved change/chaos plan. HSM simulators do not fully reproduce real hardware behavior; compatibility tests on appropriate hardware remain necessary.
 
-## 24. Ma trận test failure
+## 24. Failure test matrix
 
-Một ma trận cơ bản:
+A baseline matrix:
 
-| Tình huống | Kết quả mong đợi | Bằng chứng cần thu |
+| Scenario | Expected outcome | Evidence to collect |
 |---|---|---|
-| KMS trả 5xx | Retry bounded rồi báo unavailable | Attempt count, latency, outcome |
-| Network timeout | Deadline được tôn trọng | Timeout metric, request ID |
-| DNS/TLS failure | Không bypass TLS hoặc endpoint validation | Error class, endpoint metadata |
-| Throttling | Backoff/jitter và admission control | Retry-after, queue depth |
-| AccessDenied | Fail closed, không retry mù | Principal, key ID, policy decision |
-| Key disabled/not found | Báo key state error | Key ID/version, lifecycle event |
-| InvalidCiphertext/tag | Không trả plaintext, không đổi key fallback | Integrity failure, request ID |
-| KMS outage khi GenerateDataKey | Không tạo dữ liệu mới bằng key không được duyệt | Job state, idempotency token |
-| KMS outage khi unwrap DEK | Chỉ dùng cache nếu policy cho phép; nếu không thì fail | Cache state, key version |
-| HSM session hết hạn | Tái xác thực theo policy hoặc fail | Session event, backend result |
-| Primary region unavailable | Failover theo cấu hình đã kiểm thử | Region, key identity, audit |
-| Recovery | Operation hoạt động lại và dữ liệu cũ đọc được | End-to-end test, audit trail |
+| KMS returns 5xx | Bounded retries then reports unavailable | Attempt counts, latency, outcome |
+| Network timeout | Deadline honored | Timeout metrics, request IDs |
+| DNS/TLS failure | No TLS or endpoint validation bypass | Error class, endpoint metadata |
+| Throttling | Backoff/jitter and admission control | Retry-after, queue depth |
+| AccessDenied | Fail closed, no blind retries | Principal, key ID, policy decision |
+| Key disabled/not found | Reports key state error | Key ID/version, lifecycle event |
+| InvalidCiphertext/tag | No plaintext returned, no fallback key switch | Integrity failure, request ID |
+| KMS outage on GenerateDataKey | No new data created with unapproved keys | Job state, idempotency token |
+| KMS outage on DEK unwrap | Cache used only if permitted by policy; otherwise fail | Cache state, key version |
+| HSM session expired | Re-authenticate per policy or fail | Session event, backend outcome |
+| Primary region unavailable | Failover per tested configuration | Region, key identity, audit |
+| Recovery | Operations resume and old data readable | End-to-end test, audit trail |
 
-Mỗi test cần kiểm tra cả response API, dữ liệu lưu trữ, audit event và trạng thái nghiệp vụ. Không chỉ xác nhận HTTP 503 hoặc exception đã được ném ra.
+Each test must verify API responses, persisted data, audit events, and business state. Never assert only that HTTP 503 or an exception was thrown.
 
-## 25. Kiểm thử recovery và phục hồi sau outage
+## 25. Testing post-outage recovery and restoration
 
-Khi KMS phục hồi, ứng dụng cần trở lại hoạt động mà không tạo thêm lỗi:
+When KMS recovers, applications must resume normal operations without compounding failures:
 
-1. Xác nhận endpoint và identity đã hoạt động.
-2. Kiểm tra circuit breaker chuyển sang half-open rồi closed theo policy.
-3. Chạy probe hoặc operation thử với key test được phép.
-4. Xử lý queue theo tốc độ giới hạn, tránh dồn tải.
-5. Xác minh request cũ có idempotency và không tạo duplicate.
-6. Giải mã dữ liệu được tạo trước outage.
-7. Hoàn tất operation đã pending hoặc báo trạng thái thất bại rõ ràng.
-8. Kiểm tra audit event không bị mất hoặc đảo thứ tự nghiêm trọng.
-9. Xác minh DEK cache hết hạn và được làm sạch theo policy.
-10. Theo dõi error rate sau khi breaker đóng lại.
+1. Confirm endpoints and identities are working.
+2. Verify circuit breakers transition to half-open and then closed per policy.
+3. Run probes or test operations on approved test keys.
+4. Drain queues at controlled rates to avoid traffic spikes.
+5. Verify older requests respect idempotency and create no duplicates.
+6. Decrypt data created prior to the outage.
+7. Complete pending operations or report clear failure states.
+8. Verify audit events were not lost or severely reordered.
+9. Verify DEK caches expire and flush per policy.
+10. Monitor error rates after breakers close.
 
-Không mở toàn bộ traffic cùng lúc nếu KMS vừa phục hồi nhưng quota hoặc HSM capacity còn hạn chế. Dùng gradual ramp-up và theo dõi latency.
+Never reopen full traffic simultaneously if KMS has just recovered while quotas or HSM capacity remain constrained. Use gradual ramp-up and monitor latency.
 
-## 26. Kiểm thử rotation trong thời gian outage
+## 26. Testing rotation during outages
 
-Nếu rotation job bắt đầu đúng lúc KMS unavailable, cần xác định:
+If a rotation job starts right as KMS becomes unavailable, verify:
 
-- Key version mới đã được tạo hay chưa.
-- Version nào đang active.
-- Consumer đã nhận version mới chưa.
-- Job có thể resume an toàn hay phải rollback.
-- Có tạo key trùng do retry hay không.
-- Key version cũ có còn khả năng decrypt dữ liệu lịch sử không.
-- Rotation schedule có được cập nhật sai thành công hay không.
+- Whether the new key version was created.
+- Which version is active.
+- Whether consumers have received the new version.
+- Whether the job can safely resume or must roll back.
+- Whether duplicate keys are created on retries.
+- Whether old key versions can still decrypt historical data.
+- Whether the rotation schedule was erroneously marked successful.
 
-Không đánh dấu rotation thành công chỉ vì job đã bắt đầu. Chỉ cập nhật trạng thái hoàn tất sau khi xác minh version mới hoạt động và consumer đã chuyển theo kế hoạch.
+Never mark rotation successful merely because the job started. Update status to complete only after verifying the new version works and consumers migrated as planned.
 
-## 27. Runbook vận hành khi KMS unavailable
+## 27. Operational runbook when KMS is unavailable
 
-Một runbook nên có:
+A runbook should specify:
 
-1. Xác định KMS service, region, endpoint và operation bị ảnh hưởng.
-2. Phân biệt outage với throttling, authentication, authorization và key state error.
-3. Kiểm tra status từ nguồn provider và telemetry nội bộ.
-4. Kích hoạt incident owner và thông báo theo quy trình nội bộ.
-5. Bật circuit breaker hoặc giảm traffic nếu cần.
-6. Giữ nguyên fail-closed cho operation nhạy cảm.
-7. Chỉ dùng cache/failover đã được policy cho phép.
-8. Không export key hoặc chuyển sang software provider tùy tiện.
-9. Theo dõi queue, retry, quota và HSM session.
-10. Sau phục hồi, chạy recovery verification và xử lý pending job.
-11. Kiểm tra audit, key version, backup và rotation state.
-12. Ghi timeline, tác động và hành động cải thiện sau incident.
+1. Identify affected KMS services, regions, endpoints, and operations.
+2. Distinguish outages from throttling, authentication, authorization, and key state errors.
+3. Check vendor status sources and internal telemetry.
+4. Engage the incident owner and notify per internal procedures.
+5. Trip circuit breakers or shed traffic if needed.
+6. Maintain fail-closed posture for sensitive operations.
+7. Use only policy-approved caches/failover paths.
+8. Never export keys or switch arbitrarily to software providers.
+9. Monitor queues, retries, quotas, and HSM sessions.
+10. Post-recovery, run recovery verification and drain pending jobs.
+11. Inspect audits, key versions, backups, and rotation states.
+12. Record timeline, impact, and post-incident improvements.
 
-Runbook phải chỉ rõ người có quyền kích hoạt failover, key nào được dùng, vùng đích nào hợp lệ và cách quay lại primary.
+Runbooks must specify who is authorized to trigger failover, which keys are used, valid target regions, and how to fail back to primary.
 
-## 28. Các lỗi kiểm thử thường gặp
+## 28. Common testing mistakes
 
-- Chỉ test KMS trả 5xx mà không test DNS, TLS, throttling và AccessDenied.
-- Retry vô hạn hoặc retry mọi exception.
-- Không đặt deadline tổng cho request.
-- Không kiểm tra duplicate khi response bị mất sau khi operation đã hoàn tất.
-- Cho phép fallback sang software key hoặc provider mặc định.
-- Cache plaintext DEK không có TTL hoặc scope.
-- Không kiểm tra dữ liệu sau outage có thể giải mã lại.
-- Không kiểm thử KMS/HSM regional failover.
-- Health check gọi KMS quá thường xuyên.
-- Không test queue saturation và recovery traffic spike.
-- Không kiểm tra audit event và key version sau rotation bị gián đoạn.
-- Chỉ kiểm tra exception mà không kiểm tra side effect và dữ liệu lưu.
+- Testing only KMS 5xx while omitting DNS, TLS, throttling, and AccessDenied.
+- Retrying infinitely or retrying every exception.
+- Omitting overall request deadlines.
+- Not checking duplicates when responses are lost after operation completion.
+- Allowing fallbacks to software keys or default providers.
+- Caching plaintext DEKs without TTLs or scopes.
+- Failing to test post-outage data decryptability.
+- Skipping KMS/HSM regional failover tests.
+- Running health checks that call KMS excessively.
+- Skipping queue saturation and recovery traffic spike tests.
+- Failing to verify audit events and key versions after interrupted rotations.
+- Checking only exceptions without inspecting side effects and stored data.
 
-## 29. Checklist thiết kế test
+## 29. Test design checklist
 
-Trước khi phát hành hệ thống phụ thuộc KMS, hãy xác nhận:
+Before releasing a KMS-dependent system, confirm:
 
-- [ ] Đã lập dependency map cho GenerateDataKey, encrypt, decrypt, sign, unwrap, backup và restore.
-- [ ] Đã phân loại outage, network, DNS/TLS, throttling, auth, authorization và key state.
-- [ ] Đã định nghĩa security invariant và fail-closed behavior.
-- [ ] Không có fallback ngoài policy sang software key hoặc thuật toán yếu.
-- [ ] Retry có giới hạn, exponential backoff, jitter và deadline.
-- [ ] Lỗi không retry được như AccessDenied/InvalidCiphertext được phân loại riêng.
-- [ ] Operation có side effect dùng idempotency hoặc cơ chế chống duplicate.
-- [ ] Circuit breaker, bulkhead và queue có giới hạn.
-- [ ] DEK cache có TTL, scope, memory protection và revocation policy.
-- [ ] Multi-region/failover dùng key identity và policy đã được kiểm thử.
-- [ ] Backup/restore giữ đúng key version và recovery path.
-- [ ] Java adapter ánh xạ exception theo loại, không dựa vào message.
-- [ ] Health check không tạo tải KMS quá mức.
-- [ ] Metrics và audit không chứa key material hoặc plaintext.
-- [ ] Có fault injection cho timeout, 5xx, throttling, DNS/TLS và HSM session.
-- [ ] Có recovery test sau outage, gồm queue drain và dữ liệu cũ.
-- [ ] Có runbook và owner cho failover/incident.
+- [ ] Dependency map covers GenerateDataKey, encrypt, decrypt, sign, unwrap, backup, and restore.
+- [ ] Outage, network, DNS/TLS, throttling, auth, authorization, and key state failures are classified.
+- [ ] Security invariants and fail-closed behaviors are defined.
+- [ ] No out-of-policy fallback to software keys or weak algorithms.
+- [ ] Retries use bounded attempts, exponential backoff, jitter, and deadlines.
+- [ ] Non-retryable errors such as AccessDenied/InvalidCiphertext are classified separately.
+- [ ] Side-effecting operations use idempotency or duplicate prevention.
+- [ ] Circuit breakers, bulkheads, and queues are bounded.
+- [ ] DEK caches enforce TTL, scope, memory protection, and revocation policies.
+- [ ] Multi-region/failover uses tested key identities and policies.
+- [ ] Backup/restore preserves exact key versions and recovery paths.
+- [ ] Java adapters map exceptions by category rather than message strings.
+- [ ] Health checks do not impose excessive KMS load.
+- [ ] Metrics and audits contain no key material or plaintext.
+- [ ] Fault injection covers timeouts, 5xx, throttling, DNS/TLS, and HSM sessions.
+- [ ] Post-outage recovery tests cover queue draining and historical data.
+- [ ] Runbooks and owners exist for failover/incidents.
 
-## 30. Checklist đánh giá một lần KMS outage
+## 30. KMS outage evaluation checklist
 
-Khi outage xảy ra, hãy xác nhận:
+When an outage occurs, confirm:
 
-- [ ] Operation và key ID/version nào bị ảnh hưởng?
-- [ ] Lỗi là unavailable, throttled, denied, invalid request hay key state?
-- [ ] Ứng dụng có retry trong giới hạn và breaker hoạt động đúng không?
-- [ ] Có operation nào đã hoàn tất nhưng caller mất response không?
-- [ ] Có duplicate key/data key hoặc giao dịch không?
-- [ ] Cache DEK có được dùng đúng TTL, tenant và policy không?
-- [ ] Có fallback trái phép hoặc key material bị ghi ra disk/log không?
-- [ ] Ciphertext, wrapped DEK và key version có còn nguyên vẹn không?
-- [ ] Failover có đúng key identity, policy và audit không?
-- [ ] Sau phục hồi, dữ liệu cũ giải mã được và queue xử lý đúng không?
-- [ ] Rotation/backup/restore job có trạng thái nhất quán không?
-- [ ] Audit evidence, timeline và hành động khắc phục đã được lưu chưa?
+- [ ] Which operations and key IDs/versions are impacted?
+- [ ] Is the error unavailable, throttled, denied, invalid request, or key state?
+- [ ] Did applications stay within retry limits and did breakers trip properly?
+- [ ] Did any operations complete while callers lost responses?
+- [ ] Were any duplicate keys/data keys or transactions created?
+- [ ] Did DEK caches honor TTL, tenant scoping, and policy?
+- [ ] Were there any unauthorized fallbacks or key material written to disk/logs?
+- [ ] Are ciphertexts, wrapped DEKs, and key versions still intact?
+- [ ] Did failover preserve exact key identities, policies, and audits?
+- [ ] Post-recovery, is old data decryptable and are queues draining cleanly?
+- [ ] Are rotation/backup/restore jobs in consistent states?
+- [ ] Have audit evidence, timeline, and remediation actions been preserved?
 
-Kiểm thử KMS unavailable phải chứng minh ứng dụng giữ được ranh giới bảo vệ khóa khi dependency gặp sự cố. Hệ thống có thể giảm chức năng, retry có giới hạn hoặc dùng cache/failover đã được phê duyệt, nhưng không được tự ý hạ mức bảo mật để tiếp tục hoạt động. Test cần bao phủ từng operation, các loại lỗi, hành vi khi outage và quá trình phục hồi; đồng thời xác minh dữ liệu, key version, audit và trạng thái nghiệp vụ sau mỗi kịch bản.
+Testing KMS unavailability must prove applications maintain key protection boundaries when dependencies fail. Systems may degrade functionality, perform bounded retries, or use approved caches/failovers, yet must never lower security posture to remain available. Tests must cover every operation, failure mode, outage behavior, and recovery sequence while verifying data, key versions, audits, and business states after every scenario.

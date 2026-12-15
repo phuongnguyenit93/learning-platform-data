@@ -1,36 +1,36 @@
-# ECDSA và nhóm thuật toán ES256, ES384, ES512
+# ECDSA and the ES256, ES384, ES512 Algorithm Family
 
-## 1. ECDSA trong hệ sinh thái JWT
+## 1. ECDSA in the JWT Ecosystem
 
-Trong **Security - JSON Web Token (JWT)**, một bên phát hành thường cần ký token để bên nhận có thể kiểm tra tính toàn vẹn và nguồn phát hành. Khi token được biểu diễn theo chuẩn **JSON Web Signature (JWS)**, nhóm `ES256`, `ES384`, `ES512` sử dụng **ECDSA (Elliptic Curve Digital Signature Algorithm)**: thuật toán chữ ký số dựa trên đường cong elliptic.
+In **Security - JSON Web Token (JWT)**, an issuer typically needs to sign tokens so recipients can verify integrity and issuing source. When tokens are represented per the **JSON Web Signature (JWS)** standard, the `ES256`, `ES384`, and `ES512` family uses **ECDSA (Elliptic Curve Digital Signature Algorithm)**: a digital signature algorithm based on elliptic curves.
 
-ECDSA là cơ chế khóa công khai:
+ECDSA is a public-key mechanism:
 
-- **Khóa riêng (private key):** một số nguyên bí mật `d`, dùng để tạo chữ ký.
-- **Khóa công khai (public key):** một điểm trên đường cong `Q = dG`, dùng để xác minh chữ ký.
-- Bên chỉ có public key có thể xác minh token nhưng không thể tạo chữ ký mới tương ứng với private key trong điều kiện bảo mật thông thường.
+- **Private key:** a secret integer `d`, used to generate signatures.
+- **Public key:** a point on the curve `Q = dG`, used to verify signatures.
+- A party holding only the public key can verify tokens but cannot forge new signatures corresponding to the private key under normal security conditions.
 
-Mô hình này phù hợp khi một issuer phát hành JWT cho nhiều API độc lập. Issuer giữ private key; các API nhận public key từ nguồn tin cậy để xác minh. So với HMAC, các API xác minh không cần giữ bí mật có khả năng phát hành token.
+This model fits when one issuer emits JWTs for multiple independent APIs. The issuer keeps the private key; APIs obtain the public key from a trusted source for verification. Compared to HMAC, verifying APIs do not need to hold a secret that grants token issuance capability.
 
-Chữ ký ECDSA **không mã hóa JWT**. Trong JWS Compact, header và payload thường chỉ được biểu diễn bằng Base64URL nên người có token có thể đọc claims. Nếu dữ liệu cần được giữ bí mật, hãy giới hạn thông tin đưa vào token hoặc sử dụng cơ chế mã hóa phù hợp như JWE.
+An ECDSA signature **does not encrypt the JWT**. In JWS Compact, header and payload are typically only Base64URL-encoded for representation, so anyone with the token can read the claims. If data must remain confidential, limit information placed in the token or use an appropriate encryption mechanism such as JWE.
 
-Bài thuộc chương **Thuật toán chữ ký** của module **Security - JSON Web Token (JWT)**. Phạm vi gồm nguyên lý ECDSA, ánh xạ ES256/384/512 theo JWA, định dạng chữ ký JWS, quản lý khóa, xác minh và các lỗi triển khai; nội dung không phụ thuộc Java hay framework cụ thể.
+This lesson belongs to the **Signature Algorithms** chapter of the **Security - JSON Web Token (JWT)** module. Scope covers ECDSA principles, JWA ES256/384/512 mappings, JWS signature formatting, key management, verification, and implementation pitfalls; content is independent of Java or any specific framework.
 
-## 2. Nền tảng ECDSA
+## 2. ECDSA Foundations
 
-### 2.1. Đường cong elliptic và cặp khóa
+### 2.1. Elliptic Curves and Key Pairs
 
-ECDSA hoạt động trên một đường cong elliptic được xác định bởi các tham số toán học, trường hữu hạn và một điểm sinh `G` có cấp `n`. Có thể hình dung:
+ECDSA operates over an elliptic curve defined by mathematical parameters, a finite field, and a base point `G` of order `n`. Conceptually:
 
-- `d`: khóa riêng, một số nguyên trong khoảng `1 <= d < n`.
-- `G`: điểm sinh đã được chuẩn hóa của đường cong.
-- `Q = dG`: khóa công khai, tức phép nhân điểm `G` với số nguyên `d`.
+- `d`: the private key, an integer in the range `1 <= d < n`.
+- `G`: the standardized generator point of the curve.
+- `Q = dG`: the public key, i.e., scalar multiplication of point `G` by integer `d`.
 
-Phép toán nhân điểm trên đường cong elliptic có tính một chiều thực tế: biết `G` và `Q` không giúp tìm `d` khi đường cong và kích thước khóa được chọn an toàn. Độ an toàn phụ thuộc vào việc chọn đúng đường cong, sinh khóa tốt và bảo vệ private key.
+Elliptic curve point multiplication is practically one-way: knowing `G` and `Q` does not enable finding `d` when the curve and key size are securely chosen. Security depends on picking the right curve, proper key generation, and protecting the private key.
 
-### 2.2. Cách tạo chữ ký
+### 2.2. How Signatures Are Created
 
-Với thông điệp `M`, hàm băm `H`, khóa riêng `d`, điểm sinh `G` và cấp `n`, quy trình ECDSA ở mức khái niệm:
+Given message `M`, hash function `H`, private key `d`, generator point `G`, and order `n`, the conceptual ECDSA signing procedure is:
 
 ```text
 z = integer derived from H(M)
@@ -42,11 +42,11 @@ s = k^(-1) * (z + r*d) mod n
 signature = (r, s)
 ```
 
-Nếu `r = 0` hoặc `s = 0`, phải chọn nonce khác và tính lại. Nonce `k` là giá trị tạm thời bí mật dùng cho mỗi chữ ký. **Không được tái sử dụng nonce hoặc tạo nonce có thể đoán/thiên lệch**: nếu cùng `k` được dùng để ký hai thông điệp khác nhau, kẻ tấn công có thể suy ra khóa riêng từ các chữ ký.
+If `r = 0` or `s = 0`, a different nonce must be chosen and the calculation repeated. The nonce `k` is a secret ephemeral value used per signature. **Never reuse a nonce or generate a predictable/biased nonce**: if the same `k` is used to sign two different messages, an attacker can recover the private key from the signatures.
 
-### 2.3. Cách xác minh chữ ký
+### 2.3. How Signatures Are Verified
 
-Verifier nhận thông điệp, chữ ký `(r,s)` và public key `Q`. Sau khi kiểm tra `1 <= r,s < n`, quy trình khái niệm là:
+The verifier receives the message, signature `(r,s)`, and public key `Q`. After validating `1 <= r,s < n`, the conceptual procedure is:
 
 ```text
 z  = integer derived from H(M)
@@ -59,54 +59,54 @@ v  = x-coordinate(X) mod n
 signature is valid when v == r
 ```
 
-Đây là mô tả toán học để hiểu nguyên lý, không phải hướng dẫn tự viết primitive mật mã. Thư viện mật mã đáng tin cậy phải xử lý đầy đủ kiểm tra điểm, miền giá trị, phép toán modulo và các chi tiết triển khai.
+This is a mathematical description for understanding principles, not instructions to hand-write cryptographic primitives. A trusted cryptographic library must handle full point validation, range checks, modular arithmetic, and implementation details.
 
-## 3. ES256, ES384 và ES512 theo JWA
+## 3. ES256, ES384, and ES512 per JWA
 
-**JSON Web Algorithms (JWA), RFC 7518, mục 3.4** định nghĩa nhóm ECDSA cho JWS như sau:
+**JSON Web Algorithms (JWA), RFC 7518, Section 3.4** defines the ECDSA family for JWS as follows:
 
-| Giá trị `alg` | Đường cong elliptic | Hàm băm | Độ rộng mỗi số `R` hoặc `S` |
+| `alg` Value | Elliptic Curve | Hash Function | Width of Each Integer `R` or `S` |
 | --- | --- | --- | --- |
-| `ES256` | NIST P-256 (secp256r1) | SHA-256 | 32 byte |
-| `ES384` | NIST P-384 (secp384r1) | SHA-384 | 48 byte |
-| `ES512` | NIST P-521 (secp521r1) | SHA-512 | 66 byte |
+| `ES256` | NIST P-256 (secp256r1) | SHA-256 | 32 bytes |
+| `ES384` | NIST P-384 (secp384r1) | SHA-384 | 48 bytes |
+| `ES512` | NIST P-521 (secp521r1) | SHA-512 | 66 bytes |
 
-**ES512 dùng đường cong P-521**, không phải một đường cong có kích thước 512 bit. Tên ES512 phản ánh việc sử dụng hàm băm SHA-512; đường cong tương ứng được JWA quy định là P-521.
+**ES512 uses curve P-521**, not a 512-bit curve. The name ES512 reflects the use of the SHA-512 hash function; the corresponding curve specified by JWA is P-521.
 
-### 3.1. Kích thước chữ ký
+### 3.1. Signature Size
 
-Mỗi chữ ký ECDSA gồm hai số nguyên `R` và `S`. JWS quy định mỗi số được biểu diễn bằng số byte cố định theo độ rộng của đường cong, rồi nối hai phần:
+Each ECDSA signature consists of two integers, `R` and `S`. JWS specifies that each integer is represented as a fixed-width byte sequence matching the curve's coordinate width, then concatenated:
 
 ```text
 signature = I2OSP(R, coordinateWidth)
          || I2OSP(S, coordinateWidth)
 ```
 
-Trong đó `I2OSP` chuyển số nguyên không dấu thành chuỗi byte big-endian có độ rộng cố định; `||` là phép nối byte.
+Here `I2OSP` converts an unsigned integer into a fixed-width big-endian byte string; `||` denotes byte concatenation.
 
-| Thuật toán | Độ rộng R | Độ rộng S | Chữ ký nhị phân R || S | Base64URL không padding |
+| Algorithm | Width of R | Width of S | Binary Signature R \|\| S | Unpadded Base64URL |
 | --- | ---: | ---: | ---: | ---: |
-| `ES256` | 32 byte | 32 byte | 64 byte | 86 ký tự |
-| `ES384` | 48 byte | 48 byte | 96 byte | 128 ký tự |
-| `ES512` | 66 byte | 66 byte | 132 byte | 176 ký tự |
+| `ES256` | 32 bytes | 32 bytes | 64 bytes | 86 characters |
+| `ES384` | 48 bytes | 48 bytes | 96 bytes | 128 characters |
+| `ES512` | 66 bytes | 66 bytes | 132 bytes | 176 characters |
 
-Các số nguyên được mã hóa theo độ rộng cố định, vì vậy cần thêm byte `0x00` ở đầu nếu giá trị có ít byte hơn độ rộng quy định. Với P-521, mỗi tọa độ cần 66 byte dù đường cong có 521 bit; các bit cao không sử dụng phải được xử lý theo quy tắc mã hóa của chuẩn.
+Integers are encoded at fixed width, so leading `0x00` bytes must be prepended if a value takes fewer bytes than the required width. For P-521, each coordinate requires 66 bytes even though the curve is 521 bits; unused high-order bits must be handled according to the standard's encoding rules.
 
-### 3.2. Độ dài chữ ký không phải độ dài digest
+### 3.2. Signature Length Is Not Digest Length
 
-Hậu tố trong tên thuật toán cho biết hàm băm được dùng:
+The suffix in the algorithm name indicates the hash function used:
 
-- ES256: SHA-256 cho digest 32 byte.
-- ES384: SHA-384 cho digest 48 byte.
-- ES512: SHA-512 cho digest 64 byte.
+- ES256: SHA-256 produces a 32-byte digest.
+- ES384: SHA-384 produces a 48-byte digest.
+- ES512: SHA-512 produces a 64-byte digest.
 
-Nhưng độ dài chữ ký JWS được quyết định bởi độ rộng tọa độ của đường cong và luôn gồm hai phần R, S. Vì vậy chữ ký ES512 dài 132 byte, không phải 64 byte. Không thể lấy độ dài digest làm kích thước chữ ký.
+However, the JWS signature length is determined by the curve's coordinate width and always contains two parts, R and S. Consequently, an ES512 signature is 132 bytes long, not 64 bytes. You cannot take the digest length as the signature size.
 
-## 4. Định dạng chữ ký ECDSA trong JWS: R || S
+## 4. ECDSA Signature Format in JWS: R || S
 
-### 4.1. JWS dùng biểu diễn nhị phân cố định
+### 4.1. JWS Uses Fixed Binary Representation
 
-Một điểm rất quan trọng khi tích hợp ECDSA với JWT là **JWS không lưu chữ ký dưới dạng ASN.1 DER**. JWS yêu cầu nối hai số nguyên R và S thành một chuỗi byte có độ dài cố định:
+A crucial detail when integrating ECDSA with JWT is that **JWS does not store signatures in ASN.1 DER format**. JWS requires concatenating the two integers R and S into a fixed-length byte sequence:
 
 ```text
 R = fixed-width unsigned big-endian integer
@@ -114,29 +114,29 @@ S = fixed-width unsigned big-endian integer
 JWS signature bytes = R || S
 ```
 
-Ví dụ với ES256:
+Example with ES256:
 
 ```text
-R: 32 byte
-S: 32 byte
-signature: 64 byte
+R: 32 bytes
+S: 32 bytes
+signature: 64 bytes
 JWS segment: BASE64URL(signature)
 ```
 
-Nhiều API mật mã tổng quát trả chữ ký ECDSA ở dạng **ASN.1 DER**, thường là một SEQUENCE chứa hai INTEGER. DER là định dạng có cấu trúc và độ dài biến thiên; số nguyên dương có bit cao nhất bằng 1 có thể cần thêm byte `0x00` đầu để biểu diễn dấu. Vì thế DER không thể đưa thẳng vào đoạn chữ ký JWS.
+Many general-purpose cryptographic APIs return ECDSA signatures in **ASN.1 DER** format, typically a SEQUENCE containing two INTEGERs. DER is a structured, variable-length format; positive integers whose highest bit is 1 may require a leading `0x00` byte for sign representation. Therefore, DER cannot be placed directly into the JWS signature segment.
 
-Khi dùng API trả DER, lớp tích hợp JOSE phải:
+When using an API that returns DER, the JOSE integration layer must:
 
-1. Parse DER theo ASN.1 một cách nghiêm ngặt để lấy hai số nguyên R và S.
-2. Xác thực chúng là số nguyên không âm, nằm trong miền hợp lệ của đường cong.
-3. Mã hóa R và S thành hai chuỗi byte không dấu, big-endian, đúng độ rộng cố định.
-4. Nối R với S, rồi Base64URL để tạo đoạn chữ ký JWS.
+1. Strictly parse DER per ASN.1 to extract the two integers R and S.
+2. Validate that they are non-negative integers within the curve's valid range.
+3. Encode R and S as two unsigned, big-endian byte strings of exact fixed width.
+4. Concatenate R with S, then Base64URL-encode to produce the JWS signature segment.
 
-Khi xác minh, chiều chuyển đổi có thể ngược lại nếu thư viện mật mã chỉ nhận DER: giải mã Base64URL, tách R/S theo độ rộng, tạo biểu diễn mà API yêu cầu, sau đó xác minh bằng đúng đường cong và hàm băm. Thư viện JOSE chuyên dụng thường đã xử lý chuyển đổi này.
+When verifying, the conversion runs in reverse if the crypto library only accepts DER: Base64URL-decode, split R/S by width, build the representation required by the API, and verify using the matching curve and hash function. Dedicated JOSE libraries usually handle this conversion automatically.
 
-### 4.2. Ví dụ về lỗi DER và raw signature
+### 4.2. Example of DER vs. Raw Signature Bugs
 
-Giả sử một API trả chữ ký ES256 dạng DER có cấu trúc:
+Suppose an API returns a DER-encoded ES256 signature structured as:
 
 ```text
 SEQUENCE {
@@ -145,15 +145,15 @@ SEQUENCE {
 }
 ```
 
-Độ dài DER thay đổi tùy cách biểu diễn INTEGER. JWS lại yêu cầu đúng 64 byte cho ES256. Nếu đưa toàn bộ DER vào Base64URL và ghép thành JWT, verifier tuân thủ JWA sẽ từ chối vì định dạng và độ dài chữ ký sai.
+The DER length varies depending on how the INTEGERs are encoded. JWS, meanwhile, requires exactly 64 bytes for ES256. If the entire DER blob is Base64URL-encoded and assembled into a JWT, a JWA-compliant verifier will reject it due to invalid signature format and length.
 
-Đây là một trong những lỗi liên thông phổ biến nhất khi tự kết nối thư viện ECDSA tổng quát với định dạng JOSE. Cần xác nhận API đang trả **DER hay raw R||S**, không chỉ nhìn tên “ECDSA signature”.
+This is one of the most frequent interoperability bugs when manually wiring a general ECDSA library to JOSE formatting. Always verify whether an API returns **DER or raw R||S**, rather than looking only at the label "ECDSA signature."
 
-## 5. Cách ECDSA được dùng để ký JWT
+## 5. How ECDSA Is Used to Sign a JWT
 
-### 5.1. Ba phần của JWS Compact
+### 5.1. The Three Parts of JWS Compact
 
-JWT có chữ ký dạng JWS Compact gồm:
+A signed JWT in JWS Compact format consists of:
 
 ```text
 BASE64URL(UTF8(protectedHeaderJSON))
@@ -163,7 +163,7 @@ BASE64URL(UTF8(payloadJSON))
 BASE64URL(signatureBytes)
 ```
 
-Ví dụ protected header trước khi mã hóa:
+Example protected header before encoding:
 
 ```json
 {
@@ -173,7 +173,7 @@ Ví dụ protected header trước khi mã hóa:
 }
 ```
 
-Ví dụ payload trước khi mã hóa:
+Example payload before encoding:
 
 ```json
 {
@@ -185,13 +185,13 @@ Ví dụ payload trước khi mã hóa:
 }
 ```
 
-Đây là dữ liệu minh họa. `iat` và `exp` là **NumericDate**, tính theo giây từ Unix epoch. `kid` là định danh khóa; `typ` hỗ trợ phân biệt loại token. Header chỉ là dữ liệu chưa xác thực cho đến khi chữ ký hợp lệ.
+This is illustrative data. `iat` and `exp` are **NumericDate**, measured in seconds from the Unix epoch. `kid` is a key identifier; `typ` helps distinguish token types. The header remains unauthenticated data until the signature is valid.
 
-Base64URL là cách biểu diễn dữ liệu an toàn cho URL, không phải mã hóa bí mật. Người có JWT vẫn có thể giải mã header và payload để đọc nội dung.
+Base64URL is a URL-safe data representation, not confidential encryption. Anyone possessing the JWT can still decode the header and payload to read their contents.
 
-### 5.2. Signing input
+### 5.2. Signing Input
 
-JWS ký chính xác chuỗi byte tạo từ hai đoạn đầu:
+JWS signs the exact byte sequence formed from the first two encoded segments:
 
 ```text
 header64  = BASE64URL(UTF8(protectedHeaderJSON))
@@ -200,7 +200,7 @@ payload64 = BASE64URL(UTF8(payloadJSON))
 signingInput = ASCII(header64 + "." + payload64)
 ```
 
-Ví dụ ký ES256:
+Example signing ES256:
 
 ```text
 (R, S) = ECDSA_SIGN(
@@ -215,43 +215,43 @@ signature64 = BASE64URL(signatureBytes)
 jwt = header64 + "." + payload64 + "." + signature64
 ```
 
-Với ES384, dùng P-384/SHA-384 và độ rộng 48 byte cho R, S. Với ES512, dùng P-521/SHA-512 và độ rộng 66 byte cho mỗi số.
+For ES384, use P-384/SHA-384 and a 48-byte width for R and S. For ES512, use P-521/SHA-512 and a 66-byte width for each integer.
 
 ```mermaid
 flowchart TD
-    H[Protected header JSON] --> HE[UTF-8 và Base64URL]
-    P[Payload JSON] --> PE[UTF-8 và Base64URL]
+    H[Protected header JSON] --> HE[UTF-8 and Base64URL]
+    P[Payload JSON] --> PE[UTF-8 and Base64URL]
     HE --> I[header64.payload64]
     PE --> I
-    I --> S[ECDSA với curve và SHA tương ứng]
-    K[Private key EC] --> S
-    N[Nonce an toàn cho mỗi lần ký] --> S
-    S --> RS[Hai số R và S]
+    I --> S[ECDSA with matching curve and SHA]
+    K[EC private key] --> S
+    N[Secure nonce per signing] --> S
+    S --> RS[Two integers R and S]
     RS --> RAW[Fixed-width R || S]
-    RAW --> B[Base64URL chữ ký]
-    I --> T[JWT ba đoạn]
+    RAW --> B[Base64URL signature]
+    I --> T[Three-segment JWT]
     B --> T
 ```
 
-### 5.3. Vì sao phải giữ nguyên signing input?
+### 5.3. Why Must the Signing Input Be Preserved Verbatim?
 
-Thứ tự trường JSON, khoảng trắng, cách escape và cách biểu diễn số có thể làm thay đổi byte của header hoặc payload. Do đó verifier phải dùng **nguyên văn hai đoạn Base64URL đầu tiên** của token để dựng signing input; không parse JSON rồi serialize lại để tự tạo chuỗi ký.
+JSON field order, whitespace, escaping, and number formatting can change the bytes of the header or payload. Therefore, the verifier must use the **verbatim first two Base64URL segments** of the token to construct the signing input; never parse JSON and re-serialize it to reconstruct the signed string.
 
-Nếu payload bị sửa, signing input thay đổi và chữ ký ECDSA cũ sẽ không còn hợp lệ. Người chỉ có public key không thể tạo chữ ký mới cho nội dung giả mạo.
+If the payload is altered, the signing input changes and the old ECDSA signature becomes invalid. A party holding only the public key cannot generate a new signature for forged contents.
 
-## 6. Phát hành và xác minh JWT bằng ECDSA
+## 6. Issuing and Verifying JWTs with ECDSA
 
-### 6.1. Quy trình phát hành
+### 6.1. Issuance Workflow
 
-1. Chọn thuật toán từ cấu hình issuer, ví dụ ES256; không để token tự chọn thuật toán ký.
-2. Lấy private key đúng đường cong theo JWA: P-256 cho ES256, P-384 cho ES384, P-521 cho ES512.
-3. Tạo header với `alg` cố định và `kid` tương ứng khóa.
-4. Tạo claims cần thiết như `iss`, `sub`, `aud`, `iat`, `exp` và quyền tối thiểu.
-5. Tạo signing input từ hai đoạn Base64URL.
-6. Ký bằng ECDSA với hàm băm tương ứng và nonce được tạo an toàn.
-7. Chuyển kết quả thành raw R||S đúng độ rộng JWA, Base64URL và ghép JWT.
+1. Choose the algorithm from issuer configuration, e.g., ES256; never let the token dictate the signing algorithm.
+2. Fetch a private key on the right curve per JWA: P-256 for ES256, P-384 for ES384, P-521 for ES512.
+3. Build the header with the fixed `alg` and matching `kid`.
+4. Build necessary claims such as `iss`, `sub`, `aud`, `iat`, `exp`, and minimal permissions.
+5. Construct the signing input from the two Base64URL segments.
+6. Sign using ECDSA with the corresponding hash function and a securely generated nonce.
+7. Convert the result into raw R||S of exact JWA width, Base64URL-encode, and assemble the JWT.
 
-Mã giả:
+Pseudocode:
 
 ```text
 function issueJwt(claims, signerConfig):
@@ -282,20 +282,20 @@ function issueJwt(claims, signerConfig):
     return header64 + "." + payload64 + "." + BASE64URL(rawSignature)
 ```
 
-Mã giả mô tả logic định dạng, không phải khuyến nghị tự triển khai ECDSA hoặc tự sinh nonce.
+This pseudocode describes formatting logic, not a recommendation to implement ECDSA or nonce generation manually.
 
-### 6.2. Quy trình xác minh
+### 6.2. Verification Workflow
 
-1. Giới hạn kích thước token và parse JWS Compact thành đúng ba đoạn.
-2. Parse protected header nhưng coi là dữ liệu chưa xác thực. Kiểm tra `alg` thuộc allowlist của verifier.
-3. Xác định đường cong đúng với thuật toán và tìm public key từ tập khóa đã được tin cậy cho issuer.
-4. Kiểm tra public key là điểm hợp lệ trên đúng đường cong; kiểm tra `kid`, issuer, mục đích sử dụng và thuật toán được phép.
-5. Dựng signing input bằng nguyên văn `header64.payload64`.
-6. Giải mã chữ ký Base64URL; xác nhận độ dài đúng 64, 96 hoặc 132 byte theo thuật toán.
-7. Tách hai phần R và S, kiểm tra miền giá trị, rồi xác minh ECDSA bằng đúng curve và SHA tương ứng.
-8. Chỉ sau khi chữ ký hợp lệ mới kiểm tra claims và quyết định cấp quyền.
+1. Enforce token size limits and parse JWS Compact into exactly three segments.
+2. Parse the protected header while treating it as unauthenticated data. Confirm `alg` is in the verifier's allowlist.
+3. Determine the exact curve matching the algorithm and locate the public key from the trusted key set for the issuer.
+4. Verify that the public key is a valid point on the right curve; verify `kid`, issuer, intended usage, and allowed algorithm.
+5. Build the signing input from the verbatim `header64.payload64`.
+6. Base64URL-decode the signature; verify the exact length is 64, 96, or 132 bytes depending on the algorithm.
+7. Split R and S, validate ranges, then verify ECDSA with the matching curve and SHA hash.
+8. Only after the signature passes should claims be checked and access granted.
 
-Mã giả:
+Pseudocode:
 
 ```text
 function verifyJwt(token, policy, trustedKeySet):
@@ -346,48 +346,48 @@ function verifyJwt(token, policy, trustedKeySet):
     return claims
 ```
 
-Đây là mã giả mô tả các kiểm tra chính. Trong triển khai thật, hãy dùng thư viện JOSE/JWT đã được kiểm chứng để xử lý Base64URL, JSON, curve point validation, chuyển đổi raw signature và phép xác minh. Nếu loại token yêu cầu `exp`, phải từ chối khi claim vắng mặt; xử lý NumericDate theo giây UTC và chỉ chấp nhận clock skew nhỏ theo chính sách.
+This pseudocode describes the key checks. In real implementations, use a vetted JOSE/JWT library to handle Base64URL, JSON, curve point validation, raw signature conversion, and verification. If the token type requires `exp`, reject when absent; handle NumericDate in UTC seconds and allow only small clock skew per policy.
 
-### 6.3. Chữ ký hợp lệ chưa đủ để cấp quyền
+### 6.3. A Valid Signature Is Not Enough to Grant Access
 
-| Kiểm tra | Câu hỏi | Ví dụ từ chối |
+| Check | Question | Rejection Examples |
 | --- | --- | --- |
-| Chữ ký ECDSA | Nội dung có được ký bằng private key tương ứng public key tin cậy? | Payload bị sửa, chữ ký sai hoặc curve không khớp |
-| `iss` | Token do issuer nào phát hành? | Issuer không được tin cậy |
-| `aud` | Token dành cho dịch vụ nào? | Token dành cho API khác |
-| `exp`, `nbf` | Token có hiệu lực tại thời điểm hiện tại? | Hết hạn hoặc chưa đến thời điểm hiệu lực |
-| Loại token | Đây có đúng loại credential mà endpoint yêu cầu? | ID token bị dùng thay access token |
-| Scope/role | Chủ thể có quyền thực hiện thao tác? | Thiếu quyền truy cập tài nguyên |
+| ECDSA signature | Were the contents signed with the private key matching a trusted public key? | Tampered payload, invalid signature, or mismatched curve |
+| `iss` | Which issuer emitted the token? | Untrusted issuer |
+| `aud` | Which service is the token intended for? | Token intended for another API |
+| `exp`, `nbf` | Is the token valid at the current time? | Expired or not yet effective |
+| Token type | Is this the right credential type expected by the endpoint? | ID token used instead of access token |
+| Scope/role | Is the subject authorized to perform the operation? | Missing permission to access resource |
 
-Ví dụ, token ES256 có chữ ký hợp lệ nhưng `aud` là `orders-api` không được chấp nhận tại `billing-api` nếu API này yêu cầu audience riêng.
+For example, an ES256 token with a valid signature whose `aud` is `orders-api` must not be accepted at `billing-api` if that API requires its own audience.
 
-## 7. Quản lý khóa EC và JWK/JWKS
+## 7. EC Key Management and JWK/JWKS
 
-### 7.1. Sinh và bảo vệ khóa
+### 7.1. Key Generation and Protection
 
-- Sinh khóa bằng thư viện mật mã đáng tin cậy và nguồn ngẫu nhiên an toàn; chọn đúng đường cong được JWA yêu cầu.
-- Bảo vệ private key trong KMS, HSM hoặc secret manager phù hợp; giới hạn quyền ký theo nguyên tắc ít quyền nhất.
-- Không đưa private key vào source code, Git, log, URL, payload JWT hoặc cấu hình công khai.
-- Tách khóa theo môi trường, issuer, tenant hoặc mục đích khi cần.
-- Có quy trình luân chuyển và xử lý khi nghi ngờ private key bị lộ.
-- Giám sát hoạt động ký và hạn chế người/dịch vụ có thể sử dụng private key.
+- Generate keys using a trusted cryptographic library and secure randomness source; choose the exact curve mandated by JWA.
+- Protect private keys in a suitable KMS, HSM, or secret manager; restrict signing permissions by least privilege.
+- Never place private keys in source code, Git, logs, URLs, JWT payloads, or public configs.
+- Segregate keys by environment, issuer, tenant, or purpose as required.
+- Maintain rotation and response procedures for suspected private key compromise.
+- Monitor signing activity and restrict which users/services can invoke the private key.
 
-### 7.2. JWK cho khóa Elliptic Curve
+### 7.2. JWK for Elliptic Curve Keys
 
-**JSON Web Key (JWK)** mô tả khóa EC bằng các trường:
+**JSON Web Key (JWK)** describes an EC key using these fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `kty` | Loại khóa, phải là `EC` |
-| `crv` | Tên đường cong: `P-256`, `P-384` hoặc `P-521` |
-| `x` | Tọa độ X của public point, Base64URLUInt |
-| `y` | Tọa độ Y của public point, Base64URLUInt |
-| `d` | Thành phần private key; không được công bố trong public JWKS |
-| `kid` | Định danh khóa |
-| `use` | Mục đích, thường là `sig` |
-| `alg` | Thuật toán dự kiến, nếu có |
+| `kty` | Key type, must be `EC` |
+| `crv` | Curve name: `P-256`, `P-384`, or `P-521` |
+| `x` | X-coordinate of the public point, Base64URLUInt |
+| `y` | Y-coordinate of the public point, Base64URLUInt |
+| `d` | Private key component; must never be published in public JWKS |
+| `kid` | Key identifier |
+| `use` | Usage, typically `sig` |
+| `alg` | Intended algorithm, if present |
 
-Ví dụ public JWK minh họa:
+Illustrative public JWK example:
 
 ```json
 {
@@ -401,150 +401,150 @@ Ví dụ public JWK minh họa:
 }
 ```
 
-Các giá trị tọa độ chỉ là placeholder. Public JWK chỉ cần `kty`, `crv`, `x`, `y` cùng metadata tùy chọn. Thành phần `d` là bí mật và không được xuất hiện trong public JWKS.
+The coordinate values are placeholders only. A public JWK only needs `kty`, `crv`, `x`, `y` along with optional metadata. The `d` component is secret and must never appear in a public JWKS.
 
-**JWKS (JSON Web Key Set)** là tập hợp các JWK, thường được issuer công bố tại endpoint HTTPS đã được cấu hình tin cậy. Verifier phải gắn key set với đúng issuer; không được để header chưa xác thực tự chọn URL tải public key.
+**JWKS (JSON Web Key Set)** is a collection of JWKs, usually published by the issuer at a trustedly configured HTTPS endpoint. The verifier must bind the key set to the right issuer; never let an unauthenticated header choose the URL for fetching public keys.
 
-### 7.3. Luân chuyển khóa
+### 7.3. Key Rotation
 
-Một quy trình rotation có kế hoạch:
+A planned rotation workflow:
 
-1. Tạo cặp khóa EC mới trên đúng đường cong và bảo vệ private key.
-2. Công bố public JWK mới trong JWKS để verifier có thời gian cập nhật.
-3. Trong thời gian chuyển tiếp, giữ public key cũ và mới; issuer chuyển sang ký bằng private key mới và gắn `kid` mới.
-4. Chờ token ký bằng khóa cũ hết hạn, cộng clock skew/độ trễ được phép.
-5. Gỡ public key cũ khỏi verifier/JWKS và xử lý private key cũ theo chính sách.
+1. Create a new EC key pair on the right curve and protect the private key.
+2. Publish the new public JWK in JWKS so verifiers have time to update.
+3. During the transition window, retain both old and new public keys; the issuer switches to signing with the new private key and assigns the new `kid`.
+4. Wait for tokens signed with the old key to expire, plus allowed clock skew/propagation delay.
+5. Remove the old public key from verifiers/JWKS and handle the old private key per policy.
 
-Nếu private key bị lộ, cần ngừng tin tưởng khóa đó, đánh giá token bị ảnh hưởng và thu hồi phiên/token liên quan theo cơ chế hệ thống. Tạo khóa mới nhưng vẫn chấp nhận public key cũ không giải quyết được việc kẻ tấn công tiếp tục ký token giả.
+If a private key is compromised, stop trusting that key immediately, assess affected tokens, and revoke related sessions/tokens using system mechanisms. Creating a new key while continuing to accept the old public key does not stop an attacker from continuing to sign forged tokens.
 
-### 7.4. Ràng buộc kid, curve và alg
+### 7.4. Binding `kid`, Curve, and `alg`
 
-`kid` chỉ là chỉ mục tra cứu. Verifier phải ràng buộc khóa được chọn với issuer, mục đích, đường cong và thuật toán:
+`kid` is solely a lookup index. The verifier must bind the selected key to the issuer, purpose, curve, and algorithm:
 
-- ES256 chỉ đi với P-256.
-- ES384 chỉ đi với P-384.
-- ES512 chỉ đi với P-521.
+- ES256 goes only with P-256.
+- ES384 goes only with P-384.
+- ES512 goes only with P-521.
 
-Không chấp nhận khóa EC có đường cong tùy ý hoặc tự chuyển sang đường cong khác chỉ vì token khai báo `alg`. Không dùng `kid` làm tên file/đường dẫn hoặc URL không kiểm soát. Không tải `jku` hay `x5u` tùy ý từ header do người gửi token kiểm soát; hành vi này có thể dẫn đến thay thế khóa hoặc SSRF.
+Do not accept EC keys on arbitrary curves or switch to another curve simply because the token declares `alg`. Do not use `kid` as a file name/path or uncontrolled URL. Never fetch arbitrary `jku` or `x5u` from headers controlled by the token sender; doing so can lead to key substitution or SSRF.
 
-## 8. Nonce, tính ngẫu nhiên và an toàn triển khai
+## 8. Nonce, Randomness, and Implementation Safety
 
-### 8.1. Nonce ECDSA là bí mật tạm thời
+### 8.1. The ECDSA Nonce Is an Ephemeral Secret
 
-Nonce `k` cần được bảo vệ nghiêm ngặt như một bí mật dùng một lần:
+The nonce `k` must be strictly protected as a single-use secret:
 
-- Không được tái sử dụng cùng một `k` cho hai thông điệp.
-- Không được tạo nonce từ timestamp, bộ đếm dễ đoán, PRNG thông thường hoặc dữ liệu do người dùng kiểm soát.
-- Không được để nonce có phân bố thiên lệch hoặc rò rỉ qua log, lỗi, bộ nhớ hay kênh thời gian.
-- Sử dụng cơ chế tạo nonce đã được thư viện mật mã kiểm chứng.
+- Never reuse the same `k` across two messages.
+- Never derive nonces from timestamps, predictable counters, regular PRNGs, or user-controlled data.
+- Never allow nonces to have biased distributions or leak via logs, errors, memory, or timing channels.
+- Use a nonce generation mechanism vetted by a cryptographic library.
 
-Nếu cùng nonce `k` ký hai digest khác nhau, hai phương trình chữ ký có thể cho phép suy ra `k`, sau đó tính được private key `d`. Vì vậy lỗi nonce có thể phá vỡ hoàn toàn bảo mật của khóa, dù thuật toán băm và đường cong đều mạnh.
+If the same nonce `k` signs two different digests, the two signature equations allow solving for `k`, and subsequently computing the private key `d`. Consequently, a nonce flaw can completely break key security even when both hash algorithm and curve are strong.
 
-### 8.2. ECDSA xác định theo RFC 6979
+### 8.2. Deterministic ECDSA per RFC 6979
 
-RFC 6979 mô tả cách sinh nonce ECDSA **xác định** từ private key và digest bằng HMAC, loại bỏ phụ thuộc vào nguồn ngẫu nhiên trong mỗi lần ký. Cách này có thể giảm rủi ro do RNG yếu nếu được triển khai đúng, nhưng không có nghĩa ứng dụng nên tự viết bộ sinh nonce.
+RFC 6979 describes how to generate ECDSA nonces **deterministically** from the private key and digest using HMAC, eliminating per-signature reliance on a randomness source. This can mitigate weak-RNG risks when implemented properly, though it does not mean applications should write their own nonce generator.
 
-Dù dùng nonce ngẫu nhiên hay xác định, cần thư viện mật mã đáng tin cậy, bảo vệ private key và kiểm tra khả năng tương thích của hệ thống. Với PSS, salt ngẫu nhiên có vai trò khác; không nhầm salt của RSA-PSS với nonce ECDSA.
+Whether using random or deterministic nonces, use a trusted cryptographic library, protect the private key, and verify system interoperability. With PSS, a random salt plays a different role; do not confuse RSA-PSS salt with an ECDSA nonce.
 
-### 8.3. Kiểm tra public point và triển khai an toàn
+### 8.3. Public Point Validation and Safe Implementation
 
-Verifier phải đảm bảo public key là một điểm hợp lệ trên đúng đường cong, không nằm ngoài trường hữu hạn và không vi phạm các điều kiện của curve. Thư viện chuẩn cần kiểm tra tọa độ, điểm vô cực, miền giá trị R/S và các điều kiện liên quan trước khi chấp nhận chữ ký.
+The verifier must ensure the public key is a valid point on the right curve, not outside the finite field, and does not violate curve constraints. Standard libraries must check coordinates, point at infinity, R/S value bounds, and related conditions before accepting a signature.
 
-Các phép toán dùng private key cũng cần chống rò rỉ side-channel, đặc biệt timing và phân tích công suất trong môi trường có khả năng quan sát. Không tự triển khai phép nhân điểm hoặc phép toán modulo cho ứng dụng nghiệp vụ.
+Private-key operations must also resist side-channel leakage, especially timing and power analysis in observable environments. Do not implement point multiplication or modular arithmetic manually for business applications.
 
-### 8.4. Tính không duy nhất của chữ ký
+### 8.4. Non-Uniqueness of Signatures
 
-Với một số cách biểu diễn ECDSA, nếu `(R,S)` là chữ ký hợp lệ thì `(R, n-S)` cũng có thể hợp lệ về mặt toán học. Do đó không nên giả định mỗi thông điệp chỉ có một chuỗi chữ ký duy nhất. Không tự áp đặt quy tắc low-S hoặc chuẩn hóa chữ ký ngoài quy định của giao thức nếu các bên chưa thống nhất; hãy để thư viện JOSE xử lý theo chuẩn.
+Under certain ECDSA representations, if `(R,S)` is a valid signature then `(R, n-S)` can also be mathematically valid. Therefore, you should not assume each message has only a single unique signature string. Do not enforce custom low-S rules or signature normalization outside protocol specifications unless all parties agree; let the JOSE library handle standards compliance.
 
-Nếu hệ thống cần thu hồi hoặc chống phát lại, nên dựa vào claims/định danh phiên như `jti`, trạng thái phiên và chính sách thời hạn, thay vì chỉ băm chuỗi JWT để suy ra danh tính duy nhất của một chữ ký.
+If the system needs revocation or anti-replay, rely on claims/session identifiers such as `jti`, session state, and expiration policies rather than hashing the raw JWT string to infer a unique signature identity.
 
-## 9. Lỗi triển khai và rủi ro thường gặp
+## 9. Common Implementation Mistakes and Risks
 
-| Lỗi | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Dùng sai đường cong với `alg` | Chữ ký không tương thích hoặc verifier chọn sai tham số | Ràng buộc ES256/P-256, ES384/P-384, ES512/P-521 |
-| Nhầm ES512 với curve 512 bit | Cấu hình khóa sai | Nhớ ES512 dùng P-521 và SHA-512 |
-| Gửi DER thay vì raw R||S | JWS signature sai độ dài/định dạng | Chuyển đổi ASN.1 DER sang fixed-width R||S |
-| Tách R/S sai độ rộng hoặc signed integer | Chữ ký không xác minh được hoặc dữ liệu bị diễn giải sai | Dùng số nguyên không dấu, big-endian, độ rộng chuẩn |
-| Tái sử dụng hoặc đoán được nonce | Có thể lộ private key | CSPRNG hoặc nonce xác định theo chuẩn qua thư viện đáng tin cậy |
-| Tin `alg` do token khai báo | Cho phép thuật toán ngoài chính sách hoặc algorithm confusion | Allowlist thuật toán phía verifier |
-| Chấp nhận public key/curve tùy ý | Có thể xác minh bằng khóa do attacker kiểm soát | Chỉ chọn khóa từ tập tin cậy và ràng buộc curve |
-| Không kiểm tra public point và miền R/S | Có thể dẫn đến lỗi xác minh hoặc tấn công vào triển khai | Dùng thư viện chuẩn với kiểm tra đầu vào nghiêm ngặt |
-| Chỉ kiểm tra chữ ký, bỏ qua claims | Token hết hạn hoặc sai audience vẫn được chấp nhận | Kiểm tra `iss`, `aud`, `exp`, `nbf`, loại token và quyền |
-| Nghĩ chữ ký làm payload bí mật | Claims vẫn đọc được từ Base64URL | Không đưa dữ liệu nhạy cảm vào JWS; dùng JWE nếu cần |
-| Nghĩ ECDSA tự ngăn replay | Bearer token hợp lệ có thể bị gửi lại | Thời hạn ngắn, audience, thu hồi và kiểm soát phiên |
+| Using the wrong curve with `alg` | Incompatible signature or verifier picks wrong parameters | Bind ES256/P-256, ES384/P-384, ES512/P-521 |
+| Confusing ES512 with a 512-bit curve | Misconfigured keys | Remember ES512 uses P-521 and SHA-512 |
+| Sending DER instead of raw R\|\|S | JWS signature has wrong length/format | Convert ASN.1 DER to fixed-width R\|\|S |
+| Splitting R/S with wrong width or signed integer | Signature fails to verify or data is misinterpreted | Use unsigned, big-endian integers of standard width |
+| Reusing or predictable nonces | Can expose the private key | CSPRNG or standard deterministic nonce via a trusted library |
+| Trusting `alg` declared by the token | Allows out-of-policy algorithms or algorithm confusion | Verifier-side algorithm allowlist |
+| Accepting arbitrary public keys/curves | May verify with an attacker-controlled key | Select keys only from a trusted set and bind the curve |
+| Skipping public point and R/S range validation | Can lead to verification bugs or implementation attacks | Use a standard library with strict input checks |
+| Checking only signature, skipping claims | Expired or wrong-audience tokens are still accepted | Validate `iss`, `aud`, `exp`, `nbf`, token type, and permissions |
+| Assuming signature makes payload secret | Claims remain readable from Base64URL | Keep sensitive data out of JWS; use JWE if needed |
+| Assuming ECDSA inherently prevents replay | Valid bearer tokens can still be replayed | Short lifetimes, audience, revocation, and session controls |
 
-### 9.1. Algorithm confusion
+### 9.1. Algorithm Confusion
 
-Giả sử một verifier dự kiến chỉ nhận ES256 nhưng lại cho phép thuật toán từ nhiều họ khóa mà không kiểm tra kiểu khóa. Kẻ tấn công có thể tìm cách khiến hệ thống diễn giải dữ liệu khóa không đúng mục đích hoặc dùng một cơ chế xác minh ngoài chính sách.
+Suppose a verifier expects only ES256, yet permits algorithms from multiple key families without checking key type. An attacker may try to make the system misinterpret key bytes or invoke an out-of-policy verification mechanism.
 
-Biện pháp phòng tránh:
+Mitigations:
 
-1. Cấu hình allowlist thuật toán tại verifier.
-2. Ràng buộc thuật toán với loại khóa và đường cong chính xác.
-3. Gắn khóa với issuer và mục đích sử dụng.
-4. Không để header chưa xác thực tự chọn nguồn khóa hoặc cơ chế xác minh.
+1. Configure an algorithm allowlist at the verifier.
+2. Bind the algorithm to the exact key type and curve.
+3. Associate keys with issuer and intended purpose.
+4. Never let an unauthenticated header choose the key source or verification mechanism.
 
-### 9.2. Lỗi chữ ký luôn 64 byte trong ES256
+### 9.2. The "Signature Must Always Be 64 Bytes in ES256" Bug
 
-Một số thư viện trả DER, một số thư viện trả raw R||S. Nếu tích hợp nhầm định dạng, chữ ký có thể dài hơn hoặc ngắn hơn 64 byte và verifier từ chối. Khi chẩn đoán, hãy kiểm tra:
+Some libraries return DER while others return raw R||S. If integrated with the wrong format, the signature may end up longer or shorter than 64 bytes and get rejected by the verifier. When diagnosing, check:
 
-- Đoạn chữ ký đã giải mã có đúng 64 byte cho ES256, 96 byte cho ES384 hoặc 132 byte cho ES512 không?
-- R và S có được tách theo đúng độ rộng không?
-- Các số có được mã hóa không dấu, big-endian và thêm byte 0 ở đầu khi cần không?
-- Signing input có đúng nguyên văn `header64.payload64` không?
-- Key có đúng đường cong và issuer không?
+- Is the decoded signature segment exactly 64 bytes for ES256, 96 bytes for ES384, or 132 bytes for ES512?
+- Were R and S split according to the exact width?
+- Are the integers encoded unsigned, big-endian, with leading zero bytes added when needed?
+- Is the signing input the verbatim `header64.payload64`?
+- Does the key match the right curve and issuer?
 
-Không khắc phục bằng cách bỏ qua xác minh, chấp nhận mọi đường cong hoặc tự cắt byte để ép độ dài.
+Never work around this by skipping verification, accepting arbitrary curves, or truncating bytes to force the length.
 
-## 10. Khi nào nên chọn ES256, ES384 hoặc ES512?
+## 10. When Should You Choose ES256, ES384, or ES512?
 
-**Tình huống A — Một issuer cần phát token cho nhiều API.** ECDSA phù hợp với mô hình issuer giữ private key còn API chỉ giữ public key để xác minh. ES256 thường là lựa chọn thực dụng nếu chính sách cho phép và các bên hỗ trợ P-256.
+**Scenario A — One issuer needs to issue tokens for many APIs.** ECDSA fits the model where the issuer keeps the private key while APIs hold only the public key to verify. ES256 is often a pragmatic choice if policy allows and all parties support P-256.
 
-**Tình huống B — Chính sách yêu cầu SHA-384 hoặc SHA-512.** Chọn ES384 hoặc ES512 theo JWA và xác nhận mọi verifier hỗ trợ đúng curve, hash và định dạng chữ ký.
+**Scenario B — Policy mandates SHA-384 or SHA-512.** Choose ES384 or ES512 per JWA and confirm all verifiers support the matching curve, hash, and signature format.
 
-**Tình huống C — Muốn chữ ký ngắn hơn RSA.** ECDSA với P-256 tạo chữ ký raw 64 byte; P-384 là 96 byte và P-521 là 132 byte. Điều này thường nhỏ hơn chữ ký RSA với mô-đun 2.048 bit (256 byte), nhưng hiệu năng và hỗ trợ phần cứng/thư viện còn tùy môi trường.
+**Scenario C — Wanting shorter signatures than RSA.** ECDSA with P-256 produces a 64-byte raw signature; P-384 is 96 bytes and P-521 is 132 bytes. This is typically smaller than a 2,048-bit RSA modulus signature (256 bytes), though performance and hardware/library support depend on the environment.
 
-**Tình huống D — Tích hợp hệ thống cũ chỉ hỗ trợ RSA.** Có thể cần RS/PS để tương thích. Không chuyển thuật toán chỉ bằng cách sửa `alg`; issuer và verifier phải cùng hỗ trợ đường cong, khóa và biểu diễn chữ ký.
+**Scenario D — Integrating with legacy systems that only support RSA.** RS/PS may be needed for compatibility. Never switch algorithms merely by editing `alg`; issuer and verifiers must jointly support the curve, keys, and signature representation.
 
-**Tình huống E — Cần chữ ký ổn định cho cùng một thông điệp.** ECDSA ngẫu nhiên có thể tạo nhiều chữ ký khác nhau. Nếu cần nonce xác định, dùng triển khai hỗ trợ phương pháp chuẩn như RFC 6979; đừng tự tạo nonce.
+**Scenario E — Needing consistent signatures for the same message.** Randomized ECDSA can produce different signatures. If deterministic nonces are needed, use an implementation supporting a standard method such as RFC 6979; never write custom nonce generation.
 
-**Tình huống F — Cần giấu payload.** ES256/384/512 chỉ ký dữ liệu. Cần JWE hoặc giải pháp mã hóa phù hợp nếu claims phải bí mật.
+**Scenario F — Needing to hide the payload.** ES256/384/512 only sign data. Use JWE or a suitable encryption solution if claims must be confidential.
 
-## 11. Những hiểu lầm phổ biến
+## 11. Common Misconceptions
 
-**“ES512 dùng đường cong 512 bit.”** Sai. JWA quy định ES512 dùng P-521 và SHA-512.
+**"ES512 uses a 512-bit curve."** False. JWA specifies that ES512 uses P-521 and SHA-512.
 
-**“Chữ ký ES256 luôn dài 32 byte vì SHA-256 dài 32 byte.”** Sai. Chữ ký gồm R và S, mỗi phần 32 byte, tổng cộng 64 byte.
+**"An ES256 signature is always 32 bytes because SHA-256 is 32 bytes."** False. The signature contains R and S, 32 bytes each, totaling 64 bytes.
 
-**“DER và R||S là hai cách viết giống nhau.”** Sai. DER là cấu trúc ASN.1 có độ dài biến thiên; JWS yêu cầu nối hai số nguyên fixed-width.
+**"DER and R||S are two ways of writing the same thing."** False. DER is a variable-length ASN.1 structure; JWS requires concatenating two fixed-width integers.
 
-**“Cùng một JWT ký ECDSA luôn tạo cùng chữ ký.”** Không nhất thiết. Với nonce ngẫu nhiên, chữ ký có thể khác nhau ở mỗi lần ký. Cả hai vẫn có thể hợp lệ.
+**"The same JWT signed with ECDSA always yields the same signature."** Not necessarily. With random nonces, the signature can differ across signing calls. Both can still be valid.
 
-**“Nonce không cần bảo vệ vì không phải private key.”** Sai. Nonce ECDSA tái sử dụng hoặc bị lộ có thể làm lộ private key.
+**"The nonce does not need protection because it is not the private key."** False. A reused or leaked ECDSA nonce can expose the private key.
 
-**“Public key có thể lấy từ bất kỳ URL nào trong header.”** Sai. Nguồn khóa phải được cấu hình và xác thực tin cậy; header chưa xác thực không được điều khiển việc tải khóa tùy ý.
+**"Public keys can be fetched from any URL in the header."** False. Key sources must be trustedly configured and authenticated; unauthenticated headers must not drive arbitrary key loading.
 
-**“Chữ ký hợp lệ là đủ để truy cập.”** Sai. Phải kiểm tra issuer, audience, thời gian, loại token, quyền và chính sách của API.
+**"A valid signature is enough for access."** False. You must validate issuer, audience, timestamps, token type, permissions, and API policy.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. ECDSA khác RSA ở cách biểu diễn khóa và cơ chế tạo chữ ký như thế nào?
-2. ES256, ES384 và ES512 dùng các đường cong và hàm băm nào?
-3. Vì sao ES512 dùng P-521 dù tên thuật toán kết thúc bằng 512?
-4. JWS biểu diễn chữ ký ECDSA thành R||S như thế nào? Vì sao DER không thể đưa trực tiếp vào token?
-5. Vì sao nonce ECDSA phải được bảo vệ và không được tái sử dụng?
-6. Một token ES256 có chữ ký hợp lệ nhưng `aud` sai có được chấp nhận không?
-7. Public JWK của EC cần những trường nào? Trường nào tuyệt đối không được công bố?
-8. Khi rotation, vì sao verifier cần nhận public key mới trước khi issuer bắt đầu ký bằng private key mới?
-9. Tại sao không nên giả định một thông điệp chỉ có một chữ ký ECDSA hợp lệ?
+1. How does ECDSA differ from RSA in key representation and signature generation mechanism?
+2. Which curves and hash functions do ES256, ES384, and ES512 use?
+3. Why does ES512 use P-521 even though the algorithm name ends in 512?
+4. How does JWS represent an ECDSA signature as R||S? Why cannot DER be placed directly in the token?
+5. Why must the ECDSA nonce be protected and never reused?
+6. Should an ES256 token with a valid signature but the wrong `aud` be accepted?
+7. Which fields does an EC public JWK require? Which field must never be published?
+8. During rotation, why must verifiers receive the new public key before the issuer starts signing with the new private key?
+9. Why should you not assume a message has only one valid ECDSA signature?
 
-## 13. Tiêu chuẩn và tài liệu tham khảo
+## 13. Standards and References
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515), cấu trúc JWS Compact, signing input và biểu diễn chữ ký.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518), đặc biệt **mục 3.4** quy định ES256, ES384, ES512 và định dạng R||S.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517), biểu diễn khóa EC và JWKS.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519), cấu trúc JWT và registered claims.
-- [RFC 6979 — Deterministic Usage of the Digital Signature Algorithm (DSA) and Elliptic Curve Digital Signature Algorithm (ECDSA)](https://www.rfc-editor.org/rfc/rfc6979), phương pháp tạo nonce ECDSA xác định.
-- [FIPS 186-5 — Digital Signature Standard (DSS)](https://csrc.nist.gov/pubs/fips/186-5/final), tiêu chuẩn chữ ký số và ECDSA.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725), khuyến nghị về xác minh thuật toán, nguồn khóa và kiểm tra ngữ cảnh token.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515), JWS Compact structure, signing input, and signature representation.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518), especially **Section 3.4** specifying ES256, ES384, ES512, and the R||S format.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517), EC key representation and JWKS.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519), JWT structure and registered claims.
+- [RFC 6979 — Deterministic Usage of the Digital Signature Algorithm (DSA) and Elliptic Curve Digital Signature Algorithm (ECDSA)](https://www.rfc-editor.org/rfc/rfc6979), deterministic ECDSA nonce generation method.
+- [FIPS 186-5 — Digital Signature Standard (DSS)](https://csrc.nist.gov/pubs/fips/186-5/final), digital signature standard and ECDSA.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725), recommendations on algorithm verification, key sources, and token context validation.

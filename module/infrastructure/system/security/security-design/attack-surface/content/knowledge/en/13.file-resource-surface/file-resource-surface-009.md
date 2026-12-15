@@ -1,48 +1,48 @@
 # Static file server
 
-Static file server phục vụ các tài nguyên đã được tạo sẵn như HTML, CSS, JavaScript, ảnh, font, tài liệu, tệp tải xuống và các artifact tĩnh khác. Thành phần này thường nằm ở web server, reverse proxy, object storage hoặc CDN. Vì được thiết kế để trả nội dung trực tiếp và nhanh, static file server đôi khi được cấu hình đơn giản hơn ứng dụng nghiệp vụ. Tuy nhiên, một đường dẫn sai, thư mục gốc quá rộng, quyền truy cập công khai hoặc cache policy không phù hợp có thể làm lộ tệp cấu hình, dữ liệu riêng tư, bản sao lưu hoặc nội dung chưa được phát hành.
+A static file server serves pre-generated resources such as HTML, CSS, JavaScript, images, fonts, documents, downloadable files, and other static artifacts. This component typically resides in a web server, reverse proxy, object storage, or CDN. Because it is designed to return content directly and quickly, a static file server is sometimes configured more simply than business applications. However, an incorrect path, overly broad root directory, public access permission, or misconfigured cache policy can expose configuration files, private data, backups, or unpublished content.
 
-**Static file server** là thành phần ánh xạ một URL hoặc object request tới tệp tĩnh và trả nội dung cho client mà không cần chạy logic nghiệp vụ cho từng nội dung. Bề mặt tấn công của nó gồm URL routing, document root, alias/mount, quyền filesystem hoặc object storage, MIME type, cache, CDN, HTTP method, range request, directory listing, symlink, TLS và quy trình triển khai nội dung.
+**Static file server** is a component that maps a URL or object request to a static file and returns its content to the client without running business logic for each item. Its attack surface includes URL routing, document root, aliases/mounts, filesystem or object storage permissions, MIME types, caching, CDNs, HTTP methods, range requests, directory listing, symlinks, TLS, and content deployment workflows.
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, kiểm kê static file server giúp xác định tệp nào được công khai, tệp nào cần xác thực, đường dẫn nào được ánh xạ tới storage nào, ai có thể thay đổi nội dung, cache giữ bản sao bao lâu và những thành phần nào có thể truy cập origin. Mục tiêu là chỉ phục vụ đúng tài nguyên được phép, giới hạn quyền đọc/ghi, tránh lộ dữ liệu ngoài dự kiến và theo dõi thay đổi của nội dung tĩnh.
+In the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, inventorying static file servers helps identify which files are public, which require authentication, which paths map to which storage, who can modify content, how long caches retain copies, and which components can reach the origin. The goal is to serve only permitted resources, restrict read/write privileges, prevent unintended data exposure, and track changes to static content.
 
-## 1. Static file server nằm ở đâu trong kiến trúc?
+## 1. Where does a static file server sit in the architecture?
 
-Static content có thể được phục vụ theo nhiều cách:
+Static content can be served in several ways:
 
-- Web server như Nginx, Apache hoặc web server tích hợp trong ứng dụng.
-- Reverse proxy phục vụ file trực tiếp từ filesystem.
-- Object storage với bucket/container và object key.
-- CDN lấy nội dung từ origin và cache tại edge.
-- Static site hosting cho website hoặc tài liệu.
-- Application server cung cấp endpoint download cho tệp cần kiểm tra quyền.
-- Artifact repository hoặc package registry phục vụ package, image và file phát hành.
+- Web servers such as Nginx, Apache, or an application's embedded web server.
+- Reverse proxies serving files directly from the filesystem.
+- Object storage with buckets/containers and object keys.
+- CDNs fetching content from origins and caching at the edge.
+- Static site hosting for websites or documentation.
+- Application servers providing download endpoints for files requiring permission checks.
+- Artifact repositories or package registries serving packages, images, and release files.
 
-Mỗi mô hình có ranh giới tin cậy khác nhau. Với filesystem, cần kiểm soát document root, đường dẫn và quyền hệ điều hành. Với object storage, cần kiểm soát bucket policy, object ACL, key và signed URL. Với CDN, cần kiểm soát cache key, origin access, purge và cách xử lý nội dung riêng tư.
+Each model has distinct trust boundaries. For filesystems, control the document root, paths, and OS permissions. For object storage, control bucket policies, object ACLs, keys, and signed URLs. For CDNs, control cache keys, origin access, purging, and handling of private content.
 
-### Phân biệt static serving và file download nghiệp vụ
+### Distinguishing static serving from business file downloads
 
-| Đặc điểm | Static file serving | File download nghiệp vụ |
+| Aspect | Static File Serving | Business File Download |
 |---|---|---|
-| Nội dung | Tài nguyên công khai hoặc cùng policy cho một nhóm rộng | Tệp gắn với user, tenant, hồ sơ hoặc giao dịch |
-| Xử lý | Ánh xạ URL tới file/object | Kiểm tra danh tính, quyền và trạng thái object |
-| Cache | Có thể cache dài hạn nếu versioned/public | Thường cần cache riêng tư hoặc không lưu |
-| Ví dụ | CSS, JS, logo, ảnh public, font | Hóa đơn, hợp đồng, hồ sơ cá nhân, export |
-| Rủi ro chính | Lộ file ngoài document root, cache sai, nội dung chủ động | IDOR, tenant leakage, link bị chia sẻ |
+| Content | Public resources or files sharing a broad group policy | Files bound to a user, tenant, record, or transaction |
+| Processing | Maps URL to file/object | Verifies identity, permissions, and object state |
+| Caching | Can be cached long-term if versioned/public | Typically requires private caching or no-store |
+| Examples | CSS, JS, logos, public images, fonts | Invoices, contracts, personal records, exports |
+| Primary risks | Exposing files outside document root, mis-caching, active content | IDOR, tenant leakage, shared links |
 
-Không nên đưa tệp riêng tư vào document root chỉ vì muốn tải nhanh. Tệp gắn với quyền truy cập cần được phục vụ qua cơ chế kiểm tra quyền hoặc signed URL có scope và thời hạn phù hợp.
+Do not place private files in the document root simply for faster downloads. Files bound to access rights should be served via permission-checking mechanisms or scoped, time-limited signed URLs.
 
-## 2. Lập bản đồ đường dẫn URL tới tài nguyên
+## 2. Mapping URL paths to resources
 
-Static file server nhận một request và ánh xạ path hoặc object key tới nội dung. Việc ánh xạ có thể phụ thuộc hostname, prefix, rewrite rule, alias, document root, symlink hoặc cấu hình bucket.
+A static file server receives a request and maps a path or object key to content. Mapping can depend on hostname, prefix, rewrite rules, aliases, document root, symlinks, or bucket configuration.
 
-Ví dụ luồng khái niệm:
+Conceptual flow example:
 
 ~~~~mermaid
 flowchart LR
     C["Browser / client"] --> E["CDN / edge"]
     E --> P["Reverse proxy / web server"]
-    P --> R["URL routing và path mapping"]
+    P --> R["URL routing and path mapping"]
     R --> F["Document root / object storage"]
     F --> P
     P --> E
@@ -54,35 +54,35 @@ flowchart LR
     class E,P,R,F,A internal
 ~~~~
 
-Khi kiểm kê, ghi nhận:
+When inventorying, record:
 
-- Hostname và URL prefix được phục vụ.
-- Document root, filesystem mount hoặc bucket/container.
-- Rewrite, alias, location mapping và default index.
-- Các thư mục được phép truy cập và các thư mục bị chặn.
-- Symlink hoặc mount point có thể dẫn ra ngoài root.
-- Nguồn triển khai nội dung và danh tính có quyền ghi.
-- CDN, proxy và cache layer đứng trước origin.
-- Tài nguyên công khai, tài nguyên riêng tư và nội dung chỉ dành cho quản trị.
+- Hostnames and URL prefixes served.
+- Document root, filesystem mounts, or buckets/containers.
+- Rewrites, aliases, location mappings, and default index files.
+- Permitted directories and blocked directories.
+- Symlinks or mount points that may lead outside root.
+- Content deployment source and identities with write permissions.
+- CDNs, proxies, and cache layers sitting in front of the origin.
+- Public resources, private resources, and admin-only content.
 
-Một URL có vẻ nằm dưới /assets/ không chứng minh rằng tệp vật lý cũng nằm trong thư mục an toàn. Cần xác minh mapping thực tế ở web server, container, filesystem và storage.
+A URL appearing under `/assets/` does not prove the physical file sits inside a safe directory. Verify the actual mapping across web server, container, filesystem, and storage.
 
-## 3. Document root và nguyên tắc giới hạn thư mục
+## 3. Document root and directory confinement principles
 
-Document root là thư mục gốc mà web server được cấu hình để phục vụ. Nếu root trỏ tới thư mục quá rộng, server có thể vô tình phục vụ mã nguồn, file cấu hình, log, backup hoặc dữ liệu runtime.
+The document root is the root directory configured for the web server to serve. If the root points to an overly broad directory, the server may inadvertently serve source code, configuration files, logs, backups, or runtime data.
 
-### Thiết kế document root
+### Designing the document root
 
-- Chỉ đặt nội dung thực sự cần public trong document root.
-- Tách thư mục public assets khỏi source code, secrets, cấu hình và dữ liệu ứng dụng.
-- Không đặt .env, file cấu hình, log, dump database, backup hoặc file tạm trong vùng public.
-- Dùng tài khoản hệ điều hành riêng cho web server với quyền đọc tối thiểu.
-- Tách quyền deploy/write khỏi quyền runtime/read.
-- Không cho web server ghi vào document root nếu chỉ cần phục vụ file.
-- Giới hạn mount và volume trong container theo nhu cầu.
-- Cấu hình deny rule cho dotfiles và file metadata không dành cho client.
+- Place only content genuinely intended to be public inside the document root.
+- Separate public assets from source code, secrets, configurations, and application data.
+- Never place `.env`, config files, logs, database dumps, backups, or temporary files inside public zones.
+- Run the web server under a dedicated OS account with minimal read privileges.
+- Separate deploy/write permissions from runtime/read permissions.
+- Disallow the web server from writing into the document root if it only serves files.
+- Restrict mounts and volumes in containers strictly to needs.
+- Configure deny rules for dotfiles and metadata files not meant for clients.
 
-### Ví dụ cấu trúc thư mục
+### Example directory structure
 
 ~~~~text
 /srv/site/
@@ -99,478 +99,478 @@ Document root là thư mục gốc mà web server được cấu hình để ph�
   backups/
 ~~~~
 
-Trong ví dụ, chỉ public/ được dùng làm document root. Các thư mục private/, config/, logs/ và backups/ nằm ngoài phạm vi phục vụ tĩnh. Đường dẫn thật cần tuân theo kiến trúc triển khai và quyền hệ điều hành của tổ chức.
+In this example, only `public/` is used as the document root. `private/`, `config/`, `logs/`, and `backups/` remain outside static serving scope. Actual paths must follow the organization's deployment architecture and OS permissions.
 
-## 4. Path traversal và chuẩn hóa đường dẫn
+## 4. Path traversal and path normalization
 
-Path traversal xảy ra khi dữ liệu đường dẫn được xử lý không an toàn và cho phép truy cập tệp ngoài phạm vi dự kiến. Với static file server, rủi ro có thể đến từ URL path, rewrite rule, alias, tên file hoặc logic ghép đường dẫn.
+Path traversal occurs when path inputs are processed unsafely, allowing access to files outside the intended scope. For static file servers, risks can arise from URL paths, rewrite rules, aliases, filenames, or path-joining logic.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Ghép URL path trực tiếp vào filesystem path.
-- Kiểm tra chuỗi trước khi giải mã percent-encoding.
-- Chuẩn hóa khác nhau giữa CDN, proxy và backend.
-- Xử lý dấu phân cách slash và backslash không nhất quán.
-- Cho phép đường dẫn tuyệt đối hoặc thành phần parent-directory.
-- Kiểm tra prefix bằng so sánh chuỗi đơn giản.
-- Không xử lý Unicode normalization và ký tự tương đương.
-- Dùng symlink hoặc mount point trỏ ra ngoài document root.
+- Concatenating URL paths directly onto filesystem paths.
+- Checking strings before decoding percent-encoding.
+- Inconsistent normalization across CDN, proxy, and backend.
+- Inconsistent handling of forward slash and backslash separators.
+- Allowing absolute paths or parent-directory segments.
+- Checking prefixes with naive string comparisons.
+- Failing to handle Unicode normalization and homoglyphs/equivalents.
+- Using symlinks or mount points pointing outside the document root.
 
-### Quy tắc phòng ngừa
+### Prevention rules
 
-- Ưu tiên ánh xạ URL tới ID hoặc key đã được server quản lý thay vì ghép trực tiếp path do client gửi.
-- Chuẩn hóa và giải mã theo một quy trình xác định trước khi kiểm tra quyền.
-- Dùng API path của nền tảng, không tự xử lý chuỗi đường dẫn bằng phép nối tùy ý.
-- Sau khi resolve canonical path, xác minh kết quả vẫn nằm trong root cho phép.
-- Kiểm tra ranh giới thư mục theo thành phần path, tránh so sánh prefix chuỗi đơn giản.
-- Từ chối path tuyệt đối, segment không hợp lệ và ký tự điều khiển theo policy.
-- Xác định rõ cách xử lý symbolic link và junction.
-- Đảm bảo proxy và origin dùng cùng quy tắc canonicalization.
+- Prefer mapping URLs to server-managed IDs or keys rather than concatenating client-sent paths directly.
+- Normalize and decode in one deterministic step before checking permissions.
+- Use platform path APIs rather than ad-hoc string concatenation.
+- After resolving canonical paths, verify the result remains inside the permitted root.
+- Check directory boundaries by path components rather than naive string prefix matching.
+- Reject absolute paths, invalid segments, and control characters per policy.
+- Clearly define how symbolic links and junctions are handled.
+- Ensure proxies and origins apply identical canonicalization rules.
 
-Không nên chỉ xóa chuỗi parent-directory khỏi đường dẫn. Cách lọc từng chuỗi có thể bỏ sót dạng mã hóa hoặc biến thể separator, đồng thời làm thay đổi một tên hợp lệ. Hãy dùng API resolve path an toàn và kiểm tra kết quả cuối cùng.
+Do not simply strip parent-directory substrings from paths. Pattern-stripping approaches can miss encoded forms or separator variants while corrupting valid names. Use safe path resolution APIs and verify the final resolved result.
 
-## 5. Symlink, junction và mount point
+## 5. Symlinks, junctions, and mount points
 
-Một file nằm dưới document root có thể là symbolic link tới vị trí khác. Nếu server theo symlink mà không có policy phù hợp, nội dung bên ngoài root có thể bị phục vụ.
+A file located under the document root may be a symbolic link to another location. If the server follows symlinks without appropriate policy, content outside root can be served.
 
-Các điểm cần rà soát:
+Points to review:
 
-- Symlink trong thư mục public hoặc thư mục upload.
-- Junction hoặc reparse point trên Windows.
-- Bind mount hoặc volume mount trong container.
-- Shared folder được gắn vào web root.
-- Quy trình deploy tạo symlink current tới release directory.
-- Nội dung mà pipeline hoặc user có thể thay đổi link.
+- Symlinks inside public directories or upload directories.
+- Junctions or reparse points on Windows.
+- Bind mounts or volume mounts inside containers.
+- Shared folders mounted into the web root.
+- Deployment workflows creating a `current` symlink to a release directory.
+- Content where pipelines or users can alter links.
 
-Biện pháp:
+Measures:
 
-- Không cho người dùng upload tạo symlink hoặc entry đặc biệt nếu không cần.
-- Kiểm tra target sau khi resolve và xác minh target nằm trong vùng được phép.
-- Dùng tùy chọn web server hạn chế symlink khi phù hợp.
-- Không cho runtime user thay đổi link hoặc thư mục cha.
-- Rà soát mount và volume để tránh gắn secrets hoặc host filesystem vào vùng public.
-- Khi dùng release symlink, bảo đảm mọi release target chỉ chứa nội dung đã được duyệt.
+- Disallow uploaded files from creating symlinks or special entries unless required.
+- Inspect resolved targets and confirm targets remain inside permitted zones.
+- Use web server options restricting symlinks where appropriate.
+- Prevent runtime users from altering links or parent directories.
+- Audit mounts and volumes to prevent exposing secrets or host filesystems into public zones.
+- When using release symlinks, ensure every release target contains only approved content.
 
-## 6. Directory listing và default index
+## 6. Directory listing and default index
 
-Directory listing có thể cho phép client xem danh sách tệp trong một thư mục khi không có index file. Điều này có thể tiết lộ tên tài liệu, phiên bản, backup, artifact hoặc cấu trúc nội bộ.
+Directory listing can let clients browse files in a directory when no index file exists. This can expose document names, versions, backups, artifacts, or internal structures.
 
-Kiểm soát:
+Controls:
 
-- Tắt autoindex/directory browsing nếu không có nhu cầu rõ ràng.
-- Đặt index file cho các thư mục public cần truy cập.
-- Không coi việc ẩn link trên giao diện là kiểm soát truy cập.
-- Không đặt file riêng tư trong thư mục public dù directory listing đã tắt.
-- Xác minh hành vi khi request tới thư mục không có index.
-- Kiểm tra cả origin, CDN và static hosting provider vì mỗi lớp có thể có default khác nhau.
+- Disable autoindex/directory browsing unless clearly required.
+- Provide index files for public directories needing direct access.
+- Do not treat hiding UI links as access control.
+- Never store private files inside public directories even with directory listing disabled.
+- Verify behavior when requesting directories lacking an index file.
+- Check origin, CDN, and static hosting provider defaults, as each layer may differ.
 
-Directory listing bị tắt không làm cho file trong thư mục trở nên bí mật. Nếu biết hoặc đoán được URL, client vẫn có thể truy cập trực tiếp trừ khi có authorization.
+Disabled directory listing does not make files in a directory secret. If URLs are known or guessed, clients can still fetch them directly unless authorization is enforced.
 
-## 7. Dotfiles, file backup và nội dung ngoài dự kiến
+## 7. Dotfiles, backup files, and unexpected content
 
-Các file bắt đầu bằng dấu chấm hoặc có hậu tố backup thường chứa thông tin không dành cho public. Ví dụ có thể là file cấu hình, bản sao cũ, file editor, log hoặc metadata quản lý mã nguồn.
+Files starting with a dot or carrying backup suffixes often hold information not meant for the public—such as config files, old copies, editor swap files, logs, or source control metadata.
 
-Nhóm cần rà soát:
+Groups to review:
 
-- Dotfiles như .env, .git, .svn và file cấu hình công cụ.
-- Backup hoặc bản cũ như .bak, .old, .orig, .save.
-- File tạm, swap, dump, archive và log.
-- Source map hoặc debug artifact chứa source code và đường dẫn nội bộ.
-- File cấu hình build/deploy và manifest có thể tiết lộ thông tin hạ tầng.
-- File test, fixture, sample data hoặc tài liệu nội bộ.
+- Dotfiles such as `.env`, `.git`, `.svn`, and tool config files.
+- Backups or old versions such as `.bak`, `.old`, `.orig`, `.save`.
+- Temporary files, swap files, dumps, archives, and logs.
+- Source maps or debug artifacts exposing source code and internal paths.
+- Build/deploy configuration files and manifests revealing infrastructure details.
+- Test files, fixtures, sample data, or internal documentation.
 
-Biện pháp:
+Measures:
 
-- Chỉ publish danh sách artifact được duyệt thay vì copy toàn bộ workspace.
-- Dùng build output riêng và allowlist nội dung được phát hành.
-- Chặn truy cập dotfiles và file nhạy cảm ở web server/CDN.
-- Kiểm tra artifact trước release để phát hiện backup, secret và file debug.
-- Không dựa riêng vào pattern tên file vì file nhạy cảm có thể có tên bình thường.
-- Có bước rà soát nội dung và metadata trong pipeline phát hành.
+- Publish only an approved artifact list rather than copying an entire workspace.
+- Use a dedicated build output directory and an allowlist of releasable content.
+- Block access to dotfiles and sensitive files at the web server/CDN.
+- Scan artifacts prior to release to catch backups, secrets, and debug files.
+- Do not rely solely on filename patterns, as sensitive files may have ordinary names.
+- Include content and metadata review in the release pipeline.
 
-Source map có thể hữu ích cho debug, nhưng cần quyết định rõ có công khai hay không. Nếu công khai, xác minh chúng không chứa secret, dữ liệu nội bộ hoặc source không dự định phát hành.
+Source maps can help debugging, so explicitly decide whether to publish them. If published, verify they contain no secrets, internal data, or source code not intended for release.
 
-## 8. MIME type, content sniffing và trình duyệt
+## 8. MIME types, content sniffing, and browsers
 
-Static server thường trả Content-Type để trình duyệt biết nội dung là HTML, JavaScript, CSS, ảnh, PDF hay loại khác. Nếu MIME type sai hoặc client có thể kiểm soát, trình duyệt có thể diễn giải nội dung theo cách không dự kiến.
+Static servers usually return `Content-Type` so browsers know whether content is HTML, JavaScript, CSS, images, PDFs, or something else. If MIME types are wrong or client-controllable, browsers can interpret content unexpectedly.
 
-### Kiểm soát
+### Controls
 
-- Gán Content-Type theo loại nội dung đã xác định trong build manifest hoặc metadata đáng tin cậy.
-- Không phản chiếu Content-Type do client cung cấp cho file upload.
-- Dùng X-Content-Type-Options: nosniff cho các phản hồi phù hợp.
-- Phục vụ nội dung chủ động do người dùng upload từ origin tách biệt khi cần.
-- Dùng Content-Disposition: attachment cho loại tệp không nên render inline.
-- Cấu hình CSP cho website và trang preview theo nhu cầu.
-- Không render HTML/SVG không tin cậy trong origin có cookie phiên nhạy cảm nếu chưa có cách ly phù hợp.
+- Assign `Content-Type` from content types determined in build manifests or trusted metadata.
+- Never reflect client-supplied `Content-Type` for uploaded files.
+- Include `X-Content-Type-Options: nosniff` on appropriate responses.
+- Serve user-uploaded active content from an isolated origin when needed.
+- Use `Content-Disposition: attachment` for file types that must not render inline.
+- Configure CSP for websites and preview pages as needed.
+- Never render untrusted HTML/SVG inside origins holding sensitive session cookies without proper isolation.
 
-nosniff là một kiểm soát hữu ích nhưng không thay thế xác minh nội dung và authorization. Một file HTML được phục vụ với MIME đúng vẫn có thể thực thi script trong origin của nó. Origin và cookie scope cần được thiết kế để giới hạn tác động.
+`nosniff` is a helpful control, but does not replace content verification and authorization. An HTML file served with the correct MIME type can still execute scripts in its own origin. Design origins and cookie scopes to limit impact.
 
-## 9. Static content và rủi ro XSS
+## 9. Static content and XSS risks
 
-Static file server có thể phục vụ HTML, JavaScript, SVG hoặc tài liệu chứa nội dung chủ động. Nếu attacker có thể đưa nội dung vào vùng public hoặc thay thế artifact, trình duyệt có thể chạy nội dung đó dưới origin đáng tin.
+Static file servers can serve HTML, JavaScript, SVG, or documents containing active content. If an attacker can place content into a public zone or tamper with an artifact, browsers can execute that content under a trusted origin.
 
-Các tình huống:
+Scenarios:
 
-- Upload HTML hoặc SVG được phục vụ inline từ cùng origin ứng dụng.
-- Tệp JavaScript bị thay thế trong bucket hoặc CDN.
-- Build artifact bị sửa trước khi deploy.
-- Một thư mục public cho phép user ghi nội dung.
-- Preview tài liệu dùng origin có session cookie.
-- Static site chứa dữ liệu do người dùng nhập nhưng không được encode khi build.
+- Uploaded HTML or SVG served inline from the same origin as the application.
+- JavaScript files replaced inside a bucket or CDN.
+- Build artifacts modified prior to deployment.
+- Public directories allowing user content writes.
+- Document previews sharing an origin with session cookies.
+- Static sites embedding user-supplied data unescaped at build time.
 
-Biện pháp:
+Measures:
 
-- Tách nội dung do người dùng kiểm soát khỏi origin ứng dụng chính.
-- Không cho user hoặc worker không tin cậy ghi vào thư mục chứa script của ứng dụng.
-- Dùng CSP phù hợp và hạn chế inline script.
-- Dùng content hashing hoặc immutable asset versioning cho static bundle.
-- Bảo vệ pipeline, artifact registry và deployment credentials.
-- Cấu hình cookie với prefix và phạm vi hẹp khi phù hợp để giảm việc cookie bị gửi tới subdomain không tin cậy.
-- Kiểm soát CORS và không cho phép origin không tin cậy đọc nội dung riêng tư.
+- Separate user-controlled content from the main application origin.
+- Prevent untrusted users or workers from writing to directories hosting application scripts.
+- Enforce appropriate CSP and restrict inline scripts.
+- Use content hashing or immutable asset versioning for static bundles.
+- Protect pipelines, artifact registries, and deployment credentials.
+- Configure cookies with prefixes and narrow scope where suitable to reduce transmission to untrusted subdomains.
+- Control CORS and prevent untrusted origins from reading private content.
 
-## 10. Cache, CDN và cache poisoning
+## 10. Caching, CDNs, and cache poisoning
 
-CDN giúp giảm độ trễ và tải origin bằng cách cache nội dung tại edge. Tuy nhiên, nếu cache key, header hoặc quyền origin không được cấu hình đúng, nội dung có thể bị phục vụ sai người dùng hoặc tồn tại sau khi quyền đã thay đổi.
+CDNs reduce latency and origin load by caching content at the edge. However, misconfigured cache keys, headers, or origin permissions can serve content to the wrong user or leave it accessible after permissions change.
 
-### Nội dung public và immutable
+### Public and immutable content
 
-Tài nguyên công khai có version trong tên file hoặc hash nội dung có thể cache lâu:
+Public resources carrying versions or content hashes in filenames can be cached long-term:
 
 ~~~~http
 Cache-Control: public, max-age=31536000, immutable
 ~~~~
 
-Chỉ áp dụng kiểu policy dài hạn khi URL thay đổi theo nội dung hoặc phiên bản và không chứa dữ liệu riêng tư. Nếu nội dung thay đổi mà URL không đổi, cache có thể tiếp tục phục vụ bản cũ.
+Apply long-lived policies only when URLs change with content or version and carry no private data. If content changes without changing the URL, caches may keep serving stale versions.
 
-### Nội dung nhạy cảm
+### Sensitive content
 
-Tệp cá nhân hoặc dữ liệu theo tenant cần cache policy chặt. Có thể dùng private hoặc no-store theo yêu cầu, đồng thời kiểm tra CDN không cache response vượt qua authorization.
+Personal files or tenant-scoped data require strict cache policies. Use `private` or `no-store` as needed, and verify CDNs do not cache responses bypassing authorization.
 
-### Cache key và header
+### Cache keys and headers
 
-- Xác định Host, path, query và header nào ảnh hưởng nội dung.
-- Tránh cache theo header do client kiểm soát nếu không cần.
-- Cấu hình Vary khi response thực sự khác theo request header.
-- Không bỏ qua query parameter có ý nghĩa bảo mật hoặc phiên bản.
-- Không cache response lỗi authorization như thể là nội dung public.
-- Kiểm tra cache key giữa CDN và origin có cùng cách chuẩn hóa URL không.
-- Có quy trình purge/invalidation khi nội dung bị thu hồi hoặc thay thế.
+- Identify which `Host`, path, query, and header fields affect response content.
+- Avoid caching based on client-controlled headers unnecessarily.
+- Configure `Vary` when responses genuinely differ by request headers.
+- Do not ignore query parameters that carry security or versioning significance.
+- Never cache authorization error responses as public content.
+- Verify CDN and origin use identical URL normalization for cache keys.
+- Maintain purge/invalidation workflows when content is revoked or replaced.
 
-Cache poisoning không chỉ là một header sai. Cần xác định cache lưu response nào, cache key được tính ra sao và response có thể được phục vụ cho request khác hay không.
+Cache poisoning is not just one wrong header. Determine which responses caches store, how cache keys are computed, and whether a cached response can be served to another request.
 
-## 11. Origin access và bảo vệ CDN
+## 11. Origin access and CDN protection
 
-Nếu CDN là lớp public duy nhất, origin không nên cho phép mọi client truy cập trực tiếp và bỏ qua policy ở edge.
+If a CDN is the sole public layer, the origin must not accept direct connections from arbitrary clients bypassing edge policies.
 
-Biện pháp:
+Measures:
 
-- Hạn chế origin chỉ nhận kết nối từ CDN hoặc proxy được xác định khi nền tảng hỗ trợ.
-- Dùng origin access identity/control hoặc cơ chế xác thực giữa CDN và origin.
-- Không công khai bucket/object storage nếu CDN được kỳ vọng là đường truy cập duy nhất.
-- Bảo vệ origin hostname và quản trị cấu hình CDN.
-- Đồng bộ TLS, host routing và cache policy giữa edge và origin.
-- Kiểm tra đường truy cập IPv4/IPv6 và endpoint thay thế.
-- Có quy trình thu hồi origin credential và signed URL khi nghi ngờ bị lộ.
+- Restrict the origin to accept connections only from defined CDNs or proxies where supported.
+- Use origin access identity/control or authentication between CDN and origin.
+- Never leave buckets/object storage public if the CDN is expected to be the sole entry path.
+- Protect origin hostnames and CDN configuration management.
+- Align TLS, host routing, and cache policies between edge and origin.
+- Audit IPv4/IPv6 paths and alternative endpoints.
+- Maintain procedures to rotate origin credentials and signed URLs upon suspected compromise.
 
-Không nên xem IP range của CDN là cơ chế xác thực duy nhất nếu nền tảng hỗ trợ origin authentication mạnh hơn. Danh sách IP có thể thay đổi và cần được cập nhật theo quy trình của nhà cung cấp.
+Do not rely on CDN IP ranges as the sole authentication control if stronger origin authentication is supported. IP lists can change and must follow provider update processes.
 
-## 12. Public và private object
+## 12. Public and private objects
 
-Object storage có thể phục vụ static content trực tiếp hoặc qua CDN. Quyền truy cập có thể đến từ bucket policy, object ACL, identity policy, signed URL hoặc origin access.
+Object storage can serve static content directly or via CDN. Access rights can stem from bucket policies, object ACLs, identity policies, signed URLs, or origin access.
 
-### Public object
+### Public objects
 
-Chỉ dùng cho nội dung đã được duyệt công khai. Kiểm tra:
+Use only for content cleared for public release. Check:
 
-- Bucket/container có public listing không?
-- Có prefix nào chứa file không được phát hành không?
-- Object mới upload có tự động public không?
-- Version cũ hoặc object bị xóa có còn truy cập qua URL khác không?
-- CDN có cache nội dung đã thu hồi không?
+- Does the bucket/container allow public listing?
+- Do any prefixes hold unreleased files?
+- Do newly uploaded objects become public automatically?
+- Are older versions or deleted objects still accessible via alternate URLs?
+- Does the CDN cache revoked content?
 
-### Private object
+### Private objects
 
-Với tài liệu riêng tư:
+For private documents:
 
-- Không bật public access mặc định.
-- Kiểm tra danh tính và quyền trước khi cấp link.
-- Dùng signed URL có thời hạn và object scope hẹp nếu cần.
-- Không ghi URL đầy đủ vào log hoặc ticket.
-- Thu hồi quyền và invalidation khi tài liệu bị xóa hoặc thay đổi classification.
-- Kiểm tra thumbnail, preview và derivative object có cùng mức bảo vệ.
+- Disable public access by default.
+- Verify identity and permissions before issuing links.
+- Use signed URLs with short lifetimes and narrow object scope when needed.
+- Never log full URLs in logs or tickets.
+- Revoke access and invalidate caches when documents are deleted or reclassified.
+- Verify thumbnails, previews, and derivative objects share equal protection.
 
-Object key khó đoán không thay thế authorization. Một link được chia sẻ có thể trở thành bearer credential trong thời hạn hiệu lực.
+Unguessable object keys do not replace authorization. A shared link acts as a bearer credential for its validity period.
 
-## 13. HTTP method, range request và giới hạn tài nguyên
+## 13. HTTP methods, range requests, and resource limits
 
-Static server thường cần GET và HEAD. Các method khác nên được bật khi có yêu cầu cụ thể và có kiểm soát.
+Static servers normally need `GET` and `HEAD`. Other methods should be enabled only when specifically required and controlled.
 
 ### Method policy
 
-- Chỉ cho phép method cần thiết cho nội dung được phục vụ.
-- Không bật PUT, POST hoặc DELETE trên static root nếu không có chức năng upload/quản trị riêng.
-- Từ chối method không hỗ trợ bằng response nhất quán.
-- Xác minh proxy và origin không áp dụng method policy khác nhau.
-- Không để WebDAV hoặc tính năng quản lý file mở ngoài phạm vi.
+- Allow only methods needed for the served content.
+- Never enable `PUT`, `POST`, or `DELETE` on static roots unless dedicated upload/admin functions exist.
+- Reject unsupported methods with consistent responses.
+- Verify proxies and origins do not enforce conflicting method policies.
+- Do not leave WebDAV or file-management features exposed out of scope.
 
-### Range request
+### Range requests
 
-Range request cho phép client tải một phần nội dung, hữu ích với media và file lớn. Cần xem xét:
+Range requests let clients fetch partial content, useful for media and large files. Review:
 
-- Số lượng range được phép trong một request.
-- Tổng byte được trả và kích thước mỗi phần.
-- Hành vi với range chồng lấn hoặc không hợp lệ.
-- CPU và memory khi tạo multipart response.
-- Cache behavior cho response 206.
-- Rate limit và concurrency đối với file lớn.
+- Number of ranges allowed per request.
+- Total bytes returned and size per part.
+- Behavior on overlapping or invalid ranges.
+- CPU and memory cost when building multipart responses.
+- Cache behavior for `206` responses.
+- Rate limits and concurrency for large files.
 
-Không nhất thiết phải tắt Range cho mọi server. Hãy giới hạn và kiểm thử theo loại nội dung, năng lực origin và yêu cầu client.
+You do not necessarily need to disable `Range` on every server. Bound and test it against content types, origin capacity, and client requirements.
 
 ### Compression
 
-Nén nội dung có thể giảm băng thông nhưng cần cấu hình theo loại file. Tránh nén lại nội dung đã nén như JPEG hoặc ZIP nếu không có lợi. Với response chứa dữ liệu bí mật và dữ liệu do attacker kiểm soát, đánh giá nguy cơ side-channel liên quan compression theo ngữ cảnh ứng dụng.
+Content compression saves bandwidth but must be configured by file type. Avoid re-compressing already compressed files like JPEG or ZIP without benefit. For responses mixing secret data and attacker-controlled data, evaluate compression side-channel risks in context.
 
-## 14. TLS, security header và thông tin server
+## 14. TLS, security headers, and server information
 
-Static file server vẫn cần bảo vệ kênh truyền và response header.
+Static file servers still require transport and response header protection.
 
-Các kiểm soát:
+Controls:
 
-- Chỉ phục vụ nội dung nhạy cảm qua HTTPS.
-- Dùng TLS configuration và certificate lifecycle được quản lý.
-- Chuyển hướng HTTP sang HTTPS theo policy, tránh tạo redirect từ Host không tin cậy.
-- Cấu hình HSTS khi phù hợp với toàn bộ domain/subdomain scope.
-- Dùng X-Content-Type-Options: nosniff cho response thích hợp.
-- Dùng CSP, Referrer-Policy và Permissions-Policy theo chức năng website.
-- Tránh tiết lộ version server hoặc framework không cần thiết.
-- Cấu hình error page không để lộ filesystem path hoặc cấu hình nội bộ.
+- Serve sensitive content exclusively over HTTPS.
+- Maintain managed TLS configurations and certificate lifecycles.
+- Redirect HTTP to HTTPS per policy without forming redirects from untrusted `Host` headers.
+- Configure HSTS where appropriate for the full domain/subdomain scope.
+- Set `X-Content-Type-Options: nosniff` on suitable responses.
+- Apply CSP, `Referrer-Policy`, and `Permissions-Policy` per website functionality.
+- Avoid unnecessarily leaking server or framework versions.
+- Configure error pages not to leak filesystem paths or internal configuration.
 
-Security header cần được đặt nhất quán ở lớp có thẩm quyền. Nếu CDN và origin cùng ghi một header, xác định rõ lớp nào chịu trách nhiệm và tránh giá trị xung đột.
+Security headers must be applied consistently at the authoritative layer. If both CDN and origin set a header, define which layer owns it and prevent conflicting values.
 
-## 15. Quyền filesystem và quy trình deploy
+## 15. Filesystem permissions and deployment workflows
 
-Static server chỉ cần đọc file để phục vụ. Nếu process runtime có quyền ghi, một lỗ hổng khác trong web server hoặc ứng dụng có thể biến thành khả năng thay đổi nội dung public.
+Static servers only need read access to serve files. If the runtime process holds write rights, another flaw in the web server or application could allow modifying public content.
 
-Nguyên tắc:
+Principles:
 
-- Runtime user chỉ có quyền đọc vùng static cần thiết.
-- Deployment identity có quyền ghi đúng release directory hoặc bucket prefix.
-- Không dùng chung credential deploy và credential phục vụ nội dung.
-- Không cho web process sửa executable/script asset.
-- Dùng release artifact bất biến hoặc versioned deployment khi phù hợp.
-- Kiểm tra owner/group/mode và ACL sau deploy.
-- Không để upload user ghi vào asset directory.
-- Tách build workspace khỏi document root.
-- Ghi audit cho thay đổi file và policy.
+- Runtime users have read-only access to required static zones.
+- Deployment identities have write access strictly to the target release directory or bucket prefix.
+- Do not share deployment credentials with content-serving credentials.
+- Prevent web processes from modifying executable/script assets.
+- Use immutable release artifacts or versioned deployments where appropriate.
+- Verify owner/group/mode and ACLs post-deploy.
+- Prevent upload users from writing into asset directories.
+- Separate build workspaces from the document root.
+- Audit file and policy changes.
 
-### Release directory bất biến
+### Immutable release directories
 
-Một mô hình phổ biến là build artifact trong pipeline, kiểm tra nội dung rồi triển khai vào thư mục release riêng. Web server chỉ đọc release đã được phê duyệt. Chuyển phiên bản có thể thông qua symlink hoặc cấu hình routing, nhưng target phải nằm trong tập release hợp lệ và không thể bị user không tin cậy thay đổi.
+A common pattern is building artifacts in a pipeline, inspecting contents, and deploying into a dedicated release directory. The web server reads only approved releases. Version switching can use symlinks or routing config, provided targets stay within valid releases and cannot be altered by untrusted users.
 
-## 16. Dotfiles, artifact và secret scanning trước phát hành
+## 16. Dotfiles, artifacts, and pre-release secret scanning
 
-Pipeline phát hành nên kiểm tra nội dung sẽ được phục vụ công khai, không chỉ kiểm tra mã nguồn.
+Release pipelines must inspect content slated for public serving, not just source code.
 
-Danh sách kiểm tra có thể gồm:
+Checklist items can include:
 
-- Không có .env, private key, token, credential hoặc file cấu hình nội bộ.
-- Không có backup, log, database dump, file tạm hoặc source control metadata.
-- Không có test fixture chứa dữ liệu thật.
-- Không có source map hoặc debug artifact ngoài policy.
-- Không có thư mục private hoặc upload bị copy vào public root.
-- Không có symlink ngoài release root.
-- Không có file executable hoặc script không được duyệt.
-- Không có metadata nhạy cảm trong ảnh, PDF hoặc tài liệu public.
-- Manifest phát hành chỉ chứa file đã được duyệt.
+- No `.env`, private keys, tokens, credentials, or internal config files.
+- No backups, logs, database dumps, temporary files, or source control metadata.
+- No test fixtures containing real data.
+- No out-of-policy source maps or debug artifacts.
+- No private or upload directories copied into public root.
+- No symlinks escaping the release root.
+- No unapproved executables or scripts.
+- No sensitive metadata inside public images, PDFs, or documents.
+- Release manifest lists only approved files.
 
-Secret scanning có thể phát hiện một số credential nhưng không thay thế review artifact. Một file chứa dữ liệu nhạy cảm có thể không có chuỗi giống secret và vẫn cần được giữ private.
+Secret scanning catches some credentials, yet does not replace artifact review. A file containing sensitive data may lack secret-like strings and still need to remain private.
 
-## 17. Logging, monitoring và phát hiện thay đổi
+## 17. Logging, monitoring, and change detection
 
-Static server nên ghi nhận request và thay đổi cấu hình đủ để điều tra, nhưng tránh log dữ liệu nhạy cảm hoặc signed URL.
+Static servers should record sufficient request and config-change data for investigations while avoiding logging sensitive data or signed URLs.
 
-Các trường log hữu ích:
+Useful log fields:
 
-- Timestamp, request ID và edge/origin identifier.
-- Host, method, path đã chuẩn hóa và status code.
-- Object/file ID nội bộ nếu có.
-- Cache status, age, upstream status và byte count.
-- Source identity hoặc access decision nếu endpoint có xác thực.
-- User agent và nguồn mạng theo policy.
-- TLS/protocol version khi cần cho điều tra.
-- Release/version hoặc deployment ID.
-- Thay đổi document root, bucket policy, CDN config và file permissions.
+- Timestamp, request ID, and edge/origin identifier.
+- Host, method, normalized path, and status code.
+- Internal object/file ID if applicable.
+- Cache status, age, upstream status, and byte count.
+- Source identity or access decision if the endpoint is authenticated.
+- User agent and network source per policy.
+- TLS/protocol version when needed for investigation.
+- Release/version or deployment ID.
+- Changes to document root, bucket policy, CDN config, and file permissions.
 
-Không ghi token, cookie, signed URL đầy đủ hoặc query chứa bí mật. Có thể che query và chỉ giữ những tham số cần thiết cho vận hành.
+Never log tokens, cookies, full signed URLs, or queries holding secrets. Redact query strings, retaining only operationally required parameters.
 
-### Cảnh báo
+### Alerts
 
-- Truy cập tăng đột biến vào dotfiles, backup hoặc đường dẫn không tồn tại.
-- Nhiều request bị từ chối do path normalization hoặc method policy.
-- Thay đổi file trong document root ngoài deployment window.
-- Object public mới được tạo hoặc bucket policy bị nới lỏng.
-- Origin nhận request trực tiếp ngoài CDN path dự kiến.
-- Tỷ lệ 403/404/5xx hoặc byte transfer tăng bất thường.
-- Cache phục vụ nội dung đã bị thu hồi.
-- File checksum thay đổi ngoài release đã phê duyệt.
-- Directory listing được bật ngoài policy.
+- Spikes in accesses to dotfiles, backups, or nonexistent paths.
+- Frequent rejections triggered by path normalization or method policies.
+- Files modified inside document root outside deployment windows.
+- New public objects created or bucket policies relaxed.
+- Origins receiving direct requests outside the expected CDN path.
+- Unusual spikes in `403`/`404`/`5xx` rates or byte transfers.
+- Caches serving revoked content.
+- File checksum changes outside approved releases.
+- Directory listing enabled against policy.
 
-## 18. Inventory cho static file server
+## 18. Inventory for static file servers
 
-Mỗi static serving surface nên có bản ghi mô tả cả đường dẫn, nguồn nội dung và policy.
+Each static serving surface should have a record describing paths, content sources, and policies.
 
-| Trường | Nội dung cần ghi |
+| Field | Content to Record |
 |---|---|
-| Surface ID | Mã định danh |
-| Service/host | Ứng dụng, hostname và môi trường |
-| URL prefix | Path hoặc route được phục vụ |
-| Server/CDN | Web server, proxy, static host hoặc CDN |
-| Origin mapping | Document root, mount, bucket và object prefix |
-| Content class | Public asset, document, media, package hoặc private file |
-| Access policy | Public, authenticated, signed URL hoặc role-based |
-| Methods | GET, HEAD và method được cho phép |
-| MIME policy | Content-Type, nosniff và disposition |
-| Cache policy | Cache-Control, Vary, key, TTL và purge |
-| Path controls | Canonicalization, symlink, directory listing và deny rules |
-| Runtime permissions | OS user, filesystem ACL và storage IAM |
-| Deployment source | Pipeline, artifact registry và deploy identity |
-| TLS/security headers | Certificate, HSTS, CSP và response policy |
-| Monitoring | Access log, change log, checksum và alert |
-| Owner/evidence | Nhóm sở hữu, cấu hình và thời điểm xác minh |
+| Surface ID | Identifier |
+| Service/host | Application, hostname, and environment |
+| URL prefix | Path or route served |
+| Server/CDN | Web server, proxy, static host, or CDN |
+| Origin mapping | Document root, mount, bucket, and object prefix |
+| Content class | Public asset, document, media, package, or private file |
+| Access policy | Public, authenticated, signed URL, or role-based |
+| Methods | `GET`, `HEAD`, and permitted methods |
+| MIME policy | `Content-Type`, `nosniff`, and disposition |
+| Cache policy | `Cache-Control`, `Vary`, key, TTL, and purge |
+| Path controls | Canonicalization, symlinks, directory listing, and deny rules |
+| Runtime permissions | OS user, filesystem ACL, and storage IAM |
+| Deployment source | Pipeline, artifact registry, and deploy identity |
+| TLS/security headers | Certificate, HSTS, CSP, and response policy |
+| Monitoring | Access logs, change logs, checksums, and alerts |
+| Owner/evidence | Owning team, configuration, and verification timestamp |
 
-### Nguồn khám phá
+### Discovery sources
 
-- Web server và reverse proxy configuration.
-- CDN distribution, origin và cache policy.
-- Object storage bucket/container policy.
-- Container image, volume mount và runtime user.
-- Deployment pipeline và release manifest.
-- Filesystem permission, ACL và symlink inventory.
-- DNS, certificate và hostname catalog.
-- Access log, flow log và storage audit event.
+- Web server and reverse proxy configurations.
+- CDN distributions, origins, and cache policies.
+- Object storage bucket/container policies.
+- Container images, volume mounts, and runtime users.
+- Deployment pipelines and release manifests.
+- Filesystem permissions, ACLs, and symlink inventories.
+- DNS, certificate, and hostname catalogs.
+- Access logs, flow logs, and storage audit events.
 
-Kết hợp cấu hình khai báo với quan sát runtime. Một route có thể được cấu hình nhưng không hoạt động; một bucket có thể đang public dù catalog ghi private; một file có thể tồn tại trong document root nhưng không nằm trong release manifest.
+Combine declarative configurations with runtime observation. A route may be configured yet inactive; a bucket may be public despite a catalog listing it private; a file may exist in the document root without appearing in the release manifest.
 
-## 19. Kiểm thử static file server có kiểm soát
+## 19. Controlled static file server testing
 
-Kiểm thử chỉ thực hiện trên hostname, origin, bucket, môi trường và tài khoản đã được phê duyệt. Ưu tiên kiểm tra cấu hình và staging; không thử truy cập tệp riêng tư hoặc tạo tải lớn trên dịch vụ production ngoài phạm vi.
+Testing must only target approved hostnames, origins, buckets, environments, and accounts. Prefer configuration inspection and staging; never try to access private files or generate heavy load on out-of-scope production services.
 
-Các bước xác minh:
+Verification steps:
 
-1. Đối chiếu hostname, URL prefix và document root/origin mapping với inventory.
-2. Xác minh chỉ thư mục hoặc object prefix được duyệt mới được phục vụ.
-3. Kiểm tra directory listing và default index theo policy.
-4. Kiểm tra dotfiles, backup, log và artifact không được phát hành không thể truy cập.
-5. Xác minh path normalization nhất quán ở CDN, proxy và origin.
-6. Kiểm tra symlink, junction và mount không dẫn ra ngoài root cho phép.
-7. Xác minh method policy và Range request limits.
-8. Kiểm tra Content-Type, nosniff, Content-Disposition và origin isolation.
-9. Xác minh cache key, TTL, Vary và purge cho public/private content.
-10. Kiểm tra origin không thể bị truy cập trực tiếp ngoài policy CDN.
-11. Đối chiếu quyền runtime chỉ đọc và quyền deploy tách biệt.
-12. Kiểm tra log, alert, checksum và quy trình rollback.
+1. Cross-check hostnames, URL prefixes, and document root/origin mappings against the inventory.
+2. Verify only approved directories or object prefixes are served.
+3. Check directory listing and default index behavior against policy.
+4. Confirm dotfiles, backups, logs, and unreleased artifacts are unreachable.
+5. Verify path normalization behaves consistently across CDN, proxy, and origin.
+6. Confirm symlinks, junctions, and mounts do not lead outside permitted root.
+7. Verify method policies and `Range` request limits.
+8. Check `Content-Type`, `nosniff`, `Content-Disposition`, and origin isolation.
+9. Verify cache keys, TTL, `Vary`, and purging for public/private content.
+10. Verify origins cannot be reached directly bypassing CDN policies.
+11. Confirm runtime permissions are read-only and separate from deployment permissions.
+12. Check logs, alerts, checksums, and rollback workflows.
 
-### Tiêu chí hoàn tất
+### Completion criteria
 
-- Mỗi host/prefix có owner và content classification.
-- Document root chỉ chứa nội dung được duyệt.
-- Path mapping và canonicalization được xác minh.
-- Directory listing và file nhạy cảm bị chặn theo policy.
-- Symlink/mount không mở rộng phạm vi đọc ngoài ý muốn.
-- Public/private content có authorization và cache policy phù hợp.
-- Runtime chỉ có quyền đọc; deploy có quyền ghi giới hạn.
-- CDN và origin có access policy nhất quán.
-- Thay đổi nội dung và cấu hình có audit trail.
+- Every host/prefix has an owner and content classification.
+- Document roots hold only approved content.
+- Path mappings and canonicalization are verified.
+- Directory listing and sensitive files are blocked per policy.
+- Symlinks/mounts do not expand read scope unintentionally.
+- Public/private content enforces proper authorization and cache policies.
+- Runtime holds read-only access; deployment holds scoped write access.
+- CDN and origin enforce consistent access policies.
+- Content and configuration changes have an audit trail.
 
-## 20. Lỗi thiết kế thường gặp
+## 20. Common design mistakes
 
-| Lỗi | Rủi ro | Biện pháp |
+| Mistake | Risk | Remediation |
 |---|---|---|
-| Document root trỏ vào toàn bộ project | Lộ config, source, log hoặc backup | Tách thư mục public chuyên biệt |
-| Directory listing bật mặc định | Lộ tên và cấu trúc file | Tắt listing và chỉ publish artifact cần thiết |
-| Path mapping kiểm tra bằng prefix chuỗi | Có thể resolve ra ngoài root | Canonical path resolution và kiểm tra boundary |
-| Theo symlink không giới hạn | Phục vụ file ngoài document root | Kiểm tra target và giới hạn symlink |
-| User upload vào asset directory | Nội dung chủ động có thể chạy cùng origin | Tách storage/origin và quyền ghi |
-| Public bucket chứa cả tệp riêng tư | Rò rỉ dữ liệu | Tách bucket/prefix và access policy |
-| CDN cache response riêng tư | Dữ liệu có thể phục vụ sai người dùng | Cache policy private/no-store và key đúng |
-| Origin truy cập trực tiếp được | Bỏ qua CDN policy và logging | Origin access control |
-| MIME type lấy từ client | Trình duyệt diễn giải sai nội dung | MIME dựa trên nội dung đáng tin và nosniff |
-| Web server runtime có quyền ghi | Lỗi runtime có thể sửa nội dung public | Tách read-only runtime và deploy identity |
-| Release chứa file backup hoặc secret | Lộ thông tin nội bộ | Artifact allowlist và secret/content scan |
-| Không purge cache khi thu hồi | Nội dung cũ vẫn tồn tại ở edge | Invalidation và kiểm tra cache expiry |
+| Document root pointing to entire project | Exposes configs, source, logs, or backups | Isolate a dedicated `public` directory |
+| Directory listing enabled by default | Exposes filenames and structure | Disable listing and publish only needed artifacts |
+| Path mappings validated via string prefix | Can resolve outside root | Canonical path resolution and boundary checks |
+| Following symlinks unrestricted | Serves files outside document root | Validate targets and restrict symlinks |
+| User uploads placed in asset directory | Active content runs same-origin | Separate storage/origin and write rights |
+| Public bucket holding private files too | Data leakage | Separate buckets/prefixes and access policies |
+| CDN caching private responses | Data served to wrong users | `private`/`no-store` cache policy and proper keys |
+| Origin directly reachable | Bypasses CDN policies and logging | Origin access control |
+| MIME type taken from client | Browsers misinterpret content | Trusted content-based MIME and `nosniff` |
+| Web server runtime holding write rights | Runtime flaws can tamper with public content | Separate read-only runtime and deploy identities |
+| Releases containing backups or secrets | Exposes internal data | Artifact allowlists and secret/content scanning |
+| Skipping cache purge on revocation | Old content persists at the edge | Invalidation and cache expiry checks |
 
-## 21. Ưu tiên giảm rủi ro
+## 21. Prioritizing risk reduction
 
-Ưu tiên theo độ nhạy cảm của nội dung, khả năng truy cập, quyền ghi, vị trí origin và phạm vi cache.
+Prioritize based on content sensitivity, accessibility, write permissions, origin placement, and cache scope.
 
-| Tình huống | Tác động tiềm tàng | Ưu tiên |
+| Scenario | Potential Impact | Priority |
 |---|---|---|
-| Document root chứa cấu hình hoặc backup | Lộ secret, source hoặc dữ liệu vận hành | Cao |
-| Bucket public có object riêng tư | Rò rỉ dữ liệu hàng loạt | Cao |
-| Upload user được phục vụ cùng origin với ứng dụng | Stored XSS hoặc nội dung chủ động | Cao |
-| Origin có thể truy cập trực tiếp và bỏ qua CDN | Bỏ qua access policy và giám sát | Cao |
-| Runtime web server có quyền ghi asset | Thay đổi nội dung public khi bị xâm nhập | Cao |
-| Cache dùng chung cho nội dung theo user | Rò rỉ giữa người dùng/tenant | Cao |
-| Directory listing bật ở thư mục chứa artifact | Lộ cấu trúc và file không dự kiến | Trung bình đến cao |
-| Cache dài cho asset có version/hash | Có thể phù hợp nếu nội dung public và immutable | Theo dõi |
+| Document root contains configs or backups | Exposure of secrets, source, or operational data | High |
+| Public bucket contains private objects | Mass data leakage | High |
+| User uploads served same-origin with app | Stored XSS or active content | High |
+| Origin directly accessible bypassing CDN | Bypasses access policies and monitoring | High |
+| Web server runtime has write access to assets | Tampering with public content if compromised | High |
+| Shared cache serving user-specific content | Cross-user/tenant leakage | High |
+| Directory listing enabled in artifact directory | Exposes structure and unexpected files | Medium to High |
+| Long cache for versioned/hashed assets | Acceptable if content is public and immutable | Monitor |
 
-Không xếp hạng chỉ theo việc file server có public hay không. Một static server công khai có thể được thiết kế an toàn nếu chỉ phục vụ artifact đã duyệt; một endpoint nội bộ có thể rủi ro cao nếu phục vụ dữ liệu nhạy cảm mà thiếu authorization.
+Do not rank solely on whether a file server is public. A public static server can be safely designed when serving only approved artifacts; an internal endpoint can be high-risk if serving sensitive data without authorization.
 
-## 22. Quản lý vòng đời và thay đổi
+## 22. Lifecycle and change management
 
-Static file server thay đổi khi thêm hostname, chuyển CDN, đổi document root, cập nhật web server, thay bucket policy hoặc triển khai release mới.
+Static file servers change when adding hostnames, switching CDNs, altering document roots, updating web servers, modifying bucket policies, or deploying new releases.
 
-| Giai đoạn | Việc cần làm |
+| Phase | Activities |
 |---|---|
-| Thiết kế | Phân loại nội dung, xác định host/prefix, origin và access policy |
-| Review | Kiểm tra root, path mapping, MIME, cache, symlink và quyền |
-| Phát hành | Build artifact allowlist, scan nội dung và deploy bằng identity giới hạn |
-| Vận hành | Theo dõi request, cache, thay đổi file và storage policy |
-| Thay đổi | Đánh giá route, hostname, header, origin và cache key |
-| Thu hồi | Gỡ nội dung, purge cache, thu hồi URL và xác minh bản sao |
+| Design | Classify content, define hosts/prefixes, origins, and access policies |
+| Review | Inspect root, path mappings, MIME, caching, symlinks, and permissions |
+| Release | Build artifact allowlists, scan content, and deploy via scoped identity |
+| Operations | Monitor requests, caching, file changes, and storage policies |
+| Change | Evaluate routes, hostnames, headers, origins, and cache keys |
+| Decommission | Remove content, purge caches, revoke URLs, and verify copies |
 
-Mỗi ngoại lệ như bật directory listing, public object hoặc cho phép method bổ sung cần có owner, lý do, phạm vi và thời hạn. Không để cấu hình debug hoặc origin tạm tồn tại sau khi hoàn tất điều tra.
+Every exception—such as enabling directory listing, public objects, or extra methods—requires an owner, justification, scope, and expiration. Do not leave debug configs or temporary origins active after investigations end.
 
-## 23. Ví dụ áp dụng: static asset và tài liệu public
+## 23. Applied example: static assets and public docs
 
-Một cổng thông tin doanh nghiệp phục vụ JavaScript, CSS, logo và tài liệu hướng dẫn từ CDN. Origin là object storage; ứng dụng cũng lưu hợp đồng và hóa đơn của khách hàng trong cùng tài khoản cloud.
+An enterprise portal serves JavaScript, CSS, logos, and user guides from a CDN. The origin is object storage; the application also stores customer contracts and invoices in the same cloud account.
 
-Rà soát ban đầu cho thấy public asset và tài liệu riêng tư dùng chung một bucket với prefix khác nhau. Bucket policy cho phép đọc rộng, CDN cache theo path nhưng một số response thay đổi theo header. Nhóm thiết kế lại:
+Initial review revealed public assets and private documents shared one bucket under different prefixes. Bucket policy allowed broad reads, and the CDN cached by path even though certain responses varied by header. The team redesigned the setup:
 
-| Thành phần | Thiết kế | Kiểm soát |
+| Component | Design | Controls |
 |---|---|---|
-| Public asset | Bucket/prefix riêng chỉ chứa release artifact | Public read có giới hạn, versioned key và immutable cache |
-| Private document | Storage riêng, không public | Authorization qua API hoặc signed URL ngắn hạn |
-| CDN | Chỉ lấy public asset từ origin được phép | Origin access control và cache key rõ |
-| Build pipeline | Tạo artifact từ release manifest | Secret scan, file allowlist và approval |
-| Web runtime | Không ghi vào asset storage | Read-only access |
-| Download API | Cấp quyền theo user/tenant | Object-level authorization và audit |
+| Public assets | Separate bucket/prefix holding only release artifacts | Scoped public read, versioned keys, and immutable caching |
+| Private documents | Separate non-public storage | Authorization via API or short-lived signed URLs |
+| CDN | Fetches public assets only from allowed origin | Origin access control and explicit cache keys |
+| Build pipeline | Builds artifacts from release manifest | Secret scanning, file allowlist, and approval |
+| Web runtime | Does not write to asset storage | Read-only access |
+| Download API | Grants access per user/tenant | Object-level authorization and auditing |
 
-Nhóm tách document root khỏi source repository, tắt directory listing, loại bỏ file backup và source map ngoài policy. Họ cấu hình Content-Type theo manifest, thêm nosniff và phục vụ nội dung upload từ origin riêng. Với private document, CDN không cache response theo user; signed URL có thời hạn và scope object cụ thể.
+The team separated the document root from the source repository, disabled directory listing, and stripped out-of-policy backups and source maps. They set `Content-Type` from the manifest, added `nosniff`, and served uploaded content from a dedicated origin. For private documents, the CDN does not cache user-scoped responses; signed URLs enforce short lifetimes and single-object scope.
 
-Kiểm thử staging xác minh public asset vẫn tải được, tài liệu private không truy cập anonymous, origin không bỏ qua CDN policy, cache không chia sẻ response theo user và runtime không thể sửa release. Khi một asset bị thu hồi, pipeline purge cache và xác minh edge không còn phục vụ bản cũ ngoài thời hạn đã định.
+Staging tests verified public assets remain downloadable, private documents deny anonymous access, the origin cannot bypass CDN policies, caches do not share user responses, and runtime cannot alter releases. When an asset is revoked, the pipeline purges the cache and verifies the edge stops serving stale copies beyond policy limits.
 
-Ví dụ cho thấy phân tách public/private nên được thực hiện ở storage, identity, origin và cache. Chỉ dùng hai URL prefix trong cùng một bucket public không tạo ra ranh giới bảo mật đáng tin cậy.
+This example demonstrates that public/private separation must span storage, identity, origins, and caching. Using two URL prefixes inside one public bucket does not establish a trustworthy security boundary.
 
-## 24. Danh sách tự kiểm tra
+## 24. Self-check list
 
-Trước khi coi static file server đã được quản lý, hãy kiểm tra:
+Before considering static file servers managed, verify:
 
-1. Đã kiểm kê hostname, URL prefix, server, CDN và origin chưa?
-2. Document root hoặc object prefix chỉ chứa nội dung được duyệt chưa?
-3. Tệp riêng tư có được tách khỏi vùng public và kiểm tra quyền không?
-4. Path normalization và canonicalization có nhất quán giữa edge và origin không?
-5. Symlink, junction và mount point có bị giới hạn trong root cho phép không?
-6. Directory listing và default index có đúng policy không?
-7. Dotfiles, backup, log, dump, secret và debug artifact có bị loại khỏi release không?
-8. MIME type có dựa trên metadata đáng tin cậy và có nosniff phù hợp không?
-9. HTML/SVG/upload content có được cách ly origin hoặc phục vụ dưới dạng attachment khi cần không?
-10. Cache key, Vary, TTL và purge có phân biệt public/private content không?
-11. Origin có bị giới hạn truy cập để không bỏ qua CDN policy không?
-12. HTTP method, Range request và compression có giới hạn phù hợp không?
-13. Runtime user có quyền read-only và deployment identity có scope ghi hẹp không?
-14. TLS, certificate, security header và error page có được quản lý không?
-15. Log, alert, checksum và thay đổi file/config có thể truy nguyên không?
+1. Have hostnames, URL prefixes, servers, CDNs, and origins been inventoried?
+2. Do document roots or object prefixes contain only approved content?
+3. Are private files separated from public zones with permission checks enforced?
+4. Are path normalization and canonicalization consistent between edge and origin?
+5. Are symlinks, junctions, and mount points confined within permitted roots?
+6. Do directory listing and default index behavior comply with policy?
+7. Are dotfiles, backups, logs, dumps, secrets, and debug artifacts excluded from releases?
+8. Are MIME types derived from trusted metadata with `nosniff` applied appropriately?
+9. Are HTML/SVG/upload contents origin-isolated or served as attachments when required?
+10. Do cache keys, `Vary`, TTL, and purging distinguish public vs. private content?
+11. Is origin access restricted so CDN policies cannot be bypassed?
+12. Are HTTP methods, `Range` requests, and compression appropriately bounded?
+13. Does the runtime user hold read-only access while deployment identities hold narrow write scope?
+14. Are TLS, certificates, security headers, and error pages managed?
+15. Are logs, alerts, checksums, and file/config changes traceable?
 
-Nếu chưa thể trả lời, hãy ghi rõ host, URL prefix, root/origin, loại nội dung, quyền và người chịu trách nhiệm xác minh. Một static file server được quản lý tốt phải chứng minh chỉ nội dung được phép mới có thể được phục vụ, đường dẫn không thoát khỏi vùng đã định, cache không làm lộ dữ liệu và chỉ pipeline được phê duyệt mới có thể thay đổi artifact public.
+If any answer is missing, document the host, URL prefix, root/origin, content type, permissions, and accountable verifier. A well-managed static file server must prove only permitted content is served, paths cannot escape designated zones, caches cannot leak data, and only approved pipelines can modify public artifacts.

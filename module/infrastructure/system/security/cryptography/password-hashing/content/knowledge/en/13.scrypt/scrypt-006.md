@@ -1,94 +1,94 @@
-# Benchmark scrypt: đo chi phí CPU, bộ nhớ và độ trễ xác minh mật khẩu
+# Benchmarking scrypt: Measuring CPU Cost, Memory, and Verification Latency
 
-> **Chương:** scrypt
+> **Chapter:** scrypt
 >
-> **Học phần:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, so sánh Argon2id, bcrypt, scrypt và PBKDF2; thực hành salt, điều chỉnh chi phí, nâng cấp hash và bảo vệ luồng đăng nhập.
+> **Module:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — securely storing and verifying passwords against offline guessing threats, distinguishing password hashing from general encryption, comparing Argon2id, bcrypt, scrypt, and PBKDF2; practicing salts, cost tuning, hash upgrades, and login flow protection.
 >
-> **Mục tiêu bài học:** Biết thiết kế benchmark scrypt với các tham số **N, r, p**, đọc số đo thời gian và RAM, nhận ra ảnh hưởng của tải đồng thời, rồi chọn cấu hình phù hợp cho hệ thống xác thực. Bài cung cấp mã Python tự chạy thử; mọi con số về độ trễ cụ thể phải được đo trên môi trường triển khai thực tế.
+> **Lesson Objective:** Learn how to design scrypt benchmarks across parameters **N, r, p**, interpret latency and RAM measurements, recognize the effects of concurrent load, and select suitable configurations for authentication systems. The lesson provides runnable Python code; all specific latency numbers must be measured on your actual deployment environment.
 
-## 1. Vì sao phải benchmark scrypt?
+## 1. Why Benchmark scrypt?
 
-**scrypt** là hàm dẫn xuất khóa được thiết kế để tốn cả thời gian tính toán lẫn bộ nhớ (*memory-hard*). Trong password hashing, scrypt khiến mỗi lần thử đoán mật khẩu phải sử dụng một vùng RAM đáng kể, hạn chế phần nào lợi thế của phần cứng thực hiện nhiều phép thử song song. Tính chất này có ý nghĩa khi kẻ tấn công đã lấy được bản sao cơ sở dữ liệu chứa password hash và tiến hành **dò đoán ngoại tuyến**.
+**scrypt** is a key derivation function designed to consume both computation time and memory (*memory-hard*). In password hashing, scrypt forces each password guess to use a substantial region of RAM, partially limiting the advantage of hardware optimized to run many parallel guesses. This property matters when an attacker obtains a copy of the password hash database and conducts **offline guessing**.
 
-Tuy nhiên, dịch vụ xác thực hợp lệ cũng phải chạy scrypt mỗi khi người dùng đăng ký, đăng nhập, đổi hoặc đặt lại mật khẩu. Cấu hình quá nhẹ khiến việc dò đoán rẻ; cấu hình quá nặng có thể làm đăng nhập chậm, tiêu thụ quá nhiều RAM hoặc trở thành mục tiêu gây từ chối dịch vụ.
+However, the legitimate authentication service must also execute scrypt whenever a user registers, logs in, changes a password, or resets a password. Too light a profile makes guessing cheap; too heavy a profile can slow down logins, consume excessive RAM, or turn the login endpoint into a denial-of-service vector.
 
-**Benchmark scrypt** là quá trình đo các tác động đó để trả lời những câu hỏi cụ thể:
+**Benchmarking scrypt** is the process of measuring those trade-offs to answer concrete questions:
 
-1. Một lần tạo hash và một lần xác minh mất bao lâu ở cấu hình N, r, p đã chọn?
-2. Một tác vụ cần bao nhiêu RAM và CPU? Số liệu đo thực tế có lệch nhiều so với ước lượng không?
-3. Khi có 10, 20 hoặc 40 yêu cầu cùng đến, độ trễ p95/p99, hàng đợi và số lỗi thay đổi thế nào?
-4. Bộ tham số nào đáp ứng mức an toàn được khuyến nghị mà vẫn chịu được lưu lượng đỉnh?
-5. Nếu tăng cost trong tương lai, làm sao xác minh hash cũ và nâng cấp dần mà không cần lưu mật khẩu gốc?
+1. How long do a single hash creation and a single verification take at the chosen N, r, p settings?
+2. How much RAM and CPU does one task consume? Do real measurements diverge significantly from estimates?
+3. When 10, 20, or 40 requests arrive simultaneously, how do p95/p99 latency, queue depth, and error rates change?
+4. Which parameter set meets recommended security levels while sustaining peak traffic?
+5. When raising costs in the future, how will legacy hashes be verified and gradually upgraded without storing plaintext passwords?
 
-Đo một lần trên laptop rồi ghi “scrypt chạy trong 100 ms” không phải kết quả có thể áp dụng chung. Phần cứng, cài đặt OpenSSL/thư viện, giới hạn container, mức cạnh tranh CPU/RAM và tải thực đều ảnh hưởng tới con số đó.
+Running a single test on a laptop and concluding “scrypt takes 100 ms” is not a generalizable finding. Hardware, OpenSSL/library builds, container limits, CPU/RAM contention, and real workload patterns all influence that number.
 
-## 2. Đọc đúng ba tham số N, r và p
+## 2. Reading the Three Parameters N, r, and p Correctly
 
-Trong scrypt, các tham số chính là:
+In scrypt, the primary parameters are:
 
-| Tham số | Ý nghĩa | Tác động chính khi tăng |
+| Parameter | Meaning | Primary Effect When Increased |
 | --- | --- | --- |
-| **N** | Hệ số chi phí CPU/bộ nhớ (*cost parameter*), phải là lũy thừa của 2 lớn hơn 1. | Tăng lượng công việc và lượng bộ nhớ cần cho bước ROMix, thường là tham số tác động lớn nhất. |
-| **r** | Kích thước khối (*block size parameter*). | Tăng kích thước vùng nhớ cùng lượng công việc; cần chọn hợp lệ theo ràng buộc thuật toán/thư viện. |
-| **p** | Hệ số song song (*parallelization parameter*). | Tăng số công việc độc lập; tác động tới thời gian, thông lượng và khả năng chạy song song tùy triển khai. |
+| **N** | CPU/memory cost parameter, must be a power of 2 greater than 1. | Increases both computation and memory required for the ROMix step, typically having the largest impact. |
+| **r** | Block size parameter. | Increases memory region size along with computation; must be chosen validly per algorithm/library constraints. |
+| **p** | Parallelization parameter. | Increases the number of independent work units; affects latency, throughput, and parallel execution depending on implementation. |
 
-Ước lượng quan trọng thường dùng cho **vùng nhớ chính** của scrypt:
+A key approximation commonly used for scrypt's **primary memory region**:
 
 \[
-M_{\mathrm{ROMix}} \approx 128 \times N \times r\ \text{byte}.
+M_{\mathrm{ROMix}} \approx 128 \times N \times r\ \text{bytes}.
 \]
 
-Công thức này cho hình dung nhanh về bộ nhớ của bước memory-hard; **không phải cam kết về RSS đỉnh của tiến trình**. Thư viện còn có bộ nhớ phụ, buffer, stack, allocator và dữ liệu của ứng dụng. Tham số **p** có thể ảnh hưởng cách các tác vụ được tổ chức và vùng nhớ tạm; không được giả định RAM thực tế luôn đúng bằng công thức trên, cũng không được mặc định nhân toàn bộ bộ nhớ với p cho mọi triển khai.
+This formula gives a quick mental model of the memory-hard step's buffer; **it is not a guarantee of peak process RSS**. Libraries allocate auxiliary buffers, stacks, allocator overhead, and application structures. Parameter **p** can also alter how tasks and temporary buffers are scheduled; never assume actual RAM exactly matches the formula, and never blindly multiply total memory by p across every implementation.
 
-Với **r = 8**, có bảng ước lượng:
+For **r = 8**, the estimated table is:
 
-| N | Vùng ROMix ước lượng | Nhận xét |
+| N | Estimated ROMix Region | Notes |
 | ---: | ---: | --- |
-| 2^14 = 16.384 | 16 MiB | Cấu hình nhỏ, hữu ích để khảo sát ban đầu; chưa chắc đủ bảo mật. |
-| 2^15 = 32.768 | 32 MiB | Chi phí lớn hơn, cần xét giới hạn bộ nhớ của thư viện. |
-| 2^16 = 65.536 | 64 MiB | Một phép hash đã cần vùng nhớ đáng kể. |
-| 2^17 = 131.072 | 128 MiB | Cần dự trù RAM và độ trễ dưới tải đồng thời. |
+| 2^14 = 16,384 | 16 MiB | Small profile, useful for initial exploration; may not be sufficient for security. |
+| 2^15 = 32,768 | 32 MiB | Higher cost; check library memory limits. |
+| 2^16 = 65,536 | 64 MiB | A single hash already demands a substantial memory region. |
+| 2^17 = 131,072 | 128 MiB | Requires careful RAM and latency budgeting under concurrent load. |
 
-Các hàng là **mức thử nghiệm minh họa**, không phải khẳng định tất cả đều đạt ngưỡng an toàn cho production. Cần đối chiếu khuyến nghị cập nhật của OWASP hoặc hồ sơ bảo mật tổ chức. **N, r, p là tham số của scrypt; không so trực tiếp N với time cost t của Argon2id, cost của bcrypt hay iterations của PBKDF2.**
+These rows are **illustrative test levels**, not claims that every row meets production security thresholds. Consult current OWASP guidance or your organization's security standards. **N, r, p are scrypt parameters; do not directly equate N to Argon2id's time cost t, bcrypt's cost, or PBKDF2's iterations.**
 
-### Ví dụ về công việc và bộ nhớ
+### Work and Memory Example
 
-Giữ r = 8, p = 1 rồi tăng N từ 2^14 lên 2^15: vùng ROMix ước lượng tăng từ 16 lên 32 MiB, đồng thời lượng tính toán thường tăng đáng kể. Nếu chỉ tăng p từ 1 lên 2 với N, r cố định, tổng công việc có thể tăng rõ nhưng **độ trễ không nhất thiết tăng đúng 2 lần**, bởi cách triển khai và số lõi CPU có thể khác nhau.
+Hold r = 8, p = 1 and raise N from 2^14 to 2^15: estimated ROMix memory doubles from 16 to 32 MiB, while computation typically increases substantially. If you only raise p from 1 to 2 with N and r fixed, total work increases clearly, yet **latency will not necessarily double** because implementations and CPU core counts vary.
 
-Nếu server chạy **20 phép scrypt đồng thời** tại N = 2^16, r = 8, riêng vùng ROMix ước lượng đã là:
+If a server runs **20 concurrent scrypt calls** at N = 2^16, r = 8, the estimated ROMix buffers alone reach:
 
 ~~~text
-20 x 64 MiB = 1.280 MiB = 1,25 GiB.
+20 x 64 MiB = 1,280 MiB = 1.25 GiB.
 ~~~
 
-Đây là mức tính cho vùng ROMix. Cần đo RSS thực tế và cộng ngân sách RAM cho runtime, cache, request và các dịch vụ cùng máy. Với p khác 1 hoặc thư viện khác, ngân sách thực phải được kiểm tra lại.
+This covers only the ROMix regions. Measure actual RSS and add RAM budgets for runtime overhead, caches, active requests, and co-located services. When p differs from 1 or a different library is used, re-verify the actual budget.
 
-## 3. Phân biệt ba nhóm phép đo
+## 3. Distinguishing Three Measurement Categories
 
-Benchmark hữu ích cần đo cả **một yêu cầu** lẫn **nhiều yêu cầu đồng thời**:
+Useful benchmarks measure both **a single request** and **concurrent requests**:
 
-| Nhóm | Cách đo | Kết quả cần ghi |
+| Category | How It Is Measured | Metrics to Record |
 | --- | --- | --- |
-| **Microbenchmark** | Chạy hàm scrypt nhiều lần với N, r, p cố định trong môi trường kiểm soát. | Thời gian mỗi lần dẫn xuất, median, min/max; số lần đo và phiên bản thư viện. |
-| **Benchmark API thực tế** | Tạo tài khoản/đăng nhập qua endpoint với xác minh password hash. | Độ trễ end-to-end, độ trễ verify riêng, tỉ lệ lỗi, chờ kết nối DB, kiểm tra MFA và session. |
-| **Load/concurrency benchmark** | Nhiều client gửi yêu cầu qua các mức RPS và độ đồng thời khác nhau. | p50/p95/p99, thông lượng, CPU, RSS/peak memory, độ dài hàng đợi, timeout và số yêu cầu từ chối. |
+| **Microbenchmark** | Run scrypt repeatedly with fixed N, r, p in a controlled harness. | Time per derivation, median, min/max; sample count and library version. |
+| **Realistic API benchmark** | Register/login through the endpoint including password verification. | End-to-end latency, isolated verification time, error rate, DB pool wait, MFA, and session steps. |
+| **Load/concurrency benchmark** | Multiple clients send traffic across varying RPS and concurrency levels. | p50/p95/p99, throughput, CPU, RSS/peak memory, queue depth, timeouts, and rejected requests. |
 
-**Median** giúp xem thời gian điển hình, còn **p95/p99** phát hiện các lần chậm khi hệ thống bị tranh chấp tài nguyên. Chỉ vài lần đo không tạo được ước lượng p99 đáng tin. Đừng lấy số đo microbenchmark để suy trực tiếp độ trễ API vì trong API còn có xác thực bổ sung, truy vấn database, mã hóa truyền tải và thời gian xếp hàng.
+**Median** captures typical duration, whereas **p95/p99** expose slow outliers under resource contention. A handful of samples cannot yield reliable p99 estimates. Never extrapolate API latency directly from microbenchmarks, since real endpoints also perform validation, database queries, TLS/network handling, and queuing.
 
-### Kiểm soát điều kiện thử nghiệm
+### Controlling Test Conditions
 
-- Ghi rõ CPU và số lõi được cấp, dung lượng RAM, giới hạn container, hệ điều hành, thư viện scrypt/OpenSSL, phiên bản runtime và môi trường triển khai.
-- Đo khi máy ít bị tác vụ khác chiếm tài nguyên, rồi lặp lại trong tải mục tiêu; thử cả trường hợp cạnh tranh CPU/RAM tương ứng production.
-- Có bước khởi động thử để giảm nhiễu từ lần gọi đầu tiên; lặp đủ số vòng, giữ N, r, p ổn định trong một nhóm thử.
-- Dùng mật khẩu **giả lập đủ dài**, salt ngẫu nhiên cho từng lần tạo hash; tuyệt đối không đo bằng mật khẩu của người dùng thật.
-- Đặt giới hạn memory và concurrency có chủ đích trước khi tăng N, r, p, tránh làm cạn RAM trên môi trường thử nghiệm.
-- Ghi lại **kết quả thực nghiệm kèm đơn vị**, không lấy giá trị benchmark của dịch vụ này làm tiêu chuẩn bắt buộc cho dịch vụ khác.
+- Document CPU model and allocated cores, RAM capacity, container limits, OS, scrypt/OpenSSL library build, runtime version, and deployment environment.
+- Measure first when the machine is quiet, then repeat under target load; include CPU/RAM contention scenarios matching production.
+- Include warm-up calls to reduce cold-start noise; run enough iterations while keeping N, r, p constant within each test group.
+- Use **sufficiently long synthetic passwords** and fresh random salts per hash; never benchmark with real user passwords.
+- Set explicit memory and concurrency caps before increasing N, r, p to avoid crashing test hosts via OOM.
+- Record **empirical results with units**; never treat one service's benchmark numbers as mandatory defaults for a different service.
 
-## 4. Thực hành: benchmark scrypt bằng Python chuẩn
+## 4. Hands-On: Benchmarking scrypt with Standard Python
 
-Python cung cấp hàm **hashlib.scrypt**, thường dựa vào OpenSSL của môi trường cài đặt. Các tham số N, r, p tương ứng với n, r, p trong API. Tham số **maxmem** giới hạn bộ nhớ mà thư viện cho phép dùng; mặc định của môi trường/OpenSSL có thể không đáp ứng cấu hình N lớn, vì vậy ví dụ **chỉ định rõ maxmem**.
+Python provides **hashlib.scrypt**, typically backed by the environment's OpenSSL build. Parameters N, r, p map to `n`, `r`, `p` in the API. The **maxmem** parameter caps memory the library is allowed to allocate; environment/OpenSSL defaults may reject large N values, so the example **explicitly sets maxmem**.
 
-Đoạn mã sau chạy với Python có hỗ trợ hashlib.scrypt. Đây là **bài thực hành để người học tự chạy**, không phải các con số đo sẵn. Nó chỉ in tham số và thống kê thời gian.
+The code runs on Python builds supporting `hashlib.scrypt`. It is a **hands-on exercise for learners to execute locally**, not pre-measured results. It prints only parameters and timing statistics.
 
 ~~~python
 import hashlib
@@ -97,13 +97,13 @@ import secrets
 import statistics
 import time
 
-# Chỉ dùng dữ liệu giả lập, tuyệt đối không dùng mật khẩu thật.
+# Synthetic test data only; never use real passwords.
 TEST_PASSWORD = "MotPassphraseThuNghiemDuDai2026!".encode("utf-8")
 REPEATS = 5
-MAXMEM_BYTES = 256 * 1024 * 1024  # 256 MiB, giới hạn của lần thử.
+MAXMEM_BYTES = 256 * 1024 * 1024  # 256 MiB cap for this test run.
 
-# Tối đa khoảng 64 MiB vùng ROMix cho mỗi phép hash trong danh sách.
-# Có thể bổ sung (2**17, 8, 1) sau khi kiểm tra ngân sách RAM.
+# Up to ~64 MiB ROMix region per hash in this list.
+# (2**17, 8, 1) can be added after verifying your RAM budget.
 CANDIDATES = [
     (2**14, 8, 1),
     (2**15, 8, 1),
@@ -126,7 +126,7 @@ def derive(password: bytes, salt: bytes, n: int, r: int, p: int) -> bytes:
 
 def benchmark_one(n: int, r: int, p: int) -> None:
     estimated_romix_mib = (128 * n * r) / (1024 * 1024)
-    # Khởi động thử một lần trước khi lấy số đo.
+    # One warm-up run before collecting measurements.
     derive(TEST_PASSWORD, secrets.token_bytes(16), n, r, p)
 
     create_ms = []
@@ -158,116 +158,116 @@ if __name__ == "__main__":
         try:
             benchmark_one(*params)
         except (ValueError, MemoryError) as exc:
-            # Cấu hình không được môi trường cho phép hoặc vượt tài nguyên.
-            # Đây là dữ liệu quan trọng của bài benchmark.
+            # Configuration unsupported by environment or exceeded resources.
+            # This itself is valuable benchmark data.
             print(f"Skipped N/r/p={params}: {type(exc).__name__}")
 ~~~
 
-### Đọc kết quả như thế nào?
+### How to Read the Output
 
-Mỗi dòng in một bộ **N, r, p**, vùng ROMix ước lượng và median thời gian **tạo hash**/**verify** tính theo mili giây. Không có số đo mẫu cố định: hãy chạy trên máy thật và giữ nguyên cấu hình, môi trường khi so sánh.
+Each line reports **N, r, p**, the estimated ROMix footprint, and median **hash creation** / **verification** latency in milliseconds. There are no fixed sample outputs: run it on your target host and hold environment settings steady when comparing.
 
-Nếu tăng N lên gấp đôi và quan sát median tăng nhiều trong khi vùng ROMix tăng gấp đôi, đó là tác động hợp lý cần tiếp tục kiểm tra dưới tải đồng thời. Nếu tăng p mà median giảm hoặc thay đổi ít, có thể thư viện/phần cứng đang khai thác song song khác nhau; không suy ra rằng tăng p làm phép dò đoán rẻ hơn trong mọi trường hợp.
+If doubling N noticeably increases median latency alongside doubled ROMix memory, that is expected behavior that must next be tested under concurrency. If raising p decreases or barely changes median latency, the library or hardware may be scheduling branches differently; never infer that higher p makes cracking cheaper in general.
 
-Khi xuất hiện **ValueError** về bộ nhớ hoặc tham số, đây không nhất thiết là lỗi của thuật toán: thư viện có thể đặt giới hạn maxmem, cấu hình không hợp lệ, hoặc môi trường không đủ tài nguyên. **Không xử lý lỗi bằng cách tắt mọi giới hạn và tăng N tùy ý**. Hãy xem lại ngân sách bộ nhớ và thư viện trước khi đo tiếp.
+If **ValueError** occurs regarding memory or parameters, it is not necessarily an algorithm bug: the library may enforce `maxmem`, parameters may be invalid, or resources may be exhausted. **Do not “fix” errors by disabling all limits and raising N arbitrarily**. Re-examine the memory budget and library constraints before continuing.
 
-**Giới hạn của mã thực hành:** Chương trình đo wall-clock bằng perf_counter và không xuất ra peak RSS. Muốn đo bộ nhớ thực, dùng công cụ giám sát phù hợp của môi trường (chẳng hạn chỉ số peak memory của container/process hoặc profiler đã kiểm chứng). Chỉ số RSS ở mức tiến trình có thể không trả về ngay sau mỗi lượt vì allocator giữ lại vùng nhớ, nên cần diễn giải đúng cách.
+**Limitation of the lab script:** the script measures wall-clock duration via `perf_counter` and does not report peak RSS. To measure real memory, use appropriate platform monitors (such as container/process peak memory metrics or a validated profiler). Process RSS may not drop immediately after each call because allocators retain freed pools, so interpret RSS carefully.
 
-## 5. Thiết kế benchmark có số đo đáng tin cậy
+## 5. Designing Benchmarks with Trustworthy Measurements
 
-Các vòng chạy độc lập có thể bị nhiễu bởi cơ chế tăng/giảm xung CPU, scheduler, nền ảo hóa, garbage collector của ứng dụng khác hoặc quá trình cấp phát RAM. Một kế hoạch thực nghiệm tốt cần ghi **bộ tham số, môi trường, cách đo và mức tải** cùng lúc:
+Individual runs can be skewed by CPU frequency scaling, OS scheduling, virtualization noise, garbage collection in co-located apps, or RAM allocation jitter. A good experimental plan records **parameters, environment, methodology, and load level** together:
 
 ~~~text
-Run ID:            thử nghiệm giả lập, không chứa bí mật
+Run ID:            synthetic test run, contains no secrets
 Algorithm:         scrypt
 N, r, p:           32768, 8, 1
-Derived-key size:  32 byte
-Salt size:         16 byte ngẫu nhiên
-Hash library:      Python hashlib.scrypt / phiên bản OpenSSL thực tế
-CPU / RAM limit:   ghi đúng quota và bộ nhớ của máy/container thử
-Warm-up:           1 lần hoặc nhiều hơn theo kế hoạch
-Samples:           số lượng lần gọi đo được
-Latency metrics:   median, p95, p99 nếu đủ mẫu
-Concurrency:       1, 5, 10, 20... theo ngân sách tài nguyên
-Resources:         peak RSS, CPU, queue depth, timeout
-Observations:      tham số nào bị từ chối, lý do, giới hạn maxmem
+Derived-key size:  32 bytes
+Salt size:         16 random bytes
+Hash library:      Python hashlib.scrypt / exact OpenSSL version
+CPU / RAM limit:   record exact host or container quotas and limits
+Warm-up:           1 or more runs per plan
+Samples:           number of measured invocations
+Latency metrics:   median, p95, p99 with sufficient samples
+Concurrency:       1, 5, 10, 20... within resource budget
+Resources:         peak RSS, CPU, queue depth, timeouts
+Observations:      rejected parameters, reasons, maxmem limits
 ~~~
 
-Ví dụ để so sánh tác động **N**: cố định r = 8, p = 1 và chỉ đổi N. Để so sánh **p**: cố định N, r rồi đổi p. Tránh thay cả N, r và p cùng lúc khi đang muốn phân tích nguyên nhân của một thay đổi. Sau đó mới so các **bộ cấu hình** thực tế được cân nhắc triển khai.
+For example, to isolate **N**'s impact: hold r = 8, p = 1 and vary only N. To isolate **p**: hold N, r constant and vary p. Avoid changing N, r, and p simultaneously when trying to diagnose the cause of a shift. Afterward, compare complete candidate **profiles** under consideration for deployment.
 
-Tại cấp API, một số thử nghiệm có ích là: người dùng tồn tại nhập đúng, nhập sai; tài khoản không tồn tại; nhiều lần đăng nhập cùng lúc; hệ thống đang rehash; lưu lượng tăng nhanh; mất kết nối database; và tình trạng hệ thống phải xử lý cả MFA hoặc logic tạo session. Các đường nhập sai và tài khoản không tồn tại phải có biện pháp chống lộ sự tồn tại tài khoản, nhưng benchmark không được gây quá tải ngoài môi trường được phép.
+At the API level, helpful scenarios to test include: existing user with right password, existing user with wrong password, nonexistent account, concurrent login bursts, active rehashing traffic, traffic spikes, database connection loss, and full paths including MFA or session creation. Wrong-password and nonexistent-account paths must defend against account enumeration, and benchmarks must never overload unauthorized environments.
 
-### Ước lượng ngân sách RAM theo concurrency
+### Estimating RAM Budget Under Concurrency
 
-Gọi **C** là số phép scrypt thực sự chạy đồng thời và **M** là vùng ROMix ước lượng mỗi phép. Khi đó:
+Let **C** be the number of scrypt operations actually running concurrently and **M** be the estimated ROMix footprint per call. Then:
 
 \[
-M_{\text{ROMix, đồng thời}} \approx C \times 128 \times N \times r.
+M_{\text{ROMix, concurrent}} \approx C \times 128 \times N \times r.
 \]
 
-Ví dụ với N = 2^16 và r = 8:
+Example with N = 2^16 and r = 8:
 
-| Số phép chạy đồng thời C | Vùng ROMix tổng ước lượng |
+| Concurrent Calls C | Estimated Total ROMix Region |
 | ---: | ---: |
 | 1 | 64 MiB |
 | 8 | 512 MiB |
 | 16 | 1 GiB |
 | 32 | 2 GiB |
 
-Đây là **ước lượng thành phần bộ nhớ của thuật toán**, không phải peak RSS tổng. Cùng cấu hình đó trên tiến trình web 2 GiB RAM có thể không chịu nổi 32 phép chạy song song, dù microbenchmark một phép vẫn thành công. Bộ giới hạn concurrency thường cần thấp hơn ngân sách tính sơ bộ để chừa dung lượng cho hệ điều hành và ứng dụng.
+This estimates **the algorithmic memory component alone**, not total peak RSS. A 2 GiB web process likely cannot sustain 32 parallel calls of this profile even if a single-call microbenchmark succeeds. Concurrency caps must typically sit well below raw division bounds to leave room for the OS and application.
 
-## 6. So sánh benchmark scrypt với Argon2id, bcrypt và PBKDF2
+## 6. Comparing scrypt Benchmarks Against Argon2id, bcrypt, and PBKDF2
 
-Điểm chung: mọi lựa chọn được dùng đúng cách đều cần **salt riêng**, tham số chi phí và API verify tương thích với bản ghi đã lưu. Điểm khác: mỗi thuật toán tiêu thụ tài nguyên theo cách riêng.
+Common requirement: every properly implemented choice requires a **unique salt**, tuned cost parameters, and a verification API compatible with stored records. Key difference: each algorithm consumes resources differently.
 
-| Thuật toán | Tham số chi phí quan trọng | Đặc điểm tài nguyên | Lưu ý khi benchmark |
+| Algorithm | Primary Cost Parameters | Resource Profile | Benchmarking Notes |
 | --- | --- | --- | --- |
-| **scrypt** | N, r, p | Memory-hard; RAM ROMix chính xấp xỉ 128 × N × r byte. | Đo cả wall-clock, bộ nhớ đỉnh và ảnh hưởng p/concurrency. |
-| **Argon2id** | m, t, p | Memory-hard; m quy định bộ nhớ, t là số lượt xử lý. | So bằng độ trễ và RAM trên cùng hạ tầng, không so số t với N của scrypt. |
-| **bcrypt** | cost/log rounds | Chủ yếu tăng công việc CPU theo thang gần lũy thừa; không memory-hard như scrypt. | Đo hiệu năng và chú ý giới hạn 72 byte ở nhiều triển khai. |
-| **PBKDF2-HMAC** | Iteration count, PRF | Chủ yếu dựa vào CPU, thường không memory-hard. | Số vòng lặp lớn không tự chứng minh chống dò đoán trên GPU tốt hơn scrypt. |
+| **scrypt** | N, r, p | Memory-hard; main ROMix RAM roughly 128 × N × r bytes. | Measure wall-clock time, peak memory, and p/concurrency behavior. |
+| **Argon2id** | m, t, p | Memory-hard; m sets memory, t sets iterations/passes. | Compare latency and RAM on identical hardware; do not equate t to scrypt's N. |
+| **bcrypt** | cost / log rounds | Primarily increases CPU work on a near-exponential scale; not memory-hard like scrypt. | Benchmark performance and note the 72-byte input limit in many implementations. |
+| **PBKDF2-HMAC** | Iteration count, PRF | Primarily CPU-bound; generally not memory-hard. | High iteration counts do not automatically match scrypt's GPU resistance. |
 
-**Không kết luận thuật toán A an toàn hơn B chỉ vì cần nhiều mili giây hơn trên một máy.** Mối đe dọa là tấn công ngoại tuyến, nơi kẻ xấu có thể dùng phần cứng và tối ưu khác hẳn máy chủ ứng dụng. Phải đặt kết quả benchmark trong bối cảnh hướng dẫn mật mã hiện hành, chi phí phần cứng tấn công, giới hạn tài nguyên và khả năng vận hành.
+**Never conclude algorithm A is stronger than B simply because one call takes more milliseconds on your machine.** The threat is offline cracking, where adversaries use hardware and optimizations very different from application servers. Interpret benchmark numbers alongside current cryptographic guidance, attacker hardware economics, resource limits, and operational maintainability.
 
-Đối với hệ thống mới, Argon2id thường là ưu tiên nếu được hỗ trợ tốt; scrypt là lựa chọn memory-hard có giá trị khi Argon2id chưa sẵn có. PBKDF2 có thể phù hợp khi cần triển khai theo yêu cầu tuân thủ nhất định. Việc chọn thuật toán phải phản ánh yêu cầu cụ thể của hệ thống và tiêu chuẩn áp dụng, không dựa vào một bộ tham số sao chép máy móc.
+For greenfield systems, Argon2id is typically preferred when well supported; scrypt is a strong memory-hard alternative where Argon2id is unavailable. PBKDF2 can fit when mandated by specific compliance rules. Algorithm choice must reflect system requirements and applicable standards, not blindly copied parameter sets.
 
-## 7. Từ benchmark đến cấu hình production
+## 7. From Benchmarks to Production Configuration
 
-Sau khi có dữ liệu thử nghiệm, quy trình chọn cấu hình cần xem **độ an toàn trước rồi đến khả năng vận hành**, với các tiêu chí đã được xác định trước:
+Once test data is collected, parameter selection should prioritize **security first, then operational feasibility**, against pre-agreed criteria:
 
-1. **Xác lập mức khởi điểm an toàn:** tham chiếu khuyến nghị scrypt hiện hành của OWASP, RFC 7914 và tài liệu thư viện. Những bộ N nhỏ trong ví dụ học tập có thể **thấp hơn chính sách production**.
-2. **Chọn một số bộ N, r, p hợp lệ:** bắt đầu từ mức khuyến nghị; benchmark ở môi trường thực tế, không chỉ trên máy cá nhân.
-3. **Ghi độ trễ API và tài nguyên:** đánh giá khi chỉ có một request và khi có tải đỉnh; đặt ngân sách RAM cho mỗi tác vụ scrypt.
-4. **Thiết lập giới hạn vận hành:** rate limit, giới hạn số phép hash đồng thời, số yêu cầu chờ và hạn mức kích thước input; giám sát khi quá tải.
-5. **Chọn cấu hình đạt yêu cầu:** nếu bộ tham số an toàn vượt tài nguyên hiện tại, cần điều chỉnh năng lực triển khai hoặc kiến trúc hàng đợi và giới hạn tải thay vì tự ý chọn cấu hình yếu.
-6. **Lập kế hoạch nâng tham số:** theo dõi thay đổi phần cứng/tấn công, version/hash metadata và cơ chế rehash sau đăng nhập thành công.
+1. **Establish a secure baseline:** consult current OWASP scrypt guidance, RFC 7914, and library docs. Small N values in learning exercises may fall **below production policy**.
+2. **Pick candidate N, r, p sets:** start from recommended tiers; benchmark on realistic infrastructure, not just personal laptops.
+3. **Record API latency and resource consumption:** evaluate both single-request and peak load; assign a RAM budget per scrypt call.
+4. **Set operational safeguards:** rate limits, maximum concurrent hashes, bounded wait queues, and input length limits; monitor overload behavior.
+5. **Select a viable configuration:** if secure parameters exceed current capacity, scale infrastructure or adjust queuing and admission controls rather than weakening parameters unilaterally.
+6. **Plan future cost increases:** track hardware/attack shifts, version hash metadata, and enable post-login rehashing.
 
-Không có **một mục tiêu độ trễ** phù hợp cho mọi tổ chức. Chẳng hạn yêu cầu phản hồi của hệ thống hướng người dùng có thể khác cổng quản trị ít lưu lượng, và tài nguyên của một instance với 2 GiB RAM khác rất xa cụm máy có khả năng mở rộng. Hãy chọn mục tiêu latency/throughput cụ thể trong kế hoạch vận hành rồi đo mức đáp ứng.
+There is no **single latency target** appropriate for every organization. A consumer-facing service's responsiveness needs differ from a low-traffic admin portal, and a 2 GiB single instance differs greatly from an autoscaling cluster. Define concrete latency/throughput SLOs in your operational plan and measure compliance.
 
-### Phòng chống quá tải từ yêu cầu đăng nhập
+### Defending Against Login-Induced Overload
 
-Hash chậm là chủ đích để chống dò đoán ngoại tuyến, nhưng endpoint đăng nhập cũng có thể bị dùng để **đốt CPU/RAM**. Cần kiểm soát cả lưu lượng đầu vào và số tác vụ được chạy:
+Slow hashing is intentional to defeat offline guessing, yet login endpoints can also be abused to **burn CPU/RAM**. Control both incoming traffic and active KDF execution:
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu login qua HTTPS"] --> B["Kiểm tra kích thước input và rate limit"]
-    B --> C{"Có ngân sách cho một tác vụ scrypt?"}
-    C -- "Không" --> D["Xếp hàng có giới hạn hoặc từ chối có kiểm soát"]
-    C -- "Có" --> E["Lấy bản ghi hash, salt và tham số đã lưu"]
-    E --> F["Verify mật khẩu bằng scrypt"]
-    F --> G{"Xác minh thành công?"}
-    G -- "Không" --> H["Thông báo lỗi chung; ghi metric an toàn"]
-    G -- "Có" --> I["Kiểm tra MFA, chính sách và phiên"]
-    I --> J["Nâng hash khi cần và đủ điều kiện"]
+    A["Login request over HTTPS"] --> B["Check input size and rate limits"]
+    B --> C{"Budget available for scrypt task?"}
+    C -- "No" --> D["Bounded queue or controlled rejection"]
+    C -- "Yes" --> E["Fetch stored hash, salt, and parameters"]
+    E --> F["Verify password with scrypt"]
+    F --> G{"Verification succeeded?"}
+    G -- "No" --> H["Generic error response; emit safe metrics"]
+    G -- "Yes" --> I["Check MFA, policies, and session"]
+    I --> J["Upgrade hash if needed and eligible"]
 ~~~
 
-Rate limiting giúp hạn chế dò đoán **trực tuyến** qua API, nhưng không tác động tới kẻ đang kiểm tra hash **ngoại tuyến** từ bản sao database. Salt, tham số scrypt và chất lượng mật khẩu vẫn cần được bảo vệ bằng chính sách phù hợp.
+Rate limiting curtails **online** guessing via the API, yet has zero effect on an attacker testing hashes **offline** from a database dump. Salts, scrypt parameters, and password quality must still be enforced by strong policies.
 
-## 8. Lưu cấu hình cùng hash và nâng cấp sau benchmark
+## 8. Storing Configuration Alongside Hashes and Upgrading After Benchmarking
 
-Một lỗi thường gặp là chạy benchmark để chọn N, r, p mới, rồi **đổi giá trị cấu hình toàn cục và kỳ vọng mọi hash cũ vẫn xác minh bằng giá trị mới**. Mỗi bản ghi phải được xác minh theo **đúng tham số và salt dùng để tạo bản ghi đó**.
+A frequent mistake is running benchmarks to pick new N, r, p values, then **updating the global configuration and expecting every existing hash to verify under the new settings**. Every record must be verified using **the exact parameters and salt used to create it**.
 
-Ví dụ định dạng minh họa do ứng dụng tự thiết kế, không phải chuẩn mặc định của hashlib.scrypt:
+Illustrative application-defined format (not a default format built into `hashlib.scrypt`):
 
 ~~~text
 algorithm = scrypt
@@ -275,13 +275,13 @@ version   = 1
 N         = 32768
 r         = 8
 p         = 1
-salt      = <16 byte ngẫu nhiên, mã hóa lưu trữ>
-digest    = <32 byte kết quả, mã hóa lưu trữ>
+salt      = <16 random bytes, encoded for storage>
+digest    = <32 output bytes, encoded for storage>
 ~~~
 
-Lưu metadata và kết quả cùng nhau, xác định định dạng có phiên bản và giới hạn các giá trị được phép nạp. **Không** lấy N/r/p tùy ý do client gửi hoặc từ bản ghi không tin cậy để khiến server cấp phát bộ nhớ khổng lồ. Khi verify, cần kiểm tra thuật toán, phiên bản và hạn mức tài nguyên cho các hash cũ được phép hỗ trợ.
+Store metadata and output together, enforce a versioned format, and constrain allowed parameter values when parsing. **Never** accept arbitrary N/r/p supplied by a client or an untrusted record that could force massive memory allocation. During verification, validate algorithm, version, and resource limits for permitted legacy hashes.
 
-Ví dụ cách kiểm tra mật khẩu ứng viên từ dữ liệu đã lưu:
+Example verifying a candidate password from stored data:
 
 ~~~python
 import hashlib
@@ -296,8 +296,8 @@ def verify_scrypt(
     stored_r: int,
     stored_p: int,
 ) -> bool:
-    # Các tham số phải do server xác nhận là hợp lệ, trong giới hạn
-    # tài nguyên cho phép, trước khi gọi hàm này.
+    # Parameters must already be validated by the server as allowed
+    # and within resource bounds before calling this function.
     calculated = hashlib.scrypt(
         candidate_password.encode("utf-8"),
         salt=stored_salt,
@@ -310,53 +310,53 @@ def verify_scrypt(
     return hmac.compare_digest(calculated, stored_digest)
 ~~~
 
-Đây là **ví dụ riêng bước verify**; mã production cần giới hạn độ dài digest, salt, tham số, kiểm tra lỗi thư viện và nhất quán quy tắc Unicode/encoding trước khi gọi. Có thể dùng một thư viện password hashing cấp cao với định dạng lưu trữ chuẩn để giảm lỗi tự đóng gói.
+This shows **only the verification step**; production code must bound digest length, salt length, parameters, handle library exceptions, and apply consistent Unicode/encoding rules beforehand. Using a high-level password-hashing library with a standard storage string minimizes custom serialization bugs.
 
-Khi tăng N/r/p:
+When raising N/r/p:
 
-- **Đăng ký hoặc đặt lại mật khẩu:** dùng bộ tham số hiện hành và salt ngẫu nhiên mới.
-- **Đăng nhập với hash cũ:** verify theo thông số trong bản ghi; nếu thành công, tùy chính sách có thể hash lại **mật khẩu người dùng vừa nhập** theo tham số mới, salt mới.
-- **Cập nhật database:** dùng cập nhật có điều kiện so với hash/phiên bản cũ để tránh ghi đè thao tác đổi mật khẩu đồng thời.
-- **Tài khoản lâu không đăng nhập:** giữ verifier cũ có thời hạn hoặc chuyển sang luồng đặt lại mật khẩu; không thể chuyển hash cũ sang tham số mới nếu thiếu mật khẩu gốc.
+- **Registration or password reset:** use the current parameter set and a fresh random salt.
+- **Login with a legacy hash:** verify using stored record parameters; on success, policy can rehash **the newly submitted password** with the updated parameters and a fresh salt.
+- **Database updates:** perform conditional updates keyed on the previous hash/version so concurrent password changes are not overwritten.
+- **Dormant accounts:** retain legacy verifiers for a bounded window or transition to secure password resets; legacy hashes cannot be upgraded without the original password.
 
-Khi chuyển từ bcrypt/PBKDF2 sang scrypt hoặc từ scrypt sang Argon2id, nguyên tắc vẫn vậy: chỉ rehash từ mật khẩu **đã xác minh hợp lệ**; không hash lại chuỗi hash cũ rồi xem đó là mật khẩu gốc.
+When migrating from bcrypt/PBKDF2 to scrypt or from scrypt to Argon2id, the rule remains identical: rehash only from a **validly verified password**; never hash an old hash string while treating it as the original password.
 
-## 9. Các sai lầm phổ biến khi benchmark scrypt
+## 9. Common scrypt Benchmarking Mistakes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Chỉ đo một lượt hash trên laptop. | Không đại diện cho độ trễ và khả năng chịu tải production. | Chạy nhiều lần trên môi trường mục tiêu, xem median và phân phối độ trễ. |
-| Coi N là số lần lặp như PBKDF2. | N còn quyết định vùng nhớ ROMix; cách vận hành khác iteration count. | Đọc N cùng r/p và ước lượng 128 × N × r byte. |
-| Cứ nhân p với toàn bộ RAM ước lượng hoặc bỏ qua p hoàn toàn. | Tùy triển khai, p ảnh hưởng tổ chức công việc và vùng nhớ tạm. | Đo peak memory và CPU thực tế cho từng tổ hợp. |
-| Chọn cấu hình nhanh nhất là cấu hình tốt nhất. | Scrypt cần đủ tốn tài nguyên để cản dò đoán ngoại tuyến. | Chọn từ hướng dẫn an toàn, benchmark để kiểm tra khả năng vận hành. |
-| Bỏ qua maxmem và lỗi cấp phát. | Cấu hình có thể bị OpenSSL từ chối hoặc làm cạn RAM. | Đặt giới hạn rõ, đo nguồn lực thực, xử lý lỗi có kiểm soát. |
-| Xem median như p99. | Số đo điển hình không phản ánh đỉnh tải và queueing. | Thu thập đủ mẫu, thử concurrency và theo dõi p95/p99. |
-| Dùng cùng salt cố định trong hệ thống vì benchmark cho kết quả ổn định. | Salt phải ngẫu nhiên, riêng cho mỗi lần tạo hash. | Dùng salt mới và giữ nguyên salt đã lưu khi verify. |
-| Chỉ tăng cost rồi không có cơ chế rehash. | Hash cũ không tự nâng tham số. | Lưu metadata, verify theo cost cũ và nâng hash khi có mật khẩu hợp lệ. |
-| Dùng SHA-256 cho login vì scrypt quá chậm. | SHA-256 đơn thuần rất nhanh cho tấn công ngoại tuyến. | Kiểm soát tải, chọn nguồn lực đủ và duy trì password hashing chuyên dụng. |
-| Ghi password, salt bí mật giả định hoặc hash vào log benchmark. | Có nguy cơ lộ dữ liệu xác thực và tạo đường tấn công mới. | Chỉ log tham số, thống kê và mã lỗi; không log password/hash/pepper. |
+| Measuring a single hash on a laptop. | Fails to represent production latency and load capacity. | Run repeated tests in the target environment and inspect medians and distributions. |
+| Treating N as an iteration count like PBKDF2. | N also sizes the ROMix memory region; mechanics differ from iterations. | Interpret N alongside r/p and estimate 128 × N × r bytes. |
+| Always multiplying all estimated RAM by p, or ignoring p completely. | Depending on implementation, p affects task scheduling and scratch memory. | Measure actual peak memory and CPU for each combination. |
+| Picking the fastest configuration as the best. | scrypt must consume enough resources to deter offline guessing. | Start from security guidance and benchmark to verify operational viability. |
+| Ignoring maxmem and allocation failures. | Configurations may be rejected by OpenSSL or trigger OOMs. | Set explicit limits, measure real memory, and handle errors gracefully. |
+| Treating median as equivalent to p99. | Typical timings hide tail spikes and queuing delays. | Collect enough samples, test concurrency, and track p95/p99. |
+| Reusing one fixed salt system-wide because benchmarks look stable. | Salts must be random and unique per hash creation. | Generate fresh salts and reuse stored salts during verification. |
+| Raising cost without a rehashing mechanism. | Existing hashes do not update themselves. | Store metadata, verify at legacy cost, and upgrade upon valid password login. |
+| Switching login to SHA-256 because scrypt is slow. | Plain SHA-256 is far too fast against offline cracking. | Manage traffic, provision adequate capacity, and keep proper password hashing. |
+| Logging passwords, hypothetical secret salts, or hashes in benchmark logs. | Leaks credential data and creates new attack paths. | Log only parameters, summary statistics, and error codes; never log passwords/hashes/peppers. |
 
-## 10. Bài tập tình huống: chọn N/r/p cho API đăng nhập
+## 10. Case Study: Choosing N/r/p for a Login API
 
-Một dịch vụ thử bốn cấu hình: (2^14, 8, 1), (2^15, 8, 1), (2^15, 8, 2), (2^16, 8, 1). Dịch vụ có một giới hạn RAM cố định cho tiến trình đăng nhập và có thể nhận nhiều request login cùng lúc.
+A service evaluates four profiles: (2^14, 8, 1), (2^15, 8, 1), (2^15, 8, 2), and (2^16, 8, 1). The login process has a fixed RAM limit and must handle bursts of concurrent login requests.
 
-**Cách tiếp cận:** Đầu tiên, xác định bộ tham số nào phù hợp với khuyến nghị bảo mật hiện hành; nếu cả bốn đều thấp hơn yêu cầu thì **mở rộng dải thử**, không chọn một cấu hình yếu chỉ vì nó nhanh. Sau đó đo median, p95/p99, peak RSS, throughput và lỗi khi tải tăng. Tính ngân sách gần đúng từ 128 × N × r rồi giới hạn số phép hash chạy song song dưới mức thực tế mà tiến trình chịu được.
+**Approach:** First, verify which parameter sets satisfy current security recommendations; if all four fall short, **expand the test matrix** rather than choosing a weak profile just because it is fast. Next, measure median, p95/p99, peak RSS, throughput, and error rates as concurrency rises. Estimate baseline memory from 128 × N × r and cap concurrent hashes below what the process actually tolerates.
 
-Giả sử trong bài toán minh họa N = 2^16, r = 8: vùng ROMix một phép khoảng 64 MiB. Nếu ngân sách thực tế dành riêng cho hashing chỉ là 512 MiB, **8 phép đồng thời đã chiếm toàn bộ ngân sách ROMix ước tính**, chưa tính overhead; vì vậy không thể đặt giới hạn concurrency là 8 chỉ dựa trên phép chia đơn giản. Cần chọn giới hạn nhỏ hơn, đo bộ nhớ đỉnh, đồng thời cân nhắc scale out hoặc hàng đợi có hạn.
+Suppose in this illustrative exercise N = 2^16, r = 8: one call's ROMix buffer is roughly 64 MiB. If the RAM budget dedicated exclusively to hashing is 512 MiB, **8 concurrent calls already consume the entire estimated ROMix budget** before overhead; thus you cannot set the concurrency cap to 8 from simple division alone. Choose a lower cap, measure peak memory, and consider scaling out or bounded queuing.
 
-Tăng p có thể tăng tổng công việc mà không tăng N; vậy phải thử cùng tải thực tế để biết có lợi hay gây giảm thông lượng. Giá trị “ms tốt nhất” của một tác vụ chưa đủ để quyết định.
+Increasing p can raise total work without enlarging N; test under real load to see whether it helps or degrades throughput. A single task's “best ms” figure is never enough to decide.
 
-### Checklist trước khi chốt benchmark
+### Pre-Finalization Benchmark Checklist
 
-1. Đã dùng **scrypt được triển khai bởi thư viện đáng tin cậy**, không tự viết ROMix hoặc dùng SHA-256 đơn thuần thay thế.
-2. Đã nêu rõ N, r, p, kích thước salt/digest, maxmem, CPU, RAM và phiên bản runtime.
-3. Đã phân biệt **ước lượng ROMix 128 × N × r** với RAM thực tế của process.
-4. Đã đo nhiều mẫu, warm-up và kiểm tra API dưới tải đồng thời; không suy p99 từ 5 mẫu.
-5. Đã đối chiếu cấu hình đích với tiêu chuẩn bảo mật hiện hành và phân tích rủi ro dò đoán ngoại tuyến.
-6. Đã có rate limiting, giới hạn hash concurrency, kích thước đầu vào và cơ chế xử lý quá tải.
-7. Đã lưu salt/thuật toán/tham số cùng hash và chuẩn bị nâng cấp hash theo lần đăng nhập hợp lệ.
-8. Đã loại mật khẩu thực, pepper, hash và dữ liệu cá nhân khỏi log, báo cáo benchmark.
+1. Using **scrypt from a trusted, maintained library**, never custom ROMix or plain SHA-256.
+2. Documented N, r, p, salt/digest sizes, maxmem, CPU, RAM, and runtime versions.
+3. Distinguished **128 × N × r ROMix estimate** from real process RAM.
+4. Measured multiple samples with warm-up and concurrent API load tests; never inferring p99 from 5 samples.
+5. Checked target configurations against current security standards and offline guessing risks.
+6. Configured rate limiting, hash concurrency caps, input size limits, and overload handling.
+7. Stored salt/algorithm/parameters with hashes and prepared conditional post-login hash upgrades.
+8. Excluded real passwords, peppers, hashes, and personal data from benchmark logs and reports.
 
-**Ghi nhớ:** Benchmark scrypt phải chứng minh được hai điều cùng lúc: cấu hình có **chi phí CPU/bộ nhớ đủ lớn** để làm khó dò đoán mật khẩu ngoại tuyến, và dịch vụ có **ngân sách tài nguyên cùng giới hạn tải** để xác minh đăng nhập hợp lệ. N, r, p chỉ có ý nghĩa khi đi cùng phép đo trên hạ tầng thật, salt riêng, cơ chế nâng cấp hash và bảo vệ toàn bộ luồng đăng nhập.
+**Remember:** scrypt benchmarking must prove two things simultaneously: the profile imposes **sufficient CPU/memory cost** to hinder offline password guessing, and the service has **the resource budget and load controls** to verify legitimate logins reliably. N, r, p are meaningful only when paired with real infrastructure measurements, unique salts, hash upgrade mechanisms, and end-to-end login protections.
 
-**Tài liệu tham khảo:** [RFC 7914 — The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914), [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [Python hashlib.scrypt](https://docs.python.org/3/library/hashlib.html#hashlib.scrypt), [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html). Tham khảo tài liệu đúng phiên bản runtime và thư viện trước khi quyết định tham số production.
+**References:** [RFC 7914 — The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914), [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [Python hashlib.scrypt](https://docs.python.org/3/library/hashlib.html#hashlib.scrypt), [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html). Always consult documentation matching your exact runtime and library version before finalizing production parameters.

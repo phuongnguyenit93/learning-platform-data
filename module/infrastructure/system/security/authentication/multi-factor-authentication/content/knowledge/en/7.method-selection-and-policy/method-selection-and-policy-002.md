@@ -1,371 +1,371 @@
-# Yêu cầu MFA cho tài khoản đặc quyền và thao tác nhạy cảm
+# MFA Requirements for Privileged Accounts and Sensitive Operations
 
-## 1. Vì sao cần một chính sách khác với đăng nhập thông thường?
+## 1. Why Is a Different Policy Needed Compared to Normal Login?
 
-Một tài khoản chỉ xem thông báo cá nhân và một tài khoản có thể cấp quyền quản trị cho hàng nghìn người không gây ra cùng mức thiệt hại nếu bị chiếm. Tương tự, việc người dùng đăng nhập để xem số dư không có cùng rủi ro với hành động **đổi người thụ hưởng, thay địa chỉ khôi phục hoặc vô hiệu hóa MFA**. Cả hai có thể diễn ra trong **cùng một phiên**, nhưng không nên được bảo vệ chỉ bằng quyết định xác thực lúc đầu phiên.
+An account that only views personal notifications and an account that can grant administrative privileges to thousands of people do not cause the same level of damage if compromised. Similarly, a user logging in to check a balance does not carry the same risk as **changing a payout beneficiary, replacing a recovery address, or disabling MFA**. Both can occur within **the same session**, yet they should not be protected solely by the authentication decision made at the start of the session.
 
-Ví dụ: quản trị viên đăng nhập buổi sáng bằng mật khẩu và mã OTP. Buổi chiều, phiên còn hiệu lực nhưng cookie bị đánh cắp. Nếu hệ thống cho phép người giữ cookie cấp thêm tài khoản quản trị mà không kiểm tra lại **danh tính, mức bảo đảm và quyền thực hiện giao dịch**, MFA lúc đăng nhập đã không ngăn được hậu quả.
+For example: an administrator logs in during the morning with a password and an OTP code. In the afternoon, the session is still valid, but the cookie is stolen. If the system allows whoever holds the cookie to provision additional admin accounts without re-verifying **identity, assurance level, and authorization to execute the transaction**, MFA at login failed to prevent the outcome.
 
-Chính sách phù hợp phải trả lời bốn câu hỏi:
+An appropriate policy must answer four questions:
 
-1. **Ai?** Danh tính, vai trò và quyền hiện có; đó có phải tài khoản đặc quyền không?
-2. **Đang làm gì?** Đăng nhập, đọc dữ liệu, thay quyền, xuất dữ liệu hay thay cơ chế bảo mật?
-3. **Mức bảo đảm nào?** Người thực hiện cần chứng minh kiểm soát authenticator ở mức nào và thời điểm nào?
-4. **Còn điều kiện nào khác?** Phê duyệt bởi người thứ hai, thiết bị tin cậy, giới hạn giao dịch, kiểm tra ủy quyền và ghi audit?
+1. **Who?** Identity, role, and current permissions; is it a privileged account?
+2. **What are they doing?** Logging in, reading data, changing permissions, exporting data, or altering security mechanisms?
+3. **What assurance level?** At what level and at what point must the actor prove control of an authenticator?
+4. **What other conditions apply?** Second-person approval, trusted device, transaction limits, authorization checks, and audit logging?
 
-**Mục tiêu học tập:** Nhận diện tài khoản đặc quyền, xây dựng ma trận yêu cầu MFA theo quyền/hành động, hiểu khác nhau giữa MFA khi đăng nhập, *reauthentication*, *step-up authentication* và xác nhận giao dịch, bảo vệ vòng đời tài khoản đặc quyền cùng các đường dự phòng. Đây là **bảo mật xác thực nói chung**, không phụ thuộc ngôn ngữ lập trình hoặc sản phẩm.
+**Learning objectives:** Identify privileged accounts, build an MFA requirement matrix by permission/action, understand the differences between MFA at login, *reauthentication*, *step-up authentication*, and transaction authorization, and protect the privileged account lifecycle along with fallback paths. This covers **general authentication security**, independent of programming languages or products.
 
-## 2. Phân biệt danh tính, xác thực, đặc quyền và phê duyệt
+## 2. Distinguishing Identity, Authentication, Privilege, and Approval
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ | Không nên nhầm với |
+| Concept | Question Answered | Example | Do Not Confuse With |
 |---|---|---|---|
-| **Authentication** | Ai đang kiểm soát authenticator gắn với tài khoản? | WebAuthn, mật khẩu + OTP | Quyền được phép làm việc gì |
-| **MFA** | Có bằng chứng từ ít nhất hai loại yếu tố khác nhau theo cơ chế hợp lệ không? | Khóa mật mã có PIN kích hoạt, hoặc mật khẩu + token sở hữu | Hai mật khẩu/hai bước giao diện |
-| **Authentication Assurance Level (AAL)** | Phiên xác thực đạt mức tin cậy nào theo yêu cầu chuẩn? | AAL2, AAL3 | Nhãn 'đã bật MFA' của tài khoản |
-| **Authorization** | Tài khoản này có quyền thực hiện hành động cụ thể không? | Chỉ admin được gán quyền | MFA thành công tự sinh quyền |
-| **Reauthentication** | Người dùng có tiếp tục kiểm soát tài khoản trong phiên hiện tại? | Xác thực lại khi phiên cũ hoặc trước hành động nhạy cảm | Luôn là nâng lên AAL3 |
-| **Step-up** | Cần xác thực ở mức mạnh hơn phiên hiện tại không? | Từ phiên đủ AAL1 lên yêu cầu AAL2 cho xuất dữ liệu | Nhập thêm một OTP là tự đạt mức cao hơn |
-| **Transaction authorization** | Người có quyền có thực sự phê duyệt **đúng nội dung giao dịch**? | Xác nhận người nhận, số tiền, phạm vi quyền | Chỉ chứng minh đã đăng nhập |
+| **Authentication** | Who currently controls the authenticator bound to the account? | WebAuthn, password + OTP | Permissions to perform actions |
+| **MFA** | Is there evidence from at least two different factor categories via a valid mechanism? | Cryptographic key with PIN activation, or password + possession token | Two passwords / two UI steps |
+| **Authentication Assurance Level (AAL)** | What level of confidence does the authenticated session meet per standard requirements? | AAL2, AAL3 | An 'MFA enabled' flag on the account |
+| **Authorization** | Does this account have permission to perform the specific action? | Only admins can assign roles | Successful MFA automatically granting permissions |
+| **Reauthentication** | Does the user continue to control the account within the current session? | Re-verifying when a session is old or before a sensitive action | Always upgrading to AAL3 |
+| **Step-up** | Is stronger authentication required than what the current session holds? | Upgrading from an AAL1 session to require AAL2 for data export | Entering one more OTP automatically reaching a higher level |
+| **Transaction authorization** | Did an authorized person actually approve the **exact transaction contents**? | Confirming recipient, amount, and permission scope | Merely proving login occurred |
 
-**MFA là điều kiện về người thực hiện, không thay cho kiểm tra quyền hoặc nội dung giao dịch.** Cần giữ các ranh giới này xuyên suốt từ giao diện tới máy chủ thực thi.
+**MFA is a condition on the actor, not a substitute for checking permissions or transaction contents.** These boundaries must be maintained end-to-end from the UI down to the executing server.
 
 ```mermaid
 flowchart TD
-  A[Người dùng yêu cầu một hành động] --> B{Có quyền thực hiện?}
-  B -->|Không| C[Từ chối, không chỉ yêu cầu MFA]
-  B -->|Có| D{Phiên còn đủ AAL và đủ mới?}
-  D -->|Không| E[Reauthentication / step-up phù hợp]
-  D -->|Có| F{Hành động cần phê duyệt nội dung?}
+  A[User requests an action] --> B{Authorized to perform it?}
+  B -->|No| C[Deny, do not just prompt for MFA]
+  B -->|Yes| D{Session meets AAL and freshness?}
+  D -->|No| E[Appropriate reauthentication / step-up]
+  D -->|Yes| F{Action requires content approval?}
   E --> F
-  F -->|Có| G[Ràng buộc xác nhận với đúng giao dịch]
-  F -->|Không| H[Thực thi, ghi audit]
-  G --> I{Thông tin/duyệt có hợp lệ và chưa hết hạn?}
-  I -->|Không| C
-  I -->|Có| H
+  F -->|Yes| G[Bind confirmation to exact transaction]
+  F -->|No| H[Execute, write audit log]
+  G --> I{Details/approval valid and unexpired?}
+  I -->|No| C
+  I -->|Yes| H
 ```
 
-## 3. Xác định tài khoản và quyền nào là đặc quyền
+## 3. Identifying Which Accounts and Permissions Are Privileged
 
-Tài khoản đặc quyền là tài khoản có **khả năng gây ảnh hưởng vượt phạm vi công việc thông thường**, không chỉ tài khoản mang tên `admin` hoặc `root`. Cần phân loại theo **quyền thực sự** và phạm vi ảnh hưởng:
+Privileged accounts are accounts with the **ability to cause impact beyond normal day-to-day duties**, not only accounts named `admin` or `root`. They must be classified by **actual permissions** and blast radius:
 
-| Nhóm đặc quyền | Ví dụ quyền | Hậu quả nếu bị chiếm |
+| Privilege Group | Example Permissions | Consequence if Compromised |
 |---|---|---|
-| **Quản trị danh tính/IdP** | Reset MFA, gắn authenticator, tạo tài khoản, cấp role | Mở đường chiếm nhiều tài khoản khác |
-| **Quản trị hạ tầng/cloud** | Tạo khóa truy cập, sửa mạng, xóa dữ liệu hoặc backup | Gián đoạn diện rộng, mất bí mật, phá khả năng phục hồi |
-| **Quản trị dữ liệu** | Xem/xuất dữ liệu hàng loạt, sửa chính sách dữ liệu | Rò rỉ hoặc thay đổi thông tin nhạy cảm |
-| **Quản trị ứng dụng/tài chính** | Chỉnh người thụ hưởng, duyệt thanh toán lớn, thay quy tắc nghiệp vụ | Thất thoát tài chính, gian lận |
-| **Nhân viên hỗ trợ có quyền nhạy cảm** | Đổi liên hệ recovery, mạo danh người dùng để hỗ trợ, tắt kiểm soát | Chiếm tài khoản qua helpdesk |
-| **Tài khoản dịch vụ hoặc tự động hóa** | Token/API có quyền lớn, chạy tác vụ định kỳ | Chiếm quyền không cần đăng nhập tương tác |
+| **Identity / IdP administration** | Reset MFA, bind authenticators, create accounts, grant roles | Opens path to compromise many other accounts |
+| **Infrastructure / cloud administration** | Create access keys, modify networks, delete data or backups | Widespread disruption, secret loss, destruction of recovery capability |
+| **Data administration** | View/bulk-export data, modify data policies | Leakage or alteration of sensitive information |
+| **Application / financial administration** | Edit payout beneficiaries, approve large payments, alter business rules | Financial loss, fraud |
+| **Support staff with sensitive permissions** | Change recovery contacts, impersonate users for support, disable controls | Account takeover via helpdesk |
+| **Service or automation accounts** | Highly privileged tokens/APIs, running scheduled jobs | Privilege compromise without interactive login |
 
-Tài khoản **dịch vụ** không phải người cầm điện thoại để nhấn MFA. Với workload identity phải dùng **xác thực máy với khóa/chứng chỉ hoặc cơ chế được thiết kế cho workload**, cấp quyền tối thiểu, giới hạn vòng đời và bảo vệ người **cấp/đổi credential** bằng MFA. Không gán tùy tiện một yêu cầu OTP tương tác cho máy tự động rồi coi như đã bảo vệ an toàn.
+**Service accounts** do not have a human holding a phone to tap MFA. For workload identities, you must use **machine authentication with keys/certificates or mechanisms designed for workloads**, grant least privilege, limit lifetimes, and protect the human who **issues/rotates credentials** with MFA. Do not arbitrarily assign an interactive OTP prompt to an automated machine and treat it as securely protected.
 
-### 3.1. Phân loại theo hậu quả, không theo chức danh
+### 3.1. Classify by Consequence, Not Job Title
 
-Một nhân viên hỗ trợ cấp thấp nhưng có quyền **gỡ MFA cho giám đốc** có thể là mắt xích rủi ro cao. Người có quyền *đọc riêng một dữ liệu được phép* không nhất thiết có cùng yêu cầu với người có quyền *xuất mọi dữ liệu*. Cần đánh giá cả **quy mô tác động và đường leo thang đặc quyền**.
+A junior support representative who has permission to **remove MFA for an executive** can be a high-risk link. Someone permitted to *read a single authorized record* does not necessarily share the same requirements as someone permitted to *export all data*. Both **scale of impact and privilege escalation paths** must be evaluated.
 
-Nguyên tắc vận hành: tài khoản công việc thường ngày và tài khoản đặc quyền **nên được tách** khi phù hợp; quyền quản trị được cấp **khi cần, trong thời gian ngắn, cho đúng nhiệm vụ**. MFA mạnh không thay thế **least privilege** hoặc **segregation of duties**.
+Operational principle: day-to-day work accounts and privileged accounts **should be separated** where appropriate; administrative permissions should be granted **just-in-time, for short durations, for the exact task**. Strong MFA does not replace **least privilege** or **segregation of duties**.
 
-## 4. Mô hình đe dọa đối với quản trị và giao dịch nhạy cảm
+## 4. Threat Model for Administration and Sensitive Transactions
 
-| Đường tấn công | Tác động đặc trưng | Kiểm soát cần phối hợp |
+| Attack Vector | Typical Impact | Controls to Combine |
 |---|---|---|
-| Phishing mật khẩu và OTP | Kẻ tấn công đăng nhập tài khoản admin | Phishing-resistant MFA, cảnh báo, hạn chế phiên |
-| MFA fatigue/push bombing | Người dùng chấp thuận yêu cầu do kẻ xấu khởi tạo | Chống spam, number matching, ưu tiên khóa mật mã chống phishing |
-| Trộm cookie phiên | Kẻ xấu thao tác sau khi người dùng đã xác thực | Bảo vệ session, reauth cho hành động nhạy cảm, thu hồi phiên |
-| Chiếm máy trạm admin | Mã độc thao tác khi admin có phiên hợp lệ | Thiết bị quản trị được bảo vệ, EDR, quyền tối thiểu, phê duyệt quan trọng |
-| Reset MFA qua helpdesk | Kẻ tấn công đăng ký authenticator mới | Recovery mạnh, phân quyền hỗ trợ, thông báo độc lập, audit |
-| Đổi người nhận/số tiền sau khi duyệt | Xác thực đúng người nhưng sai giao dịch | Ràng buộc xác nhận với thông số giao dịch bất biến và kiểm tra phía máy chủ |
-| Chiếm IdP hoặc tài khoản có quyền cấp quyền | Cấp quyền sang nhiều tài khoản | MFA mạnh cho IdP admin, phân tách quyền, JIT và giám sát |
-| Lạm dụng API/luồng cũ | Bỏ qua prompt trên giao diện nhưng vẫn gọi được chức năng | Kiểm soát quyền và điều kiện MFA ở máy chủ, kể cả API |
+| Password and OTP phishing | Attacker logs into admin account | Phishing-resistant MFA, alerts, session limits |
+| MFA fatigue / push bombing | User approves attacker-initiated request | Anti-spam, number matching, prefer phishing-resistant cryptographic keys |
+| Session cookie theft | Attacker acts after user has authenticated | Session protection, reauth for sensitive actions, session revocation |
+| Admin workstation compromise | Malware acts while admin has a valid session | Hardened admin workstations, EDR, least privilege, critical approvals |
+| MFA reset via helpdesk | Attacker registers a new authenticator | Strong recovery, support RBAC, independent notifications, audit |
+| Changing recipient/amount after approval | Right person authenticated, wrong transaction | Bind confirmation to immutable transaction parameters and server-side checks |
+| IdP or role-granting account compromise | Grants privileges across many accounts | Strong MFA for IdP admins, separation of duties, JIT, and monitoring |
+| Legacy API / flow abuse | Bypasses UI prompt while still invoking functionality | Enforce permissions and MFA conditions server-side, including APIs |
 
-**Tín hiệu rủi ro** như IP, vị trí, thiết bị hoặc giờ đăng nhập chỉ giúp quyết định có cần kiểm tra thêm; chúng **không phải yếu tố xác thực**. Người đang ở mạng văn phòng vẫn có thể là kẻ xâm nhập hoặc sử dụng cookie bị đánh cắp.
+**Risk signals** such as IP, location, device, or login time only help decide whether additional checks are needed; they are **not authentication factors**. Someone on the office network can still be an intruder or be using a stolen cookie.
 
-## 5. Chọn mức bảo đảm phù hợp với quyền đặc biệt
+## 5. Choosing an Assurance Level Appropriate to Special Privileges
 
-Theo **NIST SP 800-63-4 (2025)**, tổ chức đánh giá tác động khi một người không có quyền giả mạo từng **nhóm người dùng**, rồi chọn AAL **ban đầu**: tác động *thấp → AAL1; trung bình → AAL2; cao → AAL3*. Sau đó thực hiện đánh giá rủi ro chi tiết, ghi nhận quyết định, ngoại lệ và các biện pháp bổ trợ. Đây là khung tham chiếu, **không phải quy định rằng mọi tài khoản mang chữ admin ở mọi tổ chức mặc nhiên phải đạt AAL3**.
+Per **NIST SP 800-63-4 (2025)**, an organization assesses the impact if an unauthorized person impersonates each **user population**, and selects an **initial** AAL: *low impact → AAL1; moderate → AAL2; high → AAL3*. It then performs a detailed risk assessment, documenting decisions, exceptions, and supplemental controls. This is a reference framework, **not a rule that every account containing the word admin in every organization must default to AAL3**.
 
-| Mức | Điều kiện quan trọng khi xây chính sách | Ý nghĩa cho tài khoản đặc quyền |
+| Level | Key Conditions When Building Policy | Meaning for Privileged Accounts |
 |---|---|---|
-| **AAL1** | Có thể dùng một yếu tố phù hợp | Thường không phải lựa chọn nên dừng ở đây cho quyền nhạy cảm |
-| **AAL2** | Hai loại yếu tố hoặc multi-factor authenticator hợp lệ; cơ chế mật mã và chống phát lại | Verifier **phải cung cấp** ít nhất một lựa chọn chống phishing theo NIST 2025 |
-| **AAL3** | Giao thức khóa công khai chống phishing, private key **không xuất được**, bảo vệ phần cứng và các yêu cầu khác | Khi rủi ro được đánh giá cao và áp dụng AAL3, phải kiểm chứng **đầy đủ** việc đáp ứng chuẩn |
+| **AAL1** | May use an appropriate single factor | Usually not an acceptable stopping point for sensitive permissions |
+| **AAL2** | Two factor categories or a valid multi-factor authenticator; cryptographic and replay-resistant mechanisms | Verifier **must offer** at least one phishing-resistant option per NIST 2025 |
+| **AAL3** | Phishing-resistant public-key protocol, **non-exportable** private key, hardware protection, and other requirements | When risk is assessed high and AAL3 is applied, **full** compliance with the standard must be verified |
 
-**Chi tiết rất quan trọng:** NIST SP 800-63B-4 yêu cầu **cung cấp** lựa chọn chống phishing ở AAL2; riêng **nhân viên, nhà thầu và đối tác truy cập hệ thống liên bang Hoa Kỳ** thuộc các yêu cầu bắt buộc sử dụng chống phishing. Tổ chức khác có thể đặt chính sách nghiêm hơn cho admin. Ở AAL3, xác thực **phải** có chống phishing; chỉ thêm TOTP hoặc SMS vào mật khẩu không tạo AAL3.
+**Crucial detail:** NIST SP 800-63B-4 requires **offering** a phishing-resistant option at AAL2; specifically, **federal employees, contractors, and partners accessing US federal systems** are subject to mandatory phishing-resistant usage requirements. Other organizations may set stricter policies for admins. At AAL3, authentication **must** be phishing-resistant; merely adding TOTP or SMS to a password does not achieve AAL3.
 
-Một **passkey đồng bộ** có thể chống phishing và phù hợp AAL2 trong điều kiện đáp ứng các yêu cầu liên quan, nhưng khóa riêng có thể đồng bộ/xuất nên **không phù hợp AAL3 theo NIST 2025**. Khóa vật lý có chữ FIDO2 cũng **không tự được chứng nhận AAL3**: cần kiểm tra non-exportable key, bảo vệ phần cứng, phương thức kích hoạt/yếu tố thứ hai, authentication intent và yêu cầu chuẩn khác.
+A **synced passkey** can be phishing-resistant and fit AAL2 when meeting relevant requirements, but because its private key can be synced/exported, it is **not suitable for AAL3 under NIST 2025**. A physical key labeled FIDO2 is also **not automatically AAL3-certified**: you must verify non-exportable keys, hardware protection, activation/second-factor method, authentication intent, and other standard requirements.
 
-### 5.1. Phương thức MFA nào nên ưu tiên cho đặc quyền?
+### 5.1. Which MFA Methods Should Be Prioritized for Privileges?
 
-| Phương thức | Đặc tính chống phishing | Hướng sử dụng |
+| Method | Phishing-Resistant Property | Guidance |
 |---|---|---|
-| **WebAuthn/FIDO2 với user verification phù hợp** | Có khi giao thức và RP ID/origin được triển khai đúng | Ưu tiên cho quyền nhạy cảm; xác minh AAL thực tế |
-| Khóa mật mã phần cứng có key không xuất được, đủ điều kiện | Có nếu giao thức và cấu hình đáp ứng | Cân nhắc cho yêu cầu mức rất cao sau khi thẩm định |
-| Password + TOTP (app/token) | **Không** chống relay mã thời gian thực | Tốt hơn mật khẩu đơn lẻ trong nhiều trường hợp, nhưng không thay yêu cầu chống phishing |
-| Password + SMS/voice | **Không** chống phishing; PSTN restricted theo NIST | Tránh làm đường dự phòng cho quyền cao chỉ vì dễ sử dụng |
-| Push Approve hoặc number matching | Không mặc nhiên chống phishing | Number matching giảm phê duyệt mù nhưng vẫn có thể bị xã hội hóa/relay |
+| **WebAuthn/FIDO2 with appropriate user verification** | Yes when protocol and RP ID/origin are properly implemented | Prioritize for sensitive privileges; verify actual AAL |
+| Qualified hardware cryptographic key with non-exportable key | Yes if protocol and configuration qualify | Consider for very high assurance requirements after vetting |
+| Password + TOTP (app/token) | **Does not** resist real-time code relay | Better than password alone in many cases, but does not replace phishing-resistant requirements |
+| Password + SMS/voice | **Does not** resist phishing; PSTN is restricted per NIST | Avoid as a fallback path for high privileges merely for convenience |
+| Push Approve or number matching | Not inherently phishing-resistant | Number matching reduces blind approval but can still be socially engineered/relayed |
 
-Không chỉ đánh giá màn hình đăng nhập; phải đánh giá **đăng ký khóa, mất thiết bị, thay factor, tài khoản hỗ trợ, quyền thu hồi và cách chấm dứt phiên**. Một phương án rất mạnh ở login vẫn có thể bị vô hiệu hóa bởi email reset quá dễ.
+Do not evaluate only the login screen; evaluate **key enrollment, lost device, factor replacement, support accounts, revocation rights, and session termination**. A very strong login method can still be neutralized by an overly permissive email reset.
 
-## 6. Đặt MFA ở ba điểm khác nhau trong vòng đời hành động
+## 6. Placing MFA at Three Points in the Action Lifecycle
 
-### 6.1. MFA lúc đăng nhập: tạo mức bảo đảm ban đầu
+### 6.1. MFA at Login: Establishing Initial Assurance
 
-Khi đăng nhập tài khoản có quyền cao, yêu cầu MFA **trước khi cấp phiên đặc quyền**. Một phiên người dùng thông thường không nên tự trở thành phiên quản trị chỉ vì ứng dụng hiện thêm menu admin.
+When logging into a high-privilege account, require MFA **before issuing a privileged session**. A regular user session should not automatically become an admin session simply because the app renders an extra admin menu.
 
-### 6.2. Reauthentication/step-up: xác minh lại trước khi tăng rủi ro
+### 6.2. Reauthentication / Step-Up: Re-Verifying Before Raising Risk
 
-Ví dụ người dùng đang xem dashboard với phiên hợp lệ. Khi yêu cầu **xuất toàn bộ dữ liệu khách hàng**, hệ thống phải kiểm tra mức AAL hiện tại, thời điểm xác thực mạnh gần nhất và dấu hiệu rủi ro. Nếu chưa đủ, yêu cầu **reauthentication/step-up** bằng phương thức đáp ứng ngưỡng của giao dịch. Bước kiểm tra bổ sung chỉ có ý nghĩa nếu **máy chủ xác nhận kết quả và liên hệ với đúng phiên/người dùng**.
+Suppose a user is viewing a dashboard with a valid session. When requesting to **export all customer data**, the system must check the current AAL, the time of the most recent strong authentication, and risk indicators. If insufficient, require **reauthentication/step-up** using a method meeting the transaction's threshold. The additional check is meaningful only if **the server validates the result and binds it to the exact session/user**.
 
-Reauth không đồng nghĩa *luôn tăng AAL*: người dùng có thể phải xác thực lại ở **cùng mức** chỉ vì phiên đã quá cũ. Step-up cũng không tự tạo AAL3 bằng cách yêu cầu thêm một mã OTP; chất lượng authenticator và giao thức phải đáp ứng mức đích.
+Reauth does not mean *always raising AAL*: a user may have to reauthenticate at the **same level** simply because the session is too old. Step-up also does not automatically create AAL3 by prompting for one more OTP; authenticator and protocol quality must meet the target level.
 
-### 6.3. Transaction authorization: xác nhận nội dung sẽ thay đổi
+### 6.3. Transaction Authorization: Confirming What Will Change
 
-Một giao dịch có thể cần cả **MFA/reauth** và **phê duyệt nội dung cụ thể**. Ví dụ:
+A transaction may require both **MFA/reauth** and **approval of specific contents**. For example:
 
-- Đổi người nhận thanh toán: xác nhận tên người nhận, định danh đích, số tiền và phạm vi áp dụng.
-- Cấp vai trò quản trị: xác nhận **người được cấp**, vai trò, hệ thống, thời hạn và lý do.
-- Tắt chính sách bảo mật: xác nhận **chính sách nào**, môi trường nào, hiệu lực và hậu quả.
+- Changing a payout recipient: confirm recipient name, destination identifier, amount, and scope.
+- Granting an admin role: confirm **the grantee**, role, system, duration, and reason.
+- Disabling a security policy: confirm **which policy**, which environment, effective time, and consequences.
 
-Máy chủ phải đảm bảo người thực hiện **phê duyệt đúng phiên bản giao dịch** rồi mới thực thi. Nếu một trường nhạy cảm thay đổi sau khi xác nhận, phải yêu cầu kiểm tra/phê duyệt lại. **OTP nhập sau khi xem giao dịch chưa tự bảo đảm transaction binding** nếu máy chủ không liên hệ mã xác nhận với nội dung và nonce cụ thể.
+The server must ensure the actor **approved the exact version of the transaction** before executing. If any sensitive field changes after confirmation, re-verification/re-approval must be required. **An OTP entered after viewing a transaction does not automatically guarantee transaction binding** unless the server ties the confirmation code to the specific payload and nonce.
 
 ```mermaid
 sequenceDiagram
-  participant U as Người có quyền
-  participant S as Dịch vụ
+  participant U as Authorized User
+  participant S as Service
   participant V as Verifier/IdP
-  participant P as Người phê duyệt độc lập (nếu cần)
-  U->>S: Yêu cầu thao tác nhạy cảm
-  S->>S: Kiểm tra role, phạm vi, AAL, tuổi phiên
-  S->>V: Yêu cầu step-up nếu cần
-  V-->>S: Kết quả xác thực được kiểm chứng
-  S-->>U: Hiện đúng nội dung giao dịch để xác nhận
-  U->>S: Xác nhận giao dịch cụ thể
-  S->>P: Xin duyệt độc lập nếu chính sách yêu cầu
-  P-->>S: Quyết định phê duyệt/từ chối
-  S->>S: Kiểm tra lại quyền, nội dung, thời hạn và nonce
-  S-->>U: Thực thi hoặc từ chối, lưu audit
+  participant P as Independent Approver (if needed)
+  U->>S: Request sensitive operation
+  S->>S: Check role, scope, AAL, session age
+  S->>V: Request step-up if needed
+  V-->>S: Verified authentication result
+  S-->>U: Display exact transaction contents for confirmation
+  U->>S: Confirm specific transaction
+  S->>P: Request independent approval if policy requires
+  P-->>S: Approve/reject decision
+  S->>S: Re-check permissions, payload, expiry, and nonce
+  S-->>U: Execute or deny, record audit
 ```
 
-**Phê duyệt hai người** (*four-eyes principle*) và **MFA** giải quyết hai vấn đề khác nhau: một cái hạn chế lạm dụng hoặc sai sót của cá nhân, một cái tăng niềm tin về người đang sử dụng tài khoản. Với hành động có tác động lớn, thường cần **cả hai** chứ không thay thế cho nhau.
+**Dual approval** (*four-eyes principle*) and **MFA** solve two different problems: one limits individual abuse or error, while the other increases confidence in who is using the account. For high-impact actions, **both** are often needed rather than one replacing the other.
 
-## 7. Ma trận chính sách theo vai trò và thao tác
+## 7. Policy Matrix by Role and Operation
 
-Một tổ chức nên lập bảng trước khi triển khai, thay vì áp câu *mọi người phải nhập OTP mỗi lần click*. Bảng dưới là **minh họa chính sách**, không phải AAL được NIST mặc định ấn định cho từng nghiệp vụ:
+An organization should build a table prior to deployment rather than applying a blanket rule like *everyone must enter an OTP on every click*. The table below is a **policy illustration**, not AAL assignments defaulted by NIST for each business process:
 
-| Nhóm / thao tác | Mức rủi ro ví dụ | MFA/reauth đề xuất | Kiểm soát đi kèm |
+| Group / Operation | Example Risk Level | Recommended MFA / Reauth | Accompanying Controls |
 |---|---|---|---|
-| Người dùng xem thông tin công khai | Thấp | Có thể không cần đăng nhập, theo mục tiêu dịch vụ | Giới hạn dữ liệu công khai |
-| Người dùng xem dữ liệu cá nhân | Trung bình tùy dữ liệu | Phiên xác thực ở mức phù hợp, thường cân nhắc AAL2 | Kiểm soát phiên và phân quyền |
-| Người dùng **đổi mật khẩu/email khôi phục** | Cao hơn thao tác xem | Reauth gần thời điểm thay; MFA đủ mức | Thông báo độc lập, trì hoãn/kiểm soát khi rủi ro cao |
-| Người dùng **thêm/xóa authenticator** | Cao vì có thể chiếm tài khoản về sau | Xác minh lại theo yêu cầu binding/recovery | Lưu lịch sử authenticator, thu hồi, thông báo |
-| Nhân viên **xuất dữ liệu hàng loạt** | Trung bình đến cao | MFA/step-up theo đánh giá rủi ro và độ mới phiên | Giới hạn số lượng, DLP, ghi audit |
-| Nhân viên hỗ trợ **reset MFA cho người khác** | Cao | MFA chống phishing cho tài khoản hỗ trợ; xác minh đối tượng được reset | Phân quyền riêng, dual control cho trường hợp đặc biệt |
-| Admin **cấp/thu hồi quyền đặc biệt** | Cao | Phương thức bảo đảm cao được phê duyệt; xác thực lại khi cần | JIT/PAM, phê duyệt độc lập, audit |
-| Admin **tắt logging/MFA hoặc xóa backup** | Rất cao | Step-up đủ mức, kiểm tra quyền mới nhất | Cần phê duyệt và cơ chế chống tự phê duyệt |
-| Tài khoản dịch vụ thay khóa/API credential | Cao tùy quyền token | MFA cho người quản lý thay đổi; xác thực workload riêng | Rotation, scope, approval, audit |
+| User viewing public information | Low | Login may not be required, per service goals | Restrict public data exposure |
+| User viewing personal data | Moderate depending on data | Session authenticated at appropriate level, often AAL2 considered | Session and authorization controls |
+| User **changing password / recovery email** | Higher than viewing | Recent reauth at time of change; sufficient MFA | Independent notification, delay/controls on high risk |
+| User **adding/removing authenticators** | High due to future takeover risk | Re-verify per binding/recovery requirements | Authenticator history log, revocation, notification |
+| Staff **bulk-exporting data** | Moderate to high | MFA/step-up per risk assessment and session freshness | Volume limits, DLP, audit logging |
+| Support staff **resetting MFA for others** | High | Phishing-resistant MFA for support account; verify reset target | Separate privileges, dual control for special cases |
+| Admin **granting/revoking special privileges** | High | Approved high-assurance method; reauth when needed | JIT/PAM, independent approval, audit |
+| Admin **disabling logging/MFA or deleting backups** | Very high | Sufficient step-up, check latest permissions | Require approval and anti-self-approval controls |
+| Service account rotating keys / API credentials | High depending on token permissions | MFA for the human managing the change; separate workload auth | Rotation, scope, approval, audit |
 
-Mức *cao* ở đây là **đánh giá định tính của từng thao tác**, không tự suy rằng mọi giao dịch ở dòng đó **bắt buộc AAL3**. NIST lựa chọn AAL ban đầu theo tác động trên **nhóm người dùng**, còn chính sách giao dịch có thể yêu cầu step-up/transaction authorization bổ sung. Mọi ngưỡng phải được tài liệu hóa và nhất quán theo hệ thống.
+Here *high* is a **qualitative assessment of each operation**; do not infer that every transaction in that row **mandates AAL3**. NIST selects initial AAL based on impact to a **user population**, while transaction policy may mandate additional step-up/transaction authorization. All thresholds must be documented and consistent across the system.
 
-### 7.1. Chính sách mẫu bằng ngôn ngữ nghiệp vụ
+### 7.1. Sample Policy in Business Language
 
 ```text
-KHI người dùng yêu cầu cấp quyền quản trị:
-  - TỪ CHỐI nếu không có role cho phép cấp quyền trong phạm vi tương ứng;
-  - YÊU CẦU phiên xác thực đạt mức bảo đảm đã phê duyệt,
-    còn đủ mới cho loại hành động này;
-  - NẾU thiếu: yêu cầu xác thực lại/step-up bằng phương thức đủ mức;
-  - HIỂN THỊ tên đối tượng, role, hệ thống, thời hạn và lý do;
-  - YÊU CẦU người phê duyệt độc lập nếu tác động vượt ngưỡng;
-  - KIỂM TRA LẠI quyền, nội dung, hiệu lực duyệt và trạng thái phiên;
-  - THỰC THI một lần và ghi sự kiện không chứa secret.
+WHEN a user requests granting administrative privileges:
+  - DENY if they lack a role permitting privilege assignment in that scope;
+  - REQUIRE an authenticated session meeting the approved assurance level,
+    and fresh enough for this action type;
+  - IF missing: require reauthentication/step-up via a qualifying method;
+  - DISPLAY target subject, role, system, duration, and reason;
+  - REQUIRE an independent approver if impact exceeds threshold;
+  - RE-VERIFY permissions, payload, approval validity, and session state;
+  - EXECUTE once and log event without secrets.
 
-Đây là mô tả chính sách, không phải mã thực thi.
+This is a policy description, not executable code.
 ```
 
-Điểm quan trọng: toàn bộ các điều kiện phải được **enforce ở phía dịch vụ**, kể cả request qua API, ứng dụng di động hay đường truy cập cũ. Che nút bấm trên giao diện không phải kiểm soát ủy quyền.
+Crucial point: all conditions must be **enforced server-side**, including requests via APIs, mobile apps, or legacy access paths. Hiding buttons in the UI is not an authorization control.
 
-## 8. Tuổi phiên, xác thực lại và rủi ro cookie bị chiếm
+## 8. Session Age, Reauthentication, and Stolen Cookie Risks
 
-Một phiên có thể vẫn tồn tại sau khi thiết bị không còn thuộc quyền kiểm soát người dùng. MFA lúc đăng nhập chỉ giảm rủi ro lúc **tạo phiên**, không loại bỏ **session hijacking** hay hành động giả mạo khi phiên đã bị đánh cắp.
+A session can persist after the device is no longer under the user's control. MFA at login only reduces risk during **session creation**; it does not eliminate **session hijacking** or impersonated actions once a session is stolen.
 
-Theo **NIST SP 800-63B-4 (2025)**:
+Per **NIST SP 800-63B-4 (2025)**:
 
-| Mức | Quy định/khuyến nghị liên quan thời hạn phiên |
+| Level | Rules / Recommendations Regarding Session Lifetimes |
 |---|---|
-| **AAL2** | Phải có overall timeout và tái xác thực; **khuyến nghị** overall không quá 24 giờ, inactivity không quá 1 giờ; có quy tắc riêng khi chỉ hết inactivity timeout |
-| **AAL3** | Overall timeout **bắt buộc không quá 12 giờ**; inactivity **khuyến nghị** không quá 15 phút; tái xác thực phải đáp ứng yêu cầu AAL3 |
+| **AAL2** | Must have an overall timeout and reauthentication; **recommended** overall max 24 hours, inactivity max 1 hour; specific rules apply when only inactivity timeout expires |
+| **AAL3** | Overall timeout **mandated max 12 hours**; inactivity **recommended** max 15 minutes; reauthentication must meet AAL3 requirements |
 
-Không dùng các con số cũ của **NIST SP 800-63B bản 2017** để trình bày thành quy tắc mới. Những mốc trên cũng **không có nghĩa** một thao tác đặc quyền phải chờ hết phiên mới step-up: chính sách có thể yêu cầu xác thực mới **ngay trước giao dịch**.
+Do not cite outdated figures from the **2017 edition of NIST SP 800-63B** as current rules. Nor do these limits mean a privileged operation should wait until session expiry to step up: policy can demand fresh authentication **immediately prior to the transaction**.
 
-Khi dùng SSO/federation, dịch vụ tiếp nhận không nên tin vào một nhãn *MFA enabled* trong hồ sơ người dùng. Nó cần kiểm chứng **bằng chứng phiên vừa thực hiện**, như mức AAL/authentication context tương ứng, thời điểm xác thực, issuer, audience và tính toàn vẹn của assertion/token theo giao thức áp dụng. **`amr`/`acr` hoặc trường tương tự không đáng tin nếu chỉ do phía client tự gửi hoặc bị dịch vụ hiểu sai.**
+When using SSO/federation, the receiving service must not trust an *MFA enabled* flag in the user profile. It must verify **evidence of the recent authentication event**, such as the corresponding AAL/authentication context, authentication timestamp, issuer, audience, and assertion/token integrity under the applicable protocol. **`amr`/`acr` or similar claims are untrustworthy if merely self-asserted by the client or misinterpreted by the service.**
 
-Sau khi một người bị hạ quyền, khóa tài khoản hoặc báo mất thiết bị, cần xem **các phiên/token đã cấp còn giá trị bao lâu**, khả năng thu hồi, cache phân quyền và việc kiểm tra quyền tại thời điểm hành động. Một phiên còn hợp lệ không cho phép giữ nguyên quyền đã bị thu hồi.
+After someone is demoted, suspended, or reports a lost device, evaluate **how long issued sessions/tokens remain valid**, revocation capability, authorization caching, and permission checks at action time. A still-valid session must not retain revoked privileges.
 
-## 9. Thực thi nguyên tắc đặc quyền tối thiểu và phê duyệt độc lập
+## 9. Enforcing Least Privilege and Independent Approval
 
-Các biện pháp sau **bổ sung** cho MFA, không thay thế MFA:
+The following measures **complement** MFA rather than replace it:
 
-1. **Tách tài khoản thường và tài khoản đặc quyền** khi phù hợp, tránh giữ phiên admin mở cả ngày để đọc email/lướt web.
-2. **Least privilege:** role chỉ có quyền cần thiết, giới hạn tài nguyên và môi trường; tránh cấp quyền admin toàn tổ chức vì thuận tiện.
-3. **Just-in-time (JIT) / privileged access management (PAM):** cấp quyền khi có yêu cầu hợp lệ, hết hạn sau thời gian ngắn và thu hồi khi kết thúc.
-4. **Segregation of duties:** người yêu cầu không tự duyệt thao tác rủi ro cao; kiểm tra xung đột lợi ích và quyền gián tiếp.
-5. **Thiết bị quản trị được bảo vệ:** kiểm soát endpoint, cập nhật, phân tách môi trường và giám sát; khóa FIDO không chặn được mã độc điều khiển giao diện khi admin đã đăng nhập.
-6. **Audit có giá trị:** lưu ai, hành động nào, phạm vi, thời điểm, quyết định policy/reauth và người phê duyệt; không ghi mật khẩu, OTP, session token hoặc bí mật.
+1. **Separate regular and privileged accounts** where appropriate, avoiding leaving an admin session open all day while reading email or browsing the web.
+2. **Least privilege:** roles hold only needed permissions, scoped to specific resources and environments; avoid granting org-wide admin rights for convenience.
+3. **Just-in-time (JIT) / privileged access management (PAM):** grant privileges upon valid request, expire them quickly, and revoke upon completion.
+4. **Segregation of duties:** requesters cannot self-approve high-risk operations; check for conflicts of interest and indirect permissions.
+5. **Protected admin workstations:** endpoint controls, patching, environment isolation, and monitoring; FIDO keys cannot block malware manipulating the UI after the admin has logged in.
+6. **Meaningful audit trails:** record who, what action, scope, timestamp, policy/reauth decision, and approver; never log passwords, OTPs, session tokens, or secrets.
 
-**Không đánh đồng quyền được cấp với quyền đã sử dụng đúng.** Một admin có thể vượt MFA nhưng vẫn làm sai thao tác, bị lừa sửa thông số hoặc lạm dụng quyền. Phân tách phê duyệt và ràng buộc giao dịch giúp giảm các hậu quả đó.
+**Do not equate granted permission with proper use of permission.** An admin can pass MFA and still make mistakes, be tricked into editing parameters, or abuse privileges. Approval separation and transaction binding help mitigate those outcomes.
 
-## 10. Bảo vệ việc thêm, thay và khôi phục MFA của tài khoản đặc quyền
+## 10. Protecting Adding, Changing, and Recovering MFA for Privileged Accounts
 
-Một đường reset yếu có thể làm vô hiệu hóa mọi đầu tư cho khóa bảo mật. Các sự kiện dưới đây cần được coi là **sự kiện rủi ro cao**:
+A weak reset path can invalidate every investment in security keys. The following events must be treated as **high-risk events**:
 
-- Thêm authenticator, đổi số điện thoại/email recovery, cấp lại khóa.
-- Tắt một hoặc nhiều yếu tố, xóa phương thức dự phòng, thay policy MFA.
-- Gỡ thiết bị đã đăng ký hoặc chuyển quyền quản lý authenticator.
-- Khôi phục tài khoản khi mất toàn bộ yếu tố.
+- Adding an authenticator, changing recovery phone/email, re-issuing a key.
+- Disabling one or more factors, deleting backups, changing MFA policy.
+- Unbinding a registered device or transferring authenticator management rights.
+- Account recovery when all factors are lost.
 
-Theo **NIST SP 800-63B-4**, việc gắn authenticator mới sau khi đăng ký ban đầu phải kiểm tra người dùng ở **mức tối đa hiện có trên tài khoản hoặc mức tối đa mà authenticator mới sẽ dùng — lấy mức thấp hơn**; sau khi gắn phải **thông báo bằng cơ chế độc lập với giao dịch gắn**. Quy trình khôi phục khi mất tất cả authenticator là **account recovery riêng**, có yêu cầu theo IAL/AAL; không được coi một email OTP đơn lẻ là phiên AAL cao.
+Per **NIST SP 800-63B-4**, binding a new authenticator after initial enrollment must authenticate the user at **the lesser of the maximum current AAL on the account or the maximum AAL the new authenticator will be used for**; after binding, a **notification must be sent via a mechanism independent of the binding transaction**. Recovery when all authenticators are lost is a separate **account recovery** process with IAL/AAL-based requirements; a single email OTP must not be treated as a high-AAL session.
 
-### 10.1. Thực hành cần có
+### 10.1. Required Practices
 
-| Sự kiện | Kiểm soát tối thiểu nên thiết kế |
+| Event | Minimum Controls to Design |
 |---|---|
-| Admin thêm khóa mới | Reauth theo chính sách, kiểm tra binding, thông báo độc lập, audit |
-| Admin mất khóa chính | Dùng backup **đã đăng ký đủ mức** hoặc recovery chính thức; thu hồi khóa mất |
-| Helpdesk nhận yêu cầu bỏ MFA | Xác minh qua quy trình an toàn, giới hạn quyền helpdesk, không tin caller ID/email đơn lẻ |
-| Đổi email/số recovery | Xác thực lại, xác minh địa chỉ mới, cảnh báo tới kênh đã đăng ký khác |
-| Có dấu hiệu đăng ký authenticator lạ | Đình chỉ/điều tra, đánh giá phiên và quyền, hủy authenticator không hợp lệ |
+| Admin adds a new key | Reauth per policy, binding verification, independent notification, audit |
+| Admin loses primary key | Use a **pre-registered backup meeting the required level** or formal recovery; revoke lost key |
+| Helpdesk receives MFA removal request | Verify via secure process, limit helpdesk permissions, do not trust caller ID/email alone |
+| Recovery email/number change | Reauthenticate, verify new address, alert to another registered channel |
+| Signs of unauthorized authenticator enrollment | Suspend/investigate, review sessions and privileges, revoke invalid authenticator |
 
-Phương thức dự phòng **không được biến thành đường cố ý đi vòng chính sách**: khi chính sách yêu cầu chống phishing cho quyền admin, nút *không có khóa, dùng SMS để vào cùng quyền* cần được xem là rủi ro downgrade, không phải cải thiện trải nghiệm đơn thuần. Nếu không có authenticator đủ yêu cầu, có thể cần **giới hạn truy cập và quy trình khôi phục/điều tra** trước khi khôi phục quyền đặc biệt.
+Fallback methods **must not become an intentional policy bypass**: when policy requires phishing resistance for admin privileges, a *no key? use SMS to enter with the same privileges* button must be treated as a downgrade risk, not a simple UX improvement. If no compliant authenticator is available, **restricting access and running a recovery/investigation flow** may be required before restoring special privileges.
 
-## 11. Tài khoản khẩn cấp (break-glass) và khả năng tiếp cận
+## 11. Emergency Accounts (Break-Glass) and Accessibility
 
-Tổ chức có thể cần quyền khẩn cấp để khôi phục IdP hoặc hạ tầng khi hệ thống xác thực chính gián đoạn. Nhưng **break-glass không phải tài khoản thường trực bỏ MFA để dễ dùng**.
+Organizations may need emergency access to recover an IdP or infrastructure during a primary authentication outage. However, **break-glass is not a permanent MFA-exempt account for convenience**.
 
-Một quy trình thích hợp cần xác định:
+A proper process must define:
 
-- **Điều kiện kích hoạt:** sự cố nào thật sự cần truy cập khẩn cấp và ai có quyền ra quyết định.
-- **Bảo vệ credential:** phương thức xác thực độc lập với thành phần đang lỗi khi khả thi, credential được giữ bảo mật và chia quyền truy xuất.
-- **Quyền và thời hạn:** chỉ phạm vi phục hồi cần thiết, có cơ chế thu hồi/quay lại trạng thái bình thường.
-- **Giám sát:** cảnh báo ngay khi tài khoản được sử dụng, ghi audit chống sửa, kiểm tra sau sự cố.
-- **Diễn tập:** kiểm thử định kỳ để tài khoản khẩn cấp thực sự dùng được, không âm thầm thành cửa hậu.
+- **Activation conditions:** which incidents truly warrant emergency access and who has authority to decide.
+- **Credential protection:** an authentication method independent of the failing component when feasible, with credentials kept secure and access split.
+- **Permissions and duration:** only the scope needed for recovery, with mechanisms to revoke/return to normal state.
+- **Monitoring:** immediate alerts when the account is used, tamper-evident audit logs, post-incident review.
+- **Drills:** periodic testing so emergency accounts actually work rather than silently becoming a backdoor.
 
-Người không dùng được sinh trắc, không có smartphone hoặc không thể thao tác khóa USB cần **lựa chọn đủ mức và tiếp cận được**; không ép họ vào đường reset yếu. Có thể cân nhắc khóa bảo mật có PIN/kiểu kết nối khác, thiết bị được cấp phát hoặc phương thức tương đương đã kiểm thử. Khả năng tiếp cận và bảo đảm là **hai yêu cầu phải giải cùng lúc**.
+Users who cannot use biometrics, lack smartphones, or cannot operate USB keys need **compliant and accessible options**; do not push them onto weak reset paths. Consider security keys with PINs/alternative connectors, organization-issued devices, or tested equivalent methods. Accessibility and assurance are **two requirements that must be solved together**.
 
-## 12. Ba kịch bản chính sách có lời giải
+## 12. Three Policy Scenarios with Solutions
 
-### Kịch bản A — Nhân viên hỗ trợ được yêu cầu tắt MFA cho lãnh đạo
+### Scenario A — Support Staff Asked to Disable MFA for an Executive
 
-Người gọi tự xưng lãnh đạo nói bị mất điện thoại, yêu cầu nhân viên hỗ trợ gỡ MFA ngay vì đang họp. Helpdesk có quyền thay authenticator trên hệ thống.
+A caller claiming to be an executive says they lost their phone and demands support remove MFA immediately because they are in a meeting. Helpdesk has permission to change authenticators in the system.
 
-**Phân tích:** người gọi có thể là kẻ mạo danh; helpdesk là tài khoản đặc quyền thực tế. Chính sách phải yêu cầu nhân viên hỗ trợ tự xác thực mạnh, người yêu cầu được xác minh qua recovery chính thức, thao tác được ghi audit và có phê duyệt bổ sung nếu tác động cao. **Không lấy sự khẩn cấp hoặc số điện thoại hiển thị làm bằng chứng danh tính.**
+**Analysis:** the caller could be an impersonator; helpdesk is a de facto privileged account. Policy must require support staff to strongly authenticate themselves, verify the requester via formal recovery, log the action in audit trails, and require extra approval if impact is high. **Do not treat urgency or caller ID as proof of identity.**
 
-### Kịch bản B — Admin đang đăng nhập bị chiếm cookie
+### Scenario B — Logged-In Admin Suffers Cookie Hijacking
 
-Một phiên quản trị được tạo đúng cách bằng FIDO2. Sau đó mã độc lấy được session cookie và yêu cầu thêm tài khoản admin mới.
+An administrative session is properly created using FIDO2. Malware later steals the session cookie and sends a request to add a new admin account.
 
-**Phân tích:** MFA đã bảo vệ lúc login nhưng session hijack vẫn xảy ra. Cần kiểm tra quyền, step-up/reauth đủ mới cho hành động nhạy cảm, xác nhận đối tượng/role, phê duyệt độc lập và phát hiện hành vi bất thường. Nếu hệ thống chỉ hỏi *cookie hợp lệ không?* thì kiểm soát chưa đủ.
+**Analysis:** MFA protected login, but session hijacking still happened. You must check permissions, require fresh step-up/reauth for sensitive actions, confirm target/role, enforce independent approval, and detect anomalous behavior. If the system only asks *is the cookie valid?*, controls are insufficient.
 
-### Kịch bản C — Đổi tài khoản nhận thanh toán sau khi phê duyệt
+### Scenario C — Payout Account Changed After Approval
 
-Nhân viên đã vượt MFA để duyệt trả tiền cho bên A, nhưng dữ liệu yêu cầu bị thay thành bên B trước khi ghi nhận giao dịch.
+An employee passed MFA to approve paying Party A, but the request payload is altered to Party B before recording the transaction.
 
-**Phân tích:** xác thực người duyệt không tự xác nhận tính toàn vẹn của nội dung. Phải ràng buộc sự phê duyệt với **người nhận, số tiền và định danh giao dịch cụ thể**, kiểm tra lại ngay khi thực thi, ngăn thay đổi sau phê duyệt, ghi nhận lịch sử. Với ngưỡng tác động cao, kết hợp phê duyệt người thứ hai.
+**Analysis:** authenticating the approver does not automatically verify payload integrity. Approval must be bound to the **specific recipient, amount, and transaction ID**, re-checked at execution time, prevented from changing post-approval, and logged in history. Above high-impact thresholds, combine with second-person approval.
 
-## 13. Kiểm thử chính sách trước khi triển khai
+## 13. Pre-Deployment Policy Testing
 
-Các câu hỏi cần được thử bằng tài khoản và dữ liệu **lab giả**, không thử thay quyền thật trong production:
+The following checks should be tested using **lab dummy accounts and synthetic data**, never by altering real permissions in production:
 
-| Kiểm thử | Kết quả cần đạt |
+| Test | Expected Result |
 |---|---|
-| Người không có role gọi trực tiếp API cấp admin | **Từ chối**, dù đã vượt MFA |
-| Người có role nhưng chỉ có phiên AAL thấp | Yêu cầu step-up đúng mức, không thực thi sớm |
-| MFA thành công nhưng phiên đã quá cũ cho giao dịch | Reauthentication theo chính sách; không tin cờ client |
-| Mã/challenge phê duyệt bị dùng lại | Từ chối replay, không tạo tác vụ trùng |
-| Thay người nhận hoặc role sau khi đã duyệt | Phê duyệt cũ không còn hiệu lực, buộc xác nhận lại |
-| Người yêu cầu tự duyệt giao dịch cần hai người | Từ chối self-approval |
-| Tài khoản bị thu hồi quyền khi còn phiên | Hành động đặc quyền mới bị từ chối ngay khi policy có hiệu lực |
-| Đổi MFA qua đường API hoặc luồng cũ | Kiểm tra giống giao diện chính, không có bypass |
-| Mất mọi authenticator | Recovery có xác minh; không cấp lại quyền cao chỉ vì email yêu cầu |
-| IdP gián đoạn | Kích hoạt runbook chính thức, không tự tắt MFA trên diện rộng |
+| User without role directly calls admin-grant API | **Denied**, even after passing MFA |
+| User with role but only low-AAL session | Required to step up to proper level, not executed early |
+| MFA succeeded but session is too old for transaction | Reauthentication enforced per policy; client flags ignored |
+| Approval code/challenge reused | Replay rejected, no duplicate task created |
+| Recipient or role changed after approval | Old approval invalidated, forcing re-confirmation |
+| Requester self-approves a dual-control transaction | Self-approval denied |
+| Account has permissions revoked while session is open | New privileged actions denied immediately once policy takes effect |
+| Changing MFA via API or legacy flow | Same checks as main UI, no bypass |
+| All authenticators lost | Verified recovery; high privileges not restored solely by email request |
+| IdP outage | Official runbook activated, MFA not disabled broadly |
 
-### 13.1. Chỉ số vận hành cần theo dõi
+### 13.1. Operational Metrics to Monitor
 
-- Tỷ lệ admin đăng nhập bằng phương thức **chống phishing** và tỷ lệ còn dùng fallback yếu.
-- Số lần yêu cầu cấp quyền, step-up thành công/thất bại, thất bại do phiên hết hạn.
-- Thời gian tồn tại quyền JIT, số ngoại lệ đặc quyền và tài khoản đặc quyền không hoạt động.
-- Tần suất thay authenticator/khôi phục, số sự kiện đáng ngờ và thời gian thu hồi phiên.
-- Số giao dịch bị từ chối vì thiếu quyền, thiếu xác thực lại hoặc không đủ phê duyệt.
+- Percentage of admin logins using **phishing-resistant** methods and percentage still using weak fallbacks.
+- Count of privilege grant requests, step-up successes/failures, and failures due to expired sessions.
+- Duration of JIT privileges, number of privilege exceptions, and inactive privileged accounts.
+- Frequency of authenticator changes/recoveries, suspicious events, and session revocation time.
+- Count of transactions denied due to missing permissions, missing reauth, or insufficient approvals.
 
-Chỉ ghi dữ liệu cần cho **phát hiện và kiểm toán**, có phân quyền, thời hạn lưu và thông tin cho người dùng theo chính sách. Không log password, OTP, token phiên hoặc secret khôi phục.
+Log only data needed for **detection and auditing**, with access controls, retention periods, and user notice per policy. Never log passwords, OTPs, session tokens, or recovery secrets.
 
-## 14. Các lỗi chính sách thường gặp
+## 14. Common Policy Mistakes
 
-| Cách làm sai | Tác hại | Cách sửa |
+| Wrong Practice | Harm | Fix |
 |---|---|---|
-| 'Mọi tài khoản admin cứ có SMS là an toàn' | Dễ phishing/SIM swap; không đáp ứng chính sách chống phishing | Đánh giá rủi ro, ưu tiên WebAuthn/FIDO2 đủ yêu cầu |
-| 'Đăng nhập MFA một lần là đủ cho mọi giao dịch cả ngày' | Phiên bị chiếm hoặc quá cũ vẫn có quyền cao | Reauth/step-up theo tuổi phiên và hành động |
-| 'Bật MFA là có quyền thực hiện giao dịch' | Người không có quyền được cấp đặc quyền sai | Phân biệt authentication và authorization, deny by default |
-| 'Phê duyệt giao dịch bằng OTP không cần kiểm tra nội dung' | Đối tượng/số tiền có thể bị thay | Xác nhận và ràng buộc thông số giao dịch cụ thể |
-| 'Cứ đủ hai OTP thì đạt AAL3' | Thiếu khóa không xuất được, chống phishing và các điều kiện AAL3 | Chọn authenticator/giao thức đúng chuẩn |
-| 'Tài khoản hỗ trợ không phải admin' | Helpdesk có thể bỏ MFA cho người khác | Xem quyền reset như đặc quyền nhạy cảm |
-| 'Đổi email là tác vụ hồ sơ vô hại' | Thay đường recovery, mở chiếm tài khoản | Reauth và thông báo độc lập |
-| 'Tài khoản khẩn cấp cần miễn kiểm soát lâu dài' | Trở thành cửa hậu không giám sát | Bảo vệ, giới hạn, audit và diễn tập break-glass |
-| 'Chỉ kiểm tra MFA ở màn hình web' | API/ứng dụng di động có thể bypass | Enforce ở máy chủ trên mọi luồng |
+| 'Any admin account with SMS is secure' | Vulnerable to phishing/SIM swap; fails phishing-resistant policy | Assess risk, prioritize compliant WebAuthn/FIDO2 |
+| 'One MFA login is enough for all transactions all day' | Hijacked or stale sessions retain high privileges | Reauth/step-up by session age and action |
+| 'Having MFA enabled gives permission to execute transactions' | Unauthorized users gain improper privileges | Separate authentication and authorization, deny by default |
+| 'Approving transactions with OTP needs no payload check' | Target/amount can be altered | Confirm and bind specific transaction parameters |
+| 'Two OTPs equal AAL3' | Lacks non-exportable keys, phishing resistance, and AAL3 conditions | Choose standard-compliant authenticators/protocols |
+| 'Support accounts are not admins' | Helpdesk can remove MFA for others | Treat reset rights as sensitive privileges |
+| 'Changing email is a harmless profile update' | Changes recovery path, opens account takeover | Reauth and independent notification |
+| 'Emergency accounts need permanent exemptions' | Becomes an unmonitored backdoor | Protect, restrict, audit, and drill break-glass accounts |
+| 'Check MFA only on the web screen' | APIs/mobile apps can bypass | Enforce server-side across all flows |
 
-## 15. Bài tập tự đánh giá
+## 15. Self-Assessment Exercises
 
-### Bài 1 — Tách quyền và mức xác thực
+### Exercise 1 — Separating Permissions and Authentication Level
 
-Một nhân viên không có quyền cấp role admin nhưng dùng khóa WebAuthn mạnh để đăng nhập. Người này gửi yêu cầu cấp quyền qua API. Hệ thống nên chấp nhận hay từ chối? Vì sao?
+An employee lacks permission to assign admin roles but uses a strong WebAuthn key to log in. They send a role-grant request via API. Should the system allow or deny it? Why?
 
-**Đáp án:** từ chối vì thiếu **authorization**. AAL cao chứng minh quyền kiểm soát authenticator, không tạo quyền cấp role.
+**Answer:** deny due to lack of **authorization**. A high AAL proves authenticator control; it does not create role-assignment permissions.
 
-### Bài 2 — Step-up có thật sự tăng AAL?
+### Exercise 2 — Does Step-Up Really Increase AAL?
 
-Một phiên đã được tạo bằng mật khẩu + TOTP. Hệ thống yêu cầu thêm mã SMS rồi tuyên bố đã nâng lên AAL3. Hãy chỉ ra sai lầm và đặc tính cần có của xác thực AAL3.
+A session was created with password + TOTP. The system prompts for an additional SMS code and claims it upgraded to AAL3. Point out the flaw and required properties of AAL3 authentication.
 
-**Đáp án:** OTP/SMS nhập tay không chống phishing; không đáp ứng private key không xuất được và các yêu cầu AAL3. Số bước không quyết định AAL.
+**Answer:** manually entered OTP/SMS is not phishing-resistant; it fails non-exportable private key and other AAL3 requirements. Step count does not determine AAL.
 
-### Bài 3 — Phê duyệt sai nội dung
+### Exercise 3 — Approving Wrong Payload
 
-Quản lý xác thực bằng MFA để duyệt chuyển tiền, nhưng số tiền được sửa sau khi họ nhấn duyệt. Đề xuất ít nhất ba kiểm soát cần thêm.
+A manager authenticates with MFA to approve a money transfer, but the amount is modified after they click approve. Propose at least three controls to add.
 
-**Đáp án:** hiển thị thông tin giao dịch rõ, ràng buộc phê duyệt với nội dung/nonce, kiểm tra lại trước thực thi; thêm phê duyệt độc lập nếu mức tác động yêu cầu.
+**Answer:** display transaction details clearly, bind approval to payload/nonce, re-verify before execution; add independent approval if impact level requires.
 
-### Bài 4 — Quy trình mất khóa của admin
+### Exercise 4 — Admin Lost-Key Process
 
-Admin mất khóa phần cứng, còn email nhưng không có backup. Helpdesk đề xuất cấp một mã OTP email để vào lại đầy đủ quyền. Rủi ro là gì, cần chuyển sang quy trình nào?
+An admin loses their hardware key, still has email, and has no backup. Helpdesk proposes issuing an email OTP to restore full access. What is the risk, and which process should be used?
 
-**Đáp án:** email có thể là đường downgrade chiếm tài khoản. Chuyển sang **account recovery được kiểm soát**, xác minh theo yêu cầu IAL/AAL, sau đó gắn authenticator mới, thu hồi khóa cũ và thông báo/audit.
+**Answer:** email can be a downgrade path to account takeover. Switch to **controlled account recovery**, verify per IAL/AAL requirements, then bind a new authenticator, revoke the old key, and notify/audit.
 
-### Bài 5 — Phiên cũ sau khi bị hạ quyền
+### Exercise 5 — Old Session After Demotion
 
-Một quản trị viên được chuyển về role người dùng thường nhưng vẫn giữ phiên admin đã cấp từ trước. Hãy thiết kế phép thử chứng minh việc hạ quyền có hiệu lực ngay cả khi cookie còn sống.
+An administrator is demoted to a regular user role yet still holds a previously issued admin session. Design a test proving the demotion takes effect even while the cookie remains alive.
 
-**Đáp án:** gửi yêu cầu thao tác admin bằng phiên cũ; máy chủ phải kiểm tra quyền hiệu lực hiện tại và từ chối. Đánh giá thêm thu hồi phiên/token, cache quyền và log bất thường.
+**Answer:** send an admin operation request using the old session; the server must check current effective permissions and deny. Also evaluate session/token revocation, permission caches, and anomaly logs.
 
-## 16. Checklist phê duyệt chính sách MFA đặc quyền
+## 16. Privileged MFA Policy Approval Checklist
 
-- [ ] Tài khoản đặc quyền được nhận diện theo **quyền thực**, kể cả helpdesk, quản trị IdP và quản trị API credential.
-- [ ] Mức bảo đảm được chọn theo tác động và chính sách, không suy từ tên chức danh hoặc số bước OTP.
-- [ ] Tài khoản đặc quyền phù hợp được bảo vệ bằng **phishing-resistant MFA**; nếu yêu cầu AAL3 đã xác minh đầy đủ điều kiện chuẩn.
-- [ ] Quyền thường ngày và quyền admin được phân tách hoặc cấp **just-in-time** khi khả thi.
-- [ ] Hành động nhạy cảm có **kiểm tra quyền + phiên + MFA/reauth/step-up** tương ứng, kể cả trên API/ứng dụng di động.
-- [ ] Thay mật khẩu, email recovery, authenticator và chính sách MFA được coi là tác vụ nhạy cảm.
-- [ ] Giao dịch quan trọng được phê duyệt **đúng nội dung**, có kiểm tra lại và chống replay/thay đổi sau duyệt.
-- [ ] Các hành động tác động diện rộng có **phê duyệt độc lập** khi yêu cầu và không cho tự duyệt.
-- [ ] Chính sách phiên, thu hồi, timeout và biến động quyền được thực thi ở máy chủ.
-- [ ] Có phương án backup/recovery an toàn, không mặc định quay về email/SMS để giữ đầy đủ quyền cao.
-- [ ] Break-glass được bảo vệ, cảnh báo, ghi audit, diễn tập và thu hồi sau sự cố.
-- [ ] Có kiểm thử bypass/API, giám sát các chỉ số và lịch xem lại rủi ro/ngoại lệ.
+- [ ] Privileged accounts identified by **actual permissions**, including helpdesk, IdP admins, and API credential admins.
+- [ ] Assurance level selected by impact and policy, not inferred from job titles or OTP step counts.
+- [ ] Appropriate privileged accounts protected by **phishing-resistant MFA**; if AAL3 is required, full standard compliance verified.
+- [ ] Everyday and admin privileges separated or provisioned **just-in-time** where feasible.
+- [ ] Sensitive actions enforce **permission + session + MFA/reauth/step-up** checks, including on APIs/mobile apps.
+- [ ] Password changes, recovery email changes, authenticators, and MFA policies treated as sensitive operations.
+- [ ] Critical transactions approved for **exact payload**, with re-checks and anti-replay/anti-tampering controls.
+- [ ] Broad-impact actions require **independent approval** where mandated and disallow self-approval.
+- [ ] Session policies, revocation, timeouts, and permission changes enforced server-side.
+- [ ] Secure backup/recovery exists without defaulting to email/SMS to preserve full high privileges.
+- [ ] Break-glass is protected, alerted, audited, drilled, and revoked after incidents.
+- [ ] Bypass/API testing, metric monitoring, and periodic review schedules exist for risks and exceptions.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [NIST SP 800-63-4 — Digital Identity Guidelines](https://pages.nist.gov/800-63-4/sp800-63.html): phân tích tác động theo nhóm người dùng và chọn AAL ban đầu.
-- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): các yêu cầu AAL2/AAL3, chống phishing, non-exportable keys và reauthentication.
-- [NIST SP 800-63B-4 — Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/): giới hạn phiên, hết hạn do không hoạt động và xác thực lại.
-- [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/): gắn/thay authenticator, recovery, thu hồi và thông báo.
-- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA cho admin, hành động nhạy cảm, recovery và đổi factor.
-- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): reauthentication sau sự kiện rủi ro.
-- [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): least privilege, kiểm tra quyền ở máy chủ và deny by default.
-- [OWASP — Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html): ràng buộc phê duyệt với giao dịch, chống thay dữ liệu và kiểm tra phía máy chủ.
+- [NIST SP 800-63-4 — Digital Identity Guidelines](https://pages.nist.gov/800-63-4/sp800-63.html): impact analysis by user population and initial AAL selection.
+- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): AAL2/AAL3 requirements, phishing resistance, non-exportable keys, and reauthentication.
+- [NIST SP 800-63B-4 — Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/): session limits, inactivity timeouts, and reauthentication.
+- [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/): binding/replacing authenticators, recovery, revocation, and notifications.
+- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA for admins, sensitive actions, recovery, and factor changes.
+- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): reauthentication after risk events.
+- [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): least privilege, server-side permission checks, and deny by default.
+- [OWASP — Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html): binding approval to transactions, preventing payload tampering, and server-side verification.

@@ -1,32 +1,32 @@
 # Cookie HttpOnly
 
-## 1. HttpOnly bảo vệ điều gì?
+## 1. What does HttpOnly protect?
 
-**HttpOnly** là một thuộc tính của cookie, yêu cầu trình duyệt không cung cấp cookie đó qua các API dành cho script như `document.cookie`. Thuộc tính được máy chủ gửi trong header `Set-Cookie`.
+**HttpOnly** is a cookie attribute instructing the browser not to expose that cookie through script-accessible APIs such as `document.cookie`. The attribute is sent by the server in the `Set-Cookie` header.
 
-Ví dụ:
+Example:
 
 ```http
 Set-Cookie: __Host-session=<opaque-session-secret>; HttpOnly; Secure; Path=/; SameSite=Lax
 ```
 
-Giá trị trong dấu ngoặc là placeholder. Một credential thật phải được tạo bằng cơ chế an toàn và không được đưa vào tài liệu, log hoặc mã nguồn.
+The value in angle brackets is a placeholder. A real credential must be generated using a secure mechanism and must never be placed in documentation, logs, or source code.
 
-Mục tiêu chính của HttpOnly trong quản trị phiên là **giảm khả năng mã JavaScript đọc và lấy credential phiên ra khỏi trình duyệt**. Nếu một lỗ hổng XSS cho phép chạy script trong trang, cookie HttpOnly không xuất hiện qua document.cookie như cookie thông thường.
+The primary goal of HttpOnly in session management is **reducing the ability of JavaScript code to read and exfiltrate session credentials from the browser**. If an XSS vulnerability allows script execution on a page, an HttpOnly cookie does not appear via `document.cookie` like an ordinary cookie.
 
-Tuy nhiên, trình duyệt vẫn có thể tự đính cookie vào request phù hợp. Vì vậy:
+However, the browser can still automatically attach the cookie to matching requests. Therefore:
 
-> Script không đọc được credential không đồng nghĩa script không thể sử dụng phiên của người dùng.
+> Scripts being unable to read the credential does not mean scripts cannot use the user’s session.
 
-Đây là ranh giới quan trọng khi chuyển HttpOnly thành yêu cầu bảo mật. Yêu cầu không nên chỉ ghi “bật HttpOnly để chống XSS”, mà phải chỉ rõ tài sản được bảo vệ, đường cấp cookie, giới hạn cơ chế và các kiểm soát bổ sung.
+This is a critical boundary when translating HttpOnly into security requirements. Requirements should not merely state “enable HttpOnly to prevent XSS”; they must specify the protected asset, cookie-issuance paths, mechanism limits, and complementary controls.
 
-Các yêu cầu và cấu hình dưới đây là ví dụ thiết kế cho ứng dụng web dùng cookie phiên. Chúng không tự áp dụng nguyên xi cho mọi loại client hoặc mô hình xác thực.
+The requirements and configurations below are design examples for web applications using session cookies. They do not automatically apply verbatim to every client type or authentication model.
 
-## 2. Cơ chế trao đổi cookie
+## 2. Cookie exchange mechanism
 
-### 2.1. Set-Cookie khác Cookie
+### 2.1. Set-Cookie vs. Cookie
 
-Máy chủ cấp cookie qua response:
+The server issues the cookie via response:
 
 ```http
 HTTP/1.1 200 OK
@@ -37,7 +37,7 @@ Content-Type: application/json
 {"authenticated":true}
 ```
 
-Sau khi trình duyệt lưu cookie và các điều kiện gửi được đáp ứng, một request có thể chứa:
+After the browser stores the cookie and sending conditions are satisfied, a request may contain:
 
 ```http
 GET /api/profile HTTP/1.1
@@ -45,148 +45,148 @@ Host: portal.example
 Cookie: __Host-session=<opaque-session-secret>
 ```
 
-Các thuộc tính như HttpOnly, Secure và SameSite không được gửi lại trong header Cookie. Máy chủ nhận tên và giá trị cookie, không nhận một chứng nhận từ trình duyệt rằng cookie đã được lưu với các thuộc tính đó.
+Attributes such as HttpOnly, Secure, and SameSite are not sent back in the `Cookie` header. The server receives the cookie name and value, not an attestation from the browser that the cookie was stored with those attributes.
 
-Vì vậy, server không thể nhìn một request có Cookie rồi kết luận “HttpOnly đang bật”. Bằng chứng cấu hình phải được kiểm tra ở đường phát hành Set-Cookie và hành vi của trình duyệt.
+Therefore, the server cannot inspect a request carrying `Cookie` and conclude “HttpOnly is enabled”. Configuration evidence must be verified on the `Set-Cookie` issuance path and browser behavior.
 
-Ngữ nghĩa cơ bản của HttpOnly và Cookie được mô tả trong [RFC 6265, mục 4.1.2.6 và 4.2](https://www.rfc-editor.org/rfc/rfc6265.html#section-4.1.2.6).
+Basic semantics of HttpOnly and Cookie are described in [RFC 6265, sections 4.1.2.6 and 4.2](https://www.rfc-editor.org/rfc/rfc6265.html#section-4.1.2.6).
 
-### 2.2. Ba khả năng cần phân biệt
+### 2.2. Three capabilities to distinguish
 
-| Khả năng | Cookie có HttpOnly |
+| Capability | Cookie with HttpOnly |
 |---|---|
-| Script trong trang đọc giá trị bằng document.cookie | Bị trình duyệt ngăn theo cơ chế HttpOnly |
-| Trình duyệt gửi cookie trong request đủ điều kiện | Vẫn có thể xảy ra |
-| Máy chủ đọc giá trị trong request Cookie | Vẫn xảy ra để xác minh phiên |
+| Page script reads value via `document.cookie` | Blocked by browser per HttpOnly mechanism |
+| Browser sends cookie in qualifying requests | Still occurs |
+| Server reads value in request `Cookie` header | Still occurs to verify session |
 
-HttpOnly không làm cookie vô hình với máy chủ hoặc công cụ kiểm tra trình duyệt có thẩm quyền. Nó giới hạn cách script thông thường truy cập cookie.
+HttpOnly does not make the cookie invisible to the server or authorized browser inspection tools. It restricts how ordinary page scripts access the cookie.
 
-Frontend cũng không thể tạo một cookie HttpOnly chỉ bằng cách thêm thuộc tính vào document.cookie. Cookie bí mật của profile này phải được cấp qua HTTP response từ thành phần có thẩm quyền.
+The frontend also cannot create an HttpOnly cookie merely by appending the attribute in `document.cookie`. Secret cookies for this profile must be issued via HTTP responses from an authoritative component.
 
-### 2.3. Set-Cookie không phải header frontend được tự do đọc
+### 2.3. Set-Cookie is not a header freely readable by frontend code
 
-Trong Fetch, Set-Cookie là một response header bị lọc khỏi bề mặt truy cập của JavaScript. Việc `response.headers.get("set-cookie")` không trả giá trị không chứng minh cookie có HttpOnly; đây là một hạn chế riêng của API trình duyệt.
+In Fetch, `Set-Cookie` is a forbidden response header filtered out from JavaScript’s surface. That `response.headers.get("set-cookie")` returns no value does not prove a cookie has HttpOnly; that is a separate browser API restriction.
 
-Không thiết kế luồng đăng nhập dựa trên việc frontend đọc Set-Cookie rồi tự lưu session secret. Xem [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie).
+Do not design login flows around frontend scripts reading `Set-Cookie` and manually storing session secrets. See [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie).
 
-## 3. Mô hình đe dọa: ngăn đọc khác với ngăn hành động
+## 3. Threat model: blocking reads differs from blocking actions
 
-Giả sử trang có một lỗi XSS làm script trái phép chạy trong origin của ứng dụng.
+Suppose a page has an XSS flaw allowing unauthorized script execution within the application’s origin.
 
-### 3.1. Cookie không có HttpOnly
+### 3.1. Cookie without HttpOnly
 
-Nếu phạm vi cookie cho phép script truy cập, script có thể đọc credential qua document.cookie. Khi credential bị lấy ra ngoài và vẫn còn hiệu lực, kẻ tấn công có thể thử phát lại nó từ môi trường khác.
+If cookie scope allows script access, the script can read the credential via `document.cookie`. Once exfiltrated and while still valid, an attacker can attempt to replay it from another environment.
 
-### 3.2. Cookie có HttpOnly
+### 3.2. Cookie with HttpOnly
 
-Script không đọc được cookie qua API này. Nhưng nó vẫn có thể gọi endpoint của ứng dụng trong ngữ cảnh người dùng, đọc dữ liệu mà origin được phép đọc hoặc thay đổi giao diện để lừa người dùng.
+Scripts cannot read the cookie via this API. However, they can still call application endpoints in the user’s context, read data the origin is permitted to read, or alter the UI to deceive the user.
 
 ```mermaid
 flowchart TD
-    X[Script trái phép chạy trong ứng dụng]
-    X --> R[Thử đọc cookie phiên bằng document.cookie]
-    R --> H[HttpOnly chặn đường đọc này]
-    X --> F[Gửi request tới endpoint cùng origin]
-    F --> B[Trình duyệt có thể gắn cookie]
-    B --> S[Server kiểm tra phiên, quyền và điều kiện nghiệp vụ]
+    X[Unauthorized script runs in application]
+    X --> R[Attempts to read session cookie via document.cookie]
+    R --> H[HttpOnly blocks this read path]
+    X --> F[Sends request to same-origin endpoint]
+    F --> B[Browser may attach cookie]
+    B --> S[Server checks session, permissions, and business conditions]
 ```
 
-HttpOnly giảm một đường đánh cắp credential; không sửa nguyên nhân XSS và không buộc server từ chối mọi request do script trái phép tạo.
+HttpOnly closes one credential-theft vector; it does not fix the root XSS flaw and does not force the server to reject requests initiated by unauthorized scripts.
 
-### 3.3. Những rủi ro nằm ngoài khả năng của HttpOnly
+### 3.3. Risks beyond HttpOnly’s reach
 
-| Rủi ro | HttpOnly tự xử lý được không? |
+| Risk | Does HttpOnly handle it alone? |
 |---|---|
-| Script đọc cookie qua document.cookie | Có, đối với cookie được bảo vệ trong trình duyệt tuân thủ |
-| XSS gửi request bằng phiên đang hoạt động | Không |
-| CSRF khiến trình duyệt gửi yêu cầu ngoài ý muốn | Không |
-| Cookie bị truyền trên kênh không bảo vệ | Không; cần bảo vệ kênh và Secure |
-| Proxy hoặc ứng dụng ghi credential vào log | Không |
-| Endpoint trả lại credential trong JSON hoặc HTML | Không |
-| Credential đã bị lấy từ một nguồn khác rồi được phát lại | Không |
-| Lỗi phân quyền cho phép phiên truy cập quá mức | Không |
-| Phần mềm hoặc thành phần có đặc quyền trên thiết bị bị xâm phạm | Không thể coi HttpOnly là bảo đảm cho ranh giới này |
+| Script reads cookie via `document.cookie` | Yes, for protected cookies in compliant browsers |
+| XSS sends requests using the active session | No |
+| CSRF causes browser to send unintended requests | No |
+| Cookie transmitted over unprotected channel | No; requires channel protection and Secure |
+| Proxy or application writes credentials to logs | No |
+| Endpoint echoes credential in JSON or HTML | No |
+| Credential captured from another source and replayed | No |
+| Authorization flaw permits excessive access for session | No |
+| Malware or privileged component on device compromised | HttpOnly cannot be treated as a guarantee at this boundary |
 
-Kết luận thiết kế phải đúng mức: HttpOnly bảo vệ một bề mặt truy cập cookie trong trình duyệt, không phải một cơ chế xác minh người điều khiển mọi request.
+Design conclusions must stay proportionate: HttpOnly protects one cookie access surface in the browser, not a mechanism verifying who drives every request.
 
-## 4. Phối hợp với Secure, SameSite và phạm vi cookie
+## 4. Coordinating with Secure, SameSite, and cookie scope
 
-Mỗi thuộc tính giải quyết một vấn đề riêng.
+Each attribute solves a distinct problem.
 
-| Thành phần | Câu hỏi bảo mật |
+| Component | Security question |
 |---|---|
-| HttpOnly | Script thông thường có đọc được credential qua API cookie không? |
-| Secure | Cookie có bị gửi qua kết nối không dùng HTTPS không? |
-| SameSite | Cookie có được gửi trong các ngữ cảnh cross-site tương ứng không? |
-| Domain | Host nào có thể nằm trong phạm vi gửi cookie? |
-| Path | Đường dẫn request nào nằm trong phạm vi gửi? |
-| Max-Age / Expires | Trình duyệt giữ cookie đến khi nào theo chỉ thị lưu trữ? |
-| Chính sách phía server | Credential còn hiệu lực và được phép thực hiện hành động nào? |
+| HttpOnly | Can ordinary scripts read the credential via cookie APIs? |
+| Secure | Can the cookie be sent over non-HTTPS connections? |
+| SameSite | Is the cookie sent in corresponding cross-site contexts? |
+| Domain | Which hosts fall within cookie sending scope? |
+| Path | Which request paths fall within sending scope? |
+| Max-Age / Expires | How long does the browser retain the cookie per storage directive? |
+| Server-side policy | Is the credential still valid and which actions are permitted? |
 
-### 4.1. HttpOnly không thay thế Secure
+### 4.1. HttpOnly does not replace Secure
 
-Một cookie có HttpOnly nhưng không được bảo vệ kênh vẫn có thể bị phơi lộ theo những đường mà HttpOnly không kiểm soát.
+A cookie with HttpOnly yet lacking channel protection can still be exposed along paths HttpOnly does not control.
 
-Yêu cầu nên tách rõ:
+Requirements should separate clearly:
 
-> Cookie dùng làm credential phiên phải có HttpOnly và Secure. Các request mang credential phải đi qua kênh truyền được bảo vệ theo kiến trúc triển khai.
+> Cookies serving as session credentials must carry HttpOnly and Secure. Requests carrying credentials must travel over channels protected according to deployment architecture.
 
-TLS kết thúc tại reverse proxy cần được đánh giá cùng đoạn kết nối tới backend. Việc browser thấy HTTPS không tự chứng minh mọi đoạn phía sau đều được bảo vệ.
+TLS termination at reverse proxies must be evaluated together with the backend connection leg. Browsers seeing HTTPS does not prove all downstream hops are protected.
 
-### 4.2. HttpOnly không thay thế SameSite hoặc chống CSRF
+### 4.2. HttpOnly does not replace SameSite or CSRF protection
 
-HttpOnly không ngăn trình duyệt tự gửi cookie. Với request thay đổi trạng thái dùng cookie, cần cơ chế chống CSRF được lựa chọn cho ứng dụng.
+HttpOnly does not prevent browsers from sending cookies automatically. For state-changing requests using cookies, an anti-CSRF mechanism selected for the application is needed.
 
-SameSite có thể bổ trợ nhưng không phải cơ chế phân quyền. Same-site cũng không đồng nghĩa same-origin; một subdomain liên quan có thể không cùng mức tin cậy.
+SameSite can complement this, yet is not an authorization mechanism. Same-site also does not mean same-origin; a related subdomain may not share the same trust level.
 
-Cơ chế token chống CSRF, kiểm tra nguồn hoặc các biện pháp tương ứng cần được đặc tả và kiểm chứng theo profile, thay vì suy từ việc cookie đã có HttpOnly. Xem [OWASP — CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
+Anti-CSRF token mechanisms, origin checks, or corresponding measures must be specified and verified per profile rather than inferred from HttpOnly presence. See [OWASP — CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Request_Forgery_Prevention_Cheat_Sheet.html).
 
-### 4.3. Giới hạn Domain và hiểu đúng Path
+### 4.3. Restricting Domain and understanding Path properly
 
-Nếu chỉ một host cần cookie phiên, không đặt Domain rộng để chia sẻ cho cả nhóm subdomain mà không có nhu cầu rõ ràng.
+If only one host needs the session cookie, do not set a broad `Domain` to share across an entire group of subdomains without a clear need.
 
-Path điều khiển phạm vi gửi cookie, không phải ranh giới cô lập đáng tin giữa các ứng dụng không cùng mức tin cậy trên một host. Script trong origin có thể tương tác với các đường dẫn khác theo quyền của origin đó.
+`Path` controls cookie sending scope, not a trustworthy isolation boundary between applications of differing trust levels on one host. Scripts in an origin can interact with other paths under that origin’s privileges.
 
-Đối với kiến trúc có nhiều ứng dụng với mức tin cậy khác nhau, cần xem xét cách ly host hoặc origin thích hợp.
+For architectures hosting multiple applications with differing trust levels, consider isolating hosts or origins appropriately.
 
-### 4.4. Tiền tố __Host- không tự bao gồm HttpOnly
+### 4.4. The `__Host-` prefix does not automatically include HttpOnly
 
-Trong trình duyệt hỗ trợ tiền tố này, cookie tên bắt đầu bằng `__Host-` phải được cấp với Secure, Path=/ và không có Domain.
+In browsers supporting this prefix, a cookie named starting with `__Host-` must be issued with Secure, `Path=/`, and no Domain.
 
-Điều đó không có nghĩa tiền tố tự thêm HttpOnly. Nếu cookie là credential phiên, vẫn phải ghi HttpOnly rõ ràng:
+That does not mean the prefix automatically adds HttpOnly. If the cookie is a session credential, HttpOnly must still be set explicitly:
 
 ```http
 Set-Cookie: __Host-session=<opaque-session-secret>; Secure; HttpOnly; Path=/; SameSite=Lax
 ```
 
-Việc dùng Lax ở đây là lựa chọn của ví dụ, cần đối chiếu với luồng đăng nhập, SSO và tương tác cross-site thực tế. Không tự đổi mọi cookie sang một cấu hình khác để xử lý lỗi callback mà chưa xác định nguyên nhân.
+Using Lax here is the example’s choice and must be checked against real login, SSO, and cross-site interaction flows. Do not indiscriminately switch every cookie to another config to fix a callback bug without identifying the root cause.
 
-## 5. Phân loại cookie theo vai trò bảo mật
+## 5. Classifying cookies by security role
 
-Không nên áp cùng một chính sách máy móc cho mọi cookie. Cần phân loại trước.
+Do not apply the same policy mechanically to every cookie. Classify first.
 
-| Loại dữ liệu | Chính sách minh họa |
+| Data type | Illustrative policy |
 |---|---|
-| Session secret dùng để xác thực | Bắt buộc HttpOnly trong profile web này |
-| Refresh credential được thiết kế lưu bằng cookie | Bắt buộc HttpOnly, kèm chính sách scope, CSRF, rotation và thu hồi riêng |
-| Credential nhớ đăng nhập | Xem như bí mật xác thực; cần HttpOnly và vòng đời riêng |
-| Ngôn ngữ hoặc giao diện | Có thể cho script đọc nếu cần, không chứa quyền hoặc bí mật |
-| Token chống CSRF mà thiết kế cần JavaScript đọc | Có thể không có HttpOnly theo cơ chế đã chọn; không được đồng nhất với session secret |
-| Dữ liệu quyền dùng để hiển thị UI | Có thể lấy từ API thích hợp; server vẫn phải tự phân quyền |
+| Session secret used for authentication | Mandatory HttpOnly in this web profile |
+| Refresh credential designed for cookie storage | Mandatory HttpOnly, plus dedicated scope, CSRF, rotation, and revocation policies |
+| Remember-me credential | Treat as authentication secret; needs HttpOnly and dedicated lifecycle |
+| Language or UI preference | May be script-readable if needed; contains no permissions or secrets |
+| Anti-CSRF token designed for JavaScript reading | May omit HttpOnly per chosen mechanism; must not be equated with session secret |
+| Permission data for UI rendering | May be fetched from an appropriate API; server must still enforce authorization |
 
-Một cookie chỉ cần khác tên chưa đủ để khác mức độ nhạy cảm. Nếu `remember-me` có thể đổi thành phiên mới, nó vẫn là credential cần bảo vệ.
+A cookie merely having a different name does not mean different sensitivity. If `remember-me` can be exchanged for a new session, it remains a credential needing protection.
 
-Ngoại lệ cho token chống CSRF phải gắn với một thiết kế cụ thể. Một cookie script đọc được không được trở thành cơ chế đăng nhập thay thế; token chống CSRF cũng không làm một trang có XSS trở nên an toàn.
+Exceptions for anti-CSRF tokens must tie to a specific design. A script-readable cookie must not become a substitute login credential; anti-CSRF tokens also do not make an XSS-vulnerable page safe.
 
-Không đưa vai trò có thẩm quyền vào cookie script sửa được rồi tin trực tiếp nó ở server. Nếu client cần biết quyền để dựng UI, đó là dữ liệu hiển thị, không phải nguồn quyết định cuối.
+Do not place authoritative roles in a script-modifiable cookie and trust it directly on the server. If the client needs permissions to render UI, that is display data, not an authoritative decision source.
 
-## 6. Tổ chức frontend mà không đọc session secret
+## 6. Structuring frontend without reading session secrets
 
-### 6.1. Trình duyệt tự quản lý cookie
+### 6.1. Browser manages cookies automatically
 
-Với ứng dụng cùng origin, frontend có thể gọi API mà không lấy credential phiên ra khỏi cookie.
+For same-origin applications, the frontend can call APIs without extracting session credentials from cookies.
 
-Ví dụ đọc ngữ cảnh người dùng:
+Example reading user context:
 
 ```javascript
 async function loadSessionContext() {
@@ -201,136 +201,136 @@ async function loadSessionContext() {
   }
 
   if (!response.ok) {
-    throw new Error("Không tải được ngữ cảnh phiên");
+    throw new Error("Unable to load session context");
   }
 
   return response.json();
 }
 ```
 
-Endpoint chỉ nên trả thông tin cần thiết như trạng thái xác thực và dữ liệu hiển thị được phép. Không trả session secret, refresh credential hoặc một bản sao của cookie.
+The endpoint should return only necessary information such as authentication state and permitted display data. Never return session secrets, refresh credentials, or a copy of the cookie.
 
-Mã này minh họa cách frontend sử dụng phiên, không phải một triển khai đăng nhập đầy đủ. Những request thay đổi trạng thái vẫn cần kiểm soát CSRF và phân quyền riêng.
+This code illustrates how the frontend uses a session, not a complete login implementation. State-changing requests still require separate CSRF and authorization controls.
 
-Cách Fetch gửi credential phụ thuộc tùy chọn credentials và các quy tắc khác của trình duyệt. Xem [MDN — Using Fetch, Including credentials](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch#including_credentials).
+How Fetch sends credentials depends on the `credentials` option and other browser rules. See [MDN — Using Fetch, Including credentials](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch#including_credentials).
 
-### 6.2. Không phá ranh giới bằng cách sao chép bí mật
+### 6.2. Do not break the boundary by copying secrets
 
-Một thiết kế tự triệt tiêu HttpOnly nếu:
+A design defeats HttpOnly if:
 
-1. Server cấp session cookie có HttpOnly.
-2. Cùng response trả secret trong JSON.
-3. Frontend lưu secret vào localStorage để tiện gọi API.
+1. Server issues a session cookie with HttpOnly.
+2. Same response returns the secret in JSON.
+3. Frontend saves the secret to `localStorage` for convenient API calls.
 
-Cookie vẫn được gắn đúng flag nhưng credential đã có đường đọc khác. Vì vậy yêu cầu phải bao phủ mọi bản sao có thể dùng để xác thực.
+The cookie still carries the right flag, yet the credential already gained another read path. Requirements must therefore cover every copy usable for authentication.
 
-Những đường rò rỉ tương tự gồm hidden input, bootstrap JSON trong HTML, endpoint debug, mã lỗi và công cụ hỗ trợ.
+Similar leak paths include hidden inputs, bootstrap JSON in HTML, debug endpoints, error codes, and support tools.
 
-### 6.3. Cấu hình cross-origin không phải chỉ thêm include
+### 6.3. Cross-origin setups require more than adding `include`
 
-Nếu frontend và API khác origin, `credentials: "include"` chỉ là một phần của cơ chế. Việc gửi, lưu và đọc response còn phụ thuộc CORS, SameSite, phạm vi cookie và chính sách trình duyệt.
+If frontend and API reside on different origins, `credentials: "include"` is only part of the mechanism. Sending, storing, and reading responses also depend on CORS, SameSite, cookie scope, and browser policies.
 
-Cần chỉ rõ danh sách origin được phép và quan hệ tin cậy. Không phản chiếu Origin tùy ý cùng quyền truy cập có credential.
+Explicitly list allowed origins and trust relationships. Do not reflect arbitrary `Origin` headers alongside credentialed access.
 
-CORS chủ yếu kiểm soát việc script đọc response và các điều kiện của request theo cơ chế trình duyệt. Với một số loại request, server vẫn có thể nhận yêu cầu dù script không được đọc response. Vì vậy “không cho đọc response qua CORS” không phải bảo đảm tổng quát rằng không thể có CSRF.
+CORS primarily governs whether scripts can read responses and browser-enforced request conditions. For certain request types, the server may still receive the request even if script cannot read the response. Thus “CORS blocks reading responses” is not a blanket guarantee against CSRF.
 
-## 7. Phát hành cookie phải nhất quán trên mọi đường đi
+## 7. Cookie issuance must be consistent across all paths
 
-Một cờ đúng tại endpoint đăng nhập chưa đủ nếu endpoint làm mới phiên cấp lại cùng cookie mà thiếu HttpOnly.
+A correct flag on the login endpoint is insufficient if the session-renewal endpoint re-issues the same cookie without HttpOnly.
 
-Với cookie cùng tên và phạm vi, một response HTTP phát hành lại có thể thay đổi thuộc tính của bản lưu. Không dựa vào việc cookie trước đó từng có HttpOnly.
+For a cookie of the same name and scope, a re-issuing HTTP response can overwrite the stored cookie’s attributes. Never rely on the cookie previously having had HttpOnly.
 
-### 7.1. Những đường cần kiểm kê
+### 7.1. Paths to inventory
 
-- Đăng nhập bằng mật khẩu.
-- Callback đăng nhập liên kết.
-- Làm mới hoặc gia hạn phiên.
-- Xác thực lại và nâng mức bảo đảm.
-- Đổi ngữ cảnh bảo mật nếu có cấp lại cookie.
-- Khôi phục tài khoản hoặc luồng nhớ đăng nhập.
-- Response redirect trung gian.
-- Response lỗi vẫn có tác dụng phát hành hoặc thay thế cookie.
-- Đăng xuất và xóa cookie.
+- Password-based login.
+- Federated login callbacks.
+- Session renewal or extension.
+- Re-authentication and assurance elevation.
+- Security context switching if it re-issues cookies.
+- Account recovery or remember-me flows.
+- Intermediate redirect responses.
+- Error responses that still issue or replace cookies.
+- Logout and cookie deletion.
 
-Các đường này cần dùng cấu hình phát hành được quản lý thống nhất hoặc có bằng chứng tương đương.
+These paths must use centrally managed issuance configuration or provide equivalent evidence.
 
-### 7.2. Gateway có thể làm thay đổi kết quả
+### 7.2. Gateways can alter outcomes
 
-Ứng dụng có thể phát đúng header nhưng reverse proxy hoặc gateway sửa, xóa hoặc phát thêm cookie khác.
+The application may emit the right headers while a reverse proxy or gateway modifies, strips, or emits another cookie.
 
-Yêu cầu nên nhắm tới response thực tế mà trình duyệt nhận:
+Requirements should target the actual response received by the browser:
 
-> Sau mọi lớp proxy và gateway, mỗi Set-Cookie mang credential trong danh mục phải giữ các thuộc tính bắt buộc. Không được có đường cấp lại làm giảm chính sách bảo vệ.
+> After all proxy and gateway layers, every `Set-Cookie` carrying an in-scope credential must preserve mandatory attributes. No re-issuance path may downgrade protection policies.
 
-Một response có thể có nhiều header Set-Cookie. Khi kiểm tra tự động, cần dùng cách đọc header đa giá trị phù hợp; không tùy ý tách mọi dấu phẩy vì thuộc tính ngày tháng có thể chứa dấu phẩy.
+One response can contain multiple `Set-Cookie` headers. In automated checks, use proper multi-value header parsing; do not blindly split on commas because date attributes may contain commas.
 
-### 7.3. Cookie trùng tên và phạm vi khác nhau
+### 7.3. Same-named cookies with differing scopes
 
-Hai cookie cùng tên nhưng khác Domain hoặc Path có thể cùng tồn tại. Đừng giả định tên cookie là định danh duy nhất của một bản lưu.
+Two cookies sharing a name with different `Domain` or `Path` attributes can coexist. Do not assume a cookie name uniquely identifies one stored entry.
 
-Cần tránh phát credential cùng tên ở nhiều phạm vi gây nhập nhằng. Nếu server nhận các giá trị trùng tên theo cách không mong đợi, phải xử lý theo chính sách rõ ràng thay vì vô tình chọn một giá trị có lợi cho kẻ tấn công.
+Avoid issuing credentials of the same name across multiple scopes causing ambiguity. If the server receives duplicate-named values unexpectedly, handle them per explicit policy rather than accidentally picking a value favorable to an attacker.
 
-HttpOnly không thay thế quản lý phạm vi và phân tích cookie đầu vào. Tiền tố có điều kiện bảo mật được hỗ trợ có thể giảm một số cấu hình sai, nhưng vẫn cần kiểm chứng hành vi ở các client được hỗ trợ.
+HttpOnly does not replace scope management and input cookie parsing. Prefixes with supported security constraints can reduce some misconfigurations, yet behavior must still be verified across supported clients.
 
-## 8. Hết hạn, đăng xuất và thu hồi
+## 8. Expiration, logout, and revocation
 
-HttpOnly không quyết định thời hạn phiên.
+HttpOnly does not determine session lifetime.
 
-Một cookie còn trong trình duyệt có thể không còn đại diện cho phiên hợp lệ. Ngược lại, xóa cookie trên một trình duyệt không làm mất bản sao của credential đã bị lấy ở nơi khác.
+A cookie still in the browser may no longer represent a valid session. Conversely, deleting a cookie on one browser does not eliminate copies of the credential captured elsewhere.
 
-### 8.1. Xóa đúng bản lưu
+### 8.1. Deleting the right stored entry
 
-Ví dụ xóa cookie host-only của profile này:
+Example deleting a host-only cookie of this profile:
 
 ```http
 Set-Cookie: __Host-session=; Max-Age=0; Secure; HttpOnly; Path=/; SameSite=Lax
 ```
 
-Tên và phạm vi phải khớp cookie được cấp trước đó. Nếu hệ thống từng có cookie ở Domain hoặc Path khác, phải có kế hoạch xử lý đúng các bản lưu cũ thay vì chỉ xóa một tên ở phạm vi mới.
+Name and scope must match the previously issued cookie. If the system previously issued cookies under another `Domain` or `Path`, plan to clean up those legacy entries properly rather than deleting only one name in the new scope.
 
-Các thuộc tính bảo vệ được giữ trong header xóa để chính sách phát hành nhất quán; việc nhận diện bản lưu không chỉ dựa vào HttpOnly.
+Protective attributes are kept in the deletion header for consistent issuance policy; identifying the stored entry does not depend solely on HttpOnly.
 
-### 8.2. Thu hồi phía server là yêu cầu độc lập
+### 8.2. Server-side revocation is an independent requirement
 
-Một yêu cầu mẫu:
+Example requirement:
 
-> Khi người dùng đăng xuất, server phải vô hiệu hóa phiên theo phạm vi đã xác định và xóa cookie phía client. Credential cũ bị phát lại không được tiếp tục truy cập sau giới hạn thu hồi đã công bố.
+> When the user logs out, the server must invalidate the session within the defined scope and clear the client-side cookie. Replayed old credentials must not continue granting access past the published revocation limit.
 
-Đối với nhiều node hoặc access token liên quan, cần ngân sách thời gian riêng và cách đo. HttpOnly không giúp lan truyền trạng thái thu hồi giữa các node.
+For multiple nodes or associated access tokens, separate time budgets and measurement methods are needed. HttpOnly does not propagate revocation state across nodes.
 
-Không dùng cookie hết hạn làm cơ chế duy nhất để chấm dứt phiên nhạy cảm. Idle timeout, absolute timeout, khóa tài khoản và sự kiện sự cố cần được kiểm tra theo chính sách phía server.
+Do not use cookie expiry as the sole mechanism to terminate sensitive sessions. Idle timeout, absolute timeout, account lock, and security incidents must be checked against server-side policy.
 
-## 9. Chuyển thành yêu cầu bảo mật cụ thể
+## 9. Translating into concrete security requirements
 
-### HTTPONLY-01 — Danh mục cookie bí mật
+### HTTPONLY-01 — Secret cookie inventory
 
-> Hệ thống phải duy trì danh mục cookie có thể trực tiếp xác thực hoặc tái tạo quyền truy cập. Trong profile trình duyệt dùng cookie, mọi cookie thuộc danh mục phải được cấp với HttpOnly.
+> The system must maintain an inventory of cookies capable of directly authenticating or recreating access. In the cookie-based browser profile, every cookie in the inventory must be issued with HttpOnly.
 
-Danh mục phải bao gồm các tên cũ còn được chấp nhận và cơ chế nhớ đăng nhập, không chỉ cookie của luồng đăng nhập phổ biến nhất.
+The inventory must include legacy names still accepted and remember-me mechanisms, not only the most common login flow’s cookie.
 
-### HTTPONLY-02 — Bao phủ mọi lần phát hành
+### HTTPONLY-02 — Coverage across all issuances
 
-> Mọi response tạo hoặc thay thế cookie trong danh mục phải có HttpOnly, bao gồm đăng nhập, callback, renewal, reauthentication và luồng lỗi có phát hành cookie.
+> Every response creating or replacing an inventoried cookie must include HttpOnly, including login, callbacks, renewal, re-authentication, and cookie-issuing error flows.
 
-Tiêu chí đạt không phải “cấu hình source có true”, mà là header cuối cùng và hành vi cookie đúng trên từng đường được hỗ trợ.
+The pass criterion is not “source config has true”, but the final headers and cookie behavior being right on every supported path.
 
-### HTTPONLY-03 — Không có bản sao đọc được bởi script
+### HTTPONLY-03 — No script-readable copies
 
-> Hệ thống không được trả cùng credential qua JSON, HTML, URL, JavaScript hoặc kho lưu trữ phía client mà script đọc được. Các endpoint ngữ cảnh phiên chỉ được trả dữ liệu không thể dùng thay credential.
+> The system must not return the same credential via JSON, HTML, URLs, JavaScript, or script-readable client storage. Session-context endpoints may return only data unusable as a credential substitute.
 
-Nếu một loại client khác cần token riêng, phải có profile riêng; không tự mở một endpoint xuất secret của cookie web.
+If another client type requires a separate token, give it a separate profile; do not open an endpoint exporting the web cookie’s secret.
 
-### HTTPONLY-04 — Cơ chế bảo vệ phối hợp
+### HTTPONLY-04 — Coordinated protective controls
 
-> Cookie bí mật phải có Secure và phạm vi theo chính sách. HttpOnly không được dùng làm lý do bỏ phòng XSS, chống CSRF, phân quyền, timeout hoặc thu hồi.
+> Secret cookies must carry Secure and policy-defined scope. HttpOnly must not be used as a reason to omit XSS prevention, CSRF protection, authorization, timeouts, or revocation.
 
-Đây là yêu cầu tránh diễn giải sai, không có nghĩa mọi cookie cùng dùng một giá trị SameSite hay một thời hạn.
+This prevents misinterpretation; it does not mean every cookie shares the same SameSite value or lifetime.
 
-### HTTPONLY-05 — Bằng chứng không làm lộ bí mật
+### HTTPONLY-05 — Evidence without exposing secrets
 
-> Kết quả kiểm tra được phép ghi tên cookie, thuộc tính và đường phát hành, nhưng không được lưu giá trị credential thô vào báo cáo hoặc telemetry thông thường.
+> Check results may record cookie names, attributes, and issuance routes, but must not store raw credential values in reports or routine telemetry.
 
-Ví dụ bản ghi cấu hình an toàn:
+Example safe configuration record:
 
 ```yaml
 eventType: SESSION_COOKIE_POLICY_CHECK
@@ -344,21 +344,21 @@ sameSite: Lax
 outcome: PASS
 ```
 
-Đây là mô tả bằng chứng kiểm tra, không phải header thực tế của một response.
+This describes test evidence, not an actual HTTP response header.
 
-## 10. Kiểm chứng đúng điều đã yêu cầu
+## 10. Verifying exactly what was required
 
-### 10.1. Kiểm tra header
+### 10.1. Header inspection
 
-Thu thập response ở điểm gần trình duyệt sau gateway, bằng tài khoản và môi trường kiểm thử được phép.
+Collect responses as close to the browser as possible after the gateway, using authorized test accounts and environments.
 
-Cần kiểm tra từng Set-Cookie theo tên và phạm vi, gồm response redirect trung gian. Chỉ nhìn response cuối trang chủ có thể bỏ sót nơi cookie được tạo.
+Inspect each `Set-Cookie` by name and scope, including intermediate redirect responses. Checking only the final homepage response can miss where the cookie was actually created.
 
-Một công cụ HTTP có thể chứng minh server phát header, nhưng không thay thế phép thử hành vi của trình duyệt. Công cụ đó không nhất thiết thực thi đầy đủ quy tắc cookie như browser.
+An HTTP client tool can prove the server emitted the header, yet does not replace browser behavioral testing. Such tools do not necessarily enforce full browser cookie rules.
 
-### 10.2. Kiểm tra hành vi script mà không in secret
+### 10.2. Testing script visibility without printing secrets
 
-Sau khi đã xác nhận cookie thực sự được lưu, có thể kiểm tra tên cookie có lộ qua document.cookie không:
+Once confirmed that the cookie is actually stored, one can check whether the cookie name is exposed via `document.cookie`:
 
 ```javascript
 const sessionCookieVisible = document.cookie
@@ -366,54 +366,53 @@ const sessionCookieVisible = document.cookie
   .some((entry) => entry.trim().startsWith("__Host-session="));
 
 if (sessionCookieVisible) {
-  throw new Error("Cookie phiên bị lộ qua document.cookie");
+  throw new Error("Session cookie exposed via document.cookie");
 }
 ```
 
-Đoạn này chỉ đánh giá dấu hiệu hiển thị theo tên, không in giá trị cookie.
+This snippet evaluates visibility by name only and does not print the cookie value.
 
-Kết quả false tự nó chưa đủ chứng minh thành công: cookie có thể chưa được tạo, bị browser từ chối hoặc không thuộc phạm vi đang quan sát. Phải kết hợp bằng chứng cookie tồn tại, có HttpOnly và được dùng đúng trong request.
+A `false` result alone is insufficient to prove success: the cookie might not have been created, may have been rejected by the browser, or may belong to a different observed scope. Combine it with evidence that the cookie exists, has HttpOnly, and is properly used in requests.
 
-Không xem việc công cụ tự động hóa hoặc DevTools đọc được giá trị cookie bằng quyền kiểm tra trình duyệt là thất bại của HttpOnly. Ranh giới cần kiểm tra là API script của trang.
+Do not treat automation tools or DevTools reading cookie values with browser-inspection privileges as a failure of HttpOnly. The boundary being tested is the page’s script API.
 
-### 10.3. Chứng minh phiên vẫn hoạt động theo thiết kế
+### 10.3. Proving the session still works per design
 
-Sau khi cookie được cấp:
+After the cookie is issued:
 
-- Script không đọc được session cookie qua API đã nêu.
-- Request hợp lệ vẫn được trình duyệt gửi theo chính sách.
-- Server xác thực và phân quyền đúng.
-- Request không có phiên hoặc có phiên đã bị thu hồi không được hưởng quyền.
+- Scripts cannot read the session cookie via the stated API.
+- Valid requests are still sent by the browser per policy.
+- The server authenticates and authorizes accurately.
+- Requests lacking a session or with a revoked session receive no privileges.
 
-Phép thử “cookie không hiện trong document.cookie” nhưng ứng dụng không đăng nhập được chỉ chứng minh luồng đang hỏng, chưa chứng minh thiết kế an toàn.
+A test showing “cookie absent from `document.cookie`” while the app fails to log in only proves the flow is broken, not that the design is secure.
 
-## 11. Ma trận tiêu chí nghiệm thu
+## 11. Acceptance criteria matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Đăng nhập thông thường | Cookie bí mật có HttpOnly trong header cuối và bản lưu browser |
-| Callback federation cấp phiên | Cùng chính sách bảo vệ được áp dụng |
-| Renewal hoặc reauthentication | Không có lần cấp lại làm mất HttpOnly |
-| Redirect trung gian phát cookie | Được kiểm tra như các response khác |
-| Response lỗi phát cookie | Không tạo credential thiếu chính sách |
-| Script đọc document.cookie khi cookie tồn tại | Không thấy cookie phiên cần bảo vệ |
-| Frontend đọc response.headers.get("set-cookie") | Không dùng kết quả này làm bằng chứng riêng về HttpOnly |
-| Request API cùng origin với phiên hợp lệ | Phiên hoạt động mà frontend không cần đọc secret |
-| Endpoint ngữ cảnh phiên hoặc debug | Không trả credential hoặc bản sao dùng để xác thực |
-| Lưu trữ localStorage và sessionStorage | Không có session secret của profile web |
-| Request thay đổi trạng thái ngoài ý muốn | Được kiểm soát bởi cơ chế CSRF và nghiệp vụ, không suy từ HttpOnly |
-| Cookie trùng tên khác phạm vi | Không tạo cách chọn credential nhập nhằng ngoài chính sách |
-| Logout | Xóa đúng cookie và thu hồi phiên phía server |
-| Proxy sửa hoặc phát lại Set-Cookie | Không làm mất thuộc tính bắt buộc |
-| Báo cáo kiểm thử và log | Không chứa credential phát lại được |
+| Normal login | Secret cookie has HttpOnly in final headers and browser store |
+| Federation callback issuing session | Same protective policy applies |
+| Renewal or re-authentication | No re-issuance drops HttpOnly |
+| Intermediate redirect setting cookie | Checked like any other response |
+| Error response setting cookie | Does not create credentials lacking policy flags |
+| Script reads `document.cookie` while cookie exists | Protected session cookie is not visible |
+| Frontend reads `response.headers.get("set-cookie")` | Do not use this result as standalone evidence of HttpOnly |
+| Same-origin API request with valid session | Session works without frontend needing to read the secret |
+| Session-context or debug endpoint | Returns no credentials or auth-usable copies |
+| `localStorage` and `sessionStorage` | No web-profile session secrets present |
+| Unintended state-changing request | Controlled by CSRF and business checks, not inferred from HttpOnly |
+| Duplicate-named cookies across scopes | Does not create ambiguous out-of-policy credential selection |
+| Logout | Clears right cookie and revokes session server-side |
+| Proxy modifies or re-emits `Set-Cookie` | Does not strip mandatory attributes |
+| Test reports and logs | Contain no replayable credentials |
 
-Những ca thử này là tiêu chí thiết kế để thực hiện trong vòng triển khai và nghiệm thu. Việc soạn bài chưa phải bằng chứng hệ thống cụ thể đã vượt qua các ca thử.
+These test cases are design criteria to execute during implementation and acceptance. Authoring this article is not evidence that a specific system has passed these test cases.
 
-## 12. Các kết luận cần giữ khi đặc tả
+## 12. Conclusions to preserve when specifying
 
-HttpOnly là một kiểm soát hữu ích vì nó giữ credential cookie ngoài một bề mặt truy cập quan trọng của JavaScript. Giá trị của nó phụ thuộc vào việc mọi lần phát hành đều đúng và không có đường khác trả lại cùng secret.
+HttpOnly is a useful control because it keeps cookie credentials off a major JavaScript access surface. Its value depends on every issuance being accurate and no alternate path returning the same secret.
 
-Một yêu cầu tốt phải phân biệt được **đọc credential**, **trình duyệt gửi credential** và **server chấp nhận credential**. Từ đó mới đặt đúng kỳ vọng: bảo vệ cookie bằng HttpOnly, bảo vệ kênh bằng TLS và Secure, kiểm soát request ngoài ý muốn, thực thi quyền phía server và thu hồi phiên khi cần.
+A sound requirement must distinguish **reading a credential**, **the browser sending a credential**, and **the server accepting a credential**. From there, expectations align cleanly: protect cookies with HttpOnly, protect transport with TLS and Secure, control unintended requests, enforce permissions server-side, and revoke sessions when needed.
 
-Bật một flag là thao tác cấu hình. Chứng minh flag bảo vệ đúng tài sản trên toàn bộ vòng đời phiên mới là mục tiêu của đặc tả bảo mật.
-
+Setting a flag is a configuration action. Proving the flag protects the right asset across the entire session lifecycle is the goal of security specification.

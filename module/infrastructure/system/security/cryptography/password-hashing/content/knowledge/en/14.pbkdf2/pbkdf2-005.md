@@ -1,70 +1,70 @@
-# PBKDF2-HMAC-SHA256: nguyên lý, chi phí và cách lưu mật khẩu an toàn
+# PBKDF2-HMAC-SHA256: Principles, Cost, and Safe Password Storage
 
-## 1. PBKDF2-HMAC-SHA256 giải quyết vấn đề gì?
+## 1. What Problem Does PBKDF2-HMAC-SHA256 Solve?
 
-Một dịch vụ cần xác minh mật khẩu người dùng nhưng **không nên lưu mật khẩu dạng rõ** hoặc dưới dạng mã hóa có thể giải mã. Nếu chỉ dùng `SHA256(password)` hoặc `SHA256(salt || password)`, kẻ tấn công có bản sao database có thể thử rất nhiều ứng viên ngoại tuyến vì SHA-256 được thiết kế để xử lý dữ liệu nhanh.
+A service must verify user passwords, yet **should never store plaintext passwords** or store them in a decryptable encrypted form. If only `SHA256(password)` or `SHA256(salt || password)` is used, an attacker who obtains a copy of the database can test vast numbers of candidates offline because SHA-256 is designed for fast data processing.
 
-**PBKDF2** (*Password-Based Key Derivation Function 2*) là một hàm dẫn xuất khóa từ mật khẩu, được mô tả trong **RFC 8018**. Khi chọn **HMAC-SHA256** làm hàm giả ngẫu nhiên (*pseudorandom function*, PRF), PBKDF2 sử dụng nhiều vòng tính HMAC để biến mật khẩu và salt thành một kết quả dẫn xuất. Số vòng lặp là **work factor**: có thể điều chỉnh để mỗi phép thử mật khẩu tốn CPU hơn.
+**PBKDF2** (*Password-Based Key Derivation Function 2*) is a password-based key derivation function specified in **RFC 8018**. When **HMAC-SHA256** is chosen as the pseudorandom function (*PRF*), PBKDF2 runs many HMAC rounds to turn a password and salt into a derived output. The iteration count acts as a **work factor**: it can be tuned so each password guess costs more CPU.
 
-Trong mô-đun **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, PBKDF2-HMAC-SHA256 là một trong bốn lựa chọn cần hiểu bên cạnh **Argon2id, bcrypt và scrypt**. Mục tiêu học tập là biết cách dùng salt, chọn và nâng cấp số vòng lặp, xác minh hash đúng cách, bảo vệ đăng nhập và hiểu hạn chế của PBKDF2 trước nguy cơ **dò đoán mật khẩu ngoại tuyến**.
+In module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, PBKDF2-HMAC-SHA256 is one of four options to understand alongside **Argon2id, bcrypt, and scrypt**. The learning goal is knowing how to use salts, choose and upgrade iteration counts, verify hashes properly, protect logins, and recognize PBKDF2's limits against **offline password guessing**.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **PBKDF2**, **HMAC** và **SHA-256**, thay vì gộp chúng thành một phép hash thông thường.
-2. Giải thích ý nghĩa của `password`, `salt`, `iterations` và `dkLen`.
-3. Tạo, lưu, xác minh một password hash bằng `hashlib.pbkdf2_hmac` trong Python.
-4. Thiết kế metadata đủ để verify hash cũ và **rehash sau đăng nhập thành công**.
-5. Nhận biết vì sao PBKDF2 tăng chi phí CPU nhưng **không có memory hardness** như Argon2id và scrypt.
+1. Distinguish **PBKDF2**, **HMAC**, and **SHA-256**, rather than lumping them into a plain hash operation.
+2. Explain the meaning of `password`, `salt`, `iterations`, and `dkLen`.
+3. Create, store, and verify a password hash using Python's `hashlib.pbkdf2_hmac`.
+4. Design metadata sufficient to verify old hashes and **rehash after successful login**.
+5. Recognize why PBKDF2 increases CPU cost yet **lacks memory hardness** like Argon2id and scrypt.
 
-**Điểm trọng tâm:** PBKDF2-HMAC-SHA256 là phương án được tiêu chuẩn hóa, có khả năng tăng chi phí tính toán và được hỗ trợ rộng. Nó phù hợp trong một số môi trường yêu cầu tương thích; tuy nhiên, khi có thể sử dụng một password hashing memory-hard hiện đại, **Argon2id thường là lựa chọn ưu tiên cho hệ thống mới**.
+**Key point:** PBKDF2-HMAC-SHA256 is a standardized option with tunable compute cost and wide support. It fits environments with compatibility requirements; however, when modern memory-hard password hashing can be used, **Argon2id is typically the preferred choice for new systems**.
 
-## 2. Phân biệt SHA-256, HMAC-SHA256 và PBKDF2-HMAC-SHA256
+## 2. Distinguishing SHA-256, HMAC-SHA256, and PBKDF2-HMAC-SHA256
 
-Ba thuật ngữ có liên quan, nhưng giữ vai trò khác nhau:
+These three terms are related, yet serve different roles:
 
-| Thành phần | Bản chất | Phù hợp dùng độc lập để lưu mật khẩu? |
+| Component | Nature | Suitable standalone for password storage? |
 | --- | --- | --- |
-| **SHA-256** | Hàm băm mật mã cho đầu ra 256 bit; tính toán nhanh | **Không**; quá nhanh để chống thử mật khẩu ngoại tuyến |
-| **HMAC-SHA256** | Mã xác thực thông điệp dùng khóa và SHA-256; cho ra kết quả phụ thuộc khóa và thông điệp | **Không nên dùng độc lập** làm password hashing; nó không tự tạo cơ chế nhiều vòng lặp với chi phí thích hợp |
-| **PBKDF2-HMAC-SHA256** | KDF dùng HMAC-SHA256 lặp lại theo số vòng cấu hình; kết hợp mật khẩu, salt, số vòng và độ dài đầu ra | **Có thể dùng** để lưu/xác minh mật khẩu khi cấu hình đúng, với salt và vòng lặp đủ lớn |
+| **SHA-256** | Cryptographic hash producing a 256-bit output; fast to compute | **No**; too fast to resist offline password guessing |
+| **HMAC-SHA256** | Message authentication code using a key and SHA-256; output depends on key and message | **Should not be used standalone** for password hashing; lacks a built-in multi-round cost mechanism |
+| **PBKDF2-HMAC-SHA256** | KDF repeating HMAC-SHA256 for a configured number of rounds; combines password, salt, iterations, and output length | **Can be used** to store/verify passwords when configured properly with a unique salt and sufficient iterations |
 
-HMAC không phải chỉ là `SHA256(key || message)`. Nó là cấu trúc mã hóa thông điệp có khóa được chuẩn hóa, dùng hai lớp xử lý khóa và hàm hash bên trong. Với PBKDF2, **mật khẩu đóng vai trò khóa bí mật đầu vào của PRF**, salt và các dữ liệu vòng lặp đóng vai trò thông điệp đưa vào PRF.
+HMAC is not simply `SHA256(key || message)`. It is a standardized keyed message authentication construction using two nested key-processing and hash passes. In PBKDF2, **the password acts as the secret input key to the PRF**, while the salt and iteration state act as the message fed into the PRF.
 
-PBKDF2 không «mã hóa» mật khẩu. Kết quả dẫn xuất dùng để **so sánh xác minh** hoặc để tạo vật liệu khóa trong những bối cảnh được thiết kế đúng. Không tồn tại thao tác giải mã PBKDF2 để trả mật khẩu gốc cho người dùng khi họ quên mật khẩu.
+PBKDF2 does not "encrypt" passwords. The derived output is used for **verification comparison** or to produce key material in properly designed contexts. There is no PBKDF2 decryption operation to return the original password when a user forgets it.
 
-### 2.1. Sơ đồ khái niệm
+### 2.1. Conceptual Diagram
 
 ```mermaid
 flowchart TD
-    A["Mật khẩu nhập vào"] --> D["PBKDF2-HMAC-SHA256"]
-    B["Salt CSPRNG riêng từng hash"] --> D
-    C["Số vòng lặp và độ dài đầu ra"] --> D
+    A["Submitted password"] --> D["PBKDF2-HMAC-SHA256"]
+    B["Unique CSPRNG salt per hash"] --> D
+    C["Iteration count and output length"] --> D
     D --> E["Derived key / password verifier"]
-    E --> F[("Database: thuật toán, salt, iterations, dkLen, verifier")]
-    G["Mật khẩu ứng viên khi đăng nhập"] --> H["Tính lại PBKDF2 theo metadata đã lưu"]
+    E --> F[("Database: algorithm, salt, iterations, dkLen, verifier")]
+    G["Candidate password on login"] --> H["Recompute PBKDF2 from stored metadata"]
     F --> H
-    H --> I{"So khớp an toàn?"}
-    I -->|Đúng| J["Tiếp tục MFA và phát hành session"]
-    I -->|Sai| K["Từ chối và áp dụng rate limit"]
+    H --> I{"Safe match?"}
+    I -->|Yes| J["Proceed to MFA and issue session"]
+    I -->|No| K["Reject and apply rate limiting"]
 ```
 
-Ứng dụng không được tin rằng vì mật khẩu được dẫn xuất bằng HMAC-SHA256 thì không còn phải quan tâm đến cách chọn mật khẩu, nguy cơ credential stuffing, phishing hay quản lý session.
+Applications must never assume that deriving passwords with HMAC-SHA256 removes the need to care about password selection, credential stuffing, phishing, or session management.
 
-## 3. Công thức PBKDF2 và ý nghĩa từng tham số
+## 3. PBKDF2 Formula and Meaning of Each Parameter
 
-Ở mức mô hình, gọi:
+At the model level, write:
 
 ```text
 DK = PBKDF2(PRF=HMAC-SHA256, P, S, c, dkLen)
 
-P     = password, sau khi chuyển thành byte theo quy tắc ổn định
-S     = salt ngẫu nhiên riêng cho lần tạo hash
-c     = iteration count, số vòng HMAC trên mỗi khối kết quả
-dkLen = số byte đầu ra cần dẫn xuất
+P     = password, encoded to bytes under a consistent rule
+S     = random salt unique to this hash creation
+c     = iteration count, HMAC rounds per output block
+dkLen = number of output bytes to derive
 DK    = derived key
 ```
 
-Theo cấu trúc PBKDF2 trong RFC 8018, khối đầu ra thứ `i` được tính bằng:
+Per PBKDF2's structure in RFC 8018, the `i`-th output block is computed as:
 
 ```text
 U1 = PRF(P, S || INT_32_BE(i))
@@ -75,103 +75,103 @@ Uc = PRF(P, U(c-1))
 
 T_i = U1 XOR U2 XOR ... XOR Uc
 
-DK = T_1 || T_2 || ... || T_l, cắt còn dkLen byte
+DK = T_1 || T_2 || ... || T_l, truncated to dkLen bytes
 ```
 
-`INT_32_BE(i)` là số thứ tự khối `i` được mã hóa bằng bốn byte big-endian. Với HMAC-SHA256, mỗi `Uj` có **32 byte**, vì SHA-256 cho đầu ra 256 bit.
+`INT_32_BE(i)` is the block index `i` encoded as four big-endian bytes. With HMAC-SHA256, each `Uj` is **32 bytes**, since SHA-256 produces a 256-bit output.
 
-Nếu `dkLen=32` byte, PBKDF2 chỉ cần **một khối kết quả**. Nếu cần nhiều hơn 32 byte, thuật toán tính thêm khối tương ứng. Việc tăng `dkLen` không thay thế yêu cầu chọn `c` thích hợp: giá trị dài hơn không đồng nghĩa mật khẩu yếu trở nên khó đoán hơn.
+If `dkLen=32` bytes, PBKDF2 needs **only one output block**. If more than 32 bytes are requested, the algorithm computes additional blocks accordingly. Increasing `dkLen` does not substitute for selecting an appropriate `c`: a longer output does not make a weak password harder to guess.
 
-### 3.1. Các tham số vận hành
+### 3.1. Operational Parameters
 
-| Tham số | Vai trò bảo mật | Quy tắc triển khai |
+| Parameter | Security role | Implementation rule |
 | --- | --- | --- |
-| **`P` — password** | Đầu vào bí mật do người dùng biết | Không log, không gửi sang analytics; mã hóa byte/Unicode nhất quán khi tạo và verify |
-| **`S` — salt** | Phân biệt bản ghi, hạn chế đối chiếu mật khẩu trùng và bảng hash tính sẵn | Sinh bằng CSPRNG cho **mỗi** lần tạo hash; ví dụ 16 byte ngẫu nhiên trở lên |
-| **`c` — iterations** | Tăng chi phí CPU của **mỗi phép thử** | Chọn dựa trên khuyến nghị hiện hành và benchmark; lưu cùng hash để xác minh hash cũ |
-| **`dkLen`** | Xác định độ dài verifier dẫn xuất | Có thể dùng 32 byte với HMAC-SHA256; lưu/chuẩn hóa định dạng rõ ràng |
-| **Tên PRF** | Xác định HMAC và hash bên trong | Lưu rõ `PBKDF2-HMAC-SHA256`, không diễn giải nhập nhằng thành PBKDF2-SHA1 |
+| **`P` — password** | Secret input known by the user | Never log or send to analytics; encode bytes/Unicode consistently at creation and verification |
+| **`S` — salt** | Differentiates records, curbs matching duplicate passwords and precomputed tables | Generate with a CSPRNG for **each** hash creation; e.g., 16 random bytes or more |
+| **`c` — iterations** | Raises CPU cost of **each guess** | Choose based on current guidance and benchmarks; store with hash to verify legacy hashes |
+| **`dkLen`** | Sets derived verifier length | 32 bytes can be used with HMAC-SHA256; store/standardize format clearly |
+| **PRF name** | Identifies the HMAC and underlying hash | Explicitly store `PBKDF2-HMAC-SHA256`; never ambiguously interpret as PBKDF2-SHA1 |
 
-**Salt không phải pepper.** Salt thường được lưu công khai cùng password hash; pepper (nếu dùng) là khóa bí mật riêng ở ngoài database, cần quản lý vòng đời và khôi phục. Salt không làm một vòng HMAC chậm đi theo thiết kế; **iterations mới làm mỗi lần thử mất thêm công việc**.
+**A salt is not a pepper.** Salts are normally stored publicly alongside password hashes; a pepper (if used) is a separate secret key outside the database requiring lifecycle and recovery management. Salts do not slow down an HMAC round by design; **iterations are what make each guess take more work**.
 
-### 3.2. Vì sao HMAC-SHA256 là lựa chọn rõ ràng?
+### 3.2. Why Is HMAC-SHA256 a Clear Choice?
 
-PBKDF2 có thể dùng nhiều PRF khác nhau. Nếu một hệ thống lưu hash dựa trên PBKDF2-HMAC-SHA1 và chuyển sang HMAC-SHA256, **đây là thay đổi thuật toán**, không chỉ là tăng số vòng; việc xác minh phải biết PRF lịch sử trước khi rehash. SHA-1 có vấn đề collision trong các ứng dụng khác, nhưng khi đánh giá hệ thống mật khẩu vẫn phải xem cả **iterations, đầu vào, chính sách mật khẩu và khả năng dò đoán ngoại tuyến**. Với hệ thống mới lựa chọn PBKDF2, dùng HMAC-SHA256 là phương án phổ biến và rõ ràng hơn.
+PBKDF2 supports various PRFs. If a system stores hashes based on PBKDF2-HMAC-SHA1 and switches to HMAC-SHA256, **that is an algorithm change**, not just an iteration bump; verification must recognize historical PRFs before rehashing. While SHA-1 has collision weaknesses in other applications, evaluating a password system still requires checking **iterations, inputs, password policy, and offline guessing exposure**. For new systems choosing PBKDF2, HMAC-SHA256 is a common, clearer option.
 
-## 4. Vòng lặp làm chậm phép thử như thế nào?
+## 4. How Do Iterations Slow Down Guessing?
 
-Khi kẻ tấn công chỉ lấy được database chứa salt và verifier, họ có thể thử từng mật khẩu ứng viên bằng cùng hàm PBKDF2 và số vòng đã lưu. Nếu tăng iteration count từ `c` lên `2c`, lượng công việc HMAC cốt lõi của mỗi khối kết quả tăng **xấp xỉ gấp đôi**.
+When an attacker obtains only the database containing salts and verifiers, they can test candidate passwords using the same PBKDF2 function and stored iteration count. Increasing the iteration count from `c` to `2c` roughly **doubles** the core HMAC work per output block.
 
-Ví dụ mang tính định tính:
+Qualitative example:
 
 ```text
-c = 100,000  -> chi phí HMAC tham chiếu
-c = 200,000  -> xấp xỉ 2 lần công việc của 100,000
-c = 600,000  -> xấp xỉ 6 lần công việc của 100,000
+c = 100,000  -> baseline HMAC cost
+c = 200,000  -> roughly 2x the work of 100,000
+c = 600,000  -> roughly 6x the work of 100,000
 ```
 
-Số vòng ở đây **không phải tốc độ hay mốc cấu hình chuẩn cho mọi sản phẩm**. Với thư viện, CPU, cache và tải khác nhau, độ trễ thực tế có thể thay đổi. Hãy chọn số vòng theo khuyến nghị bảo mật đang được cập nhật và benchmark trên môi trường thực; **600.000 iterations với HMAC-SHA256** có thể được dùng làm *giá trị minh họa*, không phải lời hứa «an toàn tuyệt đối» hoặc thay thế việc tra cứu hướng dẫn mới.
+These iteration counts are **not speeds or universal production baseline configurations**. Across different libraries, CPUs, caches, and loads, actual latency varies. Select iteration counts using maintained security guidance and benchmarks on real infrastructure; **600,000 iterations with HMAC-SHA256** can serve as an *illustrative value*, not a promise of "absolute security" or a substitute for checking current guidelines.
 
-### 4.1. Minh họa tác động lên thời gian dò đoán
+### 4.1. Illustrating Impact on Guessing Time
 
-Giả sử kẻ tấn công cần kiểm tra **2 triệu ứng viên** cho một hash:
+Suppose an attacker needs to check **2 million candidates** against one hash:
 
-- Nếu thiết bị giả định kiểm tra được **10.000 ứng viên/giây**, cần khoảng **200 giây**.
-- Nếu cấu hình làm tốc độ còn **100 ứng viên/giây**, cần khoảng **20.000 giây**, tức gần **5,6 giờ**.
+- If a hypothetical device tests **10,000 candidates/second**, it needs about **200 seconds**.
+- If tuning reduces that speed to **100 candidates/second**, it needs about **20,000 seconds**, or nearly **5.6 hours**.
 
-**Các con số trên hoàn toàn giả định**, không phải tốc độ benchmark của PBKDF2. Kẻ tấn công có thể dùng GPU/ASIC, nhiều thiết bị, ưu tiên mật khẩu phổ biến trước; nếu mật khẩu yếu xuất hiện trong 10 ứng viên đầu, tăng iterations cũng không làm nó trở thành mật khẩu mạnh.
+**These numbers are completely hypothetical**, not actual PBKDF2 benchmark speeds. Attackers can use GPUs/ASICs, multiple machines, and prioritize common passwords first; if a weak password appears within the first 10 candidates, high iterations will not make it strong.
 
-### 4.2. Hạn chế lớn: PBKDF2 không memory-hard
+### 4.2. Major Limitation: PBKDF2 Is Not Memory-Hard
 
-PBKDF2 tạo ra chuỗi phép tính HMAC có phụ thuộc giữa các vòng cho **mỗi khối đầu ra**, nhưng bộ nhớ làm việc của nó tương đối nhỏ. Một kẻ tấn công có phần cứng song song có thể tính **nhiều ứng viên độc lập** cùng lúc; chỉ tăng iterations không tạo yêu cầu RAM lớn cho mỗi ứng viên như các thuật toán memory-hard.
+PBKDF2 creates a chain of dependent HMAC computations per **output block**, yet its working memory footprint is relatively small. An attacker with parallel hardware can compute **many independent candidates** simultaneously; raising iterations alone does not impose large per-candidate RAM requirements like memory-hard algorithms do.
 
-Đây là khác biệt cốt lõi:
+This is the core difference:
 
-| Thuật toán | Chi phí CPU điều chỉnh | Chi phí bộ nhớ điều chỉnh lớn |
+| Algorithm | Tunable CPU cost | Large tunable memory cost |
 | --- | --- | --- |
-| **PBKDF2-HMAC-SHA256** | Có, qua `iterations` | **Không**, không có cơ chế memory-hard như Argon2id/scrypt |
-| **bcrypt** | Có, qua `cost` | Không memory-hard theo kiểu Argon2id/scrypt |
-| **scrypt** | Có, qua `N`, `r`, `p` | Có, thuật toán memory-hard |
-| **Argon2id** | Có, qua `t` và các tương tác cấu hình | Có, qua `m` với cấu trúc memory-hard |
+| **PBKDF2-HMAC-SHA256** | Yes, via `iterations` | **No**, lacks memory-hard mechanisms like Argon2id/scrypt |
+| **bcrypt** | Yes, via `cost` | Not memory-hard like Argon2id/scrypt |
+| **scrypt** | Yes, via `N`, `r`, `p` | Yes, memory-hard algorithm |
+| **Argon2id** | Yes, via `t` and parameter interactions | Yes, via `m` with a memory-hard structure |
 
-Nếu một tổ chức cần dùng PBKDF2 vì yêu cầu tương thích hoặc chính sách về mô-đun mật mã đã được phê chuẩn, vẫn phải đánh giá nguy cơ offline cracking và cấu hình iterations đủ cao. **Việc thuật toán thuộc chuẩn không bảo đảm tự động một hệ thống triển khai đạt FIPS**: còn phụ thuộc cách sử dụng, phiên bản và chứng nhận của mô-đun mật mã thực tế.
+If an organization must use PBKDF2 for compatibility or approved cryptographic module policies, it must still assess offline cracking risk and configure sufficiently high iterations. **Using a standardized algorithm does not automatically make a deployment FIPS-compliant**: compliance also depends on usage, version, and validation of the actual cryptographic module.
 
-## 5. Thiết kế lưu verifier và metadata
+## 5. Designing Verifier and Metadata Storage
 
-Một password hash không chỉ có phần dữ liệu dẫn xuất. Muốn xác minh đúng sau nhiều năm và tăng chi phí khi cần, cần lưu **thuật toán, PRF, iterations, salt và độ dài kết quả**.
+A password hash is more than derived bytes alone. To verify accurately years later and raise cost when needed, store the **algorithm, PRF, iterations, salt, and output length**.
 
-Ví dụ định dạng dành riêng cho ứng dụng:
+Example application-specific format:
 
 ```text
 pbkdf2_sha256$600000$<salt-base64>$<verifier-base64>
 ```
 
-Đây là **minh họa cú pháp**, không phải hash hợp lệ. Định dạng này giả định verifier dài 32 byte; bản ghi thật sẽ có salt và verifier mã hóa Base64 hợp lệ. Một hệ thống khác có thể dùng định dạng chuẩn hóa hoặc các cột độc lập:
+This is a **syntax illustration**, not a valid hash. It assumes a 32-byte verifier; real records contain valid Base64-encoded salts and verifiers. Another system might use a standardized string format or separate columns:
 
-| Trường | Dữ liệu minh họa | Chức năng |
+| Field | Illustrative value | Function |
 | --- | --- | --- |
-| `algorithm` | `pbkdf2_hmac_sha256` | Định danh chính xác thuật toán |
-| `iterations` | `600000` | Số vòng ở thời điểm tạo hash |
-| `salt` | 16 byte ngẫu nhiên, mã hóa Base64 | Salt riêng cho mỗi hash |
-| `hash` | 32 byte kết quả, mã hóa Base64 | Giá trị xác minh |
-| `format_version` | `1` | Cho phép thay đổi encoding hoặc định dạng về sau |
+| `algorithm` | `pbkdf2_hmac_sha256` | Exact algorithm identifier |
+| `iterations` | `600000` | Round count at hash creation time |
+| `salt` | 16 random bytes, Base64-encoded | Unique salt per hash |
+| `hash` | 32 result bytes, Base64-encoded | Verification value |
+| `format_version` | `1` | Allows future encoding or format changes |
 
-### Chọn định dạng và xử lý dữ liệu đầu vào
+### Choosing a Format and Handling Input Data
 
-- **Không lưu mật khẩu rõ**, không giữ bản «mã hóa có thể giải mã» để gửi lại khi quên mật khẩu.
-- Không đưa mật khẩu, salt theo cách lạ hoặc verifier thực vào log truy cập; salt không bí mật nhưng bản ghi password hash vẫn nên được hạn chế quyền đọc.
-- Dữ liệu đầu vào mật khẩu phải được xử lý **nhất quán**: ví dụ Unicode UTF-8 và quy tắc normalization (nếu có) không được thay đổi bất ngờ khi xác minh tài khoản cũ.
-- **Không `trim()`, chuyển lowercase hoặc cắt mật khẩu tùy tiện** trước khi hash. Hai chuỗi người dùng cho là khác nhau không nên bị âm thầm biến thành cùng một mật khẩu.
-- Giới hạn độ dài đầu vào **hợp lý và được công bố** để ngăn lạm dụng tài nguyên, nhưng hỗ trợ passphrase dài và trình quản lý mật khẩu. Tốt nhất xác định cả giới hạn số ký tự hiển thị và số byte theo cách triển khai.
-- Nếu đọc tham số từ database, phải có **định dạng và danh sách cấu hình lịch sử được phép**, đặt trần iterations và độ dài đầu ra. Không để request bên ngoài đưa vào iteration count cực lớn để gây DoS.
+- **Never store plaintext passwords** or keep a "decryptable copy" to email when forgotten.
+- Do not log passwords, unusual salt constructs, or real verifiers in access logs; salts are not secret, yet password hash records should still have restricted read access.
+- Password inputs must be processed **consistently**: e.g., UTF-8 encoding and normalization rules (if any) must not change unexpectedly when verifying older accounts.
+- **Never arbitrarily `trim()`, lowercase, or truncate passwords** before hashing. Two strings a user considers distinct should not silently collapse into the same password.
+- Enforce **reasonable, documented input length limits** to prevent resource abuse while supporting long passphrases and password managers. Ideally define both display character limits and byte limits per implementation.
+- When reading parameters from the database, enforce **allowed formats and historical configurations**, capping iterations and output length. Never let external requests supply massive iteration counts to cause DoS.
 
-Khi hai tài khoản dùng cùng một mật khẩu, salt ngẫu nhiên riêng khiến hai verifier PBKDF2 **thông thường khác nhau**. Do đó, việc so sánh chuỗi hash thô giữa hai tài khoản không kết luận được chúng có dùng cùng mật khẩu hay không.
+When two accounts share a password, unique random salts cause the two PBKDF2 verifiers to **normally differ**. Therefore, comparing raw hash strings between two accounts cannot determine whether they share the same password.
 
-## 6. Thực hành Python: tạo, xác minh và nâng cấp PBKDF2-HMAC-SHA256
+## 6. Python Practice: Creating, Verifying, and Upgrading PBKDF2-HMAC-SHA256
 
-Python cung cấp `hashlib.pbkdf2_hmac()`, giúp triển khai PBKDF2 bằng thư viện mật mã có sẵn thay vì tự viết vòng lặp HMAC. Đoạn mã dưới đây là **ví dụ giáo dục có kiểm tra dữ liệu cơ bản**; nó không thay thế toàn bộ dịch vụ đăng nhập.
+Python provides `hashlib.pbkdf2_hmac()`, enabling PBKDF2 implementation via a built-in cryptographic library rather than hand-coding HMAC loops. The code below is an **educational example with basic input validation**; it does not replace a full authentication service.
 
-### 6.1. Tạo password hash với salt ngẫu nhiên
+### 6.1. Creating a Password Hash With a Random Salt
 
 ```python
 import base64
@@ -180,7 +180,7 @@ import hmac
 import secrets
 
 ALGORITHM_TAG = "pbkdf2_sha256"
-CURRENT_ITERATIONS = 600_000  # Ví dụ; cần rà soát hướng dẫn và benchmark
+CURRENT_ITERATIONS = 600_000  # Example; review guidelines and benchmark
 SALT_BYTES = 16
 DK_BYTES = 32
 
@@ -194,9 +194,9 @@ def _unb64(value: str) -> bytes:
 
 
 def _derive(password: str, salt: bytes, iterations: int) -> bytes:
-    # Không strip/lower/truncate mật khẩu.
-    # Nếu sản phẩm dùng Unicode normalization, áp dụng nhất quán
-    # và có kế hoạch xử lý mật khẩu của tài khoản lịch sử.
+    # Do not strip/lower/truncate the password.
+    # If the product uses Unicode normalization, apply it consistently
+    # and plan how historical account passwords are handled.
     password_bytes = password.encode("utf-8")
     return hashlib.pbkdf2_hmac(
         "sha256",
@@ -208,8 +208,8 @@ def _derive(password: str, salt: bytes, iterations: int) -> bytes:
 
 
 def create_password_hash(password: str) -> str:
-    # Backend cần kiểm tra password policy trước bước này:
-    # độ dài, blocklist, giới hạn input và rủi ro tái sử dụng.
+    # The backend must enforce password policy before this step:
+    # length, blocklist, input bounds, and reuse risk.
     salt = secrets.token_bytes(SALT_BYTES)
     derived = _derive(password, salt, CURRENT_ITERATIONS)
     return "$".join(
@@ -217,14 +217,14 @@ def create_password_hash(password: str) -> str:
     )
 ```
 
-Giá trị `CURRENT_ITERATIONS` chỉ để minh họa **cách lưu cấu hình**, không phải con số đảm bảo phù hợp mọi sản phẩm hoặc luôn phản ánh mức khuyến nghị mới nhất. Trước khi triển khai, cần đo thời gian trên hạ tầng thật, phân tích tải đồng thời và đối chiếu hướng dẫn PBKDF2 đang được duy trì.
+`CURRENT_ITERATIONS` only illustrates **how configuration is stored**, not a value guaranteed suitable for every product or reflecting the latest recommendation at all times. Before deploying, measure runtime on real infrastructure, analyze concurrent load, and check maintained PBKDF2 guidance.
 
-### 6.2. Xác minh và đề xuất nâng cấp hash
+### 6.2. Verifying and Proposing a Hash Upgrade
 
 ```python
-# Các giới hạn này nhằm minh họa lớp kiểm soát metadata.
-# Trong sản xuất cần thống kê cấu hình legacy thực tế để chấp nhận
-# đúng những phiên bản đã từng được phát hành.
+# These bounds illustrate metadata validation controls.
+# In production, inventory actual legacy configurations to accept
+# the exact versions previously issued.
 MIN_SUPPORTED_ITERATIONS = 10_000
 MAX_SUPPORTED_ITERATIONS = 2_000_000
 MAX_PASSWORD_BYTES = 4096
@@ -256,50 +256,50 @@ def verify_and_maybe_upgrade(
         if not hmac.compare_digest(actual, expected):
             return False, None
 
-        # Chỉ rehash mật khẩu vừa xác minh thành công.
+        # Only rehash a password that just verified successfully.
         if iterations < CURRENT_ITERATIONS:
             return True, create_password_hash(password)
         return True, None
 
     except (ValueError, UnicodeError, TypeError):
-        # Cấu trúc bản ghi hoặc mật khẩu không hợp lệ.
+        # Malformed record structure or invalid password.
         return False, None
 ```
 
-Khi hàm trả về `(True, new_hash)` với `new_hash` khác `None`, backend cần lưu hash mới **bằng cập nhật có điều kiện** (hash hiện tại vẫn là hash vừa xác minh) hoặc trong transaction phù hợp để tránh ghi đè một thay đổi mật khẩu đồng thời.
+When the function returns `(True, new_hash)` with `new_hash` not `None`, the backend must save the new hash **using a conditional update** (verifying the stored hash is still the one just checked) or an appropriate transaction to avoid overwriting a concurrent password change.
 
-Ví dụ nhỏ:
+Quick example:
 
 ```python
 stored_a = create_password_hash("MatKhauDemo-Rieng-Cho-ViDu!")
 stored_b = create_password_hash("MatKhauDemo-Rieng-Cho-ViDu!")
 
-assert stored_a != stored_b  # Salt mỗi lần tạo được sinh ngẫu nhiên
+assert stored_a != stored_b  # Salt is generated randomly each time
 assert verify_and_maybe_upgrade("MatKhauDemo-Rieng-Cho-ViDu!", stored_a)[0]
 assert not verify_and_maybe_upgrade("chuoi-sai", stored_a)[0]
 ```
 
-**Giới hạn quan trọng của mẫu:** ví dụ chỉ xử lý một định dạng PBKDF2-HMAC-SHA256 và giới hạn metadata minh họa. Nếu hệ thống có hash cũ dùng thuật toán khác, iteration count thấp hơn, salt ngắn hơn hoặc Unicode normalization khác, cần bộ xác minh tương thích được kiểm soát riêng. Không thay đổi quy tắc kiểm tra cũ mà chưa có kế hoạch để tránh khóa người dùng. Mẫu cũng chưa có DB, MFA, session, giới hạn đăng nhập, reset token hoặc đường kiểm tra mật khẩu bị lộ.
+**Important sample limitations:** the example handles only one PBKDF2-HMAC-SHA256 format and illustrative metadata bounds. If a system holds legacy hashes with another algorithm, lower iterations, shorter salts, or different Unicode normalization, it needs a dedicated controlled compatibility verifier. Never change legacy checking rules without a plan, or you risk locking out users. The sample also omits DB persistence, MFA, sessions, login throttling, reset tokens, and breached-password checks.
 
-### 6.3. Vì sao sử dụng `compare_digest`?
+### 6.3. Why Use `compare_digest`?
 
-Khi đối chiếu kết quả dẫn xuất, `hmac.compare_digest(actual, expected)` giúp tránh một số khác biệt thời gian do so sánh byte theo từng phần. Nhưng **không được coi đây là toàn bộ biện pháp chống timing attack**: thời gian xử lý API còn có thể khác nhau khi tài khoản tồn tại hoặc không tồn tại, khi metadata lỗi, khi hash có iterations khác nhau. Cần thiết kế phản hồi đăng nhập chung, hạn chế lộ thông tin và đo luồng end-to-end.
+When comparing derived outputs, `hmac.compare_digest(actual, expected)` avoids certain timing variations caused by partial byte-by-byte comparisons. However, **do not treat this as complete timing-attack protection**: API processing time can still vary when an account exists vs. does not exist, when metadata is malformed, or when hashes have different iteration counts. Design generic login responses, limit info leaks, and measure the flow end-to-end.
 
-## 7. Chọn iterations theo benchmark và kiểm soát tải
+## 7. Choosing Iterations via Benchmarks and Load Control
 
-Vì `iterations` ảnh hưởng trực tiếp chi phí CPU, tham số này phải được chọn cùng với ngân sách tài nguyên của **server xác thực**.
+Because `iterations` directly affects CPU cost, it must be chosen alongside the **authentication server's** resource budget.
 
-### 7.1. Quy trình đo trên môi trường gần production
+### 7.1. Measuring on a Production-Like Environment
 
-1. **Tham khảo hướng dẫn đang được duy trì** (ví dụ OWASP và chính sách an toàn nội bộ) để xác định mức sàn phù hợp trước khi chạy benchmark.
-2. Đo thời gian `hashlib.pbkdf2_hmac("sha256", ...)` ở vài iteration count trên CPU và runtime thực sẽ triển khai.
-3. Đo **nhiều phép xác minh đồng thời**: độ trễ p50/p95/p99, CPU, RAM, hàng đợi, số lần verify/giây và timeout.
-4. Thử tình huống bot gửi nhiều lần đăng nhập sai; áp dụng rate limit, hạn chế số phép KDF chạy đồng thời và cơ chế chống cạn tài nguyên.
-5. Chốt cấu hình có thể vận hành ổn định, theo dõi hash legacy và xây lộ trình tăng iterations/thuật toán khi phần cứng, rủi ro hoặc khuyến nghị thay đổi.
+1. **Consult maintained guidance** (such as OWASP and internal security policies) to determine a suitable floor before benchmarking.
+2. Time `hashlib.pbkdf2_hmac("sha256", ...)` across several iteration counts on the actual deployment CPU and runtime.
+3. Measure **concurrent verifications**: p50/p95/p99 latency, CPU, RAM, queue depth, verifications/second, and timeouts.
+4. Simulate bots sending many bad logins; enforce rate limits, concurrent KDF caps, and resource-exhaustion safeguards.
+5. Lock in a stable operating config, monitor legacy hashes, and plan a roadmap to raise iterations or switch algorithms as hardware, risk, or recommendations evolve.
 
-Không có mốc thời gian `100 ms` hoặc `1 giây` nào luôn đúng. Số vòng lặp tăng có thể giảm tốc độ dò mật khẩu ngoại tuyến, nhưng cũng khiến máy chủ tốn CPU ở **mỗi** yêu cầu đăng nhập.
+No `100 ms` or `1 second` target is universally right. Raising iterations slows offline guessing, yet also costs server CPU on **every** login request.
 
-### 7.2. Đo iterations bằng Python
+### 7.2. Measuring Iterations in Python
 
 ```python
 from statistics import median
@@ -328,115 +328,115 @@ for count in (200_000, 400_000, 600_000):
     print(count, measure_iterations(count), "ms (median)")
 ```
 
-Code trên **không đưa ra kết quả chuẩn** cho mọi máy, không đo được trực tiếp năng lực của kẻ tấn công và chưa thể hiện tải đồng thời. Hãy bổ sung đo số yêu cầu đồng thời, đặc biệt khi có nhiều công việc KDF cùng chạy trên một nút.
+This snippet **does not yield universal numbers** for every machine, does not measure attacker capacity directly, and does not show concurrent load. Add concurrent load tests, especially when multiple KDF tasks share a node.
 
-### 7.3. Phòng chống DoS và lạm dụng tham số
+### 7.3. Defending Against DoS and Parameter Abuse
 
-Đường verify không nên nhận tùy ý `iterations`, `dkLen`, tên thuật toán hoặc định dạng hash do client cung cấp. Chỉ đọc metadata từ dữ liệu tài khoản được server quản lý, xác minh theo danh sách thuật toán và cấu hình **đã từng phát hành**, áp dụng giới hạn trên có chủ đích.
+The verification path must never accept arbitrary `iterations`, `dkLen`, algorithm names, or hash formats from clients. Read metadata only from server-managed account data, verify against an allowlist of **previously issued** algorithms and configurations, and apply deliberate upper bounds.
 
-Việc tăng iterations **không thay thế** giới hạn số lượt thử đăng nhập. Nếu bot gửi hàng nghìn request, mỗi request đều phải thực hiện nhiều vòng HMAC thì hệ thống có thể bị cạn CPU. Nên dùng rate limit theo nhiều tín hiệu, hàng đợi giới hạn, quota đồng thời và giám sát. Không giải quyết quá tải bằng cách âm thầm **giảm iterations** khi xác minh mật khẩu.
+Increasing iterations **does not replace** login attempt limits. If a bot sends thousands of requests, each triggering many HMAC rounds, the system can exhaust CPU. Combine multi-signal rate limiting, bounded queues, concurrency quotas, and monitoring. Never solve overload by silently **lowering iterations** during password verification.
 
-## 8. Nâng cấp hash và chuyển đổi thuật toán
+## 8. Hash Upgrades and Algorithm Migration
 
-Một dịch vụ có thể cần nâng `iterations` khi khả năng tính toán tăng hoặc khi hướng dẫn mới nâng mức tối thiểu. Các hash cũ không tự chuyển sang cấu hình mới chỉ vì ứng dụng đã đổi biến môi trường.
+A service may need to raise `iterations` as compute power grows or new guidance raises minimum thresholds. Old hashes do not automatically transition to the new configuration just because an environment variable changed.
 
-### 8.1. Rehash khi đăng nhập đúng
+### 8.1. Rehashing on Successful Login
 
 ```mermaid
 flowchart TD
-    A["Người dùng nhập mật khẩu"] --> B["Xác định thuật toán/iterations của hash cũ"]
-    B --> C["Verify với salt và tham số lịch sử"]
-    C --> D{"Mật khẩu khớp?"}
-    D -->|Không| E["Từ chối và giới hạn thử"]
-    D -->|Có| F{"Hash cần nâng cấp?"}
-    F -->|Có| G["Tạo hash mới từ mật khẩu vừa được xác minh"]
-    G --> H["Salt mới + iterations/thuật toán hiện tại"]
-    H --> I["Cập nhật có điều kiện để tránh ghi đè"]
-    F -->|Không| J["Giữ hash hiện tại"]
-    I --> K["Tiếp tục MFA/session"]
+    A["User enters password"] --> B["Identify old hash algorithm/iterations"]
+    B --> C["Verify with historical salt and parameters"]
+    C --> D{"Password matches?"}
+    D -->|No| E["Reject and throttle attempts"]
+    D -->|Yes| F{"Hash needs upgrade?"}
+    F -->|Yes| G["Generate new hash from just-verified password"]
+    G --> H["New salt + current iterations/algorithm"]
+    H --> I["Conditional update to avoid overwrite"]
+    F -->|No| J["Keep current hash"]
+    I --> K["Proceed to MFA/session"]
     J --> K
 ```
 
-Ví dụ hệ thống cũ dùng 200.000 iterations, cấu hình mới dùng 600.000. Cách làm đúng là:
+For example, suppose the old system used 200,000 iterations and the new config uses 600,000. The right steps are:
 
-1. Xác minh mật khẩu theo **200.000 vòng** và salt đã lưu.
-2. Sau khi mật khẩu được xác minh đúng, tính PBKDF2 mới **600.000 vòng với salt ngẫu nhiên mới**.
-3. Lưu hash và metadata mới bằng cập nhật an toàn.
+1. Verify the password using **200,000 rounds** and the stored salt.
+2. Once verified, compute a new PBKDF2 hash at **600,000 rounds with a new random salt**.
+3. Save the new hash and metadata via a safe conditional update.
 
-Không thể lấy kết quả PBKDF2 cũ rồi chỉ «chạy thêm 400.000 vòng HMAC» để tạo kết quả tương đương PBKDF2 chuẩn với 600.000 vòng. Do PBKDF2 XOR các giá trị trung gian, **verifier cũ không đủ để tái tạo verifier mới** khi không biết mật khẩu gốc.
+You cannot take an old PBKDF2 output and simply "run 400,000 more HMAC rounds" to match standard 600,000-round PBKDF2. Because PBKDF2 XORs intermediate values, **the old verifier is insufficient to derive the new verifier** without the original password.
 
-### 8.2. Di chuyển từ PBKDF2 sang Argon2id
+### 8.2. Migrating From PBKDF2 to Argon2id
 
-Khi tổ chức có thể triển khai memory-hard password hashing hiện đại, có thể chuyển dần sang Argon2id. Hệ thống vẫn phải nhận biết hash cũ theo **định dạng/metadata đáng tin**, verify đúng bằng PBKDF2-HMAC-SHA256, rồi tạo hash Argon2id mới sau khi đăng nhập hợp lệ.
+When an organization can deploy modern memory-hard password hashing, it can migrate gradually to Argon2id. The system must still identify old hashes via **trusted format/metadata**, verify properly using PBKDF2-HMAC-SHA256, and create a new Argon2id hash after a valid login.
 
-Với tài khoản không đăng nhập trong thời gian dài, có thể cần yêu cầu đặt lại mật khẩu theo chính sách. Quy trình reset sử dụng token ngẫu nhiên một lần, thời hạn ngắn và kênh đã được xác minh; **không** gửi lại mật khẩu cũ.
+For accounts that have not logged in for a long time, policy may require a password reset. Reset flows use single-use, short-lived random tokens over verified channels; **never** send back an old password.
 
-Đừng giảm bảo mật khi di chuyển: thay PBKDF2 iterations cao bằng Argon2id có tham số bộ nhớ quá thấp mà không đánh giá hiệu quả có thể không đạt mục tiêu. Hãy benchmark các thuật toán theo ngân sách CPU/RAM, tải đồng thời và khả năng chống dò đoán ngoại tuyến.
+Do not weaken security during migration: replacing high-iteration PBKDF2 with Argon2id configured with overly tiny memory without evaluating effectiveness may miss the goal. Benchmark algorithms against CPU/RAM budgets, concurrent load, and offline guessing resistance.
 
-### 8.3. Pepper có thay thế iterations không?
+### 8.3. Does Pepper Replace Iterations?
 
-**Không.** Pepper là secret tùy chọn nằm ngoài database, giúp tạo rào cản khi chỉ có hash bị lộ mà secret vẫn an toàn. Pepper đòi hỏi quản lý khóa, kiểm soát quyền sử dụng và kế hoạch thay đổi/mất khóa. Nếu pepper bị lộ cùng database, PBKDF2 vẫn cần đủ iterations và người dùng vẫn cần mật khẩu khó đoán. Salt riêng cũng không thể bỏ đi.
+**No.** A pepper is an optional secret stored outside the database, adding a barrier when only hashes leak while the secret remains safe. Peppers require key management, access controls, and rotation/loss-recovery planning. If the pepper leaks alongside the database, PBKDF2 still needs sufficient iterations and users still need hard-to-guess passwords. Unique salts cannot be dropped either.
 
-## 9. PBKDF2-HMAC-SHA256 trong toàn bộ luồng đăng nhập
+## 9. PBKDF2-HMAC-SHA256 Across the Entire Login Flow
 
-Password hashing là một phần của hệ thống xác thực, không phải toàn bộ lớp an toàn.
+Password hashing is one part of an authentication system, not the entire security layer.
 
-| Giai đoạn | Việc cần làm | Sai lầm cần tránh |
+| Stage | What to do | Mistakes to avoid |
 | --- | --- | --- |
-| **Đăng ký** | Kiểm tra mật khẩu mới đủ dài, không phổ biến/đã lộ; tạo salt CSPRNG; hash với iterations hiện tại | Lưu `SHA256(password)` vì nhanh hoặc lưu mật khẩu rõ |
-| **Đăng nhập** | Xác minh với thuật toán, salt, iterations đã lưu; so khớp an toàn; rate limit | Tin cấu hình iterations do client gửi; tiết lộ email nào có tài khoản |
-| **MFA/session** | Yêu cầu yếu tố bổ sung phù hợp; cấp session và bảo vệ refresh token | Coi mật khẩu đúng là đủ bỏ qua các yếu tố xác thực khác |
-| **Đổi mật khẩu** | Xác thực lại khi cần; hash mật khẩu mới với salt mới và cấu hình hiện hành; cân nhắc thu hồi phiên | Chỉ chỉnh iterations trong bản ghi cũ |
-| **Quên mật khẩu** | Token reset ngẫu nhiên một lần, hạn ngắn, kênh đã xác minh; đặt hash mới | Cố «giải mã» PBKDF2 hoặc tự động gỡ MFA |
-| **Database bị lộ** | Đánh giá thuật toán, iterations, chất lượng mật khẩu, mức ảnh hưởng; ứng phó sự cố | Cho rằng salt hoặc số vòng rất cao khiến mật khẩu yếu không thể bị đoán |
-| **Nâng cấp** | Verify đúng cấu hình lịch sử, rehash khi đã biết mật khẩu hợp lệ, theo dõi hash còn cũ | Đổi thuật toán trong metadata mà không dẫn xuất lại từ mật khẩu |
+| **Registration** | Enforce sufficient length, block common/breached passwords; generate CSPRNG salt; hash with current iterations | Storing `SHA256(password)` for speed or storing plaintext passwords |
+| **Login** | Verify with stored algorithm, salt, iterations; safe comparison; rate limit | Trusting client-sent iteration settings; revealing which emails have accounts |
+| **MFA/session** | Require appropriate second factors; issue sessions and protect refresh tokens | Treating a correct password as enough to bypass other auth factors |
+| **Password change** | Re-authenticate when needed; hash new password with fresh salt and current config; consider session revocation | Editing only iterations in the old record |
+| **Forgot password** | Single-use, short-lived random reset token over a verified channel; store new hash | Trying to "decrypt" PBKDF2 or auto-disabling MFA |
+| **Database leak** | Assess algorithm, iterations, password quality, blast radius; incident response | Assuming salt or very high rounds make weak passwords unguessable |
+| **Upgrades** | Verify accurately against historical config, rehash once valid password is known, monitor remaining legacy hashes | Changing algorithm in metadata without re-deriving from the password |
 
-**Online vs offline:** rate limit và kiểm soát đăng nhập hạn chế số lần gọi API; chúng **không trực tiếp giới hạn** chương trình của kẻ tấn công đang thử PBKDF2 trên bản sao database. Ngược lại, PBKDF2 với iterations lớn làm mỗi lần xác minh tốn CPU nhưng không thay thế MFA, bảo vệ chống phishing, session và reset token.
+**Online vs. offline:** rate limits and login controls throttle API calls; they **do not directly limit** an attacker's program testing PBKDF2 against a database copy. Conversely, PBKDF2 with high iterations makes each check CPU-expensive, yet does not replace MFA, phishing defense, session security, or reset tokens.
 
-### Những lỗi triển khai nên kiểm thử
+### Implementation Bugs Worth Testing For
 
-- Hai tài khoản có cùng mật khẩu nhưng salt khác phải cho verifier khác nhau.
-- Mật khẩu đúng phải xác minh thành công với metadata lịch sử; mật khẩu sai phải thất bại.
-- Thay đổi một byte verifier hoặc salt làm xác minh thất bại.
-- Đầu vào Unicode và khoảng trắng phải được xử lý nhất quán; không `trim()` mật khẩu.
-- `iterations=0`, số âm, quá lớn, định dạng Base64 sai, thuật toán không hỗ trợ phải bị từ chối an toàn.
-- Dữ liệu lỗi không được làm ứng dụng ngốn CPU vô hạn hoặc ghi lại mật khẩu.
-- Rehash chỉ xảy ra sau xác minh thành công, không ghi đè đổi mật khẩu đồng thời.
-- Đăng nhập sai nhiều lần bị điều tiết, không rò thông tin người dùng tồn tại hay không.
-- Đổi hoặc reset mật khẩu không tự bỏ qua MFA, không để session cũ tồn tại trái chính sách.
+- Two accounts with the same password and different salts must produce different verifiers.
+- Valid passwords must verify against historical metadata; wrong passwords must fail.
+- Flipping one byte in the verifier or salt must fail verification.
+- Unicode inputs and whitespace must be handled consistently; never `trim()` passwords.
+- `iterations=0`, negative numbers, oversized values, invalid Base64, and unsupported algorithms must be safely rejected.
+- Malformed data must never trigger unbounded CPU consumption or log passwords.
+- Rehashing must occur only after successful verification without overwriting concurrent password changes.
+- Repeated failed logins must be throttled without leaking whether a user exists.
+- Password changes or resets must not bypass MFA or leave old sessions active against policy.
 
-## 10. Tình huống và câu hỏi tự kiểm tra
+## 10. Scenario and Self-Check Questions
 
-Một nền tảng học tập có 100.000 tài khoản. Dịch vụ dùng `PBKDF2-HMAC-SHA256` với salt 16 byte độc lập và `iterations=100000`. Đội phát triển đề xuất tăng lên `600000` vì database backup từng bị cấu hình sai quyền đọc. Một người khác cho rằng chỉ cần thêm pepper là đủ; bộ phận vận hành lo CPU tăng quá tải ở giờ đăng nhập cao điểm.
+A learning platform has 100,000 accounts. The service uses `PBKDF2-HMAC-SHA256` with independent 16-byte salts and `iterations=100000`. The dev team proposes raising it to `600000` because a database backup once had misconfigured read permissions. Someone else claims adding a pepper alone is enough; ops worries CPU will overload during peak login hours.
 
-### Phân tích hướng giải quyết
+### Analyzing the Path Forward
 
-1. **Đánh giá sự cố dữ liệu:** xác định database có thực sự bị truy cập trái phép hay chưa, phạm vi hash bị lộ, rủi ro mật khẩu đã bị đoán và biện pháp thông báo/reset cần thiết. Tăng iterations không «thu hồi» mật khẩu đã bị kẻ tấn công biết.
-2. **Xem xét cấu hình hiện hành:** đối chiếu khuyến nghị được duy trì, đo thời gian một phép hash và tải đồng thời khi tăng iterations; lựa chọn cấu hình phù hợp thực tế.
-3. **Bảo vệ vận hành:** áp dụng quota login, giới hạn concurrency và giám sát CPU. Không âm thầm giảm iterations khi máy chủ bận.
-4. **Lộ trình nâng cấp:** giữ verifier cũ với iterations lịch sử; sau khi verify hợp lệ thì rehash bằng salt mới và iterations hiện hành. Với tài khoản không đăng nhập lâu ngày, cân nhắc reset.
-5. **Đánh giá thuật toán tương lai:** nếu môi trường không buộc duy trì PBKDF2, cân nhắc chuyển dần sang Argon2id để có memory hardness; nếu cần dùng PBKDF2 vì tiêu chuẩn và tương thích, chú trọng số vòng và kiểm soát nhiều lớp.
-6. **Pepper là lớp tùy chọn:** chỉ có ý nghĩa khi secret thực sự được bảo vệ ngoài database và có quy trình quản lý/luân chuyển; không thay thế salt và iterations.
+1. **Assess the data incident:** determine whether the database backup was actually accessed unauthorizedly, the scope of exposed hashes, the risk of guessed passwords, and required notifications/resets. Raising iterations does not "revoke" passwords an attacker already cracked.
+2. **Review current configuration:** check maintained guidance, measure single-hash runtime and concurrent load when raising iterations; pick a configuration suited to real capacity.
+3. **Protect operations:** enforce login quotas, concurrency caps, and CPU monitoring. Never silently lower iterations when the server is busy.
+4. **Upgrade roadmap:** retain legacy verifiers with historical iterations; after valid verification, rehash with a fresh salt and current iterations. For accounts inactive for long periods, consider resets.
+5. **Evaluate future algorithm:** if not required to stay on PBKDF2, consider migrating gradually to Argon2id for memory hardness; if PBKDF2 is required for standards and compatibility, prioritize proper rounds and layered controls.
+6. **Pepper is optional:** meaningful only when the secret is truly protected outside the database with management/rotation processes; does not replace salts and iterations.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `SHA256(salt || password)` không tương đương `PBKDF2-HMAC-SHA256` dù cả hai có thể dùng SHA-256?
-2. Trong công thức PBKDF2, salt nằm ở đâu và `U2` phụ thuộc vào `U1` như thế nào?
-3. Tăng `iterations` từ 100.000 lên 600.000 tăng công việc HMAC tương đối ra sao, và vì sao độ trễ thực tế không được coi là một hằng số phổ quát?
-4. Vì sao PBKDF2 không có memory hardness tương tự Argon2id/scrypt, dù rất nhiều vòng HMAC?
-5. Salt có phải giữ bí mật không? Vì sao hai tài khoản có cùng mật khẩu nên dùng salt riêng?
-6. Vì sao phải lưu PRF, iterations và salt trong metadata của password hash?
-7. Có thể nâng cấp hash PBKDF2 chỉ bằng cách sửa số vòng lặp trong chuỗi đã lưu không?
-8. Khi tăng iterations, máy chủ cần kiểm tra những nguy cơ hiệu năng và DoS nào?
-9. Khi nào PBKDF2-HMAC-SHA256 là lựa chọn phù hợp hơn về tương thích, và điều kiện gì cần thêm để triển khai theo các yêu cầu FIPS cụ thể?
-10. Vì sao một hệ thống có PBKDF2 mạnh vẫn cần MFA, rate limit, cơ chế khôi phục và quản lý session?
+1. Why is `SHA256(salt || password)` not equivalent to `PBKDF2-HMAC-SHA256` even though both may use SHA-256?
+2. In the PBKDF2 formula, where does the salt appear and how does `U2` depend on `U1`?
+3. How does raising `iterations` from 100,000 to 600,000 change relative HMAC work, and why shouldn't real latency be treated as a universal constant?
+4. Why does PBKDF2 lack the memory hardness of Argon2id/scrypt despite running many HMAC rounds?
+5. Must salts be kept secret? Why should two accounts with the same password use separate salts?
+6. Why must PRF, iterations, and salt be stored in password hash metadata?
+7. Can a PBKDF2 hash be upgraded simply by editing the iteration count in the stored string?
+8. When raising iterations, what performance and DoS risks must the server evaluate?
+9. When is PBKDF2-HMAC-SHA256 more suitable for compatibility, and what else is required to deploy under specific FIPS mandates?
+10. Why does a system with strong PBKDF2 still need MFA, rate limiting, recovery controls, and session management?
 
-**Ghi nhớ:** PBKDF2-HMAC-SHA256 dùng HMAC-SHA256 lặp lại để tăng **CPU cost mỗi lần đoán mật khẩu**, kết hợp **salt ngẫu nhiên riêng** và tham số iterations được lưu cùng verifier. Thuật toán được tiêu chuẩn hóa và tương thích rộng, nhưng **không memory-hard**; trong hệ thống mới, Argon2id thường là lựa chọn ưu tiên nếu phù hợp. Để dùng PBKDF2 an toàn, cần chọn iterations từ hướng dẫn cập nhật và benchmark, xử lý đầu vào nhất quán, kiểm soát tải, rehash sau khi đăng nhập đúng và bảo vệ luồng xác thực đầy đủ.
+**Takeaway:** PBKDF2-HMAC-SHA256 iterates HMAC-SHA256 to raise **CPU cost per password guess**, paired with **unique random salts** and iteration metadata stored alongside the verifier. It is standardized and broadly compatible, yet **not memory-hard**; for new systems, Argon2id is usually preferred when suitable. To use PBKDF2 safely, pick iterations from current guidance and benchmarks, handle inputs consistently, control load, rehash after valid logins, and protect the full authentication flow.
 
-### Tài liệu tham khảo
+### References
 
-- IETF, [RFC 8018 — PKCS #5: Password-Based Cryptography Specification Version 2.1](https://www.rfc-editor.org/rfc/rfc8018.html) — định nghĩa PBKDF2, cấu trúc `U_j`/`T_i` và các tham số.
-- NIST, [SP 800-132 — Recommendation for Password-Based Key Derivation](https://csrc.nist.gov/pubs/sp/800/132/final) — nguyên tắc PBKDF và cách chọn tham số cho mục tiêu dẫn xuất khóa; cần đối chiếu phạm vi áp dụng.
-- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — hướng dẫn lưu mật khẩu, PBKDF2-HMAC-SHA256, salt, work factor và Argon2id.
-- Python, [`hashlib.pbkdf2_hmac()` documentation](https://docs.python.org/3/library/hashlib.html#hashlib.pbkdf2_hmac) — API PBKDF2 trong thư viện chuẩn.
-- NIST, [SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — hướng dẫn xác thực, mật khẩu và các biện pháp phòng vệ bổ sung.
+- IETF, [RFC 8018 — PKCS #5: Password-Based Cryptography Specification Version 2.1](https://www.rfc-editor.org/rfc/rfc8018.html) — definition of PBKDF2, `U_j`/`T_i` structure, and parameters.
+- NIST, [SP 800-132 — Recommendation for Password-Based Key Derivation](https://csrc.nist.gov/pubs/sp/800/132/final) — PBKDF principles and parameter selection for key derivation; verify scope of applicability.
+- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — guidance on password storage, PBKDF2-HMAC-SHA256, salts, work factors, and Argon2id.
+- Python, [`hashlib.pbkdf2_hmac()` documentation](https://docs.python.org/3/library/hashlib.html#hashlib.pbkdf2_hmac) — PBKDF2 API in the standard library.
+- NIST, [SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — guidance on authentication, passwords, and complementary defenses.

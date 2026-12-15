@@ -1,383 +1,383 @@
-# Brute-force protection, giới hạn tải và chống tự động hóa lạm dụng
+# Brute-Force Protection, Rate Limiting, and Abuse Prevention
 
-## Mục tiêu và phạm vi
+## Goal and Scope
 
-Máy chủ danh tính phải cho phép người dùng đăng nhập, ứng dụng refresh token và dịch vụ tự động xác thực. Cũng chính các endpoint đó có thể bị lợi dụng để đoán mật khẩu, thử credential bị lộ, tạo tài khoản rác, gửi email hàng loạt hoặc làm cạn tài nguyên.
+An identity server must allow users to log in, applications to refresh tokens, and automated services to authenticate. Those exact same endpoints can be abused to guess passwords, test leaked credentials, create spam accounts, send bulk emails, or exhaust resources.
 
-Trong chương **Bảo vệ sản xuất**, bài học này giúp bạn:
+In the **Production Hardening** chapter, this lesson helps you:
 
-- Phân biệt brute force, password spraying, credential stuffing và quá tải dịch vụ.
-- Cấu hình brute-force protection của realm với sự cân bằng giữa an ninh và khả năng truy cập của người dùng thật.
-- Thiết kế giới hạn theo nguồn, endpoint và ngân sách hệ thống, đồng thời hiểu giới hạn của mỗi cách phân loại.
-- Dùng load shedding để tránh hàng đợi tăng không kiểm soát.
-- Kiểm thử, quan sát và ứng phó với tự động hóa lạm dụng mà vẫn duy trì luồng OIDC/SAML hợp lệ.
+- Distinguish brute force, password spraying, credential stuffing, and service overload.
+- Configure realm brute-force protection balancing security and legitimate user access.
+- Design limits by source, endpoint, and system budget, while understanding the limitations of each classification key.
+- Use load shedding to prevent unbounded queue growth.
+- Test, monitor, and respond to abusive automation while maintaining legitimate OIDC/SAML flows.
 
-Ví dụ sử dụng Keycloak cho cổng học tập, API và dịch vụ báo cáo. Nội dung áp dụng cho hạ tầng bảo mật chung, không phụ thuộc ngôn ngữ hay framework ứng dụng. Các ngưỡng số trong ví dụ là dữ liệu để phân tích, không phải giá trị mặc định hoặc khuyến nghị áp dụng nguyên trạng.
+Examples use Keycloak for a learning portal, APIs, and reporting services. The content applies to general security infrastructure, independent of application language or framework. Numeric thresholds in examples are figures for analysis, not defaults or recommendations to apply verbatim.
 
-## 1. Xác định hành vi cần ngăn chặn
+## 1. Identify the Behavior to Prevent
 
-### 1.1. Các kiểu tấn công không giống nhau
+### 1.1. Attack Patterns Are Not All the Same
 
-| Hành vi | Mẫu quan sát điển hình | Vì sao một ngưỡng đơn lẻ chưa đủ? |
+| Behavior | Typical observed pattern | Why a single threshold is insufficient |
 |---|---|---|
-| Brute force một tài khoản | Nhiều lần thử sai với cùng danh tính | Khóa tài khoản có thể hạn chế đoán nhưng bị lợi dụng để chặn chủ tài khoản |
-| Password spraying | Thử ít mật khẩu phổ biến trên nhiều tài khoản | Mỗi tài khoản có thể chưa chạm ngưỡng khóa |
-| Credential stuffing | Thử các cặp tên/mật khẩu bị lộ từ nơi khác | Một số lần thử thành công, không chỉ tăng lỗi đăng nhập |
-| Đoán OTP hoặc recovery code | Thử nhiều mã ngắn trong bước xác thực | Có thể diễn ra sau khi mật khẩu đã đúng |
-| Tự động đăng ký/khôi phục | Tạo tài khoản rác hoặc gửi email liên tục | Không nhất thiết tạo lỗi mật khẩu để detector phát hiện |
-| Flood endpoint | Nhiều request gây CPU, I/O hoặc hàng đợi lớn | Có thể không gắn với tài khoản có thật |
-| Lạm dụng client hợp lệ | Một ứng dụng tạo quá nhiều token/refresh | Có thông tin xác thực đúng nhưng vẫn dùng quá nhiều tài nguyên |
+| Single-account brute force | Many failed attempts against the same identity | Account lockout can curb guessing, yet can be abused to lock out legitimate owners |
+| Password spraying | Trying a few common passwords across many accounts | Individual accounts may never reach the lockout threshold |
+| Credential stuffing | Trying username/password pairs leaked elsewhere | Some attempts succeed rather than merely increasing login failures |
+| OTP or recovery code guessing | Trying many short codes during an auth step | Can occur after the password is already correct |
+| Automated registration/recovery | Creating spam accounts or triggering continuous emails | Does not necessarily generate password errors for detectors to see |
+| Endpoint flooding | High request volume causing high CPU, I/O, or queue depth | May not be tied to real accounts at all |
+| Legitimate client abuse | An app generating excessive token/refresh calls | Carries valid credentials yet still consumes excessive resources |
 
-Credential stuffing không phải bài toán chỉ giải bằng giới hạn mật khẩu sai. Nếu kẻ tấn công có credential đúng, cần MFA/phương thức chống phishing, kiểm soát phiên và phát hiện hành vi bất thường phù hợp.
+Credential stuffing is not a problem solved solely by limiting wrong passwords. When attackers hold valid credentials, MFA/phishing-resistant methods, session controls, and appropriate anomaly detection are required.
 
-### 1.2. Request không đồng nghĩa một lần đăng nhập
+### 1.2. A Request Does Not Equal One Login
 
-Một lần đăng nhập bằng trình duyệt có thể gồm discovery, tải trang, tài nguyên giao diện, gửi form, chuyển hướng IdP và callback. Một tác vụ máy có thể gọi token endpoint nhiều lần mà không mở trang đăng nhập.
+A single browser login may involve discovery, page loads, UI assets, form submission, IdP redirects, and callbacks. A machine job may call the token endpoint repeatedly without opening a login page.
 
-Vì vậy, câu “cho phép 10 request mỗi phút” chưa đủ để đánh giá trải nghiệm hoặc mức bảo vệ. Phải nêu rõ:
+Therefore, "allow 10 requests per minute" is not specific enough to evaluate user experience or protection level. You must specify:
 
 ```text
-Endpoint hoặc loại thao tác nào?
-Đếm theo IP, tài khoản, client, realm hay toàn hệ thống?
-Cửa sổ thời gian và burst là bao nhiêu?
-Từ chối ở đâu, trả kết quả gì?
-Lưu trạng thái ở đâu và có dùng chung giữa các node không?
+Which endpoint or operation type?
+Counted per IP, account, client, realm, or whole system?
+What are the time window and burst allowance?
+Where are rejections enforced, and what response is returned?
+Where is state stored, and is it shared across nodes?
 ```
 
-## 2. Tách bốn lớp kiểm soát
+## 2. Separate Four Control Layers
 
-| Lớp | Mục tiêu chính | Ví dụ | Không thay thế được |
+| Layer | Primary objective | Example | Cannot replace |
 |---|---|---|---|
-| Brute-force protection | Hạn chế thử credential đối với danh tính | Khóa tạm sau chuỗi xác thực sai | Giới hạn toàn bộ traffic hoặc chống bot phân tán |
-| Rate limiting | Hạn chế tốc độ/thể tích thao tác theo một khóa phân loại | Ngân sách cho nguồn hoặc nhóm endpoint | Xác thực danh tính và phát hiện credential đúng bị đánh cắp |
-| Load shedding | Từ chối sớm khi hệ thống không thể xử lý đúng hạn | Giới hạn hàng đợi | Chọn công bằng ai được dùng tài nguyên hoặc phân biệt người/bot |
-| Chống tự động hóa lạm dụng | Tăng chi phí lạm dụng, đánh giá rủi ro và giảm bề mặt | Challenge, chống tài khoản rác, MFA, quan sát hành vi | Năng lực xử lý cơ bản và kiểm soát giao thức |
+| Brute-force protection | Limit credential guessing against an identity | Temporary lockout after failed auth sequence | Overall traffic throttling or distributed bot defense |
+| Rate limiting | Limit operation rate/volume by a classification key | Budget per source or endpoint group | Identity verification and detecting stolen valid credentials |
+| Load shedding | Reject early when the system cannot process on time | Queue bounds | Fair resource allocation or human-vs-bot distinction |
+| Abuse prevention | Raise abuse cost, assess risk, and shrink surface | Challenges, anti-spam accounts, MFA, behavioral observability | Baseline capacity and protocol controls |
 
 ```mermaid
 flowchart LR
-    C[Client / Người dùng] --> E[Biên mạng: giới hạn nguồn và endpoint]
-    E --> K[Keycloak: xác thực và brute-force protection]
-    K --> R[Chính sách phiên, MFA và quyền]
-    E --> O[Quan sát tập trung]
+    C[Client / User] --> E[Network edge: source and endpoint limits]
+    E --> K[Keycloak: authentication and brute-force protection]
+    K --> R[Session, MFA, and authorization policies]
+    E --> O[Centralized observability]
     K --> O
     R --> O
 ```
 
-Load shedding có thể tồn tại ở cả biên và node Keycloak. Nó bảo vệ khả năng phục hồi khi lưu lượng vượt dự kiến, kể cả lúc nguyên nhân là người dùng thật hoặc một client bị lỗi.
+Load shedding can exist at both the edge and Keycloak nodes. It protects resilience when traffic exceeds projections, even when the cause is real users or a misbehaving client.
 
-## 3. Brute-force protection của Keycloak
+## 3. Keycloak Brute-Force Protection
 
-### 3.1. Bật và xác minh theo realm
+### 3.1. Enable and Verify Per Realm
 
-Trong Admin Console, vào **Realm settings → Security defenses → Brute force detection** và chọn chế độ phù hợp. Tài liệu Keycloak mô tả khóa tạm, khóa vĩnh viễn hoặc chuyển từ tạm sang vĩnh viễn. Các cơ chế bảo vệ nhắm vào xác thực dễ bị đoán như mật khẩu, OTP và recovery code; phạm vi cụ thể cần đối chiếu phiên bản và flow đang dùng. Tham khảo [Keycloak: Brute force attacks](https://www.keycloak.org/docs/latest/server_admin/#_brute_force_attacks).
+In the Admin Console, go to **Realm settings → Security defenses → Brute force detection** and select an appropriate mode. Keycloak documentation describes temporary lockouts, permanent lockouts, or escalating from temporary to permanent. Protections target guessable credentials such as passwords, OTPs, and recovery codes; exact scope must be verified against the version and flows in use. Refer to [Keycloak: Brute force attacks](https://www.keycloak.org/docs/latest/server_admin/#_brute_force_attacks).
 
-Không giả định các realm đã được bật chỉ vì một realm mẫu có cấu hình. Kiểm kê riêng realm người dùng, realm quản trị và các flow thực sự được cho phép. Với IdP ngoài hoặc LDAP, cần hiểu bên nào xác minh credential và bên nào áp dụng chính sách thất bại.
+Do not assume realms are enabled just because a sample realm is configured. Inventory user realms, admin realms, and actually permitted flows separately. With external IdPs or LDAP, understand which side verifies credentials and which side enforces failure policies.
 
-### 3.2. Đọc ý nghĩa tham số
+### 3.2. Interpreting Parameter Meanings
 
-Các tên thường gặp cần được đối chiếu với giao diện phiên bản triển khai:
+Common parameter names must be cross-checked against the deployed version's UI:
 
-| Nhóm tham số | Câu hỏi vận hành |
+| Parameter group | Operational question |
 |---|---|
-| Max Login Failures | Bao nhiêu thất bại kích hoạt bước xử lý? |
-| Strategy to increase wait time | Thời gian chờ tăng theo chiến lược nào? |
-| Wait Increment, Max Wait | Mức tăng và giới hạn chờ là bao nhiêu? |
-| Failure Reset Time | Khi nào chuỗi thất bại được đặt lại? |
-| Quick Login Check, Minimum Quick Login Wait | Xử lý những lần thử quá sát nhau thế nào? |
-| Maximum temporary Lockouts | Nếu dùng chế độ kết hợp, khi nào chuyển khóa vĩnh viễn? |
+| Max Login Failures | How many failures trigger the action? |
+| Strategy to increase wait time | By what strategy does wait time grow? |
+| Wait Increment, Max Wait | What are the increment step and wait ceiling? |
+| Failure Reset Time | When is the failure streak reset? |
+| Quick Login Check, Minimum Quick Login Wait | How are overly rapid consecutive attempts handled? |
+| Maximum temporary Lockouts | When using combined mode, when does it switch to permanent lockout? |
 
-Đây không phải một bộ đếm request HTTP chung. Đừng suy ra chính xác số lần gọi hoặc thời gian khóa bằng công thức của một phiên bản cũ; xem thuật toán tương ứng trong [hướng dẫn quản trị Keycloak](https://www.keycloak.org/docs/latest/server_admin/#_brute_force_attacks) và thử hành vi thực tế.
+This is not a generic HTTP request counter. Do not infer exact call counts or lockout durations from an older version's formula; check the matching algorithm in the [Keycloak Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/#_brute_force_attacks) and test actual behavior.
 
-Phân biệt giây, mili giây và các khoảng thời gian trong giao diện. Một giá trị sai đơn vị có thể khiến người dùng bị khóa ngoài dự kiến hoặc làm biện pháp gần như không có tác dụng.
+Distinguish seconds, milliseconds, and time intervals in the UI. A wrong unit can lock users out unexpectedly or render the defense practically ineffective.
 
-### 3.3. Ví dụ lựa chọn chính sách
+### 3.3. Policy Selection Example
 
-Giả sử một cổng học tập có nhiều người dùng ít kinh nghiệm. Họ thường nhầm mật khẩu, nhưng đội hỗ trợ có khả năng xử lý tài khoản bị khóa khá hạn chế. Nhóm thiết kế có thể bắt đầu thử **khóa tạm có thời gian tăng và giới hạn trên**, thay vì khóa vĩnh viễn ngay sau vài lỗi.
+Suppose a learning portal serves many less-experienced users. They frequently mistype passwords, while the support team has limited capacity to handle locked accounts. The design team might start testing **temporary lockout with escalating wait times and an upper cap**, rather than permanent lockout after just a few mistakes.
 
-Trong môi trường thử, tạo một tài khoản chuyên dùng và đo:
+In a test environment, create a dedicated test account and measure:
 
-1. Người dùng thử sai rải rác có hoàn tất đăng nhập được không?
-2. Chuỗi sai liên tục tạo thời gian chờ như thiết kế không?
-3. Thử đúng trong lúc bị khóa cho kết quả gì?
-4. Sau khi hết thời gian chờ, việc đăng nhập và trạng thái thất bại thay đổi ra sao?
-5. Người hỗ trợ có thể xác minh chủ tài khoản và khôi phục an toàn không?
+1. Can a user with occasional mistypes still complete login?
+2. Does a continuous failure streak produce the designed wait times?
+3. What happens when trying the right password while locked?
+4. After the wait window expires, how do login and failure state behave?
+5. Can support staff verify the account owner and restore access safely?
 
-Ngưỡng cuối cùng cần dựa vào tỷ lệ nhầm của người thật, độ mạnh credential, MFA, mức lạm dụng và chi phí hỗ trợ. “Càng ít lần sai càng an toàn” là cách nhìn thiếu phần tác động lên khả năng truy cập.
+Final thresholds must reflect legitimate user typo rates, credential strength, MFA, abuse levels, and support cost. "Fewer allowed failures is always safer" ignores the availability impact.
 
-### 3.4. Khóa tài khoản có thể trở thành công cụ gây DoS
+### 3.4. Account Lockout Can Become a DoS Tool
 
-Nếu kẻ tấn công biết username của giảng viên và gửi đủ lần thử sai, họ có thể khiến giảng viên bị khóa. Khóa vĩnh viễn làm tác động kéo dài tới khi có người xử lý.
+If an attacker knows an instructor's username and submits enough failed attempts, they can lock out that instructor. Permanent lockouts prolong the impact until human intervention occurs.
 
-Biện pháp giảm tác động gồm:
+Mitigations include:
 
-- Hạn chế thử từ nguồn đáng ngờ trước khi request tới lớp xác thực tốn tài nguyên.
-- Có thời gian chờ và chính sách khôi phục phù hợp từng nhóm người dùng.
-- Theo dõi số tài khoản bị nhắm từ cùng nguồn và một tài khoản bị nhắm từ nhiều nguồn.
-- Bảo vệ tài khoản quản trị bằng MFA/phương thức xác thực mạnh và đường truy cập hạn chế.
-- Chuẩn bị quy trình hỗ trợ không tiết lộ trạng thái hoặc mở khóa chỉ dựa trên một email tự nhận.
+- Throttling attempts from suspicious sources before requests reach expensive authentication layers.
+- Choosing wait durations and recovery policies tailored to each user group.
+- Monitoring how many distinct accounts are targeted from one source and whether one account is targeted from many sources.
+- Protecting admin accounts with MFA/strong authentication and restricted access paths.
+- Preparing support workflows that neither leak account status nor unlock accounts based solely on an unverified email claim.
 
-Việc khóa đăng nhập không tự động thu hồi mọi access token hoặc kết thúc mọi phiên đã cấp trước đó. Nếu nghi tài khoản đã bị chiếm, đánh giá xử lý phiên, credential và token theo phạm vi sự cố.
+Locking login does not automatically revoke all access tokens or terminate all previously issued sessions. If compromise is suspected, handle sessions, credentials, and tokens according to incident scope.
 
-## 4. Giới hạn tốc độ ở biên: khóa phân loại phải đáng tin
+## 4. Edge Rate Limiting: Classification Keys Must Be Trustworthy
 
-### 4.1. Không chỉ dùng địa chỉ IP
+### 4.1. Do Not Rely Only on IP Addresses
 
-IP là tín hiệu hữu ích để chặn một nguồn gửi nhiều request, nhưng có các giới hạn:
+IP is a useful signal for blocking a noisy source, but it has limitations:
 
-- Nhiều học viên có thể dùng chung NAT của trường hoặc doanh nghiệp.
-- Mạng di động có thể thay đổi IP và chia sẻ địa chỉ cho nhiều người.
-- Botnet có thể phân tán lưu lượng trên nhiều IP.
-- Một client máy có thể dùng nhiều kết nối hợp lệ từ cùng địa chỉ.
+- Many students may share a campus or corporate NAT.
+- Mobile networks can rotate IPs and share addresses across many subscribers.
+- Botnets can distribute traffic across many IPs.
+- A machine client can legitimately open many connections from one address.
 
-Vì vậy, chính sách thường kết hợp ngân sách theo nguồn, endpoint, realm và tổng hệ thống. Với tín hiệu tài khoản hoặc client, phải hiểu dữ liệu nào đã được xác thực ở thời điểm đưa ra quyết định.
+Therefore, policies typically combine budgets by source, endpoint, realm, and overall system. For account or client signals, understand what data is actually authenticated at the moment the decision is made.
 
-Một giá trị `client_id` trong request chưa được xác thực không đủ để tạo ngoại lệ không giới hạn. Kẻ tấn công có thể tự gửi tên của client được ưu tiên. Tương tự, không tin một header tự khai `X-Trusted-Client: true` từ Internet.
+An unauthenticated `client_id` in a request is insufficient to grant an unlimited exception. Attackers can supply the name of a privileged client. Likewise, never trust a self-asserted `X-Trusted-Client: true` header from the Internet.
 
-### 4.2. IP sau reverse proxy
+### 4.2. IPs Behind a Reverse Proxy
 
-Nếu Keycloak hoặc limiter chỉ nhìn IP của load balancer, mọi người dùng có thể bị gom vào cùng một bucket. Nếu nó tin mọi `X-Forwarded-For`, kẻ tấn công có thể thay giá trị để né giới hạn hoặc đổ lỗi cho người khác.
+If Keycloak or a limiter sees only the load balancer's IP, all users may collapse into one bucket. If it trusts every `X-Forwarded-For`, attackers can alter the value to evade limits or frame others.
 
-Cần thiết kế chuỗi proxy rõ ràng:
+Design a clear proxy chain:
 
-1. Chỉ cho phép đường truy cập backend từ nguồn đã được quản lý.
-2. Proxy xác lập hoặc làm sạch forwarded headers theo chính sách, không giữ nguyên dữ liệu tùy ý.
-3. Keycloak chỉ chấp nhận loại header và nguồn proxy cần thiết.
-4. Limiter và log dùng cùng cách hiểu địa chỉ nguồn hiệu lực.
-5. Thử request có header giả từ bên ngoài và đường truy cập trực tiếp backend.
+1. Allow backend access only from managed sources.
+2. The proxy sets or sanitizes forwarded headers per policy rather than passing arbitrary data through.
+3. Keycloak accepts only the required header type and proxy sources.
+4. Limiters and logs share the same interpretation of the effective source address.
+5. Test requests carrying forged headers from outside as well as direct backend access paths.
 
-Tùy chọn proxy và nguồn được tin cần theo phiên bản triển khai; xem [Keycloak: Configuring a reverse proxy](https://www.keycloak.org/server/reverseproxy). Bật TLS giữa proxy và Keycloak không làm một header giả tự trở nên đúng.
+Proxy options and trusted sources must match the deployed version; see [Keycloak: Configuring a reverse proxy](https://www.keycloak.org/server/reverseproxy). Enabling TLS between the proxy and Keycloak does not make a forged header truthful.
 
-### 4.3. Phân nhóm endpoint theo hành vi
+### 4.3. Group Endpoints by Behavior
 
-| Nhóm thao tác | Đặc tính | Cách cân nhắc giới hạn |
+| Operation group | Characteristics | Limiting considerations |
 |---|---|---|
-| Trang và form đăng nhập | Một flow có nhiều request, có thể tốn xác minh credential | Tách tài nguyên giao diện khỏi thao tác nhạy cảm; theo dõi lỗi và số danh tính |
-| Token endpoint | Nhiều grant type, có token exchange/refresh hợp lệ | Theo nhu cầu thực của client và chi phí; tránh một ngưỡng quá thấp cho mọi grant |
-| Đăng ký | Có thể tạo người dùng và gửi email | Ngân sách tạo tài khoản, challenge phù hợp, giới hạn email |
-| Quên mật khẩu/gửi lại email | Dễ bị lạm dụng gây phiền hoặc tăng chi phí | Kiểm soát nguồn, tài khoản/đích theo thiết kế và ngân sách gửi |
-| Discovery/JWKS | Có tính công khai, được nhiều client tự động đọc | Cho phép cache an toàn; tránh giới hạn làm hỏng cập nhật khóa |
-| Admin API | Quyền cao và có thể gây thay đổi lớn | Ràng buộc mạng và danh tính; không chỉ dựa vào rate limit |
-| Callback/logout/backchannel | Gắn với giao thức và phiên | Thử đầy đủ flow trước khi áp dụng challenge hoặc sửa response |
+| Login pages and forms | One flow involves multiple requests, potentially expensive credential checks | Separate UI assets from sensitive actions; track errors and distinct identities |
+| Token endpoint | Multiple grant types, legitimate token exchange/refresh | Size to real client needs and cost; avoid one overly low threshold for all grants |
+| Registration | Can create users and send emails | Account creation budget, appropriate challenges, email limits |
+| Forgot password / resend email | Easily abused for harassment or cost spikes | Control sources, account/destination targets per design, and sending budgets |
+| Discovery / JWKS | Public, polled automatically by many clients | Allow safe caching; avoid limits that break key updates |
+| Admin API | High privilege and high-impact changes | Network and identity constraints; do not rely solely on rate limits |
+| Callback / logout / backchannel | Bound to protocol and sessions | Test full flows before applying challenges or modifying responses |
 
-Các đường dẫn thực tế phụ thuộc context path, realm và loại giao thức. Không chỉ viết rule cho một URL login nhìn thấy trong trình duyệt rồi coi mọi cách xác thực đã được bảo vệ.
+Actual paths depend on context path, realm, and protocol type. Never write a rule for one login URL seen in a browser and assume every authentication path is protected.
 
-Không cache form có trạng thái, token response hoặc trang chứa dữ liệu cá nhân chỉ để giảm tải. Nếu cache discovery/JWKS ở biên, phải giữ đúng cache policy và cơ chế cập nhật khi xoay khóa.
+Do not cache stateful forms, token responses, or pages containing personal data just to shed load. If caching discovery/JWKS at the edge, preserve proper cache policies and update mechanisms during key rotation.
 
-## 5. Mô hình rate limit và trạng thái phân tán
+## 5. Rate Limit Models and Distributed State
 
-### 5.1. Token bucket minh họa
+### 5.1. Illustrative Token Bucket
 
-Một bucket có sức chứa `B` và nạp lại với tốc độ `r` cho phép burst ngắn nhưng giới hạn mức dài hạn. Ví dụ học tập:
+A bucket of capacity `B` refilling at rate `r` permits short bursts while bounding the sustained rate. Educational example:
 
 ```text
-B = 20 đơn vị
-r = 1 đơn vị/giây
-Một thao tác được tính phí 1 đơn vị
+B = 20 units
+r = 1 unit/second
+One operation costs 1 unit
 ```
 
-Khi bucket đầy, có thể thực hiện ngay tối đa 20 đơn vị trong mô hình này. Sau đó ngân sách phục hồi dần. Đây là mô hình khái niệm, không phải bộ cấu hình mặc định của Keycloak hoặc một proxy cụ thể.
+When full, up to 20 units can execute immediately in this model. Afterward, budget recovers gradually. This is a conceptual model, not a default configuration of Keycloak or a specific proxy.
 
-Nếu áp dụng theo IP, một lớp học cùng NAT có thể chia nhau 20 đơn vị. Nếu áp dụng theo username chưa xác minh, kẻ tấn công có thể cố làm cạn ngân sách của nạn nhân. Nếu chỉ áp dụng toàn hệ thống, một nguồn có thể chiếm ngân sách của tất cả nguồn khác.
+If keyed by IP, a classroom behind NAT shares 20 units. If keyed by unverified username, an attacker can attempt to drain a victim's budget. If keyed only globally, one noisy source can consume everyone else's budget.
 
-Cần chọn kết hợp các chiều và ưu tiên phù hợp. Không có một khóa bucket giải quyết mọi kiểu lạm dụng.
+Choose an appropriate combination of dimensions and precedence. No single bucket key solves every abuse pattern.
 
-### 5.2. Limiter cục bộ khác limiter dùng chung
+### 5.2. Local Limiters Differ from Shared Limiters
 
-Giả sử ba proxy có mỗi nơi một limiter cục bộ cho cùng mức `r`. Khi request được phân phối qua cả ba, tổng mức cho phép có thể lớn hơn mức dự kiến cho toàn cụm. Ngược lại, sticky routing có thể làm một nhóm người dùng bị chặn trong khi các node khác còn rảnh.
+Suppose three proxies each run a local limiter at rate `r`. When requests spread across all three, the total allowed rate can exceed the cluster-wide target. Conversely, sticky routing can cause one group of users to be blocked while other nodes sit idle.
 
-Nếu yêu cầu giới hạn trên toàn cụm, cần cơ chế trạng thái chung hoặc thiết kế phân bổ ngân sách có chứng minh. Cơ chế chung lại có phụ thuộc về độ trễ, tính sẵn sàng và tính nguyên tử.
+If cluster-wide limits are required, you need a shared state mechanism or a justified budget-partitioning design. Shared state introduces dependencies on latency, availability, and atomicity.
 
-Phải quyết định hành vi khi nguồn trạng thái limiter bị lỗi:
+Decide behavior when the limiter state store fails:
 
-- Cho qua có thể duy trì truy cập nhưng mở cửa sổ lạm dụng.
-- Từ chối có thể bảo vệ tài nguyên nhưng gây gián đoạn diện rộng.
-- Chế độ dự phòng giới hạn cục bộ có thể là lựa chọn nếu được thiết kế và thử trước.
+- Fail-open preserves access while opening an abuse window.
+- Fail-closed protects resources while risking broad outage.
+- Falling back to local limits can be an option if designed and tested beforehand.
 
-Không để quyết định đó xuất hiện tình cờ do timeout của một thành phần. Ghi rõ endpoint nào chịu ảnh hưởng và theo dõi lúc hệ thống đang ở chế độ dự phòng.
+Never let that decision happen by accident due to a component timeout. Document which endpoints are affected and monitor whenever the system enters fallback mode.
 
-### 5.3. Tránh tạo hệ thống lưu trạng thái vô hạn
+### 5.3. Avoid Creating Unbounded State Storage
 
-Nếu mỗi username tùy ý tạo một bản ghi vĩnh viễn, bot có thể làm cạn bộ nhớ của chính limiter. Cần giới hạn thời gian sống, số lượng key, kích thước dữ liệu và chi phí tính toán.
+If every arbitrary username creates a permanent record, bots can exhaust the limiter's own memory. Bound TTLs, key counts, payload sizes, and computation cost.
 
-Không đưa plaintext password, OTP, token hoặc client secret vào khóa bucket, log hay nhãn metrics. Danh tính tài khoản dùng để tương quan phải được chuẩn hóa, bảo vệ và có thời hạn lưu phù hợp. Tránh biến đầu vào chưa xác minh thành một nhãn có cardinality không kiểm soát.
+Never put plaintext passwords, OTPs, tokens, or client secrets into bucket keys, logs, or metric labels. Account identifiers used for correlation must be normalized, protected, and subject to appropriate retention. Avoid turning unverified input into unbounded-cardinality labels.
 
-## 6. Load shedding: giữ hàng đợi hữu hạn
+## 6. Load Shedding: Keep Queues Bounded
 
-### 6.1. Hàng đợi dài có thể làm lỗi lan rộng
+### 6.1. Long Queues Cause Cascading Failures
 
-Khi tốc độ tới lớn hơn tốc độ xử lý, hàng đợi tăng. Request chờ lâu có thể hết timeout ở client, nhưng công việc tại máy chủ vẫn tiếp tục. Client retry ngay làm lưu lượng tăng thêm, database hoặc LDAP chậm hơn và nhiều node cùng mất khả năng phục vụ.
+When arrival rate exceeds processing rate, queues grow. Requests waiting too long may time out on the client while server work continues. Immediate client retries amplify load, slowing databases or LDAP further and taking multiple nodes down together.
 
-Keycloak cung cấp `http-max-queued-requests` để giới hạn số request HTTP phải chờ. Request vượt giới hạn được trả lỗi 503 sớm. Cần chọn ngưỡng theo môi trường; đây là load shedding, không phải ngưỡng thử mật khẩu hay rate limit theo người dùng. Xem [Keycloak: Configuring Keycloak for production](https://www.keycloak.org/server/configuration-production).
+Keycloak provides `http-max-queued-requests` to cap queued HTTP requests. Excess requests fail fast with HTTP 503. Choose the threshold per environment; this is load shedding, not a password-guessing threshold or per-user rate limit. See [Keycloak: Configuring Keycloak for production](https://www.keycloak.org/server/configuration-production).
 
-Ví dụ phần cấu hình môi trường:
+Environment configuration snippet:
 
 ```ini
-# Giá trị minh họa để thử tải, cần đo trước khi dùng thật.
+# Illustrative value for load testing; measure before real use.
 KC_HTTP_MAX_QUEUED_REQUESTS=120
 ```
 
-Tùy chọn áp dụng tại node được cấu hình; không coi nó là ngân sách công bằng cho từng realm hoặc từng client. Cần triển khai bảo vệ quá tải ở những lớp khác như load balancer và các phụ thuộc phù hợp.
+This option applies to the configured node; do not treat it as a fair per-realm or per-client budget. Implement overload protection at other layers such as load balancers and dependencies as appropriate.
 
-### 6.2. Chọn từ mục tiêu độ trễ và năng lực đo được
+### 6.2. Size from Latency Targets and Measured Capacity
 
-Giả sử một node xử lý ổn định khoảng 120 thao tác/giây trong hỗn hợp tải đại diện. Nếu hàng đợi chứa 60 thao tác tương đương, phép tính đơn giản `60 / 120 = 0,5 giây` giúp hình dung độ chờ khi hệ thống tiếp tục phục vụ với cùng tốc độ.
+Suppose a node steadily handles roughly 120 operations/second under a representative load mix. If the queue holds 60 equivalent operations, the simple calculation `60 / 120 = 0.5 seconds` gives a rough sense of wait time if service rate stays constant.
 
-Đây không phải cận trên đảm bảo. Chi phí login, refresh, truy vấn LDAP và request quản trị có thể khác nhau; tốc độ phục vụ có thể giảm khi database chậm. Cần thử tải với phân bố thực tế, độ trễ đuôi và tình huống một phụ thuộc bị chậm.
+This is not a guaranteed upper bound. Costs for login, refresh, LDAP queries, and admin requests differ; throughput can drop when the database slows. Load-test with realistic traffic mixes, tail latencies, and slow-dependency scenarios.
 
-Không tăng queue vô hạn để làm số 503 biến mất. Bạn có thể chỉ chuyển từ lỗi sớm sang timeout muộn, tăng bộ nhớ và kéo dài thời gian phục hồi. Tương tự, thêm nhiều thread không tự tạo thêm CPU, kết nối database hoặc khả năng xác minh mật khẩu.
+Never raise queue limits indefinitely just to make 503s disappear. You may merely convert fast failures into late timeouts, inflate memory, and prolong recovery. Similarly, adding more threads does not create more CPU, database connections, or password-hashing capacity.
 
-### 6.3. Phản ứng của client
+### 6.3. Client Behavior
 
-Limiter ở biên có thể trả 429 theo thiết kế; load shedding của node có thể trả 503. Phải kiểm tra response thực tế, không mặc định mọi lỗi đều có `Retry-After`.
+Edge limiters may return 429 by design; node load shedding may return 503. Check actual responses rather than assuming every error carries `Retry-After`.
 
-Client cần:
+Clients should:
 
-- Tôn trọng thời gian retry được cung cấp khi phù hợp.
-- Dùng backoff, jitter và số lần thử hữu hạn cho lỗi có thể thử lại.
-- Không tự lặp lại credential sai hoặc tài khoản bị khóa như một lỗi mạng.
-- Tránh mọi client refresh token cùng một thời điểm do lịch đồng bộ.
-- Hiểu thao tác nào có thể lặp lại an toàn và thao tác nào cần xử lý trạng thái giao thức.
+- Honor provided retry intervals when appropriate.
+- Use backoff, jitter, and finite retry counts for retryable errors.
+- Avoid retrying wrong credentials or locked accounts as if they were network errors.
+- Avoid synchronized schedules where all clients refresh tokens simultaneously.
+- Know which operations are safe to retry and which require protocol-state handling.
 
-Một library retry vô hạn tại token endpoint có thể biến sự cố nhỏ thành flood hợp lệ về hình thức. Quan sát client và sửa vòng lặp thường hiệu quả hơn chỉ tăng năng lực máy chủ.
+An infinitely retrying library at the token endpoint can turn a minor blip into a technically valid flood. Observing clients and fixing retry loops is often more effective than just scaling server capacity.
 
-## 7. Chống tự động hóa lạm dụng
+## 7. Preventing Abusive Automation
 
-### 7.1. Dùng challenge ở đúng luồng
+### 7.1. Use Challenges on the Right Flows
 
-CAPTCHA hoặc đánh giá bot có thể tăng chi phí đăng ký tự động, nhưng không thay thế mật khẩu mạnh, MFA hoặc giới hạn tài nguyên. Keycloak có tích hợp reCAPTCHA cho luồng đăng ký; phạm vi và các kiểu được hỗ trợ cần theo phiên bản. Tham khảo [Keycloak Server Administration Guide: user registration](https://www.keycloak.org/docs/latest/server_admin/).
+CAPTCHAs or bot assessments can raise the cost of automated signups, yet do not replace strong passwords, MFA, or resource limits. Keycloak integrates reCAPTCHA for registration flows; exact scope and supported types depend on version. Refer to [Keycloak Server Administration Guide: user registration](https://www.keycloak.org/docs/latest/server_admin/).
 
-Không suy từ tích hợp đăng ký rằng mọi trang login, token endpoint và luồng máy đã có CAPTCHA. Nếu dùng WAF/challenge ở biên, phải thử xem nó có làm hỏng callback, token exchange, native app hoặc client máy hay không.
+Do not infer from registration integration that every login page, token endpoint, and machine flow has CAPTCHA. If using an edge WAF/challenge, verify it does not break callbacks, token exchanges, native apps, or machine clients.
 
-Với challenge bên ngoài, đánh giá khả năng truy cập, độ trễ, tính riêng tư, phụ thuộc mạng và hành vi lúc nhà cung cấp không khả dụng. Site key công khai và secret/API credential của dịch vụ challenge có vai trò khác nhau; credential phía máy chủ phải được quản lý như bí mật.
+For external challenge services, evaluate accessibility, latency, privacy, network dependencies, and behavior when the provider is unreachable. Public site keys and server-side secret/API credentials serve different roles; server credentials must be managed as secrets.
 
-### 7.2. MFA và phương thức chống phishing
+### 7.2. MFA and Phishing-Resistant Methods
 
-MFA giúp giảm khả năng đăng nhập chỉ bằng một mật khẩu đã lộ. Tuy nhiên:
+MFA reduces the likelihood of logging in with just a leaked password. However:
 
-- OTP và recovery code vẫn cần hạn chế số lần thử và quản lý vòng đời.
-- Challenge push có thể bị lạm dụng gây mệt mỏi nếu luồng cho phép gửi dồn dập.
-- Luồng khôi phục yếu có thể làm vô hiệu lợi ích của phương thức chính mạnh.
-- Passwordless hoặc WebAuthn không làm mọi endpoint hết nguy cơ quá tải hoặc đăng ký rác.
+- OTPs and recovery codes still require attempt limits and lifecycle management.
+- Push challenges can suffer fatigue abuse if flows allow rapid repeated prompts.
+- Weak recovery flows can negate the benefits of a strong primary factor.
+- Passwordless or WebAuthn does not eliminate overload or spam-registration risks on every endpoint.
 
-Thiết kế chính sách theo rủi ro của người dùng và tác vụ. Tài khoản quản trị cần mức bảo vệ cao, nhưng phải có phương án truy cập khẩn cấp được kiểm toán khi dịch vụ phụ thuộc gặp sự cố.
+Design policies around user and task risk. Admin accounts require high protection, along with audited emergency-access procedures when dependent services fail.
 
-### 7.3. Giảm bề mặt có thể lạm dụng
+### 7.3. Reduce the Abusable Surface
 
-Chỉ bật flow thực sự cần. Ví dụ, nếu ứng dụng không cần một grant hoặc đăng ký công khai, không để nó hoạt động chỉ vì mẫu cấu hình ban đầu có sẵn. Đánh giá thay đổi theo giao thức và client hiện hữu, tránh tắt đột ngột một flow đang được sử dụng.
+Enable only genuinely needed flows. For example, if an application does not need a specific grant or public registration, do not leave it active merely because an initial template had it. Evaluate changes against existing protocols and clients so active flows are not abruptly broken.
 
-Bảo vệ email khôi phục và đăng ký bằng ngân sách gửi phù hợp. Duy trì phản hồi không tiết lộ quá mức sự tồn tại của tài khoản; thông điệp, thời gian và status code cần được xem xét cùng nhau. Không trả riêng “tài khoản đã bị khóa” cho nguồn không đáng tin nếu điều đó tiết lộ thông tin nhạy cảm.
+Protect recovery and registration emails with appropriate sending budgets. Keep responses from overly disclosing account existence; messages, timing, and status codes must be examined together. Never return a distinct "account is locked" message to untrusted callers if doing so leaks sensitive state.
 
-Không dựa vào việc ẩn URL đăng nhập. Endpoint OIDC/SAML được ứng dụng sử dụng và thường có metadata công khai; ranh giới an ninh phải nằm ở xác thực, phân quyền và các lớp kiểm soát lưu lượng.
+Do not rely on hiding login URLs. OIDC/SAML endpoints are used by apps and often appear in public metadata; the security boundary must live in authentication, authorization, and traffic controls.
 
-## 8. Quan sát để phát hiện hành vi phân tán
+## 8. Observability to Detect Distributed Behavior
 
-### 8.1. Thu thập tín hiệu theo nhiều chiều
+### 8.1. Collect Multi-Dimensional Signals
 
-Những dữ liệu hữu ích gồm:
+Useful signals include:
 
-| Tín hiệu | Câu hỏi cần trả lời |
+| Signal | Question to answer |
 |---|---|
-| Thất bại theo tài khoản | Có một danh tính bị nhắm liên tục không? |
-| Số tài khoản khác nhau theo nguồn | Có password spraying không? |
-| Số nguồn khác nhau theo tài khoản | Có tấn công phân tán hoặc người dùng di chuyển mạng không? |
-| Thành công sau chuỗi thất bại | Có khả năng credential stuffing đã thành công không? |
-| Số khóa tạm/vĩnh viễn và yêu cầu hỗ trợ | Chính sách có đang gây DoS người dùng thật không? |
-| 429, 503 và latency theo nhóm endpoint | Bị giới hạn bởi chính sách hay thật sự quá tải? |
-| CPU, bộ nhớ, queue, pool database/LDAP | Nút thắt nằm ở đâu? |
-| Email gửi, tài khoản tạo mới, refresh theo client | Có tự động hóa lạm dụng hoặc client lỗi không? |
+| Failures per account | Is a single identity being targeted continuously? |
+| Distinct accounts per source | Is password spraying occurring? |
+| Distinct sources per account | Is there a distributed attack or user roaming across networks? |
+| Success after failure streak | Might credential stuffing have succeeded? |
+| Temporary/permanent locks and support tickets | Is the policy causing DoS for real users? |
+| 429, 503, and latency per endpoint group | Rate-limited by policy or genuinely overloaded? |
+| CPU, memory, queue, DB/LDAP pools | Where is the bottleneck? |
+| Emails sent, accounts created, refreshes per client | Is there abusive automation or a buggy client? |
 
-Không kết luận chỉ từ một IP hoặc một đỉnh lỗi. Đợt khai giảng có thể tạo nhiều đăng nhập hợp lệ từ cùng mạng trường. Một đợt password spraying có thể tạo rất ít lỗi trên từng username nhưng ảnh hưởng hàng nghìn danh tính.
+Do not draw conclusions from one IP or one error spike. Semester orientation can produce many valid logins from the same campus network. A password-spraying campaign can generate very few failures per username while touching thousands of identities.
 
-### 8.2. Bảo vệ log và pipeline sự kiện
+### 8.2. Protect Logs and Event Pipelines
 
-Cấu hình sự kiện bảo mật, log và retention phù hợp môi trường. Không mặc định mọi sự kiện cần thiết đã được bật hoặc được lưu đủ lâu. Kiểm tra từ đầu đến cuối rằng sự kiện thử tới được hệ thống quan sát cùng thời gian và địa chỉ nguồn đúng.
+Configure security events, logging, and retention suitable for the environment. Do not assume all needed events are enabled or retained long enough by default. Verify end-to-end that test events reach observability systems with accurate timestamps and source addresses.
 
-Log không được chứa mật khẩu, OTP, recovery code, client secret, authorization code hoặc bearer token đầy đủ. Username, email và IP cũng cần được xử lý theo mục đích và quyền đọc thích hợp.
+Logs must never contain passwords, OTPs, recovery codes, client secrets, authorization codes, or full bearer tokens. Usernames, emails, and IPs must also be handled with proper purpose and read permissions.
 
-Hệ thống phát hiện phải có giới hạn tải riêng. Một cuộc tấn công không nên làm đầy ổ đĩa bằng log hoặc tạo hàng triệu nhãn metrics. Dùng tổng hợp, lấy mẫu phù hợp cho dữ liệu vận hành nhưng vẫn giữ bằng chứng an ninh theo thiết kế.
+Detection pipelines need their own load limits. An attack must not fill disks with logs or spawn millions of metric series. Use aggregation and appropriate sampling for operational telemetry while retaining security evidence as designed.
 
-## 9. Triển khai và kiểm thử có kiểm soát
+## 9. Controlled Rollout and Testing
 
-### 9.1. Đo đường cơ sở
+### 9.1. Measure a Baseline
 
-Trước khi chọn ngưỡng, đo:
+Before picking thresholds, measure:
 
-- Lưu lượng bình thường và đỉnh hợp lệ, gồm thời điểm khai giảng hoặc các ứng dụng khởi động lại.
-- Tỷ lệ đăng nhập sai của người thật và chi phí hỗ trợ.
-- Hỗn hợp Browser/OIDC/SAML/refresh/client credentials đang thực sự được dùng.
-- Tác động NAT, proxy, nhiều realm và các nhóm người dùng có tính chất riêng.
-- Khả năng phục vụ khi một node hoặc phụ thuộc bị chậm.
+- Normal traffic and legitimate peaks, including semester starts or application restarts.
+- Real user mistyped-password rates and support overhead.
+- Actual mix of Browser/OIDC/SAML/refresh/client credentials in use.
+- Effects of NAT, proxies, multiple realms, and distinct user populations.
+- Service capacity when one node or dependency slows down.
 
-Một ngưỡng chép từ hệ thống khác có thể quá thấp với trường đông người dùng hoặc quá cao với tài khoản quản trị.
+A threshold copied from another system may be too low for a large university or too high for admin accounts.
 
-### 9.2. Ma trận kiểm thử
+### 9.2. Test Matrix
 
-Dùng tài khoản thử, môi trường được phép và tải hữu hạn. Không thử mật khẩu ngẫu nhiên trên tài khoản thật của người dùng.
+Use test accounts, authorized environments, and bounded load. Never test random passwords against real user accounts.
 
-| Phép thử | Điều cần xác minh |
+| Test | What to verify |
 |---|---|
-| Một tài khoản sai liên tục | Thời gian chờ/khóa đúng chính sách, không tiết lộ trạng thái quá mức |
-| Sai rải rác rồi đăng nhập đúng | Hành vi reset và trải nghiệm đúng thiết kế |
-| Thử trong lúc khóa và sau hết thời gian | Không suy sai bộ đếm; người dùng khôi phục được khi hợp lệ |
-| Nhiều tài khoản thử với ít lần sai | Quan sát/phát hiện được mẫu spraying mà không chỉ dựa khóa từng tài khoản |
-| Nhiều người thật cùng NAT | Không chặn diện rộng ngoài chủ ý |
-| Header IP giả hoặc truy cập vòng proxy | Không né được ranh giới nguồn đã thiết kế |
-| Luân chuyển request qua nhiều node/proxy | Biết được ngưỡng và trạng thái cục bộ/toàn cụm thực tế |
-| Burst token refresh hợp lệ | Không làm mọi client rơi vào retry storm |
-| Quá tải ngắn có giới hạn | Từ chối sớm, không tăng queue vô hạn, phục hồi được |
-| Kho trạng thái limiter bị lỗi | Chế độ dự phòng đúng chính sách, có cảnh báo |
-| Đăng ký/quên mật khẩu tự động | Giới hạn tạo tài khoản/gửi mail hiệu lực |
-| Client máy qua WAF | Không bị challenge trình duyệt làm hỏng giao thức |
-| Mở khóa qua hỗ trợ | Xác minh chủ tài khoản, có audit và không tạo đường bypass |
+| Continuous failures on one account | Wait time/lockout matches policy without excessive status disclosure |
+| Scattered failures then valid login | Reset behavior and UX match design |
+| Attempts during lockout and after expiry | Counters do not drift wrongly; legitimate users recover |
+| Many accounts tried with few failures each | Spraying pattern is observable/detected without relying solely on per-account lockouts |
+| Many real users behind shared NAT | No unintended broad blocking |
+| Forged IP headers or proxy bypass | Designed source boundaries cannot be evaded |
+| Rotating requests across multiple nodes/proxies | Understand real local vs. cluster-wide thresholds and state |
+| Legitimate token refresh burst | Clients do not enter a retry storm |
+| Bounded short overload | Early rejections, bounded queues, clean recovery |
+| Limiter state store failure | Fallback mode matches policy and triggers alerts |
+| Automated signup / password reset | Account creation and mail-sending caps take effect |
+| Machine client through WAF | Browser challenges do not break protocol flows |
+| Support-assisted unlock | Account owner verification, auditing, and no bypass paths |
 
-Đối với cụm, không chỉ thử một node rồi mặc định bộ đếm hoặc quota được phối hợp đầy đủ. Kiểm tra cấu hình cache, đường định tuyến và hành vi khi node restart theo kiến trúc được hỗ trợ.
+For clusters, never test a single node and assume counters or quotas coordinate automatically. Verify cache configuration, routing paths, and node-restart behavior under the supported architecture.
 
-### 9.3. Phát hành từng giai đoạn
+### 9.3. Phased Rollout
 
-Có thể theo dõi ở chế độ chỉ ghi nhận nếu công cụ hỗ trợ, xác định lưu lượng sẽ bị tác động rồi áp dụng trên phạm vi có kiểm soát. Brute-force protection của realm không nhất thiết có cùng cơ chế shadow như WAF; mỗi lớp phải được triển khai theo khả năng riêng.
+Observe in log-only/shadow mode where supported, identify traffic that would be impacted, then enforce on a controlled scope. Realm brute-force protection does not necessarily have the same shadow mode as a WAF; each layer must be rolled out according to its own capabilities.
 
-Ghi lại tiêu chí rollback: tỷ lệ người thật bị chặn, lỗi callback, mất khả năng refresh hoặc độ trễ vượt mục tiêu. Rollback một rule sai không có nghĩa tắt toàn bộ lớp bảo vệ. Cố gắng sửa phạm vi/ngưỡng và giữ biện pháp khác vẫn đang hiệu quả.
+Document rollback criteria: false-positive block rate for real users, callback failures, refresh breakage, or latency exceeding targets. Rolling back a flawed rule does not mean disabling every protective layer. Aim to narrow scope/thresholds while keeping effective controls active.
 
-## 10. Runbook khi có dấu hiệu tấn công
+## 10. Runbook When Attack Signs Appear
 
-1. **Xác định mẫu:** tài khoản đơn lẻ, nhiều tài khoản, nhiều IP, flood endpoint hay client hợp lệ bị lỗi.
-2. **Kiểm tra độ tin cậy dữ liệu:** IP có bị gom thành proxy, sai thời gian hoặc thiếu sự kiện không?
-3. **Giảm tải sớm:** chặn hoặc giảm ngân sách nguồn/nhóm thao tác có bằng chứng, giữ ranh giới mạng và load shedding.
-4. **Bảo vệ nạn nhân:** đánh giá khóa, MFA, phiên và credential; không mở khóa hàng loạt khi tấn công vẫn tiếp tục.
-5. **Phối hợp phụ thuộc:** LDAP, IdP ngoài, SMTP và ứng dụng client có thể là nguồn lỗi hoặc nơi cũng đang chịu tải.
-6. **Theo dõi người thật:** đăng nhập thành công, refresh, hàng đợi hỗ trợ và nhóm NAT lớn.
-7. **Đóng thay đổi:** lưu bằng chứng an toàn, đặt thời hạn cho rule khẩn cấp và điều chỉnh chính sách dựa trên kết quả.
+1. **Identify the pattern:** single account, many accounts, many IPs, endpoint flood, or buggy legitimate client.
+2. **Verify data trustworthiness:** are IPs collapsed to the proxy, are clocks off, or are events missing?
+3. **Shed load early:** block or throttle offending sources/operation groups with evidence, preserving network boundaries and load shedding.
+4. **Protect victims:** evaluate locks, MFA, sessions, and credentials; do not bulk-unlock while the attack continues.
+5. **Coordinate dependencies:** LDAP, external IdPs, SMTP, and client apps may be the failure source or also under load.
+6. **Monitor legitimate users:** login success rates, refreshes, support queues, and large NAT cohorts.
+7. **Close the change:** preserve evidence safely, set expirations on emergency rules, and tune policies based on findings.
 
-Không coi một IP bị chặn là đã kết thúc sự cố. Bot có thể đổi nguồn, và credential đúng có thể đã được dùng trước đó. Nếu có dấu hiệu chiếm tài khoản, cần xử lý phiên và quyền theo một nhánh ứng cứu riêng.
+Never consider an incident over simply because one IP was blocked. Bots can rotate sources, and valid credentials may already have been used earlier. If account takeover is suspected, handle sessions and permissions through a separate incident-response track.
 
-## 11. Bài tập tình huống
+## 11. Case Study
 
-Một nền tảng học tập có ba node Keycloak sau hai proxy. Đội vận hành đặt giới hạn theo IP rất thấp và bật khóa vĩnh viễn sau ít lỗi. Đầu học kỳ, sinh viên trong ký túc xá dùng chung NAT bị chặn. Cùng lúc, bot phân tán thử một mật khẩu phổ biến trên nhiều tài khoản nên hầu như không tài khoản nào chạm ngưỡng. Một dịch vụ báo cáo retry refresh ngay khi gặp 503.
+A learning platform runs three Keycloak nodes behind two proxies. Operations set a very low per-IP limit and enabled permanent lockout after a few failures. At the start of the semester, students in dormitories sharing NAT were blocked. Simultaneously, a distributed bot tried one common password across many accounts so almost no account hit the threshold. A reporting service also retried refreshes immediately upon receiving 503s.
 
-**Yêu cầu:** phân biệt ba nguyên nhân và đề xuất thay đổi có thể kiểm chứng.
+**Task:** Distinguish the three causes and propose verifiable changes.
 
-**Hướng phân tích:**
+**Analysis approach:**
 
-- Việc sinh viên bị chặn cho thấy bucket theo IP không phản ánh đúng số người dùng. Cần đo burst hợp lệ, tách nhóm endpoint và kết hợp thêm ngân sách khác, đồng thời xác minh IP không bị gom về địa chỉ proxy.
-- Password spraying cần phân tích nhiều danh tính trên nhiều nguồn và chính sách xác thực mạnh hơn; giảm ngưỡng khóa vĩnh viễn có thể chỉ giúp bot khóa hàng loạt nạn nhân.
-- Dịch vụ báo cáo đang khuếch đại quá tải. Cần backoff/jitter, retry hữu hạn và lịch refresh hợp lý; token endpoint cần chính sách phù hợp client máy.
-- Hai proxy dùng limiter cục bộ có thể tạo tổng quota khác thiết kế. Phải xác định giới hạn có tính trên từng proxy hay toàn cụm.
-- Load shedding ở node giữ queue hữu hạn nhưng không phân biệt sinh viên với bot. Nó cần đi cùng các biện pháp ở biên, khả năng quan sát và kiểm soát tài khoản.
+- Students getting blocked shows IP buckets did not reflect real user counts. Measure legitimate bursts, split endpoint groups, combine additional budgets, and confirm IPs are not collapsed to proxy addresses.
+- Password spraying requires cross-identity, cross-source analysis and stronger authentication policies; lowering permanent lockout thresholds can just help bots lock out victims en masse.
+- The reporting service is amplifying overload. Add backoff/jitter, finite retries, and staggered refresh schedules; the token endpoint needs policies suited to machine clients.
+- Two proxies using local limiters may yield a different effective quota than designed. Clarify whether limits apply per proxy or cluster-wide.
+- Node-level load shedding keeps queues bounded but does not distinguish students from bots. It must pair with edge controls, observability, and account defenses.
 
-Bản ghi chính sách sau điều chỉnh có thể chứa:
+The updated policy record might contain:
 
 ```text
-Realm và nhóm người dùng:
-Các flow/endpoint được bảo vệ:
-Chế độ brute force và cách khôi phục:
-Khóa rate limit, cửa sổ, burst và lý do:
-Phạm vi cục bộ/toàn cụm và nơi lưu trạng thái:
-Địa chỉ nguồn tin cậy qua chuỗi proxy:
-Ngân sách queue và mục tiêu độ trễ:
-Chính sách client khi gặp 429/503:
-Challenge/MFA và đường khôi phục liên quan:
-Bằng chứng thử NAT, spraying, nhiều node và quá tải:
-Chủ sở hữu, tiêu chí rollback và thời điểm rà soát:
+Realm and user groups:
+Protected flows/endpoints:
+Brute-force mode and recovery method:
+Rate-limit keys, windows, bursts, and rationale:
+Local vs. cluster-wide scope and state storage:
+Trusted source addresses across proxy chain:
+Queue budget and latency targets:
+Client policy upon 429/503:
+Challenges/MFA and related recovery paths:
+Test evidence for NAT, spraying, multi-node, and overload:
+Owner, rollback criteria, and review date:
 ```
 
-Thiết kế đạt yêu cầu phải giảm được khả năng đoán credential và lạm dụng tài nguyên, đồng thời giữ đường truy cập hợp lệ cho người dùng và ứng dụng. Hiệu quả đến từ nhiều lớp có mục tiêu rõ ràng, ngưỡng được đo, nguồn dữ liệu đáng tin và quy trình khôi phục đã được thử.
+An acceptable design must reduce credential guessing and resource abuse while keeping legitimate access working for users and applications. Effectiveness comes from clearly targeted layers, measured thresholds, trustworthy telemetry sources, and tested recovery procedures.

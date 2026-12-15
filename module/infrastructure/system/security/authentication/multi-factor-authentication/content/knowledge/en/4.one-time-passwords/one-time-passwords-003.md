@@ -1,93 +1,93 @@
-# TOTP: thời gian, độ lệch đồng hồ và cửa sổ chấp nhận
+# TOTP: Time, Clock Skew, and Acceptance Windows
 
-## 1. Vì sao TOTP có thể đúng mã ở điện thoại nhưng vẫn bị từ chối?
+## 1. Why Can a TOTP Code Look Right on a Phone Yet Still Be Rejected?
 
-Bạn mở ứng dụng xác thực và nhìn thấy mã sáu chữ số còn khoảng 8 giây. Bạn nhập mã vào dịch vụ, nhưng hệ thống báo **“mã không hợp lệ”**. Bạn thử lần nữa với mã mới thì đăng nhập thành công. Nguyên nhân có thể không phải do nhập sai: mã TOTP được tạo theo **thời gian**, trong khi điện thoại và máy chủ không nhất thiết có cùng đồng hồ.
+You open your authenticator app and see a six-digit code with about 8 seconds left. You enter the code into the service, but the system reports **“invalid code”**. You try again with the next code and sign in successfully. The cause may not be a typo: TOTP codes are generated from **time**, while the phone and server do not necessarily share the exact same clock.
 
-Tình huống ngược lại cũng cần lưu ý. Để giảm lỗi cho người dùng có đồng hồ lệch nhẹ hoặc nhập mã ngay sát thời điểm chuyển số, một dịch vụ có thể chấp nhận mã từ các khoảng thời gian liền kề. Điều này cải thiện trải nghiệm, nhưng đồng thời **mở rộng số mã mà máy chủ thử so khớp trong một lần xác thực**. Nếu cửa sổ quá rộng hoặc không giới hạn số lần thử, mức bảo vệ giảm.
+The opposite situation also merits attention. To reduce errors for users with slight clock drift or who enter a code right at the rollover moment, a service may accept codes from adjacent time intervals. This improves usability, yet simultaneously **expands the number of codes the server checks during a single verification**. If the window is too wide or lacks attempt limits, security degrades.
 
-Bài học thuộc chương **Mã dùng một lần** của chủ đề bảo mật xác thực đa yếu tố (MFA) nói chung, không phụ thuộc ngôn ngữ lập trình hay sản phẩm cụ thể. Ta sẽ tìm hiểu ba điểm quyết định tính đúng đắn của TOTP:
+This lesson belongs to the **One-Time Passwords** chapter on general multi-factor authentication (MFA) security, independent of any programming language or specific product. We examine three points that determine TOTP correctness:
 
-- **Bước thời gian (time step):** cách thời gian được chia thành các khoảng để tạo mã.
-- **Độ lệch đồng hồ (clock skew/drift):** vì sao hai bên có thể tính ra mã khác nhau ở cùng thời điểm thực.
-- **Cửa sổ chấp nhận (validation window):** máy chủ được phép kiểm tra bao nhiêu khoảng thời gian để cân bằng khả dụng và bảo mật.
+- **Time step:** how time is divided into intervals to generate codes.
+- **Clock skew/drift:** why two sides can compute different codes at the same real-world instant.
+- **Validation window:** how many time intervals the server is allowed to check to balance usability and security.
 
-**Mục tiêu:** sau bài học, bạn có thể đọc đúng công thức TOTP, tính chỉ số bước từ Unix time, phân tích trường hợp sát ranh giới 30 giây, thiết kế nguyên tắc chấp nhận lệch có giới hạn, giải thích chống dùng lại mã, và lập kịch bản kiểm thử an toàn.
+**Objectives:** After this lesson, you will be able to read the TOTP formula accurately, compute step indices from Unix time, analyze cases near the 30-second boundary, design bounded skew-acceptance rules, explain replay prevention, and build safe test scenarios.
 
-> **Điểm mấu chốt:** TOTP không dựa vào thời gian “hiển thị 12:34” trên màn hình, cũng không yêu cầu ứng dụng xác thực nhận mã từ Internet mỗi 30 giây. Nó sử dụng **bí mật đã chia sẻ** và **chỉ số thời gian**. Mã được sinh trên thiết bị và được bên xác minh tính lại theo quy tắc tương ứng.
+> **Key point:** TOTP does not rely on the “12:34” wall-clock display on screen, nor does it require the authenticator app to fetch codes from the Internet every 30 seconds. It uses a **shared secret** and a **time step index**. The code is generated on the device and recomputed by the verifier using matching rules.
 
-## 2. TOTP là gì và khác HOTP ở chỗ nào?
+## 2. What Is TOTP and How Does It Differ from HOTP?
 
-**TOTP (Time-Based One-Time Password)** là phương thức tạo mật khẩu dùng một lần dựa trên thời gian. Nó được chuẩn hóa trong **IETF RFC 6238**, xây dựng trên thuật toán **HOTP (HMAC-Based One-Time Password)** của **RFC 4226**.
+**TOTP (Time-Based One-Time Password)** is a method for generating time-based one-time passwords. It is standardized in **IETF RFC 6238**, built on the **HOTP (HMAC-Based One-Time Password)** algorithm of **RFC 4226**.
 
-| Đặc điểm | HOTP | TOTP |
+| Characteristic | HOTP | TOTP |
 | --- | --- | --- |
-| Thành phần thay đổi | Bộ đếm sự kiện `C` tăng theo lượt. | Chỉ số thời gian `T` tăng khi sang khoảng thời gian mới. |
-| Bí mật | Bí mật khóa `K` đã đăng ký giữa authenticator và verifier. | Cũng dùng khóa bí mật `K`. |
-| Cách đồng bộ | Quản lý bộ đếm, cần cơ chế đồng bộ nếu hai bên mất nhịp. | Đồng bộ thời gian và quy tắc tính bước. |
-| Cách mã thay đổi | Khi tăng counter. | Khi chuyển time step, ví dụ mỗi 30 giây. |
-| Vấn đề nổi bật | Counter lệch và cách resynchronize. | Đồng hồ lệch, mã sát ranh giới và acceptance window. |
-| Có chống phishing không? | Không tự có. | Không tự có; mã có thể bị chuyển tiếp khi còn hiệu lực. |
+| Changing element | Event counter `C` incrementing per use. | Time step index `T` incrementing on entering a new time interval. |
+| Secret | Secret key `K` registered between authenticator and verifier. | Also uses secret key `K`. |
+| Sync mechanism | Counter management; needs resync if both sides fall out of step. | Time synchronization and step-calculation rules. |
+| How codes change | When the counter increments. | When changing time step, e.g., every 30 seconds. |
+| Prominent issue | Counter drift and resynchronization. | Clock skew, boundary codes, and acceptance window. |
+| Phishing-resistant? | Not inherently. | Not inherently; codes can be relayed while valid. |
 
-TOTP **không tự trở thành MFA** khi đứng một mình: nó thường là một authenticator dựa trên possession được kết hợp với mật khẩu hoặc tham gia một thiết kế xác thực đa yếu tố khác. Phân loại yếu tố và mức bảo đảm phải xét toàn bộ cơ chế, không chỉ vì giao diện hỏi “mã OTP”.
+TOTP **does not become MFA by itself** when standing alone: it is typically a possession-based authenticator paired with a password or participating in another multi-factor design. Factor classification and assurance level must evaluate the full mechanism, not merely whether a UI asks for an “OTP code”.
 
-### Ví dụ quá trình sử dụng
+### Example Usage Flow
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Ứng dụng TOTP
-    participant V as Bên xác minh
-    Note over A,V: Đã đăng ký cùng bí mật K và các tham số T0, X, số chữ số, thuật toán
-    U->>A: Mở ứng dụng xác thực
-    A->>A: Tính bước thời gian T và mã TOTP(K,T)
-    A-->>U: Hiển thị mã hiện tại
-    U->>V: Gửi mã trong yêu cầu xác thực
-    V->>V: Tính mã kỳ vọng trong cửa sổ cho phép
-    alt Mã đúng, chưa dùng và không vượt giới hạn thử
-        V-->>U: Chấp nhận yếu tố TOTP
-    else Không hợp lệ
-        V-->>U: Từ chối
+    participant U as User
+    participant A as TOTP App
+    participant V as Verifier
+    Note over A,V: Same secret K and parameters T0, X, digits, algorithm registered
+    U->>A: Open authenticator app
+    A->>A: Compute time step T and TOTP(K,T)
+    A-->>U: Display current code
+    U->>V: Submit code in auth request
+    V->>V: Compute expected codes within allowed window
+    alt Valid code, unused, and within attempt limit
+        V-->>U: Accept TOTP factor
+    else Invalid
+        V-->>U: Reject
     end
 ```
 
-Máy chủ phải biết **bí mật của tài khoản đã đăng ký** và chính sách kiểm tra. Mã sáu chữ số không chứa đầy đủ khóa bí mật; nó chỉ là đầu ra ngắn được tính từ khóa và thời gian.
+The server must know the **account's registered secret** and verification policy. The six-digit code does not contain the full secret key; it is only a short output computed from the key and time.
 
-## 3. Công thức TOTP: hiểu đúng `T0`, `X` và `T`
+## 3. The TOTP Formula: Understanding `T0`, `X`, and `T` Correctly
 
-RFC 6238 mô tả:
+RFC 6238 specifies:
 
 \[
 T = \left\lfloor \frac{t-T_0}{X} \right\rfloor
 \]
 
-Trong đó:
+Where:
 
-| Ký hiệu | Ý nghĩa | Giá trị minh họa |
+| Symbol | Meaning | Illustrative Value |
 | --- | --- | --- |
-| `t` | Thời điểm hiện tại tính bằng **Unix time**, đơn vị giây. | `1 700 000 000` giây tính từ Unix epoch. |
-| `T0` | Mốc bắt đầu dùng để đếm bước thời gian. | Thường là `0` (Unix epoch). |
-| `X` | Độ dài mỗi bước thời gian, tính bằng giây. | Thông dụng là `30` giây. |
-| `T` | Số nguyên chỉ số bước; dùng làm counter đầu vào của HOTP. | `floor(t/30)` nếu `T0=0`, `X=30`. |
-| `K` | Bí mật khóa giữa authenticator và verifier. | Bí mật ngẫu nhiên được bảo vệ, **không** phải mã OTP. |
-| `digits` | Số chữ số thập phân của OTP. | Thường `6`; có thể `8` khi cả hai phía hỗ trợ. |
-| `algorithm` | Hàm HMAC được hai phía thỏa thuận. | HMAC-SHA-1 phổ biến về tương thích; RFC hỗ trợ SHA-256, SHA-512. |
+| `t` | Current instant in **Unix time**, in seconds. | `1 700 000 000` seconds since Unix epoch. |
+| `T0` | Starting epoch from which time steps are counted. | Usually `0` (Unix epoch). |
+| `X` | Length of each time step, in seconds. | Commonly `30` seconds. |
+| `T` | Integer step index; used as the counter input to HOTP. | `floor(t/30)` if `T0=0`, `X=30`. |
+| `K` | Secret key shared between authenticator and verifier. | Protected random secret, **not** the OTP code. |
+| `digits` | Number of decimal digits in the OTP. | Commonly `6`; can be `8` when supported by both sides. |
+| `algorithm` | HMAC function agreed upon by both sides. | HMAC-SHA-1 is common for compatibility; RFC supports SHA-256, SHA-512. |
 
-Công thức tổng quát:
+General formula:
 
 \[
 \mathrm{TOTP}(K,t)=\mathrm{HOTP}\left(K,\left\lfloor\frac{t-T_0}{X}\right\rfloor\right)
 \]
 
-HOTP sử dụng **HMAC** trên chỉ số counter được mã hóa theo quy tắc của chuẩn, sau đó **dynamic truncation** và rút gọn về số chữ số mong muốn. OTP sáu chữ số có thể bắt đầu bằng `0`: khi so sánh/hiển thị phải giữ đủ sáu ký tự, không biến `004281` thành `4281`.
+HOTP applies **HMAC** over the counter index encoded per the standard's rules, followed by **dynamic truncation** and reduction to the desired number of digits. A six-digit OTP can start with `0`: when comparing or displaying, all six characters must be preserved rather than turning `004281` into `4281`.
 
-**Quan trọng:** `T0=0` và `X=30` là các lựa chọn được sử dụng rộng rãi, nhưng không phải mọi authenticator đều tự động dùng đúng cùng tham số. Hai phía phải thống nhất cả **bí mật, mốc thời gian, chu kỳ, thuật toán HMAC và số chữ số**. Sai một trong các tham số cũng có thể khiến mã luôn không khớp, dù đồng hồ được đồng bộ hoàn hảo.
+**Important:** `T0=0` and `X=30` are widely used choices, but not every authenticator automatically uses the exact same parameters. Both sides must agree on the **secret, reference epoch, period, HMAC algorithm, and digit count**. Mismatching even one parameter can cause codes to fail every time, even with perfectly synchronized clocks.
 
-### Tính thử chỉ số bước
+### Calculating Step Indices by Hand
 
-Nếu `T0 = 0` và `X = 30`:
+If `T0 = 0` and `X = 30`:
 
-| Unix time `t` | Phép tính | Chỉ số bước `T` |
+| Unix time `t` | Calculation | Step index `T` |
 | --- | --- | --- |
 | `29` | `floor(29/30)` | `0` |
 | `30` | `floor(30/30)` | `1` |
@@ -96,54 +96,54 @@ Nếu `T0 = 0` và `X = 30`:
 | `89` | `floor(89/30)` | `2` |
 | `90` | `floor(90/30)` | `3` |
 
-Giây `59` và `60` chỉ cách nhau **một giây**, nhưng thuộc **hai bước khác nhau**. Ngược lại giây `60` và `89` cách nhau 29 giây nhưng vẫn dùng cùng chỉ số `T=2`.
+Seconds `59` and `60` are only **one second** apart, yet belong to **two different steps**. Conversely, seconds `60` and `89` are 29 seconds apart yet share the same index `T=2`.
 
-Vì thế không thể dự đoán “hai đồng hồ lệch 5 giây thì chắc chắn cùng mã”: nếu đúng lúc qua ranh giới bước, chúng có thể đang tạo mã khác nhau.
+Therefore, you cannot predict “two clocks 5 seconds apart will definitely yield the same code”: if they straddle a step boundary, they may be generating different codes.
 
-## 4. Unix time, múi giờ và đồng hồ thiết bị
+## 4. Unix Time, Time Zones, and Device Clocks
 
-**Unix time** mô tả thời gian đã trôi qua kể từ mốc epoch theo quy ước timestamp, không phải chuỗi hiển thị có nhãn múi giờ. Với cùng một thời điểm thực, một thiết bị ở Việt Nam và một máy chủ ở châu Âu phải tính được **cùng timestamp** dù đồng hồ hiển thị giờ địa phương khác nhau.
+**Unix time** describes elapsed time since the epoch as a timestamp convention, not a formatted string with a time-zone label. At the same real-world instant, a device in Vietnam and a server in Europe must compute the **same timestamp** even though their clocks display different local times.
 
-Do đó:
+Consequently:
 
-- Thay đổi cách **hiển thị** múi giờ từ UTC sang UTC+7 không tự làm TOTP sai nếu đồng hồ hệ thống giữ đúng thời điểm tuyệt đối.
-- **Giờ mùa hè (DST)** không phải lý do tự nhiên để đổi mã, nếu TOTP được tính từ Unix timestamp đúng.
-- Đặt sai **ngày/giờ hệ thống**, cấu hình đồng bộ sai hoặc thiết bị chạy chậm/nhanh mới là nguyên nhân điển hình gây lệch.
-- Ứng dụng TOTP có thể tính mã **offline**: nó không cần kết nối Internet ở mỗi chu kỳ nếu đã có bí mật và đồng hồ đủ đúng.
-- Mã không phụ thuộc vào việc người dùng nhìn thấy đồng hồ đếm ngược trong ứng dụng. Thanh đếm ngược chỉ thể hiện thời gian còn lại của bước phía ứng dụng.
+- Changing the display **time zone** from UTC to UTC+7 does not by itself break TOTP if the system clock maintains the correct absolute time.
+- **Daylight Saving Time (DST)** is not a natural cause for code changes if TOTP is computed from an accurate Unix timestamp.
+- Setting the **system date/time** wrongly, misconfiguring sync, or a device running slow/fast are the typical causes of drift.
+- A TOTP app can compute codes **offline**: it needs no Internet connection per cycle once it has the secret and a sufficiently accurate clock.
+- The code does not depend on the countdown timer visible to the user in the app. The countdown bar merely reflects the remaining time in the app's current step.
 
-Một thiết bị có thể hiển thị “đúng giờ địa phương” do người dùng điều chỉnh màn hình nhưng timestamp bên trong vẫn sai; ngược lại giao diện hiển thị múi giờ khác có thể không làm ảnh hưởng thuật toán. Khi điều tra, hãy kiểm tra **thời điểm tuyệt đối và nguồn đồng bộ**, không chỉ so hai mặt đồng hồ.
+A device can show “correct local time” because the user manually adjusted the display while the underlying timestamp remains wrong; conversely, displaying a different time zone need not affect the algorithm. When investigating, check the **absolute time and sync source**, not just two clock faces.
 
-## 5. Ranh giới thời gian: vì sao mã đổi đột ngột?
+## 5. Time Boundaries: Why Do Codes Change Abruptly?
 
-Mỗi bước kéo dài `X` giây. Với `X=30`, giả sử số bước liên tiếp là `k-1`, `k`, `k+1`:
+Each step lasts `X` seconds. With `X=30`, let consecutive steps be `k-1`, `k`, `k+1`:
 
 ```text
-Thời gian (giây)  →  ... | 30k-30        | 30k           | 30k+30        | 30k+60 ...
-Bước T            →      | k-1           | k             | k+1           |
-Mã sinh từ khóa K  →      | OTP(K,k-1)    | OTP(K,k)      | OTP(K,k+1)    |
-                               ↑                 ↑                 ↑
-                             mã cũ            mã hiện tại        mã kế tiếp
+Time (seconds)    →  ... | 30k-30        | 30k           | 30k+30        | 30k+60 ...
+Step T            →      | k-1           | k             | k+1           |
+Generated code K  →      | OTP(K,k-1)    | OTP(K,k)      | OTP(K,k+1)    |
+                                ↑                 ↑                 ↑
+                            old code         current code       next code
 ```
 
-Ứng dụng thường chỉ **hiển thị** mã ở bước nó đang tính. Khi bước đổi, mã đổi ngay, không giảm từ từ. Một mã mới hoàn toàn có thể bắt đầu bằng số 0 hoặc tình cờ trùng mã khác do đầu ra bị rút còn ít chữ số; việc trùng do ngẫu nhiên không làm thay đổi quy tắc chống dùng lại mã.
+The app normally only **displays** the code for the step it is currently computing. When the step rolls over, the code switches immediately rather than fading gradually. A new code can certainly begin with `0` or coincidentally match another code due to truncation down to few digits; accidental collisions do not alter replay-prevention rules.
 
-### Ba tình huống nhập mã
+### Three Entry Scenarios
 
-1. **Đầu bước:** người dùng còn nhiều thời gian nhập mã; ít bị ảnh hưởng bởi chậm nhập hoặc truyền mạng.
-2. **Cuối bước:** người dùng nhìn mã `k` nhưng bấm gửi sau khi máy chủ đã chuyển sang `k+1`; nếu chỉ chấp nhận bước hiện tại, yêu cầu có thể bị từ chối.
-3. **Thiết bị chạy nhanh:** ứng dụng đã hiển thị mã `k+1` trong khi máy chủ vẫn ở `k`; nếu cửa sổ không cho phép bước tương lai, mã cũng bị từ chối.
+1. **Start of step:** user has plenty of time to type the code; minimally affected by typing or network latency.
+2. **End of step:** user sees code `k` but clicks submit after the server has moved to `k+1`; if only the current step is accepted, the request may be rejected.
+3. **Fast-running device:** app already displays code `k+1` while the server is still on `k`; if the window disallows future steps, the code is also rejected.
 
-Điểm quyết định là **chỉ số bước khi hai bên tính**, không phải chỉ số phút trên màn hình và cũng không chỉ là “mã còn 5 giây” theo điện thoại.
+The decisive factor is the **step index computed by each side**, not the minute on screen and not just “the code had 5 seconds left” on the phone.
 
-## 6. Độ lệch đồng hồ: sai số bao nhiêu là vấn đề?
+## 6. Clock Skew: How Much Error Matters?
 
-Có hai cách nói thường bị nhập nhằng:
+Two terms are frequently conflated:
 
-- **Clock offset/skew:** thiết bị đang nhanh hơn hoặc chậm hơn máy chủ bao nhiêu giây tại một thời điểm.
-- **Clock drift:** sự thay đổi sai lệch theo thời gian, ví dụ đồng hồ thiết bị dần chạy nhanh hơn sau nhiều ngày không được đồng bộ.
+- **Clock offset/skew:** how many seconds fast or slow a device is relative to the server at a given instant.
+- **Clock drift:** the change in offset over time, e.g., a device clock gradually running faster after days without synchronization.
 
-Với cùng `T0` và `X`, ký hiệu `t_s` là thời điểm máy chủ, `t_c` là thời điểm thiết bị:
+With the same `T0` and `X`, let `t_s` be the server's time and `t_c` be the device's time:
 
 \[
 T_s = \left\lfloor \frac{t_s-T_0}{X}\right\rfloor,\qquad
@@ -151,11 +151,11 @@ T_c = \left\lfloor \frac{t_c-T_0}{X}\right\rfloor,\qquad
 \Delta T = T_c-T_s
 \]
 
-**`\Delta T`** là độ lệch theo *số bước*, không phải số giây. Một offset nhỏ có thể làm `\Delta T=1` khi đúng ranh giới.
+**`\Delta T`** is the offset measured in *steps*, not seconds. A small offset can produce `\Delta T=1` right across a boundary.
 
-Ví dụ với `T0=0`, `X=30`:
+Example with `T0=0`, `X=30`:
 
-| Giờ máy chủ `t_s` | Giờ thiết bị `t_c` | Offset (giây) | `T_s` | `T_c` | `\Delta T` |
+| Server time `t_s` | Device time `t_c` | Offset (sec) | `T_s` | `T_c` | `\Delta T` |
 | --- | --- | ---: | ---: | ---: | ---: |
 | `75` | `75` | `0` | `2` | `2` | `0` |
 | `59` | `60` | `+1` | `1` | `2` | `+1` |
@@ -164,403 +164,403 @@ Ví dụ với `T0=0`, `X=30`:
 | `89` | `120` | `+31` | `2` | `4` | `+2` |
 | `60` | `120` | `+60` | `2` | `4` | `+2` |
 
-**Kết luận:** “Cho phép lệch một bước” **không** giống “mọi đồng hồ lệch không quá 30 giây đều hợp lệ” theo một khoảng giây cố định. Cửa sổ TOTP được triển khai chủ yếu theo **các counter lân cận**, và độ lệch theo bước phụ thuộc vị trí tương đối với ranh giới.
+**Conclusion:** “Allowing one step of skew” is **not** the same as “every clock off by at most 30 seconds is valid” across a fixed second range. TOTP windows are primarily implemented over **neighboring counters**, and step offset depends on proximity to step boundaries.
 
-### Phân biệt lỗi lệch đồng hồ với lỗi đăng ký
+### Distinguishing Clock Skew from Enrollment Errors
 
-Nếu mọi mã đều thất bại ngay cả khi đồng hồ và chu kỳ được kiểm tra là đúng, vấn đề còn có thể là:
+If every code fails even after verifying the clock and period are accurate, the issue may also be:
 
-- Bí mật `K` trên điện thoại không khớp bản đang đăng ký.
-- Người dùng chọn sai tài khoản trong ứng dụng xác thực.
-- Số chữ số, thuật toán HMAC, `T0` hoặc chu kỳ `X` khác nhau.
-- Authenticator cũ đã bị thu hồi hoặc thay thế.
-- Dịch vụ đang áp chính sách khóa, giới hạn thử, chống replay, hoặc bước xác thực khác chưa thành công.
+- Secret `K` on the phone does not match the registered one.
+- User selected the wrong account in the authenticator app.
+- Digits, HMAC algorithm, `T0`, or period `X` differ.
+- Old authenticator was revoked or replaced.
+- Service is enforcing lockout, attempt limits, replay prevention, or another auth step failed.
 
-Không nên tự động nới cửa sổ TOTP mỗi khi người dùng báo sai mã. Đầu tiên cần **phân loại nguyên nhân**.
+Do not automatically widen the TOTP window whenever a user reports an invalid code. First **classify the root cause**.
 
-## 7. Cửa sổ chấp nhận: máy chủ kiểm tra những bước nào?
+## 7. Acceptance Window: Which Steps Does the Server Check?
 
-Bên xác minh thường tính mã cho một tập chỉ số bước quanh thời điểm máy chủ. Ký hiệu:
+The verifier typically computes codes for a set of step indices around the server's time. Notation:
 
-- `T_s`: bước hiện tại theo máy chủ.
-- `w_-`: số bước quá khứ được cho phép.
-- `w_+`: số bước tương lai được cho phép.
+- `T_s`: current step according to the server.
+- `w_-`: number of past steps permitted.
+- `w_+`: number of future steps permitted.
 
-Khi đó tập chỉ số xét là:
+The set of indices examined is:
 
 \[
 \{T_s-w_-,\ldots,T_s-1,T_s,T_s+1,\ldots,T_s+w_+\}
 \]
 
-Số vị trí tối đa phải xét trong một phép kiểm tra là:
+The maximum number of positions checked in one verification is:
 
 \[
 N=w_-+1+w_+
 \]
 
-Ví dụ với `X=30`:
+Example with `X=30`:
 
-| Chính sách minh họa | Counter được thử | Số bước `N` | Ý nghĩa |
+| Illustrative Policy | Counters Tried | Step Count `N` | Meaning |
 | --- | --- | ---: | --- |
-| **Chỉ hiện tại** `(0,0)` | `T_s` | 1 | Chặt, dễ từ chối mã sát ranh giới. |
-| **Một bước quá khứ** `(1,0)` | `T_s-1,T_s` | 2 | Chấp nhận mã vừa hết bước trên máy chủ. |
-| **Một bước mỗi phía** `(1,1)` | `T_s-1,T_s,T_s+1` | 3 | Hỗ trợ trễ và lệch nhẹ theo cả hai hướng. |
-| **Hai bước mỗi phía** `(2,2)` | `T_s-2,\ldots,T_s+2` | 5 | Dễ chấp nhận sai lệch lớn hơn nhưng tăng rủi ro thử đoán. |
+| **Current only** `(0,0)` | `T_s` | 1 | Strict; prone to rejecting codes near boundaries. |
+| **One past step** `(1,0)` | `T_s-1,T_s` | 2 | Accepts codes that just rolled over on the server. |
+| **One step each side** `(1,1)` | `T_s-1,T_s,T_s+1` | 3 | Accommodates latency and minor skew in both directions. |
+| **Two steps each side** `(2,2)` | `T_s-2,\ldots,T_s+2` | 5 | Tolerates larger skew but increases guessing risk. |
 
-Đây là **các chính sách để phân tích**, không phải tuyên bố tất cả dịch vụ đều mặc định chấp nhận ±1 bước. Theo RFC 6238, verifier cần cân nhắc độ trễ truyền và drift; tài liệu khuyến nghị giới hạn việc xét bước xung quanh thay vì mở rộng tùy tiện. Một triển khai thực tế có thể bất đối xứng, dùng trạng thái drift riêng hoặc có chính sách chặt hơn.
+These are **policies for analysis**, not a claim that all services default to ±1 step. Under RFC 6238, the verifier must consider transmission delay and drift; the specification recommends limiting adjacent steps checked rather than widening arbitrarily. A real deployment may be asymmetric, track per-device drift state, or enforce stricter policies.
 
-**Quy tắc thiết kế:** chỉ mở rộng cửa sổ vừa đủ đáp ứng sai số đo được và nhu cầu sử dụng. Mỗi bước bổ sung là thêm một mã ứng viên trong lần xác minh, nên cần đi kèm chống thử đoán và chống replay.
+**Design rule:** expand the window only enough to cover measured error and usability needs. Every additional step adds another candidate code per verification, requiring brute-force and replay protections alongside it.
 
-## 8. “Mã sống được bao lâu?” – phân biệt hiển thị với chấp nhận
+## 8. “How Long Does a Code Live?” — Separating Display from Acceptance
 
-Với chu kỳ 30 giây, ứng dụng thường hiển thị một mã trong **30 giây**. Nhưng khoảng thời gian máy chủ **có thể chấp nhận** chính mã đó phụ thuộc cửa sổ validation và trạng thái sử dụng.
+With a 30-second period, an app usually displays a code for **30 seconds**. However, how long the server **can accept** that same code depends on the validation window and consumption state.
 
-Giả sử mã được sinh cho bước `k`:
+Suppose a code is generated for step `k`:
 
-- Nếu chỉ chấp nhận bước hiện tại: mã `k` được chấp nhận khi máy chủ đang ở bước `k`, tức một khoảng 30 giây.
-- Nếu máy chủ chấp nhận một bước quá khứ và một bước tương lai: mã `k` *có thể* khớp khi máy chủ ở bước `k-1`, `k` hoặc `k+1`. Theo thời gian máy chủ, đó là một **khoảng gồm ba bước, tổng 90 giây**.
-- Điều đó **không có nghĩa ứng dụng thường hiển thị mã trong 90 giây**: nó chỉ hiển thị khi **đồng hồ ứng dụng** đang ở bước `k`.
-- Việc mã *có thể khớp theo thuật toán* cũng không đồng nghĩa nó được sử dụng nhiều lần: sau khi một mã đã được chấp nhận, verifier cần áp dụng chính sách **chống replay**.
+- If only the current step is accepted: code `k` is accepted while the server is at step `k`, a 30-second interval.
+- If the server accepts one past step and one future step: code `k` *can* match when the server is at step `k-1`, `k`, or `k+1`. By server time, that is a **span of three steps, 90 seconds total**.
+- That **does not mean the app displays the code for 90 seconds**: it only displays it while the **app's clock** is in step `k`.
+- That a code *algorithmically matches* also does not mean it can be used multiple times: once accepted, the verifier must apply **replay protection**.
 
-Ví dụ với cửa sổ `[-1,0,+1]`, máy chủ có thể bắt đầu chấp nhận mã `k` trước khi đồng hồ máy chủ vào bước `k`. Mục đích là hỗ trợ thiết bị chạy nhanh; hệ quả là một mã đã bị lộ có thể có thêm cơ hội bị chuyển tiếp. Tính hữu dụng của cửa sổ phải được cân bằng với rủi ro này.
+For instance, with a `[-1,0,+1]` window, the server can begin accepting code `k` before the server's clock enters step `k`. The goal is supporting fast-running devices; a consequence is that an exposed code may have a longer window for relay. The utility of the window must be balanced against this risk.
 
-**Không đánh đồng:** `period=30s`, `thời gian mã hiển thị=30s` và `khoảng server có thể chấp nhận một mã` là ba khái niệm khác nhau.
+**Do not conflate:** `period=30s`, `code display duration=30s`, and `interval during which the server may accept a code` are three separate concepts.
 
-## 9. Chống dùng lại mã: thời gian hợp lệ không có nghĩa được chấp nhận hai lần
+## 9. Replay Prevention: Time Validity Does Not Mean Acceptable Twice
 
-TOTP là **mã dùng một lần**, không chỉ là mã “hết hạn nhanh”. RFC 6238 yêu cầu verifier **không được chấp nhận lần thứ hai** một OTP đã được sử dụng thành công. Nếu chỉ kiểm tra mã có khớp trong cửa sổ mà không nhớ trạng thái đã dùng, kẻ khác có thể gửi lại cùng mã trong thời gian nó còn được chấp nhận.
+TOTP is a **one-time password**, not just a “fast-expiring password”. RFC 6238 requires that a verifier **must not accept a second time** an OTP that was already successfully used. If it merely checks whether the code matches within the window without remembering used state, someone else can replay the same code while it remains in the acceptance span.
 
-Ví dụ:
+Example:
 
-1. Người dùng gửi OTP của bước `k` và xác thực thành công.
-2. Trong cùng cửa sổ, một yêu cầu khác chứa chính OTP đó xuất hiện.
-3. Verifier cần **từ chối sử dụng lại**, kể cả khi thuật toán vẫn tính được giá trị khớp.
+1. The user submits the OTP for step `k` and authenticates successfully.
+2. Within the same window, another request containing that exact OTP arrives.
+3. The verifier must **reject reuse**, even though the algorithm still computes a matching value.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Mã khớp:** bằng chứng mật mã đúng với khóa và một counter trong tập ứng viên.
-- **Mã được chấp nhận:** mã khớp, chưa bị sử dụng theo chính sách chống replay, chưa vượt giới hạn thử và toàn bộ điều kiện xác thực liên quan đều đạt.
+- **Matching code:** cryptographic evidence matches the key and a counter in the candidate set.
+- **Accepted code:** the code matches, has not been used under replay-prevention policy, has not exceeded attempt limits, and all related authentication conditions pass.
 
-### Trạng thái chống replay trong hệ thống thực
+### Replay-Prevention State in Real Systems
 
-Một thiết kế verifier nên lưu dấu vết sử dụng **gắn với tài khoản/authenticator và bước thời gian đã chấp nhận**. Với các cụm máy chủ, trạng thái này phải nhất quán giữa các node. Nếu hai node cùng kiểm tra mã đúng gần như đồng thời nhưng không chia sẻ trạng thái, cả hai có thể vô tình chấp nhận cùng một OTP.
+A verifier design should record usage linked to the **account/authenticator and accepted time step**. In server clusters, this state must be consistent across nodes. If two nodes check the same valid code nearly simultaneously without shared state, both could accidentally accept the same OTP.
 
-Yêu cầu quan trọng:
+Essential requirements:
 
-- **Kiểm tra và ghi nhận đã sử dụng một cách nguyên tử** để chống hai yêu cầu song song.
-- Không chỉ nhớ mã trong bộ nhớ tạm của một máy chủ riêng lẻ khi dịch vụ chạy nhiều node.
-- Gắn trạng thái với **đúng authenticator**; người dùng có thể có nhiều ứng dụng/thiết bị được đăng ký độc lập.
-- Quyết định rõ cách xử lý khi counter được chấp nhận nằm ở **bước tương lai** (do cửa sổ cho phép) rồi đồng hồ máy chủ đi tới bước đó.
-- Không xóa trạng thái đã dùng chỉ vì người dùng refresh trang hoặc gửi lại request.
+- **Check and record usage atomically** to defeat two parallel requests.
+- Do not store used codes only in local memory of a single server when running multi-node.
+- Bind state to the **specific authenticator**; a user may have multiple independently registered apps/devices.
+- Explicitly define behavior when an accepted counter lies in a **future step** (allowed by the window) and the server clock subsequently reaches that step.
+- Do not clear used state just because the user refreshes the page or resends a request.
 
-Một số thiết kế quản lý **counter cuối đã chấp nhận** theo thứ tự tăng; thiết kế khác lưu các counter đã dùng trong phạm vi thời gian cần chống replay. Cách chọn phụ thuộc chính sách, nhất là khi cho phép offset và đồng hồ có thể điều chỉnh. Điều bắt buộc là **không chấp nhận lại cùng OTP đã được dùng thành công** trong thời hạn mà hệ thống còn xem nó hợp lệ.
+Some designs track the **last accepted counter** monotonically; others store consumed counters over the replay-protection interval. The choice depends on policy, especially when offsets are permitted and clocks can adjust. What is mandatory is **never re-accepting the same successfully used OTP** during the period the system still considers it valid.
 
-**Chú ý:** mã có số chữ số hữu hạn nên hai counter khác nhau có thể tình cờ tạo ra cùng chuỗi số. Vì vậy verifier phải xử lý trường hợp khớp nhiều ứng viên mà không làm hỏng nguyên tắc một lần, thay vì mặc định chuỗi OTP luôn xác định duy nhất một counter.
+**Note:** because codes have finite digits, two distinct counters can occasionally yield the same digit string. Thus, the verifier must handle matching multiple candidates without breaking the one-time rule, rather than assuming an OTP string uniquely identifies one counter.
 
-## 10. Cửa sổ lớn hơn nghĩa là nhiều cơ hội thử đoán hơn
+## 10. Larger Windows Mean More Guessing Opportunities
 
-Giả sử OTP có `d` chữ số và việc tạo mã có phân bố đủ gần ngẫu nhiên, không có thông tin về bí mật. Có khoảng `10^d` chuỗi mã có thể xuất hiện. Nếu verifier thử `N` counter ứng viên, một phép đoán ngẫu nhiên có thể khớp bất kỳ ứng viên nào.
+Suppose an OTP has `d` digits and code generation is distributed closely enough to uniform without knowledge of the secret. There are `10^d` possible strings. If the verifier tests `N` candidate counters, a random guess can match any candidate.
 
-Để hình dung **rủi ro một lần đoán**, xác suất gần đúng trong mô hình đơn giản là:
+To illustrate **per-attempt guessing risk**, the approximate probability in a simple model is:
 
 \[
-P_{\text{đoán trúng mỗi lần}} \approx \frac{N}{10^d}
+P_{\text{hit per attempt}} \approx \frac{N}{10^d}
 \]
 
-Ví dụ cửa sổ `[-1,0,+1]` có `N=3`:
+Example with window `[-1,0,+1]` giving `N=3`:
 
-| Số chữ số OTP | Số chuỗi khả dĩ | Xác suất xấp xỉ cho **một lần đoán** với 3 ứng viên |
+| OTP Digits | Possible Strings | Approximate probability for **one guess** with 3 candidates |
 | --- | ---: | ---: |
-| 6 | 1.000.000 | `3/1.000.000`, khoảng `0,0003%` |
-| 8 | 100.000.000 | `3/100.000.000`, khoảng `0,000003%` |
+| 6 | 1,000,000 | `3/1,000,000`, about `0.0003%` |
+| 8 | 100,000,000 | `3/100,000,000`, about `0.000003%` |
 
-Đây là **phép ước lượng để hiểu trade-off**, không phải cam kết rằng mã luôn độc lập tuyệt đối hoặc một phiên đăng nhập chỉ cần vượt OTP. Độ mạnh thực còn phụ thuộc khóa bí mật, HMAC, cách triển khai, số lần thử, các yếu tố khác và những đường đăng nhập/khôi phục được chấp nhận.
+This is an **approximation to understand trade-offs**, not a guarantee of strict code independence or that bypassing OTP alone completes a login. Real strength also depends on the secret key, HMAC, implementation, attempt count, other factors, and accepted login/recovery paths.
 
-Nếu hệ thống cho thử hàng nghìn lần không giới hạn, rủi ro tích lũy sẽ khác hẳn một yêu cầu đơn lẻ. Vì vậy:
+If a system permits thousands of unlimited guesses, cumulative risk changes drastically compared to a single request. Therefore:
 
-1. **Giới hạn số lần thử thất bại** theo tài khoản và các tín hiệu phù hợp.
-2. Áp dụng backoff, chặn/tạm hoãn và cảnh báo theo mức rủi ro, tránh tạo cơ chế gây khóa tài khoản hàng loạt quá dễ.
-3. Không trả về thông báo tiết lộ “mã sai vì lệch đúng một bước” cho người ngoài.
-4. Áp dụng chống replay kể cả khi một OTP nằm trong cửa sổ hợp lệ.
-5. Xem xét thêm step-up hoặc xác thực mạnh hơn cho thao tác nhạy cảm.
-6. Không kéo dài cửa sổ chỉ để giảm yêu cầu hỗ trợ, nếu nguyên nhân thực là đồng hồ hoặc enrollment sai.
+1. **Rate-limit failed attempts** per account and appropriate signals.
+2. Apply backoff, blocks/delays, and risk-based alerts without making mass account lockouts overly easy to trigger.
+3. Never return error messages revealing “code invalid because it was off by one step” to external users.
+4. Enforce replay protection even when an OTP lies within the valid window.
+5. Consider adding step-up or stronger authentication for sensitive actions.
+6. Never widen the window simply to reduce support tickets if the real cause is clock or enrollment error.
 
-**Nguyên tắc:** cửa sổ chỉ là dung sai đồng bộ thời gian, không thay thế xác thực mạnh, rate limiting và giám sát bất thường.
+**Principle:** the window is only a time-sync tolerance, not a substitute for strong authentication, rate limiting, and anomaly monitoring.
 
-## 11. Đồng bộ đồng hồ và xử lý độ lệch trên thiết bị
+## 11. Clock Synchronization and Handling Device Drift
 
-Khi người dùng báo “mã vừa hiện nhưng bị từ chối”, nên kiểm tra từ những nguyên nhân **ít xâm lấn nhất**:
+When users report “code just appeared but got rejected”, inspect starting from the **least intrusive causes**:
 
-### 11.1. Đối với người dùng
+### 11.1. For Users
 
-- Chọn đúng tài khoản trong ứng dụng tạo mã; nhiều tài khoản có tên gần giống nhau.
-- Bật chế độ tự động cập nhật **ngày giờ** và **múi giờ** khi thiết bị hỗ trợ. Điều cần đúng cho TOTP là thời điểm tuyệt đối.
-- Đảm bảo thiết bị không bị thay đổi thời gian thủ công vì mục đích khác; kiểm tra lại sau khi đi du lịch, restore thiết bị hoặc chạy môi trường ảo.
-- Dùng mã mới ở **đầu hoặc giữa bước**, hạn chế nhập mã khi thanh đếm ngược gần hết.
-- Chỉ thử lại theo giới hạn cho phép; không gửi hàng loạt mã liên tiếp vì có thể kích hoạt bảo vệ chống thử đoán.
-- Nếu vẫn lỗi, sử dụng phương thức dự phòng hoặc kênh hỗ trợ chính thức để kiểm tra **enrollment**, không tự tắt MFA.
+- Select the right account in the authenticator app; multiple accounts often have similar names.
+- Enable automatic **date/time** and **time zone** updates when the device supports it. What matters for TOTP is absolute time.
+- Ensure the device time was not altered manually for other purposes; recheck after travel, device restores, or running virtual environments.
+- Use a fresh code at the **beginning or middle of a step**, avoiding entry when the countdown bar is nearly empty.
+- Retry only within allowed limits; do not submit bursts of consecutive codes that could trigger anti-guessing defenses.
+- If errors persist, use backup methods or official support channels to check **enrollment**, without disabling MFA.
 
-Một số ứng dụng xác thực có tính năng đồng bộ/hiệu chỉnh thời gian; cách thực hiện khác nhau tùy sản phẩm. Không nên coi “có Internet” là bảo đảm đồng hồ chắc chắn đúng.
+Some authenticator apps offer time sync/correction features; implementation varies by product. Do not treat “having Internet” as proof the clock is definitely accurate.
 
-### 11.2. Đối với bên vận hành/verifier
+### 11.2. For Operators/Verifiers
 
-- Dùng một nguồn thời gian đáng tin cậy và cơ chế đồng bộ phù hợp, ví dụ NTP được quản trị, trên các máy chủ.
-- Theo dõi **clock offset**, trạng thái đồng bộ và những lần điều chỉnh giờ bất thường trên toàn bộ node.
-- Đảm bảo các node xác minh dùng cùng `T0`, `X`, thuật toán, số chữ số và chính sách cửa sổ.
-- Không giả định hệ thống container hoặc máy ảo tự luôn có đồng hồ chuẩn; chúng vẫn phụ thuộc host/hạ tầng thời gian.
-- Theo dõi tỉ lệ thất bại TOTP theo vùng thời gian/máy chủ; một node lệch có thể khiến người dùng đăng nhập lúc được lúc không.
-- Khi phát hiện đồng hồ máy chủ bị chỉnh lùi hoặc nhảy nhanh, đánh giá ảnh hưởng tới **cửa sổ, replay state và phiên**.
-- Không thay đổi kích thước cửa sổ toàn hệ thống chỉ vì một thiết bị người dùng bị sai ngày giờ.
+- Use a reliable time source and proper sync mechanism, such as managed NTP, across servers.
+- Monitor **clock offset**, sync status, and abnormal time adjustments across all nodes.
+- Ensure verification nodes share identical `T0`, `X`, algorithm, digit count, and window policies.
+- Do not assume containers or VMs automatically keep accurate clocks; they still depend on host/time infrastructure.
+- Monitor TOTP failure rates by time region/host; one drifted node can cause intermittent user login failures.
+- When detecting a server clock stepped backward or jumped forward, assess impact on **windows, replay state, and sessions**.
+- Never change the system-wide window size just because one user's device has an incorrect date/time.
 
-**Vận hành thực tế:** hãy kiểm tra hạ tầng thời gian của verifier trước khi đổ lỗi cho hàng nghìn thiết bị khách. Nếu chỉ một cụm/node báo lỗi, xem trạng thái đồng bộ giữa các node; nếu chỉ một người dùng báo lỗi, xem đồng hồ, đúng authenticator và tham số enrollment của người đó.
+**Operational practice:** inspect verifier time infrastructure before blaming thousands of client devices. If only one cluster/node fails, inspect inter-node sync; if only one user fails, check their clock, correct authenticator, and enrollment parameters.
 
-## 12. Có nên tự học độ lệch đồng hồ cho từng authenticator?
+## 12. Should Clock Drift Be Learned Automatically per Authenticator?
 
-Một số hệ thống muốn tăng khả dụng bằng cách **ghi nhớ offset có giới hạn** cho thiết bị có đồng hồ thường xuyên lệch. Ví dụ verifier phát hiện một authenticator luôn tính trước máy chủ đúng một bước trong những phiên xác thực đáng tin cậy, rồi ghi nhận offset đó để kiểm tra theo policy.
+Some systems seek higher usability by **remembering a bounded offset** for devices whose clocks consistently skew. For example, the verifier detects that an authenticator consistently computes one step ahead of the server across trusted auth sessions, and records that offset for policy-governed checks.
 
-Cách tiếp cận này có thể giảm yêu cầu người dùng liên tục chỉnh giờ, nhưng phải quản lý chặt:
+This approach can reduce demands on users to constantly fix their clocks, but must be strictly controlled:
 
-- **Không học offset từ yêu cầu thất bại không xác thực.** Kẻ tấn công không được phép điều khiển verifier dịch cửa sổ chỉ bằng các mã đoán.
-- Chỉ hiệu chỉnh sau khi có **bằng chứng xác thực phù hợp** và quy trình xác minh được thiết kế an toàn.
-- Giới hạn offset tối đa, độ thay đổi mỗi lần và thời gian giữ trạng thái; sai lệch quá lớn cần điều tra hoặc tái đăng ký có xác minh.
-- Gắn offset với **authenticator**, không áp cùng một giá trị mặc định cho mọi người dùng trong tổ chức.
-- Phải bảo đảm quy tắc chống replay vẫn đúng khi cửa sổ trung tâm di chuyển theo offset đã lưu.
-- Ghi nhận và cảnh báo những thay đổi offset bất thường; tránh biến chức năng tự hiệu chỉnh thành cơ chế chấp nhận mã quá cũ/quá sớm.
+- **Never learn offsets from failed unauthenticated requests.** Attackers must not be able to steer the verifier into shifting its window via guessed codes.
+- Only calibrate after **appropriate authentication evidence** and a securely designed verification flow.
+- Cap maximum offset, per-adjustment delta, and retention duration; excessive drift warrants investigation or verified re-enrollment.
+- Bind offsets to the **authenticator**, never apply one default shift across all users in an organization.
+- Ensure replay-prevention rules remain intact when the center window moves by the stored offset.
+- Log and alert on unusual offset changes; avoid turning auto-calibration into a mechanism that accepts overly stale/early codes.
 
-Ví dụ minh họa logic:
+Illustrative logic:
 
 ```text
-Authenticator A có lệch được xác minh và phê duyệt: +1 bước.
-Máy chủ hiện tại T_s = 5000.
+Authenticator A has verified and approved drift: +1 step.
+Current server step T_s = 5000.
 
-Thay vì chỉ kiểm tra quanh 5000, chính sách có thể
-xét quanh 5001 với phạm vi nhỏ đã định rõ.
+Instead of checking only around 5000, policy may
+check around 5001 within a narrow defined range.
 
-Cần kiểm tra giới hạn offset, chống replay và
-điều kiện cập nhật độ lệch trước khi chấp nhận.
+Must verify offset bounds, replay resistance, and
+drift update conditions before acceptance.
 ```
 
-Đây là mô hình quản lý trạng thái, **không phải cấu hình mặc định được áp dụng cho mọi dịch vụ**. Có hệ thống chọn không tự hiệu chỉnh và yêu cầu người dùng sửa thời gian; lựa chọn nào cũng phải dựa trên phân tích rủi ro và hỗ trợ vận hành.
+This is a state-management pattern, **not a default setting applied to every service**. Some systems choose not to auto-calibrate and require users to fix their device time; either choice must rest on risk analysis and operational support.
 
-## 13. Minh họa RFC 6238 với một bộ dữ liệu công khai
+## 13. Illustrating RFC 6238 with Public Test Data
 
-RFC 6238 cung cấp các **test vector công khai** để kiểm tra bộ tạo mã TOTP. Chúng dành cho việc học và kiểm thử, **không** phải bí mật thực của người dùng.
+RFC 6238 provides **public test vectors** for checking TOTP code generators. They are meant for learning and testing, **not** real user secrets.
 
-Ví dụ từ bộ test vector HMAC-SHA-1:
+Example from the HMAC-SHA-1 test vector set:
 
-| Tham số | Giá trị |
+| Parameter | Value |
 | --- | --- |
-| Bí mật thử nghiệm `K` | Chuỗi ASCII `12345678901234567890` (công khai trong RFC). |
+| Test secret `K` | ASCII string `12345678901234567890` (public in RFC). |
 | `T0` | `0` |
-| `X` | `30` giây |
-| Thời gian Unix `t` | `59` |
+| `X` | `30` seconds |
+| Unix time `t` | `59` |
 | Counter `T` | `floor(59/30)=1` |
-| Thuật toán | HMAC-SHA-1 |
-| Độ dài đầu ra | 8 chữ số |
-| OTP theo RFC | **`94287082`** |
+| Algorithm | HMAC-SHA-1 |
+| Output length | 8 digits |
+| RFC OTP | **`94287082`** |
 
-Nếu đổi `t` từ `59` sang `60`, counter chuyển từ `1` sang `2`. Mã kỳ vọng theo thuật toán sẽ thay đổi, trừ trường hợp trùng ngẫu nhiên vì đầu ra hữu hạn.
+Changing `t` from `59` to `60` moves the counter from `1` to `2`. The algorithm's expected code will change, barring rare random collisions due to finite output.
 
-**Đừng so mã tám chữ số trong test vector với ứng dụng đang cấu hình sáu chữ số** rồi kết luận phần mềm lỗi. Số chữ số là một tham số của cả authenticator và verifier.
+**Do not compare an eight-digit code in a test vector against an app configured for six digits** and conclude the software is broken. Digit length is a parameter of both the authenticator and verifier.
 
-### Một phép tính không cần phần mềm
+### A Calculation Without Software
 
-Giả sử máy chủ ở `t_s=89` giây và thiết bị ở `t_c=120` giây, cùng `T0=0`, `X=30`:
+Suppose the server is at `t_s=89` seconds and the device is at `t_c=120` seconds, both with `T0=0`, `X=30`:
 
 \[
 T_s=\left\lfloor\frac{89}{30}\right\rfloor=2,\qquad
 T_c=\left\lfloor\frac{120}{30}\right\rfloor=4
 \]
 
-Thiết bị **nhanh 31 giây** nhưng lệch **hai bước**. Nếu máy chủ chỉ xét `T_s-1`, `T_s` và `T_s+1`, tức `1,2,3`, mã của bước `4` nằm **ngoài cửa sổ**.
+The device is **31 seconds fast** yet off by **two steps**. If the server only inspects `T_s-1`, `T_s`, and `T_s+1`, i.e., `1,2,3`, the code for step `4` falls **outside the window**.
 
-So sánh nếu thiết bị ở `119` giây: `T_c=3`, mã nằm trong cửa sổ `1,2,3` (giả sử chưa dùng và các điều kiện khác đạt).
+Compare with the device at `119` seconds: `T_c=3`, so the code lies within window `1,2,3` (assuming unused and other checks pass).
 
-Đây là lý do một mức sai số thời gian rất nhỏ quanh ranh giới có thể làm thay đổi kết quả của chính sách cửa sổ.
+This is why a tiny time discrepancy near a boundary can change the outcome under a window policy.
 
-## 14. Luồng xác minh đúng về nguyên tắc
+## 14. Principle-Level Verification Flow
 
-Dưới đây là **mô tả logic độc lập với ngôn ngữ**, không phải đoạn mã triển khai production.
+Below is a **language-independent logic description**, not production implementation code.
 
 ```text
-Đầu vào:
-  - Danh tính tài khoản / authenticator đã đăng ký
-  - OTP người dùng cung cấp
-  - Bí mật K đã được bảo vệ của authenticator
-  - Thuật toán, số chữ số, T0, X
-  - Giới hạn thử, trạng thái chống replay, chính sách cửa sổ
+Inputs:
+  - Account identity / registered authenticator
+  - User-supplied OTP
+  - Protected secret K of the authenticator
+  - Algorithm, digits, T0, X
+  - Attempt limits, replay-prevention state, window policy
 
-Bước 1: Kiểm tra yêu cầu và giới hạn số lần thử.
-Bước 2: Lấy timestamp đáng tin cậy của verifier.
-Bước 3: T_s = floor((timestamp - T0) / X).
-Bước 4: Lập tập counter ứng viên đã được cho phép,
-        có xét offset riêng nếu chính sách hỗ trợ.
-Bước 5: Tính OTP kỳ vọng cho từng counter hợp lệ.
-Bước 6: Kiểm tra mã nhập với kết quả tương ứng,
-        áp dụng cách so sánh an toàn phù hợp.
-Bước 7: Kiểm tra counter/mã chưa được chấp nhận trước đó.
-Bước 8: Ghi nhận trạng thái đã sử dụng một cách nguyên tử.
-Bước 9: Chỉ sau đó chấp nhận yếu tố TOTP trong
-        quy trình xác thực tài khoản.
+Step 1: Validate request and attempt rate limits.
+Step 2: Obtain verifier's trusted timestamp.
+Step 3: T_s = floor((timestamp - T0) / X).
+Step 4: Build permitted candidate counter set,
+        considering per-authenticator offset if policy allows.
+Step 5: Compute expected OTP for each valid counter.
+Step 6: Check submitted code against corresponding outputs,
+        applying an appropriate constant-time comparison.
+Step 7: Verify counter/code has not been accepted previously.
+Step 8: Record consumed state atomically.
+Step 9: Only then accept TOTP factor in the
+        account authentication workflow.
 
-Nếu bước bất kỳ không đạt:
-  - Từ chối, áp giới hạn thử và ghi log bảo mật
-    không tiết lộ mã/bí mật.
+If any step fails:
+  - Reject, apply attempt limits, and write security log
+    without exposing codes/secrets.
 ```
 
-**Không dùng chỉ số thời gian do client tự gửi làm nguồn sự thật** để máy chủ quyết định bất kỳ mã nào cũng hợp lệ: attacker có thể tùy ý sửa timestamp phía client. Verifier phải dựa trên thời gian của chính nó và dung sai được định nghĩa.
+**Never trust a client-submitted timestamp as the source of truth** allowing the server to treat any code as valid: an attacker can arbitrarily forge client-side timestamps. The verifier must rely on its own clock and defined tolerance.
 
-### Trạng thái nào cần được bảo vệ?
+### What State Needs Protection?
 
-Ngoài bí mật `K`, verifier có thể cần quản lý thông số thuật toán, thời gian đăng ký, trạng thái authenticator, counter đã chấp nhận, offset tin cậy và giới hạn số lần thử. Dữ liệu này phải được phân tách theo danh tính, bảo vệ truy cập và không ghi thừa vào log.
+Beyond secret `K`, the verifier may need to manage algorithm parameters, enrollment time, authenticator status, accepted counters, trusted offsets, and attempt limits. This data must be isolated per identity, access-controlled, and kept out of unnecessary logs.
 
-Cấu hình đúng thời gian **không cứu được** hệ thống nếu attacker có quyền đọc toàn bộ khóa TOTP của người dùng. Chất lượng bảo vệ bí mật và quy trình đăng ký/thu hồi là điều kiện tiên quyết.
+Proper time configuration **cannot save** a system if an attacker can read all user TOTP keys. Quality of secret protection and enrollment/revocation workflows are prerequisites.
 
-## 15. Đăng ký TOTP: vì sao sai tham số giống lỗi đồng hồ?
+## 15. TOTP Enrollment: Why Parameter Mismatches Look Like Clock Drift
 
-Khi người dùng liên kết ứng dụng TOTP với tài khoản, dịch vụ cung cấp bí mật và các thông số theo cách mà authenticator hiểu được. Thường gặp là QR code chứa URI theo quy ước `otpauth://totp/...`. Những trường phổ biến bao gồm:
+When a user binds a TOTP app to an account, the service supplies the secret and parameters in a format the authenticator understands. Commonly this is a QR code containing a URI following the `otpauth://totp/...` convention. Common fields include:
 
-| Thành phần | Mục đích | Rủi ro cấu hình |
+| Component | Purpose | Configuration Risk |
 | --- | --- | --- |
-| `secret` | Khóa bí mật dùng để tạo HMAC, thường được biểu diễn dạng Base32 cho việc nhập vào ứng dụng. | Lộ QR/secret thì người khác có thể tạo mã tương tự. |
-| `issuer` và nhãn tài khoản | Giúp người dùng chọn đúng dịch vụ/tài khoản. | Nhãn trùng hoặc mơ hồ khiến nhập mã của account khác. |
-| `algorithm` | HMAC-SHA-1, SHA-256 hoặc SHA-512 tùy hỗ trợ. | Hai phía dùng thuật toán khác nhau thì mã không khớp. |
-| `digits` | Số chữ số, thường 6 hoặc 8. | Khác chiều dài dẫn tới từ chối dù secret đúng. |
-| `period` | Chu kỳ `X` (giây), thường 30. | Ứng dụng và máy chủ dùng khác chu kỳ thì lệch liên tục. |
-| `T0` | Mốc gốc tính bước nếu có hỗ trợ cấu hình. | Bất đồng mốc làm chỉ số thời gian khác nhau. |
+| `secret` | Secret key used for HMAC, typically Base32-encoded for app entry. | Exposing the QR/secret allows someone else to generate identical codes. |
+| `issuer` and account label | Helps users pick the right service/account. | Duplicate or ambiguous labels cause entering another account's code. |
+| `algorithm` | HMAC-SHA-1, SHA-256, or SHA-512 as supported. | Mismatched algorithms between sides prevent codes from matching. |
+| `digits` | Digit count, typically 6 or 8. | Different length causes rejection despite matching secret. |
+| `period` | Step `X` (seconds), commonly 30. | Different periods between app and server cause constant drift. |
+| `T0` | Epoch base for step counting if configurable. | Epoch disagreement shifts time step indices. |
 
-Một số ứng dụng xác thực **không hỗ trợ đầy đủ mọi giá trị thuật toán/chu kỳ được mô tả trong URI**. Khi triển khai phải kiểm tra tương thích thực tế; không chỉ tạo QR đúng định dạng rồi mặc định tất cả điện thoại đều sinh cùng mã.
+Some authenticator apps **do not fully support every algorithm/period value specified in the URI**. Before broad rollout, test actual compatibility across approved apps; do not just generate a properly formatted QR and assume all phones produce identical codes.
 
-**Bảo mật enrollment:**
+**Enrollment security:**
 
-- Tạo bí mật có đủ entropy từ nguồn sinh ngẫu nhiên an toàn.
-- Cấp bí mật qua phiên đăng ký đã được xác thực và kết nối được bảo vệ.
-- Yêu cầu người dùng chứng minh ứng dụng tạo được mã đúng trước khi hoàn tất liên kết.
-- Không ghi QR, URI chứa `secret`, seed TOTP, mã đang sử dụng vào ảnh chụp hướng dẫn, analytics hoặc support ticket.
-- Quản lý bí mật ở phía verifier bằng cơ chế bảo vệ truy cập và mã hóa phù hợp. Vì verifier phải tính được mã kỳ vọng, **không thể chỉ lưu một hash một chiều của seed rồi mong dùng như khi kiểm tra mật khẩu**.
-- Khi mất thiết bị hoặc nghi lộ seed, cần **thu hồi và cấp lại authenticator**, không chỉ đặt lại thời gian.
-- Có phương thức dự phòng/khôi phục được kiểm soát để không biến sửa giờ thành một quy trình bỏ MFA yếu.
+- Generate secrets with sufficient entropy from a secure random source.
+- Provision the secret over an authenticated enrollment session and protected connection.
+- Require the user to prove the app generates valid codes before completing binding.
+- Never include QRs, URIs with `secret`, TOTP seeds, or active codes in guide screenshots, analytics, or support tickets.
+- Manage secrets on the verifier with appropriate access controls and encryption. Because the verifier must compute expected codes, **it cannot store only a one-way hash of the seed as with password checking**.
+- When a device is lost or seed exposure is suspected, **revoke and reissue the authenticator**, rather than just resetting time.
+- Maintain controlled backup/recovery methods so fixing time does not turn into a weak MFA-bypass workflow.
 
-Một quy trình hỗ trợ tốt không bao giờ yêu cầu người dùng **đọc mã TOTP hoặc gửi ảnh QR bí mật** cho nhân viên để “đồng bộ đồng hồ”.
+A sound support workflow never asks users to **read TOTP codes or send secret QR images** to staff to “sync the clock”.
 
-## 16. Chẩn đoán lỗi TOTP theo triệu chứng
+## 16. Diagnosing TOTP Failures by Symptom
 
-| Hiện tượng | Giả thuyết cần kiểm tra | Cách xử lý phù hợp |
+| Symptom | Hypothesis to Check | Appropriate Action |
 | --- | --- | --- |
-| **Chỉ lỗi khi nhập sát lúc mã đổi** | Độ trễ nhập/gửi, ranh giới bước và cửa sổ quá chặt. | Kiểm tra thời điểm server xác minh; hướng dẫn nhập sớm hơn, điều chỉnh dung sai có giới hạn nếu chính sách cho phép. |
-| **Mọi mã đều sai trên một thiết bị** | Đồng hồ sai, sai tài khoản, seed cũ, thuật toán/số chữ số/chu kỳ khác. | So timestamp, trạng thái enrollment và tham số; không xin người dùng gửi seed/QR. |
-| **Cùng tài khoản, lúc vào được lúc không** | Đồng hồ các node verifier lệch; tải cân bằng đưa request tới node khác. | Kiểm tra đồng bộ thời gian, cấu hình và trạng thái dùng mã giữa các node. |
-| **Mã vừa dùng thành công lại bị từ chối** | Cơ chế chống replay hoạt động đúng. | Đợi mã mới hoặc thực hiện quy trình xác thực mới, không vô hiệu chống replay. |
-| **Thiết bị nhanh hơn khoảng một bước** | Mã tương lai nằm ngoài cửa sổ hiện tại. | Sửa đồng hồ hoặc sử dụng chính sách drift đã duyệt, không mở vô hạn. |
-| **Một thiết bị mới sinh mã khác thiết bị cũ** | Không cùng seed, chu kỳ, thuật toán; bản mới chưa đăng ký thành công. | Kiểm tra quy trình thay thiết bị và trạng thái xác nhận mã lần đầu. |
-| **Mã đúng trên tài khoản A nhưng sai trên B** | Mỗi tài khoản có seed riêng; người dùng chọn nhầm entry. | Kiểm tra nhãn issuer/account, không gộp seed giữa tài khoản. |
-| **TOTP bị từ chối sau nhiều lần thử** | Rate limiting, khóa tạm, rủi ro đăng nhập hoặc chính sách step-up. | Theo quy trình hỗ trợ, xem log đã lọc secret; không thử liên tục. |
-| **Sau reboot/khôi phục VM, nhiều user lỗi** | Thời gian máy chủ lệch hoặc đồng bộ chưa ổn định. | Kiểm tra hạ tầng thời gian và các node trước khi thay đổi enrollment. |
-| **Sau khi thay MFA, mã từ máy cũ vẫn hoạt động** | Authenticator cũ chưa được thu hồi hoặc nhiều phương tiện còn đăng ký. | Rà soát danh sách authenticator và thu hồi đúng thiết bị. |
-| **Có MFA nhưng bị chiếm tài khoản qua phishing** | OTP bị chuyển tiếp thời gian thực, hoặc recovery/phiên bị chiếm. | Điều tra log/phiên, thu hồi credential và xem xét phương thức chống phishing. |
+| **Fails only when entered near code rollover** | Typing/submission latency, step boundary, overly tight window. | Check server verification timestamp; advise entering earlier, tune bounded tolerance if policy permits. |
+| **Every code wrong on one device** | Wrong clock, wrong account, stale seed, mismatched algorithm/digits/period. | Compare timestamps, enrollment status, and parameters; never ask user to send seed/QR. |
+| **Same account succeeds intermittently** | Clock skew among verifier nodes; load balancer routes to different nodes. | Check time sync, config, and used-code state across nodes. |
+| **Recently accepted code gets rejected on retry** | Replay prevention working properly. | Wait for next code or initiate a new auth flow; never disable replay protection. |
+| **Device fast by roughly one step** | Future code falls outside current window. | Fix clock or apply approved drift policy; never open unboundedly. |
+| **New device generates different codes from old device** | Different seed, period, or algorithm; new instance not fully enrolled. | Check device replacement workflow and initial code confirmation state. |
+| **Code works on account A but fails on B** | Each account has a distinct seed; user picked wrong entry. | Check issuer/account labels; never share seeds across accounts. |
+| **TOTP rejected after multiple attempts** | Rate limiting, temporary lockout, login risk, or step-up policy. | Follow support workflow, review secret-scrubbed logs; stop rapid retries. |
+| **After reboot/VM restore, many users fail** | Server time skewed or sync unstable. | Check time infrastructure and nodes before altering enrollments. |
+| **After changing MFA, old device codes still work** | Old authenticator not revoked or multiple factors still registered. | Audit authenticator list and revoke the proper device. |
+| **MFA enabled but account hijacked via phishing** | OTP relayed in real time, or recovery/session compromised. | Investigate logs/sessions, revoke credentials, consider phishing-resistant methods. |
 
-**Không dựa riêng vào thông báo “invalid code”.** Cùng một thông báo có thể che nhiều trạng thái: sai OTP, hết hạn, mã đã dùng, authenticator bị thu hồi hoặc giới hạn số lần thử. Verifier nên có **log nội bộ đủ để chẩn đoán**, trong khi phản hồi cho người ngoài phải hạn chế tiết lộ thông tin giúp dò mã.
+**Do not rely solely on an “invalid code” message.** One message can mask many states: wrong OTP, expired, already used, revoked authenticator, or attempt-limit lockout. The verifier should keep **sufficient internal logs for diagnosis**, while external responses must limit information that aids code guessing.
 
-## 17. Ma trận kiểm thử thời gian và cửa sổ
+## 17. Time and Window Testing Matrix
 
-Khi thiết kế hoặc đánh giá một hệ thống TOTP, tạo **tài khoản/seed thử nghiệm riêng** và mô phỏng thời gian trong môi trường được phép. Không thay đồng hồ hệ điều hành production hoặc tắt NTP của hệ thống đang phục vụ người dùng.
+When designing or evaluating a TOTP system, create **dedicated test accounts/seeds** and simulate time in an authorized environment. Never alter production OS clocks or disable NTP on live user-facing systems.
 
-Giả định cho bảng: `X=30` giây, `T0=0`, cửa sổ máy chủ `[-1,0,+1]`, không có offset đã lưu. Mục tiêu là kiểm tra *chỉ số bước có nằm trong cửa sổ hay không*; còn chấp nhận thật vẫn phụ thuộc đúng mã, chưa dùng, rate limiting và tình trạng tài khoản.
+Table assumptions: `X=30` seconds, `T0=0`, server window `[-1,0,+1]`, no stored offset. Goal is to check *whether the step index lies in the window*; actual acceptance still depends on matching code, unused status, rate limiting, and account status.
 
-| Trường hợp | Bước máy chủ `T_s` | Bước ứng dụng `T_c` | Kỳ vọng về **cửa sổ** |
+| Case | Server Step `T_s` | App Step `T_c` | Expected **Window** Outcome |
 | --- | ---: | ---: | --- |
-| Hai bên ở giây 75 | 2 | 2 | Trong cửa sổ. |
-| Server giây 59, app giây 60 | 1 | 2 | Trong cửa sổ: app đi trước một bước. |
-| Server giây 60, app giây 59 | 2 | 1 | Trong cửa sổ: app đi sau một bước. |
-| Server giây 89, app giây 119 | 2 | 3 | Trong cửa sổ: đi trước một bước. |
-| Server giây 89, app giây 120 | 2 | 4 | Ngoài cửa sổ: đi trước hai bước. |
-| Server giây 90, app giây 29 | 3 | 0 | Ngoài cửa sổ: đi sau ba bước. |
-| Server giây 90, app giây 120 | 3 | 4 | Trong cửa sổ: đi trước một bước. |
-| Dùng lại đúng OTP đã được chấp nhận | Bất kỳ bước còn hiệu lực | Counter đã dùng | **Phải từ chối do replay**, dù mã còn khớp. |
+| Both at second 75 | 2 | 2 | Inside window. |
+| Server sec 59, app sec 60 | 1 | 2 | Inside window: app one step ahead. |
+| Server sec 60, app sec 59 | 2 | 1 | Inside window: app one step behind. |
+| Server sec 89, app sec 119 | 2 | 3 | Inside window: one step ahead. |
+| Server sec 89, app sec 120 | 2 | 4 | Outside window: two steps ahead. |
+| Server sec 90, app sec 29 | 3 | 0 | Outside window: three steps behind. |
+| Server sec 90, app sec 120 | 3 | 4 | Inside window: one step ahead. |
+| Reuse exact already-accepted OTP | Any valid step | Consumed counter | **Must reject for replay**, even if code still matches. |
 
-### Các bài kiểm tra phi thời gian bắt buộc
+### Mandatory Non-Time Tests
 
-1. **Sai thuật toán/digits/period:** dùng credential lab có tham số không khớp; hệ thống phải từ chối, không tự đoán bí mật hay âm thầm hạ chính sách.
-2. **Sai seed hoặc sai tài khoản:** cùng timestamp nhưng khóa khác phải không được coi là cùng phương tiện.
-3. **Sai liên tiếp:** xác nhận giới hạn thử, ghi log và phản hồi an toàn.
-4. **Gửi song song cùng OTP:** chỉ một yêu cầu hợp lệ được chấp nhận theo quy tắc chống replay, kể cả ở hai node khác nhau.
-5. **Node lệch thời gian:** kiểm tra đồng bộ trước khi thêm dung sai; phát hiện node bất thường.
-6. **Chỉnh giờ máy chủ lùi/tiến trong lab:** đảm bảo chống replay và cửa sổ hoạt động theo chính sách sau điều chỉnh.
-7. **Thay authenticator:** xác minh seed cũ đã bị thu hồi và mã của thiết bị mới được chấp nhận sau enrollment.
-8. **Mất phương tiện:** thử quy trình khôi phục bằng tài khoản lab, không bỏ yêu cầu xác minh danh tính.
-9. **Đăng nhập từ trang giả:** về mặt thiết kế, OTP không chống được relay thời gian thực; tài khoản nhạy cảm cần đánh giá phương thức chống phishing thay vì cho rằng test TOTP pass là đủ.
+1. **Wrong algorithm/digits/period:** use lab credentials with mismatched parameters; system must reject without guessing secrets or silently downgrading policy.
+2. **Wrong seed or wrong account:** same timestamp with different keys must not be treated as the same factor.
+3. **Consecutive failures:** verify attempt limits, logging, and safe error responses.
+4. **Concurrent submission of same OTP:** at most one valid request accepted under replay-protection rules, even across two distinct nodes.
+5. **Node time skew:** verify clock sync before adding tolerance; detect anomalous nodes.
+6. **Stepping server clock backward/forward in lab:** verify replay prevention and window enforcement follow policy after adjustment.
+7. **Replacing authenticator:** verify old seed is revoked and new device's codes work after enrollment.
+8. **Lost device:** test recovery workflow with lab accounts without dropping identity verification requirements.
+9. **Login from fake page:** by design, OTP does not stop real-time relay; sensitive accounts require evaluating phishing-resistant methods rather than assuming passing TOTP tests suffices.
 
-Không suy ra một hệ thống “đạt mọi tiêu chuẩn MFA” chỉ từ việc test các dòng trong bảng; đây là ma trận học tập tập trung vào thời gian và an toàn khi xác minh mã.
+Do not conclude a system “meets all MFA standards” solely from testing rows in this table; this is a learning matrix focused on timing and safe code verification.
 
-## 18. Bài tập và câu hỏi tự đánh giá
+## 18. Exercises and Self-Assessment Questions
 
-### Bài A – Tính counter, không cần phần mềm
+### Exercise A – Compute Counters Without Software
 
-Với `T0=0`, `X=30`, tính `T` tại các thời điểm:
+With `T0=0`, `X=30`, compute `T` at:
 
 - `t=0`, `t=29`, `t=30`, `t=59`, `t=60`.
 - `t=89`, `t=90`, `t=119`, `t=120`.
 
-**Đáp án kiểm tra:** lần lượt là `0, 0, 1, 1, 2, 2, 3, 3, 4`. Giải thích vì sao một giây qua ranh giới có thể làm mã đổi.
+**Check answer:** respectively `0, 0, 1, 1, 2, 2, 3, 3, 4`. Explain why one second across a boundary can change the code.
 
-### Bài B – Đánh giá ba chính sách cửa sổ
+### Exercise B – Evaluate Three Window Policies
 
-Giả sử `T_s=100`. Hãy liệt kê các counter ứng viên với ba chính sách:
+Suppose `T_s=100`. List candidate counters for three policies:
 
-- Chỉ hiện tại `(0,0)`.
-- Một bước quá khứ và không có bước tương lai `(1,0)`.
-- Một bước quá khứ và một bước tương lai `(1,1)`.
+- Current only `(0,0)`.
+- One past step and no future step `(1,0)`.
+- One past step and one future step `(1,1)`.
 
-**Đáp án:** `{100}`; `{99,100}`; `{99,100,101}`. Nêu lợi ích và rủi ro khi mở thêm một counter; giải thích vì sao phải giới hạn thử đoán.
+**Answer:** `{100}`; `{99,100}`; `{99,100,101}`. State pros and cons of opening an extra counter; explain why guessing attempts must be limited.
 
-### Bài C – Đồng hồ nhanh nhưng mã vẫn có thể hợp lệ
+### Exercise C – Fast Clock Yet Code May Still Be Valid
 
-Máy chủ ở giây `89`, điện thoại ở giây `119`. Sau một giây theo thời gian thực, cả hai vẫn lệch 30 giây. Hãy tính counter mới của mỗi bên và so cửa sổ `[-1,0,+1]`.
+Server is at second `89`, phone is at second `119`. One real-time second later, both remain 30 seconds apart. Compute each side's new counter and compare against window `[-1,0,+1]`.
 
-**Gợi ý:** lúc đầu `T_s=2`, `T_c=3`; sau đó `T_s=3`, `T_c=4`, vẫn lệch một bước. Nhưng thay điện thoại ở giây `120` **khi server còn ở 89** sẽ tạo lệch hai bước. Vị trí ranh giới quan trọng hơn cách nói “lệch khoảng 30 giây”.
+**Hint:** initially `T_s=2`, `T_c=3`; afterward `T_s=3`, `T_c=4`, still one step apart. However, having the phone at second `120` **while server is at 89** creates a two-step offset. Boundary position matters more than saying “off by about 30 seconds”.
 
-### Bài D – Chống replay ở cụm hai máy chủ
+### Exercise D – Replay Prevention in a Two-Server Cluster
 
-Một OTP đúng được gửi đồng thời tới hai node. Mỗi node đều tính được mã khớp trong cửa sổ.
+A valid OTP is submitted concurrently to two nodes. Both nodes compute a matching code inside the window.
 
-**Câu hỏi:** nếu trạng thái “mã đã dùng” chỉ lưu ở RAM riêng của từng node, điều gì có thể xảy ra? Hãy đề xuất nguyên tắc ghi nhận nguyên tử và chia sẻ trạng thái mà không cần viết mã.
+**Question:** if “used code” state is stored only in each node's private RAM, what can happen? Propose principles for atomic recording and shared state without writing code.
 
-**Gợi ý:** hai node có thể đồng thời chấp nhận cùng OTP. Cần trạng thái được chia sẻ nhất quán, gắn đúng tài khoản/authenticator và counter.
+**Hint:** both nodes can simultaneously accept the same OTP. Consistent shared state is needed, bound to the proper account/authenticator and counter.
 
-### Bài E – Phân tích lựa chọn sản phẩm
+### Exercise E – Analyze Product Choices
 
-Dịch vụ A dùng TOTP sáu chữ số, cửa sổ ±2 bước và không giới hạn số lần thử. Dịch vụ B dùng TOTP sáu chữ số, cửa sổ ±1 bước, chống replay và có rate limiting hợp lý. Dịch vụ C dùng WebAuthn có user verification.
+Service A uses 6-digit TOTP, ±2 step window, and no attempt limit. Service B uses 6-digit TOTP, ±1 step window, replay protection, and reasonable rate limiting. Service C uses WebAuthn with user verification.
 
-**Câu hỏi:** dịch vụ nào có rủi ro dò mã lớn nhất, dịch vụ nào có khả năng chống phishing tốt hơn, và vì sao không thể kết luận một phương thức an toàn chỉ từ chu kỳ 30 giây?
+**Question:** which service has the highest code-guessing risk, which offers better phishing resistance, and why can't a method be declared secure solely from a 30-second period?
 
-### Câu hỏi ôn tập
+### Review Questions
 
-1. Trong TOTP, `T0`, `X`, `T` và `K` nghĩa là gì?
-2. Vì sao TOTP có thể hoạt động offline?
-3. Múi giờ Việt Nam khác UTC có khiến mã TOTP sai không nếu timestamp đúng?
-4. Vì sao sai lệch một giây đôi khi đủ khiến hai bên tạo hai mã khác nhau?
-5. Cửa sổ `[-1,0,+1]` tương ứng bao nhiêu counter ứng viên?
-6. Một OTP được hiển thị 30 giây có nhất thiết chỉ được server chấp nhận đúng 30 giây không?
-7. Vì sao chấp nhận mã đúng lần thứ hai là lỗi an toàn?
-8. Vì sao cửa sổ rộng phải đi kèm giới hạn số lần thử?
-9. Tại sao không nên tự học clock offset từ các yêu cầu xác thực thất bại?
-10. TOTP có khả năng chống phishing thời gian thực tương đương WebAuthn/FIDO2 không?
-11. Sai những tham số nào trong lúc đăng ký có thể tạo cảm giác “đồng hồ bị lệch”?
-12. Nếu nhiều node xác minh không đồng bộ giờ hoặc replay state, người dùng có thể gặp những lỗi gì?
+1. In TOTP, what do `T0`, `X`, `T`, and `K` mean?
+2. Why can TOTP work offline?
+3. Does Vietnam's time zone differing from UTC break TOTP if timestamps are accurate?
+4. Why is a one-second skew sometimes enough for two sides to produce different codes?
+5. How many candidate counters correspond to window `[-1,0,+1]`?
+6. Does an OTP displayed for 30 seconds necessarily mean the server only accepts it for exactly 30 seconds?
+7. Why is accepting a valid code a second time a security flaw?
+8. Why must wide windows be paired with attempt limits?
+9. Why should clock offset never be learned from failed authentication requests?
+10. Does TOTP provide real-time phishing resistance equivalent to WebAuthn/FIDO2?
+11. Which enrollment parameter mismatches can create the illusion of “clock drift”?
+12. If multiple verification nodes have out-of-sync clocks or replay state, what errors can users encounter?
 
-## 19. Tài liệu tham khảo và kết luận
+## 19. References and Conclusion
 
-Những tài liệu sau là nền tảng để đối chiếu khi xây dựng hoặc đánh giá một chính sách TOTP thực tế:
+The following documents serve as baselines when building or evaluating a real-world TOTP policy:
 
-- [IETF RFC 6238 – TOTP: Time-Based One-Time Password Algorithm](https://datatracker.ietf.org/doc/html/rfc6238): công thức thời gian, time step, test vectors, độ lệch và yêu cầu an toàn khi xác minh mã.
-- [IETF RFC 4226 – HOTP: An HMAC-Based One-Time Password Algorithm](https://datatracker.ietf.org/doc/html/rfc4226): HOTP, dynamic truncation, yêu cầu xác minh và chống thử đoán.
-- [NIST SP 800-63B – Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): khái niệm authenticator, xác thực dùng mã, bảo vệ verifier, vòng đời và mức bảo đảm.
-- [OWASP – Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): bảo vệ bí mật, enrollment, recovery, rate limiting và hạn chế của OTP trước phishing.
+- [IETF RFC 6238 – TOTP: Time-Based One-Time Password Algorithm](https://datatracker.ietf.org/doc/html/rfc6238): time formula, time step, test vectors, skew, and security requirements for code verification.
+- [IETF RFC 4226 – HOTP: An HMAC-Based One-Time Password Algorithm](https://datatracker.ietf.org/doc/html/rfc4226): HOTP, dynamic truncation, verification requirements, and anti-guessing.
+- [NIST SP 800-63B – Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): authenticator concepts, code-based authentication, verifier protection, lifecycle, and assurance levels.
+- [OWASP – Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): secret protection, enrollment, recovery, rate limiting, and OTP limitations against phishing.
 
-**Ghi nhớ ba quy tắc vận hành:**
+**Remember three operational rules:**
 
-1. **Đúng thời gian:** hai phía phải có cùng khóa và tham số, tính bước từ Unix timestamp phù hợp; độ lệch theo giây không suy ra trực tiếp độ lệch theo counter.
-2. **Dung sai có giới hạn:** cửa sổ chấp nhận hỗ trợ mã sát ranh giới hoặc lệch đồng hồ, nhưng càng mở rộng càng tăng số ứng viên; không dùng cửa sổ lớn thay cho đồng bộ thời gian.
-3. **Một lần thật sự:** chỉ chấp nhận mã khớp khi còn hợp lệ, chưa được sử dụng, không vượt giới hạn thử và mọi điều kiện khác đều đạt; chống replay phải hoạt động cả trong hệ thống nhiều máy chủ.
+1. **Accurate time:** both sides must share the key and parameters, computing steps from an appropriate Unix timestamp; offset in seconds does not map directly to offset in counters.
+2. **Bounded tolerance:** acceptance windows accommodate boundary codes or clock skew, yet wider windows increase candidates; never use large windows as a substitute for time sync.
+3. **Truly one-time:** accept a matching code only when valid, unused, within attempt limits, and all other conditions pass; replay protection must work across multi-server systems.
 
-TOTP là phương tiện thuận tiện để tăng bảo vệ tài khoản khi được dùng trong một cơ chế xác thực phù hợp, nhưng nó **không tự chống phishing thời gian thực**. Đối với tài khoản có tác động cao, cần cân nhắc phương thức mật mã chống phishing, bảo vệ phiên và quy trình khôi phục chặt chẽ bên cạnh việc vận hành đúng đồng hồ và cửa sổ chấp nhận.
+TOTP is a convenient way to strengthen account protection when used in a proper authentication mechanism, yet it **does not inherently resist real-time phishing**. For high-impact accounts, consider phishing-resistant cryptographic methods, session protection, and strict recovery workflows alongside accurate clocks and acceptance windows.

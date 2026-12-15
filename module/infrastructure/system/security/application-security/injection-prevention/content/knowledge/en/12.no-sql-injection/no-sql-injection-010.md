@@ -1,21 +1,21 @@
-# Cassandra query binding: tách CQL khỏi dữ liệu để phòng chống NoSQL injection
+# Cassandra Query Binding: Separating CQL from Data to Prevent NoSQL Injection
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao **Cassandra Query Language (CQL)** vẫn có ranh giới giữa cú pháp truy vấn và dữ liệu, dù Apache Cassandra thuộc nhóm cơ sở dữ liệu NoSQL.
-2. Dùng **prepared statements** và **bind markers** để truyền giá trị từ HTTP, mobile app, job hoặc file vào truy vấn mà không tự nối chuỗi CQL.
-3. Viết ví dụ đúng với **DataStax/Apache Cassandra Java Driver 4.x** và **Python cassandra-driver**, hiểu cách chuẩn bị, bind, thực thi và tái sử dụng truy vấn.
-4. Xử lý tên keyspace, bảng, cột, lựa chọn truy vấn và điều kiện động bằng **allowlist** và câu CQL do server quyết định, không dùng placeholder cho identifier.
-5. Kết hợp kiểm tra kiểu, **tenant/row-level business authorization**, data modeling theo partition key, giới hạn truy vấn, batch, TTL và least privilege.
-6. Xây dựng ca kiểm thử chứng minh dữ liệu có dấu nháy hoặc cú pháp giống CQL không đổi cấu trúc truy vấn và người gọi không truy cập ngoài phạm vi quyền.
+1. Explain why **Cassandra Query Language (CQL)** still has a boundary between query syntax and data, even though Apache Cassandra belongs to the NoSQL database family.
+2. Use **prepared statements** and **bind markers** to pass values from HTTP, mobile apps, jobs, or files into queries without concatenating CQL strings.
+3. Write proper examples with **DataStax/Apache Cassandra Java Driver 4.x** and **Python `cassandra-driver`**, understanding how to prepare, bind, execute, and reuse statements.
+4. Handle keyspace, table, and column names, query selections, and dynamic predicates using **allowlists** and server-chosen CQL statements, without treating value markers as identifier placeholders.
+5. Combine type validation, **tenant/row-level business authorization**, partition-key data modeling, query bounds, batches, TTLs, and least privilege.
+6. Design test cases demonstrating that inputs with quotes or CQL-like syntax do not alter query structure and callers cannot access data outside their permitted scope.
 
-## 1. Cassandra là NoSQL nhưng CQL vẫn là một ngôn ngữ có cú pháp
+## 1. Cassandra Is NoSQL, Yet CQL Remains a Syntax-Bearing Language
 
-Apache Cassandra lưu dữ liệu theo mô hình wide-column và thường được thiết kế theo mẫu truy cập thay vì join quan hệ như SQL truyền thống. Người dùng tương tác với Cassandra qua **CQL** với các câu lệnh giống SQL, ví dụ `SELECT`, `INSERT`, `UPDATE` và `DELETE`. Tuy nhiên, CQL không hỗ trợ toàn bộ tính năng hay toán tử của SQL; không nên bê nguyên cú pháp và mẫu khai thác của một hệ quản trị quan hệ sang Cassandra.
+Apache Cassandra stores data in a wide-column model and is typically designed around access patterns rather than relational joins like traditional SQL. Applications interact with Cassandra via **CQL**, which uses SQL-like statements such as `SELECT`, `INSERT`, `UPDATE`, and `DELETE`. However, CQL does not support all relational SQL features or operators; do not copy relational database syntax and exploitation assumptions verbatim onto Cassandra.
 
-Ví dụ truy vấn hợp lệ với một bảng Cassandra:
+Example of a valid query against a Cassandra table:
 
 ```sql
 SELECT order_id, status, total_cents
@@ -24,74 +24,74 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND order_id = 22222222-2222-2222-2222-222222222222;
 ```
 
-Trong câu CQL này, `SELECT`, `FROM`, `WHERE`, tên keyspace, bảng và cột là **cú pháp điều khiển**; hai UUID ở vị trí `tenant_id` và `order_id` là **giá trị**. Khi ứng dụng nối trực tiếp giá trị không tin cậy vào CQL text, dữ liệu có thể làm biến dạng cú pháp hoặc thay đổi cách hiểu truy vấn.
+In this CQL statement, `SELECT`, `FROM`, `WHERE`, keyspace, table, and column names are **control syntax**; the two UUIDs for `tenant_id` and `order_id` are **values**. When an application concatenates untrusted values directly into CQL text, data can distort syntax or alter how the query is parsed.
 
-Ví dụ dễ mắc lỗi:
+Vulnerable example:
 
 ```java
-// KHÔNG AN TOÀN: username do client gửi bị nối vào CQL text.
+// UNSAFE: client-sent username is concatenated into CQL text.
 String username = request.getParameter("username");
 String cql = "SELECT user_id FROM app.users_by_name " +
              "WHERE username = '" + username + "'";
 session.execute(cql);
 ```
 
-Chỉ cần một tên hợp lệ có dấu nháy như `O'Brien` cũng có thể khiến truy vấn ghép chuỗi sai cú pháp. Input ác ý có thể lợi dụng ngữ pháp và cách xử lý cụ thể của CQL để ảnh hưởng truy vấn. **Không được giả định các payload SQL cổ điển như `OR 1=1` luôn hoạt động trong CQL**: bề mặt injection thực tế phụ thuộc ngôn ngữ, driver, phiên bản và câu truy vấn.
+Even a legitimate name containing an apostrophe like `O'Brien` breaks the concatenated query's syntax. Malicious input can leverage CQL's specific grammar and handling to influence the query. **Never assume classic SQL payloads like `OR 1=1` always work identically in CQL**: actual injection surfaces depend on the language, driver, version, and statement.
 
-**NoSQL injection** trong bài này chủ yếu là **CQL injection do ghép chuỗi**. Nó không giống NoSQL operator injection của MongoDB, nơi object JSON chứa toán tử như `$ne` có thể bị đưa thẳng vào bộ lọc. Cassandra vẫn cần runtime validation, nhưng biện pháp giữ cú pháp CQL không bị input đổi là **query binding**.
+**NoSQL injection** in this lesson is primarily **CQL injection via string concatenation**. It differs from MongoDB NoSQL operator injection, where JSON objects containing operators like `$ne` can enter filters directly. Cassandra still requires runtime validation, while the primary defense keeping CQL syntax unaltered by input is **query binding**.
 
-## 2. Ranh giới tin cậy: nguồn dữ liệu → parser → driver → CQL
+## 2. Trust Boundary: Data Source → Parser → Driver → CQL
 
-Input không tin cậy có thể đến từ query/path parameter, JSON body, header, ứng dụng mobile, webhook, CSV, log hoặc giá trị đã lưu trong database. Dù được truyền qua TLS hay nằm trong hàng đợi nội bộ, dữ liệu đó **không tự trở thành cú pháp đáng tin**.
+Untrusted input can arrive from query/path parameters, JSON bodies, headers, mobile apps, webhooks, CSVs, logs, or values already stored in a database. Even when transported over TLS or read from an internal queue, that data **does not automatically become trusted syntax**.
 
 ```mermaid
 flowchart TD
-    A["HTTP / mobile / file / message: dữ liệu ngoài"] --> B["Parse + kiểm tra kiểu và phạm vi"]
-    B --> C["Xác minh principal và tenant được phép"]
-    C --> D["Chọn CQL template cố định"]
+    A["HTTP / mobile / file / message: external data"] --> B["Parse + validate types and ranges"]
+    B --> C["Verify principal and permitted tenant"]
+    C --> D["Select fixed CQL template"]
     D --> E["PreparedStatement: bind typed values"]
     E --> F["Cassandra driver / CQL engine"]
-    F --> G["Bảng đúng partition và quyền"]
-    G --> H["Kết quả giới hạn, không lộ dữ liệu ngoài quyền"]
+    F --> G["Table within proper partition and permissions"]
+    G --> H["Bounded results, no out-of-scope data leaked"]
 ```
 
-Với luồng an toàn, code ứng dụng quyết định **câu lệnh thực hiện điều gì**. Client chỉ cung cấp những giá trị được phép cho các vị trí mà driver định nghĩa là dữ liệu. Một câu CQL `SELECT ... WHERE username = ?` có một placeholder để bind chuỗi username; nội dung chuỗi không được phép tạo thêm cột, thao tác hoặc mệnh đề.
+In a safe flow, application code decides **what the statement does**. Clients supply only permitted values for slots the driver designates as data. A CQL statement `SELECT ... WHERE username = ?` has one placeholder for binding a username string; string content cannot introduce extra columns, operations, or clauses.
 
-| Thành phần | Ví dụ | Ai có quyền quyết định? |
+| Component | Example | Who Has Authority to Decide? |
 | --- | --- | --- |
-| Keyspace và bảng | `app.orders_by_tenant` | Ứng dụng/configuration đáng tin; không nhận trực tiếp từ request |
-| Tên cột và mẫu truy vấn | `tenant_id`, `order_id`, `SELECT` | Code server và data model |
-| Giá trị filter | `tenant_id = ?`, `order_id = ?` | Request hoặc ngữ cảnh đã kiểm tra, truyền qua bind |
-| Principal/tenant có quyền | Danh tính phiên, membership tenant | Authentication và authorization phía server |
-| Giới hạn truy vấn | Số phần tử, paging, TTL, timeout | Chính sách ứng dụng, không giao toàn quyền cho client |
+| Keyspace and table | `app.orders_by_tenant` | Trusted app/configuration; never accepted directly from requests |
+| Column names and query shape | `tenant_id`, `order_id`, `SELECT` | Server code and data model |
+| Filter values | `tenant_id = ?`, `order_id = ?` | Validated request or context, passed via bind |
+| Authorized principal/tenant | Session identity, tenant membership | Server-side authentication and authorization |
+| Query limits | Item count, paging, TTL, timeout | Application policy, never delegated wholly to client |
 
-Điều kiện bắt buộc: kiểm tra quyền **khác** kiểm tra injection. Một truy vấn có placeholder có thể trả dữ liệu tenant B nếu người dùng A được phép tự chọn `tenant_id` của B mà backend không xác minh quyền.
+Mandatory rule: authorization checks **differ from** injection checks. A query using placeholders can still return tenant B's data if user A is allowed to pick B's `tenant_id` without backend permission checks.
 
-## 3. Prepared statement và bind markers trong CQL
+## 3. Prepared Statements and Bind Markers in CQL
 
-**Prepared statement** đại diện cho một câu CQL với cấu trúc đã xác định và các vị trí đánh dấu bằng bind marker, thường là `?` hoặc tên marker tùy khả năng của driver. Ứng dụng **prepare** câu lệnh, tạo **bound statement** với giá trị có kiểu rồi **execute**.
+A **prepared statement** represents a CQL query with a fixed structure and positions marked by bind markers, typically `?` or named markers depending on driver support. The application **prepares** the statement, creates a **bound statement** with typed values, and **executes** it.
 
 ```text
-Không an toàn:
+Unsafe:
   "SELECT ... WHERE username = '" + input + "'"
 
-An toàn:
+Safe:
   CQL template: "SELECT ... WHERE username = ?"
   Bound value:  input
 ```
 
-Driver chịu trách nhiệm biểu diễn giá trị theo giao thức Cassandra, thay vì yêu cầu developer tự chèn dấu nháy và escape chuỗi. Về mặt thiết kế:
+The driver handles encoding values over the Cassandra wire protocol rather than requiring developers to insert quotes and escape strings manually. Design rules:
 
-1. **CQL text** phải do ứng dụng sở hữu; không ghép raw input vào trước khi gọi `prepare`.
-2. **Giá trị** được bind với thứ tự và kiểu đúng của placeholder.
-3. **Identifier và cú pháp động** được chọn từ tập đã phê duyệt, không coi marker giá trị là chỗ thay thế tùy ý.
-4. Prepared statement không chứng minh authorization, giới hạn dữ liệu hoặc hiệu năng truy vấn.
+1. **CQL text** must be owned by the application; never concatenate raw input before calling `prepare`.
+2. **Values** are bound with the exact order and type expected by each placeholder.
+3. **Identifiers and dynamic syntax** are chosen from an approved set; never treat value markers as arbitrary substitutions.
+4. Prepared statements do not prove authorization, result bounds, or query efficiency.
 
-Các driver thường cache metadata của prepared statement và có thể chuẩn bị lại câu lệnh khi node không còn thông tin đã chuẩn bị. Tái sử dụng câu CQL cố định giúp tránh chuẩn bị lặp không cần thiết, nhưng **prepared không đồng nghĩa truy vấn luôn nhanh**. Hiệu năng Cassandra còn phụ thuộc partition, clustering, replication, paging và kích thước kết quả.
+Drivers typically cache prepared-statement metadata and can re-prepare statements when a node no longer holds cached state. Reusing fixed CQL statements avoids redundant preparation, yet **prepared does not guarantee fast queries**. Cassandra performance also depends on partition keys, clustering columns, replication, paging, and result size.
 
-## 4. Mô hình bảng mẫu: một partition cho mỗi tenant
+## 4. Sample Table Model: One Partition per Tenant
 
-Để minh họa các ví dụ code, giả sử keyspace `app` đã được tạo bởi provisioning đáng tin cậy và có bảng:
+To illustrate code examples, assume keyspace `app` was created by trusted provisioning and has the table:
 
 ```sql
 CREATE TABLE app.orders_by_tenant (
@@ -104,15 +104,15 @@ CREATE TABLE app.orders_by_tenant (
 );
 ```
 
-Trong mô hình này, `tenant_id` là **partition key**, `order_id` là **clustering column**. Điều kiện `WHERE tenant_id = ? AND order_id = ?` xác định một hàng trong partition, phù hợp với kiểu truy vấn ví dụ.
+In this model, `tenant_id` is the **partition key** and `order_id` is the **clustering column**. The condition `WHERE tenant_id = ? AND order_id = ?` selects one row within a partition, matching the example lookup pattern.
 
-Đây chỉ là **mô hình đào tạo**, không mặc định tối ưu cho production. Partition theo riêng `tenant_id` có thể quá lớn nếu một tenant sở hữu hàng triệu đơn hàng; trong hệ thống thật, cần cân nhắc bucket theo khoảng thời gian, phân bố tenant, giới hạn kích thước partition và các mẫu truy cập thực tế. **Thiết kế partition là bài toán data modeling, không phải vấn đề được giải quyết bởi query binding.**
+This is solely a **training model**, not automatically optimal for production. Partitioning solely by `tenant_id` can grow too large if one tenant holds millions of orders; real systems must evaluate time-bucketed keys, tenant distribution, partition size limits, and actual access patterns. **Partition design is a data-modeling problem, not solved by query binding.**
 
-Một hệ thống có thể dùng thêm bảng `orders_by_status` hoặc materialized view để đáp ứng kiểu truy vấn khác; các bảng đó cũng cần cơ chế quyền và binding tương ứng.
+A system may add tables like `orders_by_status` or materialized views for other access patterns; those tables require matching authorization and binding as well.
 
-## 5. Java Driver 4.x: chuẩn bị một lần, bind nhiều lần
+## 5. Java Driver 4.x: Prepare Once, Bind Many Times
 
-Ví dụ sau sử dụng API Java Driver 4.x của Cassandra. `CqlSession` giả định được quản lý theo vòng đời ứng dụng; không tạo session mới cho từng request.
+The following example uses the Cassandra Java Driver 4.x API. `CqlSession` is assumed to be managed over the application lifecycle; never open a new session per request.
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -154,13 +154,13 @@ public final class OrderRepository {
 }
 ```
 
-Đường `findByTenantAndId.bind(...)` truyền **UUID đúng kiểu** theo thứ tự marker trong CQL. Nếu một input bên ngoài chứa chuỗi giống cú pháp CQL, parser UUID ở boundary sẽ từ chối nó; nếu bảng dùng khóa text, `setString` hoặc bind kiểu string vẫn phải giữ nội dung như dữ liệu thay vì ghép chuỗi.
+`findByTenantAndId.bind(...)` passes **typed UUIDs** matching the marker order in CQL. If external input contains CQL-like syntax, the boundary UUID parser rejects it; if a table uses text keys, `setString` or string binding still keeps contents as data rather than concatenating text.
 
-Ở lớp service, `authorizedTenantId` chỉ được đưa vào repository **sau khi xác thực danh tính và kiểm tra quyền truy cập tenant**. Tên biến không phải bằng chứng: API phải thực sự đảm bảo nguồn của giá trị đó đáng tin.
+At the service layer, `authorizedTenantId` may enter the repository **only after verifying identity and tenant permissions**. Variable names are not proof: the API must genuinely guarantee the value's trusted provenance.
 
-### Bind theo tên và theo vị trí
+### Positional vs. Named Binding
 
-Tùy driver và CQL, có thể dùng marker được đặt tên để giảm nhầm vị trí:
+Depending on driver and CQL, named markers can reduce positional errors:
 
 ```java
 PreparedStatement ps = session.prepare(
@@ -175,11 +175,11 @@ BoundStatement bound = ps.boundStatementBuilder()
 session.execute(bound);
 ```
 
-Khi cùng một tên marker xuất hiện nhiều lần hoặc dùng API bind khác, cần xem hành vi của driver cụ thể. Ưu tiên sử dụng một quy ước nhất quán trong codebase và có test kiểm chứng thứ tự/kiểu giá trị.
+When a named marker appears multiple times or different bind APIs are used, verify your specific driver's behavior. Prefer one consistent convention across the codebase with tests verifying parameter order and types.
 
-## 6. Python cassandra-driver: prepare và truyền tuple tham số
+## 6. Python `cassandra-driver`: Prepare and Pass a Parameter Tuple
 
-Ví dụ Python minh họa cùng mô hình bảng. Session và prepared statement được thiết lập trong thành phần repository lúc khởi tạo:
+Python example using the same table model. Sessions and prepared statements are initialized in the repository at startup:
 
 ```python
 from uuid import UUID
@@ -201,13 +201,13 @@ class OrderRepository:
         return self.session.execute(bound).one()
 ```
 
-Đối với request HTTP, chuyển text UUID sang `UUID` trong lớp xử lý đầu vào có cơ chế bắt lỗi, giới hạn độ dài và kiểm tra chính sách tenant. Không đặt `f"...{request.args['orderId']}..."` vào CQL template.
+For HTTP requests, parse UUID text into `UUID` in an input-handling layer with error handling, length bounds, and tenant policy checks. Never put `f"...{request.args['orderId']}..."` into a CQL template.
 
-**Lưu ý khi đọc ví dụ giữa các ngôn ngữ:** các API `session.prepare`, `bind`, `setUuid` có tên khác nhau ở mỗi thư viện; marker `?`/named marker và cách mã hóa giá trị phải dùng đúng theo driver. Dùng API bind thật sự, không tự thay `?` bằng nội dung request.
+**Note when comparing language examples:** APIs like `session.prepare`, `bind`, and `setUuid` differ in naming across libraries; `?` / named markers and value encoding must follow the specific driver. Use the real bind API—never substitute `?` manually with request content.
 
-## 7. Query binding không thay authorization và tenant isolation
+## 7. Query Binding Does Not Replace Authorization and Tenant Isolation
 
-Giả sử người dùng A thuộc tenant A, nhưng client gửi:
+Suppose user A belongs to tenant A, yet the client sends:
 
 ```json
 {
@@ -216,15 +216,15 @@ Giả sử người dùng A thuộc tenant A, nhưng client gửi:
 }
 ```
 
-Cả hai ID đều đúng định dạng UUID. Nếu service dùng thẳng `tenantId` để gọi `findOne(tenantId, orderId)`, câu CQL **không có injection**, nhưng vẫn có nguy cơ **BOLA/IDOR** nếu người dùng truy cập được order của tenant khác.
+Both IDs are valid UUIDs. If the service passes `tenantId` directly to `findOne(tenantId, orderId)`, the CQL statement has **no injection**, yet **BOLA/IDOR** still occurs if the user can read another tenant's order.
 
-Thiết kế an toàn phải có:
+A secure design must enforce:
 
-- Danh tính **principal** được lấy từ session/token đã xác minh; không tin `X-User-Id`, `X-Role` hoặc `X-Tenant-Id` tự khai.
-- Nếu người dùng chọn tenant, kiểm tra **membership và quyền cho hành động hiện tại**. Vai trò quản trị tenant A không tự cho phép truy cập tenant B.
-- Query dùng tenant ID **đã được xác minh quyền** làm partition key, không chỉ dựa vào order ID do client gửi.
-- Kiểm tra quyền đối với object cụ thể và dữ liệu liên quan (attachment, invoice, owner) khi chính sách đòi hỏi.
-- Với thao tác ghi, kiểm tra quyền thay đổi và trạng thái nghiệp vụ, không chỉ quyền đọc.
+- **Principal** identity comes from a verified session/token; never trust self-declared `X-User-Id`, `X-Role`, or `X-Tenant-Id`.
+- If a user can select a tenant, verify **membership and permissions for the current action**. An admin role in tenant A never grants access to tenant B.
+- Queries use the **permission-verified** tenant ID as the partition key, never relying solely on a client-supplied order ID.
+- Check permissions on specific objects and related data (attachments, invoices, owners) where required by policy.
+- For writes, verify modification permissions and business state, not merely read access.
 
 ```text
 Controller:
@@ -236,26 +236,26 @@ Service:
   order <- repository.findOne(authorizedTenantId, requestedOrderId)
 
 Response:
-  chỉ những trường được phép; không tiết lộ dữ liệu tenant khác
+  only permitted fields; never expose other tenants' data
 ```
 
-Đây là pseudocode về kiến trúc; `membershipPolicy.require` phải là **kiểm tra quyền thực** chứ không phải hàm chỉ trả lại tham số. Cassandra CQL không tự bảo đảm policy cấp hàng theo HTTP principal như một ORM service có kiểm tra owner; quyền cấp bảng/keyspace của database là lớp phòng thủ bổ sung.
+This is architectural pseudocode; `membershipPolicy.require` must perform a **real permission check** rather than echoing the parameter. Cassandra CQL does not enforce row-level policies per HTTP principal like an owner-checked service; database table/keyspace grants are a complementary defense layer.
 
-## 8. Dynamic CQL: bind value không áp dụng cho keyspace/table/column
+## 8. Dynamic CQL: Value Binding Does Not Apply to Keyspaces, Tables, or Columns
 
-Một lỗi phổ biến là nghĩ có thể đặt marker ở mọi vị trí:
+A common mistake is thinking bind markers work anywhere:
 
 ```java
-// SAI: marker này không đại diện tên bảng.
+// WRONG: markers cannot represent table names.
 session.prepare("SELECT * FROM ? WHERE tenant_id = ?");
 ```
 
-**Tên keyspace, bảng, cột, phép chọn truy vấn và phần cú pháp CQL** không phải là value parameter thông thường. Nếu ứng dụng cho phép client quyết định các thành phần này bằng cách nối chuỗi, ranh giới injection bị phá vỡ.
+**Keyspace names, table names, column names, query choices, and CQL syntax fragments** are not ordinary value parameters. Letting clients choose these components via string concatenation breaks the injection boundary.
 
-Mô hình nên dùng khi tính năng chỉ cho chọn một vài tài nguyên:
+Pattern to use when a feature selects among a few resources:
 
 ```java
-// Chỉ là các câu CQL hằng do server sở hữu.
+// Server-owned constant CQL statements only.
 final String ordersCql =
     "SELECT order_id FROM app.orders_by_tenant WHERE tenant_id = ?";
 final String invoicesCql =
@@ -264,39 +264,39 @@ final String invoicesCql =
 String cql = switch (validatedResourceKind) {
     case "orders" -> ordersCql;
     case "invoices" -> invoicesCql;
-    default -> throw new IllegalArgumentException("Resource không hợp lệ");
+    default -> throw new IllegalArgumentException("Invalid resource");
 };
 
 PreparedStatement ps = session.prepare(cql);
 session.execute(ps.bind(authorizedTenantId));
 ```
 
-Hai bảng nêu trên giả định đã tồn tại và có partition key `tenant_id`. Với production, hãy **prepare/cache truy vấn khi khởi tạo component**, không prepare lại mỗi request như ví dụ ngắn. Quan trọng là `validatedResourceKind` chỉ chọn một trong các CQL template cố định, không trở thành một đoạn CQL tự do.
+Both tables above are assumed to exist and have partition key `tenant_id`. In production, **prepare and cache statements during component initialization**, rather than preparing per request as in this short snippet. Crucially, `validatedResourceKind` picks solely from fixed CQL templates rather than supplying free-form CQL text.
 
-Nếu thật sự phải dùng keyspace động trong kiến trúc schema/keyspace-per-tenant, server cần ánh xạ tenant đã phân quyền sang identifier do provisioning quản lý. Dùng API identifier quoting/SQL-CQL builder đúng phiên bản driver, quote **từng thành phần tên** theo cú pháp CQL và tránh tự nối ký tự. **Identifier quoting không phải authorization**: một tên bảng/keyspace hợp lệ có thể vẫn thuộc tổ chức khác. Kiểm tra thêm quyền DB role, integrity của registry và behavior của connection/session.
+If a keyspace-per-tenant architecture genuinely requires dynamic keyspaces, the server must map an authorized tenant to a provisioning-managed identifier. Use your driver version's identifier-quoting or query-builder API, quote **each name component** per CQL syntax, and avoid manual character concatenation. **Identifier quoting is not authorization**: a valid table/keyspace name can still belong to another organization. Also verify DB role privileges, registry integrity, and connection/session behavior.
 
-## 9. CQL data modeling, ORDER BY, IN và ALLOW FILTERING
+## 9. CQL Data Modeling, `ORDER BY`, `IN`, and `ALLOW FILTERING`
 
-Prepared statement giúp tách dữ liệu khỏi cú pháp, nhưng **không khiến mọi truy vấn CQL trở nên hợp lệ hoặc hiệu quả**. Cassandra thiết kế truy vấn quanh partition key và clustering columns; không hỗ trợ join và các kiểu lọc/sắp xếp tùy ý như SQL quan hệ.
+Prepared statements separate data from syntax, yet **do not make every CQL query valid or efficient**. Cassandra designs queries around partition keys and clustering columns; it does not support relational joins or arbitrary filtering/sorting like SQL.
 
-Một số tình huống:
+Common situations:
 
-| Yêu cầu từ client | Rủi ro nếu làm tùy tiện | Thiết kế tốt hơn |
+| Client Request | Risk If Handled Arbitrarily | Better Design |
 | --- | --- | --- |
-| Lọc theo status không nằm trong khóa/index | Query có thể bị từ chối hoặc cần scan/filter tốn kém | Bảng theo access pattern, index thích hợp, có giới hạn |
-| Sort theo bất kỳ cột nào | CQL `ORDER BY` bị giới hạn theo clustering order và khả năng của schema | Chỉ hỗ trợ lựa chọn data model cho phép |
-| `IN` với hàng nghìn phần tử | Query lớn, tăng tài nguyên và độ trễ | Giới hạn số lượng, thiết kế partition/read pattern |
-| Thêm `ALLOW FILTERING` khi query lỗi | Có thể dẫn tới đọc/lọc nhiều dữ liệu ngoài dự kiến | Thiết kế bảng/index theo truy vấn, không bật tùy tiện |
-| Cho client truyền nguyên mệnh đề `WHERE` | Cú pháp CQL do client kiểm soát → injection | Filter DSL rất giới hạn, server tự dựng template |
-| Client chọn `LIMIT` quá lớn | Tốn tài nguyên, làm lộ nhiều dữ liệu | Kiểm tra giới hạn, paging/token phù hợp |
+| Filter by status outside key/index | Query may fail or require expensive scan/filter | Table per access pattern, suitable index, bounded |
+| Sort by any column | CQL `ORDER BY` is constrained by clustering order and schema | Support only options backed by data model |
+| `IN` with thousands of items | Huge query, elevated resources and latency | Cap item count; design partition/read pattern |
+| Adding `ALLOW FILTERING` when query fails | Can scan/filter far more data than expected | Model tables/indexes for queries; never enable casually |
+| Letting clients send raw `WHERE` clauses | Client-controlled CQL syntax → injection | Very narrow filter DSL; server builds templates |
+| Client choosing huge `LIMIT` | Resource exhaustion, broad data exposure | Validate bounds; use proper paging/tokens |
 
-Không dùng `ALLOW FILTERING` làm cách sửa tự động mọi query bị Cassandra từ chối. Nó **không phải cơ chế chống injection** và có thể làm tăng tải. Tương tự, `IN` và các chức năng truy vấn có nhiều giới hạn phụ thuộc schema và phiên bản Cassandra. Hãy dùng query có thể thực thi hiệu quả theo partition key; chỉ bind các value mà CQL/driver cho phép.
+Never turn on `ALLOW FILTERING` as an automatic fix whenever Cassandra rejects a query. It **is not an injection defense** and can spike cluster load. Likewise, `IN` and query features carry restrictions depending on schema and Cassandra version. Write queries that execute efficiently by partition key, binding only values permitted by CQL/driver.
 
-Về danh sách `IN`, driver và phiên bản CQL có thể hỗ trợ những cách bind khác nhau như nhiều marker hoặc bind collection tại vị trí được hỗ trợ. Phải xác minh cách khai báo và kiểu dữ liệu cụ thể trong stack đang dùng; **không** nối một chuỗi ID do client cung cấp vào `IN (...)`. Nếu phải tạo số marker động, chỉ sinh marker từ **số lượng phần tử đã kiểm tra**, rồi bind mỗi value; áp giới hạn phần tử.
+For `IN` lists, drivers and CQL versions support different binding forms such as multiple markers or binding a collection where permitted. Verify the exact declaration and types in your stack; **never** concatenate a client-supplied list of IDs into `IN (...)`. If generating dynamic marker counts, generate markers strictly from a **validated element count** and bind each value, capping list size.
 
-## 10. Ghi dữ liệu: INSERT, UPDATE, TTL và batch
+## 10. Writing Data: `INSERT`, `UPDATE`, TTL, and Batch
 
-Binding quan trọng cả với thao tác ghi:
+Binding matters equally for write operations:
 
 ```java
 PreparedStatement updateNote = session.prepare(
@@ -310,106 +310,106 @@ BoundStatement bound = updateNote.bind(
 session.execute(bound);
 ```
 
-`validatedNote` là string đã được kiểm tra kiểu và độ dài. Dấu nháy hoặc chuỗi giống CQL trong nội dung ghi chú **vẫn chỉ là dữ liệu**.
+`validatedNote` is a type- and length-checked string. Quotes or CQL-like strings inside the note **remain strictly data**.
 
-**Quan trọng về Cassandra:** một `UPDATE` thông thường có thể mang ngữ nghĩa *upsert* khi hàng chưa tồn tại; đừng giả định giống một số database quan hệ rằng thao tác luôn sửa đúng một hàng có trước. Với tác vụ chỉ cho sửa bản ghi tồn tại hoặc cần so sánh trạng thái, phải thiết kế điều kiện ứng dụng phù hợp, cân nhắc **lightweight transaction (LWT)** và kiểm tra kết quả `[applied]` khi dùng conditional mutation.
+**Critical Cassandra detail:** a plain `UPDATE` carries *upsert* semantics when the row does not exist yet; do not assume like some relational databases that it modifies only an existing row. When updates must touch only existing records or check state, enforce appropriate application conditions, consider **lightweight transactions (LWTs)**, and inspect `[applied]` when using conditional mutations.
 
-### TTL và write timestamp
+### TTL and Write Timestamp
 
-Cassandra hỗ trợ TTL cho dữ liệu ghi theo những điều kiện nhất định. Nếu nghiệp vụ cho phép client chọn TTL, phải kiểm tra **giá trị và giới hạn giữ dữ liệu** trước khi đưa vào lệnh; TTL quá ngắn có thể làm mất dữ liệu sớm, TTL quá dài có thể phá chính sách lưu trữ.
+Cassandra supports TTL on written data under specific rules. If business logic lets clients pick TTL, validate **value and retention limits** before passing it to the command; overly short TTLs drop data prematurely, while huge TTLs can violate retention policies.
 
 ```java
-// Ví dụ CQL có TTL marker; hỗ trợ cụ thể tùy phiên bản CQL/driver.
+// Example CQL with TTL marker; exact support depends on CQL/driver version.
 PreparedStatement updateWithTtl = session.prepare(
     "UPDATE app.orders_by_tenant USING TTL ? SET note = ? " +
     "WHERE tenant_id = ? AND order_id = ?"
 );
-int validatedTtlSeconds = 3600; // Kiểm tra giới hạn theo chính sách.
+int validatedTtlSeconds = 3600; // Validate bounds per policy.
 session.execute(updateWithTtl.bind(
     validatedTtlSeconds, validatedNote,
     authorizedTenantId, validatedOrderId
 ));
 ```
 
-TTL không phải nơi client được phép chèn cú pháp `USING` tùy ý. Tránh cho client chọn write timestamp vượt chính sách; timestamp ảnh hưởng thứ tự thắng của các bản ghi trong cơ chế last-write-wins. Các giới hạn thời gian và retention cần được xác định trong domain service.
+TTL must never let clients inject arbitrary `USING` syntax. Avoid letting clients set write timestamps outside policy; timestamps determine winning values under last-write-wins. Time and retention limits belong in the domain service.
 
-### Batch và điều kiện cập nhật
+### Batches and Conditional Updates
 
-Cassandra `BATCH` **không nên dùng mặc định để tăng tốc mọi write**. Batch lớn hoặc trên nhiều partition có thể tăng tải và gây điểm nghẽn. Chỉ dùng khi ngữ nghĩa và data model yêu cầu; giới hạn số mutation, kích thước và số partition theo thực tế triển khai. Bind tham số cho từng statement trong batch, không tạo một chuỗi CQL ghép nhiều payload từ client.
+Cassandra `BATCH` **should not be used by default to speed up arbitrary writes**. Large batches or cross-partition batches increase load and create bottlenecks. Use batches only where semantics and data modeling require them; cap mutation count, size, and partition count per deployment reality. Bind parameters for every statement inside the batch rather than concatenating multiple client payloads into one CQL string.
 
-Một conditional update dùng cú pháp CQL như `IF status = ?` có thể yêu cầu LWT và chi phí đồng thuận lớn hơn thao tác thông thường. Nếu dùng, phải kiểm tra kết quả áp dụng thay vì mặc định thành công, đồng thời bảo đảm quyền tenant/object trước khi ghi. Cơ chế LWT phục vụ điều kiện cạnh tranh, **không thay authorization**.
+Conditional updates using CQL syntax like `IF status = ?` can require LWTs with higher consensus overhead than ordinary writes. When used, verify the applied result rather than assuming success, and ensure tenant/object permissions before writing. LWTs solve concurrency races—**they do not replace authorization**.
 
-## 11. Database roles, least privilege và các cơ chế bảo vệ bổ sung
+## 11. Database Roles, Least Privilege, and Complementary Defenses
 
-Một truy vấn bind đúng có thể vẫn đọc/sửa dữ liệu sai nếu service dùng credentials có phạm vi quá rộng và authorization sai. Tùy phiên bản Cassandra, hệ thống quản lý authentication/role và các quyền trên keyspace, table hoặc resource khác.
+A properly bound query can still read or modify unauthorized data if the service uses overly broad credentials and lacks authorization. Depending on Cassandra version, roles govern authentication and permissions across keyspaces, tables, and other resources.
 
-Các nguyên tắc khi vận hành:
+Operational principles:
 
-1. Dùng danh tính database dành riêng cho service; không thực thi request thường bằng tài khoản quản trị có quyền `CREATE`, `ALTER`, `DROP` tùy ý.
-2. Cấp quyền `SELECT`, `MODIFY` và những quyền cần thiết theo mô hình Cassandra/phiên bản, tránh cấp vượt nhu cầu. Chính sách business-level tenant vẫn phải kiểm tra ở ứng dụng.
-3. Giới hạn endpoint cho phép DDL hoặc thay đổi role, tách đường provisioning/migration khỏi runtime API.
-4. Bảo vệ credentials/secret và kết nối theo cấu hình phù hợp; không log mật khẩu, token hoặc giá trị bind nhạy cảm.
-5. Cấu hình timeout, paging, retry policy, rate limiting và hạn chế dữ liệu trả về. Kiểm tra retry có thể làm lặp mutation không idempotent.
-6. Đánh giá giới hạn blast radius: một tài khoản database chung có quyền với toàn bộ tenant làm tăng tác động nếu app thiếu authorization.
+1. Use a dedicated database identity per service; never execute normal requests with an admin account holding `CREATE`, `ALTER`, or `DROP` rights.
+2. Grant `SELECT`, `MODIFY`, and strictly required permissions per your Cassandra version/model without over-provisioning. Business-level tenant policy must still be checked in the application.
+3. Restrict endpoints or paths allowed to run DDL or role changes, separating provisioning/migrations from runtime APIs.
+4. Protect credentials/secrets and connections properly; never log passwords, tokens, or sensitive bound values.
+5. Configure timeouts, paging, retry policies, rate limiting, and response caps. Beware retries repeating non-idempotent mutations.
+6. Assess blast radius: one shared database account with rights across all tenants increases impact if the app misses an authorization check.
 
-**Cassandra GRANT quyền trên bảng/keyspace không tự biến thành kiểm tra owner ở từng hàng.** Nếu dùng shared-table với `tenant_id` là partition key, service vẫn phải kiểm tra quyền tenant trước mọi read/write. Không suy ra row-level authorization từ việc CQL có tham số.
+**Cassandra `GRANT` on a table/keyspace does not turn into per-row owner checks.** When using a shared table partitioned by `tenant_id`, the service must still verify tenant rights before every read or write. Never infer row-level authorization from parameterized CQL.
 
-## 12. Second-order injection và dữ liệu từ bảng cấu hình
+## 12. Second-Order Injection and Data from Configuration Tables
 
-Không phải mọi nguồn nguy hiểm đều đến trực tiếp từ request hiện tại. Giả sử ứng dụng lưu tên bảng báo cáo bằng truy vấn có bind, sau đó một job nền đọc và ghép giá trị này vào CQL:
+Not every dangerous input arrives from the current HTTP request. Suppose an application saves a report table name via a bound query, and a background job later reads and concatenates that value into CQL:
 
 ```text
-Lúc lưu:
+On save:
   INSERT INTO app.report_config (...) VALUES (?, ...)
-  (tên bảng được lưu như data)
+  (table name stored as data)
 
-Lúc thực thi job:
+During job execution:
   "SELECT ... FROM " + savedTableName + " WHERE tenant_id = ?"
-  (tên bảng được dùng như cú pháp)
+  (table name used as syntax)
 ```
 
-Lỗi có thể xuất hiện ở **lần sử dụng thứ hai**. Việc dữ liệu đã nằm trong Cassandra không có nghĩa nó có nguồn đáng tin. Khi config chọn table/keyspace, dùng **ID nghiệp vụ** đã kiểm tra và ánh xạ sang danh sách table/query template server kiểm soát; không chèn CQL fragment do người dùng từng lưu.
+The bug strikes on **second use**. Being stored inside Cassandra does not make data trusted. When configs pick tables or keyspaces, store validated **business IDs** and map them to server-controlled table/query templates; never interpolate user-saved CQL fragments.
 
-Các nguồn khác cần review: tên cột trong export, điều kiện tìm kiếm lưu trước, cấu hình từ tenant admin, metadata import, truy vấn do job scheduler tạo, dữ liệu trong message queue và các trường client gửi dưới dạng JSON. Khi một trường string được dùng làm identifier, phải xem lại **ai được quyền đặt giá trị đó**.
+Other sources to review: export column names, saved search conditions, tenant-admin configs, imported metadata, scheduler-built queries, message queue payloads, and JSON fields sent by clients. Whenever a string becomes an identifier, review **who had authority to set that value**.
 
-## 13. Ghi log, xử lý lỗi và quan sát truy vấn
+## 13. Logging, Error Handling, and Query Observability
 
-Thao tác theo prepared statement làm rõ đường dataflow, nhưng logging/tracing cũng cần thiết kế an toàn:
+Prepared statements clarify data flow, yet logging and tracing also need secure design:
 
-- Ghi **query template/operation ID**, thời gian, kết quả, request correlation ID và tenant đã xác minh; không log mọi bound value một cách mặc định.
-- Che dữ liệu nhạy cảm và hạn chế lưu raw CQL/stack trace trong response cho client. Lỗi parser, invalid type, unauthorized tenant hoặc timeout nên được ánh xạ thành mã lỗi phù hợp.
-- Khi quan sát truy vấn thất bại, phân biệt **invalid query do schema CQL**, **authentication/authorization**, **unavailable/timeout** và giới hạn tài nguyên; tránh sửa lỗi bằng cách bật `ALLOW FILTERING` vô điều kiện.
-- Kiểm soát dữ liệu đầu vào được phản chiếu lên dashboard: string từ Cassandra vẫn phải output-encode khi hiển thị HTML để tránh XSS.
-- Nếu query dùng execution profile, consistency level hoặc speculative execution, phải xem chúng ảnh hưởng latency, retry và tính đúng đắn; đây không phải biện pháp thay thế bind parameter.
+- Log **query template/operation ID**, latency, outcome, request correlation ID, and verified tenant; avoid logging all bound values by default.
+- Mask sensitive data and keep raw CQL/stack traces out of client responses. Map parser failures, invalid types, unauthorized tenants, and timeouts to appropriate error codes.
+- When diagnosing failed queries, distinguish **invalid query from CQL schema**, **authentication/authorization**, **unavailable/timeout**, and resource limits; avoid fixing errors by blindly enabling `ALLOW FILTERING`.
+- Sanitize/encode reflected data on dashboards: strings fetched from Cassandra must still be output-encoded when rendered as HTML to prevent XSS.
+- When using execution profiles, consistency levels, or speculative execution, evaluate their impact on latency, retries, and correctness; none of them replace parameter binding.
 
-Đặc biệt, **đừng tự tạo CQL string chứa secret để “dễ debug”**. Nhiều log driver có thể lưu statement, và một số chế độ tracing có thể ghi metadata. Dùng dữ liệu kiểm thử giả khi cần kiểm tra statement.
+In particular, **never construct CQL strings containing secrets just for "easier debugging."** Driver logs may capture statements, and tracing modes may record metadata. Use synthetic test data when inspecting statements.
 
-## 14. Bộ kiểm thử Cassandra query binding
+## 14. Cassandra Query Binding Test Suite
 
-Thử nghiệm chỉ nên chạy trong môi trường được phép, trên keyspace/test cluster và dữ liệu không nhạy cảm. Xác minh cả **cấu trúc CQL được gửi** và **đối tượng thực sự được truy cập**, không chỉ status code.
+Run tests only in authorized environments, on dedicated test clusters/keyspaces, with non-sensitive data. Verify both the **dispatched CQL structure** and **actual accessed objects**, not merely HTTP status codes.
 
-| Ca kiểm thử | Input/hành vi thử | Điều mong đợi |
+| Test Case | Input / Behavior Tested | Expected Result |
 | --- | --- | --- |
-| UUID hợp lệ | `tenant_id` và `order_id` đúng định dạng | Trả đúng một hàng hoặc không có hàng |
-| UUID sai định dạng | `orderId="abc"` | Bị từ chối ở parser/validation; không ghép text vào CQL |
-| Tên chứa nháy | `username="O'Brien"` | Nếu kiểu string được cho phép, bind và tìm literal; không lỗi syntax |
-| Cú pháp giống truy vấn | String có dấu nháy, comment, dấu chấm phẩy | Không tạo mệnh đề hay thao tác CQL mới |
-| Cột/filter động | Tên cột không thuộc allowlist | Bị từ chối trước khi tạo query |
-| Keyspace/table động | Client gửi bảng/keyspace khác | Không ảnh hưởng template được server chọn |
-| Object JSON thay string | `username={"$ne":null}` | Bị từ chối theo kiểu; không chuyển object bừa vào driver |
-| Tenant khác | A gửi UUID tenant B | Service từ chối theo policy, dù UUID hợp lệ |
-| Order khác chủ | A gửi orderId thuộc phạm vi không cho phép | Không đọc/sửa ngoài quyền |
-| UPDATE không tồn tại | Gửi khóa của hàng chưa tạo | Không vô tình upsert ngoài nghiệp vụ |
-| TTL không hợp lệ | TTL âm, quá ngắn hoặc quá lớn | Không thực thi mutation vi phạm chính sách |
-| Danh sách lớn | `IN` có nhiều phần tử | Giới hạn số lượng, không ghép giá trị thành CQL |
-| Full scan | Filter cần `ALLOW FILTERING` | Không bật tùy ý; query theo data model |
-| Retry/timeout | Mạng lỗi trong lúc ghi | Không lặp side effect sai ngữ nghĩa; xử lý lỗi nhất quán |
-| Background job | Table/query từ cấu hình đã lưu | Chỉ chọn template allowlisted, không second-order injection |
-| Trả dữ liệu cho web | Note chứa HTML | Được render như text hoặc output-encode theo sink |
+| Valid UUIDs | Well-formed `tenant_id` and `order_id` | Returns matching row or empty result |
+| Malformed UUID | `orderId="abc"` | Rejected at parser/validation; never concatenated into CQL |
+| Name with apostrophe | `username="O'Brien"` | When string is allowed, bound and matched literally; no syntax error |
+| Query-like syntax | Strings with quotes, comments, semicolons | Creates no new CQL clauses or operations |
+| Dynamic column/filter | Column name outside allowlist | Rejected before building query |
+| Dynamic keyspace/table | Client sends another table/keyspace | Cannot alter server-selected template |
+| JSON object instead of string | `username={"$ne":null}` | Rejected for type mismatch; never passed blindly to driver |
+| Different tenant | A sends tenant B's UUID | Service rejects per policy despite valid UUID |
+| Different owner's order | A sends unauthorized `orderId` | Cannot read or modify outside permissions |
+| UPDATE non-existent row | Key for nonexistent row | Does not accidentally upsert outside business rules |
+| Invalid TTL | Negative, too short, or too long TTL | Rejected; no policy-violating mutation executes |
+| Large list | `IN` with many elements | Capped count; values never concatenated into CQL |
+| Full scan | Filter requiring `ALLOW FILTERING` | Not enabled arbitrarily; queries match data model |
+| Retry/timeout | Network failure during write | Does not repeat non-idempotent side effects; consistent errors |
+| Background job | Table/query from stored config | Picks only allowlisted templates; no second-order injection |
+| Web output | Note containing HTML | Rendered as text or output-encoded per sink |
 
-### Cách kiểm thử qua code
+### Testing via Code
 
-Với Java Driver, test ở repository có thể spy/mock lớp thực thi hoặc dùng Cassandra test cluster để xác nhận:
+With the Java Driver, repository tests can spy/mock the execution layer or run against a Cassandra test cluster to verify:
 
 ```text
 CQL template:
@@ -417,33 +417,33 @@ CQL template:
   WHERE tenant_id = ? AND order_id = ?
 
 Bound values:
-  tenant_id = UUID đã được service xác minh quyền
-  order_id  = UUID từ request đã được parse
+  tenant_id = UUID verified by service for permissions
+  order_id  = parsed UUID from request
 ```
 
-Test auth phải có **hai tenant thực sự tồn tại với dữ liệu khác nhau**. Nếu một request của A đến B bị trả `404` chỉ vì order không tồn tại, test đó chưa chứng minh authorization. Bổ sung fixture có order thật của B, verify bị từ chối theo policy và không có thay đổi dữ liệu. Với thao tác ghi, kiểm tra cả kết quả conditional mutation và trạng thái cuối của hàng.
+Authorization tests must include **two real tenants with distinct data**. If A requesting B's order gets `404` solely because the order does not exist, that test fails to prove authorization. Seed a real order under B, verify rejection per policy, and confirm zero data changes. For writes, check both conditional-mutation outcomes and final row state.
 
-Các kiểm thử hợp đồng cần chứng minh không có đường code dùng `session.execute("..." + input)` hoặc `session.prepare("..." + input)` với input ở vị trí cú pháp. Static analysis có thể tìm ứng viên, nhưng vẫn cần review nguồn dữ liệu và quyền.
+Contract tests should confirm no code path runs `session.execute("..." + input)` or `session.prepare("..." + input)` with input in syntax positions. Static analysis can flag candidates, yet data provenance and authorization still need human review.
 
-## 15. Những ngộ nhận cần tránh
+## 15. Misconceptions to Avoid
 
-| Ngộ nhận | Vì sao chưa đúng | Phương án đúng |
+| Misconception | Why It Is Incorrect | Correct Approach |
 | --- | --- | --- |
-| “NoSQL không dùng SQL nên không injection” | CQL vẫn là ngôn ngữ có cú pháp điều khiển | Bind value bằng prepared statement |
-| “CQL hỗ trợ mọi cú pháp SQL” | Cassandra có mô hình truy vấn khác SQL quan hệ | Dựa vào tài liệu CQL/driver và data model thật |
-| “Prepare câu đã nối input vẫn an toàn” | Input đã bị đưa thành CQL text trước khi prepare | Chuẩn bị template cố định, bind sau |
-| “Marker thay được tên bảng/keyspace” | Marker dùng cho value, không cho identifier | Allowlist và identifier API/câu query hằng |
-| “Một UUID hợp lệ là có quyền xem order” | Đúng định dạng không chứng minh membership/ownership | Xác thực và object-level authorization |
-| “Bind xong thì query sẽ nhanh” | Cassandra còn chịu ảnh hưởng partition và truy vấn | Thiết kế bảng theo access pattern, paging, timeout |
-| “ALLOW FILTERING giúp query linh hoạt và an toàn” | Có thể tạo truy vấn tốn tài nguyên; không chống injection | Data modeling và giới hạn truy vấn |
-| “UPDATE chỉ sửa hàng đang có” | Cassandra UPDATE có thể có upsert semantics | Xác định contract, dùng điều kiện/LWT khi cần |
-| “Batch luôn nhanh và atomic toàn hệ thống” | Batch đa partition có chi phí và ngữ nghĩa riêng | Chỉ dùng khi cần, giới hạn và kiểm thử |
-| “Role database có quyền là mọi user web đều có quyền” | DB role và quyền nghiệp vụ khác nhau | Chính sách tenant/action tại service |
-| “Đã lấy từ Cassandra thì là trusted” | Dữ liệu có thể bắt nguồn từ user trước đó | Giữ data/code boundary cho mọi lần dùng |
+| "NoSQL doesn't use SQL, so no injection" | CQL is still a syntax-bearing control language | Bind values via prepared statements |
+| "CQL supports all SQL syntax" | Cassandra's query model differs from relational SQL | Follow CQL/driver docs and real data modeling |
+| "Preparing a concatenated string is safe" | Input already became CQL text prior to `prepare` | Prepare fixed templates; bind afterward |
+| "Markers can replace table/keyspace names" | Markers bind values, not identifiers | Use allowlists, identifier APIs, or constant queries |
+| "A valid UUID grants permission to view the order" | Format validity does not prove membership/ownership | Enforce authentication and object-level authorization |
+| "Once bound, queries are fast" | Cassandra performance depends on partitions and access patterns | Design tables for access patterns, paging, timeouts |
+| "`ALLOW FILTERING` makes queries flexible and safe" | Can trigger expensive scans; does not prevent injection | Proper data modeling and query bounds |
+| "`UPDATE` only edits existing rows" | Cassandra `UPDATE` can carry upsert semantics | Define contracts; use conditions/LWTs when needed |
+| "Batches are always fast and globally atomic" | Multi-partition batches carry distinct cost and semantics | Use only when needed, bounded and tested |
+| "If the DB role has access, every web user has access" | DB roles differ from business permissions | Enforce tenant/action policies in services |
+| "Data fetched from Cassandra is trusted" | Data may have originated from an earlier user | Maintain data/code boundaries on every reuse |
 
-## 16. Bài tập tình huống: API tìm đơn hàng đa tenant
+## 16. Case Study Exercise: Multi-Tenant Order Lookup API
 
-Một ứng dụng dùng Cassandra nhận request:
+A Cassandra-backed application receives the request:
 
 ```http
 GET /orders?tenantId=bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb&orderId=22222222-2222-2222-2222-222222222222&sort=created_at
@@ -451,10 +451,10 @@ Authorization: Bearer <token-of-tenant-a-user>
 X-Cassandra-Table: app.orders_by_tenant
 ```
 
-Code phía backend:
+Backend code:
 
 ```java
-// KHÔNG AN TOÀN: mọi thành phần từ client đều được tin.
+// UNSAFE: trusts every client-supplied component.
 String table = request.getHeader("X-Cassandra-Table");
 String tenant = request.getParameter("tenantId");
 String order = request.getParameter("orderId");
@@ -464,25 +464,25 @@ String cql = "SELECT * FROM " + table +
 session.execute(cql);
 ```
 
-Developer đề xuất thêm `session.prepare(cql)` nhưng giữ nguyên phép nối chuỗi.
+A developer proposes adding `session.prepare(cql)` while keeping the string concatenation.
 
-**Câu hỏi:** Cách sửa đó có đủ không? Hãy thiết kế lại luồng đọc/ghi và các test chứng minh cả chống injection lẫn chống truy cập chéo tenant.
+**Question:** Is that fix sufficient? Redesign the read/write flow and tests proving both injection prevention and cross-tenant isolation.
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
-1. **Không đủ.** Nếu ghép raw input trước rồi mới prepare, câu CQL đã bị tạo từ dữ liệu không tin cậy; chưa có placeholder giá trị.
-2. `X-Cassandra-Table` là header do client kiểm soát, không được quyết định bảng. Dùng query template cố định hoặc chọn mẫu từ allowlist đã được server kiểm soát.
-3. Parse `orderId`, `tenantId` thành UUID với giới hạn/validation; từ chối format sai ở boundary.
-4. Xác thực token để lấy principal; kiểm tra principal có quyền `orders.read` trong tenant đề nghị. Chỉ truyền tenant ID **đã được policy xác minh** xuống repository.
-5. Chuẩn bị CQL `SELECT order_id, status, total_cents FROM app.orders_by_tenant WHERE tenant_id = ? AND order_id = ?`, rồi bind hai UUID theo đúng thứ tự.
-6. Không dùng `sort` tùy ý. Với truy vấn theo một order ID, sort không có ý nghĩa; nếu cần danh sách sắp xếp, thiết kế bảng theo clustering order và chỉ cho những lựa chọn CQL hỗ trợ.
-7. Với cập nhật, kiểm tra quyền `orders.write`, field được phép sửa, trạng thái nghiệp vụ; nếu không được upsert, thiết kế conditional mutation và kiểm tra `[applied]`.
-8. Test có hai tenant và order tồn tại thực sự; A không được đọc/sửa B, header table bị bỏ qua, CQL text giữ nguyên khi input chứa dấu nháy/cú pháp, UUID lỗi bị từ chối, giá trị TTL hoặc số lượng kết quả vượt giới hạn bị chặn.
+1. **Insufficient.** Concatenating raw input before calling `prepare` builds CQL from untrusted data with no value placeholders.
+2. `X-Cassandra-Table` is a client-controlled header and must never choose tables. Use a fixed query template or select from a server-controlled allowlist.
+3. Parse `orderId` and `tenantId` as UUIDs with bounds/validation; reject invalid formats at the boundary.
+4. Authenticate the token to obtain the principal; verify the principal holds `orders.read` in the requested tenant. Pass only the **policy-verified** tenant ID down to the repository.
+5. Prepare `SELECT order_id, status, total_cents FROM app.orders_by_tenant WHERE tenant_id = ? AND order_id = ?`, and bind both UUIDs in order.
+6. Reject arbitrary `sort`. Single-order lookups have no meaningful sort; for sorted lists, model clustering order and expose only CQL-supported options.
+7. For updates, verify `orders.write`, editable fields, and business state; if upsert is disallowed, use conditional mutations and check `[applied]`.
+8. Test with two tenants and real existing orders: A cannot read/modify B, the table header is ignored, CQL text stays fixed when input contains quotes/syntax, invalid UUIDs are rejected, and out-of-policy TTLs or result counts are blocked.
 
-Phác thảo lời gọi an toàn:
+Sketch of the safe call:
 
 ```java
-// membershipPolicy.require() phải kiểm tra quyền thực sự.
+// membershipPolicy.require() must enforce real authorization.
 UUID authorizedTenantId = membershipPolicy.require(
     principal, requestedTenantId, "orders.read"
 );
@@ -495,8 +495,8 @@ PreparedStatement ps = session.prepare(
 Row row = session.execute(ps.bind(authorizedTenantId, orderId)).one();
 ```
 
-Trong ứng dụng thật, nên prepare/cache query khi khởi động service, không tạo mới trên mỗi request. Cần triển khai xử lý lỗi, tracing phù hợp, kiểm soát session và response DTO, đồng thời tránh dùng thông tin nhận từ client làm bằng chứng authorization.
+In real applications, prepare and cache statements during service startup rather than per request. Implement proper error handling, tracing, session controls, and response DTOs, and never treat client-supplied details as authorization proof.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Cassandra query binding là ranh giới bảo vệ giữa dữ liệu không tin cậy và cú pháp CQL.** Chuẩn bị query template do ứng dụng kiểm soát, bind giá trị theo đúng kiểu bằng driver, và không nối raw input vào CQL trước khi prepare. Keyspace, bảng, cột và cấu trúc truy vấn phải được chọn từ các lựa chọn đáng tin; marker không thay thế identifier. Đồng thời, Cassandra không tự biết người dùng HTTP có quyền trên tenant/hàng nào: cần validation, authentication, object/tenant authorization, quyền database tối thiểu, thiết kế partition hiệu quả, giới hạn TTL/batch/scan và kiểm thử trên dữ liệu thật của môi trường thử nghiệm. SQL/NoSQL injection, XSS, OS command injection và prompt injection có sink khác nhau; luôn dùng biện pháp đúng ngữ cảnh khi dữ liệu đi tới điểm sử dụng tiếp theo.
+**Cassandra query binding is the defensive boundary between untrusted data and CQL syntax.** Prepare application-controlled query templates, bind typed values through the driver, and never concatenate raw input into CQL prior to preparing. Keyspaces, tables, columns, and query structure must be chosen from trusted options; markers do not replace identifiers. At the same time, Cassandra does not know which HTTP user is permitted on which tenant or row: pair binding with validation, authentication, object/tenant authorization, least-privilege DB roles, effective partition modeling, limits on TTL/batch/scan, and tests against real test-environment data. SQL/NoSQL injection, XSS, OS command injection, and prompt injection have distinct sinks; always apply context-appropriate defenses wherever data moves next.

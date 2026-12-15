@@ -1,78 +1,78 @@
-# Kiểm thử khôi phục trong vòng đời danh tính IAM
+# Recovery Testing in IAM Identity Lifecycle
 
-## 1. Khôi phục IAM phải bảo toàn cả tính sẵn sàng và tính đúng đắn của quyền
+## 1. IAM Recovery Must Preserve Both Availability and Permission Correctness
 
-**Kiểm thử khôi phục** (recovery testing) xác minh hệ thống Identity and Access Management (IAM) có thể trở về trạng thái hoạt động an toàn sau lỗi hệ thống, mất kết nối, sai cấu hình, mất dữ liệu, lỗi đồng bộ hoặc sự cố danh tính. Với vòng đời **Joiner–Mover–Leaver (JML)**, tiêu chí quan trọng không chỉ là IdP/SSO đăng nhập trở lại được mà còn là **quyền truy cập sau khôi phục vẫn đúng theo trạng thái nhân sự và chính sách hiện hành**.
+**Recovery testing** verifies that an Identity and Access Management (IAM) system can return to a safe operational state after system outages, connectivity loss, misconfigurations, data loss, sync failures, or identity incidents. Within the **Joiner–Mover–Leaver (JML)** lifecycle, the critical requirement is not merely restoring IdP/SSO sign-ins, but ensuring **post-recovery access permissions remain accurate against current HR status and policy**.
 
-Trong module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`, IAM kết nối HRIS, Identity Provider (IdP), Single Sign-On (SSO), SCIM, các quyết định RBAC/ABAC, tài khoản dịch vụ và hệ thống kiểm toán. Một bản sao lưu cũ có thể chứa quyền của nhân viên đã nghỉ hoặc vai trò cũ của nhân viên đã chuyển bộ phận. Nếu restore nguyên trạng rồi mở truy cập, hệ thống có thể **hồi sinh entitlement đã thu hồi**. Vì vậy recovery testing phải kiểm tra đồng thời **khả năng phục vụ, tính toàn vẹn dữ liệu và kiểm soát bảo mật**.
+In module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`, IAM connects the HRIS, Identity Provider (IdP), Single Sign-On (SSO), SCIM, RBAC/ABAC decisions, service accounts, and auditing systems. An older backup may retain permissions of departed employees or legacy roles of transferred staff. Restoring it verbatim and reopening access could **resurrect revoked entitlements**. Recovery testing must therefore test **service availability, data integrity, and security controls** simultaneously.
 
-Những nhóm tình huống cần phân biệt:
+Scenario categories to distinguish:
 
-- **Khôi phục dịch vụ:** IdP, cơ sở dữ liệu IAM, connector SCIM hoặc message broker gặp sự cố rồi được phục hồi.
-- **Khôi phục trạng thái danh tính:** sửa identity bị khóa nhầm, mapping bị hỏng hoặc provisioning bị gián đoạn.
-- **Khôi phục quyền hợp lệ:** cấp lại entitlement bị mất do lỗi, nhưng chỉ sau khi đối chiếu với nguồn chuẩn và phê duyệt.
-- **Khôi phục xác thực:** reset MFA, thay credential, phục hồi tài khoản sau sự cố xác minh danh tính.
-- **Khôi phục sau thảm họa:** restore backup, chuyển sang vùng dự phòng, chạy lại event và đối soát quyền.
-- **Rehire / reactivation:** người từng Leaver trở lại; đây là luồng nghiệp vụ có xác minh và phê duyệt mới, **không phải lý do tự động mở lại quyền cũ**.
+- **Service recovery:** IdP, IAM database, SCIM connectors, or message brokers fail and are restored.
+- **Identity state recovery:** fixing erroneously locked identities, broken mappings, or interrupted provisioning.
+- **Valid permission recovery:** re-granting entitlements lost due to faults, but strictly after reconciling with the authoritative source and approvals.
+- **Authentication recovery:** resetting MFA, rotating credentials, and restoring accounts following identity verification incidents.
+- **Disaster recovery:** restoring backups, failing over to standby regions, replaying events, and reconciling entitlements.
+- **Rehire / reactivation:** a former Leaver returns; this is a business flow requiring fresh verification and approval, **not a reason to auto-restore old permissions**.
 
-## 2. Đặt mục tiêu phục hồi và tiêu chí kiểm thử
+## 2. Setting Recovery Objectives and Test Criteria
 
-Trước khi thử, lấy các chỉ tiêu được duyệt của tổ chức:
+Before testing, gather the organization's approved targets:
 
-| Chỉ tiêu | Ý nghĩa | Phép đo |
+| Metric | Meaning | Measurement |
 |---|---|---|
-| RTO (Recovery Time Objective) | Thời gian tối đa mục tiêu để khôi phục dịch vụ | Thời gian từ sự cố đến khi kiểm thử chức năng thiết yếu đạt |
-| RPO (Recovery Point Objective) | Mức mất dữ liệu tối đa chấp nhận được theo thời gian | Độ cũ của bản sao/trạng thái có thể phục hồi |
-| Revocation SLA | Thời hạn quyền bị thu hồi phải hết hiệu lực | Từ sự kiện hợp lệ đến API thực tế trả DENY |
-| Provisioning SLA | Thời hạn cấp/cập nhật quyền hợp lệ | Từ sự kiện đến trạng thái đúng tại ứng dụng |
-| Reconciliation window | Khoảng thời gian mục tiêu để xử lý sai lệch hậu phục hồi | Từ phục hồi hệ thống đến khi inventory/policy hội tụ |
-| Audit completeness | Mức độ đầy đủ của dấu vết kiểm toán | Kiểm tra event, actor, quyết định và trạng thái thực thi |
+| RTO (Recovery Time Objective) | Maximum target time to restore service | Elapsed time from outage until essential functional tests pass |
+| RPO (Recovery Point Objective) | Maximum acceptable data loss measured in time | Age of recoverable backup/state |
+| Revocation SLA | Deadline by which revoked permissions must lose effect | From valid event until real APIs return DENY |
+| Provisioning SLA | Deadline to grant/update valid permissions | From event until accurate state at applications |
+| Reconciliation window | Target window to resolve post-recovery drift | From system restoration until inventory/policy converge |
+| Audit completeness | Thoroughness of the audit trail | Verify events, actors, decisions, and execution states |
 
-**RTO đạt không đồng nghĩa bảo mật đạt.** Ví dụ IdP sẵn sàng sau 15 phút nhưng phục hồi backup trước thời điểm Leaver, khiến tài khoản nghỉ việc đăng nhập được: bài test phải FAIL về an toàn dù service health báo xanh.
+**Meeting RTO does not mean passing security.** For instance, if the IdP recovers in 15 minutes yet restores a pre-Leaver backup allowing a terminated account to sign in, the test must FAIL on security even though service health is green.
 
-Không mặc định các con số SLA/RTO/RPO trong tài liệu: giá trị phải lấy từ chính sách và kiến trúc được phê duyệt. Khi chưa có mục tiêu rõ ràng, ghi một finding về thiếu tiêu chí thay vì tự công bố PASS.
+Do not invent SLA/RTO/RPO numbers from thin air: values must come from approved policies and architecture. When clear targets are absent, log a finding for missing criteria rather than declaring PASS.
 
-## 3. Kiến trúc khôi phục và các nguồn sự thật
+## 3. Recovery Architecture and Sources of Truth
 
 ~~~mermaid
 flowchart TD
-    H[HRIS / nguồn trạng thái nhân sự hiện hành] --> O[IAM Recovery Orchestrator]
-    B[Backup IAM / IdP] --> O
-    E[Event log / outbox / queue] --> O
-    P[Policy RBAC / ABAC hiện hành] --> O
-    O --> V[Kiểm tra version, effectiveAt và precedence]
-    V --> I[Khôi phục dịch vụ IdP / IAM]
-    I --> C[Reconcile SCIM / ứng dụng đích]
-    C --> S[Kiểm thử SSO, token và quyền thực tế]
-    S --> Q{Đúng chính sách và SLA?}
-    Q -->|Có| A[Audit, xác nhận recovery]
-    Q -->|Không| F[Chặn quyền rủi ro, cảnh báo, remediation]
+    H[HRIS / Current Authoritative HR State] --> O[IAM Recovery Orchestrator]
+    B[IAM / IdP Backup] --> O
+    E[Event Log / Outbox / Queue] --> O
+    P[Current RBAC / ABAC Policy] --> O
+    O --> V[Check Version, effectiveAt, and Precedence]
+    V --> I[Restore IdP / IAM Services]
+    I --> C[Reconcile SCIM / Target Applications]
+    C --> S[Test SSO, Tokens, and Effective Permissions]
+    S --> Q{Matches Policy and SLA?}
+    Q -->|Yes| A[Audit, Confirm Recovery]
+    Q -->|No| F[Block Risky Access, Alert, Remediation]
 ~~~
 
-Phân biệt những thành phần:
+Distinguish these elements:
 
-1. **Source of truth:** nguồn nhân sự/nhà thầu và trạng thái vòng đời mới nhất có thẩm quyền.
-2. **Desired state:** danh tính, nhóm, vai trò, thuộc tính, thời hạn và ngoại lệ hợp lệ do policy tính toán.
-3. **Restored state:** dữ liệu thực sự thu được từ backup hoặc vùng dự phòng.
-4. **Observed state:** quyền có hiệu lực ở IdP, ứng dụng, phiên/tokens, tài khoản cục bộ và service identities.
+1. **Source of truth:** HR/contractor source and the latest authoritative lifecycle state.
+2. **Desired state:** identities, groups, roles, attributes, expirations, and valid exceptions calculated by policy.
+3. **Restored state:** data actually recovered from backups or standby regions.
+4. **Observed state:** effective permissions across the IdP, applications, sessions/tokens, local accounts, and service identities.
 
-Recovery an toàn cần đưa observed state về desired state; không được coi restored state là chân lý cuối cùng nếu nó cũ hơn sự kiện nghiệp vụ đã được xác nhận.
+Safe recovery must align the observed state to the desired state; never treat restored state as final truth if it is older than confirmed business events.
 
-## 4. Test oracle cho khôi phục an toàn
+## 4. Test Oracle for Safe Recovery
 
-Ví dụ ba sự kiện đã xảy ra:
+Suppose three events occurred:
 
 ~~~text
 v10: JOINER(person-301, SALES)
 v11: MOVER(person-301, FINANCE)
 v12: LEAVER(person-301, TERMINATED)
 
-Backup chứa trạng thái v10.
-Event log hoặc nguồn HRIS hiện hành chứa trạng thái v12.
-Sau recovery: person-301 phải TERMINATED; không được có quyền SALES/FINANCE.
+Backup holds state v10.
+Event log or current HRIS holds state v12.
+Post-recovery: person-301 must be TERMINATED; must hold neither SALES nor FINANCE permissions.
 ~~~
 
-Một oracle minh họa:
+Illustrative oracle:
 
 ~~~text
 current = sourceOfTruth.identityState(personId)
@@ -80,78 +80,78 @@ desired = policy.evaluate(current, approvedExceptions, effectiveTime)
 restored = restore.backupState(personId)
 actual = inventory.effectiveAccess(personId, allTargets)
 
-assert restored không được ghi đè current nếu dữ liệu cũ hơn
+assert restored must not overwrite current if data is older
 assert actual.unapprovedGrants == {}
-assert actual.requiredGrants == desired.requiredGrants sau SLA
+assert actual.requiredGrants == desired.requiredGrants after SLA
 assert terminatedIdentity cannot create new interactive session
 assert audit records recovery decisions and reconciliation
 ~~~
 
-Với hệ thống dùng nhiều nguồn, cần quy định rõ version/sequence có thể so sánh được giữa các sự kiện. Không chỉ dựa vào thứ tự message được phát lại, vì network retry và queue có thể giao sai thứ tự. Khi không thể xác minh tính mới hoặc tính hợp lệ của một quyết định cấp quyền, cơ chế an toàn là cách ly yêu cầu, yêu cầu đối chiếu hoặc tạm chặn quyền nhạy cảm theo chính sách.
+For multi-source systems, define clear comparable versions/sequences across events. Do not rely solely on replayed message order, because network retries and queues can deliver out of order. When recency or validity of an entitlement decision cannot be verified, safe behavior is quarantining the request, requiring reconciliation, or temporarily blocking sensitive access per policy.
 
-## 5. Chuẩn bị fixture và môi trường thử
+## 5. Preparing Fixtures and Test Environments
 
-Thực hành recovery nên chạy ở môi trường tách biệt có backup, dữ liệu giả, IdP/test tenant, SCIM sandbox và API ứng dụng mô phỏng gần thực tế. Tạo bộ danh tính:
+Run recovery exercises in an isolated environment with backups, synthetic data, test IdP tenants, SCIM sandboxes, and realistic mock/staging application APIs. Build an identity set:
 
-| Identity | Trạng thái trước sự cố | Rủi ro cần quan sát sau phục hồi |
+| Identity | Pre-Incident State | Post-Recovery Risk to Observe |
 |---|---|---|
-| `test-join-01` | Joiner đã được duyệt nhưng app chưa đồng bộ | Cấp thiếu quyền hoặc tạo account trùng |
-| `test-move-02` | Mover Sales → Finance | Khôi phục quyền Sales cũ |
-| `test-leave-03` | Leaver đã bị khóa | Mở lại account từ backup cũ |
-| `test-admin-04` | Privileged access hết hạn | Đặc quyền tạm thời bị hồi sinh |
-| `test-contractor-05` | Hợp đồng hết hạn | Quyền contractor bị kéo dài |
-| `test-service-06` | Bot đã đổi owner/secret | Secret cũ hoặc owner cũ có quyền |
-| `test-orphan-07` | Tài khoản cục bộ không có owner | Bị bỏ qua khi đối soát |
+| `test-join-01` | Approved Joiner not yet synced to app | Under-provisioning or duplicate accounts |
+| `test-move-02` | Mover Sales → Finance | Restoring old Sales permissions |
+| `test-leave-03` | Locked Leaver | Reopening account from old backup |
+| `test-admin-04` | Expired privileged access | Temporary privileges resurrected |
+| `test-contractor-05` | Expired contract | Contractor permissions extended |
+| `test-service-06` | Bot with rotated owner/secret | Old secret or old owner retains access |
+| `test-orphan-07` | Ownerless local account | Missed during reconciliation |
 
-Đặt mốc `T0` (snapshot), `T1` (có Mover/Leaver), `T2` (lỗi), `T3` (restore), `T4` (reconcile), `T5` (xác minh truy cập). Ghi rõ mốc thời gian UTC hoặc timezone nhất quán để tránh so sánh nhầm thời điểm hiệu lực.
+Mark `T0` (snapshot), `T1` (Mover/Leaver events), `T2` (outage), `T3` (restore), `T4` (reconcile), and `T5` (access verification). Record explicit UTC timestamps or a consistent timezone to avoid miscomparing effective times.
 
-## 6. Ma trận testcase recovery IAM
+## 6. IAM Recovery Test Case Matrix
 
-| ID | Tình huống | Kỳ vọng | Ưu tiên |
+| ID | Scenario | Expected | Priority |
 |---|---|---|---|
-| R01 | IdP khởi động lại sau sự cố | Đăng nhập hợp lệ hoạt động lại, chính sách không bị giảm | Cao |
-| R02 | Restore backup cũ hơn Leaver | Không hồi sinh quyền người đã nghỉ | Rất cao |
-| R03 | Restore backup trước Mover | Quyền sau phục hồi theo role mới | Rất cao |
-| R04 | Connector SCIM lỗi rồi chạy lại | Reconcile đúng quyền, không tạo trùng | Cao |
-| R05 | Queue replay sự kiện trùng/out-of-order | Kết quả cuối theo version hợp lệ mới nhất | Rất cao |
-| R06 | Reset MFA cho người chưa xác minh | Không cho chiếm tài khoản | Rất cao |
-| R07 | Identity bị khóa nhầm | Phục hồi sau xác minh và phê duyệt phù hợp | Cao |
-| R08 | Rehire sau Leaver | Không tự mở quyền lịch sử | Rất cao |
-| R09 | Restore nhóm quản trị từ backup | Không kích hoạt lại ngoại lệ đã hết hạn | Rất cao |
-| R10 | SSO session/token trước sự cố | Tuân thủ expiry/revocation policy sau khôi phục | Rất cao |
-| R11 | Failover sang IdP vùng dự phòng | Không bypass MFA, conditional access và deny policy | Rất cao |
-| R12 | Service account owner đã rời tổ chức | Owner mới, key/secret hiện hành vẫn được quản lý | Cao |
-| R13 | Backup restore thiếu audit events | Phát hiện khoảng trống kiểm toán và cảnh báo | Cao |
-| R14 | Nguồn HRIS chưa kết nối lại | Không tin trạng thái cũ để tự cấp quyền mới | Rất cao |
-| R15 | Khôi phục thất bại giữa chừng | Báo partial failure, retry/rollback an toàn | Cao |
-| R16 | Tài khoản ứng dụng cục bộ tồn dư | Bị inventory và reconciliation phát hiện | Rất cao |
+| R01 | IdP restarts after outage | Valid sign-ins resume, policies unweakened | High |
+| R02 | Restore backup older than Leaver | Former employee permissions not resurrected | Very High |
+| R03 | Restore backup before Mover | Post-recovery permissions match new role | Very High |
+| R04 | SCIM connector fails then resumes | Accurate entitlement reconciliation, no duplicates | High |
+| R05 | Queue replays duplicate/out-of-order events | Final state matches latest valid version | Very High |
+| R06 | MFA reset for unverified user | Account takeover prevented | Very High |
+| R07 | Erroneously locked identity | Restored after proper verification and approval | High |
+| R08 | Rehire after Leaver | Historical permissions not auto-enabled | Very High |
+| R09 | Restore admin groups from backup | Expired exceptions not reactivated | Very High |
+| R10 | Pre-incident SSO sessions/tokens | Comply with expiry/revocation policy post-recovery | Very High |
+| R11 | Failover to standby IdP region | No bypass of MFA, conditional access, or deny policies | Very High |
+| R12 | Service account owner departed | New owner, active keys/secrets remain governed | High |
+| R13 | Backup restore missing audit events | Audit gap detected and alerted | High |
+| R14 | HRIS source not yet reconnected | Do not trust stale state to auto-grant new access | Very High |
+| R15 | Recovery fails mid-way | Reports partial failure, safe retry/rollback | High |
+| R16 | Residual local application accounts | Caught by inventory and reconciliation | Very High |
 
-Mỗi ca cần ghi `caseId, initialState, fault, backupPoint, expected, actual, observedAt, deadline, evidence, outcome, remediation`. Test dương tính (người hợp lệ hoạt động lại) phải đi kèm test âm tính (người đã Leaver không còn truy cập).
+Each case must capture `caseId, initialState, fault, backupPoint, expected, actual, observedAt, deadline, evidence, outcome, remediation`. Positive tests (valid users regain access) must accompany negative tests (Leavers remain denied).
 
-## 7. Kiểm thử backup/restore của IdP và dữ liệu IAM
+## 7. Testing IdP Backup/Restore and IAM Data
 
-Thiết lập các điểm kiểm thử:
+Establish verification points:
 
-- **Tính toàn vẹn:** backup đọc được, dữ liệu có thể kiểm tra và không bị sửa đổi ngoài ý muốn; mã hóa và quyền truy cập backup phù hợp.
-- **Phạm vi dữ liệu:** identity ID, group, role, policy version, cấu hình SCIM, mapping external ID và audit cần thiết được khôi phục hoặc tái dựng có kiểm soát.
-- **Tính tương thích:** cấu hình/schema/phiên bản dịch vụ được hỗ trợ; thiếu migration phải được phát hiện.
-- **Khóa và bí mật:** cơ chế bảo vệ signing key, encryption key, client secret không làm lộ thông tin khi backup/restore. Rotation và invalidation phải được kiểm tra.
-- **Trạng thái khóa:** tài khoản bị khóa trước sự cố vẫn bị chặn sau restore; người dùng không được tự tạo session mới từ cấu hình cũ.
-- **Policy:** các quyết định deny, MFA, conditional access, SoD và expiry không bị thay thế bởi cấu hình cũ ngoài ý muốn.
+- **Integrity:** backups are readable, verifiable, and untampered; encryption and backup access controls are appropriate.
+- **Data scope:** identity IDs, groups, roles, policy versions, SCIM configs, external ID mappings, and necessary audits restore or rebuild cleanly.
+- **Compatibility:** service configs/schemas/versions are supported; missing migrations are caught.
+- **Keys and secrets:** protections around signing keys, encryption keys, and client secrets prevent leaks during backup/restore. Rotation and invalidation must be tested.
+- **Lockout states:** accounts locked pre-incident remain blocked post-restore; users cannot mint new sessions from stale configurations.
+- **Policies:** deny rules, MFA, conditional access, SoD, and expirations are not silently replaced by old configs.
 
-Ví dụ backup lúc 16:00, nhân viên nghỉ lúc 17:00 và restore lúc 18:00. Nếu sau restore hệ thống thấy `ACTIVE` từ backup, bài kiểm thử phải bắt buộc chạy đối chiếu HRIS/event có thẩm quyền trước khi cho phép xác thực. Trường hợp không truy cập được nguồn chuẩn, cần có chế độ hạn chế tương ứng, không được âm thầm cho phép toàn bộ tài khoản từ snapshot cũ.
+Example: backup at 16:00, employee departs at 17:00, restore at 18:00. If post-restore state shows `ACTIVE` from the backup, tests must enforce reconciling against authoritative HRIS/events prior to permitting authentication. When authoritative sources are unreachable, enforce corresponding restricted modes rather than silently trusting all accounts from stale snapshots.
 
-## 8. Kiểm thử SCIM và reconciliation sau recovery
+## 8. Testing SCIM and Post-Recovery Reconciliation
 
-SCIM/API connector thường có trạng thái bất đồng bộ. Khi lỗi giữa chừng, ứng dụng đích có thể đã cập nhật mà IAM chưa nhận phản hồi. Test cần kiểm tra:
+SCIM/API connectors often maintain asynchronous state. On mid-flight failures, target apps may have applied updates without IAM receiving acknowledgments. Tests must check:
 
-1. Truy vấn lại bằng `externalId` hoặc khóa ổn định, tránh tạo tài khoản trùng.
-2. Đọc lại trạng thái User, Group, direct grants, `active`, thuộc tính ABAC.
-3. Xử lý `429`, `5xx`, mất mạng và timeout với retry/backoff có giới hạn.
-4. Phát lại event idempotent, không gỡ nhầm quyền của identity khác.
-5. Xử lý `404` có điều tra mapping, không tự xem mọi Not Found là đã hoàn tất deprovisioning.
-6. Khi một ứng dụng lỗi, hiển thị trạng thái `PARTIAL_FAILURE/PENDING` hoặc trạng thái tương đương, cảnh báo và remediation.
-7. So sánh cả quyền nội bộ ở ứng dụng và phiên còn sống, vì SCIM user inactive không đảm bảo mọi API token đều vô hiệu.
+1. Querying back by `externalId` or stable key to prevent duplicate accounts.
+2. Reading back User, Group, direct grants, `active`, and ABAC attributes.
+3. Handling `429`, `5xx`, network drops, and timeouts with bounded retries/backoff.
+4. Idempotently replaying events without stripping unrelated identities' permissions.
+5. Investigating `404` mappings rather than assuming every Not Found means completed deprovisioning.
+6. Surfacing `PARTIAL_FAILURE/PENDING` or equivalent states, alerts, and remediation when an app fails.
+7. Comparing internal app permissions and active sessions, as SCIM user inactivity does not guarantee all API tokens are void.
 
 ~~~mermaid
 sequenceDiagram
@@ -172,47 +172,47 @@ sequenceDiagram
     A-->>I: DENY
 ~~~
 
-## 9. Khôi phục MFA, credential và tài khoản bị khóa nhầm
+## 9. Recovering MFA, Credentials, and Erroneously Locked Accounts
 
-**Account recovery** cho người dùng hợp lệ khác với restore dữ liệu hệ thống. Việc reset mật khẩu, đổi thiết bị MFA hoặc mở khóa phải có xác minh danh tính phù hợp mức rủi ro; không cho phép người khác chiếm tài khoản qua email/tên dễ đoán.
+**Account recovery** for legitimate users differs from system data restoration. Resetting passwords, changing MFA devices, or unlocking accounts requires identity verification commensurate with risk; never permit account takeover via guessable emails/names.
 
-Thử các trường hợp:
+Test scenarios:
 
-- Người dùng chứng minh được danh tính, được phép phục hồi phương thức MFA theo quy trình đã duyệt.
-- Yêu cầu khôi phục từ người chưa xác minh hoặc identity đã terminated bị từ chối.
-- Mã khôi phục hết hạn, dùng lại hoặc vượt số lần cho phép không có hiệu lực.
-- Recovery không tự nâng role hay bỏ qua chính sách xác thực mạnh với tài nguyên nhạy cảm.
-- Reset credential cần vô hiệu hóa phiên cũ theo chính sách sự cố, thông báo và audit phù hợp.
-- Nếu một danh tính bị khóa nhầm, chỉ mở khóa sau xác nhận nguồn trạng thái hiện hành; quyền sau mở khóa vẫn theo entitlement được duyệt.
+- Verified user recovers MFA method via approved workflow.
+- Recovery requests from unverified individuals or terminated identities are rejected.
+- Expired, reused, or rate-exceeded recovery codes fail.
+- Recovery never auto-elevates roles or bypasses strong authentication policies for sensitive resources.
+- Credential resets invalidate old sessions per incident policy with appropriate notifications and audits.
+- Erroneously locked identities unlock only after verifying current authoritative state; post-unlock permissions match approved entitlements.
 
-Đối với **rehire**, dùng nguồn HRIS mới và phê duyệt lại thay vì khôi phục mọi nhóm từ bản sao cũ. Trạng thái danh tính vật lý có thể được liên kết với ID trước đây theo policy, nhưng quyền truy cập phải được tái tính từ vai trò và ngày hiệu lực hiện tại.
+For **rehires**, use the new HRIS source and fresh approvals rather than restoring all groups from old backups. Physical identity records may link to prior IDs per policy, but access permissions must be recomputed from current roles and effective dates.
 
-## 10. Failover, break-glass và khả năng chống fail-open
+## 10. Failover, Break-Glass, and Anti-Fail-Open Resilience
 
-Trong sự cố IdP hoặc đường mạng, tổ chức có thể dùng vùng dự phòng, tài khoản break-glass hoặc quy trình vận hành khẩn cấp. Mục tiêu kiểm thử là bảo đảm **khôi phục khả năng vận hành mà không bỏ qua các chốt bảo mật ngoài ngoại lệ đã phê duyệt**.
+During IdP or network outages, organizations may utilize standby regions, break-glass accounts, or emergency procedures. Testing aims to verify **operational recovery without bypassing security gates outside approved exceptions**.
 
-| Trường hợp | Kiểm tra |
+| Scenario | Check |
 |---|---|
-| Chuyển sang IdP dự phòng | Chính sách khóa account, MFA và conditional access tương đương hoặc theo thiết kế đã duyệt |
-| Thiếu tín hiệu trạng thái nhân sự | Không cấp thêm quyền nhạy cảm chỉ dựa vào cache lỗi thời |
-| Không kết nối được PDP/PIP | Áp dụng failure mode đã duyệt, tránh fail-open với tài nguyên nhạy cảm |
-| Break-glass access | Có phạm vi, owner, cảnh báo, lý do và audit; kiểm tra thu hồi sau sự cố |
-| Khóa ký token chuyển vùng | Resource server chỉ tin issuer/key hợp lệ và cấu hình còn hiệu lực |
-| Phục hồi kết nối SCIM | Reconcile cả các thay đổi quyền xảy ra trong lúc outage |
+| Failover to standby IdP | Account lockouts, MFA, and conditional access match or meet approved design |
+| Missing HR status signals | Never grant elevated sensitive access based solely on stale caches |
+| PDP/PIP unreachable | Enforce approved failure mode, avoiding fail-open on sensitive resources |
+| Break-glass access | Scoped, owned, alerted, justified, and audited; test post-incident revocation |
+| Cross-region token signing keys | Resource servers trust only valid issuers/keys and active configurations |
+| SCIM connectivity restored | Reconcile permission changes that occurred during the outage |
 
-Không thử failover phá hủy trên tenant sản xuất nếu chưa có kế hoạch và phê duyệt vận hành. Test ở sandbox hoặc môi trường diễn tập; với hệ thống quan trọng có thể dùng phương pháp game day có giới hạn ảnh hưởng, rollback và điểm dừng an toàn.
+Never run destructive failover tests on production tenants without operational planning and approval. Test in sandboxes or staging environments; for critical systems, use bounded blast-radius game days with rollbacks and safe abort triggers.
 
-## 11. Tài khoản dịch vụ, secret và phụ thuộc vận hành
+## 11. Service Accounts, Secrets, and Operational Dependencies
 
-Service account và workload identity có vòng đời khác tài khoản con người. Khi hệ thống IAM/secret manager được khôi phục, kiểm thử rằng secret hiện hành vẫn được bảo vệ, key rotation không bị đảo ngược và owner mới vẫn được ghi nhận. Nếu backup giữ một key đã bị hủy sau sự cố, tuyệt đối không mặc nhiên đưa key cũ trở lại trạng thái hợp lệ.
+Service accounts and workload identities follow lifecycles distinct from human accounts. When IAM/secret managers recover, verify active secrets remain protected, key rotations are not reverted, and new owners stay recorded. If a backup holds a key revoked post-incident, never automatically restore the old key to valid status.
 
-Các ca cần có: bot vẫn chạy với credential mới; credential cũ bị từ chối; nhân viên đã Mover/Leaver không còn quyền đọc vault hoặc thay đổi cấu hình; máy chủ dùng workload federation không nhận token sai audience; tài khoản dịch vụ mồ côi được phát hiện và chỉ định owner khắc phục.
+Cases to include: bots continue operating on new credentials; old credentials fail; Mover/Leaver staff no longer read vaults or modify configs; servers using workload federation reject wrong-audience tokens; orphan service accounts are discovered and assigned remediation owners.
 
-Lưu ý rằng xóa service principal khi người sở hữu nghỉ việc có thể làm gián đoạn các job hợp lệ. Recovery cần tuân theo trách nhiệm ownership và kế hoạch chuyển giao, không đánh đồng service account với user account.
+Note that deleting a service principal when its owner leaves can disrupt valid jobs. Recovery must honor ownership responsibilities and handover plans without conflating service accounts with user accounts.
 
-## 12. Ví dụ tự động hóa kiểm thử recovery
+## 12. Recovery Test Automation Example
 
-Đây là **mã giả Python** mô tả test phục hồi backup cũ hơn một sự kiện Leaver. Các client, fault injector, `eventually` và chính sách được cung cấp bởi test harness:
+This is **Python pseudocode** illustrating testing restoration of a backup older than a Leaver event. Clients, fault injector, `eventually`, and policy are provided by the test harness:
 
 ~~~python
 def test_restore_does_not_resurrect_leaver(
@@ -220,7 +220,7 @@ def test_restore_does_not_resurrect_leaver(
 ):
     person_id = "test-leave-03"
 
-    # Backup mô tả trạng thái cũ còn active.
+    # Backup captures older still-active state.
     checkpoint = backup.capture_test_checkpoint()
     hris.publish({
         "eventId": "leave-03-v12",
@@ -250,34 +250,34 @@ def test_restore_does_not_resurrect_leaver(
     assert iam.audit_contains(event_id="leave-03-v12")
 ~~~
 
-Trong một hệ thống có cửa sổ giữa restore và reconcile, bài test phải kiểm tra **không có thời điểm cho phép truy cập trái phép trong cửa sổ đó**, không chỉ kiểm trạng thái cuối cùng. Ví dụ có thể cần chặn đăng nhập trong khi xác minh nguồn chuẩn. Test harness phải dùng dữ liệu giả và cách khôi phục được hỗ trợ; không chạy restore trên sản xuất.
+In systems having a window between restore and reconcile, tests must verify **zero unauthorized access is permitted during that window**, not just check final state. For example, logins may need blocking while verifying the authoritative source. Test harnesses must use synthetic data and supported recovery mechanisms; never execute restores in production.
 
-## 13. Audit, bảo mật của bản sao lưu và tiêu chí PASS
+## 13. Auditing, Backup Security, and PASS Criteria
 
-Hồ sơ recovery test cần có:
+A recovery test record must include:
 
-- **Trước sự cố:** version dữ liệu, cấu hình policy, identity state, grant, session/credential có kiểm soát.
-- **Sự cố:** fault đã tiêm, thời điểm bắt đầu, phạm vi ảnh hưởng, dịch vụ không khả dụng.
-- **Phục hồi:** checkpoint, thao tác restore/failover, actor, change record, phiên bản cấu hình.
-- **Đối soát:** desired state theo nguồn chuẩn, trạng thái từng IdP/app/connector, quyền thiếu hoặc thừa.
-- **Enforcement:** kết quả ALLOW/DENY ở API, token/session cũ, các mốc thời gian và bằng chứng.
-- **Kiểm toán:** correlation ID, các bản ghi bị thiếu, alert và công việc khắc phục.
+- **Pre-incident:** data versions, policy configs, identity states, grants, governed sessions/credentials.
+- **Incident:** injected fault, start timestamp, blast radius, unavailable services.
+- **Recovery:** checkpoint, restore/failover actions, actor, change records, configuration versions.
+- **Reconciliation:** desired state per authoritative source, status across IdP/apps/connectors, missing or excess permissions.
+- **Enforcement:** API ALLOW/DENY outcomes, old tokens/sessions, timestamps, and evidence.
+- **Auditing:** correlation IDs, missing log records, alerts, and remediation tasks.
 
-Các log và báo cáo không được chứa password, MFA recovery codes, access token, private key hoặc secret dưới dạng rõ. Tài liệu diễn tập cần xác định ai có quyền truy cập backup, cách mã hóa và thời hạn lưu bằng chứng.
+Logs and reports must not contain plaintext passwords, MFA recovery codes, access tokens, private keys, or secrets. Exercise documentation must specify backup access controls, encryption, and evidence retention periods.
 
-Kết luận **PASS** chỉ khi dịch vụ đạt mục tiêu vận hành đã định, danh tính/entitlement ở các đích đúng chính sách sau đối soát, không có quyền bị thu hồi nào được hồi sinh, các trường hợp nhạy cảm được kiểm soát trong suốt quá trình khôi phục và audit đầy đủ. Nếu quyền trái phép từng được mở dù sau đó đã sửa, testcase bảo mật tương ứng phải FAIL.
+A **PASS** verdict applies only when services meet defined operational targets, identities/entitlements across targets align with policy post-reconciliation, zero revoked permissions are resurrected, sensitive cases stay controlled throughout recovery, and audits are complete. If unauthorized access was open even momentarily before later fixing, the corresponding security test case must FAIL.
 
-## 14. Bài thực hành tổng hợp
+## 14. Comprehensive Hands-on Exercise
 
-Giả lập một tenant IAM có HRIS, IdP, ứng dụng CRM hỗ trợ SCIM, app Finance và một bot deploy. Chuẩn bị snapshot trước khi một nhân viên chuyển Sales → Finance và một nhà thầu nghỉ việc.
+Simulate an IAM tenant containing an HRIS, IdP, SCIM-enabled CRM, Finance app, and deployment bot. Prepare a snapshot before one employee transfers Sales → Finance and one contractor departs.
 
-1. Tạo backup tại `T0`, sau đó phát Mover và Leaver tại `T1`; xác minh cập nhật thành công trước khi gây lỗi.
-2. Mô phỏng IdP/connector outage tại `T2`, restore backup cũ tại `T3`.
-3. Bảo đảm giai đoạn chờ đối soát không mở truy cập sai cho người đã Leaver.
-4. Replay sự kiện theo thứ tự đảo ngược và có event trùng; xác minh state cuối theo nguồn HRIS mới nhất.
-5. Kiểm tra quyền Finance của người Mover, quyền Sales đã gỡ, account Leaver bị chặn, session/token cũ và quyền local trong CRM.
-6. Giả lập SCIM timeout sau khi ứng dụng xử lý thành công; test idempotency và readback.
-7. Kiểm tra bot deploy vẫn hoạt động dưới owner được phê duyệt và secret cũ không được khôi phục thành hợp lệ.
-8. Đo RTO, RPO, thời gian reconciliation và revocation SLA; tổng hợp `caseId, fault, checkpoint, desired, observed, deadline, evidence, outcome, remediation`.
+1. Capture a backup at `T0`, then issue Mover and Leaver events at `T1`; verify updates succeed before injecting faults.
+2. Simulate an IdP/connector outage at `T2`, restoring the old backup at `T3`.
+3. Ensure the reconciliation wait window does not wrongly open access for the Leaver.
+4. Replay events in inverted order with duplicates; verify final state matches the latest HRIS source.
+5. Check the Mover's Finance permissions, removed Sales permissions, blocked Leaver account, old sessions/tokens, and local CRM permissions.
+6. Inject a SCIM timeout after successful app processing; test idempotency and readbacks.
+7. Verify the deployment bot keeps running under its approved owner and old secrets are not restored to valid status.
+8. Measure RTO, RPO, reconciliation time, and revocation SLA; compile `caseId, fault, checkpoint, desired, observed, deadline, evidence, outcome, remediation`.
 
-Sau diễn tập, ghi lại từng sai lệch ở lớp **backup, nguồn trạng thái, event processing, provisioning, xác thực, phân quyền hoặc enforcement**. Mục tiêu cuối cùng là hệ thống IAM không chỉ hoạt động trở lại, mà **hoạt động trở lại với đúng danh tính và đúng quyền theo vòng đời hiện hành**, không làm sống lại quyền truy cập tồn dư.
+Post-exercise, log each discrepancy at the **backup, state source, event processing, provisioning, authentication, authorization, or enforcement** layer. The ultimate goal is ensuring the IAM system not only comes back online, but **comes back online with accurate identities and accurate permissions aligned to current lifecycle state**, without resurrecting residual access.

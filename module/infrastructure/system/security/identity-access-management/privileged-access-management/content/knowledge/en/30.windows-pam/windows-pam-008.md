@@ -1,161 +1,161 @@
-# Remote PowerShell control — Kiểm soát PowerShell từ xa trong Windows PAM
+# Remote PowerShell control — Controlling remote PowerShell in Windows PAM
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-PowerShell Remoting giúp quản trị viên vận hành Windows từ xa bằng lệnh và đối tượng có cấu trúc. Trong hệ thống quản lý truy cập đặc quyền, câu hỏi cần trả lời không chỉ là “máy này có kết nối được không”, mà còn là: ai được kết nối, từ thiết bị nào, vào endpoint nào, được làm việc gì, trong bao lâu và bằng chứng nào chứng minh điều đã xảy ra.
+PowerShell Remoting enables administrators to operate Windows remotely using commands and structured objects. In a privileged access management system, the question to answer is not merely "can this machine connect?", but also: who can connect, from which device, to which endpoint, what work is allowed, for how long, and what evidence proves what occurred.
 
-Bài học thuộc chương **Windows PAM**, trong phạm vi quản lý đặc quyền cho tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm. Ta kết hợp kiểm kê đường quản trị, least privilege, quyền tạm thời JIT, giới hạn thao tác JEA, quản lý danh tính thực thi, giám sát phiên và thu hồi truy cập. Đề bài trực tiếp là **Remote PowerShell control**: thiết kế và kiểm chứng đường điều khiển từ xa.
+This lesson belongs to the **Windows PAM** chapter, within the scope of privileged access management for administrative accounts, service accounts, and sensitive infrastructure. We combine access-path inventory, least privilege, JIT temporary privileges, JEA operation constraints, execution-identity management, session monitoring, and access revocation. The direct topic is **Remote PowerShell control**: designing and verifying remote control paths.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt transport, xác thực, quyền vào endpoint và quyền thực thi trên tài nguyên.
-- Thiết kế đường quản trị đi qua máy trạm quản trị hoặc broker được kiểm soát.
-- Dùng endpoint JEA để giới hạn thao tác mà không cấp shell quản trị tổng quát.
-- Nhận diện rủi ro second hop, quyền tồn tại sau thời hạn JIT và đường truy cập thay thế.
-- Xây dựng kiểm thử cho phép, từ chối, thu hồi và thu thập bằng chứng.
+- Distinguish transport, authentication, endpoint entry permissions, and execution permissions on resources.
+- Design an administrative path routing through an administrative workstation or controlled broker.
+- Use JEA endpoints to restrict operations without granting a general-purpose administrative shell.
+- Identify second-hop risks, privileges surviving past JIT expiration, and alternative access paths.
+- Build tests for allow, deny, revocation, and evidence collection.
 
-Các ví dụ triển khai endpoint sử dụng **Windows PowerShell 5.1 x64 trên Windows member server trong miền AD**. Máy chủ ví dụ là `app01.corp.example`; miền minh họa là `CORP`. Đây không phải cấu hình dành cho domain controller. PowerShell 7 và remoting qua SSH cần được kiểm kê, thiết kế và kiểm thử riêng theo engine và transport thực tế.
+Endpoint deployment examples use **Windows PowerShell 5.1 x64 on an AD-joined Windows member server**. The example server is `app01.corp.example`; the illustrative domain is `CORP`. This is not a configuration for domain controllers. PowerShell 7 and remoting over SSH must be inventoried, designed, and tested separately per actual engine and transport.
 
-## 2. Bốn lớp quyết định một phiên có được phép hay không
+## 2. Four layers deciding whether a session is allowed
 
-Một kết nối thành công trải qua nhiều quyết định độc lập:
+A successful connection passes through multiple independent decisions:
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ kiểm soát | Lỗi thiết kế thường gặp |
+| Layer | Question to answer | Control example | Common design mistake |
 | --- | --- | --- | --- |
-| Đường mạng và transport | Nguồn nào đến được dịch vụ nào? | Firewall, phân đoạn mạng, listener, TLS | Mọi workstation đều tới được cổng quản trị |
-| Xác thực | Người gọi và máy đích là ai? | Kerberos, chứng thư máy chủ, danh tính cá nhân | Dùng IP rồi chấp nhận phương thức ngoài dự kiến |
-| Quyền vào endpoint | Danh tính này có được mở cấu hình phiên này không? | ACL session configuration, nhóm được phê duyệt | Chỉ kiểm tra thành viên local administrator |
-| Quyền thao tác và tài nguyên | Được gọi lệnh nào, trên đối tượng nào? | JEA, kiểm tra tham số, ACL tài nguyên | Có JEA nhưng được chạy script tùy ý |
+| Network path and transport | Which sources can reach which services? | Firewall, network segmentation, listener, TLS | Every workstation can reach admin ports |
+| Authentication | Who are the caller and target machine? | Kerberos, server certificate, individual identity | Filtering by IP then accepting unexpected auth methods |
+| Endpoint access permission | Can this identity open this session configuration? | Session configuration ACL, approved groups | Checking only local administrator membership |
+| Operation and resource rights | Which commands may run on which objects? | JEA, parameter validation, resource ACLs | Having JEA yet allowing arbitrary script execution |
 
-HTTPS không thay thế việc giới hạn lệnh. ACL endpoint cũng không tự hạn chế thao tác nếu endpoint cung cấp shell đầy đủ. Ngược lại, một role JEA chặt vẫn chưa đủ nếu người đó có đường vào endpoint tổng quát bằng đặc quyền khác.
+HTTPS does not replace command restrictions. Endpoint ACLs also do not restrict actions if the endpoint exposes a full shell. Conversely, a tight JEA role is insufficient if the person has a path to a general-purpose endpoint via another privilege.
 
-Cần phân biệt hai danh tính:
+Two identities must be distinguished:
 
-- **Connecting user**: người hoặc workload khởi tạo kết nối.
-- **Run-as identity**: tài khoản mà tiến trình thực sự dùng để thao tác trên máy đích.
+- **Connecting user**: the human or workload initiating the connection.
+- **Run-as identity**: the account the process actually uses to act on the target machine.
 
-Nếu endpoint chạy dưới virtual account hoặc gMSA, hai danh tính có thể khác nhau. Kiểm toán phải nối được người khởi tạo với danh tính thực thi; chỉ nhìn tài khoản xuất hiện trong một sự kiện ứng dụng là chưa đủ.
+If the endpoint runs under a virtual account or gMSA, these two identities can differ. Auditing must tie the initiator to the execution identity; seeing only the account appearing in an application event is insufficient.
 
-## 3. Kiến trúc đường quản trị có kiểm soát
+## 3. Architecture of a controlled administrative path
 
-Xét tình huống bộ phận vận hành cần xem tình trạng dịch vụ trên máy ứng dụng. Một số thao tác khắc phục có thể được phê duyệt riêng, nhưng không có nhu cầu trở thành Domain Admin.
+Consider a scenario where operations needs to inspect service health on application servers. Some remediation operations may be approved separately, without needing Domain Admin.
 
 ~~~mermaid
 flowchart LR
-    U["Người vận hành có danh tính riêng"] --> P["PAM: yêu cầu, phê duyệt, MFA, thời hạn"]
-    P --> A["PAW hoặc broker quản trị"]
-    A -->|"Đúng nguồn, đích, transport"| W["WinRM trên máy ứng dụng"]
-    W --> E["Endpoint JEA theo nhiệm vụ"]
-    E --> R["Tài nguyên được cho phép"]
-    P --> L["Kho bằng chứng tập trung"]
+    U["Operator with individual identity"] --> P["PAM: request, approval, MFA, duration"]
+    P --> A["PAW or administrative broker"]
+    A -->|"Exact source, target, transport"| W["WinRM on application server"]
+    W --> E["Task-scoped JEA endpoint"]
+    E --> R["Permitted resources"]
+    P --> L["Central evidence store"]
     W --> L
     E --> L
     R --> L
 ~~~
 
-PAW là máy trạm dành cho quản trị, với mức bảo vệ và cách sử dụng tách khỏi thiết bị làm việc thông thường. Broker là điểm trung gian thực thi hoặc chuyển tiếp tác vụ theo chính sách. Cần biết broker có thực sự chấm dứt và tạo lại phiên, hay chỉ chuyển tiếp lưu lượng mạng.
+A PAW is an administrative workstation whose protection level and usage are separated from regular work devices. A broker is an intermediary that executes or relays tasks per policy. You must know whether the broker genuinely terminates and re-establishes sessions or merely forwards network traffic.
 
-Với một thiết kế minh họa:
+In an illustrative design:
 
-1. Người vận hành yêu cầu quyền `RemoteRead` trên `app01`, gắn ticket và thời hạn 20 phút.
-2. PAM xác minh người dùng, thiết bị và người phê duyệt; sau đó cấp điều kiện truy cập tạm thời.
-3. Chỉ PAW hoặc broker được phép tới listener quản trị của máy đích.
-4. Phiên phải chọn endpoint `PAM.RemoteRead`.
-5. Endpoint chỉ cung cấp thao tác đọc trạng thái dịch vụ xác định trước.
-6. Khi hết hạn, hệ thống đóng quyền tạo phiên mới và xử lý phiên đang tồn tại.
-7. Ticket, quyết định cấp quyền, phiên và kết quả được đối chiếu trong kho bằng chứng.
+1. Operator requests `RemoteRead` privilege on `app01`, linked to a ticket and a 20-minute limit.
+2. PAM verifies the user, device, and approver; then grants temporary access conditions.
+3. Only the PAW or broker is permitted to reach the target machine's management listener.
+4. The session must select the `PAM.RemoteRead` endpoint.
+5. The endpoint exposes only predefined service-status read operations.
+6. Upon expiration, the system closes new-session creation rights and handles existing sessions.
+7. Ticket, grant decision, session, and outcome are reconciled in the evidence store.
 
-**MFA ở cổng PAM không tự bảo vệ mọi kết nối WinRM trực tiếp.** Nếu người dùng vẫn có credential hoặc token đủ quyền, cùng đường mạng khác tới máy đích, họ có thể tạo đường truy cập nằm ngoài cổng đó. Vì vậy phải kiểm chứng đường mạng và quyền trên máy đích, không chỉ giao diện yêu cầu quyền.
+**MFA at the PAM portal does not automatically protect every direct WinRM connection.** If a user still holds sufficient credentials or tokens and another network path to the target, they can establish access outside that portal. Therefore, verify network paths and target-machine permissions, not just the privilege-request UI.
 
-## 4. Chọn transport và xác thực
+## 4. Choosing transport and authentication
 
-### 4.1. WinRM, HTTP và HTTPS
+### 4.1. WinRM, HTTP, and HTTPS
 
-PowerShell Remoting qua WinRM thường dùng HTTP cổng 5985 hoặc HTTPS cổng 5986. Trong môi trường miền, Kerberos có thể cung cấp xác thực hai chiều và mã hóa thông điệp ngay cả khi transport là HTTP. Vì vậy không được kết luận mọi phiên WinRM qua HTTP đều truyền nội dung lệnh dưới dạng rõ. HTTPS bổ sung TLS ở lớp transport; Basic không tự cung cấp mã hóa. Các đặc tính này được Microsoft mô tả trong [Security considerations for PowerShell Remoting using WinRM](https://learn.microsoft.com/en-us/powershell/scripting/learn/remoting/winrmsecurity).
+PowerShell Remoting over WinRM typically uses HTTP port 5985 or HTTPS port 5986. In domain environments, Kerberos can provide mutual authentication and message encryption even when transport is HTTP. Therefore, never conclude every WinRM session over HTTP sends command content in cleartext. HTTPS adds TLS at the transport layer; Basic auth does not natively encrypt. Microsoft describes these properties in [Security considerations for PowerShell Remoting using WinRM](https://learn.microsoft.com/en-us/powershell/scripting/learn/remoting/winrmsecurity).
 
-Trong thiết kế của bài, ta chọn **HTTPS và Kerberos** cho đường quản trị miền. Đây là lựa chọn kiến trúc minh họa nhằm thống nhất kiểm tra TLS và danh tính miền, không phải khẳng định Kerberos bắt buộc chạy trên HTTPS.
+In this lesson's design, we choose **HTTPS and Kerberos** for the domain administrative path. This is an illustrative architectural choice to standardize TLS and domain-identity checks, not a claim that Kerberos requires HTTPS.
 
-Baseline cần xác định:
+The baseline must specify:
 
-- Tên DNS dùng để kết nối và SPN phù hợp với đường xác thực Kerberos.
-- Chứng thư máy chủ có SAN phù hợp, private key được bảo vệ, chuỗi tin cậy hợp lệ và vòng đời gia hạn rõ ràng.
-- Danh sách nguồn được truy cập và nhóm máy đích tương ứng.
-- Listener nào được phép tồn tại; có đường HTTP hoặc listener khác cần đóng theo chính sách hay không.
-- Cơ chế xác thực nào được phép trên client và server; tác động tới công cụ vận hành đang sử dụng.
+- DNS name used to connect and matching SPN for Kerberos authentication.
+- Server certificate with matching SAN, protected private key, valid trust chain, and clear renewal lifecycle.
+- List of permitted access sources and corresponding target machine groups.
+- Which listeners may exist; whether HTTP or other listeners must be disabled per policy.
+- Which authentication mechanisms are permitted on client and server; impact on active operational tools.
 
-Không đưa `-SkipCACheck`, `-SkipCNCheck` hoặc bỏ qua kiểm tra chứng thư vào cấu hình vận hành để xử lý lỗi triển khai PKI. Khi chứng thư sai tên hoặc hết hạn, cần khắc phục nguyên nhân.
+Do not put `-SkipCACheck`, `-SkipCNCheck`, or certificate-check bypasses into operational configs to work around PKI deployment errors. When a certificate has the wrong name or expires, fix the root cause.
 
-### 4.2. Kerberos, Negotiate và TrustedHosts
+### 4.2. Kerberos, Negotiate, and TrustedHosts
 
-Trong đường quản trị miền, kết nối bằng FQDN và yêu cầu `-Authentication Kerberos` giúp kiểm tra trực tiếp thiết kế Kerberos. Nếu gặp lỗi, kiểm tra DNS, thời gian, khả năng liên hệ domain controller, quan hệ tin cậy và SPN trước khi đổi phương thức xác thực.
+On a domain administrative path, connecting by FQDN and requiring `-Authentication Kerberos` directly validates the Kerberos design. On failure, check DNS, time, DC reachability, trusts, and SPNs before switching authentication methods.
 
-`Negotiate` là cơ chế thương lượng, không phải bằng chứng Kerberos chắc chắn đã được dùng. Tên IP hoặc tình huống workgroup thường không đáp ứng các điều kiện Kerberos thông thường. Khi có ngoại lệ workgroup hoặc chéo miền, phải mô tả rõ cách xác minh máy đích và quản lý danh tính cho ngoại lệ.
+`Negotiate` is a negotiation mechanism, not proof Kerberos was definitely used. IP addresses or workgroup setups generally do not satisfy standard Kerberos prerequisites. For workgroup or cross-domain exceptions, explicitly document how target identity is verified and how exception identities are managed.
 
-`TrustedHosts` không phải firewall, danh sách người dùng được phép hay cơ chế cấp quyền endpoint. Thêm một máy vào danh sách cũng không biến nó thành máy đã được chứng minh tin cậy bằng Kerberos. Cấu hình wildcard làm phạm vi chấp nhận của client rộng hơn và không phải biện pháp sửa lỗi mặc định.
+`TrustedHosts` is not a firewall, an allowed-users list, or an endpoint authorization mechanism. Adding a machine to the list does not turn it into a machine verified by Kerberos. Wildcard configuration widens client acceptance scope and is not a default troubleshooting fix.
 
-Nếu yêu cầu là “chỉ Kerberos”, việc ghi `-Authentication Kerberos` trong script mẫu chưa chứng minh toàn hệ thống đã ngăn mọi phương thức khác. Phải kiểm tra cả chính sách server, client được quản lý và các công cụ truy cập khác.
+If the requirement is "Kerberos only," writing `-Authentication Kerberos` in a sample script does not prove the entire system blocks other methods. Verify server policy, managed clients, and other access tools as well.
 
-### 4.3. Đừng gộp WinRM với PowerShell qua SSH
+### 4.3. Do not conflate WinRM with PowerShell over SSH
 
-PowerShell qua SSH tạo host trên máy đích bằng SSH subsystem. Nó có đường xác thực, cấu hình daemon và vòng đời khóa riêng. Theo [PowerShell remoting over SSH](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/ssh-remoting-in-powershell), mô hình này không cung cấp cùng cơ chế endpoint configuration và JEA của WinRM.
+PowerShell over SSH launches a host on the target machine via an SSH subsystem. It has its own authentication path, daemon configuration, and key lifecycle. Per [PowerShell remoting over SSH](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/ssh-remoting-in-powershell), this model does not provide the same WinRM endpoint configuration and JEA mechanisms.
 
-Do đó endpoint JEA `PAM.RemoteRead` không tự ràng buộc một người đang vào máy bằng SSH shell. Bản kiểm kê phải bao gồm WinRM, SSH, RDP, công cụ quản trị ứng dụng, agent tự động hóa và các đường quản trị khác có mặt trong hệ thống.
+Consequently, JEA endpoint `PAM.RemoteRead` does not automatically constrain someone entering the machine via an SSH shell. Inventory must cover WinRM, SSH, RDP, application admin tools, automation agents, and other administrative paths present in the system.
 
-## 5. Giới hạn endpoint và danh tính thực thi
+## 5. Constraining endpoints and execution identities
 
-### 5.1. Đặt quyền theo nhiệm vụ
+### 5.1. Defining rights by task
 
-Thay vì cấp “remote admin”, hãy diễn đạt quyền dưới dạng:
+Instead of granting "remote admin," express privileges as:
 
-> Trong cửa sổ được phê duyệt, từ PAW được quản lý, người vận hành được gọi endpoint RemoteRead trên nhóm máy APP-LAB và chỉ đọc trạng thái dịch vụ W32Time.
+> During the approved window, from a managed PAW, the operator may invoke the RemoteRead endpoint on the APP-LAB machine group and only read the status of the W32Time service.
 
-Từ mô tả này mới suy ra nhóm truy cập, endpoint, role capability và kiểm thử. Không bắt đầu bằng nhóm quản trị rộng rồi tìm cách giảm quyền bằng hướng dẫn sử dụng.
+From this description derive access groups, endpoints, role capabilities, and tests. Do not start from a broad administrative group and try to narrow privileges via user guidelines.
 
-| Nhiệm vụ | Endpoint minh họa | Thao tác công bố | Phạm vi | Điều kiện |
+| Task | Illustrative endpoint | Exposed operation | Scope | Condition |
 | --- | --- | --- | --- | --- |
-| Chẩn đoán cơ bản | PAM.RemoteRead | Get-PamServiceState | Dịch vụ W32Time trên máy được giao | Ticket, cửa sổ ngắn |
-| Khắc phục dịch vụ | PAM.AppRecovery | Hàm khắc phục chuyên biệt | Dịch vụ ứng dụng cụ thể | Phê duyệt thay đổi, kiểm tra sức khỏe |
-| Điều tra sự cố | Endpoint điều tra riêng | Bộ thao tác đọc đã rà soát | Máy trong sự cố | Incident ID, kiểm soát dữ liệu |
-| Khẩn cấp | Đường break-glass riêng | Theo kịch bản khẩn cấp | Đích cụ thể | Cảnh báo, rà soát sau sử dụng |
+| Basic diagnostics | PAM.RemoteRead | Get-PamServiceState | W32Time service on assigned machines | Ticket, short window |
+| Service recovery | PAM.AppRecovery | Specialized recovery function | Specific application service | Change approval, health check |
+| Incident investigation | Dedicated investigation endpoint | Reviewed read-only operations | Machines in incident | Incident ID, data controls |
+| Emergency | Separate break-glass path | Per emergency scenario | Specific target | Alerting, post-use review |
 
-Các endpoint ngoài lab chỉ là ví dụ thiết kế. Chúng không tự tồn tại sau khi triển khai endpoint đọc trong phần thực hành.
+Endpoints outside the lab are design examples only. They do not exist automatically after deploying the read endpoint in the hands-on section.
 
-### 5.2. Chọn run-as identity có chủ đích
+### 5.2. Choosing run-as identity purposefully
 
-Virtual account trong JEA là danh tính tạm thời cho phiên. Mặc định, virtual account trên member server có thể thuộc Administrators; trên domain controller có đặc điểm đặc quyền khác và rủi ro lớn hơn. Có thể dùng `RunAsVirtualAccountGroups` để chỉ định nhóm phù hợp thay cho nhóm quản trị mặc định. gMSA phù hợp với một số tác vụ cần danh tính mạng nhưng làm tăng yêu cầu đối chiếu hành động với người khởi tạo. Xem [JEA Security Considerations](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/jea/security-considerations).
+A virtual account in JEA is a temporary per-session identity. By default, a virtual account on a member server can belong to Administrators; on domain controllers it has different privilege characteristics and higher risk. `RunAsVirtualAccountGroups` can specify appropriate groups instead of the default administrative group. A gMSA fits tasks needing network identity, though it increases requirements for tying actions back to the initiator. See [JEA Security Considerations](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/jea/security-considerations).
 
-Với thao tác chỉ đọc trạng thái dịch vụ, không có lý do mặc định phải cấp local administrator cho runtime. Lab dùng một nhóm local riêng, không được lồng vào nhóm quản trị. Quyền truy vấn dịch vụ của nhóm đó vẫn phải kiểm tra trên baseline Windows thực tế.
+For read-only service status queries, there is no default reason to grant local administrator to the runtime. The lab uses a dedicated local group not nested inside administrative groups. That group's service-query permissions must still be verified on the actual Windows baseline.
 
-Nếu chuyển sang tác vụ khởi động lại dịch vụ, hãy ủy quyền quyền tối thiểu trên đúng service object và rà soát khả năng thay đổi cấu hình, executable, thư mục và dependency của dịch vụ. Được điều khiển một dịch vụ nhưng đồng thời được sửa binary của nó có thể tạo đường thực thi mã mạnh hơn mục tiêu ban đầu.
+If moving to service-restart tasks, delegate least privilege on the exact service object and review rights to alter service config, executable, folder, and dependencies. Controlling a service while also being able to swap its binary can create a stronger code execution path than intended.
 
-### 5.3. JEA cần hạn chế cả cú pháp lẫn ngữ nghĩa
+### 5.3. JEA must restrict both syntax and semantics
 
-Một role cho gọi `Get-Service` nhưng không bắt buộc chỉ định tên có thể vẫn cho phép liệt kê ngoài phạm vi mong muốn. Một wrapper nhận tham số `Name` nhưng bên trong ghép chuỗi rồi gọi `Invoke-Expression` lại tạo đường thực thi khác.
+A role allowing `Get-Service` without requiring a name may still permit listing beyond intended scope. A wrapper accepting a `Name` parameter that internally concatenates strings and calls `Invoke-Expression` creates another execution path.
 
-Mẫu phù hợp hơn là hàm có tham số bắt buộc, giá trị cho phép rõ ràng và lời gọi cmdlet trực tiếp. Không công bố shell bên ngoài, trình thông dịch hoặc hàm chạy script tùy ý cho role nghiệp vụ. Microsoft trình bày cách giới hạn cmdlet, tham số và wrapper trong [JEA Role Capabilities](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/jea/role-capabilities).
+A better pattern is a function with mandatory parameters, explicit allowed values, and direct cmdlet calls. Do not expose external shells, interpreters, or arbitrary script-running functions to business roles. Microsoft explains restricting cmdlets, parameters, and wrappers in [JEA Role Capabilities](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/jea/role-capabilities).
 
-Ngoài định nghĩa role, phải bảo vệ mã phía sau endpoint. Người sử dụng endpoint không được sửa module, role capability, session configuration hoặc dependency mà runtime sẽ nạp. Đổi một module có quyền ghi rộng có thể thay đổi hành vi endpoint mà không cần chỉnh ACL truy cập.
+Beyond role definitions, protect the code behind the endpoint. Endpoint users must not modify modules, role capabilities, session configurations, or dependencies loaded by the runtime. Modifying a broadly writable module can alter endpoint behavior without touching access ACLs.
 
-## 6. Lab: endpoint chỉ đọc trạng thái một dịch vụ
+## 6. Lab: read-only endpoint for one service's status
 
-### 6.1. Điều kiện thực hành
+### 6.1. Practice prerequisites
 
-Dùng member server lab với Windows PowerShell 5.1 x64 và dịch vụ `W32Time` tồn tại. Nhóm AD `CORP\PAM_RemoteRead_Eligible` đã được tạo bởi quy trình quản lý danh tính. Người thử nghiệm không phải local administrator và chỉ được kích hoạt thành viên nhóm theo cửa sổ lab.
+Use a lab member server with Windows PowerShell 5.1 x64 and an existing `W32Time` service. AD group `CORP\PAM_RemoteRead_Eligible` has been created via the identity management process. The test user is not a local administrator and receives group membership only during the lab window.
 
-Các điều kiện phải được chuẩn bị trước:
+Prerequisites prepared beforehand:
 
-- WinRM HTTPS có listener và chứng thư phù hợp.
-- PAW phân giải được `app01.corp.example` và dùng được Kerberos tới máy đích.
-- Firewall chỉ mở đường cần thiết từ PAW hoặc broker.
-- Có đường quản trị phục hồi được kiểm thử trước khi thay đổi endpoint.
-- Có collector nhận log và người kiểm tra việc chuyển log.
-- Chưa có module, role hoặc endpoint trùng tên ví dụ.
+- WinRM HTTPS has a listener and matching certificate.
+- PAW resolves `app01.corp.example` and can authenticate with Kerberos to the target.
+- Firewall opens only needed paths from PAW or broker.
+- A recovery administrative path is tested before altering endpoints.
+- A collector receives logs and someone verifies log forwarding.
+- No existing module, role, or endpoint conflicts with example names.
 
-Các khối lệnh là hướng dẫn triển khai trên máy lab, không phải tập lệnh cấu hình WinRM toàn diện. Không chạy chúng trên domain controller. Đăng ký hoặc thay đổi endpoint có thể tác động dịch vụ WinRM và phiên đang dùng; thực hiện trong cửa sổ bảo trì phù hợp.
+Code blocks are deployment instructions for a lab machine, not a comprehensive WinRM configuration script. Do not run them on domain controllers. Registering or altering endpoints can affect the WinRM service and active sessions; run within an appropriate maintenance window.
 
-### 6.2. Kiểm tra trạng thái hiện tại
+### 6.2. Inspecting current state
 
-Chạy trong Windows PowerShell 5.1 x64 với quyền quản trị trên máy lab:
+Run in Windows PowerShell 5.1 x64 with administrative rights on the lab machine:
 
 ~~~powershell
 $PSVersionTable.PSVersion
@@ -171,11 +171,11 @@ Get-Item -Path WSMan:\localhost\Service\AllowUnencrypted
 Get-ChildItem -Path WSMan:\localhost\Service\Auth
 ~~~
 
-Đây là kiểm tra cấu hình và điều kiện ban đầu. Chỉ thấy listener chưa chứng minh chứng thư được client chấp nhận; chỉ thấy endpoint chưa chứng minh người dùng thực tế bị giới hạn đúng. Ghi lại kết quả để so sánh sau triển khai.
+These are baseline configuration and prerequisite checks. Seeing a listener does not prove clients accept the certificate; seeing an endpoint does not prove actual users are properly constrained. Record outputs for post-deployment comparison.
 
-Không bật lại toàn bộ remoting như thao tác sửa lỗi lặp đi lặp lại: việc đó có thể thay đổi trạng thái endpoint hoặc rule ngoài mục tiêu dự kiến.
+Do not re-enable all of remoting repeatedly as a troubleshooting step: doing so can change endpoint states or rules outside intended targets.
 
-### 6.3. Tạo runtime group và vị trí lưu cấu hình
+### 6.3. Creating the runtime group and config locations
 
 ~~~powershell
 $runtimeGroup = 'PAM_RemoteReadRuntime'
@@ -210,16 +210,16 @@ $manifestParameters = @{
 New-ModuleManifest @manifestParameters
 ~~~
 
-Trước bước tiếp theo, cấu hình và kiểm tra NTFS ACL:
+Before the next step, configure and verify NTFS ACLs:
 
-| Vị trí | Chủ thể quản lý | Quyền runtime cần có |
+| Location | Managing principal | Required runtime permission |
 | --- | --- | --- |
-| Module và RoleCapabilities | SYSTEM, quản trị viên triển khai được chỉ định | Đọc, thực thi; không sửa |
-| File cấu hình endpoint | Nhóm triển khai được chỉ định | Không có quyền sửa cấu hình |
-| Thư mục transcript | Nhóm quản lý log, runtime theo chính sách | Đủ tạo và ghi transcript |
-| Kho bằng chứng tập trung | Bộ phận quản lý bằng chứng độc lập | Runtime không được sửa bằng chứng đã nhận |
+| Module and RoleCapabilities | SYSTEM, designated deployment admins | Read, execute; no modify |
+| Endpoint configuration file | Designated deployment group | No modify permission |
+| Transcript directory | Log management group, runtime per policy | Sufficient to create and write transcripts |
+| Central evidence store | Independent evidence management team | Runtime cannot modify received evidence |
 
-Trong lab biệt lập, có thể cấp Modify cho runtime group trên **đúng thư mục transcript** để kiểm chứng luồng ghi:
+In an isolated lab, Modify can be granted to the runtime group on **only the transcript directory** to verify the write flow:
 
 ~~~powershell
 $runtimeAccount = '{0}\{1}' -f $env:COMPUTERNAME, $runtimeGroup
@@ -234,9 +234,9 @@ Get-Acl -LiteralPath $moduleRoot | Format-List
 Get-Acl -LiteralPath $transcriptRoot | Format-List
 ~~~
 
-Modify ở đây là lựa chọn đơn giản cho lab, cho phép sửa hoặc xóa nội dung trong thư mục đó. **Không xem transcript local là bằng chứng bất biến.** Khi vận hành, thiết kế ACL ghi phù hợp, chuyển log kịp thời tới kho độc lập và kiểm chứng cả trường hợp runtime hoặc local administrator bị chiếm quyền. Không mở quyền ghi module để giải quyết lỗi transcript.
+Modify here is a simplified lab choice allowing edits or deletions inside that folder. **Do not treat local transcripts as immutable evidence.** In operations, design appropriate write ACLs, offload logs promptly to an independent store, and test scenarios where the runtime or local administrator is compromised. Never open module write permissions to resolve transcript errors.
 
-### 6.4. Tạo role capability bằng một hàm giới hạn
+### 6.4. Creating role capability with a constrained function
 
 ~~~powershell
 $queryFunction = @{
@@ -269,11 +269,11 @@ $roleParameters = @{
 New-PSRoleCapabilityFile @roleParameters
 ~~~
 
-Người gọi chỉ thấy hàm nghiệp vụ được công bố cùng các lệnh nền tảng của restricted session. Hàm bắt buộc nhận `Name`, chỉ chấp nhận `W32Time` và trả về ba thuộc tính. Lời gọi `Get-Service` bên trong không làm cmdlet đó tự trở thành lệnh công khai cho người dùng.
+Callers see only the exposed business function along with core commands of a restricted session. The function requires `Name`, accepts only `W32Time`, and returns three properties. Calling `Get-Service` internally does not expose that cmdlet publicly to the user.
 
-Tên role được đặt riêng để giảm rủi ro trùng role capability trong module khác. Module được nạp vào ngữ cảnh có quyền thực thi; quyền sửa module phải được quản trị chặt như quyền sửa endpoint.
+The role name is uniquely chosen to reduce collision risk with role capabilities in other modules. The module loads into a privileged execution context; module write rights must be governed as tightly as endpoint modification rights.
 
-### 6.5. Tạo và đăng ký session configuration
+### 6.5. Creating and registering the session configuration
 
 ~~~powershell
 $configPath = Join-Path $configRoot 'PAM.RemoteRead.pssc'
@@ -305,13 +305,13 @@ Register-PSSessionConfiguration -Name 'PAM.RemoteRead' -Path $configPath -Force
 Get-PSSessionConfiguration -Name 'PAM.RemoteRead' | Format-List Name, Permission
 ~~~
 
-Cấu hình nhóm virtual account giúp runtime không nhận nhóm quản trị mặc định. Nếu truy vấn dịch vụ bị từ chối bởi baseline máy lab, kiểm tra quyền service object và cấu hình runtime; không chuyển người dùng thành administrator để làm kiểm thử “xanh”.
+Configuring the virtual account group prevents the runtime from receiving default administrative groups. If querying the service is denied by the lab machine's baseline, check service object permissions and runtime config; do not make the user an administrator just to turn tests "green."
 
-`Test-PSSessionConfigurationFile` kiểm tra tính hợp lệ của file, không chứng minh role đáp ứng least privilege. Cần thử quyền hiệu lực với danh tính thật sau khi nhóm JIT đã kích hoạt. Cách dùng session configuration và transcript được trình bày trong [JEA Session Configurations](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/jea/session-configurations).
+`Test-PSSessionConfigurationFile` checks file validity, not whether the role meets least privilege. Effective permissions must be tested with real identities after the JIT group is activated. Session configurations and transcripts are covered in [JEA Session Configurations](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/jea/session-configurations).
 
-### 6.6. Kiểm thử từ PAW bằng danh tính được cấp quyền
+### 6.6. Testing from PAW with an authorized identity
 
-Đăng nhập PAW bằng danh tính vận hành đang có quyền tạm thời. Phiên đăng nhập hoặc ticket cũ có thể chưa phản ánh thay đổi nhóm; phải kiểm tra theo cơ chế cập nhật token của môi trường.
+Sign in to the PAW using the operational identity holding temporary privilege. Old logon sessions or tickets may not reflect group changes; check according to your environment's token-refresh mechanism.
 
 ~~~powershell
 $sessionOptions = New-PSSessionOption -IdleTimeout 300000
@@ -346,15 +346,15 @@ finally {
 }
 ~~~
 
-Kết quả nghiệp vụ phải chỉ chứa trạng thái `W32Time`. Có thể thấy thêm thuộc tính remoting do PowerShell bổ sung để nhận diện nguồn đối tượng. Dịch vụ đang dừng hay đang chạy đều là kết quả hợp lệ; lab không thay đổi trạng thái dịch vụ.
+Business output must contain only `W32Time` status. Additional remoting properties added by PowerShell to identify object origin may appear. Either stopped or running service status is a valid test outcome; the lab does not alter service state.
 
-`IdleTimeout 300000` đề nghị thời gian nhàn rỗi 5 phút ở client, trong giới hạn server cho phép. Nó không phải hạn mức 5 phút cho tổng thời gian phiên và không triển khai cửa sổ JIT 20 phút. Cần cấu hình hạn mức phía server và cơ chế thu hồi riêng.
+`IdleTimeout 300000` requests a 5-minute idle timeout from the client within server-allowed limits. It is not a 5-minute cap on total session lifetime and does not enforce a 20-minute JIT window. Server-side limits and separate revocation mechanisms are required.
 
-Khối `finally` dọn phiên do chương trình này tạo ra khi đường thực thi còn hoạt động. Nó không bảo đảm chạy khi PAW tắt đột ngột, không dọn phiên của client khác và không thay thế xử lý phiên trên máy đích.
+The `finally` block cleans up the session created by this script while the execution path remains active. It does not guarantee execution if the PAW shuts down abruptly, does not clean up other clients' sessions, and does not replace target-side session handling.
 
-### 6.7. Kiểm thử từ chối
+### 6.7. Denial testing
 
-Tạo phiên thử nghiệm mới và thực hiện từng yêu cầu riêng để phân biệt nguyên nhân:
+Create new test sessions and execute each probe separately to isolate root causes:
 
 ~~~powershell
 $session = New-PSSession @sessionParameters
@@ -369,105 +369,105 @@ finally {
 }
 ~~~
 
-Yêu cầu trên phải bị từ chối do giá trị ngoài `ValidateSet`. Tiếp tục kiểm thử bằng các phiên riêng:
+The request above must be denied due to a value outside `ValidateSet`. Continue testing with separate sessions:
 
-- Gọi `Get-Service -Name W32Time` trực tiếp: cmdlet không được công bố.
-- Gọi `Get-PamServiceState -Name '*'`: wildcard không được chấp nhận.
-- Gọi hàm thiếu `Name`: không được trả về danh sách toàn bộ dịch vụ.
-- Thử lệnh chỉ đọc không được công bố như `Get-Process`: phải bị từ chối.
-- Dùng người ngoài nhóm được cấp quyền: không được thực hiện nhiệm vụ.
-- Dùng nguồn mạng ngoài PAW hoặc broker: bị chặn theo chính sách mạng.
-- Thử endpoint tổng quát bằng cùng danh tính: không được có shell quản trị đầy đủ.
+- Call `Get-Service -Name W32Time` directly: cmdlet is not exposed.
+- Call `Get-PamServiceState -Name '*'`: wildcard is rejected.
+- Call function omitting `Name`: must not return a list of all services.
+- Attempt unexposed read-only commands such as `Get-Process`: must be denied.
+- Use someone outside the authorized group: must not execute the task.
+- Use a network source outside PAW or broker: blocked per network policy.
+- Test general-purpose endpoints with the same identity: must not get a full admin shell.
 
-Không dùng lệnh thay đổi nhóm quản trị hoặc tắt dịch vụ thật làm “kiểm thử từ chối” đầu tiên. Cấu hình sai có thể khiến phép thử đó thành công và gây thay đổi ngoài dự kiến. Kiểm thử phá vỡ ranh giới mạnh hơn cần môi trường chuyên dụng và kế hoạch hoàn nguyên.
+Do not use commands altering admin groups or stopping real services as your initial "denial test." Misconfiguration could let that test succeed and cause unintended changes. Stronger boundary-breaking tests require dedicated environments and rollback plans.
 
-## 7. JIT phải bao phủ cả phiên đang chạy
+## 7. JIT must cover active running sessions
 
-Có ba mốc khác nhau:
+There are three distinct milestones:
 
-- Hết thời hạn phê duyệt trong PAM.
-- Danh tính không còn đủ điều kiện tạo phiên mới.
-- Mọi phiên và tác vụ liên quan đã kết thúc hoặc bị thu hồi.
+- Approval period expires in PAM.
+- Identity is no longer eligible to create new sessions.
+- All related sessions and tasks have terminated or been revoked.
 
-Ba mốc này không tự trùng nhau. Bỏ một người khỏi nhóm AD không bảo đảm token của phiên đã tạo biến mất. Thu hồi membership cũng không sửa lại quyền đã nằm trong một phiên hoặc ticket đang còn giá trị theo cách mà người quản trị có thể mặc định tin tưởng.
+These three milestones do not coincide automatically. Removing someone from an AD group does not guarantee tokens of already-created sessions vanish. Revoking membership also does not alter rights inside an existing session or still-valid ticket in ways an administrator might assume.
 
-| Thời điểm | Hành động | Điều cần quan sát |
+| Time | Action | What to observe |
 | --- | --- | --- |
-| T0 | Cấp quyền 20 phút | Ticket, người phê duyệt, nguồn và đích |
-| T0 + 2 phút | Mở phiên JEA, chạy lệnh được phép | Phiên, transcript tương ứng |
-| T0 + 20 phút | Quyền hết hạn | Ghi nhận thu hồi, chặn phiên mới theo SLA |
-| Sau hết hạn | Thử tiếp trên phiên cũ | Phiên cũ được xử lý theo chính sách |
-| Sau xử lý | Thử kết nối lại, đối chiếu tác vụ | Không còn thực thi vượt thời hạn |
+| T0 | Grant privilege for 20 minutes | Ticket, approver, source, and target |
+| T0 + 2 min | Open JEA session, run allowed command | Corresponding session and transcript |
+| T0 + 20 min | Privilege expires | Log revocation, block new sessions per SLA |
+| Post-expiry | Continue trying on old session | Old session handled per policy |
+| Post-handling | Attempt reconnect, reconcile tasks | No execution continues past window |
 
-Nếu hệ thống chỉ ngăn kết nối mới, hãy ghi đúng năng lực đó trong thiết kế và backlog. Đừng báo “thu hồi tức thì” khi phép thử trên phiên cũ vẫn chạy thành công.
+If the system only blocks new connections, document that exact capability in the design and backlog. Do not report "instant revocation" when tests on an old session still succeed.
 
-Đóng phiên bình thường từ client dùng `Remove-PSSession`. Tuy nhiên, `Get-PSSession` không tham số chỉ phản ánh các phiên được biết trong ngữ cảnh client hiện tại; kết quả rỗng không chứng minh máy đích không còn phiên nào. Cần cơ chế kiểm kê và chấm dứt phiên phía đích hoặc broker có đủ phạm vi quản lý.
+Normal client-side closure uses `Remove-PSSession`. However, `Get-PSSession` with no parameters reflects only sessions known in the current client context; empty output does not prove zero sessions remain on the target machine. Target-side or broker-side session inventory and termination mechanisms with adequate management scope are needed.
 
-Windows PowerShell còn hỗ trợ disconnected sessions: một số phiên và lệnh có thể tiếp tục ở server khi client mất kết nối. Đóng terminal hoặc cắt mạng không phải bằng chứng mọi tác vụ đã dừng. Xem [about_Remote_Disconnected_Sessions](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_remote_disconnected_sessions?view=powershell-7.5).
+Windows PowerShell also supports disconnected sessions: some sessions and commands can keep running on the server after the client disconnects. Closing a terminal or cutting network connectivity is not proof all tasks stopped. See [about_Remote_Disconnected_Sessions](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_remote_disconnected_sessions?view=powershell-7.5).
 
-Với tình huống nghi ngờ chiếm quyền:
+When compromise is suspected:
 
-1. Chặn cấp quyền mới và cô lập nguồn hoặc đích theo kế hoạch ứng phó.
-2. Xác định phiên, danh tính thực thi, tiến trình và tác vụ liên quan.
-3. Dùng cơ chế quản trị phía đích hoặc broker đã kiểm thử để kết thúc đúng phiên.
-4. Kiểm tra tác vụ đã tách khỏi phiên và thay đổi bền vững đã tạo ra.
-5. Xử lý credential hoặc danh tính bị lộ theo quy trình quản lý bí mật.
-6. Xác nhận kết nối lại và tiếp tục thực thi đều bị chặn; lưu bằng chứng.
+1. Block new grants and isolate source or target per response plan.
+2. Identify related sessions, execution identities, processes, and tasks.
+3. Use tested target-side or broker-side admin mechanisms to terminate exact sessions.
+4. Inspect tasks detached from sessions and persistent changes created.
+5. Handle compromised credentials or identities per secret management procedures.
+6. Confirm reconnecting and continuing execution are blocked; store evidence.
 
-Có thể vô hiệu hóa endpoint trong tình huống khẩn cấp:
+An endpoint can be disabled in emergencies:
 
 ~~~powershell
 Disable-PSSessionConfiguration -Name 'PAM.RemoteRead' -Force
 ~~~
 
-Đây là thao tác quản trị có thể ảnh hưởng dịch vụ và phiên, cần đường phục hồi. Tài liệu [Disable-PSSessionConfiguration](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/disable-pssessionconfiguration) mô tả việc vô hiệu hóa cấu hình để ngăn tạo phiên. Không dùng riêng kết quả lệnh này để chứng nhận mọi tiến trình đã chạy trước đó đều kết thúc.
+This is an administrative action that can affect services and sessions and requires a recovery path. [Disable-PSSessionConfiguration](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/disable-pssessionconfiguration) disables the configuration to prevent session creation. Do not rely solely on this command's output to certify all previously launched processes ended.
 
-## 8. Second hop và kiểm soát credential
+## 8. Second hop and credential control
 
-Giả sử người vận hành đi từ PAW A tới máy ứng dụng B. Từ B, script lại đọc file hoặc gọi dịch vụ trên máy C. Đây là bài toán second hop: quyền xác thực tới B không mặc nhiên trở thành quyền thay mặt người dùng truy cập C.
+Suppose an operator goes from PAW A to application server B. From B, a script reads files or calls services on machine C. This is the second-hop problem: authentication rights to B do not automatically become authority to access C on the user's behalf.
 
-Ví dụ, lệnh đọc trạng thái dịch vụ local chạy thành công, nhưng script chẩn đoán đọc `\\files01\diagnostics\config.json` lại bị từ chối. Trước khi “sửa xác thực”, cần hỏi tác vụ có thật sự cần truy cập C trong phiên tương tác hay không.
+For example, reading local service status succeeds, yet a diagnostic script reading `\\files01\diagnostics\config.json` is denied. Before "fixing authentication," ask whether the task genuinely needs access to C inside an interactive session.
 
-| Nhu cầu | Hướng xử lý | Điểm cần kiểm soát |
+| Need | Handling direction | Control points |
 | --- | --- | --- |
-| Chỉ cần cấu hình đã duyệt | Chuẩn bị dữ liệu local qua triển khai | Nguồn, tính toàn vẹn dữ liệu |
-| Cần chạy tác vụ trên C | Tác vụ trực tiếp được phê duyệt tới C | Quyền, bằng chứng riêng cho C |
-| Dịch vụ cần tài nguyên mạng | Runtime identity chuyên biệt, có thể là gMSA | Phạm vi tài nguyên, máy được dùng danh tính |
-| Bắt buộc delegation | Thiết kế theo giao thức và trust cụ thể | Khả năng hỗ trợ, phạm vi, kiểm thử |
+| Need only approved configs | Stage data locally via deployment | Source, data integrity |
+| Need to run task on C | Direct approved task to C | Separate permissions and evidence for C |
+| Service needs network resource | Dedicated runtime identity, possibly gMSA | Resource scope, machines allowed to use identity |
+| Delegation mandatory | Design per protocol and specific trust | Supportability, scope, testing |
 
-CredSSP có thể giải quyết một số trường hợp bằng cách chuyển thông tin xác thực tới máy trung gian, nhưng tăng rủi ro nếu máy đó bị chiếm quyền. Không bật CredSSP hàng loạt để xử lý mọi lỗi truy cập. KCD hoặc RBCD cũng không phải lời giải tự động cho mọi đường WinRM second hop; phải đối chiếu giao thức và giới hạn hỗ trợ. Xem [Making the second hop in PowerShell Remoting](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/ps-remoting-second-hop).
+CredSSP can solve some cases by passing credentials to an intermediate machine, yet it increases risk if that machine is compromised. Do not enable CredSSP broadly to fix every access error. KCD or RBCD are also not automatic fixes for every WinRM second-hop path; check protocols and support limits. See [Making the second hop in PowerShell Remoting](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/ps-remoting-second-hop).
 
-Nếu endpoint dùng gMSA để gọi C, tài nguyên ở C nhìn thấy danh tính gMSA theo thiết kế, không tự nhìn thấy từng người vận hành. Khi đó nối transcript, ticket và người khởi tạo là phần bắt buộc của kiểm toán.
+If the endpoint uses a gMSA to call C, resources on C see the gMSA identity by design rather than individual operators. In that case, linking transcripts, tickets, and initiators is a mandatory part of auditing.
 
-Không ghi password, token hoặc private key vào script, tham số dòng lệnh hay transcript để tiện thực hành. Với credential lấy từ vault, phải xác định nơi nó được giải mã, tiến trình nào nhìn thấy, thời gian tồn tại và cơ chế thu hồi hoặc luân chuyển sau sử dụng.
+Do not put passwords, tokens, or private keys into scripts, command-line arguments, or transcripts for convenience. For vault-fetched credentials, determine where they are decrypted, which processes see them, their lifetime, and post-use revocation or rotation mechanisms.
 
-## 9. Bằng chứng và phát hiện truy cập ngoài chính sách
+## 9. Evidence and detecting out-of-policy access
 
-### 9.1. Chuỗi bằng chứng cần nối được
+### 9.1. Evidence chain that must link together
 
-Một hồ sơ truy cập cần giúp người rà soát trả lời:
+An access record must let reviewers answer:
 
-> Ticket nào cho phép người nào, từ thiết bị nào, vào máy nào, dùng endpoint nào, dưới runtime identity nào, thực hiện thao tác gì và kết thúc lúc nào?
+> Which ticket allowed which person, from which device, onto which machine, using which endpoint, under which runtime identity, performing which actions, and ending when?
 
-Các trường nên thu thập gồm:
+Fields to collect include:
 
-- Request ID, ticket, lý do, người phê duyệt và cửa sổ truy cập.
-- Danh tính khởi tạo, thiết bị và địa chỉ nguồn.
-- Máy đích, engine, transport, endpoint và định danh phiên nếu có.
-- Runtime identity, thao tác, tham số phù hợp chính sách và kết quả.
-- Thời điểm tạo, kết thúc, hết hạn, thu hồi và kết quả thử lại.
-- Phiên bản cấu hình endpoint, role capability và module.
-- Vị trí bằng chứng, thời gian collector nhận và tình trạng toàn vẹn.
+- Request ID, ticket, justification, approver, and access window.
+- Initiating identity, source device, and source address.
+- Target machine, engine, transport, endpoint, and session identifier if present.
+- Runtime identity, operation, policy-compliant parameters, and outcome.
+- Creation, termination, expiration, revocation, and retry-test timestamps.
+- Endpoint configuration, role capability, and module versions.
+- Evidence location, collector receipt timestamp, and integrity status.
 
-Không giả định Request ID tự xuất hiện trong mọi WinRM event. Nếu sản phẩm không hỗ trợ truyền ID xuyên suốt, thiết kế phép đối chiếu dựa trên nguồn có thật và ghi rõ mức độ chắc chắn. Ghi chú do người dùng tự nhập là dữ liệu bổ sung, không phải bằng chứng quyết định cấp quyền.
+Do not assume Request ID automatically appears in every WinRM event. If the product does not propagate IDs end-to-end, design reconciliation from real sources and document confidence levels. User-entered free-text notes are supplementary data, not authoritative grant evidence.
 
-### 9.2. Các lớp log bổ sung cho nhau
+### 9.2. Complementary log layers
 
-Với Windows PowerShell 5.1, các nguồn hữu ích gồm log WinRM, `Microsoft-Windows-PowerShell/Operational`, Security log theo audit policy, transcript JEA và log tài nguyên được quản lý.
+For Windows PowerShell 5.1, useful sources include WinRM logs, `Microsoft-Windows-PowerShell/Operational`, Security logs per audit policy, JEA transcripts, and managed-resource logs.
 
-Script Block Logging có thể ghi sự kiện 4104 khi được bật. Windows PowerShell 5.1 và PowerShell 7 có kênh và cấu hình logging cần kiểm tra tương ứng; không nên dùng tên kênh của engine này để kết luận engine kia không có hoạt động. Logging cũng có thể chứa dữ liệu nhạy cảm, nên phải kiểm soát quyền đọc và bảo vệ dữ liệu. Xem [about_Logging cho Windows PowerShell 5.1](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_logging?view=powershell-5.1).
+Script Block Logging can record event 4104 when enabled. Windows PowerShell 5.1 and PowerShell 7 have respective logging channels and configs to check; never use one engine's channel name to conclude the other engine had no activity. Logging can also capture sensitive data, so control read access and protect data. See [about_Logging for Windows PowerShell 5.1](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_logging?view=powershell-5.1).
 
-Ví dụ truy vấn chẩn đoán local trên máy lab từ ngữ cảnh quản trị hợp lệ:
+Example local diagnostic query on a lab machine from a valid administrative context:
 
 ~~~powershell
 $since = (Get-Date).AddMinutes(-30)
@@ -484,77 +484,77 @@ Get-WinEvent -FilterHashtable @{
 } -MaxEvents 30 | Select-Object TimeCreated, Id, Message
 ~~~
 
-Không có kết quả có thể do chưa bật policy, chưa chuyển log, truy vấn sai thời gian hoặc thiếu quyền đọc. Nó không chứng minh chưa có phiên. Transcript cũng không phải bản ghi bất biến của mọi sự kiện hệ điều hành, mọi tác dụng phụ hoặc mọi lần đánh cắp dữ liệu.
+Empty results can stem from disabled policy, unforwarded logs, wrong query time range, or missing read permissions. They do not prove zero sessions occurred. Transcripts are also not immutable records of every OS event, side effect, or data exfiltration attempt.
 
-Để kiểm tra quyền hiệu lực của một người trên endpoint, quản trị viên có thể dùng:
+To inspect a person's effective permissions on an endpoint, administrators can run:
 
 ~~~powershell
 Get-PSSessionCapability -ConfigurationName 'PAM.RemoteRead' -Username 'CORP\pam.reader01'
 ~~~
 
-Kết quả phải đối chiếu với nhóm JIT và phiên thực tế, đặc biệt khi membership vừa thay đổi. Cách rà soát quyền và đối chiếu người kết nối với tài khoản thực thi được nêu trong [Auditing and Reporting on JEA](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/jea/audit-and-report).
+Results must be reconciled with JIT groups and actual sessions, especially right after membership changes. Auditing rights and linking connecting users to execution accounts are covered in [Auditing and Reporting on JEA](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/jea/audit-and-report).
 
-### 9.3. Những tín hiệu đáng theo dõi
+### 9.3. Signals worth monitoring
 
-Phát hiện nên gắn với chính sách cụ thể thay vì chỉ cảnh báo “có PowerShell”:
+Detections should map to specific policies rather than merely alerting "PowerShell ran":
 
-| Tín hiệu | Lý do cần xem xét | Dữ liệu đối chiếu |
+| Signal | Reason to review | Reconciliation data |
 | --- | --- | --- |
-| Nguồn ngoài PAW kết nối cổng quản trị | Có thể có đường đi ngoài kiểm soát | Firewall, thiết bị, xác thực |
-| Role đọc dùng endpoint tổng quát | Sai quyền hoặc đường truy cập thay thế | ACL endpoint, nhóm, log phiên |
-| Xác thực ngoài baseline | Ngoại lệ chưa được kiểm soát | Cấu hình, sự kiện xác thực |
-| Thao tác sau thời hạn quyền | Thu hồi chưa bao phủ phiên | JIT, phiên phía đích, transcript |
-| Role hoặc module đổi ngoài cửa sổ triển khai | Ranh giới thao tác có thể đã đổi | Hash, người sửa, quản lý cấu hình |
-| Có phiên nhưng collector không nhận bằng chứng | Khoảng trống quan sát | Sức khỏe agent, hàng đợi, dung lượng |
+| Source outside PAW connects to admin port | Possible out-of-band path | Firewall, device, authentication |
+| Read role uses general-purpose endpoint | Wrong privileges or alternate access path | Endpoint ACL, groups, session logs |
+| Authentication outside baseline | Uncontrolled exception | Config, authentication events |
+| Operations past privilege deadline | Revocation did not cover session | JIT, target-side sessions, transcripts |
+| Role or module changed outside deployment window | Action boundary may have shifted | Hash, modifier, config management |
+| Session exists yet collector received no evidence | Visibility gap | Agent health, queues, disk capacity |
 
-Đối với đường quản trị đặc quyền cao, cần định nghĩa rõ khi logging hỏng thì ngừng cấp phiên hay cho phép tiếp tục theo ngoại lệ nào. Quyết định phải được kiểm thử và ghi nhận, không để người vận hành tự mở rộng quyền khi gặp lỗi.
+For high-privilege administrative paths, define explicitly whether broken logging halts new session grants or permits continuation under specific exceptions. Decisions must be tested and documented rather than letting operators broaden rights when errors occur.
 
-## 10. Xử lý lỗi theo từng lớp
+## 10. Layer-by-layer troubleshooting
 
-| Hiện tượng | Khả năng cần kiểm tra | Cách tiếp cận |
+| Symptom | Possibilities to check | Approach |
 | --- | --- | --- |
-| Không kết nối được cổng | Firewall, listener, mạng | Kiểm tra đúng nguồn, đích, cổng |
-| Lỗi TLS | Tên, hạn chứng thư, trust, private key | Sửa chứng thư hoặc listener |
-| Kerberos thất bại | DNS, thời gian, SPN, trust, DC | Giữ phương thức dự kiến, kiểm tra miền |
-| Access denied trước tạo phiên | Endpoint ACL, nhóm, token | Kiểm tra danh tính thật và cấp quyền |
-| Vào phiên nhưng không thấy hàm | Mapping, module, tên capability | Rà soát cấu hình, quyền đọc module |
-| Hàm bị từ chối tài nguyên | Quyền runtime hoặc ACL service | Kiểm tra run-as và quyền tối thiểu |
-| Lệnh ngoài phạm vi chạy được | Role rộng hoặc cộng gộp quyền | Kiểm tra membership, capability hiệu lực |
-| Không có transcript | ACL thư mục, dung lượng, cấu hình | Kiểm tra local và collector |
-| Hết JIT nhưng phiên vẫn chạy | Phiên hoặc token còn hiệu lực | Thu hồi phiên, đo độ trễ |
+| Cannot reach port | Firewall, listener, network | Check exact source, target, port |
+| TLS error | Name, cert expiry, trust, private key | Fix certificate or listener |
+| Kerberos fails | DNS, time, SPN, trust, DC | Keep intended auth method, inspect domain |
+| Access denied before session creation | Endpoint ACL, groups, token | Verify actual identity and grant |
+| Session opens but function missing | Mapping, module, capability name | Review config and module read rights |
+| Function denied resource access | Runtime rights or service ACL | Inspect run-as and least privilege |
+| Out-of-scope commands run | Broad role or cumulative rights | Check membership and effective capability |
+| No transcript | Folder ACL, disk space, config | Check local storage and collector |
+| JIT expired yet session runs | Surviving session or token | Revoke session, measure latency |
 
-Một người có thể nhận nhiều role qua nhóm lồng nhau hoặc nhiều mapping. Quyền hiệu lực có thể rộng hơn role mà người triển khai đang nhìn. Cần rà soát phép hợp quyền thực tế, không chỉ một file `.psrc`.
+One person can receive multiple roles via nested groups or multiple mappings. Effective permissions can be broader than the single role an implementer is inspecting. Review actual combined permissions, not just one `.psrc` file.
 
-Khi gặp lỗi, thay đổi nhỏ nhất ở đúng lớp gây lỗi. Không đồng thời mở firewall, thêm TrustedHosts và cấp administrator: cách đó làm mất khả năng xác định nguyên nhân, đồng thời tạo đường quản trị có thể vượt phạm vi đã phê duyệt.
+On failure, apply the smallest change at the exact failing layer. Do not simultaneously open firewalls, add TrustedHosts, and grant administrator: doing so destroys root-cause diagnosis while creating admin paths exceeding approved scope.
 
-## 11. Tình huống vận hành: đọc trạng thái rồi yêu cầu khắc phục
+## 11. Operational scenario: reading status then requesting remediation
 
-Một nhân viên được phê duyệt role RemoteRead để điều tra cảnh báo đồng bộ thời gian trên `app01`. Kết quả cho thấy W32Time đang dừng. Nhân viên yêu cầu bổ sung quyền khởi động lại máy vì đó là cách họ từng xử lý sự cố tương tự.
+An employee is approved for the RemoteRead role to investigate a time-sync alert on `app01`. Results show W32Time is stopped. The employee requests adding machine-reboot rights because that is how they previously handled similar incidents.
 
-Phân tích theo nhiệm vụ:
+Task-based analysis:
 
-1. Quyền đã cấp chỉ hỗ trợ đọc trạng thái; nó không hàm ý được thay đổi máy.
-2. Khởi động lại cả máy ảnh hưởng ứng dụng và người dùng, rộng hơn thao tác đang cần điều tra.
-3. Trước khi cấp quyền mới, đối chiếu nguyên nhân, phụ thuộc và quy trình thay đổi.
-4. Nếu khắc phục được phê duyệt, dùng thao tác giới hạn riêng, có kiểm tra trước và sau.
-5. Nếu cần credential khác, lấy qua quy trình danh tính và vault, không mượn tài khoản đồng nghiệp.
-6. Sau xử lý, kiểm chứng kết quả và thu hồi quyền bổ sung theo cửa sổ đã cấp.
+1. Granted privileges support only status reads; they do not imply machine modification rights.
+2. Rebooting the entire machine affects applications and users, far broader than the issue under investigation.
+3. Before granting new rights, verify root cause, dependencies, and change workflows.
+4. If remediation is approved, use a separate constrained operation with pre- and post-checks.
+5. If different credentials are needed, retrieve them through identity and vault workflows rather than borrowing a colleague's account.
+6. After handling, verify outcome and revoke supplemental privileges per the granted window.
 
-Hồ sơ kết thúc nên ghi yêu cầu ban đầu, kết quả đọc, quyết định khắc phục, người phê duyệt, thao tác thực tế, kết quả sau thay đổi và bằng chứng thu hồi. Chỉ có transcript ghi `Get-PamServiceState` chưa chứng minh thay đổi sau này cũng đã được phê duyệt.
+The closure record should document initial request, read result, remediation decision, approver, actual operation, post-change state, and revocation evidence. A transcript showing `Get-PamServiceState` does not prove subsequent changes were also approved.
 
-## 12. Tiêu chí nghiệm thu
+## 12. Acceptance criteria
 
-Triển khai Remote PowerShell control đạt mục tiêu bài khi chứng minh được trên môi trường thử nghiệm:
+A Remote PowerShell control deployment meets lesson goals when proven in a test environment:
 
-- Danh tính đúng, từ nguồn đúng, vào endpoint đúng và chạy được thao tác được giao.
-- Danh tính hoặc nguồn ngoài phạm vi bị từ chối.
-- Tham số ngoài danh sách, lệnh không công bố và endpoint tổng quát không tạo quyền vượt nhiệm vụ.
-- Runtime có quyền tài nguyên cần thiết, không nhận đặc quyền rộng ngoài dự kiến.
-- Người dùng nghiệp vụ không thể sửa cấu hình, module hoặc role capability.
-- Thời hạn JIT được kiểm tra với cả kết nối mới và phiên đang tồn tại.
-- Disconnect, timeout, kết thúc phiên và thu hồi được phân biệt bằng kết quả quan sát.
-- Ticket, người khởi tạo, runtime identity, thao tác và kết quả đối chiếu được trong kho bằng chứng.
-- Mất logging, thay đổi cấu hình, lỗi xác thực và second hop có quy trình xử lý rõ ràng.
-- Đường phục hồi được kiểm thử khi vô hiệu hóa hoặc cập nhật endpoint.
+- Correct identity, from correct source, enters correct endpoint, and executes assigned operations.
+- Out-of-scope identities or sources are denied.
+- Out-of-list parameters, unexposed commands, and general-purpose endpoints do not grant capabilities beyond the task.
+- Runtime holds needed resource permissions without receiving unexpected broad privileges.
+- Business users cannot modify endpoint configurations, modules, or role capabilities.
+- JIT duration is tested for both new connections and active existing sessions.
+- Disconnect, timeout, session closure, and revocation are distinguished by observed outcomes.
+- Ticket, initiator, runtime identity, operation, and outcome reconcile in the evidence store.
+- Logging loss, config changes, auth errors, and second hops have clear handling procedures.
+- Recovery paths are tested when disabling or updating endpoints.
 
-Quản lý PowerShell từ xa trong PAM là quản lý toàn bộ vòng đời quyền thực thi. Mức kiểm soát được thể hiện qua phạm vi thao tác, khả năng thu hồi và bằng chứng đối chiếu được.
+Managing remote PowerShell in PAM means managing the entire execution-privilege lifecycle. Control strength is demonstrated through operation scope, revocation capability, and reconcilable evidence.

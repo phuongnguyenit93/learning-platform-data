@@ -1,127 +1,127 @@
-# Remote sign out action — Đăng xuất từ xa khi mất thiết bị
+# Remote sign out action — Signing out remotely during device loss
 
-## 1. Mục tiêu và phạm vi
+## 1. Objective and scope
 
-Người dùng mất điện thoại nhưng vẫn đăng nhập được trên máy tính. Họ chọn “Đăng xuất điện thoại đã mất”. Nếu hệ thống chỉ xóa cookie ở máy tính hoặc gửi một push notification yêu cầu điện thoại tự đăng xuất, quyền truy cập trên thiết bị đã mất có thể vẫn còn nguyên.
+A user loses their phone yet can still sign in on a computer. They choose "Sign out lost phone." If the system only deletes cookies on the computer or sends a push notification asking the phone to sign itself out, access privileges on the lost device may remain intact.
 
-**Remote sign out** là hành động làm mất hiệu lực quyền phiên trong phạm vi được chọn thông qua các điểm kiểm soát phía server. Kết quả phải được đánh giá bằng khả năng tiếp tục sử dụng session và token, không chỉ bằng việc giao diện đã hiện thông báo thành công.
+**Remote sign out** is the action of invalidating session privileges within a chosen scope through server-side control points. Results must be evaluated by whether sessions and tokens can continue to be used, not merely by whether the UI displayed a success message.
 
-Bài học thuộc chương **Device Loss Recovery** của module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, trong phạm vi thiết kế khôi phục tài khoản an toàn khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Trọng tâm là thu hồi quyền truy cập khi mất thiết bị, phối hợp với luồng khôi phục và giảm khả năng kẻ giữ thiết bị tiếp tục dùng tài khoản.
+This lesson belongs to the **Device Loss Recovery** chapter of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, within designing secure account recovery when users lose passwords, MFA, passkeys, or authentication devices. The focus is revoking access privileges upon device loss, coordinating with recovery flows, and reducing the ability of whoever holds the device to continue using the account.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định chính xác phạm vi đăng xuất từ xa: một session, một nhóm phiên hay toàn bộ phiên đã tồn tại.
-- Phân biệt thu hồi session, refresh token, access token và authenticator.
-- Thiết kế thao tác có kiểm tra quyền, chống phát lại và xử lý nhất quán với refresh đang chạy đồng thời.
-- Xử lý giới hạn của JWT, cache, WebSocket và đăng nhập liên kết qua identity provider.
-- Xác định tiêu chí hoàn tất, thông báo đúng trạng thái và bằng chứng vận hành cần giữ.
+- Define the exact scope of remote sign out: one session, a session group, or all existing sessions.
+- Distinguish revoking sessions, refresh tokens, access tokens, and authenticators.
+- Design operations with authorization checks, replay protection, and consistency with concurrent refreshes.
+- Handle limitations of JWTs, caches, WebSockets, and federated sign-in via identity providers.
+- Define completion criteria, accurate status messaging, and operational evidence to retain.
 
-Các API, schema, tên trạng thái và cơ chế trong bài là thiết kế tham chiếu. Cần điều chỉnh chúng theo kiến trúc và khả năng thực tế của authorization server, identity provider và các resource server.
+The APIs, schemas, state names, and mechanisms in this lesson are reference designs. They must be adapted to the architecture and practical capabilities of the authorization server, identity provider, and resource servers.
 
-## 2. Đăng xuất từ xa tác động tới quyền nào?
+## 2. Which privileges does remote sign out affect?
 
-### 2.1. Kiểm kê các thành phần đang giữ quyền
+### 2.1. Inventorying components holding privileges
 
-| Thành phần | Quyền hoặc chức năng | Điều cần làm rõ khi remote sign out |
+| Component | Privilege or function | What to clarify during remote sign out |
 | --- | --- | --- |
-| Session ứng dụng | Duy trì trạng thái xác thực của người dùng | Server có thể đánh dấu không còn hợp lệ và thực thi ở đâu? |
-| Cookie chứa session handle | Giúp trình duyệt gửi lại tham chiếu phiên | Xóa ở trình duyệt hiện tại có ảnh hưởng gì tới thiết bị khác? |
-| Refresh token | Có thể xin access token mới theo grant | Thu hồi token hiện tại hay cả family/grant thuộc phạm vi? |
-| Access token | Cho phép gọi API trong thời hạn và scope | Resource server nhận biết thu hồi bằng cách nào? |
-| Remembered-device token | Có thể giảm hoặc bỏ một bước xác thực sau này | Có nằm trong phạm vi phải thu hồi khi mất thiết bị không? |
-| Phiên SSO tại identity provider | Có thể tạo phiên mới ở ứng dụng | Đăng xuất ứng dụng đã xử lý phiên này chưa? |
-| Kết nối dài hạn | Duy trì WebSocket, stream hoặc kênh tương tác | Có ngắt hoặc kiểm tra lại quyền sau thu hồi không? |
-| Passkey, TOTP, khóa hoặc credential khác | Có thể cho phép đăng nhập lại | Có cần đình chỉ hoặc thu hồi qua luồng authenticator riêng không? |
+| Application session | Maintains user's authenticated state | Where can the server mark it invalid and enforce it? |
+| Cookie holding session handle | Helps the browser resend session reference | Does deleting it on the current browser affect other devices? |
+| Refresh token | Can request new access tokens per grant | Revoke only the current token or the entire family/grant in scope? |
+| Access token | Permits API calls within lifetime and scope | How do resource servers learn about revocation? |
+| Remembered-device token | May reduce or skip a later authentication step | Is it within scope to revoke upon device loss? |
+| SSO session at identity provider | Can create new sessions in applications | Has app sign-out handled this session yet? |
+| Long-lived connections | Maintains WebSocket, stream, or interactive channel | Are they closed or re-checked for privileges after revocation? |
+| Passkeys, TOTP, keys, or other credentials | Can allow signing back in | Do they need suspension or revocation via a separate authenticator flow? |
 
-Một thiết bị có thể giữ nhiều thành phần cùng lúc. Thu hồi refresh token chưa tự chứng minh access token đã hết tác dụng. Thu hồi phiên ứng dụng cũng không tự vô hiệu hóa passkey hoặc session SSO còn ở thiết bị đó.
+One device can hold multiple components simultaneously. Revoking a refresh token does not prove access tokens have lost effect. Revoking an app session also does not automatically invalidate passkeys or SSO sessions still on that device.
 
-### 2.2. Phân biệt các hành động liên quan
+### 2.2. Distinguishing related actions
 
-| Hành động | Kết quả trực tiếp | Giới hạn |
+| Action | Direct outcome | Limitations |
 | --- | --- | --- |
-| Đăng xuất cục bộ | Client ngừng giữ hoặc gửi quyền của phiên hiện tại theo thiết kế | Không chứng minh bản sao token hoặc phiên trên thiết bị khác bị thu hồi |
-| Đăng xuất từ xa | Server ngừng chấp nhận quyền phiên được chọn | Không tự xóa dữ liệu đã lưu ngoại tuyến trên thiết bị |
-| Thu hồi authenticator | Credential không được dùng để xác thực theo trạng thái mới | Session đã phát trước đó cần chính sách riêng |
-| Đổi mật khẩu | Thay bí mật đăng nhập thuộc loại mật khẩu | Không mặc định mọi session, token hoặc passkey đều bị thu hồi |
-| Khóa hoặc xóa thiết bị từ xa | Tác động quản lý thiết bị theo khả năng nền tảng | Là hành động khác với đăng xuất tài khoản ứng dụng |
-| Khôi phục tài khoản | Tái lập quyền bằng bằng chứng và chính sách khôi phục | Có thể bao gồm remote sign out nhưng phạm vi rộng hơn |
+| Local sign out | Client stops holding or sending current session credentials per design | Does not prove token or session copies on other devices were revoked |
+| Remote sign out | Server stops accepting selected session privileges | Does not automatically erase data stored offline on the device |
+| Authenticator revocation | Credential cannot be used to authenticate under new state | Previously issued sessions need separate policy |
+| Password change | Replaces password-type login secret | Does not by default revoke all sessions, tokens, or passkeys |
+| Remote device lock or wipe | Device management effect per platform capability | A different action from signing out of an application account |
+| Account recovery | Re-establishes privileges via recovery evidence and policy | May include remote sign out yet has broader scope |
 
-Nếu người giữ thiết bị vẫn có credential hợp lệ hoặc session SSO đủ để đăng nhập lại, một phiên mới có thể được tạo sau khi phiên cũ bị thu hồi. Remote sign out xử lý quyền phiên; quy trình mất thiết bị còn phải đánh giá những credential và đường tạo phiên mới đang bị ảnh hưởng.
+If whoever holds the device still has a valid credential or SSO session sufficient to sign back in, a new session can be created after the old session is revoked. Remote sign out handles session privileges; lost-device workflows must also evaluate affected credentials and new-session creation paths.
 
-### 2.3. Thiết bị ngoại tuyến không phải lý do trì hoãn thu hồi
+### 2.3. An offline device is no reason to delay revocation
 
-Server có thể thu hồi quyền dù thiết bị đã mất đang tắt máy hoặc không nhận push notification. Khi thiết bị kết nối lại, request dựa trên quyền đã thu hồi phải bị xử lý theo trạng thái mới.
+The server can revoke privileges even while the lost device is powered off or unreachable by push notifications. When the device reconnects, requests relying on revoked privileges must be handled according to the new state.
 
-Điện thoại có thể vẫn hiển thị dữ liệu đã cache khi ngoại tuyến. Việc đó không chứng minh API còn cho phép truy cập, nhưng cũng cho thấy đăng xuất server không xóa được mọi bản sao dữ liệu. Giao diện cần diễn đạt đúng phạm vi thay vì hứa đã xóa toàn bộ thông tin trên thiết bị.
+The phone may still display cached data while offline. That does not prove the API still permits access, yet it also shows server sign out cannot delete all data copies. The UI should express scope accurately rather than promising all information on the device was deleted.
 
-## 3. Chọn phạm vi và nhận diện đối tượng cần thu hồi
+## 3. Choosing scope and identifying revocation targets
 
-### 3.1. Các phạm vi thường gặp
+### 3.1. Common scopes
 
-| Phạm vi minh họa | Ý nghĩa cần công bố | Rủi ro cần kiểm soát |
+| Illustrative scope | Meaning to disclose | Risks to control |
 | --- | --- | --- |
-| `CURRENT_SESSION` | Kết thúc phiên đang thực hiện thao tác | Không nhầm thành đăng xuất thiết bị đã mất |
-| `TARGET_SESSION` | Thu hồi một phiên do server nhận diện | Một thiết bị có thể còn phiên khác |
-| `TARGET_SESSION_GROUP` | Thu hồi nhóm phiên theo quan hệ đăng ký được quản lý | Không suy ra nhóm chỉ từ tên máy hoặc user agent |
-| `ALL_EXISTING_SESSIONS` | Thu hồi tập phiên thuộc tài khoản tại ranh giới xác định | Cần định nghĩa phiên mới tạo đồng thời và quyền SSO |
-| `ALL_EXCEPT_CURRENT` | Thu hồi tập phiên theo chính sách, giữ phiên hiện tại được chấp thuận | Phiên được giữ cũng có thể đáng ngờ hoặc hết mức tin cậy |
+| `CURRENT_SESSION` | Ends the session performing the action | Do not confuse with signing out a lost device |
+| `TARGET_SESSION` | Revokes one server-identified session | One device may still have other sessions |
+| `TARGET_SESSION_GROUP` | Revokes a group of sessions per managed registration link | Do not infer groups solely from machine name or user agent |
+| `ALL_EXISTING_SESSIONS` | Revokes the account's session set at a defined boundary | Must define concurrently created sessions and SSO privileges |
+| `ALL_EXCEPT_CURRENT` | Revokes session set per policy, keeping approved current session | Kept session may also be suspicious or lack trust level |
 
-Định nghĩa rõ ranh giới của “tất cả”. Trong một thiết kế, nó có thể là tất cả phiên của ứng dụng; trong thiết kế khác là cả các client và session SSO mà hệ thống có quyền điều phối. Không dùng cùng một nhãn cho hai mức bảo đảm khác nhau.
+Clearly define the boundary of "all." In one design, it may mean all sessions of the application; in another, all clients and SSO sessions the system has authority to orchestrate. Do not use the same label for two different levels of guarantee.
 
-Nếu giữ phiên hiện tại, server xác định phiên được giữ từ ngữ cảnh đã xác thực. Không tin một `keep_session_id` tùy ý do client đưa lên để miễn thu hồi. Khi chính phiên hiện tại là đối tượng bị thu hồi, luồng phản hồi phải xử lý việc mất quyền tiếp tục mà không tự khôi phục session đó.
+If keeping the current session, the server identifies the kept session from the authenticated context. Do not trust an arbitrary `keep_session_id` sent by the client to exempt it from revocation. When the current session itself is the target being revoked, the response flow must handle losing continuation authority without automatically restoring that session.
 
-### 3.2. Nhãn thiết bị chỉ giúp người dùng lựa chọn
+### 3.2. Device labels only help users choose
 
-Danh sách phiên có thể hiển thị trình duyệt, loại máy, thời điểm hoạt động gần đây và vị trí ước lượng. Đây là thông tin hỗ trợ nhận diện, không phải bằng chứng chắc chắn về một thiết bị vật lý hoặc người đang giữ nó.
+Session lists can display browser, device type, recent activity time, and approximate location. This is recognition-aid info, not certain proof of a physical device or who holds it.
 
-User agent có thể trùng hoặc bị thay đổi; IP có thể là mạng dùng chung; tên thiết bị có thể do người dùng đặt. Không cho phép một chuỗi như `deviceName=My Phone` quyết định các token phải thu hồi.
+User agents can collide or be altered; IPs can be shared networks; device names can be set by users. Do not let a string like `deviceName=My Phone` determine which tokens to revoke.
 
-Ở backend, dùng tham chiếu phiên hoặc nhóm đăng ký do server kiểm soát. Quan hệ giữa session, refresh family, client và device registration cần được tạo qua quy trình có căn cứ. Không mặc định mọi passkey đồng bộ cùng tài khoản là credential của một thiết bị riêng biệt.
+On the backend, use server-controlled session references or registration groups. Relationships among sessions, refresh families, clients, and device registrations must be created via grounded workflows. Do not assume all synced passkeys on the same account belong to a single distinct device.
 
-### 3.3. Định nghĩa tập mục tiêu trước khi thực thi
+### 3.3. Defining the target set before execution
 
-Với thao tác hàng loạt, cần quy tắc rõ cho phiên tạo đồng thời:
+For bulk operations, clear rules are needed for concurrently created sessions:
 
-- Thu hồi một tập phiên đã chụp tại thời điểm quyết định có thể bỏ sót phiên mới tạo sau đó.
-- Dùng phiên bản bảo mật của tài khoản có thể làm quyền theo phiên bản cũ mất hiệu lực, nhưng điểm kiểm tra quyền và điểm phát token phải thực thi phiên bản đó.
-- Nếu giữ một phiên, cần cơ chế di chuyển hoặc miễn đúng phiên đã được chấp thuận, không tạo một ngoại lệ rộng cho mọi token của cùng thiết bị.
-- Thu hồi các phiên hiện tại không đồng nghĩa cấm đăng nhập mới bằng credential còn hợp lệ. Muốn ngăn đường đó phải có quyết định và hành động riêng.
+- Revoking a session set snapshotted at decision time may miss sessions created right after.
+- Using an account security version can invalidate privileges under old versions, yet privilege check points and token issuance points must enforce that version.
+- If keeping one session, a mechanism is needed to migrate or exempt that exact approved session, without creating a broad exception for every token of the same device.
+- Revoking existing sessions does not mean forbidding new logins with still-valid credentials. Blocking that path requires a separate decision and action.
 
-Mô hình tham chiếu trong bài lưu tập hoặc quy tắc mục tiêu cùng thao tác, đồng thời quy định cách xử lý các quyền đang chờ phát sinh từ phiên bị thu hồi.
+The reference model in this lesson stores the target set or rule with the operation, while specifying how to handle pending privileges spawned from revoked sessions.
 
-## 4. Ai được phép thực hiện remote sign out?
+## 4. Who is permitted to perform remote sign out?
 
-### 4.1. Kiểm tra quyền từ ngữ cảnh đáng tin
+### 4.1. Checking authorization from a trusted context
 
-Thông thường, người dùng đăng nhập từ một thiết bị còn an toàn mở mục quản lý phiên và chọn phiên muốn thu hồi. Server lấy account, tenant và quyền của actor từ ngữ cảnh đã xác thực, rồi kiểm tra mục tiêu thuộc phạm vi được phép.
+Typically, a user signed in from a still-safe device opens session management and picks sessions to revoke. The server retrieves the actor's account, tenant, and permissions from the authenticated context, then verifies targets fall within permitted scope.
 
-Không chấp nhận một `account_id` trong body như căn cứ để đăng xuất tài khoản đó. Biết ID phiên cũng không cấp quyền thu hồi hoặc đọc metadata của phiên. Nhân viên hỗ trợ hoặc quản trị viên cần quyền theo nhiệm vụ, phạm vi tổ chức và căn cứ hành động rõ ràng.
+Do not accept an `account_id` in the body as grounds to sign out that account. Knowing a session ID also does not grant authority to revoke or read session metadata. Support staff or admins need role-based permissions, organizational scope, and explicit grounds for action.
 
-Với thao tác có tác động rộng hoặc phiên có dấu hiệu đáng ngờ, có thể yêu cầu xác thực lại theo chính sách. Nếu thiết bị chứa MFA đã mất, phải có phương án thay thế phù hợp; không tạo ngõ cụt bằng cách chỉ cho xác nhận qua chính thiết bị đã mất.
+For broad-impact operations or sessions showing suspicious signs, re-authentication may be required per policy. If the device holding MFA is lost, a suitable alternative path must exist; do not create a dead end by allowing confirmation only through the lost device itself.
 
-### 4.2. Tách containment với việc cấp credential mới
+### 4.2. Separating containment from issuing new credentials
 
-Có thể thiết kế một quyền khôi phục giới hạn chỉ cho báo mất hoặc thu hồi những phiên xác định. Mức bằng chứng để thực hiện containment cần chính sách riêng, cân bằng nguy cơ tiếp tục bị truy cập với nguy cơ người khác gây đăng xuất hàng loạt.
+A limited recovery privilege can be designed solely for reporting loss or revoking identified sessions. The evidence level for containment needs its own policy, balancing ongoing access risk against the risk of others triggering mass sign-outs.
 
-Quyền này không tự cho đọc dữ liệu cá nhân rộng, thay email, gỡ MFA, thêm passkey hoặc cấp session đăng nhập đầy đủ. Hệ thống không được biến “đã cho phép đăng xuất thiết bị mất” thành “đã xác minh đủ cho mọi hành động khôi phục”.
+This privilege does not automatically allow reading broad personal data, changing email, removing MFA, adding passkeys, or issuing full login sessions. The system must not turn "allowed signing out lost device" into "sufficiently verified for all recovery actions."
 
-Một người chưa xác thực chỉ nhập email hoặc số điện thoại không được trực tiếp ra lệnh đăng xuất tất cả phiên. Nếu tiếp nhận báo cáo từ kênh này, coi đó là thông tin cần xử lý qua quy trình có kiểm soát.
+An unauthenticated person who only enters an email or phone number must not directly command signing out all sessions. If reports are accepted from such channels, treat them as information to process through a controlled workflow.
 
-### 4.3. Chống yêu cầu giả và lạm dụng
+### 4.3. Preventing forged requests and abuse
 
-- Dùng thao tác thay đổi trạng thái qua phương thức phù hợp, không cho một lần mở liên kết GET thu hồi session.
-- Với cookie xác thực, áp dụng cơ chế bảo vệ CSRF và kiểm tra request theo thiết kế của ứng dụng.
-- Giới hạn tần suất, phạm vi và số mục tiêu để tránh gây gián đoạn hàng loạt.
-- Idempotency phải gắn với actor, tài khoản và nội dung hành động; không dùng key để bỏ qua phân quyền.
-- Các lượt hỗ trợ, truy cập danh sách phiên và lệnh thu hồi cần audit theo nhiệm vụ.
+- Use state-changing operations via an appropriate method; do not allow opening a GET link to revoke sessions.
+- With cookie authentication, apply CSRF protections and request checks per application design.
+- Rate-limit frequency, scope, and target count to prevent mass disruption.
+- Idempotency must bind to actor, account, and action payload; do not use keys to bypass authorization.
+- Support actions, session list accesses, and revocation commands require task-based auditing.
 
-Không yêu cầu thiết bị đã mất phải bấm xác nhận đồng ý mới cho phép server thu hồi quyền của nó. Người đang giữ thiết bị không nên có quyền phủ quyết biện pháp containment đã được chủ tài khoản hoặc actor có thẩm quyền thực hiện.
+Do not require the lost device to tap confirm before allowing the server to revoke its privileges. Whoever holds the device should not have veto power over containment measures executed by the account owner or authoritative actor.
 
-## 5. Hợp đồng thao tác và trạng thái kết quả
+## 5. Operation contract and result states
 
-### 5.1. Ví dụ API ở cấp ứng dụng
+### 5.1. Application-level API example
 
-Đây là endpoint minh họa của sản phẩm, không phải endpoint revocation chuẩn OAuth:
+This is an illustrative product endpoint, not a standard OAuth revocation endpoint:
 
 ```http
 POST /v1/account/sessions/session_example_42/revoke
@@ -134,9 +134,9 @@ Idempotency-Key: operation_example_73
 }
 ```
 
-Request vẫn cần ngữ cảnh xác thực hoặc quyền khôi phục phù hợp và bảo vệ request theo cơ chế đang dùng. Session mục tiêu được tra ở server và kiểm tra quan hệ sở hữu. ID trong ví dụ chỉ là nhãn; nó không chứa cookie, access token hoặc refresh token.
+The request still requires an authenticated context or appropriate recovery authority and request protection per the mechanism in use. The target session is looked up server-side and ownership verified. The ID in the example is only a label; it contains no cookies, access tokens, or refresh tokens.
 
-Nếu việc thực thi cần điều phối bất đồng bộ, phản hồi có thể là:
+If execution requires asynchronous coordination, the response may look like:
 
 ```json
 {
@@ -157,29 +157,29 @@ Nếu việc thực thi cần điều phối bất đồng bộ, phản hồi c�
 }
 ```
 
-`authority_revoked_at` là lúc nguồn có thẩm quyền ghi nhận thu hồi. Nó chưa tự chứng minh mọi điểm thực thi đã áp dụng. Danh sách thành phần phải phản ánh kiến trúc thật, không được đưa ra những tên tượng trưng rồi coi là bằng chứng kiểm soát.
+`authority_revoked_at` is when the authoritative source recorded the revocation. It does not prove every enforcement point has applied it. Component lists must reflect the real architecture, not symbolic names treated as proof of control.
 
-### 5.2. Trạng thái cần có ý nghĩa kiểm chứng được
+### 5.2. States must have verifiable meaning
 
-| Trạng thái minh họa | Ý nghĩa |
+| Illustrative state | Meaning |
 | --- | --- |
-| `ACCEPTED` | Lệnh đã được kiểm tra quyền và lưu bền vững; chưa khẳng định đã thu hồi |
-| `ENFORCING` | Đã bắt đầu hoặc đã có hiệu lực tại nguồn, còn điều kiện thực thi cần hoàn tất |
-| `COMPLETED` | Điều kiện thu hồi bắt buộc trong phạm vi công bố đã đạt |
-| `PARTIAL` | Một phần đã đạt nhưng còn thành phần hoặc phạm vi chưa được bảo đảm |
-| `FAILED` | Chưa đạt điều kiện cần để thực hiện lệnh; cần biết phần nào đã xảy ra nếu có |
+| `ACCEPTED` | Command authorized and durably stored; does not assert yet revoked |
+| `ENFORCING` | Started or effective at source, remaining enforcement conditions pending |
+| `COMPLETED` | Mandatory revocation conditions within declared scope achieved |
+| `PARTIAL` | Partially achieved, remaining components or scope not yet guaranteed |
+| `FAILED` | Prerequisites to execute command unmet; need to know what occurred if anything |
 
-Một callback push “đã gửi” không đủ để chuyển `COMPLETED`. Ngược lại, thiết bị không gửi ACK không có nghĩa thu hồi server thất bại nếu các điểm thực thi đã từ chối quyền cũ theo hợp đồng.
+A push "sent" callback is insufficient to transition to `COMPLETED`. Conversely, a device failing to send an ACK does not mean server revocation failed if enforcement points reject old privileges per contract.
 
-HTTP `202` phù hợp khi hệ thống mới chấp nhận xử lý bất đồng bộ. Một API đồng bộ có thể trả kết quả đã có hiệu lực, nhưng nội dung và trạng thái phải phản ánh điều kiện thực tế. Endpoint xem tiến độ cũng cần phân quyền; biết operation ID không được đọc hồ sơ thu hồi của người khác.
+HTTP `202` fits when the system has only accepted asynchronous processing. A synchronous API may return an already-effective result, yet content and status must reflect real conditions. Progress-viewing endpoints also need authorization; knowing an operation ID must not allow reading someone else's revocation record.
 
-RFC 7009 quy định endpoint thu hồi token có thể trả HTTP `200` cả khi token đã bị thu hồi và khi token đưa lên không hợp lệ; đồng thời nêu khả năng có độ trễ lan truyền. Vì vậy, phản hồi từ endpoint đó phải được hiểu trong phạm vi token và chính sách của authorization server. Xem [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009.html).
+RFC 7009 specifies that the token revocation endpoint may return HTTP `200` both when a token is revoked and when the submitted token is invalid; it also notes possible propagation delay. Therefore, responses from that endpoint must be understood within the token scope and authorization server policy. See [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009.html).
 
-## 6. Cơ chế thực thi phía server
+## 6. Server-side enforcement mechanisms
 
-### 6.1. Session có trạng thái
+### 6.1. Stateful sessions
 
-Với session handle trỏ tới bản ghi server, một thiết kế đơn giản là lưu `status`, `revoked_at`, phiên bản và lý do. Mỗi lần xác thực request phải kiểm tra phiên còn hoạt động, đúng tài khoản và chưa vượt các điều kiện thời gian.
+For a session handle pointing to a server record, a simple design stores `status`, `revoked_at`, version, and reason. Every request authentication must verify the session is still active, matches the right account, and has not exceeded time conditions.
 
 ```text
 session_ref: app_session_example_42
@@ -190,83 +190,83 @@ revocation_operation_ref: op_example_73
 session_version: 4
 ```
 
-Cookie ở thiết bị mất có thể vẫn còn nguyên, nhưng server không còn chấp nhận nó. Có thể gửi hướng dẫn xóa cookie khi client kết nối lại để làm sạch trải nghiệm, song việc đó là bước bổ trợ.
+Cookies on the lost device may remain intact, yet the server no longer accepts them. Cookie-deletion instructions can be sent when the client reconnects to clean up UX, as a supplementary step.
 
-Nếu session được cache, cần cơ chế vô hiệu hóa hoặc giới hạn tuổi cache để đáp ứng yêu cầu thu hồi. Đọc được bản `ACTIVE` cũ từ cache không phải lý do hợp lệ để tuyên bố đã thực thi ngay lập tức ở mọi nơi.
+If sessions are cached, invalidation or cache-age limits are needed to meet revocation requirements. Reading an old `ACTIVE` entry from cache is no valid reason to claim immediate enforcement everywhere.
 
-Không xóa bản ghi thu hồi quá sớm rồi cho phép một quyền cũ được hiểu là hợp lệ. Với mô hình tra session, session không tồn tại phải có hành vi xác thực rõ ràng, thường là không được chấp nhận; không tự tạo session mới từ cookie lạ.
+Do not delete revocation records too early and allow an old privilege to be interpreted as valid. In a session-lookup model, missing sessions must have clear authentication behavior, typically rejection; do not automatically create a new session from an unfamiliar cookie.
 
-### 6.2. Access token tự chứa và JWT
+### 6.2. Self-contained access tokens and JWTs
 
-Kiểm tra chữ ký, issuer, audience và thời hạn của JWT chỉ xác nhận token phù hợp với các điều kiện đó. Nếu token chưa hết hạn, việc người dùng bấm đăng xuất không tự làm chữ ký mất hiệu lực.
+Validating a JWT's signature, issuer, audience, and expiration only confirms the token matches those conditions. If the token is unexpired, the user clicking sign out does not invalidate the signature.
 
-Một số lựa chọn thực thi gồm:
+Enforcement options include:
 
-| Lựa chọn | Cách hỗ trợ thu hồi | Điều phải tính tới |
+| Option | How it supports revocation | What must be accounted for |
 | --- | --- | --- |
-| Tra trạng thái session gắn với token | Token mang tham chiếu phiên; API kiểm tra trạng thái tương ứng | Độ trễ, tính sẵn sàng và cache của phép kiểm tra |
-| Phiên bản session | Token chỉ được chấp nhận khi phiên bản còn khớp | Các điểm phát và kiểm token phải dùng cùng quy tắc |
-| Phiên bản bảo mật tài khoản | Thay phiên bản để quyền theo thế hệ cũ không còn hợp lệ | Có thể ảnh hưởng toàn tài khoản; không dùng tùy tiện cho thu hồi một phiên |
-| Danh sách thu hồi theo token ID | Từ chối các token cụ thể trước hạn | Cần định danh phù hợp, bảo vệ dữ liệu và giữ dấu thu hồi đủ lâu |
-| Access token ngắn hạn, chặn refresh | Quyền cũ hết dần khi token hết hạn | Còn cửa sổ sử dụng; không được hứa có hiệu lực tức thì |
-| Token tham chiếu và kiểm tra tại nguồn | Resource server kiểm tra trạng thái thay vì chỉ đọc token tự chứa | Kết quả kiểm tra vẫn cần quy tắc cache và sự cố nguồn |
+| Lookup session state tied to token | Token carries session ref; API checks corresponding state | Latency, availability, and caching of the lookup |
+| Session version | Token accepted only while version matches | Token-issuing and checking points must share rules |
+| Account security version | Changes version so old-generation privileges become invalid | May affect whole account; do not use arbitrarily for single-session revocation |
+| Revocation list by token ID | Rejects specific tokens before expiration | Needs proper IDs, data protection, and retaining revocation marks long enough |
+| Short-lived access token, block refresh | Old privileges expire as tokens age out | Residual usage window exists; must not promise instant effect |
+| Reference token and source lookup | Resource server checks state instead of only reading self-contained token | Check results still need cache and source-outage rules |
 
-Các lựa chọn có thể kết hợp. Quan trọng là mô tả đúng bảo đảm và đo được thời gian còn chấp nhận quyền cũ. Không chọn “JWT stateless” rồi đồng thời hứa có thể vô hiệu hóa ngay mọi access token mà không có thêm điểm thực thi.
+Options can be combined. What matters is accurately describing guarantees and measuring how long old privileges remain accepted. Do not choose "stateless JWT" while simultaneously promising immediate invalidation of all access tokens without additional enforcement points.
 
-Nếu dùng danh sách thu hồi, giữ trạng thái cho tới khi các token bị ảnh hưởng không còn có thể được chấp nhận, bao gồm quy tắc clock skew và thời hạn thực tế. Với cơ chế phiên bản, không quay lại phiên bản cũ hoặc tái sử dụng định danh theo cách làm token cũ hợp lệ trở lại.
+If using a revocation list, retain state until affected tokens can no longer be accepted, including clock skew rules and effective lifetimes. With versioning, do not roll back to old versions or reuse identifiers in ways that make old tokens valid again.
 
-### 6.3. Refresh token và token family
+### 6.3. Refresh tokens and token families
 
-Refresh token trên thiết bị mất là đường xin thêm quyền. Thu hồi một access token nhưng giữ đường refresh còn hoạt động có thể chỉ làm gián đoạn rất ngắn.
+Refresh tokens on the lost device are a path to request further privileges. Revoking an access token while leaving the refresh path active may cause only a brief interruption.
 
-Khi dùng refresh rotation, cần liên kết các thế hệ token với family hoặc grant và session gốc. Remote sign out trong phạm vi một phiên phải thu hồi đúng family hoặc tập grant thuộc phiên đó theo chính sách, kể cả token con đã được phát trước khi lệnh thu hồi được ghi nhận.
+When using refresh rotation, link token generations to their family or grant and originating session. Remote sign out within a session's scope must revoke the exact family or grant set belonging to that session per policy, including child tokens issued before the revocation command was recorded.
 
-RFC 9700 mô tả rotation và sender-constrained refresh token như các cơ chế chống replay cho public client, đồng thời cho phép authorization server thu hồi refresh token trong sự kiện bảo mật như logout. Điều này không có nghĩa mọi nhà cung cấp đều tự thu hồi theo cùng một chính sách. Xem [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700.html).
+RFC 9700 describes rotation and sender-constrained refresh tokens as replay countermeasures for public clients, while allowing authorization servers to revoke refresh tokens on security events such as logout. This does not mean every provider automatically revokes under the exact same policy. See [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700.html).
 
-Sender-constrained token giúp hạn chế sử dụng token ở nơi không có khóa tương ứng. Nếu người giữ thiết bị mất vẫn dùng được cả token và khóa trên thiết bị, ràng buộc đó không thay thế remote revocation. Rotation cũng không tự là lệnh đăng xuất; nó cần trạng thái family và quy tắc thu hồi được thực thi.
+Sender-constrained tokens restrict token use where the corresponding key is absent. If whoever holds the lost device can still use both the token and key on the device, that binding does not replace remote revocation. Rotation is also not by itself a sign-out command; it requires enforced family state and revocation rules.
 
-### 6.4. Quyền có thể tái tạo phiên
+### 6.4. Privileges capable of regenerating sessions
 
-Kiểm kê remembered-device token, authorization code đang chờ đổi, quy trình đăng nhập chưa hoàn tất và các grant liên quan tới phiên mục tiêu. Nếu một quyền được tạo trước thu hồi vẫn có thể phát session hoặc token mới sau đó, nó có thể tạo đường thoát khỏi phạm vi dự kiến.
+Inventory remembered-device tokens, pending authorization codes awaiting exchange, incomplete login flows, and grants linked to the target session. If a privilege created before revocation can still issue new sessions or tokens afterwards, it can create an escape path outside intended scope.
 
-Điểm phát token cần kiểm tra trạng thái của session/grant hoặc phiên bản bảo mật liên quan. Không để refresh tạo một session ID không liên quan nhằm vô tình né lệnh thu hồi session gốc.
+Token issuance points must check the state of the related session/grant or security version. Do not let refresh create an unrelated session ID that accidentally bypasses revocation of the originating session.
 
-Các credential dài hạn như mật khẩu, passkey hoặc API key được đánh giá theo phạm vi riêng. Remote sign out không mặc định xóa mọi credential; báo mất thiết bị có thể cần thêm hành động đình chỉ credential trên thiết bị theo bằng chứng và chính sách.
+Long-lived credentials such as passwords, passkeys, or API keys are assessed within their own scopes. Remote sign out does not by default delete all credentials; device loss reporting may require additionally suspending credentials on the device per evidence and policy.
 
-## 7. Workflow và xử lý đồng thời
+## 7. Workflow and concurrency handling
 
-### 7.1. Luồng tham chiếu
+### 7.1. Reference flow
 
 ```mermaid
 sequenceDiagram
-    participant U as Thiết bị còn an toàn
-    participant API as Quản lý phiên
-    participant S as Nguồn trạng thái quyền
-    participant W as Worker điều phối
-    participant R as Điểm thực thi API và kết nối
-    participant L as Thiết bị đã mất
-    U->>API: Chọn phiên và gửi lệnh thu hồi
-    API->>API: Kiểm tra actor, phạm vi và quyền
-    API->>S: Ghi thu hồi, chặn refresh, lưu operation và outbox
-    S-->>API: Commit thành công
-    API-->>U: Trạng thái thực tế của operation
-    S->>W: Sự kiện thu hồi bền vững
-    W->>R: Vô hiệu hóa cache và quyền liên quan
-    R->>R: Ngắt hoặc hạn chế kết nối dài hạn
-    W->>S: Ghi kết quả thực thi và đối soát
-    L->>R: Gọi API bằng quyền cũ
-    R-->>L: Từ chối theo trạng thái thu hồi
-    L->>S: Xin refresh bằng quyền cũ
-    S-->>L: Từ chối phát quyền mới
-    U->>API: Xem tiến độ nếu còn quyền phù hợp
-    API-->>U: COMPLETED hoặc trạng thái còn thiếu
+    participant U as Still-safe device
+    participant API as Session Management
+    participant S as Privilege State Source
+    participant W as Orchestration Worker
+    participant R as API & Connection Enforcement
+    participant L as Lost device
+    U->>API: Select session and send revoke command
+    API->>API: Verify actor, scope, and authority
+    API->>S: Record revocation, block refresh, store operation and outbox
+    S-->>API: Commit succeeded
+    API-->>U: Actual operation status
+    S->>W: Durable revocation event
+    W->>R: Invalidate caches and related privileges
+    R->>R: Close or restrict long-lived connections
+    W->>S: Record enforcement results and reconcile
+    L->>R: Call API with old privileges
+    R-->>L: Reject per revocation state
+    L->>S: Request refresh with old privileges
+    S-->>L: Reject issuing new privileges
+    U->>API: Check progress if permitted
+    API-->>U: COMPLETED or missing status
 ```
 
-Thiết bị đã mất không cần nhận lệnh hoặc gửi ACK để server ngừng chấp nhận quyền cũ. Push có thể giúp client làm sạch giao diện, nhưng không nằm thay cho các kiểm soát ở nguồn và resource server.
+The lost device does not need to receive a command or send an ACK for the server to stop accepting old privileges. Push can help clients clean up UI, yet does not replace controls at the source and resource servers.
 
-### 7.2. Pseudocode ghi nhận thu hồi
+### 7.2. Pseudocode for recording revocation
 
-Giả định trạng thái session, refresh family và operation có thể cập nhật trong cùng một ranh giới giao dịch. Nếu chúng nằm ở các nhà cung cấp khác nhau, cần điều phối và đối soát thay vì giả định giao dịch DB bao trùm mọi API.
+Assume session state, refresh family, and operation can update within the same transaction boundary. If they reside in different providers, orchestration and reconciliation are needed rather than assuming a DB transaction spans every API.
 
 ```text
 remoteSignOut(actorContext, command, idempotencyKey):
@@ -300,258 +300,258 @@ remoteSignOut(actorContext, command, idempotencyKey):
     return currentAuthorizedOperationResult(operation)
 ```
 
-Kiểm tra quyền trước khi trả kết quả idempotent để người khác không dùng key đọc được thao tác của chủ tài khoản. Cùng key nhưng khác mục tiêu hoặc scope phải được xử lý như xung đột theo hợp đồng, không âm thầm áp dụng kết quả cũ.
+Verify authorization before returning idempotent results so others cannot use a key to read the account owner's operation. Same key with a different target or scope must be handled as a conflict per contract, not silently apply the old result.
 
-Các bước cập nhật trạng thái và outbox cùng giao dịch giúp tránh trường hợp thu hồi đã commit nhưng sự kiện điều phối bị mất vì process dừng ngay sau đó. Consumer xử lý phát lại theo event ID và operation; không cần giả định sự kiện chỉ tới đúng một lần.
+Updating state and outbox in the same transaction avoids cases where revocation committed yet orchestration events were lost because the process stopped right afterwards. Consumers deduplicate by event ID and operation; there is no need to assume exactly-once event delivery.
 
-### 7.3. Race giữa refresh và thu hồi
+### 7.3. Race between refresh and revocation
 
-Giả sử refresh token `R1` tạo `R2` trong khi người dùng thu hồi phiên:
+Suppose refresh token `R1` creates `R2` while the user revokes the session:
 
-| Thứ tự thực tế | Rủi ro nếu thiết kế sai | Điều cần bảo đảm |
+| Actual ordering | Risk if poorly designed | What to guarantee |
 | --- | --- | --- |
-| Refresh commit trước thu hồi | Chỉ thu hồi `R1`, bỏ sót `R2` | Thu hồi family/grant hoặc root liên quan, không chỉ giá trị token được nhìn thấy ban đầu |
-| Thu hồi commit trước refresh | Refresh vẫn đọc trạng thái cũ và cấp token | Kiểm tra trạng thái có thẩm quyền và đồng bộ hóa tại điểm phát |
-| Hai thao tác thấy cùng snapshot cũ | Cả hai commit kết quả không nhất quán | Khóa, kiểm soát phiên bản hoặc cơ chế nhất quán phù hợp |
-| Access token đã phát trước thu hồi | API vẫn nhận token dù refresh đã bị chặn | Điểm thực thi access token áp dụng cơ chế thu hồi đã công bố |
+| Refresh commits before revocation | Only `R1` revoked, `R2` missed | Revoke related family/grant or root, not just the initially observed token value |
+| Revocation commits before refresh | Refresh still reads stale state and issues token | Check authoritative state and synchronize at issuance point |
+| Both operations see same stale snapshot | Both commit inconsistent results | Locking, version control, or suitable consistency mechanism |
+| Access token issued before revocation | API still accepts token even though refresh blocked | Access token enforcement points apply published revocation mechanism |
 
-Các endpoint phát và thu hồi quyền cần cùng một quy tắc đồng thời, ví dụ khóa root theo thứ tự nhất quán hoặc cập nhật có điều kiện theo phiên bản. Chỉ đặt khóa ở endpoint logout mà không dùng kiểm tra tương ứng ở refresh không giải quyết được race.
+Privilege-issuing and revoking endpoints need the same concurrency rule, such as locking roots in a consistent order or conditional updates by version. Placing locks only in the logout endpoint without matching checks in refresh does not solve the race.
 
-Nếu refresh đã phát token trước commit thu hồi, token vẫn phải mang liên kết tới root bị thu hồi hoặc bị chặn theo cơ chế phù hợp. Không để sự kiện đến muộn đánh dấu family đã thu hồi thành hoạt động trở lại.
+If refresh issued a token before revocation committed, the token must still carry a link to the revoked root or be blocked via the appropriate mechanism. Do not let late-arriving events mark a revoked family active again.
 
-### 7.4. Request đã được cho phép trước thời điểm thu hồi
+### 7.4. Requests already authorized before revocation time
 
-Remote sign out không tự hoàn tác một hành động đã hoàn tất. Một request có thể đã được xác thực và đang thực hiện nghiệp vụ khi lệnh thu hồi xuất hiện.
+Remote sign out does not automatically undo an already-completed action. A request may have been authenticated and executing business logic when the revocation command arrived.
 
-Cần định nghĩa điểm cắt bảo đảm: từ thời điểm hoặc điều kiện nào, **quyết định cấp quyền mới** dựa trên phiên cũ phải bị từ chối. Với thao tác nhạy cảm đang chạy lâu, có thể cần kiểm tra lại quyền trước bước commit quan trọng hoặc dùng cơ chế hủy riêng theo nghiệp vụ.
+Define a guaranteed cutoff point: from what time or condition onward **new authorization decisions** based on the old session must be rejected. For long-running sensitive operations, re-checking privileges before critical commit steps or using business-specific cancellation mechanisms may be necessary.
 
-Một phản hồi dữ liệu tới client sau thời điểm thu hồi chưa đủ để kết luận mọi cơ chế lỗi; cần biết request được cấp quyền lúc nào và hợp đồng xử lý đang chạy là gì. Ngược lại, không lấy lý do “request đang chạy” để hợp thức hóa việc API tiếp tục cấp quyền mới vô hạn sau thu hồi.
+A data response reaching the client after revocation time is not enough to conclude every mechanism failed; check when the request was authorized and what the in-flight handling contract specifies. Conversely, do not use "in-flight request" as an excuse to legitimize APIs continuing to grant new privileges indefinitely after revocation.
 
-## 8. Cache, kết nối dài hạn và độ trễ lan truyền
+## 8. Caches, long-lived connections, and propagation latency
 
-### 8.1. Mô hình thời gian cần quan sát
+### 8.1. Timing model to observe
 
 ```text
-T0: Người có quyền gửi lệnh
-T1: Nguồn có thẩm quyền commit trạng thái thu hồi
-T2: Các điểm thực thi bắt buộc áp dụng theo hợp đồng
-T3: Client nhận phản hồi lỗi hoặc giao diện cập nhật
+T0: Authorized actor submits command
+T1: Authoritative source commits revocation state
+T2: Mandatory enforcement points apply per contract
+T3: Client receives error response or UI updates
 ```
 
-`T3` phụ thuộc thiết bị có kết nối và có thực hiện request hay không. Nó không nên là điều kiện bắt buộc để hoàn thành thu hồi phía server. Khoảng `T2 - T1` là phần quan trọng khi đánh giá độ trễ thực thi trong hệ phân tán.
+`T3` depends on whether the device is connected and makes requests. It should not be a mandatory condition for completing server-side revocation. The `T2 - T1` interval is the key portion when evaluating enforcement latency in distributed systems.
 
-Thiết kế cần mục tiêu thời gian có căn cứ, cách đo và hành vi khi vượt mục tiêu. Không dùng một con số minh họa làm chuẩn chung cho mọi hệ thống. Nếu access token chỉ hết quyền sau khi hết hạn, hãy đưa cửa sổ đó vào bảo đảm được công bố thay vì gọi là tức thì.
+The design needs grounded timing targets, measurement methods, and behavior when targets are exceeded. Do not use an illustrative number as a universal standard for every system. If access tokens only lose privileges upon expiration, place that window in published guarantees rather than calling it instantaneous.
 
-### 8.2. Cache cần cả vô hiệu hóa và phương án phục hồi
+### 8.2. Caches need both invalidation and recovery mechanisms
 
-Sự kiện invalidation nhanh nhưng có thể bị mất kết nối, đến trễ hoặc xử lý lỗi. Cache còn cần giới hạn tuổi và cơ chế đối soát phù hợp. Consumer xử lý phiên bản hoặc thứ tự để một sự kiện cũ không khôi phục trạng thái `ACTIVE` sau `REVOKED`.
+Invalidation events are fast yet can suffer disconnects, delays, or processing errors. Caches also need age limits and appropriate reconciliation mechanisms. Consumers process versions or ordering so an older event does not restore `ACTIVE` state after `REVOKED`.
 
-Khi nguồn kiểm tra trạng thái không sẵn sàng, quy tắc có thể khác theo mức nhạy cảm của thao tác. Thiết kế rõ hành vi từ chối, hạn chế hoặc dùng cache trong một giới hạn đã đánh giá; không để một exception vô tình biến thành cho phép mọi request.
+When the state-check source is unavailable, rules can differ by operation sensitivity. Clearly design fail-closed, restricted, or bounded-cache behavior within an assessed limit; do not let an exception accidentally turn into allowing every request.
 
-Không thể đồng thời mặc định chấp nhận trạng thái cũ vô hạn khi mất kết nối và hứa thu hồi ngay ở mọi điểm. Các giới hạn tính sẵn sàng và bảo đảm an toàn phải được thể hiện trong trạng thái vận hành và báo cáo kết quả.
+One cannot simultaneously default to accepting stale state indefinitely on disconnect and promise instant revocation at every point. Availability limits and safety guarantees must appear in operational state and result reporting.
 
-### 8.3. WebSocket, stream và công việc nền
+### 8.3. WebSockets, streams, and background jobs
 
-Nếu chỉ kiểm quyền ở lúc mở WebSocket, kết nối đã mở có thể tiếp tục nhận dữ liệu sau logout. Có thể cần đăng ký kết nối theo session, xử lý sự kiện thu hồi, đóng kết nối và kiểm tra quyền ở thao tác hoặc chu kỳ thích hợp.
+If privileges are checked only when opening a WebSocket, an open connection can continue receiving data after logout. Registering connections by session, handling revocation events, closing connections, and re-checking privileges at operations or suitable intervals may be needed.
 
-Áp dụng cùng tư duy cho stream tải dữ liệu, kênh realtime và tác vụ chạy thay người dùng. Công việc nền có thể mang quyền riêng hoặc quyết định nghiệp vụ đã được chấp thuận; cần phân loại rõ, không hủy hoặc giữ tất cả chỉ từ tên “job của người dùng”.
+Apply the same thinking to data-download streams, realtime channels, and jobs running on the user's behalf. Background jobs may carry independent authority or already-approved business decisions; classify clearly rather than canceling or keeping all solely from the label "user's job."
 
-Đối với đường truyền đã gửi dữ liệu ra khỏi server, logout không thu hồi lại byte dữ liệu đó. Kiểm soát cần tập trung vào quyền tiếp tục phát dữ liệu và các quyết định nghiệp vụ sau thời điểm có hiệu lực.
+For streams that already sent data off the server, logout cannot recall those bytes. Controls must focus on authority to continue streaming data and business decisions after the effective time.
 
-### 8.4. Đừng hoàn tất dựa trên ACK không đủ ý nghĩa
+### 8.4. Do not complete based on meaningless ACKs
 
-Một worker nhận sự kiện chưa chứng minh mọi resource server đã ngừng chấp nhận token. Một kết nối đã đóng cũng chưa chứng minh refresh bị chặn. Chọn bằng chứng thực thi theo cơ chế: trạng thái tại nguồn, phiên bản enforcement, trạng thái cache, kết quả đối soát và kiểm tra tích hợp phù hợp.
+A worker receiving an event does not prove every resource server stopped accepting tokens. A closed connection also does not prove refresh is blocked. Choose enforcement evidence by mechanism: source state, enforcement version, cache state, reconciliation outcomes, and appropriate integration checks.
 
-Nếu kiến trúc không thể xác nhận tới từng thành phần, cần định nghĩa bảo đảm dựa trên giới hạn tuổi token/cache và cơ chế đã kiểm chứng. Không phát minh một trường `all_devices_logged_out=true` để che phần chưa biết.
+If the architecture cannot confirm down to every component, define guarantees based on token/cache age limits and verified mechanisms. Do not invent an `all_devices_logged_out=true` field to mask unknowns.
 
-## 9. Đăng xuất trong hệ thống liên kết và SSO
+## 9. Sign out in federated systems and SSO
 
-### 9.1. Session ứng dụng và session tại identity provider khác nhau
+### 9.1. App sessions and identity provider sessions differ
 
-Một người dùng có thể đã đăng xuất khỏi ứng dụng A nhưng trình duyệt trên thiết bị mất vẫn có session ở identity provider. Khi mở lại ứng dụng, SSO có thể tạo phiên mới mà không cần người dùng nhập lại mật khẩu. Thu hồi phiên A chưa tự loại bỏ đường đó.
+A user may have signed out of app A while the browser on the lost device still holds a session at the identity provider. Upon reopening the app, SSO may create a new session without requiring the user to re-enter their password. Revoking app A's session alone does not remove that path.
 
-Phải xác định hành động chỉ thuộc ứng dụng, thuộc một phiên SSO hay toàn bộ phạm vi mà hệ thống có thể điều phối. Một ứng dụng không nên thông báo đã đăng xuất mọi dịch vụ khi nó chỉ có quyền kết thúc session cục bộ.
+Determine whether the action applies only to the app, to an SSO session, or to the entire scope the system can orchestrate. An app should not report having signed out all services when it only has authority to terminate a local session.
 
-Với tình huống nghi bị chiếm, có thể cần kết hợp kết thúc phiên ở nguồn xác thực, thu hồi grant phù hợp và đánh giá authenticator bị ảnh hưởng. Không dựa vào việc thiết bị đã mất tự đi qua một chuỗi redirect logout mới đạt containment.
+For suspected compromise, combining ending sessions at the authentication source, revoking appropriate grants, and assessing affected authenticators may be required. Do not rely on the lost device itself walking through a logout redirect chain to achieve containment.
 
 ### 9.2. Back-channel logout
 
-OpenID Connect Back-Channel Logout dùng thông điệp từ OpenID Provider tới Relying Party qua kênh server để yêu cầu kết thúc các session tương ứng. Logout Token cần được xác minh theo đặc tả; không coi bất kỳ JWT nào có trường `sub` là lệnh đăng xuất hợp lệ. Xem [OpenID Connect Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0.html).
+OpenID Connect Back-Channel Logout uses messages from an OpenID Provider to a Relying Party over a server channel to request ending corresponding sessions. Logout Tokens must be validated per specification; do not treat any JWT with a `sub` field as a valid logout command. See [OpenID Connect Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0.html).
 
-Khi tích hợp, kiểm tra các yêu cầu về chữ ký, thuật toán, issuer, audience, thời gian, loại sự kiện và các claim bắt buộc của phiên bản đặc tả áp dụng. Ánh xạ định danh theo đúng issuer và chủ thể hoặc phiên; `sid` của một issuer không phải ID phiên toàn cục cho mọi nhà cung cấp.
+When integrating, verify requirements for signature, algorithm, issuer, audience, timestamps, event type, and required claims of the applicable spec version. Map identifiers by exact issuer and subject or session; an `sid` from one issuer is not a global session ID across all providers.
 
-Theo đặc tả, Logout Token có `sub`, `sid` hoặc cả hai; khi không có `sid`, phạm vi hướng tới các session của người dùng được nhận diện bởi issuer và subject ở RP. Vì vậy, không thay thế hoặc bỏ mất claim trong quá trình ánh xạ khiến một lệnh theo phiên trở thành lệnh toàn tài khoản.
+Per specification, a Logout Token contains `sub`, `sid`, or both; when `sid` is absent, scope targets sessions of the user identified by issuer and subject at the RP. Therefore, do not drop or substitute claims during mapping in a way that turns a per-session command into an account-wide command.
 
-### 9.3. Không đồng nhất logout SSO với mọi token OAuth
+### 9.3. Do not equate SSO logout with all OAuth tokens
 
-Các quyền OAuth có thể có vòng đời và chính sách khác session trình duyệt. Kiểm tra cụ thể grant, refresh token và access token nào chịu tác động từ một loại logout. Không mặc định một thông báo logout làm mất mọi quyền `offline_access`, API key hoặc grant đã ủy quyền.
+OAuth grants can have different lifecycles and policies from browser sessions. Specifically check which grants, refresh tokens, and access tokens are affected by a given logout type. Do not assume a logout notification invalidates all `offline_access` privileges, API keys, or authorized grants.
 
-Khi cần thu hồi các quyền đó do mất thiết bị, đưa chúng vào kế hoạch được phép và gọi cơ chế tại đúng nguồn có thẩm quyền. Nếu một thành phần bên ngoài chưa hoàn tất, ghi phần còn chờ hoặc giới hạn bảo đảm; không coi phản hồi thành công của một ứng dụng là bằng chứng cho toàn bộ liên kết SSO.
+When those privileges must be revoked due to device loss, include them in the authorized plan and invoke mechanisms at the right authoritative sources. If an external component has not finished, record the pending part or guarantee limit; do not treat one application's success response as proof for the entire SSO federation.
 
-## 10. Thông báo và trải nghiệm người dùng
+## 10. Notifications and user experience
 
-### 10.1. Cho người dùng thấy đúng đối tượng và tác động
+### 10.1. Show users the exact target and impact
 
-Trước khi gửi lệnh, hiển thị phạm vi dễ hiểu: phiên nào được chọn, thao tác có ảnh hưởng tới phiên hiện tại không và có bao gồm các ứng dụng khác không. Tên máy, IP hoặc vị trí ước lượng chỉ là gợi ý nhận diện; tránh thể hiện chúng như danh tính phần cứng đã được xác minh.
+Before submitting the command, display understandable scope: which sessions are selected, whether the action affects the current session, and whether it includes other apps. Machine names, IPs, or approximate locations are only recognition hints; avoid presenting them as verified hardware identities.
 
-Nếu một nút thực tế chỉ thu hồi một session, dùng cách gọi phù hợp như “Đăng xuất phiên này”. Nếu sản phẩm có cơ chế đáng tin để nhóm các phiên của một đăng ký thiết bị, có thể giải thích phạm vi nhóm đó. Không hứa đăng xuất tất cả ứng dụng trên điện thoại chỉ vì chọn một dòng có biểu tượng điện thoại.
+If a button actually revokes only one session, use appropriate wording such as "Sign out this session." If the product has a reliable mechanism to group sessions of one device registration, explain that group scope. Do not promise signing out all apps on a phone merely because a row with a phone icon was selected.
 
-### 10.2. Thông báo theo trạng thái thực tế
+### 10.2. Notifications matching actual state
 
-| Trạng thái | Ví dụ thông báo phù hợp |
+| State | Appropriate message example |
 | --- | --- |
-| Đã nhận lệnh | “Yêu cầu đăng xuất phiên đã được tiếp nhận. Hệ thống đang thu hồi quyền truy cập.” |
-| Nguồn đã thu hồi, còn lan truyền | “Phiên đã bị vô hiệu hóa tại hệ thống xác thực. Một số điểm truy cập còn đang cập nhật.” |
-| Hoàn tất trong phạm vi ứng dụng | “Các quyền phiên đã chọn trong ứng dụng này đã được thu hồi theo phạm vi hiển thị.” |
-| Chưa bảo đảm toàn phạm vi | “Một phần đã được thu hồi. Thành phần còn chờ xử lý được liệt kê trong tiến độ.” |
-| Chưa thực hiện được | “Chưa thể hoàn tất yêu cầu. Bạn có thể thử lại hoặc tiếp tục qua kênh hỗ trợ chính thức.” |
+| Command accepted | "Session sign-out request received. The system is revoking access privileges." |
+| Source revoked, propagating | "Session invalidated at authentication system. Some access points are still updating." |
+| Completed within app scope | "Selected session privileges in this app have been revoked within the displayed scope." |
+| Full scope not yet guaranteed | "Partially revoked. Pending components are listed in progress." |
+| Unable to execute | "Unable to complete request yet. You may retry or proceed through official support." |
 
-Thông báo cần khớp bảo đảm mà sản phẩm thực sự có, bao gồm cửa sổ access token hoặc cache nếu còn tồn tại. Đừng hiển thị “thiết bị đã an toàn” hoặc “đã xóa dữ liệu” khi chỉ mới chặn quyền phiên.
+Messaging must match the guarantees the product actually provides, including access token or cache windows if still present. Do not display "device is safe" or "data erased" when only session privileges were blocked.
 
-Nếu chính phiên gửi lệnh bị thu hồi, không duy trì quyền cũ chỉ để tiếp tục polling. Có thể kết thúc giao diện dựa trên kết quả đã nhận, hướng dẫn đăng nhập lại hoặc cung cấp cơ chế xem trạng thái có phạm vi riêng đã được thiết kế. Không âm thầm tạo một session đầy đủ mới để thay session vừa bị thu hồi.
+If the very session submitting the command was revoked, do not preserve old privileges merely to keep polling. The UI can conclude based on the received result, guide re-login, or provide a separately designed scoped status-viewing mechanism. Do not silently create a new full session to replace the session just revoked.
 
-### 10.3. Thông báo bảo mật độc lập
+### 10.3. Independent security notifications
 
-Gửi thông báo về hành động qua kênh đã thiết lập và còn phù hợp theo chính sách, không chỉ tới thiết bị đã mất. Nội dung có thể gồm thời điểm, phạm vi và hướng báo cáo nếu người dùng không nhận ra thao tác; không đính kèm cookie, token hoặc liên kết cho phép phục hồi phiên cũ vô điều kiện.
+Send notifications of the action via an established and still-policy-appropriate channel, not solely to the lost device. Content can include timestamp, scope, and instructions to report if the user does not recognize the action; do not attach cookies, tokens, or links enabling unconditional restoration of old sessions.
 
-Một thông báo push tới thiết bị mất có thể là bước cập nhật trạng thái client, nhưng không phải bằng chứng người dùng hợp lệ đã được thông báo. Khi nghi thiết bị bị người khác giữ, hạn chế nội dung nhạy cảm trên thông báo theo chính sách của sản phẩm.
+A push notification to the lost device can be a client state-update step, yet is not proof the legitimate user was notified. When suspecting someone else holds the device, limit sensitive content in notifications per product policy.
 
-Nếu người dùng tìm lại thiết bị, cho đăng nhập lại qua luồng phù hợp. Không có nút “hoàn tác” làm token hoặc session cũ hoạt động trở lại chỉ vì một operation bị hủy hay một thông báo được mở.
+If the user finds the device, require signing back in via the appropriate flow. There must be no "undo" button making old tokens or sessions active again simply because an operation was canceled or a notification opened.
 
-## 11. Audit và các chỉ số vận hành
+## 11. Audit and operational metrics
 
-### 11.1. Những mốc cần ghi
+### 11.1. Milestones to record
 
-| Sự kiện minh họa | Nội dung cần giải thích |
+| Illustrative event | Content to explain |
 | --- | --- |
-| `remote_signout.requested` | Ai yêu cầu, từ ngữ cảnh nào, mục tiêu và scope nào |
-| `remote_signout.authorized` | Căn cứ quyền, chính sách và các yêu cầu xác thực đã đáp ứng |
-| `remote_signout.authority_committed` | Trạng thái thu hồi đã bền vững tại nguồn nào |
-| `remote_signout.enforcement_reported` | Thành phần nào đã áp dụng, dựa trên loại bằng chứng gì |
-| `remote_signout.completed` | Các điều kiện bắt buộc nào trong phạm vi đã đạt |
-| `remote_signout.partial` / `failed` | Phần đã đạt, phần còn thiếu và kế hoạch xử lý |
-| `session.use_rejected` | Quyền bị từ chối vì thu hồi trong ngữ cảnh nào |
-| `refresh.use_rejected` | Family hoặc grant không còn được phép phát quyền |
+| `remote_signout.requested` | Who requested, from which context, which targets and scope |
+| `remote_signout.authorized` | Authority grounds, policy, and satisfied authentication requirements |
+| `remote_signout.authority_committed` | At which source revocation state became durable |
+| `remote_signout.enforcement_reported` | Which components enforced, based on what kind of evidence |
+| `remote_signout.completed` | Which mandatory conditions in scope were achieved |
+| `remote_signout.partial` / `failed` | What succeeded, what is missing, and handling plan |
+| `session.use_rejected` | In which context privileges were rejected due to revocation |
+| `refresh.use_rejected` | Family or grant no longer permitted to issue privileges |
 
-Trường chung có thể gồm event ID, operation ID, actor reference, account và tenant reference, session reference nội bộ, scope, phiên bản chính sách, thời điểm xảy ra và thời điểm thu thập. Với hỗ trợ hoặc quản trị, ghi thêm nhiệm vụ hoặc ticket phù hợp và quyền được dùng.
+Common fields can include event ID, operation ID, actor reference, account and tenant reference, internal session reference, scope, policy version, occurrence time, and collection time. For support or admin actions, also record appropriate task or ticket and authority used.
 
-**Tham chiếu phiên dùng cho audit cần tách khỏi giá trị bí mật có thể dùng để truy cập.** Không ghi cookie session thực, bearer token, refresh token, OTP hoặc recovery code. ID thao tác cũng không được coi là quyền đọc tiến độ của bất kỳ tài khoản nào.
+**Session references used for audit must be separated from secret values usable for access.** Do not log real session cookies, bearer tokens, refresh tokens, OTPs, or recovery codes. Operation IDs must also not be treated as permission to read any account's progress.
 
-Giữ audit sau khi thu hồi để có thể điều tra; không xóa dấu vết chỉ vì xóa session hoạt động. Thời hạn lưu và quyền đọc cần phù hợp mục đích, bao phủ cả bản xuất và backup. Metadata thiết bị, vị trí hoặc địa chỉ mạng vẫn có thể là dữ liệu cá nhân cần hạn chế.
+Retain audits after revocation for investigation; do not delete trails simply because active sessions were deleted. Retention duration and read permissions must fit purpose, covering exports and backups. Device metadata, location, or network addresses may still constitute personal data requiring restriction.
 
-### 11.2. Các chỉ số cần định nghĩa chính xác
+### 11.2. Metrics must be defined precisely
 
-| Chỉ số | Cách hiểu trong mô hình tham chiếu | Giới hạn |
+| Metric | Meaning in reference model | Limitations |
 | --- | --- | --- |
-| Thời gian nhận lệnh tới commit nguồn | `authority_committed_at - accepted_at` | Chưa phản ánh mọi điểm thực thi |
-| Độ trễ thực thi | `required_enforcement_at - authority_committed_at` | Chỉ có ý nghĩa khi tiêu chí enforcement rõ và đồng hồ đủ tin cậy |
-| Tỷ lệ hoàn tất | Số operation hoàn tất / số operation đủ thời gian quan sát trong cohort | Không lấy mọi request lặp làm operation mới |
-| Operation còn chờ quá mục tiêu | Số operation chưa đạt điều kiện sau cửa sổ chính sách | Cần phân nhóm theo nguồn lỗi và phạm vi |
-| Sử dụng quyền cũ bị từ chối | Số lần từ chối liên quan tới root đã thu hồi | Cho biết có thử sử dụng, chưa chứng minh không có điểm lọt khác |
-| Quyết định cấp quyền mới sau điểm cắt | Những lần vẫn chấp nhận root cũ ngoài hợp đồng | Cần đối chiếu thời điểm authorization, không chỉ thời điểm trả response |
-| Tỷ lệ lỗi điều phối | Operation gặp lỗi thành phần / số operation thuộc phạm vi đó | Không gộp thiết bị không nhận push với lỗi thu hồi server |
+| Command intake to source commit time | `authority_committed_at - accepted_at` | Does not yet reflect all enforcement points |
+| Enforcement latency | `required_enforcement_at - authority_committed_at` | Meaningful only with clear enforcement criteria and sufficiently reliable clocks |
+| Completion rate | Completed operations / operations with sufficient observation time in cohort | Do not count every retry request as a new operation |
+| Operations pending past target | Operations not meeting criteria after policy window | Must group by failure source and scope |
+| Old-privilege uses rejected | Rejection counts linked to revoked roots | Shows usage attempts occurred, does not prove no other gaps exist |
+| New-issuance decisions after cutoff | Cases still accepting old roots outside contract | Must compare authorization time, not just response return time |
+| Orchestration error rate | Operations hitting component errors / operations in that scope | Do not lump devices missing push with server revocation failures |
 
-Cohort là tập operation bắt đầu trong cùng khoảng và có đủ thời gian quan sát. Cần xử lý bản phát lại, request retry và sự kiện đến muộn để không đếm sai.
+A cohort is the set of operations started in the same interval with sufficient observation time. Deduplicate replays, retry requests, and late events to avoid miscounting.
 
-Đối soát với trạng thái nguồn và phép kiểm tra tích hợp độc lập phù hợp. Dashboard dựa hoàn toàn trên các event `completed` do chính worker phát không tự chứng minh API đã ngừng nhận token. Không có request từ thiết bị mất sau logout cũng không chứng minh việc thu hồi đã được thực thi.
+Reconcile against source state and appropriate independent integration checks. Dashboards relying entirely on `completed` events emitted by workers themselves do not prove APIs stopped accepting tokens. Absence of requests from a lost device after logout also does not prove revocation was enforced.
 
-### 11.3. Xử lý lỗi không làm sống lại quyền cũ
+### 11.3. Error handling must not revive old privileges
 
-Nếu nguồn đã commit thu hồi nhưng một consumer lỗi, giữ trạng thái thu hồi và retry điều phối theo chính sách. Không rollback session về `ACTIVE` chỉ để thống nhất với một thành phần cập nhật chậm.
+If the source committed revocation yet a consumer failed, retain revocation state and retry orchestration per policy. Do not roll back the session to `ACTIVE` merely to stay consistent with a slow-updating component.
 
-Nếu chưa ghi được trạng thái ở nguồn, phản ánh rõ rằng thu hồi chưa có hiệu lực tại nguồn đó. Một command đã vào hàng đợi có thể được xem là đã tiếp nhận, nhưng chưa đủ để công bố quyền đã bị vô hiệu hóa.
+If state has not yet been recorded at the source, reflect clearly that revocation is not yet effective at that source. A queued command can be considered accepted, yet is insufficient to announce privileges have been invalidated.
 
-Retry cần backoff, giới hạn tài nguyên, idempotency và cảnh báo khi vượt mục tiêu. Người xử lý sự cố cần biết phần đã xảy ra để tiếp tục an toàn thay vì tạo lệnh mới có phạm vi rộng hơn ngoài dự kiến.
+Retries need backoff, resource limits, idempotency, and alerts when exceeding targets. Incident handlers need to know what already occurred to continue safely rather than issuing a new command with an unexpectedly broader scope.
 
-## 12. Hai ví dụ thực tế
+## 12. Two practical examples
 
-### 12.1. Mất điện thoại, còn laptop đủ tin cậy
+### 12.1. Phone lost while keeping a sufficiently trusted laptop
 
-Lan mất điện thoại, trên đó có ứng dụng di động và một phiên trình duyệt. Laptop vẫn có phiên được Lan kiểm soát và Lan có phương thức xác thực lại độc lập phù hợp. Hệ thống có quan hệ đăng ký đủ rõ để liệt kê hai phiên trên điện thoại, nhưng phạm vi lệnh chỉ thuộc sản phẩm này.
+Lan loses her phone, which has a mobile app and a browser session. Her laptop still has a session Lan controls and Lan has a suitable independent re-authentication method. The system has clear enough registration linkage to list both phone sessions, though command scope belongs only to this product.
 
-1. Lan mở quản lý phiên, kiểm tra thông tin gợi ý và chọn đúng tập phiên muốn thu hồi.
-2. Server kiểm tra quyền và yêu cầu xác thực lại theo chính sách. Phiên laptop được giữ chỉ khi chính sách cho phép và được server nhận diện.
-3. Nguồn trạng thái đánh dấu hai session root đã thu hồi, đóng các refresh family liên quan và ghi operation cùng outbox.
-4. Gateway và resource server áp dụng trạng thái mới theo cơ chế kiểm tra quyền. Kênh realtime theo các session đó được đóng hoặc hạn chế.
-5. Khi điều kiện thực thi bắt buộc đạt, operation chuyển `COMPLETED`. Điện thoại có thể vẫn ngoại tuyến và chưa hiện màn hình đăng nhập.
-6. Lan nhận thông báo qua kênh phù hợp. Hệ thống hướng dẫn đánh giá credential còn trên điện thoại và session SSO nếu chúng nằm ngoài phạm vi vừa xử lý.
+1. Lan opens session management, checks hint info, and selects the exact session set to revoke.
+2. The server verifies authority and requires re-authentication per policy. The laptop session is kept only if policy permits and the server identifies it.
+3. The state source marks both session roots revoked, closes related refresh families, and records the operation and outbox.
+4. Gateway and resource servers apply the new state per privilege check mechanisms. Realtime channels tied to those sessions are closed or restricted.
+5. When mandatory enforcement conditions are met, the operation transitions to `COMPLETED`. The phone may remain offline and not yet show a login screen.
+6. Lan receives notifications via an appropriate channel. The system guides evaluating credentials still on the phone and SSO sessions if they lie outside the just-handled scope.
 
-Kết luận đúng là các quyền phiên đã chọn trong sản phẩm đã bị thu hồi theo hợp đồng. Chưa thể kết luận mọi credential trên điện thoại đã bị xóa, mọi ứng dụng khác đã đăng xuất hoặc dữ liệu ngoại tuyến đã biến mất.
+The accurate conclusion is that selected session privileges in the product were revoked per contract. It cannot yet be concluded that all credentials on the phone were deleted, all other apps signed out, or offline data disappeared.
 
-### 12.2. Refresh đã bị chặn nhưng API vẫn nhận JWT
+### 12.2. Refresh blocked yet API still accepts JWT
 
-Một hệ thống phát access token có hạn tới 10:10. Người dùng yêu cầu đăng xuất từ xa lúc 10:00. Nguồn chặn refresh vào 10:00:01, nhưng một API chỉ kiểm chữ ký và thời hạn token, không đọc trạng thái session.
+A system issues access tokens valid until 10:10. The user requests remote sign out at 10:00. The source blocks refresh at 10:00:01, yet an API only verifies token signature and expiration, without reading session state.
 
-| Quan sát | Diễn giải |
+| Observation | Interpretation |
 | --- | --- |
-| Refresh lúc 10:00:02 bị từ chối | Đường phát token mới qua refresh đã bị chặn |
-| API chấp nhận token cũ lúc 10:01 | Access token cũ vẫn có hiệu lực tại API đó |
-| Client mất kết nối lúc 10:02 | Chưa nói API đã thực thi thu hồi |
-| Token hết hạn vào 10:10 | Cửa sổ quyền cũ có thể kéo dài tới hạn theo cơ chế kiểm tra thực tế |
+| Refresh at 10:00:02 rejected | Path to issue new tokens via refresh is blocked |
+| API accepts old token at 10:01 | Old access token remains valid at that API |
+| Client disconnects at 10:02 | Does not mean the API enforced revocation |
+| Token expires at 10:10 | Old-privilege window can extend until expiry per actual check mechanism |
 
-Nếu sản phẩm chỉ cam kết quyền cũ hết khi access token hết hạn và không còn đường tạo quyền mới trong phạm vi, giao diện phải thể hiện bảo đảm đó. Nếu sản phẩm yêu cầu chặn sớm hơn, thiết kế hiện tại chưa đạt; cần bổ sung điểm kiểm tra trạng thái, phiên bản, danh sách thu hồi hoặc cơ chế tương đương.
+If the product only commits that old privileges expire when access tokens expire with no new privilege-issuance path in scope, the UI must display that guarantee. If the product requires blocking earlier, the current design fails; state checks, versioning, revocation lists, or equivalent mechanisms must be added.
 
-Không sửa kết luận bằng cách ghi thêm log “logout success”. Cũng không mặc định đổi khóa ký toàn hệ thống là cách phù hợp để đăng xuất một phiên: hành động đó có phạm vi ảnh hưởng lớn và không thay thế mô hình thu hồi theo đối tượng.
+Do not fix the conclusion by logging "logout success." Also do not assume rotating the system-wide signing key is suitable for signing out one session: that action has massive blast radius and does not replace per-object revocation models.
 
-## 13. Ma trận kiểm thử remote sign out
+## 13. Remote sign out test matrix
 
-Thực hiện với tài khoản, phiên và tích hợp được kiểm soát. Các tình huống dưới đây là kế hoạch xác minh hành vi, không phải bằng chứng rằng một hệ thống cụ thể đã đáp ứng.
+Execute with controlled accounts, sessions, and integrations. The scenarios below are a behavioral verification plan, not proof a specific system already satisfies them.
 
-| Tình huống | Kết quả cần đạt |
+| Scenario | Outcome to achieve |
 | --- | --- |
-| Actor đưa session ID của tài khoản hoặc tenant khác | Không đọc hoặc thu hồi ngoài phạm vi được phép |
-| Request thiếu xác thực hoặc quyền recovery phù hợp | Không biến lời khai thành lệnh đăng xuất tài khoản |
-| Mở liên kết GET hoặc scanner truy cập thông báo | Không tự thu hồi hoặc phục hồi phiên |
-| Request cookie bị giả từ nguồn khác | Cơ chế bảo vệ CSRF và chính sách request được thực thi |
-| Gửi lại cùng key và cùng lệnh | Không mở rộng phạm vi hoặc tạo tác động lặp ngoài hợp đồng |
-| Cùng key nhưng đổi target hoặc scope | Xử lý xung đột; không âm thầm dùng kết quả cũ |
-| Thiết bị mất tắt máy hoặc không nhận push | Server vẫn thu hồi và từ chối quyền cũ theo hợp đồng |
-| Chỉ xóa cookie ở thiết bị thực hiện lệnh | Không được coi là đã remote sign out thiết bị khác |
-| Dùng cookie phiên đã thu hồi từ bản sao khác | Bị từ chối tại điểm xác thực session |
-| Refresh và logout chạy song song | Token con không thoát khỏi root/family bị thu hồi |
-| Dùng refresh token thế hệ cũ và mới | Các quyền trong phạm vi family/grant đã thu hồi không tạo quyền mới |
-| Dùng access token cũ còn hạn | Bị xử lý đúng cơ chế và giới hạn thời gian đã công bố |
-| Một node giữ cache cũ hoặc bỏ lỡ sự kiện | Có giới hạn và phục hồi đáp ứng hợp đồng; không báo hoàn tất sai |
-| Consumer nhận sự kiện lặp hoặc sai thứ tự | Không tạo lại trạng thái hoạt động hoặc ghi sai kết quả |
-| WebSocket đang mở trước logout | Không tiếp tục được cấp quyền hoặc nhận dữ liệu ngoài hợp đồng |
-| Request nghiệp vụ đã được authorize trước điểm cắt | Xử lý đúng quy tắc in-flight, không nhầm với quyết định mới sau thu hồi |
-| Phiên SSO còn hoạt động và client thử đăng nhập lại | Hành vi khớp phạm vi; không tuyên bố đã xử lý SSO nếu chưa thực hiện |
-| Logout Token sai chữ ký, issuer, audience hoặc ngữ cảnh | Không trở thành lệnh thu hồi hợp lệ |
-| Lệnh theo một `sid` bị ánh xạ thành mọi session | Phát hiện và ngăn mở rộng phạm vi sai |
-| Nhánh all-sessions có login hoặc token issuance đồng thời | Thực thi đúng ranh giới tập mục tiêu và phiên bản đã định nghĩa |
-| Nguồn đã thu hồi nhưng một thành phần bên ngoài lỗi | Trạng thái và retry giữ đúng phần đã đạt, không bật lại quyền cũ |
-| Phiên gửi lệnh cũng nằm trong tập bị thu hồi | Không tự tái tạo quyền chỉ để tiếp tục giao diện |
-| Tìm lại thiết bị và mở lại ứng dụng | Cần luồng đăng nhập phù hợp; token cũ không tự được phục hồi |
-| Log, trace hoặc hàng đợi lỗi ghi token thực | Phát hiện và xử lý rò dữ liệu, thay bằng tham chiếu phù hợp |
+| Actor passes session ID of another account or tenant | Cannot read or revoke outside permitted scope |
+| Request lacks authentication or appropriate recovery privilege | Does not turn claim into account sign-out command |
+| Opening GET link or scanner hitting notification | Does not automatically revoke or restore sessions |
+| Cross-origin forged cookie request | CSRF protection and request policy enforced |
+| Resending same key and same command | Does not expand scope or repeat effects outside contract |
+| Same key but changed target or scope | Conflict handled; does not silently reuse old result |
+| Lost device powered off or misses push | Server still revokes and rejects old privileges per contract |
+| Deleting cookies only on commanding device | Not treated as having remotely signed out another device |
+| Presenting revoked session cookie from another copy | Rejected at session authentication point |
+| Refresh and logout run concurrently | Child tokens do not escape revoked root/family |
+| Using old and new generation refresh tokens | Privileges within revoked family/grant create no new privileges |
+| Using unexpired old access token | Handled per published mechanism and time limit |
+| One node holds stale cache or misses event | Bounded and recovers per contract; does not report false completion |
+| Consumer receives duplicate or out-of-order events | Does not recreate active state or record wrong result |
+| WebSocket open prior to logout | Does not continue receiving privileges or data outside contract |
+| Business request authorized before cutoff | Handled per in-flight rules, not confused with post-revocation decisions |
+| SSO session still active and client tries re-login | Behavior matches scope; does not claim SSO handled if unexecuted |
+| Logout Token has invalid signature, issuer, audience, or context | Does not become valid revocation command |
+| Command for one `sid` mapped to all sessions | Detected and prevented from erroneous scope expansion |
+| All-sessions branch with concurrent login or token issuance | Enforces defined target set boundary and version |
+| Source revoked yet external component fails | Status and retries preserve partial success, do not re-enable old privileges |
+| Commanding session itself is in revoked set | Does not auto-recreate privileges just to keep UI running |
+| Lost device found and app reopened | Requires appropriate login flow; old tokens not auto-restored |
+| Logs, traces, or dead-letter queues record real tokens | Detected and remediated against data leaks, replaced with suitable references |
 
-Bằng chứng kiểm thử cần gắn môi trường, phiên bản, phạm vi, thời điểm và operation ID. Đối chiếu cả session authority, token issuance, resource server, kết nối dài hạn và các tích hợp thuộc hợp đồng. Một thông báo thành công trên UI hoặc một unit test của endpoint chưa bao phủ toàn bộ cơ chế.
+Test evidence must record environment, version, scope, timestamp, and operation ID. Cross-check session authority, token issuance, resource servers, long-lived connections, and in-contract integrations. A UI success message or a single endpoint unit test does not cover the full mechanism.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common design mistakes
 
-| Lỗi | Vì sao nguy hiểm | Hướng sửa |
+| Mistake | Why it is dangerous | Fix |
 | --- | --- | --- |
-| Chỉ gửi push yêu cầu client tự logout | Thiết bị có thể ngoại tuyến hoặc không hợp tác | Thu hồi tại nguồn và các điểm thực thi phía server |
-| Xóa cookie trên máy hiện tại | Không tác động quyền trên thiết bị mục tiêu | Xác định đúng session hoặc nhóm quyền ở backend |
-| Chỉ thu hồi một refresh token nhìn thấy | Token con hoặc grant liên quan có thể còn hiệu lực | Quản lý root/family và phạm vi thu hồi |
-| Cho rằng JWT hết hiệu lực khi bấm logout | Chữ ký và thời hạn không đổi chỉ từ thao tác UI | Bổ sung cơ chế thu hồi hoặc công bố rõ cửa sổ hiệu lực còn lại |
-| Chỉ kiểm quyền lúc mở WebSocket | Kết nối cũ có thể tiếp tục truyền dữ liệu | Gắn kết nối với session và xử lý trạng thái thu hồi |
-| Dùng tên máy hoặc IP làm định danh thu hồi | Có thể nhầm, trùng hoặc bị giả | Dùng quan hệ session/registration do server quản lý |
-| Coi logout ứng dụng là logout SSO toàn hệ thống | Phiên ở nguồn khác có thể tái tạo quyền | Điều phối đúng nguồn và giới hạn tuyên bố theo phạm vi |
-| Báo hoàn tất khi worker nhận event | Chưa chứng minh các điểm thực thi đã áp dụng | Định nghĩa và đo điều kiện enforcement bắt buộc |
-| Rollback bằng cách bật lại session cũ | Có thể khôi phục quyền của kẻ đang giữ thiết bị | Giữ thu hồi, xử lý retry và yêu cầu đăng nhập mới khi phù hợp |
-| Dùng quyền containment để gỡ MFA hoặc cấp full session | Mở rộng quyền ngoài căn cứ xác minh | Tách scope và chính sách của từng hành động khôi phục |
+| Only sending push asking client to self-logout | Device may be offline or uncooperative | Revoke at server source and enforcement points |
+| Deleting cookies on the current machine | Does not affect privileges on target device | Identify exact session or privilege group on backend |
+| Revoking only one visible refresh token | Child tokens or related grants may remain valid | Manage roots/families and revocation scope |
+| Assuming JWT expires when clicking logout | Signature and expiry do not change from UI actions | Add revocation mechanism or clearly disclose residual validity window |
+| Checking authorization only when opening WebSocket | Existing connection can continue streaming data | Bind connections to sessions and handle revocation state |
+| Using machine name or IP as revocation ID | May collide, mislead, or be spoofed | Use server-managed session/registration relationships |
+| Treating app logout as system-wide SSO logout | Session at another source can regenerate privileges | Orchestrate right sources and bound claims to scope |
+| Reporting complete when worker receives event | Does not prove enforcement points applied it | Define and measure mandatory enforcement criteria |
+| Rolling back by re-enabling old session | Can restore privileges to whoever holds the device | Preserve revocation, handle retries, and require fresh login when appropriate |
+| Using containment privilege to remove MFA or issue full session | Expands privilege beyond verification grounds | Separate scopes and policies per recovery action |
 
-## 15. Tiêu chí hoàn tất và giới hạn cần nêu rõ
+## 15. Completion criteria and limits to state explicitly
 
-Một remote sign out action được thiết kế tốt cần chứng minh:
+A well-designed remote sign out action must prove:
 
-1. Actor có quyền thực hiện đúng hành động với đúng tài khoản, tenant và tập mục tiêu.
-2. Phạm vi thu hồi đã được định nghĩa rõ, kể cả phiên mới tạo đồng thời và quyền có thể tái tạo session.
-3. Trạng thái thu hồi tại nguồn đã được ghi bền vững; refresh và các quyền liên quan trong phạm vi không tiếp tục phát quyền ngoài dự kiến.
-4. Các điểm thực thi access token, session và kết nối dài hạn đáp ứng cơ chế cùng giới hạn thời gian đã công bố.
-5. Thành phần SSO hoặc hệ thống bên ngoài được xử lý đúng phạm vi; phần chưa xử lý không bị che bằng thông báo thành công toàn cục.
-6. Retry và lỗi cục bộ không làm quyền cũ sống lại, không mở rộng phạm vi và không tạo session mới ngoài thẩm quyền.
-7. Audit đủ để dựng lại quyết định và hiệu lực thu hồi mà không làm lộ token hoặc dữ liệu nhạy cảm không cần thiết.
-8. Người dùng hiểu bước tiếp theo: đăng nhập lại khi phù hợp, đánh giá credential trên thiết bị mất và tiếp tục khôi phục tài khoản nếu cần.
+1. The actor has authority to execute that exact action for the exact account, tenant, and target set.
+2. Revocation scope is clearly defined, including concurrently created sessions and privileges that can regenerate sessions.
+3. Revocation state at the source is durably recorded; refresh and related privileges in scope do not continue issuing unexpected privileges.
+4. Access token, session, and long-lived connection enforcement points meet published mechanisms and time limits.
+5. SSO or external components are handled within exact scope; unhandled parts are not masked by global success notices.
+6. Retries and local errors do not revive old privileges, expand scope, or create unauthorized new sessions.
+7. Audits suffice to reconstruct the decision and revocation effectiveness without exposing tokens or unnecessary sensitive data.
+8. Users understand next steps: signing back in when appropriate, assessing credentials on the lost device, and continuing account recovery if needed.
 
-Đăng xuất từ xa có hiệu quả khi hệ thống ngừng cấp và ngừng chấp nhận quyền cũ đúng phạm vi đã hứa. Trạng thái hiển thị trên thiết bị chỉ là một phần của trải nghiệm; bằng chứng quyết định nằm ở hành vi thực thi quyền phía server và các giới hạn được công bố trung thực.
+Remote sign out is effective when the system stops issuing and stops accepting old privileges within the promised scope. Device-side display state is only part of the experience; decisive proof lies in server-side privilege enforcement behavior and honestly disclosed limits.

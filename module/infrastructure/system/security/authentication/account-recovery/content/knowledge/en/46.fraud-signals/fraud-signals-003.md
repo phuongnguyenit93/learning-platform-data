@@ -1,39 +1,39 @@
-# New network signal: tín hiệu truy cập từ mạng mới trong khôi phục tài khoản
+# New network signal: accessing from a new network in account recovery
 
-## 1. Tín hiệu mạng mới cho biết điều gì?
+## 1. What does the new network signal tell us?
 
-Trong luồng khôi phục tài khoản, **new network signal** cho biết bối cảnh mạng của một yêu cầu chưa từng xuất hiện, hoặc không còn được xem là quen thuộc, khi so với lịch sử hợp lệ mà hệ thống giữ cho tài khoản đó.
+In an account recovery flow, the **new network signal** indicates that the network context of a request has never appeared before, or is no longer considered familiar, when compared against the valid history the system maintains for that account.
 
-Ví dụ, người dùng thường truy cập qua mạng gia đình và mạng di động tại Việt Nam. Một yêu cầu đặt lại MFA xuất hiện từ một nhà cung cấp mạng chưa từng được ghi nhận. Đây là một thay đổi cần đánh giá, nhưng chưa chứng minh yêu cầu là gian lận: người dùng có thể vừa mất điện thoại, đi công tác hoặc đang dùng VPN.
+For example, a user typically signs in from a home network and mobile network in Vietnam. A request to reset MFA appears from a network provider never previously recorded. This is a change that merits evaluation, though it does not prove the request is fraudulent: the user may have just lost their phone, traveled for work, or enabled a VPN.
 
-Trong module khôi phục tài khoản, tín hiệu này có ba vai trò:
+In the account recovery module, this signal serves three roles:
 
-1. Bổ sung ngữ cảnh khi người dùng yêu cầu đặt lại mật khẩu, MFA hoặc passkey.
-2. Giúp chọn mức xác minh và các biện pháp hạn chế lạm dụng phù hợp.
-3. Hỗ trợ nhận ra thay đổi đáng chú ý giữa các bước của cùng một yêu cầu.
+1. Provide additional context when a user requests a password, MFA, or passkey reset.
+2. Help select the appropriate verification strength and abuse-mitigation measures.
+3. Help recognize notable changes between steps within the same request.
 
-Tín hiệu mạng không chứng minh quyền sở hữu tài khoản. OWASP nêu rõ rằng IP hoặc vị trí có thể là tín hiệu rủi ro, nhưng không thay thế một yếu tố xác thực; kết hợp mật khẩu với IP quen thuộc không tạo thành MFA. [Nguồn: OWASP — Multifactor Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#source-ip-address).
+Network signals do not prove account ownership. OWASP explicitly states that IP or location can be a risk signal, but does not replace an authentication factor; combining a password with a familiar IP does not constitute MFA. [Source: OWASP — Multifactor Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#source-ip-address).
 
-Vì vậy, hai kết luận sau đều không an toàn nếu chỉ dựa vào mạng:
+Therefore, both of the following conclusions are unsafe if based solely on network context:
 
-- “Mạng mới nên đây chắc chắn là kẻ tấn công.”
-- “Mạng quen nên người yêu cầu chắc chắn là chủ tài khoản.”
+- "New network, so this is definitely an attacker."
+- "Familiar network, so the requester is definitely the account owner."
 
-## 2. Phải định nghĩa rõ “mới” ở mức nào
+## 2. Defining "new" clearly by level
 
-Một địa chỉ IP, một dải địa chỉ định tuyến và một nhà mạng là những khái niệm khác nhau. Nếu gom tất cả thành một cờ boolean, hệ thống dễ vừa bỏ sót rủi ro vừa gây khó cho người dùng hợp lệ.
+An IP address, a routing address range, and a network operator are different concepts. Collapsing all of them into a single boolean flag easily causes the system to both miss risk and hinder legitimate users.
 
-| Mức so sánh | Ví dụ về điều được quan sát | Hạn chế |
+| Comparison level | Example of what is observed | Limitation |
 | --- | --- | --- |
-| IP cụ thể | Địa chỉ hiện tại chưa có trong lịch sử đủ điều kiện | IP động có thể đổi thường xuyên |
-| Nhóm địa chỉ hoặc prefix theo chính sách | Yêu cầu đến từ một nhóm địa chỉ khác | Kích thước nhóm không tương đương một người hay một hộ gia đình |
-| ASN | Yêu cầu đi ra từ một hệ thống tự trị chưa từng thấy | Một ASN có thể phục vụ rất nhiều người, địa điểm và loại kết nối |
-| Quốc gia ước lượng | Cơ sở dữ liệu gán IP hiện tại sang quốc gia khác | Là kết quả suy đoán từ mạng, không phải vị trí vật lý đã được chứng minh |
-| Loại mạng ước lượng | Mạng dân dụng, di động, hosting hoặc dịch vụ trung gian | Phân loại có thể sai, thiếu hoặc đã cũ |
+| Specific IP | Current address is not in qualifying history | Dynamic IPs can change frequently |
+| Address group or policy prefix | Request arrives from a different address block | Block size does not equate to one person or one household |
+| ASN | Request originates from a previously unseen autonomous system | One ASN can serve vast numbers of people, locations, and connection types |
+| Estimated country | Database maps the current IP to another country | Network-derived inference, not proven physical location |
+| Estimated network type | Residential, mobile, hosting, or intermediary service | Classification may be wrong, missing, or outdated |
 
-**ASN**, viết tắt của Autonomous System Number, định danh một hệ thống tự trị trong định tuyến Internet. Nó có thể hữu ích để nhóm quan sát theo nhà vận hành mạng, nhưng không phải định danh của người dùng.
+**ASN**, short for Autonomous System Number, identifies an autonomous system in Internet routing. It can be useful for grouping observations by network operator, but it is not a user identifier.
 
-Một thiết kế dễ giải thích sẽ giữ các đặc trưng riêng:
+An explainable design keeps features separate:
 
 ```text
 ipNovelty
@@ -45,7 +45,7 @@ sourceReliability
 baselineStatus
 ```
 
-Ví dụ:
+Example:
 
 ```text
 ipNovelty      = NEW
@@ -53,70 +53,70 @@ asnNovelty     = SEEN
 countryNovelty = SEEN
 ```
 
-Kết quả này có nghĩa địa chỉ cụ thể chưa xuất hiện trong lịch sử đang xét, còn ASN và quốc gia ước lượng đã xuất hiện. Nó khác với việc cả ba cùng mới.
+This result means the specific address has not appeared in the considered history, whereas the ASN and estimated country have been seen. It is different from all three being new.
 
-Các mức này có thể phụ thuộc nhau. Một thay đổi đường ra Internet có thể đồng thời làm IP, ASN và quốc gia ước lượng thay đổi. Không nên tự động xem đó là ba bằng chứng gian lận độc lập.
+These levels can depend on one another. Changing the Internet egress path can simultaneously change IP, ASN, and estimated country. They should not automatically be treated as three independent pieces of fraud evidence.
 
-### 2.1. Các tình huống làm mạng thay đổi hợp lệ
+### 2.1. Situations that legitimately change networks
 
-Người dùng có thể:
+Users may:
 
-- Chuyển từ Wi-Fi sang dữ liệu di động.
-- Dùng máy tính ở nơi làm việc để khôi phục tài khoản sau khi mất điện thoại.
-- Đi công tác, chuyển nhà hoặc đổi nhà cung cấp Internet.
-- Bật VPN để truy cập qua mạng công cộng.
-- Đi qua proxy doanh nghiệp hoặc thay đổi điểm thoát của nhà mạng.
-- Sử dụng IPv6 với địa chỉ tạm thời thay đổi theo thời gian.
+- Switch from Wi-Fi to mobile data.
+- Use a workplace computer to recover an account after losing a phone.
+- Travel for work, move homes, or switch ISPs.
+- Turn on a VPN when connecting over public networks.
+- Go through a corporate proxy or experience an ISP egress shift.
+- Use IPv6 with temporary addresses that rotate over time.
 
-Ngược lại, nhiều người có thể chia sẻ cùng một IP công khai qua NAT hoặc CGNAT. Kẻ tấn công cũng có thể xuất hiện từ cùng mạng doanh nghiệp, cùng dịch vụ VPN hoặc thiết bị đã bị xâm phạm. “Đã từng thấy IP” chỉ mô tả lịch sử quan sát, không trao quyền khôi phục.
+Conversely, many people can share the same public IP through NAT or CGNAT. Attackers can also appear from the same corporate network, the same VPN service, or a compromised device. "IP seen before" only describes observation history; it grants no recovery authority.
 
-## 3. Thu thập địa chỉ nguồn từ đúng ranh giới tin cậy
+## 3. Collecting the source address from the right trust boundary
 
-### 3.1. Địa chỉ mà ứng dụng thấy có thể là địa chỉ proxy
+### 3.1. The address seen by the application may be a proxy address
 
-Một đường đi phổ biến là:
+A common path is:
 
 ```mermaid
 flowchart LR
-    U[Trình duyệt hoặc ứng dụng] --> E[CDN hoặc edge proxy]
+    U[Browser or app] --> E[CDN or edge proxy]
     E --> L[Load balancer]
     L --> A[Recovery API]
-    A --> N[Chuẩn hóa quan sát mạng]
-    N --> F[So sánh lịch sử đủ điều kiện]
-    F --> P[Chính sách recovery]
+    A --> N[Normalize network observation]
+    N --> F[Compare against qualifying history]
+    F --> P[Recovery policy]
 ```
 
-Nếu API lấy địa chỉ peer của kết nối từ load balancer, mọi người dùng có thể bị xem là đến từ cùng một mạng nội bộ. Nếu API lấy tùy ý giá trị trong header do máy khách gửi, kẻ tấn công có thể giả một IP quen thuộc.
+If the API reads the connection's peer address from the load balancer, all users may appear to come from the same internal network. If the API arbitrarily reads values from client-sent headers, an attacker can spoof a familiar IP.
 
-Do đó, hệ thống cần một hợp đồng rõ ràng giữa các hop:
+Therefore, the system needs a clear contract across hops:
 
-- Proxy nào được phép cung cấp thông tin địa chỉ gốc?
-- Proxy đó ghi đè hay nối thêm header?
-- API có thể bị truy cập trực tiếp để bỏ qua proxy không?
-- Thành phần nào chịu trách nhiệm xác định địa chỉ nguồn cuối cùng?
-- Khi chuỗi chuyển tiếp không hợp lệ, kết quả được đánh dấu thế nào?
+- Which proxies are permitted to supply origin address information?
+- Does that proxy overwrite or append to the header?
+- Can the API be reached directly to bypass the proxy?
+- Which component is responsible for determining the final source address?
+- When the forwarding chain is invalid, how is the result marked?
 
-Ứng dụng chỉ nên nhận ngữ cảnh mạng đã được thành phần đáng tin cậy xác lập, qua đường truyền và danh tính dịch vụ được kiểm soát. Header có tên giống header nội bộ không tự trở thành dữ liệu đáng tin cậy.
+The application should only accept network context established by trusted components over controlled transport and service identity. A header bearing a name similar to an internal header does not automatically become trusted data.
 
-### 3.2. Không chọn máy móc phần tử đầu hoặc cuối của header
+### 3.2. Do not mechanically pick the first or last header element
 
-Giả sử một chuỗi có dạng:
+Suppose a chain looks like:
 
 ```text
 X-Forwarded-For: client-claimed, observed-client, trusted-proxy
 ```
 
-Ý nghĩa của từng phần phụ thuộc cách các proxy xử lý chuỗi. Phần tử bên trái có thể do máy khách tự cung cấp; phần tử bên phải có thể chỉ là một proxy trung gian.
+The meaning of each segment depends on how proxies process the chain. The leftmost element may be client-supplied; the rightmost element may just be an intermediate proxy.
 
-Không có quy tắc “luôn lấy phần tử đầu” phù hợp với mọi kiến trúc. Cần kiểm tra peer trực tiếp và áp dụng thuật toán đúng với danh sách proxy tin cậy cùng hợp đồng ghi header của hạ tầng.
+No "always take the first element" rule fits all architectures. The direct peer must be checked, applying the algorithm matching the trusted proxy list and the infrastructure's header-writing contract.
 
-NGINX cung cấp các chỉ thị riêng để xác định nguồn tin cậy và cách diễn giải địa chỉ chuyển tiếp: `set_real_ip_from`, `real_ip_header` và `real_ip_recursive`. Khi xử lý đệ quy được bật, hành vi lựa chọn địa chỉ dựa trên các địa chỉ đã được cấu hình tin cậy. Cần đọc đúng ngữ nghĩa trước khi áp dụng cho topology cụ thể. [Nguồn: NGINX — ngx_http_realip_module](https://nginx.org/en/docs/http/ngx_http_realip_module.html).
+NGINX provides dedicated directives to specify trusted sources and how forwarded addresses are interpreted: `set_real_ip_from`, `real_ip_header`, and `real_ip_recursive`. When recursive processing is enabled, address selection depends on the configured trusted addresses. Read the exact semantics before applying them to a specific topology. [Source: NGINX — ngx_http_realip_module](https://nginx.org/en/docs/http/ngx_http_realip_module.html).
 
-Một cấu hình khai báo mọi nguồn Internet đều được phép cung cấp địa chỉ thay thế sẽ làm mất ranh giới tin cậy. Tương tự, chặn truy cập trực tiếp tới API là một phần của thiết kế, chứ không chỉ là xử lý chuỗi ký tự trong header.
+A configuration declaring every Internet source allowed to supply replacement addresses destroys the trust boundary. Likewise, blocking direct access to the API is part of the design, not merely string manipulation on headers.
 
-### 3.3. Tách quan sát khỏi dữ liệu tự khai
+### 3.3. Separating observations from self-reported data
 
-Các trường như sau không được dùng trực tiếp làm kết quả đánh giá mạng:
+Fields like the following must not be used directly as network evaluation results:
 
 ```json
 {
@@ -126,41 +126,41 @@ Các trường như sau không được dùng trực tiếp làm kết quả đ�
 }
 ```
 
-Nếu chúng đến từ body do trình duyệt gửi, người yêu cầu có thể sửa chúng. Backend cần tự tạo quan sát mạng từ ngữ cảnh request đã được xác lập. Dữ liệu tự khai có thể được ghi nhận riêng nếu nghiệp vụ cần, nhưng không được nâng thành kết luận an toàn.
+If they arrive from a browser-submitted body, the requester can alter them. The backend must construct the network observation itself from the established request context. Self-reported data can be logged separately if needed by business logic, but must never be promoted to a safety conclusion.
 
-Các địa chỉ minh họa trong bài dùng cho tài liệu, không biểu thị nhà mạng hoặc hệ thống thật.
+Illustrative addresses in this article are for documentation and do not represent real ISPs or systems.
 
-## 4. Chuẩn hóa trước khi so sánh
+## 4. Normalizing before comparing
 
-So sánh chuỗi IP một cách trực tiếp có thể tạo ra các kết quả “mới” giả. Đặc biệt, cùng một địa chỉ IPv6 có nhiều cách biểu diễn văn bản tương đương.
+Directly comparing IP strings can create false "new" results. In particular, the same IPv6 address has multiple equivalent textual representations.
 
-Bộ chuẩn hóa cần xử lý:
+The normalizer should handle:
 
-- Parse địa chỉ theo thư viện phù hợp, thay vì chỉ kiểm tra bằng biểu thức chính quy.
-- Lưu hoặc so sánh biểu diễn nhị phân nhất quán.
-- Tách cổng khỏi địa chỉ theo đúng định dạng đầu vào.
-- Có chính sách rõ cho IPv4 được biểu diễn trong IPv6.
-- Phân biệt địa chỉ nguồn thực với địa chỉ của hạ tầng trung gian.
-- Từ chối hoặc đánh dấu dữ liệu không hợp lệ thay vì âm thầm thay bằng một địa chỉ mặc định.
+- Parsing addresses with an appropriate library instead of checking only with regular expressions.
+- Storing or comparing a consistent binary representation.
+- Stripping ports according to the input format.
+- Having an explicit policy for IPv4-mapped IPv6 addresses.
+- Distinguishing the real source address from intermediate infrastructure addresses.
+- Rejecting or flagging invalid data rather than silently replacing it with a default address.
 
-Việc parse hợp lệ chỉ xác nhận cú pháp. Nó không chứng minh nguồn cung cấp địa chỉ là đáng tin cậy.
+Valid parsing only confirms syntax. It does not prove the source providing the address is trustworthy.
 
-### 4.1. Prefix cần mang theo định nghĩa
+### 4.1. Prefixes must carry their definition
 
-Nếu hệ thống nhóm địa chỉ theo prefix, phải ghi rõ quy tắc nhóm và phiên bản quy tắc. Không nên mặc định rằng một IPv4 /24 hoặc một IPv6 /64 tương ứng với một người dùng, một thiết bị hay một địa điểm.
+If the system groups addresses by prefix, the grouping rule and rule version must be recorded. One should not assume an IPv4 /24 or IPv6 /64 corresponds to one user, one device, or one location.
 
-Một prefix rộng giúp giảm biến động nhưng làm nhiều nguồn bị gộp chung. Một prefix hẹp giữ chi tiết hơn nhưng dễ coi sự thay đổi bình thường là bất thường. Kích thước phù hợp còn phụ thuộc loại mạng và mục đích của đặc trưng.
+A wide prefix reduces volatility but lumps many sources together. A narrow prefix retains more granularity but is prone to flagging normal shifts as anomalous. Appropriate sizing also depends on network type and feature purpose.
 
-Cũng cần phân biệt:
+Also distinguish:
 
-- **Prefix định tuyến**: lấy từ dữ liệu định tuyến hoặc nhà cung cấp metadata.
-- **Prefix nhóm do sản phẩm chọn**: quy tắc kỹ thuật phục vụ so sánh.
+- **Routing prefix:** obtained from routing data or metadata providers.
+- **Product-chosen grouping prefix:** a technical rule for comparison.
 
-Hai loại này không được dùng thay nhau mà vẫn giữ cùng tên đặc trưng.
+These two types must not be swapped while keeping the same feature name.
 
-### 4.2. Metadata mạng có thời điểm và phiên bản
+### 4.2. Network metadata has timestamps and versions
 
-Ánh xạ IP sang ASN, quốc gia hoặc loại mạng có thể đổi khi dữ liệu nguồn được cập nhật. Vì vậy, một quan sát nên có:
+Mappings from IP to ASN, country, or network type can change when upstream datasets update. Therefore, an observation should carry:
 
 ```text
 observedAt
@@ -170,35 +170,35 @@ enrichmentStatus
 normalizationVersion
 ```
 
-Khi so sánh quan sát mới với lịch sử cũ, cần tránh nhầm việc đổi phiên bản dữ liệu thành việc người dùng thật sự đổi mạng. Có thể tái tính các quan sát được phép giữ lại bằng cùng phiên bản hoặc đánh dấu giới hạn so sánh khi không thể làm vậy.
+When comparing a new observation against old history, avoid mistaking a dataset version change for the user actually switching networks. Retained eligible observations can be recomputed under the same version, or comparison limits can be flagged when that is not possible.
 
-## 5. Xây dựng lịch sử mà kẻ tấn công khó đầu độc
+## 5. Building a history that is hard for attackers to poison
 
-### 5.1. Lịch sử quan sát và lịch sử đủ điều kiện là hai tập khác nhau
+### 5.1. Observation history and qualifying baseline are two separate sets
 
-Nếu cứ có request là hệ thống thêm mạng vào danh sách quen thuộc, kẻ tấn công chỉ cần gửi nhiều yêu cầu trước khi thực hiện recovery. Sau một thời gian, mạng của họ sẽ trở thành “đã thấy”.
+If every request adds the network to a familiar list, an attacker only needs to send multiple requests before attempting recovery. After a while, their network becomes "seen".
 
-Nên tách:
+Separate:
 
-| Tập dữ liệu | Nội dung | Mục đích |
+| Dataset | Contents | Purpose |
 | --- | --- | --- |
-| Quan sát thô | Các yêu cầu thành công, thất bại, đang chờ hoặc bị từ chối | Điều tra và nhận diện lạm dụng |
-| Baseline đủ điều kiện | Các quan sát đáp ứng tiêu chí tin cậy đã định nghĩa | So sánh độ mới đối với tài khoản |
-| Quan sát đang xem xét | Hoạt động chưa đủ căn cứ để đưa vào baseline | Chờ kết quả xác minh hoặc điều tra |
+| Raw observations | Succeeded, failed, pending, or rejected requests | Investigation and abuse detection |
+| Qualifying baseline | Observations meeting defined trust criteria | Novelty comparison for the account |
+| Pending review observations | Activity lacking enough grounds to enter baseline | Awaiting verification or investigation |
 
-Tiêu chí đủ điều kiện cần gắn với bằng chứng độc lập về hoạt động hợp lệ, mức xác thực và bối cảnh sự cố. Một lần nhập đúng mật khẩu có thể chưa đủ trong hệ thống mà mật khẩu bị đánh cắp là mối đe dọa chính.
+Qualifying criteria must tie to independent evidence of legitimate activity, authentication strength, and incident context. One correct password entry may not suffice in a system where stolen passwords are the primary threat.
 
-Không tự thêm mạng vào baseline chỉ vì:
+Do not automatically add a network to the baseline just because:
 
-- Đã gửi mã khôi phục thành công.
-- Người yêu cầu đã mở liên kết trong email.
-- Có một cookie cũ nhưng chưa kiểm tra độ tin cậy.
-- Yêu cầu đã chờ đủ lâu.
-- Một điểm số rủi ro khác đang thấp.
+- A recovery code was successfully sent.
+- The requester opened a link in an email.
+- An old cookie is present whose trustworthiness has not been checked.
+- The request waited long enough.
+- Another risk score happened to be low.
 
-### 5.2. Baseline phải có thời hạn và nguồn gốc
+### 5.2. Baselines must have expiration and provenance
 
-Một quan sát hợp lệ từ nhiều năm trước không nhất thiết còn hữu ích. Baseline cần giới hạn thời gian và số phần tử, cùng các thuộc tính như:
+A legitimate observation from years ago is not necessarily still useful. The baseline needs time and item-count limits, along with attributes such as:
 
 ```text
 accountId
@@ -212,27 +212,27 @@ baselinePolicyVersion
 revokedOrDisputed
 ```
 
-Nếu một phiên về sau được xác định là do kẻ tấn công sử dụng, các quan sát phát sinh từ phiên đó cần có cách bị loại khỏi baseline. Việc cập nhật phải có nguồn gốc để không làm mất khả năng giải thích.
+If a session is later determined to have been used by an attacker, observations arising from that session need a way to be removed from the baseline. Updates must retain provenance so explainability is not lost.
 
-Không có một cửa sổ thời gian phù hợp cho mọi sản phẩm. Người truy cập hằng ngày khác người chỉ dùng dịch vụ vài lần một năm. Cần cân bằng giữa khả năng thích nghi với thói quen mới và nguy cơ giữ lại quan sát lỗi thời.
+No single time window fits all products. Daily users differ from users who access a service a few times a year. Balance adaptation to new habits against the risk of keeping stale observations.
 
-### 5.3. Chưa có baseline không có nghĩa là mạng xấu
+### 5.3. Having no baseline does not mean a bad network
 
-Một tài khoản mới, tài khoản ít hoạt động hoặc tài khoản vừa hết thời gian lưu lịch sử có thể không còn baseline đủ điều kiện. Kết quả nên thể hiện điều đó thay vì gán “mạng mới đáng ngờ” một cách mặc định.
+A new account, a low-activity account, or an account whose history retention expired may have no qualifying baseline. The result should reflect that rather than assigning "suspicious new network" by default.
 
-Tương tự, baseline của tài khoản A không được biến thành baseline của tài khoản B chỉ vì họ cùng email công ty, cùng IP hoặc cùng thiết bị dùng chung.
+Similarly, account A's baseline must not become account B's baseline merely because they share a corporate email domain, IP, or shared device.
 
-## 6. Biểu diễn kết quả có độ không chắc chắn
+## 6. Representing results with uncertainty
 
-Mỗi phép so sánh nên hỗ trợ ít nhất ba kết quả:
+Each comparison should support at least three outcomes:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `SEEN` | Giá trị đã xuất hiện trong baseline còn hiệu lực và phù hợp để so sánh |
-| `NEW` | Có quan sát đáng tin cậy và có baseline phù hợp, nhưng giá trị chưa xuất hiện |
-| `UNKNOWN` | Chưa đủ dữ liệu hoặc dữ liệu không đủ tin cậy để kết luận |
+| `SEEN` | Value appeared in an active, comparable baseline |
+| `NEW` | Reliable observation and eligible baseline exist, but value has not appeared |
+| `UNKNOWN` | Insufficient data or insufficient data reliability to conclude |
 
-`UNKNOWN` cần đi kèm lý do, chẳng hạn:
+`UNKNOWN` should include reasons, such as:
 
 - `NO_QUALIFIED_BASELINE`
 - `UNTRUSTED_FORWARDING_CONTEXT`
@@ -240,9 +240,9 @@ Mỗi phép so sánh nên hỗ trợ ít nhất ba kết quả:
 - `BASELINE_EXPIRED`
 - `INCOMPATIBLE_DATASET_VERSION`
 
-Có thể tính được `ipNovelty=NEW` trong khi `asnNovelty=UNKNOWN` vì dịch vụ tra ASN không hoạt động. Không cần xóa toàn bộ kết quả hợp lệ chỉ vì một thành phần bị thiếu.
+`ipNovelty=NEW` may be computable while `asnNovelty=UNKNOWN` because the ASN lookup service is down. Do not discard all valid results just because one component is missing.
 
-Ví dụ một bản ghi đặc trưng do máy chủ tạo:
+Example of a server-generated feature record:
 
 ```json
 {
@@ -262,68 +262,68 @@ Ví dụ một bản ghi đặc trưng do máy chủ tạo:
 }
 ```
 
-Bản ghi này mô tả kết quả quan sát và so sánh. Nó chưa phải quyết định cho phép thay mật khẩu, bỏ MFA hoặc đăng ký passkey mới.
+This record describes observation and comparison results. It is not yet a decision authorizing a password change, MFA removal, or new passkey registration.
 
-## 7. Từ đặc trưng mạng đến quyết định recovery
+## 7. From network features to recovery decision
 
-### 7.1. Đặt điều kiện bằng chứng trước tín hiệu ngữ cảnh
+### 7.1. Put evidence conditions before context signals
 
-Một chính sách hợp lý có thể áp dụng thứ tự:
+A sound policy can apply this order:
 
-1. Xác định hành động: đặt lại mật khẩu, thay MFA, thay passkey hay đổi kênh khôi phục.
-2. Kiểm tra bằng chứng người yêu cầu đã cung cấp có đáp ứng điều kiện cho hành động đó không.
-3. Xem nguồn dữ liệu mạng và từng kết quả so sánh có đủ tin cậy không.
-4. Kết hợp tín hiệu mạng với các dấu hiệu độc lập, như thay đổi bảo mật gần đây hoặc hành vi lạm dụng.
-5. Chọn đường xử lý và phạm vi quyền.
+1. Identify the action: password reset, MFA replacement, passkey replacement, or recovery channel change.
+2. Check whether the evidence provided by the requester satisfies the requirements for that action.
+3. Verify whether the network data source and each comparison result are sufficiently reliable.
+4. Combine network signals with independent indicators, such as recent security changes or abusive behavior.
+5. Select the handling path and privilege scope.
 
-Mạng quen không được bù cho bằng chứng thiếu. Mạng mới cũng không tự làm một bằng chứng mạnh trở thành vô giá trị.
+A familiar network must not compensate for missing evidence. Nor does a new network automatically render strong evidence worthless.
 
-Một số kết quả minh họa:
+Some illustrative outcomes:
 
-| Bối cảnh | Cách diễn giải | Đường xử lý có thể chọn |
+| Context | Interpretation | Possible handling path |
 | --- | --- | --- |
-| IP mới, ASN quen, authenticator cũ vẫn được xác minh hợp lệ | Có thể chỉ là thay IP động | Tiếp tục theo điều kiện bằng chứng và chính sách hiện hành |
-| ASN mới, thiết bị mới, email khôi phục vừa đổi | Có nhiều thay đổi cần xem xét cùng nhau | Yêu cầu bằng chứng bổ sung, tạm giữ hoặc chuyển xem xét theo chính sách |
-| Mạng quen nhưng chỉ biết thông tin cá nhân công khai | Thiếu bằng chứng quyền sở hữu | Chưa phê duyệt recovery |
-| Không tra được ASN nhưng có quan sát IP đáng tin cậy | Thiếu một phần metadata | Dùng phần dữ liệu còn hợp lệ và đường dự phòng đã quy định |
-| Không xác định được nguồn IP do lỗi ranh giới proxy | Quan sát mạng không đáng tin cậy | Đánh dấu dữ liệu không đủ tin cậy; không suy ra rủi ro thấp |
-| Cùng IP gửi nhiều yêu cầu đến nhiều tài khoản | Có dấu hiệu lạm dụng ở phạm vi nguồn | Giới hạn luồng gửi và đánh giá hành vi, đồng thời xử lý bằng chứng từng tài khoản |
+| New IP, familiar ASN, old authenticator still verified valid | Likely just a dynamic IP change | Proceed per evidence requirements and current policy |
+| New ASN, new device, recovery email recently changed | Multiple changes needing joint evaluation | Request additional evidence, hold, or route for review per policy |
+| Familiar network, but only knows public personal info | Lacks proof of ownership | Do not approve recovery |
+| ASN lookup failed, but reliable IP observation exists | Partial metadata missing | Use valid data portion and prescribed fallback path |
+| Cannot resolve source IP due to proxy boundary failure | Unreliable network observation | Mark data unreliable; do not infer low risk |
+| Same IP sending many requests to many accounts | Source-scoped abuse indicator | Rate-limit flow and assess behavior while evaluating per-account evidence |
 
-Bảng này là ví dụ thiết kế, không phải ngưỡng áp dụng chung. Quyết định cuối cùng phải dựa trên chính sách và mức tác động của tài khoản.
+This table is a design example, not a universal threshold standard. The final decision must depend on policy and account impact level.
 
-### 7.2. Tránh cộng điểm lặp cho cùng một thay đổi
+### 7.2. Avoid double-scoring the same change
 
-Giả sử một người bật VPN. IP mới, ASN mới và quốc gia ước lượng mới có thể cùng xuất hiện vì một nguyên nhân. Nếu mỗi cờ cộng một mức lớn độc lập, người hợp lệ sẽ bị đánh giá quá cao.
+Suppose a user turns on a VPN. New IP, new ASN, and new estimated country may all trigger from one cause. If each flag adds a large independent penalty, legitimate users will be over-penalized.
 
-Có thể thiết kế chính sách theo nhóm:
+Policies can be structured by group:
 
-- Nhóm thay đổi đường ra mạng.
-- Nhóm bằng chứng xác thực.
-- Nhóm thay đổi thông tin bảo mật.
-- Nhóm hành vi tự động hóa hoặc lạm dụng.
-- Nhóm chất lượng dữ liệu.
+- Network egress change group.
+- Authentication evidence group.
+- Security-info change group.
+- Automation or abuse behavior group.
+- Data quality group.
 
-Việc nhóm không có nghĩa bỏ qua từng đặc trưng. Nó giúp giải thích mối quan hệ và hạn chế coi các tín hiệu tương quan là nhiều chứng cứ riêng.
+Grouping does not mean ignoring individual features. It clarifies relationships and limits treating correlated indicators as multiple separate proofs.
 
-Ngược lại, mạng quen không nên tạo một khoản “điểm an toàn” đủ lớn để xóa cảnh báo về mã recovery bị dùng lại hoặc việc thay toàn bộ MFA trái điều kiện.
+Conversely, a familiar network should not grant a "safety bonus" large enough to override alerts about a reused recovery code or an unauthorized full MFA replacement.
 
-### 7.3. Không dùng lỗi dịch vụ làm đường hạ bảo mật
+### 7.3. Do not use service errors as a security downgrade path
 
-Nếu dịch vụ metadata mạng bị lỗi, biến `UNKNOWN` thành `SEEN` sẽ tạo đường bỏ qua kiểm soát. Nhưng coi mọi lỗi dữ liệu là gian lận và khóa người dùng cũng gây sự cố diện rộng.
+If the network metadata service fails, converting `UNKNOWN` into `SEEN` creates a control bypass. Yet treating every data error as fraud and locking users out also causes widespread outages.
 
-Cần định nghĩa đường suy giảm có kiểm soát:
+Define controlled degradation paths:
 
-- Giữ các kết quả vẫn tính được.
-- Dùng snapshot được phép nếu còn trong giới hạn độ mới.
-- Yêu cầu một phương thức xác minh khác đã được phê duyệt.
-- Tạm giữ hành động nhạy cảm nếu thiếu điều kiện bắt buộc.
-- Báo lỗi hạ tầng ở kênh vận hành, không gán lỗi đó thành kết luận người dùng gian lận.
+- Keep results that can still be computed.
+- Use approved snapshots if within freshness limits.
+- Require another approved verification method.
+- Temporarily hold sensitive actions if mandatory conditions are missing.
+- Report infrastructure errors to operational channels rather than labeling them user fraud.
 
-Đường dự phòng không được tự xuất hiện vì nhà phát triển bắt một exception rồi trả về giá trị “an toàn”.
+Fallback paths must not emerge accidentally because a developer caught an exception and returned a "safe" default value.
 
-## 8. Pseudocode tách quan sát, so sánh và quyết định
+## 8. Pseudocode separating observation, comparison, and decision
 
-Mô hình sau giúp tránh đưa quá nhiều trách nhiệm vào một hàm `isNewIp()`:
+The following model helps avoid overloading a single `isNewIp()` function:
 
 ```text
 evaluateNetworkContext(requestContext, accountId, action, now):
@@ -393,40 +393,40 @@ decideRecovery(action, verifiedEvidence, networkFeatures, otherSignals):
     )
 ```
 
-Đây là pseudocode mô tả trách nhiệm, không phải mã chạy hoàn chỉnh. Hàm `compare` chỉ trả `NEW` khi cả giá trị hiện tại và baseline tương ứng đều đủ điều kiện để so sánh.
+This is pseudocode illustrating separation of responsibilities, not complete runnable code. `compare` returns `NEW` only when both the current value and corresponding baseline are eligible for comparison.
 
-Điểm cần giữ trong thiết kế:
+Design invariants to preserve:
 
-- `accountId` được xác định và kiểm tra ở máy chủ.
-- Thời hạn tra metadata phải có giới hạn để dịch vụ ngoài không giữ request vô hạn.
-- Ghi nhận quan sát không đồng nghĩa nâng quan sát vào baseline.
-- Quyết định recovery cần bằng chứng đã xác minh, không nhận cờ xác minh tự khai.
-- Kết quả cần giữ phiên bản để có thể giải thích lại.
+- `accountId` is resolved and checked on the server.
+- Metadata lookup deadlines must be bounded so external services cannot hang requests indefinitely.
+- Recording an observation does not mean promoting it to the baseline.
+- Recovery decisions require verified evidence, never self-asserted verification flags.
+- Results must retain versions so decisions remain explainable later.
 
-Việc đưa dữ liệu vào baseline nên là bước riêng, có điều kiện và gắn với kết quả hoạt động hợp lệ. Không để một truy vấn đọc baseline đồng thời làm thay đổi baseline bằng request chưa được xác minh.
+Promoting data into the baseline should be a separate, conditional step tied to legitimate activity outcomes. Never let a baseline-read query simultaneously mutate the baseline with unverified requests.
 
-## 9. Theo dõi mạng qua nhiều bước của cùng một yêu cầu
+## 9. Tracking network context across multiple steps of the same request
 
-Luồng recovery có thể kéo dài qua các bước gửi mã, nhập mã, đăng ký authenticator thay thế và xác nhận hoàn tất. Mạng có thể thay đổi trong khoảng đó.
+A recovery flow can span sending a code, entering a code, registering a replacement authenticator, and confirming completion. The network may change during that interval.
 
-### 9.1. Đổi IP không tự làm token sai
+### 9.1. Changing IP does not automatically invalidate a token
 
-Token recovery chứng minh quyền theo phạm vi mà hệ thống đã cấp. IP không phải bí mật và có thể thay đổi hợp lệ. Ràng buộc cứng mọi token vào IP ban đầu có thể làm người dùng thất bại khi chuyển Wi-Fi sang mạng di động.
+A recovery token proves authority within the scope issued by the system. An IP is not a secret and can change legitimately. Hard-binding every token to the initial IP can break users switching between Wi-Fi and mobile data.
 
-Thay vì coi địa chỉ nguồn là yếu tố định danh duy nhất của token, có thể:
+Instead of treating source address as a token's sole identity factor, you can:
 
-- Ràng buộc token với tài khoản, yêu cầu, mục đích, hạn dùng và trạng thái sử dụng.
-- Ghi nhận quan sát mạng tại các bước nhạy cảm.
-- Áp dụng chính sách khi ngữ cảnh thay đổi đáng kể.
-- Yêu cầu đánh giá lại hoặc bằng chứng bổ sung nếu có căn cứ.
+- Bind tokens to account, request, purpose, expiry, and usage status.
+- Record network observations at sensitive steps.
+- Apply policy when context shifts significantly.
+- Require re-evaluation or extra evidence when warranted.
 
-Nếu sản phẩm áp dụng ràng buộc mạng cho một tình huống đặc thù, cần có lý do, phạm vi và đường tiếp tục an toàn khi mạng thay đổi. Không được mặc định IP là định danh ổn định của người dùng.
+If a product enforces network binding for a specific scenario, there must be a rationale, scope, and safe continuation path when the network changes. Never assume IP is a stable user identifier.
 
-### 9.2. Đánh giá lại trước hành động có tác động lớn
+### 9.2. Re-evaluating before high-impact actions
 
-Một yêu cầu có thể được tạo ở mạng quen nhưng hoàn tất ở một hạ tầng khác sau khi token bị đánh cắp. Vì vậy, chỉ đánh giá mạng ở bước đầu sẽ bỏ sót thay đổi giữa luồng.
+A request can be initiated from a familiar network and completed from different infrastructure after a token is stolen. Hence, evaluating the network only at the initial step misses mid-flow changes.
 
-Ở thời điểm đăng ký authenticator thay thế, hệ thống có thể đọc:
+At the moment of registering a replacement authenticator, the system can read:
 
 ```text
 initialObservationRef
@@ -437,31 +437,31 @@ policyVersion
 requestState
 ```
 
-Sau đó kiểm tra các điều kiện còn hiệu lực. Nếu một thay đổi ngữ cảnh làm phê duyệt cũ không còn phù hợp, hệ thống cần cơ chế thu hồi quyền tạm hoặc đưa yêu cầu về bước đánh giá lại. Quyết định phải được kiểm tra phía máy chủ trước khi áp dụng thay đổi.
+Then check whether conditions remain valid. If a context change renders the previous approval invalid, the system needs a mechanism to revoke temporary authority or return the request to re-evaluation. Decisions must be checked server-side before applying changes.
 
-Việc đánh giá lại cần kết hợp với xử lý đồng thời: không để một tiến trình dùng phê duyệt cũ trong lúc tiến trình khác đã hủy hoặc thay đổi trạng thái yêu cầu.
+Re-evaluation must work alongside concurrency handling: prevent one process from using an old approval while another process has canceled or updated the request state.
 
-### 9.3. Không tạo vòng xác minh vô hạn
+### 9.3. Avoiding infinite verification loops
 
-Người dùng mạng di động có thể đổi IP nhiều lần. Nếu mỗi IP mới đều buộc khởi động lại toàn bộ recovery, hệ thống tạo vòng lặp khó hoàn tất.
+Mobile network users can change IPs repeatedly. If every new IP forces restarting the entire recovery flow, the system creates a loop that is hard to complete.
 
-Có thể giảm vấn đề bằng cách:
+This problem can be reduced by:
 
-- Phân biệt thay đổi IP cụ thể với thay đổi ASN hoặc loại mạng.
-- Xét bằng chứng đã được xác minh và còn hiệu lực.
-- Dùng phạm vi đánh giá lại phù hợp với hành động đang thực hiện.
-- Không xóa kết quả xác minh hợp lệ chỉ vì một thay đổi mạng không đáng kể.
-- Cung cấp lộ trình khác nếu người dùng không còn phương thức xác thực đang được yêu cầu.
+- Distinguishing specific IP changes from ASN or network-type changes.
+- Accounting for already verified and still valid evidence.
+- Scoping re-evaluation to the operation being performed.
+- Not discarding valid verification results merely because of a minor network shift.
+- Providing an alternative path if the user no longer holds the requested authentication method.
 
-Hệ thống vẫn phải bảo vệ hành động nhạy cảm, nhưng cần nêu rõ điều kiện nào làm người dùng phải thực hiện lại bước nào.
+The system must still protect sensitive actions, while clearly stating which conditions require redoing which steps.
 
-## 10. Ví dụ xuyên suốt
+## 10. End-to-end examples
 
-### Tình huống A: Người dùng mất điện thoại và dùng mạng mới
+### Scenario A: User loses phone and uses a new network
 
-Lan thường đăng nhập tại nhà. Sau khi mất điện thoại chứa MFA, cô dùng máy tính ở thư viện để khôi phục tài khoản.
+Lan normally signs in from home. After losing the phone holding her MFA, she uses a library computer to recover her account.
 
-Quan sát cho thấy:
+Observations show:
 
 ```text
 ipNovelty      = NEW
@@ -470,57 +470,57 @@ countryNovelty = SEEN
 baselineStatus = AVAILABLE
 ```
 
-Lan còn mã dự phòng được lưu riêng. Hệ thống kiểm tra mã theo cơ chế xác minh và chính sách recovery của tài khoản, rồi kết hợp các tín hiệu khác để quyết định.
+Lan still has a backup code stored separately. The system checks the code per the account's verification mechanism and recovery policy, then combines other signals to decide.
 
-Mạng thư viện là ngữ cảnh mới, không phải bằng chứng Lan nói dối. Nếu chính sách cần thêm xác minh, hệ thống chọn phương thức có thể thực hiện trong bối cảnh mất điện thoại. Chỉ yêu cầu Lan nhập lại mã từ ứng dụng MFA đã mất sẽ không giải quyết được tình huống.
+The library network is new context, not proof that Lan is lying. If policy requires additional verification, the system chooses a method feasible when a phone is lost. Simply demanding that Lan enter a code from the lost MFA app will not resolve the situation.
 
-Sau khi hoàn tất, mạng thư viện không tự trở thành “mạng an toàn” cho mọi lần truy cập. Việc có đưa quan sát nào vào baseline hay không vẫn tuân theo tiêu chí riêng.
+After completion, the library network does not automatically become a "safe network" for all future access. Whether any observation enters the baseline still follows separate criteria.
 
-### Tình huống B: Mạng quen nhưng bằng chứng không đủ
+### Scenario B: Familiar network but insufficient evidence
 
-Một yêu cầu xuất hiện từ IP công khai của công ty, nơi tài khoản từng đăng nhập nhiều lần. Người yêu cầu biết tên và số điện thoại của chủ tài khoản nhưng không có bằng chứng recovery hợp lệ.
+A request arrives from a company's public IP where the account has signed in many times. The requester knows the account owner's name and phone number but lacks valid recovery evidence.
 
-Kết quả có thể là `ipNovelty=SEEN`, song yêu cầu vẫn chưa đủ điều kiện. Cùng IP công khai không chứng minh cùng người dùng; dữ liệu cá nhân có thể bị lộ hoặc được biết bởi đồng nghiệp.
+The result may be `ipNovelty=SEEN`, yet the request still fails eligibility. Sharing the same public IP does not prove the same user; personal details could be leaked or known by a coworker.
 
-### Tình huống C: Lỗi proxy làm mọi yêu cầu trông giống nhau
+### Scenario C: Proxy misconfiguration makes all requests look identical
 
-Sau một thay đổi hạ tầng, Recovery API chỉ nhìn thấy địa chỉ load balancer. Nếu bộ đánh giá tiếp tục dùng địa chỉ này như IP người dùng, hàng loạt yêu cầu sẽ trở thành “mạng quen”.
+After an infrastructure change, the Recovery API only sees the load balancer's address. If the evaluator keeps using this address as the user IP, hordes of requests appear as "familiar network".
 
-Đây là lỗi chất lượng quan sát. Cần đánh dấu hoặc vô hiệu hóa phần đặc trưng không đáng tin cậy, dùng đường dự phòng đã quy định và xử lý lỗi hạ tầng. Không đưa địa chỉ load balancer vào baseline của mọi tài khoản.
+This is an observation-quality failure. Mark or disable the unreliable feature portion, use the prescribed fallback path, and fix the infrastructure bug. Do not insert the load balancer address into every account's baseline.
 
-### Tình huống D: Kẻ tấn công cố làm quen mạng trước
+### Scenario D: Attacker tries to pre-warm a network
 
-Một đối tượng gửi yêu cầu recovery tới cùng tài khoản từ một IP trong nhiều ngày. Không có yêu cầu nào chứng minh quyền sở hữu.
+An actor sends recovery requests to the same account from one IP over several days. None of the requests prove ownership.
 
-Các lần thử có thể hữu ích cho nhận diện lạm dụng, nhưng chúng không đủ điều kiện để trở thành baseline hợp lệ. Khi đối tượng tiếp tục gửi yêu cầu, việc IP đã xuất hiện trong log không làm nó trở thành nguồn được tin cậy.
+The attempts can be useful for abuse detection, but they do not qualify to become a valid baseline. When the actor keeps sending requests, the IP appearing in logs does not make it a trusted source.
 
-## 11. Kết hợp chống lạm dụng và bảo vệ dữ liệu
+## 11. Combining anti-abuse and data protection
 
-### 11.1. Phân biệt tính mới với mức độ hoạt động
+### 11.1. Distinguishing novelty from activity volume
 
-“Mạng mới đối với tài khoản” và “nguồn gửi quá nhiều yêu cầu” là hai đặc trưng khác nhau.
+"Network is new to the account" and "source is sending too many requests" are two different features.
 
-Một IP có thể mới với một tài khoản nhưng chỉ gửi một yêu cầu hợp lệ. Một IP quen có thể đột ngột gửi hàng nghìn yêu cầu tới nhiều tài khoản. Bộ giới hạn lạm dụng cần nhìn phạm vi tài khoản, nguồn truy cập, yêu cầu, kênh gửi và năng lực hệ thống.
+An IP may be new to an account yet send only one legitimate request. A familiar IP may suddenly send thousands of requests across many accounts. Abuse rate limiters need to look across account, source, request, delivery channel, and system capacity scopes.
 
-Chỉ giới hạn theo IP có thể gây khó cho người dùng cùng NAT và bỏ sót nguồn tấn công phân tán. Chỉ giới hạn theo tài khoản có thể bị lợi dụng để làm nạn nhân mất cơ hội khôi phục. Cần kết hợp các phạm vi và có chính sách phục hồi hạn mức.
+Limiting solely by IP can penalize users behind shared NAT and miss distributed attacks. Limiting solely by account can be abused to lock victims out of recovery. Combine scopes and provide quota-recovery policies.
 
-Một yêu cầu vô danh từ mạng mới không nên tự động vô hiệu hóa toàn bộ tài khoản. Quyết định bảo vệ tài khoản do sự cố cần căn cứ riêng, tránh biến endpoint recovery thành công cụ từ chối dịch vụ.
+An anonymous request from a new network should not automatically disable the entire account. Incident-driven account protection decisions require separate grounds to avoid turning the recovery endpoint into a denial-of-service tool.
 
-### 11.2. Không phát tán hồ sơ mạng không cần thiết
+### 11.2. Avoiding unnecessary exposure of network profiles
 
-Dữ liệu mạng có thể làm lộ thói quen và quan hệ giữa các hoạt động. Thiết kế nên xác định:
+Network data can reveal habits and relationships across activities. Designs should specify:
 
-- Mục đích của từng trường được lưu.
-- Khoảng thời gian cần giữ dữ liệu.
-- Người hoặc dịch vụ được phép truy cập.
-- Mức chi tiết cần thiết cho quyết định và điều tra.
-- Cách loại dữ liệu hết hạn và quản lý khóa bảo vệ.
+- The purpose of each stored field.
+- How long the data must be retained.
+- Which people or services are permitted access.
+- The granularity required for decisions and investigations.
+- How expired data is removed and protection keys managed.
 
-Nếu chỉ cần so sánh bằng nhau, có thể cân nhắc khóa so sánh được tạo bằng HMAC với khóa bí mật do hệ thống quản lý. Hash thuần của IPv4 không tạo tính ẩn danh chắc chắn vì không gian địa chỉ có thể bị liệt kê. HMAC cũng không biến dữ liệu thành hoàn toàn vô danh; cách quản lý khóa, phạm vi sử dụng và metadata đi kèm vẫn quan trọng.
+If only equality comparison is needed, consider comparison keys generated with HMAC using a system-managed secret key. Raw hashes of IPv4 do not guarantee anonymity because the address space can be enumerated. HMAC does not make data completely anonymous either; key management, usage scope, and accompanying metadata still matter.
 
-Không dùng một khóa so sánh toàn cục để vô tình tạo khả năng theo dõi giữa các tenant hoặc mục đích không liên quan. Việc cắt bớt địa chỉ, nhóm prefix hoặc mã hóa đều có đánh đổi và phải phù hợp với phép so sánh cần thực hiện.
+Do not use a single global comparison key that inadvertently enables cross-tenant or cross-purpose tracking. Truncating addresses, prefix grouping, or encryption each carry trade-offs and must fit the comparison needed.
 
-Log phục vụ quyết định có thể ưu tiên:
+Decision logs can prioritize:
 
 ```text
 requestId
@@ -532,42 +532,42 @@ dataQualityReasons
 decisionReasonCodes
 ```
 
-Nếu cần IP đầy đủ để điều tra, nên đặt nó trong nơi lưu có kiểm soát riêng. Không ghi kèm token recovery, OTP hoặc bí mật xác thực vào log quan sát mạng.
+If full IPs are needed for investigation, store them in a separately controlled store. Never log recovery tokens, OTPs, or authentication secrets alongside network observation logs.
 
-### 11.3. Quan sát hiệu quả theo từng nhóm người dùng
+### 11.3. Monitoring effectiveness across user groups
 
-Một chính sách có thể gây nhiều trở ngại hơn cho người dùng mạng di động, VPN hoặc mạng dùng chung. Khi đánh giá hiệu quả vận hành, cần phân biệt các nhóm này và tách lỗi dữ liệu khỏi dấu hiệu gian lận.
+A policy can create more friction for mobile network, VPN, or shared-network users. When evaluating operational effectiveness, distinguish these groups and separate data errors from fraud indicators.
 
-Các chỉ số hữu ích gồm tỷ lệ `UNKNOWN`, số yêu cầu phải xác minh bổ sung do thay đổi mạng, tỷ lệ người dùng hợp lệ hoàn tất và số sự cố chiếm đoạt có kết quả điều tra đủ tin cậy.
+Useful metrics include the `UNKNOWN` rate, requests requiring extra verification due to network changes, completion rate of legitimate users, and confirmed takeover incidents with reliable investigation outcomes.
 
-Không được xem mọi yêu cầu bị chặn là một cuộc tấn công đã ngăn được, hoặc xem mọi yêu cầu hoàn tất là hợp lệ. Nhãn kết quả có thể thiếu và xuất hiện muộn; cần giữ giới hạn đó khi diễn giải số liệu.
+Do not treat every blocked request as a prevented attack, nor every completed request as legitimate. Outcome labels may be missing or delayed; keep that limitation in mind when interpreting metrics.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common design mistakes
 
-| Lỗi | Vấn đề gây ra | Cách thiết kế phù hợp hơn |
+| Mistake | Problem caused | Better design approach |
 | --- | --- | --- |
-| Tin IP trong body request | Người yêu cầu tự chọn mạng để được coi là quen | Tạo quan sát từ ranh giới hạ tầng đáng tin cậy |
-| Lấy phần tử đầu của header trong mọi topology | Có thể chọn giá trị do máy khách chèn | Diễn giải theo peer, proxy tin cậy và hợp đồng chuyển tiếp |
-| Dùng IP load balancer làm IP người dùng | Mọi tài khoản trông như cùng một mạng | Xác định rõ vai trò địa chỉ và theo dõi chất lượng nguồn |
-| Chỉ so sánh chuỗi IPv6 | Một địa chỉ có thể bị nhận thành nhiều địa chỉ mới | Chuẩn hóa bằng thư viện và biểu diễn nhất quán |
-| Coi ASN là định danh của người dùng | Gộp nhiều nguồn rất khác nhau | Giữ ASN như đặc trưng ngữ cảnh có giới hạn |
-| Thêm mọi request vào baseline | Kẻ tấn công đầu độc lịch sử | Chỉ đưa quan sát đủ điều kiện vào baseline |
-| Dùng baseline đã hết hạn như hiện tại | Kết luận dựa trên dữ liệu lỗi thời | Kiểm tra thời gian, nguồn gốc và phiên bản |
-| Ép dữ liệu thiếu thành “đã thấy” | Lỗi hệ thống tạo đường hạ bảo mật | Dùng `UNKNOWN` với lý do và chính sách dự phòng |
-| Cộng IP, ASN, quốc gia như chứng cứ độc lập | Khuếch đại một thay đổi đường ra mạng | Xét quan hệ phụ thuộc và nhóm tín hiệu |
-| Mạng quen cho phép bỏ bằng chứng recovery | Kẻ tấn công cùng mạng được cấp quyền | Giữ điều kiện bằng chứng độc lập với bối cảnh |
-| Đổi IP làm khởi động lại mọi bước | Người dùng di động khó hoàn tất | Đánh giá thay đổi theo mức tác động và bằng chứng còn hiệu lực |
-| Chỉ đánh giá mạng ở đầu luồng | Bỏ sót thay đổi trước khi thay authenticator | Đánh giá lại ở điểm nhạy cảm theo chính sách |
+| Trusting IP in request body | Requester chooses their own network to look familiar | Construct observation from trusted infrastructure boundary |
+| Taking first header element in all topologies | May pick a client-injected value | Interpret based on peer, trusted proxies, and forwarding contract |
+| Using load balancer IP as user IP | Every account looks like the same network | Define address roles clearly and monitor source quality |
+| Comparing IPv6 strings only | One address can be treated as multiple new addresses | Normalize with a library and consistent representation |
+| Treating ASN as a user identifier | Lumps vastly different sources together | Keep ASN as a bounded context feature |
+| Adding every request to baseline | Attackers poison history | Promote only qualifying observations to baseline |
+| Using expired baseline as current | Conclusions rely on stale data | Check timestamps, provenance, and version |
+| Coercing missing data to "seen" | System errors create security downgrade paths | Use `UNKNOWN` with reasons and fallback policy |
+| Summing IP, ASN, country as independent proofs | Amplifies a single network egress change | Consider dependencies and group signals |
+| Familiar network allows skipping recovery evidence | Attackers on the same network gain access | Keep evidence requirements independent of context |
+| IP change restarts all steps | Mobile users struggle to complete | Evaluate change by impact and still-valid evidence |
+| Evaluating network only at start of flow | Misses changes before authenticator replacement | Re-evaluate at sensitive points per policy |
 
-## 13. Câu hỏi tự suy luận
+## 13. Self-check questions
 
-1. Một người chuyển từ Wi-Fi sang mạng di động có thể làm những đặc trưng nào thay đổi? Vì sao không nên gộp tất cả thành “gian lận”?
-2. Tại sao một header chứa IP hợp lệ về cú pháp vẫn có thể không đáng tin cậy?
-3. Nếu tài khoản chưa có lịch sử đủ điều kiện, `NEW` và `UNKNOWN` khác nhau thế nào?
-4. Kẻ tấn công có thể đầu độc baseline bằng các yêu cầu chưa xác minh ra sao?
-5. Mạng quen có thể hỗ trợ quyết định gì, và không thể thay thế bằng chứng nào?
-6. Nếu dịch vụ ASN bị lỗi nhưng địa chỉ nguồn vẫn đáng tin cậy, hệ thống nên giữ lại phần thông tin nào?
-7. Làm thế nào để nhận ra token bị dùng từ bối cảnh mới mà không buộc mọi người dùng phải giữ nguyên IP?
-8. Vì sao log ghi lại một IP nhiều lần không đủ để biến IP đó thành baseline hợp lệ?
+1. When a person switches from Wi-Fi to mobile data, which features can change? Why should all of them not be lumped into "fraud"?
+2. Why can a header containing a syntactically valid IP still be untrustworthy?
+3. If an account does not yet have a qualifying history, how do `NEW` and `UNKNOWN` differ?
+4. How can an attacker poison the baseline using unverified requests?
+5. What decisions can a familiar network support, and what evidence can it never replace?
+6. If the ASN service fails while the source address remains trustworthy, what portion of information should the system retain?
+7. How can you detect a token being used from a new context without forcing every user to keep the same IP?
+8. Why is an IP appearing in logs many times insufficient to make that IP part of a valid baseline?
 
-Một new network signal hữu ích phải trả lời được “mới so với lịch sử nào, ở mức mạng nào, dựa trên nguồn nào và với độ chắc chắn nào”. Quyết định khôi phục tài khoản sau đó vẫn cần bằng chứng phù hợp, phạm vi quyền rõ ràng và chính sách có thể giải thích.
+A useful new network signal must be able to answer "new relative to which history, at which network level, based on which source, and with what certainty". Subsequent account recovery decisions still require appropriate evidence, clear privilege scoping, and explainable policy.

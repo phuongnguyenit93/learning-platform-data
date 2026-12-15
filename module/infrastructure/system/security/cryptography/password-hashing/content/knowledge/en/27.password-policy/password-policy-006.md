@@ -1,69 +1,69 @@
-# Quy tắc reset: thiết kế chính sách đặt lại mật khẩu an toàn và có thể thực thi
+# Reset rules: designing a secure and enforceable password reset policy
 
-**Quy tắc reset mật khẩu** (*password reset policy*) là tập hợp các điều kiện xác định **khi nào tài khoản cần đặt lại mật khẩu, ai được phép khởi tạo việc đó, bằng chứng nào đủ để hoàn tất, mật khẩu mới phải đáp ứng yêu cầu gì, và phiên truy cập cũ được xử lý ra sao**. Đây là quy tắc của **vòng đời thông tin xác thực**, không chỉ là thời gian sống của một đường link gửi qua email.
+**Password reset policy** is the set of rules defining **when an account needs a password reset, who is authorized to initiate it, what evidence suffices to complete it, what requirements the new password must meet, and how existing access sessions are handled**. It governs the **credential lifecycle**, not merely the lifetime of an emailed link.
 
-Một chính sách kém có thể gây hai loại thiệt hại đối lập. Nếu quá lỏng, đối thủ lợi dụng đường “quên mật khẩu” để chiếm quyền mà không phải vượt password hashing hoặc MFA. Nếu quá cứng nhắc, hệ thống buộc đổi mật khẩu liên tục, khuyến khích đặt mật khẩu dễ đoán hoặc biến yêu cầu reset thành công cụ quấy rối người dùng. Vì vậy, một chính sách tốt phải **dựa trên mức rủi ro và bằng chứng**, có cơ chế phục hồi hợp lệ, nhưng vẫn thực thi bằng những kiểm soát kỹ thuật có thể kiểm thử.
+A poorly designed policy causes two opposite harms. Too loose, and adversaries abuse the "forgot password" path to take over accounts without defeating password hashing or MFA. Too rigid, and the system forces constant password changes, encourages guessable passwords, or turns reset requests into a user-harassment tool. A sound policy must therefore be **risk- and evidence-based**, provide legitimate recovery, and be enforced through testable technical controls.
 
-Trong module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, mục tiêu là lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến; phân biệt password hashing một chiều với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt, PBKDF2; thực hành salt, work factor, nâng cấp hash và bảo vệ luồng đăng nhập. Bài thuộc chương **Chính sách mật khẩu**, tập trung vào **quy tắc reset** và sự phối hợp giữa chính sách mật khẩu, xác thực lại, khôi phục tài khoản, hash mới và quản lý phiên.
+Within module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, the objective is storing and verifying passwords safely against offline guessing; distinguishing one-way password hashing from general-purpose encryption; comparing Argon2id, bcrypt, scrypt, and PBKDF2; practicing salts, work factors, hash upgrades, and login protection. This lesson belongs to the **Password Policy** chapter and focuses on **reset rules** and the coordination among password policies, reauthentication, account recovery, new hashing, and session management.
 
-## 1. Phân biệt reset, change, rehash và recovery
+## 1. Distinguishing reset, change, rehash, and recovery
 
-Các thuật ngữ thường được dùng lẫn nhau, nhưng quyền truy cập và tác động của chúng khác nhau.
+These terms are often conflated, yet their authorization requirements and credential effects differ.
 
-| Thao tác | Người dùng có cần biết mật khẩu hiện tại? | Bằng chứng cần có | Kết quả đối với credential |
+| Operation | Does the user need the current password? | Required evidence | Effect on credential |
 |---|---|---|---|
-| **Đổi mật khẩu** (*password change*) | Thường có, hoặc phải xác thực lại bằng phương pháp được phê duyệt | Phiên hợp lệ, recent reauthentication/MFA theo mức rủi ro | Hash mới từ mật khẩu mới với salt mới |
-| **Đặt lại mật khẩu** (*password reset*) | **Không nhất thiết** | Token hoặc quy trình khôi phục có quyền thay credential | Hash mới từ mật khẩu mới với salt mới |
-| **Bắt buộc reset** (*forced reset*) | Không nhất thiết biết mật khẩu cũ | Quyết định bảo mật của hệ thống, sau đó người dùng chứng minh quyền khôi phục | Credential cũ không còn đủ điều kiện đăng nhập theo chính sách |
-| **Rehash/nâng cấp hash** | Cần biết plaintext hợp lệ lúc verify hoặc lúc người dùng đặt mới | Xác minh password đúng; hoàn tất điều kiện cần theo policy | Hash mới của **cùng** mật khẩu, salt và/hoặc chi phí mới |
-| **Khôi phục MFA/email** | Không đồng nhất với reset password | Chính sách khôi phục yếu tố/kênh riêng | Có thể ảnh hưởng kênh truy cập, nhưng không tự là quyền đổi password |
+| **Password change** | Usually yes, or must reauthenticate via an approved method | Valid session, recent reauthentication/MFA per risk tier | New hash of the new password with a fresh salt |
+| **Password reset** | **Not necessarily** | Token or recovery flow authorized to replace the credential | New hash of the new password with a fresh salt |
+| **Forced reset** | Does not necessarily know old password | System security decision, followed by user proving recovery authority | Old credential no longer eligible for normal sign-in per policy |
+| **Rehash/hash upgrade** | Requires valid plaintext at verification or when user sets a new one | Valid password match; satisfy policy preconditions | New hash of the **same** password, with a fresh salt and/or updated cost |
+| **MFA/email recovery** | Not identical to password reset | Dedicated factor/channel recovery policy | Can affect access channels, but does not by itself grant password-change authority |
 
-**Rehash không đồng nghĩa reset.** Nếu một tài khoản còn bcrypt cost thấp, hệ thống có thể rehash sau đăng nhập đúng mà không bắt người dùng chọn mật khẩu khác, khi chưa có bằng chứng mật khẩu bị lộ. Nhưng nếu **mật khẩu gốc đã bị tiết lộ**, chỉ tăng cost và sinh salt mới cho cùng mật khẩu không giải quyết việc đối thủ có thể biết chính chuỗi mật khẩu đó.
+**Rehashing is not resetting.** If an account still holds low-cost bcrypt, the system can rehash after a valid login without forcing the user to pick a different password when there is no evidence of exposure. Conversely, if the **plaintext password itself was exposed**, raising cost and generating a fresh salt for that same password does not stop an adversary who already knows the string.
 
-## 2. Khi nào nên yêu cầu người dùng đặt lại mật khẩu?
+## 2. When should users be required to reset their password?
 
-Một chính sách hiện đại nên **ưu tiên reset dựa trên sự kiện và nguy cơ**, thay vì thay đổi định kỳ máy móc mà không có bằng chứng rủi ro. Các tổ chức có thể có nghĩa vụ đặc biệt theo ngành hoặc quy định; phải ghi rõ ngoại lệ và cơ sở áp dụng.
+Modern policies should **prioritize event- and risk-driven resets** rather than arbitrary scheduled rotation without evidence of risk. Organizations may carry specific industry or regulatory obligations; document those exceptions and their basis clearly.
 
-### Những tín hiệu có thể kích hoạt reset
+### Signals that can trigger a reset
 
-1. **Xác nhận mật khẩu hoặc plaintext credential đã bị tiết lộ:** cần thay bí mật thực sự, không chỉ thay salt.
-2. **Bằng chứng có căn cứ về chiếm quyền tài khoản** (*account takeover*): đăng nhập hoặc hành động trái phép, đổi kênh khôi phục bất thường hoặc phiên bị đánh cắp.
-3. **Sự cố password hash bị sao chép:** đánh giá thuật toán, salt, work factor, phạm vi và khả năng dò đoán ngoại tuyến để quyết định reset bắt buộc hoặc biện pháp tương ứng.
-4. **Phát hiện mật khẩu đang dùng nằm trong tập đã bị lộ:** có thể yêu cầu chọn mật khẩu mới theo chính sách đánh giá rủi ro, kể cả khi chưa có bằng chứng tài khoản đã bị chiếm.
-5. **Reset do người dùng yêu cầu:** quên mật khẩu, mất quyền truy cập hoặc muốn thay mật khẩu vì nghi ngờ lộ.
-6. **Tài khoản được tạo bằng mật khẩu tạm hợp lệ theo quy trình đặc thù:** yêu cầu đặt mật khẩu riêng ở lần sử dụng đầu tiên; không gửi plaintext mật khẩu tạm qua email một cách tùy tiện.
-7. **Quản trị viên kích hoạt biện pháp bảo vệ có kiểm soát:** áp dụng cho nhóm tài khoản trong một sự cố được phê duyệt, có audit và thông báo.
-8. **Phát hiện cơ chế lưu trữ lỗi thời:** nâng cấp hash hoặc reset tùy thực tế; riêng việc nâng tham số không luôn bắt buộc thay plaintext nếu không có nguy cơ mật khẩu đã lộ.
+1. **Confirmed exposure of the password or plaintext credential:** requires replacing the actual secret, not just swapping salts.
+2. **Credible evidence of account takeover**: unauthorized logins or actions, abnormal recovery channel changes, or stolen sessions.
+3. **Password hash database exposure:** evaluate algorithm, salt, work factor, scope, and offline-guessing exposure to decide on forced resets or proportionate action.
+4. **Active password detected in a breached dataset:** may require choosing a new password under a risk-assessed policy, even before takeover evidence appears.
+5. **User-requested reset:** forgotten password, lost access, or voluntary replacement due to suspected exposure.
+6. **Account provisioned with a valid temporary password under a special workflow:** require setting a personal password on first use; never carelessly email plaintext temporary passwords.
+7. **Controlled administrator protective action:** applied to scoped accounts during an approved incident, with auditing and notification.
+8. **Obsolete storage mechanism detected:** upgrade hash or reset depending on circumstances; parameter upgrades alone do not always require changing plaintext if exposure risk is absent.
 
-### Những lý do không nên tự động suy ra phải reset
+### Reasons that should not automatically mandate a reset
 
-- **Đã qua 30/60/90 ngày** mà không có tín hiệu rủi ro, nếu không bị một yêu cầu chuyên biệt ràng buộc.
-- **Người dùng đăng nhập từ thiết bị mới** nhưng đã hoàn tất xác thực mạnh và không có tín hiệu bất thường khác.
-- **Thư viện Argon2id/bcrypt được nâng cấp** nhưng vẫn có thể verify hash cũ và rehash sau xác thực hợp lệ.
-- **Một yêu cầu reset được gửi tới email người dùng**, vì chính request đó có thể do đối thủ tạo ra nhằm quấy rối.
-- **Có vài lần nhập mật khẩu sai**, vì có thể là gõ nhầm hoặc đối thủ cố tình khiến nạn nhân bị buộc đổi liên tục.
-- **Tài khoản chưa bật MFA**, khi biện pháp thích hợp hơn là hỗ trợ bật MFA hoặc áp dụng chính sách xác thực bổ sung.
+- **30/60/90 days elapsed** with no risk signal, unless bound by a specific requirement.
+- **User signs in from a new device** after completing strong authentication with no other anomalies.
+- **Argon2id/bcrypt library upgraded** when it can still verify legacy hashes and rehash after valid authentication.
+- **A reset request sent to the user's email**, because that request itself could have been triggered by an attacker for harassment.
+- **A few wrong password entries**, which may be typos or an attacker trying to force continuous resets on a victim.
+- **MFA not yet enabled**, where the appropriate measure is encouraging MFA enrollment or enforcing additional authentication policy.
 
-Không có quy tắc “mọi mật khẩu đều phải đổi định kỳ thì mới an toàn” cho mọi hoàn cảnh. Việc reset quá thường xuyên có thể dẫn tới chuỗi biến thể dễ dự đoán, làm gia tăng chi phí hỗ trợ và chặn người dùng hợp lệ.
+There is no universal "every password must rotate periodically to stay safe" rule. Overly frequent resets drive predictable patterns, inflate support costs, and lock out legitimate users.
 
-## 3. Ma trận quyết định theo sự kiện và mức chắc chắn
+## 3. Decision matrix by event and confidence level
 
-| Sự kiện | Mức thông tin đã biết | Quyết định gợi ý | Không nên khẳng định |
+| Event | Known certainty | Suggested decision | What not to claim |
 |---|---|---|---|
-| Mật khẩu **mới** bị chặn khi tạo do nằm trong tập mật khẩu đã lộ | Đầu vào vừa chọn thuộc tập rủi ro | Từ chối mật khẩu này tại form, đề nghị chọn khác | Tài khoản hiện tại chắc chắn bị xâm nhập |
-| Mật khẩu **hiện tại** được phát hiện trong tập giá trị đã lộ | Giá trị không còn phù hợp | Yêu cầu hoặc ưu tiên thay mật khẩu theo policy | Hệ thống của ta chắc chắn bị rò rỉ |
-| Có nhiều lần login thất bại | Có dấu hiệu thử đoán | Rate limit, phát hiện abuse, có thể step-up; chưa mặc định reset | Mật khẩu đã bị biết |
-| Có bằng chứng login trái phép | Khả năng chiếm quyền đáng tin | Force reset, thu hồi phiên, điều tra MFA/email | Mọi dữ liệu đã bị đọc nếu chưa xác minh |
-| Bị lộ bảng Argon2id/bcrypt/PBKDF2/scrypt hash | Có nguy cơ thử offline; độ lớn phụ thuộc tham số và mật khẩu | Phân tích nguy cơ và phạm vi, quyết định reset/rotation | Lộ hash đồng nghĩa lộ plaintext của tất cả người dùng |
-| Xác nhận plaintext mật khẩu có thể bị truy cập | Rủi ro trực tiếp với bí mật gốc | Force reset và ứng phó phiên/MFA theo mức độ | Chỉ tăng work factor đã khôi phục bí mật |
-| Chỉ cần tăng cost KDF từ chính sách cũ | Hash lưu trữ cần nâng cấp | Rehash khi verify đúng, hoặc reset có kiểm soát nếu không thể chuyển đổi | Mọi tài khoản phải chọn mật khẩu mới vì thuật toán được cập nhật |
-| Người dùng nhấn “quên mật khẩu” | Có một yêu cầu reset, chưa xác minh chủ tài khoản | Gửi thử thách theo quota tới kênh hợp lệ, chưa thay credential | Người gửi request là chủ tài khoản |
+| **New** password blocked at creation for appearing in breached set | Newly entered input belongs to risky set | Reject password on the form, suggest another | That the current account was definitely breached |
+| **Current** password discovered in breached dataset | Value is no longer suitable | Require or prioritize password change per policy | That our own system definitely leaked |
+| Repeated failed logins | Sign of guessing attempts | Rate limit, abuse detection, optional step-up; do not default to reset | That the password is already known |
+| Evidence of unauthorized login | Credible takeover likelihood | Force reset, revoke sessions, audit MFA/email changes | That all data was read unless verified |
+| Exposed Argon2id/bcrypt/PBKDF2/scrypt hash table | Offline cracking risk; severity depends on parameters and password strength | Analyze risk and scope, decide reset/rotation | That hash exposure equals plaintext exposure for all users |
+| Confirmed potential plaintext password access | Direct risk to underlying secret | Force reset and respond to sessions/MFA proportionally | That merely raising work factor repairs the secret |
+| Only KDF cost needs upgrading from old policy | Stored hash needs upgrade | Rehash on valid verify, or controlled reset if unconvertible | That every account must pick a new password because an algorithm updated |
+| User clicks "forgot password" | Reset requested, owner not yet verified | Send rate-limited challenge to registered channel; do not alter credential | That the requester owns the account |
 
-**Một quyết định force reset phải có bằng chứng hoặc điều kiện chính sách đủ rõ**, có người/cơ chế chịu trách nhiệm và đường khiếu nại. Không nên để client tự gắn cờ “nguy cơ cao” rồi ép người khác reset hoặc gửi email vô hạn.
+**A forced reset decision must rest on clear evidence or policy conditions**, with an accountable owner/mechanism and an appeal path. Never let a client self-flag "high risk" to force others into resets or trigger unbounded emails.
 
-## 4. Các trạng thái chính sách cần được quản lý
+## 4. Policy states that must be managed
 
-Thay vì dùng duy nhất boolean `must_change_password` trong giao diện, hệ thống nên mô tả trạng thái đủ để các dịch vụ hiểu **quyền và điều kiện đang có hiệu lực**.
+Rather than relying on a single UI boolean `must_change_password`, systems should model state clearly enough for all services to enforce **active permissions and conditions**.
 
 ~~~text
 account_security:
@@ -89,86 +89,86 @@ password_reset_challenge:
   challenge_version
 ~~~
 
-Các trường này là **mô hình dữ liệu minh họa**, không phải DDL bắt buộc. `password_action_reason_code` nên là mã nội bộ có kiểm soát, không lưu plaintext mật khẩu hoặc chi tiết điều tra không cần thiết. `credential_version` là phiên bản bản ghi để xử lý cạnh tranh; nó **khác** phiên bản thuật toán password KDF và phiên bản chính sách.
+These fields form an **illustrative data model**, not mandatory DDL. `password_action_reason_code` should be a controlled internal code without storing plaintext passwords or unnecessary investigative details. `credential_version` is a record version for concurrency handling; it is **distinct** from password KDF algorithm versions and policy versions.
 
-### Vòng đời một yêu cầu reset bắt buộc
+### Lifecycle of a forced reset
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> NORMAL: Credential hợp lệ theo policy
-    NORMAL --> ROTATION_REQUIRED: Sự kiện rủi ro hoặc quy tắc hợp lệ
-    ROTATION_REQUIRED --> RECOVERY_PENDING: Khởi tạo thử thách
-    RECOVERY_PENDING --> ROTATION_REQUIRED: Token hết hạn / sai / bị hủy
-    RECOVERY_PENDING --> NEW_CREDENTIAL_COMMITTED: Xác thực quyền + commit mật khẩu mới
-    NEW_CREDENTIAL_COMMITTED --> SESSION_RECONCILIATION: Áp dụng thu hồi / xác thực lại
-    SESSION_RECONCILIATION --> NORMAL: Đã hoàn tất chính sách
+    [*] --> NORMAL: Credential valid per policy
+    NORMAL --> ROTATION_REQUIRED: Risk event or valid rule
+    ROTATION_REQUIRED --> RECOVERY_PENDING: Issue challenge
+    RECOVERY_PENDING --> ROTATION_REQUIRED: Token expired / invalid / revoked
+    RECOVERY_PENDING --> NEW_CREDENTIAL_COMMITTED: Authority verified + new password committed
+    NEW_CREDENTIAL_COMMITTED --> SESSION_RECONCILIATION: Apply revocation / re-auth
+    SESSION_RECONCILIATION --> NORMAL: Policy satisfied
 ~~~
 
-**Không nên xóa trạng thái force reset chỉ vì email thông báo được gửi.** Trạng thái phải được giải quyết khi hệ thống có bằng chứng rằng **credential mới đã commit** và các điều kiện khác của chính sách đã thực sự được thực thi.
+**Never clear forced-reset state simply because a notification email was sent.** State must resolve only once the system has proof that the **new credential committed** and remaining policy conditions actually executed.
 
-### Phân quyền khi đang ở trạng thái phải reset
+### Authorization while reset is required
 
-Tùy nguy cơ, ứng dụng có thể:
+Depending on risk, an application may:
 
-- Từ chối mọi đăng nhập bằng mật khẩu cũ và chỉ cung cấp đường khôi phục.
-- Cho phép một **phiên giới hạn** chỉ để hoàn tất reset nếu đã chứng minh quyền phù hợp, không truy cập API nghiệp vụ.
-- Yêu cầu step-up/recovery bổ sung đối với tài khoản quyền cao.
-- Thu hồi các phiên/tokens cũ theo chính sách; không cấp quyền đầy đủ chỉ nhờ một cờ client cho biết đã đổi mật khẩu.
+- Reject all logins using the old password and permit only the recovery path.
+- Grant a **restricted session** strictly to complete the reset after appropriate proof, blocking business APIs.
+- Require additional step-up/recovery for high-privilege accounts.
+- Revoke old sessions/tokens per policy; never grant full access from a client flag claiming the password changed.
 
-Điểm chung là **server phải thực thi trạng thái**, không dựa vào frontend tự chuyển hướng người dùng sang màn hình đổi mật khẩu.
+The common invariant is **server-side state enforcement**, never relying on the frontend to redirect users to a password-change screen.
 
-## 5. Đường tự phục vụ khi người dùng quên mật khẩu
+## 5. Self-service flow when a user forgets their password
 
-Một luồng self-service reset điển hình:
+A typical self-service reset flow:
 
-1. Người dùng gửi định danh tài khoản qua HTTPS.
-2. Server kiểm tra rate limit, dữ liệu đầu vào và quyền phát hành thử thách.
-3. Server trả **thông báo trung tính**, không xác nhận định danh có tài khoản hay không.
-4. Nếu tài khoản hợp lệ, server tạo token CSPRNG đủ entropy, lưu digest/HMAC và TTL, gửi tới **kênh đã đăng ký theo policy**.
-5. Người dùng mở link; GET không tự consume token, đổi mật khẩu hoặc cấp phiên đầy đủ.
-6. Người dùng nhập mật khẩu mới trong trang chính thức; server kiểm tra token, chính sách mật khẩu và giới hạn tài nguyên.
-7. Server tạo password hash mới với salt mới bằng KDF được phê duyệt.
-8. Trong transaction ngắn, server **kiểm tra lại** token chưa hết hạn/chưa dùng/chưa bị thu hồi, consume token và thay credential nguyên tử.
-9. Server thu hồi/điều chỉnh phiên, đánh dấu giải quyết force reset khi thích hợp, ghi audit và gửi thông báo an toàn.
+1. User submits account identifier over HTTPS.
+2. Server checks rate limits, input validity, and challenge-issuance eligibility.
+3. Server returns a **neutral message**, without confirming whether the identifier has an account.
+4. If eligible, server generates a high-entropy CSPRNG token, stores its digest/HMAC and TTL, and delivers it to the **policy-approved registered channel**.
+5. User opens the link; GET must not consume the token, change the password, or grant a full session.
+6. User submits the new password on the official page; server validates token, password policy, and resource bounds.
+7. Server computes the new password hash with a fresh salt using the approved KDF.
+8. Inside a short transaction, server **rechecks** that the token is unexpired/unused/unrevoked, consumes the token, and replaces the credential atomically.
+9. Server revokes/adjusts sessions, resolves forced-reset state if appropriate, writes audit logs, and sends a safe notice.
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant API as Reset API
     participant DB as Account/Challenge store
-    participant MAIL as Kênh đã đăng ký
+    participant MAIL as Registered channel
     participant KDF as Password KDF
     participant S as Session service
 
-    U->>API: Yêu cầu reset qua TLS
-    API->>API: Rate limit + phản hồi không liệt kê tài khoản
-    API->>DB: Tạo challenge có purpose/TTL/single-use
-    API->>MAIL: Xếp hàng thông báo theo quota
-    API-->>U: Nếu đủ điều kiện sẽ nhận hướng dẫn
-    U->>API: GET trang reset (không consume)
-    API-->>U: Form chọn mật khẩu mới
-    U->>API: POST token + password mới
-    API->>DB: Kiểm tra token còn hạn và scope
-    API->>API: Kiểm tra mật khẩu mới và giới hạn chi phí
-    API->>KDF: Hash password mới với salt CSPRNG mới
+    U->>API: Request reset over TLS
+    API->>API: Rate limit + non-enumerating response
+    API->>DB: Create challenge with purpose/TTL/single-use
+    API->>MAIL: Queue rate-limited notification
+    API-->>U: If eligible, instructions will arrive
+    U->>API: GET reset page (non-consuming)
+    API-->>U: New password form
+    U->>API: POST token + new password
+    API->>DB: Check token validity and scope
+    API->>API: Check new password policy and cost bounds
+    API->>KDF: Hash new password with fresh CSPRNG salt
     KDF-->>API: Encoded password hash
     API->>DB: Transaction: recheck token + consume + replace credential
     DB-->>API: Commit / conflict / expired
-    alt Commit thành công
-        API->>S: Áp dụng revocation / credential epoch
-        API-->>U: Reset thành công theo policy
-    else Không hợp lệ hoặc xung đột
-        API-->>U: Hướng dẫn khôi phục an toàn
+    alt Commit succeeded
+        API->>S: Apply revocation / credential epoch
+        API-->>U: Reset successful per policy
+    else Invalid or conflict
+        API-->>U: Safe recovery guidance
     end
 ~~~
 
-**Reset token là quyền đặt một mật khẩu mới, không phải mật khẩu hoặc access token đăng nhập.** Nó không tự cho phép đổi email, vô hiệu MFA, xuất dữ liệu hoặc gọi API với quyền của tài khoản.
+**A reset token is authorization to set a new password—not a password or a login access token.** It does not by itself authorize changing email, disabling MFA, exporting data, or calling account APIs.
 
-## 6. Thời hạn và việc sử dụng reset token
+## 6. Lifetime and usage of reset tokens
 
-Thử thách khôi phục phải có **thời hạn đủ ngắn theo mô hình đe dọa nhưng vẫn phù hợp khả năng giao email và trải nghiệm người dùng**. Không có một TTL cố định phù hợp tất cả sản phẩm.
+Recovery challenges must have a **lifetime short enough for the threat model yet practical for email delivery and user experience**. No single TTL fits every product.
 
-Một quy tắc rõ ràng:
+An explicit validity rule:
 
 \[
 \operatorname{usable}=(t_{\mathrm{server}} < t_{\mathrm{expires}})
@@ -177,101 +177,101 @@ Một quy tắc rõ ràng:
 \land \operatorname{purposeValid}.
 \]
 
-Tại thời điểm `serverNow == expiresAt`, token **đã hết hạn** nếu chính sách xác định so sánh `now < expiresAt`. Đồng hồ và thời gian hết hạn do **server có thẩm quyền** kiểm soát, không tin thời gian browser hoặc giá trị `expires_at` do client gửi.
+At `serverNow == expiresAt`, the token is **already expired** when policy compares `now < expiresAt`. Clocks and expiration timestamps must be controlled by an **authoritative server**—never trust browser clocks or client-sent `expires_at` values.
 
-Ví dụ minh họa, **không phải thời hạn chuẩn bắt buộc**:
+Illustrative example, **not a mandatory standard lifetime**:
 
 ~~~text
 issued_at  = 2026-11-29T10:00:00Z
 expires_at = 2026-11-29T10:20:00Z
 
-10:19:59Z -> có thể còn hiệu lực nếu chưa bị dùng/thu hồi
-10:20:00Z -> hết hạn
-10:20:01Z -> hết hạn
+10:19:59Z -> potentially valid if unconsumed/unrevoked
+10:20:00Z -> expired
+10:20:01Z -> expired
 ~~~
 
-### Token nên được quản lý như thế nào?
+### How should tokens be managed?
 
-- **Ngẫu nhiên mạnh:** CSPRNG, ví dụ 32 byte ngẫu nhiên mã hóa URL-safe, không tạo từ timestamp/email/account ID.
-- **Đúng scope:** gắn với `account_id`, `purpose=password-reset`, policy/recovery case tương ứng.
-- **Chỉ dùng một lần:** sau khi commit đặt password thành công thì không thể dùng lại, dù TTL chưa hết.
-- **Thu hồi:** khi phát link mới theo chiến lược chỉ một token đang hoạt động, sau reset thành công hoặc khi có sự kiện bảo mật quan trọng.
-- **Không lưu token thô trong database:** ưu tiên digest/HMAC của token ngẫu nhiên đủ entropy; bảo vệ log, URL, analytics, email và backup.
-- **Giới hạn thử đoán:** mã OTP ngắn phải có số lần thử tối đa rất chặt; ngay cả token dài vẫn cần rate limit chống DoS.
-- **Kiểm tra cuối:** xác nhận TTL và trạng thái token **lúc commit**, không chỉ khi mở GET hoặc trước khi chạy KDF.
+- **Strong randomness:** CSPRNG, e.g. 32 random bytes URL-safe encoded, never derived from timestamps/email/account ID.
+- **Tight scope:** bound to `account_id`, `purpose=password-reset`, and corresponding policy/recovery case.
+- **Single-use:** once a password-setting commit succeeds, the token cannot be reused even before TTL expires.
+- **Revocation:** when issuing a new link under a single-active-token strategy, after successful reset, or upon major security events.
+- **Never store raw tokens in the database:** prefer a digest/HMAC of a high-entropy random token; protect logs, URLs, analytics, emails, and backups.
+- **Guessing bounds:** short OTPs need strict max attempts; even long tokens need rate limits against DoS.
+- **Final check:** verify TTL and token state **at commit time**, not just on GET or before running the KDF.
 
-Đối với token ngẫu nhiên đủ entropy, một digest như `SHA256(rawToken)` có thể phù hợp để tra cứu, với quyền truy cập và quy tắc bảo vệ thích hợp. **Điều này không có nghĩa SHA-256 trực tiếp phù hợp để lưu mật khẩu do con người chọn.** Mật khẩu có entropy thấp, cần password KDF chậm và salt riêng.
+For high-entropy random tokens, a digest such as `SHA256(rawToken)` can suit lookups alongside proper access controls and protections. **That does not mean direct SHA-256 is suitable for storing human-chosen passwords.** Passwords have low entropy and require a slow password KDF with unique salts.
 
-### Xử lý gửi lại token
+### Handling token resends
 
-Một cách làm rõ ràng là phát **token mới**, timestamp/TTL mới và **thu hồi token cũ** nếu chính sách cho một thử thách active. Nếu cho phép nhiều token chưa dùng cùng tồn tại, từng token phải giữ TTL riêng và tất cả token khác phải được vô hiệu sau một lần reset thành công.
+A clean approach issues a **new token**, fresh timestamp/TTL, and **revokes the old token** if policy allows one active challenge. If multiple unused tokens may coexist, each keeps its own TTL and all remaining tokens are invalidated once a reset succeeds.
 
-**Không gia hạn cùng một token cũ vô hạn** bằng cách cộng TTL mỗi lần nhấn “gửi lại”. Đặt quota theo mục tiêu email, nguồn và toàn dịch vụ để không biến reset thành công cụ spam.
+**Never extend the same old token endlessly** by adding TTL on every "resend" click. Enforce quotas per destination email, source, and global service so reset never becomes a spam vector.
 
-## 7. Quy tắc đối với mật khẩu mới
+## 7. Rules for the new password
 
-Sau khi quyền đặt lại đã được xác minh, hệ thống phải quyết định **mật khẩu mới có được chấp nhận hay không**. Chính sách cần dễ hiểu và hướng đến khả năng chống đoán.
+Once reset authority is verified, the system must decide **whether the proposed new password is acceptable**. Policy should be understandable and focused on resisting guessing.
 
-### Những yêu cầu nên ưu tiên
+### Requirements to prioritize
 
-1. **Độ dài tối thiểu hợp lý** theo loại tài khoản và khả năng hỗ trợ mật khẩu dài/passphrase của ứng dụng.
-2. **Hỗ trợ mật khẩu dài** và trình quản lý mật khẩu; giới hạn byte đầu vào được đặt vì nhu cầu tài nguyên/thuật toán, không phải để ép mật khẩu ngắn.
-3. **Từ chối mật khẩu nằm trong tập đã bị lộ hoặc quá phổ biến**, dùng nguồn kiểm tra an toàn và không gửi plaintext ra ngoài tùy tiện.
-4. **Tránh mật khẩu cũ đã được xác định không an toàn**, đặc biệt nếu reset do sự cố lộ credential.
-5. **Không cưỡng bức các quy tắc thành phần quá máy móc** như phải có đúng một chữ hoa, một số và một ký tự đặc biệt nếu chúng tạo các biến thể dễ đoán.
-6. **Quy tắc Unicode/encoding nhất quán**, không tự động trim hoặc biến đổi ký tự ngoài chính sách đã công bố.
-7. **Chính sách lưu trữ an toàn:** lưu duy nhất password hash tự mô tả với salt và cost; không lưu plaintext hoặc bản mã giải mã được.
+1. **Reasonable minimum length** matching account class and the app's ability to handle long passwords/passphrases.
+2. **Support for long passwords** and password managers; input byte limits exist for resource/algorithm constraints, not to force short passwords.
+3. **Reject passwords in breached or overly common datasets**, using safe lookup mechanisms without carelessly leaking plaintext externally.
+4. **Avoid reusing old secrets confirmed unsafe**, especially when resetting after credential exposure.
+5. **Do not enforce rigid composition rules** like requiring exactly one uppercase letter, digit, and special character if they encourage predictable patterns.
+6. **Consistent Unicode/encoding rules**, without implicitly trimming or mutating characters outside documented policy.
+7. **Safe storage policy:** store solely a self-describing password hash with salt and cost; never plaintext or decryptable ciphertext.
 
-### Không áp đặt quy tắc một cách mâu thuẫn
+### Avoid self-contradictory rules
 
-| Chính sách | Vấn đề có thể phát sinh | Cách tiếp cận hợp lý |
+| Policy | Potential problem | Sensible approach |
 |---|---|---|
-| “Bắt đổi mỗi 30 ngày” | Khuyến khích biến thể tuần tự và tăng support | Chỉ áp dụng khi có yêu cầu rõ; ưu tiên reset theo nguy cơ |
-| “Mật khẩu phải có 1 ký tự đặc biệt” | Có thể không tăng nhiều độ khó thực tế | Ưu tiên độ dài, tính duy nhất và danh sách bị lộ |
-| “Không được dán mật khẩu” | Làm khó trình quản lý mật khẩu | Cho phép paste/autofill ở các giao diện hợp lệ |
-| “Giới hạn 12 ký tự” | Cản trở passphrase dài và mật khẩu tạo ngẫu nhiên | Hỗ trợ độ dài thích hợp và giới hạn byte hợp lý |
-| “Hash mới khác hash cũ nên password chắc chắn đã đổi” | Salt mới tự làm hai hash khác nhau | Kiểm tra plaintext tương ứng theo policy trong ngữ cảnh bảo vệ |
-| “Dùng bcrypt 72 ký tự là đủ” | Nhiều triển khai bcrypt chỉ xử lý **72 byte**, không phải ký tự | Xác định đúng byte/encoding và tránh cắt ngầm |
-| “Từ chối mọi ký tự Unicode vì dễ quản lý” | Làm hạn chế khả năng đặt mật khẩu | Xử lý UTF-8/normalization có chủ đích, tương thích verify |
+| "Force changes every 30 days" | Encourages sequential variants and raises support load | Apply only under clear requirements; prioritize risk-based resets |
+| "Password must have 1 special character" | May add little real guessing resistance | Prioritize length, uniqueness, and breached lists |
+| "Disable password pasting" | Hinders password managers | Allow paste/autofill on legitimate forms |
+| "Max 12 characters" | Blocks long passphrases and random generated passwords | Support generous length with sensible byte caps |
+| "New hash differs from old hash so password changed" | Fresh salt alone makes two hashes differ | Verify candidate plaintext against policy in a protected context |
+| "72 characters of bcrypt is plenty" | Many bcrypt implementations process only **72 bytes**, not characters | Measure bytes/encoding properly and avoid silent truncation |
+| "Reject all Unicode for simplicity" | Restricts user password choices | Handle UTF-8/normalization deliberately and consistently with verification |
 
-### Cách kiểm tra việc dùng lại mật khẩu
+### How to check for password reuse
 
-Không thể so sánh chuỗi hash cũ và mới để kết luận plaintext khác nhau vì **salt khác sẽ tạo hash khác**. Nếu cần từ chối đúng mật khẩu hiện tại:
+You cannot compare old and new hash strings to infer distinct plaintexts because **different salts produce different hashes**. If rejecting the exact current password is required:
 
 ~~~text
 if passwordVerifier.verify(currentStoredHash, candidateNewPassword):
-    reject("Hãy chọn mật khẩu khác mật khẩu hiện tại")
+    reject("Please choose a password different from your current password")
 else:
     createNewPasswordHash(candidateNewPassword, freshSalt, currentPolicy)
 ~~~
 
-Việc verify này tốn thêm một phép KDF và cần nằm trong giới hạn tài nguyên. Nếu luật cấm dùng lại nhiều mật khẩu cũ, có thể đánh giá lịch sử **password hash có salt riêng** theo một policy có giới hạn; không lưu lịch sử plaintext hay hash nhanh không salt. Với tài khoản có mật khẩu đã lộ, kiểm soát không dùng lại bí mật đã bị xâm phạm quan trọng hơn việc tạo hash mới cho **chính bí mật đó**.
+This verification costs one extra KDF run and must stay within resource limits. When forbidding reuse across multiple prior passwords, evaluate a bounded history of **individually salted password hashes** per policy; never store plaintext history or fast unsalted hashes. For accounts with exposed passwords, preventing reuse of the compromised secret matters far more than merely re-salting **that same secret**.
 
-## 8. Reset mật khẩu không được làm yếu MFA
+## 8. Password reset must not weaken MFA
 
-Tài khoản có MFA cần một chính sách recovery tương xứng. Nếu đường login yêu cầu mật khẩu + MFA nhưng một link reset email có thể **đồng thời xóa mọi yếu tố MFA**, thì đường khôi phục trở thành lối đi vòng.
+MFA-enabled accounts require proportionate recovery policy. If login demands password + MFA while an email reset link **automatically wipes all MFA factors**, recovery becomes an easy bypass.
 
-Quy tắc nên tách các quyền:
+Separate permissions clearly:
 
-| Quyền | Có thể được cấp bằng điều kiện gì? | Không nên cho phép |
+| Permission | Conditions required to grant | What must not be allowed |
 |---|---|---|
-| Đặt mật khẩu mới | Token/reset flow đã xác minh đúng account/purpose và chính sách | Tự hủy MFA hoặc cấp full session khi chưa đủ yếu tố |
-| Đăng ký lại MFA | Recovery MFA riêng với bằng chứng phù hợp, có thể step-up | Dựa chỉ vào biết ngày sinh hoặc caller ID |
-| Đổi email khôi phục | Xác thực lại hoặc quy trình mất kênh cũ có assurance phù hợp | Chứng minh quyền tài khoản cũ bằng OTP gửi tới **email mới** vừa khai báo |
-| Cấp phiên đầy đủ | Các yếu tố bắt buộc và account state đều hợp lệ | Token reset được dùng như access token hoặc MFA bypass |
-| Thu hồi phiên | Quyền hệ thống đã kiểm tra và được audit | Client có thể thu hồi/khóa tài khoản khác tùy tiện |
+| Set new password | Token/reset flow verified for right account/purpose and policy | Auto-disabling MFA or issuing a full session without required factors |
+| Re-enroll MFA | Dedicated MFA recovery with adequate proof, potentially step-up | Relying solely on birth date or caller ID |
+| Change recovery email | Reauthentication or high-assurance lost-channel recovery | Proving old account ownership via an OTP sent to the **newly entered email** |
+| Issue full session | All required factors and account state valid | Using a reset token as an access token or MFA bypass |
+| Revoke sessions | Verified and audited system authority | Allowing arbitrary clients to revoke/lock other accounts |
 
-### Với người dùng mất cả email và MFA
+### When users lose both email and MFA
 
-Không nên hứa rằng support có thể “khôi phục ngay” dựa trên thông tin cá nhân công khai. Một phương án an toàn có thể dùng recovery code phát từ trước, passkey/thiết bị dự phòng hoặc thẩm định tăng cường và phê duyệt độc lập cho tài khoản quyền cao.
+Never promise support can "immediately recover" based on public personal information. Safe options include pre-issued recovery codes, backup passkeys/devices, or enhanced verification with independent approval for high-privilege accounts.
 
-Khi tất cả bằng chứng đều mất, đôi khi **không thể xác minh đủ chắc chắn để cấp lại quyền**. Chính sách phải giải thích cách khiếu nại/hỗ trợ và giới hạn của việc khôi phục, thay vì tạo một đường override bí mật khiến MFA chỉ có tác dụng trên màn hình đăng nhập.
+When all evidence is lost, sometimes **ownership cannot be proved reliably enough to restore access**. Policies should explain escalation/support procedures and recovery limits rather than creating a secret override that reduces MFA to login-screen decoration.
 
-## 9. Force reset phải được thực thi ở server và mọi đường đăng nhập
+## 9. Forced resets must be enforced on the server across all login paths
 
-Một cờ yêu cầu reset ở database không tự bảo vệ tài khoản nếu API vẫn phát hành access token hoặc tiếp tục chấp nhận phiên cũ.
+A reset-required flag in the database does not protect an account if an API still mints access tokens or keeps accepting old sessions.
 
-### Mô hình chính sách cho trạng thái reset
+### Policy model for reset state
 
 ~~~text
 PasswordAction = {
@@ -282,60 +282,60 @@ PasswordAction = {
 }
 ~~~
 
-- `CHANGE_RECOMMENDED`: có thông điệp và đường đổi mật khẩu, có thể chưa chặn mọi quyền tùy mức rủi ro.
-- `RESET_REQUIRED`: đường xác thực phải áp dụng hạn chế đã định trước khi cấp phiên/cho tiếp tục sử dụng.
-- `ACCOUNT_RECOVERY_REVIEW`: sự kiện nguy cơ cao có thể cần kiểm tra thêm, thay vì tự gửi một link reset đủ mở tài khoản.
+- `CHANGE_RECOMMENDED`: displays guidance and a change path without necessarily blocking access, depending on risk.
+- `RESET_REQUIRED`: authentication paths must enforce defined restrictions before issuing full sessions or continuing access.
+- `ACCOUNT_RECOVERY_REVIEW`: high-risk events requiring deeper review rather than automatically emailing a reset link sufficient to reopen the account.
 
-### Các điểm kiểm tra bắt buộc
+### Mandatory enforcement points
 
-1. **Login qua web/mobile/legacy API:** cùng tôn trọng trạng thái reset và MFA, không có endpoint cũ cấp token chỉ bằng password.
-2. **Refresh token/session renewal:** không gia hạn quyền cũ sau khi policy yêu cầu revocation.
-3. **API nghiệp vụ:** nếu mô hình yêu cầu từ chối phiên cũ, phải kiểm tra security epoch, session status hoặc cơ chế thu hồi tương đương.
-4. **Recovery endpoint:** không cho token quá hạn/đã dùng giải quyết trạng thái reset.
-5. **Đổi/đặt lại password:** chỉ chuyển trạng thái sang hoàn tất sau commit thành công và các điều kiện chính sách đã được xử lý.
-6. **Admin override:** phải có phân quyền, lý do, phê duyệt khi cần và audit, không cho tùy ý xóa flag reset.
+1. **Web/mobile/legacy API logins:** uniformly honor reset state and MFA, with no legacy endpoint minting tokens from passwords alone.
+2. **Refresh tokens/session renewals:** do not extend old grants once policy mandates revocation.
+3. **Business APIs:** if policy invalidates old sessions, check security epoch, session status, or equivalent revocation controls.
+4. **Recovery endpoints:** prevent expired/used tokens from clearing reset state.
+5. **Password change/reset:** transition state to resolved only after commit succeeds and policy conditions are fulfilled.
+6. **Admin overrides:** require RBAC authorization, rationale, approvals where warranted, and auditing—never arbitrary clearing of reset flags.
 
-Không đơn thuần tin `mustReset=false` do client truyền. **Quyết định quyền được thực thi ở server** dựa trên bản ghi hiện hành và phiên bản bảo mật.
+Never trust `mustReset=false` sent by a client. **Authorization decisions execute on the server** using authoritative current records and security versions.
 
-## 10. Password hashing khi reset: salt mới và work factor hiện hành
+## 10. Password hashing on reset: fresh salt and current work factor
 
-**Reset đúng luôn tạo password hash mới từ mật khẩu mới do người dùng cung cấp**, trừ trường hợp luồng đã được thiết kế đặc thù không dùng password nữa.
+**A proper reset always computes a fresh password hash from the new user-supplied password**, unless a specialized passwordless flow is intentionally used.
 
 ~~~text
-Trước reset:
+Before reset:
   stored = Argon2id(oldPassword, oldSalt, oldParameters)
 
-Sau reset hợp lệ:
+After valid reset:
   newSalt = CSPRNG(...)
   stored = Argon2id(newPassword, newSalt, approvedCurrentParameters)
 ~~~
 
-Những dòng này chỉ minh họa logic. Thực tế nên dùng API `hash` cấp cao tạo salt mới tự động và lưu chuỗi hash tự mô tả, thay vì tự ghép digest/salt hoặc viết SHA-256 trực tiếp.
+These lines illustrate logic only. In practice, invoke a high-level `hash` API that auto-generates a fresh salt and outputs a self-describing hash string rather than manually concatenating digests/salts or writing direct SHA-256.
 
-| Thuật toán | Yêu cầu khi reset | Cần tránh |
+| Algorithm | Requirement on reset | Pitfalls to avoid |
 |---|---|---|
-| **Argon2id** | Salt mới, m/t/p đã benchmark và kiểm soát RAM/CPU | Cho client chọn tham số hoặc nhận cost cực lớn không giới hạn |
-| **bcrypt** | Salt 128 bit mới do thư viện sinh, cost policy hiện hành | Bỏ qua giới hạn xử lý **72 byte** của nhiều triển khai |
-| **scrypt** | Salt ngẫu nhiên mới, N/r/p và độ dài đầu ra được phê duyệt | Cạn bộ nhớ khi nhiều request reset song song |
-| **PBKDF2-HMAC** | Salt ngẫu nhiên mới, PRF/iterations/dkLen phiên bản hóa | Dùng iterations cũ quá thấp hoặc SHA-256 trực tiếp |
-| **MD5/SHA-1/SHA-256 trực tiếp** | **Không dùng làm password hash mới** | Tưởng rằng có MFA hoặc reset token mạnh là đủ chống offline cracking |
+| **Argon2id** | Fresh salt, benchmarked m/t/p, bounded RAM/CPU | Letting clients supply parameters or accepting unbounded huge costs |
+| **bcrypt** | Fresh 128-bit library-generated salt, current policy cost | Ignoring the **72-byte** input cap in many implementations |
+| **scrypt** | Fresh random salt, approved N/r/p and output length | Memory exhaustion under parallel resets |
+| **PBKDF2-HMAC** | Fresh random salt, versioned PRF/iterations/dkLen | Low legacy iteration counts or direct SHA-256 |
+| **Direct MD5/SHA-1/SHA-256** | **Never use for new password hashes** | Assuming MFA or strong reset tokens make offline cracking irrelevant |
 
-**Tăng cost và đổi salt không bảo đảm bảo vệ mật khẩu cũ đã bị lộ.** Nếu kẻ tấn công đã biết `oldPassword`, reset phải yêu cầu một **plaintext secret mới**, không chỉ rehash lại chuỗi cũ. Một bản sao hash trước đó đã bị lấy cắp cũng không biến mất khi tổ chức cập nhật database hiện tại.
+**Raising cost and changing salt do not protect an already-exposed old password.** If an attacker knows `oldPassword`, resetting must require a **new plaintext secret**, not just rehashing the old one. Stolen older hash dumps also remain exposed even after the live database updates.
 
-### Tham số và khả năng chịu tải
+### Parameters and load resilience
 
-Một đợt force reset diện rộng có thể đồng thời tạo nhiều phép KDF đắt đỏ. Nếu dùng Argon2id memory-hard, cần giới hạn số tác vụ đang chạy, hàng đợi hữu hạn và benchmark theo loại máy. **Không tự giảm work factor chỉ vì hệ thống đang bị quá tải**; điều đó có thể khiến những tài khoản vừa reset lại có hash yếu.
+Mass forced resets can generate bursts of expensive KDF calls simultaneously. With memory-hard Argon2id, bound concurrent executions, cap queues, and benchmark on target hardware. **Never lower work factors just because load spikes**; doing so leaves newly reset accounts with weak hashes.
 
-## 11. Giao dịch nguyên tử và chống race condition
+## 11. Atomic transactions and race-condition defense
 
-Một token reset có thể được gửi đồng thời bởi hai tab, hoặc người dùng đổi mật khẩu ở thiết bị A trong khi request reset ở thiết bị B đang tạo hash. Nếu ứng dụng chỉ kiểm tra trạng thái bằng `SELECT` rồi ghi không điều kiện, có thể xảy ra:
+A reset token may be submitted simultaneously from two browser tabs, or a user might change their password on device A while a reset request on device B is mid-hash. Checking state with `SELECT` followed by an unconditional write risks:
 
-- **Replay:** một token dùng nhiều lần để đặt các mật khẩu khác nhau.
-- **Overwrite:** một reset cũ ghi đè mật khẩu vừa thay đổi qua luồng an toàn khác.
-- **Thông báo sai:** người dùng nhận “reset thành công” dù credential chưa commit.
-- **Mất đồng bộ phiên:** password đã thay nhưng session revocation hoặc reset-required state chưa được áp dụng.
+- **Replay:** reusing one token to set multiple passwords.
+- **Overwrite:** a stale reset overwriting a newer password set through another secure flow.
+- **False confirmation:** telling the user "reset succeeded" when the credential failed to commit.
+- **Session desync:** password updated while session revocation or forced-reset resolution did not apply.
 
-### Một cách phối hợp bằng phiên bản credential và token
+### Coordinating via credential versions and tokens
 
 ~~~text
 function completePasswordReset(rawToken, newPassword, request):
@@ -354,10 +354,10 @@ function completePasswordReset(rawToken, newPassword, request):
         replacementHash = passwordHasher.hash(
             encodeByCurrentPasswordPolicy(newPassword),
             approvedCurrentPolicy
-        )  # Salt mới.
+        )  # Fresh salt.
 
     begin short transaction
-        # Recheck trong commit: quyền có thể hết hạn khi KDF đang chạy.
+        # Recheck at commit: grant might expire while KDF ran.
         claimed = consumeChallengeIf(
             challenge.id,
             purpose = "password-reset",
@@ -384,15 +384,15 @@ function completePasswordReset(rawToken, newPassword, request):
     return safeResetSuccessResponse()
 ~~~
 
-Đây là **mã giả**, không phải API có thể sao chép vào production. Nếu bất kỳ cập nhật bắt buộc nào thất bại, transaction phải **rollback cả việc consume token và thay password hash**. Với những hệ thống tách database credential và session store, cần thiết kế rõ **thời điểm quyền cũ hết hiệu lực** và kiểm soát tính nhất quán giữa các dịch vụ.
+This is **pseudocode**, not copy-paste production API code. If any required update fails, the transaction must **roll back both token consumption and the password hash change**. When credential DBs and session stores are separated, explicitly define **when old access stops working** and maintain cross-service consistency.
 
-**Không chạy Argon2id/scrypt/bcrypt/PBKDF2 trong transaction đang khóa dòng credential lâu**. Tính hash trước, sau đó dùng transaction ngắn có điều kiện cuối và chống xung đột. Nếu policy yêu cầu phát hiện việc credential đã đổi trong lúc xử lý, thêm điều kiện theo `credential_version` hoặc **reset/security epoch được ràng buộc lúc phát hành token**; mọi trường hợp thay credential cạnh tranh phải vô hiệu thử thách cũ theo quy tắc.
+**Never run Argon2id/scrypt/bcrypt/PBKDF2 inside long-locked credential row transactions.** Compute the hash first, then execute a brief conditional transaction with conflict checks. When policy requires catching credential modifications during processing, condition on `credential_version` or a **reset/security epoch bound at token issuance** so competing changes invalidate older challenges per rules.
 
-### Ví dụ SQL có điều kiện
+### Conditional SQL example
 
 ~~~sql
--- Minh họa việc tăng credential_version sau khi quyền reset
--- đã được claim hợp lệ trong cùng transaction.
+-- Illustrates incrementing credential_version after reset authority
+-- is validly claimed within the same transaction.
 UPDATE account_credential
 SET password_hash = :new_encoded_hash,
     credential_version = credential_version + 1,
@@ -401,69 +401,69 @@ WHERE account_id = :account_id
   AND credential_version = :expected_version;
 ~~~
 
-Nếu số dòng cập nhật là **0**, có xung đột hoặc trạng thái đã thay đổi. Không báo thành công và không ghi đè vô điều kiện. Với reset do chiếm quyền, có thể có chính sách đặc thù chấp nhận thay credential sau khi chứng minh lại danh tính, nhưng **quyết định đó phải rõ ràng và được thực thi**, không để race mặc định lựa chọn ai thắng.
+If **0 rows** update, a conflict or state change occurred. Do not report success and never overwrite unconditionally. For takeover resets, special policies may permit replacing credentials after re-verifying identity, but **that choice must be explicit and enforced**, never left to an accidental race winner.
 
-## 12. Quản lý phiên và token sau reset
+## 12. Session and token management after reset
 
-Reset mật khẩu là một sự kiện bảo mật, nhưng **thay password hash không tự động làm một session cookie hoặc refresh token đã cấp trở nên vô hiệu**.
+A password reset is a security event, yet **updating `password_hash` does not automatically invalidate existing session cookies or refresh tokens**.
 
-| Đối tượng | Quyết định cần có trong chính sách |
+| Target | Policy decision required |
 |---|---|
-| Phiên hiện tại của người dùng | Giữ lại sau reauth phù hợp, giới hạn quyền hoặc yêu cầu login lại? |
-| Phiên trên thiết bị khác | Thu hồi theo sự cố và mức rủi ro, có hỗ trợ “đăng xuất mọi thiết bị”? |
-| Refresh token và remember-me | Rotation/revocation khi credential_version/security_epoch thay đổi? |
-| Access token tự chứa | API downstream kiểm tra trạng thái thu hồi/epoch hay chỉ chờ hết hạn? |
-| Partial MFA/recovery sessions | Vô hiệu hóa khi password/MFA thay đổi? |
-| Tài khoản quyền cao | Có yêu cầu step-up và thu hồi toàn bộ phiên rủi ro cao không? |
+| User's active session | Retain after appropriate reauth, restrict scope, or require fresh login? |
+| Sessions on other devices | Revoke per incident/risk tier; support "sign out all devices"? |
+| Refresh tokens and remember-me | Rotate/revoke when `credential_version`/`security_epoch` advances? |
+| Self-contained access tokens | Do downstream APIs verify revocation/epoch or rely solely on short expiry? |
+| Partial MFA/recovery sessions | Invalidate upon password/MFA changes? |
+| High-privilege accounts | Require step-up and revoke all high-risk sessions? |
 
-Nếu dùng `session_security_epoch`:
+If using `session_security_epoch`:
 
 ~~~text
 account.session_security_epoch = 12
 session.issue_epoch            = 11
 
 API policy:
-  nếu issue_epoch < account.session_security_epoch
-  -> từ chối phiên / yêu cầu xác thực lại
+  if issue_epoch < account.session_security_epoch
+  -> reject session / require reauthentication
 ~~~
 
-Đây là mô hình minh họa. Nó chỉ có tác dụng nếu điểm kiểm tra token **thực sự đọc hoặc được đồng bộ** epoch/revocation. Một JWT có thể tiếp tục được chấp nhận tới khi hết hạn nếu không có cơ chế xác minh trạng thái mới.
+This is an illustrative model. It works only if token validation points **actually read or receive synchronized** epochs/revocations. A JWT remains accepted until expiration unless fresh state is checked.
 
-### Reset không đương nhiên bỏ MFA
+### Reset does not inherently remove MFA
 
-Quyền đặt mật khẩu mới chỉ nên giúp người dùng đặt mật khẩu mới. Nếu MFA đã được yêu cầu trước đó, cần **giữ yêu cầu MFA hoặc có quy trình khôi phục MFA riêng**. Không cấp phiên đầy đủ chỉ vì token reset vừa được sử dụng hợp lệ.
+Authority to set a new password should only set a new password. If MFA was previously required, **retain MFA enforcement or route through separate MFA recovery**. Never issue a full session solely because a reset token succeeded.
 
-## 13. Chống account enumeration, spam và reset abuse
+## 13. Anti-enumeration, anti-spam, and reset abuse defense
 
-Endpoint “quên mật khẩu” thường cho phép người chưa đăng nhập gửi định danh account. Nếu response khác nhau rõ rệt:
+"Forgot password" endpoints typically let unauthenticated callers submit account identifiers. If responses diverge noticeably:
 
 ~~~text
-Email tồn tại   -> "Đã gửi link reset"
-Email không tồn -> "Tài khoản không tồn tại"
+Email exists         -> "Reset link sent"
+Email does not exist -> "Account does not exist"
 ~~~
 
-đối thủ có thể dò danh sách người dùng. Một phản hồi trung tính hơn:
+adversaries can enumerate user lists. A more neutral response:
 
-> Nếu địa chỉ này có tài khoản đủ điều kiện, chúng tôi sẽ gửi hướng dẫn đặt lại mật khẩu.
+> If this address belongs to an eligible account, we will send password reset instructions.
 
-Thông điệp trung tính không đồng nghĩa gửi email đến mọi địa chỉ hoặc chạy password KDF để làm timing giống nhau. Cần phối hợp:
+A neutral message does not mean emailing every arbitrary address or running a password KDF solely to equalize timing. Combine:
 
-1. **Rate limit đa chiều** theo tài khoản/định danh mục tiêu, nguồn tin cậy, luồng, thiết bị khi phù hợp và quota toàn hệ thống.
-2. **Resend cooldown/deduplication** để một đối thủ không thể làm ngập hộp thư nạn nhân.
-3. **Giới hạn số lần thử token/OTP**, đặc biệt nếu dùng mã ngắn.
-4. **Bảo vệ timing và phản hồi** giữa tài khoản có/không có thật, nhưng không tạo DoS bằng dummy KDF không giới hạn.
-5. **GET link không có side effect**: email scanner có thể truy cập trước người dùng.
-6. **Token không thể thay đổi account ID trên URL để áp dụng cho nạn nhân khác**: backend ràng buộc token với account/purpose.
-7. **Audit hành vi abuse** mà không log plaintext password, raw token hoặc dữ liệu riêng tư không cần thiết.
-8. **Không tự force reset chỉ vì đối thủ spam request**: quyết định bắt buộc reset cần bằng chứng/điều kiện policy đáng tin.
+1. **Multi-dimensional rate limits** by target account/identifier, trusted source, flow, device where appropriate, and global quotas.
+2. **Resend cooldowns/deduplication** so adversaries cannot flood a victim's inbox.
+3. **Attempt caps on tokens/OTPs**, especially short codes.
+4. **Timing and response parity** between existing and missing accounts without inviting DoS via unbounded dummy KDFs.
+5. **Side-effect-free GET links**: email scanners often prefetch URLs before users click.
+6. **Prevent tampering with account IDs in URLs to target victims**: backend binds tokens strictly to account/purpose.
+7. **Audit abuse** without logging plaintext passwords, raw tokens, or unnecessary PII.
+8. **Never auto-force resets from stranger spam**: forced resets require reliable risk/policy evidence.
 
-Người dùng trên cùng NAT hoặc trường học có thể chia sẻ IP; bot có thể phân tán qua nhiều IP. Vì thế không chỉ dựa IP hoặc khóa tài khoản vĩnh viễn vì request sai từ nguồn không đáng tin.
+Users behind NAT or campuses share IPs; bots rotate across many IPs. Never rely solely on IPs or permanently lock accounts over unauthenticated bogus requests.
 
-## 14. Mẫu quy tắc chính sách có thể triển khai
+## 14. Implementable policy rule templates
 
-Thay vì viết “cần reset khi hệ thống thấy cần”, hãy mô tả từng quy tắc theo **điều kiện đầu vào, bằng chứng, quyết định, quyền người dùng và tiêu chí giải quyết**.
+Instead of writing "reset when the system thinks it's needed", express each rule by **input conditions, evidence, decision, user permissions, and resolution criteria**.
 
-### Rule RP-01 — Mật khẩu người dùng vừa chọn nằm trong tập đã lộ
+### Rule RP-01 — Newly chosen password appears in breached set
 
 ~~~text
 WHEN:
@@ -475,7 +475,7 @@ DO NOT:
   assert that this account has already been compromised
 ~~~
 
-### Rule RP-02 — Phát hiện mật khẩu đang dùng có nguy cơ đã bị lộ
+### Rule RP-02 — Active password discovered at risk of exposure
 
 ~~~text
 WHEN:
@@ -489,7 +489,7 @@ DO NOT:
   treat rehash of same plaintext as sufficient by itself
 ~~~
 
-### Rule RP-03 — Xác nhận hoặc nghi ngờ có căn cứ về chiếm quyền
+### Rule RP-03 — Confirmed or credible suspected takeover
 
 ~~~text
 WHEN:
@@ -504,7 +504,7 @@ DO NOT:
   assume a password reset alone removes stolen sessions
 ~~~
 
-### Rule RP-04 — Người dùng quên mật khẩu
+### Rule RP-04 — User forgot password
 
 ~~~text
 WHEN:
@@ -519,7 +519,7 @@ DO NOT:
   accept a new email/phone as proof of ownership by itself
 ~~~
 
-### Rule RP-05 — Nâng cấp thuật toán/chi phí KDF
+### Rule RP-05 — KDF algorithm/cost upgrade
 
 ~~~text
 WHEN:
@@ -533,30 +533,30 @@ DO NOT:
   unless a separate risk or regulation requires it
 ~~~
 
-Những rule này cần có **version, owner, thời điểm hiệu lực, danh sách ngoại lệ được phê duyệt và đường audit**. Khi policy đổi, không nên để ứng dụng web, mobile, API legacy và support diễn giải mỗi nơi một cách.
+These rules require **versions, owners, effective dates, approved exception lists, and audit trails**. When policy updates, web, mobile, legacy APIs, and support must never interpret rules inconsistently.
 
-## 15. Ví dụ triển khai chính sách kiểm tra mật khẩu mới
+## 15. Example implementation of new-password validation policy
 
-Mã giả sau chỉ minh họa lớp **quyết định chính sách**, không thay API password hashing chuẩn:
+The pseudocode below illustrates only the **policy decision layer**, not standard password hashing APIs:
 
 ~~~text
 function evaluateNewPassword(candidate, accountContext, resetReason):
     requireAppropriateByteAndLengthBounds(candidate)
 
     if matchesApprovedBreachedPasswordDataset(candidate):
-        return Reject("Chọn mật khẩu khác, duy nhất và khó đoán")
+        return Reject("Choose a different, unique, hard-to-guess password")
 
     if violatesDocumentedPasswordLengthPolicy(candidate):
-        return Reject("Mật khẩu chưa đáp ứng yêu cầu độ dài")
+        return Reject("Password does not meet length requirements")
 
     if resetReason.requiresDifferentPlaintextSecret:
-        # Chỉ kiểm tra nếu có thể xác minh an toàn theo credential hiện tại
-        # hoặc lịch sử được phép lưu; giới hạn số phép KDF.
+        # Check only when safely verifiable against current credential
+        # or permitted stored history; bound KDF count.
         if passwordVerifier.verify(
             accountContext.currentHash,
             candidate
         ):
-            return Reject("Mật khẩu mới không được trùng mật khẩu hiện tại")
+            return Reject("New password must not match current password")
 
     return Accept()
 
@@ -569,166 +569,166 @@ function saveNewPasswordAfterAuthorizedReset(account, candidate, proof):
         encoded = approvedPasswordHasher.hash(
             candidate,
             approvedCurrentPolicy
-        ) # Thư viện sinh salt CSPRNG mới.
+        ) # Library generates fresh CSPRNG salt.
     atomicConsumeProofAndCommitCredential(account, proof, encoded)
     enforceSessionAndSecurityEpochPolicy(account)
 ~~~
 
-**Các kiểm tra trước hash không được làm lộ bí mật** qua log hoặc API bên ngoài. Nếu dùng một tập mật khẩu bị lộ bên thứ ba, phải đánh giá giao thức hạn chế tiết lộ hoặc dùng dữ liệu cục bộ; không gửi plaintext mật khẩu ra dịch vụ tùy tiện. Nếu kết quả kiểm tra không có trong tập bị lộ, điều đó **không chứng minh** mật khẩu chắc chắn chưa từng bị tiết lộ.
+**Pre-hash checks must never leak secrets** to logs or external APIs. When using third-party breached datasets, evaluate disclosure-minimizing protocols or host locally; never send plaintext passwords to arbitrary services. Not appearing in a breached set **does not prove** a password was never exposed.
 
-### Định dạng hash và tham số đang dùng
+### Active hash format and parameters
 
-Không nên lưu chỉ một digest không rõ nguồn:
+Never store a bare unattributed digest:
 
 ~~~text
-SAI:
+WRONG:
   password_hash = SHA256(newPassword)
 
-ĐÚNG theo mô hình:
+RIGHT per model:
   password_hash = passwordHasher.hash(newPassword)
-  # Ví dụ hash Argon2id dạng PHC tự chứa thuật toán,
-  # version, m/t/p, salt và digest.
+  # e.g. Argon2id PHC format self-describing algorithm,
+  # version, m/t/p, salt, and digest.
 ~~~
 
-Khi đăng nhập, `passwordHasher.verify(storedHash, candidate)` phải dùng chính salt và cost của bản ghi đã lưu; **không sinh salt mới trong bước verify**. Chỉ khi thực sự tạo credential thay thế mới sinh salt mới.
+At login, `passwordHasher.verify(storedHash, candidate)` must use the stored record's own salt and cost; **never generate a fresh salt during verification**. Only generate a new salt when writing a replacement credential.
 
-## 16. Tình huống thực hành
+## 16. Practical scenarios
 
-### Tình huống A — Mọi tài khoản bị buộc đổi mật khẩu theo lịch
+### Scenario A — All accounts forced onto scheduled rotation
 
-Doanh nghiệp bắt tất cả người dùng đổi mật khẩu mỗi 30 ngày mà không xét loại tài khoản, sự cố hay độ an toàn mật khẩu.
+An enterprise forces all users to change passwords every 30 days regardless of account class, incidents, or password strength.
 
-**Phân tích:** Quy tắc có thể tăng gánh nặng và thúc đẩy biến thể dễ đoán. Nên xem lại yêu cầu tuân thủ cụ thể; nếu không có nghĩa vụ bắt buộc, ưu tiên mật khẩu dài/duy nhất, kiểm tra mật khẩu đã lộ, MFA, giám sát rủi ro và reset khi có sự kiện đáng tin.
+**Analysis:** The rule increases friction and drives predictable variations. Review concrete compliance obligations; absent mandatory duties, prioritize long/unique passwords, breached checks, MFA, risk monitoring, and resets upon credible events.
 
-### Tình huống B — Admin gửi “reset” cho một người dùng rồi xem như đã đổi
+### Scenario B — Admin triggers "reset" and treats it as done
 
-Một quản trị viên nhấn nút gửi email và hệ thống lập tức xóa cờ `RESET_REQUIRED`, dù người dùng chưa đặt mật khẩu mới.
+An admin clicks send-email and the system clears `RESET_REQUIRED` immediately, before the user sets a new password.
 
-**Phân tích:** Gửi thông báo hoặc phát token **không đồng nghĩa** credential đã thay. Trạng thái reset chỉ được giải quyết khi thao tác đặt password mới commit và các điều kiện chính sách tương ứng hoàn tất. Quyền admin phải được audit và có hạn mức chống quấy rối.
+**Analysis:** Sending a notice or issuing a token **does not mean** the credential changed. Reset status resolves only after the new password commits and policy conditions finish. Admin actions must be audited and rate-limited against harassment.
 
-### Tình huống C — Token reset đã hết hạn lúc người dùng gửi form
+### Scenario C — Reset token expires right as the user submits the form
 
-Link còn hạn lúc mở trang nhưng hết hạn sau khi người dùng nhập mật khẩu mới, ngay trước khi backend commit.
+The link was valid when opening the page but expired while the user typed a new password, just before backend commit.
 
-**Phân tích:** Server phải recheck TTL và unused/revoked state ở transaction cuối. Không được dựa vào kiểm tra khi GET hoặc đồng hồ UI. Nếu hết hạn, hướng dẫn xin token mới theo quota và **không thay credential**.
+**Analysis:** The server must recheck TTL and unused/revoked status in the final transaction—never rely on GET-time checks or UI clocks. If expired, guide the user to request a fresh token under quotas and **leave the credential unchanged**.
 
-### Tình huống D — Reset mật khẩu đồng thời ở hai thiết bị
+### Scenario D — Concurrent password resets across two devices
 
-Hai request cùng dùng một token để đặt hai mật khẩu khác nhau, hoặc một request reset trùng lúc người dùng đổi mật khẩu trong phiên cũ.
+Two requests submit the same token with different passwords, or a reset races with a password change inside an existing session.
 
-**Phân tích:** Token phải được consume nguyên tử, cập nhật credential dùng version/CAS, xử lý conflict không ghi đè mù. Nếu chưa commit thành công, không trả thông báo “đã đổi”.
+**Analysis:** Consume tokens atomically, update credentials via version/CAS, and handle conflicts without blind overwrites. Never display "password changed" unless commit succeeded.
 
-### Tình huống E — Quản trị viên ép reset hàng nghìn tài khoản sau lộ database
+### Scenario E — Admin forces thousands of resets after DB breach
 
-Hệ thống xác nhận bản sao password hash cũ có thể đã bị truy cập. Nhiều người reset cùng lúc khiến CPU/RAM quá tải.
+The system confirms old password hash backups may have been accessed. Mass concurrent resets overload CPU/RAM.
 
-**Phân tích:** Không dùng SHA-256 trực tiếp hoặc hạ cost Argon2id để tăng throughput. Cần ưu tiên theo nguy cơ, giới hạn KDF đồng thời, hàng đợi hữu hạn, scale trong ngân sách và có thông báo chính xác theo bằng chứng. Nếu hash cũ đã bị lộ, không cho rằng rehash cùng plaintext xóa được dữ liệu trong tay đối thủ.
+**Analysis:** Never switch to direct SHA-256 or cut Argon2id cost to boost throughput. Prioritize by risk, cap KDF concurrency, use bounded queues, scale within budget, and communicate accurately from evidence. If old hashes leaked, never assume rehashing the same plaintext removes data already held by attackers.
 
-### Tình huống F — Reset password tự động vô hiệu MFA
+### Scenario F — Password reset automatically disables MFA
 
-Tài khoản dùng MFA bắt buộc. Link reset qua email cho phép đặt password mới đồng thời xóa mọi yếu tố MFA, rồi tạo session có quyền đầy đủ.
+An account enforces MFA. An emailed reset link sets a new password while wiping all MFA factors, then issues a full-privilege session.
 
-**Phân tích:** Reset password và reset MFA có phạm vi quyền khác nhau. Cần giữ/chứng minh lại yếu tố bắt buộc hoặc dùng luồng recovery MFA riêng có mức tin cậy phù hợp, không cấp full session trước khi hoàn tất xác thực.
+**Analysis:** Password reset and MFA recovery carry separate authorization scopes. Preserve or re-verify required factors, or route through a dedicated proportionate MFA recovery flow without granting full sessions prematurely.
 
-### Tình huống G — Mật khẩu được “đổi” nhưng chỉ khác hash
+### Scenario G — Password "changed" but only the hash differs
 
-Người dùng nhập lại đúng mật khẩu trước đó. Do thư viện sinh salt mới, chuỗi hash mới khác chuỗi hash cũ nên hệ thống đánh dấu hoàn tất yêu cầu thay bí mật.
+A user re-enters their exact prior password. Because the library generates a new salt, the new hash string differs, so the system marks the secret replacement complete.
 
-**Phân tích:** Salt khác làm hash khác, nhưng **plaintext có thể giống hệt**. Khi reset bắt buộc vì lộ mật khẩu, cần áp dụng quy tắc không dùng lại bí mật đó, không dựa vào so sánh hai hash có salt khác nhau.
+**Analysis:** Different salts create different hashes, while the **plaintext may be identical**. On compromise-triggered resets, enforce non-reuse of that secret rather than comparing salted hash strings.
 
-### Tình huống H — Kẻ tấn công spam request reset cho email nạn nhân
+### Scenario H — Attacker spams reset requests for a victim's email
 
-Mỗi request tạo một link mới và email mới, đồng thời hệ thống tự đặt `RESET_REQUIRED` cho tài khoản mục tiêu.
+Every request sends a new link and email while automatically setting `RESET_REQUIRED` on the target account.
 
-**Phân tích:** Đây là đường quấy rối và DoS. Request công khai chỉ được **khởi tạo thử thách** theo quota, không tự chứng minh nạn nhân đã gặp sự cố. Phải giới hạn resend, xử lý idempotency và chỉ force reset từ tín hiệu/chính sách đáng tin.
+**Analysis:** That creates harassment and DoS. Public requests may only **initiate challenges** within quotas, never prove the victim suffered a breach. Enforce resend limits, idempotency, and force resets only from trustworthy signals/policies.
 
-### Tình huống I — Đổi KDF từ PBKDF2 sang Argon2id
+### Scenario I — Switching KDF from PBKDF2 to Argon2id
 
-Nhóm hệ thống muốn bắt mọi người đổi mật khẩu ngay vì hash cũ cần nâng cấp, dù không có bằng chứng plaintext bị lộ và thư viện vẫn verify PBKDF2 an toàn trong giai đoạn chuyển tiếp.
+Infrastructure wants to force everyone to change passwords immediately to upgrade hashes, even with no plaintext leak evidence and while PBKDF2 verification remains safe during migration.
 
-**Phân tích:** Có thể rehash khi người dùng xác minh thành công và đủ điều kiện, với salt mới và Argon2id policy, hoặc dùng reset có kiểm soát nếu di trú không thể hoàn thành theo yêu cầu. **Nâng cấp định dạng/chi phí** khác với yêu cầu **chọn plaintext khác**.
+**Analysis:** Rehash upon successful verification when eligible with a fresh salt and Argon2id policy, or schedule controlled resets if migration cannot complete per requirements. **Upgrading format/cost** differs from forcing a **new plaintext choice**.
 
-### Tình huống J — Người dùng không còn quyền truy cập email cũ
+### Scenario J — User lost access to old email
 
-Người gọi nói đã mất email nên đề nghị support gửi reset token tới địa chỉ mới họ vừa cung cấp, kèm ảnh giấy tờ đơn giản.
+A caller claims they lost email access and asks support to send a reset token to a newly supplied address, attaching a simple ID photo.
 
-**Phân tích:** Email mới chỉ chứng minh người yêu cầu kiểm soát kênh mới. Phải dùng phương thức recovery đã đăng ký trước hoặc thẩm định tăng cường có chính sách, không để support bỏ MFA/đổi kênh bằng thông tin dễ giả mạo.
+**Analysis:** A new email proves only control over the new channel. Require pre-registered recovery methods or policy-defined enhanced verification—never let support bypass MFA or swap channels using easily forged details.
 
-## 17. Bộ kiểm thử nghiệm thu cho quy tắc reset
+## 17. Acceptance test suite for reset rules
 
-| Ca kiểm thử | Hành vi mong đợi |
+| Test case | Expected behavior |
 |---|---|
-| Người dùng yêu cầu reset cho account có/không tồn tại | Phản hồi trung tính và rate limit, không dễ liệt kê tài khoản |
-| Một bên thứ ba yêu cầu reset cho nạn nhân | Không tự thay credential hoặc force reset chỉ vì request |
-| Token hợp lệ chưa hết hạn | Có thể dùng **một lần** khi quyền và trạng thái account hợp lệ |
-| `serverNow == expiresAt` hoặc đã quá hạn | Token bị từ chối, không cập nhật password hash |
-| Trang reset được mở trước hạn, POST sau hạn | Từ chối tại commit, không tin đồng hồ client |
-| Token đã consumed/revoked/sai purpose | Từ chối an toàn và có giới hạn thử |
-| Hai request reset cùng token đồng thời | Chỉ tối đa một commit thành công |
-| Reset xung đột với đổi mật khẩu hoặc rehash | Không ghi đè credential mới hơn, xử lý CAS đúng |
-| Đã phát email reset nhưng chưa đổi password | `RESET_REQUIRED` không được tự xóa |
-| Password mới bằng password bị lộ | Từ chối nếu policy yêu cầu bí mật mới |
-| Password mới nằm trong tập đã lộ/phổ biến | Chặn theo policy mà không gửi plaintext tùy tiện |
-| Password mới dài và chứa Unicode hợp lệ | Được xử lý nhất quán theo encoding/giới hạn byte |
-| bcrypt gặp mật khẩu vượt 72 byte | Không cắt ngầm hoặc chấp nhận sai do truncation |
-| Reset password có MFA bắt buộc | Không tự vô hiệu MFA hoặc cấp session đầy đủ |
-| Tài khoản quyền cao hoặc bị điều tra ATO | Quy trình xác thực/recovery đúng mức, không bỏ qua review |
-| Hash mới sau reset | KDF được phê duyệt, salt mới, cost hiện hành, verify mật khẩu mới đúng |
-| Tài khoản legacy với hash yếu | Reset tạo credential mới đúng policy, không tiếp tục tạo hash cũ |
-| Reset thành công và còn refresh token cũ | Áp dụng revocation/epoch theo policy ở mọi điểm chấp nhận token |
-| KDF pool quá tải do reset hàng loạt | Giới hạn tài nguyên, queue hữu hạn, không hạ work factor |
-| Email resend bị spam | Cooldown/quota/deduplication hoạt động; không gửi vô hạn |
-| Email scanner tự mở GET | Không consume token, không đổi credential |
-| Provider email chỉ báo accepted | Không coi là đã delivered/actioned/đổi mật khẩu |
-| DB lỗi sau khi claim token | Transaction rollback, không báo reset thành công |
-| Client cố gửi TTL/algorithm/cost riêng | Không override được chính sách server |
-| KMS/pepper lỗi nếu có | Fail closed, không bỏ pepper hay dùng fallback yếu |
-| Log/analytics/ticket support | Không có plaintext password, OTP, raw token, pepper hoặc hash nhạy cảm không cần thiết |
-| Policy version thay đổi khi reset đang xử lý | Quy tắc được phiên bản hóa; quyết định cuối không bị nâng/hạ quyền ngoài ý muốn |
-| Người dùng thật bị chặn do mất kênh | Có đường recovery/escalation tương xứng, không có bypass tùy tiện |
+| User requests reset for existing vs. missing account | Neutral response and rate limits, resisting account enumeration |
+| Third party requests reset for victim | Never changes credential or sets forced reset from request alone |
+| Valid unexpired token | Usable **once** when authority and account state are valid |
+| `serverNow == expiresAt` or past expiry | Token rejected, password hash unchanged |
+| Reset page opened before expiry, POSTed after expiry | Rejected at commit; never trusts client clock |
+| Consumed/revoked/wrong-purpose token | Safely rejected with attempt rate limits |
+| Two concurrent resets with same token | At most one commit succeeds |
+| Reset racing with password change or rehash | Never overwrites newer credential; proper CAS handling |
+| Reset email sent, password not yet changed | `RESET_REQUIRED` not automatically cleared |
+| New password equals exposed password | Rejected when policy mandates a new secret |
+| New password in breached/common set | Blocked per policy without reckless plaintext leakage |
+| Long valid Unicode new password | Handled consistently per encoding/byte bounds |
+| bcrypt receives password > 72 bytes | No silent truncation or false acceptance |
+| Password reset with mandatory MFA | Does not auto-disable MFA or grant full session |
+| High-privilege or ATO-investigated account | Proportionate verification/recovery, no skipped review |
+| New hash after reset | Approved KDF, fresh salt, current cost, verifies new password cleanly |
+| Legacy account with weak hash | Reset creates compliant new credential, never writes legacy hash |
+| Successful reset with active old refresh tokens | Revocation/epoch enforced across all token consumers |
+| KDF pool under mass-reset surge | Resource bounds and finite queues hold without lowering work factor |
+| Spammed email resends | Cooldown/quota/deduplication blocks unlimited sends |
+| Email scanner prefetches GET link | Does not consume token or change credential |
+| Email provider merely reports accepted | Not treated as delivered/actioned/password changed |
+| DB failure after claiming token | Transaction rolls back, no reset success reported |
+| Client tries sending custom TTL/algorithm/cost | Cannot override server policy |
+| KMS/pepper failure (if used) | Fails closed, never drops pepper or falls back weakly |
+| Logs/analytics/support tickets | Zero plaintext passwords, OTPs, raw tokens, peppers, or unneeded sensitive hashes |
+| Policy version changes mid-reset | Rules are versioned; final decision avoids unintended privilege shifts |
+| Legitimate user blocked by lost channel | Proportionate recovery/escalation exists without arbitrary bypasses |
 
-Kiểm thử không chỉ xác minh một email được gửi hay hai hash khác nhau. Phải chứng minh **đúng người được cấp quyền**, **đúng mật khẩu mới được lưu**, **token không thể replay**, **phiên cũ được xử lý** và **các đường đăng nhập đều thực thi trạng thái reset**. Dùng đồng hồ giả lập để kiểm tra biên TTL và thử nghiệm đồng thời ở database, không chỉ gọi API một lần trong môi trường phát triển.
+Testing goes beyond confirming an email sent or two hashes differ. Prove **the right person received authority**, **the right new password stored cleanly**, **tokens cannot replay**, **old sessions were handled**, and **every login path enforces reset state**. Use simulated clocks for TTL boundaries and database concurrency tests—not single-shot dev API calls.
 
-## 18. Những lỗi thiết kế cần tránh
+## 18. Design mistakes to avoid
 
-| Sai lầm | Vì sao nguy hiểm | Điều chỉnh |
+| Mistake | Why dangerous | Remediation |
 |---|---|---|
-| Bắt đổi mật khẩu định kỳ cho mọi người mà không xét nguy cơ | Tăng gánh nặng, khuyến khích mẫu mật khẩu đoán được | Ưu tiên thay khi có bằng chứng sự cố hoặc ràng buộc rõ |
-| Dùng câu hỏi bảo mật dễ biết thay cho quyền khôi phục | Dễ bị social engineering/data breach | Recovery code/passkey hoặc xác minh tăng cường theo policy |
-| Gửi plaintext password tạm qua email | Lộ credential trong hộp thư, forwarding và log | Token scope hẹp, TTL/single-use để người dùng tự đặt mật khẩu |
-| Gửi email reset xong tự xóa cờ bắt buộc reset | Tài khoản vẫn dùng được mật khẩu cũ | Chỉ giải quyết sau commit theo policy |
-| Token dùng nhiều lần hoặc gia hạn mãi | Replay và mở rộng cửa sổ chiếm quyền | Token mới, TTL, consume nguyên tử, revoke |
-| Reset đồng thời không có CAS | Ghi đè credential vừa thay | Cập nhật có điều kiện, version/transaction |
-| Rehash same password rồi coi là đã đổi bí mật bị lộ | Đối thủ có thể đã biết plaintext | Bắt dùng mật khẩu **khác**, duy nhất, an toàn |
-| Hash mật khẩu mới bằng MD5/SHA-1/SHA-256 trực tiếp | Dò đoán offline quá nhanh | Argon2id/bcrypt/scrypt/PBKDF2 với salt/cost phù hợp |
-| Reset qua email tự động tắt MFA | Đường bypass yếu tố thứ hai | Tách quyền reset password và MFA recovery |
-| Chỉ redirect frontend khi force reset | API/token cũ vẫn sử dụng được | Enforce chính sách ở backend và các điểm tiêu thụ token |
-| Đổi salt lúc verify trước khi người dùng nhập đúng | Hash không khớp với bản ghi | Verify với hash/salt/cost đã lưu, salt mới chỉ khi tạo hash |
-| Bỏ qua byte length/Unicode | Có thể gây lỗi xác minh hoặc bcrypt truncation | Chính sách encoding rõ, giới hạn thực tế |
-| Server chạy KDF không giới hạn khi reset hàng loạt | CPU/RAM bị làm cạn | Admission control, KDF semaphore, queue hữu hạn |
-| Lộ có/không có account qua phản hồi | Account enumeration | Thông điệp trung tính và kiểm soát timing/rate limit |
+| Forced periodic rotation for everyone regardless of risk | Adds burden, drives predictable variations | Prioritize changes upon incident evidence or clear mandates |
+| Security questions with guessable facts for recovery | Vulnerable to social engineering/data leaks | Pre-issued recovery codes/passkeys or enhanced policy verification |
+| Emailing temporary plaintext passwords | Exposes credentials in mailboxes, forwards, and logs | Narrow-scope, expiring, single-use token letting user choose password |
+| Clearing forced-reset flag upon sending reset email | Account still allows old password | Resolve only after commit per policy |
+| Reusable or infinitely extended tokens | Replay and widened takeover window | Fresh tokens, TTL, atomic consumption, revocation |
+| Concurrent resets without CAS | Overwrites newer credential changes | Conditional updates, versioning/transactions |
+| Rehashing same password and calling an exposed secret fixed | Adversary may already know plaintext | Mandate a **different**, unique, safe password |
+| Hashing new passwords with direct MD5/SHA-1/SHA-256 | Rapid offline cracking | Argon2id/bcrypt/scrypt/PBKDF2 with proper salts/costs |
+| Email reset automatically disables MFA | Second-factor bypass vector | Separate password reset from MFA recovery |
+| Redirecting only on frontend for forced resets | Old APIs/tokens remain usable | Enforce policy on backend and token validation points |
+| Swapping salt during verify before valid input | Hash fails to match stored record | Verify with stored hash/salt/cost; fresh salt only on creation |
+| Ignoring byte lengths/Unicode | Verification bugs or bcrypt truncation | Explicit encoding policy and practical bounds |
+| Running unbounded KDFs during mass resets | Exhausts CPU/RAM | Admission control, KDF semaphore, bounded queues |
+| Leaking account existence in responses | Account enumeration | Neutral wording plus timing/rate-limit controls |
 
-## 19. Checklist triển khai chính sách reset
+## 19. Reset policy implementation checklist
 
-- [ ] Phân biệt rõ đổi mật khẩu, đặt lại, forced reset, rehash và khôi phục MFA/email.
-- [ ] Reset bắt buộc được kích hoạt bởi sự kiện/chính sách đủ căn cứ, không tự động do một request ẩn danh.
-- [ ] Không áp dụng thay mật khẩu định kỳ tùy tiện khi không có nghĩa vụ hoặc lý do rủi ro tương xứng.
-- [ ] Có bảng rule có version/owner/audit, quy định mức bằng chứng và hành vi từng trạng thái.
-- [ ] Luồng reset không tiết lộ tài khoản có tồn tại hay không; có rate limit theo nguồn/mục tiêu/tổng dịch vụ.
-- [ ] Token khôi phục được sinh bằng CSPRNG, có account/purpose binding, TTL, single-use và lưu digest/HMAC thích hợp.
-- [ ] GET link không consume token; POST hoàn tất kiểm tra lại quyền và TTL tại transaction cuối.
-- [ ] Resend có quota/cooldown; chính sách token active và việc thu hồi token cũ được ghi rõ.
-- [ ] Người dùng được hướng dẫn chọn mật khẩu dài, duy nhất, không thuộc tập mật khẩu đã lộ; hỗ trợ password manager.
-- [ ] Nếu reset vì mật khẩu đã bị lộ, hệ thống yêu cầu **bí mật mới**, không coi rehash cùng plaintext là đã xử lý xong.
-- [ ] Hash mới dùng Argon2id/bcrypt/scrypt/PBKDF2 được phê duyệt, **salt CSPRNG mới** và work factor benchmark.
-- [ ] Không lưu plaintext, không dùng mã hóa giải mã được làm kho password, không log raw token/pepper/OTP.
-- [ ] Có cơ chế version/CAS và transaction nguyên tử khi consume token và cập nhật credential.
-- [ ] Có chính sách xử lý session, refresh token, credential/security epoch và khả năng thu hồi tại downstream.
-- [ ] Reset password không tự cấp quyền đổi email, hủy MFA hoặc bypass xác thực đầy đủ.
-- [ ] Support có quyền tối thiểu, quy trình thẩm định khi mất mọi yếu tố và audit cho override rủi ro cao.
-- [ ] Có giới hạn CPU/RAM cho password KDF và không hạ cost khi nhiều người reset cùng lúc.
-- [ ] Thông báo người dùng đúng bằng chứng và trạng thái thực thi, không nói “đã đổi” chỉ vì email được gửi.
-- [ ] Đã kiểm thử token expiry/replay, concurrency, legacy KDF, Unicode, provider/KMS lỗi và khả năng chống enumeration.
-- [ ] Có quy trình xử lý tài khoản không thể phục hồi, hỗ trợ người dùng hợp lệ và rà soát false positive.
+- [ ] Clearly distinguish password change, reset, forced reset, rehash, and MFA/email recovery.
+- [ ] Trigger forced resets from substantiated events/policies, never automatically from anonymous requests.
+- [ ] Avoid arbitrary periodic rotation without a commensurate mandate or risk rationale.
+- [ ] Maintain versioned, owned, audited rules defining evidence thresholds and per-state behavior.
+- [ ] Keep reset flows non-enumerating; rate limit by source, target, and global service.
+- [ ] Generate recovery tokens via CSPRNG with account/purpose binding, TTL, single-use, and digest/HMAC storage.
+- [ ] Keep GET links non-consuming; re-verify authority and TTL in the final commit transaction on POST.
+- [ ] Enforce resend quotas/cooldowns; document active-token policy and old-token revocation.
+- [ ] Guide users to long, unique passwords absent from breached sets; support password managers.
+- [ ] When resetting for password exposure, mandate a **new secret** rather than rehashing the old plaintext.
+- [ ] Compute new hashes with approved Argon2id/bcrypt/scrypt/PBKDF2, **fresh CSPRNG salt**, and benchmarked work factor.
+- [ ] Never store plaintext, never use decryptable encryption for passwords, and never log raw tokens/peppers/OTPs.
+- [ ] Use version/CAS and atomic transactions when consuming tokens and updating credentials.
+- [ ] Define handling for sessions, refresh tokens, credential/security epochs, and downstream revocation.
+- [ ] Ensure password reset never grants email changes, MFA removal, or full-auth bypasses.
+- [ ] Restrict support to least privilege, with rigorous verification when all factors are lost and audits on high-risk overrides.
+- [ ] Bound KDF CPU/RAM and never lower costs during mass-reset surges.
+- [ ] Match user notices to real commit state, never claiming "changed" solely because an email queued.
+- [ ] Test token expiry/replay, concurrency, legacy KDFs, Unicode, provider/KMS errors, and anti-enumeration.
+- [ ] Maintain procedures for unrecoverable accounts, legitimate user support, and false-positive reviews.
 
-**Kết luận:** **Quy tắc reset mật khẩu** phải trả lời được **khi nào cần đổi bí mật, ai có quyền thực hiện, token hợp lệ tới đâu, mật khẩu mới có được chấp nhận và quyền truy cập cũ bị xử lý thế nào**. Không nên ép mọi người đổi định kỳ chỉ để có dấu hiệu “đã nâng bảo mật”, cũng không được dùng một link email không kiểm soát để bỏ qua MFA. Khi reset hợp lệ, server phải tạo **password hash mới bằng KDF chuyên dụng với salt ngẫu nhiên và chi phí được phê duyệt**, consume token nguyên tử, kiểm soát phiên và ghi audit. **Chính sách reset tốt gắn bằng chứng rủi ro với hành động bảo vệ thật**, đồng thời duy trì một đường khôi phục an toàn và khả dụng cho người dùng hợp lệ.
+**Conclusion:** **Password reset policy** must answer **when a secret must change, who is authorized, how far a token reaches, whether the new password passes policy, and how old access is handled**. Avoid arbitrary periodic rotation solely as a "security checkbox", and never let an unguarded email link bypass MFA. Upon valid resets, servers must compute a **fresh password hash using a dedicated KDF with random salt and approved cost**, consume tokens atomically, reconcile sessions, and log audits. **A strong reset policy pairs risk evidence with genuine protective actions**, while keeping recovery safe and usable for legitimate users.

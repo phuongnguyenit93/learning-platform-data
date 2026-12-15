@@ -1,202 +1,202 @@
 # Key revocation
 
-## 1. Thu hồi khóa là thu hồi một sự cho phép
+## 1. Key revocation is withdrawing an authorization
 
-Key revocation là việc tuyên bố một khóa, phiên bản khóa hoặc quan hệ tin cậy liên quan không còn được phép sử dụng trong phạm vi đã xác định.
+Key revocation is the declaration that a key, key version, or related trust binding is no longer permitted for use within a defined scope.
 
-Nguyên nhân có thể là:
+Causes may include:
 
-- Key material đã lộ hoặc nghi bị lộ.
-- Workload giữ quyền sử dụng không còn đáng tin.
-- Quan hệ với đối tác hoặc chủ thể đã chấm dứt.
-- Khóa được cấp sai mục đích hoặc sai danh tính.
-- Một profile không còn được phép.
-- Chính sách yêu cầu chấm dứt một quyền trước thời hạn dự kiến.
+- Key material was exposed or is suspected of exposure.
+- A workload holding usage rights is no longer trusted.
+- A relationship with a partner or principal has ended.
+- A key was issued for the wrong purpose or wrong identity.
+- A cryptographic profile is no longer permitted.
+- Policy requires terminating a right earlier than planned.
 
-Điểm quan trọng là revocation không chỉ là ghi một trạng thái REVOKED trong database. Quyết định phải có hiệu lực tại những nơi sử dụng hoặc tin khóa đó.
+Crucially, revocation is not merely writing a `REVOKED` status into a database. The decision must take effect wherever that key is used or trusted.
 
-Trong thiết kế yêu cầu bảo mật, cần trả lời:
+In security requirements design, answer:
 
-> Thu hồi cái gì, cấm thao tác nào, tại những điểm nào, và trong bao lâu kể từ quyết định có thẩm quyền?
+> What is being revoked, which operations are prohibited, at which points, and within how long after an authoritative decision?
 
-### 1.1. Hai mục tiêu khác nhau
+### 1.1. Two distinct goals
 
-Có thể cần:
+It may be necessary to:
 
-1. Ngăn các hệ thống do tổ chức kiểm soát tiếp tục dùng một key.
-2. Ngăn relying party tiếp tục chấp nhận dữ liệu được xác thực bằng một key hoặc chứng thư.
+1. Prevent systems controlled by the organization from continuing to use a key.
+2. Prevent relying parties from continuing to accept data authenticated by a key or certificate.
 
-Ví dụ, disable signing key trong KMS có thể chặn workload gọi dịch vụ ký. Nhưng nếu raw private key đã lộ ra ngoài, bên đang giữ bản sao vẫn có thể tính chữ ký.
+For example, disabling a signing key in KMS can block workloads from calling the signing service. Yet if the raw private key leaked externally, anyone holding a copy can still compute signatures.
 
-Do đó, ứng phó cần cả việc chặn sử dụng trong hạ tầng và cập nhật quyết định tin cậy ở phía xác minh. Không có một API nội bộ nào xóa được kiến thức về key mà bên khác đã lấy.
+Therefore, response requires both blocking usage in infrastructure and updating trust decisions on the verification side. No internal API erases knowledge of a key another party already obtained.
 
-### 1.2. Phạm vi cần cụ thể
+### 1.2. Scope must be specific
 
-Một yêu cầu “thu hồi toàn bộ khóa của đối tác” có thể bao gồm nhiều đối tượng:
+A request to "revoke all partner keys" may cover multiple objects:
 
-- Quyền của một principal gọi key service.
-- Một key version trong KMS.
-- Shared secret HMAC.
-- Chứng thư X.509.
-- Public key trong một danh sách tin cậy.
-- Một alias đang trỏ tới version bị ảnh hưởng.
-- Các credential hoặc session đã được tạo nhờ key đó.
+- A principal's permission to call the key service.
+- A key version in KMS.
+- An HMAC shared secret.
+- An X.509 certificate.
+- A public key in a trust list.
+- An alias pointing to an affected version.
+- Credentials or sessions minted via that key.
 
-Cần xác định từng loại và quan hệ phụ thuộc. Thu hồi một mục không tự đồng nghĩa những mục khác đã bị vô hiệu hóa.
+Identify each type and its dependencies. Revoking one item does not automatically invalidate the others.
 
-## 2. Phân biệt revocation với các thao tác liên quan
+## 2. Distinguish revocation from related operations
 
-| Thao tác | Mục đích | Điều không tự xảy ra |
+| Operation | Purpose | What does not happen automatically |
 |---|---|---|
-| Expiration | Kết thúc thời hạn đã định trước | Không phản ứng sớm với một sự cố |
-| Retirement | Ngừng tạo bảo vệ mới theo vòng đời bình thường | Không nhất thiết cấm xử lý dữ liệu cũ |
-| Rotation | Chuyển thao tác mới sang key/material khác | Không tự làm key cũ hết được tin |
-| Disable | Chặn thao tác tại một hệ thống quản lý | Không xóa mọi bản sao material |
-| Revocation | Thu hồi quyền sử dụng hoặc quan hệ tin cậy theo phạm vi | Không tự hủy dữ liệu hoặc mọi key copy |
-| Destruction | Loại bỏ material theo cơ chế và phạm vi | Không thu hồi dữ liệu đã bị đọc trước đó |
+| Expiration | Ends a pre-planned validity period | Does not react early to an incident |
+| Retirement | Stops creating new protection in normal lifecycle | Does not necessarily forbid processing old data |
+| Rotation | Switches new operations to another key/material | Does not automatically make old keys untrusted |
+| Disable | Blocks operations in a management system | Does not erase all copies of material |
+| Revocation | Withdraws usage permission or trust binding per scope | Does not automatically destroy data or all key copies |
+| Destruction | Eliminates material per mechanism and scope | Does not recall data already read beforehand |
 
-### 2.1. Thu hồi grant và thu hồi key
+### 2.1. Revoking a grant vs. revoking a key
 
-Nếu một workload bị xâm nhập nhưng key chưa bị export và vẫn phục vụ những workload khác, quyết định có thể là thu hồi quyền của workload đó.
+If one workload is compromised yet the key was never exported and still serves other workloads, the decision may be revoking that workload's permissions.
 
-Nếu material bị lộ, chỉ xóa grant của một principal có thể không đủ. Cần đánh giá mọi bên có thể dùng material hoặc tin các kết quả do nó tạo.
+If key material leaked, removing one principal's grant is likely insufficient. Evaluate every party able to use the material or trust outputs it produced.
 
-Thiết kế phải gắn biện pháp với tình huống. Không mặc định mọi sự cố đều cần xóa ngay key đang bảo vệ dữ liệu lưu lâu dài.
+Designs must match response to the situation. Do not assume every incident requires immediately deleting a key protecting long-retained data.
 
-### 2.2. Key bị nghi lộ khác key nghỉ bình thường
+### 2.2. Suspected compromised keys differ from routinely retired keys
 
-Một key retired có thể còn được decrypt dữ liệu cũ trong điều kiện đã định nghĩa.
+A retired key may still decrypt old data under defined conditions.
 
-Với key compromised, dữ liệu được mã hóa hoặc xác thực dưới key đó cần đánh giá thêm về phạm vi ảnh hưởng. Không giữ đường chấp nhận bình thường chỉ vì “cần tương thích dữ liệu cũ”.
+For a compromised key, data encrypted or authenticated under it requires deeper impact assessment. Never preserve normal acceptance paths merely for "old data compatibility."
 
-Có thể có luồng phục hồi hoặc điều tra đặc biệt, nhưng đó phải là quyền riêng có kiểm soát, không phải một fallback tự động cho mọi request.
+A dedicated recovery or investigation flow may exist, yet that must be a separately controlled privilege—not an automatic fallback for ordinary requests.
 
-### 2.3. Certificate revocation khác xóa private key
+### 2.3. Certificate revocation differs from deleting a private key
 
-Thu hồi chứng thư thông báo rằng một liên kết danh tính–public key không còn được chấp nhận theo chính sách PKI.
+Revoking a certificate announces that an identity–public key binding is no longer accepted under PKI policy.
 
-Xóa private key ở một máy không tự thông báo cho mọi relying party. Ngược lại, chứng thư bị thu hồi không làm bản sao private key biến mất.
+Deleting a private key on one host does not notify relying parties. Conversely, a revoked certificate does not make private key copies vanish.
 
-Khi sự cố liên quan tới chứng thư, cần thiết kế cả thay key/certificate, cập nhật endpoint và phân phối trạng thái thu hồi.
+When incidents involve certificates, design key/certificate replacement, endpoint updates, and revocation status distribution together.
 
-## 3. Mô hình đe dọa và điểm thực thi
+## 3. Threat model and enforcement points
 
-### 3.1. Những đường có thể tiếp tục dùng key
+### 3.1. Paths that may continue using a key
 
-Một hệ thống có thể có:
+A system may include:
 
 ```text
-Control plane quản lý key
+Key management control plane
     → KMS/HSM
-    → workload có cache
-    → tác vụ nền
-    → verifier ở dịch vụ khác
-    → client hoặc đối tác bên ngoài
+    → workloads with caches
+    → background tasks
+    → verifiers in other services
+    → external clients or partners
 ```
 
-Từng điểm có thể giữ:
+Individual points may retain:
 
 - Key material.
-- Wrapped data key.
-- Public key.
-- Chứng thư.
-- Kết quả xác minh trước đó.
-- Quyền hoặc trạng thái ACTIVE đã cache.
-- Session được thiết lập trước khi thu hồi.
+- Wrapped data keys.
+- Public keys.
+- Certificates.
+- Prior verification results.
+- Cached permissions or `ACTIVE` states.
+- Sessions established prior to revocation.
 
-Yêu cầu chỉ cập nhật một database trung tâm sẽ không bao phủ đầy đủ nếu các điểm này có thể tiếp tục hoạt động độc lập.
+Requirements that merely update a central database will fall short if these points can keep operating independently.
 
-### 3.2. Kiểm kê theo khả năng, không chỉ theo tên dịch vụ
+### 3.2. Inventory by capability, not just service name
 
-Cần phân biệt:
+Distinguish:
 
-| Thành phần | Nó có thể làm gì sau sự cố? |
+| Component | What can it do post-incident? |
 |---|---|
-| Workload chỉ gọi KMS | Phụ thuộc quyền và trạng thái dịch vụ khóa |
-| Workload đã giữ plaintext DEK | Có thể còn dùng local material theo khả năng kiểm soát |
-| Verifier giữ public key | Có thể tiếp tục xác minh nếu policy tin cậy chưa đổi |
-| Đối tác giữ shared secret | Có thể tạo MAC ngoài hạ tầng của tổ chức |
-| Session đã thiết lập | Có thể không tự kiểm tra lại trạng thái key ở mỗi thao tác |
-| Backup có material | Có thể phục hồi lại trạng thái cũ nếu không có kiểm soát |
+| Workload calling KMS only | Depends on key service permissions and state |
+| Workload already holding plaintext DEK | May still use local material depending on controls |
+| Verifier holding public key | May keep verifying if trust policy has not changed |
+| Partner holding shared secret | Can generate MACs outside organization infrastructure |
+| Already-established session | May not re-check key state on every operation |
+| Backups holding material | Can reinstate old states if uncontrolled |
 
-Những khả năng này quyết định vị trí và độ trễ của revocation.
+These capabilities dictate revocation enforcement points and latency.
 
-### 3.3. Ví dụ về disable key quản lý
+### 3.3. Example of disabling a managed key
 
-Tài liệu [enable/disable key của AWS KMS](https://docs.aws.amazon.com/kms/latest/developerguide/enabling-keys.html) nêu rằng key bị disable không còn được dùng cho operation qua dịch vụ theo trạng thái và tính nhất quán của nó; nhưng dữ liệu được bảo vệ bằng data key không tự bị ảnh hưởng cho tới khi cần dùng KMS lại.
+[AWS KMS key enable/disable documentation](https://docs.aws.amazon.com/kms/latest/developerguide/enabling-keys.html) states that a disabled key cannot be used for operations through the service according to its state and consistency model; yet data already protected by data keys is unaffected until KMS is needed again.
 
-Hệ quả thiết kế là phải xét cả data key đã được giữ ở nơi khác. Disable KEK không đồng nghĩa mọi bản DEK trong bộ nhớ đã hết khả năng sử dụng.
+The design implication is accounting for data keys already held elsewhere. Disabling a KEK does not mean every in-memory DEK lost usability.
 
-Đây là ví dụ theo một nền tảng, không phải lời khẳng định mọi KMS có cùng mô hình trạng thái hoặc thời gian có hiệu lực.
+This illustrates one platform rather than asserting every KMS shares identical state models or propagation delays.
 
-## 4. Định danh mục tiêu thu hồi
+## 4. Identifying revocation targets
 
-### 4.1. Dùng tham chiếu ổn định
+### 4.1. Use immutable references
 
-Một alias có thể đổi đích. Nếu lệnh thu hồi chỉ ghi alias, kết quả có thể khác tùy thời điểm resolver đọc nó.
+An alias can change targets. If a revocation command names only an alias, the effect can vary depending on when resolvers read it.
 
-Nên xác định một mục tiêu bất biến phù hợp:
+Specify an appropriate immutable target:
 
 - Key version reference.
-- Key material identity theo cơ chế nền tảng.
-- Certificate issuer và serial hoặc định danh tương ứng.
-- Trust binding cụ thể.
-- Grant/principal/operation cần thu hồi.
+- Platform-specific key material identity.
+- Certificate issuer and serial or corresponding identifier.
+- Specific trust binding.
+- Grant/principal/operation to revoke.
 
-Có thể lưu alias để hỗ trợ điều tra, nhưng alias không nên là căn cứ duy nhất nếu phạm vi cần gắn với version thực tế.
+Aliases can be recorded to aid investigation, yet should not be the sole anchor when scope targets a specific version.
 
-### 4.2. Cùng material dưới nhiều tên
+### 4.2. Identical material under multiple names
 
-Nếu raw material được import ở nhiều nơi hoặc có nhiều bản sao, thu hồi một key object không tự bao phủ những bản khác.
+If raw material was imported in multiple places or has multiple copies, revoking one key object does not automatically cover the others.
 
-Inventory cần giúp xác định:
+Inventories must help locate:
 
-- Bản copy hoặc import liên quan.
-- Replica.
-- Môi trường hoặc workload cùng sử dụng.
-- Chứng thư chứa cùng public key.
-- Những trust store hoặc key set đã phân phối.
-- Những hệ thống phục hồi có thể đưa material trở lại.
+- Related copies or imports.
+- Replicas.
+- Environments or workloads sharing usage.
+- Certificates containing the same public key.
+- Distributed trust stores or key sets.
+- Recovery systems capable of bringing the material back.
 
-Đổi tên keyId không làm material bị lộ trở nên đáng tin trở lại.
+Renaming a `keyId` does not make compromised material trustworthy again.
 
-### 4.3. Phạm vi operation
+### 4.3. Operation scope
 
-Một quyết định nên ghi rõ:
+A decision should specify:
 
 ```text
-Đối tượng: version khóa xác định
-Thao tác bị cấm: mọi sử dụng bình thường
-Lý do: nghi lộ material
-Phạm vi: production và các replica liên quan
-Ngoại lệ: không có trong đường nghiệp vụ thông thường
-Luồng phục hồi: một quyền riêng được phê duyệt nếu cần
+Target: specific key version
+Prohibited operations: all normal usage
+Reason: suspected material exposure
+Scope: production and related replicas
+Exceptions: none in normal business paths
+Recovery flow: separate approved privilege if needed
 ```
 
-Với một tình huống khác, phạm vi có thể chỉ là generate-MAC cho một integration hoặc quyền decrypt của một workload.
+In another scenario, scope might cover only `generate-MAC` for one integration or `decrypt` permission for one workload.
 
-Không dùng một từ revoked mà không định nghĩa hệ quả cho những thao tác liên quan.
+Never use the single word "revoked" without defining its impact on related operations.
 
-## 5. Nguồn có thẩm quyền và lịch sử quyết định
+## 5. Authoritative sources and decision history
 
-### 5.1. Ai được thu hồi?
+### 5.1. Who is authorized to revoke?
 
-Revocation có thể làm ngừng dịch vụ hoặc mất khả năng truy cập dữ liệu. Một request bất kỳ không được quyền thay trạng thái key.
+Revocation can cause service disruption or data inaccessibility. Arbitrary requests must not be permitted to alter key states.
 
-Cần xác định:
+Define:
 
-- Danh tính có quyền khởi tạo.
-- Mức phê duyệt cho từng loại thu hồi.
-- Cơ chế khẩn cấp nếu có.
-- Điều kiện dùng cơ chế khẩn cấp.
-- Audit và kiểm tra sau thao tác.
-- Ai có quyền khôi phục hoặc thay thế.
+- Identities authorized to initiate.
+- Approval levels per revocation type.
+- Emergency mechanism, if any.
+- Conditions for invoking emergency paths.
+- Post-action audit and verification.
+- Who may restore or replace.
 
-Không nhất thiết mọi sự kiện đều chờ một quy trình dài. Nhưng đường khẩn cấp vẫn cần có thẩm quyền và bằng chứng.
+Not every event can wait for a lengthy workflow. Yet emergency paths still require clear authority and evidence.
 
-### 5.2. Hồ sơ quyết định
+### 5.2. Decision record
 
-Một sự kiện logic có thể gồm:
+A logical event may include:
 
 ```json
 {
@@ -210,106 +210,106 @@ Một sự kiện logic có thể gồm:
 }
 ```
 
-Đây là minh họa metadata, không phải một lệnh API hoàn chỉnh.
+This is illustrative metadata, not a complete API command.
 
-Có thể cần thêm thời điểm quyết định, hiệu lực dự kiến, actor và approval reference theo policy. Không đưa material vào sự kiện thu hồi.
+Decision timestamp, expected effective time, actor, and approval reference may also be required per policy. Never put key material into revocation events.
 
-### 5.3. Chống thông điệp cũ khôi phục trạng thái ACTIVE
+### 5.3. Prevent stale messages from restoring ACTIVE state
 
-Một consumer có thể nhận sự kiện theo thứ tự khác nhau:
+A consumer may receive events out of order:
 
 ```text
 Epoch 18: REVOKED
-Epoch 17: ACTIVE đến muộn
+Epoch 17: ACTIVE arrives late
 ```
 
-Nó không được áp dụng bản cũ để bật lại key.
+It must never apply the older message to re-enable the key.
 
-Cần cơ chế version/epoch hoặc trạng thái có thẩm quyền để phát hiện rollback. Một timestamp tự khai không đủ nếu không có xác thực nguồn và quy tắc thứ tự.
+Version/epoch mechanisms or authoritative state are required to detect rollback. A self-asserted timestamp is insufficient without source authentication and ordering rules.
 
-Khi phát hiện mất sự kiện hoặc khoảng trống, consumer phải đồng bộ lại theo thiết kế. Không mặc định “chưa thấy revoke” nghĩa “chắc chắn còn active”.
+When missing events or gaps are detected, consumers must resynchronize per design. Never assume "haven't seen a revoke yet" means "definitely still active."
 
-### 5.4. Bảo vệ kênh phân phối
+### 5.4. Protect distribution channels
 
-Sự kiện thu hồi có thể đi qua broker hoặc API. Kênh đó cần bảo vệ nguồn, toàn vẹn và quyền xử lý.
+Revocation events may travel over brokers or APIs. Those channels require source authentication, integrity, and authorization controls.
 
-Một sự kiện giả có thể gây từ chối dịch vụ. Một sự kiện bị bỏ qua có thể giữ quyền trái phép. Vì vậy, revocation plane cũng là một tài sản bảo mật, không chỉ một topic vận hành.
+A forged event can cause denial of service. A dropped event can perpetuate unauthorized access. Thus, the revocation plane is itself a security asset, not merely an operational topic.
 
-## 6. Độ trễ thu hồi và giới hạn cache
+## 6. Revocation latency and cache limits
 
-### 6.1. Định nghĩa thời điểm bắt đầu và kết thúc
+### 6.1. Define start and end timestamps
 
-Một mục tiêu minh họa:
+An illustrative target:
 
 ```text
-Trong tối đa 60 giây kể từ khi quyết định thu hồi có thẩm quyền
-được ghi nhận, các operation mới thuộc phạm vi bị cấm phải bị từ chối.
+Within at most 60 seconds from when an authoritative revocation decision
+is recorded, new operations within the prohibited scope must be rejected.
 ```
 
-Con số chỉ là ví dụ. Hệ thống cần chọn thời hạn theo rủi ro và kiến trúc thật.
+The number is only an example. Systems must choose deadlines matching real risk and architecture.
 
-Cần làm rõ:
+Clarify:
 
-- Thời điểm quyết định, không nhầm với thời điểm bắt đầu nghi ngờ.
-- Những operation được đo.
-- Các node và vùng trong phạm vi.
-- Cách xác định một request mới.
-- Hành vi với request đang chạy.
-- Đường nào không thể đáp ứng thời hạn, chẳng hạn client offline.
+- Decision timestamp—not confused with when suspicion began.
+- Operations measured.
+- In-scope nodes and regions.
+- How a new request is defined.
+- Behavior for in-flight requests.
+- Paths unable to meet the deadline, such as offline clients.
 
-Nếu không nêu phạm vi, một SLO “thu hồi trong 60 giây” có thể được báo đạt trong khi một vùng vẫn chấp nhận key.
+Without stating scope, a "60-second revocation" SLO might be reported met while one region still accepts the key.
 
-### 6.2. Tách detection, decision và propagation
+### 6.2. Separate detection, decision, and propagation
 
-Có thể đánh giá:
+Evaluate:
 
 ```text
-Khoảng phát hiện sự cố
-    + khoảng đưa ra quyết định
-    + khoảng phân phối và thực thi
+Incident detection interval
+    + decision-making interval
+    + distribution and enforcement interval
 ```
 
-Tối ưu propagation không bù được cho việc key đã lộ nhiều ngày trước khi được nhận diện.
+Optimizing propagation cannot make up for a key remaining exposed for days before detection.
 
-Vận hành cần biết mỗi khoảng để xác định exposure và cải thiện đúng chỗ. Không lấy thời gian gọi API thành công làm toàn bộ thời gian thu hồi.
+Operations must know each interval to assess exposure and improve the right bottleneck. Never equate API call completion time with total revocation time.
 
-### 6.3. TTL đặt trần cho độ cũ được phép
+### 6.3. TTL sets an upper bound on allowed staleness
 
-Nếu verifier giữ trạng thái ACTIVE trong cache 5 phút và không có invalidation, nó không thể cam kết ngừng chấp nhận trong 60 giây kể từ một quyết định mới.
+If a verifier caches `ACTIVE` state for 5 minutes without invalidation, it cannot commit to stopping acceptance within 60 seconds of a new decision.
 
-Có thể cần:
+Required mechanisms may include:
 
-- TTL ngắn hơn.
-- Push invalidation có cơ chế dự phòng.
-- Lease có thời hạn.
-- Tra trạng thái online cho operation nhạy cảm.
-- Policy riêng cho hoạt động khi mất kết nối.
+- Shorter TTLs.
+- Push invalidation with fallback.
+- Bounded-duration leases.
+- Online status lookup for sensitive operations.
+- Dedicated policy for disconnected operation.
 
-Những cơ chế này có chi phí khả dụng và hiệu năng. Yêu cầu phải chọn rõ thay vì hứa thu hồi tức thời.
+These mechanisms carry availability and performance costs. Requirements must make explicit choices rather than promising instant revocation.
 
-### 6.4. Không có phản hồi không có nghĩa trạng thái tốt
+### 6.4. No response does not mean healthy state
 
-Nếu status service lỗi, kết quả là không xác định hoặc chỉ còn cache trong độ mới đã cho phép.
+If the status service fails, the result is indeterminate or relies only on caches within permitted freshness.
 
-Đối với đường nhạy cảm trong mô hình ví dụ, policy có thể là:
+For sensitive paths in the example model, policy might be:
 
 ```text
-Có trạng thái ACTIVE còn hạn → tiếp tục các kiểm tra khác
-Có trạng thái REVOKED → từ chối
-Không có hoặc quá cũ → từ chối/gián đoạn có kiểm soát
+Fresh ACTIVE status → continue other checks
+REVOKED status → reject
+Missing or stale → reject/controlled interruption
 ```
 
-Một sản phẩm khác có thể có chế độ degraded được đánh giá riêng. Nhưng không nên có fail-open âm thầm biến lỗi mạng thành quyền vô thời hạn.
+Another product may have a separately evaluated degraded mode. However, never silently fail-open, turning network errors into indefinite permissions.
 
-### 6.5. Cache material khác cache trạng thái
+### 6.5. Material caches differ from status caches
 
-Một cache status hết hạn có thể dễ làm mới. Một bản raw key hoặc DEK đã unwrap nằm trong process còn có thể được dùng mà không gọi status service.
+An expired status cache is easy to refresh. A raw key or unwrapped DEK residing in-process can still be used without calling the status service.
 
-Cần biết ai giữ material và ràng buộc lớp sử dụng của nó. Chỉ xóa key khỏi một map metadata không chứng minh những bản copy khác đã được thu hồi.
+Know who holds material and constrain its usage layer. Removing a key from a metadata map does not prove other copies were revoked.
 
-## 7. Ví dụ Java: gate từ chối trạng thái cũ hoặc revoked
+## 7. Java example: gate rejecting stale or revoked states
 
-Ví dụ Java 17 trở lên dưới đây mô tả một bước chặn sử dụng bình thường. Snapshot được lấy từ nguồn policy đáng tin, không phải JSON do client tự khai.
+The Java 17+ example below models a step blocking normal usage. Snapshots must come from a trusted policy source, not client-supplied JSON.
 
 ```java
 import java.time.Instant;
@@ -394,454 +394,454 @@ public final class RevocationGate {
 }
 ```
 
-### 7.1. Ý nghĩa của ví dụ
+### 7.1. Meaning of the example
 
-- Tham chiếu phải khớp đúng version dự kiến.
-- Trạng thái UNKNOWN không được coi là ACTIVE.
-- Snapshot ACTIVE quá cũ không được tiếp tục dùng.
-- Một epoch cũ hơn mốc đã biết không được áp dụng.
-- REVOKED không được bật lại chỉ vì status service không trả lời.
-- Cận freshUntil không bao gồm thời điểm kết thúc.
+- Reference must match the expected version.
+- `UNKNOWN` status is never treated as `ACTIVE`.
+- Stale `ACTIVE` snapshots are never reused past freshness.
+- An epoch older than the minimum known milestone is rejected.
+- `REVOKED` is never re-enabled merely because the status service stops responding.
+- `freshUntil` is an exclusive upper bound.
 
-### 7.2. Những điều code không tự bảo đảm
+### 7.2. What the code does not guarantee on its own
 
-minimumKnownEpoch chỉ có ý nghĩa nếu đến từ cơ chế tin cậy. Một mốc “đã biết gần nhất” không chứng minh toàn hệ thống chưa có quyết định mới hơn.
+`minimumKnownEpoch` is meaningful only if supplied by a trusted mechanism. A local "latest known" milestone does not prove the broader system has no newer decision.
 
-freshUntil cần được cấp theo policy cache và thời gian được quản lý; caller không được tự chọn một hạn xa trong tương lai.
+`freshUntil` must be issued per cache policy and managed time; callers must never pick a far-future bound themselves.
 
-PASS_THIS_GATE không phải ALLOW toàn bộ operation. Hệ thống còn cần kiểm tra workload, operation, tenant, key purpose, profile và provider thực tế.
+`PASS_THIS_GATE` is not `ALLOW` for the whole operation. The system still needs checks on workload, operation, tenant, key purpose, profile, and actual provider.
 
-Đoạn code không cung cấp tính nguyên tử giữa kiểm tra snapshot và thao tác mật mã. Request có thể chạy cùng lúc với thu hồi; policy in-flight cần được giải quyết ở kiến trúc thực thi.
+The snippet does not provide atomicity between checking the snapshot and running the cryptographic operation. Requests can run concurrently with revocation; in-flight policy must be addressed in execution architecture.
 
-### 7.3. Không sửa logic thành fallback
+### 7.3. Do not turn logic into fallbacks
 
-Không thêm nhánh:
+Never add branches like:
 
 ```text
-Nếu snapshot lỗi thì dùng cached key vô hạn
-Nếu bị revoke thì thử alias cũ
-Nếu verify bị từ chối thì bỏ kiểm tra trạng thái
+If snapshot fails then use cached key indefinitely
+If revoked then try old alias
+If verification denied then skip status check
 ```
 
-Những đường đó làm mất ý nghĩa của revocation dù hàm evaluate vẫn tồn tại trong codebase.
+Those paths defeat revocation even while `evaluate` still sits in the codebase.
 
-## 8. Thu hồi chứng thư và public-key trust
+## 8. Certificate revocation and public-key trust
 
-### 8.1. Chứng thư có thể bị thu hồi trước khi hết hạn
+### 8.1. Certificates can be revoked prior to expiration
 
-Một chứng thư còn trong khoảng validity không có nghĩa luôn được chấp nhận tới ngày cuối.
+A certificate still within its validity window is not guaranteed accepted until its final day.
 
-[RFC 5280](https://www.rfc-editor.org/rfc/rfc5280.html#section-3.3) mô tả certificate revocation và CRL: một cấu trúc trạng thái có chữ ký, được kiểm tra trong phạm vi chứng thư và issuer phù hợp.
+[RFC 5280](https://www.rfc-editor.org/rfc/rfc5280.html#section-3.3) describes certificate revocation and CRLs: signed status structures checked within appropriate certificate and issuer scope.
 
-Không chỉ lấy serial number rồi so với một danh sách không rõ nguồn. Issuer, phạm vi, chữ ký và độ mới là những yếu tố quan trọng.
+Do not merely extract a serial number and compare it against an unverified list. Issuer, scope, signature, and freshness all matter.
 
-### 8.2. CRL và độ mới
+### 8.2. CRLs and freshness
 
-CRL là cơ chế phân phối trạng thái theo những lần công bố. Vì vậy, hiệu lực tới relying party còn phụ thuộc chu kỳ phát hành, tải lại và cache.
+CRLs distribute status via periodic publications. Effectiveness at relying parties therefore depends on issuance cycle, re-fetch, and caching.
 
-Yêu cầu PKI cần xác định:
+PKI requirements must specify:
 
-- Những chứng thư nào được kiểm tra.
-- Nguồn trạng thái được chấp nhận.
-- Độ mới tối đa.
-- Cách xác minh chữ ký và phạm vi.
-- Hành vi khi thiếu dữ liệu hoặc dữ liệu quá cũ.
-- Giới hạn tải, parse và cache.
+- Which certificates are checked.
+- Accepted status sources.
+- Maximum freshness.
+- How signatures and scopes are verified.
+- Behavior when data is missing or stale.
+- Download, parsing, and caching limits.
 
-Không tuyên bố “đã có CRL nên thu hồi tức thời”.
+Never claim "we have a CRL so revocation is instant."
 
-### 8.3. OCSP và những trạng thái khác nhau
+### 8.3. OCSP and distinct statuses
 
-OCSP cung cấp trạng thái good, revoked hoặc unknown theo giao thức. good không thay thế toàn bộ kiểm tra chứng thư; unknown không đồng nghĩa good.
+OCSP supplies `good`, `revoked`, or `unknown` statuses per protocol. `good` does not replace full certificate validation; `unknown` does not mean `good`.
 
-Bên nhận phải kiểm tra response phù hợp chứng thư, người ký có thẩm quyền và thông tin thời gian theo policy. Những yêu cầu này được mô tả trong [RFC 6960](https://www.rfc-editor.org/rfc/rfc6960.html), đặc biệt phần 2 và 3.2.
+Recipients must verify the response matches the certificate, has an authorized signer, and satisfies policy time bounds. These requirements are detailed in [RFC 6960](https://www.rfc-editor.org/rfc/rfc6960.html), particularly Sections 2 and 3.2.
 
-Không chấp nhận một response chỉ vì nó có chuỗi good. Chữ ký, binding và freshness phải được xác minh bằng implementation phù hợp.
+Never accept a response solely because it contains the string `good`. Signature, binding, and freshness must be verified via a proper implementation.
 
-### 8.4. Mất kết nối tới dịch vụ trạng thái
+### 8.4. Losing connectivity to status services
 
-Cần tách:
+Separate:
 
-| Tình huống | Ý nghĩa |
+| Situation | Meaning |
 |---|---|
-| Trạng thái đã xác minh là revoked | Quan hệ tin cậy bị từ chối theo policy |
-| Trạng thái đã xác minh và còn độ mới | Có thể tiếp tục các kiểm tra khác |
-| Response unknown | Nguồn này không xác định được trạng thái |
-| Timeout hoặc lỗi mạng | Chưa lấy được kết quả mới |
-| Response sai chữ ký hoặc quá cũ | Không dùng như trạng thái đáng tin |
+| Verified status is revoked | Trust binding rejected per policy |
+| Verified status is good and fresh | Can proceed with remaining checks |
+| Response unknown | This source cannot determine status |
+| Timeout or network error | Fresh result not obtained |
+| Invalid signature or stale response | Do not use as trustworthy status |
 
-Việc có thể dùng cache hay cần từ chối phụ thuộc policy đã công bố và rủi ro. Không được ghi mọi trường hợp vào một boolean notRevoked=true.
+Whether caches may be used or rejection is required depends on published policy and risk. Never collapse all cases into a single boolean `notRevoked=true`.
 
-### 8.5. Trust anchor và key pinning
+### 8.5. Trust anchors and key pinning
 
-Một root/trust anchor được tin theo cấu hình không nên được xử lý như một leaf certificate thông thường trong mọi tình huống.
+A configured root/trust anchor should not be handled identically to an ordinary leaf certificate in all situations.
 
-Khi một trust anchor hoặc pin bị ảnh hưởng, có thể cần cập nhật cấu hình tin cậy hoặc phần mềm phía client. Không mặc định một CRL cho leaf sẽ tự làm mất mọi niềm tin vào root đã được cài.
+When a trust anchor or pin is affected, client trust configuration or software updates may be necessary. Do not assume a leaf CRL invalidates trust in an already-installed root.
 
-Ứng dụng pin key cũng phải có kế hoạch thay và thu hồi pin. Nếu client không có kênh cập nhật, cam kết thời gian revocation sẽ bị giới hạn bởi điều đó.
+Applications pinning keys must also plan pin replacement and revocation. Without a client update channel, revocation latency commitments are constrained accordingly.
 
-## 9. Verifier, token và kết nối đã thiết lập
+## 9. Verifiers, tokens, and established connections
 
-### 9.1. Public key đã được phân phối
+### 9.1. Already-distributed public keys
 
-Một verifier có thể giữ một public key đã tải từ trước. Xóa key khỏi nguồn phân phối không tự làm mọi cache biết thay đổi.
+A verifier may retain a previously downloaded public key. Removing a key from the distribution endpoint does not automatically notify all caches.
 
-Yêu cầu cần xác định:
+Requirements must specify:
 
-- Cache key và TTL.
-- Cách cập nhật trust set.
-- Cách báo key bị thu hồi.
-- Hành vi với key không còn trong tập được phép.
-- Cách xử lý metadata cũ khi mất mạng.
+- Key cache and TTL.
+- How trust sets update.
+- How revoked keys are signaled.
+- Behavior for keys no longer in the allowed set.
+- Handling stale metadata when offline.
 
-Một key còn có thể xác minh chữ ký đúng về toán học nhưng không còn được policy chấp nhận.
+A key may still verify signatures mathematically yet no longer be policy-accepted.
 
-### 9.2. Credential hoặc token được tạo trước đó
+### 9.2. Previously issued credentials or tokens
 
-Thu hồi signing key có thể ảnh hưởng nhiều credential đã được ký, nhưng không tự tương đương với thu hồi một token hoặc session riêng.
+Revoking a signing key can affect many already-signed credentials, yet is not automatically identical to revoking an individual token or session.
 
-Cần xác định mục tiêu:
+Define the goal:
 
-- Từ chối mọi thông điệp dưới key.
-- Từ chối những token cụ thể.
-- Chặn chủ thể hoặc session.
-- Giữ một số bằng chứng lịch sử theo policy riêng.
+- Reject all messages under the key.
+- Reject specific tokens.
+- Block a principal or session.
+- Retain certain historical evidence under dedicated policy.
 
-Không dùng một trường issuedAt được ký bằng chính key đã lộ như bằng chứng độc lập chắc chắn rằng thông điệp được tạo trước sự cố. Bên có private key có thể tự tạo giá trị thời gian.
+Do not treat an `issuedAt` field signed by the compromised key itself as independent proof that a message predated the incident. Anyone holding the private key can fabricate timestamps.
 
-### 9.3. Kết nối đang tồn tại
+### 9.3. Existing connections
 
-Một kết nối TLS/mTLS hoặc session ứng dụng có thể đã được thiết lập trước quyết định thu hồi.
+A TLS/mTLS connection or application session may have been established prior to the revocation decision.
 
-Không được mặc định cập nhật trạng thái chứng thư hoặc key sẽ tự đóng mọi kết nối đang chạy.
+Never assume updating certificate or key status automatically closes every active connection.
 
-Nếu cần giới hạn tiếp tục hoạt động, policy có thể yêu cầu:
+If ongoing activity must be bounded, policy may require:
 
-- Thời gian sống kết nối hữu hạn.
-- Kiểm tra lại quyền ở operation nhạy cảm.
-- Cơ chế hủy session theo danh tính.
-- Hành vi rõ cho reconnect hoặc resumption.
-- Phân biệt session transport và session ứng dụng.
+- Finite connection lifetimes.
+- Re-checking permissions at sensitive operations.
+- Identity-based session termination mechanisms.
+- Explicit rules for reconnect or resumption.
+- Distinguishing transport sessions from application sessions.
 
-Các cơ chế phải được đối chiếu với stack thực tế. Bằng chứng cần quan sát kết nối đã có, không chỉ handshake mới.
+Mechanisms must be verified against the real stack. Evidence must inspect existing connections, not only new handshakes.
 
-### 9.4. Request đang chạy và ranh giới commit
+### 9.4. In-flight requests and commit boundaries
 
-Cần quyết định có cho phép request bắt đầu trước khi revoke hoàn tất hay không.
+Decide whether requests started before revocation finishes may complete.
 
-Ví dụ:
+For example:
 
-- Một thao tác đọc ngắn có thể được phép kết thúc theo policy.
-- Một lệnh ký hoặc phát hành quyền nhạy cảm có thể cần kiểm tra mới tại ranh giới phát hành.
-- Một job chờ queue cần đánh giá lại khi thực thi.
-- Một artifact tạo xong có thể còn cần kiểm tra quyền lúc tải.
+- A short read might be allowed to finish per policy.
+- A signing or sensitive grant operation may require a fresh check at the issuance boundary.
+- A queued job needs re-evaluation at execution time.
+- A generated artifact may still need permission verification at download time.
 
-Không hứa kiểm tra trước commit nếu không có cơ chế phối hợp chống race phù hợp. Hãy định nghĩa mô hình nhất quán và độ trễ có thể thực thi.
+Never promise pre-commit checks without proper race-prevention coordination. Define the consistency model and enforceable latency.
 
-## 10. Phục hồi sau thu hồi mà không mất dữ liệu
+## 10. Recovering post-revocation without losing data
 
-### 10.1. Key mới cho hoạt động mới
+### 10.1. New keys for new activity
 
-Một kế hoạch có thể:
+A plan may:
 
-1. Ngừng sử dụng bình thường key bị ảnh hưởng.
-2. Chuẩn bị key mới từ nguồn tin cậy.
-3. Cấp quyền và cập nhật workload.
-4. Kiểm chứng thao tác mới dùng key mới.
-5. Xử lý dữ liệu và bằng chứng cũ theo đánh giá rủi ro.
-6. Duy trì trạng thái thu hồi cho mục tiêu cũ.
+1. Halt normal use of the affected key.
+2. Prepare a new key from a trusted source.
+3. Grant permissions and update workloads.
+4. Verify new operations use the new key.
+5. Handle old data and evidence per risk assessment.
+6. Maintain revoked status on the old target.
 
-Không chuyển alias rồi xóa dấu vết key cũ khỏi inventory; vẫn cần biết dữ liệu nào và bên nào có liên quan.
+Do not switch an alias and delete traces of the old key from inventory; you still need to know which data and parties were involved.
 
-### 10.2. Dữ liệu mã hóa dưới key cũ
+### 10.2. Data encrypted under old keys
 
-Thu hồi quyền sử dụng không luôn đồng nghĩa phải hủy ngay material.
+Revoking usage permissions does not always mean immediately destroying material.
 
-Nếu còn dữ liệu cần phục hồi, có thể cần một luồng hạn chế để decrypt và re-encrypt theo kiểm soát. Luồng đó phải có quyền riêng, log, giới hạn và validation phù hợp.
+If data still needs recovery, a restricted workflow may decrypt and re-encrypt under controls. That flow requires dedicated permissions, logs, limits, and validation.
 
-Nếu material đã lộ, tái mã hóa dữ liệu hiện tại không làm các ciphertext cũ mà bên khác đã sao chép trở nên bí mật trở lại.
+If material leaked, re-encrypting current data does not restore confidentiality to old ciphertexts already copied by outsiders.
 
-Với cơ chế có xác thực đối xứng, key bị lộ cũng có thể làm dữ liệu giả mang tag hợp lệ. Kế hoạch phục hồi không được coi mọi dữ liệu giải mã thành công là chắc chắn nguyên bản.
+With symmetric authenticated mechanisms, a compromised key can also forge data carrying valid tags. Recovery plans must not assume every successfully decrypted record is guaranteed authentic original data.
 
-### 10.3. Chữ ký hoặc MAC lịch sử
+### 10.3. Historical signatures or MACs
 
-Đánh giá bằng chứng cũ cần dựa vào policy, thời điểm tin cậy và nguồn bằng chứng phù hợp.
+Evaluating old evidence must rest on policy, trusted timestamps, and appropriate corroborating evidence.
 
-Không áp một quy tắc chung:
+Do not apply a blanket rule:
 
 ```text
-Mọi chữ ký trước ngày thu hồi đều hợp lệ
+All signatures before the revocation date are valid
 ```
 
-nếu thời điểm đó chỉ là lời khai có thể được tạo bởi key đã lộ.
+if that timestamp is solely a claim producible by the compromised key.
 
-Cũng không mặc định xóa public key cần thiết cho điều tra. Có thể cần giữ material công khai và metadata để phân tích lịch sử trong khi không còn chấp nhận nó cho hoạt động mới.
+Likewise, do not delete public keys needed for investigation by default. Public material and metadata may need retention for historical analysis while no longer accepted for new activity.
 
-### 10.4. Chống khôi phục lại quyền đã thu hồi
+### 10.4. Prevent reinstating revoked permissions
 
-Backup cấu hình hoặc database policy có thể chứa trạng thái ACTIVE cũ.
+Configuration backups or policy databases may contain old `ACTIVE` states.
 
-Khi restore, hệ thống phải đối chiếu trạng thái thu hồi có thẩm quyền hoặc policy epoch hiện hành trước khi phục vụ.
+On restore, the system must reconcile authoritative revocation state or current policy epoch before serving traffic.
 
-Không để một quy trình disaster recovery âm thầm làm key bị lộ được chấp nhận lại chỉ vì snapshot được tạo trước sự cố.
+Never let a disaster recovery workflow silently re-accept a compromised key merely because a snapshot predated the incident.
 
-### 10.5. Có được un-revoke không?
+### 10.5. Can keys be un-revoked?
 
-Cần phân biệt tạm dừng do vận hành với thu hồi vĩnh viễn vì compromise.
+Distinguish temporary operational suspension from permanent revocation due to compromise.
 
-Nếu nền tảng cho bật lại một key disabled, hành động đó không tự khôi phục niềm tin vào material đã lộ. Có thể chỉ phù hợp trong một luồng phục hồi hạn chế.
+If a platform permits re-enabling a disabled key, that action does not restore trust in exposed material. It may be appropriate only within a restricted recovery flow.
 
-Việc phục hồi quyền phải là quyết định mới có thẩm quyền, không là tác dụng phụ của một retry hoặc startup script.
+Restoring permissions must be a fresh authoritative decision, never a side effect of a retry or startup script.
 
-## 11. Chuyển quyết định thành yêu cầu bảo mật
+## 11. Translating decisions into security requirements
 
-### 11.1. Yêu cầu mơ hồ
+### 11.1. Vague requirement
 
-> Hệ thống phải hỗ trợ thu hồi khóa nhanh chóng.
+> The system must support rapid key revocation.
 
-Phát biểu này thiếu mục tiêu, operation, thời gian và những điểm thực thi.
+This statement lacks target, operations, timeframe, and enforcement points.
 
-### 11.2. Yêu cầu về phạm vi
+### 11.2. Scope requirement
 
-> Mỗi quyết định thu hồi phải xác định target bất biến, operation bị cấm, lý do, thời điểm có thẩm quyền và phạm vi workload/verifier. Alias không được là căn cứ duy nhất nếu quyết định liên quan tới một version hoặc material cụ thể.
+> Every revocation decision must specify an immutable target, prohibited operations, reason, authoritative timestamp, and workload/verifier scope. Aliases must not serve as the sole anchor when a decision targets a specific version or material.
 
-### 11.3. Yêu cầu về hiệu lực
+### 11.3. Effectiveness requirement
 
-> Trong thời hạn đã công bố, các operation mới thuộc phạm vi phải bị từ chối tại mọi điểm thực thi được kiểm kê. Cơ chế cache, key material local và session tồn tại phải có policy tương ứng; không tuyên bố đạt chỉ từ readback control plane.
+> Within the published timeframe, new operations in scope must be rejected across all inventoried enforcement points. Caches, local key material, and existing sessions must have corresponding policies; compliance must not be claimed solely from control-plane readback.
 
-### 11.4. Yêu cầu về trạng thái không xác định
+### 11.4. Unknown-state requirement
 
-> Khi không có trạng thái đủ mới, đường nhạy cảm không tự cho phép sử dụng bình thường. Nếu sản phẩm có chế độ degraded, phạm vi và thời hạn phải được định nghĩa và kiểm chứng riêng, không có fallback vô hạn.
+> When sufficiently fresh status is unavailable, sensitive paths must not automatically allow normal usage. If a product has a degraded mode, its scope and time limits must be separately defined and verified, with no unbounded fallbacks.
 
-### 11.5. Yêu cầu về bằng chứng và audit
+### 11.5. Evidence and audit requirement
 
-> Mỗi thao tác thu hồi có actor, target, policy version, quyết định và kết quả. Hệ thống lưu bằng chứng trạng thái cùng kiểm chứng hành vi từ những vùng/workload đại diện. Log không chứa raw key, plaintext hoặc credential không cần thiết.
+> Every revocation action records actor, target, policy version, decision, and outcome. The system retains state evidence alongside behavioral verification from representative regions/workloads. Logs contain no raw keys, plaintext, or unnecessary credentials.
 
-### 11.6. Yêu cầu về phục hồi
+### 11.6. Recovery requirement
 
-> Key bị thu hồi không được tự trở lại hoạt động do restore, sự kiện cũ hoặc alias thay đổi. Luồng phục hồi dữ liệu dùng key cũ, nếu cần, là quyền riêng có kiểm soát và không mở lại đường nghiệp vụ thông thường.
+> Revoked keys must not return to active duty via restores, stale events, or alias changes. Data recovery flows using old keys, if needed, are separately controlled privileges and do not reopen normal business paths.
 
-### 11.7. Mẫu truy vết
+### 11.7. Traceability template
 
 ```text
 ID: KEY-REVOKE-01
-Tài sản:
-    key material, quyền mật mã và quan hệ tin cậy
+Assets:
+    key material, cryptographic permissions, and trust bindings
 Target:
-    version/binding/grant bất biến
+    immutable version/binding/grant
 Trigger:
-    quyết định có thẩm quyền theo sự cố hoặc policy
-Hiệu lực:
-    operation và thời hạn cụ thể
-Điểm thực thi:
-    key service, workload, verifier và cache liên quan
+    authoritative decision per incident or policy
+Effectiveness:
+    concrete operations and timeframe
+Enforcement points:
+    key service, workloads, verifiers, and relevant caches
 In-flight:
-    quy tắc cho request/job đang chạy
+    rules for running requests/jobs
 Recovery:
-    không tự khôi phục niềm tin
-Bằng chứng:
+    no automatic trust restoration
+Evidence:
     control-plane state + data-plane rejection
 ```
 
-## 12. Ma trận rủi ro và bằng chứng chấp nhận
+## 12. Risk matrix and acceptance evidence
 
-| Rủi ro | Kiểm soát | Bằng chứng |
+| Risk | Control | Evidence |
 |---|---|---|
-| Chỉ revoke alias nhưng material còn dùng | Target bất biến và inventory bản sao | Các tham chiếu liên quan không tạo bypass |
-| Control plane đổi nhưng cache vẫn ACTIVE | Độ mới, invalidation và SLO | Operation mới bị chặn trong thời hạn |
-| DEK đã unwrap tiếp tục được dùng | Quản lý material cache | Hành vi local nằm trong cam kết thu hồi |
-| Sự kiện ACTIVE cũ đến sau | Policy version/epoch | Không hạ trạng thái về bản cũ |
-| Lỗi mạng bị hiểu là good | Xử lý UNKNOWN rõ | Không có fail-open ngoài policy |
-| Cert còn hạn nhưng đã revoked | Kiểm tra trạng thái theo PKI policy | Chứng thư bị thu hồi không được chấp nhận mới |
-| Public key cache chưa cập nhật | Trust set có vòng đời | Verifier ngừng chấp nhận theo hạn |
-| Session cũ giữ quyền | Policy in-flight/session | Không hoạt động ngoài phạm vi đã công bố |
-| Restore bật lại key | Đối chiếu revocation authority | Snapshot cũ không tái cấp quyền |
-| Hủy ngay gây mất dữ liệu | Tách revoke và destroy | Phục hồi/retention được xử lý có kiểm soát |
-| Thu hồi giả gây ngừng dịch vụ | Xác thực và phân quyền control plane | Actor/sự kiện không có quyền bị từ chối |
+| Alias revoked yet material still used | Immutable target and copy inventory | Related references create no bypass |
+| Control plane changed yet cache stays ACTIVE | Freshness, invalidation, and SLO | New operations blocked within timeframe |
+| Unwrapped DEK continues to be used | Material cache management | Local behavior fits revocation commitment |
+| Stale ACTIVE event arrives late | Policy version/epoch | Status never downgraded to older version |
+| Network error treated as good | Explicit UNKNOWN handling | No out-of-policy fail-open |
+| Unexpired certificate already revoked | Status checks per PKI policy | Revoked certs rejected for new use |
+| Public key cache un-updated | Trust set lifecycle | Verifiers stop accepting on deadline |
+| Old sessions retain permissions | In-flight/session policy | No activity outside published bounds |
+| Restore re-enables key | Reconcile revocation authority | Stale snapshots never re-grant rights |
+| Immediate deletion loses data | Separate revoke and destroy | Recovery/retention handled with controls |
+| Spoofed revocation disrupts service | Control-plane auth and authorization | Unauthorized actors/events rejected |
 
-## 13. Thiết kế kiểm chứng
+## 13. Verification design
 
-Các tình huống dưới đây là tiêu chí cho việc triển khai, không phải kết quả kiểm thử đã chạy cho một hệ thống cụ thể.
+The scenarios below are implementation criteria, not executed test results for a specific system.
 
-### 13.1. Đo hiệu lực trên đường thật
+### 13.1. Measuring effectiveness on real paths
 
-Dùng key và dữ liệu tổng hợp trong môi trường kiểm soát:
+Using synthetic keys and data in a controlled environment:
 
 ```text
-T0: ghi nhận quyết định thu hồi
-T1: control plane báo state tương ứng
-T2...Tn: các workload/verifier bắt đầu từ chối operation mới
+T0: revocation decision recorded
+T1: control plane reports corresponding state
+T2...Tn: workloads/verifiers begin rejecting new operations
 ```
 
-Đối chiếu thời điểm cuối trong phạm vi với SLO. Không chỉ đo một node gần control plane.
+Compare the last in-scope timestamp against the SLO. Do not measure only one node next to the control plane.
 
-Cần ghi rõ:
+Document clearly:
 
-- Identity và operation thử.
-- Version hoặc binding.
-- Vùng và loại workload.
-- Snapshot/cache state liên quan.
-- Request bắt đầu trước hay sau mốc.
-- Kết quả và tác dụng phụ.
+- Identity and operation tested.
+- Version or binding.
+- Region and workload type.
+- Relevant snapshot/cache state.
+- Whether the request started before or after the cutoff.
+- Result and side effects.
 
-### 13.2. Cache và mạng phân vùng
+### 13.2. Caches and network partitions
 
-Bao phủ:
+Cover:
 
-- Cache ACTIVE còn hạn lúc revoke.
-- Push event đến bình thường.
-- Push event bị bỏ lỡ.
-- Cache hết hạn và status service lỗi.
-- Node offline rồi quay lại.
-- Sự kiện cũ hoặc lặp.
-- Clock không phù hợp trong giới hạn policy.
-- Material đã unwrap hoặc giữ local.
+- Valid `ACTIVE` cache at revocation time.
+- Push events arriving normally.
+- Missed push events.
+- Cache expired while status service errors.
+- Node goes offline then returns.
+- Stale or duplicate events.
+- Clock skew within policy limits.
+- Unwrapped or locally held material.
 
-Kết quả phải khớp mô hình hiệu lực đã công bố. Nếu có một cửa sổ dùng cache, hãy nêu đúng cửa sổ đó thay vì báo đạt “ngay lập tức”.
+Results must match the published effectiveness model. If a cache usage window exists, report that exact window rather than claiming "instant."
 
-### 13.3. Kiểm tra PKI theo trạng thái
+### 13.3. Stateful PKI checks
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Certificate chưa bị thu hồi, hợp lệ theo policy | Đường bình thường vẫn hoạt động |
-| Certificate đã bị thu hồi | Không chấp nhận mới theo phạm vi |
-| CRL quá cũ hoặc sai chữ ký | Không dùng như dữ liệu trạng thái đáng tin |
-| OCSP response không khớp certificate | Từ chối response đó |
-| OCSP signer không có thẩm quyền | Không tin trạng thái |
-| OCSP unknown hoặc timeout | Hành vi theo policy, không tự đổi thành good |
-| Trust anchor bị thay đổi | Trust store/client cập nhật theo kế hoạch |
-| Kết nối cũ đã thiết lập | Hành vi đúng chính sách session |
+| Unrevoked, policy-valid certificate | Normal path still works |
+| Revoked certificate | Rejected for new use within scope |
+| Stale or invalid-signature CRL | Not used as trustworthy status data |
+| OCSP response mismatching certificate | Reject that response |
+| Unauthorized OCSP signer | Do not trust status |
+| OCSP unknown or timeout | Behave per policy; never auto-convert to good |
+| Trust anchor changed | Trust store/clients update per plan |
+| Already-established old connection | Behaves per session policy |
 
-Không tắt validation chứng thư để làm bài thử “vượt qua lỗi”. Điều đó làm mất chính kiểm soát cần đánh giá.
+Never disable certificate validation to make a test "pass past errors." That eliminates the exact control under evaluation.
 
-### 13.4. In-flight, job và side effect
+### 13.4. In-flight, jobs, and side effects
 
-Kiểm tra:
+Test:
 
-- Một operation đang chạy khi quyết định được ghi.
-- Một job tạo trước nhưng chạy sau revoke.
-- Retry của một request bị từ chối.
-- Tác vụ migration dùng key cũ.
-- Một artifact đã tạo nhưng chưa được tải.
-- Hai thay đổi policy diễn ra gần nhau.
+- An operation running while the decision is recorded.
+- A job created before yet executing after revocation.
+- Retries of a rejected request.
+- Migration tasks using the old key.
+- A generated artifact not yet downloaded.
+- Two policy changes occurring close together.
 
-Quan sát trạng thái nghiệp vụ và side effect, không chỉ response code. Một lời gọi bị báo lỗi nhưng đã phát hành chữ ký, plaintext hoặc quyền mới có thể không đạt yêu cầu.
+Inspect business state and side effects, not merely response codes. A call returning an error that already issued a signature, plaintext, or new grant may fail requirements.
 
-### 13.5. Restore và khôi phục quyền
+### 13.5. Restore and permission reinstatement
 
-Trong môi trường thử:
+In test environments:
 
-- Restore một snapshot có trạng thái ACTIVE cũ.
-- Khởi động workload với trust set cũ.
-- Khôi phục một replica chưa nhận revoke.
-- Đổi alias sau quyết định.
-- Gửi lại sự kiện cũ.
-- Thực hiện một quy trình bật lại có thẩm quyền nếu policy cho phép.
+- Restore a snapshot carrying an old `ACTIVE` status.
+- Boot a workload with an old trust set.
+- Recover a replica that missed the revocation.
+- Change an alias after the decision.
+- Replay an old event.
+- Execute an authorized re-enable procedure if policy allows.
 
-Điều kiện đạt là không có đường nào tự biến quyết định thu hồi thành ACTIVE. Những hành động phục hồi được phép phải tạo một quyết định mới, có scope và audit tương ứng.
+Passing requires no path automatically flips a revocation decision back to `ACTIVE`. Permitted recovery actions must generate a fresh decision with matching scope and audit.
 
-### 13.6. Thử lỗi quyền quản trị
+### 13.6. Administrative privilege failure tests
 
-Cần xác nhận:
+Verify:
 
-- Workload chỉ có quyền dùng key không tự revoke được key khác.
-- Actor không có thẩm quyền không tạo quyết định.
-- Thông điệp giả không được consumer tin.
-- Thay target hoặc epoch ngoài policy bị phát hiện.
-- Quyền khẩn cấp có giới hạn và được ghi nhận.
+- Workloads with key usage rights alone cannot revoke other keys.
+- Unauthorized actors cannot create decisions.
+- Forged messages are not trusted by consumers.
+- Changing target or epoch outside policy is detected.
+- Emergency rights are bounded and recorded.
 
-Revocation bảo vệ hệ thống nhưng cũng có thể là công cụ làm gián đoạn nếu control plane không được bảo vệ.
+Revocation protects the system, yet can also serve as a disruption vector if the control plane is unprotected.
 
-## 14. Vận hành và xử lý sự cố
+## 14. Operations and incident response
 
-### 14.1. Runbook theo loại key
+### 14.1. Runbooks by key type
 
-Một runbook cần có:
+A runbook requires:
 
-- Cách xác định target và owner.
-- Cách ngừng operation liên quan.
-- Cách phân phối trạng thái.
-- Cách kiểm chứng theo vùng/workload.
-- Cách thay key hoặc trust binding.
-- Cách xử lý dữ liệu cũ.
-- Cách giữ bằng chứng và tránh lộ secret.
-- Cách đánh giá khả năng phục hồi và hủy về sau.
+- Identifying target and owner.
+- Halting related operations.
+- Distributing status.
+- Verifying across regions/workloads.
+- Replacing keys or trust bindings.
+- Handling legacy data.
+- Preserving evidence without leaking secrets.
+- Assessing recoverability and later destruction.
 
-Không chỉ ghi một lệnh disable rồi coi sự cố đã đóng.
+Never just run one disable command and consider the incident closed.
 
-### 14.2. Chỉ số có ý nghĩa
+### 14.2. Meaningful metrics
 
-Có thể theo dõi:
+Track:
 
-- Thời gian từ quyết định đến từng điểm thực thi.
-- Node chưa xác nhận hoặc snapshot quá cũ.
-- Operation dùng target bị thu hồi.
-- Key service/status service không khả dụng.
-- Số verifier vẫn dùng trust set cũ.
-- Session/job ngoài cửa sổ policy.
-- Sự kiện epoch lùi hoặc mất khoảng.
-- Luồng phục hồi dùng key cũ.
+- Time from decision to each enforcement point.
+- Unacknowledged nodes or stale snapshots.
+- Operations using revoked targets.
+- Key service/status service unavailability.
+- Verifiers still using stale trust sets.
+- Sessions/jobs outside policy windows.
+- Epoch rollback or gap events.
+- Recovery flows using old keys.
 
-Không ghi raw key hoặc plaintext vào log chẩn đoán. Tham chiếu key và thông tin sự cố cũng cần quyền truy cập phù hợp.
+Never log raw keys or plaintext into diagnostic logs. Key references and incident details also require proper access controls.
 
-### 14.3. Không đồng nhất xác nhận với hiệu lực
+### 14.3. Do not equate acknowledgment with effectiveness
 
-Consumer ACK một sự kiện chỉ chứng minh một bước giao tiếp đã diễn ra. Nó không tự chứng minh mọi thread, cache, provider hoặc process liên quan đã chặn operation.
+A consumer ACK proves a communication step occurred. It does not prove all related threads, caches, providers, or processes blocked the operation.
 
-Có thể cần kết hợp ACK, readback và phép thử hành vi tổng hợp. Cách kiểm chứng phải phù hợp mức rủi ro và chi phí, không chỉ chọn một tín hiệu dễ thu.
+Combining ACKs, readbacks, and synthetic behavioral probes may be needed. Verification methods must fit risk and cost rather than picking whichever signal is easiest to collect.
 
-### 14.4. Diễn tập định kỳ
+### 14.4. Periodic drills
 
-Một cơ chế thu hồi ít được dùng có thể hỏng khi thực sự cần. Diễn tập bằng key thử giúp phát hiện:
+A rarely exercised revocation mechanism can break when genuinely needed. Drills using test keys help uncover:
 
-- Inventory thiếu.
-- Quá nhiều bản copy.
-- Cache dài hơn SLO.
-- Quyền khẩn cấp không hoạt động.
-- Client không có kênh cập nhật.
-- Restore tái tạo state cũ.
-- Runbook chưa có owner đúng.
+- Missing inventory.
+- Excessive copies.
+- Caches exceeding SLOs.
+- Broken emergency permissions.
+- Clients lacking update channels.
+- Restores recreating stale states.
+- Runbooks lacking clear owners.
 
-Kết quả cần dẫn tới điều chỉnh yêu cầu hoặc kiến trúc, không chỉ đánh dấu đã chạy một thao tác.
+Results should drive requirement or architectural adjustments, not merely check off that a drill ran.
 
-## 15. Những sai lầm thường gặp
+## 15. Common mistakes
 
-### 15.1. Rotation được coi là revocation
+### 15.1. Treating rotation as revocation
 
-Key mới không làm verifier tự ngừng tin key cũ. Cần quyết định và phân phối trạng thái chấp nhận rõ.
+A new key does not make verifiers stop trusting the old key. Acceptance status must be decided and distributed explicitly.
 
-### 15.2. Disable KMS được coi là xóa mọi copy
+### 15.2. Treating KMS disable as deleting all copies
 
-Material hoặc DEK đã có ở nơi khác có thể còn khả dụng. Phạm vi hứa hẹn phải theo inventory và cơ chế thật.
+Material or DEKs held elsewhere may remain usable. Promised scope must match actual inventory and mechanisms.
 
-### 15.3. Còn hạn chứng thư nghĩa là còn đáng tin
+### 15.3. Treating unexpired certificates as still trusted
 
-Expiry và revocation là hai điều kiện khác nhau. Validation phải đáp ứng policy cho cả hai.
+Expiration and revocation are distinct conditions. Validation must satisfy policy for both.
 
-### 15.4. Unknown hoặc timeout được coi là good
+### 15.4. Treating unknown or timeout as good
 
-Không lấy sự thiếu thông tin làm bằng chứng chưa bị thu hồi. Nếu có degraded mode, phải định nghĩa và giới hạn.
+Never treat absence of information as proof a key is unrevoked. If a degraded mode exists, define and bound it.
 
-### 15.5. Một timestamp tự khai chứng minh lịch sử
+### 15.5. A self-asserted timestamp proves history
 
-Thời điểm được tạo bởi key đã lộ không luôn là bằng chứng độc lập. Cần xem xét nguồn thời gian và bằng chứng tin cậy phù hợp.
+Timestamps generated by a compromised key are not always independent evidence. Evaluate time sources and corroborating trust evidence.
 
-### 15.6. Chỉ đo control plane
+### 15.6. Measuring only the control plane
 
-State mới trên console không chứng minh mọi verifier hoặc cache đã dừng chấp nhận. Cần bằng chứng ở đường thực thi.
+New state on a console does not prove every verifier or cache stopped accepting the key. Execution-path evidence is required.
 
-### 15.7. Xóa key ngay để kết thúc sự cố
+### 15.7. Immediately deleting keys to close an incident
 
-Hủy không có inventory có thể làm mất dữ liệu cần phục hồi. Revoke và destroy cần gate khác nhau.
+Uninventoried destruction can destroy data needed for recovery. Revoke and destroy require separate gates.
 
-### 15.8. Restore đưa key bị lộ hoạt động lại
+### 15.8. Restores reactivate exposed keys
 
-Backup không được là đường bypass trạng thái thu hồi. Quy trình phục hồi phải đối chiếu policy hiện hành trước khi phục vụ.
+Backups must never bypass revocation status. Recovery procedures must reconcile current policy before serving traffic.
 
-## 16. Điểm cần ghi nhớ
+## 16. Key takeaways
 
-Key revocation là một quyết định có phạm vi về việc tiếp tục dùng hoặc tin một khóa, version hay binding. Nó khác rotation, hết hạn và hủy material.
+Key revocation is a scoped decision regarding continued use or trust of a key, version, or binding. It differs from rotation, expiration, and material destruction.
 
-Thiết kế phải xác định target bất biến, operation, thẩm quyền, độ trễ hiệu lực và những nơi giữ trạng thái hoặc material. Cache, verifier offline, session và job đang chạy là những phần của hợp đồng thu hồi.
+Designs must specify immutable targets, operations, authority, effective latency, and places holding state or material. Caches, offline verifiers, sessions, and in-flight jobs all belong to the revocation contract.
 
-Bằng chứng chấp nhận cần cho thấy quyền bị chặn ở đường thực thi trong thời hạn đã công bố, không chỉ có một state trong control plane. Phục hồi dữ liệu và thay key phải giữ quyết định thu hồi, không âm thầm đưa material không còn đáng tin trở lại luồng bình thường.
+Acceptance evidence must show permissions blocked on execution paths within published bounds—not merely a control-plane state. Data recovery and key replacement must preserve revocation decisions rather than silently returning untrusted material to normal flows.

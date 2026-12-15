@@ -1,298 +1,298 @@
 # TLS configuration
 
-## 1. Mục tiêu của yêu cầu cấu hình TLS
+## 1. Objective of TLS configuration requirements
 
-Cấu hình TLS quyết định cách một kết nối được bảo vệ về tính bí mật, tính toàn vẹn và danh tính của bên tham gia. Trong thiết kế yêu cầu bảo mật, công việc không dừng ở câu “bật HTTPS”. Cần đặc tả rõ bên nào kết nối tới bên nào, danh tính nào được chấp nhận, bộ quy tắc mật mã nào được phép và điều gì xảy ra khi không thể xác minh kết nối.
+TLS configuration determines how a connection is protected for confidentiality, integrity, and participant identity. In security requirements engineering, work does not stop at "enable HTTPS." It must clearly specify who connects to whom, which identities are accepted, which cryptographic rulesets are permitted, and what happens when a connection cannot be verified.
 
-Một yêu cầu có thể kiểm chứng cần trả lời:
+A verifiable requirement must answer:
 
-- TLS bắt buộc trên những chặng truyền dữ liệu nào?
-- Phiên bản giao thức và các thuật toán nào được phép thương lượng?
-- Client xác minh danh tính server bằng cách nào?
-- Tuyến nào yêu cầu xác thực client bằng chứng thư, tức mTLS?
-- Ai được cấp, đọc, thay và thu hồi khóa hoặc chứng thư?
-- Hệ thống xử lý ra sao khi chứng thư hết hạn, không tin cậy hoặc sai danh tính?
-- Kiểm thử nào chứng minh cấu hình thực tế đáp ứng các điều kiện đó?
+- On which data transmission hops is TLS mandatory?
+- Which protocol versions and algorithms may be negotiated?
+- How does the client verify server identity?
+- Which paths require client certificate authentication, i.e., mTLS?
+- Who may issue, read, replace, and revoke keys or certificates?
+- How does the system behave when certificates are expired, untrusted, or have mismatched identities?
+- Which tests prove the real configuration satisfies those conditions?
 
-Bài học dùng dịch vụ xử lý đơn hàng làm ví dụ. Những tập thuật toán, thời hạn và ngưỡng vận hành được nêu là **chính sách minh họa của dịch vụ**, cần được lựa chọn theo mô hình đe dọa, khả năng nền tảng và yêu cầu tương thích của hệ thống thực tế.
+This lesson uses an order-processing service as an example. Listed algorithm sets, lifetimes, and operational thresholds are **illustrative service policies** to be selected based on the threat model, platform capabilities, and compatibility needs of the actual system.
 
-TLS bảo vệ một kênh giữa hai đầu kết thúc TLS. Khi một proxy giải mã rồi tạo kết nối mới, cần đặc tả riêng từng kênh. Các yêu cầu phân quyền nghiệp vụ, bảo vệ dữ liệu lưu trữ và kiểm soát nội dung log vẫn cần điểm cưỡng chế riêng.
+TLS protects a channel between two TLS termination endpoints. When a proxy decrypts and opens a new connection, specify each channel separately. Business authorization, stored data protection, and log content controls still require separate enforcement points.
 
-## 2. Chuyển mô hình đe dọa thành yêu cầu
+## 2. Translating the threat model into requirements
 
-| Đe dọa hoặc sai sót | Hậu quả | Yêu cầu cần rút ra |
+| Threat or flaw | Consequence | Requirement to derive |
 | --- | --- | --- |
-| Client bỏ qua lỗi chứng thư để kết nối thành công | Kết nối tới server giả mạo | Xác minh chuỗi tin cậy, thời hạn và danh tính đích; từ chối khi không đạt |
-| Chỉ bật TLS từ người dùng tới proxy | Dữ liệu rõ xuất hiện ở chặng proxy–ứng dụng | Lập danh mục và áp chính sách cho từng chặng có dữ liệu cần bảo vệ |
-| Listener còn chấp nhận giao thức hoặc thuật toán ngoài chính sách | Có đường thương lượng không đáp ứng mức bảo vệ đã chọn | Dùng danh sách cho phép và kiểm thử cả trường hợp bị cấm |
-| Tin mọi chứng thư do một CA cấp như cùng một danh tính | Một workload khác truy cập tài nguyên không thuộc quyền | Ánh xạ danh tính đã xác minh sang quyền cụ thể |
-| Lộ private key | Có thể giả mạo bên sở hữu khóa trong phạm vi hệ thống tin cậy | Bảo vệ khóa, giới hạn quyền dùng, xoay vòng và xử lý thu hồi |
-| Cert mới chỉ được nạp trên một phần instance | Người dùng nhận hành vi khác nhau theo đường định tuyến | Kiểm tra phiên bản và chứng thư thực tế trên toàn bộ phạm vi phục vụ |
-| Bật TLS 1.3 early data cho thao tác tạo đơn | Yêu cầu có thể bị phát lại | Có chính sách riêng cho 0-RTT và thao tác không an toàn khi lặp |
-| Giữ session cũ sau khi danh tính bị thu hồi | Thu hồi không đạt thời hạn đã cam kết | Đặc tả cả kết nối đang mở, session resumption và trạng thái thu hồi |
+| Client ignores certificate errors to connect successfully | Connecting to an impersonating server | Verify trust chain, validity period, and target identity; reject when unmet |
+| Enabling TLS only from users to proxy | Plaintext data appears on the proxy–application hop | Inventory and apply policies per hop carrying protected data |
+| Listener still accepts out-of-policy protocols or algorithms | Negotiation path fails the chosen protection level | Use allowlists and test prohibited cases as well |
+| Trusting any certificate from one CA as the same identity | Another workload accesses out-of-privilege resources | Map verified identity to concrete permissions |
+| Private key exposure | Key holder can be impersonated within the trust system | Protect keys, restrict usage permissions, rotate, and handle revocation |
+| New cert loaded on only part of instances | Users receive varying behavior by routing path | Verify actual versions and certificates across the full serving scope |
+| Enabling TLS 1.3 early data for order-creation operations | Requests can be replayed | Have explicit policy for 0-RTT and replay-unsafe operations |
+| Keeping old sessions after identity revocation | Revocation misses committed deadline | Specify open connections, session resumption, and revocation status |
 
-Ví dụ yêu cầu còn mơ hồ:
+Example vague requirement:
 
-> Dịch vụ phải sử dụng chứng thư an toàn.
+> The service must use secure certificates.
 
-Có thể chuyển thành:
+Can be rewritten as:
 
-> Trên chặng proxy–orders, proxy phải xác minh chứng thư server theo trust bundle được phê duyệt và tên DNS dự kiến của dịch vụ. Khi chuỗi tin cậy hoặc tên DNS không hợp lệ, proxy phải từ chối kết nối và không chuyển sang HTTP.
+> On the proxy–orders hop, the proxy must verify the server certificate against the approved trust bundle and the service's expected DNS name. When the trust chain or DNS name is invalid, the proxy must reject the connection and must not fall back to HTTP.
 
-Đây là yêu cầu có hành vi, phạm vi và kết quả kiểm thử rõ ràng.
+This is a requirement with clear behavior, scope, and test outcomes.
 
-## 3. Xác định các chặng TLS và ranh giới tin cậy
+## 3. Identifying TLS hops and trust boundaries
 
-Một kiến trúc tham khảo:
+A reference architecture:
 
 ```mermaid
 flowchart LR
-    U[Client bên ngoài] -->|TLS A| E[Edge proxy]
+    U[External client] -->|TLS A| E[Edge proxy]
     E -->|mTLS B| O[Orders service]
     O -->|TLS C| D[Database]
-    O -->|TLS D| P[Dịch vụ đối tác]
+    O -->|TLS D| P[Partner service]
 ```
 
-Với kiến trúc này, không thể dùng kết quả kiểm tra chặng A để kết luận rằng chặng B, C và D đã an toàn.
+With this architecture, results from testing hop A cannot be used to conclude that hops B, C, and D are secure.
 
-| Chặng | TLS client | TLS server | Danh tính cần xác minh |
+| Hop | TLS client | TLS server | Identity to verify |
 | --- | --- | --- | --- |
-| A | Client bên ngoài | Edge proxy | Client kiểm tra tên DNS công khai và chuỗi chứng thư của edge |
-| B | Edge proxy | Orders service | Proxy kiểm tra orders; orders kiểm tra danh tính chứng thư của proxy |
-| C | Orders service | Database | Orders kiểm tra danh tính endpoint database; cách xác thực client theo hợp đồng của database |
-| D | Orders service | Đối tác | Orders kiểm tra danh tính endpoint đối tác và chính sách đích được phép |
+| A | External client | Edge proxy | Client checks public DNS name and edge certificate chain |
+| B | Edge proxy | Orders service | Proxy verifies orders; orders verifies proxy certificate identity |
+| C | Orders service | Database | Orders verifies database endpoint identity; client auth per database contract |
+| D | Orders service | Partner | Orders verifies partner endpoint identity and allowed target policy |
 
-Mỗi chặng nên có hồ sơ gồm:
+Each hop should have a profile containing:
 
-1. Nguồn, đích, cổng, loại dữ liệu và người chịu trách nhiệm.
-2. Vị trí kết thúc TLS.
-3. Tên hoặc định danh đích mong đợi.
-4. Trust bundle dùng để xác minh bên kia.
-5. Chính sách giao thức, thuật toán và xác thực client.
-6. Cách cấp, phân phối, đổi và thu hồi chứng thư.
-7. Bộ kiểm thử và bằng chứng cho cấu hình đang hoạt động.
+1. Source, destination, port, data types, and accountable owner.
+2. TLS termination point.
+3. Expected target name or identifier.
+4. Trust bundle used to verify the peer.
+5. Protocol, algorithm, and client authentication policies.
+6. Certificate issuance, distribution, replacement, and revocation procedures.
+7. Test suite and evidence for the running configuration.
 
-Mạng nội bộ vẫn là một ranh giới cần đánh giá. Nếu có chặng truyền rõ được chấp nhận như một ngoại lệ, hồ sơ phải nêu phạm vi, rủi ro còn lại, biện pháp bù và thời hạn xem xét. Một nhãn “internal” không tự chứng minh rằng mọi bên trên đường truyền đều đáng tin cậy.
+Internal networks remain a boundary needing evaluation. If a plaintext hop is accepted as an exception, the profile must state scope, residual risk, compensating controls, and review deadline. An "internal" label does not by itself prove every party on the path is trustworthy.
 
-### TLS termination, passthrough và danh tính gốc
+### TLS termination, passthrough, and original identity
 
-- Với termination, proxy là đầu nhận TLS từ client. Backend chỉ quan sát được kết nối do proxy tạo tới nó.
-- Với passthrough, dữ liệu TLS được chuyển tiếp để backend thực hiện handshake; khả năng quan sát và định tuyến của lớp trung gian khác với termination.
-- Với termination rồi mã hóa lại, có hai phiên TLS độc lập. Danh tính của proxy trên chặng sau không tự trở thành danh tính của client ban đầu.
+- With termination, the proxy terminates TLS from the client. The backend observes only the connection created to it by the proxy.
+- With passthrough, TLS traffic is forwarded so the backend conducts the handshake; intermediary visibility and routing differ from termination.
+- With termination followed by re-encryption, two independent TLS sessions exist. The proxy's identity on the subsequent hop does not automatically become the original client's identity.
 
-Nếu cần chuyển tiếp danh tính client đã được edge xác minh, phải có hợp đồng riêng cho thông tin được truyền. Backend chỉ tin thông tin đó từ proxy được xác thực, edge phải loại bỏ giá trị cùng tên do client tự gửi và đường đi trực tiếp vượt qua edge phải bị kiểm soát.
+If edge-verified client identity must be forwarded, establish a separate contract for the transmitted info. The backend trusts that info only from authenticated proxies, the edge strips same-named headers self-supplied by clients, and direct paths bypassing the edge must be controlled.
 
-## 4. Đặc tả giao thức và mật mã
+## 4. Protocol and cryptographic specification
 
-### 4.1. Phiên bản giao thức
+### 4.1. Protocol versions
 
-Chính sách minh họa của dịch vụ:
+Illustrative service policy:
 
-- Cho phép TLS 1.3.
-- Cho phép TLS 1.2 trên những chặng còn cần tương thích và đã vượt qua kiểm thử.
-- Từ chối các phiên bản ngoài danh sách này.
-- Không tự động thử lại qua kết nối không mã hóa khi handshake thất bại.
+- Allow TLS 1.3.
+- Allow TLS 1.2 on hops still needing compatibility and having passed testing.
+- Reject versions outside this list.
+- Do not automatically retry over an unencrypted connection when handshakes fail.
 
-Cần nêu rõ tập phiên bản được phép thay vì chỉ viết “TLS mới”. Một thư viện có hỗ trợ một phiên bản không đồng nghĩa phiên bản đó đang được bật trên listener hoặc client thực tế.
+List permitted versions explicitly rather than writing "modern TLS." That a library supports a version does not mean that version is enabled on the actual listener or client.
 
-Nếu dịch vụ chỉ cần TLS 1.3, có thể đặc tả một tập hẹp hơn. Nếu cần một ngoại lệ tương thích, ngoại lệ phải có chủ sở hữu, phạm vi endpoint, tập client và điều kiện kết thúc; tránh nới toàn bộ dịch vụ để hỗ trợ một tích hợp riêng.
+If the service needs only TLS 1.3, specify a narrower set. If a compatibility exception is needed, the exception must have an owner, endpoint scope, client set, and end condition; avoid relaxing the whole service to support one integration.
 
-### 4.2. Cipher suite và những tham số liên quan
+### 4.2. Cipher suites and related parameters
 
-Một tập suite minh họa cho hồ sơ này:
+An illustrative suite set for this profile:
 
-| Phiên bản | Suite được phép trong ví dụ | Điểm cần kiểm tra |
+| Version | Permitted suites in example | Points to check |
 | --- | --- | --- |
-| TLS 1.3 | `TLS_AES_128_GCM_SHA256`, `TLS_AES_256_GCM_SHA384` | Suite mô tả AEAD và hàm băm cho cơ chế dẫn xuất khóa; trao đổi khóa và chữ ký có tham số riêng |
-| TLS 1.2 | `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256`, `TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256` | Phải có chứng thư và khả năng chữ ký phù hợp; dùng trao đổi khóa tạm thời theo hồ sơ |
+| TLS 1.3 | `TLS_AES_128_GCM_SHA256`, `TLS_AES_256_GCM_SHA384` | Suites describe AEAD and hash for key derivation; key exchange and signatures have separate parameters |
+| TLS 1.2 | `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256`, `TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256` | Must have matching certificate and signature capability; use ephemeral key exchange per profile |
 
-Danh sách trên là lựa chọn cho ví dụ, không phải danh sách mọi suite có thể đáp ứng các chính sách khác.
+The list above is an example selection, not a list of every suite capable of meeting other policies.
 
-Cần kiểm tra thêm nhóm trao đổi khóa, thuật toán chữ ký, loại khóa và chứng thư mà nền tảng hỗ trợ. Chỉ hạn chế cipher suite không chứng minh rằng tất cả các tham số mật mã khác đã phù hợp.
+Also check key-exchange groups, signature algorithms, key types, and certificates supported by the platform. Restricting cipher suites alone does not prove all other cryptographic parameters are appropriate.
 
-Một chứng thư có khóa RSA có thể được dùng để xác thực một handshake với trao đổi khóa ECDHE phù hợp. Không nên đánh đồng “chứng thư RSA” với “trao đổi khóa RSA tĩnh”.
+A certificate with an RSA key can authenticate a handshake with appropriate ECDHE key exchange. Never conflate "RSA certificate" with "static RSA key exchange."
 
-Nếu yêu cầu forward secrecy, cần đặc tả các chế độ trao đổi khóa đáp ứng mục tiêu đó, kể cả với kết nối tiếp tục phiên. Việc cho phép TLS 1.3 không có nghĩa mọi hình thức sử dụng PSK và mọi dữ liệu gửi sớm đều có cùng thuộc tính bảo mật.
+If forward secrecy is required, specify key-exchange modes meeting that goal, including resumed sessions. Allowing TLS 1.3 does not mean every PSK usage or early data mode shares identical security properties.
 
-### 4.3. Kiểm tra tập cấu hình và kết quả thương lượng
+### 4.3. Validating configuration sets and negotiated outcomes
 
-Tại thời điểm nạp cấu hình, cần kiểm tra:
+At configuration load time, verify:
 
-- Không có phiên bản hoặc thuật toán ngoài chính sách được bật.
-- Có ít nhất một tổ hợp được phép mà server và client mục tiêu cùng hỗ trợ.
-- Chứng thư, private key, thuật toán chữ ký và thư viện tương thích với tổ hợp đó.
-- Các tham số không được nền tảng hiểu phải gây lỗi rõ ràng.
+- No out-of-policy versions or algorithms are enabled.
+- At least one permitted combination is jointly supported by server and target clients.
+- Certificates, private keys, signature algorithms, and libraries are compatible with that combination.
+- Parameters unrecognized by the platform produce explicit errors.
 
-Khi nghiệm thu, phải kiểm tra handshake thực tế. Một file chứa danh sách suite đúng chưa chứng minh rằng proxy đã nạp file đó, instance khác cũng dùng nó hoặc một listener phụ không còn cấu hình cũ.
+During acceptance, verify actual handshakes. A file listing proper suites does not prove the proxy loaded that file, other instances use it, or an auxiliary listener no longer holds old configuration.
 
-## 5. Xác minh chứng thư, trust store và danh tính
+## 5. Verifying certificates, trust stores, and identities
 
-### 5.1. Tính tin cậy của chuỗi chứng thư
+### 5.1. Trustworthiness of the certificate chain
 
-Client cần xác minh chuỗi chứng thư theo các trust anchor được phê duyệt cho chặng kết nối. Kiểm tra cần tuân theo cơ chế xác minh chứng thư của nền tảng và chính sách liên quan, gồm thời hạn, ràng buộc CA, mục đích sử dụng khóa và các điều kiện cần thiết khác.
+Clients must verify certificate chains against approved trust anchors for the connection hop. Verification must follow the platform's certificate validation mechanism and relevant policy, including validity periods, CA constraints, key usage, and other required conditions.
 
-Server phải cung cấp chuỗi trung gian phù hợp để các client dự kiến xây dựng chuỗi tin cậy. Không nên mặc định yêu cầu server gửi root certificate; trust anchor thường đã được phân phối riêng cho client.
+Servers must serve appropriate intermediates so expected clients can build the trust chain. Do not routinely ask servers to send root certificates; trust anchors are normally distributed separately to clients.
 
-Trust bundle cần có chủ sở hữu và phạm vi. Với chặng workload nội bộ, tin một tập CA rộng hơn cần thiết có thể làm tăng phạm vi danh tính có khả năng được chấp nhận.
+Trust bundles need owners and scopes. On internal workload hops, trusting a broader CA set than necessary can enlarge the scope of potentially accepted identities.
 
-Không thay cơ chế xác minh bằng một trust manager chấp nhận mọi chứng thư. Nếu dùng CA riêng, hãy phân phối đúng trust anchor và xác minh đầy đủ theo chính sách.
+Never replace verification with a trust manager accepting every certificate. If using a private CA, distribute the right trust anchor and verify fully per policy.
 
-Root CA tự ký là một mô hình trust anchor thông thường. Thuộc tính tự ký tự nó không quyết định rằng một kết nối có đáp ứng chính sách hay không; cần xác định rõ nguồn gốc tin cậy và phạm vi sử dụng.
+Self-signed root CAs are a standard trust anchor model. Being self-signed does not itself determine whether a connection meets policy; clearly define trust provenance and usage scope.
 
-### 5.2. Danh tính server dự kiến
+### 5.2. Expected server identity
 
-Một chứng thư hợp lệ theo CA vẫn phải khớp danh tính đích mà client muốn kết nối.
+A CA-valid certificate must still match the target identity the client intends to reach.
 
-- Với đích DNS, sử dụng cơ chế kiểm tra tên theo quy tắc của giao thức và nền tảng, dựa trên SAN phù hợp.
-- Với đích là địa chỉ IP, cần cách kiểm tra và SAN kiểu địa chỉ IP tương ứng; không suy ra một tên tin cậy từ reverse DNS.
-- Không tự xây bộ so khớp wildcard bằng phép kiểm tra chuỗi đơn giản.
-- Không bỏ kiểm tra danh tính chỉ vì chứng thư chưa hết hạn hoặc do CA nội bộ cấp.
+- For DNS targets, use name verification per protocol and platform rules based on appropriate SANs.
+- For IP targets, use matching IP-address SANs and verification; never infer a trusted name from reverse DNS.
+- Never build custom wildcard matchers with naive string checks.
+- Never skip identity verification merely because the certificate is unexpired or issued by an internal CA.
 
-Ví dụ, kết nối dự kiến tới `orders.internal.example` phải từ chối chứng thư chỉ dành cho `billing.internal.example`, dù cả hai do cùng CA cấp.
+For example, a connection intended for `orders.internal.example` must reject a certificate valid only for `billing.internal.example`, even when both are issued by the same CA.
 
-### 5.3. SNI và tên được xác minh
+### 5.3. SNI and verified names
 
-SNI giúp server chọn cấu hình hoặc chứng thư theo tên mà client gửi trong handshake. Nó không thay thế kiểm tra danh tính chứng thư tại client.
+SNI helps the server select a configuration or certificate based on the name sent by the client during the handshake. It does not replace server-identity verification at the client.
 
-Cần làm rõ:
+Clarify:
 
-- Tên đích dự kiến mà client dùng để xác minh.
-- SNI được gửi và chính sách định tuyến liên quan.
-- Hành vi khi SNI không được hỗ trợ hoặc không thuộc endpoint được phép.
-- Cách xử lý listener mặc định để tránh vô tình phục vụ một ứng dụng khác.
+- Expected target name used by the client for verification.
+- Sent SNI and related routing policies.
+- Behavior when SNI is unsupported or not among permitted endpoints.
+- How default listeners are handled to avoid inadvertently serving another application.
 
-Nếu có nhiều hostname cùng đi qua một load balancer, hãy kiểm tra từng hostname và đường định tuyến tương ứng. Một lần handshake thành công với hostname đầu tiên không bao phủ toàn bộ virtual host.
+If multiple hostnames pass through one load balancer, test each hostname and corresponding routing path. One successful handshake with the first hostname does not cover all virtual hosts.
 
-### 5.4. Thời hạn và thu hồi
+### 5.4. Validity periods and revocation
 
-Cần kiểm tra thời điểm bắt đầu, thời điểm hết hạn và điều kiện hiệu lực theo chính sách. Đồng hồ hệ thống phải được đồng bộ và có ngưỡng phát hiện sai lệch phù hợp.
+Check start times, expiration times, and validity conditions per policy. System clocks must be synchronized with appropriate skew-detection thresholds.
 
-Thu hồi cần được đặc tả riêng:
+Revocation must be specified separately:
 
-- Loại chứng thư nào bắt buộc kiểm tra trạng thái thu hồi?
-- Nguồn trạng thái nào được tin cậy?
-- Dữ liệu cache được phép cũ tới mức nào?
-- Khi không lấy được trạng thái, trạng thái là “không rõ” hay “không bị thu hồi”?
-- Trạng thái không rõ dẫn đến hành vi nào trong phạm vi rủi ro đã chấp nhận?
+- Which certificate types require revocation status checking?
+- Which status sources are trusted?
+- How stale may cached status data be?
+- When status cannot be retrieved, is status treated as "unknown" or "not revoked"?
+- Which behavior does unknown status trigger within accepted risk?
 
-Không mặc định rằng thư viện đã bật kiểm tra thu hồi chỉ vì nó kiểm tra chuỗi chứng thư. Cần xác minh khả năng và cấu hình thực tế của nền tảng bằng kiểm thử.
+Do not assume a library has revocation checking enabled merely because it verifies certificate chains. Verify actual platform capability and configuration via testing.
 
-Một cache trạng thái còn mới theo hợp đồng có thể giúp vận hành khi phụ thuộc gián đoạn. Cache quá hạn không được âm thầm coi là bằng chứng hiện hành.
+Status caches fresh per contract can aid operations during dependency outages. Expired caches must never be silently treated as current evidence.
 
-## 6. mTLS: từ chứng thư client đến quyền truy cập
+## 6. mTLS: from client certificate to access rights
 
-mTLS thêm xác thực client bằng chứng thư trên kênh TLS. Trong ví dụ, orders chỉ nhận kết nối ở listener nội bộ khi client trình chứng thư phù hợp.
+mTLS adds certificate-based client authentication on the TLS channel. In the example, orders accepts connections on its internal listener only when clients present matching certificates.
 
-Cần đặc tả ít nhất hai bước:
+Specify at least two steps:
 
-1. **Xác minh chứng thư client:** chuỗi tin cậy, thời hạn, mục đích sử dụng và các điều kiện chính sách.
-2. **Ràng buộc danh tính với quyền:** trích xuất định danh từ trường đã quy định, ánh xạ sang workload hoặc principal và áp dụng quyền truy cập tương ứng.
+1. **Client certificate verification:** trust chain, validity period, key usage, and policy conditions.
+2. **Binding identity to permissions:** extract identifier from the specified field, map to a workload or principal, and apply corresponding access rights.
 
-Ví dụ, chứng thư có SAN URI `urn:service:edge-orders` có thể được ánh xạ tới proxy của orders. Một chứng thư hợp lệ khác mang định danh `urn:service:reporting` không tự được quyền truy cập chức năng của proxy.
+For example, a certificate with SAN URI `urn:service:edge-orders` can map to the orders proxy. Another valid certificate carrying identifier `urn:service:reporting` does not automatically gain access to proxy functions.
 
-Đặc tả phải chỉ rõ trường định danh và cách diễn giải. Không dùng một chuỗi hiển thị tùy ý làm căn cứ phân quyền nếu nguồn cấp chứng thư không bảo đảm ràng buộc cần thiết.
+The specification must state the exact identifier field and interpretation rules. Never use an arbitrary display string for authorization if the certificate issuer does not guarantee the required binding.
 
-### Bắt buộc và tùy chọn là hai hợp đồng khác nhau
+### Mandatory and optional are two different contracts
 
-Một listener yêu cầu mTLS bắt buộc phải từ chối client không có chứng thư tại giai đoạn xác thực được thiết kế. Chế độ chỉ “yêu cầu nếu client có” không đáp ứng cùng hợp đồng.
+A listener requiring mandatory mTLS must reject clients without certificates at the designed authentication stage. A mode that "requests if the client has one" does not satisfy the same contract.
 
-Với chứng thư có chuỗi tin cậy hợp lệ nhưng danh tính không được phép, việc từ chối có thể nằm ở validator TLS hoặc lớp kiểm soát truy cập kế tiếp, tùy kiến trúc. Tiêu chí nghiệm thu cần xác định điểm cưỡng chế và chứng minh không có tài nguyên được bảo vệ nào bị truy cập trước đó.
+For certificates with a valid trust chain yet unauthorized identity, rejection may occur in the TLS validator or subsequent access-control layer, depending on architecture. Acceptance criteria must identify the enforcement point and prove no protected resource is accessed beforehand.
 
-mTLS không thay thế quyền nghiệp vụ của người dùng. Nếu proxy đại diện cho nhiều người dùng, cần đặc tả cách dịch vụ nhận và xác minh ngữ cảnh người dùng sau khi đã xác thực proxy.
+mTLS does not replace business user permissions. If the proxy acts on behalf of multiple users, specify how the service receives and verifies user context after authenticating the proxy.
 
-### Bảo vệ thông tin danh tính chuyển tiếp
+### Protecting forwarded identity information
 
-Nếu edge gửi một header mô tả chứng thư client ban đầu:
+If the edge sends a header describing the original client certificate:
 
-- Edge phải xóa hoặc thay giá trị do bên ngoài tự cung cấp.
-- Backend chỉ tin header trên đường đi từ edge được xác thực và được phép.
-- Backend phải kiểm soát đường truy cập trực tiếp không qua edge.
-- Định dạng, tính toàn vẹn và phạm vi sử dụng thông tin chuyển tiếp phải có hợp đồng rõ.
+- The edge must strip or replace externally supplied values.
+- The backend trusts the header only on paths from authenticated, authorized edges.
+- The backend must control direct access paths bypassing the edge.
+- Format, integrity, and usage scope of forwarded info must have an explicit contract.
 
-Chỉ đặt tên header là “verified” không tạo ra một ranh giới tin cậy.
+Merely naming a header "verified" does not create a trust boundary.
 
-## 7. Vòng đời chứng thư, private key và cấu hình TLS
+## 7. Lifecycle of certificates, private keys, and TLS configurations
 
-### 7.1. Cấp và lưu khóa
+### 7.1. Key issuance and storage
 
-Yêu cầu cần chỉ rõ nơi tạo khóa, thành phần được quyền sử dụng, khả năng xuất khóa và hình thức lưu trữ phù hợp với phân loại dữ liệu.
+Requirements must specify where keys are generated, which components may use them, key exportability, and storage matching data classification.
 
-Nguyên tắc triển khai gồm:
+Implementation principles include:
 
-- Quyền đọc hoặc dùng private key nằm trong phạm vi tối thiểu cần thiết.
-- Cấu hình ứng dụng dùng tham chiếu được quản lý thay cho nhúng khóa vào repository.
-- Không ghi private key, mật khẩu kho khóa hoặc thông tin xác thực vào log.
-- Quyền sửa trust bundle được quản lý chặt vì nó có thể thay đổi những bên được tin cậy.
-- Trước kích hoạt phải kiểm tra chứng thư và private key tương ứng, cùng khả năng sử dụng chúng của tiến trình thực.
+- Read or usage permissions for private keys sit at the minimum required scope.
+- Application config uses managed references instead of embedding keys in repositories.
+- Never log private keys, keystore passwords, or authentication secrets.
+- Edit rights on trust bundles are strictly controlled since they can change trusted parties.
+- Prior to activation, verify matching certificate and private key pairs plus the live process's ability to use them.
 
-Tham chiếu khóa cũng có thể tiết lộ thông tin hạ tầng. Việc ghi định danh nào vào log cần được kiểm soát, dù đó không phải nội dung khóa.
+Key references can also reveal infrastructure details. Which identifiers appear in logs must be controlled, even when they are not key material.
 
-### 7.2. Xoay vòng như một lần thay đổi cấu hình có kiểm tra
+### 7.2. Rotation as a validated configuration change
 
-Một luồng thay đổi tham khảo:
+A reference change flow:
 
 ```text
-Nhận gói chứng thư/khóa đã được phép
-  -> kiểm tra định dạng, cặp khóa và chuỗi
-  -> kiểm tra danh tính, hiệu lực và chính sách mật mã
-  -> kiểm tra trust bundle và các client mục tiêu
-  -> dựng cấu hình TLS mới ở trạng thái chưa phục vụ
-  -> kiểm tra handshake
-  -> kích hoạt theo cơ chế nhất quán của nền tảng
-  -> xác nhận phiên bản thực tế trên các instance
-  -> xử lý kết nối/session cũ theo chính sách
+Receive authorized certificate/key bundle
+  -> validate format, keypair match, and chain
+  -> validate identity, validity period, and cryptographic policy
+  -> validate trust bundle and target clients
+  -> stage new TLS configuration without serving yet
+  -> test handshake
+  -> activate via platform consistency mechanism
+  -> confirm actual version across instances
+  -> handle old connections/sessions per policy
 ```
 
-Không sửa dần file chứng thư và file khóa đang được sử dụng theo cách có thể làm một tiến trình đọc cặp không khớp. Cần dùng cơ chế phân phối và kích hoạt mà nền tảng hỗ trợ, có khả năng xác nhận đúng gói được nạp.
+Do not incrementally edit active certificate and key files in a way that lets a process read a mismatched pair. Use distribution and activation mechanisms supported by the platform capable of confirming the exact loaded bundle.
 
-Thay đổi trust anchor có thể cần giai đoạn chồng lấn có kiểm soát: phân phối trust mới, chuyển chứng thư, xác nhận client tương thích rồi gỡ trust cũ. Giai đoạn chồng lấn phải có phạm vi và thời hạn, tránh để trust cũ tồn tại vô hạn.
+Changing trust anchors may require a controlled overlap phase: distribute new trust, switch certificates, confirm client compatibility, then remove old trust. Overlap phases must have bounded scope and duration to avoid retaining old trust indefinitely.
 
-### 7.3. Mốc thời gian phải đo được
+### 7.3. Timelines must be measurable
 
-Một hợp đồng vận hành minh họa cho loại chứng thư có thời hạn ít nhất 30 ngày:
+An illustrative operational contract for certificates with at least a 30-day lifetime:
 
-- Bắt đầu quy trình gia hạn khi thời gian còn lại không quá 14 ngày.
-- Cảnh báo mức nghiêm trọng khi thời gian còn lại không quá 3 ngày mà chưa có bản thay thế hoạt động.
-- Sau khi gói thay thế được phê duyệt và sẵn sàng, mọi instance trong phạm vi phải dùng gói mới cho handshake mới trong tối đa 15 phút.
-- Giám sát endpoint mỗi 60 giây và phát cảnh báo trong tối đa 120 giây kể từ khi một lần kiểm tra phát hiện vi phạm.
+- Begin renewal workflow when remaining lifetime is at most 14 days.
+- Critical alert when remaining lifetime is at most 3 days without an active replacement.
+- After the replacement bundle is approved and ready, all in-scope instances must use the new bundle for new handshakes within at most 15 minutes.
+- Monitor endpoints every 60 seconds and alert within at most 120 seconds from when a check detects a violation.
 
-Các giá trị này chỉ phù hợp nếu loại chứng thư, khả năng tự động hóa và thời gian xử lý sự cố hỗ trợ chúng. Chứng thư ngắn hạn cần ngưỡng phù hợp khác; không sao chép một mốc ngày cố định cho mọi loại.
+These values fit only if certificate types, automation capabilities, and incident response times support them. Short-lived certificates require different thresholds; never copy fixed day counts across all types.
 
-### 7.4. Khôi phục và thu hồi khẩn cấp
+### 7.4. Recovery and emergency revocation
 
-Nếu gói mới không hợp lệ, có thể giữ bản đang chạy **khi bản đó vẫn còn hợp lệ và được phép sử dụng**. Không quay lại chứng thư đã thu hồi hoặc hết hạn chỉ vì nó từng hoạt động.
+If a new bundle is invalid, the running version may be kept **only when that version remains valid and permitted for use**. Never revert to a revoked or expired certificate merely because it once worked.
 
-Kịch bản lộ khóa cần có yêu cầu riêng về:
+Key-compromise scenarios require dedicated requirements for:
 
-- Chặn handshake mới dùng danh tính hoặc chứng thư bị ảnh hưởng.
-- Thu hồi hoặc thay thế vật liệu xác thực và trust liên quan.
-- Xử lý kết nối đang mở.
-- Vô hiệu hóa hoặc giới hạn session tiếp tục nếu cần.
-- Thời hạn áp dụng trên toàn bộ instance và cách chứng minh đã hoàn tất.
+- Blocking new handshakes using affected identities or certificates.
+- Revoking or replacing related authentication material and trust.
+- Handling open connections.
+- Invalidating or bounding resumed sessions if needed.
+- Enforcement deadline across all instances and how completion is proven.
 
-Xoay chứng thư không tự đóng mọi kết nối đang mở. Session resumption cũng có thể tiếp tục dựa trên trạng thái đã thiết lập trước đó. Thời hạn thu hồi danh tính phải tính cả các cơ chế này.
+Rotating a certificate does not automatically close open connections. Session resumption can also continue using previously established state. Identity revocation deadlines must account for these mechanisms.
 
-## 8. Session resumption và TLS 1.3 early data
+## 8. Session resumption and TLS 1.3 early data
 
-Session resumption có thể giảm chi phí handshake, nhưng cần đánh giá việc ràng buộc session với danh tính và chính sách hiện tại.
+Session resumption can lower handshake cost, yet binding sessions to current identity and policy must be evaluated.
 
-Đặc tả cần nêu:
+Specifications must state:
 
-- Thời hạn session hoặc ticket.
-- Phạm vi instance và môi trường được chấp nhận ticket.
-- Cách bảo vệ, thay và vô hiệu hóa khóa ticket nếu nền tảng sử dụng chúng.
-- Cách xử lý thay đổi trust, quyền, thu hồi chứng thư và danh tính client.
-- Chế độ trao đổi khóa của phiên tiếp tục nếu có yêu cầu forward secrecy.
+- Session or ticket lifetime.
+- Scope of instances and environments accepting tickets.
+- How ticket keys are protected, rotated, and invalidated if used by the platform.
+- Handling changes in trust, permissions, certificate revocation, and client identity.
+- Key-exchange mode of resumed sessions if forward secrecy is required.
 
-Không được giả định mỗi lần tiếp tục session đều thực hiện đầy đủ lại các bước kiểm tra chứng thư như một handshake ban đầu. Cần kiểm tra hành vi của stack được chọn và bổ sung kiểm soát nếu thời hạn thu hồi yêu cầu chặt hơn.
+Never assume every session resumption re-runs all certificate checks like an initial handshake. Verify the chosen stack's behavior and add controls if revocation deadlines require tighter enforcement.
 
-TLS 1.3 early data, thường gọi là 0-RTT, có rủi ro phát lại. Chính sách minh họa của dịch vụ đơn hàng là **tắt early data** cho các endpoint nghiệp vụ.
+TLS 1.3 early data, often called 0-RTT, carries replay risk. The illustrative policy for the order service is **disabling early data** for business endpoints.
 
-Nếu một hệ thống khác cho phép early data, phải xác định rõ thao tác nào an toàn trước phát lại và cơ chế chống phát lại có hiệu lực trong phạm vi nào. Phạm vi nhiều instance hoặc nhiều vùng triển khai cần được đánh giá riêng. Không coi việc sử dụng TLS 1.3 là bằng chứng rằng một yêu cầu tạo đơn chỉ được xử lý một lần.
+If another system permits early data, clearly specify which operations are replay-safe and within what scope anti-replay mechanisms hold. Multi-instance or multi-region deployments need separate evaluation. Never treat using TLS 1.3 as proof that an order-creation request executes only once.
 
-## 9. Mô hình đặc tả cấu hình tham khảo
+## 9. Reference configuration specification model
 
-Đoạn YAML sau là **mô hình yêu cầu**, không phải cú pháp cấu hình của một proxy hay thư viện cụ thể. Khi triển khai, cần ánh xạ từng trường sang tùy chọn thật và kiểm tra trên nền tảng tương ứng.
+The following YAML is a **requirements model**, not configuration syntax for a specific proxy or library. In implementation, map each field to real options and verify on the corresponding platform.
 
 ```yaml
 profileId: orders-production-tls-v1
@@ -331,22 +331,22 @@ clientPolicy:
   credentialRef: credentials/edge/production/client-v6
 ```
 
-Hồ sơ này cần được kiểm tra thêm:
+This profile requires additional checks:
 
-- Các tham chiếu phải thuộc đúng dịch vụ, môi trường và phiên bản được phép.
-- Issuer hoặc CA mới không được ứng viên tự thêm vào tập tin cậy nếu không có thẩm quyền.
-- Danh sách suite có giao với khả năng thực của client/server và loại chứng thư.
-- Không có nguồn ghi đè nào làm mất yêu cầu xác minh danh tính.
-- Mọi thay đổi đều được kiểm tra trên cấu hình hiệu lực sau khi kết hợp nguồn.
-- Gói đang chạy phải truy vết được về phiên bản hồ sơ và các tham chiếu cụ thể.
+- References must belong to the right service, environment, and permitted version.
+- Candidates must not add new issuers or CAs to trusted sets without authority.
+- Suite lists intersect with real client/server capabilities and certificate types.
+- No override source removes identity verification requirements.
+- Every change is validated on effective configuration after merging sources.
+- Running bundles must trace back to profile versions and specific references.
 
-Nếu cho phép cấu hình chứng thư bằng tham chiếu “latest”, phải đặc tả cách bảo đảm tài nguyên được dùng đúng với tài nguyên đã kiểm tra. Một phiên bản bất biến hoặc cơ chế kích hoạt có bảo đảm tương đương giúp tránh việc nội dung đổi giữa kiểm tra và sử dụng.
+If configuring certificates via a "latest" reference is allowed, specify how to ensure the used resource matches the validated resource. Immutable versions or equivalent activation guarantees help prevent content changing between check and use.
 
-## 10. Ví dụ Java: client xác minh server
+## 10. Java example: client verifying server
 
-Ví dụ dùng Java 17 trở lên và thư viện chuẩn để thực hiện một TLS handshake cho đích DNS. Nó minh họa việc đặt phiên bản giao thức, SNI và kiểm tra danh tính HTTPS.
+This example uses Java 17+ and standard libraries to perform a TLS handshake for a DNS target. It illustrates setting protocol versions, SNI, and HTTPS identity verification.
 
-`SSLContext` được truyền vào phải đã được khởi tạo với trust manager phù hợp chính sách. Nếu chặng kết nối yêu cầu chứng thư client, context còn phải có key manager tương ứng.
+The passed `SSLContext` must already be initialized with a policy-compliant trust manager. If the connection hop requires a client certificate, the context must also include the corresponding key manager.
 
 ```java
 import javax.net.ssl.SNIHostName;
@@ -394,138 +394,138 @@ public final class VerifiedTlsConnection {
 }
 ```
 
-Những ràng buộc cần đọc cùng ví dụ:
+Constraints to read alongside the example:
 
-1. `expectedDnsName` đến từ đích được phê duyệt. Việc TLS kiểm tra đúng chứng thư không thay thế allowlist đích hoặc kiểm soát SSRF.
-2. `HTTPS` ở đây chọn cơ chế kiểm tra danh tính endpoint của socket; nó không tự gửi một yêu cầu HTTP.
-3. SNI giúp server chọn chứng thư; endpoint identification kiểm tra chứng thư nhận được với tên đích dự kiến.
-4. Context không được dùng trust manager bỏ qua xác minh. Đoạn mã không hiển thị nội dung kho khóa hay mật khẩu.
-5. Danh sách cipher suite, nhóm khóa, thuật toán chữ ký và chính sách thu hồi chưa được cấu hình trong đoạn mã; cần hoàn thiện ở hồ sơ TLS thực.
-6. Các timeout là ví dụ cho kết nối và thao tác đọc của socket. Chúng không tạo ra một deadline tổng cho DNS, toàn bộ handshake và mọi tầng xử lý.
-7. Ví dụ dành cho hostname DNS; không sao chép cách tạo SNI hostname này để xử lý tùy tiện một địa chỉ IP.
-8. Nếu nền tảng không hỗ trợ chính sách đã chọn, cần phát hiện khi khởi tạo hoặc kiểm tra trước phục vụ, thay vì âm thầm nới chính sách.
+1. `expectedDnsName` comes from an approved target. Proper TLS certificate checking does not replace target allowlists or SSRF controls.
+2. `HTTPS` here selects the socket's endpoint identification algorithm; it does not itself send an HTTP request.
+3. SNI helps the server pick a certificate; endpoint identification checks the received certificate against the expected target name.
+4. The context must not use a verification-bypassing trust manager. The snippet shows no keystore contents or passwords.
+5. Cipher suites, key groups, signature algorithms, and revocation policy are not configured in this snippet; complete them in the actual TLS profile.
+6. Timeouts are examples for socket connect and read operations. They do not create an overall deadline covering DNS, the full handshake, and all processing layers.
+7. The example targets DNS hostnames; do not copy this `SNIHostName` construction to handle arbitrary IP addresses.
+8. If the platform does not support the chosen policy, detect this at initialization or pre-serving checks rather than silently relaxing policy.
 
-Chỉ thấy `startHandshake()` thành công chưa đủ để nghiệm thu toàn bộ hồ sơ TLS. Cần kiểm tra suite được thương lượng, trust thực tế, trạng thái chứng thư, yêu cầu mTLS và hành vi ứng dụng sau handshake.
+Merely seeing `startHandshake()` succeed is insufficient to accept the whole TLS profile. Verify negotiated suites, actual trust, certificate state, mTLS enforcement, and post-handshake application behavior.
 
-## 11. Bộ yêu cầu và tiêu chí nghiệm thu minh họa
+## 11. Illustrative requirements set and acceptance criteria
 
-| Mã | Yêu cầu | Tiêu chí có thể kiểm chứng |
+| ID | Requirement | Verifiable criteria |
 | --- | --- | --- |
-| SEC-TLS-01 | Mọi chặng trong phạm vi phải áp dụng đúng hồ sơ TLS đã phê duyệt | Có danh mục chặng; kiểm thử kết nối thực tế theo từng chặng và listener |
-| SEC-TLS-02 | Chỉ cho phép phiên bản và thuật toán trong hồ sơ | Probe ngoài tập bị từ chối; probe phù hợp thương lượng được tổ hợp được phép |
-| SEC-TLS-03 | Client phải xác minh chuỗi chứng thư và danh tính server | Cert sai CA, hết hạn hoặc sai tên đều không tạo kết nối ứng dụng được chấp nhận |
-| SEC-TLS-04 | Chặng B bắt buộc client authentication | Client không có cert hoặc có cert không tin cậy không truy cập được listener được bảo vệ |
-| SEC-TLS-05 | Chỉ danh tính mTLS được phép mới có quyền tương ứng | Cert hợp lệ của workload khác vẫn bị từ chối trước truy cập tài nguyên |
-| SEC-TLS-06 | Lỗi TLS không được dẫn đến fallback truyền rõ | Kiểm thử làm handshake thất bại và xác nhận không có lần thử HTTP thay thế |
-| SEC-TLS-07 | Gói khóa/chứng thư phải được kiểm tra trước kích hoạt | Gói sai cặp khóa, sai danh tính hoặc không hợp lệ bị từ chối; bản hoạt động không bị cập nhật một phần |
-| SEC-TLS-08 | Gói được duyệt phải áp dụng cho handshake mới trong 15 phút | Bằng chứng trên mọi instance trong phạm vi cho thấy phiên bản và chứng thư mới |
-| SEC-TLS-09 | Early data bị tắt cho các endpoint đơn hàng | Thử gửi early data không khiến thao tác nghiệp vụ được thực thi qua đường này |
-| SEC-TLS-10 | Trạng thái hết hạn và vi phạm TLS phải được giám sát | Có probe theo lịch, cảnh báo và kiểm thử đáp ứng các mốc thời gian đã chọn |
-| SEC-TLS-11 | Thu hồi và tiếp tục session phải tuân theo thời hạn đã cam kết | Kiểm thử cả handshake mới, kết nối đang mở và session tiếp tục |
-| SEC-TLS-12 | Log và bằng chứng không được lộ vật liệu bí mật | Kiểm tra đầu ra lỗi, log triển khai và artifact không chứa private key hoặc mật khẩu kho khóa |
+| SEC-TLS-01 | All in-scope hops must enforce their approved TLS profile | Hop catalog exists; real connection tests per hop and listener |
+| SEC-TLS-02 | Permit only versions and algorithms in the profile | Probes outside the set are rejected; compliant probes negotiate permitted combinations |
+| SEC-TLS-03 | Clients must verify certificate chains and server identities | Wrong-CA, expired, or wrong-name certs never yield accepted app connections |
+| SEC-TLS-04 | Hop B requires mandatory client authentication | Clients without certs or with untrusted certs cannot access the protected listener |
+| SEC-TLS-05 | Only permitted mTLS identities hold corresponding rights | Valid certs of other workloads are still denied before resource access |
+| SEC-TLS-06 | TLS failures must not lead to plaintext fallback | Tests trigger handshake failure and confirm no HTTP retry attempt occurs |
+| SEC-TLS-07 | Key/certificate bundles must be validated before activation | Mismatched keypairs, wrong identities, or invalid bundles are rejected; active config is not partially updated |
+| SEC-TLS-08 | Approved bundles must apply to new handshakes within 15 minutes | Evidence across all in-scope instances shows new version and certificate |
+| SEC-TLS-09 | Early data is disabled for order endpoints | Attempts sending early data execute no business actions via that path |
+| SEC-TLS-10 | Expiration status and TLS violations must be monitored | Scheduled probes, alerts, and tests meet chosen timing milestones |
+| SEC-TLS-11 | Revocation and session resumption must obey committed deadlines | Test new handshakes, open connections, and resumed sessions |
+| SEC-TLS-12 | Logs and evidence must not expose secret material | Inspect error outputs, deploy logs, and artifacts for absence of private keys or keystore passwords |
 
-SEC-TLS-11 cần thêm một con số theo mô hình rủi ro cụ thể. Ví dụ, một dịch vụ có thể cam kết ngăn truy cập mới của danh tính bị thu hồi trong 60 giây kể từ khi nhận sự kiện thu hồi đáng tin cậy. Khi đó thiết kế phải chỉ ra cách đạt thời hạn này trên các instance, connection pool và session cache. Nếu kiến trúc chưa đáp ứng, yêu cầu chưa được coi là hoàn thành.
+SEC-TLS-11 needs a concrete number matching the specific risk model. For instance, a service may commit to blocking new access by a revoked identity within 60 seconds of receiving a trusted revocation event. Design must then show how to meet that deadline across instances, connection pools, and session caches. If architecture cannot yet meet it, the requirement is not complete.
 
-### Tiêu chí Given/When/Then cho sai danh tính
+### Given/When/Then criteria for identity mismatch
 
 ```text
 Given:
-  Proxy dự kiến kết nối orders.internal.example.
-  Trust bundle có CA đã được phê duyệt.
-  Một server thử nghiệm trình cert hợp lệ do CA đó cấp,
-  nhưng SAN chỉ chứa billing.internal.example.
+  The proxy expects to connect to orders.internal.example.
+  The trust bundle holds the approved CA.
+  A test server presents a valid cert issued by that CA,
+  but its SAN contains only billing.internal.example.
 
 When:
-  Proxy thực hiện kết nối tới đích orders theo hồ sơ TLS.
+  The proxy initiates a connection to the orders target under the TLS profile.
 
 Then:
-  Kết nối bị từ chối vì danh tính không khớp.
-  Không có yêu cầu nghiệp vụ gửi trên kênh đó.
-  Không có lần thử lại qua HTTP hoặc chế độ bỏ xác minh.
-  Sự kiện lỗi có mã và định danh chặng, không chứa bí mật.
+  The connection is rejected due to identity mismatch.
+  No business request is sent on that channel.
+  No retry occurs over HTTP or verification-bypass mode.
+  The error event carries code and hop identifier, with no secrets.
 ```
 
-Tiêu chí này phát hiện lỗi “tin đúng CA nhưng không kiểm tra đúng server”.
+These criteria catch the "trusts right CA yet fails to check right server" flaw.
 
-## 12. Ma trận kiểm thử TLS
+## 12. TLS test matrix
 
-| Tình huống | Kỳ vọng | Bằng chứng cần thu |
+| Scenario | Expectation | Evidence to collect |
 | --- | --- | --- |
-| Hai đầu có tổ hợp được phép và chứng thư hợp lệ | Handshake thành công | Phiên bản, suite, danh tính đích và kết quả kiểm tra |
-| Client chỉ hỗ trợ phiên bản bị cấm | Handshake bị từ chối | Kết quả probe có cưỡng chế phiên bản |
-| Client chỉ đề nghị suite ngoài hồ sơ | Không thương lượng được suite bị cấm | Kết quả probe và tập suite thực tế |
-| Cert do CA không được tin cậy cấp | Client từ chối | Lỗi xác minh; không có fallback |
-| Cert đúng CA nhưng sai SAN | Client từ chối danh tính | Lỗi kiểm tra tên đích |
-| Cert chưa có hiệu lực hoặc hết hạn | Kết nối không được chấp nhận | Test với thời gian kiểm soát được và đồng hồ phù hợp |
-| Server thiếu intermediate cần thiết | Phát hiện lỗi trên tập client mục tiêu | Kết quả từ client không dựa vào cache hoặc nguồn bổ sung ngoài hợp đồng |
-| Client không gửi cert trên chặng mTLS bắt buộc | Không truy cập được dịch vụ | Lỗi tại điểm xác thực đã đặc tả |
-| Client có cert hợp lệ nhưng danh tính không được phép | Không có quyền tương ứng | Kết quả kiểm soát truy cập và audit |
-| Client tự gửi header danh tính giống header của edge | Không được giả mạo principal | Giá trị bị loại bỏ hoặc không được backend tin |
-| SNI khác endpoint được cấu hình | Áp đúng chính sách listener và kiểm tra danh tính | Kết quả handshake và kiểm tra ứng dụng được định tuyến |
-| Cert và private key không khớp | Từ chối kích hoạt | Bản TLS hoạt động vẫn nhất quán |
-| Trust bundle được đổi hoặc CA cũ bị gỡ | Áp dụng đúng giai đoạn chuyển tiếp | Test tương thích và test CA không còn được phép |
-| Thu hồi danh tính sau khi có kết nối | Đạt thời hạn hạn chế truy cập đã cam kết | Test connection pool, kết nối mở và session tiếp tục |
-| Đích trạng thái thu hồi gián đoạn | Áp đúng chính sách trạng thái không rõ/cache | Tuổi dữ liệu, quyết định chấp nhận hoặc từ chối |
-| Gói mới triển khai trên nhiều instance | Không còn instance phục vụ gói ngoài thời hạn | Probe theo instance, tuyến mạng và SNI liên quan |
-| Early data chứa thao tác tạo đơn | Không thực thi qua early data theo hồ sơ này | Quan sát handshake và không phát sinh tác động nghiệp vụ |
-| Client gặp lỗi TLS | Không kết nối lại bằng HTTP | Quan sát mạng hoặc mock endpoint thử nghiệm |
-| Cấu hình lỗi có chứa tham chiếu nhạy cảm | Không lộ dữ liệu ngoài chính sách | Kiểm tra log, thông báo và artifact |
+| Both sides share permitted combinations and valid cert | Handshake succeeds | Version, suite, target identity, and check results |
+| Client supports only a prohibited version | Handshake rejected | Probe outcome with forced protocol version |
+| Client proposes only suites outside the profile | Prohibited suites cannot be negotiated | Probe outcome and actual suite list |
+| Cert issued by an untrusted CA | Client rejects | Verification error; no fallback |
+| Cert from right CA yet wrong SAN | Client rejects identity | Target name check error |
+| Not-yet-valid or expired cert | Connection not accepted | Test with controlled time and suitable clock |
+| Server omits required intermediate | Failure detected across target clients | Client results not relying on out-of-contract caches or extra fetch sources |
+| Client omits cert on mandatory mTLS hop | Cannot access service | Failure at specified authentication point |
+| Client has valid cert yet unauthorized identity | No corresponding permissions | Access-control result and audit |
+| Client self-sends identity header matching edge header | Principal cannot be spoofed | Value stripped or not trusted by backend |
+| SNI differs from configured endpoint | Correct listener policy and identity check applied | Handshake result and check of routed application |
+| Cert and private key mismatch | Activation rejected | Active TLS config stays consistent |
+| Trust bundle changed or old CA removed | Proper transition period enforced | Compatibility test and test that old CA is no longer allowed |
+| Identity revoked after connection established | Meets committed access-restriction deadline | Tests on connection pools, open connections, and resumed sessions |
+| Revocation status endpoint intermittent | Proper unknown-status/cache policy applied | Data age, accept or reject decision |
+| New bundle deployed across multiple instances | No instance serves stale bundle past deadline | Probes per instance, network path, and relevant SNI |
+| Early data contains order creation | Not executed via early data under this profile | Handshake inspection and zero business side effects |
+| Client encounters TLS failure | Does not reconnect over HTTP | Network observation or test mock endpoint |
+| Invalid config contains sensitive reference | No out-of-policy data disclosure | Inspect logs, messages, and artifacts |
 
-Một probe kết nối thành công thường chỉ chứng minh một tổ hợp được thương lượng. Nó không chứng minh tất cả phiên bản hoặc suite ngoài chính sách đã bị tắt. Vì vậy cần phép thử âm được cưỡng chế tham số phù hợp.
+A single successful connection probe usually proves only that one combination negotiated. It does not prove all out-of-policy versions or suites are disabled. Thus negative tests with properly forced parameters are needed.
 
-Kiểm tra cả server lẫn client. Một listener có cấu hình chặt vẫn có thể được gọi bởi client bỏ xác minh chứng thư; một client đúng chính sách vẫn có thể gặp đường TLS khác do proxy hoặc service mesh quản lý.
+Test both servers and clients. A tightly configured listener can still be called by a client skipping certificate verification; a policy-compliant client can still encounter a different TLS path managed by a proxy or service mesh.
 
-Trước kiểm thử, cần định nghĩa kỳ vọng về cache intermediate, nguồn bổ sung để xây chuỗi và trust store được dùng. Nếu môi trường kiểm thử vô tình có thêm CA hoặc intermediate, kết quả có thể không đại diện cho client thật.
+Before testing, define expectations for intermediate caching, chain-building fetch sources, and the trust store used. If the test environment accidentally holds extra CAs or intermediates, results may not represent real clients.
 
-## 13. Bằng chứng, quan sát và phục hồi
+## 13. Evidence, observability, and recovery
 
-### 13.1. Bằng chứng triển khai
+### 13.1. Deployment evidence
 
-Một bộ bằng chứng hữu ích liên kết:
+A useful evidence bundle links:
 
-- Bản ứng dụng và thư viện TLS trong phạm vi quản lý.
-- Hồ sơ TLS và phiên bản cấu hình hiệu lực.
-- Phiên bản trust bundle và gói chứng thư.
-- Endpoint, listener, SNI và instance đã kiểm tra.
-- Kết quả kiểm thử dương, âm, mTLS và xoay vòng.
-- Ngoại lệ còn hiệu lực cùng chủ sở hữu.
+- In-scope application and TLS library versions.
+- TLS profile and effective configuration version.
+- Trust bundle version and certificate bundle.
+- Tested endpoints, listeners, SNIs, and instances.
+- Results of positive, negative, mTLS, and rotation tests.
+- Active exceptions with accountable owners.
 
-Có thể dùng fingerprint chứng thư công khai để đối chiếu gói đang được phục vụ. Fingerprint chứng minh đang quan sát một chứng thư cụ thể; nó không tự chứng minh trust, danh tính, hiệu lực hoặc quyền truy cập.
+Public certificate fingerprints can be used to reconcile which bundle is being served. Fingerprints prove observation of a specific certificate; they do not by themselves prove trust, identity, validity, or access rights.
 
-### 13.2. Log và metric
+### 13.2. Logs and metrics
 
-Có thể ghi các dữ liệu được phép như mã lỗi phân loại, định danh chặng, phiên bản chính sách, phiên bản TLS và suite được thương lượng. Không ghi private key, mật khẩu kho khóa, token nghiệp vụ hoặc toàn bộ dữ liệu phiên.
+Permitted data such as categorized error codes, hop IDs, policy version, TLS version, and negotiated suite may be logged. Never log private keys, keystore passwords, business tokens, or full session data.
 
-Tên chủ thể, SAN và hostname nội bộ có thể là thông tin nhạy cảm của tổ chức. Cần chọn dữ liệu log theo quyền truy cập và nhu cầu điều tra, đồng thời kiểm soát độ lớn của tập nhãn metric.
+Subject names, SANs, and internal hostnames can be sensitive organizational information. Select log fields based on access rights and investigative needs while bounding metric label cardinality.
 
-Quan sát tối thiểu nên giúp trả lời:
+Minimum observability should answer:
 
-- Có bao nhiêu handshake thất bại và thuộc nhóm nguyên nhân nào?
-- Có endpoint hoặc instance nào phục vụ chứng thư sắp hết hạn?
-- Có bản cấu hình TLS nào không đúng phiên bản đã duyệt?
-- Xoay vòng có hoàn tất trong thời hạn không?
-- Tỷ lệ lỗi có tập trung ở một phiên bản client hoặc một tuyến mạng không?
+- How many handshakes failed and under which cause categories?
+- Are any endpoints or instances serving nearly expired certificates?
+- Are any TLS configs off the approved version?
+- Did rotation complete within deadline?
+- Are error rates concentrated on a specific client version or network path?
 
-### 13.3. Hành vi khi thất bại
+### 13.3. Behavior on failure
 
-Khi khởi động mà vật liệu TLS bắt buộc không hợp lệ, không công bố listener được bảo vệ là sẵn sàng. Có thể dừng tiến trình hoặc chờ cấu hình hợp lệ theo thiết kế, nhưng không tự mở một listener truyền rõ.
+When required TLS material is invalid at startup, never mark protected listeners ready. Processes may exit or wait for valid config per design, but must never open a plaintext listener.
 
-Khi cập nhật lỗi, chỉ giữ cấu hình cũ nếu nó còn thỏa chính sách hiện tại. Với chứng thư hết hạn hoặc khóa bị thu hồi, quy trình phải ưu tiên hạn chế chức năng liên quan theo yêu cầu đã định.
+When updates fail, retain the old config only if it still satisfies current policy. For expired certificates or revoked keys, workflows must prioritize restricting affected functions per specified requirements.
 
-Chuyển hướng HTTP sang HTTPS có thể hỗ trợ một luồng truy cập web, nhưng yêu cầu HTTP đầu tiên vẫn có thể đã đi trên kênh rõ. HSTS có tác dụng với client hỗ trợ và đáp ứng điều kiện áp dụng của cơ chế đó; các chặng service-to-service cần chính sách client TLS riêng.
+HTTP-to-HTTPS redirects can assist a web access flow, yet the initial HTTP request may already have traveled in plaintext. HSTS helps with supporting clients meeting its applicability conditions; service-to-service hops need dedicated client TLS policies.
 
-## 14. Truy vết trong vòng đời phát triển
+## 14. Traceability in the development lifecycle
 
-| Rủi ro | Yêu cầu | Thành phần cưỡng chế | Kiểm chứng |
+| Risk | Requirement | Enforcing component | Verification |
 | --- | --- | --- | --- |
-| R-TLS-01: giả mạo server | SEC-TLS-03 | TLS client, trust bundle và kiểm tra danh tính | Cert sai CA và đúng CA nhưng sai SAN đều bị từ chối |
-| R-TLS-02: giả mạo workload | SEC-TLS-04, SEC-TLS-05 | Listener mTLS và lớp ánh xạ principal | Thiếu cert và cert của workload khác không được truy cập |
-| R-TLS-03: dữ liệu rõ trên chặng sau proxy | SEC-TLS-01, SEC-TLS-06 | Kết nối outbound của proxy và chính sách listener | Kiểm tra từng chặng, không có fallback HTTP |
-| R-TLS-04: dùng tiếp danh tính bị thu hồi | SEC-TLS-11 | Trust/thu hồi, session và connection pool | Kiểm thử thu hồi đạt thời hạn trên các dạng kết nối |
-| R-TLS-05: cấu hình đổi không đồng nhất | SEC-TLS-07, SEC-TLS-08 | Phân phối và kích hoạt gói TLS | Không cập nhật một phần; probe xác nhận mọi instance |
+| R-TLS-01: server impersonation | SEC-TLS-03 | TLS client, trust bundle, and identity verification | Both wrong-CA and right-CA/wrong-SAN certs rejected |
+| R-TLS-02: workload impersonation | SEC-TLS-04, SEC-TLS-05 | mTLS listener and principal mapping layer | Missing certs and other-workload certs denied access |
+| R-TLS-03: plaintext on post-proxy hop | SEC-TLS-01, SEC-TLS-06 | Proxy outbound connections and listener policy | Per-hop checks, zero HTTP fallback |
+| R-TLS-04: continued use of revoked identity | SEC-TLS-11 | Trust/revocation, sessions, and connection pools | Revocation tests meet deadline across connection types |
+| R-TLS-05: inconsistent config rollout | SEC-TLS-07, SEC-TLS-08 | TLS bundle distribution and activation | No partial updates; probes confirm every instance |
 
-Khi thiết kế, xác định ranh giới tin cậy và hồ sơ TLS cho từng chặng. Khi hiện thực, ánh xạ các yêu cầu sang thư viện, proxy, mesh hoặc driver thực tế. Trước phát hành, thu bằng chứng cấu hình hiệu lực và kết quả handshake. Trong vận hành, theo dõi drift, thời hạn chứng thư, sự kiện thu hồi và khả năng phục hồi.
+In design, define trust boundaries and TLS profiles for each hop. In implementation, map requirements onto real libraries, proxies, meshes, or drivers. Prior to release, collect effective configuration evidence and handshake results. In operations, monitor drift, certificate lifetimes, revocation events, and recovery capability.
 
-Khi thay phiên bản thư viện hoặc nền tảng, cần kiểm tra lại phần hành vi có thể thay đổi: giao thức mặc định, danh sách thuật toán, cách nạp trust, quy tắc xác minh danh tính và xử lý session. Không dựa vào một cấu hình từng hợp lệ để suy ra mọi bản nâng cấp đều giữ cùng hành vi.
+When changing library or platform versions, re-verify behaviors that may shift: default protocols, algorithm lists, trust loading, identity verification rules, and session handling. Never rely on one previously valid config to assume every upgrade preserves identical behavior.
 
-Một đặc tả TLS đủ dùng phải giúp người triển khai biết chính xác cần cấu hình gì, người kiểm thử biết khi nào phải từ chối kết nối và người vận hành biết xử lý vòng đời khóa ra sao. Sự liên kết giữa rủi ro, yêu cầu, điểm cưỡng chế và bằng chứng làm cho mục tiêu bảo vệ đường truyền trở thành một phần có thể nghiệm thu của thiết kế bảo mật.
+An adequate TLS specification lets implementers know exactly what to configure, testers know when connections must fail, and operators know how to handle key lifecycles. Linking risks, requirements, enforcement points, and evidence makes transport protection a verifiable part of security design.

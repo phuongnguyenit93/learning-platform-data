@@ -1,203 +1,203 @@
 # Factor change notification
 
-## 1. Vì sao phải báo khi phương thức xác thực thay đổi?
+## 1. Why notify when an authentication method changes?
 
-Thay phương thức xác thực có thể thay đổi người có khả năng đăng nhập. Một kẻ tấn công đang giữ session bị đánh cắp có thể cố gắn passkey của họ, thay ứng dụng MFA hoặc xóa phương thức của chủ tài khoản. Nếu thay đổi diễn ra âm thầm, chủ tài khoản có thể chỉ phát hiện sau khi bị mất quyền truy cập.
+Changing authentication methods can change who is able to sign in. An attacker holding a stolen session might try to attach their own passkey, replace the MFA app, or remove the account owner's method. If the change occurs silently, the account owner might discover it only after losing access.
 
-Factor change notification là thông báo về thay đổi đã xảy ra đối với phương thức xác thực được ràng buộc với tài khoản. Nó giúp người nhận nhận biết thay đổi và phản ứng khi không phải người thực hiện.
+A factor change notification is a notice about a change that occurred to an authentication method bound to the account. It helps recipients notice changes and react when they did not perform them.
 
-Trong bài này, “phương thức” có thể là ứng dụng TOTP, khóa bảo mật, passkey hoặc số điện thoại được dùng để nhận mã xác thực. Không đồng nhất số thiết bị với số loại yếu tố: hai ứng dụng TOTP không tự trở thành hai loại yếu tố độc lập.
+In this article, “method” can mean a TOTP app, security key, passkey, or phone number used to receive verification codes. Do not equate device count with factor-type count: two TOTP apps do not automatically become two independent factor types.
 
-Thông báo thay phương thức khác với thông báo hoàn tất khôi phục. Một quy trình khôi phục có thể gồm nhiều thay đổi phương thức, còn một người đang đăng nhập bình thường cũng có thể thêm khóa bảo mật mà không thực hiện khôi phục tài khoản.
+A factor change notification differs from a recovery completion notification. A recovery workflow can involve multiple factor changes, while a normally signed-in user can also add a security key without performing account recovery.
 
-[OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors) xem thay phương thức MFA là hành động có rủi ro cao, khuyến nghị không chỉ dựa vào session đang hoạt động và thông báo qua kênh ngoài luồng khi phương thức được thay đổi.
+The [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors) treats changing MFA factors as a high-risk action, recommending not relying solely on an active session and notifying via an out-of-band channel when factors are changed.
 
-Thông báo là lớp phát hiện bổ sung. Nó không thay thế xác thực lại, kiểm tra rủi ro hoặc quy trình khôi phục danh tính phù hợp khi phương thức cũ đã bị mất.
+Notification is an additional detection layer. It does not replace re-authentication, risk checks, or a proper identity recovery process when old methods are lost.
 
-## 2. Mô tả chính xác loại thay đổi
+## 2. Accurately describing the type of change
 
-Một câu chung chung như “cài đặt bảo mật đã cập nhật” thường không đủ để người nhận nhận ra điều gì đã xảy ra.
+A generic sentence like “security settings updated” is usually not enough for the recipient to recognize what happened.
 
-| Loại sự kiện | Điều đã thay đổi | Cách diễn đạt có ích |
+| Event type | What changed | Helpful phrasing |
 | --- | --- | --- |
-| Thêm phương thức | Một phương thức mới được ràng buộc và đạt điều kiện sử dụng | “Một khóa bảo mật mới đã được thêm” |
-| Thay phương thức | Phương thức mới được đưa vào sử dụng và phương thức cũ được xử lý theo chính sách thay thế | “Ứng dụng xác thực đã được thay; ứng dụng cũ đã bị vô hiệu hóa” nếu đúng thực tế |
-| Thu hồi phương thức | Một phương thức không còn được chấp nhận cho tài khoản | “Passkey có nhãn … đã bị xóa khỏi tài khoản” |
-| Đình chỉ tạm thời | Phương thức bị tạm ngừng, chưa phải thu hồi vĩnh viễn | “Khóa bảo mật đã bị tạm ngừng sử dụng” |
-| Tắt yêu cầu MFA | Chính sách đăng nhập của tài khoản bị giảm hoặc thay đổi | “Yêu cầu MFA đã bị tắt” nếu sản phẩm cho phép và thao tác đã hợp lệ |
-| Thay số điện thoại xác thực | Ràng buộc số nhận mã xác thực được thay đổi | Nêu loại thay đổi và che bớt số, tránh gửi toàn bộ số cũ và mới |
+| Method added | A new method was bound and met usage eligibility | “A new security key was added” |
+| Method replaced | A new method was put into service and the old method was handled under replacement policy | “Authenticator app was replaced; the previous app has been disabled” if factually true |
+| Method revoked | A method is no longer accepted for the account | “Passkey labeled … was removed from your account” |
+| Temporary suspension | Method temporarily paused, not permanently revoked | “Security key has been temporarily suspended” |
+| MFA requirement disabled | Account sign-in policy was relaxed or changed | “MFA requirement has been turned off” if the product allows it and the action was valid |
+| Authentication phone number changed | Binding for receiving verification codes changed | State the change type and mask numbers; avoid sending full old and new numbers |
 
-Đổi tên hiển thị của một passkey có thể chỉ là thay metadata; không nên thông báo rằng khóa mật mã đã được thay. Ngược lại, một credential mới được ràng buộc không nên bị che thành thao tác đổi nhãn.
+Renaming a passkey's display label may only be a metadata change; do not notify that a cryptographic key was replaced. Conversely, a newly bound credential must not be disguised as a label rename.
 
-Với số điện thoại, cần phân biệt số nhận OTP, số liên hệ hỗ trợ và số nhận thông báo. Cùng một số có thể đảm nhận nhiều vai trò, nhưng đổi một vai trò không tự chứng minh các vai trò khác cũng đã được cập nhật.
+For phone numbers, distinguish the OTP-receiving number, support contact number, and notification number. The same number may serve multiple roles, but changing one role does not prove the others were updated too.
 
-Đối với passkey, nêu đúng phạm vi máy chủ kiểm soát: xóa ràng buộc credential tại dịch vụ không phải lời hứa rằng mọi bản sao trên thiết bị hoặc dịch vụ đồng bộ đã bị xóa. Không dùng thông báo để khẳng định việc xóa dữ liệu ngoài phạm vi đã xác nhận.
+For passkeys, state the exact server-controlled scope: removing a credential binding at the service is not a promise that every copy on devices or sync services has been deleted. Do not use notifications to assert data deletion beyond confirmed scope.
 
-## 3. Sự kiện xảy ra khi nào?
+## 3. When does the event occur?
 
-Một màn hình cho biết “đã quét QR” hoặc “đã nhận yêu cầu thêm passkey” chưa có nghĩa phương thức đã được đưa vào sử dụng. Có thể vẫn còn bước chứng minh quyền sở hữu, phê duyệt hoặc thời gian trì hoãn.
+A screen showing “QR scanned” or “received request to add passkey” does not mean the method is in service yet. Proof-of-possession steps, approvals, or waiting periods may still remain.
 
-Một mô hình minh họa:
+An illustrative model:
 
 ```text
-Yêu cầu thay phương thức
-  -> xác thực lại hoặc hoàn tất điều kiện khôi phục
-  -> chuẩn bị và xác minh phương thức mới
-  -> áp dụng chính sách và thay đổi ràng buộc
-  -> ghi nhận thay đổi có hiệu lực
-  -> phát thông báo về kết quả đã ghi nhận
+Factor change request
+  -> re-authenticate or satisfy recovery conditions
+  -> prepare and verify new method
+  -> apply policy and update binding
+  -> commit effective change
+  -> emit notification about the committed outcome
 ```
 
-Nếu còn chờ, thông báo phải dùng ngôn ngữ chờ. Không gửi “MFA đã được thay” trước khi ràng buộc mới đạt trạng thái cho phép sử dụng.
+If still pending, the notification must use pending language. Do not send “MFA has been replaced” before the new binding reaches an active usable state.
 
-Một thao tác thay thế có thể có hai tác động: kích hoạt phương thức mới và thu hồi phương thức cũ. Khi hai tác động chưa cùng hoàn tất, cần thể hiện trạng thái thực tế. Ví dụ, hệ thống có thể thông báo “đã thêm khóa mới; việc thu hồi khóa cũ đang chờ xử lý” nếu đó là trạng thái sản phẩm cho phép, thay vì gọi toàn bộ thao tác là thay thế thành công.
+A replacement operation can have two effects: activating the new method and revoking the old method. When both effects have not completed together, reflect the actual state. For example, the system can notify “new key added; revocation of old key is pending” if that is a product-permitted state, instead of calling the entire operation a completed replacement.
 
-Một phương thức bị nghi lộ có thể cần thu hồi nhanh theo chính sách, kể cả khi chưa thêm được phương thức mới. Không trì hoãn xử lý nguy cơ chỉ để tạo một thông báo “thay thế” đẹp hơn.
+A method suspected of compromise may need prompt revocation under policy, even before a new method can be added. Do not delay mitigating risk just to produce a cleaner “replacement” notification.
 
-[NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b/events/) yêu cầu thông báo bằng cơ chế độc lập với giao dịch khi ràng buộc thêm authenticator; với vô hiệu hóa authenticator, tài liệu dùng mức khuyến nghị SHOULD. Mục 4.6 quy định thông báo tài khoản và hướng dẫn người nhận liên hệ khi phủ nhận sự kiện. Mức bắt buộc của từng sự kiện cần được phân biệt khi áp dụng tiêu chuẩn.
+[NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b/events/) requires notification via a transaction-independent mechanism when binding an additional authenticator; for authenticator deactivation, the document uses a SHOULD recommendation. Section 4.6 specifies account notifications and instructing recipients how to make contact when repudiating the event. Mandatory levels for each event must be distinguished when applying the standard.
 
-Các trạng thái và tên sự kiện trong bài là thiết kế minh họa, không phải schema do NIST quy định.
+States and event names in this article are illustrative designs, not schemas prescribed by NIST.
 
-## 4. Kênh nhận phải giúp chủ tài khoản biết sự kiện
+## 4. Receiving channels must help the account owner learn of the event
 
-Chỉ hiển thị thông báo trong session vừa thay MFA có thể không giúp chủ tài khoản phát hiện một session đã bị chiếm. Chỉ gửi đến phương thức vừa được thêm cũng có cùng vấn đề: người đang kiểm soát phương thức mới có thể là kẻ tấn công.
+Showing a notification only in the session that just changed MFA may fail to help the account owner detect a hijacked session. Sending only to the newly added method has the same problem: the person controlling the new method may be the attacker.
 
-Một chính sách chọn người nhận cần trả lời:
+A recipient selection policy must answer:
 
-1. Kênh nào đã được thiết lập và xác minh từ trước?
-2. Kênh nào độc lập với thay đổi đang diễn ra?
-3. Kênh nào đã được báo mất, bị xâm phạm hoặc không còn hợp lệ?
-4. Kênh thay thế nào được phép dùng khi kênh chính không thể nhận?
-5. Nếu tài khoản không còn kênh phù hợp, ai xử lý ngoại lệ và người dùng nhận chỉ dẫn ở đâu?
+1. Which channels were previously established and verified?
+2. Which channels are independent of the ongoing change?
+3. Which channels have been reported lost, compromised, or no longer valid?
+4. Which alternate channels are permitted when the primary channel cannot receive?
+5. If the account has no remaining suitable channels, who handles the exception and where does the user get guidance?
 
-Địa chỉ nhận phải được quyết định từ dữ liệu tài khoản có thẩm quyền. Không chấp nhận trường `notifyTo` tùy ý trong request để thay thế toàn bộ người nhận của cảnh báo bảo mật.
+Recipient addresses must be resolved from authoritative account data. Do not accept an arbitrary `notifyTo` field in the request to replace all recipients of security alerts.
 
-Ví dụ, khi đổi số nhận OTP từ số kết thúc 0142 sang 7780, gửi duy nhất SMS đến số mới không bảo đảm chủ tài khoản được biết. Có thể cần email thông báo đã xác minh hoặc một kênh độc lập khác theo chính sách. Gửi tới số cũ cũng không mặc nhiên an toàn: số đó có thể đã bị mất, tái cấp hoặc bị chiếm.
+For example, when changing the OTP number from one ending in 0142 to 7780, sending an SMS solely to the new number does not ensure the account owner knows. A verified notification email or another independent channel may be needed under policy. Sending to the old number is also not automatically safe: that number may have been lost, recycled, or hijacked.
 
-Nếu đồng thời thay địa chỉ liên hệ, cần xử lý riêng quyền thay đổi địa chỉ và kế hoạch gửi cảnh báo. Không tự động tin địa chỉ mới vì nó xuất hiện trong transaction đã được chấp nhận.
+If contact addresses are also changed simultaneously, handle address-change authorization and alert routing separately. Do not automatically trust a new address merely because it appeared in an accepted transaction.
 
-Lưu quyết định chọn người nhận hoặc tham chiếu có phiên bản giúp giải thích vì sao cảnh báo được gửi đến một kênh. Trước lúc chuyển phát, nếu có bằng chứng kênh đã mất an toàn, áp dụng chính sách ngoại lệ và ghi dấu vết thay vì âm thầm chuyển sang địa chỉ do người thực hiện vừa thêm.
+Storing the recipient selection decision or a versioned reference helps explain why an alert went to a channel. Before delivery, if evidence shows the channel became unsafe, apply exception policy and log an audit trail instead of silently switching to an address just added by the actor.
 
-## 5. Nội dung cần nêu trước và sau thay đổi
+## 5. Content to state before and after changes
 
-Một thông báo tốt cho phép người nhận trả lời ba câu: điều gì đã thay đổi, khi nào xảy ra và phải làm gì nếu không nhận ra.
+A good notification lets the recipient answer three questions: what changed, when it happened, and what to do if they do not recognize it.
 
-| Thông tin | Cách trình bày |
+| Information | Presentation |
 | --- | --- |
-| Tài khoản và dịch vụ | Dùng tên dịch vụ rõ ràng, che bớt định danh tài khoản nếu cần |
-| Loại hành động | Thêm, thay, thu hồi hoặc tạm ngừng phương thức |
-| Loại phương thức | Ứng dụng xác thực, passkey, khóa bảo mật hoặc số nhận OTP |
-| Trạng thái phương thức cũ | Còn hoạt động, đã thu hồi hoặc đang chờ; chỉ nêu điều đã xác nhận |
-| Thời điểm sự kiện | Ngày, giờ và múi giờ rõ ràng |
-| Nguồn khởi tạo | Tự phục vụ, quy trình khôi phục hoặc hỗ trợ, nếu dữ liệu có thẩm quyền xác nhận |
-| Hành động tiếp theo | Kiểm tra mục Bảo mật hoặc liên hệ kênh hỗ trợ chính thức |
-| Mã tham chiếu | Để tra cứu sự kiện, không mang quyền đăng nhập |
+| Account and service | Use clear service name; mask account identifier if needed |
+| Action type | Add, replace, revoke, or suspend method |
+| Method type | Authenticator app, passkey, security key, or OTP phone number |
+| Previous method status | Still active, revoked, or pending; state only confirmed facts |
+| Event timestamp | Clear date, time, and time zone |
+| Initiation source | Self-service, recovery flow, or support, if confirmed by authoritative data |
+| Next action | Check Security section or contact official support channel |
+| Reference code | For looking up the event; carries no login privilege |
 
-Nhãn phương thức có thể do người dùng đặt. Một kẻ tấn công có thể chọn nhãn giống phương thức cũ hoặc chứa nội dung gây hiểu nhầm. Không dùng nhãn làm định danh duy nhất và không chèn nhãn thô vào HTML, tiêu đề email hoặc hướng dẫn hành động. Giới hạn độ dài, escape theo ngữ cảnh và dùng mô tả do máy chủ kiểm soát khi cần.
+Method labels may be user-defined. An attacker could choose a label identical to an old method or containing misleading text. Do not use labels as unique identifiers and do not inject raw labels into HTML, email subjects, or action instructions. Enforce length limits, context-appropriate escaping, and server-controlled descriptions when needed.
 
-Không gửi seed TOTP, QR cài đặt, OTP, mã dự phòng, mật khẩu, token khôi phục hoặc private key trong cảnh báo thay phương thức. Cảnh báo không phải kênh bàn giao bí mật của phương thức mới.
+Never send TOTP seeds, setup QR codes, OTPs, backup codes, passwords, recovery tokens, or private keys in factor change alerts. Alerts are not a channel for delivering secrets of the new method.
 
-Với push hoặc SMS, cân nhắc dữ liệu hiện trên màn hình khóa. Có thể thông báo ngắn và dẫn người nhận tự mở ứng dụng chính thức để xem chi tiết sau khi đáp ứng điều kiện truy cập.
+For push or SMS, consider data displayed on the lock screen. Send a brief notice and direct the recipient to open the official app directly to view details after meeting access requirements.
 
-Địa chỉ IP và vị trí gần đúng, nếu dùng, chỉ là ngữ cảnh hỗ trợ nhận biết. Không mô tả vị trí suy ra từ IP như bằng chứng chắc chắn về người thực hiện.
+IP addresses and approximate locations, if used, are only recognition context. Do not present IP-inferred location as definitive proof of who acted.
 
-## 6. Hai mẫu thông báo có phạm vi khác nhau
+## 6. Two notification templates with different scopes
 
-### Thay ứng dụng MFA sau khi mất thiết bị
+### Replacing an MFA app after losing a device
 
-Mẫu sau giả định phương thức mới đã hoạt động và phương thức cũ thực sự đã bị vô hiệu hóa:
-
-```text
-Tiêu đề: Ứng dụng xác thực của tài khoản đã được thay
-
-Lúc 15:10 ngày 24/11/2026 (UTC+07:00), ứng dụng xác thực
-của tài khoản có định danh a*** đã được thay
-qua quy trình khôi phục tài khoản.
-
-Ứng dụng xác thực trước đó không còn được chấp nhận
-để xác thực vào tài khoản này.
-
-Nếu bạn thực hiện thay đổi:
-Hãy mở ứng dụng hoặc trang web chính thức,
-vào Bảo mật để kiểm tra các phương thức đang hoạt động.
-
-Nếu bạn không thực hiện:
-Hãy sử dụng mục Trợ giúp bảo mật trên trang web chính thức.
-Nếu không thể đăng nhập, dùng kênh hỗ trợ công khai
-được công bố tại đó và cung cấp mã tham chiếu bên dưới.
-
-Mã tham chiếu: FACTOR-EXAMPLE-310
-
-Không gửi mật khẩu, OTP hoặc mã khôi phục khi trả lời thư.
-```
-
-Thông báo không khẳng định mọi session cũ đã kết thúc. Thu hồi phương thức và thu hồi session là hai tác động khác nhau.
-
-### Thêm một passkey, giữ các phương thức hiện có
+The following template assumes the new method is already active and the old method has actually been disabled:
 
 ```text
-Tiêu đề: Một passkey mới đã được thêm vào tài khoản
+Subject: Your account authenticator app has been replaced
 
-Một passkey mới đã được thêm vào tài khoản của bạn
-lúc 15:25 ngày 24/11/2026 (UTC+07:00).
+At 15:10 on 2026-11-24 (UTC+07:00), the authenticator app
+for the account identified as a*** was replaced
+via the account recovery process.
 
-Các phương thức hiện có không bị xóa bởi thao tác thêm này.
+The previous authenticator app is no longer accepted
+to authenticate into this account.
 
-Nếu không nhận ra thay đổi, hãy tự mở ứng dụng hoặc
-trang web chính thức, kiểm tra mục Bảo mật và liên hệ hỗ trợ
-qua kênh được công bố nếu bạn không thể truy cập tài khoản.
+If you made this change:
+Open the official app or website and go to Security
+to review your active methods.
 
-Mã tham chiếu: FACTOR-EXAMPLE-311
+If you did not make this change:
+Use the Security Help section on the official website.
+If you cannot sign in, use the public support channel
+published there and provide the reference code below.
+
+Reference code: FACTOR-EXAMPLE-310
+
+Do not send passwords, OTPs, or recovery codes when replying to this message.
 ```
 
-Câu về phương thức hiện có chỉ dùng khi kết quả ghi xác nhận như vậy. Không dùng một mẫu “thay thế” cho mọi thao tác thêm hoặc xóa.
+The notification does not claim all old sessions have ended. Factor revocation and session revocation are two distinct effects.
 
-## 7. “Tôi không thực hiện” cần dẫn đến xử lý có kiểm soát
+### Adding a passkey while keeping existing methods
 
-Người nhận thông báo có thể cần phản ứng ngay, nhưng sở hữu email hoặc mở một liên kết không tự chứng minh quyền quản lý tài khoản.
+```text
+Subject: A new passkey was added to your account
 
-Một liên kết báo cáo có thể dẫn đến trang tiếp nhận nghi vấn và hướng dẫn. Nó không nên trực tiếp tạo session đăng nhập, gắn phương thức mới hoặc khôi phục phương thức cũ.
+A new passkey was added to your account
+at 15:25 on 2026-11-24 (UTC+07:00).
 
-Phần mềm quét email có thể mở liên kết trước người dùng. Vì vậy, yêu cầu GET chỉ để xem thông tin không được âm thầm vô hiệu hóa tài khoản hoặc hoàn tác thay đổi.
+Existing methods were not removed by this addition.
 
-Nếu có hành động đình chỉ phương thức nghi ngờ bị gắn trái phép, hệ thống cần xác định điều kiện xác minh và mức tác động phù hợp. Không thể áp dụng một yêu cầu xác minh quá khó khiến chủ tài khoản bị chiếm hoàn toàn không có cách báo cáo, nhưng cũng không nên cho bất kỳ người có bản sao email nào khóa toàn tài khoản.
+If you do not recognize this change, open the official app or
+website directly, check the Security section, and contact support
+via the published channel if you cannot access your account.
 
-Có thể tách:
+Reference code: FACTOR-EXAMPLE-311
+```
 
-- Tiếp nhận báo cáo nghi vấn với dữ liệu tối thiểu và kiểm soát lạm dụng.
-- Đối chiếu sự kiện với tài khoản, phương thức và ngữ cảnh có thẩm quyền.
-- Áp dụng biện pháp bảo vệ phù hợp với độ tin cậy và rủi ro.
-- Xác minh đủ trước khi cấp phương thức mới hoặc quyền truy cập.
+The sentence about existing methods should be used only when the write outcome confirms it. Do not use a “replacement” template for every add or delete operation.
 
-Nếu phương thức cũ bị thu hồi vì mất thiết bị hoặc bị lộ, không tự kích hoạt lại nó để “hoàn tác” sau khi người nhận phủ nhận sự kiện. Có thể phải thu hồi phương thức mới và tiến hành một luồng khôi phục an toàn khác.
+## 7. “I did not do this” must lead to controlled handling
 
-Nếu chỉ đình chỉ tạm thời, quy trình tái kích hoạt cần có điều kiện riêng. Cần phân biệt đình chỉ có thể đảo ngược theo chính sách với thu hồi ràng buộc đã kết thúc.
+Notification recipients may need to react immediately, yet possessing an email or opening a link does not by itself prove authority to manage the account.
 
-## 8. Ghi sự kiện và chuyển phát đáng tin cậy
+A report link can lead to a suspicion-intake and guidance page. It should not directly create a login session, attach a new method, or restore an old method.
 
-Ý định thông báo cần gắn với thay đổi đã commit. Một thiết kế có thể ghi bản ghi thay đổi phương thức và sự kiện outbox trong cùng transaction, sau đó một bộ gửi xử lý các sự kiện đã commit.
+Email scanning software may open links before the user does. Therefore, an informational GET request must never silently disable the account or undo changes.
 
-Mã giả dưới đây mô tả ranh giới, không phải triển khai hoàn chỉnh:
+If there is an action to suspend a method suspected of unauthorized attachment, the system must define appropriate verification conditions and impact levels. Verification requirements cannot be so difficult that a completely compromised account owner has no way to report, yet anyone holding a copy of the email should not be able to lock the entire account.
+
+Responsibilities can be separated:
+
+- Intake suspicion reports with minimal data and abuse controls.
+- Reconcile the event against the account, method, and authoritative context.
+- Apply protective measures commensurate with confidence and risk.
+- Verify sufficiently before issuing new methods or access.
+
+If the old method was revoked due to device loss or compromise, do not automatically re-activate it to “undo” after the recipient repudiates the event. It may be necessary to revoke the new method and run another secure recovery flow.
+
+If only temporarily suspended, the reactivation flow needs its own conditions. Reversible policy suspension must be distinguished from finalized binding revocation.
+
+## 8. Event recording and reliable delivery
+
+Notification intent must be tied to committed changes. A design can write the factor-change record and outbox event in the same transaction, then have a sender process committed events.
+
+The pseudocode below illustrates boundaries, not a complete implementation:
 
 ```text
 BEGIN
-  kiểm tra quyền thay phương thức và trạng thái hiện tại
-  áp dụng ràng buộc mới hoặc thu hồi theo chính sách
-  kiểm tra số bản ghi thay đổi đúng dự kiến
-  ghi bản tóm tắt trạng thái trước và sau
-  ghi FactorChanged cùng ý định thông báo
+  verify permission to change factor and current state
+  apply new binding or revocation per policy
+  verify expected number of modified records
+  record summary of before and after states
+  write FactorChanged along with notification intent
 COMMIT
 
-Bộ gửi:
-  chỉ đọc sự kiện đã commit
-  lấy kế hoạch người nhận đã được quyết định
-  tạo nội dung theo loại thay đổi thực tế
-  chuyển phát và theo dõi từng người nhận, từng kênh
+Sender:
+  read only committed events
+  retrieve pre-determined recipient plan
+  build content matching the actual change type
+  deliver and track per recipient, per channel
 ```
 
-Không giữ transaction chờ email hoặc chờ người dùng đọc thư. Đổi lại, không đánh dấu “thông báo đã tới chủ tài khoản” chỉ vì transaction chứa outbox đã commit.
+Do not hold the transaction open waiting for email delivery or user reading. Conversely, do not mark “notification reached account owner” merely because the transaction containing the outbox committed.
 
-Một sự kiện minh họa:
+An illustrative event:
 
 ```yaml
 eventId: evt_factor_example_42
@@ -216,58 +216,58 @@ accountSecurityRevision: 23
 recipientPlanRef: recipients_example_v4
 ```
 
-Payload chỉ chứa tham chiếu và thông tin tối thiểu. Những tham chiếu đó vẫn là dữ liệu cần phân quyền; không công khai chúng như bằng chứng xác thực.
+The payload contains only references and minimal information. Those references remain data requiring authorization; do not expose them publicly as authentication evidence.
 
-Nếu thay đổi ràng buộc và thu hồi nằm ở các hệ thống khác nhau, trạng thái phải phản ánh từng tác động thực tế. Không tạo `previousStateAfterChange: REVOKED` từ một lệnh đang nằm trong hàng đợi.
+If binding changes and revocations reside in different systems, states must reflect each actual effect. Do not emit `previousStateAfterChange: REVOKED` from a command merely sitting in a queue.
 
-Một `changeRef` có thể liên kết sự kiện thêm và thu hồi thuộc cùng ý định. Chỉ gộp thành thông báo thay thế khi dữ liệu đủ để mô tả đúng cả hai, không gộp chỉ vì hai sự kiện có thời gian gần nhau.
+One `changeRef` can link add and revoke events belonging to the same intent. Merge them into a replacement notification only when the data suffices to accurately describe both, not merely because two events occurred close in time.
 
-## 9. Retry, thứ tự và mệt mỏi cảnh báo
+## 9. Retries, ordering, and alert fatigue
 
-Một thay đổi không nên tạo hàng chục cảnh báo giống nhau do request được gửi lại. Tuy nhiên, chống lặp không được làm mất thông báo của một thay đổi khác.
+One change should not generate dozens of identical alerts due to retried requests. However, deduplication must not drop notifications for a different change.
 
-Khóa chống lặp có thể gồm `eventId + recipientRef + channel`. Không dùng riêng `accountId`, vì cùng tài khoản có thể thêm khóa mới rồi thu hồi một khóa khác ngay sau đó.
+Deduplication keys may consist of `eventId + recipientRef + channel`. Do not use `accountId` alone, because the same account could add a new key and then revoke another shortly afterward.
 
-Với nhiều sự kiện, phiên bản bảo mật hoặc số thứ tự có thể hỗ trợ đối chiếu. Ví dụ:
+With multiple events, a security revision or sequence number can assist reconciliation. For example:
 
 ```text
-15:25 thêm passkey A
-15:30 thu hồi passkey A
-15:40 email về lần thêm mới được chuyển phát
+15:25 passkey A added
+15:30 passkey A revoked
+15:40 email about the addition is delivered
 ```
 
-Email đến lúc 15:40 phải giữ thời điểm 15:25 và mô tả đây là sự kiện lúc đó. Khi người dùng mở trang Bảo mật, trạng thái mới nhất phải cho thấy passkey A đã bị thu hồi. Không cho phép cảnh báo cũ làm máy chủ tự phục hồi trạng thái ACTIVE.
+The email arriving at 15:40 must keep the 15:25 timestamp and describe it as the event at that time. When the user opens the Security page, the latest state must show passkey A is revoked. Never let a stale alert cause the server to re-instate an `ACTIVE` status.
 
-Theo dõi riêng các giai đoạn: đã tạo ý định, nhà cung cấp đã chấp nhận, có tín hiệu chuyển phát, lỗi tạm thời và lỗi vĩnh viễn. Tín hiệu chuyển phát không chứng minh người nhận đã đọc; lượt mở email cũng không phải hành động đồng ý.
+Track stages separately: intent created, provider accepted, delivery signal, transient failure, and permanent failure. A delivery signal does not prove the recipient read it; an email open is also not consent.
 
-Retry cần có giới hạn và xử lý lỗi theo từng kênh. Không rollback thay đổi bảo mật đã hoàn tất hoặc làm token khôi phục dùng lại được chỉ vì dịch vụ email thất bại.
+Retries must be bounded with per-channel error handling. Do not roll back a completed security change or make a recovery token reusable just because the email service failed.
 
-Để hạn chế mệt mỏi cảnh báo:
+To curb alert fatigue:
 
-- Phân biệt yêu cầu chưa xác minh với thay đổi phương thức đã có hiệu lực.
-- Chống trùng cùng sự kiện, nhưng giữ dấu vết các thay đổi thực sự khác nhau.
-- Giới hạn chức năng gửi lại mà người dùng có thể gọi.
-- Không cho người thực hiện tự tắt cảnh báo bắt buộc ngay trong thao tác thay phương thức.
-- Theo dõi tồn đọng và cảnh báo vận hành khi thông báo nhạy cảm bị chậm.
+- Distinguish unverified requests from committed factor changes.
+- Deduplicate the same event while preserving audit trails of genuinely distinct changes.
+- Rate-limit user-triggered resend functions.
+- Do not let the actor suppress mandatory alerts within the factor-change operation itself.
+- Monitor backlogs and alert operations when sensitive notifications are delayed.
 
-Việc gộp thông báo, nếu được phép, vẫn phải liệt kê đúng loại thay đổi và không làm mất thời điểm hoặc khả năng phủ nhận từng sự kiện.
+Coalescing notifications, if permitted, must still list the exact change types and must not erase timestamps or the ability to repudiate individual events.
 
-## 10. Áp dụng trong các tình huống khôi phục
+## 10. Applying to recovery scenarios
 
-### Chủ tài khoản mất khóa bảo mật
+### Account owner loses a security key
 
-Quy trình khôi phục xác minh đủ điều kiện và thu hồi ràng buộc khóa bị mất. Thông báo nêu rõ khóa đó không còn được chấp nhận. Nếu việc thêm khóa thay thế chưa hoàn tất, không nói tài khoản đã có khóa mới sử dụng được.
+The recovery workflow verifies eligibility and revokes the lost key's binding. The notification clearly states that the key is no longer accepted. If adding a replacement key is not yet finished, do not say the account already has a usable new key.
 
-### Kẻ tấn công có một session cũ
+### Attacker holds an old session
 
-Đường thay phương thức vẫn cần kiểm tra quyền và xác minh phù hợp; gửi email sau đó không bù cho việc cho phép thay MFA chỉ bằng session. Nếu một thay đổi trái phép xảy ra, cảnh báo qua kênh độc lập giúp chủ tài khoản nhận biết và báo cáo.
+The factor-change path still needs proper authorization checks and verification; sending an email afterward does not compensate for allowing MFA changes solely via a session. If an unauthorized change occurs, alerts over independent channels help the account owner detect and report it.
 
-### Nhân viên hỗ trợ thay phương thức
+### Support agent changes a method
 
-Thao tác có thể được khởi tạo qua kênh hỗ trợ, nhưng cảnh báo vẫn phải xuất phát từ thay đổi có thẩm quyền đã ghi nhận. Không để nhân viên tùy ý bỏ người nhận cảnh báo hoặc sửa nội dung thành một sự kiện khác. Nhật ký nội bộ phải đủ để đối chiếu hành động được phép mà không đưa dữ liệu nội bộ nhạy cảm vào email.
+The operation may be initiated through a support channel, but the alert must still come from the recorded authoritative change. Do not let agents arbitrarily omit alert recipients or rewrite content into a different event. Internal logs must suffice to audit authorized actions without putting sensitive internal data into the email.
 
-### Người dùng thêm rồi xóa phương thức trong thời gian ngắn
+### User adds and then deletes a method in a short time
 
-Cả hai thay đổi đều có ý nghĩa. Hệ thống có thể gửi riêng hoặc nhóm theo chính sách, nhưng phải mô tả rõ đã thêm rồi đã xóa. Không coi việc phương thức hiện không còn hoạt động là lý do xóa dấu vết lần ràng buộc trước đó.
+Both changes are meaningful. The system can send them separately or group them under policy, but must clearly describe that one was added and then deleted. Do not treat the method's current inactivity as a reason to erase the record of the earlier binding.
 
-Thông báo thay phương thức có ích khi người nhận nhận ra đúng tác động đến khả năng đăng nhập và có đường ứng phó rõ ràng. Tính chính xác của sự kiện, kênh độc lập và quyền hạn của hành động tiếp theo phải được thiết kế cùng nhau.
+Factor change notifications are useful when recipients recognize the exact impact on login capability and have a clear response path. Event accuracy, independent channels, and authority limits of follow-up actions must be designed together.

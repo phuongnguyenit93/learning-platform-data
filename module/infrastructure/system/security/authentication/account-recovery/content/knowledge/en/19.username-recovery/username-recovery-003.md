@@ -1,47 +1,47 @@
 # Multiple username handling
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-**Multiple username handling** là cách hệ thống xử lý trường hợp thông tin khôi phục dẫn đến nhiều tên đăng nhập hoặc nhiều tài khoản có thể liên quan. Mục tiêu là giúp người dùng nhận diện đúng username mà không vô tình tiết lộ quan hệ giữa các tài khoản, cấp quyền truy cập sai tài khoản hoặc vượt ranh giới tenant.
+**Multiple username handling** is how a system handles cases where recovery information leads to multiple usernames or multiple potentially related accounts. The goal is to help users identify the right username without inadvertently disclosing relationships between accounts, granting access to the wrong account, or crossing tenant boundaries.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, tìm lại username là bước hỗ trợ nhận diện tài khoản. Người dùng vẫn phải đáp ứng yêu cầu đăng nhập hoặc khôi phục mật khẩu, MFA, passkey của tài khoản được chọn.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, recovering a username is an account-identification assistance step. Users must still satisfy sign-in or recovery requirements for password, MFA, or passkeys on the selected account.
 
-Một địa chỉ email nhận được mã xác minh không đồng nghĩa người đang đọc email sở hữu hợp lệ mọi tài khoản từng gắn với địa chỉ đó. Hộp thư có thể dùng chung, được bàn giao, bị chiếm đoạt hoặc chỉ là kênh nhận thông báo.
+An email address receiving a verification code does not mean the person reading the email legitimately owns every account ever linked to that address. A mailbox may be shared, handed over, compromised, or used solely as a notification channel.
 
-Bài học sử dụng các tình huống và kiến trúc minh họa, không quy định rằng mọi sản phẩm phải cho phép một email liên kết nhiều tài khoản. Người thiết kế cần xác định mô hình định danh của sản phẩm trước khi chọn cách xử lý.
+This lesson uses illustrative scenarios and architectures; it does not prescribe that every product must allow one email to link to multiple accounts. Designers need to define the product's identity model before choosing how to handle it.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt nhiều alias của một tài khoản với nhiều tài khoản độc lập.
-- Xác định kết quả nào được phép tiết lộ sau xác minh kênh khôi phục.
-- Thiết kế danh sách lựa chọn và chuyển tiếp đến đúng tài khoản.
-- Ngăn dò tìm tài khoản, vượt tenant và sử dụng kết quả đã lỗi thời.
-- Kiểm soát phân trang, gửi thông báo và công cụ hỗ trợ khi có nhiều kết quả.
+- Distinguish multiple aliases of one account from multiple independent accounts.
+- Determine which results are permitted for disclosure after verifying the recovery channel.
+- Design selection lists and safe handoffs to the right account.
+- Prevent account enumeration, tenant hopping, and use of stale results.
+- Control pagination, notification sending, and support tools when multiple results exist.
 
-## 2. “Nhiều username” có thể là những mô hình khác nhau
+## 2. "Multiple usernames" can represent different models
 
-### 2.1. Không suy ra số tài khoản từ số dòng truy vấn
+### 2.1. Do not infer account count from query row count
 
-| Tình huống | Ví dụ minh họa | Cách hiểu phù hợp |
+| Situation | Illustrative example | Appropriate interpretation |
 | --- | --- | --- |
-| Một tài khoản có nhiều alias đăng nhập | `minh.an` và `an.minh` cùng trỏ tới account A | Một tài khoản, nhiều tên có thể dùng để đăng nhập |
-| Một tài khoản đã đổi username | `an2020` đổi thành `an.nguyen` | Tên cũ có thể là lịch sử, không còn là tên đăng nhập hợp lệ |
-| Một kênh recovery liên kết nhiều tài khoản | Email cá nhân gắn với account A và B | Hai tài khoản riêng, cần lựa chọn đúng |
-| Username chỉ duy nhất trong từng tenant | `minh` ở tenant X khác `minh` ở tenant Y | Cần ngữ cảnh tenant để xác định tài khoản |
-| Một principal toàn cục có nhiều membership | Một tài khoản tham gia ba không gian làm việc | Có thể chỉ có một username toàn cục, không phải ba tài khoản |
-| Một tài khoản chỉ đăng nhập qua SSO | Có display name nhưng không có username/mật khẩu cục bộ | Cần hướng dẫn về nhà cung cấp danh tính hoặc cổng đăng nhập phù hợp |
-| Dữ liệu cũ hoặc liên kết trùng | Một contact binding bị nhập hai lần | Lỗi dữ liệu, không phải thêm tài khoản để hiển thị |
+| One account has multiple login aliases | `minh.an` and `an.minh` both point to account A | One account, multiple names usable for sign-in |
+| One account changed its username | `an2020` changed to `an.nguyen` | Old name may be historical, no longer a valid login name |
+| One recovery channel links multiple accounts | Personal email linked to accounts A and B | Two separate accounts requiring the right selection |
+| Username is unique only per tenant | `minh` in tenant X differs from `minh` in tenant Y | Tenant context is needed to identify the account |
+| One global principal has multiple memberships | One account joins three workspaces | May have only one global username, not three accounts |
+| An account signs in via SSO only | Has a display name but no local username/password | Needs guidance toward the appropriate identity provider or portal |
+| Stale data or duplicate links | A contact binding entered twice | Data defect, not an extra account to display |
 
-Nếu truy vấn join tài khoản, contact và alias trả về sáu dòng, hệ thống có thể chỉ có hai tài khoản thật. Giao diện không được tự hiển thị sáu lựa chọn.
+If a query joining accounts, contacts, and aliases returns six rows, the system might actually have only two real accounts. The UI must not automatically display six choices.
 
-### 2.2. Tách các định danh trong mô hình dữ liệu
+### 2.2. Separating identifiers in the data model
 
-Một mô hình khái niệm có thể gồm:
+A conceptual model might include:
 
 ```text
 Account:
-  account_id ổn định
-  tenant_id hoặc phạm vi định danh tương ứng
+  stable account_id
+  tenant_id or corresponding identity scope
   account_state
   identity_version
 
@@ -50,91 +50,91 @@ LoginName:
   tenant_id
   username
   normalized_username
-  loại tên: PRIMARY / ALIAS / HISTORICAL
-  trạng thái được phép đăng nhập
+  name type: PRIMARY / ALIAS / HISTORICAL
+  login allowed status
 
 RecoveryContactBinding:
   binding_id
   account_id
   tenant_id
   contact_reference
-  trạng thái xác minh
-  được phép dùng cho username recovery hay không
+  verification status
+  whether permitted for username recovery
   binding_version
-  thời điểm thu hồi nếu có
+  revocation timestamp if any
 ```
 
-Định danh nội bộ ổn định là cơ sở liên kết. Username là dữ liệu có thể thay đổi, không nên là khóa duy nhất để định tuyến một tác vụ đã tồn tại.
+A stable internal identifier is the basis for linkage. Username is mutable data and should not serve as the sole key for routing an existing operation.
 
-Phạm vi duy nhất của username phải được định nghĩa rõ: toàn hệ thống hay trong từng tenant. Nếu sản phẩm dùng principal toàn cục, cần mô hình hóa membership riêng; đừng nhân bản giả tạo tài khoản chỉ để khớp một thiết kế tenant cố định.
+The uniqueness scope of usernames must be clearly defined: global or per-tenant. If the product uses a global principal, model memberships separately; do not artificially duplicate accounts just to fit a fixed-tenant design.
 
-## 3. Các bất biến của luồng nhiều kết quả
+## 3. Invariants of a multi-result flow
 
-| Bất biến | Hệ quả thiết kế |
+| Invariant | Design consequence |
 | --- | --- |
-| Không lộ số tài khoản trước khi có quyền xem | Request công khai không trả `matchCount`, username hoặc tenant tìm thấy |
-| Xác minh contact chưa đủ cho mọi tài khoản | Mỗi kết quả cần chính sách cho phép tiết lộ riêng |
-| Alias không làm nhân số tài khoản | Gom theo định danh tài khoản và phạm vi đúng |
-| Username lịch sử không được trình bày như tên hiện dùng | Đọc trạng thái và tên hợp lệ hiện tại |
-| Kết quả chỉ nằm trong phạm vi được cấp | Token discovery không cho phép tra cứu account ID bất kỳ |
-| Lựa chọn không tự tạo phiên đăng nhập | Chuyển sang đăng nhập hoặc recovery tiếp theo với quyền riêng |
-| Không vượt tenant | Dữ liệu và thao tác được kiểm tra theo tenant có thẩm quyền |
-| Thông tin được kiểm tra lại lúc sử dụng | Danh sách cũ không cho phép tiết lộ hoặc tiếp tục sau khi liên kết bị thu hồi |
-| Không tự thay đổi tài khoản vì có nhiều kết quả | Không gộp tài khoản, reset hàng loạt hoặc đổi username tự động |
+| Do not expose account count before view authorization | Public requests do not return `matchCount`, usernames, or discovered tenants |
+| Contact proof alone is insufficient for all accounts | Each result requires its own disclosure policy check |
+| Aliases do not multiply account counts | Group by account identifier and proper scope |
+| Historical usernames are not presented as active | Read current status and currently valid names |
+| Results stay strictly within the granted scope | Discovery tokens do not allow querying arbitrary account IDs |
+| Selecting an account does not create a login session | Transition to sign-in or next recovery step with separate authority |
+| No cross-tenant boundary crossing | Data and actions are checked against the authoritative tenant |
+| Information is re-checked at time of use | Stale lists do not permit disclosure or continuation after binding revocation |
+| Do not auto-modify accounts due to multiple matches | No account merging, bulk resets, or automatic username changes |
 
-OWASP lưu ý thông báo, mã HTTP và khác biệt thời gian có thể giúp người ngoài dò tài khoản. Phản hồi chung cần được thực hiện nhất quán ở cả giao diện và API. [OWASP — Authentication and Error Messages](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages).
+OWASP notes that messages, HTTP status codes, and timing differences can help outsiders enumerate accounts. Generic responses must be implemented consistently across both UI and API. [OWASP — Authentication and Error Messages](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages).
 
-Trong bài học, chống dò tìm không có nghĩa người dùng đã được cấp quyền vẫn chỉ nhận câu trả lời mơ hồ. Sau khi đủ điều kiện, hệ thống cần cung cấp thông tin hữu ích trong phạm vi chính sách cho phép.
+In this lesson, preventing enumeration does not mean authorized users still receive vague answers. Once eligible, the system must provide useful information within what policy permits.
 
-## 4. Chuẩn hóa kênh khôi phục mà không gộp nhầm danh tính
+## 4. Normalizing recovery channels without falsely merging identities
 
-### 4.1. Chuẩn hóa phải nhất quán với dữ liệu đã xác minh
+### 4.1. Normalization must match verified data
 
-Không tự áp dụng mọi quy tắc sau cho tất cả email:
+Do not blindly apply all of the following rules to every email:
 
 ```text
-Chuyển toàn bộ địa chỉ thành chữ thường.
-Bỏ mọi dấu chấm trước ký tự @.
-Bỏ phần bắt đầu bằng dấu +.
-Đổi nhiều tên miền thành một tên miền được cho là tương đương.
+Convert the entire address to lowercase.
+Remove all dots before the @ character.
+Remove the part starting with a + sign.
+Rewrite multiple domains into one assumed equivalent domain.
 ```
 
-Những biến đổi đó có thể gộp các địa chỉ khác nhau hoặc làm tìm thấy các tài khoản không thuộc phạm vi bằng chứng đã xác minh.
+Those transformations can merge distinct addresses or match accounts outside the scope of verified evidence.
 
-RFC 5321 quy định ngữ nghĩa local-part thuộc về host của domain và lưu ý local-part có thể phân biệt chữ hoa, chữ thường; domain không phân biệt theo quy tắc DNS. Không suy ra một quy tắc alias chung cho mọi nhà cung cấp email. [RFC 5321 — Mailbox and General Syntax](https://www.rfc-editor.org/rfc/rfc5321.html#section-2.4).
+RFC 5321 states that local-part semantics belong to the domain's host and notes that the local-part may be case-sensitive, whereas domains are case-insensitive per DNS rules. Do not infer a universal alias rule for all email providers. [RFC 5321 — Mailbox and General Syntax](https://www.rfc-editor.org/rfc/rfc5321.html#section-2.4).
 
-Ứng dụng cần có chính sách chuẩn hóa được định nghĩa từ khi đăng ký, xác minh và lưu contact. Khi hỗ trợ địa chỉ quốc tế hoặc quy tắc riêng của nhà cung cấp, dùng thành phần phân tích và chính sách phù hợp thay vì một chuỗi thao tác thay thế tùy ý.
+Applications need a normalization policy defined from registration, verification, and contact storage onward. When supporting internationalized addresses or provider-specific rules, use appropriate parsers and policies rather than arbitrary string replacements.
 
-Nếu thay chính sách chuẩn hóa, cần xử lý các xung đột hiện có và đánh giá lại liên kết. Không cho luồng username recovery dùng một thuật toán “rộng hơn” để tăng số kết quả mà các luồng đăng ký chưa từng xác minh.
+If changing the normalization policy, resolve existing conflicts and re-evaluate bindings. Do not let the username recovery flow use a "broader" algorithm to inflate matches that registration flows never verified.
 
-### 4.2. Không tìm kiếm mờ trước xác minh
+### 4.2. No fuzzy search before verification
 
-Không mở rộng một địa chỉ thành:
+Do not expand an address into:
 
-- Những địa chỉ gần giống vì sai một ký tự.
-- Tên người dùng có âm đọc tương tự.
-- Các số điện thoại có hậu tố giống nhau.
-- Tài khoản cùng họ tên hoặc cùng công ty suy ra từ domain.
+- Near-miss addresses differing by one character.
+- Phonetically similar usernames.
+- Phone numbers with matching suffixes.
+- Accounts with the same full name or company inferred from the domain.
 
-Những suy đoán này có thể hữu ích trong công cụ hỗ trợ có kiểm soát, nhưng không phải bằng chứng cho phép tiết lộ username qua một kênh khác.
+Such heuristics may help inside controlled support tools, but they are not proof allowing username disclosure over another channel.
 
-Việc sở hữu một domain doanh nghiệp cũng không tự cho người yêu cầu quyền xem mọi username có email thuộc domain đó. Quyền quản trị tenant và quyền dùng một contact recovery là hai quan hệ khác nhau.
+Owning a corporate domain also does not automatically grant a requester permission to view every username with an email on that domain. Tenant administrative rights and permission to use a recovery contact are two distinct relationships.
 
-### 4.3. Một hộp thư giống nhau không phải một con người duy nhất
+### 4.3. One shared mailbox is not a single human
 
-Ví dụ `support@example.org` có thể được nhiều nhân viên sử dụng. Địa chỉ cũ của một nhân viên có thể được tổ chức cấp lại cho người khác. Một email đã được xác minh nhiều năm trước không chứng minh chủ thể hiện tại vẫn là người đã tạo tài khoản.
+For example, `support@example.org` may be used by multiple employees. A former employee's address may be reassigned by the organization to someone else. An email verified years ago does not prove the current holder is the person who created the account.
 
-Chính sách cho các trường hợp này có thể yêu cầu thêm bằng chứng đã thiết lập trước, giới hạn chỉ hiển thị gợi ý hoặc chuyển đến hỗ trợ phù hợp. Không mặc định rằng một OTP mới gửi tới hộp thư làm hợp lệ mọi liên kết lịch sử.
+Policy for these cases may require pre-established additional proof, limit output to hints, or route to appropriate support. Do not assume a fresh OTP sent to a mailbox validates every historical link.
 
-## 5. Luồng tìm username có nhiều kết quả
+## 5. Multi-result username lookup flow
 
-### 5.1. Bước công khai không tiết lộ cardinality
+### 5.1. Public step does not expose cardinality
 
-Người dùng nhập contact hoặc chọn ngữ cảnh dịch vụ. Server phản hồi thống nhất, ví dụ:
+The user enters a contact or selects a service context. The server responds uniformly, for example:
 
-> Nếu thông tin này đáp ứng điều kiện khôi phục, hướng dẫn sẽ được gửi qua kênh phù hợp.
+> If this information meets recovery requirements, instructions will be sent through the appropriate channel.
 
-Không trả các trường sau cho người chưa có quyền:
+Do not return the following fields to unauthorized callers:
 
 ```json
 {
@@ -144,76 +144,76 @@ Không trả các trường sau cho người chưa có quyền:
 }
 ```
 
-Ngay cả chỉ trả “có nhiều tài khoản” cũng xác nhận một liên hệ nhạy cảm giữa contact và hệ thống.
+Even returning "multiple accounts found" confirms a sensitive link between the contact and the system.
 
-Hạn chế tốc độ xử lý, hợp nhất yêu cầu gửi lặp và gửi bất đồng bộ giúp giảm lạm dụng. Phản hồi công khai không cần đợi truy vấn tất cả tenant hoặc chờ nhà cung cấp email trả kết quả.
+Rate limiting, coalescing repeated requests, and asynchronous delivery help curb abuse. The public response need not wait for queries across all tenants or wait for the email provider's response.
 
-### 5.2. Xác minh kênh và cấp quyền discovery giới hạn
+### 5.2. Channel verification and scoped discovery permission
 
-Luồng tham khảo:
+Reference flow:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người yêu cầu
+    participant U as Requester
     participant R as Recovery Service
-    participant C as Kênh đã thiết lập
-    participant D as Kho danh tính
-    U->>R: Yêu cầu tìm username
-    R-->>U: Phản hồi công khai thống nhất
-    R->>D: Kiểm tra điều kiện và lập kế hoạch xác minh
-    R->>C: Một hướng dẫn phù hợp, không gửi danh sách hàng loạt
-    U->>R: Hoàn tất bằng chứng của yêu cầu
-    R->>D: Kiểm tra phạm vi, policy và contact binding
-    R->>D: Tạo tập kết quả được phép và discovery grant
-    R-->>U: Danh sách trong phạm vi đã được cấp
-    U->>R: Chọn một kết quả bằng selection reference
-    R->>D: Kiểm tra lại đối tượng và quyền hiện tại
-    R-->>U: Username hoặc hướng dẫn tiếp tục phù hợp
+    participant C as Established channel
+    participant D as Identity store
+    U->>R: Request username lookup
+    R-->>U: Uniform public response
+    R->>D: Check eligibility and plan verification
+    R->>C: One appropriate instruction, not bulk lists
+    U->>R: Complete request proof
+    R->>D: Verify scope, policy, and contact binding
+    R->>D: Build permitted result set and discovery grant
+    R-->>U: List within granted scope
+    U->>R: Choose a result via selection reference
+    R->>D: Re-verify target and current permissions
+    R-->>U: Username or appropriate continuation guidance
 ```
 
-Discovery grant là quyền tạm để xem kết quả được phép. Nó không phải session đăng nhập tài khoản và không phải reset grant.
+A discovery grant is temporary permission to view permitted results. It is neither an account sign-in session nor a reset grant.
 
-Nếu dùng link email, việc mở GET chỉ nên hiển thị trang tiếp nhận. Một bước gửi có chủ ý và được bảo vệ phù hợp mới xác minh token và tạo ngữ cảnh discovery. Không làm hệ thống quét link vô tình tiêu thụ quyền hoặc nhận dữ liệu tài khoản chỉ qua việc mở URL.
+If using an email link, `GET` should only render an intake page. An intentional and properly protected submission step verifies the token and creates the discovery context. Do not let link scanners accidentally consume the grant or fetch account data merely by opening the URL.
 
-Token có thể dùng một lần để đổi thành discovery session có thời hạn. Quyền xem danh sách có thể cần nhiều request để phân trang trong thời hạn đó; không nhầm “token dùng một lần” với “mọi trang kết quả chỉ được đọc đúng một lần”.
+A token can be single-use to exchange for a time-limited discovery session. Viewing the list may require multiple requests for pagination within that lifetime; do not confuse a "single-use token" with "every result page can be read strictly once."
 
-### 5.3. Tập kết quả được phép khác tập tài khoản khớp contact
+### 5.3. Permitted result set differs from contact-matched accounts
 
-Gọi:
+Let:
 
 ```text
-M = những account khớp contact theo dữ liệu hệ thống
-E = những account hiện đủ điều kiện username recovery
-D = những account được phép tiết lộ trong ngữ cảnh đã xác minh
+M = accounts matching the contact in system data
+E = accounts currently eligible for username recovery
+D = accounts permitted for disclosure in the verified context
 
-Kết quả hiển thị = M ∩ E ∩ D
+Displayed results = M ∩ E ∩ D
 ```
 
-Một tài khoản có thể khớp contact nhưng không thuộc D vì yêu cầu bằng chứng mạnh hơn hoặc cấm hiển thị trong một cổng recovery toàn cục.
+An account may match the contact yet fall outside `D` because it requires stronger proof or is disallowed from appearing in a global recovery portal.
 
-Do đó, số kết quả hiển thị không phải tổng số tài khoản gắn với contact. Không thêm chú thích “còn hai tài khoản quản trị bị ẩn”, vì chính chú thích đã tiết lộ phần ngoài phạm vi.
+Thus, the count of displayed results is not the total number of accounts linked to the contact. Do not add a note saying "two administrative accounts were hidden," because that note itself discloses out-of-scope accounts.
 
-Nếu không có kết quả được phép, thông báo nên nói không có username có thể cung cấp trong quy trình hiện tại và hướng dẫn bước khác. Không kết luận chắc chắn rằng người dùng chưa từng có tài khoản.
+If no results are permitted, the message should state that no username can be provided under the current process and guide toward alternative steps. Do not assert with certainty that the user has never had an account.
 
-## 6. Hiển thị nhiều username sao cho người dùng chọn đúng
+## 6. Displaying multiple usernames so users choose accurately
 
-### 6.1. Chọn mức tiết lộ theo chính sách
+### 6.1. Choosing disclosure level per policy
 
-Có ba cách trình bày thường cần cân nhắc:
+There are three common presentation approaches to weigh:
 
-| Cách trình bày | Khi có thể phù hợp | Rủi ro hoặc giới hạn |
+| Presentation approach | When it may fit | Risks or limits |
 | --- | --- | --- |
-| Hiển thị username đầy đủ trong ngữ cảnh đã được cấp quyền | Liên kết contact hiện tại, mức nhạy cảm phù hợp và policy cho phép | Hộp thư bị chiếm đoạt có thể làm lộ username |
-| Hiển thị gợi ý rồi yêu cầu bước bổ sung để cung cấp đầy đủ | Username hoặc quan hệ tài khoản nhạy cảm hơn | Gợi ý có thể trùng và cần luồng tiếp tục rõ ràng |
-| Hướng dẫn vào cổng của tổ chức hoặc nhà cung cấp danh tính | Tài khoản do tenant hoặc SSO quản lý | Không nên tiết lộ tổ chức nếu ngữ cảnh chưa được phép biết |
+| Display full usernames in an authorized context | Current contact binding, appropriate sensitivity, and policy permits | A compromised mailbox can expose usernames |
+| Display hints, then require an extra step for full value | Username or account relationship is more sensitive | Hints may collide and require clear continuation flow |
+| Direct to organization portal or identity provider | Accounts managed by a tenant or SSO | Should not disclose the organization if context is not yet authorized |
 
-Username có thể là thông tin công khai ở nơi khác nhưng quan hệ “contact này có tài khoản tại tổ chức kia” vẫn có thể nhạy cảm. Quyết định tiết lộ cần đánh giá cả thông tin định danh lẫn quan hệ được tạo ra từ danh sách.
+A username might be public elsewhere, yet the link "this contact has an account at that organization" can remain sensitive. Disclosure decisions must evaluate both the identifier and the association created by the list.
 
-NIST nhấn mạnh việc đánh giá rủi ro riêng tư, giới hạn sử dụng và khả năng kiểm soát tiết lộ dữ liệu trong dịch vụ danh tính. Đây là căn cứ tham khảo để thiết kế mức thông tin được cung cấp; không phải một quy tắc yêu cầu mọi hệ thống hiển thị cùng một tập trường. [NIST — Privacy Considerations](https://pages.nist.gov/800-63-4/sp800-63b/privacy/).
+NIST emphasizes assessing privacy risks, usage limits, and controlling data disclosure in identity services. This is a reference basis for designing the level of information provided; it is not a rule requiring every system to display the exact same fields. [NIST — Privacy Considerations](https://pages.nist.gov/800-63-4/sp800-63b/privacy/).
 
-### 6.2. Đủ thông tin để phân biệt nhưng không đính kèm hồ sơ
+### 6.2. Enough information to distinguish without attaching profiles
 
-Ví dụ danh sách đã được chính sách cho phép:
+Example of a policy-permitted list:
 
 ```json
 {
@@ -221,13 +221,13 @@ Ví dụ danh sách đã được chính sách cho phép:
     {
       "selectionRef": "sel_demo_random_A",
       "usernameHint": "m***.an",
-      "contextLabel": "Tài khoản cá nhân",
+      "contextLabel": "Personal account",
       "nextAction": "CONTINUE_USERNAME_RECOVERY"
     },
     {
       "selectionRef": "sel_demo_random_B",
       "usernameHint": "m***.hoc",
-      "contextLabel": "Không gian học tập",
+      "contextLabel": "Learning workspace",
       "nextAction": "CONTINUE_USERNAME_RECOVERY"
     }
   ],
@@ -235,138 +235,138 @@ Ví dụ danh sách đã được chính sách cho phép:
 }
 ```
 
-Các tham chiếu trên chỉ là dữ liệu giả; triển khai thật cần giá trị không đoán được và kiểm tra quyền mỗi lần sử dụng.
+The references above are dummy data; real implementations need unpredictable values and per-use authorization checks.
 
-`contextLabel` chỉ xuất hiện nếu được phép tiết lộ. Không lấy vai trò quản trị, số dư, lịch sử giao dịch hoặc thời gian đăng nhập gần nhất làm nhãn tiện lợi cho người đang ở một luồng recovery có mức bảo đảm thấp.
+`contextLabel` appears only if permitted for disclosure. Do not use administrative roles, balances, transaction history, or last sign-in times as convenience labels for someone in a low-assurance recovery flow.
 
-Nếu hai gợi ý giống nhau, chẳng hạn cả hai đều thành `m***n`, cần một cách phân biệt được phê duyệt: nhãn do người dùng thiết lập trước, ngữ cảnh đã được phép biết hoặc bước xác minh bổ sung. Không để người dùng đoán ngẫu nhiên rồi thực hiện reset để xem đó có phải tài khoản của mình hay không.
+If two hints look identical, such as both becoming `m***n`, an approved differentiator is required: a user-defined label, an already-authorized context, or an additional verification step. Do not force users to guess randomly and run resets to see which account is theirs.
 
-Chỉ hiển thị gợi ý mà không có cách hợp lệ để lấy username dùng được sẽ không hoàn thành mục tiêu recovery. Luồng cần dẫn đến username đầy đủ hoặc cổng đăng nhập đúng khi điều kiện chính sách đã đạt.
+Showing only hints without a valid way to obtain a usable username fails the recovery goal. The flow must lead to the full username or the right sign-in portal once policy conditions are met.
 
-### 6.3. Alias và username lịch sử
+### 6.3. Aliases and historical usernames
 
-Đối với một account có nhiều alias:
+For a single account with multiple aliases:
 
-- Chỉ tạo một lựa chọn tài khoản.
-- Ưu tiên username chính đang được phép dùng để đăng nhập.
-- Chỉ hiển thị alias bổ sung nếu chúng còn hợp lệ và thực sự giúp người dùng.
-- Không trả toàn bộ lịch sử đổi tên như một phần thưởng sau xác minh email.
-- Nếu không còn login name cục bộ hợp lệ, cung cấp hướng dẫn phù hợp thay vì username cũ.
+- Create only one account choice.
+- Prefer the primary username currently valid for sign-in.
+- Display additional aliases only if they remain valid and genuinely help the user.
+- Do not return the entire rename history as a bonus after email verification.
+- If no valid local login name remains, provide appropriate guidance instead of old usernames.
 
-Khử trùng lặp phải dựa trên account ID và phạm vi danh tính. Hai account khác nhau có cùng username trong hai tenant không được gộp chỉ vì chuỗi username giống nhau.
+Deduplication must rely on account ID and identity scope. Two distinct accounts sharing the same username across two tenants must not be merged merely because the username strings match.
 
-### 6.4. Không ngầm chọn tài khoản “đầu tiên”
+### 6.4. Never implicitly pick the "first" account
 
-Câu truy vấn `LIMIT 1` không phải một chính sách xử lý nhiều tài khoản. Thứ tự dòng có thể phụ thuộc index, thời gian tạo hoặc một thay đổi triển khai.
+A `LIMIT 1` query is not a multi-account handling policy. Row order can depend on indexes, creation timestamps, or an implementation change.
 
-Khi có nhiều kết quả được phép, không tự chọn:
+When multiple permitted results exist, do not automatically pick:
 
-- Tài khoản tạo gần đây nhất.
-- Tài khoản đăng nhập gần nhất.
-- Tài khoản có quyền cao nhất.
-- Tài khoản xuất hiện đầu tiên ở database.
-- Tài khoản có username giống tên nhập nhất.
+- The most recently created account.
+- The most recently signed-in account.
+- The highest-privilege account.
+- The first account returned by the database.
+- The account whose username looks closest to the input.
 
-Nếu sản phẩm có quy tắc “tài khoản mặc định”, quy tắc đó cần được xác lập trước, có cơ sở nghiệp vụ và không làm người dùng mất khả năng chọn các kết quả khác được phép.
+If a product has a "default account" rule, that rule must be pre-established, grounded in business logic, and not deprive the user of selecting other permitted results.
 
-## 7. Phân trang và giới hạn danh sách
+## 7. Pagination and list limits
 
-### 7.1. Phân trang nằm trong quyền discovery
+### 7.1. Pagination stays within discovery authorization
 
-Một contact có thể liên kết nhiều account do dữ liệu cũ, nhiều membership hoặc lạm dụng tạo tài khoản. Không đưa toàn bộ danh sách vào một email hoặc một response không có giới hạn.
+A contact can link to many accounts due to legacy data, multiple memberships, or account-creation abuse. Do not dump the entire list into one email or an unbounded response.
 
-Thiết kế tham khảo:
+Reference design:
 
-- Tập kết quả được tạo sau khi lọc theo điều kiện tiết lộ.
-- Giới hạn số mục mỗi trang ở server.
-- Cursor hoặc page reference bị ràng buộc với discovery session, tập kết quả, phạm vi và thời hạn.
-- Mọi trang đều kiểm tra session và điều kiện tiết lộ hiện tại.
-- Số tổng, số trang và dấu hiệu “còn kết quả” chỉ phản ánh những mục được phép cung cấp.
+- The result set is built after filtering by disclosure conditions.
+- Server enforces a maximum items-per-page limit.
+- Cursors or page references are bound to the discovery session, result set, scope, and expiration.
+- Every page verifies the session and current disclosure conditions.
+- Totals, page counts, and "more results" indicators reflect only permitted items.
 
-Không trả `totalMatches=200` nếu người yêu cầu chỉ có quyền xem ba mục. Cursor không nên mã hóa một vị trí thô trong toàn bộ danh sách tài khoản rồi vô tình làm lộ số mục bị ẩn.
+Do not return `totalMatches=200` if the requester is only allowed to see three items. A cursor should not encode a raw offset across the entire account list and inadvertently leak hidden item counts.
 
-### 7.2. Giới hạn tài nguyên khác với cắt bỏ kết quả âm thầm
+### 7.2. Resource bounds differ from silently truncating results
 
-Ví dụ minh họa: mỗi trang tối đa năm mục, discovery session tồn tại mười phút và có ngân sách đọc trang theo chính sách. Những con số này cần đo lường trước khi áp dụng.
+Illustrative example: at most five items per page, discovery session lasts ten minutes, and a page-read budget applies per policy. These numbers require measurement before deployment.
 
-Nếu backend chạm ngưỡng công việc tối đa, không nói “đây là tất cả username của bạn” trong khi chỉ xử lý phần đầu. Có thể yêu cầu ngữ cảnh cụ thể hơn đã được kiểm tra quyền hoặc hướng người dùng đến hỗ trợ phù hợp.
+If the backend hits its maximum work threshold, do not say "here are all your usernames" when only the first portion was processed. You can ask for a more specific, already-authorized context or guide the user to appropriate support.
 
-Không mở một endpoint cho phép thử tenant ID liên tục để tìm xem tài khoản thuộc tenant nào. Thêm bộ lọc ngữ cảnh cũng cần bảo vệ chống dò tìm.
+Do not expose an endpoint allowing continuous probing of tenant IDs to find which tenant owns an account. Adding context filters also needs anti-enumeration protection.
 
-### 7.3. Danh sách ổn định nhưng quyền luôn được kiểm tra lại
+### 7.3. Stable lists, yet permissions are always re-checked
 
-Có thể lưu tập kết quả tạm theo các account ID đã được cho phép tại thời điểm xác minh. Cách này giúp phân trang ổn định và tránh tự thêm các tài khoản mới vào quyền discovery cũ.
+A temporary result set can be saved by account IDs permitted at verification time. This keeps pagination stable and avoids automatically injecting newly created accounts into an old discovery grant.
 
-Tuy nhiên, snapshot không phải giấy phép tiết lộ đến hết thời hạn bất chấp thay đổi. Trước mỗi lần render hoặc chọn, cần kiểm tra lại các liên kết và trạng thái liên quan.
+However, a snapshot is not a blanket license to disclose until expiration regardless of changes. Before every render or selection, re-check relevant bindings and states.
 
-Tài khoản mới gắn vào contact sau khi session được cấp không tự xuất hiện trong tập kết quả cũ. Nếu người dùng muốn tìm lại theo trạng thái mới, hệ thống đánh giá một yêu cầu mới với chính sách hiện hành.
+An account newly linked to the contact after the session was issued does not automatically appear in the old result set. If the user wants to search against the new state, the system evaluates a new request under current policy.
 
-## 8. Ranh giới tenant và chính sách từng tài khoản
+## 8. Tenant boundaries and per-account policies
 
-### 8.1. Ngữ cảnh người gọi không được tự mở rộng phạm vi
+### 8.1. Caller context must not self-expand scope
 
-OWASP khuyến nghị coi tenant ID từ client là lựa chọn cần kiểm tra, không phải bằng chứng quyền truy cập; các định danh ngẫu nhiên cũng không thay thế phân quyền. [OWASP — Tenant Identification and Context Management](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html#1-tenant-identification-context-management).
+OWASP recommends treating client-supplied tenant IDs as selections to verify, not proof of access; random identifiers also do not replace authorization. [OWASP — Tenant Identification and Context Management](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html#1-tenant-identification-context-management).
 
-Áp dụng vào username recovery:
+Applied to username recovery:
 
-- Người nhập một tenant ID không tự có quyền xem username trong tenant đó.
-- Một discovery session được cấp ở cổng tenant X không tự truy vấn tenant Y.
-- Tài khoản quản trị có thể yêu cầu điều kiện tiết lộ mạnh hơn tài khoản thông thường.
-- Cổng discovery toàn cục, nếu có, phải là một khả năng được thiết kế và phân quyền rõ ràng.
+- Entering a tenant ID does not grant permission to view usernames in that tenant.
+- A discovery session issued on tenant X's portal cannot query tenant Y.
+- Administrative accounts may require stronger disclosure conditions than standard accounts.
+- A global discovery portal, if present, must be an explicitly designed and authorized capability.
 
-Một service nội bộ có thể cần truy vấn nhiều tenant để hỗ trợ discovery toàn cục. Nó phải dùng danh tính dịch vụ và phạm vi công việc được phê duyệt; không giả một tenant từ request để lách cơ chế cách ly.
+An internal service might need to query across tenants to support global discovery. It must use an approved service identity and work scope; do not spoof a tenant from the request to bypass isolation controls.
 
-### 8.2. Chính sách tài khoản có thể khác nhau
+### 8.2. Account policies can differ
 
-| Loại đối tượng | Cách xử lý có thể được chính sách lựa chọn |
+| Entity type | Possible policy choice |
 | --- | --- |
-| Tài khoản cá nhân đang hoạt động | Cho phép cung cấp username qua contact recovery đã xác minh |
-| Tài khoản doanh nghiệp | Chỉ cung cấp trong cổng tổ chức hoặc qua quy trình được tenant cho phép |
-| Tài khoản đặc quyền | Yêu cầu bằng chứng bổ sung trước khi tiết lộ đầy đủ |
-| Tài khoản SSO | Hướng về nhà cung cấp hoặc cổng đăng nhập được cấu hình |
-| Tài khoản bị tạm giữ vì sự cố | Không dùng discovery để mở khóa; có đường xử lý an toàn riêng |
-| Tài khoản đã xóa | Không khôi phục từ dữ liệu lịch sử hoặc tombstone qua luồng này |
-| Tài khoản dịch vụ | Không mặc định đưa vào luồng recovery tự phục vụ của cá nhân |
+| Active personal account | Permit providing username via verified recovery contact |
+| Enterprise account | Provide only on the organization's portal or via tenant-approved workflows |
+| Privileged account | Require additional proof before full disclosure |
+| SSO account | Direct to the configured provider or sign-in portal |
+| Account held for incident | Do not use discovery to unlock; follow separate secure handling |
+| Deleted account | Do not recover from historical or tombstone data via this flow |
+| Service account | Exclude by default from personal self-service recovery |
 
-Đây là các lựa chọn minh họa. Tài khoản bị ẩn do chính sách không được biến thành một mục có nhãn giải thích nhạy cảm cho người chưa đủ quyền.
+These are illustrative options. Accounts hidden by policy must not turn into entries bearing sensitive explanatory labels for unauthorized callers.
 
-### 8.3. Cache và tác vụ nền cũng phải giữ phạm vi
+### 8.3. Caches and background jobs must preserve scope
 
-Cache kết quả chỉ theo email có thể trả danh sách được cấp cho session này sang session khác. Khóa cache và kiểm tra quyền phải phản ánh các yếu tố làm thay đổi kết quả: discovery session, tập kết quả, tenant scope, phiên bản quyền và chính sách.
+Caching results keyed only by email can return a list granted for one session to another session. Cache keys and authorization checks must reflect factors that alter results: discovery session, result set, tenant scope, permission version, and policy.
 
-Tác vụ nền gửi email hoặc dựng tập kết quả cần giữ nguyên phạm vi có thẩm quyền của yêu cầu. Không để worker truy vấn rộng hơn rồi đưa toàn bộ kết quả vào template.
+Background jobs sending emails or building result sets must preserve the request's authoritative scope. Do not let a worker query more broadly and dump all results into a template.
 
-Dữ liệu username recovery không nên được cache như nội dung công khai tại CDN. Trang nhạy cảm cần cấu hình hạn chế lưu trữ phù hợp và tránh gửi dữ liệu cho công cụ phân tích bên thứ ba.
+Username recovery data should not be cached as public content at a CDN. Sensitive pages require appropriate cache-control headers and must avoid sending data to third-party analytics tools.
 
-## 9. Chọn một tài khoản và chuyển tiếp an toàn
+## 9. Selecting an account and safe handoff
 
-### 9.1. Selection reference chỉ là tham chiếu trong một session
+### 9.1. Selection reference is strictly session-scoped
 
-Không dùng payload như sau làm cơ sở cấp quyền:
+Do not use a payload like this as the basis for authorization:
 
 ```json
 {
-  "tenantId": "tenant_do_client_chon",
-  "accountId": "account_do_client_chon",
+  "tenantId": "client_chosen_tenant",
+  "accountId": "client_chosen_account",
   "action": "RESET_ALL_CREDENTIALS"
 }
 ```
 
-Trong thiết kế đề xuất, client gửi một `selectionRef` được server cấp cho đúng mục trong tập kết quả đã cho phép. Server tìm mục đó **trong session hiện tại**, không tìm toàn cục rồi tin nó hợp lệ.
+In the proposed design, the client submits a server-issued `selectionRef` for a specific item within the permitted result set. The server looks up that item **within the current session**, rather than looking it up globally and trusting it.
 
-Một selection reference cần bị ràng buộc với:
+A selection reference needs to be bound to:
 
-- Discovery session và result set.
-- Account ID và tenant có thẩm quyền.
-- Contact binding hoặc bằng chứng liên quan.
-- Phiên bản liên kết, trạng thái và chính sách cần kiểm tra lại.
-- Hành động được phép và thời hạn.
+- Discovery session and result set.
+- Authoritative account ID and tenant.
+- Contact binding or relevant proof.
+- Binding version, state, and policies requiring re-evaluation.
+- Permitted action and expiration.
 
-Giá trị khó đoán giúp giảm dò tìm nhưng không thay thế các kiểm tra trên.
+Unguessable values help reduce probing, but do not replace these checks.
 
-### 9.2. Giả mã Java cho bước chọn
+### 9.2. Java pseudocode for the selection step
 
-Đoạn dưới minh họa kiểm tra trước khi tiết lộ và tạo bước tiếp theo; các helper là thành phần nghiệp vụ phía server, không phải API client tự khai trạng thái.
+The snippet below illustrates checks prior to disclosure and creating the next step; helpers represent server-side business components, not a state-declaring client API.
 
 ```java
 SelectionResult select(
@@ -388,7 +388,7 @@ SelectionResult select(
         entry.requireUnusedAndUnexpired(clock.instant());
         session.requireContainsResultSet(entry.resultSetId());
 
-        // Đọc trong phạm vi entry có thẩm quyền, không từ accountId của client.
+        // Read within the authoritative entry's scope, not from client accountId.
         AccountView account = directory.loadCurrent(
                 entry.tenantId(), entry.accountId());
 
@@ -404,7 +404,7 @@ SelectionResult select(
 
         decision.requireAllowed();
 
-        // Helper chỉ cung cấp trường và bước tiếp theo được decision cho phép.
+        // Helper supplies only fields and next step permitted by decision.
         UsernameDisclosure disclosure = renderer.allowedFields(
                 account, decision);
 
@@ -421,228 +421,228 @@ SelectionResult select(
 }
 ```
 
-Trong ví dụ:
+In the example:
 
-- Session và bằng chứng phải được xác minh trước khi tạo `VerifiedDiscoveryContext`.
-- Helper kiểm tra binding phải đối chiếu trạng thái còn hợp lệ, không chỉ địa chỉ có cùng chuỗi.
-- `policy.recheckSelection` xử lý cả thay đổi username, trạng thái tài khoản và policy kể từ khi dựng danh sách.
-- Nếu chỉ được phép hiển thị gợi ý, continuation không được lén trả username đầy đủ qua URL hoặc trường prefill.
-- Nếu tài khoản chưa được phép cung cấp thông tin, không tạo continuation có quyền rộng hơn.
-- Thứ tự khóa và độ nhất quán khi đọc dữ liệu cần được thiết kế cho kho trạng thái thực tế.
+- Session and proof must be verified before constructing `VerifiedDiscoveryContext`.
+- The binding-check helper must verify currently valid state, not merely matching address strings.
+- `policy.recheckSelection` handles changes in username, account status, and policy since list creation.
+- If only hints are allowed, the continuation must not sneak the full username into a URL or prefill field.
+- If the account is not yet permitted to disclose details, do not create a broader continuation.
+- Lock ordering and read consistency must be designed for the real state store.
 
-Nếu directory nằm ở hệ bên ngoài, một transaction cục bộ không tạo ra snapshot nguyên tử của tất cả hệ. Cần hợp đồng phiên bản, cơ chế thu hồi hoặc xác nhận có thẩm quyền trước khi tiết lộ; không giả định dữ liệu cache cũ vẫn hợp lệ.
+If the directory lives in an external system, a local transaction does not produce an atomic snapshot across all systems. Versioning contracts, revocation mechanisms, or authoritative confirmation before disclosure are required; do not assume stale cached data remains valid.
 
-### 9.3. Bước tiếp theo chỉ gắn với một tài khoản
+### 9.3. Next steps bind to a single account
 
-Khi người dùng chọn account A, hệ thống có thể:
+When the user selects account A, the system can:
 
-- Cung cấp username đang hợp lệ của A nếu đã đủ điều kiện tiết lộ.
-- Mở trang đăng nhập đúng ngữ cảnh với gợi ý được phép.
-- Chuyển đến bước xác minh bổ sung của A.
-- Bắt đầu một yêu cầu quên mật khẩu riêng cho A khi người dùng chủ động chọn hành động đó.
+- Provide A's currently valid username if disclosure conditions are met.
+- Open the right-context sign-in page with permitted hints.
+- Transition to an additional verification step for A.
+- Start a separate password reset request for A when the user explicitly chooses that action.
 
-Không tạo reset grant cho toàn bộ kết quả, không tắt MFA của các account liên quan và không tự đăng nhập chỉ vì đã xem được danh sách.
+Do not create reset grants for the entire result set, disable MFA across linked accounts, or auto-sign-in merely from viewing the list.
 
-Nếu có handoff token, nó phải gắn với một account, tenant và mục đích. Quyền `CONTINUE_LOGIN` hoặc `CONTINUE_USERNAME_RECOVERY` không được middleware hiểu thành `AUTHENTICATED_ACCOUNT`.
+If a handoff token exists, it must bind to one account, tenant, and purpose. `CONTINUE_LOGIN` or `CONTINUE_USERNAME_RECOVERY` privileges must never be interpreted by middleware as `AUTHENTICATED_ACCOUNT`.
 
-Người dùng muốn xử lý tài khoản thứ hai quay lại danh sách hoặc thực hiện bước tiếp tục khác trong phạm vi và thời hạn được cấp. Việc chọn account A không làm account B đổi trạng thái.
+A user wishing to act on a second account returns to the list or takes another continuation within the granted scope and lifetime. Selecting account A does not alter account B's state.
 
-### 9.4. Username recovery không phải account linking
+### 9.4. Username recovery is not account linking
 
-Hai tài khoản cùng email vẫn là hai đối tượng riêng nếu mô hình sản phẩm quy định như vậy. Recovery không được tự gộp dữ liệu, chuyển quyền sở hữu hay hợp nhất lịch sử của chúng.
+Two accounts sharing an email remain two distinct objects if the product model defines them as such. Recovery must not merge data, transfer ownership, or combine their histories.
 
-Nếu có chức năng liên kết hoặc hợp nhất tài khoản, chức năng đó cần chính sách và bằng chứng riêng cho từng tài khoản. Lựa chọn trong danh sách tìm username không phải sự đồng ý hợp nhất.
+If an account-linking or merging feature exists, it requires separate policy and proof for each account. Picking from a username lookup list is not consent to merge.
 
-## 10. Xử lý dữ liệu thay đổi trong lúc khôi phục
+## 10. Handling data changes during recovery
 
-### 10.1. Đổi username và tái sử dụng username cũ
+### 10.1. Username changes and reuse of old usernames
 
-Giả sử khi tạo danh sách:
+Suppose when building the list:
 
 ```text
-account A có username: minh.an
+account A has username: minh.an
 ```
 
-Sau đó A đổi tên thành `an.minh`, còn `minh.an` được cấp cho account B.
+Later A renames to `an.minh`, while `minh.an` is assigned to account B.
 
-Nếu selection chỉ lưu chuỗi `minh.an`, việc chọn mục cũ có thể trỏ nhầm sang B. Vì vậy, selection phải gắn với account ID ổn định; lúc sử dụng đọc username hợp lệ hiện tại của chính account A.
+If the selection stored only the string `minh.an`, choosing the old entry could point wrongly to B. Thus, selections must bind to the stable account ID; at use time, read account A's currently valid username.
 
-Một chính sách có thể vô hiệu hóa selection cũ và yêu cầu làm mới danh sách khi identity version thay đổi. Nếu cho phép tiếp tục với tên mới, cần đánh giá lại điều kiện tiết lộ và cập nhật thông tin hiển thị. Không cung cấp tên lịch sử như thể nó vẫn dùng được.
+A policy may invalidate old selections and require refreshing the list when `identity_version` changes. If continuing with the new name is allowed, re-evaluate disclosure conditions and update displayed info. Never present a historical name as if it were still usable.
 
-Handoff sang đăng nhập cũng cần giữ tài khoản đích ổn định và kiểm tra lại dữ liệu khi sử dụng. Nếu gợi ý username đã đổi, không âm thầm đăng nhập nhắm vào một account khác hiện giữ tên đó.
+Sign-in handoffs must also preserve the stable target account and re-check data at use time. If the hinted username changed, do not silently target a different account now holding that name.
 
-### 10.2. Thay hoặc thu hồi contact
+### 10.2. Contact changes or revocations
 
-Những thay đổi sau có thể làm bằng chứng cũ không còn đủ:
+The following changes can render old proof insufficient:
 
-- Contact được gỡ khỏi account.
-- Binding chuyển sang trạng thái chưa xác minh.
-- Contact được đánh dấu mất quyền kiểm soát.
-- Chính sách tenant không còn cho phép dùng kênh đó.
-- Tài khoản được chuyển sang phương thức recovery khác.
-- Ngữ cảnh discovery bị thu hồi vì nghi ngờ lạm dụng.
+- The contact is removed from the account.
+- The binding transitions to an unverified state.
+- The contact is marked as compromised / lost control.
+- Tenant policy no longer permits that channel.
+- The account is moved to another recovery method.
+- The discovery context is revoked due to suspected abuse.
 
-Session discovery và selection cần có cơ chế kiểm tra phiên bản liên quan hoặc bị thu hồi tương ứng. TTL ngắn giúp giảm cửa sổ rủi ro nhưng không thay thế kiểm tra trạng thái.
+Discovery sessions and selections need version checks or corresponding revocation mechanisms. Short TTLs shrink the risk window, but do not replace state checks.
 
-Nếu contact mới được thêm vào account sau khi session discovery đã cấp, session cũ không tự có quyền xem account đó. Việc mở rộng tập kết quả phải qua đánh giá mới.
+If a new contact is added to an account after a discovery session was issued, the old session does not gain permission to view that account. Expanding the result set requires a fresh evaluation.
 
-### 10.3. Tài khoản bị vô hiệu hóa, xóa hoặc chuyển tenant
+### 10.3. Disabled, deleted, or tenant-migrated accounts
 
-Danh sách cũ không được hồi sinh một tài khoản đã xóa. Dữ liệu lưu để vận hành hoặc audit không tự trở thành kết quả recovery.
+Old lists must not resurrect a deleted account. Data kept for operations or audits does not automatically become a recovery result.
 
-Đối với tài khoản bị vô hiệu hóa, cần phân biệt chính sách cung cấp username với quyền đăng nhập. Cho phép nhận diện một tài khoản không có nghĩa cho phép mở lại tài khoản đó. Ngược lại, nếu chính sách không cho tiết lộ trạng thái vô hiệu hóa, thông báo phải tránh xác nhận riêng lý do nhạy cảm.
+For disabled accounts, distinguish the policy for providing usernames from sign-in permission. Allowing identification of an account does not mean permitting re-enabling it. Conversely, if policy forbids disclosing disabled status, messages must avoid confirming sensitive reasons.
 
-Khi account chuyển tenant, selection và handoff cũ cần được đánh giá lại theo phạm vi mới. Không để tham chiếu tạm từ tenant cũ tiếp tục thao tác trong tenant mới.
+When an account moves tenants, old selections and handoffs must be re-evaluated under the new scope. Do not allow temporary references from the old tenant to continue operating inside the new tenant.
 
-### 10.4. Người dùng báo một tài khoản trong danh sách không phải của mình
+### 10.4. User reports an account in the list is not theirs
 
-Không tự xóa account hoặc gỡ contact chỉ vì người đang giữ discovery session bấm “không phải của tôi”. Hành động này có thể là báo cáo liên kết sai, hộp thư dùng chung hoặc contact bị tái cấp.
+Do not automatically delete the account or unlink the contact merely because someone holding a discovery session clicks "not mine." That action could reflect a misattributed link, a shared mailbox, or a reassigned contact.
 
-Hệ thống có thể nhận báo cáo trong phạm vi thích hợp và mở quy trình kiểm tra. Những thay đổi quyền sở hữu hoặc kênh recovery cần bằng chứng và phân quyền riêng.
+The system can accept the report within an appropriate scope and open a review workflow. Ownership or recovery channel changes require separate proof and authorization.
 
-Nếu phát hiện việc một contact bị gắn trái phép với account, cần xử lý cả nguồn gốc liên kết, các session discovery còn hiệu lực và những dữ liệu đã có thể được tiết lộ.
+If unauthorized linking of a contact to an account is discovered, address the origin of the link, active discovery sessions, and any data that may already have been disclosed.
 
-## 11. Chống lạm dụng và tránh gửi hàng loạt
+## 11. Abuse prevention and avoiding bulk sending
 
-### 11.1. Nhiều tài khoản không nên nhân số email
+### 11.1. Multiple accounts should not multiply emails
 
-Một request khớp 20 account không nên tự tạo 20 email, 20 OTP hoặc 20 link reset mật khẩu. Cách đó làm lộ quan hệ tài khoản trong hộp thư, gây phiền nhiễu và tạo tải trên các hệ thống khác.
+A request matching 20 accounts should not automatically generate 20 emails, 20 OTPs, or 20 password reset links. That exposes account relationships inside the inbox, creates annoyance, and adds load on downstream systems.
 
-Một kế hoạch thông báo có thể gồm một hướng dẫn xác minh hoặc một link discovery có phạm vi. Sau khi người dùng chọn đúng account và chủ động yêu cầu hành động tiếp, hệ thống mới đánh giá việc gửi thông báo riêng cho account đó.
+A notification plan can consist of one verification instruction or one scoped discovery link. Only after the user picks the right account and explicitly requests the next action does the system evaluate sending a notification specific to that account.
 
-Không đặt danh sách username, vai trò quản trị hay tên các tổ chức vào tiêu đề email hoặc thông báo trên màn hình khóa. Nếu chính sách cho phép gửi username qua email sau xác minh, chỉ gửi dữ liệu đúng phạm vi đã được phê duyệt.
+Do not place username lists, administrative roles, or organization names in email subjects or lock-screen notifications. If policy permits sending usernames via email after verification, send only data within the approved scope.
 
-### 11.2. Kênh gửi phải xuất phát từ quan hệ đã được thiết lập
+### 11.2. Delivery channels must come from established bindings
 
-Không cho người gọi chỉ định `sendTo` khác để chuyển danh sách đến một địa chỉ tùy ý. Nếu có nhiều contact, lựa chọn kênh cũng phải được kiểm tra theo chính sách và tránh tiết lộ kênh chưa được phép biết.
+Do not let callers specify a different `sendTo` to redirect the list to an arbitrary address. If multiple contacts exist, channel choice must also be checked against policy and avoid exposing unauthorized channels.
 
-Địa chỉ người dùng nhập phục vụ tìm kiếm theo chính sách chuẩn hóa; quyết định gửi và cấp quyền cần đối chiếu với contact binding hiện tại đã được thiết lập. Không lấy một bản ghi tương tự rồi gửi dữ liệu đến địa chỉ mới chỉ vì hai chuỗi nhìn gần giống nhau.
+The user-entered address serves lookup under normalization rules; delivery and authorization decisions must resolve against currently established contact bindings. Do not grab a similar record and send data to a new address merely because two strings look alike.
 
-### 11.3. Các lớp hạn mức cần phối hợp
+### 11.3. Rate-limiting layers that must work together
 
-| Phạm vi | Mục tiêu |
+| Scope | Goal |
 | --- | --- |
-| Nguồn request | Giảm dò contact hàng loạt và tự động hóa |
-| Contact hoặc lookup key có bảo vệ | Giảm email bombing và xin mã liên tục |
-| Tenant hoặc nhóm dịch vụ | Ngăn một phạm vi làm cạn tài nguyên dùng chung |
-| Discovery session | Giới hạn đọc trang, thử selection và tạo handoff |
-| Toàn dịch vụ | Giới hạn fan-out, tác vụ nền, số truy vấn và dung lượng tập kết quả |
+| Request source | Curb bulk contact probing and automation |
+| Contact or protected lookup key | Curb email bombing and repeated code requests |
+| Tenant or service group | Prevent one scope from exhausting shared resources |
+| Discovery session | Bound page reads, selection tries, and handoff creation |
+| Global service | Bound fan-out, background jobs, query counts, and result set size |
 
-Hạn mức gắn với contact nên dùng tham chiếu hoặc khóa được bảo vệ phù hợp, tránh đưa email thô vào URL cache hoặc log vận hành. HMAC có khóa có thể hỗ trợ lookup hạn mức; hash không khóa của email không làm địa chỉ trở thành bí mật trước việc dò từ danh sách email phổ biến.
+Contact-bound limits should use appropriate references or protected keys, avoiding raw emails in URL caches or operational logs. Keyed HMAC can support rate-limit lookups; unkeyed hashes of emails do not keep addresses secret against probing from common email lists.
 
-Các giá trị thời gian chờ và số lượt cần được xác định theo rủi ro, lưu lượng nền và trải nghiệm người dùng. Không lấy một ngưỡng minh họa làm tiêu chuẩn chung.
+Wait times and attempt thresholds should be tuned to risk, baseline traffic, and user experience. Do not treat an illustrative threshold as a universal standard.
 
-Bị tấn công vào username recovery không nên tự khóa đăng nhập của tất cả account khớp contact. Request chưa xác minh cũng không được tự thu hồi session, vô hiệu hóa MFA hoặc đổi username.
+Attacks against username recovery should not automatically lock sign-in for all accounts matching the contact. Unverified requests must also never revoke sessions, disable MFA, or change usernames.
 
-### 11.4. Retry và tác vụ nền phải giữ nguyên phạm vi
+### 11.4. Retries and background jobs must preserve scope
 
-Khi worker gửi lại thông báo hoặc dựng lại một trang kết quả, nó không được tự thêm account ngoài result set đã được cấp.
+When a worker resends a notification or rebuilds a result page, it must not automatically add accounts outside the granted result set.
 
-Idempotency key nên bao gồm phạm vi yêu cầu thích hợp. Hai yêu cầu ở tenant khác nhau hoặc hai discovery session khác nhau không được gộp sai chỉ vì contact giống nhau.
+Idempotency keys should include the appropriate request scope. Two requests in different tenants or two distinct discovery sessions must not be wrongly coalesced merely because the contact matches.
 
-Nếu dữ liệu hoặc policy đã đổi, retry phải kiểm tra lại điều kiện trước khi tiết lộ. Đã từng được phép ở lần chạy trước không bảo đảm quyền đó vẫn còn tại lần chạy sau.
+If data or policy changed, retries must re-check conditions before disclosing. Being permitted on a prior run does not guarantee permission remains valid on a later run.
 
-## 12. Audit và công cụ hỗ trợ
+## 12. Audit and support tools
 
-### 12.1. Ghi quyết định mà không sao chép toàn bộ danh sách
+### 12.1. Log decisions without copying entire lists
 
-Những sự kiện minh họa:
+Illustrative events:
 
-| Sự kiện | Nội dung cần làm rõ |
+| Event | What needs to be captured |
 | --- | --- |
-| `username_recovery.request_accepted` | Đã tiếp nhận yêu cầu và phạm vi cổng vào |
-| `username_recovery.contact_proof_completed` | Bằng chứng nào được kiểm tra, thời hạn và kết quả |
-| `username_recovery.discovery_scope_created` | Quyền discovery nào được cấp và theo policy nào |
-| `username_recovery.result_page_disclosed` | Trang hoặc tập mục được cung cấp trong phạm vi nào |
-| `username_recovery.selection_accepted` | Account được chọn và quyết định tiết lộ |
-| `username_recovery.selection_rejected` | Lý do nội bộ như hết hạn, sai session hoặc binding đổi |
-| `username_recovery.handoff_created` | Tài khoản đích và mục đích của bước tiếp tục |
-| `username_recovery.linkage_disputed` | Báo cáo liên kết sai cần được kiểm tra |
+| `username_recovery.request_accepted` | Request accepted and entry portal scope |
+| `username_recovery.contact_proof_completed` | Which proof was checked, lifetime, and outcome |
+| `username_recovery.discovery_scope_created` | Which discovery permission was granted and under which policy |
+| `username_recovery.result_page_disclosed` | Which page or subset was provided within which scope |
+| `username_recovery.selection_accepted` | Selected account and disclosure decision |
+| `username_recovery.selection_rejected` | Internal reason such as expired, wrong session, or binding changed |
+| `username_recovery.handoff_created` | Target account and continuation purpose |
+| `username_recovery.linkage_disputed` | Report of misattributed link requiring investigation |
 
-Audit có thể lưu case ID, discovery session reference, result set reference, tenant/account reference của quyết định và phiên bản chính sách. Không nhất thiết chép tất cả username và contact vào mỗi sự kiện.
+Audits can store case IDs, discovery session references, result set references, tenant/account references of decisions, and policy versions. There is no need to copy all usernames and contacts into every event.
 
-Token, cookie, selection bearer secret và mã xác minh không được ghi vào audit. Nếu selectionRef có vai trò bearer trong một thiết kế, dùng audit reference riêng không thể sử dụng để thao tác.
+Tokens, cookies, bearer selection secrets, and verification codes must not be logged in audits. If `selectionRef` acts as a bearer token in a design, use a separate non-actionable audit reference.
 
-Số lượng nội bộ và lý do loại trừ có thể hỗ trợ điều tra nhưng cần quyền đọc phù hợp. Không phản chiếu các trường đó ra API công khai hoặc dashboard hỗ trợ không có quyền tương ứng.
+Internal counts and exclusion reasons can assist investigations but require appropriate read permissions. Do not reflect those fields out to public APIs or support dashboards lacking matching authorization.
 
-### 12.2. Helpdesk cũng phải tuân thủ phạm vi tiết lộ
+### 12.2. Helpdesk must also obey disclosure scope
 
-Một công cụ nội bộ có quyền tìm tất cả account theo email không có nghĩa nhân viên được đọc toàn bộ kết quả cho người gọi điện.
+An internal tool permitted to look up all accounts by email does not mean staff may read every result aloud to a caller.
 
-Quy trình hỗ trợ cần:
+Support procedures need to:
 
-- Xác định bằng chứng và phạm vi đã được chấp thuận.
-- Hạn chế trường thông tin được xem và được cung cấp.
-- Ghi tác nhân, quyết định và mục tiêu được chọn.
-- Có đường xử lý khi người dùng không còn quyền truy cập contact.
-- Không dựa vào họ tên, nơi làm việc hoặc thông tin công khai để tự cấp quyền rộng hơn.
+- Define approved evidence and scope.
+- Restrict which fields can be viewed and provided.
+- Record the actor, decision, and selected target.
+- Provide a path when users no longer control the contact.
+- Not rely on full name, workplace, or public info to grant broader access.
 
-Nếu nhân viên được phép thực hiện tra cứu phục vụ điều tra, quyền điều tra đó phải được tách với quyền tiết lộ cho người đang yêu cầu recovery.
+If staff are allowed to run lookups for investigation, that investigative permission must be separated from permission to disclose to a recovery requester.
 
-### 12.3. Chỉ số cần quan sát
+### 12.3. Metrics to observe
 
-Các chỉ số hữu ích gồm tỷ lệ yêu cầu có nhiều kết quả được phép, tỷ lệ người dùng chọn sai hoặc báo không nhận ra account, tỷ lệ selection hết hạn do dữ liệu thay đổi, số thông báo trung bình mỗi request và số lần thử truy cập chéo session/tenant.
+Useful metrics include the rate of requests with multiple permitted results, rate of users picking the wrong account or reporting unrecognized accounts, rate of selections expiring due to data changes, average notifications per request, and cross-session/cross-tenant access attempts.
 
-Đếm kết quả được phép và tổng account khớp là hai chỉ số khác nhau. Các báo cáo cần giới hạn quyền xem nếu việc liên kết contact với nhiều tài khoản có tính nhạy cảm.
+Counting permitted results and total matching accounts are two distinct metrics. Reports need restricted view access if linking a contact to multiple accounts is sensitive.
 
-Theo dõi cả khả năng hoàn thành: người dùng đã nhận được username dùng được hoặc đã đến đúng cổng đăng nhập chưa? Chỉ đếm email gửi thành công sẽ không đánh giá được hiệu quả của multiple username handling.
+Track completion outcomes too: did the user obtain a usable username or reach the right sign-in portal? Counting only emails sent successfully does not evaluate how well multiple username handling works.
 
-## 13. Tình huống minh họa
+## 13. Illustrative scenario
 
-Một contact đã được thiết lập xuất hiện trong dữ liệu sau:
+An established contact appears in the following records:
 
-| Bản ghi | Tình trạng |
+| Record | Status |
 | --- | --- |
-| Account A: `minh.an` | Tài khoản cá nhân đang hoạt động, cho phép discovery |
-| Alias A: `an.minh` | Alias còn dùng được của chính account A |
-| Account B: `minh.hoc` | Tài khoản học tập đang hoạt động, chính sách cho phép trong ngữ cảnh hiện tại |
-| Account C: `minh.quantri` | Tài khoản đặc quyền ở một tenant khác, không được tiết lộ trong session này |
-| Account D: `minh.cu` | Đã xóa; dữ liệu còn trong khu vực lịch sử theo chính sách |
+| Account A: `minh.an` | Active personal account, discovery permitted |
+| Alias A: `an.minh` | Still-usable alias of account A itself |
+| Account B: `minh.hoc` | Active learning account, permitted by policy in current context |
+| Account C: `minh.quantri` | Privileged account in another tenant, not disclosed in this session |
+| Account D: `minh.cu` | Deleted; data remains in historical area per policy |
 
-Sau khi bằng chứng và phạm vi được đánh giá:
+After proof and scope are evaluated:
 
-1. A và alias A được gom thành một lựa chọn.
-2. B là lựa chọn riêng.
-3. C không xuất hiện, cũng không có thông báo rằng đang ẩn một tài khoản quản trị.
-4. D không được đưa trở lại luồng recovery.
-5. Người dùng chọn B, server kiểm tra lại binding và policy của B.
-6. Hệ thống cung cấp username của B hoặc bước tiếp tục phù hợp với mức tiết lộ được duyệt.
-7. Đăng nhập vào B vẫn thực thi mật khẩu, MFA hoặc SSO như bình thường.
+1. A and alias A are grouped into a single choice.
+2. B is a separate choice.
+3. C does not appear, nor is there a message stating an admin account is hidden.
+4. D is not brought back into the recovery flow.
+5. The user selects B; the server re-checks B's binding and policy.
+6. The system provides B's username or a continuation step matching the approved disclosure level.
+7. Signing into B still enforces password, MFA, or SSO as usual.
 
-Nếu contact của B bị thu hồi sau khi dựng danh sách nhưng trước bước chọn, selection B bị từ chối hoặc yêu cầu quy trình mới theo chính sách. Không cung cấp username chỉ vì nó đã có trong snapshot.
+If B's contact is revoked after building the list but before selection, selecting B is rejected or requires a new workflow per policy. Do not supply the username just because it was present in the snapshot.
 
-Kết quả đúng của tình huống là hai lựa chọn được phép, không phải năm dòng dữ liệu và cũng không phải tự chọn account A theo thứ tự truy vấn.
+The correct outcome of the scenario is two permitted choices, not five data rows and not automatically picking account A based on query order.
 
-## 14. Tiêu chí kiểm chứng khi triển khai
+## 14. Verification criteria for implementation
 
-Bảng này là yêu cầu kiểm chứng dành cho người triển khai, không phải báo cáo rằng một hệ thống cụ thể đã chạy thử.
+This table states verification requirements for implementers, not a report that a specific system has been tested.
 
-| Tình huống | Kết quả cần đạt |
+| Scenario | Required outcome |
 | --- | --- |
-| Contact khớp 0, 1 hoặc nhiều account trước xác minh | Phản hồi công khai không tiết lộ số lượng hoặc username |
-| Một account có nhiều alias | Không bị nhân thành nhiều tài khoản |
-| Hai tenant dùng cùng chuỗi username | Không bị gộp sai |
-| Đổi contact hoặc loại bỏ binding sau khi cấp session | Quyền tiết lộ cũ bị đánh giá lại |
-| Đổi username rồi tái cấp tên cũ cho account khác | Selection vẫn gắn đúng account ID, không trỏ sang chủ mới của tên |
-| Sửa selectionRef sang session khác | Không đọc hoặc chọn được mục ngoài session |
-| Sửa tenant ID hoặc account ID trong request | Không mở rộng phạm vi được cấp |
-| Đọc trang tiếp theo bằng cursor của session khác | Bị từ chối |
-| Có account ngoài phạm vi bị ẩn | Tổng số và dấu hiệu phân trang không tiết lộ phần bị ẩn |
-| Tập dữ liệu lớn hơn giới hạn xử lý | Không báo sai rằng danh sách đã đầy đủ; có đường tiếp tục phù hợp |
-| Chọn account A | Không tạo grant reset hoặc thay đổi account B |
-| Account chỉ có SSO | Không tạo mật khẩu cục bộ hoặc hướng dẫn reset sai |
-| Account đã xóa hoặc tenant đã ngừng hoạt động | Không khôi phục quyền từ dữ liệu lịch sử |
-| Hộp thư được dùng chung hoặc bàn giao | Chính sách không mặc định quyền sở hữu mọi account |
-| Gửi lặp một request nhiều kết quả | Không nhân thành email hoặc OTP cho từng account |
-| Username hoặc nhãn chứa HTML | Hiển thị được encode, không thực thi mã |
-| Xem log, cache, trace và công cụ hỗ trợ | Không có token hoặc danh sách ngoài phạm vi được phép |
-| Bị tấn công dò username | Đường đăng nhập hợp lệ của người dùng không tự bị khóa hàng loạt |
+| Contact matches 0, 1, or many accounts before verification | Public response discloses neither count nor usernames |
+| One account has multiple aliases | Not multiplied into multiple accounts |
+| Two tenants share the same username string | Not wrongly merged |
+| Contact changes or binding removed after issuing session | Old disclosure permission is re-evaluated |
+| Username changed then old name reassigned to another account | Selection remains bound to account ID, not pointing to new holder |
+| Tampering with `selectionRef` to another session | Cannot read or select items outside the session |
+| Tampering with tenant ID or account ID in request | Cannot expand granted scope |
+| Reading next page with another session's cursor | Rejected |
+| Out-of-scope accounts are hidden | Totals and pagination indicators do not leak hidden items |
+| Dataset exceeds processing limit | Does not falsely state the list is complete; provides suitable continuation |
+| Selecting account A | Does not create reset grants or alter account B |
+| SSO-only account | Does not create a local password or wrong reset instructions |
+| Deleted account or deactivated tenant | Does not restore permissions from historical data |
+| Shared or handed-over mailbox | Policy does not assume ownership of all accounts |
+| Repeating a multi-result request | Does not multiply into per-account emails or OTPs |
+| Username or label contains HTML | Displayed properly encoded, no code execution |
+| Inspecting logs, caches, traces, and support tools | No tokens or lists outside permitted scope |
+| Under username enumeration attack | Legitimate user sign-in paths are not bulk-locked |
 
-Điều kiện hoàn thành của luồng là người được cấp quyền nhận diện được tài khoản cần dùng và tiếp tục đúng ngữ cảnh. Mọi quyền đăng nhập, reset mật khẩu hoặc khôi phục yếu tố xác thực vẫn phải được quyết định riêng cho tài khoản đó.
+The flow's completion condition is that an authorized user identifies the target account and continues in the right context. All permissions for sign-in, password reset, or factor recovery must still be decided separately for that account.
 
-## 15. Tài liệu đối chiếu
+## 15. References
 
-- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): tránh dò tài khoản qua phản hồi và khác biệt quan sát được.
-- [OWASP — Multi Tenant Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html): tenant context, phân quyền đối tượng và cách ly dữ liệu.
-- [RFC 5321 — Simple Mail Transfer Protocol](https://www.rfc-editor.org/rfc/rfc5321.html#section-2.4): ngữ nghĩa địa chỉ email và giới hạn của suy đoán chuẩn hóa.
-- [NIST SP 800-63B-4 — Privacy Considerations](https://pages.nist.gov/800-63-4/sp800-63b/privacy/): rủi ro riêng tư và kiểm soát sử dụng, tiết lộ dữ liệu danh tính.
+- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): avoiding account enumeration through responses and observable differences.
+- [OWASP — Multi Tenant Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html): tenant context, object authorization, and data isolation.
+- [RFC 5321 — Simple Mail Transfer Protocol](https://www.rfc-editor.org/rfc/rfc5321.html#section-2.4): email address semantics and limits of normalization assumptions.
+- [NIST SP 800-63B-4 — Privacy Considerations](https://pages.nist.gov/800-63-4/sp800-63b/privacy/): privacy risks and controls on identity data usage and disclosure.

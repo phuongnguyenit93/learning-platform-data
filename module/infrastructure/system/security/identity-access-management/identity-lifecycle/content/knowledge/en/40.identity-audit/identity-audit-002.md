@@ -1,183 +1,183 @@
-# Audit scope trong IAM: xác định phạm vi kiểm toán vòng đời danh tính và quyền truy cập
+# Audit Scope in IAM: Defining the Scope for Identity Lifecycle and Access Audits
 
-## 1. Audit scope là gì?
+## 1. What Is Audit Scope?
 
-**Audit scope** (phạm vi kiểm toán) trong **Identity and Access Management (IAM)** là tập hợp **đối tượng, hệ thống, hoạt động, kiểm soát, dữ liệu bằng chứng, khoảng thời gian và ranh giới tổ chức** được đưa vào một cuộc kiểm toán hoặc một chương trình giám sát có cấu trúc. Nó trả lời rõ: **kiểm tra cái gì, ở đâu, của ai, trong giai đoạn nào, theo tiêu chí nào và những gì nằm ngoài phạm vi**.
+**Audit scope** in **Identity and Access Management (IAM)** is the set of **subjects, systems, activities, controls, evidence data, time period, and organizational boundaries** included in an audit or a structured monitoring program. It clearly answers: **what is being audited, where, for whom, during which period, against which criteria, and what lies out of scope**.
 
-Ví dụ, yêu cầu “kiểm toán quyền truy cập quý IV” là chưa đủ rõ. Một audit scope có thể được viết cụ thể hơn:
+For example, a request to "audit Q4 access rights" is not clear enough. An audit scope can be written more specifically:
 
-> Rà soát toàn bộ quyền truy cập production vào ứng dụng thanh toán thuộc org-a trong kỳ đã xác định, gồm nhân viên, nhà thầu, guest, service account, OAuth client, local account và quyền đặc quyền; kiểm tra các sự kiện Joiner–Mover–Leaver, request/approval, provisioning/deprovisioning, SoD, recertification, token/credential liên quan, cùng bằng chứng quyền thực tế và trường hợp thu hồi quá hạn.
+> Review all production access rights to the payment application belonging to org-a during the defined period, covering employees, contractors, guests, service accounts, OAuth clients, local accounts, and privileged access; inspect Joiner–Mover–Leaver events, requests/approvals, provisioning/deprovisioning, SoD, recertification, related tokens/credentials, along with evidence of effective access and overdue revocation cases.
 
-Phạm vi này vẫn cần nêu rõ **ngày bắt đầu/kết thúc, hệ thống đích, nguồn dữ liệu, chủ sở hữu kiểm soát, phương pháp kiểm tra, cách xử lý ngoại lệ và giới hạn bằng chứng**.
+This scope still needs to specify **start/end dates, target systems, data sources, control owners, testing methods, exception handling, and evidence limitations**.
 
-**Audit scope không đồng nghĩa lấy toàn bộ log**. Một chương trình thu gom hàng terabyte log nhưng không kiểm tra **những tài khoản cục bộ, quyền ngầm từ group lồng nhau, JWT còn hiệu lực hoặc service principal không có owner** vẫn có thể bỏ sót rủi ro IAM nghiêm trọng.
+**Audit scope does not mean collecting all logs.** A program that ingests terabytes of logs yet fails to examine **local accounts, implicit permissions from nested groups, still-valid JWTs, or ownerless service principals** can still miss serious IAM risks.
 
-Trong module **Security — Identity Access Management — Identity Lifecycle**, audit scope phải được đặt trong mô hình **Joiner–Mover–Leaver (JML)**, liên kết **HRIS/nguồn bảo trợ, IAM/IGA, IdP/SSO/MFA, SCIM, RBAC/ABAC/PBAC, service/workload identity, quyền đặc quyền, token, kiểm toán và giảm quyền truy cập tồn dư**.
+In the **Security — Identity Access Management — Identity Lifecycle** module, audit scope must be framed within the **Joiner–Mover–Leaver (JML)** model, connecting **HRIS/sponsorship sources, IAM/IGA, IdP/SSO/MFA, SCIM, RBAC/ABAC/PBAC, service/workload identities, privileged access, tokens, auditing, and reducing residual access**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **audit scope**, audit objective, audit criteria, audit log, access review và reconciliation.
-2. Xác định population của **human, non-human, device, privileged, guest và delegated identities**.
-3. Chọn hệ thống, tenant, tài nguyên, thời gian và các điểm kiểm soát quan trọng dựa trên rủi ro.
-4. Phân tích **expected, assigned, effective và used access** cùng chất lượng bằng chứng.
-5. Liên kết sự kiện JML, request/approval, SoD, recertification, token/credential và deprovisioning.
-6. Xây dựng source inventory, control matrix, evidence contract, sampling strategy và traceability.
-7. Phát hiện **coverage gap**, dữ liệu không xác minh được và giới hạn kết luận.
-8. Lập kế hoạch audit, viết phát hiện, theo dõi remediation và kiểm chứng quyền đã bị chặn tại hệ thống đích.
+1. Distinguish **audit scope**, audit objective, audit criteria, audit log, access review, and reconciliation.
+2. Define populations of **human, non-human, device, privileged, guest, and delegated identities**.
+3. Select systems, tenants, resources, timeframes, and critical control points based on risk.
+4. Analyze **expected, assigned, effective, and used access** along with evidence quality.
+5. Link JML events, requests/approvals, SoD, recertification, tokens/credentials, and deprovisioning.
+6. Build a source inventory, control matrix, evidence contract, sampling strategy, and traceability.
+7. Detect **coverage gaps**, unverifiable data, and conclusion boundaries.
+8. Plan audits, write findings, track remediation, and verify that access is blocked at target systems.
 
-## 2. Mục đích kiểm toán quyết định phạm vi
+## 2. Audit Objectives Determine Scope
 
-Một cuộc kiểm toán không nên bắt đầu bằng câu “hãy xuất hết dữ liệu IdP”. Trước hết cần xác định **mục tiêu kiểm toán (audit objective)** và **điều kiện đạt (audit criteria)**.
+An audit should not start with "let's export all IdP data." First, define the **audit objective** and **audit criteria**.
 
-| Mục tiêu | Câu hỏi chính | Ví dụ bằng chứng |
+| Objective | Primary Question | Example Evidence |
 | --- | --- | --- |
-| **Identity completeness** | Tất cả tài khoản có chủ thể và nguồn quyền hợp lệ không? | HRIS, directory, account inventory, correlation |
-| **Joiner control** | Account và entitlement có được cấp sau xác minh/phê duyệt đúng không? | Joiner event, role approval, target state |
-| **Mover control** | Quyền cũ có được rút khi đổi nhiệm vụ không? | Assignment delta, revoke records, negative tests |
-| **Leaver control** | Quyền có được cắt đúng thời hạn không? | Termination events, token/session revoke, target Deny |
-| **Least privilege** | Quyền hiện tại có vượt nhu cầu thực không? | Role/ACL, access model, resource owners |
-| **SoD** | Có thể một người tự hoàn tất chuỗi giao dịch nhạy cảm không? | Static roles, transaction actor, approval logs |
-| **Privileged access** | Ai có admin, trong bao lâu, sử dụng thế nào? | PAM/JIT sessions, permissions, target audit |
-| **Non-human identity governance** | Bot/service principal có owner, quyền và credential hợp lệ không? | Service catalog, vault, CI/CD, cloud IAM |
-| **Access recertification** | Reviewer có đủ thẩm quyền và remediation thật sự hoàn tất? | Review decisions, evidence, target readback |
-| **Audit reliability** | Log và bằng chứng có đủ, đúng nguồn, không bị sửa không? | Pipeline health, integrity, retention, gap metrics |
+| **Identity completeness** | Do all accounts have valid subjects and entitlement sources? | HRIS, directory, account inventory, correlation |
+| **Joiner control** | Are accounts and entitlements provisioned after proper verification/approval? | Joiner events, role approvals, target state |
+| **Mover control** | Are old permissions removed when duties change? | Assignment deltas, revoke records, negative tests |
+| **Leaver control** | Is access cut off on time upon departure? | Termination events, token/session revokes, target Deny |
+| **Least privilege** | Does current access exceed actual need? | Role/ACL, access model, resource owners |
+| **SoD** | Can one person complete a sensitive transaction chain alone? | Static roles, transaction actors, approval logs |
+| **Privileged access** | Who has admin rights, for how long, and how is it used? | PAM/JIT sessions, permissions, target audits |
+| **Non-human identity governance** | Do bots/service principals have valid owners, permissions, and credentials? | Service catalog, vault, CI/CD, cloud IAM |
+| **Access recertification** | Do reviewers have proper authority and is remediation actually completed? | Review decisions, evidence, target readback |
+| **Audit reliability** | Are logs and evidence sufficient, authentic, and tamper-resistant? | Pipeline health, integrity, retention, gap metrics |
 
-Một audit có thể bao phủ nhiều mục tiêu, nhưng phải **ghi rõ từng control objective** để không kết luận quá rộng. Kiểm toán **Leaver compliance** không tự chứng minh **MFA effectiveness** hoặc **SoD ở giao dịch thanh toán** nếu các điều kiện này chưa được thử.
+An audit may cover multiple objectives, but must **explicitly list each control objective** to avoid overly broad conclusions. Auditing **Leaver compliance** does not automatically prove **MFA effectiveness** or **SoD in payment transactions** if those conditions have not been tested.
 
-## 3. Audit scope khác logging, access review và monitoring
+## 3. How Audit Scope Differs from Logging, Access Review, and Monitoring
 
-| Khái niệm | Vai trò | Mức độ kết luận |
+| Concept | Role | Conclusion Level |
 | --- | --- | --- |
-| **Audit scope** | Định nghĩa ranh giới đối tượng, thời gian, tiêu chí, evidence | Nêu điều gì có thể được kiểm tra và kết luận |
-| **Audit logging** | Ghi sự kiện có thời điểm, actor và kết quả | Là nguồn bằng chứng, không tự là kết luận |
-| **Access review/recertification** | Chủ quyền xác nhận giữ/thu hồi quyền | Một hoạt động/kiểm soát nằm trong scope kiểm toán |
-| **Account reconciliation** | So expected với assigned/observed target rights | Phát hiện drift, hỗ trợ chứng minh remediation |
-| **Security monitoring/SIEM** | Phát hiện tín hiệu bất thường gần thời gian thực | Cung cấp alert/case và điểm cần điều tra |
-| **Internal audit/assurance** | Đánh giá thiết kế và hiệu lực kiểm soát theo tiêu chí | Nêu phát hiện, giới hạn và khuyến nghị |
-| **Risk assessment** | Đánh giá khả năng/tác động của rủi ro | Giúp ưu tiên audit scope, không thay kiểm thử |
+| **Audit scope** | Defines boundaries of subjects, time, criteria, evidence | States what can be tested and concluded |
+| **Audit logging** | Records events with timestamp, actor, and result | Is an evidence source, not itself a conclusion |
+| **Access review/recertification** | Owners confirm retention/revocation of access | An activity/control within the audit scope |
+| **Account reconciliation** | Compares expected vs. assigned/observed target rights | Detects drift, supports proving remediation |
+| **Security monitoring/SIEM** | Detects anomalous signals in near real time | Provides alerts/cases and investigation points |
+| **Internal audit/assurance** | Evaluates control design and effectiveness against criteria | States findings, limitations, and recommendations |
+| **Risk assessment** | Evaluates likelihood/impact of risks | Helps prioritize audit scope, does not replace testing |
 
-Ví dụ, **reviewer nhấn REVOKE** không chứng minh đã rút role. **SCIM trả HTTP 200** không chứng minh JWT/PAT đã bị vô hiệu. **SIEM không có alert** không chứng minh hệ thống không có quyền truy cập tồn dư.
+For example, **a reviewer clicking REVOKE** does not prove a role was removed. **SCIM returning HTTP 200** does not prove JWTs/PATs were invalidated. **SIEM having no alerts** does not prove the system has no residual access.
 
-Để đi từ audit scope đến kết luận đáng tin, cần **kiểm soát được nguồn bằng chứng, kiểm tra thực thi và giới hạn quan sát**.
+To go from audit scope to reliable conclusions, one must **control evidence sources, verify execution, and recognize observability limits**.
 
-## 4. Những chiều phải nêu khi xác định scope
+## 4. Dimensions That Must Be Specified When Defining Scope
 
-| Chiều phạm vi | Câu hỏi cần khóa rõ | Ví dụ |
+| Scope Dimension | Question to Lock Down | Example |
 | --- | --- | --- |
-| **Organization/tenant** | Những pháp nhân, tenant, environment nào? | org-a production, không gồm lab org-b |
-| **Identity population** | Những loại principal nào? | Employee, contractor, guest, service principal |
-| **Account systems** | IdP, cloud, SaaS, DB, local OS nào? | IdP-A, ERP-SaaS, billing DB |
-| **Resource/action** | Quyền và tài nguyên nào? | READ/WRITE/ADMIN tại payment API |
+| **Organization/tenant** | Which legal entities, tenants, environments? | org-a production, excluding lab org-b |
+| **Identity population** | Which types of principals? | Employee, contractor, guest, service principal |
+| **Account systems** | Which IdP, cloud, SaaS, DB, local OS? | IdP-A, ERP-SaaS, billing DB |
+| **Resource/action** | Which permissions and resources? | READ/WRITE/ADMIN on payment API |
 | **Lifecycle events** | Joiner/Mover/Leaver, expiry, disable, transfer? | Termination and role removal |
 | **Control activities** | Approval, MFA, SoD, review, logging? | Four-eyes approval, quarterly recertification |
-| **Credential/token** | Những khóa, token, phiên nào liên quan? | OAuth grants, PAT, mTLS certificates |
-| **Time window** | Kỳ kiểm toán và mốc hiệu lực? | 01/10–31/12 theo timezone được nêu |
-| **Evidence sources** | Dữ liệu ở đâu, ai có authority? | HRIS events, target ACL, PAM audit |
-| **Risk/materiality** | Tài sản/điều kiện nào cần ưu tiên? | Production, tài chính, dữ liệu nhạy cảm |
-| **Execution method** | Kiểm toàn bộ hay lấy mẫu? | 100% Leaver cấp admin, mẫu các role phổ thông |
-| **Exclusions/limitations** | Điều gì không đánh giá và vì sao? | Legacy SaaS không hỗ trợ session readback |
+| **Credential/token** | Which keys, tokens, sessions are involved? | OAuth grants, PAT, mTLS certificates |
+| **Time window** | Audit period and effective cutoffs? | Oct 1–Dec 31 in specified timezone |
+| **Evidence sources** | Where is the data, who has authority? | HRIS events, target ACL, PAM audit |
+| **Risk/materiality** | Which assets/conditions take priority? | Production, finance, sensitive data |
+| **Execution method** | Full population or sampling? | 100% Leavers with admin, sample common roles |
+| **Exclusions/limitations** | What is not evaluated and why? | Legacy SaaS does not support session readback |
 
-**Scope phải có phiên bản, owner và người phê duyệt**. Khi thêm một ứng dụng lớn giữa kỳ hoặc thay nguồn authority, phải ghi change control thay vì âm thầm đổi mẫu số kết quả.
+**Scope must have a version, owner, and approver.** When adding a major application mid-period or changing an authoritative source, record change control instead of silently altering the denominator of results.
 
-## 5. Phạm vi theo đối tượng: identity, account, person và relation
+## 5. Scope by Entity: Identity, Account, Person, and Relation
 
-Một người có thể có nhiều tài khoản ở nhiều hệ thống; một account không nhất thiết ánh xạ một-một với một người. Do đó, **identity population** không thể định nghĩa chỉ bằng số user trong IdP.
+One person can have multiple accounts across multiple systems; one account does not necessarily map one-to-one to one person. Therefore, **identity population** cannot be defined solely by the user count in an IdP.
 
-| Đối tượng | Ý nghĩa | Audit check điển hình |
+| Entity | Meaning | Typical Audit Check |
 | --- | --- | --- |
-| **Person** | Chủ thể con người được nhận diện | Deduplication và verified identity |
-| **Employment relation** | Mối quan hệ cụ thể với tổ chức/dự án | Start/endAt, sponsor, organization, role basis |
-| **IAM identity** | Định danh logic trong IAM | Correlation, lifecycle state |
-| **IdP account** | Principal ở identity provider | Authentication, MFA, group membership |
-| **Target account** | User tại SaaS/DB/local OS | Local role, direct ACL, target active state |
-| **Delegated account** | Quyền được người khác ủy quyền trong phạm vi | Delegation chain, expiry, approver |
-| **Shared/technical account** | Account dùng chung hoặc cho automation | Accountable owner, session actor attribution |
+| **Person** | Identified human subject | Deduplication and verified identity |
+| **Employment relation** | Specific relationship with organization/project | Start/endAt, sponsor, organization, role basis |
+| **IAM identity** | Logical identifier in IAM | Correlation, lifecycle state |
+| **IdP account** | Principal at the identity provider | Authentication, MFA, group membership |
+| **Target account** | User in SaaS/DB/local OS | Local role, direct ACL, target active state |
+| **Delegated account** | Permissions delegated by someone within a scope | Delegation chain, expiry, approver |
+| **Shared/technical account** | Shared account or account for automation | Accountable owner, session actor attribution |
 
-Ví dụ nhân viên có account **lan@org-a** và tài khoản quản trị **lan-admin@org-a**. Scope chỉ tính “user có email trong HRIS” dễ bỏ qua tài khoản admin liên quan. Ngược lại, hai account cùng tên hiển thị chưa chắc cùng person nếu **issuer/tenant** khác nhau.
+For example, an employee has account **lan@org-a** and administrative account **lan-admin@org-a**. A scope counting only "users with email in HRIS" easily misses the related admin account. Conversely, two accounts with the same display name may not be the same person if **issuer/tenant** differs.
 
-**Cần kiểm tra linkage bằng stable IDs, source authority và confidence**. Identity correlation không chắc chắn phải được ghi **UNKNOWN/UNVERIFIED**, không tự hợp nhất để làm báo cáo trông đầy đủ.
+**Linkage must be checked using stable IDs, source authority, and confidence.** Uncertain identity correlation must be marked **UNKNOWN/UNVERIFIED**, not merged automatically to make reports look complete.
 
-## 6. Phạm vi theo loại chủ thể: human và non-human
+## 6. Scope by Subject Type: Human and Non-Human
 
-| Population | Ví dụ | Rủi ro dễ bỏ sót |
+| Population | Example | Easily Missed Risks |
 | --- | --- | --- |
-| **Employee** | Nhân viên chính thức | Role accumulation sau Mover |
-| **Contractor** | Nhà thầu theo hợp đồng | Hết hạn sponsor/contract nhưng còn quyền |
-| **Guest/external partner** | Khách cộng tác từ tenant khác | Guest account/token không được review |
-| **Intern/temporary staff** | Nhân sự ngắn hạn | Access endAt không được thực thi |
-| **Privileged human account** | Admin/superuser | Quyền gián tiếp, session đặc quyền và SoD |
-| **Service account** | svc-report-exporter | Owner cũ đã Leaver, static secret |
-| **Service principal/OAuth client** | M2M integration | Client credentials, scope/trust quá rộng |
-| **Managed/workload identity** | VM, Kubernetes pod, CI/CD job | Role ở cloud và workload federation |
-| **Device identity** | Laptop, IoT gateway | Cert/device trust còn sau mất thiết bị |
-| **Emergency/break-glass identity** | Recovery administrator | Ngoại lệ, không đủ audit, standing privilege |
+| **Employee** | Full-time staff | Role accumulation after Mover |
+| **Contractor** | Contracted worker | Sponsor/contract expired but access remains |
+| **Guest/external partner** | Collaborator from another tenant | Guest accounts/tokens not reviewed |
+| **Intern/temporary staff** | Short-term personnel | Access endAt not enforced |
+| **Privileged human account** | Admin/superuser | Indirect permissions, privileged sessions, and SoD |
+| **Service account** | svc-report-exporter | Former owner Leaver, static secret |
+| **Service principal/OAuth client** | M2M integration | Client credentials, overly broad scope/trust |
+| **Managed/workload identity** | VM, Kubernetes pod, CI/CD job | Cloud roles and workload federation |
+| **Device identity** | Laptop, IoT gateway | Cert/device trust remaining after device loss |
+| **Emergency/break-glass identity** | Recovery administrator | Exceptions, insufficient audit, standing privilege |
 
-**Không được mặc định SCIM User/Group là toàn bộ identity universe**. Nhiều cloud service principals, PAT, database accounts và appliance identities không đi qua SCIM.
+**Do not assume SCIM User/Group is the entire identity universe.** Many cloud service principals, PATs, database accounts, and appliance identities do not go through SCIM.
 
-Nếu audit chỉ tập trung vào employee identities, hãy ghi rõ **NHI/guest/device identities nằm ngoài phạm vi** thay vì tuyên bố tổ chức đã kiểm toán toàn bộ quyền truy cập.
+If an audit focuses solely on employee identities, explicitly state that **NHI/guest/device identities are out of scope** rather than claiming the organization audited all access rights.
 
-## 7. Xác định hệ thống nguồn có thẩm quyền
+## 7. Identifying Authoritative Source Systems
 
-Tính chính xác của audit phụ thuộc việc **ai là nguồn sự thật cho trường nào**:
+Audit accuracy depends on **who is the source of truth for which field**:
 
-| Thông tin | Authority thường gặp | Không nên suy từ |
+| Information | Common Authority | Should Not Be Inferred From |
 | --- | --- | --- |
-| **Nhân viên đang hoạt động** | HRIS hoặc nguồn nhân sự được ủy quyền | Activity gần nhất của IdP |
-| **Contractor/guest sponsor** | Contract registry, sponsor workflow | Guest đã đăng nhập thành công |
-| **Job/organization assignment** | HRIS/project authority | Nhóm IdP cũ còn tồn tại |
-| **Service owner** | Service catalog/CMDB đã kiểm soát | Người tạo key gần nhất |
-| **Principal/credential status** | Cloud IAM, vault, CA/PKI, issuer | Log từ một API không liên quan |
-| **Role/ACL tại target** | SaaS, DB, cloud resource | Approval trong IGA |
-| **Token validity** | Issuer + resource server theo contract | Chỉ JWT payload decode |
-| **Device posture** | MDM/attestation verifier có thẩm quyền | Header client tự khai compliant=true |
-| **Session/action result** | App/API/PAM/resource server | Chỉ portal approval |
+| **Active employee** | HRIS or authorized HR source | Latest IdP activity |
+| **Contractor/guest sponsor** | Contract registry, sponsor workflow | Guest having logged in successfully |
+| **Job/organization assignment** | HRIS/project authority | Remaining old IdP groups |
+| **Service owner** | Governed service catalog/CMDB | Latest key creator |
+| **Principal/credential status** | Cloud IAM, vault, CA/PKI, issuer | Logs from an unrelated API |
+| **Role/ACL at target** | SaaS, DB, cloud resource | Approval in IGA |
+| **Token validity** | Issuer + resource server per contract | Decoding JWT payload alone |
+| **Device posture** | Authoritative MDM/attestation verifier | Client self-asserted header compliant=true |
+| **Session/action result** | App/API/PAM/resource server | Portal approval alone |
 
-**Một nguồn có thể authoritative cho một thuộc tính nhưng không phải toàn bộ identity state**. Ví dụ HRIS quyết định ngày Leaver, IdP quyết định account disabled, còn resource server quyết định liệu token cũ có thực sự bị từ chối hay không.
+**A source may be authoritative for one attribute yet not the entire identity state.** For instance, HRIS determines the Leaver date, IdP determines account disabled, and the resource server determines whether old tokens are actually rejected.
 
-Nên thiết lập **source owner, collection method, extractedAt, sourceVersion, coverage và expected update latency** cho từng nguồn.
+Establish **source owner, collection method, extractedAt, sourceVersion, coverage, and expected update latency** for each source.
 
-## 8. Phạm vi theo Joiner–Mover–Leaver
+## 8. Scope by Joiner–Mover–Leaver
 
-Mỗi giai đoạn JML có **control objective và dấu vết khác nhau**:
+Each JML phase has **different control objectives and trails**:
 
-| Giai đoạn | Audit scope tối thiểu nên xét | Ví dụ phát hiện |
+| Phase | Minimum Audit Scope to Consider | Example Finding |
 | --- | --- | --- |
-| **Joiner** | Source verification, startAt, account creation, birthright roles, approvals, MFA enrollment | Quyền production được cấp trước ngày bắt đầu |
-| **Mover** | Role/assignment delta, old-role revoke, new-role approval, target reconciliation | Người chuyển Atlas → Nova vẫn có AtlasAdmin |
-| **Leaver** | Termination effectiveAt, user disable, group/role/ACL revoke, session/token/PAT handling | JWT/PAT vẫn ALLOW sau cutoff |
-| **Rejoiner** | Account reactivation, identity match, old credentials/roles | Khôi phục role cũ không còn hợp lệ |
-| **Concurrent relations** | Một người có nhiều quan hệ hợp lệ | Xóa nhầm quyền org-b khi Leaver org-a |
+| **Joiner** | Source verification, startAt, account creation, birthright roles, approvals, MFA enrollment | Production access granted before start date |
+| **Mover** | Role/assignment delta, old-role revoke, new-role approval, target reconciliation | Person moving Atlas → Nova still holds AtlasAdmin |
+| **Leaver** | Termination effectiveAt, user disable, group/role/ACL revoke, session/token/PAT handling | JWT/PAT still ALLOW after cutoff |
+| **Rejoiner** | Account reactivation, identity match, old credentials/roles | Restoring old roles no longer valid |
+| **Concurrent relations** | One person has multiple valid relationships | Accidentally deleting org-b rights when Leaver org-a |
 
-**Audit JML phải kiểm tra quyền có hiệu lực**, không chỉ ticket có chữ ký. Các sự kiện có thể đến muộn hoặc sai thứ tự; scope cần bao gồm **replay/regrant và status readback**.
+**JML audits must verify effective permissions**, not just signed tickets. Events may arrive late or out of order; scope must include **replay/regrant and status readback**.
 
-### Câu hỏi quan trọng
+### Key Question
 
-Một employee Leaver đúng hạn ở HRIS và disabled ở IdP có thể vẫn có **local SaaS account, OAuth refresh grant hoặc access token được xác thực offline**. Audit scope chỉ gồm HRIS và IdP là không đủ để kết luận “toàn bộ quyền đã bị thu hồi”.
+An employee who is a Leaver on time in HRIS and disabled in IdP may still possess a **local SaaS account, OAuth refresh grant, or offline-validated access token**. An audit scope covering only HRIS and IdP is insufficient to conclude "all access has been revoked".
 
-## 9. Joiner: phạm vi kiểm toán cấp danh tính và quyền ban đầu
+## 9. Joiner: Audit Scope for Initial Identity and Access Provisioning
 
-Với Joiner, audit nên xem:
+For Joiners, the audit should inspect:
 
-1. **Nguồn khởi tạo:** HRIS/contractor system hoặc sponsor workflow có đáng tin?
-2. **Identity proofing:** đã kiểm tra person và tránh duplicate identity chưa?
-3. **Account provisioning:** account ở IdP/target được tạo bởi actor nào, lúc nào?
-4. **Birthright mapping:** quyền được tính theo đúng organization/job/role policy?
-5. **Access request:** quyền nhạy cảm có approval từ người có thẩm quyền không?
-6. **SoD và least privilege:** có toxic combination ngay lúc cấp không?
-7. **MFA/SSO:** có yêu cầu onboarding assurance theo tài nguyên không?
-8. **Effective date:** có tránh cấp role usable trước startAt không?
-9. **Reconciliation:** target roles/ACL có trùng approved entitlement?
-10. **Audit evidence:** có eventId, sourceVersion và target readback?
+1. **Originating source:** Is the HRIS/contractor system or sponsor workflow trustworthy?
+2. **Identity proofing:** Was the person verified and duplicate identities avoided?
+3. **Account provisioning:** By which actor and when was the account created at IdP/target?
+4. **Birthright mapping:** Were permissions calculated accurately per organization/job/role policy?
+5. **Access request:** Do sensitive permissions have approval from an authorized approver?
+6. **SoD and least privilege:** Are there toxic combinations immediately upon provisioning?
+7. **MFA/SSO:** Is onboarding assurance required according to the resource?
+8. **Effective date:** Were usable roles avoided prior to startAt?
+9. **Reconciliation:** Do target roles/ACLs match approved entitlements?
+10. **Audit evidence:** Are eventId, sourceVersion, and target readback present?
 
-**Không mặc định “account đã tạo” đồng nghĩa “quyền đã được cấp đúng”**. Account có thể tồn tại trước ngày đi làm để chuẩn bị thiết bị nhưng vẫn cần chặn privileged/data access cho đến mốc chính sách.
+**Do not assume "account created" means "access was provisioned properly".** An account may exist prior to the start date for device setup while still needing privileged/data access blocked until the policy date.
 
-## 10. Mover: phạm vi kiểm toán thay đổi quyền và trách nhiệm
+## 10. Mover: Audit Scope for Changes in Access and Responsibilities
 
-Mover là nơi **quyền truy cập tồn dư** thường phát sinh do hệ thống chỉ thêm role mới mà không rút role cũ.
+Mover is where **residual access** commonly arises because systems only add new roles without removing old ones.
 
-Ví dụ:
+Example:
 
 ~~~text
 Before Mover: Atlas ReportEditor, FinanceInvoiceCreator
@@ -192,54 +192,54 @@ Audit targets:
     Resource API old action: DENY?
 ~~~
 
-Scope cần bao gồm **trường hợp chuyển tạm, kiêm nhiệm và rollback**. Một overlap window có thể được chấp nhận nếu có approval/risk control và hạn kết thúc; không tự coi mọi overlap là vi phạm, cũng không để overlap kéo dài không giới hạn.
+Scope should include **temporary transfers, dual-hatting, and rollbacks**. An overlap window may be acceptable if it has approval/risk controls and an end date; do not automatically classify every overlap as a violation, nor leave overlaps open-ended.
 
-Các kiểm soát cần thử gồm **sự kiện nguồn, role delta, workflow approval, provisioning, session/cache propagation và quyền thực tế**.
+Controls to test include **source events, role deltas, workflow approvals, provisioning, session/cache propagation, and effective permissions**.
 
-## 11. Leaver: phạm vi kiểm toán thu hồi có thể chứng minh
+## 11. Leaver: Audit Scope for Provable Revocation
 
-Một audit Leaver đầy đủ hơn việc so:
+A full Leaver audit goes beyond comparing:
 
 ~~~text
 HRIS termination = TRUE
 IdP disabled = TRUE
 ~~~
 
-Thay vào đó cần kiểm:
+Instead, it must check:
 
-| Lớp | Bằng chứng |
+| Layer | Evidence |
 | --- | --- |
-| **Nguồn Leaver** | employmentRelationId, effectiveAt, reason category |
-| **IAM/IGA** | Deprovision plan và entitlement delta |
+| **Leaver source** | employmentRelationId, effectiveAt, reason category |
+| **IAM/IGA** | Deprovision plan and entitlement delta |
 | **IdP/SSO** | Account/session/grant state |
-| **SCIM/SaaS** | Target account, group, role và direct ACL |
-| **OAuth/token** | Refresh grant, access token còn hạn và revocation policy |
-| **PAM/JIT** | Privileged lease, elevated sessions, break-glass rights |
-| **Device/credential** | PAT, SSH key, cert, local user, device trust theo scope |
-| **NHI ownership** | Bot/service nào từng do người đó sở hữu |
-| **Target enforcement** | Negative access test trong phạm vi kiểm toán |
+| **SCIM/SaaS** | Target account, group, role, and direct ACL |
+| **OAuth/token** | Refresh grant, non-expired access tokens, and revocation policy |
+| **PAM/JIT** | Privileged leases, elevated sessions, break-glass rights |
+| **Device/credential** | PAT, SSH keys, certs, local users, device trust within scope |
+| **NHI ownership** | Which bots/services were previously owned by that person |
+| **Target enforcement** | Negative access tests within audit scope |
 
-**Mốc kết thúc ở nguồn khác mốc thực thi ở đích**. Cần tính **time-to-disable, time-to-revoke và time-to-verified-deny** riêng.
+**Termination time at the source differs from execution time at the target.** Calculate **time-to-disable, time-to-revoke, and time-to-verified-deny** separately.
 
-**SCIM active=false, HTTP 200 hoặc IGA ticket CLOSED không chứng minh mọi API đã từ chối token cũ**. Nếu target không hỗ trợ đọc token/session, audit phải ghi hạn chế và phương án kiểm soát thay thế theo risk.
+**SCIM active=false, HTTP 200, or an IGA ticket CLOSED does not prove all APIs reject old tokens.** If the target does not support reading tokens/sessions, the audit must note the limitation and compensating controls based on risk.
 
-## 12. Rejoiner, duplicate account và quan hệ đồng thời
+## 12. Rejoiners, Duplicate Accounts, and Concurrent Relationships
 
-Một person có thể rời rồi quay lại, có hai hợp đồng đồng thời hoặc đổi tên/email. Scope nên kiểm tra:
+One person can leave and return, hold two concurrent contracts, or change names/emails. Scope should examine:
 
-- **Stable personId** và relationId, không gộp chỉ theo email.
-- **Nguồn** xác minh đây là rejoiner hay một người mới.
-- **Đường account reactivation** có bỏ qua approval/SoD không?
-- **Old groups, local SaaS roles, PAT, device binding** có được khôi phục ngoài ý muốn?
-- **Old reviewer approvals** còn hợp lệ khi job/tenant đã thay đổi không?
-- **Conflict** giữa role cũ và role mới có được phát hiện không?
-- **Leaver ở org-a** có làm xóa nhầm quan hệ org-b còn ACTIVE không?
+- **Stable personId** and relationId, without merging solely by email.
+- **Source** verifying whether this is a rejoiner or a new person.
+- Whether the **account reactivation path** bypasses approval/SoD.
+- Whether **old groups, local SaaS roles, PATs, device bindings** are inadvertently restored.
+- Whether **old reviewer approvals** remain valid when job/tenant has changed.
+- Whether **conflicts** between old and new roles are detected.
+- Whether a **Leaver in org-a** mistakenly deletes an org-b relationship that is still ACTIVE.
 
-Audit scope theo **identity relation** giúp tránh cả **over-revocation** và **under-revocation**. “Tài khoản có email mới” không chứng minh mọi quyền cũ đã bị tách khỏi person.
+Scoping audits by **identity relation** helps avoid both **over-revocation** and **under-revocation**. "Account has a new email" does not prove all old permissions were separated from the person.
 
-## 13. Access request và approval workflow thuộc phạm vi nào?
+## 13. How Do Access Requests and Approval Workflows Fit in Scope?
 
-Nếu objective là kiểm tra tính hợp lệ của cấp quyền, audit cần nối:
+If the objective is to check the validity of access grants, the audit needs to link:
 
 ~~~text
 Request -> Business justification -> Approver authority
@@ -247,35 +247,35 @@ Request -> Business justification -> Approver authority
     -> Target readback -> Effective access
 ~~~
 
-Các thuộc tính cần chứng minh:
+Attributes to prove:
 
-| Kiểm soát | Câu hỏi |
+| Control | Question |
 | --- | --- |
-| **Requester/beneficiary** | Ai đề nghị, ai thực sự nhận quyền? |
-| **Resource owner** | Người duyệt có thẩm quyền với resource/tenant? |
-| **Independence** | Có self-approval hoặc SoD conflict bị cấm không? |
-| **Time window** | Approval có đúng hạn và còn phù hợp khi provision? |
-| **Scope exactness** | Target grant có đúng role/action/resource được duyệt? |
-| **Source status** | Người nhận có ACTIVE employment/sponsor khi cấp? |
-| **Emergency/exception** | Có quy trình ngoại lệ đã phê duyệt và compensating controls? |
-| **Closure evidence** | Quyền thực tế có đúng quyết định? |
+| **Requester/beneficiary** | Who requested, who actually receives access? |
+| **Resource owner** | Does the approver have authority for the resource/tenant? |
+| **Independence** | Is there prohibited self-approval or SoD conflict? |
+| **Time window** | Is the approval timely and still valid when provisioned? |
+| **Scope exactness** | Does the target grant match the exact approved role/action/resource? |
+| **Source status** | Does the recipient have ACTIVE employment/sponsorship at grant time? |
+| **Emergency/exception** | Is there an approved exception process and compensating controls? |
+| **Closure evidence** | Does actual access match the decision? |
 
-**Một approval có thể hợp lệ ở thời điểm 09:00 nhưng không còn hợp lệ khi worker provisioning chạy 11:00**, nếu beneficiary đã Mover/Leaver hoặc role catalog mở rộng quyền materially. Scope nên bao gồm kiểm soát revalidation trước grant.
+**An approval may be valid at 09:00 yet no longer valid when the provisioning worker runs at 11:00**, if the beneficiary underwent Mover/Leaver or the role catalog materially expanded permissions. Scope should include revalidation checks prior to grant.
 
-## 14. RBAC: role, hierarchy và quyền hiệu lực
+## 14. RBAC: Roles, Hierarchy, and Effective Permissions
 
-Với **Role-Based Access Control (RBAC)**, audit phải xét hơn tên role:
+For **Role-Based Access Control (RBAC)**, the audit must examine more than role names:
 
-- **Role definitions và versions**: các permissions nào được gắn?
-- **Direct assignments** và approval/expiry.
-- **Nested groups, inherited roles và dynamic groups**.
+- **Role definitions and versions**: which permissions are attached?
+- **Direct assignments** and approval/expiry.
+- **Nested groups, inherited roles, and dynamic groups**.
 - **Resource scope/tenant/environment**.
-- **Privileged role eligibility vs activation**.
-- **Delegation và khả năng impersonate/assign role khác**.
+- **Privileged role eligibility vs. activation**.
+- **Delegation and ability to impersonate/assign other roles**.
 - **Separation of Duties toxic combinations**.
-- **Target-specific permissions** khác nhau giữa IdP và ứng dụng.
+- **Target-specific permissions** differing between IdP and application.
 
-Ví dụ:
+Example:
 
 ~~~text
 IdP: role ReportViewer
@@ -286,26 +286,26 @@ Effective capability:
     READ, EXPORT, MANAGE_BILLING in relevant scope
 ~~~
 
-**Role name “Viewer” không chứng minh quyền chỉ đọc**, và group đã gỡ trong IdP không tự chứng minh SaaS direct ACL biến mất. Audit phải xác định các **permission paths**, sau đó kiểm tra các **explicit deny/conditions** để tránh kết luận quá mức.
+**Role name "Viewer" does not prove read-only access**, and removing a group in the IdP does not automatically prove a SaaS direct ACL disappeared. Audits must trace **permission paths**, then inspect **explicit denies/conditions** to avoid overstating conclusions.
 
-## 15. ABAC/PBAC: kiểm toán logic quyết định, không chỉ role
+## 15. ABAC/PBAC: Auditing Decision Logic, Not Just Roles
 
-**Attribute-Based Access Control (ABAC)** sử dụng thuộc tính subject/resource/action/environment; **Policy-Based Access Control (PBAC)** tổ chức quyết định trong các policy được **PDP** đánh giá và **PEP** thực thi.
+**Attribute-Based Access Control (ABAC)** uses subject/resource/action/environment attributes; **Policy-Based Access Control (PBAC)** organizes decisions in policies evaluated by a **PDP** and enforced by a **PEP**.
 
-Audit scope nên gồm:
+Audit scope should include:
 
-| Thành phần | Vấn đề cần kiểm |
+| Component | Issues to Check |
 | --- | --- |
-| **Policy Administration Point (PAP)** | Ai thay policy, phê duyệt, publish và rollback? |
-| **Policy Decision Point (PDP)** | Quyết định dùng policy/version nào? |
-| **Policy Enforcement Point (PEP)** | API/DB/gateway có thực sự chặn request bị Deny? |
-| **Policy Information Point (PIP)** | Thuộc tính có nguồn tin cậy, đủ mới và đúng tenant? |
-| **Resource attributes** | Owner, classification, project và sensitivity có chính xác? |
+| **Policy Administration Point (PAP)** | Who changes, approves, publishes, and rolls back policies? |
+| **Policy Decision Point (PDP)** | Which policy/version does the decision use? |
+| **Policy Enforcement Point (PEP)** | Do APIs/DBs/gateways actually block Denied requests? |
+| **Policy Information Point (PIP)** | Do attributes come from trusted sources, fresh enough, and right tenant? |
+| **Resource attributes** | Are owner, classification, project, and sensitivity accurate? |
 | **Subject attributes** | Employment, sponsor, device posture, role, workload owner |
 | **Environment/context** | Time, JIT lease, network, authentication assurance |
-| **Decision cache** | Permit cũ có còn dùng sau Mover/Leaver? |
+| **Decision cache** | Are old Permits still used after Mover/Leaver? |
 
-Một ví dụ kiểm soát:
+A control example:
 
 ~~~text
 ALLOW APPROVE_INVOICE(invoice) IF
@@ -317,69 +317,69 @@ ALLOW APPROVE_INVOICE(invoice) IF
     AND noHigherPriorityDeny
 ~~~
 
-**PDP trả Permit không chứng minh endpoint đã thực hiện kiểm tra đúng**, đặc biệt nếu có API batch, background job hoặc local admin path bỏ qua PEP. Audit cần kiểm thử **positive/negative outcomes ở resource server**.
+**PDP returning Permit does not prove the endpoint enforced the check accurately**, especially if batch APIs, background jobs, or local admin paths bypass the PEP. Audits need to test **positive/negative outcomes at the resource server**.
 
-## 16. Identity Provider, SSO và MFA trong audit scope
+## 16. Identity Provider, SSO, and MFA in Audit Scope
 
-Đối với **IdP/SSO/MFA**, scope có thể gồm:
+For **IdP/SSO/MFA**, scope may include:
 
-- Identity registration, account enable/disable và recovery.
-- Chính sách authentication và nhóm dùng **phishing-resistant MFA** cho hành động nhạy cảm.
-- Enrollment, removal và reset authenticator.
-- Authentication successes/failures, risky sign-in, session issuance.
+- Identity registration, account enable/disable, and recovery.
+- Authentication policies and groups requiring **phishing-resistant MFA** for sensitive actions.
+- Authenticator enrollment, removal, and reset.
+- Authentication successes/failures, risky sign-ins, session issuance.
 - Federation configuration: issuer, audience, trust, certificates.
-- Session revocation, sign-out và step-up policy.
-- Guest/federated identities và mapping từ external issuer.
+- Session revocation, sign-out, and step-up policies.
+- Guest/federated identities and mappings from external issuers.
 - Privileged IdP administration/consent changes.
 
-**SSO thành công không tự chứng minh app authorization hợp lệ**, và **MFA thành công không chứng minh SoD hoặc least privilege**. Audit scope phải phân biệt **authentication assurance** với **resource permission**.
+**Successful SSO does not automatically prove valid app authorization**, and **successful MFA does not prove SoD or least privilege**. Audit scope must distinguish **authentication assurance** from **resource permission**.
 
-Nếu IdP unavailable, **emergency access** có thể đi theo đường dự phòng; audit cần xem cả **fallback identity, session, log và hậu kiểm**, không chỉ log đăng nhập IdP chính.
+If the IdP is unavailable, **emergency access** may take a fallback path; the audit needs to examine **fallback identities, sessions, logs, and post-use review**, not just primary IdP login logs.
 
-## 17. SCIM provisioning và deprovisioning trong audit scope
+## 17. SCIM Provisioning and Deprovisioning in Audit Scope
 
-**SCIM 2.0** thường được dùng để đồng bộ **Users/Groups** giữa hệ thống có thẩm quyền và Service Provider. Audit nên kiểm tra cả **ý định** và **kết quả thực thi**:
+**SCIM 2.0** is often used to sync **Users/Groups** between an authoritative system and a Service Provider. Audits should check both **intent** and **execution outcomes**:
 
-| Hạng mục | Evidence cần xem |
+| Item | Evidence to Review |
 | --- | --- |
 | **Create** | Request origin, externalId mapping, HTTP result, target id |
-| **Update/PATCH** | Attribute delta, role/group membership trước/sau |
-| **Deactivate** | active=false hoặc hành vi tương đương theo target contract |
-| **Delete** | Chính sách retention và semantics xóa ở Service Provider |
-| **Retry/idempotency** | Không tạo tài khoản trùng hoặc tái cấp quyền cũ |
-| **Error/timeout** | 409 conflict, 429, 5xx, unknown outcome và reconcile |
-| **Direct target changes** | Quyền local được cấp ngoài SCIM |
-| **Post-provision readback** | Account/Group thực tế và effective access |
+| **Update/PATCH** | Attribute delta, before/after role/group membership |
+| **Deactivate** | active=false or equivalent behavior per target contract |
+| **Delete** | Retention policy and deletion semantics at Service Provider |
+| **Retry/idempotency** | No duplicate accounts created or old access re-granted |
+| **Error/timeout** | 409 conflict, 429, 5xx, unknown outcomes, and reconciliation |
+| **Direct target changes** | Local permissions granted outside SCIM |
+| **Post-provision readback** | Actual Account/Group and effective access |
 
-**SCIM success không đồng nghĩa OAuth refresh token, PAT, session hoặc SaaS local ACL đã bị thu hồi**, vì các cơ chế này thường nằm ngoài SCIM core. Scope kiểm toán Leaver nhạy cảm phải mở rộng sang **target token/session policy**.
+**SCIM success does not mean OAuth refresh tokens, PATs, sessions, or SaaS local ACLs were revoked**, as these mechanisms typically reside outside core SCIM. Sensitive Leaver audit scope must extend to **target token/session policies**.
 
-SCIM User/Group cũng **không phải danh mục toàn bộ machine identities**; service principal hoặc certificate lifecycle có thể nằm ngoài chuẩn và cần nguồn dữ liệu khác.
+SCIM User/Group is also **not an inventory of all machine identities**; service principals or certificate lifecycles may fall outside the standard and require other data sources.
 
-## 18. OAuth/OIDC, token và credential audit scope
+## 18. OAuth/OIDC, Token, and Credential Audit Scope
 
-Với ứng dụng sử dụng token, audit phải phân biệt:
+For token-using applications, audits must distinguish:
 
-| Đối tượng | Rủi ro/câu hỏi |
+| Object | Risks/Questions |
 | --- | --- |
-| **OIDC ID token** | Client kiểm tra issuer/audience/signature/exp đúng chưa, có nhầm access token? |
-| **OAuth access token** | Scope/audience/exp, sender constraint và resource authorization |
-| **Refresh token/grant** | Rotation, inactivity/absolute TTL, revoke, token family reuse |
-| **Client secret/certificate** | Owner, expiry, storage, rotation và compromised key |
-| **PAT/API key** | Long-lived access ngoài IdP, lastUsed và revoke |
-| **JIT/PAM token/lease** | Có vượt approved window không? |
-| **Token introspection/cache** | Active state có đủ mới sau revoke không? |
-| **JWT signing key/JWKS** | Issuer trust, key rotation, alg allowlist và overlap |
-| **Machine/workload federation** | Issuer, subject, audience và role trust scope |
+| **OIDC ID token** | Does the client validate issuer/audience/signature/exp properly, or confuse it with an access token? |
+| **OAuth access token** | Scope/audience/exp, sender constraint, and resource authorization |
+| **Refresh token/grant** | Rotation, inactivity/absolute TTL, revocation, token family reuse |
+| **Client secret/certificate** | Owner, expiry, storage, rotation, and compromised keys |
+| **PAT/API key** | Long-lived access outside IdP, lastUsed, and revocation |
+| **JIT/PAM token/lease** | Does it exceed the approved window? |
+| **Token introspection/cache** | Is active state fresh enough after revocation? |
+| **JWT signing key/JWKS** | Issuer trust, key rotation, alg allowlist, and overlap |
+| **Machine/workload federation** | Issuer, subject, audience, and role trust scope |
 
-**JWT exp chỉ là giới hạn thời gian**, không phải chứng cứ đã thu hồi trước hạn. Scope audit cần xác định **revocation SLA, cơ chế chặn token cũ và thực tế Deny tại API**.
+**JWT exp is only a time limit**, not evidence of prior revocation. Audit scope needs to define **revocation SLA, mechanisms to block old tokens, and actual Deny at the API**.
 
-**Không lưu raw access/refresh token hoặc private key làm audit evidence**. Thay bằng token reference/jti khi đáng tin và có sẵn, metadata scope/exp, decision logs và bằng chứng thử quyền được ủy quyền.
+**Do not store raw access/refresh tokens or private keys as audit evidence.** Substitute token references/jti when reliable and available, scope/exp metadata, decision logs, and evidence of authorized permission testing.
 
-## 19. Non-human account và workload identities
+## 19. Non-Human Accounts and Workload Identities
 
-Một cuộc kiểm toán chỉ dựa trên HRIS có thể bỏ qua nhiều principal có quyền cao:
+An audit relying solely on HRIS can miss many high-privilege principals:
 
-| Đối tượng | Bằng chứng thích hợp |
+| Subject | Appropriate Evidence |
 | --- | --- |
 | **Service account** | Owner, purpose, role, vault secret, target account |
 | **Cloud service principal** | IAM policy, trust/assume role, credential metadata |
@@ -390,307 +390,307 @@ Một cuộc kiểm toán chỉ dựa trên HRIS có thể bỏ qua nhiều prin
 | **Device/machine certificate** | CA issuance, owner, revocation, active trust |
 | **Recovery automation** | Emergency trigger, privileged scope, audit |
 
-Audit cần xác định **owner còn hoạt động, service catalog purpose, access expectation và credential lifecycle**. Một owner Leaver không tự chứng minh workload phải bị xóa ngay, nhưng **shared secret hoặc quyền người cũ** phải được xử lý theo rủi ro.
+Audits must establish **active owners, service catalog purpose, access expectations, and credential lifecycles**. An owner becoming a Leaver does not prove the workload must be immediately deleted, but **shared secrets or the former owner's access** must be handled according to risk.
 
-**Managed/federated identity không đồng nghĩa least privilege** nếu trust cho phép mọi repository assume role admin. Review phải kiểm tra cả **permission policy và trust subject**.
+**Managed/federated identity does not mean least privilege** if trust allows any repository to assume an admin role. Reviews must check both **permission policies and trust subjects**.
 
-## 20. Device identity và các quan hệ thiết bị–người–quyền
+## 20. Device Identity and Device–Person–Access Relationships
 
-Thiết bị có thể là tín hiệu trong conditional access, nhưng nó có vòng đời riêng:
+Devices can serve as signals in conditional access, yet have their own lifecycle:
 
-- **Device registration** và proof of possession/attestation nếu cần.
-- **MDM/UEM enrollment** và posture freshness.
-- **Device certificate/key** cùng expiry/rotation/revocation.
-- **Custodian/owner** và bàn giao khi user Mover/Leaver.
+- **Device registration** and proof of possession/attestation if needed.
+- **MDM/UEM enrollment** and posture freshness.
+- **Device certificates/keys** along with expiry/rotation/revocation.
+- **Custodian/owner** and handover upon user Mover/Leaver.
 - **Lost/stolen/suspended/retired** lifecycle events.
-- **SSO session và local app token** trên thiết bị.
-- **PEP validation** khi truy cập resource nhạy cảm.
+- **SSO sessions and local app tokens** on the device.
+- **PEP validation** when accessing sensitive resources.
 
-Một thiết bị **REGISTERED** nhưng **NONCOMPLIANT** không tự đủ điều kiện truy cập; device certificate được revoke không chắc làm mọi session hiện hữu kết thúc ngay. Audit scope về **device-bound access** cần đọc cả registry, MDM, PKI và resource server.
+A device that is **REGISTERED** yet **NONCOMPLIANT** does not automatically qualify for access; revoking a device certificate may not terminate all existing sessions immediately. Audit scope for **device-bound access** needs to read registry, MDM, PKI, and resource servers.
 
-**Không dùng serial number/MAC address đơn lẻ như bằng chứng danh tính mật mã**. Chúng có thể bị thay đổi hoặc giả mạo; PoP/attestation cũng chỉ chứng minh những claims trong phạm vi được kiểm tra.
+**Do not use serial number/MAC address alone as cryptographic identity proof.** They can be altered or spoofed; PoP/attestation also only proves claims within the checked scope.
 
-## 21. Privileged access, PAM/JIT và break-glass
+## 21. Privileged Access, PAM/JIT, and Break-Glass
 
-**Privileged access** thường có mức rủi ro cao hơn do khả năng đổi role, đọc secret hoặc tắt giám sát. Audit scope phải bao gồm:
+**Privileged access** typically carries higher risk due to the ability to change roles, read secrets, or disable monitoring. Audit scope must include:
 
-1. **Privileged inventory:** tất cả role/admin account, standing grants và eligibility.
-2. **Approval và activation:** ai duyệt, theo ticket/policy nào, phạm vi nào?
-3. **Authentication assurance:** xác thực đủ mạnh, step-up khi yêu cầu.
+1. **Privileged inventory:** all admin roles/accounts, standing grants, and eligibility.
+2. **Approval and activation:** who approved, per which ticket/policy, and what scope?
+3. **Authentication assurance:** sufficiently strong auth, step-up when required.
 4. **PAM/JIT lease:** start/end, maximum duration, session binding.
-5. **Command/API/session evidence:** đã thực hiện những hành động nhạy cảm nào?
-6. **SoD:** operator có thể tự cấp quyền và xóa log không?
-7. **Emergency path:** break-glass được thiết kế, giới hạn và hậu kiểm?
-8. **Credential creation:** có PAT/API key/long-lived session phát sinh trong phiên không?
-9. **Revoke và verify:** hết lease phải mất quyền tại target.
-10. **Independent review:** người khác kiểm tra kết quả theo policy.
+5. **Command/API/session evidence:** which sensitive actions were executed?
+6. **SoD:** can an operator self-grant privileges and delete logs?
+7. **Emergency path:** is break-glass properly designed, restricted, and post-reviewed?
+8. **Credential creation:** were PATs/API keys/long-lived sessions generated during the session?
+9. **Revoke and verify:** lease expiration must remove rights at the target.
+10. **Independent review:** another party verifies results per policy.
 
-**Một video PAM không tự bao phủ API, automation hoặc truy cập trực tiếp ngoài gateway**. Nếu audit claim “mọi privileged action đều được giám sát”, phải có test/coverage đối với **mọi đường truy cập có thể dùng**.
+**A PAM video recording does not automatically cover APIs, automation, or direct access bypassing the gateway.** If an audit claims "all privileged actions are monitored", there must be tests/coverage for **all possible access paths**.
 
-## 22. Segregation of Duties, ngoại lệ và compensating controls
+## 22. Segregation of Duties, Exceptions, and Compensating Controls
 
-Kiểm toán **SoD** phải xét cả:
+Auditing **SoD** must examine:
 
-- **Static SoD:** một identity có thể đồng thời nắm những role xung đột nào?
-- **Dynamic SoD:** có thể thực hiện hai bước xung đột trên **cùng giao dịch** không?
-- **Approval independence:** người yêu cầu có tự phê duyệt không?
-- **Effective capability:** role gián tiếp, impersonation hoặc service account có tạo đường bypass?
-- **Exception:** đã có risk owner, scope, TTL và phê duyệt độc lập?
-- **Compensating control:** có thực thi thật, đúng frequency và có audit?
-- **Expiry/remediation:** ngoại lệ đã hết hạn có còn quyền xung đột không?
+- **Static SoD:** which conflicting roles can one identity hold simultaneously?
+- **Dynamic SoD:** can two conflicting steps be performed on the **same transaction**?
+- **Approval independence:** can a requester self-approve?
+- **Effective capability:** do indirect roles, impersonation, or service accounts create bypass paths?
+- **Exception:** does it have a risk owner, scope, TTL, and independent approval?
+- **Compensating control:** is it actually enforced, at the right frequency, and audited?
+- **Expiry/remediation:** do expired exceptions still retain conflicting rights?
 
-Ví dụ, người giữ cả **InvoiceCreator** và **InvoiceApprover** có thể là static conflict; nếu workflow backend chặn **actor == invoice.createdBy**, rủi ro tự duyệt giao dịch được giảm bằng dynamic SoD. Audit phải kiểm tra **hành vi tại giao dịch**, không chỉ tên nhóm.
+For example, holding both **InvoiceCreator** and **InvoiceApprover** may be a static conflict; if the backend workflow blocks **actor == invoice.createdBy**, self-approval risk on transactions is mitigated via dynamic SoD. The audit must check **behavior at the transaction level**, not just group names.
 
-**Ngoại lệ được phê duyệt không xóa bản chất rủi ro SoD**. Một số policy có hard deny không được miễn trừ; audit phải phân biệt **approved controlled exception** và **unapproved violation**.
+**An approved exception does not erase the underlying SoD risk.** Some policies have hard denies that cannot be waived; the audit must distinguish **approved controlled exceptions** from **unapproved violations**.
 
-## 23. Access recertification nằm trong scope thế nào?
+## 23. How Does Access Recertification Fit in Scope?
 
-Đối với **Access Recertification**, audit không chỉ đếm số reviewer đã click:
+For **Access Recertification**, auditing does not just count how many reviewers clicked:
 
-| Bước | Điều phải chứng minh |
+| Step | What Must Be Proven |
 | --- | --- |
-| **Campaign population** | Đã đưa đúng các identity/entitlement vào review? |
-| **Snapshot quality** | Quyền và owner ở thời điểm chụp có đáng tin? |
-| **Reviewer routing** | Ai có authority và độc lập theo risk/tenant? |
-| **Decision** | KEEP, REVOKE, MODIFY, EXCEPTION có lý do rõ? |
-| **Escalation** | Deadline/timeout có được xử lý đúng policy? |
-| **Remediation** | REVOKE/MODIFY có được thực thi ở target? |
-| **Verification** | Quyền thực tế sau thay đổi có đúng expected? |
-| **Evidence** | Quyết định, source/version, actor/time, target readback |
+| **Campaign population** | Were the right identities/entitlements included in the review? |
+| **Snapshot quality** | Were permissions and owners at capture time reliable? |
+| **Reviewer routing** | Who had authority and independence per risk/tenant? |
+| **Decision** | Do KEEP, REVOKE, MODIFY, EXCEPTION have clear reasons? |
+| **Escalation** | Were deadlines/timeouts handled per policy? |
+| **Remediation** | Were REVOKE/MODIFY executed at the target? |
+| **Verification** | Do post-change effective rights match expected? |
+| **Evidence** | Decisions, source/version, actor/time, target readback |
 
-Một campaign có completion 100% nhưng **mọi item KEEP trong vài giây** có thể là dấu hiệu review hình thức, không phải bằng chứng quyền đã phù hợp. Ngược lại, nhiều quyết định REVOKE chưa được thực thi cũng không được tính là quyền đã được loại bỏ.
+A campaign with 100% completion where **all items are KEEPed in seconds** may signal rubber-stamping, not proof that access is appropriate. Conversely, many unexecuted REVOKE decisions cannot be counted as access removed.
 
-## 24. Phân biệt expected, assigned, effective và used access
+## 24. Distinguishing Expected, Assigned, Effective, and Used Access
 
-Đây là phân biệt then chốt khi xác định phạm vi:
+This is a critical distinction when defining scope:
 
-| Lớp quyền | Câu hỏi | Bằng chứng |
+| Access Layer | Question | Evidence |
 | --- | --- | --- |
-| **Expected** | Identity nên có quyền gì theo nhiệm vụ/phê duyệt? | HR/project/service catalog, access model |
-| **Assigned** | Target đã cấu hình những role/group/ACL nào? | Cloud IAM, SaaS role, database GRANT |
-| **Effective** | Trong điều kiện hiện hành, identity thực sự có thể làm gì? | Resource policy, PDP/PEP, token/session, negative tests |
-| **Used** | Quyền nào đã được quan sát là sử dụng? | API/audit/session/job telemetry |
+| **Expected** | What access should an identity have per duties/approvals? | HR/project/service catalog, access model |
+| **Assigned** | Which roles/groups/ACLs are configured at the target? | Cloud IAM, SaaS roles, database GRANTs |
+| **Effective** | Under current conditions, what can the identity actually do? | Resource policies, PDP/PEP, tokens/sessions, negative tests |
+| **Used** | Which permissions have been observed in use? | API/audit/session/job telemetry |
 
-Ví dụ:
+Example:
 
 ~~~text
-Expected:  READ reports của Atlas
-Assigned: READ reports Atlas + WRITE billing
-Effective: READ Atlas; WRITE billing bị một explicit deny chặn
-Used:     READ Atlas thường xuyên, không thấy WRITE billing
+Expected:  READ Atlas reports
+Assigned: READ Atlas reports + WRITE billing
+Effective: READ Atlas; WRITE billing blocked by an explicit deny
+Used:     READ Atlas regularly, no WRITE billing observed
 
 Audit finding:
-    Assigned WRITE billing vượt expected access,
-    dù hiện có deny và chưa quan sát thấy usage.
+    Assigned WRITE billing exceeds expected access,
+    despite current deny and no observed usage.
 ~~~
 
-**Không thấy usage** không chứng minh quyền thừa; DR job có thể chỉ chạy mỗi quý hoặc log không đủ. **Không thấy effective Allow** ở một endpoint cũng không chứng minh mọi đường khác bị chặn.
+**Absence of usage** does not prove excess access is harmless; DR jobs might run quarterly or logs might be incomplete. **Absence of effective Allow** on one endpoint also does not prove all other paths are blocked.
 
-Để kết luận quyền đã được thu hồi, scope phải nêu **những target và action nào đã được kiểm chứng**, không chỉ so role ở IdP.
+To conclude access was revoked, scope must state **which targets and actions were verified**, not merely compare roles in the IdP.
 
-## 25. Phạm vi theo tổ chức, tenant, environment và data classification
+## 25. Scope by Organization, Tenant, Environment, and Data Classification
 
-Một identity có thể được cấp quyền ở nhiều tổ chức, cloud account hoặc environment. Scope cần ràng buộc:
+An identity may hold permissions across multiple organizations, cloud accounts, or environments. Scope needs to bind:
 
-- **Legal entity, organizationId và tenantId**.
-- **Production/staging/development**, tránh dùng dữ liệu dev để kết luận prod.
+- **Legal entity, organizationId, and tenantId**.
+- **Production/staging/development**, avoiding using dev data to draw prod conclusions.
 - **Cloud account/subscription/project/namespace**.
-- **Data classification** như công khai, nội bộ, nhạy cảm, dữ liệu cá nhân.
-- **Application/service boundaries** và chủ tài nguyên.
-- **Regional/data residency constraints** nếu có nghĩa vụ áp dụng.
+- **Data classification** such as public, internal, sensitive, personal data.
+- **Application/service boundaries** and resource owners.
+- **Regional/data residency constraints** if obligations apply.
 - **External delegation/cross-tenant trust**.
 
-Ví dụ Leaver org-a không tự cho phép xóa mọi quyền org-b của cùng person nếu quan hệ org-b còn hợp lệ. Ngược lại, một service principal có role trên org-b dù chỉ phục vụ org-a cần được đưa vào scope **cross-tenant risk**.
+For example, a Leaver in org-a does not automatically permit deleting all org-b permissions of the same person if the org-b relationship remains valid. Conversely, a service principal holding a role in org-b while only serving org-a must be scoped for **cross-tenant risk**.
 
-Khi kiểm toán dữ liệu cá nhân hoặc thuộc quy định chuyên ngành, nên **xác định nghĩa vụ pháp lý/hợp đồng áp dụng với chuyên gia phụ trách**, không tự áp một quy tắc retention hoặc scope pháp lý chung cho mọi khu vực.
+When auditing personal or sector-regulated data, **confirm applicable legal/contractual obligations with relevant specialists**, rather than applying one generic retention rule or legal scope across all regions.
 
-## 26. Phạm vi thời gian: period, cutoff, snapshot và event window
+## 26. Time Scope: Period, Cutoff, Snapshot, and Event Window
 
-Kiểm toán IAM có nhiều loại thời gian khác nhau:
+IAM auditing involves several distinct kinds of time:
 
-| Mốc | Ý nghĩa | Nguy cơ nếu bỏ qua |
+| Milestone | Meaning | Risk If Ignored |
 | --- | --- | --- |
-| **Audit period** | Giai đoạn được kiểm tra | Bỏ các event trước/sau kỳ mà có liên quan |
-| **Event effectiveAt** | Sự kiện nghiệp vụ có hiệu lực từ lúc nào | Nhầm thời điểm HR nhập dữ liệu với ngày Leaver thật |
-| **eventTime** | Nguồn báo hành động xảy ra lúc nào | Lệch giờ giữa systems |
-| **receivedAt/ingestedAt** | Collector nhận/ghi event lúc nào | Nhầm event đến muộn là phát sinh mới |
-| **Snapshot asOf** | Quyền tại một thời điểm | Quyền đã thay đổi sau snapshot |
-| **Approval validFrom/validUntil** | Quyết định cấp quyền có hiệu lực | Provision quyền sau khi approval hết hạn |
-| **Token exp/session end** | Thời hạn của credential/phiên | JWT cũ vẫn ALLOW sau Leaver |
-| **VerifiedDenyAt** | Lúc kiểm thử chứng minh cắt quyền | Không thấy thời gian tồn dư thực tế |
+| **Audit period** | Timeframe under inspection | Missing relevant events before/after the period |
+| **Event effectiveAt** | When a business event takes effect | Confusing HR data entry time with actual Leaver date |
+| **eventTime** | When the source reports the action occurred | Clock skew between systems |
+| **receivedAt/ingestedAt** | When the collector receives/records the event | Mistaking late events for newly occurring ones |
+| **Snapshot asOf** | Permissions at a point in time | Permissions changed after the snapshot |
+| **Approval validFrom/validUntil** | When the grant decision is valid | Provisioning access after approval expired |
+| **Token exp/session end** | Lifespan of credential/session | Old JWT still ALLOWs after Leaver |
+| **VerifiedDenyAt** | When testing proves access cut off | Missing actual residual exposure duration |
 
-### Ví dụ ranh giới kỳ
+### Period Boundary Example
 
-Audit period là **01/10/2026 00:00 đến trước 01/01/2027 00:00** theo múi giờ tổ chức. Một Leaver có **effectiveAt 31/12 23:55** nhưng target revoke lúc **01/01 00:20** phải được theo dõi qua ranh giới kỳ để đánh giá SLA, dù bước hoàn tất xảy ra ở kỳ sau.
+The audit period is **2026-10-01 00:00 to before 2027-01-01 00:00** in the organization's timezone. A Leaver with **effectiveAt 12-31 23:55** whose target revocation occurs at **01-01 00:20** must be tracked across the period boundary to evaluate SLA, even though completion occurred in the next period.
 
-**Không cắt chuỗi bằng chứng ngay ở cuối kỳ rồi kết luận “chưa thu hồi” hoặc “đã tuân thủ”** mà thiếu thời gian quan sát tiếp theo. Phạm vi có thể bao gồm một **follow-up window** cho các sự kiện phát sinh trong kỳ, được nêu minh bạch.
+**Do not cut off the evidence chain right at period end and conclude "not revoked" or "compliant"** without subsequent observation time. Scope may include a **follow-up window** for events originating in-period, transparently documented.
 
-Nên chuẩn hóa timestamps thành **UTC/Instant có offset** và giữ timezone nghiệp vụ, cùng **source clock skew** nếu được đo. Một timestamp do client tự gửi chưa chắc đáng tin như mốc do hệ thống đích hoặc collector ghi.
+Normalize timestamps to **UTC/Instant with offset** while preserving business timezones and **source clock skew** if measured. A client-sent timestamp is less trustworthy than one recorded by the target system or collector.
 
-## 27. Thiết kế scope dựa trên rủi ro và tính trọng yếu
+## 27. Designing Scope Based on Risk and Materiality
 
-**Risk-based scoping** ưu tiên phần có khả năng hoặc tác động kiểm soát thất bại lớn nhất, không đồng nghĩa bỏ những nhóm ít rủi ro ra khỏi inventory.
+**Risk-based scoping** prioritizes areas with the greatest likelihood or impact of control failure; it does not mean omitting lower-risk groups from the inventory.
 
-| Chiều rủi ro | Ví dụ mức cao |
+| Risk Dimension | High-Risk Examples |
 | --- | --- |
 | **Privilege** | Global admin, policy editor, secret reader, impersonation |
-| **Data sensitivity** | Tài chính, dữ liệu cá nhân, production credentials |
-| **Access exposure** | Cross-tenant trust, external guest, public API |
-| **Lifecycle fragility** | Contractor hết hạn, owner Leaver, account orphaned |
-| **Control weakness** | SCIM không bao phủ direct ACL, không có target readback |
-| **Credential risk** | Long-lived PAT, password shared, static secret |
-| **Change velocity** | Vai trò thay thường xuyên, nhiều Mover, pipeline động |
+| **Data sensitivity** | Financial, personal data, production credentials |
+| **Access exposure** | Cross-tenant trust, external guests, public APIs |
+| **Lifecycle fragility** | Expiring contractors, owner Leavers, orphaned accounts |
+| **Control weakness** | SCIM missing direct ACLs, no target readback |
+| **Credential risk** | Long-lived PATs, shared passwords, static secrets |
+| **Change velocity** | Frequently changing roles, many Movers, dynamic pipelines |
 | **System criticality** | Billing, payments, IAM control plane, recovery tools |
-| **Previous findings** | Regrant, SoD bypass, remediation trễ |
-| **Visibility limitation** | Audit thiếu nguồn, không biết người dùng thật của shared account |
+| **Previous findings** | Regrants, SoD bypasses, late remediation |
+| **Visibility limitation** | Missing audit sources, unknown real user of shared accounts |
 
-**Materiality/trọng yếu** là điều cần quy định theo mục tiêu và tổ chức: ví dụ một tài khoản read-only trong môi trường thử khác với **một service principal có thể tự cấp quyền production**. Không có điểm số chung có thể áp dụng cho mọi doanh nghiệp.
+**Materiality** must be defined by objective and organization: e.g., a read-only account in a test environment differs from **a service principal capable of self-granting production access**. No universal scoring model fits every enterprise.
 
-**Bỏ qua toàn bộ đối tượng khó kiểm tra vì thiếu log là sai hướng scoping.** Một gap lớn chính là finding hoặc giới hạn assurance cần trình bày, thường làm tăng mức ưu tiên chứ không phải loại khỏi phạm vi trong im lặng.
+**Omitting hard-to-audit subjects due to missing logs is the wrong scoping direction.** A major gap is itself a finding or assurance limitation to report, often raising priority rather than being silently excluded from scope.
 
-## 28. Kiểm toàn bộ hay lấy mẫu?
+## 28. Full Population or Sampling?
 
-Phương pháp kiểm tra có thể gồm:
+Testing methods may include:
 
-- **100% population (full-population test):** kiểm mọi item trong scope, phù hợp với truy vấn tự động và nhóm critical.
-- **Risk-based/targeted sampling:** chọn trường hợp có đặc quyền, ngoại lệ, Leaver quá hạn hoặc bất thường.
-- **Random/statistical sampling:** chọn ngẫu nhiên từ một population đủ tin cậy, với phương pháp và giả định được nêu rõ.
-- **Stratified sampling:** chia theo tenant, role, loại identity, application hoặc risk tier rồi lấy mẫu trong từng nhóm.
-- **Event-driven selection:** chọn những trường hợp phát hiện trong kỳ theo điều kiện mục tiêu.
-- **Walkthrough/control design testing:** theo dõi một chuỗi thực thi từ request đến target để hiểu control có được thiết kế đầy đủ không.
+- **100% population (full-population test):** checks every item in scope; suited for automated queries and critical groups.
+- **Risk-based/targeted sampling:** selects privileged cases, exceptions, overdue Leavers, or anomalies.
+- **Random/statistical sampling:** selects randomly from a sufficiently reliable population, with stated methodology and assumptions.
+- **Stratified sampling:** divides by tenant, role, identity type, application, or risk tier, then samples within each stratum.
+- **Event-driven selection:** selects cases occurring in-period matching target conditions.
+- **Walkthrough/control design testing:** traces an execution chain from request to target to verify control design adequacy.
 
-Ví dụ minh họa, không phải chuẩn quy định:
+Illustrative example, not a regulatory standard:
 
 ~~~text
 Population:
-    4.000 user/access-change events
+    4,000 user/access-change events
     120 privileged grants
     75 Leaver events
 
 Test design:
-    - 100% privileged grants và Leaver events qua automated control checks
-    - Risk-based detail inspection các trường hợp failure/UNKNOWN
-    - Stratified sample user changes theo app, role và organization
+    - 100% privileged grants and Leaver events via automated control checks
+    - Risk-based detail inspection of failure/UNKNOWN cases
+    - Stratified sample of user changes by app, role, and organization
 ~~~
 
-**Không thể kết luận toàn bộ population tuân thủ chỉ từ mẫu chọn theo convenience**. Nếu dùng mẫu thống kê, phải xác định population, phương thức chọn, kỳ dữ liệu, sai số và confidence theo thiết kế kiểm toán; không áp một mức phần trăm “10% là đủ” cho mọi trường hợp.
+**Compliance of the entire population cannot be concluded from a convenience sample.** If using statistical sampling, define population, selection method, period, margin of error, and confidence per audit design; do not apply a flat "10% is enough" rule universally.
 
-Khi có **exception/failure trong mẫu**, cần xử lý theo kế hoạch mở rộng kiểm tra hoặc đánh giá ảnh hưởng, thay vì bỏ qua vì “chỉ một trường hợp”.
+When an **exception/failure occurs in a sample**, handle it per a plan to expand testing or assess impact, rather than dismissing it as "just one case".
 
-## 29. Population completeness: mẫu số của kết luận đến từ đâu?
+## 29. Population Completeness: Where Does the Conclusion Denominator Come From?
 
-Một vấn đề nghiêm trọng trong audit IAM là **population không đầy đủ**. Nếu xuất user list từ IdP, ta có thể không biết local DB user hoặc cloud principal chưa được liên kết.
+A serious issue in IAM audits is an **incomplete population**. Exporting a user list only from the IdP may miss local DB users or unlinked cloud principals.
 
-Một chương trình xác minh completeness cần:
+A completeness verification program needs to:
 
-1. **Lập danh mục target systems** từ CMDB/service catalog và phạm vi business process.
-2. **Đối chiếu nguồn account** từ IdP, IGA, cloud IAM, SaaS, DB, OS, CI/CD, vault và PKI.
-3. **Đối chiếu principal identifiers** theo issuer, tenant, accountId và identity type.
-4. **So tổng số và biến động** theo từng nguồn/kỳ.
-5. **Xác định duplicates, orphaned, unlinked và deleted-but-present**.
-6. **Kiểm tra filter của export**, ví dụ chỉ ACTIVE accounts có bỏ Leaver/disabled cần audit không?
-7. **Đối chiếu với telemetry và provisioning logs** để tìm identity xuất hiện ở target nhưng vắng trong inventory.
-8. **Ghi gaps và mức tin cậy**, không sửa mẫu số theo cách làm kết quả đẹp hơn.
+1. **Inventory target systems** from CMDB/service catalogs and business process scope.
+2. **Reconcile account sources** across IdP, IGA, cloud IAM, SaaS, DB, OS, CI/CD, vault, and PKI.
+3. **Compare principal identifiers** by issuer, tenant, accountId, and identity type.
+4. **Compare totals and changes** across sources/periods.
+5. **Identify duplicates, orphaned, unlinked, and deleted-but-present**.
+6. **Check export filters**, e.g., does filtering only ACTIVE accounts exclude disabled Leavers needing audit?
+7. **Compare against telemetry and provisioning logs** to spot identities appearing at targets yet absent from inventory.
+8. **Record gaps and confidence levels**, without altering the denominator to make results look better.
 
-### Ví dụ
+### Example
 
 ~~~text
-IdP principals in scope:       1.250
-SaaS local accounts:           1.312
+IdP principals in scope:       1,250
+SaaS local accounts:           1,312
 Cloud service principals:         94
 Inventory correlation:
-    1.216 linked to human identities
+    1,216 linked to human identities
        65 linked to service/workload owners
        81 need investigation
 
-Không được kết luận "đã review 100% IAM accounts" chỉ vì
-1.250/1.250 IdP principals có checkbox review.
+Cannot conclude "100% of IAM accounts reviewed" merely because
+1,250/1,250 IdP principals have a review checkbox.
 ~~~
 
-Không thể cộng tổng thô các hệ thống thành số identity duy nhất vì **một identity có nhiều account**; phải trình bày cả **account-level denominator** và **identity-level denominator**.
+Raw totals across systems cannot simply be summed into a unique identity count because **one identity can have multiple accounts**; present both **account-level denominators** and **identity-level denominators**.
 
-## 30. Ma trận Scope × Control × Evidence
+## 30. Scope × Control × Evidence Matrix
 
-Một **audit coverage matrix** giúp phát hiện chỗ chưa có evidence:
+An **audit coverage matrix** helps reveal where evidence is missing:
 
-| Control objective | Population | Authoritative source | Target evidence | Test |
+| Control Objective | Population | Authoritative Source | Target Evidence | Test |
 | --- | --- | --- | --- | --- |
-| Joiner đúng startAt | Employees mới | HRIS + IGA | IdP account + SaaS role | Không ALLOW trước startAt |
-| Mover rút role cũ | Mover kỳ audit | Project/HR authority | Group/ACL/token state | Old action DENY |
-| Leaver cắt quyền | Leaver + guest hết hạn | HRIS/sponsor | IdP, SCIM, PAT, SaaS API | Deadline đến effective Deny |
-| SoD tự duyệt | Finance roles | SoD policy | Transaction actor/audit | Creator không approve chính mình |
-| Privileged JIT | Admin identities | PAM policy/approval | Session + target role/action | Role hết hạn, audit đầy đủ |
-| NHI owner | Service principals | Service catalog | Cloud/vault/CI/CD | Owner và role còn phù hợp |
-| MFA assurance | Nhóm access nhạy cảm | Authentication policy | IdP/SSO sessions | Step-up đúng action |
-| Recertification | High-risk entitlements | IGA campaign | Target role readback | REVOKE thực sự hoàn thành |
+| Joiner matches startAt | New employees | HRIS + IGA | IdP account + SaaS role | No ALLOW before startAt |
+| Mover removes old roles | In-period Movers | Project/HR authority | Group/ACL/token state | Old action DENY |
+| Leaver cuts access | Leavers + expired guests | HRIS/sponsor | IdP, SCIM, PAT, SaaS API | Deadline to effective Deny |
+| Self-approval SoD | Finance roles | SoD policy | Transaction actor/audit | Creator cannot self-approve |
+| Privileged JIT | Admin identities | PAM policy/approval | Session + target role/action | Role expired, audit complete |
+| NHI owner | Service principals | Service catalog | Cloud/vault/CI/CD | Owner and role remain appropriate |
+| MFA assurance | Sensitive access groups | Authentication policy | IdP/SSO sessions | Step-up matches action |
+| Recertification | High-risk entitlements | IGA campaign | Target role readback | REVOKE actually completed |
 | Device access | Managed devices | MDM/registry | Device cert + PEP logs | Lost/suspended device DENY |
 
-Ma trận cần thêm **coverage status, owner, extractedAt, policy version, limitation và reviewer**. Nếu một row chỉ có ticket approval mà thiếu target state, đánh dấu **PARTIAL**, không đánh dấu PASS.
+The matrix should include **coverage status, owner, extractedAt, policy version, limitations, and reviewer**. If a row only has ticket approval without target state, mark **PARTIAL**, not PASS.
 
-## 31. Control assertions: tính hiện hữu, đầy đủ, hợp lệ và đúng thời điểm
+## 31. Control Assertions: Existence, Completeness, Validity, and Timeliness
 
-Một kiểm toán có thể dùng các **assertions (khẳng định cần kiểm chứng)** khác nhau:
+An audit may use different **assertions (claims requiring verification)**:
 
-| Assertion | Câu hỏi | Ví dụ kiểm tra |
+| Assertion | Question | Example Check |
 | --- | --- | --- |
-| **Existence** | Quyền/account ghi trên hệ thống có thực sự tồn tại? | Target principal readback |
-| **Completeness** | Có bỏ sót principal, grant hay sự kiện nào không? | Inventory reconciliation |
-| **Validity/authorization** | Quyền có căn cứ và approval hợp lệ? | Owner/approver check |
-| **Accuracy** | Role/scope/tenant có đúng decision? | Requested vs provisioned delta |
-| **Timeliness** | Cấp/thu hồi có đúng mốc policy? | EffectiveAt vs verifiedAt |
-| **Occurrence** | Hành động đã thực sự xảy ra hay chỉ được yêu cầu? | Action result/operationId |
-| **Integrity** | Dữ liệu bị sửa/xóa ngoài quyền không? | Source provenance, retention/integrity checks |
-| **Attribution** | Event thuộc actor/workload nào? | Verified identity, PAM session, token/client mapping |
-| **Segregation** | Có sự kiểm tra độc lập cần thiết không? | Reviewer và transaction actor |
-| **Effectiveness** | Control có ngăn đường sai tại target không? | Negative authorization tests |
+| **Existence** | Does the recorded permission/account actually exist? | Target principal readback |
+| **Completeness** | Are any principals, grants, or events missing? | Inventory reconciliation |
+| **Validity/authorization** | Does access have valid basis and approval? | Owner/approver check |
+| **Accuracy** | Do role/scope/tenant match the decision? | Requested vs. provisioned delta |
+| **Timeliness** | Were grant/revocation within policy milestones? | EffectiveAt vs. verifiedAt |
+| **Occurrence** | Did the action actually occur or was it only requested? | Action result/operationId |
+| **Integrity** | Was data modified/deleted without authorization? | Source provenance, retention/integrity checks |
+| **Attribution** | Which actor/workload does the event belong to? | Verified identity, PAM session, token/client mapping |
+| **Segregation** | Is required independent checking present? | Reviewer and transaction actor |
+| **Effectiveness** | Does the control stop improper paths at the target? | Negative authorization tests |
 
-**Một control có thể được thiết kế tốt nhưng không vận hành hiệu quả**. Ví dụ tài liệu quy định Leaver phải bị revoke trong một khoảng thời gian, nhưng connector liên tục timeout khiến role ở target còn hoạt động. Scope nên kiểm cả **design effectiveness** và **operating effectiveness**, theo mục tiêu audit đã chốt.
+**A control may be well-designed yet fail to operate effectively.** For instance, documentation requires Leavers to be revoked within a timeframe, yet the connector continually times out leaving target roles active. Scope should test both **design effectiveness** and **operating effectiveness**, per agreed audit objectives.
 
-## 32. Những gì nằm ngoài phạm vi phải được nêu minh bạch
+## 32. Out-of-Scope Items Must Be Transparently Stated
 
-**Exclusion** là một quyết định có căn cứ về ranh giới, không phải một cách làm đẹp kết quả.
+**Exclusion** is a justified boundary decision, not a way to polish results.
 
-Ví dụ:
+Examples:
 
-| Ngoài phạm vi | Lý do có thể hợp lệ | Hành động cần lưu |
+| Out of Scope | Potentially Valid Reason | Action to Record |
 | --- | --- | --- |
-| Non-production test tenants | Chỉ kiểm toán production access | Ghi tenant list và loại trừ chính xác |
-| Hệ thống mới sau cuối kỳ | Không hoạt động trong kỳ được kiểm | Bổ sung scope audit kỳ sau nếu cần |
-| Một vendor SaaS không hỗ trợ session export | Evidence kỹ thuật chưa có | Đánh dấu assurance gap, đánh giá controls khác |
-| Dữ liệu HR riêng tư không cần thiết | Giảm dữ liệu cá nhân | Chỉ lấy relation/status metadata cần thiết |
-| Ứng dụng low-risk ngoài đợt chuyên đề | Risk-based plan | Đưa vào inventory và kế hoạch kiểm khác |
+| Non-production test tenants | Auditing production access only | List exact tenants and exclusions |
+| New systems post period-end | Inactive during audited period | Add to next period's audit scope if needed |
+| SaaS vendor lacks session export | Technical evidence unavailable | Mark assurance gap, evaluate other controls |
+| Unnecessary private HR data | Personal data minimization | Collect only needed relation/status metadata |
+| Low-risk apps outside thematic review | Risk-based plan | Keep in inventory and other audit plans |
 
-**Exclusion khác limitation**: loại ứng dụng dev khỏi scope là quyết định thiết kế; còn app production trong scope nhưng **không đọc được effective access** là limitation cần báo cáo. Không đổi tên limitation thành exclusion sau khi thấy dữ liệu xấu.
+**Exclusion differs from limitation**: omitting a dev app from scope is a design decision; whereas an in-scope production app where **effective access cannot be read** is a limitation to report. Never rename a limitation as an exclusion after seeing bad data.
 
-Mọi thay đổi scope đáng kể nên có **change record, risk owner/approver và ảnh hưởng tới kết luận**.
+Any significant scope change should have a **change record, risk owner/approver, and impact on conclusions**.
 
-## 33. Quy trình xác định Audit scope
+## 33. Process for Defining Audit Scope
 
 ~~~mermaid
 flowchart TD
-    A["Định nghĩa audit objective và tiêu chí"] --> B["Lập inventory business services/tenants"]
-    B --> C["Xác định identity population và permission paths"]
-    C --> D["Phân loại risk/materiality"]
-    D --> E["Chọn control objectives JML, access, SoD, PAM, NHI"]
-    E --> F["Ánh xạ source authority và target evidence"]
-    F --> G{"Coverage, permission và integrity đủ?"}
-    G -->|"Chưa"| H["Ghi gap/limitation, tăng evidence hoặc thiết kế control thay thế"]
+    A["Define audit objective and criteria"] --> B["Inventory business services/tenants"]
+    B --> C["Identify identity population and permission paths"]
+    C --> D["Classify risk/materiality"]
+    D --> E["Select control objectives: JML, access, SoD, PAM, NHI"]
+    E --> F["Map source authority and target evidence"]
+    F --> G{"Coverage, permissions, and integrity sufficient?"}
+    G -->|"No"| H["Record gap/limitation, add evidence or compensating controls"]
     H --> G
-    G -->|"Đủ trong giới hạn"| I["Chốt period, population, sampling, exclusions"]
-    I --> J["Owner phê duyệt scope/version"]
-    J --> K["Thu thập snapshot và thử controls"]
-    K --> L["Reconcile, findings và effective-access verification"]
-    L --> M["Báo cáo assurance và giới hạn"]
-    M --> N["Follow-up remediation theo mức rủi ro"]
+    G -->|"Sufficient within limits"| I["Lock period, population, sampling, exclusions"]
+    I --> J["Owner approves scope/version"]
+    J --> K["Collect snapshots and test controls"]
+    K --> L["Reconcile, findings, and effective-access verification"]
+    L --> M["Report assurance and limitations"]
+    M --> N["Follow up remediation by risk level"]
 ~~~
 
-**Scope xác định trước khi kiểm tra để giảm thiên lệch**, nhưng có thể được sửa khi phát hiện hệ thống chưa được liệt kê hoặc lỗ hổng population. Mọi thay đổi phải có lý do, thời điểm và tác động tới kết quả.
+**Scope is defined before testing to reduce bias**, though it may be updated when unlisted systems or population gaps are discovered. Every change must record rationale, timestamp, and impact on outcomes.
 
-Một vòng kiểm toán không nhất thiết biến tất cả unknown thành known ngay; những **limitation chưa giải quyết** phải được giữ rõ trong báo cáo.
+An audit cycle need not turn every unknown into known immediately; unresolved **limitations** must remain clearly stated in the report.
 
-## 34. Evidence contract: thỏa thuận về dữ liệu cần lấy
+## 34. Evidence Contract: Agreement on Required Data
 
-Với mỗi nguồn, có thể ghi một **evidence contract**:
+For each source, an **evidence contract** can be documented:
 
 ~~~yaml
 sourceId: iam-prod-target-accounts
@@ -717,35 +717,35 @@ coverage: UNKNOWN
 privacyClass: CONFIDENTIAL
 ~~~
 
-Đây là **YAML mẫu cho bài học**, không phải schema của sản phẩm hoặc cấu hình hệ thống thực. Nó nêu:
+This is **sample YAML for the lesson**, not a product schema or live system configuration. It specifies:
 
-- Nguồn và người chịu trách nhiệm.
-- Quyền truy vấn **read-only** phục vụ audit.
-- Mốc thời gian và điều kiện lọc.
-- Các trường bắt buộc, version/schema và cách phát hiện dữ liệu thiếu.
+- Source and accountable owner.
+- **Read-only** query permissions for auditing.
+- Time boundaries and filter conditions.
+- Required fields, version/schema, and missing data detection.
 - Integrity/retention/access restrictions.
-- Trạng thái collection và assurance.
+- Collection status and assurance.
 
-Không yêu cầu xuất **password, private key, raw token, OTP seed hoặc toàn bộ hồ sơ HR**. Thiếu một trường quan trọng phải được biểu diễn **UNKNOWN**, không tự điền giá trị mong muốn.
+Do not request exporting **passwords, private keys, raw tokens, OTP seeds, or full HR files**. Missing critical fields must be represented as **UNKNOWN**, rather than filled with desired values.
 
-## 35. Schema sự kiện audit phục vụ scoping
+## 35. Audit Event Schema for Scoping
 
-Một schema tổng quát có thể chứa:
+A general schema may contain:
 
-| Nhóm | Trường | Công dụng |
+| Group | Fields | Purpose |
 | --- | --- | --- |
-| **Event identity** | eventId, eventType, schemaVersion, sourceSystem | Phân biệt sự kiện và nguồn |
-| **Actor** | actorIdentityRef, actorType, delegatedActorRef | Quy kết người/workload thao tác |
-| **Beneficiary** | subjectIdentityRef, employmentRelationRef | Ai bị tác động bởi thay đổi quyền |
-| **Target** | tenantId, resourceId, targetAccountId | Phạm vi quyền bị thay đổi |
-| **Time** | eventTime, receivedAt, effectiveAt | Xác định thứ tự và độ trễ |
-| **Authority** | requestId, approvalId, policyVersion | Vì sao hành động được phép |
-| **Delta** | before/after role, scope, status ref | Quyền thay đổi thế nào |
-| **Result** | requested, accepted, applied, denied, unknown | Phân biệt intent với outcome |
-| **Correlation** | correlationId, traceId, sourceEventId | Nối chuỗi JML qua hệ thống |
-| **Evidence** | sourceVersion, collectionHashRef, confidence | Chứng minh xuất xứ và hạn chế |
+| **Event identity** | eventId, eventType, schemaVersion, sourceSystem | Distinguish events and sources |
+| **Actor** | actorIdentityRef, actorType, delegatedActorRef | Attribute acting person/workload |
+| **Beneficiary** | subjectIdentityRef, employmentRelationRef | Who is impacted by the access change |
+| **Target** | tenantId, resourceId, targetAccountId | Scope of modified access |
+| **Time** | eventTime, receivedAt, effectiveAt | Establish ordering and latency |
+| **Authority** | requestId, approvalId, policyVersion | Why action was permitted |
+| **Delta** | before/after role, scope, status ref | How access changed |
+| **Result** | requested, accepted, applied, denied, unknown | Separate intent from outcome |
+| **Correlation** | correlationId, traceId, sourceEventId | Link JML chains across systems |
+| **Evidence** | sourceVersion, collectionHashRef, confidence | Prove provenance and limitations |
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -770,11 +770,11 @@ Ví dụ:
 }
 ~~~
 
-Ví dụ là **schema tự thiết kế**, không phải định dạng chuẩn SCIM/OIDC. Trường **DENY_VERIFIED_IN_TEST_SCOPE** giới hạn kết luận vào API được kiểm; không chứng minh tất cả ứng dụng đã Deny.
+The example is a **custom-designed schema**, not a SCIM/OIDC standard format. **DENY_VERIFIED_IN_TEST_SCOPE** limits the conclusion to the tested API; it does not prove all applications Denied access.
 
-## 36. Correlation, lineage và nguồn gốc bằng chứng
+## 36. Correlation, Lineage, and Evidence Provenance
 
-Trong IAM phân tán, một sự kiện HRIS có thể đi qua IGA, IdP, SCIM connector và ứng dụng đích. Scope kiểm toán phải nối được chuỗi:
+In distributed IAM, an HRIS event may pass through IGA, IdP, SCIM connectors, and target applications. Audit scope must link the chain:
 
 ~~~mermaid
 flowchart LR
@@ -790,97 +790,97 @@ flowchart LR
     T --> E
     R --> E
     E --> V["Independent auditor / control owner"]
-    V --> F["Finding, remediation và follow-up"]
+    V --> F["Finding, remediation, and follow-up"]
 ~~~
 
-Các tham chiếu hữu ích:
+Useful references:
 
-- **sourceEventId**: event ban đầu, có version.
-- **requestId/approvalId**: căn cứ quyết định.
-- **grantId/targetAccountId**: quyền thực tế bị tác động.
-- **correlationId/traceId**: nhóm workflow.
-- **operationId**: job async, để phân biệt HTTP 202 Accepted với hoàn tất.
-- **evidenceRef/hash/collectedAt**: xuất xứ của bản ghi kiểm toán.
+- **sourceEventId**: originating event, versioned.
+- **requestId/approvalId**: decision basis.
+- **grantId/targetAccountId**: actual permission affected.
+- **correlationId/traceId**: workflow grouping.
+- **operationId**: async job, separating HTTP 202 Accepted from completion.
+- **evidenceRef/hash/collectedAt**: provenance of the audit record.
 
-**Header correlationId do client cung cấp không phải bằng chứng authorization**. Connector phải liên kết với actor/identity đã xác minh và state từ nguồn có thẩm quyền.
+**A client-provided correlationId header is not authorization evidence.** Connectors must bind to verified actors/identities and states from authoritative sources.
 
-Không nối các event chỉ bằng username hoặc khoảng thời gian gần nhau nếu có nguy cơ nhầm người. **UNKNOWN_CORRELATION** là trạng thái hợp lệ khi không có khóa liên kết đủ tin cậy.
+Do not link events solely by username or proximity in time if there is a risk of confusing people. **UNKNOWN_CORRELATION** is a valid status when reliable link keys are absent.
 
-## 37. Evidence integrity, provenance và chain of custody
+## 37. Evidence Integrity, Provenance, and Chain of Custody
 
-Phạm vi kiểm toán có thể đầy đủ về mặt danh sách, nhưng kết luận vẫn yếu nếu log có thể bị sửa/xóa bởi chính người có quyền bị kiểm tra.
+An audit scope can be complete as a list, yet conclusions remain weak if logs can be modified/deleted by the very privileged operators under review.
 
-Kiểm soát phù hợp gồm:
+Appropriate controls include:
 
-1. **Source identity và authenticated collection**, không tin dump do người bị kiểm toán tự sửa mà không xác minh.
-2. **Collection timestamp và source version**, bảo toàn snapshot gốc.
-3. **Append-only/retention-protected storage** khi được hỗ trợ.
-4. **Hash/checksum, digital signatures hoặc signed checkpoints** theo mức cần thiết.
-5. **Separation of duties** giữa privileged operator, log administrator và reviewer.
-6. **Tamper evidence/gap detection**, giám sát ingestion và clock skew.
-7. **Viewer access control và audit** đối với chính kho bằng chứng.
-8. **Documented chain of custody** khi evidence phục vụ điều tra đặc biệt.
+1. **Source identity and authenticated collection**, not trusting dumps altered by the audited party without verification.
+2. **Collection timestamp and source version**, preserving original snapshots.
+3. **Append-only/retention-protected storage** where supported.
+4. **Hashes/checksums, digital signatures, or signed checkpoints** as required.
+5. **Separation of duties** among privileged operators, log administrators, and reviewers.
+6. **Tamper evidence/gap detection**, monitoring ingestion and clock skew.
+7. **Viewer access control and auditing** of the evidence store itself.
+8. **Documented chain of custody** when evidence supports special investigations.
 
-**Hash một file không tự chứng minh nội dung ở nguồn đã đầy đủ hoặc đúng**. Nếu người vận hành chỉ xuất 10 trong 100 account rồi ký hash, kiểm tra hash chỉ chứng minh 10 account đó không đổi sau xuất. Vì vậy cần **population completeness và source provenance**, không chỉ integrity checksum.
+**Hashing a file does not prove its source contents were complete or accurate.** If an operator exports only 10 of 100 accounts and signs the hash, hash verification only proves those 10 accounts did not change after export. Hence **population completeness and source provenance** are needed alongside integrity checksums.
 
-## 38. Quyền riêng tư, bảo mật dữ liệu và retention
+## 38. Privacy, Data Security, and Retention
 
-Audit identity có thể chứa **employment history, sign-in metadata, device IDs, IP, resource names, access decisions và log hành động**. Thu thập phải có **mục đích, người được phép truy cập và giới hạn cần thiết**.
+Identity audits may contain **employment history, sign-in metadata, device IDs, IPs, resource names, access decisions, and action logs**. Collection must have a **purpose, authorized viewers, and necessary bounds**.
 
-| Loại dữ liệu | Có thể cần | Cần tránh |
+| Data Type | May Be Needed | Should Be Avoided |
 | --- | --- | --- |
-| **HR status** | employmentRelationId, start/end, organization | Full hồ sơ cá nhân không liên quan |
-| **Identity mapping** | Stable IDs, issuer/tenant, link provenance | Số giấy tờ cá nhân khi không cần |
-| **Access rights** | Role, permission, scope, approval | Dữ liệu nghiệp vụ trong hồ sơ người dùng |
-| **Token** | Token reference, issuedAt/exp, scope, outcome | Raw access/refresh tokens |
-| **Credential** | Secret/certificate metadata, owner, rotation | Password, private key, OTP seed |
-| **PAM sessions** | Session ID, action category, recordingRef | Phát tán recording chứa secret |
-| **Audit logs** | Actor, action, resource, result, correlation | Toàn bộ request body có PII nếu không cần |
+| **HR status** | employmentRelationId, start/end, organization | Full unrelated personal HR files |
+| **Identity mapping** | Stable IDs, issuer/tenant, link provenance | Personal ID numbers when unnecessary |
+| **Access rights** | Roles, permissions, scope, approvals | Business data inside user records |
+| **Tokens** | Token references, issuedAt/exp, scope, outcome | Raw access/refresh tokens |
+| **Credentials** | Secret/certificate metadata, owner, rotation | Passwords, private keys, OTP seeds |
+| **PAM sessions** | Session ID, action category, recordingRef | Broadcasting recordings containing secrets |
+| **Audit logs** | Actor, action, resource, result, correlation | Full request bodies containing PII if unnecessary |
 
-**Retention không có một con số chung cho mọi tổ chức**. Phải dựa trên quy định áp dụng, hợp đồng, mục tiêu kiểm toán, data classification và chính sách nội bộ; có thể có **legal hold** do người có thẩm quyền xác lập. Không mặc định “lưu vĩnh viễn là an toàn”.
+**Retention has no single number for every organization.** It must follow applicable regulations, contracts, audit objectives, data classification, and internal policies; **legal hold** may be established by an authorized party. Do not assume "retain forever is safe".
 
-**RBAC/ABAC cũng áp dụng cho người xem audit**. Auditor có quyền xem bằng chứng theo scope không mặc nhiên có quyền đọc mọi thông tin nhạy cảm của toàn bộ tenant.
+**RBAC/ABAC also applies to audit viewers.** An auditor authorized to view scoped evidence does not automatically gain access to read sensitive data across all tenants.
 
-## 39. Khi nguồn dữ liệu thiếu, lỗi hoặc đến muộn
+## 39. When Data Sources Are Missing, Failing, or Late
 
-Một nguồn không có log, connector timeout hoặc API chỉ trả một phần dữ liệu là **hạn chế bằng chứng**. Không thể dùng sự vắng mặt của dữ liệu để khẳng định không có quyền hoặc không có sự kiện.
+A source lacking logs, connector timeouts, or an API returning partial data constitutes an **evidence limitation**. Absence of data cannot be used to assert absence of access or events.
 
-| Tình huống | Phân loại hợp lý | Cách xử lý |
+| Situation | Reasonable Classification | Handling |
 | --- | --- | --- |
-| Collector không nhận log trong hai giờ | **EVIDENCE_GAP** | Xem buffer/target audit, đo lag và bảo toàn gap |
-| SaaS export chỉ trả ACTIVE accounts | **POPULATION_INCOMPLETE** | Bổ sung disabled/deleted accounts liên quan kỳ audit |
-| SCIM connector timeout | **TARGET_STATE_UNKNOWN** | Readback trước khi retry/kết luận |
-| HRIS event tới muộn | **LATE_SOURCE_EVENT** | Giữ effectiveAt và receivedAt, tính SLA lại chính xác |
-| User có hai account nhưng mapping mơ hồ | **IDENTITY_LINK_UNVERIFIED** | Điều tra, không gộp nhầm quyền |
-| Token issuer revoke nhưng API vẫn ALLOW | **ENFORCEMENT_FAILURE** | Điều tra cached JWT/grant và PEP |
-| PAM recording thiếu đoạn | **SESSION_EVIDENCE_PARTIAL** | Kiểm target actions/log độc lập |
-| Audit row thiếu approver | **AUTHORITY_UNVERIFIED** | Kiểm workflow nguồn trước khi kết luận |
+| Collector missed logs for two hours | **EVIDENCE_GAP** | Check buffers/target audits, measure lag, preserve gap |
+| SaaS export returns only ACTIVE accounts | **POPULATION_INCOMPLETE** | Include relevant disabled/deleted accounts for period |
+| SCIM connector timeout | **TARGET_STATE_UNKNOWN** | Readback before retry/conclusion |
+| HRIS event arrives late | **LATE_SOURCE_EVENT** | Preserve effectiveAt and receivedAt, recalculate SLA accurately |
+| User has two accounts with ambiguous mapping | **IDENTITY_LINK_UNVERIFIED** | Investigate, do not mis-merge permissions |
+| Token issuer revoked but API still ALLOWs | **ENFORCEMENT_FAILURE** | Investigate cached JWT/grant and PEP |
+| PAM recording missing segment | **SESSION_EVIDENCE_PARTIAL** | Check independent target actions/logs |
+| Audit row missing approver | **AUTHORITY_UNVERIFIED** | Inspect source workflow before concluding |
 
-Các trạng thái như **PASS, FAIL, NOT_APPLICABLE, INDETERMINATE, UNKNOWN và NOT_TESTED** cần được định nghĩa rõ. **NOT_APPLICABLE** là kiểm soát thực sự không liên quan theo criteria; **NOT_TESTED/UNKNOWN** là thiếu kiểm tra hoặc bằng chứng, không tương đương PASS.
+Statuses such as **PASS, FAIL, NOT_APPLICABLE, INDETERMINATE, UNKNOWN, and NOT_TESTED** need clear definitions. **NOT_APPLICABLE** means the control truly does not apply per criteria; **NOT_TESTED/UNKNOWN** indicates lack of testing or evidence, not equivalent to PASS.
 
-## 40. Quy trình thực hiện kiểm toán IAM trong phạm vi đã duyệt
+## 40. Process for Executing an IAM Audit Within Approved Scope
 
-Một kế hoạch thực thi có thể theo các bước:
+An execution plan may follow these steps:
 
-1. **Scope approval:** chốt objective, criteria, population, tenant, thời gian, exclusions, risk và owner.
-2. **Source mapping:** ghi nguồn có thẩm quyền cho relation, role, account, credential, session, action.
-3. **Read-only evidence collection:** thu thập có phân quyền, lưu snapshot/source metadata.
-4. **Population reconciliation:** đối chiếu IdP/IGA với target apps, cloud, local accounts và NHI.
-5. **Risk stratification:** ưu tiên privileged, Leaver, SoD, orphaned, cross-tenant và token rủi ro.
-6. **Control design test:** kiểm tra policy/workflow có định nghĩa đúng control không.
-7. **Operating effectiveness test:** kiểm chứng các sự kiện và quyền được áp dụng đúng trong kỳ.
-8. **Target effective-access validation:** thực hiện negative tests trên tài nguyên test được phép.
-9. **Evidence challenge:** đối chiếu log, event/version/time, giải thích dữ liệu mâu thuẫn.
-10. **Findings:** nêu tiêu chí, hiện trạng, tác động, nguyên nhân, bằng chứng và giới hạn.
-11. **Remediation plan:** giao owner, mức ưu tiên, thay đổi dự kiến và verification.
-12. **Report/sign-off:** công bố phạm vi thật đã kiểm, những phần không thể kết luận và kết quả.
-13. **Follow-up:** kiểm tra remediation/rights sau khi thay đổi; không đóng chỉ vì ticket hoàn tất.
+1. **Scope approval:** lock objective, criteria, population, tenant, timeframe, exclusions, risk, and owner.
+2. **Source mapping:** record authoritative sources for relations, roles, accounts, credentials, sessions, actions.
+3. **Read-only evidence collection:** collect with least privilege, storing snapshots/source metadata.
+4. **Population reconciliation:** reconcile IdP/IGA against target apps, cloud, local accounts, and NHIs.
+5. **Risk stratification:** prioritize privileged, Leaver, SoD, orphaned, cross-tenant, and risky tokens.
+6. **Control design test:** check whether policies/workflows define the control properly.
+7. **Operating effectiveness test:** verify events and permissions operated properly during the period.
+8. **Target effective-access validation:** perform negative tests on authorized test resources.
+9. **Evidence challenge:** reconcile logs, events/versions/times, and explain conflicting data.
+10. **Findings:** state criteria, condition, impact, cause, evidence, and limitations.
+11. **Remediation plan:** assign owner, priority, expected change, and verification.
+12. **Report/sign-off:** publish true scope checked, inconclusive parts, and outcomes.
+13. **Follow-up:** verify remediation/rights after changes; do not close solely because tickets completed.
 
-Mỗi bước có thể được automation hỗ trợ nhưng **người phụ trách kiểm toán và control owner** phải chịu trách nhiệm về tính phù hợp của phương pháp và kết luận.
+Each step may be supported by automation, yet **audit leads and control owners** remain accountable for methodology appropriateness and conclusions.
 
-## 41. Mã giả xác định population và ghi nhận coverage
+## 41. Pseudocode for Building Audit Population and Recording Coverage
 
-Mã giả này minh họa cách thiết kế, không phải API thực thi trực tiếp:
+This pseudocode illustrates design, not a directly executable API:
 
 ~~~text
 buildAuditPopulation(scope, authoritativeSources, targetSources):
@@ -926,9 +926,9 @@ buildAuditPopulation(scope, authoritativeSources, targetSources):
     return correlated
 ~~~
 
-Điểm quan trọng: **không lọc những item đã phát hiện vấn đề ra khỏi mẫu số**. Ví dụ principal không có owner là một đối tượng review cần xử lý, không phải “invalid record” có thể bỏ qua.
+Key point: **do not filter items with detected problems out of the denominator.** For instance, an unowned principal is a review subject needing handling, not an "invalid record" to discard.
 
-## 42. Mã giả đánh giá một control assertion
+## 42. Pseudocode for Evaluating a Control Assertion
 
 ~~~text
 evaluateLeaverRevocation(case, scope):
@@ -969,28 +969,28 @@ evaluateLeaverRevocation(case, scope):
     return summarizeByControlAndCoverage(findings)
 ~~~
 
-**Phải tránh dùng tài khoản người đã Leaver để thực hiện thử nghiệm trái phép**. Negative tests cần được thiết kế với **test principal, test resource, cơ chế mô phỏng quyền hoặc cách kiểm tra được ủy quyền**. Không giả mạo token thật hoặc truy cập production không có phê duyệt.
+**Avoid using a Leaver's real account for unauthorized testing.** Negative tests must be designed using **test principals, test resources, permission simulation, or authorized checks**. Do not replay real tokens or access production without approval.
 
-**Kết luận “VERIFIED” chỉ phù hợp phạm vi quyền đã đọc và kiểm thử**. Nếu API không hỗ trợ readback session/JWT, cần ghi limitation thay vì tự suy chắc chắn mọi request sẽ Deny.
+**A "VERIFIED" conclusion applies only to the read and tested access scope.** If an API does not support session/JWT readback, record the limitation instead of assuming all requests will Deny.
 
-## 43. Từ audit finding tới remediation và xác minh
+## 43. From Audit Finding to Remediation and Verification
 
-Một phát hiện tốt cần liên kết:
+A solid finding should link:
 
-| Thành phần | Nội dung |
+| Element | Content |
 | --- | --- |
-| **Criterion** | Quy tắc hoặc nghĩa vụ kiểm soát đã được xác định trước |
-| **Condition** | Hiện trạng quan sát và nguồn dữ liệu |
-| **Cause** | Nguyên nhân đã được xác minh hoặc giả thuyết cần điều tra |
-| **Risk/impact** | Có thể dẫn đến gian lận, lộ dữ liệu, truy cập tồn dư thế nào |
-| **Population/scope** | Bao nhiêu item, tenant, app, time window bị ảnh hưởng |
-| **Evidence** | Event IDs, snapshot/source version, readback/operation refs |
-| **Limitation** | Dữ liệu chưa có, quyền chưa kiểm, độ tin cậy |
-| **Action** | Thu hẹp quyền, sửa mapping, rotate/revoke, bổ sung log |
-| **Owner/due date** | Người chịu trách nhiệm và hạn xử lý |
-| **Verification** | Expected target state và cách chứng minh |
+| **Criterion** | Predefined control rule or obligation |
+| **Condition** | Observed state and data sources |
+| **Cause** | Verified root cause or hypothesis under investigation |
+| **Risk/impact** | How it could lead to fraud, data exposure, residual access |
+| **Population/scope** | How many items, tenants, apps, time window affected |
+| **Evidence** | Event IDs, snapshot/source versions, readback/operation refs |
+| **Limitation** | Missing data, unchecked permissions, confidence level |
+| **Action** | Narrow permissions, fix mapping, rotate/revoke, add logging |
+| **Owner/due date** | Accountable person and deadline |
+| **Verification** | Expected target state and proof method |
 
-Ví dụ:
+Example:
 
 ~~~text
 Finding: F-IAM-2026-021
@@ -1005,133 +1005,133 @@ Status: REMEDIATION_PENDING
 Close only when: target rights and relevant effective access verified
 ~~~
 
-Nếu nguyên nhân mới chỉ là giả thuyết, phải ghi **CAUSE_UNCONFIRMED**, không khẳng định một connector lỗi trước khi kiểm chứng. **Risk owner** có thể chấp nhận một ngoại lệ được phép với điều kiện rõ, nhưng không làm biến mất lịch sử finding.
+If the cause is only a hypothesis, record **CAUSE_UNCONFIRMED** rather than asserting a connector bug before verification. A **risk owner** may approve an authorized exception under clear conditions, but that does not erase the finding's history.
 
-## 44. KPI và thước đo chất lượng audit scope
+## 44. KPIs and Measures of Audit Scope Quality
 
-| KPI | Ý nghĩa | Cảnh báo diễn giải |
+| KPI | Meaning | Interpretation Warning |
 | --- | --- | --- |
-| **Source inventory coverage** | Tỷ lệ target systems có dữ liệu trong scope | Thiếu CMDB khiến mẫu số sai |
-| **Account correlation coverage** | Tỷ lệ target accounts ánh xạ được identity/owner | Không tự gộp mapping thiếu chắc chắn |
-| **Population completeness gaps** | Số nhóm đối tượng chưa có đủ bằng chứng | Không tính UNKNOWN là PASS |
-| **Control test coverage** | Control assertions được kiểm theo scope | 100% checklist không chứng minh effectiveness |
-| **Privileged/Leaver coverage** | Các nhóm high risk đã kiểm bao nhiêu | Cần xét quyền gián tiếp/NHI |
-| **Access review decision quality** | Decision có lý do và reviewer authority | Bulk KEEP có thể là rubber-stamping |
-| **Time to verified revocation** | Từ cutoff tới effective Deny được chứng minh | Không chỉ đo lúc gửi SCIM PATCH |
-| **Unverified-remediation ratio** | Thay đổi chưa đọc lại được target | UNKNOWN là finding/limitation |
-| **Residual-access findings** | Trường hợp quyền trái expected vẫn còn | Phân loại assigned vs effective |
-| **SoD exception coverage** | Ngoại lệ có approval/control/expiry và audit | Ngoại lệ không đồng nghĩa rủi ro bằng 0 |
-| **Log integrity/gap rate** | Phần event thiếu hoặc bị trễ/chỉnh sửa nghi vấn | Không suy im lặng là an toàn |
-| **Repeat-finding rate** | Kiểm soát tiếp tục lỗi sau remediation | Cần sửa nguyên nhân hệ thống |
+| **Source inventory coverage** | Share of target systems with in-scope data | Incomplete CMDB skews denominator |
+| **Account correlation coverage** | Share of target accounts mapped to identity/owner | Do not force-merge uncertain mappings |
+| **Population completeness gaps** | Number of subject groups lacking sufficient evidence | Do not count UNKNOWN as PASS |
+| **Control test coverage** | Control assertions tested per scope | 100% checklist does not prove effectiveness |
+| **Privileged/Leaver coverage** | How much of high-risk groups were inspected | Consider indirect access/NHI |
+| **Access review decision quality** | Decisions with justification and reviewer authority | Bulk KEEP may indicate rubber-stamping |
+| **Time to verified revocation** | From cutoff to proven effective Deny | Do not measure only SCIM PATCH dispatch |
+| **Unverified-remediation ratio** | Changes without target readback | UNKNOWN is a finding/limitation |
+| **Residual-access findings** | Cases where non-expected access remains | Classify assigned vs. effective |
+| **SoD exception coverage** | Exceptions with approval/controls/expiry and audit | Exception does not mean zero risk |
+| **Log integrity/gap rate** | Share of missing, delayed, or suspect-tampered events | Do not equate silence with safety |
+| **Repeat-finding rate** | Controls continuing to fail post-remediation | Must fix systemic causes |
 
-### Ví dụ công thức
+### Example Formulas
 
 ~~~text
 Observed system coverage =
-    số target systems trong scope có evidence hợp lệ
-    / tổng target systems được xác định trong approved scope
+    number of in-scope target systems with valid evidence
+    / total target systems identified in approved scope
 
 Verified revocation rate =
-    số remediation revoke có target readback và effective checks đạt
-    / tổng remediation revoke cần kiểm chứng trong scope
+    number of revoke remediations with passing target readback and effective checks
+    / total revoke remediations requiring verification in scope
 
 Unverified account-link ratio =
-    số target accounts còn UNKNOWN identity/owner correlation
-    / tổng target accounts đã thu thập và thuộc scope
+    number of target accounts with UNKNOWN identity/owner correlation
+    / total collected in-scope target accounts
 ~~~
 
-Phải công bố **định nghĩa mẫu số, kỳ dữ liệu, source coverage và điều kiện PASS**. Một dashboard có tỷ lệ cao không tự chứng minh không còn rủi ro, nhất là nếu ứng dụng khó quan sát đã bị loại khỏi denominator.
+Publish **denominator definitions, data period, source coverage, and PASS conditions**. A high dashboard percentage does not prove zero remaining risk, especially if hard-to-observe apps were excluded from the denominator.
 
-## 45. Các anti-pattern khi xác định Audit scope
+## 45. Anti-Patterns When Defining Audit Scope
 
-| Anti-pattern | Rủi ro | Cách cải thiện |
+| Anti-Pattern | Risk | Improvement |
 | --- | --- | --- |
-| “Audit toàn IAM” nhưng chỉ export IdP users | Bỏ sót local account/NHI/PAT | Inventory đa nguồn, scope matrix |
-| Chỉ kiểm ACTIVE accounts | Bỏ disabled/Leaver cần kiểm | Include lifecycle states và effective window |
-| Chỉ xem approvals | Không thấy quyền target khác decision | Readback + resource enforcement |
-| Chỉ xem role trực tiếp | Bỏ hierarchy, trust, direct ACL | Permission path analysis |
-| Coi no-usage là no-access | Bỏ quyền chưa dùng/telemetry gaps | Phân biệt assigned/effective/used |
-| Mọi quyền được duyệt đều được xem là hợp lệ | Overprivilege hoặc SoD có thể tồn tại | Risk/least privilege independent tests |
-| Kết luận đạt khi SCIM success | Token/session/local ACL vẫn hoạt động | Reconciliation và negative tests |
-| Không xác định timezone/cutoff | Sai SLA Leaver/Mover | EffectiveAt và source/received timestamps |
-| Chọn mẫu chỉ từ báo cáo sẵn | Population bias | Source reconciliation và sampling documented |
-| Chỉ audit người, bỏ workload | M2M admin không owner | NHI/workload/device inventory |
-| Cho người bị kiểm soát tự xuất, tự sửa log | Evidence không độc lập | Source-authenticated collection/SoD |
-| Exclude nguồn thiếu dữ liệu không báo | Kết luận assurance quá rộng | Report limitation và risk owner |
-| Thu hết raw tokens để “đủ bằng chứng” | Tạo credential leakage | Metadata, tokenRef, privacy controls |
-| Đóng finding khi ticket CLOSED | Quyền còn hoạt động | Verified target state và action Deny |
-| Dùng một policy version hiện tại cho sự kiện cũ | Kết luận sai theo thời điểm | Retain historical policy/version |
-| Không kiểm tra quyền reviewer | Self-approval/rubber stamp | Authority và SoD checks |
+| "Full IAM audit" but only exporting IdP users | Misses local accounts/NHI/PAT | Multi-source inventory, scope matrix |
+| Checking only ACTIVE accounts | Misses disabled/Leavers needing checks | Include lifecycle states and effective windows |
+| Reviewing approvals only | Misses target access differing from decisions | Readback + resource enforcement |
+| Inspecting direct roles only | Misses hierarchies, trust, direct ACLs | Permission path analysis |
+| Treating no-usage as no-access | Misses unused rights/telemetry gaps | Separate assigned/effective/used |
+| Treating all approved access as valid | Overprivilege or SoD may exist | Independent risk/least-privilege tests |
+| Concluding passed upon SCIM success | Tokens/sessions/local ACLs still work | Reconciliation and negative tests |
+| Undefined timezone/cutoff | Wrong Leaver/Mover SLAs | EffectiveAt and source/received timestamps |
+| Sampling only from pre-built reports | Population bias | Source reconciliation and documented sampling |
+| Auditing humans only, omitting workloads | Ownerless M2M admins | NHI/workload/device inventory |
+| Letting audited parties export/edit their own logs | Non-independent evidence | Source-authenticated collection/SoD |
+| Silently excluding sources lacking data | Overly broad assurance claims | Report limitations and risk owners |
+| Collecting raw tokens for "full evidence" | Creates credential leakage | Metadata, tokenRef, privacy controls |
+| Closing findings when ticket CLOSED | Access remains active | Verified target state and Deny action |
+| Using current policy version for old events | Wrong historical conclusions | Retain historical policies/versions |
+| Not verifying reviewer authority | Self-approval/rubber stamping | Authority and SoD checks |
 
-**Audit scope là một cam kết về ranh giới của kết luận.** Giấu những giới hạn dữ liệu hoặc thay đổi phạm vi sau khi thấy kết quả sẽ làm giảm giá trị của báo cáo, kể cả khi công cụ báo không có lỗi.
+**Audit scope is a commitment regarding conclusion boundaries.** Hiding data limitations or changing scope after seeing outcomes undermines report value, even if tools report zero errors.
 
-## 46. Bộ kiểm thử Audit scope trong IAM
+## 46. IAM Audit Scope Test Suite
 
-| Test | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected Outcome |
 | --- | --- | --- |
-| T01 | Scope nói toàn bộ IAM nhưng không có local DB accounts | Báo population gap, không PASS toàn bộ |
-| T02 | Employee có hai tài khoản IdP và admin | Cả hai được map đúng person/relation |
-| T03 | Service principal không có HR owner | Vẫn nằm trong NHI scope và có finding |
-| T04 | Audit export chỉ ACTIVE accounts | Phát hiện thiếu disabled/Leaver |
-| T05 | Leaver trước cuối kỳ, revoke xảy ra sau kỳ | Follow-up window kiểm tra SLA |
-| T06 | HR eventTime và receivedAt lệch nhau | Tính cutoff theo source effectiveAt |
-| T07 | User Mover Atlas → Nova còn direct ACL Atlas | Finding residual assigned access |
-| T08 | JWT cũ vẫn gọi API sau Leaver | Finding residual effective access |
-| T09 | SCIM deactivate success nhưng PAT còn ALLOW | Không kết luận deprovision hoàn tất |
-| T10 | Reviewer tự duyệt role admin của mình | SoD violation/exception check |
-| T11 | Một token sai audience nhưng exp còn hạn | API verifier Deny |
-| T12 | IdP role thấp, nested group cấp admin | Scope nhận diện effective permission path |
-| T13 | ABAC policy Deny ở UI nhưng batch API vẫn Permit | Integration test phát hiện PEP gap |
-| T14 | NHI có cloud role hẹp nhưng trust wildcard | Finding về trust overbreadth |
-| T15 | Break-glass qua local admin ngoài PAM | Scope ghi đường bypass và evidence bổ sung |
-| T16 | PAM video đủ nhưng không có API action logs | Không tự khẳng định coverage tất cả action |
-| T17 | Device LOST, chứng chỉ còn được VPN chấp nhận | Finding trust/revocation |
-| T18 | Guest contract hết hạn nhưng account active | Review sponsor/endAt và access |
-| T19 | Reviewer Leaver nhưng approval callback tới muộn | Invalid authority hoặc revalidation |
-| T20 | Target connector timeout khi revoke | Status UNKNOWN, retry có readback |
-| T21 | Một người có employment org-a và org-b | Không xóa nhầm quyền còn hợp lệ org-b |
-| T22 | Event từ tenant khác có cùng username | Không gộp sai identity |
-| T23 | Evidence snapshot không có extractedAt | Đánh dấu freshness/traceability gap |
-| T24 | Chọn mẫu ngẫu nhiên từ inventory thiếu hệ thống | Không tuyên bố population-complete |
-| T25 | Một control chỉ có design doc nhưng không có operating logs | Không đánh PASS effectiveness |
-| T26 | Collector outage 2 giờ | Ghi evidence gap, đối soát source buffer |
-| T27 | Auditor có quyền sửa log nguồn | Kiểm tra integrity/SoD và independence |
-| T28 | Key rotation đã xong nhưng role OrgAdmin còn | Finding least privilege vẫn tồn tại |
-| T29 | Campaign 100% KEEP nhưng nhiều quyền thừa | Review quality không đạt theo evidence |
-| T30 | REVOKE ticket closed nhưng target vẫn gán role | Không VERIFIED_CLOSED |
-| T31 | Leaver có old approval regrant sau revoke | Finding event ordering/state version |
-| T32 | Account có tên khác giữa app và IdP | Correlation theo stable ID, source/tenant |
-| T33 | Policy version đổi sau snapshot | Revalidate kết luận/giữ historical version |
-| T34 | Device registered nhưng MDM NONCOMPLIANT | Conditional access scope đánh giá riêng |
-| T35 | Nguồn thiếu session revocation visibility | Report limitation, không suy complete |
-| T36 | Raw refresh token xuất hiện trong evidence | Redaction/security incident theo playbook |
-| T37 | Audit chỉ kiểm demo/test tenant nhưng báo production | Phát hiện scope mismatch |
-| T38 | Hệ thống mới bổ sung giữa kỳ | Scope change với lý do/time và owner |
+| T01 | Scope claims full IAM yet lacks local DB accounts | Report population gap, do not PASS overall |
+| T02 | Employee has two accounts: IdP and admin | Both mapped accurately to person/relation |
+| T03 | Service principal has no HR owner | Remains in NHI scope with finding |
+| T04 | Audit export pulls only ACTIVE accounts | Detect missing disabled/Leavers |
+| T05 | Leaver prior to period end, revoke occurs after period | Follow-up window checks SLA |
+| T06 | HR eventTime and receivedAt differ | Compute cutoff per source effectiveAt |
+| T07 | Mover Atlas → Nova retains Atlas direct ACL | Finding: residual assigned access |
+| T08 | Old JWT still calls API after Leaver | Finding: residual effective access |
+| T09 | SCIM deactivate succeeds yet PAT still ALLOWs | Do not conclude deprovisioning complete |
+| T10 | Reviewer self-approves own admin role | SoD violation/exception check |
+| T11 | Token has wrong audience yet unexpired exp | API verifier Denies |
+| T12 | Low IdP role, nested group grants admin | Scope identifies effective permission path |
+| T13 | ABAC policy Denies in UI yet batch API Permits | Integration test catches PEP gap |
+| T14 | NHI has narrow cloud role yet wildcard trust | Finding on trust overbreadth |
+| T15 | Break-glass via local admin outside PAM | Scope records bypass path and extra evidence |
+| T16 | PAM video complete yet lacks API action logs | Do not claim coverage of all actions |
+| T17 | Device LOST, cert still accepted by VPN | Finding on trust/revocation |
+| T18 | Guest contract expired yet account active | Review sponsor/endAt and access |
+| T19 | Reviewer Leaver yet late approval callback arrives | Invalid authority or revalidation |
+| T20 | Target connector times out on revoke | Status UNKNOWN, retry with readback |
+| T21 | Person holds org-a and org-b employment | Do not wrongly delete valid org-b rights |
+| T22 | Event from another tenant shares username | Do not mis-merge identities |
+| T23 | Evidence snapshot lacks extractedAt | Flag freshness/traceability gap |
+| T24 | Random sample drawn from inventory missing systems | Do not declare population-complete |
+| T25 | Control has design doc only, no operating logs | Do not mark effectiveness PASS |
+| T26 | Collector outage of 2 hours | Record evidence gap, reconcile source buffers |
+| T27 | Auditor has permission to modify source logs | Check integrity/SoD and independence |
+| T28 | Key rotation completed yet OrgAdmin role remains | Least-privilege finding persists |
+| T29 | Campaign 100% KEEP despite many excess roles | Review quality fails per evidence |
+| T30 | REVOKE ticket closed yet target still assigns role | Not VERIFIED_CLOSED |
+| T31 | Leaver has old approval regranting post-revoke | Finding on event ordering/state version |
+| T32 | Account name differs between app and IdP | Correlate by stable ID, source/tenant |
+| T33 | Policy version changed after snapshot | Revalidate conclusion/keep historical version |
+| T34 | Device registered yet MDM NONCOMPLIANT | Conditional access scope evaluated separately |
+| T35 | Source lacks session revocation visibility | Report limitation, do not infer complete |
+| T36 | Raw refresh token appears in evidence | Redaction/security incident per playbook |
+| T37 | Audit tested demo/test tenant yet reports production | Detect scope mismatch |
+| T38 | New system added mid-period | Scope change with reason/time and owner |
 
-**Kiểm thử nên dùng môi trường và tài nguyên được ủy quyền**; không sử dụng tài khoản thật đã Leaver hay token lộ lọt để thực hiện truy cập trái phép. Với hành động nguy hiểm, dùng **policy simulation, test principal và endpoint test có kiểm soát**.
+**Testing should use authorized environments and resources**; do not use real Leaver accounts or leaked tokens to perform unauthorized access. For dangerous actions, use **policy simulation, test principals, and controlled endpoint tests**.
 
-## 47. Tình huống thực hành: kiểm toán quyền truy cập hệ thống thanh toán
+## 47. Practical Scenario: Auditing Access to a Payment System
 
-**Bối cảnh:** Tổ chức **org-a** muốn kiểm toán IAM cho hệ thống thanh toán production trong một quý. Dịch vụ có IdP tập trung, provisioning bằng SCIM, OAuth API, cloud IAM và một integration bot cũ. Có tình trạng một số nhân viên chuyển dự án và một nhà thầu hết hợp đồng.
+**Context:** Organization **org-a** wants an IAM audit for its production payment system over one quarter. The service has a centralized IdP, SCIM provisioning, OAuth APIs, cloud IAM, and a legacy integration bot. Several employees transferred projects and one contractor reached contract end.
 
-### 47.1. Xác định objective và scope
+### 47.1. Defining Objective and Scope
 
-Mục tiêu: xác định liệu danh tính có được cấp quyền phù hợp, Mover/Leaver được thu hồi kịp thời, mọi principal đặc quyền có owner/phê duyệt và các quyền tồn dư được phát hiện.
+Objective: determine whether identities are provisioned appropriate access, Movers/Leavers are revoked promptly, all privileged principals have owners/approvals, and residual access is detected.
 
-| Chiều | Quyết định scope |
+| Dimension | Scope Decision |
 | --- | --- |
 | **Tenant** | org-a |
 | **Environment** | production payments |
-| **Population** | Employees, contractors, guests, admin, service accounts, OAuth clients |
+| **Population** | Employees, contractors, guests, admins, service accounts, OAuth clients |
 | **Systems** | HRIS, IGA, IdP, SCIM billing SaaS, payments API, cloud IAM, vault |
 | **Controls** | JML, request/approval, least privilege, SoD, PAM, token revoke |
-| **Period** | Quý được chọn với follow-up cho event cuối kỳ |
-| **Risk priority** | Global admin, payment approver, NHI/PAT và Leaver |
-| **Exclusion** | Non-production sandbox; ghi rõ không dùng kết quả cho sandbox |
+| **Period** | Selected quarter with follow-up for end-of-period events |
+| **Risk priority** | Global admins, payment approvers, NHI/PATs, and Leavers |
+| **Exclusion** | Non-production sandbox; explicitly state results do not apply to sandbox |
 
-### 47.2. Xây population từ nhiều nguồn
+### 47.2. Building Population from Multiple Sources
 
-Giả sử:
+Suppose:
 
 ~~~text
 HRIS relations in scope:             600
@@ -1142,19 +1142,19 @@ Local emergency accounts:             2
 Accounts with unverified linkage:    17
 ~~~
 
-**Các số lượng này có thể chồng lấn**. Không cộng ra “1.881 identities” vì một person có thể có nhiều accounts, và cloud principals là một loại khác.
+**These counts may overlap.** Do not add them up into "1,881 identities" because one person can hold multiple accounts, and cloud principals are a distinct category.
 
-Auditor phải giải thích **17 mapping chưa xác minh**, không loại bỏ để báo cáo 100% matched.
+The auditor must account for the **17 unverified mappings**, rather than dropping them to report 100% matched.
 
-### 47.3. Phát hiện từ Joiner và Mover
+### 47.3. Findings from Joiner and Mover
 
-- Một nhân viên Joiner được cấp role PaymentApprover trước effective startAt: cần kiểm role có thể sử dụng trước ngày hợp lệ hay bị deny bởi policy.
-- Một nhân viên Mover từ team Finance sang Support vẫn giữ **direct SaaS ACL ApprovePayment** dù IdP group đã gỡ: đây là **assigned-access drift**; kiểm tra API để xác định effective exposure.
-- Hai reviewers tự duyệt quyền đặc quyền của chính họ: cần SoD/approval evidence.
+- A Joiner employee received the PaymentApprover role prior to effective startAt: check whether the role is usable before the valid date or denied by policy.
+- A Mover employee shifting from Finance to Support retained a **direct SaaS ACL ApprovePayment** even though the IdP group was removed: this is **assigned-access drift**; test the API to determine effective exposure.
+- Two reviewers self-approved their own privileged access: requires SoD/approval evidence.
 
-### 47.4. Phát hiện từ Leaver và OAuth
+### 47.4. Findings from Leaver and OAuth
 
-Một contractor có contractEndAt 10:00. IGA gửi SCIM deactivate lúc 10:02, IdP disabled lúc 10:03, nhưng API vẫn chấp nhận **PAT cũ** ở một endpoint lúc 10:06.
+A contractor had contractEndAt 10:00. IGA sent SCIM deactivate at 10:02, IdP disabled at 10:03, yet the API still accepted an **old PAT** on one endpoint at 10:06.
 
 ~~~text
 Expected at cutoff: contractor cannot approve payments
@@ -1169,100 +1169,100 @@ Finding: RESIDUAL_EFFECTIVE_ACCESS
 Close condition: PAT revoked and relevant API paths Deny verified
 ~~~
 
-Nếu policy có SLA khác cutoff tức thời, phải **đối chiếu đúng deadline đã được phê duyệt** khi xác định vi phạm. Dù vậy, quyền còn ALLOW là tín hiệu cần xem xét; không được che vì SCIM trả success.
+If policy specifies an SLA different from immediate cutoff, **evaluate against the exact approved deadline** when determining a violation. Even so, still-ALLOWED access is a signal needing review; do not mask it because SCIM returned success.
 
-### 47.5. Non-human account và quyền gián tiếp
+### 47.5. Non-Human Account and Indirect Privileges
 
-Integration bot **svc-ledger-sync** có owner cũ đã Leaver, được cấp **BillingReader** nhưng cũng có quyền đọc secret administrator ở vault. Audit yêu cầu:
+Integration bot **svc-ledger-sync** has a former owner who is a Leaver, holds **BillingReader**, yet also has read permissions on administrator secrets in the vault. The audit requires:
 
-1. Xác minh service còn chạy và cần những action nào.
-2. Chuyển owner sang team hiện hành nếu workload hợp lệ.
-3. Thu hẹp vault/role/trust và rotate credential theo risk.
-4. Kiểm tra mọi SaaS/API keys liên quan và negative tests.
-5. Ghi finding về **indirect privilege escalation** dù tên role là Reader.
+1. Verifying whether the service is still running and which actions it needs.
+2. Transferring ownership to a current team if the workload is valid.
+3. Narrowing vault/role/trust and rotating credentials per risk.
+4. Checking all related SaaS/API keys and running negative tests.
+5. Recording a finding on **indirect privilege escalation** despite the Reader role name.
 
-### 47.6. Báo cáo và giới hạn
+### 47.6. Reporting and Limitations
 
-Kết luận có thể ghi:
+The conclusion may state:
 
-> Trong phạm vi org-a payments production và kỳ đã kiểm, chương trình phát hiện một số sai lệch về quyền Mover, thu hồi token Leaver và non-human identity ownership. Việc xác minh effective access đã thực hiện trên các API được liệt kê. Những phiên hoặc tài khoản đích chưa hỗ trợ readback được ghi là limitation, không được coi là đã kiểm chứng thu hồi.
+> Within the org-a payments production scope and audited period, the program detected several discrepancies in Mover permissions, Leaver token revocation, and non-human identity ownership. Effective access verification was performed on the listed APIs. Sessions or target accounts not yet supporting readback are recorded as limitations and are not considered verified as revoked.
 
-Đây là **kết luận ví dụ**, không phải kết quả kiểm toán thật của một tổ chức.
+This is an **illustrative conclusion**, not an actual audit result of an organization.
 
-## 48. Câu hỏi tự kiểm tra
+## 48. Self-Check Questions
 
-**Câu 1: Nếu audit chỉ kiểm các tài khoản nhân viên trong IdP, có được gọi là audit toàn bộ IAM không?**
+**Question 1: If an audit checks only employee accounts in the IdP, can it be called a full IAM audit?**
 
-**Trả lời:** Không. Cần xét những hệ thống/tài khoản khác như local SaaS, DB, cloud, NHI, PAT, device và guest hoặc công khai rõ chúng nằm ngoài scope.
+**Answer:** No. Other systems/accounts such as local SaaS, DB, cloud, NHI, PATs, devices, and guests must be included or explicitly declared out of scope.
 
-**Câu 2: Scope chỉ định Leaver kỳ tháng 12; revoke xảy ra ngày 1/1 thì có được bỏ qua không?**
+**Question 2: Scope specifies December Leavers; a revocation occurs on Jan 1—can it be ignored?**
 
-**Trả lời:** Không nếu nó là kết quả của sự kiện Leaver trong kỳ và liên quan SLA. Nên có follow-up window và ghi rõ ranh giới.
+**Answer:** No, if it stems from a Leaver event within the period and relates to SLA. Use a follow-up window and clearly document the boundary.
 
-**Câu 3: 100% access review items đã bấm KEEP có chứng minh quyền hợp lệ?**
+**Question 3: Does 100% of access review items clicked KEEP prove access is valid?**
 
-**Trả lời:** Không. Cần kiểm reviewer authority, justification, risk/SoD và effective-access evidence.
+**Answer:** No. Reviewer authority, justification, risk/SoD, and effective-access evidence must be verified.
 
-**Câu 4: Vì sao phải phân biệt expected, assigned, effective và used access?**
+**Question 4: Why distinguish expected, assigned, effective, and used access?**
 
-**Trả lời:** Vì quyền đã duyệt có thể khác quyền được gán; quyền được gán có thể bị policy Deny; log sử dụng không bao phủ toàn bộ khả năng có thể thực hiện.
+**Answer:** Because approved access can differ from assigned access; assigned access can be blocked by a Deny policy; usage logs do not cover all executable capabilities.
 
-**Câu 5: Nếu không có log dùng một API key 90 ngày, có thể kết luận key vô hại?**
+**Question 5: If an API key shows no usage logs for 90 days, can we conclude the key is harmless?**
 
-**Trả lời:** Không. Có thể là job DR ít chạy, telemetry thiếu hoặc credential bị đánh cắp chưa sử dụng; cần owner và scope review.
+**Answer:** No. It could be a rarely run DR job, missing telemetry, or a stolen credential not yet used; owner and scope review are required.
 
-**Câu 6: SCIM đã deactivate account, nhưng token JWT cũ vẫn ALLOW ở API. Audit có được PASS không?**
+**Question 6: SCIM deactivated the account, yet an old JWT still ALLOWs on the API. Can the audit PASS?**
 
-**Trả lời:** Không. Đó là rủi ro effective access tồn dư nếu vượt tiêu chí cutoff; cần kiểm token revocation/PEP và chứng minh Deny.
+**Answer:** No. That is a residual effective access risk if past the cutoff criterion; token revocation/PEP must be checked and Deny proven.
 
-**Câu 7: “Không đọc được local account list” là exclusion hay limitation?**
+**Question 7: Is "cannot read local account list" an exclusion or a limitation?**
 
-**Trả lời:** Nếu hệ thống nằm trong approved scope thì đó là **limitation/gap**. Không đổi thành exclusion chỉ để tránh báo cáo điểm yếu.
+**Answer:** If the system is inside approved scope, it is a **limitation/gap**. Do not reclassify it as an exclusion merely to avoid reporting a weakness.
 
-**Câu 8: Một kiểm thử Deny trên API A có chứng minh quyền đã mất ở API B không?**
+**Question 8: Does a Deny test on API A prove access is gone on API B?**
 
-**Trả lời:** Không. Kết luận chỉ thuộc endpoint/action/resource đã thử; phải ghi coverage và hạn chế.
+**Answer:** No. Conclusions apply only to the tested endpoint/action/resource; document coverage and limitations.
 
-## 49. Checklist chốt Audit scope
+## 49. Audit Scope Finalization Checklist
 
-| Câu hỏi | Bằng chứng/đầu ra cần có |
+| Question | Required Evidence/Output |
 | --- | --- |
-| Đã nêu audit objective và criteria? | Control objectives và policy references |
-| Đã có owner/approver cho phạm vi? | Approved scope version |
-| Đã chọn organization, tenant, environment? | Target inventory và scope filters |
-| Đã nêu resource/action nhạy cảm? | Permission catalog và data classification |
-| Đã định nghĩa time period và cutoff? | UTC/offset, effectiveAt, follow-up window |
-| Đã phân biệt human/NHI/device/guest? | Population taxonomy và counts |
-| Đã đối chiếu IdP với local/cloud/SaaS accounts? | Account correlation và unknown mappings |
-| Đã xác định source authority từng thuộc tính? | HRIS/CMDB/vault/IdP/target source map |
-| Đã kiểm Joiner start và birthright? | Source verification, account/role grant events |
-| Đã kiểm Mover old-role revoke? | Role delta và target rights |
-| Đã kiểm Leaver session/token/PAT? | Source cutoff, revoke và effective Deny |
-| Đã gồm access request/approval workflow? | Requester, approver, approval reason/scope |
-| Đã kiểm least privilege và role inheritance? | Expected vs assigned/effective permissions |
-| Đã gồm ABAC/PBAC/PDP/PEP? | Policy versions, trusted attributes và enforcement |
-| Đã kiểm SoD/static/dynamic và ngoại lệ? | Transaction actor, risk approval, controls |
-| Đã kiểm privileged/PAM/emergency paths? | Session log, JIT lease, direct API route |
-| Đã kiểm OAuth/OIDC token và credential? | Issuer, audience, expiry, grants và revocation |
-| Đã đánh giá SCIM target mapping? | User/Group/direct ACL readback |
-| Đã gồm service principals/workload ownership? | NHI inventory, role/trust/secret lifecycle |
-| Đã xem device registration/posture khi liên quan? | MDM/PKI/device security evidence |
-| Đã xác minh recertification effectiveness? | Reviewer authority, decision, remediation status |
-| Đã nêu sampling method và population denominator? | Full test/sample strategy và selection logic |
-| Đã có coverage matrix? | Control × population × source × test |
-| Đã ghi nguồn, extractedAt, version và confidence? | Evidence contracts và lineage |
-| Có chống sửa/xóa evidence trái quyền? | Integrity controls, retention và SoD |
-| Có giới hạn thu thập dữ liệu nhạy cảm? | Data minimization và access control |
-| Có mô tả missing/partial evidence? | Gaps, UNKNOWN/NOT_TESTED và limitations |
-| Có bảo đảm target readback sau revoke? | Assigned rights và effective Deny trong test scope |
-| Có cách báo findings và remediation owner? | Criterion/condition/risk/action/dueAt |
-| Có KPI và follow-up? | Coverage, revoke latency, repeat findings |
-| Có change control cho scope? | Version, approval, impact of changes |
+| Are audit objectives and criteria stated? | Control objectives and policy references |
+| Is there a scope owner/approver? | Approved scope version |
+| Are organization, tenant, and environment selected? | Target inventory and scope filters |
+| Are sensitive resources/actions listed? | Permission catalog and data classification |
+| Are time period and cutoffs defined? | UTC/offset, effectiveAt, follow-up window |
+| Are human/NHI/device/guest separated? | Population taxonomy and counts |
+| Is IdP reconciled against local/cloud/SaaS accounts? | Account correlation and unknown mappings |
+| Is source authority identified per attribute? | HRIS/CMDB/vault/IdP/target source map |
+| Are Joiner start dates and birthright checked? | Source verification, account/role grant events |
+| Is Mover old-role revocation checked? | Role deltas and target rights |
+| Are Leaver sessions/tokens/PATs checked? | Source cutoff, revocations, and effective Deny |
+| Is access request/approval workflow included? | Requester, approver, approval reason/scope |
+| Are least privilege and role inheritance checked? | Expected vs. assigned/effective permissions |
+| Are ABAC/PBAC/PDP/PEP included? | Policy versions, trusted attributes, and enforcement |
+| Are static/dynamic SoD and exceptions checked? | Transaction actors, risk approvals, controls |
+| Are privileged/PAM/emergency paths checked? | Session logs, JIT leases, direct API routes |
+| Are OAuth/OIDC tokens and credentials checked? | Issuer, audience, expiry, grants, and revocation |
+| Is SCIM target mapping evaluated? | User/Group/direct ACL readback |
+| Are service principals/workload ownership included? | NHI inventory, role/trust/secret lifecycle |
+| Are device registration/posture reviewed when relevant? | MDM/PKI/device security evidence |
+| Is recertification effectiveness verified? | Reviewer authority, decisions, remediation status |
+| Are sampling method and population denominator stated? | Full test/sample strategy and selection logic |
+| Is a coverage matrix present? | Control × population × source × test |
+| Are source, extractedAt, version, and confidence recorded? | Evidence contracts and lineage |
+| Is unauthorized modification/deletion of evidence prevented? | Integrity controls, retention, and SoD |
+| Is collection of sensitive data limited? | Data minimization and access controls |
+| Is missing/partial evidence described? | Gaps, UNKNOWN/NOT_TESTED, and limitations |
+| Is target readback ensured post-revocation? | Assigned rights and effective Deny in test scope |
+| Are findings and remediation owners clearly reported? | Criterion/condition/risk/action/dueAt |
+| Are KPIs and follow-up established? | Coverage, revoke latency, repeat findings |
+| Is there change control for scope? | Versions, approvals, impact of changes |
 
-## 50. Tổng kết
+## 50. Summary
 
-**Audit scope** trong IAM là **ranh giới được xác định trước, có căn cứ và có thể kiểm chứng** về danh tính nào, hệ thống nào, quyền nào, sự kiện nào, khoảng thời gian nào và những kiểm soát nào được đánh giá. Nó không chỉ là danh sách log cần xuất, mà là **bản thiết kế cho kết luận kiểm toán có ý nghĩa**: xác định population, source authority, control criteria, phương pháp lấy mẫu, coverage, integrity và giới hạn bằng chứng.
+**Audit scope** in IAM is a **predefined, justified, and verifiable boundary** specifying which identities, systems, permissions, events, time periods, and controls are evaluated. It is not merely a list of logs to export, but the **blueprint for meaningful audit conclusions**: establishing population, source authority, control criteria, sampling methodology, coverage, integrity, and evidence limitations.
 
-Trong vòng đời **Joiner–Mover–Leaver**, **HRIS/nguồn bảo trợ** cung cấp quan hệ và mốc hiệu lực; **IAM/IGA** quản lý expected rights, request/approval và review; **IdP/SSO/MFA** xác thực; **SCIM** đồng bộ User/Group; **OAuth/OIDC, token và credential** có vòng đời khác; **RBAC/ABAC/PBAC với PDP/PEP** xác định và thực thi quyền tại resource; **non-human/service identities, device, privileged/PAM** có những đường truy cập riêng cần được đưa vào scope phù hợp.
+Across the **Joiner–Mover–Leaver** lifecycle, **HRIS/sponsorship sources** supply relationships and effective milestones; **IAM/IGA** manages expected rights, requests/approvals, and reviews; **IdP/SSO/MFA** handles authentication; **SCIM** syncs Users/Groups; **OAuth/OIDC, tokens, and credentials** have distinct lifecycles; **RBAC/ABAC/PBAC with PDP/PEP** determine and enforce access at resources; **non-human/service identities, devices, and privileged/PAM** carry distinct access paths that must be scoped appropriately.
 
-Một audit đáng tin cậy phải **phân biệt expected, assigned, effective và used access; đối chiếu mọi nguồn thuộc phạm vi; ghi nhận UNKNOWN thay vì tự đoán; bảo vệ evidence và quyền riêng tư; kiểm tra quyền thực sự bị chặn tại hệ thống đích; công bố rõ những phần chưa thể xác minh**. Khi phạm vi được định nghĩa đúng và kiểm chứng minh bạch, tổ chức mới có cơ sở giảm **quyền thừa, SoD conflict, account mồ côi và quyền truy cập tồn dư** mà không nhầm việc “đã chạy báo cáo” với việc “đã kiểm toán có hiệu lực”.
+A reliable audit must **distinguish expected, assigned, effective, and used access; reconcile all in-scope sources; record UNKNOWN instead of guessing; protect evidence and privacy; verify that access is actually blocked at target systems; and transparently disclose unverified areas**. When scope is properly defined and transparently verified, organizations gain a sound basis to reduce **excess privileges, SoD conflicts, orphaned accounts, and residual access** without mistaking "having run a report" for "having audited effectively".

@@ -1,83 +1,83 @@
-# PAP quản lý policy trong kiến trúc Authorization
+# PAP Managing Policies in Authorization Architecture
 
-## 1. PAP là gì?
+## 1. What Is PAP?
 
-**Policy Administration Point (PAP)** là thành phần hoặc chức năng **quản lý vòng đời chính sách cấp quyền (authorization policy)**: soạn thảo, kiểm tra, rà soát, phê duyệt, lưu phiên bản, phát hành và thu hồi hoặc khôi phục phiên bản chính sách. PAP bảo đảm các quy tắc dùng để quyết định quyền truy cập được quản trị có kiểm soát.
+**Policy Administration Point (PAP)** is the component or capability that **manages the authorization policy lifecycle**: authoring, validating, reviewing, approving, versioning, publishing, and revoking or rolling back policy versions. PAP ensures the rules governing access decisions are administered in a controlled manner.
 
-Trong hệ thống quản lý tài liệu SaaS, một quy tắc có thể phát biểu:
+In a SaaS document management system, a rule might state:
 
-> Người có vai trò `editor` được sửa nội dung tài liệu ở trạng thái `draft` khi tài liệu thuộc tenant hiện hành; người có vai trò `viewer` chỉ được xem tài liệu mà chính sách cho phép.
+> Users with the `editor` role may edit document contents in `draft` state when the document belongs to the active tenant; users with the `viewer` role may only view documents permitted by policy.
 
-Khi doanh nghiệp muốn bổ sung quyền xem cho vai trò `reviewer`, câu hỏi của **PAP** là: *Ai được sửa quy tắc? Ai kiểm tra rủi ro? Phiên bản nào đã được phê duyệt, phát hành, đang có hiệu lực? Làm sao quay lại phiên bản cũ nếu phát hiện sai?* Câu hỏi của **PDP** trong lúc người dùng truy cập là: *Yêu cầu cụ thể này được `PERMIT` hay `DENY`?*
+When the business wants to add view permissions for the `reviewer` role, the questions for **PAP** are: *Who may edit rules? Who reviews risks? Which version is approved, published, and currently effective? How do we revert to an older version if an error is found?* The question for **PDP** when a user accesses data is: *Should this specific request receive `PERMIT` or `DENY`?*
 
-Trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, PAP kết nối việc xây policy theo **chủ thể – hành động – tài nguyên – ngữ cảnh** với RBAC, ABAC, quyền đối tượng, ranh giới tenant, thực thi tại server và các hoạt động kiểm toán, kiểm thử lỗ hổng truy cập.
+Within the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, PAP connects building policies around **subject – action – resource – context** with RBAC, ABAC, object permissions, tenant boundaries, server-side enforcement, auditing, and testing access vulnerabilities.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vai trò của PAP so với **PEP**, **PDP** và **PIP**.
-2. Mô tả các bước đưa policy từ bản nháp tới phiên bản có hiệu lực, gồm kiểm thử, phê duyệt và phát hành.
-3. Thiết kế mô hình lưu policy có ID, phạm vi áp dụng, phiên bản, trạng thái, lịch sử thay đổi và người chịu trách nhiệm.
-4. Bảo vệ chức năng quản trị policy khỏi việc tự nâng quyền, phát hành trái phép và thay đổi không được kiểm toán.
-5. Thiết kế cơ chế triển khai, giám sát, rollback và kiểm thử chính sách trong môi trường đa tenant.
+1. Explain PAP's role relative to **PEP**, **PDP**, and **PIP**.
+2. Describe the steps bringing a policy from draft to active version, including testing, approval, and release.
+3. Design a policy storage model with ID, applicability scope, version, status, change history, and accountable owners.
+4. Protect policy administration features from self-privilege escalation, unauthorized publication, and unaudited edits.
+5. Design deployment, monitoring, rollback, and policy testing mechanisms in multi-tenant environments.
 
-## 2. PAP nằm ở đâu giữa PEP, PDP và PIP?
+## 2. Where Does PAP Fit Among PEP, PDP, and PIP?
 
-| Thành phần | Trách nhiệm chính | Ví dụ |
+| Component | Primary Responsibility | Example |
 | --- | --- | --- |
-| **PAP – Policy Administration Point** | Tạo, rà soát, phê duyệt, quản lý phiên bản và đưa policy được phê duyệt đến môi trường đánh giá | Kho policy, trang quản trị, quy trình review và pipeline phát hành |
-| **PDP – Policy Decision Point** | Đánh giá yêu cầu dựa vào policy hiện hành và dữ kiện phù hợp, trả về quyết định | Authorization service hoặc policy evaluator |
-| **PEP – Policy Enforcement Point** | Chặn/cho phép thao tác tại điểm truy cập theo quyết định cuối | Middleware API, service method, file gateway |
-| **PIP – Policy Information Point** | Cung cấp thuộc tính đáng tin cậy về subject, resource và context | IAM, membership store, database tài liệu, nguồn trạng thái MFA |
+| **PAP – Policy Administration Point** | Create, review, approve, version, and deliver approved policies to evaluation environments | Policy repository, admin console, review workflow, and release pipeline |
+| **PDP – Policy Decision Point** | Evaluate requests against active policies and relevant facts, returning a decision | Authorization service or policy evaluator |
+| **PEP – Policy Enforcement Point** | Block/allow operations at access points per final decision | API middleware, service method, file gateway |
+| **PIP – Policy Information Point** | Supply trustworthy attributes about subject, resource, and context | IAM, membership store, document database, MFA status source |
 
 ```mermaid
 flowchart LR
-    Owner["Người soạn / người phê duyệt"] --> PAP["PAP: quản trị policy"]
-    PAP --> Repo["Kho phiên bản đã phát hành"]
-    Repo --> PDP["PDP: đánh giá policy"]
+    Owner["Author / Approver"] --> PAP["PAP: manage policies"]
+    PAP --> Repo["Published version store"]
+    Repo --> PDP["PDP: evaluate policy"]
     PIP["PIP: role, membership, resource, context"] --> PDP
-    Client["Client"] --> PEP["PEP tại server"]
-    PEP -->|Yêu cầu kiểm tra quyền| PDP
-    PDP -->|PERMIT / DENY / lỗi đánh giá| PEP
-    PEP -->|Chỉ khi được phép| Resource["Resource / thao tác nghiệp vụ"]
+    Client["Client"] --> PEP["Server-side PEP"]
+    PEP -->|Authorization check request| PDP
+    PDP -->|PERMIT / DENY / evaluation error| PEP
+    PEP -->|Only when permitted| Resource["Resource / business operation"]
 ```
 
-Sơ đồ diễn tả **hai luồng riêng**:
+The diagram depicts **two separate flows**:
 
-- **Luồng quản trị:** người có thẩm quyền sửa và phê duyệt policy qua PAP, sau đó hệ thống phân phối bản phát hành đến nơi PDP sử dụng.
-- **Luồng truy cập:** PEP nhận yêu cầu, PDP đánh giá theo policy đang có hiệu lực và thông tin từ PIP, rồi PEP thực thi quyết định tại server.
+- **Administration flow:** authorized individuals edit and approve policies via PAP, then the system distributes releases to where PDPs consume them.
+- **Access flow:** PEP intercepts requests, PDP evaluates against effective policies and PIP facts, and PEP enforces the decision on the server.
 
-PAP **không cần tham gia trực tiếp vào mọi request**. Một hệ thống có thể phát hành policy dưới dạng gói cấu hình tới các PDP cục bộ, hoặc để PDP đọc từ một kho tập trung. Đây là lựa chọn kiến trúc; trách nhiệm quản trị và đánh giá vẫn cần phân biệt.
+PAP **does not need to participate directly in every request**. A system may distribute policies as configuration bundles to local PDPs, or have PDPs read from a central store. This is an architectural choice; administration and evaluation duties must still remain distinct.
 
-**Phân biệt quan trọng:** PAP quản lý *quy tắc* nói ai được làm gì; hệ thống IAM hoặc cơ sở dữ liệu membership thường quản lý *thực tế ai đang có vai trò/quyền nào*. Một giao diện quản trị có thể cho phép thay đổi cả hai, nhưng phải kiểm soát và ghi log hai loại thay đổi riêng. Việc gán role `admin` cho An là thay đổi entitlement; việc đổi quy tắc “admin được xuất báo cáo mật khi có MFA” là thay đổi policy.
+**Important distinction:** PAP manages *rules* stating who may do what; IAM or membership databases typically manage *who actually holds which roles/permissions*. An admin UI may permit changing both, yet the two kinds of changes must be controlled and logged separately. Assigning role `admin` to An is an entitlement change; changing the rule "admins may export confidential reports when MFA is valid" is a policy change.
 
-## 3. PAP quản lý những gì?
+## 3. What Does PAP Manage?
 
-Một policy có thể được lưu dưới dạng mã nguồn, YAML/JSON, bảng cấu hình hoặc biểu thức theo ngôn ngữ của engine. Tùy công cụ, PAP cần quản lý một số thuộc tính:
+A policy may be stored as source code, YAML/JSON, configuration tables, or engine-specific expressions. Depending on tooling, PAP must manage several attributes:
 
-| Trường quản trị | Ý nghĩa | Ví dụ |
+| Management Field | Meaning | Example |
 | --- | --- | --- |
-| **Policy ID** | Nhận diện ổn định một chính sách | `document-access` |
-| **Version** | Phân biệt các bản chính sách | `v3`, `v4` |
-| **Scope** | Giới hạn nơi có hiệu lực | Service `documents`, tenant `T1`, toàn hệ thống |
-| **Actions / resources** | Phân loại thao tác và đối tượng áp dụng | `document:read`, `document:update` |
-| **Rules / effects** | Điều kiện dẫn đến `PERMIT` hoặc `DENY` | Editor sửa bản nháp cùng tenant |
-| **Default / combining** | Cách xử lý khi không quy tắc nào cho phép hoặc các quy tắc xung đột | Mặc định từ chối; `deny-overrides` |
-| **Schema / dependencies** | Các thuộc tính bắt buộc và nguồn dữ liệu | `membership.active`, `document.tenantId` |
-| **Owner / approvers** | Đơn vị chịu trách nhiệm và người duyệt | Nhóm bảo mật, nhóm sở hữu nghiệp vụ |
-| **Lifecycle status** | Trạng thái quản trị | `draft`, `approved`, `published`, `retired` |
-| **Audit metadata** | Ai thay đổi, khi nào, vì sao, liên quan yêu cầu nào | Tác giả, reviewer, ticket thay đổi, thời điểm |
-| **Integrity / digest** | Xác nhận đúng nội dung đã được phê duyệt/phát hành | Hash của bản policy bất biến |
+| **Policy ID** | Stable identifier for a policy | `document-access` |
+| **Version** | Distinguishes policy revisions | `v3`, `v4` |
+| **Scope** | Restricts where it applies | `documents` service, tenant `T1`, global |
+| **Actions / resources** | Classifies covered operations and objects | `document:read`, `document:update` |
+| **Rules / effects** | Conditions leading to `PERMIT` or `DENY` | Editor edits drafts in same tenant |
+| **Default / combining** | Behavior when no rule permits or rules conflict | Default deny; `deny-overrides` |
+| **Schema / dependencies** | Mandatory attributes and data sources | `membership.active`, `document.tenantId` |
+| **Owner / approvers** | Accountable team and reviewers | Security team, business owning team |
+| **Lifecycle status** | Governance state | `draft`, `approved`, `published`, `retired` |
+| **Audit metadata** | Who changed, when, why, linked change request | Author, reviewer, change ticket, timestamp |
+| **Integrity / digest** | Confirms exact content approved/published | Hash of immutable policy revision |
 
-Mỗi hệ thống có thể dùng tên trường và trạng thái khác nhau. **Tên và cấu trúc trên là thiết kế minh họa**, không phải một schema bắt buộc của XACML hay một policy engine cụ thể.
+Each system may use different field names and states. **The names and structures above are illustrative designs**, not a mandatory schema for XACML or any specific policy engine.
 
-### Ví dụ policy minh họa
+### Illustrative Policy Example
 
-Giả sử tenant dùng ứng dụng quản lý tài liệu. Policy `document-access` mô tả:
+Suppose a tenant uses a document management app. Policy `document-access` states:
 
 ```yaml
-# Schema minh họa; không phải cấu hình chạy trực tiếp của một engine cụ thể.
+# Illustrative schema; not a directly runnable config for a specific engine.
 policyId: document-access
 version: 4
 scope: documents-service
@@ -102,128 +102,128 @@ rules:
       and resource.classification == internal
 ```
 
-Ở đây PAP có thể lưu và cho review bản nháp `v4`; chỉ **phiên bản được duyệt và công bố là có hiệu lực** mới được PDP sử dụng. Trường `status: draft` trong ví dụ nhấn mạnh rằng lưu một bản nháp **không tự động cấp quyền**.
+Here PAP can store and present draft `v4` for review; only **approved and published active versions** may be used by PDP. The `status: draft` field highlights that saving a draft **does not automatically grant permissions**.
 
-Rào chắn tenant cần được thiết kế chắc chắn: nếu không xác minh được tenant hoặc thiếu thuộc tính bắt buộc, hệ thống không được suy luận rằng điều kiện `resource.tenantId != context.activeTenantId` là sai để cho phép. Trình đánh giá có thể trả `INDETERMINATE` khi thiếu dữ liệu; PEP vẫn **không thực thi khi chưa nhận quyết định `PERMIT` hợp lệ**.
+Tenant guardrails must be built robustly: if tenant cannot be verified or mandatory attributes are missing, the system must never infer `resource.tenantId != context.activeTenantId` is false to grant access. Evaluators can return `INDETERMINATE` when data is missing; PEP still **does not execute without a valid `PERMIT` decision**.
 
-## 4. Vòng đời policy do PAP quản lý
+## 4. Policy Lifecycle Managed by PAP
 
-Quản lý policy là một vòng đời có phản hồi liên tục, không kết thúc ở nút “Save”.
+Policy management is a continuous feedback lifecycle, not ending at a "Save" button.
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu thay đổi nghiệp vụ / bảo mật"] --> B["Soạn policy draft"]
-    B --> C["Validate schema, cú pháp, phạm vi"]
-    C --> D["Kiểm thử quyết định và phân tích khác biệt"]
-    D --> E{"Review và phê duyệt?"}
-    E -->|Không| B
-    E -->|Có| F["Đóng gói phiên bản bất biến"]
-    F --> G["Phát hành theo quy trình kiểm soát"]
-    G --> H["PDP nạp/đồng bộ phiên bản"]
-    H --> I["Giám sát quyết định và lỗi"]
-    I --> J{"Có vấn đề nghiêm trọng?"}
-    J -->|Có| K["Rollback về phiên bản đã duyệt"]
-    J -->|Không| L["Duy trì; cập nhật khi có yêu cầu mới"]
+    A["Business / security change request"] --> B["Author policy draft"]
+    B --> C["Validate schema, syntax, scope"]
+    C --> D["Test decisions and differential analysis"]
+    D --> E{"Review and approve?"}
+    E -->|No| B
+    E -->|Yes| F["Package immutable version"]
+    F --> G["Publish via controlled workflow"]
+    G --> H["PDP loads/syncs version"]
+    H --> I["Monitor decisions and errors"]
+    I --> J{"Severe issue detected?"}
+    J -->|Yes| K["Roll back to approved version"]
+    J -->|No| L["Maintain; update when new needs arise"]
     K --> I
     L --> A
 ```
 
-### Bước 1. Tiếp nhận và mô tả yêu cầu
+### Step 1. Intake and Requirement Specification
 
-Đầu vào nên là **quy tắc nghiệp vụ có thể kiểm thử**, chẳng hạn: “Reviewer được đọc tài liệu `internal` của tenant mình, không được xuất và không được xem tài liệu `restricted`”. Cần chỉ rõ subject, action, resource, context, ranh giới tenant và hành vi mặc định.
+Inputs should be **testable business rules**, e.g.: "Reviewers may read `internal` documents of their tenant, cannot export, and cannot view `restricted` documents." Explicitly specify subject, action, resource, context, tenant boundaries, and default behavior.
 
-Một yêu cầu thiếu cụ thể như “cho reviewer nhiều quyền hơn” cần được làm rõ trước khi triển khai; nếu áp dụng nguyên văn rất dễ mở rộng permission ngoài ý định.
+Vague requests like "give reviewers more permissions" must be clarified before implementation; implementing them literally risks unintended privilege expansion.
 
-### Bước 2. Soạn bản nháp và kiểm tra cấu trúc
+### Step 2. Drafting and Structural Validation
 
-PAP tiếp nhận bản nháp, xác thực người soạn có quyền sửa policy ở **đúng scope**, kiểm tra schema, cú pháp, action đã tồn tại, resource type, biểu thức điều kiện và những thuộc tính mà PIP có thể cung cấp. Cần phân biệt **lỗi policy** với **yêu cầu bị từ chối hợp lệ**.
+PAP accepts drafts, verifies the author has permission to edit policies in the **exact scope**, and checks schema, syntax, existing actions, resource types, condition expressions, and attributes PIP can supply. Distinguish **policy errors** from **legitimately denied requests**.
 
-Không để một người quản trị của tenant `T1` tạo quy tắc áp dụng cho `T2` hoặc sửa rào chắn toàn cục nếu họ chỉ được phép chỉnh cấu hình trong `T1`.
+Prevent an admin of tenant `T1` from creating rules targeting `T2` or editing global guardrails if they are only authorized to configure `T1`.
 
-### Bước 3. Kiểm thử và đánh giá tác động
+### Step 3. Testing and Impact Assessment
 
-Trước khi phê duyệt, PAP hoặc pipeline đi kèm cần chạy bộ kiểm thử quyết định, bao gồm cả `PERMIT`, `DENY`, `NOT_APPLICABLE`, lỗi dữ liệu dẫn tới `INDETERMINATE` nếu engine hỗ trợ. Khi đổi `v3` sang `v4`, cần so sánh các yêu cầu đã thay đổi kết quả, đặc biệt **`DENY → PERMIT`** vì đó là quyền vừa được mở rộng.
+Before approval, PAP or its accompanying pipeline must run decision tests covering `PERMIT`, `DENY`, `NOT_APPLICABLE`, and data errors yielding `INDETERMINATE` if supported by the engine. When upgrading `v3` to `v4`, compare requests whose outcomes changed, especially **`DENY → PERMIT`** because that represents newly opened access.
 
-Kiểm thử chỉ dựa trên vài ví dụ thành công là không đủ. Cần kiểm tra BOLA/IDOR, tenant khác, đối tượng không thuộc quyền, thuộc tính thiếu, role bị thu hồi và đường tải/export ngoài giao diện.
+Testing only a few happy-path examples is insufficient. Test BOLA/IDOR, other tenants, unowned objects, missing attributes, revoked roles, and non-UI download/export paths.
 
-### Bước 4. Review và phê duyệt
+### Step 4. Review and Approval
 
-Với policy nhạy cảm, nên tách vai trò **người soạn**, **người kiểm tra** và **người phê duyệt phát hành**. Dùng cơ chế *separation of duties* và phê duyệt bởi người hiểu tác động bảo mật/nghiệp vụ. Chỉ cấp quyền duyệt theo phạm vi cần thiết.
+For sensitive policies, separate **author**, **tester/reviewer**, and **release approver**. Apply *separation of duties* and require approval from people who understand security/business impacts. Grant approval rights only within necessary scopes.
 
-Một thay đổi mở rộng quyền đọc dữ liệu cá nhân có thể cần mức phê duyệt cao hơn thay đổi sửa mô tả hoặc thông báo. Nguyên tắc này do tổ chức xác định theo mức rủi ro, không phải mọi thay đổi đều cần cùng số người duyệt.
+A change expanding read access to personal data may require stricter approval than editing descriptions or notifications. Organizations define these tiers by risk rather than requiring identical approval counts for every edit.
 
-### Bước 5. Phát hành và phân phối
+### Step 5. Release and Distribution
 
-PAP tạo một **artifact bất biến** gắn với phiên bản/hash đã phê duyệt, sau đó phát hành tới môi trường được phép. Việc **được phê duyệt**, **đã xuất bản** và **đang có hiệu lực ở từng PDP** có thể là các trạng thái khác nhau.
+PAP builds an **immutable artifact** tied to the approved version/hash, then publishes it to authorized environments. **Approved**, **published**, and **active on each PDP** can be distinct states.
 
-Ví dụ, `v4` đã được phát hành nhưng một PDP tại khu vực khác còn dùng `v3` do đồng bộ chậm. PAP và cơ chế phân phối phải có cách biết **PDP nào đang dùng phiên bản nào**, đưa ra thời hạn đồng bộ và xử lý bất nhất phù hợp với rủi ro.
+For instance, `v4` may be published while a PDP in another region still runs `v3` due to sync lag. PAP and distribution tooling must track **which PDP runs which version**, enforce sync SLAs, and manage inconsistencies per risk level.
 
-### Bước 6. Quan sát và xử lý sự cố
+### Step 6. Observation and Incident Response
 
-Sau phát hành, theo dõi số lượng `PERMIT`/`DENY`, lỗi policy, `INDETERMINATE`, độ trễ PDP, truy cập chéo tenant bị chặn và hành vi bất thường. Khi phát hiện lỗi, có thể **ngừng rollout**, chuyển lại phiên bản đã duyệt, hoặc sửa và phát hành bản mới.
+After release, track `PERMIT`/`DENY` volumes, policy errors, `INDETERMINATE` counts, PDP latency, blocked cross-tenant attempts, and anomalies. If bugs appear, **halt rollout**, revert to a prior approved version, or fix and release a new version.
 
-Rollback phải có quy trình và quyền hạn cụ thể; không nên chỉ sửa trực tiếp một file đang chạy mà không tạo dấu vết lịch sử. Nếu phiên bản cũ cũng có lỗ hổng, cần chọn bản phục hồi an toàn hoặc cơ chế vô hiệu hóa thao tác nhạy cảm.
+Rollbacks must follow explicit procedures and permissions; never hot-edit a live file without leaving an audit trail. If the previous version also holds a flaw, select a safe fallback or disable the sensitive operation.
 
-## 5. Phân biệt draft, approved, published và effective
+## 5. Distinguishing Draft, Approved, Published, and Effective
 
-| Trạng thái | Ý nghĩa vận hành | PDP có nên dùng chưa? |
+| Status | Operational Meaning | Should PDP Use It Yet? |
 | --- | --- | --- |
-| **Draft** | Đang soạn và có thể sửa | **Không** |
-| **Validated** | Đạt kiểm tra schema/test đã định nghĩa | **Chưa**; vẫn cần xét phê duyệt |
-| **Approved** | Được người có thẩm quyền chấp thuận nội dung | Chỉ sau khi thực sự phát hành theo cơ chế triển khai |
-| **Published** | Artifact đã được phát hành tới kho/đường phân phối | Có thể chưa được mọi PDP nạp |
-| **Effective / Active** | Đang được PDP dùng trong một môi trường/phạm vi cụ thể | **Có**, khi đúng version và scope |
-| **Retired** | Ngừng làm bản được chọn để phát hành mới | Không dùng cho quyết định mới sau khi chuyển phiên bản hoàn tất |
+| **Draft** | Being authored and editable | **No** |
+| **Validated** | Passes defined schema/test checks | **Not yet**; still awaits approval |
+| **Approved** | Content accepted by authorized reviewer | Only after actual release via deployment process |
+| **Published** | Artifact pushed to store/distribution channel | Might not be loaded by all PDPs yet |
+| **Effective / Active** | Actively used by PDPs in a specific environment/scope | **Yes**, when version and scope match |
+| **Retired** | No longer selected for new deployments | Not used for new decisions once version transition completes |
 
-Các nhãn trên là gợi ý thiết kế. Một hệ thống có thể có trạng thái `scheduled`, `paused`, `rolled-back` hoặc quản lý trạng thái ở hệ thống triển khai thay vì bên trong bản policy. Điều thiết yếu là **không nhầm trạng thái quản trị với trạng thái thực thi**.
+These labels are design suggestions. A system may include `scheduled`, `paused`, `rolled-back`, or manage state in a deployment platform rather than inside the policy artifact itself. What matters is **never confusing administrative state with runtime execution state**.
 
-Một phiên bản được phê duyệt nên **bất biến**: nếu nội dung thay đổi sau review, phải tạo revision mới và yêu cầu phê duyệt lại. Cách này cho phép liên kết chính xác nội dung policy với log đánh giá và sự kiện phê duyệt.
+Approved versions should be **immutable**: if contents change after review, create a new revision and require re-approval. This ensures evaluation logs and approval records match exact policy content.
 
-## 6. PAP có thể triển khai theo mô hình nào?
+## 6. Deployment Models for PAP
 
-| Mô hình | Cách hoạt động | Điểm cần kiểm soát |
+| Model | How It Works | What Must Be Controlled |
 | --- | --- | --- |
-| **Policy as Code / Git** | Policy được lưu trong repository, sửa qua pull request, review, kiểm thử và pipeline | Quyền merge/phát hành, kiểm tra CI, version, rollback và bí mật triển khai |
-| **PAP quản trị qua giao diện** | Quản trị viên chỉnh rule trong UI, hệ thống lưu revision và phát hành | RBAC cho chức năng admin, audit đầy đủ, chống thao tác trực tiếp bỏ qua approval |
-| **API quản trị policy** | Công cụ hoặc hệ thống nội bộ gọi API tạo/duyệt/phát hành | Xác thực mạnh, quyền theo scope, chống ghi đè đồng thời, idempotency và kiểm toán |
-| **Kết hợp** | Policy core quản trị qua Git; policy tenant được cấu hình qua UI/API theo giới hạn | Quy tắc kế thừa và ưu tiên, tránh tenant override rào chắn bảo mật chung |
+| **Policy as Code / Git** | Policies stored in a repo, edited via pull requests, reviewed, tested, and deployed by pipelines | Merge/publish rights, CI checks, versioning, rollback, and deployment secrets |
+| **UI-managed PAP** | Admins edit rules in a UI; system tracks revisions and publishes | Admin RBAC, complete auditing, preventing direct edits bypassing approval |
+| **Policy management API** | Internal tools/services call APIs to create/approve/publish | Strong authentication, scoped permissions, concurrency guards, idempotency, and auditing |
+| **Hybrid** | Core policies via Git; tenant policies configured via UI/API within strict limits | Inheritance and precedence rules; prevent tenants from overriding shared security guardrails |
 
-Không có một lựa chọn phù hợp mọi sản phẩm. Điều quan trọng là mọi đường sửa chính sách đều tuân theo **cùng tiêu chuẩn phân quyền, review, validation và audit**, kể cả script hỗ trợ khẩn cấp.
+No single choice fits every product. What matters is that every policy-modification path enforces the **same authorization, review, validation, and audit standards**, including emergency helper scripts.
 
-### Chính sách toàn cục và chính sách theo tenant
+### Global Policies vs. Tenant-Scoped Policies
 
-Một ứng dụng đa tenant có thể cho quản trị viên tenant tạo rule hẹp, ví dụ “Trong `T1`, nhóm `auditor` được đọc báo cáo tổng hợp”. Tuy nhiên:
+A multi-tenant app may let tenant admins write narrow rules, e.g., "Within `T1`, group `auditor` may read summary reports." However:
 
-1. Rào chắn bảo mật toàn cục như **không truy cập chéo tenant** cần được bảo vệ ở phạm vi có thẩm quyền cao hơn.
-2. PAP phải kiểm tra quản trị viên chỉ sửa được policy trong **tenant thực sự thuộc quyền quản trị**.
-3. Cách phối hợp global và tenant policy cần được định nghĩa; một rule `PERMIT` của tenant không được vô tình vô hiệu `DENY` bắt buộc ở lớp toàn cục.
-4. Policy tenant không được sử dụng tùy ý thuộc tính không có nguồn đáng tin cậy từ PIP.
-5. Các action nhạy cảm như quản lý policy, thay quyền chia sẻ, đổi owner hoặc xuất dữ liệu mật có thể cần giới hạn thêm và xác thực mạnh.
+1. Global guardrails such as **no cross-tenant access** must be protected at a higher-authority scope.
+2. PAP must verify the admin only edits policies for **tenants they actually administer**.
+3. Precedence between global and tenant policies must be explicit; a tenant `PERMIT` must never silently override a mandatory global `DENY`.
+4. Tenant policies must not reference arbitrary attributes lacking trustworthy PIP sources.
+5. Sensitive actions like policy administration, sharing changes, ownership transfers, or confidential exports may need tighter restrictions and strong authentication.
 
-Nếu cho phép tenant tự tạo biểu thức policy tùy ý, cần phòng ngừa việc biểu thức làm lộ dữ liệu, tiêu tốn quá nhiều tài nguyên hoặc gọi nguồn dữ liệu ngoài phạm vi. Một tập quy tắc cho phép (*allowlist*) hoặc ngôn ngữ chính sách có giới hạn có thể dễ kiểm soát hơn.
+If tenants can write custom policy expressions, guard against expressions leaking data, exhausting compute, or calling out-of-scope sources. An *allowlist* of templates or a constrained policy language is often easier to govern safely.
 
-## 7. Bảo mật chính PAP: ai được thay đổi quyền?
+## 7. Securing PAP Itself: Who May Change Permissions?
 
-**PAP là bề mặt tấn công quan trọng:** nếu kẻ tấn công sửa được policy, họ có thể cấp quyền mà không cần xâm nhập từng endpoint. Vì vậy chức năng quản trị policy cũng phải có **authorization policy** và được bảo vệ tại server.
+**PAP is a high-value attack surface:** if an attacker can edit policies, they can grant themselves access without exploiting individual endpoints. Policy management functions must therefore carry their own **authorization policy** enforced on the server.
 
-| Rủi ro | Hậu quả | Kiểm soát cần thiết |
+| Risk | Consequence | Required Controls |
 | --- | --- | --- |
-| Người dùng thường sửa policy | Tự cấp quyền hoặc vô hiệu điều kiện kiểm tra | Chặn API quản trị ở server, role/quyền chuyên biệt, mặc định từ chối |
-| Admin tenant A sửa policy tenant B | Truy cập hoặc cấp quyền chéo tenant | Kiểm tra scope từ membership đáng tin cậy và policy ID đích |
-| Người soạn tự phê duyệt thay đổi nhạy cảm | Thiếu kiểm soát độc lập | Phân tách trách nhiệm, áp dụng approval theo mức rủi ro |
-| Policy bị thay đổi sau phê duyệt | Triển khai nội dung chưa được review | Artifact bất biến, hash/signature hoặc kiểm tra tính toàn vẹn tương đương |
-| API phát hành bỏ qua kiểm thử | Rule lỗi hoặc mở rộng quyền ngoài dự tính | Gate kiểm tra schema, test, diff và approval |
-| Nhân viên đã bị thu hồi vẫn dùng quyền quản trị cũ | Tiếp tục thay đổi policy | Kiểm tra entitlement hiện hành, phiên hạn ngắn/thu hồi, MFA phù hợp |
-| Lộ token hoặc khóa phát hành | Kẻ khác phát hành policy giả | Quản lý bí mật, phân quyền dịch vụ, luân chuyển và ghi nhận truy cập |
-| Hành động rollback không được kiểm soát | Khôi phục phiên bản có lỗ hổng | Chỉ được rollback về artifact đã xác minh; kiểm toán quyết định |
+| Regular user edits policy | Self-grants access or disables checks | Block admin APIs on server, dedicated roles/permissions, default deny |
+| Tenant A admin edits Tenant B policy | Cross-tenant access or grant injection | Verify scope from trusted membership and target policy ID |
+| Author self-approves sensitive change | Missing independent oversight | Separation of duties, risk-tiered approvals |
+| Policy modified after approval | Unreviewed content deployed | Immutable artifacts, hash/signature, or equivalent integrity verification |
+| Publish API skips testing | Broken rules or unintended privilege widening | Gates enforcing schema, tests, diff, and approval |
+| Revoked staff retains old admin rights | Continued policy tampering | Check current entitlements, short sessions/revocation, appropriate MFA |
+| Leaked publish token or signing key | Attacker publishes forged policies | Secret management, service scoping, rotation, and access logging |
+| Uncontrolled rollback action | Reverts to a vulnerable version | Roll back only to verified artifacts; audit decisions |
 
-Tùy mức nhạy cảm, đường quản trị PAP có thể yêu cầu **MFA, phê duyệt nhiều bên, môi trường cách ly, ký artifact, hạn mức thay đổi**, và giám sát bất thường. Các biện pháp phải gắn với mô hình đe dọa, không nên dựa riêng vào việc ẩn nút chỉnh sửa.
+Depending on sensitivity, PAP paths may require **MFA, multi-party approval, isolated environments, artifact signing, change rate limits**, and anomaly monitoring. Controls should reflect the threat model rather than relying solely on hiding edit buttons.
 
-## 8. Ví dụ: thay đổi role reviewer từ v3 lên v4
+## 8. Example: Updating Reviewer Role from v3 to v4
 
-Giả sử policy `document-access/v3` cho phép `viewer` đọc tài liệu `internal`, `editor` sửa tài liệu nháp. Yêu cầu mới: thêm role `reviewer` được đọc tài liệu `internal` trong tenant của mình; không được sửa, xuất file mật hoặc truy cập tài liệu từ tenant khác.
+Suppose `document-access/v3` allows `viewer` to read `internal` documents and `editor` to edit drafts. New requirement: allow role `reviewer` to read `internal` documents in their own tenant; forbid editing, exporting confidential files, or accessing other tenants' documents.
 
-### Bước 1. Tạo change request rõ ràng
+### Step 1. Create an Explicit Change Request
 
 ```text
 Change ID: AUTHZ-142
@@ -233,7 +233,7 @@ To: v4
 Scope: documents-service
 
 Change:
-  PERMIT document:read khi:
+  PERMIT document:read when:
     membership.active == true
     AND membership.role == reviewer
     AND membership.tenantId == activeTenantId
@@ -242,52 +242,52 @@ Change:
     AND resource.status != deleted
 
 Unchanged:
-  DENY truy cập chéo tenant;
-  DENY khi membership hết hiệu lực;
-  DENY update/export của reviewer nếu không có rule phù hợp.
+  DENY cross-tenant access;
+  DENY when membership is inactive;
+  DENY update/export for reviewer absent an explicit rule.
 ```
 
-### Bước 2. So sánh hành vi trước/sau
+### Step 2. Compare Before/After Behavior
 
-| Yêu cầu mẫu | v3 | v4 | Điều cần kiểm tra |
+| Sample Request | v3 | v4 | What to Verify |
 | --- | --- | --- | --- |
-| Reviewer ở T1 đọc tài liệu `internal` T1 | `DENY` | `PERMIT` | Mở quyền đúng mục tiêu |
-| Reviewer ở T1 đọc tài liệu `restricted` T1 | `DENY` | `DENY` | Không mở rộng vào dữ liệu mật |
-| Reviewer ở T1 đọc tài liệu T2 | `DENY` | `DENY` | Rào chắn tenant còn nguyên |
-| Reviewer ở T1 sửa tài liệu nháp T1 | `DENY` | `DENY` | Action mới chỉ là read |
-| Reviewer có membership hết hiệu lực | `DENY` | `DENY` | Thu hồi vẫn có hiệu lực |
-| Editor ở T1 sửa tài liệu nháp hợp lệ | `PERMIT` | `PERMIT` | Không gây hồi quy quyền cũ |
+| Reviewer in T1 reads T1 `internal` doc | `DENY` | `PERMIT` | Intended access opened |
+| Reviewer in T1 reads T1 `restricted` doc | `DENY` | `DENY` | Confidential data not opened |
+| Reviewer in T1 reads T2 doc | `DENY` | `DENY` | Tenant guardrail intact |
+| Reviewer in T1 edits T1 draft doc | `DENY` | `DENY` | New rule covers read only |
+| Reviewer with inactive membership | `DENY` | `DENY` | Revocation remains effective |
+| Editor in T1 edits valid draft doc | `PERMIT` | `PERMIT` | No regression to existing rights |
 
-Khi kiểm tra **chuyển từ `DENY` sang `PERMIT`**, người review cần xác nhận đó thực sự là hành vi mong muốn. Một policy mới có thể có lỗi dù tất cả ca `PERMIT` cũ vẫn vượt qua.
+When inspecting **`DENY` to `PERMIT` transitions**, reviewers must confirm each transition is genuinely intended. A new policy can still be buggy even when every legacy `PERMIT` test continues passing.
 
-### Bước 3. Duyệt, phát hành và xác nhận phiên bản hiệu lực
+### Step 3. Approve, Publish, and Confirm Effective Version
 
-Giả sử bản `v4` qua kiểm thử. Người có quyền quản trị gửi yêu cầu phê duyệt; reviewer có thẩm quyền chấp thuận; pipeline xuất bản artifact gắn phiên bản và digest; PDP nạp và phản hồi trạng thái. Chỉ sau khi xác minh đúng phiên bản, nhóm vận hành mới kết luận `v4` đã có hiệu lực ở các service yêu cầu.
+Suppose `v4` passes tests. An authorized operator submits an approval request; an authorized reviewer approves; the pipeline publishes the artifact with version and digest; PDPs load and report status. Only after verifying the version is loaded does operations conclude `v4` is effective across target services.
 
 ```mermaid
 sequenceDiagram
-    actor Author as Người soạn
-    actor Approver as Người duyệt
-    participant PAP as PAP / kho policy
-    participant CI as Validation và kiểm thử
+    actor Author as Author
+    actor Approver as Approver
+    participant PAP as PAP / Policy store
+    participant CI as Validation and testing
     participant PDP as PDP
     participant PEP as API / PEP
-    Author->>PAP: Gửi draft v4
-    PAP->>CI: Validate và test v4
-    CI-->>PAP: PASS + báo cáo khác biệt
-    PAP->>Approver: Yêu cầu review
-    Approver->>PAP: Phê duyệt digest của v4
-    PAP->>PDP: Phát hành artifact v4
-    PDP-->>PAP: Đã nạp v4 / trạng thái
-    PEP->>PDP: Check quyền truy cập
+    Author->>PAP: Submit draft v4
+    PAP->>CI: Validate and test v4
+    CI-->>PAP: PASS + diff report
+    PAP->>Approver: Request review
+    Approver->>PAP: Approve v4 digest
+    PAP->>PDP: Publish v4 artifact
+    PDP-->>PAP: Loaded v4 / status
+    PEP->>PDP: Check access permission
     PDP-->>PEP: Decision + policyVersion=v4
 ```
 
-Ví dụ này mô tả các bước tổng quát; thực tế một PDP có thể lấy policy từ kho qua cơ chế *pull* thay vì PAP trực tiếp đẩy bản phát hành. Phê duyệt cũng có thể diễn ra qua pull request, workflow nội bộ hoặc hệ thống quản trị riêng.
+This example describes the general steps; in practice a PDP may *pull* policies from a store rather than PAP directly pushing releases. Approval may also occur via pull requests, internal workflows, or dedicated governance tools.
 
-## 9. Pseudocode kiểm soát phát hành policy
+## 9. Pseudocode Controlling Policy Release
 
-Ví dụ TypeScript sau minh họa **các chốt kiểm soát** của PAP. Những hàm bên ngoài là giao diện giả định; ứng dụng cần triển khai chúng cùng cơ sở dữ liệu, kiểm soát quyền, transaction và cơ chế phân phối:
+The TypeScript below illustrates **PAP checkpoints**. External functions are hypothetical interfaces; applications must implement them backed by databases, access control, transactions, and distribution mechanisms:
 
 ```ts
 type PolicyRevision = {
@@ -310,7 +310,7 @@ async function approvePolicyRevision(
   version: number,
   expectedDigest: string,
 ) {
-  // Lấy actor từ phiên đã xác thực, không từ request body tự khai.
+  // Obtain actor from authenticated session, never client-claimed body fields.
   if (!actor.mfaVerified) throw new ForbiddenError();
 
   return withPolicyTransaction(async (tx) => {
@@ -345,40 +345,40 @@ async function approvePolicyRevision(
 }
 ```
 
-Đoạn mã tập trung vào bước **approval**. Một bước **publish** riêng phải xác minh revision đã được phê duyệt, đúng artifact/digest, actor có quyền phát hành, môi trường/scope hợp lệ và kế hoạch rollout; đồng thời lưu dấu vết đầy đủ. Nếu phát hành tới nhiều PDP không đồng bộ, cần theo dõi trạng thái từng nơi; không tuyên bố hoàn thành chỉ vì lệnh publish đã được gửi.
+This snippet focuses on **approval**. A separate **publish** step must verify the revision is approved, matches the exact artifact/digest, the actor holds publish rights, environment/scope and rollout plans are valid, while recording complete traces. When publishing asynchronously to multiple PDPs, track per-instance adoption; never declare completion just because a publish command was dispatched.
 
-Trình tự lock, ghi audit và đánh dấu trạng thái cần có tính nhất quán theo thiết kế lưu trữ. Trong môi trường thực tế, phải bảo đảm việc thay đổi nội dung sau khi validate không thể tái sử dụng bằng chứng kiểm thử hoặc approval của digest cũ.
+Locking, audit writing, and state transitions must preserve consistency under the storage design. In production, ensure modifying content after validation cannot reuse test evidence or approvals tied to an old digest.
 
-## 10. Quản lý triển khai, đồng bộ và khôi phục
+## 10. Managing Deployment, Synchronization, and Recovery
 
-PAP quản trị policy nhưng **PDP là nơi dùng policy để đánh giá**. Điều này làm phát sinh một số vấn đề vận hành:
+PAP manages policies, while **PDP evaluates them**. This introduces operational concerns:
 
-### Phân phối và tính nhất quán
+### Distribution and Consistency
 
-- **Pin version:** request hoặc log của PDP cần xác định được policy version đã dùng. Tránh một request áp dụng lẫn phần từ `v3` và phần từ `v4` do cập nhật cấu hình dở dang.
-- **Atomic activation:** nạp và kiểm tra một gói policy hoàn chỉnh trước khi kích hoạt bản mới, không phục vụ từ cấu hình nửa cũ nửa mới.
-- **Rollout có quan sát:** có thể dùng staging, canary hoặc triển khai theo nhóm PDP; theo dõi tỷ lệ lỗi/decision và xác nhận phiên bản đã nạp.
-- **Timeout hoặc không nạp được policy:** PDP/PEP không được mặc định cho phép yêu cầu; cần báo lỗi và xử lý an toàn theo hợp đồng hệ thống.
-- **Policy và PIP schema:** nếu `v4` cần trường `resource.classification`, phải kiểm tra mọi PDP/PIP mục tiêu cung cấp và hiểu thuộc tính đó trước khi phát hành.
+- **Pin version:** PDP requests or logs should identify which policy version was used. Avoid evaluating one request against a half-updated mix of `v3` and `v4`.
+- **Atomic activation:** load and verify a complete policy bundle before activating the new version; never serve half-old, half-new configurations.
+- **Observable rollout:** use staging, canary, or staged PDP groups; monitor error/decision rates and verify loaded versions.
+- **Timeouts or policy load failure:** PDP/PEP must not default to permitting requests; report errors and fail safely per system contract.
+- **Policy and PIP schema:** if `v4` relies on `resource.classification`, verify every target PDP/PIP supplies and understands that attribute before publishing.
 
-### Rollback an toàn
+### Safe Rollback
 
-Nếu `v4` vô tình mở quyền xem tài liệu mật, PAP cần khả năng chuyển về một artifact đã phê duyệt, theo dõi PDP đã áp dụng trạng thái phục hồi, đồng thời ghi lại người thực hiện, lý do và thời điểm. Nếu không thể bảo đảm an toàn ngay lập tức, có thể tạm chặn action nhạy cảm bằng một biện pháp được thiết kế sẵn.
+If `v4` accidentally opens access to confidential documents, PAP must be able to revert to an approved artifact, verify PDPs adopt the restored state, and record who triggered it, why, and when. If immediate safety cannot be guaranteed, temporarily disable the sensitive action via a pre-designed control.
 
-Rollback **không tự thu hồi dữ liệu đã bị đọc/trích xuất**, nên phản ứng sự cố còn cần kiểm toán các quyết định và truy cập đã xảy ra trong khoảng thời gian phiên bản lỗi có hiệu lực.
+Rollback **does not un-read already accessed or exfiltrated data**, so incident response must also audit decisions and accesses made while the faulty version was live.
 
-### Cache
+### Caching
 
-Policy có thể được cache tại PDP để giảm độ trễ, nhưng cần có thời gian sống, cơ chế cập nhật/invalidation và phiên bản rõ ràng. **Cache policy** (tập quy tắc) khác **cache quyết định** (`PERMIT`/`DENY` theo request); hai loại có rủi ro khác nhau. Quyền hoặc trạng thái tài nguyên thay đổi ở PIP cũng có thể làm một decision được cache trở nên không còn hợp lệ.
+Policies may be cached at PDPs to lower latency, but need clear lifetimes, update/invalidation mechanisms, and versions. **Policy caching** (rule sets) differs from **decision caching** (`PERMIT`/`DENY` per request); the two carry different risks. Permission or resource state changes in PIP can also invalidate cached decisions.
 
-## 11. Kiểm toán các thay đổi policy
+## 11. Auditing Policy Changes
 
-Việc thay đổi policy là sự kiện có tác động đến quyền của nhiều chủ thể. Nên tách:
+Policy edits affect access across many subjects. Separate:
 
-1. **Audit quản trị:** ai tạo/sửa/duyệt/xuất bản/rollback policy, phiên bản và digest nào, phạm vi nào, lý do và kết quả.
-2. **Audit quyết định truy cập:** subject, action, resource, tenant, quyết định, phiên bản policy được PDP sử dụng và mã lý do phù hợp.
+1. **Administrative audit:** who created/edited/approved/published/rolled back policies, which version and digest, which scope, reason, and outcome.
+2. **Access decision audit:** subject, action, resource, tenant, decision, policy version used by PDP, and appropriate reason code.
 
-Ví dụ log quản trị policy (minh họa):
+Illustrative policy admin log:
 
 ```json
 {
@@ -394,64 +394,64 @@ Ví dụ log quản trị policy (minh họa):
 }
 ```
 
-Digest trong ví dụ là chỗ dành cho giá trị hash thực tế, không phải chuỗi hash hợp lệ để sử dụng. Nhật ký cần gắn với nguồn sự thật về sự kiện phát hành, có thời gian và mã tương quan trong triển khai thực tế.
+The digest above is a placeholder for a real hash, not a usable hash string. Real logs must link to the authoritative publish event with timestamps and correlation IDs.
 
-Tránh ghi access token, khóa ký, bí mật kết nối hay dữ liệu nhạy cảm không cần thiết. Bảo vệ log để người không có quyền không thể xóa hoặc sửa dấu vết. Có thể cần lưu **cả lịch sử thay đổi policy** và **policy version thực sự được sử dụng** để điều tra một quyết định `PERMIT` bất thường.
+Avoid logging access tokens, signing keys, connection secrets, or unnecessary sensitive data. Protect logs so unauthorized parties cannot alter or delete records. Both **policy change history** and the **exact policy version evaluated** may be needed to investigate an anomalous `PERMIT`.
 
-## 12. Kiểm thử PAP và cơ chế quản trị policy
+## 12. Testing PAP and Policy Governance Controls
 
-Nên kiểm tra không chỉ tính đúng đắn của biểu thức policy mà cả **đường quản trị và đường phân phối**.
+Test not only policy expression correctness, but also **administrative and distribution paths**.
 
-| Ca kiểm thử | Thao tác | Kết quả kỳ vọng |
+| Test Case | Operation | Expected Result |
 | --- | --- | --- |
-| User thường cố tạo policy | Gọi API quản trị trực tiếp | Từ chối tại server, không lưu bản nháp |
-| Admin tenant T1 sửa policy của T2 | Đổi `tenantId` / `policyId` trong request | Từ chối, không vượt scope |
-| Người soạn tự duyệt bản nhạy cảm | Cùng actor làm author và approver | Bị chặn theo quy trình separation of duties |
-| Dùng bản draft để ra quyết định | Tạo draft `v4` chưa publish | PDP tiếp tục dùng bản active hợp lệ |
-| Sai cấu trúc policy | Trường action/resource hoặc biểu thức không hợp lệ | Validation lỗi; không được phát hành |
-| Thêm `PERMIT` chéo tenant | Viết rule rộng hơn policy nền | Kiểm thử bất biến thất bại, chặn phát hành |
-| Sửa policy sau khi được duyệt | Nội dung đổi, digest khác | Approval cũ không còn hiệu lực |
-| Phát hành không có approval | Bỏ qua API approve | Publish bị từ chối |
-| PDP không thể nạp bản mới | Schema không tương thích, lỗi phân phối | Báo trạng thái lỗi; không dùng policy lỗi để cấp quyền |
-| Rollout một phần | Một PDP còn v3, PDP khác v4 | Có thể quan sát phiên bản từng PDP; thực hiện kế hoạch khắc phục |
-| Policy nhạy cảm thay đổi kết quả | So sánh `DENY → PERMIT` giữa v3/v4 | Có báo cáo khác biệt để reviewer đánh giá |
-| Rollback | Khôi phục artifact đã phê duyệt | Version active thay đổi đúng; có log và xác nhận hiệu lực |
-| Membership bị thu hồi | Role dùng bởi một policy không còn hiệu lực | PIP/PDP/PEP không cấp quyền ngoài độ trễ thu hồi được chấp thuận |
-| Lỗi PAP trong lúc người dùng truy cập | PAP không hoạt động, PDP vẫn có policy active đáng tin cậy | PDP có thể tiếp tục đánh giá theo kiến trúc đã thiết kế; không tự cấp quyền mới |
+| Regular user tries creating policy | Calls admin API directly | Rejected on server, no draft saved |
+| T1 tenant admin edits T2 policy | Swaps `tenantId` / `policyId` in request | Rejected, stays within scope |
+| Author self-approves sensitive draft | Same actor acts as author and approver | Blocked by separation-of-duties enforcement |
+| Draft used for live decision | Create unpublished draft `v4` | PDP keeps using valid active version |
+| Malformed policy structure | Invalid action/resource field or expression | Validation fails; cannot publish |
+| Adding cross-tenant `PERMIT` | Rule broader than baseline policy | Invariant test fails, publish blocked |
+| Modifying policy after approval | Content changes, digest differs | Old approval invalidated |
+| Publish without approval | Bypass approve API | Publish denied |
+| PDP fails to load new version | Incompatible schema, distribution error | Reports error; never uses broken policy to grant access |
+| Partial rollout | One PDP on v3, another on v4 | Per-PDP version observable; remediation workflow runs |
+| Sensitive decision shifts | Compare `DENY → PERMIT` between v3/v4 | Diff report surfaced for reviewer check |
+| Rollback | Restore approved artifact | Active version updates properly; logged and verified |
+| Revoked membership | Role referenced by policy loses validity | PIP/PDP/PEP stops granting access within approved revocation window |
+| PAP outage during user access | PAP down while PDP holds reliable active policy | PDP continues evaluating per design; never auto-grants new permissions |
 
-Một **bất biến bảo mật** quan trọng cần kiểm tra xuyên suốt mọi phiên bản là:
+An essential **security invariant** to test across all versions:
 
 ```text
-Với mọi người dùng chỉ có membership tại tenant T1,
-với mọi tài nguyên chỉ thuộc tenant T2,
-không policy tenant nào được biến yêu cầu truy cập thành PERMIT
-trừ khi có cơ chế chia sẻ liên tenant được cho phép rõ ràng.
+For every user holding membership only in tenant T1,
+for every resource belonging only to tenant T2,
+no tenant policy may turn an access request into PERMIT
+absent an explicitly authorized cross-tenant sharing mechanism.
 ```
 
-Có thể dùng test bảng quyết định, property-based test và kiểm thử tích hợp với API thực tế. **PAP có thể kiểm thử policy bằng mô phỏng**, nhưng quyết định mô phỏng không thay thế kiểm tra tại PEP ở runtime.
+Decision-table tests, property-based tests, and integration tests against real APIs can all be used. **PAP can test policies via simulation**, though simulated decisions never replace runtime enforcement checks at PEP.
 
-## 13. Bài tập vận dụng
+## 13. Application Exercise
 
-Một ứng dụng quản lý chi phí có policy `expense-approval/v2`:
+An expense management app has policy `expense-approval/v2`:
 
-- `employee` chỉ được xem chi phí của mình trong tenant.
-- `manager` được duyệt chi phí của nhân viên trong tenant khi giá trị không vượt `approvalLimit`.
-- `finance_admin` được xem và xuất báo cáo chi phí của tenant khi MFA hợp lệ.
-- Không role nào được truy cập chi phí của tenant khác.
+- `employee` can only view their own expenses within the tenant.
+- `manager` can approve employee expenses within the tenant when the amount does not exceed `approvalLimit`.
+- `finance_admin` can view and export tenant expense reports with valid MFA.
+- No role may access expenses of another tenant.
 
-Yêu cầu mới: thêm role `auditor` được xem báo cáo tổng hợp nhưng không được xuất dữ liệu chi tiết.
+New requirement: add an `auditor` role permitted to view summary reports without exporting detailed data.
 
-Hãy thiết kế một quy trình PAP cho `v3`:
+Design a PAP workflow for `v3`:
 
-1. Xác định **policy ID, scope, owner, author, approver** và quyền quản trị cần thiết.
-2. Viết điều kiện `PERMIT` dành riêng cho `auditor`, bảo đảm không mở quyền `export`, `approve` và không truy cập chéo tenant.
-3. Lập bảng so sánh trước/sau cho ít nhất tám trường hợp, gồm cả `DENY → PERMIT`, dữ liệu ngoài tenant, vai trò hết hiệu lực, mức nhạy cảm và MFA.
-4. Mô tả đường đi `draft → validation → approval → publish → effective`; giải thích vì sao không được dùng bản draft ở PDP.
-5. Chỉ ra ít nhất ba dữ kiện kiểm toán cần lưu khi phát hành và khi một PDP tính quyết định.
-6. Đề xuất cách phát hiện và rollback nếu `v3` vô tình cho `auditor` xuất dữ liệu chi tiết.
+1. Identify **policy ID, scope, owner, author, approver**, and required administrative permissions.
+2. Write `PERMIT` conditions specific to `auditor`, ensuring no `export`, `approve`, or cross-tenant access is opened.
+3. Build a before/after comparison table for at least eight cases, including `DENY → PERMIT`, cross-tenant data, inactive roles, sensitivity tiers, and MFA.
+4. Trace `draft → validation → approval → publish → effective`; explain why PDPs must not use drafts.
+5. Specify at least three audit fields to store upon publishing and when a PDP computes a decision.
+6. Propose how to detect and roll back if `v3` accidentally lets `auditor` export detailed data.
 
-**Gợi ý tự đối chiếu:** nếu quyền mới chỉ là `report:read-summary`, việc thêm `PERMIT` cho role `auditor` không được tự động áp dụng sang `report:export-detail`. Các rào chắn tenant phải giữ nguyên. Người review cần nhìn thấy mọi khác biệt quyết định giữa v2 và v3; bản có hiệu lực tại PDP phải có version rõ ràng và bằng chứng đã phê duyệt.
+**Self-check hints:** if the new permission is strictly `report:read-summary`, adding `PERMIT` for `auditor` must not bleed into `report:export-detail`. Tenant guardrails must remain intact. Reviewers should see all decision diffs between v2 and v3; the active version at PDPs must have explicit versioning and approval evidence.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**PAP chịu trách nhiệm quản trị policy**, từ lúc đề xuất và soạn thảo tới phê duyệt, phát hành, theo dõi và khôi phục. **PDP đánh giá**, **PEP thực thi**, còn **PIP cung cấp dữ kiện đáng tin cậy** để đánh giá. Việc sửa policy có khả năng thay đổi quyền của cả hệ thống, vì thế PAP cần kiểm soát quyền quản trị theo scope, kiểm thử trường hợp bị từ chối, quản lý phiên bản bất biến, tách trách nhiệm phê duyệt, bảo vệ đường phân phối và ghi log đầy đủ. Chỉ policy đã được phát hành đúng quy trình và đang có hiệu lực mới được dùng để quyết định một yêu cầu truy cập tại server.
+**PAP is responsible for policy governance**, from proposal and authoring through approval, release, monitoring, and recovery. **PDP evaluates**, **PEP enforces**, and **PIP provides trustworthy facts** for evaluation. Policy edits can reshape permissions system-wide, so PAP requires scoped admin permissions, denial testing, immutable versioning, separated approval duties, protected distribution channels, and complete audit trails. Only properly published and active policies may govern access requests on the server.

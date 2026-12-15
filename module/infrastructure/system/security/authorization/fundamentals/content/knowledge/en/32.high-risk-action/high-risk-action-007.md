@@ -1,44 +1,44 @@
-# Anti-tampering: bảo vệ tính toàn vẹn của hành động rủi ro cao
+# Anti-tampering: Protecting the Integrity of High-Risk Actions
 
-Một ứng dụng SaaS có chức năng thanh toán cho đối tác. Lan là người tạo đề nghị chi `25.000.000 VND` từ tenant `T1`, Bình là người phê duyệt độc lập. Màn hình xác nhận hiển thị tài khoản nhận `ACCT-01`, nhưng một request đến API lại chứa `beneficiaryAccount=ACCT-99` hoặc `tenantId=T2`. Nếu server chỉ kiểm tra “Lan đã đăng nhập”, “Bình có role approver” rồi thực hiện theo các giá trị client gửi, hành động có thể **được thực thi với nội dung khác hẳn nội dung đã được phê duyệt**.
+A SaaS application provides a partner payout feature. Lan creates a payout request for `25,000,000 VND` from tenant `T1`, and Binh is the independent approver. The confirmation screen displays recipient account `ACCT-01`, yet an API request arrives carrying `beneficiaryAccount=ACCT-99` or `tenantId=T2`. If the server only checks "Lan is logged in" and "Binh holds the approver role" and then executes using the client-sent values, the action may **execute with content completely different from what was approved**.
 
-Đó là một dạng **tampering**: dữ liệu định nghĩa hành động, đối tượng, người nhận, điều kiện hay bằng chứng phê duyệt bị sửa đổi ngoài luồng tin cậy. Với hành động rủi ro cao, hậu quả không chỉ là một response sai; nó có thể là chuyển tiền, cấp role quản trị, tắt MFA, xóa tenant hoặc xuất dữ liệu nhạy cảm. Phòng vệ cần kiểm tra **tính toàn vẹn nội dung**, **đúng người có quyền**, **sự ràng buộc giữa ý định–phê duyệt–thực thi**, **trạng thái hiện hành** và **chống sử dụng lại**.
+That is a form of **tampering**: unauthorized modification of data or metadata defining the action, target object, recipient, conditions, or approval evidence outside trusted paths. For high-risk actions, the consequence is not merely a wrong response; it can mean unauthorized fund transfers, admin role grants, MFA disablement, tenant deletion, or sensitive data exfiltration. Defense requires verifying **content integrity**, **authorized actors**, **binding among intent–approval–execution**, **current state**, and **anti-reuse**.
 
-Bài **Anti-tampering** thuộc chương **High-risk action** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Ta vận dụng mô hình phân quyền **subject – action – resource – context**, tách authentication khỏi authorization, kết hợp RBAC/ABAC, quyền theo đối tượng và tenant, enforcement ở server, quản trị policy, audit và kiểm thử truy cập.
+The **Anti-tampering** lesson belongs to the **High-risk action** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. We apply the **subject – action – resource – context** authorization model, separating authentication from authorization, combining RBAC/ABAC, object- and tenant-level permissions, server-side enforcement, policy governance, auditing, and access testing.
 
-> **Nguyên tắc:** Không tin một trường chỉ vì nó nằm trong form ẩn, JWT, JSON, queue message hay approval link. **Tính toàn vẹn (integrity) không tương đương quyền (authorization).** Một lệnh chỉ được thực thi khi nội dung được giữ đúng và ràng buộc với phê duyệt hợp lệ, đồng thời actor, action, tenant, resource, trạng thái và chính sách hiện hành đều cho phép.
+> **Principle:** Never trust a field simply because it lives in a hidden form input, JWT, JSON, queue message, or approval link. **Integrity does not equal authorization.** A command may execute only when content is preserved and bound to a valid approval, while the actor, action, tenant, resource, current state, and active policies all permit it.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **tampering**, phân biệt nó với mất xác thực, BOLA/IDOR, CSRF, replay và privilege escalation.
-2. Xác định dữ liệu cần bảo vệ ở một high-risk command: actor, tenant, action, resource, số tiền, người nhận, role, field, approval, version, expiry và nonce.
-3. Thiết kế **server-authoritative command snapshot**, strict validation, field allowlist và bảo vệ tham số nghiệp vụ, thay vì tin form hoặc request body.
-4. Phân biệt **HMAC/chữ ký số/checksum/hash**, hiểu giới hạn của token ký và thiết kế **purpose/context binding** phù hợp.
-5. Liên kết **người tạo, người duyệt, người thực thi**, áp dụng Separation of Duties (SoD), MFA mới, expiry, approval snapshot và tái kiểm tra quyền.
-6. Sử dụng SQL transaction, compare-and-set (CAS), resource version và idempotency để tránh thay đổi giữa check và commit (TOCTOU).
-7. Kiểm soát integrity qua API, worker, message queue, webhook, export và audit; xây dựng ma trận kiểm thử các trường hợp sửa payload, tráo tenant, dùng lại approval và lỗi dependency.
+1. Explain **tampering**, distinguishing it from broken authentication, BOLA/IDOR, CSRF, replay, and privilege escalation.
+2. Identify data requiring protection in a high-risk command: actor, tenant, action, resource, amount, recipient, role, fields, approvals, versions, expiry, and nonces.
+3. Design **server-authoritative command snapshots**, strict validation, field allowlists, and business parameter protection rather than trusting forms or request bodies.
+4. Distinguish **HMAC/digital signatures/checksums/hashes**, understand limitations of signed tokens, and design appropriate **purpose/context bindings**.
+5. Link **creator, reviewer, executor**, applying Separation of Duties (SoD), fresh MFA, expiry, approval snapshots, and permission re-checks.
+6. Use SQL transactions, compare-and-set (CAS), resource versions, and idempotency to prevent modifications between check and commit (TOCTOU).
+7. Enforce integrity across APIs, workers, message queues, webhooks, exports, and audits; build a test matrix covering payload tampering, tenant swaps, approval reuse, and dependency failures.
 
-## 2. Tampering chính xác là gì trong authorization?
+## 2. What exactly is tampering in authorization?
 
-**Tampering** là thay đổi trái phép nội dung hoặc metadata mà hệ thống dùng để ra quyết định hoặc thực thi thao tác. Không nhất thiết cần phá chữ ký mật mã: đôi khi attacker chỉ sửa được field mà server **đã không đưa vào bản phê duyệt**, hoặc đổi reference ID để API tải một bản ghi khác.
+**Tampering** is unauthorized modification of content or metadata that the system relies on to make decisions or execute operations. It does not necessarily require breaking cryptographic signatures: sometimes an attacker merely alters a field that the server **left out of the approval record**, or swaps a reference ID so the API loads a different record.
 
-| Vị trí sửa đổi | Ví dụ | Nếu thiếu bảo vệ |
+| Modification point | Example | If protection is missing |
 | --- | --- | --- |
-| **Request body** | Đổi `amount` từ 25 triệu thành 250 triệu | Phê duyệt cho giá trị A nhưng thực thi B |
-| **Route/query param** | Đổi `tenantId=T1` thành `T2`, `resourceId` thành ID khác | BOLA/IDOR, cross-tenant |
-| **Hidden form field** | Đổi `requestedRole=viewer` thành `tenant_admin` | Tự nâng role bằng mass assignment |
-| **Client-generated price** | Đổi `totalPrice`, `fee`, `discount` | Bypass chính sách hạn mức |
-| **Approval reference** | Gửi `approvalId` của một giao dịch khác | Lấy approval của A để thực hiện B |
-| **Signed link** | Đổi path, recipient hoặc query option không được ký | Truy cập/tải artifact ngoài phạm vi |
-| **Queue message** | Worker nhận `approved=true` hoặc `tenantId` giả | Confused deputy, thực thi job ngoài quyền |
-| **Database record** | Sửa draft sau khi reviewer đã duyệt | Approval không còn gắn với nội dung được xét |
-| **Audit record** | Xóa/sửa ai phê duyệt hoặc thời điểm commit | Che dấu thay đổi trái quyền |
+| **Request body** | Changes `amount` from 25M to 250M | Approved for A yet executes B |
+| **Route/query param** | Changes `tenantId=T1` to `T2`, or swaps `resourceId` | BOLA/IDOR, cross-tenant access |
+| **Hidden form field** | Changes `requestedRole=viewer` to `tenant_admin` | Self-elevates role via mass assignment |
+| **Client-generated price** | Alters `totalPrice`, `fee`, `discount` | Bypasses limit policies |
+| **Approval reference** | Submits `approvalId` from another transaction | Uses A's approval to execute B |
+| **Signed link** | Modifies unsigned path, recipient, or query option | Accesses/downloads out-of-scope artifacts |
+| **Queue message** | Worker receives spoofed `approved=true` or `tenantId` | Confused deputy, executes out-of-scope job |
+| **Database record** | Edits draft after reviewer already approved | Approval no longer matches reviewed content |
+| **Audit record** | Deletes/edits who approved or commit timestamp | Conceals unauthorized changes |
 
-### 2.1. Một lệnh có nhiều phần liên quan đến quyền
+### 2.1. A command has multiple permission-relevant parts
 
-Với một high-risk command:
+For a high-risk command:
 
 ```text
 Command = {
@@ -46,7 +46,7 @@ Command = {
   action:         payout:create
   tenantId:       T1
   resourceId:     PAY-042
-  amountMinor:    25000000   // ví dụ VND với đơn vị nhỏ nhất được quy định
+  amountMinor:    25000000   // example VND in defined minor units
   currency:       VND
   beneficiaryId:  BENEF-01
   sourceAccount:  WALLET-01
@@ -57,126 +57,126 @@ Command = {
 }
 ```
 
-Trong code thực, **các giá trị này không nên được nhận trọn gói rồi tin từ client**. `subject` lấy từ authentication, `tenantId` phải xác minh membership, beneficiary/source account lấy từ dữ liệu có thẩm quyền, amount/currency phải qua business validation, `policyVersion` và `resourceVersion` lấy từ service/DB. Approval phải gắn **đúng snapshot**.
+In real code, **these values must never be accepted wholesale and trusted from the client**. `subject` comes from authentication, `tenantId` must verify membership, beneficiary/source accounts come from authoritative stores, amount/currency must pass business validation, and `policyVersion` and `resourceVersion` come from services/DB. Approvals must bind to the **exact snapshot**.
 
-### 2.2. Tính toàn vẹn khác quyền được phép
+### 2.2. Integrity differs from permitted authorization
 
-Một payload ký hợp lệ có thể chứng minh **nội dung không đổi kể từ khi một thành phần nắm khóa tạo chữ ký**, nhưng chưa chứng minh:
+A validly signed payload proves **content has not changed since a key-holding component created the signature**, yet does not prove:
 
-- Người cầm payload **được phép** thực hiện action hiện tại.
-- Người ký là **reviewer độc lập** có thẩm quyền.
-- Token chưa hết hạn, chưa bị dùng lại hoặc chưa bị thu hồi.
-- Resource còn ở trạng thái cho phép; tenant/ACL/role còn hợp lệ.
-- Data classification, hạn mức, risk/step-up policy hiện hành cho phép thao tác.
+- The bearer of the payload **is permitted** to perform the current action.
+- The signer is an **independent reviewer** with authority.
+- The token is unexpired, unconsumed, and unrevoked.
+- The resource remains in an allowed state; tenant/ACL/roles remain valid.
+- Data classification, limits, and active risk/step-up policies permit the operation.
 
-Do đó, server phải có hai nhánh bắt buộc:
+Therefore, the server requires two mandatory branches:
 
 ```text
-Integrity / intent binding: request khớp nội dung đã xác nhận?
-Authorization: actor, action, resource, context có quyền không?
+Integrity / intent binding: does the request match confirmed content?
+Authorization: are actor, action, resource, and context permitted?
 
-PERMIT chỉ khi CẢ HAI đạt và các nghĩa vụ bắt buộc đã hoàn tất.
+PERMIT only when BOTH succeed and mandatory obligations are satisfied.
 ```
 
-### 2.3. Phân biệt những cơ chế gần nhau
+### 2.3. Distinguishing closely related mechanisms
 
-| Cơ chế | Bảo vệ chính | Không tự thay thế |
+| Mechanism | Primary protection | Does NOT automatically replace |
 | --- | --- | --- |
-| **Authentication** | Ai/ứng dụng nào trình credential? | Permission và payload integrity |
-| **Authorization (RBAC/ABAC/ACL)** | Ai được thực hiện action trên resource nào? | Chống thay nội dung phê duyệt |
-| **Strict input validation** | Cấu trúc/giá trị có hợp lệ theo schema? | Chữ ký, approval và current permission |
-| **Integrity signature/HMAC** | Nội dung được bảo vệ khỏi sửa trái phép theo khóa tin cậy | Phê duyệt độc lập và quyền hiện hành |
-| **CSRF protection** | Chặn request state-changing không có proof phù hợp từ browser | Business permission, mọi dạng tampering |
-| **Replay protection** | Chặn dùng lại bằng chứng/lệnh khi không được phép | Tính toàn vẹn nội dung và authorization |
-| **Idempotency** | Hạn chế side effect trùng khi retry | Quyền thực hiện operation |
-| **Audit tamper-evidence** | Hỗ trợ phát hiện lịch sử bị sửa | Ngăn side effect ngay tại PEP |
+| **Authentication** | Which user/app presented credentials? | Permissions and payload integrity |
+| **Authorization (RBAC/ABAC/ACL)** | Who may perform which action on which resource? | Preventing approved-content tampering |
+| **Strict input validation** | Do structure/values satisfy schema? | Signatures, approvals, and current permissions |
+| **Integrity signature/HMAC** | Protects content against unauthorized modification relative to a trusted key | Independent approvals and live permissions |
+| **CSRF protection** | Blocks state-changing browser requests lacking valid proof | Business permissions, all tampering forms |
+| **Replay protection** | Prevents disallowed reuse of proofs/commands | Content integrity and authorization |
+| **Idempotency** | Limits duplicate side effects on retries | Permission to perform the operation |
+| **Audit tamper-evidence** | Aids detecting history alteration | Blocking unauthorized side effects at PEP |
 
-Một hệ thống đủ các ô “authentication, CSRF, HMAC” nhưng thiếu **tenant/object authorization** vẫn có thể cho user T1 thực hiện action trên tài nguyên T2. Ngược lại, RBAC hoàn chỉnh nhưng approval không gắn nội dung có thể cho phép “duyệt A, thực hiện B”.
+A system checking all boxes for "authentication, CSRF, HMAC" while lacking **tenant/object authorization** can still let a T1 user act on T2 resources. Conversely, complete RBAC without content-bound approvals can allow "approve A, execute B."
 
-## 3. Threat model cho high-risk action
+## 3. Threat model for high-risk actions
 
-Giả sử có ba chủ thể:
+Suppose there are three principals:
 
-- **Requester:** Lan được phép tạo đề nghị thanh toán trong T1, nhưng **không tự duyệt** giao dịch của mình.
-- **Approver:** Bình có role `payout_approver` tại T1 và MFA mới; chỉ có quyền duyệt khi amount/beneficiary/state đúng policy.
-- **Executor:** service `payout-worker` có quyền kỹ thuật gọi cổng thanh toán cho **job đã phê duyệt**, không mang role ứng dụng của Bình.
+- **Requester:** Lan may create payout proposals in T1, yet **must not self-approve** her own transactions.
+- **Approver:** Binh holds `payout_approver` in T1 with fresh MFA; authorized to approve only when amount/beneficiary/state satisfy policy.
+- **Executor:** service `payout-worker` holds technical credentials to call the payment gateway for **approved jobs**, without carrying Binh's application role.
 
-Một attacker có thể là user có quyền thấp, một session bị chiếm, một client sửa request, một worker nhận message giả hoặc một actor nội bộ có permission nhưng **muốn đổi điều kiện giao dịch sau approval**.
+An attacker may be a low-privilege user, a hijacked session, a request-tampering client, a worker consuming forged messages, or an internal actor holding permissions who **attempts to alter transaction terms post-approval**.
 
-### 3.1. Ranh giới tin cậy
+### 3.1. Trust boundaries
 
 ```mermaid
 flowchart TD
-    C[Browser/mobile/API client không đáng tin] --> E[PEP: authn, CSRF nếu cookie, strict parsing]
-    E --> S[Service: canonical command từ dữ liệu server]
-    M[PIP: IAM, membership, ACL, beneficiary, limit] --> S
+    C[Untrusted browser/mobile/API client] --> E[PEP: authn, CSRF if cookie, strict parsing]
+    E --> S[Service: canonical command from server data]
+    M[PIP: IAM, membership, ACL, beneficiary, limits] --> S
     P[PAP/PDP: policy version, RBAC/ABAC, SoD] --> S
-    S --> D{Requester được tạo request?}
-    D -->|Không| X[DENY, audit]
-    D -->|Có| R[Persist immutable request snapshot + digest]
-    R --> A[Reviewer độc lập xem chính snapshot]
-    A --> V{Approval bind đúng digest và reviewer có quyền?}
-    V -->|Không| X
-    V -->|Có| J[Pending execution job mang opaque ID]
-    J --> W[Worker reload, revalidate policy/expiry/resource state]
+    S --> D{Requester allowed to create request?}
+    D -->|No| X[DENY, audit]
+    D -->|Yes| R[Persist immutable request snapshot + digest]
+    R --> A[Independent reviewer views exact snapshot]
+    A --> V{Approval binds exact digest and reviewer authorized?}
+    V -->|No| X
+    V -->|Yes| J[Pending execution job carrying opaque ID]
+    J --> W[Worker reloads, revalidates policy/expiry/resource state]
     W --> K{Current permit + CAS + idempotency?}
-    K -->|Không| X
-    K -->|Có| O[Commit/outbox đúng nội dung đã duyệt]
-    O --> L[Audit và đối soát side effect thật]
+    K -->|No| X
+    K -->|Yes| O[Commit/outbox exact approved content]
+    O --> L[Audit and reconcile real side effects]
 ```
 
-Đừng chuyển **quyền của Bình** sang worker bằng cách gửi `isApprover=true` trong queue. Worker chỉ có thể thực thi **yêu cầu đã được server phê duyệt, còn hiệu lực và đúng scope**, qua một service permission riêng.
+Never transfer **Binh's authority** to the worker by embedding `isApprover=true` in a queue message. The worker may only execute **server-approved, active, in-scope requests** through a dedicated service permission.
 
-### 3.2. Những bất biến cần thiết
+### 3.2. Essential invariants
 
-1. **Tenant binding:** requester, approver, command, beneficiary, source account và worker job phải thuộc scope tenant được cho phép.
-2. **Action binding:** phê duyệt `payout:create` không mở quyền `tenant:delete` hay `role:assign`.
-3. **Resource binding:** approval trên `PAY-042` không thể gắn cho `PAY-043`.
-4. **Content binding:** số tiền, tiền tệ, người nhận, tài khoản nguồn, hạn mức và dữ liệu trọng yếu được gắn với bản đã duyệt.
-5. **Identity binding:** reviewer được xác thực tại thời điểm duyệt, thỏa SoD và policy.
-6. **Temporal binding:** approval có thời điểm hiệu lực/hết hạn; revoke phải được tôn trọng.
-7. **Single-use/idempotency:** một approval không được tạo các payout độc lập lặp lại.
-8. **Commit binding:** trạng thái resource, role/grant/policy và snapshot được kiểm tra tại điểm tác động.
-9. **Attribution:** audit tách người tạo, người duyệt và worker; không giả người duyệt là actor của side effect.
+1. **Tenant binding:** requester, approver, command, beneficiary, source account, and worker job must belong to permitted tenant scopes.
+2. **Action binding:** approving `payout:create` never unlocks `tenant:delete` or `role:assign`.
+3. **Resource binding:** an approval for `PAY-042` cannot attach to `PAY-043`.
+4. **Content binding:** amount, currency, recipient, source account, limits, and critical fields bind to the approved version.
+5. **Identity binding:** the reviewer is authenticated at approval time, satisfying SoD and policy.
+6. **Temporal binding:** approvals have validity/expiration timestamps; revocations must be respected.
+7. **Single-use/idempotency:** one approval must not spawn repeated independent payouts.
+8. **Commit binding:** resource state, roles/grants/policies, and snapshots are verified at the point of impact.
+9. **Attribution:** audits separate creator, reviewer, and worker; never misattribute the reviewer as the direct executor of side effects.
 
-### 3.3. Dữ liệu nào phải lấy từ server?
+### 3.3. Which data must come from the server?
 
-| Giá trị | Client có thể đề xuất | Nguồn sự thật khi quyết định |
+| Value | Client may propose | Authoritative source at decision time |
 | --- | --- | --- |
-| `actorId` | Không | Authentication/IAM |
-| `tenantId` | Có thể chọn tenant | Membership/tenant binding được server xác minh |
-| `resourceId` | Có thể tham chiếu | Repository lookup đúng tenant |
-| `amount`, `currency` | Có thể đề xuất | Strict business validation, ledger/fee/limit policy |
-| `beneficiaryId` | Có thể chọn trong danh sách | Server repository xác minh ownership/status |
-| `sourceAccountId` | Có thể chọn | Server kiểm tra chủ sở hữu, hạn mức, trạng thái |
-| `role` hoặc `grant` muốn cấp | Có thể đề nghị | Permission ceiling, SoD, approval workflow |
-| `approvedBy`/`approvedAt` | Không | Approval service/audit đáng tin |
-| `policyVersion` | Không | PAP/policy registry |
-| `resourceVersion` | Không | DB/repository |
-| `nonce`/`expiresAt` | Không tự quyết định | Service tạo và quản lý theo policy |
+| `actorId` | No | Authentication/IAM |
+| `tenantId` | May select tenant | Server-verified membership/tenant binding |
+| `resourceId` | May reference | Tenant-scoped repository lookup |
+| `amount`, `currency` | May propose | Strict business validation, ledger/fee/limit policies |
+| `beneficiaryId` | May select from list | Server repository verifying ownership/status |
+| `sourceAccountId` | May select | Server checks owner, limits, status |
+| `role` or `grant` to assign | May propose | Permission ceiling, SoD, approval workflow |
+| `approvedBy`/`approvedAt` | No | Trusted approval service/audit |
+| `policyVersion` | No | PAP/policy registry |
+| `resourceVersion` | No | DB/repository |
+| `nonce`/`expiresAt` | Cannot decide | Server-generated and policy-managed |
 
-**Client-supplied values là đề xuất, không phải quyền.** Hidden inputs, disabled form fields, localStorage, client validation và UI confirmation chỉ phục vụ UX; chúng không bảo đảm toàn vẹn hoặc authorization tại server.
+**Client-supplied values are proposals, not permissions.** Hidden inputs, disabled form fields, localStorage, client validation, and UI confirmations exist solely for UX; they never guarantee integrity or server authorization.
 
-## 4. Chặn tampering từ giao diện đến API
+## 4. Blocking tampering from UI to API
 
-### 4.1. Hidden field không bí mật và không bất biến
+### 4.1. Hidden fields are neither secret nor immutable
 
 ```html
-<!-- Ví dụ cố ý thiếu an toàn nếu server tin các field này. -->
+<!-- Intentionally insecure example if server trusts these fields. -->
 <form action="/tenants/T1/payouts" method="POST">
   <input type="hidden" name="tenantId" value="T1">
   <input type="hidden" name="amount" value="25000000">
   <input type="hidden" name="beneficiaryId" value="BENEF-01">
   <input type="hidden" name="approved" value="true">
-  <button type="submit">Tạo đề nghị</button>
+  <button type="submit">Create proposal</button>
 </form>
 ```
 
-Hidden field vẫn là input do browser gửi và có thể sửa. Trường `approved=true` **không phải** một approval. Giá trị amount/beneficiary phải được kiểm tra, và tenant/membership phải do server xác minh.
+Hidden fields are still browser-submitted inputs and can be modified. `approved=true` is **not** an approval. Amount/beneficiary values must be validated, and tenant/membership must be verified server-side.
 
-### 4.2. Strict schema và field allowlist
+### 4.2. Strict schemas and field allowlists
 
-Ví dụ yêu cầu **chỉ chứa những giá trị user được phép đề xuất**:
+Example request containing **only values the user is permitted to propose**:
 
 ```json
 {
@@ -184,13 +184,13 @@ Ví dụ yêu cầu **chỉ chứa những giá trị user được phép đề 
   "beneficiaryId": "BENEF-01",
   "amountMinor": 25000000,
   "currency": "VND",
-  "reason": "Thanh toán dịch vụ tháng 11"
+  "reason": "November service payment"
 }
 ```
 
-Endpoint tạo đề nghị không nhận `approvedBy`, `state=APPROVED`, `isAdmin`, `tenantId`, `policyVersion`, `riskApproved` hoặc `feeOverride` từ body. Nếu body có unknown fields, policy minh họa **từ chối toàn bộ** thay vì âm thầm truyền qua ORM.
+The proposal-creation endpoint must not accept `approvedBy`, `state=APPROVED`, `isAdmin`, `tenantId`, `policyVersion`, `riskApproved`, or `feeOverride` in the body. If unknown fields appear, the illustrative policy **rejects the entire request** rather than silently passing them to an ORM.
 
-Mã mẫu:
+Sample code:
 
 ```ts
 type PayoutProposal = Readonly<{
@@ -237,56 +237,56 @@ function parsePayoutProposal(input: unknown): PayoutProposal {
 }
 ```
 
-**Giới hạn:** Đây là parser minh họa, không thay JSON parser/framework được kiểm chứng. Trong production cần xử lý duplicate JSON keys, Unicode normalization, integer/decimal units, định danh canonical, số âm/overflow, content type, request size, parser differences và giới hạn nghiệp vụ riêng. Với tiền tệ có đơn vị thập phân, dùng **integer minor units hoặc decimal chính xác**, không dựa trên floating-point để so sánh amount/fee.
+**Limitations:** This is an illustrative parser, not a replacement for vetted JSON parsers/frameworks. Production must handle duplicate JSON keys, Unicode normalization, integer/decimal units, canonical identifiers, negatives/overflow, content types, request sizes, parser discrepancies, and business-specific bounds. For decimal currencies, use **integer minor units or exact decimals**, never relying on floating-point to compare amounts/fees.
 
-### 4.3. Không tính quyền từ những gì UI hiển thị
+### 4.3. Do not derive permissions from what the UI displays
 
-Nếu UI ẩn dropdown chọn `tenant_admin`, caller vẫn có thể gửi `requestedRole=tenant_admin`. Phải kiểm tra **permission ceiling** và action `role:assign` tại server. Tương tự, client có thể đổi ID resource trong URL mà không cần sửa body.
+Even if the UI hides `tenant_admin` from a dropdown, callers can send `requestedRole=tenant_admin`. You must enforce **permission ceilings** and `role:assign` actions server-side. Likewise, clients can alter resource IDs in the URL without touching the body.
 
 ```text
 POST /tenants/T2/payouts
-Cookie/token: subject Lan ở T1
+Cookie/token: subject Lan in T1
 Body: { "sourceAccountId": "WALLET-T2", ... }
 
-Expected: DENY do tenant và resource account scope không khớp.
-Không dùng bất kỳ biến body/header nào làm bằng chứng Lan thuộc T2.
+Expected: DENY due to tenant and resource account scope mismatch.
+Never treat any body/header variable as proof Lan belongs to T2.
 ```
 
-### 4.4. Immutable snapshot thay cho “chỉnh draft đã duyệt”
+### 4.4. Immutable snapshots instead of "editing approved drafts"
 
-Một workflow an toàn nên tách:
+A secure workflow should separate:
 
 ```text
 PENDING_DRAFT
-   └── Submit: server validate và đóng băng content version V7
+   └── Submit: server validates and freezes content version V7
              └── PENDING_APPROVAL
-                    └── Reviewer xem CHÍNH snapshot V7
+                    └── Reviewer inspects EXACT snapshot V7
                            └── APPROVED snapshot V7
-                                  └── EXECUTE V7 hoặc từ chối
+                                  └── EXECUTE V7 or reject
 ```
 
-Khi requester sửa amount hoặc beneficiary sau submit, hệ thống tạo **phiên bản mới** và vô hiệu approval đang gắn phiên bản cũ; không giữ trạng thái “APPROVED” cho nội dung mới. Một mã hash của snapshot là cách hỗ trợ so sánh, nhưng **không thay việc kiểm soát quyền ghi và version của bản ghi trong DB**.
+If the requester modifies amount or beneficiary after submit, the system creates a **new version** and invalidates approvals bound to the previous version; never retain `APPROVED` status for new content. A snapshot hash helps verify equality, yet **does not replace DB write access controls and record versioning**.
 
-## 5. Hash, HMAC, chữ ký số và token bảo vệ nội dung
+## 5. Hashes, HMACs, digital signatures, and content-protecting tokens
 
-Anti-tampering có thể dùng **cryptographic integrity**, nhưng phải chọn cơ chế theo đúng ranh giới tin cậy. Khi tất cả quyết định đều xảy ra trên cùng backend và có database đáng tin, một **immutable command snapshot lưu server-side** thường dễ kiểm soát hơn việc phát token phê duyệt tự chứa rồi tin vào dữ liệu client.
+Anti-tampering can use **cryptographic integrity**, provided the mechanism fits the trust boundary. When all decisions occur within one backend backed by a trusted database, a **server-side immutable command snapshot** is typically simpler to govern than issuing self-contained approval tokens and trusting client-carried payloads.
 
-### 5.1. So sánh cơ chế
+### 5.1. Comparing mechanisms
 
-| Cơ chế | Đặc tính | Giới hạn |
+| Mechanism | Property | Limitations |
 | --- | --- | --- |
-| Hash mật mã, ví dụ SHA-256 | Cho digest của đúng byte nội dung | Ai cũng tính lại được; **không chứng minh nguồn hay quyền** |
-| **HMAC** bằng khóa bí mật của server | Kiểm tra nội dung do bên giữ secret bảo vệ khỏi sửa đổi | Các bên cùng biết secret đều tạo được MAC; không có non-repudiation |
-| **Chữ ký số** (Ed25519, ECDSA, RSA...) | Bên giữ private key ký; verifier dùng public key | Phải quản lý trust/key và bind đầy đủ context; ký đúng không tự là permit |
-| TLS/mTLS | Bảo vệ kênh truyền và có thể xác thực client/service | Không chứng minh nội dung lưu ở DB/queue vẫn giữ nguyên sau đó |
-| Database version/CAS | Chặn update khi trạng thái khác snapshot đã kiểm tra | Không tự chứng minh actor có permission |
-| Hệ thống audit bất biến/tamper-evident | Hỗ trợ phát hiện chỉnh sửa lịch sử | Không ngăn request trái quyền trước commit |
+| Cryptographic hash, e.g., SHA-256 | Produces digest of exact content bytes | Anyone can recompute it; **proves neither origin nor permission** |
+| **HMAC** with server secret key | Verifies content was protected against alteration by a secret holder | Any party sharing the secret can forge MACs; no non-repudiation |
+| **Digital signature** (Ed25519, ECDSA, RSA...) | Private-key holder signs; verifiers check via public key | Requires key/trust management and full context binding; valid signature ≠ permit |
+| TLS/mTLS | Protects transport channel and can authenticate client/service | Does not prove data at rest in DB/queues remained intact afterward |
+| Database version/CAS | Blocks updates when state differs from checked snapshot | Does not itself prove actor holds permission |
+| Immutable/tamper-evident audit system | Aids detecting post-facto history edits | Does not block unauthorized requests before commit |
 
-**Sai lầm:** `SHA256(amount + beneficiary)` gửi cho client cùng amount/beneficiary không ngăn được sửa giá trị, vì client tính lại hash mới. Nếu dùng MAC hoặc chữ ký, **khóa phải thuộc bên có thẩm quyền**, không nằm trong JavaScript browser, source app mobile hoặc request.
+**Mistake:** Sending `SHA256(amount + beneficiary)` to the client alongside amount/beneficiary fails to stop tampering, because the client simply recomputes the hash. With MACs or signatures, **keys must stay exclusively with authoritative parties**, never inside browser JavaScript, mobile app binaries, or requests.
 
-### 5.2. Ký **đủ** những trường có ý nghĩa bảo mật
+### 5.2. Sign **enough** security-relevant fields
 
-Một token integrity dành cho high-risk command cần có scope ngữ nghĩa:
+An integrity token for a high-risk command needs semantic scoping:
 
 ```json
 {
@@ -304,13 +304,13 @@ Một token integrity dành cho high-risk command cần có scope ngữ nghĩa:
 }
 ```
 
-Đây là **payload minh họa**. Không có `approved=true` chỉ vì token intent được ký; approval phải được tạo bởi workflow riêng. Các trường có ý nghĩa bảo mật nên bao gồm **purpose, issuer/audience, actor/session binding theo yêu cầu, tenant, action, resource, version, digest, expiry và nonce**. Token dùng cho `payout-confirm-endpoint` không được dùng làm token gọi `user:delete`.
+This is an **illustrative payload**. There is no `approved=true` merely because an intent token is signed; approvals come from a dedicated workflow. Security-relevant fields should include **purpose, issuer/audience, actor/session binding as required, tenant, action, resource, version, digest, expiry, and nonce**. Tokens issued for `payout-confirm-endpoint` must never be accepted for `user:delete`.
 
-Một token có chữ ký hợp lệ nhưng không bind `tenantId` hoặc `resourceId` có thể bị **cắt–dán** vào yêu cầu khác. Một token không có `nonce/one-time state` có thể bị **replay** nhiều lần. Token hết hạn vẫn cần bị chặn, và token chưa hết hạn vẫn cần tái kiểm tra trạng thái/authorization.
+A validly signed token missing `tenantId` or `resourceId` bindings can be **cut-and-pasted** into another request. A token lacking `nonce/one-time state` can be **replayed** multiple times. Expired tokens must still be blocked, and unexpired tokens must still trigger live state/authorization re-checks.
 
-### 5.3. Canonicalization: ký cùng một ý nghĩa, không ký chuỗi mơ hồ
+### 5.3. Canonicalization: sign exact meaning, not ambiguous strings
 
-Hai JSON có thể diễn đạt cùng một object nhưng khác thứ tự key; ngược lại, các parser khác nhau có thể xử lý duplicate keys, Unicode normalization hoặc số tiền khác nhau:
+Two JSON payloads can represent the same object with different key orders; conversely, different parsers may treat duplicate keys, Unicode normalization, or numeric amounts differently:
 
 ```json
 {"amountMinor":25000000,"currency":"VND"}
@@ -320,124 +320,124 @@ Hai JSON có thể diễn đạt cùng một object nhưng khác thứ tự key;
 {"currency":"VND","amountMinor":25000000}
 ```
 
-Nếu producer và verifier không thống nhất byte representation, MAC/signature có thể fail dù nội dung tương đương, hoặc tệ hơn: hai thành phần hiểu **khác nhau** về giá trị. Những quy tắc nên có:
+If producer and verifier disagree on byte representations, MAC/signatures either fail on valid equivalents or—worse—two components interpret **different values**. Recommended rules:
 
-1. **Strict parsing trước canonicalization**: từ chối duplicate JSON keys, unknown fields, object lồng không cần thiết, số không nguyên, NaN/Infinity/overflow.
-2. **Schema cố định với thứ tự trường/kiểu dữ liệu xác định**, hoặc dùng một chuẩn JSON canonicalization được hỗ trợ bởi thư viện đáng tin.
-3. **Amount là integer minor units/decimal chính xác**, không sử dụng floating-point tùy tiện hay định dạng ngôn ngữ địa phương.
-4. **ID chuẩn hóa tại server**; không cho phép đường dẫn `/T1/../T2`, alias, Unicode confusable hoặc percent encoding khác dẫn tới object khác.
-5. **Timestamp dùng instant UTC**, định dạng cố định; không tin timestamp tự khai để tăng expiry.
-6. **Không ký một phần body** rồi để field ngoài chữ ký ảnh hưởng business operation.
+1. **Strict parsing before canonicalization**: reject duplicate JSON keys, unknown fields, unnecessary nested objects, non-integers, NaN/Infinity/overflow.
+2. **Fixed schema with deterministic field order/types**, or a standard JSON canonicalization backed by a trusted library.
+3. **Amounts as integer minor units/exact decimals**, never arbitrary floats or locale-formatted strings.
+4. **Server-canonicalized IDs**; disallow `/T1/../T2` path traversal, aliases, Unicode confusables, or alternative percent-encodings resolving to other objects.
+5. **Timestamps as UTC instants** in fixed format; never trust self-asserted timestamps to extend expiry.
+6. **Never sign only part of a body** while allowing unsigned fields to influence business logic.
 
-Với dữ liệu lưu trong DB, **command digest phải được tính từ snapshot chuẩn hóa do server phát hành**, không phải digest được client gửi lên để server tự tin.
+For DB-stored records, **command digests must be computed from the server-issued canonical snapshot**, never a client-sent digest trusted blindly.
 
-### 5.4. Token ký không phải session hoặc permission cuối
+### 5.4. Signed tokens are neither sessions nor final permissions
 
-Server nhận một integrity token cần đồng thời xác minh:
+A server receiving an integrity token must verify all of the following simultaneously:
 
 ```text
-1. Format, signature/MAC, key ID, purpose, issuer và audience.
-2. Actor/session/tenant/resource binding phù hợp.
-3. Thời gian hiện tại nằm trong hiệu lực token.
-4. Nonce/jti chưa sử dụng hoặc chưa bị revoke.
-5. Snapshot version/digest vẫn khớp bản đang được duyệt.
-6. Current RBAC/ABAC/object permission + SoD + MFA/approval đạt.
-7. Resource state và external side effect policy còn cho phép.
-8. Commit/idempotency guard ngăn chạy lặp hoặc chạy với dữ liệu đã đổi.
+1. Format, signature/MAC, key ID, purpose, issuer, and audience.
+2. Matching actor/session/tenant/resource bindings.
+3. Current time falls within token validity.
+4. Nonce/jti is unused and unrevoked.
+5. Snapshot version/digest still matches the version under approval.
+6. Current RBAC/ABAC/object permissions + SoD + MFA/approvals pass.
+7. Resource state and external side-effect policies still permit.
+8. Commit/idempotency guard prevents duplicate execution or acting on stale data.
 ```
 
-**Không** dùng một token tự chứa có `approval=true` thay cho PIP/DB lookup khi nghiệp vụ yêu cầu revoke tức thời. Thời gian hiệu lực của token ký có thể dài hơn thời gian quyền của actor nếu role bị gỡ giữa chừng; hệ thống phải xử lý theo revocation contract.
+**Never** rely on a self-contained token with `approval=true` instead of PIP/DB lookups when immediate revocation is required. A signed token's lifetime can outlast an actor's permissions if a role is revoked mid-flight; handle this per your revocation contract.
 
-### 5.5. Quản lý khóa và crypto agility
+### 5.5. Key management and crypto agility
 
-Nếu dùng HMAC/chữ ký trong production:
+When using HMAC/signatures in production:
 
-- Secret/private key nằm trong secret manager/HSM/KMS theo rủi ro, **không** trong frontend/repository/log.
-- Dùng thuật toán và độ dài khóa được duyệt; không tự thiết kế cipher.
-- Có `kid` để hỗ trợ rotation; verifier **không** tin URL key do token tự chỉ định.
-- Tách khóa hoặc domain separation cho các purpose khác nhau, tránh token ký ở service A được chấp nhận như token service B.
-- Giới hạn lifetime, kích thước token, rate verification, đường lỗi và audit.
-- Khi lộ khóa, phải có cơ chế revoke những token có thể bị forge, xử lý key rotation và ảnh hưởng tới job đang chờ.
+- Store secrets/private keys in a secret manager/HSM/KMS commensurate with risk, **never** in frontends, repos, or logs.
+- Use approved algorithms and key sizes; never invent custom ciphers.
+- Include `kid` to support rotation; verifiers must **never** trust key URLs specified inside tokens.
+- Separate keys or use domain separation across purposes so tokens signed for service A are never accepted as tokens for service B.
+- Bound token lifetimes, sizes, verification rates, error paths, and audits.
+- Upon key compromise, have procedures to revoke potentially forged tokens, rotate keys, and handle in-flight jobs.
 
-HMAC hợp lệ chỉ chứng minh **một bên có khóa** đã tạo MAC; nếu chính service nắm khóa bị xâm phạm, integrity proof không giúp tách biệt hành động của attacker khỏi service. Với approval giá trị cao có thể cần một hệ thống phê duyệt độc lập, transaction signing hoặc chứng thực phần cứng tùy threat model.
+A valid HMAC proves only that **some key holder** generated the MAC; if the key-holding service itself is compromised, integrity proofs cannot distinguish attacker actions from service actions. High-value approvals may require an independent approval service, transaction signing, or hardware attestation depending on your threat model.
 
-## 6. Workflow phê duyệt: anti-tampering phải gắn nội dung và người duyệt
+## 6. Approval workflows: anti-tampering must bind content and approvers
 
-### 6.1. Người tạo và người duyệt khác nhau
+### 6.1. Creator and approver must be distinct
 
-**Separation of Duties (SoD)** giảm rủi ro một actor tự tạo và phê duyệt giao dịch nhạy cảm:
+**Separation of Duties (SoD)** reduces the risk of one actor both creating and approving sensitive transactions:
 
 ```text
-Lan (requester): payout:create-request ở T1
-Bình (approver): payout:approve ở T1
-Payout worker: payout:execute-approved ở T1, đúng job
+Lan (requester): payout:create-request in T1
+Binh (approver): payout:approve in T1
+Payout worker: payout:execute-approved in T1, exact job
 
 Forbidden:
-  Lan tự approve request do Lan tạo.
-  Bình duyệt T2 bằng quyền approver T1.
-  Worker suy ra quyền từ header "approvedBy=Bình".
+  Lan self-approving a request Lan created.
+  Binh approving T2 using T1 approver rights.
+  Worker inferring permission from header "approvedBy=Binh".
 ```
 
-Role approver cũng phải có hạn mức/tenant/resource/SoD constraints. Người duyệt phải nhìn thấy **chính snapshot nội dung được đóng băng**, không một bản render khác với bản sẽ thực thi.
+The approver role must also enforce limits/tenant/resource/SoD constraints. Reviewers must view the **exact frozen content snapshot**, not a rendering differing from what will execute.
 
-### 6.2. Review màn hình phải ràng buộc với snapshot
+### 6.2. Review screens must bind to the snapshot
 
-Khi hiển thị màn hình xác nhận, server tải bản immutable snapshot phiên bản V7 gồm:
+When displaying the confirmation screen, the server loads immutable snapshot version V7 containing:
 
-| Thành phần hiển thị | Bằng chứng được lưu |
+| Displayed element | Persisted evidence |
 | --- | --- |
-| Tenant T1 và tài khoản nguồn | Tenant/resource IDs từ DB |
-| Người nhận, số tiền, tiền tệ | Server-normalized beneficiary ID, amount minor units, currency |
-| Lý do và mục đích thanh toán | Nội dung chuẩn hóa và policy disclosure |
+| Tenant T1 and source account | DB tenant/resource IDs |
+| Recipient, amount, currency | Server-normalized beneficiary ID, amount minor units, currency |
+| Reason and payment purpose | Normalized content and policy disclosures |
 | Requester Lan | Authenticated requester ID |
-| Trạng thái hạn mức/rủi ro | PIP data và policy version tại thời điểm review |
-| Version snapshot V7 | Digest/canonical representation và DB version |
+| Limit/risk status | PIP data and policy version at review time |
+| Snapshot version V7 | Digest/canonical representation and DB version |
 
-Sau khi reviewer bấm duyệt, server phải kiểm tra **reviewer vẫn có role, session/MFA mới, approval ticket và đúng snapshot version**. Không nhận các field `amount` hoặc `beneficiary` mới từ request duyệt. Approval endpoint có thể chỉ cần `requestId`, `expectedVersion` và proof thao tác riêng.
+Once the reviewer clicks approve, the server must verify the **reviewer still holds the role, fresh session/MFA, approval ticket, and matching snapshot version**. Never accept new `amount` or `beneficiary` fields from the approval request. The approval endpoint may need only `requestId`, `expectedVersion`, and operation-specific proof.
 
-### 6.3. Nội dung đổi sau approval → bắt buộc reapproval
+### 6.3. Content changed after approval → mandatory re-approval
 
 ```text
-t1: Lan submit amount=25m, beneficiary=B1, snapshotHash=H1.
-t2: Bình xem/approve H1.
-t3: Lan hoặc một integration đổi beneficiary=B2.
-t4: Worker chạy với nội dung B2.
+t1: Lan submits amount=25m, beneficiary=B1, snapshotHash=H1.
+t2: Binh views/approves H1.
+t3: Lan or an integration alters beneficiary=B2.
+t4: Worker runs with content B2.
 
-Nếu approval vẫn trỏ H1 nhưng worker thực thi B2:
-  Đây là integrity/approval-binding failure.
+If approval still points to H1 while worker executes B2:
+  This is an integrity/approval-binding failure.
 ```
 
-Cách phòng vệ:
+Defenses:
 
-- Bản ghi đã submit được giữ **immutable** hoặc chuyển đổi tạo version mới.
-- Nếu thay field trọng yếu, hủy approval của version cũ, mở request mới hoặc đưa về `PENDING_APPROVAL`.
-- Worker tải snapshot authoritative và so **approvedDigest == currentSnapshotDigest** cùng resource version.
-- Không lấy beneficiary mới từ queue mà không xác minh DB.
-- Nếu state đã đổi hoặc request hết hạn, **fail closed**.
+- Keep submitted records **immutable** or require edits to create a new version.
+- If critical fields change, invalidate prior version approvals, open a new request, or revert to `PENDING_APPROVAL`.
+- Workers load the authoritative snapshot and compare **approvedDigest == currentSnapshotDigest** plus resource version.
+- Never pull a new beneficiary from a queue without verifying DB state.
+- If state changed or the request expired, **fail closed**.
 
-### 6.4. Fresh MFA/step-up không thay chữ ký nội dung
+### 6.4. Fresh MFA/step-up does not replace content signing
 
-Một reviewer có MFA mới không bảo đảm approval gắn đúng amount/beneficiary. Ngược lại, snapshot có chữ ký chính xác không chứng minh reviewer có MFA mới. Với giao dịch có hậu quả lớn, có thể yêu cầu xác thực bổ sung **ngay khi phê duyệt**, bảo đảm UI hiển thị nội dung quan trọng và dùng transaction-specific confirmation theo threat model.
+A reviewer having fresh MFA does not guarantee the approval bound the right amount/beneficiary. Conversely, a properly signed snapshot does not prove the reviewer has fresh MFA. For high-impact transactions, require additional authentication **right at approval**, ensure the UI displays critical content, and use transaction-specific confirmation per threat model.
 
-Đừng nhầm **transaction-specific confirmation** với một nút “Tôi đồng ý” trên client: server phải kiểm tra nội dung đang được xác nhận khớp với nội dung sẽ chạy; với ứng dụng đã bị XSS, một CSRF token hay hidden field không chứng minh ý định của người dùng.
+Do not confuse **transaction-specific confirmation** with a client "I agree" button: the server must verify the confirmed content matches what will execute; in an XSS-compromised app, a CSRF token or hidden field does not prove user intent.
 
-### 6.5. Approval timeout, revoke, policy version
+### 6.5. Approval timeouts, revocations, and policy versions
 
-Mỗi approval nên có:
+Each approval should record:
 
-- Người duyệt được xác thực và scope tenant/action.
-- Approval decision ID và **snapshot digest/version**.
-- Thời điểm duyệt, hạn hiệu lực và trạng thái `ACTIVE/REVOKED/USED`.
-- Policy version/approval rules đã áp dụng, cùng cơ chế xử lý khi policy mới thu hẹp quyền.
-- Giới hạn sử dụng (thường một lần cho một high-risk command).
+- Authenticated reviewer and tenant/action scope.
+- Approval decision ID and **snapshot digest/version**.
+- Approval timestamp, expiration time, and `ACTIVE/REVOKED/USED` state.
+- Applied policy version/approval rules, plus rules for handling narrowing policy updates.
+- Usage limits (typically single-use per high-risk command).
 
-Đối với hành động nhạy cảm, nếu reviewer mất permission hoặc approval bị revoke trước commit, worker phải xử lý theo **revocation contract**; không dùng approval cũ vô hạn chỉ vì bản hash của snapshot vẫn khớp.
+For sensitive actions, if a reviewer loses permissions or an approval is revoked before commit, the worker must follow the **revocation contract**; never honor old approvals indefinitely merely because the snapshot hash still matches.
 
-## 7. TypeScript: signed intent proof (mẫu bổ sung, không thay DB authorization)
+## 7. TypeScript: signed intent proof (supplemental pattern, not a substitute for DB authorization)
 
-Trong hệ thống có server-authoritative snapshot, đôi khi UI cần một **proof ngắn hạn** để chứng minh request xác nhận của cùng session khớp với nội dung đã được hiển thị. Ví dụ dưới dùng HMAC để minh họa **binding**, không dùng token này làm approval của reviewer hay permission trực tiếp cho payout.
+In systems with server-authoritative snapshots, the UI sometimes needs a **short-lived proof** proving the confirmation request from the same session matches the displayed content. The example below uses HMAC to illustrate **binding**; never use this token as a reviewer's approval or direct payout permission.
 
-### 7.1. Canonical payload được phát từ server
+### 7.1. Server-issued canonical payload
 
 ```ts
 import {
@@ -448,7 +448,7 @@ type IntentClaims = Readonly<{
   purpose: "payout-review-confirm-v1";
   issuer: "payout-service";
   audience: "payout-confirm";
-  sessionBinding: string; // ID ngẫu nhiên gắn session, KHÔNG phải session cookie/secret
+  sessionBinding: string; // Random session-bound ID, NOT session cookie/secret
   actorId: string;
   tenantId: string;
   requestId: string;
@@ -458,8 +458,8 @@ type IntentClaims = Readonly<{
   nonce: string;
 }>;
 
-// Canonicalization cố định schema/thứ tự trường.
-// Không dùng JSON.stringify() trực tiếp trên object do client gửi.
+// Fixed-schema/order canonicalization.
+// Never pass client objects directly to JSON.stringify().
 function canonicalIntent(p: IntentClaims): string {
   return JSON.stringify([
     p.purpose, p.issuer, p.audience,
@@ -490,9 +490,9 @@ function issueIntentProof(
 }
 ```
 
-**Chỉ server được gọi `issueIntentProof()` sau khi đã xác minh session, tenant, action và tải đúng immutable snapshot.** `serverClaims` không lấy từ client. `sessionBinding` là một **định danh ràng buộc ngẫu nhiên, không thể dùng để xác thực**, do server quản lý riêng trong session store; **không bao giờ nhúng session ID/cookie bí mật** vào payload token vì payload HMAC không được mã hóa và client có thể đọc được. Binding này phải được thay khi session rotate/revoke. HMAC key được quản lý trong secret store; không lưu trong source frontend. Token là **proof cho thao tác confirm có thời hạn**, không phải payout access token và không tự đánh dấu APPROVED.
+**Only the server may call `issueIntentProof()` after verifying session, tenant, action, and loading the exact immutable snapshot.** `serverClaims` never comes from the client. `sessionBinding` is a **random, non-authenticating binding identifier** managed separately in the session store; **never embed secret session IDs/cookies** inside token payloads because HMAC payloads are unencrypted and client-readable. Rotate this binding when sessions rotate/revoke. Store HMAC keys in a secret store, never frontend source. The token is a **time-limited proof for the confirm operation**, not a payout access token, and does not mark `APPROVED`.
 
-### 7.2. Verify proof + bind lại với context và DB
+### 7.2. Verify proof + re-bind to context and DB
 
 ```ts
 function decodeAndVerifyIntentProof(
@@ -514,8 +514,8 @@ function decodeAndVerifyIntentProof(
       !timingSafeEqual(submittedMac, expectedMac)) {
     throw new Error("INTENT_SIGNATURE_INVALID");
   }
-  // Chuỗi array được parse từ dữ liệu đã xác minh MAC; runtime
-  // vẫn phải kiểm tra kiểu/giới hạn trước khi sử dụng.
+  // Array parsed from MAC-verified data; runtime must still
+  // validate types and bounds before use.
   const values: unknown = JSON.parse(canonical);
   if (!Array.isArray(values) || values.length !== 11 ||
       values.some((v, i) => i !== 7 && i !== 9 &&
@@ -550,19 +550,19 @@ function decodeAndVerifyIntentProof(
 }
 ```
 
-Ở code production cần kiểm chứng key ID/rotation, Base64URL canonical encoding, strict JSON types, byte size, Unicode/ID schema, parser exceptions và error handling bằng thư viện crypto/serialization đã được kiểm toán. Bộ kiểm tra trên là **minh họa**, không phải implementation được kiểm định độc lập; không dùng nó thay hệ thống signing/protocol chuẩn nếu đã có.
+Production code must validate key IDs/rotation, canonical Base64URL encoding, strict JSON types, byte limits, Unicode/ID schemas, parser exceptions, and error handling using audited crypto/serialization libraries. These checks are **illustrative**, not an independently audited implementation; never replace standard signing protocols if available.
 
-### 7.3. Điều kiện bắt buộc sau verify
+### 7.3. Mandatory checks after verification
 
 ```ts
-// Các hàm PIP/DB dưới đây là pseudocode để nêu quy trình.
+// PIP/DB functions below are pseudocode illustrating the flow.
 async function confirmWithIntent(
   token: unknown, currentSession: VerifiedSession,
 ) {
   const proof = decodeAndVerifyIntentProof(token, secretFromKms);
   const now = Date.now();
-  // intentBinding lấy từ session store đã xác thực, là opaque reference
-  // không phải secret/cookie mà browser có thể dùng để đăng nhập.
+  // intentBinding comes from verified session store, an opaque reference,
+  // not a secret/cookie usable by browsers to log in.
   if (proof.sessionBinding !== currentSession.intentBinding ||
       proof.actorId !== currentSession.actorId ||
       !currentSession.active ||
@@ -570,8 +570,8 @@ async function confirmWithIntent(
     throw new Error("INTENT_CONTEXT_MISMATCH");
   }
 
-  // DB/PIP phải kiểm tra nonce chưa dùng, đúng tenant,
-  // đúng version+digest và actor còn permission.
+  // DB/PIP must verify unused nonce, matching tenant,
+  // matching version+digest, and actor still holds permission.
   const current = await payoutRequests.loadCurrent(proof.requestId);
   if (!current ||
       current.tenantId !== proof.tenantId ||
@@ -585,21 +585,21 @@ async function confirmWithIntent(
     tenantId: current.tenantId,
     resourceId: current.id,
   });
-  // Nonce consumption phải đi cùng transition/commit nguyên tử.
+  // Nonce consumption must accompany atomic transition/commit.
   return payoutRequests.confirmOnceWithNonceCAS(current, proof.nonce);
 }
 ```
 
-**Lưu ý:** đoạn này chỉ thể hiện **confirm một request đã tạo**, không phải phê duyệt hoặc chi tiền. `confirmOnceWithNonceCAS()` phải bảo vệ nonce chưa dùng, resource version/state và commit trong transaction. Nếu chỉ kiểm tra nonce trước rồi ghi ở transaction khác, hai request đồng thời có thể vượt kiểm tra. Nếu client bị XSS, attacker chạy trong origin/session có thể dùng intent proof đang hiển thị; cần chống XSS và step-up riêng.
+**Note:** This snippet only illustrates **confirming an already-created request**, not approving or disbursing money. `confirmOnceWithNonceCAS()` must guard unused nonce, resource version/state, and commit inside a transaction. Checking the nonce first and writing in a separate transaction allows concurrent requests to race past the check. If the client suffers XSS, scripts executing within the origin/session can abuse visible intent proofs; enforce XSS defenses and separate step-up.
 
-## 8. PostgreSQL: snapshot, approval và idempotent execution
+## 8. PostgreSQL: snapshots, approvals, and idempotent execution
 
-Một HMAC trên client không đủ để ngăn thay đổi có chủ ý trong backend, thay đổi snapshot sau approval hoặc worker xử lý hai lần. **Bản ghi có thẩm quyền và điều kiện tại commit** mới quyết định liệu một giao dịch rủi ro cao có được thực thi.
+A client-held HMAC cannot prevent intentional backend alterations, post-approval snapshot edits, or duplicate worker execution. **Authoritative records and commit-time predicates** determine whether a high-risk transaction executes.
 
-### 8.1. Bảng yêu cầu và phê duyệt
+### 8.1. Request and approval tables
 
 ```sql
--- Schema tối giản mang tính giảng dạy.
+-- Minimal pedagogical schema.
 CREATE TABLE payout_requests (
   request_id UUID PRIMARY KEY,
   tenant_id UUID NOT NULL,
@@ -653,66 +653,66 @@ CREATE TABLE payout_outbox (
 );
 ```
 
-Các cột `amount_minor`, `source_account_id` và `beneficiary_id` trùng thông tin trong `command_snapshot` để hỗ trợ truy vấn; trong production phải bảo đảm chúng **nhất quán theo một quy tắc có thẩm quyền**. Không để service cập nhật một cột nhưng quên cập nhật digest hoặc snapshot, và không để reviewer chỉ phê duyệt số tiền mà không kiểm tra người nhận.
+Columns `amount_minor`, `source_account_id`, and `beneficiary_id` mirror `command_snapshot` for indexing; production must keep them **consistent under a single authoritative rule**. Never let a service update a column while forgetting the digest or snapshot, and never let reviewers approve only an amount without checking the recipient.
 
-Các mã dễ đọc như `PAY-042` và `APR-900` trong ví dụ là **nhãn nghiệp vụ**; cột SQL `UUID` cần giá trị UUID thật hoặc một ánh xạ ID được server kiểm soát. **Schema chưa tự bảo đảm:**
+Readable codes like `PAY-042` and `APR-900` in examples are **business labels**; SQL `UUID` columns require real UUIDs or a server-controlled ID mapping. **This schema does not automatically enforce:**
 
-- `reviewer_id != requester_id` vì nằm ở hai bảng — phải kiểm soát trong service/transaction và có thể thêm trusted trigger/constraint chuyên biệt.
-- `tenant_id` của approval khớp request — service/DB phải kiểm tra.
-- Reviewer còn role/SoD/MFA hay approval thật sự được phát bởi hệ thống tin cậy.
-- Snapshot là immutable từ lúc submit và digest được tính đúng trên canonical representation.
-- Mỗi tenant/source account có đủ số dư hoặc thỏa hạn mức.
-- Việc thanh toán tới external provider diễn ra đúng một lần và có thể đối soát.
+- `reviewer_id != requester_id` across two tables — enforce in service/transactions and optionally via dedicated trusted triggers/constraints.
+- Approval `tenant_id` matching the request — service/DB must verify.
+- Whether the reviewer still holds role/SoD/MFA or whether the approval came from a trusted system.
+- Snapshot immutability post-submit and canonical digest computation.
+- Whether each tenant/source account holds sufficient balance or passes limits.
+- Exactly-once payment execution at external providers and reconciliation.
 
-### 8.2. Vì sao snapshot digest cần được ràng buộc bằng quyền ghi?
+### 8.2. Why must snapshot digests be protected by write permissions?
 
-Nếu một actor có thể sửa đồng thời `command_snapshot` và `snapshot_digest` thì một hàm `sha256(command_snapshot) = snapshot_digest` không chứng minh snapshot chưa bị thay sau approval. Cần thiết kế **immutable submitted snapshot**, database write privileges tối thiểu, version fencing và approval trỏ đến digest/version của bản đã submit.
+If an actor can update `command_snapshot` and `snapshot_digest` together, `sha256(command_snapshot) = snapshot_digest` proves nothing against post-approval tampering. Enforce **immutable submitted snapshots**, least-privilege DB write permissions, version fencing, and approvals pointing to the submitted version/digest.
 
-Một hướng thiết kế:
+Design pattern:
 
 ```text
 Draft:
-  Cho phép requester sửa field trong phạm vi quyền.
-  Mọi sửa đổi tăng snapshotVersion; approval chưa có hiệu lực.
+  Requester may edit fields within permission scope.
+  Every edit increments snapshotVersion; no approvals apply yet.
 
 Submit:
-  Server validate + canonicalize; chốt snapshotVersion V7, digest H7.
-  Chuyển DRAFT -> PENDING_APPROVAL, khóa nội dung.
+  Server validates + canonicalizes; locks snapshotVersion V7, digest H7.
+  Transitions DRAFT -> PENDING_APPROVAL, freezes content.
 
 Approve:
-  Reviewer xem snapshot V7; ghi approval(requestId, V7, H7).
+  Reviewer views snapshot V7; records approval(requestId, V7, H7).
 
 Execute:
-  Chỉ sử dụng nội dung V7 nếu request vẫn V7/H7
-  và approval current ACTIVE, chưa expiry/revoke.
+  Uses V7 content only if request remains V7/H7
+  and approval is currently ACTIVE, unexpired, unrevoked.
 
-Sửa nội dung:
-  Phải mở yêu cầu/phiên bản mới; approval V7 không áp sang V8.
+Edit content:
+  Must open a new request/version; V7 approvals never apply to V8.
 ```
 
-Không cho request `PATCH /payouts/PAY-042` cập nhật snapshot sau khi `state=APPROVED`. Nếu có workflow chỉnh sửa, transition phải **vô hiệu approval cũ trong cùng transaction** và đưa về trạng thái cần duyệt.
+Disallow `PATCH /payouts/PAY-042` updating the snapshot once `state=APPROVED`. If an edit workflow exists, the transition must **invalidate old approvals in the same transaction** and return to pending approval.
 
-### 8.3. Approval transaction và optimistic concurrency
+### 8.3. Approval transaction and optimistic concurrency
 
-Pseudo-SQL cho một bước duyệt:
+Pseudo-SQL for an approval step:
 
 ```sql
 BEGIN;
 
--- Service đã kiểm tra session/MFA/reviewer action,
--- ticket, SoD, hạn mức và resource scope trước đó.
--- Tải request cùng transaction và khóa bản ghi.
+-- Service previously verified session/MFA/reviewer action,
+-- ticket, SoD, limits, and resource scope.
+-- Load request in transaction and lock row.
 SELECT *
 FROM payout_requests
 WHERE request_id = :request_id
   AND tenant_id = :verified_tenant_id
 FOR UPDATE;
 
--- Chỉ tiếp tục nếu:
+-- Proceed only if:
 --   state = PENDING_APPROVAL
 --   requester_id <> verified_reviewer_id
---   snapshot_version, digest khớp nội dung reviewer đã thấy
---   policy/role/approval rules hiện hành hợp lệ
+--   snapshot_version, digest match what reviewer saw
+--   current policy/role/approval rules pass
 
 INSERT INTO payout_approvals (
   approval_id, request_id, reviewer_id, tenant_id,
@@ -733,15 +733,15 @@ WHERE request_id = :request_id
   AND snapshot_digest = :snapshot_digest
   AND row_version = :expected_row_version;
 
--- COMMIT chỉ khi UPDATE đúng 1 row và toàn bộ business checks đạt.
+-- COMMIT only when UPDATE affects exactly 1 row and all business checks pass.
 COMMIT;
 ```
 
-**Đây là quy trình minh họa, không phải SQL script an toàn để chạy nguyên xi.** App phải kiểm tra số hàng `UPDATE` và **ROLLBACK nếu bằng 0**, trước COMMIT. PIP có thể phải dùng lock/version/epoch cho permission reviewer và chính sách để tránh race giữa revoke và approve. Việc đặt giá trị `:verified_reviewer_id` từ session không thay SoD check.
+**This is an illustrative workflow, not a safe script to run verbatim.** The application must check the `UPDATE` row count and **ROLLBACK if 0**, before COMMIT. The PIP may need locks/versions/epochs for reviewer permissions and policies to prevent races between revocation and approval. Setting `:verified_reviewer_id` from the session does not replace SoD checks.
 
-### 8.4. Conditional execution phải khớp approval với snapshot hiện tại
+### 8.4. Conditional execution must match approval with current snapshot
 
-Một bước execution có thể chuyển state một lần qua CAS:
+An execution step can transition state once via CAS:
 
 ```sql
 UPDATE payout_requests p
@@ -765,11 +765,11 @@ WHERE p.request_id = :request_id
 RETURNING p.request_id, p.snapshot_digest, p.row_version;
 ```
 
-Lệnh này cho thấy **ràng buộc nội dung phê duyệt tại điểm sử dụng**. Nó vẫn **chưa đủ** nếu quyền của reviewer/executor bị revoke mà policy không được kiểm tra nhất quán, hoặc có nhiều approval ACTIVE ngoài mong đợi, hoặc worker được phép thực thi sai tenant. Với thao tác rất nhạy cảm, cần lock/epoch và kiểm tra permission/service identity, approval uniqueness/consumption cũng như external-provider state trong transaction tương ứng.
+This statement demonstrates **binding approval content at point of use**. It remains **insufficient** if reviewer/executor permissions were revoked without consistent policy checks, if unexpected multiple ACTIVE approvals exist, or if a worker is allowed to act on the wrong tenant. High-sensitivity actions need locks/epochs and explicit checks on permissions/service identities, approval uniqueness/consumption, and external-provider state inside the transaction.
 
-Không coi `EXISTS (...)` là hàng rào đơn nhất cho mọi race giữa revoke approval và execution: isolation level, việc khóa các hàng liên quan và contract revocation phải được phân tích rõ.
+Never treat `EXISTS (...)` as a standalone barrier against all races between approval revocation and execution: isolation levels, locking related rows, and revocation contracts must be analyzed thoroughly.
 
-### 8.5. Tạo execution ledger/outbox trong cùng transaction
+### 8.5. Creating execution ledger/outbox in the same transaction
 
 ```text
 BEGIN
@@ -786,80 +786,80 @@ Separate dispatcher:
   persist provider result and reconcile ambiguous timeouts
 ```
 
-Nếu rollback, **không được có outbox sẵn sàng dispatch**. Nếu request timeout sau khi DB đã commit, retry phải dùng same request/idempotency semantics, không tạo một payment mới. Unique constraint và CAS giúp chặn xử lý trùng **trong database**, nhưng không tự tạo exactly-once semantics cho hệ thống thanh toán bên ngoài.
+On rollback, **no outbox row may become ready for dispatch**. If a request times out after DB commit, retries must share the same request/idempotency semantics, never creating a new payment. Unique constraints and CAS prevent duplicate processing **inside the database**, yet do not automatically create exactly-once semantics for external payment systems.
 
-### 8.6. Idempotency khác nonce của intent proof
+### 8.6. Idempotency differs from intent proof nonces
 
-| Cơ chế | Vai trò | Ví dụ |
+| Mechanism | Role | Example |
 | --- | --- | --- |
-| `nonce`/single-use proof | Chặn dùng một bằng chứng xác nhận nhiều lần | Một confirm proof chỉ tiêu thụ một lần |
-| `idempotency_key` | Cho retry cùng business operation không nhân đôi side effect | `payout:PAY-042:execute` |
-| `request_id` | Định danh resource high-risk command | `PAY-042` |
-| `snapshot_version` | Chứng minh nội dung hiện hành giống nội dung đã review | V7 |
-| `row_version` | Phát hiện concurrent mutation/transition | 12 |
-| `approval_id` | Tham chiếu quyết định reviewer | APR-900 |
+| `nonce`/single-use proof | Prevents reusing a confirmation proof multiple times | One confirm proof consumed once |
+| `idempotency_key` | Lets retries of the same business operation avoid duplicating side effects | `payout:PAY-042:execute` |
+| `request_id` | Identifies the high-risk command resource | `PAY-042` |
+| `snapshot_version` | Proves current content matches reviewed content | V7 |
+| `row_version` | Detects concurrent mutations/transitions | 12 |
+| `approval_id` | References the reviewer's decision | APR-900 |
 
-Không tái sinh một `idempotency_key` ngẫu nhiên cho mỗi retry của **cùng một payout**, vì nó có thể khiến provider coi đó là nhiều operation khác nhau. Ngược lại, đừng reuse cùng idempotency key cho hai giao dịch business độc lập khác nội dung; phải kiểm tra request fingerprint.
+Never regenerate a random `idempotency_key` on each retry of **the same payout**, as the provider may treat retries as distinct operations. Conversely, never reuse the same idempotency key for two distinct business transactions with different content; always check request fingerprints.
 
-## 9. TOCTOU: nội dung hoặc quyền có thể đổi sau khi kiểm tra
+## 9. TOCTOU: content or permissions can change after checks
 
 ### 9.1. Time-of-check vs time-of-use
 
 ```text
-t1: Lan tạo PAY-042 với amount=25m, beneficiary=B1.
-t2: Bình duyệt snapshot H1, role/SoD hợp lệ.
-t3: Beneficiary B1 bị khóa; limit policy bị thu hẹp.
-t4: Worker xử lý job theo kết quả ở t2.
+t1: Lan creates PAY-042 with amount=25m, beneficiary=B1.
+t2: Binh approves snapshot H1, role/SoD valid.
+t3: Beneficiary B1 is blocked; limit policy narrows.
+t4: Worker processes job based on t2 result.
 
-Nếu policy hiện tại yêu cầu B1 active/limit phù hợp tại t4:
-  Worker phải DENY hoặc đưa job vào review.
+If current policy requires B1 active/limits compliant at t4:
+  Worker must DENY or route job to review.
 ```
 
-**Hash snapshot không giải quyết biến động bên ngoài snapshot**: trạng thái tài khoản nhận, hạn mức, legal hold, sanctions screening, tenant suspension, MFA/approval revoke hoặc policy version có thể thay đổi. Cần định nghĩa thuộc tính nào **đóng băng như intent** và thuộc tính nào **phải kiểm tra lại trước commit**.
+**Snapshot hashes do not protect against changes outside the snapshot**: recipient account status, limits, legal holds, sanctions screening, tenant suspension, MFA/approval revocations, or policy versions can all change. Define which attributes are **frozen as intent** and which **must be re-checked before commit**.
 
-### 9.2. Ba mức dữ liệu và thời điểm kiểm tra
+### 9.2. Three data tiers and check timings
 
-| Dữ liệu | Quy tắc đề xuất | Tại sao |
+| Data | Suggested rule | Why |
 | --- | --- | --- |
-| Amount, currency, beneficiary, source, purpose | **Bất biến sau submit**, bind với approval | Không cho duyệt A/chạy B |
-| Reviewer identity, MFA, SoD, approval grant | Verify lúc duyệt, theo policy revoke verify lại khi thực thi | Approval không vô hạn |
-| Account status, balance, legal hold, policy limits | Tái kiểm tra tại điểm commit/dispatch phù hợp | Thế giới nghiệp vụ có thể đổi |
-| Resource version/approval state | CAS/lock trong transaction | Tránh hai actor cùng đổi state |
-| External provider result | Idempotency + đối soát | DB commit không bảo đảm side effect ngoài DB exactly once |
+| Amount, currency, beneficiary, source, purpose | **Immutable post-submit**, bound to approval | Prevents approving A / running B |
+| Reviewer identity, MFA, SoD, approval grant | Verify at approval, and per revocation policy re-verify at execution | Approvals are not eternal |
+| Account status, balance, legal holds, policy limits | Re-check at commit/dispatch point | Business state evolves |
+| Resource version/approval state | CAS/locks inside transaction | Prevents two actors racing state changes |
+| External provider outcome | Idempotency + reconciliation | DB commit does not guarantee off-DB exactly-once |
 
-“Tái kiểm tra” không nhất thiết là gọi API PIP bất kỳ trước transaction rồi tin kết quả trong nhiều phút; phải chọn **consistency contract** và cơ chế lock/epoch tương ứng.
+"Re-checking" does not mean calling an arbitrary PIP API before a transaction and trusting the result for minutes; select an appropriate **consistency contract** and locking/epoch mechanism.
 
-### 9.3. Role/approval bị thu hồi giữa hai request
+### 9.3. Role/approval revoked between two requests
 
-Nếu Lan bị mất quyền tạo payout sau khi gửi request nhưng trước khi reviewer duyệt, workflow cần quy tắc: hủy request, buộc review lại hoặc tiếp tục do business owner đã cấp quyền riêng? **Không được ngầm chọn một đáp án** dựa vào JWT cũ. Với approval của Bình hoặc quyền executor bị revoke trước dispatch, high-risk policy thường đòi **fail closed và reapproval**.
+If Lan loses payout creation permission after submitting a request yet before a reviewer approves, the workflow needs explicit rules: cancel the request, force re-review, or proceed because a business owner holds separate approval rights? **Never implicitly pick an answer** based on a stale JWT. When Binh's approval or the executor's permission is revoked before dispatch, high-risk policies usually require **failing closed and re-approving**.
 
-Một authorization check trước commit cần tính đến:
+A pre-commit authorization check should account for:
 
-- Version quyền member/role hoặc policy epoch hiện hành.
-- Tình trạng tenant active/suspended.
-- Approval state, expiry, reviewer/actor identity binding.
-- Snapshot digest và resource version.
-- Những điều kiện phụ thuộc external service có timeout/fail closed.
+- Current member/role permission version or policy epoch.
+- Tenant active/suspended status.
+- Approval state, expiry, and reviewer/actor identity binding.
+- Snapshot digest and resource version.
+- External service conditions with timeouts/fail-closed behavior.
 
-Nếu policy yêu cầu revoke có hiệu lực ngay, phải có cơ chế ngăn commit dựa trên snapshot cũ; **không chỉ dựa vào TTL cache** hoặc `expectedResourceVersion` khi role nằm ở bảng khác.
+If policy mandates immediate revocation, provide a mechanism blocking commits based on stale snapshots; **never rely solely on cache TTLs** or `expectedResourceVersion` when roles live in another table.
 
-### 9.4. Transaction không bao phủ thế giới bên ngoài
+### 9.4. Transactions do not span external systems
 
-Một DB transaction có thể đảm bảo nguyên tử khi cập nhật `payout_requests`, `payout_executions` và `payout_outbox`. Nó không tự rollback được lệnh chuyển tiền sau khi external payment gateway đã xác nhận. Cần:
+A DB transaction can atomically update `payout_requests`, `payout_executions`, and `payout_outbox`. It cannot roll back a money transfer once an external payment gateway confirms it. You need:
 
-1. Outbox/dispatcher với **idempotency key ổn định**.
-2. Provider API có chức năng trạng thái, reconciliation và giới hạn retry.
-3. Quản lý outcome `PENDING/CONFIRMED/UNKNOWN/FAILED`; không giả định timeout == chưa thanh toán.
-4. Cơ chế bù trừ qua **business command mới** có approval/authorization nếu cần.
-5. Không thực hiện transfer lần thứ hai chỉ vì worker không thấy response đầu tiên.
+1. An outbox/dispatcher with a **stable idempotency key**.
+2. Provider APIs supporting status lookup, reconciliation, and retry bounds.
+3. Explicit `PENDING/CONFIRMED/UNKNOWN/FAILED` outcome states; never assume timeout == unpaid.
+4. Compensation via **new business commands** with proper approval/authorization if needed.
+5. Never dispatching a second transfer simply because the worker missed the first response.
 
-**Anti-tampering bảo vệ nội dung sẽ được gửi**, còn tính an toàn vận hành cần thêm phân biệt trạng thái idempotency và kết quả thực.
+**Anti-tampering protects the content to be sent**, while operational safety also requires tracking idempotency states and actual outcomes.
 
-## 10. Bảo vệ API, URL, session và các ranh giới web
+## 10. Protecting APIs, URLs, sessions, and web boundaries
 
-### 10.1. BOLA/IDOR và đổi ID trong đường dẫn
+### 10.1. BOLA/IDOR and swapping IDs in paths
 
-Khi client gọi:
+When a client calls:
 
 ```http
 POST /tenants/T1/payouts/PAY-042/approve HTTP/1.1
@@ -869,40 +869,40 @@ Content-Type: application/json
 {"expectedVersion":7}
 ```
 
-server không được coi `tenant=T1` và `payout=PAY-042` là hai giá trị đáng tin chỉ vì chúng nằm trong URL. Cần:
+the server must not treat `tenant=T1` and `payout=PAY-042` as trustworthy just because they appear in the URL. It must:
 
-1. Xác minh token/session dành cho API đúng issuer/audience/expiry.
-2. Nạp request PAY-042 trong **tenant được xác minh** bằng query scope.
-3. Xác minh reviewer có `payout:approve` ở T1, đúng action/resource và chưa tự duyệt.
-4. Đối chiếu expected version/snapshot với nội dung reviewer đã xem.
-5. Kiểm tra trạng thái, deadline, MFA/SoD, policy và approval uniqueness.
-6. Thực thi transition bằng CAS/transaction; audit trước/sau theo contract.
+1. Verify token/session issuer, audience, and expiry for this API.
+2. Load request PAY-042 scoped to the **verified tenant** via query predicate.
+3. Verify the reviewer holds `payout:approve` in T1 for that exact action/resource and is not self-approving.
+4. Match `expectedVersion`/snapshot against what the reviewer viewed.
+5. Check state, deadline, MFA/SoD, policy, and approval uniqueness.
+6. Execute the transition with CAS/transactions; audit before/after per contract.
 
-Việc thay `PAY-042` bằng ID đoán được của T2 phải bị chặn **bất kể token có chữ ký hợp lệ**. Đây là sự kết hợp của **integrity binding** và **object-level authorization**.
+Swapping `PAY-042` for a guessable ID in T2 must be blocked **regardless of a validly signed token**. This combines **integrity binding** and **object-level authorization**.
 
-### 10.2. CSRF khác tampering
+### 10.2. CSRF differs from tampering
 
-Với ứng dụng dùng **cookie session tự đính kèm**, một trang ngoài có thể khiến browser gửi request state-changing trong phạm vi cookie policy cho phép. Do đó, các endpoint tạo/duyệt/thực thi high-risk action cần **CSRF protection** phù hợp (CSRF token gắn session, Origin/Fetch Metadata, SameSite theo kiến trúc) cùng quyền nghiệp vụ.
+For apps using **ambient cookie sessions**, an external site can trick the browser into sending state-changing requests within cookie policy bounds. High-risk create/approve/execute endpoints therefore need appropriate **CSRF protection** (session-bound CSRF tokens, Origin/Fetch Metadata, SameSite per architecture) alongside business permissions.
 
-Một request có **CSRF token đúng** vẫn có thể chứa `amount` bị sửa hoặc ID object khác; CSRF không thay strict schema, snapshot/approval binding. Ngược lại, một body có HMAC đúng không miễn CSRF nếu nó được gửi qua cookie session và không có bằng chứng request provenance phù hợp.
+A request carrying a **valid CSRF token** can still carry a tampered `amount` or another object ID; CSRF does not replace strict schemas or snapshot/approval bindings. Conversely, a body with a valid HMAC does not exempt cookie-authenticated requests from CSRF defenses without proper request provenance.
 
-Với API **bearer-only** không nhận ambient credential và client chủ động đặt `Authorization` header, CSRF cổ điển có threat model khác; vẫn phải chống bearer token theft, XSS, replay, BOLA/BFLA và token substitution.
+For **bearer-only APIs** rejecting ambient credentials where clients explicitly set the `Authorization` header, classic CSRF has a different threat model; you must still defend against bearer token theft, XSS, replay, BOLA/BFLA, and token substitution.
 
-### 10.3. Signed URL và pre-signed artifact
+### 10.3. Signed URLs and pre-signed artifacts
 
-Một số high-risk operation phát URL tải file export hoặc upload artifact, ví dụ:
+Some high-risk operations issue download URLs for exports or upload URLs for artifacts, e.g.:
 
 ```text
 https://files.example.test/export/EXP-42?expires=...&sig=...
 ```
 
-Chữ ký cần bảo vệ **object key, tenant/resource scope, HTTP method, expiry, audience/purpose, disposition/constraints cần thiết** theo profile. Không ký `expires` mà bỏ `objectKey`, hoặc chỉ ký path nhưng để query parameter `format=full-private` không được bảo vệ rồi thay đổi nội dung xuất ra.
+The signature must cover **object key, tenant/resource scope, HTTP method, expiry, audience/purpose, and required disposition/constraints** per profile. Never sign `expires` while omitting `objectKey`, or sign only the path while leaving a `format=full-private` query parameter unprotected to alter exported content.
 
-Lưu ý: pre-signed URL thông thường có tính chất **bearer capability**. Ai lấy được URL hợp lệ có thể dùng nó trong thời hạn, trừ khi có cơ chế ràng buộc bổ sung. Nên có TTL ngắn, tránh log/share URL, kiểm soát grant/export permission **trước khi cấp**, cân nhắc revoke artifact/access khi cần và bảo đảm storage/CDN không trả file của tenant khác.
+Note: standard pre-signed URLs act as **bearer capabilities**. Anyone possessing a valid URL can use it until expiration unless additional bindings exist. Use short TTLs, avoid logging/sharing URLs, verify grant/export permissions **before issuing**, consider artifact/access revocation when needed, and ensure storage/CDNs never serve another tenant's files.
 
-### 10.4. Chống parameter pollution và parser ambiguity
+### 10.4. Defending against parameter pollution and parser ambiguity
 
-Các dạng input cần test:
+Inputs to test:
 
 ```text
 amountMinor=25000000&amountMinor=250000000
@@ -912,32 +912,32 @@ Content-Type: application/json
 Body: {"amountMinor":25000000,"amountMinor":250000000}
 ```
 
-Nếu gateway, framework, validator và service có **cách chọn giá trị đầu/cuối khác nhau**, một tầng có thể kiểm tra A trong khi tầng sau thực thi B. Hãy dùng **một parser được kiểm soát**, từ chối duplicate sensitive parameters, canonicalize resource identifiers, validate content-type/body size và chỉ xác định action từ server route.
+If gateway, framework, validator, and service **pick first vs. last values differently**, one layer may validate A while a downstream layer executes B. Use **one controlled parser**, reject duplicate sensitive parameters, canonicalize resource identifiers, validate content-type/body size, and determine actions strictly from server routes.
 
-Với request ký nguyên byte, proxy thay content encoding/whitespace có thể làm signature không khớp; nếu ký nội dung đã parse, phải bảo đảm mọi tầng hiểu **cùng canonical semantics**. Không ký dạng A rồi thực thi dạng B.
+For byte-signed requests, proxies altering content encoding or whitespace can break signatures; if signing parsed content, ensure all layers share **identical canonical semantics**. Never sign representation A and execute representation B.
 
-### 10.5. Chống mass assignment và object mutation không cần thiết
+### 10.5. Preventing mass assignment and unintended object mutation
 
-Một API nhận patch object tổng quát:
+An API accepting generic object patches:
 
 ```ts
-// SAI: phép merge cho client sửa mọi thuộc tính nội bộ.
+// WRONG: merging lets clients overwrite arbitrary internal attributes.
 await repository.save({ ...existingPayout, ...req.body });
 ```
 
-có thể vô tình ghi `approvedBy`, `tenantId`, `state`, `riskScore`, `amountMinor` sau approval. Thay bằng **operation-specific DTO/field allowlist**: draft update khác submit, approve và execute; mỗi action có PEP riêng. Với PATCH có field trái quyền, policy minh họa nên reject toàn bộ để tránh partial write.
+can accidentally overwrite `approvedBy`, `tenantId`, `state`, `riskScore`, or `amountMinor` post-approval. Replace with **operation-specific DTOs/field allowlists**: draft updates differ from submit, approve, and execute; each action has its own PEP. When a PATCH includes unauthorized fields, the illustrative policy rejects the entire request to avoid partial writes.
 
-### 10.6. Confused deputy từ API gateway đến downstream
+### 10.6. Confused deputy from API gateway to downstream
 
-Gateway có thể xác thực JWT nhưng **không nắm business context**. Downstream service không được tin header `X-Actor-Id`, `X-Approved-By` hoặc `X-Tenant-Id` do request ngoài tự khai. Nếu proxy truyền verified context, cần strip header client, bảo vệ provenance bằng service authentication/mTLS hoặc credential nội bộ được thiết kế an toàn; phía nhận còn phải xét action/resource.
+A gateway may verify a JWT yet **lack business context**. Downstream services must never trust `X-Actor-Id`, `X-Approved-By`, or `X-Tenant-Id` headers asserted by external requests. When proxies forward verified context, strip external headers and protect provenance with service authentication/mTLS or securely designed internal credentials; receiving services must still check action and resource.
 
-Một payment service có quyền kỹ thuật gọi payment provider có thể trở thành **confused deputy** nếu chấp nhận `approved=true` từ các service tùy ý. Giới hạn API nội bộ theo caller identity, purpose, tenant, operation và job state.
+A payment service authorized technically to call payment providers becomes a **confused deputy** if it trusts `approved=true` from arbitrary callers. Restrict internal APIs by caller identity, purpose, tenant, operation, and job state.
 
-## 11. Worker, queue, event và webhook: chống sửa đổi xuyên hệ thống
+## 11. Workers, queues, events, and webhooks: preventing cross-system tampering
 
-### 11.1. Queue message chỉ nên mang tham chiếu và version
+### 11.1. Queue messages should carry only references and versions
 
-Thay vì gửi cả nội dung đã duyệt trong message:
+Instead of embedding the entire approved content inside messages:
 
 ```json
 {
@@ -947,45 +947,45 @@ Thay vì gửi cả nội dung đã duyệt trong message:
 }
 ```
 
-Worker nên tải lại **request, approval, permissions và immutable snapshot từ trusted store**, xác minh tenant/resource/purpose/expiry/version rồi tạo outbox/external request có idempotency. Cờ `authorized=true`, `approvedBy=...` hoặc chữ ký do một producer không đáng tin phát không thay PEP.
+Workers should reload **request, approvals, permissions, and the immutable snapshot from a trusted store**, verify tenant/resource/purpose/expiry/version, and then create an idempotent outbox/external request. `authorized=true`, `approvedBy=...`, or signatures from untrusted producers never replace the PEP.
 
-### 11.2. Xác minh producer và event integrity
+### 11.2. Verifying producers and event integrity
 
-Khi một event được publish:
+When an event is published:
 
-| Câu hỏi | Kiểm soát |
+| Question | Control |
 | --- | --- |
-| Service nào phát event? | Broker service identity, topic ACL, producer authentication |
-| Event type được phép? | Schema registry/allowlist và policy publish |
-| Tenant/resource của event đúng không? | Provenance từ state server, integrity envelope |
-| Event có bị sửa sau publish? | Trusted broker/store, digest bảo vệ, MAC/signature nếu vượt trust boundary |
-| Event có bị phát lại/trùng? | Event ID, consumer-scoped dedupe/idempotency |
-| Consumer được tạo side effect này không? | Consumer PEP, mode/destination/operation policy |
+| Which service published the event? | Broker service identity, topic ACL, producer authentication |
+| Is the event type allowed? | Schema registry/allowlist and publish policy |
+| Are event tenant/resource accurate? | Provenance from state server, integrity envelope |
+| Was the event altered post-publish? | Trusted broker/store, protected digest, MAC/signature across trust boundaries |
+| Is the event replayed/duplicated? | Event ID, consumer-scoped dedupe/idempotency |
+| May the consumer create this side effect? | Consumer PEP, mode/destination/operation policies |
 
-Một `payloadDigest` nằm cùng message **không chứng minh nguồn** nếu attacker có thể thay payload và tính lại digest. Cần event store/transport đáng tin hoặc MAC/signature từ bên được quyền phát, kèm bảo vệ key.
+A `payloadDigest` sitting inside the same message **proves no origin** if an attacker can modify the payload and recompute the digest. Use a trusted event store/transport or MAC/signatures from an authorized publisher with protected keys.
 
-### 11.3. Lịch sử hợp lệ khác quyền thực thi mới
+### 11.3. Historical facts differ from fresh execution authority
 
-Nếu event `PayoutApproved` được lưu ở t1 và replay ở t2 để dựng lại báo cáo, nó có thể là **fact lịch sử**. Nhưng consumer không được chuyển fact đó thành command chuyển tiền **lần nữa**. Sử dụng replay mode rõ, side-effect allowlist, idempotency ledger và permission tại điểm thực thi.
+If a `PayoutApproved` event was stored at t1 and replayed at t2 to rebuild reports, it is a **historical fact**. Consumers must never convert that fact into a **second** money-transfer command. Enforce explicit replay modes, side-effect allowlists, idempotency ledgers, and execution-point permissions.
 
-Một actor bị thu hồi role sau event không xóa fact lịch sử; đồng thời event lịch sử chứa `originalActorId` hoặc `originalDecision=PERMIT` **không cấp quyền hiện hành** cho worker.
+An actor whose role is revoked after an event does not erase historical facts; conversely, historical events carrying `originalActorId` or `originalDecision=PERMIT` **grant no live execution authority** to workers.
 
-### 11.4. Webhook xác thực chữ ký vẫn cần business authorization
+### 11.4. Signature-verified webhooks still need business authorization
 
-Webhook có thể được bảo vệ bằng MAC/chữ ký trên **raw body + timestamp** theo provider-specific protocol. Server phải:
+Webhooks may be protected by MAC/signatures over **raw body + timestamp** per provider protocol. The server must:
 
-1. Xác minh đúng signing secret/public key của provider được cấu hình.
-2. Kiểm tra signature trên **đúng representation** mà provider quy định; tránh parser biến đổi body trước verification.
-3. Kiểm tra timestamp/replay window và event ID duplicate theo hợp đồng.
-4. Xác minh event type, destination/account mapping và tenant/resource ownership tại server.
-5. Không thực thi high-risk command chỉ dựa vào một field `status=approved` trong JSON.
-6. Audit decision và side effect thực, xử lý retry/idempotency.
+1. Verify the configured provider's exact signing secret/public key.
+2. Check signatures against the **exact representation** specified by the provider; avoid parsers transforming bodies beforehand.
+3. Verify timestamps/replay windows and duplicate event IDs per contract.
+4. Verify event type, destination/account mapping, and tenant/resource ownership server-side.
+5. Never execute high-risk commands based solely on `status=approved` in JSON.
+6. Audit decisions and actual side effects, handling retries/idempotency.
 
-Một webhook payment status hợp lệ có thể xác nhận kết quả của **đúng payment operation đã tạo**, không tự được chỉ thị chuyển tiền khác. Không cho provider callback ghi tùy ý `tenantId` hoặc `role`.
+A valid payment-status webhook may confirm the outcome of **that specific created payment operation**, not arbitrarily direct another transfer. Never let provider callbacks overwrite `tenantId` or `role`.
 
-### 11.5. Message signature không tự chống replay
+### 11.5. Message signatures do not stop replay alone
 
-Nếu attacker sao chép nguyên message đã ký, MAC vẫn đúng. Phải kết hợp:
+If an attacker copies a signed message verbatim, the MAC remains valid. Combine:
 
 ```text
 signature valid
@@ -996,24 +996,24 @@ AND current job/action authorization valid
 AND idempotent effect guard active
 ```
 
-Với delivery at-least-once, một message hợp lệ có thể được giao nhiều lần **bởi chính broker**. Dedupe không chỉ là chống attacker; nó là yêu cầu ổn định vận hành.
+With at-least-once delivery, valid messages can be delivered multiple times **by the broker itself**. Deduplication is not merely anti-attacker defense; it is an operational reliability requirement.
 
-### 11.6. Outbox và retry không được làm thay nội dung approved
+### 11.6. Outbox and retries must never alter approved content
 
-Dispatcher phải sử dụng snapshot đã được bind vào approval, không tải “beneficiary hiện tại” từ một bảng không đồng bộ rồi tự thay người nhận. Nếu beneficiary đã khóa/chưa đáp ứng policy, **chặn hoặc đưa về reapproval**, không chuyển sang beneficiary khác mà không có quyết định mới.
+Dispatchers must use the approval-bound snapshot, never fetching "current beneficiary" from an unsynchronized table and swapping recipients. If the beneficiary is blocked or fails policy, **halt or route to re-approval** rather than switching to another beneficiary without a fresh decision.
 
-Khi payment provider timeout, dispatcher cần tra trạng thái bằng operation ID/idempotency key. **Không sửa amount hay recipient giữa các lần retry** của cùng operation, vì như vậy một retry trở thành giao dịch khác.
+When a payment provider times out, the dispatcher must query status via operation ID/idempotency key. **Never change amount or recipient between retries** of the same operation, as doing so turns a retry into a different transaction.
 
-## 12. Audit tamper-evidence: phát hiện thay đổi trái phép sau sự kiện
+## 12. Audit tamper-evidence: detecting unauthorized post-event edits
 
-High-risk action cần hai năng lực khác nhau:
+High-risk actions need two distinct capabilities:
 
-- **Prevention tại PEP:** ngăn lệnh trái quyền hoặc sai snapshot trước side effect.
-- **Evidence sau commit:** giúp kiểm toán phát hiện sự kiện quyết định/kết quả bị sửa hoặc xóa.
+- **Prevention at the PEP:** blocking unauthorized or snapshot-mismatched commands before side effects.
+- **Post-commit evidence:** helping auditors detect whether decision/outcome records were altered or deleted.
 
-Audit trail đáng tin không được dựa hoàn toàn vào log do cùng actor bị nghi ngờ có thể tùy ý chỉnh sửa.
+A trustworthy audit trail must never rely solely on logs editable at will by the suspected actor.
 
-### 12.1. Event audit cần ghi những gì?
+### 12.1. What should audit events capture?
 
 ```json
 {
@@ -1036,11 +1036,11 @@ Audit trail đáng tin không được dựa hoàn toàn vào log do cùng actor
 }
 ```
 
-Đây là event **minh họa**. Audit cần cho thấy *người tạo*, *người duyệt*, *service thực thi*, *nội dung/version được quyết định*, *policy*, *thời gian* và **trạng thái side effect thực**. Không ghi password, MFA code, bearer token, session cookie, signing key, số tài khoản đầy đủ hoặc dữ liệu nhạy cảm không cần thiết.
+This event is **illustrative**. Audits must show *creator*, *reviewer*, *executing service*, *content/version decided*, *policy*, *timestamps*, and **actual side-effect status**. Never log passwords, MFA codes, bearer tokens, session cookies, signing keys, full account numbers, or unnecessary sensitive data.
 
-### 12.2. Hash chaining giúp phát hiện nhưng có giới hạn
+### 12.2. Hash chaining aids detection but has limits
 
-Một hệ thống audit có thể lưu các bản ghi theo chuỗi:
+An audit system may chain records:
 
 ```text
 recordHash[n] =
@@ -1051,134 +1051,134 @@ recordHash[n] =
   )
 ```
 
-Sửa một bản ghi ở giữa làm thay đổi hash của bản ghi ấy và các bản ghi sau, **nếu người kiểm tra có một anchor/hash đáng tin từ trước để đối chiếu**. Nếu attacker có thể sửa toàn bộ chuỗi và tự tính lại hash, **hash chaining không đủ**. Cần lưu anchor định kỳ ở hệ thống độc lập/WORM/immutable log, kiểm soát quyền ghi/xóa, timestamp và giám sát mất event.
+Editing a middle record alters its hash and all subsequent hashes, **provided the auditor holds a previously trusted anchor/hash to compare against**. If an attacker can rewrite the entire chain and recompute hashes, **hash chaining is insufficient**. Store periodic anchors in an independent/WORM/immutable log system, enforce write/delete controls, timestamps, and missing-event monitoring.
 
-Hash cũng **không chứng minh nội dung sự kiện là đúng** ngay từ đầu: nếu service ghi `COMMITTED` khi giao dịch chưa commit, hash chỉ bảo vệ một bản ghi sai. Audit phải gắn với transaction/outbox và reconciliation.
+Hashes also **do not prove the event content was truthful initially**: if a service logs `COMMITTED` when the transaction never committed, the hash merely protects a false record. Audits must correlate with transactions/outboxes and reconciliation.
 
-### 12.3. Không dùng audit làm chốt chặn duy nhất
+### 12.3. Never rely on auditing as the sole gate
 
-Nếu role assignment trái quyền được commit rồi hệ thống mới gửi alert “tham số bị sửa”, thiệt hại đã xảy ra. Integrity check, policy, snapshot/CAS và hard denial phải nằm **trước** thao tác hoặc tại commit. Audit phục vụ **phát hiện, giải trình và điều tra**, không thay enforcement.
+If an unauthorized role assignment commits and the system only alerts afterward that "parameters were tampered with," the damage is already done. Integrity checks, policies, snapshots/CAS, and hard denials must run **before** execution or at commit. Auditing supports **detection, accountability, and investigation**, never replacing enforcement.
 
-### 12.4. Phát hiện dấu hiệu tampering
+### 12.4. Detecting tampering indicators
 
-Theo dõi các pattern:
+Monitor patterns such as:
 
-- Snapshot digest đổi nhưng approval không bị hủy.
-- Có payment execution khi `approval.status != ACTIVE`.
-- Reviewer trùng requester hoặc không còn permission.
-- Request nhiều lần thay beneficiary ngay trước/sau approval.
-- Request cùng ID nhưng amount/destination khác.
-- Worker gửi amount khác outbox snapshot, hoặc idempotency key trùng với payload khác.
-- Invalid HMAC/signature tăng, nonce bị dùng lại, link bị đổi path/tenant.
-- Hành động từ tenant khác, session bị revoke hoặc service credential lạ.
-- Audit event thiếu, chain anchor không khớp, số outbox/ledger không cân với external provider result.
+- Snapshot digest changed yet approval was not invalidated.
+- Payment execution occurring when `approval.status != ACTIVE`.
+- Reviewer matching requester or lacking active permissions.
+- Repeated beneficiary edits right before/after approval.
+- Requests with the same ID yet differing amounts/destinations.
+- Worker sending an amount differing from the outbox snapshot, or idempotency key reused with a different payload.
+- Spikes in invalid HMACs/signatures, reused nonces, or links with altered paths/tenants.
+- Cross-tenant attempts, revoked sessions, or unfamiliar service credentials.
+- Missing audit events, broken chain anchors, or outbox/ledger totals mismatched with external provider outcomes.
 
-Phản ứng phù hợp là chặn/đưa vào review, thu hồi grant/key khi cần, bảo toàn bằng chứng và đối soát state; không âm thầm “sửa giúp” request đã được duyệt thành nội dung mới.
+Appropriate responses are blocking/holding for review, revoking grants/keys when needed, preserving evidence, and reconciling state—never silently "patching" an approved request to match new content.
 
-## 13. Ma trận kiểm thử anti-tampering cho high-risk action
+## 13. Anti-tampering test matrix for high-risk actions
 
-Kiểm thử phải chứng minh cả **integrity**, **authorization** và **side effect**. Một API trả `403` sau khi đã đẩy job hoặc phát payment instruction là **thất bại enforcement**, dù response đúng format.
+Tests must prove **integrity**, **authorization**, and **side effects**. An API returning `403` after enqueuing a job or dispatching a payment instruction is an **enforcement failure**, even if the response status looks right.
 
-| Nhóm | Tình huống | Kỳ vọng |
+| Category | Scenario | Expectation |
 | --- | --- | --- |
-| Authentication | Không có session/access token | **DENY**, không tạo request |
-| Authentication | Token giả, hết hạn, sai audience | **DENY** trước business operation |
-| Session | Session requester bị revoke | **DENY** dù intent proof chưa hết hạn |
-| Actor binding | Intent token của Lan được Bình trình lại | **DENY** nếu proof bind Lan/session |
-| Tenant | Lan chỉ thuộc T1 gửi `tenantId=T2` | **DENY**, không truy cập T2 |
-| Tenant | Thay `T1` trong route thành `T2` | **DENY** theo object/tenant policy |
-| Tenant | Source account thuộc T2, request ở T1 | **DENY** resource scope |
-| Tenant | Beneficiary không thuộc scope được phép | **DENY** theo business policy |
-| Function-level | Viewer gọi `payout:approve` | **DENY** dù có intent token |
-| Object-level | Approver đúng role nhưng request nằm ngoài scope | **DENY** |
-| Field-level | Body thêm `approvedBy`, `state`, `isAdmin` | Strict parser reject |
-| Field-level | Body thêm `feeOverride` hoặc `riskApproved` | Không ghi được field trái quyền |
-| Hidden field | Sửa `amount`, `beneficiary` trong HTML form | Server re-validate và bind snapshot |
-| Query parameter | Dùng duplicate `tenantId`/`amount` | Reject parser ambiguity |
-| JSON | Duplicate key `amountMinor` | Strict parser reject |
-| JSON | Số tiền dạng string, âm, floating-point, overflow | Reject theo schema |
-| JSON | Unknown currency hoặc field | Reject |
-| JSON | Payload lớn bất thường | Request size limit |
-| Canonical | Hai thứ tự key tương đương | Cùng semantics/canonical representation |
-| Canonical | Unicode confusable/normalization không thống nhất | Reject/normalize theo contract |
-| Canonical | Encoded path dẫn tới resource khác | Resolve canonical ID và scope |
-| Integrity | Sửa 1 byte của token đã ký | MAC/signature invalid |
-| Integrity | Chỉ SHA-256 do client tự tính | Không được coi như authenticity |
-| Integrity | Token dùng key không tin cậy | **DENY** |
-| Integrity | Token dùng thuật toán ngoài allowlist | **DENY** |
-| Integrity | Token dùng `purpose` khác | **DENY** |
-| Integrity | Token ký cho endpoint confirm dùng ở approve | **DENY** |
-| Integrity | Token ký T1 nhưng request T2 | **DENY** |
-| Integrity | Token ký PAY-042 nhưng request PAY-043 | **DENY** |
-| Integrity | Token ký version V7 nhưng DB ở V8 | **DENY** |
-| Integrity | Token HMAC đúng nhưng thiếu role hiện hành | **DENY** |
-| Integrity | Secret/token xuất hiện trong log | Redaction test fail nếu có |
-| Key rotation | Token ký bằng key đã revoke | **DENY** theo key policy |
-| Expiry | Time == expiresAtMs | **DENY** |
-| Expiry | Time trước not-before (nếu profile có) | **DENY** |
-| Nonce | Token đã xác nhận trước đó được gửi lại | Một transition; retry an toàn |
-| Nonce | Hai request đồng thời cùng nonce | Atomic single-use/CAS |
-| Approval | Requester tự approve | **DENY** SoD |
-| Approval | Reviewer T2 duyệt T1 | **DENY** |
-| Approval | Reviewer role vừa bị revoke | **DENY** theo revocation contract |
-| Approval | Reviewer thiếu MFA mới | **DENY/STEP-UP** |
-| Approval | Reviewer duyệt snapshot H1, execution thấy H2 | **DENY/reapproval** |
-| Approval | Approval tồn tại nhưng `REVOKED` | **DENY** |
-| Approval | Approval hết hạn | **DENY** |
-| Approval | Approval được dùng cho request khác | **DENY** |
-| Approval | Approver đổi beneficiary sau khi duyệt | Vô hiệu approval cũ, yêu cầu version mới |
-| Approval | Policy version mới giảm hạn mức | Re-evaluate/deny theo policy current |
-| Command state | Trả về DRAFT nhưng đã có approval ở DB | Test state machine consistency |
-| Command state | Hai reviewer duyệt đồng thời | CAS/unique rules bảo đảm trạng thái hợp lệ |
-| Command state | Request đã COMPLETED được chạy lại | Không tạo payout mới |
-| TOCTOU | Source account bị khóa sau approval | Chặn dispatch theo current state |
-| TOCTOU | Beneficiary đổi/không còn active | Reapproval hoặc fail closed |
-| TOCTOU | User role bị revoke giữa check và commit | Version/lock/epoch chặn theo contract |
-| TOCTOU | Tenant bị suspend giữa check và commit | **DENY** theo policy |
-| TOCTOU | Data/approval status đổi trong transaction khác | CAS/lock/consistent recheck |
-| Worker | Queue có `approved=true` tự khai | Không tin cờ từ payload |
-| Worker | Job ID đúng nhưng expectedVersion cũ | **DENY/reload** |
-| Worker | Service token staging gọi production | **DENY** môi trường/service IAM |
-| Worker | Worker publish tới topic/payment account khác | **DENY** destination scope |
-| Worker | Job có intent signature đúng nhưng permission worker bị revoke | **DENY** |
-| Worker | Queue duplicate delivery cùng job | Một side effect business |
-| External | Provider timeout sau khi đã chuyển tiền | Reconcile; không tạo lệnh mới |
-| External | Retry với cùng key nhưng khác amount | Reject fingerprint mismatch |
-| External | Hai worker chạy đồng thời | Ledger/outbox/CAS ngăn duplicate |
-| External | Lỗi sau DB commit nhưng trước HTTP response | Retry idempotent, audit đúng |
-| External | Outbox event bị sửa giữa DB và dispatch | Integrity/reload snapshot chặn |
-| Web | Cookie session có role hợp lệ nhưng thiếu CSRF proof | **DENY** cho route cookie-authenticated |
-| Web | CSRF proof đúng nhưng amount khác approved | **DENY** |
-| Web | Token bearer hợp lệ trên object khác tenant | **DENY** BOLA |
-| Signed URL | Thay path hoặc object key | Signature/resource check thất bại |
-| Signed URL | Link export hết TTL hoặc bị revoke | Không được truy cập artifact |
-| Webhook | Provider signature sai | **DENY**, không đổi payment state |
-| Webhook | Event ID đã xử lý, gửi lại | Dedupe theo contract |
-| Webhook | Signature đúng nhưng account mapping T2 | **DENY** tenant/resource mismatch |
-| Audit | Người tạo/duyệt/worker bị ghi chung một actor | Test phát hiện attribution sai |
-| Audit | State báo COMMITTED dù DB rollback | Audit phải phản ánh kết quả thực |
-| Audit | Audit chain bị sửa nhưng hash tự tính lại | External anchor phát hiện |
-| Dependency | PIP/approval store timeout | **Fail closed** |
-| Dependency | Signer/KMS không sẵn sàng | Không tạo proof giả/không mở quyền |
-| Dependency | Audit bắt buộc không lưu được | Không commit trái contract; transaction/outbox |
-| Exception | Catch lỗi policy rồi fallback `allow=true` | Test phải thất bại, sửa thành deny |
+| Authentication | Missing session/access token | **DENY**, create no request |
+| Authentication | Forged, expired, wrong-audience token | **DENY** before business operation |
+| Session | Requester session revoked | **DENY** even if intent proof unexpired |
+| Actor binding | Lan's intent token submitted by Binh | **DENY** when proof binds Lan/session |
+| Tenant | Lan (T1 only) sends `tenantId=T2` | **DENY**, no T2 access |
+| Tenant | Replaces `T1` in route with `T2` | **DENY** per object/tenant policy |
+| Tenant | Source account in T2, request in T1 | **DENY** resource scope |
+| Tenant | Beneficiary outside permitted scope | **DENY** per business policy |
+| Function-level | Viewer calls `payout:approve` | **DENY** even with intent token |
+| Object-level | Approver holds role but request out of scope | **DENY** |
+| Field-level | Body adds `approvedBy`, `state`, `isAdmin` | Strict parser rejects |
+| Field-level | Body adds `feeOverride` or `riskApproved` | Cannot write unauthorized fields |
+| Hidden field | Edits `amount`, `beneficiary` in HTML form | Server re-validates and binds snapshot |
+| Query parameter | Duplicate `tenantId`/`amount` | Reject parser ambiguity |
+| JSON | Duplicate key `amountMinor` | Strict parser rejects |
+| JSON | String, negative, float, overflowing amount | Reject per schema |
+| JSON | Unknown currency or field | Reject |
+| JSON | Abnormally large payload | Request size limit |
+| Canonical | Two equivalent key orders | Identical semantics/canonical representation |
+| Canonical | Unicode confusables/inconsistent normalization | Reject/normalize per contract |
+| Canonical | Encoded path resolving to another resource | Resolve canonical ID and scope |
+| Integrity | Flip 1 byte in signed token | Invalid MAC/signature |
+| Integrity | Client-computed SHA-256 only | Never accepted as authenticity |
+| Integrity | Token signed with untrusted key | **DENY** |
+| Integrity | Token using disallowed algorithm | **DENY** |
+| Integrity | Token with wrong `purpose` | **DENY** |
+| Integrity | Token signed for confirm used at approve | **DENY** |
+| Integrity | Token signed for T1 used on T2 request | **DENY** |
+| Integrity | Token signed for PAY-042 used on PAY-043 | **DENY** |
+| Integrity | Token signed for version V7 while DB is V8 | **DENY** |
+| Integrity | Valid HMAC token yet missing active role | **DENY** |
+| Integrity | Secret/token appears in logs | Redaction test fails if present |
+| Key rotation | Token signed by revoked key | **DENY** per key policy |
+| Expiry | Time == `expiresAtMs` | **DENY** |
+| Expiry | Time before `notBefore` (if profiled) | **DENY** |
+| Nonce | Previously confirmed token resent | Single transition; safe retry |
+| Nonce | Two concurrent requests with same nonce | Atomic single-use/CAS |
+| Approval | Requester self-approves | **DENY** SoD |
+| Approval | T2 reviewer approves T1 | **DENY** |
+| Approval | Reviewer role recently revoked | **DENY** per revocation contract |
+| Approval | Reviewer lacks fresh MFA | **DENY/STEP-UP** |
+| Approval | Reviewer approved snapshot H1, execution sees H2 | **DENY/re-approval** |
+| Approval | Approval exists yet `REVOKED` | **DENY** |
+| Approval | Approval expired | **DENY** |
+| Approval | Approval applied to another request | **DENY** |
+| Approval | Approver edits beneficiary post-approval | Invalidate old approval, require new version |
+| Approval | New policy version lowers limit | Re-evaluate/deny per current policy |
+| Command state | Reverts to DRAFT while approval remains in DB | Test state machine consistency |
+| Command state | Two reviewers approve concurrently | CAS/unique rules preserve valid state |
+| Command state | `COMPLETED` request executed again | Creates no new payout |
+| TOCTOU | Source account locked after approval | Blocks dispatch per current state |
+| TOCTOU | Beneficiary changed/no longer active | Re-approval or fail closed |
+| TOCTOU | User role revoked between check and commit | Version/lock/epoch blocks per contract |
+| TOCTOU | Tenant suspended between check and commit | **DENY** per policy |
+| TOCTOU | Data/approval status altered in another transaction | CAS/locks/consistent recheck |
+| Worker | Queue carries self-asserted `approved=true` | Never trust payload flags |
+| Worker | Right job ID yet stale `expectedVersion` | **DENY/reload** |
+| Worker | Staging service token calls production | **DENY** environment/service IAM |
+| Worker | Worker publishes to another topic/payment account | **DENY** destination scope |
+| Worker | Job has valid intent signature yet worker permission revoked | **DENY** |
+| Worker | Queue redelivers same job | At most one business side effect |
+| External | Provider times out after transferring money | Reconcile; create no new order |
+| External | Retry with same key yet different amount | Reject fingerprint mismatch |
+| External | Two workers run concurrently | Ledger/outbox/CAS prevent duplicates |
+| External | Error after DB commit before HTTP response | Idempotent retry, accurate audit |
+| External | Outbox event altered between DB and dispatch | Integrity/reload snapshot blocks |
+| Web | Cookie session with valid role lacks CSRF proof | **DENY** for cookie-authenticated routes |
+| Web | Valid CSRF proof yet amount differs from approved | **DENY** |
+| Web | Valid bearer token on cross-tenant object | **DENY** BOLA |
+| Signed URL | Altered path or object key | Signature/resource check fails |
+| Signed URL | Export link past TTL or revoked | Cannot access artifact |
+| Webhook | Wrong provider signature | **DENY**, no payment state change |
+| Webhook | Already-processed event ID resent | Deduplicate per contract |
+| Webhook | Valid signature yet T2 account mapping | **DENY** tenant/resource mismatch |
+| Audit | Creator/reviewer/worker collapsed into one actor | Test catches misattribution |
+| Audit | Reports COMMITTED despite DB rollback | Audit must reflect actual outcome |
+| Audit | Audit chain edited and hashes recomputed | Independent anchor detects |
+| Dependency | PIP/approval store times out | **Fail closed** |
+| Dependency | Signer/KMS unavailable | Never issue fake proofs or open access |
+| Dependency | Mandatory audit fails to persist | Never commit off-contract; transaction/outbox |
+| Exception | Catches policy error and falls back to `allow=true` | Test must fail; fix to deny |
 
-### 13.1. Kiểm thử theo hai hướng
+### 13.1. Bidirectional testing
 
-**Positive test:** requester T1 hợp lệ tạo PAY-042, reviewer độc lập T1 có role/MFA mới duyệt **đúng snapshot**, worker có service permission, beneficiary active và payout chưa thực thi. Kết quả có thể chuyển `DISPATCH_PENDING` một lần, outbox mang đúng nội dung.
+**Positive test:** valid T1 requester creates PAY-042, independent T1 reviewer with active role/fresh MFA approves **exact snapshot**, worker holds service permission, beneficiary is active, and payout is unexecuted. Outcome transitions to `DISPATCH_PENDING` once, with the outbox carrying exact content.
 
-**Negative test:** thay **một trường quan trọng ở mỗi lần thử** — amount, beneficiary, tenant, actor, approval ID, version, nonce, purpose, expiry, worker destination hoặc idempotency key — rồi chứng minh không có side effect mới. Trường hợp payload có chữ ký đúng nhưng role bị thu hồi cũng phải bị chặn.
+**Negative test:** alter **one critical field per test**—amount, beneficiary, tenant, actor, approval ID, version, nonce, purpose, expiry, worker destination, or idempotency key—and prove zero new side effects occur. Validly signed payloads with revoked roles must also be blocked.
 
-### 13.2. Unit test cho integrity proof và business decision
+### 13.2. Unit tests for integrity proofs and business decisions
 
 ```ts
-// Pseudocode test runner, không phải test file chạy độc lập.
+// Pseudocode test runner, not a standalone test file.
 const proof = issueIntentProof(serverClaims, testHmacKey);
 const verified = decodeAndVerifyIntentProof(proof, testHmacKey);
 expect(verified.requestId).toBe("PAY-042");
 expect(verified.tenantId).toBe("T1");
 
-// Sửa byte thật trong payload, giữ nguyên MAC của thông điệp cũ.
+// Flip an actual byte in the payload while keeping the old MAC.
 const [prefix, encodedBody, originalMac] = proof.split(".");
 const changedBody = Buffer.from(encodedBody, "base64url");
 changedBody[4] ^= 0x01;
@@ -1192,18 +1192,18 @@ const wrongKey = randomTestKey();
 expect(() => decodeAndVerifyIntentProof(proof, wrongKey))
   .toThrow();
 
-// Kiểm tra quan trọng: signature hợp lệ vẫn không phải
-// quyền approve/execute theo chính sách hiện hành.
+// Critical check: a valid signature still does not grant
+// approve/execute authority under current policy.
 await expect(approveAsRequester(proof)).rejects.toThrow();
 await expect(executeAfterApprovalRevoked(proof)).rejects.toThrow();
 ```
 
-**Cảnh báo testing:** sửa ký tự cuối của Base64URL có thể, với một số encoding không canonical, không đổi byte giải mã. Test ở trên sửa **byte thực trong payload có MAC** để chắc chắn thông điệp thay đổi; đồng thời phải kiểm thử Base64URL canonical encoding để không có biểu diễn thay thế bất ngờ.
+**Testing warning:** altering the last Base64URL character might, in non-canonical encodings, leave decoded bytes unchanged. The test above flips an **actual byte in the MAC-protected payload** to ensure message alteration; also test canonical Base64URL encoding so no unexpected alternative encodings pass.
 
-### 13.3. Integration test kiểm tra side effect thực
+### 13.3. Integration test checking real side effects
 
 ```ts
-// Mã giả kiểm thử qua API + DB + queue + mock payment provider.
+// Test pseudocode across API + DB + queue + mock payment provider.
 const beforeProviderCalls = paymentProviderSpy.callCount();
 const beforeLedger = await ledger.readByRequest("PAY-042");
 const beforeOutbox = await outbox.listForRequest("PAY-042");
@@ -1219,153 +1219,153 @@ expect(await outbox.listForRequest("PAY-042")).toEqual(beforeOutbox);
 expect(paymentProviderSpy.callCount()).toBe(beforeProviderCalls);
 ```
 
-Request `execute` trực tiếp do requester gửi trong ví dụ này trái workflow; kết quả mong đợi là **không đổi trạng thái**. Với action hợp lệ, kiểm tra payment provider spy chỉ nhận **một operation cùng snapshot**, kể cả khi có retry hoặc queue delivery trùng.
+A direct `execute` request sent by the requester violates workflow; expected outcome is **zero state changes**. For valid actions, assert the payment provider spy receives **exactly one operation matching the snapshot**, even under retries or duplicate queue deliveries.
 
-### 13.4. Kiểm thử thời gian và độ tươi
+### 13.4. Testing time and freshness
 
-Nếu intent proof hết hạn lúc 10:00:00 UTC:
+If an intent proof expires at 10:00:00 UTC:
 
-| Thời điểm server | Kỳ vọng |
+| Server time | Expectation |
 | --- | --- |
-| 09:59:59.999 | Có thể còn hiệu lực, vẫn cần permission |
-| 10:00:00.000 | **Hết hạn** |
-| 10:00:00.001 | **Hết hạn** |
+| 09:59:59.999 | May still be valid; still requires permissions |
+| 10:00:00.000 | **Expired** |
+| 10:00:00.001 | **Expired** |
 
-Không dùng `Date.now()` lấy từ client làm current time. Nếu thư viện JWT/identity có một clock skew tolerance riêng, đừng tự kéo dài approval/business lease quá hạn theo tolerance ấy. Kiểm thử timestamp/đơn vị giây–mili-giây, đồng hồ ở service khác nhau và policy hết hạn trong lúc transaction/dispatch.
+Never use client-originated `Date.now()` as current time. If a JWT/identity library applies a clock-skew tolerance, never let that tolerance extend business approval/lease deadlines beyond policy. Test seconds-vs-milliseconds units, clock drift across services, and expirations occurring mid-transaction/dispatch.
 
-### 13.5. Fuzzing và property-based tests
+### 13.5. Fuzzing and property-based tests
 
-Những thuộc tính hữu ích:
+Useful properties:
 
-- Thay bất kỳ field có ý nghĩa bảo mật ngoài approved snapshot → **không thể dẫn tới execution thành công** mà không reapproval.
-- Với cùng request ID/idempotency key, số side effect business được commit không lớn hơn một theo contract.
-- Mọi payout `COMPLETED` có approval đúng request/tenant/snapshot/version/reviewer SoD.
-- Không có request từ T1 gây external transfer từ tài khoản thuộc T2.
-- Không có effect phát sinh sau khi job/approval bị revoke theo mốc hiệu lực đã cam kết.
-- Mọi audit event `COMMITTED` có thể đối chiếu transaction/outbox/provider result phù hợp.
+- Altering any security-relevant field outside the approved snapshot → **can never lead to successful execution** without re-approval.
+- For a given request ID/idempotency key, committed business side effects never exceed one per contract.
+- Every `COMPLETED` payout holds approvals matching request/tenant/snapshot/version/reviewer SoD.
+- No T1 request can cause external transfers from accounts belonging to T2.
+- No effects occur after a job/approval is revoked past the committed effective boundary.
+- Every `COMMITTED` audit event reconciles with corresponding transaction/outbox/provider outcomes.
 
-Fuzz input với unknown/duplicate fields, Unicode, percent encoding, amount boundaries, expired proof, revoked roles, concurrent approvers, duplicate queue messages và DB timeouts. Với distributed transaction, dùng fault injection ở các điểm **sau insert ledger, trước outbox, sau outbox, trước external call, sau external call, trước ghi ack** để phát hiện trạng thái không nhất quán.
+Fuzz inputs with unknown/duplicate fields, Unicode, percent encodings, amount boundaries, expired proofs, revoked roles, concurrent approvers, duplicate queue messages, and DB timeouts. For distributed transactions, inject faults **after ledger insert, before outbox, after outbox, before external call, after external call, and before ack** to uncover inconsistent states.
 
-## 14. Bài tập tình huống và lời giải
+## 14. Case study exercise and solutions
 
-Một hệ thống T1 có workflow:
+A T1 system has the workflow:
 
 ```text
-1. Lan submit PAY-042: amount=25m VND, beneficiary=B1.
-2. Server lưu snapshot V7, digest H7.
-3. Bình xem và approve request V7/H7.
-4. Queue chứa jobId=J42; worker reload DB trước dispatch.
-5. Provider chuyển tiền theo một idempotency key cố định.
+1. Lan submits PAY-042: amount=25m VND, beneficiary=B1.
+2. Server saves snapshot V7, digest H7.
+3. Binh views and approves request V7/H7.
+4. Queue contains jobId=J42; worker reloads DB before dispatch.
+5. Provider transfers funds using a fixed idempotency key.
 ```
 
-Tại thời điểm thực thi, hệ thống nhận các tình huống:
+At execution time, the system encounters these scenarios:
 
-- **A:** Client gửi `amountMinor=250000000` nhưng đính kèm proof H7.
-- **B:** Dữ liệu snapshot trong DB bị sửa thành beneficiary B2, digest hiện hành H8, approval vẫn là H7.
-- **C:** Request vẫn V7/H7 nhưng Bình bị revoke `payout_approver` trước dispatch.
-- **D:** Worker nhận lại cùng queue message sau khi provider đã xác nhận.
-- **E:** Người ngoài có pre-signed URL tải báo cáo PAY-042, nhưng URL đã hết hạn.
-- **F:** User T2 đoán được ID PAY-042 và gửi approval ID hợp lệ của một request khác.
+- **A:** Client sends `amountMinor=250000000` yet attaches proof H7.
+- **B:** Snapshot data in the DB is edited to beneficiary B2, current digest H8, while approval remains H7.
+- **C:** Request stays V7/H7 yet Binh's `payout_approver` role is revoked before dispatch.
+- **D:** Worker receives the same queue message again after the provider already confirmed.
+- **E:** An outsider has a pre-signed URL to download PAY-042's report, but the URL has expired.
+- **F:** A T2 user guesses ID PAY-042 and sends a valid approval ID from another request.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Tại sao HMAC H7 không cho phép A được chạy?
-2. B phải xử lý thế nào để không “duyệt A, chạy B”?
-3. C có được phép nếu H7 vẫn khớp không?
-4. D phải dùng điều kiện nào để tránh chuyển tiền lần hai?
-5. E cần kiểm tra những gì?
-6. F cần kiểm soát tại đâu?
-7. Nếu actor được cấp quyền nhưng tampering check lỗi timeout, có nên cho qua để tránh chậm hệ thống không?
+1. Why does HMAC H7 prevent A from running?
+2. How must B be handled so we do not "approve A, run B"?
+3. Is C permitted if H7 still matches?
+4. Which conditions must D check to avoid transferring funds twice?
+5. What must E verify?
+6. Where must F be blocked?
+7. If the actor is authorized yet the tampering check times out, should we let it pass to avoid slowing the system?
 
-**Lời giải:**
+**Solutions:**
 
-1. HMAC (nếu bao trùm amount/command digest đúng) bảo vệ **snapshot H7**, không cho client sửa amount và vẫn dùng proof cũ. API cũng không nên lấy amount từ body ở bước execute: phải dùng snapshot server-authoritative.
-2. **DENY và đưa về reapproval**. Worker phải so `approvedDigest=H7` với `currentDigest=H8`, không dùng approval cũ. Nếu thay đổi hợp lệ, tạo version mới, hủy approval cũ và áp lại workflow.
-3. Không tự động. H7 chứng minh content chưa đổi, còn quyền approver hiện hành/revocation policy là câu hỏi khác. Nếu yêu cầu thu hồi có hiệu lực trước dispatch, **DENY/review lại**.
-4. Giữ **idempotency key của cùng business operation**, ledger/unique constraint và reconcile provider outcome. Không phát payment mới chỉ vì broker giao lại message hoặc response trước bị timeout.
-5. Verify signature, object key/scope, audience/purpose, expiry, grant/artifact state và các ràng buộc khác của signed URL. Link hợp lệ trong quá khứ không tự được kéo dài quyền.
-6. Xác thực user T2, PEP kiểm tra tenant/resource/action/approval binding và worker DB scope. ID hoặc approval ID đúng định dạng không phải quyền.
-7. **Không.** Fail closed: nếu không kiểm chứng được integrity hoặc permission bắt buộc, không tạo side effect. Trả lỗi thích hợp và audit sự cố, không sử dụng fallback `allow=true`.
+1. HMAC (when properly covering amount/command digest) protects **snapshot H7**, stopping clients from editing amounts and reusing old proofs. Execute APIs should also never pull amounts from the body: always use server-authoritative snapshots.
+2. **DENY and route to re-approval**. The worker must compare `approvedDigest=H7` against `currentDigest=H8`, rejecting stale approvals. If the edit is legitimate, create a new version, invalidate old approvals, and re-run the workflow.
+3. Not automatically. H7 proves content stayed unchanged, whereas active approver authority/revocation policy is a separate check. If revocations apply prior to dispatch, **DENY/re-review**.
+4. Preserve the **idempotency key of the same business operation**, ledger/unique constraints, and reconcile provider outcomes. Never initiate a new payment merely because the broker redelivered a message or a prior response timed out.
+5. Verify signature, object key/scope, audience/purpose, expiry, grant/artifact status, and other signed-URL constraints. Past link validity does not extend permission.
+6. Authenticate the T2 user; PEP enforces tenant/resource/action/approval binding and worker DB scope. Well-formed IDs or approval IDs are not permissions.
+7. **No.** Fail closed: if mandatory integrity or permission checks cannot be verified, produce zero side effects. Return an appropriate error and audit the incident rather than falling back to `allow=true`.
 
-### Bài thực hành: thiết kế một lệnh cấp quyền quản trị
+### Practice exercise: designing an administrative role-grant command
 
-Đổi bài toán từ payout thành `role:assign`:
+Switch the problem from payouts to `role:assign`:
 
 ```text
-Requester: tenant admin xin cấp role "editor" cho user U trong T1.
-Approver: security reviewer độc lập, có quyền cấp role trong T1.
+Requester: tenant admin requests granting role "editor" to user U in T1.
+Approver: independent security reviewer authorized to grant roles in T1.
 Command: tenantId, targetUserId, requestedRole, scope, expiry,
          requesterId, policyVersion, resourceVersion.
-Execution: IAM service áp thay đổi role chỉ khi approved snapshot
-           chưa đổi và current permission/SoD còn hợp lệ.
+Execution: IAM service applies role change only when approved snapshot
+           is unchanged and current permissions/SoD remain valid.
 ```
 
-Hãy tự trả lời: những field nào nằm trong snapshot, những field nào phải re-evaluate tại execution, signer/MAC có purpose binding gì, làm sao chặn requester đổi `editor` thành `tenant_admin`, và idempotency của role assignment được định nghĩa thế nào?
+Answer for yourself: which fields belong in the snapshot, which fields must re-evaluate at execution, what purpose binding should the signer/MAC enforce, how do you stop the requester from swapping `editor` to `tenant_admin`, and how is idempotency defined for role assignments?
 
-**Gợi ý:** permission ceiling quan trọng không kém signature. Nếu reviewer được phép duyệt `editor` nhưng không được cấp `tenant_admin`, một token ký chính xác cho `tenant_admin` cũng **không** tự tạo thẩm quyền.
+**Hint:** permission ceilings matter as much as signatures. If a reviewer is allowed to approve `editor` yet forbidden from granting `tenant_admin`, a validly signed token for `tenant_admin` still **creates zero authority**.
 
-## 15. Checklist triển khai anti-tampering và ghi nhớ
+## 15. Anti-tampering implementation checklist and takeaways
 
-Để đưa một high-risk action vào production, hãy kiểm tra đầy đủ các nhóm sau.
+Before shipping any high-risk action to production, check every group below.
 
-### 15.1. Trước khi tạo yêu cầu
+### 15.1. Before creating a request
 
-1. **Action tường minh:** API map `payout:create-request`, `payout:approve`, `payout:execute-approved` thành các operation khác nhau; endpoint mới mặc định không có quyền.
-2. **Actor và tenant đáng tin:** subject từ authentication/IAM; membership, resource và tenant binding từ server, không dùng body/header làm grant.
-3. **Schema nghiêm ngặt:** từ chối unknown/duplicate fields, kiểu sai, amount overflow, alias/encoding mơ hồ.
-4. **Field permission:** requester chỉ được đề xuất những field đúng action; không cho sửa status, approval metadata, policy version.
-5. **Business validation:** nguồn tiền, người nhận, trạng thái, hạn mức và object/tenant scope được kiểm tra.
-6. **CSRF khi cần:** browser dùng cookie tự đính kèm phải có proof request phù hợp; bearer-only có threat model khác nhưng vẫn cần authz.
+1. **Explicit actions:** APIs map `payout:create-request`, `payout:approve`, and `payout:execute-approved` to distinct operations; new endpoints default to no access.
+2. **Trusted actor and tenant:** subject from authentication/IAM; membership, resource, and tenant bindings from server, never treating bodies/headers as grants.
+3. **Strict schemas:** reject unknown/duplicate fields, wrong types, amount overflows, and ambiguous aliases/encodings.
+4. **Field-level permissions:** requesters may propose only action-appropriate fields; disallow modifying status, approval metadata, or policy version.
+5. **Business validation:** verify funding source, recipient, status, limits, and object/tenant scope.
+6. **CSRF when applicable:** browsers using ambient cookies require matching request proofs; bearer-only APIs have a different threat model yet still require authz.
 
-### 15.2. Khi submit và phê duyệt
+### 15.2. At submit and approval
 
-7. **Immutable snapshot:** đóng băng toàn bộ field có ảnh hưởng nghĩa vụ/rủi ro, dùng version và digest canonical từ server.
-8. **Approval binding:** reviewer thấy đúng snapshot; quyết định gắn request ID, tenant, action, digest, version và expiry.
-9. **Separation of Duties:** requester không tự duyệt; reviewer có role, scope, hạn mức và independence phù hợp.
-10. **Step-up assurance:** MFA mới hoặc transaction-specific confirmation khi policy yêu cầu; không dùng MFA như thay thế content binding.
-11. **Thay nội dung phải reapproval:** approval cũ không có hiệu lực cho version/digest mới.
-12. **MAC/chữ ký nếu dùng:** key server-only, purpose/audience/actor/tenant/resource binding, TTL, nonce, key rotation và strict canonicalization.
+7. **Immutable snapshot:** freeze all obligation/risk-relevant fields using server-assigned versions and canonical digests.
+8. **Approval binding:** reviewers view the exact snapshot; decisions bind request ID, tenant, action, digest, version, and expiry.
+9. **Separation of Duties:** requesters never self-approve; reviewers satisfy roles, scopes, limits, and independence.
+10. **Step-up assurance:** fresh MFA or transaction-specific confirmation when policy requires; never substitute MFA for content binding.
+11. **Content edits require re-approval:** old approvals are invalid for new versions/digests.
+12. **MAC/signatures if used:** server-only keys, purpose/audience/actor/tenant/resource bindings, TTL, nonces, key rotation, and strict canonicalization.
 
-### 15.3. Khi thực thi
+### 15.3. At execution
 
-13. **Worker identity:** executor có service permission đúng tenant/job/destination, không tin cờ `approved=true` trong queue.
-14. **Current policy:** recheck trạng thái resource, tenant suspension, reviewer grant/revocation, limit/risk theo consistency contract.
-15. **CAS và transaction:** kiểm tra state/version/approval digest ngay tại commit, không dùng kết quả quá cũ.
-16. **Chống replay:** nonce/single-use state không thể được tiêu thụ hai lần trong race.
-17. **Idempotency:** một business operation có key ổn định, outbox/ledger và đối soát kết quả provider.
-18. **Fail closed:** thiếu dữ liệu PIP, KMS lỗi, approval invalid hoặc policy không xác minh được thì không thực thi.
+13. **Worker identity:** executors hold scoped service permissions for tenant/job/destination, never trusting `approved=true` flags in queues.
+14. **Current policies:** re-check resource state, tenant suspension, reviewer grants/revocations, and limits/risk per consistency contract.
+15. **CAS and transactions:** verify state/version/approval digest right at commit rather than relying on stale results.
+16. **Anti-replay:** nonces/single-use states cannot be consumed twice under races.
+17. **Idempotency:** one business operation carries a stable key, outbox/ledger, and provider outcome reconciliation.
+18. **Fail closed:** missing PIP data, KMS outages, invalid approvals, or unverifiable policies prevent execution.
 
-### 15.4. Sau khi commit
+### 15.4. After commit
 
-19. **Audit đúng nguồn:** tách requester, approver, executor; ghi digest/version, decision, idempotency, kết quả commit/provider thực.
-20. **Không log secrets:** bearer token, cookie, signing key, MFA code, số tài khoản đầy đủ và dữ liệu nhạy cảm không cần thiết phải được redacted.
-21. **Tamper-evident evidence:** có integrity protection cho audit/outbox, quản lý quyền xóa/sửa và anchor độc lập nếu dùng hash chain.
-22. **Kiểm thử âm tính:** thử thay từng field, scope và thời điểm; assert **không có DB write/job/payment/email/webhook** ngoài quyền.
-23. **Kiểm thử cạnh tranh:** reviewer/worker concurrent, approval revoke trước dispatch, provider timeout, queue duplicate và retry.
-24. **Rà soát chính sách:** phiên bản policy, key rotation, quyền service, SoD, dữ liệu trong cache và tất cả entry point được kiểm tra định kỳ.
+19. **Authoritative auditing:** separate requester, approver, executor; log digest/version, decision, idempotency, and real commit/provider results.
+20. **Never log secrets:** bearer tokens, cookies, signing keys, MFA codes, full account numbers, and unnecessary sensitive data must be redacted.
+21. **Tamper-evident evidence:** enforce integrity protections on audit/outboxes, control delete/edit rights, and use independent anchors if hash-chaining.
+22. **Negative testing:** test altering every field, scope, and timestamp; assert **zero unauthorized DB writes/jobs/payments/emails/webhooks**.
+23. **Concurrency testing:** concurrent reviewers/workers, pre-dispatch approval revocations, provider timeouts, duplicate queue deliveries, and retries.
+24. **Policy reviews:** periodically verify policy versions, key rotations, service privileges, SoD, cached data, and all entry points.
 
-### 15.5. Những nhận định cần tránh
+### 15.5. Misconceptions to avoid
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “User có token đăng nhập, nên payload đáng tin.” | Authentication không bảo đảm body, route hay field không bị sửa |
-| “Có HMAC nghĩa là user được phép.” | HMAC kiểm tra nguồn/integrity theo key; còn cần RBAC/ABAC và SoD |
-| “Reviewer bấm Approve tức là mọi giá trị tương lai đều được duyệt.” | Approval phải bind **đúng nội dung và version** |
-| “MFA mới nên không cần kiểm tra beneficiary.” | MFA không chứng minh account/amount không bị tráo |
-| “Digest giống nhau nên permission chắc còn.” | Role, grant, risk, resource state có thể đổi sau digest |
-| “Hệ thống có idempotency nên không có tampering.” | Idempotency xử lý trùng, không xác minh actor, tenant hoặc nội dung |
-| “Chữ ký trên queue bảo đảm không bị replay.” | Message ký vẫn có thể được phát lại; cần nonce/idempotency/current policy |
-| “Đã ghi audit nên có thể chấp nhận rồi xử lý sau.” | Audit không thay chốt chặn trước side effect |
-| “Client ẩn nút nguy hiểm thì không ai gọi API được.” | Chỉ PEP/server enforcement mới chặn gọi trực tiếp |
+| "User has a login token, so the payload is trustworthy." | Authentication does not guarantee body, route, or fields weren't altered |
+| "Having an HMAC means the user is authorized." | HMAC checks origin/integrity per key; RBAC/ABAC and SoD are still needed |
+| "Reviewer clicking Approve approves all future values." | Approvals must bind **exact content and version** |
+| "Fresh MFA means no beneficiary check is needed." | MFA does not prove account/amount weren't swapped |
+| "Same digest means permissions still hold." | Roles, grants, risk, and resource state can change after the digest |
+| "System has idempotency so tampering can't happen." | Idempotency handles duplicates, not verifying actor, tenant, or content |
+| "Queue signatures prevent replay." | Signed messages can still be replayed; nonces/idempotency/current policy are required |
+| "Audit was written so we can allow and handle later." | Auditing never replaces blocking before side effects |
+| "Client hides dangerous buttons so nobody can call the API." | Only server PEP enforcement stops direct calls |
 
-**Ghi nhớ trọng tâm:**
+**Core takeaways:**
 
-- **Anti-tampering bảo vệ sự nhất quán giữa ý định, nội dung được xét, approval và operation thực tế.** Nó phải đi cùng authentication và authorization, không phải phép thay thế.
-- **Một high-risk command là một tập ràng buộc**: subject, action, tenant, object, amount/field, version, policy, approval, expiry và nguồn dữ liệu đáng tin.
-- **Tạo snapshot bất biến ở server và gắn approval vào digest/version** giúp tránh “duyệt A, chạy B”; sửa nội dung phải reapproval.
-- **Hash không chứng minh authenticity; HMAC/chữ ký không tự cấp permission; CSRF, MFA và idempotency cũng không thay RBAC/ABAC/SoD.**
-- **Mọi ranh giới phải enforce**: browser/API, reviewer, database transaction, queue/worker, downstream provider và audit.
-- **TOCTOU, revocation, replay và external side effects** cần version fences, transaction/outbox, idempotency key và reconciliation.
-- **Khi thiếu integrity proof hoặc current authorization, deny by default/fail closed**; đừng mở quyền để giảm lỗi vận hành.
+- **Anti-tampering protects consistency across intent, reviewed content, approvals, and actual operations.** It complements authentication and authorization, never replacing them.
+- **A high-risk command is a bound bundle**: subject, action, tenant, object, amount/fields, version, policy, approval, expiry, and trusted data sources.
+- **Server-side immutable snapshots and binding approvals to digests/versions** prevent "approve A, run B"; editing content requires re-approval.
+- **Hashes do not prove authenticity; HMACs/signatures do not grant permissions; CSRF, MFA, and idempotency do not replace RBAC/ABAC/SoD.**
+- **Every boundary must enforce:** browser/API, reviewer, database transaction, queue/worker, downstream provider, and audit.
+- **TOCTOU, revocation, replay, and external side effects** require version fences, transactions/outboxes, idempotency keys, and reconciliation.
+- **When integrity proofs or live authorization are missing, deny by default/fail closed**; never open permissions to reduce operational errors.
 
-**Kết luận:** Một hệ thống bảo vệ hành động rủi ro cao phải trả lời đồng thời: **Ai đang thực hiện? Có quyền trên đúng tenant/tài nguyên không? Chính xác nội dung nào đã được phê duyệt? Nội dung có bị thay trước khi sử dụng? Approval và điều kiện thực thi còn hiệu lực không? Side effect có thể lặp không?** Chỉ khi những câu hỏi này đều có bằng chứng tin cậy, hệ thống mới nên thực thi.
+**Conclusion:** A system protecting high-risk actions must answer simultaneously: **Who is acting? Do they hold permissions on the exact tenant/resource? What exact content was approved? Was content altered before use? Are approvals and execution conditions still valid? Can side effects repeat?** Only when all of these questions are backed by trusted evidence should the system execute.

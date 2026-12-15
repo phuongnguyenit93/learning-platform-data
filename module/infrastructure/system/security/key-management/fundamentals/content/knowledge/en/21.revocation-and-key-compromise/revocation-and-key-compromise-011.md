@@ -1,586 +1,586 @@
-# Thông báo sự cố key: truyền đạt đúng rủi ro, đúng đối tượng và đúng thời điểm
+# Key Incident Notification: Communicating the Right Risk, to the Right Audience, at the Right Time
 
-> **Chương:** Revocation và compromise  
+> **Chapter:** Revocation and Compromise  
 > **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS
 
-Một service phát hiện service account đã gọi KMS `Decrypt` bất thường trong đêm. Tại thời điểm đầu, đội Security chưa biết đó là một batch job hợp lệ, tài khoản bị chiếm quyền hay raw key material đã bị đánh cắp. Nếu ngay lập tức gửi email cho toàn bộ khách hàng rằng “toàn bộ khóa mã hóa đã lộ”, tổ chức có thể phát tán thông tin chưa được xác minh, gây hoảng loạn và phá hỏng điều tra. Nhưng nếu chỉ thay khóa, không báo cho các đội vận hành, đối tác nhận chữ ký và những bên phải hành động, hệ thống có thể tiếp tục tin một khóa không an toàn, bỏ lỡ nghĩa vụ thông báo hoặc để người dùng gặp lỗi giải mã mà không có hướng xử lý.
+A service detects that a service account called KMS `Decrypt` unusually overnight. At the outset, Security does not yet know whether it was a legitimate batch job, a compromised account, or stolen raw key material. Immediately emailing all customers that "all encryption keys were leaked" can spread unverified claims, cause panic, and disrupt the investigation. Yet merely rotating the key without notifying operations teams, signature-consuming partners, and parties required to act can leave systems trusting an unsafe key, violate notification obligations, or cause decryption errors for users without recovery guidance.
 
-**Thông báo sự cố key** là một quy trình trong **incident response và key management** nhằm chuyển các phát hiện về **nghi ngờ lộ, lạm dụng, mất quyền kiểm soát, sử dụng sai hoặc mất khả năng dùng khóa mật mã** thành thông điệp có trách nhiệm. Quy trình phải xác định **mức độ chắc chắn, phạm vi ảnh hưởng, biện pháp khống chế, ai cần thực hiện hành động, thời hạn theo nghĩa vụ thực tế và cách cập nhật khi có bằng chứng mới**. Thông báo không phải là một email đơn lẻ; đó là chuỗi quyết định và bằng chứng được điều phối trong suốt vòng đời sự cố.
+**Key incident notification** is a process within **incident response and key management** that translates findings about **suspected exposure, misuse, loss of control, improper usage, or loss of access to cryptographic keys** into responsible communications. The process must specify **certainty level, impact scope, containment actions, who must take action, deadlines under real obligations, and how updates are issued as new evidence emerges**. Notification is not a single email; it is a coordinated chain of decisions and evidence throughout the incident lifecycle.
 
-Trong phạm vi **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, bài học đặt hoạt động thông báo vào vòng đời khóa **tạo → cấp phát → lưu trữ → sử dụng → xoay vòng → thu hồi → hủy**. Nó kết nối **mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, access control, audit và incident response** để giúp một tổ chức bảo vệ khóa và truyền đạt hậu quả khi các biện pháp bảo vệ gặp vấn đề.
+Within **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, this lesson places notification inside the key lifecycle **generate → provision → store → use → rotate → revoke → destroy**. It connects **symmetric/asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, auditing, and incident response** so organizations protect keys and communicate consequences accurately when controls fail.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **sự kiện bất thường**, **nghi ngờ compromise**, **compromise được xác nhận**, **mất khả năng truy cập key** và **sự cố dữ liệu**; không đánh đồng chúng.
-- Xác định **blast radius** theo key material/version, mục đích Encrypt/Decrypt/Wrap/Sign/MAC/Derive, tenants, services, dữ liệu và các hệ thống phụ thuộc.
-- Thiết kế **ma trận thông báo** cho SOC, Incident Commander, key custodian, service owner, ban lãnh đạo, khách hàng, đối tác, CA/PKI, nhà cung cấp và cơ quan có thẩm quyền khi pháp luật/hợp đồng thực tế yêu cầu.
-- Tách **thông báo nội bộ khẩn cấp**, **thông tin vận hành**, **thông báo bên ngoài** và **cập nhật hậu sự cố**, với quyền duyệt và kênh bảo mật phù hợp.
-- Viết thông điệp nói rõ **điều đã biết, điều chưa biết, tác động có thể xảy ra, biện pháp đã thực hiện, hành động cần làm và thời điểm cập nhật tiếp theo** mà không lộ raw key/secret.
-- Phân biệt **rotate/revoke/disable/destroy key** với việc thu hồi DEK/plaintext đã có thể bị sao chép, hoặc xác minh chữ ký đã phát hành.
-- Giữ **evidence, audit, timestamps và decision trail** khi gửi thông báo; không để hoạt động công bố phá vỡ containment hoặc chain of custody.
-- Xây runbook, checklist, negative tests, tình huống thực tế và ví dụ Java 17 tạo **notification summary đã được giới hạn dữ liệu** để minh họa automation an toàn.
+- Distinguish **anomalous events**, **suspected compromise**, **confirmed compromise**, **key availability loss**, and **data incidents** without conflating them.
+- Determine **blast radius** by key material/version, Encrypt/Decrypt/Wrap/Sign/MAC/Derive purpose, tenants, services, data, and dependent systems.
+- Design a **notification matrix** for SOC, Incident Commander, key custodians, service owners, leadership, customers, partners, CA/PKI, providers, and authorities when actually required by law or contract.
+- Separate **urgent internal notifications**, **operational notices**, **external notifications**, and **post-incident updates**, with appropriate approvals and secure channels.
+- Draft messages stating **what is known, what is unknown, potential impact, actions taken, required recipient actions, and next update timing** without leaking raw keys/secrets.
+- Distinguish **rotating/revoking/disabling/destroying a key** from revoking already-copied DEKs/plaintext or verifying previously issued signatures.
+- Preserve **evidence, audit trails, timestamps, and decision history** during disclosure without letting publication undermine containment or chain of custody.
+- Build runbooks, checklists, negative tests, real-world scenarios, and a Java 17 example producing **data-minimized notification summaries** demonstrating safe automation.
 
-## 1. Thông báo sự cố key là một phần của ứng phó, không phải thao tác phụ
+## 1. Key Incident Notification Is Part of Response, Not an Afterthought
 
-Một sự cố liên quan key có thể ảnh hưởng cả **confidentiality, integrity, authenticity và availability**. Vì vậy một thông điệp tốt không chỉ nói “khóa đang có vấn đề”, mà phải trả lời người nhận có cần **chặn truy cập, cập nhật trust, rotate credential, kiểm tra dữ liệu, khôi phục dịch vụ hay theo dõi một đầu mối điều phối** hay không.
+A key-related incident can affect **confidentiality, integrity, authenticity, and availability**. A good notice therefore does not merely say "there is a key issue"; it must tell recipients whether they must **block access, update trust, rotate credentials, inspect data, restore service, or follow a coordination point**.
 
-Ví dụ:
+Examples:
 
-| Sự kiện | Tác động tiềm năng | Người nhận cần được điều phối |
+| Event | Potential Impact | Parties Needing Coordination |
 |---|---|---|
-| Raw AES DEK bị nghi lộ | Có thể mở ciphertext dùng cùng DEK | Data owner, crypto/key owner, service owner, Security, bên chịu ảnh hưởng khi được xác định |
-| KEK trong KMS bị lạm dụng qua `Decrypt` API | Có thể lộ các DEK được unwrap dù KEK không export | SOC, IAM/KMS custodian, app teams, data owners |
-| Private signing key bị chiếm quyền sử dụng | Chữ ký giả có thể được tạo; cần xem lại trust | PKI/CA, verifier teams, partners, khách hàng chịu ảnh hưởng khi áp dụng |
-| HMAC webhook secret bị lộ | Có thể giả mạo message hợp lệ | Producer, consumer, partner integration teams |
-| KMS key bị disable/deleted nhầm | Dữ liệu không mở được, gây outage | SRE, DR, key owner, affected services/customers |
-| Alias key bị đổi sang key khác không được phép | Decrypt/sign failures hoặc sai trust domain | KMS operator, configuration owner, affected workload |
-| Một private key xuất hiện trong log/CI artifact | Có khả năng key material đã bị sao chép | SOC, repo/CI owners, key custodian, audit/incident team |
+| Raw AES DEK suspected leaked | Ciphertexts under that DEK may be decrypted | Data owner, crypto/key owner, service owner, Security, affected parties once identified |
+| KMS KEK abused via `Decrypt` API | Unwrapped DEKs may leak even if KEK is non-exportable | SOC, IAM/KMS custodian, app teams, data owners |
+| Private signing key usage compromised | Forged signatures possible; trust must be reviewed | PKI/CA, verifier teams, partners, affected customers where applicable |
+| HMAC webhook secret leaked | Valid messages can be forged | Producer, consumer, partner integration teams |
+| KMS key mistakenly disabled/deleted | Data cannot be decrypted, causing outage | SRE, DR, key owner, affected services/customers |
+| Key alias switched without authorization | Decrypt/sign failures or wrong trust domain | KMS operator, config owner, affected workloads |
+| Private key appears in logs/CI artifact | Key material may have been copied | SOC, repo/CI owners, key custodian, audit/incident team |
 
-**Một key event không tự bằng một data breach đã được xác nhận.** Tuy nhiên, cũng không được phủ nhận rủi ro dữ liệu chỉ vì chưa nhìn thấy plaintext trong logs.
+**A key event does not automatically equal a confirmed data breach.** However, data risk must not be denied merely because plaintext was not seen in logs.
 
-### 1.1. Thông báo phục vụ hai mục tiêu
+### 1.1. Notification Serves Two Purposes
 
-1. **Điều phối kỹ thuật:** kích hoạt đúng người và hành động như containment, revoke grants, kiểm tra KMS logs, rotate, rewrap, reencrypt, thay key của verifier, restore.
-2. **Trách nhiệm và niềm tin:** cung cấp thông tin có căn cứ cho các bên cần biết, thực hiện nghĩa vụ thông báo khi có, và tránh các tuyên bố chắc chắn vượt bằng chứng.
+1. **Technical coordination:** mobilize the right people and actions such as containment, grant revocation, KMS log inspection, rotation, rewrap, re-encryption, verifier key updates, and restoration.
+2. **Accountability and trust:** provide evidence-backed information to those who need to know, fulfill applicable notification duties, and avoid certainty claims beyond evidence.
 
-Một cuộc họp kỹ thuật có thể cần key IDs và hostnames nội bộ; thông báo cho khách hàng thường nên trình bày tác động thực tế, những gì họ cần làm và nơi nhận hỗ trợ, **không tiết lộ chi tiết làm tăng nguy cơ tấn công**.
+A technical war-room sync may require key IDs and internal hostnames; customer notices should usually convey practical impact, actions required of them, and support channels, **without disclosing details that heighten attack risk**.
 
-### 1.2. Incident timeline và notification timeline là hai đường đồng bộ
+### 1.2. Incident Timeline and Notification Timeline Run in Sync
 
 ```mermaid
 flowchart TD
-    SIGNAL["Phát hiện key signal / abnormal use"] --> TRIAGE["Triage và xác định độ tin cậy"]
-    TRIAGE --> CONTAIN["Containment + bảo toàn evidence"]
+    SIGNAL["Detect key signal / abnormal use"] --> TRIAGE["Triage and establish confidence"]
+    TRIAGE --> CONTAIN["Containment + preserve evidence"]
     TRIAGE --> INTERNAL["Notify SOC / Incident Commander / key owner"]
-    CONTAIN --> IMPACT["Key scope, data impact và affected parties"]
+    CONTAIN --> IMPACT["Key scope, data impact, and affected parties"]
     INTERNAL --> IMPACT
-    IMPACT --> DECISION{"Có nghĩa vụ / lý do notify external?"}
-    DECISION -->|"Có"| APPROVE["Legal/privacy/security/comms approval"]
-    DECISION -->|"Chưa rõ"| MONITOR["Ghi uncertainty, tiếp tục đánh giá và thời hạn review"]
-    APPROVE --> EXTERNAL["Notify affected stakeholders qua kênh an toàn"]
+    IMPACT --> DECISION{"External notice obligation or reason?"}
+    DECISION -->|"Yes"| APPROVE["Legal/privacy/security/comms approval"]
+    DECISION -->|"Unclear"| MONITOR["Record uncertainty, continue assessment & review cadence"]
+    APPROVE --> EXTERNAL["Notify affected stakeholders via secure channel"]
     MONITOR --> DECISION
-    EXTERNAL --> UPDATES["Cập nhật khi có bằng chứng / hành động mới"]
+    EXTERNAL --> UPDATES["Update as new evidence / actions emerge"]
     UPDATES --> CLOSE["Closure, corrective actions, postmortem"]
 ```
 
-**Không chờ investigation hoàn tất mới báo người cần containment ngay**, nhưng cũng không suy đoán phạm vi compromise trong thông báo bên ngoài trước khi có căn cứ và thẩm quyền phù hợp.
+**Do not wait until investigation ends to notify teams needed for immediate containment**, yet do not speculate about compromise scope in external notices before proper basis and authorization exist.
 
-## 2. Phân biệt event, suspected compromise, confirmed compromise và data incident
+## 2. Distinguishing Event, Suspected Compromise, Confirmed Compromise, and Data Incident
 
-Đây là nền tảng tránh thông báo sai mức độ.
+This is the foundation for avoiding miscalibrated notifications.
 
-| Trạng thái | Định nghĩa làm việc | Ví dụ | Cách diễn đạt |
+| Status | Working Definition | Example | Appropriate Phrasing |
 |---|---|---|---|
-| **Security signal** | Một log/sự kiện cần kiểm tra, chưa đủ kết luận | Decrypt volume tăng lúc 02:00 | “Đang xác minh hoạt động bất thường” |
-| **Suspected key misuse** | Có chỉ báo không phù hợp policy nhưng chưa chắc key/material bị lộ | KMS principal gọi từ một IP chưa biết | “Nghi có truy cập trái phép; đã hạn chế quyền để kiểm tra” |
-| **Confirmed unauthorized key use** | Bằng chứng xác nhận một operation không được phép | Audit cho thấy account bị chiếm đã gọi Unwrap | “Xác nhận một số lần sử dụng khóa trái phép”; chưa tự suy ra plaintext đã rò |
-| **Confirmed raw key exposure** | Có bằng chứng raw bytes/key material đã xuất hiện ngoài boundary được phép | Private key lộ trong public artifact | “Xác nhận vật liệu khóa bị lộ”; ảnh hưởng dữ liệu cần đánh giá riêng |
-| **Confirmed data exposure** | Có bằng chứng dữ liệu/DEK/plaintext đã bị truy cập/copy ngoài thẩm quyền | Logs/forensics xác nhận xuất DEK và ciphertext | “Xác nhận dữ liệu X bị truy cập” theo bằng chứng |
-| **Key availability incident** | Không dùng được key hoặc key recovery path | KEK bị deleted/disabled, decrypt failures | “Gián đoạn khả năng giải mã”; không tự gọi là leak |
-| **Resolved/contained** | Đường khai thác được chặn theo phạm vi xác định | Grants đã revoke, workloads cô lập | “Đã ngăn đường truy cập này”; không tự khẳng định data an toàn tuyệt đối |
+| **Security signal** | Log/event needing check; insufficient to conclude | Decrypt volume spike at 02:00 | "Verifying anomalous activity" |
+| **Suspected key misuse** | Indicators violate policy, unclear whether key/material compromised | KMS principal calling from unknown IP | "Suspected unauthorized access; permissions restricted for review" |
+| **Confirmed unauthorized key use** | Evidence confirms an unauthorized operation | Audit shows compromised account called Unwrap | "Confirmed unauthorized key operations"; do not infer plaintext leaked |
+| **Confirmed raw key exposure** | Evidence raw bytes/key material left authorized boundary | Private key exposed in public artifact | "Confirmed key material exposure"; data impact assessed separately |
+| **Confirmed data exposure** | Evidence data/DEK/plaintext accessed/copied without authority | Logs/forensics confirm DEK and ciphertext export | "Confirmed data X accessed" per evidence |
+| **Key availability incident** | Unable to use key or key recovery path | KEK deleted/disabled, decrypt failures | "Disruption to decryption capability"; do not automatically call it a leak |
+| **Resolved/contained** | Exploitation path blocked within defined scope | Grants revoked, workloads isolated | "Blocked this access path"; do not claim data is absolutely safe |
 
-### 2.1. Những tuyên bố cần tránh
+### 2.1. Claims to Avoid
 
-- “**Không có dữ liệu nào bị ảnh hưởng**” khi mới kiểm tra được một KMS log stream.
-- “**Khóa đã bị đánh cắp**” chỉ vì một lỗi `AccessDenied` hoặc `InvalidTag`.
-- “**Rotation xong, dữ liệu cũ đã hoàn toàn an toàn**” khi attacker có thể giữ raw DEK/KEK/ciphertext.
-- “**Không thể xảy ra data breach vì key non-exportable**” dù người tấn công có quyền gọi Decrypt API.
-- “**Đã thu hồi toàn bộ dữ liệu**” sau khi revoke key access, trong khi plaintext đã được tải.
+- **"No data was affected"** after inspecting only one KMS log stream.
+- **"The key was stolen"** merely due to an `AccessDenied` or `InvalidTag` error.
+- **"Rotation is done; old data is completely safe"** when the attacker may hold raw DEK/KEK/ciphertext.
+- **"No data breach is possible because the key is non-exportable"** while an attacker held permission to call the Decrypt API.
+- **"All data was recovered/recalled"** after revoking key access when plaintext was already downloaded.
 
-### 2.2. Tách kết luận về ba tài sản
+### 2.2. Separate Conclusions Across Three Assets
 
-Khi tổng hợp bằng chứng, luôn phân biệt:
+When synthesizing evidence, always separate:
 
-1. **Key material:** raw DEK, KEK, HMAC secret hoặc private signing/decapsulation key có bị lộ không?
-2. **Key usage capability:** IAM principal hoặc KMS/HSM API có bị dùng trái phép không?
-3. **Protected data/artifacts:** ciphertext, wrapped DEK, plaintext, chữ ký hoặc MAC có bị tác động không?
+1. **Key material:** was raw DEK, KEK, HMAC secret, or private signing/decapsulation key leaked?
+2. **Key usage capability:** was an IAM principal or KMS/HSM API used without authorization?
+3. **Protected data/artifacts:** were ciphertexts, wrapped DEKs, plaintexts, signatures, or MACs impacted?
 
-Ba trục này có thể khác nhau. Một principal dùng KMS Unwrap trái phép là **key usage compromise** dù KEK không export; nếu principal nhận DEK, đó có thể dẫn tới **data key exposure**. Phạm vi data exposure còn phụ thuộc ciphertext, mục đích và những bản sao có thể đã truy cập.
+These three axes can differ. Unauthorized KMS Unwrap by a principal is **key usage compromise** even when the KEK is non-exportable; if the principal received DEKs, that may lead to **data key exposure**. Data exposure scope still depends on ciphertexts, purposes, and accessible copies.
 
-### 2.3. Khái niệm “đã xác nhận” cần nguồn bằng chứng
+### 2.3. "Confirmed" Requires an Evidence Source
 
-Một incident severity label trong ticket không tự là chứng cứ forensic. Cần lưu **nguồn log, thời điểm UTC, request ID, principal, key ID, operations, vùng tin cậy và phương pháp xác minh**. Khi chứng cứ còn thiếu, thông báo phải ghi rõ **chưa xác định** thay vì biến thành “không bị ảnh hưởng”.
+A ticket severity label is not forensic evidence on its own. Record **log source, UTC timestamp, request ID, principal, key ID, operations, trust region, and verification method**. Where evidence is missing, the notice must explicitly state **undetermined/unknown** instead of converting it to "unaffected."
 
-## 3. Threat model của chính hoạt động thông báo
+## 3. Threat Model of Notification Itself
 
-Thông báo có thể **giảm rủi ro**, nhưng cũng có thể **tạo rủi ro mới** nếu nội dung/kênh bị sai.
+Notification can **reduce risk**, or **create new risk** if content or channels go wrong.
 
-| Mối đe dọa | Ví dụ | Cách giảm rủi ro |
+| Threat | Example | Risk Mitigation |
 |---|---|---|
-| **Tiết lộ secret trong notice** | Gửi raw KEK/DEK để đối tác “kiểm tra” | Chỉ gửi key IDs/version, không raw material hoặc ciphertext nhạy cảm |
-| **Social engineering giả thông báo** | Attacker gửi email bắt khách nhập secret để “rotate” | Kênh xác thực, domain/portal chính thức, không yêu cầu gửi key/password |
-| **Thông báo sai đối tượng** | Email tenant A gửi tới tenant B | Recipient mapping đáng tin, kiểm tra tenant & distribution list |
-| **Làm lộ phạm vi hệ thống** | Công bố IP, HSM partition, IAM principal, exploit path | Nội dung external được redaction theo nhu cầu hành động |
-| **Tuyên bố sai mức chắc chắn** | “An toàn tuyệt đối” khi còn điều tra | Tách known, unknown, hypotheses và confidence |
-| **Gửi quá muộn** | Verifier vẫn chấp nhận signing key đã nghi lộ | Notification triggers theo hành động cần thiết và nghĩa vụ |
-| **Gửi quá rộng** | Broadcast thông tin incident Internal cho mọi khách | Affected-party analysis và mức thông tin tối thiểu |
-| **Thông báo không cập nhật** | Khách hàng hành động trên key ID đã đổi | Versioned notices, supersession và lịch update |
-| **Mất integrity của notice** | Nội dung bị sửa khi truyền | Secure portal, authenticated sender, signed artifacts khi phù hợp |
-| **Lộ investigation evidence** | Đính kèm raw audit logs chứa PII/tokens | Sanitized summaries, restricted evidence store |
+| **Disclosing secrets in notice** | Sending raw KEK/DEK for partner to "check" | Send only key IDs/versions, never raw material or sensitive ciphertext |
+| **Social engineering spoofing notices** | Attacker emails telling customers to input secrets to "rotate" | Authenticated channels, official domain/portal, never ask for keys/passwords |
+| **Wrong recipient** | Tenant A email sent to tenant B | Trusted recipient mapping, verify tenant & distribution list |
+| **Exposing system internals** | Publishing IPs, HSM partitions, IAM principals, exploit paths | External content redacted to action needs |
+| **Misstating certainty** | Claiming "completely safe" while still investigating | Separate knowns, unknowns, hypotheses, and confidence |
+| **Notifying too late** | Verifier keeps accepting suspected signing key | Triggers aligned to required actions and obligations |
+| **Broadcasting too broadly** | Sending internal incident details to all customers | Affected-party analysis and minimum necessary info |
+| **Stale notices** | Customers act on outdated key IDs | Versioned notices, supersession, update schedule |
+| **Loss of notice integrity** | Content altered in transit | Secure portal, authenticated sender, signed artifacts where appropriate |
+| **Leaking investigation evidence** | Attaching raw audit logs holding PII/tokens | Sanitized summaries, restricted evidence store |
 
-### 3.1. Người nhận cần biết gì để hành động?
+### 3.1. What Do Recipients Need to Know to Act?
 
-Tập trung vào **impact và next action** thay vì toàn bộ kiến trúc nội bộ:
+Focus on **impact and next actions** rather than full internal architecture:
 
-- Dịch vụ/tính năng nào có thể ảnh hưởng?
-- Một lớp dữ liệu, tenant hoặc key purpose nào nằm trong phạm vi đã biết?
-- Từ khi nào vấn đề có thể diễn ra, mức chắc chắn và giới hạn phân tích?
-- Họ có phải đổi token, rotate integration credential, cập nhật JWKS/trust, xác minh giao dịch hoặc khởi động lại workload không?
-- Biện pháp containment đã có tác dụng tới đâu?
-- Điểm liên hệ và lần cập nhật tiếp theo là gì?
+- Which services/features may be affected?
+- Which data categories, tenants, or key purposes fall within known scope?
+- From when might the issue have occurred, with what certainty and analytical limits?
+- Must they rotate tokens, rotate integration credentials, update JWKS/trust, verify transactions, or restart workloads?
+- To what extent has containment taken effect?
+- What is the contact point and next update time?
 
-### 3.2. Bên nhận không cần raw key để xác minh thông báo
+### 3.2. Recipients Never Need Raw Keys to Verify a Notice
 
-Nếu cần đối soát, dùng **key identifier, fingerprint của public key, certificate serial, KMS key resource reference**, thời điểm và ticket ID. Không đưa **private key, secret HMAC, raw DEK/KEK, access token, seed** hoặc plaintext trong email, chat, ticket, status page.
+For reconciliation, use **key identifiers, public key fingerprints, certificate serials, KMS key resource references**, timestamps, and ticket IDs. Never include **private keys, HMAC secrets, raw DEKs/KEKs, access tokens, seeds**, or plaintext in email, chat, tickets, or status pages.
 
-## 4. Phân loại mức độ thông báo theo tác động, không chỉ theo loại key
+## 4. Classifying Notification Priority by Impact, Not Key Type Alone
 
-Một mẫu điều phối có thể dùng các mức **Critical / High / Medium / Low**, nhưng **không gắn cứng một severity duy nhất cho từng thuật toán**. Cùng một KEK event có thể nghiêm trọng hơn nếu nó bọc DEKs của hàng triệu khách hàng, hoặc ít ảnh hưởng hơn nếu chỉ dùng trong test environment.
+A coordination pattern can use **Critical / High / Medium / Low**, yet **never hard-bind a single severity to each algorithm**. The same KEK event is far more severe if it wraps DEKs for millions of customers, or lower impact if isolated to a test environment.
 
-| Đầu vào | Câu hỏi cần trả lời |
+| Input | Question to Answer |
 |---|---|
-| **Material/control** | Raw key đã lộ, hay chỉ IAM principal bị lạm dụng? |
+| **Material/control** | Was raw key material leaked, or only an IAM principal abused? |
 | **Key purpose** | Encrypt/Decrypt/Wrap/Unwrap/Sign/MAC/KEM/Derive? |
-| **Blast radius** | Bao nhiêu DEKs, ciphertexts, tenants, signatures hoặc messages? |
-| **Exploitability** | Attacker có ciphertext/wrapped DEKs, quyền KMS, hay chỉ public metadata? |
-| **Duration** | Hoạt động bất thường diễn ra trong khoảng nào? |
-| **Detectability** | Audit coverage đầy đủ hay có blind spots? |
-| **Business impact** | Lộ dữ liệu, giả mạo giao dịch, outage hoặc mất khả năng restore? |
-| **Dependency** | Có partners/offline verifiers/third-party consumers cần thay key/trust? |
-| **Legal/contractual** | Có nghĩa vụ đánh giá và thông báo theo ngành, nơi xử lý dữ liệu hoặc hợp đồng không? |
-| **Current containment** | Đã revoke quyền hoặc chặn traffic chưa? Có residual risk? |
+| **Blast radius** | How many DEKs, ciphertexts, tenants, signatures, or messages? |
+| **Exploitability** | Does the attacker hold ciphertexts/wrapped DEKs, KMS access, or only public metadata? |
+| **Duration** | Over what window did anomalous activity occur? |
+| **Detectability** | Is audit coverage complete or are there blind spots? |
+| **Business impact** | Data exposure, transaction forgery, outage, or loss of restore capability? |
+| **Dependencies** | Do partners/offline verifiers/third-party consumers need to replace keys/trust? |
+| **Legal/contractual** | Are there industry, jurisdiction, or contractual assessment/notification duties? |
+| **Current containment** | Have permissions been revoked or traffic blocked? Any residual risk? |
 
-### 4.1. Ma trận minh họa mức ưu tiên
+### 4.1. Illustrative Priority Matrix
 
-| Tình huống | Mức ưu tiên điều phối minh họa | Lý do |
+| Scenario | Illustrative Coordination Priority | Rationale |
 |---|---|---|
-| Production private signing key public trên Internet | **Critical** | Có thể giả mạo chữ ký, cần trust/revocation coordination nhanh |
-| Production KMS Decrypt được dùng bởi principal bị chiếm | **Critical/High** | Có thể lộ nhiều DEKs/dữ liệu, cần scope và containment |
-| Key deletion làm mất decrypt toàn hệ thống | **Critical** | Availability/DR ảnh hưởng diện rộng |
-| KEK rotation alert sai do job được phê duyệt | **Low/False positive sau xác minh** | Không cần external notice nếu không có impact/nghĩa vụ |
-| Test key non-production vô tình xuất hiện trong internal log đã giới hạn | **Theo risk assessment** | Phải xét tài sản thật, quyền và môi trường |
+| Production private signing key public on Internet | **Critical** | Enables signature forgery; rapid trust/revocation coordination needed |
+| Production KMS Decrypt used by compromised principal | **Critical/High** | May expose many DEKs/data; scoping and containment required |
+| Key deletion breaks decryption system-wide | **Critical** | Widespread availability/DR impact |
+| False KEK rotation alert from approved job | **Low/False positive post-check** | No external notice needed if no impact/obligation |
+| Non-production test key accidentally logged internally with restricted access | **Per risk assessment** | Must evaluate actual assets, permissions, and environment |
 
-Các nhãn trên là **ví dụ**, không thay chính sách phân loại sự cố của tổ chức. Severity phục vụ điều phối kỹ thuật; **nghĩa vụ thông báo bên ngoài không được suy chỉ từ nhãn severity**.
+These labels are **examples** and do not replace organizational incident classification policy. Severity serves technical coordination; **external notification duties must not be inferred solely from a severity label**.
 
-### 4.2. Mức độ chắc chắn độc lập với severity
+### 4.2. Certainty Level Is Independent of Severity
 
-Một sự cố có thể vừa **Critical** vừa **chưa xác định chính xác số records**. Việc chưa đủ data không phải lý do hạ severity mặc định; nhưng cũng không cho phép tuyên bố các con số chưa có bằng chứng.
+An incident can be simultaneously **Critical** and **exact affected record count unknown**. Insufficient data is not a reason to downgrade severity by default, nor does it permit publishing unsubstantiated counts.
 
-## 5. Stakeholder map: thông báo cho ai?
+## 5. Stakeholder Map: Whom to Notify?
 
-**Không có một danh sách nhận email chung cho mọi key incident.** Hãy xác định người nhận theo **quyền hành động, trách nhiệm data/key ownership và phạm vi ảnh hưởng**.
+**There is no universal email list for every key incident.** Determine recipients by **authority to act, data/key ownership responsibility, and impact scope**.
 
-| Nhóm | Mục đích nhận | Nội dung/chức năng cần thiết |
+| Group | Purpose of Receiving | Required Content/Function |
 |---|---|---|
-| **SOC/CSIRT** | Triage, điều tra, timeline, containment | Raw event references trong hệ thống evidence được bảo vệ |
-| **Incident Commander (IC)** | Điều phối quyết định và nhịp cập nhật | Severity, owner, blockers, next decision gates |
-| **KMS/HSM key custodian** | Kiểm tra material/state/grants/rotation | Exact keyRef, provider request IDs, key purpose |
-| **IAM/SRE/platform** | Cắt quyền, bảo vệ availability, triển khai key cutover | Principals, operations, rollout/rollback boundaries |
-| **Service/data owner** | Khoanh vùng object, decrypt/restore, xử lý nghiệp vụ | Affected services/data scope và hành động |
-| **PKI/CA/trust admin** | Revocation/certificate/key distribution | Serial, chain, key IDs, trust update requirements |
-| **Legal/privacy/compliance** | Đánh giá nghĩa vụ, retention/legal hold, approved language | Fact chronology, jurisdictions, data categories, impact |
-| **Security leadership/management** | Phân bổ nguồn lực/risk acceptance | Business impact, residual risk, containment status |
-| **Customer support/communications** | Câu trả lời nhất quán, kênh hỗ trợ | Approved external summary, FAQ, escalation rules |
-| **Affected customers/tenants** | Biết tác động và hành động cần thiết | Tính năng/loại dữ liệu ảnh hưởng, steps và contact |
-| **Partners/integration consumers** | Rotate secrets, cập nhật trust/public keys và replay handling | Exact integration/version/protocol action |
-| **Cloud KMS/PKI providers** | Điều tra service logs, revoke/rotate theo trách nhiệm | Provider case ID, request IDs, timeline an toàn |
-| **Authorities/regulators** | Thực hiện nghĩa vụ cụ thể khi có | Nội dung/quy trình do legal/compliance xác định |
+| **SOC/CSIRT** | Triage, investigation, timeline, containment | Raw event references in protected evidence system |
+| **Incident Commander (IC)** | Coordinate decisions and update cadence | Severity, owners, blockers, next decision gates |
+| **KMS/HSM key custodian** | Check material/state/grants/rotation | Exact keyRef, provider request IDs, key purpose |
+| **IAM/SRE/platform** | Cut permissions, protect availability, execute key cutover | Principals, operations, rollout/rollback boundaries |
+| **Service/data owner** | Scope objects, decrypt/restore, business handling | Affected services/data scope and actions |
+| **PKI/CA/trust admin** | Revocation/certificate/key distribution | Serials, chains, key IDs, trust update requirements |
+| **Legal/privacy/compliance** | Assess obligations, retention/legal hold, approved language | Fact chronology, jurisdictions, data categories, impact |
+| **Security leadership/management** | Allocate resources/risk acceptance | Business impact, residual risk, containment status |
+| **Customer support/communications** | Consistent answers, support channels | Approved external summary, FAQ, escalation rules |
+| **Affected customers/tenants** | Learn impact and required actions | Affected features/data types, steps, and contact |
+| **Partners/integration consumers** | Rotate secrets, update trust/public keys, replay handling | Exact integration/version/protocol action |
+| **Cloud KMS/PKI providers** | Investigate service logs, revoke/rotate per shared responsibility | Provider case ID, request IDs, safe timeline |
+| **Authorities/regulators** | Fulfill specific legal duties when applicable | Content/process determined by legal/compliance |
 
-### 5.1. Internal first không có nghĩa external luôn phải đợi đến closure
+### 5.1. Internal First Does Not Mean External Always Waits Until Closure
 
-SOC, IC và key owners thường phải được báo **ngay khi signal đạt ngưỡng escalation nội bộ** để có containment. Thông báo khách hàng/đối tác/cơ quan quản lý cần cân nhắc **evidence, nghĩa vụ và approval**, nhưng không nên chờ hậu kiểm đầy đủ nếu hợp đồng hoặc luật yêu cầu thông báo sơ bộ sớm.
+SOC, IC, and key owners usually must be alerted **as soon as signals cross internal escalation thresholds** to enable containment. Notifying customers/partners/regulators requires considering **evidence, obligations, and approvals**, yet should not wait for full postmortem if contracts or law require early preliminary notice.
 
-### 5.2. Người nhận là danh tính, không phải một chuỗi email tự khai
+### 5.2. Recipients Are Verified Identities, Not Self-Declared Strings
 
-Nên lấy **tenant contacts, designated security contacts, contractual notice addresses và escalation paths** từ registry đáng tin. Không gửi incident details tới địa chỉ tự khai trong request, đặc biệt khi credential/tenant identity đã bị nghi compromise.
+Obtain **tenant contacts, designated security contacts, contractual notice addresses, and escalation paths** from a trusted registry. Never send incident details to caller-supplied addresses in a request, especially when credentials/tenant identities are suspected compromised.
 
-### 5.3. Một principal chịu hai loại trách nhiệm
+### 5.3. One Principal May Hold Two Distinct Responsibilities
 
-Một vendor có thể vừa là **KMS provider**, vừa là bên xử lý dữ liệu theo hợp đồng. Thông báo để provider điều tra API logs **khác** thông báo về một data incident theo pháp lý. Ghi rõ **vai trò, phạm vi thông tin và kênh** của từng notice.
+A vendor may act both as **KMS provider** and as contractual data processor. A notice asking the provider to inspect API logs **differs** from a legal data-incident notice. Clearly state **role, information scope, and channel** for each notice.
 
-## 6. Khi nào cần thông báo: triggers, decision gates và nghĩa vụ thực tế
+## 6. When to Notify: Triggers, Decision Gates, and Real-World Obligations
 
-Định nghĩa **notification trigger** phải đủ sớm để kích hoạt hành động cần thiết, nhưng không biến mọi alert thành một thông cáo đại chúng.
+**Notification triggers** must fire early enough to drive necessary action without turning every alert into a public announcement.
 
-### 6.1. Trigger nội bộ ngay khi phát hiện
+### 6.1. Immediate Internal Detection Triggers
 
-Ví dụ những tín hiệu cần escalation nội bộ theo severity:
+Examples of signals needing internal escalation per severity:
 
-- Key material nghi xuất hiện trong **public repository, build artifact, email hoặc support ticket**.
-- KMS/HSM log có **Decrypt/Unwrap/Sign/GenerateMac** ngoài khung giờ, ngoài principal/region hoặc quota dự kiến.
-- Key state đổi thành **Disabled, PendingDeletion, Deleted** mà không có change được phê duyệt.
-- Key registry/public signing key bị thay thế, trust anchors hoặc JWKS bị sửa bất thường.
-- Nhiều yêu cầu Decrypt thất bại, AEAD tag mismatch có quy luật hoặc ransomware/compromised host đang truy cập encrypted records.
-- Hệ thống đối tác báo họ nhận chữ ký/MAC không hợp lệ hoặc bị gửi package chứa sai recipient key.
+- Key material suspected in **public repository, build artifact, email, or support ticket**.
+- KMS/HSM logs show **Decrypt/Unwrap/Sign/GenerateMac** outside expected hours, principals/regions, or quotas.
+- Key state changes to **Disabled, PendingDeletion, Deleted** without an approved change.
+- Key registry/public signing key replaced, or trust anchors/JWKS modified abnormally.
+- Spikes in Decrypt failures, systematic AEAD tag mismatches, or ransomware/compromised host accessing encrypted records.
+- Partner system reports receiving invalid signatures/MACs or packages encrypted for the wrong recipient key.
 
-Thông báo nội bộ không nhất thiết đồng nghĩa **kết luận key đã lộ**. Nội dung có thể ghi **suspected**, triage owner và hành động hạn chế quyền.
+Internal notification does not inherently mean **concluding the key was leaked**. It can state **suspected**, triage owner, and permission-restriction actions.
 
-### 6.2. Trigger thông báo đối tác hoặc khách hàng
+### 6.2. Partner or Customer Notification Triggers
 
-Các tình huống thường cần đánh giá bên ngoài:
+Situations commonly requiring external evaluation:
 
-- Đối tác cần **ngừng trust key/certificate**, cập nhật public key, JWKS, HMAC secret hoặc key identifier để tránh tiếp tục chấp nhận dữ liệu không đáng tin.
-- Khách hàng có nguy cơ **dữ liệu bị truy cập trái phép, thất thoát hoặc không thể phục hồi**, và thông tin đó có ý nghĩa để họ hành động.
-- Một KMS/crypto incident gây **gián đoạn dịch vụ** khách hàng cần kế hoạch khôi phục/cách sử dụng khác.
-- Nghĩa vụ **pháp lý, hợp đồng, ngành hoặc chính sách** yêu cầu thông báo, kể cả khi điều tra còn tiếp tục.
+- Partners must **stop trusting a key/certificate**, update public keys, JWKS, HMAC secrets, or key identifiers to prevent accepting untrusted data.
+- Customers face risk of **unauthorized data access, loss, or inability to recover**, and that information is actionable for them.
+- A KMS/crypto incident causes **service disruption** where customers need recovery plans or workarounds.
+- **Legal, contractual, industry, or policy** obligations mandate notification even while investigation continues.
 
-**Không có thời hạn thông báo chung cho mọi nước, mọi loại sự cố và mọi doanh nghiệp.** Legal/privacy/compliance phải xác minh yêu cầu cụ thể theo **jurisdiction, controller/processor role, contract, data type và thời điểm bắt đầu tính hạn**. Không tự công bố “mọi key compromise phải thông báo trong 72 giờ” như một quy tắc phổ quát.
+**There is no single notification deadline valid across all countries, incident types, and organizations.** Legal/privacy/compliance must verify exact requirements by **jurisdiction, controller/processor role, contract, data category, and trigger clock start**. Never announce "every key compromise must be reported within 72 hours" as a universal rule.
 
-### 6.3. Ghi rõ các mốc thời gian riêng biệt
+### 6.3. Record Distinct Timestamps
 
-| Mốc | Ý nghĩa |
+| Timestamp | Meaning |
 |---|---|
-| `eventOccurredAt` | Sự kiện có thể đã xảy ra; có thể chỉ là khoảng ước lượng |
-| `detectedAt` | Hệ thống/người đầu tiên nhận biết signal |
-| `triagedAt` | Lúc đội chuyên trách xác nhận cần điều tra |
-| `incidentDeclaredAt` | Thời điểm tổ chức chính thức mở incident |
-| `keyMisuseConfirmedAt` | Bằng chứng xác nhận một operation không được phép |
-| `containmentEffectiveAt` | Đường lạm dụng đã bị chặn theo phạm vi xác định |
-| `impactAssessedAt` | Lúc có đánh giá ảnh hưởng với phạm vi đã biết |
-| `noticeDecisionAt` | Lúc người có thẩm quyền quyết định đối tượng/nội dung |
-| `noticeSentAt` | Lúc thông báo thực sự được gửi qua kênh đã chọn |
-| `nextUpdateDueAt` | Mốc cập nhật theo cam kết/nhu cầu thực tế |
+| `eventOccurredAt` | When the event may have started; may be an estimated range |
+| `detectedAt` | When a system or person first noticed the signal |
+| `triagedAt` | When the specialist team confirmed investigation was needed |
+| `incidentDeclaredAt` | When the organization formally opened an incident |
+| `keyMisuseConfirmedAt` | Evidence confirming an unauthorized operation |
+| `containmentEffectiveAt` | Exploitation path blocked within the defined scope |
+| `impactAssessedAt` | When impact assessment completed for known scope |
+| `noticeDecisionAt` | When authorized decision-makers decided audience/content |
+| `noticeSentAt` | When the notice was actually transmitted on the chosen channel |
+| `nextUpdateDueAt` | Next update checkpoint per commitment/operational need |
 
-Timestamps nên có **UTC/offset rõ**, nguồn và độ tin cậy. Không dùng một trường `incidentDate` để đại diện tất cả mốc hoặc tự sửa timestamp để đạt SLA.
+Timestamps should include **explicit UTC/offset**, source, and confidence. Do not collapse all milestones into one `incidentDate` field or backdate timestamps to meet SLAs.
 
-### 6.4. Có thể thông báo sơ bộ trước khi biết toàn bộ tác động
+### 6.4. Preliminary Notice Before Full Impact Is Known
 
-Thông điệp giai đoạn đầu nên nói:
+An early-stage message might read:
 
-> Chúng tôi đang điều tra hoạt động sử dụng khóa bất thường liên quan một thành phần của dịch vụ. Chúng tôi đã hạn chế đường truy cập đang xem xét. Hiện chưa xác định đầy đủ phạm vi dữ liệu có thể chịu ảnh hưởng; chúng tôi sẽ cung cấp thông tin cập nhật qua kênh chính thức khi có kết quả kiểm chứng.
+> We are investigating anomalous cryptographic key usage associated with a component of the service. We have restricted the access path under review. The full scope of potentially affected data has not yet been determined; we will provide updates via official channels once verified findings are available.
 
-Ví dụ trên **không khẳng định vô căn cứ** dữ liệu an toàn hay đã bị lộ. Trước khi gửi thực tế phải điều chỉnh theo bằng chứng và approval, tránh cung cấp chi tiết kỹ thuật làm tổn hại containment.
+This example **makes no unsubstantiated claims** that data is safe or was exposed. Before real transmission, tailor it to verified facts and approvals while avoiding technical details that harm containment.
 
-## 7. Kênh thông báo: bảo mật, xác thực và khả năng vận hành khi hệ thống bị chiếm
+## 7. Notification Channels: Security, Authentication, and Resilience When Systems Are Compromised
 
-Một cuộc tấn công compromise key có thể đồng thời ảnh hưởng **email account, chat bot, CI runner hoặc dashboard** đang dùng để gửi thông báo. Vì vậy phải có **out-of-band channel** và xác minh danh tính người điều phối.
+A key-compromise attack can simultaneously affect **email accounts, chat bots, CI runners, or dashboards** used to send notices. Therefore prepare **out-of-band channels** and verify coordinator identities.
 
-| Kênh | Phù hợp cho | Lưu ý |
+| Channel | Suitable For | Notes |
 |---|---|---|
-| **Pager/on-call system** | Khẩn cấp SOC/SRE/IC | Tránh chứa raw key; có fallback nếu SSO bị ảnh hưởng |
-| **Restricted incident room** | Điều phối kỹ thuật và decision log | Thành viên tối thiểu, retention và quyền đọc |
-| **Secure evidence repository** | Audit logs, forensic artifacts, KMS request IDs | Không chia sẻ evidence raw qua email công khai |
-| **Authenticated customer portal** | Notice chính thức tới tenant liên quan | Tenant-scoped access, lịch sử phiên bản, chống recipient mix-up |
-| **Verified security contact email** | Thông báo đối tác/khách theo hợp đồng | Dùng contact registry; có cơ chế xác thực/phishing warning |
-| **Status page** | Thông tin availability chung | Không đăng chi tiết secret/key architecture hay kết luận chưa rõ |
-| **Provider support case** | KMS/HSM/PKI triage | Kiểm soát evidence, case ID và trách nhiệm provider |
-| **Official regulator submission** | Nghĩa vụ pháp lý cụ thể | Legal/compliance xác nhận nội dung, kênh, deadline |
-| **Phone/out-of-band escalation** | Khi identity infrastructure bị nghi compromise | Xác minh số/contact qua danh bạ tin cậy, ghi quyết định sau đó |
+| **Pager/on-call system** | Urgent SOC/SRE/IC | Avoid raw keys; keep fallback if SSO is impacted |
+| **Restricted incident room** | Technical coordination and decision log | Minimal membership, retention, and read controls |
+| **Secure evidence repository** | Audit logs, forensic artifacts, KMS request IDs | Do not share raw evidence over open email |
+| **Authenticated customer portal** | Official notices to relevant tenants | Tenant-scoped access, version history, anti-mix-up |
+| **Verified security contact email** | Partner/customer contractual notices | Use contact registry; authentication/phishing safeguards |
+| **Status page** | General availability updates | Do not post secret/key architecture details or unverified conclusions |
+| **Provider support case** | KMS/HSM/PKI triage | Control evidence, case ID, and provider boundaries |
+| **Official regulator submission** | Specific legal obligations | Legal/compliance confirms content, channel, deadline |
+| **Phone/out-of-band escalation** | When identity infrastructure is suspected compromised | Verify numbers/contacts via trusted directory; log decisions afterward |
 
-### 7.1. Không dùng chính secret nghi lộ để chứng thực thông báo
+### 7.1. Never Use the Suspected Compromised Secret to Authenticate Notices
 
-Nếu HMAC webhook key bị nghi lộ, một notification được “xác thực” chỉ bằng **cùng HMAC key đó** không phải chứng cứ đáng tin đối với recipient. Dùng **kênh hoặc trust anchor độc lập**, ví dụ portal đã được xác thực, security contact verified hoặc signing key khác chưa bị nghi compromise.
+If an HMAC webhook key is suspected leaked, a notice "authenticated" solely with **that same HMAC key** is not trustworthy proof for the recipient. Use an **independent channel or trust anchor**, such as an authenticated portal, verified security contact, or another uncompromised signing key.
 
-### 7.2. Chống phishing và giả mạo notice
+### 7.2. Preventing Phishing and Notice Spoofing
 
-Thông báo ngoài tổ chức nên:
+External notices should:
 
-- Nêu **case/notice reference** có thể xác minh trên portal chính thức.
-- Không yêu cầu người nhận **gửi password, private key, secret, raw DEK/KEK** qua email/chat.
-- Chỉ dẫn xác minh bằng cách **mở portal qua địa chỉ đã biết**, không đặt niềm tin tuyệt đối vào một link lạ.
-- Mô tả cách kiểm tra **public key/certificate fingerprint** khi recipient cần cập nhật trust.
-- Đưa ra một đầu mối support đã xác thực; tránh số điện thoại/địa chỉ được đổi tùy tiện từ request của caller.
+- State a **case/notice reference** verifiable on the official portal.
+- Never ask recipients to **send passwords, private keys, secrets, or raw DEKs/KEKs** via email/chat.
+- Instruct recipients to verify by **navigating to the portal via its known address**, rather than trusting unfamiliar links blindly.
+- Describe how to verify **public key/certificate fingerprints** when recipients must update trust.
+- Provide an authenticated support contact; avoid phone numbers/addresses dynamically altered from caller inputs.
 
-### 7.3. Kênh và nội dung cần phân tầng
+### 7.3. Tier Channels and Content
 
-**Internal restricted notice** có thể chứa exact KMS keyRef, principal ID, pod IDs, hashes của forensic artifacts và mitigation commands để người vận hành xử lý. **Customer notice** nên thể hiện phạm vi ảnh hưởng, hành động người nhận và contact; không đưa IAM policy nội bộ, exploit path hoặc raw log nhạy cảm.
+**Internal restricted notices** may contain exact KMS keyRefs, principal IDs, pod IDs, forensic artifact hashes, and mitigation commands for operators. **Customer notices** should convey impact scope, recipient actions, and support contact; omit internal IAM policies, exploit paths, or sensitive raw logs.
 
-### 7.4. Không gửi một thông báo cross-tenant chứa danh sách các tenant khác
+### 7.4. Never Send One Cross-Tenant Notice Listing Other Tenants
 
-Trong SaaS multi-tenant, một notice cho tenant A không nên vô tình liệt kê tenant B, object IDs của B hoặc contact của các khách hàng khác. Chia notices theo recipient scope và kiểm thử **tenant isolation tại pipeline phát hành**.
+In multi-tenant SaaS, a notice for tenant A must never accidentally list tenant B, B's object IDs, or other customers' contacts. Partition notices by recipient scope and test **tenant isolation in the publication pipeline**.
 
-## 8. Notification content model: một thông báo tối thiểu phải có gì?
+## 8. Notification Content Model: Minimum Elements of a Notice
 
-Đối với mỗi phiên bản notice, có thể dùng cấu trúc:
+For each notice version, consider the structure:
 
-| Trường | Nội dung | Lưu ý |
+| Field | Content | Notes |
 |---|---|---|
-| **Notice ID/version** | Định danh bất biến và version thông báo | Cho phép supersede/correct nội dung |
-| **Issued at** | Thời điểm phát hành có timezone | Không giả làm event time |
-| **Incident reference** | Case ID hoặc reference được phép công bố | Không đưa ticket URL nội bộ cho bên ngoài |
-| **Audience** | Nhóm người nhận, tenant/partner đã xác định | Không tin audience tự khai |
-| **Status/confidence** | Investigating, Confirmed, Contained, Monitoring | Tách sự kiện đã xác nhận khỏi giả thuyết |
-| **Affected scope** | Dịch vụ, chức năng, nhóm dữ liệu hoặc giao thức | Chỉ nói trong phạm vi đã kiểm chứng |
-| **Impact** | Điều gì có thể/xác nhận đã xảy ra | Rõ confidentiality/integrity/availability |
-| **Actions taken** | Revoke grants, rotate key, block service, restore | Ghi những gì thật sự hoàn tất |
-| **Recipient actions** | Rotate secret, update trust, monitor activity, không hành động | Có steps, key versions và deadline khi thích hợp |
-| **Unknowns** | Số records, thời gian, khả năng sao chép DEK/plaintext còn điều tra | Không thay bằng “không có” |
-| **Next update** | Cửa sổ cập nhật/đầu mối được phê duyệt | Giữ cam kết hoặc cập nhật nếu thay đổi |
-| **Approval/provenance** | Người phê duyệt/nội dung đã duyệt ở nội bộ | Không nhất thiết lộ danh tính nội bộ cho khách |
+| **Notice ID/version** | Immutable identifier and notice version | Supports supersession/correction |
+| **Issued at** | Publication timestamp with timezone | Do not present as event time |
+| **Incident reference** | Case ID or publishable reference | Do not expose internal ticket URLs externally |
+| **Audience** | Identified recipient group, tenant/partner | Do not trust self-asserted audience |
+| **Status/confidence** | Investigating, Confirmed, Contained, Monitoring | Separate confirmed events from hypotheses |
+| **Affected scope** | Services, features, data categories, or protocols | State only verified scope |
+| **Impact** | What happened or may occur | Clear confidentiality/integrity/availability |
+| **Actions taken** | Revoked grants, rotated keys, blocked service, restored | Record only verified completions |
+| **Recipient actions** | Rotate secret, update trust, monitor activity, no action | Include steps, key versions, and deadlines where appropriate |
+| **Unknowns** | Record count, timeframe, possible DEK/plaintext copy still under review | Do not replace with "none" |
+| **Next update** | Approved update window/contact | Honor commitments or update if changed |
+| **Approval/provenance** | Internal approver/approved content record | Internal identities need not be exposed externally |
 
-### 8.1. Dùng ngôn ngữ về khả năng, không đánh đồng kết luận
+### 8.1. Use Probabilistic Evidence Language; Do Not Equate Conclusions
 
-| Bằng chứng hiện có | Cách nói phù hợp | Tránh |
+| Available Evidence | Appropriate Phrasing | Avoid |
 |---|---|---|
-| KMS log có `Decrypt` trái phép | “Xác nhận phép sử dụng khóa trái phép qua KMS” | “Raw KEK đã bị đánh cắp” nếu chưa có chứng cứ |
-| Raw private key xuất hiện trong public artifact | “Vật liệu private key đã bị lộ ngoài phạm vi kiểm soát” | “Chắc chắn attacker đã đọc mọi dữ liệu” |
-| Đã revoke IAM grant | “Đã chặn quyền truy cập này tới KMS” | “Mọi bản DEK/plaintext đã bị thu hồi” |
-| DEK bị lộ, có ciphertext liên quan | “Dữ liệu mã hóa liên quan có nguy cơ bị giải mã” | “Chỉ cần rotate KEK là khắc phục hoàn toàn” |
-| Chưa quét xong backup | “Đang xác định các bản lưu lịch sử có thể chịu ảnh hưởng” | “Không còn bản sao nào” |
+| KMS logs show unauthorized `Decrypt` | "Confirmed unauthorized key usage via KMS" | "Raw KEK was stolen" without evidence |
+| Raw private key appears in public artifact | "Private key material was exposed outside controlled boundary" | "Attacker definitely read all data" |
+| IAM grant revoked | "Blocked this access path to KMS" | "All DEK/plaintext copies were recalled" |
+| DEK leaked with related ciphertexts | "Associated encrypted data is at risk of decryption" | "Rotating the KEK completely remediates it" |
+| Backups not yet scanned | "Identifying historical copies potentially affected" | "No copies remain" |
 
-### 8.2. Không dùng chỉ số chưa kiểm chứng để trấn an
+### 8.2. Never Reassure Using Unverified Metrics
 
-Một câu như “chỉ có 0,01% users bị ảnh hưởng” phải có nguồn dữ liệu, mẫu số, khoảng thời gian và kiểm tra cross-tenant. Nếu scope còn chưa rõ, mô tả **phạm vi đã xác minh và phần đang điều tra** thay vì đưa con số có vẻ chính xác.
+A claim such as "only 0.01% of users were affected" requires verified data sources, denominators, timeframes, and cross-tenant checks. When scope remains unclear, describe **verified scope and ongoing investigation areas** instead of inventing precise-sounding numbers.
 
-### 8.3. Công bố không đồng nghĩa công khai mọi bằng chứng
+### 8.3. Disclosure Does Not Mean Publishing All Evidence
 
-Một số bằng chứng có thể chứa PII, audit identities, secret remnants hoặc chi tiết khai thác. Khách hàng và cơ quan có thẩm quyền có thể cần thông tin khác nhau theo luật/hợp đồng; việc chia sẻ raw forensic evidence phải theo **secure disclosure process**, không đính kèm toàn bộ log vào notice chung.
+Some evidence contains PII, audit identities, secret remnants, or exploitation details. Customers and regulators may require different information per law/contract; sharing raw forensic evidence must follow a **secure disclosure process**, never attaching raw log dumps to general notices.
 
-## 9. Chính sách phiên bản hóa notice: preliminary → confirmed → follow-up → closure
+## 9. Notice Versioning Policy: Preliminary → Confirmed → Follow-Up → Closure
 
-Thông báo nên có trạng thái thay đổi theo bằng chứng, tránh sửa lặng lẽ một bài viết rồi không ai biết.
+Notices should transition states alongside evidence rather than quietly editing a post without record.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Draft: Security incident mở
-    Draft --> Reviewed: Scope và legal/comms review
-    Reviewed --> Preliminary: Notice 1 gửi nếu cần
-    Preliminary --> Updated: Evidence mới hoặc action thay đổi
-    Updated --> Updated: Tiếp tục review và phát hành version mới
-    Preliminary --> Corrected: Phát hiện thông tin cũ sai
+    [*] --> Draft: Security incident opened
+    Draft --> Reviewed: Scope and legal/comms review
+    Reviewed --> Preliminary: Notice 1 sent if required
+    Preliminary --> Updated: New evidence or action changes
+    Updated --> Updated: Further review and new version issued
+    Preliminary --> Corrected: Prior information found inaccurate
     Updated --> Corrected: Correction/supersede
-    Corrected --> Updated: Phát hành notice đúng
-    Updated --> Closed: Khống chế, nghĩa vụ và follow-up đạt
-    Closed --> Reopened: Có bằng chứng mới
+    Corrected --> Updated: Corrected notice issued
+    Updated --> Closed: Containment, obligations, and follow-up met
+    Closed --> Reopened: New evidence emerges
     Reopened --> Reviewed: Reassess scope/notification
 ```
 
-### 9.1. Không tự ghi đè lịch sử
+### 9.1. Do Not Overwrite History
 
-Mỗi notice nên có:
+Every notice should retain:
 
-- `noticeId` ổn định, `noticeVersion` tăng, `supersedesVersion` nếu cần.
-- **Nội dung đã gửi, audience, kênh, issuedAt và delivery result**.
-- Approval reference và **thay đổi so với bản trước**.
-- Status của incident tại thời điểm gửi, không sửa retrospective không dấu vết.
+- Stable `noticeId`, incrementing `noticeVersion`, `supersedesVersion` if needed.
+- **Exact transmitted content, audience, channel, issuedAt, and delivery result**.
+- Approval reference and **diff from prior version**.
+- Incident status at time of transmission, without silent retrospective edits.
 
-Để đáp ứng integrity, có thể lưu **hash/signed digest của nội dung notice** trong hệ thống audit phù hợp. Không dùng hash của raw low-entropy secret làm evidence công khai.
+For integrity, store a **hash/signed digest of the notice body** in an appropriate audit system. Never publish hashes of raw low-entropy secrets as public evidence.
 
-### 9.2. Thông báo correction
+### 9.2. Correction Notices
 
-Nếu trước đó nói “chỉ service A”, sau điều tra phát hiện thêm service B, **không chỉ sửa text trang web mà không lưu bản cũ**. Phát hành notice mới:
+If an earlier notice stated "only service A" and investigation uncovers service B, **do not simply edit a webpage without retaining the prior version**. Issue a new notice:
 
-> Bản cập nhật này mở rộng phạm vi sự cố so với thông báo trước: chúng tôi xác nhận thêm service B có liên quan. Các biện pháp đã thực hiện với service A vẫn giữ hiệu lực; các bước kiểm tra đối với B đang được triển khai. Phạm vi dữ liệu cụ thể tiếp tục được xác minh.
+> This update expands the incident scope compared with our prior notice: we confirmed service B is also involved. Measures already taken for service A remain in effect; verification steps for B are underway. Specific data scope continues to be verified.
 
-Phải nói rõ **điều gì thay đổi**, nguyên nhân dựa trên bằng chứng mới và hành động người nhận cần thay đổi nếu có.
+State clearly **what changed**, the evidentiary basis, and any changes to recipient actions.
 
-### 9.3. Closure không có nghĩa “không còn rủi ro”
+### 9.3. Closure Does Not Mean "Zero Residual Risk"
 
-Một incident có thể đóng về mặt xử lý khi containment, mitigation, notification obligations và handoff hoàn tất, nhưng vẫn có **residual risk**: attacker có thể đã sao chép plaintext/DEK, một số bản ghi không thể phục hồi hoặc trust artifacts cũ cần review. Notice closure phải phản ánh mức độ đã chứng minh.
+An incident can be operationally closed once containment, mitigation, notification obligations, and handoffs are complete, yet **residual risk** may remain: the attacker may have copied plaintext/DEKs, some records may be unrecoverable, or legacy trust artifacts may need review. Closure notices must reflect proven reality.
 
-## 10. Ai quyết định gửi và ai có quyền phát hành?
+## 10. Who Decides to Send and Who Has Publishing Authority?
 
-Một workflow đáng tin thường tách:
+A reliable workflow separates roles:
 
-1. **Incident Commander** quyết định escalation và bảo đảm hoạt động khẩn cấp diễn ra.
-2. **Security/key subject-matter experts** xác thực facts và đánh giá phạm vi cryptographic impact.
-3. **Data/service owners** xác nhận objects, tenants, business impact và remediation.
-4. **Legal/privacy/compliance** xác định nghĩa vụ/timing/content theo jurisdiction, contract và regulatory role.
-5. **Communications/customer support** chuẩn hóa thông điệp, kênh và FAQ.
-6. **Authorized publisher** phát hành đúng audience; không một engineer tự gửi bulk email từ tài khoản cá nhân.
+1. **Incident Commander** decides escalation and drives emergency operations.
+2. **Security/key subject-matter experts** validate facts and assess cryptographic impact scope.
+3. **Data/service owners** confirm objects, tenants, business impact, and remediation.
+4. **Legal/privacy/compliance** determine duties/timing/content by jurisdiction, contract, and regulatory role.
+5. **Communications/customer support** standardize messaging, channels, and FAQs.
+6. **Authorized publisher** transmits to the verified audience; no individual engineer blasts emails from a personal account.
 
-### 10.1. Ma trận trách nhiệm minh họa
+### 10.1. Illustrative Responsibility Matrix
 
-| Hoạt động | SOC/IC | Key owner | Data owner | Legal/privacy | Comms |
+| Activity | SOC/IC | Key Owner | Data Owner | Legal/Privacy | Comms |
 |---|---|---|---|---|---|
-| Triage và containment | **R/A** | R | C | I | I |
-| Xác minh key material/usage status | R | **R/A** | C | I | I |
-| Xác định tenants/data scope | C | C | **R/A** | C | I |
-| Xác định nghĩa vụ thông báo | C | I | C | **R/A** | C |
-| Soạn thông báo ngoài tổ chức | C | C | C | A về tính pháp lý | **R** |
-| Phát hành đúng kênh/audience | A về incident | I | C | Approve theo policy | **R** |
-| Sửa/cập nhật notice | R | R | R | Review | **R** |
-| Đóng hậu kiểm và evidence | **R/A** | R | R | C | C |
+| Triage and containment | **R/A** | R | C | I | I |
+| Verify key material/usage status | R | **R/A** | C | I | I |
+| Determine tenants/data scope | C | C | **R/A** | C | I |
+| Determine notification obligations | C | I | C | **R/A** | C |
+| Draft external notice | C | C | C | A on legal compliance | **R** |
+| Publish via right channel/audience | A for incident | I | C | Approve per policy | **R** |
+| Correct/update notice | R | R | R | Review | **R** |
+| Postmortem closure and evidence | **R/A** | R | R | C | C |
 
-RACI trên **mang tính tham khảo**, không thay quy định tổ chức hoặc luật. Với sự cố nghiêm trọng, thẩm quyền emergency notice có thể cần một path đã được phê duyệt từ trước để không bỏ lỡ nghĩa vụ.
+This RACI is **for reference** and does not replace company policy or law. Severe incidents may need pre-approved emergency notice paths to avoid missing legal deadlines.
 
-### 10.2. Approval không được làm tê liệt containment
+### 10.2. Approval Must Not Paralyze Containment
 
-Việc rotate, block egress, revoke KMS principal hoặc cô lập host có thể cần thực hiện **trước khi có bản public notice đã duyệt**. Ngược lại, notice external chưa có căn cứ không nên tự động được gửi chỉ vì hệ thống đã disable key.
+Rotating keys, blocking egress, revoking KMS principals, or isolating hosts may need execution **before an external public notice is approved**. Conversely, unsubstantiated external notices must not auto-send simply because a system disabled a key.
 
-### 10.3. SoD và tính toàn vẹn của người gửi
+### 10.3. SoD and Sender Integrity
 
-Người bị nghi xâm phạm hoặc operator nắm KMS credentials bị lộ **không nên là người duy nhất duyệt và phát hành** thông tin về chính sự cố của họ. Cần audit, phân tách chức năng và dùng **identity/channel độc lập** khi communications infrastructure có thể bị chiếm.
+A person suspected of compromise or an operator holding leaked KMS credentials **should not solely approve and publish** notices about their own incident. Enforce auditing, Separation of Duties (SoD), and **independent identities/channels** whenever communications infrastructure might be compromised.
 
-## 11. Thông báo khi DEK, KEK và envelope encryption bị ảnh hưởng
+## 11. Notifying When DEK, KEK, and Envelope Encryption Are Affected
 
-Trong **envelope encryption**, dữ liệu thường được mã hóa bằng **DEK**, còn DEK được bảo vệ bởi **KEK** trong KMS/HSM. Do đó cần xác định người nhận notice theo **đối tượng nào có thể đã mất tính bí mật hoặc khả năng truy cập**.
+In **envelope encryption**, data is typically encrypted with a **DEK**, while the DEK is protected by a **KEK** in KMS/HSM. Recipients must be selected based on **who could lose confidentiality or availability**.
 
 ```mermaid
 flowchart TD
-    K["KEK-v1 của KMS/HSM"] --> W1["Wrapped DEK-A"]
+    K["KMS/HSM KEK-v1"] --> W1["Wrapped DEK-A"]
     K --> W2["Wrapped DEK-B"]
     W1 --> C1["Ciphertext tenant A"]
     W2 --> C2["Ciphertext tenant B"]
     MISUSE["Unauthorized KMS Unwrap/Decrypt"] --> K
     MISUSE --> AUDIT["KMS event IDs + principal + context"]
-    C1 --> OWNER1["Đánh giá data-owner A"]
-    C2 --> OWNER2["Đánh giá data-owner B"]
+    C1 --> OWNER1["Assess data-owner A"]
+    C2 --> OWNER2["Assess data-owner B"]
     AUDIT --> OWNER1
     AUDIT --> OWNER2
-    OWNER1 --> NOTICE["Notices chỉ cho affected parties"]
+    OWNER1 --> NOTICE["Notices only to affected parties"]
     OWNER2 --> NOTICE
 ```
 
-### 11.1. KEK material bị lộ chưa đồng nghĩa mọi ciphertext bị đọc
+### 11.1. KEK Material Leak Does Not Mean Every Ciphertext Was Read
 
-Nếu raw KEK-v1 bị sao chép, attacker có thể có khả năng unwrap DEKs **nếu họ có wrapped DEK blobs và scheme/context cần thiết**. Thông báo có thể nói “những bản ghi phụ thuộc KEK-v1 có rủi ro”, nhưng câu “tất cả plaintext đã bị truy cập” cần chứng cứ riêng.
+If raw KEK-v1 is copied, the attacker may unwrap DEKs **provided they obtain the wrapped DEK blobs and required scheme/context**. A notice can say "records depending on KEK-v1 are at risk," while saying "all plaintexts were accessed" requires separate evidence.
 
-### 11.2. KMS Decrypt abuse khi KEK non-exportable
+### 11.2. KMS Decrypt Abuse When KEK Is Non-Exportable
 
-Một service account bị chiếm có thể gọi `Decrypt/Unwrap` trên wrapped DEKs và nhận raw DEKs trong memory. Thông báo nội bộ cho KMS custodian cần:
+A compromised service account can call `Decrypt/Unwrap` on wrapped DEKs and receive raw DEKs in memory. Internal notices to KMS custodians need:
 
 - **Immutable keyRef/logical key ID**, provider, region.
-- Principal/grant/session bị ảnh hưởng và exact operations đã thấy.
-- KMS request IDs, thời gian, encryption context và nguồn logs.
-- Phạm vi wrapped DEKs, data owners và tenants có thể bị ảnh hưởng.
-- Containment: revoke principal, disable API path, rate-limit hoặc isolate workload.
+- Affected principal/grant/session and exact observed operations.
+- KMS request IDs, timestamps, encryption context, and log sources.
+- Potentially affected wrapped DEKs, data owners, and tenants.
+- Containment: revoke principal, disable API path, rate-limit, or isolate workload.
 
-Thông báo bên ngoài không cần công bố mọi principal/role nội bộ nhưng nên phản ánh **tác động dữ liệu đã được kiểm chứng hoặc nguy cơ có cơ sở**.
+External notices need not expose internal principals/roles, but should reflect **verified data impact or substantiated risk**.
 
-### 11.3. DEK bị lộ: rewrap không đủ
+### 11.3. DEK Leaked: Rewrap Is Not Enough
 
-Nếu raw DEK đã lộ, **rewrap cùng DEK dưới KEK mới không làm DEK cũ bí mật trở lại**. Khi trao đổi với data owners và khách hàng phải nói:
+If a raw DEK is leaked, **rewrapping that same DEK under a new KEK does not make the old DEK secret again**. Communications to data owners and customers must clarify:
 
-- Data ciphertext dùng DEK đó là phạm vi **có nguy cơ bị giải mã** nếu attacker có bản mã.
-- Việc thay KEK là một bước giảm phụ thuộc vào key cũ, **không tự khắc phục data exposure lịch sử**.
-- Có thể cần **sinh DEK mới và reencrypt** dữ liệu, đồng thời xử lý bản sao đã có.
+- Ciphertexts under that DEK are **at risk of decryption** if the attacker holds the ciphertext.
+- Rotating the KEK reduces reliance on the old wrapping key, **without fixing historical data exposure**.
+- **Generating a new DEK and re-encrypting** data, plus handling existing copies, may be required.
 
-### 11.4. Một KMS key có thể phục vụ nhiều tenants
+### 11.4. One KMS Key Can Serve Multiple Tenants
 
-Nếu KEK được chia sẻ giữa nhiều tenants, blast radius có thể rộng hơn một tenant. Nhưng cũng không tự suy ra mọi tenant bị ảnh hưởng: phải kiểm kê **wrapped DEKs, key usage, ACL, tenant mappings, ciphertext access**. Pipeline notice cần tách **danh sách người nhận theo scope đã xác minh**, không gửi bí mật tenant này cho tenant khác.
+If a KEK is shared across tenants, blast radius may span more than one tenant. Yet never assume every tenant was impacted without auditing **wrapped DEKs, key usage, ACLs, tenant mappings, and ciphertext access**. Notification pipelines must split **recipient lists strictly by verified scope**, never disclosing one tenant's secrets to another.
 
-### 11.5. Khóa bị mất gây outage, không nhất thiết có data disclosure
+### 11.5. Key Loss Causes Outage, Not Necessarily Data Disclosure
 
-Nếu KEK-v1 bị destroy sớm và dữ liệu cũ không thể unwrap, sự cố là **availability/data-loss risk**. Notice cần giải thích khả năng truy cập, phục hồi, backups, ước lượng phạm vi dựa trên chứng cứ và hỗ trợ; không gọi đó là “key leakage” khi không có bằng chứng.
+If KEK-v1 is prematurely destroyed and older data can no longer unwrap, the incident is an **availability/data-loss risk**. Notices should explain accessibility, recovery options, backups, evidence-backed scope estimates, and support; do not call it "key leakage" without evidence.
 
-## 12. Thông báo về private signing key, chứng thư và trust
+## 12. Notifying About Private Signing Keys, Certificates, and Trust
 
-Sự cố **private signing key** có tác động khác DEK: attacker có thể **ký thay chủ sở hữu** hoặc làm giảm độ tin cậy của thông điệp, phần mềm, hợp đồng hoặc token.
+A **private signing key** incident differs from a DEK incident: the attacker can **sign on behalf of the owner** or undermine trust in messages, software, contracts, or tokens.
 
-### 12.1. Những bên cần thông tin
+### 12.1. Parties Needing Information
 
-- Người vận hành **private signing key/KMS Sign service**: ngừng Sign, cô lập principal.
-- **PKI/CA/trust managers**: đánh giá certificate revocation và chain/trust update.
-- Các **verifiers/partners/clients**: có thể cần tải public key mới, sửa trust store/JWKS, từ chối chữ ký mới bằng v1.
-- **Artifact/data owners**: đánh giá chữ ký nào được tạo trong cửa sổ nghi ngờ và hồ sơ nào cần xác minh lại.
-- **Legal/compliance**: xem nghĩa vụ đối với hợp đồng, giao dịch, chữ ký điện tử và hồ sơ có tính pháp lý.
+- Operators of the **private signing key/KMS Sign service**: stop Sign, isolate principal.
+- **PKI/CA/trust managers**: evaluate certificate revocation and chain/trust updates.
+- **Verifiers/partners/clients**: may need to fetch a new public key, update trust store/JWKS, and reject new signatures under v1.
+- **Artifact/data owners**: assess which signatures were generated during the suspect window and which records need re-verification.
+- **Legal/compliance**: evaluate obligations regarding contracts, transactions, electronic signatures, and legal records.
 
-### 12.2. Thông báo phải phân biệt key signing và key verification
+### 12.2. Notices Must Distinguish Key Signing and Key Verification
 
-Sau rotation, **private key v1 có thể ngừng Sign**, nhưng các chữ ký lịch sử thường vẫn được Verify bằng **public key v1**, certificates và trust evidence theo scheme/policy. Không chỉ dẫn toàn bộ verifiers “xóa mọi public key v1” nếu việc đó phá xác minh các bản ghi hợp lệ và chưa có kế hoạch thay thế.
+After rotation, **private key v1 can stop Sign**, yet historical signatures often still verify with **public key v1**, certificates, and trust evidence per scheme/policy. Do not tell all verifiers to "delete all copies of public key v1" if that breaks verification of valid historical records without a migration plan.
 
-### 12.3. Revocation của certificate không giống destroy raw key
+### 12.3. Certificate Revocation Differs from Raw Key Destruction
 
-CA có thể cập nhật trạng thái certificate qua CRL/OCSP hoặc cơ chế trust tương ứng. Hủy private key trong KMS không tự cập nhật mọi verifier cache hoặc thu hồi certificate. Notice cần mô tả **cơ chế trust cụ thể**, thời điểm áp dụng, phiên bản và hành động của recipients.
+A CA can update certificate status via CRL/OCSP or equivalent trust mechanisms. Destroying a private key in KMS does not automatically purge all verifier caches or revoke certificates. Notices must detail the **specific trust mechanism**, effective time, versions, and recipient actions.
 
-### 12.4. Khi nào thông báo “signature forgery”?
+### 12.4. When to Report "Signature Forgery"?
 
-Nếu chỉ thấy một principal dùng Sign API trái phép, có thể **xác nhận hành vi ký trái phép** nếu logs đủ tin cậy, nhưng không mặc định tất cả signed artifacts là giả. Cần inventory dựa vào **request IDs, signed artifact identifiers, signer identity, time window và trusted timestamp**. Phân biệt chữ ký hợp lệ trước sự cố, chữ ký bị nghi ngờ và chữ ký được xác nhận không được phép.
+Seeing a principal call the Sign API without authorization can **confirm unauthorized signing** if logs are reliable, but does not automatically mean every signed artifact is forged. Inventory using **request IDs, signed artifact identifiers, signer identity, time window, and trusted timestamps**. Distinguish valid pre-incident signatures, suspected signatures, and confirmed unauthorized signatures.
 
-### 12.5. Không dùng key bị nghi lộ để ký thông báo thay khóa
+### 12.5. Never Use the Suspected Key to Sign Key-Replacement Notices
 
-Nếu private signing key v1 bị nghi compromise, dùng **chính v1** để ký một notice “hãy chuyển sang v2” là nguồn xác thực yếu: attacker cũng có thể ký thông điệp tương tự. Hãy dùng **trust channel độc lập, ký bởi key còn đáng tin hoặc authenticated portal**.
+If private signing key v1 is suspected compromised, signing a "please switch to v2" notice with **v1 itself** provides weak authentication: the attacker can sign an identical notice. Use an **independent trust channel, signature by a separate trusted key, or authenticated portal**.
 
-## 13. Thông báo về HMAC, API secrets, JWT và webhook
+## 13. Notifying About HMAC, API Secrets, JWTs, and Webhooks
 
-Khác với chữ ký số, **HMAC là shared-secret**: bất kỳ ai có secret có thể tạo MAC và thường có thể Verify. Một partner integration dùng chung HMAC key sẽ cần phối hợp **cả producer lẫn consumer**.
+Unlike digital signatures, **HMAC is shared-secret**: anyone holding the secret can both compute MACs and typically verify them. Partner integrations sharing an HMAC key require coordinating **both producer and consumer**.
 
-### 13.1. Webhook secret bị lộ
+### 13.1. Webhook Secret Compromised
 
-Thông báo nội bộ/đối tác nên nói rõ:
+Internal/partner notices should specify:
 
-1. **Integration ID và secret version** bị ảnh hưởng (không gửi raw secret).
-2. Đơn vị nào cần phát hành secret mới và đơn vị nào cần cập nhật verifier.
-3. Thời điểm dự kiến cắt key cũ, grace period nếu chính sách chấp nhận.
-4. Cách xử lý **message replay**, duplicate events và signature validation.
-5. Kênh an toàn để provisioning secret mới — **không gửi HMAC secret qua email thông thường**.
-6. Hành động khi integration có message không hợp lệ trong cửa sổ nghi ngờ.
+1. Affected **integration ID and secret version** (never send raw secret).
+2. Which party issues the new secret and which updates the verifier.
+3. Planned cutoff time for the old key, and grace period if policy allows.
+4. Handling for **message replay**, duplicate events, and signature validation.
+5. Secure channel for provisioning the new secret — **never send HMAC secrets in ordinary email**.
+6. Action when integrations see invalid messages during the suspect window.
 
-### 13.2. JWT signing key và verifier JWKS
+### 13.2. JWT Signing Keys and Verifier JWKS
 
-Nếu JWT được ký bằng khóa bất đối xứng, producer cần ngừng ký bằng private key cũ; verifiers có thể cần cập nhật **JWKS/trust policy**, cache TTL và `kid` mapping. Nếu JWT dùng HMAC, shared secret phải được rotate ở **mọi verifier nhận token** và phạm vi forged token có thể khác.
+If JWTs use asymmetric signing, the producer must stop signing with the old private key; verifiers may need updated **JWKS/trust policies**, cache TTLs, and `kid` mappings. If JWTs use HMAC, the shared secret must rotate across **every token-verifying endpoint** and forged-token scope may differ.
 
-Không tự cho rằng `kid` là bằng chứng tin cậy: verifier phải lấy keys từ **issuer/trust source đã cấu hình**, kiểm tra `iss/aud/exp/nbf` và algorithm allowlist.
+Never treat `kid` itself as proof of trust: verifiers must fetch keys from the **configured issuer/trust source** and enforce `iss/aud/exp/nbf` plus algorithm allowlists.
 
-### 13.3. Clock skew, token lifetime và revoke
+### 13.3. Clock Skew, Token Lifetime, and Revocation
 
-Thông báo về token cần phân biệt:
+Token notices should distinguish:
 
-- **Last issuance** bằng key v1.
-- **Last valid token expiry** theo actual max lifetime và clock skew.
-- **Verifier cache refresh** đã hoàn tất hay chưa.
-- **Emergency revoke** có thể chặn token ngay, dù gây gián đoạn.
-- Những **offline verifiers** có thể không nhận được update kịp và cần contact riêng.
+- **Last issuance** under key v1.
+- **Last valid token expiry** under actual max lifetime plus clock skew.
+- Whether **verifier cache refresh** has completed.
+- **Emergency revocation** that can block tokens immediately despite disruption.
+- **Offline verifiers** that may miss timely updates and require direct outreach.
 
-Đừng hứa “mọi token cũ vô hiệu lúc 12:00” khi các verifiers offline vẫn trust v1; chỉ cam kết khi có cơ chế cưỡng chế/kiểm chứng phù hợp.
+Never promise "all old tokens expire at 12:00" while offline verifiers still trust v1; only commit when enforcement/verification controls confirm it.
 
-### 13.4. Secret version và key material khác nhau
+### 13.4. Secret Version Differs from Key Material Acceptance
 
-Một notification “secret version v3 đã được tạo” không tự chứng minh v2 đã bị thu hồi ở cả producer lẫn verifier. Cần quan sát **effective acceptance**, không chỉ configuration change.
+A notice stating "secret version v3 was created" does not prove v2 was revoked across both producer and verifier. Observe **effective acceptance**, not only configuration changes.
 
-## 14. KMS/HSM incident và trách nhiệm của nhà cung cấp
+## 14. KMS/HSM Incidents and Provider Responsibilities
 
-Nhà cung cấp KMS/HSM có thể hỗ trợ logs, key state, rotation, revoke/deletion, HSM audit hoặc attestation. Nhưng **provider case opened** không tự có nghĩa provider xác nhận compromise.
+A KMS/HSM provider can assist with logs, key states, rotation, revocation/deletion, HSM audits, or attestation. However, **provider case opened** does not mean the provider confirmed a compromise.
 
-### 14.1. Nội dung gửi provider support
+### 14.1. Information to Send Provider Support
 
-| Trường | Vì sao cần |
+| Field | Why Needed |
 |---|---|
-| Account/project, region và provider case ID | Định tuyến điều tra |
-| Immutable key resource ID/material version khi có | Xác định đúng đối tượng |
-| UTC window, operations, error codes, KMS request IDs | Truy vết logs |
-| Principal/role/session identifiers | Kiểm tra quyền và sự kiện |
-| Expected policy/state vs observed behavior | Xác định drift hoặc misuse |
-| Containment đã thực hiện | Tránh thao tác trùng hoặc phá evidence |
-| Business impact và urgency | Ưu tiên investigation/availability |
-| Khả năng cung cấp logs qua secure channel | Không phát tán secrets trong ticket |
+| Account/project, region, and provider case ID | Route investigation |
+| Immutable key resource ID/material version if available | Identify exact target |
+| UTC window, operations, error codes, KMS request IDs | Trace logs |
+| Principal/role/session identifiers | Inspect permissions and events |
+| Expected policy/state vs observed behavior | Identify drift or misuse |
+| Containment already executed | Avoid duplicate actions or destroying evidence |
+| Business impact and urgency | Prioritize investigation/availability |
+| Channel for logs if needed | Avoid leaking secrets in tickets |
 
-Không gửi raw KEK/DEK/private key cho support chỉ để chứng minh nó bị lộ. Nếu cần tài liệu forensic nhạy cảm, dùng kênh và thủ tục đã phê duyệt.
+Never send raw KEK/DEK/private keys to support just to prove exposure. For sensitive forensic artifacts, follow approved channels and procedures.
 
-### 14.2. Provider-managed rotation có thể không cho xóa material version riêng
+### 14.2. Provider-Managed Rotation May Not Allow Deleting Individual Material Versions
 
-Một logical key có nhiều material generations sau auto-rotation. Notice nội bộ cho key owners phải nêu **phạm vi operations provider thực sự hỗ trợ**. Không thông báo “đã hủy version v1” nếu API chỉ disable **toàn logical key** hoặc mới đổi alias.
+One logical key accumulates multiple material generations via auto-rotation. Internal notices to key owners must state **the exact operations the provider actually supports**. Do not announce "destroyed version v1" if the API only disabled **the entire logical key** or merely flipped an alias.
 
-### 14.3. KMS API outage có thể ảnh hưởng decrypt mà không có compromise
+### 14.3. KMS API Outages Can Break Decryption Without Compromise
 
-Thông báo cho SRE/khách hàng nên phân biệt **service outage, AccessDenied do IAM, disabled key, quota/rate limiting và AEAD tag failure**. Mọi Decrypt failure không được gộp thành “khóa bị tấn công”.
+Notices to SREs/customers should distinguish **service outage, IAM AccessDenied, disabled key, quota/rate limiting, and AEAD tag failure**. Never lump all Decrypt failures together as "key under attack."
 
-### 14.4. HSM key non-exportable vẫn có usage risk
+### 14.4. Non-Exportable HSM Keys Still Carry Usage Risk
 
-Nếu attacker chiếm principal có quyền `Sign` hoặc `Unwrap`, material có thể chưa rời HSM nhưng **kết quả phép toán** đã bị lạm dụng. Thông báo phải tập trung vào **authorized/unauthorized operations và artifacts/dữ liệu liên quan**, không chỉ thuộc tính exportability.
+If an attacker compromises a principal allowed to call `Sign` or `Unwrap`, material may never leave the HSM, yet **operation outputs** were abused. Notices must address **authorized/unauthorized operations and affected artifacts/data**, not exportability alone.
 
-## 15. Phối hợp containment và thông báo để tránh tạo thêm rủi ro
+## 15. Coordinating Containment and Notification to Avoid Creating New Risk
 
-Thông báo về sự cố không thể đứng riêng với hành động kỹ thuật.
+Incident notification cannot operate independently from technical response.
 
-### 15.1. Một kế hoạch containment theo loại key
+### 15.1. Containment Plan by Key Type
 
-| Key/purpose | Hành động ban đầu thường cần đánh giá | Thông báo gắn với hành động |
+| Key/Purpose | Initial Actions Typically Evaluated | Notification Tied to Action |
 |---|---|---|
-| **AES DEK bị lộ** | Chặn new-use, xác định ciphertexts, thay DEK/reencrypt | Data owner/affected parties biết scope/risk và việc cần làm |
-| **KEK bị lộ** | Hạn KMS/Key usage, rotate KEK, kiểm tra wrapped DEKs | Service/KMS/tenants theo dependency graph |
-| **KMS access compromised** | Revoke principal/session, review IAM, KMS operation logs | IAM/SRE và data owners; không tự claim raw key leaked |
-| **Private signing key** | Stop Sign, thay key, revocation/trust update | PKI/verifiers/partners và owners của signed artifacts |
-| **HMAC webhook key** | Rotate shared secret, bounded acceptance, replay protections | Producers và consumers qua kênh xác thực |
-| **RSA/KEM recipient private key** | Dừng new envelopes cho v1, chọn trusted v2, kiểm kê old packages | Senders, recipient owner và partners còn ciphertext lịch sử |
-| **KEK deleted nhầm** | Đánh giá key recovery/backup theo provider, DR restore | Operations và affected data owners; thông báo availability |
+| **AES DEK leaked** | Block new-use, identify ciphertexts, rotate DEK/re-encrypt | Data owners/affected parties learn scope/risk and next steps |
+| **KEK leaked** | Restrict KMS/Key usage, rotate KEK, audit wrapped DEKs | Service/KMS/tenants per dependency graph |
+| **KMS access compromised** | Revoke principal/session, review IAM, KMS op logs | IAM/SRE and data owners; do not claim raw key leak unverified |
+| **Private signing key** | Stop Sign, replace key, trust revocation/update | PKI/verifiers/partners and signed artifact owners |
+| **HMAC webhook key** | Rotate shared secret, bounded acceptance, replay defenses | Producers and consumers via authenticated channel |
+| **RSA/KEM recipient private key** | Stop new envelopes to v1, pick trusted v2, inventory old packages | Senders, recipient owners, partners holding historical ciphertexts |
+| **KEK deleted by mistake** | Check provider key recovery/backup, DR restore | Operations and affected data owners; availability notice |
 
-### 15.2. Không nói “key đã revoke, mọi rủi ro chấm dứt”
+### 15.2. Never Say "Key Revoked, All Risk Eliminated"
 
-Revoke grant hoặc session thường **ngăn lời gọi mới qua đường đó**, nhưng không thu hồi **DEK/plaintext đã copy**. Rewrap cùng DEK dưới KEK mới không sửa dữ liệu đã lộ. Hủy key vật lý ở HSM cũng không xóa những bản sao ngoài custody.
+Revoking grants or sessions usually **blocks new API calls along that path**, yet does not recall **already-copied DEKs/plaintext**. Rewrapping the same DEK under a new KEK does not undo prior data disclosure. Physical HSM destruction also does not erase copies outside custody.
 
-### 15.3. Thông báo có thể là một phần của containment
+### 15.3. Notification Itself Can Be Containment
 
-Nếu partners đang Verify chữ ký với key-v1, việc gửi thông báo xác thực để **ngừng trust v1** có thể ngăn thêm các giao dịch giả. Nhưng việc gửi qua kênh không đáng tin hoặc dùng v1 để ký notice sẽ tạo chỗ cho spoofing. Vì thế **notification security** là một biện pháp bảo vệ trong incident.
+When partners verify signatures using key-v1, sending an authenticated notice to **stop trusting v1** can prevent further forged transactions. Sending it via untrusted channels or signing with v1 enables spoofing. Hence **notification security** is an active incident safeguard.
 
-### 15.4. Tránh lộ phương án điều tra khi attacker còn hiện diện
+### 15.4. Avoid Exposing Investigation Plans While the Attacker May Be Present
 
-Một notice kỹ thuật công khai nêu **toàn bộ IAM policies, điều kiện bypass, key labels hay thời điểm containment chưa áp dụng** có thể giúp attacker né kiểm soát. Nội dung chia sẻ cho công chúng nên đi qua **threat-aware redaction**, trong khi SOC và responders có secure evidence access riêng.
+A public technical notice revealing **full IAM policies, bypass conditions, key labels, or unapplied containment timelines** can help an attacker evade controls. External disclosures should undergo **threat-aware redaction**, while SOC and responders use separate secure evidence access.
 
-## 16. Mẫu thông báo nội bộ: xác thực, ngắn và hành động được
+## 16. Internal Notification Template: Accurate, Concise, and Actionable
 
-Mẫu nội bộ dành cho Security/SRE/key owners có thể cụ thể hơn external notice, nhưng **vẫn không bao gồm raw key**. Thông tin dưới đây hoàn toàn giả định:
+Internal notices for Security/SRE/key owners can be more specific than external notices, yet **must still exclude raw keys**. The details below are entirely fictional:
 
 ```text
 SECURITY INTERNAL — INCIDENT KEY-2026-041 — INVESTIGATING
@@ -589,17 +589,17 @@ Priority: HIGH (provisional)
 Owner: Security Incident Commander
 
 Signal:
-  KMS Unwrap/Decrypt từ workload identity orders-reconciler
-  vượt baseline và xuất hiện ở vùng triển khai không dự kiến.
+  KMS Unwrap/Decrypt from workload identity orders-reconciler
+  exceeded baseline and originated from an unexpected deployment region.
 
 Known:
-  Các API calls bất thường đã được ghi nhận.
-  Đã vô hiệu hóa phiên credential liên quan lúc 08:55Z.
-  Raw KEK export chưa có bằng chứng.
+  Anomalous API calls were logged.
+  Associated credential session disabled at 08:55Z.
+  No evidence of raw KEK export.
 
 Unknown:
-  Chưa xác định đầy đủ số wrapped DEKs/ciphertexts đã được truy cập.
-  Chưa xác nhận có plaintext customer data bị sao chép hay không.
+  Full count of accessed wrapped DEKs/ciphertexts not yet established.
+  Not yet confirmed whether plaintext customer data was copied.
 
 Key scope (restricted):
   provider key reference: orders-prod-kek/resource-v4
@@ -607,82 +607,82 @@ Key scope (restricted):
   affected services under review: orders-reconciler
 
 Actions:
-  IAM team: kiểm tra grants trực tiếp/indirect và session tokens.
-  Key custodian: bảo toàn KMS request IDs, không xóa key.
-  Data owner: dựng dependency inventory và impacted records.
-  SRE: giám sát khả năng decrypt, tránh reboot làm mất evidence.
+  IAM team: audit direct/indirect grants and session tokens.
+  Key custodian: preserve KMS request IDs; do not delete key.
+  Data owner: build dependency inventory and impacted records.
+  SRE: monitor decrypt health; avoid reboots that destroy evidence.
 
 Next checkpoint:
-  2026-11-28T10:00:00Z, incident room đã xác thực.
+  2026-11-28T10:00:00Z, verified incident room.
 ```
 
-### 16.1. Vì sao mẫu không ghi “DEK đã bị lộ”?
+### 16.1. Why Doesn't the Template Say "DEK Was Leaked"?
 
-Tại thời điểm gửi, log mới chứng minh **operation bất thường**. Một KMS Decrypt có thể trả DEK cho caller, nhưng phạm vi DEKs, có kết quả bị lấy/ghi lại không và user thật của principal là ai còn cần điều tra. Thông điệp phân biệt **hành động đã biết** và **hậu quả đang đánh giá**.
+At transmission time, logs only prove **anomalous operations**. A KMS Decrypt call can return a DEK to the caller, yet which DEKs were returned, whether outputs were exfiltrated/logged, and who controlled the principal still require investigation. The notice separates **known actions** from **consequences under evaluation**.
 
-### 16.2. Khi nào dùng incident room thay email?
+### 16.2. When to Use an Incident Room Instead of Email?
 
-Đội phản ứng có thể cần principal IDs, exact KMS grants và forensic references nhạy cảm. Chúng nên nằm trong **restricted incident room/evidence store** với chính sách truy cập và retention; email phân phối rộng chỉ nên chứa **incident ID, severity, required action và link tới hệ thống đã xác thực**.
+Responders may need principal IDs, exact KMS grants, and sensitive forensic references. Those belong in a **restricted incident room/evidence store** with access and retention controls; broadly distributed email should contain only **incident ID, severity, required action, and a link to the authenticated system**.
 
-## 17. Mẫu thông báo khách hàng: tác động, hành động và cập nhật
+## 17. Customer Notification Template: Impact, Action, and Updates
 
-Một mẫu email/portal notice ngoài tổ chức nên tránh chi tiết không cần thiết về nội bộ. Ví dụ sau là **tình huống minh họa**, không phải thông báo cho sự cố có thật:
+External email/portal notices should avoid unnecessary internal detail. The following example is an **illustrative scenario**, not a notice for a real incident:
 
 ```text
-Chủ đề: Cập nhật bảo mật liên quan tính năng xuất báo cáo
+Subject: Security Update Regarding the Report Export Feature
 
-Mã thông báo: NOTICE-2026-114, phiên bản 1
-Phát hành: 2026-11-28T11:30:00Z
+Notice ID: NOTICE-2026-114, version 1
+Issued: 2026-11-28T11:30:00Z
 
-Chúng tôi đang điều tra một hoạt động sử dụng khóa mã hóa
-bất thường liên quan hệ thống xử lý báo cáo.
+We are investigating anomalous encryption key usage associated
+with the report-processing system.
 
-Đã xác minh:
-- Một tài khoản dịch vụ đã thực hiện thao tác giải mã không
-  nằm trong lịch vận hành được phê duyệt.
-- Chúng tôi đã thu hồi quyền truy cập của tài khoản liên quan
-  và bổ sung giám sát cho đường xử lý này.
+Verified so far:
+- A service account performed decryption operations outside its
+  approved operational schedule.
+- We have revoked access for the account involved and added
+  monitoring on this processing path.
 
-Đang xác minh:
-- Phạm vi báo cáo có thể đã bị truy cập.
-- Có dữ liệu nào đã bị sao chép ra khỏi môi trường hay không.
+Under investigation:
+- The scope of reports that may have been accessed.
+- Whether any data was copied outside the environment.
 
-Tác động hiện tại:
-- Chúng tôi chưa có kết luận đầy đủ về ảnh hưởng tới dữ liệu.
-- Tính năng xuất báo cáo có thể bị gián đoạn trong thời gian
-  chúng tôi áp dụng biện pháp bảo vệ.
+Current impact:
+- We do not yet have a complete conclusion regarding data impact.
+- The report export feature may experience disruption while we
+  apply protective controls.
 
-Hành động khách hàng cần làm:
-- Theo dõi thông báo trên cổng hỗ trợ chính thức.
-- Không gửi password, private key hoặc mã truy cập qua email.
-- Nếu phát hiện truy cập bất thường, liên hệ kênh bảo mật
-  của tổ chức theo đường dẫn đã được xác thực.
+Customer actions:
+- Monitor updates on the official support portal.
+- Never send passwords, private keys, or access credentials via email.
+- If you observe unusual access, contact our security channel
+  through the authenticated portal path.
 
-Chúng tôi sẽ đăng bản cập nhật tiếp theo theo lịch công bố
-được ghi trên cổng bảo mật chính thức.
+We will publish the next update per the schedule posted on the
+official security portal.
 ```
 
-### 17.1. Mẫu này không được dùng nguyên văn khi chưa có facts
+### 17.1. Never Use This Template Verbatim Without Matching Facts
 
-Nếu dữ liệu đã xác nhận bị truy cập, thông báo phải **nói rõ những gì biết được** và các bước khắc phục. Nếu chỉ là key availability outage, không dùng cụm “sử dụng khóa mã hóa bất thường” khi sai sự thật. Tất cả những câu như “đã thu hồi quyền” phải có **evidence** rằng thao tác đã có hiệu lực.
+If data access is confirmed, notices must **clearly state known facts** and remediation steps. If the issue is purely a key availability outage, never say "anomalous encryption key usage" inaccurately. Every claim such as "revoked access" must have **evidence** that the block took effect.
 
-### 17.2. Nói cụ thể khi cần khách hàng hành động
+### 17.2. Be Specific When Customers Must Act
 
-Nếu yêu cầu customer rotate một integration credential, cần:
+If requesting customers rotate an integration credential, provide:
 
-- Định danh **integration/version** bị ảnh hưởng, không tiết lộ secret.
-- Cách vào portal cấu hình thông qua kênh đã biết.
-- Thời hạn cutover theo kế hoạch được phê duyệt (có timezone).
-- Behavior khi old credential bị từ chối.
-- Kênh hỗ trợ khi migration thất bại.
+- Affected **integration/version identifier** without exposing secrets.
+- How to reach the config portal via a known trusted path.
+- Approved cutover deadline (with timezone).
+- Expected behavior once the old credential is rejected.
+- Support path if migration fails.
 
-Không dùng lời kêu gọi chung chung “vui lòng bảo mật tài khoản” thay cho những bước hành động thật sự cần thiết.
+Never use vague pleas like "please secure your account" instead of concrete actionable steps.
 
-## 18. Mẫu thông báo đối tác về việc thay signing/HMAC key
+## 18. Partner Notification Templates for Signing/HMAC Key Replacement
 
-Đối tác cần thông điệp kỹ thuật hơn customer end-user vì họ phải **đổi verifier hoặc shared secret**.
+Partners need deeper technical guidance than consumer end users because they must **update verifiers or shared secrets**.
 
-### 18.1. Public signing key replacement
+### 18.1. Public Signing Key Replacement
 
 ```text
 PARTNER SECURITY NOTICE — TRUST KEY TRANSITION
@@ -714,9 +714,9 @@ Validation contact:
   Existing verified partner security contact/channel.
 ```
 
-Nếu một **revocation/compromise** đã được xác nhận, thông báo cần nêu **trust policy** rõ hơn và xử lý các chữ ký đã phát hành. Đừng tạo “grace period” mặc định cho key nghi lộ nếu nó cho phép attacker tiếp tục giả mạo.
+Once **revocation/compromise** is confirmed, notices must specify clearer **trust policies** and handling of previously issued signatures. Avoid default "grace periods" for suspected compromised keys if they allow ongoing forgery.
 
-### 18.2. HMAC webhook key replacement
+### 18.2. HMAC Webhook Key Replacement
 
 ```text
 PARTNER INTEGRATION NOTICE — HMAC SECRET ROTATION
@@ -738,71 +738,71 @@ Important:
   Do not disclose the HMAC secret in support tickets or logs.
 ```
 
-### 18.3. Fingerprint không thay thế trust
+### 18.3. A Fingerprint Alone Does Not Replace Trust
 
-Một fingerprint gửi cùng public key qua **cùng kênh chưa xác thực** không chống được attacker thay cả key lẫn fingerprint. Cần một kênh/trust anchor độc lập hoặc certificate chain được cấu hình trước.
+A fingerprint sent alongside a public key over the **same unauthenticated channel** cannot stop an attacker swapping both key and fingerprint. An independent trust anchor/channel or pre-configured certificate chain is required.
 
-### 18.4. Hành động verifier cần được xác nhận
+### 18.4. Verifier Actions Must Be Confirmed
 
-Không coi việc gửi email “vui lòng rotate” là đã hoàn tất containment. Cần quan sát **partner acknowledgment, actual trust-store/JWKS updates, accepted key versions, callback tests và cutover metrics**. Bên không phản hồi cần escalation theo hợp đồng.
+Sending "please rotate" does not finish containment. Track **partner acknowledgments, actual trust-store/JWKS updates, accepted key versions, callback tests, and cutover metrics**. Non-responsive partners require contractual escalation.
 
-## 19. Evidence, privacy và chain of custody trong quá trình thông báo
+## 19. Evidence, Privacy, and Chain of Custody During Notification
 
-Key incident thường tạo ra **raw audit logs, host traces, secret scanning results và KMS/HSM events**. Mục tiêu là bảo toàn bằng chứng để điều tra và hậu kiểm **mà không biến thông báo thành một đường rò rỉ khác**.
+Key incidents generate **raw audit logs, host traces, secret scanning outputs, and KMS/HSM events**. The goal is preserving investigative and postmortem evidence **without turning notices into another leak path**.
 
-### 19.1. Evidence catalog
+### 19.1. Evidence Catalog
 
-| Loại bằng chứng | Ví dụ | Cách chia sẻ phù hợp |
+| Evidence Type | Examples | Proper Sharing Pattern |
 |---|---|---|
-| **KMS API logs** | Key ID, principal, operation, request ID, UTC time | SOC/IC và key custodian qua evidence store |
-| **Key inventory** | Logical/material versions, key purpose, dependencies | Data/key owners, hạn chế theo tenant |
-| **Artifact references** | Hash/ID của encrypted objects, signing requests | Forensic/data owners, không gửi raw plaintext công khai |
+| **KMS API logs** | Key ID, principal, operation, request ID, UTC time | SOC/IC and key custodian via evidence store |
+| **Key inventory** | Logical/material versions, key purpose, dependencies | Data/key owners, tenant-restricted |
+| **Artifact references** | Hashes/IDs of encrypted objects, signing requests | Forensic/data owners; never broadcast raw plaintext |
 | **IAM change logs** | Session revocation, grant modification | SOC/IAM, signed change records |
-| **Storage access logs** | Object reads/downloads, affected tenant | Data owners và privacy investigators |
-| **Provider support ticket** | API errors, provider case number | Provider secure channel, không gửi raw secrets |
+| **Storage access logs** | Object reads/downloads, affected tenants | Data owners and privacy investigators |
+| **Provider support ticket** | API errors, provider case number | Provider secure channel; no raw secrets |
 | **Communication evidence** | Approved notice, audience, sentAt, delivery status | Incident/legal/comms audit |
-| **Public notice** | Sanitized facts và required actions | Khách hàng/đối tác đúng scope |
+| **Public notice** | Sanitized facts and required actions | Properly scoped customers/partners |
 
-### 19.2. UTC chronology và time uncertainty
+### 19.2. UTC Chronology and Time Uncertainty
 
-Một host có thể có clock drift, KMS logs có ingestion delay, audit trail có retry và timestamps không đồng nhất. Trong báo cáo:
+Hosts may have clock drift, KMS logs have ingestion delay, audit trails retry, and timestamps vary across sources. In reports:
 
-- Phân biệt **event time** và **log ingestion time**.
-- Ghi offset/timezone, clock source và độ tin cậy.
-- Nếu chỉ biết khoảng 02:00–02:30, đừng bịa mốc 02:13:27 như thời điểm tấn công.
-- Sử dụng **UTC timeline** để đối chiếu KMS, IAM, DB, CDN và partner systems.
+- Separate **event time** from **log ingestion time**.
+- Record timezone/offset, clock source, and reliability.
+- If only 02:00–02:30 is known, never invent 02:13:27 as the attack timestamp.
+- Use a **UTC timeline** to correlate KMS, IAM, DB, CDN, and partner systems.
 
-### 19.3. Không đưa secrets vào ticket thông báo
+### 19.3. Never Put Secrets in Notification Tickets
 
-Tránh gửi:
+Avoid sending:
 
-- Raw private key PEM, HMAC shared secret, raw DEK/KEK, KMS plaintext data key.
-- Access token/session cookies, passwords, recovery codes.
-- Plaintext customer data hoặc forensic dumps chưa redaction.
-- Internal-only IAM policy chi tiết hoặc đường dẫn khai thác khi không cần thiết.
+- Raw PEM private keys, HMAC shared secrets, raw DEKs/KEKs, KMS plaintext data keys.
+- Access tokens/session cookies, passwords, recovery codes.
+- Customer plaintext data or unredacted forensic dumps.
+- Detailed internal-only IAM policies or exploitation paths when unnecessary.
 
-Nếu cần chứng minh key đã xuất hiện trong artifact công khai, có thể lưu **artifact reference, vị trí, timestamps, content digest và kiểm soát truy cập forensic**; không phải chép nguyên private key vào hàng trăm email.
+To prove a key appeared in a public artifact, store the **artifact reference, location, timestamps, content digest, and forensic access controls** — not the full private key copied across hundreds of emails.
 
-### 19.4. Chain of custody và notice audit
+### 19.4. Chain of Custody and Notice Auditing
 
-Ghi lại ai đã tạo/thu thập evidence, hệ thống nguồn, thời gian, checksum/signature của artifact khi phù hợp, người truy cập và các bước xử lý. Thông báo đã phát hành cũng là **bằng chứng**: giữ bản chính xác, phê duyệt, người nhận và kết quả gửi theo retention.
+Record who collected/created evidence, source system, timestamps, artifact checksums/signatures where appropriate, who accessed it, and processing steps. Transmitted notices are themselves **evidence**: retain exact text, approvals, recipients, and delivery outcomes per retention policy.
 
-### 19.5. Evidence không chứng minh phủ định tuyệt đối
+### 19.5. Evidence Does Not Prove a Universal Negative
 
-“Không tìm thấy log lộ dữ liệu” khác “dữ liệu không bị lộ”, nhất là khi log retention ngắn, agent bị vô hiệu hoặc DEK có thể đã bị copy rồi dùng offline. Notice cần nêu **audit coverage và limitations** trong báo cáo kỹ thuật, không tạo độ chắc chắn giả.
+"No data-exposure logs found" differs from "no data was exposed," especially when retention is short, agents were disabled, or DEKs could have been copied and used offline. Technical reports must note **audit coverage and limitations** rather than creating false certainty.
 
-## 20. Java 17: tạo thông báo đã giới hạn thông tin từ dữ liệu sự cố
+## 20. Java 17: Generating Information-Bounded Notices from Incident Data
 
-Ví dụ Java 17 minh họa cách một ứng dụng **tách thông tin nội bộ và khách hàng**, biểu diễn **UNKNOWN** thay vì mặc định không ảnh hưởng, kiểm tra **approval** trước khi tạo external notice và **không chứa API gửi email, thao tác KMS hay raw secrets**.
+This Java 17 example illustrates how an application **separates internal and customer details**, represents **UNKNOWN** rather than defaulting to unaffected, enforces **approval** before generating external notices, and **contains no email APIs, KMS operations, or raw secrets**.
 
-### 20.1. Nguyên tắc của demo
+### 20.1. Principles of the Demo
 
-1. **Input là dữ liệu đã được incident team xác nhận**, không phải raw KMS/host logs từ người dùng gửi trực tiếp.
-2. **Enum/cấu trúc typed** giúp giới hạn wording và tránh đưa các chuỗi chưa redaction vào notice công khai.
-3. `INTERNAL` có thể hiển thị keyRef nội bộ; `CUSTOMER` không được chứa keyRef, role name, HSM partition hoặc secret.
-4. Nếu impact count chưa biết, ghi **“chưa xác định”**, không thay bằng `0`.
-5. Chỉ khi notice đã **externalApproved** mới tạo nội dung gửi ra; ví dụ vẫn không tự gửi.
-6. Log việc **generate preview** không phải xác nhận thông báo đã được phát hành/nhận.
+1. **Inputs are incident-team-verified facts**, not raw KMS/host logs fed directly from untrusted user input.
+2. **Typed enums/structures** constrain wording and prevent unredacted strings from reaching public notices.
+3. `INTERNAL` may show internal keyRefs; `CUSTOMER` must never include keyRefs, role names, HSM partitions, or secrets.
+4. When impact count is unknown, render **"unknown"**, never substituting `0`.
+5. Only when `externalApproved` is true may external notice text be generated; the example still never transmits automatically.
+6. Logging **preview generation** is not confirmation that the notice was issued or received.
 
 ```java
 import java.time.Instant;
@@ -831,7 +831,7 @@ public final class KeyIncidentNoticeDemo {
         AFFECTED_CUSTOMER
     }
 
-    // UNKNOWN != NO. Không dùng boolean false cho điều chưa biết.
+    // UNKNOWN != NO. Do not use boolean false for unknown facts.
     enum Finding {
         UNKNOWN,
         NOT_CONFIRMED,
@@ -881,7 +881,7 @@ public final class KeyIncidentNoticeDemo {
             }
             if (confirmedAt != null
                     && confirmedAt.isBefore(detectedAt)) {
-                // Hạn chế GIẢ ĐỊNH của demo về thời điểm confirmed.
+                // Demo-scoped ASSUMPTION guard on confirmation time.
                 throw new IllegalArgumentException(
                         "Confirmation before detection");
             }
@@ -898,44 +898,44 @@ public final class KeyIncidentNoticeDemo {
 
     static String knownFinding(Finding finding) {
         return switch (finding) {
-            case UNKNOWN -> "chưa xác định";
+            case UNKNOWN -> "unknown";
             case NOT_CONFIRMED ->
-                    "chưa có bằng chứng xác nhận";
-            case CONFIRMED -> "đã xác nhận";
+                    "not yet confirmed by evidence";
+            case CONFIRMED -> "confirmed";
         };
     }
 
     static String publicService(ServiceArea area) {
         return switch (area) {
-            case ORDERS_REPORTING -> "xử lý báo cáo đơn hàng";
+            case ORDERS_REPORTING -> "order report processing";
             case TRANSACTION_SIGNATURES ->
-                    "xác thực chữ ký giao dịch";
-            case WEBHOOK_DELIVERY -> "giao nhận webhook";
+                    "transaction signature verification";
+            case WEBHOOK_DELIVERY -> "webhook delivery";
         };
     }
 
     static String publicPurpose(KeyPurpose purpose) {
         return switch (purpose) {
-            case DATA_KEY_UNWRAP -> "giải mã dữ liệu";
-            case SIGNING -> "ký và xác minh giao dịch";
-            case WEBHOOK_HMAC -> "xác thực webhook";
+            case DATA_KEY_UNWRAP -> "data decryption";
+            case SIGNING -> "signing and verifying transactions";
+            case WEBHOOK_HMAC -> "webhook authentication";
         };
     }
 
     static String publicPhase(IncidentPhase phase) {
         return switch (phase) {
-            case INVESTIGATING -> "đang điều tra";
+            case INVESTIGATING -> "investigating";
             case CONFIRMED_UNAUTHORIZED_USE ->
-                    "đã xác nhận việc dùng khóa trái phép";
-            case CONTAINED -> "đã khống chế đường truy cập đã biết";
-            case RECOVERY -> "đang khôi phục và xác minh";
-            case CLOSED -> "đã đóng quy trình xử lý sự cố";
+                    "confirmed unauthorized key usage";
+            case CONTAINED -> "known access path contained";
+            case RECOVERY -> "recovering and verifying";
+            case CLOSED -> "incident response process closed";
         };
     }
 
     static String recordCount(Integer count) {
         return count == null
-                ? "chưa xác định"
+                ? "unknown"
                 : Integer.toString(count);
     }
 
@@ -952,57 +952,57 @@ public final class KeyIncidentNoticeDemo {
         }
 
         StringBuilder body = new StringBuilder();
-        body.append("Thông báo: ")
+        body.append("Notice: ")
                 .append(f.incidentId())
                 .append(" / v")
                 .append(f.noticeVersion())
                 .append('\n');
-        body.append("Phát hiện (UTC): ")
+        body.append("Detected (UTC): ")
                 .append(DateTimeFormatter.ISO_INSTANT
                         .format(f.detectedAt()))
                 .append('\n');
-        body.append("Trạng thái: ")
+        body.append("Status: ")
                 .append(publicPhase(f.phase()))
                 .append('\n');
-        body.append("Phạm vi dịch vụ: ")
+        body.append("Service scope: ")
                 .append(publicService(f.serviceArea()))
                 .append('\n');
-        body.append("Mục đích khóa: ")
+        body.append("Key purpose: ")
                 .append(publicPurpose(f.keyPurpose()))
                 .append('\n');
-        body.append("Sử dụng khóa trái phép: ")
+        body.append("Unauthorized key usage: ")
                 .append(knownFinding(f.unauthorizedKeyUse()))
                 .append('\n');
-        body.append("Lộ raw key material: ")
+        body.append("Raw key material exposure: ")
                 .append(knownFinding(f.rawMaterialExposure()))
                 .append('\n');
-        body.append("Dữ liệu bị truy cập trái phép: ")
+        body.append("Unauthorized data access: ")
                 .append(knownFinding(f.dataAccessExposure()))
                 .append('\n');
-        body.append("Số record đã xác định chịu ảnh hưởng: ")
+        body.append("Confirmed affected records: ")
                 .append(recordCount(f.affectedRecords()))
                 .append('\n');
 
         if (f.accessPathRevokedAndVerified()) {
-            body.append("Đã xác minh chặn đường truy cập")
-                    .append(" được điều tra.\n");
+            body.append("Access path under investigation")
+                    .append(" verified blocked.\n");
         } else {
-            body.append("Biện pháp chặn đường truy cập")
-                    .append(" còn đang xác minh.\n");
+            body.append("Access-path containment controls")
+                    .append(" still under verification.\n");
         }
 
         if (audience == Audience.INTERNAL_SECURITY) {
-            // Chỉ dành cho restricted internal evidence view.
+            // Restricted internal evidence view only.
             body.append("Restricted key reference: ")
                     .append(f.internalKeyRef())
                     .append('\n');
-            body.append("Cần: kiểm tra request IDs, key grants,")
-                    .append(" dữ liệu liên quan và evidence.\n");
+            body.append("Required: inspect request IDs, key grants,")
+                    .append(" related data, and evidence.\n");
         } else {
-            body.append("Hướng dẫn: kiểm tra các cập nhật")
-                    .append(" qua cổng bảo mật đã xác thực;\n")
-                    .append("không gửi mật khẩu hoặc private key")
-                    .append(" qua email/ticket.\n");
+            body.append("Guidance: monitor updates via the")
+                    .append(" authenticated security portal;\n")
+                    .append("never send passwords or private keys")
+                    .append(" via email/tickets.\n");
         }
 
         String id = f.incidentId() + "-NOTICE";
@@ -1037,9 +1037,9 @@ public final class KeyIncidentNoticeDemo {
                 Finding.UNKNOWN,
                 Finding.NOT_CONFIRMED,
                 Finding.UNKNOWN,
-                null,             // UNKNOWN, không phải 0.
-                false,            // Chưa xác minh effective revoke.
-                false,            // Chưa duyệt external notice.
+                null,             // UNKNOWN, not 0.
+                false,            // Effective revoke not yet verified.
+                false,            // External notice not yet approved.
                 1);
 
         Notice internal = build(
@@ -1079,15 +1079,15 @@ public final class KeyIncidentNoticeDemo {
                 + !customer.text().contains(reviewed.internalKeyRef()));
         System.out.println("Customer unknown count retained: "
                 + customer.text().contains(
-                        "chịu ảnh hưởng: chưa xác định"));
+                        "affected records: unknown"));
 
-        // Không có network/email/SMS hoặc thao tác KMS.
-        // Kết quả là preview để con người phê duyệt phát hành.
+        // No network/email/SMS or KMS operations.
+        // Output is a preview awaiting human approval to publish.
     }
 }
 ```
 
-### 20.2. Kết quả mong đợi
+### 20.2. Expected Output
 
 ```text
 Internal generated: INC-2026-041-NOTICE
@@ -1098,55 +1098,55 @@ Customer excludes internal keyRef: true
 Customer unknown count retained: true
 ```
 
-### 20.3. Những giới hạn quan trọng
+### 20.3. Important Limitations
 
-- `externalNoticeApproved=true` trong code **không phải một approval thật**; production phải xác minh danh tính, chữ ký/approval reference, version, scope, expiration và SoD.
-- `internalKeyRef` có thể chứa thông tin nhạy cảm; trong production phải có **field-level access control**, không dựa chỉ vào `if (audience == ...)`.
-- Hàm tạo text **không tự định nghĩa nghĩa vụ pháp lý** hoặc đánh giá đúng impact. Nó nhận `IncidentFacts` do responders xác minh, và **không nên nhận raw attacker-controlled JSON** rồi đưa thẳng vào notice.
-- Việc loại trừ một chuỗi keyRef không chứng minh đã **redact mọi PII/secret**. Production cần data classification, content scanning và review của Security/Legal.
-- Demo không gửi email, cập nhật status page, gọi KMS, rotate key hoặc trigger destructive actions. **Đó là chủ ý an toàn**, không phải thiếu tính năng.
-- `generatedAt` chỉ là thời điểm preview được tạo, **không phải `sentAt` hoặc `deliveredAt`**.
-- Demo không có data store, notification version hash/signature, durable audit, tenant recipient validation hoặc replay/deduplication.
-- Các lựa chọn enum/văn bản tiếng Việt chỉ là template; ứng dụng thật phải **soạn nội dung riêng theo event, người nhận và nghĩa vụ thực tế**.
+- `externalNoticeApproved=true` in code **is not a real approval**; production must verify identity, signature/approval reference, version, scope, expiration, and SoD.
+- `internalKeyRef` may carry sensitive info; production needs **field-level access control**, not solely `if (audience == ...)`.
+- The text builder **does not determine legal obligations** or evaluate true impact. It takes responder-verified `IncidentFacts`, and **must never feed raw attacker-controlled JSON** directly into notices.
+- Excluding a single keyRef string does not prove all **PII/secrets were redacted**. Production requires data classification, content scanning, and Security/Legal review.
+- The demo sends no email, updates no status page, calls no KMS, rotates no keys, and triggers no destructive actions. **That is intentional safety**, not a missing feature.
+- `generatedAt` is only preview generation time, **not `sentAt` or `deliveredAt`**.
+- The demo lacks a data store, notification version hashes/signatures, durable audits, tenant recipient validation, and replay/deduplication.
+- Enum choices and template wording are purely illustrative; real applications must **tailor content to actual events, recipients, and obligations**.
 
-### 20.4. Vì sao dùng `Finding.UNKNOWN` thay boolean?
+### 20.4. Why Use `Finding.UNKNOWN` Instead of a Boolean?
 
-Với boolean `dataExposed=false`, một hệ thống có thể vô tình viết “không có dữ liệu nào lộ” chỉ vì chưa biết. Enum **UNKNOWN/NOT_CONFIRMED/CONFIRMED** cho phép nói rõ trạng thái chứng cứ. Tuy nhiên, `NOT_CONFIRMED` vẫn **không** đồng nghĩa khẳng định “không xảy ra”; nó chỉ nói chưa có chứng cứ xác nhận tại thời điểm đánh giá.
+With boolean `dataExposed=false`, a system can accidentally write "no data was exposed" simply because it does not know yet. Enum **UNKNOWN/NOT_CONFIRMED/CONFIRMED** clearly conveys evidence state. Still, `NOT_CONFIRMED` **does not** mean "it did not happen"; it means no confirming evidence existed at assessment time.
 
-## 21. Kiểm thử hệ thống notification: correctness và tenant isolation
+## 21. Testing the Notification System: Correctness and Tenant Isolation
 
-Kiểm thử không nên dừng ở “mẫu email hiển thị đẹp”. Pipeline cần bảo đảm **đúng người, đúng nội dung, đúng phiên bản, không rò secret và không phát notice chưa được duyệt**.
+Testing should go beyond "the email template looks nice." Pipelines must guarantee **right recipient, right content, right version, no secret leakage, and no unapproved external notices**.
 
-| Tình huống | Kết quả cần có |
+| Scenario | Required Outcome |
 |---|---|
-| Event mới, chưa xác nhận impact | Nội dung phân biệt UNKNOWN với CONFIRMED |
-| Lộ key material xác nhận nhưng data impact chưa rõ | Không tự khẳng định toàn bộ data leaked |
-| KMS Decrypt bất thường nhưng raw KEK non-exportable | Thông điệp về unauthorized usage, không bịa raw exposure |
-| Client tự khai affected tenant B | Audience lấy từ registry/policy đáng tin, không từ caller input |
-| Notice chứa raw private key/DEK/HMAC secret | **Block publication**, quarantine và incident escalation |
-| Không có external approval | **Block external publish**, vẫn cho internal response đúng quyền |
-| Notice version bị gửi nhầm thứ tự | Consumer/portal nhận biết supersession; không âm thầm ghi đè |
-| Incorrect recipient list có tenant khác | **Block** và báo lỗi isolation |
-| Kênh email/account gửi bị nghi compromise | Dùng independently authenticated fallback |
-| Đối tác cần rotate signing key | Nhận key ID/trust procedure, không nhận private key |
-| Key đã revoked nhưng recipient offline vẫn dùng v1 | Có escalation và verified cutover state |
-| Notice được tạo nhưng gửi thất bại | Trạng thái **GENERATED/SEND_FAILED**, không ghi DELIVERED |
-| Provider chỉ schedule deletion | Không thông báo “key destroyed” |
-| Impact count UNKNOWN | Không gắn 0 hoặc 100% |
-| Event time khác detection time | Hiển thị và audit hai mốc độc lập |
-| Legal hold áp dụng trong khi soạn notice | Workflow nhận thay đổi và review lại |
-| Cập nhật scope sau notice v1 | Notice v2 nói điều gì thay đổi, bản v1 vẫn trong archive |
-| Customer portal tenant A mở notice tenant B | 403/DENY và audit, không leak metadata |
-| Support trả lời không đúng approved FAQ | Escalate, không tự đưa giả thuyết mới |
-| Reopen incident sau closure | Notice mới có provenance; không sửa bản đã phát |
+| New event, impact unconfirmed | Text distinguishes UNKNOWN from CONFIRMED |
+| Raw key material leak confirmed, data impact unclear | Does not assert all data leaked |
+| Anomalous KMS Decrypt while raw KEK is non-exportable | States unauthorized usage; does not fabricate raw exposure |
+| Client self-asserts affected tenant B | Audience sourced from trusted registry/policy, never caller input |
+| Notice contains raw private key/DEK/HMAC secret | **Block publication**, quarantine, and escalate incident |
+| Missing external approval | **Block external publish**; still allow authorized internal response |
+| Notice versions arrive out of order | Consumer/portal detects supersession; never silently overwrites |
+| Erroneous recipient list includes another tenant | **Block** and raise isolation error |
+| Outbound email account/channel suspected compromised | Switch to independently authenticated fallback |
+| Partner needs to rotate signing key | Receives key ID/trust procedure, never private key |
+| Key revoked yet offline recipient still uses v1 | Escalation and verified cutover state tracking |
+| Notice generated but delivery fails | State **GENERATED/SEND_FAILED**, never DELIVERED |
+| Provider only scheduled deletion | Do not announce "key destroyed" |
+| Impact count UNKNOWN | Never set 0 or 100% |
+| Event time differs from detection time | Display and audit both timestamps independently |
+| Legal hold applies while drafting notice | Workflow receives update and triggers re-review |
+| Scope expands after notice v1 | Notice v2 states what changed; v1 preserved in archive |
+| Tenant A customer portal tries opening tenant B notice | 403/DENY plus audit, zero metadata leak |
+| Support replies outside approved FAQ | Escalate rather than inventing new hypotheses |
+| Incident reopened after closure | New notice carries provenance; published copies immutable |
 
-### 21.1. Kiểm thử đường gửi và đường nhận
+### 21.1. Testing Delivery and Recipient Paths
 
-Một thông báo được **generate** có thể chưa được **approve**, chưa được **sent**, chưa được **delivered**, chưa được **acknowledged** và chưa được **acted upon**. Theo dõi trạng thái độc lập:
+A **generated** notice may still be unapproved, unsent, undelivered, unacknowledged, and unacted upon. Track states independently:
 
 ```text
 DRAFT -> REVIEWED -> APPROVED -> QUEUED
-QUEUED -> SENT -> DELIVERED -> ACKNOWLEDGED (nếu cần)
+QUEUED -> SENT -> DELIVERED -> ACKNOWLEDGED (if required)
 QUEUED/SENT -> FAILED -> RETRY_OR_ESCALATE
 
 NO automatic meaning:
@@ -1155,167 +1155,167 @@ NO automatic meaning:
   SENT != TRUST_STORE_UPDATED
 ```
 
-Đối với partners cần đổi HMAC/JWKS, phải theo dõi **actual integration cutover/verification result** ngoài email delivery status.
+For partners needing HMAC/JWKS rotation, track **actual integration cutover/verification results** beyond email delivery status.
 
-### 21.2. Automation tests cho redaction
+### 21.2. Automated Redaction Tests
 
-Cần có fixtures cố tình chứa:
+Include fixtures deliberately containing:
 
-- `-----BEGIN PRIVATE KEY-----` và các PEM structures.
-- Secrets/token formats từ nhà cung cấp, session cookies và URLs có credentials.
-- Email/PII không thuộc audience, cross-tenant key references.
-- Stack traces chứa request bodies hoặc decrypted payload.
-- Unicode/bidirectional control characters có thể làm sai nội dung hiển thị.
+- `-----BEGIN PRIVATE KEY-----` and PEM structures.
+- Provider secret/token formats, session cookies, and URLs with credentials.
+- Non-audience emails/PII and cross-tenant key references.
+- Stack traces holding request bodies or decrypted payloads.
+- Unicode/bidirectional control characters that could spoof rendered text.
 
-Detection không hoàn hảo và có thể false positives; việc publish phải có **human review** theo risk policy, không coi regex scrub là bằng chứng không còn secret.
+Automated detection is imperfect and can yield false positives; publishing requires **human review** per risk policy, never treating regex scrubbing as proof zero secrets remain.
 
-### 21.3. Không chạy destructive commands trong test notification
+### 21.3. Never Run Destructive Commands in Notification Tests
 
-Test notification engine **không cần** disable/destroy KMS key thật. Dùng test environment, mock/synthetic incident data và giả lập trạng thái key; các thay đổi production về IAM/rotation/deletion cần quy trình authorization riêng.
+Testing the notification engine **does not require** disabling or destroying real KMS keys. Use test environments, synthetic/mock incident data, and simulated key states; real production IAM/rotation/deletion changes follow dedicated authorization workflows.
 
-## 22. Case study A: lạm dụng KMS Decrypt của hệ thống đơn hàng nhiều tenant
+## 22. Case Study A: KMS Decrypt Misuse in a Multi-Tenant Order Platform
 
-Một nền tảng SaaS bán hàng dùng một logical KEK của KMS để wrap DEKs cho các record của nhiều tenants. Ở một đợt giám sát, SOC thấy service account `orders-reconciliation` thực hiện các `Decrypt` operations lớn hơn baseline trong khoảng 08:10–08:30 UTC, từ một workload không thuộc deployment được phê duyệt.
+A sales SaaS platform uses one logical KMS KEK to wrap DEKs across records of multiple tenants. During monitoring, SOC observes service account `orders-reconciliation` issuing `Decrypt` volumes well above baseline between 08:10–08:30 UTC from a workload outside approved deployments.
 
-### 22.1. Điều biết được ngay
+### 22.1. Immediately Known Facts
 
-| Vấn đề | Trạng thái |
+| Item | Status |
 |---|---|
-| KMS key ID và service principal liên quan | Đã xác định bằng audit logs |
-| Có các phép Decrypt ngoài plan | Đang được xác minh theo request IDs / workload identity |
-| Raw KEK bị export | Chưa có bằng chứng; KEK provider-managed non-exportable |
-| DEKs nào được unwrap | Chưa hoàn tất mapping KMS request → record/wrapped DEK |
-| Plaintext đã bị sao chép hay chưa | Chưa xác định |
-| Tenants có thể bị ảnh hưởng | Chưa chốt; cần liên kết context/data inventory |
+| Involved KMS key ID and service principal | Identified via audit logs |
+| Unplanned Decrypt calls occurred | Being verified by request IDs / workload identity |
+| Raw KEK exported | No evidence; KEK is provider-managed non-exportable |
+| Which DEKs were unwrapped | KMS request → record/wrapped DEK mapping incomplete |
+| Plaintext copied or not | Unknown |
+| Potentially affected tenants | Unfinalized; requires context/data inventory correlation |
 
-Nếu chỉ dựa vào tính năng **non-exportable**, đội vận hành có thể thông báo sai “không có rủi ro dữ liệu”. Ngược lại, từ một spike Decrypt cũng không được tuyên bố “toàn bộ khách hàng đã bị lộ”.
+Relying solely on **non-exportable**, operators might falsely announce "no data risk." Conversely, from a Decrypt spike alone, they must not claim "all customers were exposed."
 
-### 22.2. Notification sequence đúng
+### 22.2. Proper Notification Sequence
 
-1. **SOC → IC + KMS/IAM owners:** thông báo nghi vấn, request IDs, keyRef, khung UTC và yêu cầu containment.
-2. **IAM/SRE:** xác minh principal, revoke session/grants, cô lập workload; ghi thời điểm hiệu lực.
-3. **Data owners:** mapping các Decrypt operations về DEK/ciphertext/tenant bằng encryption context, record IDs và các nguồn logs còn nguyên.
-4. **Legal/privacy:** đánh giá liệu access trái phép và data categories có tạo nghĩa vụ thông báo không; xác nhận thời hạn thực tế theo jurisdiction/contract.
-5. **Customer communications:** phát notice **đúng affected tenants** nếu có nghĩa vụ/decision được phê duyệt; không gửi list tenant B cho A.
-6. **Updates:** khi có evidence mới, làm rõ tenants/objects, khuyến nghị đổi integration keys nếu thật sự cần, và thông báo residual risk.
-7. **Closure:** xác minh IAM revoke, KMS access pattern bình thường, remediation/key use policy, audit và customer follow-up.
+1. **SOC → IC + KMS/IAM owners:** report suspicion, request IDs, keyRef, UTC window, and request containment.
+2. **IAM/SRE:** verify principal, revoke sessions/grants, isolate workload; record effective timestamp.
+3. **Data owners:** map Decrypt calls back to DEK/ciphertext/tenant using encryption context, record IDs, and intact logs.
+4. **Legal/privacy:** assess whether unauthorized access and data categories trigger notification duties; confirm real deadlines by jurisdiction/contract.
+5. **Customer communications:** issue notices **strictly to affected tenants** if obligations/approved decisions apply; never leak tenant B's list to A.
+6. **Updates:** as new evidence arrives, clarify tenants/objects, advise integration key rotation only if genuinely needed, and communicate residual risk.
+7. **Closure:** verify IAM revocation, normalized KMS patterns, key-use remediation, audits, and customer follow-up.
 
-### 22.3. Trường hợp người vận hành nhầm rotation với containment
+### 22.3. When Operators Confuse Rotation with Containment
 
-Team tạo KEK-v2 và đổi alias new-wrap, rồi gửi email “mọi dữ liệu đã được bảo vệ trở lại”. Sai vì wrapped DEKs và ciphertext lịch sử dưới KEK-v1 vẫn tồn tại; **nếu DEKs đã bị unwrap và sao chép**, việc đổi lớp bọc không lấy lại được raw DEKs.
+A team created KEK-v2, switched the new-wrap alias, and emailed "all data is protected again." That is wrong because historical wrapped DEKs and ciphertexts under KEK-v1 still exist; **if DEKs were unwrapped and copied**, changing the wrapping layer cannot retrieve exposed raw DEKs.
 
-Thông điệp đúng hơn: “Chúng tôi đã dừng đường sử dụng khóa trái phép đã xác định và bắt đầu migration/đánh giá dữ liệu liên quan; ảnh hưởng dữ liệu lịch sử tiếp tục được xem xét.” Chỉ nói “đã ngăn” khi đã có bằng chứng revoke có hiệu lực.
+Better phrasing: "We have stopped the identified unauthorized key-usage path and begun migration/review of related data; historical data impact continues under investigation." State "blocked" only once effective revocation is verified.
 
-### 22.4. Bài học
+### 22.4. Takeaway
 
-**Key usage compromise ≠ raw key material compromise ≠ confirmed data exposure**. Thông báo theo trục bằng chứng giúp vừa không xem nhẹ rủi ro, vừa không đưa kết luận thiếu căn cứ.
+**Key usage compromise ≠ raw key material compromise ≠ confirmed data exposure.** Evidence-aligned notices avoid both downplaying risk and making unsupported claims.
 
-## 23. Case study B: private signing key của đối tác thanh toán bị nghi lộ
+## 23. Case Study B: Suspected Compromise of a Payment Partner Private Signing Key
 
-Một hệ thống thanh toán gửi biên nhận giao dịch có chữ ký số. Private signing key v5 được quản lý trong HSM. SOC phát hiện một principal có quyền Sign đã bị chiếm; không thấy raw private key xuất ra, nhưng có các signing requests không nằm trong luồng sản phẩm.
+A payment platform issues digitally signed transaction receipts. Private signing key v5 resides in an HSM. SOC detects a principal with Sign permission was compromised; no raw private key export is seen, yet signing requests appear outside production flows.
 
-### 23.1. Tác động không giống sự cố DEK
+### 23.1. Impact Differs from a DEK Incident
 
-Với chữ ký số, mối lo chính là **authenticity/integrity**: một đối tượng trái phép có thể tạo chữ ký khiến verifiers nghĩ biên nhận hợp lệ. Thông báo đối tác không thể chỉ nói “dữ liệu mã hóa có thể bị mở”. Phải làm rõ:
+With digital signatures, the main concern is **authenticity/integrity**: an unauthorized party could mint signatures making verifiers accept fake receipts. Partner notices cannot just say "encrypted data might be opened." They must clarify:
 
-- Key/certificate versions phục vụ **Verify**.
-- Khoảng thời gian những chữ ký chưa được phê duyệt có thể đã được tạo.
-- Các signing request IDs và bản ghi giao dịch cần đối chiếu.
-- Cách nhận **trusted public key v6**, kiểm chứng fingerprint/certificate chain.
-- Khi nào và bằng cách nào **ngừng chấp nhận các chữ ký mới bằng v5** theo incident trust policy.
-- Cách xử lý hồ sơ ký cũ và **trusted timestamp/revocation evidence** theo chính sách thực tế.
+- Key/certificate versions used for **Verify**.
+- Window during which unapproved signatures may have been generated.
+- Signing request IDs and transaction records needing reconciliation.
+- How to retrieve **trusted public key v6** and verify its fingerprint/certificate chain.
+- When and how to **stop accepting new v5 signatures** per incident trust policy.
+- How to handle older signed records and **trusted timestamps/revocation evidence** under actual policy.
 
-### 23.2. Một thông điệp sai có thể phá hệ thống xác minh
+### 23.2. A Bad Message Can Break Verification Systems
 
-Gửi “xóa public key v5 khỏi mọi thiết bị ngay” mà không có hướng dẫn xử lý chữ ký cũ có thể khiến đối tác **không thể xác minh biên nhận hợp lệ**. Nhưng cho phép v5 mãi mãi cũng có thể để attacker tạo giao dịch giả. Cần một **trust transition plan** phân biệt **new signatures, previously issued artifacts và suspected malicious signatures**.
+Sending "delete public key v5 from all devices immediately" without handling older signatures can prevent partners from **verifying legitimate receipts**. Yet allowing v5 indefinitely lets the attacker forge transactions. A **trust transition plan** is required separating **new signatures, previously issued artifacts, and suspected malicious signatures**.
 
-### 23.3. Đường thông báo được xác thực độc lập
+### 23.3. Independently Authenticated Notification Path
 
-Vì quyền Sign v5 bị nghi compromise, không dùng chỉ **chữ ký v5** để xác thực một notice chuyển sang v6. Tổ chức nên:
+Because Sign permission for v5 is suspected compromised, never rely solely on a **v5 signature** to authenticate a notice switching to v6. The organization should:
 
-1. Thông báo qua **authenticated partner portal/verified security contacts**.
-2. Công bố v6 public key/certificate từ trust directory đã được cấu hình.
-3. Có **out-of-band fingerprint confirmation** nếu trust model yêu cầu.
-4. Xác nhận các partners đã cập nhật verifier và không còn chấp nhận v5 cho new-use trái chính sách.
-5. Ghi lại **notice delivery, acknowledgement và verified operational cutover**, không đồng nhất chúng.
+1. Notify via **authenticated partner portal/verified security contacts**.
+2. Publish the v6 public key/certificate from the configured trust directory.
+3. Provide **out-of-band fingerprint confirmation** if the trust model requires it.
+4. Confirm partners updated verifiers and stopped accepting v5 for policy-prohibited new use.
+5. Record **notice delivery, acknowledgment, and verified operational cutover** without equating them.
 
-### 23.4. Kết thúc incident vẫn còn nghĩa vụ lưu hồ sơ
+### 23.4. Record Retention Obligations Persist After Incident Closure
 
-Sau khi private signing key v5 được retire/destroy theo policy, public verification key, certificate chain, trust evidence và audit có thể vẫn cần giữ để đánh giá giao dịch lịch sử. Notice closure phải diễn đạt đúng chứ không yêu cầu xóa mọi metadata liên quan v5.
+Even after private signing key v5 is retired/destroyed per policy, the public verification key, certificate chain, trust evidence, and audits may remain needed to evaluate historical transactions. Closure notices must state this cleanly rather than instructing everyone to erase all v5 metadata.
 
-## 24. Runbook thông báo sự cố key từ phát hiện tới closure
+## 24. Key Incident Notification Runbook from Detection to Closure
 
-Quy trình này là mô hình tham khảo. Các bước có thể diễn ra **song song** khi cần containment nhanh hoặc nghĩa vụ thông báo sớm; không biến nó thành chuỗi tuần tự làm chậm xử lý.
+This workflow is a reference model. Steps may run **in parallel** when rapid containment or early notification duties require it; do not turn it into a rigid serial bottleneck.
 
-### Phase A — Phát hiện và mở incident
+### Phase A — Detection and Incident Opening
 
-1. Nhận signal từ KMS/HSM audit, secret scanning, SOC, app telemetry hoặc partner report.
-2. Gắn **incident ID, detectedAt, source, key purpose và môi trường**.
-3. Phân loại trạng thái bằng chứng: signal/suspected/confirmed unauthorized use/material exposure/data exposure/availability.
-4. Xác định on-call **IC, SOC, key custodian, service owner**.
-5. Thông báo nội bộ qua kênh được xác thực; không gửi raw secrets vào room.
-6. Bắt đầu **UTC timeline và evidence catalog**, ghi unknowns rõ ràng.
+1. Receive signal from KMS/HSM audit, secret scanning, SOC, app telemetry, or partner report.
+2. Assign **incident ID, detectedAt, source, key purpose, and environment**.
+3. Classify evidence state: signal/suspected/confirmed unauthorized use/material exposure/data exposure/availability.
+4. Identify on-call **IC, SOC, key custodian, service owner**.
+5. Send internal notice via authenticated channel; never post raw secrets in chat rooms.
+6. Start a **UTC timeline and evidence catalog**, recording unknowns explicitly.
 
-**Gate A:** Nếu key/event identity chưa rõ, **không tự khẳng định compromise đã xảy ra**. Vẫn có thể kích hoạt containment thận trọng theo risk.
+**Gate A:** While key/event identity remains unclear, **do not claim compromise occurred**. Cautious risk-based containment can still begin.
 
-### Phase B — Containment và bảo toàn chứng cứ
+### Phase B — Containment and Evidence Preservation
 
-7. Cô lập compromised workload, revoke suspect principals/sessions/grants theo incident plan.
-8. Chặn new-use key/secret bị nghi lộ nếu an toàn và cần thiết; đánh giá availability trước khi disable một shared KEK.
-9. Bảo toàn KMS request IDs, IAM changes, storage/object access logs và artifacts có provenance.
-10. Kiểm tra operator actions đã có **effective state**, không chỉ HTTP response.
-11. Lập **key dependency graph**: KEK/DEK/ciphertexts/tenants; hoặc signing key/verifiers/artifacts.
-12. Phân biệt containment completed với residual copies/data risk.
+7. Isolate compromised workloads; revoke suspect principals/sessions/grants per incident plan.
+8. Block new-use of suspected keys/secrets when safe and necessary; assess availability before disabling a shared KEK.
+9. Preserve KMS request IDs, IAM changes, storage/object access logs, and artifacts with provenance.
+10. Verify operator actions reached **effective state**, not merely HTTP 200 responses.
+11. Build the **key dependency graph**: KEK/DEK/ciphertexts/tenants; or signing key/verifiers/artifacts.
+12. Distinguish containment completion from residual copied-key/data risks.
 
-**Gate B:** Nếu đường lạm dụng còn hoạt động, tiếp tục emergency response; không gửi message “đã khắc phục hoàn toàn”.
+**Gate B:** While the abuse path remains active, keep emergency response active; never message "fully resolved."
 
-### Phase C — Impact và notification assessment
+### Phase C — Impact and Notification Assessment
 
-13. Xác định data owners, tenants, partners, verifiers và services liên quan.
-14. Phân loại impact: confidentiality/integrity/authenticity/availability, mức chắc chắn và khoảng thời gian.
-15. Xác định raw material exposure, unauthorized key usage, DEK/plaintext exposure **riêng biệt**.
-16. Legal/privacy/compliance đối chiếu **jurisdiction, role, data category, contract, deadline**.
-17. Lập **recipient matrix** theo identity/contact registry đáng tin; ngăn tenant mix-up.
-18. Chọn notice type: internal, partner action, customer update, regulator filing hoặc status page.
-19. Định nghĩa phiên bản notice, required actions, contact và update cadence.
+13. Identify data owners, tenants, partners, verifiers, and services involved.
+14. Classify impact: confidentiality/integrity/authenticity/availability, confidence level, and timeframe.
+15. Determine raw material exposure, unauthorized key usage, and DEK/plaintext exposure **separately**.
+16. Legal/privacy/compliance evaluate **jurisdiction, role, data category, contracts, deadlines**.
+17. Build the **recipient matrix** from trusted identity/contact registries; prevent tenant mix-ups.
+18. Choose notice types: internal, partner action, customer update, regulator filing, or status page.
+19. Define notice version, required actions, contacts, and update cadence.
 
-**Gate C:** Không công bố số records/tenants hoặc “không có ảnh hưởng” khi chưa có căn cứ.
+**Gate C:** Never publish record/tenant counts or "no impact" without evidence.
 
-### Phase D — Draft, review, approve
+### Phase D — Draft, Review, Approve
 
-20. Dùng **approved facts** và phân biệt known/unknown, actions taken/ongoing.
-21. Loại bỏ raw keys, tokens, PII không cần thiết, KMS exploitation details và tenant names sai audience.
-22. Kiểm tra notice không yêu cầu khách gửi secret qua email hoặc dùng trust key nghi lộ để tự chứng thực.
-23. Xác minh nội dung hành động khả thi: rotate secret, update verifier, monitor transactions, re-login, hoặc không action.
-24. Legal/privacy review khi applicable; Security và key/data owners đối chiếu kỹ thuật.
-25. Authorized publisher xác nhận notice ID/version/audience và kênh.
+20. Use **approved facts** distinguishing knowns/unknowns and completed/ongoing actions.
+21. Strip raw keys, tokens, unnecessary PII, KMS exploit details, and off-audience tenant names.
+22. Verify the notice neither asks recipients to email secrets nor uses the suspected key as sole self-authentication.
+23. Verify actionable instructions: rotate secret, update verifier, monitor transactions, re-login, or no action.
+24. Legal/privacy review where applicable; Security and key/data owners check technical accuracy.
+25. Authorized publisher confirms notice ID/version/audience and channel.
 
-**Gate D:** Thiếu approval hoặc không chứng minh recipient list đúng → **BLOCK external publication**, nhưng vẫn tiếp tục internal response và assessment theo nghĩa vụ thực tế.
+**Gate D:** Missing approval or unverified recipient list → **BLOCK external publication**, while continuing internal response and assessment per real obligations.
 
-### Phase E — Phát hành và theo dõi hành động
+### Phase E — Publication and Action Tracking
 
-26. Phát hành qua portal/email/provider/regulator channel **được xác thực**.
-27. Ghi **sentAt, delivery status, audience, content digest, approver và operation ID**.
-28. Khi gửi thất bại, retry/escalate theo policy; không đánh dấu delivered.
-29. Phối hợp partner cutover: JWKS/trust updates, HMAC secret rotation, KMS grants/permissions.
-30. Support team dùng approved FAQ; câu hỏi vượt facts được escalated thay vì tự đoán.
-31. Theo dõi acknowledgement và **operational action completed** riêng.
+26. Publish via **authenticated** portal/email/provider/regulator channels.
+27. Log **sentAt, delivery status, audience, content digest, approver, and operation ID**.
+28. On delivery failure, retry/escalate per policy; never mark delivered.
+29. Coordinate partner cutover: JWKS/trust updates, HMAC secret rotation, KMS grants/permissions.
+30. Support uses approved FAQ; questions beyond verified facts escalate rather than improvising guesses.
+31. Track acknowledgment and **operational action completed** separately.
 
-**Gate E:** Email đã gửi không đồng nghĩa khách/đối tác đã thực hiện key rotation hoặc verifier update.
+**Gate E:** Email sent does not mean customers/partners actually rotated keys or updated verifiers.
 
-### Phase F — Cập nhật, closure và bài học
+### Phase F — Updates, Closure, and Lessons Learned
 
-32. Phát hành follow-up khi phạm vi, trạng thái containment hoặc required action thay đổi.
-33. Nếu notice cũ sai, phát hành **correction/supersede** có version và lý do.
-34. Xác nhận migration/rotation/rewrap/reencrypt/restore đã hoàn thành theo **evidence**, không chỉ ticket status.
-35. Đối chiếu compliance deadlines và các acknowledgement theo hợp đồng.
-36. Đóng incident với residual risks, unknowns, lessons learned và owner của remediation.
-37. Lưu **notice archive, delivery logs và evidence bundle** theo retention có phân quyền.
-38. Diễn tập lại playbook và cập nhật tiêu chí escalation/communication.
+32. Issue follow-ups whenever scope, containment state, or required actions change.
+33. If a prior notice was wrong, issue a versioned **correction/supersession** explaining why.
+34. Confirm migration/rotation/rewrap/re-encrypt/restore finished via **evidence**, not ticket status alone.
+35. Reconcile compliance deadlines and contractual acknowledgments.
+36. Close the incident documenting residual risks, unknowns, lessons learned, and remediation owners.
+37. Store **notice archive, delivery logs, and evidence bundle** under permissioned retention.
+38. Drill the playbook and refine escalation/communication criteria.
 
-**Gate F:** Closure được phép khi các nghĩa vụ và actions trong phạm vi incident đã được xử lý/handoff theo policy; **không đồng nghĩa mọi bản plaintext/DEK đã bị thu hồi khỏi bên ngoài**.
+**Gate F:** Closure is permitted once incident-scoped duties and actions are completed/handed off per policy; **it does not mean all external plaintext/DEK copies were recalled**.
 
-### 24.1. Sơ đồ trình tự phát hành thông báo
+### 24.1. Notice Publication Sequence Diagram
 
 ```mermaid
 sequenceDiagram
@@ -1340,241 +1340,241 @@ sequenceDiagram
     C->>R: Versioned update
 ```
 
-### 24.2. Điều kiện dừng khi thiếu dữ kiện
+### 24.2. Stop Conditions When Facts Are Missing
 
-Không tự công bố nội dung chưa có bằng chứng nếu:
+Do not publish unsubstantiated claims when:
 
-- Không biết **incident identity, affected key/resource purpose**.
-- Một số tenants chỉ được đoán từ tên KMS key.
-- Không thể xác minh **security contact/recipient**.
-- Notice có raw key, tokens hoặc plaintext không cần thiết.
-- Nội dung khẳng định “đã rotate” nhưng provider state chưa xác minh.
-- Quyết định pháp lý vượt thẩm quyền của người soạn.
-- Signing key bị nghi lộ lại là trust anchor duy nhất của kênh thông báo.
+- **Incident identity, affected key/resource purpose** is unknown.
+- Affected tenants are only guessed from a KMS key name.
+- **Security contacts/recipients** cannot be verified.
+- The draft contains raw keys, tokens, or unnecessary plaintext.
+- Text asserts "rotated" without verifying provider state.
+- Legal determinations exceed the drafter's authority.
+- The suspected signing key is the sole trust anchor of the notice channel.
 
-**Đối với nghĩa vụ thông báo có thời hạn**, việc chưa hoàn tất phân tích có thể cần **preliminary notice** với uncertainty và approval phù hợp, không phải tự ý im lặng quá hạn.
+**For time-bound notification duties**, incomplete analysis may warrant a **preliminary notice** stating uncertainties under proper approval rather than silently missing deadlines.
 
-## 25. Anti-pattern trong truyền thông sự cố key
+## 25. Anti-Patterns in Key Incident Communication
 
-| Anti-pattern | Nguy cơ | Cách cải thiện |
+| Anti-Pattern | Risk | Improvement |
 |---|---|---|
-| Gọi mọi KMS error là “key compromise” | Báo sai, mất uy tín và gây nhiễu | Triage theo event type/evidence |
-| Nói “không có data impact” khi chưa quét logs | Kết luận vô căn cứ | Nêu unknowns và audit coverage |
-| Thấy KMS principal bị chiếm nhưng bảo “KEK non-exportable nên an toàn” | Bỏ qua DEK/plaintext oracle | Đánh giá unauthorized key operations |
-| Rotation KEK rồi thông báo data cũ “an toàn lại” | Raw DEK/plaintext đã copy vẫn nguy hiểm | Phân biệt rewrap, reencrypt, exposure |
-| Dùng cùng signing key nghi lộ để ký notice trust update | Attacker có thể giả mạo notice | Trust channel/key độc lập |
-| Gửi HMAC secret mới qua email hỗ trợ | Rò secret lần nữa | Authenticated secret provisioning |
-| Đính kèm private key PEM để chứng minh leak | Tái phát tán key | Secure forensic artifact refs |
-| Broadcast danh sách tenants bị ảnh hưởng cho tất cả | Cross-tenant disclosure | Recipient-scoped notices |
-| Lấy địa chỉ nhận từ request không xác thực | Gửi nhầm hoặc phish | Verified contact registry |
-| Dùng một mẫu không thay đổi cho mọi key purpose | Partner không biết cách thay trust/decrypt | Purpose-specific actions |
-| Thông báo chỉ dùng từ “đã khắc phục” | Không biết chính xác containment/remaining risks | Ghi actions verified và residual risk |
-| Không phân biệt unauthorized use với raw key exposure | Sai mức độ chắc chắn | Tách findings và confidence |
-| Ghi số records = 0 khi chưa hoàn tất inventory | False reassurance | UNKNOWN riêng, gắn evidence |
-| Coi notice generated là delivered | Bỏ sót người nhận | Track approve/sent/delivered/ack |
-| Coi delivered là partner đã rotate | Verifier vẫn trust compromised key | Kiểm tra actual cutover metrics |
-| Bỏ external review vì incident “chỉ là kỹ thuật” | Có thể bỏ nghĩa vụ thông báo | Legal/privacy/contract assessment |
-| Áp thời hạn 72h phổ quát cho mọi incident | Sai nghĩa vụ thực tế | Xác minh jurisdiction/contract |
-| Chờ postmortem xong mới báo nội bộ | Chậm containment | Internal escalation ngay theo trigger |
-| Công bố exploit path khi chưa containment | Giúp attacker mở rộng tấn công | Threat-aware redaction và phân tầng |
-| Sửa lặng lẽ notice v1 khi có facts mới | Mất audit và khách không biết thay đổi | Versioned correction/follow-up |
-| Đóng incident mà không nói residual risk | Trấn an quá mức | Closure gồm limits, remediation owners |
-| Cho operator bị nghi compromise tự duyệt notice | Conflict of interest | SoD, independent approval |
-| Đăng raw KMS logs lên status page | Lộ principal, PII, token hoặc key refs | Sanitized external narrative |
-| Không có kênh ngoài SSO đã bị chiếm | Không liên lạc được khi khẩn cấp | Out-of-band verified contacts |
-| Nói đã destroy vì API trả 200 | Có thể mới schedule deletion | Verify effective provider state |
-| Xóa public verifier key cùng private signing key | Không Verify được artifacts cũ | Retain trust evidence theo policy |
-| Bỏ qua offline recipients | Người nhận vẫn dùng key cũ | Escalation/ack và compatibility plan |
-| Chỉ mô tả confidentiality, bỏ authenticity/availability | Sai tác động key purpose | Triad + authenticity impact |
-| Dùng một danh sách email cố định cho mọi case | Gửi sai người hoặc thiếu contacts | Dynamic audience từ trusted dependency map |
-| Notice không có incident ID/version/update channel | Khó đối chiếu, dễ bị giả mạo | Stable reference và authenticated channel |
+| Calling every KMS error a "key compromise" | False alarms, lost credibility, noise | Triage by event type/evidence |
+| Saying "no data impact" before scanning logs | Unsubstantiated conclusion | State unknowns and audit coverage |
+| Seeing compromised KMS principal yet claiming "non-exportable KEK makes us safe" | Misses DEK/plaintext oracle | Assess unauthorized key operations |
+| Rotating KEK and announcing old data is "safe again" | Copied raw DEKs/plaintext stay dangerous | Distinguish rewrap, re-encrypt, exposure |
+| Signing trust-update notice with the suspected signing key | Attacker can spoof the notice | Independent trust channel/key |
+| Sending new HMAC secret via support email | Re-exposes the secret | Authenticated secret provisioning |
+| Attaching private key PEM to prove a leak | Re-distributes the key | Secure forensic artifact refs |
+| Broadcasting affected tenant list to all tenants | Cross-tenant disclosure | Recipient-scoped notices |
+| Taking recipient email from unauthenticated requests | Misdelivery or phishing | Verified contact registry |
+| Using one static template for every key purpose | Partners do not know how to update trust/decrypt | Purpose-specific actions |
+| Saying only "issue resolved" | Unclear containment vs remaining risks | State verified actions and residual risk |
+| Conflating unauthorized use with raw key exposure | Wrong certainty level | Separate findings and confidence |
+| Reporting records = 0 before inventory finishes | False reassurance | Keep UNKNOWN separate with evidence |
+| Treating generated notice as delivered | Misses failed recipients | Track approve/sent/delivered/ack |
+| Treating delivered as partner completed rotation | Verifier still trusts compromised key | Measure actual cutover metrics |
+| Skipping external review because incident is "just technical" | Missed notification obligations | Legal/privacy/contract assessment |
+| Applying universal 72h rule to every incident | Incorrect compliance timing | Verify jurisdiction/contract |
+| Waiting for postmortem before notifying internally | Delays containment | Immediate internal escalation per triggers |
+| Publishing exploit paths before containment | Helps attacker expand access | Threat-aware redaction and tiering |
+| Quietly editing notice v1 when new facts arrive | Breaks audit and misleads customers | Versioned correction/follow-up |
+| Closing incident without stating residual risk | Over-reassurance | Closure covers limits and remediation owners |
+| Letting a suspected operator self-approve notices | Conflict of interest | SoD and independent approval |
+| Posting raw KMS logs on status page | Leaks principals, PII, tokens, or key refs | Sanitized external narrative |
+| Having no fallback outside compromised SSO | Cannot communicate during emergency | Out-of-band verified contacts |
+| Claiming key destroyed because API returned 200 | May only be pending deletion | Verify effective provider state |
+| Deleting public verifier keys with private signing key | Breaks old artifact verification | Retain trust evidence per policy |
+| Ignoring offline recipients | Clients keep accepting old keys | Escalation/ack and compatibility plan |
+| Describing confidentiality only, skipping authenticity/availability | Misstates key-purpose impact | Triad + authenticity impact |
+| Using one fixed email list for all cases | Wrong or missing recipients | Dynamic audience from trusted dependency map |
+| Notice lacking incident ID/version/update channel | Hard to reconcile, easily spoofed | Stable reference and authenticated channel |
 
-## 26. Checklist thông báo sự cố key
+## 26. Key Incident Notification Checklist
 
-**A. Xác định sự kiện và mức chắc chắn**
+**A. Event Identification and Certainty**
 
-- [ ] Có incident ID, event/detection timestamps với timezone/UTC rõ.
-- [ ] Key ID/material version, provider/KMS/HSM, key purpose và security domain được xác minh.
-- [ ] Tách **suspected/confirmed unauthorized use, raw material exposure và data exposure**.
-- [ ] Không suy `UNKNOWN` thành `NONE` hoặc `0 affected records`.
-- [ ] Blast radius được phân tích theo DEK/KEK, ciphertext, signed artifacts, verifiers, tenants và regions.
-- [ ] Đã kiểm tra audit coverage, blind spots và khoảng thời gian không chắc chắn.
-- [ ] Severity/urgency có lý do, không chỉ lấy từ tên thuật toán.
+- [ ] Incident ID, event/detection timestamps with explicit timezone/UTC exist.
+- [ ] Key ID/material version, provider/KMS/HSM, key purpose, and security domain verified.
+- [ ] Separated **suspected/confirmed unauthorized use, raw material exposure, and data exposure**.
+- [ ] Never inferred `UNKNOWN` as `NONE` or `0 affected records`.
+- [ ] Blast radius analyzed across DEK/KEK, ciphertexts, signed artifacts, verifiers, tenants, and regions.
+- [ ] Audit coverage, blind spots, and uncertainty intervals reviewed.
+- [ ] Severity/urgency justified beyond algorithm names alone.
 
-**B. Containment, key lifecycle và kỹ thuật**
+**B. Containment, Key Lifecycle, and Technical Controls**
 
-- [ ] SOC/IC/key custodian/service owner được thông báo theo trigger nội bộ.
-- [ ] Các grants/sessions bị nghi compromise đã được xử lý; có bằng chứng effective state.
-- [ ] Không vô hiệu hóa một shared KEK gây mất Decrypt/DR mà không đánh giá availability.
-- [ ] Có phương án phù hợp: rotate, rewrap DEK, replace DEK/reencrypt, revoke trust, restore.
-- [ ] Với signing key, xác minh public verification material/certificate/PKI implications.
-- [ ] Với HMAC/JWT, tính verifier grace period, cache, `kid`, token lifetime và replay.
-- [ ] Kế hoạch containment không tuyên bố xóa được raw key/plaintext attacker đã sao chép.
+- [ ] SOC/IC/key custodian/service owner notified per internal triggers.
+- [ ] Suspect grants/sessions handled; effective state verified.
+- [ ] Did not disable a shared KEK breaking Decrypt/DR without assessing availability.
+- [ ] Appropriate plan chosen: rotate, rewrap DEK, replace DEK/re-encrypt, revoke trust, restore.
+- [ ] For signing keys, public verification material/certificate/PKI implications verified.
+- [ ] For HMAC/JWT, verifier grace periods, caches, `kid`, token lifetimes, and replay accounted for.
+- [ ] Containment plan never claims to erase attacker-copied raw keys/plaintext.
 
-**C. Đúng người và đúng kênh**
+**C. Right Audience and Right Channels**
 
-- [ ] Recipient groups lấy từ trusted tenant/partner/contact registry.
-- [ ] Security/Legal/Privacy/Data owners xác nhận nội dung/đối tượng theo thẩm quyền.
-- [ ] Có out-of-band channel nếu SSO/email/portal có thể đã bị chiếm.
-- [ ] Partner cần rotate secret/trust nhận đúng integration ID và cách thực hiện.
-- [ ] Thông báo tenant A không chứa tenants, object IDs hoặc contacts của B.
-- [ ] Đã đánh giá nghĩa vụ thông báo theo **jurisdiction, contract, role, data type, timing thực tế**.
-- [ ] Notice không dùng cùng một compromised key làm chứng cứ xác thực duy nhất.
+- [ ] Recipient groups pulled from trusted tenant/partner/contact registry.
+- [ ] Security/Legal/Privacy/Data owners confirmed content/audience within authority.
+- [ ] Out-of-band channel ready if SSO/email/portal may be compromised.
+- [ ] Partners needing secret/trust rotation receive exact integration ID and instructions.
+- [ ] Tenant A notice excludes tenant B names, object IDs, or contacts.
+- [ ] Notification duties evaluated by **jurisdiction, contract, role, data type, and actual timing**.
+- [ ] Notice does not rely on the compromised key itself as sole authentication.
 
-**D. Nội dung thông điệp**
+**D. Message Content**
 
-- [ ] Có notice ID, version, issuedAt, trạng thái và contact xác thực.
-- [ ] Nêu rõ **known facts, unknowns, confirmed vs suspected**.
-- [ ] Mô tả tác động theo confidentiality/integrity/authenticity/availability phù hợp.
-- [ ] Các hành động đã thực hiện là **đã xác minh**, không chỉ đã request.
-- [ ] Có required recipient actions hoặc nói rõ chưa cần hành động khi có căn cứ.
-- [ ] Có next update/checkpoint và quy tắc correction/supersession.
-- [ ] Không cam kết phục hồi/an toàn vượt quá evidence.
-- [ ] Không chứa raw DEK/KEK/HMAC secret/private key, passwords, access tokens hoặc raw PII không cần thiết.
-- [ ] Chi tiết exploit/KMS IAM/forensic logs nhạy cảm chỉ nằm trong restricted evidence.
+- [ ] Includes notice ID, version, issuedAt, status, and verified contact.
+- [ ] Explicitly states **known facts, unknowns, confirmed vs suspected**.
+- [ ] Describes impact across confidentiality/integrity/authenticity/availability as relevant.
+- [ ] Completed actions listed are **verified**, not merely requested.
+- [ ] Lists required recipient actions or explicitly states none needed where substantiated.
+- [ ] Includes next update/checkpoint and correction/supersession policy.
+- [ ] Never promises recovery or safety beyond evidence.
+- [ ] Contains zero raw DEKs/KEKs/HMAC secrets/private keys, passwords, access tokens, or unnecessary PII.
+- [ ] Sensitive exploit/KMS IAM/forensic logs reside strictly in restricted evidence stores.
 
-**E. Phát hành và hậu kiểm**
+**E. Publication and Follow-Up**
 
-- [ ] External notice có approval thật, không chỉ flag boolean do caller tự gán.
-- [ ] Publisher được xác thực, recipient matrix được kiểm tra lần cuối.
-- [ ] Generated/Approved/Sent/Delivered/Acknowledged/ActionCompleted được ghi riêng.
-- [ ] Gửi thất bại có retry/escalation được phê duyệt, không tự đánh dấu success.
-- [ ] Partner cutover được xác minh bằng **thực tế trust/secret acceptance**, không chỉ email.
-- [ ] Có audit content/version/approver/delivery evidence, bảo vệ integrity và retention.
-- [ ] Khi phát hiện facts mới, notice mới giải thích thay đổi; bản trước không bị sửa lặng lẽ.
-- [ ] Closure xác nhận ownership của residual risks và remediation, không che unknowns.
+- [ ] External notice backed by real approval, not a caller-set boolean flag.
+- [ ] Publisher authenticated; recipient matrix checked before send.
+- [ ] Generated/Approved/Sent/Delivered/Acknowledged/ActionCompleted tracked separately.
+- [ ] Delivery failures trigger approved retry/escalation, never marked success.
+- [ ] Partner cutover verified via **actual trust/secret acceptance**, not email delivery alone.
+- [ ] Content/version/approver/delivery evidence archived with integrity and retention.
+- [ ] When new facts emerge, new notice explains changes without silently editing prior ones.
+- [ ] Closure confirms ownership of residual risks and remediation without hiding unknowns.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-**1. Thông báo sự cố key có phải lúc nào cũng là email gửi khách hàng không?**  
-Không. Nó bao gồm **escalation nội bộ, điều phối KMS/HSM/IAM/PKI, thông báo đối tác, khách hàng và cơ quan có thẩm quyền khi có nghĩa vụ**, cùng cập nhật và hậu kiểm.
+**1. Is a key incident notification always an email to customers?**  
+No. It spans **internal escalation, KMS/HSM/IAM/PKI coordination, partner notices, customer notices, and regulatory notifications where required**, plus updates and follow-up.
 
-**2. KMS Decrypt spike có chứng minh raw KEK bị lộ không?**  
-Không. Nó là signal cần kiểm tra. Có thể là job hợp lệ, principal bị chiếm hoặc misuse; raw key exposure là một finding riêng.
+**2. Does a KMS Decrypt spike prove a raw KEK was leaked?**  
+No. It is a signal to inspect. It could be a legitimate job, a compromised principal, or misuse; raw key exposure is a separate finding.
 
-**3. Key non-exportable có loại bỏ rủi ro data exposure không?**  
-Không. Principal bị lạm dụng có thể gọi Unwrap/Decrypt và nhận raw DEK hoặc kết quả phép toán.
+**3. Does a non-exportable key eliminate data exposure risk?**  
+No. An abused principal can call Unwrap/Decrypt and obtain raw DEKs or operation results.
 
-**4. Vì sao phải phân biệt suspected với confirmed compromise?**  
-Để vừa kích hoạt phản ứng kịp thời, vừa không đưa ra tuyên bố ngoài bằng chứng, đặc biệt khi liên quan data breach và nghĩa vụ thông báo.
+**4. Why distinguish suspected from confirmed compromise?**  
+To trigger timely response without making claims beyond evidence, especially regarding data breaches and notification duties.
 
-**5. Raw DEK lộ và KEK rotation có làm dữ liệu cũ an toàn lại không?**  
-Không. Rewrap cùng DEK không thu hồi bản raw DEK đã lộ; phải đánh giá reencrypt bằng DEK mới và các bản copy dữ liệu.
+**5. With a raw DEK leak, does KEK rotation make old data safe again?**  
+No. Rewrapping the same DEK does not recall copied raw DEKs; evaluate re-encryption with a new DEK and handling of data copies.
 
-**6. Một KMS key bị Deleted có nhất thiết là sự cố rò rỉ dữ liệu không?**  
-Không. Nó có thể là **availability/data loss** nếu dữ liệu cũ không còn mở được. Đánh giá evidence trước khi gọi là exposure.
+**6. Is a Deleted KMS key necessarily a data-leak incident?**  
+No. It may be an **availability/data-loss** incident if historical data becomes undecryptable. Assess evidence before calling it exposure.
 
-**7. Ai cần biết trước tiên khi một private signing key bị nghi compromise?**  
-SOC/IC, key custodian, dịch vụ ký và trust/PKI teams cần được kích hoạt; legal/comms/partners phụ thuộc tác động và hành động cần thiết.
+**7. Who needs to know first when a private signing key is suspected compromised?**  
+SOC/IC, key custodians, signing service operators, and trust/PKI teams must mobilize first; legal/comms/partners follow per impact and required actions.
 
-**8. Tại sao phải dùng trust channel độc lập khi thông báo đổi signing key?**  
-Nếu key cũ bị nghi lộ, attacker cũng có thể ký thông báo giả bằng key đó. Recipient cần identity/channel còn đáng tin để kiểm tra key mới.
+**8. Why use an independent trust channel when announcing a signing-key replacement?**  
+If the old key is suspected leaked, the attacker could sign fake notices with it. Recipients need an intact identity/channel to verify the new key.
 
-**9. Public verification key cũ có nên bị xóa cùng private signing key không?**  
-Không tự động. Có thể còn cần Verify chữ ký/token/hồ sơ lịch sử và giữ certificates/timestamp/revocation evidence.
+**9. Should an old public verification key be deleted alongside the private signing key?**  
+Not automatically. Historical signatures/tokens/records may still require verification along with preserved certificates/timestamps/revocation evidence.
 
-**10. Một HMAC secret mới nên gửi cho đối tác bằng email không?**  
-Không. Nên provision qua **authenticated secret-delivery channel/portal** theo policy; notice email chỉ dẫn cách thực hiện, không chứa raw secret.
+**10. Should a new HMAC secret be emailed to a partner?**  
+No. Provision it via an **authenticated secret-delivery channel/portal** per policy; notification emails explain procedures without raw secrets.
 
-**11. JWT `kid` có thể dùng để tin bất kỳ public key nào do token tự dẫn tới không?**  
-Không. Verifier cần issuer/trust source đã cấu hình, algorithm allowlist và kiểm tra claims, không tin key URL tùy ý từ dữ liệu chưa xác thực.
+**11. Can JWT `kid` be used to trust any public key URL supplied by the token itself?**  
+No. Verifiers must use configured issuer/trust sources, algorithm allowlists, and claim checks rather than arbitrary URLs from untrusted data.
 
-**12. Khi nào cần thông báo khách hàng?**  
-Khi tổ chức xác định có yêu cầu theo **luật/hợp đồng/chính sách/impact**, với quyết định và thẩm quyền phù hợp. Không có deadline chung áp cho mọi key incident.
+**12. When must customers be notified?**  
+When the organization determines requirements under **law/contract/policy/impact**, backed by appropriate decisions and authority. No universal timeline fits every key incident.
 
-**13. Có phải mọi key compromise luôn có hạn thông báo 72 giờ không?**  
-Không. Thời hạn pháp lý phụ thuộc jurisdiction, vai trò, loại dữ liệu và điều kiện phát sinh nghĩa vụ; phải kiểm tra yêu cầu cụ thể.
+**13. Does every key compromise always carry a 72-hour notification deadline?**  
+No. Legal deadlines depend on jurisdiction, role, data category, and trigger conditions; verify exact requirements.
 
-**14. Vì sao phải lưu cả `detectedAt` và `eventOccurredAt`?**  
-Vì sự kiện có thể diễn ra trước khi được phát hiện; việc dùng một timestamp gây sai chronology và đánh giá nghĩa vụ/thời hạn.
+**14. Why store both `detectedAt` and `eventOccurredAt`?**  
+Because events often begin before detection; collapsing into one timestamp distorts chronology and obligation/deadline evaluation.
 
-**15. `Finding.UNKNOWN` khác `Finding.NOT_CONFIRMED` thế nào?**  
-UNKNOWN nghĩa chưa có kết luận; NOT_CONFIRMED nghĩa điều tra chưa có bằng chứng xác nhận tính đến thời điểm đánh giá. Cả hai không chứng minh sự kiện không xảy ra.
+**15. How does `Finding.UNKNOWN` differ from `Finding.NOT_CONFIRMED`?**  
+UNKNOWN means undetermined; NOT_CONFIRMED means investigation has not found confirming evidence as of assessment time. Neither proves the event did not occur.
 
-**16. Khi nào gửi notice sơ bộ?**  
-Khi cần giúp recipients hành động sớm hoặc đáp ứng nghĩa vụ, trong khi điều tra chưa hoàn tất; phải nêu known/unknowns và dùng approval/kênh phù hợp.
+**16. When should a preliminary notice go out?**  
+When recipients must act early or obligations apply while investigation continues; state knowns/unknowns with proper approval and channels.
 
-**17. “Đã revoke IAM grant” có chứng minh mọi raw DEK đã bị xóa không?**  
-Không. Nó có thể ngăn API calls mới qua grant ấy, không thu hồi DEKs/plaintext đã được sao chép.
+**17. Does "IAM grant revoked" prove all raw DEKs were erased?**  
+No. It blocks new API calls through that grant, without recalling copied DEKs/plaintexts.
 
-**18. Tại sao không đính kèm raw KMS logs vào email khách hàng?**  
-Logs có thể chứa PII, principal IDs, key references và thông tin khai thác nhạy cảm; dùng sanitized impact summary và secure evidence channel cho responders.
+**18. Why avoid attaching raw KMS logs to customer emails?**  
+Logs can expose PII, principal IDs, key references, and sensitive exploitation context; use sanitized impact summaries and keep raw evidence restricted to responders.
 
-**19. Có nên gửi danh sách toàn bộ affected tenants cho mỗi tenant không?**  
-Không. Điều đó có thể tạo **cross-tenant information leakage**. Recipient list phải dựa trên identity/scope riêng.
+**19. Should every tenant receive the full list of affected tenants?**  
+No. That can cause **cross-tenant information leakage**. Recipient lists must map strictly to verified tenant identity/scope.
 
-**20. Notification versioning có tác dụng gì?**  
-Giúp kiểm tra nội dung đã phát, corrections, approvals, update history và ngăn sửa lặng lẽ bản notice mà khách đã nhận.
+**20. What does notification versioning achieve?**  
+Supports auditing published text, corrections, approvals, and update history, preventing silent edits to already-delivered notices.
 
-**21. Thông báo đã gửi thành công có nghĩa partner đã cập nhật JWKS/trust không?**  
-Không. **SENT/DELIVERED/ACKNOWLEDGED/ACTION_COMPLETED** là các trạng thái khác nhau và cần đo riêng.
+**21. Does a successfully sent notice mean partners updated JWKS/trust?**  
+No. **SENT/DELIVERED/ACKNOWLEDGED/ACTION_COMPLETED** are distinct states requiring separate tracking.
 
-**22. Vì sao không dùng một kênh email đã bị nghi chiếm để phát notice quan trọng?**  
-Vì attacker có thể mạo danh/sửa notice. Cần fallback **out-of-band verified contact** và trust channel độc lập.
+**22. Why avoid sending critical notices via a potentially compromised email channel?**  
+An attacker could spoof or alter the notice. Maintain **out-of-band verified contacts** and independent trust channels.
 
-**23. Nếu private key bị lộ, phải thông báo về các chữ ký cũ như thế nào?**  
-Phân biệt artifacts hợp lệ trước sự cố, cửa sổ có nghi ngờ, chữ ký được xác nhận trái phép, cùng trust/timestamp/revocation evidence và actions cho verifier.
+**23. If a private key leaks, how should notices address older signatures?**  
+Distinguish valid pre-incident artifacts, the suspect window, confirmed unauthorized signatures, plus trust/timestamp/revocation evidence and verifier actions.
 
-**24. KMS API trả 200 khi ScheduleDeletion có nghĩa key đã bị hủy?**  
-Không. Có thể chỉ là **pending deletion**; notice phải phản ánh effective provider state.
+**24. Does a KMS API 200 on ScheduleDeletion mean the key is destroyed?**  
+No. It may only be **pending deletion**; notices must reflect effective provider state.
 
-**25. Vì sao severity và legal-notification trigger là hai khái niệm khác?**  
-Severity đo mức ưu tiên ứng phó theo rủi ro vận hành; nghĩa vụ thông báo còn phụ thuộc điều kiện pháp lý/hợp đồng, dữ liệu và vai trò thực tế.
+**25. Why are severity and legal-notification triggers separate concepts?**  
+Severity prioritizes operational risk response; notification duties also depend on legal/contractual terms, data categories, and organizational role.
 
-**26. Trước khi công bố số khách hàng bị ảnh hưởng, cần gì?**  
-Phải kiểm tra key dependency graph, mapping DEK→ciphertext→tenant, log coverage, nguồn đếm và thời gian. Khi chưa đủ dữ liệu, ghi **chưa xác định**.
+**26. What is needed before publishing affected customer counts?**  
+Verify key dependency graphs, DEK→ciphertext→tenant mappings, log coverage, counting sources, and timeframes. When incomplete, report **unknown**.
 
-**27. Nếu phát hiện notice trước có số liệu sai thì làm sao?**  
-Phát hành **correction với version mới**, nêu thay đổi và lý do, lưu bản trước trong audit; không sửa âm thầm.
+**27. What if a prior notice contained wrong numbers?**  
+Issue a **new versioned correction**, stating what changed and why, while archiving the old copy; never edit silently.
 
-**28. Notification engine có nên tự rotate/destroy key mỗi khi phát notice?**  
-Không mặc định. Publication và cryptographic containment là workflows có quyền/rủi ro khác nhau; destructive actions phải theo IAM/change control/incident response riêng.
+**28. Should a notification engine auto-rotate or destroy keys whenever it sends a notice?**  
+Not by default. Publication and cryptographic containment carry different authorities and risks; destructive changes require dedicated IAM/change-control/incident workflows.
 
-**29. Một incident đóng rồi có cần giữ notification evidence không?**  
-Có, theo retention và nghĩa vụ audit phù hợp: notice content/version, approvals, recipient list, delivery records, corrections và linked incident evidence.
+**29. Once an incident closes, must notification evidence be retained?**  
+Yes, per applicable retention and audit obligations: notice content/versions, approvals, recipient lists, delivery records, corrections, and linked evidence.
 
-**30. Thông điệp cốt lõi khi thông báo sự cố key là gì?**  
-**Đúng người nhận, đúng phạm vi đã có bằng chứng, đúng mức chắc chắn, qua kênh đáng tin, có hành động cụ thể và cập nhật khi facts thay đổi — tuyệt đối không đưa raw key/secret vào thông báo.**
+**30. What is the core principle of key incident notification?**  
+**Right recipients, evidence-backed scope, accurate certainty, trusted channels, concrete actions, and timely updates as facts change — never putting raw keys/secrets into notices.**
 
-## 28. Thuật ngữ nhanh và kết luận
+## 28. Quick Glossary and Conclusion
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| **Key incident** | Sự kiện nghi hoặc xác nhận ảnh hưởng confidentiality/integrity/authenticity/availability của khóa và key usage |
-| **Key compromise** | Mất bí mật, kiểm soát hoặc khả năng sử dụng key theo mô hình threat cụ thể |
-| **Unauthorized key use** | Phép toán key được thực hiện ngoài thẩm quyền |
-| **Raw material exposure** | Byte khóa bí mật rời ranh giới được phép |
-| **Data exposure** | Dữ liệu/DEK/plaintext bị truy cập hoặc công bố trái phép |
-| **Suspected / Confirmed** | Nghi ngờ dựa trên signal / kết luận có evidence phù hợp |
-| **UNKNOWN** | Chưa xác định, không tương đương “không có” |
-| **Incident Commander** | Người điều phối quyết định và tiến trình ứng phó |
-| **SOC/CSIRT** | Đội phát hiện, phân tích và ứng phó an ninh |
-| **Key custodian** | Chủ thể quản lý vòng đời và custody của key |
-| **DEK** | Data Encryption Key, mã hóa trực tiếp dữ liệu |
-| **KEK** | Key Encryption Key, bảo vệ/wrap DEK |
-| **Envelope encryption** | Mã hóa dữ liệu bằng DEK, bảo vệ DEK bằng KEK hoặc recipient scheme |
-| **KMS/HSM** | Dịch vụ/thiết bị quản lý và thực hiện phép toán mật mã trên khóa |
-| **Non-exportable** | Key material không thể xuất qua API được hỗ trợ; vẫn có thể bị lạm dụng operations |
-| **Decryption oracle** | Dịch vụ bị dùng mở ciphertext/DEK ngoài quyền |
-| **Rotation** | Chuyển sử dụng sang key/material version mới |
-| **Rewrap** | Bọc lại cùng DEK dưới KEK hoặc recipient key khác |
-| **Reencrypt** | Mã hóa lại dữ liệu, thường với DEK/nonce/tag mới |
-| **Revocation** | Thu hồi permission/trust/grant theo scope và cơ chế |
-| **Certificate/JWKS** | Vật liệu public key/trust phục vụ Verify theo giao thức |
-| **HMAC** | MAC dùng shared secret để tạo/xác minh authentication tag |
-| **Key fingerprint** | Dấu vân tay của public key cần gắn với trusted identity |
-| **Notification trigger** | Điều kiện kích hoạt escalation/đánh giá phát hành thông báo |
-| **Audience** | Nhóm người nhận được xác định theo key/data dependencies |
-| **Preliminary notice** | Thông báo sơ bộ nêu known/unknowns và điều tra tiếp |
-| **Correction/supersession** | Bản thông báo mới sửa/thay nội dung trước có version/provenance |
-| **Chain of custody** | Bằng chứng ai thu thập, lưu, truy cập và xử lý forensic artifacts |
-| **SoD** | Separation of Duties, phân tách người quyết định/thực hiện/phê duyệt |
-| **Residual risk** | Rủi ro còn lại sau containment/remediation |
-| **Delivery/acknowledgement** | Gửi/nhận/xác nhận thông báo; không tự đồng nghĩa hành động xong |
-| **Evidence bundle** | Hồ sơ facts, timestamps, approvals, key/tenant scopes, notice history và audit |
+| **Key incident** | Event suspected or confirmed affecting confidentiality/integrity/authenticity/availability of keys and key usage |
+| **Key compromise** | Loss of secrecy, control, or usability of a key under a given threat model |
+| **Unauthorized key use** | Cryptographic key operation executed outside authorization |
+| **Raw material exposure** | Secret key bytes leaving their authorized boundary |
+| **Data exposure** | Data/DEK/plaintext accessed or disclosed without authorization |
+| **Suspected / Confirmed** | Signal-based suspicion / evidence-backed conclusion |
+| **UNKNOWN** | Undetermined; not equivalent to "none" |
+| **Incident Commander** | Role coordinating response decisions and execution |
+| **SOC/CSIRT** | Team detecting, analyzing, and responding to security events |
+| **Key custodian** | Role managing key lifecycle and custody |
+| **DEK** | Data Encryption Key encrypting data directly |
+| **KEK** | Key Encryption Key protecting/wrapping DEKs |
+| **Envelope encryption** | Encrypting data with a DEK and protecting the DEK with a KEK or recipient scheme |
+| **KMS/HSM** | Service/device managing keys and executing cryptographic operations |
+| **Non-exportable** | Key material cannot be exported via supported APIs; operations may still be abused |
+| **Decryption oracle** | Service abused to decrypt ciphertexts/DEKs beyond authorized intent |
+| **Rotation** | Shifting usage to a new key/material version |
+| **Rewrap** | Wrapping the same DEK under another KEK or recipient key |
+| **Reencrypt** | Encrypting data again, typically with fresh DEK/nonce/tag |
+| **Revocation** | Withdrawing permissions/trust/grants per scope and mechanism |
+| **Certificate/JWKS** | Public key/trust material used for Verify per protocol |
+| **HMAC** | MAC using a shared secret to generate/verify authentication tags |
+| **Key fingerprint** | Public key digest that must remain bound to a trusted identity |
+| **Notification trigger** | Condition initiating escalation/evaluation of notice issuance |
+| **Audience** | Recipient group derived from key/data dependencies |
+| **Preliminary notice** | Early notice stating knowns/unknowns while investigation continues |
+| **Correction/supersession** | New versioned notice amending/replacing earlier content with provenance |
+| **Chain of custody** | Evidence showing who collected, stored, accessed, and handled forensic artifacts |
+| **SoD** | Separation of Duties separating decision, execution, and approval roles |
+| **Residual risk** | Risk remaining after containment/remediation |
+| **Delivery/acknowledgement** | Transmission/receipt/confirmation of notice; does not equal completed action |
+| **Evidence bundle** | Dossier of facts, timestamps, approvals, key/tenant scopes, notice history, and audits |
 
-**Thông báo sự cố key là một kiểm soát an ninh gắn trực tiếp với key revocation, compromise response và vận hành tin cậy.** Việc gửi thông điệp nhanh nhưng sai hoặc gửi đúng nội dung đến sai tenant có thể tạo thêm sự cố. Quy trình tốt bắt đầu bằng **evidence-backed triage**, phân biệt rõ nghi ngờ với kết luận, và liên kết key material/usage với **DEK/KEK, ciphertext, chữ ký/MAC, tenants, services và đối tác thực sự chịu ảnh hưởng**.
+**Key incident notification is a security control directly tied to key revocation, compromise response, and trustworthy operations.** Sending fast yet inaccurate notices, or accurate content to the wrong tenant, creates secondary incidents. Sound workflows begin with **evidence-backed triage**, separate suspicion from confirmed fact, and connect key material/usage to **DEKs/KEKs, ciphertexts, signatures/MACs, tenants, services, and truly affected partners**.
 
-Trong vòng đời **tạo → cấp phát → lưu trữ → sử dụng → xoay vòng → thu hồi → hủy**, khi xảy ra sự cố phải điều phối **containment, IAM/KMS/HSM grants, rotation/rewrap/reencrypt, PKI trust updates, backup/DR và audit**. Thông báo cần tách **điều đã biết – chưa biết – đã khống chế – tác động còn lại – việc người nhận cần làm**, không nói “mọi dữ liệu an toàn” chỉ vì đổi KEK hoặc revoke một principal.
+Across the lifecycle **generate → provision → store → use → rotate → revoke → destroy**, incidents require coordinating **containment, IAM/KMS/HSM grants, rotation/rewrap/re-encryption, PKI trust updates, backup/DR, and auditing**. Notices must separate **knowns – unknowns – contained paths – residual impact – recipient actions**, never declaring "all data is safe" merely because a KEK rotated or one principal was revoked.
 
-**Một thông báo đáng tin có incident ID/version, phạm vi và mức chắc chắn rõ, kênh xác thực, người có thẩm quyền duyệt, hành động khả thi, thời điểm cập nhật và bằng chứng phát hành.** Giữ raw keys/secrets ngoài email/ticket/status page; bảo vệ dữ liệu và danh tính giữa tenants; ghi lại corrections và hậu kiểm. Điều quan trọng nhất không phải số lượng thông báo đã gửi, mà là **đúng bên liên quan đã nhận được thông tin cần thiết để giảm thiểu rủi ro, không bị đưa tới kết luận vượt quá bằng chứng**.
+**A trustworthy notice carries an incident ID/version, clear scope and certainty, authenticated channels, authorized approvals, actionable guidance, update cadence, and publication audit evidence.** Keep raw keys/secrets out of email/tickets/status pages; enforce tenant privacy; log corrections and follow-up. What matters most is not the volume of messages sent, but that **the right stakeholders received accurate, actionable information to reduce risk without claims reaching beyond evidence**.

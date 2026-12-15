@@ -1,51 +1,51 @@
-# Session secret — Bí mật duy trì phiên xác thực
+# Session Secret — The Secret Maintaining an Authenticated Session
 
-## 1. Session secret giải quyết vấn đề gì?
+## 1. What Problem Does a Session Secret Solve?
 
-Sau khi người dùng xác thực, ứng dụng thường cần nhận ra họ trong các request tiếp theo mà không yêu cầu nhập lại mật khẩu hoặc thực hiện MFA cho từng lần tải dữ liệu. Session secret là bí mật giúp phần mềm của người dùng tiếp tục chứng minh rằng request thuộc một phiên đã được thiết lập.
+After a user authenticates, an application usually needs to recognize them in subsequent requests without requiring them to re-enter a password or perform MFA for every data fetch. A session secret is the secret that enables the user's software to continue proving that a request belongs to an established session.
 
-NIST mô tả tính liên tục của phiên dựa trên việc sở hữu session secret do session host cấp khi xác thực và có thể làm mới trong phiên. Bí mật có thể được trình trực tiếp hoặc được chứng minh quyền sở hữu bằng cơ chế mật mã. [Nguồn: NIST SP 800-63B-4, Session Bindings](https://pages.nist.gov/800-63-4/sp800-63b.html#session-bindings).
+NIST describes session continuity as relying on possession of a session secret issued by the session host upon authentication and refreshable during the session. The secret may be presented directly or have its possession proven via cryptographic mechanisms. [Source: NIST SP 800-63B-4, Session Bindings](https://pages.nist.gov/800-63-4/sp800-63b.html#session-bindings).
 
-Ví dụ phổ biến là cookie chứa một giá trị ngẫu nhiên mà server ánh xạ tới phiên của tài khoản. Nếu server chỉ yêu cầu đưa đúng giá trị này, nó hoạt động như một **bearer credential**: bên nào giữ được giá trị có thể sử dụng nó trong phạm vi phiên còn được chấp nhận.
+A common example is a cookie containing a random value that the server maps to the account's session. If the server only requires presenting this exact value, it acts as a **bearer credential**: whichever party holds the value can use it as long as the session remains accepted.
 
-Vì vậy, mất bí mật phiên có thể dẫn đến chiếm phiên ngay cả khi mật khẩu chưa bị lộ. Session secret phải được quản lý như thông tin xác thực, không như một mã theo dõi có thể thoải mái đưa vào log hoặc URL.
+Therefore, losing a session secret can lead to session hijacking even when the password has not been exposed. A session secret must be managed like an authentication credential, not like a tracking code that can be freely put into logs or URLs.
 
-Sau bài học, người học cần phân biệt các loại bí mật liên quan đến phiên, giải thích cách tạo và kiểm tra bí mật phiên, đồng thời xác định những nơi phải bảo vệ nó trong vòng đời IAM.
+After this lesson, learners should be able to distinguish the types of secrets related to sessions, explain how to generate and validate a session secret, and identify where it must be protected in the IAM lifecycle.
 
-## 2. Phân biệt bí mật phiên với khóa ký và các token khác
+## 2. Distinguishing Session Secrets from Signing Keys and Other Tokens
 
-Tên gọi dễ gây nhầm vì một số thư viện dùng biến cấu hình như `SESSION_SECRET` để chỉ khóa phía server. Cần đọc hợp đồng của thư viện cụ thể, thay vì suy luận chỉ từ tên biến.
+Naming can easily cause confusion because some libraries use configuration variables like `SESSION_SECRET` to refer to a server-side key. One must read the contract of the specific library rather than inferring solely from the variable name.
 
-| Giá trị | Ai giữ hoặc sử dụng? | Vai trò |
+| Value | Who Holds or Uses It? | Role |
 | --- | --- | --- |
-| Session secret của một phiên | Client và thành phần xác minh phiên, tùy mô hình lưu | Chứng minh quyền tiếp tục sử dụng phiên đó |
-| Session ID dùng làm bearer token | Client gửi lại; server tra phiên | Trong mô hình này, chính session ID là bí mật phiên |
-| Mã phiên nội bộ phục vụ quản trị | Server và công cụ được phép | Tham chiếu bản ghi; không nhất thiết đủ để đăng nhập |
-| Khóa ký cookie hoặc JWT | Thành phần ký; bên xác minh giữ khóa thích hợp | Chống sửa hoặc giả mạo dữ liệu token, không phải giá trị cấp riêng cho từng phiên |
-| CSRF token | Client và server theo cơ chế chống CSRF | Bảo vệ yêu cầu thay đổi trạng thái, không tự thay thế xác thực phiên |
-| Refresh token | Client hoặc backend theo kiến trúc OAuth | Xin token mới theo quyền được cấp; có vòng đời và cơ chế thu hồi riêng |
+| Session secret of a single session | Client and session-verifying component, depending on storage model | Proves right to continue using that session |
+| Session ID used as a bearer token | Client sends it back; server looks up session | In this model, the session ID itself is the session secret |
+| Internal session ID for administration | Server and authorized tools | References the record; not necessarily sufficient to log in |
+| Cookie or JWT signing key | Signing component; verifier holds appropriate key | Prevents tampering or forgery of token data, not a per-session issued value |
+| CSRF token | Client and server per anti-CSRF mechanism | Protects state-changing requests; does not replace session authentication |
+| Refresh token | Client or backend per OAuth architecture | Requests new tokens per granted permissions; has its own lifecycle and revocation mechanism |
 
-Trong một phiên dùng cookie opaque, giá trị cookie không cần chứa tên người dùng hoặc quyền. Server giữ ý nghĩa của nó. Một kiến trúc khác có thể dùng cookie mang dữ liệu đã ký; khi đó toàn bộ giá trị được trình có thể vẫn là bearer credential, còn khóa ký là bí mật khác nằm ở server.
+In a session using an opaque cookie, the cookie value does not need to contain the username or permissions. The server holds its meaning. Another architecture may use a cookie carrying signed data; in that case, the entire presented value may still be a bearer credential, while the signing key is a different secret residing on the server.
 
-Lộ một cookie thường ảnh hưởng phiên tương ứng. Lộ khóa ký dùng chung có thể cho phép giả mạo nhiều token thuộc phạm vi khóa đó. Hai sự cố cần cách xác định phạm vi và thu hồi khác nhau.
+Leaking one cookie typically affects the corresponding session. Leaking a shared signing key may allow forging many tokens within that key's scope. The two incidents require different scoping and revocation approaches.
 
-## 3. Mô hình opaque session secret
+## 3. Opaque Session Secret Model
 
-Xét một cổng nhân sự giả định dùng session store phía server:
+Consider a hypothetical HR portal using a server-side session store:
 
 ```text
-1. Người dùng hoàn tất các bước xác thực cần thiết
+1. User completes the required authentication steps
                          ↓
-2. Server tạo bí mật phiên ngẫu nhiên và bản ghi phiên
+2. Server generates a random session secret and session record
                          ↓
-3. Trình duyệt nhận bí mật qua cookie được bảo vệ
+3. Browser receives the secret via a protected cookie
                          ↓
-4. Request tiếp theo gửi cookie về đúng dịch vụ
+4. Subsequent requests send the cookie back to the right service
                          ↓
-5. Server kiểm tra phiên, trạng thái tài khoản và quyền truy cập
+5. Server checks session, account status, and access permissions
 ```
 
-Bản ghi phiên có thể giữ các dữ liệu sau:
+The session record may hold the following data:
 
 ```text
 internal_session_id
@@ -61,35 +61,35 @@ status
 security_version
 ```
 
-Đây là mô hình minh họa, không phải schema bắt buộc. `internal_session_id` phục vụ tham chiếu quản trị; `secret_verifier` phục vụ kiểm tra bí mật do client trình. Trong mô hình này, API không được chấp nhận mã quản trị nội bộ thay cho bí mật phiên.
+This is an illustrative model, not a mandatory schema. `internal_session_id` serves administrative referencing; `secret_verifier` serves verifying the secret presented by the client. In this model, the API must not accept the internal administrative code in place of the session secret.
 
-Không sử dụng một biến `authenticated=true` do trình duyệt gửi để thay thế bản ghi này. Không cho request tự chọn `account_id`, `tenant_id` hoặc mức MFA của phiên chỉ bằng cách sửa một trường trong body.
+Do not use an `authenticated=true` variable sent by the browser to replace this record. Do not let a request choose its own `account_id`, `tenant_id`, or session MFA level merely by editing a field in the body.
 
-## 4. Khó đoán đến từ nguồn ngẫu nhiên, không từ cách trang trí chuỗi
+## 4. Unpredictability Comes from the Random Source, Not String Formatting
 
-Bí mật phiên cần được tạo bằng nguồn ngẫu nhiên mật mã. Timestamp, số thứ tự tăng dần, email ghép ngày hoặc giá trị từ bộ sinh ngẫu nhiên không dành cho mật mã đều không thích hợp để làm phần bí mật.
+A session secret must be generated using a cryptographic random source. Timestamps, incrementing sequence numbers, email concatenated with date, or values from a non-cryptographic random generator are all unsuitable as the secret portion.
 
-Base64, hex và mã hóa URL là cách biểu diễn dữ liệu. Chúng không bổ sung entropy cho dữ liệu đầu vào. Một bộ đếm được Base64 vẫn là bộ đếm có thể dự đoán được nếu đối thủ hiểu cách tạo.
+Base64, hex, and URL encoding are data representations. They add no entropy to the input data. A Base64-encoded counter is still a counter that can be predicted if an adversary understands how it is generated.
 
-Trong ví dụ của bài, nhóm phát triển chọn sinh 32 byte ngẫu nhiên bằng CSPRNG rồi biểu diễn bằng Base64url không padding. Không gian biểu diễn tương ứng có tối đa `2^256` giá trị; độ khó dự đoán thực tế vẫn phụ thuộc chất lượng và độ an toàn của bộ sinh.
+In the lesson's example, the development team chooses to generate 32 random bytes using a CSPRNG and encode them with unpadded Base64url. The corresponding representation space has up to `2^256` values; actual unpredictability still depends on the quality and security of the generator.
 
-Nếu giả sử các giá trị phân bố đều, có `n` phiên hợp lệ và đối thủ thử `q` giá trị độc lập, một ước lượng xác suất đoán trúng khi xác suất còn rất nhỏ là:
+Assuming uniformly distributed values, `n` valid sessions, and an adversary making `q` independent trials, a probability estimate of guessing correctly when the probability is very small is:
 
 ```text
 P ≈ q × n / 2^b
 
-b: số bit ngẫu nhiên của phần bí mật
-n: số giá trị hợp lệ mà một phép thử có thể trúng
-q: số lần thử
+b: number of random bits of the secret portion
+n: number of valid values a trial could hit
+q: number of trials
 ```
 
-Đây là mô hình minh họa tấn công đoán, không phải dự báo toàn bộ rủi ro chiếm phiên. Một bí mật có entropy cao vẫn bị sử dụng lại ngay nếu bị chụp nguyên giá trị trong log.
+This is an illustrative model of a guessing attack, not a forecast of all session hijacking risks. A high-entropy secret can still be reused immediately if its exact value is captured in logs.
 
-OWASP khuyến nghị ưu tiên cơ chế session của framework; nếu phải tự sinh session ID, dùng CSPRNG với kích thước ít nhất 128 bit và bảo đảm tính duy nhất. [Nguồn: OWASP Session Management Cheat Sheet, Session ID Content](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#session-id-content-or-value).
+OWASP recommends preferring the framework's session mechanism; if generating session IDs yourself, use a CSPRNG with a size of at least 128 bits and ensure uniqueness. [Source: OWASP Session Management Cheat Sheet, Session ID Content](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#session-id-content-or-value).
 
-## 5. Ví dụ Java: chỉ minh họa bước sinh bí mật
+## 5. Java Example: Illustrating Only the Secret Generation Step
 
-Java cung cấp `SecureRandom` cho việc sinh số ngẫu nhiên mật mã. Không tự seed nó bằng thời gian hiện tại hoặc một hằng số dễ đoán. [Nguồn: Java SE 21 — SecureRandom](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/SecureRandom.html).
+Java provides `SecureRandom` for cryptographic random number generation. Do not manually seed it with the current time or a predictable constant. [Source: Java SE 21 — SecureRandom](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/SecureRandom.html).
 
 ```java
 import java.security.SecureRandom;
@@ -116,105 +116,105 @@ public final class SessionSecretGenerator {
 }
 ```
 
-Kết quả là chuỗi Base64url dài 43 ký tự cho 32 byte đầu vào. Không gọi `println`, không ghi log giá trị trả về và không đưa nó vào response JSON dành cho màn hình quản trị phiên.
+The result is a 43-character Base64url string for 32 input bytes. Do not call `println`, do not log the returned value, and do not put it in JSON responses for a session management screen.
 
-Việc xóa mảng `bytes` chỉ xóa mảng do đoạn mã này sở hữu. Chuỗi kết quả vẫn tồn tại trong bộ nhớ và có thể có bản sao do framework tạo; không được xem `Arrays.fill(...)` là bằng chứng rằng bí mật đã biến mất hoàn toàn khỏi tiến trình.
+Zeroing out the `bytes` array only clears the array owned by this snippet. The resulting string still exists in memory and copies may be created by the framework; `Arrays.fill(...)` should not be treated as proof that the secret has completely disappeared from the process.
 
-Đoạn mã không triển khai session store, cookie, kiểm tra hết hạn hoặc thu hồi. Trong ứng dụng thực tế, ưu tiên session manager của framework với cấu hình phù hợp; không thay toàn bộ cơ chế có sẵn chỉ để dùng ví dụ sinh chuỗi này.
+The snippet does not implement a session store, cookies, expiration checks, or revocation. In real applications, prefer the framework's session manager with appropriate configuration; do not replace the entire built-in mechanism just to use this string-generation example.
 
-Mỗi phiên phải có bí mật riêng. Không lấy một khóa cấu hình dùng chung rồi phát chính khóa đó cho mọi người dùng, cũng không sinh một giá trị mới khi ứng dụng khởi động rồi dùng nó cho mọi phiên.
+Each session must have its own secret. Do not take a shared configuration key and issue that same key to every user, nor generate one new value at application startup and use it for all sessions.
 
-## 6. Bảo vệ bí mật tại session store
+## 6. Protecting the Secret in the Session Store
 
-Nếu session store giữ nguyên bearer token, người có quyền đọc store có thể lấy token chưa hết hạn và trình nó cho ứng dụng. Mã hóa ổ đĩa không ngăn một tài khoản đã được cấp quyền đọc dữ liệu đó.
+If the session store keeps raw bearer tokens, anyone with read access to the store can take unexpired tokens and present them to the application. Disk encryption does not stop an account that has been granted read permissions to that data.
 
-Khi cần giảm hậu quả của việc lộ bản sao chỉ đọc, một thiết kế có thể lưu verifier một chiều thay cho token thô. Với bí mật được sinh ngẫu nhiên có entropy cao, có thể sử dụng hash thích hợp; yêu cầu này khác bài toán mật khẩu do con người chọn, vốn cần hàm băm mật khẩu chuyên dụng. OWASP mô tả cách lưu verifier và giới hạn bảo vệ của nó. [Nguồn: OWASP, Server-Side Session Token Storage](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#server-side-session-token-storage).
+When reducing the impact of a read-only leak is needed, a design can store a one-way verifier instead of the raw token. For randomly generated high-entropy secrets, an appropriate hash can be used; this requirement differs from human-chosen passwords, which require specialized password hashing functions. OWASP describes storing a verifier and the limits of its protection. [Source: OWASP, Server-Side Session Token Storage](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#server-side-session-token-storage).
 
-Ví dụ khái niệm cho toàn bộ token opaque:
+Conceptual example for an entirely opaque token:
 
 ```text
-Khi cấp phiên:
-    rawSecret = sinh ngẫu nhiên
-    verifier = SHA-256(biểu diễn đã quy định của rawSecret)
-    lưu verifier cùng dữ liệu phiên
-    gửi rawSecret cho client qua cookie
+When issuing a session:
+    rawSecret = generate randomly
+    verifier = SHA-256(prescribed representation of rawSecret)
+    store verifier alongside session data
+    send rawSecret to client via cookie
 
-Khi nhận request:
-    nhận rawSecret từ cơ chế được chấp nhận
-    kiểm tra định dạng và giới hạn độ dài
-    tính lại verifier theo cùng quy tắc
-    tìm bản ghi phiên tương ứng
-    kiểm tra trạng thái và giới hạn phiên trước khi sử dụng
+When receiving a request:
+    receive rawSecret from accepted mechanism
+    validate format and length limits
+    recompute verifier using the same rule
+    locate matching session record
+    check session state and limits before using
 ```
 
-Không lưu cả `rawSecret` và hash của nó trong cùng bản ghi dự phòng. API cũng không được cho phép client trình hash đã lưu để đăng nhập; nếu không, hash lại trở thành bearer credential có thể sử dụng trực tiếp.
+Do not store both `rawSecret` and its hash in the same backup record. The API must also not allow clients to present the stored hash to log in; otherwise, the hash becomes a directly usable bearer credential.
 
-Một thiết kế khác tách public lookup ID và phần secret. Khi đó phải sinh phần secret độc lập và xác minh đầy đủ; lookup ID riêng lẻ không đủ chứng minh quyền sử dụng phiên. Nếu đối chiếu verifier trong mã ứng dụng, dùng cơ chế so sánh thích hợp với dữ liệu mật mã.
+Another design separates a public lookup ID and a secret portion. In that case, the secret portion must be generated independently and fully verified; the lookup ID alone is insufficient to prove the right to use the session. If comparing verifiers in application code, use a comparison mechanism appropriate for cryptographic data.
 
-Verifier một chiều không bảo vệ khỏi người có thể sửa bản ghi phiên, sửa liên kết tài khoản hoặc chiếm ứng dụng đang chạy. Vẫn phải giới hạn quyền đọc/ghi store, bảo vệ backup và kiểm soát tài khoản vận hành.
+A one-way verifier does not protect against someone who can modify session records, alter account bindings, or compromise the running application. Store read/write permissions must still be restricted, backups protected, and operational accounts controlled.
 
-## 7. Đưa bí mật tới trình duyệt bằng cookie được bảo vệ
+## 7. Delivering the Secret to the Browser via a Protected Cookie
 
-Ví dụ header cho cổng nhân sự dùng cookie opaque:
+Example header for an HR portal using an opaque cookie:
 
 ```http
 Set-Cookie: __Host-session=<opaque-secret>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-`<opaque-secret>` là placeholder, không phải token có thể sử dụng. Với trình duyệt hỗ trợ cookie prefix, `__Host-` yêu cầu HTTPS, `Secure`, `Path=/` và không có thuộc tính `Domain`. `HttpOnly` ngăn script đọc cookie qua API như `document.cookie`; `SameSite` điều khiển việc gửi cookie theo ngữ cảnh site. [Nguồn: MDN, Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie).
+`<opaque-secret>` is a placeholder, not a usable token. In browsers supporting cookie prefixes, `__Host-` requires HTTPS, `Secure`, `Path=/`, and no `Domain` attribute. `HttpOnly` prevents scripts from reading the cookie via APIs like `document.cookie`; `SameSite` controls sending the cookie based on site context. [Source: MDN, Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie).
 
-Các thuộc tính có mục đích khác nhau. `Secure` không mã hóa nội dung tại nơi lưu trên thiết bị. `HttpOnly` không ngăn mã JavaScript độc hại cùng origin gửi request mà trình duyệt tự gắn cookie. `SameSite=Lax` không thay thế toàn bộ biện pháp chống CSRF.
+The attributes have different purposes. `Secure` does not encrypt content at rest on the device. `HttpOnly` does not prevent malicious same-origin JavaScript from sending requests to which the browser automatically attaches the cookie. `SameSite=Lax` does not replace all CSRF protections.
 
-Cookie ví dụ không đặt thời gian sống bền vững tại client, nhưng server vẫn phải thực thi thời hạn của phiên. Trình duyệt có thể khôi phục session cookie khi khôi phục phiên làm việc; đóng cửa sổ không phải bằng chứng server đã thu hồi token. [Nguồn: MDN, Expires](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#expiresdate).
+The example cookie does not set a persistent client-side lifetime, yet the server must still enforce session expiration. Browsers may restore session cookies during session restore; closing a window is not proof that the server has revoked the token. [Source: MDN, Expires](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#expiresdate).
 
-Chọn `SameSite` phải xét luồng thực tế, đặc biệt redirect hoặc callback SSO giữa các site. Không hạ mọi cookie thành `SameSite=None` chỉ để một callback chạy; cần hiểu cookie nào được dùng ở bước nào và bảo vệ giao dịch đăng nhập tương ứng.
+Choosing `SameSite` must consider real flows, especially cross-site redirects or SSO callbacks. Do not downgrade all cookies to `SameSite=None` just to make one callback work; understand which cookie is used at which step and protect the login transaction accordingly.
 
-Cookie của ứng dụng nên có phạm vi host phù hợp thay vì được mở rộng cho mọi subdomain để tiện chia sẻ. Nếu nhiều ứng dụng cần SSO, dùng giao thức liên kết danh tính thay vì mặc định phát chung một bearer secret cho toàn bộ hệ thống.
+Application cookies should have an appropriate host scope rather than being broadened to all subdomains for convenient sharing. If multiple applications need SSO, use an identity federation protocol rather than issuing one shared bearer secret across the entire system by default.
 
-## 8. Những nơi không nên đưa session secret
+## 8. Places Where a Session Secret Should Not Go
 
-Một token có thể bị lộ ở lớp khác dù ứng dụng không chủ động in ra nó. Cần kiểm soát cả hạ tầng và công cụ quan sát.
+A token can leak at another layer even if the application does not actively print it. Both infrastructure and observability tools must be controlled.
 
-| Vị trí | Vấn đề | Quyết định thiết kế của cổng nhân sự |
+| Location | Issue | HR Portal Design Decision |
 | --- | --- | --- |
-| Query string hoặc đường dẫn URL | Có thể vào lịch sử, log, bookmark hoặc dữ liệu chuyển hướng | Không chấp nhận token phiên qua URL |
-| Log request/response | Header `Cookie` hoặc `Set-Cookie` có thể bị chụp | Loại hoặc che giá trị trước khi thu thập |
-| Trace, exception và công cụ hỗ trợ | Dữ liệu chẩn đoán có thể sao chép credential | Chỉ ghi metadata được cho phép |
-| `localStorage` của ứng dụng web | Script cùng origin có thể đọc | Với kiến trúc cookie của bài, không tạo bản sao ở đây |
-| Dashboard quản lý phiên | Nhân viên hoặc người dùng có thể xem token thật | Hiển thị mã tham chiếu nội bộ, không bearer secret |
-| Sự kiện phân tích hoặc hàng đợi nghiệp vụ | Tạo thêm người và dịch vụ được tiếp cận bí mật | Không gửi cookie hoặc token thô theo sự kiện |
+| Query string or URL path | May enter history, logs, bookmarks, or redirect data | Do not accept session tokens via URL |
+| Request/response logs | `Cookie` or `Set-Cookie` headers may be captured | Strip or mask values before collection |
+| Traces, exceptions, and support tools | Diagnostic data may copy credentials | Log only permitted metadata |
+| Web app `localStorage` | Same-origin scripts can read it | With the lesson's cookie architecture, do not create a copy here |
+| Session management dashboard | Staff or users could view real tokens | Display internal reference code, not bearer secret |
+| Analytics events or business queues | Creates more people and services accessing the secret | Do not send cookies or raw tokens in events |
 
-Không dùng session secret làm correlation ID. Có thể tạo mã quan sát độc lập để liên kết request với bản ghi phiên mà không phát bí mật có quyền truy cập.
+Do not use a session secret as a correlation ID. An independent observability code can be created to link requests with a session record without emitting a secret that grants access.
 
-NIST khuyến nghị tránh lưu session secret ở vị trí dễ lộ như HTML5 Local Storage và yêu cầu duy trì kênh được bảo vệ sau xác thực. [Nguồn: NIST, Session Bindings](https://pages.nist.gov/800-63-4/sp800-63b.html#session-bindings).
+NIST recommends avoiding storing session secrets in easily exposed locations such as HTML5 Local Storage and requires maintaining a protected channel after authentication. [Source: NIST, Session Bindings](https://pages.nist.gov/800-63-4/sp800-63b.html#session-bindings).
 
-Nếu một proxy hoặc gateway được phép kết thúc TLS và xử lý cookie, nó nằm trong ranh giới bảo vệ credential. Cần xác định quyền truy cập, chính sách log và kênh tiếp theo; không giả định bật HTTPS ở browser đã bảo vệ mọi chặng nội bộ.
+If a proxy or gateway is allowed to terminate TLS and process cookies, it sits inside the credential protection boundary. Access permissions, logging policies, and downstream channels must be defined; do not assume enabling HTTPS at the browser protects every internal hop.
 
-## 9. Cấp mới và thay bí mật khi trạng thái bảo mật thay đổi
+## 9. Issuing Fresh Secrets and Rotating When Security State Changes
 
-Một phiên trước đăng nhập có thể chỉ lưu trạng thái ẩn danh. Nếu sau xác thực ứng dụng tiếp tục dùng nguyên giá trị đã biết hoặc có thể bị đối thủ cố định trước đó, nguy cơ session fixation xuất hiện.
+A pre-login session may only store anonymous state. If after authentication the application keeps using the exact value already known or previously fixed by an adversary, session fixation risk arises.
 
-Trong cổng nhân sự, các mốc chuyển trạng thái phải có cơ chế session manager phù hợp:
+In the HR portal, state transition points must have appropriate session manager mechanisms:
 
 ```text
-Ẩn danh
-    ↓ kiểm tra bước xác thực đầu tiên
-Chờ MFA, quyền giới hạn
-    ↓ hoàn tất điều kiện xác thực
-Phiên xác thực đầy đủ với bí mật phù hợp cho trạng thái mới
-    ↓ step-up khi cần
-Ngữ cảnh xác thực hoặc quyền thao tác được nâng theo chính sách
+Anonymous
+    ↓ verify first authentication step
+Awaiting MFA, limited permissions
+    ↓ complete authentication conditions
+Full authenticated session with secret appropriate for the new state
+    ↓ step-up when needed
+Authentication context or operation permissions elevated per policy
 ```
 
-Không cho phiên chờ MFA sử dụng endpoint cần MFA đầy đủ. Khi làm mới hoặc thay bí mật sau chuyển mức bảo mật, phải xử lý bí mật cũ sao cho nó không tiếp tục mở được quyền mới.
+Do not allow an MFA-pending session to use endpoints that require full MFA. When refreshing or rotating the secret after a security level transition, the old secret must be handled so it cannot continue unlocking the new privileges.
 
-Thay bí mật định kỳ cũng cần xử lý request song song, nhiều tab và response đến không đúng thứ tự. Không để một request cũ ghi lại trạng thái active sau logout, hoặc để response đến muộn phục hồi token đã bị thu hồi. Cách thực thi có thể dùng phiên bản, cập nhật có điều kiện và cơ chế session manager đã kiểm thử.
+Periodic secret rotation must also handle concurrent requests, multiple tabs, and out-of-order responses. Do not let an old request overwrite active state after logout, or let a late response restore a revoked token. Enforcement can use versioning, conditional updates, and tested session manager mechanisms.
 
-Đổi session secret của một phiên khác với xoay khóa ký toàn hệ thống. Xoay khóa ký không phải thao tác bắt buộc cho mỗi lần đăng nhập; ngược lại, thay bearer secret cho một người không xử lý được sự cố lộ khóa ký dùng chung.
+Rotating a single session's secret is different from rotating system-wide signing keys. Rotating signing keys is not a mandatory operation on every login; conversely, changing one person's bearer secret does not resolve an incident where a shared signing key was leaked.
 
-## 10. Kiểm tra bí mật đúng chưa đủ để cho phép request
+## 10. Checking That the Secret Matches Is Not Enough to Allow a Request
 
-Backend cần đánh giá phiên ở thời điểm sử dụng, không chỉ tìm thấy một chuỗi khớp. Mã giả cho cổng nhân sự có thể là:
+The backend needs to evaluate the session at the time of use, not merely find a matching string. Pseudocode for the HR portal could be:
 
 ```text
 authenticateSession(request):
@@ -236,63 +236,63 @@ authorizeResource(authContext, resource, action):
     requireAuthenticationStrengthAndFreshnessIfNeeded(authContext, action)
 ```
 
-Hạn không hoạt động và hạn tuyệt đối cần được thực thi ở server. Hoạt động nền hoặc request do đối thủ gửi có thể giữ phiên hoạt động nếu chỉ dựa vào idle timeout, nên không được tự kéo dài vô hạn mọi giới hạn chỉ vì token vẫn xuất hiện.
+Inactivity limits and absolute limits must be enforced on the server. Background activity or adversary-sent requests can keep a session active if relying solely on an idle timeout, so limits should not be automatically extended indefinitely just because a token keeps appearing.
 
-Mức xác thực của phiên cũng không được tự cao hơn sự kiện đã tạo ra nó. NIST nêu rõ phiên có thể được xem ở mức AAL thấp hơn, nhưng không cao hơn sự kiện xác thực nguồn. [Nguồn: NIST, Session Bindings](https://pages.nist.gov/800-63-4/sp800-63b.html#session-bindings).
+A session's authentication level must also never exceed the event that created it. NIST states that a session may be considered at a lower AAL, but never higher than the originating authentication event. [Source: NIST, Session Bindings](https://pages.nist.gov/800-63-4/sp800-63b.html#session-bindings).
 
-Đối với RBAC hoặc ABAC, có session hợp lệ chỉ xác định ngữ cảnh chủ thể. Nó không tự chứng minh chủ thể có quyền đọc mọi hồ sơ hoặc thay mọi vai trò. Nếu quyền thay đổi, cần chính sách cập nhật hoặc kiểm tra lại phù hợp thay vì tin mãi một bản snapshot quyền cũ.
+For RBAC or ABAC, having a valid session only identifies the subject context. It does not by itself prove the subject has permission to read all profiles or change all roles. If permissions change, appropriate update or re-check policies are needed rather than trusting a stale permission snapshot forever.
 
-## 11. Logout, thu hồi và hệ thống nhiều node
+## 11. Logout, Revocation, and Multi-Node Systems
 
-Xóa cookie ở trình duyệt giúp client dừng trình bí mật. Nó không tự vô hiệu hóa bản sao đã bị đối thủ lấy. Logout cần làm phiên không còn được server chấp nhận, đồng thời hướng dẫn client bỏ cookie tương ứng.
+Deleting the cookie in the browser stops the client from presenting the secret. It does not automatically invalidate copies stolen by an adversary. Logout needs to make the session no longer accepted by the server, while instructing the client to discard the corresponding cookie.
 
-Trong cổng nhân sự, có thể phân biệt thu hồi một phiên với thu hồi mọi phiên của tài khoản. Các sự kiện như nghi lộ credential, recovery hoặc vô hiệu hóa tài khoản cần được đánh giá để chọn phạm vi thu hồi.
+In the HR portal, revoking one session can be distinguished from revoking all sessions of an account. Events such as suspected credential exposure, recovery, or account disablement need to be evaluated to choose the revocation scope.
 
-Nếu nhiều node cùng xác minh phiên, trạng thái thu hồi phải được thực thi nhất quán theo thiết kế. Xóa bản ghi ở một node nhưng node khác vẫn dùng cache cũ sẽ để lại một khoảng thời gian chấp nhận token. Cần xác định rõ nơi giữ trạng thái chuẩn, thời gian cache và cách xử lý khi không đọc được dữ liệu cần thiết.
+If multiple nodes verify sessions, revocation status must be enforced consistently as designed. Deleting a record on one node while another node still uses a stale cache leaves a window where tokens continue to be accepted. The authoritative source of state, cache duration, and behavior when required data cannot be read must be clearly defined.
 
-Thu hồi cũng không tự hoàn tác thao tác đã được chấp nhận trước đó. Với hành động đặc biệt nhạy cảm hoặc chạy dài, có thể cần kiểm tra lại quyền và trạng thái ở thời điểm nghiệp vụ phù hợp, thay vì giả định một lần kiểm tra từ đầu request bảo vệ được mọi diễn biến sau đó.
+Revocation also does not automatically undo operations already accepted earlier. For particularly sensitive or long-running actions, re-checking permissions and status at an appropriate business point may be necessary, rather than assuming a single check at the gateway entry protects everything that follows.
 
-Không phục hồi bản backup của session store rồi vô tình làm các phiên đã thu hồi hoạt động trở lại. Nếu kiến trúc cần lưu phục hồi dữ liệu phiên, phải thiết kế cách bảo toàn giới hạn thời gian và trạng thái an ninh sau restore.
+Do not restore a backup of the session store and inadvertently reactivate revoked sessions. If the architecture requires backing up and restoring session data, a mechanism must be designed to preserve time limits and security state after restore.
 
-## 12. Session secret trong SSO, JWT và MFA
+## 12. Session Secrets in SSO, JWT, and MFA
 
-Với SSO, ứng dụng có thể nhận kết quả xác thực từ IdP rồi tạo session secret cục bộ. Cookie phiên tại IdP và cookie phiên tại ứng dụng có phạm vi và vòng đời khác nhau. Logout ở ứng dụng không mặc nhiên kết thúc mọi phiên IdP hoặc mọi ứng dụng khác.
+With SSO, an application may receive an authentication result from an IdP and then create a local session secret. The session cookie at the IdP and the session cookie at the application have different scopes and lifecycles. Logging out at the application does not inherently terminate all IdP sessions or all other applications.
 
-Một JWT được ký không tự bảo mật nội dung. Nếu JWT được dùng như bearer credential, người lấy được nguyên token có thể sử dụng nó khi các điều kiện kiểm tra vẫn thỏa mãn. Khả năng xác minh chữ ký không thay thế thiết kế hết hạn, thu hồi hoặc bảo vệ nơi lưu token.
+A signed JWT does not automatically keep its contents confidential. If a JWT is used as a bearer credential, someone who captures the raw token can use it as long as verification conditions pass. Signature verification ability does not replace expiration, revocation, or token storage protection design.
 
-NIST lưu ý access token có thể còn hiệu lực sau khi phiên xác thực đã kết thúc, nên không được coi việc có access token là bằng chứng người dùng vẫn hiện diện. [Nguồn: NIST SP 800-63B-4, Access Tokens](https://pages.nist.gov/800-63-4/sp800-63b.html#access-tokens).
+NIST notes that access tokens may remain valid after an authentication session has ended, so holding an access token should not be treated as evidence that the user is still present. [Source: NIST SP 800-63B-4, Access Tokens](https://pages.nist.gov/800-63-4/sp800-63b.html#access-tokens).
 
-Tương tự, đăng nhập ban đầu bằng MFA chống phishing không tự làm cookie phiên trở thành credential gắn với thiết bị. Nếu ứng dụng vẫn dùng bearer cookie, nó vẫn phải bảo vệ bí mật đó. Giao thức chứng minh quyền sở hữu khóa là một thiết kế khác, không thể suy ra chỉ từ thuộc tính `Secure` hoặc từ việc đã bật MFA.
+Similarly, initially logging in with phishing-resistant MFA does not automatically turn a session cookie into a device-bound credential. If the application still uses a bearer cookie, it must still protect that secret. Key-possession proof protocols are a different design and cannot be inferred merely from the `Secure` attribute or from having MFA enabled.
 
-Đối với workload, token và credential máy cần danh tính, quyền và vòng đời riêng. Không sao chép session secret của một người vào cấu hình job nền để biến job đó thành một dịch vụ hoạt động lâu dài dưới phiên của người dùng.
+For workloads, machine tokens and credentials need separate identities, permissions, and lifecycles. Do not copy a human user's session secret into a background job configuration to turn that job into a long-running service operating under the user's session.
 
-## 13. Tình huống kiểm chứng thiết kế
+## 13. Design Verification Scenarios
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Hai lần đăng nhập độc lập | Có bí mật riêng, không dùng chung giá trị cấu hình toàn ứng dụng |
-| Client gửi mã phiên nội bộ thay cho secret | Không được xác thực |
-| Token chỉ khác một ký tự | Không khớp phiên gốc |
-| Token đúng nhưng phiên đã hết hạn hoặc bị thu hồi | Bị từ chối tại backend |
-| Token trước đăng nhập được trình sau khi nâng mức xác thực | Không mở được quyền mới ngoài chính sách |
-| Client bỏ cookie sau logout nhưng đối thủ còn bản sao | Bản sao vẫn bị server từ chối |
-| Request đến node khác sau thu hồi | Áp dụng giới hạn thu hồi đã cam kết |
-| Bật log chẩn đoán | Không xuất cookie, token thô hoặc header chứa bí mật |
-| User bị gỡ quyền nhưng phiên chưa hết hạn | Quyền mới được thực thi theo chính sách cập nhật |
-| Khôi phục trình duyệt hoặc backup | Không vượt thời hạn hoặc phục hồi trái phép phiên đã bị vô hiệu hóa |
+| Two independent logins | Have distinct secrets; do not share an application-wide configuration value |
+| Client sends internal session code instead of secret | Not authenticated |
+| Token differs by just one character | Does not match original session |
+| Token is right but session expired or revoked | Rejected at backend |
+| Pre-login token presented after authentication level elevation | Does not unlock new privileges outside policy |
+| Client discards cookie after logout while adversary holds a copy | Copy is still rejected by server |
+| Request reaches another node after revocation | Committed revocation limit is enforced |
+| Diagnostic logging enabled | No cookies, raw tokens, or headers containing secrets appear |
+| User has permissions removed while session is unexpired | New permissions are enforced per update policy |
+| Browser or backup restore | Does not exceed time limits or unauthorizedly restore invalidated sessions |
 
-Không đánh giá bộ sinh chỉ bằng việc tạo một số chuỗi rồi thấy “chưa trùng”. Cần kiểm tra nguồn ngẫu nhiên, cấu hình, cách dùng và toàn bộ đường đi của bí mật. Sự khó đoán không bù được việc token xuất hiện nguyên vẹn trong công cụ quan sát.
+Do not evaluate a generator merely by generating a few strings and seeing "no duplicates yet." One must check the random source, configuration, usage, and entire path of the secret. Unpredictability does not compensate for the token appearing intact in observability tools.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercise
 
-Một ứng dụng dùng 32 byte ngẫu nhiên làm cookie phiên, nhưng ghi toàn bộ header vào log. Session store lưu token thô, logout chỉ xóa cookie, và node phụ giữ cache phiên đến khi tự hết hạn. Nhóm phát triển cho rằng đăng nhập bằng passkey đã loại bỏ nguy cơ chiếm phiên.
+An application uses 32 random bytes as a session cookie, yet logs all headers. The session store stores raw tokens, logout only deletes the cookie, and secondary nodes keep a session cache until natural expiration. The development team believes logging in with a passkey has eliminated session hijacking risk.
 
-Hãy đề xuất phương án trả lời:
+Propose answers to the following:
 
-1. Đâu là session secret, đâu là dữ liệu tham chiếu nội bộ, và ai đang có khả năng tiếp cận bí mật?
-2. Lưu verifier một chiều bảo vệ được loại sự cố nào, và không bảo vệ được điều gì?
-3. Cần thay đổi logout và cơ chế nhiều node thế nào để một bản sao cookie không tiếp tục hoạt động ngoài giới hạn cho phép?
-4. Vì sao passkey không tự bảo vệ bearer cookie sau đăng nhập?
-5. Cần bằng chứng nào cho thấy phiên hết hạn, thay quyền và thu hồi thực sự được thực thi ở backend?
+1. Which item is the session secret, which is internal reference data, and who currently has potential access to the secret?
+2. What types of incidents does storing a one-way verifier protect against, and what does it not protect against?
+3. How must logout and multi-node mechanisms change so a copied cookie cannot continue operating beyond allowed limits?
+4. Why does a passkey not automatically protect a bearer cookie after login?
+5. What evidence is needed to show that session expiration, permission changes, and revocation are truly enforced on the backend?
 
-Thiết kế cần theo được bí mật từ lúc sinh, gửi, trình lại đến lúc hết giá trị. Session secret chỉ có ích trong nền tảng IAM khi nó gắn với đúng tài khoản, đúng ngữ cảnh xác thực, đúng quyền và một vòng đời mà các thành phần thực sự kiểm soát.
+The design needs to track the secret from generation, delivery, and re-presentation until it loses value. A session secret is only useful in an IAM platform when it is bound to the right account, the right authentication context, the right permissions, and a lifecycle that components genuinely control.

@@ -1,361 +1,361 @@
 # Service Provider
 
-## 1. Service Provider trong federation là ai?
+## 1. Who Is the Service Provider in Federation?
 
-Trong quản lý danh tính liên kết, **Service Provider (SP)** là bên cung cấp ứng dụng hoặc dịch vụ mà người dùng muốn truy cập, đồng thời dựa vào thông tin xác thực do một **Identity Provider (IdP)** đáng tin cậy phát hành.
+In federated identity management, a **Service Provider (SP)** is the party that provides the application or service a user wants to access, while relying on authentication information issued by a trusted **Identity Provider (IdP)**.
 
-Ví dụ, cổng quản lý chi phí của công ty là SP. Nhân viên đăng nhập tại IdP của công ty, sau đó quay lại cổng chi phí. Cổng không cần trực tiếp kiểm tra mật khẩu của nhân viên trong giao dịch federation đó; nó kiểm tra thông điệp từ IdP, xác định tài khoản tương ứng và áp dụng chính sách truy cập của mình.
+For example, the company's expense management portal is an SP. Employees sign in at the company's IdP and then return to the expense portal. The portal does not need to directly verify the employee's password in that federated transaction; it verifies the message from the IdP, identifies the corresponding account, and applies its own access policies.
 
-Trong mô hình SAML Web SSO, IdP và SP là hai vai trò giao thức; SP tiêu thụ assertion để hỗ trợ truy cập tài nguyên theo chính sách của mình. [OASIS — SAML Technical Overview](https://docs.oasis-open.org/security/saml/Post2.0/sstc-saml-tech-overview-2.0.html).
+In the SAML Web SSO model, IdP and SP are two protocol roles; the SP consumes assertions to support resource access according to its policies. [OASIS — SAML Technical Overview](https://docs.oasis-open.org/security/saml/Post2.0/sstc-saml-tech-overview-2.0.html).
 
-Điểm cần nhớ là SP **ủy thác một phần việc xác thực, không từ bỏ trách nhiệm bảo vệ ứng dụng**. SP vẫn phải xác minh đầu vào, quản lý phiên, liên kết đúng danh tính và kiểm tra quyền trên từng hành động nghiệp vụ.
+The key point to remember is that the SP **delegates part of authentication, without abandoning its responsibility to protect the application**. The SP must still validate inputs, manage sessions, link the right identity, and enforce permissions on every business action.
 
-“Service Provider” trong bài này là một vai trò trong federation. Nó không nhất thiết là nhà cung cấp Internet, nhà cung cấp cloud hoặc một công ty bên ngoài. Một ứng dụng nội bộ cũng có thể là SP.
+"Service Provider" in this article is a role in federation. It is not necessarily an Internet service provider, cloud provider, or external company. An internal application can also be an SP.
 
-## 2. Phân chia trách nhiệm giữa IdP, SP và trình duyệt
+## 2. Division of Responsibility Among IdP, SP, and Browser
 
-| Thành phần | Trách nhiệm chính trong ví dụ đăng nhập liên kết |
+| Component | Primary Responsibility in the Federated Sign-In Example |
 |---|---|
-| Người dùng | Khởi tạo truy cập và hoàn tất các bước xác thực cần thiết |
-| Trình duyệt | Chuyển hướng, mang thông điệp và cookie theo giao thức |
-| IdP | Xác thực người dùng theo chính sách của IdP và phát hành kết quả cho bên nhận phù hợp |
-| SP | Kiểm tra kết quả, liên kết với danh tính tại ứng dụng, tạo phiên và kiểm soát truy cập |
-| Nguồn quản trị quyền | Xác định tài khoản, vai trò hoặc quyền được phép tồn tại theo quy trình quản trị |
+| User | Initiates access and completes required authentication steps |
+| Browser | Handles redirects and carries messages and cookies per the protocol |
+| IdP | Authenticates the user per IdP policy and issues results for the appropriate recipient |
+| SP | Verifies results, links to an application identity, creates sessions, and enforces access control |
+| Access governance source | Determines which accounts, roles, or permissions are allowed to exist per governance processes |
 
-Trình duyệt là phương tiện truyền thông điệp, không phải nguồn thẩm quyền. Việc một payload xuất hiện ở endpoint đăng nhập không chứng minh payload đó hợp lệ.
+The browser is a message transport medium, not a source of authority. A payload appearing at a sign-in endpoint does not prove that payload is valid.
 
-IdP thường biết người dùng đã được xác thực như thế nào. SP hiểu các tài nguyên và thao tác nghiệp vụ của ứng dụng. Chẳng hạn, IdP có thể xác nhận Lan là nhân viên công ty; ứng dụng chi phí mới là nơi cần quyết định Lan được tạo đề nghị, xem báo cáo hay duyệt hoàn tiền.
+The IdP typically knows how the user was authenticated. The SP understands the application's resources and business operations. For instance, the IdP can confirm Lan is a company employee; the expense application is the place that decides whether Lan is allowed to create requests, view reports, or approve reimbursements.
 
-### SP và Relying Party
+### SP and Relying Party
 
-Trong OpenID Connect, phía ứng dụng sử dụng kết quả xác thực được gọi là **Relying Party (RP)**, cũng là một OpenID Connect Client. ID Token chứa thông tin về kết quả xác thực; RP phải xử lý và kiểm tra token theo luồng sử dụng. [OpenID Connect Core — Authentication](https://openid.net/specs/openid-connect-core-1_0.html#Authentication).
+In OpenID Connect, the application side consuming authentication results is called the **Relying Party (RP)**, which is also an OpenID Connect Client. The ID Token contains information about the authentication result; the RP must process and validate the token according to the flow used. [OpenID Connect Core — Authentication](https://openid.net/specs/openid-connect-core-1_0.html#Authentication).
 
-Có thể dùng “bên ứng dụng dựa vào IdP” để hiểu mối liên hệ về vai trò, nhưng không nên coi cấu hình SAML SP và OIDC RP là cùng một định dạng hoặc cùng một giao thức.
+One can use "the application party relying on an IdP" to understand the role relationship, but SAML SP and OIDC RP configurations should not be treated as the same format or the same protocol.
 
-| Ngữ cảnh | Phía phát hành kết quả xác thực | Phía ứng dụng sử dụng kết quả |
+| Context | Party Issuing Authentication Result | Application Party Consuming Result |
 |---|---|---|
 | SAML Web SSO | Identity Provider | Service Provider |
 | OpenID Connect | OpenID Provider | Relying Party/Client |
 
-Một API nhận access token để bảo vệ tài nguyên còn có vai trò resource server. ID Token dùng cho kết quả đăng nhập của RP không nên được mặc nhiên dùng làm access token cho API. Ứng dụng có thể đảm nhiệm nhiều vai trò, nhưng từng loại thông điệp phải được xử lý đúng mục đích.
+An API receiving access tokens to protect resources also serves the resource server role. An ID Token used for an RP's sign-in result should not by default be used as an access token for an API. An application can perform multiple roles, but each message type must be processed for its proper purpose.
 
-## 3. Quan hệ tin cậy của SP phải được thiết lập trước
+## 3. The SP's Trust Relationship Must Be Established in Advance
 
-Federation không phải là “ai gửi được thông tin người dùng thì SP tin người đó”. SP cần có cấu hình xác định IdP nào được tin và trong phạm vi nào.
+Federation is not "whoever sends user information, the SP trusts them." The SP needs a configuration specifying which IdP is trusted and within what scope.
 
-Các nội dung cần thống nhất thường gồm:
+Items needing agreement typically include:
 
-- Định danh của IdP và của ứng dụng.
-- Endpoint được sử dụng cho các bước trao đổi.
-- Khóa hoặc cơ chế xác minh thông điệp từ IdP.
-- Giao thức, profile và các lựa chọn bảo vệ được hỗ trợ.
-- Định danh người dùng cùng ý nghĩa các thuộc tính được gửi.
-- Những tổ chức, tenant hoặc nhóm người dùng được phép tham gia.
-- Yêu cầu về xác thực, thời gian và quản lý phiên.
-- Cách cập nhật khóa, thay đổi cấu hình và xử lý sự cố.
+- Identifiers of the IdP and the application.
+- Endpoints used for exchange steps.
+- Keys or mechanisms for verifying messages from the IdP.
+- Supported protocol, profile, and protection options.
+- User identifiers along with the semantics of sent attributes.
+- Which organizations, tenants, or user groups are permitted to participate.
+- Requirements for authentication, timing, and session management.
+- Procedures for key updates, configuration changes, and incident handling.
 
-### Định danh không đồng nghĩa endpoint
+### Identifiers Are Not Endpoints
 
-Trong SAML, entity ID nhận diện một thực thể, còn Assertion Consumer Service (ACS) là nơi SP nhận thông điệp theo cấu hình. Hai giá trị có thể có hình thức giống URL nhưng không có nghĩa có thể tráo đổi cho nhau.
+In SAML, an entity ID identifies an entity, whereas the Assertion Consumer Service (ACS) is where the SP receives messages per configuration. Both values may look like URLs, which does not mean they are interchangeable.
 
-Trong OIDC, issuer, client ID và redirect URI cũng có vai trò riêng. Không nên dùng “địa chỉ đăng nhập” như một tên chung cho tất cả trường cấu hình.
+In OIDC, issuer, client ID, and redirect URI also have distinct roles. "Sign-in address" should not be used as a catch-all name for every configuration field.
 
-Sai một giá trị có thể khiến ứng dụng nhận kết quả dành cho hệ thống khác, không tương quan được giao dịch hoặc liên kết sai tổ chức.
+Getting a single value wrong can cause the application to accept results intended for another system, fail to correlate transactions, or link the wrong organization.
 
-### Khóa phải gắn với IdP đã được tin cậy
+### Keys Must Be Bound to a Trusted IdP
 
-Một thông điệp tự mang theo khóa công khai không có nghĩa khóa đó được phép đại diện cho IdP. Nếu SP tin bất kỳ khóa nào xuất hiện trong payload, kẻ gửi có thể tự tạo khóa và tự ký thông điệp.
+A message carrying a public key does not mean that key is authorized to represent the IdP. If the SP trusts any key appearing inside a payload, a sender can generate their own key and self-sign the message.
 
-Thông tin xác minh phải được lấy qua cơ chế tin cậy đã thiết lập. Metadata hoặc cấu hình quan hệ tin cậy cũng cần được bảo vệ, kiểm tra nguồn gốc và quản lý thay đổi.
+Verification material must be obtained through an established trust mechanism. Metadata or trust relationship configurations must also be protected, origin-verified, and change-managed.
 
-HTTPS bảo vệ kết nối trong phạm vi của nó nhưng không thay thế việc kiểm tra nội dung thông điệp, bên phát hành và bên nhận dự kiến.
+HTTPS protects the connection within its scope, but does not replace checking message contents, the issuing party, and the intended recipient.
 
-## 4. Luồng SP-initiated SSO dưới góc nhìn của ứng dụng
+## 4. SP-Initiated SSO Flow from the Application's Perspective
 
-Một luồng SAML do SP khởi tạo có thể được hiểu ở mức khái niệm:
+An SP-initiated SAML flow can be understood conceptually:
 
 ```text
-1. Người dùng mở tài nguyên tại SP.
-2. SP chưa có phiên phù hợp nên khởi tạo yêu cầu đăng nhập.
-3. Trình duyệt chuyển người dùng đến IdP đã cấu hình.
-4. IdP xác thực hoặc sử dụng phiên IdP còn đáp ứng yêu cầu.
-5. Kết quả được chuyển về endpoint nhận của SP.
-6. SP kiểm tra thông điệp và tương quan giao dịch.
-7. SP liên kết tài khoản, áp dụng chính sách rồi tạo phiên ứng dụng.
-8. Người dùng tiếp tục đến tài nguyên được phép.
+1. User opens a resource at the SP.
+2. SP lacks a suitable session and initiates a sign-in request.
+3. Browser redirects the user to the configured IdP.
+4. IdP authenticates or uses an IdP session still meeting requirements.
+5. Result is delivered to the SP's receiving endpoint.
+6. SP verifies the message and correlates the transaction.
+7. SP links the account, applies policy, and creates an application session.
+8. User proceeds to the permitted resource.
 ```
 
-Cách chuyển thông điệp cụ thể phụ thuộc profile và binding. Mô tả này là luồng khái niệm, không phải hướng dẫn tự triển khai giao thức.
+Exact message transport depends on the profile and binding. This description is a conceptual flow, not a guide to implementing the protocol from scratch.
 
-### SP cần giữ ngữ cảnh giao dịch
+### The SP Must Maintain Transaction Context
 
-Ngữ cảnh có thể gồm IdP dự kiến, giao dịch đang chờ, yêu cầu về xác thực và đích điều hướng sau đăng nhập. Các giá trị nhận lại cần được kiểm tra theo quy tắc giao thức, không chỉ giải mã để đọc tên người dùng.
+Context may include the expected IdP, pending transaction, authentication requirements, and post-login destination. Returned values must be verified according to protocol rules, rather than merely decoded to read a username.
 
-Đích điều hướng sau đăng nhập cần được quản lý để tránh đưa người dùng đến URL tùy ý do bên ngoài cung cấp. Trạng thái điều hướng cũng không phải bằng chứng xác thực.
+The post-login redirect target must be managed to prevent sending users to arbitrary externally supplied URLs. Redirect state is also not authentication evidence.
 
-### Khi đăng nhập bắt đầu từ IdP
+### When Sign-In Starts from the IdP
 
-Một số môi trường SAML cho phép người dùng bấm ô ứng dụng trên cổng IdP và gửi kết quả về SP mà không có một yêu cầu trước đó do SP tạo.
+Some SAML environments allow users to click an application tile on an IdP portal and send a result to the SP without a prior request created by the SP.
 
-Đây là trường hợp khác với luồng có tương quan yêu cầu–phản hồi. SP cần xác định rõ có hỗ trợ hay không và có cơ chế bảo vệ tương ứng. Không bỏ kiểm tra trên mọi phản hồi chỉ để hỗ trợ một luồng không có yêu cầu chờ.
+This differs from a flow with request–response correlation. The SP must clearly decide whether to support it and have corresponding protections. Do not disable checks on all responses merely to support a flow without a pending request.
 
-Nếu thiết kế yêu cầu SP khởi tạo và theo dõi giao dịch, phản hồi không thuộc một giao dịch phù hợp phải được xử lý theo chính sách đó. Chữ ký đúng không tự giải quyết việc thông điệp bị chèn vào sai phiên trình duyệt.
+If the design requires the SP to initiate and track transactions, responses not belonging to a matching transaction must be handled according to that policy. A valid signature does not solve a message being injected into the wrong browser session.
 
-## 5. SP phải kiểm tra gì trước khi tạo phiên?
+## 5. What Must the SP Check Before Creating a Session?
 
-SP không nên coi việc đọc được assertion hoặc token là xác thực thành công. Một nhóm kiểm tra cơ bản gồm:
+The SP should not treat being able to read an assertion or token as successful authentication. A basic set of checks includes:
 
-| Câu hỏi | Mục tiêu bảo vệ |
+| Question | Protection Goal |
 |---|---|
-| Ai phát hành? | Đúng IdP được tin cho quan hệ này |
-| Nội dung được bảo vệ ra sao? | Chữ ký hoặc cơ chế bảo vệ hợp lệ theo giao thức và cấu hình |
-| Thông điệp dành cho ai? | Đúng bên nhận/audience dự kiến |
-| Có còn hiệu lực không? | Đúng khoảng thời gian được phép chấp nhận |
-| Thuộc giao dịch nào? | Không gắn phản hồi vào sai quá trình đăng nhập |
-| Đã bị dùng lại không? | Ngăn sử dụng lại thông điệp trái với quy tắc của luồng |
-| Đang nói về chủ thể nào? | Liên kết đúng danh tính trong đúng miền tin cậy |
+| Who issued it? | Right IdP trusted for this relationship |
+| How is the content protected? | Valid signature or protection mechanism per protocol and configuration |
+| Who is the message for? | Right intended recipient/audience |
+| Is it still valid? | Within the permitted acceptance time window |
+| Which transaction does it belong to? | Avoid attaching a response to the wrong sign-in process |
+| Has it been reused? | Prevent message reuse contrary to flow rules |
+| Which subject is it about? | Link the right identity within the right trust domain |
 
-NIST mô tả các bảo vệ của assertion nhằm hạn chế giả mạo, dùng lại và sử dụng tại sai relying party; audience là một ràng buộc quan trọng cần được bên nhận kiểm tra. [NIST SP 800-63C-4 — Common Federation Requirements](https://pages.nist.gov/800-63-4/sp800-63c/Federation/).
+NIST describes assertion protections to mitigate forgery, reuse, and use at the wrong relying party; audience is a critical constraint that the receiving party must check. [NIST SP 800-63C-4 — Common Federation Requirements](https://pages.nist.gov/800-63-4/sp800-63c/Federation/).
 
-### Chữ ký hợp lệ chỉ là một điều kiện
+### A Valid Signature Is Only One Condition
 
-Một assertion được ký đúng vẫn có thể dành cho ứng dụng khác, đã hết hạn hoặc không phù hợp với giao dịch hiện tại.
+A properly signed assertion can still be intended for another application, expired, or unsuitable for the current transaction.
 
-Khóa xác minh cũng phải đúng với IdP dự kiến. Không chọn một issuer bất kỳ từ payload rồi tự động tin khóa của issuer đó.
+The verification key must also match the expected IdP. Do not pick an arbitrary issuer from the payload and automatically trust that issuer's key.
 
-Với SAML/XML, thành phần dùng để xác định chủ thể và quyền phải là nội dung đã được xác minh đúng theo profile, không phải một phần tử khác chỉ vì nó xuất hiện cùng tài liệu. Đây là lý do nên dùng thư viện giao thức được duy trì và cấu hình đúng, thay vì tự ghép kiểm tra chữ ký với thao tác tìm XML tùy ý.
+With SAML/XML, the elements used to identify the subject and permissions must be the content verified strictly per the profile, not another element merely because it appears in the same document. This is why a maintained and properly configured protocol library should be used instead of combining signature verification with ad-hoc XML lookups.
 
-### Tương quan và chống phát lại
+### Correlation and Replay Protection
 
-Cơ chế cụ thể phụ thuộc giao thức và luồng, có thể liên quan đến request ID, nonce hoặc định danh thông điệp. Khi SP chạy nhiều instance, dữ liệu theo dõi giao dịch và chống lặp cần hoạt động nhất quán trong kiến trúc đó.
+Specific mechanisms depend on the protocol and flow, potentially involving request IDs, nonces, or message identifiers. When an SP runs multiple instances, transaction-tracking and anti-replay data must operate consistently across that architecture.
 
-Giới hạn thời gian giúp giảm cửa sổ rủi ro nhưng không tự thay thế kiểm tra giao dịch hoặc chống phát lại. Ngược lại, ghi nhận một thông điệp đã dùng không sửa được việc ứng dụng chấp nhận sai audience.
+Time limits help shrink the risk window, but do not replace transaction checks or replay protection. Conversely, recording a message as used does not fix an application accepting the wrong audience.
 
-### Ví dụ phía OIDC RP
+### Example from the OIDC RP Side
 
-ID Token validation có các điều kiện như issuer đúng, audience chứa client ID phù hợp, thời gian hiệu lực hợp lệ và các kiểm tra bổ sung theo luồng. Nếu yêu cầu có nonce, giá trị trả về cần được kiểm tra theo quy tắc áp dụng. Các kiểm tra chữ ký, thuật toán và khóa cũng phải theo giao thức, không chỉ dựa vào việc decode JWT. [OpenID Connect Core — ID Token Validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation).
+ID Token validation includes conditions such as the right issuer, audience containing the matching client ID, valid lifetime, and flow-specific checks. If the request included a nonce, the returned value must be checked per applicable rules. Signature, algorithm, and key checks must also follow the protocol, rather than relying solely on decoding the JWT. [OpenID Connect Core — ID Token Validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation).
 
-Các ví dụ trên giúp hiểu trách nhiệm của bên nhận; khi triển khai phải theo đầy đủ yêu cầu của profile và thư viện sử dụng.
+These examples help clarify the receiving party's responsibilities; implementation must follow the full requirements of the profile and library used.
 
-## 6. Liên kết danh tính với tài khoản trong SP
+## 6. Linking Identity to an Account Inside the SP
 
-Sau khi thông điệp hợp lệ, SP còn phải xác định chủ thể bên ngoài tương ứng với tài khoản nào tại ứng dụng.
+Once the message is valid, the SP still must determine which application account the external subject corresponds to.
 
-### Danh tính phải nằm trong ngữ cảnh bên phát hành
+### Identity Must Sit Within the Issuer Context
 
-Hai IdP có thể cùng phát hành một giá trị chủ thể giống nhau cho hai người khác nhau. Vì vậy, không nên chỉ dùng một chuỗi subject rời khỏi issuer hoặc miền tin cậy của nó.
+Two IdPs can issue the same subject value for two different people. Therefore, a subject string should not be used detached from its issuer or trust domain.
 
-Trong OIDC, cặp issuer và subject là cơ sở quan trọng để nhận diện chủ thể trong ngữ cảnh của RP. Với SAML, cần hiểu định dạng và phạm vi định danh đã thỏa thuận; không mặc định mọi NameID đều ổn định và phù hợp làm khóa liên kết lâu dài.
+In OIDC, the issuer and subject pair is a key basis for identifying a subject in the RP's context. With SAML, the agreed identifier format and scope must be understood; do not assume every NameID is stable and suitable as a long-term linking key.
 
-Một mô hình liên kết khái niệm:
-
-```text
-Định danh bên ngoài:
-    quan hệ tin cậy + chủ thể từ IdP
-
-Liên kết được quản lý:
-    định danh bên ngoài → tài khoản nội bộ
-
-Tài khoản nội bộ:
-    trạng thái hoạt động + quyền + lịch sử + dữ liệu nghiệp vụ
-```
-
-Email có thể đổi, trùng trong những nguồn không kiểm soát hoặc được tái sử dụng. Một claim email khớp không đủ để tự động chiếm quyền sở hữu một tài khoản nội bộ đã tồn tại.
-
-### Account linking cần có kiểm soát
-
-Nếu ứng dụng cho phép liên kết thêm IdP vào tài khoản hiện có, cần có cơ chế chứng minh quyền kiểm soát tài khoản và kiểm tra quan hệ liên kết theo chính sách. Không gắn hai tài khoản chỉ vì người dùng gửi cùng tên hiển thị.
-
-Khi thay IdP, thay tenant hoặc thay dạng định danh, cần có kế hoạch chuyển liên kết. Nếu chỉ bật cấu hình mới, người dùng có thể bị tạo tài khoản thứ hai hoặc được gắn nhầm vào dữ liệu của người khác.
-
-### Just-in-time provisioning
-
-SP có thể tạo tài khoản nội bộ khi người dùng đăng nhập hợp lệ lần đầu. Cách này thường được gọi là JIT provisioning.
-
-JIT vẫn cần điều kiện: ai được tạo tài khoản, thuộc tổ chức nào, quyền mặc định nào được phép và thông tin nào là bắt buộc. Tạo tài khoản thành công không đồng nghĩa được cấp mọi quyền mà IdP gửi trong một claim.
-
-JIT cũng không tự giải quyết deprovisioning. Nếu người dùng không đăng nhập lại, thông tin quyền tại SP có thể không được cập nhật qua luồng đăng nhập. Vòng đời tài khoản và quyền cần một cơ chế quản lý phù hợp ngoài việc chờ lần đăng nhập kế tiếp.
-
-## 7. SP vẫn chịu trách nhiệm authorization
-
-Federation hỗ trợ SP biết đang giao dịch với chủ thể nào theo quan hệ tin cậy. Quyết định người đó được làm gì vẫn cần chính sách của ứng dụng.
-
-Một biểu thức khái niệm:
+A conceptual linking model:
 
 ```text
-Cho phép hành động =
-    phiên đáp ứng yêu cầu xác thực
-    AND tài khoản nội bộ được phép hoạt động
-    AND chính sách cho phép hành động trên tài nguyên cụ thể
-    AND các điều kiện cần thiết khác được đáp ứng
+External identity:
+    trust relationship + subject from IdP
+
+Managed link:
+    external identity → internal account
+
+Internal account:
+    active state + permissions + history + business data
 ```
 
-Các điều kiện thực tế còn phụ thuộc mô hình ứng dụng; biểu thức chỉ minh họa việc xác thực không phải điều kiện duy nhất.
+Emails can change, collide across uncontrolled sources, or be reused. A matching email claim is insufficient to automatically take over ownership of an existing internal account.
 
-### Ánh xạ nhóm và vai trò
+### Account Linking Requires Controls
 
-SP có thể sử dụng thuộc tính hoặc nhóm từ IdP như đầu vào cho RBAC/ABAC. Cần quy định rõ:
+If the application permits linking an additional IdP to an existing account, there must be a mechanism proving account control and verifying the linking relationship per policy. Do not join two accounts merely because the user sends the same display name.
 
-- IdP nào có thẩm quyền cung cấp thuộc tính đó.
-- Giá trị được hiểu trong tổ chức hoặc tenant nào.
-- Giá trị nào được phép ánh xạ sang quyền nội bộ.
-- Quyền nào cần phê duyệt hoặc quản lý riêng.
-- Xử lý thế nào khi thuộc tính thiếu, sai hoặc không còn phù hợp.
+When changing IdPs, changing tenants, or changing identifier formats, a migration plan is required. Simply turning on a new configuration can cause users to get duplicate accounts created or be linked into someone else's data.
 
-Ví dụ, claim nhóm có giá trị `admin` từ một tổ chức đối tác không được mặc nhiên chuyển thành quản trị toàn ứng dụng. Ý nghĩa phải gắn với nguồn và phạm vi đã được chấp thuận.
+### Just-in-Time Provisioning
 
-Nếu không đủ dữ liệu để cấp một quyền nhạy cảm, SP cần từ chối hoặc chuyển sang xử lý theo chính sách. Không cấp quyền rộng để tránh lỗi trải nghiệm.
+An SP may create an internal account when a user signs in validly for the first time. This approach is commonly called JIT provisioning.
 
-### Tài khoản nội bộ bị đình chỉ
+JIT still needs conditions: who is allowed to get an account created, which organization they belong to, which default permissions are allowed, and which fields are mandatory. Successful account creation does not mean granting every permission the IdP sends in a claim.
 
-IdP có thể xác thực thành công nhưng tài khoản tại SP đang bị đình chỉ vì lý do nghiệp vụ hoặc an ninh. SP cần tôn trọng điều kiện tại ứng dụng, không tự mở lại tài khoản chỉ vì nhận một kết quả đăng nhập hợp lệ.
+JIT also does not solve deprovisioning on its own. If the user does not sign in again, permission information at the SP may not be updated via the sign-in flow. The account and permission lifecycle requires an appropriate management mechanism beyond waiting for the next sign-in.
 
-Việc kích hoạt lại phải thuộc quy trình có thẩm quyền. Nếu cơ chế provisioning liên tục bật lại tài khoản bị khóa, cần xử lý mâu thuẫn về nguồn quản lý trạng thái.
+## 7. The SP Remains Responsible for Authorization
 
-### MFA và step-up
+Federation helps the SP know which subject it is dealing with under a trust relationship. Deciding what that person is allowed to do still requires the application's policy.
 
-Một hành động nhạy cảm có thể yêu cầu mức xác thực hoặc độ mới của xác thực cao hơn phiên hiện tại. SP cần hiểu ý nghĩa thông tin về ngữ cảnh xác thực được IdP cung cấp và yêu cầu bổ sung khi cần.
-
-Không coi một claim có tên gợi ý “MFA” là bằng chứng đủ nếu chưa có thỏa thuận về ngữ nghĩa và cách kiểm chứng. Tương tự, đăng nhập từ một IdP hỗ trợ MFA không có nghĩa giao dịch cụ thể đã sử dụng MFA theo yêu cầu của SP.
-
-## 8. Phiên của SP khác phiên của IdP
-
-Trong SSO, thường tồn tại ít nhất hai ngữ cảnh phiên:
+A conceptual expression:
 
 ```text
-Trình duyệt ↔ IdP: phiên tại IdP
-Trình duyệt ↔ ứng dụng: phiên do SP quản lý
+Allow action =
+    session meets authentication requirements
+    AND internal account is permitted to operate
+    AND policy permits the action on the specific resource
+    AND other necessary conditions are satisfied
 ```
 
-Chính nhờ phiên IdP, người dùng có thể vào ứng dụng khác mà không phải nhập lại thông tin xác thực nếu chính sách cho phép. Tuy nhiên, mỗi SP vẫn có trạng thái và thời hạn phiên riêng.
+Actual conditions depend on the application model; the expression only illustrates that authentication is not the sole condition.
 
-### Hết hạn thông điệp không nhất thiết kết thúc phiên
+### Group and Role Mapping
 
-Assertion hoặc ID Token có cửa sổ chấp nhận cho mục đích xác thực. Sau khi SP tạo phiên nội bộ, vòng đời phiên phải được quản lý riêng.
+The SP can use attributes or groups from the IdP as inputs for RBAC/ABAC. It must clearly specify:
 
-Không nên kéo dài phiên vô hạn chỉ vì đăng nhập ban đầu thành công. Cần cân nhắc thời hạn tuyệt đối, thời gian không hoạt động, yêu cầu xác thực lại và rủi ro của tài nguyên.
+- Which IdP has authority to supply that attribute.
+- Within which organization or tenant values are interpreted.
+- Which values are permitted to map to internal permissions.
+- Which permissions require separate approval or management.
+- How to handle missing, incorrect, or no-longer-applicable attributes.
 
-### Đăng xuất không luôn lan đến mọi nơi
+For example, a group claim with value `admin` from a partner organization must not by default become system-wide application administration. Meaning must be tied to the approved source and scope.
 
-Đăng xuất khỏi SP thường kết thúc phiên tại SP theo khả năng ứng dụng. Đăng xuất khỏi IdP cũng không tự bảo đảm mọi SP đã hủy phiên ngay lập tức.
+If data is insufficient to grant a sensitive permission, the SP must deny or handle according to policy. Do not grant broad permissions to avoid UX errors.
 
-Các cơ chế logout liên kết hoặc tín hiệu vòng đời có thể hỗ trợ, nhưng phải được hai phía triển khai, cấu hình và kiểm chứng. Việc khóa tài khoản IdP chủ yếu ảnh hưởng những bước xác thực cần đến IdP; các phiên hoặc phương thức truy cập khác tại SP vẫn cần được đánh giá.
+### Suspended Internal Accounts
 
-Khi thu hồi quyền khẩn cấp, cần biết kiến trúc ứng dụng có thể kết thúc phiên, cập nhật quyền đang dùng hoặc vô hiệu hóa token như thế nào.
+The IdP may authenticate successfully while the account at the SP is suspended for business or security reasons. The SP must respect application-side conditions and not automatically reopen the account merely upon receiving a valid sign-in result.
 
-### Bảo vệ phiên ứng dụng
+Reactivation must belong to an authorized workflow. If a provisioning mechanism continually re-enables locked accounts, conflicts over the authoritative source of state must be resolved.
 
-Sau xác thực, SP cần tạo hoặc cập nhật định danh phiên an toàn, ngăn sử dụng tiếp một định danh phiên không phù hợp và bảo vệ cookie.
+### MFA and Step-Up
 
-Các thuộc tính cookie và hành vi callback phải được chọn phù hợp với luồng chuyển hướng hoặc gửi form qua các miền. Không áp một cấu hình máy móc rồi tắt kiểm tra bảo mật khi callback không hoạt động.
+A sensitive action may require a higher authentication level or freshness than the current session. The SP needs to understand the meaning of authentication context information supplied by the IdP and request additional verification when needed.
 
-Các endpoint nghiệp vụ vẫn cần kiểm tra phiên, quyền và các bảo vệ ứng dụng liên quan. Federation không thay thế bảo vệ chống XSS, CSRF hoặc kiểm soát truy cập tài nguyên.
+Do not treat a claim with a name suggesting "MFA" as sufficient evidence without an agreement on semantics and verification methods. Similarly, signing in from an IdP that supports MFA does not mean the specific transaction used MFA as required by the SP.
 
-## 9. SP trong môi trường nhiều IdP và nhiều tenant
+## 8. SP Sessions Differ from IdP Sessions
 
-Một SP có thể phục vụ nhân viên nội bộ, khách hàng doanh nghiệp và đối tác. Mỗi nhóm có thể dùng một IdP khác nhau.
-
-### Định tuyến đăng nhập không tạo ra tin cậy
-
-Tên miền email, tenant hint hoặc lựa chọn trên màn hình có thể giúp chọn luồng đăng nhập. Chúng chưa chứng minh người dùng thuộc tổ chức được phép hoặc issuer nhận lại là đúng.
-
-SP cần gắn giao dịch với quan hệ tin cậy dự kiến và kiểm tra kết quả trong ngữ cảnh đó. Không chấp nhận một IdP khác chỉ vì người dùng đổi tham số trong URL.
-
-### Tách phạm vi tenant
-
-Nếu ứng dụng nhiều tenant, cần bảo đảm liên kết tài khoản và quyền đều mang phạm vi tenant đúng. Người dùng đăng nhập hợp lệ ở tenant A không tự có quyền với tài nguyên tenant B.
-
-Cấu hình cùng một IdP cho nhiều tenant cũng không có nghĩa mọi tài khoản từ IdP đó được phép vào tất cả tenant. Điều kiện thành viên, liên kết tài khoản và quyền ứng dụng vẫn phải được kiểm tra.
-
-### Vai trò thay đổi theo quan hệ
-
-Một identity broker có thể là SP hoặc RP đối với IdP phía trên, đồng thời đóng vai trò IdP đối với ứng dụng phía dưới.
+In SSO, at least two session contexts typically exist:
 
 ```text
-IdP gốc → Broker → Ứng dụng
-          ↑            ↑
-   bên nhận ở chặng 1   SP ở chặng 2
-   bên phát ở chặng 2
+Browser ↔ IdP: session at the IdP
+Browser ↔ application: session managed by the SP
 ```
 
-Ứng dụng phía dưới cần tin đúng bên phát hành trực tiếp theo kiến trúc đã thiết kế. Không mặc định có thể bỏ qua broker để tự diễn giải hoặc tin mọi thông tin từ upstream.
+Because of the IdP session, the user can enter another application without re-entering credentials if policy allows. However, each SP still maintains its own session state and lifetime.
 
-Mỗi chặng cần xác định trách nhiệm về định danh, thuộc tính, khóa và mức xác thực được chuyển tiếp.
+### Message Expiration Does Not Necessarily End the Session
 
-## 10. Ví dụ: ứng dụng quản lý chi phí là SP
+An assertion or ID Token has an acceptance window for authentication purposes. After the SP creates an internal session, the session lifecycle must be managed separately.
 
-Công ty triển khai một cổng chi phí với ba quyền: tạo đề nghị, xem báo cáo và duyệt hoàn tiền. Nhân viên xác thực tại IdP doanh nghiệp.
+Sessions should not be extended indefinitely merely because initial sign-in succeeded. Absolute lifetime, idle timeout, re-authentication requirements, and resource risk must be considered.
 
-Một thiết kế trách nhiệm có thể là:
+### Sign-Out Does Not Always Propagate Everywhere
 
-| Quyết định hoặc thao tác | Bên chịu trách nhiệm |
+Signing out of the SP usually terminates the session at the SP according to the application's capabilities. Signing out of the IdP also does not guarantee every SP immediately destroys its sessions.
+
+Federated logout mechanisms or lifecycle signals can help, but must be implemented, configured, and verified by both sides. Locking an IdP account primarily affects authentication steps requiring the IdP; existing sessions or other access methods at the SP still require evaluation.
+
+For emergency access revocation, it is necessary to know how the application architecture can terminate sessions, update active permissions, or invalidate tokens.
+
+### Protecting Application Sessions
+
+After authentication, the SP must securely create or update session identifiers, prevent continued use of an unsuitable session identifier, and protect cookies.
+
+Cookie attributes and callback behavior must be chosen appropriately for cross-domain redirect or form-post flows. Do not apply a rigid configuration and then disable security checks when callbacks break.
+
+Business endpoints still need session checks, permission checks, and relevant application protections. Federation does not replace protection against XSS, CSRF, or resource access controls.
+
+## 9. SP in Multi-IdP and Multi-Tenant Environments
+
+An SP may serve internal employees, enterprise customers, and partners. Each group may use a different IdP.
+
+### Sign-In Routing Does Not Create Trust
+
+Email domains, tenant hints, or screen selections can assist in choosing a sign-in flow. They do not prove the user belongs to an authorized organization or that the returned issuer is valid.
+
+The SP must bind the transaction to the expected trust relationship and verify the result in that context. Do not accept a different IdP merely because a user alters a URL parameter.
+
+### Separating Tenant Scopes
+
+If an application is multi-tenant, ensure account linking and permissions both carry the proper tenant scope. A user validly signed in under tenant A does not automatically have rights to tenant B's resources.
+
+Configuring the same IdP for multiple tenants also does not mean every account from that IdP is permitted into all tenants. Membership conditions, account links, and application permissions must still be checked.
+
+### Roles Shift by Relationship
+
+An identity broker can be an SP or RP to an upstream IdP while simultaneously acting as an IdP to downstream applications.
+
+```text
+Origin IdP → Broker → Application
+             ↑            ↑
+   recipient on hop 1   SP on hop 2
+   issuer on hop 2
+```
+
+Downstream applications must trust the right direct issuer according to the designed architecture. Do not assume one can bypass the broker to interpret or trust everything from upstream on its own.
+
+Each hop must define responsibilities regarding identifiers, attributes, keys, and forwarded authentication levels.
+
+## 10. Example: Expense Management Application as an SP
+
+The company deploys an expense portal with three permissions: create claims, view reports, and approve reimbursements. Employees authenticate at the corporate IdP.
+
+A responsibility design can look like:
+
+| Decision or Operation | Responsible Party |
 |---|---|
-| Kiểm tra thông tin xác thực và MFA theo chính sách đăng nhập | IdP |
-| Chỉ chấp nhận kết quả từ IdP đã cấu hình cho công ty | SP |
-| Liên kết chủ thể với đúng tài khoản cổng chi phí | SP cùng nguồn quản lý liên kết |
-| Xác định quyền duyệt hoàn tiền còn phù hợp | Chính sách và quy trình quản trị quyền |
-| Chặn thao tác duyệt khi tài khoản không có quyền | SP tại endpoint nghiệp vụ |
-| Quản lý phiên cổng chi phí | SP |
-| Cập nhật tài khoản khi nhân viên nghỉ việc | Quy trình vòng đời phối hợp IdP, IAM và SP |
+| Verify credentials and MFA per sign-in policy | IdP |
+| Accept results only from the IdP configured for the company | SP |
+| Link subject to the right expense portal account | SP together with the link management source |
+| Determine whether reimbursement approval permission remains appropriate | Access governance policy and process |
+| Block approval actions when the account lacks permission | SP at the business endpoint |
+| Manage expense portal sessions | SP |
+| Update accounts when employees leave | Lifecycle workflow coordinating IdP, IAM, and SP |
 
-Lan đăng nhập thành công nhưng chỉ có quyền tạo đề nghị. Nếu Lan gọi chức năng duyệt hoàn tiền, SP phải từ chối dù kết quả xác thực hoàn toàn hợp lệ.
+Lan signs in successfully, but only holds permission to create claims. If Lan invokes the reimbursement approval function, the SP must deny it even though the authentication result is completely valid.
 
-Khi Lan chuyển bộ phận và mất quyền duyệt, SP cần nhận hoặc tính lại trạng thái quyền theo cơ chế quản trị. Một assertion cũ hoặc phiên cũ không nên trở thành lý do duy trì quyền trái với chính sách.
+When Lan transfers departments and loses approval permission, the SP needs to receive or recompute permission state per governance mechanisms. A stale assertion or old session should not become a reason to maintain permissions against policy.
 
-Nếu IdP gặp sự cố, SP cần thực hiện chính sách khả dụng và phiên đã được thiết kế. Không giải quyết bằng cách chấp nhận thông điệp chưa xác minh hoặc bật một đường đăng nhập đặc quyền thiếu kiểm soát.
+If the IdP suffers an outage, the SP must execute its designed availability and session policies. Do not resolve it by accepting unverified messages or enabling an uncontrolled privileged sign-in path.
 
-## 11. Các tình huống lỗi và cách suy luận
+## 11. Failure Scenarios and Reasoning
 
-| Biểu hiện | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to Check | Direction to Handle |
 |---|---|---|
-| Phản hồi về sai endpoint | Cấu hình callback/ACS, tên miền, môi trường hoặc proxy sai | Đối chiếu giá trị đã đăng ký và địa chỉ công khai thực tế |
-| Chữ ký không xác minh được | Sai khóa, thay khóa, sai bên phát hoặc thông điệp không hợp lệ | Kiểm tra quan hệ tin cậy và lịch thay khóa; giữ nguyên kiểm tra bảo mật |
-| Audience không phù hợp | Dùng cấu hình của ứng dụng khác hoặc sai định danh SP/client | Sửa cấu hình đúng môi trường và bên nhận |
-| Thông điệp bị coi quá hạn | Sai lệch đồng hồ, độ trễ hoặc cấu hình hiệu lực | Kiểm tra đồng hồ và nguyên nhân; không mở rộng thời gian tùy ý |
-| Không tìm thấy tài khoản | Thiếu provisioning hoặc liên kết danh tính sai | Xử lý theo nguồn liên kết và chính sách JIT đã xác định |
-| Đăng nhập được nhưng thiếu quyền | Ánh xạ nhóm, vai trò hoặc đồng bộ quyền chưa phù hợp | Kiểm tra authorization riêng với authentication |
-| Chỉ lỗi ở một instance | Trạng thái giao dịch hoặc phiên chưa chia sẻ đúng | Kiểm tra thiết kế lưu trạng thái khi mở rộng nhiều instance |
-| Người dùng vào sai tenant | Định tuyến và liên kết không giữ phạm vi tổ chức | Kiểm tra issuer, giao dịch, tài khoản và quyền theo tenant |
+| Response goes to the wrong endpoint | Wrong callback/ACS configuration, domain, environment, or proxy | Match registered values against actual public address |
+| Signature fails verification | Wrong key, key rotation, wrong issuer, or invalid message | Check trust relationship and key schedule; keep security checks intact |
+| Mismatched audience | Using another application's configuration or wrong SP/client identifier | Fix configuration for the right environment and recipient |
+| Message treated as expired | Clock skew, latency, or validity configuration | Check clocks and root cause; do not extend windows arbitrarily |
+| Account not found | Missing provisioning or wrong identity link | Handle per linking source and defined JIT policy |
+| Signs in but lacks permissions | Group, role mapping, or permission sync misaligned | Inspect authorization separately from authentication |
+| Fails on only one instance | Transaction or session state not shared properly | Inspect state storage design when scaling across multiple instances |
+| User enters the wrong tenant | Routing and linking fail to preserve organization scope | Inspect issuer, transaction, account, and per-tenant permissions |
 
-Nếu có reverse proxy, SP cần biết địa chỉ bên ngoài đúng nhưng không được tin mọi header do client cung cấp. Cấu hình tin cậy proxy phải phù hợp hạ tầng, tránh để đầu vào không kiểm soát làm thay đổi URL được sử dụng trong kiểm tra.
+If there is a reverse proxy, the SP needs to know the right external address, but must not trust arbitrary client-supplied headers. Proxy trust configuration must match the infrastructure, avoiding uncontrolled inputs altering URLs used in checks.
 
-### Logging và kiểm chứng
+### Logging and Verification
 
-Log nên có mã tương quan giao dịch, quan hệ tin cậy, thời điểm, kết quả kiểm tra và mã lỗi phù hợp. Không ghi toàn bộ assertion, token, cookie phiên hoặc bí mật vào log chỉ để tiện chẩn đoán.
+Logs should include transaction correlation IDs, trust relationship, timestamp, check outcome, and appropriate error codes. Do not log full assertions, tokens, session cookies, or secrets merely for diagnostic convenience.
 
-Khi kiểm chứng tích hợp, cần có cả tình huống chấp nhận đầu vào hợp lệ và từ chối đầu vào không phù hợp: sai issuer, sai audience, quá hạn, sai tương quan, dùng lại hoặc tài khoản bị đình chỉ.
+When verifying an integration, include both cases accepting valid inputs and cases rejecting invalid ones: wrong issuer, wrong audience, expired, wrong correlation, reuse, or suspended account.
 
-Một ca đăng nhập thành công không chứng minh mọi kiểm tra từ chối đang hoạt động. Tương tự, thông báo “access denied” cần được phân loại để biết thất bại ở bước xác thực thông điệp, liên kết tài khoản hay authorization.
+A single successful sign-in case does not prove all rejection checks are working. Similarly, "access denied" messages should be categorized so one knows whether the failure occurred at message verification, account linking, or authorization.
 
-## 12. Quản lý SP trong vận hành IAM
+## 12. Managing SPs in IAM Operations
 
-Một SP cần có chủ ứng dụng và người chịu trách nhiệm cho quan hệ federation. Các cấu hình quan trọng nên được quản lý như thay đổi bảo mật.
+An SP needs an application owner and someone accountable for the federation relationship. Critical configurations should be managed like security changes.
 
-### Thay khóa và cập nhật metadata
+### Rotating Keys and Updating Metadata
 
-Thay khóa cần phối hợp khả năng hỗ trợ của hai bên, thời điểm hiệu lực và cách cập nhật thông tin xác minh. Nếu có khoảng chuyển tiếp, chỉ chấp nhận các khóa còn thuộc chính sách tin cậy trong giai đoạn đó.
+Key rotation requires coordinating both parties' capabilities, effective times, and how verification information is updated. If there is a transition window, accept only keys still within trust policy during that period.
 
-Không giữ khóa cũ vô thời hạn, cũng không tắt xác minh chữ ký khi gặp lỗi sau thay khóa. Khi nghi ngờ khóa bị lộ, cần quy trình xử lý sự cố, đánh giá thông điệp và phiên có thể bị ảnh hưởng theo kiến trúc thực tế.
+Do not keep old keys indefinitely, and do not disable signature verification when errors occur after a key change. When key compromise is suspected, an incident response process is needed to evaluate potentially affected messages and sessions in the actual architecture.
 
-### Vòng đời tài khoản và quyền
+### Account and Permission Lifecycle
 
-Federation cần phối hợp với provisioning, deprovisioning, quản trị vai trò và rà soát quyền. SP nên xác định rõ hệ thống nào có thẩm quyền về trạng thái tài khoản, thuộc tính và từng nhóm quyền.
+Federation must coordinate with provisioning, deprovisioning, role management, and access reviews. The SP should clearly identify which system is authoritative for account state, attributes, and each permission group.
 
-Nếu một thay đổi thủ công tại SP bị hệ thống đồng bộ đảo ngược, đó là dấu hiệu mô hình nguồn có thẩm quyền hoặc cơ chế ngoại lệ chưa rõ.
+If a manual change at the SP is repeatedly overwritten by a synchronization system, that is a sign the authoritative-source model or exception mechanism is unclear.
 
-### Giảm dữ liệu chia sẻ
+### Minimizing Shared Data
 
-SP chỉ nên yêu cầu thuộc tính cần cho mục đích được xác định. Không cần nhận toàn bộ hồ sơ nhân sự để biết người dùng có được truy cập một cổng báo cáo hay không.
+An SP should only request attributes needed for a defined purpose. There is no need to receive an entire HR profile just to know whether a user may access a reporting portal.
 
-Thông tin nhận được cũng cần được bảo vệ tại ứng dụng. Việc IdP truyền dữ liệu qua một thông điệp hợp lệ không làm mất trách nhiệm quản lý dữ liệu và quyền đọc tại SP.
+Received information must also be protected at the application. Having the IdP transmit data in a valid message does not remove the SP's responsibility for data management and read permissions.
 
-### Những điều cần giữ rõ
+### Points to Keep Clear
 
-- Tin IdP nào, cho tổ chức nào và dựa trên cấu hình nào.
-- Thông điệp đã được kiểm tra đúng mục đích hay chưa.
-- Danh tính ngoài ứng dụng được liên kết với tài khoản nào.
-- Quyền nào do SP quyết định hoặc nhận từ nguồn quản trị.
-- Phiên kết thúc, quyền thay đổi và tài khoản nghỉ việc được xử lý ra sao.
-- Bằng chứng nào đủ để xác nhận từng bước trong phạm vi thực tế.
+- Which IdP is trusted, for which organization, and based on which configuration.
+- Whether messages have been verified for the right purpose.
+- Which account external identities are linked to.
+- Which permissions are decided by the SP or received from a governance source.
+- How session termination, permission changes, and offboarded accounts are handled.
+- Which evidence suffices to confirm each step within the actual scope.
 
-Service Provider là nơi kết quả xác thực liên kết trở thành một phiên ứng dụng và các quyết định truy cập cụ thể. Một SP được thiết kế tốt giữ được ranh giới giữa tin cậy IdP, nhận diện tài khoản và cho phép hành động, đồng thời quản lý vòng đời quyền cùng phiên theo nhu cầu của dịch vụ.
+The Service Provider is where federated authentication results become an application session and concrete access decisions. A well-designed SP preserves the boundaries between IdP trust, account identification, and action authorization, while managing the permission and session lifecycle according to the service's needs.

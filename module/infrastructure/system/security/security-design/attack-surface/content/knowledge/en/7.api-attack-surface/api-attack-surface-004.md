@@ -1,299 +1,299 @@
-# gRPC endpoint: kiểm kê và bảo vệ điểm cuối gRPC
+# gRPC endpoint: inventorying and protecting gRPC endpoints
 
-**gRPC endpoint** là điểm giao tiếp mà qua đó một client gọi một method được cung cấp bởi dịch vụ gRPC. gRPC thường chạy trên HTTP/2, dùng Protocol Buffers (Protobuf) để mô tả service, method và cấu trúc thông điệp. Một lời gọi thường được định tuyến theo đường dẫn dạng `/package.Service/Method`; dữ liệu request và response được mã hóa theo schema Protobuf, còn metadata và status được truyền qua header cùng trailer của HTTP/2.
+A **gRPC endpoint** is a communication point through which a client invokes a method provided by a gRPC service. gRPC typically runs over HTTP/2 and uses Protocol Buffers (Protobuf) to describe services, methods, and message structures. A call is usually routed along a path of the form `/package.Service/Method`; request and response payloads are serialized according to the Protobuf schema, while metadata and status are carried in HTTP/2 headers and trailers.
 
-Trong quản lý bề mặt tấn công API, kiểm kê gRPC cần nhận diện cả service lẫn từng method, kiểu giao tiếp, dữ liệu trao đổi, danh tính gọi, quyền cần thiết và hạ tầng trung gian. Chỉ ghi hostname hoặc cổng là chưa đủ: cùng một listener có thể cung cấp nhiều service, mỗi service có nhiều method và mỗi method có mức độ nhạy cảm khác nhau. Một method đọc trạng thái công khai có thể có yêu cầu bảo vệ khác với method thay đổi quyền, xuất dữ liệu hoặc thực hiện giao dịch.
+In API attack surface management, gRPC inventorying must identify both services and individual methods, communication patterns, exchanged data, calling identities, required permissions, and intermediary infrastructure. Recording only a hostname or port is insufficient: a single listener can host multiple services, each service has multiple methods, and each method carries a different sensitivity level. A method reading public status has different protection requirements than a method modifying permissions, exporting data, or executing transactions.
 
-**gRPC endpoint inventory** là danh mục có cấu trúc về các service và method gRPC, địa chỉ truy cập, schema, kiểu streaming, cơ chế xác thực/phân quyền, dữ liệu, owner, phụ thuộc và kiểm soát vận hành. Danh mục giúp xác định điểm vào của API, hiểu ranh giới tin cậy và ưu tiên gia cố những method có thể gây tác động lớn.
+A **gRPC endpoint inventory** is a structured catalog of gRPC services and methods, access addresses, schemas, streaming styles, authentication/authorization mechanisms, data, owners, dependencies, and operational controls. The catalog helps identify API entry points, understand trust boundaries, and prioritize hardening for high-impact methods.
 
-## 1. gRPC endpoint là gì?
+## 1. What is a gRPC endpoint?
 
-Trong gRPC, service định nghĩa một nhóm method. Client gọi method thông qua stub được tạo từ schema `.proto` hoặc thông qua client tương thích. Mỗi method có kiểu request, kiểu response và một trong bốn kiểu giao tiếp chính:
+In gRPC, a service defines a group of methods. Clients invoke methods via stubs generated from a `.proto` schema or via compatible clients. Each method has a request type, a response type, and one of four primary communication patterns:
 
-| Kiểu method | Cách trao đổi | Ví dụ sử dụng |
+| Method Style | Exchange Pattern | Usage Example |
 |---|---|---|
-| Unary RPC | Một request và một response | Tra cứu hồ sơ, tạo đơn hàng |
-| Server streaming | Một request, nhiều response từ server | Theo dõi trạng thái, nhận luồng sự kiện |
-| Client streaming | Nhiều request, một response | Gửi lô dữ liệu hoặc nội dung theo từng phần |
-| Bidirectional streaming | Hai phía gửi nhiều message trong cùng một luồng | Đồng bộ trạng thái hoặc trao đổi sự kiện hai chiều |
+| Unary RPC | One request and one response | Looking up a profile, creating an order |
+| Server streaming | One request, multiple responses from server | Monitoring status, receiving event streams |
+| Client streaming | Multiple requests, one response | Uploading a batch of data or chunked content |
+| Bidirectional streaming | Both sides send multiple messages in one stream | Synchronizing state or two-way event exchange |
 
-Một endpoint gRPC thường được xác định bởi tổ hợp địa chỉ server, service và method. Ví dụ `api.example.com:443` có thể cung cấp method `/commerce.orders.v1.OrderService/GetOrder`. Cổng `443` chỉ là ví dụ; gRPC có thể dùng cổng khác theo cấu hình. Không nên suy ra loại dịch vụ chỉ từ số cổng.
+A gRPC endpoint is typically identified by the combination of server address, service, and method. For example, `api.example.com:443` may expose the method `/commerce.orders.v1.OrderService/GetOrder`. Port `443` is only an example; gRPC can use other ports depending on configuration. Service types should not be inferred solely from port numbers.
 
-### 1.1. Thành phần của một lời gọi
+### 1.1. Components of a call
 
-Một lời gọi gRPC điển hình có các thành phần:
+A typical gRPC call consists of:
 
-- **Transport:** kết nối HTTP/2, thường được bảo vệ bằng TLS.
-- **Path:** định danh package, service và method.
-- **Headers và metadata:** thông tin định tuyến, xác thực, tracing hoặc ngữ cảnh ứng dụng.
-- **Message:** request hoặc response được mã hóa theo Protobuf.
-- **Trailers:** metadata cuối luồng, thường chứa `grpc-status` và có thể có `grpc-message`.
-- **Deadline và cancellation:** giới hạn thời gian xử lý và tín hiệu hủy lời gọi.
+- **Transport:** an HTTP/2 connection, usually protected with TLS.
+- **Path:** identifies the package, service, and method.
+- **Headers and metadata:** routing, authentication, tracing, or application context information.
+- **Message:** Protobuf-encoded request or response payload.
+- **Trailers:** end-of-stream metadata, typically containing `grpc-status` and optionally `grpc-message`.
+- **Deadline and cancellation:** processing time limit and call cancellation signal.
 
-Các thành phần này đều có ý nghĩa khi kiểm kê. Ví dụ, một method có thể yêu cầu token trong metadata, giới hạn deadline, nhận message lớn hoặc duy trì stream lâu dài. Nếu chỉ xem định nghĩa `.proto`, các kiểm soát runtime và cấu hình transport có thể bị bỏ sót.
+All of these components matter during inventorying. For instance, a method may require a token in metadata, enforce deadlines, accept large messages, or maintain long-lived streams. Inspecting only `.proto` definitions can miss runtime controls and transport configurations.
 
-### 1.2. gRPC, gRPC-Web và HTTP API gateway
+### 1.2. gRPC, gRPC-Web, and HTTP API gateways
 
-gRPC tiêu chuẩn thường dùng HTTP/2 và Protobuf. gRPC-Web là biến thể dành cho môi trường trình duyệt, thường đi qua proxy hoặc gateway có khả năng chuyển đổi giao thức. Một số hệ thống cũng công bố REST/JSON thông qua gRPC-Gateway hoặc Envoy transcoding.
+Standard gRPC typically uses HTTP/2 and Protobuf. gRPC-Web is a browser-oriented variant that usually traverses a proxy or gateway performing protocol translation. Some systems also expose REST/JSON via gRPC-Gateway or Envoy transcoding.
 
-Khi một service được tiếp cận qua nhiều giao thức, hãy kiểm kê từng đường vào và liên kết chúng với cùng service/method phía sau. Chính sách xác thực, CORS, rate limit, log và kiểm tra dữ liệu ở gateway có thể khác với chính sách tại gRPC server. Không giả định bảo vệ ở một giao diện tự động áp dụng cho mọi đường truy cập khác.
+When a service is reachable over multiple protocols, inventory every entry path and link them to the underlying service/method. Authentication, CORS, rate limiting, logging, and data validation policies at the gateway may differ from those at the gRPC server. Do not assume protections on one interface automatically apply to other access paths.
 
-## 2. Vì sao cần kiểm kê gRPC endpoint?
+## 2. Why inventory gRPC endpoints?
 
-gRPC thường được dùng cho giao tiếp service-to-service, backend nội bộ, nền tảng cloud và các hệ thống xử lý dữ liệu. Vì vậy, một số endpoint không xuất hiện trong danh sách website hoặc API REST công khai. Tuy nhiên, endpoint nội bộ vẫn có thể bị tiếp cận qua workload bị xâm phạm, mạng đối tác, VPN, gateway cấu hình sai hoặc danh tính có quyền quá rộng.
+gRPC is commonly used for service-to-service communication, internal backends, cloud platforms, and data processing systems. Consequently, many endpoints do not appear in lists of public websites or public REST APIs. However, internal endpoints can still be reached through compromised workloads, partner networks, VPNs, misconfigured gateways, or overly privileged identities.
 
-Kiểm kê gRPC giúp tổ chức:
+Inventorying gRPC helps organizations:
 
-- Tìm service và method chưa có trong service catalog hoặc API inventory.
-- Phân biệt method đọc, ghi, quản trị và method có tác động nghiệp vụ lớn.
-- Xác định endpoint public, private, mesh-only hoặc chỉ dành cho workload cụ thể.
-- Biết client và workload nào có thể gọi từng method.
-- Đánh giá xác thực, phân quyền theo method và quyền trên từng đối tượng.
-- Nhận diện server reflection, health checking và endpoint phụ trợ.
-- Kiểm soát message size, streaming, deadline, concurrency và giới hạn tài nguyên.
-- Liên kết schema, repository, pipeline, proxy, service mesh và hệ thống giám sát.
-- Theo dõi thay đổi schema, method, listener và quyền truy cập theo vòng đời.
+- Discover services and methods missing from the service catalog or API inventory.
+- Distinguish read, write, administrative, and high-business-impact methods.
+- Identify public, private, mesh-only, or workload-restricted endpoints.
+- Know which clients and workloads can invoke each method.
+- Evaluate authentication, method-level authorization, and per-object permissions.
+- Identify server reflection, health checking, and auxiliary endpoints.
+- Control message sizes, streaming, deadlines, concurrency, and resource limits.
+- Link schemas, repositories, pipelines, proxies, service meshes, and monitoring systems.
+- Track changes to schemas, methods, listeners, and access permissions over the lifecycle.
 
-Một service gRPC có thể không có giao diện người dùng nhưng vẫn xử lý dữ liệu nhạy cảm hoặc cấp quyền cho dịch vụ khác. Việc kiểm kê cần dựa trên khả năng tương tác và tác động của method, không dựa vào việc API có được gọi trực tiếp bởi người dùng hay không.
+A gRPC service may have no user interface yet still process sensitive data or grant permissions to other services. Inventorying must be based on reachability and method impact, not on whether the API is directly invoked by end users.
 
-## 3. Phạm vi tài sản và nguồn phát hiện
+## 3. Asset scope and discovery sources
 
-Trước khi thu thập, xác định tổ chức, cloud account, cluster, network zone, môi trường và dịch vụ nằm trong phạm vi. Cần phân biệt endpoint do tổ chức quản lý với endpoint của nhà cung cấp hoặc đối tác. Một hostname nội bộ có thể định tuyến đến workload thuộc tenant khác; quyền kiểm tra cần được xác nhận riêng.
+Before collecting data, define the organizations, cloud accounts, clusters, network zones, environments, and services in scope. Distinguish organization-managed endpoints from vendor or partner endpoints. An internal hostname may route to workloads belonging to another tenant; testing authorization must be confirmed separately.
 
-### 3.1. Nguồn schema và mã nguồn
+### 3.1. Schema and source code sources
 
-Các nguồn hữu ích gồm:
+Useful sources include:
 
-- File `.proto` và repository chứa định nghĩa service, method, message, enum và package.
-- Code server/client, generated stub và interceptor.
-- API specification, tài liệu service catalog và sơ đồ kiến trúc.
-- Build manifest, dependency manifest và artifact registry.
-- Pipeline CI/CD tạo hoặc triển khai gRPC service.
-- Schema registry hoặc kho descriptor được tổ chức quản lý.
+- `.proto` files and repositories containing service, method, message, enum, and package definitions.
+- Server/client code, generated stubs, and interceptors.
+- API specifications, service catalog documentation, and architecture diagrams.
+- Build manifests, dependency manifests, and artifact registries.
+- CI/CD pipelines building or deploying gRPC services.
+- Organization-managed schema registries or descriptor stores.
 
-Schema cho biết hợp đồng giao tiếp dự kiến, nhưng không chứng minh method đang được triển khai hoặc được bật trong runtime. Một service có thể đăng ký thêm implementation động, hoặc bản triển khai cũ vẫn cung cấp method đã bị xóa khỏi repository hiện tại. Cần đối chiếu schema với cấu hình và trạng thái runtime.
+Schemas describe the intended communication contract, but do not prove a method is deployed or enabled at runtime. A service might register additional dynamic implementations, or an older deployment might still serve methods removed from the current repository. Reconcile schemas with configurations and runtime state.
 
-### 3.2. Nguồn hạ tầng và mạng
+### 3.2. Infrastructure and network sources
 
-Cloud inventory, Kubernetes service/ingress, service mesh, load balancer, API gateway, DNS, firewall, security group và cấu hình proxy có thể cho biết địa chỉ listener, port, protocol và đường truy cập. Kiểm kê cả listener nội bộ, listener public, kết nối liên vùng và kết nối từ đối tác.
+Cloud inventories, Kubernetes services/ingress, service meshes, load balancers, API gateways, DNS, firewalls, security groups, and proxy configurations reveal listener addresses, ports, protocols, and access paths. Inventory internal listeners, public listeners, cross-zone links, and partner connections.
 
-Với HTTP/2, xác định proxy hoặc load balancer có hỗ trợ gRPC end-to-end hay có chuyển đổi giao thức. Ghi rõ nơi TLS kết thúc, nơi mã hóa lại và nơi xác thực client được thực hiện. Nếu TLS kết thúc tại proxy, cần hiểu cách proxy xác minh upstream và truyền danh tính đến backend.
+For HTTP/2, determine whether proxies or load balancers support end-to-end gRPC or perform protocol translation. Record where TLS terminates, where re-encryption occurs, and where client authentication happens. If TLS terminates at a proxy, understand how the proxy authenticates to upstreams and forwards identity to backends.
 
-### 3.3. Nguồn runtime và quan sát
+### 3.3. Runtime and observational sources
 
-Log ứng dụng, access log proxy, service mesh telemetry, distributed tracing, audit log và metric có thể cho biết service/method nào đang được gọi, client nào gọi và status trả về. Dữ liệu này giúp phát hiện method đang hoạt động nhưng chưa được đăng ký hoặc method cũ vẫn nhận traffic.
+Application logs, proxy access logs, service mesh telemetry, distributed tracing, audit logs, and metrics show which services/methods are invoked, which clients call them, and what statuses are returned. This data helps catch active unregistered methods or legacy methods still receiving traffic.
 
-Log không có lời gọi trong một khoảng thời gian không chứng minh method không tồn tại. Method có thể chỉ được gọi theo sự kiện, theo mùa vụ hoặc trong quy trình khẩn cấp. Hãy đối chiếu với owner, schema và cấu hình trước khi quyết định ngừng.
+Logs showing no calls over a window do not prove a method does not exist. A method may only be called on events, seasonally, or during emergency procedures. Reconcile with owners, schemas, and configurations before deciding to retire it.
 
-### 3.4. Nguồn danh tính và quyền
+### 3.4. Identity and permission sources
 
-IAM, workload identity, service account, certificate inventory, secrets manager, OAuth/OIDC client registry và chính sách service mesh giúp xác định client nào có thể kết nối. Đối chiếu danh tính với quyền gọi service và quyền thực hiện từng method. Không chỉ ghi “có mTLS” hoặc “có token”; cần xác định danh tính được xác minh và quyền thực tế được cấp.
+IAM, workload identities, service accounts, certificate inventories, secrets managers, OAuth/OIDC client registries, and service mesh policies help identify which clients can connect. Map identities to service invocation rights and individual method permissions. Do not simply write "uses mTLS" or "uses tokens"; specify the verified identity and effective granted permissions.
 
-## 4. Các trường thông tin cần có trong inventory
+## 4. Information fields required in the inventory
 
-Nên tạo bản ghi ở cả cấp service và method. Cấp service mô tả listener, owner và hạ tầng; cấp method mô tả hành vi, dữ liệu, kiểu streaming và chính sách truy cập.
+Create records at both the service and method levels. The service level describes listeners, owners, and infrastructure; the method level describes behavior, data, streaming style, and access policies.
 
-| Nhóm | Trường thông tin | Câu hỏi cần trả lời |
+| Group | Information Field | Questions to Answer |
 |---|---|---|
-| Định danh | Service ID, package, service name, method name | Đây là service/method nào? |
-| Địa chỉ | Hostname, port, authority, network zone | Client tiếp cận qua đường nào? |
-| Giao thức | HTTP/2, TLS, gRPC-Web hoặc gateway translation | Giao thức nào được dùng trên từng đoạn? |
-| Schema | Proto file, descriptor version, request/response type | Dữ liệu được mô tả như thế nào? |
-| Kiểu RPC | Unary, server streaming, client streaming, bidirectional | Luồng request/response hoạt động ra sao? |
-| Exposure | Public, private, mesh-only, partner, restricted | Chủ thể nào có thể tiếp cận? |
-| Identity | User, service account, workload identity, certificate | Ai hoặc workload nào gọi method? |
-| Authorization | Method permission, resource scope, tenant boundary | Caller được phép làm gì trên tài nguyên nào? |
-| Data | Loại dữ liệu, độ nhạy, nơi lưu và đích gửi | Dữ liệu nào đi qua method? |
-| Runtime limits | Deadline, message size, stream duration, concurrency | Tài nguyên được giới hạn ra sao? |
-| Controls | TLS/mTLS, interceptor, rate limit, audit, validation | Kiểm soát nào đang được áp dụng? |
-| Dependencies | Proxy, mesh, database, queue, downstream service | Method phụ thuộc vào thành phần nào? |
-| Ownership | Owner team, technical contact, business service | Ai chịu trách nhiệm? |
-| Lifecycle | Active, deprecated, disabled, review date | Method còn cần thiết không? |
+| Identification | Service ID, package, service name, method name | Which service/method is this? |
+| Address | Hostname, port, authority, network zone | Along which path do clients reach it? |
+| Protocol | HTTP/2, TLS, gRPC-Web, or gateway translation | Which protocol is used on each hop? |
+| Schema | Proto file, descriptor version, request/response type | How is the data described? |
+| RPC Type | Unary, server streaming, client streaming, bidirectional | How does the request/response flow behave? |
+| Exposure | Public, private, mesh-only, partner, restricted | Which subjects can reach it? |
+| Identity | User, service account, workload identity, certificate | Who or which workload calls the method? |
+| Authorization | Method permission, resource scope, tenant boundary | What is the caller allowed to do on which resources? |
+| Data | Data types, sensitivity, storage locations, destinations | What data passes through the method? |
+| Runtime limits | Deadline, message size, stream duration, concurrency | How are resources bounded? |
+| Controls | TLS/mTLS, interceptor, rate limit, audit, validation | Which controls are enforced? |
+| Dependencies | Proxy, mesh, database, queue, downstream service | Which components does the method depend on? |
+| Ownership | Owner team, technical contact, business service | Who is responsible? |
+| Lifecycle | Active, deprecated, disabled, review date | Is the method still needed? |
 
-Nếu chưa xác định được một trường, dùng trạng thái `unknown` hoặc `pending-validation` và giao owner xác minh. Không suy ra exposure từ tên service, tên namespace hoặc port mặc định.
+If a field cannot yet be determined, use an `unknown` or `pending-validation` state and assign an owner to verify it. Do not infer exposure from service names, namespace names, or default ports.
 
-### 4.1. Ghi nhận method riêng biệt
+### 4.1. Recording individual methods separately
 
-Một service có thể có method như `GetOrder`, `CreateOrder`, `CancelOrder` và `ExportOrders`. Dù cùng dùng một listener và cùng schema package, mức tác động khác nhau. Inventory nên ghi nhận từng method, loại RPC, loại dữ liệu, quyền và giới hạn riêng.
+A service may expose methods like `GetOrder`, `CreateOrder`, `CancelOrder`, and `ExportOrders`. Although they share a listener and schema package, their impact levels differ. The inventory should record each method, RPC style, data type, permissions, and specific limits individually.
 
-Ví dụ, `GetOrder` cần xác minh caller có quyền đọc đúng đơn hàng và tenant; `CancelOrder` cần kiểm tra quyền thay đổi trạng thái, tính hợp lệ nghiệp vụ và chống xử lý lặp; `ExportOrders` có thể cần giới hạn phạm vi, phê duyệt hoặc audit đặc biệt vì tạo dữ liệu hàng loạt.
+For example, `GetOrder` must verify the caller has permission to read the exact order and tenant; `CancelOrder` must verify state-modification rights, business validity, and duplicate-processing protection; `ExportOrders` may require scope limits, approvals, or special auditing because it produces bulk data.
 
-### 4.2. Schema và tương thích phiên bản
+### 4.2. Schemas and version compatibility
 
-Protobuf schema là hợp đồng giữa client và server. Khi ghi nhận phiên bản, lưu repository hoặc descriptor được dùng để build, package, version và lịch sử thay đổi. Thay đổi field number, kiểu dữ liệu, enum hoặc semantics có thể ảnh hưởng client cũ.
+A Protobuf schema is a contract between client and server. When recording versions, note the repository or descriptor used to build, package, version, and change history. Changing field numbers, data types, enums, or semantics can affect older clients.
 
-Khi chỉnh schema, không tái sử dụng field number đã xóa; nên đánh dấu field hoặc tên đã bỏ bằng `reserved` theo quy tắc Protobuf. Thay đổi tương thích cần được kiểm tra với client đang triển khai. Schema registry và artifact cần có owner, quyền ghi và lịch sử để tránh descriptor không rõ nguồn gốc được đưa vào sử dụng.
+When editing schemas, do not reuse removed field numbers; mark removed fields or names with `reserved` per Protobuf rules. Compatibility changes must be checked against deployed clients. Schema registries and artifacts require owners, write permissions, and history to prevent unverified descriptors from entering use.
 
-## 5. Xác thực, phân quyền và ranh giới tin cậy
+## 5. Authentication, authorization, and trust boundaries
 
-gRPC không tự động cung cấp chính sách xác thực và phân quyền cho mọi ứng dụng. Cơ chế bảo vệ phụ thuộc vào transport credentials, metadata, interceptor, identity provider và logic nghiệp vụ.
+gRPC does not automatically provide an authentication and authorization policy for every application. Protection depends on transport credentials, metadata, interceptors, identity providers, and business logic.
 
-### 5.1. TLS và mutual TLS
+### 5.1. TLS and mutual TLS
 
-TLS bảo vệ tính bí mật và toàn vẹn dữ liệu trên đường truyền, đồng thời xác minh server theo chứng thư. Mutual TLS (mTLS) bổ sung xác minh chứng thư client để server có thể xác định workload hoặc tổ chức gọi. Cần quản lý vòng đời chứng thư, CA tin cậy, SAN, thời hạn, thu hồi và luân chuyển khóa.
+TLS protects confidentiality and integrity in transit while authenticating the server via certificate. Mutual TLS (mTLS) adds client certificate verification so the server can identify the calling workload or organization. Manage certificate lifecycles, trusted CAs, SANs, expiration, revocation, and key rotation.
 
-Nếu TLS kết thúc tại load balancer hoặc service mesh sidecar, ghi nhận rõ ranh giới mã hóa. Đảm bảo kết nối từ proxy đến backend được bảo vệ theo yêu cầu và backend chỉ tin metadata danh tính được proxy xác thực qua kênh đáng tin cậy. Không chấp nhận header danh tính do client bên ngoài tự đặt nếu chưa được gateway loại bỏ và tái tạo an toàn.
+If TLS terminates at a load balancer or service mesh sidecar, document the encryption boundary clearly. Ensure proxy-to-backend connections are protected as required and backends only trust identity metadata verified by the proxy over a trusted channel. Never accept externally supplied client identity headers unless the gateway strips and regenerates them securely.
 
-### 5.2. Metadata và token
+### 5.2. Metadata and tokens
 
-gRPC metadata thường được truyền dưới dạng HTTP/2 headers. Ứng dụng có thể dùng metadata để gửi bearer token, tenant ID, request ID, tracing context hoặc thông tin nghiệp vụ. Metadata nhị phân thường dùng hậu tố `-bin` theo quy tắc thư viện gRPC.
+gRPC metadata is typically transmitted as HTTP/2 headers. Applications may use metadata to send bearer tokens, tenant IDs, request IDs, tracing context, or business details. Binary metadata uses the `-bin` suffix per gRPC library conventions.
 
-Không ghi token, cookie hoặc secret vào log. Metadata do client cung cấp không được mặc nhiên tin cậy; tenant ID hoặc user ID trong metadata cần được đối chiếu với danh tính đã xác thực và quyền phía server. Giới hạn kích thước metadata để tránh yêu cầu bất thường tiêu thụ tài nguyên.
+Do not log tokens, cookies, or secrets. Client-supplied metadata must not be trusted implicitly; tenant IDs or user IDs in metadata must be validated against the authenticated identity and server-side permissions. Limit metadata size to prevent abnormal requests from consuming resources.
 
-### 5.3. Phân quyền theo service, method và đối tượng
+### 5.3. Service-, method-, and object-level authorization
 
-Xác thực cho biết caller là ai; phân quyền quyết định caller được thực hiện hành động nào. Cần kiểm tra quyền ở server cho từng method và từng đối tượng dữ liệu. Một policy có thể cho phép workload gọi `GetOrder`, nhưng vẫn cần kiểm tra workload đó có quyền đọc đúng order ID và tenant hay không.
+Authentication tells who the caller is; authorization determines which actions the caller can perform. Check permissions on the server for each method and each data object. A policy might allow a workload to invoke `GetOrder`, yet it must still verify that the workload is authorized to read that specific order ID and tenant.
 
-Không dựa vào tên method hoặc package để quyết định mức tin cậy. Một service nội bộ có thể được gọi bởi nhiều workload với quyền khác nhau. Áp dụng least privilege, tách quyền đọc/ghi/quản trị và thu hồi danh tính không còn sử dụng.
+Do not rely on method or package names to determine trust levels. An internal service may be called by many workloads with different privileges. Apply least privilege, separate read/write/admin permissions, and revoke unused identities.
 
-### 5.4. Interceptor và kiểm soát tập trung
+### 5.4. Interceptors and centralized controls
 
-Client interceptor và server interceptor có thể triển khai logging, tracing, xác thực, phân quyền, deadline hoặc xử lý lỗi dùng chung. Đây là cơ chế hữu ích nhưng cần xác minh rằng interceptor được gắn vào mọi server, service và method cần bảo vệ. Một server mới hoặc method được đăng ký ngoài wrapper chung có thể bỏ qua kiểm soát dự kiến.
+Client and server interceptors can implement shared logging, tracing, authentication, authorization, deadlines, or error handling. While useful, verify that interceptors are attached to every server, service, and method needing protection. A newly added server or method registered outside the common wrapper could bypass intended controls.
 
-Logic nhạy cảm vẫn cần được thực thi ở lớp phù hợp. Ví dụ, kiểm tra quyền trên từng bản ghi nên nằm gần logic nghiệp vụ và dữ liệu; không chỉ dựa vào interceptor kiểm tra role tổng quát.
+Sensitive logic still needs enforcement at the appropriate layer. For example, per-record permission checks belong near business and data logic rather than relying solely on a coarse role-checking interceptor.
 
-## 6. Reflection, health checking và endpoint phụ trợ
+## 6. Reflection, health checking, and auxiliary endpoints
 
-Ngoài service nghiệp vụ, gRPC có thể cung cấp các service phụ trợ. Chúng cần được đưa vào inventory vì có thể tiết lộ thông tin hoặc ảnh hưởng khả năng quan sát và vận hành.
+Beyond business services, gRPC may expose auxiliary services. These must be included in the inventory because they can disclose information or affect observability and operations.
 
 ### 6.1. Server reflection
 
-gRPC Server Reflection cho phép client truy vấn descriptor để khám phá service, method và schema mà server công bố. Công cụ như `grpcurl` có thể dùng reflection để liệt kê service và mô tả method khi tính năng này được bật.
+gRPC Server Reflection lets clients query descriptors to discover services, methods, and schemas published by the server. Tools like `grpcurl` can use reflection to list services and describe methods when enabled.
 
-Reflection hữu ích cho phát triển và gỡ lỗi, nhưng nếu mở rộng không cần thiết ở production có thể tiết lộ cấu trúc API, tên method và kiểu dữ liệu. Bản thân reflection không đồng nghĩa có quyền gọi method nghiệp vụ. Cần quyết định rõ môi trường nào được bật, ai được truy cập và có cần giới hạn qua mạng quản trị hoặc danh tính riêng không.
+Reflection is helpful for development and debugging, but leaving it broadly open in production can disclose API structure, method names, and data types. Reflection itself does not grant permission to invoke business methods. Explicitly decide which environments enable it, who can access it, and whether it should be restricted via a management network or dedicated identity.
 
-Nếu reflection bị tắt trong production, vẫn có thể kiểm kê bằng `.proto`, descriptor set, tài liệu API hoặc schema registry được quản lý. Không bật reflection công khai chỉ để tiện kiểm kê.
+If reflection is disabled in production, inventorying can still use `.proto` files, descriptor sets, API documentation, or a managed schema registry. Do not enable public reflection merely for inventory convenience.
 
 ### 6.2. Health checking
 
-gRPC Health Checking Protocol thường cung cấp service `grpc.health.v1.Health` với method `Check` và `Watch`. Load balancer hoặc orchestrator có thể dùng health status để quyết định gửi traffic đến instance. Inventory cần ghi service name được kiểm tra, endpoint, nguồn gọi và dữ liệu trạng thái được tiết lộ.
+The gRPC Health Checking Protocol typically provides service `grpc.health.v1.Health` with methods `Check` and `Watch`. Load balancers or orchestrators use health status to decide whether to route traffic to an instance. The inventory should record checked service names, endpoints, callers, and exposed status details.
 
-Health endpoint nên trả thông tin tối thiểu cần thiết cho vận hành. Không đưa stack trace, secret, thông tin kết nối hoặc chi tiết cấu hình nhạy cảm vào health response. Nếu health service được truy cập từ mạng rộng, xem xét giới hạn exposure và rate.
+Health endpoints should return the minimum information needed for operations. Do not include stack traces, secrets, connection strings, or sensitive configuration details in health responses. If the health service is accessible from broad networks, consider restricting exposure and rate.
 
-### 6.3. Metrics, admin và debug service
+### 6.3. Metrics, admin, and debug services
 
-Một tiến trình gRPC có thể đồng thời mở metrics endpoint, pprof/debug endpoint, admin API hoặc giao diện điều khiển. Các endpoint này có thể dùng giao thức khác và cổng khác với gRPC listener chính. Cần kiểm kê riêng, xác định network binding, owner, quyền và dữ liệu hiển thị. Không giả định chúng được bảo vệ chỉ vì gRPC service chính dùng mTLS.
+A gRPC process may simultaneously open metrics endpoints, pprof/debug endpoints, admin APIs, or control interfaces. These endpoints may use different protocols and ports than the main gRPC listener. Inventory them separately and identify network bindings, owners, permissions, and exposed data. Do not assume they are protected simply because the main gRPC service uses mTLS.
 
-## 7. Streaming và giới hạn tài nguyên
+## 7. Streaming and resource limits
 
-Streaming tạo kết nối tồn tại lâu hơn lời gọi unary và có thể giữ tài nguyên trong suốt thời gian trao đổi. Khi kiểm kê, ghi nhận chiều streaming, thời lượng, số message, kích thước message, tốc độ dữ liệu và cách hủy stream.
+Streaming creates longer-lived connections than unary calls and can hold resources throughout the exchange. When inventorying, record stream direction, duration, message counts, message sizes, data rates, and stream cancellation handling.
 
-Các kiểm soát nên xem xét:
+Controls to consider:
 
-- **Deadline:** đặt thời gian hoàn tất phù hợp; client nên truyền deadline và server cần tôn trọng deadline/cancellation.
-- **Message size:** giới hạn kích thước request/response để tránh tiêu thụ bộ nhớ quá mức.
-- **Stream duration:** đặt giới hạn hoặc cơ chế tái kết nối phù hợp cho stream dài.
-- **Concurrency:** giới hạn số lời gọi và stream đồng thời theo client hoặc workload.
-- **Flow control:** dùng cơ chế flow control của HTTP/2 và tránh buffer không giới hạn trong ứng dụng.
-- **Rate limiting:** giới hạn tần suất theo danh tính, method hoặc tenant.
-- **Compression:** kiểm tra cấu hình nén, giới hạn dữ liệu sau giải nén và tránh xử lý payload không giới hạn.
-- **Cancellation:** giải phóng tài nguyên và dừng công việc phía server khi client hủy hoặc deadline hết hạn.
+- **Deadline:** set appropriate completion times; clients should pass deadlines and servers must respect deadlines/cancellations.
+- **Message size:** limit request/response sizes to prevent excessive memory consumption.
+- **Stream duration:** enforce limits or reconnection mechanisms for long-lived streams.
+- **Concurrency:** limit simultaneous calls and streams per client or workload.
+- **Flow control:** leverage HTTP/2 flow control and avoid unbounded application buffering.
+- **Rate limiting:** limit call frequency by identity, method, or tenant.
+- **Compression:** inspect compression settings, bound decompressed data sizes, and avoid processing unbounded payloads.
+- **Cancellation:** release resources and halt server-side work when the client cancels or the deadline expires.
 
-Một method streaming có thể tạo tác động đáng kể dù không có nhiều request mới, vì mỗi stream giữ trạng thái và tài nguyên trong thời gian dài. Cần xem xét giới hạn và giám sát riêng cho loại method này.
+A streaming method can generate substantial impact even without high request rates because each stream retains state and resources over long periods. Apply dedicated limits and monitoring for streaming methods.
 
-## 8. Xử lý lỗi, logging và quan sát
+## 8. Error handling, logging, and observability
 
-gRPC dùng status code chuẩn như `OK`, `INVALID_ARGUMENT`, `UNAUTHENTICATED`, `PERMISSION_DENIED`, `NOT_FOUND`, `RESOURCE_EXHAUSTED`, `DEADLINE_EXCEEDED`, `UNAVAILABLE` và `INTERNAL`. Status code giúp client xử lý lỗi, nhưng nội dung `grpc-message` và metadata trailer không nên chứa stack trace, câu truy vấn, token hoặc dữ liệu nhạy cảm.
+gRPC uses standard status codes such as `OK`, `INVALID_ARGUMENT`, `UNAUTHENTICATED`, `PERMISSION_DENIED`, `NOT_FOUND`, `RESOURCE_EXHAUSTED`, `DEADLINE_EXCEEDED`, `UNAVAILABLE`, and `INTERNAL`. Status codes help clients handle errors, while `grpc-message` and trailer metadata should never contain stack traces, queries, tokens, or sensitive data.
 
-Log và tracing nên hỗ trợ truy vết service, method, caller, status, latency và request correlation ID. Tránh log toàn bộ payload nếu chứa dữ liệu cá nhân hoặc bí mật. Với streaming, cần ghi nhận thời gian sống, số message và kết quả kết thúc ở mức phù hợp, đồng thời giới hạn cardinality của label metric để tránh tạo quá nhiều chuỗi thời gian.
+Logs and tracing should support tracing service, method, caller, status, latency, and request correlation IDs. Avoid logging full payloads if they contain personal data or secrets. For streaming, record lifetimes, message counts, and termination outcomes appropriately while bounding metric label cardinality to avoid creating excessive time series.
 
-Các tín hiệu hữu ích gồm:
+Useful signals include:
 
-- Tỷ lệ lỗi theo service và method.
-- Lời gọi `UNAUTHENTICATED` hoặc `PERMISSION_DENIED` bất thường.
-- `RESOURCE_EXHAUSTED` và `DEADLINE_EXCEEDED` tăng đột biến.
-- Stream tồn tại lâu hơn chính sách hoặc có lưu lượng bất thường.
-- Method mới hoặc client mới xuất hiện ngoài inventory.
-- Thay đổi chứng thư, danh tính, interceptor hoặc policy truy cập.
-- Reflection hoặc admin endpoint được gọi từ nguồn không dự kiến.
+- Error rates by service and method.
+- Unusual `UNAUTHENTICATED` or `PERMISSION_DENIED` calls.
+- Spikes in `RESOURCE_EXHAUSTED` and `DEADLINE_EXCEEDED`.
+- Streams living longer than policy or carrying abnormal traffic.
+- New methods or new clients appearing outside the inventory.
+- Changes to certificates, identities, interceptors, or access policies.
+- Reflection or admin endpoints called from unexpected sources.
 
-## 9. Kiểm tra gRPC endpoint có phạm vi
+## 9. Scoped inspection of gRPC endpoints
 
-Trước khi kiểm tra, xác nhận hostname, port, service, môi trường, quyền truy cập và giới hạn. Việc kiểm tra trên production cần được phê duyệt cụ thể, nhất là với method ghi dữ liệu hoặc streaming.
+Before inspecting, confirm hostnames, ports, services, environments, access rights, and boundaries. Testing in production requires explicit approval, especially for mutating or streaming methods.
 
-### 9.1. Kiểm tra từ schema và cấu hình
+### 9.1. Inspection from schemas and configurations
 
-Ưu tiên đọc `.proto`, generated descriptor, service registration, interceptor, policy IAM, cấu hình TLS và proxy. Cách này giúp lập danh mục method mà không cần gửi request đến hệ thống đang chạy. Đối chiếu package/service/method trong schema với implementation và tài liệu phát hành.
+Prioritize reading `.proto` files, generated descriptors, service registrations, interceptors, IAM policies, TLS configs, and proxy rules. This builds a method catalog without sending requests to running systems. Reconcile packages/services/methods in schemas with implementations and release notes.
 
-### 9.2. Khám phá runtime khi được phép
+### 9.2. Runtime discovery when authorized
 
-Nếu server bật reflection và endpoint thuộc phạm vi, `grpcurl` có thể liệt kê service hoặc mô tả method mà không gọi method nghiệp vụ:
+If reflection is enabled on the server and the endpoint is in scope, `grpcurl` can list services or describe methods without invoking business methods:
 
 ```bash
-# Liệt kê service trên endpoint TLS đã được phê duyệt
+# List services on an approved TLS endpoint
 grpcurl api.example.com:443 list
 
-# Mô tả một service cụ thể
+# Describe a specific service
 grpcurl api.example.com:443 describe commerce.orders.v1.OrderService
 ```
 
-Các lệnh này dựa vào server reflection. Nếu reflection tắt, dùng schema hoặc descriptor do owner cung cấp. Không dùng chế độ plaintext trên production; trong môi trường lab riêng, chỉ dùng cấu hình transport phù hợp với thiết kế lab.
+These commands rely on server reflection. If reflection is disabled, use schemas or descriptors provided by the owner. Never use plaintext mode in production; in isolated lab environments, use only the transport settings aligned with the lab design.
 
-Nếu cần xác thực, dùng thông tin xác thực thử nghiệm được cấp theo quy trình và tránh ghi token vào lịch sử shell hoặc tài liệu. Không gọi method thay đổi dữ liệu chỉ để khám phá. Với method cần kiểm thử, dùng môi trường, tài khoản và payload thử nghiệm được phê duyệt.
+If authentication is required, use test credentials provisioned through proper workflows and avoid placing tokens into shell history or documentation. Do not invoke mutating methods merely for discovery. For methods needing testing, use approved environments, test accounts, and test payloads.
 
-### 9.3. Xác minh kiểm soát
+### 9.3. Verifying controls
 
-Các hạng mục nên xác minh gồm:
+Items to verify include:
 
-1. Endpoint có yêu cầu TLS và xác minh chứng thư đúng không?
-2. mTLS hoặc token được áp dụng cho đúng nhóm caller không?
-3. Mỗi method có chính sách authorization và kiểm tra quyền theo đối tượng không?
-4. Metadata do client cung cấp có được xác thực và giới hạn không?
-5. Reflection, health, metrics và debug service có exposure phù hợp không?
-6. Deadline, message size, stream duration và concurrency có giới hạn không?
-7. Status, log và trace có hỗ trợ điều tra mà không làm lộ dữ liệu không?
-8. Gateway và backend có nhất quán về xác thực, phân quyền và rate limit không?
+1. Does the endpoint require TLS and validate certificates properly?
+2. Are mTLS or tokens enforced for the intended caller groups?
+3. Does every method enforce authorization policies and per-object permission checks?
+4. Is client-supplied metadata validated and bounded?
+5. Do reflection, health, metrics, and debug services have appropriate exposure?
+6. Are deadlines, message sizes, stream durations, and concurrency bounded?
+7. Do statuses, logs, and traces support investigation without leaking data?
+8. Are the gateway and backend consistent on authentication, authorization, and rate limits?
 
-Không fuzz, gây tải, gửi payload lớn hoặc thử khai thác trên endpoint thật khi chưa có phê duyệt và giới hạn cụ thể. Ghi lại thời điểm, công cụ, danh tính thử nghiệm, phạm vi method và bằng chứng đã che dữ liệu.
+Do not fuzz, generate load, send large payloads, or attempt exploitation against live endpoints without specific approval and bounds. Record timestamps, tools, test identities, method scope, and redacted evidence.
 
-## 10. Ưu tiên phát hiện cần xử lý
+## 10. Prioritizing findings for remediation
 
-| Phát hiện | Tác động tiềm tàng | Hướng xử lý ban đầu |
+| Finding | Potential Impact | Initial Remediation Direction |
 |---|---|---|
-| gRPC listener public ngoài dự kiến | Mở thêm điểm vào trực tiếp đến backend | Xác minh owner, nhu cầu public, TLS và policy truy cập |
-| Method nhạy cảm thiếu authorization | Caller có thể đọc hoặc thay đổi tài nguyên ngoài quyền | Bổ sung kiểm tra method và quyền theo đối tượng/tenant |
-| mTLS kết thúc tại proxy nhưng upstream không được bảo vệ | Danh tính hoặc dữ liệu có thể bị lộ trên đoạn nội bộ | Bảo vệ proxy-to-backend và xác minh trust boundary |
-| Reflection mở công khai không cần thiết | Tiết lộ service, method và schema | Tắt hoặc giới hạn reflection theo môi trường và danh tính |
-| Health/debug/metrics endpoint lộ thông tin | Tiết lộ trạng thái hoặc chi tiết vận hành | Giảm thông tin phản hồi và giới hạn mạng/quyền |
-| Streaming không có giới hạn phù hợp | Giữ tài nguyên lâu hoặc gây cạn kiệt | Đặt deadline, giới hạn stream/message/concurrency và giám sát |
-| Metadata hoặc log chứa token | Rò rỉ thông tin xác thực | Che dữ liệu, thu hồi token bị lộ và sửa chính sách logging |
-| Schema và runtime không đồng nhất | Method cũ hoặc mới không được quản lý | Đối chiếu descriptor, implementation và triển khai |
-| Gateway có policy khác backend | Có thể tạo đường gọi bỏ qua kiểm soát dự kiến | Đồng bộ policy và kiểm tra đường truy cập trực tiếp |
+| Unexpected public gRPC listener | Opens direct entry points to backends | Verify owner, public necessity, TLS, and access policy |
+| Sensitive method lacks authorization | Callers can read or modify unauthorized resources | Add method-level and object/tenant-level checks |
+| mTLS terminates at proxy with unprotected upstream | Identity or data could be exposed on internal hops | Protect proxy-to-backend traffic and verify trust boundaries |
+| Unnecessarily public reflection | Discloses services, methods, and schemas | Disable or restrict reflection by environment and identity |
+| Health/debug/metrics endpoints leak info | Exposes status or operational details | Minimize response details and restrict network/permissions |
+| Streaming lacks proper bounds | Holds resources long-term or causes exhaustion | Set deadlines, stream/message/concurrency limits, and monitor |
+| Metadata or logs contain tokens | Credential leakage | Redact data, revoke exposed tokens, and fix logging policy |
+| Schema and runtime mismatch | Unmanaged legacy or new methods | Reconcile descriptors, implementations, and deployments |
+| Gateway policy differs from backend | Potential paths bypassing intended controls | Synchronize policies and check direct access paths |
 
-Ưu tiên dựa trên khả năng tiếp cận, độ nhạy dữ liệu, quyền của method, mức độ quan trọng dịch vụ và khả năng lan rộng. Không kết luận một endpoint dễ khai thác chỉ vì reflection bật hoặc cổng listener có thể truy cập; cần bằng chứng về quyền, cấu hình và tác động thực tế.
+Prioritize based on reachability, data sensitivity, method privileges, service criticality, and blast radius. Do not conclude an endpoint is exploitable solely because reflection is enabled or a listener port is reachable; evidence of permissions, configuration, and actual impact is required.
 
-## 11. Vòng đời và theo dõi thay đổi
+## 11. Lifecycle and change tracking
 
-gRPC endpoint thay đổi khi thêm method, cập nhật schema, triển khai service mới, đổi listener, bật reflection, thay chứng thư hoặc sửa policy service mesh. Inventory nên gắn với quy trình phát triển và phát hành.
+gRPC endpoints change when methods are added, schemas updated, new services deployed, listeners modified, reflection enabled, certificates rotated, or service mesh policies edited. The inventory should integrate with development and release workflows.
 
-Một vòng đời tham khảo:
+Reference lifecycle:
 
-1. **Đăng ký:** owner khai báo service, method dự kiến, môi trường, dữ liệu và client.
-2. **Thiết kế:** định nghĩa schema, kiểu RPC, authn/authz, giới hạn và observability.
-3. **Rà soát:** kiểm tra ranh giới mạng, reflection, health, proxy và phụ thuộc.
-4. **Triển khai:** liên kết descriptor/version với artifact và cấu hình runtime.
-5. **Vận hành:** theo dõi method, caller, status, latency, stream và thay đổi quyền.
-6. **Rà soát định kỳ:** xác nhận owner, method đang dùng, client và chính sách.
-7. **Ngừng sử dụng:** loại bỏ method hoặc service theo kế hoạch tương thích; thu hồi quyền, DNS, chứng thư và route liên quan.
+1. **Registration:** owner declares the service, intended methods, environments, data, and clients.
+2. **Design:** define schema, RPC styles, authn/authz, limits, and observability.
+3. **Review:** inspect network boundaries, reflection, health, proxies, and dependencies.
+4. **Deployment:** link descriptors/versions to artifacts and runtime configurations.
+5. **Operations:** monitor methods, callers, statuses, latency, streams, and permission changes.
+6. **Periodic review:** confirm owner, active methods, clients, and policies.
+7. **Retirement:** remove methods or services under compatibility plans; revoke permissions, DNS, certificates, and related routes.
 
-Các thay đổi cần theo dõi gồm method mới, schema field thay đổi, listener chuyển public, client identity mới, role mới, reflection bật lại, giới hạn message thay đổi, interceptor bị bỏ qua hoặc proxy thay đổi cách kết thúc TLS.
+Changes to monitor include new methods, modified schema fields, listeners becoming public, new client identities, new roles, re-enabled reflection, changed message limits, bypassed interceptors, or proxies altering TLS termination.
 
-Chỉ số theo dõi có thể gồm:
+Tracking metrics may include:
 
-- Tỷ lệ service/method quan trọng có owner và schema version xác nhận.
-- Tỷ lệ method nhạy cảm có policy authorization được rà soát.
-- Số endpoint public hoặc partner chưa được phê duyệt.
-- Số service bật reflection trong production và số service được giới hạn đúng chính sách.
-- Tỷ lệ method streaming có deadline và giới hạn tài nguyên phù hợp.
-- Số danh tính hoặc client không còn sử dụng nhưng vẫn có quyền gọi.
-- Thời gian từ khi method mới xuất hiện đến khi được kiểm kê.
-- Tỷ lệ service có log và metric đủ để điều tra.
+- Percentage of critical services/methods with confirmed owners and schema versions.
+- Percentage of sensitive methods with reviewed authorization policies.
+- Number of unapproved public or partner endpoints.
+- Number of services with reflection enabled in production and number properly restricted per policy.
+- Percentage of streaming methods with appropriate deadlines and resource limits.
+- Number of unused identities or clients retaining invocation rights.
+- Time from appearance of a new method to its entry into the inventory.
+- Percentage of services with sufficient logs and metrics for investigation.
 
-Chỉ số cần có phạm vi và mẫu số rõ ràng. Nếu inventory chưa bao phủ mọi cluster hoặc region, tỷ lệ method đã rà soát không đại diện cho toàn bộ hệ thống.
+Metrics require clear scope and denominators. If the inventory does not yet cover every cluster or region, the percentage of reviewed methods does not represent the entire system.
 
-## 12. Ví dụ bản ghi gRPC endpoint
+## 12. Example gRPC endpoint record
 
-Ví dụ sau mô tả một method đọc đơn hàng. Các giá trị chỉ nhằm minh họa cấu trúc inventory.
+The following example describes an order-reading method. Values only illustrate the inventory structure.
 
 ```yaml
 grpc_endpoint:
@@ -345,26 +345,26 @@ grpc_endpoint:
     validation_status: owner-confirmed
 ```
 
-Khi xác minh bản ghi, cần kiểm tra listener thực tế, method có được đăng ký không, danh tính caller có đúng là workload dự kiến không và quyền có giới hạn theo order cùng tenant không. Các giá trị như `mtls: workload-identity-required` hoặc `reflection: disabled-in-production` phải có bằng chứng cấu hình và runtime tương ứng.
+When verifying the record, check the actual listener, confirm the method is registered, verify the caller identity matches the expected workload, and ensure permissions are scoped by order and tenant. Values such as `mtls: workload-identity-required` or `reflection: disabled-in-production` must be backed by corresponding configuration and runtime evidence.
 
-## 13. Checklist kiểm kê gRPC endpoint
+## 13. gRPC endpoint inventory checklist
 
-- [ ] Đã xác định account, cluster, network zone, môi trường và endpoint thuộc phạm vi.
-- [ ] Service, package, method và full method path được ghi nhận.
-- [ ] Mỗi method có kiểu RPC, request/response type và schema version.
-- [ ] Địa chỉ, port, HTTP/2, TLS và điểm kết thúc TLS được xác định.
-- [ ] Đường truy cập qua gateway, proxy và service mesh được mô tả.
-- [ ] Caller identity, mTLS/token và quyền hiệu lực được rà soát.
-- [ ] Method nhạy cảm có authorization ở cấp method và đối tượng/tenant.
-- [ ] Metadata được xác thực, giới hạn và che khỏi log khi chứa dữ liệu nhạy cảm.
-- [ ] Reflection, health, metrics, admin và debug service được kiểm kê riêng.
-- [ ] Streaming có deadline, giới hạn message, thời lượng và concurrency phù hợp.
-- [ ] Status, logging, tracing và audit hỗ trợ điều tra mà không lộ payload bí mật.
-- [ ] Schema được quản lý phiên bản và đối chiếu với runtime.
-- [ ] Client, dependency, owner và trạng thái vòng đời được ghi nhận.
-- [ ] Kiểm thử runtime có phê duyệt, giới hạn và tài khoản thử nghiệm phù hợp.
-- [ ] Thay đổi method, schema, listener, quyền và proxy được theo dõi định kỳ.
+- [ ] Accounts, clusters, network zones, environments, and endpoints in scope are defined.
+- [ ] Service, package, method, and full method path are recorded.
+- [ ] Each method records RPC type, request/response types, and schema version.
+- [ ] Address, port, HTTP/2, TLS, and TLS termination points are identified.
+- [ ] Access paths through gateways, proxies, and service meshes are described.
+- [ ] Caller identities, mTLS/tokens, and effective permissions are reviewed.
+- [ ] Sensitive methods enforce method-level and object/tenant-level authorization.
+- [ ] Metadata is validated, bounded, and redacted from logs when containing sensitive data.
+- [ ] Reflection, health, metrics, admin, and debug services are inventoried separately.
+- [ ] Streaming enforces appropriate deadlines, message limits, duration limits, and concurrency limits.
+- [ ] Statuses, logging, tracing, and auditing support investigation without leaking secret payloads.
+- [ ] Schemas are version-controlled and reconciled with runtime.
+- [ ] Clients, dependencies, owners, and lifecycle states are recorded.
+- [ ] Runtime testing has appropriate approvals, limits, and test accounts.
+- [ ] Changes to methods, schemas, listeners, permissions, and proxies are tracked periodically.
 
-## Kết luận
+## Conclusion
 
-gRPC endpoint là điểm vào của một service và method được định nghĩa bằng Protobuf, thường truyền qua HTTP/2. Kiểm kê đầy đủ cần đi từ service đến từng method, ghi nhận kiểu streaming, schema, transport, caller, quyền, dữ liệu và các endpoint phụ trợ. Khi đối chiếu schema với runtime, bảo vệ TLS/mTLS, phân quyền theo method và đối tượng, giới hạn tài nguyên streaming, quản lý reflection và theo dõi thay đổi, tổ chức có thể hiểu rõ đường giao tiếp giữa các workload và giảm nguy cơ một endpoint gRPC bị lạm dụng để ảnh hưởng đến dữ liệu hoặc dịch vụ khác.
+A gRPC endpoint is the entry point of a service and method defined with Protobuf, typically transported over HTTP/2. A thorough inventory moves from services down to individual methods, capturing streaming styles, schemas, transport, callers, permissions, data, and auxiliary endpoints. By reconciling schemas with runtime, enforcing TLS/mTLS, applying method- and object-level authorization, bounding streaming resources, governing reflection, and tracking changes, organizations gain clear visibility into workload communication paths and reduce the risk of a gRPC endpoint being abused to affect data or other services.

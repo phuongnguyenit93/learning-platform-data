@@ -1,435 +1,435 @@
-# Ngôn ngữ rõ ràng và dễ hiểu
+# Clear and Understandable Language
 
-> **Chương:** Thông báo quyền riêng tư  
-> **Phạm vi học tập:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích, giảm thu thập, minh bạch đến quản lý chia sẻ, lưu giữ, xóa, thực hiện quyền của chủ thể dữ liệu và đánh giá tác động quyền riêng tư. Bài học tập trung vào cách **viết và kiểm chứng ngôn ngữ** của privacy notice để người đọc thật sự hiểu dữ liệu về họ được xử lý thế nào.
+> **Chapter:** Privacy Notices  
+> **Learning Scope:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the entire personal data lifecycle, from purpose specification, collection minimization, and transparency to sharing management, retention, deletion, exercising data subject rights, and privacy impact assessment. This lesson focuses on **writing and verifying the language** of privacy notices so readers genuinely understand how data about them is processed.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích ý nghĩa của **ngôn ngữ rõ ràng và dễ hiểu** trong thông báo quyền riêng tư và phân biệt sự đơn giản về câu chữ với sự đầy đủ, chính xác của nội dung.
-2. Nhận diện câu mơ hồ, thuật ngữ kỹ thuật không giải thích, câu bị động giấu chủ thể, từ tuyệt đối và lời hứa không có bằng chứng.
-3. Viết lại thông tin xử lý dữ liệu cá nhân theo khung **ai – thu hoặc dùng dữ liệu nào – để làm gì – chuyển cho ai – giữ bao lâu – người dùng có thể làm gì**.
-4. Thiết kế **thông báo theo lớp, theo ngữ cảnh** và cách diễn đạt phù hợp với người đọc, màn hình nhỏ, công nghệ hỗ trợ và nhu cầu ngôn ngữ khác nhau.
-5. Đối chiếu mỗi khẳng định với **bản đồ dữ liệu và hệ thống vận hành**, tránh biến văn bản dễ đọc thành thông tin sai.
-6. Thực hiện kiểm tra khả năng hiểu và cải thiện nội dung dựa trên bằng chứng, không chỉ dựa vào cảm nhận của nhóm viết.
+1. Explain what **clear and understandable language** means in a privacy notice and distinguish plain wording from completeness and factual accuracy.
+2. Spot vague sentences, unexplained technical jargon, actor-hiding passive voice, absolutes, and unsubstantiated promises.
+3. Rewrite personal data processing disclosures using the frame **who – collects/uses which data – for what purpose – shared with whom – kept how long – what users can do**.
+4. Design **layered, contextual notices** and wording suited to readers, small screens, assistive technologies, and diverse language needs.
+5. Reconcile every claim against **data maps and live systems**, avoiding turning readable text into misinformation.
+6. Run comprehension tests and improve content based on evidence rather than authors’ intuition alone.
 
-## 1. Tình huống mở đầu: một câu đúng với nhóm kỹ thuật nhưng không giúp được người học
+## 1. Opening Scenario: A Sentence Accurate to Engineers That Fails Learners
 
-Một nền tảng học trực tuyến muốn giải thích việc thu thập dữ liệu khi người học sử dụng tính năng đề xuất bài học. Nhóm phát triển đưa ra câu:
+An online learning platform wants to explain data collection when learners use its lesson recommendation feature. Engineering proposes:
 
-> “Dữ liệu tương tác được tiến hành xử lý bởi các hệ thống liên quan nhằm mục đích cải thiện, tối ưu hóa và cá nhân hóa trải nghiệm người dùng, bao gồm nhưng không giới hạn ở việc phân tích các chỉ số vận hành.”
+> “Interaction data is processed by relevant systems for the purposes of improving, optimizing, and personalizing user experience, including but not limited to analyzing operational metrics.”
 
-Người học có thể đọc được từng từ nhưng vẫn không biết:
+Learners can read every word yet still have no idea:
 
-- **Dữ liệu tương tác** là những dữ liệu gì: bài đã mở, điểm kiểm tra, thời gian học hay cả thao tác chuột?
-- **Hệ thống liên quan** là những hệ thống nào, có nhà cung cấp bên ngoài không?
-- **Cải thiện trải nghiệm** có nghĩa là gợi ý bài học, đánh giá khả năng học hay quảng cáo?
-- Dữ liệu có gắn với tài khoản, được giữ đến khi nào?
-- Người học có lựa chọn hoặc quyền gì đối với hoạt động này?
+- What **interaction data** includes: opened lessons, quiz scores, study time, or mouse movements too?
+- Which **relevant systems** are involved, and are external providers included?
+- Does **improving experience** mean lesson recommendations, evaluating ability, or advertising?
+- Is data tied to their account, and until when is it kept?
+- What choices or rights do learners have regarding this activity?
 
-Một phiên bản dễ hiểu hơn, **chỉ khi phản ánh đúng hoạt động thực tế**, có thể là:
+A clearer version, **only if it reflects actual operations**, could be:
 
-> “Khi bạn hoàn thành một bài học, chúng tôi ghi nhận bài đã hoàn thành trong tài khoản để lưu tiến độ. Nếu tính năng gợi ý được sử dụng, chúng tôi có thể dùng tiến độ đó để đề xuất bài ôn tập tiếp theo. Bạn có thể xem thông tin về dữ liệu, bên nhận và lựa chọn liên quan trong mục Quyền riêng tư.”
+> “When you complete a lesson, we record the completed lesson in your account to save progress. If the recommendation feature is used, we may use that progress to suggest the next review lesson. You can view details on data, recipients, and related choices in the Privacy section.”
 
-Phiên bản mới nói rõ hành động và mục đích hơn. Tuy nhiên, nó **chưa đủ để công bố như một thông báo hoàn chỉnh**: tổ chức còn phải xác minh cơ sở xử lý, điều kiện, bên nhận, lưu giữ, quyền và những thông tin bắt buộc theo luật áp dụng.
+The new version states actions and purposes more clearly. However, it is **not yet ready to publish as a complete notice**: the organization still must verify processing basis, conditions, recipients, retention, rights, and mandatory disclosures under applicable law.
 
-**Trọng tâm của bài:** dễ hiểu không có nghĩa là lược bỏ nội dung quan trọng. Đó là cách trình bày **sự thật đã được kiểm chứng** để người dùng có thể hiểu và hành động.
+**Lesson focus:** understandable does not mean omitting critical facts. It means presenting **verified truth** so users can comprehend and act.
 
-## 2. “Rõ ràng và dễ hiểu” nghĩa là gì?
+## 2. What Does “Clear and Understandable” Mean?
 
-Trong bối cảnh thông báo quyền riêng tư (**privacy notice**), ngôn ngữ rõ ràng và dễ hiểu giúp người có dữ liệu:
+In the context of a **privacy notice**, clear and understandable language enables data subjects to:
 
-1. **Nhận biết:** biết có hoạt động xử lý dữ liệu liên quan đến mình.
-2. **Hiểu:** biết loại dữ liệu, mục đích, tác động và bên nhận ở mức có ý nghĩa.
-3. **Phân biệt:** hiểu hoạt động nào cần cho tính năng, hoạt động nào có mục đích riêng hoặc phụ thuộc lựa chọn/điều kiện áp dụng.
-4. **Dự đoán:** biết dữ liệu có thể tiếp tục được sử dụng, lưu giữ hoặc chia sẻ thế nào.
-5. **Hành động:** tìm được nơi xem, sửa, quản lý lựa chọn hoặc gửi yêu cầu theo quyền áp dụng.
+1. **Recognize:** know a data processing activity concerning them exists.
+2. **Understand:** know data categories, purposes, impacts, and recipients at a meaningful level.
+3. **Distinguish:** tell which activities are needed for a feature versus separate purposes or dependent on applicable choices/conditions.
+4. **Anticipate:** know how data may further be used, retained, or shared.
+5. **Act:** find where to view, correct, manage choices, or submit requests under applicable rights.
 
-Thông báo không cần mô tả mọi chi tiết thuật toán hoặc cấu trúc máy chủ. Nhưng các quyết định làm thay đổi đáng kể cách dữ liệu về cá nhân được xử lý **không nên bị che khuất** bằng từ ngữ chung chung.
+Notices need not describe every algorithm detail or server layout. Yet decisions that materially change how personal data is processed **should not be obscured** behind generic wording.
 
-### 2.1. Ba yêu cầu phải đạt đồng thời
+### 2.1. Three Requirements to Meet Simultaneously
 
-| Yêu cầu | Câu hỏi kiểm tra | Khi thiếu sẽ xảy ra điều gì? |
+| Requirement | Verification Question | What Happens If Missing? |
 | --- | --- | --- |
-| **Chính xác** | Câu chữ có phản ánh đúng dữ liệu, mục đích, người nhận và luồng hệ thống đang chạy? | Văn bản dễ đọc nhưng gây hiểu nhầm hoặc chứa lời hứa sai. |
-| **Dễ hiểu** | Người đọc dự kiến có thể giải thích bằng lời của họ việc gì sẽ xảy ra? | Thông tin đúng về mặt kỹ thuật nhưng không giúp ra quyết định. |
-| **Đủ để sử dụng** | Người đọc tìm được lựa chọn, quyền và giải thích chi tiết cần thiết không? | Văn bản ngắn gọn nhưng thiếu những thông tin quan trọng hoặc bắt buộc. |
+| **Accurate** | Does the wording truly reflect running data, purposes, recipients, and system flows? | Readable text that misleads or makes false promises. |
+| **Understandable** | Can intended readers explain in their own words what will happen? | Technically accurate info that fails to aid decisions. |
+| **Actionable / Sufficient** | Can readers find choices, rights, and necessary detailed explanations? | Brief text missing critical or mandatory information. |
 
-Ba yêu cầu này không nên đánh đổi theo kiểu “càng ngắn thì càng minh bạch”. Một câu như “Chúng tôi tôn trọng quyền riêng tư của bạn” rất ngắn nhưng gần như không mô tả hoạt động xử lý nào.
+These three requirements must not be traded off as “shorter equals more transparent.” A sentence like “We respect your privacy” is very short yet describes virtually no processing activity.
 
-### 2.2. Đặt người có dữ liệu làm trung tâm
+### 2.2. Put the Data Subject at the Center
 
-Người đọc có thể là người học, phụ huynh, nhân viên, khách hàng, người dùng lần đầu hoặc người chỉ bị nhắc tới trong dữ liệu của một người khác. Họ không nhất thiết hiểu từ như **telemetry, SDK, pseudonymization, retention, subprocessor**.
+Readers may be learners, parents, employees, customers, first-time users, or someone merely mentioned in another person’s data. They do not necessarily understand words like **telemetry, SDK, pseudonymization, retention, or subprocessor**.
 
-Ngôn ngữ nên được kiểm tra với đúng nhóm người cần nhận thông tin. Không mặc định tất cả người dùng cùng trình độ đọc, cùng ngôn ngữ, cùng mức hiểu biết kỹ thuật hoặc sử dụng một loại thiết bị.
+Language should be tested with the exact group needing the information. Never assume all users share the same reading level, language, technical literacy, or device type.
 
-## 3. Mười nguyên tắc viết thông báo dễ hiểu
+## 3. Ten Principles for Writing Understandable Notices
 
-### 3.1. Dùng chủ thể và động từ rõ ràng
+### 3.1. Use Clear Actors and Verbs
 
-**Khó hiểu:**
+**Hard to understand:**
 
-> “Việc xử lý thông tin liên hệ được thực hiện nhằm hỗ trợ hoạt động truyền thông dịch vụ.”
+> “The processing of contact information is carried out to support service communications.”
 
-**Rõ hơn:**
+**Clearer:**
 
-> “Chúng tôi dùng địa chỉ email của bạn để gửi thông báo về khóa học bạn đã đăng ký.”
+> “We use your email address to send notifications about courses you enrolled in.”
 
-Câu thứ hai cho biết **ai thực hiện, dùng thông tin gì và để làm gì**. Câu bị động không phải luôn sai, nhưng nếu nó che mất bên xử lý thì người đọc khó xác định trách nhiệm.
+The second sentence tells **who acts, uses what info, and why**. Passive voice is not always wrong, yet when it hides the processing entity, readers struggle to identify accountability.
 
-### 3.2. Chọn động từ chỉ hành động thực tế
+### 3.2. Choose Verbs Naming Real Actions
 
-Thay cụm từ trừu tượng bằng động từ:
+Replace abstract phrases with concrete verbs:
 
-| Từ/cụm từ mơ hồ | Động từ có thể dùng khi đúng thực tế |
+| Vague Word / Phrase | Verbs Usable When Factual |
 | --- | --- |
-| “Xử lý phù hợp” | Thu thập, ghi nhận, lưu, gửi, đối chiếu, tính toán, xóa |
-| “Nâng cao trải nghiệm” | Lưu tiến độ, sắp xếp nội dung, đề xuất bài học, sửa lỗi |
-| “Khai thác dữ liệu” | Tạo báo cáo, đo số lượt hoàn thành, phát hiện đăng nhập bất thường |
-| “Chia sẻ với các đối tác liên quan” | Gửi địa chỉ nhận cho nhà cung cấp email để chuyển thông báo |
-| “Quản lý thông tin” | Hiển thị hồ sơ, cho phép chỉnh sửa, đối chiếu trạng thái tài khoản |
+| “Appropriately process” | Collect, record, store, send, compare, compute, delete |
+| “Enhance experience” | Save progress, organize content, suggest lessons, fix bugs |
+| “Leverage data” | Generate reports, count completions, detect unusual logins |
+| “Share with relevant partners” | Send recipient address to email provider to deliver notices |
+| “Manage information” | Display profile, allow editing, reconcile account status |
 
-Chỉ đổi từ ngữ **sau khi hiểu luồng dữ liệu**. Không thay “xử lý” bằng “lưu” nếu hệ thống còn sử dụng dữ liệu để suy luận hoặc chia sẻ.
+Change wording **only after understanding the data flow**. Do not replace “process” with “store” if the system also uses the data for inference or sharing.
 
-### 3.3. Mỗi câu nên giải thích một ý chính
+### 3.3. Each Sentence Should Explain One Main Idea
 
-Một câu dài có nhiều mệnh đề, ngoại lệ và dấu phẩy khiến người đọc khó biết điều kiện nào áp dụng cho hoạt động nào.
+A long sentence packed with clauses, exceptions, and commas leaves readers unsure which condition applies to which activity.
 
-**Trước:**
+**Before:**
 
-> “Chúng tôi có thể thu thập và sử dụng thông tin được cung cấp hoặc tự động phát sinh phục vụ việc vận hành, phân tích, đảm bảo tính an toàn, cá nhân hóa và những hoạt động có liên quan trong thời gian phù hợp, trừ trường hợp có quy định khác.”
+> “We may collect and use provided or automatically generated information to operate, analyze, ensure safety, personalize, and conduct related activities for an appropriate duration, unless otherwise regulated.”
 
-**Sau — tách theo mục đích để tiếp tục thẩm định:**
+**After — split by purpose for further review:**
 
-> “Bạn cung cấp email khi tạo tài khoản. Chúng tôi dùng email để vận hành tài khoản và gửi những thông báo dịch vụ phù hợp.”
+> “You provide an email when creating an account. We use email to operate your account and send appropriate service notices.”
 >
-> “Khi bạn học, hệ thống ghi nhận bài đã hoàn thành để lưu tiến độ.”
+> “When you study, the system records completed lessons to save progress.”
 >
-> “Hệ thống có thể ghi nhận những tín hiệu đăng nhập cần thiết để phát hiện truy cập bất thường.”
+> “The system may record necessary sign-in signals to detect unusual access.”
 
-Sau khi chia câu, tổ chức vẫn phải bổ sung hoặc liên kết tới các thông tin về cơ sở xử lý, dữ liệu, bên nhận, lưu giữ và quyền theo yêu cầu áp dụng. Việc tách câu **không hợp thức hóa** hoạt động được mô tả.
+After splitting sentences, the organization still must add or link to info on processing basis, data, recipients, retention, and rights per applicable requirements. Splitting sentences **does not validate** the described activities.
 
-### 3.4. Gọi tên dữ liệu cụ thể
+### 3.4. Name Specific Data
 
-“Thông tin người dùng” có thể gồm email, số điện thoại, mã thiết bị, IP, kết quả kiểm tra, nội dung tin nhắn hoặc dữ liệu vị trí. Mức cụ thể cần đủ để người đọc hình dung.
+“User information” could mean email, phone number, device ID, IP, quiz scores, chat content, or location data. Specificity should let readers picture what is involved.
 
-Ví dụ:
+Example:
 
-> “Chúng tôi ghi nhận các bài bạn đã hoàn thành và thời điểm hoàn thành để hiển thị tiến độ học tập.”
+> “We record the lessons you complete and completion timestamps to display learning progress.”
 
-Nếu chỉ cần minh họa nhóm dữ liệu, hãy dùng **ví dụ đại diện** và liên kết tới danh sách đầy đủ khi cần. Không dùng “ví dụ” để che một loại dữ liệu có tác động khác hẳn, như vị trí chính xác hoặc dữ liệu sức khỏe.
+When illustrating a data category, use **representative examples** and link to a full list when needed. Never use “for example” to hide a qualitatively different data type, like precise location or health data.
 
-### 3.5. Nêu mục đích có thể hiểu bằng kết quả
+### 3.5. State Purposes Understandable by Outcome
 
-Người dùng hiểu “đề xuất bài ôn tập dựa trên tiến độ” hơn “tối ưu hóa chất lượng dịch vụ”. Khi một tập dữ liệu phục vụ nhiều mục đích, nên **phân tách các mục đích có ý nghĩa** thay vì gộp tất cả trong một nhãn mơ hồ.
+Users understand “suggest review lessons based on progress” better than “optimize service quality.” When one dataset serves multiple purposes, **separate meaningful purposes** instead of bundling everything under one vague label.
 
-### 3.6. Phân biệt điều đã xảy ra, điều có thể xảy ra và điều còn đang đánh giá
+### 3.6. Distinguish What Happens, What May Happen, and What Is Under Evaluation
 
-Ba cách viết không giống nhau:
+Three phrasings are not equivalent:
 
-- **Đã triển khai:** “Hệ thống ghi nhận bài hoàn thành khi bạn nhấn Hoàn thành.”
-- **Phụ thuộc tính năng:** “Khi bạn bật chức năng X, ứng dụng sử dụng dữ liệu Y để thực hiện Z.”
-- **Chưa triển khai:** “Chúng tôi đang xem xét chức năng X.” — không được trình bày như một luồng đã có hoặc một lời hứa chắc chắn.
+- **Deployed:** “The system records a completed lesson when you click Complete.”
+- **Feature-dependent:** “When you turn on feature X, the app uses data Y to perform Z.”
+- **Not yet deployed:** “We are evaluating feature X.” — must never be presented as an existing flow or definite promise.
 
-Từ “có thể” không nên dùng để tránh trách nhiệm mô tả một hoạt động **đang thực sự diễn ra**. Nếu luôn gửi dữ liệu tới bên nhận A, thông báo “có thể chia sẻ cho một số đối tác” có thể không đủ rõ.
+“May” should not be used to dodge describing an activity **actually occurring**. If data is always sent to recipient A, saying “may share with certain partners” can be insufficiently clear.
 
-### 3.7. Tránh từ tuyệt đối khi chưa có bằng chứng
+### 3.7. Avoid Absolutes Without Evidence
 
-Những từ **“luôn”, “không bao giờ”, “toàn bộ”, “100%”, “vĩnh viễn”, “ngay lập tức”** đòi hỏi bằng chứng phù hợp với phạm vi phát biểu.
+Words like **“always,” “never,” “all,” “100%,” “permanently,” “immediately”** require evidence matching the scope of the claim.
 
-Ví dụ, hệ thống xóa hồ sơ ở database chính chưa chứng minh rằng log, cache, queue, backup hoặc bản ở đối tác đều biến mất ngay. Nên mô tả **quy trình, phạm vi và điều kiện thật**, không hứa điều chưa kiểm chứng.
+For instance, deleting a profile in the primary database does not prove logs, caches, queues, backups, or copies at partners vanish immediately. Describe **real processes, scope, and conditions**, rather than promising unverified claims.
 
-### 3.8. Dùng thuật ngữ kỹ thuật chỉ khi cần và giải thích ngay
+### 3.8. Use Technical Terms Only When Necessary and Explain Immediately
 
-Nếu phải nhắc “cookie”, “SDK”, “dữ liệu suy luận” hoặc “bản sao lưu”, hãy giải thích bằng ngôn ngữ thông thường ở lần xuất hiện đầu. Các chi tiết nâng cao có thể đưa sang lớp thông tin bổ sung.
+If “cookie,” “SDK,” “inferred data,” or “backup” must appear, explain them in everyday language on first mention. Advanced details can go into a supplemental layer.
 
-### 3.9. Viết cách thực hiện quyền bằng động từ thao tác
+### 3.9. Write How to Exercise Rights Using Action Verbs
 
-Người đọc cần biết “mở Cài đặt → Thông tin tài khoản để sửa tên” hoặc “gửi yêu cầu qua kênh liên hệ được công bố”, thay vì chỉ thấy “Chúng tôi bảo đảm quyền của bạn”.
+Readers need to know “open Settings → Account Info to edit your name” or “submit a request via our published contact channel,” rather than seeing only “We guarantee your rights.”
 
-Đường dẫn, nhãn nút và kênh liên hệ phải **tồn tại và hoạt động**. Không bịa địa chỉ email hoặc đường dẫn nếu sản phẩm chưa xác nhận.
+Paths, button labels, and contact channels must **exist and work**. Never invent an email address or URL while drafting if the product has not confirmed it.
 
-### 3.10. Giữ cả ý nghĩa pháp lý và khả năng hiểu
+### 3.10. Preserve Both Legal Meaning and Readability
 
-Đơn giản hóa không có nghĩa bỏ các điều kiện quan trọng. Ví dụ, câu “Bạn có thể xóa mọi dữ liệu bất cứ lúc nào” có thể sai nếu quyền có điều kiện hoặc có nghĩa vụ lưu giữ có căn cứ. Nên giải thích **đường yêu cầu, phạm vi, điều kiện và ngoại lệ** ở mức phù hợp với pháp luật áp dụng.
+Simplifying does not mean dropping important conditions. For example, “You can delete all data at any time” can be false if a right carries conditions or valid retention duties apply. Explain **request paths, scope, conditions, and exceptions** at a level suited to applicable law.
 
-## 4. Khung câu cơ bản: ai – dữ liệu – mục đích – người nhận – vòng đời – hành động
+## 4. Basic Sentence Frame: Who – Data – Purpose – Recipients – Lifecycle – Action
 
-Khi viết một đoạn thông báo, hãy đi qua sáu câu hỏi:
+When drafting a notice paragraph, walk through six questions:
 
-| Yếu tố | Câu hỏi với người viết | Ví dụ cần xác minh |
+| Element | Writer’s Question | Example Needing Verification |
 | --- | --- | --- |
-| **Ai?** | Đơn vị nào xử lý hoặc chịu trách nhiệm? | Đơn vị vận hành nền tảng học |
-| **Dữ liệu gì?** | Những trường hoặc tín hiệu nào được dùng? | Email; trạng thái bài hoàn thành |
-| **Để làm gì?** | Mục đích nghiệp vụ cụ thể? | Tạo tài khoản; lưu tiến độ; gửi thông báo khóa học |
-| **Ai nhận?** | Dịch vụ, nhân sự hoặc bên ngoài nào nhận? | Nhà cung cấp gửi email nhận thông tin cần để gửi |
-| **Trong bao lâu?** | Thời hạn hoặc tiêu chí lưu, có bản sao nào? | Theo thời hạn/tiêu chí đã được tổ chức xác định và kiểm chứng |
-| **Tôi làm gì được?** | Quyền, lựa chọn và kênh thực hiện theo điều kiện áp dụng? | Xem/sửa hồ sơ; tìm kênh gửi yêu cầu về dữ liệu |
+| **Who?** | Which unit processes or is responsible? | Learning platform operator |
+| **What data?** | Which fields or signals are used? | Email; lesson completion status |
+| **Why?** | Specific business purpose? | Create account; save progress; send course notices |
+| **Who receives?** | Which services, staff, or external parties receive it? | Email delivery provider receives info needed to send |
+| **How long?** | Retention period or criteria; any copies? | Per organization-defined and verified duration/criteria |
+| **What can I do?** | Rights, choices, and channels under applicable conditions? | View/edit profile; locate channel for data requests |
 
-Không nhất thiết nhồi cả sáu yếu tố vào **một câu duy nhất**. Thông báo nhiều lớp có thể cho biết thông tin quan trọng ngay lúc thao tác và dẫn tới chi tiết cần thiết. Điều cốt lõi là tổng thể thông tin **không bỏ sót hoặc mâu thuẫn**.
+There is no need to cram all six elements into **a single sentence**. Layered notices can show key facts right at interaction time and link to details. What matters is that overall disclosures **neither omit nor contradict**.
 
-### 4.1. Mẫu đoạn mô tả hoạt động
+### 4.1. Activity Description Paragraph Template
 
-> “Khi [sự kiện xảy ra], [đơn vị/hệ thống] sử dụng [dữ liệu cụ thể] để [mục đích]. [Bên nhận liên quan] nhận [phạm vi dữ liệu] để [nhiệm vụ], nếu có. Thông tin về [thời hạn lưu, quyền/lựa chọn] được cung cấp tại [kênh có thật].”
+> “When [event occurs], [entity/system] uses [specific data] to [purpose]. [Relevant recipients] receive [data scope] for [task], if applicable. Information on [retention, rights/choices] is provided at [real channel].”
 
-Các dấu ngoặc vuông ở đây là **chỗ cần xác minh và điền dữ liệu thực tế**, không phải một đoạn có thể xuất bản nguyên văn. Một câu có thể đúng về kỹ thuật nhưng vẫn thiếu căn cứ xử lý hoặc nghĩa vụ thông tin theo luật áp dụng.
+Square brackets here are **slots needing verification and real data**, not text publishable verbatim. A sentence can be technically accurate yet still omit processing basis or disclosure duties under applicable law.
 
-### 4.2. Tránh gộp mục đích khác nhau trong một câu
+### 4.2. Avoid Mixing Different Purposes in One Sentence
 
-Ví dụ, cùng email có thể được dùng để:
+For example, the same email might be used to:
 
-1. Tạo và quản trị tài khoản.
-2. Gửi thông báo cần thiết về khóa học.
-3. Gửi thông tin tiếp thị cho sản phẩm khác, nếu hoạt động đó được phép và đáp ứng điều kiện liên quan.
+1. Create and administer an account.
+2. Send essential notifications about courses.
+3. Send marketing info for other products, if permitted and meeting related conditions.
 
-Nếu chỉ viết “Chúng tôi sử dụng email để liên hệ”, người đọc khó biết **loại liên hệ nào**, cơ sở/điều kiện gì và lựa chọn nào áp dụng cho từng hoạt động.
+Writing only “We use email to contact you” leaves readers unsure **which type of contact**, what basis/conditions, and what choices apply to each activity.
 
-## 5. Dùng từ ngữ đúng cho dữ liệu cung cấp, quan sát và suy luận
+## 5. Accurate Wording for Provided, Observed, and Inferred Data
 
-Người dùng thường nhìn thấy thông tin mình nhập nhưng có thể không biết hệ thống tự ghi nhận thêm sự kiện hoặc tạo kết luận mới.
+Users usually see info they type, yet may not realize the system records extra events or derives new conclusions.
 
-| Nguồn dữ liệu | Câu quá chung | Cách viết rõ hơn để thẩm định |
+| Data Source | Overly Generic | Clearer Wording for Review |
 | --- | --- | --- |
-| **Do người dùng cung cấp** | “Thông tin bạn đăng ký” | “Tên hiển thị và email bạn nhập khi tạo tài khoản” |
-| **Do hệ thống quan sát** | “Dữ liệu hoạt động” | “Bài bạn mở, bài bạn hoàn thành và thời điểm hoàn thành” |
-| **Dữ liệu thiết bị/kết nối** | “Thông tin kỹ thuật” | “Địa chỉ IP và thông tin trình duyệt được ghi nhận trong quá trình kết nối, khi cần cho hoạt động được nêu” |
-| **Dữ liệu suy luận** | “Thông tin phân tích nâng cao” | “Gợi ý bài nên ôn được tính từ tiến độ học; gợi ý có thể không phản ánh đầy đủ năng lực” |
-| **Nhận từ bên khác** | “Dữ liệu từ đối tác” | “Trạng thái thanh toán được gửi về từ đơn vị xử lý thanh toán để xác nhận đơn hàng” |
+| **User-provided** | “Your registration info” | “Display name and email you enter when creating an account” |
+| **System-observed** | “Activity data” | “Lessons you open, complete, and completion timestamps” |
+| **Device / connection data** | “Technical info” | “IP address and browser info recorded during connections when needed for stated activities” |
+| **Inferred data** | “Advanced analytics info” | “Suggested review lessons computed from learning progress; suggestions may not fully reflect ability” |
+| **Received from other parties** | “Partner data” | “Payment status returned by payment processor to confirm orders” |
 
-**Chú ý:** cột diễn đạt mới chỉ là ví dụ. Nếu hệ thống ghi nhận thời lượng từng thao tác hoặc gửi dữ liệu thiết bị sang SDK, không được dùng câu mô tả hạn chế hơn để tạo cảm giác thu thập ít hơn thực tế.
+**Note:** the clearer wording column contains examples only. If the system logs duration of every interaction or sends device data to an SDK, never use narrower wording to create an impression of collecting less than reality.
 
-### 5.1. Không gọi mọi mã định danh là dữ liệu ẩn danh
+### 5.1. Do Not Call Every Identifier Anonymous Data
 
-Một mã tài khoản, cookie hoặc mã thiết bị có thể liên kết với cá nhân thông qua dữ liệu khác. Viết “đã bỏ tên và email nên dữ liệu hoàn toàn ẩn danh” có thể gây hiểu nhầm. Khi phù hợp, có thể diễn đạt:
+An account ID, cookie, or device ID can link to a person through other data. Writing “names and emails are stripped so data is completely anonymous” can mislead. Where accurate, write:
 
-> “Bộ dữ liệu phân tích sử dụng mã tham chiếu thay cho tên/email; trong một số điều kiện mã vẫn có thể liên kết với tài khoản nên dữ liệu tiếp tục được bảo vệ.”
+> “The analytics dataset uses a reference code instead of name/email; under certain conditions the code can still link to an account, so the data remains protected.”
 
-Tuyên bố **ẩn danh** chỉ nên sử dụng sau khi phương pháp và khả năng tái nhận diện được đánh giá trong bối cảnh phù hợp.
+Claims of **anonymity** should only be used after methods and re-identification likelihood are assessed in appropriate context.
 
-### 5.2. Nêu rủi ro của suy luận bằng ngôn ngữ không gây kỳ thị
+### 5.2. State Inference Risks in Non-Stigmatizing Language
 
-Với dữ liệu suy luận như “nguy cơ ngừng học”, không nên mô tả dự đoán như sự thật chắc chắn hay gắn nhãn gây bất lợi cho người dùng. Một thông báo dễ hiểu cần phân biệt **tín hiệu quan sát**, **kết quả dự đoán**, **mục đích sử dụng** và **tác động đối với cá nhân**. Nếu kết quả được dùng để ra quyết định quan trọng, yêu cầu minh bạch và bảo vệ có thể khác so với chỉ gợi ý nội dung.
+For inferred data like “risk of dropping out,” avoid presenting a prediction as certain fact or attaching harmful labels to users. An understandable notice should distinguish **observed signals**, **predicted outcomes**, **usage purposes**, and **impacts on individuals**. If results drive significant decisions, transparency and protection duties may differ from simple content suggestions.
 
-## 6. Từ ngữ về cơ sở xử lý và sự đồng ý
+## 6. Wording Around Processing Basis and Consent
 
-**Thông báo quyền riêng tư** và **yêu cầu đồng ý** có liên quan nhưng không đồng nghĩa.
+**Privacy notices** and **consent requests** are related yet not synonymous.
 
-- Thông báo giúp cá nhân hiểu hoạt động xử lý dữ liệu.
-- Sự đồng ý, khi là cơ sở xử lý áp dụng, phải được thiết kế và đánh giá theo những điều kiện pháp lý liên quan.
-- Một số hoạt động có thể dựa trên các cơ sở/điều kiện khác được quy định, tùy bối cảnh; không tự suy rằng mọi xử lý đều bắt buộc dựa vào đồng ý.
+- Notice helps individuals understand processing activities.
+- Consent, when used as an applicable processing basis, must be designed and evaluated against relevant legal conditions.
+- Some activities may rely on other regulated bases/conditions depending on context; never assume all processing must rely on consent.
 
-### 6.1. Những câu dễ đánh lừa
+### 6.1. Misleading Phrasing
 
-**Không nên tự động dùng:**
+**Do not automatically use:**
 
-> “Khi tiếp tục sử dụng, bạn đồng ý với mọi hoạt động xử lý dữ liệu của chúng tôi.”
+> “By continuing to use, you agree to all of our data processing activities.”
 
-Vấn đề: một câu chung không giải thích từng mục đích, phạm vi và điều kiện. Việc tiếp tục sử dụng cũng không tự bảo đảm hình thành sự đồng ý hợp lệ cho mọi hoạt động.
+Problem: one generic sentence fails to explain individual purposes, scope, and conditions. Continued use does not guarantee forming valid consent for every activity.
 
-**Cách tiếp cận tốt hơn:**
+**Better approach:**
 
-> “Chúng tôi giải thích dữ liệu được xử lý theo từng mục đích. Đối với những hoạt động cần sự đồng ý theo điều kiện áp dụng, chúng tôi cung cấp cơ chế lựa chọn riêng phù hợp với hoạt động đó.”
+> “We explain data processed for each purpose. For activities requiring consent under applicable conditions, we provide separate choice mechanisms suited to those activities.”
 
-Đây là mô tả **chỉ dùng khi thực tế có cơ chế tương ứng**. Nếu tổ chức chưa thiết kế lựa chọn hoặc chưa đánh giá cơ sở xử lý, cần hoàn thiện trước khi công bố.
+Use this description **only when corresponding mechanisms actually exist**. If choices aren’t built or processing bases haven’t been assessed, complete them before publishing.
 
-### 6.2. Gắn mô tả với điều khiển có thật
+### 6.2. Tie Descriptions to Real Controls
 
-Một nút **“Tắt gợi ý cá nhân hóa”** chỉ có ý nghĩa nếu chức năng, hệ thống thu thập và xử lý liên quan thật sự phản ánh lựa chọn đó trong phạm vi được nêu. Nếu còn job đang chờ, SDK hoặc nhà cung cấp nhận dữ liệu, phải xác định tác động của thao tác tắt đến các luồng này.
+A **“Turn off personalized recommendations”** toggle is meaningful only if the feature, collection systems, and related processing truly honor that choice within stated scope. If pending jobs, SDKs, or external vendors still receive data, determine how toggling off affects those flows.
 
-Không nên viết “Bạn có toàn quyền kiểm soát dữ liệu” khi sản phẩm chỉ cho phép đổi một tùy chọn, trong khi quyền truy cập, sửa hoặc xóa phải đi qua quy trình khác.
+Do not write “You have complete control over your data” when the product only lets users flip one preference while access, editing, or deletion require another process.
 
-## 7. Viết rõ về bên nhận, chia sẻ và lưu giữ
+## 7. Writing Clearly About Recipients, Sharing, and Retention
 
-### 7.1. Bên nhận dữ liệu: nói rõ loại và mục đích
+### 7.1. Data Recipients: State Category and Purpose
 
-**Mơ hồ:**
+**Vague:**
 
-> “Chúng tôi có thể chia sẻ thông tin với các đối tác có liên quan.”
+> “We may share information with relevant partners.”
 
-**Cụ thể hơn khi đúng thực tế:**
+**More concrete when factual:**
 
-> “Để gửi email thông báo khóa học, hệ thống chuyển địa chỉ email nhận và nội dung cần gửi tới nhà cung cấp dịch vụ gửi email.”
+> “To send course notification emails, the system transfers the recipient email address and notification content to our email delivery provider.”
 
-Câu thứ hai giúp người đọc hình dung dữ liệu nào rời khỏi ứng dụng và vì sao. Tuy nhiên, **vai trò pháp lý của bên nhận, việc sử dụng tiếp, nhà thầu phụ và các thông tin bắt buộc khác** vẫn cần được đánh giá và nêu theo yêu cầu áp dụng.
+The second sentence helps readers picture what data leaves the app and why. However, **recipient legal roles, onward use, subprocessors, and other mandatory disclosures** still require assessment and statement per applicable rules.
 
-### 7.2. Không hứa không chia sẻ khi có nhà cung cấp
+### 7.2. Never Promise No Sharing When Vendors Exist
 
-Trước khi viết “chúng tôi không chuyển dữ liệu cho bên khác”, phải kiểm tra:
+Before writing “we do not transfer data to other parties,” check:
 
-- Hosting, lưu trữ, sao lưu và công cụ giám sát.
-- Nhà cung cấp email, thanh toán, hỗ trợ khách hàng.
-- SDK phân tích, crash reporting, đo tương tác.
-- Công cụ AI hoặc dịch vụ xử lý bên ngoài, nếu có.
-- Đối tác tích hợp, nhà thầu phụ và các lần xuất dữ liệu.
+- Hosting, storage, backups, and monitoring tools.
+- Email, payment, and customer support providers.
+- Analytics, crash reporting, and engagement SDKs.
+- AI tools or external processing services, if any.
+- Integration partners, subprocessors, and data exports.
 
-Không phải mọi nhà cung cấp có cùng vai trò pháp lý, nhưng **luồng dữ liệu thực tế** không được che đi bằng câu chung.
+Not every provider shares the same legal role, yet **actual data flows** must never be masked behind generic sentences.
 
-### 7.3. Nói rõ thời hạn lưu hoặc tiêu chí lưu
+### 7.3. State Retention Periods or Retention Criteria Clearly
 
-**Mơ hồ:**
+**Vague:**
 
-> “Chúng tôi lưu thông tin trong thời gian cần thiết.”
+> “We store information for as long as necessary.”
 
-**Cách tiếp cận rõ hơn:**
+**Clearer approach:**
 
-> “Thông tin tiến độ được giữ theo nhu cầu duy trì lịch sử học tập của tài khoản. Nhật ký an ninh và bản sao lưu có chính sách lưu giữ riêng. Chi tiết thời hạn hoặc tiêu chí lưu của từng nhóm dữ liệu được nêu tại [phần có thật đã được xác minh].”
+> “Progress information is kept as needed to maintain your account’s learning history. Security logs and backups follow separate retention policies. Specific durations or retention criteria for each data group are listed at [verified real section].”
 
-Nếu pháp luật áp dụng yêu cầu nêu thời hạn hoặc tiêu chí cụ thể, không nên lấy câu trên làm lý do né việc xác định chúng. **Không tự điền số ngày/tháng** nếu chưa có chính sách thật và đánh giá điều kiện lưu.
+If applicable law requires stating specific durations or criteria, do not use the template above to avoid defining them. **Never invent numbers of days/months** without real policies and retention assessments.
 
-### 7.4. Xóa tài khoản không mặc nhiên xóa tức thì ở mọi nơi
+### 7.4. Account Deletion Does Not Automatically Delete Everywhere Immediately
 
-Các lớp dữ liệu có thể gồm database, replica, cache, message queue, retry, DLQ, data warehouse, log, báo cáo xuất, backup và dữ liệu ở bên nhận.
+Data layers may include databases, replicas, caches, message queues, retries, DLQs, data warehouses, logs, exported reports, backups, and recipient-held data.
 
-Thay vì hứa:
+Instead of promising:
 
-> “Dữ liệu của bạn sẽ biến mất vĩnh viễn ngay lập tức khi đóng tài khoản.”
+> “Your data will permanently vanish immediately upon closing your account.”
 
-Cần mô tả quy trình có thật, phạm vi quyền và ngoại lệ, chẳng hạn:
+Describe real workflows, right scope, and exceptions—for example:
 
-> “Khi bạn gửi yêu cầu xóa, chúng tôi xác định phạm vi dữ liệu và xử lý theo điều kiện áp dụng. Một số thông tin có thể cần tiếp tục được giữ theo căn cứ phù hợp; chúng tôi thông tin về kết quả qua quy trình tiếp nhận yêu cầu.”
+> “When you submit a deletion request, we determine the data scope and process it under applicable conditions. Certain information may need continued retention under valid grounds; we notify you of outcomes through our request-handling process.”
 
-Câu thay thế chỉ phù hợp nếu tổ chức có **quy trình được xác minh** và nó phản ánh đúng các quyền theo luật liên quan.
+The replacement fits only if the organization operates a **verified workflow** accurately reflecting rights under relevant law.
 
-## 8. Viết quyền của người dùng theo hướng có thể hành động
+## 8. Writing User Rights for Actionability
 
-Một danh sách dài tên quyền có thể không giúp người dùng nếu không biết **làm gì tiếp theo**.
+A long list of right names may not help users if they do not know **what to do next**.
 
-| Phát biểu khó sử dụng | Phương án dễ hành động hơn, nếu đúng thực tế |
+| Hard-to-Use Statement | More Actionable Option, If Factual |
 | --- | --- |
-| “Quý chủ thể dữ liệu có quyền chỉnh lý các thông tin sai lệch.” | “Bạn có thể sửa tên hiển thị trong phần Hồ sơ. Với thông tin khác, hãy dùng kênh yêu cầu về dữ liệu được công bố.” |
-| “Có thể thực hiện các quyền theo quy định hiện hành.” | “Bạn có thể tìm hướng dẫn gửi yêu cầu truy cập, sửa hoặc xóa dữ liệu tại mục Quyền riêng tư; phạm vi và ngoại lệ phụ thuộc quy định áp dụng.” |
-| “Chúng tôi bảo đảm xử lý yêu cầu theo quy trình.” | “Sau khi bạn gửi yêu cầu, chúng tôi xác minh và đánh giá phạm vi phù hợp rồi phản hồi qua kênh đã nêu.” |
-| “Việc rút lại có hiệu lực theo đúng thủ tục.” | “Nếu hoạt động xử lý dựa trên sự đồng ý và bạn có thể rút lại, hãy dùng lựa chọn được cung cấp cho mục đích đó.” |
+| “Data subjects have the right to rectify inaccurate details.” | “You can edit your display name in Profile. For other details, use our published data request channel.” |
+| “Rights may be exercised under prevailing regulations.” | “Find instructions to request access, correction, or deletion in the Privacy section; scope and exceptions depend on applicable rules.” |
+| “We guarantee processing requests per procedure.” | “After you submit a request, we verify and assess appropriate scope, then respond via the stated channel.” |
+| “Withdrawal takes effect per due procedure.” | “If processing relies on consent and you can withdraw it, use the choice provided for that purpose.” |
 
-### 8.1. Không dùng hướng dẫn giả
+### 8.1. Do Not Use Fake Instructions
 
-Thông báo phải dẫn đến **nút, trang hoặc kênh thật**. Những câu như “gửi email đến địa chỉ hỗ trợ” nhưng không có địa chỉ, hoặc “nhấn nút Xóa dữ liệu” khi nút chưa tồn tại, làm suy yếu tính minh bạch.
+Notices must link to **real buttons, pages, or channels**. Lines like “email support” lacking an address, or “click Delete Data” when no button exists, undermine transparency.
 
-Khi soạn tài liệu đào tạo hoặc bản nháp, nên đánh dấu rõ **[cần điền kênh đã xác minh]** thay vì bịa email hay đường dẫn để cho câu văn có vẻ hoàn chỉnh.
+When drafting training material or drafts, mark clearly **[insert verified channel]** instead of inventing an email or URL just to make prose look finished.
 
-### 8.2. Đừng biến ngoại lệ thành hàng rào ngôn ngữ
+### 8.2. Do Not Turn Exceptions Into Linguistic Walls
 
-Để tránh khẳng định quá mức, nhóm soạn thảo đôi khi thêm hàng loạt cụm như “trong chừng mực có thể, nếu hợp lý, tùy tình hình và toàn quyền quyết định của chúng tôi”. Cách này dễ làm người đọc không biết mình có thể làm gì.
+To avoid over-claiming, drafters sometimes pile on phrases like “to the extent feasible, if reasonable, depending on circumstances, at our sole discretion.” That leaves readers unsure what they can actually do.
 
-Hướng tốt hơn là trình bày:
+A better path presents:
 
-1. Hành động người dùng có thể yêu cầu.
-2. Cách gửi và theo dõi yêu cầu.
-3. Những điều kiện hoặc ngoại lệ **liên quan thực sự** được giải thích bằng ngôn ngữ dễ hiểu.
-4. Nơi xem thêm thông tin cần thiết.
+1. Actions users can request.
+2. How to submit and track requests.
+3. Conditions or exceptions **genuinely relevant**, explained in plain language.
+4. Where to view needed further info.
 
-## 9. Thông báo theo lớp và đúng thời điểm
+## 9. Layered and Just-in-Time Notices
 
-**Thông báo nhiều lớp (layered notice)** cho phép đặt thông tin thiết yếu gần hành động và giữ phần chi tiết ở nơi dễ tìm. **Just-in-time notice** xuất hiện gần thời điểm dữ liệu được thu thập hoặc tính năng liên quan được sử dụng.
+**Layered notices** keep essential info close to actions while keeping details easy to locate. **Just-in-time notices** appear near the moment data is collected or a relevant feature is used.
 
-### 9.1. Cấu trúc ba lớp minh họa
+### 9.1. Illustrative Three-Layer Structure
 
-| Lớp | Người đọc cần hiểu | Ví dụ |
+| Layer | What Readers Need to Know | Example |
 | --- | --- | --- |
-| **Lớp 1 — ngay tại điểm chạm** | Dữ liệu gì, mục đích chính, điều gì xảy ra khi thao tác | “Bật gợi ý để nhận bài ôn tập dựa trên tiến độ học.” |
-| **Lớp 2 — chi tiết theo tính năng** | Nguồn dữ liệu, người nhận, lựa chọn và hệ quả | Giải thích các sự kiện tiến độ và cách bật/tắt chức năng nếu có |
-| **Lớp 3 — thông báo đầy đủ** | Tổ chức, mục đích, căn cứ/điều kiện, bên nhận, lưu giữ, quyền và thông tin khác theo luật áp dụng | Trang thông báo quyền riêng tư toàn diện, có mục lục |
+| **Layer 1 — at touchpoint** | Which data, primary purpose, what happens on action | “Enable recommendations to receive review lessons based on progress.” |
+| **Layer 2 — per-feature details** | Data sources, recipients, choices, and consequences | Explains progress events and how to toggle feature if available |
+| **Layer 3 — full notice** | Organization, purposes, basis/conditions, recipients, retention, rights, and other items per applicable law | Comprehensive privacy notice page with table of contents |
 
-Không có quy tắc rằng mọi sản phẩm đều phải dùng đúng ba lớp. Số lớp phụ thuộc nội dung, người đọc và giao diện. Quan trọng là **lớp ngắn không được nói khác lớp đầy đủ** và việc đi tới chi tiết không quá khó.
+There is no rule forcing every product into exactly three layers. Layer count depends on content, audience, and UI. What matters is that **short layers do not contradict the full layer** and reaching details is straightforward.
 
 ~~~~mermaid
 flowchart TD
-    A[Người dùng chuẩn bị thao tác] --> B[Lớp 1: giải thích ngắn]
-    B --> C{Muốn biết chi tiết?}
-    C -->|Có| D[Lớp 2: theo tính năng / mục đích]
-    D --> E[Lớp 3: thông báo đầy đủ]
-    C -->|Không| F[Tiếp tục / lựa chọn theo điều kiện]
+    A[User prepares action] --> B[Layer 1: short explanation]
+    B --> C{Want details?}
+    C -->|Yes| D[Layer 2: by feature / purpose]
+    D --> E[Layer 3: full notice]
+    C -->|No| F[Proceed / choose under conditions]
     D --> F
-    E --> G[Đường thực hiện quyền và liên hệ]
+    E --> G[Path to exercise rights and contact]
 ~~~~
 
-### 9.2. Ví dụ tại biểu mẫu email
+### 9.2. Example at an Email Form
 
-**Ngay gần trường nhập:**
+**Right beside input:**
 
-> “Email dùng để tạo tài khoản và gửi thông báo cần thiết về khóa học. Xem chi tiết trong Thông báo quyền riêng tư.”
+> “Email is used to create your account and send essential course notifications. View details in the Privacy Notice.”
 
-**Trong phần thông báo chi tiết:** cần làm rõ từng hoạt động thật, bên nhận, điều kiện xử lý, thời hạn và quyền. Nếu email còn được dùng cho tiếp thị, không được giấu hoạt động đó trong câu “thông báo cần thiết”.
+**In the detailed notice section:** clarify every real activity, recipients, processing conditions, retention limits, and rights. If email is also used for marketing, never hide that activity inside “essential notifications.”
 
-### 9.3. Ví dụ tại tính năng tải âm thanh
+### 9.3. Example at an Audio Upload Feature
 
-**Mẫu lớp ngắn chỉ để thẩm định:**
+**Short-layer sample for review only:**
 
-> “Bạn có thể tải bản ghi âm để nhận phản hồi luyện phát âm. Âm thanh được xử lý để tạo phản hồi. Hãy xem thông tin về nơi xử lý, người nhận và thời gian lưu trước khi gửi.”
+> “You can upload recordings to receive pronunciation feedback. Audio is processed to generate feedback. Please review processing location, recipients, and retention details before sending.”
 
-Nếu audio được chuyển cho bên xử lý ngoài, việc giải thích cần phản ánh **bên nhận, mục đích và các thông tin bắt buộc**. Cần đánh giá trường hợp bản ghi chứa giọng nói hoặc thông tin của người khác.
+If audio passes to an external processor, explanations must reflect **recipients, purpose, and mandatory disclosures**. Evaluate cases where recordings contain another person’s voice or info.
 
-### 9.4. Giảm ma sát nhưng không che thông tin
+### 9.4. Reduce Friction Without Hiding Information
 
-Một hộp thoại dài che toàn màn hình ở mỗi lượt mở trang dễ gây mệt mỏi. Thay vào đó, đặt giải thích ở những điểm người dùng đưa ra quyết định có liên quan, dùng link và mục lục rõ ràng. Tuy nhiên, không nên vì muốn ít bước mà đưa thông tin quan trọng xuống cuối trang khó tìm.
+A long full-screen dialog on every page load causes fatigue. Instead, place explanations where users make relevant choices, using clear links and contents. Yet never push critical information down to a hard-to-find footer merely to minimize steps.
 
-Thông báo và yêu cầu đồng ý, khi cần, phải giữ đúng **vai trò và điều kiện riêng**. Không coi nút “Đã đọc” là bằng chứng đồng ý cho mọi mục đích.
+Notices and consent requests, where needed, must keep their **distinct roles and conditions**. Never treat an “I have read” button as consent evidence for every purpose.
 
-## 10. Khả năng tiếp cận và khác biệt người đọc
+## 10. Accessibility and Audience Differences
 
-Một privacy notice có câu chữ đơn giản vẫn có thể khó hiểu nếu kiểu trình bày, thiết bị hoặc ngôn ngữ không phù hợp.
+A privacy notice with simple words can still be hard to understand if layout, device support, or language mismatches users.
 
-### 10.1. Khả năng đọc trên thiết bị nhỏ
+### 10.1. Readability on Small Devices
 
-- Dùng tiêu đề diễn tả nội dung, ví dụ **“Khi bạn sử dụng tính năng gợi ý”**, thay vì **“Mục 7.3.2”** đơn độc.
-- Chia đoạn ngắn, ưu tiên thông tin quan trọng trước; hạn chế bảng rộng nếu đọc trên điện thoại.
-- Giữ nhãn nút, link và tên chức năng nhất quán với giao diện thật.
-- Không bắt người dùng cuộn qua phần pháp lý dài để thấy một lựa chọn quan trọng ở cuối.
-- Cho phép mở lại thông báo từ cài đặt hoặc vị trí dễ tìm; không để thông tin chỉ xuất hiện một lần rồi biến mất.
+- Use descriptive headings like **“When you use the recommendation feature”** instead of **“Section 7.3.2”** alone.
+- Use short paragraphs, putting key points first; avoid wide tables on mobile.
+- Keep button, link, and feature labels consistent with the live UI.
+- Never force users to scroll through long legal prose to find an important choice at the bottom.
+- Allow reopening notices from settings or easy-to-find spots; never let info appear once and disappear forever.
 
-### 10.2. Khả năng tiếp cận kỹ thuật
+### 10.2. Technical Accessibility
 
-Trong phạm vi giao diện web/ứng dụng, nên áp dụng các thực hành tiếp cận phù hợp, chẳng hạn:
+Within web/app interfaces, apply suitable accessibility practices, such as:
 
-- Dùng cấu trúc heading có thứ bậc, tên liên kết mô tả đích đến và nhãn dễ hiểu.
-- Bảo đảm điều khiển có thể dùng bằng bàn phím và công nghệ trợ năng khi thích hợp.
-- Không truyền thông tin chỉ bằng màu sắc hoặc một biểu tượng khó đoán.
-- Tránh hình ảnh chứa toàn bộ nội dung thông báo mà không có bản văn bản tương đương.
-- Kiểm tra cách trình đọc màn hình diễn giải hộp thoại, form và nội dung mở rộng.
+- Hierarchical heading structure, descriptive link text, and clear labels.
+- Ensure controls work via keyboard and assistive technologies where appropriate.
+- Never convey meaning solely via color or a cryptic icon.
+- Avoid images containing entire notice text without equivalent accessible text.
+- Test how screen readers announce dialogs, forms, and expandable sections.
 
-Các yêu cầu kỹ thuật và mức tuân thủ tiếp cận cần đối chiếu tiêu chuẩn hoặc quy định phù hợp; không tự tuyên bố đạt chuẩn chỉ vì đã dùng một vài kỹ thuật trên.
+Technical requirements and accessibility compliance levels must be verified against appropriate standards or rules; never claim compliance solely from applying a few techniques above.
 
-### 10.3. Dịch thuật và bản địa hóa
+### 10.3. Translation and Localization
 
-Với người dùng nói nhiều ngôn ngữ:
+For multilingual users:
 
-1. Đừng dịch máy rồi công bố mà không kiểm tra nghĩa của **mục đích, quyền, điều kiện và ngoại lệ**.
-2. Giữ thuật ngữ nhất quán: “dữ liệu cá nhân”, “thông báo quyền riêng tư”, “đồng ý”, “xóa”, “rút lại”.
-3. Tránh cụm từ mang tính pháp lý của quốc gia A nhưng có nghĩa khác trong ngữ cảnh quốc gia B.
-4. Cân nhắc cách viết ngày tháng, đơn vị thời gian và nhãn chức năng theo ngôn ngữ của sản phẩm.
-5. Kiểm tra liên kết, màn hình cài đặt và kênh hỗ trợ của từng phiên bản ngôn ngữ.
+1. Never machine-translate and publish without checking meaning of **purposes, rights, conditions, and exceptions**.
+2. Keep terms consistent: “personal data,” “privacy notice,” “consent,” “delete,” “withdraw.”
+3. Avoid legal terms from Country A that carry a different meaning in Country B’s context.
+4. Consider date formats, time units, and feature labels per product language.
+5. Check links, settings screens, and support channels in each language version.
 
-Không nên tạo nhiều phiên bản khác nhau về **nội dung thật** trừ khi các sản phẩm, hoạt động hoặc phạm vi pháp lý thực sự khác nhau và được mô tả phù hợp.
+Do not create versions differing in **substantive reality** unless products, activities, or legal scopes genuinely differ and are described accurately.
 
-### 10.4. Trẻ em và nhóm cần hỗ trợ đặc biệt
+### 10.4. Children and Groups Needing Special Support
 
-Khi sản phẩm dành cho người chưa thành niên hoặc người có nhu cầu hỗ trợ đặc biệt, có thể cần:
+When products serve minors or people with special accessibility needs, products may need:
 
-- Giải thích bằng ví dụ gần gũi, từ ngữ và độ dài phù hợp.
-- Tách thông tin quan trọng khỏi thuật ngữ chuyên môn.
-- Kênh hỗ trợ hoặc hình thức giải thích bổ sung.
-- Đánh giá yêu cầu pháp lý và bảo vệ đặc thù liên quan đến tuổi, đối tượng và hoạt động xử lý.
+- Explanations with relatable examples, suitable vocabulary, and length.
+- Separating critical info from technical jargon.
+- Additional support channels or explanatory formats.
+- Assessing specific legal and protective duties relating to age, audience, and processing activities.
 
-Không tự suy rằng một lời giải thích ngắn hoặc hình minh họa thay thế mọi nghĩa vụ theo quy định áp dụng.
+Never assume a short explanation or illustration replaces all duties under applicable rules.
 
-## 11. Chính xác về mặt kỹ thuật: không viết nhanh hơn khả năng kiểm chứng
+## 11. Technically Accurate: Never Write Faster Than Verification Allows
 
-Ngôn ngữ rõ ràng chỉ có giá trị khi **đúng với dữ liệu và hệ thống thật**. Những câu như “không theo dõi”, “chỉ dùng nội bộ” hoặc “xóa ngay” cần được đối chiếu với hệ thống.
+Clear language has value only when **true to real data and systems**. Claims like “no tracking,” “internal use only,” or “deleted immediately” must be verified against systems.
 
-### 11.1. Bản đồ dữ liệu làm nguồn thông tin
+### 11.1. Data Map as the Information Source
 
 ~~~~mermaid
 flowchart LR
-    U[Người dùng] --> UI[Ứng dụng / biểu mẫu]
-    UI --> DB[(Hồ sơ / tiến độ)]
+    U[User] --> UI[Application / form]
+    UI --> DB[(Profile / progress)]
     UI --> SDK[SDK / telemetry]
     DB --> Q[(Queue / retry / DLQ)]
     Q --> C[Consumer]
-    C --> W[(Kho phân tích)]
+    C --> W[(Analytics store)]
     DB --> K[(Cache)]
-    UI --> L[(Log / monitoring)]
-    C --> P[Nhà cung cấp nếu có]
+    UI --> L[(Logs / monitoring)]
+    C --> P[Providers if any]
     DB --> M[Data inventory]
     SDK --> M
     Q --> M
@@ -437,32 +437,32 @@ flowchart LR
     K --> M
     L --> M
     P --> M
-    M --> N[Câu chữ thông báo cần kiểm chứng]
+    M --> N[Notice wording needing verification]
 ~~~~
 
-Mỗi mũi tên có thể làm xuất hiện một bản ghi, bên nhận hoặc mục đích mới. Trong thực tế, cần kiểm tra schema, request, cấu hình, quyền và hợp đồng liên quan.
+Every arrow may introduce a new record, recipient, or purpose. In practice, inspect schemas, requests, configs, permissions, and relevant contracts.
 
-### 11.2. Bảng đối chiếu câu chữ với sự thật
+### 11.2. Wording-to-Reality Reconciliation Table
 
-| Câu dự kiến | Nguồn kiểm chứng | Câu hỏi trước khi duyệt |
+| Planned Statement | Verification Source | Questions Before Approving |
 | --- | --- | --- |
-| “Chúng tôi lưu tiến độ học.” | Schema và API tiến độ | Có thu thêm thời điểm, IP, thiết bị hoặc thao tác không? |
-| “Bạn có thể tắt gợi ý.” | UI, state, consumer, SDK | Tắt có dừng đúng hoạt động trong phạm vi đã mô tả không? |
-| “Thông tin được dùng để gửi email.” | Event, dịch vụ gửi, hợp đồng | Dữ liệu đến những nhà cung cấp nào và dùng tiếp ra sao? |
-| “Báo cáo không có tên người học.” | Pipeline tổng hợp, quyền truy vấn | ID hoặc nhóm nhỏ có thể giúp nhận diện lại không? |
-| “Dữ liệu được xóa theo yêu cầu.” | Quy trình quyền, DB, cache, queue, backup | Phạm vi xóa, ngoại lệ, dữ liệu ở bên nhận đã được xử lý/ghi nhận chưa? |
-| “Dữ liệu được giữ trong X ngày.” | Retention thực tế từng kho | X là thời hạn được xác định từ chính sách và triển khai nào? |
+| “We save learning progress.” | Progress schema and APIs | Are timestamps, IPs, devices, or extra actions also collected? |
+| “You can turn off recommendations.” | UI, state, consumers, SDK | Does turning off halt the activity within the described scope? |
+| “Info is used to send emails.” | Events, mail service, contracts | Which providers receive data and how is it further used? |
+| “Reports omit learner names.” | Aggregation pipeline, query rights | Can IDs or small groups still re-identify people? |
+| “Data is deleted upon request.” | Rights workflow, DB, cache, queue, backup | Are deletion scope, exceptions, and recipient-held data handled/documented? |
+| “Data is kept for X days.” | Actual per-store retention | From which policy and implementation was X determined? |
 
-**Không tự điền X ngày hoặc cơ sở pháp lý** chỉ vì tài liệu cần một con số. Nếu chưa có bằng chứng, người viết phải nêu phần chưa xác minh trong hồ sơ nội bộ và chuyển cho đầu mối phụ trách.
+**Never fill in X days or a legal basis** just because the document expects a number. If evidence is missing, flag the unverified item in internal records and route to the responsible owner.
 
-### 11.3. Mẫu hồ sơ nội bộ cho một đoạn thông báo
+### 11.3. Internal Record Template for a Notice Snippet
 
 ~~~~yaml
 notice_item:
   id: LEARNING_PROGRESS
   audience: learner
   context: after_lesson_completion
-  plain_language_draft: "Chúng tôi ghi nhận bài đã hoàn thành để lưu tiến độ."
+  plain_language_draft: "We record completed lessons to save progress."
   data_categories:
     - account_reference
     - lesson_completion
@@ -477,275 +477,275 @@ notice_item:
   publication_status: draft
 ~~~~
 
-Đây chỉ là cấu trúc minh họa. Việc có **plain_language_draft** không có nghĩa câu đã sẵn sàng xuất bản. Các trạng thái **pending** cần được xử lý, chủ sở hữu và điều kiện áp dụng cần được xác định trước khi công bố.
+This is an illustrative structure only. Having a `plain_language_draft` does not mean the sentence is ready to publish. `pending` items must be resolved, with owners and applicable conditions confirmed before publication.
 
-## 12. Bảng viết lại: từ câu khó hiểu thành câu cụ thể
+## 12. Rewrite Table: From Hard-to-Understand to Specific
 
-Các ví dụ dưới đây giúp luyện kỹ năng diễn đạt. **Không sao chép câu thay thế vào sản phẩm thật** khi chưa kiểm tra hoạt động, quy định và điều kiện áp dụng.
+The examples below practice phrasing skills. **Never copy replacement sentences into real products** before checking operations, rules, and applicable conditions.
 
-| Câu khó hiểu/thiếu căn cứ | Vấn đề chính | Phiên bản rõ hơn để thẩm định |
+| Hard-to-Understand / Unsubstantiated Sentence | Core Issue | Clearer Version for Review |
 | --- | --- | --- |
-| “Chúng tôi sử dụng dữ liệu nhằm phát triển hệ sinh thái.” | Mục đích quá rộng | “Chúng tôi tính số người hoàn thành từng bài để xem bài nào cần cải thiện.” |
-| “Dữ liệu phát sinh được tiếp nhận tự động.” | Không nói dữ liệu gì | “Ứng dụng ghi nhận bài học được mở và trạng thái hoàn thành trong tài khoản.” |
-| “Thông tin được sử dụng bởi các chủ thể liên quan.” | Che bên nhận và nhiệm vụ | “Dịch vụ gửi email nhận địa chỉ người nhận và nội dung thông báo cần gửi.” |
-| “Dữ liệu được tối ưu hóa trong hạ tầng xử lý.” | Không rõ hành động | “Một số dữ liệu được lưu tạm trong cache để hiển thị trang nhanh hơn.” |
-| “Chúng tôi áp dụng công nghệ bảo vệ dữ liệu toàn diện.” | Tuyên bố tuyệt đối | “Hệ thống sử dụng các biện pháp bảo vệ như phân quyền và mã hóa trong phạm vi đã được xác minh.” |
-| “Đồng ý được mặc định khi đăng nhập.” | Đánh đồng đăng nhập và đồng ý | “Những hoạt động cần sự đồng ý được giải thích và có cơ chế lựa chọn phù hợp khi luật áp dụng yêu cầu.” |
-| “Dữ liệu được chia sẻ phục vụ nhu cầu vận hành.” | Không rõ người nhận/dữ liệu | “Để gửi thông báo, hệ thống chuyển thông tin cần thiết tới đơn vị gửi email.” |
-| “Bạn có thể truy xuất dữ liệu theo quy định.” | Thiếu cách thực hiện | “Bạn có thể tìm hướng dẫn gửi yêu cầu truy cập dữ liệu ở mục Quyền riêng tư.” |
-| “Chúng tôi xóa vĩnh viễn mọi dữ liệu khi tài khoản ngừng hoạt động.” | Khẳng định không kiểm chứng | “Chúng tôi xử lý yêu cầu xóa theo phạm vi, điều kiện và ngoại lệ áp dụng; quy trình được mô tả tại phần Quyền của bạn.” |
-| “Dữ liệu luôn ở trạng thái vô danh.” | Có thể nhầm ẩn danh và giả danh | “Báo cáo có thể sử dụng dữ liệu tổng hợp; khả năng nhận diện lại vẫn được đánh giá theo bối cảnh.” |
-| “Chúng tôi không đưa ra quyết định về bạn bằng AI.” | Cần xác minh toàn bộ chức năng | “Tính năng gợi ý dùng tiến độ để đề xuất nội dung; nếu có quyết định tự động ảnh hưởng đến bạn, phạm vi và quyền được giải thích riêng theo điều kiện áp dụng.” |
-| “Mọi thông tin đều được giữ khi cần thiết.” | Không rõ tiêu chí lưu | “Từng nhóm dữ liệu có thời hạn hoặc tiêu chí lưu được xác định theo mục đích và nghĩa vụ liên quan.” |
+| “We use data to develop the ecosystem.” | Purpose too broad | “We count completions per lesson to see which lessons need improvement.” |
+| “Generated data is automatically ingested.” | Fails to say what data | “The app records opened lessons and completion status in your account.” |
+| “Information is used by relevant parties.” | Hides recipients and tasks | “Our email delivery service receives recipient addresses and notification content to send.” |
+| “Data is optimized inside processing infra.” | Unclear action | “Certain data is temporarily cached so pages load faster.” |
+| “We apply comprehensive data protection tech.” | Absolute claim | “The system applies protections such as access controls and encryption within verified scope.” |
+| “Consent is assumed upon login.” | Equates login with consent | “Activities requiring consent are explained with suitable choice mechanisms where law requires.” |
+| “Data is shared for operational needs.” | Unclear recipients/data | “To send notifications, the system transfers necessary info to our email delivery provider.” |
+| “You may retrieve data per regulations.” | Missing how-to | “Find instructions to submit data access requests in the Privacy section.” |
+| “We permanently delete all data when inactive.” | Unverified claim | “We handle deletion requests per applicable scope, conditions, and exceptions; workflows are described in Your Rights.” |
+| “Data is always in anonymous state.” | Confuses anonymity and pseudonymity | “Reports may use aggregated data; re-identification risk is still assessed in context.” |
+| “We do not make AI decisions about you.” | Must verify all features | “Recommendations use progress to suggest content; if automated decisions affect you, scope and rights are explained separately under applicable conditions.” |
+| “All info is kept when necessary.” | Unclear retention criteria | “Each data group has retention periods or criteria defined per purpose and related obligations.” |
 
-### 12.1. Kiểm tra “câu ngắn nhưng sai”
+### 12.1. Checking “Short Yet False” Sentences
 
-Các câu **“Chúng tôi không chia sẻ dữ liệu”**, **“Dữ liệu sẽ được xóa ngay”**, **“Bạn có thể tắt mọi tracking”** đều dễ đọc. Nhưng nếu thực tế khác, chúng vẫn là thông báo **không minh bạch**.
+**“We do not share data,”** **“Data is deleted immediately,”** and **“You can turn off all tracking”** are all easy to read. Yet if reality differs, they remain **non-transparent notices**.
 
-Quy tắc thực hành: **kiểm tra sự thật trước, làm rõ câu chữ sau, rồi kiểm tra lại sự thật khi câu chữ thay đổi**. Đừng cắt bỏ điều kiện quan trọng chỉ để đạt một chỉ số độ dài.
+Practical rule: **verify facts first, clarify wording next, then re-verify facts whenever wording changes**. Never trim away important conditions just to hit a word-count target.
 
-## 13. Kiểm tra người đọc có thật sự hiểu không?
+## 13. Checking Whether Readers Actually Understand
 
-Người viết có thể quen thuật ngữ, quy trình và kiến trúc, khiến họ đánh giá sai độ khó của đoạn văn. Kiểm tra với người đọc dự kiến giúp phát hiện khoảng trống.
+Writers grow familiar with jargon, workflows, and architecture, causing them to misjudge paragraph difficulty. Testing with target readers uncovers gaps.
 
-### 13.1. Bài kiểm tra hiểu bằng nhiệm vụ
+### 13.1. Task-Based Comprehension Test
 
-Thay vì hỏi **“Bạn có hiểu không?”** (dễ nhận câu trả lời “có” vì lịch sự), hãy đề nghị người đọc:
+Instead of asking **“Do you understand?”** (which invites polite “yes” answers), ask readers to:
 
-1. Nói lại bằng lời của họ dữ liệu nào được ghi nhận khi hoàn thành bài học.
-2. Chỉ ra dữ liệu dùng để lưu tiến độ hay để gửi tiếp thị.
-3. Tìm nơi có thông tin về bên nhận và thời gian lưu.
-4. Tìm cách thay đổi lựa chọn liên quan nếu chức năng đó tồn tại.
-5. Giải thích điều gì xảy ra khi họ gửi yêu cầu sửa hoặc xóa dữ liệu.
-6. Nêu một điều trong thông báo khiến họ bất ngờ hoặc chưa rõ.
+1. Explain in their own words what data is recorded upon finishing a lesson.
+2. Identify whether data is used for saving progress or sending marketing.
+3. Locate information about recipients and retention duration.
+4. Find how to change related choices if that feature exists.
+5. Explain what happens when submitting a data correction or deletion request.
+6. Name one item in the notice that surprised them or seemed unclear.
 
-Ghi nhận **nhiệm vụ nào gây nhầm lẫn, đoạn nào bị bỏ qua, từ nào không hiểu và thông tin nào không tìm được**. Đừng xem việc người đọc bấm “Đồng ý” là chỉ số hiểu thông báo.
+Record **which tasks caused confusion, which sections were skipped, which words weren’t understood, and which info couldn’t be found**. Never treat clicking “Agree” as a comprehension metric.
 
-### 13.2. Chỉ số nên dùng đúng mục đích
+### 13.2. Metrics Used for the Right Purpose
 
-| Chỉ số quan sát | Có thể cho biết | Không tự chứng minh |
+| Observed Metric | Can Indicate | Does Not Prove by Itself |
 | --- | --- | --- |
-| Tỷ lệ tìm được phần “quyền của bạn” | Khả năng tìm thông tin | Người đọc hiểu đầy đủ điều kiện pháp lý |
-| Tỷ lệ giải thích đúng mục đích từ lời của họ | Khả năng hiểu nội dung kiểm tra | Hệ thống thực sự xử lý đúng nội dung đó |
-| Số từ/khái niệm gây khó hiểu | Vấn đề ngôn ngữ cần chỉnh | Mọi nghĩa vụ minh bạch đã đáp ứng |
-| Thời gian hoàn thành nhiệm vụ | Độ thuận tiện của bố cục | Đọc nhanh là đồng ý hợp lệ |
-| Số câu hỏi hỗ trợ lặp lại | Nội dung hoặc đường dẫn khó hiểu | Không có nghĩa người không hỏi đã hiểu |
+| Rate of finding “Your Rights” section | Information findability | Readers fully understand legal conditions |
+| Rate of explaining purpose accurately in own words | Comprehension of tested text | System actually processes exactly as stated |
+| Count of confusing words/concepts | Language needing revision | All transparency duties satisfied |
+| Task completion time | Layout convenience | Fast reading equals valid consent |
+| Repeat support questions | Confusing text or paths | Silent users understood |
 
-Không tạo áp lực để người dùng phải đọc thật nhanh. Ưu tiên **khả năng tìm và hiểu thông tin quan trọng** hơn một điểm số đọc hiểu đơn lẻ.
+Never pressure users to read quickly. Prioritize **ability to find and understand key info** over a single readability score.
 
-### 13.3. Kiểm tra nhiều hoàn cảnh sử dụng
+### 13.3. Testing Multiple Usage Contexts
 
-Nên cân nhắc người mới và người đã quen dịch vụ, thiết bị di động và máy tính, trình đọc màn hình, các ngôn ngữ hỗ trợ và những tình huống có tính nhạy cảm cao. Nếu sản phẩm phục vụ người chưa thành niên hoặc nhóm có yêu cầu tiếp cận riêng, cần phương án kiểm tra phù hợp với bối cảnh và nghĩa vụ áp dụng.
+Consider newcomers and experienced users, mobile and desktop devices, screen readers, supported languages, and high-sensitivity situations. If the product serves minors or groups with distinct accessibility needs, use testing methods aligned with context and applicable duties.
 
-### 13.4. Không dùng thử nghiệm để hợp thức hóa thiếu nội dung
+### 13.4. Do Not Use Tests to Legitimize Missing Content
 
-Người đọc hiểu một thông báo sai rất nhanh vẫn là vấn đề. Thử nghiệm hiểu và rà soát **pháp lý, nghiệp vụ, kỹ thuật** phải cùng tồn tại.
+Readers quickly understanding a false notice is still a problem. Comprehension testing and **legal, business, and technical** reviews must coexist.
 
-## 14. Quy trình biên soạn và quản lý thay đổi
+## 14. Authoring and Change Management Workflow
 
-### 14.1. Từ luồng dữ liệu đến văn bản
+### 14.1. From Data Flows to Copy
 
 ~~~~mermaid
 flowchart TD
-    A[Chức năng và mục đích] --> B[Kiểm kê dữ liệu, nguồn và bên nhận]
-    B --> C[Đánh giá cơ sở, điều kiện và nghĩa vụ]
-    C --> D[Viết câu cụ thể theo người đọc]
-    D --> E[Thẩm tra kỹ thuật và pháp lý]
-    E --> F[Kiểm tra cách hiểu và khả năng tiếp cận]
-    F --> G{Đủ căn cứ và dễ hiểu?}
-    G -->|Chưa| H[Điều chỉnh dữ liệu, hệ thống hoặc câu chữ]
+    A[Feature and purpose] --> B[Inventory data, sources, and recipients]
+    B --> C[Assess basis, conditions, and duties]
+    C --> D[Write concrete, audience-fit wording]
+    D --> E[Technical and legal verification]
+    E --> F[Test comprehension and accessibility]
+    F --> G{Grounded and understandable?}
+    G -->|Not yet| H[Adjust data, system, or wording]
     H --> E
-    G -->|Có| I[Phê duyệt và phát hành]
-    I --> J[Giám sát thay đổi, rà soát lại]
+    G -->|Yes| I[Approve and publish]
+    I --> J[Monitor changes and re-review]
     J --> B
 ~~~~
 
-### 14.2. Phân công trách nhiệm
+### 14.2. Responsibility Assignment
 
-| Vai trò | Đóng góp |
+| Role | Contribution |
 | --- | --- |
-| **Product owner** | Xác nhận mục đích, tình huống người dùng, phạm vi tính năng và điểm thông báo |
-| **Engineering / Architecture** | Xác minh dữ liệu được thu thập, API, SDK, log, queue, cache, backup, đường xóa |
-| **Data / Analytics** | Xác minh dữ liệu quan sát, suy luận, kết quả báo cáo và nguy cơ nhận diện lại |
-| **Privacy / Legal** | Đánh giá điều kiện xử lý, nghĩa vụ thông báo, phạm vi quyền và ngoại lệ theo luật áp dụng |
-| **UX / Content** | Biên tập ngôn ngữ dễ hiểu, bố cục, bản địa hóa và kiểm tra với người đọc |
-| **Security** | Đối chiếu những mô tả về phân quyền, mã hóa, giám sát và sự cố với biện pháp thật |
-| **Operations / Support** | Xác minh kênh thực hiện quyền, thời gian xử lý, quy trình lưu/xóa và ngoại lệ |
+| **Product owner** | Confirms purposes, user scenarios, feature scope, and notice placements |
+| **Engineering / Architecture** | Verifies collected data, APIs, SDKs, logs, queues, caches, backups, deletion paths |
+| **Data / Analytics** | Verifies observed data, inferences, report outputs, and re-identification risks |
+| **Privacy / Legal** | Assesses processing conditions, notice duties, right scopes, and exceptions per applicable law |
+| **UX / Content** | Edits understandable language, layout, localization, and tests with readers |
+| **Security** | Reconciles claims about access control, encryption, monitoring, and incidents with real controls |
+| **Operations / Support** | Verifies rights channels, handling timelines, retention/deletion workflows, and exceptions |
 
-### 14.3. Quản lý phiên bản nội dung
+### 14.3. Content Version Management
 
-Khi thêm SDK, đổi mục đích, mở rộng người nhận, đổi thời gian lưu hoặc giới thiệu kết quả suy luận mới, cần rà soát lại những đoạn liên quan. Một bản thông báo từng chính xác có thể trở nên sai sau khi code hoặc quy trình thay đổi.
+When adding SDKs, changing purposes, expanding recipients, altering retention, or introducing new inferred outputs, re-review related sections. A once-accurate notice can turn wrong after code or process changes.
 
-Nên ghi nội bộ: phần nội dung, version, owner, nguồn dữ liệu, bên phê duyệt, trạng thái kiểm chứng, nơi hiển thị và sự kiện kích hoạt rà soát. Thông tin quản trị này không cần chứa dữ liệu cá nhân thật vượt nhu cầu.
+Record internally: section, version, owner, data sources, approvers, verification state, display locations, and review triggers. This governance info need not hold real personal data beyond need.
 
-## 15. Case study: viết lại thông báo cho tính năng gợi ý bài học
+## 15. Case Study: Rewriting a Notice for Lesson Recommendations
 
-### 15.1. Kiến trúc và chức năng giả định
+### 15.1. Hypothetical Architecture and Features
 
-Một nền tảng học:
+A learning platform:
 
-- Người học nhập email, tên hiển thị và mục tiêu học.
-- Hệ thống ghi nhận bài đã hoàn thành và kết quả bài kiểm tra.
-- Dịch vụ gợi ý tạo danh sách bài ôn tập từ tiến độ.
-- Đội nội dung xem báo cáo tỷ lệ hoàn thành đã tổng hợp.
-- Nhà cung cấp email gửi thông báo khóa học theo luồng được phép.
-- Dữ liệu có thể xuất hiện trong database, cache, event stream, kho phân tích, log và backup.
+- Learners enter email, display name, and learning goals.
+- System records completed lessons and quiz results.
+- Recommendation service builds a review-lesson list from progress.
+- Content team views aggregated completion-rate reports.
+- Email provider sends course notifications via an authorized flow.
+- Data may appear in database, cache, event stream, analytics store, logs, and backups.
 
-Nhóm marketing đề xuất câu:
+Marketing proposes:
 
-> “Chúng tôi tự động thu thập mọi thông tin để nâng cao trải nghiệm, sử dụng công nghệ tiên tiến đảm bảo an toàn tuyệt đối và cho phép bạn kiểm soát hoàn toàn dữ liệu.”
+> “We automatically collect all information to enhance experience, using advanced technology guaranteeing absolute security and giving you full control over your data.”
 
-Câu này quá chung, không nói rõ nguồn dữ liệu hay mục đích và chứa hai lời hứa tuyệt đối chưa có bằng chứng.
+This sentence is too broad, fails to state data sources or purposes, and contains two unsubstantiated absolute promises.
 
-### 15.2. Tách từng hoạt động để viết
+### 15.2. Splitting Activities to Draft
 
-| Hoạt động | Dữ liệu | Mục đích diễn đạt | Thông tin cần xác minh thêm |
+| Activity | Data | Drafted Purpose | Additional Info Needing Verification |
 | --- | --- | --- | --- |
-| Tạo tài khoản | Email, tên hiển thị | “Dùng để tạo và quản lý tài khoản” | Trường bắt buộc, bên nhận, thời hạn, điều kiện xử lý |
-| Ghi tiến độ | Bài hoàn thành, trạng thái theo tài khoản | “Giúp bạn xem và tiếp tục học” | Có lưu sự kiện chi tiết khác không? |
-| Gợi ý bài | Tiến độ, mục tiêu, kết quả suy luận | “Đề xuất nội dung có thể phù hợp để ôn tập” | Có dùng kết quả để đánh giá cá nhân hoặc chia sẻ không? |
-| Phân tích nội dung | Số lượt hoàn thành/bắt đầu theo bài | “Đánh giá bài cần cải thiện” | Dữ liệu thô có gắn ID và lưu bao lâu? |
-| Gửi email | Địa chỉ nhận, nội dung thông báo | “Gửi thông báo về khóa học” | Đối tác nào nhận, dữ liệu gì, thời hạn nào? |
-| An ninh | Tín hiệu đăng nhập cần thiết | “Phát hiện hoạt động đăng nhập bất thường” | Dữ liệu thực tế, quyền xem và chính sách lưu log |
+| Account creation | Email, display name | “Used to create and manage your account” | Mandatory fields, recipients, retention, processing conditions |
+| Recording progress | Completed lessons, per-account status | “Helps you view and continue learning” | Are other granular events stored? |
+| Lesson recommendations | Progress, goals, inferred outputs | “Suggests content that may suit review” | Are outputs used to evaluate individuals or shared? |
+| Content analytics | Completions/starts per lesson | “Evaluates lessons needing improvement” | Do raw events carry IDs and how long kept? |
+| Email sending | Recipient address, notice content | “Sends course notifications” | Which partner receives, which data, what retention? |
+| Security | Necessary login signals | “Detects unusual login activity” | Actual data, viewers, and log retention policy |
 
-### 15.3. Dự thảo lớp 1 tại những điểm chạm
+### 15.3. Layer 1 Drafts at Touchpoints
 
-**Khi đăng ký:**
+**At registration:**
 
-> “Chúng tôi dùng email để tạo tài khoản và gửi thông tin dịch vụ cần thiết. Bạn có thể tìm hiểu thêm về những dữ liệu khác và các quyền liên quan trong Thông báo quyền riêng tư.”
+> “We use your email to create your account and send essential service information. You can learn more about other data and related rights in the Privacy Notice.”
 
-**Khi hoàn thành bài học:**
+**Upon lesson completion:**
 
-> “Bài học đã hoàn thành được lưu vào tiến độ tài khoản để bạn tiếp tục lần sau.”
+> “Completed lessons are saved to your account progress so you can resume next time.”
 
-**Tại tính năng gợi ý:**
+**At the recommendation feature:**
 
-> “Tính năng gợi ý sử dụng tiến độ và mục tiêu học để đề xuất bài ôn tập. Kết quả là gợi ý, không phải đánh giá chắc chắn về năng lực.”
+> “Recommendations use learning progress and goals to suggest review lessons. Results are suggestions, not a definitive evaluation of your ability.”
 
-Đây là **dự thảo để kiểm tra**, không phải nội dung đã xác định căn cứ và bên nhận. Nếu người dùng có lựa chọn bật/tắt, cần mô tả chính xác cơ chế và điều kiện áp dụng. Nếu gợi ý còn dùng điểm đánh giá cho giảng viên, phải giải thích thêm luồng đó.
+These are **drafts for testing**, not content with confirmed bases and recipients. If users have an on/off choice, describe the mechanism and applicable conditions accurately. If recommendations also supply evaluation scores to instructors, explain that flow too.
 
-### 15.4. Đường tới lớp thông tin chi tiết
+### 15.4. Path to the Detailed Information Layer
 
-Thông báo chi tiết cần có các nhóm nội dung, tùy yêu cầu pháp luật:
+A detailed notice needs content groups depending on legal requirements:
 
-1. Tổ chức xử lý và kênh liên hệ thực tế.
-2. Dữ liệu cung cấp, quan sát, nhận từ bên khác và suy luận.
-3. Mục đích và cơ sở/điều kiện xử lý của từng hoạt động đã được thẩm định.
-4. Người nhận, nhà cung cấp, chuyển dữ liệu khi liên quan.
-5. Thời hạn/tiêu chí lưu, bản sao và cách kết thúc xử lý.
-6. Quyền, lựa chọn, cách thực hiện và ngoại lệ liên quan.
-7. Hoạt động suy luận hoặc quyết định tự động cần giải thích khi áp dụng.
-8. Phiên bản thông báo và cách người dùng nhận thông tin thay đổi.
+1. Processing organization and real contact channels.
+2. Provided, observed, third-party, and inferred data.
+3. Assessed purposes and processing bases/conditions for each activity.
+4. Recipients, providers, and data transfers where relevant.
+5. Retention periods/criteria, copies, and end-of-processing handling.
+6. Rights, choices, how to exercise them, and relevant exceptions.
+7. Inference or automated decisions needing explanation where applicable.
+8. Notice version and how users receive change notices.
 
-### 15.5. Kiểm tra trước khi phát hành
+### 15.5. Pre-Release Checks
 
-Nhóm kỹ thuật tạo tài khoản thử và so sánh request thực tế, event schema, SDK, cache, log và quyền truy cập với câu chữ. Nhóm quyền riêng tư xác nhận cơ sở/điều kiện và nghĩa vụ thông báo. Nhóm UX mời người đọc thử diễn giải:
+Engineering creates a test account and compares live requests, event schemas, SDKs, caches, logs, and access rights against wording. Privacy confirms bases/conditions and notice obligations. UX asks test readers to explain:
 
-- Hệ thống biết gì khi họ hoàn thành bài?
-- Gợi ý có khác việc chấm điểm hoặc xếp hạng họ không?
-- Ai nhận email và để làm gì?
-- Dữ liệu có thể được giữ ở đâu?
-- Muốn hỏi về dữ liệu hoặc thay đổi lựa chọn thì tìm ở đâu?
+- What does the system know when they complete a lesson?
+- Do recommendations differ from grading or ranking them?
+- Who receives emails and why?
+- Where might data be stored?
+- Where do they go to ask about data or change choices?
 
-Nếu người đọc tưởng dữ liệu chỉ nằm trong trình duyệt nhưng hệ thống còn gửi sự kiện sang nhà cung cấp, nhóm phải **sửa thông báo và/hoặc luồng dữ liệu**, không chỉ đổi tên một mục.
+If readers think data stays solely in the browser while the system sends events to a provider, the team must **fix the notice and/or data flow**, not just rename a heading.
 
-### 15.6. Tiêu chí nghiệm thu
+### 15.6. Acceptance Criteria
 
-- Mọi đoạn thông báo có nguồn bằng chứng, phạm vi và người chịu trách nhiệm.
-- Người đọc phân biệt được tài khoản, tiến độ, phân tích nội dung và gợi ý.
-- Không dùng tuyên bố tuyệt đối như “an toàn 100%”, “không bao giờ chia sẻ” hoặc “xóa vĩnh viễn ngay” nếu chưa được xác minh.
-- Đường liên kết tới thông báo chi tiết, cài đặt và kênh thực hiện quyền hoạt động.
-- Mục đích, bên nhận, thời hạn hoặc tiêu chí lưu và các điều kiện được thể hiện đúng trong phạm vi bắt buộc.
-- Bản tiếng Việt và các bản ngôn ngữ khác, nếu có, nhất quán về ý nghĩa.
-- Câu chữ và luồng xử lý được rà soát lại khi thêm dữ liệu, SDK, đối tác hoặc mục đích.
+- Every notice paragraph has an evidence source, scope, and accountable owner.
+- Readers distinguish accounts, progress, content analytics, and recommendations.
+- No unverified absolute claims like “100% secure,” “never shared,” or “permanently deleted immediately.”
+- Links to detailed notice, settings, and rights channels work.
+- Purposes, recipients, retention periods/criteria, and conditions are stated accurately within required scope.
+- Vietnamese and other language versions, if any, match in meaning.
+- Wording and processing flows are re-reviewed when adding data, SDKs, partners, or purposes.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercise
 
-Một ứng dụng học ngoại ngữ có các hoạt động sau:
+A language-learning app performs these activities:
 
-1. Người học nhập email, ngôn ngữ muốn học và mục tiêu tuần.
-2. Ứng dụng ghi nhận bài đã mở, lần hoàn thành và thời điểm học.
-3. Người dùng có thể tải âm thanh để nhận phản hồi luyện phát âm từ một dịch vụ xử lý ngoài.
-4. SDK ghi nhận sự cố ứng dụng và có thể nhận thông tin thiết bị.
-5. Hệ thống phân tích tạo gợi ý bài tiếp theo.
-6. Dữ liệu được lưu trong database, cache, event queue, log, bản sao lưu và hệ thống bên nhận theo các chính sách riêng.
+1. Learners enter email, target language, and weekly goal.
+2. The app records opened lessons, completions, and study timestamps.
+3. Users can upload audio to receive pronunciation feedback from an external processing service.
+4. An SDK logs app crashes and may receive device information.
+5. An analytics system generates next-lesson suggestions.
+6. Data is stored in database, cache, event queue, logs, backups, and recipient systems under separate policies.
 
-Thông báo hiện tại:
+Current notice:
 
-> “Để tối ưu hóa trải nghiệm tối đa, chúng tôi có thể tiến hành xử lý toàn bộ dữ liệu cần thiết bằng các công nghệ bảo vệ tiên tiến với các đối tác phù hợp và lưu dữ liệu theo thời gian hợp lý. Bằng cách tiếp tục sử dụng, bạn mặc nhiên đồng ý toàn bộ hoạt động. Chúng tôi bảo đảm dữ liệu luôn an toàn và bị xóa ngay khi gỡ ứng dụng.”
+> “To maximally optimize experience, we may process all necessary data using advanced protection technologies with appropriate partners and retain data for a reasonable period. By continuing to use, you automatically consent to all activities. We guarantee data is always secure and deleted immediately upon uninstalling the app.”
 
-### Nhiệm vụ
+### Tasks
 
-1. Tìm ít nhất **tám vấn đề** về ngôn ngữ, tính cụ thể, phạm vi hoặc căn cứ của đoạn thông báo.
-2. Tách các hoạt động thành những mục đích có ý nghĩa, chỉ ra dữ liệu tương ứng.
-3. Viết một thông báo **lớp 1** khoảng hai câu tại bước tải âm thanh.
-4. Đề xuất các heading cho **lớp 2/lớp 3** để người học tìm được mục đích, bên nhận, thời hạn, quyền.
-5. Xác định những thông tin **không được tự suy diễn** trước khi có bằng chứng kỹ thuật và đánh giá pháp lý.
-6. Tạo ba nhiệm vụ kiểm tra hiểu cho một người học lần đầu sử dụng.
-7. Nếu nhóm sản phẩm bổ sung chức năng dùng gợi ý để xếp hạng công khai, phải sửa thiết kế và thông báo như thế nào trước khi phát hành?
+1. Find at least **eight issues** involving language, specificity, scope, or basis in that paragraph.
+2. Split activities into meaningful purposes, identifying corresponding data.
+3. Write a **Layer 1** notice of about two sentences at the audio upload step.
+4. Propose headings for **Layer 2/Layer 3** so learners can find purposes, recipients, retention, and rights.
+5. Identify items **that must not be assumed** before technical evidence and legal assessment exist.
+6. Create three comprehension test tasks for a first-time learner.
+7. If the product team adds a feature using recommendations for public rankings, how must design and notice change before release?
 
 <details>
-<summary>Gợi ý đối chiếu</summary>
+<summary>Reference Hints</summary>
 
-- Các vấn đề gồm: “tối ưu hóa trải nghiệm” không rõ mục đích; “toàn bộ dữ liệu cần thiết” không chỉ loại thông tin; không nêu nguồn quan sát/suy luận; “công nghệ tiên tiến” không cho biết biện pháp cụ thể; “đối tác phù hợp” không nói người nhận; “thời gian hợp lý” không nêu tiêu chí; tiếp tục sử dụng không tự chứng minh đồng ý hợp lệ; “luôn an toàn” tuyệt đối; gỡ ứng dụng không tự xóa server/backup/đối tác; thiếu quyền và cách thực hiện.
-- Cần tách tạo tài khoản, lưu tiến độ, phân tích âm thanh, giám sát sự cố, gợi ý bài học và các mục đích khác có thật. Mỗi hoạt động cần nguồn, dữ liệu, bên nhận, điều kiện và vòng đời.
-- Mẫu lớp 1 để thẩm định: “Bạn có thể gửi bản ghi âm để nhận phản hồi luyện phát âm. Âm thanh có thể được chuyển tới dịch vụ xử lý âm thanh; hãy xem thông tin về bên nhận, thời gian lưu và quyền liên quan trước khi gửi.” Phải chỉnh câu cho đúng triển khai và các yêu cầu áp dụng.
-- Lớp chi tiết có thể gồm “Dữ liệu bạn nhập”, “Dữ liệu ứng dụng ghi nhận”, “Xử lý âm thanh”, “Gợi ý bài học”, “Bên nhận”, “Lưu giữ và xóa”, “Quyền và liên hệ”.
-- Không tự kết luận cơ sở xử lý, thời hạn cụ thể, sự đồng ý hợp lệ, dữ liệu ẩn danh, việc xóa ngay hoặc vai trò pháp lý của bên nhận khi chưa xác minh.
-- Nhiệm vụ hiểu có thể là: “Ứng dụng sử dụng âm thanh để làm gì?”, “Ai có thể nhận dữ liệu?”, “Bạn tìm nơi yêu cầu xóa ở đâu?”.
-- Xếp hạng công khai là thay đổi người nhận, mục đích và hậu quả đối với cá nhân; cần đánh giá tính cần thiết, cơ sở/điều kiện, rủi ro, lựa chọn/quyền, biện pháp bảo vệ, tính chính xác và nội dung thông báo, không chỉ sửa một câu mô tả.
+- Issues include: “optimize experience” lacks specific purpose; “all necessary data” omits data types; omits observed/inferred sources; “advanced technologies” states no real controls; “appropriate partners” hides recipients; “reasonable period” states no criteria; continued use does not prove valid consent; “always secure” is absolute; uninstalling the app does not delete server/backup/partner data; missing rights and how to exercise them.
+- Separate account creation, saving progress, audio analysis, crash monitoring, lesson recommendations, and other real purposes. Each activity needs sources, data, recipients, conditions, and lifecycle.
+- Layer 1 sample for review: “You can submit audio recordings to receive pronunciation feedback. Audio may be transferred to an audio-processing service; review recipient, retention, and rights info before sending.” Tailor wording to real deployment and applicable requirements.
+- Detailed layer might include “Data You Enter,” “Data the App Records,” “Audio Processing,” “Lesson Recommendations,” “Recipients,” “Retention and Deletion,” “Rights and Contact.”
+- Never self-conclude processing basis, concrete durations, valid consent, anonymous data, instant deletion, or recipient legal roles without verification.
+- Comprehension tasks might be: “What does the app use audio for?”, “Who may receive data?”, “Where do you go to request deletion?”.
+- Public ranking alters recipients, purpose, and consequences for individuals; assess necessity, basis/conditions, risks, choices/rights, safeguards, accuracy, and notice content—never just edit one descriptive sentence.
 
 </details>
 
-## 17. Checklist biên tập và kiểm chứng
+## 17. Editorial and Verification Checklist
 
-Trước khi phát hành một đoạn privacy notice:
+Before releasing a privacy notice section:
 
-- [ ] Câu đầu nêu rõ **hoạt động hoặc tính năng**, không chỉ tuyên bố “tôn trọng quyền riêng tư”.
-- [ ] Người đọc biết **dữ liệu nào** được cung cấp, quan sát, suy luận hoặc nhận từ bên khác.
-- [ ] Các **mục đích** được gọi tên cụ thể và tách biệt khi cần.
-- [ ] Câu văn có **chủ thể, động từ rõ**; tránh bị động che trách nhiệm.
-- [ ] Thuật ngữ kỹ thuật cần thiết đã được **giải thích bằng lời thông thường**.
-- [ ] Câu đủ ngắn để đọc hiểu, nhưng **không cắt mất điều kiện quan trọng**.
-- [ ] Đã xem xét **bên nhận, chia sẻ tiếp và nơi xử lý** trong phạm vi yêu cầu.
-- [ ] **Thời hạn hoặc tiêu chí lưu** được xác định và mô tả theo bằng chứng/pháp luật áp dụng.
-- [ ] Không dùng “100%”, “luôn”, “không bao giờ”, “vĩnh viễn” nếu không có căn cứ phù hợp.
-- [ ] Người dùng tìm được **quyền, lựa chọn và đường thực hiện** có thật.
-- [ ] Đã phân biệt **thông báo** với **yêu cầu đồng ý**, không suy từ “đã đọc” thành đồng ý toàn bộ.
-- [ ] Nội dung lớp ngắn, lớp chi tiết, cài đặt và chính sách **không mâu thuẫn**.
-- [ ] Nội dung hoạt động tốt trên điện thoại, với bàn phím/công nghệ trợ năng theo mức phù hợp.
-- [ ] Bản dịch được rà soát về **nghĩa pháp lý và hành động thực tế**, không chỉ trôi chảy về câu chữ.
-- [ ] Các câu đã được đối chiếu với **API, SDK, queue, cache, log, báo cáo và bên nhận** liên quan.
-- [ ] Đã kiểm tra với người đọc dự kiến bằng **nhiệm vụ hiểu**, không chỉ hỏi “có hiểu không?”.
-- [ ] Có **chủ sở hữu, phiên bản, bằng chứng và điểm kích hoạt rà soát** khi hệ thống thay đổi.
-- [ ] Nội dung chưa đủ căn cứ được **đánh dấu chờ xác minh, thu hẹp hoặc chưa công bố**.
+- [ ] First sentence clearly states the **activity or feature**, not merely “we respect privacy.”
+- [ ] Readers know **which data** is provided, observed, inferred, or received from others.
+- [ ] **Purposes** are named concretely and separated where needed.
+- [ ] Sentences have **clear actors and verbs**; avoid passive voice hiding accountability.
+- [ ] Necessary technical terms are **explained in plain words**.
+- [ ] Sentences are short enough to read, yet **do not trim away important conditions**.
+- [ ] Considered **recipients, onward sharing, and processing locations** within required scope.
+- [ ] **Retention periods or criteria** are determined and described per evidence/applicable law.
+- [ ] Avoided “100%,” “always,” “never,” “permanently” without matching justification.
+- [ ] Users can locate real **rights, choices, and execution paths**.
+- [ ] Distinguished **notice** from **consent requests**, never inferring broad consent from “have read.”
+- [ ] Short layers, detailed layers, settings, and policies **do not contradict**.
+- [ ] Content works well on mobile, with keyboards/assistive technologies at an appropriate level.
+- [ ] Translations are reviewed for **legal meaning and actual actions**, not just fluent prose.
+- [ ] Claims are reconciled against relevant **APIs, SDKs, queues, caches, logs, reports, and recipients**.
+- [ ] Tested with target readers using **comprehension tasks**, not just asking “do you understand?”.
+- [ ] Assigned **owner, version, evidence, and review triggers** when systems change.
+- [ ] Unsubstantiated content is **marked pending verification, narrowed, or withheld from publication**.
 
-## 18. Thuật ngữ cần nhớ
+## 18. Terms to Remember
 
-| Thuật ngữ | Ý nghĩa ngắn |
+| Term | Brief Meaning |
 | --- | --- |
-| **Privacy notice** | Thông tin cung cấp cho cá nhân về cách dữ liệu liên quan đến họ được xử lý và quyền/lựa chọn tương ứng |
-| **Plain language** | Cách dùng từ, câu và cấu trúc giúp người đọc dự kiến hiểu đúng và sử dụng được thông tin |
-| **Transparency** | Tính minh bạch về hành vi xử lý dữ liệu, mục đích, bên nhận, vòng đời và quyền |
-| **Layered notice** | Thông tin nhiều lớp: giải thích ngắn ở điểm chạm và chi tiết có thể truy cập |
-| **Just-in-time notice** | Thông báo xuất hiện gần thời điểm thu thập hoặc sử dụng dữ liệu liên quan |
-| **Purpose limitation** | Xử lý theo mục đích cụ thể và được phép trong phạm vi áp dụng |
-| **Data minimization** | Giới hạn dữ liệu ở mức cần thiết, phù hợp và tương xứng với mục đích |
-| **Consent** | Sự đồng ý khi được dùng làm cơ sở xử lý và đáp ứng các điều kiện liên quan |
-| **Observed / inferred data** | Dữ liệu được ghi nhận từ hoạt động / dữ liệu được suy luận từ các nguồn khác |
-| **Retention** | Thời hạn hoặc tiêu chí giữ dữ liệu theo mục đích và nghĩa vụ |
-| **Data inventory / data map** | Danh mục và bản đồ các nguồn, luồng, nơi lưu và bên nhận dữ liệu |
-| **Readability/usability test** | Kiểm tra khả năng đọc, tìm, hiểu và hành động dựa trên thông báo |
-| **Accessibility** | Khả năng sử dụng nội dung/giao diện với nhiều nhu cầu, thiết bị và công nghệ hỗ trợ |
-| **Privacy by Design** | Đưa yêu cầu quyền riêng tư vào thiết kế từ đầu, thay vì chỉ sửa thông báo sau khi hoàn thành hệ thống |
+| **Privacy notice** | Info provided to individuals about how data concerning them is processed and corresponding rights/choices |
+| **Plain language** | Choice of words, sentences, and structure helping intended readers understand accurately and use the info |
+| **Transparency** | Openness about processing behavior, purposes, recipients, lifecycle, and rights |
+| **Layered notice** | Multi-tier info: short explanation at touchpoints and accessible details |
+| **Just-in-time notice** | Notice appearing near the time relevant data is collected or used |
+| **Purpose limitation** | Processing strictly for specific, permitted purposes within applicable scope |
+| **Data minimization** | Limiting data to what is necessary, relevant, and proportionate to the purpose |
+| **Consent** | Agreement when used as a processing basis and meeting relevant conditions |
+| **Observed / inferred data** | Data recorded from activity / data derived from other sources |
+| **Retention** | Duration or criteria for keeping data based on purpose and obligations |
+| **Data inventory / data map** | Catalog and map of data sources, flows, storage locations, and recipients |
+| **Readability / usability test** | Testing ability to read, find, understand, and act based on a notice |
+| **Accessibility** | Usability of content/UI across diverse needs, devices, and assistive technologies |
+| **Privacy by Design** | Building privacy requirements into design from the start, rather than patching notices after building systems |
 
-**Điều cần ghi nhớ:** một privacy notice rõ ràng phải giúp người dùng **biết dữ liệu nào được xử lý, vì sao, với ai, trong bao lâu và họ có thể làm gì**, đồng thời không hứa điều hệ thống chưa chứng minh. Hãy viết cho người cần đọc, kiểm tra với họ, và luôn đối chiếu câu chữ với hoạt động xử lý thực tế.
+**Key Takeaway:** A clear privacy notice must help users **know which data is processed, why, with whom, for how long, and what they can do**, while never promising what the system has not verified. Write for the intended audience, test with them, and always reconcile wording against real processing operations.
 
-### Tài liệu đọc thêm định hướng
+### Further Guiding Reading
 
-- [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — khung quản trị rủi ro quyền riêng tư và giao tiếp về xử lý dữ liệu.
-- [OECD Privacy Guidelines](https://www.oecd.org/en/topics/sub-issues/privacy-and-data-protection.html) — các nguyên tắc thông tin, mục đích và trách nhiệm đối với dữ liệu cá nhân.
-- [W3C Web Content Accessibility Guidelines (WCAG)](https://www.w3.org/WAI/standards-guidelines/wcag/) — hướng dẫn khả năng tiếp cận nội dung web; phải xác định phiên bản/mức phù hợp khi triển khai.
-- [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj) — ví dụ một khung quy định về thông tin và minh bạch; chỉ áp dụng khi có căn cứ về phạm vi liên quan.
+- [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — framework for managing privacy risk and communicating about data processing.
+- [OECD Privacy Guidelines](https://www.oecd.org/en/topics/sub-issues/privacy-and-data-protection.html) — principles on notice, purpose, and accountability for personal data.
+- [W3C Web Content Accessibility Guidelines (WCAG)](https://www.w3.org/WAI/standards-guidelines/wcag/) — web content accessibility guidance; determine suitable version/level upon implementation.
+- [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj) — example regulatory framework on information and transparency; applies only when scoped conditions are met.
 
-> **Lưu ý áp dụng:** bài học hướng dẫn cách viết và kiểm tra ngôn ngữ thông báo, không phải mẫu văn bản pháp lý dùng ngay cho một tổ chức. Loại thông tin bắt buộc, thời điểm hiển thị, cơ sở xử lý, quyền, lưu giữ, xóa, chia sẻ và đánh giá tác động phải được xác định theo luật, hợp đồng, hoạt động và đối tượng liên quan. Các đoạn ví dụ chỉ được sử dụng sau khi xác minh hệ thống thực tế và được phê duyệt trong phạm vi phù hợp.
+> **Application Note:** This lesson teaches writing and verifying notice language, not a ready-to-use legal template for an organization. Mandatory info types, display timing, processing basis, rights, retention, deletion, sharing, and impact assessments must be determined by applicable laws, contracts, activities, and audiences. Sample excerpts may be used only after verifying live systems and obtaining approval within proper scope.

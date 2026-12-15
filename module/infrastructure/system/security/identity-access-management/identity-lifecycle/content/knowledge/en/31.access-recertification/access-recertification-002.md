@@ -1,414 +1,414 @@
-# Chu kỳ recertification trong Access recertification và quản lý vòng đời danh tính IAM
+# Recertification Cycles in Access Recertification and IAM Identity Lifecycle Management
 
-**Chu kỳ recertification** là khoảng thời gian và quy trình lặp lại để **tái xác nhận quyền truy cập đã cấp có còn phù hợp với nhiệm vụ, quan hệ, tài nguyên và chính sách hiện tại hay không**. Trong quản trị danh tính và truy cập (**IAM/IGA**), một lần phê duyệt lúc cấp quyền không đủ để bảo đảm quyền vẫn hợp lệ sau nhiều tháng. Nhân viên có thể chuyển bộ phận, dự án kết thúc, hợp đồng đối tác hết hạn hoặc quyền ứng dụng bị thay đổi ngoài quy trình.
+A **recertification cycle** is the recurring interval and process used to **re-confirm whether granted access rights remain appropriate for current duties, relationships, resources, and policies**. In Identity and Access Management (**IAM/IGA**), a single approval at grant time is not enough to guarantee access stays valid months later. Employees may change departments, projects end, partner contracts expire, or application permissions change outside standard processes.
 
-Ví dụ, doanh nghiệp rà soát nhóm quyền quản trị production thường xuyên hơn nhóm đọc tài liệu nội bộ. Mỗi chu kỳ lấy bằng chứng về entitlement thực tế, giao đúng người có thẩm quyền xem xét, ghi quyết định **Keep / Revoke / Change / Exception** và kiểm chứng các hành động thu hồi ở hệ thống đích. **Hoàn thành bước bấm xác nhận không đồng nghĩa hoàn thành thu hồi quyền**.
+For example, an enterprise reviews production administration groups more frequently than internal document reading groups. Each cycle gathers evidence on actual entitlements, routes items to authorized reviewers, records **Keep / Revoke / Change / Exception** decisions, and verifies revocation actions at the target systems. **Completing the confirmation click does not mean completing access revocation.**
 
-Trong module quản lý vòng đời danh tính **Joiner–Mover–Leaver (JML)**, chu kỳ recertification là lớp kiểm soát **phát hiện và sửa quyền truy cập tồn dư** bên cạnh provisioning/deprovisioning theo sự kiện. Nó phải phối hợp **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, phê duyệt, kiểm toán và account reconciliation**.
+Within the **Joiner–Mover–Leaver (JML)** identity lifecycle module, the recertification cycle is a control layer that **detects and remediates residual access** alongside event-driven provisioning and deprovisioning. It must coordinate **IdP, SSO, SCIM, RBAC/ABAC, service accounts, approvals, auditing, and account reconciliation**.
 
-## 1. Recertification khác cấp quyền ban đầu thế nào?
+## 1. How Does Recertification Differ from Initial Provisioning?
 
-| Hoạt động | Khi nào xảy ra | Câu hỏi chính | Kết quả |
+| Activity | When It Occurs | Primary Question | Output |
 | --- | --- | --- | --- |
-| **Access request / approval** | Trước khi cấp quyền mới | Có đủ căn cứ *để cấp* không? | Approve/Reject, sau đó provisioning |
-| **Access recertification** | Theo chu kỳ hoặc trigger | Quyền *đã tồn tại* có còn cần và hợp lệ không? | Keep/Revoke/Change/Exception |
-| **Reconciliation** | Định kỳ hoặc theo sự kiện | Desired state khác observed state ở đâu? | Sai lệch và biện pháp sửa |
-| **Joiner workflow** | Bắt đầu quan hệ | Account/role nào cần thiết từ ngày hiệu lực? | Provision có kiểm soát |
-| **Mover workflow** | Đổi công việc, bộ phận, dự án | Quyền nào thêm, quyền nào phải gỡ? | Recompute và deprovision |
-| **Leaver workflow** | Kết thúc quan hệ | Làm sao chặn mọi đường truy cập không còn căn cứ? | Disable/revoke và xác minh |
-| **Authorization runtime** | Mỗi yêu cầu tài nguyên | Chủ thể có được làm hành động này ngay bây giờ không? | Permit/Deny tại PEP |
+| **Access request / approval** | Before granting new access | Is there sufficient basis *to grant*? | Approve/Reject, followed by provisioning |
+| **Access recertification** | On a cycle or trigger | Is *existing* access still needed and valid? | Keep/Revoke/Change/Exception |
+| **Reconciliation** | Periodically or by event | Where does desired state differ from observed state? | Discrepancies and remediation actions |
+| **Joiner workflow** | Starting a relationship | Which accounts/roles are needed from effective date? | Controlled provisioning |
+| **Mover workflow** | Changing job, department, or project | Which access to add, which to remove? | Recompute and deprovision |
+| **Leaver workflow** | Ending a relationship | How to block every unjustified access path? | Disable/revoke and verify |
+| **Authorization runtime** | On every resource request | Is the subject allowed this action right now? | Permit/Deny at PEP |
 
-**Chu kỳ review không thay thế phản ứng tức thời với Leaver hoặc tài khoản bị chiếm.** Nếu biết một người đã nghỉ, không được đợi đến đợt chứng nhận hàng quý mới thu hồi quyền.
+**Review cycles do not replace immediate action on Leavers or compromised accounts.** Once someone is known to have left, do not wait for the quarterly certification campaign to revoke access.
 
-## 2. “Chu kỳ” bao gồm những gì?
+## 2. What Does a “Cycle” Include?
 
-Chu kỳ không đơn thuần là ngày bắt đầu và ngày kết thúc. Một thiết kế cần xác định:
+A cycle is not merely a start date and an end date. A design must define:
 
-- **Cadence:** tần suất khởi tạo, ví dụ mỗi tháng, mỗi quý hoặc theo chính sách rủi ro.
-- **Coverage:** identity, ứng dụng, group, role, quyền trực tiếp và workload nào nằm trong scope.
-- **Snapshot date:** thời điểm chụp dữ liệu quyền và độ mới của nguồn.
-- **Reviewer:** người có thẩm quyền xác nhận nhu cầu và phạm vi.
-- **Decision deadline:** hạn hoàn tất đánh giá.
-- **Remediation deadline:** hạn thực hiện quyết định thu hồi hoặc thay đổi quyền.
-- **Exception validity:** thời gian quyền ngoại lệ được chấp nhận.
-- **Evidence retention:** thời hạn lưu bằng chứng theo chính sách.
-- **Follow-up:** kiểm chứng kết quả, giải quyết item tồn đọng và lập kế hoạch chu kỳ sau.
+- **Cadence:** initiation frequency, such as monthly, quarterly, or per risk policy.
+- **Coverage:** which identities, applications, groups, roles, direct entitlements, and workloads are in scope.
+- **Snapshot date:** the point in time access data is captured and source freshness.
+- **Reviewer:** the party with authority to confirm business need and scope.
+- **Decision deadline:** the deadline to complete evaluations.
+- **Remediation deadline:** the deadline to execute revocation or modification decisions.
+- **Exception validity:** how long approved exception access is permitted.
+- **Evidence retention:** how long evidence is retained per policy.
+- **Follow-up:** verifying results, resolving open items, and planning the next cycle.
 
-Mỗi thành phần cần có owner và quy tắc rõ. Ví dụ **ngày đóng chiến dịch** không được dùng để che những item đã chọn Revoke nhưng vẫn còn quyền hoạt động.
+Each component needs a clear owner and rules. For instance, the **campaign close date** must never be used to hide items marked Revoke that still retain active access.
 
-## 3. Chọn tần suất theo rủi ro, không chỉ một lịch chung
+## 3. Choosing Risk-Based Cadence, Not One Universal Schedule
 
-Không có chu kỳ cố định phù hợp cho mọi tổ chức và mọi entitlement. Tần suất nên dựa trên **độ nhạy cảm, phạm vi tác động, khả năng bị lạm dụng, độ biến động nhân sự/dự án, mức tự động hóa thu hồi và yêu cầu kiểm soát áp dụng**.
+There is no fixed cycle suited to every organization and every entitlement. Frequency should be based on **sensitivity, blast radius, abuse potential, staff/project turnover, revocation automation level, and applicable control requirements**.
 
-| Nhóm quyền | Ví dụ minh họa về cadence | Lý do |
+| Access Group | Illustrative Cadence Example | Rationale |
 | --- | --- | --- |
-| **Đặc quyền cao** | Hằng tháng hoặc thường xuyên hơn theo rủi ro | Thao tác quản trị có blast radius lớn |
-| **Dữ liệu nhạy cảm** | Hằng quý theo policy | Rủi ro lộ dữ liệu nếu quyền dư |
-| **Quyền nghiệp vụ thường** | Hằng quý hoặc nửa năm | Nhu cầu tương đối ổn định nhưng vẫn thay đổi |
-| **Quyền rủi ro thấp** | Nửa năm hoặc hằng năm nếu đánh giá cho phép | Tối ưu chi phí review |
-| **Partner/contractor** | Theo hợp đồng, dự án và chu kỳ định kỳ | Nguồn quan hệ thay đổi bên ngoài HR |
-| **Service/workload identity** | Theo tuổi credential, chủ sở hữu và mức đặc quyền | Account máy ít gắn với HR và dễ trở thành orphan |
-| **Break-glass** | Kiểm tra khả dụng và custody theo lịch riêng | Ít dùng nhưng đặc quyền rất nhạy cảm |
+| **High privilege** | Monthly or more frequently by risk | Admin operations have a large blast radius |
+| **Sensitive data** | Quarterly per policy | Data exposure risk from excess access |
+| **Standard business access** | Quarterly or semi-annually | Needs are relatively stable yet still change |
+| **Low-risk access** | Semi-annually or annually if assessment allows | Optimizes review cost |
+| **Partner/contractor** | Per contract, project, and periodic cycle | Relationship sources change outside HR |
+| **Service/workload identity** | By credential age, owner, and privilege level | Machine accounts rarely link to HR and easily become orphaned |
+| **Break-glass** | Availability and custody checks on a dedicated schedule | Infrequently used but highly sensitive privileges |
 
-**Các mốc trên chỉ là ví dụ thiết kế, không phải yêu cầu pháp lý hay chuẩn chung.** Tổ chức phải đặt lịch căn cứ chính sách và nghĩa vụ cụ thể của mình. Quyền JIT có thời hạn 30 phút vẫn cần kiểm soát kết thúc ngay, không đợi recertification.
+**The intervals above are design examples, not legal requirements or universal standards.** Organizations must set schedules based on their specific policies and obligations. A 30-minute JIT privilege still requires immediate termination control rather than waiting for recertification.
 
-Một số đối tượng nên được review **theo sự kiện** bất kể lịch: đổi manager, Mover, hợp đồng thay đổi, role permission tăng, nhóm được gán quyền production, phát hiện orphan account hoặc nghi ngờ credential bị lộ.
+Certain events should trigger **event-driven** reviews regardless of schedule: manager change, Mover, contract change, role permission expansion, group granted production privileges, orphan account detection, or suspected credential exposure.
 
-## 4. Phân loại phạm vi của chiến dịch
+## 4. Categorizing Campaign Scope
 
-Chu kỳ có thể được tổ chức theo nhiều chiều:
+A cycle can be organized across multiple dimensions:
 
-| Cách tổ chức | Ai nhìn thấy gì? | Điểm mạnh | Hạn chế |
+| Structure | Who Sees What? | Strength | Limitation |
 | --- | --- | --- | --- |
-| **Theo identity** | Tất cả entitlement của một người | Manager hiểu công việc tổng thể | Cần diễn giải tên quyền kỹ thuật |
-| **Theo application** | Account và role trong hệ thống | Application owner biết rủi ro hệ thống | Có thể thiếu đối chiếu JML |
-| **Theo group** | Direct/nested/effective membership | Group owner xem phạm vi nhóm | Group có thể ánh xạ nhiều role |
-| **Theo privileged role** | Admin, approver, secret access | Ưu tiên blast radius cao | Không bao phủ toàn bộ quyền thông thường |
-| **Theo resource** | Ai có quyền với một kho dữ liệu/dự án | Data owner kiểm soát đúng tài nguyên | Cần catalog và owner chính xác |
-| **Theo partner/workload** | Quyền tài khoản ngoài HR | Xử lý hợp đồng và service owner | Dữ liệu owner có thể thiếu |
+| **By identity** | All entitlements of one person | Manager understands overall duties | Technical entitlement names need interpretation |
+| **By application** | Accounts and roles in a system | Application owner knows system risk | May lack JML cross-checking |
+| **By group** | Direct/nested/effective membership | Group owner sees group scope | Groups may map to multiple roles |
+| **By privileged role** | Admins, approvers, secret access | Prioritizes high blast radius | Does not cover standard access |
+| **By resource** | Who can access a dataset/project | Data owner controls the right resource | Requires accurate catalog and owners |
+| **By partner/workload** | Non-HR account permissions | Addresses contracts and service owners | Owner metadata may be missing |
 
-Một chu kỳ tổng thể có thể kết hợp các chiến dịch. **Không mặc định nhóm đã được review thì mọi quyền trực tiếp tại ứng dụng đã được review**. Cần đối soát ACL, role cục bộ và membership kế thừa.
+An overall cycle may combine campaigns. **Never assume that reviewing a group means every direct entitlement at the application has been reviewed.** ACLs, local roles, and inherited memberships must be reconciled.
 
-## 5. Kiến trúc quy trình theo chu kỳ
+## 5. Cycle Process Architecture
 
 ```mermaid
 flowchart TD
-    A[Lập lịch theo rủi ro và chính sách] --> B[Chọn scope và owner]
-    B --> C[Thu thập observed entitlement tại đích]
-    C --> D[Liên kết identity và trạng thái JML]
-    D --> E[Tạo snapshot, campaign và review item]
-    E --> F[Định tuyến reviewer có thẩm quyền]
-    F --> G{Quyết định}
-    G -->|Keep| H[Lưu căn cứ duy trì]
-    G -->|Revoke/Change| I[Tạo remediation]
-    G -->|Exception/Investigate| J[Owner, lý do, expiry và escalation]
-    I --> K[Deprovision qua connector/API]
-    K --> L[Readback và negative authorization test]
-    L --> M{Quyền đã thay đổi?}
-    M -->|Có| N[Verified remediation]
-    M -->|Không| O[Escalate và điều tra]
-    H --> P[Đóng các item đủ điều kiện]
+    A[Schedule by risk and policy] --> B[Select scope and owners]
+    B --> C[Collect observed entitlements at targets]
+    C --> D[Link identities and JML status]
+    D --> E[Create snapshot, campaign, and review items]
+    E --> F[Route to authorized reviewers]
+    F --> G{Decision}
+    G -->|Keep| H[Store retention rationale]
+    G -->|Revoke/Change| I[Create remediation]
+    G -->|Exception/Investigate| J[Owner, reason, expiry, and escalation]
+    I --> K[Deprovision via connector/API]
+    K --> L[Readback and negative authorization test]
+    L --> M{Access changed?}
+    M -->|Yes| N[Verified remediation]
+    M -->|No| O[Escalate and investigate]
+    H --> P[Close eligible items]
     J --> P
     N --> P
     O --> P
-    P --> Q[Audit, metrics và chu kỳ tiếp theo]
+    P --> Q[Audit, metrics, and next cycle]
 ```
 
-**Decision completion** và **remediation completion** phải được lưu thành các trạng thái riêng, nếu không báo cáo có thể công bố “100% review hoàn tất” trong khi quyền admin đã bị yêu cầu thu hồi vẫn hoạt động.
+**Decision completion** and **remediation completion** must be stored as separate states; otherwise reports might announce “100% review complete” while an admin privilege slated for revocation still works.
 
-## 6. Chuẩn bị dữ liệu trước ngày chụp snapshot
+## 6. Preparing Data Before the Snapshot Date
 
-Chất lượng dữ liệu quyết định giá trị recertification. Trước khi khởi động chiến dịch cần:
+Data quality determines recertification value. Before launching a campaign:
 
-1. Lấy account/role/group/ACL từ **hệ thống đích**, không chỉ danh sách entitlement mà IAM dự kiến đã cấp.
-2. **Correlate** target account với identity ID ổn định; phân biệt account phụ và service identity.
-3. Gắn trạng thái **Joiner–Mover–Leaver**, manager, owner, department và hợp đồng từ nguồn có thẩm quyền.
-4. Mở rộng **nested group**, role hierarchy và direct permission khi công cụ hỗ trợ.
-5. Hiển thị **effective permission** hoặc giải thích đường nhận quyền, ví dụ user → group con → group cha → role ERP.
-6. Tìm resource owner, data classification, tenant, môi trường và mức rủi ro.
-7. Xác định approval gốc, ngoại lệ có hạn và các quyền không còn người phụ trách.
-8. Ghi timestamp, trạng thái đồng bộ và nguồn dữ liệu để reviewer biết độ mới.
-9. Xử lý tài khoản chưa correlate như một ngoại lệ rủi ro; **không tự gán nhầm vào identity gần tên nhất**.
+1. Pull accounts/roles/groups/ACLs from **target systems**, not just the list of entitlements IAM expects to have granted.
+2. **Correlate** target accounts with stable identity IDs; distinguish secondary accounts and service identities.
+3. Attach **Joiner–Mover–Leaver** status, manager, owner, department, and contract from authoritative sources.
+4. Expand **nested groups**, role hierarchies, and direct permissions where supported by tooling.
+5. Display **effective permissions** or explain grant paths, e.g., user → child group → parent group → ERP role.
+6. Identify resource owner, data classification, tenant, environment, and risk level.
+7. Identify original approvals, time-bound exceptions, and unowned entitlements.
+8. Record timestamps, sync status, and data sources so reviewers know freshness.
+9. Handle uncorrelated accounts as risk exceptions; **do not auto-assign them to the closest-named identity**.
 
-Thông tin **last login/last used** hữu ích để đánh giá nhưng không chứng minh quyền cần hay không cần. Tài khoản break-glass có thể hiếm khi dùng mà vẫn cần tồn tại; ngược lại quyền cũ được sử dụng thường xuyên chưa chắc hợp lệ sau Mover.
+**Last login/last used** information helps evaluation but does not prove whether access is needed. Break-glass accounts may rarely be used yet must remain; conversely, frequently used old access may no longer be valid after a Mover event.
 
-## 7. Snapshot và quyền đang thay đổi trong chu kỳ
+## 7. Snapshots and Access Changing Mid-Cycle
 
-Chiến dịch thường chụp entitlement tại thời điểm `T0`, nhưng trong thời gian xét duyệt JML tiếp tục xảy ra. Cần chống **stale review decision**.
+Campaigns typically capture entitlements at `T0`, while JML events continue during review. Prevent **stale review decisions**.
 
-Ví dụ:
+Example:
 
-- **T0:** Lan có role `invoice-approver`, item review đang chờ.
-- **T1:** HRIS báo Lan chuyển sang Analytics; IAM thu hồi role Finance.
-- **T2:** Reviewer mở snapshot T0 và nhấn **Keep**.
-- **Sai lầm:** hệ thống cấp lại role Finance vì quyết định Keep trên dữ liệu cũ.
+- **T0:** Lan holds role `invoice-approver`; review item is pending.
+- **T1:** HRIS reports Lan transferred to Analytics; IAM revokes the Finance role.
+- **T2:** Reviewer opens the T0 snapshot and clicks **Keep**.
+- **Error:** the system re-grants the Finance role because of a Keep decision on stale data.
 
-**Keep không phải approval cấp lại quyền đã được thu hồi**. Trước khi thay đổi tài nguyên, phải đọc trạng thái hiện hành và kiểm tra lifecycle, policy và version. Nếu snapshot khác hiện trạng, item cần hiển thị cảnh báo, tái đánh giá hoặc đóng là đã được xử lý, tùy quy trình.
+**Keep is not an approval to re-grant already revoked access.** Before modifying resources, read current state and check lifecycle, policy, and version. If the snapshot differs from current state, the item should display a warning, trigger re-evaluation, or close as already handled, per workflow.
 
-Một chiến dịch có thể dùng snapshot bất biến cho kiểm toán và **current observed state** cho remediation; không nên ghi đè bằng chứng lịch sử để che thay đổi.
+A campaign can keep an immutable snapshot for audit while using **current observed state** for remediation; never overwrite historical evidence to hide changes.
 
-## 8. Người review cần đủ thẩm quyền và đủ ngữ cảnh
+## 8. Reviewers Need Authority and Context
 
-| Reviewer | Phù hợp với | Hạn chế |
+| Reviewer | Suitable For | Limitation |
 | --- | --- | --- |
-| **Line manager** | Xác nhận nhân viên còn làm nhiệm vụ gì | Có thể không hiểu permission kỹ thuật |
-| **Application owner** | Giải thích role và khả năng ứng dụng | Có thể không biết nhu cầu từng cá nhân |
-| **Data/resource owner** | Phạm vi tài nguyên và tính hợp lệ dữ liệu | Cần liên kết identity và nhiệm vụ |
-| **Group owner** | Đúng membership và rule của group | Có thể bỏ sót entitlement trực tiếp |
-| **Security/IAM** | Kiểm tra policy, SoD và rủi ro | Không nhất thiết là owner nghiệp vụ |
-| **Partner sponsor** | Hợp đồng và tài khoản B2B | Cần xác minh quyền ứng dụng thực tế |
-| **Workload owner** | Mục đích job/service và scope API | Cần inventory credential/secret rõ |
+| **Line manager** | Confirming what duties an employee still performs | May not understand technical permissions |
+| **Application owner** | Explaining roles and application capabilities | May not know individual day-to-day needs |
+| **Data/resource owner** | Resource scope and data validity | Needs identity and duty linkage |
+| **Group owner** | Accuracy of group membership and rules | May miss direct entitlements |
+| **Security/IAM** | Checking policy, SoD, and risk | Not necessarily the business owner |
+| **Partner sponsor** | B2B contracts and accounts | Must verify actual app access |
+| **Workload owner** | Job/service purpose and API scope | Needs clear credential/secret inventory |
 
-Reviewer phải hiểu **quyền cụ thể cấp hành động gì**, trên môi trường/tài nguyên nào và tại sao beneficiary còn cần. Một người bấm Keep hàng trăm item mà không thấy mô tả quyền không tạo được bằng chứng mạnh.
+Reviewers must understand **what actions a specific entitlement grants**, on which environments/resources, and why the beneficiary still needs it. Clicking Keep on hundreds of items without seeing permission descriptions does not produce strong evidence.
 
-Nếu reviewer đã Mover hoặc Leaver, assignment người duyệt cần được chuyển qua cơ chế có thẩm quyền. Không để manager cũ tiếp tục review bằng session còn sống.
+If a reviewer becomes a Mover or Leaver, reviewer assignments must be transferred through an authoritative mechanism. Never allow a former manager to keep reviewing using an active session.
 
-## 9. Quyết định trong từng chu kỳ
+## 9. Decisions Within Each Cycle
 
-| Quyết định | Ý nghĩa | Việc tiếp theo |
+| Decision | Meaning | Next Step |
 | --- | --- | --- |
-| **Keep / Certify** | Quyền tiếp tục hợp lệ | Lưu lý do, owner, thời hạn và thời điểm review |
-| **Revoke** | Quyền không còn cần | Deprovision ở nguồn và hệ thống đích, readback |
-| **Change scope** | Vẫn cần nhưng quyền quá rộng | Hạ role, giới hạn tenant/dự án/action |
-| **Exception** | Cần quyền bất thường trong thời hạn | Owner, lý do, approval, expiry, hậu kiểm |
-| **Investigate** | Thiếu dữ liệu để kết luận | Giao xử lý và escalation có hạn |
-| **Overdue / No response** | Chưa có quyết định | Xử lý theo policy rủi ro, không mặc nhiên Keep |
+| **Keep / Certify** | Access remains valid | Record rationale, owner, duration, and next review |
+| **Revoke** | Access is no longer needed | Deprovision at source and target, readback |
+| **Change scope** | Still needed but overly broad | Downgrade role, restrict tenant/project/actions |
+| **Exception** | Unusual access needed for a limited time | Owner, reason, approval, expiry, post-check |
+| **Investigate** | Insufficient data to conclude | Assign investigation and time-bound escalation |
+| **Overdue / No response** | No decision recorded | Handle per risk policy, never default to Keep |
 
-**Revoke là một quyết định quản trị; quyền chỉ thật sự mất khi deprovision và authorization tại đích phản ánh trạng thái mới.** Nếu token/phiên còn chấp nhận quyền cũ, cần có biện pháp phù hợp với kiến trúc và rủi ro.
+**Revoke is a governance decision; access is truly gone only when deprovisioning and target authorization reflect the new state.** If tokens/sessions still accept old privileges, take measures suited to the architecture and risk.
 
-## 10. SLA của quyết định và remediation
+## 10. Decision SLAs and Remediation SLAs
 
-Một chu kỳ tốt tách **SLA review** khỏi **SLA xử lý quyền dư**:
+A sound cycle separates the **review SLA** from the **excess-access remediation SLA**:
 
-- **Review SLA:** thời hạn để approver ra quyết định.
-- **Escalation SLA:** thời gian chuyển người thay thế khi reviewer không phản hồi.
-- **Remediation SLA:** thời gian hệ thống thực thi quyết định Revoke/Change.
-- **Verification SLA:** thời gian đọc lại và kiểm thử quyền hiệu lực.
-- **Exception SLA:** thời hạn người giữ quyền ngoại lệ phải được tái đánh giá.
+- **Review SLA:** time limit for the approver to make a decision.
+- **Escalation SLA:** time before routing to an alternate when a reviewer does not respond.
+- **Remediation SLA:** time for the system to enforce a Revoke/Change decision.
+- **Verification SLA:** time to read back and test effective access.
+- **Exception SLA:** period within which an exception holder must be re-evaluated.
 
-Ví dụ một reviewer chọn Revoke cho quyền `cloud-admin` ngày 5 nhưng connector lỗi đến ngày 15. Campaign có thể đã nhận quyết định, song **không được đánh dấu verified revocation**. Lỗi phải được báo động và có owner xử lý theo độ nhạy cảm.
+For example, a reviewer chooses Revoke for `cloud-admin` on day 5, but the connector fails until day 15. The campaign may have recorded the decision, yet it **must not be marked verified revocation**. Failures must alert and have an owner based on sensitivity.
 
-**Không mặc định im lặng đồng nghĩa chấp thuận.** Policy có thể quy định escalation hoặc hạn chế quyền trong trường hợp không có phản hồi, nhưng phải xét tác động và quy tắc an toàn.
+**Do not treat silence as approval.** Policy may specify escalation or access restriction on non-response, but operational impact and safety rules must be considered.
 
-## 11. Gắn chu kỳ recertification với Joiner
+## 11. Tying Recertification Cycles to Joiners
 
-Ở **Joiner**, IAM tính entitlement cơ bản từ quan hệ và vai trò đã xác minh, có thể qua RBAC/ABAC. Chu kỳ đầu tiên sau onboarding nên kiểm tra:
+At **Joiner**, IAM computes baseline entitlements from verified relationships and roles, potentially via RBAC/ABAC. The first cycle after onboarding should verify:
 
-- Identity được liên kết đúng account/tenant.
-- Role birthright không vượt mức cần thiết.
-- Quyền nhạy cảm có approval hợp lệ và đúng owner.
-- Ngày hiệu lực quyền đúng với ngày quan hệ bắt đầu.
-- Account phụ hoặc credential tạo trong onboarding đã được quản trị.
-- SCIM/connector thực sự provision đúng ở đích.
+- The identity is linked to the right accounts/tenants.
+- Birthright roles do not exceed what is necessary.
+- Sensitive access has valid approvals and proper owners.
+- Effective dates align with relationship start dates.
+- Secondary accounts or credentials created during onboarding are governed.
+- SCIM/connectors actually provisioned accurately at the target.
 
-Review định kỳ có thể phát hiện role bị cấu hình rộng hoặc account cấp nhầm. Tuy vậy, **không trì hoãn kiểm tra entitlement ngay sau provisioning để đợi chu kỳ đầu tiên**; verification ban đầu vẫn là yêu cầu riêng.
+Periodic review can detect overly broad roles or misprovisioned accounts. Even so, **do not delay checking entitlements right after provisioning just to wait for the first cycle**; initial verification remains a separate requirement.
 
-## 12. Gắn chu kỳ recertification với Mover
+## 12. Tying Recertification Cycles to Movers
 
-**Mover** làm thay đổi bộ quyền mong muốn: quyền mới có thể được cấp trong khi quyền cũ chưa bị gỡ. Recertification cần phát hiện **role accumulation**, kể cả qua group lồng nhau và gán trực tiếp.
+**Mover** changes desired access: new privileges may be granted while old ones remain unremoved. Recertification must detect **role accumulation**, including through nested groups and direct grants.
 
-| Sự kiện Mover | Dấu hiệu trong review | Hành động |
+| Mover Event | Signal in Review | Action |
 | --- | --- | --- |
-| Finance sang Analytics | Còn `invoice-approver` | Revoke ERP và kiểm tra SoD |
-| Dự án A sang B | ACL/repo access A vẫn active | Gỡ quyền A, giữ B hợp lệ |
-| Operator sang Auditor | Còn role production operator | Thu hồi đặc quyền và phiên liên quan |
-| Bàn giao còn 7 ngày | Quyền cũ chưa hết hạn | Ngoại lệ có hạn và owner |
-| Hết nhiệm kỳ manager | Còn quyền phê duyệt account | Thay đổi role và approval delegation |
+| Finance to Analytics | Still holds `invoice-approver` | Revoke in ERP and check SoD |
+| Project A to B | Project A ACL/repo access still active | Remove A access, keep valid B access |
+| Operator to Auditor | Still holds production operator role | Revoke privileges and related sessions |
+| 7 days left in handover | Old access not yet expired | Time-bound exception with owner |
+| Manager tenure ends | Still holds account approval rights | Change role and approval delegation |
 
-**Sự kiện Mover phải kích hoạt thu hồi theo quy trình ngay**, còn recertification là hàng rào phát hiện sai lệch nếu workflow thất bại hoặc có quyền cấp ngoài luồng.
+**Mover events must trigger immediate workflow-driven revocation**, while recertification acts as a safety net detecting drift if a workflow fails or out-of-band access was granted.
 
-## 13. Gắn chu kỳ recertification với Leaver
+## 13. Tying Recertification Cycles to Leavers
 
-Leaver phải được xử lý **theo thời điểm chấm dứt**, không phụ thuộc lịch hàng tháng/quý. Recertification sau đó giúp phát hiện residual access:
+Leavers must be processed **at the termination timestamp**, independent of monthly/quarterly schedules. Subsequent recertification helps uncover residual access:
 
-- IdP account đã disabled nhưng SaaS account vẫn active.
-- Group ở AD đã gỡ nhưng ERP role còn gán cục bộ.
-- Session SSO/RP hoặc refresh/access token vẫn có thể gọi API.
-- API key hoặc account phụ tồn tại độc lập với SSO.
-- Partner hết hợp đồng vẫn nằm trong nhóm B2B.
-- Credential của người đã nghỉ vẫn được dùng trong job automation.
-- Account orphan không có identity/owner có thẩm quyền.
+- IdP account disabled yet SaaS account remains active.
+- AD group removed yet ERP role remains assigned locally.
+- SSO/RP sessions or refresh/access tokens can still call APIs.
+- API keys or secondary accounts exist independently of SSO.
+- Expired-contract partner still sits in a B2B group.
+- Departed person's credentials are still used in an automation job.
+- Orphan accounts lack an authoritative identity/owner.
 
-**SCIM `active=false` không tự chấm dứt mọi ứng dụng và phiên**, và JWT tự chứa có thể tồn tại đến lúc hết hạn nếu không có revoke/kiểm tra trạng thái hiện hành. Do đó review phải xem **khả năng truy cập thực tế** và bổ sung negative authorization test với hệ thống nhạy cảm.
+**SCIM `active=false` does not automatically terminate every app and session**, and self-contained JWTs can persist until expiry without revocation or current-state checks. Reviews must therefore inspect **actual access capability** and include negative authorization tests for sensitive systems.
 
-## 14. IdP, SSO, SCIM và entitlement hiệu lực
+## 14. IdP, SSO, SCIM, and Effective Entitlements
 
 ```mermaid
 flowchart LR
-    HR[HRIS / Contract / Workload Registry] --> IAM[IAM/IGA: desired rights và JML]
+    HR[HRIS / Contract / Workload Registry] --> IAM[IAM/IGA: desired rights and JML]
     IAM --> IDP[IdP / AD: account, group]
     IAM --> SCIM[SCIM/connector]
-    SCIM --> APP[Ứng dụng đích: role, ACL]
+    SCIM --> APP[Target apps: roles, ACLs]
     IDP --> SSO[SSO / OIDC / SAML]
     SSO --> APP
     APP --> REV[Observed entitlements]
     IDP --> REV
     REV --> CAMP[Recertification campaign]
-    CAMP --> REM[Remediation và readback]
+    CAMP --> REM[Remediation and readback]
     REM --> APP
     REM --> IAM
 ```
 
-**IdP/SSO** cung cấp xác thực và có thể mang group claim; **SCIM/connector** quản lý account/group và entitlement theo khả năng; **RBAC/ABAC/PBAC** kiểm tra quyền theo tài nguyên; **IGA** điều phối recertification. Quyền quan sát ở IdP chưa chắc phản ánh tất cả role cục bộ ở SaaS.
+**IdP/SSO** provides authentication and may carry group claims; **SCIM/connectors** manage accounts/groups and entitlements within their capabilities; **RBAC/ABAC/PBAC** enforces resource access; **IGA** orchestrates recertification. Permissions observed at the IdP do not necessarily reflect all local roles at SaaS targets.
 
-**ID token OIDC không phải access token gọi API.** Khi review phát hiện quyền tồn dư, phải xử lý cả authorization ở resource server theo audience, scope và quyền hiện hành, thay vì chỉ xóa claim IdP.
+**An OIDC ID token is not an access token for API calls.** When review detects residual access, remediate authorization at the resource server by audience, scope, and current permissions rather than only removing an IdP claim.
 
-## 15. Recertification dành cho quyền đặc biệt
+## 15. Recertification for Privileged Access
 
-Các entitlement nhạy cảm cần tần suất, reviewer và bằng chứng chặt hơn:
+Sensitive entitlements require stricter cadence, reviewers, and evidence:
 
 - Domain/tenant administrator, cloud owner, database admin.
-- Role có thể đổi policy, cấp quyền hoặc xóa audit.
-- Permission xuất toàn bộ dữ liệu nhạy cảm.
-- Quyền duyệt thanh toán hoặc hạn mức tài chính.
-- Quyền truy cập secret vault hoặc production break-glass.
-- Đặc quyền được cấp qua JIT/PAM, kể cả **eligibility** xin quyền.
+- Roles able to alter policies, grant permissions, or delete audits.
+- Permissions to export full sensitive datasets.
+- Payment approval or financial limit rights.
+- Secret vault or production break-glass access.
+- Privileges granted via JIT/PAM, including **eligibility** to request access.
 
-Cần phân biệt **quyền đủ điều kiện kích hoạt** và **quyền đang active**. Dù role JIT không được kích hoạt tại snapshot, một người còn eligibility có thể trở thành admin khi có điều kiện; eligibility cũng cần review.
+Distinguish **eligible-to-activate rights** from **currently active rights**. Even if a JIT role is not active at snapshot time, someone who remains eligible can become an admin when conditions allow; eligibility also requires review.
 
-**Separation of Duties (SoD)** phải được đánh giá trên tập quyền hiệu lực. Một người thuộc hai nhóm xung đột qua nesting có thể vi phạm SoD dù từng group riêng biệt được reviewer xác nhận.
+**Separation of Duties (SoD)** must be evaluated over the effective permission set. A person belonging to two conflicting groups via nesting may violate SoD even if each group individually passed review.
 
-## 16. Partner identity và hợp đồng
+## 16. Partner Identities and Contracts
 
-Partner/contractor thường không dùng cùng HRIS với nhân viên. Chu kỳ recertification nên gắn với:
+Partners/contractors often do not share the same HRIS as employees. The recertification cycle should tie to:
 
-- **Sponsor** còn chịu trách nhiệm không?
-- **Partner ID/tenant/contract ID** còn hợp lệ?
-- Người dùng vẫn thuộc dự án/hợp đồng được cấp?
-- Hạn truy cập có vượt ngày kết thúc hợp đồng?
-- Có quyền vượt phạm vi dữ liệu được chia sẻ?
-- Account do partner IdP xác thực có còn được ứng dụng nội bộ chấp nhận?
-- Có quyền trực tiếp, group hoặc API key chưa thu hồi?
+- Is the **sponsor** still accountable?
+- Are the **Partner ID/tenant/contract ID** still valid?
+- Does the user still belong to the assigned project/contract?
+- Does access expiration exceed the contract end date?
+- Is there access beyond the shared data boundary?
+- Are accounts authenticated by the partner IdP still accepted by internal apps?
+- Are there unrevoked direct entitlements, groups, or API keys?
 
-Không phụ thuộc hoàn toàn vào việc đối tác sẽ tự disable account. **Bên sở hữu tài nguyên phải chủ động đánh giá và thu hồi quyền B2B** khi căn cứ không còn.
+Do not rely solely on the partner disabling accounts on their side. **The resource-owning organization must proactively evaluate and revoke B2B access** when grounds no longer exist.
 
-## 17. Service account và workload recertification
+## 17. Service Accounts and Workload Recertification
 
-**Service/workload identities** có vòng đời khác nhân viên. Các trường review quan trọng gồm:
+**Service/workload identities** have a different lifecycle than employees. Key review fields include:
 
-| Thuộc tính | Câu hỏi review |
+| Attribute | Review Question |
 | --- | --- |
-| Workload ID | Identity có gắn với service thực sự đang vận hành? |
-| Owner | Có người/nhóm chịu trách nhiệm hiện tại? |
-| Purpose | Chức năng còn cần quyền này? |
-| Environment | Token staging có dùng ngoài staging? |
-| Scope | Chỉ được read/write đúng resource? |
-| Credential | Có hạn, rotation hoặc managed identity phù hợp? |
-| Dependency | Nếu thu hồi, tác động tới job nào? |
-| Recent activity | Hoạt động có phù hợp workload dự kiến? |
-| Human access | Ai có quyền lấy secret hoặc sửa workload? |
+| Workload ID | Is the identity bound to a service actually operating? |
+| Owner | Is there a current accountable person/team? |
+| Purpose | Does the function still require this access? |
+| Environment | Are staging tokens usable outside staging? |
+| Scope | Restricted strictly to read/write the right resources? |
+| Credential | Appropriate expiry, rotation, or managed identity? |
+| Dependency | If revoked, which jobs are impacted? |
+| Recent activity | Does activity match expected workload behavior? |
+| Human access | Who can retrieve secrets or modify the workload? |
 
-Không tự xóa service account chỉ vì kỹ sư tạo ra nó đã Leaver. Cần **chuyển owner**, thu hồi quyền cá nhân đối với secret/CI-CD và đánh giá quyền kỹ thuật theo phụ thuộc, đảm bảo không tồn tại credential vô chủ.
+Do not automatically delete a service account simply because the engineer who created it became a Leaver. **Transfer ownership**, revoke personal access to secrets/CI-CD, and evaluate technical permissions by dependencies to ensure no unowned credentials exist.
 
-## 18. Review theo chu kỳ và event-driven review
+## 18. Periodic Review vs. Event-Driven Review
 
-**Periodic review** chạy theo lịch, tạo mốc kiểm soát và bằng chứng nhất quán. **Event-driven review** diễn ra khi có thay đổi đáng kể.
+**Periodic review** runs on a schedule, creating consistent control checkpoints and evidence. **Event-driven review** occurs upon significant changes.
 
-| Sự kiện | Trigger review/certification bổ sung |
+| Event | Additional Review/Certification Trigger |
 | --- | --- |
-| Thay đổi role permission ở ứng dụng | Tái xét mọi người đang sở hữu role có quyền mới |
-| Mover sang nhóm nhạy cảm | Review quyền cũ và quyền đặc biệt mới |
-| Thay đổi hợp đồng partner | Xác minh tenant, scope và thời hạn |
-| Resource đổi owner hoặc classification | Chuyển reviewer và đánh giá truy cập |
-| Service account đổi owner | Rà soát credential và scope |
-| Group được nest vào nhóm privileged | Phân tích tất cả effective members |
-| Phát hiện quyền orphan | Điều tra và thu hồi theo policy |
-| Sự cố credential hoặc insider risk | Đánh giá/thu hồi ngay, không chờ lịch |
+| Application role permissions change | Re-evaluate everyone holding the expanded role |
+| Mover to a sensitive group | Review old access and new privileges |
+| Partner contract changes | Verify tenant, scope, and term |
+| Resource changes owner or classification | Reassign reviewer and evaluate access |
+| Service account changes owner | Review credentials and scope |
+| Group nested into a privileged group | Analyze all effective members |
+| Orphan privilege detected | Investigate and revoke per policy |
+| Credential incident or insider risk | Assess/revoke immediately without waiting for schedule |
 
-Kết hợp hai cơ chế giúp giảm **khoảng trống giữa các chu kỳ**. Nhưng không nên tạo vô số chiến dịch lặp mà không có khả năng xử lý; cần quy tắc deduplication, version và ownership.
+Combining both mechanisms reduces **gaps between cycles**. Avoid generating endless duplicate campaigns without capacity to process them; enforce deduplication, versioning, and ownership rules.
 
-## 19. Reconciliation và xác minh hậu review
+## 19. Reconciliation and Post-Review Verification
 
 ```text
-desired = quyền hợp lệ theo identity + JML + role + approval + exception
-observed = quyền thực tế ở IdP/AD + SaaS + ACL + group nesting
+desired = valid access per identity + JML + role + approval + exception
+observed = actual access at IdP/AD + SaaS + ACL + group nesting
 
 excess  = observed - desired
 missing = desired - observed
 ```
 
-Đây là mô hình logic; trong triển khai phải xét quyền gián tiếp, ABAC runtime, role kế thừa, phiên/token và quyền kỹ thuật. Trước khi gỡ một entitlement có thể có phụ thuộc, cần owner và phương án thay thế phù hợp, nhưng quyền không có căn cứ phải được xử lý theo mức rủi ro.
+This is a logical model; implementation must account for indirect rights, runtime ABAC, inherited roles, sessions/tokens, and technical privileges. Before removing an entitlement that may have dependencies, engage the owner and an appropriate transition plan, while unjustified access must be handled according to risk level.
 
-Quy trình hậu review:
+Post-review procedure:
 
-1. Ghi decision gắn **identity/account/resource/entitlement ID** và snapshot.
-2. Kiểm tra request chưa bị thay thế bởi sự kiện JML mới.
-3. Thực hiện revoke/change ở **nguồn quản trị chính** để tránh tự được đồng bộ lại.
-4. Kiểm tra response connector và trạng thái thực tế ở đích.
-5. Thử truy cập trái quyền bị từ chối khi yêu cầu bảo mật cao.
-6. Xử lý session/token còn hiệu lực theo khả năng nền tảng.
-7. Đóng verified remediation hoặc ghi blocker với owner/SLA.
-8. Giữ lịch sử để chu kỳ sau không mất dấu sai lệch.
+1. Record decisions bound to **identity/account/resource/entitlement IDs** and snapshot.
+2. Verify the request has not been superseded by a newer JML event.
+3. Execute revoke/change at the **primary authoritative source** to prevent automatic re-sync.
+4. Check connector response and actual target state.
+5. Attempt disallowed access denial checks where high security requires it.
+6. Address active sessions/tokens per platform capability.
+7. Close verified remediation or log blockers with owner/SLA.
+8. Retain history so subsequent cycles do not lose track of drift.
 
-**HTTP 200/204 từ connector chưa đủ chứng minh quyền thực tế mất hiệu lực**, đặc biệt khi ứng dụng dùng cache hoặc có session cũ.
+**HTTP 200/204 from a connector is not enough to prove effective access ended**, especially when applications use caches or hold existing sessions.
 
-## 20. Tránh rubber-stamping và review fatigue
+## 20. Avoiding Rubber-Stamping and Review Fatigue
 
-Một chiến dịch với hàng nghìn item có thể khiến reviewer chọn Keep hàng loạt mà không xem xét. Để nâng chất lượng:
+A campaign with thousands of items can push reviewers to bulk-select Keep without inspection. To raise quality:
 
-- **Nhóm item theo rủi ro** và ưu tiên quyền privileged, dữ liệu nhạy cảm.
-- Cung cấp tên nghiệp vụ, role mapping, owner và lý do cấp ban đầu.
-- Nêu rõ thay đổi JML, last used signal và expiry (nếu dữ liệu đáng tin).
-- Hiển thị nhóm lồng nhau, quyền trực tiếp và phạm vi tenant.
-- Hạn chế bulk approval đối với nhóm quyền nhạy cảm.
-- Buộc reviewer ghi lý do đối với quyền bất thường hoặc ngoại lệ.
-- Đánh giá mẫu một số quyết định Keep để phát hiện chứng nhận hình thức.
-- Theo dõi reviewer có tỷ lệ Keep bất thường, nhưng **không kết luận sai phạm chỉ từ thống kê**.
-- Tối ưu số lượng item và cung cấp quyền truy cập thông tin để reviewer hiểu.
+- **Group items by risk** and prioritize privileged access and sensitive data.
+- Provide business names, role mappings, owners, and original grant reasons.
+- Highlight JML changes, last-used signals, and expiries (if data is reliable).
+- Display nested groups, direct permissions, and tenant scope.
+- Restrict bulk approval for sensitive entitlement groups.
+- Require reviewer justification for unusual access or exceptions.
+- Sample Keep decisions to detect rubber-stamping.
+- Monitor reviewers with abnormally high Keep rates, but **do not conclude misconduct from statistics alone**.
+- Optimize item counts and provide information access so reviewers understand context.
 
-**Đừng coi ít quyền bị revoke là mục tiêu.** Mục tiêu là quyết định đúng, có căn cứ, và xử lý quyền dư thật sự.
+**Do not treat fewer revocations as the goal.** The goal is accurate, justified decisions and remediating genuine excess access.
 
-## 21. Kiểm toán, bằng chứng và chỉ số
+## 21. Auditing, Evidence, and Metrics
 
-Một bản ghi recertification nên chứa: **campaign ID, scope, snapshot timestamp, nguồn dữ liệu, identity/account/entitlement/resource IDs, reviewer, quyết định, lý do, policy version, thời điểm, lệnh remediation, readback và trạng thái cuối cùng**.
+A recertification record should contain: **campaign ID, scope, snapshot timestamp, data sources, identity/account/entitlement/resource IDs, reviewer, decision, rationale, policy version, timestamps, remediation commands, readback, and final state**.
 
-Không ghi password, refresh/access token, cookie, API key, private key hoặc thông tin cá nhân không cần thiết vào log. Phải bảo vệ integrity và retention theo chính sách.
+Do not log passwords, refresh/access tokens, cookies, API keys, private keys, or unnecessary personal information. Integrity and retention must be protected per policy.
 
-| Chỉ số | Điều phản ánh |
+| Metric | What It Reflects |
 | --- | --- |
-| **Certification coverage** | Tỷ lệ entitlement trong scope đã được xét |
-| **Decision completion rate** | Tỷ lệ item có quyết định hợp lệ |
-| **Verified revocation rate** | Tỷ lệ item Revoke đã mất quyền ở đích |
-| **Remediation latency** | Thời gian từ Revoke đến readback thành công |
-| **Overdue review items** | Reviewer/campaign chậm SLA |
-| **Exception overdue** | Quyền ngoại lệ quá hạn |
-| **Mover excess entitlements** | Quyền cũ còn sau chuyển công việc |
-| **Leaver residual-access count** | Đường truy cập còn sau chấm dứt |
-| **Orphan entitlement count** | Quyền không liên kết được identity/owner |
-| **Privileged review coverage** | Độ bao phủ các quyền rủi ro cao |
-| **Repeat finding rate** | Sai lệch tái xuất hiện qua nhiều chu kỳ |
-| **Review decision quality** | Tỷ lệ quyết định được kiểm tra mẫu và có căn cứ |
+| **Certification coverage** | Percentage of in-scope entitlements examined |
+| **Decision completion rate** | Percentage of items with valid decisions |
+| **Verified revocation rate** | Percentage of Revoke items removed at the target |
+| **Remediation latency** | Time from Revoke to successful readback |
+| **Overdue review items** | Reviewers/campaigns behind SLA |
+| **Exception overdue** | Expired exception entitlements |
+| **Mover excess entitlements** | Old access remaining after job change |
+| **Leaver residual-access count** | Access paths remaining after termination |
+| **Orphan entitlement count** | Access not linked to an identity/owner |
+| **Privileged review coverage** | Coverage of high-risk entitlements |
+| **Repeat finding rate** | Drift reappearing across multiple cycles |
+| **Review decision quality** | Percentage of sampled decisions with sound justification |
 
-**Đạt 100% decision completion nhưng chỉ 60% verified revocation là chưa hoàn tất mục tiêu kiểm soát.** Báo cáo cần tách rõ tiến độ xét duyệt khỏi tiến độ thu hồi.
+**Achieving 100% decision completion with only 60% verified revocation means the control objective is incomplete.** Reports must separate review progress from revocation progress.
 
-## 22. Một ví dụ lập lịch 12 tháng
+## 22. A 12-Month Scheduling Example
 
-Ví dụ tổ chức lựa chọn một lịch theo đánh giá rủi ro của riêng mình:
+Example where an organization selects a schedule from its own risk assessment:
 
-| Mốc | Công việc minh họa | Trọng tâm |
+| Milestone | Illustrative Work | Focus |
 | --- | --- | --- |
-| Tháng 1 | Privileged roles và group admins | Owner, SoD, eligibility JIT |
-| Tháng 2 | Remediation + kiểm chứng kỳ trước | Quyền tồn dư cần khắc phục |
-| Tháng 3 | Quyền dữ liệu nhạy cảm và ERP | Data owner, scope, expiry |
-| Tháng 4 | Quyền B2B và hợp đồng | Sponsor, partner tenant |
-| Tháng 5 | Service accounts và credentials | Workload owner và scope |
-| Tháng 6 | Quyền ứng dụng nghiệp vụ | Role không còn cần |
-| Tháng 7–9 | Lặp nhóm rủi ro cao, theo kết quả và chính sách | Đặc quyền và dữ liệu |
-| Tháng 10–12 | Hoàn tất chu kỳ năm, kiểm tra ngoại lệ và cải tiến | Coverage, SLA, chính sách mới |
+| Month 1 | Privileged roles and admin groups | Owners, SoD, JIT eligibility |
+| Month 2 | Remediation + prior-cycle verification | Residual access needing closure |
+| Month 3 | Sensitive data and ERP access | Data owners, scope, expiry |
+| Month 4 | B2B and contract access | Sponsors, partner tenants |
+| Month 5 | Service accounts and credentials | Workload owners and scope |
+| Month 6 | Business application access | Unneeded roles |
+| Months 7–9 | Repeat high-risk groups per results and policy | Privileges and sensitive data |
+| Months 10–12 | Complete annual cycle, check exceptions, improve | Coverage, SLAs, updated policies |
 
-Lịch trên là **minh họa quản trị**, không phải chuẩn tần suất bắt buộc. Nhóm admin rủi ro cao có thể phải review nhiều lần trong cùng 12 tháng; các đợt review theo sự kiện vẫn diễn ra bất cứ lúc nào.
+The schedule above is a **governance illustration**, not a mandatory cadence standard. High-risk admin groups may require multiple reviews within the same 12 months; event-driven reviews occur at any time.
 
-## 23. Ma trận kiểm thử chu kỳ recertification
+## 23. Recertification Cycle Test Matrix
 
-| Tình huống | Kết quả mong muốn |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Reviewer không có thẩm quyền | Không thể chứng nhận item |
-| Snapshot cũ, user đã Mover | Keep không cấp lại quyền cũ |
-| User Leaver giữa chiến dịch | Không giữ quyền; thu hồi theo JML |
-| Connector thất bại khi Revoke | Item remediation chưa được xác minh |
-| Nhóm có nested group | Review thấy effective membership |
-| Dynamic group có rule sai | Đánh giá cả policy nguồn, không gỡ thủ công rồi dừng |
-| Role privileged có entitlement tăng | Re-review do sự kiện thay đổi quyền |
-| Partner hết hạn hợp đồng | Quyền B2B bị thu hồi không chờ lịch |
-| Workload không có owner | Investigate với SLA, tránh auto-Keep |
-| Reviewer không phản hồi | Escalation theo policy, không tự Keep |
-| Quyền đã thu hồi nhưng session vẫn truy cập | Negative test phát hiện tồn dư |
-| Campaign có 100% quyết định nhưng 20% revoke pending | Báo cáo riêng tiến độ remediation |
+| Unauthorized reviewer | Cannot certify item |
+| Stale snapshot, user already Mover | Keep does not re-grant old access |
+| User becomes Leaver mid-campaign | Access not kept; revoked per JML |
+| Connector fails during Revoke | Remediation item remains unverified |
+| Group contains nested groups | Review displays effective membership |
+| Dynamic group has faulty rule | Evaluate source policy as well, do not just remove manually |
+| Privileged role gains entitlements | Event-driven re-review due to permission change |
+| Partner contract expires | B2B access revoked without waiting for schedule |
+| Ownerless workload | Investigate with SLA, avoid auto-Keep |
+| Unresponsive reviewer | Escalate per policy, no auto-Keep |
+| Access revoked yet session still works | Negative test detects residual access |
+| Campaign has 100% decisions but 20% pending revokes | Report remediation progress separately |
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-**Tình huống A:** Công ty chọn review mỗi quý. Nhân viên nghỉ việc giữa quý có được giữ quyền đến ngày review tiếp theo không? **Không.** Leaver phải kích hoạt thu hồi theo sự kiện.
+**Scenario A:** A company chooses quarterly reviews. Does an employee leaving mid-quarter keep access until the next review date? **No.** Leaver must trigger event-driven revocation.
 
-**Tình huống B:** Reviewer chọn Revoke, SCIM trả thành công nhưng ERP vẫn có role cục bộ. Đã xong chưa? **Chưa.** Cần đối soát và readback ở ERP.
+**Scenario B:** A reviewer selects Revoke, SCIM returns success, yet ERP still has a local role. Is it done? **No.** ERP reconciliation and readback are required.
 
-**Tình huống C:** Người dùng đã Mover và bị gỡ group cũ, nhưng reviewer bấm Keep từ snapshot cũ. IAM nên làm gì? **Không cấp lại quyền**, phải kiểm tra trạng thái và version hiện hành.
+**Scenario C:** A user became a Mover and lost their old group, yet a reviewer clicks Keep on an old snapshot. What should IAM do? **Do not re-grant access**; check current state and version.
 
-**Tình huống D:** Một group admin ít được dùng. Chỉ dựa vào last login có nên tự xóa không? **Không.** Cần kiểm tra mục đích, owner và cơ chế đặc quyền.
+**Scenario D:** An admin group is rarely used. Should it be auto-deleted based solely on last login? **No.** Check its purpose, owner, and privilege mechanism.
 
-**Tình huống E:** Service account không có owner; review do manager nhân sự của người tạo account đã nghỉ thực hiện. Có đủ căn cứ không? **Không.** Phải xác định workload owner và phụ thuộc hiện hành.
+**Scenario E:** A service account has no owner; review is assigned to the HR manager of the departed creator. Is that sufficient basis? **No.** Identify the workload owner and current dependencies.
 
-**Tình huống F:** Campaign có tất cả item đã được quyết định nhưng một số lệnh deprovision còn lỗi. Có thể công bố hoàn thành thu hồi không? **Không.** Tách Decision completed khỏi Verified remediation completed.
+**Scenario F:** A campaign has decisions for all items, yet some deprovisioning commands are failing. Can revocation completion be declared? **No.** Separate Decision completed from Verified remediation completed.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Chu kỳ recertification** là cơ chế **tái đánh giá quyền đã cấp theo một lịch hoặc sự kiện có kiểm soát**, kết hợp **tần suất theo rủi ro, snapshot, reviewer đúng thẩm quyền, quyết định có căn cứ, remediation, readback và audit**. Nó **bổ sung chứ không thay thế Joiner–Mover–Leaver theo thời gian thực**. Việc liên kết **IdP/SSO, SCIM/connector, RBAC/ABAC, service identity và reconciliation** giúp phát hiện quyền thừa, quyền đặc biệt và quyền tồn dư; **chỉ khi quyền thực tế được kiểm chứng đã thay đổi, quyết định thu hồi mới được coi hoàn tất**.
+A **recertification cycle** is a mechanism to **re-evaluate granted access on a controlled schedule or event**, combining **risk-based cadence, snapshots, authorized reviewers, justified decisions, remediation, readback, and auditing**. It **supplements rather than replaces real-time Joiner–Mover–Leaver**. Connecting **IdP/SSO, SCIM/connectors, RBAC/ABAC, service identities, and reconciliation** detects excess, privileged, and residual access; **only when actual access is verified as changed is a revocation decision considered complete**.

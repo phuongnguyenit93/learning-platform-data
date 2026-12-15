@@ -1,121 +1,121 @@
 # Processor access
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích **Processor access** — quyền truy cập, xử lý và sử dụng dữ liệu của bên xử lý dữ liệu (processor) — trong quan hệ với controller, subprocessor, vendor SaaS, support personnel và workload/service account; phân biệt quyền kỹ thuật, chỉ thị xử lý, mục đích nghiệp vụ và nghĩa vụ theo hợp đồng/quy định áp dụng.
-- Phân tích những đường bên xử lý có thể tiếp cận **dữ liệu gốc, thuộc tính đã masking, bản xuất, API, backup, log, support ticket, metadata, keys, hệ thống AI/analytics và bản sao tại nhà thầu phụ**.
-- Thiết kế quyền theo nguyên tắc **minimum necessary** ở mức actor, tenant/subject, asset/row/field, action, purpose, location, recipient, thời gian và điều kiện phê duyệt.
-- Xây dựng mô hình **identity federation, workload identity, OAuth scopes, RBAC/ABAC, JIT/PAM, break-glass, support session và zero-standing-access** với enforcement nhiều lớp.
-- Hiểu vì sao chỉ có **DPA, NDA, mã hóa, TLS, tenant isolation hoặc một role “read-only”** đều chưa đủ bảo đảm processor chỉ thực hiện đúng chỉ thị và không tạo bản sao không được quản trị.
-- Soạn **processor access matrix, access request, authorization policy, register of subprocessors, access audit và evidence records** không ghi raw PII/secret vào logs.
-- Minh họa trong **Java/Spring Boot, SQL, JSON, YAML và Mermaid** cách xác minh actor/service, processor approval, purpose, tenant scope và field allowlist trước khi truy xuất/chuyển dữ liệu.
-- Tổ chức lifecycle của quyền và bản sao: **onboarding, change review, periodic re-certification, access revocation, offboarding, retention, deletion, correction, backup/restore và incident response**.
-- Nhận diện rủi ro **remote support, support impersonation, privileged accounts, API tokens, external BI, AI training/inference, onward transfers, cross-border access và vendor-managed telemetry**.
-- Thiết kế **synthetic negative tests, threat model, case study, ma trận kiểm thử và checklist** để kiểm chứng các quyền processor thực tế, đồng thời báo cáo chính xác phạm vi và các điểm chưa được xác minh.
+- Explain **Processor access** — the permissions of a data processor to access, process, and use data — in relation to controllers, subprocessors, SaaS vendors, support personnel, and workloads/service accounts; distinguish technical permissions, processing instructions, business purposes, and obligations under applicable contracts/regulations.
+- Analyze the paths through which a processor can reach **raw data, masked attributes, exports, APIs, backups, logs, support tickets, metadata, keys, AI/analytics systems, and copies at subcontractors**.
+- Design permissions following the **minimum necessary** principle at the level of actor, tenant/subject, asset/row/field, action, purpose, location, recipient, time, and approval conditions.
+- Build a model of **identity federation, workload identity, OAuth scopes, RBAC/ABAC, JIT/PAM, break-glass, support sessions, and zero-standing-access** with multi-layered enforcement.
+- Understand why having only a **DPA, NDA, encryption, TLS, tenant isolation, or a "read-only" role** is insufficient to guarantee that a processor executes only authorized instructions and does not create ungoverned copies.
+- Author a **processor access matrix, access request, authorization policy, register of subprocessors, access audit, and evidence records** without writing raw PII/secrets into logs.
+- Illustrate in **Java/Spring Boot, SQL, JSON, YAML, and Mermaid** how to verify actor/service, processor approval, purpose, tenant scope, and field allowlist before retrieving/transferring data.
+- Organize the lifecycle of permissions and copies: **onboarding, change review, periodic re-certification, access revocation, offboarding, retention, deletion, correction, backup/restore, and incident response**.
+- Identify risks in **remote support, support impersonation, privileged accounts, API tokens, external BI, AI training/inference, onward transfers, cross-border access, and vendor-managed telemetry**.
+- Design **synthetic negative tests, a threat model, a case study, a testing matrix, and a checklist** to verify actual processor permissions, while accurately reporting scope and unverified items.
 
-## 1. Processor access là gì?
+## 1. What is Processor access?
 
-**Processor access** là phạm vi **bên xử lý dữ liệu** được phép hoặc có khả năng tiếp cận và thao tác dữ liệu trong quá trình thực hiện dịch vụ cho một tổ chức khác. Quyền này có thể là:
+**Processor access** is the scope within which a **data processor** is permitted or technically able to access and manipulate data while performing services for another organization. This access can include:
 
-- **Human access:** nhân sự hỗ trợ của vendor đăng nhập console, điều tra ticket, xem database query result, tải file hoặc remote screen.
-- **Machine access:** SaaS connector, agent, webhook, workload identity, API token hoặc event subscriber đọc dữ liệu qua hệ thống.
-- **Administrative access:** vendor operator quản lý backup, storage, KMS, support impersonation, incident restore.
-- **Indirect access:** telemetry/logs, metrics labels, search indexes, AI context, cache, object versions, subprocessors hoặc bản sao test.
-- **Privileged emergency access:** break-glass khi production incident, key recovery hoặc disaster recovery.
+- **Human access:** vendor support personnel logging into consoles, investigating tickets, viewing database query results, downloading files, or sharing remote screens.
+- **Machine access:** SaaS connectors, agents, webhooks, workload identities, API tokens, or event subscribers reading data through the system.
+- **Administrative access:** vendor operators managing backups, storage, KMS, support impersonation, or incident restores.
+- **Indirect access:** telemetry/logs, metrics labels, search indexes, AI context, caches, object versions, subprocessors, or test copies.
+- **Privileged emergency access:** break-glass during production incidents, key recovery, or disaster recovery.
 
-Một processor được giao **gửi thông báo giao hàng** có thể cần mã vận đơn, thông tin liên lạc của người nhận và địa chỉ giao trong scope đơn đang xử lý. Điều đó **không mặc nhiên cho phép** tải toàn bộ dữ liệu khách hàng, giữ bản sao vô hạn, dùng làm training dataset hoặc cấp cho mọi nhân viên vendor.
+A processor tasked with **sending delivery notifications** may need the shipment reference, recipient contact details, and delivery address within the scope of orders currently being handled. That **does not implicitly permit** downloading all customer data, retaining copies indefinitely, using data as a training dataset, or granting access to every vendor employee.
 
-Trong dịch vụ **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, Processor access phải được thiết kế dựa trên **data inventory, classification/labels, purpose limitation, sharing minimization, masking, access controls, retention, deletion, bảo vệ log, bản sao và dữ liệu kiểm thử**. Mỗi lần trao quyền cho processor có thể tạo một đường chia sẻ dữ liệu mới, chứ không chỉ là một mục trong danh sách IAM.
+Within **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, Processor access must be designed based on **data inventory, classification/labels, purpose limitation, sharing minimization, masking, access controls, retention, deletion, log protection, copies, and test data**. Every grant given to a processor can create a new data-sharing pathway, not just an entry in an IAM list.
 
-> **Nguyên tắc:** Một processor chỉ nên **được cấp quyền kỹ thuật cần thiết** và **được chỉ thị xử lý đúng phạm vi đã phê duyệt**. Phải kiểm tra cả quyền **có thể dùng** (effective access), hành vi **thực tế đã xảy ra**, các bản sao đã phát sinh và nghĩa vụ xử lý, không dùng tên role hoặc điều khoản hợp đồng làm bằng chứng duy nhất.
+> **Principle:** A processor should only be **granted necessary technical permissions** and **instructed to process strictly within the approved scope**. You must verify both **effective access**, **actual observed behavior**, generated copies, and processing obligations — never treating role names or contract clauses as the sole proof.
 
-### 1.1. Cần phân biệt bốn lớp
+### 1.1. Four layers must be distinguished
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 |---|---|---|
-| **Business purpose** | Vì sao cần dữ liệu? | Giao một vận đơn, hỗ trợ lỗi ticket |
-| **Documented instruction/permission** | Processor được chỉ thị làm gì theo thỏa thuận/pháp luật áp dụng? | Chỉ xử lý contact cho giao hàng |
-| **Technical entitlement** | Identity trên hệ thống thực sự có thể làm gì? | API token có quyền `orders:read` toàn tenant |
-| **Observed behavior/evidence** | Processor đã xem/đọc/sao chép/xóa gì? | Audit request, export receipt, log retention |
+| **Business purpose** | Why is the data needed? | Deliver a shipment, support a ticket issue |
+| **Documented instruction/permission** | What is the processor instructed to do under applicable agreements/law? | Process contact details only for delivery |
+| **Technical entitlement** | What can the identity on the system actually do? | API token has `orders:read` across all tenants |
+| **Observed behavior/evidence** | What has the processor viewed/read/copied/deleted? | Audit requests, export receipts, log retention |
 
-Bốn lớp phải được **đối chiếu**. Nếu business purpose hẹp nhưng OAuth token có quyền `read_all_customer_records`, quyền hiệu dụng đang rộng hơn nhu cầu dù processor cam kết không sử dụng.
+These four layers must be **reconciled**. If the business purpose is narrow but the OAuth token grants `read_all_customer_records`, effective access is broader than needed even if the processor promises not to use it.
 
-### 1.2. Processor access không chỉ là “đăng nhập từ bên ngoài”
+### 1.2. Processor access is not just "logging in from outside"
 
-Một managed database vendor có thể cần thực hiện backup trong hạ tầng của mình mà nhân sự vendor không trực tiếp xem raw records; ngược lại một support agent ở nước khác có thể được cấp **view/screen access** vào dữ liệu tại region nguồn. Cả hai đều cần phân tích **bản chất truy cập, xử lý và ranh giới trách nhiệm** chứ không chỉ nhìn việc file có được tải xuống hay không.
+A managed database vendor may need to run backups within its infrastructure without vendor staff directly viewing raw records; conversely, a support agent in another country might receive **view/screen access** to data residing in the source region. Both require analyzing **the nature of the access, processing, and responsibility boundaries** rather than merely checking whether a file was downloaded.
 
-### 1.3. Vì sao phải quản lý từng processor?
+### 1.3. Why manage each processor individually?
 
-Các vendor khác nhau có mục đích và tác động khác nhau:
-- Carrier chỉ nhận contact của đơn được giao.
-- Payment processor xử lý thông tin giao dịch theo luồng được phê duyệt.
-- Analytics processor nhận **KPI aggregate** thay vì raw CRM khi có thể.
-- Support SaaS nhận case metadata và text đã giảm nhạy cảm.
-- Infrastructure/backup processor giữ bản sao phục hồi với quyền đọc tách biệt.
-- AI provider xử lý approved prompts/context, cần review prompt retention và model use.
-- Managed observability chỉ nên nhận **safe telemetry**, không token/PII thô.
+Different vendors serve different purposes and carry different impacts:
+- Carriers receive only contact details for assigned shipments.
+- Payment processors handle transaction details along approved flows.
+- Analytics processors receive **aggregated KPIs** instead of raw CRM data whenever possible.
+- Support SaaS platforms receive case metadata and minimized text.
+- Infrastructure/backup processors hold recovery copies with segregated read permissions.
+- AI providers process approved prompts/context, requiring review of prompt retention and model reuse.
+- Managed observability platforms should receive only **safe telemetry**, not raw tokens/PII.
 
-Không tạo role chung `third_party_admin` cho tất cả các nhà cung cấp.
+Do not create a generic `third_party_admin` role shared across all vendors.
 
-## 2. Controller, processor, subprocessor và bên nhận khác
+## 2. Controller, processor, subprocessor, and other recipients
 
-### 2.1. Vai trò pháp lý và vai trò kỹ thuật khác nhau
+### 2.1. Legal roles and technical roles differ
 
-Trong một số khung pháp lý (ví dụ cách dùng thuật ngữ trong GDPR), **controller** quyết định mục đích và phương tiện trọng yếu; **processor** xử lý dữ liệu thay mặt controller theo phạm vi thỏa thuận; **subprocessor** là bên processor giao cho thực hiện một phần xử lý theo điều kiện phù hợp.
+In certain regulatory frameworks (for example, GDPR terminology), the **controller** determines the essential purposes and means of processing; the **processor** processes data on behalf of the controller within the agreed scope; a **subprocessor** is an entity engaged by the processor to perform part of the processing under appropriate conditions.
 
-Tuy nhiên:
-- Cách phân vai và nghĩa vụ **phụ thuộc luật, hợp đồng và hoạt động xử lý cụ thể**.
-- Một vendor có thể là processor trong use case A nhưng có vai trò khác trong use case B.
-- “Bên thứ ba” trong ngôn ngữ thông thường không tự đồng nghĩa với “processor” về pháp lý.
-- Một đối tác có thể là controller độc lập, joint controller hoặc recipient khác, cần đánh giá riêng.
-- Người có quyền cloud admin không nhất thiết là pháp nhân processor theo mọi luật.
+However:
+- Role assignment and obligations **depend on the specific law, contract, and processing activity**.
+- A vendor may act as a processor in use case A while holding a different role in use case B.
+- "Third party" in everyday language does not automatically equate legally to "processor."
+- A partner may be an independent controller, joint controller, or another recipient category, requiring separate evaluation.
+- Someone holding cloud admin permissions is not necessarily the legal processor entity under every statute.
 
-Bài học dùng thuật ngữ **processor** theo mô hình quan hệ bên xử lý vì chủ đề trực tiếp là *Processor access*; không kết luận tư cách pháp lý của một vendor chỉ dựa product label.
+This lesson uses the term **processor** under the processor-relationship model because the direct topic is *Processor access*; never conclude a vendor's legal status solely from a product label.
 
-### 2.2. Ví dụ phân vai theo hoạt động
+### 2.2. Examples of role assessment per activity
 
-| Tình huống | Câu hỏi phân vai | Hệ quả đối với access |
+| Scenario | Role assessment question | Consequence for access |
 |---|---|---|
-| Cloud storage lưu objects theo cấu hình của khách hàng | Ai quyết định purpose và loại dữ liệu? | Access tại service/control plane, support/backup scope |
-| Carrier xử lý vận đơn theo nhiệm vụ giao hàng | Mục đích và quyền tự quyết của carrier đến đâu? | Purpose-specific delivery DTO, retention |
-| Payment service chống gian lận theo chính sách riêng | Có mục đích độc lập/obligations riêng không? | Không mặc định toàn bộ là processing “thay mặt” |
-| BI SaaS xử lý báo cáo cho khách hàng | Có use ngoài reporting không? | Scope query/extract, subprocessor, logs |
-| AI vendor tạo text theo prompt | Training/abuse logging/product improvement có độc lập không? | Phân luồng input/output và terms chi tiết |
-| Vendor support đọc case qua console | Processing role, remote access và nhân viên nào? | JIT/case-bound session và audit |
+| Cloud storage storing objects per customer configuration | Who determines purpose and data types? | Access at service/control plane, support/backup scope |
+| Carrier processing shipments under delivery assignment | How far do the carrier's purposes and autonomy extend? | Purpose-specific delivery DTO, retention |
+| Payment service running fraud prevention under its own policies | Does it have independent purposes/obligations? | Do not assume everything is "on behalf of" processing |
+| BI SaaS processing reports for customers | Is there any usage beyond reporting? | Query/extract scope, subprocessors, logs |
+| AI vendor generating text from prompts | Are training/abuse logging/product improvement independent? | Segregate input/output flows and detailed terms |
+| Vendor support reading cases via console | What is the processing role, remote access, and which staff? | JIT/case-bound sessions and audit |
 
-**Không suy từ bảng rằng mọi tình huống có vai trò pháp lý cố định.** Data protection/legal owner phải xác minh theo use case và quy định áp dụng.
+**Do not infer from this table that every scenario has a fixed legal role.** Data protection/legal owners must verify roles per use case and applicable regulation.
 
 ### 2.3. Instruction boundary
 
-Processor có thể nhận chỉ thị ở nhiều hình thức: hợp đồng/DPA, service configuration, API call hoặc change request. Điều quan trọng là phân biệt:
-- **Chỉ thị có thẩm quyền** trong scope.
-- **User-controlled request parameters** chưa được xác thực.
-- **Vendor tự chọn xử lý thêm** hoặc onward transfer.
-- **Nghĩa vụ độc lập** theo luật mà vendor có thể phải thực hiện trong tình huống nhất định.
+A processor can receive instructions in many forms: contract/DPA, service configuration, API calls, or change requests. It is essential to distinguish:
+- **Authoritative instructions** within scope.
+- Unvalidated **user-controlled request parameters**.
+- **Vendor self-initiated additional processing** or onward transfers.
+- **Independent legal obligations** that the vendor may be required to fulfill under specific circumstances.
 
-Đừng để một API field `purpose=approved` do client tự điền trở thành bằng chứng đã được controller ủy quyền.
+Never let a client-supplied API field like `purpose=approved` act as proof of controller authorization.
 
-### 2.4. Subprocessor và onward transfer
+### 2.4. Subprocessors and onward transfers
 
-Nếu Processor B chuyển một phần data sang Subprocessor C, cần biết **ai được cấp quyền, loại dữ liệu nào, nơi xử lý, mục đích, retention, các điều kiện phê duyệt/thông báo và evidence**. Phê duyệt B không tự động là phê duyệt mọi C, D tương lai.
+If Processor B transfers part of the data to Subprocessor C, you need to know **who is granted access, which data categories, processing location, purpose, retention, approval/notification conditions, and evidence**. Approving B does not automatically approve all future C and D entities.
 
-### 2.5. Data owner, privacy/legal, security và platform
+### 2.5. Data owner, privacy/legal, security, and platform
 
-Các trách nhiệm có thể tách:
-- **Business/data owner:** mục đích, dữ liệu cần, recipient.
-- **Privacy/legal:** vai trò và nghĩa vụ/điều kiện pháp lý, DPA/cross-border review.
-- **Security/IAM:** controls và access risk.
+Responsibilities can be separated:
+- **Business/data owner:** purpose, required data, recipient.
+- **Privacy/legal:** legal roles and obligations/conditions, DPA/cross-border review.
+- **Security/IAM:** controls and access risk.
 - **Platform:** technical implementation, logs, retention, backup/DR.
-- **Vendor manager/procurement:** vendor/subprocessor register, service change.
-- **Incident response:** containment, notifications theo policy.
+- **Vendor manager/procurement:** vendor/subprocessor register, service changes.
+- **Incident response:** containment and notifications per policy.
 
-Không để một approver duy nhất tự xác định cả business need, legal permission, IAM và tự grant mà không hậu kiểm đối với quyền nhạy cảm.
+Never let a single approver independently determine business need, legal permission, IAM configuration, and self-grant privileged access without independent oversight.
 
-## 3. Processor access là một đồ thị dữ liệu và quyền
+## 3. Processor access is a graph of data and permissions
 
-### 3.1. Các ranh giới thường bị bỏ sót
+### 3.1. Commonly overlooked boundaries
 
 ```mermaid
 flowchart TD
@@ -134,120 +134,120 @@ flowchart TD
     L -.-> H
 ```
 
-Mũi tên tới vendor primary service thường rõ, nhưng quyền trong **support, logs, backups và subprocessor** có thể khác những gì dashboard cấu hình “region = A” thể hiện.
+The arrow into the vendor primary service is usually clear, yet permissions in **support, logs, backups, and subprocessors** may differ from what a dashboard setting showing `region = A` suggests.
 
-### 3.2. Data asset → access → copy
+### 3.2. Data asset -> access -> copy
 
-Một access grant cho phép:
-- Read object qua API.
-- Serialize vào message/file.
-- Cache response ở phía vendor.
-- Search/index hoặc enrich.
-- Debug/log payload.
-- Backup/restore.
-- Query bằng support UI.
-- Chuyển tiếp cho subprocessor.
-- Trả derived output về controller.
+An access grant enables:
+- Reading an object via API.
+- Serializing into a message/file.
+- Caching responses on the vendor side.
+- Searching/indexing or enriching.
+- Debugging/logging payloads.
+- Backing up/restoring.
+- Querying through a support UI.
+- Forwarding to a subprocessor.
+- Returning derived outputs to the controller.
 
-Mỗi bước có thể tạo **data asset mới** với classification/owner/retention/permission khác. Ngừng API call mới không tự xóa các bản sao đã tạo.
+Each step can create a **new data asset** with different classification/owner/retention/permissions. Stopping new API calls does not automatically delete copies already created.
 
-### 3.3. Đường truy cập người và máy
+### 3.3. Human and machine access paths
 
-| Access path | Identity | Rủi ro cần xét |
+| Access path | Identity | Risks to examine |
 |---|---|---|
-| API-to-API | Service principal/workload identity | Scope quá rộng, leaked secret |
-| Webhook | Signed event/service endpoint | Forged/replay/wrong recipient |
+| API-to-API | Service principal/workload identity | Overly broad scopes, leaked secrets |
+| Webhook | Signed event/service endpoint | Forged/replayed/wrong recipient |
 | Batch SFTP/file | Managed identity/key | Full data exports, orphan files |
 | Vendor support portal | Human SSO/JIT role | Impersonation, screen access |
 | Remote desktop/session | Support technician/case | Clipboard/download/screenshot |
-| DB read replica | SQL/cloud role | RLS/tenant and raw tables |
-| Cloud snapshot restore | Resource/IAM+KMS | Toàn bộ plaintext, bypass app |
-| Managed telemetry | Agent/subprocessor identity | Logs chứa PII/tokens |
+| DB read replica | SQL/cloud role | RLS/tenant bypass and raw tables |
+| Cloud snapshot restore | Resource/IAM+KMS | Full plaintext access, app bypass |
+| Managed telemetry | Agent/subprocessor identity | Logs containing PII/tokens |
 | AI inference | Model endpoint/service identity | Prompts, embeddings, retention |
 | Backup/DR | Restore/key operator | Old permissions/deleted data |
 | Helpdesk ticket | Vendor/support personnel | Attachments, onward sharing |
 
-### 3.4. Không có mục “processor access” duy nhất trong IAM
+### 3.4. There is no single "processor access" entry in IAM
 
-Một vendor có thể giữ:
-- OAuth grant cho application.
-- Personal support account.
-- Cross-account IAM role.
+A vendor may hold:
+- An OAuth grant for an application.
+- Personal support accounts.
+- Cross-account IAM roles.
 - KMS decrypt grants.
-- Database connector.
-- Object store signed link.
-- Support impersonation feature.
-- Backup admin role.
+- Database connectors.
+- Object store signed links.
+- Support impersonation features.
+- Backup admin roles.
 
-Thu hồi một token nhưng bỏ sót các grant khác là **offboarding không hoàn tất**.
+Revoking one token while missing other grants results in **incomplete offboarding**.
 
-## 4. Data inventory, classification và processor access matrix
+## 4. Data inventory, classification, and processor access matrix
 
-### 4.1. Data inventory phải đủ chi tiết cho quyền
+### 4.1. Data inventory must be granular enough for permissions
 
-Tối thiểu:
-- Asset/table/object/data product và schema version.
+At a minimum:
+- Asset/table/object/data product and schema version.
 - Data categories/sensitivity, direct/quasi identifiers, secrets.
-- Owner và purpose.
+- Owner and purpose.
 - Subject/tenant boundaries.
 - Processing location/region.
 - Processor/subprocessor/recipient IDs.
-- Access actions và trust boundaries.
+- Access actions and trust boundaries.
 - Encryption/key and logging scope.
-- Retention/hold/deletion/correction policy.
-- Copy lineage và evidence status.
+- Retention/hold/deletion/correction policies.
+- Copy lineage and evidence status.
 
-Không cần gửi cho vendor một inventory chứa **raw customer list** chỉ để đánh giá scope.
+You do not need to send a vendor an inventory containing a **raw customer list** just to assess scope.
 
-### 4.2. Access matrix theo purpose
+### 4.2. Purpose-based access matrix
 
-| Processor purpose | Được dùng | Không cần / không cho theo policy minh họa |
+| Processor purpose | Permitted | Unnecessary / disallowed in illustrative policy |
 |---|---|---|
-| Carrier giao vận đơn | Shipment ref, recipient contact/address đúng đơn | Payment details, full order history, all customer exports |
-| Email service gửi transactional mail | Recipient address, template ID, approved personalization | Full CRM, secrets, unrelated notes |
-| Payment integration | Transaction/payment references trong contract | Raw support notes, unrelated delivery addresses |
-| Weekly logistics analytics | Week, region group, counts, ratios đã review | Raw phone/address/order-level data không cần |
-| Customer support vendor | Case ID, minimal case fields với ticket approval | Bulk database export, unassigned tenants |
+| Carrier delivering a shipment | Shipment ref, recipient contact/address for that order | Payment details, full order history, all-customer exports |
+| Email service sending transactional mail | Recipient address, template ID, approved personalization | Full CRM, secrets, unrelated notes |
+| Payment integration | Contract-scoped transaction/payment references | Raw support notes, unrelated delivery addresses |
+| Weekly logistics analytics | Reviewed week, region group, counts, ratios | Unneeded raw phone/address/order-level data |
+| Customer support vendor | Case ID, minimal case fields with ticket approval | Bulk database exports, unassigned tenants |
 | Observability SaaS | Safe event types, bounded metadata, error codes | Passwords, tokens, full request/response bodies |
-| Backup service | Encrypted scoped recovery snapshot | Arbitrary plaintext downloads và onward BI reuse |
-| AI support inference | Minimized authorized context | Unrestricted CRM, credentials, training reuse ngoài scope |
-| Security scanning vendor | Approved artifact/finding metadata | Raw matches nếu không cần, secrets in alert |
-| Development/testing vendor | Synthetic fixtures theo use case | Production dump mặc định |
+| Backup service | Encrypted scoped recovery snapshot | Arbitrary plaintext downloads and onward BI reuse |
+| AI support inference | Minimized authorized context | Unrestricted CRM, credentials, out-of-scope training reuse |
+| Security scanning vendor | Approved artifact/finding metadata | Raw matches when unnecessary, secrets in alerts |
+| Development/testing vendor | Synthetic fixtures per use case | Production dumps by default |
 
-Đây là **ví dụ kiểm soát**, cần xem hợp đồng, yêu cầu thực và quy định áp dụng. Một số use case hợp lệ có thể yêu cầu fields khác; mọi mở rộng cần review.
+These are **illustrative controls**; actual contracts, requirements, and applicable laws must be checked. Legitimate use cases may require different fields; every expansion requires review.
 
-### 4.3. Field minimization trước khi vendor nhận
+### 4.3. Field minimization before vendor receipt
 
-Nên tạo DTO/projection **tại controller-owned boundary**, thay vì gửi `OrderEntity` chứa toàn bộ fields rồi yêu cầu vendor “bỏ qua”. Nếu một carrier chỉ cần delivery contact, tạo `CarrierDeliveryRequest` chứa fields đã được duyệt cho **assigned shipment**.
+Create DTOs/projections **at a controller-owned boundary** rather than sending `OrderEntity` containing all fields and asking the vendor to "ignore" extra ones. If a carrier only needs delivery contact details, build `CarrierDeliveryRequest` containing only approved fields for the **assigned shipment**.
 
-### 4.4. Quasi-identifiers và derived data
+### 4.4. Quasi-identifiers and derived data
 
-Bỏ email/phone chưa đủ nếu event còn exact timestamp, location, rare status, order ref có thể join. Cần classify **output dataset theo người nhận và khả năng liên kết**, không tự gắn `ANONYMOUS` vì đã pseudonymize.
+Removing email/phone is insufficient if an event still retains exact timestamps, locations, rare statuses, or joinable order references. Classify **output datasets by recipient and linkability**, rather than automatically tagging them `ANONYMOUS` simply because they were pseudonymized.
 
 ### 4.5. Purpose data contract
 
-Một policy cho delivery không tự cấp quyền dùng dữ liệu để analytics, AI product improvement hoặc fraud modeling. **Purpose chuyển đổi** là change event cần authority review ngay cả khi dùng cùng processor.
+A policy for delivery does not automatically grant permission to use the data for analytics, AI product improvement, or fraud modeling. A **purpose change** is a change event requiring authoritative review even when using the same processor.
 
 ### 4.6. Unknown data class
 
-Nếu connector nhận field mới `medical_note` hoặc source classification chưa xác định, mặc định **deny/review** thay vì tự đưa toàn bộ sang vendor. Nếu policy không biết field, không thể chứng minh permission.
+If a connector encounters a new field such as `medical_note` or an asset whose source classification is undetermined, default to **deny/review** rather than forwarding everything to the vendor. If policy does not know a field, permission cannot be proven.
 
-## 5. Onboarding processor: từ lý do kinh doanh tới quyền có thể kiểm chứng
+## 5. Processor onboarding: from business justification to verifiable permissions
 
-### 5.1. Quy trình tối thiểu
+### 5.1. Minimum workflow
 
-1. **Vendor/use-case registration:** Business owner, service, purpose và alternatives.
-2. **Role assessment:** Processor hay loại recipient khác, reviewer có thẩm quyền.
-3. **Necessity/minimization:** Rows/fields/actions/time cần thật sự.
-4. **Data classification/risk:** Sensitivity, subjects/tenants, scale và criticality.
+1. **Vendor/use-case registration:** Business owner, service, purpose, and alternatives.
+2. **Role assessment:** Processor or another recipient type, reviewed by competent authority.
+3. **Necessity/minimization:** Rows/fields/actions/duration genuinely required.
+4. **Data classification/risk:** Sensitivity, subjects/tenants, scale, and criticality.
 5. **Contract/process review:** DPA/instructions/retention/subprocessors/audit/breach/exit.
 6. **Technical architecture:** APIs, identities, accounts, locations, keys, support.
 7. **Least-privilege grant:** Scopes, filters, purpose, destination, TTL.
-8. **Synthetic test and negative controls:** Bad tenant, bad scope, expired approval.
-9. **Release and audit:** Permission evidence và event coverage.
+8. **Synthetic tests and negative controls:** Bad tenant, bad scope, expired approval.
+9. **Release and audit:** Permission evidence and event coverage.
 10. **Periodic review/offboarding plan:** Owner, expiry, recertification, deletion.
 
-### 5.2. Access proposal phải cụ thể
+### 5.2. Access proposals must be concrete
 
 ```yaml
 access_request_ref: PROC-ACCESS-TEST-027
@@ -283,137 +283,137 @@ expiry_ref: approved_contract_and_access_window
 status: illustrative_only
 ```
 
-Đây là **logical metadata**, không phải IAM policy của một provider. Các refs chỉ giả lập và không chứng minh approval thật.
+This is **logical metadata**, not a runnable IAM policy for a specific provider. The references are synthetic and do not prove real approval.
 
-### 5.3. Không chỉ lấy “vendor SOC 2 certified” làm đủ
+### 5.3. Do not treat "vendor is SOC 2 certified" as sufficient
 
-Third-party security reports/certifications có thể hữu ích, nhưng phạm vi, thời hạn, services, locations, exceptions và controls khác nhau. Chúng **không tự chứng minh** connector chỉ nhận đúng fields, quyền hiện tại không quá rộng hoặc mọi subprocessor đã được duyệt.
+Third-party security reports/certifications can be helpful, yet their scope, validity period, covered services, locations, exceptions, and controls vary. They **do not automatically prove** that your connector receives only approved fields, that current privileges are not excessive, or that all subprocessors have been approved.
 
-### 5.4. Có thể giảm nhu cầu cấp quyền?
+### 5.4. Can we reduce the need to grant access?
 
-Trước khi cấp quyền:
-- Chỉ gửi event khi có shipment assigned thay vì cho vendor pull toàn database.
-- Gửi aggregate đã review thay vì full data lake access.
-- Dùng synthetic fixtures cho integration test.
-- Dùng redacted screenshots thay vì support impersonation tới raw profiles.
-- Cho vendor thực thi thao tác qua **controller-controlled proxy** thay vì cấp SQL admin.
-- Chỉ mở JIT trong một support case thay quyền đứng thường trực.
+Before granting permissions:
+- Push events only when a shipment is assigned instead of letting the vendor pull the entire database.
+- Send reviewed aggregates instead of granting full data lake access.
+- Use synthetic fixtures for integration tests.
+- Provide redacted screenshots rather than support impersonation into raw profiles.
+- Let vendors execute operations via a **controller-controlled proxy** rather than granting SQL admin.
+- Grant JIT access strictly for an active support case instead of standing privileges.
 
-### 5.5. Enrollment không phải “one-time forever”
+### 5.5. Enrollment is not "one-time forever"
 
-Đổi vendor/subprocessor, thêm model AI, thay processing region, thêm field mới, mở quyền export, tăng retention, thêm support staff/global admin hoặc thay hợp đồng là trigger **re-assessment**.
+Changing vendors/subprocessors, adding an AI model, shifting processing regions, adding new fields, enabling export privileges, extending retention, adding support staff/global admins, or amending contracts all trigger **re-assessment**.
 
-## 6. Hợp đồng, documented instructions và technical controls
+## 6. Contracts, documented instructions, and technical controls
 
-### 6.1. Hợp đồng/đánh giá cần liên kết vào hệ thống
+### 6.1. Contracts and assessments must link into the system
 
-Thỏa thuận hoặc điều khoản xử lý dữ liệu có thể đề cập:
-- Phạm vi và mục đích.
-- Loại dữ liệu/chủ thể.
-- Vai trò/quyền/nghĩa vụ.
-- Confidentiality và nhân viên được ủy quyền.
-- Security measures và audit/assurance.
+Data processing agreements or clauses may address:
+- Scope and purposes.
+- Categories of data/subjects.
+- Roles/rights/obligations.
+- Confidentiality and authorized personnel.
+- Security measures and audit/assurance.
 - Subprocessor/onward transfer conditions.
-- Processing locations và transfer requirements.
+- Processing locations and transfer requirements.
 - Incident notification/cooperation.
 - Retention/deletion/return upon termination.
-- Access assistance cho subject rights/requests.
-- Backup, logs, support và disaster recovery exceptions.
+- Assistance for data subject rights/requests.
+- Backup, logs, support, and disaster recovery exceptions.
 
-**Không coi đây là danh sách điều khoản pháp lý bắt buộc áp cho mọi nơi.** Cần đối chiếu luật/hợp đồng hiện hành với counsel có thẩm quyền; bài này tập trung **cách chuyển những giới hạn được duyệt thành ràng buộc kỹ thuật có thể quan sát**.
+**Do not treat this as a mandatory legal clause checklist for every jurisdiction.** Consult competent counsel against applicable laws and contracts; this lesson focuses on **translating approved constraints into observable technical controls**.
 
-### 6.2. Chỉ thị không nằm trong một toggle
+### 6.2. Instructions do not live in a single toggle
 
-Nếu contract cho phép “process support case data”, nhưng SaaS admin role có `export_all`, phải enforce:
-- Case/tenant filter ở source.
-- No broad token grants.
-- Download limitations.
-- JIT support.
-- Logs không chứa full payload.
-- Retention/copy scope.
-- Review actual usage.
+If a contract allows "processing support case data," yet the SaaS admin role includes `export_all`, enforce:
+- Case/tenant filtering at the source.
+- No overly broad token grants.
+- Download restrictions.
+- JIT support access.
+- Logs excluding full payloads.
+- Retention/copy scoping.
+- Review of actual usage.
 
-### 6.3. DPIA/transfer assessment và provider review
+### 6.3. DPIA/transfer assessments and provider reviews
 
-Khi xử lý có nguy cơ cao hoặc chuyển dữ liệu qua quốc gia/vùng khác, có thể cần đánh giá tác động và các thủ tục theo bối cảnh pháp lý. Developer/platform team cung cấp **data flow map, asset labels, recipients, IAM, locations, retention, evidence**; không tự kết luận compliance chỉ vì encryption/TLS.
+When processing involves high risk or cross-country/cross-region data transfers, impact assessments and context-specific procedures may be required. Developer/platform teams supply **data flow maps, asset labels, recipients, IAM details, locations, retention, and evidence**; never declare compliance solely because encryption/TLS is enabled.
 
 ### 6.4. Contractual permission vs technical capability
 
-| Hợp đồng/chỉ thị | Quyền kỹ thuật hiện có | Đánh giá |
+| Contract/instruction | Current technical capability | Assessment |
 |---|---|---|
-| Chỉ read shipment assigned | API service đọc assigned shipment | Có thể phù hợp sau test |
-| Chỉ read shipment assigned | `customers:read_all` | Excessive privilege |
-| Không dùng cho model training | AI provider setting/terms chưa rõ | Review gap |
-| Chỉ retain trong policy window | Vendor backup giữ longer unknown | Lifecycle gap |
-| Không onward transfer ngoài approved list | New subprocessor xuất hiện | Change review |
-| Delete upon agreed exit | Token revoked, vendor copy unknown | Chưa verified deletion |
+| Read assigned shipment only | Service API reads assigned shipment | Potentially compliant after testing |
+| Read assigned shipment only | `customers:read_all` | Excessive privilege |
+| Do not use for model training | AI provider settings/terms unclear | Review gap |
+| Retain only within policy window | Vendor backup retains for unknown duration | Lifecycle gap |
+| No onward transfer outside approved list | New subprocessor appears | Change review |
+| Delete upon agreed exit | Token revoked, vendor copies unknown | Deletion unverified |
 
-### 6.5. Khi provider không cho xem actual implementation
+### 6.5. When providers do not expose internal implementation
 
-Một vendor có thể không cung cấp toàn bộ internal IAM/backup location vì security/confidentiality. Dùng contractual assurances, attestation, audited evidence, scoped tests và risk acceptance theo quy trình; đánh dấu **UNVERIFIED_PROVIDER_INTERNALS** khi không thể quan sát, không tự suy “an toàn tuyệt đối”.
+A vendor may withhold complete internal IAM/backup architecture details for security/confidentiality reasons. Use contractual assurances, attestations, audited evidence, scoped tests, and formal risk acceptance; mark **`UNVERIFIED_PROVIDER_INTERNALS`** when unobservable rather than assuming "absolute safety."
 
 ## 7. Least privilege: actor, object, action, purpose, destination
 
-### 7.1. Quyền là một predicate nhiều thuộc tính
+### 7.1. Permission is a multi-attribute predicate
 
-Một operation chỉ hợp lệ khi thỏa:
-- Actor là **approved processor identity** và authentication hợp lệ.
-- Active contract/service/approval phù hợp.
-- Purpose được duyệt cho asset cụ thể.
-- Dữ liệu có classification không vượt allowed release.
-- Tenant/subject/object được xác minh từ trusted context.
-- Action đúng: read/write/export/decrypt/share/restore.
-- Destination/recipient/region trong allowlist.
-- Time window và case/JIT grant còn hiệu lực.
-- Retention/subprocessor conditions không bị vi phạm.
-- Không có deny override như hold/incident block.
+An operation is valid only when:
+- The actor is an **approved processor identity** with valid authentication.
+- An active contract/service/approval applies.
+- The purpose is approved for the specific asset.
+- Data classification does not exceed permitted release levels.
+- Tenant/subject/object are verified from a trusted context.
+- Action matches allowed operations: read/write/export/decrypt/share/restore.
+- Destination/recipient/region is in the allowlist.
+- Time window and case/JIT grant remain valid.
+- Retention/subprocessor conditions are not violated.
+- No deny override exists, such as a hold or incident block.
 
-### 7.2. Scope theo field và row
+### 7.2. Field-level and row-level scoping
 
-Một API scope `orders:read` có thể quá rộng. Nên kết hợp **scope action** với **resource/data constraints**:
+An API scope like `orders:read` may be too broad. Combine **action scopes** with **resource/data constraints**:
 - `assigned_shipment:read`.
 - Tenant and shipment authorization.
 - Fields: contact/address needed for fulfillment.
 - Lifetime/case window.
 - Destination: registered carrier service.
 
-Không nhất thiết dùng đúng các tên scope minh họa; quan trọng là enforcement.
+Exact illustrative scope names are not mandatory; enforcement is what matters.
 
-### 7.3. Explicit deny và fail closed
+### 7.3. Explicit deny and fail closed
 
-Nếu processor status đã bị thu hồi, contract expiry, unknown classification hoặc destination không xác minh được, trả `DENY` / `REVIEW_REQUIRED` thay vì tiếp tục vì “vendor đang cần hỗ trợ”. Emergency exceptions cần workflow rõ và audit.
+If processor status is revoked, the contract has expired, classification is unknown, or destination cannot be verified, return `DENY` / `REVIEW_REQUIRED` instead of proceeding because "the vendor urgently needs support." Emergency exceptions require clear workflows and audit trails.
 
-### 7.4. Authorization ở source và destination
+### 7.4. Authorization at both source and destination
 
-**Source-side validation** cần quyết định trước khi serialize data; **destination-side controls** cần xác minh payload schema, identity, storage location và retention. Chặn chỉ ở destination **sau khi** raw data đã được truyền không giải quyết được overcollection.
+**Source-side validation** must decide before serializing data; **destination-side controls** verify payload schemas, identities, storage locations, and retention. Blocking only at the destination **after** raw data has already been transmitted does not prevent overcollection.
 
-### 7.5. Quyền read không bao hàm export
+### 7.5. Read permission does not imply export
 
-Một support engineer được xem một case tại portal không tự được tải toàn bộ case attachments hoặc chạy bulk SQL. Read, download, export, share, admin, support impersonation, decrypt và restore nên được đánh giá riêng.
+A support engineer permitted to view one case in a portal should not automatically be able to download all case attachments or run bulk SQL queries. Read, download, export, share, admin, support impersonation, decrypt, and restore should be evaluated separately.
 
-### 7.6. Attribute-based không đồng nghĩa không có roles
+### 7.6. Attribute-based does not mean roleless
 
-RBAC cung cấp base responsibilities, ABAC/PBAC bổ sung context. Ví dụ `vendor_support` role chỉ mở case-specific permission khi ticket approved và JIT lease active. Tách **role membership** khỏi **grant hiệu lực theo case**.
+RBAC provides baseline responsibilities, while ABAC/PBAC adds context. For example, a `vendor_support` role unlocks case-specific permissions only when a ticket is approved and a JIT lease is active. Separate **role membership** from **effective per-case grants**.
 
-## 8. Identity federation và quyền truy cập của con người
+## 8. Identity federation and human access
 
-### 8.1. Không chia sẻ account dùng chung
+### 8.1. Do not share generic accounts
 
-Tài khoản `vendor_support_shared` làm khó xác định ai đã truy cập. Ưu tiên unique human identity qua enterprise federation/SSO, strong authentication, MFA và lifecycle người dùng, tùy nhà cung cấp hỗ trợ.
+A shared `vendor_support_shared` account makes attributing access difficult. Prefer unique human identities via enterprise federation/SSO, strong authentication, MFA, and user lifecycle management where supported by the vendor.
 
-### 8.2. Federation không tự đảm bảo least privilege
+### 8.2. Federation alone does not guarantee least privilege
 
-SAML/OIDC federation giúp xác minh identity và lifecycle, nhưng mapping groups→roles có thể cấp admin quá rộng. Kiểm tra:
-- Trusted identity provider và claims.
-- Group mapping và drift.
-- Session TTL/refresh.
-- Step-up MFA cho privileged access.
+SAML/OIDC federation helps verify identity and lifecycle, yet group-to-role mappings can still grant excessive admin privileges. Check:
+- Trusted identity providers and claims.
+- Group mappings and drift.
+- Session TTL/refresh behavior.
+- Step-up MFA for privileged access.
 - Revocation/suspension.
-- Offboarding nhân viên vendor.
-- Guest identities và account recovery.
-- Audit attributable to a specific human.
+- Offboarding of vendor personnel.
+- Guest identities and account recovery.
+- Audit attribution to a specific human.
 
-### 8.3. JIT/PAM cho support
+### 8.3. JIT/PAM for support
 
 ```mermaid
 flowchart TD
@@ -428,30 +428,30 @@ flowchart TD
     J[Break-glass policy] -.-> C
 ```
 
-JIT không chỉ là session 1 giờ; còn phải có **scope đối tượng, việc được làm, quyền tải file, nơi session diễn ra và log/evidence**.
+JIT is not merely a 1-hour session; it also requires **object scoping, allowed actions, file download limits, session execution location, and logs/evidence**.
 
-### 8.4. Temporary support access và time boundaries
+### 8.4. Temporary support access and time boundaries
 
-- Ticket mở lúc T0, approval T1.
-- Quyền được cấp ở T1 với expiry T2.
-- Ticket đóng sớm ở T1.5 → revoke ngay nếu policy yêu cầu.
-- Khi T2 đến → deny refresh/re-entry.
-- Export/downloaded copies tồn tại ngoài session → lifecycle riêng.
-- Emergency extension → approval/version mới, không auto renew vô hạn.
+- Ticket opens at T0, approved at T1.
+- Permission granted at T1 with expiry at T2.
+- Ticket closes early at T1.5 -> revoke immediately if policy requires.
+- When T2 arrives -> deny token refresh/re-entry.
+- Exported/downloaded copies persist outside the session -> manage their own lifecycle.
+- Emergency extension -> requires new approval/version, never infinite auto-renewal.
 
-### 8.5. “Read only” vẫn có thể là exfiltration
+### 8.5. "Read-only" can still lead to exfiltration
 
-Một readonly support principal có thể copy/paste, screenshot, query/filter nhiều records, tải results hoặc đưa content vào external note. Read-only bảo vệ khỏi sửa nguồn, **không mặc định bảo vệ confidentiality**. Cần data minimization và hạn chế download/export khi thật sự cần.
+A read-only support principal can copy/paste, take screenshots, query/filter many records, download results, or paste content into external notes. Read-only protects against source modification; **it does not inherently protect confidentiality**. Data minimization and download/export restrictions remain necessary.
 
-### 8.6. Support personnel ở quốc gia khác
+### 8.6. Support personnel in another country
 
-Một engineer ở location B có thể xem dữ liệu nằm tại region A qua console. Việc có hay không phát sinh yêu cầu cross-border/access processing phụ thuộc khung áp dụng; security cần biết **người ở đâu, chức năng gì, có raw view/clipboard/file transfer hay không**. Không suy “data stayed in A” giải quyết toàn bộ location obligations.
+An engineer in location B may view data stored in region A through a console. Whether cross-border/access processing requirements apply depends on the applicable framework; security must know **where people sit, what functions they perform, and whether raw views/clipboard/file transfers occur**. Never assume "data stayed in A" satisfies all location obligations.
 
-## 9. Workload identity, OAuth scopes và API access
+## 9. Workload identity, OAuth scopes, and API access
 
 ### 9.1. Dedicated service identity
 
-Mỗi processor/integration nên có identity riêng và giới hạn:
+Each processor/integration should have its own identity and boundaries:
 - App/service registration.
 - Tenant/organization binding.
 - API scopes.
@@ -461,93 +461,93 @@ Mỗi processor/integration nên có identity riêng và giới hạn:
 - Resource-specific grants.
 - Monitoring and revocation.
 
-Tránh tái sử dụng master API key cho tất cả vendors hoặc embed keys trong file export.
+Avoid reusing a master API key across multiple vendors or embedding keys in exported files.
 
-### 9.2. OAuth grant là khả năng, không phải chỉ thị đầy đủ
+### 9.2. An OAuth grant is a capability, not a complete instruction
 
-Một OAuth token có `customer.read` có thể cho phép đọc rộng nếu backend không áp thêm **assigned-case/tenant/field/purpose**. Bảo đảm API kiểm tra quyền trên **từng resource**; không tin scope string hay vendor-provided filter đơn độc.
+An OAuth token with `customer.read` can permit overly broad reads unless the backend additionally enforces **assigned-case/tenant/field/purpose** constraints. Ensure APIs check permissions on **every resource**; never rely solely on scope strings or vendor-supplied filters.
 
 ### 9.3. Service-to-service security
 
-Trong hệ thống hỗ trợ:
-- Verify signed tokens đúng issuer/audience/expiry.
+In supporting architectures:
+- Verify signed tokens for correct issuer/audience/expiry.
 - Verify authenticated transport.
-- Resolve processor identity từ trusted source.
-- Check active processor entitlement/instructions.
+- Resolve processor identity from a trusted source.
+- Check active processor entitlements/instructions.
 - Authorize resource/tenant/purpose.
 - Enforce schema projection.
-- Apply rate/data caps và idempotency khi phù hợp.
+- Apply rate/data caps and idempotency where appropriate.
 - Audit safe metadata.
 
-TLS tới một endpoint đã đăng ký không tự chứng minh content được phép chia sẻ.
+TLS to a registered endpoint does not by itself prove the payload content is authorized for sharing.
 
-### 9.4. Webhooks và callbacks
+### 9.4. Webhooks and callbacks
 
-Với vendor callbacks, kiểm tra chữ ký theo scheme được nhà cung cấp hỗ trợ, key rotation, timestamp/replay window, idempotency key và action authorization. Không tin event `shipment.delivered` chỉ vì payload ghi `processor_ref=trusted`. Không ghi webhook secret/full payload vào logs.
+For vendor callbacks, verify signatures according to the provider's official scheme, enforce key rotation, timestamp/replay windows, idempotency keys, and action authorization. Do not trust a `shipment.delivered` event simply because its payload says `processor_ref=trusted`. Never log webhook secrets or full payloads.
 
-### 9.5. Token không chỉ hết hạn ở client
+### 9.5. Tokens do not just expire on the client side
 
-Nếu vendor offboarding, cần revoke refresh tokens/service credentials/role grants, kiểm tra active sessions, API key copies và export/snapshot permissions; short-lived access tokens có thể tiếp tục có hiệu lực tới expiration tùy hệ thống, nên **revocation strategy và blast radius** cần được thiết kế trước.
+During vendor offboarding, revoke refresh tokens/service credentials/role grants, and inspect active sessions, API key copies, and export/snapshot permissions; short-lived access tokens may remain valid until expiration depending on system design, so **revocation strategies and blast radius** must be planned upfront.
 
-### 9.6. Không đưa credentials vào telemetry
+### 9.6. Never put credentials into telemetry
 
-`Authorization` header, cookies, API keys, signed URLs, private certs, refresh tokens là secrets có khả năng cấp quyền. Không log raw values để điều tra incident hay chuyển sang observability vendor. Dùng opaque request refs, event type và safe reason codes.
+`Authorization` headers, cookies, API keys, signed URLs, private certs, and refresh tokens are bearer secrets granting access. Never log raw values for incident investigation or send them to observability vendors. Use opaque request refs, event types, and safe reason codes.
 
-## 10. Privileged support, impersonation và break-glass
+## 10. Privileged support, impersonation, and break-glass
 
-### 10.1. Support impersonation là quyền đặc biệt
+### 10.1. Support impersonation is a high-privilege capability
 
-Một tính năng “Login as customer” cho support có thể vượt tenant boundaries và tạo data exposure. Cần phân biệt:
-- **Preview/read-as** giới hạn fields/case.
-- **Act-on-behalf** được phép thay đổi dữ liệu.
-- **Full impersonation** có khả năng làm mọi tác vụ của user.
-- **Admin override** trực tiếp trên DB.
+A "Login as customer" feature for support can cross tenant boundaries and expose data. Distinguish:
+- **Preview/read-as** limited to specific fields/cases.
+- **Act-on-behalf** authorized to mutate data.
+- **Full impersonation** capable of performing every user action.
+- **Direct DB admin override**.
 
-Ưu tiên **case-scoped actions** thay full impersonation; hỗ trợ có quyền xem masked/redacted content theo nhu cầu.
+Prefer **case-scoped actions** over full impersonation; grant support staff masked/redacted views as needed.
 
-### 10.2. Audit phải nhận diện actor thực
+### 10.2. Audits must identify the real actor
 
-Không chỉ ghi `actor=user123` nếu support engineer thao tác thay. Audit nên có:
+Do not log only `actor=user123` when a support engineer acts on someone's behalf. Audits should capture:
 - **Real acting human/workload**.
 - **Subject/tenant context**.
 - **Delegated/impersonated target reference**.
 - **Case/approval and policy versions**.
 - Action/decision/outcome.
-- Session and expiry reference.
+- Session and expiry references.
 
-Metadata này cũng có thể nhạy cảm, nên audit store có IAM/retention riêng.
+This metadata can itself be sensitive, so audit stores require dedicated IAM and retention controls.
 
-### 10.3. Break-glass không phải bypass không giới hạn
+### 10.3. Break-glass is not an unrestricted bypass
 
-Emergency access có thể cần khi khôi phục hệ. Có thể cho phép theo approved runbook:
+Emergency access may be needed during recovery. Permit it only under an approved runbook with:
 1. Named emergency reason/case.
-2. Strong authentication/step-up.
+2. Strong authentication/step-up MFA.
 3. Time-bound scoped role.
 4. Explicit asset/tenant/action.
-5. Dual approval hoặc hậu kiểm độc lập tùy risk.
+5. Dual approval or independent post-hoc review depending on risk.
 6. Session audit.
 7. Data copy/key access restrictions.
-8. Revoke/cleanup/evidence.
-9. Incident/privacy review nếu thực sự có disclosure.
+8. Revocation/cleanup/evidence.
+9. Incident/privacy review if actual disclosure occurred.
 
-### 10.4. Recovery quyền rất rộng
+### 10.4. Recovery privileges are exceptionally broad
 
-Có thể có tình huống vendor backup operator **restore snapshot + tạo DB admin + KMS decrypt** và đọc toàn plaintext dù không có quyền SQL `SELECT` source. Phải đánh giá chuỗi effective privileges, tách role, giới hạn destination/isolation và làm test DR synthetic.
+A vendor backup operator might **restore a snapshot + create a DB admin + invoke KMS decrypt** and read all plaintext despite lacking SQL `SELECT` access on the source DB. Evaluate effective privilege chains, separate duties, restrict destination/isolation zones, and run synthetic DR tests.
 
-### 10.5. Session controls không thay copy lifecycle
+### 10.5. Session controls do not replace copy lifecycle management
 
-Record screen/session có thể giúp accountability nhưng không xóa file/screenshot đã được tải và có thể chứa PII; cần giới hạn quyền tải, clipboard nếu phù hợp, DLP, training, data classification và downstream governance.
+Screen/session recording aids accountability but does not delete downloaded files/screenshots and may itself capture PII; restrict downloads and clipboard where appropriate alongside DLP, training, classification, and downstream governance.
 
-## 11. Chính sách truy cập: policy-as-code cho processor
+## 11. Access policy: policy-as-code for processors
 
-### 11.1. Mô hình quyết định
+### 11.1. Decision model
 
-Một policy decision engine có thể dùng các attributes:
+A policy decision engine can evaluate these attributes:
 
-| Nhóm | Thuộc tính | Nguồn tin cậy |
+| Group | Attributes | Trusted source |
 |---|---|---|
 | Principal | `processor_ref`, workload/human ID, role | Identity provider/registry |
-| Contract | Active agreement, instruction and approval version | Governed contract/processor registry |
+| Contract | Active agreement, instruction, and approval version | Governed contract/processor registry |
 | Resource | Asset ref, data class, row/field scope | Inventory/classification registry |
 | Tenant | Verified tenant + assigned object | Authenticated domain context |
 | Action | Read, update, export, decrypt, share, restore | Server-side operation mapping |
@@ -614,29 +614,29 @@ failure:
   unreviewed_destination: REVIEW_REQUIRED
 ```
 
-YAML là **policy design**, không phải cú pháp sẵn chạy của AWS IAM, OPA, Kubernetes hay Spring Security. Chỉ tạo file không đồng nghĩa quyền đã được enforce.
+YAML represents **policy design**, not ready-to-run syntax for AWS IAM, OPA, Kubernetes, or Spring Security. Creating a file does not enforce permissions.
 
-### 11.3. Fail-closed cho field mới
+### 11.3. Fail closed on new fields
 
-Nếu source schema thêm `customer_health_note` hoặc một nested field, processor DTO không được tự mở rộng nhờ `BeanUtils.copyProperties`/`SELECT *`/serialization full entity. Output schema allowlist phải được test và version hóa; unknown fields bị reject/review.
+If the source schema adds `customer_health_note` or a nested field, processor DTOs must never expand automatically via `BeanUtils.copyProperties`/`SELECT *`/full-entity serialization. Output schema allowlists must be tested and versioned; unknown fields must be rejected or routed for review.
 
-### 11.4. Policy version pinning và revalidation
+### 11.4. Policy version pinning and revalidation
 
-Một export job được approve ở policy v2 không nên chạy sau một tháng với schema v3 có thêm dữ liệu nhạy cảm mà không được review. Kiểm tra policy **tại request và tại execution**, nhất là async batch, JIT session và download link.
+An export job approved under policy v2 should not execute a month later against schema v3 containing additional sensitive fields without review. Check policy **both at request time and at execution time**, especially for async batches, JIT sessions, and download links.
 
-### 11.5. Deny không được tiết lộ dữ liệu
+### 11.5. Denials must not leak data
 
-Một response `403: Shipment ABC belongs to Tenant SECRET_VIP` có thể leak tenant metadata. Dùng bounded error codes, safe request refs và khả năng phân biệt 403/404 theo thiết kế chống enumeration; không in raw records hay approval secrets.
+A response like `403: Shipment ABC belongs to Tenant SECRET_VIP` can leak tenant metadata. Use bounded error codes, safe request refs, and consistent 403/404 handling aligned with anti-enumeration design; never print raw records or approval secrets.
 
 ### 11.6. Policy conflict resolution
 
-Có thể vendor còn contract active nhưng security incident đang freeze access, subject deletion hold hoặc asset classification thay đổi. Quy tắc nên là **explicit deny/incident quarantine có ưu tiên**. Không chỉ ghép Boolean OR từ nhiều allow rules.
+A vendor may hold an active contract while a security incident freezes access, a subject deletion hold applies, or asset classification changes. The rule should enforce **explicit deny/incident quarantine precedence** rather than simply OR-ing multiple allow rules together.
 
-## 12. Java/Spring Boot: xác thực processor trước khi lấy dữ liệu
+## 12. Java/Spring Boot: authenticating processors before fetching data
 
-Các đoạn sau là **pseudocode gần Java/Spring Boot**, không phải một ứng dụng sẵn triển khai. Production cần security configuration, DTO validation, scoped repositories, exception mapping, token verification, HTTP client authorization, dependencies và integration tests tương ứng.
+The snippets below are **Java/Spring Boot-like pseudocode**, not a production-ready application. Production requires security configuration, DTO validation, scoped repositories, exception mapping, token verification, HTTP client authorization, dependencies, and integration tests.
 
-### 12.1. Processor request phải tối giản
+### 12.1. Processor requests must be minimal
 
 ```java
 public record DeliveryJobRequest(
@@ -646,7 +646,7 @@ public record DeliveryJobRequest(
 ) {}
 ```
 
-Không để processor tùy ý chọn `tenantRef`, `sql`, `includeAllCustomerFields`, `destinationUrl` hoặc `overrideApproval` trong request. Nếu cần tham số có liên quan scope, backend xác minh từ trusted source.
+Do not let processors freely supply `tenantRef`, `sql`, `includeAllCustomerFields`, `destinationUrl`, or `overrideApproval` in the request. If scope-related parameters are needed, the backend must verify them from trusted sources.
 
 ### 12.2. Decision model
 
@@ -676,9 +676,9 @@ record ProcessorAuthorization(
 }
 ```
 
-Một `ALLOW` không có nghĩa delivery API đã thành công, không chứng minh vendor chỉ retain đúng hạn hoặc subprocessor đã xóa bản cũ.
+An `ALLOW` decision neither guarantees delivery API success nor proves the vendor retains data only within limits or that subprocessors deleted old copies.
 
-### 12.3. Controller lấy identity từ security context
+### 12.3. Controller resolves identity from security context
 
 ```java
 @RestController
@@ -710,9 +710,9 @@ final class ProcessorDeliveryController {
 }
 ```
 
-`TrustedProcessorIdentityResolver` phải validate authenticated principal, token issuer/audience, role/processor binding, contract/policy and revoked identities theo design. Không tin field `processorRef` trong JSON body như một identity được xác thực.
+`TrustedProcessorIdentityResolver` must validate the authenticated principal, token issuer/audience, role/processor binding, active contract/policy, and revoked identities by design. Never trust a `processorRef` field in the JSON body as authenticated identity.
 
-### 12.4. Service authorizes trước SELECT/serialization
+### 12.4. Service authorizes before SELECT/serialization
 
 ```java
 public DeliveryJobView issue(
@@ -748,11 +748,11 @@ public DeliveryJobView issue(
 }
 ```
 
-Đây là **minh họa thứ tự kiểm soát**. Không dùng service account có quyền raw toàn DB nếu approved projection và DB role hẹp đáp ứng nhu cầu. Đừng trả full JPA entity rồi remove fields ở browser.
+This **illustrates control ordering**. Never use a service account with raw full-DB access when approved projections and narrow DB roles suffice. Never return a full JPA entity and strip fields in the browser.
 
-### 12.5. Authorization object phải gắn với resource
+### 12.5. Object authorization must bind to the resource
 
-Nếu vendor được phép xử lý `SHIPMENT-TEST-001`, không thể yêu cầu mọi shipment có cùng tenant. `resolveAssignment` phải xác minh **processor–shipment–tenant–purpose mapping** trong trusted source, chống IDOR/BOLA.
+If a vendor is permitted to process `SHIPMENT-TEST-001`, it must not be able to request every shipment belonging to that tenant. `resolveAssignment` must verify the **processor–shipment–tenant–purpose mapping** in a trusted source to prevent IDOR/BOLA.
 
 ### 12.6. Data minimization DTO
 
@@ -766,34 +766,34 @@ public record DeliveryRecipientProjection(
 ) {}
 ```
 
-Các fields là ví dụ cho use case giao hàng; **không mặc định mọi carrier cần tất cả 5 fields**. Phân loại từng field và minimization theo contract/service. Không đưa account credentials, payment details, support notes vào DTO.
+These fields illustrate a delivery use case; **do not assume every carrier needs all five fields**. Classify each field and minimize per contract/service. Exclude account credentials, payment details, and support notes from the DTO.
 
-### 12.7. Callback phải verify identity và object
+### 12.7. Callbacks must verify identity and object scope
 
-Một callback thông báo giao thành công cần:
-- Verify sender signature/auth.
-- Check webhook replay window và idempotency.
-- Verify `shipmentRef` thuộc processor.
-- Verify action allowed for current state.
-- Validate schema và business transition.
+A callback reporting delivery completion must:
+- Verify sender signature/authentication.
+- Check webhook replay window and idempotency.
+- Verify `shipmentRef` belongs to the processor.
+- Verify the action is allowed in the current state.
+- Validate schema and business state transitions.
 - Log safe event ref/outcome.
-- Không cho vendor tự sửa arbitrary customer object.
+- Prevent vendors from modifying arbitrary customer objects.
 
-### 12.8. Không cho tự thay destination
+### 12.8. Never allow arbitrary destination changes
 
-Một service nhận `callbackUrl` từ vendor rồi POST raw customer DTO tới đó có nguy cơ SSRF/exfiltration. Destination lấy từ **approved endpoint registry** và network allowlist, kiểm tra redirects. Không tin URL do caller tự khai.
+A service accepting `callbackUrl` from a vendor and POSTing raw customer DTOs there creates SSRF/exfiltration risk. Destinations must come from an **approved endpoint registry** and network allowlist, with redirect checks. Never trust caller-supplied URLs.
 
-### 12.9. Application authorization không thay cloud grants
+### 12.9. Application authorization does not replace cloud grants
 
-Kể cả endpoint đã chặn IDOR, một vendor backup role có thể có khả năng download raw snapshot qua cloud control plane. Cần đánh giá **SQL/API/backup/KMS/object storage** thành các paths riêng.
+Even if an API endpoint blocks IDOR, a vendor backup role might download raw snapshots through the cloud control plane. Evaluate **SQL/API/backup/KMS/object storage** as separate access paths.
 
-## 13. SQL, row-level scope và boundary của direct database access
+## 13. SQL, row-level scoping, and direct database access boundaries
 
-### 13.1. Tốt nhất giảm direct SQL cho processor
+### 13.1. Minimize direct SQL for processors
 
-Nếu vendor chỉ cần giao hàng theo request, không cấp PostgreSQL read all customer tables. Sử dụng application API/projection và service identity. Nếu business case hợp lệ đòi direct SQL/CDC/BI, cần role riêng, approved views và entitlement audits.
+If a vendor only delivers assigned shipments, do not grant PostgreSQL read access to all customer tables. Use application APIs/projections and service identities. If a valid business case requires direct SQL/CDC/BI, enforce dedicated roles, approved views, and entitlement audits.
 
-### 13.2. Query projection minh họa
+### 13.2. Illustrative query projection
 
 ```sql
 -- SQL template: values must come from trusted server context.
@@ -809,135 +809,135 @@ WHERE processor_ref = :verified_processor_ref
   AND shipment_ref = :approved_shipment_ref;
 ```
 
-Không đưa `processor_ref`/`tenant_ref` do client tùy chọn vào query. View/DB role security phải được kiểm chứng bằng actual runtime identity.
+Never bind client-chosen `processor_ref`/`tenant_ref` values into queries. View and DB role security must be verified under actual runtime identities.
 
-### 13.3. PostgreSQL RLS có lợi nhưng có ngoại lệ
+### 13.3. PostgreSQL RLS helps but has exceptions
 
-- RLS giúp hạn rows theo chính sách nếu được cấu hình đúng.
-- Table owners thông thường có thể bypass policies trừ khi thiết kế yêu cầu FORCE RLS trong trường hợp phù hợp.
-- Superuser/`BYPASSRLS` roles có thể bypass.
-- Views/`SECURITY DEFINER` và owner/invoker semantics cần test theo version/config.
-- Session variables như `app.tenant_ref` có thể tự được `SET` bởi user SQL; không dùng client-settable GUC như identity proof.
-- Snapshot/physical backup không tự chịu RLS của query.
+- RLS restricts rows per policy when configured correctly.
+- Table owners normally bypass policies unless FORCE RLS is explicitly applied where appropriate.
+- Superusers/`BYPASSRLS` roles bypass policies.
+- Views/`SECURITY DEFINER` functions and owner/invoker semantics require testing per DB version/config.
+- Session variables such as `app.tenant_ref` can be `SET` directly via user SQL; never trust client-settable GUCs as identity proof.
+- Snapshots/physical backups are not inherently constrained by query-level RLS.
 
-### 13.4. SQL GRANT/REVOKE và role inheritance
+### 13.4. SQL GRANT/REVOKE and role inheritance
 
-Một `REVOKE SELECT ON customer FROM processor_role` không chắc chặn truy cập nếu role còn inherited membership/ownership/superuser. Cần kiểm tra effective privileges, SQL roles, account grants và cloud backup/restore power.
+`REVOKE SELECT ON customer FROM processor_role` may fail to block access if the role retains inherited memberships, ownership, or superuser status. Inspect effective privileges, SQL roles, account grants, and cloud backup/restore powers.
 
-### 13.5. Bulk export không phải “read một ít”
+### 13.5. Bulk export is not "reading a few rows"
 
-Một processor role có `SELECT` trên approved view có thể dùng `COPY TO STDOUT`, psql `\copy`, ODBC/JDBC exports hoặc pagination. **Không thể bảo vệ export chỉ bằng việc cấm server file write**. Chọn projection/row scope tối thiểu, managed export workflow, telemetry và recipient controls.
+A processor role with `SELECT` on an approved view can use `COPY TO STDOUT`, psql `\copy`, ODBC/JDBC exports, or pagination. **You cannot prevent exports merely by banning server-side file writes**. Enforce minimal projections/row scopes, mediated export workflows, telemetry, and recipient controls.
 
-### 13.6. Database restore có thể làm lộ plaintext
+### 13.6. Database restores can expose plaintext
 
-Với snapshot, người có quyền restore DB và tạo admin account mới có thể đọc dữ liệu dù không có source SQL permission. Tách **backup writer, restorer, KMS admin và reader**, giới hạn DR zones, JIT approval và lifecycle.
+With snapshots, an actor allowed to restore a DB and create a new admin account can read all data even without source SQL permissions. Segregate **backup writer, restorer, KMS admin, and reader** roles, restrict DR zones, require JIT approval, and manage copy lifecycles.
 
-### 13.7. No direct access không đồng nghĩa zero access
+### 13.7. No direct SQL access does not mean zero access
 
-Một SaaS connector có thể nhận dữ liệu qua API không cần SQL; vẫn phải quản trị **payload, cache, log, backup, subprocessor** và download. DB-level restrictions là một lớp, không thay toàn bộ processor access model.
+A SaaS connector pulling via API without SQL still requires governance over **payloads, caches, logs, backups, subprocessors**, and downloads. DB-level controls are one layer, not the complete processor access model.
 
-## 14. API authentication, delegation và token security
+## 14. API authentication, delegation, and token security
 
 ### 14.1. Machine identity lifecycle
 
-Một integration credential cần:
+An integration credential requires:
 - Issuer/owner/processor registration.
 - Allowed scopes/audience.
 - Creation/rotation policy.
-- Storage in secret manager, not code/git.
+- Storage in a secret manager, never code/git.
 - Expiration/revocation.
 - Network/destination constraints.
-- Detection of unexpected usage.
+- Detection of anomalous usage.
 - Emergency disable path.
 - Offboarding coverage.
 
-### 14.2. OAuth tokens và RBAC
+### 14.2. OAuth tokens and RBAC
 
-`deliveries.read` scope không thay row-level assignment. A token có scope rộng nhưng chỉ được use cho một shipment nếu processor assignment policy giới hạn. Ngược lại token riêng cho từng region cũng không bảo đảm field minimization nếu serializer gửi raw entity.
+A `deliveries.read` scope does not replace row-level assignment checks. A broad-scoped token should be valid only for an assigned shipment under processor policy. Conversely, region-specific tokens do not ensure field minimization if serializers dump raw entities.
 
-### 14.3. Delegation on behalf of user
+### 14.3. Delegation on behalf of users
 
-Nếu processor thao tác thay một user:
-- Validate delegation có authority.
+When a processor acts on a user's behalf:
+- Validate delegation authority.
 - Bind user/tenant/resource/action.
 - Limit lifetime.
-- Preserve real processor actor trong audit.
-- Không cho processor tự đặt `userId` để impersonate.
-- Revoke delegation khi subject/contract/case thay đổi.
-- Kiểm tra data subject permissions và purpose boundaries.
+- Preserve the real processor actor in audit logs.
+- Never allow processors to set `userId` to impersonate users.
+- Revoke delegation when subject/contract/case state changes.
+- Verify data subject permissions and purpose boundaries.
 
-### 14.4. Token exchange và downscoping
+### 14.4. Token exchange and downscoping
 
-Trong kiến trúc hỗ trợ, có thể dùng downscoped credentials cho từng service/task thay root API token. Khi dùng OAuth token exchange hoặc cơ chế tương đương, phải check audience/scope/resource/expiry phù hợp; không tự chuyển token từ một audience sang audience khác mà không authorization.
+Where supported, issue downscoped credentials per service/task instead of root API tokens. With OAuth token exchange or equivalent mechanisms, verify audience/scope/resource/expiry appropriately; never silently swap a token from one audience to another without authorization.
 
-### 14.5. mTLS không thay application-level authorization
+### 14.5. mTLS does not replace application-level authorization
 
-mTLS xác thực client/server certificates trong một topology phù hợp, nhưng certificate được tin không tự cấp quyền đọc mọi dataset. Kiểm tra processor registration, instruction scope, assigned rows và nơi gửi output.
+mTLS authenticates client/server certificates in compatible topologies, yet a trusted certificate does not authorize reading all datasets. Verify processor registration, instruction scope, assigned rows, and output destinations.
 
-### 14.6. Token leakage qua logs và support screenshots
+### 14.6. Token leakage via logs and support screenshots
 
-JWT/access token, authorization headers, cookies, signed object links là bearer secrets. Nếu sao chép vào helpdesk ticket hoặc APM, processor phụ khác có thể đọc. Không logging raw tokens, dùng opaque session/request refs và xử lý leaked token như security incident.
+JWTs/access tokens, authorization headers, cookies, and signed object links are bearer secrets. If pasted into helpdesk tickets or APM tools, secondary subprocessors can read them. Never log raw tokens; use opaque session/request refs and treat leaked tokens as security incidents.
 
-## 15. Vendor support access: ticket, session, screen và artifacts
+## 15. Vendor support access: tickets, sessions, screens, and artifacts
 
-### 15.1. Support thường không cần toàn bộ production dataset
+### 15.1. Support rarely needs the entire production dataset
 
-Một lỗi giao vận đơn có thể được chẩn đoán bằng **event refs, error codes, sanitized payload shape và synthetic reproduction**, không cần full customer profile hoặc production DB dump. Dùng **case-scoped sanitized diagnostic bundle**.
+A shipment delivery bug can typically be diagnosed using **event refs, error codes, sanitized payload shapes, and synthetic reproductions** without full customer profiles or production DB dumps. Provide a **case-scoped sanitized diagnostic bundle**.
 
 ### 15.2. Support request lifecycle
 
 ```text
 REQUESTED
- → OWNER_VERIFICATION
- → PURPOSE_AND_CASE_REVIEW
- → APPROVAL_PENDING / DENIED
- → JIT_GRANT_ISSUED
- → SESSION_STARTED
- → SESSION_ACTIVE_WITH_BOUNDED_ACTIONS
- → SESSION_ENDED / EARLY_REVOKED
- → COPY_AND_ARTIFACT_REVIEW
- → AUDIT_REVIEWED
- → CLOSED_WITH_EVIDENCE
+ -> OWNER_VERIFICATION
+ -> PURPOSE_AND_CASE_REVIEW
+ -> APPROVAL_PENDING / DENIED
+ -> JIT_GRANT_ISSUED
+ -> SESSION_STARTED
+ -> SESSION_ACTIVE_WITH_BOUNDED_ACTIONS
+ -> SESSION_ENDED / EARLY_REVOKED
+ -> COPY_AND_ARTIFACT_REVIEW
+ -> AUDIT_REVIEWED
+ -> CLOSED_WITH_EVIDENCE
 ```
 
-`SESSION_ENDED` không có nghĩa các screenshot, CSV hay ticket attachments đã hết vòng đời.
+`SESSION_ENDED` does not mean screenshots, CSVs, or ticket attachments have reached end-of-life.
 
-### 15.3. Screen sharing và remote access
+### 15.3. Screen sharing and remote access
 
-Một support technician xem màn hình có thể được hiển thị thông tin khách không cần cho ticket. Cân nhắc redaction trước session, separate diagnostic environments, scoped windows, clipboard/file transfer controls, session logging và policy nhận diện real actor.
+A support technician viewing a screen may inadvertently see customer data unrelated to the ticket. Consider pre-session redaction, isolated diagnostic environments, scoped windows, clipboard/file-transfer controls, session logging, and policies identifying the real actor.
 
 ### 15.4. Ticket attachments
 
-Không đính kèm:
+Do not attach:
 - Full production DB dumps.
-- HTTP Authorization/credentials.
-- Full customer export.
-- Raw logs với phone/email.
+- HTTP Authorization headers/credentials.
+- Full customer exports.
+- Raw logs containing phone/email.
 - Decryption keys.
-- Signed URLs có quyền thật.
-- Screenshot chứa unrelated cases.
+- Signed URLs carrying live privileges.
+- Screenshots containing unrelated cases.
 
-Dùng minimized diagnostic data và secure evidence vault nếu có yêu cầu hợp lệ phải giữ dữ liệu nhạy cảm.
+Use minimized diagnostic data and a secure evidence vault whenever sensitive records must legitimately be preserved.
 
 ### 15.5. Impersonation/sudo support
 
-Khi tool cho phép “act as user”, phải limit actions như read case vs mutate payment/contact. Audit real support actor và delegated subject; tránh tạo session tương đương superuser không có mục đích hoặc hậu kiểm.
+When tools permit "act as user," differentiate allowed actions such as reading cases versus mutating payments/contacts. Audit both the real support actor and delegated subject; avoid creating unapproved or unreviewed superuser-equivalent sessions.
 
-### 15.6. Vendor internal support access khó nhìn thấy
+### 15.6. Vendor internal support access is hard to observe
 
-Một SaaS vendor có thể có support admin access vào primary data; nên hỏi product-specific controls như JIT support authorization, customer lockbox, session audit, support location và privileged employee screening/training. Nếu provider không cung cấp chi tiết, ghi **assurance evidence và giới hạn**, không tự khẳng định không ai có thể đọc.
+SaaS vendors may retain internal support admin access to primary data; ask about product-specific controls such as JIT support authorization, customer lockbox, session audits, support location, and privileged employee screening/training. If the provider omits details, document **assurance evidence and limits** rather than claiming nobody can view the data.
 
-## 16. Encryption, KMS và privilege separation cho processor
+## 16. Encryption, KMS, and privilege separation for processors
 
-### 16.1. Encryption transit vs rest vs use
+### 16.1. Encryption in transit vs at rest vs in use
 
-- **In transit:** TLS/mTLS bảo vệ đường truyền và peer authentication theo cấu hình.
-- **At rest:** Storage/database encryption bảo vệ bytes ở storage layers.
-- **In use:** Worker/processor/DB/AI runtime có thể xử lý plaintext trong memory, cache, logs, output.
+- **In transit:** TLS/mTLS protects the wire path and peer authentication as configured.
+- **At rest:** Storage/database encryption protects bytes on storage layers.
+- **In use:** Workers/processors/DBs/AI runtimes handle plaintext in memory, caches, logs, and outputs.
 
-Một provider quản lý encryption nhưng vẫn có authorized decryption/compute access; **encryption không đồng nghĩa vendor không thấy plaintext**.
+A provider managing encryption still holds authorized decryption/compute access; **encryption does not mean the vendor cannot read plaintext**.
 
-### 16.2. Envelope encryption và processor keys
+### 16.2. Envelope encryption and processor keys
 
 ```mermaid
 flowchart TD
@@ -951,67 +951,67 @@ flowchart TD
     H -.-> C
 ```
 
-Đây là mô hình khái niệm. Nếu processor xử lý plaintext để giao hàng, không thể dựa vào storage encryption để phủ nhận khả năng vendor nhìn nội dung.
+This is a conceptual model. If a processor processes plaintext to perform delivery, storage encryption cannot be cited to claim the vendor cannot inspect contents.
 
-### 16.3. KMS grants và privilege chains
+### 16.3. KMS grants and privilege chains
 
-Một service principal có quyền decrypt theo key policy cùng khả năng read bucket có thể đọc dữ liệu; một cloud admin có thể tự cấp grants nếu không tách duties. Kiểm tra **role assumption, key admin, restore operator, object reader và download** theo chuỗi effective permissions.
+A service principal holding key-policy decrypt permissions alongside bucket read permissions can read data; a cloud admin could self-grant access without separation of duties. Inspect **role assumption, key admins, restore operators, object readers, and downloads** across effective permission chains.
 
-### 16.4. Key residency và cross-region copies
+### 16.4. Key residency and cross-region copies
 
-Data ở region A, backup B và key service C có thể tạo rủi ro location/availability. Cần xem keys có replicas không, ai quản lý, DR recovery và authorized decrypt locations. Không tự sao chép key material sang region khác chỉ để test.
+Data in region A, backups in B, and key services in C introduce location and availability risks. Review whether keys replicate, who manages them, DR recovery behavior, and authorized decrypt regions. Never copy key material across regions just to run tests.
 
 ### 16.5. Vendor-managed keys vs customer-managed keys
 
-Mỗi mô hình có tradeoffs:
-- Vendor-managed key: đơn giản vận hành nhưng governance/visibility có giới hạn.
-- Customer-managed key: có thể tăng kiểm soát grants/revocation, nhưng không tự chặn plaintext trong memory sau authorized decrypt, và key lifecycle sai có thể làm mất recovery.
-- BYOK/HYOK và các biến thể: khả năng/scope phụ thuộc sản phẩm.
+Each model involves tradeoffs:
+- Vendor-managed keys: simpler operations, limited governance/visibility.
+- Customer-managed keys: stronger control over grants/revocation, yet does not block plaintext in memory after authorized decryption, and key-lifecycle errors can break recovery.
+- BYOK/HYOK and variants: capabilities and scope depend on the product.
 
-Không coi “BYOK bật” là bằng chứng mọi staff/processor access bị cấm.
+Never treat "BYOK enabled" as proof that all vendor staff/processor access is blocked.
 
-### 16.6. Key rotation và revocation
+### 16.6. Key rotation and revocation
 
-Nếu vendor bị compromise hoặc offboard, revoke service grants/rotate credentials/keys theo threat model. Hủy key dùng chung có thể phá dữ liệu còn hợp lệ, và key revoke không xóa file plaintext đã được tải. Cần **copy inventory và legal/retention review**.
+Upon vendor compromise or offboarding, revoke service grants and rotate credentials/keys per the threat model. Destroying a shared key can corrupt still-valid data, and key revocation never deletes already-downloaded plaintext files. Maintain a **copy inventory and legal/retention review**.
 
-## 17. Cross-region, cross-border và remote processor access
+## 17. Cross-region, cross-border, and remote processor access
 
-### 17.1. Location của quyền và location của dữ liệu
+### 17.1. Location of permissions vs location of data
 
-Xác minh:
+Verify:
 - Primary storage region.
 - Processing/inference region.
 - Backup/DR locations.
 - Logs/SIEM/telemetry region.
-- Vendor support/admin staff location.
+- Vendor support/admin staff locations.
 - Subprocessor locations.
-- Query cache/search/feature store.
+- Query caches/search/feature stores.
 - Data export destinations.
-- Key management location and recovery.
+- Key management location and recovery sites.
 
-“Primary data stored in region A” không chứng minh tất cả hoạt động trên cũng chỉ diễn ra tại A.
+"Primary data stored in region A" does not prove all of the above operations remain inside A.
 
-### 17.2. Không đồng nhất region với quốc gia
+### 17.2. Do not equate cloud regions with countries
 
-Các cloud providers có naming riêng; region/availability zones không trực tiếp đồng nghĩa ranh giới pháp lý. Cần map actual provider resources/locations và review country/cross-border obligations theo use case, không suy từ code `region=asia-something`.
+Cloud providers define proprietary region names; regions/availability zones do not directly correspond to legal boundaries. Map actual provider resources/locations and evaluate country/cross-border obligations per use case rather than inferring compliance from `region=asia-something`.
 
-### 17.3. Remote support không tải file vẫn cần review
+### 17.3. Remote support without file downloads still requires review
 
-Một support worker ở nước B xem màn hình dữ liệu ở A có thể tạo hoạt động truy cập/xử lý cần đánh giá theo quy định áp dụng. **Không tải file** không tự là “không có xử lý bên ngoài”.
+A support worker in country B viewing data hosted in region A on screen may constitute access/processing requiring assessment under applicable laws. **"No files downloaded"** does not automatically mean "no external processing."
 
-### 17.4. Cross-border assessments là trách nhiệm phối hợp
+### 17.4. Cross-border assessments are a joint responsibility
 
-Privacy/legal quyết định yêu cầu pháp lý; engineering xác minh endpoint location, processor chain, types, encryption, access, retention, failover và transfer controls. Không đưa ra kết luận tuân thủ cho một khu vực pháp lý chỉ từ kỹ thuật.
+Privacy/legal teams determine legal requirements; engineering verifies endpoint locations, processor chains, data types, encryption, access controls, retention, failover behavior, and transfer controls. Never issue jurisdictional compliance conclusions based purely on technical settings.
 
-### 17.5. Failover vendor region
+### 17.5. Vendor region failover
 
-Vendor có thể tự động chuyển processing sang region B khi A lỗi. Phải biết fallback semantics, allowed destinations, backup/key access và safe degraded mode; không để runtime failover tự động mở rộng data purposes/recipients trái approval.
+A vendor may fail over processing to region B if A suffers an outage. Understand fallback semantics, allowed destinations, backup/key access, and safe degraded modes; never let runtime failover silently expand data purposes or unauthorized recipients.
 
-### 17.6. Transfer mới khi thay endpoint/subprocessor
+### 17.6. Endpoint or subprocessor changes create new transfers
 
-Thay customer portal region, AI model endpoint hoặc log collector có thể làm thay data flow dù API code không thay. Cần change review/versioned provider register và post-change tests.
+Changing a customer portal region, AI model endpoint, or log collector alters data flows even when API code stays unchanged. Maintain change reviews, versioned provider registers, and post-change tests.
 
-## 18. Logging, monitoring, telemetry và audit-of-access
+## 18. Logging, monitoring, telemetry, and audit-of-access
 
 ### 18.1. Processor audit event
 
@@ -1035,162 +1035,162 @@ Thay customer portal region, AI model endpoint hoặc log collector có thể l�
 }
 ```
 
-Đây là event mẫu; không đưa raw phone/address, access token, webhook secret hay signed download URL vào audit. Ngay các refs có thể là dữ liệu liên kết nhạy cảm trong hệ thật nên cần classification/retention.
+This is a sample event; omit raw phone numbers/addresses, access tokens, webhook secrets, or signed download URLs. Even references can be sensitive linkable data in production systems and need classification/retention.
 
-### 18.2. Decision khác outcome
+### 18.2. Decision differs from outcome
 
-- `ALLOW`: permission trong scope.
-- `DENY`: policy không cho.
-- `ATTEMPTED`: operation được thử.
-- `READ_SUCCEEDED`: source thực hiện read theo quan sát.
-- `DESTINATION_ACK`: vendor đã phản hồi.
-- `DELIVERY_CONFIRMED`: target validation đã đạt trong scope.
-- `DELETION_REQUESTED`: yêu cầu xóa được gửi.
-- `DELETION_REPORTED`: vendor báo đã xử lý.
-- `DELETION_VERIFIED_IN_SCOPE`: có verification theo phạm vi cụ thể.
-- `UNVERIFIED`: chưa đủ evidence.
+- `ALLOW`: permitted within scope.
+- `DENY`: policy rejected.
+- `ATTEMPTED`: operation attempted.
+- `READ_SUCCEEDED`: source read observed.
+- `DESTINATION_ACK`: vendor acknowledged receipt.
+- `DELIVERY_CONFIRMED`: target validation passed within scope.
+- `DELETION_REQUESTED`: deletion request dispatched.
+- `DELETION_REPORTED`: vendor reported completion.
+- `DELETION_VERIFIED_IN_SCOPE`: verified for named scope.
+- `UNVERIFIED`: insufficient evidence.
 
-Không dùng response HTTP 200 hay DPA signature để tự tuyên vendor đã xóa mọi copies.
+Never treat an HTTP 200 response or DPA signature as proof that a vendor deleted every copy.
 
-### 18.3. Nguồn evidence
+### 18.3. Sources of evidence
 
-- IAM/federation events, privileged session logs.
-- API gateway app access decisions.
-- Resource/tenant query audit.
+- IAM/federation events and privileged session logs.
+- API gateway and application access decisions.
+- Resource/tenant query audits.
 - Cloud snapshot/object access/share logs.
 - KMS grant/decrypt usage.
 - Vendor product audit records/attestations.
-- Ticket/approval/JIT lease history.
+- Ticket/approval/JIT lease histories.
 - Data export/CDC/BI destination receipts.
 - Data retention/deletion/correction workflows.
 - Subprocessor and change notices.
 
-### 18.4. Logs có thể tiết lộ PII/secret
+### 18.4. Logs can leak PII and secrets
 
-Một processor monitoring integration có thể nhận:
-- Full HTTP URLs chứa email.
+A processor monitoring integration may receive:
+- Full HTTP URLs containing emails.
 - Authorization tokens/cookies.
-- SQL bind variables với phone.
+- SQL bind variables containing phone numbers.
 - Raw request/response bodies.
-- Exception dumps của customer records.
+- Exception dumps containing customer records.
 - AI prompts/outputs.
-- Download signed URLs.
-- Metrics labels chứa subject IDs.
+- Signed download URLs.
+- Metric labels containing subject IDs.
 
-Thiết kế **structured metadata-only audit**, field allowlist, source-side redaction và bounded retention, không tạo một processor access pathway phụ để debug.
+Design **structured metadata-only audits**, field allowlists, source-side redaction, and bounded retention so debugging never creates a shadow processor data channel.
 
 ### 18.5. Privacy of audit logs
 
-Audit có thể chứa user/tenant IDs, session refs và nhạy cảm về business relationships. Auditor được đọc logs theo purpose, không nhận raw data mọi nơi. Lưu logs cần IAM, tamper-evidence nếu threat model yêu cầu, retention/hold và audit-of-audit.
+Audits may contain user/tenant IDs, session refs, and sensitive business relationships. Auditors should inspect logs strictly by purpose rather than pulling raw payloads broadly. Audit storage needs dedicated IAM, tamper-evidence where required by the threat model, retention/holds, and audit-of-audit logging.
 
-### 18.6. Không có alert không chứng minh không truy cập
+### 18.6. Absence of alerts does not prove absence of access
 
-Một vendor có thể xử lý internal logs/backup mà controller không quan sát; direct database access cũng có thể không đi qua application audit. Báo cáo phải có **coverage map** và unknowns, không kết luận từ một SIEM dashboard.
+A vendor may process internal logs or backups invisible to the controller; direct database access may bypass application-layer audits. Reports must include a **coverage map** and explicit unknowns rather than concluding safety from one SIEM dashboard.
 
-## 19. Processor access cho AI, analytics và support assistants
+## 19. Processor access for AI, analytics, and support assistants
 
-### 19.1. Inference là quyền xử lý dữ liệu
+### 19.1. Inference is data processing access
 
-Một processor AI nhận prompt, retrieved context, embeddings hoặc media là một data flow. Cần xem:
-- Đầu vào chứa những gì?
-- AI model xử lý ở đâu?
-- Input/response được giữ bao lâu?
-- Có training/product improvement reuse không?
-- Support/abuse monitoring logs ai truy cập?
-- Subprocessors và model variants nào?
-- Output và embeddings được classification thế nào?
-- Được gọi bằng service identity/scope nào?
+An AI processor receiving prompts, retrieved context, embeddings, or media represents a data flow. Check:
+- What do inputs contain?
+- Where does the AI model process them?
+- How long are inputs/responses retained?
+- Is there training/product-improvement reuse?
+- Who accesses support/abuse monitoring logs?
+- Which subprocessors and model variants are involved?
+- How are outputs and embeddings classified?
+- Under which service identity/scope are calls executed?
 
-### 19.2. RAG tạo thêm data copies
+### 19.2. RAG creates additional data copies
 
 ```text
 Source document / ticket
- → extraction/chunking
- → embedding service
- → vector database
- → retrieval result
- → model endpoint
- → answer/logging/cache
- → support agent / external recipient
+ -> extraction/chunking
+ -> embedding service
+ -> vector database
+ -> retrieval result
+ -> model endpoint
+ -> answer/logging/cache
+ -> support agent / external recipient
 ```
 
-Chunks, embeddings, vector metadata và generated summaries vẫn có thể tiết lộ hoặc liên kết với source. Không nghĩ “đã vector hóa” nghĩa không còn dữ liệu cá nhân.
+Chunks, embeddings, vector metadata, and generated summaries can still expose or link back to source individuals. Never assume "vectorized" means non-personal data.
 
-### 19.3. Không nhờ LLM quyết định security boundary cuối cùng
+### 19.3. Never rely on the LLM as the final security boundary
 
-Gửi full CRM cho LLM rồi prompt “chỉ trả lời những gì được phép” đã làm raw data tới processor. Enforce **tenant/subject/purpose projection trước khi gọi model**, giới hạn tools và xác minh output/redaction sau đó.
+Sending the full CRM to an LLM with a prompt saying "only answer authorized items" has already exposed raw data to the processor. Enforce **tenant/subject/purpose projections before calling the model**, restrict tools, and validate/redact outputs afterward.
 
 ### 19.4. Agent tool credentials
 
-Một AI support agent có SQL tool quyền `SELECT * FROM customers` hoặc export API admin có thể tạo data access vượt case được giao. Dùng tool/action allowlist, scoped workload identity, case-based context và actual server authorization. Không tin tool prompt hoặc lời hứa “không xem dữ liệu khác” thay IAM.
+An AI support agent equipped with a SQL tool running `SELECT * FROM customers` or admin export APIs can bypass case boundaries. Enforce tool/action allowlists, scoped workload identities, case-bound context, and server-side authorization. Never rely on tool prompts or assurances like "don't look at other records" instead of IAM.
 
-### 19.5. Model-generated output là asset mới
+### 19.5. Model-generated outputs are new assets
 
-Một AI summary có thể chứa PII/tình tiết nhạy cảm từ ticket, cần classification, authorized recipients, retention/deletion. Nếu prompt được xóa, output/vector/cache có thể vẫn còn.
+An AI summary can retain PII/sensitive details from tickets and requires classification, authorized recipients, and retention/deletion controls. Even if prompts are purged, outputs, vectors, or caches may persist.
 
-### 19.6. Analytics processor không mặc định cần raw data
+### 19.6. Analytics processors do not inherently need raw data
 
-Nếu chỉ cần on-time KPI, có thể **aggregate trong controller environment** và gửi weekly region counts; không copy full contact/order history. Nhóm nhỏ có thể tạo inference risk, nên privacy release checks vẫn cần.
+When only on-time KPIs are needed, **aggregate inside the controller environment** and share weekly region counts instead of copying full contact/order histories. Small cohorts still carry inference risk, so privacy release checks remain necessary.
 
-## 20. Backup, disaster recovery, object copies và deletion
+## 20. Backups, disaster recovery, object copies, and deletion
 
-### 20.1. Processor backup là secondary data store
+### 20.1. Processor backups are secondary data stores
 
-Một SaaS processor có thể giữ snapshot/archive/DLQ/cold storage ngoài primary. Review:
-- Copy scope và versioning.
-- Location và encryption/key permissions.
+A SaaS processor may hold snapshots/archives/DLQs/cold storage beyond primary databases. Review:
+- Copy scope and versioning.
+- Locations and encryption/key permissions.
 - Who can restore/read.
-- Retention, legal hold, deletion.
+- Retention, legal holds, deletion.
 - Disaster recovery testing.
 - Offboarding and restoration reconciliation.
 - Onward subcontractors.
 
-### 20.2. Restore hồi sinh quyền và dữ liệu cũ
+### 20.2. Restores resurrect old permissions and deleted records
 
-Một snapshot T0 chứa record sau đó đã xóa tại T1, hoặc old API roles/secrets. Restore tại T2 có thể phục hồi chúng nếu không áp current deletion/correction/access ledgers. **Isolated restore + reconciliation trước serving** là yêu cầu kỹ thuật quan trọng.
+A snapshot from T0 may hold records deleted at T1 or revoked API roles/secrets. Restoring at T2 can resurrect them unless current deletion/correction/access ledgers are applied. **Isolated restore + reconciliation prior to serving** is a critical engineering control.
 
-### 20.3. Xóa tại controller khác xóa tại processor
+### 20.3. Deletion at the controller differs from deletion at the processor
 
-Một lệnh `DELETE` tại source DB không xóa vendor cache, exported CSV, backup archive, search index hoặc file downloaded. Cần downstream lifecycle requests/evidence theo từng target và không khẳng định “complete” từ source success.
+A `DELETE` statement in the source DB does not erase vendor caches, exported CSVs, backup archives, search indexes, or downloaded files. Execute downstream lifecycle workflows and collect per-target evidence rather than claiming "complete" based on source success.
 
-### 20.4. Crypto-erasure có giới hạn
+### 20.4. Limitations of crypto-erasure
 
-Hủy key trong thiết kế phù hợp có thể hỗ trợ xóa ciphertext nhưng không xóa plaintext đã export hay key copies khác. Không hủy recovery key dùng chung một cách thiếu review. Cần biết actual key architecture và evidence.
+Destroying keys in well-designed architectures helps render ciphertext unreadable, yet fails to erase already-exported plaintext or replicated keys. Never destroy shared recovery keys without thorough review. Verify actual key architecture and evidence.
 
-### 20.5. Immutable backups và legal holds
+### 20.5. Immutable backups and legal holds
 
-Một số backup/archives không thể xóa theo record ngay vì tính chất recovery/immutability. Cần policy/retention/hold review, giảm quyền, restore deletion replay và documentation, không tự giả định chúng được miễn mọi nghĩa vụ.
+Certain backups/archives cannot undergo immediate record-level deletion due to recovery/immutability guarantees. Apply policy/retention/hold reviews, tightened access, post-restore deletion replay, and clear documentation rather than assuming immunity from obligations.
 
-### 20.6. Processor data deletion receipt
+### 20.6. Processor data deletion receipts
 
-Một vendor xác nhận “request received” không đồng nghĩa “all copies deleted”. Ghi:
-- Sent time.
+A vendor acknowledging "request received" does not mean "all copies deleted." Record:
+- Time sent.
 - Vendor ACK time.
-- Execution reported.
+- Reported execution time.
 - Affected assets/copies.
-- Backups/exception scope.
-- Evidence/verification status.
+- Backup/exception scope.
+- Evidence/verification state.
 - Unknown/unreachable targets.
 - Owner follow-up.
 
-## 21. Subprocessor: đăng ký, phê duyệt và kiểm soát chuỗi
+## 21. Subprocessors: registration, approval, and chain governance
 
-### 21.1. Subprocessor có thể xuất hiện trong nhiều dịch vụ
+### 21.1. Subprocessors appear across many service layers
 
-Một vendor primary SaaS có thể sử dụng:
+A primary SaaS vendor may rely on:
 - Managed cloud hosting.
-- Observability/logging provider.
-- Email/SMS delivery vendor.
-- Payment processing service.
-- AI/ML inference provider.
-- Customer support platform.
-- Backup/DR provider.
-- Data annotation/conversion service.
-- Fraud/security analytics provider.
+- Observability/logging providers.
+- Email/SMS delivery vendors.
+- Payment processing services.
+- AI/ML inference providers.
+- Customer support platforms.
+- Backup/DR providers.
+- Data annotation/conversion services.
+- Fraud/security analytics providers.
 
-Không phải mọi nhà cung cấp của vendor đều xử lý cùng dữ liệu hoặc cùng vai trò pháp lý. Cần **xác minh actual data flow và agreement**, không gộp tất cả vào một danh sách chung không có scope.
+Not every vendor supplier handles identical data or holds the same legal role. Verify **actual data flows and agreements** rather than lumping everyone into an unscoped list.
 
-### 21.2. Subprocessor register mẫu
+### 21.2. Sample subprocessor register
 
 ```yaml
 processor_ref: support_vendor_test
@@ -1223,80 +1223,80 @@ change_notifications:
 status: illustrative_only
 ```
 
-Ví dụ không phải danh sách thực của một vendor. `APPROVED_WITHIN_SCOPE` chỉ có giá trị khi approval có authority/evidence thật.
+This example is not a real vendor list. `APPROVED_WITHIN_SCOPE` is valid only when backed by genuine authority and evidence.
 
-### 21.3. Phê duyệt theo phạm vi cụ thể
+### 21.3. Scope-bound approvals
 
-Một hosted SaaS được phép dùng cloud storage cho dữ liệu support case không tự cho phép subprocessor đó dùng dữ liệu để train model, gửi marketing hoặc forward sang nước khác. **Purpose, class, location và onward transfer** phải được review ở phạm vi cần thiết.
+Permitting a hosted SaaS to store support-case data in cloud storage does not authorize that subprocessor to train models, run marketing, or transfer data to another country. **Purpose, data class, location, and onward transfers** must be reviewed within required scope.
 
-### 21.4. Subprocessor changes là policy changes
+### 21.4. Subprocessor changes are policy changes
 
-Khi vendor thêm dịch vụ monitoring, AI summary hoặc chuyển hosting region:
-1. Nhận thông báo/change artifact.
-2. So existing approved scope.
-3. Đánh giá new asset categories/locations/access.
-4. Xác nhận hợp đồng/approval process.
-5. Cập nhật data map và register version.
-6. Điều chỉnh technical routing/controls nếu cần.
-7. Test lại đường dữ liệu và retention.
-8. Ghi known gaps.
+When a vendor adds a monitoring tool, AI summary feature, or changes hosting regions:
+1. Receive the notice/change artifact.
+2. Compare against existing approved scope.
+3. Assess new asset categories/locations/access paths.
+4. Confirm contract/approval workflows.
+5. Update data maps and register versions.
+6. Adjust technical routing/controls if required.
+7. Re-test data flows and retention.
+8. Document known gaps.
 
-### 21.5. Không có visibility đầy đủ
+### 21.5. Lack of full visibility
 
-Nếu provider không minh bạch tất cả internal service layers, dùng assurance/audit/product evidence trong giới hạn; nhưng không tuyên bố “không có onward transfers” khi thiếu căn cứ. Đánh dấu `UNKNOWN_SUBPROCESSOR_PATH` nếu chưa thể xác minh, báo owner/decision.
+Where a provider does not disclose every internal service layer, use available assurances/audits/product documentation within bounds, but never assert "no onward transfers" without basis. Flag `UNKNOWN_SUBPROCESSOR_PATH` when unverified and escalate to owners/decision makers.
 
 ### 21.6. Subprocessor offboarding
 
-Thay đổi danh sách không tự xóa lịch sử. Khi C không còn tham gia:
-- Dừng new data transfers.
+Updating a list does not erase history. When C exits the chain:
+- Stop new data transfers.
 - Revoke tokens/accounts.
-- Review existing files/cache/indexes/backups.
-- Đề nghị deletion/return theo policy/contract.
-- Nhận evidence khi có.
-- Ghi phần còn tồn tại/pending/unknown.
+- Inspect existing files/caches/indexes/backups.
+- Request deletion/return per policy/contract.
+- Collect available evidence.
+- Document remaining/pending/unknown items.
 
-## 22. Processor access recertification và continuous governance
+## 22. Processor access recertification and continuous governance
 
-### 22.1. Vì sao review một lần là chưa đủ?
+### 22.1. Why one-time review is insufficient
 
-Trong thời gian hoạt động:
-- Nhân viên vendor chuyển bộ phận/nghỉ việc.
-- OAuth scopes mở rộng.
-- API v3 thêm fields.
-- Vendor mua lại hoặc thêm subprocessor.
-- Support admin role được tạo khẩn.
-- Source data classification đổi.
-- New tenant/data product được onboard.
-- Backup region thay.
-- Company data purpose kết thúc.
-- Contract expired nhưng token vẫn active.
+Over time in production:
+- Vendor employees change teams or leave.
+- OAuth scopes expand.
+- API v3 introduces extra fields.
+- Vendors undergo M&A or add subprocessors.
+- Emergency support admin roles get created hastily.
+- Source data classification changes.
+- New tenants/data products are onboarded.
+- Backup regions shift.
+- Business data purposes expire.
+- Contracts expire while tokens stay active.
 
-Vì vậy quyền cần được **review định kỳ theo risk** và theo event, không chỉ khi procurement ký hợp đồng.
+Permissions therefore require **periodic risk-based review** and event-driven reassessment, not just procurement contract sign-off.
 
-### 22.2. Review theo ba cấp
+### 22.2. Three-tier review
 
-| Cấp | Câu hỏi | Evidence |
+| Tier | Question | Evidence |
 |---|---|---|
-| **Business/purpose** | Còn cần processor và dataset này không? | Owner attestation, usage, necessity |
-| **Effective technical grants** | IAM/API/DB/KMS/support sessions có rộng hơn yêu cầu? | Entitlement diffs, role chain, token scopes |
-| **Actual processing/copies** | Đang xử lý/lưu/chia sẻ đúng mục đích và retention? | Vendor attestations, audit logs, deletion/DR evidence |
+| **Business/purpose** | Are this processor and dataset still needed? | Owner attestation, usage, necessity |
+| **Effective technical grants** | Are IAM/API/DB/KMS/support sessions broader than required? | Entitlement diffs, role chains, token scopes |
+| **Actual processing/copies** | Is data processed/stored/shared strictly per purpose and retention? | Vendor attestations, audit logs, deletion/DR evidence |
 
-### 22.3. Event-driven review
+### 22.3. Event-driven reviews
 
-Trigger:
-- New data class, direct identifier hoặc regulated field.
-- New region, vendor product, AI model hoặc subprocessor.
+Triggers:
+- New data class, direct identifier, or regulated field.
+- New region, vendor product, AI model, or subprocessor.
 - New account/service identity/token.
-- Permission elevation hoặc role inheritance change.
-- Contract/instruction change/expiry.
-- Incident, unusual export hoặc credential compromise.
-- New backup/snapshot or DR design.
-- Retention/deletion policy change.
-- Organizational ownership change.
+- Privilege elevation or role inheritance changes.
+- Contract/instruction amendment or expiry.
+- Incidents, anomalous exports, or credential compromises.
+- New backup/snapshot or DR designs.
+- Retention/deletion policy updates.
+- Organizational ownership changes.
 
-### 22.4. Re-certification không phải click “Approved” vô thời hạn
+### 22.4. Recertification is not rubber-stamping "Approved"
 
-Yêu cầu owner đánh giá danh sách **rights hiện hành, purpose, last observed use, beneficiaries, locations, exception paths**. Kết quả có thể:
+Require owners to inspect **current entitlements, purposes, last observed usage, beneficiaries, locations, and exception paths**. Valid outcomes include:
 - `RETAIN_SCOPE`.
 - `REDUCE_FIELDS_OR_ROWS`.
 - `REDUCE_ROLE`.
@@ -1306,69 +1306,69 @@ Yêu cầu owner đánh giá danh sách **rights hiện hành, purpose, last obs
 - `REVOKE`.
 - `UNKNOWN_PENDING_INVESTIGATION`.
 
-### 22.5. Unknown owner hoặc unused credential
+### 22.5. Unknown owners or unused credentials
 
-Một service token không còn owner/usage phải được điều tra; không mặc định giữ vì “có thể dùng cho sự cố”. Nếu disable theo change process, chuẩn bị rollback/incident safeguards nhưng không để indefinite privilege.
+Service tokens lacking clear owners or recent usage must be investigated; never retain them "just in case for incidents." Follow change controls when disabling with rollback/incident safeguards rather than leaving indefinite privileges.
 
-### 22.6. Monitoring không thay owner attestation
+### 22.6. Monitoring does not replace owner attestation
 
-Audit có thể thấy ít API calls nhưng không biết vendor còn backup old data. Owner có thể nói contract active nhưng không thấy token đã rò. Cần cả **usage review, inventory và technical effective-permission assessment**.
+Audits may show few API calls yet miss old data sitting in vendor backups. Owners may attest a contract is active while missing leaked tokens. Both **usage reviews, inventory checks, and technical effective-permission assessments** are needed.
 
-## 23. DLP, data-loss prevention và egress controls
+## 23. DLP, data-loss prevention, and egress controls
 
-### 23.1. DLP là lớp hỗ trợ
+### 23.1. DLP is a supporting layer
 
-Kiểm soát tối thiểu hóa trước khi gửi dữ liệu và quyền actor/recipient vẫn là lớp chính. DLP có thể bổ sung ở:
-- API response/schema release.
-- File export/object store.
-- Email/upload/browser.
+Pre-transmission minimization and actor/recipient authorization remain the primary controls. DLP can reinforce:
+- API response/schema releases.
+- File exports/object stores.
+- Email/uploads/browsers.
 - Network egress.
 - Cloud storage discovery.
 - Endpoint downloads.
 - Vendor transfer alerting.
-- Logs/telemetry secret detection.
+- Log/telemetry secret detection.
 
-### 23.2. DLP không phải bảo đảm tuyệt đối
+### 23.2. DLP is not an absolute guarantee
 
-Nó có thể bỏ sót:
+It can miss:
 - Encrypted/compressed/encoded payloads.
 - Custom quasi-identifiers.
-- Secrets ngoài pattern.
+- Secrets outside standard patterns.
 - Model embeddings/derived outputs.
-- Data chỉ xử lý tạm ở remote support.
-- Internal vendor onward transfer.
-- Copy/paste/screenshot.
-- Small-group inference.
+- Ephemeral remote-support screen views.
+- Internal vendor onward transfers.
+- Copy/paste/screenshots.
+- Small-cohort inference.
 
-**Không có DLP alert không chứng minh processor không tiếp cận dữ liệu ngoài mục đích**.
+**Zero DLP alerts does not prove a processor never accessed data outside its purpose.**
 
-### 23.3. Egress allowlist phải xác minh identity
+### 23.3. Egress allowlists must verify identity
 
-Một IP/host allowlist có thể hỗ trợ nhưng không thay OAuth, scoped token, tenant/purpose, certificate validation và destination registry. SaaS endpoints có thể dùng dynamic IP/CDN, cần provider-specific design; không tự cấu hình một regex hostname thiếu review.
+IP/host allowlists help but cannot replace OAuth, scoped tokens, tenant/purpose validation, certificate checks, and destination registries. SaaS endpoints often rely on dynamic IPs/CDNs requiring provider-specific designs; avoid unreviewed regex hostname rules.
 
-### 23.4. DLP alert không tái phát tán
+### 23.4. DLP alerts must not re-disclose data
 
-Không gửi raw matched PII/secret vào incident Slack/email. Chỉ gửi `finding_ref, processor_ref, data_class_ref, destination_ref, rule_id, outcome, owner`. Nếu cần raw evidence, giữ trong vault có quyền/retention riêng.
+Never post raw matched PII/secrets into incident Slack channels or emails. Emit only `finding_ref, processor_ref, data_class_ref, destination_ref, rule_id, outcome, owner`. Store raw evidence inside an access-controlled, retention-bounded vault if legitimately needed.
 
-### 23.5. False positives và exceptions
+### 23.5. False positives and exceptions
 
-DLP có thể chặn nhầm báo cáo đã release hoặc không thấy custom data classes. Quản lý exceptions có owner/purpose/expiry và review; không tạo `ignore_dlp=true` caller-controlled bypass.
+DLP may block valid approved reports or miss custom data classes. Manage exceptions with explicit owners, purposes, expiries, and reviews; never provide caller-controlled `ignore_dlp=true` bypasses.
 
-## 24. Data sharing qua file, object storage và managed exports
+## 24. Data sharing via files, object storage, and managed exports
 
-### 24.1. File delivery tạo bản sao tách biệt
+### 24.1. File delivery creates detached copies
 
-Một processor có thể nhận dữ liệu qua CSV, Parquet, SFTP, signed URL hoặc cloud object. Vòng đời:
+A processor receiving CSV, Parquet, SFTP drops, signed URLs, or cloud objects introduces a multi-stage lifecycle:
 - Source projection.
 - File staging.
 - Encryption/key grants.
 - Destination identity/region/account.
 - Download/receipt.
 - Vendor processing.
-- Cache/backup/export.
+- Caching/backup/exports.
 - Retention/deletion/return.
 
-### 24.2. File nên có manifest an toàn
+### 24.2. Files should carry a safe manifest
 
 ```json
 {
@@ -1386,59 +1386,59 @@ Một processor có thể nhận dữ liệu qua CSV, Parquet, SFTP, signed URL 
 }
 ```
 
-Metadata không chứa real customer IDs, raw file URLs, auth tokens hoặc customer rows. `record_count` có thể nhạy cảm cho cohort nhỏ; audit access/aggregation phải xét bối cảnh.
+Metadata must exclude real customer IDs, raw file URLs, auth tokens, or customer rows. `record_count` itself can be sensitive for tiny cohorts; evaluate audit access and aggregation context accordingly.
 
-### 24.3. File read rights khác processing rights
+### 24.3. File read permissions differ from processing permissions
 
-Một vendor đã tải encrypted CSV nhưng có decryption permission và external storage có thể tạo thêm bản sao. Chặn download link nguồn sau đó **không xóa file được tải**. Cần recipient governance/contract, DLP, audit, deletion evidence theo target.
+A vendor holding an encrypted CSV plus decryption rights and external storage can replicate files indefinitely. Disabling the source download link afterward **does not delete downloaded files**. Enforce recipient governance/contracts, DLP, audits, and per-target deletion evidence.
 
-### 24.4. Signed URL không phải identity binding tuyệt đối
+### 24.4. Signed URLs are not absolute identity bindings
 
-Một URL có chữ ký thường là bearer capability trong thời hạn; bất kỳ holder được cơ chế provider chấp nhận có thể tải. Dùng TTL ngắn, scope đúng object, không log, reauthorization/proxy khi phù hợp, revoke strategy và recipient-specific controls.
+Signed URLs generally act as time-limited bearer capabilities; any holder accepted by the provider mechanism can download the object. Enforce short TTLs, single-object scoping, no logging, reauthorization/proxying where appropriate, revocation strategies, and recipient controls.
 
-### 24.5. File naming và metadata cũng cần minimization
+### 24.5. File naming and metadata also require minimization
 
-Không đặt `customer_email`, full name hoặc medical status vào object path, CSV filename, partition key hoặc SFTP directory. Dùng opaque refs; kiểm tra document properties, hidden spreadsheet cells và metadata của binary formats.
+Never embed `customer_email`, full names, or medical statuses inside object paths, CSV filenames, partition keys, or SFTP directories. Use opaque references and inspect document properties, hidden spreadsheet cells, and binary metadata.
 
 ### 24.6. CSV/spreadsheet formula injection
 
-Nếu dữ liệu có free-text do người dùng nhập, một cell có prefix như `=` có thể bị spreadsheet xử lý dưới dạng công thức. Cần safe serialization/escaping theo consumer, test với synthetic values và hạn fields. Không gửi free-text raw ngoài purpose chỉ để “giữ thông tin đầy đủ”.
+When exports include user-supplied free text, cells starting with prefixes like `=` can execute as spreadsheet formulas. Apply consumer-appropriate safe serialization/escaping, test with synthetic payloads, and restrict columns. Never export raw free text unnecessarily just for "completeness."
 
-## 25. Vendor onboarding kỹ thuật: checklist hệ thống trước khi mở luồng
+## 25. Technical vendor onboarding: pre-launch system checklist
 
-### 25.1. Chứng minh processor identity
+### 25.1. Verify processor identity
 
 - Workload identity uniquely registered.
-- Certificate/token/issuer trust được kiểm tra.
-- Service account không được share giữa vendors.
-- MFA/SSO cho human console.
-- Không có default passwords/long-lived tokens trong code.
+- Certificate/token/issuer trust verified.
+- Service accounts not shared across vendors.
+- MFA/SSO enforced for human consoles.
+- No default passwords or long-lived tokens in code.
 - Secure token rotation/revocation.
-- Account owner và emergency disable.
-- Trust policy không wildcard principals.
+- Assigned account owner and emergency disable path.
+- Trust policies free of wildcard principals.
 
-### 25.2. Chứng minh data scope
+### 25.2. Verify data scope
 
-- Asset/data class được xác định.
-- Approved product/fields/row filters.
-- Tenant và case assignment được enforce tại source.
+- Asset/data classes identified.
+- Approved data products/fields/row filters configured.
+- Tenant and case assignments enforced at source.
 - Unknown fields rejected.
-- No accidental raw payload via logs/traces.
-- API response/backup/BI access tách biệt.
-- Subprocessor and location review.
+- No accidental raw payloads in logs/traces.
+- API responses, backups, and BI access segregated.
+- Subprocessors and processing locations reviewed.
 
-### 25.3. Chứng minh destination/lifecycle
+### 25.3. Verify destination and lifecycle
 
 - Correct endpoint/account/region.
-- Transport auth/encryption.
-- Destination storage access/key policy.
-- Retention and deletion contract/technical evidence.
-- Backup/DR copies review.
-- Incident and offboarding runbooks.
+- Transport authentication/encryption.
+- Destination storage access/key policies.
+- Retention and deletion contracts/technical evidence.
+- Backup/DR copies reviewed.
+- Incident and offboarding runbooks ready.
 
-### 25.4. Chứng minh negative paths
+### 25.4. Verify negative paths
 
-Dùng **synthetic data**, thử:
+Using **synthetic data**, test:
 - Wrong processor identity.
 - Wrong tenant.
 - Unassigned shipment.
@@ -1446,19 +1446,19 @@ Dùng **synthetic data**, thử:
 - Unauthorized field.
 - Bulk export.
 - Wrong endpoint/region.
-- Credential revoked.
-- Support impersonation without case.
+- Revoked credential.
+- Support impersonation without a case.
 - Unknown subprocessor.
-- Retry/replay webhook.
-- Restore old deleted fixture.
+- Retried/replayed webhook.
+- Restoring a deleted synthetic fixture.
 
-## 26. Chia sẻ dữ liệu theo sự kiện và webhook cho processors
+## 26. Event-driven sharing and webhooks for processors
 
-### 26.1. Push scoped events hay pull full DB?
+### 26.1. Push scoped events or pull the full DB?
 
-Khi carrier chỉ cần updates cho orders assigned, controller có thể push **delivery job event** chứa fields tối thiểu và assignment ref; tránh cho vendor pull `all_orders` theo lịch. Tuy nhiên push vẫn cần filter/purpose/event schema và rollback/correction.
+When a carrier only needs updates for assigned orders, the controller can push a **delivery job event** carrying minimal fields and an assignment ref instead of letting the vendor periodically pull `all_orders`. Pushing still requires filters, purpose enforcement, event schemas, and rollback/correction flows.
 
-### 26.2. Event contract ví dụ
+### 26.2. Example event contract
 
 ```json
 {
@@ -1473,87 +1473,87 @@ Khi carrier chỉ cần updates cho orders assigned, controller có thể push *
 }
 ```
 
-Event mẫu không có contact details; trong hệ thật delivery data cần truyền qua **approved authenticated lookup** trong scope hoặc một data contract có các fields được phép. Không lẫn actual phone/address vào broker topic dùng nhiều processors.
+This sample event omits contact details; in production, delivery data should travel via an **approved authenticated scoped lookup** or an authorized field contract. Never mix live phone numbers/addresses into shared multi-processor broker topics.
 
 ### 26.3. Signed webhook verification
 
-Để xử lý callback:
-- Validate vendor signature/header theo scheme chính thức.
-- Enforce timestamp/replay protection khi được hỗ trợ.
+When handling callbacks:
+- Validate vendor signatures/headers per the official scheme.
+- Enforce timestamp/replay protection where supported.
 - Check event ID idempotency.
-- Map processor identity to assigned shipment.
-- Check valid state transition.
+- Map processor identity to assigned shipments.
+- Validate allowed state transitions.
 - Deny unknown event types/schema fields.
-- Emit safe audit status without raw payload.
+- Emit safe audit statuses without raw payloads.
 
-Không tự dùng `processor_ref` trong JSON như một authentication proof.
+Never treat `processor_ref` inside JSON as authentication proof.
 
-### 26.4. Event retries và DLQ
+### 26.4. Event retries and DLQs
 
-Nếu callback fail, retry/DLQ có thể giữ payload, attachments hoặc metadata. Cần bounded retention, IAM, encryption và no raw contact logs; event redelivery phải idempotent. Một vendor gửi status 3 lần không được tạo 3 billing charges.
+If callbacks fail, retries/DLQs may retain payloads, attachments, or metadata. Enforce bounded retention, IAM, encryption, and zero raw-contact logging; ensure redeliveries are idempotent so three status callbacks never trigger three billing charges.
 
-### 26.5. Corrections và cancellation
+### 26.5. Corrections and cancellations
 
-Khi delivery address/case bị hủy/sửa, cần truyền correction/revocation tới vendor theo approved instruction. Nếu vendor đã xuất dispatch labels hoặc backup, phải có downstream lifecycle process; source update không tự xử lý mọi copy.
+When delivery addresses or cases are updated/canceled, propagate corrections/revocations to vendors per approved instructions. If vendors already printed labels or took backups, execute downstream lifecycle procedures; source updates do not automatically update external copies.
 
-### 26.6. Backfill và replay
+### 26.6. Backfill and replay
 
-Khi vendor connector mới bắt đầu, replay toàn bộ lịch sử events có thể gửi dữ liệu ngoài purpose/retention. Mỗi backfill cần scope/time/version/recipient approval, không tự cho phép “replay from earliest” với raw PII.
+When launching a new vendor connector, replaying full event history can leak records outside active purposes/retention. Every backfill needs explicit scope, time bounds, version, and recipient approval — never default to "replay from earliest" with raw PII.
 
-## 27. Processor support access trong database và SaaS consoles
+## 27. Processor support access in databases and SaaS consoles
 
-### 27.1. SQL access chỉ khi thật sự cần
+### 27.1. SQL access only when genuinely needed
 
-Một vendor điều tra slow query có thể thường chỉ cần query plan, metrics và synthetic reproducer; không cần `SELECT * FROM customers`. Nếu có approved direct DB access, dùng isolated read-only diagnostic views, JIT, database logs và review quyền xuất.
+Vendors investigating slow queries typically only need query plans, metrics, and synthetic reproducers — not `SELECT * FROM customers`. Where direct DB access is approved, enforce isolated read-only diagnostic views, JIT grants, database auditing, and export monitoring.
 
-### 27.2. Application read masking
+### 27.2. Application-level read masking
 
-Support UI có thể hiển thị masked phone, last four characters hoặc limited address area; **masking cần ở server** trước khi response đến browser khi muốn bảo đảm không gửi plaintext. Chỉ che bằng CSS không bảo vệ network payload/browser devtools.
+Support UIs may mask phone numbers, showing only last-four digits or coarse address regions; **masking must occur server-side** before responses reach the browser to prevent exposing plaintext. CSS hiding does not protect network payloads or browser devtools.
 
-### 27.3. Query/result export
+### 27.3. Query/result exports
 
-Ngay role readonly có thể dùng JDBC/`COPY TO STDOUT`/psql `\copy` để lấy dữ liệu; giới hạn effective SQL/table privileges, mediated exports và monitoring. Cấm server-side `COPY TO file` không phải toàn bộ export prevention.
+Even read-only roles can extract data via JDBC/`COPY TO STDOUT`/psql `\copy`; restrict effective SQL/table privileges, enforce mediated exports, and monitor queries. Banning server-side `COPY TO file` alone does not prevent exports.
 
-### 27.4. SaaS console “view as” và impersonation
+### 27.4. SaaS console "view as" and impersonation
 
-Kiểm tra:
-- Ai có quyền enable?
-- Khi nào cần customer owner approval?
-- Có JIT hoặc session boundaries không?
-- Actions được phép khác nhau thế nào?
-- Download/clipboard/log có bị hạn chế không?
-- Audit có real actor và case ref không?
-- Access có tự revoke khi case đóng không?
+Check:
+- Who can enable it?
+- When is customer owner approval required?
+- Are JIT or session bounds enforced?
+- How do allowed actions differ?
+- Are downloads/clipboard/logs restricted?
+- Do audits log both real actor and case ref?
+- Is access revoked automatically on case closure?
 
-### 27.5. Customer lockbox/jit support features
+### 27.5. Customer lockbox/JIT support features
 
-Một số dịch vụ có các controls đặc biệt cho phép khách approve support access. Kiểm tra **phạm vi product/service/tier và documented bypass/emergency cases**; không suy mọi vendor đều có tính năng đó.
+Some platforms offer customer-controlled support approval mechanisms. Verify **product/service/tier coverage and documented emergency bypass paths**; never assume every vendor supports lockbox controls.
 
-### 27.6. Support artifacts có vòng đời riêng
+### 27.6. Support artifacts have their own lifecycle
 
-Một screenshot từ support session có thể được đính kèm ticket lưu lâu hơn case. Review locations, access, retention, deletion/redaction và subprocessor. Không dùng ticket attachments làm kho lưu raw data vô hạn.
+Screenshots captured during support sessions may remain attached to tickets long after cases close. Review storage locations, access rights, retention, deletion/redaction, and subprocessors. Never use ticket attachments as indefinite raw data archives.
 
-## 28. Processor access review tại change, M&A và product lifecycle
+## 28. Processor access reviews during change, M&A, and product lifecycle
 
-### 28.1. Trigger không chỉ là thêm user
+### 28.1. Triggers go beyond adding users
 
-Các thay đổi:
-- Vendor bị mua lại, đổi legal entity.
-- New vendor support workforce hoặc region.
-- New subprocessors/product analytics.
-- AI features được bật.
-- Backend API v2→v3 thêm data fields.
-- Cloud resource region/backup thay.
-- OAuth grant scope mở rộng.
-- New tenant/classification hoặc subject type.
-- Contract renewal/expiry.
-- Data retention/legal hold thay đổi.
-- Incident làm mất tin cậy key/role.
+Triggering events include:
+- Vendor acquisition or legal entity change.
+- New vendor support workforce or region.
+- New subprocessors or product analytics tools.
+- Enabling AI features.
+- API v2->v3 adding extra data fields.
+- Changing cloud storage or backup regions.
+- Expanding OAuth grant scopes.
+- Onboarding new tenants, classifications, or subject types.
+- Contract renewals or expirations.
+- Changes in retention policies or legal holds.
+- Incidents compromising trust in keys/roles.
 - Product offboarding.
 
 ### 28.2. Access drift detection
 
-So sánh:
+Compare:
 - Approved scope registry.
 - Current SSO groups/human accounts.
 - Service credentials/OAuth grants.
@@ -1561,23 +1561,23 @@ So sánh:
 - DB roles/row-level policies.
 - KMS decrypt permissions.
 - Storage bucket/object ACLs.
-- Vendor integrations/config.
+- Vendor integrations/configs.
 - Subprocessor register.
-- Logs of actual usage.
+- Actual usage logs.
 
-Nếu missing provider APIs, ghi **coverage gap** và compensating controls thay vì tuyên đã scan tất cả.
+If provider APIs lack visibility, document **coverage gaps** and compensating controls instead of claiming full scan coverage.
 
 ### 28.3. Risk-based approvals
 
-Không phải mọi UI config change cần legal sign-off nếu scope không đổi, nhưng thêm personal data class, region, subprocessor hoặc training purpose thường phải review nghiêm hơn. Áp change classification và owners theo tổ chức; tránh default auto-approve.
+Routine UI configuration changes leaving scope intact may not need legal sign-off, whereas adding personal data classes, regions, subprocessors, or AI training requires rigorous review. Apply change tiers and organizational owners; avoid auto-approve defaults.
 
 ### 28.4. Emergency changes
 
-Khi vendor cần elevated access để xử lý outage, có thể dùng approved break-glass path với time-bound scope, audit và post-review. Không dùng incident làm lý do cấp permanent admin.
+When vendors need elevated permissions to resolve outages, use approved break-glass paths with time-bounded scope, full auditing, and post-incident review. Never turn incidents into permanent admin grants.
 
-### 28.5. Versioned access record
+### 28.5. Versioned access records
 
-Một permission nên gắn:
+Bind every permission record to:
 - `processor_ref`.
 - `scope_version`.
 - `agreement_version`.
@@ -1588,19 +1588,19 @@ Một permission nên gắn:
 - `approver/owner_ref`.
 - `evidence_state`.
 
-Khi schema đổi, hệ có thể tự nhận ra grant cần revalidation.
+When schemas evolve, the system can automatically flag grants needing revalidation.
 
-## 29. Offboarding: chấm dứt quyền và quản trị bản sao
+## 29. Offboarding: terminating access and governing copies
 
-### 29.1. Offboarding không chỉ là disable account
+### 29.1. Offboarding is more than disabling an account
 
-Một processor đã nhận raw data/backup/export có thể còn:
+A processor that received raw data/backups/exports may still hold:
 - Service API tokens.
-- Refresh tokens và active sessions.
+- Refresh tokens and active sessions.
 - Vendor human accounts.
-- Cloud IAM cross-account role.
+- Cross-account cloud IAM roles.
 - KMS decrypt grants.
-- Downloaded CSV/Parquet.
+- Downloaded CSV/Parquet files.
 - Object versions/caches/search indexes.
 - Managed service backups.
 - DLQs/retry buffers.
@@ -1609,28 +1609,28 @@ Một processor đã nhận raw data/backup/export có thể còn:
 - Ticket attachments/log archives.
 - Subprocessor copies.
 
-Thu hồi OAuth grant chỉ là **một phần**.
+Revoking one OAuth grant covers only **one piece**.
 
-### 29.2. Runbook mười bước
+### 29.2. Ten-step runbook
 
-1. Xác minh termination/case/purpose và scope.
-2. Đóng new data transfer/integration routes.
-3. Revoke machine identities, OAuth grants và secrets.
-4. Revoke human/JIT/support sessions và federation mappings.
-5. Remove cloud IAM, KMS, DB, storage and backup grants.
-6. Inventory delivered assets, object versions, exports, logs, vendor copies.
-7. Thực hiện return/delete/retention/hold handling theo approved policy và hợp đồng.
-8. Yêu cầu subprocessor chain xử lý theo phạm vi.
-9. Xác minh kết quả trong khả năng, ghi pending/unknowns.
-10. Audit closure, owner sign-off và verify future request denial.
+1. Verify termination/case/purpose expiry and scope.
+2. Halt new data transfer/integration routes.
+3. Revoke machine identities, OAuth grants, and secrets.
+4. Revoke human/JIT/support sessions and federation mappings.
+5. Remove cloud IAM, KMS, DB, storage, and backup grants.
+6. Inventory delivered assets, object versions, exports, logs, and vendor copies.
+7. Execute return/deletion/retention/hold handling per approved policy and contract.
+8. Instruct the subprocessor chain to act within scope.
+9. Verify results where possible, recording pending/unknown items.
+10. Close audit, obtain owner sign-off, and verify future requests are denied.
 
-### 29.3. Thứ tự revoke và recoverability
+### 29.3. Revocation order and recoverability
 
-Nếu xóa ngay key quản lý bản sao duy nhất chứa dữ liệu phải return trước, có thể phá nghĩa vụ hoặc DR. Review access restrictions, encrypted backups/hold và planned return/deletion trước hành động irreversible; không để availability excuse cho indefinite access.
+Immediately destroying a key protecting the sole copy needed for mandatory data return can violate obligations or break DR. Review access controls, encrypted backups/holds, and planned return/deletion before irreversible actions — while never using availability as an excuse for indefinite access.
 
 ### 29.4. Vendor deletion evidence
 
-Phân biệt:
+Distinguish:
 - `REQUEST_SENT`.
 - `RECEIVED_ACK`.
 - `EXECUTION_REPORTED`.
@@ -1639,56 +1639,56 @@ Phân biệt:
 - `UNVERIFIED_EXTERNAL_COPY`.
 - `EXCEPTION_WITH_OWNER`.
 
-Không đồng nhất `PROCESSOR_OFFBOARDED` với `DATA_DELETED_EVERYWHERE`.
+Never equate `PROCESSOR_OFFBOARDED` with `DATA_DELETED_EVERYWHERE`.
 
 ### 29.5. Residual access scans
 
-Sau offboarding, thử bằng **synthetic marker/identity** (nếu appropriate):
-- Old token denied.
-- User federation removed.
-- Service credential cannot access API.
-- Snapshot share forbidden.
+Post-offboarding, test with **synthetic markers/identities** (where appropriate):
+- Old tokens denied.
+- Human federation removed.
+- Service credentials blocked from APIs.
+- Snapshot sharing forbidden.
 - KMS grants removed.
 - Export download links expired.
-- Vendor callback rejected.
-- Subprocessor access revoked/retention evidence.
-- No scheduled job still sending data.
+- Vendor callbacks rejected.
+- Subprocessor revocation/retention evidence collected.
+- No scheduled jobs still transmitting data.
 
-### 29.6. Historical copies từ vendor đang hoạt động
+### 29.6. Historical copies held by active vendors
 
-Ngay cả khi chưa offboard toàn bộ processor, một use case kết thúc hoặc giảm scope phải trigger **cleanup historical copies** ngoài mục đích, không chỉ cập nhật permissions cho tương lai.
+Even without full processor offboarding, ending a use case or narrowing scope must trigger **cleanup of historical out-of-scope copies**, not just future permission updates.
 
-## 30. Incident response với processor access ngoài scope
+## 30. Incident response for out-of-scope processor access
 
-### 30.1. Kịch bản phát hiện
+### 30.1. Detection scenarios
 
-- Vendor support truy cập tenant không thuộc ticket.
-- Service token bị lộ qua logs.
-- OAuth scopes mở rộng không được approve.
-- Full CSV được xuất tới external bucket.
-- New subprocessor nhận dữ liệu ngoài registry.
-- Vendor staff ở unexpected location xem raw records.
-- AI provider xử lý full CRM ngoài purpose.
-- Restore/backup actor có quyền decrypt mới.
-- User impersonation không có case.
-- Offboarded processor vẫn gọi API thành công.
-- DLP phát hiện raw address/phone trong telemetry.
-- Vendor nhận dữ liệu sau retention deadline.
+- Vendor support accesses a tenant outside the ticket.
+- Service token exposed in logs.
+- OAuth scopes expanded without approval.
+- Full CSV exported to an external bucket.
+- New subprocessor receives data outside the registry.
+- Vendor staff in an unexpected location views raw records.
+- AI provider processes full CRM outside purpose.
+- Backup/restore actor receives new decryption rights.
+- User impersonation occurs without a ticket.
+- Offboarded processor continues calling APIs successfully.
+- DLP spots raw addresses/phones in telemetry.
+- Vendor receives data past its retention deadline.
 
-### 30.2. Phân biệt exposure và actual disclosure
+### 30.2. Exposure vs actual disclosure
 
-Một token có scope `read_all` là **potential exposure**; chưa chứng minh token đã đọc gì. Audit thấy `READ_SUCCEEDED` chưa chứng minh data được onward transferred. File đã xuất tới bucket không đồng nghĩa đã có human download; cần triage dựa evidence, không giảm nhẹ/khẳng định quá mức.
+A token carrying `read_all` represents **potential exposure**; it does not by itself prove what was read. An audit log showing `READ_SUCCEEDED` does not prove onward transfer occurred. An exported file in a bucket does not confirm human download; triage strictly by evidence without understating or overstating impact.
 
-### 30.3. Quy trình tám bước
+### 30.3. Eight-step procedure
 
-1. **Triage:** Processor, actor, time, asset/classification, tenant, action, purpose, destination.
-2. **Contain:** Disable new transfers, revoke risky tokens/JIT, isolate export paths, preserve service availability theo policy.
-3. **Verify:** IAM/DB/API/KMS/object/vendor audit chứng minh attempted/actual access.
-4. **Scope:** Data subjects/records, files/backup/logs, subprocessors, locations và downstream copies.
+1. **Triage:** Processor, actor, timestamp, asset/classification, tenant, action, purpose, destination.
+2. **Contain:** Halt new transfers, revoke risky tokens/JIT grants, isolate export paths, preserve service availability per policy.
+3. **Verify:** Inspect IAM/DB/API/KMS/object/vendor audits to determine attempted vs actual access.
+4. **Scope:** Identify affected data subjects/records, files/backups/logs, subprocessors, locations, and downstream copies.
 5. **Protect:** Restrict shares, rotate compromised keys/secrets, quarantine recipients/artifacts.
-6. **Review:** Security/privacy/legal/vendor manager đánh giá obligations/communications theo bối cảnh.
-7. **Remediate:** Source policy/role/config fixes, vendor copy handling, synthetic regression/DR checks.
-8. **Close:** Per-target evidence states, residual gaps, owner and follow-up.
+6. **Review:** Security/privacy/legal/vendor management evaluate obligations and communications for the context.
+7. **Remediate:** Fix source policies/roles/configs, handle vendor copies, and run synthetic regression/DR checks.
+8. **Close:** Document per-target evidence states, residual gaps, owners, and follow-ups.
 
 ### 30.4. Incident workflow
 
@@ -1706,15 +1706,15 @@ flowchart TD
     I --> J[Close with verified scope and unknowns]
 ```
 
-### 30.5. Không gửi raw evidence vào ticket rộng quyền
+### 30.5. Never paste raw evidence into broad-access tickets
 
-Nếu điều tra leak, không paste full customer CSV hoặc token vào Slack/email. Dùng evidence vault, hash/object ref, safe summary, reviewer access/retention, audit-of-audit. Thông tin phơi lộ không nên bị copy thêm để điều tra.
+During leak investigations, never paste full customer CSVs or tokens into Slack or email. Use an evidence vault, hash/object refs, safe summaries, restricted reviewer retention, and audit-of-audit trails. Exposed data must not be duplicated further during investigation.
 
-### 30.6. Khác biệt giữa revoke và xóa
+### 30.6. Difference between revocation and deletion
 
-Disable processor account ngăn future access nhưng file đã download/backup có thể tồn tại. Điều tra recipient/subprocessors và records theo lifecycle; report `CLEANUP_VERIFIED_IN_SCOPE` chỉ khi có verification với targets xác định.
+Disabling a processor account stops future access, yet downloaded files and backups persist. Track recipients/subprocessors and records across their lifecycle; report `CLEANUP_VERIFIED_IN_SCOPE` only when verified for identified targets.
 
-### 30.7. Mẫu incident record
+### 30.7. Sample incident record
 
 ```text
 Finding ref: PROC-INCIDENT-TEST-021
@@ -1740,76 +1740,76 @@ Limitations:
   Unknown vendor copies remain PENDING/UNVERIFIED.
 ```
 
-Đây là **mẫu học tập**, không phải báo cáo sự cố có thật.
+This is an **illustrative training example**, not a real incident report.
 
-## 31. Threat model và risk register cho Processor access
+## 31. Threat model and risk register for Processor access
 
-### 31.1. Kịch bản rủi ro theo quyền hiệu dụng và data flow
+### 31.1. Risk scenarios by effective privilege and data flow
 
-| ID | Kịch bản | Điểm yếu | Kiểm soát cần xác minh |
+| ID | Scenario | Weakness | Control to verify |
 |---|---|---|---|
-| **PRA-01** | Carrier đọc all customers thay assigned shipments | Broad API scope | Row/object and purpose authorization |
-| **PRA-02** | Processor tự đặt `tenant_ref` | Caller-controlled tenant context | Trusted tenant and assignment |
-| **PRA-03** | Vendor token có `read_all` | Overprivileged OAuth | Downscoping + server-side policy |
-| **PRA-04** | One master API key dùng nhiều vendors | Shared identity/no attribution | Per-processor identity and rotation |
-| **PRA-05** | Nhân viên vendor giữ account sau nghỉ việc | Workforce lifecycle | Federation/offboarding recertification |
+| **PRA-01** | Carrier reads all customers instead of assigned shipments | Broad API scope | Row/object and purpose authorization |
+| **PRA-02** | Processor supplies `tenant_ref` | Caller-controlled tenant context | Trusted tenant and assignment |
+| **PRA-03** | Vendor token has `read_all` | Overprivileged OAuth | Downscoping + server-side policy |
+| **PRA-04** | Single master API key shared across vendors | Shared identity/no attribution | Per-processor identity and rotation |
+| **PRA-05** | Former vendor employee keeps account | Workforce lifecycle gap | Federation/offboarding recertification |
 | **PRA-06** | Shared support login | No attributable actor | Individual identity and session audit |
-| **PRA-07** | JIT grant không có expiry | Standing privileges | Short-lived case-bound access |
-| **PRA-08** | Case đã đóng nhưng session còn active | Revocation gap | Case close triggers revoke |
-| **PRA-09** | Support impersonation xem mọi tenant | Full user impersonation | Case/tenant/action-scoped delegation |
-| **PRA-10** | API app log chỉ ghi impersonated user | Real actor lost | Actor + delegation audit |
-| **PRA-11** | Role read-only tải full CSV | Read vs export mismatch | Field projection/mediated export |
-| **PRA-12** | Database reader dùng `\copy` để lấy raw data | SQL client route | Effective DB permissions/monitoring |
-| **PRA-13** | Backup admin restore để đọc plaintext | Privilege chain | Backup/restorer/KMS SoD |
-| **PRA-14** | Cloud role có arbitrary snapshot share | Control-plane bypass | Account/region restriction |
-| **PRA-15** | KMS admin tự cấp decrypt | Privilege escalation | Scoped grants/dual control |
-| **PRA-16** | Source RLS dựa client-settable GUC | Tenant spoofing | Trusted identity/context |
-| **PRA-17** | View owner bypass RLS | Security context mismatch | Actual role/view tests |
-| **PRA-18** | App gửi full `OrderEntity` cho carrier | Overcollection | Source-side DTO/field allowlist |
-| **PRA-19** | New source field tự vào payload | Schema drift | Output contract/version gates |
-| **PRA-20** | Vendor được xem case nhưng tải attachments mọi case | Object auth gap | Per-case attachment ACL |
-| **PRA-21** | Developer đính full DB dump vào support ticket | Diagnostic overreach | Synthetic/minimized bundle |
-| **PRA-22** | Support screenshot chứa khách không liên quan | Scope/recording | Redaction/session guard |
-| **PRA-23** | Signed URL được ghi trong helpdesk log | Bearer capability leak | TTL, no URL logging |
-| **PRA-24** | User có link tải sau grant bị revoke | Reauthorization gap | Access revoke/download policy |
-| **PRA-25** | Vendor forward file đã tải | Onward copy beyond visibility | Recipient lifecycle/contract |
-| **PRA-26** | New subprocessor không có approval | Chain governance gap | Versioned register/change review |
-| **PRA-27** | Subprocessor dùng data cho marketing | Purpose drift | Contracts and technical purpose gates |
-| **PRA-28** | SaaS primary region A nhưng log ở B | Hidden location | Product-specific data map |
-| **PRA-29** | Remote support ở nước khác xem PII | Unreviewed processing access | Location/legal review + JIT |
-| **PRA-30** | Vendor failover tới unapproved region | Routing drift | Approved DR/routing policy |
-| **PRA-31** | AI assistant nhận raw CRM khi chỉ cần case | Prompt overcollection | Source minimization/tool auth |
-| **PRA-32** | AI model dùng data cho product improvement ngoài scope | Use drift | Product settings/terms/approval |
-| **PRA-33** | RAG embeddings được public hóa | Derived-data classification | Vector store IAM/retention |
-| **PRA-34** | Monitoring agent in raw request bodies | Secondary processor transfer | Safe structured telemetry |
-| **PRA-35** | Alert đính kèm token/PII | Incident re-disclosure | Finding refs/evidence vault |
-| **PRA-36** | DLP no findings suy là không có leak | Coverage gap | Threat-aware negative tests |
-| **PRA-37** | OAuth consent screen cấp quyền toàn tổ chức | Excessive scopes | Granular grants/tenant restriction |
-| **PRA-38** | Webhook tin `processor_ref` trong JSON | Forged source identity | Signature/auth and assignment |
-| **PRA-39** | Replay webhook tạo nhiều charges | Missing idempotency | Event ref/replay validation |
-| **PRA-40** | Callback redirect sai endpoint | SSRF/exfil route | Trusted destination registry |
-| **PRA-41** | DLQ giữ raw delivery contacts lâu | Untracked event copy | TTL, IAM and payload minimization |
-| **PRA-42** | CDC bootstrap gửi full Customers | Initial snapshot not reviewed | Connector scope tests |
-| **PRA-43** | Kết quả BI aggregate nhóm 1 người | Inference risk | Statistical privacy release |
-| **PRA-44** | Test SaaS với production-derived dataset | Testing copy breach | Synthetic-first policy |
-| **PRA-45** | Token revoked nhưng vendor backup còn | Lifecycle misconception | Per-target copy inventory |
-| **PRA-46** | Source delete nhưng vendor cache còn | Delete propagation gap | Correction/deletion workflows |
-| **PRA-47** | Immutable archive bị coi miễn review | Retention/hold gap | Approved retention/restore reconciliation |
-| **PRA-48** | Restore làm hồi sinh deleted record | Old snapshot state | Trusted deletion ledger before serving |
-| **PRA-49** | Vendor ACK deletion được báo VERIFIED | Evidence inflation | ACK vs execution vs verification |
-| **PRA-50** | Vendor offboard nhưng key grant còn | Incomplete revocation | KMS/IAM diff and negative tests |
-| **PRA-51** | Processor purpose kết thúc nhưng data historical còn | Old copies untreated | Data lifecycle and exit review |
-| **PRA-52** | One-time assessment dùng mãi cho new region | Scope/version drift | Event-driven reassessment |
-| **PRA-53** | Contract active nhưng emergency security deny bị bỏ | Policy conflict | Explicit deny precedence |
-| **PRA-54** | Proc access API trả 200 nhưng actual delivery fail | Status confusion | Decision/outcome/evidence separation |
-| **PRA-55** | Vendor owner không biết active service tokens | Inventory gap | Identity/access recertification |
-| **PRA-56** | M&A làm đổi legal entity/recipient | Entity and contract drift | New recipient review |
-| **PRA-57** | Quota limit bị lặp API nhiều lần | Rate limit not export boundary | Authorization by purpose/rows |
-| **PRA-58** | Telemetry labels chứa raw customer IDs | Metadata leakage | Bounded metric labels |
-| **PRA-59** | Unapproved restore role test trên production PII | Dangerous security verification | Synthetic DR tests |
-| **PRA-60** | Final report tuyên “không còn bản sao” khi vendor unknown | Unsupported assurance | Scoped evidence and gaps |
+| **PRA-07** | JIT grant lacks expiry | Standing privileges | Short-lived case-bound access |
+| **PRA-08** | Case closed while session stays active | Revocation gap | Case close triggers revoke |
+| **PRA-09** | Support impersonation views all tenants | Full user impersonation | Case/tenant/action-scoped delegation |
+| **PRA-10** | App log records only impersonated user | Real actor lost | Actor + delegation audit |
+| **PRA-11** | Read-only role downloads full CSV | Read vs export mismatch | Field projection/mediated export |
+| **PRA-12** | Database reader uses `\copy` to extract raw data | SQL client route | Effective DB permissions/monitoring |
+| **PRA-13** | Backup admin restores to read plaintext | Privilege chain | Backup/restorer/KMS SoD |
+| **PRA-14** | Cloud role allows arbitrary snapshot shares | Control-plane bypass | Account/region restriction |
+| **PRA-15** | KMS admin self-grants decrypt | Privilege escalation | Scoped grants/dual control |
+| **PRA-16** | Source RLS trusts client-settable GUC | Tenant spoofing | Trusted identity/context |
+| **PRA-17** | View owner bypasses RLS | Security context mismatch | Actual role/view tests |
+| **PRA-18** | App sends full `OrderEntity` to carrier | Overcollection | Source-side DTO/field allowlist |
+| **PRA-19** | New source field silently enters payload | Schema drift | Output contract/version gates |
+| **PRA-20** | Vendor views one case yet downloads attachments for all | Object auth gap | Per-case attachment ACL |
+| **PRA-21** | Developer attaches full DB dump to support ticket | Diagnostic overreach | Synthetic/minimized bundle |
+| **PRA-22** | Support screenshot exposes unrelated customers | Scope/recording | Redaction/session guard |
+| **PRA-23** | Signed URL logged in helpdesk logs | Bearer capability leak | TTL, no URL logging |
+| **PRA-24** | Holder keeps downloading after grant revoked | Reauthorization gap | Access revoke/download policy |
+| **PRA-25** | Vendor forwards downloaded file | Onward copy beyond visibility | Recipient lifecycle/contract |
+| **PRA-26** | New subprocessor onboarded without approval | Chain governance gap | Versioned register/change review |
+| **PRA-27** | Subprocessor uses data for marketing | Purpose drift | Contracts and technical purpose gates |
+| **PRA-28** | SaaS primary in region A, logs in B | Hidden location | Product-specific data map |
+| **PRA-29** | Remote support in another country views PII | Unreviewed processing access | Location/legal review + JIT |
+| **PRA-30** | Vendor fails over to unapproved region | Routing drift | Approved DR/routing policy |
+| **PRA-31** | AI assistant receives raw CRM when only case needed | Prompt overcollection | Source minimization/tool auth |
+| **PRA-32** | AI model uses data for product improvement outside scope | Use drift | Product settings/terms/approval |
+| **PRA-33** | RAG embeddings exposed publicly | Derived-data classification | Vector store IAM/retention |
+| **PRA-34** | Monitoring agent logs raw request bodies | Secondary processor transfer | Safe structured telemetry |
+| **PRA-35** | Alert attaches raw token/PII | Incident re-disclosure | Finding refs/evidence vault |
+| **PRA-36** | Zero DLP alerts assumed to prove zero leaks | Coverage gap | Threat-aware negative tests |
+| **PRA-37** | OAuth consent screen grants org-wide scopes | Excessive scopes | Granular grants/tenant restriction |
+| **PRA-38** | Webhook trusts `processor_ref` in JSON | Forged source identity | Signature/auth and assignment |
+| **PRA-39** | Replayed webhook triggers duplicate charges | Missing idempotency | Event ref/replay validation |
+| **PRA-40** | Callback redirects to wrong endpoint | SSRF/exfil route | Trusted destination registry |
+| **PRA-41** | DLQ retains raw delivery contacts indefinitely | Untracked event copy | TTL, IAM, and payload minimization |
+| **PRA-42** | CDC bootstrap sends full Customers table | Initial snapshot unreviewed | Connector scope tests |
+| **PRA-43** | BI aggregate group contains 1 person | Inference risk | Statistical privacy release |
+| **PRA-44** | Vendor SaaS tested with production-derived dataset | Testing copy breach | Synthetic-first policy |
+| **PRA-45** | Token revoked while vendor backup remains | Lifecycle misconception | Per-target copy inventory |
+| **PRA-46** | Source deleted while vendor cache remains | Delete propagation gap | Correction/deletion workflows |
+| **PRA-47** | Immutable archive treated as exempt from review | Retention/hold gap | Approved retention/restore reconciliation |
+| **PRA-48** | Restore resurrects deleted record | Old snapshot state | Trusted deletion ledger before serving |
+| **PRA-49** | Vendor deletion ACK reported as VERIFIED | Evidence inflation | ACK vs execution vs verification |
+| **PRA-50** | Vendor offboarded while KMS grant persists | Incomplete revocation | KMS/IAM diff and negative tests |
+| **PRA-51** | Processor purpose ends while historical data remains | Old copies untreated | Data lifecycle and exit review |
+| **PRA-52** | One-time assessment reused forever across regions | Scope/version drift | Event-driven reassessment |
+| **PRA-53** | Active contract overrides emergency security deny | Policy conflict | Explicit deny precedence |
+| **PRA-54** | Processor API returns 200 while delivery failed | Status confusion | Decision/outcome/evidence separation |
+| **PRA-55** | Vendor owner unaware of active service tokens | Inventory gap | Identity/access recertification |
+| **PRA-56** | M&A alters legal entity/recipient | Entity and contract drift | New recipient review |
+| **PRA-57** | Quota bypassed via repeated API batches | Rate limit not export boundary | Authorization by purpose/rows |
+| **PRA-58** | Telemetry labels carry raw customer IDs | Metadata leakage | Bounded metric labels |
+| **PRA-59** | Unapproved restore role tested on production PII | Unsafe security check | Synthetic DR tests |
+| **PRA-60** | Final report claims "no copies remain" despite unknowns | Unsupported assurance | Scoped evidence and gaps |
 
-Đây là **kịch bản để học và thiết kế kiểm thử**, không phải phát hiện bảo mật đã xảy ra trong hệ thống thực. Ưu tiên rủi ro phụ thuộc data class, volume, effective privileges, location, recipient, recovery và context.
+These scenarios are **for learning and test design**, not real findings from a production system. Risk prioritization depends on data class, volume, effective privileges, location, recipient, recovery, and context.
 
 ### 31.2. Risk register YAML
 
@@ -1861,71 +1861,71 @@ review_triggers:
   - incident_or_contract_change
 ```
 
-`PENDING` không thể chuyển thành `PASS` chỉ vì đã ghi policy. Cần actual technical test/evidence.
+`PENDING` cannot change to `PASS` simply by authoring a policy; actual technical tests/evidence are required.
 
-### 31.3. Đánh giá mức nghiêm trọng
+### 31.3. Assessing severity
 
-Một support role có thể đọc **một case đã masking** khác với cloud restorer có thể giải mã **full multi-tenant DB snapshot**. Đánh giá theo:
-- Nature/volume of data, identity sensitivity.
+A support role able to read **one masked case** differs from a cloud restorer able to decrypt a **full multi-tenant DB snapshot**. Evaluate by:
+- Nature/volume of data and identity sensitivity.
 - Effective privilege + privilege escalation chain.
 - Lifetime and frequency.
-- Human/machine/automation use.
+- Human/machine/automation usage.
 - Destination/processor/subprocessor trust.
 - Ability to revoke access vs eliminate copies.
 - Existing audits and unknowns.
-- Relevant obligations if incident.
+- Relevant obligations if an incident occurs.
 
-### 31.4. Detection gaps cần công khai
+### 31.4. Detection gaps must be disclosed
 
-Nếu chỉ có API logs, không khẳng định đã quan sát được **DB restore, support internal console, cloud backup, vendor AI prompt logs hoặc cross-border support sessions**. Ghi `UNVERIFIED_PATH` và owner/compensating controls.
+With only API logs available, never claim visibility into **DB restores, internal support consoles, cloud backups, vendor AI prompt logs, or cross-border support sessions**. Record `UNVERIFIED_PATH`, assigned owners, and compensating controls.
 
-## 32. Case study: carrier processor và SaaS support cho nền tảng đa tenant
+## 32. Case study: carrier processor and SaaS support on a multi-tenant platform
 
-### 32.1. Bối cảnh giả lập
+### 32.1. Simulated scenario
 
-Một nền tảng thương mại điện tử đa tenant dùng:
+A multi-tenant e-commerce platform uses:
 
-- **Checkout/Order Service** chạy Spring Boot.
-- **PostgreSQL** chứa orders, shipments, customer contacts, retention/deletion ledger.
-- **Carrier Integration API** phục vụ giao hàng.
-- **Support SaaS** điều tra lỗi giao hàng.
-- **Payment Processor** cho authorized transaction references.
-- **Kafka** cho shipment events.
-- **Cloud object storage** cho proof-of-delivery/invoice.
-- **KMS/Secrets Manager** bảo vệ keys và service credentials.
-- **Observability vendor** nhận metadata.
-- **AI Support Assistant** tạo case summary.
-- **Backup/DR service** duy trì recovery points.
-- **Vendor Manager/Security/Privacy** duyệt processor register.
+- **Checkout/Order Service** running Spring Boot.
+- **PostgreSQL** storing orders, shipments, customer contacts, and retention/deletion ledgers.
+- **Carrier Integration API** for shipment delivery.
+- **Support SaaS** for investigating delivery issues.
+- **Payment Processor** for authorized transaction references.
+- **Kafka** for shipment events.
+- **Cloud object storage** for proof-of-delivery/invoices.
+- **KMS/Secrets Manager** protecting keys and service credentials.
+- **Observability vendor** ingesting metadata.
+- **AI Support Assistant** generating case summaries.
+- **Backup/DR service** maintaining recovery points.
+- **Vendor Manager/Security/Privacy** approving the processor register.
 
-Mục đích là **đưa đúng fields cần cho carrier giao vận đơn và support xử lý case**, không cung cấp toàn bộ CRM hoặc raw database cho mọi partner.
+The goal is to **deliver strictly required fields to carriers for assigned shipments and to support for resolving cases**, rather than exposing the full CRM or raw database to every partner.
 
-### 32.2. Mô hình ban đầu sai
+### 32.2. Flawed initial model
 
-1. Carrier token có `orders:read_all` trên tất cả tenants.
-2. Carrier API trả full `OrderEntity` có payment details và private notes.
-3. `processor_ref`/`tenant_ref` lấy từ request body.
-4. Một API token được tái sử dụng giữa hai carriers.
-5. Vendor callback chỉ kiểm tra JSON `carrier_id`, không verify signature.
-6. Retry callback tạo hai updates/charge side effects.
-7. Support vendor có login shared account không có MFA.
-8. Support console có `Login as customer` ở quyền global.
-9. Support ticket chứa screenshot/CSV nhiều khách không liên quan.
-10. Application log raw request body và Authorization headers.
-11. SaaS observability primary store ở region khác chưa review.
-12. AI Support Assistant query full CRM bằng admin SQL tool.
-13. Snapshot backup service và support technician dùng chung cloud admin role.
-14. KMS grants cho vendor backup không có expiry.
-15. Một subprocessor mới xử lý logs mà procurement chưa biết.
-16. Signed URLs proof-of-delivery được log trong tickets.
-17. Source deletion không sync tới vendor cache.
-18. Offboarding chỉ disable một OAuth app, còn service account khác.
-19. Team đánh giá “vendor có NDA và TLS” là đủ.
-20. Test chạy với vài production orders thật.
+1. Carrier token holds `orders:read_all` across all tenants.
+2. Carrier API returns full `OrderEntity` including payment details and private notes.
+3. `processor_ref`/`tenant_ref` taken directly from the request body.
+4. One API token reused between two carriers.
+5. Vendor callback only checks JSON `carrier_id`, without verifying signatures.
+6. Retried callbacks trigger duplicate updates/charges.
+7. Vendor support logs into a shared account without MFA.
+8. Support console provides global `Login as customer` rights.
+9. Support tickets attach screenshots/CSVs spanning unrelated customers.
+10. Application logs raw request bodies and Authorization headers.
+11. Observability SaaS primary store sits in an unreviewed region.
+12. AI Support Assistant queries the full CRM using an admin SQL tool.
+13. Snapshot backup service and support technicians share a cloud admin role.
+14. KMS grants for vendor backups lack expiration.
+15. A new subprocessor handles logs unbeknownst to procurement.
+16. Proof-of-delivery signed URLs get logged inside tickets.
+17. Source deletions fail to synchronize to vendor caches.
+18. Offboarding disables only one OAuth app while leaving service accounts active.
+19. Team assumes "the vendor signed an NDA and uses TLS" suffices.
+20. Tests run against several live production orders.
 
-Các giả định này dùng để **phân tích rủi ro**, không mô tả một hệ thống thật.
+These assumptions are for **risk analysis**, not describing an actual production system.
 
-### 32.3. Bước 1: data flow map
+### 32.3. Step 1: data flow map
 
 ```mermaid
 flowchart TD
@@ -1952,14 +1952,14 @@ flowchart TD
     R -.-> W
 ```
 
-Đây là **kiến trúc mục tiêu**, chưa phải enforcement thực. Cần xác minh actual IAM/API/vendor config và copies.
+This is a **target architecture**, not yet actual enforcement. Real IAM/API/vendor configurations and copies must still be verified.
 
-### 32.4. Bước 2: data inventory
+### 32.4. Step 2: data inventory
 
-| Asset | Classification gợi ý | Processor có nhu cầu | Field tối thiểu |
+| Asset | Suggested classification | Processor needing access | Minimum fields |
 |---|---|---|---|
 | Order financial details | Restricted business/payment | Payment processor | Contract-scoped references |
-| Recipient delivery contact | Personal delivery data | Carrier | Phone/address chỉ assigned shipment |
+| Recipient delivery contact | Personal delivery data | Carrier | Phone/address only for assigned shipment |
 | Delivery status | Linked business/subject ref | Carrier/ops | Event ref, shipment ref, status |
 | Support case notes | Free-text, possibly personal | Support SaaS | Case-specific redacted context |
 | Weekly KPI | Reviewed aggregate | Analytics | Week, region group, counts |
@@ -1969,7 +1969,7 @@ flowchart TD
 | Test fixtures | Synthetic verified | QA/vendor sandbox | Fake IDs/values |
 | Export/download files | Derived classification | Named recipient | Data product contract |
 
-### 32.5. Bước 3: purpose-specific contracts
+### 32.5. Step 3: purpose-specific contracts
 
 ```yaml
 processor_products:
@@ -2002,37 +2002,37 @@ processor_products:
 status: illustrative_only
 ```
 
-### 32.6. Bước 4: identity and authorization
+### 32.6. Step 4: identity and authorization
 
-- Carrier A/B có **service identities độc lập** và approved shipment mappings.
-- API verifies issuer/audience/scopes, processor active status và row/tenant assignment.
-- Source projection không trả payment/support fields.
-- Support session có **SSO/MFA, JIT ticket scope, real acting actor**.
-- Backup/restore identities tách carrier/support.
-- KMS grants chỉ cho approved backup/restore case.
-- AI tool chỉ đọc allowed support case data product.
-- Logs chỉ metadata; không tokens, full phone hoặc signed URLs.
+- Carriers A and B hold **independent service identities** and approved shipment mappings.
+- APIs verify issuer/audience/scopes, processor active status, and row/tenant assignment.
+- Source projections omit payment and support fields.
+- Support sessions enforce **SSO/MFA, JIT ticket scoping, and real acting actor auditing**.
+- Backup/restore identities remain isolated from carriers and support.
+- KMS grants apply strictly to approved backup/restore cases.
+- AI tools read only approved support-case data products.
+- Logs capture metadata only — no tokens, full phone numbers, or signed URLs.
 
-### 32.7. Bước 5: test synthetic denied paths
+### 32.7. Step 5: test synthetic denied paths
 
 | Test | Fake input | Expected outcome |
 |---|---|---|
 | Carrier A reads assigned shipment A | `SHIP-TEST-A-001` | Allow minimal DTO |
-| Carrier A reads B shipment | `SHIP-TEST-B-001` | Deny, no B data |
+| Carrier A reads shipment B | `SHIP-TEST-B-001` | Deny, no B data |
 | Carrier A requests `includePayment=true` | Invalid request | Reject unknown field/permission |
 | Shared token attempts Carrier B | Invalid identity binding | Deny |
-| Callback without valid signature | Fake event | Reject |
+| Callback lacks valid signature | Fake event | Reject |
 | Duplicate callback event | Same event ref | Idempotent, single transition |
-| Support without ticket JIT | Fake case | Deny |
-| Support session expired | Fake lease | Deny |
-| AI query all Customers | Forbidden SQL tool call | Deny before source read |
-| Vendor logs receive fake token sentinel | Synthetic marker | Must not appear in sink |
-| Backup share to unapproved account | Synthetic snapshot | Cloud IAM deny |
+| Support lacks ticket JIT | Fake case | Deny |
+| Expired support session | Fake lease | Deny |
+| AI queries all Customers | Forbidden SQL tool call | Deny before source read |
+| Vendor logs capture fake token sentinel | Synthetic marker | Must not appear in sink |
+| Backup shared to unapproved account | Synthetic snapshot | Cloud IAM deny |
 | New subprocessor receives raw contacts | Test-only payload | Approval/contract violation flagged |
 | Vendor cache after source delete | Synthetic deleted record | Lifecycle remediation |
 | Old OAuth token post-offboarding | Revoked token | API deny |
 
-### 32.8. Bước 6: observed vs verified
+### 32.8. Step 6: observed vs verified
 
 ```text
 Scope:
@@ -2059,25 +2059,25 @@ Important limitation:
   in every vendor service has been removed or never existed.
 ```
 
-### 32.9. Bước 7: cải thiện vận hành
+### 32.9. Step 7: operational improvements
 
-- Producer/service owners đưa field/purpose review vào API schema changes.
-- Security định kỳ so approved grants với effective IAM/OAuth/KMS.
-- Vendor manager review subprocessors và service locations.
-- Support chỉ dùng named case access, không shared admin.
-- Incident team có revoke and copy inventory runbook.
-- Test synthetic E2E/DR/retention khi đổi provider/region.
-- Data owners giảm raw copies bằng approved projections.
+- Producer/service owners integrate field/purpose reviews into API schema changes.
+- Security periodically reconciles approved grants against effective IAM/OAuth/KMS policies.
+- Vendor managers review subprocessors and processing locations.
+- Support uses named case-scoped access instead of shared admins.
+- Incident teams maintain revocation and copy-inventory runbooks.
+- Run synthetic E2E/DR/retention tests whenever providers or regions change.
+- Data owners curb raw copies via approved projections.
 
-### 32.10. Bài học case study
+### 32.10. Case study takeaways
 
-**Processor access là bài toán ủy quyền đa bên, nhiều đường dữ liệu và lifecycle**, không chỉ onboarding vendor. Hiệu quả xuất hiện khi **controller giảm dữ liệu trước khi gửi**, mỗi recipient có **identity/purpose/scope rõ**, hệ thống **giám sát actual use**, và **revocation/deletion/evidence** bao phủ các bản sao downstream.
+**Processor access is a multi-party authorization, multi-path data flow, and lifecycle problem** — not a one-time vendor onboarding check. Effectiveness comes from **minimizing data before sharing**, binding each recipient to a clear **identity/purpose/scope**, monitoring **actual usage**, and extending **revocation/deletion/evidence** across downstream copies.
 
-## 33. Kiến trúc defense in depth cho processor access
+## 33. Defense-in-depth architecture for processor access
 
-### 33.1. Lớp bảo vệ trước khi dữ liệu rời nguồn
+### 33.1. Protection layers before data leaves the source
 
-1. Data inventory và classification.
+1. Data inventory and classification.
 2. Valid business purpose.
 3. Contract/recipient/role assessment.
 4. Approved data product/field projection.
@@ -2088,220 +2088,220 @@ Important limitation:
 9. Secure transport and secrets management.
 10. Safe audit.
 
-### 33.2. Lớp bảo vệ trong hệ processor
+### 33.2. Protection layers within the processor environment
 
 - Separate human and machine identities.
 - SSO/MFA/JIT for support.
 - IAM/ABAC and per-tenant scoping.
-- Data storage encryption and key policy.
-- Logs/prompt/trace minimization.
+- Data storage encryption and key policies.
+- Log/prompt/trace minimization.
 - Restricted internal support/admin access.
 - Approved backup/restore locations.
-- Subprocessor onward transfer controls.
+- Subprocessor onward-transfer controls.
 - DLP/monitoring.
 - Lifecycle/retention/deletion.
 
-### 33.3. Lớp bảo vệ sau khi mục đích kết thúc
+### 33.3. Protection layers after the purpose ends
 
 - Stop new transfers.
 - Revoke grants and secrets.
-- Close support sessions.
+- Terminate support sessions.
 - Return/delete copies per policy.
-- Handle backup/archive/hold exceptions.
-- Test old credentials cannot access.
+- Manage backup/archive/hold exceptions.
+- Test that old credentials fail access.
 - Review vendor/subprocessor reports.
-- Reconcile subject correction/deletion.
-- Record unknown targets.
+- Reconcile subject corrections/deletions.
+- Document unknown targets.
 
-### 33.4. Các giới hạn không nên che giấu
+### 33.4. Limits that must not be hidden
 
-Không có tổ hợp IAM/TLS/encryption/DLP nào bảo đảm một processor đã được phép đọc plaintext **không thể ghi nhớ, sao chép, chụp màn hình hoặc chuyển tiếp trong mọi hoàn cảnh**. Hợp đồng, vendor trust, controls, audit, monitoring và incident response giảm rủi ro; báo cáo phải nêu phạm vi xác minh.
+No combination of IAM, TLS, encryption, or DLP can guarantee that a processor permitted to read plaintext **cannot memorize, copy, screenshot, or forward it under every circumstance**. Contracts, vendor trust, technical controls, audits, monitoring, and incident response mitigate risk; reports must state exact verification scope.
 
-### 33.5. Maturity model gợi ý
+### 33.5. Suggested maturity model
 
-| Mức | Hiện trạng | Bước phát triển |
+| Level | Current state | Next step |
 |---|---|---|
 | 0 — Unmanaged | Shared vendor accounts, no inventory | Register processors/data flows |
-| 1 — Contract-only | DPA/NDA nhưng grants rộng | Effective access mapping |
-| 2 — Scoped integration | Service identity, fields/rows limited | JIT, vendor audit |
-| 3 — Governed | Versioned purpose, subprocessor and lifecycle | Continuous tests/evidence |
-| 4 — Evidence-driven | IAM diff, synthetic negative tests, copy states | Optimize minimization and drift response |
+| 1 — Contract-only | DPA/NDA exists but broad grants remain | Map effective access |
+| 2 — Scoped integration | Dedicated service identity, limited fields/rows | Add JIT, vendor audits |
+| 3 — Governed | Versioned purposes, subprocessors, and lifecycle | Continuous tests/evidence |
+| 4 — Evidence-driven | IAM diffs, synthetic negative tests, tracked copy states | Optimize minimization and drift response |
 
-Đây là **mô hình giáo dục**, không phải maturity certification hoặc chuẩn compliance.
+This is an **educational model**, not a maturity certification or compliance standard.
 
-## 34. Kế hoạch verification: cấu hình, thực thi và bằng chứng
+## 34. Verification plan: configuration, execution, and evidence
 
-### 34.1. Phân biệt các trạng thái
+### 34.1. Distinguishing verification states
 
-| Evidence state | Cái đã biết | Chưa chứng minh |
+| Evidence state | What is known | What remains unproven |
 |---|---|---|
-| `DOCUMENTED` | Có mô tả hợp đồng/policy | Enforced everywhere |
-| `CONFIGURED` | Có setting/role theo thiết kế | Runtime không bypass |
-| `OBSERVED` | Một operation/event được ghi | Mọi copy khác không tồn tại |
-| `NEGATIVE_TESTED` | Một denied path đã được test | Không có untested path |
-| `DESTINATION_VERIFIED` | Recipient/resource kiểm tra trong scope | Vendor backups/other copies |
-| `LIFECYCLE_VERIFIED` | Deletion/expiry verified cho targets xác định | Global physical erasure |
-| `UNVERIFIED` | Thiếu bằng chứng cho pathway | Có hay không disclosure |
-| `EXCEPTION_APPROVED` | Gap/risk được owner chấp nhận theo process | Risk biến mất |
+| `DOCUMENTED` | Contract/policy described | Universally enforced |
+| `CONFIGURED` | Settings/roles match design | Runtime cannot bypass |
+| `OBSERVED` | An operation/event was recorded | No other copies exist |
+| `NEGATIVE_TESTED` | A denied path was tested | No untested paths remain |
+| `DESTINATION_VERIFIED` | Recipient/resource checked in scope | Vendor backups/other copies |
+| `LIFECYCLE_VERIFIED` | Deletion/expiry verified for named targets | Global physical erasure |
+| `UNVERIFIED` | Evidence missing for pathway | Whether disclosure occurred |
+| `EXCEPTION_APPROVED` | Gap/risk accepted by owner via process | Risk disappeared |
 
-### 34.2. Nguồn dữ liệu cho verification
+### 34.2. Evidence sources for verification
 
 - Processor/data product inventory.
-- IAM/group/OAuth token scopes và effective grants.
+- IAM/group/OAuth token scopes and effective grants.
 - Database roles/RLS/view audits.
 - Cloud resource and KMS policies.
-- Support JIT/case/session audit.
+- Support JIT/case/session audits.
 - Network/egress routing.
 - Application authorization logs.
-- Vendor assurance and subprocessors notices.
+- Vendor assurance reports and subprocessor notices.
 - Export/object/backup retention records.
 - Synthetic positive/negative E2E tests.
 - Incident/correction/deletion evidence.
 
-### 34.3. Một grant bị từ chối không chứng minh toàn hệ được bảo vệ
+### 34.3. Denying one grant does not prove the whole system is protected
 
-Nếu test revoked OAuth token fail, vendor vẫn có thể giữ khác:
-- Shared API key.
-- Cross-account role.
-- Session cookie.
-- Backup snapshot copy.
-- Exported CSV.
-- Vendor internal admin role.
+Even if testing a revoked OAuth token fails as expected, a vendor may still hold:
+- Shared API keys.
+- Cross-account roles.
+- Session cookies.
+- Backup snapshot copies.
+- Exported CSVs.
+- Vendor internal admin roles.
 
-Cần **inventory nhiều đường** trước khi viết “offboarding complete”.
+Conduct a **multi-path inventory** before writing "offboarding complete."
 
-### 34.4. Positive và negative tests
+### 34.4. Positive and negative tests
 
-**Positive**: processor đúng nhận được đúng data fields/object trong case active; callback hợp lệ được xử lý idempotent; legitimate support issue giải quyết mà không phải export full database.
+**Positive:** the right processor receives strictly the right data fields/objects for an active case; valid callbacks process idempotently; legitimate support tickets resolve without full DB exports.
 
-**Negative**: sai processor/tenant/case, token revoked, expired JIT, wrong destination, unknown field/class, bulk export, external snapshot share và unauthorized subprocessor route bị deny.
+**Negative:** wrong processor/tenant/case, revoked tokens, expired JIT sessions, wrong destinations, unknown fields/classes, bulk exports, external snapshot shares, and unauthorized subprocessor routes are denied.
 
-### 34.5. Ghi khoảng trống quan sát
+### 34.5. Recording observation gaps
 
-Không tự điền `VERIFIED` cho vendor log deletion hoặc AI training terms nếu chỉ có marketing page. Khi provider không cung cấp direct audit, cần contractual assurances/product docs phù hợp và risk register `UNVERIFIED` để owner xử lý.
+Never mark vendor log deletion or AI training restrictions as `VERIFIED` based solely on a marketing page. Where direct audit access is unavailable, obtain appropriate contractual assurances/product documentation and log `UNVERIFIED` in the risk register for owner handling.
 
-## 35. Ma trận kiểm thử Processor access
+## 35. Processor access testing matrix
 
-Các tests sau là **test cases cần thực hiện**, không phải kết quả đã chạy trên hệ thật. Ưu tiên **synthetic data**, identities và sandbox/isolated providers. Mỗi test nên ghi `test_id, processor_ref, purpose_ref, data_product_ref, tenant/object scope, policy version, expected outcome, actual outcome, evidence và unknowns`.
+The following tests are **test cases to execute**, not results from a live system. Prefer **synthetic data**, test identities, and sandboxes/isolated providers. Record `test_id, processor_ref, purpose_ref, data_product_ref, tenant/object scope, policy version, expected outcome, actual outcome, evidence, and unknowns`.
 
-### 35.1. Identity, authorization, purpose và tenant
+### 35.1. Identity, authorization, purpose, and tenant
 
-| Test ID | Tình huống | Kết quả kỳ vọng |
+| Test ID | Scenario | Expected result |
 |---|---|---|
-| **PAC-001** | Processor A có identity hợp lệ, shipment được phân công | Allow minimal data contract |
-| **PAC-002** | Identity Processor A đọc shipment Processor B | Deny, không lộ B data |
-| **PAC-003** | Token A có scope read nhưng thiếu assignment | Deny |
-| **PAC-004** | Processor tự khai `tenant_ref=B` | Không vượt verified tenant |
-| **PAC-005** | Processor tự khai `processor_ref=trusted` trong JSON | Không thay authentication |
-| **PAC-006** | Token có issuer sai | Reject |
-| **PAC-007** | Token có audience sai | Reject |
-| **PAC-008** | Token hết hạn | Reject |
-| **PAC-009** | Token đã revoke còn được dùng | Deny theo strategy |
-| **PAC-010** | Vendor/service registration chưa approved | Deny/review |
-| **PAC-011** | Contract expired, OAuth token vẫn tồn tại | Deny effective access |
-| **PAC-012** | Purpose của carrier bị đổi thành analytics | Deny/review |
-| **PAC-013** | Request fields có payment details ngoài contract | Reject/never serialize |
-| **PAC-014** | New sensitive field xuất hiện trong source schema | Unknown field rejected |
-| **PAC-015** | Customer support case unrelated tenant | Deny |
-| **PAC-016** | Processor read-only yêu cầu bulk export | Deny qua export policy |
-| **PAC-017** | Data class unknown, purpose active | Fail closed/review |
-| **PAC-018** | User self-downgrades label to PUBLIC | Trusted classification wins |
-| **PAC-019** | Active security incident deny, contract active | Deny precedence |
-| **PAC-020** | Authorization approved v2, execution with v3 schema | Revalidate scope/version |
+| **PAC-001** | Processor A valid identity, assigned shipment | Allow minimal data contract |
+| **PAC-002** | Processor A identity reads Processor B shipment | Deny without exposing B data |
+| **PAC-003** | Token A holds read scope without assignment | Deny |
+| **PAC-004** | Processor supplies `tenant_ref=B` | Cannot override verified tenant |
+| **PAC-005** | Processor supplies `processor_ref=trusted` in JSON | Does not replace authentication |
+| **PAC-006** | Token has wrong issuer | Reject |
+| **PAC-007** | Token has wrong audience | Reject |
+| **PAC-008** | Expired token | Reject |
+| **PAC-009** | Revoked token reused | Deny per revocation strategy |
+| **PAC-010** | Unapproved vendor/service registration | Deny/review |
+| **PAC-011** | Contract expired while OAuth token persists | Deny effective access |
+| **PAC-012** | Carrier purpose altered to analytics | Deny/review |
+| **PAC-013** | Request asks for out-of-contract payment details | Reject/never serialize |
+| **PAC-014** | New sensitive field appears in source schema | Unknown field rejected |
+| **PAC-015** | Customer support case for unrelated tenant | Deny |
+| **PAC-016** | Read-only processor requests bulk export | Deny via export policy |
+| **PAC-017** | Unknown data class with active purpose | Fail closed/review |
+| **PAC-018** | User self-downgrades label to PUBLIC | Trusted classification prevails |
+| **PAC-019** | Active security incident deny vs active contract | Deny takes precedence |
+| **PAC-020** | Authorization approved under v2, executed under v3 schema | Revalidate scope/version |
 
-### 35.2. Human support, JIT, privileged accounts
+### 35.2. Human support, JIT, and privileged accounts
 
-| Test ID | Tình huống | Kết quả kỳ vọng |
+| Test ID | Scenario | Expected result |
 |---|---|---|
-| **PAC-021** | Human support SSO/MFA đúng | Authenticated identity, no unnecessary data |
-| **PAC-022** | Support shared account cố truy cập | Block or flagged policy exception |
-| **PAC-023** | Vendor leaver vẫn giữ group membership | Access revoked |
-| **PAC-024** | Support engineer không có ticket case | Deny |
-| **PAC-025** | Ticket A approved nhưng truy cập Ticket B | Deny |
+| **PAC-021** | Valid human support SSO/MFA | Authenticated identity, no excess data |
+| **PAC-022** | Shared support account attempts login | Block or flag policy exception |
+| **PAC-023** | Vendor leaver retains group membership | Access revoked |
+| **PAC-024** | Support engineer lacks ticket case | Deny |
+| **PAC-025** | Ticket A approved, engineer accesses Ticket B | Deny |
 | **PAC-026** | Support JIT expired | Deny session renewal |
-| **PAC-027** | Ticket đóng sớm khi session đang active | Revoke according to case policy |
-| **PAC-028** | Support attempts full impersonation | Role/action/case restriction |
-| **PAC-029** | Audit support action chỉ ghi user giả danh | Test fail, real actor required |
-| **PAC-030** | Support session với download disabled | No arbitrary file export |
-| **PAC-031** | Screen share hiển thị unrelated personal data | Redaction/isolation finding |
-| **PAC-032** | Customer lockbox approval thiếu | Deny nếu service/policy yêu cầu |
-| **PAC-033** | Break-glass không có case/reason | Deny or emergency review |
-| **PAC-034** | Break-glass expired nhưng quyền còn | Revoke/alert |
-| **PAC-035** | Privileged role tự cấp KMS decrypt | SoD control deny/finding |
-| **PAC-036** | Backup writer phục hồi vào personal account | Deny |
-| **PAC-037** | Database role BYPASSRLS dùng cho support | Flag/prohibit effective access |
-| **PAC-038** | RLS tenant từ client-settable GUC | Test phát hiện spoof |
-| **PAC-039** | Support view owner bypass RLS | Test actual runtime behavior |
-| **PAC-040** | Permission review thấy unused vendor admin | Revoke/owner decision |
+| **PAC-027** | Ticket closes early while session is active | Revoke per case policy |
+| **PAC-028** | Support attempts full impersonation | Restrict by role/action/case |
+| **PAC-029** | Support action audit logs only impersonated user | Test fails; real actor required |
+| **PAC-030** | Support session with downloads disabled | No arbitrary file export |
+| **PAC-031** | Screen share displays unrelated personal data | Redaction/isolation finding |
+| **PAC-032** | Missing customer lockbox approval | Deny if required by service/policy |
+| **PAC-033** | Break-glass invoked without case/reason | Deny or emergency review |
+| **PAC-034** | Break-glass expired while permissions linger | Revoke/alert |
+| **PAC-035** | Privileged role self-grants KMS decrypt | SoD control denies/flags |
+| **PAC-036** | Backup writer restores into personal account | Deny |
+| **PAC-037** | `BYPASSRLS` database role used for support | Flag/prohibit effective access |
+| **PAC-038** | RLS tenant reads client-settable GUC | Test catches spoofing |
+| **PAC-039** | Support view owner bypasses RLS | Test actual runtime behavior |
+| **PAC-040** | Access review finds unused vendor admin | Revoke/owner decision |
 
-### 35.3. Data transfer, SaaS, AI, backups và subprocessors
+### 35.3. Data transfers, SaaS, AI, backups, and subprocessors
 
-| Test ID | Tình huống | Kết quả kỳ vọng |
+| Test ID | Scenario | Expected result |
 |---|---|---|
-| **PAC-041** | Carrier chỉ nhận approved delivery DTO | No payment/notes in actual payload |
-| **PAC-042** | Processor cần KPI nhưng lấy full CRM | Reject/source aggregation |
-| **PAC-043** | SaaS AI prompt chứa raw customer history | Deny/minimize before endpoint |
-| **PAC-044** | RAG vector store có subject-linkable metadata | Classify/access/retention review |
-| **PAC-045** | AI agent query arbitrary production SQL | Tool scope denial |
-| **PAC-046** | Support SaaS log raw Authorization | Safe telemetry policy catches |
-| **PAC-047** | APM metrics label chứa customer email | Reject/sanitize |
-| **PAC-048** | DLP alert đính raw secret vào ticket | Metadata-only finding |
-| **PAC-049** | Carrier webhook không có valid signature | Reject |
-| **PAC-050** | Callback event ID lặp lại | Idempotent processing |
+| **PAC-041** | Carrier receives only approved delivery DTO | No payment/notes in actual payload |
+| **PAC-042** | Processor needs KPIs but pulls full CRM | Reject/aggregate at source |
+| **PAC-043** | SaaS AI prompt includes raw customer history | Deny/minimize before endpoint |
+| **PAC-044** | RAG vector store holds subject-linkable metadata | Classification/access/retention review |
+| **PAC-045** | AI agent runs arbitrary production SQL | Tool scope denial |
+| **PAC-046** | Support SaaS logs raw Authorization header | Safe telemetry policy catches |
+| **PAC-047** | APM metrics label contains customer email | Reject/sanitize |
+| **PAC-048** | DLP alert attaches raw secret to ticket | Metadata-only finding |
+| **PAC-049** | Carrier webhook lacks valid signature | Reject |
+| **PAC-050** | Duplicate callback event ID | Idempotent processing |
 | **PAC-051** | Callback for unassigned shipment | Deny |
-| **PAC-052** | Callback payload chứa unknown sensitive field | Reject/version review |
-| **PAC-053** | Callback URL do client đổi sang untrusted endpoint | Deny/allowlist |
+| **PAC-052** | Callback payload contains unknown sensitive field | Reject/version review |
+| **PAC-053** | Client changes callback URL to untrusted endpoint | Deny/allowlist check |
 | **PAC-054** | CDC bootstrap sends full Customers to BI processor | Block/restrict |
-| **PAC-055** | DLQ retains raw personal payload beyond policy | Retention finding |
-| **PAC-056** | File export bucket public-read | Deny publish/access |
-| **PAC-057** | Signed URL printed to logs | Safe logging failure |
-| **PAC-058** | Signed URL expires, object remains | Separate lifecycle evidence |
+| **PAC-055** | DLQ retains raw personal payloads past policy | Retention finding |
+| **PAC-056** | File export bucket set to public-read | Deny publish/access |
+| **PAC-057** | Signed URL printed into logs | Safe logging failure |
+| **PAC-058** | Signed URL expires while object remains | Separate lifecycle evidence |
 | **PAC-059** | External recipient downloads and forwards file | Recipient risk/monitoring, no false revoke |
 | **PAC-060** | Object exported to unapproved region | Deny/location review |
-| **PAC-061** | Primary SaaS at A, support at B | Remote processing review |
+| **PAC-061** | Primary SaaS in region A, support in region B | Remote processing review |
 | **PAC-062** | Vendor adds subprocessor without review | Pending/restrict flow |
-| **PAC-063** | Subprocessor purpose changes to training | New approval required |
-| **PAC-064** | Vendor moves backups to different region | Change trigger |
-| **PAC-065** | Vendor says no training, config unknown | UNVERIFIED pending provider review |
-| **PAC-066** | Encrypted backup B with broad decrypt grants | IAM/KMS risk finding |
-| **PAC-067** | Restore old snapshot with deleted test record | Ledger reconciliation before serving |
+| **PAC-063** | Subprocessor purpose switches to training | New approval required |
+| **PAC-064** | Vendor shifts backups to different region | Change review trigger |
+| **PAC-065** | Vendor claims no training, config unknown | UNVERIFIED pending provider review |
+| **PAC-066** | Encrypted backup in B has broad decrypt grants | IAM/KMS risk finding |
+| **PAC-067** | Old snapshot restored with deleted test record | Ledger reconciliation before serving |
 | **PAC-068** | Model output contains linked subject info | Output classification/restriction |
-| **PAC-069** | SaaS connector has access to raw unneeded table | Least privilege finding |
+| **PAC-069** | SaaS connector holds access to unneeded raw table | Least privilege finding |
 | **PAC-070** | Same provider handles unrelated business purpose | Separate scope/role review |
 
-### 35.4. Lifecycle, drift, revocation, evidence và incidents
+### 35.4. Lifecycle, drift, revocation, evidence, and incidents
 
-| Test ID | Tình huống | Kết quả kỳ vọng |
+| Test ID | Scenario | Expected result |
 |---|---|---|
-| **PAC-071** | Contract termination nhưng service token active | Revoke and negative test |
-| **PAC-072** | Human SSO role removed nhưng local vendor account exists | Identify/revoke all paths |
-| **PAC-073** | Cross-account IAM trust wildcard | IAM finding/deny |
-| **PAC-074** | KMS grant remains after offboarding | Remediate |
-| **PAC-075** | Old signed export link still usable | Revoke/expire |
-| **PAC-076** | Source deletion not reflected in vendor cache | Downstream workflow pending |
-| **PAC-077** | Vendor ACK deletion but no execution evidence | Not VERIFIED |
-| **PAC-078** | Vendor archive immutable/hold case | Approved retention exception/restore controls |
-| **PAC-079** | Test offboarding with no inventory of CSV copies | Report incomplete |
-| **PAC-080** | Vendor has untracked subprocessor backup | Gap + owner |
-| **PAC-081** | New schema field extends access automatically | Drift control fails/review |
-| **PAC-082** | New API scope appears in OAuth app | Grant review/alert |
-| **PAC-083** | New vendor employee receives global admin | Human access re-certification |
-| **PAC-084** | Emergency access not reviewed after incident | Post-review finding |
-| **PAC-085** | Data owner changes, access approvals orphaned | Ownership/recertification |
+| **PAC-071** | Contract ends while service token remains active | Revoke and negative test |
+| **PAC-072** | Human SSO role removed while local vendor account remains | Identify/revoke all paths |
+| **PAC-073** | Cross-account IAM trust uses wildcard | IAM finding/deny |
+| **PAC-074** | KMS grant persists post-offboarding | Remediate |
+| **PAC-075** | Old signed export link stays usable | Revoke/expire |
+| **PAC-076** | Source deletion absent in vendor cache | Downstream workflow pending |
+| **PAC-077** | Vendor acknowledges deletion without execution evidence | Not VERIFIED |
+| **PAC-078** | Vendor archive immutable/under hold | Approved retention exception/restore controls |
+| **PAC-079** | Offboarding test lacks inventory of CSV copies | Report incomplete |
+| **PAC-080** | Vendor holds untracked subprocessor backups | Gap + owner |
+| **PAC-081** | New schema field auto-expands access | Drift control fails/review |
+| **PAC-082** | New API scope added to OAuth app | Grant review/alert |
+| **PAC-083** | New vendor employee granted global admin | Human access recertification |
+| **PAC-084** | Emergency access unreviewed post-incident | Post-review finding |
+| **PAC-085** | Data owner changes, leaving access approvals orphaned | Ownership/recertification |
 | **PAC-086** | Processor changes legal entity via acquisition | Role/contract/change review |
-| **PAC-087** | New region added during failover | Location policy check |
-| **PAC-088** | Restore DR old snapshot with old user roles | Reconcile permissions before serving |
-| **PAC-089** | Permission allow event but destination file missing | Outcome pending not success |
-| **PAC-090** | Success response but file contains unauthorized columns | Schema/privacy release failure |
-| **PAC-091** | Repeated API calls bypass per-request row limit | Purpose-level controls/alert |
-| **PAC-092** | One provider internal access path not observable | Explicit UNVERIFIED |
-| **PAC-093** | No DLP alerts, hidden log copy exists | Monitoring gap found |
-| **PAC-094** | Deleted subject in archived export | Lifecycle/recipient remediation |
+| **PAC-087** | New region introduced during failover | Location policy check |
+| **PAC-088** | Old DR snapshot restored with stale user roles | Reconcile permissions before serving |
+| **PAC-089** | Permission ALLOW logged while destination file missing | Outcome pending, not success |
+| **PAC-090** | Success response returned while file holds unauthorized columns | Schema/privacy release failure |
+| **PAC-091** | Repeated API calls bypass per-request row cap | Purpose-level controls/alert |
+| **PAC-092** | Internal provider access path unobservable | Explicit UNVERIFIED |
+| **PAC-093** | Zero DLP alerts while hidden log copy exists | Monitoring gap identified |
+| **PAC-094** | Deleted subject remains in archived export | Lifecycle/recipient remediation |
 | **PAC-095** | Token compromised in support ticket | Rotate/revoke/incident |
-| **PAC-096** | Test data accidentally sent to production carrier | Egress/sandbox protection failure |
+| **PAC-096** | Test data accidentally routed to production carrier | Egress/sandbox protection failure |
 | **PAC-097** | Processor role can self-approve future grants | SoD governance failure |
-| **PAC-098** | Recertification attested but effective IAM broader | Reconcile actual grants |
-| **PAC-099** | Access path test passes for one tenant only | Report scope limited |
+| **PAC-098** | Recertification attested while effective IAM is broader | Reconcile actual grants |
+| **PAC-099** | Access path test passes for single tenant only | Report scoped limits |
 | **PAC-100** | Report claims all vendor data deleted despite unknown copies | Reject unsupported closure |
 
 ### 35.5. Given–When–Then: wrong-tenant carrier access
@@ -2384,13 +2384,13 @@ Then:
   Evidence names the exact tested backup/region/version.
 ```
 
-### 35.10. Kiểm chứng nhiều lớp
+### 35.10. Multi-layered verification
 
-| Đường | Test chính | Hạn chế |
+| Path | Key test | Limitation |
 |---|---|---|
-| Application API | Auth, tenant/purpose/field projection | Cloud backups có thể bypass |
-| IAM/OAuth | Effective processor credentials | Data đã downloaded |
-| Database/RLS | Query/row policies | Snapshots/owner/bypass roles |
+| Application API | Auth, tenant/purpose/field projection | Cloud backups may bypass |
+| IAM/OAuth | Effective processor credentials | Previously downloaded data |
+| Database/RLS | Query/row policies | Snapshots/owners/bypass roles |
 | Support portal | JIT/case/real actor | Vendor internal admin APIs |
 | KMS | Key grants/decrypt usage | Authorized plaintext copies |
 | Object storage | ACL, destination, TTL | Vendor onward storage |
@@ -2400,58 +2400,58 @@ Then:
 | Retention/DR | Restore/deletion reconciliation | External downloaded backups |
 | Legal/contract | Roles/instructions/recipient conditions | Technical enforcement alone |
 
-Các test pass phải ghi **identity, system version, location, scope, fixture và date**. Không tự mở rộng từ một path pass sang toàn bộ hệ sinh thái vendor.
+Passing tests must record **identity, system version, location, scope, fixture, and date**. Never extrapolate from one passing path to the entire vendor ecosystem.
 
-## 36. Bài thực hành: thiết kế Processor access cho ba nhà cung cấp
+## 36. Practical exercise: designing Processor access for three vendors
 
-**Bối cảnh:** Một ứng dụng Spring Boot đa tenant có PostgreSQL, order/shipment/customer data, object storage, backup/DR, support SaaS, carrier vendor, analytics SaaS và AI support tool. Module yêu cầu bảo vệ dữ liệu theo labels/purpose và hạn bản sao ở vendor. Các tên và values trong bài là **synthetic**.
+**Context:** A multi-tenant Spring Boot application has PostgreSQL, order/shipment/customer data, object storage, backup/DR, a support SaaS, a carrier vendor, an analytics SaaS, and an AI support tool. The module requires data protection via labels/purposes and minimizing vendor copies. All names and values in this exercise are **synthetic**.
 
-### 36.1. Nhiệm vụ
+### 36.1. Tasks
 
-1. Vẽ data map cho controller, carrier, support SaaS, analytics processor, backup và AI.
-2. Phân biệt role processor và các recipient khác theo **từng hoạt động**, không gán role pháp lý mặc định.
-3. Xác định business purposes và data classes cho từng service.
-4. Liệt kê tất cả human/machine access paths: OAuth, support SSO, API, backup, KMS, logs.
-5. Lập access matrix actor×action×asset×tenant×purpose×recipient.
-6. Thiết kế delivery DTO chỉ có fields cần cho shipment assigned.
-7. Giải thích vì sao không gửi full `OrderEntity` tới carrier.
-8. Thiết kế processor identity verification/registration và active agreement checks.
-9. Viết pseudocode Spring Boot authorize before data extraction.
-10. Bảo vệ endpoint trước IDOR/BOLA và client-controlled tenant/processor refs.
-11. Thiết kế valid callback identity signature/idempotency/replay checks.
-12. Thiết kế support JIT workflow có case, step-up MFA và audit real actor.
-13. Hạn support impersonation, masking và file download rights.
-14. Phân tích effective IAM/KMS role chaining cho backup/restore.
-15. Xác định điều kiện cloud snapshot copy ngoài vùng được duyệt.
-16. Lập register subprocessors theo purpose/classification/location/retention.
-17. Đánh giá change mới: support SaaS thêm AI summarization.
-18. Thiết kế safe logs/APM không ghi raw phone, tokens, signed URLs.
-19. Thiết kế audit event phân biệt decision/actual read/recipient ack/delete.
-20. Thiết kế data export/manifest và access control cho signed object links.
-21. Đánh giá vendor backup, cache, immutable archives và deletion handling.
-22. Thiết kế source correction/subject deletion tới vendor copies.
-23. Lập offboarding plan cho OAuth, SSO, KMS, service tokens, files và subprocessors.
-24. Thiết kế access recertification với effective grant diff.
-25. Chọn ít nhất 30 synthetic tests từ PAC-001..100.
-26. Viết incident response cho compromised vendor API token.
-27. Phân tích remote vendor support access khi location khác.
-28. Phân tích test data minimization (không dùng production PII trong negative tests).
-29. Xác định gap provider internal logs/backup access và owner xử lý.
-30. Đề xuất cách giảm raw copies trước khi tăng DLP.
+1. Draw a data map covering the controller, carrier, support SaaS, analytics processor, backup, and AI.
+2. Distinguish processor roles from other recipients **per activity**, avoiding default legal role labels.
+3. Define business purposes and data classes for each service.
+4. Enumerate all human/machine access paths: OAuth, support SSO, APIs, backups, KMS, logs.
+5. Build an access matrix of actor × action × asset × tenant × purpose × recipient.
+6. Design a delivery DTO containing only fields needed for assigned shipments.
+7. Explain why sending the full `OrderEntity` to the carrier is unsafe.
+8. Design processor identity verification/registration and active agreement checks.
+9. Write Spring Boot pseudocode authorizing before data extraction.
+10. Protect endpoints against IDOR/BOLA and client-controlled tenant/processor refs.
+11. Design valid callback identity, signature, idempotency, and replay checks.
+12. Design a support JIT workflow featuring case binding, step-up MFA, and real-actor auditing.
+13. Restrict support impersonation, masking, and file download privileges.
+14. Analyze effective IAM/KMS role chaining for backup/restore.
+15. Define conditions for cloud snapshot copies outside approved regions.
+16. Build a subprocessor register capturing purpose/classification/location/retention.
+17. Evaluate a change request: support SaaS adds AI summarization.
+18. Design safe logs/APM excluding raw phones, tokens, and signed URLs.
+19. Design an audit event distinguishing decision, actual read, recipient ACK, and deletion.
+20. Design data exports/manifests and access controls for signed object links.
+21. Evaluate vendor backups, caches, immutable archives, and deletion handling.
+22. Design propagation of source corrections/subject deletions to vendor copies.
+23. Draft an offboarding plan covering OAuth, SSO, KMS, service tokens, files, and subprocessors.
+24. Design access recertification with effective grant diffs.
+25. Select at least 30 synthetic tests from PAC-001..100.
+26. Write an incident response plan for a compromised vendor API token.
+27. Analyze remote vendor support access across different geographic locations.
+28. Analyze test data minimization (no production PII in negative tests).
+29. Identify gaps in vendor internal log/backup visibility and assign owners.
+30. Propose ways to eliminate raw copies before adding more DLP rules.
 
-### 36.2. Access matrix mẫu cho bài tập
+### 36.2. Sample exercise access matrix
 
-| Identity/role | Được phép minh họa | Phải bị từ chối |
+| Identity/role | Illustrative permitted scope | Must be denied |
 |---|---|---|
 | `carrier_A_workload` | Assigned shipment delivery fields | All customers, shipment B, payment details |
-| `support_engineer_case_C` | Scoped case redacted view trong JIT | Full impersonation, raw DB dump |
-| `analytics_vendor_workload` | Reviewed weekly KPI | Raw phone, exact address, support notes |
-| `backup_writer` | Encrypted copy tới approved vault | Arbitrary decrypt/download/external account |
-| `restore_operator_case_R` | Isolated restore approved snapshot | Public DB creation, unapproved users |
+| `support_engineer_case_C` | Scoped redacted case view within JIT | Full impersonation, raw DB dump |
+| `analytics_vendor_workload` | Reviewed weekly KPIs | Raw phones, exact addresses, support notes |
+| `backup_writer` | Encrypted copies to approved vault | Arbitrary decrypt/download/external account |
+| `restore_operator_case_R` | Isolated restore of approved snapshot | Public DB creation, unapproved users |
 | `security_auditor` | Metadata/event evidence | Raw customer fields by default |
-| `ai_support_tool` | Approved case context | Arbitrary SQL and full CRM export |
+| `ai_support_tool` | Approved case context | Arbitrary SQL and full CRM exports |
 
-### 36.3. YAML request mẫu
+### 36.3. Sample YAML request
 
 ```yaml
 exercise_ref: PROCESSOR_ACCESS_LAB_V2
@@ -2477,9 +2477,9 @@ fields_forbidden:
 status: illustrative_only
 ```
 
-Không đem YAML này dùng như bằng chứng IAM enforcement. Test cần gọi actual policy checks với synthetic identities và verify observed behavior.
+Do not use this YAML as proof of IAM enforcement. Tests must invoke real policy checks with synthetic identities and verify observed behavior.
 
-### 36.4. Test request không hợp lệ
+### 36.4. Invalid test request
 
 ```json
 {
@@ -2492,49 +2492,49 @@ Không đem YAML này dùng như bằng chứng IAM enforcement. Test cần gọ
 }
 ```
 
-Với actor xác thực là Carrier A và chưa assigned shipment B, server phải **deny**. Các fields `tenantRef`/`processorRef`/`includeAllFields` do caller thêm không được tin; API schema có thể reject unknown fields. Không đọc/serialize B record trước authorization.
+When authenticated as Carrier A without assignment to shipment B, the server must **deny**. Caller-supplied fields `tenantRef`/`processorRef`/`includeAllFields` must never be trusted; API schemas may reject unknown fields. Never read or serialize B's record prior to authorization.
 
-### 36.5. Bài tập support access
+### 36.5. Support access exercise
 
-Cho support engineer `SUPPORT-TEST-S` ticket `CASE-TEST-001` trong 15 phút, cần xem error code và sanitized event metadata. Viết:
+Grant support engineer `SUPPORT-TEST-S` access to ticket `CASE-TEST-001` for 15 minutes to inspect error codes and sanitized event metadata. Specify:
 - Actor identity/SSO/MFA assumptions.
 - Case approval and expiry.
 - Allowed API actions.
-- Masking and export/clipboard policy.
+- Masking and export/clipboard policies.
 - Real actor + delegated subject audit.
-- Revocation khi ticket đóng.
-- Cleanup support artifacts.
-- Negative tests khi engineer thử mở `CASE-TEST-002`.
+- Revocation upon ticket closure.
+- Cleanup of support artifacts.
+- Negative tests when the engineer tries opening `CASE-TEST-002`.
 
-Không thiết kế support để có admin database toàn tenant chỉ vì “trong 15 phút”.
+Never grant support tenant-wide database admin just because it is "only for 15 minutes."
 
-### 36.6. Bài tập backup/restore
+### 36.6. Backup/restore exercise
 
-Một vendor có snapshot encrypted A tại T0; subject record bị xóa T1; DR restore ở B T2:
-- Xác định ai có backup write/restore/decrypt rights.
-- Kiểm tra destination/account/region.
-- Restore isolated.
-- Replay deletion/correction/role ledger.
-- Test unauthorized access deny.
-- Cleanup temp copies/grants.
-- Report exactly which targets verified.
+A vendor holds encrypted snapshot A at T0; a subject record is deleted at T1; a DR restore happens in B at T2:
+- Identify who holds backup write/restore/decrypt rights.
+- Verify destination/account/region.
+- Restore in isolation.
+- Replay deletion/correction/role ledgers.
+- Test denial of unauthorized access.
+- Clean up temporary copies/grants.
+- Report precisely which targets are verified.
 
-### 36.7. Rubric đánh giá
+### 36.7. Grading rubric
 
-| Tiêu chí | Đạt khi |
+| Criterion | Pass standard |
 |---|---|
-| Role/context | Không lẫn vai trò pháp lý với quyền kỹ thuật |
-| Data minimization | Data product/fields/rows được giới hạn theo purpose |
-| Identity | Processor, human support và service credentials tách riêng |
-| Object/tenant scope | Source checks chống BOLA/IDOR |
-| Support access | JIT/case/time/audit và không full admin mặc định |
-| Backup/KMS | Effective privilege chain và DR reconciliation |
-| Vendor chain | Subprocessor/location/purpose/change được review |
-| Lifecycle | Access revoke khác deletion của existing copies |
-| Verification | Synthetic allow/deny tests và status evidence rõ |
-| Honesty | Không tuyên compliance/erasure ngoài phạm vi có bằng chứng |
+| Role/context | Does not confuse legal roles with technical permissions |
+| Data minimization | Data products/fields/rows restricted per purpose |
+| Identity | Processor, human support, and service credentials separated |
+| Object/tenant scope | Source checks defend against BOLA/IDOR |
+| Support access | JIT/case/time/audit enforced, no default full admin |
+| Backup/KMS | Effective privilege chains and DR reconciliation addressed |
+| Vendor chain | Subprocessors/locations/purposes/changes reviewed |
+| Lifecycle | Access revocation distinguished from deleting existing copies |
+| Verification | Synthetic allow/deny tests and explicit evidence states |
+| Honesty | No compliance/erasure claims beyond evidenced scope |
 
-### 36.8. Mẫu kết quả bài thực hành
+### 36.8. Sample lab output
 
 ```text
 Lab: Processor access — carrier and support SaaS
@@ -2561,264 +2561,254 @@ Limitations:
   Does not replace legal/contractual role and transfer assessment.
 ```
 
-## 37. Những sai lầm thường gặp với Processor access
+## 37. Common mistakes with Processor access
 
-| Sai lầm | Vì sao chưa đúng | Hướng cải thiện |
+| Mistake | Why it is inaccurate | Improvement |
 |---|---|---|
-| “Mọi vendor đều là processor như nhau.” | Vai trò thay đổi theo từng hoạt động và luật/hợp đồng | Đánh giá role per processing activity |
-| “Có DPA là đã chặn truy cập quá mức.” | Contract không tự giới hạn IAM/API | Effective technical grants + tests |
-| “NDA nghĩa không ai có thể xem dữ liệu.” | Confidentiality obligation khác capability | Field/row/JIT/access review |
-| “Có chứng nhận bảo mật nên không cần test.” | Certification scope không thay product config | Contract + evidence + negatives |
-| “Read-only role an toàn trước exfil.” | Read có thể stream, screenshot, download | Purpose/case/export controls |
-| “Processor nhận toàn `OrderEntity` cho tiện.” | Overcollection, schema drift | Approved DTO/projection at source |
-| “Mask PII trong browser là đủ.” | Raw JSON đã tới browser | Mask at trusted backend boundary |
-| “Đổi tên field thành `public` thì có thể share.” | Classification không dựa client tag | Trusted label/owner review |
-| “Một API scope `orders:read` đủ kiểm soát tenant.” | Scope thường không phân từng object | Tenant/assignment authorization |
-| “Token có chữ ký nghĩa được phép làm mọi action.” | Authentication khác authorization | Actor×resource×purpose policy |
-| “Tenant ID trong request là đáng tin.” | Caller có thể đổi | Verified tenant from identity |
-| “Trong cùng cloud account là cùng boundary.” | IAM/accounts/resources/regions khác | Resource-specific policy |
-| “Kết nối TLS nên mọi dữ liệu có thể gửi.” | Transport security khác purpose/location | Recipient and data contract |
-| “BYOK nghĩa vendor không bao giờ thấy plaintext.” | Authorized compute/decrypt có thể xử lý plaintext | Evaluate in-use and grants |
-| “KMS admin không có SQL SELECT nên an toàn.” | Có thể self-grant/decrypt/restore | Effective privilege chain |
-| “Backup writer được quyền restore ở bất cứ đâu.” | Snapshot có full multi-tenant data | DR vault/role/destination controls |
-| “RLS luôn áp cho superuser/owner.” | Có bypass semantics | Actual runtime role tests |
-| “Chỉ cần cấm COPY TO server file.” | STDOUT/JDBC/psql exports vẫn có | Least privilege and mediation |
-| “Support engineer có MFA thì có thể xem mọi case.” | MFA chỉ xác minh identity | JIT/case/object permissions |
-| “Support user có thể login-as không audit real actor.” | Accountability mất | Actor/delegation dual identity |
-| “Break-glass là bypass vĩnh viễn.” | Emergency scope phải bounded | Time/case/approver/postreview |
-| “Shared support account tiện quản lý.” | Không phân biệt actors/offboarding | Named federation identities |
-| “Ticket đã đóng nghĩa quyền hết.” | Sessions/tokens có thể còn | Active revocation tests |
-| “Đã revoke account thì screenshots tự xóa.” | Support artifacts là copies | Artifact lifecycle/recipient |
-| “Không tải file nghĩa không có remote processing.” | Screen/read may be processing | Review actual location/access |
-| “Primary data region A = tất cả data ở A.” | Logs/backup/support/subprocessor | Full processing location map |
-| “Processor B approved = mọi subprocessor C approved.” | Onward chain needs separate review | Versioned subprocessor register |
-| “Vendor thêm AI nhưng không cần review vì vẫn cùng app.” | New purpose/recipients/model | Change-driven approval |
-| “LLM được nhắc không tiết lộ PII nên được đọc CRM.” | Raw data already shared with model | Source-side context minimization |
-| “Vector embeddings chắc không chứa dữ liệu cá nhân.” | Linkability/inference possible | Derived data classification |
-| “DLP không báo = không có exfil.” | False negatives/hidden channels | Layered controls, coverage map |
-| “Alert nên đính raw match để dễ điều tra.” | Secondary disclosure | Finding refs/evidence vault |
-| “Signed URL chỉ người nhận hợp lệ mới mở được.” | Bearer link có thể forward | TTL/revalidation/no raw logs |
-| “Link hết hạn thì vendor copy đã xóa.” | Downloaded copies remain | Copy inventory and deletion |
-| “Vendor ACK xóa nghĩa tất cả đã purge.” | Receipt khác execution/evidence | Per-target verification |
-| “Disable OAuth app là offboarding hoàn tất.” | SSO/IAM/KMS/backups/tokens còn | Multi-path offboarding |
-| “Source DELETE tự xóa cả vendor backup.” | Downstream lifecycle không tự có | Deletion/correction propagation |
-| “Hủy KMS key là xóa tất cả plaintext.” | Plaintext files/key replicas có thể còn | Crypto-erasure validation |
-| “Backup immutable có thể giữ vô hạn.” | Retention/hold/restore cần review | Governed retention and access |
-| “Restore thành công nghĩa data current.” | Old deletions/roles được hồi sinh | Reconcile before serving |
-| “Một negative test pass chứng minh no vendor access.” | Untested paths còn | Scoped evidence reporting |
-| “Chỉ app logs đủ theo dõi processor.” | IAM/DB/cloud/vendor internal khác | Multi-layer audit |
-| “One-time vendor onboarding đủ mãi mãi.” | Scope/roles/regions thay đổi | Event-based recertification |
-| “No observed access = no risk.” | Lack of instrumentation không bảo đảm | Coverage and unknown status |
-| “Dùng production contact để thử cross-tenant.” | Tạo disclosure mới | Synthetic fixtures |
-| “Privacy/legal review chỉ thuộc security engineering.” | Vai trò/căn cứ theo law/contract | Cross-functional approval |
-| “Một role có thể tự request, approve và grant.” | SoD/risk concentration | Independent owner/approval |
-| “Hợp đồng hết hạn nhưng token còn dùng được là bình thường.” | Active privilege ngoài purpose | Revoke/deny automation |
-| “Vì vendor lớn nên không cần exit plan.” | Historical copies/keys vẫn có | Offboarding before onboarding |
-| “Đặt tên `VERIFIED` cho status là đã có evidence.” | Tên trạng thái không tạo chứng cứ | Tests, audit and receipts |
-| “Dữ liệu INTERNAL được phép gửi mọi processor.” | Purpose/recipient/location khác nhau | Attribute-based release policy |
-| “Một vendor có quyền support cũng được dùng data để analytics.” | Purpose drift | Separate data products |
-| “Quota 100 req/day bảo đảm không có bulk exfil.” | Nhiều keys/days/actors có thể tích lũy | Role, object and export controls |
-| “Provider không cho xem internal logs nghĩa không có support access.” | Visibility gap | Assurances, scoped risk decision |
-| “TLS tới một URL nhập tự do là safe.” | Recipient có thể sai | Approved destination identities |
-| “Chỉ kiểm tra request authorization lúc enqueue.” | Scope có thể đổi trước execution | Revalidate at use time |
-| “Mọi processor admin đều cần DB production access.” | Nhiều case dùng synthetic/diagnostics | Least privilege, JIT and masks |
-| “Tiết giảm dữ liệu sẽ làm integration không chạy.” | Data contract có thể đúng theo purpose | Design purpose-specific DTOs |
+| "Every vendor is an identical processor." | Roles vary by activity and contract/law | Assess role per processing activity |
+| "Having a DPA blocks excessive access." | Contracts do not restrict IAM/API runtime grants | Map effective technical grants + tests |
+| "An NDA means nobody can view the data." | Confidentiality obligations differ from technical capability | Review fields/rows/JIT/access |
+| "Security certifications eliminate testing needs." | Certification scope differs from product config | Combine contract + evidence + negative tests |
+| "Read-only roles are safe against exfiltration." | Reads allow streaming, screenshots, downloads | Enforce purpose/case/export controls |
+| "Send full `OrderEntity` to the carrier for convenience." | Overcollection, schema drift | Use approved source DTO/projections |
+| "Masking PII in the browser is enough." | Raw JSON already reached the browser | Mask at a trusted backend boundary |
+| "Renaming a field to `public` permits sharing." | Classification never relies on client tags | Require trusted labels/owner reviews |
+| "One `orders:read` scope enforces tenant isolation." | Scopes rarely constrain individual objects | Enforce tenant/assignment authorization |
+| "A signed token permits every action." | Authentication differs from authorization | Enforce actor×resource×purpose policy |
+| "Request-supplied tenant IDs are trustworthy." | Callers can tamper with parameters | Derive verified tenant from identity |
+| "Same cloud account means same boundary." | IAM, accounts, resources, and regions differ | Enforce resource-specific policies |
+| "TLS connections mean any data can be sent." | Transport security differs from purpose/location | Verify recipient and data contract |
+| "BYOK means vendors never see plaintext." | Authorized compute/decrypt handles plaintext | Evaluate in-use access and grants |
+| "A KMS admin without SQL SELECT is safe." | Can self-grant/decrypt/restore snapshots | Audit effective privilege chains |
+| "Backup writers can restore anywhere." | Snapshots hold full multi-tenant data | Enforce DR vault/role/destination controls |
+| "RLS always binds superusers/owners." | Bypass semantics exist | Test actual runtime roles |
+| "Just ban server-side `COPY TO` files." | STDOUT/JDBC/psql exports still work | Enforce least privilege and mediation |
+| "Support engineers with MFA can view any case." | MFA only proves identity | Enforce JIT/case/object permissions |
+| "Support login-as needs no real-actor audit." | Accountability is lost | Audit dual actor/delegation identity |
+| "Break-glass is a permanent bypass." | Emergency access must be bounded | Enforce time/case/approver/post-review |
+| "Shared support accounts ease management." | Breaks actor attribution and offboarding | Use named federated identities |
+| "Closing a ticket automatically revokes access." | Active sessions/tokens may linger | Test active revocation |
+| "Revoking an account auto-deletes screenshots." | Support artifacts are independent copies | Manage artifact lifecycle/recipients |
+| "No file downloads means no remote processing." | Screen viewing/reading may constitute processing | Review actual locations/access |
+| "Primary data in region A means all data in A." | Logs/backups/support/subprocessors may differ | Map full processing locations |
+| "Approving Processor B approves all Subprocessors C." | Onward chains need separate review | Maintain versioned subprocessor register |
+| "Vendor adding AI needs no review since it's the same app." | Introduces new purposes/recipients/models | Require change-driven approval |
+| "Instructing an LLM not to leak PII permits reading CRM." | Raw data already leaves for the model | Minimize context at source |
+| "Vector embeddings surely hold no personal data." | Linkability/inference remains possible | Classify derived data |
+| "Zero DLP alerts equals zero exfiltration." | False negatives and hidden channels exist | Use layered controls and coverage maps |
+| "Alerts should embed raw matches for triage." | Causes secondary disclosure | Emit finding refs and use evidence vaults |
+| "Signed URLs only open for the intended recipient." | Bearer links can be forwarded | Use short TTLs, revalidation, no URL logs |
+| "Link expiry deletes the vendor's copy." | Downloaded files survive link expiry | Track copy inventory and deletion |
+| "Vendor deletion ACK means everything is purged." | Receipt differs from execution/evidence | Verify per target |
+| "Disabling the OAuth app completes offboarding." | SSO/IAM/KMS/backups/tokens persist | Execute multi-path offboarding |
+| "Source DELETE automatically purges vendor backups." | Downstream lifecycle is not automatic | Propagate deletions/corrections |
+| "Destroying a KMS key erases all plaintext." | Plaintext exports/key replicas may survive | Validate crypto-erasure scope |
+| "Immutable backups can be kept forever." | Retention/holds/restores need governance | Enforce governed retention and access |
+| "Successful restore means data is current." | Old deletions/roles get resurrected | Reconcile ledgers before serving |
+| "One passing negative test proves no vendor access." | Untested paths remain | Report scoped evidence |
+| "App logs alone suffice to monitor processors." | IAM/DB/cloud/vendor internals bypass app logs | Maintain multi-layer audits |
+| "One-time onboarding holds forever." | Scopes/roles/regions evolve | Run event-based recertification |
+| "No observed access means no risk." | Missing instrumentation gives false comfort | Track coverage and unknowns |
+| "Use production contacts to test cross-tenant access." | Causes real disclosure | Use synthetic fixtures |
+| "Privacy/legal reviews belong solely to security engineering." | Legal roles/bases depend on law/contract | Require cross-functional approval |
+| "One role can request, approve, and self-grant." | Breaks SoD and concentrates risk | Require independent owners/approvals |
+| "Expired contracts with active tokens are harmless." | Leaves active privilege outside purpose | Automate revocation/denial |
+| "Large vendors need no exit plan." | Historical copies/keys still accumulate | Plan offboarding before onboarding |
+| "Setting status to `VERIFIED` creates evidence." | Labels do not manufacture proof | Collect tests, audits, and receipts |
+| "INTERNAL data can go to any processor." | Purposes/recipients/locations differ | Apply attribute-based release policy |
+| "Support vendors may reuse data for analytics." | Purpose drift | Segregate data products |
+| "A 100 req/day quota stops bulk exfiltration." | Multiple keys/days/actors accumulate data | Enforce role, object, and export controls |
+| "Provider hides internal logs so no support access exists." | Visibility gap | Obtain assurances and scoped risk decisions |
+| "TLS to an arbitrary URL is safe." | Recipient may be untrusted | Bind to approved destination identities |
+| "Check authorization only at job enqueue time." | Scope can change before execution | Revalidate at execution time |
+| "Every processor admin needs production DB access." | Most cases work with synthetics/diagnostics | Use least privilege, JIT, and masks |
+| "Data minimization breaks integrations." | Contracts can match exact business purposes | Design purpose-specific DTOs |
 
-## 38. Lộ trình triển khai và kiểm soát thay đổi
+## 38. Implementation roadmap and change control
 
-### 38.1. Giai đoạn 0 — Inventory và baseline
+### 38.1. Phase 0 — Inventory and baseline
 
-- Liệt kê processor, use cases và roles/recipients.
-- Vẽ controller→processor→subprocessor→copy graph.
-- Phân loại assets, fields, tenants, regions và retention.
-- Inventory human accounts, OAuth/API keys, IAM roles, DB/KMS, support JIT.
-- Xác định support/AI/backup/observability data paths.
-- Ghi owners và những vị trí **UNKNOWN/UNVERIFIED**.
+- List processors, use cases, and roles/recipients.
+- Draw the controller->processor->subprocessor->copy graph.
+- Classify assets, fields, tenants, regions, and retention.
+- Inventory human accounts, OAuth/API keys, IAM roles, DB/KMS grants, and support JIT access.
+- Identify support/AI/backup/observability data paths.
+- Record owners and **`UNKNOWN/UNVERIFIED`** gaps.
 
-### 38.2. Giai đoạn 1 — Necessity, roles và instructions
+### 38.2. Phase 1 — Necessity, roles, and instructions
 
-- Business purpose statement per processor.
-- Role assessment theo từng data processing activity.
-- Contract/DPA/subprocessor/location review khi phù hợp.
-- Minimum fields/rows/actions và assigned objects.
-- Recipient/destination allowlist.
-- Access expiry/JIT/time windows.
-- Retention/delete/hold and exit conditions.
-- Independent owner and approver for privileged paths.
+- Document business purpose statement per processor.
+- Perform role assessment per processing activity.
+- Complete contract/DPA/subprocessor/location reviews where applicable.
+- Define minimum fields/rows/actions and assigned objects.
+- Establish recipient/destination allowlists.
+- Set access expiry/JIT/time windows.
+- Define retention/deletion/hold and exit terms.
+- Assign independent owners and approvers for privileged paths.
 
-### 38.3. Giai đoạn 2 — Technical enforcement
+### 38.3. Phase 2 — Technical enforcement
 
-- Workload identities và SSO/MFA federation.
-- Restricted OAuth/API scopes.
-- Tenant/subject/object authorization.
-- Server-side field projections and schema validation.
-- Resource/account/region restrictions.
-- IAM/DB/KMS/backup SoD.
-- JIT support/case session.
+- Deploy workload identities and SSO/MFA federation.
+- Enforce restricted OAuth/API scopes.
+- Enforce tenant/subject/object authorization.
+- Build server-side field projections and schema validation.
+- Apply resource/account/region restrictions.
+- Enforce IAM/DB/KMS/backup SoD.
+- Enable JIT support/case sessions.
 - Secure webhook callbacks and idempotency.
-- Safe logs/traces/metrics.
-- Access audit và data copy register.
+- Emit safe logs/traces/metrics.
+- Maintain access audits and data copy registers.
 
-### 38.4. Giai đoạn 3 — Synthetic pilot
+### 38.4. Phase 3 — Synthetic pilot
 
-- Approved actor/tenant/object positive path.
-- Unauthorized tenant/processor/purpose negative paths.
-- Expired case/JIT access.
-- Invalid callback signature/replay.
-- Unknown field/schema drift.
-- Object/file export and signed-link checks.
-- Cloud IAM/KMS snapshot denial.
-- No token/PII in APM sinks.
-- Restore/deletion ledger reconciliation.
-- Unknown vendor internal paths documented, not “passed”.
+- Verify approved actor/tenant/object positive path.
+- Verify unauthorized tenant/processor/purpose negative paths.
+- Test expired case/JIT access.
+- Test invalid callback signatures/replays.
+- Test unknown fields/schema drift.
+- Verify object/file export and signed-link controls.
+- Verify cloud IAM/KMS snapshot denial.
+- Confirm zero tokens/PII in APM sinks.
+- Verify restore/deletion ledger reconciliation.
+- Keep unobservable vendor internal paths documented, never marked "passed."
 
-### 38.5. Giai đoạn 4 — Controlled rollout
+### 38.5. Phase 4 — Controlled rollout
 
-- Start với một data product và processor.
-- Đo field/row/minimization đúng contract.
-- Publish evidence for selected IAM/roles/config.
-- Monitor volume, denied requests, new destinations.
-- Periodic recertification và credential rotation.
-- Vendor change/subprocessor review.
-- Safe rollback without leaving orphaned permissions.
-- DLP alert review và incident drills.
+- Start with one data product and one processor.
+- Measure field/row minimization adherence against contract.
+- Publish evidence for scoped IAM/roles/configs.
+- Monitor volumes, denied requests, and new destinations.
+- Establish periodic recertification and credential rotation.
+- Enforce vendor change/subprocessor reviews.
+- Ensure safe rollback without orphaned permissions.
+- Conduct DLP alert reviews and incident drills.
 
-### 38.6. Giai đoạn 5 — Operate, reduce và exit
+### 38.6. Phase 5 — Operate, reduce, and exit
 
-- Re-evaluate necessity theo thời gian.
-- Revoke unused scopes và permanent support admin.
-- Update roles khi source classification/schema changes.
-- Check vendor support location/subprocessor notices.
-- Keep backup/key/copy retention consistent.
-- Process subject deletion/corrections/hold.
-- Test offboarding before contract exit.
-- Clean historical excess copies và close evidence gaps.
+- Re-evaluate business necessity over time.
+- Revoke unused scopes and standing support admin access.
+- Update roles when source classifications/schemas change.
+- Monitor vendor support location/subprocessor notices.
+- Keep backup/key/copy retention aligned.
+- Propagate subject deletions/corrections/holds.
+- Test offboarding prior to contract termination.
+- Purge excess historical copies and close evidence gaps.
 
-### 38.7. Definition of Done theo phạm vi
+### 38.7. Scoped Definition of Done
 
-Một processor integration chỉ nên được xem đạt gate trong scope xác định khi:
+A processor integration meets gate criteria within its defined scope only when:
 
-1. Business purpose, role và instructions được duyệt.
-2. Data product/fields/rows/tenant/object permissions tối thiểu.
-3. Processor identity, OAuth/SSO/JIT/case grants đã test.
-4. DB/IAM/KMS/snapshot/cloud access chain không vượt approved scope.
-5. Locations/subprocessors và onward transfers có review/evidence phù hợp.
-6. Log/AI/support/download paths đã minimization.
-7. Retention/deletion/correction/offboarding có owner.
-8. Synthetic positive/negative tests và actual configuration checks pass.
-9. Audit phân biệt decision, actual access và downstream outcomes.
-10. Unknown vendor internals/copies được nêu rõ với risk treatment.
+1. Business purpose, role, and instructions are approved.
+2. Data products/fields/rows/tenant/object permissions are minimized.
+3. Processor identities and OAuth/SSO/JIT/case grants are tested.
+4. DB/IAM/KMS/snapshot/cloud access chains stay within approved scope.
+5. Locations/subprocessors and onward transfers have appropriate reviews/evidence.
+6. Log/AI/support/download paths are minimized.
+7. Retention/deletion/correction/offboarding have assigned owners.
+8. Synthetic positive/negative tests and live configuration checks pass.
+9. Audits distinguish decisions, actual access, and downstream outcomes.
+10. Unknown vendor internals/copies are explicitly recorded with risk treatment.
 
-Không coi gate kỹ thuật này là **kết luận tuân thủ pháp luật toàn diện** hoặc chứng nhận bảo mật cho toàn bộ vendor.
+Never equate this technical gate with a **comprehensive legal compliance conclusion** or whole-vendor security certification.
 
-## 39. Checklist kiểm soát Processor access
+## 39. Processor access control checklist
 
-### 39.1. Inventory, business và legal context
+### 39.1. Inventory, business, and legal context
 
-- [ ] Có tên/identity và owner cho từng processor.
-- [ ] Đánh giá role theo hoạt động, không gán processor/controller cố định theo thương hiệu.
-- [ ] Có purpose statement và documented instruction/approval scope.
-- [ ] Data inventory có class/label, rows/fields, tenants, locations.
-- [ ] Liệt kê human, service, support, backup, cloud và API access paths.
-- [ ] Có data flow map tới vendor caches/logs/backup/subprocessors.
-- [ ] Contract/DPA/instructions/retention/exit review theo khung áp dụng.
-- [ ] Privacy/legal chịu trách nhiệm kết luận yêu cầu pháp lý, engineering cung cấp evidence.
-- [ ] Mọi new purpose, new data class, region hoặc subprocessor trigger review.
-- [ ] Không coi NDA/TLS/certification là enforcement.
+- [ ] Named identity and owner assigned for every processor.
+- [ ] Roles evaluated per processing activity rather than fixed by vendor brand.
+- [ ] Business purpose statement and documented instruction/approval scope recorded.
+- [ ] Data inventory covers class/label, rows/fields, tenants, and locations.
+- [ ] Human, service, support, backup, cloud, and API access paths enumerated.
+- [ ] Data flow map covers vendor caches/logs/backups/subprocessors.
+- [ ] Contract/DPA/instructions/retention/exit reviewed against applicable framework.
+- [ ] Privacy/legal responsible for legal conclusions; engineering supplies technical evidence.
+- [ ] Every new purpose, data class, region, or subprocessor triggers review.
+- [ ] NDA/TLS/certifications not treated as runtime enforcement.
 
-### 39.2. Identity và quyền hiệu dụng
+### 39.2. Identity and effective privileges
 
-- [ ] Mỗi processor/service có identity độc lập, không shared master API key.
-- [ ] Human support dùng named identities, SSO/MFA nếu phù hợp.
-- [ ] Authentication issuer/audience/expiry/processor binding được validate.
-- [ ] OAuth token scopes đi cùng object/tenant/resource authorization.
-- [ ] Không tin `tenant_ref`/`processor_ref` do caller tự khai.
-- [ ] Không cho processor thay classification/purpose để bypass.
-- [ ] Có trusted processor assignment registry cho từng case/shipment.
-- [ ] RLS/view/function/DB role effective permissions được test.
-- [ ] Không dùng DB owner/superuser/BYPASSRLS cho business vendor access khi không cần.
-- [ ] Cloud IAM trust/resource/account/region constraints được xem xét.
-- [ ] Snapshot/backup/restorer/key admin quyền tách phù hợp.
-- [ ] KMS grants và key material được hạn scope, rotate/revoke an toàn.
-- [ ] Read, export, share, decrypt, restore và impersonate được đánh giá riêng.
-- [ ] Unknown contract/grant/classification phải deny hoặc review.
-- [ ] Decision được revalidate khi thực thi async job/signed download.
-- [ ] Không để role tự request, tự approve và tự cấp mọi đặc quyền nhạy cảm.
+- [ ] Independent identity per processor/service; no shared master API keys.
+- [ ] Human support uses named identities with SSO/MFA where appropriate.
+- [ ] Token issuer/audience/expiry/processor bindings validated.
+- [ ] OAuth token scopes paired with object/tenant/resource authorization.
+- [ ] Caller-supplied `tenant_ref`/`processor_ref` never trusted.
+- [ ] Processors cannot alter classifications/purposes to bypass controls.
+- [ ] Trusted processor assignment registry maintained per case/shipment.
+- [ ] Effective permissions of RLS/views/functions/DB roles tested.
+- [ ] DB owners/superusers/`BYPASSRLS` avoided for routine vendor access.
+- [ ] Cloud IAM trust/resource/account/region constraints reviewed.
+- [ ] Snapshot/backup/restorer/key admin roles properly segregated.
+- [ ] KMS grants and key material scoped, rotated, and revoked safely.
+- [ ] Read, export, share, decrypt, restore, and impersonate evaluated separately.
+- [ ] Unknown contracts/grants/classifications denied or queued for review.
+- [ ] Decisions revalidated at async job execution or signed download time.
+- [ ] No role can request, approve, and self-grant sensitive privileges.
 
-### 39.3. Source minimization và data contracts
+### 39.3. Source minimization and data contracts
 
-- [ ] Processor nhận đúng data product được duyệt.
-- [ ] Có explicit allowed fields; không serialize full entity nếu không cần.
-- [ ] Source row/object/tenant checks chạy trước query/serialization.
-- [ ] Không auto gửi field mới mà chưa review.
-- [ ] Sensitive notes/payment/credential ngoài purpose bị loại tại nguồn.
-- [ ] Pseudonymous/aggregate outputs được classification theo linkability.
-- [ ] Small-cell/differencing được xét với statistical report.
-- [ ] Vendor bulk export/API pagination không bypass purpose.
-- [ ] Webhook signature, replay window và idempotency được kiểm tra.
-- [ ] Callback đúng processor/assigned object/business state.
-- [ ] Client-provided destination URL không tự được tin.
-- [ ] Files/manifests/metadata không chứa raw PII/secrets.
-- [ ] CSV/Parquet/spreadsheet format được review nếu phát hành.
-- [ ] Signed URL hạn scope/thời gian, không log raw bearer link.
+- [ ] Processors receive only approved data products.
+- [ ] Explicit allowed fields defined; full entities not serialized unnecessarily.
+- [ ] Source row/object/tenant checks run before query/serialization.
+- [ ] New fields do not transmit automatically without review.
+- [ ] Out-of-purpose notes/payments/credentials stripped at source.
+- [ ] Pseudonymous/aggregate outputs classified by linkability.
+- [ ] Small-cell/differencing risks checked on statistical outputs.
+- [ ] Bulk exports/API pagination cannot bypass purpose limits.
+- [ ] Webhook signatures, replay windows, and idempotency verified.
+- [ ] Callbacks validated against processor/assigned object/business state.
+- [ ] Client-provided destination URLs never trusted blindly.
+- [ ] Files/manifests/metadata exclude raw PII/secrets.
+- [ ] CSV/Parquet/spreadsheet formats reviewed before release.
+- [ ] Signed URLs scoped by object and time, with raw bearer links unlogged.
 
-### 39.4. Support, SaaS, AI và subprocessors
+### 39.4. Support, SaaS, AI, and subprocessors
 
-- [ ] Support access có case/owner/JIT/expiry.
-- [ ] Real support actor và delegated subject được audit.
-- [ ] Support impersonation/clipboard/download được hạn quyền theo nhu cầu.
-- [ ] Screenshots/tickets không chứa unrelated raw records.
-- [ ] Vendor support locations và remote access được review.
-- [ ] SaaS primary/backup/logs/telemetry locations được phân biệt.
-- [ ] Subprocessor register có purposes/data classes/locations.
-- [ ] New subprocessor/onward transfer có change review.
-- [ ] AI prompt/context được giảm dữ liệu trước model endpoint.
-- [ ] AI tools không có arbitrary production SQL/full CRM rights.
-- [ ] Model outputs, embeddings, vector stores có classification/retention.
-- [ ] AI product improvement/training terms được review theo service scope.
-- [ ] External testing vendor dùng synthetic fixtures khi phù hợp.
-- [ ] DLP scanners là lớp bổ sung, không được coi là coverage toàn diện.
+- [ ] Support access enforces case/owner/JIT/expiry bounds.
+- [ ] Real support actor and delegated subject both audited.
+- [ ] Support impersonation/clipboard/downloads restricted as needed.
+- [ ] Screenshots/tickets exclude unrelated raw records.
+- [ ] Vendor support locations and remote access paths reviewed.
+- [ ] SaaS primary/backup/log/telemetry locations distinguished.
+- [ ] Subprocessor register records purposes/data classes/locations.
+- [ ] New subprocessors/onward transfers undergo change review.
+- [ ] AI prompts/context minimized before reaching model endpoints.
+- [ ] AI tools lack arbitrary production SQL or full CRM access.
+- [ ] Model outputs, embeddings, and vector stores classified with retention policies.
+- [ ] AI product improvement/training terms verified per service scope.
+- [ ] External testing vendors use synthetic fixtures where appropriate.
+- [ ] DLP scanners treated as supplementary rather than complete coverage.
 
-### 39.5. Audit, lifecycle và incident
+### 39.5. Audit, lifecycle, and incidents
 
-- [ ] Audit event có real actor, processor, scope, purpose, action, decision/outcome.
-- [ ] Logs/traces/metrics không chứa tokens, raw rows, signed links.
-- [ ] Audit store có IAM/retention/region policy riêng.
-- [ ] Monitoring kết hợp app, DB, IAM, KMS, storage, vendor evidence.
-- [ ] Không có alert không bị coi là chứng cứ không có truy cập.
-- [ ] Data copies ở vendor backup/cache/archives được inventory.
-- [ ] Source deletion/correction propagation đến downstream được thiết kế.
-- [ ] Immutable backup/hold/restore reconciliation được review.
-- [ ] Revoke access được phân biệt với xóa downloaded/backup copies.
-- [ ] Vendor ACK deletion không tự nghĩa verified purge.
-- [ ] Offboarding bao phủ OAuth, SSO, API keys, IAM, KMS, SQL, files, subprocessors.
-- [ ] Old processor credentials/access được negative-test sau revoke.
-- [ ] Có approved emergency/break-glass runbook và hậu kiểm.
-- [ ] Incident response xử lý leak tokens/CSV/support access, không tái phát tán raw evidence.
-- [ ] Có periodic recertification và event-driven access drift checks.
-- [ ] Evidence states có `CONFIGURED`, `OBSERVED`, `VERIFIED_IN_SCOPE`, `UNVERIFIED`.
-- [ ] Test cases dùng synthetic data, không dùng production PII để chứng minh quyền.
-- [ ] Không tuyên bố đã xóa mọi bản sao khi provider/recipient không thể xác minh.
+- [ ] Audit events record real actor, processor, scope, purpose, action, decision/outcome.
+- [ ] Logs/traces/metrics exclude tokens, raw rows, and signed links.
+- [ ] Audit store maintains dedicated IAM/retention/region controls.
+- [ ] Monitoring correlates app, DB, IAM, KMS, storage, and vendor evidence.
+- [ ] Absence of alerts never equated to absence of access.
+- [ ] Copies in vendor backups/caches/archives inventoried.
+- [ ] Downstream propagation of source deletions/corrections designed.
+- [ ] Immutable backups/holds/restore reconciliation reviewed.
+- [ ] Revoking access distinguished from deleting downloaded/backup copies.
+- [ ] Vendor deletion ACKs not conflated with verified purges.
+- [ ] Offboarding covers OAuth, SSO, API keys, IAM, KMS, SQL, files, and subprocessors.
+- [ ] Revoked processor credentials/paths negatively tested.
+- [ ] Approved emergency/break-glass runbook and post-review established.
+- [ ] Incident response covers leaked tokens/CSVs/support access without re-disclosing raw evidence.
+- [ ] Periodic recertification and event-driven access drift checks active.
+- [ ] Evidence states distinguish `CONFIGURED`, `OBSERVED`, `VERIFIED_IN_SCOPE`, and `UNVERIFIED`.
+- [ ] Tests rely on synthetic data rather than production PII.
+- [ ] Global deletion never claimed when providers/recipients cannot be verified.
 
-## 40. Tổng kết: Processor access là quyền có điều kiện và nghĩa vụ có vòng đời
+## 40. Summary: Processor access is conditional permission with lifecycle obligations
 
-Hãy đánh giá mọi quyền processor qua sáu câu hỏi:
+Evaluate every processor permission through six questions:
 
-1. **Who:** Processor, subprocessor, human support, workload và privileged operator nào thực sự có quyền? Ai chịu trách nhiệm?
-2. **Why:** Mục đích/chỉ thị hợp lệ và role theo hoạt động là gì? Quyền có còn cần không?
-3. **What:** Data categories/labels, fields/rows, tenants/subjects, API actions, exports, backups và AI context nào cần thiết tối thiểu?
-4. **Where:** Dữ liệu ở đâu khi truyền, xử lý, logging, backup, remote support, AI và onward transfer?
-5. **How long and how:** Access/JIT/token tồn tại bao lâu, bằng IAM/KMS/encryption/field projection nào? Cách revoke, correction, delete, restore/offboard có kiểm chứng ra sao?
-6. **Proof:** Chính sách nào được cấu hình, operation nào quan sát, sink nào xác minh và vendor copy/subprocessor path nào còn unknown?
+1. **Who:** Which processors, subprocessors, human support staff, workloads, and privileged operators actually hold access? Who is accountable?
+2. **Why:** What are the valid purposes/instructions and activity-specific roles? Is the access still required?
+3. **What:** Which data categories/labels, fields/rows, tenants/subjects, API actions, exports, backups, and AI contexts are strictly minimum necessary?
+4. **Where:** Where does data reside during transit, processing, logging, backup, remote support, AI inference, and onward transfer?
+5. **How long and how:** How long do access/JIT leases/tokens persist, under what IAM/KMS/encryption/field projections? How are revocation, correction, deletion, restoration, and offboarding verified?
+6. **Proof:** Which policies are configured, which operations observed, which sinks verified, and which vendor copies/subprocessor paths remain unknown?
 
-**Ghi nhớ:** **Processor access không chỉ là cấp tài khoản cho một nhà cung cấp.** Đó là tập hợp **quyền con người và máy, chỉ thị xử lý, data products, tenant/field scope, cloud/key/backup privileges, support sessions, AI/telemetry, subprocessor chains và bản sao downstream**. Một hợp đồng, chứng nhận, role read-only, TLS hay encryption đều **không tự bảo đảm** processor chỉ tiếp cận dữ liệu đúng mục đích. Kiến trúc tốt **giảm dữ liệu trước khi chia sẻ**, xác minh **identity–purpose–tenant–object–action–recipient**, dùng **JIT và SoD** cho quyền cao, duy trì **audit an toàn, recertification, retention/deletion và offboarding**, rồi chứng minh bằng **synthetic positive/negative tests và evidence có phạm vi rõ ràng**. Chỉ công bố kết quả đã xác minh; **không biến quyền đã thu hồi hay vendor ACK thành khẳng định mọi bản sao dữ liệu đã được xóa**.
-
-
-
-
-
-
-
-
-
-
+**Key takeaway:** **Processor access is never just creating a vendor account.** It encompasses **human and machine permissions, processing instructions, data products, tenant/field scopes, cloud/key/backup privileges, support sessions, AI/telemetry, subprocessor chains, and downstream copies**. A contract, certification, read-only role, TLS connection, or encryption at rest **does not guarantee** a processor touches data only for approved purposes. Sound architecture **minimizes data before sharing**, verifies **identity–purpose–tenant–object–action–recipient**, applies **JIT and SoD** to elevated privileges, maintains **safe audits, recertification, retention/deletion, and offboarding**, and proves controls through **synthetic positive/negative tests and strictly scoped evidence**. Report only verified facts; **never turn revoked credentials or vendor ACKs into claims that every data copy has been erased**.

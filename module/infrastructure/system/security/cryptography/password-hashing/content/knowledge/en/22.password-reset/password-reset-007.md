@@ -1,274 +1,274 @@
-# Thông báo reset mật khẩu
+# Password Reset Notifications
 
-## 1. Vì sao thông báo reset là một phần của bảo mật?
+## 1. Why Are Reset Notifications Part of Security?
 
-**Thông báo reset mật khẩu** là các thông điệp mà hệ thống cung cấp cho người dùng trong quy trình **quên mật khẩu/đặt lại mật khẩu**: phản hồi khi nhận yêu cầu, hướng dẫn qua kênh khôi phục đã đăng ký, và cảnh báo khi thông tin xác thực thực sự thay đổi. Mỗi thông báo phải phản ánh **đúng trạng thái**, đến **đúng đối tượng**, không làm lộ danh tính hay bí mật và không trở thành công cụ spam hoặc lừa đảo.
+**Password reset notifications** are the messages a system provides to users during the **forgot password / password reset** workflow: the acknowledgement when receiving a request, instructions delivered via a registered recovery channel, and alerts when credentials actually change. Each message must reflect the **exact true state**, reach the **right recipient**, avoid exposing identity or secrets, and never become a tool for spam or phishing.
 
-Trong chương **Đặt lại mật khẩu** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, mục tiêu tổng thể là nắm cách lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt, PBKDF2, dùng salt, điều chỉnh chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập. Thông báo reset nối quy trình khôi phục tài khoản với các nguyên tắc đó: sau khi reset thành công, hệ thống phải **tạo password hash mới an toàn**, còn người dùng cần thông tin đủ rõ để nhận biết hành động hợp lệ hoặc dấu hiệu chiếm tài khoản.
+Within the **Password Reset** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, the overall goal is understanding how to store and verify passwords safely against offline guessing, distinguishing password hashing from general encryption, comparing Argon2id, bcrypt, scrypt, and PBKDF2, using salts, tuning computational cost, upgrading hashes, and securing login flows. Reset notifications connect account recovery to those principles: once a reset succeeds, the system must **create a secure new password hash**, while the user needs clear information to recognize legitimate actions or signs of account takeover.
 
-Ví dụ, người dùng nhập email vào trang “Quên mật khẩu”. Nếu API trả ngay “Email này không có tài khoản”, bên thứ ba có thể dùng form để **liệt kê tài khoản**. Nếu email reset chứa mật khẩu tạm thời hoặc hash, người có quyền đọc hộp thư hay log gửi email có thể lấy được bí mật. Nếu hệ thống gửi “Mật khẩu đã được thay đổi” ngay khi *phát liên kết*, thông báo lại **sai sự thật**, gây hoang mang và làm mất giá trị audit.
+For example, a user enters an email into the "Forgot Password" page. If the API immediately replies "No account exists for this email," third parties can use the form to **enumerate accounts**. If a reset email contains a temporary password or hash, anyone with access to the mailbox or mail-sending logs can obtain the secret. If the system sends "Your password has been changed" the moment it *issues the link*, the notification is **factually false**, causes panic, and corrupts audit fidelity.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **xác nhận đã tiếp nhận yêu cầu**, **email chứa liên kết reset** và **cảnh báo sau khi đổi mật khẩu thành công**.
-2. Viết thông điệp trung tính chống **account enumeration**, không tiết lộ tài khoản có tồn tại hay không.
-3. Xác định những dữ liệu có thể và **không bao giờ nên** đưa vào email, SMS, push notification, log hoặc analytics.
-4. Thiết kế liên kết reset, kênh gửi và nội dung chống phishing, chống abuse và hạn chế rò rỉ token.
-5. Đồng bộ trạng thái reset với notification queue, retry, audit và sự kiện cập nhật password hash.
-6. Xây kiểm thử cho các tình huống thành công, thất bại, hết hạn, dùng lại token, đổi email và gián đoạn hệ thống gửi.
+1. Distinguish **request receipt confirmation**, **emails containing a reset link**, and **alerts after a successful password change**.
+2. Write neutral messages that prevent **account enumeration**, without revealing whether an account exists.
+3. Identify what data can and **must never** be placed in emails, SMS, push notifications, logs, or analytics.
+4. Design reset links, delivery channels, and message content to resist phishing, abuse, and token leakage.
+5. Synchronize reset state with notification queues, retries, audits, and password-hash update events.
+6. Build tests for success, failure, expiration, token reuse, email change, and delivery outages.
 
-> **Nguyên tắc:** Yêu cầu reset **không đồng nghĩa mật khẩu đã đổi**. Chỉ phát thông báo “mật khẩu đã được thay đổi” sau khi cập nhật thông tin xác thực thành công; không gửi mật khẩu rõ, password hash hoặc OTP/khóa khôi phục trong thông báo.
+> **Principle:** a reset request **does not mean the password has changed**. Emit "your password has been changed" notices only after the credential update commits; never send plaintext passwords, password hashes, or OTP/recovery keys inside notifications.
 
-## 2. Ba thời điểm cần phân biệt rõ
+## 2. Three Moments That Must Be Clearly Distinguished
 
-Một luồng reset thường có ít nhất ba loại thông điệp, với ngữ nghĩa và quyền truy cập khác nhau.
+A reset workflow typically involves at least three message types with distinct semantics and access controls.
 
-| Thời điểm | Người nhận | Nội dung được phép khẳng định | Không được khẳng định |
+| Moment | Recipient | Claims permitted | Claims prohibited |
 | --- | --- | --- | --- |
-| **A. Tiếp nhận yêu cầu** | Người thao tác trên form web/app | “Nếu có tài khoản phù hợp, hướng dẫn sẽ được gửi qua kênh đã đăng ký” | “Email này có tài khoản”, “Đã gửi thành công đến hộp thư” nếu chưa biết |
-| **B. Hướng dẫn reset** | Kênh khôi phục **đã xác minh** gắn với tài khoản | “Có yêu cầu đặt lại mật khẩu”; hành động chính thức và hạn dùng | “Mật khẩu đã thay đổi”, mật khẩu tạm thời, tiết lộ token cho bên thứ ba |
-| **C. Cảnh báo sau reset** | Kênh liên lạc bảo mật theo chính sách | “Mật khẩu của tài khoản đã được đổi lúc…” | Gửi lại liên kết reset hoặc cung cấp mật khẩu mới |
+| **A. Request received** | Person using the web/app form | "If a matching account exists, instructions will be sent via the registered channel" | "This email has an account," "Successfully delivered to inbox" when unknown |
+| **B. Reset instructions** | **Verified** recovery channel bound to the account | "A password reset was requested"; official action and expiration window | "Your password has changed," temporary passwords, exposing tokens to third parties |
+| **C. Post-reset alert** | Security contact channel per policy | "Your account password was changed at..." | Re-sending the reset link or providing the new password |
 
-Thông báo A có thể hiển thị công khai mà không cần biết tài khoản có tồn tại. B là **thông điệp phục vụ tác vụ**: nó có thể chứa liên kết một lần với **token khôi phục có quyền cao**. C là **thông báo sự kiện bảo mật**: nó **không** cần và **không nên** có token reset hoặc mật khẩu.
+Notice A can be shown publicly without knowing whether an account exists. B is a **task-carrying message**: it may carry a one-time link with a **high-privilege recovery token**. C is a **security event notification**: it **does not** need and **must never** contain a reset token or password.
 
-Đối với tài khoản có MFA, SSO, passkey hoặc chính sách recovery riêng, “quên mật khẩu” có thể không áp dụng hoặc phải thêm bước xác minh. Dù vậy, nguyên tắc thông báo chính xác, không tiết lộ tài khoản và không chứa bí mật không cần thiết vẫn giữ nguyên.
+For accounts using MFA, SSO, passkeys, or custom recovery policies, "forgot password" may not apply or may require additional verification. Even then, the rules of accurate messaging, zero account disclosure, and omitting unnecessary secrets still hold.
 
-### 2.1. Sơ đồ vòng đời reset và điểm phát thông báo
+### 2.1. Reset Lifecycle Diagram and Notification Emission Points
 
 ```mermaid
 flowchart TD
-    A["Người dùng mở Quên mật khẩu"] --> B["Gửi identifier qua HTTPS"]
-    B --> C["Rate limit và kiểm tra chính sách"]
-    C --> D["Phản hồi chung cho người dùng"]
-    C --> E{"Có tài khoản đủ điều kiện?"}
-    E -- "Không" --> F["Không tạo token; audit có kiểm soát"]
-    E -- "Có" --> G["Tạo token CSPRNG, lưu digest + TTL"]
-    G --> H["Ghi công việc gửi email vào outbox"]
-    H --> I["Mail service gửi hướng dẫn reset"]
-    I --> J["Người dùng mở trang chính thức"]
-    J --> K["Kiểm tra token và chính sách"]
-    K --> L{"Token hợp lệ/chưa dùng/chưa hết hạn?"}
-    L -- "Không" --> M["Thông báo lỗi an toàn, cho yêu cầu mới"]
-    L -- "Có" --> N["Người dùng đặt mật khẩu mới"]
-    N --> O["Hash bằng KDF hiện hành + salt mới"]
-    O --> P["Commit hash mới, đánh dấu token đã dùng, xử lý session"]
-    P --> Q["Outbox: cảnh báo reset thành công"]
-    Q --> R["Gửi thông báo không chứa bí mật"]
+    A["User opens Forgot Password"] --> B["Submit identifier over HTTPS"]
+    B --> C["Rate limit and policy check"]
+    C --> D["Generic response to user"]
+    C --> E{"Eligible account exists?"}
+    E -- "No" --> F["Do not create token; controlled audit"]
+    E -- "Yes" --> G["Generate CSPRNG token, store digest + TTL"]
+    G --> H["Write email send job to outbox"]
+    H --> I["Mail service sends reset instructions"]
+    I --> J["User opens official page"]
+    J --> K["Verify token and policy"]
+    K --> L{"Token valid/unused/unexpired?"}
+    L -- "No" --> M["Safe error message, allow new request"]
+    L -- "Yes" --> N["User enters new password"]
+    N --> O["Hash with current KDF + fresh salt"]
+    O --> P["Commit new hash, mark token used, handle sessions"]
+    P --> Q["Outbox: reset succeeded alert"]
+    Q --> R["Send notification without secrets"]
 ```
 
-Sơ đồ minh họa luồng chính, không thay thế quy tắc chi tiết về MFA, xác minh thiết bị, session revocation và xử lý transaction đồng thời. **Phản hồi chung ở D không phụ thuộc vào việc E là Có hay Không**, tránh tiết lộ sự tồn tại tài khoản qua nội dung.
+The diagram illustrates the main flow and does not replace detailed rules for MFA, device verification, session revocation, or concurrent transactions. **The generic response at D does not depend on whether E is Yes or No**, avoiding account existence disclosure via content.
 
-## 3. Thông báo A: phản hồi công khai chống account enumeration
+## 3. Notification A: Public Response Preventing Account Enumeration
 
-Form “Quên mật khẩu” thường cho phép một người **chưa đăng nhập** nhập email hoặc tên người dùng. Bất kỳ ai cũng có thể gửi identifier bất kỳ, nên phản hồi công khai không được trở thành API tra cứu tài khoản.
+The "Forgot Password" form typically lets an **unauthenticated** caller submit an email or username. Anyone can submit any identifier, so the public response must never become an account lookup API.
 
-**Mẫu nên dùng:**
+**Recommended template:**
 
 ```text
-Nếu thông tin bạn nhập khớp với tài khoản đủ điều kiện,
-chúng tôi sẽ gửi hướng dẫn đặt lại mật khẩu qua kênh đã đăng ký.
+If the information you entered matches an eligible account,
+we will send password reset instructions via your registered channel.
 
-Vui lòng kiểm tra thư đến và thư rác. Nếu chưa nhận được,
-bạn có thể thử lại sau hoặc sử dụng kênh hỗ trợ chính thức.
+Please check your inbox and spam folder. If you do not receive it,
+you can try again later or use our official support channel.
 ```
 
-**Mẫu cần tránh:**
+**Templates to avoid:**
 
 ```text
-"Không tồn tại email này."
-"Email đã được đăng ký. Đang gửi liên kết!"
-"Tài khoản bị khóa vì đăng nhập sai nhiều lần."
-"Đã gửi email thành công tới a***@example.com."
+"This email does not exist."
+"Email is registered. Sending link!"
+"Account is locked due to too many failed logins."
+"Email sent successfully to a***@example.com."
 ```
 
-Những câu trên có thể tiết lộ **tồn tại tài khoản, trạng thái tài khoản hoặc thông tin kênh liên hệ**, trừ khi người dùng đã được xác thực và có quyền biết. Việc che một phần email chưa chắc an toàn: độ dài, miền email hoặc vài ký tự đầu cũng có thể giúp suy đoán danh tính.
+Those messages can reveal **account existence, account status, or contact channel details**, unless the user is already authenticated and authorized to see them. Partial masking of emails is not reliably safe: length, domain, or initial characters can help deduce identity.
 
-### 3.1. Cùng thông điệp không đồng nghĩa cùng timing
+### 3.1. Identical Text Does Not Equal Identical Timing
 
-Hai nhánh “identifier tồn tại” và “không tồn tại” vẫn có thể khác nhau về thời gian nếu:
+The "identifier exists" and "does not exist" branches can still differ in timing if:
 
-- Một nhánh tạo token và **gửi email đồng bộ**, còn nhánh kia trả ngay.
-- Một nhánh tra nhiều bảng/kiểm tra trạng thái tài khoản, nhánh kia bỏ qua.
-- Một nhánh báo lỗi SMTP trực tiếp cho client, nhánh kia không gọi SMTP.
+- One branch generates a token and **sends email synchronously**, while the other returns immediately.
+- One branch queries multiple tables / checks account status, while the other skips them.
+- One branch returns SMTP errors directly to the client, while the other never invokes SMTP.
 
-Giảm khả năng enumeration bằng **cùng contract phản hồi**, đưa gửi email sang hàng đợi bất đồng bộ, không tiết lộ trạng thái gửi qua API công khai và kiểm thử phân phối độ trễ theo threat model. Không khẳng định toàn endpoint *constant-time tuyệt đối*; DB, cache, network và tải hệ thống vẫn có biến thiên. Jitter hoặc `sleep` cố định **không phải giải pháp thay thế** luồng xử lý an toàn.
+Reduce enumeration risk with an **identical response contract**, offloading email delivery to an asynchronous queue, never exposing delivery status through the public API, and testing latency distributions under your threat model. Do not claim the entire endpoint is strictly *constant-time*; DBs, caches, networks, and system load always vary. Jitter or fixed `sleep` **is not a substitute** for a sound processing flow.
 
-### 3.2. Khi người dùng yêu cầu nhiều lần
+### 3.2. When Someone Requests Repeatedly
 
-Đối phương có thể lợi dụng form để spam hộp thư của người khác. Cần:
+Adversaries can abuse the form to spam someone else's inbox. Implement:
 
-- **Giới hạn tốc độ** theo tín hiệu mạng, identifier được giả danh bằng keyed HMAC khi phù hợp, session/challenge và hành vi bất thường.
-- **Cooldown/debounce** gửi lại hướng dẫn; tránh phát hàng chục email giống nhau trong thời gian ngắn.
-- Giới hạn số token còn hiệu lực theo tài khoản và chính sách rõ ràng về việc token mới có vô hiệu hóa token cũ hay không.
-- Cân nhắc CAPTCHA hoặc biện pháp tăng ma sát theo mức rủi ro, không chặn vô lý người dùng thật.
-- Giữ **phản hồi công khai giống nhau** khi đang cooldown, bị hạn chế theo tài khoản hay không có tài khoản; chính sách có thể dùng phản hồi throttle chung khi cần bảo vệ hạ tầng, nhưng không nên biến nó thành tín hiệu tồn tại tài khoản.
+- **Rate limiting** across network signals, keyed-HMAC pseudonymized identifiers where appropriate, session/challenges, and anomalous behavior.
+- **Cooldown/debounce** for re-sending instructions; avoid emitting dozens of identical emails in a short span.
+- Caps on active tokens per account and clear policies on whether a new token invalidates older ones.
+- Risk-based CAPTCHA or friction without unfairly blocking legitimate users.
+- Keep **public responses identical** during cooldowns, per-account throttling, or nonexistent accounts; policy may use a generic throttle response when protecting infrastructure, without turning it into an account-existence signal.
 
-Đừng khóa tài khoản hoặc vô hiệu hóa phiên đăng nhập hợp lệ **chỉ vì có người yêu cầu gửi reset**. Một kẻ tấn công có thể cố ý gửi liên tục để gây từ chối dịch vụ cho nạn nhân. Quy trình reset phải được thiết kế độc lập với quyết định khóa tài khoản và trạng thái session.
+Never lock an account or invalidate valid login sessions **solely because someone requested a reset**. An attacker could intentionally flood requests to cause denial of service for a victim. Reset request handling must stay independent of account lockouts and session state.
 
-## 4. Thông báo B: email hoặc kênh chứa hướng dẫn reset
+## 4. Notification B: Email or Channel Carrying Reset Instructions
 
-Đây là **thông điệp giao nhiệm vụ nhạy cảm**. Một liên kết reset có token hợp lệ thường cho phép người sở hữu liên kết đặt mật khẩu mới, vì thế cần đối xử với nó như **một credential tạm thời**.
+This is a **sensitive task-delegating message**. A reset link carrying a valid token usually lets whoever possesses it set a new password, so treat it as **a temporary credential**.
 
-### 4.1. Cấu trúc thông điệp dễ hiểu và hạn chế phishing
+### 4.1. Structuring Clear, Phishing-Resistant Messages
 
-Một email chất lượng nên có:
+A well-designed email should include:
 
-| Thành phần | Gợi ý | Lý do |
+| Component | Recommendation | Rationale |
 | --- | --- | --- |
-| Sender | Địa chỉ/sender domain chính thức do tổ chức quản lý | Người nhận có thể nhận diện nguồn; vẫn cần cấu hình xác thực email |
-| Subject | `Yêu cầu đặt lại mật khẩu` | Rõ mục đích, không tạo hoảng loạn |
-| Lời mở đầu | “Chúng tôi nhận được yêu cầu đặt lại mật khẩu…” | Không khẳng định đã thay đổi |
-| Hành động chính | Link HTTPS trỏ đến **đúng origin tin cậy** | Tránh redirect đến site giả |
-| Hiệu lực | “Liên kết chỉ dùng một lần, có thời hạn …” | Đặt kỳ vọng đúng với TTL server |
-| Không phải bạn? | “Bạn có thể bỏ qua email này; không cần trả lời” | Không khiến nạn nhân tự động khóa tài khoản |
-| Hỗ trợ | Hướng dẫn tự mở ứng dụng/trang chính thức để nhận trợ giúp | Tránh ép người dùng gọi số không thể xác minh |
-| Chân trang | Thông tin sản phẩm không nhạy cảm | Giúp phân biệt thư hệ thống |
+| Sender | Official sender address/domain managed by the organization | Recipients can recognize the source; still configure email authentication |
+| Subject | `Password reset request` | Clear purpose without causing panic |
+| Opening | "We received a request to reset your password..." | Does not claim a change has already happened |
+| Primary action | HTTPS link pointing to the **exact trusted origin** | Prevents redirects to spoofed sites |
+| Validity | "This link is single-use and expires in ..." | Sets accurate expectations matching server TTL |
+| Not you? | "You may ignore this email; no reply needed" | Avoids pressuring victims into self-locking accounts |
+| Support | Guide users to open the official app/site themselves for help | Avoids forcing users to call unverified numbers |
+| Footer | Non-sensitive product metadata | Helps distinguish genuine system messages |
 
-**Mẫu email hướng dẫn, dùng domain giả cho bài học:**
-
-```text
-Tiêu đề: Yêu cầu đặt lại mật khẩu
-
-Chúng tôi đã nhận được yêu cầu đặt lại mật khẩu cho tài khoản của bạn.
-
-Để tiếp tục, hãy mở liên kết đặt lại mật khẩu trên tên miền
-chính thức của dịch vụ. Liên kết chỉ dùng một lần và hết hạn
-theo thời gian ghi trong thông báo này.
-
-[Liên kết HTTPS được tạo riêng cho yêu cầu của bạn]
-
-Nếu bạn không yêu cầu đặt lại mật khẩu, bạn có thể bỏ qua email này.
-Mật khẩu của bạn chưa thay đổi chỉ vì có yêu cầu này.
-
-Để được hỗ trợ, hãy tự mở ứng dụng hoặc website chính thức.
-```
-
-Trong thông điệp thật, dòng trong ngoặc vuông được thay bằng **liên kết reset an toàn**. Không gửi cho người dùng chuỗi `<token>` hoặc diễn giải đó là mã mẫu có thể dùng. Email có thể có bản text/plain và HTML; nếu dùng HTML, phần hiển thị link và đích link phải **cùng domain chính thức**, tránh nút có nhãn tin cậy nhưng dẫn sang domain khác.
-
-### 4.2. Token reset phải có tính chất gì?
-
-Một luồng reset an toàn không được dùng chính mật khẩu hiện tại, password hash, mã OTP thường trực hay định danh tài khoản dễ đoán làm reset token. Token nên:
-
-1. Được tạo bởi **CSPRNG** với entropy đủ cao; ví dụ **32 byte ngẫu nhiên** là một lựa chọn minh họa có không gian tìm kiếm rất lớn.
-2. Có **thời gian hết hạn ngắn** được server kiểm tra; ví dụ 15–30 phút là khoảng minh họa, cần chọn theo chính sách và khả năng giao thư, không có một TTL đúng cho mọi ứng dụng.
-3. **Dùng một lần** và gắn với đúng tài khoản, mục đích `password_reset`, trạng thái và policy cần thiết.
-4. Chỉ lưu **digest/HMAC của token** trong kho server (cùng TTL, account ID, trạng thái); tránh lưu token thô hoặc ghi vào audit/log.
-5. Được **tiêu thụ nguyên tử** khi reset thành công, bảo vệ trước hai request đồng thời dùng cùng token.
-6. Bị vô hiệu hóa theo chính sách khi reset hoàn tất, khi xuất hiện reset request mới, khi rủi ro cao hoặc khi tài khoản bị thay đổi trạng thái.
-
-Vì token có entropy cao, lưu SHA-256 digest của token ngẫu nhiên là một phương án thường dùng cho lookup; HMAC với secret server có thể bổ sung rào cản nếu cần, nhưng không nên nhầm với password hashing: **mật khẩu người dùng có entropy thấp cần Argon2id/scrypt/bcrypt/PBKDF2 có cost; token ngẫu nhiên 256 bit không cần chạy password KDF nặng để phòng đoán**.
-
-Không mã hóa token bằng Base64 rồi cho rằng đã giữ bí mật. **Base64URL chỉ là biểu diễn URL-safe**; tính bảo mật đến từ entropy, TTL, TLS, lưu digest, kiểm tra một lần và hạn chế rò rỉ.
-
-### 4.3. Liên kết HTTPS và nguy cơ rò rỉ token
-
-Nếu link reset mang token trên URL, token có thể vô tình xuất hiện ở log reverse proxy, lịch sử trình duyệt, công cụ analytics, referrer, screenshot, bộ theo dõi email hoặc trình quét link. Cần:
-
-- Tạo URL từ **server-side canonical origin đã cấu hình**, không lấy hostname tùy ý từ header `Host`, `X-Forwarded-Host` hoặc tham số `redirect` của người gửi request; tránh *host header poisoning* và *open redirect*.
-- Bắt buộc HTTPS; không truyền token qua HTTP hoặc endpoint của bên thứ ba.
-- Trên trang reset: đặt chính sách **Referrer-Policy** chặt chẽ (thường `no-referrer`), loại analytics/third-party scripts/assets không thiết yếu và không tự nhúng token vào telemetry.
-- **Redact token khỏi access log**, application log, error tracker và trace; bảo vệ cả hệ thống gửi email, queue/DLQ, backup.
-- Đảm bảo link preview/email security scanner chỉ mở URL **không tự tiêu thụ token**; hành động đổi mật khẩu phải là bước người dùng chủ động gửi form hợp lệ bằng POST với xác minh server-side.
-- Không đặt mật khẩu mới, OTP hoặc dữ liệu tài khoản nhạy cảm vào URL, kể cả query string.
-
-Một thiết kế có thể dùng landing page GET để hiển thị form và chỉ đánh dấu token đã dùng sau một hành động POST thành công. Nhưng **không đủ chỉ chặn GET**: phải kiểm tra TTL, mục đích, token/CSRF theo ngữ cảnh, trạng thái tài khoản, giao dịch đồng thời và chống token bị dùng lại.
-
-### 4.4. Email không phải chứng cứ về danh tính tuyệt đối
-
-Email là kênh khôi phục phổ biến nhưng có thể bị truy cập trái phép, bị chuyển tiếp tự động hoặc bị lộ trên thiết bị dùng chung. SPF, DKIM và DMARC giúp giảm giả mạo người gửi **khi cấu hình/áp dụng phù hợp**, nhưng không biến mọi email nhận được thành hoàn toàn đáng tin và không chống được tất cả dạng phishing.
-
-Với tài khoản nhạy cảm, cân nhắc thêm **yếu tố xác minh độc lập** hoặc chính sách recovery mạnh hơn. Không tự động coi việc một người đọc được email reset là đủ để vượt qua mọi bảo vệ nếu mô hình đe dọa yêu cầu assurance cao hơn.
-
-## 5. Thông báo C: mật khẩu đã thực sự được thay đổi
-
-**Thông báo bảo mật sau khi reset thành công** nên được tạo **sau khi transaction đổi mật khẩu đã commit**. Đây là cảnh báo để người dùng nhận diện thay đổi bất thường và tìm kênh trợ giúp nếu không phải họ.
-
-### 5.1. Nội dung được khuyến nghị
+**Sample instruction email using a placeholder domain for the lesson:**
 
 ```text
-Tiêu đề: Mật khẩu tài khoản của bạn đã được thay đổi
+Subject: Password reset request
 
-Mật khẩu của tài khoản đã được đặt lại thành công.
-Thời gian: [thời gian chính xác, kèm múi giờ]
+We received a request to reset the password for your account.
 
-Nếu chính bạn thực hiện thay đổi này, không cần làm gì thêm.
+To continue, open the password reset link on the official
+service domain. This link is valid for one-time use only and expires
+according to the window stated in this notice.
 
-Nếu bạn không thực hiện, hãy mở ứng dụng hoặc website chính thức
-để bảo vệ tài khoản, kiểm tra các phiên đang đăng nhập,
-và sử dụng kênh hỗ trợ bảo mật của dịch vụ.
+[Unique HTTPS link generated for your request]
 
-Vì lý do an toàn, thông báo này không chứa mật khẩu mới
-hoặc liên kết đặt lại mật khẩu có token.
+If you did not request a password reset, you can ignore this email.
+Your password has not changed simply because of this request.
+
+For assistance, open our official application or website directly.
 ```
 
-Thông báo có thể bổ sung tên thiết bị/vùng đăng nhập ở mức **đủ hữu ích nhưng không suy diễn quá mức**; dữ liệu IP/geo có thể sai do VPN, proxy, mạng di động. Không phơi bày địa chỉ IP đầy đủ, vị trí chính xác hay email khác chỉ vì muốn “tăng chi tiết”.
+In real messages, the bracketed line is replaced with the **secure reset link**. Never send users literal `<token>` placeholders or present examples they might mistake for real codes. Emails may include `text/plain` and HTML parts; in HTML, ensure the visible link text and target destination belong to the **same official domain**, avoiding trusted-looking buttons leading elsewhere.
 
-### 5.2. Gửi tới kênh nào?
+### 4.2. What Properties Must a Reset Token Have?
 
-Ưu tiên **kênh liên hệ đã được xác minh và gắn với tài khoản trước thời điểm reset** theo chính sách. Nếu hệ thống vừa cho đổi email/điện thoại đồng thời với reset, cần quy trình an toàn cho thay đổi kênh liên hệ; không cho kẻ kiểm soát một link reset tự động **đổi luôn kênh nhận cảnh báo** mà không có kiểm soát riêng.
+A secure reset flow must never reuse the current password, password hash, persistent OTP, or predictable account identifier as the reset token. The token should:
 
-Với tài khoản có nhiều kênh độc lập đã xác minh, có thể cân nhắc gửi cảnh báo đến **kênh thứ hai** để giảm phụ thuộc vào mailbox có thể đã bị chiếm. Tuy nhiên cần cân nhắc bảo mật, riêng tư và độ tin cậy của từng kênh; gửi tràn lan sang số điện thoại/emails không xác minh có thể gây lộ danh tính hoặc spam.
+1. Be generated by a **CSPRNG** with high entropy; for example, **32 random bytes** is an illustrative option with a vast search space.
+2. Carry a **short server-enforced expiration**; 15–30 minutes is an illustrative range to choose based on policy and mail delivery latency—no single TTL fits every app.
+3. Be **single-use** and bound to the right account, `password_reset` purpose, state, and required policies.
+4. Store only the **token digest/HMAC** on the server (with TTL, account ID, status); avoid storing raw tokens or writing them to audits/logs.
+5. Be **consumed atomically** when reset succeeds, defending against concurrent requests using the same token.
+6. Be invalidated per policy upon reset completion, new reset requests, elevated risk, or account status changes.
 
-### 5.3. Liên quan tới session và token sau reset
+Because the token has high entropy, storing a SHA-256 digest of the random token is a common lookup pattern; HMAC with a server secret adds an extra barrier if needed, yet must not be confused with password hashing: **low-entropy user passwords require costed Argon2id/scrypt/bcrypt/PBKDF2; 256-bit random tokens do not need heavy password KDFs to stop guessing**.
 
-Chính sách reset phải quy định rõ việc **thu hồi các session/refresh token đang hoạt động** và yêu cầu đăng nhập lại ở các thiết bị khác hay không. Với nhiều ứng dụng, thu hồi session hiện tại là một biện pháp an toàn quan trọng sau khi khôi phục tài khoản. Nếu thu hồi, thông báo có thể nói “Bạn có thể cần đăng nhập lại trên các thiết bị”.
+Never Base64-encode a token and assume it is encrypted. **Base64URL is solely a URL-safe representation**; security comes from entropy, TTL, TLS, digest storage, one-time verification, and leak prevention.
 
-Đừng khẳng định “Đã đăng xuất khỏi tất cả thiết bị” nếu chưa thực sự hoàn tất thao tác thu hồi tại các session store liên quan. Tương tự, việc reset mật khẩu không nhất thiết vô hiệu hóa mọi **passkey, OAuth token hoặc thiết bị tin cậy**; cần mô tả theo đúng chính sách từng phương thức và trạng thái thực tế.
+### 4.3. HTTPS Links and Token Leakage Risks
 
-## 6. Trường hợp không gửi hoặc không hiển thị gì?
+When a reset link embeds the token in a URL, the token can accidentally surface in reverse proxy logs, browser history, analytics tools, referrers, screenshots, email trackers, or link scanners. Ensure you:
 
-Quyết định **không gửi notification** cũng phải có lý do được thiết kế trước.
+- Build URLs from a **configured server-side canonical origin**, never taking arbitrary hostnames from `Host`, `X-Forwarded-Host`, or requester-supplied `redirect` parameters; prevent *host header poisoning* and *open redirects*.
+- Enforce HTTPS; never transmit tokens over HTTP or third-party endpoints.
+- On the reset page: set a strict **`Referrer-Policy`** (normally `no-referrer`), strip non-essential analytics/third-party scripts/assets, and never include the token in telemetry.
+- **Redact tokens from access logs**, application logs, error trackers, and traces; protect the mail pipeline, queues/DLQs, and backups as well.
+- Ensure link previews / email security scanners hitting GET **do not consume the token**; password change must be an intentional valid POST submission verified server-side.
+- Never put new passwords, OTPs, or sensitive account data in URLs, including query strings.
 
-| Tình huống | Phản hồi hiển thị | Sự kiện/kênh gửi nội bộ |
+A design may use a GET landing page to render the form and mark the token used only after a successful POST. Still, **protecting GET alone is not enough**: verify TTL, purpose, contextual token/CSRF defenses, account state, concurrent transactions, and replay prevention.
+
+### 4.4. Email Is Not Absolute Proof of Identity
+
+Email is a common recovery channel yet can suffer unauthorized access, auto-forwarding, or exposure on shared devices. SPF, DKIM, and DMARC help reduce sender spoofing **when properly configured and enforced**, yet do not make every email fully trustworthy or prevent all phishing.
+
+For sensitive accounts, consider adding **independent verification factors** or stronger recovery policies. Never assume reading a reset email suffices to bypass all protections when your threat model demands higher assurance.
+
+## 5. Notification C: Password Has Actually Changed
+
+The **post-reset security notification** should be created **after the password-change transaction commits**. This alerts the user to recognize unauthorized changes and reach support if they did not act.
+
+### 5.1. Recommended Content
+
+```text
+Subject: Your account password has been changed
+
+Your account password was successfully reset.
+Time: [exact timestamp with timezone]
+
+If you made this change, no further action is needed.
+
+If you did not do this, open the official application or website
+to secure your account, review active login sessions,
+and contact the service's security support channel.
+
+For your security, this notice does not contain your new password
+or any password reset links with tokens.
+```
+
+Notifications may include device name / login region at a level **helpful without overreaching**; IP/geolocation data can be inaccurate due to VPNs, proxies, or mobile networks. Avoid exposing full IP addresses, precise locations, or secondary emails merely to "add detail."
+
+### 5.2. Which Channel Should Receive It?
+
+Prefer the **verified contact channel bound to the account prior to the reset** per policy. If the system allows changing email/phone alongside resets, enforce a separate secure workflow for contact changes; never allow whoever controls one reset link to automatically **redirect security alerts** without independent controls.
+
+For accounts with multiple independent verified channels, consider alerting a **secondary channel** to reduce reliance on a potentially compromised mailbox. Weigh security, privacy, and reliability per channel; broadcasting broadly to unverified numbers/emails risks identity leaks or spam.
+
+### 5.3. Relationship to Sessions and Tokens After Reset
+
+Reset policy must specify whether **active sessions/refresh tokens are revoked** and re-login is forced across devices. For many apps, revoking active sessions is an important safeguard after account recovery. If revoked, the notice can say "You may need to sign in again on your devices."
+
+Never claim "Signed out of all devices" unless revocation across all relevant session stores has genuinely occurred. Likewise, resetting a password does not necessarily invalidate all **passkeys, OAuth tokens, or trusted devices**; describe accurately according to each mechanism's policy and true state.
+
+## 6. When Should Nothing Be Sent or Displayed?
+
+Deciding **not to send a notification** must also be explicitly designed ahead of time.
+
+| Situation | Displayed response | Internal event / delivery channel |
 | --- | --- | --- |
-| Identifier không tương ứng tài khoản | Cùng thông điệp trung tính | Không tạo token cho identifier không có tài khoản; audit có kiểm soát |
-| Tài khoản tồn tại, đủ điều kiện | Cùng thông điệp trung tính | Tạo token và gửi hướng dẫn qua kênh đã xác minh |
-| Bị cooldown vì vừa gửi gần đây | Không tiết lộ trạng thái tài khoản | Hạn chế hoặc gộp thông báo theo chính sách |
-| Provider email tạm lỗi | Không hứa thư đã đến | Durable outbox và retry/alert; không log link thô |
-| Token reset hết hạn | “Liên kết không hợp lệ hoặc đã hết hạn” | Cho yêu cầu mới; không tiết lộ tài khoản qua URL |
-| Token đã dùng | Phản hồi từ chối tương tự | Không tái phát token/không đổi mật khẩu lần nữa |
-| Reset thành công | Trang thành công sau khi DB commit | Gửi cảnh báo reset thành công, audit và xử lý session |
-| Reset bị lỗi trước commit | Trang báo lỗi an toàn/cho thử lại | **Không** gửi cảnh báo “mật khẩu đã thay đổi” |
-| Mailbox có dấu hiệu bị chiếm | Thực thi chính sách rủi ro cao | Có thể cần kênh recovery độc lập và hỗ trợ đã xác minh |
+| Identifier matches no account | Same neutral message | Do not create token for nonexistent identifier; controlled audit |
+| Account exists, eligible | Same neutral message | Create token and send instructions to verified channel |
+| Rate-limited by recent cooldown | Do not disclose account status | Suppress or coalesce notices per policy |
+| Email provider temporarily failing | Do not promise the email arrived | Durable outbox and retry/alert; never log raw link |
+| Reset token expired | "Link is invalid or has expired" | Allow new request; never leak account via URL |
+| Token already used | Similar rejection response | Do not reissue token or change password again |
+| Reset succeeded | Success page after DB commit | Send reset-completed alert, audit, and handle sessions |
+| Reset failed before commit | Safe error / retry page | **Do not** send "password changed" alert |
+| Signs of mailbox compromise | Enforce high-risk policy | May require independent recovery channel and verified support |
 
-Nếu email giao chậm, người dùng có thể nhận link hết hạn. Trang đích cần phản hồi rõ và hỗ trợ yêu cầu mới, **không tự kéo dài TTL** theo thời điểm email đến vì dễ khiến chính sách bảo mật khó dự đoán.
+If email lags, the user may receive an already-expired link. The landing page should respond clearly and support requesting a new link, **never extending TTL** based on delivery arrival time since that makes security policy unpredictable.
 
-Một ứng dụng chỉ có thể biết message đã được mail provider **chấp nhận để xử lý**, không thể mặc định chứng minh người dùng đã nhận hoặc đọc thư. Vì vậy phân biệt `queued`, `provider_accepted`, `delivery_confirmed` (nếu được provider hỗ trợ) và `read` (thường không đáng tin, có vấn đề riêng tư).
+An application only knows a message was **accepted for processing** by the mail provider, not that the user actually received or read it. Thus distinguish `queued`, `attempted`, `accepted_by_provider`, `delivery_failed`, and `delivered` (if provider-confirmed), noting `read` (unreliable and privacy-invasive).
 
-## 7. Thiết kế payload thông báo: allowlist và quyền truy cập
+## 7. Notification Payload Design: Allowlists and Access Control
 
-Mỗi loại thông báo cần **schema riêng**, không tái sử dụng một JSON toàn bộ thông tin reset rồi “hy vọng template không in hết”.
+Each notification type needs its **own schema**—never reuse one big JSON object holding all reset data and "hope the template doesn't print everything."
 
-| Trường | Email chứa reset link | Cảnh báo sau đổi mật khẩu | Audit event |
+| Field | Reset-link email | Post-password-change alert | Audit event |
 | --- | --- | --- | --- |
-| Account reference nội bộ | Chỉ dùng định tuyến trong hệ thống | Chỉ dùng định tuyến | Có thể có theo quyền |
-| Email/phone đích | Có, để giao cho provider tin cậy | Có, theo chính sách | Tránh raw nếu không cần |
-| Reset URL chứa token | **Có, chỉ trong payload bảo mật phục vụ gửi** | **Không** | **Không bao giờ** |
-| Token digest/DB ID | Không cần | Không | Chỉ dùng opaque reference khi thực sự cần |
-| Mật khẩu mới hoặc cũ | **Không** | **Không** | **Không** |
-| Password hash (PHC/bcrypt) | **Không** | **Không** | **Không** |
-| Challenge expiry | Có, nếu nội dung nêu hạn | Không cần | Có thể có dạng metadata an toàn |
-| Thời gian đổi mật khẩu | Chưa đổi | **Có, sau commit** | Có |
-| Session revocation outcome | Không | Chỉ nói đúng trạng thái | Có thể có event riêng |
-| Correlation/event ID | Có thể dùng ID không bí mật | Có thể dùng ID không bí mật | **Có** để truy vết |
+| Internal account reference | Routing within system only | Routing only | Permitted per access policy |
+| Destination email/phone | Yes, to pass to trusted provider | Yes, per policy | Avoid raw if unnecessary |
+| Reset URL containing token | **Yes, strictly inside protected send payload** | **No** | **Never** |
+| Token digest / DB ID | Unnecessary | No | Opaque reference only when truly needed |
+| New or old password | **No** | **No** | **No** |
+| Password hash (PHC/bcrypt) | **No** | **No** | **No** |
+| Challenge expiry | Yes, if copy states deadline | Unnecessary | Safe metadata form if needed |
+| Password change timestamp | Not yet changed | **Yes, post-commit** | Yes |
+| Session revocation outcome | No | State only accurate status | May emit dedicated event |
+| Correlation/event ID | Non-secret ID usable | Non-secret ID usable | **Yes** for tracing |
 
-**Không dùng một template logging chung cho cả mail payload và audit.** Link reset có thể cần xuất hiện trong mail gửi qua kênh được kiểm soát nhưng không được trôi sang **log, APM, trace, DLQ có quyền đọc rộng, hệ thống analytics** hoặc các API hỗ trợ khách hàng.
+**Never share one logging template for both mail payloads and audit records.** Reset links must travel inside tightly controlled mail payloads without spilling into **logs, APMs, traces, broadly readable DLQs, analytics systems**, or customer support APIs.
 
-### 7.1. Tránh chèn nội dung do người yêu cầu kiểm soát
+### 7.1. Avoiding Requester-Controlled Content Injection
 
-Không tin tên hiển thị, tên công ty, query parameter, header `Host`, `redirect`, user-agent hoặc “custom message” do người gửi yêu cầu reset nhập vào. Nếu nội dung đó được đưa thẳng vào email, kẻ tấn công có thể biến thông báo chính thức thành nơi phát tán link phishing, HTML hoặc log injection.
+Never trust display names, company names, query parameters, `Host` headers, `redirect`, User-Agent, or "custom messages" supplied by the reset requester. Injecting such text directly into emails lets attackers turn official notices into carriers for phishing links, HTML injection, or log injection.
 
-- Chỉ chèn trường trong **allowlist**, giới hạn kích thước và escape đúng theo HTML/text context.
-- Dùng **origin reset cấu hình server-side**, không xây liên kết từ dữ liệu client.
-- Không thêm nút/link ngoài domain chính thức do đối phương cung cấp.
-- Với HTML mail, có **plain-text alternative**, ngôn ngữ phù hợp, tránh hình ảnh tracking không cần thiết.
-- Template ID và version phải do server lựa chọn; không nhận HTML template tùy ý từ request công khai.
+- Insert only **allowlisted** fields, enforce size bounds, and escape properly for HTML/text contexts.
+- Use a **server-configured reset origin**; never build links from client input.
+- Never add buttons or links outside the official domain supplied by callers.
+- For HTML emails, provide a **plain-text alternative**, appropriate language, and avoid unnecessary tracking images.
+- Template ID and version must be server-selected; never accept arbitrary HTML templates from public requests.
 
-## 8. Ví dụ Python: tách reset mail, security notice và audit metadata
+## 8. Python Example: Separating Reset Mail, Security Notice, and Audit Metadata
 
-Mục đích của ví dụ là **minh họa ranh giới dữ liệu** và cách tạo token ngẫu nhiên, không phải một hệ thống reset hoàn chỉnh. Ví dụ không kết nối mail provider hay database thật, không chạy KDF hoặc xác thực session; các thao tác này phải dùng thư viện, transaction và chính sách bảo mật của ứng dụng.
+This example illustrates **data boundaries** and random token generation, not a complete reset system. It does not connect to a real mail provider or database, run a KDF, or manage sessions; those must use production libraries, transactions, and security policies.
 
 ```python
 from dataclasses import dataclass, field
@@ -277,23 +277,23 @@ import hashlib
 import secrets
 from urllib.parse import urlencode
 
-# Chỉ domain mẫu. Production phải dùng origin HTTPS được cấu hình, tin cậy.
+# Sample domain only. Production must use a trusted configured HTTPS origin.
 RESET_ORIGIN = "https://accounts.example.invalid"
-RESET_TTL = timedelta(minutes=20)  # Tham số minh họa, cần chốt policy.
+RESET_TTL = timedelta(minutes=20)  # Illustrative parameter; finalize by policy.
 
 
 @dataclass(repr=False)
 class ResetInstruction:
-    """Payload nhạy cảm: chỉ đi qua mail sender đã được ủy quyền."""
+    """Sensitive payload: passes strictly through an authorized mail sender."""
     recipient: str = field(repr=False)
-    subject: str = "Yêu cầu đặt lại mật khẩu"
+    subject: str = "Password reset request"
     reset_url: str = field(default="", repr=False)
     expires_at: datetime | None = None
 
 
 @dataclass(frozen=True)
 class ResetChallengeRecord:
-    """Metadata lưu trong DB; KHÔNG chứa token rõ hoặc email."""
+    """Metadata stored in DB; MUST NOT contain raw token or email."""
     account_id: str
     token_digest: bytes
     expires_at: datetime
@@ -301,8 +301,8 @@ class ResetChallengeRecord:
 
 
 def issue_reset_challenge(account_id: str, recipient: str):
-    # Phải được gọi chỉ sau khi kiểm tra quyền/cooldown và kênh đã xác minh.
-    raw_token = secrets.token_urlsafe(32)  # 32 byte random, biểu diễn URL-safe.
+    # Must be called only after checking eligibility/cooldown and verified channel.
+    raw_token = secrets.token_urlsafe(32)  # 32 random bytes, URL-safe format.
     token_digest = hashlib.sha256(raw_token.encode("ascii")).digest()
     expiry = datetime.now(timezone.utc) + RESET_TTL
 
@@ -313,30 +313,30 @@ def issue_reset_challenge(account_id: str, recipient: str):
         reset_url=reset_url,
         expires_at=expiry,
     )
-    # raw_token/reset_url chỉ được đưa vào mail payload bí mật.
-    # DB lưu digest/TTL/metadata, KHÔNG lưu raw_token.
+    # raw_token/reset_url enter only the secret mail payload.
+    # DB stores digest/TTL/metadata, NEVER raw_token.
     return record, email
 
 
 def make_reset_completed_notice(occurred_at: datetime) -> dict:
-    """Nội dung cảnh báo sau khi password hash mới đã được commit."""
+    """Notice content after the new password hash has committed."""
     return {
         "template": "password-reset-completed-v1",
-        "subject": "Mật khẩu tài khoản của bạn đã được thay đổi",
+        "subject": "Your account password has been changed",
         "changed_at_utc": occurred_at.astimezone(timezone.utc).isoformat(),
         "has_reset_token": False,
     }
 
 
 def make_audit_event(event_type: str, flow_id: str) -> dict:
-    # Không nhận thông tin URL/email từ payload gửi đi.
+    # Never accept URL/email data from outgoing mail payloads.
     allowed = {
         "auth.reset.instructions.queued",
         "auth.reset.password.changed",
         "auth.reset.notice.queued",
     }
     if event_type not in allowed:
-        raise ValueError("Loại event không hợp lệ")
+        raise ValueError("Invalid event type")
     return {
         "event_type": event_type,
         "flow_id": flow_id,
@@ -344,16 +344,16 @@ def make_audit_event(event_type: str, flow_id: str) -> dict:
     }
 ```
 
-Trong thực tế, cần tạo **record trong transaction** gắn với tài khoản, lập kế hoạch gửi qua outbox (có kiểm soát bí mật), và **xác minh token** bằng digest/HMAC theo chính sách. Không serialize thẳng đối tượng `ResetInstruction` vào một log có quyền đọc rộng; `repr=False` chỉ giúp giảm rủi ro in ngẫu nhiên và **không phải biện pháp bảo mật đầy đủ**. Nếu ghi reset URL vào một queue, queue đó cũng trở thành kho chứa credential tạm thời và cần mã hóa/quyền truy cập/TTL chặt chẽ.
+In production, persist the **record inside a transaction** bound to the account, schedule delivery through a secret-aware outbox, and **verify tokens** using digests/HMAC per policy. Never serialize `ResetInstruction` straight into broadly readable logs; `repr=False` only lowers accidental print risk and **is not a full security control**. When reset URLs sit in a queue, that queue becomes a temporary credential store requiring strict encryption, access controls, and bounded TTLs.
 
-### 8.1. Kiểm tra rằng email hoàn tất không chứa token
+### 8.1. Verifying That Completion Emails Contain No Token
 
 ```python
 from datetime import datetime, timezone
 
 record, instruction = issue_reset_challenge(
     "demo-account-01",
-    "demo@example.invalid",  # Địa chỉ giả, không gửi email thật.
+    "demo@example.invalid",  # Placeholder address; sends no real email.
 )
 
 assert len(record.token_digest) == 32
@@ -370,11 +370,11 @@ assert "reset_url" not in audit
 assert "password" not in audit
 ```
 
-Đây là **kiểm tra cấu trúc mẫu**, không phải kiểm thử bảo mật đầy đủ. Cần thêm thử nghiệm bảo đảm link reset không xuất hiện trong HTTP access log, error tracker, analytics, outbox debug, retry/DLQ và email preview ngoài phạm vi được ủy quyền.
+These are **sample structural checks**, not complete security tests. Add tests verifying reset links never appear in HTTP access logs, error trackers, analytics, outbox debug dumps, retry/DLQ stores, or unauthorized email previews.
 
-### 8.2. Token được kiểm chứng trong transaction, không chỉ bằng một lệnh `if`
+### 8.2. Tokens Are Verified Inside a Transaction, Not Just a Single `if` Statement
 
-Một quy trình kiểm chứng/giao dịch có thể trình bày bằng mã giả:
+A verification/transaction workflow in pseudocode:
 
 ```text
 POST /reset/complete
@@ -386,7 +386,7 @@ POST /reset/complete
   begin transaction
     find challenge by digest and purpose=password_reset
     lock challenge row / use atomic conditional update
-    if not found, expired, used, revoked or account not eligible:
+    if not found, expired, used, revoked, or account ineligible:
         rollback; return generic invalid/expired response
 
     password_hash = Argon2id(new_password, fresh_salt, approved_cost)
@@ -400,15 +400,15 @@ POST /reset/complete
   deliver security notice asynchronously without reset token
 ```
 
-**Không tạo hash mới bằng SHA-256 trực tiếp của mật khẩu**. Với mật khẩu do người dùng chọn, phải dùng password KDF được phê duyệt như Argon2id (hoặc bcrypt, scrypt, PBKDF2 theo ràng buộc áp dụng), salt riêng và chi phí được benchmark. Cập nhật mật khẩu, tiêu thụ token và bản ghi ý định gửi cảnh báo cần được phối hợp **nguyên tử hoặc có kế hoạch phục hồi lỗi** để tránh trạng thái “đã đổi nhưng token còn dùng lại được”.
+**Never compute the new hash using direct SHA-256 of the password.** For user-chosen passwords, use an approved password KDF such as Argon2id (or bcrypt, scrypt, PBKDF2 per constraints), a fresh per-password salt, and benchmarked cost. Updating the password, consuming the token, and recording the alert intent must be coordinated **atomically or with failure recovery** to avoid "changed password yet reusable token" states.
 
-Không dùng thời điểm `notification sent` làm chứng cứ token đã được tiêu thụ; trạng thái an toàn thực tế nằm ở **database và giao dịch thay đổi thông tin xác thực**.
+Never treat `notification sent` time as proof the token was consumed; actual security state lives in the **database and the credential-change transaction**.
 
-## 9. Pipeline gửi thông báo đáng tin cậy
+## 9. Reliable Notification Delivery Pipeline
 
-Với email/SMS/push, việc gọi `send()` không chứng minh người dùng đã nhận nội dung. Hệ thống gửi có thể bị timeout, giao trùng, giao trễ hoặc provider nhận nhưng không chuyển tới hộp thư.
+With email/SMS/push, calling `send()` does not prove the user received the content. Delivery systems can timeout, deliver duplicates, lag, or accept messages without reaching the inbox.
 
-### 9.1. Outbox, retry và idempotency
+### 9.1. Outbox, Retries, and Idempotency
 
 ```mermaid
 flowchart LR
@@ -417,141 +417,141 @@ flowchart LR
     C --> D["Email/SMS provider"]
     C --> E["Retry, backoff, deadline"]
     E --> C
-    C --> F["Audit trạng thái gửi đã làm sạch"]
+    C --> F["Audit sanitized send status"]
     D --> G["Recipient inbox/device"]
 ```
 
-Các nguyên tắc:
+Principles:
 
-1. **Outbox/queue** lưu *ý định gửi* bền vững theo mức bảo đảm được phê duyệt; reset completion alert nên được tạo sau hoặc đồng bộ với transaction thay đổi credential.
-2. Mỗi notification có **ID/idempotency key riêng**; khi provider timeout hoặc ACK thất lạc, retry có thể giao trùng — không tự giả định exactly-once.
-3. Retry có **backoff**, giới hạn số lần, deadline và dead-letter handling có kiểm soát; không retry vô hạn trong request web.
-4. Thông báo B chứa link reset nhạy cảm, nên outbox/queue/DLQ phải có quyền truy cập tối thiểu, mã hóa và TTL **không dài quá mức cần thiết**. Hạn chế sao chép toàn bộ payload sang log.
-5. Nếu link đã **hết hạn trước khi mail được gửi**, worker nên kiểm tra trạng thái và bỏ gửi hoặc tạo lại theo quy trình được phê duyệt; **không tự kéo dài TTL của token cũ**.
-6. Cảnh báo C sau reset không chứa token; nếu gửi trùng, email vẫn an toàn hơn link reset, nhưng vẫn gây phiền và có thể kích hoạt support — cần dedup.
+1. **Outbox/queue** durably records *intent to send* under approved guarantees; reset completion alerts should be created alongside or synchronously with the credential-change transaction.
+2. Each notification carries a unique **ID / idempotency key**; on provider timeouts or lost ACKs, retries can duplicate delivery—never assume exactly-once.
+3. Retries use **backoff**, max attempts, deadlines, and controlled dead-letter handling; never retry indefinitely inside web request handlers.
+4. Message B holds sensitive reset links, so outbox/queue/DLQ stores must enforce least-privilege access, encryption, and **TTLs no longer than necessary**. Avoid copying full payloads to logs.
+5. If a link **expires before the mail is sent**, the worker should check status and either drop sending or regenerate under approved workflows; **never automatically extend the old token's TTL**.
+6. Post-reset alert C holds no token; duplicate delivery is safer than leaking reset links, yet still annoys users and triggers support tickets—deduplicate it.
 
-### 9.2. Provider accepted khác delivered
+### 9.2. Provider Accepted Differs from Delivered
 
-| Trạng thái | Cách diễn giải đúng |
+| Status | Correct interpretation |
 | --- | --- |
-| `queued` | Công việc gửi được ghi vào queue/outbox |
-| `attempted` | Worker đã gọi provider |
-| `accepted_by_provider` | Provider nhận request, **không bảo đảm inbox đã nhận** |
-| `delivery_failed` | Provider báo lỗi hoặc hết retry |
-| `delivered` nếu provider có bằng chứng | Có tín hiệu giao tới đích theo khả năng provider, **không chứng minh người dùng đã đọc** |
+| `queued` | Send job persisted to queue/outbox |
+| `attempted` | Worker invoked the provider |
+| `accepted_by_provider` | Provider accepted the request; **does not guarantee inbox delivery** |
+| `delivery_failed` | Provider reported an error or retries exhausted |
+| `delivered` (when provider supplies proof) | Signal indicating delivery to destination per provider capability; **does not prove user read it** |
 
-Không trình bày `accepted_by_provider` thành “email đã chắc chắn đến” trong UI. Open tracking pixel/read receipt thường không đáng tin và tạo thêm rủi ro riêng tư; thông báo reset không cần theo dõi việc người dùng mở thư trừ khi có nhu cầu chính đáng được đánh giá.
+Never represent `accepted_by_provider` as "email definitely arrived" in the UI. Open-tracking pixels and read receipts are unreliable and introduce privacy concerns; reset notices do not need open tracking unless justified and evaluated.
 
-### 9.3. Cảnh báo nếu pipeline bất thường
+### 9.3. Alerting on Pipeline Anomalies
 
-Theo dõi tỷ lệ queueing thất bại, latency từ yêu cầu tới provider, email bounce, số lần retry, backlog, độ tuổi message, tỷ lệ token hết hạn trước giao và event `reset completed` không có corresponding notice intent. Phân quyền dashboard: các chỉ số tổng hợp thường đủ cho vận hành; chi tiết recipient/token không nên xuất hiện ở dashboard công khai.
+Track queueing failures, latency from request to provider, email bounces, retry counts, backlogs, message age, tokens expiring prior to delivery, and `reset completed` events lacking matching notice intents. Restrict dashboards: aggregate metrics suffice for operations; recipient details and tokens must not appear on shared dashboards.
 
-## 10. Thông báo, audit và chống abuse
+## 10. Notifications, Auditing, and Abuse Prevention
 
-Audit bảo mật cần phản ánh **chính xác diễn biến**, nhưng không nhân bản link reset.
+Security audits must reflect **exactly what happened** without duplicating reset links.
 
-| Audit event gợi ý | Ý nghĩa | Trường được lưu |
+| Suggested audit event | Meaning | Stored fields |
 | --- | --- | --- |
-| `auth.reset.request.accepted` | Form tiếp nhận request ở tầng API, **không đồng nghĩa tài khoản tồn tại** | Flow ID, timestamp, policy decision |
-| `auth.reset.instructions.queued` | Có ý định gửi hướng dẫn cho tài khoản đủ điều kiện | Opaque account ref, notification ID, không có URL |
-| `auth.reset.instructions.provider_accepted` | Provider chấp nhận request gửi | Provider message ref đã được kiểm soát, trạng thái |
-| `auth.reset.token.rejected` | Token sai/hết hạn/dùng lại | Lý do nội bộ dạng enum, không lưu token thô |
-| `auth.reset.password.changed` | Password hash mới đã được commit | Account ref, flow ID, policy/algorithm version |
-| `auth.reset.sessions.revoked` | Các session bị thu hồi theo policy | Outcome và số lượng/chỉ số, không có token session |
-| `auth.reset.notice.queued` | Có ý định gửi cảnh báo sau reset | Notification ID, kênh, template version |
-| `auth.reset.delivery_failed` | Gửi thất bại sau retry hoặc theo policy | Loại thông báo, error category, không có payload bí mật |
+| `auth.reset.request.accepted` | API accepted form submission; **does not mean account exists** | Flow ID, timestamp, policy decision |
+| `auth.reset.instructions.queued` | Intent to send instructions for an eligible account | Opaque account ref, notification ID, no URL |
+| `auth.reset.instructions.provider_accepted` | Provider accepted the send request | Controlled provider message ref, status |
+| `auth.reset.token.rejected` | Invalid/expired/reused token | Internal enum reason, no raw token |
+| `auth.reset.password.changed` | New password hash committed | Account ref, flow ID, policy/algorithm version |
+| `auth.reset.sessions.revoked` | Sessions revoked per policy | Outcome and count/index, no session tokens |
+| `auth.reset.notice.queued` | Intent to send post-reset alert | Notification ID, channel, template version |
+| `auth.reset.delivery_failed` | Send failed after retries or per policy | Notification type, error category, no secret payload |
 
-Để phát hiện abuse, kết hợp:
+To detect abuse, combine:
 
-- Số request reset theo **identifier giả danh** bằng keyed HMAC khi thích hợp, theo nguồn mạng từ proxy tin cậy và theo thiết bị/flow.
-- Tỷ lệ request so với reset thành công; lưu ý **nhiều yêu cầu không đồng nghĩa tài khoản bị xâm nhập**.
-- Tỷ lệ gửi bị bounce, liên kết hết hạn, token bị từ chối và số lần gửi lặp.
-- Chênh lệch nhiều lần request từ một nguồn đến nhiều identifier: tín hiệu *spraying* hoặc spam nhắm mục tiêu.
-- Khả năng lộ DB/email provider và các truy cập bất thường vào hạ tầng mail/queue/outbox.
+- Reset request counts by **keyed-HMAC pseudonymized identifier** when appropriate, trusted-proxy network source, and device/flow.
+- Ratio of requests to completed resets; note that **many requests do not prove account compromise**.
+- Bounce rates, expired links, rejected tokens, and resend counts.
+- Disproportionate requests from one source across many identifiers: signs of *spraying* or targeted spam.
+- Potential DB/email-provider leaks and anomalous access to mail/queue/outbox infrastructure.
 
-**Không log:** mật khẩu cũ/mới, PHC Argon2id, bcrypt/PBKDF2 verifier, token reset/digest nếu không cần, OTP, cookie, Authorization header, toàn bộ request/response và raw email payload. Event mang account/recipient reference vẫn là dữ liệu có thể liên kết cá nhân, phải áp dụng quyền truy cập và retention phù hợp.
+**Never log:** old/new passwords, Argon2id PHCs, bcrypt/PBKDF2 verifiers, reset tokens/digests unless necessary, OTPs, cookies, `Authorization` headers, full request/response bodies, or raw email payloads. Events holding account/recipient references remain linkable personal data requiring proper access controls and retention.
 
-### 10.1. Hai loại tấn công cần phân biệt
+### 10.1. Two Attack Types to Distinguish
 
-**Online abuse:** bot gọi form reset để spam, liệt kê account hoặc dò token qua API. Rate limiting, anti-bot, TTL/token entropy, thông điệp chung và audit giúp phòng vệ.
+**Online abuse:** bots hitting the reset form to spam, enumerate accounts, or probe tokens via API. Rate limits, anti-bot checks, TTL/token entropy, neutral messaging, and auditing defend against this.
 
-**Offline guessing:** nếu DB password hash bị sao chép, kẻ tấn công có thể thử mật khẩu trên máy riêng, **không xuất hiện request reset**. Vì vậy notification reset **không thay thế** Argon2id/bcrypt/scrypt/PBKDF2 với cost phù hợp, salt riêng và bảo vệ DB/backup.
+**Offline guessing:** if the password-hash DB is copied, an attacker guesses passwords on their own hardware **without generating a single reset request**. Therefore reset notifications **never replace** Argon2id/bcrypt/scrypt/PBKDF2 with proper costs, unique salts, and DB/backup protection.
 
-## 11. Phân biệt kênh email, SMS, push và thông báo trong ứng dụng
+## 11. Comparing Email, SMS, Push, and In-App Notifications
 
-| Kênh | Điểm mạnh | Hạn chế/rủi ro | Cách sử dụng phù hợp |
+| Channel | Strengths | Limitations / risks | Appropriate use |
 | --- | --- | --- | --- |
-| Email đã xác minh | Rộng rãi, truyền link được | Mailbox compromise, forwarding, phishing, link scanners, delay | Hướng dẫn reset và cảnh báo thay đổi theo chính sách |
-| SMS | Đến số điện thoại đã xác minh, dễ nhận | SIM swap, chuyển số, interception, độ tin cậy/chi phí | Chỉ chọn khi policy cho phép, giới hạn dữ liệu nhạy cảm |
-| Push tới thiết bị tin cậy | Có thể cảnh báo ngoài hộp thư | Thiết bị mất/compromised, push payload hiện trên lock screen | Cảnh báo ngắn, mở app chính thức để xem chi tiết |
-| In-app sau xác thực | Có thể hiển thị trạng thái an toàn và chi tiết hợp lý | Không hữu ích khi người dùng đang bị khóa tài khoản | Lịch sử bảo mật, hướng dẫn tự kiểm tra các phiên |
-| Hỗ trợ thủ công | Hỗ trợ trường hợp mất kênh khôi phục | Social engineering, xác minh danh tính khó | Quy trình riêng với kiểm soát rủi ro cao, audit |
+| Verified email | Ubiquitous, carries links cleanly | Mailbox compromise, forwarding, phishing, link scanners, latency | Reset instructions and change alerts per policy |
+| SMS | Reaches verified phone number easily | SIM swap, number porting, interception, reliability/cost | Use only where policy allows; minimize sensitive data |
+| Push to trusted device | Can alert outside the mailbox | Lost/compromised device, push payload visible on lock screen | Short alert; open official app to view details |
+| In-app post-auth | Displays safe status and reasonable details | Useless while the user is locked out | Security history, prompts to review sessions |
+| Manual support | Handles lost recovery channels | Social engineering, difficult identity verification | Dedicated workflow with strict risk controls and audit |
 
-**SMS không phải mặc định là một yếu tố khôi phục mạnh**: rủi ro chuyển SIM, mất số và thiết bị dùng chung phải được cân nhắc. Đối với hệ thống yêu cầu mức bảo đảm cao, quyết định dùng kênh nào phụ thuộc vào tiêu chuẩn và threat model áp dụng.
+**SMS is not inherently a strong recovery factor**: SIM swapping, number recycling, and shared devices must be weighed. For high-assurance systems, channel selection depends on applicable standards and threat models.
 
-### 11.1. Push notification trên màn hình khóa
+### 11.1. Push Notifications on Lock Screens
 
-Push có thể bị đọc khi thiết bị khóa hoặc xuất hiện trong bản sao notification của hệ điều hành. Nội dung nên giới hạn “Có hoạt động bảo mật liên quan tới tài khoản” hoặc “Mật khẩu đã thay đổi”, tránh in email đầy đủ, địa chỉ chính xác, OTP hay token. Khi nhấn, mở màn hình chính thức trong app và yêu cầu xác thực bổ sung nếu cần để xem thông tin chi tiết.
+Push alerts can be read while a device is locked or captured in OS notification mirrors. Limit copy to "Security activity on your account" or "Your password was changed," avoiding full emails, exact locations, OTPs, or tokens. Tapping opens the official screen inside the app and requires extra authentication if needed to view details.
 
-## 12. Trường hợp đặc biệt dễ bị bỏ sót
+## 12. Edge Cases Often Overlooked
 
-### 12.1. Nhiều yêu cầu reset sát nhau
+### 12.1. Rapid Repeated Reset Requests
 
-Nếu người dùng nhấn “Gửi lại” ba lần, họ có thể nhận ba email và không biết link nào còn dùng được. Chính sách nên xác định rõ:
+If a user clicks "Resend" three times, they may receive three emails and not know which link works. Policy should define cleanly:
 
-- Chỉ một token reset đang hoạt động tại một thời điểm, **hoặc** cho phép một số token đồng thời nhưng tiêu thụ/vô hiệu hóa nhất quán.
-- Có cooldown/giới hạn gửi lại và thông điệp giải thích phù hợp.
-- Email có thể đến sai thứ tự; giao diện khi gặp link cũ cần hiển thị **lỗi hết hạn/không còn hợp lệ** và cho request mới.
-- Token đã dùng **không được hồi sinh** khi email bị retry hoặc khi worker gửi lại message.
+- Either a single active reset token at a time, **or** a few concurrent tokens consumed/invalidated consistently.
+- Cooldowns/resend limits with clear explanatory text.
+- Emails can arrive out of order; when opening an old link, the UI should show an **expired/no-longer-valid error** and offer a fresh request.
+- Consumed tokens **must never revive** when emails retry or workers redeliver messages.
 
-### 12.2. Email đến sau khi mật khẩu đã đổi
+### 12.2. Email Arriving After Password Already Changed
 
-Một email chứa reset link có thể bị provider giữ lâu. Khi đó link cần **không còn quyền** nếu phiên reset đã thành công hoặc token đã bị thu hồi. Gửi chậm không làm server tự mở rộng hạn dùng. Nếu người dùng nhận được cả hướng dẫn cũ lẫn cảnh báo thay đổi, nội dung cần đủ rõ để tránh họ hiểu nhầm đó là “mật khẩu bị đổi lần nữa”.
+A reset-link email can be delayed by providers. Once a reset succeeds or the token is revoked, that link must **carry no remaining authority**. Delayed delivery must not extend server-side expiration. If a user receives both an old instruction email and a change alert, wording must be clear enough that they do not mistake it for "password changed a second time."
 
-### 12.3. Email liên hệ vừa được đổi
+### 12.3. Contact Email Recently Changed
 
-Nếu kẻ tấn công chiếm một phiên và thay đổi kênh email trước reset, chỉ gửi cảnh báo đến địa chỉ mới có thể che giấu hành vi khỏi chủ tài khoản. Nên có **quy trình thay đổi kênh liên hệ riêng**, xác minh kênh mới, cân nhắc cảnh báo tới kênh cũ còn tin cậy và chính sách trì hoãn/kiểm tra bổ sung trong trường hợp rủi ro cao.
+If an attacker hijacks a session and changes the email before triggering a reset, sending alerts only to the new address hides the takeover from the owner. Enforce a **separate contact-change workflow**, verify the new channel, consider alerting the prior still-trusted channel, and apply delays or extra verification in high-risk cases.
 
-**Không** cố gửi thông báo đến một địa chỉ cũ không còn thuộc người dùng nếu thông tin đã lỗi thời; các lựa chọn cần dựa vào trạng thái xác minh, yêu cầu riêng tư và chính sách retention.
+**Do not** keep emailing an outdated address no longer belonging to the user if records are stale; base choices on verification status, privacy rules, and retention policy.
 
-### 12.4. Tài khoản SSO/passwordless
+### 12.4. SSO / Passwordless Accounts
 
-Tài khoản chỉ đăng nhập qua nhà cung cấp danh tính hoặc passkey có thể **không có mật khẩu cục bộ để reset**. Form khôi phục phải tránh tiết lộ phương thức đăng nhập của một identifier chưa xác thực. Người dùng đã xác minh có thể được hướng dẫn tới kênh khôi phục của IdP/phương thức tương ứng; không tự tạo mật khẩu cục bộ chỉ vì có yêu cầu reset công khai.
+Accounts authenticating strictly via an identity provider or passkeys may have **no local password to reset**. Recovery forms must avoid disclosing authentication methods to unauthenticated callers. Verified users can be directed to their IdP/method recovery path; never silently create a local password merely because a public reset request arrived.
 
-### 12.5. Support ticket và email bị chuyển tiếp
+### 12.5. Support Tickets and Forwarded Emails
 
-Một liên kết reset được chuyển tiếp tới support chat, issue tracker hoặc email group trở thành credential có thể bị nhiều người đọc. Nhân viên hỗ trợ không nên yêu cầu khách hàng **chuyển tiếp reset URL, OTP, password hoặc session token** để xử lý sự cố. Hỗ trợ nên xác minh bằng quy trình riêng, không tự đăng nhập thay người dùng bằng token khôi phục.
+A reset link forwarded to support chat, issue trackers, or mailing lists becomes a credential readable by many people. Support staff must never ask customers to **forward reset URLs, OTPs, passwords, or session tokens** to troubleshoot issues. Support must verify identity via dedicated workflows rather than logging in as users with recovery tokens.
 
-## 13. Kiểm thử end-to-end và tiêu chí an toàn
+## 13. End-to-End Testing and Safety Criteria
 
-| Kịch bản | UI/email mong đợi | Bất biến bảo mật cần kiểm tra |
+| Scenario | Expected UI / email | Security invariant to verify |
 | --- | --- | --- |
-| Identifier tồn tại, đủ điều kiện | UI chung, email hướng dẫn | Token chỉ tới kênh đã xác minh |
-| Identifier không tồn tại | **Cùng UI chung** | Không tạo token; API không tiết lộ danh sách account |
-| Request bị cooldown | UI không tiết lộ tài khoản | Không spam và không tạo vô hạn token |
-| Token sai/hết hạn | Báo link không còn hợp lệ, cho yêu cầu mới | Không thay hash và không gửi “đã đổi mật khẩu” |
-| Link được scanner GET | Hiển thị/kiểm tra an toàn | Không tự tiêu thụ token hoặc đổi mật khẩu |
-| Token dùng lại sau reset | Báo không hợp lệ | Password hash chỉ được thay ở request đầu hợp lệ |
-| Hai request POST đồng thời cùng token | Một giao dịch hoàn tất theo policy | Chống double-use, một lần consume nguyên tử |
-| Mật khẩu mới không đạt chính sách | Thông báo nhập lại | Không consume token nếu chính sách/transaction thất bại |
-| Reset thành công | UI thành công, cảnh báo sau commit | Hash KDF+salt mới, token used/revoked, session policy |
-| DB transaction thất bại | Thông báo lỗi chung an toàn | **Không** phát `reset completed` giả |
-| Provider email lỗi | UI không hứa mail đã tới | Retry/alert/outbox, không log link nhạy cảm |
-| Mail đến trễ hoặc sai thứ tự | Nội dung phù hợp trạng thái khi mở | TTL của token không tự kéo dài |
-| HTML email có link bên thứ ba | Phải bị chặn trong template | URL reset chỉ thuộc origin tin cậy |
-| Header Host do đối phương cung cấp | Không ảnh hưởng link reset | Không có host header poisoning |
-| Queue/DLQ/trace bị đọc ngoài ý muốn | Không có bí mật trong audit/trace | Outbox chứa URL phải có quyền và bảo vệ riêng |
-| User thay email + reset gần nhau | Thông báo theo policy kênh đã xác minh | Không tự che giấu sự kiện khỏi kênh bảo mật còn tin cậy |
+| Existing, eligible identifier | Generic UI, instruction email | Token sent strictly to verified channel |
+| Nonexistent identifier | **Same generic UI** | No token created; API does not disclose account list |
+| Request hit by cooldown | UI hides account status | No spam and no unbounded token creation |
+| Invalid/expired token | Reports link invalid, offers new request | Hash unchanged and no "password changed" alert |
+| Link fetched via GET by scanner | Safe display/check | Token not consumed and password unchanged |
+| Reused token post-reset | Reports invalid | Password hash changed only on first valid request |
+| Two concurrent POSTs with same token | One transaction completes per policy | Blocks double-use via atomic single consume |
+| New password fails policy | Prompts re-entry | Token not consumed if policy/transaction fails |
+| Reset succeeded | Success UI, post-commit alert | New KDF+salt hash, token used/revoked, session policy applied |
+| DB transaction failed | Safe generic error | **No** false `reset completed` emitted |
+| Email provider failed | UI does not promise delivery | Retry/alert/outbox works, sensitive links not logged |
+| Mail arrives late or out of order | UI matches current state on open | Token TTL never auto-extended |
+| HTML email contains third-party link | Blocked in templates | Reset URL uses trusted origin only |
+| Adversary-supplied `Host` header | Does not affect reset link | No host header poisoning |
+| Unexpected read on queue/DLQ/traces | Zero secrets in audit/trace | Outbox storing URLs has dedicated access controls |
+| User changes email + resets close together | Alerts follow verified-channel policy | Event not silently hidden from trusted security channel |
 
-### 13.1. Test không rò rỉ token qua phụ trợ
+### 13.1. Testing Zero Auxiliary Token Leakage
 
-Trên môi trường thử nghiệm dùng dữ liệu giả, đi qua toàn bộ chuỗi: web gateway → reset service → DB → outbox → worker → provider sandbox → audit/trace/error tracker. Kiểm tra **token thô, reset URL, mật khẩu, PHC hash** có xuất hiện trong access log, metrics tags, analytics event hoặc exception message hay không. Cần thực hiện cả nhánh lỗi và retry, vì nhiều rò rỉ chỉ xuất hiện khi provider bị timeout hoặc code debug bật.
+In a test environment using synthetic data, trace the full chain: web gateway → reset service → DB → outbox → worker → provider sandbox → audit/trace/error tracker. Check whether **raw tokens, reset URLs, passwords, or PHC hashes** ever appear in access logs, metric tags, analytics events, or exception messages. Exercise error and retry branches too, since many leaks occur only on provider timeouts or debug logging.
 
-Tránh kiểm thử bằng hộp thư người dùng thật hoặc gửi lượng lớn email gây gián đoạn. Nếu cần đo hiệu năng/khả năng chống abuse, sử dụng sandbox/recipient được cấp phép và rate limits an toàn.
+Avoid testing against real user mailboxes or sending bulk disruptive mail. For load/abuse testing, use authorized sandboxes/recipients and safe rate limits.
 
-### 13.2. Test ngữ nghĩa sau transaction
+### 13.2. Post-Transaction Semantic Assertions
 
-Sau khi request reset thành công, kiểm tra:
+After a successful reset request, assert:
 
 ```text
 password_hash_updated             == true
@@ -561,116 +561,116 @@ plaintext_password_in_audit        == false
 reset_token_in_completion_notice   == false
 ```
 
-Nếu hệ thống cho phép gửi thông báo bất đồng bộ, `reset_completion_intent_persisted` khác với “email đã được nhận”. Test nên có **timeout và kiểm tra retry** thay vì kết luận thất bại khi chưa thấy email ngay lập tức.
+In asynchronous notification pipelines, `reset_completion_intent_persisted` differs from "email received." Tests should use **timeouts and retry assertions** rather than failing if mail is not instantaneous.
 
-## 14. Những hiểu lầm thường gặp
+## 14. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Người dùng yêu cầu reset nghĩa là mật khẩu đã đổi.” | Yêu cầu chỉ khởi tạo quy trình; chỉ sau commit mới có reset thành công. |
-| “Báo email tồn tại giúp UX tốt hơn.” | Với form công khai, nó tạo nguy cơ account enumeration. |
-| “Chỉ email có tài khoản mới cần nhận response thành công.” | UI công khai nên có contract phản hồi trung tính và kiểm soát timing. |
-| “Reset link gửi email là vô hại vì không có mật khẩu.” | Link có token hợp lệ thường là credential khôi phục có quyền cao. |
-| “Base64URL đã mã hóa bí mật.” | Base64URL chỉ là encoding; cần entropy/TTL/one-time/TLS. |
-| “Token nên được lưu cùng password hash.” | Token reset là credential tạm riêng, lưu digest và metadata có TTL. |
-| “Nhấn vào link là tiêu thụ token.” | Email scanner có thể mở GET; hành động dùng token nên là POST chủ động, kiểm tra nguyên tử. |
-| “Đã dùng HTTPS thì token không thể xuất hiện trong log.” | Query URL có thể bị access log/trace/analytics ghi lại nếu không redact. |
-| “Gửi mail provider trả 200 nghĩa người dùng đã đọc.” | Provider accepted không đồng nghĩa delivered hoặc read. |
-| “Gửi thành công cảnh báo trước DB commit là được.” | Có thể báo giả khi transaction rollback; cần ràng buộc theo commit/outbox. |
-| “Thông báo sau reset nên đính kèm link reset lần nữa.” | Cảnh báo sau thay đổi không cần token và phải tránh tạo thêm đường chiếm quyền. |
-| “User yêu cầu nhiều lần thì khóa luôn tài khoản.” | Có thể bị lạm dụng gây DoS; giới hạn yêu cầu/sending thay vì khóa người dùng vô cớ. |
-| “Cứ có email là đủ xác minh recovery ở mọi mức rủi ro.” | Mailbox có thể bị chiếm; hệ thống nhạy cảm có thể cần assurance bổ sung. |
-| “Audit cần giữ toàn bộ mail payload để điều tra.” | Token, recipient và thông tin nhạy cảm phải được kiểm soát, tách audit metadata khỏi nội dung gửi. |
-| “Reset mật khẩu tự động thu hồi mọi passkey/token.” | Các phương thức khác nhau; chỉ thông báo trạng thái thu hồi đã thực sự xảy ra. |
+| "Requesting a reset means the password already changed." | A request only starts the flow; reset succeeds only after commit. |
+| "Telling users whether an email exists improves UX." | On public forms, it creates an account enumeration vulnerability. |
+| "Only existing emails should return a success response." | Public UIs need a neutral response contract and timing controls. |
+| "Reset links in email are harmless since they hold no password." | Links with valid tokens are typically high-privilege recovery credentials. |
+| "Base64URL encrypts the secret." | Base64URL is just encoding; security needs entropy/TTL/one-time/TLS. |
+| "Tokens belong inside the password hash column." | Reset tokens are separate temporary credentials stored as digests with TTL metadata. |
+| "Clicking the link consumes the token." | Email scanners trigger GET; token consumption requires intentional POST with atomic checks. |
+| "Using HTTPS keeps tokens out of logs." | Query URLs still appear in access logs/traces/analytics unless redacted. |
+| "Provider returning HTTP 200 means the user read it." | Provider acceptance guarantees neither inbox delivery nor reading. |
+| "Sending the alert before DB commit is fine." | False alerts fire if transactions roll back; bind alerts to commit/outbox. |
+| "Post-reset alerts should include the reset link again." | Change alerts need no token and must not reopen takeover paths. |
+| "Lock the account if someone requests resets repeatedly." | Enables DoS abuse; rate-limit requests/sends instead of locking users arbitrarily. |
+| "Email alone proves recovery identity at every risk tier." | Mailboxes can be compromised; sensitive systems may require higher assurance. |
+| "Audits should store full email payloads for forensics." | Restrict tokens, recipients, and secrets; separate audit metadata from delivery payloads. |
+| "Password reset automatically revokes all passkeys/tokens." | Mechanisms differ; report only revocation states that actually happened. |
 
-## 15. Bài tập thực hành và lời giải
+## 15. Practice Exercises and Solutions
 
-### Bài 1 — Thông điệp công khai
+### Exercise 1 — Public Messaging
 
-**Đề:** Form quên mật khẩu nhận hai email: một có tài khoản, một không. API trả `"Không tìm thấy tài khoản"` ở trường hợp thứ hai. Cần thay đổi gì?
+**Prompt:** A forgot-password form receives two emails: one registered, one not. The API returns `"Account not found"` in the second case. What must change?
 
-**Lời giải:** Trả **cùng một thông điệp trung tính** cho cả hai trường hợp, không tiết lộ tài khoản tồn tại. Đưa sending sang worker phù hợp, áp dụng rate limit/cooldown và đánh giá rò rỉ thời gian giữa hai nhánh.
+**Solution:** Return the **same neutral message** in both cases without disclosing account existence. Move sending to an appropriate worker, enforce rate limits/cooldowns, and evaluate timing differences between branches.
 
-### Bài 2 — Phân biệt hai loại email
+### Exercise 2 — Distinguishing Two Email Types
 
-**Đề:** Sau khi tạo token reset, hệ thống gửi email “Mật khẩu của bạn đã được đổi thành công!”. Tác hại chính là gì?
+**Prompt:** Right after generating a reset token, the system emails "Your password has been changed successfully!" What is the main harm?
 
-**Lời giải:** Thông báo **không đúng trạng thái**; mới có yêu cầu và token, chưa cập nhật password hash. Email lúc này phải nói “Có yêu cầu đặt lại mật khẩu” và hướng dẫn thao tác; chỉ gửi “Đã thay đổi” sau transaction commit.
+**Solution:** The notification **misstates reality**; only a request and token exist, and the password hash has not updated. This email must state "A password reset was requested" with instructions; send "Changed" only after transaction commit.
 
-### Bài 3 — Token ở đâu được phép xuất hiện?
+### Exercise 3 — Where May Tokens Appear?
 
-**Đề:** Một notification worker ghi cả `reset_url` vào application log để “gỡ lỗi nhanh”. Điều này có an toàn không?
+**Prompt:** A notification worker logs the full `reset_url` to application logs for "quick debugging." Is this safe?
 
-**Lời giải:** Không. Reset URL thường chứa token có quyền cao; log có thể được nhiều người đọc và giữ lâu hơn TTL. Chỉ chuyển token/link trong mail payload bảo vệ chặt, không xuất vào audit/APM/trace; log ID thông báo và trạng thái đã làm sạch.
+**Solution:** No. Reset URLs normally hold high-privilege tokens; logs have wide read access and outlive token TTLs. Pass tokens/links strictly inside protected mail payloads, excluding audits/APM/traces; log only sanitized notification IDs and statuses.
 
-### Bài 4 — Email scanner mở link
+### Exercise 4 — Email Scanner Fetches Link
 
-**Đề:** Provider bảo mật email tự truy cập URL qua GET trước khi người dùng đọc thư. Ứng dụng lại đánh dấu token đã dùng ngay khi GET. Hậu quả và sửa thế nào?
+**Prompt:** An email security provider visits URLs via GET before the user opens the message. The app marks the token used on GET. What happens and how do you fix it?
 
-**Lời giải:** Token có thể bị tiêu thụ bởi scanner, khiến người dùng không reset được. GET nên hiển thị trang/form an toàn, không đổi trạng thái thông tin xác thực. Bước POST do người dùng thực hiện kiểm tra TTL, quyền và consume nguyên tử khi đổi mật khẩu thành công.
+**Solution:** The scanner consumes the token, blocking the user from resetting. GET should safely render the page/form without mutating credentials. User-submitted POST checks TTL, authority, and atomically consumes when updating the password.
 
-### Bài 5 — Reset đồng thời
+### Exercise 5 — Concurrent Resets
 
-**Đề:** Hai request POST gần như đồng thời cùng token, cả hai đều thấy `used=false` trước khi đặt hash. Làm sao bảo đảm token dùng một lần?
+**Prompt:** Two near-simultaneous POST requests share a token, and both observe `used=false` before writing the hash. How do you enforce single use?
 
-**Lời giải:** Cần transaction/locking hoặc conditional update **nguyên tử**, gắn việc tiêu thụ token với thay đổi password hash. Không dựa vào hai câu lệnh `SELECT` rồi `UPDATE` không có bảo vệ concurrency.
+**Solution:** Use an **atomic** transaction/lock or conditional update tying token consumption to updating the password hash. Never rely on separate `SELECT` then `UPDATE` statements without concurrency control.
 
-### Bài 6 — Provider trả thành công
+### Exercise 6 — Provider Returns Accepted
 
-**Đề:** API gửi email nhận HTTP 202 từ provider. UI hiển thị “Thư đã đến hộp thư của bạn”. Đúng không?
+**Prompt:** The email API receives HTTP 202 from the provider. The UI displays "Email arrived in your inbox." Correct?
 
-**Lời giải:** Không. HTTP 202/accepted thường chỉ nói provider đã nhận công việc. Phản hồi công khai cần trung tính; nội bộ phân biệt queued, accepted, delivered nếu có xác nhận phù hợp và không khẳng định người dùng đã đọc.
+**Solution:** No. HTTP 202/accepted generally only means the provider queued the job. Public UI should stay neutral; internally distinguish queued, accepted, and delivered (when confirmed) without claiming the user read it.
 
-### Bài 7 — Thông báo sau đổi mật khẩu
+### Exercise 7 — Post-Change Alert Action
 
-**Đề:** Một người nhận email cảnh báo đổi mật khẩu mà không hề làm gì. Họ nên được hướng dẫn ra sao?
+**Prompt:** Someone receives a password-changed alert they never triggered. How should the email guide them?
 
-**Lời giải:** Hướng dẫn mở ứng dụng/trang chính thức **bằng cách tự điều hướng**, kiểm tra phiên và phương thức xác thực, sử dụng quy trình bảo vệ/khôi phục tài khoản và hỗ trợ bảo mật đã xác minh. Không yêu cầu trả lời email bằng mật khẩu/OTP, không gửi link token reset mới trong cảnh báo.
+**Solution:** Instruct them to open the official app/site **via direct navigation**, review active sessions and authentication factors, use official account-protection/recovery workflows, and contact verified security support. Never ask them to reply with passwords/OTPs, and never put a new reset link inside the alert.
 
-### Bài 8 — Tấn công spam reset
+### Exercise 8 — Reset Spam Attack
 
-**Đề:** Kẻ xấu gọi form mỗi giây cho một địa chỉ hợp lệ. Đội sản phẩm định khóa tài khoản mỗi khi đạt 5 email reset. Phản biện?
+**Prompt:** An attacker calls the form every second for a valid address. Product wants to lock the account after 5 reset emails. Critique?
 
-**Lời giải:** Kẻ tấn công có thể cố ý khóa tài khoản của nạn nhân. Nên dùng rate limits/cooldown, kiểm soát token và sending, đánh giá risk-based friction và audit, không khóa người dùng chỉ do có yêu cầu reset chưa được xác minh.
+**Solution:** Attackers can deliberately lock out victims. Use rate limits/cooldowns, token and sending controls, risk-based friction, and auditing—never lock users merely from unauthenticated reset requests.
 
-### Bài 9 — Link chứa domain do client nhập
+### Exercise 9 — Link Built from Client-Supplied Domain
 
-**Đề:** Ứng dụng xây URL reset từ header `Host` hoặc query `return_to`. Một request ác ý có thể ảnh hưởng gì?
+**Prompt:** The app constructs reset URLs from the `Host` header or `return_to` query parameter. What can a malicious request do?
 
-**Lời giải:** Có nguy cơ tạo email chính thức chứa link tới domain giả (*host header poisoning/open redirect*), làm lộ token hoặc dẫn người dùng sang site phishing. Chỉ dùng **origin HTTPS đã cố định trong cấu hình server**, allowlist đích nếu có redirect được phê duyệt.
+**Solution:** It can produce official emails containing links to spoofed domains (*host header poisoning / open redirect*), leaking tokens or sending users to phishing pages. Use only a **statically configured HTTPS server origin** and allowlist targets if redirects are approved.
 
-### Bài 10 — Audit offline leak và thông báo reset
+### Exercise 10 — Offline Breach Audit vs. Reset Alerts
 
-**Đề:** DB bcrypt hash bị sao chép nhưng không có yêu cầu reset hay đăng nhập thất bại. Có thể kết luận không có kẻ thử mật khẩu?
+**Prompt:** A database of bcrypt hashes was copied, yet zero reset requests or failed logins occurred. Can we conclude nobody is cracking passwords?
 
-**Lời giải:** Không. Đối phương có thể dò đoán **ngoại tuyến** với hash đã lấy mà không đi qua API. Cần bảo vệ và audit DB/backup, KDF/cost/salt đúng, MFA và quy trình ứng phó sự cố; notification reset không giám sát được mọi kiểu tấn công mật khẩu.
+**Solution:** No. Adversaries can guess **offline** against stolen hashes without touching your API. Secure and audit databases/backups, enforce strong KDFs/costs/salts, enable MFA, and maintain incident response; reset notifications cannot detect offline attacks.
 
-## 16. Checklist triển khai và tiêu chí hoàn thành
+## 16. Implementation Checklist and Completion Criteria
 
-- [ ] Đã phân biệt rõ **response nhận yêu cầu**, **hướng dẫn có token** và **cảnh báo sau commit**.
-- [ ] UI công khai trả thông điệp không tiết lộ tài khoản, trạng thái khóa, email đã che một phần hoặc kết quả gửi riêng.
-- [ ] Đã phân tích timing/account enumeration; gửi mail bất đồng bộ và giới hạn thử/reset để giảm abuse.
-- [ ] Token reset có entropy cao từ CSPRNG, TTL ngắn hợp lý, lưu digest, một lần dùng, gắn tài khoản và mục đích.
-- [ ] Link reset chỉ về origin HTTPS tin cậy, không nhận host/redirect tùy ý từ request.
-- [ ] Trang reset hạn chế referrer/analytics/third-party assets; GET/link scanner không tự tiêu thụ token.
-- [ ] Không log raw token, reset URL, mật khẩu, password hash, OTP, cookie hay Authorization header.
-- [ ] Email hướng dẫn nêu yêu cầu reset và hạn dùng; không khẳng định mật khẩu đã thay đổi.
-- [ ] Email cảnh báo sau reset không chứa token/mật khẩu; chỉ phát sau khi password hash mới đã commit.
-- [ ] Mật khẩu mới được hash bằng KDF được phê duyệt (Argon2id/bcrypt/scrypt/PBKDF2 theo policy), salt mới và tham số phù hợp.
-- [ ] Token được tiêu thụ nguyên tử, các token khác bị xử lý theo policy; tránh double-use và xung đột transaction.
-- [ ] Chính sách thu hồi session/refresh token và thay đổi kênh liên hệ được thực hiện/diễn đạt đúng.
-- [ ] Notification queue/outbox có idempotency, retry, backoff, TTL, quyền truy cập và metric cho delivery failure.
-- [ ] Audit tách metadata khỏi mail payload; không lưu link có credential trong event hoặc dashboard.
-- [ ] Đã kiểm thử tài khoản có/không có, cooldown, token sai/hết hạn/dùng lại, GET scanner, rollback, concurrent POST, provider outage và email đến chậm.
-- [ ] Có nội dung chống phishing, kênh hỗ trợ chính thức, giảm thiểu PII, retention và phân quyền phù hợp.
+- [ ] Clearly separated **request-received response**, **token instructions**, and **post-commit alert**.
+- [ ] Public UI returns messages revealing neither accounts, lockouts, partially masked emails, nor per-request send outcomes.
+- [ ] Analyzed timing/account enumeration; asynchronous email sending and attempt/reset limits curb abuse.
+- [ ] Reset tokens use high CSPRNG entropy, short reasonable TTL, digest storage, single-use, and account/purpose binding.
+- [ ] Reset links target only the trusted HTTPS origin, never client-supplied hosts or arbitrary redirects.
+- [ ] Reset page restricts referrer/analytics/third-party assets; GET/link scanners never consume tokens.
+- [ ] Raw tokens, reset URLs, passwords, password hashes, OTPs, cookies, and `Authorization` headers are never logged.
+- [ ] Instruction emails state the reset request and expiration without claiming the password already changed.
+- [ ] Post-reset alerts contain no token/password and emit only after the new password hash commits.
+- [ ] New passwords are hashed with an approved KDF (Argon2id/bcrypt/scrypt/PBKDF2 per policy), fresh salt, and appropriate parameters.
+- [ ] Tokens are consumed atomically and other tokens handled per policy, preventing double-use and transaction conflicts.
+- [ ] Session/refresh-token revocation and contact-channel change policies are enforced and accurately described.
+- [ ] Notification queue/outbox enforces idempotency, retries, backoff, TTL, access controls, and delivery-failure metrics.
+- [ ] Audits separate metadata from mail payloads; links containing credentials never enter events or dashboards.
+- [ ] Tested existing/nonexistent accounts, cooldowns, invalid/expired/reused tokens, GET scanners, rollbacks, concurrent POSTs, provider outages, and delayed mail.
+- [ ] Anti-phishing copy, official support channels, PII minimization, retention, and least-privilege access are in place.
 
-**Tiêu chí hoàn thành:** Bạn thiết kế được luồng **thông báo reset mật khẩu chính xác, riêng tư và có khả năng phục hồi**: phản hồi trung tính cho người chưa xác thực, gửi hướng dẫn một lần qua kênh đã xác minh, thông báo sau khi thay đổi mật khẩu **thực sự hoàn tất**, kiểm soát token và giao dịch, không làm rò rỉ bí mật qua URL/log/queue, đồng thời giảm account enumeration, spam, phishing và DoS.
+**Completion criteria:** You can design **accurate, private, and resilient password reset notifications**: neutral public responses for unauthenticated callers, one-time instructions sent to verified channels, alerts sent only after password changes **truly commit**, proper token and transaction controls, zero secret leakage through URLs/logs/queues, and strong mitigation of account enumeration, spam, phishing, and DoS.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): phản hồi đồng nhất, token ngẫu nhiên, thời hạn, thông báo người dùng và session.
-- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): giảm user enumeration, xác thực, kiểm soát login và bảo vệ tài khoản.
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): KDF, salt, cost, rehash và bảo vệ password verifier.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): tránh ghi token/password/PII, audit và kiểm soát dữ liệu log.
-- [OWASP Unvalidated Redirects and Forwards Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html): tránh link reset bị điều hướng sang miền không tin cậy.
-- [NIST SP 800-63B — Authentication and Lifecycle Management](https://pages.nist.gov/800-63-4/sp800-63b.html): yêu cầu đối với xác thực và quy trình vòng đời credential.
+- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): consistent responses, random tokens, expiration, user notifications, and sessions.
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): reducing user enumeration, authentication, login controls, and account protection.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): KDFs, salts, costs, rehashing, and protecting password verifiers.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): avoiding logging tokens/passwords/PII, auditing, and log governance.
+- [OWASP Unvalidated Redirects and Forwards Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html): preventing reset links from redirecting to untrusted domains.
+- [NIST SP 800-63B — Authentication and Lifecycle Management](https://pages.nist.gov/800-63-4/sp800-63b.html): requirements for authentication and credential lifecycle workflows.

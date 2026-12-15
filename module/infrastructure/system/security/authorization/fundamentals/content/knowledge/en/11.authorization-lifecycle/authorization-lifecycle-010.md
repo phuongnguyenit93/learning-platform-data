@@ -1,110 +1,110 @@
-# Lưu bằng chứng — Ghi nhận và bảo toàn căn cứ trong vòng đời phân quyền
+# Preserving Evidence — Recording and Safeguarding Justification in the Authorization Lifecycle
 
-Trong học phần **SECURITY_AUTHORIZATION_FUNDAMENTALS**, mỗi yêu cầu truy cập có thể được mô tả bằng **subject – action – resource – context**. Hệ thống xác thực chủ thể, thu thập thuộc tính, đánh giá RBAC/ABAC hoặc quyền theo đối tượng, rồi **thực thi** quyết định tại server. Để kiểm toán, điều tra sự cố, chứng minh việc thu hồi quyền và cải thiện chính sách, hệ thống cần **lưu bằng chứng** về những bước quan trọng của vòng đời này.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, every access request can be described by **subject – action – resource – context**. The system authenticates the subject, collects attributes, evaluates RBAC/ABAC or object-level permissions, and then **enforces** the decision server-side. For auditing, incident investigation, proving permission revocation, and improving policies, the system must **preserve evidence** of the key steps in this lifecycle.
 
-**Lưu bằng chứng** không đồng nghĩa với việc ghi toàn bộ request vào log. Bằng chứng cần **đủ để tái dựng câu chuyện quyền truy cập**, có nguồn gốc và thời điểm rõ ràng, được bảo vệ khỏi sửa đổi trái phép, nhưng không tiết lộ thêm token, dữ liệu khách hàng hay thuộc tính nhạy cảm. Một dòng log “access allowed” không đủ để biết quyền được cấp theo chính sách nào, trên tài nguyên nào, ở tenant nào và thao tác thực tế đã thành công hay chưa.
+**Preserving evidence** does not mean dumping entire requests into logs. Evidence must be **sufficient to reconstruct the access story**, with clear provenance and timestamps, protected from unauthorized modification, without leaking tokens, customer data, or sensitive attributes. A log line saying `"access allowed"` is insufficient to tell which policy permitted it, on which resource, in which tenant, or whether the real operation succeeded.
 
-## 1. Bằng chứng phân quyền là gì?
+## 1. What Is Authorization Evidence?
 
-Trong ngữ cảnh authorization, **bằng chứng** là tập hợp những dữ liệu và dấu vết đáng tin được giữ lại để hỗ trợ các câu hỏi:
+In authorization, **evidence** is the set of trustworthy data and trails retained to answer:
 
-- **Ai** đã đưa ra yêu cầu? Principal đã được xác thực bằng nguồn nào, actor có hành động thay mặt ai không?
-- **Yêu cầu gì?** Action cụ thể là `document:read`, `invoice:approve` hay `member:grant-role`?
-- **Đối tượng nào?** Resource và tenant thực tế được server xác định là gì?
-- **Căn cứ nào dẫn tới kết quả?** Policy version, loại quyền/quan hệ, dữ liệu ngữ cảnh quan trọng hoặc mã lý do.
-- **PDP quyết định gì?** `Permit`, `Deny`, `NotApplicable` hay `Indeterminate`?
-- **PEP đã làm gì?** Chặn, cho đi tiếp, áp dụng nghĩa vụ hay kết thúc với lỗi?
-- **Nghiệp vụ thực tế ra sao?** Dữ liệu có được đọc, grant có được ghi, giao dịch có commit hay bị rollback?
-- **Có thể kiểm tra lại không?** Sự kiện có tương quan, có thứ tự hợp lý, được lưu đầy đủ và khó bị sửa/xóa không?
+- **Who** made the request? Which source authenticated the principal, and did an actor act on someone else's behalf?
+- **What was requested?** Was the specific action `document:read`, `invoice:approve`, or `member:grant-role`?
+- **Which object?** What resource and tenant did the server actually identify?
+- **On what basis was the decision reached?** Policy version, permission/relationship type, key context data, or reason code.
+- **What did the PDP decide?** `Permit`, `Deny`, `NotApplicable`, or `Indeterminate`?
+- **What did the PEP do?** Blocked, allowed onward execution, enforced obligations, or terminated with an error?
+- **What actually happened in the business domain?** Was data read, was a grant written, did the transaction commit or roll back?
+- **Can it be verified again?** Are events correlated, logically ordered, stored durably, and protected against tampering/deletion?
 
-Các câu trả lời này giúp **giải trình**, nhưng không tự bảo đảm “hành động chắc chắn hợp pháp” hoặc “quyết định chắc chắn đúng”. Audit log do chính thành phần bị xâm nhập tạo ra có thể sai hoặc bị bỏ qua; vì vậy độ tin cậy của bằng chứng phụ thuộc cả kiến trúc ghi nhận, kiểm soát truy cập và cơ chế bảo vệ tính toàn vẹn.
+These answers support **accountability**, yet do not by themselves prove "the action was certainly lawful" or "the decision was certainly right". An audit log emitted by a compromised component could be forged or skipped; thus evidence trustworthiness depends on capture architecture, access controls, and integrity protections.
 
-### Phân biệt bốn lớp dữ liệu
+### Distinguishing Four Layers of Data
 
-| Lớp | Ví dụ | Mục tiêu | Giới hạn |
+| Layer | Example | Goal | Limitation |
 | --- | --- | --- | --- |
-| **Dấu vết xác thực** | Phiên/token đã được kiểm tra; principal ID; mức xác thực | Biết nguồn danh tính | Token hợp lệ chưa chứng minh có quyền |
-| **Bằng chứng quyết định** | Action, resource ID, policy version, `Permit`/`Deny`, reason code | Giải thích quyết định của PDP | `Permit` chưa chứng minh thao tác đã thực hiện |
-| **Bằng chứng thực thi** | PEP cho qua hay chặn; nghĩa vụ có được đáp ứng | Chứng minh hệ thống thực thi chính sách | Cho qua chưa đồng nghĩa giao dịch hoàn tất |
-| **Bằng chứng nghiệp vụ** | Grant được tạo, hóa đơn được duyệt, bản ghi có version mới | Đối chiếu tác động thực tế | Không thay thế bản ghi quyết định phân quyền |
+| **Authentication trail** | Verified session/token; principal ID; assurance level | Know identity origin | Valid token does not prove permission |
+| **Decision evidence** | Action, resource ID, policy version, `Permit`/`Deny`, reason code | Explain PDP's decision | `Permit` does not prove the action executed |
+| **Enforcement evidence** | Whether PEP passed or blocked; whether obligations held | Prove the system enforced policy | Passing does not mean transaction committed |
+| **Business evidence** | Grant created, invoice approved, record got new version | Cross-check real-world impact | Does not replace the authorization decision record |
 
-Một yêu cầu có thể nhận `Permit`, sau đó thất bại vì điều kiện giao dịch thay đổi. Nếu chỉ lưu “Permit”, người điều tra có thể kết luận sai rằng hóa đơn đã được duyệt. Ngược lại, có giao dịch thành công nhưng không tìm thấy dấu vết PEP là dấu hiệu cần kiểm tra, không thể mặc định “authorization đã diễn ra”.
+A request may receive `Permit`, then fail because transaction preconditions changed. If only `"Permit"` is saved, investigators may mistakenly conclude the invoice was approved. Conversely, a successful transaction lacking any PEP trail is an anomaly to investigate, never an excuse to assume "authorization happened".
 
-## 2. Bằng chứng đi theo vòng đời authorization thế nào?
+## 2. How Does Evidence Follow the Authorization Lifecycle?
 
-Một chuỗi xử lý minh họa:
+An illustrative processing sequence:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant P as PEP / API
-    participant I as PIP / Kho thuộc tính
+    participant I as PIP / Attribute Store
     participant D as PDP
-    participant B as Nghiệp vụ / DB
+    participant B as Business / DB
     participant L as Audit pipeline
     C->>P: Request + session/token
-    P->>P: Xác thực, cấp requestId
-    P->>I: Tải subject, resource, tenant, context
-    I-->>P: Thuộc tính và version
+    P->>P: Authenticate, assign requestId
+    P->>I: Load subject, resource, tenant, context
+    I-->>P: Attributes and versions
     P->>D: Authorization request
     D-->>P: Effect, reason, policy version
     P->>L: Decision event
     alt Deny / Indeterminate / NotApplicable
         P->>L: Enforcement denied event
-        P-->>C: Response không cấp quyền
+        P-->>C: Non-permitting response
     else Permit
-        P->>B: Thực hiện có guard / transaction
-        B-->>P: Committed hoặc rolled back
+        P->>B: Execute with guards / transaction
+        B-->>P: Committed or rolled back
         P->>L: Outcome event
-        P-->>C: Response tương ứng
+        P-->>C: Corresponding response
     end
 ```
 
-**PEP (Policy Enforcement Point)** chịu trách nhiệm dừng hành động nếu không có `Permit` hợp lệ; **PDP (Policy Decision Point)** đánh giá policy; **PIP (Policy Information Point)** cung cấp thuộc tính và quan hệ từ nguồn tin cậy; **PAP (Policy Administration Point)** quản lý chính sách và phiên bản. Audit pipeline nhận các sự kiện và bảo vệ chúng theo yêu cầu của hệ thống.
+The **PEP (Policy Enforcement Point)** is responsible for halting actions without a valid `Permit`; the **PDP (Policy Decision Point)** evaluates policies; the **PIP (Policy Information Point)** supplies attributes and relationships from trusted sources; the **PAP (Policy Administration Point)** manages policies and versions. The audit pipeline receives events and protects them per system requirements.
 
-Không bắt buộc triển khai mỗi hộp trong sơ đồ thành một service riêng. Điều bắt buộc là **ranh giới trách nhiệm có thể quan sát**, và không để một log từ PDP thay thế hoàn toàn bằng chứng rằng PEP đã chặn/thực thi hành động.
+Each box in the diagram does not have to be a separate microservice. What is mandatory are **observable responsibility boundaries**, and never letting a PDP log entirely replace evidence of whether the PEP blocked or executed the action.
 
-### Một ví dụ theo thời gian
+### A Timeline Example
 
-Giả sử Alice gọi API duyệt hóa đơn `invoice_27` thuộc tenant `org_a`:
+Suppose Alice calls the API to approve invoice `invoice_27` in tenant `org_a`:
 
-1. 09:00:00 — Server xác minh phiên, gắn `actorId=usr_alice` và `requestId=req_501`.
-2. 09:00:00 — PIP lấy role approver, tenant, trạng thái hóa đơn, số tiền, hạn mức và người tạo từ nguồn có thẩm quyền.
-3. 09:00:01 — PDP trả `Permit` theo `invoice-approve-policy@v7` với mã lý do `APPROVAL_WITHIN_LIMIT`.
-4. 09:00:01 — PEP chuẩn bị cập nhật với điều kiện hóa đơn vẫn là `submitted`, tenant đúng và version chưa đổi.
-5. 09:00:01 — DB commit thay trạng thái sang `approved` và ghi event `INVOICE_APPROVAL_COMMITTED`.
+1. 09:00:00 — Server verifies session, binds `actorId=usr_alice` and `requestId=req_501`.
+2. 09:00:00 — PIP loads approver role, tenant, invoice state, amount, limits, and creator from authoritative sources.
+3. 09:00:01 — PDP returns `Permit` under `invoice-approve-policy@v7` with reason code `APPROVAL_WITHIN_LIMIT`.
+4. 09:00:01 — PEP prepares to update under conditions that the invoice is still `submitted`, tenant matches, and version is unchanged.
+5. 09:00:01 — DB commits status to `approved` and writes event `INVOICE_APPROVAL_COMMITTED`.
 
-Ba sự kiện có quan hệ nhưng khác nhau: **yêu cầu**, **quyết định** và **kết quả thực thi**. Nếu ở bước 4 có người khác đã duyệt hóa đơn trước, outcome phải là `CONFLICT/ROLLED_BACK` dù quyết định `Permit` ban đầu không sai tại thời điểm đánh giá.
+Three related yet distinct facts emerge: **request**, **decision**, and **execution outcome**. If at step 4 someone else already approved the invoice first, the outcome must be `CONFLICT/ROLLED_BACK` even though the initial `Permit` was accurate at evaluation time.
 
-## 3. Nên lưu những trường nào?
+## 3. Which Fields Should Be Preserved?
 
-Một **audit event schema** nên được thiết kế theo mức độ cần thiết, ổn định giữa các service và có version. Những nhóm trường thường hữu ích:
+An **audit event schema** should be designed for necessity, stability across services, and versioning. Useful field groups include:
 
-| Nhóm | Trường minh họa | Giá trị khi điều tra |
+| Group | Illustrative Fields | Value During Investigation |
 | --- | --- | --- |
-| Định danh sự kiện | `eventId`, `schemaVersion`, `eventType` | Chống nhầm lẫn bản ghi và phân biệt phiên bản schema |
-| Tương quan | `requestId`, `traceId`, `operationId` | Nối quyết định với thực thi/DB ở nhiều service |
-| Thời gian | `occurredAt`, `recordedAt` | Biết thời điểm hành động và thời điểm hệ thống nhận log |
-| Chủ thể | `actorId`, `principalType`, `delegatedSubjectId` nếu có | Phân biệt người gọi, service account và ủy quyền |
-| Yêu cầu | `action`, `resourceType`, `resourceId` | Truy ra hành động cụ thể trên đối tượng cụ thể |
-| Phạm vi | `resourceTenantId`, `authorizationScope` | Phát hiện sai phạm vi tenant/project |
-| Quyết định | `decisionEffect`, `reasonCode` | Xác định `Permit`, `Deny`, `Indeterminate`... |
-| Chính sách | `policyId`, `policyVersion` hoặc digest | Truy ra tập quy tắc được dùng tại thời điểm đó |
-| Thuộc tính liên quan | Tên nguồn, version/etag, vài mệnh đề đã xác minh | Biết căn cứ đủ mới hay không mà không lưu toàn bộ dữ liệu |
-| Thực thi | `enforcement`, `outcome`, `resourceVersionAfter` | Phân biệt được phép, bị chặn và giao dịch đã commit |
-| Môi trường | `service`, `instanceId` nếu cần, `environment` | Xác định đường xử lý và phạm vi ảnh hưởng của sự cố |
+| Event identity | `eventId`, `schemaVersion`, `eventType` | Avoids record confusion and distinguishes schema versions |
+| Correlation | `requestId`, `traceId`, `operationId` | Connects decisions to execution/DB across services |
+| Timing | `occurredAt`, `recordedAt` | Distinguishes action time from ingestion time |
+| Subject | `actorId`, `principalType`, `delegatedSubjectId` if any | Distinguishes human callers, service accounts, and delegations |
+| Request | `action`, `resourceType`, `resourceId` | Traces exact action on exact object |
+| Scope | `resourceTenantId`, `authorizationScope` | Detects tenant/project scope violations |
+| Decision | `decisionEffect`, `reasonCode` | Identifies `Permit`, `Deny`, `Indeterminate`... |
+| Policy | `policyId`, `policyVersion` or digest | Traces the rule set evaluated at that moment |
+| Relevant attributes | Source names, versions/etags, verified predicates | Confirms data freshness without dumping all data |
+| Execution | `enforcement`, `outcome`, `resourceVersionAfter` | Separates allowed, blocked, and committed transactions |
+| Environment | `service`, `instanceId` if needed, `environment` | Identifies processing path and incident blast radius |
 
-Không phải mọi trường đều bắt buộc cho mọi loại event. Ví dụ sự kiện `UNAUTHENTICATED` có thể chưa có principal ID; `NOT_FOUND` có thể chưa có resourceTenantId. **Không được bịa giá trị thay thế** hoặc ghi thông tin caller không được phép biết vào phản hồi chỉ để đủ schema.
+Not every field is mandatory on every event type. For example, `UNAUTHENTICATED` may lack a principal ID; `NOT_FOUND` may lack `resourceTenantId`. **Never fabricate placeholder values** or return details the caller is unauthorized to know just to populate a schema.
 
-### Hành động, phạm vi và quyết định phải là dữ liệu từ server
+### Action, Scope, and Decision Must Come from Server Data
 
-Một log chứa `role=admin` do client gửi không chứng minh actor là admin. Bằng chứng chỉ có ý nghĩa khi trường quyền được truy xuất từ nguồn có thẩm quyền, sau khi xác thực. `tenantId` dùng trong audit nên là tenant **thực tế của resource**, không đơn thuần là tenant caller truyền trong query parameter.
+A log containing `role=admin` sent by the client does not prove the actor is an admin. Evidence is meaningful only when permission fields come from authoritative sources post-authentication. `tenantId` in audits should be the **resource's real tenant**, not merely a query parameter passed by the caller.
 
-Để điều tra việc chia sẻ, cần phân biệt **người cấp quyền (actor)**, **người nhận quyền (grantee)** và **tài nguyên**. Với service-to-service/delegation, có thể cần cả workload identity, actor khởi tạo và subject được đại diện theo mô hình ủy quyền đã phê duyệt.
+For sharing investigations, distinguish **grantor (actor)**, **grantee**, and **resource**. For service-to-service/delegation flows, you may also need workload identity, initiating actor, and represented subject per the approved delegation model.
 
-## 4. Ví dụ audit event: quyết định và kết quả là hai bản ghi
+## 4. Audit Event Example: Decision and Outcome Are Two Records
 
-Giả sử ứng dụng nhận yêu cầu `document:share` từ owner của tài liệu trong tenant A. **Ví dụ JSON sau chỉ mang dữ liệu minh họa**, không phải sự kiện thực:
+Suppose an app receives `document:share` from a document owner in tenant A. **The JSON below uses illustrative data**, not real events:
 
 ```json
 {
@@ -132,7 +132,7 @@ Giả sử ứng dụng nhận yêu cầu `document:share` từ owner của tài
 }
 ```
 
-Sau khi PEP kiểm tra điều kiện ghi trong transaction, một event khác phản ánh kết quả:
+After the PEP verifies write conditions inside the transaction, another event reflects the outcome:
 
 ```json
 {
@@ -154,34 +154,34 @@ Sau khi PEP kiểm tra điều kiện ghi trong transaction, một event khác p
 }
 ```
 
-**Vì sao không chỉ ghi `"success": true`?** Vì `Permit`, `EXECUTED`, `COMMITTED` và HTTP `2xx` biểu đạt các lớp khác nhau. Một bản ghi có thể cho biết PDP `Permit` nhưng PEP từ chối do nghĩa vụ bắt buộc chưa đáp ứng; hoặc PEP cho vào transaction nhưng DB rollback. Tách event giúp tái dựng chính xác.
+**Why not just log `"success": true`?** Because `Permit`, `EXECUTED`, `COMMITTED`, and HTTP `2xx` represent different layers. A record may show PDP `Permit` yet PEP blocked due to an unfulfilled mandatory obligation; or PEP entered a transaction yet DB rolled back. Separating events enables accurate reconstruction.
 
-**Mã lý do nội bộ** nên là các giá trị chuẩn hóa (ví dụ `TENANT_MISMATCH`, `MISSING_SHARE_PERMISSION`, `PIP_UNAVAILABLE`). Không ghi nguyên biểu thức chính sách chứa secret/PII vào event; nếu cần đối chiếu chính xác nội dung policy, lưu **version/digest** và giữ artifact chính sách trong kho được kiểm soát.
+**Internal reason codes** should be standardized values (e.g., `TENANT_MISMATCH`, `MISSING_SHARE_PERMISSION`, `PIP_UNAVAILABLE`). Never write raw policy expressions containing secrets/PII into events; to cross-check exact policy contents, store **version/digest** and keep policy artifacts in a controlled store.
 
-## 5. Lưu bằng chứng thuộc tính mà không lưu quá nhiều dữ liệu
+## 5. Preserving Attribute Evidence Without Over-Collecting Data
 
-Với **ABAC** và **ReBAC**, quyết định có thể phụ thuộc dữ liệu thay đổi: role, membership, ACL, owner, phân loại, đường quan hệ từ tài liệu đến project, MFA hoặc thời điểm. Có hai nguy cơ đối lập:
+With **ABAC** and **ReBAC**, decisions depend on changing data: roles, memberships, ACLs, owners, classifications, document-to-project relationship paths, MFA, or time. Two opposing risks exist:
 
-1. **Lưu quá ít:** Không thể giải thích vì sao quyết định được `Permit`.
-2. **Lưu quá nhiều:** Log trở thành kho chứa token, thông tin cá nhân, bí mật doanh nghiệp và dữ liệu đa tenant.
+1. **Storing too little:** Cannot explain why a decision resulted in `Permit`.
+2. **Storing too much:** Logs turn into a trove of tokens, personal info, business secrets, and multi-tenant data.
 
-Chọn mức lưu theo chính sách kiểm toán:
+Choose retention granularity per audit policy:
 
-| Thông tin cần đối chiếu | Cách lưu thường phù hợp | Điều cần tránh |
+| Info Needed for Reconciliation | Generally Suitable Storage | What to Avoid |
 | --- | --- | --- |
-| Vai trò đã xét | Role code và **scope/assignment version** nếu được phép | Dump toàn bộ tài khoản, nhóm và quyền không liên quan |
-| Ranh giới tenant | ID tenant thực tế + source/version | Ghi tất cả tenant mà subject tham gia |
-| Chủ sở hữu resource | `ownerMatched=true/false`, hoặc owner ID khi cần và được phép | Lộ owner trong response cho caller không được biết |
-| ACL / quan hệ | `aclVersion`, `relationshipRevision`, mã loại quan hệ đã áp dụng | Dump mọi ACL của dự án vào mỗi request |
-| Xác thực tăng cường | `mfaSatisfied=true`, assurance level, thời điểm hết hạn nếu cần | Access token, OTP, recovery code hoặc session secret |
-| Điều kiện thời gian | Dấu thời gian server, chính sách và time-window ID | Dùng thời gian client tự khai làm nguồn sự thật |
-| Hạn mức phê duyệt | Mã lý do và phiên bản hạn mức; số tiền nếu thật sự cần và được phân loại | Ghi chi tiết tài chính nhạy cảm đại trà |
+| Evaluated role | Role code and **scope/assignment version** if permitted | Dumping all unrelated accounts, groups, and rights |
+| Tenant boundary | Real tenant ID + source/version | Listing every tenant the subject belongs to |
+| Resource owner | `ownerMatched=true/false`, or owner ID when needed and allowed | Exposing owner in responses to unauthorized callers |
+| ACL / relationship | `aclVersion`, `relationshipRevision`, applied relationship type | Dumping all project ACLs on every request |
+| Step-up authentication | `mfaSatisfied=true`, assurance level, expiry if needed | Access tokens, OTPs, recovery codes, or session secrets |
+| Time conditions | Server timestamp, policy, and time-window ID | Using client-reported time as truth |
+| Approval limits | Reason code and limit version; amount only if genuinely needed and classified | Mass logging sensitive financial details |
 
-**Chỉ lưu ID/version không phải lúc nào đủ để tái dựng quyết định.** Nếu bản ghi nguồn bị thay đổi hoặc xóa, ID và version không còn truy được snapshot cũ. Với action rủi ro cao, hãy cân nhắc giữ **ảnh chụp tối thiểu đã được ẩn/redact**, bản ghi lịch sử bất biến có kiểm soát, hoặc dấu băm gắn với artifact được bảo toàn riêng. Cần xác định rõ mức tái hiện mong muốn, chi phí và giới hạn quyền riêng tư.
+**Storing IDs/versions alone does not always suffice to reconstruct decisions.** If source records are later edited or deleted, IDs and versions can no longer look up the old snapshot. For high-risk actions, consider keeping a **minimal redacted snapshot**, controlled immutable history records, or hashes bound to separately preserved artifacts. Clearly define desired reproducibility, cost, and privacy limits.
 
-### Gắn provenance (nguồn gốc) vào dữ liệu quyết định
+### Attaching Provenance to Decision Data
 
-Một attribute đáng tin không chỉ có giá trị mà còn có **nguồn** và **độ tươi**. Ví dụ:
+A trustworthy attribute carries not just a value, but **source** and **freshness**. For example:
 
 ```text
 membership.role = "approver"
@@ -193,89 +193,89 @@ resource.source = "invoice-repository"
 resource.revision = 7
 ```
 
-Log không nhất thiết phải chứa tất cả các giá trị này, nhưng hệ thống cần một cách đáng tin để biết policy đã dùng **nguồn nào**, bản ghi mới đến đâu và có bị cache/đồng bộ chậm không. Đặc biệt với quyết định `Permit` sau khi quyền bị thu hồi, `fromCache` và phiên bản thuộc tính có thể là dấu vết điều tra trọng yếu.
+Logs do not need every raw value, yet the system needs a reliable way to know **which source** the policy used, how fresh the record was, and whether caching/sync lag occurred. Especially for a `Permit` issued after permission revocation, `fromCache` and attribute versions can be critical investigation leads.
 
-## 6. Tính toàn vẹn của bằng chứng: không chỉ là append một dòng log
+## 6. Evidence Integrity: More Than Appending a Log Line
 
-Một bằng chứng kiểm toán chỉ có giá trị khi bảo vệ được trước **sửa, xóa, giả mạo và mất sự kiện** trong mô hình đe dọa của hệ thống.
+Audit evidence is only valuable if protected against **modification, deletion, forgery, and event loss** within the system's threat model.
 
-Các kiểm soát nên cân nhắc:
+Controls to consider:
 
-- **Append-only/WORM:** giới hạn khả năng sửa hoặc xóa bản ghi đã ghi; WORM (write once, read many) là một lớp kiểm soát, không phải cam kết không thể bị thay đổi trong mọi tình huống.
-- **Tách quyền:** API nghiệp vụ được **ghi sự kiện**, nhưng không mặc nhiên có quyền sửa lịch sử hoặc thay chính sách lưu giữ. Tài khoản vận hành và người xem log cũng cần least privilege.
-- **Mã hóa và kiểm soát truy cập:** bảo vệ dữ liệu khi truyền và khi lưu, hạn chế quyền xem theo vai trò/tenant.
-- **Dấu băm, chữ ký hoặc hash chain:** hỗ trợ phát hiện sửa đổi sau khi đã ghi; cần quản lý khóa, điểm neo tin cậy và kiểm tra định kỳ.
-- **Sao lưu/phục hồi và chống mất dữ liệu:** lưu ở nơi có độ bền phù hợp, giám sát hàng đợi, retry có idempotency và cảnh báo khi event không vào được kho.
-- **Đồng bộ thời gian:** dùng đồng hồ server được quản lý, lưu cả `occurredAt` và `recordedAt` khi cần; không coi chỉ timestamp là bảo đảm thứ tự tuyệt đối.
-- **Schema version:** parser và quy trình kiểm toán phải biết cách đọc event cũ khi schema thay đổi.
+- **Append-only/WORM:** restricts altering or deleting written records; WORM (write once, read many) is one control layer, not an absolute guarantee against tampering in all scenarios.
+- **Separation of privileges:** business APIs may **emit events**, yet must not implicitly hold permission to edit history or alter retention policies. Operators and log viewers also require least privilege.
+- **Encryption and access control:** protect data in transit and at rest, restricting read access by role/tenant.
+- **Hashes, signatures, or hash chains:** help detect post-write tampering; require key management, trusted anchors, and periodic verification.
+- **Backup/durability and anti-loss:** persist with appropriate durability, monitor queues, retry idempotently, and alert when events fail to ingest.
+- **Time synchronization:** use managed server clocks, storing both `occurredAt` and `recordedAt` when needed; never rely on timestamps alone for strict ordering.
+- **Schema versioning:** parsers and audit tooling must handle older event schemas as schemas evolve.
 
-### Hash chain có chứng minh “log không bị giả” không?
+### Does a Hash Chain Prove "Logs Were Not Forged"?
 
-Một chuỗi `hash_i = H(hash_(i-1) || canonical(event_i))` có thể giúp **phát hiện thay đổi chuỗi** khi hash gốc/điểm neo đã được giữ ở nơi độc lập, thứ tự ghi là xác định và thuật toán canonicalization nhất quán. Tuy nhiên:
+A chain `hash_i = H(hash_(i-1) || canonical(event_i))` can **detect chain tampering** when the root hash/anchor is held independently, write ordering is deterministic, and canonicalization is consistent. However:
 
-- Nếu kẻ tấn công có quyền **ghi lại toàn bộ chuỗi và điểm neo**, họ có thể tính chuỗi mới.
-- Nếu sự kiện **chưa từng được sinh ra**, một hash chain vẫn có thể nhất quán dù thiếu sự kiện đó.
-- Nếu đồng hồ bị sai hoặc producer giả mạo actor, hash không tự xác minh thông tin là đúng.
+- If an attacker holds permission to **rewrite the entire chain and anchor**, they can recompute a fresh chain.
+- If an event **was never emitted**, a hash chain remains internally consistent despite the missing event.
+- If clocks are wrong or producers spoof actors, hashes do not verify the truthfulness of input facts.
 
-Vì vậy, hash, chữ ký, WORM, vận hành tách quyền, quan sát sự kiện mất, và kiểm tra chéo với DB/outbox là **các lớp bổ trợ**, không thay thế nhau.
+Therefore, hashes, signatures, WORM, separated operational privileges, missing-event monitoring, and cross-checking against DB/outbox are **complementary layers**, never replacements for one another.
 
-## 7. Quyền riêng tư, phạm vi tenant và thời gian lưu
+## 7. Privacy, Tenant Scoping, and Retention
 
-Audit log thường chứa **thông tin định danh và dấu vết hành vi**, đôi khi còn nhạy cảm hơn một bản ghi nghiệp vụ đơn lẻ vì có khả năng tổng hợp nhiều hoạt động.
+Audit logs often hold **identifying information and behavioral trails**, sometimes more sensitive than a single business record because they aggregate activity across features.
 
-### Lưu tối thiểu theo mục đích
+### Purpose-Bounded Minimization
 
-Không ghi nguyên:
+Never log raw:
 
-- Access token, refresh token, API key, session cookie, mật khẩu, OTP, secret hay bearer link chia sẻ.
-- Toàn bộ request/response body chứa tài liệu, dữ liệu khách hàng, ghi chú nội bộ hoặc dữ liệu nhạy cảm.
-- Payload policy/phần chi tiết ACL không cần thiết chỉ để giải thích một `Deny`.
-- Thông tin người nhận hoặc IP/thiết bị ở mức độ chi tiết vượt nhu cầu đã được phê duyệt.
+- Access tokens, refresh tokens, API keys, session cookies, passwords, OTPs, secrets, or bearer share links.
+- Full request/response bodies containing documents, customer data, internal notes, or sensitive payloads.
+- Unnecessary policy payloads/ACL details just to explain a `Deny`.
+- Recipient details or IP/device granularity beyond approved needs.
 
-Thay bằng **ID nội bộ, mã loại, phiên bản, kết quả kiểm tra, dữ liệu đã che bớt**, hoặc giữ chứng cứ chi tiết trong kho phân quyền bảo vệ riêng khi thật sự cần.
+Use **internal IDs, category codes, versions, check outcomes, redacted data**, or store detailed evidence in a separately gated authorization vault when truly necessary.
 
-### Không để audit vượt ranh giới tenant
+### Never Let Audits Cross Tenant Boundaries
 
-Nếu hệ thống phục vụ nhiều tenant, việc một người dùng ở tenant A được xem log của tenant B cũng là **lỗ hổng phân quyền**. Hãy kiểm tra quyền của **người đọc audit** tương tự mọi resource khác, bao gồm scope, action, mục đích truy cập và chính sách hỗ trợ vận hành.
+In multi-tenant systems, letting a tenant A user read tenant B logs is also an **authorization vulnerability**. Authorize **audit readers** just like any other resource, including scope, action, access purpose, and support policies.
 
-Ngay cả khi lưu trữ tập trung, API tìm kiếm audit không được nhận `tenantId` từ client làm bằng chứng được xem tenant đó. Khi một admin bị thu hồi quyền, các truy vấn audit qua session/cache cũng phải phản ánh thay đổi.
+Even with centralized storage, audit search APIs must never accept `tenantId` from the client as proof of permission to view that tenant. When an admin loses permissions, audit queries over sessions/caches must reflect that revocation.
 
-### Retention và xóa dữ liệu
+### Retention and Deletion
 
-Không có một thời hạn lưu bằng chứng phù hợp cho mọi sản phẩm. Chính sách lưu giữ cần xác định theo **mục đích kiểm toán, mức rủi ro, yêu cầu pháp lý/hợp đồng được xác nhận, quyền riêng tư và chi phí**. Nên mô tả:
+No single retention period fits all products. Retention policies must be based on **audit purpose, risk level, confirmed legal/contractual requirements, privacy, and cost**. Document:
 
-1. Loại sự kiện nào phải giữ và ở mức chi tiết nào.
-2. Thời hạn lưu, nơi lưu, vùng địa lý và quyền truy cập.
-3. Cơ chế lưu giữ đặc biệt khi đang điều tra theo quy trình hợp lệ.
-4. Cách xóa/hủy an toàn khi hết hạn, kể cả bản sao và index, theo chính sách áp dụng.
-5. Cách kiểm tra rằng dữ liệu đã xóa không còn được tìm thấy qua bản sao phân tích không được quản lý.
+1. Which event types must be kept and at what detail level.
+2. Retention duration, storage location, geographic region, and access rights.
+3. Legal hold mechanisms during formal investigations per approved workflows.
+4. Secure deletion/destruction upon expiration, including replicas and indexes, per applicable policy.
+5. Verification that deleted data is no longer queryable through unmanaged analytics copies.
 
-Một kho WORM hoặc cơ chế giữ bằng chứng không mặc nhiên cho phép bỏ qua nghĩa vụ bảo vệ dữ liệu; xung đột giữa yêu cầu lưu giữ và xóa cần được giải quyết trong thiết kế và chính sách vận hành.
+A WORM store or evidence hold does not implicitly override data protection obligations; conflicts between retention and deletion rules must be resolved in system design and operational policy.
 
-## 8. Độ tin cậy khi ghi sự kiện: audit thành công hay thất bại?
+## 8. Event Recording Reliability: Audit Succeeded or Failed?
 
-**Bằng chứng có thể bị mất** nếu producer crash, message broker tạm lỗi hoặc hệ thống ghi log quá tải. Không nên chỉ gọi hàm ghi log không chờ kết quả rồi mặc định đã có bằng chứng.
+**Evidence can be lost** if producers crash, message brokers fail transiently, or logging pipelines overload. Never call a logging function without awaiting/confirming and assume evidence was captured.
 
-| Cách ghi | Ưu điểm | Rủi ro / cách xử lý |
+| Write Approach | Advantage | Risk / Mitigation |
 | --- | --- | --- |
-| Ghi đồng bộ trước khi thực thi | Dễ biết đã nhận event ở mức xác định | Có thể làm tăng latency; vẫn cần đảm bảo bền vững và outcome sau commit |
-| Ghi async sau response | Tăng thông lượng | Crash có thể mất event; cần retry, queue bền vững và giám sát |
-| Transactional outbox | Event được ghi cùng transaction nghiệp vụ trong DB | Cần consumer xuất event, idempotency, xử lý gửi trùng và theo dõi backlog |
-| Audit pipeline tập trung | Chính sách truy cập/retention thống nhất | Không tự bảo đảm producer luôn sinh đủ event |
+| Synchronous write before execution | Clear confirmation of receipt | Adds latency; still needs durability and post-commit outcome |
+| Async write after response | Higher throughput | Crashes can drop events; requires retries, durable queues, monitoring |
+| Transactional outbox | Event written in same DB transaction as business change | Requires outbox relay worker, idempotency, deduplication, backlog alerts |
+| Centralized audit pipeline | Unified access/retention policies | Does not automatically guarantee producers emit every event |
 
-### Chọn hành vi fail-safe theo mức rủi ro
+### Choosing Fail-Safe Behavior by Risk Level
 
-Với `document:read` thông thường, hệ thống có thể cho phép theo `Permit` rồi ghi audit qua hàng đợi bền vững theo chính sách, nếu yêu cầu audit cho phép. Với action cực kỳ nhạy cảm như `policy:edit`, `member:grant-admin` hoặc `payment:approve`, một chính sách có thể yêu cầu **bằng chứng tối thiểu đã được ghi bền vững hoặc nhận bởi hệ thống tin cậy trước khi tiếp tục**; nếu không bảo đảm, từ chối/trả lỗi an toàn.
+For ordinary `document:read`, the system might proceed on `Permit` and emit audits via a durable queue per policy if audit rules allow. For ultra-sensitive actions like `policy:edit`, `member:grant-admin`, or `payment:approve`, policy may mandate **minimum evidence durably recorded or acknowledged by a trusted system before proceeding**; if unachievable, deny/fail safely.
 
-Không có quy tắc “mọi lỗi audit đều bắt buộc chặn toàn hệ thống” cho mọi use case. Nhưng **không được tuyên bố đã ghi audit** khi thư viện chỉ nhận event trong bộ nhớ hoặc gửi best-effort chưa xác nhận.
+There is no rule saying "every audit error must halt the entire system" for all use cases. Yet **never claim an audit was recorded** when a library merely queued an event in memory or sent best-effort without acknowledgment.
 
-Nếu event được đưa vào outbox trong giao dịch, cần phân biệt thời điểm **bản ghi outbox đã commit** với thời điểm **event đã xuất tới kho audit**. Khi retry, `eventId` ổn định và consumer idempotent giúp tránh đếm sai nhiều bản ghi là nhiều hành động.
+When writing events to an outbox inside a transaction, distinguish **outbox row committed** from **event delivered to audit store**. Across retries, a stable `eventId` and idempotent consumers prevent counting one action multiple times.
 
-## 9. Ví dụ TypeScript: tạo evidence tối thiểu tại PEP
+## 9. TypeScript Example: Generating Minimum Evidence at the PEP
 
-Ví dụ dưới đây dùng API `invoice:approve` theo **chính sách giả định**: actor phải là approver của đúng tenant, hóa đơn `submitted`, không được tự duyệt hóa đơn do mình tạo, số tiền không vượt hạn mức và MFA đủ mới nếu chính sách yêu cầu. Phần kiểm tra RBAC/ABAC được thực hiện bởi PDP; PEP chỉ tiếp tục nếu nhận `Permit` hợp lệ.
+The example below uses `invoice:approve` under a **hypothetical policy**: actor must be an approver in the right tenant, invoice `submitted`, cannot self-approve, amount within limit, and fresh MFA if policy requires. RBAC/ABAC checks run in the PDP; the PEP proceeds only upon receiving a valid `Permit`.
 
-### Định nghĩa event có kiểu và không nhận field đặc quyền từ client
+### Typed Events Without Privileged Client Fields
 
 ```ts
 type Effect = "Permit" | "Deny" | "NotApplicable" | "Indeterminate";
@@ -327,10 +327,10 @@ function decisionEvent(
 ): DecisionEvidence {
   return {
     schemaVersion: 1,
-    eventId: cryptoRandomEventId(), // CSPRNG / định danh server
+    eventId: cryptoRandomEventId(), // CSPRNG / server identifier
     eventType: "AUTHORIZATION_DECIDED",
     requestId,
-    occurredAt: new Date().toISOString(), // đồng hồ server
+    occurredAt: new Date().toISOString(), // server clock
     actorId,
     action: "invoice:approve",
     resourceId: invoice.id,
@@ -343,14 +343,14 @@ function decisionEvent(
 }
 ```
 
-`cryptoRandomEventId` là một hàm **minh họa**, không phải hàm TypeScript chuẩn. Trong sản phẩm thật, sự kiện có thể có thêm `traceId`, source revision và identity của service. Bản ghi phải có schema validation khi ghi; hệ thống không được cho client tự gắn `effect: "Permit"` hoặc `actorId` vào bằng chứng.
+`cryptoRandomEventId` is an **illustrative function**, not a standard TypeScript API. In real systems, events may include `traceId`, source revision, and service identity. Records must pass schema validation on write; clients must never inject `effect: "Permit"` or `actorId` into evidence.
 
-### Quy trình endpoint và bảo đảm không làm sai lịch sử
+### Endpoint Flow and Preventing History Distortion
 
-Giả mã tích hợp:
+Integration pseudocode:
 
 ```ts
-// Các hàm request, repo, PDP, audit và transaction là điểm tích hợp.
+// Request, repo, PDP, audit, and transaction functions are integration points.
 const principal = await requireAuthenticatedPrincipal(request);
 if (!principal) {
   return safeNoAccessResponse();
@@ -393,8 +393,8 @@ if (decision.effect !== "Permit") {
   return safeDeniedResponse(decision.effect);
 }
 
-// Nghiệp vụ ghi phải có guard kiểm tra đúng tenant, role đang hiệu lực,
-// trạng thái hóa đơn và version; cần transaction/outbox theo thiết kế.
+// Write logic must guard exact tenant, active role,
+// invoice state, and version; needs transaction/outbox per design.
 const result = await approveInvoiceWithGuardAndOutbox({
   actorId: principal.id,
   invoiceId: invoice.id,
@@ -408,123 +408,123 @@ return result.committed
   : safeConflictResponse();
 ```
 
-Trong giả mã, `approveInvoiceWithGuardAndOutbox` **phải tự ghi bằng chứng outcome cùng transaction hoặc một cơ chế có bảo đảm tương đương**; nếu chỉ ghi `Permit` rồi trả thành công, ví dụ sẽ không ghi nhận được trạng thái thực thi khi transaction thất bại. Với một thao tác bị từ chối, nếu yêu cầu kiểm toán bắt buộc ghi bền vững trước khi trả response, cần xử lý lỗi `evidenceStore.append` theo đúng chính sách.
+In this pseudocode, `approveInvoiceWithGuardAndOutbox` **must record outcome evidence in the same transaction or an equivalently guaranteed mechanism**; logging only `Permit` and returning success fails to capture execution state when the transaction rolls back. For denied operations, if policy mandates durable logging before responding, handle `evidenceStore.append` errors strictly per policy.
 
-Đoạn code **không phải endpoint có thể chạy độc lập**: các hàm, thư viện, kiểu dữ liệu `request` và cơ chế transaction chưa được định nghĩa. Việc xử lý exception của PDP/PIP cũng phải chuyển thành `Indeterminate` hoặc lỗi an toàn, **không để một exception làm nhánh thực thi mặc định thành Permit**.
+This code **is not a runnable standalone endpoint**: helper functions, libraries, `request` types, and transaction mechanics are left abstract. PDP/PIP exception handling must also map to `Indeterminate` or safe errors, **never letting an exception default execution into Permit**.
 
-### Nên đặt bằng chứng ở đâu trong giao dịch?
+### Where Should Evidence Sit in a Transaction?
 
-Giả sử cập nhật trạng thái hóa đơn và event outcome sử dụng cùng DB:
+Suppose invoice status updates and outcome events share the same DB:
 
 ```text
 BEGIN TRANSACTION
-  1. Kiểm tra điều kiện role/tenant và trạng thái hiện tại với guard đáng tin
+  1. Check role/tenant conditions and current state with trusted guard
   2. UPDATE invoice SET status = approved, version = version + 1
      WHERE tenant_id = ? AND id = ? AND status = submitted AND version = ?
-  3. Nếu số dòng cập nhật != 1: ROLLBACK, không báo COMMITTED
+  3. If affected rows != 1: ROLLBACK, never report COMMITTED
   4. INSERT audit_outbox(eventId, requestId, outcome=COMMITTED, ...)
 COMMIT
 
-Sau commit:
-  Worker xuất outbox -> audit store, retry idempotent theo eventId
+After commit:
+  Worker relays outbox -> audit store, idempotent retry by eventId
 ```
 
-Đây là **khung ý tưởng**, chưa phải SQL hoàn chỉnh. Guard phải kiểm tra **mọi điều kiện bảo mật có thể thay đổi đồng thời**; điều kiện `status/version` đơn thuần không đủ nếu role bị thu hồi trong lúc ghi. Có thể cần khóa/đọc quyền phù hợp, phiên bản grant hoặc một cơ chế bảo đảm tính nhất quán của quyền và tài nguyên.
+This is a **conceptual outline**, not complete SQL. Guards must check **all security conditions that can change concurrently**; checking `status/version` alone is insufficient if a role is revoked mid-write. Appropriate permission locking/reads, grant versions, or a mechanism guaranteeing consistency between permissions and resources may be required.
 
-## 10. Bằng chứng khi Deny, Indeterminate và cache quyết định
+## 10. Evidence for Deny, Indeterminate, and Decision Caches
 
-### Khi `Deny` hoặc `NotApplicable`
+### On `Deny` or `NotApplicable`
 
-PEP không thực thi action. Bản ghi nên chứa effect, action, resource/scope có thể ghi an toàn và mã lý do nội bộ. **Không** tiết lộ ACL, owner, danh sách role hoặc tenant khác trong response của người gọi không đủ quyền.
+PEP does not execute the action. Records should contain effect, action, safely loggable resource/scope, and internal reason code. **Never** expose ACLs, owners, role lists, or other tenants in responses to unauthorized callers.
 
-### Khi `Indeterminate` hoặc thiếu thuộc tính
+### On `Indeterminate` or Missing Attributes
 
-Nếu không tải được ACL, membership, classification hay policy, PDP có thể trả `Indeterminate`. Lưu `reasonCode` như `PIP_TIMEOUT`, `REQUIRED_ATTRIBUTE_MISSING` hoặc `POLICY_EVALUATION_ERROR`, kèm nguồn lỗi và policy version nếu biết. Không đặt `Deny` như một nhãn kỹ thuật duy nhất nếu tổ chức cần phân biệt **bị từ chối hợp lệ** với **không thể đánh giá**; nhưng tại PEP vẫn **không thực thi** cả hai.
+If ACLs, memberships, classifications, or policies fail to load, the PDP may return `Indeterminate`. Log a `reasonCode` such as `PIP_TIMEOUT`, `REQUIRED_ATTRIBUTE_MISSING`, or `POLICY_EVALUATION_ERROR`, along with error source and policy version if known. Do not collapse everything into `Deny` if the organization needs to separate **valid denial** from **unable to evaluate**; yet at the PEP, **execute neither**.
 
-### Khi quyết định đến từ cache
+### When Decisions Come from Cache
 
-Một `Permit` lấy từ decision cache vẫn phải được **gắn với request thực tế** và thời điểm hiện tại. Bản ghi có thể thêm `fromCache=true`, cache key digest an toàn, thời điểm hết hạn và version chính sách/dữ liệu mà cache đại diện, nếu thực sự giúp điều tra. Không ghi token hay khóa chứa thông tin nhạy cảm nguyên dạng.
+A `Permit` served from a decision cache must still **bind to the actual request** and current timestamp. Records may include `fromCache=true`, a safe cache key digest, expiration time, and represented policy/data versions if helpful for investigations. Never log raw tokens or cache keys containing sensitive information.
 
-Một `Permit` từng hợp lệ không thể biện minh cho truy cập sau khi đã thu hồi quyền. Nếu cache chưa được vô hiệu hóa hoặc metadata nguồn không đủ mới, audit có thể giúp **phát hiện**, nhưng không thể “hợp thức hóa” một quyết định sai. Thiết kế cache vẫn phải bảo đảm TTL/version/invalidation theo độ trễ thu hồi đã cam kết.
+A previously valid `Permit` never justifies access after revocation. If caches failed to invalidate or source metadata was stale, audits help **detect** the issue, yet cannot "legitimize" an erroneous decision. Cache design must still guarantee TTL/version/invalidation within committed revocation latencies.
 
-## 11. Đối chiếu bằng chứng theo sự kiện, không chỉ theo lời ghi
+## 11. Reconciling Evidence by Events, Not Just Log Text
 
-Khi điều tra một lần thay role, các nguồn cần đối chiếu có thể bao gồm:
+When investigating a role change, sources to cross-check may include:
 
-1. Audit `AUTHORIZATION_DECIDED` của `member:grant-role`.
-2. Audit `AUTHORIZATION_ENFORCED` và event thay assignment.
-3. Bản ghi lịch sử role/membership (hoặc version) trước và sau.
-4. Phiên bản policy đã áp dụng và dấu vết thay đổi chính sách qua PAP.
-5. Dữ liệu outbox, thời gian chuyển qua queue và sự kiện commit thực tế.
+1. `AUTHORIZATION_DECIDED` audit for `member:grant-role`.
+2. `AUTHORIZATION_ENFORCED` audit and assignment-change event.
+3. Role/membership history records (or versions) before and after.
+4. Applied policy version and PAP policy-change trails.
+5. Outbox records, queue transit times, and actual commit events.
 
-Nếu audit tuyên bố `COMMITTED` nhưng DB không có thay đổi tương ứng, cần kiểm tra event trùng, rollback, lỗi đồng bộ hoặc log giả mạo. Nếu DB có thay đổi nhưng thiếu mọi event PEP/PDP, cũng cần kiểm tra đường gọi chưa được instrument, sửa DB trực tiếp hoặc pipeline mất sự kiện.
+If audits claim `COMMITTED` yet the DB shows no change, investigate duplicate events, rollbacks, sync errors, or forged logs. If the DB changed with zero PEP/PDP events, investigate un-instrumented routes, direct DB edits, or dropped events in the pipeline.
 
-**Tương quan không đồng nghĩa thứ tự tuyệt đối:** event từ nhiều service có thể đến không theo thứ tự timestamp. `requestId`, `eventId`, `operationId`, version của đối tượng và thông tin transaction thường đáng tin hơn việc sắp xếp chỉ bằng timestamp; nếu cần trật tự toàn cục, phải có cơ chế thứ tự được thiết kế riêng.
+**Correlation does not equal strict timestamp ordering:** events from multiple services may arrive out of clock order. `requestId`, `eventId`, `operationId`, object versions, and transaction metadata are far more reliable than sorting purely by timestamp; if global ordering is required, design a dedicated ordering mechanism.
 
-## 12. Ma trận kiểm thử việc lưu bằng chứng
+## 12. Evidence Preservation Test Matrix
 
-Kiểm thử không chỉ hỏi “có log hay không” mà còn đánh giá **độ đúng, độ đầy đủ, độ bền và giới hạn rò rỉ**:
+Testing must ask not merely "was something logged?" but verify **accuracy, completeness, durability, and leak boundaries**:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| `viewer` đọc tài liệu được phép | Có dấu vết quyết định phù hợp, đúng subject/action/resource |
-| `viewer` cố `document:share` | `Deny` được lưu, không có event `COMMITTED` và không có ACL mới |
-| User tenant A yêu cầu tài nguyên tenant B | Không cấp quyền; audit xác định phạm vi thực tế khi được phép ghi; response không lộ tenant B |
-| Token hợp lệ nhưng user không có role | Không biến xác thực thành quyền; reasonCode phản ánh thiếu quyền |
-| PIP timeout hoặc thuộc tính quan trọng thiếu | `Indeterminate`/mã lỗi phù hợp, không `Permit`, có thông tin nguồn lỗi tối thiểu |
-| PDP `Permit` nhưng transaction rollback | Có thể đối chiếu `Permit` với `ROLLED_BACK`/không có commit |
-| Role bị thu hồi trong lúc ghi | Guard ngăn update trái quyền; outcome không báo `COMMITTED` sai |
-| Đã lưu `Permit` ở cache trước khi thu hồi | Audit phản ánh nguồn cache/version và hệ thống không vượt độ trễ thu hồi được phép |
-| Policy thay từ v3 sang v4 | Event mới gắn policy version mới; artifact version cũ có thể đối chiếu |
-| Actor là service được ủy quyền | Phân biệt workload, actor và subject được đại diện khi policy yêu cầu |
-| Queue gửi trùng một event | Consumer idempotent; không diễn giải thành hai thao tác nghiệp vụ |
-| Queue/audit store bị lỗi tạm | Có retry/durable outbox hoặc hành vi fail-safe theo policy; cảnh báo sự kiện tồn đọng |
-| Event bị sửa trong kho hoặc thiếu một đoạn chuỗi | Kiểm soát toàn vẹn và đối chiếu phát hiện trong phạm vi đe dọa đã định |
-| Request chứa access token/PII trong payload | Không xuất token và dữ liệu nhạy cảm sang audit |
-| Admin tenant A tìm audit tenant B | Từ chối trừ quyền đặc biệt được phê duyệt; không trả kết quả chéo tenant |
-| Log được đọc qua API export | Endpoint audit/export kiểm tra quyền riêng, không bypass bằng ID |
-| Schema audit nâng từ v1 lên v2 | Có thể đọc event cũ và mới; nhận biết trường thiếu thay vì đoán |
-| Hết hạn retention | Xử lý lưu giữ/xóa đúng chính sách; không còn bản sao ngoài kiểm soát |
+| `viewer` reads permitted document | Decision trail exists with exact subject/action/resource |
+| `viewer` attempts `document:share` | `Deny` recorded, zero `COMMITTED` events, no new ACL created |
+| Tenant A user requests tenant B resource | No permission granted; audit identifies real scope where allowed; response hides tenant B |
+| Valid token yet user lacks role | Authentication never converts into authorization; reasonCode reflects missing permission |
+| PIP timeout or critical attribute missing | `Indeterminate`/appropriate error code, no `Permit`, minimal error-source info |
+| PDP `Permit` yet transaction rolls back | Reconcilable `Permit` alongside `ROLLED_BACK`/no commit |
+| Role revoked mid-write | Guard blocks unauthorized update; outcome never falsely reports `COMMITTED` |
+| Cached `Permit` existed prior to revocation | Audit reflects cache source/version and system obeys allowed revocation lag |
+| Policy changes from v3 to v4 | New events bind to new policy version; old version artifacts remain reconcilable |
+| Actor is a delegated service | Distinguishes workload, actor, and represented subject when policy requires |
+| Queue delivers duplicate event | Idempotent consumer; never interpreted as two business operations |
+| Queue/audit store temporarily down | Retries/durable outbox or fail-safe behavior per policy; backlog alerts trigger |
+| Event altered in store or sequence gap | Integrity checks and reconciliation detect within defined threat scope |
+| Request payload carries access token/PII | Tokens and sensitive data never leak into audits |
+| Tenant A admin searches tenant B audits | Denied unless specifically authorized/approved; no cross-tenant results |
+| Logs read via export API | Audit/export endpoints enforce dedicated authorization, no ID bypass |
+| Audit schema upgrades from v1 to v2 | Can parse both old and new events; recognizes missing fields rather than guessing |
+| Retention expires | Retained/deleted per policy; no unmanaged residual copies |
 
-### Bài tập tình huống
+### Practice Scenarios
 
-**Tình huống A.** Một dịch vụ trả `200 OK` sau khi ghi event `AUTHORIZATION_DECIDED: Permit`. Nhưng transaction đổi role thất bại. Log hiện tại có đủ để nói role đã được thay không?
+**Scenario A.** A service returns `200 OK` after logging `AUTHORIZATION_DECIDED: Permit`. However, the role-change transaction failed. Is the current log enough to claim the role changed?
 
-**Trả lời:** Không. `Permit` là quyết định, không phải kết quả commit. Phải có bằng chứng outcome riêng và đối chiếu DB/outbox; response thành công cũng phải bám trạng thái giao dịch thực tế.
+**Answer:** No. `Permit` is a decision, not a commit outcome. Separate outcome evidence and DB/outbox reconciliation are required; success responses must also reflect actual transaction state.
 
-**Tình huống B.** Hệ thống lưu `actorId` và `action`, nhưng không lưu tenant hay resource ID. Việc điều tra quyền tenant A bị dùng ở tenant B gặp vấn đề gì?
+**Scenario B.** A system logs `actorId` and `action`, omitting tenant and resource ID. What problem arises when investigating tenant A rights used in tenant B?
 
-**Trả lời:** Không xác định được quyết định áp dụng lên đối tượng/phạm vi nào. Cần resource ID, tenant thực tế và policy/version phù hợp, với quyền truy cập audit được kiểm soát.
+**Answer:** You cannot determine which object or scope the decision applied to. Resource ID, real tenant, and policy/version are needed, with controlled access to audits.
 
-**Tình huống C.** Developer ghi nguyên JWT và full HTTP body vào log “để đủ bằng chứng”. Đúng không?
+**Scenario C.** A developer logs raw JWTs and full HTTP bodies "for complete evidence". Is this right?
 
-**Trả lời:** Không. Điều đó làm tăng rủi ro lộ credential và dữ liệu nhạy cảm. Nên lưu định danh/nguồn đã xác minh, mã lý do, thuộc tính hoặc phiên bản tối thiểu theo mục đích; không ghi secret.
+**Answer:** No. That increases exposure risk for credentials and sensitive data. Store verified IDs/sources, reason codes, and purpose-limited minimal attributes/versions; never log secrets.
 
-**Tình huống D.** Dùng hash chain cho audit nhưng cùng service có quyền sửa/xóa log và thay điểm neo hash. Có thể bảo đảm phát hiện mọi thay đổi không?
+**Scenario D.** A hash chain is used for audits, yet the same service holds permission to edit/delete logs and replace the hash anchor. Can tampering always be detected?
 
-**Trả lời:** Không. Nếu kẻ tấn công kiểm soát cả chuỗi và điểm neo, họ có thể tạo chuỗi mới. Cần tách quyền, giữ điểm neo độc lập, kiểm soát lưu trữ và quan sát mất sự kiện.
+**Answer:** No. If an attacker controls both the chain and the anchor, they can rebuild a valid chain. Privilege separation, independent anchors, storage controls, and missing-event monitoring are needed.
 
-**Tình huống E.** Audit service lỗi, nhưng API cấp `platform_admin` tiếp tục chạy và chỉ ghi log debug trong RAM. Có vấn đề gì?
+**Scenario E.** The audit service fails, yet the `platform_admin` granting API proceeds and logs only debug text to RAM. What is wrong?
 
-**Trả lời:** Có thể vi phạm yêu cầu bằng chứng cho hành động đặc quyền cao. Chính sách cần quyết định rõ bằng chứng tối thiểu phải được ghi bền vững trước khi cấp quyền; nếu không đáp ứng thì chặn/trả lỗi an toàn.
+**Answer:** It violates evidence requirements for high-privilege actions. Policy must state minimum evidence that must durably persist before granting; otherwise block/fail safely.
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-- [ ] Đã xác định **mục tiêu bằng chứng**: kiểm toán, điều tra, giải trình, thời hạn lưu?
-- [ ] Phân biệt log **yêu cầu**, **quyết định PDP**, **thực thi PEP** và **outcome nghiệp vụ**?
-- [ ] Có `requestId`/`eventId` và version schema để nối sự kiện?
-- [ ] Ghi đúng subject, action, resource, tenant và policy version bằng dữ liệu server đáng tin?
-- [ ] Phân biệt `Deny`, `NotApplicable`, `Indeterminate` và lỗi phụ thuộc?
-- [ ] Có provenance/version của thuộc tính quan trọng và dấu vết decision cache khi cần?
-- [ ] Không log secret, token, body nhạy cảm, toàn bộ ACL hoặc thông tin ngoài mục đích?
-- [ ] Kho audit có access control theo tenant, tách quyền, mã hóa và bảo vệ tính toàn vẹn?
-- [ ] Có giám sát event bị mất, queue backlog, retry/idempotency và tính bền vững của outbox?
-- [ ] Action nhạy cảm có hành vi fail-safe khi không ghi được bằng chứng bắt buộc?
-- [ ] Thời hạn lưu/xóa và quy trình điều tra có chính sách phê duyệt?
-- [ ] Kiểm thử đối chiếu quyết định với transaction commit/rollback và đường gọi không qua PEP?
+- [ ] Clearly defined **evidence goals**: compliance, investigation, accountability, retention?
+- [ ] Separated logs for **requests**, **PDP decisions**, **PEP enforcement**, and **business outcomes**?
+- [ ] Have `requestId`/`eventId` and schema versions to correlate events?
+- [ ] Accurately record subject, action, resource, tenant, and policy version using trusted server data?
+- [ ] Distinguish `Deny`, `NotApplicable`, `Indeterminate`, and dependency errors?
+- [ ] Capture provenance/version of key attributes and decision-cache flags when needed?
+- [ ] Never log secrets, tokens, sensitive bodies, full ACLs, or out-of-purpose data?
+- [ ] Audit store enforces tenant-scoped access control, separation of duties, encryption, and integrity protection?
+- [ ] Monitor dropped events, queue backlogs, retry/idempotency, and outbox durability?
+- [ ] Sensitive actions behave fail-safely when mandatory evidence cannot be persisted?
+- [ ] Retention/deletion periods and investigation access have approved policies?
+- [ ] Tested reconciling decisions with transaction commits/rollbacks and PEP-bypassing paths?
 
-## 14. Kết luận
+## 14. Conclusion
 
-**Lưu bằng chứng là lưu dấu vết đáng tin về cách một quyết định phân quyền được đưa ra và được thực thi, không phải lưu tràn lan mọi dữ liệu của request.** Một bằng chứng hữu ích cần cho biết ai yêu cầu action gì trên resource/tenant nào, theo policy và thuộc tính hiệu lực nào, PDP quyết định ra sao, PEP đã chặn hay cho đi tiếp, và giao dịch nghiệp vụ cuối cùng có thành công hay không.
+**Preserving evidence means capturing trustworthy trails of how an authorization decision was made and enforced, not dumping every piece of request data.** Useful evidence tells who requested which action on which resource/tenant, under which effective policy and attributes, what the PDP decided, whether the PEP blocked or passed it, and whether the business transaction ultimately succeeded.
 
-Để hệ thống phân quyền an toàn và có thể kiểm toán, hãy thiết kế schema sự kiện rõ ràng, tách `Permit` khỏi `COMMITTED`, dùng correlation ID và nguồn dữ liệu đáng tin, giới hạn dữ liệu nhạy cảm, bảo vệ kho bằng chứng khỏi sửa/xóa trái phép và kiểm thử cả những trường hợp audit bị mất hoặc lỗi. Kết hợp bằng chứng với kiểm tra quyền tại **server**, RBAC/ABAC, ranh giới tenant, cơ chế thu hồi và quản lý phiên bản chính sách sẽ giúp nhận diện chính xác lỗ hổng và giải trình các quyết định trong suốt **authorization lifecycle**.
+To keep an authorization system secure and auditable, design clear event schemas, separate `Permit` from `COMMITTED`, use correlation IDs and trusted data sources, minimize sensitive data, protect evidence stores from unauthorized edits/deletions, and test audit loss and failure modes. Combining evidence with **server-side** enforcement, RBAC/ABAC, tenant boundaries, revocation mechanics, and policy versioning enables accurate vulnerability detection and decision accountability across the entire **authorization lifecycle**.

@@ -1,176 +1,176 @@
-# Không lưu token lâu hơn nhu cầu: áp dụng data minimization và storage limitation
+# Never Keep Tokens Longer Than Needed: Applying Data Minimization and Storage Limitation
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Token là thông tin xác thực mang quyền truy cập. Một access token có thể cho phép gọi API; refresh token có thể cấp access token mới trong thời gian dài; ID token mang thông tin xác thực người dùng cho OIDC. Việc lưu token quá lâu làm tăng thời gian và phạm vi mà token bị đánh cắp có thể bị khai thác. Việc giữ metadata không cần thiết cũng làm tăng rủi ro lộ thông tin về người dùng, client, tenant, phạm vi quyền và lịch sử truy cập.
+Tokens are credentials carrying access rights. An access token can authorize API calls; a refresh token can mint new access tokens over extended periods; an ID token carries user authentication assertions for OIDC. Retaining tokens too long increases the window and blast radius during which stolen tokens can be exploited. Retaining unnecessary metadata also increases exposure of user, client, tenant, permission scope, and access history details.
 
-Nguyên tắc **không lưu token lâu hơn nhu cầu** kết hợp hai kiểm soát:
+The principle of **never keeping tokens longer than needed** combines two controls:
 
-- **Data minimization:** chỉ thu thập và lưu dữ liệu cần thiết cho mục đích đã xác định.
-- **Storage limitation:** chỉ giữ dữ liệu trong khoảng thời gian cần thiết cho mục đích đó, sau đó xóa, ẩn danh hoặc chuyển sang trạng thái lưu trữ được kiểm soát nếu có căn cứ hợp lệ.
+- **Data minimization:** collect and retain only data necessary for a defined purpose.
+- **Storage limitation:** retain data only for the period required by that purpose, then delete, anonymize, or transition to controlled archival where a valid basis exists.
 
-Trong nền tảng **Security Token Security Fundamentals**, nguyên tắc này áp dụng cho JWT, opaque token, access token, refresh token, ID token, token introspection, session, cache, log, backup và dữ liệu audit. Token hết hạn không tự động có nghĩa mọi bản sao của nó đã biến mất; token có thể còn trong log, trace, cache, bản sao database, backup hoặc thiết bị client.
+In **Security Token Security Fundamentals**, this principle applies across JWTs, opaque tokens, access tokens, refresh tokens, ID tokens, token introspection, sessions, caches, logs, backups, and audit data. An expired token does not automatically mean every copy of it has vanished; copies may linger in logs, traces, caches, database replicas, backups, or client devices.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Xác định dữ liệu token nào cần thiết ở authorization server, resource server và OAuth client.
-- Phân biệt thời hạn hiệu lực của token với thời hạn lưu trữ dữ liệu token.
-- Xây dựng retention schedule theo mục đích, loại token và rủi ro.
-- Thiết kế TTL, revocation, cleanup và xóa dữ liệu trên các hệ thống liên quan.
-- Giảm token xuất hiện trong log, trace, metric, cache, analytics và backup.
-- Chứng minh việc xóa/giữ dữ liệu bằng audit, kiểm thử và kiểm soát ngoại lệ.
+- Identify which token data is necessary at the authorization server, resource server, and OAuth client.
+- Distinguish token validity lifetime from token data retention period.
+- Build retention schedules based on purpose, token type, and risk.
+- Design TTLs, revocation, cleanup, and data deletion across affected systems.
+- Reduce token exposure in logs, traces, metrics, caches, analytics, and backups.
+- Prove deletion/retention via auditing, testing, and exception governance.
 
-## 2. Token, metadata và dữ liệu liên quan
+## 2. Tokens, Metadata, and Related Data
 
-Một hệ thống xác thực không chỉ lưu chuỗi token. Nó còn có thể lưu trạng thái phát hành, fingerprint, grant, session, consent, cache entry, kết quả introspection, dấu vết thu hồi và sự kiện bảo mật. Mỗi loại dữ liệu có mục đích và thời hạn khác nhau.
+An authentication system stores more than raw token strings. It may store issuance states, fingerprints, grants, sessions, consents, cache entries, introspection results, revocation trails, and security events. Each data type has a distinct purpose and lifespan.
 
-| Dữ liệu | Mục đích thường gặp | Rủi ro khi lưu quá lâu |
+| Data | Common Purpose | Risk When Kept Too Long |
 | --- | --- | --- |
-| Access token | Gọi resource server trong thời gian ngắn. | Token bị lộ vẫn có thể bị replay trong thời gian còn hiệu lực; bản sao trong log có thể bị dùng sai mục đích. |
-| Refresh token | Xin access token mới khi token hiện tại hết hạn. | Có thể duy trì quyền truy cập lâu dài nếu bị đánh cắp. |
-| ID token | Truyền kết quả xác thực người dùng tới OIDC client. | Có thể lộ claims định danh và bị dùng sai mục đích nếu coi nhầm là access token. |
-| Opaque token record | Tra cứu trạng thái, expiry, client, grant và revocation. | Metadata có thể liên kết hành vi và danh tính; record cũ làm tăng chi phí và bề mặt lộ dữ liệu. |
-| JWT claims/logged payload | Điều tra lỗi hoặc thống kê. | Có thể chứa subject, email, tenant, scope và dữ liệu cá nhân; raw JWT là bearer credential nếu là access token. |
-| Token fingerprint/hash | Tra cứu token hoặc phát hiện reuse. | Vẫn có thể liên kết với token/user và không mặc nhiên là dữ liệu vô danh. |
-| Session/grant metadata | Duy trì đăng nhập, consent và quan hệ client-user. | Có thể giữ quyền hoặc liên kết định danh sau khi mục đích đã kết thúc. |
-| Introspection/cache entry | Giảm số lần gọi authorization server. | Metadata active cũ có thể trì hoãn việc nhận biết token đã bị thu hồi. |
-| Audit/security event | Điều tra, chứng minh thao tác và phát hiện lạm dụng. | Giữ quá chi tiết hoặc quá lâu có thể tạo kho dữ liệu nhạy cảm thứ hai. |
+| Access token | Call resource servers for a short duration. | Exposed tokens remain replayable while valid; log copies can be misused. |
+| Refresh token | Mint new access tokens when current ones expire. | Can sustain long-term access if stolen. |
+| ID token | Convey user authentication outcome to OIDC clients. | Can expose identity claims and be misused if mistaken for an access token. |
+| Opaque token record | Look up state, expiry, client, grant, and revocation. | Metadata can link behavior and identity; stale records increase cost and exposure surface. |
+| JWT claims/logged payload | Troubleshooting or statistics. | Can contain subject, email, tenant, scope, and personal data; raw JWT is a bearer credential if it is an access token. |
+| Token fingerprint/hash | Look up tokens or detect reuse. | Still linkable to tokens/users and not inherently anonymous data. |
+| Session/grant metadata | Maintain login state, consent, and client-user links. | Can preserve access or link identities after purpose ends. |
+| Introspection/cache entry | Reduce calls to the authorization server. | Stale `active` metadata can delay recognizing revoked tokens. |
+| Audit/security event | Investigate, prove actions, and detect abuse. | Keeping overly detailed or overly long logs builds a secondary sensitive data store. |
 
-Token không phải lúc nào cũng là dữ liệu cá nhân khi đứng riêng. Tuy nhiên, token và metadata có thể trở thành dữ liệu định danh hoặc dữ liệu liên kết khi gắn với subject, client, session, tenant, địa chỉ IP hay hành vi truy cập. Phân loại theo khả năng liên kết và mục đích sử dụng thực tế.
+Tokens are not always personal data in isolation. However, tokens and metadata become identifying or linkable data when tied to subjects, clients, sessions, tenants, IP addresses, or access behavior. Classify them based on linkability and actual usage purpose.
 
-## 3. Phân biệt token expiry và data retention
+## 3. Distinguishing Token Expiry from Data Retention
 
-`exp` trong JWT hoặc expiry được lưu ở authorization server xác định thời điểm token không còn được chấp nhận theo policy. **Retention period** xác định dữ liệu liên quan còn được lưu trong hệ thống bao lâu. Hai mốc này có liên hệ nhưng không giống nhau.
+`exp` in a JWT or expiry stored at the authorization server defines when the token is no longer accepted per policy. The **retention period** defines how long related data remains stored in the system. These two milestones are related but distinct.
 
-Ví dụ:
+Example:
 
-1. Access token hết hạn sau 10 phút.
-2. Resource server vẫn giữ cache introspection trong 5 phút tiếp theo.
-3. Reverse proxy đã ghi bearer token vào access log trong 30 ngày.
-4. Backup database có token metadata được giữ 90 ngày.
+1. An access token expires after 10 minutes.
+2. The resource server keeps its introspection cache for another 5 minutes.
+3. A reverse proxy logged the bearer token in access logs retained for 30 days.
+4. Database backups containing token metadata are kept for 90 days.
 
-Token có thể đã hết hiệu lực ở bước 1, nhưng dữ liệu vẫn tồn tại ở bước 2–4. Nếu log chứa raw bearer token, việc token hết hạn không xóa được nguy cơ lộ claims hoặc vi phạm quy định lưu trữ; nếu token vẫn còn hiệu lực do clock skew hoặc policy khác, rủi ro còn nghiêm trọng hơn.
+The token lost validity in step 1, yet data persists across steps 2–4. If logs hold raw bearer tokens, token expiration does not eliminate claim exposure or retention violations; if the token remains valid due to clock skew or differing policies, the risk is even higher.
 
-Phân biệt bốn mốc:
+Distinguish four timeframes:
 
-- **Validity:** token được chấp nhận tới khi nào.
-- **Operational retention:** dữ liệu cần cho xác thực, refresh, revocation, cache và hỗ trợ vận hành.
-- **Security/audit retention:** dữ liệu tối thiểu cần để điều tra, phát hiện replay hoặc chứng minh thao tác.
-- **Backup retention:** thời gian bản sao được giữ theo chính sách khôi phục và yêu cầu lưu trữ.
+- **Validity:** until when the token is accepted.
+- **Operational retention:** data needed for authentication, refresh, revocation, caching, and operations.
+- **Security/audit retention:** minimal data needed for investigation, replay detection, or proving actions.
+- **Backup retention:** how long copies are kept per recovery policies and storage mandates.
 
-Không kéo dài `exp` chỉ vì muốn giữ log lâu hơn. Cũng không giữ raw token trong log chỉ vì audit cần lưu sự kiện. Hãy giữ dữ liệu phù hợp với mục đích riêng của từng lớp.
+Never lengthen `exp` simply to retain logs longer. Nor should you keep raw tokens in logs just because audits must record events. Retain data matched to each layer's specific purpose.
 
-## 4. Xác định mục đích và căn cứ lưu trữ
+## 4. Defining Purposes and Retention Bases
 
-Trước khi chọn TTL hoặc retention period, chủ sở hữu hệ thống cần trả lời:
+Before picking a TTL or retention period, system owners must answer:
 
-1. Dữ liệu này phục vụ chức năng nào: xác thực request, refresh token, thu hồi, phát hiện replay, xử lý sự cố hay đáp ứng yêu cầu lưu trữ?
-2. Thành phần nào thực sự cần dữ liệu: authorization server, resource server, BFF, mobile app, logging platform hay security operations?
-3. Có thể đạt mục đích bằng dữ liệu ít nhạy cảm hơn không, ví dụ token ID nội bộ thay vì raw token?
-4. Khi nào mục đích kết thúc: token hết hạn, grant bị revoke, session logout, user offboard hay sự kiện điều tra hoàn tất?
-5. Có yêu cầu pháp lý, hợp đồng, điều tra hoặc legal hold hợp lệ nào cần giữ một phần dữ liệu không?
-6. Ai phê duyệt thời hạn và ai chịu trách nhiệm xóa dữ liệu khi hết hạn?
+1. Which function does this data serve: request authentication, token refresh, revocation, replay detection, incident handling, or retention mandates?
+2. Which components genuinely need the data: authorization server, resource server, BFF, mobile app, logging platform, or security operations?
+3. Can the goal be met with less sensitive data, such as an internal token ID instead of a raw token?
+4. When does the purpose end: token expiry, grant revocation, session logout, user offboarding, or investigation closure?
+5. Do any valid legal, contractual, investigative, or legal hold mandates require preserving a subset of data?
+6. Who approves the duration and who is accountable for deleting data upon expiry?
 
-Các nguyên tắc data minimization và storage limitation được nêu trong nhiều khung bảo vệ dữ liệu, ví dụ GDPR Article 5(1)(c) và 5(1)(e). Nghĩa vụ cụ thể phụ thuộc phạm vi áp dụng, ngành, quốc gia, hợp đồng và mục đích xử lý. Tổ chức cần ánh xạ yêu cầu pháp lý áp dụng vào retention schedule được phê duyệt; không suy ra một thời hạn chung cho mọi loại token.
+The principles of data minimization and storage limitation appear across data protection frameworks, such as GDPR Articles 5(1)(c) and 5(1)(e). Specific obligations depend on jurisdiction, industry, contracts, and processing purposes. Organizations must map applicable legal mandates into approved retention schedules rather than deriving one universal timeframe for every token type.
 
-## 5. Xây dựng retention schedule
+## 5. Building a Retention Schedule
 
-Retention schedule là bảng quy định loại dữ liệu, mục đích, thời hạn, điều kiện bắt đầu tính và hành động khi hết hạn. Không nên để mỗi service tự chọn TTL mà không có quy ước chung.
+A retention schedule defines data categories, purposes, durations, start triggers, and post-expiry actions. Do not leave each service to invent TTLs without shared standards.
 
-Ví dụ khung tham khảo, các thời hạn cụ thể phải được điều chỉnh theo threat model và yêu cầu áp dụng:
+Illustrative reference framework—concrete durations must be adjusted to threat models and applicable requirements:
 
-| Loại dữ liệu | Thời hạn vận hành tham khảo | Hành động khi hết hạn/mục đích kết thúc |
+| Data Category | Illustrative Operational Duration | Action Upon Expiry / Purpose Completion |
 | --- | --- | --- |
-| Access token ở client memory | Chỉ trong thời gian cần gọi API hoặc tới `exp`. | Bỏ tham chiếu và không ghi ra storage/log. |
-| JWT access token phía resource server | Thường không cần lưu raw token sau khi request kết thúc. | Xóa khỏi memory/request context; chỉ giữ metric tổng hợp. |
-| Opaque access token state | Tới expiry cộng cửa sổ ngắn cần cho cleanup, introspection consistency hoặc audit tối thiểu. | Đánh dấu expired, sau đó xóa record theo policy. |
-| Refresh token đang active | Tới expiry, revoke hoặc kết thúc grant/family. | Revoke tại AS và xóa credential phía client theo quy trình. |
-| Refresh token đã consumed | Giữ fingerprint/status đủ lâu cho reuse detection và điều tra. | Xóa hoặc giảm định danh sau khi hết cửa sổ cần thiết. |
-| ID token | Trong thời gian cần hoàn tất đăng nhập/session bootstrap theo kiến trúc. | Không dùng làm credential API; bỏ khỏi storage không cần thiết. |
-| Introspection cache | TTL ngắn, không vượt giới hạn revocation policy và expiry của token. | Evict; không dùng kết quả active đã stale. |
-| Token trong log/trace | Mặc định không ghi raw token. | Redact tại nguồn; nếu đã lỡ ghi, xử lý theo incident và retention của log. |
-| Security audit event | Theo mục đích điều tra, kiểm toán và yêu cầu pháp lý. | Giữ trường tối thiểu; xóa/ẩn danh khi hết retention. |
-| Backup metadata | Theo RPO/RTO, chu kỳ backup và yêu cầu lưu trữ. | Xóa theo retention lock; bảo đảm restore không hồi sinh token đã revoke. |
+| Access token in client memory | Only while needed for API calls or until `exp`. | Drop references and avoid writing to storage/logs. |
+| JWT access token at resource server | Usually no need to store raw token after request ends. | Clear from memory/request context; retain only aggregate metrics. |
+| Opaque access token state | Until expiry plus short window for cleanup, introspection consistency, or minimal audit. | Mark expired, then delete record per policy. |
+| Active refresh token | Until expiry, revocation, or end of grant/family. | Revoke at AS and delete client-side credential per process. |
+| Consumed refresh token | Retain fingerprint/status long enough for reuse detection and investigation. | Delete or reduce identifiability once detection window ends. |
+| ID token | While needed to complete login/session bootstrap per architecture. | Never use as API credential; purge from unnecessary storage. |
+| Introspection cache | Short TTL, never exceeding revocation policy bounds or token expiry. | Evict; never use stale `active` results. |
+| Tokens in logs/traces | Never log raw tokens by default. | Redact at source; if accidentally logged, handle per incident and log retention. |
+| Security audit events | Per investigation, audit, and legal mandates. | Keep minimal fields; delete/anonymize at end of retention. |
+| Backup metadata | Per RPO/RTO, backup cycles, and retention mandates. | Delete per retention lock; ensure restores do not resurrect revoked tokens. |
 
-Bảng này là điểm khởi đầu, không phải cấu hình mặc định cho mọi hệ thống. Một hệ thống có yêu cầu phát hiện refresh token reuse có thể cần giữ fingerprint của token consumed lâu hơn thời hạn access token. Ngược lại, không có lý do để giữ raw bearer token trong log trong suốt thời hạn audit.
+This table is a starting point, not a universal default config. Systems requiring refresh token reuse detection may retain consumed token fingerprints longer than access token lifetimes. Conversely, there is no reason to retain raw bearer tokens in logs for the duration of audit retention.
 
-### 5.1. Xác định thời điểm bắt đầu
+### 5.1. Defining the Start Trigger
 
-Retention phải có mốc bắt đầu rõ ràng. Tùy dữ liệu, mốc có thể là:
+Retention must have an unambiguous start milestone. Depending on the data, the trigger may be:
 
-- `issued_at`: token được phát hành.
-- `expires_at`: token hết hiệu lực.
-- `revoked_at`: grant/family bị thu hồi.
-- `last_used_at`: lần sử dụng cuối cùng.
-- `session_ended_at`: session kết thúc.
-- `incident_closed_at`: sự cố/điều tra được đóng.
-- `backup_created_at`: bản backup được tạo.
+- `issued_at`: token was issued.
+- `expires_at`: token became invalid.
+- `revoked_at`: grant/family was revoked.
+- `last_used_at`: last usage timestamp.
+- `session_ended_at`: session terminated.
+- `incident_closed_at`: incident/investigation closed.
+- `backup_created_at`: backup snapshot created.
 
-Không dùng `created_at` cho mọi loại dữ liệu nếu mục đích yêu cầu tính từ sự kiện khác. Ví dụ, thời hạn lưu audit phục vụ điều tra có thể bắt đầu khi sự kiện xảy ra hoặc khi case đóng theo chính sách, còn thời hạn cache phải gắn với expiry/revocation.
+Do not use `created_at` for every data type if purpose requires measuring from another event. For instance, audit retention for investigations may start when an event occurs or a case closes per policy, whereas cache retention must tie to expiry/revocation.
 
-### 5.2. Absolute lifetime và idle lifetime
+### 5.2. Absolute Lifetime and Idle Lifetime
 
-Refresh token nên có giới hạn absolute lifetime và idle lifetime nếu policy yêu cầu. Rotation không được vô tình kéo dài family vô hạn chỉ vì token được dùng thường xuyên. Mỗi lần phát hành token kế tiếp phải kế thừa giới hạn tối đa của grant/family và không vượt quyền ban đầu.
+Refresh tokens should enforce both absolute lifetimes and idle lifetimes where policy requires. Rotation must never inadvertently extend a family infinitely simply because a token is used regularly. Each successor token must inherit the grant/family's maximum ceiling and never exceed initial permissions.
 
-## 6. Chính sách theo từng loại token
+## 6. Policies by Token Type
 
-### 6.1. Access token
+### 6.1. Access Tokens
 
-Access token nên có thời hạn phù hợp với độ nhạy của API, khả năng thu hồi và trải nghiệm client. Với JWT, resource server thường xác minh chữ ký và claims; không cần lưu raw JWT sau khi request xử lý xong. Với opaque token, authorization server cần trạng thái để introspection, nhưng record có thể được dọn sau expiry và cửa sổ vận hành cần thiết.
+Access tokens should have lifetimes suited to API sensitivity, revocation capability, and client experience. With JWTs, resource servers verify signatures and claims; raw JWTs do not need to be retained after request handling. With opaque tokens, the authorization server needs state for introspection, yet records can be purged after expiry and the needed operational window.
 
-Các kiểm soát:
+Controls:
 
-- Giữ access token trong memory trong thời gian ngắn nhất có thể.
-- Không lưu trong URL, query string, browser history hoặc log.
-- Không ghi token vào database nghiệp vụ chỉ để tiện debug.
-- Dùng scope và audience hẹp để giới hạn hậu quả khi token bị lộ.
-- Chọn expiry dựa trên latency, khả năng refresh, revocation và mức độ nhạy cảm.
-- Khi token bị revoke, cập nhật introspection/cache/denylist theo thời hạn phát hiện đã cam kết.
+- Keep access tokens in memory for the shortest feasible duration.
+- Never store in URLs, query strings, browser history, or logs.
+- Never write tokens into business databases merely for debugging convenience.
+- Use narrow scopes and audiences to bound impact if leaked.
+- Choose expiry based on latency, refresh capability, revocation, and sensitivity.
+- When revoked, update introspection/caches/denylists within the committed detection bound.
 
-### 6.2. Refresh token
+### 6.2. Refresh Tokens
 
-Refresh token thường là credential dài hạn hơn access token và cần được bảo vệ nghiêm ngặt. Chỉ giữ tại thành phần thực sự cần gọi token endpoint. Với web app có backend, BFF thường cho phép giữ refresh token phía server và dùng session cookie cho browser.
+Refresh tokens are generally longer-lived credentials than access tokens and require strict protection. Keep them only at components genuinely needing to call the token endpoint. For web apps with backends, a BFF typically keeps refresh tokens server-side and issues session cookies to browsers.
 
-- Authorization server có thể lưu hash/fingerprint cùng trạng thái family, client, grant và expiry.
-- Backend client cần khôi phục token để refresh nên lưu ciphertext bằng AEAD và quản lý key qua KMS/HSM.
-- Mobile app dùng secure storage của hệ điều hành.
-- Browser không nên giữ refresh token dài hạn trong `localStorage` nếu kiến trúc BFF có thể đáp ứng.
-- Dùng rotation/reuse detection hoặc sender-constrained token theo threat model.
-- Xóa credential phía client khi logout, revoke, offboarding hoặc family bị compromise.
+- Authorization servers can store hashes/fingerprints alongside family, client, grant, and expiry state.
+- Backend clients needing recoverable tokens to refresh should store ciphertext via AEAD with keys managed in KMS/HSM.
+- Mobile apps use OS secure storage.
+- Browsers should not keep long-lived refresh tokens in `localStorage` if a BFF architecture is viable.
+- Apply rotation/reuse detection or sender-constrained tokens per threat model.
+- Delete client-side credentials upon logout, revocation, offboarding, or family compromise.
 
-Khi refresh token đã consumed, không xóa mọi dấu vết ngay nếu authorization server cần fingerprint/status để phát hiện reuse. Giữ metadata tối thiểu trong cửa sổ detection, không giữ raw token.
+When a refresh token is consumed, do not erase all traces immediately if the authorization server needs fingerprints/status to detect reuse. Retain minimal metadata for the detection window, never raw tokens.
 
-### 6.3. ID token
+### 6.3. ID Tokens
 
-ID token là assertion dành cho OIDC client, không phải access token gọi API. Client chỉ cần giữ nó trong thời gian và phạm vi cần thiết để xác minh đăng nhập hoặc duy trì session theo kiến trúc. Tránh sao chép toàn bộ ID token vào log hay analytics. Nếu ứng dụng chỉ cần subject reference và một số claims đã được cho phép, lưu các trường tối thiểu đó thay vì giữ nguyên token.
+ID tokens are assertions for OIDC clients, not access tokens for calling APIs. Clients only need to retain them for the duration and scope needed to verify login or establish sessions per architecture. Avoid copying full ID tokens into logs or analytics. If an application needs only a subject reference and approved claims, store those minimal fields rather than the full token.
 
-### 6.4. Opaque token và JWT
+### 6.4. Opaque Tokens and JWTs
 
-Opaque token thường cần server-side state/introspection; JWT có thể tự chứa claims và được xác minh bằng chữ ký. Sự khác biệt này ảnh hưởng cách lưu metadata:
+Opaque tokens typically require server-side state/introspection; JWTs can carry self-contained claims verified by signature. This difference shapes metadata retention:
 
-- Với opaque token, giữ fingerprint và trạng thái cần cho introspection/revocation; dọn sau khi hết cửa sổ cần thiết.
-- Với JWT, tránh lưu raw token; nếu cần revoke trước `exp`, giữ denylist hoặc trạng thái grant tối thiểu theo TTL phù hợp.
-- Không giả định JWT không cần retention policy chỉ vì resource server không lưu token.
-- Không giữ denylist vô thời hạn nếu token đã hết hạn và không thể được chấp nhận nữa; dọn theo thời gian cộng clock skew và policy liên quan.
+- For opaque tokens, retain fingerprints and status needed for introspection/revocation, then purge once the needed window ends.
+- For JWTs, avoid storing raw tokens; if pre-`exp` revocation is required, retain minimal denylists or grant states with appropriate TTLs.
+- Never assume JWTs need no retention policy simply because resource servers are stateless.
+- Never retain denylists indefinitely once tokens expire and can no longer be accepted; purge based on time plus clock skew and relevant policies.
 
-## 7. Giảm dữ liệu ở log, trace và metric
+## 7. Minimizing Data in Logs, Traces, and Metrics
 
-Logging là một trong những nơi token tồn tại lâu hơn dự kiến. HTTP access log, reverse proxy, API gateway, exception tracker, APM agent và debug log có thể ghi URL, header hoặc body chứa token.
+Logging is one of the primary places tokens survive longer than intended. HTTP access logs, reverse proxies, API gateways, exception trackers, APM agents, and debug logs can capture URLs, headers, or bodies containing tokens.
 
-### 7.1. Không ghi bearer secret
+### 7.1. Never Log Bearer Secrets
 
-Không ghi các giá trị sau:
+Never log:
 
-- `Authorization: Bearer ...` hoặc raw access/refresh token.
-- Token endpoint body có `refresh_token`, `access_token`, `id_token` hoặc authorization code.
-- Client secret, private key, HMAC secret, PKCE verifier.
-- Toàn bộ JWT payload nếu có claims cá nhân hoặc quyền truy cập.
+- `Authorization: Bearer ...` or raw access/refresh tokens.
+- Token endpoint bodies containing `refresh_token`, `access_token`, `id_token`, or authorization codes.
+- Client secrets, private keys, HMAC secrets, PKCE verifiers.
+- Full JWT payloads containing personal claims or access permissions.
 
-Redact ở nơi dữ liệu đi vào hệ thống log, không chỉ dựa vào quy tắc lọc ở dashboard. Kiểm tra reverse proxy, gateway, web server, framework security filter, HTTP client wire logging, APM agent và error reporting SDK.
+Redact where data enters logging pipelines, not only via dashboard filtering rules. Inspect reverse proxies, gateways, web servers, framework security filters, HTTP client wire logging, APM agents, and error reporting SDKs.
 
-### 7.2. Giữ audit event tối thiểu
+### 7.2. Keep Audit Events Minimal
 
-Thay raw token bằng định danh nội bộ hoặc sự kiện có cấu trúc:
+Replace raw tokens with internal identifiers or structured events:
 
 ```json
 {
@@ -183,166 +183,166 @@ Thay raw token bằng định danh nội bộ hoặc sự kiện có cấu trúc
 }
 ```
 
-Ví dụ trên chỉ minh họa cấu trúc. `token_family_ref` và `request_ref` vẫn phải được bảo vệ vì có thể liên kết với hồ sơ hoặc sự kiện khác. Không gắn raw token hoặc token hash vào log chỉ để tra cứu.
+The example above illustrates structure only. `token_family_ref` and `request_ref` still require protection because they can link to profiles or other events. Never attach raw tokens or raw token hashes to logs merely for lookup convenience.
 
-### 7.3. Metric không mang định danh cá nhân
+### 7.3. Keep Personal Identifiers Out of Metrics
 
-Metric nên dùng label hữu hạn như `outcome=active|inactive|error`, `client_type=web|mobile|service`, `issuer=primary|partner` hoặc `reason=user_logout|admin_revoke|reuse_detected`. Không dùng `sub`, email, tenant ID tùy ý, `jti`, token hash, session ID hoặc request ID làm label. Cardinality cao vừa gây chi phí vừa làm dữ liệu liên kết khó kiểm soát.
+Metrics should use bounded labels such as `outcome=active|inactive|error`, `client_type=web|mobile|service`, `issuer=primary|partner`, or `reason=user_logout|admin_revoke|reuse_detected`. Never use `sub`, email, arbitrary tenant IDs, `jti`, token hashes, session IDs, or request IDs as labels. High cardinality raises cost and makes linked data hard to govern.
 
-## 8. Cache và thời hạn lưu metadata active
+## 8. Caches and Active Metadata Lifetimes
 
-Cache introspection có thể tăng hiệu năng nhưng kéo dài khoảng thời gian resource server dựa vào kết quả cũ. TTL phải phù hợp với cam kết phát hiện revocation.
+Caching introspection improves performance yet lengthens the window during which resource servers rely on stale results. TTLs must align with revocation detection commitments.
 
-Ví dụ, nếu chính sách yêu cầu token bị revoke được phát hiện trong tối đa 60 giây, cache active không được tồn tại 10 phút. Có thể đặt TTL nhỏ hơn giới hạn đó để dành ngân sách cho network, clock skew và propagation.
+For instance, if policy requires revoked tokens to be detected within 60 seconds, active caches must not live for 10 minutes. Set TTLs lower than that ceiling to budget for network, clock skew, and propagation.
 
-Quy tắc:
+Rules:
 
-- TTL cache active không vượt `exp` hoặc giới hạn revocation policy.
-- Có thể dùng TTL ngắn hơn cho token/operation nhạy cảm.
-- Xử lý cache invalidation khi nhận revocation event đáng tin cậy.
-- Không cache timeout hoặc lỗi mạng thành `active=true`.
-- Negative cache cho token inactive cũng cần TTL và giới hạn riêng.
-- Khi thay đổi issuer, key hoặc policy, xác định cache entry nào phải invalidated.
+- Active cache TTLs must not exceed `exp` or revocation policy limits.
+- Use shorter TTLs for sensitive tokens or operations.
+- Trigger cache invalidation upon receiving trusted revocation events.
+- Never cache timeouts or network errors as `active=true`.
+- Negative caches for inactive tokens also need dedicated TTLs and bounds.
+- When issuers, keys, or policies change, define which cache entries must be invalidated.
 
-Cache key có thể dựa trên token fingerprint nội bộ, nhưng không đưa fingerprint vào log/metric. Nếu cache lưu claims, chỉ giữ trường cần cho authorization decision và giới hạn thời gian.
+Cache keys can rely on internal token fingerprints, yet never emit fingerprints into logs/metrics. When caches store claims, keep only fields needed for authorization decisions with bounded lifetimes.
 
-## 9. Quy trình xóa dữ liệu hết hạn
+## 9. Expired Data Deletion Workflow
 
-Một cleanup job cần có phạm vi, điều kiện và hành vi rõ ràng. Không chỉ chạy `DELETE WHERE expires_at < now()` nếu record còn liên quan đến family, audit, reuse detection hoặc legal hold.
+A cleanup job requires explicit scope, predicates, and behavior. Never simply execute `DELETE WHERE expires_at < now()` if records still relate to families, audits, reuse detection, or legal holds.
 
-### Bước 1 — Phân loại trước khi xóa
+### Step 1 — Classify Before Deleting
 
-Tách dữ liệu theo trạng thái và mục đích:
+Separate data by state and purpose:
 
-- Token active: giữ tới expiry/revocation theo policy.
-- Token consumed: giữ fingerprint/status trong cửa sổ reuse detection.
-- Token revoked: giữ metadata tối thiểu trong thời gian cần cho audit và propagation.
-- Token expired: giữ metadata ngắn hạn nếu cần xử lý request trễ, clock skew hoặc báo cáo; sau đó dọn.
-- Audit event: áp dụng retention schedule riêng.
-- Legal hold/incident hold: đưa vào phạm vi ngoại lệ có phê duyệt, thời hạn xem xét và owner.
+- Active tokens: retain until expiry/revocation per policy.
+- Consumed tokens: retain fingerprint/status across the reuse detection window.
+- Revoked tokens: retain minimal metadata as needed for auditing and propagation.
+- Expired tokens: retain short-term metadata if needed for delayed requests, clock skew, or reporting; then purge.
+- Audit events: follow a separate retention schedule.
+- Legal holds / incident holds: place under approved exception scope with review dates and owners.
 
-### Bước 2 — Xóa theo batch có giới hạn
+### Step 2 — Bounded Batch Deletion
 
-- Chạy batch nhỏ để tránh khóa bảng hoặc tạo tải lớn.
-- Dùng index trên expiry/status/retention date.
-- Có thể partition theo thời gian để xóa nhanh các partition đã hết retention nếu mô hình dữ liệu cho phép.
-- Ghi nhận số row dự kiến, số row xóa, thời gian và lỗi theo batch.
-- Dùng transaction phù hợp và xử lý retry idempotent.
-- Không xóa token family đang có token active hoặc event chưa được xử lý.
+- Run small batches to avoid table locks or heavy load spikes.
+- Index expiry/status/retention date columns.
+- Partition by time to drop expired partitions quickly if the data model allows.
+- Log expected row counts, deleted row counts, duration, and per-batch errors.
+- Use appropriate transactions and idempotent retry handling.
+- Never delete a token family while active tokens or unprocessed events remain.
 
-### Bước 3 — Propagate deletion
+### Step 3 — Propagate Deletion
 
-Xóa hoặc invalidation tại các lớp liên quan:
+Delete or invalidate across related layers:
 
-- Primary database và read replica theo cơ chế replication.
-- Cache phân tán, local cache và in-memory cache.
-- Search index, data warehouse, analytics export và reporting table.
-- Log, trace và error tracker theo retention/redaction process.
-- Client credential store và thiết bị nếu có kênh quản lý phù hợp.
-- Backup khi hết retention; với backup immutable, đánh dấu chờ hết thời hạn lock và không phục hồi bản chứa dữ liệu đã phải xóa vào production mà không replay deletion/revocation state.
+- Primary databases and read replicas per replication mechanisms.
+- Distributed caches, local caches, and in-memory caches.
+- Search indexes, data warehouses, analytics exports, and reporting tables.
+- Logs, traces, and error trackers per retention/redaction processes.
+- Client credential stores and devices where management channels exist.
+- Backups upon retention expiry; for immutable backups, track lock expiration and never restore snapshots containing expired-retention data into production without replaying deletion/revocation state.
 
-### Bước 4 — Xác minh và audit
+### Step 4 — Verify and Audit
 
-Sau cleanup, kiểm tra số lượng còn lại theo trạng thái và phạm vi. Lưu kết quả tổng hợp, job version, thời điểm, policy version, số record xóa/giữ và lý do giữ. Không lưu raw token trong báo cáo cleanup.
+After cleanup, verify remaining counts by status and scope. Save aggregated results, job version, timestamp, policy version, deleted/retained counts, and retention reasons. Never include raw tokens in cleanup reports.
 
-## 10. Backup, restore và xóa dữ liệu
+## 10. Backups, Restores, and Data Deletion
 
-Backup có thể giữ dữ liệu sau khi bản chính đã bị xóa. Vì vậy, retention schedule phải nói rõ:
+Backups can retain data after primary records are deleted. Therefore, retention schedules must clarify:
 
-- Backup được giữ trong bao lâu và ai được đọc/restore.
-- Bản backup có immutable retention hay legal hold không.
-- Khi restore, làm sao áp dụng lại revocation/deletion event xảy ra sau snapshot.
-- Khi backup hết retention, quy trình xóa object, replica, snapshot và key material là gì.
-- Nếu cần xóa sớm theo yêu cầu hợp lệ, có thể thực hiện selective deletion, crypto-erasure hoặc chờ backup hết retention theo policy/pháp luật áp dụng hay không.
+- How long backups are retained and who can read/restore them.
+- Whether backups carry immutable retention or legal holds.
+- Upon restore, how revocation/deletion events occurring after the snapshot are reapplied.
+- Upon backup retention expiry, the procedure for deleting objects, replicas, snapshots, and key material.
+- When early deletion is required under valid requests, whether selective deletion, crypto-erasure, or waiting for backup expiry applies under policy/law.
 
-Không tuyên bố dữ liệu đã bị xóa hoàn toàn nếu vẫn còn trong backup bất biến. Ghi nhận chính xác trạng thái: bản chính đã xóa, cache đã invalidated, backup còn trong retention và sẽ hết hạn vào mốc nào. Khi restore, không để dữ liệu/token đã bị revoke hoặc xóa sống lại; cần replay tombstone/revocation event hoặc áp dụng biện pháp thu hồi rộng hơn nếu không thể xác minh.
+Never claim data is completely deleted while it remains in immutable backups. Record status accurately: primary deleted, caches invalidated, backups still within retention with a specific expiration date. On restore, prevent revoked or deleted tokens/data from returning to life; replay tombstones/revocation events or apply broader revocation if state cannot be verified.
 
-Cryptographic erasure có thể hữu ích khi dữ liệu được mã hóa bằng key riêng và key bị hủy có kiểm soát, khiến ciphertext không còn giải mã được. Tuy nhiên, phải kiểm tra key có bản sao/backup hay không, có dùng chung cho dữ liệu khác không và liệu phương pháp đó đáp ứng yêu cầu xóa áp dụng hay không. Hủy key dùng chung có thể làm mất dữ liệu hợp lệ ngoài phạm vi.
+Cryptographic erasure can help when data is encrypted with a dedicated key destroyed under control, rendering ciphertext undecryptable. However, verify whether key copies/backups exist, whether the key is shared with other data, and whether the method satisfies applicable deletion mandates. Destroying a shared key can destroy valid out-of-scope data.
 
-## 11. Ngoại lệ: legal hold, điều tra và yêu cầu lưu trữ
+## 11. Exceptions: Legal Holds, Investigations, and Preservation Mandates
 
-Có trường hợp dữ liệu cần được giữ lâu hơn retention thông thường, ví dụ điều tra sự cố, tranh chấp, yêu cầu của cơ quan có thẩm quyền hoặc nghĩa vụ lưu trữ theo hợp đồng/pháp luật. Ngoại lệ cần được kiểm soát:
+Data may need to be preserved beyond normal retention—such as for incident investigations, disputes, regulatory requests, or contractual/legal obligations. Exceptions must be governed:
 
-1. Xác định đúng phạm vi dữ liệu và mục đích giữ.
-2. Ghi người phê duyệt, căn cứ, ngày bắt đầu và ngày xem xét lại.
-3. Chỉ giữ trường dữ liệu cần thiết; ưu tiên token ID/family reference và sự kiện thay cho raw bearer token.
-4. Tách quyền truy cập legal hold khỏi quyền vận hành thông thường.
-5. Mã hóa và ghi audit mọi lần truy cập/export.
-6. Đánh giá định kỳ xem căn cứ giữ còn hiệu lực không.
-7. Xóa hoặc ẩn danh ngay khi hold kết thúc và không còn mục đích hợp lệ khác.
+1. Define the exact data scope and preservation purpose.
+2. Document the approver, basis, start date, and review date.
+3. Retain only needed fields; prefer token IDs/family references and events over raw bearer tokens.
+4. Separate legal hold access from routine operational access.
+5. Encrypt and audit all accesses and exports.
+6. Review periodically whether the preservation basis remains valid.
+7. Delete or anonymize immediately once the hold ends and no valid purpose remains.
 
-Legal hold không phải lý do để vô hiệu hóa toàn bộ cleanup job hoặc giữ mọi token của người dùng. Ngoại lệ phải có giới hạn cụ thể và không làm token đã bị revoke trở lại có hiệu lực.
+Legal holds are never an excuse to disable all cleanup jobs or retain all user tokens. Exceptions must have tight boundaries and must never restore revoked tokens to valid status.
 
-## 12. Trách nhiệm và kiểm soát tuân thủ
+## 12. Accountability and Compliance Controls
 
-Một mô hình trách nhiệm rõ ràng giúp retention policy được thực thi:
+Clear accountability ensures retention policies are enforced:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Product/service owner | Xác định mục đích, loại dữ liệu và nhu cầu nghiệp vụ. |
-| Security architect | Đánh giá rủi ro token, expiry, revocation, cache và storage. |
-| Privacy/legal/compliance owner | Ánh xạ nghĩa vụ áp dụng, retention và ngoại lệ. |
-| Platform/data owner | Triển khai TTL, cleanup, backup lifecycle và deletion propagation. |
-| SRE/operations | Theo dõi job, alert, RPO/RTO và xử lý lỗi xóa/restore. |
-| Auditor/security assurance | Kiểm tra bằng chứng, quyền truy cập, ngoại lệ và kết quả diễn tập. |
+| Product/service owner | Define purpose, data types, and business needs. |
+| Security architect | Evaluate token risk, expiry, revocation, caching, and storage. |
+| Privacy/legal/compliance owner | Map applicable obligations, retention periods, and exceptions. |
+| Platform/data owner | Implement TTLs, cleanup, backup lifecycles, and deletion propagation. |
+| SRE/operations | Monitor jobs, alerts, RPO/RTO, and handle deletion/restore failures. |
+| Auditor/security assurance | Inspect evidence, access controls, exceptions, and drill results. |
 
-Mỗi dataset cần có owner, purpose, classification, retention start event, retention period, deletion method, backup policy và evidence location. Không để thời hạn lưu trữ chỉ tồn tại trong tài liệu mà không có cấu hình hoặc job thực thi.
+Every dataset requires an owner, purpose, classification, retention start event, retention period, deletion method, backup policy, and evidence location. Never let retention limits exist solely on paper without enforcing configs or cleanup jobs.
 
-## 13. Kiểm thử data minimization và retention
+## 13. Testing Data Minimization and Retention
 
-Kiểm thử phải chứng minh cả dữ liệu không được thu thập dư thừa lẫn dữ liệu được xóa đúng lúc.
+Tests must prove both that excess data is not collected and that data is deleted on time.
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| RET-01 | API request thành công có bearer token. | Access log không chứa raw Authorization header. |
-| RET-02 | Token endpoint trả refresh token mới. | HTTP wire log, trace và error tracker không chứa token response secret. |
-| RET-03 | JWT chứa claims cá nhân. | Không lưu raw JWT/payload vào analytics nếu không có mục đích được phê duyệt. |
-| RET-04 | Access token hết hạn. | Token không còn được chấp nhận; cache/metadata được dọn theo retention. |
-| RET-05 | Refresh token bị revoke. | Client credential bị xóa theo policy; AS giữ metadata tối thiểu cho detection/audit. |
-| RET-06 | Refresh token đã consumed. | Fingerprint/status được giữ đủ cửa sổ reuse detection rồi mới dọn. |
-| RET-07 | Introspection cache active hết TTL. | Cache entry bị evict; request sau kiểm tra lại nguồn trạng thái. |
-| RET-08 | Token bị revoke trong lúc cache còn active. | Invalidation/TTL đáp ứng giới hạn revocation đã cam kết. |
-| RET-09 | Cleanup job chạy nhiều lần. | Job idempotent, không xóa nhầm record active hoặc family đang xử lý. |
-| RET-10 | Record nằm trong legal hold. | Cleanup bỏ qua đúng phạm vi được phê duyệt và ghi audit. |
-| RET-11 | Legal hold kết thúc. | Dữ liệu trở lại lịch cleanup bình thường. |
-| RET-12 | Database replica và cache. | Deletion/revocation được propagate theo SLA. |
-| RET-13 | Backup chứa metadata cũ. | Retention được áp dụng; restore replay tombstone/revocation event. |
-| RET-14 | Restore snapshot trước khi token bị revoke. | Token không sống lại; trạng thái mới hơn được tái áp dụng. |
-| RET-15 | Kiểm tra metric label. | Không có token, hash, subject, tenant hoặc request ID. |
-| RET-16 | Kiểm tra trace/APM. | Không có Authorization header, token body hoặc sensitive claims. |
-| RET-17 | Yêu cầu xóa dữ liệu hợp lệ. | Xóa theo phạm vi, ghi nhận phần còn trong backup và ngày hết retention. |
-| RET-18 | Token hết hạn nhưng audit event còn trong retention. | Chỉ giữ event tối thiểu; không giữ bearer token để phục vụ audit. |
+| RET-01 | Successful API request with bearer token. | Access logs contain no raw Authorization header. |
+| RET-02 | Token endpoint returns new refresh token. | HTTP wire logs, traces, and error trackers contain no token response secrets. |
+| RET-03 | JWT contains personal claims. | Raw JWT/payload not stored in analytics without approved purpose. |
+| RET-04 | Access token expires. | Token no longer accepted; caches/metadata cleaned up per retention. |
+| RET-05 | Refresh token revoked. | Client credentials deleted per policy; AS retains minimal metadata for detection/audit. |
+| RET-06 | Refresh token consumed. | Fingerprint/status retained for reuse detection window, then purged. |
+| RET-07 | Active introspection cache TTL expires. | Cache entry evicted; next request re-checks authoritative state. |
+| RET-08 | Token revoked while cache active. | Invalidation/TTL meets committed revocation bounds. |
+| RET-09 | Cleanup job runs repeatedly. | Idempotent job; does not erroneously delete active records or active families. |
+| RET-10 | Record under legal hold. | Cleanup skips exact approved scope and records audit. |
+| RET-11 | Legal hold released. | Data re-enters normal cleanup schedule. |
+| RET-12 | Database replicas and caches. | Deletions/revocations propagate within SLA. |
+| RET-13 | Backup contains old metadata. | Retention enforced; restore replays tombstones/revocation events. |
+| RET-14 | Snapshot restored from before token revocation. | Token does not resurrect; newer state reapplied. |
+| RET-15 | Inspect metric labels. | No tokens, hashes, subjects, tenants, or request IDs. |
+| RET-16 | Inspect traces/APM. | No Authorization headers, token bodies, or sensitive claims. |
+| RET-17 | Valid data deletion request. | Deleted within scope, with backup retention status and expiry date documented. |
+| RET-18 | Token expired while audit event remains in retention. | Minimal event retained; bearer token not kept for audit purposes. |
 
-Nên kiểm tra bằng dữ liệu fixture có giá trị dễ nhận biết, sau đó tìm kiếm trong log, trace, database, cache và export để xác nhận không có bản sao ngoài dự kiến. Dữ liệu kiểm thử phải giả lập; không dùng token production để kiểm tra redaction.
+Test using recognizable synthetic fixture values, then search logs, traces, databases, caches, and exports to confirm zero unexpected copies exist. Test data must be synthetic; never use production tokens to test redaction.
 
-## 14. Checklist triển khai
+## 14. Implementation Checklist
 
-- [ ] Có inventory token, metadata, cache, log, trace, backup và client storage.
-- [ ] Mỗi loại dữ liệu có mục đích, owner, classification và retention period.
-- [ ] Phân biệt expiry token với retention dữ liệu.
-- [ ] Access token không được lưu raw trong log, URL hoặc database nghiệp vụ.
-- [ ] Refresh token chỉ được giữ tại thành phần cần dùng và được bảo vệ bằng storage phù hợp.
-- [ ] ID token chỉ được giữ trong phạm vi cần cho OIDC client.
-- [ ] Opaque token fingerprint/status được giữ đủ cho introspection, revocation và reuse detection rồi dọn.
-- [ ] Cache TTL phù hợp expiry và revocation SLA.
-- [ ] Cleanup job có batch, idempotency, legal hold và audit.
-- [ ] Deletion được propagate tới replica, cache, analytics, log và backup theo policy.
-- [ ] Restore không làm sống lại token, grant hoặc metadata đã bị revoke/xóa.
-- [ ] Ngoại lệ retention có phê duyệt, phạm vi và ngày xem xét lại.
-- [ ] Metric/trace/audit không chứa raw bearer secret hoặc dữ liệu không cần thiết.
-- [ ] Có test cho redaction, expiry, cleanup, backup, restore và yêu cầu xóa.
-- [ ] Có bằng chứng vận hành để chứng minh retention policy đang được thực thi.
+- [ ] Maintain an inventory of tokens, metadata, caches, logs, traces, backups, and client storage.
+- [ ] Assign purpose, owner, classification, and retention period to every data type.
+- [ ] Distinguish token expiry from data retention.
+- [ ] Never store raw access tokens in logs, URLs, or business databases.
+- [ ] Keep refresh tokens only at components needing them, protected in appropriate storage.
+- [ ] Keep ID tokens only within the scope needed by OIDC clients.
+- [ ] Retain opaque token fingerprints/status long enough for introspection, revocation, and reuse detection, then purge.
+- [ ] Align cache TTLs with expiry and revocation SLAs.
+- [ ] Ensure cleanup jobs support batching, idempotency, legal holds, and auditing.
+- [ ] Propagate deletions across replicas, caches, analytics, logs, and backups per policy.
+- [ ] Ensure restores do not resurrect revoked/deleted tokens, grants, or metadata.
+- [ ] Retention exceptions require approval, scope, and review dates.
+- [ ] Keep raw bearer secrets and unnecessary data out of metrics/traces/audits.
+- [ ] Test redaction, expiry, cleanup, backups, restores, and deletion requests.
+- [ ] Maintain operating evidence proving retention policy enforcement.
 
-**Ghi nhớ:** Hết hạn token chỉ kết thúc khả năng sử dụng token theo policy; nó không tự xóa các bản sao trong log, cache, backup hay client storage. Hãy xác định mục đích và thời hạn riêng cho từng loại dữ liệu, giữ metadata tối thiểu cần cho revocation/audit, rồi tự động xóa hoặc ẩn danh khi mục đích kết thúc.
+**Key Takeaway:** Token expiration only ends token usability under policy; it does not erase copies lingering in logs, caches, backups, or client storage. Define explicit purposes and lifespans for every data category, retain only minimal metadata needed for revocation/auditing, and automatically delete or anonymize once the purpose ends.
 
-## Tài liệu đối chiếu
+## Reference Materials
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access token, refresh token và grant.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): thu hồi token và xử lý trạng thái token.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): trạng thái active và metadata token cho resource server.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): bảo vệ access/refresh token, rotation và replay detection.
-- [GDPR — Regulation (EU) 2016/679, Article 5](https://eur-lex.europa.eu/eli/reg/2016/679/oj): nguyên tắc data minimisation và storage limitation khi GDPR áp dụng.
-- [NIST Privacy Framework](https://www.nist.gov/privacy-framework): quản trị rủi ro quyền riêng tư và dữ liệu theo mục đích.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): giảm dữ liệu nhạy cảm trong log và bảo vệ log.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): lưu trữ, truy cập, rotation và vòng đời secret.
-- [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html): bảo vệ dữ liệu lưu trữ và quản lý khóa.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access tokens, refresh tokens, and grants.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): token revocation and token status handling.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): active status and token metadata for resource servers.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): protecting access/refresh tokens, rotation, and replay detection.
+- [GDPR — Regulation (EU) 2016/679, Article 5](https://eur-lex.europa.eu/eli/reg/2016/679/oj): principles of data minimisation and storage limitation when GDPR applies.
+- [NIST Privacy Framework](https://www.nist.gov/privacy-framework): managing privacy risks and purpose-bound data governance.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): minimizing sensitive data in logs and protecting logs.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): storage, access, rotation, and secret lifecycles.
+- [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html): protecting stored data and key management.

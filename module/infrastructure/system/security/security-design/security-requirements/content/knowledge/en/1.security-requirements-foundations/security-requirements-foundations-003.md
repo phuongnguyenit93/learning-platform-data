@@ -1,455 +1,455 @@
-# Yêu cầu chức năng và phi chức năng
+# Functional and Non-Functional Requirements
 
-## 1. Vì sao phải phân biệt hai loại yêu cầu?
+## 1. Why Distinguish the Two Requirement Types?
 
-Một hệ thống có màn hình đăng nhập chưa chắc đã bảo vệ được tài khoản. Một API trả kết quả rất nhanh chưa chắc đã ngăn người dùng đọc dữ liệu của người khác. Khi đặc tả bảo mật, cần trả lời đồng thời hai câu hỏi:
+A system with a login screen does not necessarily protect accounts. An API that returns results very quickly does not necessarily prevent users from reading someone else’s data. When specifying security, two questions must be answered simultaneously:
 
-- Hệ thống phải thực hiện hành vi nào để bảo vệ tài sản?
-- Những hành vi đó phải đạt chất lượng, quy mô và mức bảo đảm nào trong điều kiện vận hành cụ thể?
+- What behavior must the system perform to protect assets?
+- What quality, scale, and assurance level must that behavior achieve under specific operating conditions?
 
-**Yêu cầu chức năng** mô tả hành vi hoặc khả năng mà hệ thống phải cung cấp: xác minh danh tính, kiểm tra quyền, che trường dữ liệu, tạo sự kiện kiểm toán hoặc thu hồi phiên.
+**Functional requirements** describe behaviors or capabilities the system must provide: verifying identity, checking permissions, masking data fields, generating audit events, or revoking sessions.
 
-**Yêu cầu phi chức năng** mô tả thuộc tính chất lượng và các ràng buộc áp dụng cho hệ thống hoặc hành vi của nó: thời gian đáp ứng, năng lực xử lý, khả năng phục hồi, khả năng quan sát, điều kiện triển khai và mức bảo đảm cần chứng minh.
+**Non-functional requirements** describe quality attributes and constraints applying to the system or its behavior: response time, processing capacity, recoverability, observability, deployment conditions, and assurance levels to demonstrate.
 
-Trong bảo mật, ranh giới này có thể giao nhau. “Chỉ chủ sở hữu được đọc hóa đơn” thể hiện một thuộc tính bảo mật, đồng thời có thể được đặc tả thành hành vi phân quyền cụ thể. Vì vậy, không nên coi toàn bộ bảo mật là một mục phi chức năng chung mang tên “hệ thống phải an toàn”.
+In security, this boundary can overlap. “Only the owner may read an invoice” expresses a security property while also being specifiable as a concrete authorization behavior. Therefore, one should not treat all of security as one generic non-functional item named “the system must be secure.”
 
-Trong bài này, ta dùng quy ước:
+In this lesson, we use the convention:
 
-- Gắn nhãn **FR** cho hành vi bảo vệ có đầu vào, quyết định hoặc tác động quan sát được.
-- Gắn nhãn **NFR** cho chất lượng, giới hạn hoặc ràng buộc áp dụng cho hành vi đó.
-- Nếu một phát biểu chứa nhiều ý, tách thành các yêu cầu liên kết với nhau thay vì cố ép cả phát biểu vào một nhãn.
+- Label **FR** for protective behaviors with observable inputs, decisions, or side effects.
+- Label **NFR** for qualities, limits, or constraints applying to that behavior.
+- If a statement contains multiple ideas, split it into linked requirements instead of forcing the entire statement under one label.
 
-Mục tiêu của việc phân loại là làm rõ trách nhiệm thiết kế và bằng chứng nghiệm thu. Tên nhóm không thay thế được nội dung yêu cầu.
+The goal of classification is to clarify design responsibilities and sign-off evidence. Category names do not replace requirement content.
 
-## 2. Bối cảnh xuyên suốt: dịch vụ quản lý hóa đơn
+## 2. Running Context: Invoice Management Service
 
-Giả sử một dịch vụ cho nhiều tổ chức cùng quản lý hóa đơn. Mỗi tổ chức là một **tenant**, tức một phạm vi dữ liệu và quyền truy cập riêng.
+Suppose a service allows multiple organizations to manage invoices together. Each organization is a **tenant**, meaning a separate data and access-control scope.
 
-Các đối tượng chính gồm:
+The main entities include:
 
-| Đối tượng | Ý nghĩa trong ví dụ |
+| Entity | Meaning in the example |
 | --- | --- |
-| Người dùng thường | Đọc các hóa đơn thuộc phạm vi được cấp |
-| Người phê duyệt | Phê duyệt hóa đơn khi có quyền tương ứng |
-| Quản trị viên tenant | Quản lý thành viên trong tenant của mình |
-| Dịch vụ hóa đơn | Kiểm tra danh tính, quyền và thực hiện nghiệp vụ |
-| Kho dữ liệu | Lưu hóa đơn, thông tin tài khoản và chính sách quyền |
-| Hệ thống kiểm toán | Ghi nhận các thao tác cần truy vết |
-| Bản sao lưu | Hỗ trợ phục hồi dữ liệu và cấu hình đã xác định |
+| Regular user | Reads invoices within their granted scope |
+| Approver | Approves invoices when holding the corresponding permission |
+| Tenant administrator | Manages members within their own tenant |
+| Invoice service | Verifies identity, permissions, and executes business logic |
+| Data store | Stores invoices, account info, and permission policies |
+| Audit system | Records actions requiring traceability |
+| Backups | Supports restoring defined data and configuration |
 
-Tài sản cần bảo vệ gồm nội dung hóa đơn, dữ liệu cá nhân trên hóa đơn, quyền phê duyệt và lịch sử thao tác.
+Assets to protect include invoice contents, personal data on invoices, approval permissions, and action history.
 
-Một số rủi ro đầu vào:
+Initial risks include:
 
-| Mã | Tình huống đe dọa | Hậu quả cần ngăn hoặc giảm |
+| ID | Threat scenario | Consequence to prevent or reduce |
 | --- | --- | --- |
-| R-01 | Kẻ tấn công sử dụng thông tin xác thực bị lộ | Thao tác bằng danh tính nạn nhân |
-| R-02 | Người dùng sửa mã hóa đơn hoặc mã tenant trong yêu cầu | Đọc hoặc sửa hóa đơn ngoài phạm vi quyền |
-| R-03 | Người đã bị thu hồi quyền tiếp tục dùng phiên hoặc dữ liệu quyền cũ | Phê duyệt hóa đơn sau thời điểm bị thu hồi |
-| R-04 | Lỗi phần mềm đưa thông tin nhạy cảm vào log | Lộ dữ liệu qua hệ thống quan sát |
-| R-05 | Dịch vụ kiểm tra quyền gặp sự cố | Bỏ qua kiểm tra hoặc làm gián đoạn nghiệp vụ |
-| R-06 | Dữ liệu hoặc cấu hình bị mất, bị sửa sai | Không thể phục hồi nghiệp vụ an toàn |
+| R-01 | Attacker uses exposed credentials | Acting under the victim’s identity |
+| R-02 | User alters invoice ID or tenant ID in a request | Reading or modifying invoices outside permission scope |
+| R-03 | User with revoked permission continues using an old session or stale permission data | Approving invoices after revocation time |
+| R-04 | Software defect writes sensitive info into logs | Data exposure via observability systems |
+| R-05 | Authorization check service experiences an outage | Bypassing checks or disrupting business operations |
+| R-06 | Data or configuration is lost or corrupted | Unable to restore business operations safely |
 
-Danh sách này tạo ngữ cảnh để viết yêu cầu. Nó chưa phải tập yêu cầu hoàn chỉnh: mỗi rủi ro còn phải được chuyển thành hành vi bảo vệ, giới hạn chấp nhận và cách kiểm chứng.
+This list sets the context for writing requirements. It is not yet a complete requirement set: each risk still must be translated into protective behaviors, acceptance limits, and verification methods.
 
-**Các con số trong bài chỉ là giả định minh họa.** Khi áp dụng, nhóm phát triển và chủ sở hữu nghiệp vụ phải chọn ngưỡng theo mức rủi ro, tải thực tế, chi phí và khả năng vận hành. Không được sao chép các ngưỡng ví dụ thành chính sách chung cho mọi hệ thống.
+**All numbers in this lesson are illustrative assumptions.** When applying them, the development team and business owners must select thresholds based on risk level, actual load, cost, and operational capability. Do not copy example thresholds as a blanket policy for every system.
 
-## 3. Nhận diện yêu cầu chức năng
+## 3. Identifying Functional Requirements
 
-### 3.1. Dấu hiệu của một yêu cầu chức năng
+### 3.1. Signs of a Functional Requirement
 
-Một yêu cầu chức năng thường trả lời được các câu hỏi:
+A functional requirement typically answers:
 
-1. Ai hoặc thành phần nào khởi phát hành vi?
-2. Hành vi xảy ra khi nào?
-3. Hệ thống phải kiểm tra hoặc thực hiện điều gì?
-4. Kết quả được phép và bị từ chối là gì?
-5. Dữ liệu hoặc trạng thái nào được thay đổi?
-6. Trường hợp lỗi có được phép tạo tác động một phần hay không?
+1. Who or which component initiates the behavior?
+2. When does the behavior occur?
+3. What must the system check or perform?
+4. What are the allowed and denied outcomes?
+5. Which data or state is modified?
+6. Are error cases allowed to produce partial side effects?
 
-Ví dụ, “có phân quyền” quá ngắn để nghiệm thu. Có thể cụ thể hóa thành:
+For example, “have authorization” is too brief for sign-off. It can be made concrete as:
 
-> **FR-AUTHZ-01:** Với mọi yêu cầu đọc chi tiết hóa đơn qua API, dịch vụ phải xác minh rằng danh tính đã được xác thực có quyền đọc hóa đơn đích trong tenant của hóa đơn. Nếu không có quyền hoặc không thể xác định được quyền, dịch vụ phải từ chối và không trả về nội dung hóa đơn.
+> **FR-AUTHZ-01:** For every request to read invoice details via the API, the service must verify that the authenticated identity has read permission for the target invoice within the invoice’s tenant. If permission is absent or cannot be determined, the service must deny the request and must not return invoice contents.
 
-Yêu cầu này có tài nguyên đích, điều kiện cho phép, điều kiện từ chối và kết quả quan sát được. Tuy nhiên, nó chưa xác định thời gian kiểm tra quyền, quy mô dữ liệu quyền hoặc thời gian có hiệu lực sau khi thu hồi. Những nội dung đó cần các yêu cầu liên quan.
+This requirement specifies the target resource, allow condition, deny condition, and observable outcome. However, it does not yet define permission check latency, permission data scale, or effective time after revocation. Those belong to related requirements.
 
-### 3.2. Các hành vi bảo mật thường gặp
+### 3.2. Common Security Behaviors
 
-| Phạm vi | Ví dụ yêu cầu chức năng | Điều cần đặc tả thêm |
+| Area | Example functional requirement | Additional details to specify |
 | --- | --- | --- |
-| Xác thực | Chỉ tạo phiên đăng nhập sau khi hoàn tất các bước xác thực bắt buộc | Tài khoản nào phải xác thực bổ sung, cách xử lý thất bại |
-| Phân quyền | Kiểm tra quyền với đúng tài nguyên và thao tác trước khi thực hiện | Tenant, trạng thái nghiệp vụ, quyền bị thu hồi |
-| Bảo vệ dữ liệu | Loại bỏ trường tài khoản thanh toán khỏi bản xuất dành cho vai trò chỉ xem | Danh sách trường, định dạng xuất, phạm vi người được xem |
-| Quản lý phiên | Vô hiệu hóa phiên sau khi đăng xuất | Phiên hiện tại hay mọi phiên, tác động đến token đã phát hành |
-| Kiểm toán | Ghi sự kiện thay đổi quyền và phê duyệt hóa đơn | Trường dữ liệu bắt buộc, điểm ghi, quyền đọc log |
-| Phục hồi | Khôi phục dữ liệu từ điểm sao lưu được chọn vào môi trường phục hồi | Phạm vi dữ liệu, xác minh tính nhất quán, xử lý quyền và khóa |
+| Authentication | Create a login session only after completing mandatory authentication steps | Which accounts require additional verification, failure handling |
+| Authorization | Check permission against the exact resource and operation before execution | Tenant, business state, revoked permissions |
+| Data protection | Exclude payment account fields from exports for read-only roles | Field list, export formats, allowed viewer scope |
+| Session management | Invalidate session after logout | Current session or all sessions, impact on issued tokens |
+| Auditing | Record permission changes and invoice approvals | Mandatory fields, write point, log read permissions |
+| Recovery | Restore data from a selected backup point into a recovery environment | Data scope, consistency verification, handling permissions and keys |
 
-Các hàng trong bảng là hướng viết yêu cầu, chưa tự động trở thành đặc tả đầy đủ. Ví dụ, “ghi sự kiện” vẫn cần xác định sự kiện nào, ghi thành công khi nào và ứng xử thế nào nếu nơi nhận sự kiện không hoạt động.
+The rows in the table are directions for writing requirements, not complete specifications by themselves. For instance, “record events” still requires defining which events, when recording is considered successful, and how to behave if the event receiver is unavailable.
 
-### 3.3. Đặc tả cả hành vi cho phép và hành vi từ chối
+### 3.3. Specifying Both Allowed and Denied Behavior
 
-Bảo mật đòi hỏi kiểm tra cả đường đi hợp lệ lẫn đường đi bị cấm.
+Security requires verifying both valid paths and prohibited paths.
 
-Với một thao tác phê duyệt hóa đơn, cần mô tả ít nhất:
+For an invoice approval operation, specify at least:
 
-- Danh tính có quyền, thuộc đúng tenant và hóa đơn đủ điều kiện: được phê duyệt.
-- Danh tính đã đăng nhập nhưng không có quyền: bị từ chối.
-- Danh tính thuộc tenant khác: bị từ chối, kể cả khi biết chính xác mã hóa đơn.
-- Không có danh tính hợp lệ: không được thực hiện thao tác.
-- Không xác định được quyền do lỗi phụ thuộc: bị từ chối theo chính sách đã chọn.
-- Yêu cầu bị từ chối: không cập nhật trạng thái hóa đơn và không phát sinh thanh toán hay thông báo phê duyệt.
+- Authorized identity, in the right tenant, and eligible invoice: approved.
+- Logged-in identity without permission: denied.
+- Identity from another tenant: denied, even if the exact invoice ID is known.
+- No valid identity: operation must not be executed.
+- Permission cannot be determined due to dependency failure: denied per the chosen policy.
+- Denied request: invoice state is not updated and no payment or approval notification is triggered.
 
-Mệnh đề “không phát sinh tác động nghiệp vụ” cần được kiểm chứng ở cả dữ liệu và các công việc bất đồng bộ. Chỉ thấy một mã lỗi HTTP chưa đủ chứng minh thao tác đã bị chặn hoàn toàn.
+The clause “no business side effects occur” must be verified across both stored data and asynchronous jobs. Seeing only an HTTP error code is not enough to prove an operation was completely blocked.
 
-## 4. Nhận diện yêu cầu phi chức năng
+## 4. Identifying Non-Functional Requirements
 
-### 4.1. Chất lượng phải gắn với hành vi và bối cảnh
+### 4.1. Quality Must Be Tied to Behavior and Context
 
-Các câu như “đăng nhập nhanh”, “log đầy đủ”, “khả năng phục hồi cao” không đưa ra ranh giới đạt hay không đạt.
+Statements such as “fast login,” “complete logs,” or “high recoverability” set no boundary for pass or fail.
 
-Một yêu cầu phi chức năng có thể kiểm chứng thường cần:
+A verifiable non-functional requirement typically needs:
 
-> **Đối tượng được đo + thuộc tính + ngưỡng + điều kiện tải/môi trường + cửa sổ quan sát + cách đo.**
+> **Measured object + attribute + threshold + load/environment conditions + observation window + measurement method.**
 
-Ví dụ:
+For example:
 
-> **NFR-AUTHZ-01:** Trong môi trường kiểm thử hiệu năng đã mô tả, với 200 yêu cầu đọc hóa đơn mỗi giây trong 30 phút, độ trễ của bước đánh giá quyền tại dịch vụ hóa đơn phải có p95 không quá 50 ms. Phép đo bao gồm thời gian gọi phụ thuộc và chờ trong hàng đợi của bước này; mọi yêu cầu phải có kết quả kiểm tra quyền đúng theo bộ dữ liệu kiểm thử.
+> **NFR-AUTHZ-01:** In the described performance test environment, at 200 invoice read requests per second for 30 minutes, the latency of the authorization evaluation step in the invoice service must have a p95 of no more than 50 ms. The measurement includes dependency call time and queuing within this step; every request must yield the correct authorization decision against the test dataset.
 
-Ở đây, **p95** là phân vị 95 của tập độ trễ quan sát: khoảng 95% mẫu không vượt quá giá trị đó. p95 không phải thời gian tối đa, và cũng không có nghĩa 95% quyết định được phép sai hay đúng. Tính đúng của phân quyền phải được đánh giá riêng.
+Here, **p95** is the 95th percentile of observed latencies: roughly 95% of samples do not exceed that value. p95 is not the maximum time, nor does it mean 95% of decisions may be right or wrong. Authorization correctness must be evaluated separately.
 
-Để phép đo có thể lặp lại, kế hoạch kiểm thử còn phải mô tả tài nguyên máy, cấu hình mạng, số tenant, số bản ghi, tỷ lệ truy cập hợp lệ/bị từ chối, trạng thái cache và cách thu thập mẫu.
+To make measurements repeatable, the test plan must also describe machine resources, network configuration, tenant count, record count, ratio of allowed/denied requests, cache state, and sample collection method.
 
-### 4.2. Các nhóm phi chức năng liên quan đến bảo mật
+### 4.2. Security-Related Non-Functional Categories
 
-| Nhóm | Câu hỏi cần trả lời | Ví dụ phát biểu cần cụ thể hóa |
+| Category | Question to answer | Example statement needing concretization |
 | --- | --- | --- |
-| Hiệu năng | Biện pháp bảo vệ mất bao lâu trong điều kiện xác định? | Độ trễ kiểm tra quyền dưới tải đã chọn |
-| Năng lực xử lý | Hệ thống giữ được thuộc tính bảo vệ ở quy mô nào? | Số yêu cầu, phiên hoặc sự kiện xử lý được trong một khoảng thời gian |
-| Tính sẵn sàng | Người dùng hợp lệ sử dụng được chức năng với mức phục vụ nào? | Tỷ lệ yêu cầu hợp lệ được xử lý thành công trong cửa sổ đo |
-| Khả năng phục hồi | Phục hồi trong bao lâu, chấp nhận mất tối đa dữ liệu nào? | RTO, RPO và điều kiện xác minh sau phục hồi |
-| Khả năng quan sát | Có đủ bằng chứng và cảnh báo kịp thời để phát hiện sự cố không? | Độ trễ đưa sự kiện kiểm toán vào kho truy vấn |
-| Khả năng bảo trì | Thay đổi chính sách hoặc cập nhật thành phần bảo vệ thế nào? | Thời gian triển khai thay đổi và phạm vi gián đoạn cho phép |
-| Ràng buộc kỹ thuật hoặc vận hành | Hệ thống phải tuân theo quyết định bắt buộc nào? | Chỉ dịch vụ được chỉ định có quyền sử dụng khóa giải mã |
+| Performance | How long does a protective measure take under defined conditions? | Authorization check latency under selected load |
+| Capacity / throughput | At what scale does the system maintain protective properties? | Number of requests, sessions, or events handled over a period |
+| Availability | At what service level can legitimate users use the function? | Proportion of valid requests handled successfully within the measurement window |
+| Recoverability | How fast can recovery occur, and what maximum data loss is accepted? | RTO, RPO, and post-recovery verification conditions |
+| Observability | Are there sufficient evidence and timely alerts to detect incidents? | Latency for audit events to become queryable in the audit store |
+| Maintainability | How are policy changes or protective component updates applied? | Change rollout time and allowable disruption scope |
+| Technical or operational constraint | Which mandatory decisions must the system follow? | Only designated services have permission to use decryption keys |
 
-Không phải mọi trường hợp đều phân loại giống nhau. Ví dụ, thời hạn lưu log có thể được quản lý như một ràng buộc dữ liệu; thao tác xóa log khi hết hạn lại là hành vi chức năng. Có thể tách hai phần để mỗi phần có tiêu chí kiểm chứng rõ ràng.
+Not every case is classified identically. For example, log retention duration may be managed as a data constraint; deleting expired logs is a functional behavior. Both parts can be separated so each has clear verification criteria.
 
-### 4.3. Đừng bỏ quên mẫu số và trường hợp lỗi
+### 4.3. Do Not Forget the Denominator and Failure Cases
 
-Yêu cầu “99,9% thành công” chưa đủ nếu chưa xác định:
+A “99.9% success” requirement is incomplete without defining:
 
-- Thành công của hành vi nào?
-- Mẫu số gồm những yêu cầu nào?
-- Đo theo tháng, theo ngày hay theo một lượt thử?
-- Những lỗi phụ thuộc, timeout và lần thử lại được tính ra sao?
-- Nguồn đo và quy tắc tổng hợp là gì?
+- Success of which behavior?
+- Which requests belong in the denominator?
+- Measured per month, per day, or per test run?
+- How are dependency errors, timeouts, and retries counted?
+- What are the measurement source and aggregation rules?
 
-Ví dụ, tỷ lệ sẵn sàng của API có thể tính trên các yêu cầu hợp lệ đủ điều kiện phục vụ. Các yêu cầu bị từ chối đúng chính sách phải được báo cáo riêng, không trộn vào như lỗi vận hành, cũng không dùng chúng để làm đẹp tỷ lệ thành công.
+For instance, API availability may be calculated over valid requests eligible for service. Requests denied properly by policy must be reported separately—neither mixed in as operational errors nor used to inflate the success rate.
 
-Đối với phép đo thời gian quyết định quyền, timeout và lỗi phải được ghi nhận theo quy tắc đã công bố. Không được âm thầm loại các trường hợp chậm hoặc thất bại để đạt ngưỡng p95.
+For authorization decision timing measurements, timeouts and errors must be recorded per published rules. Slow or failed cases must not be silently dropped to meet a p95 threshold.
 
-## 5. Tách mục tiêu, yêu cầu, giải pháp và bằng chứng
+## 5. Separating Objectives, Requirements, Solutions, and Evidence
 
-Bốn khái niệm này liên quan nhưng không thay thế cho nhau:
+These four concepts are related but do not substitute for one another:
 
-| Lớp thông tin | Câu hỏi | Ví dụ trong dịch vụ hóa đơn |
+| Information layer | Question | Example in the invoice service |
 | --- | --- | --- |
-| Mục tiêu | Muốn bảo vệ điều gì? | Giữ bí mật hóa đơn giữa các tenant |
-| Yêu cầu | Hệ thống bắt buộc thể hiện hành vi hoặc thuộc tính nào? | Chỉ trả hóa đơn khi danh tính có quyền đọc trong tenant của hóa đơn |
-| Quyết định thiết kế | Chọn cơ chế nào để đáp ứng yêu cầu? | Đặt kiểm tra quyền trong dịch vụ và giới hạn truy vấn dữ liệu theo tenant |
-| Bằng chứng | Dựa vào đâu để kết luận đáp ứng? | Kiểm thử API giữa tenant, kiểm tra truy vấn và kết quả quan sát |
+| Objective | What do we want to protect? | Keep invoice confidentiality across tenants |
+| Requirement | Which behavior or property must the system exhibit? | Return an invoice only when the identity has read permission within the invoice’s tenant |
+| Design decision | Which mechanism is chosen to meet the requirement? | Enforce permission checks in the service and scope data queries by tenant |
+| Evidence | Based on what do we conclude compliance? | Cross-tenant API tests, query inspection, and observation results |
 
-“Dùng token”, “thêm gateway” hoặc “mã hóa dữ liệu” là các lựa chọn cơ chế còn thiếu ngữ cảnh. Chúng chưa nói rõ hệ thống bảo vệ tài sản nào, trước tình huống nào và được nghiệm thu ra sao.
+“Use tokens,” “add a gateway,” or “encrypt data” are mechanism choices lacking context. They do not state which asset the system protects, against which scenario, or how it is accepted.
 
-Một cơ chế có thể trở thành yêu cầu ràng buộc nếu có lý do bắt buộc, chẳng hạn phải tích hợp với hệ thống quản lý danh tính của tổ chức. Khi đó, phải ghi rõ căn cứ và phạm vi áp dụng; không suy ra rằng chỉ cần sử dụng cơ chế ấy là đã đáp ứng mọi yêu cầu bảo mật.
+A mechanism can become a binding requirement when there is a mandatory reason, such as integrating with the organization’s identity management system. In that case, document the rationale and scope of application; do not infer that merely using that mechanism satisfies all security requirements.
 
-### 5.1. Chuỗi chuyển đổi từ rủi ro đến kiểm thử
+### 5.1. Conversion Chain from Risk to Testing
 
-Có thể xây dựng chuỗi liên kết:
+You can build a traceability chain:
 
-**Tài sản → tình huống đe dọa → hậu quả → yêu cầu → thiết kế → bằng chứng kiểm chứng.**
+**Asset → threat scenario → consequence → requirement → design → verification evidence.**
 
-Ví dụ với R-02:
+Example for R-02:
 
-1. **Tài sản:** nội dung hóa đơn của tenant B.
-2. **Tình huống:** người dùng tenant A thay mã hóa đơn trong yêu cầu API.
-3. **Hậu quả:** dịch vụ trả dữ liệu tenant B cho người dùng tenant A.
-4. **Yêu cầu chức năng:** kiểm tra quyền trên hóa đơn đích và từ chối truy cập ngoài phạm vi.
-5. **Yêu cầu phi chức năng:** việc kiểm tra phải đạt ngân sách độ trễ ở tải xác định, vẫn giữ quyết định đúng.
-6. **Thiết kế:** lấy danh tính từ ngữ cảnh đã xác thực; đối chiếu tenant của tài nguyên; kiểm tra quyền ở phía dịch vụ.
-7. **Bằng chứng:** gửi các yêu cầu hợp lệ và chéo tenant trực tiếp tới API, kiểm tra phản hồi, dữ liệu trả về và tác động trong hệ thống.
+1. **Asset:** invoice contents of tenant B.
+2. **Scenario:** a tenant A user alters the invoice ID in an API request.
+3. **Consequence:** the service returns tenant B data to the tenant A user.
+4. **Functional requirement:** check permission on the target invoice and deny out-of-scope access.
+5. **Non-functional requirement:** the check must meet the latency budget at defined load while preserving correct decisions.
+6. **Design:** extract identity from the authenticated context; match the resource’s tenant; enforce authorization server-side.
+7. **Evidence:** send valid and cross-tenant requests directly to the API, inspecting responses, returned data, and system side effects.
 
-Việc ẩn nút trên giao diện chỉ thay đổi trải nghiệm của người dùng. Yêu cầu kiểm tra quyền vẫn phải áp dụng tại nơi thực hiện thao tác, vì API có thể được gọi trực tiếp.
+Hiding a button in the UI only changes user experience. Authorization checks must still be enforced where the operation executes, because the API can be called directly.
 
-### 5.2. Một bảng truy vết gọn
+### 5.2. A Compact Traceability Table
 
-| Rủi ro | Yêu cầu liên quan | Thành phần chịu trách nhiệm | Bằng chứng dự kiến |
+| Risk | Related requirements | Responsible components | Expected evidence |
 | --- | --- | --- | --- |
-| R-01: thông tin xác thực bị lộ | FR-AUTHN-01: yêu cầu bước xác thực bổ sung cho tài khoản phê duyệt | Dịch vụ danh tính, luồng đăng nhập | Thử đăng nhập với các bước đủ, thiếu, sai và hết hạn |
-| R-02: truy cập khác tenant | FR-AUTHZ-01; NFR-AUTHZ-01 | Dịch vụ hóa đơn, tầng dữ liệu | Kiểm thử quyền theo tài nguyên và đo độ trễ dưới tải |
-| R-03: quyền cũ còn hiệu lực | FR-REVOKE-01; NFR-REVOKE-01 | Dịch vụ quản lý quyền và mọi nơi lưu trạng thái quyền | Dùng lại phiên cũ trước và sau khi thu hồi |
-| R-04: lộ dữ liệu trong log | FR-LOG-02 | Ứng dụng, middleware, nơi thu gom log | Kiểm tra đường thành công, lỗi và thử lại bằng dữ liệu giả |
-| R-05: lỗi phụ thuộc phân quyền | FR-AUTHZ-02 | Dịch vụ hóa đơn, thành phần đánh giá quyền | Gây timeout hoặc lỗi kết nối; xác nhận không phê duyệt |
-| R-06: mất dữ liệu hoặc cấu hình | FR-REC-01; NFR-REC-01 | Kho dữ liệu, hệ thống sao lưu, vận hành | Diễn tập phục hồi và kiểm tra quyền sau phục hồi |
+| R-01: exposed credentials | FR-AUTHN-01: require additional authentication step for approver accounts | Identity service, login flow | Login tests with complete, missing, wrong, and expired steps |
+| R-02: cross-tenant access | FR-AUTHZ-01; NFR-AUTHZ-01 | Invoice service, data layer | Resource-level authorization tests and latency measurements under load |
+| R-03: stale permissions remain effective | FR-REVOKE-01; NFR-REVOKE-01 | Permission management service and all permission state stores | Reusing an old session before and after revocation |
+| R-04: data leaked in logs | FR-LOG-02 | Application, middleware, log collector | Inspecting success, error, and retry paths with dummy data |
+| R-05: authorization dependency failure | FR-AUTHZ-02 | Invoice service, authorization evaluator | Inducing timeouts or connection errors; confirming no approval occurs |
+| R-06: loss of data or configuration | FR-REC-01; NFR-REC-01 | Data store, backup system, operations | Recovery drill and post-recovery permission verification |
 
-Một rủi ro thường cần nhiều yêu cầu. Ngược lại, một yêu cầu có thể góp phần giảm nhiều rủi ro. Bảng truy vết giúp xem phần nào còn thiếu, nhưng không tự chứng minh rằng mọi đe dọa đã được bao phủ.
+One risk often requires multiple requirements. Conversely, one requirement can help mitigate multiple risks. A traceability table shows what is missing, yet does not by itself prove all threats are covered.
 
-## 6. Bộ ví dụ yêu cầu có thể kiểm chứng
+## 6. Set of Verifiable Requirement Examples
 
-Các đặc tả dưới đây mở rộng bối cảnh hóa đơn. Chúng minh họa cách viết yêu cầu đủ rõ để thiết kế và kiểm thử, chưa phải một chính sách bảo mật hoàn chỉnh cho sản phẩm.
+The specifications below extend the invoice context. They illustrate how to write requirements clear enough for design and testing, rather than a complete production security policy.
 
-### 6.1. Xác thực: có cơ chế và có điều kiện hoàn tất
+### 6.1. Authentication: Both Mechanism and Completion Conditions
 
-**FR-AUTHN-01 — Xác thực bổ sung cho tài khoản phê duyệt**
+**FR-AUTHN-01 — Additional Authentication for Approver Accounts**
 
-> Khi tài khoản có quyền phê duyệt bắt đầu một phiên đăng nhập mới, dịch vụ phải yêu cầu hoàn tất bước xác thực bổ sung đã đăng ký trước khi phát hành phiên cho phép thực hiện nghiệp vụ. Trạng thái đang chờ xác thực bổ sung không được sử dụng để gọi API phê duyệt.
+> When an account with approval permission starts a new login session, the service must require completing the registered additional authentication step before issuing a session permitted to perform business actions. A state awaiting additional authentication must not be usable to call approval APIs.
 
-Tiêu chí chấp nhận:
+Acceptance criteria:
 
-- Hoàn tất đúng các bước bắt buộc thì được cấp phiên với quyền tương ứng.
-- Chỉ hoàn tất bước đầu thì chưa được phê duyệt.
-- Bằng chứng xác thực bổ sung sai hoặc hết hạn không tạo phiên hoàn chỉnh.
-- Lỗi từ thành phần xác thực bổ sung không dẫn đến bỏ qua bước bắt buộc.
-- Luồng khôi phục tài khoản có chính sách riêng, không ngầm trở thành đường đi bỏ qua xác thực.
+- Completing all mandatory steps properly yields a session with corresponding permissions.
+- Completing only the first step does not permit approving invoices.
+- Wrong or expired additional authentication proof does not create a complete session.
+- Failure of the additional authentication component does not result in skipping the mandatory step.
+- Account recovery flows have their own policy and do not implicitly become an authentication bypass path.
 
-Câu “hỗ trợ xác thực nhiều yếu tố” chưa giải thích tài khoản nào bắt buộc sử dụng, thời điểm kiểm tra hoặc trạng thái nào được xem là đăng nhập thành công. Những chi tiết này quyết định tính kiểm chứng của yêu cầu.
+“Support multi-factor authentication” does not explain which accounts must use it, when it is checked, or what state counts as a successful login. Those details determine whether the requirement is verifiable.
 
-### 6.2. Phân quyền: đúng đối tượng, đúng trạng thái
+### 6.2. Authorization: Right Object, Right State
 
-**FR-AUTHZ-02 — Phê duyệt hóa đơn khi đã xác định được quyền**
+**FR-AUTHZ-02 — Approve Invoice When Authorization Is Established**
 
-> Trước khi ghi nhận một quyết định phê duyệt, dịch vụ phải xác định rằng người thực hiện có quyền phê duyệt hóa đơn đích trong tenant của hóa đơn và hóa đơn đang ở trạng thái cho phép phê duyệt. Nếu không xác định được các điều kiện này, dịch vụ phải từ chối; không cập nhật trạng thái và không phát sinh tác động nghiệp vụ của việc phê duyệt.
+> Before recording an approval decision, the service must determine that the actor has permission to approve the target invoice within the invoice’s tenant and that the invoice is in an approvable state. If these conditions cannot be determined, the service must deny the request; it must not update state and must not trigger business side effects of approval.
 
-Từ “trước khi” thể hiện yêu cầu về thứ tự và tính nhất quán của quyết định. Thiết kế cần xử lý trường hợp quyền hoặc trạng thái hóa đơn thay đổi trong lúc thao tác đang diễn ra. Chỉ kiểm tra ở giao diện hoặc kiểm tra một lần khi đăng nhập không đáp ứng điều kiện này.
+The words “before” express ordering and decision consistency requirements. The design must handle cases where permissions or invoice state change while the operation is in flight. Checking only in the UI or checking once at login does not satisfy this condition.
 
-Ví dụ tiêu chí chấp nhận theo cấu trúc tiền điều kiện – hành động – kết quả:
+Example acceptance criteria in a precondition – action – outcome structure:
 
-| Tiền điều kiện | Hành động | Kết quả bắt buộc |
+| Precondition | Action | Mandatory outcome |
 | --- | --- | --- |
-| Có quyền, đúng tenant, hóa đơn chờ phê duyệt | Gửi yêu cầu phê duyệt | Ghi nhận phê duyệt theo quy tắc nghiệp vụ |
-| Không có quyền phê duyệt | Gọi trực tiếp API | Từ chối; hóa đơn và tác động nghiệp vụ giữ nguyên |
-| Có quyền tại tenant A, hóa đơn thuộc tenant B | Thay mã hóa đơn trong yêu cầu | Từ chối; không lộ nội dung hóa đơn B |
-| Dịch vụ đánh giá quyền bị timeout | Gửi yêu cầu phê duyệt | Không phê duyệt; phản hồi lỗi theo hợp đồng API |
-| Hóa đơn đã chuyển sang trạng thái không cho phép phê duyệt | Gửi yêu cầu trên dữ liệu vừa thay đổi | Không ghi nhận một quyết định không hợp lệ |
+| Authorized, right tenant, invoice pending approval | Send approval request | Record approval per business rules |
+| Lacks approval permission | Call API directly | Deny; invoice and business side effects remain unchanged |
+| Authorized in tenant A, invoice belongs to tenant B | Swap invoice ID in request | Deny; do not leak invoice B contents |
+| Authorization evaluation service times out | Send approval request | Do not approve; return error per API contract |
+| Invoice transitioned to a non-approvable state | Send request against stale data | Do not record an invalid decision |
 
-**Fail closed** là cách xử lý từ chối khi không xác định được quyền. Nó giúp bảo vệ tài nguyên nhưng có thể làm giảm tính sẵn sàng. Vì vậy, cần mô tả rõ thao tác nào áp dụng chính sách này, đồng thời thiết kế cơ chế khôi phục và giám sát để giảm gián đoạn.
+**Fail closed** is the handling rule of denying when authorization cannot be established. It protects resources but can reduce availability. Therefore, clearly describe which operations apply this policy, while designing recovery and monitoring mechanisms to minimize disruption.
 
-### 6.3. Thu hồi quyền: hành vi và thời hạn là hai phần khác nhau
+### 6.3. Permission Revocation: Behavior and Time Limit Are Two Separate Parts
 
-**FR-REVOKE-01 — Thu hồi quyền phê duyệt**
+**FR-REVOKE-01 — Revoke Approval Permission**
 
-> Khi quản trị viên hợp lệ thu hồi quyền phê duyệt của một thành viên trong tenant của mình, hệ thống phải lưu thay đổi quyền và áp dụng thay đổi đó cho các yêu cầu phê duyệt tiếp theo, kể cả khi thành viên sử dụng phiên đã được tạo trước khi thu hồi.
+> When a valid administrator revokes a member’s approval permission within their tenant, the system must persist the permission change and enforce that change for subsequent approval requests, including when the member uses a session created prior to revocation.
 
-**NFR-REVOKE-01 — Giới hạn thời gian quyền cũ còn có thể được dùng**
+**NFR-REVOKE-01 — Limit How Long Old Permissions Remain Usable**
 
-> Trong điều kiện kết nối bình thường giữa các thành phần thuộc phạm vi triển khai, thay đổi thu hồi quyền phải có hiệu lực tại mọi điểm quyết định quyền trong tối đa 60 giây tính từ lúc thao tác thu hồi được ghi nhận thành công. Mọi yêu cầu phê duyệt bắt đầu sau mốc này phải bị từ chối nếu quyền không được cấp lại.
+> Under normal connectivity conditions among components in the deployment scope, a permission revocation change must take effect at all authorization decision points within at most 60 seconds from when the revocation operation is recorded successfully. Every approval request initiated after this mark must be denied unless the permission is re-granted.
 
-Cần chốt thêm cách xử lý với yêu cầu đang chạy và trường hợp mất kết nối. Trong ví dụ này:
+Handling of in-flight requests and connectivity loss must also be finalized. In this example:
 
-- Một yêu cầu bắt đầu sau mốc 60 giây không được dựa vào bản quyền cũ để phê duyệt.
-- Khi không xác định được trạng thái quyền theo chính sách, áp dụng FR-AUTHZ-02.
-- Yêu cầu đã bắt đầu trước khi thu hồi cần quy tắc nhất quán riêng nếu nghiệp vụ đòi hỏi hủy thao tác đang chạy.
+- A request initiated after the 60-second mark must not rely on the old permission grant to approve.
+- When permission state cannot be determined per policy, FR-AUTHZ-02 applies.
+- Requests started before revocation require a separate consistency rule if the business requires canceling in-flight operations.
 
-Các quyết định thiết kế có thể liên quan đến thời gian sống của cache, token mang quyền, phiên và cơ chế lan truyền thay đổi. Một token còn hợp lệ về chữ ký không đủ chứng minh rằng quyền bên trong vẫn còn hiệu lực.
+Design decisions may involve cache lifetimes, permission-carrying tokens, sessions, and change propagation mechanisms. A token with a valid signature is not enough to prove the permissions inside remain active.
 
-Bằng chứng cần lấy từ mọi điểm có thể quyết định quyền, không chỉ từ giao diện quản trị. Phép đo phải xác định thời điểm bắt đầu, điểm quan sát và sai lệch đồng hồ cho phép.
+Evidence must be collected from every point capable of deciding permissions, not only the admin UI. Measurements must define the start timestamp, observation points, and allowable clock skew.
 
-### 6.4. Logging: ghi được sự kiện nhưng không ghi bí mật
+### 6.4. Logging: Capture Events Without Recording Secrets
 
-**FR-LOG-01 — Sự kiện kiểm toán cho thay đổi quyền và phê duyệt**
+**FR-LOG-01 — Audit Events for Permission Changes and Approvals**
 
-> Dịch vụ phải tạo sự kiện kiểm toán cho thao tác thay đổi quyền và cho kết quả cho phép hoặc từ chối phê duyệt hóa đơn. Sự kiện phải có thời điểm, định danh chủ thể, tenant, loại thao tác, định danh tài nguyên phù hợp, kết quả, mã lý do và mã tương quan.
+> The service must generate audit events for permission change operations and for invoice approval allow or deny outcomes. Events must include timestamp, principal identifier, tenant, operation type, appropriate resource identifier, outcome, reason code, and correlation ID.
 
-“Định danh phù hợp” cần được định nghĩa trong hợp đồng dữ liệu log. Không mặc định đưa toàn bộ đối tượng người dùng hoặc toàn bộ nội dung hóa đơn vào sự kiện.
+“Appropriate identifier” must be defined in the log data contract. Do not dump the entire user object or entire invoice contents into the event by default.
 
-**FR-LOG-02 — Loại trừ dữ liệu nhạy cảm khỏi log**
+**FR-LOG-02 — Exclude Sensitive Data from Logs**
 
-> Các log và sự kiện của luồng xác thực, thay đổi quyền và phê duyệt không được chứa mật khẩu, mã xác thực dùng một lần, token truy cập, token làm mới hoặc toàn bộ nội dung hóa đơn. Quy tắc áp dụng cho đường thành công, bị từ chối, xử lý ngoại lệ và thử lại.
+> Logs and events for authentication, permission change, and approval flows must not contain passwords, one-time verification codes, access tokens, refresh tokens, or full invoice contents. This rule applies across success, denial, exception handling, and retry paths.
 
-Đây là hành vi ràng buộc dữ liệu đầu ra, có thể kiểm tra bằng các giá trị giả được đánh dấu trong môi trường thử nghiệm. Phải bao phủ cả log do middleware, thư viện và cơ chế ghi lỗi tạo ra.
+This is an output-data constraint behavior that can be tested using tagged dummy values in a test environment. It must cover logs produced by middleware, libraries, and error-recording mechanisms as well.
 
-**NFR-LOG-01 — Độ trễ truy vấn sự kiện**
+**NFR-LOG-01 — Event Query Latency**
 
-> Với 500 sự kiện kiểm toán mỗi giây trong 30 phút và đường truyền tới kho kiểm toán hoạt động bình thường, độ trễ từ lúc dịch vụ xác nhận sự kiện đã được lưu bền vững để gửi đến lúc sự kiện truy vấn được tại kho kiểm toán phải có p95 không quá 10 giây.
+> At 500 audit events per second for 30 minutes with normal connectivity to the audit store, the latency from when the service confirms the event is durably saved for dispatch until the event is queryable in the audit store must have a p95 of no more than 10 seconds.
 
-Đạt ngưỡng độ trễ không chứng minh rằng không mất sự kiện. Cần đối chiếu mã sự kiện giữa bên phát và bên nhận, xác định cách xử lý trùng lặp, và có yêu cầu riêng cho thời gian mất kết nối.
+Meeting a latency threshold does not prove no events were lost. Event IDs must be reconciled between producer and receiver, duplicate handling must be defined, and separate requirements are needed for disconnect intervals.
 
-Đối với thao tác quan trọng, hợp đồng phải nêu rõ: chỉ trả thành công sau khi đã ghi được dấu vết bền vững, hay cho phép tiếp tục với rủi ro đã được chấp nhận. Không để quyết định này phụ thuộc ngẫu nhiên vào việc nơi thu gom log có hoạt động hay không.
+For critical operations, the contract must state explicitly whether success is returned only after a durable trail is saved, or whether continuation is allowed with an accepted risk. Do not leave this decision to chance based on whether the log collector happens to be up.
 
-### 6.5. Phục hồi: khôi phục cả dữ liệu lẫn điều kiện bảo vệ
+### 6.5. Recovery: Restore Both Data and Protection Conditions
 
-**FR-REC-01 — Khôi phục tập dữ liệu và cấu hình cần thiết**
+**FR-REC-01 — Restore Required Datasets and Configuration**
 
-> Hệ thống phải cung cấp quy trình phục hồi hóa đơn, dữ liệu thành viên và chính sách quyền từ bản sao lưu được chọn vào môi trường phục hồi được kiểm soát. Trước khi mở lại nghiệp vụ, phải xác minh tính nhất quán dữ liệu, khả năng truy cập các khóa cần thiết và hiệu lực của các quy tắc phân quyền.
+> The system must provide a procedure to restore invoices, member data, and permission policies from a selected backup into a controlled recovery environment. Before reopening business operations, data consistency, access to required keys, and enforcement of authorization rules must be verified.
 
-Hai khái niệm thường dùng:
+Two common concepts:
 
-- **RTO — Recovery Time Objective:** mục tiêu thời gian tối đa để khôi phục khả năng phục vụ đã xác định sau một sự cố thuộc phạm vi cam kết.
-- **RPO — Recovery Point Objective:** mục tiêu mức mất dữ liệu tối đa chấp nhận được, diễn đạt bằng khoảng thời gian lùi về điểm dữ liệu có thể phục hồi.
+- **RTO — Recovery Time Objective:** target maximum time to restore defined service capability after an incident within the committed scope.
+- **RPO — Recovery Point Objective:** target maximum acceptable data loss, expressed as the time interval back to the recoverable data point.
 
-**NFR-REC-01 — Mục tiêu phục hồi cho kịch bản mất kho dữ liệu chính**
+**NFR-REC-01 — Recovery Targets for Primary Data Store Loss Scenario**
 
-> Với tập dữ liệu và cấu hình triển khai được mô tả trong kế hoạch diễn tập, quy trình phục hồi phải đưa dịch vụ trở lại mức phục vụ đã xác định trong tối đa 60 phút tính từ thời điểm bắt đầu gián đoạn trong kịch bản thử. Khoảng thời gian từ điểm dữ liệu khôi phục được đến thời điểm gián đoạn không được vượt quá 15 phút.
+> With the dataset and deployment configuration described in the drill plan, the recovery procedure must bring the service back to the defined service level within at most 60 minutes from the outage start time in the test scenario. The interval from the recoverable data point to the outage time must not exceed 15 minutes.
 
-Trong ví dụ này, RTO là 60 phút và RPO là 15 phút. Kế hoạch phải nêu cách xác định điểm dữ liệu, kiểm tra các giao dịch quanh thời điểm sự cố, tài nguyên phục hồi và điều kiện kết thúc phép đo.
+In this example, RTO is 60 minutes and RPO is 15 minutes. The plan must specify how the data point is determined, verification of transactions around the incident time, recovery resources, and measurement end criteria.
 
-Sao lưu mỗi 15 phút chưa đủ chứng minh đạt RPO 15 phút: bản sao lưu có thể lỗi, thiếu phụ thuộc hoặc không khôi phục được. Bằng chứng mạnh hơn là phục hồi thực tế và đối chiếu dữ liệu.
+Backing up every 15 minutes does not by itself prove a 15-minute RPO is met: backups can fail, be inconsistent, or fail to restore. Stronger evidence is actual restoration and data reconciliation.
 
-Cũng cần ngăn việc phục hồi làm sống lại quyền đã thu hồi sau thời điểm sao lưu. Quy trình phải xác định nguồn thay đổi quyền mới nhất, bước đối soát và điều kiện cho phép mở lại nghiệp vụ. Nếu chưa khôi phục được trạng thái quyền đáng tin cậy, chức năng nhạy cảm phải giữ trạng thái chặn theo chính sách.
+Restoration must also be prevented from resurrecting permissions revoked after the backup timestamp. The procedure must identify the latest source of permission changes, a reconciliation step, and conditions to reopen business operations. If a trusted permission state has not yet been restored, sensitive functions must remain blocked per policy.
 
-## 7. Mẫu đặc tả dùng trong công việc
+## 7. Specification Template for Daily Work
 
-Không phải yêu cầu nào cũng cần một biểu mẫu dài. Với yêu cầu ảnh hưởng đến nhiều thành phần hoặc khó nghiệm thu, có thể dùng cấu trúc sau:
+Not every requirement needs a long form. For requirements affecting multiple components or hard to sign off, you can use this structure:
 
-| Trường | Nội dung cần ghi |
+| Field | Content to record |
 | --- | --- |
-| Mã và tên | Định danh ổn định để liên kết với thiết kế và kiểm thử |
-| Loại | Chức năng, phi chức năng hoặc ràng buộc theo quy ước của nhóm |
-| Rủi ro và mục tiêu | Tài sản được bảo vệ, tình huống đe dọa liên quan |
-| Phạm vi | Endpoint, thao tác, loại dữ liệu, vai trò, tenant hoặc thành phần áp dụng |
-| Phát biểu bắt buộc | Hành vi hoặc thuộc tính phải đạt, dùng từ “phải” khi là nghĩa vụ |
-| Điều kiện và giả định | Trạng thái hệ thống, phụ thuộc, tải và môi trường |
-| Trường hợp lỗi | Hành vi khi thiếu dữ liệu, timeout, mất kết nối hoặc cấu hình không hợp lệ |
-| Tiêu chí chấp nhận | Kết quả quan sát được, ngưỡng và cách xác định đạt |
-| Phương pháp kiểm chứng | Kiểm thử, đo đạc, kiểm tra thiết kế, cấu hình hoặc diễn tập |
-| Trách nhiệm và ưu tiên | Ai làm rõ, ai thực hiện, ai chấp nhận kết quả |
-| Liên kết | Yêu cầu liên quan, quyết định thiết kế và bằng chứng |
+| ID and title | Stable identifier for linking to design and tests |
+| Type | Functional, non-functional, or constraint per team convention |
+| Risk and objective | Protected asset and related threat scenario |
+| Scope | Endpoints, operations, data types, roles, tenants, or components in scope |
+| Mandatory statement | Behavior or property to achieve, using “must” for obligations |
+| Conditions and assumptions | System state, dependencies, load, and environment |
+| Failure cases | Behavior on missing data, timeouts, disconnects, or invalid configuration |
+| Acceptance criteria | Observable outcomes, thresholds, and pass criteria |
+| Verification method | Testing, measurement, design/config inspection, or drill |
+| Ownership and priority | Who clarifies, who implements, who accepts results |
+| Links | Related requirements, design decisions, and evidence |
 
-Một mẫu ngắn cho yêu cầu chức năng:
-
-~~~text
-Mã: FR-...
-Rủi ro liên quan: R-...
-Khi <tác nhân> thực hiện <thao tác> trên <tài nguyên>,
-hệ thống phải <hành vi bắt buộc> nếu <điều kiện cho phép>.
-Nếu <điều kiện từ chối hoặc lỗi>, hệ thống phải <kết quả>,
-và không được <tác động bị cấm>.
-Bằng chứng: <tình huống và quan sát cần thu thập>.
-~~~
-
-Một mẫu ngắn cho yêu cầu phi chức năng:
+A short template for functional requirements:
 
 ~~~text
-Mã: NFR-...
-Áp dụng cho: FR-... hoặc <phạm vi cụ thể>.
-Trong <môi trường, tải, trạng thái phụ thuộc>,
-<thuộc tính> của <đối tượng đo> phải đạt <ngưỡng>
-trong <cửa sổ quan sát>.
-Đo từ <mốc bắt đầu> đến <mốc kết thúc>,
-bao gồm <thành phần hoặc loại mẫu được tính>.
-Lỗi và timeout được xử lý trong số liệu theo <quy tắc>.
-Bằng chứng: <công cụ, dữ liệu và báo cáo cần có>.
+ID: FR-...
+Related risk: R-...
+When <actor> performs <operation> on <resource>,
+the system must <mandatory behavior> if <allow condition>.
+If <deny or error condition>, the system must <outcome>,
+and must not <prohibited side effect>.
+Evidence: <scenarios and observations to collect>.
 ~~~
 
-Tránh ghép quá nhiều nghĩa vụ độc lập vào một mã. “Mã hóa dữ liệu, đăng nhập nhanh, có log và sao lưu tốt” không có một tiêu chí nghiệm thu thống nhất. Có thể giữ một yêu cầu cấp cao rồi tách thành các yêu cầu con, mỗi yêu cầu có bằng chứng rõ ràng.
+A short template for non-functional requirements:
 
-## 8. Chọn cách kiểm chứng theo bản chất yêu cầu
+~~~text
+ID: NFR-...
+Applies to: FR-... or <specific scope>.
+Under <environment, load, dependency state>,
+<attribute> of <measured object> must achieve <threshold>
+within <observation window>.
+Measured from <start milestone> to <end milestone>,
+including <components or sample types counted>.
+Errors and timeouts are accounted in metrics per <rule>.
+Evidence: <required tools, data, and reports>.
+~~~
 
-Phân loại FR/NFR giúp tổ chức công việc nhưng không quyết định cứng loại kiểm thử. Một hành vi chức năng có thể cần kiểm tra kiến trúc; một thuộc tính phi chức năng có thể cần chạy kiểm thử tích hợp.
+Avoid packing too many independent obligations into one ID. “Encrypt data, fast login, have logs, and good backups” has no unified sign-off criterion. You can keep a high-level requirement and split it into child requirements, each with clear evidence.
 
-| Điều cần chứng minh | Cách kiểm chứng phù hợp | Giới hạn cần hiểu |
+## 8. Choosing Verification Methods Based on Requirement Nature
+
+FR/NFR classification helps organize work, but does not rigidly dictate test types. A functional behavior may require architectural inspection; a non-functional property may require running integration tests.
+
+| What must be proven | Appropriate verification method | Limitations to understand |
 | --- | --- | --- |
-| Không đọc được hóa đơn khác tenant | Kiểm thử API theo ma trận danh tính, tenant và tài nguyên | Một vài ví dụ đạt không chứng minh mọi endpoint đều an toàn |
-| Thu hồi quyền trong thời hạn | Kiểm thử tích hợp có mốc thời gian, phiên cũ và nhiều điểm quyết định quyền | Chỉ kiểm tra một instance có thể bỏ sót cache ở instance khác |
-| Độ trễ kiểm tra quyền | Kiểm thử tải với tập dữ liệu và quy tắc đo đã xác định | Đạt ở môi trường thử chưa bảo đảm đạt với mọi cấu hình sản xuất |
-| Không ghi token vào log | Gửi token giả nhận diện được qua các nhánh thành công và lỗi; kiểm tra mọi nơi nhận log trong phạm vi | Chỉ tìm trong log ứng dụng có thể bỏ sót proxy hoặc bộ thu lỗi |
-| Từ chối khi phụ thuộc phân quyền lỗi | Gây timeout hoặc lỗi có kiểm soát, kiểm tra cả dữ liệu và tác động bất đồng bộ | Mã lỗi trả về chưa đủ nếu tác động đã được ghi trước đó |
-| Đạt mục tiêu phục hồi | Diễn tập phục hồi từ bản sao lưu và đối chiếu dữ liệu, quyền, thời gian | Bản sao lưu được tạo thành công chưa chứng minh phục hồi thành công |
-| Chỉ thành phần được phép sử dụng khóa | Kiểm tra cấu hình quyền, đường truy cập và thử bằng danh tính không được phép | Bản mô tả kiến trúc không thay thế được cấu hình đang áp dụng |
+| Cannot read another tenant’s invoice | API tests across an identity, tenant, and resource matrix | Passing a few examples does not prove every endpoint is safe |
+| Permission revoked within deadline | Integration tests with timestamps, old sessions, and multiple decision points | Testing one instance can miss caches on other instances |
+| Authorization check latency | Load testing with defined dataset and measurement rules | Passing in test does not guarantee passing under all production configs |
+| No tokens written to logs | Send identifiable dummy tokens through success and error branches; inspect all log sinks in scope | Searching only application logs can miss proxies or error collectors |
+| Deny when authorization dependency fails | Induce controlled timeouts or errors; inspect both data and async side effects | Returning an error code is insufficient if side effects were already persisted |
+| Meet recovery targets | Recovery drill from backup and reconciliation of data, permissions, and timings | A successfully created backup does not prove successful restoration |
+| Only allowed components use keys | Inspect permission configs, access paths, and test with unauthorized identities | Architecture diagrams do not replace active configuration checks |
 
-Một yêu cầu mang tính phổ quát, chẳng hạn “mọi API đọc hóa đơn phải kiểm tra quyền”, không nên được nghiệm thu chỉ bằng một ca thử của một API. Cần kết hợp kiểm thử đại diện với bằng chứng về độ bao phủ endpoint, vị trí thực thi kiểm soát và cơ chế ngăn đường đi bỏ qua.
+A universal requirement such as “every invoice read API must check permissions” should not be signed off with a single test case on a single API. Combine representative tests with evidence of endpoint coverage, control enforcement placement, and bypass prevention mechanisms.
 
-Báo cáo phải phân biệt rõ:
+Reports must clearly distinguish:
 
-- **Thuộc tính cần bảo đảm:** nghĩa vụ của hệ thống.
-- **Phạm vi đã kiểm chứng:** môi trường, phiên bản, tập tình huống và dữ liệu đã thử.
-- **Giả định còn phụ thuộc:** điều kiện cần để kết luận vẫn có hiệu lực.
+- **Property to guarantee:** the system’s obligation.
+- **Verified scope:** environment, version, scenario set, and tested data.
+- **Remaining assumptions:** conditions required for the conclusion to remain valid.
 
-Không được biến yêu cầu bảo vệ tuyệt đối trong phạm vi đã nêu thành “đúng trong 99% trường hợp” chỉ để dễ đạt số liệu. Nếu yêu cầu là ngăn truy cập trái phép, mọi trường hợp truy cập trái phép được phát hiện đều là lỗi của yêu cầu đó.
+Do not turn an absolute protection requirement within a stated scope into “correct in 99% of cases” just to pass metrics easily. If the requirement is to prevent unauthorized access, every discovered unauthorized access case is a failure of that requirement.
 
-## 9. Xử lý xung đột giữa các yêu cầu
+## 9. Resolving Conflicts Between Requirements
 
-### 9.1. Phân quyền và độ trễ
+### 9.1. Authorization and Latency
 
-Giả sử NFR-AUTHZ-01 đặt ngân sách p95 là 50 ms, nhưng lời gọi đánh giá quyền từ xa đang chậm.
+Suppose NFR-AUTHZ-01 sets a p95 budget of 50 ms, yet remote authorization evaluation calls are slow.
 
-Một cách xử lý không đáp ứng yêu cầu là bỏ qua kiểm tra quyền khi hết thời gian chờ để API vẫn trả nhanh. Cách này có thể cải thiện số liệu độ trễ nhưng vi phạm FR-AUTHZ-01 hoặc FR-AUTHZ-02.
+An approach that fails requirements is skipping permission checks upon timeout so the API still responds fast. That may improve latency metrics while violating FR-AUTHZ-01 or FR-AUTHZ-02.
 
-Các hướng thiết kế cần được đánh giá gồm:
+Design options to evaluate include:
 
-- Tối ưu dữ liệu và đường xử lý của bước đánh giá quyền.
-- Sử dụng cache với giới hạn độ cũ phù hợp yêu cầu thu hồi.
-- Giảm số lần gọi phụ thuộc mà vẫn giữ đủ ngữ cảnh quyền.
-- Tăng năng lực xử lý hoặc điều chỉnh kiến trúc.
-- Thương lượng lại ngân sách độ trễ với chủ sở hữu yêu cầu nếu chưa khả thi.
+- Optimizing data and processing paths of the authorization evaluation step.
+- Using a cache with a staleness limit matching revocation requirements.
+- Reducing dependency calls while preserving sufficient permission context.
+- Increasing capacity or adjusting architecture.
+- Renegotiating the latency budget with the requirement owner if infeasible.
 
-Nếu dùng cache 10 phút trong khi NFR-REVOKE-01 yêu cầu quyền cũ hết hiệu lực trong 60 giây, thiết kế phải có cơ chế bổ sung để bảo đảm giới hạn 60 giây. Chỉ đặt thời gian sống cache 10 phút không đáp ứng yêu cầu.
+If using a 10-minute cache while NFR-REVOKE-01 requires old permissions to expire within 60 seconds, the design must include additional mechanisms to ensure the 60-second limit. Setting a 10-minute cache TTL alone does not satisfy the requirement.
 
-### 9.2. Kiểm toán và tính sẵn sàng
+### 9.2. Auditing and Availability
 
-Nếu mọi thao tác phê duyệt phải có dấu vết kiểm toán bền vững, sự cố kho nhận log không thể tự động làm mất nghĩa vụ đó.
+If every approval operation must have a durable audit trail, an audit receiver outage cannot automatically erase that obligation.
 
-Nhóm thiết kế cần làm rõ điểm xác nhận lưu bền vững, cách liên kết thay đổi nghiệp vụ với sự kiện, khả năng đệm và giới hạn khi bộ đệm đầy. Những câu hỏi quan trọng gồm:
+The design team must clarify the durable persistence confirmation point, how business changes link to events, buffering capacity, and behavior when buffers fill. Key questions include:
 
-- Có thể ghi nhận nghiệp vụ và sự kiện cần gửi trong cùng một đơn vị nhất quán không?
-- Nếu ứng dụng dừng ngay sau khi ghi nghiệp vụ, sự kiện còn có thể được gửi lại không?
-- Khi hệ thống gửi lại, bên nhận xử lý sự kiện trùng thế nào?
-- Nếu không còn bảo đảm lưu được dấu vết, chức năng nào phải dừng?
+- Can the business change and the outbound event be recorded in the same consistent unit?
+- If the application stops immediately after persisting the business change, can the event still be resent?
+- When the system resends, how does the receiver handle duplicate events?
+- If trail persistence can no longer be guaranteed, which functions must halt?
 
-Kết quả là các yêu cầu cụ thể về tính nhất quán, lưu giữ và hành vi lỗi. Không chỉ thêm một câu “log phải tin cậy”.
+The result is concrete requirements on consistency, retention, and failure behavior—not merely adding a sentence “logs must be reliable.”
 
-### 9.3. Khả năng phục hồi và quyền đã thu hồi
+### 9.3. Recoverability and Revoked Permissions
 
-Phục hồi nhanh từ một bản sao lưu cũ có thể khôi phục cả quyền không còn hợp lệ. Như vậy, đạt thời gian khởi động lại chưa đủ để kết luận hệ thống phục hồi an toàn.
+Fast recovery from an old backup can restore permissions that are no longer valid. Thus, meeting restart time alone is insufficient to conclude the system recovered safely.
 
-Điều kiện mở lại nghiệp vụ phải bao gồm kiểm tra trạng thái quyền, nguồn cấu hình, khóa cần sử dụng và các thay đổi bảo mật sau điểm sao lưu. Có thể cho phép phục hồi một phần dịch vụ trước nếu phạm vi đó đã được đặc tả và không mở lại thao tác nhạy cảm khi điều kiện bảo vệ chưa đạt.
+Conditions to reopen business operations must include checking permission state, configuration sources, required keys, and security changes made after the backup point. Partial service restoration may be allowed first if that scope is specified and sensitive operations are not reopened before protection conditions are met.
 
-### 9.4. Cách quyết định khi không thể đạt đồng thời
+### 9.4. How to Decide When Both Cannot Be Achieved Simultaneously
 
-Khi có xung đột, ghi nhận rõ:
+When conflicts arise, document clearly:
 
-1. Hai hoặc nhiều yêu cầu nào đang xung đột.
-2. Kịch bản và bằng chứng cho thấy xung đột xảy ra.
-3. Tác động tới tài sản và nghiệp vụ nếu giảm một yêu cầu.
-4. Phương án thiết kế, chi phí và giới hạn của từng phương án.
-5. Chủ sở hữu có thẩm quyền chấp nhận rủi ro hoặc sửa yêu cầu.
-6. Phạm vi, thời hạn và điều kiện xem xét lại nếu có ngoại lệ.
+1. Which two or more requirements conflict.
+2. Scenarios and evidence showing the conflict occurs.
+3. Impact on assets and business if one requirement is relaxed.
+4. Design options, costs, and limitations of each option.
+5. Authorized owner accepting the risk or revising the requirement.
+6. Scope, duration, and review conditions if an exception is granted.
 
-Ưu tiên triển khai không đồng nghĩa với miễn nghĩa vụ bảo vệ. Một yêu cầu chưa thực hiện phải được ghi nhận là chưa đáp ứng hoặc có ngoại lệ đã được chấp nhận; không đổi cách diễn đạt để làm nó có vẻ đã hoàn thành.
+Implementation priority does not mean waiving a protection obligation. An unfulfilled requirement must be recorded as unmet or covered by an approved exception; do not reword it to make it look completed.
 
-## 10. Những lỗi đặc tả thường gặp
+## 10. Common Specification Mistakes
 
-| Phát biểu chưa đủ rõ | Vấn đề | Hướng viết lại |
+| Unclear statement or conclusion | Problem | How to rewrite |
 | --- | --- | --- |
-| “Hệ thống phải bảo mật” | Không có tài sản, tình huống hay kết quả quan sát | Nêu tài nguyên, danh tính, thao tác và điều kiện cho phép |
-| “Bảo mật là phi chức năng” | Bỏ sót các hành vi bảo vệ phải được thiết kế | Tách xác thực, phân quyền, kiểm toán và các thuộc tính chất lượng liên quan |
-| “Có token thì được truy cập” | Đánh đồng xác thực với quyền trên tài nguyên | Kiểm tra danh tính hợp lệ và quyền cho thao tác đích |
-| “Người quản trị được xem tất cả” | Không rõ quản trị hệ thống hay quản trị tenant | Định nghĩa vai trò, phạm vi tenant và hành động được phép |
-| “Mã hóa mọi dữ liệu” | Thiếu phạm vi, trạng thái dữ liệu và quyền dùng khóa | Nêu dữ liệu cần bảo vệ, điểm lưu/truyền và chủ thể được giải mã |
-| “Log đầy đủ để điều tra” | Có thể dẫn đến thu thập bí mật và dữ liệu quá mức | Xác định sự kiện, trường cần có và trường bị cấm |
-| “Thu hồi quyền ngay lập tức” | Không có mốc đo hoặc quy tắc cho yêu cầu đang chạy | Đặt thời hạn, điểm bắt đầu, điểm quan sát và chính sách lỗi |
-| “API dưới 100 ms” | Không rõ phần trăm mẫu, tải, lỗi hay điểm đo | Nêu phân vị hoặc giới hạn tối đa, môi trường và quy tắc thống kê |
-| “Sao lưu thường xuyên” | Không thể suy ra thời gian và dữ liệu phục hồi | Đặt mục tiêu phục hồi và xác minh bằng diễn tập |
-| “Đã có kiểm thử nên đã an toàn” | Suy rộng vượt quá phạm vi bằng chứng | Gắn kết luận với yêu cầu và phạm vi thực sự đã kiểm chứng |
+| “The system must have good security” | Unknown obligations, scope, and sign-off criteria | Specify resource, identity, operation, and allow conditions |
+| “Security is non-functional” | Misses protective behaviors that must be designed | Separate authentication, authorization, auditing, and related quality attributes |
+| “Having a token grants access” | Equates authentication with resource-level permission | Check valid identity and permission for the target operation |
+| “Administrators can view everything” | Unclear whether system admin or tenant admin | Define roles, tenant scope, and allowed actions |
+| “Encrypt all data” | Lacks scope, data states, and key usage permissions | Specify protected data, storage/transit points, and authorized decryptors |
+| “Log thoroughly for investigation” | Can lead to collecting secrets and excessive data | Define required events, required fields, and prohibited fields |
+| “Revoke permissions immediately” | Lacks measurement milestone or rule for in-flight requests | Set time limit, start point, observation points, and failure policy |
+| “API under 100 ms” | Unclear percentile, load, errors, or measurement points | Specify percentile or max limit, environment, and statistical rules |
+| “Back up regularly” | Cannot infer recovery time or recoverable data | Set recovery targets and verify via drills |
+| “Tested, therefore secure” | Generalizes beyond evidence scope | Tie conclusions to requirements and the actually verified scope |
 
-## 11. Áp dụng trong vòng đời phát triển
+## 11. Applying in the Development Lifecycle
 
-Ở giai đoạn làm rõ nhu cầu, dùng tài sản và mô hình đe dọa để chọn vấn đề cần bảo vệ. Viết từng nghĩa vụ bằng hành vi hoặc thuộc tính có thể quan sát, rồi liên kết với hậu quả cần ngăn.
+During requirements elicitation, use assets and threat models to pick what needs protection. Write each obligation using observable behaviors or attributes, then link it to the consequences to prevent.
 
-Ở giai đoạn thiết kế, phân bổ yêu cầu cho dịch vụ, tầng dữ liệu, hệ thống danh tính, nơi lưu log và quy trình vận hành. Kiểm tra các quyết định có ảnh hưởng chéo: cache quyền với thu hồi quyền, xác thực với khả năng phục vụ, sao lưu với quyền sau phục hồi.
+During design, allocate requirements to services, the data layer, the identity system, log storage, and operational procedures. Check cross-cutting decisions: permission caching vs. revocation, authentication vs. availability, backups vs. post-recovery permissions.
 
-Ở giai đoạn triển khai, giữ mã yêu cầu trong hạng mục công việc và bằng chứng kiểm chứng. Với yêu cầu phi chức năng, chuẩn bị dữ liệu, tải và mốc đo từ sớm để tránh đến cuối mới phát hiện không thể thu thập số liệu.
+During implementation, keep requirement IDs in work items and verification evidence. For non-functional requirements, prepare datasets, load, and measurement milestones early to avoid discovering at the end that metrics cannot be collected.
 
-Trước khi phát hành, đánh giá từng yêu cầu theo tiêu chí đã chốt. Phân biệt rõ yêu cầu đạt, chưa đạt, chưa đủ bằng chứng hoặc đang có ngoại lệ. Không dùng kết quả hiệu năng tốt để bù cho một lỗi phân quyền.
+Before release, evaluate each requirement against locked criteria. Clearly distinguish met, unmet, insufficient evidence, or active exception. Do not use good performance results to offset an authorization bug.
 
-Trong vận hành, theo dõi các thuộc tính có thể thay đổi theo tải, dữ liệu và cấu hình. Một yêu cầu từng đạt có thể cần kiểm chứng lại khi thay đổi hệ thống danh tính, cơ chế cache, cách lưu log hoặc quy trình phục hồi.
+In operations, monitor attributes that shift with load, data, and configuration. A previously met requirement may require re-verification when changing the identity system, caching mechanism, log storage, or recovery procedure.
 
-Một đặc tả sẵn sàng đưa vào thực hiện cần trả lời được:
+A specification ready for implementation must answer:
 
-- Yêu cầu đang giảm rủi ro nào và bảo vệ tài sản nào?
-- Ai được làm gì với tài nguyên nào, trong điều kiện nào?
-- Khi bị từ chối hoặc khi phụ thuộc lỗi, tác động nào bị cấm?
-- Chất lượng được đo bằng chỉ số, ngưỡng và cửa sổ nào?
-- Thành phần hoặc nhóm nào chịu trách nhiệm?
-- Bằng chứng nào đủ để xác nhận đáp ứng trong phạm vi đã nêu?
+- Which risk does the requirement reduce and which asset does it protect?
+- Who can do what with which resource, under what conditions?
+- When denied or when a dependency fails, which side effects are prohibited?
+- By which metric, threshold, and window is quality measured?
+- Which component or team is responsible?
+- What evidence is sufficient to confirm compliance within the stated scope?
 
-Khi các câu hỏi này có câu trả lời cụ thể, sự phân biệt chức năng và phi chức năng trở thành công cụ nối mục tiêu an toàn thông tin với kiến trúc, triển khai, kiểm thử và vận hành.
+When these questions have concrete answers, the distinction between functional and non-functional becomes a tool connecting information security objectives to architecture, implementation, testing, and operations.

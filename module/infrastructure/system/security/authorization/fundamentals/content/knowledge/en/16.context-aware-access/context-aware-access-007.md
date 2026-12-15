@@ -1,115 +1,115 @@
-# Device posture — Đánh giá trạng thái bảo mật thiết bị trong phân quyền theo ngữ cảnh
+# Device Posture — Evaluating Device Security State in Context-Aware Authorization
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong mô-đun **SECURITY_AUTHORIZATION_FUNDAMENTALS**, quyết định quyền truy cập dựa trên **principal, action, resource và context**, không chỉ dựa vào việc người dùng đã đăng nhập. Bài **Device posture**, thuộc chương **Context-aware access**, đi sâu vào một nhóm dữ liệu ngữ cảnh: mức độ đáp ứng yêu cầu bảo mật của thiết bị tại thời điểm truy cập.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, access decisions rely on **principal, action, resource, and context**, not merely whether a user is logged in. The **Device posture** lesson, in the **Context-aware access** chapter, dives into one class of context data: how well the requesting device meets security requirements at access time.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **device posture** là gì, nó liên quan ra sao đến **authentication**, **authorization**, RBAC và ABAC.
-2. Phân biệt **danh tính người dùng**, **danh tính thiết bị**, **quản lý thiết bị**, **tính tuân thủ thiết bị** và **bằng chứng thiết bị còn mới**.
-3. Thiết kế chính sách cho phép có điều kiện theo **principal, action, resource, tenant, thiết bị và rủi ro**, không dùng device posture thay thế grant/role hoặc quyền cấp đối tượng.
-4. Nhận biết nguồn tín hiệu đáng tin cậy (MDM/UEM, EDR, chứng chỉ thiết bị, attestation) và giới hạn của tín hiệu tự khai qua User-Agent, header hoặc JavaScript phía client.
-5. Xử lý thiết bị chưa đăng ký, posture không xác định, dữ liệu quá hạn, mất liên kết phiên–thiết bị, trạng thái thay đổi sau đăng nhập, tình huống BYOD và các thao tác nhạy cảm.
-6. Áp dụng kiểm tra ở PEP/PDP/PIP, quan sát bằng audit và xây dựng ma trận kiểm thử tránh truy cập chéo tenant hoặc bỏ qua bước kiểm tra thiết bị.
+1. Explain what **device posture** is and how it relates to **authentication**, **authorization**, RBAC, and ABAC.
+2. Distinguish **user identity**, **device identity**, **device management**, **device compliance**, and **device evidence freshness**.
+3. Design conditional authorization policies by **principal, action, resource, tenant, device, and risk**, without using device posture to replace grants/roles or object-level permissions.
+4. Recognize trustworthy signal sources (MDM/UEM, EDR, device certificates, attestation) and the limitations of self-reported client signals via User-Agent, headers, or client-side JavaScript.
+5. Handle unenrolled devices, unknown posture, stale data, broken session–device bindings, post-login state changes, BYOD scenarios, and sensitive operations.
+6. Apply enforcement at PEP/PDP/PIP, observe via audits, and build test matrices preventing cross-tenant access or bypassed device checks.
 
-## 1. Device posture là gì?
+## 1. What Is Device Posture?
 
-**Device posture** là tập thuộc tính mô tả **trạng thái bảo mật có thể kiểm chứng của thiết bị** đang tham gia một yêu cầu truy cập. Trong thực tế, posture có thể bao gồm tình trạng quản lý, cấu hình mã hóa ổ đĩa, cập nhật hệ điều hành, bảo vệ endpoint, khóa màn hình, phát hiện sửa đổi hệ thống và thời điểm dữ liệu vừa được xác nhận.
+**Device posture** is the set of attributes describing the **verifiable security state of the device** participating in an access request. In practice, posture may include management status, disk encryption settings, OS updates, endpoint protection, screen lock, tampering detection, and how recently the state was confirmed.
 
-Ví dụ, một nhân viên dùng laptop được công ty quản lý để xuất báo cáo nhân sự. Người này có role **HR analyst**, nhưng chính sách còn yêu cầu thiết bị đang được quản lý, đáp ứng tiêu chuẩn bảo mật và có bằng chứng trạng thái đủ mới.
+For example, an employee uses a company-managed laptop to export HR reports. They hold the **HR analyst** role, yet policy also requires the device to be managed, meet security baselines, and have sufficiently fresh status evidence.
 
 ~~~text
 principal = usr-42
 action = employee_report.export
-resource = report-17 thuộc tenant north
+resource = report-17 in tenant north
 context = {
   device: managed, compliant, evidenceFresh,
   session: mfaSatisfied,
   request: trusted time
 }
 
-PERMIT chỉ khi:
-  quyền xuất báo cáo đúng tenant/resource còn hiệu lực
-  AND các điều kiện MFA/thiết bị được xác minh thỏa
-  AND không có chính sách từ chối bắt buộc khác
+PERMIT only when:
+  report export permission for the right tenant/resource is still active
+  AND verified MFA/device conditions are satisfied
+  AND no other mandatory deny policy applies
 ~~~
 
-**Một thiết bị đạt posture tốt không tự tạo permission.** Nếu người dùng không có grant xuất báo cáo, kết quả vẫn là **DENY**. Ngược lại, khi grant tồn tại nhưng posture không đạt, chính sách cho thao tác nhạy cảm có thể chặn hoặc yêu cầu truy cập từ thiết bị đáp ứng điều kiện.
+**A device with good posture does not create permissions by itself.** If the user lacks an export grant, the result remains **DENY**. Conversely, when a grant exists yet posture falls short, policies for sensitive operations can block or require access from a qualifying device.
 
-### 1.1. Posture khác những khái niệm nào?
+### 1.1. How Posture Differs from Related Concepts
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question It Answers | Example |
 | --- | --- | --- |
-| **User authentication** | Người đang yêu cầu được xác thực là ai? | Session được ánh xạ thành usr-42 |
-| **Device identity** | Thiết bị hoặc khóa đại diện là đối tượng nào? | Device ID được cơ chế đăng ký tin cậy xác nhận |
-| **Device management** | Thiết bị có thuộc phạm vi quản lý của tổ chức không? | Được đăng ký trong MDM/UEM |
-| **Device compliance** | Cấu hình/trạng thái có thỏa bộ tiêu chí đã đặt không? | Mã hóa bật, bản vá đáp ứng chính sách |
-| **Device attestation** | Có bằng chứng do cơ chế tin cậy tạo về một số đặc tính thiết bị/khóa không? | Bằng chứng gắn với phần cứng hoặc môi trường được hỗ trợ |
-| **Device posture** | Các tín hiệu trạng thái dùng để xét rủi ro và quyền hiện là gì? | Managed, compliant, healthy, evidence fresh |
-| **Authorization** | Principal có được thực hiện action trên resource này không? | PERMIT/DENY theo RBAC + ABAC + context |
+| **User authentication** | Who is the authenticated requester? | Session mapped to usr-42 |
+| **Device identity** | Which object is the device or its representative key? | Device ID confirmed by trusted enrollment mechanism |
+| **Device management** | Is the device under organizational management scope? | Enrolled in MDM/UEM |
+| **Device compliance** | Does configuration/state satisfy the established criteria set? | Encryption on, patch level meets policy |
+| **Device attestation** | Is there evidence produced by a trusted mechanism about certain device/key traits? | Proof tied to hardware or supported platform environment |
+| **Device posture** | What current status signals are used to evaluate risk and access? | Managed, compliant, healthy, evidence fresh |
+| **Authorization** | May the principal perform this action on this resource? | PERMIT/DENY per RBAC + ABAC + context |
 
-**MDM/UEM** (Mobile/Unified Endpoint Management) giúp quản lý thiết bị và báo cáo trạng thái theo chính sách. **EDR** (Endpoint Detection and Response) giúp theo dõi tín hiệu an ninh endpoint. Chúng không bảo đảm một thiết bị không thể bị xâm nhập; kết quả **compliant** chỉ khẳng định thiết bị thỏa **những tiêu chí mà hệ thống đo được**, vào thời điểm có bằng chứng.
+**MDM/UEM** (Mobile/Unified Endpoint Management) administers devices and reports state against policies. **EDR** (Endpoint Detection and Response) monitors endpoint security signals. Neither guarantees a device is unhackable; a **compliant** status only affirms the device met **the measurable criteria** at the time of the evidence.
 
-**Attestation** cũng không phải phép thử cho mọi mã độc. Nó thường xác nhận một số thuộc tính/khóa/trạng thái khởi động hoặc môi trường theo khả năng nền tảng. Phải đọc đúng phạm vi bảo đảm của từng nguồn thay vì biến **attested=true** thành “thiết bị tuyệt đối an toàn”.
+**Attestation** is likewise not a test for every malware variant. It generally verifies specific properties, keys, boot states, or environments supported by the platform. Read each source's exact assurance scope rather than turning **attested=true** into “this device is completely safe.”
 
-## 2. Vì sao device posture là điều kiện phân quyền hữu ích?
+## 2. Why Is Device Posture a Useful Authorization Condition?
 
-Một tài khoản hợp lệ vẫn có thể được dùng trên thiết bị có rủi ro cao: máy không cập nhật, bị tắt bảo vệ, không mã hóa, bị root/jailbreak hoặc không còn thuộc kiểm soát tổ chức.
+A legitimate account can still be used on a high-risk device: an unpatched machine, disabled protection, unencrypted disk, rooted/jailbroken device, or one no longer under organizational control.
 
-Ví dụ một người có quyền **invoice.export** trên tenant north đăng nhập vào máy tính dùng chung không được quản lý. Role của họ không thay đổi, nhưng rủi ro dữ liệu bị sao chép hoặc lưu tại endpoint cao hơn. Chính sách có thể:
+For example, a user holding **invoice.export** in tenant north logs in on a shared unmanaged computer. Their role has not changed, yet the risk of data being copied or persisted on the endpoint is higher. Policy can:
 
-- Cho phép đọc **thông tin công khai** mà không đòi posture doanh nghiệp.
-- Cho phép một số thao tác thông thường từ thiết bị có bằng chứng phù hợp.
-- Yêu cầu thiết bị quản lý và có posture đạt chuẩn trước khi đọc dữ liệu nội bộ nhạy cảm, tải file hoặc xuất báo cáo.
-- Chặn thao tác cấp quyền quản trị hoặc thay chính sách nếu thiết bị không đáp ứng ngưỡng cao hơn.
-- Cho phép truy cập hạn chế qua môi trường trung gian được kiểm soát nếu tổ chức có giải pháp đó, nhưng không tự coi đây là an toàn khi chưa có mô hình bảo vệ dữ liệu cụ thể.
+- Allow reading **public information** without requiring corporate posture.
+- Allow certain routine operations from devices with suitable evidence.
+- Require a managed device with compliant posture before reading sensitive internal data, downloading files, or exporting reports.
+- Block admin privilege grants or policy changes if the device fails a higher threshold.
+- Allow restricted access via a controlled intermediary environment if the organization offers one, without assuming it is safe unless backed by a concrete data-protection model.
 
-Chính sách phải cân bằng **bảo mật, trải nghiệm và khả năng tiếp cận công việc**. Với BYOD (Bring Your Own Device — thiết bị cá nhân), không nên mặc định tổ chức được phép thu thập toàn bộ dữ liệu cá nhân của thiết bị; cần giới hạn thuộc tính cần thiết và truyền đạt rõ điều kiện truy cập.
+Policies must balance **security, user experience, and operational accessibility**. For BYOD (Bring Your Own Device), never assume the organization may collect every personal detail on the device; limit collection to necessary attributes and clearly communicate access conditions.
 
-## 3. Những tín hiệu device posture thường được đánh giá
+## 3. Commonly Evaluated Device Posture Signals
 
-| Thuộc tính | Ý nghĩa | Những giới hạn cần hiểu |
+| Attribute | Meaning | Limitations to Understand |
 | --- | --- | --- |
-| **managed** | Thiết bị được đăng ký/quản lý trong nền tảng cho phép | Enrolled không đồng nghĩa còn đáp ứng tiêu chí |
-| **compliant** | Thỏa bộ policy compliance hiện hành | Phụ thuộc độ mới và phiên bản tiêu chí |
-| **diskEncryptionEnabled** | Có bằng chứng mã hóa lưu trữ theo yêu cầu | Không thay thế bảo vệ dữ liệu khi ứng dụng đang mở |
-| **screenLockConfigured** | Có cơ chế khóa màn hình phù hợp | Không chứng minh chủ máy là người đang cầm thiết bị |
-| **osVersion/patchLevel** | Hệ điều hành và bản vá đáp ứng chuẩn | Tiêu chí khác nhau theo nền tảng, ngày và mức rủi ro |
-| **endpointProtectionHealthy** | Phần mềm bảo vệ/EDR báo trạng thái phù hợp | Agent mất kết nối hoặc bị vô hiệu có thể khiến dữ liệu cũ |
-| **compromiseSignal** | Có dấu hiệu root/jailbreak/tamper/rủi ro cao | Phát hiện không đầy đủ và có false positive/negative |
-| **deviceCertificateValid** | Có credential thiết bị được cấp và chưa bị thu hồi theo cơ chế dùng | Chứng chỉ hợp lệ không tự chứng minh compliance hiện tại |
-| **hardwareAttestation** | Có bằng chứng nền tảng hỗ trợ về khóa/trạng thái | Không có trên mọi nền tảng và chỉ bảo đảm những điều nó thực sự chứng thực |
-| **lastEvaluatedAt** | Thời điểm kiểm tra posture gần nhất | Giá trị cũ không chắc phản ánh trạng thái hiện tại |
-| **policyVersion** | Bộ tiêu chí compliance dùng khi đánh giá | Bản cũ có thể chưa áp dụng yêu cầu mới |
-| **trustLevel/riskTier** | Kết quả tổng hợp từ các tín hiệu | Cần biết cách tính, nguồn và tình trạng thiếu dữ liệu |
+| **managed** | Device is enrolled/managed in an approved platform | Being enrolled does not mean criteria are still met |
+| **compliant** | Satisfies the current compliance policy set | Depends on freshness and criteria version |
+| **diskEncryptionEnabled** | Evidence of storage encryption as required | Does not protect data while the app is open and unlocked |
+| **screenLockConfigured** | Appropriate screen-lock mechanism is configured | Does not prove the device owner is currently holding it |
+| **osVersion/patchLevel** | OS and patch level meet baseline | Criteria differ by platform, date, and risk tier |
+| **endpointProtectionHealthy** | Endpoint protection/EDR agent reports healthy state | Disconnected or disabled agent can leave data stale |
+| **compromiseSignal** | Signs of root/jailbreak/tampering/high risk | Detection is incomplete and has false positives/negatives |
+| **deviceCertificateValid** | Device credential issued and unrevoked per used mechanism | Valid cert alone does not prove current compliance |
+| **hardwareAttestation** | Platform-supported evidence on keys/state | Unavailable on some platforms; guarantees only what it actually attests |
+| **lastEvaluatedAt** | Timestamp of most recent posture check | Old value may not reflect current state |
+| **policyVersion** | Compliance rule set used during evaluation | Older version may omit new requirements |
+| **trustLevel/riskTier** | Aggregated result from signals | Must know calculation method, source, and missing-data handling |
 
-Không cần mọi thiết bị có tất cả tín hiệu. Chính sách nên định nghĩa **tín hiệu nào là bắt buộc cho từng action, môi trường và nhóm thiết bị**, kể cả cách xử lý nếu nền tảng không hỗ trợ.
+Not every device needs every signal. Policies should define **which signals are mandatory per action, environment, and device group**, including how to handle unsupported platforms.
 
-### 3.1. Trạng thái managed và compliant khác nhau
+### 3.1. Managed and Compliant Are Distinct States
 
-Một laptop được đăng ký MDM có thể là **managed=true** nhưng **compliant=false** vì mã hóa bị tắt hoặc bản vá không đạt.
+An MDM-enrolled laptop can be **managed=true** yet **compliant=false** because encryption was disabled or patches lag behind.
 
-Ngược lại, một thiết bị cá nhân có thể có mã hóa và hệ điều hành mới nhưng **không được quản lý/không có bằng chứng đủ tin** để tổ chức xác nhận compliance. Không nên coi “thiết bị có vẻ mới” là “compliant được chứng thực”.
+Conversely, a personal device may have encryption enabled and a current OS yet remain **unmanaged/lacking sufficiently trusted evidence** for the organization to verify compliance. Never equate “device appears up to date” with “verified compliant.”
 
 ~~~text
-managed == true       không suy ra compliant == true
-compliant == true     cần biết nguồn xác minh, policyVersion, độ mới
-deviceId có mặt       không suy ra thiết bị đã được đăng ký
-mfaVerified == true   không suy ra deviceHealthy == true
+managed == true       does not imply compliant == true
+compliant == true     requires knowing verifier source, policyVersion, freshness
+deviceId present      does not imply device is enrolled
+mfaVerified == true   does not imply deviceHealthy == true
 ~~~
 
-### 3.2. Posture và quyền cấp dữ liệu là hai tầng riêng
+### 3.2. Posture and Data Permissions Are Two Separate Layers
 
-Một tài liệu **doc-81** ở project A thuộc tenant north. User có role **viewer** tại project B, thiết bị compliant. Người này vẫn **không được đọc doc-81** nếu không có grant hoặc cơ chế chia sẻ hợp lệ.
+Document **doc-81** is in project A of tenant north. A user holds the **viewer** role in project B on a compliant device. This user still **may not read doc-81** without a valid grant or sharing mechanism.
 
-Tương tự, một user có role **tenant_admin** ở north không có quyền admin tại south chỉ vì đăng nhập bằng laptop chuẩn bảo mật.
+Likewise, a **tenant_admin** in north has no admin rights in south merely by logging in from a security-compliant laptop.
 
-Device posture là **điều kiện bổ sung** trên quyết định vốn đã cần đối chiếu principal, action, resource và tenant.
+Device posture is an **additional condition** layered atop decisions that already require matching principal, action, resource, and tenant.
 
-## 4. Trust boundary: không tin các tín hiệu do client tự khai
+## 4. Trust Boundary: Do Not Trust Client-Declared Signals
 
-Một lỗi nghiêm trọng là coi header hoặc payload do trình duyệt gửi như kết quả kiểm tra thiết bị.
+A severe flaw is treating browser-sent headers or payloads as device inspection results.
 
 ~~~http
 POST /api/reports/report-17/export HTTP/1.1
@@ -119,18 +119,18 @@ X-Device-Managed: true
 X-Device-Id: corporate-laptop-123
 ~~~
 
-**Các header trên có thể bị sửa tùy ý.** User-Agent, tên hệ điều hành do JavaScript tự gửi, phiên bản browser tự báo hoặc địa chỉ IP cũng không tự chứng minh thiết bị được quản lý và compliant.
+**The headers above can be modified arbitrarily.** User-Agent, OS name reported by JavaScript, self-reported browser version, or IP address also do not prove a device is managed and compliant.
 
-Một mô hình đáng tin cậy cần:
+A trustworthy model requires:
 
-1. **Thiết bị được nhận dạng theo cơ chế đăng ký/phát hành tin cậy**, chẳng hạn credential thiết bị, enrollment hoặc nền tảng posture được tích hợp.
-2. **Nguồn đánh giá posture được xác thực**, có quyền phát hành tín hiệu cho thiết bị và tenant tương ứng.
-3. **Tín hiệu có integrity, audience, thời hạn và scope rõ**, nếu được vận chuyển bằng signed assertion/token.
-4. **Tín hiệu được ràng buộc với thiết bị/credential và phiên đang truy cập** theo khả năng kiến trúc. Tránh sao chép một assertion của thiết bị tốt sang request từ thiết bị khác.
-5. **Thông tin còn đủ mới** và chưa bị thu hồi theo yêu cầu của action.
-6. **PEP/PDP sử dụng kết quả có thẩm quyền**, không tin cờ boolean từ request công khai.
+1. **Device identified via trusted enrollment/issuance**, such as device credentials, enrollment, or an integrated posture platform.
+2. **Authenticated posture assessment source**, authorized to emit signals for that device and tenant.
+3. **Signals with clear integrity, audience, lifetime, and scope**, when transported via signed assertions/tokens.
+4. **Signals bound to the accessing device/credential and session** as far as architecture permits. Prevent copying one good device's assertion onto requests from another device.
+5. **Information is sufficiently fresh** and unrevoked per action requirements.
+6. **PEP/PDP consume authoritative results**, ignoring booleans from public requests.
 
-### 4.1. Mô hình luồng đánh giá
+### 4.1. Evaluation Flow Model
 
 ~~~mermaid
 sequenceDiagram
@@ -141,25 +141,25 @@ sequenceDiagram
     participant P as PIP: Device posture
     participant R as Resource store
 
-    U->>I: Xác thực user, chứng minh thiết bị nếu được yêu cầu
-    I-->>U: Phiên được ràng buộc theo thiết kế
-    U->>E: Yêu cầu action trên resource
-    E->>E: Xác thực user/phiên, xác định action
-    E->>R: Tra resource + tenant thật
-    R-->>E: Metadata có thẩm quyền
+    U->>I: Authenticate user, prove device if required
+    I-->>U: Session bound per design
+    U->>E: Request action on resource
+    E->>E: Authenticate user/session, determine action
+    E->>R: Look up resource + true tenant
+    R-->>E: Authoritative metadata
     E->>D: principal, action, resource, context
-    D->>P: Tra posture đã xác minh theo device/session binding
-    P-->>D: Compliance, độ mới, policy version, rủi ro
+    D->>P: Look up verified posture by device/session binding
+    P-->>D: Compliance, freshness, policy version, risk
     D-->>E: PERMIT/DENY/INDETERMINATE + obligations
-    E->>E: Chặn hoặc thực thi nghĩa vụ và thao tác
-    E-->>U: Kết quả API theo hợp đồng
+    E->>E: Block or enforce obligations and operation
+    E-->>U: API response per contract
 ~~~
 
-Trong kiến trúc khác, PEP hoặc identity provider có thể tra posture trước rồi chuyển một **assertion đã được kiểm chứng** tới PDP. Cần quy định rõ **bên nào có quyền phát hành assertion** và PDP kiểm tra caller nào. Xác thực kết nối dịch vụ **không tự chứng minh** mọi thuộc tính mà dịch vụ khai trong payload đều đúng.
+In another architecture, the PEP or identity provider may fetch posture first and pass a **verified assertion** to the PDP. Clearly specify **who is authorized to issue assertions** and which callers the PDP accepts. Authenticating a service-to-service connection **does not automatically prove** every attribute claimed inside that service's payload is true.
 
-### 4.2. Assertion posture phải liên kết đúng đối tượng
+### 4.2. Posture Assertions Must Bind to the Right Subject/Session
 
-Ví dụ định dạng dữ liệu **nội bộ minh họa**, không phải chuẩn chung của MDM hay JWT:
+Illustrative **internal data format** example, not a universal MDM or JWT standard:
 
 ~~~json
 {
@@ -181,13 +181,13 @@ Ví dụ định dạng dữ liệu **nội bộ minh họa**, không phải chu
 }
 ~~~
 
-Dữ liệu này **chỉ đáng tin nếu được lấy từ kênh có thẩm quyền hoặc assertion có xác thực tính toàn vẹn và nguồn phát hành**. JSON tự thân không có chữ ký hoặc ràng buộc mật mã.
+This data is **trustworthy only if retrieved over an authoritative channel or via an assertion whose integrity and issuer are verified**. Raw JSON by itself carries no cryptographic signature or binding.
 
-Kiểm tra cần gồm issuer, audience, chữ ký nếu dùng signed assertion, ID thiết bị, tenant, thời hạn, version và sự gắn kết với credential/phiên đang dùng. Nếu thiết kế chống phát lại yêu cầu nonce/challenge hoặc proof-of-possession, phải xác minh chúng ở tầng giao thức; chỉ so khớp **sessionBindingId** dạng chuỗi không thay thế được chứng minh mật mã.
+Checks should cover issuer, audience, signature if using signed assertions, device ID, tenant, expiration, version, and binding to the active credential/session. If anti-replay requires nonces/challenges or proof-of-possession, verify them at the protocol layer; matching a plain string **`sessionBindingId`** does not substitute for cryptographic proof.
 
-## 5. Device posture trong ABAC và RBAC
+## 5. Device Posture in ABAC and RBAC
 
-Với RBAC, role binding xác định ứng viên permission:
+In RBAC, role bindings determine candidate permissions:
 
 ~~~text
 Principal: usr-42
@@ -196,13 +196,13 @@ Binding scope: tenant:north
 Permission: invoice.export
 ~~~
 
-ABAC thêm condition:
+ABAC adds conditions:
 
 ~~~text
 PERMIT invoice.export IF
   principal.active == true
-  AND principal có grant invoice.export đúng scope
-  AND resource.tenantId == "north" từ nguồn đáng tin
+  AND principal holds invoice.export grant in right scope
+  AND resource.tenantId == "north" from trusted source
   AND resource.exportFrozen == false
   AND context.mfaSatisfied == true
   AND device.isBoundToCurrentSession == true
@@ -211,94 +211,94 @@ PERMIT invoice.export IF
   AND device.evidenceFresh == true
 ~~~
 
-**MFA và device posture phục vụ hai câu hỏi khác nhau.** MFA tăng mức bảo đảm xác thực user, nhưng không chứng minh máy đang dùng không bị xâm nhập. Một thiết bị compliant cũng không chứng minh ai đang dùng session hoặc tạo grant xuất dữ liệu.
+**MFA and device posture address two different questions.** MFA increases confidence in user authentication, yet does not prove the machine is uncompromised. A compliant device likewise does not prove who is using the session or grant export privileges.
 
-Các điều kiện cùng được yêu cầu theo **AND**. Viết nhầm **role_exporter AND MFA OR compliant** có thể cho phép người không có grant chỉ vì compliant là true.
+Conditions must be combined via **AND**. Mistakenly writing **role_exporter AND MFA OR compliant** can allow someone without a grant simply because compliant is true.
 
-### 5.1. Chính sách theo độ nhạy của action
+### 5.1. Policies by Action Sensitivity
 
-| Action/resource | Ví dụ chính sách | Kết quả khi posture không đạt |
+| Action / Resource | Example Policy | Outcome When Posture Fails |
 | --- | --- | --- |
-| **article.read** trên nội dung đã xác minh public | Rule công khai riêng, có thể không yêu cầu enrolled device | Có thể tiếp tục nếu rule public đủ điều kiện |
-| **document.read** nội bộ | Membership + object permission + posture phù hợp | DENY hoặc điều hướng thiết bị đáp ứng yêu cầu |
-| **document.download** nhạy cảm | Quyền download riêng + thiết bị managed/compliant/fresh | DENY |
-| **invoice.export** | Grant đúng tenant + MFA + posture mức cao + no export hold | DENY |
-| **document.delete** | Quyền xóa + trạng thái legalHold + posture theo policy | DENY nếu thiếu điều kiện cần |
-| **policy.publish** | Quyền quản lý policy + MFA mạnh + thiết bị đáp ứng yêu cầu chặt | DENY, có thể cần quy trình phê duyệt |
-| **health-check công khai** | Quy tắc hệ thống/public riêng | Không phụ thuộc posture user nếu không có dữ liệu bảo vệ |
+| **article.read** on verified public content | Separate public rule; may not require enrolled device | May proceed if public rule conditions hold |
+| **document.read** internal | Membership + object permission + appropriate posture | DENY or redirect to qualifying device |
+| **document.download** sensitive | Dedicated download right + managed/compliant/fresh device | DENY |
+| **invoice.export** | Grant in right tenant + MFA + high posture + no export hold | DENY |
+| **document.delete** | Delete right + legalHold status + policy-compliant posture | DENY if required conditions missing |
+| **policy.publish** | Policy-admin right + strong MFA + strict device requirements | DENY, may require approval workflow |
+| **public health-check** | Dedicated system/public rule | Independent of user posture if no protected data |
 
-Bảng là **mẫu thiết kế**, không phải chuẩn bắt buộc. Với API lưu dữ liệu bí mật, một thao tác “read” vẫn có thể cần posture nghiêm ngặt hơn một thao tác “write” không nhạy cảm.
+This table is a **design pattern**, not a mandatory standard. In an API storing confidential records, a “read” operation may still need stricter posture than an insensitive “write.”
 
-Không chuyển từ **DENY do thiếu quyền object** sang **PERMIT chỉ vì thiết bị tốt**.
+Never turn **DENY due to missing object permission** into **PERMIT solely because the device is healthy**.
 
-## 6. Device posture bị thiếu, cũ hoặc không hợp lệ
+## 6. Missing, Stale, or Invalid Device Posture
 
-Trong đánh giá an toàn, phải phân biệt **không đạt** với **không thể xác định**:
+In security evaluation, distinguish **failing a check** from **unable to determine**:
 
-| Trạng thái | Diễn giải | Hướng xử lý thao tác bảo vệ |
+| State | Interpretation | Handling for Protected Operations |
 | --- | --- | --- |
-| Posture đạt, bằng chứng được xác minh và đủ mới | Điều kiện thiết bị được thỏa | Vẫn cần RBAC/ABAC/resource permission |
-| Device compliant=false từ nguồn tin cậy | Không đạt điều kiện | DENY theo policy |
-| Thiết bị chưa enroll với action yêu cầu managed | Không đủ điều kiện managed | DENY hoặc hướng dẫn đăng ký thiết bị |
-| Không truy vấn được posture vì PIP timeout | Không biết trạng thái | INDETERMINATE; PEP fail closed |
-| Assertion hết hạn hoặc sai audience | Không có bằng chứng hợp lệ | Từ chối; không coi là compliant |
-| Assertion thuộc device A nhưng request từ device B | Sai binding, nguy cơ phát lại | Từ chối và ghi cảnh báo |
-| Báo cáo compliant từ chính request body | Không phải nguồn tin cậy | Bỏ qua; không dùng để cấp quyền |
-| Bằng chứng có policy version không còn được chấp nhận | Đánh giá theo tiêu chí cũ | Từ chối hoặc đánh giá lại |
-| EDR disconnected nhưng trường compliant còn true trong cache | Có nguy cơ trạng thái cũ | Theo quy định freshness/risk; không tự kéo dài vô hạn |
-| Device bị báo compromised từ nguồn tin cậy | Tín hiệu nguy cơ cao | DENY cho action được bảo vệ, áp dụng quy trình phản ứng |
+| Posture passes, evidence verified and fresh | Device condition satisfied | Still requires RBAC/ABAC/resource permissions |
+| `compliant=false` from trusted source | Fails condition | DENY per policy |
+| Unenrolled device for action requiring managed | Fails managed condition | DENY or guide user through enrollment |
+| Unable to query posture due to PIP timeout | State unknown | INDETERMINATE; PEP fails closed |
+| Expired assertion or wrong audience | No valid evidence | Reject; never treat as compliant |
+| Assertion for device A on request from device B | Binding mismatch, replay risk | Reject and log alert |
+| Compliant claim inside request body | Untrusted source | Ignore; never use to grant access |
+| Evidence has unacceptable policy version | Evaluated under outdated criteria | Reject or re-evaluate |
+| EDR disconnected while cached `compliant` is true | Risk of stale state | Enforce freshness/risk rules; never extend indefinitely |
+| Device flagged compromised from trusted source | High-risk signal | DENY protected actions, invoke incident response |
 
-**Unknown không phải true.** Một lỗi thường gặp là điều kiện **device.isCompromised !== true** rồi mặc nhiên cho phép khi trường này undefined. Với action nhạy cảm, an toàn hơn là yêu cầu một trạng thái **known good** có nguồn và thời hạn cụ thể.
+**Unknown is not true.** A common bug is checking **device.isCompromised !== true**, which implicitly permits when the field is undefined. For sensitive actions, it is safer to require a **known good** state with explicit provenance and expiration.
 
-### 6.1. Thế nào là đủ mới?
+### 6.1. How Fresh Is Fresh Enough?
 
-Posture được đánh giá ở thời điểm **t0**, request đến vào **t1**. Khoảng **t1 - t0** phải nằm trong giới hạn mà chính sách chấp nhận. Giới hạn có thể khác nhau theo action:
+Posture was evaluated at time **t0**, and the request arrives at **t1**. The span **t1 - t0** must remain within policy limits. Limits can vary by action:
 
-- Một số tác vụ rủi ro thấp có thể chấp nhận dữ liệu trễ hơn.
-- Xuất dữ liệu nhạy cảm hoặc thay policy có thể đòi tín hiệu mới hơn.
-- Khi có sự kiện **device lost, unenrolled, compromised, credential revoked**, hệ thống cần cơ chế invalidation/kiểm tra lại tương ứng.
+- Some low-risk tasks may tolerate older telemetry.
+- Sensitive exports or policy changes may demand fresher signals.
+- On **device lost, unenrolled, compromised, or credential revoked** events, the system needs corresponding invalidation/re-check mechanisms.
 
-**Ví dụ TTL vài phút chỉ mang tính minh họa**, không phải quy định chung. TTL ngắn vẫn không bảo đảm thu hồi tức thì nếu cache không nhận được trạng thái thay đổi. Với yêu cầu rất nghiêm ngặt, cần cơ chế kiểm chứng online hoặc version/epoch và cam kết nhất quán rõ.
+**Examples of a few minutes' TTL are purely illustrative**, not universal rules. A short TTL still does not guarantee instant revocation if caches do not receive state changes. For very strict requirements, use online checks or version/epoch fencing with explicit consistency commitments.
 
-## 7. Người dùng và thiết bị không thể dùng thay nhau
+## 7. Users and Devices Are Not Interchangeable
 
-Một tổ chức thường gặp hai loại identity:
+An organization often handles two identity types:
 
-- **User principal:** người yêu cầu, được xác thực theo chính sách đăng nhập.
-- **Device/workload identity:** thiết bị hoặc dịch vụ đang cung cấp đường truy cập và bằng chứng liên quan.
+- **User principal:** the requesting human, authenticated under login policy.
+- **Device/workload identity:** the device or service providing the access channel and associated evidence.
 
-Những câu sau **khác nhau**:
+These statements **mean different things**:
 
 ~~~text
-User usr-42 đăng nhập thành công.
-Device dev-812 được đăng ký với tenant north.
-Phiên của usr-42 được chứng minh đang dùng dev-812.
-Device dev-812 đáp ứng compliance policy v7 tại thời điểm t0.
-Usr-42 có permission export report-17 tại thời điểm t1.
+User usr-42 logged in successfully.
+Device dev-812 is enrolled under tenant north.
+usr-42's session is proven to be using dev-812.
+Device dev-812 met compliance policy v7 at time t0.
+Usr-42 has permission to export report-17 at time t1.
 ~~~
 
-Một hệ thống an toàn không được tự suy ra câu cuối từ bốn câu đầu, cũng không suy từ user authentication thành posture thành công.
+A secure system must never infer the last statement from the first four, nor infer successful posture from user authentication.
 
-### 7.1. BYOD, unmanaged và privacy
+### 7.1. BYOD, Unmanaged Devices, and Privacy
 
-Với thiết bị cá nhân, tổ chức có thể không được phép hoặc không có khả năng thu thập nhiều tín hiệu EDR/MDM. Quy trình nên minh bạch:
+For personal devices, the organization may lack authority or capability to collect extensive EDR/MDM telemetry. Policies should be transparent about:
 
-1. Action nào yêu cầu thiết bị được quản lý.
-2. Có phương án truy cập thay thế nào được phê duyệt, ví dụ môi trường làm việc được quản lý hoặc chỉ đọc dữ liệu ít nhạy cảm.
-3. Những thông tin thiết bị nào được thu thập và lưu bao lâu.
-4. Phải làm gì khi device không đáp ứng hoặc người dùng từ chối enrolment.
+1. Which actions require a managed device.
+2. What approved alternative access options exist, such as a managed workspace or reading only low-sensitivity data.
+3. Which device attributes are collected and how long they are retained.
+4. What happens if a device fails compliance or a user declines enrollment.
 
-Không được hạ chính sách từ **require managed device** thành **allow** chỉ vì một browser không hỗ trợ phép kiểm tra; đó là thay đổi quyền cần được phê duyệt rõ.
+Never downgrade a policy from **require managed device** to **allow** just because a browser does not support a posture check; that is a privilege change requiring explicit approval.
 
-### 7.2. Device posture không áp dụng nguyên xi cho mọi principal
+### 7.2. Device Posture Does Not Apply Verbatim to Every Principal
 
-Một worker backend sử dụng **service principal** thường không có laptop người dùng. Với workload như vậy, có thể sử dụng **workload identity, image integrity, runtime attestation hoặc policy cho môi trường triển khai** thay cho posture của thiết bị người dùng. Đây là lớp điều kiện được thiết kế riêng, **không được mặc định gán deviceCompliant=true cho service**.
+A backend worker using a **service principal** generally has no user laptop. For such workloads, use **workload identity, image integrity, runtime attestation, or deployment environment policies** instead of end-user device posture. This is a purpose-built condition layer; **never hardcode `deviceCompliant=true` for services**.
 
-Nếu worker làm thay người dùng, vẫn phải xác minh cả **actor service, effective principal và delegated scope**; quyền kỹ thuật rộng của worker không tự cho phép làm việc trái grant của user.
+If a worker acts on a user's behalf, verify **service actor, effective principal, and delegated scope**; broad technical privileges of a worker must never let it exceed the user's grants.
 
-## 8. Ràng buộc posture với đúng tenant và object
+## 8. Binding Posture to the Right Tenant and Object
 
-Giả sử user có role **editor** tại project-7 của tenant north, nhưng request nhắm document ở tenant south. Thiết bị corporate laptop hoàn toàn compliant.
+Suppose a user holds the **editor** role in project-7 of tenant north, yet targets a document in tenant south. Their corporate laptop is fully compliant.
 
 ~~~text
 user role: editor @ north/project-7
@@ -306,53 +306,53 @@ device posture: managed=true, compliant=true
 resource: south/document-99
 
 Decision: DENY
-Reason: không có quyền/scope hợp lệ trên resource của south
+Reason: no valid permission/scope on south's resource
 ~~~
 
-**Device posture không giải quyết BOLA/IDOR** nếu PEP/PDP vẫn lấy tenantId từ URL mà không xác minh resource thật. Kiểm tra posture phải được **kết hợp**, không thay thế kiểm tra object-level.
+**Device posture does not prevent BOLA/IDOR** if the PEP/PDP still trusts a URL `tenantId` without verifying the true resource. Posture checks must **combine with**, never replace, object-level checks.
 
-Một assertion posture gắn tenant north có thể là bằng chứng phù hợp cho một tổ chức; không tự được dùng tại tenant south nếu quy tắc trust/federation khác nhau.
+A posture assertion bound to tenant north may be valid evidence for one organization; it does not automatically apply to tenant south if trust/federation rules differ.
 
-### 8.1. Context được dùng xuyên request
+### 8.1. Context Reused Across Requests
 
-Với API list, bulk export hoặc tải tập tài liệu, mỗi tài nguyên phải được lọc theo quyền và tenant đúng. Một lần chứng minh posture tốt có thể là điều kiện chung của request, nhưng **không biến nó thành quyền đọc mọi item**.
+For list APIs, bulk exports, or multi-document fetches, each resource must be filtered by permissions and the true tenant. Passing device posture once can satisfy a request-level prerequisite, yet **never turns into permission to read every item**.
 
-Nếu batch chứa doc-A thuộc north và doc-B thuộc south, cần policy quyết định **từ chối toàn bộ** hoặc **xử lý phần hợp lệ**, không silently xuất doc-B chỉ vì device được quản lý.
+If a batch contains doc-A from north and doc-B from south, policy must decide between **rejecting the whole batch** or **processing valid items**, never silently exporting doc-B just because the device is managed.
 
-## 9. Đổi posture giữa lúc request hoặc session đang tồn tại
+## 9. Posture Changing Mid-Request or Mid-Session
 
-Một thiết bị có thể đang compliant khi user đăng nhập nhưng về sau:
+A device may be compliant at login yet later:
 
-- EDR bị tắt hoặc phát hiện nguy cơ.
-- Thiết bị bị unenroll khỏi MDM.
-- Chính sách compliance thay đổi.
-- Credential thiết bị bị thu hồi.
-- Phiên/thiết bị bị đánh dấu lost hoặc stolen.
-- Tài nguyên chuyển tenant, đổi classification hoặc quyền user bị revoke.
+- EDR is disabled or detects a threat.
+- The device is unenrolled from MDM.
+- Compliance policy changes.
+- Device credentials are revoked.
+- The session/device is marked lost or stolen.
+- The resource moves across tenants, changes classification, or user permissions are revoked.
 
-Vì vậy **xác minh posture tại login** không tự đủ cho mọi hành động trong phiên dài. Cần chọn điểm tái đánh giá theo rủi ro: mỗi request nhạy cảm, mỗi bước xuất dữ liệu, khi refresh session, khi có security event hoặc trong cửa sổ freshness được phê duyệt.
+Hence **verifying posture at login** is insufficient for all actions across a long-lived session. Choose re-evaluation points by risk: every sensitive request, every export step, session refresh, security events, or within an approved freshness window.
 
-### 9.1. TOCTOU và công việc bất đồng bộ
+### 9.1. TOCTOU and Asynchronous Work
 
-Ví dụ job export được tạo khi device compliant. Trước khi worker chạy, quyền user bị thu hồi hoặc device bị báo compromised. Nếu policy yêu cầu trạng thái tại **thời điểm thực thi**, worker phải đánh giá lại quyền và những điều kiện posture thực sự còn áp dụng.
+For example, an export job is created while the device is compliant. Before the worker runs, the user's permissions are revoked or the device is flagged compromised. If policy mandates state at **execution time**, the worker must re-evaluate permissions and applicable posture conditions.
 
-Không phải mọi job server-side đều nên kiểm tra “device của worker” giống browser user. Cần định nghĩa rõ job dựa vào **delegation đã chốt có hạn**, **posture của phiên yêu cầu ban đầu** hay **quyền hiện hành tại lúc chạy**. Nếu dữ liệu hết hạn hoặc không thể xác minh và thao tác vẫn được bảo vệ, phải fail closed.
+Not every server-side job should check the “worker's device” as if it were a user browser. Define clearly whether jobs rely on **pre-authorized bounded delegation**, **the initiating session's posture**, or **current runtime permissions**. If data expires or cannot be verified while the operation remains protected, fail closed.
 
-Với mutation trực tiếp, một PERMIT tại t0 chưa đủ nếu trạng thái resource/quyền có thể thay đổi trước commit. Dùng transaction, conditional update, versioning hoặc cơ chế đồng bộ khác theo bảo đảm đã đặt; **gọi PDP nhiều lần mà không xử lý race chưa giải quyết TOCTOU**.
+For direct mutations, a Permit at t0 is insufficient if resource/permission state can change before commit. Use transactions, conditional updates, versioning, or synchronization per guarantees; **calling the PDP repeatedly without handling races does not solve TOCTOU**.
 
-## 10. Ví dụ TypeScript: kiểm tra device posture như một điều kiện bổ sung
+## 10. TypeScript Example: Checking Device Posture as an Additional Condition
 
-Ví dụ sau mô tả một **policy evaluator minh họa** cho tài liệu thuộc tenant và project. Nó tách **quyền theo đối tượng** khỏi **điều kiện thiết bị**:
+The example below depicts an **illustrative policy evaluator** for documents inside tenants and projects. It separates **object-level permissions** from **device conditions**:
 
-- Phải có principal active, membership đúng tenant và grant bao phủ action/resource.
-- Một grant DENY tường minh thắng ALLOW theo mô hình **deny-overrides** được chọn.
-- Đọc tài liệu **public** có grant hợp lệ có thể không cần posture thiết bị doanh nghiệp. Tài liệu public ở đây **không mặc nhiên cho anonymous**; muốn có public access thực sự phải tạo policy riêng.
-- Đọc tài liệu internal/restricted và các action download/delete yêu cầu thiết bị managed, compliant, encrypted, không bị đánh dấu compromised và posture còn hiệu lực.
-- Download/delete còn yêu cầu EDR đạt chuẩn và MFA được kiểm chứng.
-- Delete bị chặn khi legal hold đang có hiệu lực.
-- Khi **không có grant**, kết quả không được PERMIT; khi **nguồn dữ liệu bắt buộc không khả dụng**, kết quả là INDETERMINATE và PEP sẽ chặn.
+- Requires an active principal, matching-tenant membership, and a grant covering action/resource.
+- An explicit DENY grant beats ALLOW under the chosen **deny-overrides** model.
+- Reading **public** documents with a valid grant may skip corporate device posture. Note that “public” here **does not mean anonymous**; true unauthenticated public access requires a dedicated policy.
+- Reading internal/restricted documents and download/delete actions require a managed, compliant, encrypted, uncompromised device with unexpired posture.
+- Download/delete additionally require healthy EDR and verified MFA.
+- Delete is blocked when a legal hold is active.
+- When **no grant applies**, the outcome cannot be PERMIT; when **a mandatory data source is unavailable**, the outcome is INDETERMINATE and the PEP blocks.
 
-### 10.1. Mô hình thuộc tính và quyết định
+### 10.1. Attribute and Decision Model
 
 ~~~typescript
 type Action = "document.read" | "document.download" | "document.delete";
@@ -396,7 +396,7 @@ type Grant = {
 };
 
 type VerifiedPosture = {
-  // Do adapter PIP đã xác thực/validate tạo ra, KHÔNG từ client JSON thô.
+  // Created by authenticated/validated PIP adapter, NOT raw client JSON.
   deviceId: string;
   tenantId: string;
   boundToCurrentSession: boolean;
@@ -516,7 +516,7 @@ function evaluateAccess(input: Input): Decision {
       age > context.maxDeviceEvidenceAgeMs ||
       context.nowMs >= device.validUntilMs
     ) {
-      return "DENY"; // Không còn bằng chứng posture hợp lệ.
+      return "DENY"; // Posture evidence no longer valid.
     }
 
     if (action !== "document.read" && !device.edrHealthy) {
@@ -536,31 +536,31 @@ function evaluateAccess(input: Input): Decision {
 }
 ~~~
 
-Hàm trên là ví dụ học thuật: **Evidence.known** và **VerifiedPosture** chỉ đáng tin khi **adapter đã xác thực nguồn PIP/assertion, kiểm tra binding và validate schema runtime**. TypeScript không có khả năng tự kiểm tra chữ ký, attestation, MDM enrollment hoặc chứng chỉ thiết bị. Những bước đó bắt buộc ở đường tích hợp thật.
+This function is an educational example: **`Evidence.known`** and **`VerifiedPosture`** are trustworthy only when **the adapter has authenticated the PIP/assertion source, checked bindings, and validated the runtime schema**. TypeScript cannot verify signatures, attestation, MDM enrollment, or device certificates. Those steps are mandatory in real integration paths.
 
-**Policy version** trong code chỉ kiểm tra bằng phép so sánh chuỗi với cấu hình yêu cầu. Trong production, hệ thống phải có quy trình đáng tin để phát hành **requiredDevicePolicyVersion** và xử lý policy update, rollback, grace period hoặc trạng thái chuyển tiếp theo quy tắc đã duyệt.
+**Policy version** in the code checks via string equality against configured requirements. In production, the system needs a reliable process to distribute **`requiredDevicePolicyVersion`** and manage policy updates, rollbacks, grace periods, or transition states under approved rules.
 
-**Rule device.tenantId = resource.tenantId** là lựa chọn của mô hình minh họa. Trong hệ thống nhiều tenant có federation, một thiết bị có thể được xác nhận bởi tenant quản lý khác; nếu muốn chấp nhận phải có **trust mapping minh bạch và được phê duyệt**, không bỏ kiểm tra tenant một cách tùy ý.
+The **`device.tenantId = resource.tenantId`** rule is a choice of this illustrative model. In federated multi-tenant systems, a device may be verified by another managing tenant; accepting it requires an **explicit, approved trust mapping**, never casually skipping tenant checks.
 
-### 10.2. Kết quả từ những tình huống cụ thể
+### 10.2. Outcomes from Specific Scenarios
 
-| Điều kiện | Kết quả minh họa |
+| Condition | Illustrative Result |
 | --- | --- |
-| Grant document.read trên tài liệu public, user active đúng tenant | Có thể PERMIT, không cần MDM theo policy ví dụ |
-| Cùng user đọc internal với device managed/compliant/fresh | Có thể PERMIT nếu còn đủ mọi điều kiện |
-| Đọc internal nhưng device không được quản lý | DENY |
-| Đọc restricted có device tốt nhưng chưa MFA | DENY |
-| Download với device compliant nhưng EDR unhealthy | DENY |
-| Xóa tài liệu có legalHold | DENY dù device tốt |
-| Device assertion bị gắn cho phiên khác | DENY |
-| Posture hết hạn | DENY |
-| PIP timeout khi cần posture | INDETERMINATE, PEP chặn |
-| Thiếu grant cho resource | NOT_APPLICABLE, PEP chặn |
-| Resource thuộc tenant south, grant ở north | DENY |
-| Có grant DENY tường minh trùng action/resource | DENY |
-| Client tự gửi header X-Device-Compliant=true | Không thay đổi dữ liệu posture đáng tin |
+| `document.read` grant on public document, active user in right tenant | May PERMIT, no MDM needed per sample policy |
+| Same user reads internal with managed/compliant/fresh device | May PERMIT if all other conditions hold |
+| Reads internal yet device is unmanaged | DENY |
+| Reads restricted with good device yet without MFA | DENY |
+| Downloads with compliant device yet unhealthy EDR | DENY |
+| Deletes document under `legalHold` | DENY despite healthy device |
+| Device assertion bound to another session | DENY |
+| Expired posture | DENY |
+| PIP timeout when posture is needed | INDETERMINATE, PEP blocks |
+| Missing grant for resource | NOT_APPLICABLE, PEP blocks |
+| Resource in tenant south, grant in north | DENY |
+| Explicit DENY grant matching action/resource | DENY |
+| Client sends header `X-Device-Compliant=true` | Does not alter trusted posture data |
 
-### 10.3. Thực thi quyết định tại PEP
+### 10.3. Enforcing Decisions at the PEP
 
 ~~~typescript
 type EnforcementOutcome = {
@@ -576,40 +576,40 @@ function enforce(decision: Decision): EnforcementOutcome {
 }
 ~~~
 
-Chỉ khi có **PERMIT hợp lệ gắn với đúng request** PEP mới được thực thi action. PEP còn phải kiểm tra các **obligation** bắt buộc, ví dụ redaction/watermark hoặc hạn chế tải, nếu policy có trả về.
+Only with a **valid PERMIT bound to the right request** may the PEP execute the action. The PEP must also enforce mandatory **obligations**, such as redaction/watermarking or download limits, if returned by the policy.
 
-**Đừng viết logic “decision khác DENY thì cho phép”.** Cách đó biến NOT_APPLICABLE và INDETERMINATE thành quyền truy cập.
+**Never write logic like “if decision is not DENY, allow.”** That converts NOT_APPLICABLE and INDETERMINATE into access permissions.
 
-## 11. Thiết kế chính sách posture theo rủi ro và độ nhạy
+## 11. Designing Posture Policies by Risk and Sensitivity
 
-Một quy trình thiết kế tốt không bắt đầu bằng một checkbox **require compliant device** cho mọi tài nguyên, mà bắt đầu từ **threat model, tài sản và hành động**.
+A good design process never starts with a global **require compliant device** checkbox for all resources; it starts from the **threat model, assets, and actions**.
 
-### Bước 1 — Phân loại hành động và dữ liệu
+### Step 1 — Classify Actions and Data
 
-Xác định các action: public read, internal read, download, export, write, delete, policy change và grant management. Cùng một tài nguyên có thể cần các điều kiện khác nhau giữa **read** và **export**.
+Identify actions: public read, internal read, download, export, write, delete, policy change, and grant management. The same resource may require different conditions between **read** and **export**.
 
-### Bước 2 — Chỉ định nguồn posture có thẩm quyền
+### Step 2 — Designate Authoritative Posture Sources
 
-Mỗi thuộc tính cần có hệ thống sở hữu và mức đảm bảo:
+Each attribute needs an owning system and assurance level:
 
-| Thuộc tính | Nguồn có thể dùng | Điều cần xác minh |
+| Attribute | Possible Sources | What to Verify |
 | --- | --- | --- |
-| Device enrollment | MDM/UEM hoặc danh sách identity device | Đã đăng ký, chưa revoke, đúng tenant/scope |
-| Compliance result | Engine compliance của MDM/UEM | Bộ policy, phiên bản và thời gian đánh giá |
-| EDR health | Endpoint protection/EDR service | Agent, timestamp, trạng thái và định nghĩa healthy |
-| Device credential | PKI/workload/device identity | Chain, audience, revocation và binding |
-| Hardware evidence | Attestation verifier có thẩm quyền | Nonce/challenge, platform support, phạm vi attestation |
-| Session MFA | Identity/session service | Thời hạn và mức bảo đảm, không lấy từ header |
+| Device enrollment | MDM/UEM or device identity directory | Enrolled, unrevoked, right tenant/scope |
+| Compliance result | MDM/UEM compliance engine | Policy set, version, and evaluation timestamp |
+| EDR health | Endpoint protection/EDR service | Agent, timestamp, state, and definition of healthy |
+| Device credential | PKI/workload/device identity | Chain, audience, revocation, and binding |
+| Hardware evidence | Authoritative attestation verifier | Nonce/challenge, platform support, attestation scope |
+| Session MFA | Identity/session service | Lifetime and assurance level, never from headers |
 | Resource sensitivity | Database/PIP | Classification, tenant, owner, legal hold |
 
-Không có nguồn hợp lệ cho một điều kiện bắt buộc thì chính sách **không thể tạo PERMIT đáng tin**; cần xây nguồn tin cậy, thiết kế truy cập khác hoặc từ chối action đó.
+Without a valid source for a mandatory condition, policy **cannot produce a trustworthy PERMIT**; build a trusted source, design an alternative access path, or deny that action.
 
-### Bước 3 — Định nghĩa rõ policy outcome
+### Step 3 — Clearly Define Policy Outcomes
 
-Ví dụ quy tắc:
+Example rule:
 
 ~~~yaml
-# Cấu hình minh họa, không phải cú pháp chính thức của một engine.
+# Illustrative configuration, not official syntax for a specific engine.
 id: allow-internal-document-download-v2
 target:
   action: document.download
@@ -633,76 +633,76 @@ obligations:
   - securityAudit: required
 ~~~
 
-Bản policy chỉ được PERMIT khi **mọi condition bắt buộc** đều có bằng chứng đáng tin. Những điều kiện ngoài posture như **đúng object, đúng tenant, grant hợp lệ và principal active** không được bỏ qua vì đã kiểm tra thiết bị.
+The policy can PERMIT only when **all mandatory conditions** have trusted evidence. Non-posture conditions like **right object, right tenant, valid grant, and active principal** must never be skipped just because device checks ran.
 
-### Bước 4 — Định nghĩa hành vi khi không đạt
+### Step 4 — Define Failure Behavior
 
-Hệ thống có thể:
+The system may:
 
-- Từ chối action nhạy cảm (403/404 phù hợp).
-- Báo thiết bị chưa đáp ứng, đưa ra hướng dẫn khắc phục **không tiết lộ metadata của tài nguyên người dùng không có quyền xem**.
-- Cho phép một workflow truy cập hạn chế đã được thiết kế độc lập, chẳng hạn chỉ xem projection công khai hoặc qua môi trường được quản lý.
-- Trả lỗi tạm thời phù hợp khi nguồn posture không sẵn sàng, nhưng vẫn **không thực thi action**.
+- Deny sensitive actions (appropriate 403/404).
+- Notify that the device falls short and offer remediation instructions **without leaking metadata of resources the user cannot view**.
+- Allow an independently designed restricted access workflow, such as viewing only public projections or inside a managed workspace.
+- Return an appropriate temporary error when the posture source is unavailable, while still **never executing the action**.
 
-**Step-up MFA chỉ giải quyết yếu tố xác thực, không tự sửa EDR hoặc mã hóa ổ đĩa.** Không chuyển condition thiếu device compliance sang MFA như một “đường tắt” trừ khi đây là chính sách thay thế rõ ràng đã qua đánh giá rủi ro.
+**Step-up MFA addresses only authentication factors; it does not fix EDR or disk encryption.** Never turn a missing device-compliance condition into MFA as a “shortcut” unless that is an explicit alternative policy vetted by risk assessment.
 
-### Bước 5 — Rà soát và phát hành policy
+### Step 5 — Review and Publish Policy
 
-PAP phải quản lý quyền cập nhật chính sách, version, người phê duyệt, kiểm thử và rollback. Cần theo dõi tác động tới user BYOD, service principal, hệ điều hành được hỗ trợ, sự cố false positive và khối lượng ticket hỗ trợ, nhưng không vì tiện vận hành mà âm thầm bỏ điều kiện bảo vệ dữ liệu nhạy cảm.
+The PAP must manage policy update permissions, versioning, approvers, testing, and rollbacks. Monitor impacts on BYOD users, service principals, supported OSes, false-positive incidents, and support ticket volume—yet never silently drop sensitive-data protections for operational convenience.
 
-## 12. Token, cache và revocation của device posture
+## 12. Tokens, Caching, and Revocation of Device Posture
 
-Một identity provider có thể phát token mang claim như **deviceCompliant=true**. Claim được ký hợp lệ chưa chứng minh thiết bị **vẫn** compliant sau nhiều giờ, hoặc token đó đang được sử dụng từ đúng thiết bị nếu thiếu cơ chế binding.
+An identity provider may issue tokens carrying claims like **`deviceCompliant=true`**. A validly signed claim does not prove the device **still** remains compliant hours later, nor that the token is being used from that exact device without binding mechanisms.
 
-| Cơ chế | Giá trị | Giới hạn |
+| Mechanism | Value | Limits |
 | --- | --- | --- |
-| Claim posture trong token | Giảm lần gọi posture service | Có thể cũ tới lúc token hết hạn; phải kiểm tra issuer/audience/time |
-| Tra posture online | Có tín hiệu gần hiện tại hơn | Phụ thuộc network, latency và PIP availability |
-| Cache kết quả PDP | Giảm tải và độ trễ | PERMIT cũ có thể còn sau device revoked |
-| Device/session version epoch | Hỗ trợ phát hiện trạng thái thay đổi | Cần phân phối version đến mọi PEP/PDP đúng SLA |
-| Event invalidation | Phản ứng với lost/unenrolled/compromised | Cần retry/reconciliation khi event trễ hoặc mất |
-| Credential revoke | Chặn chứng minh danh tính thiết bị bị thu hồi | Không tự thu hồi grant user ở mọi nơi |
+| Posture claims in token | Reduces posture-service calls | Can go stale until token expires; must check issuer/audience/time |
+| Online posture lookup | Yields fresher signals | Depends on network, latency, and PIP availability |
+| PDP decision cache | Cuts load and latency | Stale PERMIT can outlive device revocation |
+| Device/session version epoch | Helps detect state transitions | Must propagate version to all PEPs/PDPs within SLA |
+| Event invalidation | Reacts to lost/unenrolled/compromised | Requires retry/reconciliation when events are delayed or dropped |
+| Credential revocation | Blocks identity proof of revoked device | Does not automatically revoke user grants everywhere |
 
-### 12.1. Cache key phải chứa context ảnh hưởng tới quyền
+### 12.1. Cache Keys Must Include Context Affecting Permissions
 
 ~~~text
-KHÔNG AN TOÀN:
+UNSAFE:
   cache[documentId] = PERMIT
 
-CẦN RÀNG BUỘC:
+MUST BIND:
   cache[principalId, action, resourceId, tenantId,
         resourceVersion, policyVersion, deviceId,
         devicePostureVersion, authnLevel, sessionBinding,
         authorizationEpoch] = decision
 ~~~
 
-Đây là **các nhóm trường cần suy xét**, không phải một cấu trúc cache key duy nhất cho mọi hệ thống. Nếu posture hoặc MFA không ảnh hưởng đến một action, có thể không cần chúng trong key; ngược lại, thiếu một điều kiện ảnh hưởng tới policy sẽ tạo tái sử dụng quyết định sai.
+These are **field groups to consider**, not a single universal cache-key layout. If posture or MFA does not affect an action, they may be omitted from its key; conversely, omitting any condition that affects policy causes unsafe decision reuse.
 
-**Cache key đúng chưa đủ**: khi thiết bị bị đánh dấu compromised, cần invalidation/TTL hoặc online check tương ứng với rủi ro. Đối với export/delete/grant management, có thể chọn kiểm tra mới trước khi thực thi.
+**Right cache keys alone are not enough**: when a device is flagged compromised, you need invalidation/TTL or online checks commensurate with risk. For export/delete/grant management, consider checking fresh state right before execution.
 
-### 12.2. Phản ứng khi thiết bị mất hoặc không còn đáp ứng
+### 12.2. Responding When a Device Is Lost or Becomes Non-Compliant
 
-Một kịch bản thường gặp:
+A common scenario:
 
-1. Device dev-812 được chứng nhận compliant lúc 09:58.
-2. Lúc 10:00 thiết bị bị báo **lost** hoặc credential bị revoke.
-3. Một PEP vẫn có kết quả PERMIT được cache.
-4. Lúc 10:01 có request download nhạy cảm.
+1. Device dev-812 is certified compliant at 09:58.
+2. At 10:00 the device is reported **lost** or its credential is revoked.
+3. A PEP still holds a cached PERMIT decision.
+4. At 10:01 a sensitive download request arrives.
 
-Nếu yêu cầu bảo mật buộc chặn ngay sau sự kiện revoke, hệ thống phải có cơ chế **không dùng PERMIT cache cũ**. Nếu chỉ có TTL và propagation delay, phải xác định và công bố **cửa sổ rủi ro còn lại**, không khẳng định đã thu hồi tức thời.
+If security requirements mandate immediate blocking after revocation, the system needs a mechanism **preventing use of stale cached PERMITs**. If only TTL and propagation delay exist, you must determine and disclose the **residual risk window**, never claiming instant revocation.
 
-## 13. Audit, phát hiện và quyền riêng tư
+## 13. Auditing, Detection, and Privacy
 
-Một security audit cho quyết định posture nên giúp trả lời:
+A security audit for posture decisions should answer:
 
-- Ai là principal; có actor service và effective user riêng không?
-- Action nào, resource/tenant thật nào đã được yêu cầu?
-- Posture được xác minh từ **nguồn nào** theo policy version nào?
-- Điều kiện nào không đạt: untrusted_device, stale_posture, missing_mfa, device_unhealthy, grant_missing hay cross_tenant?
-- PDP đưa ra quyết định gì và PEP đã thực thi ra sao?
-- Quyết định có được áp dụng đúng phiên/resource và action không?
+- Who is the principal; are there distinct service actor and effective user?
+- Which action and true resource/tenant were requested?
+- From **which source** and under which policy version was posture verified?
+- Which condition failed: `untrusted_device`, `stale_posture`, `missing_mfa`, `device_unhealthy`, `grant_missing`, or `cross_tenant`?
+- What did the PDP decide and how did the PEP enforce it?
+- Was the decision applied to the right session/resource and action?
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -722,115 +722,113 @@ Ví dụ:
 }
 ~~~
 
-**Dùng reference/pseudonymous ID phù hợp**, không ghi serial number, định danh phần cứng không cần thiết, địa điểm chi tiết, telemetry EDR thô, lịch sử duyệt web hoặc nội dung tài liệu để chỉ chứng minh một condition. Log phải có quyền đọc/retention theo nhu cầu pháp lý và nghiệp vụ, tách theo tenant khi phù hợp.
+**Use appropriate reference/pseudonymous IDs**; do not log serial numbers, unnecessary hardware identifiers, fine-grained locations, raw EDR telemetry, browsing histories, or document contents just to prove one condition passed. Logs must enforce reader access controls and retention aligned with legal and business needs, isolated by tenant where appropriate.
 
-### 13.1. Những tín hiệu đáng cảnh báo
+### 13.1. Alert-Worthy Signals
 
-| Tín hiệu | Điều cần điều tra |
+| Signal | What to Investigate |
 | --- | --- |
-| Nhiều request download bị chặn vì device mất compliance | Sự cố rollout, thiết bị mất an toàn hoặc false positive |
-| Một session đổi liên tục giữa nhiều deviceId | Token/cookie bị chia sẻ, lỗi binding hoặc môi trường proxy |
-| Assertion posture sai audience/issuer | Cấu hình tích hợp sai hoặc giả mạo |
-| Tỷ lệ posture PIP timeout tăng | Sự cố dependency hoặc nguy cơ bị gây quá tải |
-| Access nhạy cảm vẫn committed sau posture DENY | Bypass PEP hoặc audit sai, cần ưu tiên cao |
-| Có quyền admin/role mới rồi export lớn từ unmanaged device | Sai cấu hình policy hoặc hoạt động bất thường |
-| Thiết bị revoked vẫn tiếp tục tạo PERMIT | Cache/token/sự kiện revoke không có hiệu lực đúng yêu cầu |
+| Surge in downloads blocked for lost compliance | Rollout issue, compromised fleet, or false positives |
+| One session rapidly switching between multiple `deviceId`s | Shared token/cookie, binding bug, or proxy environment |
+| Posture assertions with wrong audience/issuer | Misconfiguration or spoofing attempt |
+| Rising posture PIP timeout rate | Dependency outage or overload attempt |
+| Sensitive access still committed after posture DENY | PEP bypass or broken audit; high priority |
+| New admin/role grants followed by large exports from unmanaged devices | Policy misconfiguration or anomalous activity |
+| Revoked devices still yielding PERMITs | Cache/token/revocation events failing to take effect |
 
-Cảnh báo **không tự chứng minh hành vi tấn công**; cần ghép theo principal, action, resource, tenant, traceId, policy version và kết quả thực thi. Tránh biến số lượng lỗi posture thành phán đoán về người dùng.
+Alerts **do not automatically prove an attack**; correlate by principal, action, resource, tenant, traceId, policy version, and execution outcome. Avoid turning raw posture failure counts into snap judgments about users.
 
-## 14. Ma trận kiểm thử device posture
+## 14. Device Posture Testing Matrix
 
-Chuẩn bị tenant **north/south**, user **usr-42** có quyền đọc tài liệu internal ở north và không có quyền ở south; một device managed/compliant, một device unmanaged, một device bị revoke và một posture service giả lập lỗi.
+Prepare tenants **north/south**, user **usr-42** with internal read permission in north and none in south; a managed/compliant device, an unmanaged device, a revoked device, and a mock posture service capable of faults.
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected Result |
 | --- | --- |
-| User đúng quyền, internal document, posture hợp lệ và mới | Có thể PERMIT nếu điều kiện khác thỏa |
-| User không có grant nhưng device compliant | Không PERMIT |
-| User có grant ở north, resource thuộc south | DENY |
-| Client sửa X-Device-Compliant thành true | Không tăng quyền |
-| Device managed nhưng compliant=false | DENY với action đòi compliant |
-| Device compliant nhưng diskEncryptionEnabled=false | DENY nếu mã hóa bắt buộc |
-| Device compliant nhưng EDR unhealthy cho download | DENY |
-| Posture bị gắn device A, request từ device B | DENY, có audit binding mismatch |
-| Posture assertion sai issuer/audience hoặc không xác thực chữ ký | Không sử dụng làm bằng chứng ALLOW |
-| Assertion hết hạn | DENY/fail closed |
-| Posture đánh giá trong tương lai bất thường | Không chấp nhận bằng chứng không nhất quán |
-| PIP trả device bị compromised | DENY |
-| PIP timeout | INDETERMINATE và PEP chặn |
-| Thiết bị thiếu tính năng hardware attestation | Theo policy rủi ro/nền tảng; không tự tạo attested=true |
-| User có MFA nhưng device không đạt compliance | Không tự cho phép bởi MFA |
-| User dùng device tốt nhưng thiếu MFA cho restricted document | DENY |
-| Device BYOD chưa enrolled cố download nhạy cảm | DENY theo policy managed device |
-| Policy public read được định nghĩa riêng | Chỉ cho phép trong phạm vi public đã xác minh |
-| Device được unenroll khi session còn hạn | Đánh giá lại/invalidate theo yêu cầu revoke, không tin permit cũ ngoài SLA |
-| Role/grant bị revoke khi posture vẫn tốt | Không PERMIT chỉ nhờ thiết bị |
-| Resource chuyển tenant sau khi PDP kiểm tra | Không thực thi theo tenant/resource version cũ |
-| Batch chứa document của hai tenant | Chặn phần không có quyền theo chính sách atomic/partial đã công bố |
-| Worker có service principal quyền rộng thay user | Không vượt delegated scope; workload policy riêng |
-| Audit query từ tenant north đọc log của south | Server DENY nếu không được ủy quyền |
-| PDP trả PERMIT nhưng obligation không thể thực hiện | PEP không cho phép ngoài điều kiện bắt buộc |
+| Authorized user, internal document, valid fresh posture | May PERMIT if other conditions hold |
+| User lacks grant yet device is compliant | No PERMIT |
+| User has grant in north, resource belongs to south | DENY |
+| Client alters `X-Device-Compliant` to true | No privilege escalation |
+| Device managed yet `compliant=false` | DENY for actions requiring compliant |
+| Device compliant yet `diskEncryptionEnabled=false` | DENY if encryption is mandatory |
+| Device compliant yet EDR unhealthy for download | DENY |
+| Posture bound to device A, request from device B | DENY, audit binding mismatch |
+| Posture assertion has wrong issuer/audience or fails signature verification | Do not use as ALLOW evidence |
+| Expired assertion | DENY/fail closed |
+| Posture evaluated unreasonably in the future | Reject inconsistent evidence |
+| PIP returns compromised device | DENY |
+| PIP timeout | INDETERMINATE and PEP blocks |
+| Device lacks hardware attestation capability | Per risk/platform policy; never fabricate `attested=true` |
+| User has MFA yet device fails compliance | Not permitted merely by MFA |
+| User uses healthy device yet lacks MFA for restricted document | DENY |
+| Unenrolled BYOD tries sensitive download | DENY per managed-device policy |
+| Public read policy defined separately | Permit only within verified public scope |
+| Device unenrolled while session remains valid | Re-evaluate/invalidate per revocation contract; never trust stale permit past SLA |
+| Role/grant revoked while posture stays healthy | No PERMIT merely from healthy device |
+| Resource moves across tenants after PDP check | Do not execute against stale tenant/resource version |
+| Batch containing documents from two tenants | Block unauthorized portion per published atomic/partial policy |
+| Worker has broad service principal acting for user | Never exceed delegated scope; dedicated workload policy |
+| Audit query from tenant north reading south logs | Server DENY unless authorized |
+| PDP returns PERMIT yet obligation fails to execute | PEP disallows outside mandatory conditions |
 
-Test phải chạy ở **API/PEP và đường dữ liệu thực**. Giao diện ẩn nút download không chứng minh quyền đã được chặn. Cần thử download URL, GraphQL, batch, background job, webhook và file storage nếu sản phẩm có những đường đó.
+Tests must exercise **the real API/PEP and data paths**. Hiding a download button in the UI does not prove access is blocked. Test download URLs, GraphQL, batches, background jobs, webhooks, and file storage if the product exposes those paths.
 
-## 15. Bài tập tình huống: laptop đạt chuẩn nhưng quyền vẫn không hợp lệ
+## 15. Scenario Exercise: Compliant Laptop, Invalid Permission
 
-**Bối cảnh:** Một nền tảng SaaS có tenant **atlas** và **nova**.
+**Context:** A SaaS platform has tenants **atlas** and **nova**.
 
-- Minh có role **finance_exporter** ở atlas, chỉ có **viewer** ở nova.
-- Laptop **dev-12** thuộc MDM atlas, compliance policy v7, mã hóa bật và EDR healthy.
-- Máy cá nhân **dev-77** chưa được quản lý nhưng user có MFA.
-- Báo cáo **report-A** thuộc atlas, internal; **report-B** thuộc nova, restricted.
-- Báo cáo export yêu cầu grant đúng tenant/object, MFA, device managed/compliant/fresh và EDR healthy.
-- Lúc 10:00, hệ thống posture phát hiện dev-12 bị unenroll. Một API gateway vẫn có PERMIT cache từ 09:58.
-- User gửi request export report-B nhưng đặt header tenantId=atlas.
-- Một job export report-A đã được queue trước khi posture thay đổi.
+- Minh holds the **finance_exporter** role in atlas, and only **viewer** in nova.
+- Laptop **dev-12** belongs to atlas MDM, compliance policy v7, encryption enabled, EDR healthy.
+- Personal device **dev-77** is unmanaged, though the user has MFA.
+- Report **report-A** belongs to atlas, internal; **report-B** belongs to nova, restricted.
+- Report export requires grant in right tenant/object, MFA, managed/compliant/fresh device, and healthy EDR.
+- At 10:00, posture detects dev-12 was unenrolled. An API gateway still has a cached PERMIT from 09:58.
+- The user sends an export request for report-B while setting header `tenantId=atlas`.
+- A report-A export job was already queued before posture changed.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Minh có thể export report-A từ dev-12 trước thời điểm bị unenroll nếu có MFA và grant phù hợp không?
-2. Minh có thể export report-B từ dev-12 chỉ vì device compliant không?
-3. Nếu gửi X-Tenant-Id: atlas để export report-B, điều gì phải được kiểm chứng?
-4. Minh có thể export report-A bằng dev-77 chỉ vì đã MFA không?
-5. Với dev-12 đã unenroll, tại sao PERMIT cache từ 09:58 có thể gây rủi ro?
-6. Một header X-Device-Compliant: true có thể thay posture service không?
-7. Nếu posture service timeout, PEP nên trả PERMIT hay chặn?
-8. Job export report-A nên dùng posture của thời điểm enqueue hay thời điểm chạy?
-9. Audit cần ghi các trường nào để chứng minh đúng nguyên nhân chặn?
-10. Nếu policy mới yêu cầu attestation mà một nền tảng chưa hỗ trợ, tổ chức nên giải quyết ra sao?
+1. Can Minh export report-A from dev-12 prior to unenrollment if he has MFA and proper grants?
+2. Can Minh export report-B from dev-12 solely because the device is compliant?
+3. If `X-Tenant-Id: atlas` is sent to export report-B, what must be verified?
+4. Can Minh export report-A using dev-77 simply because he completed MFA?
+5. With dev-12 unenrolled, why is the cached PERMIT from 09:58 risky?
+6. Can an `X-Device-Compliant: true` header replace the posture service?
+7. If the posture service times out, should the PEP return PERMIT or block?
+8. Should the report-A export job use enqueue-time posture or execution-time posture?
+9. Which fields must audit record to prove the exact denial cause?
+10. If a new policy requires attestation that one platform does not yet support, how should the organization resolve it?
 
-**Gợi ý lời giải:**
+**Suggested answers:**
 
-1. **Có thể PERMIT** nếu quyền object/tenant, MFA, posture và các điều kiện khác đều thỏa vào thời điểm policy yêu cầu.
-2. **Không.** Device posture không cấp quyền export trong tenant nova. Role viewer của Minh không thay thành finance_exporter.
-3. Phải tải tenant thực của report-B là nova từ nguồn có thẩm quyền, không dùng header tự khai.
-4. **Không** theo policy bắt buộc managed/compliant. MFA không thay thế chứng cứ device.
-5. Quyết định cũ có thể vượt trạng thái đã revoke; cần invalidation/version, online check hoặc TTL theo cam kết độ trễ. Không khẳng định thu hồi tức thời nếu gateway vẫn chấp nhận.
-6. **Không.** Header public do client tự sửa được; bằng chứng phải từ dịch vụ/posture assertion tin cậy, đúng binding và còn hạn.
-7. **Fail closed** khi thiếu trạng thái bắt buộc. Có thể trả 503 để thể hiện sự cố nhưng không thực thi export.
-8. Phụ thuộc chính sách: nếu yêu cầu trạng thái khi thực thi, worker đánh giá lại; nếu có delegated authorization chốt trước, phải thiết kế rõ scope, expiry và revoke. Không tự tái sử dụng PERMIT vô hạn.
-9. Ghi principal/actor, action, resource/tenant thực, device reference, issuer/source, posture version/age, policy version, requestId, reason, decision và enforcement outcome, không log bí mật.
-10. Có thể chọn phương án truy cập hạn chế hoặc thiết bị/nền tảng được hỗ trợ theo quy trình rủi ro đã duyệt; không tự gán attested=true để vượt policy.
+1. **May PERMIT** if object/tenant permissions, MFA, posture, and all other conditions hold at the policy-required time.
+2. **No.** Device posture does not grant export rights in tenant nova. Minh's viewer role does not become `finance_exporter`.
+3. Must load report-B's true tenant, nova, from an authoritative source, ignoring self-declared headers.
+4. **No** under policies mandating managed/compliant. MFA does not substitute for device evidence.
+5. Stale decisions can outlive revocation; invalidation/versioning, online checks, or latency-bounded TTLs are required. Never claim instant revocation if gateways still accept stale entries.
+6. **No.** Public headers are client-modifiable; evidence must come from a trusted posture service/assertion with valid binding and lifetime.
+7. **Fail closed** when mandatory state is missing. May return 503 to indicate an outage without executing the export.
+8. Depends on policy: if runtime state is required, the worker re-evaluates; if pre-agreed delegated authorization applies, explicitly specify scope, expiry, and revocation. Never reuse PERMIT indefinitely.
+9. Record principal/actor, action, true resource/tenant, device reference, issuer/source, posture version/age, policy version, requestId, reason, decision, and enforcement outcome; do not log secrets.
+10. Choose restricted access or supported devices/platforms via an approved risk process; never fake `attested=true` to bypass policy.
 
-## 16. Checklist triển khai device posture
+## 16. Device Posture Implementation Checklist
 
-- [ ] Xác định rõ action/resource nào thực sự cần điều kiện device posture.
-- [ ] Phân biệt user identity, device identity, MDM enrollment, compliance và attestation.
-- [ ] Thiết bị compliant **không thay thế** grant RBAC/ABAC/object-level và tenant scope.
-- [ ] Thuộc tính posture có nguồn, issuer/audience, binding, version và thời hạn hợp lệ.
-- [ ] Không tin header, User-Agent hoặc body từ client để xác nhận managed/compliant.
-- [ ] Thuộc tính thiếu/unavailable/expired hoặc sai binding không được biến thành true.
-- [ ] Xác minh tenant và metadata thực của tài nguyên từ server/PIP.
-- [ ] MFA, EDR, mã hóa và patch level chỉ được yêu cầu/diễn giải trong phạm vi policy hỗ trợ.
-- [ ] PEP thực thi quyết định và obligation ở server cho tất cả đường truy cập.
-- [ ] Cache/token/session được ràng buộc với context và cơ chế revoke/freshness đã định.
-- [ ] BYOD và workload/service principal có mô hình điều kiện phù hợp, không mặc định bypass.
-- [ ] Job bất đồng bộ và mutation xử lý rõ quyền tại thời điểm thực thi.
-- [ ] Audit tối thiểu, bảo vệ quyền riêng tư và có chỉ số phát hiện stale posture/bypass.
-- [ ] Thử negative tests: sai tenant, thiếu grant, posture giả, PIP timeout, revoked device.
-- [ ] Có quy trình khắc phục khi posture không đạt và vận hành khi dependency lỗi.
+- [ ] Clearly define which actions/resources genuinely require device posture conditions.
+- [ ] Distinguish user identity, device identity, MDM enrollment, compliance, and attestation.
+- [ ] Compliant device **never replaces** RBAC/ABAC/object-level grants and tenant scope.
+- [ ] Posture attributes have valid source, issuer/audience, binding, version, and expiration.
+- [ ] Never trust headers, User-Agent, or client bodies to confirm managed/compliant.
+- [ ] Missing/unavailable/expired or misbound attributes never turn into true.
+- [ ] Verify tenant and true resource metadata from server/PIP.
+- [ ] Require/interpret MFA, EDR, encryption, and patch level strictly within policy-supported bounds.
+- [ ] PEP enforces decisions and obligations server-side across all access paths.
+- [ ] Caches/tokens/sessions are bound to context and defined revocation/freshness mechanisms.
+- [ ] BYOD and workload/service principals have tailored condition models without default bypasses.
+- [ ] Asynchronous jobs and mutations explicitly handle permissions at execution time.
+- [ ] Minimal auditing, privacy protection, and metrics detecting stale posture/bypass.
+- [ ] Run negative tests: wrong tenant, missing grant, spoofed posture, PIP timeout, revoked device.
+- [ ] Maintain remediation workflows when posture fails and operational procedures for dependency outages.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Device posture là một thuộc tính ngữ cảnh bổ sung cho quyết định phân quyền, không phải một permission hay bằng chứng thiết bị hoàn toàn an toàn.** Một quyết định hợp lệ phải kiểm chứng **principal, action, resource, tenant, grant/scope và context**; thông tin quản lý, tuân thủ và tình trạng thiết bị cần có **nguồn tin cậy, ràng buộc với phiên/thiết bị, chính sách, độ mới và khả năng thu hồi**. Thiết bị đạt chuẩn không cấp quyền cho resource ngoài phạm vi; thiết bị không đạt hoặc trạng thái không thể xác minh phải bị xử lý theo **deny by default/fail closed** đối với action được bảo vệ. Bảo vệ ở server, kiểm tra lại khi trạng thái thay đổi, kiểm toán và kiểm thử BOLA/IDOR, cache/token và job là những bước không thể thiếu trong **context-aware access**.
-
-
+**Device posture is a context attribute supplementing authorization decisions, not a permission or proof of an uncompromised device.** A valid decision must verify **principal, action, resource, tenant, grant/scope, and context**; device management, compliance, and health information require **trusted provenance, session/device binding, policy alignment, freshness, and revocability**. A compliant device grants no rights over out-of-scope resources; non-compliant devices or unverifiable state must be handled via **deny by default/fail closed** for protected actions. Server-side protection, re-checking on state changes, auditing, and testing BOLA/IDOR, caches/tokens, and jobs are indispensable steps in **context-aware access**.

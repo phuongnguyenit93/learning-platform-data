@@ -1,28 +1,28 @@
-# Lỗi trả 403 khi người gọi chưa được xác thực
+# Returning 403 When the Caller Is Unauthenticated
 
-## 1. Phân biệt 401 Unauthorized và 403 Forbidden
+## 1. Distinguishing 401 Unauthorized and 403 Forbidden
 
-Một API được bảo vệ thường cần xác minh hai điều theo thứ tự: **người gọi đã được xác thực chưa** và **người gọi có quyền thực hiện hành động này không**. Hai câu hỏi này tương ứng với hai trạng thái HTTP khác nhau.
+A protected API typically needs to verify two things in order: **is the caller authenticated** and **is the caller authorized to perform this action**. These two questions correspond to two different HTTP status codes.
 
-- **401 Unauthorized:** request chưa cung cấp credential hợp lệ hoặc credential không thể được xác thực. Với HTTP, response 401 phải có ít nhất một `WWW-Authenticate` challenge để chỉ ra cách xác thực được chấp nhận.
-- **403 Forbidden:** server hiểu request nhưng từ chối thực hiện. Trong API có authentication, trường hợp điển hình là người gọi đã xác thực nhưng thiếu quyền, scope, role hoặc điều kiện truy cập.
+- **401 Unauthorized:** the request has not provided valid credentials or the credentials could not be authenticated. In HTTP, a 401 response must include at least one `WWW-Authenticate` challenge indicating an accepted authentication scheme.
+- **403 Forbidden:** the server understood the request but refuses to authorize it. In authenticated APIs, the typical case is a caller who is authenticated yet lacks the required permissions, scopes, roles, or access conditions.
 
-Vì vậy, nếu client chưa gửi access token tới một endpoint yêu cầu Bearer authentication, phản hồi thông thường là **401 kèm `WWW-Authenticate: Bearer`**, không phải 403. Nếu client gửi token hợp lệ nhưng token chỉ có `orders.read` trong khi endpoint yêu cầu `orders.write`, phản hồi phù hợp là **403**.
+Therefore, if a client sends no access token to an endpoint requiring Bearer authentication, the standard response is **401 with `WWW-Authenticate: Bearer`**, not 403. If a client sends a valid token that only holds `orders.read` while the endpoint requires `orders.write`, the appropriate response is **403**.
 
-| Trạng thái caller | Ví dụ | Phản hồi thường dùng |
+| Caller State | Example | Typical Response |
 | --- | --- | --- |
-| Không gửi credential | Gọi `/api/orders` nhưng không có `Authorization` | `401 Unauthorized` và Bearer challenge. |
-| Bearer token sai định dạng/chữ ký hoặc hết hạn | Token không thể xác minh hoặc đã hết hạn | `401 Unauthorized`, thường có `error="invalid_token"`. |
-| Token hợp lệ, thiếu scope | Có `orders.read`, gọi thao tác cần `orders.write` | `403 Forbidden`, có thể kèm `error="insufficient_scope"`. |
-| Token hợp lệ, sai audience | Token phát hành cho API khác | `401` vì token không hợp lệ đối với Resource Server này. |
-| Token hợp lệ, account/tenant bị khóa | Credential được xác minh nhưng policy hiện tại cấm truy cập | Thường là `403`, tùy hợp đồng API và cách biểu diễn trạng thái account. |
-| Người gọi đã xác thực nhưng không sở hữu resource | User có quyền đọc đơn hàng nhưng đơn hàng thuộc tenant khác | `403`; một số API chọn `404` để không tiết lộ resource tồn tại. |
+| No credentials sent | Calling `/api/orders` without `Authorization` | `401 Unauthorized` and a Bearer challenge. |
+| Malformed/bad-signature or expired Bearer token | Token cannot be verified or has expired | `401 Unauthorized`, often with `error="invalid_token"`. |
+| Valid token, missing scope | Holds `orders.read`, calls operation needing `orders.write` | `403 Forbidden`, optionally with `error="insufficient_scope"`. |
+| Valid token, wrong audience | Token issued for another API | `401` because the token is invalid for this Resource Server. |
+| Valid token, locked account/tenant | Credential verified, yet current policy denies access | Typically `403`, depending on API contract and account state semantics. |
+| Authenticated caller who does not own the resource | User has order-reading permission, but order belongs to another tenant | `403`; some APIs choose `404` to avoid disclosing resource existence. |
 
-Mã trạng thái cụ thể cần nhất quán với hợp đồng API và loại lỗi. Không nên trả 403 cho mọi trường hợp chỉ để đơn giản hóa exception handler, vì client sẽ khó biết khi nào cần đăng nhập/lấy token mới và khi nào cần yêu cầu thêm quyền.
+Specific status codes should remain consistent with the API contract and error class. Avoid returning 403 for every failure just to simplify exception handlers, because clients will struggle to tell when to log in/obtain a new token versus when to request additional permissions.
 
-## 2. Bearer token và phản hồi đúng theo OAuth 2.0
+## 2. Bearer Tokens and Proper Responses Under OAuth 2.0
 
-Với OAuth 2.0 Bearer Token Usage (RFC 6750), Resource Server nhận access token qua header:
+Under OAuth 2.0 Bearer Token Usage (RFC 6750), a Resource Server receives the access token via a header:
 
 ```http
 GET /api/orders HTTP/1.1
@@ -30,7 +30,7 @@ Host: api.example.test
 Authorization: Bearer <access-token>
 ```
 
-Nếu request không có credential, Resource Server có thể trả challenge:
+If the request lacks credentials, the Resource Server can return a challenge:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -43,7 +43,7 @@ Content-Type: application/problem+json
 }
 ```
 
-Nếu token không hợp lệ, ví dụ chữ ký sai hoặc đã hết hạn:
+If the token is invalid—e.g., bad signature or expired:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -56,7 +56,7 @@ Content-Type: application/problem+json
 }
 ```
 
-Nếu token hợp lệ nhưng thiếu scope:
+If the token is valid yet lacks the required scope:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -69,65 +69,65 @@ Content-Type: application/problem+json
 }
 ```
 
-Đây là các response minh họa. Không đưa token, claims nhạy cảm hoặc thông tin nội bộ về policy vào body lỗi. Với request không có authentication information, challenge không nhất thiết phải chứa `error`; với token invalid hoặc scope thiếu, error code trong `WWW-Authenticate` giúp client hiểu loại lỗi. Không dùng `error="insufficient_scope"` để mô tả token hết hạn.
+These are illustrative responses. Never include tokens, sensitive claims, or internal policy details in error bodies. For requests with no authentication information, the challenge does not need an `error` parameter; for invalid tokens or missing scopes, error codes in `WWW-Authenticate` help clients classify the failure. Never use `error="insufficient_scope"` to describe an expired token.
 
-## 3. Vì sao ứng dụng trả 403 khi chưa authentication?
+## 3. Why Do Applications Return 403 When Unauthenticated?
 
-Trong ứng dụng Spring Security hoặc API gateway, nhiều thành phần có thể từ chối request trước khi controller chạy. Một response 403 không tự chứng minh rằng authentication đã thành công.
+In Spring Security applications or API gateways, multiple components can reject a request before a controller ever runs. A 403 response does not automatically prove authentication succeeded.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-1. **Custom `AccessDeniedHandler` xử lý mọi lỗi:** handler trả 403 kể cả khi caller là anonymous hoặc chưa có `Authentication` hợp lệ.
-2. **Custom `AuthenticationEntryPoint` bị cấu hình sai:** entry point dùng cho trường hợp chưa authentication lại gọi `sendError(403)`.
-3. **Exception translation không được áp dụng đúng filter chain:** request bị chặn bởi filter tự viết, gateway hoặc middleware trước `ExceptionTranslationFilter`.
-4. **CSRF filter từ chối request:** ứng dụng session/browser có thể trả 403 khi thiếu hoặc sai CSRF token. Đây là lỗi CSRF, không phải kết quả của việc thiếu access token.
-5. **CORS preflight bị chặn:** request `OPTIONS` có thể bị security rule chặn trước khi CORS xử lý, tạo 403 dù browser chưa gửi request nghiệp vụ.
-6. **Sai matcher hoặc thứ tự rule:** endpoint được match vào rule khác với dự kiến, ví dụ một route public bị yêu cầu authority hoặc một route protected dùng custom denial response.
-7. **Gateway/WAF/reverse proxy trả 403:** request chưa tới ứng dụng nhưng lớp hạ tầng đã từ chối do IP, method, route, rate limit hoặc policy khác.
-8. **Controller hoặc method security tự trả 403:** code ứng dụng ném `AccessDeniedException` hoặc trả status trực tiếp trước khi authentication được thiết lập như mong đợi.
+1. **Custom `AccessDeniedHandler` catches everything:** the handler returns 403 even when the caller is anonymous or lacks a valid `Authentication`.
+2. **Misconfigured custom `AuthenticationEntryPoint`:** the entry point invoked for unauthenticated cases calls `sendError(403)`.
+3. **Exception translation bypassed in the filter chain:** the request is blocked by a custom filter, gateway, or middleware ahead of `ExceptionTranslationFilter`.
+4. **CSRF filter rejects the request:** session/browser apps can return 403 for missing or invalid CSRF tokens. That is a CSRF rejection, not the result of a missing access token.
+5. **CORS preflight blocked:** `OPTIONS` requests may be blocked by security rules before CORS handles them, yielding 403 before the browser even sends the business request.
+6. **Wrong matcher or rule ordering:** the endpoint matches an unintended rule—for example, a public route requiring an authority or a protected route using a custom denial response.
+7. **Gateway/WAF/reverse proxy returns 403:** the request never reached the app because an infrastructure layer rejected it due to IP, method, route, rate limit, or another policy.
+8. **Controller or method security returns 403 directly:** application code throws `AccessDeniedException` or sets the status directly before authentication was established as expected.
 
-Do đó, hãy xác định chính xác lớp tạo response và trạng thái `SecurityContext` tại thời điểm từ chối trước khi sửa cấu hình.
+Therefore, pinpoint the exact layer producing the response and inspect `SecurityContext` state at rejection time before altering configuration.
 
-## 4. Cách Spring Security phân loại lỗi
+## 4. How Spring Security Classifies Errors
 
-Trong một filter chain điển hình, `BearerTokenAuthenticationFilter` đọc Bearer token và yêu cầu `AuthenticationManager` xác thực. Nếu token hợp lệ, một `Authentication` đã xác thực được đặt vào `SecurityContext`. Nếu không có Bearer token, filter thường tiếp tục chain để rule authorization quyết định endpoint có cho anonymous truy cập hay không.
+In a typical filter chain, `BearerTokenAuthenticationFilter` extracts the Bearer token and delegates authentication to `AuthenticationManager`. If valid, an authenticated `Authentication` is placed into `SecurityContext`. If no Bearer token is present, the filter generally continues down the chain so authorization rules decide whether anonymous access is allowed on that endpoint.
 
-`AuthorizationFilter` áp dụng authorization rule. Khi một exception `AuthenticationException` hoặc `AccessDeniedException` thoát khỏi filter chain, `ExceptionTranslationFilter` chuyển exception thành HTTP response thông qua các handler:
+`AuthorizationFilter` enforces authorization rules. When an `AuthenticationException` or `AccessDeniedException` escapes the filter chain, `ExceptionTranslationFilter` translates it into an HTTP response via handlers:
 
 ```mermaid
 flowchart TD
     A[HTTP request] --> B[BearerTokenAuthenticationFilter]
-    B -->|Không có Bearer token| C[Tiếp tục filter chain]
-    B -->|Token hợp lệ| D[SecurityContext có Authentication]
-    B -->|Token sai / hết hạn| E[AuthenticationException]
+    B -->|No Bearer token| C[Continue filter chain]
+    B -->|Valid token| D[SecurityContext holds Authentication]
+    B -->|Invalid / expired token| E[AuthenticationException]
     C --> F[AuthorizationFilter]
     D --> F
-    F -->|permitAll| G[Cho phép request]
-    F -->|authenticated / authority hợp lệ| G
+    F -->|permitAll| G[Allow request]
+    F -->|authenticated / valid authority| G
     F -->|AccessDeniedException| H[ExceptionTranslationFilter]
     E --> H
-    E -->|Bearer filter gọi entry point| I[AuthenticationEntryPoint]
-    H -->|AuthenticationException từ filter phía sau| I
-    H -->|Anonymous / chưa đủ trust| I
-    H -->|Đã authentication, thiếu quyền| J[AccessDeniedHandler]
+    E -->|Bearer filter invokes entry point| I[AuthenticationEntryPoint]
+    H -->|AuthenticationException from downstream filter| I
+    H -->|Anonymous / insufficient trust| I
+    H -->|Authenticated, lacking permission| J[AccessDeniedHandler]
     I --> K[401 + authentication challenge]
     J --> L[403 Forbidden]
 ```
 
-Sơ đồ thể hiện luồng phổ biến; thứ tự và hành vi chi tiết có thể khác khi ứng dụng thêm filter, nhiều `SecurityFilterChain`, custom authentication mechanism hoặc gateway. Cụ thể, `BearerTokenAuthenticationFilter` thường xử lý lỗi xác thực Bearer ngay trong filter bằng `AuthenticationEntryPoint`; còn exception từ authorization ở các filter phía sau được `ExceptionTranslationFilter` chuyển tiếp. Một điểm quan trọng là Spring Security có thể tạo anonymous `Authentication` trong `SecurityContext`. Vì vậy, kiểm tra `SecurityContextHolder.getContext().getAuthentication() != null` chưa đủ để kết luận người gọi đã đăng nhập. Cần xét `Authentication.isAuthenticated()` cùng `AuthenticationTrustResolver`/loại principal, vì `AnonymousAuthenticationToken` cũng có thể được đánh dấu authenticated ở mức API.
+The diagram illustrates the standard flow; exact ordering and behavior can differ when an application adds custom filters, multiple `SecurityFilterChain`s, custom authentication mechanisms, or a gateway. Specifically, `BearerTokenAuthenticationFilter` typically handles Bearer authentication failures directly in the filter via `AuthenticationEntryPoint`, whereas authorization exceptions from downstream filters are forwarded by `ExceptionTranslationFilter`. One critical detail is that Spring Security can populate an anonymous `Authentication` in `SecurityContext`. Consequently, checking `SecurityContextHolder.getContext().getAuthentication() != null` is insufficient to conclude the caller is logged in. Check `Authentication.isAuthenticated()` alongside `AuthenticationTrustResolver`/principal type, because `AnonymousAuthenticationToken` can also report authenticated at the API level.
 
-### AuthenticationEntryPoint và AccessDeniedHandler
+### `AuthenticationEntryPoint` and `AccessDeniedHandler`
 
-| Thành phần | Dùng khi | Kết quả thường mong đợi với Bearer API |
+| Component | Used When | Typical Expected Outcome for Bearer APIs |
 | --- | --- | --- |
-| `AuthenticationEntryPoint` | Chưa có authentication hợp lệ hoặc authentication thất bại | `401` và `WWW-Authenticate: Bearer`. |
-| `AccessDeniedHandler` | Đã xác thực nhưng không được phép thực hiện hành động | `403`; có thể có Bearer challenge `insufficient_scope`. |
+| `AuthenticationEntryPoint` | No valid authentication exists or authentication failed | `401` and `WWW-Authenticate: Bearer`. |
+| `AccessDeniedHandler` | Authenticated, yet denied permission to perform the action | `403`; may include Bearer challenge `insufficient_scope`. |
 
-Không cấu hình một handler chung trả 403 cho cả hai tình huống. Với Spring Resource Server, cấu hình mặc định đã tích hợp cách xử lý Bearer token. Chỉ tùy chỉnh khi cần thay đổi response format và phải giữ nguyên semantics cùng challenge header.
+Never configure a single shared handler returning 403 for both cases. With Spring Resource Server, default configuration already integrates Bearer token handling. Customize only when you need to change response formatting, while preserving semantics and challenge headers.
 
-## 5. Ví dụ cấu hình Spring Security cho Resource Server
+## 5. Spring Security Configuration Example for a Resource Server
 
-Một cấu hình đơn giản có thể dùng `oauth2ResourceServer().jwt()` và authorization rule rõ ràng:
+A simple configuration can use `oauth2ResourceServer().jwt()` with explicit authorization rules:
 
 ```java
 @Configuration
@@ -151,30 +151,30 @@ class ApiSecurityConfiguration {
 }
 ```
 
-Với cấu hình này:
+With this configuration:
 
-- Request `/health` và `/public/**` được cho phép mà không cần token.
-- Request GET tới orders yêu cầu scope `orders.read`.
-- Request POST tới orders yêu cầu scope `orders.write`.
-- Request protected không có authentication hợp lệ sẽ được xử lý qua authentication entry point và trả 401.
-- Request có token hợp lệ nhưng thiếu authority sẽ bị access denied và trả 403.
+- Requests to `/health` and `/public/**` are permitted without a token.
+- GET requests to orders require the `orders.read` scope.
+- POST requests to orders require the `orders.write` scope.
+- Protected requests lacking valid authentication are handled via the authentication entry point and return 401.
+- Requests with a valid token lacking the required authority are access-denied and return 403.
 
-Spring Resource Server thường ánh xạ claim `scope` hoặc `scp` thành authority có prefix `SCOPE_`. Vì vậy `orders.read` trở thành `SCOPE_orders.read`. `hasRole("ADMIN")` thường kiểm tra authority `ROLE_ADMIN`, khác với `hasAuthority("SCOPE_orders.read")`. Không nhầm role, scope và tên claim; hãy xác nhận converter thực tế nếu ứng dụng tùy chỉnh JWT authorities.
+Spring Resource Server typically maps `scope` or `scp` claims into authorities prefixed with `SCOPE_`. Thus, `orders.read` becomes `SCOPE_orders.read`. `hasRole("ADMIN")` usually checks authority `ROLE_ADMIN`, which differs from `hasAuthority("SCOPE_orders.read")`. Do not confuse roles, scopes, and claim names; verify the actual converter if the application customizes JWT authorities.
 
-Ví dụ trên giả định API stateless dùng Bearer token trong Authorization header. Chính sách CSRF phải được quyết định theo cách browser credential được gửi và kiến trúc session/cookie; không tắt CSRF một cách máy móc chỉ vì ứng dụng có OAuth. Nếu API sử dụng cookie tự động gửi từ browser, CSRF vẫn có thể cần được bảo vệ.
+The example above assumes a stateless API using Bearer tokens in the Authorization header. CSRF policy must be decided based on how browser credentials are transmitted and session/cookie architecture; never disable CSRF mechanically simply because an app uses OAuth. If an API accepts cookies automatically sent by browsers, CSRF protection may still be necessary.
 
-## 6. Khi nào 403 là đúng?
+## 6. When Is 403 Correct?
 
-Không phải mọi 403 đều là bug. Một số trường hợp đúng về mặt authorization:
+Not every 403 is a bug. Several authorization cases properly return 403:
 
-- Người gọi đã xác thực bằng token hợp lệ nhưng scope không đủ.
-- User có role `VIEWER` nhưng gọi thao tác chỉ dành cho `ADMIN`.
-- Client service được phép đọc nhưng không được phép ghi.
-- User không thuộc tenant sở hữu resource.
-- Account hoặc membership đang bị đình chỉ theo policy.
-- Method security từ chối hành động sau khi authentication thành công.
+- The caller authenticated with a valid token yet has insufficient scopes.
+- A user has role `VIEWER` while invoking an `ADMIN`-only operation.
+- A service client is allowed to read but not write.
+- The user does not belong to the tenant owning the resource.
+- The account or membership is suspended under policy.
+- Method security denies the action after authentication succeeds.
 
-Ví dụ token chỉ có quyền đọc:
+Example of a read-only token:
 
 ```json
 {
@@ -186,43 +186,43 @@ Ví dụ token chỉ có quyền đọc:
 }
 ```
 
-GET `/api/orders/123` có thể thành công, trong khi POST `/api/orders/123/cancel` bị từ chối nếu cần `orders.write` hoặc một permission riêng. Resource Server không nên nâng quyền hoặc yêu cầu token mới một cách tự động nếu user chưa được cấp quyền đó.
+`GET /api/orders/123` can succeed, whereas `POST /api/orders/123/cancel` is denied if it requires `orders.write` or a dedicated permission. The Resource Server should not automatically elevate privileges or request a new token when the user has not been granted that permission.
 
-Nếu API cần ẩn sự tồn tại của resource, có thể trả 404 cho cả trường hợp không tồn tại và trường hợp caller không được phép biết resource đó. Đây là lựa chọn thiết kế để tránh resource enumeration, cần nhất quán và không thay đổi nguyên tắc xác thực: caller chưa có credential hợp lệ vẫn cần được xử lý theo authentication policy.
+If an API must conceal resource existence, it may return 404 both when the resource does not exist and when the caller is not allowed to know about it. That is a design choice to prevent resource enumeration, which must be applied consistently without changing authentication rules: callers lacking valid credentials must still be handled under authentication policy.
 
-## 7. Phân biệt 401/403 với CSRF và CORS
+## 7. Distinguishing 401/403 From CSRF and CORS
 
-Một nguyên nhân gây nhầm lẫn là mọi response 403 đều bị quy về lỗi authentication. Hãy xem request thực tế và filter tạo response:
+A frequent source of confusion is attributing every 403 response to authentication errors. Inspect the actual request and the filter generating the response:
 
-| Tình huống | Dấu hiệu | Hướng xử lý |
+| Situation | Symptoms | Resolution |
 | --- | --- | --- |
-| Thiếu Bearer token | Không có Authorization header; endpoint yêu cầu authentication | Kiểm tra entry point và Bearer challenge; thường phải là 401. |
-| Token invalid/expired | Có Bearer header nhưng decoder/introspection từ chối | Trả 401 `invalid_token`; kiểm tra issuer, audience, expiry, signature và clock. |
-| Thiếu scope/role | SecurityContext có principal đã xác thực nhưng authorization rule từ chối | Trả 403; kiểm tra scope/authority mapping và policy. |
-| CSRF token thiếu/sai | Request state-changing có cookie/session nhưng thiếu CSRF token hợp lệ | Kiểm tra CSRF configuration và client gửi token; không sửa bằng cách đổi mọi 403 thành 401. |
-| CORS preflight | Browser gửi OPTIONS với `Origin` và `Access-Control-Request-Method` | Cấu hình CORS trước authorization cho preflight hợp lệ; không yêu cầu Bearer token cho preflight nếu policy cho phép. |
-| Gateway/WAF denial | Response không có format/log tương ứng của ứng dụng; request có thể chưa tới app | Kiểm tra proxy, WAF, IP allowlist, rate limit và route policy. |
+| Missing Bearer token | No Authorization header; endpoint requires authentication | Check entry point and Bearer challenge; normally should be 401. |
+| Invalid/expired token | Bearer header present, yet decoder/introspection rejects | Return 401 `invalid_token`; check issuer, audience, expiry, signature, and clock. |
+| Missing scope/role | `SecurityContext` holds an authenticated principal, yet authorization rule rejects | Return 403; check scope/authority mapping and policy. |
+| Missing/invalid CSRF token | State-changing request with cookie/session lacks a valid CSRF token | Check CSRF config and client token submission; do not fix by turning all 403s into 401s. |
+| CORS preflight | Browser sends `OPTIONS` with `Origin` and `Access-Control-Request-Method` | Configure CORS ahead of authorization for valid preflights; do not require Bearer tokens on preflight if policy permits. |
+| Gateway/WAF denial | Response lacks app format/logs; request may never reach the app | Check proxy, WAF, IP allowlist, rate limits, and route policies. |
 
-Để debug, so sánh response headers, body, correlation ID và log ở gateway/application. Không log Authorization header để tìm nguyên nhân; hãy log authentication result, error class và filter/route đã xử lý theo cách an toàn.
+To debug, compare response headers, body, correlation IDs, and gateway/application logs. Never log the Authorization header to diagnose causes; safely log authentication outcomes, error classes, and handling filters/routes instead.
 
-## 8. Ma trận kiểm thử 401 và 403
+## 8. 401 and 403 Test Matrix
 
-Integration test nên xác minh cả status code lẫn header challenge và hành vi API. Một test chỉ assert `status().isForbidden()` có thể che giấu việc authentication entry point bị cấu hình sai.
+Integration tests should verify status codes, challenge headers, and API behavior. A test asserting only `status().isForbidden()` can hide a misconfigured authentication entry point.
 
-| Test case | Request | Kết quả mong đợi |
+| Test Case | Request | Expected Result |
 | --- | --- | --- |
-| Protected endpoint không token | GET `/api/orders` | 401 và `WWW-Authenticate: Bearer`. |
-| Token sai chữ ký | Bearer token giả hoặc ký bằng key không tin cậy | 401 `invalid_token`. |
-| Token hết hạn | JWT có `exp` trong quá khứ | 401 `invalid_token`. |
-| Sai issuer/audience | Token không thuộc issuer hoặc API đích | 401; không chạy controller nghiệp vụ. |
-| Token hợp lệ, thiếu scope | Có `SCOPE_profile.read`, gọi endpoint cần `SCOPE_orders.read` | 403. |
-| Token hợp lệ, đúng scope | Có `SCOPE_orders.read`, gọi GET orders | 2xx theo nghiệp vụ. |
-| Token đúng scope nhưng sai tenant/resource ownership | Gọi resource ngoài phạm vi được phép | 403 hoặc 404 theo hợp đồng bảo mật. |
-| Public endpoint không token | GET `/public/status` | 2xx; không bị authentication entry point chặn. |
-| CSRF token thiếu trong app session | POST với cookie nhưng không có CSRF token | CSRF denial theo policy, thường 403; phân biệt với Bearer authentication. |
-| CORS preflight hợp lệ | OPTIONS với Origin và Access-Control-Request-* | CORS response phù hợp; không bị authorization rule chặn sai. |
+| Protected endpoint without token | `GET /api/orders` | 401 and `WWW-Authenticate: Bearer`. |
+| Bad signature token | Forged Bearer token or signed by untrusted key | 401 `invalid_token`. |
+| Expired token | JWT with `exp` in the past | 401 `invalid_token`. |
+| Wrong issuer/audience | Token not belonging to expected issuer or target API | 401; business controller does not execute. |
+| Valid token, missing scope | Has `SCOPE_profile.read`, calls endpoint needing `SCOPE_orders.read` | 403. |
+| Valid token, right scope | Has `SCOPE_orders.read`, calls GET orders | 2xx per business logic. |
+| Right scope, wrong tenant/resource ownership | Calls resource outside permitted boundary | 403 or 404 per security contract. |
+| Public endpoint without token | `GET /public/status` | 2xx; not blocked by authentication entry point. |
+| Missing CSRF token in session app | POST with cookie without CSRF token | CSRF denial per policy, typically 403; distinct from Bearer auth. |
+| Valid CORS preflight | `OPTIONS` with `Origin` and `Access-Control-Request-*` | Proper CORS response; not wrongly blocked by authorization rules. |
 
-### Ví dụ Spring MockMvc
+### Spring MockMvc Examples
 
 ```java
 @Test
@@ -243,9 +243,9 @@ void authenticatedCallerWithoutRequiredScopeGets403() throws Exception {
 }
 ```
 
-Đây là ví dụ theo Spring Security Test. Test thứ hai tạo một JWT authentication giả lập đã được xác thực để cô lập authorization rule; nó không kiểm tra chữ ký JWT thật. Cần có integration test riêng gửi Bearer token tới decoder thật để kiểm tra signature, issuer, audience và expiry.
+These are Spring Security Test examples. The second test creates a mocked pre-authenticated JWT authentication to isolate authorization rules; it does not test real JWT signatures. Write separate integration tests sending Bearer tokens through a real decoder to verify signature, issuer, audience, and expiry.
 
-### Kiểm tra invalid token
+### Testing Invalid Tokens
 
 ```java
 @Test
@@ -259,51 +259,51 @@ void invalidBearerTokenReturns401() throws Exception {
 }
 ```
 
-Kết quả cụ thể phụ thuộc Resource Server config và decoder. Không mock entry point trong test này nếu mục tiêu là xác minh behavior mặc định của Bearer authentication.
+Exact output depends on Resource Server config and decoder. Do not mock the entry point in this test if the goal is verifying default Bearer authentication behavior.
 
-## 9. Checklist điều tra lỗi 403 khi chưa đăng nhập
+## 9. Checklist for Investigating 403 When Unauthenticated
 
-1. Xác nhận request có gửi Authorization header hay không; không ghi giá trị header vào log.
-2. Xác định response được tạo ở gateway, WAF, reverse proxy hay Spring application.
-3. Kiểm tra endpoint có thực sự cần authentication và request match đúng `SecurityFilterChain`.
-4. Kiểm tra `AuthenticationEntryPoint` có trả 401 và Bearer challenge hay bị custom handler thay thế.
-5. Kiểm tra `AccessDeniedHandler` chỉ xử lý authorization denial của principal đã xác thực theo đúng trust policy.
-6. Xem `SecurityContext` theo loại Authentication; phân biệt `AnonymousAuthenticationToken` với user/client đã xác thực.
-7. Nếu có Bearer token, kiểm tra token decoder/introspection, issuer, audience, expiry, signature và authority converter.
-8. Kiểm tra CSRF, CORS preflight, method security và custom filters nếu response 403 xuất hiện trước controller.
-9. Viết test riêng cho missing token, invalid token, valid token thiếu scope và valid token đủ scope.
-10. Sau khi sửa, kiểm tra response có đúng `WWW-Authenticate` và không lộ token/claims nhạy cảm.
+1. Confirm whether the request sent an Authorization header; never log the header value.
+2. Determine whether the response originated from a gateway, WAF, reverse proxy, or the Spring application.
+3. Check whether the endpoint actually requires authentication and whether the request matches the intended `SecurityFilterChain`.
+4. Check whether `AuthenticationEntryPoint` returns 401 with a Bearer challenge or was replaced by a custom handler.
+5. Verify `AccessDeniedHandler` handles only authorization denials for authenticated principals under the right trust policy.
+6. Inspect `SecurityContext` by `Authentication` type; distinguish `AnonymousAuthenticationToken` from authenticated users/clients.
+7. If a Bearer token was sent, check token decoder/introspection, issuer, audience, expiry, signature, and authority converter.
+8. Check CSRF, CORS preflight, method security, and custom filters if 403 appears before reaching the controller.
+9. Write separate tests for missing tokens, invalid tokens, valid tokens lacking scope, and valid tokens with sufficient scope.
+10. After fixing, verify responses include the proper `WWW-Authenticate` header and expose no sensitive tokens/claims.
 
-## 10. Các cách sửa sai cần tránh
+## 10. Wrong Fixes to Avoid
 
-- **Đổi tất cả 403 thành 401:** làm mất phân biệt giữa authentication và authorization, khiến client có thể refresh token không cần thiết.
-- **Đổi tất cả 401 thành 403:** che giấu việc credential không hợp lệ và làm client không biết cần xác thực lại.
-- **Cho anonymous vào mọi endpoint để hết 403:** có thể mở API ngoài ý muốn; chỉ dùng `permitAll()` cho route công khai đã xác định.
-- **Tắt authorization rule:** không giải quyết nguyên nhân status code và có thể tạo lỗ hổng truy cập.
-- **Tắt CSRF toàn cục:** có thể mở rủi ro CSRF trong ứng dụng dùng cookie/session.
-- **Tự tạo principal giả để qua filter:** làm sai trạng thái authentication và có thể biến request anonymous thành request được tin cậy.
-- **Bỏ `WWW-Authenticate`:** response 401 không có challenge phù hợp với semantics HTTP và gây khó cho client.
-- **Chỉ kiểm tra status code:** không xác nhận đúng filter, đúng challenge, không có token bị phát hành hoặc controller không chạy.
+- **Turning all 403s into 401s:** erases the distinction between authentication and authorization, causing clients to refresh tokens unnecessarily.
+- **Turning all 401s into 403s:** hides invalid credentials and prevents clients from knowing they must re-authenticate.
+- **Opening anonymous access to every endpoint to eliminate 403s:** unintentionally exposes APIs; use `permitAll()` only for explicitly defined public routes.
+- **Disabling authorization rules:** fails to fix the status code root cause and introduces access control vulnerabilities.
+- **Globally disabling CSRF:** introduces CSRF risk in cookie/session-based applications.
+- **Synthesizing a fake principal to pass filters:** corrupts authentication state and can turn anonymous requests into trusted ones.
+- **Omitting `WWW-Authenticate`:** 401 responses without a challenge violate HTTP semantics and confuse clients.
+- **Testing only status codes:** fails to confirm the right filter, right challenge, absence of issued tokens, or that the controller never ran.
 
-## 11. Checklist triển khai
+## 11. Implementation Checklist
 
-- [ ] Endpoint protected không có credential trả 401 và challenge phù hợp.
-- [ ] Bearer token invalid/expired/sai issuer/audience bị từ chối như authentication failure.
-- [ ] Token hợp lệ nhưng thiếu scope/role bị từ chối như authorization failure (403).
-- [ ] `AuthenticationEntryPoint` và `AccessDeniedHandler` có trách nhiệm riêng, không cùng trả 403.
-- [ ] Anonymous authentication được nhận diện đúng; không chỉ kiểm tra Authentication object khác null.
-- [ ] Scope-to-authority mapping nhất quán với rule `hasAuthority`/`hasRole`.
-- [ ] CSRF và CORS được kiểm tra như các cơ chế riêng, không nhầm với authentication.
-- [ ] Gateway/WAF và application có correlation để xác định lớp tạo response.
-- [ ] Test có missing token, invalid token, insufficient scope, đủ quyền, CSRF và CORS.
-- [ ] Log không chứa Authorization header, access token, refresh token hoặc credential.
+- [ ] Protected endpoints without credentials return 401 with an appropriate challenge.
+- [ ] Invalid/expired/wrong-issuer/wrong-audience Bearer tokens are rejected as authentication failures.
+- [ ] Valid tokens lacking scope/role are rejected as authorization failures (403).
+- [ ] `AuthenticationEntryPoint` and `AccessDeniedHandler` have distinct responsibilities rather than both returning 403.
+- [ ] Anonymous authentication is detected properly; do not check only `Authentication != null`.
+- [ ] Scope-to-authority mapping is consistent with `hasAuthority`/`hasRole` rules.
+- [ ] CSRF and CORS are checked as separate mechanisms rather than confused with authentication.
+- [ ] Gateways/WAFs and applications share correlation to pinpoint which layer generated responses.
+- [ ] Tests cover missing tokens, invalid tokens, insufficient scope, sufficient permissions, CSRF, and CORS.
+- [ ] Logs contain no Authorization headers, access tokens, refresh tokens, or credentials.
 
-**Điểm cốt lõi:** 401 cho biết request chưa có authentication hợp lệ và cần challenge phù hợp; 403 cho biết server từ chối hành động theo authorization policy. Với Bearer Resource Server, thiếu token hoặc token invalid thường dẫn tới 401, còn token hợp lệ nhưng thiếu scope dẫn tới 403. Hãy sửa đúng entry point, access-denied handler hoặc filter gây lỗi thay vì đổi status code hàng loạt.
+**Key takeaway:** 401 signals that a request lacks valid authentication and needs an appropriate challenge; 403 signals that the server refuses the action under authorization policy. For Bearer Resource Servers, missing or invalid tokens typically yield 401, while valid tokens lacking scopes yield 403. Fix the misconfigured entry point, access-denied handler, or filter instead of changing status codes wholesale.
 
-## Tài liệu tham khảo
+## References
 
-- IETF, **RFC 9110 — HTTP Semantics**, mục 15.5.2 (401 Unauthorized) và 15.5.4 (403 Forbidden). <https://www.rfc-editor.org/rfc/rfc9110>
-- IETF, **RFC 6750 — OAuth 2.0 Bearer Token Usage**, mục 3 (WWW-Authenticate challenges và error codes). <https://www.rfc-editor.org/rfc/rfc6750>
-- IETF, **RFC 6749 — The OAuth 2.0 Authorization Framework**: access token, scope và authorization framework. <https://www.rfc-editor.org/rfc/rfc6749>
-- Spring Security Reference, **OAuth 2.0 Resource Server JWT**: cấu hình JWT Resource Server và xử lý Bearer token. <https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html>
-- Spring Security Reference, **Exception Translation**: `ExceptionTranslationFilter`, `AuthenticationEntryPoint` và `AccessDeniedHandler`. <https://docs.spring.io/spring-security/reference/servlet/architecture.html>
+- IETF, **RFC 9110 — HTTP Semantics**, Sections 15.5.2 (401 Unauthorized) and 15.5.4 (403 Forbidden). <https://www.rfc-editor.org/rfc/rfc9110>
+- IETF, **RFC 6750 — OAuth 2.0 Bearer Token Usage**, Section 3 (`WWW-Authenticate` challenges and error codes). <https://www.rfc-editor.org/rfc/rfc6750>
+- IETF, **RFC 6749 — The OAuth 2.0 Authorization Framework**: access tokens, scopes, and authorization framework. <https://www.rfc-editor.org/rfc/rfc6749>
+- Spring Security Reference, **OAuth 2.0 Resource Server JWT**: configuring JWT Resource Servers and handling Bearer tokens. <https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html>
+- Spring Security Reference, **Exception Translation**: `ExceptionTranslationFilter`, `AuthenticationEntryPoint`, and `AccessDeniedHandler`. <https://docs.spring.io/spring-security/reference/servlet/architecture.html>

@@ -1,21 +1,21 @@
-# Share action — Chia sẻ tài nguyên có kiểm soát
+# Share action — Controlled resource sharing
 
-Trong chương **Action (bổ sung 2)** của học phần **SECURITY_AUTHORIZATION_FUNDAMENTALS**, `share` là một hành động đặc biệt nhạy cảm: thay vì chỉ đọc hoặc sửa một tài nguyên, người thực hiện có thể **làm thay đổi ai được truy cập tài nguyên đó trong tương lai**. Một lỗi kiểm tra quyền ở chức năng chia sẻ có thể biến tài liệu riêng tư thành dữ liệu được truy cập rộng rãi, kể cả khi các API đọc và sửa đã kiểm tra quyền đúng.
+In the **Action (supplement 2)** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, `share` is an especially sensitive action: instead of merely reading or modifying a resource, the performer can **alter who is permitted to access that resource in the future**. A permission check bug in a sharing feature can turn a private document into widely accessible data, even if read and edit APIs check permissions properly.
 
-Bài học này sử dụng mô hình **subject – action – resource – context** để phân tích quyền chia sẻ, phân biệt xác thực với phân quyền, xây chính sách RBAC/ABAC và quyền cấp đối tượng, kiểm soát tenant, thực thi tại server, quản lý chính sách, kiểm toán và kiểm thử các lỗ hổng truy cập.
+This lesson uses the **subject – action – resource – context** model to analyze sharing permissions, distinguish authentication from authorization, build RBAC/ABAC and object-level policies, enforce tenant controls, enforce on the server, manage policies, audit, and test for access vulnerabilities.
 
-## 1. Share action là gì?
+## 1. What is a share action?
 
-**Share action** là hành động yêu cầu hệ thống cấp, đề nghị cấp hoặc công bố một hình thức truy cập tới tài nguyên cho một chủ thể khác. Tùy sản phẩm, kết quả có thể là một bản ghi quyền trực tiếp (ACL), một quan hệ `viewer`/`editor`, lời mời chờ chấp nhận, hoặc một liên kết truy cập có phạm vi.
+**Share action** is the operation requesting the system to grant, offer to grant, or publish a form of access to a resource for another subject. Depending on the product, the result may be a direct permission record (ACL), a `viewer`/`editor` relation, a pending invitation, or a scoped access link.
 
-Ví dụ: Alice là chủ sở hữu `doc_17` trong tenant `org_a` và muốn cho Bob quyền **đọc** tài liệu. Hệ thống phải đánh giá hai câu hỏi độc lập:
+Example: Alice owns `doc_17` in tenant `org_a` and wants to give Bob **read** permission on the document. The system must evaluate two independent questions:
 
-1. **Alice có quyền thực hiện hành động `document:share` trên chính `doc_17` không?**
-2. **Quyền dự kiến cấp cho Bob có hợp lệ theo chính sách tài liệu, tenant và ngữ cảnh hiện tại không?**
+1. **Is Alice permitted to perform the `document:share` action on `doc_17` itself?**
+2. **Is the permission intended to be granted to Bob valid under the current document, tenant, and context policies?**
 
-Ngay cả khi Alice được đọc tài liệu, điều đó **không mặc nhiên** có nghĩa Alice được chia sẻ tài liệu. Ngược lại, việc Bob có tài khoản hợp lệ không có nghĩa Alice được phép cấp cho Bob bất cứ mức quyền nào.
+Even if Alice is allowed to read the document, that **does not inherently** mean Alice is allowed to share it. Conversely, Bob having a valid account does not mean Alice is allowed to grant Bob any arbitrary permission level.
 
-Mô hình khái niệm:
+Conceptual model:
 
 ```text
 authorize(
@@ -31,47 +31,47 @@ authorize(
 )
 ```
 
-`recipient` và `requestedGrant` có thể được mô hình hóa là thông số của hành động, thuộc tính ngữ cảnh, hoặc tài nguyên cấp quyền phụ thuộc công cụ chính sách. Điểm cốt lõi là chúng **phải được kiểm tra**, chứ không bị bỏ qua khi PDP/PEP đánh giá `share`.
+`recipient` and `requestedGrant` can be modeled as action parameters, context attributes, or grant sub-resources depending on the policy engine. The key point is that they **must be checked**, not ignored when the PDP/PEP evaluates `share`.
 
-> **Nguyên tắc:** Share là hành động *quản lý quyền*. Người gọi phải được phép **cấp đúng quyền được yêu cầu cho đúng người nhận trên đúng đối tượng**, theo phạm vi tenant và quy tắc nghiệp vụ đang có hiệu lực.
+> **Principle:** Share is a *permission management* action. The caller must be permitted to **grant the exact requested permission to the exact recipient on the exact object**, according to the active tenant scope and business rules.
 
-## 2. Phân biệt share với các hành động liên quan
+## 2. Distinguishing share from related actions
 
-| Hành động | Ý nghĩa | Có tự cấp quyền cho người khác không? |
+| Action | Meaning | Does it grant permissions to others? |
 | --- | --- | --- |
-| `document:read` | Xem nội dung tài liệu | Không |
-| `document:update` | Sửa nội dung tài liệu | Không |
-| `document:share` hoặc `share:create` | Cấp hoặc tạo lời mời cấp quyền cho người khác | Có thể, theo chính sách |
-| `share:list` | Xem các quyền/lời mời đang tồn tại | Không, nhưng có thể làm lộ danh sách người nhận |
-| `share:revoke` | Thu hồi một grant, lời mời hoặc liên kết | Không cấp thêm quyền; phải có quyền thu hồi |
-| `share:change_permission` | Tăng/giảm quyền người đã được chia sẻ | Có thể tăng đặc quyền |
-| `document:transfer_owner` | Chuyển chủ sở hữu tài nguyên | Tác động lớn hơn share thông thường; nên dùng policy riêng |
-| `link:create` | Tạo liên kết truy cập theo cơ chế riêng | Có thể cấp khả năng truy cập cho bất kỳ người nào nắm token |
+| `document:read` | View document content | No |
+| `document:update` | Edit document content | No |
+| `document:share` or `share:create` | Grant or create an invitation granting access to others | Possibly, per policy |
+| `share:list` | View existing grants/invitations | No, though it may leak recipient lists |
+| `share:revoke` | Revoke a grant, invitation, or link | Adds no permissions; requires revocation rights |
+| `share:change_permission` | Escalate/downgrade an existing share recipient's access | Can escalate privileges |
+| `document:transfer_owner` | Transfer resource ownership | Greater impact than normal share; should use separate policy |
+| `link:create` | Create an access link via a separate mechanism | May grant access to anyone holding the token |
 
-Nên định nghĩa **mã hành động ổn định** thay vì dùng một quyền `edit` hoặc `admin` mơ hồ cho mọi thay đổi. Nếu ứng dụng sử dụng một mã `document:share` duy nhất, chính sách vẫn cần xét **loại chia sẻ, người nhận và mức quyền** để tránh cấp vượt phạm vi.
+Define **stable action codes** instead of using a vague `edit` or `admin` permission for all changes. If an application uses a single `document:share` code, the policy still needs to inspect the **share type, recipient, and permission level** to avoid over-granting.
 
-Ví dụ: `editor` có thể sửa nội dung nhưng không được thêm `editor` mới; một chủ sở hữu có thể thêm `viewer` nhưng không được chuyển quyền sở hữu; quản trị viên tenant có thể thu hồi chia sẻ trong tenant nhưng không được tạo liên kết công khai khi chính sách tenant cấm.
+For example, an `editor` may edit content but not add new `editor`s; an owner may add `viewer`s but not transfer ownership; a tenant admin may revoke shares inside the tenant but not create public links when tenant policy forbids them.
 
-## 3. Bốn thành phần của quyết định Share
+## 3. Four components of a Share decision
 
-| Thành phần | Dữ liệu cần kiểm tra | Ví dụ |
+| Component | Data to check | Example |
 | --- | --- | --- |
-| **Subject** | Danh tính đã xác thực, trạng thái, role/membership, quan hệ owner, quyền được ủy quyền | Alice là owner `doc_17` và thành viên đang hoạt động của `org_a` |
-| **Action** | Tạo, sửa hay thu hồi share; mức `view`/`edit`/`manage` muốn cấp | `share:create` với quyền `view` |
-| **Resource** | Tài liệu thật, tenant sở hữu, phân loại, trạng thái, quan hệ cha, ACL hiện tại | `doc_17` chưa lưu trữ, thuộc `org_a`, loại `internal` |
-| **Context** | Người nhận, cùng/khác tenant, cách chia sẻ, giới hạn thời gian, yêu cầu xác thực bổ sung, policy version | Bob là thành viên `org_a`; chia sẻ trực tiếp |
+| **Subject** | Authenticated identity, status, role/membership, owner relation, delegated rights | Alice is owner of `doc_17` and active member of `org_a` |
+| **Action** | Creating, modifying, or revoking a share; `view`/`edit`/`manage` level to grant | `share:create` with `view` permission |
+| **Resource** | Real document, owning tenant, classification, status, parent relation, current ACL | `doc_17` not archived, belongs to `org_a`, `internal` type |
+| **Context** | Recipient, same/different tenant, share method, time bounds, step-up auth requirement, policy version | Bob is member of `org_a`; direct share |
 
-Người dùng có thể chọn người nhận và mức quyền trong giao diện, nhưng các giá trị từ client chỉ biểu thị **yêu cầu**. Server phải xác minh thông tin tài khoản người nhận và chính sách cấp quyền từ nguồn có thẩm quyền. Đặc biệt, client **không được tự khai** `isOwner`, `isAdmin` hoặc `resource.tenantId` rồi dùng những giá trị đó như căn cứ cấp quyền.
+Users can pick recipients and permission levels in the UI, but client values only express a **request**. The server must verify the recipient's account info and grant policy from authoritative sources. In particular, the client **must never self-declare** `isOwner`, `isAdmin`, or `resource.tenantId` and have those used as authorization evidence.
 
-### Xác thực khác với phân quyền chia sẻ
+### Authentication differs from share authorization
 
-Xác thực trả lời “ai đang gọi API?”. Phân quyền trả lời “người đó có được cấp mức quyền này trên đối tượng này cho người nhận kia không?”. Một JWT hợp lệ hoặc phiên đăng nhập thành công chỉ cung cấp danh tính xuất phát; nó không thay thế đánh giá chính sách chia sẻ.
+Authentication answers “who is calling the API?”. Authorization answers “is that person allowed to grant this permission level on this object to that recipient?”. A valid JWT or login session only supplies the starting identity; it does not replace share policy evaluation.
 
-## 4. Các hình thức chia sẻ và ý nghĩa bảo mật
+## 4. Forms of sharing and their security implications
 
-### 4.1. Cấp quyền trực tiếp cho user hoặc group
+### 4.1. Direct grant to a user or group
 
-Một bản ghi ACL có thể biểu diễn:
+An ACL record can be represented as:
 
 ```json
 {
@@ -85,91 +85,91 @@ Một bản ghi ACL có thể biểu diễn:
 }
 ```
 
-Server cần biết ai được tạo bản ghi, người nhận đã được xác minh thế nào, grant có còn hiệu lực không, và bản ghi đó thuộc tenant/tài nguyên nào. Nếu grant áp dụng cho group, quyền hiệu lực phụ thuộc cả tư cách thành viên group được quản lý và thời điểm đánh giá.
+The server needs to know who is allowed to create the record, how the recipient was verified, whether the grant is still active, and which tenant/resource it belongs to. If a grant applies to a group, effective access also depends on managed group membership and evaluation time.
 
-### 4.2. Lời mời chia sẻ (`invitation`)
+### 4.2. Share invitations (`invitation`)
 
-Thay vì kích hoạt quyền ngay, hệ thống có thể tạo lời mời `pending`. Khi người nhận chấp nhận, server phải xác minh người đăng nhập **đúng đối tượng được mời**, lời mời còn hạn, chưa bị thu hồi, tài nguyên còn đủ điều kiện và chính sách nhận quyền còn hợp lệ. Email được gửi tới một địa chỉ không tự chứng minh người mở link là chủ tài khoản đó.
+Instead of activating access immediately, a system can create a `pending` invitation. When the recipient accepts, the server must verify the logged-in user **is the exact invited target**, the invitation is unexpired and unrevoked, the resource remains eligible, and the acceptance policy still holds. An email delivered to an address does not prove whoever opens the link owns that account.
 
-Vòng đời minh họa:
+Illustrative lifecycle:
 
 ```text
 created → pending → accepted → active → revoked
                   └→ expired / rejected
 ```
 
-Chỉ định danh đích đã kiểm chứng mới được gắn với quyền hiệu lực. Một lời mời hết hạn không được tự khôi phục chỉ vì client gửi lại trạng thái `accepted`.
+Only a verified target identity may be bound to an effective grant. An expired invitation must never be revived simply because the client resubmits `accepted`.
 
-### 4.3. Chia sẻ bằng liên kết (`link sharing`)
+### 4.3. Link sharing (`link sharing`)
 
-Một liên kết có token không thể đoán dễ dàng thường hoạt động như **bearer capability**: ai nắm token hợp lệ có thể sử dụng những quyền mà token đại diện, nếu chính sách cho phép. Vì vậy, “chỉ người đã đăng nhập mới có quyền” không nhất thiết đúng với chế độ liên kết công khai.
+A link with an unguessable token typically acts as a **bearer capability**: whoever holds a valid token can exercise the rights that token represents, if policy permits. Consequently, “only logged-in users have access” does not necessarily hold for public link modes.
 
-Thiết kế link cần tính đến:
+Link design must consider:
 
-- **Phạm vi:** đúng tài nguyên, hành động (thường chỉ `read`), tenant và chính sách hiển thị thông tin.
-- **Thời hạn và thu hồi:** hạn sử dụng, trạng thái vô hiệu hóa, luân chuyển token khi cần.
-- **Entropy và lưu trữ:** token sinh bằng nguồn ngẫu nhiên mật mã, khó đoán; nên lưu dấu băm hoặc dạng bảo vệ phù hợp thay vì lưu bản rõ không cần thiết.
-- **Rò rỉ token:** URL có thể xuất hiện trong lịch sử trình duyệt, log, công cụ phân tích, ảnh chụp, thông điệp hoặc `Referer`. Hạn chế ghi token, kiểm soát chính sách referrer và tránh đưa dữ liệu nhạy cảm vào URL ngoài token có chủ đích.
-- **Giới hạn truy cập:** cân nhắc xác thực, mật khẩu riêng, miền người nhận hoặc cơ chế bảo vệ bổ sung theo mức độ nhạy cảm; rate limit và theo dõi sử dụng.
+- **Scope:** exact resource, actions (usually `read` only), tenant, and information display policy.
+- **Expiration and revocation:** expiry time, disabled state, token rotation when needed.
+- **Entropy and storage:** tokens generated via cryptographically secure randomness, hard to guess; store hashes or suitably protected forms rather than plaintext unnecessarily.
+- **Token leakage:** URLs can appear in browser history, logs, analytics tools, screenshots, messages, or `Referer` headers. Avoid logging tokens, control referrer policies, and avoid putting sensitive data in URLs beyond the intended token.
+- **Access restrictions:** consider authentication, separate passcodes, recipient domains, or extra protections matching sensitivity; rate limiting and usage monitoring.
 
-Một “link chỉ xem” không được dẫn tới API sửa/xóa; token chia sẻ không được dùng như một access token tổng quát của ứng dụng.
+A “view-only link” must never reach edit/delete APIs; a share token must never function as a general-purpose application access token.
 
-### 4.4. Chia sẻ giữa các tenant
+### 4.4. Cross-tenant sharing
 
-Trong SaaS đa tenant, chia sẻ xuyên tenant là **ngoại lệ phải được thiết kế có chủ đích**, không phải hệ quả tự nhiên của việc người gửi biết ID hoặc email người nhận. Cần xác định chính sách tenant gửi, tenant nhận, danh tính người nhận, phạm vi chia sẻ, quyền được phép cấp và cách thu hồi.
+In multi-tenant SaaS, cross-tenant sharing is an **exception that must be designed intentionally**, not a natural side effect of the sender knowing a recipient's ID or email. Define policies for the sending tenant, receiving tenant, recipient identity, share scope, grantable permissions, and revocation.
 
-Ví dụ một chính sách có thể cho phép **xem tài liệu đã công bố** qua một luồng mời được phê duyệt, nhưng vẫn cấm cấp `edit` và cấm tiết lộ metadata tài liệu khác trong tenant nguồn. Nếu sản phẩm **không hỗ trợ** chia sẻ ngoài tenant, policy nên từ chối thay vì cố gắng đoán tenant từ email.
+For example, a policy might allow **viewing published documents** via an approved invitation flow, while forbidding `edit` grants and forbidding leakage of other document metadata in the source tenant. If the product **does not support** external sharing, the policy should deny rather than trying to guess tenants from email addresses.
 
-## 5. Chính sách cấp quyền: ai có thể share cái gì, cho ai?
+## 5. Granting policy: who can share what, with whom?
 
-Giả sử sản phẩm quản lý tài liệu áp dụng **chính sách minh họa** sau (không phải quy tắc RBAC mặc định của mọi hệ thống):
+Suppose a document management product applies the following **illustrative policy** (not a universal default RBAC rule for all systems):
 
-1. Người gửi phải là user đã xác thực, tài khoản đang hoạt động và có membership hiệu lực tại **tenant của tài liệu**.
-2. Tài liệu phải ở trạng thái `active`, không phải `archived` hoặc đối tượng đã bị xóa.
-3. Chia sẻ trực tiếp chỉ được thực hiện tới user đang hoạt động **trong cùng tenant**. Chia sẻ ngoài tenant sử dụng quy trình và quyền riêng.
-4. **Owner** của tài liệu hoặc `tenant_admin` tại đúng tenant có thể chia sẻ quyền `view` hoặc `edit` trên tài liệu `internal`.
-5. Với tài liệu `restricted`, ví dụ này chỉ cho phép owner/tenant_admin chia sẻ quyền `view`; không có nhánh cấp `edit` qua endpoint này.
-6. Một `editor` không phải owner chỉ được cấp `view` trên tài liệu `internal` khi tài liệu bật `editorsMayShare`. `viewer` không được share.
-7. Mặc định từ chối nếu bất kỳ điều kiện bắt buộc nào không đáp ứng. Không tự tăng quyền của người gửi hoặc người nhận.
+1. The sender must be an authenticated user with an active account and active membership in the **document's tenant**.
+2. The document must be `active`, not `archived` or deleted.
+3. Direct sharing is allowed only to active users **in the same tenant**. External sharing uses a separate workflow and permission.
+4. The document **owner** or a `tenant_admin` in the right tenant may share `view` or `edit` on `internal` documents.
+5. For `restricted` documents, this example allows only owner/tenant_admin to share `view`; there is no branch granting `edit` via this endpoint.
+6. A non-owner `editor` may grant only `view` on `internal` documents when `editorsMayShare` is enabled on the document. `viewer` cannot share.
+7. Deny by default if any mandatory condition is unmet. Never escalate the sender's or recipient's permissions.
 
-| Actor | Resource và người nhận | Grant yêu cầu | Quyết định theo ví dụ |
+| Actor | Resource and recipient | Requested grant | Decision per example |
 | --- | --- | --- | --- |
-| Owner tại tenant A | Tài liệu `internal` của A; người nhận hoạt động tại A | `view` | **Permit** |
-| Owner tại tenant A | Tài liệu `internal` của A; người nhận hoạt động tại A | `edit` | **Permit** |
-| `editor` không phải owner tại A | Tài liệu `internal` bật `editorsMayShare`; người nhận tại A | `view` | **Permit** |
-| Cùng `editor` | Tài liệu trên | `edit` | **Deny** |
-| `viewer` tại A | Tài liệu tại A | `view` | **Deny** |
-| `tenant_admin` tại B | Tài liệu thuộc A | `view` | **Deny** |
-| Owner tại A | Người nhận chỉ thuộc tenant B | `view` | **Deny** qua luồng chia sẻ nội bộ |
-| Owner tại A | Tài liệu `restricted` | `edit` | **Deny** theo chính sách minh họa |
-| Owner tại A | Tài liệu đã `archived` | `view` | **Deny** |
+| Owner in tenant A | `internal` doc in A; active recipient in A | `view` | **Permit** |
+| Owner in tenant A | `internal` doc in A; active recipient in A | `edit` | **Permit** |
+| Non-owner `editor` in A | `internal` doc with `editorsMayShare`; recipient in A | `view` | **Permit** |
+| Same `editor` | Same document | `edit` | **Deny** |
+| `viewer` in A | Document in A | `view` | **Deny** |
+| `tenant_admin` in B | Document belonging to A | `view` | **Deny** |
+| Owner in A | Recipient belonging only to tenant B | `view` | **Deny** via internal share flow |
+| Owner in A | `restricted` document | `edit` | **Deny** per illustrative policy |
+| Owner in A | `archived` document | `view` | **Deny** |
 
-Một actor có thể xem tài liệu mà vẫn không được cấp quyền cho người khác. Khi thiết kế quyền **ủy quyền tiếp (reshare)**, phải xác định rõ liệu người nhận đã được share có thể trở thành người cấp lại quyền hay không, và mức quyền tối đa được cấp là gì. Nếu điều đó không được cho phép rõ ràng, **không** suy từ `edit` ra `share`.
+An actor may be able to view a document and still not be permitted to grant access to others. When designing **resharing rights**, clearly specify whether a recipient who has been shared with can become a grantor, and what maximum permission level they can grant. Unless explicitly allowed, **never** infer `share` from `edit`.
 
-## 6. Luồng thực thi ở server
+## 6. Server-side execution flow
 
 ```mermaid
 flowchart TD
-    A[Client yêu cầu share] --> B[PEP xác thực actor]
-    B -->|Không hợp lệ| X[401]
-    B --> C[Kiểm tra dữ liệu đầu vào]
-    C -->|Không hợp lệ| Y[400]
-    C --> D[Tải tài nguyên và recipient ở server]
-    D --> E[Lấy membership, quan hệ và policy hiệu lực]
-    E --> F{PDP đánh giá quyền share}
-    F -->|Deny| G[403 hoặc phản hồi che giấu tài nguyên]
-    F -->|Permit| H[Ghi grant và audit nhất quán]
-    H --> I[Thông báo kết quả tối thiểu]
-    G --> J[Audit từ chối nếu áp dụng]
+    A[Client requests share] --> B[PEP authenticates actor]
+    B -->|Invalid| X[401]
+    B --> C[Validate input data]
+    C -->|Invalid| Y[400]
+    C --> D[Load resource and recipient on server]
+    D --> E[Fetch active memberships, relations, and policy]
+    E --> F{PDP evaluates share permission}
+    F -->|Deny| G[403 or resource-hiding response]
+    F -->|Permit| H[Persist grant and audit consistently]
+    H --> I[Return minimal result]
+    G --> J[Audit denial if applicable]
 ```
 
-Ở đây, **PEP (Policy Enforcement Point)** là điểm thực thi tại API/service, **PDP (Policy Decision Point)** đánh giá chính sách, **PIP (Policy Information Point)** cung cấp thuộc tính/quan hệ tin cậy và **PAP (Policy Administration Point)** quản lý phiên bản chính sách. Các thành phần có thể nằm trong cùng service hoặc tách thành nhiều dịch vụ.
+Here, **PEP (Policy Enforcement Point)** is the enforcement point at the API/service, **PDP (Policy Decision Point)** evaluates the policy, **PIP (Policy Information Point)** supplies trusted attributes/relationships, and **PAP (Policy Administration Point)** manages policy versions. Components may live in the same service or across multiple services.
 
-Điểm kiểm tra trọng yếu là **trước khi ghi grant**. Ẩn nút “Chia sẻ” trên giao diện chỉ hỗ trợ trải nghiệm; người dùng vẫn có thể tự gửi HTTP request. Cần kiểm tra cả API tạo, liệt kê, sửa và thu hồi quyền.
+The critical check point is **before writing the grant**. Hiding the “Share” button in the UI only helps UX; users can still craft HTTP requests directly. APIs to create, list, update, and revoke shares must all be checked.
 
-## 7. Ví dụ TypeScript: đánh giá `document:share`
+## 7. TypeScript example: evaluating `document:share`
 
-Đoạn code dưới đây chỉ minh họa một **hàm quyết định thuần** theo chính sách ở phần 5. Các đối tượng actor, recipient và document đã được server tải từ nguồn dữ liệu đáng tin cậy; không truyền nguyên payload client thành actor hoặc resource.
+The snippet below illustrates only a **pure decision function** for the policy in section 5. Actor, recipient, and document objects are already loaded by the server from trusted data sources; never pass raw client payloads as actor or resource.
 
 ```ts
 type TenantRole = "viewer" | "editor" | "tenant_admin";
@@ -244,7 +244,7 @@ function canShareDocument(
     return { allow: false, reason: "RECIPIENT_OUTSIDE_TENANT" };
   }
 
-  // Chính sách ví dụ: không cấp edit cho tài liệu restricted qua API này.
+  // Example policy: do not grant edit on restricted documents via this API.
   if (document.classification === "restricted" && requestedGrant === "edit") {
     return { allow: false, reason: "RESTRICTED_GRANT" };
   }
@@ -268,27 +268,27 @@ function canShareDocument(
 }
 ```
 
-**Các giả định cần nêu rõ:** Ví dụ chỉ xét chia sẻ trực tiếp giữa **hai user cùng tenant**, tối đa một role/membership hiệu lực cho mỗi user trong mỗi tenant, và không hỗ trợ public link, external recipient hay nhóm. Nếu hệ thống cho phép nhiều role, phải có quy tắc gộp quyền được định nghĩa. Người được xem là owner vẫn phải có membership còn hiệu lực trong tenant. Phạm vi `restricted` và quyền `editor` ở đây là **quy định của sản phẩm giả định**, không phải chuẩn chung.
+**Assumptions to state explicitly:** The example considers only direct sharing between **two users in the same tenant**, at most one active role/membership per user per tenant, and does not cover public links, external recipients, or groups. If a system allows multiple roles, a permission aggregation rule must be defined. Someone considered the owner must still hold an active membership in the tenant. The `restricted` scope and `editor` rights here are **rules of an assumed product**, not a universal standard.
 
-### Tích hợp chính sách vào API
+### Integrating the policy into the API
 
-Một endpoint `POST /documents/:documentId/shares` nên thực hiện:
+A `POST /documents/:documentId/shares` endpoint should:
 
-1. Xác thực session/token, dựng actor từ nguồn đã xác minh; trả `401` nếu chưa xác thực hợp lệ.
-2. Kiểm tra payload bằng schema: `recipientId` là định danh hợp lệ, `permission` chỉ nhận các giá trị được hỗ trợ; không nhận `isOwner`/`isAdmin`/`tenantId` làm căn cứ cấp quyền.
-3. Tải **tài liệu từ ID thực**, người nhận đã được giải quyết về danh tính nội bộ, actor cùng membership/ACL còn hiệu lực và policy áp dụng.
-4. Chạy `canShareDocument` trước khi tạo grant. Từ chối nếu policy không cho phép; không tiết lộ dữ liệu tài liệu hoặc người nhận qua thông báo lỗi.
-5. Ghi grant với ràng buộc duy nhất phù hợp, thông tin `grantedBy`, phạm vi tenant, quyền được cấp và thời điểm; ghi audit.
-6. Trả kết quả giới hạn, không gửi toàn bộ principal, danh sách ACL hoặc metadata nhạy cảm cho client.
+1. Authenticate session/token, build actor from verified sources; return `401` if not validly authenticated.
+2. Validate payload against schema: `recipientId` is a valid identifier, `permission` accepts only supported values; ignore/reject `isOwner`/`isAdmin`/`tenantId` as authorization basis.
+3. Load **document by real ID**, recipient resolved to internal identity, actor with active membership/ACL, and applicable policy.
+4. Run `canShareDocument` before creating the grant. Deny if policy forbids; do not leak document or recipient details in error messages.
+5. Persist the grant with appropriate unique constraints, `grantedBy`, tenant scope, granted permission, and timestamp; record audit.
+6. Return a minimal response, never sending full principals, ACL lists, or sensitive metadata to the client.
 
-Pseudo-code minh họa phạm vi transaction:
+Pseudocode illustrating transaction scope:
 
 ```ts
-// Pseudo-code: các hàm tx.*, getActor, parseShareInput và reply là điểm tích hợp.
+// Pseudo-code: tx.*, getActor, parseShareInput, and reply are integration points.
 const actorIdentity = await getActorFromVerifiedSession(request);
 if (!actorIdentity) return reply.status(401).send({ error: "UNAUTHENTICATED" });
 
-const input = parseShareInput(request.body); // kiểm tra enum và ID
+const input = parseShareInput(request.body); // validates enum and ID
 if (!input.ok) return reply.status(400).send({ error: "INVALID_SHARE_INPUT" });
 
 return database.transaction(async (tx) => {
@@ -317,126 +317,126 @@ return database.transaction(async (tx) => {
 });
 ```
 
-Đây là **giả mã kiến trúc**, chưa phải endpoint hoàn chỉnh có thể chạy độc lập. Trong triển khai thật, callback transaction phải xử lý commit/rollback và response đúng đặc tính framework; transaction hoặc cơ chế khóa/điều kiện cập nhật phải bảo đảm **quyết định và ghi grant dựa trên trạng thái nhất quán**. Việc membership, phân loại tài liệu hoặc ACL thay đổi giữa lần đọc và lần ghi có thể dẫn đến lỗi **time-of-check to time-of-use (TOCTOU)**.
+This is **architectural pseudocode**, not a standalone runnable endpoint. In real implementations, the transaction callback must handle commit/rollback and responses per framework semantics; the transaction or locking/conditional update mechanism must ensure **the decision and grant write rely on consistent state**. Changes to membership, document classification, or ACL between read and write can lead to **time-of-check to time-of-use (TOCTOU)** bugs.
 
-Không dùng `read: true` trong client để thay thế `document:share` trên server. Nếu dùng PDP tập trung, PEP cần truyền cả mức quyền dự kiến cấp và người nhận đã được kiểm chứng, rồi thực thi quyết định trước khi ghi ACL.
+Never use `read: true` on the client to substitute for `document:share` on the server. When using a centralized PDP, the PEP must pass both the proposed grant level and the verified recipient, then enforce the decision before writing to the ACL.
 
-## 8. Quyền kế thừa, ReBAC và giới hạn cấp lại quyền
+## 8. Inherited permissions, ReBAC, and reshare limits
 
-Trong **Relationship-Based Access Control (ReBAC)**, share có thể tạo một cạnh mới trong đồ thị quyền, chẳng hạn:
+In **Relationship-Based Access Control (ReBAC)**, sharing can create a new edge in the authorization graph, such as:
 
 ```text
 document:doc_17#viewer@user:bob
 ```
 
-Nếu Bob đã có quyền `viewer` trên folder cha và tài liệu kế thừa quyền từ folder, một grant mới trên tài liệu có thể là **đường cấp quyền thứ hai**. Thu hồi cạnh trực tiếp không nhất thiết khiến Bob mất quyền đọc vì quyền kế thừa vẫn còn. Muốn “thu hồi toàn bộ khả năng truy cập”, phải tính đến **mọi đường hợp lệ dẫn tới quyền hiệu lực**.
+If Bob already has `viewer` permission on the parent folder and the document inherits permissions from the folder, a new grant on the document can act as a **second permission path**. Revoking the direct edge does not necessarily make Bob lose read access because the inherited path remains. To “revoke all access”, **every valid path yielding effective permission** must be accounted for.
 
-Tương tự, nếu tài liệu được chia sẻ với nhóm `team_finance`, việc thêm user mới vào nhóm có thể cho họ quyền trên nhiều tài nguyên. API quản lý thành viên nhóm vì vậy cũng là điểm nhạy cảm về phân quyền và cần chính sách riêng.
+Similarly, if a document is shared with group `team_finance`, adding a new user to that group grants them access to many resources. Group membership management APIs are therefore also authorization-sensitive points requiring their own policies.
 
-Các quy tắc phải được quyết định tường minh:
+Rules must be decided explicitly:
 
-- Share tài liệu có kéo theo quyền trên folder cha hoặc tài liệu con không? Mặc định nên coi là **không**, trừ khi policy định nghĩa.
-- Người nhận `edit` có được share tiếp không? Nếu có, quyền tối đa, số cấp ủy quyền và người được share cho phải được kiểm soát.
-- Khi owner chuyển tài liệu sang tenant hoặc folder khác, những grant nào còn hiệu lực? Cần cơ chế đánh giá lại hoặc thu hồi.
-- Khi quyền đến từ nhiều cạnh, `deny` và `allow` được kết hợp theo quy tắc nào? Không dùng mặc định của một thư viện mà không kiểm tra ngữ nghĩa policy.
+- Does sharing a document grant access to the parent folder or child documents? By default treat it as **no**, unless policy specifies otherwise.
+- Can an `edit` recipient reshare further? If so, maximum permission, delegation depth, and eligible recipients must be controlled.
+- When an owner moves a document to another tenant or folder, which grants remain valid? Re-evaluation or revocation rules are needed.
+- When permissions derive from multiple edges, how are `deny` and `allow` combined? Never rely on a library's defaults without verifying policy semantics.
 
-Một cạnh `shared_with` là dữ liệu quyền cần quản lý; **không phải** một thuộc tính do client có thể thêm tùy ý để mở rộng truy cập.
+A `shared_with` edge is managed authorization data; **it is not** an attribute a client can arbitrarily append to expand access.
 
-## 9. Thu hồi quyền và vòng đời share
+## 9. Revocation and share lifecycle
 
-Một chức năng chia sẻ an toàn phải hỗ trợ toàn bộ vòng đời quyền:
+A secure sharing feature must support the entire permission lifecycle:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Pending: Tạo lời mời
-    Pending --> Active: Chấp nhận và kiểm tra lại
-    Pending --> Revoked: Thu hồi
-    Pending --> Expired: Quá hạn
-    Active --> Revoked: Thu hồi quyền
-    Active --> Expired: Hết hạn grant
+    [*] --> Pending: Create invitation
+    Pending --> Active: Accept and re-verify
+    Pending --> Revoked: Revoke
+    Pending --> Expired: Expire
+    Active --> Revoked: Revoke permission
+    Active --> Expired: Grant expires
     Revoked --> [*]
     Expired --> [*]
 ```
 
-Grant trực tiếp có thể được kích hoạt ngay mà không qua trạng thái `Pending`. Trạng thái không chỉ phục vụ UI: PEP đọc tài nguyên phải đánh giá **grant còn hiệu lực**, quan hệ tenant, trạng thái chủ thể và các điều kiện chính sách hiện tại.
+Direct grants may activate immediately without passing through `Pending`. Status is not just for UI display: the PEP reading a resource must evaluate **still-active grants**, tenant relationships, subject status, and current policy conditions.
 
-**Revoke** cũng là một action phải phân quyền. Người được cấp `view` thường không được thu hồi quyền của người khác; người đã share một tài liệu có thể chỉ được thu hồi grant do mình tạo, còn owner/tenant_admin có thể có quyền quản lý rộng hơn theo policy. Thu hồi quyền đọc **không nhất thiết** xóa được dữ liệu người nhận đã tải xuống trước đó; cần phân biệt thu hồi truy cập tương lai với khả năng thu hồi bản sao dữ liệu.
+**Revoke** is also an action requiring authorization. A `view` recipient normally cannot revoke others' access; someone who shared a document might only be allowed to revoke grants they created, while owners/tenant_admins may hold broader management rights per policy. Revoking read access **does not necessarily** delete data the recipient already downloaded; distinguish revoking future access from recalling data copies.
 
-Với link sharing, thu hồi thường cần vô hiệu hóa capability/token, không chỉ ẩn link trên giao diện. Với hệ thống cache kết quả `Permit`, việc thay đổi ACL/role/quan hệ phải kích hoạt chiến lược làm mới hoặc vô hiệu hóa phù hợp với mức độ nhạy cảm.
+With link sharing, revocation generally requires invalidating the capability/token, not merely hiding the link in the UI. In systems caching `Permit` decisions, ACL/role/relationship changes must trigger refresh or invalidation strategies matching sensitivity.
 
-## 10. Các lỗ hổng thường gặp ở Share action
+## 10. Common vulnerabilities in the Share action
 
-| Lỗ hổng | Cách xuất hiện | Biện pháp |
+| Vulnerability | How it manifests | Mitigation |
 | --- | --- | --- |
-| **BOLA/IDOR** | Thay `documentId` để share tài liệu người khác | Lấy resource thật và kiểm tra quyền `share` trên từng ID |
-| **Broken Function Level Authorization** | User có `read` tự gọi API quản lý share | Tách action `share:create`, `share:revoke`, `link:create` và enforce server |
-| **Privilege escalation** | Người có quyền `view` tự cấp `edit` hoặc `owner` | Kiểm tra quyền tối đa grantor được cấp, mức grant được yêu cầu |
-| **Cross-tenant sharing** | Dùng role tenant A để thêm recipient thuộc tenant B | Kiểm tra tenant thực tế của resource và chính sách người nhận |
-| **Mass assignment** | Payload chứa `grantedBy`, `isAdmin` hoặc `tenantId` giả | Server tự xác định các trường nhạy cảm, chỉ nhận trường cho phép |
-| **Confused deputy** | Service share thay user nhưng dùng quyền service rộng | Kiểm tra actor, delegated subject, scope và thời hạn ủy quyền |
-| **Information disclosure** | API trả tên, email, ACL, metadata tài liệu khi share bị từ chối | Trả thông báo tối thiểu; kiểm tra quyền liệt kê chia sẻ |
-| **Token/link leakage** | Link chứa bearer token bị ghi trong log, referrer hoặc chia sẻ nhầm | Token có phạm vi/hạn, bảo vệ lưu trữ, tránh log, hỗ trợ thu hồi |
-| **Stale permission** | Role bị thu hồi nhưng token/cache quyền còn cũ | Nguồn quyền hiệu lực, TTL hợp lý và cơ chế thu hồi phù hợp |
-| **TOCTOU** | Kiểm tra đủ quyền rồi quyền bị thay trước lúc ghi ACL | Kiểm tra và ghi nhất quán trong transaction hoặc guard tương đương |
+| **BOLA/IDOR** | Swapping `documentId` to share someone else's document | Fetch real resource and check `share` permission per ID |
+| **Broken Function Level Authorization** | User with `read` calls share management API directly | Separate `share:create`, `share:revoke`, `link:create` actions and enforce server-side |
+| **Privilege escalation** | User with `view` grants themselves `edit` or `owner` | Check maximum permission grantor can issue and requested grant level |
+| **Cross-tenant sharing** | Using tenant A role to add recipient from tenant B | Verify actual resource tenant and recipient policy |
+| **Mass assignment** | Payload contains forged `grantedBy`, `isAdmin`, or `tenantId` | Server determines sensitive fields, accepts only allowed fields |
+| **Confused deputy** | Service shares on user's behalf using broad service rights | Verify actor, delegated subject, scope, and delegation expiry |
+| **Information disclosure** | API returns names, emails, ACLs, doc metadata when share is denied | Return minimal messages; enforce permission checks on listing shares |
+| **Token/link leakage** | Links containing bearer tokens logged, leaked via referrer, or mis-shared | Scoped/expiring tokens, secure storage, avoid logging, support revocation |
+| **Stale permission** | Role revoked yet cached permissions/tokens remain valid | Authoritative permission source, bounded TTL, proper revocation handling |
+| **TOCTOU** | Permissions verified then altered before ACL write | Check and write consistently inside a transaction or equivalent guard |
 
-Ngoài ra, các API tra cứu người nhận hoặc gửi lời mời phải hạn chế **user enumeration**, rate limit và lạm dụng thông báo. Không trả lời quá chi tiết việc một email có tài khoản hay đang ở tenant nào nếu người gửi không có quyền biết.
+In addition, APIs for looking up recipients or sending invitations must mitigate **user enumeration**, rate limits, and notification abuse. Never reveal in detail whether an email has an account or which tenant it belongs to if the sender has no right to know.
 
-## 11. Kiểm toán và quản lý chính sách chia sẻ
+## 11. Auditing and managing sharing policies
 
-Share là sự kiện **thay đổi quyền**, nên cần khả năng giải thích ai đã cấp hoặc thu hồi quyền nào, khi nào, trên resource nào và theo phiên bản chính sách nào. Bản ghi audit thường chứa:
+Sharing is a **permission-changing** event, so audits must explain who granted or revoked which permission, when, on which resource, and under which policy version. Audit records typically contain:
 
-- `actorId`, `subjectId` (nếu có ủy quyền), action cụ thể, `resourceId`, `tenantId`.
-- Đối tượng nhận (định danh cần thiết), mức quyền trước/sau, kiểu chia sẻ, trạng thái grant, thời hạn.
-- Kết quả `Permit`/`Deny`, mã lý do nội bộ, policy/version và dấu thời gian.
-- Mã sự kiện cấp, sửa, chấp nhận, hết hạn hoặc thu hồi quyền.
+- `actorId`, `subjectId` (if delegated), specific action, `resourceId`, `tenantId`.
+- Recipient (necessary identifier), before/after permission levels, share method, grant status, expiration.
+- `Permit`/`Deny` outcome, internal reason code, policy/version, and timestamp.
+- Event type for granting, modifying, accepting, expiring, or revoking access.
 
-Không ghi nguyên token chia sẻ, secret, toàn bộ nội dung tài liệu hay dữ liệu cá nhân không cần thiết. Với sự kiện bị từ chối, giữ đủ thông tin phục vụ điều tra nhưng hạn chế lộ metadata của tài nguyên ngoài phạm vi.
+Never log raw share tokens, secrets, full document content, or unnecessary personal data. For denied events, keep enough detail for investigation while limiting metadata leakage of out-of-scope resources.
 
-**PAP** nên quản lý ai được sửa chính sách `share`, cách duyệt thay đổi, phiên bản triển khai và khả năng rollback. Khi đổi policy chia sẻ (chẳng hạn từ “editor được share” sang “chỉ owner”), cần xác định tác động lên **grant đã tồn tại**: có thu hồi hồi tố hay chỉ áp dụng cho grant mới? Điều này phải được quyết định ở cấp chính sách và kiểm thử rõ ràng.
+**PAP** should govern who can edit `share` policies, change approval workflows, deployed versions, and rollback capability. When changing sharing policy (e.g., from “editors may share” to “owners only”), define the impact on **existing grants**: are they retroactively revoked or does the change apply only to new grants? This must be decided at the policy level and explicitly tested.
 
-## 12. Ma trận kiểm thử Share action
+## 12. Share action test matrix
 
-Một bộ kiểm thử có giá trị phải bao phủ quyền của **người cấp**, trạng thái **người nhận**, **tài nguyên**, loại **grant** và biến đổi sau khi chia sẻ:
+A valuable test suite must cover the **grantor's** permissions, **recipient's** status, **resource**, **grant** type, and post-share mutations:
 
-| Trường hợp | Kết quả cần đạt |
+| Case | Expected outcome |
 | --- | --- |
-| Không xác thực hoặc token không hợp lệ | Không cho share; trả `401` hoặc phản hồi tương đương |
-| Owner đang hoạt động, tài liệu `internal`, recipient cùng tenant | Cho `view` hoặc `edit` theo policy ví dụ |
-| `editor` được bật `editorsMayShare`, chỉ cấp `view` | Cho phép theo policy ví dụ |
-| `editor` cố cấp `edit` hoặc `viewer` cố share | Từ chối |
-| Owner cố share tài liệu `archived` | Từ chối |
-| Owner cố cấp `edit` cho tài liệu `restricted` | Từ chối theo policy ví dụ |
-| Role `tenant_admin` ở B cố share tài liệu A | Từ chối, không lộ metadata A |
-| Recipient bị disabled hoặc không là member của tenant resource | Từ chối qua luồng share nội bộ |
-| Client tự sửa `isAdmin`, `ownerId`, `tenantId` hoặc `grantedBy` | Không làm thay đổi quyết định/cấp quyền |
-| Cùng recipient được share lặp lại nhiều lần | Áp dụng idempotency/unique constraint theo thiết kế; không tạo grant ngoài ý muốn |
-| Actor bị thu hồi quyền ngay trước lúc ghi grant | Không cấp quyền dựa trên trạng thái cũ |
-| Thu hồi một grant nhưng recipient còn quyền từ folder/group | Quyền hiệu lực phản ánh các đường cấp quyền còn hợp lệ |
-| Link share hết hạn hoặc đã bị thu hồi | Không thể dùng link truy cập tài nguyên |
-| Lời mời được chấp nhận bằng tài khoản khác | Không kích hoạt quyền cho tài khoản không phải người nhận hợp lệ |
-| Dữ liệu share bị từ chối | Response không tiết lộ danh sách người nhận, tenant hoặc nội dung resource |
-| Chuyển tài liệu sang tenant/folder khác | Grant và kế thừa được xử lý theo policy chuyển đổi đã định |
+| Unauthenticated or invalid token | Share disallowed; return `401` or equivalent response |
+| Active owner, `internal` doc, same-tenant recipient | Allow `view` or `edit` per example policy |
+| `editor` with `editorsMayShare` enabled, granting `view` only | Allowed per example policy |
+| `editor` tries to grant `edit` or `viewer` tries to share | Denied |
+| Owner tries to share `archived` document | Denied |
+| Owner tries to grant `edit` on `restricted` document | Denied per example policy |
+| `tenant_admin` in B tries to share document in A | Denied, without leaking A's metadata |
+| Recipient is disabled or not a member of the resource's tenant | Denied via internal share flow |
+| Client tampers with `isAdmin`, `ownerId`, `tenantId`, or `grantedBy` | Does not alter decision or grant |
+| Same recipient shared repeatedly | Apply idempotency/unique constraints per design; no unintended duplicate grants |
+| Actor's permission revoked right before ACL write | No grant created from stale state |
+| Direct grant revoked while recipient retains access from folder/group | Effective permission reflects remaining valid grant paths |
+| Share link expired or revoked | Link can no longer access the resource |
+| Invitation accepted by a different account | Permission does not activate for anyone other than the valid invitee |
+| Denied share response | Response leaks no recipient list, tenant, or resource content |
+| Document moved to another tenant/folder | Grants and inheritance handled per defined migration policy |
 
-### Bài tập tình huống
+### Scenario exercises
 
-**Tình huống A.** Alice có quyền `document:read` trong tenant A nhưng không có quyền `document:share`. Alice gọi trực tiếp `POST /documents/doc_17/shares` với `permission: "view"`. Hệ thống nên xử lý thế nào?
+**Scenario A.** Alice has `document:read` in tenant A but lacks `document:share`. Alice calls `POST /documents/doc_17/shares` directly with `permission: "view"`. How should the system respond?
 
-**Đáp án:** Từ chối. Quyền đọc không tự bao gồm quyền cấp quyền cho người khác; API phải kiểm tra action `share`.
+**Answer:** Deny. Read permission does not automatically include permission to grant access to others; the API must check the `share` action.
 
-**Tình huống B.** Bob có quyền `view` trên folder và một tài liệu con qua kế thừa. Owner thu hồi grant `view` trực tiếp trên tài liệu, nhưng Bob vẫn xem được. Có chắc việc thu hồi bị lỗi không?
+**Scenario B.** Bob has `view` on a folder and a child document via inheritance. The owner revokes the direct `view` grant on the document, yet Bob can still view it. Is revocation definitely broken?
 
-**Đáp án:** Chưa chắc. Bob có thể vẫn có quyền từ folder hoặc group. Phải tính quyền hiệu lực qua tất cả các quan hệ hợp lệ; nếu yêu cầu là chặn hoàn toàn Bob, policy cần xử lý những đường cấp quyền còn lại.
+**Answer:** Not necessarily. Bob may still inherit permission from the folder or a group. Effective permission must be evaluated across all valid paths; if the goal is to block Bob completely, the policy must address remaining grant paths.
 
-**Tình huống C.** Một dịch vụ nhận `resourceId` và `recipientId` từ client, dùng vai trò `service_admin` của chính nó để tạo ACL mà không xác minh người gọi được share tài liệu. Đây là rủi ro gì?
+**Scenario C.** A service accepts `resourceId` and `recipientId` from a client and uses its own `service_admin` role to create an ACL without verifying whether the caller is allowed to share the document. What risk is this?
 
-**Đáp án:** Dịch vụ có thể trở thành **confused deputy**, bị lợi dụng để cấp quyền trái phép. Phải xác thực actor, kiểm tra quyền share nhân danh caller và scope ủy quyền, giới hạn quyền service.
+**Answer:** The service can become a **confused deputy**, abused to issue unauthorized grants. The actor must be authenticated, share permissions checked on the caller's behalf along with delegation scope, and service privileges restricted.
 
-**Tình huống D.** Alice tạo public link `view` hết hạn trong 24 giờ. Ngay sau đó tenant thay policy thành “cấm public link”. Link cũ có tiếp tục hoạt động không?
+**Scenario D.** Alice creates a public `view` link expiring in 24 hours. Immediately afterward, the tenant changes policy to “forbid public links”. Should the old link continue working?
 
-**Đáp án:** Phụ thuộc quy tắc hiệu lực được thiết kế. Chính sách cần quy định liệu thay đổi có thu hồi link đã phát hành hay chỉ chặn tạo link mới; quyết định phải được thực thi nhất quán và được kiểm thử. Với yêu cầu bảo mật nghiêm ngặt, cần cơ chế vô hiệu hóa link cũ.
+**Answer:** It depends on the designed validity rules. The policy must state whether the change revokes already-issued links or only blocks creating new ones; the decision must be enforced consistently and tested. Under strict security requirements, a mechanism to invalidate existing links is needed.
 
-## 13. Nguyên tắc ghi nhớ
+## 13. Key takeaways
 
-**Share action là quyết định cho phép một chủ thể thay đổi quyền truy cập của chủ thể khác.** Do đó phải kiểm tra đầy đủ **người cấp – hành động và mức quyền – tài nguyên – người nhận – ngữ cảnh**, thay vì chỉ kiểm tra người cấp đã đăng nhập hay đã có quyền xem.
+**A share action is a decision allowing one subject to modify another subject's access permissions.** Therefore it must thoroughly check **grantor – action and grant level – resource – recipient – context**, rather than checking only that the grantor is logged in or can view the resource.
 
-Tại server, hãy dùng dữ liệu chủ thể và tài nguyên từ nguồn tin cậy, kiểm tra role/membership đúng tenant, giới hạn mức quyền được grant, định nghĩa cơ chế chia sẻ ngoài tenant riêng, bảo vệ link capability, kiểm soát toàn bộ vòng đời từ tạo đến thu hồi và lưu dấu vết kiểm toán. Kiểm thử kỹ trường hợp từ chối, thay ID tài nguyên, vượt quyền cấp, quyền kế thừa và trạng thái thay đổi đồng thời sẽ giúp phát hiện lỗ hổng ngay cả khi giao diện chia sẻ có vẻ hoạt động đúng.
+On the server, use subject and resource data from trusted sources, check tenant-scoped roles/memberships, cap grantable permission levels, define external sharing separately, protect link capabilities, manage the full lifecycle from creation to revocation, and retain audit trails. Thoroughly testing denials, swapped resource IDs, privilege escalation, inherited permissions, and concurrent state changes will uncover flaws even when the sharing UI appears to work properly.

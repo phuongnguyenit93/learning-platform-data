@@ -1,284 +1,284 @@
-# Lưu trữ và sao lưu
+# Storage and Backups
 
-> **Chương:** Vòng đời dữ liệu  
-> **Phạm vi:** Thiết kế, vận hành và kiểm soát nơi lưu trữ, các bản sao và bản sao lưu chứa dữ liệu cá nhân. Nội dung kết hợp yêu cầu an toàn thông tin với bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu.
+> **Chapter:** Data Lifecycle  
+> **Scope:** Designing, operating, and controlling storage locations, copies, and backups containing personal data. The content combines information security requirements with privacy protection across the entire data lifecycle.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **lưu trữ vận hành (primary storage)**, **bản sao hoạt động (replica)**, **bộ nhớ đệm (cache)**, **bản chụp (snapshot)**, **bản sao lưu (backup)** và **lưu trữ dài hạn (archive)**.
-2. Chọn vị trí, hình thức, phạm vi và thời hạn lưu dữ liệu cá nhân dựa trên **mục đích xử lý, tối thiểu hóa dữ liệu, yêu cầu sử dụng và nghĩa vụ áp dụng**.
-3. Giải thích mục tiêu **RPO/RTO**, cơ chế sao lưu và các đánh đổi về chi phí, khả năng phục hồi, bảo mật và quyền riêng tư.
-4. Thiết kế kiểm soát truy cập, mã hóa, quản lý khóa, kiểm tra khôi phục và phòng chống xóa/sửa trái phép đối với cả dữ liệu chính lẫn bản sao.
-5. Mô tả cách xử lý **quyền của chủ thể dữ liệu**, đặc biệt là xóa dữ liệu, khi thông tin còn tồn tại trong snapshot, backup, log hoặc ở nhà cung cấp dịch vụ.
-6. Xây dựng danh mục hệ thống lưu trữ, chính sách giữ dữ liệu, quy trình khôi phục và bằng chứng kiểm soát có thể kiểm tra được.
+1. Distinguish **primary storage**, **active replicas**, **caches**, **snapshots**, **backups**, and **long-term archives**.
+2. Choose locations, formats, scopes, and retention periods for personal data based on **processing purpose, data minimization, usage requirements, and applicable obligations**.
+3. Explain **RPO/RTO** targets, backup mechanisms, and trade-offs across cost, recoverability, security, and privacy.
+4. Design access controls, encryption, key management, restore testing, and protection against unauthorized deletion/modification for both primary data and copies.
+5. Describe how to handle **data subject rights**, especially deletion, when information still exists in snapshots, backups, logs, or at service providers.
+6. Build an auditable storage system inventory, retention policies, recovery procedures, and control evidence.
 
-## 1. Vì sao lưu trữ và sao lưu là một vấn đề privacy?
+## 1. Why Are Storage and Backups a Privacy Issue?
 
-Khi phát triển một hệ thống phần mềm, đội kỹ thuật thường hỏi: “Dữ liệu được lưu ở đâu?”, “Nếu máy chủ hỏng thì khôi phục thế nào?”, “Ai được truy cập cơ sở dữ liệu?”. Đây là các câu hỏi thiết yếu về độ tin cậy và **security**.
+When developing a software system, engineering teams often ask: "Where is data stored?", "If a server fails, how do we recover?", "Who can access the database?" These are essential reliability and **security** questions.
 
-Nhưng với **dữ liệu cá nhân**, câu hỏi chưa dừng ở đó:
+Yet for **personal data**, the questions do not stop there:
 
-- Vì sao mỗi trường dữ liệu phải được lưu?
-- Ai được sử dụng và dùng vào mục đích gì?
-- Dữ liệu đã được thông báo cho người dùng sẽ đi qua những vị trí nào?
-- Khi người dùng sửa hoặc yêu cầu xóa thông tin, bản gốc và các bản sao có được xử lý nhất quán không?
-- Có bản sao nào còn tồn tại sau khi mục đích lưu trữ đã kết thúc?
-- Nếu khôi phục một bản sao cũ, thông tin đã xóa có **xuất hiện trở lại** không?
+- Why must each data field be stored?
+- Who uses it and for what purpose?
+- Which locations will the data disclosed to users pass through?
+- When users update or request deletion of information, are primary records and copies handled consistently?
+- Do any copies continue to exist after the storage purpose has ended?
+- If an old backup is restored, will deleted information **reappear**?
 
-**Bảo vệ quyền riêng tư (privacy)** là quản lý việc xử lý dữ liệu cá nhân đúng mục đích, có giới hạn, minh bạch và tôn trọng các quyền áp dụng của cá nhân. **Security** bảo vệ dữ liệu trước truy cập trái phép, sửa đổi, mất mát và gián đoạn. Sao lưu phục vụ tính sẵn sàng, nhưng mỗi bản sao bổ sung cũng kéo dài bề mặt cần kiểm soát.
+**Privacy protection** is governing personal data processing purposefully, within limits, transparently, and in respect of applicable individual rights. **Security** protects data against unauthorized access, alteration, loss, and disruption. Backups serve availability, yet every additional copy also extends the surface requiring control.
 
-Ví dụ: nền tảng học trực tuyến lưu tên, email, lịch sử học và kết quả đánh giá trong database. Hàng ngày, hệ thống tạo backup; sự kiện học được sao chép sang kho phân tích; log ứng dụng ghi một phần request. Khi học viên yêu cầu xóa dữ liệu hợp lệ, câu lệnh xóa một hàng ở database chính **chưa phản ánh toàn bộ phạm vi lưu trữ**.
+Example: an online learning platform stores names, emails, study history, and assessment results in a database. Daily, the system creates backups; learning events are copied to an analytics store; application logs record part of requests. When a learner submits a valid deletion request, deleting one row in the primary database **does not reflect the full storage footprint**.
 
-Bài học này tập trung vào hai mục tiêu phải được thiết kế cùng nhau:
+This lesson focuses on two goals that must be designed together:
 
-1. **Không mất dữ liệu cần thiết:** hệ thống có thể phục hồi sau lỗi phần cứng, thao tác nhầm, sự cố vận hành hoặc tấn công.
-2. **Không giữ và sử dụng dữ liệu cá nhân quá mức:** các bản lưu có lý do tồn tại, thời hạn xác định, quyền truy cập phù hợp và đường xử lý khi mục đích kết thúc.
+1. **Do not lose necessary data:** the system can recover after hardware failure, human error, operational incidents, or attacks.
+2. **Do not keep or use personal data excessively:** stored copies have a reason to exist, defined timeframes, appropriate access permissions, and a handling path when the purpose ends.
 
-Các quy định cụ thể về căn cứ xử lý, thời hạn lưu, quyền xóa, chuyển dữ liệu qua biên giới hoặc nghĩa vụ bảo toàn chứng cứ phụ thuộc pháp luật áp dụng, loại dữ liệu và vai trò của tổ chức. Bảng thời gian trong ví dụ dưới đây là giả định để học thiết kế, **không phải mốc bắt buộc chung**.
+Specific rules regarding processing grounds, retention periods, erasure rights, cross-border data transfers, or evidence preservation obligations depend on applicable law, data categories, and organizational roles. Timeframes in the examples below are hypothetical for design learning, **not universal mandatory benchmarks**.
 
-## 2. Nhận diện mọi nơi dữ liệu có thể tồn tại
+## 2. Identifying Everywhere Data Can Exist
 
-### 2.1. Không phải “một cơ sở dữ liệu” là “một bản dữ liệu”
+### 2.1. "One Database" Does Not Mean "One Copy of Data"
 
-| Loại lưu trữ | Mục đích chính | Đặc điểm và câu hỏi privacy |
+| Storage Type | Primary Purpose | Characteristics and Privacy Questions |
 | --- | --- | --- |
-| **Primary storage** | Phục vụ yêu cầu nghiệp vụ hiện tại | Là nguồn cập nhật chính nhưng chưa chắc là nơi duy nhất chứa dữ liệu cá nhân. |
-| **Replica** | Tăng khả dụng hoặc tốc độ đọc | Sao chép gần thời gian thực; cần quyền truy cập, chính sách vị trí và đồng bộ xóa. |
-| **Cache** | Giảm độ trễ truy vấn | Có thể giữ thông tin tài khoản lâu hơn dự kiến nếu TTL, cơ chế invalidation không đúng. |
-| **Search index** | Tìm kiếm, lọc nội dung | Thường nhân bản một phần thông tin cá nhân; xóa database chưa chắc xóa chỉ mục. |
-| **Event stream/queue** | Truyền thay đổi giữa dịch vụ | Có cơ chế lưu giữ hoặc phát lại, cần xem xét payload, TTL và quyền truy cập. |
-| **Audit/operational log** | Giám sát, xử lý sự cố và kiểm toán | Dễ ghi quá nhiều request body, token hoặc định danh cá nhân. |
-| **Data warehouse/lake** | Báo cáo, thống kê, phân tích | Có bản sao, bản xuất, phân vùng lịch sử và các kết quả suy luận. |
-| **Snapshot** | Giữ trạng thái hệ thống tại một thời điểm | Có thể chứa dữ liệu đã bị xóa khỏi hệ thống chính sau thời điểm chụp. |
-| **Backup** | Khôi phục sau mất mát/hỏng dữ liệu | Có chu kỳ lưu riêng, thường không cho chỉnh sửa từng bản ghi trực tiếp. |
-| **Archive** | Giữ dữ liệu ít truy cập nhưng cần bảo tồn lâu hơn | Không đồng nghĩa với giữ vĩnh viễn; cần căn cứ, quyền và thời hạn rõ. |
-| **Object storage và các version cũ** | Lưu file hoặc đối tượng, có thể có versioning | Xóa object hiện tại chưa chắc xóa các phiên bản trước hoặc bản sao khác. |
+| **Primary storage** | Serve current business requests | Primary source of updates, but not necessarily the only place holding personal data. |
+| **Replica** | Increase availability or read speed | Near real-time copy; requires access permissions, location policy, and deletion sync. |
+| **Cache** | Reduce query latency | May retain account info longer than expected if TTL or invalidation mechanisms fail. |
+| **Search index** | Search and filter content | Often duplicates part of personal info; deleting the DB may not clear the index. |
+| **Event stream/queue** | Transmit changes between services | Has retention or replay mechanisms; requires reviewing payloads, TTL, and access permissions. |
+| **Audit/operational logs** | Monitoring, troubleshooting, auditing | Easily captures excessive request bodies, tokens, or personal identifiers. |
+| **Data warehouse/lake** | Reporting, statistics, analytics | Contains copies, exports, historical partitions, and inferred outputs. |
+| **Snapshot** | Capture system state at a point in time | May contain data deleted from the primary system after the snapshot timestamp. |
+| **Backup** | Recover from data loss/corruption | Has its own retention cycle; usually prevents direct per-record modification. |
+| **Archive** | Keep infrequently accessed data needed longer | Does not mean keep forever; requires clear basis, permissions, and deadlines. |
+| **Object storage and old versions** | Store files or objects, possibly versioned | Deleting the current object may not remove previous versions or other copies. |
 
-Không nên coi **replication** là backup. Replica thường nhận cả lệnh xóa nhầm hoặc dữ liệu bị hỏng. Backup tách biệt và có khả năng quay về thời điểm trước có thể phục hồi từ các sự cố đó, nhưng cần chính sách bảo vệ và thời hạn riêng.
+**Replication** should not be treated as backup. Replicas typically receive accidental deletions or corrupted data too. Isolated backups capable of point-in-time rollback can recover from such incidents, yet require separate protection policies and retention periods.
 
-Cũng không nên coi **archive** là một tên khác của backup. Archive thường phục vụ mục đích giữ hồ sơ hoặc tra cứu ít thường xuyên; backup ưu tiên khả năng phục hồi. Cả hai đều có thể chứa dữ liệu cá nhân và đều cần quản trị vòng đời.
+Nor should **archive** be treated as another name for backup. Archives typically serve record-keeping or infrequent lookup purposes; backups prioritize disaster recovery. Both can contain personal data and both require lifecycle governance.
 
-### 2.2. Một ví dụ bản đồ lưu trữ
+### 2.2. Example Storage Map
 
 ~~~mermaid
 flowchart LR
-    U["Người học"] --> API["API ứng dụng"]
-    API --> DB[("Primary DB<br/>tài khoản và tiến độ")]
+    U["Learner"] --> API["Application API"]
+    API --> DB[("Primary DB<br/>accounts and progress")]
     DB --> RP[("Read replica")]
-    DB --> BK[("Backup / Snapshot<br/>bản sao phục hồi")]
+    DB --> BK[("Backup / Snapshot<br/>recovery copy")]
     API --> CA[("Cache")]
     DB --> IDX[("Search index")]
     API --> EV["Event / Queue"]
     EV --> DW[("Analytics Warehouse")]
     API --> LOG[("Application Logs")]
-    BK --> OFF["Vùng lưu bản sao<br/>tách biệt"]
-    REQ["Yêu cầu truy cập / sửa / xóa"] --> WF["Quy trình quyền dữ liệu"]
-    WF -. "Xác định phạm vi" .-> DB
-    WF -. "Đồng bộ tác vụ" .-> CA
-    WF -. "Đồng bộ tác vụ" .-> IDX
-    WF -. "Đồng bộ tác vụ" .-> DW
-    WF -. "Chính sách backup<br/>và khôi phục" .-> BK
+    BK --> OFF["Isolated copy<br/>storage zone"]
+    REQ["Access / edit / delete request"] --> WF["Data rights workflow"]
+    WF -. "Determine scope" .-> DB
+    WF -. "Sync jobs" .-> CA
+    WF -. "Sync jobs" .-> IDX
+    WF -. "Sync jobs" .-> DW
+    WF -. "Backup and<br/>restore policy" .-> BK
 ~~~
 
-Trong thực tế, sơ đồ cần phản ánh luồng dữ liệu hiện hữu, vị trí địa lý, nhà cung cấp và bên xử lý. Một công cụ theo dõi lỗi bên ngoài hoặc máy tính cá nhân chứa bản export cũng có thể trở thành điểm lưu dữ liệu cá nhân.
+In practice, the diagram must reflect existing data flows, geographic locations, providers, and processors. An external error-tracking tool or an employee's laptop containing an export can also become personal data storage points.
 
-### 2.3. Những câu hỏi phải có trong data map
+### 2.3. Mandatory Questions in a Data Map
 
-Với mỗi vị trí lưu, ghi lại: **dữ liệu nào, từ đâu, mục đích gì, ai chịu trách nhiệm, ai được truy cập, khu vực/vị trí xử lý, hình thức mã hóa, thời hạn/điều kiện lưu giữ, điểm phát sinh bản sao, cơ chế sửa/xóa và cách xác minh kết quả**.
+For every storage location, document: **which data, from where, what purpose, who is accountable, who has access, processing region/location, encryption form, retention period/conditions, where copies arise, edit/delete mechanisms, and how results are verified**.
 
-Không thể bảo đảm xóa dữ liệu nhất quán nếu tổ chức chưa biết dữ liệu đã đi tới đâu.
+Consistent data deletion cannot be guaranteed if the organization does not yet know where data has gone.
 
-## 3. Thiết kế lưu trữ bắt đầu từ mục đích và tối thiểu hóa
+## 3. Storage Design Begins with Purpose and Minimization
 
-### 3.1. Chỉ lưu điều cần thiết
+### 3.1. Store Only What Is Needed
 
-Giả sử sản phẩm cần hiển thị “bài học đang học dở”. Để đáp ứng tính năng, có thể chỉ cần:
+Suppose a product needs to display "lesson currently in progress." To fulfill the feature, it may only need:
 
-- ID người học được kiểm tra quyền;
-- ID bài học hoặc khóa học;
-- vị trí tiếp tục và thời điểm cập nhật.
+- Authorization-checked learner ID;
+- Lesson or course ID;
+- Resume position and update timestamp.
 
-Không tự động cần vị trí GPS, danh bạ, lịch sử trình duyệt hay nội dung truy vấn tìm kiếm. Mã hóa các trường không cần thiết không khiến việc thu thập hoặc giữ chúng trở nên phù hợp.
+GPS location, contacts, browser history, or search query contents are not automatically needed. Encrypting unnecessary fields does not make collecting or retaining them appropriate.
 
-**Tối thiểu hóa dữ liệu** áp dụng cho cả backup. Trước khi chụp cả cụm cơ sở dữ liệu, nhóm cần xem liệu nguồn chứa dữ liệu thật sự cần phục hồi hay có các tập dữ liệu tạm, dữ liệu thử nghiệm, cache có thể tái tạo không cần sao lưu. Giảm phạm vi bản sao giúp giảm chi phí, thời gian phục hồi và diện tích rủi ro.
+**Data minimization** applies to backups as well. Before snapshotting an entire database cluster, teams should check whether the source contains data genuinely needing recovery or temporary data, test data, and regenerable caches that need not be backed up. Reducing copy scope reduces costs, recovery time, and risk surface.
 
-### 3.2. Xác định mục đích riêng cho từng loại dữ liệu
+### 3.2. Define Separate Purposes for Each Data Type
 
-Một hệ thống có thể cần giữ:
+A system may need to hold:
 
-- **Dữ liệu tài khoản:** phục vụ xác thực và sử dụng dịch vụ;
-- **Tiến độ học:** hỗ trợ trải nghiệm tiếp tục học;
-- **Bản ghi giao dịch:** phục vụ chứng từ hoặc nghĩa vụ pháp lý nếu áp dụng;
-- **Nhật ký bảo mật:** phát hiện bất thường và điều tra sự cố;
-- **Bản sao lưu:** phục hồi sau mất dữ liệu ngoài ý muốn.
+- **Account data:** for authentication and service usage;
+- **Learning progress:** supporting learning resumption;
+- **Transaction records:** for receipts or legal obligations if applicable;
+- **Security logs:** anomaly detection and incident investigation;
+- **Backups:** recovery after unintended data loss.
 
-Các mục đích này không tự động có cùng thời hạn lưu. Ví dụ, việc một số bản ghi giao dịch có nghĩa vụ bảo toàn không phải lý do giữ toàn bộ lịch sử hoạt động học tập vĩnh viễn.
+These purposes do not automatically share the same retention period. For instance, an obligation to preserve certain transaction records is no reason to retain full learning activity history forever.
 
-### 3.3. Phân loại dữ liệu và chọn biện pháp phù hợp
+### 3.3. Classify Data and Choose Appropriate Measures
 
-Các nhóm dữ liệu nhận diện trực tiếp, thông tin đăng nhập, dữ liệu nhạy cảm theo pháp luật áp dụng và dữ liệu suy luận nên được đánh giá rủi ro theo bối cảnh. Tùy mức rủi ro, có thể cân nhắc:
+Direct identifiers, credentials, legally sensitive data, and inferred data should be risk-assessed in context. Depending on risk level, consider:
 
-- Tách kho chứa hoặc tách quyền truy cập giữa dữ liệu hoạt động và dữ liệu nhạy cảm.
-- Giới hạn trường dữ liệu xuất sang các dịch vụ phân tích.
-- Dùng dữ liệu tổng hợp, dữ liệu giả hoặc xử lý trên thiết bị nếu phù hợp với mục đích.
-- Áp dụng mã hóa, quản lý khóa và kiểm soát quyền mạnh hơn cho các tập dữ liệu rủi ro cao.
-- Hạn chế lưu thông tin nhạy cảm trong log, exception trace, bản dump và công cụ hỗ trợ.
+- Separating storage or access permissions between operational data and sensitive data.
+- Limiting fields exported to analytics services.
+- Using aggregated data, synthetic data, or on-device processing when fitting the purpose.
+- Applying stronger encryption, key management, and access controls for high-risk datasets.
+- Restricting sensitive info in logs, exception traces, dumps, and support tools.
 
-**Giả danh hóa** có thể giảm khả năng nhận diện trực tiếp nhưng dữ liệu vẫn có thể là dữ liệu cá nhân khi còn khả năng liên kết trở lại một người. **Ẩn danh hóa** cần xem xét nguy cơ tái nhận diện trong bối cảnh thực tế, không chỉ xóa cột `name`.
+**Pseudonymization** reduces direct identifiability, yet data may remain personal data when linkable back to an individual. **Anonymization** requires assessing re-identification risk in the real context, not merely deleting the `name` column.
 
-## 4. Kiểm soát bảo mật của hệ thống lưu trữ
+## 4. Security Controls of Storage Systems
 
-Privacy yêu cầu sử dụng dữ liệu đúng mục đích; security cung cấp biện pháp cần thiết để ngăn truy cập và thay đổi không phù hợp.
+Privacy requires using data for proper purposes; security provides necessary measures to prevent unauthorized access and modification.
 
-### 4.1. Quyền tối thiểu và phân tách trách nhiệm
+### 4.1. Least Privilege and Separation of Duties
 
-Áp dụng quyền truy cập theo **vai trò, tài nguyên, mục đích thực hiện nhiệm vụ và thời điểm cần thiết**. Một tài khoản dịch vụ gửi thông báo khóa học có thể cần email người nhận nhưng không cần xem hồ sơ thanh toán hoặc toàn bộ lịch sử học tập.
+Apply access permissions by **role, resource, task-execution purpose, and time needed**. A service account sending course notifications may need recipient emails, yet needs neither payment profiles nor full learning history.
 
-Đối với backup, tài khoản phục hồi, tài khoản tạo bản sao và tài khoản xóa bản sao nên có quyền phù hợp và được quản trị riêng. Không để mọi nhân viên có quyền truy vấn ứng dụng đều tự tải được backup chứa toàn bộ người dùng.
+For backups, restore accounts, copy-creation accounts, and copy-deletion accounts should have appropriate permissions and be governed separately. Do not allow every employee with application query access to download backups containing all users.
 
-Các biện pháp điển hình:
+Typical controls:
 
-1. Xác thực mạnh cho nhân sự có quyền quản trị và phục hồi; kiểm soát truy cập đặc quyền.
-2. Mỗi dịch vụ dùng danh tính và quyền riêng, giới hạn ở nguồn dữ liệu phải dùng.
-3. Ghi nhận sự kiện tạo, đọc, xuất, phục hồi và hủy backup ở mức cần thiết.
-4. Kiểm tra và thu hồi quyền khi nhân sự đổi vai trò hoặc nhà cung cấp kết thúc hợp tác.
-5. Kiểm soát quyền đọc môi trường khôi phục tạm thời như đối với production.
+1. Strong authentication for personnel with admin and restore privileges; privileged access controls.
+2. Each service uses a separate identity and permissions, restricted to required data sources.
+3. Log backup creation, read, export, restore, and destruction events at a necessary level.
+4. Review and revoke permissions when staff change roles or providers end partnerships.
+5. Control read permissions on temporary restore environments just as strictly as production.
 
-### 4.2. Mã hóa, quản lý khóa và hạn chế suy diễn sai
+### 4.2. Encryption, Key Management, and Avoiding False Inferences
 
-**Mã hóa khi truyền và khi lưu** giúp giảm rủi ro lộ dữ liệu do đánh cắp thiết bị, kết nối bị nghe lén hoặc bản sao bị truy cập sai. Nhưng mã hóa không trả lời việc dữ liệu có cần thu thập, được dùng đúng mục đích hoặc phải xóa lúc nào.
+**Encryption in transit and at rest** mitigates leakage risks from stolen devices, eavesdropped connections, or improperly accessed copies. Yet encryption does not answer whether data needed collection, is used for valid purposes, or when it must be deleted.
 
-Trong thiết kế cần ghi rõ:
+Specify in the design:
 
-- Dữ liệu có được mã hóa khi lưu tại database, object storage, snapshot và backup không?
-- Khóa mã hóa nằm ở đâu? Ai có thể sử dụng, thay đổi hoặc thu hồi?
-- Có tách quyền quản lý khóa và quyền truy cập dữ liệu phù hợp không?
-- Sao lưu khóa hoặc cơ chế khôi phục khóa thế nào để không biến sự cố khóa thành mất dữ liệu vĩnh viễn?
-- Khi xoay vòng khóa, các bản backup cũ còn có thể giải mã theo chính sách lưu giữ không?
-- Khi xóa khóa để làm dữ liệu không thể đọc được, đã đánh giá mọi bản sao khóa, cache khóa và khả năng khôi phục chưa?
+- Is data encrypted at rest in databases, object storage, snapshots, and backups?
+- Where do encryption keys reside? Who can use, rotate, or revoke them?
+- Are key management permissions and data access permissions appropriately separated?
+- How do key backups or key recovery work so a key incident does not cause permanent data loss?
+- When rotating keys, can older backups still be decrypted per retention policy?
+- When deleting keys to render data unreadable, have all key copies, key caches, and recovery capabilities been evaluated?
 
-**Crypto-shredding** (làm dữ liệu không thể giải mã bằng cách hủy khóa chuyên biệt) có thể hỗ trợ xóa trong một số kiến trúc, nhất là khi bản backup bất biến; nhưng chỉ hiệu quả khi phạm vi khóa thực sự tách biệt, mọi bản sao khóa được quản lý và không còn bản dữ liệu giải mã nào ở hệ thống khác. Không mặc định rằng “hủy khóa” luôn tương đương với hoàn tất yêu cầu xóa theo pháp luật.
+**Crypto-shredding** (rendering data undecryptable by destroying dedicated keys) can assist deletion in some architectures, particularly with immutable backups; however, it is only effective when key scope is genuinely isolated, all key copies are managed, and no decrypted copies exist in other systems. Do not assume "destroying a key" always equates to fulfilling legal erasure requirements.
 
-### 4.3. Tính toàn vẹn, giám sát và khả năng kiểm chứng
+### 4.3. Integrity, Monitoring, and Verifiability
 
-Backup chỉ hữu ích nếu không bị sửa hỏng và có thể phục hồi. Cần có cơ chế kiểm tra tệp, manifest, checksum hoặc khả năng xác thực tương đương; kiểm tra kết quả tạo bản sao và phát hiện bản sao thiếu hoặc hỏng.
+Backups are only useful if uncorrupted and restorable. File verification mechanisms, manifests, checksums, or equivalent validation are needed; verify copy job outcomes and detect missing or corrupted copies.
 
-Giám sát nên theo dõi **kết quả thao tác** và rủi ro truy cập, nhưng không sao chép dữ liệu cá nhân thô vào nhật ký chỉ để kiểm tra backup. Một log sự kiện “snapshot X được tạo bởi job Y lúc T” thường phù hợp hơn việc in nội dung toàn bộ hồ sơ người học.
+Monitoring should track **operation outcomes** and access risks, without copying raw personal data into logs merely to check backups. An event log stating "snapshot X created by job Y at time T" is generally more appropriate than printing full learner profile contents.
 
-## 5. Backup, replication và các mục tiêu khôi phục
+## 5. Backups, Replication, and Recovery Objectives
 
-### 5.1. Những cơ chế dễ nhầm lẫn
+### 5.1. Mechanisms Frequently Confused
 
-| Cơ chế | Cách hoạt động điển hình | Phù hợp với trường hợp nào | Hạn chế chính |
+| Mechanism | Typical Operation | When Suitable | Main Limitation |
 | --- | --- | --- | --- |
-| **Replication** | Sao chép cập nhật sang nút khác | Sẵn sàng cao và đọc phân tán | Có thể sao chép cả lỗi ứng dụng và lệnh xóa nhầm. |
-| **Snapshot** | Ghi trạng thái lưu trữ tại một thời điểm | Quay về mốc thời gian, tạo điểm khôi phục | Phụ thuộc kiến trúc, không luôn độc lập với hệ thống nguồn. |
-| **Full backup** | Sao lưu tập dữ liệu cần bảo vệ ở thời điểm tạo | Nền tảng phục hồi độc lập | Tốn dung lượng và thời gian hơn khi dữ liệu lớn. |
-| **Incremental backup** | Chỉ lưu thay đổi từ mốc trước theo cơ chế của công cụ | Giảm dữ liệu truyền/lưu | Chuỗi phục hồi có thể phụ thuộc nhiều bản sao. |
-| **Differential backup** | Lưu thay đổi từ mốc full gần nhất | Đơn giản hóa một số đường khôi phục | Kích thước thường tăng giữa hai lần full backup. |
-| **Point-in-time recovery (PITR)** | Dùng backup cùng nhật ký thay đổi để khôi phục gần mốc mong muốn | Phục hồi trước thao tác nhầm/hỏng dữ liệu | Cần quản trị chuỗi log, khả năng khôi phục và thời hạn giữ. |
-| **Archive** | Chuyển dữ liệu ít sử dụng sang kho lưu khác | Giữ hồ sơ theo mục đích và thời hạn đã xác định | Truy cập chậm hơn và vẫn chịu yêu cầu bảo vệ, xóa phù hợp. |
+| **Replication** | Copies updates to another node | High availability and distributed reads | Can replicate application bugs and accidental deletions too. |
+| **Snapshot** | Captures storage state at a point in time | Rolling back to milestones, creating recovery points | Architecture-dependent; not always independent of source system. |
+| **Full backup** | Backs up protected dataset at creation time | Independent recovery baseline | Consumes more storage and time for large data. |
+| **Incremental backup** | Stores only changes since previous milestone per tool mechanics | Reduces transmitted/stored data | Recovery chain may depend on multiple copies. |
+| **Differential backup** | Stores changes since latest full backup | Simplifies certain recovery paths | Size grows between full backups. |
+| **Point-in-time recovery (PITR)** | Uses backups plus change logs to recover near a target timestamp | Recovering prior to accidental ops/corruption | Requires managing log chains, recoverability, and retention limits. |
+| **Archive** | Moves infrequently used data to separate storage | Keeping records for defined purposes and durations | Slower access; still subject to appropriate protection and deletion requirements. |
 
-**Sao lưu không thay thế kiểm tra khôi phục.** Một hệ thống báo “backup job succeeded” nhưng không thể khôi phục dữ liệu nhất quán là hệ thống chưa chứng minh khả năng phục hồi.
+**Backups do not replace restore testing.** A system reporting "backup job succeeded" that cannot restore consistent data has not proven recoverability.
 
-### 5.2. RPO và RTO
+### 5.2. RPO and RTO
 
-- **Recovery Point Objective (RPO):** mức mất dữ liệu tối đa có thể chấp nhận, tính theo khoảng thời gian dữ liệu chưa kịp được bảo vệ trước sự cố.
-- **Recovery Time Objective (RTO):** thời gian mục tiêu để khôi phục dịch vụ sau sự cố.
+- **Recovery Point Objective (RPO):** maximum acceptable data loss, measured as the time interval of unprotected data prior to an incident.
+- **Recovery Time Objective (RTO):** target time to restore the service after an incident.
 
-Ví dụ **giả định**: nếu nền tảng đặt RPO là 15 phút và RTO là 4 giờ cho dữ liệu tiến độ học, kiến trúc cần có cơ chế ghi và giữ bản thay đổi đủ thường xuyên, đồng thời quy trình khôi phục đáp ứng thời gian cho phép. Đây là quyết định nghiệp vụ dựa trên rủi ro, không phải chuẩn chung cho mọi dữ liệu.
+**Hypothetical** example: if a platform sets an RPO of 15 minutes and an RTO of 4 hours for learning progress data, the architecture needs mechanisms capturing and retaining changes frequently enough, alongside recovery workflows meeting the allowed timeframe. This is a risk-based business decision, not a universal standard for all data.
 
-RPO/RTO càng nghiêm ngặt có thể làm tăng tần suất sao lưu, số bản sao và chi phí vận hành. Đội phụ trách privacy cần tham gia để xem **bản sao mới được tạo ra có được đưa vào data map, phân quyền và quy tắc lưu giữ không**.
+Stricter RPO/RTO may increase backup frequency, copy counts, and operational cost. Privacy teams should participate to verify **whether newly created copies are added to the data map, authorization, and retention rules**.
 
-### 5.3. Các nguyên tắc dự phòng
+### 5.3. Redundancy Principles
 
-Mô hình “**3-2-1**” thường được dùng như nguyên tắc khởi đầu: có nhiều bản sao, đa dạng phương tiện/vùng lưu và ít nhất một bản nằm ở vị trí tách biệt. Trong nhiều hệ thống hiện đại, cần cân nhắc thêm **bản sao bất biến hoặc cách ly**, khả năng phục hồi khóa và kiểm thử phục hồi định kỳ.
+The "**3-2-1**" model is often used as a starting principle: multiple copies, diverse media/storage zones, and at least one copy in an isolated location. In many modern systems, also consider **immutable or air-gapped copies**, key recoverability, and periodic restore testing.
 
-Dù chọn chiến lược nào, phải xác định:
+Regardless of chosen strategy, determine:
 
-- Sao lưu để khôi phục lỗi nào, trong phạm vi hệ thống nào?
-- Bản sao độc lập tới mức nào khi production bị xóa, ransomware hoặc quyền quản trị bị chiếm?
-- Bản sao lưu ở quốc gia/khu vực nào? Có luồng chuyển dữ liệu cần đánh giá thêm không?
-- Ai đọc, giải mã, phục hồi và hủy bản sao?
-- Bản sao tồn tại tối đa bao lâu và bằng cơ chế nào hết hạn?
-- Khi khôi phục dữ liệu cũ, quy trình sửa/xóa dữ liệu cá nhân sẽ được áp lại như thế nào?
+- Which failures and within which system scope are backups meant to recover?
+- How independent are copies if production is deleted, hit by ransomware, or admin privileges are compromised?
+- In which country/region do backups reside? Are there data transfer flows requiring further evaluation?
+- Who reads, decrypts, restores, and destroys copies?
+- How long do copies exist at maximum and by what mechanism do they expire?
+- When restoring old data, how will personal data edit/deletion workflows be re-applied?
 
-## 6. Thời hạn lưu giữ: một chính sách cho từng mục đích
+## 6. Retention Periods: One Policy per Purpose
 
-**Retention (lưu giữ)** là quy định về thời gian hoặc điều kiện dữ liệu được phép tiếp tục tồn tại. Với mỗi nhóm dữ liệu, chính sách cần có:
+**Retention** defines how long or under what conditions data is permitted to remain in existence. For each data category, policies need:
 
-1. **Loại dữ liệu và mục đích**: ví dụ email tài khoản, tiến độ học, nhật ký bảo mật.
-2. **Căn cứ xử lý và điều kiện giữ lại**: nhu cầu dịch vụ, nghĩa vụ pháp lý, yêu cầu xử lý tranh chấp nếu thực sự áp dụng.
-3. **Thời điểm bắt đầu tính**: khi tạo bản ghi, kết thúc giao dịch, đóng tài khoản, hết hợp đồng hoặc một sự kiện đã xác định.
-4. **Thời hạn/tiêu chí kết thúc**: quy tắc cụ thể đã được phê duyệt, không phải “lưu cho đến khi tiện xóa”.
-5. **Hành động kết thúc**: xóa, ẩn danh hoặc chuyển sang lưu hạn chế nếu có căn cứ phù hợp.
-6. **Phạm vi bản sao**: primary, replica, cache, log, export, analytics, snapshot, backup, archive và bên nhận.
-7. **Chủ sở hữu, bằng chứng và ngoại lệ**: ai phê duyệt, chạy tác vụ, xem lỗi và xác nhận hoàn tất.
+1. **Data type and purpose:** e.g., account email, learning progress, security logs.
+2. **Processing basis and retention conditions:** service need, legal obligation, dispute-handling requirement if genuinely applicable.
+3. **Clock start trigger:** record creation, transaction completion, account closure, contract end, or defined event.
+4. **Duration/end criteria:** specific approved rules, not "keep until convenient to delete."
+5. **End-of-life action:** delete, anonymize, or move to restricted retention if validly justified.
+6. **Copy scope:** primary, replicas, caches, logs, exports, analytics, snapshots, backups, archives, and recipients.
+7. **Owner, evidence, and exceptions:** who approves, runs jobs, reviews failures, and confirms completion.
 
-### 6.1. Ví dụ ma trận lưu giữ
+### 6.1. Example Retention Matrix
 
-| Tập dữ liệu | Vì sao giữ | Điều kiện xem xét kết thúc | Lưu ý backup |
+| Dataset | Why Retained | End-Review Condition | Backup Note |
 | --- | --- | --- | --- |
-| Hồ sơ tài khoản | Xác thực và sử dụng dịch vụ | Đóng tài khoản hoặc hết mục đích, trừ dữ liệu phải giữ hợp lệ | Xem xét dữ liệu cũ trong ảnh chụp và khả năng tái xuất hiện khi restore. |
-| Tiến độ học | Hiển thị và tiếp tục khóa học | Kết thúc mục đích hoặc yêu cầu quyền hợp lệ | Lệnh xóa cần tính tới kho phân tích và bản sao phục hồi. |
-| Nhật ký đăng nhập | Bảo mật và điều tra | Hết thời hạn của chính sách log | Tránh log trùng lặp và ghi nội dung nhạy cảm không cần thiết. |
-| Chứng từ giao dịch (nếu có) | Vận hành và nghĩa vụ áp dụng | Hết thời hạn nghĩa vụ tương ứng | Phân tách khỏi dữ liệu khác để không giữ dư thừa. |
-| Snapshot/backup | Khôi phục sự cố | Hết chu kỳ backup và ngoại lệ hợp lệ | Hết hạn và hủy theo cơ chế được xác minh, hạn chế sử dụng ngoài mục đích phục hồi. |
+| Account profile | Authentication and service use | Account closed or purpose ended, excluding validly retained data | Consider old data in snapshots and reappearance risk on restore. |
+| Learning progress | Display and resume courses | End of purpose or valid rights request | Deletion must account for analytics stores and recovery copies. |
+| Login logs | Security and investigation | Expiration of log policy period | Avoid duplicate logging and recording unneeded sensitive content. |
+| Transaction records (if any) | Operations and applicable obligations | Expiration of corresponding obligation period | Separate from other data so surplus fields are not kept. |
+| Snapshots/backups | Incident recovery | End of backup cycle and valid exceptions | Expire and destroy via verified mechanism; restrict non-recovery use. |
 
-Không đặt thời hạn số cụ thể chỉ bằng suy đoán. Quy tắc chính thức phải do chủ sở hữu dữ liệu và bộ phận có trách nhiệm phê duyệt dựa trên mục đích, yêu cầu vận hành và pháp luật áp dụng.
+Do not set specific numerical periods merely by guessing. Official rules must be approved by data owners and responsible functions based on purpose, operational needs, and applicable law.
 
-### 6.2. TTL, versioning và vòng đời đối tượng
+### 6.2. TTL, Versioning, and Object Lifecycle
 
-**TTL (time to live)** có thể dùng cho cache hoặc bản ghi có hạn rõ ràng, nhưng cần biết TTL bắt đầu từ lúc nào và tác vụ hết hạn hoạt động ra sao. Object storage có **versioning**, log có **rotation**, database có **partition** và backup có **retention schedule**: các cơ chế này cần được phối hợp, vì xóa phiên bản hiện tại chưa chắc xóa phiên bản cũ.
+**TTL (time to live)** works for caches or records with clear expirations, provided one knows when TTL starts and how expiration tasks execute. Object storage has **versioning**, logs have **rotation**, databases have **partitioning**, and backups have **retention schedules**: these mechanisms must be coordinated, because deleting a current version may not delete older versions.
 
-Với dữ liệu liên quan pháp lý, chính sách có thể yêu cầu **legal hold** hoặc bảo toàn tạm thời. Phạm vi bảo toàn phải được xác định và kiểm soát; không dùng một ngoại lệ hẹp làm lý do giữ mọi bản sao hoặc sử dụng dữ liệu cho các mục đích khác.
+For legally relevant data, policies may require a **legal hold** or temporary preservation. Preservation scope must be defined and controlled; do not use a narrow exception as justification to keep all copies or use data for other purposes.
 
-## 7. Khi người dùng yêu cầu xóa nhưng dữ liệu còn trong backup
+## 7. When Users Request Deletion While Data Remains in Backups
 
-Đây là một trong những tình huống thực tế quan trọng nhất.
+This is one of the most important practical scenarios.
 
-Giả sử học viên yêu cầu xóa dữ liệu và yêu cầu được xác định là hợp lệ. Nhóm xóa tài khoản trong database chính lúc 10:00, nhưng backup được tạo lúc 09:00 vẫn giữ hồ sơ đó. Nếu bản backup được dùng để phục hồi vào tuần sau, hồ sơ có thể quay lại trừ khi quy trình có biện pháp ngăn chặn.
+Suppose a learner requests data deletion and the request is determined valid. The team deletes the account in the primary DB at 10:00, yet a backup created at 09:00 still holds that profile. If the backup is used to restore next week, the profile may return unless the workflow prevents it.
 
-**Không nên tuyên bố “đã xóa hoàn toàn khỏi mọi nơi”** chỉ sau một câu lệnh xóa trên database chính.
+**Do not claim "completely deleted from everywhere"** solely after a delete command on the primary database.
 
-### 7.1. Phân biệt nguồn đang hoạt động và backup phục hồi
+### 7.1. Distinguishing Active Sources from Recovery Backups
 
-**Trong hệ thống hoạt động**, dữ liệu đủ điều kiện xóa nên được xử lý theo quy trình có thể theo dõi: database, replica, cache, chỉ mục, kho phân tích, export hoặc dịch vụ đối tác tương ứng.
+**In active systems**, data eligible for deletion should be processed via trackable workflows: databases, replicas, caches, indexes, analytics stores, exports, or corresponding partner services.
 
-**Trong backup phục hồi**, việc xóa chọn lọc ngay một bản sao có thể bất khả thi hoặc làm hỏng tính toàn vẹn phục hồi, tùy công nghệ và cấu hình bất biến. Cách xử lý cần được đánh giá theo pháp luật áp dụng, khả năng kỹ thuật và chính sách được phê duyệt; các biện pháp có thể gồm:
+**In recovery backups**, immediate selective deletion inside a copy may be impossible or break recovery integrity, depending on technology and immutability configs. Handling must be evaluated per applicable law, technical capability, and approved policy; measures may include:
 
-- Hạn chế truy cập và sử dụng backup **chỉ cho mục đích khôi phục**.
-- Giữ backup trong **chu kỳ hết hạn xác định**, không kéo dài vô thời hạn.
-- Ghi nhận các yêu cầu xóa hoặc thay đổi đã có hiệu lực để **tái áp dụng** sau khi khôi phục.
-- Nếu kiến trúc hỗ trợ, dùng mã hóa/khóa chuyên biệt hoặc giải pháp xử lý bản sao phù hợp.
-- Ghi rõ hạn chế và thời gian xử lý phù hợp trong quy trình nội bộ, tránh cam kết với chủ thể dữ liệu vượt quá điều đã xác minh.
+- Restricting backup access and use **strictly to recovery purposes**.
+- Keeping backups within **defined expiration cycles**, never extending indefinitely.
+- Recording effective deletion or modification requests to **re-apply** after restoration.
+- Where architecture supports, using dedicated encryption/keys or appropriate copy-handling solutions.
+- Documenting constraints and appropriate timelines in internal procedures, avoiding promises to data subjects beyond what is verified.
 
-Không có một thiết kế duy nhất hợp lệ cho mọi hệ thống. Cần đánh giá từng trường hợp và yêu cầu pháp lý tương ứng, đặc biệt khi xử lý dữ liệu nhạy cảm hoặc dữ liệu thuộc phạm vi phải bảo toàn.
+No single design is valid for every system. Each case and corresponding legal requirement must be evaluated, especially when handling sensitive data or data subject to preservation obligations.
 
-### 7.2. Luồng xóa và khôi phục an toàn
+### 7.2. Safe Deletion and Restore Flow
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu xóa hợp lệ"] --> B["Xác định phạm vi và<br/>ngoại lệ giữ lại"]
-    B --> C["Xóa/ẩn danh<br/>nguồn đang hoạt động"]
-    C --> D["Đồng bộ cache, index,<br/>analytics và bên nhận"]
-    D --> E["Ghi bằng chứng tối thiểu<br/>và trạng thái xử lý"]
-    E --> F["Backup được bảo vệ,<br/>giữ theo lịch hết hạn"]
-    G["Sự cố cần restore"] --> H["Khôi phục vào môi trường<br/>cách ly, kiểm tra bảo mật"]
-    H --> I["Tái áp dụng những thay đổi/xóa<br/>còn hiệu lực sau mốc backup"]
-    I --> J["Kiểm tra dữ liệu và quyền<br/>trước khi mở dịch vụ"]
-    F -. "Bản backup được dùng" .-> H
+    A["Valid deletion request"] --> B["Determine scope and<br/>retention exceptions"]
+    B --> C["Delete/anonymize<br/>active sources"]
+    C --> D["Sync caches, indexes,<br/>analytics, and recipients"]
+    D --> E["Record minimal evidence<br/>and processing status"]
+    E --> F["Backups protected,<br/>kept per expiration schedule"]
+    G["Incident requiring restore"] --> H["Restore into isolated<br/>environment, check security"]
+    H --> I["Re-apply changes/deletions<br/>effective after backup timestamp"]
+    I --> J["Verify data and permissions<br/>before reopening service"]
+    F -. "Backup copy used" .-> H
 ~~~
 
-Điểm đặc biệt cần lưu ý: nếu bản sao lưu được dùng để phục hồi dữ liệu vào thời điểm trước khi xóa, bước xử lý sau khôi phục phải có đủ thông tin để không đưa dữ liệu đã xóa quay lại hệ thống phục vụ người dùng.
+A critical point to note: if a backup is used to restore data to a point before a deletion occurred, post-restore processing must have sufficient information not to reintroduce deleted data into user-facing systems.
 
-### 7.3. Nhật ký xóa cũng cần được tối thiểu hóa
+### 7.3. Deletion Logs Also Require Minimization
 
-Một **deletion journal** hoặc sổ sự kiện có thể hỗ trợ áp lại thao tác đã thực hiện sau thời điểm backup. Nhưng sổ này cũng có thể là dữ liệu cá nhân, cần có mục đích, quyền, thời hạn và dữ liệu tối thiểu. Có thể lưu mã đối tượng, loại sự kiện, phiên bản hoặc thời điểm cần thiết; không tự động lưu bản sao toàn bộ hồ sơ vừa xóa.
+A **deletion journal** or event ledger can assist re-applying operations performed after the backup timestamp. Yet this ledger can also be personal data, needing purpose, permissions, retention limits, and minimal data. Store object IDs, event types, versions, or needed timestamps; do not automatically save full copies of just-deleted profiles.
 
-Ví dụ **mã giả** về chuỗi khôi phục, không phải đoạn mã production:
+**Pseudocode** example of a recovery sequence, not production code:
 
 ~~~text
 restore(candidate_backup)
@@ -296,43 +296,43 @@ verify_required_data_consistency()
 approve_service_reopening()
 ~~~
 
-Giải pháp thực tế còn phải xử lý **đơn hàng, giao dịch, thay đổi dữ liệu khác** sau mốc backup, tính nhất quán giữa dịch vụ, dữ liệu phát sinh mới và thứ tự sự kiện. Mục tiêu ở đây là nhận diện **rủi ro tái xuất hiện dữ liệu cá nhân**, không trình bày mã giả như một quy trình khôi phục hoàn chỉnh.
+Real solutions must also handle **orders, transactions, and other data changes** after the backup timestamp, cross-service consistency, newly generated data, and event ordering. The goal here is recognizing **personal data reappearance risk**, not presenting pseudocode as a complete recovery workflow.
 
-## 8. Sao lưu bất biến và quyền xóa: quản lý đánh đổi đúng cách
+## 8. Immutable Backups and Erasure Rights: Managing Trade-Offs Properly
 
-Backup **immutable** hoặc **write once/read many (WORM)** có thể ngăn kẻ tấn công, mã độc tống tiền hoặc người quản trị xóa/sửa bản phục hồi trong thời gian bảo vệ. Đây là biện pháp tăng khả năng khôi phục.
+**Immutable** or **write once/read many (WORM)** backups can prevent attackers, ransomware, or administrators from deleting/altering recovery copies during the protection window. This improves recoverability.
 
-Tuy nhiên, khả năng **không thể sửa/xóa ngay** có thể mâu thuẫn với kỳ vọng xóa trực tiếp từng bản ghi khi một yêu cầu quyền dữ liệu được chấp nhận. Vì vậy, trước khi bật chính sách bất biến dài hạn, phải trả lời:
+However, the **inability to edit/delete immediately** can conflict with expectations of direct per-record deletion when a data-rights request is accepted. Therefore, before enabling long-term immutability policies, answer:
 
-- Phạm vi snapshot/backup bao gồm những dữ liệu cá nhân nào?
-- Thời gian bất biến có ngắn nhất có thể mà vẫn đáp ứng mục tiêu khôi phục không?
-- Có thể phân vùng dữ liệu hoặc tách khóa để giảm việc phải giữ cả tập lớn không?
-- Lịch hết hạn có thực thi tự động và có thể chứng minh không?
-- Sau restore, các yêu cầu xóa, hạn chế xử lý và thay đổi quyền được áp dụng lại thế nào?
-- Có ngoại lệ bắt buộc nào cần xử lý qua quy trình pháp lý và quản trị đã xác định không?
+- Which personal data falls within the snapshot/backup scope?
+- Is the immutability period as short as possible while still meeting recovery objectives?
+- Can data be partitioned or keys separated to avoid locking an entire large dataset?
+- Is the expiration schedule enforced automatically and demonstrably?
+- After a restore, how are deletions, processing restrictions, and permission changes re-applied?
+- Are there mandatory exceptions handled via defined legal and governance workflows?
 
-Đây là bài toán thiết kế đồng thời giữa **khả năng phục hồi, nghĩa vụ dữ liệu và tính khả thi kỹ thuật**. Trì hoãn quyết định đến khi nhận yêu cầu xóa đầu tiên thường làm tăng chi phí và rủi ro.
+This is a simultaneous design problem balancing **recoverability, data obligations, and technical feasibility**. Deferring decisions until the first deletion request arrives usually increases cost and risk.
 
-## 9. Minh bạch về lưu trữ, chia sẻ và vị trí dữ liệu
+## 9. Transparency Regarding Storage, Sharing, and Data Location
 
-Người dùng có thể được thông báo rằng một dịch vụ dùng dữ liệu để cung cấp khóa học. Nhưng nếu dữ liệu cũng chuyển tới dịch vụ email, trung tâm hỗ trợ, kho phân tích hoặc vùng backup khác quốc gia, tổ chức cần xem thông báo và căn cứ xử lý hiện có có phản ánh đúng hoạt động đó không.
+Users may be informed that a service uses data to deliver courses. Yet if data also moves to an email service, support center, analytics store, or backup region in another country, the organization must check whether current notices and processing grounds accurately reflect that activity.
 
-Các câu hỏi cần đối chiếu:
+Questions to verify:
 
-1. **Nhóm bên nhận** dữ liệu là ai, nhận trường nào và dùng vào mục đích gì?
-2. Nhà cung cấp có được sử dụng dữ liệu cho mục đích riêng hoặc giao nhà thầu phụ xử lý không?
-3. Họ lưu dữ liệu ở đâu? Vị trí phục hồi dự phòng có khác vị trí hoạt động không?
-4. Khi hợp đồng kết thúc, có điều kiện hoàn trả/xóa dữ liệu và xác nhận thích hợp không?
-5. Khi có yêu cầu truy cập, sửa hoặc xóa, họ có quy trình phối hợp và thời hạn phù hợp không?
-6. Việc chuyển dữ liệu giữa các quốc gia/khu vực có phát sinh nghĩa vụ bổ sung theo pháp luật áp dụng không?
+1. Who are the **recipient categories**, which fields do they receive, and for what purpose?
+2. Is the provider allowed to use data for its own purposes or subcontract processing?
+3. Where do they store data? Does disaster recovery location differ from active operating location?
+4. Upon contract termination, are there data return/deletion terms and appropriate confirmations?
+5. When access, rectification, or deletion requests arrive, do they have coordination workflows and suitable timelines?
+6. Does moving data across countries/regions trigger additional obligations under applicable law?
 
-Một hệ thống có thể lưu database chính trong khu vực dự kiến nhưng bản backup tự động sang khu vực khác. Vì vậy, data map và đánh giá vị trí xử lý phải bao gồm **toàn bộ cơ chế dự phòng**, không chỉ cấu hình vùng của primary database.
+A system may store its primary database in the expected region while automatically replicating backups to another region. Thus, data maps and processing-location assessments must include **all redundancy mechanisms**, not just the primary database region config.
 
-## 10. Ví dụ thiết kế chính sách lưu trữ và backup
+## 10. Example Storage and Backup Policy Design
 
-Đội kỹ thuật có thể dùng một bản ghi cấu hình hoặc tài liệu có cấu trúc để mô tả quyết định đã được duyệt, nhưng phải tách **mẫu tài liệu** khỏi hệ thống thực thi.
+Engineering teams can use a structured configuration record or document to describe approved decisions, while keeping **documentation templates** separate from enforcement systems.
 
-Ví dụ YAML minh họa:
+Illustrative YAML example:
 
 ~~~yaml
 data_asset: learner_progress
@@ -380,161 +380,161 @@ accountability:
   review_trigger: new_storage_or_new_processing_purpose
 ~~~
 
-**Giới hạn ví dụ:** các giá trị như `approved_backup_retention` và `approved_recovery_policy` là chỗ dành cho chính sách đã phê duyệt, **không phải thời hạn hoặc biện pháp có hiệu lực tự động**. Khả năng xóa/chỉ mục/kho dữ liệu phụ thuộc kiến trúc. Nhóm phải điền quy tắc, nơi lưu thật, người chịu trách nhiệm và cơ chế kiểm chứng trước khi đưa vào vận hành.
+**Example limitations:** values like `approved_backup_retention` and `approved_recovery_policy` are placeholders for approved policies, **not automatically effective durations or measures**. Deletion capability across indexes/stores depends on architecture. Teams must fill in actual rules, real storage locations, accountable owners, and verification mechanisms prior to production deployment.
 
-### Lưu trữ “ít dữ liệu” khác gì với “ít bản sao”?
+### How Does Storing "Less Data" Differ from "Fewer Copies"?
 
-Có thể một tập dữ liệu cần **nhiều bản sao để phục hồi** nhưng chỉ chứa **những trường cần thiết**. Ngược lại, một database đơn lẻ nhưng giữ quá nhiều trường trong nhiều năm vẫn có rủi ro privacy. Cần đánh giá **cả số lượng bản sao, loại dữ liệu, mục đích và thời gian**.
+A dataset may require **multiple copies for recovery** while containing only **necessary fields**. Conversely, a single database retaining excessive fields for years still poses privacy risks. Evaluate **copy count, data types, purposes, and duration together**.
 
-## 11. Khôi phục dữ liệu an toàn: từng bước có trách nhiệm
+## 11. Safe Data Recovery: Responsible Step-by-Step Process
 
-Một quy trình khôi phục cần đi xa hơn lệnh restore kỹ thuật:
+A recovery workflow must go beyond the technical restore command:
 
-### Trước khi xảy ra sự cố
+### Before an Incident Occurs
 
-1. Xác định **dịch vụ, tập dữ liệu, RPO/RTO** và bản sao phù hợp.
-2. Lập bản đồ các thành phần liên quan: ứng dụng, database, object storage, khóa, queue, search, analytics.
-3. Quản lý quyền và thông tin bí mật cho quá trình khôi phục; có môi trường cách ly để kiểm tra.
-4. Ghi chính sách giữ bản sao và cách xử lý dữ liệu cá nhân đã thay đổi/xóa sau thời điểm backup.
-5. Kiểm thử phục hồi theo lịch và theo thay đổi lớn, ghi lại thời gian và lỗi phát hiện.
+1. Define **services, datasets, RPO/RTO**, and appropriate copies.
+2. Map related components: apps, databases, object storage, keys, queues, search, analytics.
+3. Manage permissions and secrets for recovery; maintain an isolated environment for testing.
+4. Document copy retention policies and handling of personal data modified/deleted after the backup timestamp.
+5. Test recovery on schedule and upon major changes, logging duration and discovered issues.
 
-### Khi cần khôi phục
+### When Recovery Is Needed
 
-1. **Xác định phạm vi sự cố và mốc dữ liệu** có thể khôi phục; tránh mở bản sao bị xâm nhập hoặc hỏng.
-2. **Kiểm tra tính toàn vẹn, quyền truy cập và khóa** trước khi đọc bản sao.
-3. **Phục hồi vào môi trường cách ly**, giới hạn quyền truy cập nhân sự và dịch vụ.
-4. **Đối soát thay đổi sau mốc backup**, đặc biệt những tác vụ xóa, hạn chế xử lý hoặc sửa dữ liệu đã có hiệu lực.
-5. **Xác minh dữ liệu nghiệp vụ, quyền truy cập và trạng thái privacy**, gồm bản sao dẫn xuất có thể cần tái tạo.
-6. **Phê duyệt mở dịch vụ**, theo dõi những lỗi còn lại và hoàn tất báo cáo sự cố.
+1. **Determine incident scope and clean recovery point**; avoid opening compromised or corrupted copies.
+2. **Verify integrity, access permissions, and keys** prior to reading the copy.
+3. **Restore into an isolated environment**, restricting staff and service access.
+4. **Reconcile post-backup changes**, especially effective deletion, restriction, or rectification operations.
+5. **Verify business data, access permissions, and privacy state**, including derived copies needing regeneration.
+6. **Approve service reopening**, monitor residual errors, and complete the incident report.
 
-### Sau khi khôi phục
+### After Recovery
 
-- Xóa hoặc hạn chế truy cập các bản copy tạm dùng cho kiểm tra, theo chính sách.
-- Thu hồi quyền và thông tin xác thực tạm thời nếu đã dùng.
-- Xác minh bản sao mới không vô tình thay đổi vị trí, phạm vi hoặc thời hạn lưu đã duyệt.
-- Lưu bằng chứng tối thiểu về đợt kiểm thử/khôi phục và các quyết định có trách nhiệm.
-- Cập nhật quy trình nếu phát hiện dữ liệu đã xóa tái xuất hiện, tác vụ xóa thất bại hoặc backup không phục hồi được.
+- Delete or restrict access to temporary copies used for testing, per policy.
+- Revoke temporary permissions and credentials if used.
+- Verify new copies did not inadvertently alter approved locations, scope, or retention limits.
+- Retain minimal evidence of the test/recovery and accountable decisions.
+- Update procedures if deleted data reappeared, deletion jobs failed, or backups failed to restore.
 
-## 12. Privacy Impact Assessment cho thay đổi lưu trữ
+## 12. Privacy Impact Assessment for Storage Changes
 
-**Privacy Impact Assessment (PIA)** hoặc **Data Protection Impact Assessment (DPIA)** là phương pháp nhận diện tác động đến cá nhân, kiểm tra tính cần thiết và thiết kế biện pháp giảm rủi ro. Việc đánh giá có bắt buộc hay không và ngưỡng thực hiện phụ thuộc pháp luật áp dụng; đây cũng là công cụ quản trị hữu ích khi phạm vi lưu trữ thay đổi đáng kể.
+A **Privacy Impact Assessment (PIA)** or **Data Protection Impact Assessment (DPIA)** is a method to identify impacts on individuals, test necessity, and design risk-mitigation measures. Whether assessment is mandatory and execution thresholds depend on applicable law; it is also a useful governance tool when storage scope changes significantly.
 
-Những thay đổi đáng xem xét gồm:
+Changes warranting review include:
 
-- Chuyển từ một vùng lưu sang nhiều vùng/nhà cung cấp hoặc chuyển dữ liệu qua biên giới.
-- Bật snapshot thường xuyên hơn, lưu backup lâu hơn hoặc dùng backup bất biến dài hạn.
-- Tạo kho dữ liệu mới bằng cách kết hợp nhiều nguồn hoặc bổ sung dữ liệu nhạy cảm.
-- Đưa dữ liệu production vào môi trường kiểm thử, dịch vụ hỗ trợ hoặc hệ thống AI.
-- Thay đổi chính sách thời hạn lưu hoặc chuyển dữ liệu từ kho hoạt động sang archive.
-- Triển khai luồng sao lưu/khôi phục không có khả năng áp lại yêu cầu xóa hoặc hạn chế xử lý.
+- Moving from a single region to multiple regions/providers or transferring data across borders.
+- Enabling more frequent snapshots, retaining backups longer, or using long-term immutable backups.
+- Creating new data stores by combining multiple sources or adding sensitive data.
+- Bringing production data into test environments, support services, or AI systems.
+- Changing retention duration policies or moving data from active stores to archives.
+- Deploying backup/restore flows incapable of re-applying deletion or processing-restriction requests.
 
-### Bảng rủi ro minh họa
+### Illustrative Risk Table
 
-| Tình huống | Hậu quả đối với cá nhân | Biện pháp cần xem xét |
+| Scenario | Consequence for Individuals | Measures to Consider |
 | --- | --- | --- |
-| Backup bị đọc trái phép | Tiết lộ hồ sơ và dữ liệu nhạy cảm | Mã hóa, quyền riêng, cách ly, kiểm tra truy cập và quản lý khóa. |
-| Lưu bản backup quá lâu | Kéo dài nguy cơ lộ hoặc sử dụng dữ liệu không còn cần thiết | Lịch hết hạn và hủy bản sao, giám sát tuân thủ retention. |
-| Restore làm dữ liệu đã xóa xuất hiện lại | Vô hiệu hóa kết quả thực hiện quyền đã được chấp thuận | Nhật ký thay đổi phù hợp, đối soát và tái áp dụng tác vụ sau restore. |
-| Bản sao chuyển khu vực ngoài dự kiến | Tác động đến minh bạch, nghĩa vụ chuyển và quyền kiểm soát | Cập nhật data map, đánh giá căn cứ và điều kiện nhà cung cấp/vùng lưu. |
-| Tệp xuất/test chứa dữ liệu thật | Rò rỉ qua máy cá nhân hoặc môi trường ít được bảo vệ | Dữ liệu giả/tổng hợp, kiểm soát export, hạn lưu và xóa sau thử nghiệm. |
-| Backup chứa quá nhiều dữ liệu không cần thiết | Tăng quy mô hậu quả khi sự cố | Phân loại và tối thiểu hóa tập dữ liệu được sao lưu. |
+| Backup read without authorization | Exposure of profiles and sensitive data | Encryption, separate permissions, isolation, access audits, and key management. |
+| Retaining backups too long | Prolongs exposure or use risk for unneeded data | Expiration and copy destruction schedules, retention compliance monitoring. |
+| Restore causes deleted data to reappear | Nullifies fulfilled approved rights requests | Appropriate change logs, reconciliation, and post-restore job re-application. |
+| Copies moved to unexpected regions | Impacts transparency, transfer obligations, and control | Update data map, assess grounds and provider/region conditions. |
+| Export/test files contain real data | Leakage via personal laptops or less-protected environments | Synthetic/aggregated data, export controls, retention limits, and post-test deletion. |
+| Backups contain excessive unneeded data | Magnifies incident consequences | Classify and minimize backed-up datasets. |
 
-PIA tốt không dừng ở việc cho điểm “cao/trung bình/thấp”; phải ghi người chịu trách nhiệm, biện pháp giảm thiểu, rủi ro còn lại và điều kiện đưa thay đổi vào vận hành.
+A good PIA does not stop at scoring "high/medium/low"; it must record accountable owners, mitigations, residual risks, and conditions for moving changes into operations.
 
-## 13. Kiểm thử và bằng chứng vận hành
+## 13. Testing and Operational Evidence
 
-### 13.1. Kiểm tra nội dung backup và khả năng khôi phục
+### 13.1. Testing Backup Contents and Recoverability
 
-Một chu kỳ kiểm thử cần kiểm tra:
+A test cycle should check:
 
-- **Có đủ bản sao cần thiết không?** Job có chạy theo lịch, kiểm tra thành công và phát hiện thiếu không?
-- **Có thể khôi phục được không?** Dữ liệu nhất quán, khóa và các phụ thuộc còn dùng được?
-- **Có đáp ứng RPO/RTO đã xác định không?** Đo trên bài thử thực tế, không suy từ thông số nhà cung cấp.
-- **Quyền có được giữ đúng không?** Tài khoản thử nghiệm không được mở truy cập rộng hơn production.
-- **Privacy có được giữ đúng không?** Dữ liệu đã xóa hoặc hạn chế sử dụng sau mốc backup không vô tình xuất hiện trở lại.
-- **Bản sao hết hạn có được hủy không?** Có theo dõi lỗi và xử lý ngoại lệ giữ lại?
+- **Are enough necessary copies present?** Do jobs run on schedule, verify success, and detect missing backups?
+- **Can they be restored?** Is data consistent, and are keys and dependencies still usable?
+- **Are defined RPO/RTO met?** Measure in real tests, do not assume from vendor specs.
+- **Are permissions preserved properly?** Test accounts must not open broader access than production.
+- **Is privacy preserved properly?** Data deleted or restricted after the backup timestamp must not inadvertently reappear.
+- **Are expired copies destroyed?** Are failures tracked and retention exceptions handled?
 
-### 13.2. Chỉ số có thể theo dõi
+### 13.2. Trackable Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Tỷ lệ backup thành công và kết quả kiểm tra tính toàn vẹn | Phát hiện rủi ro mất khả năng phục hồi. |
-| Tỷ lệ bài thử khôi phục đạt RPO/RTO | Đo năng lực phục hồi đã thiết kế. |
-| Tỷ lệ kho dữ liệu cá nhân có chính sách và chủ sở hữu rõ ràng | Đo độ bao phủ quản trị lưu trữ. |
-| Số bản sao quá hạn chính sách chưa được xử lý | Phát hiện kéo dài thời gian giữ không cần thiết. |
-| Số yêu cầu xóa/sửa chưa đồng bộ giữa các kho | Phát hiện sai lệch trạng thái vòng đời dữ liệu. |
-| Số bài thử restore có lỗi tái xuất hiện dữ liệu đã xóa | Đánh giá hiệu quả quy trình privacy sau khôi phục. |
-| Số ngoại lệ truy cập backup chưa được đóng | Phát hiện quyền đặc biệt vượt nhu cầu. |
+| Backup success rate and integrity check results | Detects risk of losing recoverability. |
+| Rate of recovery tests meeting RPO/RTO | Measures designed recovery capability. |
+| Percentage of personal data stores with clear policies and owners | Measures storage governance coverage. |
+| Count of overdue copies not yet processed per policy | Detects unnecessary retention extension. |
+| Count of unsynced deletion/edit requests across stores | Detects lifecycle state drift. |
+| Count of restore tests failing due to deleted data reappearance | Evaluates post-recovery privacy workflow effectiveness. |
+| Count of unclosed backup access exceptions | Detects privilege creep beyond need. |
 
-Chỉ số cũng phải được thiết kế theo nguyên tắc tối thiểu hóa: báo cáo tỷ lệ, trạng thái và định danh tác vụ phù hợp thường đủ; không cần đưa toàn bộ hồ sơ học viên vào dashboard vận hành.
+Metrics must also follow minimization principles: reporting percentages, statuses, and appropriate task IDs is usually enough; there is no need to put full learner profiles into operational dashboards.
 
-## 14. Tình huống xuyên suốt: mất database của nền tảng học trực tuyến
+## 14. End-to-End Scenario: Database Loss on an Online Learning Platform
 
-Giả sử một nền tảng có 200.000 tài khoản. Hệ thống lưu dữ liệu người học trên database chính, sao lưu theo lịch và lưu các snapshot để phục hồi lỗi thao tác. Hai tuần trước sự cố, một số học viên đã yêu cầu xóa dữ liệu và các yêu cầu đủ điều kiện đã được xử lý trên hệ thống hoạt động.
+Suppose a platform has 200,000 accounts. The system stores learner data in a primary database, performs scheduled backups, and keeps snapshots to recover from human error. Two weeks before an incident, some learners requested data deletion and eligible requests were processed across active systems.
 
-Một sự cố vận hành khiến database chính không thể dùng. Đội vận hành chuẩn bị khôi phục từ snapshot cũ hơn thời điểm các yêu cầu xóa.
+An operational incident renders the primary database unusable. Operations prepares to restore from a snapshot predating the deletion requests.
 
-### Cách làm thiếu kiểm soát
+### Uncontrolled Approach
 
-- Restore trực tiếp snapshot vào production và mở ngay cho người dùng.
-- Không kiểm tra snapshot có chứa dữ liệu đã xóa hay không.
-- Không áp lại các thay đổi và yêu cầu quyền sau mốc snapshot.
-- Giữ bản copy tạm để “dùng khi cần”.
-- Coi thao tác restore thành công là đủ bằng chứng phục hồi hoàn tất.
+- Restore the snapshot directly into production and reopen immediately to users.
+- Fail to check whether the snapshot contains deleted data.
+- Fail to re-apply changes and rights requests post-snapshot.
+- Keep temporary copies "in case needed."
+- Treat successful restore execution as sufficient proof of complete recovery.
 
-Hậu quả có thể là tài khoản đã đóng hoặc dữ liệu cần xóa xuất hiện lại, thông tin học tập cũ được xử lý ngoài phạm vi phù hợp, hoặc dữ liệu được lộ trong môi trường khôi phục.
+Consequences may include closed accounts or deleted data reappearing, stale learning info being processed outside appropriate scope, or data leaking in the recovery environment.
 
-### Cách tiếp cận có kiểm soát
+### Controlled Approach
 
-1. **Xác định mốc phục hồi** và khoảng thay đổi mất mát dự kiến theo RPO.
-2. **Kiểm tra tính toàn vẹn và tính an toàn của snapshot**, khôi phục vào vùng cách ly với quyền hạn chế.
-3. **Đối soát dữ liệu phát sinh và thay đổi kể từ mốc sao lưu**, gồm cả các sự kiện xóa/sửa/hạn chế xử lý còn hiệu lực.
-4. **Đồng bộ các kho liên quan** như cache, search, analytics và hệ thống đối tác theo luồng xử lý đã định.
-5. **Kiểm thử nghiệp vụ và quyền truy cập**, xác minh rằng hồ sơ đã được xóa hợp lệ không xuất hiện lại trong dịch vụ.
-6. **Phê duyệt mở lại dịch vụ**, theo dõi lỗi và dọn các bản khôi phục tạm theo chính sách.
-7. **Ghi lại kết quả và cập nhật bài thử phục hồi**, để lần sau có thể chứng minh quy trình.
+1. **Determine recovery point** and expected data loss window per RPO.
+2. **Verify snapshot integrity and security**, restoring into an isolated zone with restricted permissions.
+3. **Reconcile data generated and changed since the backup timestamp**, including effective deletion/edit/restriction events.
+4. **Sync related stores** such as caches, search, analytics, and partner systems per defined processing flows.
+5. **Test business logic and access permissions**, verifying validly deleted profiles do not reappear in the service.
+6. **Approve reopening service**, monitor errors, and clean up temporary restore copies per policy.
+7. **Record outcomes and update recovery tests**, so the process can be demonstrated next time.
 
-Với hệ thống phân tán, không phải mọi thay đổi sau mốc backup đều có thể áp bằng một nhật ký đơn giản. Phải dùng thiết kế nhất quán, log thay đổi và quy trình kiểm thử phù hợp với dữ liệu nghiệp vụ thực tế. Những dữ liệu không thể khôi phục đúng RPO hoặc những quyền chưa thể tái áp dụng phải được đánh giá rõ trước khi mở dịch vụ.
+In distributed systems, not every post-backup change can be re-applied via a simple log. Consistent design, change logs, and testing workflows suited to real business data are required. Data unable to meet RPO or rights that cannot be re-applied must be explicitly evaluated before reopening the service.
 
-### Câu hỏi để thảo luận
+### Discussion Questions
 
-1. Nếu chỉ còn bản snapshot cũ chứa dữ liệu đã xóa, cần kiểm tra điều gì trước khi mở lại dịch vụ?
-2. Tại sao backup bất biến có thể vừa tốt cho bảo mật vừa tạo thách thức cho yêu cầu xóa?
-3. Vì sao tăng tần suất snapshot không đồng nghĩa giảm mọi rủi ro privacy?
-4. Nếu một nhà cung cấp cloud đưa bản sao sang khu vực khác, đội sản phẩm và quyền riêng tư cần xem lại những gì?
+1. If only an old snapshot containing deleted data remains, what must be checked before reopening the service?
+2. Why can immutable backups be both good for security and challenging for deletion requests?
+3. Why does increasing snapshot frequency not equal reducing all privacy risks?
+4. If a cloud provider replicates copies to another region, what must product and privacy teams review?
 
-**Gợi ý:** cần xem mục đích, phạm vi bản sao, căn cứ và thông báo, người nhận, thời hạn giữ, khả năng khôi phục và cơ chế tái áp dụng yêu cầu quyền dữ liệu.
+**Hint:** review purpose, copy scope, grounds and notice, recipients, retention limits, recoverability, and mechanisms for re-applying data-rights requests.
 
-## 15. Checklist thiết kế lưu trữ và sao lưu có trách nhiệm
+## 15. Checklist for Responsible Storage and Backup Design
 
-Dùng bảng kiểm này khi thiết kế mới hoặc review một hệ thống đang hoạt động.
+Use this checklist when designing a new system or reviewing an active one.
 
-### Dữ liệu và mục đích
+### Data and Purpose
 
-- [ ] Có danh mục trường dữ liệu cá nhân, mục đích và chủ sở hữu từng tập dữ liệu.
-- [ ] Đã giảm dữ liệu không cần thiết trước khi đưa vào kho chính, log, cache, analytics và backup.
-- [ ] Có sơ đồ data flow thể hiện bản gốc, bản sao và nhà cung cấp.
-- [ ] Đã kiểm tra căn cứ xử lý và nội dung thông báo khi thay đổi nơi lưu hoặc mục đích.
+- [ ] Inventory exists detailing personal data fields, purposes, and owners per dataset.
+- [ ] Unnecessary data is minimized before entering primary stores, logs, caches, analytics, and backups.
+- [ ] Data flow diagram shows primary records, copies, and providers.
+- [ ] Processing grounds and notice contents are verified when changing storage locations or purposes.
 
-### Thiết kế kỹ thuật
+### Technical Design
 
-- [ ] Dữ liệu được bảo vệ khi truyền và khi lưu bằng biện pháp phù hợp.
-- [ ] Quyền backup, quyền khôi phục và quyền quản lý khóa được giới hạn, theo dõi và thu hồi.
-- [ ] Replica, snapshot và backup có vai trò rõ; không xem chúng là các cơ chế thay thế cho nhau.
-- [ ] RPO/RTO được xác định theo nhu cầu nghiệp vụ và được thử nghiệm.
-- [ ] Có khả năng phát hiện backup lỗi, bản sao hỏng và thao tác bất thường.
-- [ ] Vị trí lưu và khu vực phục hồi được đánh giá, kể cả nghĩa vụ chuyển dữ liệu nếu có.
+- [ ] Data is protected in transit and at rest using appropriate measures.
+- [ ] Backup, restore, and key management permissions are restricted, monitored, and revocable.
+- [ ] Replicas, snapshots, and backups have clear roles; they are not treated as interchangeable mechanisms.
+- [ ] RPO/RTO are defined per business needs and tested.
+- [ ] Ability exists to detect failed backups, corrupted copies, and abnormal operations.
+- [ ] Storage locations and recovery regions are evaluated, including data transfer obligations if any.
 
-### Vòng đời và quyền riêng tư
+### Lifecycle and Privacy
 
-- [ ] Mỗi tập dữ liệu có chính sách lưu giữ, điều kiện hết hạn và ngoại lệ hợp lệ.
-- [ ] Có cách xóa/ẩn danh dữ liệu ở nguồn chính và các bản sao có thể xử lý theo quy trình.
-- [ ] Backup có vòng đời hết hạn thực tế và được hạn chế sử dụng ngoài mục đích phục hồi.
-- [ ] Đã thiết kế xử lý dữ liệu cá nhân đã xóa/sửa khi restore từ mốc cũ.
-- [ ] Quy trình thực hiện quyền của chủ thể dữ liệu có thể kiểm tra kết quả ở các kho liên quan.
-- [ ] Có bằng chứng kiểm thử, báo cáo ngoại lệ và người chịu trách nhiệm xử lý lỗi.
-- [ ] Thay đổi lớn về lưu trữ, bản sao hoặc thời hạn được xem xét tác động quyền riêng tư.
+- [ ] Each dataset has a retention policy, expiration conditions, and valid exceptions.
+- [ ] Mechanisms exist to delete/anonymize data in primary sources and addressable copies per workflow.
+- [ ] Backups have realistic expiration lifecycles and are restricted from non-recovery uses.
+- [ ] Handling for deleted/modified personal data when restoring from older points is designed.
+- [ ] Data subject rights workflows can verify outcomes across related stores.
+- [ ] Test evidence, exception reports, and error-handling owners exist.
+- [ ] Major changes to storage, copies, or retention periods undergo privacy impact review.
 
-## Ghi nhớ
+## Takeaways
 
-**Lưu trữ và sao lưu là hai phần không thể tách rời của vòng đời dữ liệu cá nhân.** Security giúp dữ liệu không bị mất, lộ hoặc bị sửa trái phép; privacy yêu cầu biết vì sao dữ liệu và từng bản sao tồn tại, ai có quyền dùng, được giữ tới khi nào, chia sẻ ở đâu và kết thúc xử lý ra sao. Một kiến trúc tốt bảo đảm **khôi phục được khi cần** đồng thời có thể **thực hiện và chứng minh các quyết định về quyền riêng tư**, kể cả sau khi phục hồi từ một bản sao cũ.
+**Storage and backups are two inseparable parts of the personal data lifecycle.** Security ensures data is not lost, exposed, or altered without authorization; privacy requires knowing why data and each copy exist, who has the right to use them, until when they are kept, where they are shared, and how processing ends. A good architecture ensures **recoverability when needed** while being able to **enforce and demonstrate privacy decisions**, even after restoring from an old copy.

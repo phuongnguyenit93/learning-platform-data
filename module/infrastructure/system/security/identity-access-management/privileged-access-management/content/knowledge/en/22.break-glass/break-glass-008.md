@@ -1,377 +1,377 @@
-# Thông báo sau sử dụng quyền break-glass
+# Post-use notifications for break-glass privileges
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích vì sao thông báo sau sử dụng là một kiểm soát bắt buộc trong quy trình break-glass, dù lần truy cập đó không gây ra sự cố bảo mật.
-- Xác định ai cần nhận thông báo, thông tin nào cần xuất hiện trong thông báo và thông tin nào chỉ được lưu trong hệ thống bằng chứng.
-- Thiết kế luồng thông báo có khả năng chịu lỗi, theo dõi xác nhận và chuyển cấp khi không có người xử lý.
-- Liên kết thông báo với việc thu hồi quyền, luân chuyển credential, đối soát hành động và rà soát sau sử dụng.
-- Đánh giá một lần sử dụng break-glass dựa trên bằng chứng thay vì dựa vào lời xác nhận của người thực hiện.
+- Explain why post-use notification is a mandatory control in break-glass workflows, even when the access caused no security incident.
+- Determine who must receive notifications, what information belongs in them, and what belongs solely in the evidence system.
+- Design fault-tolerant notification flows that track acknowledgments and escalate when unaddressed.
+- Link notifications to privilege revocation, credential rotation, action reconciliation, and post-use review.
+- Evaluate a break-glass use based on evidence rather than the operator's attestation.
 
-## 1. Thông báo sau sử dụng nằm ở đâu trong PAM?
+## 1. Where does post-use notification sit in PAM?
 
-Break-glass là cơ chế truy cập đặc quyền khẩn cấp khi luồng cấp quyền thông thường không đáp ứng được tình huống, chẳng hạn khi hệ thống xác thực trung tâm bị lỗi hoặc khi phải khôi phục một dịch vụ quan trọng. Cơ chế này có thể cho phép sử dụng tài khoản dự phòng, lấy credential khẩn cấp hoặc kích hoạt một vai trò mạnh trong thời gian giới hạn.
+Break-glass is an emergency privileged access mechanism used when normal authorization flows cannot handle a situation, such as central authentication outages or urgent recovery of a critical service. It may permit using backup accounts, retrieving emergency credentials, or activating a powerful role for a limited time.
 
-Trong quản lý truy cập đặc quyền, thông báo sau sử dụng là việc chủ động chuyển thông tin về một lần sử dụng break-glass đến những người chịu trách nhiệm vận hành, bảo mật và sở hữu tài nguyên. Thông báo phải giúp người nhận biết chuyện gì đã xảy ra, xác định việc nào còn dang dở và truy cập bằng chứng phù hợp với quyền hạn của họ.
+In privileged access management, post-use notification is the proactive delivery of information about a break-glass usage to operations, security, and resource owners. Notifications must tell recipients what occurred, identify pending work, and point to evidence appropriate to their permissions.
 
-Thông báo không chỉ là câu “đã dùng tài khoản khẩn cấp”. Nó phải trả lời được các câu hỏi:
+A notification is more than “emergency account used.” It must answer:
 
-1. Ai đã sử dụng quyền, sử dụng trên tài nguyên nào và vì lý do gì?
-2. Khoảng thời gian truy cập thực tế là khi nào?
-3. Người thực hiện đã làm những gì và kết quả ra sao?
-4. Quyền khẩn cấp, phiên truy cập và credential hiện ở trạng thái nào?
-5. Ai cần xác nhận, ai cần rà soát và thời hạn xử lý là bao lâu?
+1. Who used the privilege, on which resources, and for what reason?
+2. When was the actual access interval?
+3. What did the operator do and with what outcome?
+4. What state are emergency privileges, sessions, and credentials currently in?
+5. Who must acknowledge, who must review, and what is the handling deadline?
 
-Một thông báo sau sử dụng tốt tạo cầu nối giữa hành động khẩn cấp và trách nhiệm giải trình. Nó giúp tổ chức quay trở lại mô hình least privilege sau khi tình huống khẩn cấp đã qua.
+Effective post-use notifications bridge emergency action and accountability. They help organizations return to least privilege once the emergency passes.
 
-### 1.1. Không chờ kết thúc mới phát hiện việc sử dụng
+### 1.1. Do not wait until closure to detect usage
 
-Trong một thiết kế hoàn chỉnh, thông báo kích hoạt quyền và cảnh báo sử dụng bất thường có thể được gửi ngay khi phát sinh sự kiện. Thông báo sau sử dụng bổ sung thông tin về kết quả, trạng thái thu hồi và nghĩa vụ rà soát; nó không thay thế các cảnh báo đó.
+In a complete design, privilege-activation alerts and anomalous-usage alerts fire immediately as events occur. Post-use notifications add outcomes, revocation status, and review duties; they do not replace real-time alerts.
 
-Ví dụ:
+Example:
 
-- Khi credential khẩn cấp được checkout: phát sự kiện sử dụng và cảnh báo theo chính sách.
-- Khi phiên kết thúc: gửi thông báo tổng kết ban đầu.
-- Khi thu hồi hoặc luân chuyển thất bại: gửi cập nhật khẩn và giao người xử lý.
-- Khi hoàn tất đối soát: gửi kết luận rà soát cho người có trách nhiệm.
+- When emergency credentials are checked out: emit usage events and alerts per policy.
+- When a session ends: send an initial summary notification.
+- When revocation or rotation fails: send an urgent update and assign an owner.
+- When reconciliation completes: send the review conclusion to accountable parties.
 
-Nếu phiên vượt quá thời lượng cho phép hoặc người dùng không kết thúc phiên đúng cách, hệ thống vẫn phải phát hiện và thông báo. Không được phụ thuộc hoàn toàn vào nút “hoàn tất” do người sử dụng bấm.
+If a session exceeds permitted duration or a user fails to close it properly, the system must still detect and notify. Never depend solely on the user clicking a “finished” button.
 
-### 1.2. Sự cố dịch vụ kết thúc không đồng nghĩa lần dùng quyền đã đóng
+### 1.2. Service recovery does not mean the privilege usage is closed
 
-Giả sử kỹ sư dùng tài khoản khẩn cấp để khôi phục cơ sở dữ liệu. Dịch vụ đã hoạt động lại, nhưng mật khẩu khẩn cấp vẫn chưa được luân chuyển và token được tạo trong lúc sửa lỗi vẫn còn hiệu lực.
+Suppose an engineer uses an emergency account to recover a database. Service returns, yet the emergency password has not rotated and a token created during troubleshooting remains valid.
 
-Thông báo “khôi phục thành công, đã đóng” sẽ che khuất rủi ro còn tồn tại. Cách diễn đạt đúng hơn là:
+A message stating “recovery succeeded, closed” masks residual risk. More accurate wording is:
 
-> Dịch vụ đã phục hồi. Phiên tương tác đã kết thúc. Việc vô hiệu hóa token phát sinh chưa được xác minh; người phụ trách IAM đang xử lý, hạn cập nhật tiếp theo được ghi trong hồ sơ.
+> Service restored. Interactive session ended. Invalidation of derived tokens is unverified; IAM on-call is handling, with next update deadline logged in the record.
 
-Thông báo phải phân biệt trạng thái của dịch vụ với trạng thái của quyền truy cập.
+Notifications must separate service status from access privilege status.
 
-## 2. Các mục tiêu kiểm soát
+## 2. Control objectives
 
-### 2.1. Minh bạch và quy trách nhiệm
+### 2.1. Transparency and accountability
 
-Người sở hữu hệ thống cần biết khi nào hàng rào truy cập thông thường đã bị thay thế bằng đường khẩn cấp. Nhóm bảo mật cần có đủ dữ kiện để xác định việc sử dụng có phù hợp với tình huống hay không.
+System owners need to know when normal access barriers were replaced by an emergency path. Security teams need enough facts to determine whether usage fit the situation.
 
-Đặc biệt, nếu nhiều người có thể lấy cùng một credential khẩn cấp, tên tài khoản đích không đủ để quy trách nhiệm. Phải liên kết được lần sử dụng với danh tính người checkout, danh tính người thao tác và các phiên thực tế.
+Specifically, if multiple people can retrieve the same emergency credential, the target account name alone cannot establish accountability. Link the usage to the checkout identity, operator identity, and actual sessions.
 
-Nếu không xác định được người thực hiện, thông báo phải ghi rõ khoảng trống này và mở công việc điều tra. Không được suy đoán danh tính chỉ từ địa chỉ IP hoặc từ tên người trực ca.
+If the operator cannot be identified, the notification must note that gap and open an investigation task. Never guess identity solely from an IP address or an on-call roster name.
 
-### 2.2. Khôi phục trạng thái kiểm soát
+### 2.2. Restoring control state
 
-Quyền khẩn cấp cần được thu hồi đúng hạn. Tùy cơ chế, việc khôi phục có thể bao gồm:
+Emergency privileges must be revoked on time. Depending on the mechanism, restoration may involve:
 
-- Hết hiệu lực hoặc gỡ vai trò được kích hoạt tạm thời.
-- Kết thúc các phiên còn mở và kiểm tra phiên chạy ngoài luồng.
-- Thu hồi token, khóa truy cập hoặc chứng chỉ phát sinh.
-- Luân chuyển mật khẩu đã tiết lộ, theo quy trình phù hợp với tài khoản.
-- Kiểm tra tài khoản, nhóm hoặc chính sách mới được tạo trong phiên.
-- Xử lý ngoại lệ có chủ sở hữu nếu chưa thể hoàn tất ngay.
+- Expiring or removing temporarily activated roles.
+- Terminating open sessions and checking out-of-band sessions.
+- Revoking derived tokens, access keys, or certificates.
+- Rotating disclosed passwords per account-appropriate procedures.
+- Inspecting accounts, groups, or policies created during the session.
+- Tracking owned exceptions if immediate completion is impossible.
 
-Thông báo là cách làm cho các việc này có người chịu trách nhiệm và có thể được kiểm tra lại. Bản thân việc gửi thông báo không thực hiện các thao tác thu hồi.
+Notifications ensure these tasks have owners and can be re-verified. Sending a notification does not perform revocation itself.
 
-### 2.3. Phát hiện sai lệch và bảo toàn bằng chứng
+### 2.3. Detecting deviations and preserving evidence
 
-Báo cáo của người thực hiện cần được đối chiếu với log, bản ghi phiên và thay đổi thực tế. Những sai lệch như truy cập thêm máy chủ, tạo tài khoản ngoài phạm vi hoặc tiếp tục đăng nhập sau thời điểm báo kết thúc cần được rà soát.
+The operator's report must be reconciled against logs, session recordings, and actual changes. Deviations such as accessing extra servers, creating out-of-scope accounts, or signing in after reported closure need review.
 
-Không phải sai lệch nào cũng chứng minh có hành vi độc hại. Tuy nhiên, một sai lệch chưa giải thích được phải có người xử lý và không được biến mất chỉ vì thông báo đã được gửi thành công.
+Not every deviation proves malicious behavior. However, unexplained deviations require an owner and must not vanish simply because a notification was delivered successfully.
 
-## 3. Khi nào phải tạo thông báo sau sử dụng?
+## 3. When must post-use notifications be generated?
 
-Điểm kích hoạt cần rõ ràng, có thể kiểm tra và không chỉ dựa vào lời khai của con người.
+Triggers must be clear, auditable, and not reliant solely on human self-reporting.
 
-| Tình huống | Hành động thông báo | Điểm cần làm rõ |
+| Situation | Notification action | What to clarify |
 |---|---|---|
-| Phiên kết thúc bình thường | Gửi tổng kết sử dụng ban đầu | Kết quả công việc, tài nguyên đã chạm đến, trạng thái thu hồi |
-| Quyền tạm thời hết hạn | Gửi tổng kết theo thời điểm hết hạn | Có bằng chứng phiên đã kết thúc hay chỉ mới hết hạn cấp quyền |
-| Người dùng bị ngắt kết nối | Tạo thông báo với trạng thái chưa xác minh đầy đủ | Phiên hoặc tiến trình phía đích có còn tồn tại không |
-| Credential đã được lấy nhưng chưa thấy đăng nhập | Gửi thông báo về việc tiết lộ credential | Không được kết luận credential chưa từng được dùng |
-| Phát hiện sử dụng ngoài cơ chế PAM | Cảnh báo ngay và mở hồ sơ đối soát | Danh tính thực hiện, lý do đi ngoài luồng, phạm vi ảnh hưởng |
-| Không có sự kiện kết thúc sau thời hạn dự kiến | Phát cảnh báo quá hạn và chuyển cấp | Ai chịu trách nhiệm kiểm tra, có cần chấm dứt truy cập không |
-| Thu hồi hoặc luân chuyển thất bại | Gửi cập nhật có mức ưu tiên phù hợp | Quyền nào còn hiệu lực, biện pháp bù đắp, thời hạn cập nhật |
-| Phát hiện hành động nghi vấn trong rà soát | Chuyển sang quy trình ứng phó sự cố | Bảo toàn bằng chứng và giới hạn người nhận theo nhu cầu xử lý |
+| Session closes normally | Send initial usage summary | Work outcome, touched resources, revocation status |
+| Temporary privilege expires | Send expiry-triggered summary | Is there proof the session ended or only that grant time expired? |
+| User disconnects | Generate notification with incomplete-verification status | Are target sessions or processes still alive? |
+| Credential retrieved without observed sign-in | Send credential-disclosure notice | Never conclude the credential went unused |
+| Usage detected outside PAM controls | Alert immediately and open reconciliation record | Actual actor, reason for bypass, impact scope |
+| No closure event past expected deadline | Emit overdue alert and escalate | Who is checking; is forced termination required? |
+| Revocation or rotation fails | Send appropriately prioritized update | Which privileges remain active, mitigations, update deadline |
+| Suspicious activity found in review | Transition to incident response process | Preserve evidence and restrict recipients to need-to-know |
 
-### 3.1. Checkout không đồng nghĩa đã sử dụng, nhưng vẫn có rủi ro
+### 3.1. Checkout does not prove use, yet still creates risk
 
-Nếu mật khẩu khẩn cấp đã được hiển thị cho một người, tổ chức phải xử lý khả năng credential đã rời khỏi phạm vi bảo vệ, kể cả khi chưa thấy log đăng nhập.
+If an emergency password was displayed to someone, treat the credential as having left protected custody even without observed sign-in logs.
 
-Thông báo có thể ghi:
+The notification can state:
 
-> Đã ghi nhận việc lấy credential. Chưa tìm thấy phiên tương ứng trong các nguồn log hiện có. Đang đối soát log hệ thống đích và thực hiện luân chuyển theo chính sách.
+> Credential retrieval recorded. No matching session found in currently available logs. Reconciling target system logs and performing rotation per policy.
 
-Không nên ghi “không sử dụng, không cần xử lý” chỉ vì hệ thống PAM không ghi nhận phiên. Người dùng có thể kết nối trực tiếp, log có thể chậm hoặc có thể đang thiếu nguồn dữ liệu.
+Do not write “unused, no action needed” merely because PAM recorded no session. The user might connect directly, logs might be delayed, or a data source might be missing.
 
-### 3.2. Một lần dùng quyền có thể có nhiều phiên
+### 3.2. One privilege use may span multiple sessions
 
-Một quyền khẩn cấp có thể được dùng để mở nhiều phiên SSH, truy cập giao diện quản trị và gọi API. Do đó, cần có một mã lần sử dụng chung và các mã phiên con.
+One emergency grant may open multiple SSH sessions, admin UI logins, and API calls. Therefore, maintain a shared usage ID alongside child session IDs.
 
-Thông báo tổng kết chỉ được coi là đủ phạm vi khi đã nêu rõ các phiên được biết đến và những phần chưa đối soát xong. Kết thúc một phiên đầu tiên không có nghĩa mọi phiên trong lần sử dụng đó đều đã kết thúc.
+A summary notification is only complete in scope when it accounts for known sessions and un-reconciled portions. Closing the first session does not mean every session in that use has ended.
 
-## 4. Ai cần nhận thông báo?
+## 4. Who must receive notifications?
 
-Danh sách người nhận phải dựa trên trách nhiệm, mức độ quan trọng của tài nguyên và tình huống thực tế.
+Recipient lists must reflect accountability, resource criticality, and actual context.
 
-| Vai trò | Mục đích nhận | Trách nhiệm sau khi nhận |
+| Role | Purpose of receiving | Post-receipt responsibility |
 |---|---|---|
-| Chủ sở hữu dịch vụ hoặc tài nguyên | Xác nhận nhu cầu và ảnh hưởng nghiệp vụ | Đánh giá phạm vi thay đổi và kết quả khôi phục |
-| Nhóm trực vận hành | Tiếp nối xử lý kỹ thuật | Theo dõi hạng mục chưa hoàn tất và xác minh dịch vụ |
-| Nhóm bảo mật hoặc SOC | Phát hiện lạm dụng và điều tra dấu hiệu bất thường | Đối soát nguồn log, phân loại cảnh báo |
-| Người vận hành PAM/IAM | Khôi phục kiểm soát đặc quyền | Xác minh thu hồi, luân chuyển và vòng đời quyền |
-| Người rà soát độc lập | Đánh giá tính phù hợp của lần sử dụng | Ghi kết luận, ngoại lệ và hành động khắc phục |
-| Người đã sử dụng quyền | Bổ sung diễn giải và tiếp nhận yêu cầu làm rõ | Cung cấp thông tin, không tự phê duyệt kết luận của mình |
-| Bộ phận kiểm toán hoặc tuân thủ | Theo dõi nghĩa vụ theo chính sách | Truy cập hồ sơ theo quyền, không nhất thiết nhận mọi cảnh báo thời gian thực |
+| Service or resource owner | Confirm business need and impact | Assess change scope and recovery outcome |
+| On-call operations team | Continue technical handling | Track incomplete items and verify services |
+| Security team or SOC | Detect abuse and investigate anomalies | Reconcile log sources, triage alerts |
+| PAM/IAM operators | Restore privileged controls | Verify revocation, rotation, and privilege lifecycle |
+| Independent reviewer | Assess appropriateness of the use | Log conclusion, exceptions, and remediation tasks |
+| Operator who used privileges | Provide explanation and answer clarifications | Supply details; never self-approve own conclusion |
+| Audit or compliance | Track policy obligations | Access records per permissions; need not receive all real-time alerts |
 
-### 4.1. Có người chịu trách nhiệm, không chỉ có nhóm nhận tin
+### 4.1. Assign an accountable owner, not just a mailing list
 
-Một danh sách gửi thư như `security@example.invalid` chưa đủ để bảo đảm sẽ có người xử lý. Cần một chủ sở hữu công việc cụ thể hoặc một hàng đợi có lịch trực và quy tắc nhận việc.
+A distribution list like `security@example.invalid` does not guarantee someone acts. Assign a concrete task owner or a queue backed by an on-call roster and pickup rules.
 
-Thông báo phải liên kết đến hồ sơ có thể hiện:
+Notifications must link to a record showing:
 
-- Người hoặc đội đang sở hữu việc rà soát.
-- Người xử lý các lỗi thu hồi quyền.
-- Thời hạn phản hồi và thời điểm chuyển cấp.
-- Người thay thế khi người nhận chính vắng mặt.
+- Who or which team owns the review.
+- Who handles privilege revocation failures.
+- Response deadline and escalation timing.
+- Alternates when the primary recipient is unavailable.
 
-Địa chỉ và tài nguyên trong bài đều là dữ liệu minh họa.
+Addresses and resources in this lesson are illustrative data.
 
-### 4.2. Rà soát cần có mức độc lập phù hợp
+### 4.2. Review requires appropriate independence
 
-Người thực hiện phải giải trình được hành động của mình, nhưng không nên là người duy nhất quyết định lần sử dụng đó đã hợp lệ và đã đóng.
+Operators must account for their actions, yet they should not be the sole judge declaring their own usage valid and closed.
 
-Với hệ thống nhạy cảm, có thể cần cả chủ sở hữu dịch vụ xác nhận nhu cầu lẫn người rà soát bảo mật đánh giá hành động đặc quyền. Đây là các trách nhiệm khác nhau; một phản hồi “đã nhận” không thay thế hai đánh giá đó.
+For sensitive systems, both the service owner confirming business need and a security reviewer evaluating privileged actions may be required. These are distinct duties; an “acknowledged” click does not replace both evaluations.
 
-### 4.3. Phân phối theo phạm vi cần biết
+### 4.3. Distribute on a need-to-know basis
 
-Nhóm rộng có thể nhận thông báo ngắn về việc đã xảy ra một lần dùng quyền khẩn cấp. Người xử lý được phân quyền mới xem chi tiết tên tài khoản, tài nguyên, hành động hoặc bằng chứng nhạy cảm.
+A broader group may receive a short notice that emergency access occurred. Only authorized handlers should view account names, resources, actions, or sensitive evidence.
 
-Nếu nội dung liên quan đến điều tra nội bộ, cần phối hợp danh sách người nhận với người phụ trách sự cố. Không mặc định gửi toàn bộ chi tiết điều tra cho mọi người có tên trong ca trực.
+If content touches an internal investigation, coordinate recipient lists with the incident lead. Never default to sending full investigation details to everyone on shift.
 
-## 5. Nội dung thông báo: đủ hành động, đủ truy vết
+## 5. Notification content: actionable and traceable
 
-Một thông báo hữu ích nên có các nhóm dữ liệu sau.
+A useful notification should include the following data groups.
 
-### 5.1. Định danh và bối cảnh
+### 5.1. Identity and context
 
-- Mã lần sử dụng break-glass.
-- Mã sự kiện thông báo và số phiên bản.
-- Mã incident, yêu cầu thay đổi hoặc hồ sơ khẩn cấp liên quan.
-- Dịch vụ, môi trường và phạm vi tài nguyên bị tác động.
-- Danh tính người thực hiện và tài khoản đặc quyền được sử dụng.
-- Lý do dùng đường khẩn cấp, kèm trạng thái đã hoặc chưa được đối soát.
+- Break-glass usage ID.
+- Notification event ID and revision number.
+- Related incident ID, change request, or emergency record.
+- Impacted service, environment, and resource scope.
+- Operator identity and privileged account used.
+- Rationale for emergency path, plus reconciliation status.
 
-Nếu không có mã incident lúc khẩn cấp, quy trình cần tạo hồ sơ liên kết sau đó và giữ lại sự kiện gốc. Việc bổ sung hồ sơ không được làm sai lệch thời điểm sử dụng thực tế.
+If no incident ID existed during the emergency, link a record afterward while preserving the original event. Backfilling records must never alter actual usage timestamps.
 
-### 5.2. Thời gian và kết quả
+### 5.2. Timing and outcomes
 
-- Thời điểm kích hoạt hoặc checkout.
-- Thời điểm bắt đầu và kết thúc các phiên đã biết.
-- Thời điểm phát hiện, tạo thông báo và gửi thông báo.
-- Múi giờ hoặc độ lệch UTC rõ ràng.
-- Kết quả công việc và ảnh hưởng còn tồn tại.
-- Những hành động chính, trình bày ở mức đủ để người rà soát biết cần xem bằng chứng nào.
+- Activation or checkout timestamp.
+- Start and end timestamps of known sessions.
+- Detection, notification creation, and dispatch timestamps.
+- Clear timezone or UTC offset.
+- Work outcome and remaining impact.
+- Key actions presented at sufficient detail for reviewers to locate relevant evidence.
 
-Ví dụ, `2026-11-26T02:15:00Z` và `2026-11-26T09:15:00+07:00` là hai cách biểu diễn cùng một thời điểm. Tránh chỉ ghi “09:15” khi các đội hoạt động ở nhiều múi giờ.
+For instance, `2026-11-26T02:15:00Z` and `2026-11-26T09:15:00+07:00` represent the exact same instant. Avoid writing just “09:15” when teams span timezones.
 
-Nếu chưa biết thời điểm kết thúc, để trạng thái chưa xác định; không tự dùng thời điểm gửi thông báo làm thời điểm kết thúc phiên.
+If end time is unknown, leave it undetermined; never substitute notification send time as session end time.
 
-### 5.3. Trạng thái khôi phục kiểm soát
+### 5.3. Control restoration status
 
-Thông báo cần tách riêng từng kết quả thay vì dùng một nhãn chung “đã xong”.
+Notifications must split individual outcomes instead of using one blanket “done” label.
 
-| Kiểm soát | Ví dụ trạng thái | Bằng chứng cần tham chiếu |
+| Control | Example statuses | Evidence to reference |
 |---|---|---|
-| Vai trò tạm thời | Đã thu hồi hoặc đang chờ xác minh | Sự kiện gỡ vai trò và kiểm tra quyền hiệu lực |
-| Phiên truy cập | Đã đóng, còn mở hoặc chưa đối soát đủ | Mã phiên và nguồn log hệ thống đích |
-| Credential đã tiết lộ | Đã luân chuyển hoặc đang xử lý | Mã công việc luân chuyển và kết quả xác minh |
-| Token hoặc khóa phát sinh | Đã thu hồi hoặc chưa kiểm kê đủ | Danh sách định danh và kết quả thu hồi |
-| Thay đổi ngoài phạm vi dự kiến | Không phát hiện, có ngoại lệ hoặc chưa rà soát | Hồ sơ thay đổi và kết luận người rà soát |
-| Bằng chứng | Sẵn sàng, thiếu một phần hoặc chưa thu thập xong | Chỉ mục bằng chứng có kiểm soát truy cập |
+| Temporary roles | Revoked or pending verification | Role removal event and effective permission check |
+| Access sessions | Closed, still open, or un-reconciled | Session IDs and target log sources |
+| Disclosed credentials | Rotated or handling in progress | Rotation job ID and verification result |
+| Derived tokens or keys | Revoked or inventory incomplete | Identifier list and revocation outcome |
+| Out-of-scope changes | None detected, exception logged, or unreviewed | Change records and reviewer conclusion |
+| Evidence | Available, partially missing, or still collecting | Access-controlled evidence index |
 
-“Đã gửi lệnh thu hồi” chưa chắc là “đã thu hồi có hiệu lực”. Với một số cơ chế, phiên hoặc token đã phát hành vẫn cần được xử lý riêng. Thông báo phải phản ánh điều đã xác minh được, không suy diễn từ một phản hồi kỹ thuật đơn lẻ.
+“Revocation command sent” does not guarantee “effectively revoked.” With certain mechanisms, issued sessions or tokens still need separate handling. Notifications must reflect verified facts rather than inferring from a single API success code.
 
-### 5.4. Yêu cầu hành động
+### 5.4. Action requests
 
-Người nhận cần biết rõ họ phải làm gì:
+Recipients must clearly know what they must do:
 
-- Xác nhận đã tiếp nhận hồ sơ.
-- Rà soát phạm vi hành động.
-- Xác minh một kiểm soát chưa hoàn tất.
-- Giải trình sai lệch hoặc bổ sung bằng chứng.
-- Chấp nhận ngoại lệ theo thẩm quyền hoặc yêu cầu xử lý tiếp.
+- Acknowledge receipt of the record.
+- Review action scope.
+- Verify an incomplete control.
+- Explain a deviation or supply evidence.
+- Accept an exception under authority or request further action.
 
-Mỗi yêu cầu cần có người sở hữu và thời hạn. Nếu chỉ gửi “để mọi người nắm”, hệ thống khó phân biệt một lần dùng quyền đã được kiểm tra với một email đã bị bỏ qua.
+Each action item needs an owner and a deadline. Sending merely “for awareness” makes it hard to tell an audited privilege use from an ignored email.
 
-## 6. Những gì không được đưa vào kênh thông báo
+## 6. What must stay out of notification channels
 
-Không đưa các nội dung sau vào email, kênh chat hoặc phần mô tả rộng của ticket:
+Exclude the following from emails, chat channels, or broad ticket descriptions:
 
-- Mật khẩu, khóa riêng, token, recovery code hoặc credential khác.
-- Đường dẫn ký sẵn cho phép xem bản ghi phiên mà không cần xác thực phù hợp.
-- Toàn bộ đầu ra lệnh có thể chứa bí mật, dữ liệu cá nhân hoặc dữ liệu khách hàng.
-- Toàn bộ bản ghi phiên dưới dạng tệp đính kèm gửi cho danh sách rộng.
-- Chi tiết điều tra nhạy cảm vượt quá phạm vi cần biết của người nhận.
+- Passwords, private keys, tokens, recovery codes, or other credentials.
+- Pre-signed URLs granting session recording access without proper authentication.
+- Full command outputs that could contain secrets, personal data, or customer data.
+- Full session recordings attached to broad distribution lists.
+- Sensitive investigation details exceeding a recipient's need-to-know.
 
-Chỉ nên đưa mã tham chiếu và đường dẫn đến hệ thống bằng chứng yêu cầu xác thực, phân quyền và ghi nhận truy cập. Không sao chép bí mật vào thông báo ngay cả khi bí mật đó đã được luân chuyển.
+Include only reference IDs and links to evidence systems enforcing authentication, authorization, and access logging. Never copy secrets into notifications even after rotation.
 
-### 6.1. Làm sạch trường nhập tự do
+### 6.1. Sanitizing free-text input fields
 
-Lý do sử dụng quyền và ghi chú thao tác thường do người dùng nhập. Chúng có thể vô tình chứa mật khẩu, hoặc chứa ký tự điều khiển, HTML và chuỗi `@everyone` gây tác dụng ngoài ý muốn.
+Usage reasons and operator notes are often user-entered. They can inadvertently contain passwords, control characters, HTML, or `@everyone` strings causing unintended effects.
 
-Khi tạo thông báo:
+When constructing notifications:
 
-1. Giữ bản gốc trong nguồn bằng chứng được bảo vệ phù hợp.
-2. Tạo bản tóm tắt đã loại bỏ dữ liệu nhạy cảm.
-3. Mã hóa hoặc escape theo định dạng đầu ra.
-4. Giới hạn độ dài và không diễn giải nội dung nhập tự do như lệnh hay đánh dấu hệ thống.
+1. Preserve the raw original in an appropriately protected evidence source.
+2. Generate a summary stripped of sensitive data.
+3. Encode or escape for the output format.
+4. Cap length and never interpret free text as commands or system markup.
 
-Nếu phát hiện bí mật đã bị gửi vào kênh rộng, cần xử lý việc lộ bí mật theo quy trình tương ứng. Xóa một tin nhắn không chứng minh mọi bản sao đã biến mất.
+If a secret is discovered sent to a broad channel, execute the exposure response workflow. Deleting a message does not prove all copies disappeared.
 
-## 7. Phân biệt gửi tin, xác nhận và kết luận
+## 7. Separating delivery, acknowledgment, and conclusion
 
-Một lỗi thiết kế thường gặp là dùng một trường `notification_status=done` để đại diện cho toàn bộ quy trình.
+A frequent design bug is using one `notification_status=done` field for the whole workflow.
 
-Ít nhất cần phân biệt:
+Separate at minimum:
 
-- **Đã tạo:** sự kiện cần thông báo đã được lưu bền vững.
-- **Đã chuyển tới kênh:** nhà cung cấp hoặc hệ thống đích đã tiếp nhận yêu cầu gửi.
-- **Đã có người tiếp nhận:** người có trách nhiệm đã xác nhận nhận việc.
-- **Đã rà soát:** người được giao đã xem xét hồ sơ và ghi kết luận.
-- **Đã khắc phục và đóng:** các điều kiện đóng đã được đáp ứng hoặc ngoại lệ đã được xử lý đúng thẩm quyền.
+- **Created:** notifiable event persisted durably.
+- **Handed off to channel:** provider or target system accepted dispatch request.
+- **Acknowledged by owner:** accountable person confirmed taking ownership.
+- **Reviewed:** assigned person examined the record and logged a conclusion.
+- **Remediated and closed:** closure conditions met or remaining exceptions validly accepted.
 
-Phản hồi thành công của API gửi email thường chỉ chứng minh một bước kỹ thuật trong chuỗi gửi tin. Nó không chứng minh người nhận đã đọc hay chấp nhận nội dung.
+A 200 OK from an email API proves one technical delivery hop. It does not prove recipients read or accepted the content.
 
-### 7.1. Theo dõi hai luồng trạng thái riêng
+### 7.1. Tracking two separate state flows
 
-Luồng thông báo và luồng rà soát có quan hệ nhưng không nên gộp thành một.
+The notification flow and review flow relate yet should not merge into one.
 
 ```text
-Luồng thông báo:
-Đã tạo → Đang gửi → Kênh đã tiếp nhận → Người xử lý đã nhận
-                    ↘ Gửi lỗi → Thử lại / kênh dự phòng / chuyển cấp
+Notification flow:
+Created → Sending → Channel accepted → Handler acknowledged
+                  ↘ Send failed → Retry / backup channel / escalate
 
-Luồng rà soát:
-Chờ rà soát → Đang rà soát → Có hành động khắc phục → Đã kiểm tra lại → Đóng
-                              ↘ Dấu hiệu sự cố → Quy trình ứng phó sự cố
+Review flow:
+Pending review → Under review → Remediation active → Re-verified → Closed
+                              ↘ Incident indicators → Incident response workflow
 ```
 
-Hồ sơ có thể đã được tiếp nhận nhưng chưa được rà soát. Cũng có thể việc rà soát đã bắt đầu trong khi một kênh gửi phụ vẫn đang lỗi. Lưu hai luồng riêng giúp tránh hiểu sai tình trạng thực tế.
+A record may be acknowledged yet unreviewed. Review might also begin while a secondary delivery channel is still failing. Tracking two flows prevents misreading actual status.
 
-### 7.2. Xác nhận phải gắn với danh tính
+### 7.2. Acknowledgments must bind to identity
 
-Một nút “đã nhận” trong hệ thống hồ sơ nên yêu cầu xác thực và ghi lại người xác nhận, thời gian, vai trò và phạm vi việc họ nhận.
+An “acknowledge” button in the case system should require authentication and record who confirmed, when, their role, and acceptance scope.
 
-Không nên coi việc hệ thống quét liên kết trong email truy cập một URL là hành động xác nhận của con người. Thao tác làm thay đổi trạng thái cần được thiết kế để tránh việc mở liên kết tự động tạo ra xác nhận sai.
+Do not treat email link-scanners hitting a URL as human acknowledgment. State-changing actions must be built so automated link pre-fetching cannot create false confirmations.
 
-## 8. Thời hạn, ưu tiên và chuyển cấp
+## 8. Deadlines, priorities, and escalation
 
-Không có một thời hạn duy nhất phù hợp cho mọi tổ chức. Cần đặt mục tiêu theo mức độ quan trọng của tài nguyên, khả năng còn quyền tồn dư và lịch trực thực tế.
+No single deadline fits all organizations. Set targets based on asset criticality, residual privilege likelihood, and real on-call schedules.
 
-Ví dụ chính sách nội bộ minh họa:
+Illustrative internal policy example:
 
-| Loại tình huống | Mục tiêu thông báo | Mục tiêu tiếp nhận | Xử lý khi quá hạn |
+| Situation type | Notification target | Pickup target | Overdue handling |
 |---|---|---|---|
-| Phiên kết thúc bình thường trên tài nguyên quan trọng | Trong 5 phút từ sự kiện kết thúc | Trong 30 phút | Chuyển cho người trực thay thế |
-| Thu hồi quyền thất bại hoặc còn phiên chưa rõ | Cảnh báo ngay khi phát hiện | Trong 10 phút | Gọi người trực, đồng thời cập nhật hồ sơ |
-| Credential đã lộ nhưng không ghép được phiên | Thông báo ngay khi phát hiện khoảng trống | Trong 15 phút | Giao PAM/IAM và bảo mật đối soát |
-| Rà soát lần sử dụng không có dấu hiệu bất thường | Hoàn tất theo lịch đã định | Có người nhận việc trước hạn | Chuyển cấp cho chủ sở hữu trách nhiệm |
+| Normal session end on critical asset | Within 5 minutes of end event | Within 30 minutes | Escalate to backup on-call |
+| Revocation failed or unknown open session | Alert immediately on detection | Within 10 minutes | Page on-call and update record |
+| Credential exposed without matched session | Notify immediately on gap detection | Within 15 minutes | Assign PAM/IAM and security to reconcile |
+| Usage review without anomalies | Complete on defined schedule | Claimed before due time | Escalate to accountable owner |
 
-Các con số trên chỉ để minh họa cách xây dựng chính sách, không phải yêu cầu chuẩn hay cam kết áp dụng cho mọi môi trường.
+These numbers illustrate policy design only, not industry standards or universal SLAs.
 
-Thời hạn cần có điểm bắt đầu rõ ràng. Chẳng hạn, độ trễ thông báo sau kết thúc được tính từ thời điểm kết thúc phiên đã được ghi nhận, còn độ trễ cảnh báo thu hồi thất bại tính từ lúc phát hiện thất bại.
+Deadlines need clear starting clocks. For instance, post-close notification latency starts at recorded session end, while failed-revocation alert latency starts when failure is detected.
 
-Nếu sự kiện đến trễ, cần giữ cả thời gian sự kiện và thời gian hệ thống nhận được nó. Không đổi thời gian gốc để làm số liệu độ trễ trông tốt hơn.
+If events arrive late, retain both event time and system receipt time. Never alter raw event timestamps to improve latency metrics.
 
-## 9. Thiết kế luồng thông báo có khả năng chịu lỗi
+## 9. Designing fault-tolerant notification flows
 
-### 9.1. Ghi nhận bền vững trước khi gửi
+### 9.1. Durable persistence before dispatch
 
-Một mô hình triển khai phổ biến là ghi sự kiện kết thúc vào kho bền vững rồi để thành phần riêng xử lý thông báo.
+A common implementation pattern persists the end event durably and lets a separate worker handle dispatch.
 
 ```text
-Nguồn PAM / hệ thống đích
+PAM source / target system
           │
           ▼
-Ghi sự kiện sử dụng và mã liên kết
+Persist usage event and correlation IDs
           │
           ▼
-Tạo yêu cầu thông báo bền vững
+Create durable notification request
           │
           ▼
-Định tuyến người nhận → Gửi → Ghi kết quả → Theo dõi xác nhận
-          │                    │
-          │                    └→ Thất bại: thử lại, kênh dự phòng, chuyển cấp
+Route recipients → Send → Log result → Track acknowledgment
+          │                     │
+          │                     └→ Failure: retry, backup channel, escalate
           ▼
-Liên kết hồ sơ rà soát và bằng chứng
+Link review record and evidence
 ```
 
-Nếu việc lưu kết quả sử dụng và tạo yêu cầu thông báo được thực hiện trong cùng một hệ thống giao dịch, có thể dùng mẫu outbox để giảm nguy cơ lưu thành công nhưng bỏ sót thông báo. Nếu các thành phần nằm ở nhiều hệ thống, cần cơ chế đối soát để phát hiện sự kiện chưa có yêu cầu gửi.
+When saving usage results and creating notification requests occur in one transactional system, an outbox pattern reduces the risk of saving successfully while dropping notifications. Across separate systems, reconciliation jobs are needed to catch events lacking dispatch requests.
 
-Không nên thiết kế sao cho sự cố email khiến hệ thống bỏ qua việc thu hồi quyền. Các kiểm soát phải được theo dõi riêng, có chủ sở hữu xử lý lỗi.
+Never design systems where email failures skip privilege revocation. Controls must be monitored separately with failure-handling owners.
 
-### 9.2. Chấp nhận khả năng gửi lặp và xử lý trùng
+### 9.2. Expect duplicate deliveries and handle idempotency
 
-Khi dịch vụ gửi bị timeout, hệ thống có thể không biết yêu cầu trước đã được tiếp nhận hay chưa. Thử lại có thể tạo thông báo trùng.
+When a delivery service times out, the caller may not know if the prior request succeeded. Retries can generate duplicate alerts.
 
-Có thể dùng một khóa xử lý như:
+A processing key like the following helps:
 
 ```text
 usage_id + notification_type + revision + recipient_route
 ```
 
-Khóa này giúp nhận diện cùng một thông báo gửi lại. Không dùng khóa chỉ gồm `usage_id` cho mọi trường hợp, vì cập nhật về thu hồi thất bại hoặc kết luận rà soát là nội dung mới cần được chuyển đi.
+This key identifies re-sends of the exact same message. Never key solely on `usage_id` for everything, because updates on failed revocation or review conclusions are new content requiring delivery.
 
-Cần phân biệt:
+Distinguish:
 
-- Gửi lại cùng phiên bản do lỗi vận chuyển.
-- Gửi phiên bản mới vì có thêm dữ kiện.
-- Gửi chuyển cấp cho người nhận khác.
-- Hợp nhất các thông báo giống nhau để giảm nhiễu.
+- Re-sending the same revision due to transport errors.
+- Sending a new revision because new facts arrived.
+- Sending an escalation to a different recipient.
+- Coalescing identical notifications to cut noise.
 
-Một người dùng trả lời hai lần không nên tạo hai lần đóng hồ sơ. Các thao tác tiếp nhận và đóng cũng cần kiểm tra trạng thái hiện tại.
+A user replying twice should not close the record twice. Pickup and closure operations must check current state too.
 
-### 9.3. Thử lại có giới hạn và có đường thoát
+### 9.3. Bounded retries and escape hatches
 
-Luồng thử lại cần có:
+Retry pipelines need:
 
-- Khoảng chờ tăng dần và giới hạn số lần hoặc thời gian.
-- Phân loại lỗi tạm thời và lỗi cấu hình.
-- Hàng đợi lỗi hoặc danh sách công việc không gửi được.
-- Cảnh báo cho người vận hành khi thông báo quan trọng bị kẹt.
-- Khả năng gửi lại sau khi khắc phục mà vẫn giữ lịch sử thất bại.
+- Exponential backoff and retry/time caps.
+- Classification between transient errors and config errors.
+- Dead-letter queues or failed-delivery worklists.
+- Operator alerts when critical notifications stall.
+- Replay capability after fixes while preserving failure history.
 
-Một hàng đợi lỗi không có người theo dõi chỉ chuyển việc bỏ sót từ hộp thư sang một vị trí khác.
+An unmonitored dead-letter queue merely moves missed items from an inbox to another hidden spot.
 
-### 9.4. Có kênh dự phòng khi hạ tầng chính bị ảnh hưởng
+### 9.4. Backup channels when primary infrastructure is affected
 
-Tình huống cần break-glass có thể đồng thời làm hỏng hệ thống danh tính, công cụ chat hoặc cổng ticket thông thường.
+Situations triggering break-glass may simultaneously break identity systems, chat tools, or normal ticketing portals.
 
-Với tài nguyên quan trọng, nên chuẩn bị đường thông báo dự phòng có thể sử dụng khi các phụ thuộc chính không hoạt động. Ví dụ là quy trình gọi trực qua số liên hệ được quản lý hoặc hệ thống cảnh báo độc lập.
+For critical assets, prepare backup notification paths usable when primary dependencies fail—such as managed on-call phone rosters or independent paging systems.
 
-Kênh dự phòng vẫn phải có giới hạn nội dung. Cuộc gọi có thể chỉ yêu cầu người trực tiếp nhận một mã hồ sơ; không đọc mật khẩu hoặc gửi bản ghi phiên qua kênh cá nhân.
+Backup channels still need content limits. A phone call might only instruct the responder to pick up a case ID; never read passwords or send session recordings over personal channels.
 
-Nếu buộc phải ghi nhận thủ công trong lúc gián đoạn, sau khi khôi phục cần nhập lại hồ sơ với thời gian gốc, nguồn xác nhận và lý do ghi nhận trễ. Không giả lập như thể hệ thống đã gửi tự động đúng hạn.
+If forced to log manually during an outage, backfill records upon recovery with original times, verification sources, and late-entry reason. Never pretend the system auto-dispatched on time.
 
-### 9.5. Kiểm tra sự kiện bị bỏ sót
+### 9.5. Catching missed events
 
-Cần đối soát định kỳ giữa:
+Reconcile periodically across:
 
-- Lần checkout credential.
-- Lần kích hoạt vai trò khẩn cấp.
-- Log đăng nhập của tài khoản break-glass trên hệ thống đích.
-- Các phiên được PAM ghi nhận.
-- Thông báo và hồ sơ rà soát tương ứng.
+- Credential checkouts.
+- Emergency role activations.
+- Break-glass sign-in logs on target systems.
+- PAM-recorded sessions.
+- Corresponding notifications and review records.
 
-Mục tiêu là tìm các trường hợp “có sử dụng nhưng chưa có thông báo”, “đã thông báo nhưng thiếu phiên” và “đã báo đóng nhưng vẫn còn truy cập”.
+Goal: spot “used without notification,” “notified without session,” and “marked closed while access persisted.”
 
-Nguồn đối soát cần có mức độc lập phù hợp. Nếu mọi dữ liệu đều chỉ đến từ một proxy PAM, việc đi vòng proxy có thể không được phát hiện.
+Reconciliation sources need appropriate independence. If all data comes solely from one PAM proxy, proxy bypasses may remain invisible.
 
-## 10. Ví dụ sự kiện và mẫu thông báo
+## 10. Example events and notification template
 
-### 10.1. Sự kiện tối thiểu có cấu trúc
+### 10.1. Minimal structured event
 
-Ví dụ JSON dưới đây minh họa dữ liệu nội bộ sau khi kết thúc phiên. Đây không phải định dạng chuẩn của một nhà cung cấp cụ thể.
+The JSON below illustrates internal post-session data. It is not a vendor-specific standard format.
 
 ```json
 {
@@ -403,216 +403,216 @@ Ví dụ JSON dưới đây minh họa dữ liệu nội bộ sau khi kết thú
 }
 ```
 
-Các định danh ở đây là tham chiếu. Khi dựng thông báo cho một kênh cụ thể, hệ thống chỉ đưa ra những trường mà nhóm người nhận được phép xem.
+Identifiers here are references. When rendering notifications for a specific channel, include only fields that the target audience is permitted to view.
 
-Trạng thái `NOT_APPLICABLE` cần có lý do phù hợp trong hồ sơ: ví dụ lần sử dụng này dùng credential cố định và không kích hoạt vai trò tạm thời. Không dùng trạng thái này chỉ vì chưa thu thập được dữ liệu.
+A `NOT_APPLICABLE` status needs a valid basis in the record—for instance, this use relied on a static credential without activating a temporary role. Never use it merely because data hasn't been collected yet.
 
-### 10.2. Mẫu thông báo sau sử dụng
+### 10.2. Post-use notification template
 
 ```text
-Tiêu đề: [Break-glass][Cần rà soát] bg-use-0042 — dịch vụ cơ sở dữ liệu ví dụ
+Subject: [Break-glass][Review Required] bg-use-0042 — example database service
 
-Lý do sử dụng:
-Khôi phục dịch vụ khi luồng truy cập quản trị thông thường không khả dụng.
+Usage rationale:
+Service recovery while normal administrative access flow was unavailable.
 
-Người thực hiện:
-person-017; danh tính đã liên kết với lần checkout và phiên session-example-01.
+Operator:
+person-017; identity linked to checkout and session session-example-01.
 
-Phạm vi:
-db-prod-example; tài khoản đặc quyền account-bg-db-01.
+Scope:
+db-prod-example; privileged account account-bg-db-01.
 
-Thời gian:
-Bắt đầu: 2026-11-26T02:00:00Z
-Kết thúc phiên đã ghi nhận: 2026-11-26T02:15:00Z
+Timing:
+Start: 2026-11-26T02:00:00Z
+Recorded session end: 2026-11-26T02:15:00Z
 
-Kết quả:
-Dịch vụ đã phục hồi. Phạm vi thay đổi chi tiết được lưu trong hồ sơ.
+Outcome:
+Service restored. Detailed change scope stored in the record.
 
-Khôi phục kiểm soát:
-- Kết thúc phiên: đã xác minh.
-- Luân chuyển credential: đang xử lý.
-- Kiểm tra token/khóa phát sinh: chưa hoàn tất đối soát.
+Control restoration:
+- Session termination: verified.
+- Credential rotation: in progress.
+- Derived token/key check: reconciliation incomplete.
 
-Yêu cầu:
-- Nhóm trực bảo mật tiếp nhận trước 2026-11-26T02:45:00Z.
-- Nhóm PAM xử lý luân chuyển theo công việc được liên kết.
-- Chủ sở hữu dịch vụ xác nhận ảnh hưởng và phạm vi thay đổi.
-- Người rà soát độc lập ghi kết luận trước hạn trong hồ sơ.
+Action required:
+- Security on-call acknowledge before 2026-11-26T02:45:00Z.
+- PAM team handle rotation per linked task.
+- Service owner confirm impact and change scope.
+- Independent reviewer log conclusion before deadline in record.
 
-Hồ sơ và bằng chứng:
+Record and evidence:
 INC-EXAMPLE-42 / evidence-index-example-42
-Truy cập qua cổng nội bộ có xác thực và phân quyền.
+Access via internal portal with authentication and authorization.
 
-Lưu ý:
-Hồ sơ đang mở. Thông báo này không xác nhận đã thu hồi toàn bộ quyền.
+Note:
+Record remains open. This notice does not confirm full revocation of all privileges.
 ```
 
-Một bản cập nhật tiếp theo cần chỉ ra điều gì thay đổi, chẳng hạn “revision 2: luân chuyển credential đã xác minh; kiểm kê token vẫn đang xử lý”. Tránh gửi một bản tổng kết mới không có số phiên bản khiến người nhận nhầm bản cũ với trạng thái hiện tại.
+Subsequent updates must highlight what changed, e.g., “revision 2: credential rotation verified; token inventory still pending.” Avoid sending unversioned summaries that let recipients mistake stale notices for current status.
 
-## 11. Quy trình vận hành từ kết thúc đến đóng hồ sơ
+## 11. Operational workflow from closure to case close
 
-### Bước 1: Xác định sự kiện và phạm vi
+### Step 1: Identify event and scope
 
-Hệ thống ghi nhận sự kiện kết thúc hoặc quá hạn, gắn mã lần sử dụng và liên kết các phiên đã biết.
+The system logs the end or overdue event, attaches the usage ID, and links known sessions.
 
-Nếu thông tin chưa đầy đủ, ghi rõ phần chưa biết. Việc thiếu một bản ghi phiên không phải lý do để trì hoãn mọi thông báo cho đến khi có đủ dữ liệu.
+If data is incomplete, state what is unknown. Missing one session recording is not a reason to hold back all notifications until everything arrives.
 
-### Bước 2: Thực hiện và xác minh khôi phục quyền
+### Step 2: Execute and verify privilege restoration
 
-PAM/IAM và người vận hành xử lý việc kết thúc truy cập, thu hồi quyền và luân chuyển credential theo cơ chế thực tế.
+PAM/IAM and operators handle access termination, privilege revocation, and credential rotation per real mechanisms.
 
-Nếu thao tác có thể ảnh hưởng dịch vụ, cần điều phối với người sở hữu để thực hiện có kiểm soát. Không đánh dấu hoàn tất chỉ vì đã giao công việc cho đội khác. Trong thời gian chờ, hồ sơ phải thể hiện quyền còn tồn tại và người chịu trách nhiệm.
+If actions might disrupt service, coordinate controlled execution with owners. Never mark complete just because work was handed off to another team. While waiting, records must reflect persisting privileges and owners.
 
-### Bước 3: Gửi tổng kết ban đầu
+### Step 3: Send initial summary
 
-Hệ thống dựng thông báo từ dữ liệu có cấu trúc, làm sạch nội dung tự do và chọn người nhận theo dịch vụ, môi trường và mức rủi ro.
+The system builds notices from structured data, sanitizes free text, and selects recipients by service, environment, and risk.
 
-Thông báo ban đầu nêu kết quả đã biết, hạng mục còn mở và thời hạn cập nhật tiếp theo.
+Initial summaries state known outcomes, open items, and next update deadlines.
 
-### Bước 4: Tiếp nhận và chuyển cấp
+### Step 4: Pickup and escalation
 
-Người trực nhận việc bằng danh tính của mình. Nếu quá hạn, hệ thống chuyển cấp theo lịch trực và ghi lại toàn bộ nỗ lực gửi.
+On-call staff claim tasks under their own identities. When overdue, the system escalates per schedules and logs every delivery attempt.
 
-Lỗi kênh thông báo và lỗi người nhận không phản hồi là hai vấn đề khác nhau; cần phân biệt để xử lý đúng nguyên nhân.
+Channel failures and unresponsive recipients are separate problems; distinguish them to fix root causes.
 
-### Bước 5: Rà soát độc lập
+### Step 5: Independent review
 
-Người rà soát đối chiếu:
+Reviewers reconcile:
 
-- Lý do khẩn cấp với sự cố thực tế.
-- Thời lượng và phạm vi truy cập với nhu cầu xử lý.
-- Diễn giải của người thực hiện với log và bản ghi phiên.
-- Những thay đổi trực tiếp với các tài khoản, token, tác vụ hoặc cấu hình phát sinh.
-- Bằng chứng thu hồi với quyền hiệu lực sau xử lý.
-- Khoảng trống log và những ngoại lệ chưa giải thích được.
+- Emergency rationale against the real incident.
+- Duration and access scope against handling needs.
+- Operator explanation against logs and session recordings.
+- Direct changes against spawned accounts, tokens, jobs, or configs.
+- Revocation evidence against effective post-cleanup privileges.
+- Log gaps and unexplained exceptions.
 
-Nếu phát hiện dấu hiệu sự cố, cần chuyển sang quy trình ứng phó tương ứng. Thông báo sau sử dụng vẫn tiếp tục làm nhiệm vụ truy vết, nhưng không thay thế hồ sơ điều tra.
+If incident indicators surface, switch to response workflows. Post-use notifications remain for tracking yet do not replace investigation case files.
 
-### Bước 6: Ghi kết luận và điều kiện đóng
+### Step 6: Log conclusion and closure conditions
 
-Chỉ đóng khi người có thẩm quyền đã ghi kết luận, các việc khắc phục đã được kiểm tra hoặc ngoại lệ còn lại đã được chấp nhận theo chính sách với phạm vi và thời hạn rõ ràng.
+Close only after an authorized party records a conclusion and fixes are verified—or residual exceptions are accepted per policy with clear scope and expiry.
 
-Đánh giá sau sử dụng không biến một lần truy cập trái phép thành hợp lệ về mặt hồi tố. Nếu hành vi không đáp ứng điều kiện break-glass, kết luận phải thể hiện đúng điều đó và dẫn đến hành động phù hợp.
+Post-use review does not retroactively validate unauthorized access. If behavior failed break-glass criteria, the conclusion must say so and trigger appropriate action.
 
-### Bước 7: Cập nhật bên liên quan và lưu bằng chứng
+### Step 7: Update stakeholders and archive evidence
 
-Thông báo kết luận nêu tình trạng cuối, người rà soát và các công việc còn theo dõi nếu có. Hồ sơ được lưu theo chính sách tổ chức, với quyền truy cập và khả năng kiểm tra tính toàn vẹn phù hợp.
+Closure notices state final status, reviewer, and any ongoing follow-ups. Records are retained per organizational policy with proper access controls and integrity verification.
 
-Không xóa lịch sử thông báo lỗi, chỉnh sửa hoặc chuyển cấp chỉ để giữ hồ sơ gọn.
+Never delete failed delivery history, edits, or escalations just to keep records tidy.
 
-## 12. Tình huống thực tế: dịch vụ phục hồi nhưng luân chuyển thất bại
+## 12. Real-world scenario: service recovers yet rotation fails
 
-Một kỹ sư trực dùng tài khoản break-glass để sửa cấu hình cơ sở dữ liệu khi hệ thống cấp quyền thông thường bị gián đoạn.
+An on-call engineer uses a break-glass account to fix database configuration while normal privilege provisioning is disrupted.
 
-Diễn biến minh họa:
+Illustrative timeline:
 
-| Thời điểm UTC | Sự kiện | Ý nghĩa đối với thông báo |
+| Time UTC | Event | Meaning for notifications |
 |---|---|---|
-| 02:00 | Checkout credential khẩn cấp | Đã phát sinh lần sử dụng cần truy vết |
-| 02:03 | Mở phiên quản trị | Liên kết phiên với người thực hiện |
-| 02:12 | Dịch vụ hoạt động trở lại | Kết quả nghiệp vụ đã đạt |
-| 02:15 | Phiên kết thúc | Tạo tổng kết sau sử dụng |
-| 02:16 | Luân chuyển mật khẩu thất bại | Tạo cập nhật ưu tiên, hồ sơ tiếp tục mở |
-| 02:20 | Nhóm trực tiếp nhận xử lý | Ghi nhận danh tính người sở hữu việc khắc phục |
-| 02:35 | Hoàn tất luân chuyển và xác minh | Cập nhật trạng thái kiểm soát |
-| 03:00 | Rà soát phát hiện một token quản trị được tạo | Bổ sung phạm vi thu hồi, chưa đóng |
-| 03:15 | Token được thu hồi, kiểm tra lại hoàn tất | Đủ dữ kiện để người rà soát kết luận |
+| 02:00 | Emergency credential checkout | Trackable usage started |
+| 02:03 | Admin session opens | Link session to operator |
+| 02:12 | Service operates again | Business outcome achieved |
+| 02:15 | Session ends | Generate post-use summary |
+| 02:16 | Password rotation fails | Send priority update; record remains open |
+| 02:20 | On-call claims remediation | Record identity of remediation owner |
+| 02:35 | Rotation finishes and verifies | Update control status |
+| 03:00 | Review spots newly created admin token | Expand revocation scope; stay open |
+| 03:15 | Token revoked, re-check finishes | Facts ready for reviewer conclusion |
 
-Trong tình huống này, có ba cách xử lý sai:
+In this case, three wrong responses exist:
 
-1. Gửi “đã hoàn tất” ngay lúc 02:15 vì phiên đã kết thúc.
-2. Không gửi gì cho đến 03:15 để chờ mọi việc đều xong.
-3. Gửi cảnh báo lúc 02:16 nhưng không giao người xử lý hoặc theo dõi xác nhận.
+1. Sending “completed” at 02:15 just because the session ended.
+2. Sending nothing until 03:15 while waiting for everything to finish.
+3. Sending an alert at 02:16 without assigning an owner or tracking acknowledgment.
 
-Cách xử lý phù hợp là gửi tổng kết kịp thời, nêu rõ các phần đang mở, cập nhật khi có thay đổi và chỉ đóng sau rà soát. Người nhận nhìn thấy được cả thành công trong khôi phục dịch vụ lẫn rủi ro truy cập còn lại.
+Proper handling sends timely summaries, states open items, updates on changes, and closes only after review. Recipients see both recovery success and remaining access risk.
 
-## 13. Các lỗi thường gặp và cách khắc phục
+## 13. Common mistakes and fixes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ gửi cho người đã dùng quyền | Thiếu giám sát độc lập | Bổ sung chủ sở hữu, người trực và người rà soát theo trách nhiệm |
-| Chỉ dựa vào thao tác tự báo kết thúc | Có thể bỏ sót phiên quá hạn hoặc đi ngoài luồng | Kết hợp thời hạn, log đích và đối soát |
-| Chỉ thông báo “đã dùng break-glass” | Người nhận không biết cần làm gì | Thêm phạm vi, trạng thái kiểm soát, chủ sở hữu và thời hạn |
-| Gộp gửi tin với đã rà soát | Đóng sớm dù chưa có người kiểm tra | Theo dõi trạng thái thông báo và rà soát riêng |
-| Gửi mật khẩu hoặc bản ghi phiên vào chat | Mở rộng phạm vi lộ dữ liệu | Dùng tham chiếu bằng chứng có kiểm soát truy cập |
-| Retry tạo nhiều hồ sơ trùng | Phân tán trách nhiệm và làm nhiễu cảnh báo | Dùng mã liên kết, phiên bản và khóa xử lý phù hợp |
-| Dùng tài khoản break-glass để sửa cả lịch sử thông báo | Người sử dụng có thể che giấu hành động | Giới hạn quyền xóa/sửa và lưu dấu vết ở nơi có mức độc lập phù hợp |
-| Chỉ kiểm tra hệ thống PAM | Không thấy đăng nhập trực tiếp ngoài PAM | Đối soát nguồn log hệ thống đích |
-| Không thử kênh dự phòng | Quy trình thất bại trong đúng lúc khẩn cấp | Diễn tập lỗi danh tính, email hoặc cổng ticket |
-| Rà soát kéo dài nhưng không cập nhật | Bên liên quan hiểu nhầm đã xử lý xong | Đặt chủ sở hữu và mốc cập nhật tiếp theo |
+| Notifying only the user who used privileges | Lacks independent oversight | Add owners, on-call, and reviewers per accountability |
+| Relying solely on self-reported closure | Misses overdue or out-of-band sessions | Combine deadlines, target logs, and reconciliation |
+| Notifying only “break-glass used” | Recipients do not know what to act on | Add scope, control status, owners, and deadlines |
+| Merging delivery with reviewed | Closes early before anyone inspects | Track notification and review states separately |
+| Posting passwords or recordings into chat | Expands data exposure | Use access-controlled evidence references |
+| Retries spawning duplicate records | Fragments ownership and causes alert fatigue | Use correlation IDs, revisions, and processing keys |
+| Using break-glass account to edit notification history | User can hide traces | Restrict edits/deletes and store trails independently |
+| Checking PAM alone | Misses direct sign-ins bypassing PAM | Reconcile target system log sources |
+| Never testing backup channels | Process fails right during emergencies | Drill identity, email, or ticketing outages |
+| Long reviews without updates | Stakeholders wrongly assume work finished | Set owners and next update checkpoints |
 
-## 14. Kiểm thử quy trình thông báo
+## 14. Testing the notification workflow
 
-Kiểm thử nên dùng môi trường và tài khoản diễn tập phù hợp, tránh sử dụng credential sản xuất chỉ để thử gửi tin.
+Testing should use suitable drill environments and accounts, avoiding production credentials just to test messaging.
 
-### 14.1. Các kịch bản cần kiểm tra
+### 14.1. Scenarios to test
 
-- Một lần sử dụng bình thường tạo đúng mã liên kết và đúng nhóm người nhận.
-- Hai sự kiện kết thúc giống nhau không tạo hai hồ sơ rà soát độc lập.
-- Một cập nhật mới về thu hồi thất bại không bị loại nhầm là sự kiện trùng.
-- Sự kiện kết thúc đến trước sự kiện bắt đầu vẫn được giữ và đối soát đúng.
-- Email hoặc chat bị lỗi thì thông báo được thử lại, chuyển cấp và lưu lịch sử.
-- Không có người xác nhận thì người trực thay thế được giao việc.
-- Kích hoạt quyền nhưng không có sự kiện kết thúc vẫn phát sinh công việc kiểm tra.
-- Checkout credential nhưng thiếu log đăng nhập được báo là chưa xác minh, không tự đóng.
-- Truy cập trực tiếp tài khoản break-glass được phát hiện qua nguồn log đích.
-- Người không có quyền không xem được bản ghi phiên từ liên kết trong thông báo.
-- Nội dung tự do chứa bí mật hoặc ký tự đánh dấu không làm lộ dữ liệu hay gây gửi diện rộng.
-- Khi hệ thống danh tính chính gián đoạn, kênh dự phòng vẫn có thể tiếp nhận trách nhiệm theo thiết kế.
+- Normal usage builds right correlation IDs and recipient groups.
+- Duplicate end events do not spawn two separate review records.
+- A new update about failed revocation is not mistakenly deduplicated.
+- An end event arriving before a start event is kept and reconciled properly.
+- Email or chat outage triggers retries, escalation, and preserved history.
+- Lack of acknowledgment assigns work to the backup on-call.
+- Privilege activation lacking an end event still spawns inspection work.
+- Credential checkout missing sign-in logs reports unverified rather than auto-closing.
+- Direct sign-in to break-glass account gets caught via target logs.
+- Unauthorized users cannot view session recordings from notification links.
+- Free-text inputs containing secrets or markup neither leak data nor trigger mass mentions.
+- During primary identity outages, backup channels still support accountable pickup by design.
 
-### 14.2. Bằng chứng một lần thử thành công
+### 14.2. Evidence of a successful test
 
-Một lần diễn tập cần để lại chuỗi liên kết giữa sự kiện nguồn, yêu cầu thông báo, kết quả gửi, xác nhận của người nhận, hồ sơ rà soát và kết quả đóng.
+A drill must leave a linked trail spanning source event, notification request, delivery outcome, recipient acknowledgment, review record, and closure result.
 
-Đối với thử nghiệm lỗi, thành công không có nghĩa mọi lần gửi đều thành công. Thành công là lỗi được phát hiện, không mất hồ sơ, có người tiếp nhận và quy trình khôi phục hoạt động như dự kiến.
+For failure tests, success does not mean every send succeeded. Success means the failure was detected, zero records were lost, someone claimed ownership, and recovery procedures worked as planned.
 
-## 15. Chỉ số theo dõi
+## 15. Tracking metrics
 
-Các chỉ số nên phản ánh khả năng kiểm soát thay vì chỉ đếm số tin đã gửi.
+Metrics should reflect control capability rather than just counting sent messages.
 
-- **Độ bao phủ thông báo:** số lần sử dụng đã có thông báo so với số lần sử dụng được phát hiện và đối soát trong kỳ.
-- **Độ trễ tạo và gửi:** thời gian từ sự kiện đến lúc tạo yêu cầu và đến lúc kênh tiếp nhận; tách hai phần để thấy nguồn chậm.
-- **Thời gian tiếp nhận:** từ lúc cần có người xử lý đến khi người có trách nhiệm nhận việc.
-- **Tỷ lệ rà soát quá hạn:** hồ sơ chưa có kết luận khi đến hạn theo chính sách.
-- **Số trường hợp chưa xác minh thu hồi:** quyền, phiên hoặc credential vẫn đang chờ kiểm tra.
-- **Số lần sử dụng không ghép được danh tính:** chỉ ra khoảng trống quy trách nhiệm.
-- **Tỷ lệ phải chuyển cấp:** giúp đánh giá lịch trực và định tuyến người nhận.
-- **Thông báo thất bại chưa xử lý:** số công việc tồn đọng ở hàng đợi lỗi hoặc kênh dự phòng.
+- **Notification coverage:** notified uses versus detected and reconciled uses in period.
+- **Creation and dispatch latency:** event time to request creation and to channel acceptance; split both to spot bottlenecks.
+- **Pickup time:** from action needed until an owner claims the task.
+- **Overdue review rate:** records lacking conclusions past policy deadlines.
+- **Unverified revocation count:** privileges, sessions, or credentials still awaiting verification.
+- **Unattributed usage count:** highlights accountability gaps.
+- **Escalation rate:** helps assess on-call schedules and recipient routing.
+- **Unhandled failed notifications:** backlog in dead-letter queues or backup channels.
 
-Mẫu số độ bao phủ không nên chỉ lấy từ chính hệ thống thông báo; cách đó không phát hiện lần sử dụng chưa được đưa vào luồng gửi. Cần so với tập sự kiện sử dụng đã đối soát.
+Coverage denominators must not come solely from the notification system itself; that misses uses never routed into dispatch. Compare against reconciled usage events.
 
-Khi báo cáo độ trễ, nên xem cả các trường hợp chậm nhất hoặc phân vị phù hợp thay vì chỉ nhìn trung bình. Một số ít thông báo về quyền tồn dư bị chậm có thể đáng quan tâm hơn nhiều thông báo bình thường được gửi nhanh.
+When reporting latency, check tails or appropriate percentiles rather than averages alone. A few delayed notices on residual privileges matter more than many fast routine notices.
 
-## 16. Bài tập tự thực hành
+## 16. Self-practice exercises
 
-### Bài tập 1: Sửa một thông báo thiếu thông tin
+### Exercise 1: Fix an incomplete notification
 
-Thông báo ban đầu:
+Original message:
 
-> Đã dùng tài khoản khẩn cấp để sửa lỗi. Hệ thống đã chạy lại. Nhờ mọi người lưu ý.
+> Emergency account used to fix an error. System is running again. Please note.
 
-Hãy bổ sung mã lần sử dụng, người thực hiện, phạm vi, thời gian, trạng thái thu hồi, bằng chứng và yêu cầu hành động. Nếu chưa biết token phát sinh đã được thu hồi hay chưa, phải thể hiện rõ điều chưa biết và giao người xử lý.
+Add usage ID, operator, scope, timing, revocation status, evidence, and action requests. If revocation of derived tokens is unknown, clearly mark the unknown and assign an owner.
 
-### Bài tập 2: Xử lý việc không có xác nhận
+### Exercise 2: Handle missing acknowledgments
 
-Một thông báo đã được dịch vụ email tiếp nhận nhưng không có người nhận việc sau thời hạn.
+A notification was accepted by the email service yet nobody claimed it past deadline.
 
-Hãy thiết kế nhánh xử lý có lịch trực thay thế, kênh dự phòng và lịch sử chuyển cấp. Giải thích tại sao gửi lại cùng một email liên tục chưa đủ để giải quyết vấn đề.
+Design an escalation branch with backup rosters, backup channels, and escalation history. Explain why repeatedly resending the same email fails to solve the problem.
 
-### Bài tập 3: Quyết định có được đóng hồ sơ hay không
+### Exercise 3: Decide whether a record may close
 
-Hồ sơ có các dữ kiện:
+Record facts:
 
-- Dịch vụ đã phục hồi.
-- Phiên được PAM ghi nhận đã kết thúc.
-- Mật khẩu đã luân chuyển.
-- Có một lần đăng nhập trực tiếp chưa liên kết được với danh tính.
-- Người sử dụng tự xác nhận mọi việc đã xong.
+- Service restored.
+- PAM-recorded session ended.
+- Password rotated.
+- One direct sign-in cannot be linked to an identity.
+- Operator self-confirmed everything is done.
 
-Chưa đủ điều kiện để kết luận đã hoàn tất rà soát. Cần làm rõ lần đăng nhập trực tiếp, đối soát phạm vi phiên và để người có trách nhiệm độc lập ghi kết luận. Nếu phải chấp nhận ngoại lệ, cần tuân theo thẩm quyền, thời hạn và cách theo dõi ngoại lệ của tổ chức.
+Not yet eligible to conclude review complete. Clarify the direct sign-in, reconcile session scope, and have an independent accountable party log the conclusion. If an exception must be accepted, follow organizational authority, time limits, and exception tracking.
 
-## 17. Điểm cần ghi nhớ
+## 17. Key takeaways
 
-Thông báo sau sử dụng break-glass phải làm cho một lần truy cập khẩn cấp trở thành hồ sơ có thể truy vết, có người chịu trách nhiệm và có điều kiện đóng rõ ràng.
+Break-glass post-use notifications must turn emergency access into a traceable record with accountable owners and clear closure conditions.
 
-Thông báo cần phản ánh trạng thái đã xác minh, kể cả những phần chưa hoàn tất. Việc gửi thành công, người nhận xác nhận và người rà soát kết luận là những mốc khác nhau. Khi gắn được các mốc đó với bằng chứng thu hồi quyền, tổ chức mới kiểm tra được rằng quyền đặc biệt đã được sử dụng đúng phạm vi và được xử lý đầy đủ sau tình huống khẩn cấp.
+Notifications must reflect verified states, including incomplete items. Successful delivery, recipient acknowledgment, and reviewer conclusion are distinct milestones. Only by linking them to privilege revocation evidence can organizations verify extraordinary privileges stayed in scope and were fully handled after the emergency.

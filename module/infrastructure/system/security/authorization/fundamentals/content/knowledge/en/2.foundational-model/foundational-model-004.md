@@ -1,107 +1,107 @@
-# Action trong mô hình phân quyền
+# Action in Authorization Models
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong một hệ thống có phân quyền, câu hỏi “người dùng này được làm gì?” chỉ có thể trả lời chính xác khi hệ thống định nghĩa rõ **action** (hành động). Cùng một tài liệu, một người có thể được xem nhưng không được sửa; được sửa bản nháp nhưng không được xuất bản; được tải một tệp đơn lẻ nhưng không được xuất toàn bộ dữ liệu. **Action là thao tác cụ thể mà một chủ thể yêu cầu thực hiện trên một tài nguyên**, thường được biểu diễn bằng một tên chuẩn dùng chung giữa ứng dụng và chính sách cấp quyền.
+In an authorization system, the question “what is this user allowed to do?” can be answered accurately only when the system clearly defines **actions**. On the same document, one person may be allowed to view but not edit; edit a draft but not publish; download a single file but not export the entire dataset. **An action is the specific operation a subject requests to perform on a resource**, typically represented by a standardized name shared between the application and authorization policies.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện action và phân biệt nó với chủ thể (subject), tài nguyên (resource), ngữ cảnh (context), vai trò (role) và quyền (permission).
-2. Chọn độ chi tiết và quy ước tên action phù hợp với nghiệp vụ.
-3. Ánh xạ các thao tác HTTP, giao diện, job nền và API nội bộ về các action nhất quán.
-4. Đánh giá action cùng các ràng buộc RBAC, ABAC, quyền trên từng đối tượng và tenant.
-5. Thực thi kiểm tra action trên server, kiểm toán và viết ca kiểm thử phòng chống vượt quyền.
+1. Identify an action and distinguish it from subject, resource, context, role, and permission.
+2. Choose appropriate action granularity and naming conventions aligned with business semantics.
+3. Map HTTP operations, UI interactions, background jobs, and internal APIs to consistent actions.
+4. Evaluate actions alongside RBAC, ABAC, object-level, and tenant constraints.
+5. Implement server-side action checks, auditing, and tests to prevent privilege escalation.
 
-## 1. Action nằm ở đâu trong quyết định authorization?
+## 1. Where Does Action Fit in an Authorization Decision?
 
-Mô hình nền tảng có thể mô tả một yêu cầu cấp quyền như sau:
+The foundational model can describe an authorization request as follows:
 
 ```text
 authorize(subject, action, resource, context) -> Permit | Deny
 ```
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Component | Question | Example |
 | --- | --- | --- |
-| **Subject** | Ai đang yêu cầu? | Người học `u-12`, người quản trị `u-20`, service account `svc-report` |
-| **Action** | Muốn thực hiện thao tác gì? | `course:read`, `course:update`, `course:publish` |
-| **Resource** | Trên đối tượng nào? | Khóa học `course-42` thuộc tenant A |
-| **Context** | Trong điều kiện nào? | Khóa học đang ở trạng thái `draft`, phiên có MFA, thời điểm yêu cầu |
-| **Decision** | Có được phép không? | `Permit` hoặc `Deny` |
+| **Subject** | Who is requesting? | Learner `u-12`, administrator `u-20`, service account `svc-report` |
+| **Action** | What operation do they want to perform? | `course:read`, `course:update`, `course:publish` |
+| **Resource** | On which object? | Course `course-42` belonging to tenant A |
+| **Context** | Under what conditions? | Course in `draft` state, MFA-verified session, request timestamp |
+| **Decision** | Is it permitted? | `Permit` or `Deny` |
 
-Ví dụ: giảng viên An yêu cầu `course:update` đối với `course-42`. Nếu An có vai trò giảng viên ở tenant A, khóa học thuộc tenant A, An là chủ sở hữu và khóa học đang là bản nháp, chính sách có thể cho phép. Với **cùng An và cùng khóa học**, action `course:publish` vẫn có thể bị từ chối vì xuất bản cần quyền hoặc quy trình phê duyệt riêng.
+Example: instructor An requests `course:update` on `course-42`. If An holds the instructor role in tenant A, the course belongs to tenant A, An is the owner, and the course is a draft, policy may allow it. For **the same An and the same course**, the action `course:publish` may still be denied because publishing requires a separate permission or approval workflow.
 
-Sự khác biệt đó cho thấy action là một chiều độc lập trong quyết định, không thể suy ra từ việc người dùng đã đăng nhập hoặc đã được cấp một role chung chung.
+That difference shows that action is an independent dimension of the decision—it cannot be inferred merely from a user being logged in or holding a broad role.
 
-### Phân biệt với các khái niệm thường bị nhầm
+### Distinguishing from Commonly Confused Concepts
 
-| Khái niệm | Ý nghĩa | Quan hệ với action |
+| Concept | Meaning | Relationship to Action |
 | --- | --- | --- |
-| **Authentication** | Xác minh danh tính chủ thể | Xác thực trả lời “ai?”; không tự cấp quyền hành động |
-| **Role** | Nhóm trách nhiệm hoặc năng lực, chẳng hạn `editor` | Một role có thể được gán nhiều action trong một phạm vi cụ thể |
-| **Permission** | Quyền được cấp, thường ghép action với loại tài nguyên/phạm vi | Ví dụ `course:update` trên khóa học của chính mình |
-| **Resource** | Đối tượng chịu tác động | `update` vô nghĩa nếu không biết cập nhật cái gì |
-| **Context** | Điều kiện bổ sung khi đánh giá | `course:publish` có thể chỉ hợp lệ khi trạng thái là `approved` |
-| **Access control** | Các cơ chế buộc quyết định được thực hiện | Server/API phải chặn nếu action không được phép |
+| **Authentication** | Verifies the subject's identity | Authentication answers “who?”; it does not grant permission to act |
+| **Role** | Group of responsibilities or capabilities, e.g., `editor` | A role may be assigned multiple actions within a specific scope |
+| **Permission** | Granted authorization, often pairing an action with a resource type/scope | E.g., `course:update` on one's own courses |
+| **Resource** | The target object affected | `update` is meaningless without knowing what is being updated |
+| **Context** | Additional conditions during evaluation | `course:publish` may be valid only when status is `approved` |
+| **Access control** | Mechanisms forcing decisions to be enforced | Server/API must block if the action is not permitted |
 
-**Action diễn tả thao tác được yêu cầu; permission diễn tả việc chủ thể được phép thực hiện thao tác đó trong phạm vi nào.** Ví dụ `document:delete` là tên hành động; quyền xóa tài liệu thuộc tenant A là một permission có phạm vi.
+**Action describes the requested operation; permission describes whether a subject is allowed to perform that operation within a given scope.** For instance, `document:delete` is an action name; the right to delete documents belonging to tenant A is a scoped permission.
 
-## 2. Một tài nguyên có nhiều action khác nhau
+## 2. One Resource Has Multiple Distinct Actions
 
-Lấy đối tượng tài liệu trong một nền tảng học tập làm ví dụ:
+Take a document object in a learning platform as an example:
 
-| Action | Ý nghĩa nghiệp vụ | Tác động hoặc rủi ro cần lưu ý |
+| Action | Business Meaning | Impact or Risk to Note |
 | --- | --- | --- |
-| `document:list` | Liệt kê tập tài liệu nhìn thấy được | Có thể rò rỉ sự tồn tại, tên, số lượng tài liệu |
-| `document:read` | Đọc một tài liệu cụ thể | Rò rỉ nội dung nếu kiểm tra quyền trên object sai |
-| `document:create` | Tạo tài liệu trong một không gian | Phải kiểm tra tenant và nơi được phép tạo |
-| `document:update` | Sửa nội dung hoặc thuộc tính được phép | Phải kiểm tra owner, trạng thái, trường được sửa |
-| `document:comment` | Bình luận mà không sửa nội dung gốc | Có thể cho phép rộng hơn quyền sửa |
-| `document:publish` | Chuyển tài liệu sang trạng thái công bố | Tác động đến khả năng hiển thị và quy trình phê duyệt |
-| `document:share` | Cấp quyền xem hoặc cộng tác cho người khác | Có thể mở rộng đối tượng được truy cập; cần kiểm tra phạm vi chia sẻ |
-| `document:export` | Xuất hoặc tải một hay nhiều tài liệu theo định dạng khác | Có thể vượt giới hạn của việc xem từng tài liệu, đặc biệt với xuất hàng loạt |
-| `document:delete` | Xóa tài liệu | Có tính phá hủy; có thể cần kiểm tra giữ lại dữ liệu và thao tác khôi phục |
+| `document:list` | List visible documents | Can leak document existence, titles, or counts |
+| `document:read` | Read a specific document | Content leakage if object-level checks fail |
+| `document:create` | Create a document in a workspace | Must verify tenant and permitted creation location |
+| `document:update` | Edit allowed content or attributes | Must check owner, status, and editable fields |
+| `document:comment` | Comment without altering original content | May be granted more broadly than edit permission |
+| `document:publish` | Transition document to published state | Affects visibility and approval workflow |
+| `document:share` | Grant view or collaboration access to others | Expands who can access; must constrain sharing scope |
+| `document:export` | Export or download one or more documents in another format | Can exceed per-document viewing limits, especially for bulk exports |
+| `document:delete` | Delete a document | Destructive; may require retention checks and recovery handling |
 
-Có thể thêm `document:restore`, `document:archive`, `document:transfer_ownership` hoặc `document:approve` nếu nghiệp vụ phân biệt các khả năng này. Không có một tập action chuẩn dùng được cho mọi hệ thống: action phải phản ánh **ý nghĩa và hậu quả của thao tác thực tế**.
+You can add `document:restore`, `document:archive`, `document:transfer_ownership`, or `document:approve` if the domain distinguishes those capabilities. There is no single standard action set for every system: actions must reflect **the meaning and consequences of real operations**.
 
-Đặc biệt, không nên mặc định:
+In particular, never assume:
 
-- Có `read` thì được `export`; xuất hàng loạt có thể cần chính sách chặt hơn.
-- Có `update` thì được `publish`; xuất bản có thể yêu cầu phê duyệt.
-- Có `create` thì được `delete` mọi đối tượng cùng loại.
-- Có `share` thì được `assign_role` hoặc `grant_admin`; cấp quyền quản trị là một hành động nhạy cảm khác.
-- Có `list` thì được `read` toàn bộ mục trong danh sách; ngược lại, kết quả danh sách phải được lọc theo chính sách.
+- Having `read` implies `export`; bulk export may require stricter policies.
+- Having `update` implies `publish`; publishing may require approval.
+- Having `create` implies `delete` across all objects of the same type.
+- Having `share` implies `assign_role` or `grant_admin`; granting administrative roles is a distinct sensitive action.
+- Having `list` implies `read` for every item in the list; rather, list results must be filtered by policy.
 
-Một chính sách có thể quy định quan hệ bao hàm giữa các action, nhưng quan hệ đó phải được **định nghĩa tường minh**, không suy luận chỉ từ tên gọi.
+A policy may define subsumption relationships between actions, but such relationships must be **explicitly declared**, never inferred from names alone.
 
-## 3. Độ chi tiết của action: rộng đến đâu là đủ?
+## 3. Action Granularity: How Broad Is Enough?
 
-Nếu định nghĩa action quá rộng như `manage`, người được cấp quyền dễ vô tình có thêm chức năng ngoài ý muốn. Nếu chia quá nhỏ theo từng nút bấm hoặc từng endpoint, chính sách trở nên khó đọc, khó kiểm toán và dễ sai khác.
+If actions are defined too broadly—such as `manage`—grantees easily gain unintended capabilities. If split too finely per button or per endpoint, policies become hard to read, audit, and keep consistent.
 
-Hãy chọn mức chi tiết dựa trên **sự khác biệt thực sự về quyền, mức nhạy cảm và hệ quả nghiệp vụ**.
+Choose granularity based on **real differences in authority, sensitivity, and business impact**.
 
-| Mức | Ví dụ | Khi nào phù hợp? |
+| Level | Example | When Appropriate? |
 | --- | --- | --- |
-| Quá rộng | `course:manage` dùng cho sửa, xóa, xuất bản, cấp quyền | Thường khó áp dụng nguyên tắc quyền tối thiểu |
-| Theo khả năng nghiệp vụ | `course:read`, `course:update`, `course:publish`, `course:delete` | Điểm khởi đầu tốt cho phần lớn API |
-| Theo thao tác nhạy cảm riêng | `course:update_content`, `course:change_visibility`, `course:transfer_owner` | Hợp lý khi các thao tác có điều kiện hoặc nhóm người thực hiện khác nhau |
-| Quá sát triển khai | `click-save-button`, `call-controller-v2` | Dễ gắn chính sách với UI hoặc mã nguồn, khó tái sử dụng |
+| Too broad | `course:manage` covering edit, delete, publish, grant roles | Often makes least privilege difficult to enforce |
+| By business capability | `course:read`, `course:update`, `course:publish`, `course:delete` | Good starting point for most APIs |
+| By sensitive operation | `course:update_content`, `course:change_visibility`, `course:transfer_owner` | Reasonable when operations have different conditions or user groups |
+| Tied to implementation | `click-save-button`, `call-controller-v2` | Couples policies to UI or code structure; hard to reuse |
 
-### Cách tự quyết định có cần tách action
+### How to Decide Whether to Split an Action
 
-Hãy hỏi:
+Ask:
 
-1. Hai thao tác có thể được cấp cho **hai nhóm người khác nhau** không?
-2. Một thao tác có hệ quả nhạy cảm hơn, như công bố, xóa, chuyển sở hữu hoặc cấp quyền cho người khác không?
-3. Hai thao tác có yêu cầu **điều kiện phê duyệt/ngữ cảnh** khác nhau không?
-4. Có cần thống kê, kiểm toán hoặc thu hồi quyền riêng cho một thao tác không?
+1. Could the two operations be granted to **different groups of people**?
+2. Does one operation carry more sensitive consequences, such as publishing, deleting, transferring ownership, or granting permissions to others?
+3. Do the two operations require different **approval or contextual conditions**?
+4. Do we need separate metrics, auditing, or revocation for one operation?
 
-Nếu câu trả lời là “có”, nên cân nhắc action riêng. Nếu các thao tác chỉ khác cách người dùng nhập dữ liệu nhưng cùng một quyền nghiệp vụ, có thể dùng chung action.
+If the answer is “yes”, consider a separate action. If operations only differ in how users enter data while representing the same business permission, they can share an action.
 
-Ví dụ việc sửa tiêu đề và mô tả có thể đều là `course:update`, nhưng chuyển khóa học từ `draft` sang `published` nên là `course:publish`. Nếu chỉ kiểm tra `course:update` cho mọi `PATCH`, kẻ tấn công có thể thử đưa `status: published` vào body để vượt quy trình xuất bản. Vì vậy **action phải đi cùng kiểm soát các trường được phép ghi và chuyển trạng thái hợp lệ**.
+For example, editing a title and description may both be `course:update`, whereas moving a course from `draft` to `published` should be `course:publish`. If you check only `course:update` on every `PATCH`, an attacker might include `status: published` in the body to bypass the publishing workflow. Therefore, **actions must be paired with validation of writable fields and valid state transitions**.
 
-## 4. Quy ước đặt tên và danh mục action
+## 4. Naming Conventions and Action Catalogs
 
-Đối với nhiều hệ thống, định dạng dễ quản lý là `resource:verb`:
+For many systems, a manageable format is `resource:verb`:
 
 ```text
 course:read
@@ -115,21 +115,21 @@ membership:assign_role
 report:export
 ```
 
-Quy ước này chỉ là lựa chọn thiết kế; có hệ thống dùng `read:course`, `courses.publish`, enum hoặc action ID. Điều quan trọng là **nhất quán và có tài liệu giải thích nghĩa nghiệp vụ**.
+This convention is simply a design choice; some systems use `read:course`, `courses.publish`, enums, or action IDs. What matters is **consistency and documentation explaining business meaning**.
 
-Một danh mục action hữu ích nên có các thông tin:
+A useful action catalog should include:
 
-| Trường mô tả | Ví dụ |
+| Field | Example |
 | --- | --- |
-| Tên action | `course:publish` |
-| Ý nghĩa | Chuyển khóa học đủ điều kiện sang trạng thái công bố |
-| Loại resource | `course` |
-| Phạm vi | Khóa học thuộc tenant nơi subject có membership phù hợp |
-| Điều kiện chính sách | Vai trò `publisher`, trạng thái `approved` |
-| Điểm thực thi | API publish, lệnh publish trong service, job nền nếu có |
-| Audit | Ai xuất bản, khóa học nào, tenant nào, kết quả, thời điểm |
+| Action name | `course:publish` |
+| Meaning | Transition an eligible course to published state |
+| Resource type | `course` |
+| Scope | Courses within a tenant where the subject holds appropriate membership |
+| Policy conditions | `publisher` role, `approved` status |
+| Enforcement points | Publish API, publish command in service, background job if any |
+| Audit | Who published, which course, which tenant, result, timestamp |
 
-Trong code, nên quản lý tên action theo một tập được định nghĩa sẵn thay vì ghép chuỗi tự do ở nhiều nơi:
+In code, manage action names through a predefined set rather than concatenating arbitrary strings in multiple places:
 
 ```ts
 const ACTION = {
@@ -144,15 +144,15 @@ const ACTION = {
 type Action = (typeof ACTION)[keyof typeof ACTION];
 ```
 
-Khi thêm hoặc thay tên action, cần cập nhật đồng bộ policy, điểm thực thi, kiểm thử, tài liệu cấp quyền và các bản ghi audit có liên quan. Đổi tên action mà bỏ sót một endpoint có thể khiến endpoint tự từ chối nhầm, hoặc nguy hiểm hơn là đi theo nhánh kiểm tra quá rộng.
+When adding or renaming an action, synchronously update policies, enforcement points, tests, authorization docs, and relevant audit records. Renaming an action while missing one endpoint can cause that endpoint to deny erroneously, or worse, fall through to an overly broad check.
 
-Các mẫu như `course:*` hoặc `*` có thể hỗ trợ quản trị, nhưng cần chính sách sử dụng rất chặt chẽ. Một wildcard bao hàm cả `delete`, `publish`, `assign_role` thường vi phạm quyền tối thiểu nếu cấp cho role thường.
+Patterns like `course:*` or `*` can help administration, but require strict usage policies. A wildcard covering `delete`, `publish`, and `assign_role` typically violates least privilege if granted to ordinary roles.
 
-## 5. Action nghiệp vụ không phải là HTTP method
+## 5. Business Actions Are Not HTTP Methods
 
-**HTTP method biểu thị thao tác của giao thức**, còn action biểu thị **ý nghĩa cấp quyền của nghiệp vụ**. Chúng liên quan nhưng không tương đương một-một.
+**HTTP methods express protocol operations**, whereas actions express **business authorization semantics**. They relate, but do not map 1:1.
 
-| Ví dụ endpoint | HTTP method | Action nghiệp vụ có thể áp dụng |
+| Endpoint Example | HTTP Method | Applicable Business Action |
 | --- | --- | --- |
 | `GET /courses` | GET | `course:list` |
 | `GET /courses/{id}` | GET | `course:read` |
@@ -162,76 +162,76 @@ Các mẫu như `course:*` hoặc `*` có thể hỗ trợ quản trị, nhưng 
 | `POST /members/{id}/roles` | POST | `membership:assign_role` |
 | `DELETE /courses/{id}` | DELETE | `course:delete` |
 
-`POST` có thể là tạo mới, xác nhận, cấp quyền, xuất báo cáo hoặc chạy một quy trình. Cùng một HTTP method nhưng action khác nhau. Ngược lại, thao tác `report:export` có thể được kích hoạt qua HTTP, job nền hoặc CLI nội bộ: **chính sách vẫn phải kiểm tra cùng quyền nghiệp vụ**, theo danh tính thực sự của người yêu cầu hoặc quyền rõ ràng của service account.
+`POST` might create, confirm, grant permissions, export a report, or run a workflow: the same HTTP method, different actions. Conversely, `report:export` might be triggered via HTTP, a background job, or an internal CLI: **policies must still check the same business permission**, based on the requester's actual identity or the service account's explicit permissions.
 
-### Action tại GraphQL, WebSocket và job nền
+### Actions in GraphQL, WebSockets, and Background Jobs
 
-- **GraphQL:** Tên `query` không đảm bảo chỉ đọc; mỗi field/resolver và tài nguyên cần gắn action thích hợp. Một mutation có thể cần nhiều action cho các đối tượng bị ảnh hưởng.
-- **WebSocket:** Kiểm tra khi kết nối không đủ nếu người dùng có thể gửi các lệnh khác nhau sau đó; cần kiểm tra action cho từng sự kiện nhạy cảm hoặc subscription cần thiết.
-- **Job nền:** Không phải job nào cũng được coi là admin. Cần xác định job đang hành động thay người dùng, thay tenant hay bằng quyền riêng của service account; kiểm tra đúng action và phạm vi được giao.
-- **Danh sách và tìm kiếm:** `list` hoặc `search` thường được thực thi bằng truy vấn **lọc toàn bộ kết quả** theo phạm vi quyền, không chỉ chạy một kiểm tra boolean trước khi trả tập dữ liệu.
+- **GraphQL:** Calling something a `query` does not guarantee it is read-only; each field/resolver and resource must map to an appropriate action. A mutation may require multiple actions across affected objects.
+- **WebSocket:** Checking permissions only on connect is insufficient if the user can send various commands later; verify actions on every sensitive event or subscription.
+- **Background jobs:** Not every job should be treated as admin. Determine whether the job acts on behalf of a user, a tenant, or under a service account's own permissions; check the exact action and assigned scope.
+- **Listing and searching:** `list` or `search` is typically enforced via a query that **filters all results** by permission scope, rather than running only a single boolean check before returning a dataset.
 
-### Ai quyết định action được yêu cầu?
+### Who Determines the Requested Action?
 
-Action nên xuất phát từ **đường thực thi tin cậy ở server**. Ví dụ handler `publishCourse` phải tự biết nó đang bảo vệ action `course:publish`; không nên tin tham số `action=course:read` do client gửi để bỏ qua kiểm tra xuất bản.
+The action should come from the **trusted server execution path**. For example, the `publishCourse` handler must know it protects `course:publish`; do not trust a client-sent `action=course:read` parameter to skip publishing checks.
 
-Client có thể hỏi server xem một action có được phép hay không để hiển thị UI, nhưng **server vẫn phải kiểm tra lại khi hành động thực sự diễn ra**. Quyền có thể thay đổi giữa lúc tải trang và lúc người dùng bấm nút.
+The client may ask the server whether an action is permitted in order to render the UI, but **the server must re-evaluate when the action actually runs**. Permissions can change between page load and button click.
 
-## 6. Đánh giá action cùng RBAC, ABAC và tenant
+## 6. Evaluating Actions Alongside RBAC, ABAC, and Tenant
 
-Quyết định quyền không nên chỉ có dạng `role -> allowed actions`; với quyền trên tài nguyên cụ thể, thường cần nhiều điều kiện:
+Authorization decisions should not reduce to `role -> allowed actions`; for permissions on specific resources, multiple conditions are usually required:
 
 ```text
-Permit(subject, action, resource, context) khi:
-  subject thuộc cùng tenant với resource
-  AND subject được cấp action này trong tenant
-  AND thỏa điều kiện theo object, trạng thái, owner, context
-Ngược lại: Deny
+Permit(subject, action, resource, context) when:
+  subject belongs to same tenant as resource
+  AND subject is granted this action in the tenant
+  AND object, status, owner, context conditions are satisfied
+Otherwise: Deny
 ```
 
-Ví dụ chính sách cho hệ thống khóa học:
+Example policy for a course platform:
 
-| Action | Vai trò có thể được xem xét | Điều kiện bắt buộc bổ sung |
+| Action | Roles That May Be Considered | Required Additional Conditions |
 | --- | --- | --- |
-| `course:read` | `viewer`, `editor`, `publisher` | Cùng tenant; khóa học công khai trong tenant hoặc người dùng có quan hệ xem phù hợp |
-| `course:update` | `editor` | Cùng tenant; sở hữu khóa học; trạng thái `draft` |
-| `course:publish` | `publisher` | Cùng tenant; trạng thái `approved`; điều kiện phê duyệt hợp lệ |
-| `course:delete` | `tenant_admin` | Cùng tenant; đúng chính sách lưu giữ và trạng thái cho phép |
-| `membership:assign_role` | `tenant_admin` | Chỉ trong tenant được quản trị; không tự cấp global role hoặc role cao hơn quyền được ủy nhiệm |
+| `course:read` | `viewer`, `editor`, `publisher` | Same tenant; course public in tenant or user holds appropriate viewing relationship |
+| `course:update` | `editor` | Same tenant; owns course; `draft` status |
+| `course:publish` | `publisher` | Same tenant; `approved` status; valid approval conditions |
+| `course:delete` | `tenant_admin` | Same tenant; complies with retention policy and allowed status |
+| `membership:assign_role` | `tenant_admin` | Only within administered tenant; cannot self-grant global role or role above delegated authority |
 
-Những action trên là **quy ước giả định của ví dụ**, không phải chính sách mặc định áp dụng cho mọi nền tảng.
+These actions are **illustrative conventions for this example**, not a default policy for every platform.
 
-### RBAC cho biết action có trong tập quyền nào
+### RBAC Identifies Which Roles Hold Which Actions
 
-RBAC ánh xạ vai trò sang quyền, chẳng hạn `editor` có `course:update`. Nhưng role phải được xác định **theo đúng phạm vi**: `editor` tenant A không đồng nghĩa được sửa khóa học tenant B. Và ngay trong tenant A, action `course:update` có thể chỉ cho phép sửa khóa học do người đó sở hữu.
+RBAC maps roles to permissions, such as `editor` holding `course:update`. However, roles must be scoped properly: an `editor` in tenant A does not mean permission to edit courses in tenant B. Even within tenant A, `course:update` may permit editing only courses owned by that user.
 
-### ABAC bổ sung điều kiện theo thuộc tính
+### ABAC Adds Attribute-Based Conditions
 
-ABAC có thể xét `resource.status == "draft"`, `subject.department`, mức phân loại dữ liệu, trạng thái phê duyệt hoặc ngữ cảnh xác thực mạnh. Một action nhạy cảm như `membership:assign_role` có thể cần phiên vừa xác thực lại bằng MFA. Những thuộc tính này phải lấy từ nguồn tin cậy, không dựa vào `role`, `tenantId` hay `status` do client tự khai báo.
+ABAC can check `resource.status == "draft"`, `subject.department`, data classification level, approval status, or strong-authentication context. A sensitive action like `membership:assign_role` might require a session recently re-authenticated with MFA. These attributes must come from trusted sources, not client-asserted `role`, `tenantId`, or `status` values.
 
-### Quyền cấp đối tượng giữ ranh giới cụ thể
+### Object-Level Permissions Enforce Specific Boundaries
 
-Với `document:read`, cùng một tenant có thể chứa tài liệu chỉ owner được đọc, tài liệu chia sẻ cho nhóm và tài liệu mọi thành viên đều đọc được. Danh sách các action được gán cho role chỉ là một phần; hệ thống còn phải kiểm tra **quan hệ giữa subject với đúng resource**. Bỏ kiểm tra này có thể gây Broken Object Level Authorization (BOLA/IDOR).
+For `document:read`, a single tenant may contain owner-only documents, group-shared documents, and documents readable by all members. The list of actions assigned to a role is only part of the check; the system must also verify **the subject's relationship to that exact resource**. Omitting this check can lead to Broken Object Level Authorization (BOLA/IDOR).
 
-## 7. Đưa action vào quy trình thực thi ở server
+## 7. Integrating Actions into Server Enforcement
 
-Một thiết kế hữu ích tách **đánh giá chính sách** khỏi **thực thi kết quả**:
+A useful design separates **policy evaluation** from **outcome enforcement**:
 
 ```mermaid
 flowchart TD
-    A[Người dùng hoặc service yêu cầu thao tác] --> B[Server xác thực chủ thể]
-    B --> C[Handler gán action nghiệp vụ]
-    C --> D[Đọc resource và context tin cậy]
-    D --> E[PDP: đánh giá subject/action/resource/context]
-    E -->|Permit| F[PEP cho chạy thao tác có kiểm soát]
-    E -->|Deny hoặc lỗi chính sách| G[PEP từ chối]
-    F --> H[Áp dụng ràng buộc khi ghi và kiểm toán]
-    G --> I[Phản hồi phù hợp và kiểm toán]
+    A[User or service requests operation] --> B[Server authenticates subject]
+    B --> C[Handler assigns business action]
+    C --> D[Read trusted resource and context]
+    D --> E[PDP: evaluate subject/action/resource/context]
+    E -->|Permit| F[PEP allows controlled execution]
+    E -->|Deny or policy error| G[PEP denies]
+    F --> H[Apply write constraints and audit]
+    G --> I[Appropriate response and audit]
 ```
 
-**PDP** (Policy Decision Point) trả kết quả cấp quyền. **PEP** (Policy Enforcement Point) nằm trên đường đi bắt buộc của thao tác: nó bảo đảm quyết định `Deny` thật sự ngăn truy cập. Hai vai trò có thể ở cùng một service hoặc tách thành các thành phần khác nhau.
+The **PDP** (Policy Decision Point) returns the authorization decision. The **PEP** (Policy Enforcement Point) sits on the mandatory execution path of the operation: it ensures a `Deny` decision actually blocks access. Both responsibilities may live in the same service or in separate components.
 
-Dưới đây là ví dụ TypeScript minh họa riêng action `course:update` và `course:publish`:
+Below is a TypeScript example illustrating `course:update` and `course:publish` separately:
 
 ```ts
 type CourseAction = "course:update" | "course:publish";
@@ -239,8 +239,8 @@ type CourseRole = "viewer" | "editor" | "publisher";
 
 type Subject = {
   id: string;
-  tenantId: string;                 // Đã xác minh membership ở backend.
-  roles: ReadonlySet<CourseRole>;    // Nạp từ nguồn tin cậy.
+  tenantId: string;                 // Membership verified on backend.
+  roles: ReadonlySet<CourseRole>;    // Loaded from trusted source.
 };
 
 type Course = {
@@ -251,7 +251,7 @@ type Course = {
   version: number;
 };
 
-// PDP: action có ý nghĩa nghiệp vụ độc lập với HTTP method.
+// PDP: action has business semantics independent of HTTP method.
 function isAllowed(
   subject: Subject,
   action: CourseAction,
@@ -270,16 +270,16 @@ function isAllowed(
         && course.status === "approved";
 
     default:
-      return false; // Không cấp quyền cho action chưa được định nghĩa.
+      return false; // Do not grant permission for undefined actions.
   }
 }
 
-// PEP: handler publish tự gán đúng action, không tin action từ body.
+// PEP: publish handler assigns the exact action itself, never trusting body action.
 async function publishCourse(req: RequestContext, res: ResponseContext) {
   const subject = req.authenticatedSubject;
   const course = await courseRepository.findById(req.params.id);
 
-  // Không để tài nguyên khác tenant lộ qua endpoint.
+  // Prevent resources from other tenants from leaking through the endpoint.
   if (!course || course.tenantId !== subject.tenantId) {
     return res.sendStatus(404);
   }
@@ -289,7 +289,7 @@ async function publishCourse(req: RequestContext, res: ResponseContext) {
     return res.sendStatus(403);
   }
 
-  // Chốt chuyển trạng thái theo version/điều kiện trong transaction.
+  // Enforce state transition by version/conditions inside a transaction.
   const published = await courseRepository.publishIfApproved({
     courseId: course.id,
     tenantId: subject.tenantId,
@@ -303,49 +303,49 @@ async function publishCourse(req: RequestContext, res: ResponseContext) {
 }
 ```
 
-Các kiểu `RequestContext`, `ResponseContext`, repository và `audit` là giao diện giả định để minh họa, không phải thư viện chạy độc lập. Trong ứng dụng thực tế, `publishIfApproved` cần thực hiện điều kiện tenant, status và version ở thao tác ghi/transaction để tránh tài nguyên bị thay đổi giữa lúc kiểm tra và lúc ghi (*time of check/time of use*); tùy yêu cầu có thể cần kiểm tra lại hiệu lực quyền và phiên bản chính sách khi giao dịch kết thúc.
+The `RequestContext`, `ResponseContext`, repository, and `audit` types are illustrative interfaces, not a standalone runnable library. In a real application, `publishIfApproved` must enforce tenant, status, and version conditions during the write/transaction so the resource cannot change between check and write (*time of check/time of use*); depending on requirements, you may also need to re-check permission validity and policy version when the transaction commits.
 
-Điều cần chú ý:
+Key points to note:
 
-- **Action là hằng số phía server:** `"course:publish"` gắn với nhánh xuất bản. Client không thể đổi thành `course:update` để né điều kiện.
-- **Role và tenant là dữ liệu tin cậy:** token hoặc session phải được xác minh, membership có thể cần nạp lại khi thu hồi quyền.
-- **Action không thay thế xác minh resource:** phải kiểm tra đúng đối tượng, tenant, chủ sở hữu, trạng thái và điều kiện khác.
-- **Deny phải được chặn trước tác động:** không thực hiện chuyển trạng thái rồi mới trả `403`.
-- **Phần ghi vẫn phải có guard:** nếu course đang `approved` chuyển thành trạng thái khác, thao tác publish không được đi qua chỉ vì được `Permit` trước đó.
+- **Action is a server-side constant:** `"course:publish"` is bound to the publish branch. Clients cannot change it to `course:update` to bypass conditions.
+- **Role and tenant are trusted data:** tokens or sessions must be verified, and memberships may need reloading upon permission revocation.
+- **Action does not replace resource verification:** you must verify the exact object, tenant, owner, status, and other conditions.
+- **Deny must block before side effects:** never execute the state transition first and then return `403`.
+- **Writes still need guards:** if an `approved` course transitions to another status, publishing must not proceed solely because `Permit` was returned earlier.
 
-## 8. Những lỗi thường gặp khi thiết kế action
+## 8. Common Mistakes When Designing Actions
 
-### 8.1. Dùng một action cho mọi thao tác “chỉnh sửa”
+### 8.1. Using One Action for Every “Edit” Operation
 
-API `PATCH /courses/{id}` chấp nhận cả `title`, `status` và `ownerId`, nhưng chỉ kiểm tra `course:update`. Người được sửa tiêu đề có thể tự xuất bản hoặc chuyển chủ sở hữu. Khắc phục bằng cách tách action nhạy cảm (`course:publish`, `course:transfer_owner`), xác thực payload và bảo vệ chuyển trạng thái ở service/database.
+A `PATCH /courses/{id}` API accepts `title`, `status`, and `ownerId`, yet checks only `course:update`. Someone permitted to edit titles can self-publish or transfer ownership. Fix this by separating sensitive actions (`course:publish`, `course:transfer_owner`), validating payloads, and guarding state transitions in the service/database.
 
-### 8.2. Kiểm tra role nhưng không biết action
+### 8.2. Checking Roles Without Knowing the Action
 
-Điều kiện `if (isAdmin) allow` xuất hiện rải rác khiến một `tenant_admin` có thể vô tình có toàn quyền xóa, xuất dữ liệu hoặc cấp vai trò cao hơn. Cần xác định **action cụ thể** và phạm vi nguồn lực mà role ấy quản lý.
+Scattered `if (isAdmin) allow` checks can accidentally give a `tenant_admin` unrestricted power to delete, export data, or grant higher roles. Define **specific actions** and the resource scope that role administers.
 
-### 8.3. Đồng nhất `GET` với mọi quyền đọc
+### 8.3. Treating Every `GET` as Equivalent Read Permission
 
-`GET /reports/export?tenantId=B` có thể xuất hàng nghìn bản ghi, còn `GET /documents/{id}` chỉ xem một tài liệu. Nếu cả hai chỉ kiểm tra `read`, hệ thống có thể bỏ qua hạn chế xuất hàng loạt. Cần ánh xạ action theo nghiệp vụ thực sự.
+`GET /reports/export?tenantId=B` might export thousands of records, whereas `GET /documents/{id}` views a single document. If both only check `read`, the system may bypass bulk-export restrictions. Map actions according to actual business semantics.
 
-### 8.4. Chỉ kiểm tra action ở UI
+### 8.4. Checking Actions Only in the UI
 
-Nút “Xuất bản” bị ẩn với người thiếu quyền, nhưng API vẫn chấp nhận gọi trực tiếp. Action chỉ thực sự được bảo vệ khi **server xác minh** ở endpoint hoặc service mà mọi đường gọi phải đi qua.
+The “Publish” button is hidden from unauthorized users, yet the API accepts direct calls. Actions are truly protected only when **the server verifies them** at the endpoint or service through which all calls must pass.
 
-### 8.5. Kiểm tra action mà bỏ qua tenant hoặc object
+### 8.5. Checking Actions While Ignoring Tenant or Object
 
-Một `editor` tenant A có `course:update` nhưng đoán ID khóa học tenant B. Nếu kiểm tra `editor` là đủ thì vẫn sửa được đối tượng trái phép. Cần đánh giá đủ subject–action–resource–context và lọc dữ liệu theo tenant.
+An `editor` in tenant A has `course:update` and guesses a course ID from tenant B. If checking `editor` suffices, they can modify an unauthorized object. Evaluate the full subject–action–resource–context and scope queries by tenant.
 
-### 8.6. Thiếu hành động nhạy cảm trong danh mục
+### 8.6. Missing Sensitive Actions in the Catalog
 
-Quy trình “mời người dùng” có thể gán luôn role quản trị mà chỉ kiểm tra `user:invite`. Nếu việc gán role đòi quyền riêng, cần kiểm tra `membership:assign_role` và giới hạn tập role được phép cấp. Khi một thao tác gồm nhiều bước, có thể cần **nhiều action** hoặc một action cấp cao được thiết kế bao hàm đủ các bước có chủ đích.
+A “invite user” workflow might also assign an administrative role while checking only `user:invite`. If role assignment requires separate authorization, check `membership:assign_role` and restrict assignable roles. When an operation comprises multiple steps, it may require **multiple actions** or a higher-level action explicitly designed to encompass those steps.
 
-### 8.7. Lỗi đánh giá policy được coi là cho phép
+### 8.7. Treating Policy Evaluation Errors as Allow
 
-Một action không khớp hoặc policy engine không khả dụng mà hệ thống mặc định `Permit` có thể gây vượt quyền. Thiết kế nên theo **deny by default/fail closed** với cơ chế xử lý lỗi rõ ràng; nếu có quyết định `NotApplicable` hay `Indeterminate`, phải định nghĩa cách kết hợp thành quyết định thực thi an toàn.
+An unmatched action or unavailable policy engine that defaults to `Permit` causes privilege escalation. Design with **deny by default/fail closed** and explicit error handling; if `NotApplicable` or `Indeterminate` decisions exist, define how they combine into a safe enforcement decision.
 
-## 9. Kiểm toán hành động và quản lý chính sách
+## 9. Action Auditing and Policy Management
 
-Danh mục action ổn định giúp kiểm toán nhất quán giữa các giao diện. Với các hành động quan trọng, một bản ghi kiểm toán có thể gồm:
+A stable action catalog keeps auditing consistent across interfaces. For critical actions, an audit record may include:
 
 ```json
 {
@@ -362,61 +362,61 @@ Danh mục action ổn định giúp kiểm toán nhất quán giữa các giao 
 }
 ```
 
-Thời điểm và định danh trong ví dụ là dữ liệu minh họa. Log audit nên bảo vệ khỏi sửa đổi trái phép và tránh chứa token, mật khẩu hoặc nội dung cá nhân không cần thiết. Khi action có nhiều ảnh hưởng, cần xác định rõ **đang log quyết định**, **kết quả thao tác**, hay cả hai: `Permit` không bảo đảm ghi dữ liệu đã thành công; một transaction có thể bị xung đột và trả `409`.
+Timestamps and identifiers in this example are illustrative. Audit logs should be protected against unauthorized tampering and avoid containing tokens, passwords, or unnecessary personal data. When an action has multiple effects, clarify whether you are **logging the decision**, **the operation outcome**, or both: `Permit` does not guarantee the write succeeded; a transaction may hit a conflict and return `409`.
 
-Việc thêm action mới thường kéo theo các quyết định vận hành: ai được cấp action đó, chính sách nào cho phép, có cần bước phê duyệt hay xác thực bổ sung, endpoint nào sử dụng, và các log/cảnh báo nào theo dõi lạm dụng. Quy tắc này nên được quản lý phiên bản, có người phê duyệt và được kiểm thử trước khi áp dụng.
+Adding a new action typically entails operational decisions: who may be granted the action, which policies permit it, whether approval or extra authentication is required, which endpoints use it, and what logs/alerts monitor abuse. These rules should be versioned, reviewed, and tested before rollout.
 
-## 10. Kiểm thử action và điểm thực thi
+## 10. Testing Actions and Enforcement Points
 
-Để kiểm thử đúng, cần xem **action là đầu vào của quyết định** và xác minh **kết quả thực tế** sau khi API xử lý.
+To test properly, treat **action as a decision input** and verify **actual outcomes** after API execution.
 
-Giả sử chính sách của phần 6:
+Assume the policy from Section 6:
 
-| Subject | Action | Resource/context | Kết quả mong đợi |
+| Subject | Action | Resource/Context | Expected Outcome |
 | --- | --- | --- | --- |
-| Editor tenant A, owner | `course:update` | Khóa học tenant A, `draft` | `Permit` |
-| Editor tenant A, owner | `course:publish` | Khóa học tenant A, `approved` | `Deny` vì không có role `publisher` |
-| Publisher tenant A | `course:publish` | Khóa học tenant A, `approved` | `Permit` |
-| Publisher tenant A | `course:publish` | Khóa học tenant A, `draft` | `Deny` vì trạng thái chưa hợp lệ |
-| Publisher tenant A | `course:publish` | Khóa học tenant B, `approved` | `Deny` vì khác tenant |
-| Viewer tenant A | `course:update` | Khóa học tenant A, `draft` | `Deny` |
-| Editor tenant A, không phải owner | `course:update` | Khóa học tenant A, `draft` | `Deny` |
-| Người dùng bất kỳ | Action không có trong danh mục | Khóa học bất kỳ | `Deny` |
+| Editor tenant A, owner | `course:update` | Course in tenant A, `draft` | `Permit` |
+| Editor tenant A, owner | `course:publish` | Course in tenant A, `approved` | `Deny` (lacks `publisher` role) |
+| Publisher tenant A | `course:publish` | Course in tenant A, `approved` | `Permit` |
+| Publisher tenant A | `course:publish` | Course in tenant A, `draft` | `Deny` (invalid status) |
+| Publisher tenant A | `course:publish` | Course in tenant B, `approved` | `Deny` (tenant mismatch) |
+| Viewer tenant A | `course:update` | Course in tenant A, `draft` | `Deny` |
+| Editor tenant A, non-owner | `course:update` | Course in tenant A, `draft` | `Deny` |
+| Any user | Action not in catalog | Any course | `Deny` |
 
-**Tầng 1 — kiểm thử quyết định (PDP).** Với hàm `isAllowed`, truyền các bộ `subject/action/course` và kiểm tra kết quả mong đợi. Thêm ca thiếu thuộc tính, policy không áp dụng và role bị thu hồi. Nếu ngôn ngữ hỗ trợ enum/union, xác minh action không hợp lệ bị loại từ biên của hệ thống.
+**Layer 1 — Decision testing (PDP).** Pass `subject/action/course` tuples to `isAllowed` and assert expected outcomes. Add cases for missing attributes, non-applicable policies, and revoked roles. If the language supports enums/unions, verify invalid actions are rejected at the system boundary.
 
-**Tầng 2 — kiểm thử thực thi (PEP).** Gửi yêu cầu HTTP thực đến `POST /courses/{id}/publish`, dùng session của `viewer` hoặc `editor`, thử ID tài nguyên của tenant khác, thay `action` trong body, thử xuất bản khóa học đang `draft`. Xác nhận yêu cầu bị từ chối, **trạng thái trong database không đổi** và không có tác dụng phụ như phát thông báo xuất bản. Không chỉ dựa vào mã phản hồi HTTP.
+**Layer 2 — Enforcement testing (PEP).** Send real HTTP requests to `POST /courses/{id}/publish` using a `viewer` or `editor` session, try resource IDs from another tenant, alter `action` in the body, and try publishing a `draft` course. Verify the request is denied, **database state remains unchanged**, and no side effects like publish notifications fire. Do not rely solely on HTTP status codes.
 
-**Tầng 3 — các đường thay thế.** Nếu xuất bản cũng có thể đến từ WebSocket, GraphQL, job nền hay service nội bộ, cần kiểm tra chính sách `course:publish` được áp dụng nhất quán. Kiểm thử cả điều kiện cạnh tranh khi trạng thái đổi ngay trước thao tác ghi, và cơ chế thu hồi role/membership khi quyền đã được cache.
+**Layer 3 — Alternative paths.** If publishing can also happen via WebSocket, GraphQL, background job, or internal service, verify that the `course:publish` policy applies consistently. Also test race conditions where status changes right before the write, and role/membership revocation when permissions are cached.
 
-Ví dụ một đặc tả kiểm thử tích hợp ngắn:
+Example of a short integration test specification:
 
 ```text
-Given: editor tenant A, khóa học course-42 thuộc A ở trạng thái approved
-When:  POST /courses/course-42/publish với session editor
-Then:  API trả phản hồi từ chối phù hợp (ví dụ 403)
-And:   course-42 vẫn có status = approved trong database
-And:   không tạo sự kiện CoursePublished
+Given: editor in tenant A, course-42 in tenant A in approved status
+When:  POST /courses/course-42/publish with editor session
+Then:  API returns appropriate denial response (e.g., 403)
+And:   course-42 still has status = approved in the database
+And:   no CoursePublished event is emitted
 
-Given: publisher tenant A, khóa học course-99 thuộc tenant B
-When:  POST /courses/course-99/publish với session publisher tenant A
-Then:  API từ chối hoặc che giấu tài nguyên (ví dụ 404)
-And:   course-99 trong tenant B không thay đổi
+Given: publisher in tenant A, course-99 in tenant B
+When:  POST /courses/course-99/publish with tenant A publisher session
+Then:  API denies or conceals resource (e.g., 404)
+And:   course-99 in tenant B remains unchanged
 ```
 
-## 11. Bài tập áp dụng
+## 11. Applied Exercise
 
-Một nền tảng có các vai trò `student`, `teacher`, `course_admin`. Hệ thống cho phép xem khóa học, sửa giáo trình, gửi bài kiểm tra, chấm điểm, xuất bảng điểm và thêm giáo viên vào khóa học.
+A platform has roles `student`, `teacher`, and `course_admin`. The system allows viewing courses, editing syllabi, submitting quizzes, grading, exporting gradebooks, and adding teachers to a course.
 
-Hãy thực hiện lần lượt:
+Complete these steps in order:
 
-1. Đề xuất một danh mục action theo định dạng `resource:verb`. Phân biệt rõ **nộp bài** (`submission:submit`) với **chấm bài** (`submission:grade`), **xem điểm** (`grade:read`) với **xuất bảng điểm** (`grade:export`).
-2. Ghi điều kiện subject–action–resource–context của `submission:grade`: giáo viên có quyền chấm trong **khóa học/tenant liên quan**, bài nộp đã được ghi nhận và chưa bị khóa điểm.
-3. Chỉ rõ PEP cần đặt ở endpoint nào, kể cả API tải xuống bảng điểm và tác vụ xuất báo cáo chạy nền.
-4. Viết ít nhất một ca cho phép và ba ca từ chối: sai role, sai khóa học/tenant và trạng thái không hợp lệ. Mỗi ca phải kiểm tra rằng thao tác bị từ chối **không thay đổi dữ liệu**.
+1. Propose an action catalog using `resource:verb` format. Clearly distinguish **submitting** (`submission:submit`) from **grading** (`submission:grade`), and **viewing grades** (`grade:read`) from **exporting gradebooks** (`grade:export`).
+2. Write the subject–action–resource–context conditions for `submission:grade`: a teacher with grading permission in the **relevant course/tenant**, a recorded submission, and grades not yet locked.
+3. Specify which endpoints require a PEP, including gradebook download APIs and background export jobs.
+4. Write at least one allow test case and three deny test cases: wrong role, wrong course/tenant, and invalid state. Every case must verify that denied operations **do not modify data**.
 
-Gợi ý tự kiểm tra: nếu giáo viên có thể chấm bài ở khóa học A nhưng có thể sửa hoặc xuất điểm của khóa học B chỉ bằng cách thay ID, mô hình action hoặc phần enforcement của bạn đang thiếu ràng buộc cấp tài nguyên.
+Self-check hint: if a teacher can grade submissions in course A yet edit or export grades for course B simply by swapping IDs, your action model or enforcement layer is missing resource-level bindings.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Action là “làm gì” trong bộ tứ subject–action–resource–context.** Muốn phân quyền chính xác, action phải mang nghĩa nghiệp vụ rõ ràng, có mức chi tiết tương ứng với rủi ro và gắn với tài nguyên cụ thể. RBAC giúp biết vai trò nào có thể yêu cầu action; ABAC, quyền cấp đối tượng và ranh giới tenant quyết định thêm điều kiện của trường hợp cụ thể. Chỉ khi server thực thi được quyết định `Permit/Deny`, quản lý chính sách và kiểm toán được action, hệ thống mới thực sự kiểm soát quyền truy cập.
+**Action is the “what to do” in the subject–action–resource–context quad.** For accurate authorization, actions must carry clear business semantics, match risk granularity, and bind to specific resources. RBAC indicates which roles may request an action; ABAC, object-level permissions, and tenant boundaries determine additional case-specific constraints. Only when the server enforces `Permit/Deny` decisions, manages policies, and audits actions does the system truly control access.

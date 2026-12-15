@@ -1,78 +1,78 @@
 # User enumeration
 
-User enumeration là việc suy ra một tài khoản, tên đăng nhập, địa chỉ email hoặc danh tính có tồn tại trong hệ thống hay không dựa trên phản hồi của ứng dụng. Một chức năng đăng nhập có thể trả thông báo khác nhau cho tài khoản không tồn tại và mật khẩu sai. Trang khôi phục mật khẩu có thể xác nhận email đã đăng ký. API tìm kiếm người dùng có thể để lộ mã định danh hoặc trạng thái tài khoản. Mỗi khác biệt như vậy đều có thể giúp người ngoài lập danh sách danh tính hợp lệ.
+User enumeration is the inference of whether an account, username, email address, or identity exists in a system based on application responses. A login feature may return different messages for a non-existent account versus a wrong password. A password recovery page may confirm a registered email. A user lookup API may expose identifiers or account statuses. Every such discrepancy helps outsiders compile a list of valid identities.
 
-Thông tin tài khoản thường là bước đầu của nhiều đường tấn công. Kẻ xấu có thể dùng danh sách đã xác minh để nhắm mục tiêu phishing, credential stuffing, password spraying, lừa đảo hỗ trợ khách hàng hoặc khai thác quy trình khôi phục tài khoản. Trong môi trường nhiều tenant, việc biết một email thuộc tenant nào cũng có thể tiết lộ quan hệ khách hàng, nhân viên hoặc đối tác.
+Account information is often the first step in multi-stage attacks. Adversaries can use verified lists to target phishing, credential stuffing, password spraying, support social engineering, or account recovery abuse. In multi-tenant environments, learning which tenant an email belongs to can also disclose customer, employee, or partner relationships.
 
-Trong bài học này, người học sẽ:
+In this lesson, learners will:
 
-- Nhận diện user enumeration trên các điểm tiếp xúc của bề mặt danh tính.
-- Phân biệt tín hiệu rò rỉ tài khoản với lỗi xác thực và hành vi tấn công khác.
-- Kiểm thử có kiểm soát bằng tài khoản thử nghiệm, dữ liệu giả lập và phạm vi được duyệt.
-- Đánh giá tác động theo độ nhạy cảm của danh tính, khả năng mở rộng và đường tấn công tiếp theo.
-- Thiết kế phản hồi nhất quán, giới hạn lạm dụng và giám sát dấu hiệu dò tìm tài khoản.
-- Ghi nhận bằng chứng, khắc phục và kiểm thử lại mà không gây gián đoạn người dùng thật.
+- Identify user enumeration across touchpoints of the identity surface.
+- Distinguish account-leakage signals from authentication errors and other attack patterns.
+- Perform controlled testing using test accounts, synthetic data, and approved scope.
+- Assess impact based on identity sensitivity, scalability, and downstream attack paths.
+- Design consistent responses, abuse limits, and monitoring for account-probing indicators.
+- Document evidence, remediate, and retest without disrupting real users.
 
-## 1. User enumeration là gì?
+## 1. What is user enumeration?
 
-User enumeration xảy ra khi một bên có thể phân biệt danh tính hợp lệ và không hợp lệ bằng một hoặc nhiều tín hiệu quan sát được. Tín hiệu có thể nằm trong nội dung trả về, mã HTTP, chuyển hướng, thời gian phản hồi, cookie, header, hành vi giới hạn tốc độ hoặc tác động phụ như email và SMS được gửi.
+User enumeration occurs when a party can distinguish valid from invalid identities through one or more observable signals. Signals can appear in response bodies, HTTP status codes, redirects, response times, cookies, headers, rate-limiting behavior, or side effects such as dispatched emails and SMS.
 
-Ví dụ, một biểu mẫu đăng nhập có thể hiển thị “Không tìm thấy tài khoản” khi email chưa đăng ký và “Mật khẩu không đúng” khi email đã tồn tại. Ngay cả khi cả hai trường hợp đều trả mã HTTP 200, nội dung khác nhau vẫn đủ để xác nhận tài khoản.
+For example, a login form might display "Account not found" when an email is unregistered and "Incorrect password" when the email exists. Even if both return HTTP 200, differing text suffices to confirm account existence.
 
-Enumeration cũng có thể xảy ra ở những nơi không mang tên “đăng nhập”. Các quy trình đăng ký, mời thành viên, quên mật khẩu, khôi phục MFA, tra cứu hồ sơ, đồng bộ danh bạ, API quản trị hoặc đăng nhập liên kết đều có thể vô tình tiết lộ trạng thái danh tính.
+Enumeration can also surface outside endpoints named "login." Registration, member invitations, forgot password, MFA recovery, profile lookups, contact syncing, admin APIs, or federated login flows can all inadvertently disclose identity state.
 
-| Khái niệm | Ý nghĩa | Điểm phân biệt |
+| Concept | Meaning | Distinguishing point |
 |---|---|---|
-| User enumeration | Xác định danh tính có tồn tại hay không | Không cần biết mật khẩu |
-| Credential stuffing | Thử cặp tên đăng nhập/mật khẩu bị lộ từ nơi khác | Mục tiêu là xác thực bằng thông tin đã biết |
-| Password spraying | Thử một số ít mật khẩu phổ biến trên nhiều tài khoản | Có thể dùng danh sách tài khoản đã enumeration |
-| Brute force | Thử nhiều giá trị bí mật cho một tài khoản hoặc mục tiêu | Tập trung đoán thông tin xác thực |
-| Account takeover | Chiếm quyền kiểm soát tài khoản | Có thể là hậu quả của nhiều bước, trong đó enumeration chỉ là bước hỗ trợ |
+| User enumeration | Determining whether an identity exists | Does not require knowing a password |
+| Credential stuffing | Trying username/password pairs leaked elsewhere | Goal is authenticating with known credentials |
+| Password spraying | Trying a few common passwords across many accounts | May leverage an enumerated account list |
+| Brute force | Trying many secret values against one account or target | Focuses on guessing credentials |
+| Account takeover | Seizing control of an account | Often a multi-step outcome where enumeration is merely a supporting step |
 
-Enumeration không chứng minh rằng tài khoản đã bị xâm nhập. Tuy nhiên, một danh sách tài khoản chính xác có thể làm giảm chi phí của các cuộc tấn công tiếp theo và làm tăng khả năng nhắm mục tiêu.
+Enumeration does not prove an account was compromised. However, an accurate account list lowers the cost of subsequent attacks and sharpens targeting.
 
-## 2. Vì sao đây là vấn đề của bề mặt tấn công danh tính?
+## 2. Why is this an identity attack surface issue?
 
-Bề mặt danh tính gồm mọi điểm mà hệ thống tiếp nhận, xác minh, khôi phục, quản lý hoặc công bố thông tin về người dùng và tài khoản dịch vụ. User enumeration xuất hiện khi một điểm trong bề mặt này tiết lộ nhiều thông tin hơn mức cần thiết cho chức năng.
+The identity surface encompasses every point where a system accepts, verifies, recovers, manages, or publishes info about users and service accounts. User enumeration emerges when any point on this surface reveals more info than functionally necessary.
 
-Các loại danh tính thường gặp:
+Common identity types:
 
-- Tài khoản khách hàng, nhân viên, quản trị viên và nhà cung cấp.
-- Tài khoản theo tenant, tổ chức, nhóm hoặc workspace.
-- Danh tính liên kết qua SSO, SAML, OpenID Connect hoặc OAuth.
-- Tài khoản dịch vụ, workload identity và API client.
-- Tài khoản đã khóa, tạm ngưng, chưa kích hoạt hoặc đang chờ xác minh.
-- Tài khoản đã xóa nhưng còn tham chiếu trong hệ thống lưu trữ hoặc tích hợp.
+- Customer, employee, administrator, and vendor accounts.
+- Accounts scoped by tenant, organization, team, or workspace.
+- Federated identities via SSO, SAML, OpenID Connect, or OAuth.
+- Service accounts, workload identities, and API clients.
+- Locked, suspended, unactivated, or verification-pending accounts.
+- Deleted accounts still carrying references in archives or integrations.
 
-Không phải mọi trạng thái tài khoản đều cần được công bố cho người gọi. Chẳng hạn, một hệ thống có thể cần thông báo chung rằng yêu cầu khôi phục đã được tiếp nhận, trong khi chỉ gửi email tới địa chỉ đã đăng ký. Người gửi không cần biết địa chỉ đó có tồn tại hay không để hoàn tất thao tác ban đầu.
+Not every account status needs disclosure to callers. For instance, a system may return a generic confirmation that a recovery request was received while dispatching emails solely to registered addresses. The sender does not need to know whether the address exists to complete the initial step.
 
-Rủi ro tăng khi danh tính có quyền cao, gắn với dữ liệu nhạy cảm, dùng chung giữa nhiều dịch vụ hoặc được liên kết với quy trình hỗ trợ và khôi phục. Việc xác nhận một email quản trị tồn tại có thể giúp kẻ tấn công tập trung phishing vào nhóm có quyền cao.
+Risk rises when identities hold high privileges, tie to sensitive data, span multiple services, or connect to support and recovery workflows. Confirming an admin email exists lets attackers focus phishing on high-privilege targets.
 
-## 3. Các điểm thường làm lộ sự tồn tại của tài khoản
+## 3. Points that commonly leak account existence
 
-| Điểm tiếp xúc | Dấu hiệu rò rỉ thường gặp | Điều cần xem xét |
+| Touchpoint | Common leakage signals | Aspects to examine |
 |---|---|---|
-| Đăng nhập | “Người dùng không tồn tại” khác “Mật khẩu sai” | Nội dung, status code, redirect, thời gian và cookie |
-| Quên mật khẩu | Chỉ báo email đã đăng ký hoặc chưa đăng ký | Thông báo, thời gian xử lý, mã phản hồi và việc gửi thư |
-| Đăng ký | Báo địa chỉ đã được sử dụng | Cách xử lý tài khoản trùng, địa chỉ đã xác minh và địa chỉ chờ xác minh |
-| Mời thành viên | Cho biết email đã là thành viên của tổ chức khác | Trạng thái tồn tại trong tenant và khả năng phát hiện quan hệ tổ chức |
-| Khôi phục MFA | Cho biết tài khoản có bật MFA hoặc loại yếu tố đang dùng | Thông báo, lựa chọn khôi phục và trạng thái thiết bị |
-| Tra cứu hồ sơ | Trả về tên, avatar, mã người dùng hoặc trạng thái tài khoản | Quyền xem hồ sơ, khả năng tìm kiếm hàng loạt và phân tách tenant |
-| API và GraphQL | Khác biệt giữa user ID hợp lệ và không hợp lệ | Mã lỗi, cấu trúc JSON, trường dữ liệu và quyền truy cập đối tượng |
-| SSO/federation | Lỗi khác nhau theo danh tính có trong IdP | Error code, error description, redirect và thông tin tenant |
-| Hỗ trợ khách hàng | Quy trình tra cứu xác nhận email hoặc số điện thoại | Kịch bản tổng đài, chat, ticket và xác minh người yêu cầu |
-| Đồng bộ danh bạ | Cho biết liên hệ nào đang dùng dịch vụ | Quyền truy cập danh bạ, đồng bộ theo lô và phản hồi từng phần tử |
-| Webhook/invitation | Phản hồi khác nhau theo người nhận | Trạng thái xử lý, callback và sự kiện phát sinh |
+| Login | "User does not exist" vs. "Wrong password" | Body content, status code, redirects, timing, and cookies |
+| Forgot password | Indicating registered vs. unregistered email | Messaging, processing time, response codes, and mail dispatch |
+| Registration | Reporting address already in use | Handling duplicate accounts, verified vs. pending addresses |
+| Member invitation | Revealing email already belongs to another org | Existence state within tenant and org-relationship exposure |
+| MFA recovery | Revealing whether MFA is enabled or which factor type is active | Messaging, recovery options, and device state |
+| Profile lookup | Returning name, avatar, user ID, or account status | Profile read authorization, bulk search, and tenant isolation |
+| API and GraphQL | Discrepancies between valid and invalid user IDs | Error codes, JSON structure, data fields, and object authorization |
+| SSO/federation | Distinct errors depending on IdP identity presence | Error codes, error descriptions, redirects, and tenant info |
+| Customer support | Lookup scripts confirming email or phone number | Call center, chat, ticket scripts, and requester verification |
+| Contact sync | Revealing which contacts use the service | Contacts access permissions, batch sync, and per-item responses |
+| Webhooks/invitations | Responses varying by recipient | Processing status, callbacks, and emitted events |
 
-Một hệ thống có thể che thông tin ở trang đăng nhập nhưng vẫn để lộ trạng thái tài khoản qua API khôi phục hoặc trang mời thành viên. Vì vậy, đánh giá phải bao phủ các quy trình cùng sử dụng danh tính và cùng kho tài khoản.
+A system might mask details on the login page yet leak account state through the recovery API or member invitation page. Assessments must therefore cover all workflows sharing the same identities and account store.
 
-## 4. Các loại tín hiệu enumeration
+## 4. Types of enumeration signals
 
-### 4.1. Nội dung và cấu trúc phản hồi
+### 4.1. Response content and structure
 
-Những khác biệt dễ nhận thấy gồm câu thông báo, tiêu đề trang, mã lỗi ứng dụng, JSON field, độ dài nội dung, liên kết trợ giúp và tên bước tiếp theo. Chỉ thay câu chữ nhưng vẫn trả về một trường như `user_exists: true` thì vẫn rò rỉ.
+Obvious differences include message wording, page titles, app error codes, JSON fields, content length, help links, and next-step names. Changing error prose while leaving a field like `user_exists: true` still leaks.
 
-Ví dụ về hai phản hồi không an toàn:
+Example of two insecure responses:
 
 ```http
 HTTP/1.1 404 Not Found
@@ -88,244 +88,244 @@ Content-Type: application/json
 {"error":"invalid_password"}
 ```
 
-Người gọi có thể phân biệt trạng thái tài khoản mà không cần đoán mật khẩu. Với giao diện web, cùng vấn đề có thể xuất hiện qua thông báo, trạng thái nút, form hoặc đường dẫn được chuyển tới.
+Callers can differentiate account status without guessing passwords. On web UIs, the same issue surfaces via messages, button states, forms, or destination paths.
 
-### 4.2. Mã trạng thái, redirect và header
+### 4.2. Status codes, redirects, and headers
 
-Phản hồi có thể cùng nội dung nhìn thấy nhưng khác status code, redirect, `Location`, `Set-Cookie`, header tùy chỉnh hoặc cache behavior. Ví dụ, tài khoản có tồn tại được chuyển tới trang nhập MFA, còn tài khoản không tồn tại quay lại trang đăng nhập. Sự khác biệt trong redirect đã tiết lộ thông tin.
+Responses may share identical visible text yet differ in status codes, redirects, `Location`, `Set-Cookie`, custom headers, or cache behavior. For instance, an existing account redirects to an MFA prompt while a non-existing one returns to the login page. That redirect difference already discloses state.
 
-Khi kiểm tra, hãy xem toàn bộ chuỗi phản hồi và redirect, không chỉ nội dung cuối cùng trong trình duyệt. Kiểm tra cả response header, cookie và cache control. Thông tin danh tính không nên bị lưu trong cache công khai hoặc được chia sẻ giữa các phiên.
+When testing, inspect the entire response and redirect chain, not just the final rendered browser view. Check response headers, cookies, and cache controls. Identity info must not be cached publicly or shared across sessions.
 
-### 4.3. Thời gian phản hồi
+### 4.3. Response timing
 
-Một hệ thống có thể trả cùng câu thông báo nhưng xử lý hai trường hợp theo hai đường mã khác nhau. Với tài khoản tồn tại, hệ thống có thể truy vấn kho dữ liệu, kiểm tra trạng thái, băm mật khẩu hoặc tạo phiên; với tài khoản không tồn tại, hệ thống trả về ngay. Chênh lệch thời gian lặp lại có thể trở thành tín hiệu.
+A system may return identical messages yet execute different code paths. For existing accounts, it may query the datastore, check status, hash passwords, or build sessions; for non-existing accounts, it returns immediately. Reproducible timing gaps become an observable signal.
 
-Đo thời gian cần thận trọng vì mạng, tải hệ thống, cache và vị trí kiểm thử tạo nhiễu. Không kết luận từ một mẫu đơn lẻ. Trong môi trường thử nghiệm được phép, so sánh nhiều lần với số lượng nhỏ, cùng điều kiện và cùng đường mạng; dùng trung vị và phân bố thay vì chỉ so sánh một giá trị trung bình.
+Measure timing cautiously because network jitter, system load, caching, and test location inject noise. Never conclude from a single sample. In authorized test environments, compare a small set of samples under identical conditions and network paths; evaluate medians and distributions rather than just single averages.
 
-### 4.4. Tác động phụ và thông báo ngoài băng
+### 4.4. Side effects and out-of-band notifications
 
-Một yêu cầu có thể trả phản hồi giống nhau nhưng tạo tác động khác nhau. Ví dụ, email chỉ được gửi khi tài khoản tồn tại; một webhook chỉ phát sinh với người dùng hợp lệ; hoặc một bản ghi audit chỉ được tạo trong một nhánh xử lý. Người kiểm thử có thể quan sát tác động đó nếu có quyền truy cập vào hộp thư hoặc log thử nghiệm.
+A request may return identical responses yet trigger different side effects. For instance, an email is sent only when the account exists; a webhook fires only for valid users; or an audit record is created only in one branch. Testers can observe these side effects if they have access to test mailboxes or logs.
 
-Trong môi trường thật, việc thử có thể gửi email/SMS tới người dùng không liên quan, gây nhầm lẫn hoặc làm lộ rằng họ có tài khoản. Hãy dùng hộp thư và số điện thoại thử nghiệm do tổ chức kiểm soát, tắt gửi ra ngoài khi có thể, và ghi rõ mọi tác động phụ được cho phép.
+In live environments, probing can send emails/SMS to uninvolved real users, causing confusion or disclosing they hold accounts. Use organization-controlled test mailboxes and phone numbers, disable external delivery where possible, and document all permitted side effects.
 
-## 5. Mô hình đe dọa và tác động
+## 5. Threat model and impact
 
-Một đường tấn công điển hình có thể diễn ra như sau:
+A typical attack path may unfold as follows:
 
-1. Kẻ tấn công thu thập một tập email hoặc tên đăng nhập từ nguồn công khai.
-2. Một điểm đăng nhập hoặc khôi phục tiết lộ tài khoản nào đang tồn tại.
-3. Danh sách được làm sạch, phân nhóm theo tổ chức, vai trò hoặc miền email.
-4. Danh sách được sử dụng cho phishing, credential stuffing, password spraying hoặc lừa đảo hỗ trợ.
-5. Nếu một tài khoản bị chiếm, quyền và quan hệ phụ thuộc của tài khoản có thể mở đường tới dữ liệu hoặc hệ thống khác.
+1. Attacker gathers a set of emails or usernames from public sources.
+2. A login or recovery touchpoint reveals which accounts exist.
+3. The list is cleaned and grouped by organization, role, or email domain.
+4. The list fuels phishing, credential stuffing, password spraying, or support scams.
+5. If an account is compromised, its privileges and dependencies unlock other data or systems.
 
-Tác động của enumeration phụ thuộc vào chất lượng dữ liệu lộ ra và các bước tiếp theo có thể thực hiện. Các yếu tố cần đánh giá:
+Enumeration impact depends on the richness of leaked data and feasible follow-on steps. Factors to assess:
 
-- Danh tính là tài khoản khách hàng, nhân viên, quản trị viên hay tài khoản dịch vụ.
-- Thông tin bị tiết lộ chỉ là tồn tại hay còn bao gồm tenant, trạng thái, vai trò và phương thức MFA.
-- Có thể dò tìm ở quy mô lớn hay bị giới hạn bởi xác thực, tốc độ và kiểm soát chống bot.
-- Dữ liệu có thể liên kết với thông tin cá nhân, dữ liệu công khai hoặc thông tin từ vi phạm trước đó không.
-- Tài khoản có quyền truy cập hệ thống quan trọng, dữ liệu nhạy cảm hoặc chức năng khôi phục tài khoản khác không.
-- Kẻ tấn công có thể lặp lại hành vi qua nhiều IP, thiết bị, tenant hoặc API hay không.
+- Whether identities are customer, employee, admin, or service accounts.
+- Whether leakage reveals existence alone or also tenant, status, role, and MFA method.
+- Whether probing scales massively or faces auth, rate, and anti-bot limits.
+- Whether data correlates with PII, public info, or prior breach data.
+- Whether accounts access critical systems, sensitive data, or recovery functions for other accounts.
+- Whether attackers can repeat probes across multiple IPs, devices, tenants, or APIs.
 
-| Mức tham khảo | Điều kiện điển hình | Ưu tiên xử lý |
+| Reference tier | Typical conditions | Remediation priority |
 |---|---|---|
-| Nghiêm trọng | Có thể xác nhận hàng loạt tài khoản đặc quyền hoặc nhân viên; thông tin lộ hỗ trợ đường chiếm tài khoản trọng yếu; có dấu hiệu khai thác tiếp diễn | Xử lý khẩn, bảo vệ danh tính ưu tiên cao, điều tra hành vi tiếp theo và đánh giá tác động dữ liệu |
-| Cao | Có thể enumeration quy mô lớn trên tài khoản khách hàng/nhân viên; tiết lộ tenant, trạng thái hoặc yếu tố khôi phục | Sửa luồng rò rỉ, giới hạn lạm dụng, rà soát danh tính bị nhắm mục tiêu và tăng giám sát |
-| Trung bình | Có khác biệt phản hồi nhưng cần điều kiện hạn chế hoặc quyền truy cập nhất định | Khắc phục theo thời hạn, kiểm tra các endpoint tương tự và xác minh lại |
-| Thấp | Tín hiệu chỉ xuất hiện trong môi trường hạn chế, dữ liệu thử nghiệm hoặc có thể quan sát bởi người đã được xác thực với quyền phù hợp | Ghi nhận, xác nhận thiết kế và theo dõi thay đổi |
+| Critical | Bulk confirmation of privileged or employee accounts; leaked info supports takeover paths for critical accounts; signs of active exploitation | Urgent remediation, high-priority identity protection, investigate follow-on activity, and assess data impact |
+| High | Large-scale enumeration on customer/employee accounts; exposes tenant, status, or recovery factors | Fix leaking flows, curb abuse, review targeted identities, and elevate monitoring |
+| Medium | Response differences exist under constrained conditions or specific access levels | Remediate per SLA, audit similar endpoints, and retest |
+| Low | Signal appears only in restricted environments, test data, or to authenticated users with proper permissions | Document, confirm design intent, and monitor changes |
 
-Đây là khung tham khảo. Mức độ cuối cùng phải dựa trên chính sách phân loại rủi ro, phạm vi dữ liệu và khả năng khai thác thực tế của tổ chức.
+This is a reference framework. Final ratings must align with the organization's risk classification policy, data scope, and real-world exploitability.
 
-## 6. Chuẩn bị kiểm thử an toàn
+## 6. Preparing for safe testing
 
-User enumeration là chủ đề cần kiểm thử có kiểm soát vì ngay cả một yêu cầu đăng nhập hoặc khôi phục cũng có thể tác động tới người dùng thật. Trước khi bắt đầu, xác nhận:
+User enumeration requires controlled testing because even a single login or recovery request can affect real users. Before starting, confirm:
 
-- Có phê duyệt kiểm thử và phạm vi endpoint, tenant, môi trường rõ ràng.
-- Có ít nhất một tài khoản thử nghiệm hợp lệ và một định danh thử nghiệm chắc chắn không tồn tại.
-- Cả hai định danh đều do nhóm kiểm thử kiểm soát; không sử dụng email hoặc số điện thoại của người thật không liên quan.
-- Tài khoản thử nghiệm có trạng thái phù hợp, ví dụ active, locked hoặc pending, nếu cần kiểm tra từng trạng thái.
-- Hộp thư/SMS nhận thông báo thuộc môi trường kiểm thử; mọi gửi ra ngoài được kiểm soát.
-- Có giới hạn số lần thử, tốc độ, thời gian và đầu mối dừng khẩn cấp.
-- Có cách ghi nhận response, header, thời gian và tác động phụ mà không lưu mật khẩu hoặc token thật.
+- Explicit testing approval and clear endpoint, tenant, and environment scope.
+- At least one valid test account and one guaranteed non-existent test identifier.
+- Both identifiers are controlled by the test team; never use uninvolved real users' emails or phone numbers.
+- Test accounts reflect needed states, such as active, locked, or pending, if testing per state.
+- Mailboxes/SMS receivers belong to the test environment; all external dispatches are controlled.
+- Defined caps on attempts, rate, duration, and an emergency stop contact.
+- A method to record responses, headers, timing, and side effects without storing real passwords or tokens.
 
-Nên tạo ma trận định danh thử nghiệm gồm các trường hợp: tài khoản tồn tại và hoạt động; tài khoản không tồn tại; tài khoản chờ kích hoạt; tài khoản tạm khóa; tài khoản bị vô hiệu hóa; tài khoản thuộc tenant khác; và định danh có cách viết hoa/thường hoặc chuẩn hóa khác nhau nếu hệ thống hỗ trợ các trường hợp đó.
+Build a test identifier matrix covering: active existing account; non-existing account; pending-activation account; temporarily locked account; disabled account; account in another tenant; and identifiers with varying casing or normalization if supported by the system.
 
-Không dùng danh sách email thật để thử hàng loạt. Không thử mật khẩu phổ biến hoặc mật khẩu bị rò rỉ để “xác nhận” tài khoản. Mục tiêu là kiểm tra khả năng phân biệt trạng thái qua phản hồi, không phải xác thực vào tài khoản của người khác.
+Never probe using real email lists. Never test common or breached passwords to "confirm" accounts. The objective is checking whether responses distinguish status, not authenticating into others' accounts.
 
-## 7. Quy trình kiểm tra user enumeration
+## 7. User enumeration testing process
 
-### Bước 1: Lập bản đồ điểm tiếp xúc
+### Step 1: Map touchpoints
 
-Liệt kê các luồng có nhận hoặc tra cứu định danh: đăng nhập, đăng ký, quên mật khẩu, mời thành viên, khôi phục MFA, tìm kiếm hồ sơ, API, SSO và hỗ trợ khách hàng. Với mỗi luồng, ghi URL/route, phương thức HTTP, trường định danh, yêu cầu xác thực, tenant context và nhóm người dùng được phép sử dụng.
+List flows accepting or looking up identifiers: login, registration, forgot password, invitations, MFA recovery, profile search, APIs, SSO, and customer support. For each flow, note URL/route, HTTP method, identifier field, auth requirements, tenant context, and authorized user groups.
 
-### Bước 2: Chọn cặp định danh thử nghiệm
+### Step 2: Select a test identifier pair
 
-Chọn một định danh thử nghiệm tồn tại và một định danh thử nghiệm không tồn tại. Giữ nguyên các điều kiện khác: endpoint, phương thức, payload, header, session, tenant, thiết bị và thời điểm kiểm tra. Chỉ thay đổi trường định danh cần đánh giá.
+Pick one existing test identifier and one non-existing test identifier. Hold all other conditions constant: endpoint, method, payload, headers, session, tenant, device, and test timing. Vary only the identifier field being evaluated.
 
-### Bước 3: Thu thập phản hồi
+### Step 3: Capture responses
 
-Ghi lại status code, body, độ dài body, header, redirect, cookie, thời gian phản hồi và mọi thông báo ngoài băng. Nếu hệ thống có CAPTCHA hoặc rate limit, ghi trạng thái của chúng và không cố vượt qua. Không tiếp tục tăng số lượng yêu cầu khi đã có bằng chứng rõ hoặc xuất hiện tác động không mong muốn.
+Record status codes, bodies, body lengths, headers, redirects, cookies, response times, and any out-of-band messages. If the system enforces CAPTCHA or rate limiting, note their state and do not attempt to bypass them. Stop increasing request volume once clear proof or unintended effects appear.
 
-### Bước 4: So sánh có kiểm soát
+### Step 4: Controlled comparison
 
-So sánh phản hồi của hai định danh. Chuẩn hóa các giá trị biến đổi như request ID, timestamp, nonce và CSRF token trước khi so sánh nội dung. Xác định khác biệt có ý nghĩa về tài khoản, tenant, MFA, trạng thái kích hoạt hoặc quy trình tiếp theo.
+Compare responses for both identifiers. Normalize dynamic values like request IDs, timestamps, nonces, and CSRF tokens before comparing bodies. Pinpoint meaningful differences regarding account, tenant, MFA, activation state, or subsequent workflow steps.
 
-### Bước 5: Kiểm tra tính lặp lại
+### Step 5: Check reproducibility
 
-Nếu chỉ có tín hiệu thời gian hoặc một khác biệt nhỏ, lặp lại một số lượng giới hạn trong điều kiện tương đương. Đánh giá độ ổn định của khác biệt và xem xét nhiễu từ cache, tải máy chủ, kết nối mạng hoặc cơ chế chống bot. Không tạo tải lớn để tăng độ tin cậy thống kê.
+If only timing signals or minor differences appear, repeat a bounded number of times under equivalent conditions. Evaluate stability and noise from caches, server load, network links, or anti-bot layers. Do not generate heavy load just to boost statistical confidence.
 
-### Bước 6: Đánh giá phạm vi ảnh hưởng
+### Step 6: Assess blast radius
 
-Kiểm tra các luồng cùng dùng dịch vụ danh tính hoặc cùng API gateway. Xác định liệu một endpoint đã che thông tin nhưng endpoint khác vẫn để lộ. Chỉ mở rộng trong phạm vi được phê duyệt và sử dụng danh tính thử nghiệm tương ứng.
+Check other flows sharing the identity service or API gateway. Determine whether one endpoint masks info while another leaks it. Expand testing strictly within approved scope using appropriate test identities.
 
-### Bước 7: Ghi nhận và bàn giao
+### Step 7: Document and hand over
 
-Lưu request/response đã loại bỏ bí mật, bằng chứng thời gian, kết quả so sánh, điều kiện kiểm thử và đề xuất khắc phục. Gắn mức độ tin cậy và phân biệt rõ quan sát trực tiếp với suy luận về khả năng khai thác.
+Store redacted requests/responses, timing evidence, comparison results, test conditions, and remediation recommendations. Assign confidence levels and clearly separate direct observations from exploitability inferences.
 
-## 8. Kiểm tra các kênh cụ thể
+## 8. Testing specific channels
 
-### 8.1. Đăng nhập
+### 8.1. Login
 
-Kiểm tra cách ứng dụng phản hồi khi gửi cùng một yêu cầu đăng nhập với định danh thử nghiệm hợp lệ và không hợp lệ. Có thể dùng cùng một mật khẩu giả không có khả năng đăng nhập cho cả hai trường hợp. Không cần thử mật khẩu thật.
+Test how the app responds to identical login requests with valid vs. invalid test identifiers. Use the same dummy, non-loginable password for both cases. Never test real passwords.
 
-Quan sát:
+Observe:
 
-- Thông báo có khác nhau giữa “không tìm thấy tài khoản” và “mật khẩu sai” không?
-- Status code, redirect, header hoặc cookie có khác nhau không?
-- Tài khoản tồn tại có chuyển sang bước MFA hoặc bước xác minh khác không?
-- Thời gian phản hồi có khác biệt ổn định sau khi tính đến nhiễu không?
-- Rate limit có áp dụng đồng nhất theo chính sách cho các trường hợp không?
+- Do messages differ between "account not found" and "wrong password"?
+- Do status codes, redirects, headers, or cookies differ?
+- Does an existing account advance to an MFA or secondary verification step?
+- Do response times differ consistently after accounting for noise?
+- Do rate limits apply uniformly per policy across cases?
 
-Thiết kế an toàn thường trả thông báo chung như “Thông tin đăng nhập không hợp lệ”. Bên trong, hệ thống vẫn ghi nhận nguyên nhân cụ thể vào log bảo mật có kiểm soát để hỗ trợ điều tra.
+Secure designs typically return generic messages like "Invalid login credentials." Internally, systems log exact reasons in access-controlled security logs for investigation.
 
-### 8.2. Quên mật khẩu và khôi phục tài khoản
+### 8.2. Forgot password and account recovery
 
-Đây là điểm rò rỉ phổ biến vì dịch vụ cần quyết định có gửi liên kết hoặc mã khôi phục hay không. Phản hồi công khai nên xác nhận yêu cầu đã được tiếp nhận mà không tiết lộ người nhận có tài khoản hay không.
+This is a common leak point because the service decides whether to send a recovery link or code. Public responses should confirm receipt of the request without disclosing whether the recipient holds an account.
 
-Ví dụ thông báo phù hợp: “Nếu địa chỉ này liên kết với tài khoản, hướng dẫn khôi phục sẽ được gửi theo phương thức đã đăng ký.” Câu trả lời cần nhất quán với cả định danh tồn tại, không tồn tại, bị khóa hoặc chưa kích hoạt, trừ khi có yêu cầu nghiệp vụ và đánh giá quyền riêng tư cho phép thông báo khác.
+Example appropriate message: "If this address is associated with an account, recovery instructions will be sent via the registered method." Answers should remain consistent for existing, non-existing, locked, or unactivated identifiers unless business and privacy reviews dictate otherwise.
 
-Kiểm tra thêm:
+Also check:
 
-- Có khác biệt trong status code, nội dung, redirect hoặc response time không?
-- Mã phản hồi có chứa `user_id`, trạng thái hoặc lý do không gửi thư không?
-- Người gọi có thể suy ra tài khoản qua việc có/không có email hoặc SMS hay không?
-- Endpoint kiểm tra mã khôi phục có tiết lộ trạng thái tài khoản trước khi xác minh người dùng không?
-- Liên kết khôi phục có hết hạn, dùng một lần và gắn với đúng tài khoản không?
+- Do status codes, bodies, redirects, or response times differ?
+- Do response codes contain `user_id`, status, or non-delivery reasons?
+- Can callers infer accounts by email/SMS dispatch presence?
+- Do token-check endpoints disclose account status before verifying the user?
+- Are recovery links expiring, single-use, and bound to the right account?
 
-### 8.3. Đăng ký và mời thành viên
+### 8.3. Registration and member invitations
 
-Biểu mẫu đăng ký có thể tiết lộ email đã tồn tại. Luồng mời thành viên có thể tiết lộ một địa chỉ đã thuộc tenant hoặc một tổ chức khác. Cần kiểm tra phản hồi cho địa chỉ mới, địa chỉ đã đăng ký, địa chỉ đang chờ xác minh và địa chỉ đã được mời.
+Signup forms can expose existing emails. Invitation flows can reveal an address already belongs to a tenant or another org. Check responses for new addresses, registered addresses, verification-pending addresses, and already-invited addresses.
 
-Một thiết kế có thể trả thông báo chung “Nếu có thể gửi lời mời, người nhận sẽ nhận được hướng dẫn”. Sau đó hệ thống xử lý trùng lặp và quyền tenant ở phía máy chủ, đồng thời cung cấp đường đi an toàn để người dùng đăng nhập hoặc yêu cầu hỗ trợ khi phù hợp.
+A design may return a generic message: "If an invitation can be sent, the recipient will receive instructions." Server-side, the system handles duplicates and tenant permissions while offering safe paths to log in or contact support when appropriate.
 
-Không được làm suy yếu quy tắc duy nhất của tài khoản, quyền sở hữu email hoặc kiểm tra tenant chỉ để tạo phản hồi chung. Phản hồi trung lập cần đi cùng xử lý nghiệp vụ chính xác ở phía máy chủ.
+Never weaken account uniqueness rules, email ownership, or tenant checks solely to produce generic responses. Neutral messaging must pair with accurate server-side business logic.
 
-### 8.4. MFA và khôi phục yếu tố xác thực
+### 8.4. MFA and factor recovery
 
-Luồng khôi phục có thể tiết lộ tài khoản có bật MFA, dùng SMS hay ứng dụng xác thực, có số điện thoại đã đăng ký hoặc có khóa bảo mật hay không. Thông tin này có thể giúp kẻ tấn công chọn phương pháp lừa đảo phù hợp.
+Recovery flows can expose whether an account uses MFA, relies on SMS or authenticator apps, has a registered phone number, or uses security keys. This aids attackers in tailoring phishing campaigns.
 
-Trước khi xác minh danh tính, giao diện nên hạn chế thông tin về yếu tố đã đăng ký. Sau khi người dùng chứng minh quyền kiểm soát tài khoản theo quy trình, hệ thống có thể hiển thị lựa chọn khôi phục đã che một phần và phù hợp với chính sách. Mọi thay đổi MFA cần có xác minh bổ sung, thông báo bảo mật và log kiểm toán.
+Prior to identity verification, interfaces should minimize disclosure of enrolled factors. Once the user proves account control per workflow, partially masked recovery options aligned with policy can be shown. Every MFA change needs extra verification, security notifications, and audit logging.
 
-### 8.5. API, GraphQL và tra cứu hồ sơ
+### 8.5. APIs, GraphQL, and profile lookups
 
-API có thể tiết lộ sự tồn tại của người dùng qua mã lỗi, trường JSON hoặc thời gian xử lý. Ví dụ, `GET /users/{id}` có thể trả 404 cho ID không tồn tại nhưng 403 cho ID tồn tại mà người gọi không có quyền. Điều này tạo ra một oracle để dò ID.
+APIs can leak user existence via error codes, JSON fields, or processing times. For instance, `GET /users/{id}` might return 404 for non-existent IDs yet 403 for existing IDs the caller lacks rights to view. This creates an ID-probing oracle.
 
-Hãy đánh giá:
+Evaluate:
 
-- API có cần công bố sự khác biệt giữa không tồn tại và không được phép hay không.
-- Có kiểm tra quyền ở cấp đối tượng, tenant và trường dữ liệu không.
-- Endpoint tìm kiếm có giới hạn kết quả, phân trang, tốc độ và trường được trả về không.
-- GraphQL có thể dùng truy vấn hoặc lỗi để xác nhận user, membership hay email không.
-- API có phản hồi đồng nhất khi đối tượng nằm ngoài tenant không.
+- Whether the API needs to expose differences between non-existent and unauthorized.
+- Whether authorization checks apply at object, tenant, and field levels.
+- Whether search endpoints enforce result caps, pagination, rate limits, and field filtering.
+- Whether GraphQL queries or errors confirm users, memberships, or emails.
+- Whether APIs respond uniformly when targets sit outside the caller's tenant.
 
-Thông báo lỗi nên cung cấp đủ thông tin cho người dùng hợp lệ nhưng không tạo khả năng tra cứu tài khoản cho người không có quyền. Với endpoint quản trị, có thể hiển thị trạng thái chi tiết cho người đã được xác thực và được cấp quyền phù hợp.
+Error messages should help legitimate users without creating an account-lookup oracle for unauthorized callers. Admin endpoints may return detailed status to properly authenticated and authorized personnel.
 
-### 8.6. SSO, federation và tenant discovery
+### 8.6. SSO, federation, and tenant discovery
 
-Trang chọn nhà cung cấp danh tính, tenant discovery và endpoint federation có thể tiết lộ tổ chức hoặc domain email đang dùng dịch vụ. Các lỗi OIDC/SAML hoặc thông báo từ IdP cũng có thể xác nhận một danh tính đã được provision.
+Identity provider selection screens, tenant discovery, and federation endpoints can reveal which organizations or email domains use a service. OIDC/SAML errors or IdP messages can also confirm whether an identity is provisioned.
 
-Kiểm tra các trường `error`, `error_description`, redirect URI, login hint và thông tin tenant trong phản hồi. Tránh đưa lý do nội bộ hoặc trạng thái provisioning nhạy cảm vào thông báo dành cho người chưa xác thực. Luồng SSO phải giữ nguyên xác minh issuer, audience, chữ ký, state, nonce và chính sách liên kết tài khoản; xử lý enumeration không được làm suy yếu các kiểm tra giao thức.
+Check `error`, `error_description`, redirect URIs, login hints, and tenant info in responses. Avoid exposing internal reasons or sensitive provisioning states to unauthenticated callers. SSO flows must preserve validation of issuer, audience, signatures, state, nonce, and account-linking policies; anti-enumeration measures must never weaken protocol validations.
 
-### 8.7. Hỗ trợ khách hàng và kênh ngoài ứng dụng
+### 8.7. Customer support and out-of-band channels
 
-Nhân viên hỗ trợ có thể vô tình xác nhận tài khoản qua email, số điện thoại, ticket, chat hoặc câu hỏi “địa chỉ này có đăng ký không?”. Cần có kịch bản hỗ trợ thống nhất, xác minh danh tính người yêu cầu trước khi tiết lộ trạng thái và giới hạn thông tin hiển thị theo vai trò.
+Support staff may accidentally confirm accounts via email, phone, tickets, chat, or questions like "is this address registered?" Establish consistent support scripts, verify requester identity before disclosing status, and scope visibility by role.
 
-Đánh giá cả tài liệu nội bộ, công cụ CRM và quyền tìm kiếm của nhân viên. Log truy cập hồ sơ cần cho phép truy vết việc tra cứu bất thường. Không hiển thị danh sách người dùng hoặc kết quả tìm kiếm rộng cho vai trò chỉ cần xử lý một trường hợp hỗ trợ.
+Assess internal docs, CRM tools, and staff search privileges. Profile-access logs must support tracing abnormal lookups. Do not display full user lists or broad search results to roles handling single support cases.
 
-## 9. Thiết kế phản hồi chống enumeration
+## 9. Designing anti-enumeration responses
 
-Mục tiêu là giảm thông tin mà người gọi không có quyền có thể suy ra, trong khi vẫn giữ trải nghiệm hợp lý và hỗ trợ vận hành.
+The goal is reducing what unauthorized callers can infer while preserving usability and operational support.
 
-### 9.1. Phản hồi công khai nhất quán
+### 9.1. Consistent public responses
 
-Với các trạng thái tài khoản không cần tiết lộ, dùng cùng kiểu thông báo, cấu trúc body, status code và luồng điều hướng. Không để một nhánh trả `404`, nhánh khác trả `200` hoặc một trường JSON chỉ xuất hiện khi tài khoản tồn tại.
+For account statuses that should stay hidden, use identical message text, body structure, status codes, and navigation flows. Never let one branch return `404`, another `200`, or include a JSON field only when the account exists.
 
-Nhất quán không chỉ là thay câu chữ. Cần xem xét cả header, cookie, redirect, kích thước phản hồi, metadata, cache và các thông báo ngoài băng.
+Consistency extends beyond wording. Check headers, cookies, redirects, response sizes, metadata, caching, and out-of-band notifications.
 
-### 9.2. Xử lý thời gian cẩn thận
+### 9.2. Careful timing handling
 
-Thiết kế đường xử lý có chi phí tương đương cho trường hợp có và không có tài khoản. Ví dụ, có thể thực hiện thao tác băm giả với cấu hình tương đương khi tài khoản không tồn tại, hoặc đưa yêu cầu vào một quy trình xử lý bất đồng bộ có phản hồi ban đầu thống nhất.
+Design execution paths with comparable cost for existing and non-existing accounts. For example, run a dummy hash of equivalent cost when an account does not exist, or hand requests off to an asynchronous workflow with a uniform initial response.
 
-Không dựa hoàn toàn vào việc thêm độ trễ cố định. Độ trễ có thể bị đo trung bình, làm giảm hiệu năng hoặc bị vượt qua bởi số mẫu đủ lớn. Cần kiểm tra khác biệt từ toàn bộ đường xử lý, bao gồm cache, truy vấn cơ sở dữ liệu và dịch vụ bên ngoài.
+Do not rely solely on fixed artificial delays. Fixed delays can be averaged out, degrade performance, or be bypassed with large sample counts. Inspect timing across the entire path, including caches, database queries, and external services.
 
-### 9.3. Tách phản hồi công khai khỏi chi tiết nội bộ
+### 9.3. Separating public responses from internal details
 
-Phản hồi cho người gọi nên trung lập; log nội bộ có thể ghi nguyên nhân cụ thể như `unknown_principal`, `invalid_secret`, `account_locked` hoặc `mfa_required`. Log cần có quyền truy cập hạn chế, thời gian lưu phù hợp và không ghi mật khẩu, token hoặc mã khôi phục.
+Public caller responses should stay neutral; internal logs can record specific causes like `unknown_principal`, `invalid_secret`, `account_locked`, or `mfa_required`. Logs require restricted access, proper retention, and exclusion of passwords, tokens, or recovery codes.
 
-Không trả các mã lỗi nội bộ hoặc thông báo từ thư viện xác thực trực tiếp cho người dùng. Ánh xạ lỗi qua lớp ứng dụng để kiểm soát thông tin công bố.
+Never return internal error codes or auth-library messages directly to users. Map errors through an application layer to govern public disclosures.
 
-### 9.4. Giữ an toàn cho quy trình khôi phục
+### 9.4. Keeping recovery workflows safe
 
-Thông báo chung không được làm mất khả năng khôi phục của người dùng hợp lệ. Cung cấp hướng dẫn rõ ràng về thời gian chờ, kiểm tra thư rác, phương thức hỗ trợ và cách xác minh danh tính khi không còn truy cập email. Bảo vệ quy trình hỗ trợ bằng xác minh bổ sung để tránh biến tổng đài thành kênh enumeration hoặc account takeover.
+Generic messages must not block legitimate users from recovering accounts. Provide clear instructions on wait times, checking spam folders, support options, and verifying identity when email access is lost. Protect support flows with extra verification to avoid turning call centers into enumeration or takeover channels.
 
-## 10. Giới hạn lạm dụng và bảo vệ dịch vụ
+## 10. Abuse rate limiting and service protection
 
-Rate limiting là một lớp giảm thiểu quan trọng nhưng cần thiết kế nhiều chiều. Chỉ giới hạn theo IP có thể không đủ khi lưu lượng đến từ nhiều địa chỉ; chỉ giới hạn theo tài khoản có thể bị lợi dụng để khóa tài khoản của nạn nhân.
+Rate limiting is an essential mitigation layer requiring multi-dimensional design. IP-only limits fail against distributed traffic; account-only limits can be abused to lock out victims.
 
-Các tín hiệu có thể dùng để áp dụng kiểm soát thích hợp:
+Signals to apply appropriate controls:
 
-- Số yêu cầu theo IP, subnet, thiết bị, session, tenant và endpoint.
-- Số định danh duy nhất được thử trong một cửa sổ thời gian.
-- Tỷ lệ định danh không tồn tại hoặc yêu cầu khôi phục bất thường.
-- Hành vi phân tán: nhiều nguồn cùng thử một tập tài khoản hoặc một nguồn thử nhiều tenant.
-- Tốc độ tạo tài khoản, gửi lời mời, yêu cầu email/SMS hoặc tra cứu hồ sơ.
-- Dấu hiệu tự động hóa và mức rủi ro của thiết bị hoặc phiên.
+- Request counts by IP, subnet, device, session, tenant, and endpoint.
+- Unique identifiers probed within a time window.
+- High ratios of non-existent identifiers or abnormal recovery requests.
+- Distributed behavior: multiple sources probing one account set or one source probing multiple tenants.
+- Rates of account creation, invitations, email/SMS requests, or profile lookups.
+- Automation indicators and device or session risk scores.
 
-Biện pháp có thể gồm quota, throttling tăng dần, CAPTCHA thích ứng, xác minh bổ sung, giới hạn kết quả tìm kiếm, phát hiện bot và chặn tạm thời theo rủi ro. CAPTCHA không nên là kiểm soát duy nhất vì có thể ảnh hưởng khả năng tiếp cận và không ngăn được mọi hình thức tự động hóa.
+Controls may include quotas, progressive throttling, adaptive CAPTCHA, step-up verification, search result caps, bot detection, and risk-based temporary blocks. CAPTCHA should never be the sole control because it impacts accessibility and fails to stop all automation.
 
-Tránh dùng khóa tài khoản ngay sau một số lần đăng nhập sai làm biện pháp duy nhất. Kẻ tấn công có thể cố tình khóa tài khoản của người khác. Có thể áp dụng giới hạn thử theo nhiều chiều, backoff, xác minh tăng cường và thông báo cho chủ tài khoản khi phát hiện rủi ro.
+Avoid immediate account lockouts after a few wrong logins as the sole defense. Attackers can deliberately lock out others' accounts. Combine multi-dimensional attempt caps, backoff, step-up checks, and owner alerts on risk detection.
 
-## 11. Giám sát và phát hiện hành vi enumeration
+## 11. Monitoring and detecting enumeration behavior
 
-Giám sát nên tập trung vào hành vi và mối tương quan giữa các endpoint. Một yêu cầu đơn lẻ tới trang đăng nhập thường không đủ để kết luận. Một chuỗi hoạt động thử nhiều định danh khác nhau, sau đó chuyển sang khôi phục mật khẩu hoặc SSO, có thể đáng chú ý hơn.
+Monitoring should focus on behavior and cross-endpoint correlation. A single request to a login page rarely proves anything. A sequence probing multiple identifiers followed by password reset or SSO is far more telling.
 
-Các dấu hiệu nên theo dõi:
+Indicators to track:
 
-- Một nguồn gửi yêu cầu với nhiều username/email khác nhau trong thời gian ngắn.
-- Nhiều nguồn phân tán cùng thử một nhóm định danh.
-- Tỷ lệ cao giữa tài khoản không tồn tại và tổng yêu cầu.
-- Nhiều lần gọi login, registration, password reset hoặc MFA recovery theo một chuỗi có hệ thống.
-- Số lượng email/SMS được yêu cầu bất thường hoặc tăng nhanh theo tenant.
-- Truy vấn API tìm kiếm người dùng hoặc profile với ID tăng tuần tự.
-- Thay đổi đột ngột về user-agent, thiết bị, ASN hoặc vị trí mạng so với hành vi bình thường.
-- Nhiều lỗi xác thực trước một lần đăng nhập thành công hoặc một yêu cầu đổi yếu tố MFA.
+- Single source sending requests with many distinct usernames/emails in a short span.
+- Multiple distributed sources probing a shared set of identifiers.
+- High ratio of non-existent accounts relative to total requests.
+- Systematic sequences calling login, registration, password reset, or MFA recovery.
+- Unusual spikes or volumes of email/SMS requests per tenant.
+- User search or profile API queries iterating sequential IDs.
+- Abrupt shifts in user-agent, device, ASN, or network origin compared to baseline.
+- Numerous auth failures preceding one successful login or MFA factor change.
 
-Log bảo mật nên lưu endpoint, thời gian, kết quả tổng quát, nguồn yêu cầu, request ID và tín hiệu rủi ro. Không lưu mật khẩu, bearer token, mã OTP, recovery code hoặc nội dung bí mật. Với username/email, áp dụng masking, hashing có kiểm soát hoặc tokenization theo nhu cầu điều tra và chính sách lưu giữ.
+Security logs should capture endpoint, timestamp, high-level outcome, request source, request ID, and risk signals. Exclude passwords, bearer tokens, OTPs, recovery codes, and secret payloads. For usernames/emails, apply masking, keyed hashing, or tokenization aligned with investigation needs and retention rules.
 
-Phân tích theo tenant và loại tài khoản giúp tránh nhầm lẫn giữa hoạt động hỗ trợ hợp lệ với enumeration. Cảnh báo cần có ngưỡng, ngữ cảnh và bước xác minh để giảm false positive.
+Analyze per tenant and account class to avoid confusing legitimate support traffic with enumeration. Alerts need thresholds, context, and verification steps to minimize false positives.
 
-## 12. Ví dụ thiết kế API phản hồi trung lập
+## 12. Example neutral API response design
 
-Một endpoint khôi phục có thể nhận địa chỉ email. Thiết kế không an toàn trả trạng thái tài khoản trực tiếp:
+A recovery endpoint receives an email address. An insecure design directly returns account status:
 
 ```json
 {
   "status": "account_not_found",
-  "message": "Email chưa được đăng ký"
+  "message": "Email is not registered"
 }
 ```
 
-Phản hồi trung lập có thể có dạng:
+A neutral response may look like:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -333,11 +333,11 @@ Content-Type: application/json
 Cache-Control: no-store
 
 {
-  "message": "Nếu địa chỉ này liên kết với tài khoản, hướng dẫn sẽ được gửi theo phương thức đã đăng ký."
+  "message": "If this address is associated with an account, instructions will be sent via the registered method."
 }
 ```
 
-Phía máy chủ xử lý theo quy trình riêng:
+Server-side processing follows a separate workflow:
 
 ```text
 receive recovery request
@@ -353,147 +353,147 @@ worker:
     record a protected audit event
 ```
 
-Đây là mô hình minh họa, không phải mã triển khai hoàn chỉnh. Hệ thống thực tế cần chống gửi trùng, bảo vệ hàng đợi, giới hạn tốc độ, bảo vệ token, kiểm soát lỗi nhà cung cấp và bảo đảm không tạo side channel qua thời gian xử lý hoặc trạng thái tác vụ.
+This is an illustrative pattern, not complete production code. Real systems must prevent duplicate dispatches, protect queues, rate limit, secure tokens, handle provider errors, and ensure processing times or task statuses do not reintroduce side channels.
 
-## 13. Chuẩn hóa định danh và tránh khác biệt ngoài ý muốn
+## 13. Identifier canonicalization and avoiding unintended disparities
 
-Email, username và số điện thoại có thể có quy tắc chuẩn hóa khác nhau. Nếu endpoint đăng nhập coi email không phân biệt chữ hoa/thường nhưng endpoint khôi phục lại phân biệt, người dùng có thể nhận kết quả khác nhau và tạo tín hiệu enumeration.
+Emails, usernames, and phone numbers may follow differing normalization rules. If login treats emails case-insensitively while recovery is case-sensitive, users get differing results that leak enumeration signals.
 
-Các khía cạnh cần xem xét:
+Aspects to align:
 
-- Quy tắc chữ hoa/thường và chuẩn hóa Unicode.
-- Khoảng trắng ở đầu/cuối, ký tự không hợp lệ và cách xử lý dấu phân cách.
-- Domain email quốc tế hóa và chuyển đổi IDN.
-- Quy tắc alias email do nhà cung cấp hỗ trợ; không tự suy luận rằng mọi dấu `+` hoặc dấu chấm đều tương đương.
-- Chuẩn hóa số điện thoại theo mã quốc gia và định dạng E.164.
-- Tên đăng nhập cũ, bí danh và danh tính liên kết.
-- Trạng thái tài khoản trùng, hợp nhất hoặc chuyển tenant.
+- Case sensitivity and Unicode normalization.
+- Leading/trailing whitespace, invalid characters, and delimiter handling.
+- Internationalized email domains and IDN conversion.
+- Provider-supported email aliasing; never assume `+` signs or dots are universally equivalent.
+- Phone number normalization with country codes and E.164 formatting.
+- Legacy usernames, aliases, and federated identities.
+- Duplicate, merged, or tenant-migrated account states.
 
-Quy tắc canonicalization phải nhất quán giữa đăng ký, đăng nhập, khôi phục, provisioning và API. Không tự ý thay đổi cách chuẩn hóa đang dùng trong sản xuất vì có thể làm hai tài khoản khác nhau bị nhập làm một hoặc khiến người dùng mất quyền truy cập. Thay đổi cần được thiết kế, di trú và kiểm thử theo quy trình quản lý thay đổi.
+Canonicalization rules must stay consistent across registration, login, recovery, provisioning, and APIs. Never abruptly alter production normalization rules, as doing so can merge distinct accounts or lock out users. Design, migrate, and test normalization changes under formal change management.
 
-## 14. Tình huống thực hành: endpoint khôi phục tiết lộ email
+## 14. Practical scenario: recovery endpoint leaking emails
 
-Một ứng dụng SaaS cung cấp trang “Quên mật khẩu”. Nhóm kiểm thử được giao hai địa chỉ thử nghiệm: một email thuộc tài khoản lab đang hoạt động và một email giả lập chưa được đăng ký. Phạm vi cho phép kiểm tra giao diện và API trong môi trường staging; mọi email được chuyển vào mail sink của nhóm.
+A SaaS application provides a "Forgot password" page. The test team is assigned two test addresses: one belonging to an active lab account and one synthetic unregistered email. Scope permits testing UI and API in staging; all emails route to the team's mail sink.
 
-### Bước 1: Ghi nhận phản hồi ban đầu
+### Step 1: Record initial responses
 
-Với email đã đăng ký, endpoint trả HTTP 200 và thông báo “Hướng dẫn đã được gửi”. Với email không tồn tại, endpoint trả HTTP 404 và thông báo “Không tìm thấy tài khoản”. Phần body còn chứa hai mã lỗi khác nhau. Đây là bằng chứng trực tiếp về user enumeration.
+For the registered email, the endpoint returns HTTP 200 and "Instructions sent." For the non-existent email, it returns HTTP 404 and "Account not found." The body also includes two distinct error codes. This is direct evidence of user enumeration.
 
-### Bước 2: Xem xét tác động phụ
+### Step 2: Inspect side effects
 
-Mail sink nhận thư chỉ với địa chỉ đã đăng ký. Nhóm ghi nhận tác động này trong phạm vi staging. Họ không thử địa chỉ của nhân viên hoặc khách hàng thật. Nhóm cũng kiểm tra header và thời gian phản hồi; chênh lệch thời gian không ổn định nên không được dùng làm bằng chứng chính.
+The mail sink receives mail exclusively for the registered address. The team documents this within staging scope without probing real employee or customer addresses. They also inspect headers and response times; timing variations are noisy and omitted as primary proof.
 
-### Bước 3: Xác định phạm vi liên quan
+### Step 3: Identify related scope
 
-Nhóm rà soát các endpoint login, registration và MFA recovery trong cùng ứng dụng. Login đã dùng thông báo chung, nhưng registration trả “Email đã được sử dụng”. MFA recovery cũng trả loại yếu tố đang bật trước khi người dùng chứng minh quyền kiểm soát tài khoản. Nhóm ghi nhận ba điểm cần xử lý, phân biệt mức độ tác động và chủ sở hữu.
+The team audits login, registration, and MFA recovery endpoints in the same app. Login already returns generic messages, but registration returns "Email already in use." MFA recovery also exposes active factor types before the user proves account control. The team logs three issues, separating impact levels and owners.
 
-### Bước 4: Khắc phục
+### Step 4: Remediation
 
-Nhóm phát triển chuẩn hóa phản hồi công khai của recovery thành HTTP 202 với cùng cấu trúc body và `Cache-Control: no-store`. Công việc gửi thư được chuyển sang worker bất đồng bộ. Registration hiển thị hướng dẫn trung lập và cung cấp liên kết đăng nhập/khôi phục. MFA recovery chỉ hiển thị lựa chọn đã che sau khi người dùng hoàn tất bước xác minh phù hợp.
+Developers standardize public recovery responses to HTTP 202 with uniform body structure and `Cache-Control: no-store`. Mail dispatch moves to an asynchronous worker. Registration displays neutral guidance offering login/recovery links. MFA recovery shows masked options only after the user passes appropriate verification.
 
-Nhóm bổ sung rate limit theo IP, session và tenant, đồng thời phát hiện yêu cầu gửi tới nhiều định danh khác nhau. Họ bảo đảm giới hạn không khóa tài khoản nạn nhân chỉ vì người khác gửi yêu cầu khôi phục.
+The team adds multi-dimensional rate limiting across IP, session, and tenant, detecting bursts targeting multiple identifiers. They verify limits do not lock out victims simply because someone else triggered recovery requests.
 
-### Bước 5: Kiểm thử lại
+### Step 5: Retesting
 
-Nhóm dùng cùng cặp định danh thử nghiệm, cùng endpoint và điều kiện. Status code, body, header và luồng điều hướng công khai đã nhất quán. Mail sink chỉ nhận thư với tài khoản hợp lệ; người gọi vẫn nhận phản hồi giống nhau. Log nội bộ ghi kết quả xử lý chi tiết mà không chứa token hoặc mã khôi phục.
+The team re-runs the exact pair of test identifiers on the exact endpoints and conditions. Status codes, bodies, headers, and public navigation flows match identically. The mail sink receives mail solely for valid accounts while callers receive identical responses. Internal logs capture detailed outcomes without storing tokens or recovery codes.
 
-Kết quả được ghi là đã khắc phục cho các kịch bản thử nghiệm. Nhóm vẫn theo dõi cảnh báo trong staging và lên lịch kiểm tra lại sau khi phát hành.
+Findings are marked remediated for test scenarios. The team monitors staging alerts and schedules post-release verification.
 
-## 15. Đánh giá bằng chứng và viết phát hiện
+## 15. Evaluating evidence and writing findings
 
-Một phát hiện tốt cần cho người đọc biết điều gì được quan sát, điều gì có thể suy ra và điều gì chưa được xác nhận. Hồ sơ nên có:
+A strong finding tells readers what was observed, what can be inferred, and what remains unconfirmed. Documentation should include:
 
-- Tên ứng dụng, môi trường, tenant và endpoint.
-- Phiên bản hoặc build được kiểm tra, thời gian và múi giờ.
-- Quy tắc thực hiện và tài khoản thử nghiệm đã dùng.
-- Hai định danh thử nghiệm với dữ liệu giả lập hoặc đã được kiểm soát.
-- Request/response đã che bí mật, status code, body, header và redirect.
-- Kết quả đo thời gian cùng điều kiện và số mẫu nếu thời gian là tín hiệu.
-- Tác động phụ như email/SMS hoặc event đã được kiểm soát.
-- Bước tái hiện tối thiểu và kết quả lặp lại.
-- Tác động, điều kiện khai thác, giới hạn và mức độ tin cậy.
-- Đề xuất khắc phục và tiêu chí kiểm thử lại.
+- Application name, environment, tenant, and endpoint.
+- Tested version or build, timestamp, and timezone.
+- Rules of engagement and test accounts used.
+- Both test identifiers using synthetic or controlled data.
+- Secret-redacted requests/responses, status codes, bodies, headers, and redirects.
+- Timing measurements with conditions and sample counts if timing is cited as a signal.
+- Controlled side effects such as emails/SMS or emitted events.
+- Minimal reproduction steps and repeatability results.
+- Impact, exploitation conditions, limitations, and confidence level.
+- Remediation recommendations and retest criteria.
 
-Không đưa địa chỉ email thật, mã OTP, recovery token, cookie phiên hoặc dữ liệu cá nhân vào báo cáo không được bảo vệ. Dùng bí danh thử nghiệm và che định danh trong ảnh chụp hoặc log chia sẻ.
+Never include real emails, OTPs, recovery tokens, session cookies, or personal data in unprotected reports. Use test aliases and redact identifiers in screenshots or shared logs.
 
-Ví dụ mô tả phát hiện:
+Example finding summary:
 
-> Endpoint khôi phục mật khẩu tại môi trường staging trả HTTP 200 với `account_exists` cho định danh đã đăng ký và HTTP 404 với `account_not_found` cho định danh thử nghiệm không tồn tại. Hai phản hồi có thể phân biệt trực tiếp trạng thái tài khoản. Kiểm thử sử dụng hai địa chỉ do nhóm kiểm thử kiểm soát; không gửi yêu cầu tới người dùng thật. Đề xuất trả phản hồi công khai nhất quán, xử lý gửi thư bất đồng bộ và giám sát yêu cầu khôi phục bất thường.
+> The staging password recovery endpoint returns HTTP 200 with `account_exists` for a registered test identifier and HTTP 404 with `account_not_found` for a non-existent test identifier. Both responses directly distinguish account status. Testing used two team-controlled addresses with no requests sent to real users. Recommend returning consistent public responses, processing mail asynchronously, and monitoring anomalous recovery requests.
 
-## 16. Khắc phục và kiểm thử lại
+## 16. Remediation and retesting
 
-Khắc phục cần bao phủ nguyên nhân chung và tất cả điểm tiếp xúc bị ảnh hưởng. Nếu login đã được sửa nhưng registration hoặc API vẫn tiết lộ trạng thái, rủi ro vẫn còn.
+Remediation must address root causes and all affected touchpoints. Fixing login while leaving registration or APIs leaking status leaves the risk exposed.
 
-Kế hoạch xử lý có thể gồm:
+A remediation plan may include:
 
-1. Chuẩn hóa phản hồi công khai cho login, registration, recovery, invitation và MFA recovery.
-2. Loại bỏ trường dữ liệu, error code, redirect hoặc header tiết lộ trạng thái tài khoản.
-3. Làm cho đường xử lý có chi phí tương đương và kiểm tra timing side channel.
-4. Chuyển các tác động gửi thư hoặc SMS sang xử lý bất đồng bộ, có quota và chống gửi trùng.
-5. Áp dụng rate limit đa chiều và cơ chế phát hiện hành vi phân tán.
-6. Rà soát API, GraphQL, SSO, tenant discovery, CRM và công cụ hỗ trợ.
-7. Chuẩn hóa định danh nhất quán giữa các luồng, có kế hoạch di trú an toàn.
-8. Cập nhật log, cảnh báo, runbook và hướng dẫn hỗ trợ khách hàng.
+1. Standardizing public responses across login, registration, recovery, invitations, and MFA recovery.
+2. Stripping fields, error codes, redirects, or headers that disclose account status.
+3. Equalizing processing path costs and checking for timing side channels.
+4. Moving email or SMS dispatch to asynchronous processing with quotas and deduplication.
+5. Enforcing multi-dimensional rate limits and distributed probing detection.
+6. Auditing APIs, GraphQL, SSO, tenant discovery, CRM, and support tools.
+7. Aligning identifier canonicalization consistently across flows with safe migration plans.
+8. Updating logs, alerts, runbooks, and customer support guidelines.
 
-Kiểm thử lại cần dùng cùng cặp định danh và thêm các trạng thái thử nghiệm có liên quan. Xác minh nội dung, status code, header, redirect, cookie, response time và tác động ngoài băng. Kiểm tra cả người dùng chưa xác thực và người dùng đã xác thực với các vai trò khác nhau. Xác nhận rằng người dùng hợp lệ vẫn có thể đăng nhập và khôi phục tài khoản.
+Retesting must use the exact identifier pair plus relevant test account states. Verify bodies, status codes, headers, redirects, cookies, response times, and out-of-band effects. Test both unauthenticated callers and authenticated users across roles. Confirm legitimate users can still log in and recover accounts.
 
-## 17. Chỉ số theo dõi
+## 17. Tracking metrics
 
-Các chỉ số có thể giúp đánh giá chất lượng kiểm soát:
+Metrics help evaluate control quality:
 
-| Chỉ số | Ý nghĩa | Cách sử dụng |
+| Metric | Meaning | Usage |
 |---|---|---|
-| Tỷ lệ endpoint có phản hồi trung lập | Mức bao phủ của kiểm soát chống enumeration | Theo dõi theo luồng danh tính và ứng dụng |
-| Số endpoint còn phân biệt trạng thái | Phạm vi tồn đọng cần khắc phục | Phân loại theo độ nhạy cảm và khả năng khai thác |
-| Tỷ lệ yêu cầu định danh không tồn tại | Tín hiệu bất thường hoặc thay đổi hành vi | Phân tích theo IP, tenant, endpoint và thời gian |
-| Số định danh duy nhất trên mỗi nguồn | Phát hiện dò nhiều tài khoản | Kết hợp với tần suất và loại endpoint |
-| Tỷ lệ yêu cầu recovery bất thường | Phát hiện lạm dụng luồng khôi phục | Theo dõi email/SMS, tenant và thiết bị |
-| Thời gian phát hiện và xử lý | Hiệu quả giám sát và ứng phó | Đối chiếu với SLA nội bộ |
-| Tỷ lệ false positive của cảnh báo | Chất lượng phát hiện | Điều chỉnh ngưỡng và ngữ cảnh |
+| Percentage of endpoints with neutral responses | Coverage of anti-enumeration controls | Track per identity flow and app |
+| Count of endpoints still distinguishing state | Remaining remediation backlog | Triage by sensitivity and exploitability |
+| Rate of requests with non-existent identifiers | Anomaly signal or behavior shift | Analyze by IP, tenant, endpoint, and time |
+| Distinct identifiers per source | Detects multi-account probing | Correlate with frequency and endpoint type |
+| Rate of anomalous recovery requests | Detects recovery flow abuse | Track across email/SMS, tenant, and device |
+| Time to detect and mitigate | Effectiveness of monitoring and response | Benchmark against internal SLAs |
+| Alert false-positive rate | Detection quality | Tune thresholds and context |
 
-Không dùng một ngưỡng duy nhất cho mọi tenant và mọi loại tài khoản. Cần hiểu hành vi bình thường, mùa vụ, chiến dịch onboarding và quy trình hỗ trợ trước khi kết luận có tấn công.
+Never apply a single global threshold to every tenant and account class. Understand baseline traffic, seasonality, onboarding campaigns, and support workflows before declaring an attack.
 
-## 18. Sai lầm thường gặp
+## 18. Common mistakes
 
-- **Chỉ đổi câu thông báo:** status code, header, redirect hoặc JSON field vẫn có thể tiết lộ tài khoản. Hãy so sánh toàn bộ phản hồi.
-- **Bỏ qua timing side channel:** hai câu trả lời giống nhau vẫn có thể khác thời gian ổn định. Hãy kiểm tra đường xử lý và dữ liệu đo có kiểm soát.
-- **Chỉ kiểm tra trang đăng nhập:** recovery, registration, MFA, API, SSO và hỗ trợ có thể tạo oracle khác. Hãy lập bản đồ toàn bộ luồng danh tính.
-- **Gửi thử tới email thật:** có thể làm phiền người dùng hoặc tiết lộ thông tin của họ. Hãy dùng dữ liệu thử nghiệm và mail sink.
-- **Khóa tài khoản để chống dò tìm:** có thể bị lợi dụng gây từ chối dịch vụ cho nạn nhân. Hãy giới hạn theo nhiều chiều và tăng cường xác minh theo rủi ro.
-- **Ghi log quá nhiều:** log chứa email, token hoặc mã khôi phục trở thành nguồn rò rỉ mới. Hãy giảm thiểu, che và giới hạn quyền truy cập.
-- **Làm phản hồi chung nhưng bỏ quên UX:** người dùng hợp lệ không biết cách khôi phục. Hãy cung cấp hướng dẫn an toàn và hỗ trợ xác minh danh tính.
-- **Không xem xét tenant:** phản hồi có thể tiết lộ người dùng thuộc tổ chức nào. Hãy kiểm tra quyền và thông tin membership.
-- **Sửa một endpoint rồi dừng:** các luồng khác có thể dùng cùng kho danh tính nhưng có cách phản hồi khác. Hãy kiểm thử lại toàn bộ điểm tiếp xúc.
-- **Coi enumeration là bằng chứng account takeover:** phát hiện chỉ xác nhận rò rỉ trạng thái. Hãy tách dữ kiện khỏi giả thuyết về xâm nhập tiếp theo.
+- **Changing only message text:** status codes, headers, redirects, or JSON fields still disclose accounts. Compare full responses.
+- **Ignoring timing side channels:** identical responses can still exhibit stable timing gaps. Inspect execution paths and controlled measurements.
+- **Testing only the login page:** recovery, registration, MFA, APIs, SSO, and support can create alternate oracles. Map the full identity flow.
+- **Probing real emails:** disturbs real users or leaks their membership. Use test data and mail sinks.
+- **Locking accounts to stop probing:** enables denial-of-service against victims. Enforce multi-dimensional throttling and risk-based verification.
+- **Over-logging:** logs storing emails, tokens, or recovery codes become new leak vectors. Minimize, mask, and restrict access.
+- **Making responses generic while neglecting UX:** legitimate users struggle to recover accounts. Offer safe guidance and identity-verified support.
+- **Overlooking tenants:** responses may leak which org a user belongs to. Audit authorization and membership exposure.
+- **Fixing one endpoint and stopping:** sibling flows sharing the same identity store may respond differently. Retest every touchpoint.
+- **Treating enumeration as proof of account takeover:** findings prove state leakage only. Separate observed facts from follow-on attack hypotheses.
 
-## 19. Checklist kiểm tra và phòng vệ
+## 19. Testing and defense checklist
 
-### Phạm vi và chuẩn bị
+### Scope and preparation
 
-- [ ] Có phê duyệt và phạm vi endpoint, tenant, môi trường rõ ràng.
-- [ ] Có tài khoản thử nghiệm tồn tại và định danh thử nghiệm không tồn tại.
-- [ ] Dữ liệu thử nghiệm do nhóm kiểm soát; email/SMS đi vào môi trường nhận thử.
-- [ ] Có giới hạn số lần thử, tốc độ, thời gian và quy trình dừng.
+- [ ] Approval and clear endpoint, tenant, and environment scope are confirmed.
+- [ ] Existing test account and guaranteed non-existent test identifier are ready.
+- [ ] Test data is team-controlled; email/SMS route to test receivers.
+- [ ] Caps on attempts, rate, duration, and stop procedures are established.
 
-### Kiểm tra
+### Testing
 
-- [ ] Đã lập bản đồ login, registration, recovery, MFA, invitation, API, SSO và hỗ trợ.
-- [ ] Đã so sánh body, status code, header, redirect, cookie và response time.
-- [ ] Đã kiểm tra tác động phụ và thông báo ngoài băng trong môi trường thử nghiệm.
-- [ ] Đã xem xét khác biệt theo tenant, trạng thái tài khoản và chuẩn hóa định danh.
-- [ ] Đã tách bằng chứng trực tiếp khỏi giả thuyết về tấn công tiếp theo.
+- [ ] Login, registration, recovery, MFA, invitations, APIs, SSO, and support are mapped.
+- [ ] Body, status code, headers, redirects, cookies, and response times are compared.
+- [ ] Side effects and out-of-band notifications are inspected in test environments.
+- [ ] Discrepancies across tenants, account states, and identifier canonicalization are checked.
+- [ ] Direct evidence is separated from downstream attack hypotheses.
 
-### Khắc phục và vận hành
+### Remediation and operations
 
-- [ ] Phản hồi công khai nhất quán ở tất cả luồng liên quan.
-- [ ] Chi tiết lỗi được giữ trong log nội bộ có kiểm soát.
-- [ ] Timing và side channel đã được đánh giá.
-- [ ] Rate limit đa chiều và chống lạm dụng được cấu hình phù hợp.
-- [ ] Quy trình hỗ trợ, khôi phục và MFA không tiết lộ thông tin trước xác minh.
-- [ ] Log không chứa mật khẩu, token, OTP hoặc recovery code.
-- [ ] Kiểm thử lại với cùng cặp định danh và các trạng thái liên quan đã PASS.
-- [ ] Có chủ sở hữu, thời hạn và chỉ số theo dõi cho rủi ro còn lại.
+- [ ] Public responses are consistent across all related flows.
+- [ ] Detailed errors stay inside access-controlled internal logs.
+- [ ] Timing and side channels are evaluated.
+- [ ] Multi-dimensional rate limiting and anti-abuse controls are configured.
+- [ ] Support, recovery, and MFA workflows disclose no info prior to verification.
+- [ ] Logs exclude passwords, tokens, OTPs, and recovery codes.
+- [ ] Retesting with the exact identifier pair and relevant states passes.
+- [ ] Residual risks have owners, deadlines, and tracking metrics.
 
-## 20. Kết luận
+## 20. Conclusion
 
-User enumeration là rò rỉ thông tin danh tính qua những khác biệt nhỏ trong phản hồi của ứng dụng. Đánh giá đầy đủ cần xem toàn bộ bề mặt danh tính: đăng nhập, đăng ký, khôi phục, MFA, lời mời, API, SSO và hỗ trợ khách hàng. Kiểm thử bằng định danh thử nghiệm được kiểm soát, so sánh cả nội dung lẫn tín hiệu phụ, sau đó khắc phục bằng phản hồi nhất quán, xử lý an toàn, giới hạn lạm dụng và giám sát phù hợp. Khi triển khai, cần bảo đảm người dùng hợp lệ vẫn có thể sử dụng và khôi phục tài khoản mà không để lộ trạng thái cho người không có quyền.
+User enumeration leaks identity information through subtle differences in application responses. Thorough assessment spans the entire identity surface: login, registration, recovery, MFA, invitations, APIs, SSO, and customer support. Test using controlled test identifiers, compare both payloads and side signals, and remediate with consistent responses, safe processing, abuse throttling, and tailored monitoring. Ensure legitimate users retain usable access and recovery without disclosing account states to unauthorized parties.

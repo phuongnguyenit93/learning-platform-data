@@ -1,139 +1,139 @@
-# Deactivated state — Trạng thái ngừng sử dụng khóa cho nghiệp vụ mới
+# Deactivated state — The deactivated state for stopping new business key usage
 
-Trong chương **Key lifecycle** của module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, **deactivated state** là trạng thái vòng đời khi một khóa mật mã **không còn được phép dùng để tạo cơ chế bảo vệ mới** theo chính sách. Khóa có thể đã hết *cryptoperiod*, được thay thế bằng khóa mới hoặc không còn phù hợp mục đích ban đầu. Tuy nhiên, vật liệu khóa và một số khả năng xử lý có thể vẫn cần được giữ để **giải mã, mở bọc khóa hoặc xác minh dữ liệu đã được bảo vệ trước đó**, tùy loại khóa, mức độ tin cậy và quy định lưu trữ.
+In the **Key lifecycle** chapter of the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, the **deactivated state** is the lifecycle state when a cryptographic key is **no longer permitted to create new protections** under policy. The key may have reached the end of its *cryptoperiod*, been replaced by a new key, or no longer suit its original purpose. However, the key material and certain processing capabilities may still need to be retained to **decrypt, unwrap keys, or verify previously protected data**, depending on key type, trust level, and retention rules.
 
-Điểm dễ nhầm nhất là **deactivated không nhất thiết đồng nghĩa với disabled ở cấp KMS/HSM, revoked hay destroyed**. Một API `DisableKey` của nhà cung cấp có thể chặn cả mã hóa lẫn giải mã; trong khi chính sách nghiệp vụ có thể mong muốn **cấm mã hóa mới nhưng cho phép giải mã dữ liệu lịch sử**. Vì vậy, trạng thái logic trong vòng đời khóa và trạng thái kỹ thuật của nhà cung cấp phải được đối chiếu rõ ràng.
+The most common confusion is that **deactivated does not necessarily mean disabled at the KMS/HSM level, revoked, or destroyed**. A provider's `DisableKey` API may block both encryption and decryption; whereas business policy may desire **forbidding new encryption while permitting decryption of historical data**. Therefore, logical states in the key lifecycle and technical states of the provider must be clearly mapped.
 
-Bài này kết nối deactivation với mật mã đối xứng/bất đối xứng, chữ ký số, HMAC, KMS/HSM, envelope encryption, IAM, audit, rotation, khôi phục và hủy khóa để thiết kế hệ thống bảo vệ khóa **an toàn mà không làm mất khả năng truy cập dữ liệu hợp lệ**.
+This lesson connects deactivation with symmetric/asymmetric cryptography, digital signatures, HMAC, KMS/HSM, envelope encryption, IAM, auditing, rotation, recovery, and destruction to design key protection systems that are **secure without losing valid data access**.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích **deactivated state**, nguyên nhân chuyển trạng thái và khác biệt so với `ACTIVE`, `SUSPENDED`, `COMPROMISED`, `REVOKED` hoặc `DESTROYED`.
-- Phân biệt **protection cryptoperiod** với thời gian cần xử lý hoặc xác minh dữ liệu cũ (*processing/verification lifetime*).
-- Xác định thao tác nào nên bị từ chối sau deactivation: tạo chữ ký, mã hóa bằng DEK cũ, wrap DEK mới, tạo MAC mới hoặc thỏa thuận phiên mới.
-- Thiết kế khả năng giải mã, unwrap và xác minh dữ liệu lịch sử mà không biến khóa cũ thành lối đi tắt để tạo dữ liệu mới.
-- Hiểu vì sao **deactivate trên registry** và **disable trên KMS/HSM** có thể có hệ quả vận hành rất khác nhau.
-- Đề xuất runbook rotation, cơ chế kiểm soát truy cập, logging, giám sát, incident response và quy trình hủy khóa.
+- Explain the **deactivated state**, reasons for transitioning to it, and differences from `ACTIVE`, `SUSPENDED`, `COMPROMISED`, `REVOKED`, or `DESTROYED`.
+- Distinguish the **protection cryptoperiod** from the timeframe needed to process or verify old data (*processing/verification lifetime*).
+- Identify which operations must be rejected after deactivation: creating signatures, encrypting with an old DEK, wrapping new DEKs, creating new MACs, or establishing new sessions.
+- Design decryption, unwrapping, and verification of historical data without turning the old key into a shortcut for creating new data.
+- Understand why **deactivating in a registry** and **disabling in a KMS/HSM** can have very different operational consequences.
+- Propose rotation runbooks, access controls, logging, monitoring, incident response, and key destruction procedures.
 
-## 2. Deactivated state là gì?
+## 2. What is the deactivated state?
 
-Một mô hình vòng đời khóa khái niệm:
+A conceptual key lifecycle model:
 
 ```mermaid
 flowchart TD
-    A["Planned / Pre-activation"] --> B["Active: tạo bảo vệ mới"]
-    B --> C["Deactivated: không tạo bảo vệ mới"]
-    B --> S["Suspended: tạm ngừng theo policy"]
+    A["Planned / Pre-activation"] --> B["Active: create new protections"]
+    B --> C["Deactivated: no new protections"]
+    B --> S["Suspended: paused per policy"]
     S --> B
     S --> C
-    B --> X["Compromised: nghi lộ hoặc lạm dụng"]
+    B --> X["Compromised: suspected leak or abuse"]
     C --> X
-    C --> D["Destroyed: hủy vật liệu khóa"]
+    C --> D["Destroyed: destroy key material"]
     X --> D
-    C --> R["Giữ kiểm tra/giải mã dữ liệu cũ"]
+    C --> R["Retain historical check/decryption"]
     R --> D
 ```
 
-Đây là **mô hình kiến trúc dùng để giải thích**, không phải danh sách API bắt buộc của mọi KMS. Trong các hệ thống và chuẩn vòng đời khóa, tên trạng thái và chuyển đổi có thể khác nhau; đặc biệt trạng thái **revoked** đôi khi nói về **chứng chỉ/trust** thay vì chính vật liệu khóa.
+This is an **explanatory architectural model**, not a mandatory API list for every KMS. Across key lifecycle systems and standards, state names and transitions can differ; in particular, **revoked** sometimes refers to **certificates/trust** rather than the key material itself.
 
-**Ý nghĩa chính của deactivation:**
+**Key meanings of deactivation:**
 
-1. **Đóng cửa tạo dữ liệu được bảo vệ mới:** không tiếp tục ký, mã hóa, wrap hay tạo MAC mới bằng khóa đã hết thời gian sử dụng được cho phép.
-2. **Giữ tính tương thích lịch sử khi cần:** có thể cho phép giải mã/unwrap ciphertext cũ hoặc xác minh chữ ký/MAC cũ theo chính sách.
-3. **Giữ bằng chứng:** duy trì key ID, version, thuật toán, lịch sử quyền, mốc thay đổi, nơi lưu dữ liệu phụ thuộc và audit.
-4. **Chuẩn bị loại bỏ:** khi không còn phụ thuộc hợp lệ thì chuyển đến archival/destruction theo kế hoạch, không hủy ngay theo phản xạ.
-5. **Giới hạn rủi ro:** việc giữ khóa cũ, nhất là private key hoặc symmetric key, tiếp tục tạo bề mặt tấn công nên phải giảm quyền và thời gian lưu.
+1. **Close the door on creating newly protected data:** stop signing, encrypting, wrapping, or generating new MACs with a key past its authorized usage period.
+2. **Preserve historical compatibility when needed:** may permit decrypting/unwrapping old ciphertexts or verifying old signatures/MACs per policy.
+3. **Preserve evidence:** retain key ID, version, algorithm, permission history, transition timestamps, locations of dependent data, and audits.
+4. **Prepare for removal:** when no valid dependencies remain, proceed to planned archival/destruction rather than destroying reflexively.
+5. **Limit risk:** keeping old keys—especially private keys or symmetric keys—continues to create attack surface, so permissions and retention time must be reduced.
 
-### 2.1. Ví dụ trực quan
+### 2.1. Intuitive example
 
-Ngày 01/12, một hệ thống chuyển sang dùng `billing-dek-v2` để mã hóa hóa đơn mới và ngừng dùng `billing-dek-v1` cho ghi mới. Hóa đơn tháng trước vẫn được mã hóa bằng `v1` và cần đọc trong thời gian lưu trữ. Khi đó:
+On Dec 01, a system switches to `billing-dek-v2` to encrypt new invoices and stops using `billing-dek-v1` for new writes. Last month's invoices are still encrypted with `v1` and must be readable during retention. Then:
 
 ```text
-Trước khi xoay:
-  ghi hóa đơn mới --> Encrypt bằng billing-dek-v1
-  đọc hóa đơn cũ  --> Decrypt bằng billing-dek-v1
+Before rotation:
+  write new invoice --> Encrypt with billing-dek-v1
+  read old invoice  --> Decrypt with billing-dek-v1
 
-Sau khi xoay và deactivated v1:
-  ghi hóa đơn mới --> Encrypt bằng billing-dek-v2
-  đọc hóa đơn cũ  --> Decrypt bằng billing-dek-v1 nếu đúng quyền/policy
-  ghi bằng v1     --> DENY
+After rotation and deactivating v1:
+  write new invoice --> Encrypt with billing-dek-v2
+  read old invoice  --> Decrypt with billing-dek-v1 if permissions/policy match
+  write with v1     --> DENY
 ```
 
-Việc “vẫn cho decrypt bằng v1” ở đây là **quyết định chính sách có kiểm soát**, không có nghĩa toàn bộ workload được tiếp tục truy cập khóa cũ vô hạn định.
+"Still allowing decryption with v1" here is a **controlled policy decision**, and does not mean every workload retains access to the old key indefinitely.
 
-### 2.2. Cryptoperiod và thời gian dữ liệu cần sống
+### 2.2. Cryptoperiod and required data lifetime
 
-Có hai mốc độc lập:
+There are two independent milestones:
 
-- **Protection/usage cryptoperiod:** khoảng thời gian khóa được dùng để **áp dụng bảo vệ mới**, như `Encrypt`, `Sign`, `GenerateMac` hay `WrapKey`.
-- **Processing/verification lifetime:** khoảng thời gian còn cần **xử lý thông tin đã được bảo vệ** bằng khóa đó: giải mã bản mã cũ, unwrap DEK cũ, hoặc xác minh chữ ký lịch sử.
+- **Protection/usage cryptoperiod:** the period during which the key is used to **apply new protection**, such as `Encrypt`, `Sign`, `GenerateMac`, or `WrapKey`.
+- **Processing/verification lifetime:** the period during which **previously protected information still needs processing**: decrypting old ciphertexts, unwrapping old DEKs, or verifying historical signatures.
 
-Một private signing key có thể hết hạn ký sau 90 ngày, trong khi **public verification key** vẫn cần để xác minh hồ sơ nhiều năm. Một KEK có thể ngừng wrap mới nhưng vẫn cần unwrap các DEK lịch sử, trừ khi đã rewrap toàn bộ.
+A signing private key may stop signing after 90 days, while the **public verification key** is still needed to verify records for years. A KEK may stop new wrapping while still needing to unwrap historical DEKs unless all have been rewrapped.
 
-**Không lấy ngày hết protection cryptoperiod làm điều kiện xóa khóa tự động** khi chưa biết dữ liệu phụ thuộc.
+**Do not use the end date of the protection cryptoperiod as an automatic key-deletion trigger** without knowing dependent data.
 
-## 3. Phân biệt các trạng thái dễ bị nhầm
+## 3. Distinguishing easily confused states
 
-| Trạng thái / hành động | Ý nghĩa điển hình | Còn sử dụng cho dữ liệu cũ? | Lưu ý |
+| State / action | Typical meaning | Still usable for old data? | Notes |
 | --- | --- | --- | --- |
-| **`ACTIVE`** | Khóa được phép dùng cho nghiệp vụ mới trong mục đích đã cấp. | Có, nếu chính sách cho phép. | Quyền vẫn phải giới hạn theo principal, purpose và tenant. |
-| **`DEACTIVATED`** | Dừng tạo cơ chế bảo vệ mới bằng khóa cũ. | Có thể cho `Decrypt`, `Unwrap`, `Verify` trong phạm vi được kiểm soát. | Không đồng nghĩa mọi API của KMS vẫn hoạt động. |
-| **`SUSPENDED`** | Tạm ngừng vì điều tra, sự cố hoặc yêu cầu vận hành. | Tùy nguyên nhân; thường nên fail closed cho đến khi có quyết định. | Có thể có đường quay lại `ACTIVE`, tùy policy. |
-| **`COMPROMISED`** | Vật liệu khóa nghi bị lộ hoặc quyền sử dụng bị lạm dụng. | Chỉ theo đánh giá sự cố và bằng chứng, không mặc nhiên tin dữ liệu cũ. | Deactivation thông thường **không giải quyết** rủi ro đã lộ. |
-| **Certificate `REVOKED`** | Chứng chỉ không còn được tin theo cơ chế PKI. | Xác minh chữ ký lịch sử phụ thuộc thời điểm/bằng chứng/chính sách. | Không tự xóa private key trên mọi bản sao. |
-| **`DISABLED` ở nhà cung cấp** | Một cờ hoặc API chặn thao tác trên key. | Có thể chặn **cả** encrypt và decrypt/unwrap/sign tùy nền tảng. | Đọc đúng hợp đồng API trước khi dùng làm deactivation. |
-| **`DESTROYED`** | Vật liệu khóa đã bị hủy trong phạm vi quản lý. | Private key/DEK đã hủy thường không thể giải mã lại; public key vẫn có thể xác minh chữ ký. | Không được hứa khả năng phục hồi khi không còn vật liệu cần thiết. |
+| **`ACTIVE`** | Key is permitted for new business operations under its granted purpose. | Yes, if policy allows. | Permissions must still be scoped by principal, purpose, and tenant. |
+| **`DEACTIVATED`** | Stops creating new protections using the old key. | May allow `Decrypt`, `Unwrap`, `Verify` within controlled scope. | Does not imply all KMS APIs remain operational. |
+| **`SUSPENDED`** | Paused due to investigation, incident, or operational requirement. | Depends on cause; normally fail closed until decided. | May have a path back to `ACTIVE`, depending on policy. |
+| **`COMPROMISED`** | Key material suspected exposed or usage permissions abused. | Only per incident assessment and evidence; never trust old data blindly. | Normal deactivation **does not resolve** exposure risk. |
+| **Certificate `REVOKED`** | Certificate is no longer trusted under PKI mechanisms. | Historical signature verification depends on time/evidence/policy. | Does not automatically erase private keys across all copies. |
+| **Provider **`DISABLED`**** | A flag or API blocking operations on a key. | May block **both** encrypt and decrypt/unwrap/sign depending on platform. | Read the exact API contract before using it for deactivation. |
+| **`DESTROYED`** | Key material has been destroyed within the management scope. | Destroyed private keys/DEKs normally cannot decrypt again; public keys may still verify signatures. | Never promise recoverability when required material is gone. |
 
-Một khóa có thể **deactivated theo registry ứng dụng nhưng vẫn có trạng thái `Enabled` trong KMS** để xử lý dữ liệu cũ. Nếu làm vậy, lớp chính sách phải **không cho phép `Encrypt`/`Sign` mới** và quyền KMS phải tương ứng. Chỉ thay trạng thái trong database rồi để mọi principal có quyền rộng dùng KMS trực tiếp là chưa thực thi deactivation.
+A key can be **deactivated in the application registry yet remain `Enabled` in KMS** to process old data. If so, the policy layer must **disallow new `Encrypt`/`Sign`**, and KMS permissions must align. Merely changing state in a database while leaving principals with broad direct KMS permissions fails to enforce deactivation.
 
-Ngược lại, nếu khóa bị **disabled toàn diện ở KMS**, các tác vụ hợp lệ như đọc backup hoặc xác minh MAC có thể thất bại. Không nên thực hiện thao tác này khi chưa kiểm tra API và kế hoạch truy cập dữ liệu cũ.
+Conversely, if a key is **fully disabled in KMS**, legitimate tasks like reading backups or verifying MACs may fail. Do not perform this action without checking the API and legacy data access plan.
 
-## 4. Ý nghĩa của deactivation thay đổi theo loại khóa
+## 4. What deactivation means varies by key type
 
-| Loại khóa | Nên dừng khi deactivated | Có thể còn cần cho dữ liệu lịch sử | Rủi ro đặc thù |
+| Key type | What should stop when deactivated | What may still be needed for historical data | Specific risks |
 | --- | --- | --- | --- |
-| **AES DEK** | Mã hóa bản ghi/thông điệp **mới** bằng DEK cũ. | Giải mã ciphertext đã được tạo hợp lệ trước mốc ngừng dùng. | Lộ DEK cho phép đọc dữ liệu cũ; phải quản lý nonce và ràng buộc bản ghi. |
-| **Symmetric KEK** | Wrap DEK **mới** dưới KEK cũ. | Unwrap các DEK đã bọc từ trước cho đến khi rewrap/migration hoàn tất. | Xóa KEK trước khi rewrap có thể khiến dữ liệu không thể mở. |
-| **Private signing key** | `Sign` tài liệu, token hoặc artifact mới. | Thông thường **không cần private key** để verify chữ ký cũ. | Không giữ private key vô thời hạn chỉ vì cần verify lịch sử. |
-| **Public verification key** | Không phải thao tác tạo chữ ký. | `Verify` chữ ký cũ, cùng trust/cert/bằng chứng cần thiết. | Khóa công khai không chứng minh danh tính nếu chưa xác thực. |
-| **HMAC key** | Tạo tag MAC mới. | Verify MAC cũ trong cửa sổ được policy cho phép. | Secret vẫn có thể tạo tag giả; replay vẫn nguy hiểm. |
-| **Recipient private key của mã hóa lai/KEM** | Dùng key pair cũ cho giao thức nhận dữ liệu **mới** theo policy. | Decapsulate/unwrap bản mã đã gửi tới public key cũ. | Private key lộ có thể làm lộ bí mật của ciphertext lịch sử đã bị thu thập. |
-| **Ephemeral ECDH key** | Không dùng lại cho phiên mới. | Thông thường không giữ để tạo lại phiên đã kết thúc. | Giữ private key tạm thời quá lâu làm yếu mục tiêu forward secrecy. |
-| **Root/derivation key** | Dẫn xuất khóa con mới cho purpose đã đóng. | Có thể cần tái dẫn xuất key con cũ nếu thiết kế không lưu chúng. | Thời gian lưu dài và quyền rộng làm tăng blast radius. |
+| **AES DEK** | Encrypting **new** records/messages with the old DEK. | Decrypting ciphertexts validly created before the stop milestone. | Exposing DEK allows reading old data; must manage nonces and record binding. |
+| **Symmetric KEK** | Wrapping **new** DEKs under the old KEK. | Unwrapping previously wrapped DEKs until rewrap/migration completes. | Deleting KEK before rewrap can make data unreadable. |
+| **Private signing key** | `Sign` on new documents, tokens, or artifacts. | Normally **private key is not needed** to verify old signatures. | Do not retain private key indefinitely just for historical verification. |
+| **Public verification key** | Not a signing operation. | `Verify` old signatures, with required trust/certs/evidence. | Public key alone does not prove identity if unauthenticated. |
+| **HMAC key** | Creating new MAC tags. | Verifying old MACs within a policy-allowed window. | Secret can still forge tags; replay remains dangerous. |
+| **Hybrid encryption / KEM recipient private key** | Using old key pair for protocols receiving **new** data per policy. | Decapsulating/unwrapping ciphertexts sent to the old public key. | Private key leak can expose confidentiality of previously collected ciphertexts. |
+| **Ephemeral ECDH key** | Never reuse for new sessions. | Normally not retained to recreate ended sessions. | Keeping ephemeral private keys too long weakens forward secrecy goals. |
+| **Root/derivation key** | Deriving new child keys for closed purposes. | May need to re-derive old child keys if design does not store them. | Long retention and broad permissions increase blast radius. |
 
-**Quan trọng:** “cho phép xử lý dữ liệu lịch sử” không có nghĩa chỉ cần nhìn client khai `createdAt` là kết luận dữ liệu cũ. Một attacker có thể tự đặt timestamp quá khứ. Cần metadata được bảo vệ bằng chữ ký/MAC/AEAD, inventory đáng tin hoặc bằng chứng từ nguồn server kiểm soát.
+**Important:** "allowing processing of historical data" does not mean trusting a client-claimed `createdAt` to decide data is old. An attacker could backdate the timestamp. Server-controlled metadata protected by signature/MAC/AEAD, a trusted inventory, or authoritative server evidence is required.
 
-## 5. Khi nào chuyển khóa sang deactivated?
+## 5. When to transition a key to deactivated?
 
-Những lý do phổ biến:
+Common reasons:
 
-1. **Đến cuối cryptoperiod:** mốc hết thời gian sử dụng khóa để bảo vệ thông tin mới theo chính sách.
-2. **Rotation theo lịch:** đã sinh và đưa khóa thay thế vào vận hành, chuyển các tác vụ tạo mới sang khóa mới.
-3. **Thay mục đích hoặc phạm vi:** ứng dụng/tenant ngừng dùng key cũ sau thay đổi kiến trúc hoặc phân chia môi trường.
-4. **Migration thuật toán:** chuyển từ thuật toán/cấu hình cũ sang bộ thuật toán hiện tại, vẫn có dữ liệu lịch sử cần xử lý.
-5. **Giảm bề mặt tấn công:** đưa khóa ít dùng vào chế độ chỉ xử lý dữ liệu cũ với quyền hẹp.
+1. **End of cryptoperiod:** reaching the scheduled end of using the key to protect new information per policy.
+2. **Scheduled rotation:** a replacement key has been generated and put into service, shifting new creation tasks to the new key.
+3. **Purpose or scope change:** an application/tenant stops using an old key after architectural changes or environment splits.
+4. **Algorithm migration:** moving from an older algorithm/configuration to a current suite while legacy data still needs processing.
+5. **Attack surface reduction:** placing rarely used keys into a legacy-only processing mode with narrow permissions.
 
-**Nghi ngờ lộ khóa không nên xử lý như routine deactivation thuần túy.** Khi private key/DEK bị lộ, cần khoanh vùng, khóa quyền liên quan, đánh giá mất bí mật và thay key material; có thể phải re-encrypt dữ liệu. Một chuyển trạng thái `DEACTIVATED` trong metadata không tự lấy lại bí mật đã mất.
+**Suspected key exposure must not be treated as a routine deactivation.** When a private key/DEK is compromised, you must contain, lock related permissions, evaluate confidentiality loss, and replace key material; data may need re-encryption. A `DEACTIVATED` metadata transition does not retrieve lost secrets.
 
-### 5.1. Điều kiện trước khi deactivation
+### 5.1. Preconditions before deactivation
 
-Một checklist ngắn cho đội vận hành:
+A short checklist for operations teams:
 
-- Khóa thay thế đã **được tạo an toàn** bằng CSPRNG/KMS/HSM và đăng ký ID/version chính xác?
-- Phía ghi/ký mới đã dùng **khóa thay thế** hay vẫn còn node/job cũ và bản release chưa cập nhật?
-- Phía đọc/verify có thể định tuyến theo **actual key ID**, không dựa vào alias động `current`?
-- Backup, snapshot, dữ liệu lưu trữ, batch job và đối tác bên ngoài nào vẫn phụ thuộc khóa cũ?
-- Chính sách cho thao tác lịch sử, danh tính, tài nguyên, tenant và hạn mức đã rõ chưa?
-- KMS/HSM hỗ trợ thực thi “deny encrypt/new sign, allow decrypt/verify old” như thế nào?
-- Có phương án rollback **được phê duyệt** nếu migration thất bại mà không vô tình tái sử dụng key cũ cho ghi mới?
+- Has the replacement key been **securely generated** via CSPRNG/KMS/HSM and registered with exact ID/version?
+- Have new writers/signers switched to the **replacement key**, or do old nodes/jobs and un-updated releases remain?
+- Can readers/verifiers route by **actual key ID**, rather than relying on a dynamic `current` alias?
+- Which backups, snapshots, archives, batch jobs, and external partners still depend on the old key?
+- Are policies for historical operations, identities, resources, tenants, and quotas clear?
+- How does KMS/HSM enforce "deny new encrypt/sign, allow old decrypt/verify"?
+- Is there an **approved** rollback plan if migration fails without accidentally reusing the old key for new writes?
 
-Không dựa duy nhất vào sự kiện “deploy service mới đã thành công”: hàng đợi, retry, consumer cũ, cron job, region phụ và offline client vẫn có thể phát sinh thao tác bằng key cũ.
+Do not rely solely on "the new service deployment succeeded": queues, retries, old consumers, cron jobs, secondary regions, and offline clients can still trigger operations with the old key.
 
-## 6. Quy trình chuyển từ active sang deactivated
+## 6. Transition workflow from active to deactivated
 
-Một quy trình an toàn cần thiết kế cho **đường ghi** và **đường đọc** tách biệt:
+A safe procedure must separate the **write path** from the **read path**:
 
 ```mermaid
 sequenceDiagram
@@ -143,49 +143,49 @@ sequenceDiagram
     participant Registry as Key registry & policy
     participant Reader as Reader/Verifier
     participant Store as Data storage
-    Sec->>KMS: Tạo key v2 / key pair mới
+    Sec->>KMS: Create key v2 / new key pair
     KMS-->>Sec: keyId v2 + metadata/public key
-    Sec->>Registry: Đăng ký v2, chuẩn bị thay đổi chính sách
-    Sec->>Writer: Triển khai dùng v2 cho hoạt động mới
-    Writer->>Store: Ghi với actualKeyId=v2
-    Sec->>Reader: Đảm bảo đọc được đối tượng v1 và v2
-    Reader->>Registry: Tra metadata/keyRef chính xác
-    Registry-->>Reader: Quyền xử lý dữ liệu lịch sử v1
-    Sec->>Registry: Chuyển v1 ACTIVE -> DEACTIVATED nguyên tử
-    Sec->>KMS: Điều chỉnh quyền theo provider, tránh chặn read cũ
-    Writer->>Registry: Yêu cầu Encrypt/Sign bằng v1
+    Sec->>Registry: Register v2, prepare policy change
+    Sec->>Writer: Deploy v2 for new operations
+    Writer->>Store: Write with actualKeyId=v2
+    Sec->>Reader: Ensure reading both v1 and v2 objects
+    Reader->>Registry: Look up exact metadata/keyRef
+    Registry-->>Reader: Permission to process v1 historical data
+    Sec->>Registry: Atomically transition v1 ACTIVE -> DEACTIVATED
+    Sec->>KMS: Adjust provider permissions without blocking legacy reads
+    Writer->>Registry: Request Encrypt/Sign with v1
     Registry-->>Writer: DENY
-    Reader->>KMS: Decrypt/Unwrap cũ theo policy
-    KMS-->>Reader: Kết quả nếu danh tính được cấp quyền
-    Sec->>Sec: Audit, giám sát và kế hoạch xóa phụ thuộc
+    Reader->>KMS: Legacy Decrypt/Unwrap per policy
+    KMS-->>Reader: Result if identity is authorized
+    Sec->>Sec: Audit, monitor, and plan dependency removal
 ```
 
-Trong hệ thống thực, thứ tự còn phụ thuộc cơ chế **policy enforcement**. Nếu tất cả workload có thể gọi trực tiếp KMS với key ID cũ mà không qua registry, thay registry trước không ngăn được hoạt động mới. Cần cập nhật IAM/key policy hoặc loại bỏ đường gọi không được giám sát. Nếu KMS không hỗ trợ phân quyền theo thao tác hoặc theo phiên bản như yêu cầu, có thể cần cơ chế proxy/service riêng, thay đổi kiến trúc hoặc hoàn tất migration trước khi disable toàn diện.
+In real systems, ordering also depends on the **policy enforcement** mechanism. If all workloads can call KMS directly with the old key ID without going through the registry, updating the registry first will not prevent new operations. IAM/key policies must be updated or unmonitored call paths removed. If KMS does not support per-operation or per-version permissions as required, a dedicated proxy/service, architectural adjustment, or completing migration before full disablement may be necessary.
 
-### 6.1. Chống race condition khi chuyển trạng thái
+### 6.1. Preventing race conditions during state transition
 
-Một yêu cầu mã hóa có thể bắt đầu trước thời điểm deactivation nhưng hoàn tất sau đó. Nếu hệ thống tuyên bố “không có đối tượng mới được mã hóa bằng key cũ kể từ mốc T”, cần đặc tả rõ **thời điểm quyết định** và xử lý request đang chạy.
+An encryption request might begin before the deactivation time and finish afterward. If the system asserts "no new objects are encrypted with the old key after time T," it must specify the **decision point** and handle in-flight requests.
 
-Các biện pháp:
+Measures:
 
-- Dùng version hoặc compare-and-set để cập nhật trạng thái nguyên tử, tránh hai admin ghi đè nhau.
-- Chặn cấp quyền *new protection* từ sớm, sau đó **drain** queue/request cũ theo chính sách trước khi tuyên bố hoàn tất.
-- Đặt giới hạn TTL cho cache key/policy; có cơ chế vô hiệu hóa cache trước khi kết thúc chuyển đổi.
-- Giám sát `Encrypt`/`Sign`/`Wrap` với key ID cũ; số thao tác tạo mới sau cutoff phải bằng không theo nguồn audit phù hợp.
-- Không lấy đồng hồ từ client làm nguồn quyết định quyền; dùng đồng hồ server tin cậy và event/version đã được bảo vệ.
+- Use versioning or compare-and-set for atomic state updates, preventing two admins from overwriting each other.
+- Revoke *new protection* permission early, then **drain** queues/old requests per policy before declaring completion.
+- Bound key/policy cache TTLs; include cache invalidation before finishing the cutover.
+- Monitor `Encrypt`/`Sign`/`Wrap` on the old key ID; new-creation operations after cutoff must reach zero per an authoritative audit source.
+- Never use client clocks for authorization decisions; use trusted server clocks and protected events/versions.
 
-Một hệ thống có nhiều region cần tính thời gian propagation. Không nên hạ trạng thái và tắt quyền đọc cũ đồng thời mà không có kế hoạch rollout, đặc biệt khi dữ liệu nằm trong nhiều kho.
+Multi-region systems must account for propagation time. Do not downgrade state and turn off legacy read permissions simultaneously without a rollout plan, especially when data spans multiple stores.
 
-## 7. Thực thi deactivation bằng policy chứ không chỉ bằng nhãn
+## 7. Enforcing deactivation via policy, not just labels
 
-**Key registry** ghi trạng thái logic, còn **IAM/KMS/HSM** thực thi quyền. Hai lớp phải thống nhất.
+The **key registry** records logical state, while **IAM/KMS/HSM** enforces permissions. Both layers must agree.
 
-Một chính sách minh họa:
+An illustrative policy:
 
 ```text
 ACTIVE key:
   ENCRYPT, DECRYPT, WRAP, UNWRAP, SIGN, VERIFY, MAC_CREATE, MAC_VERIFY
-  -> mỗi thao tác vẫn phải qua kiểm tra purpose/algorithm/role riêng
+  -> every operation still passes dedicated purpose/algorithm/role checks
 
 DEACTIVATED key:
   ENCRYPT       -> DENY
@@ -196,41 +196,41 @@ DEACTIVATED key:
   DECRYPT       -> CONDITIONAL: trusted historical ciphertext + allowlist
   UNWRAP        -> CONDITIONAL: trusted historical wrapped DEK + scope
   VERIFY        -> CONDITIONAL: old artifact + trust/time/policy
-  MAC_VERIFY    -> CONDITIONAL: giới hạn window, chống replay
+  MAC_VERIFY    -> CONDITIONAL: bounded window, anti-replay
 
 COMPROMISED or DESTROYED key:
-  hoạt động ứng dụng thông thường -> DENY
-  điều tra/khôi phục chuyên biệt   -> quy trình sự cố riêng
+  normal application traffic   -> DENY
+  specialized forensics/recovery -> dedicated incident workflow
 ```
 
-Đây không phải một quyền cấp trực tiếp cho bất kỳ principal nào. Các thao tác `DECRYPT` hoặc `UNWRAP` lịch sử vẫn phải kiểm tra **danh tính, tenant, purpose, nguồn đối tượng, thời gian, quyền nghiệp vụ và audit**.
+This is not a blanket permission granted to any principal. Historical `DECRYPT` or `UNWRAP` operations must still check **identity, tenant, purpose, object origin, time, business permissions, and auditing**.
 
-### 7.1. Một bảng quyền điển hình
+### 7.1. A typical permission matrix
 
-| Principal/role | ACTIVE key | DEACTIVATED key | Ghi chú |
+| Principal/role | ACTIVE key | DEACTIVATED key | Notes |
 | --- | --- | --- | --- |
-| `data-writer` | Mã hóa bằng key hiện hành. | Không được Encrypt/Wrap bằng key cũ. | Thường chỉ dùng alias trỏ đến key mới. |
-| `data-reader` | Decrypt bản ghi theo quyền. | Chỉ decrypt/unwrap dữ liệu lịch sử được phép. | Kiểm soát tenant và actual key ID; không cho quyền rộng. |
-| `token-issuer` | Sign token bằng key hiện hành. | Không Sign bằng private key cũ. | Khóa cũ không được dùng làm fallback. |
-| `token-verifier` | Verify theo tập public keys tin cậy. | Có thể verify token cũ trong TTL/policy. | Phải kiểm tra `iss`, `aud`, `exp`, `alg`, anti-replay khi cần. |
-| `security-admin` | Tạo/xoay/quản trị key theo xét duyệt. | Chuyển trạng thái, lên lịch hủy. | Phân tách với quyền đọc dữ liệu nghiệp vụ. |
-| `auditor` | Xem metadata và log. | Kiểm tra bằng chứng sử dụng/deactivation. | Không nhận secret/plaintext. |
-| `recovery-service` | Theo quyền khôi phục đã phê duyệt. | Unwrap/decrypt cũ có phê duyệt và thời hạn. | Phải chống lạm dụng và ghi log chi tiết. |
+| `data-writer` | Encrypts with current key. | Forbidden to Encrypt/Wrap with old key. | Normally only uses alias pointing to the new key. |
+| `data-reader` | Decrypts records per permissions. | Only decrypts/unwraps authorized historical data. | Controls tenant and actual key ID; no broad permissions. |
+| `token-issuer` | Signs tokens with current key. | Never signs with old private key. | Old key must never be used as fallback. |
+| `token-verifier` | Verifies against trusted public key set. | May verify old tokens within TTL/policy. | Must check `iss`, `aud`, `exp`, `alg`, and anti-replay as needed. |
+| `security-admin` | Creates/rotates/manages keys per approval. | Transitions state, schedules destruction. | Separated from permissions to read business data. |
+| `auditor` | Views metadata and logs. | Verifies usage/deactivation evidence. | Never receives secrets/plaintext. |
+| `recovery-service` | Per approved recovery permissions. | Legacy unwrap/decrypt with approval and time bounds. | Must prevent abuse and log in detail. |
 
-Một **public verification key** không phải secret, nhưng việc verifier chấp nhận key phải được điều khiển bằng **trust policy**. Không thể giải quyết bài toán thu hồi chữ ký chỉ bằng cách chỉnh quyền truy cập private key ở KMS.
+A **public verification key** is not secret, yet verifier acceptance must be governed by **trust policy**. Signature revocation cannot be solved solely by adjusting private-key access permissions in KMS.
 
-### 7.2. Vì sao cần phân tách đường ghi và đường đọc?
+### 7.2. Why separate the write path and read path?
 
-Một service sử dụng cùng credential với quyền `Encrypt` và `Decrypt` cho mọi key cũ/mới khiến deactivation khó kiểm soát. Tách hai role:
+A service sharing one credential with both `Encrypt` and `Decrypt` permissions across all old/new keys makes deactivation hard to enforce. Split into two roles:
 
-- **Writer:** chỉ sử dụng key hiện hành để bảo vệ dữ liệu mới.
-- **Reader/recovery:** đọc chính xác key reference từ envelope đã lưu và được quyền xử lý dữ liệu hợp lệ trong thời gian lưu trữ.
+- **Writer:** uses only the current key to protect new data.
+- **Reader/recovery:** reads the exact key reference from the stored envelope and is authorized to process valid data during retention.
 
-Việc “chỉ cho key cũ để đọc” phải được enforce ở **điểm dùng cryptographic operation** hoặc bằng API riêng không cho phép encryption mới; không chỉ là quy ước trong tài liệu.
+"Only use old keys for reading" must be enforced at the **cryptographic operation point** or via a separate API disallowing new encryption; not merely as a documented convention.
 
-## 8. Java 17: mô phỏng policy gate cho khóa deactivated
+## 8. Java 17: simulating a policy gate for a deactivated key
 
-Ví dụ sau không thực hiện mã hóa hay lưu key material. Nó minh họa **kiểm tra trạng thái và purpose trước khi gọi API mật mã**. Chính sách thực tế cần enforce thêm ở IAM/KMS và không được tin cậy các cờ do người dùng gửi.
+The following example performs no encryption and stores no key material. It illustrates **checking state and purpose before calling cryptographic APIs**. Real policies must also be enforced in IAM/KMS and must never trust user-supplied flags.
 
 ```java
 import java.time.Instant;
@@ -251,8 +251,8 @@ public class DeactivatedKeyPolicyDemo {
             KeyState state,
             Instant deactivatedAt) {}
 
-    // Chỉ do server dựng sau khi xác thực IAM, tenant, mục đích và
-    // metadata lịch sử từ nguồn đáng tin. KHÔNG map trực tiếp từ JSON client.
+    // Constructed only by the server after verifying IAM, tenant, purpose, and
+    // historical metadata from a trusted source. NEVER map directly from client JSON.
     record TrustedContext(
             boolean principalAuthorizedForKey,
             boolean historicalObjectVerified,
@@ -263,14 +263,14 @@ public class DeactivatedKeyPolicyDemo {
         if (!context.principalAuthorizedForKey()) return false;
 
         return switch (key.state()) {
-            case ACTIVE -> true; // Vẫn cần kiểm tra algorithm/capability phía sau
+            case ACTIVE -> true; // Still requires algorithm/capability checks downstream
             case DEACTIVATED -> switch (operation) {
                 case DECRYPT, UNWRAP ->
                     context.historicalObjectVerified()
                     && context.recoveryAccessApproved();
                 case VERIFY, MAC_VERIFY ->
                     context.historicalObjectVerified();
-                default -> false; // Không tạo bảo vệ mới
+                default -> false; // No new protections created
             };
             case SUSPENDED, COMPROMISED, DESTROYED -> false;
         };
@@ -301,7 +301,7 @@ public class DeactivatedKeyPolicyDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 New encrypt allowed: false
@@ -310,24 +310,24 @@ New signing allowed: false
 Unproven decrypt allowed: false
 ```
 
-**Không sử dụng nguyên hàm `allow` trên như một engine bảo mật production.** Lý do:
+**Do not use the `allow` primitive above directly as a production security engine.** Reasons:
 
-- Quyền `ACTIVE -> true` chỉ mô phỏng trạng thái: phải kiểm tra **capability theo key type**, scope/tenant, thuật toán, hạn mức và phân quyền thực.
-- `historicalObjectVerified` và `recoveryAccessApproved` phải được tạo bởi **server dựa trên chứng cứ đáng tin**, không phải boolean client tự khai.
-- Kiểm tra trạng thái ở ứng dụng không thay thế hạn chế quyền **trực tiếp ở KMS/HSM** hoặc kiểm soát tất cả các đường gọi.
-- Cần chống **TOCTOU** (*time-of-check to time-of-use*): trạng thái có thể thay đổi giữa lúc kiểm tra và lúc gọi KMS. Có thể phải dùng policy enforcement gắn phiên bản, TTL ngắn hoặc cơ chế ủy quyền tại đúng điểm thực thi.
-- Không dựa duy nhất vào `deactivatedAt` hay timestamp do đối tượng dữ liệu cung cấp để quyết định ciphertext có thực sự thuộc giai đoạn lịch sử.
-- Trạng thái `COMPROMISED` mặc định bị từ chối ở luồng nghiệp vụ; công tác điều tra hoặc xác minh forensic cần policy riêng, không chuyển nó ngược thành `ACTIVE` tùy tiện.
+- `ACTIVE -> true` only simulates state: **key-type capabilities**, scope/tenant, algorithm, quotas, and real authorization must still be checked.
+- `historicalObjectVerified` and `recoveryAccessApproved` must be produced by the **server based on trusted evidence**, not client-declared booleans.
+- Application-level state checks do not replace permission restrictions **directly at KMS/HSM** or controlling all invocation paths.
+- **TOCTOU** (*time-of-check to time-of-use*) must be prevented: state can change between the check and the KMS call. Versioned policy enforcement, short TTLs, or authorization right at the execution point may be required.
+- Do not rely solely on `deactivatedAt` or a timestamp supplied inside the data object to decide whether a ciphertext truly belongs to the historical phase.
+- The `COMPROMISED` state is denied by default on business flows; forensic investigation or verification needs a separate policy rather than arbitrarily transitioning back to `ACTIVE`.
 
-Ví dụ dùng Java 17 `record`, `enum` và `switch expression`. Mục tiêu là minh họa điểm đặt policy, **không phải một SDK KMS**.
+The example uses Java 17 `record`, `enum`, and `switch expression`. The objective is to illustrate policy placement, **not a KMS SDK**.
 
-## 9. Deactivation với AES DEK, KEK và envelope encryption
+## 9. Deactivation with AES DEKs, KEKs, and envelope encryption
 
-Envelope encryption thường dùng **DEK** mã hóa dữ liệu bằng AEAD, còn **KEK** trong KMS/HSM bọc DEK. Deactivation phải xét cả hai lớp.
+Envelope encryption typically uses a **DEK** to encrypt data with AEAD, while a **KEK** in KMS/HSM wraps the DEK. Deactivation must consider both layers.
 
-### 9.1. Khi DEK deactivated
+### 9.1. When a DEK is deactivated
 
-Giả sử bản ghi đã lưu:
+Suppose a stored record looks like:
 
 ```json
 {
@@ -342,46 +342,46 @@ Giả sử bản ghi đã lưu:
 }
 ```
 
-Đây là **schema minh họa**, không phải định dạng crypto hoàn chỉnh. Các trường quan trọng phải được xác thực/ràng buộc theo giao thức. Sau deactivation:
+This is an **illustrative schema**, not a complete cryptographic format. Critical fields must be authenticated/bound per protocol. After deactivation:
 
-1. Writer tạo **DEK mới** cho đối tượng mới hoặc lấy khóa theo policy hiện hành.
-2. Reader dùng `dekKeyRef` đã lưu để giải mã **đối tượng hợp lệ** và kiểm tra AEAD tag.
-3. Không mã hóa bản ghi mới bằng DEK cũ, ngay cả khi DEK vẫn còn trong cache hoặc KMS cho phép thao tác.
-4. Nếu cần hủy DEK, phải đảm bảo mọi ciphertext liên quan đã được xóa hợp pháp hoặc mã hóa lại bằng DEK mới theo kế hoạch.
-5. Nếu DEK bị lộ, deactivation không khôi phục bí mật của ciphertext đã thu thập; cần incident response và đánh giá re-encrypt.
+1. The writer creates a **new DEK** for new objects or fetches a key per current policy.
+2. The reader uses the stored `dekKeyRef` to decrypt **valid objects** and verifies the AEAD tag.
+3. Never encrypt new records with the old DEK, even if the DEK remains in cache or KMS permits the operation.
+4. If the DEK must be destroyed, ensure all related ciphertexts have been lawfully deleted or re-encrypted with a new DEK per plan.
+5. If the DEK is compromised, deactivation does not restore confidentiality of collected ciphertexts; incident response and re-encryption evaluation are required.
 
-### 9.2. Khi KEK deactivated
+### 9.2. When a KEK is deactivated
 
-KEK bảo vệ DEK chứ không trực tiếp mã hóa mọi bản ghi. Khi xoay `KEK-v3` sang `KEK-v4`:
+The KEK protects DEKs rather than directly encrypting every record. When rotating `KEK-v3` to `KEK-v4`:
 
 ```text
-Trước:
+Before:
   DEK --> Wrapped under KEK-v3
-  Data ciphertext --> AES-GCM bằng DEK
+  Data ciphertext --> AES-GCM with DEK
 
-Sau rewrap theo lịch:
+After scheduled rewrap:
   DEK --> Wrapped under KEK-v4
-  Data ciphertext --> vẫn AES-GCM bằng cùng DEK (có thể không đổi)
+  Data ciphertext --> still AES-GCM with the same DEK (may remain unchanged)
 ```
 
-**Rewrap** giữ DEK không đổi; **re-encrypt** tạo DEK mới và mã hóa lại dữ liệu. Rewrap có thể đủ khi routine KEK rotation và không có dấu hiệu lộ key material liên quan. Nhưng nếu KEK cũ bị lộ và attacker đã lấy wrapped DEK, dữ liệu có thể đã bị ảnh hưởng; rewrap đơn độc không khiến attacker quên DEK cũ.
+**Rewrapping** keeps the DEK unchanged; **re-encrypting** creates a new DEK and re-encrypts the data. Rewrapping may suffice for routine KEK rotation when there is no sign of related key material exposure. However, if the old KEK was compromised and an attacker obtained wrapped DEKs, data may already be affected; rewrapping alone does not make the attacker forget the old DEK.
 
-Khi KEK cũ còn cần unwrap trong giai đoạn migration, không được dùng `DisableKey` nếu provider sẽ chặn **mọi** unwrap. Có thể cần giữ KEK enabled với policy hẹp, di chuyển toàn bộ wrapped DEK trước khi disable hoặc thiết kế một dịch vụ unwrap lịch sử được giám sát.
+When the old KEK is still needed for unwrapping during migration, do not call `DisableKey` if the provider will block **all** unwraps. It may be necessary to keep the KEK enabled with a narrow policy, migrate all wrapped DEKs before disabling, or design a monitored historical unwrap service.
 
-### 9.3. Trường hợp backup và bản sao lạnh
+### 9.3. Backups and cold copies
 
-Đối với backup lưu nhiều năm, một KEK tưởng như “không được dùng” ở môi trường chính có thể vẫn là **điều kiện giải mã duy nhất** của snapshot. Trước khi destroy:
+For multi-year backups, a KEK appearing "unused" in the primary environment can still be the **sole decryption prerequisite** for a snapshot. Before destroying:
 
-- Kiểm kê dữ liệu online, cold storage, disaster-recovery region và backup không thường xuyên được đọc.
-- Kiểm thử khôi phục **một mẫu dữ liệu thực sự** qua đường KMS/policy dự định sau deactivation.
-- Lập kế hoạch rewrap/re-encrypt những bản backup có thể cập nhật; với backup immutable, xác định chiến lược giữ/retire khóa theo chính sách.
-- Không giả định bản sao backup của database đồng nghĩa có thể khôi phục private key/KEK **non-exportable** nếu nhà cung cấp không hỗ trợ.
+- Inventory online data, cold storage, disaster-recovery regions, and infrequently read backups.
+- Test restoring **an actual data sample** through the intended post-deactivation KMS/policy path.
+- Plan rewrapping/re-encrypting updatable backups; for immutable backups, define key retention/retirement strategy per policy.
+- Do not assume a database backup implies **non-exportable** private keys/KEKs can be recovered if the provider does not support it.
 
-## 10. Deactivation với chữ ký số, JWT và HMAC
+## 10. Deactivation with digital signatures, JWTs, and HMAC
 
-### 10.1. Private signing key dừng ký, public key có thể tiếp tục xác minh
+### 10.1. Signing private key stops signing, public key may continue verifying
 
-Khi chuyển `sign-v1` sang `sign-v2`, nguyên tắc là **không tạo chữ ký mới bằng private v1**. Tuy nhiên, một tài liệu được ký bằng `v1` trong thời gian hợp lệ vẫn có thể cần **public key v1** để verify.
+When rotating `sign-v1` to `sign-v2`, the rule is **create no new signatures with private v1**. Nevertheless, a document signed with `v1` during its valid window may still need **public key v1** for verification.
 
 ```mermaid
 sequenceDiagram
@@ -389,43 +389,43 @@ sequenceDiagram
     participant KMS as KMS/HSM
     participant JWKS as JWKS/trust registry
     participant Verify as Token verifier
-    Issuer->>KMS: Tạo signing key v2
+    Issuer->>KMS: Create signing key v2
     KMS-->>Issuer: keyId v2 + public key v2
-    Issuer->>JWKS: Công bố v2 cùng v1 trước khi sử dụng
-    Verify->>JWKS: Refresh keys đáng tin
+    Issuer->>JWKS: Publish v2 alongside v1 before use
+    Verify->>JWKS: Refresh trusted keys
     JWKS-->>Verify: v1, v2
-    Issuer->>Issuer: Chuyển ký mới sang v2
-    Issuer->>KMS: Ngừng quyền Sign của v1
-    Verify->>Verify: Verify token cũ v1 trong TTL được phép
-    Note over Issuer,Verify: Sau khi token v1 hết hạn + cache/skew đã xử lý
-    Issuer->>JWKS: Gỡ v1 nếu không còn phụ thuộc
+    Issuer->>Issuer: Switch new signing to v2
+    Issuer->>KMS: Stop Sign permission on v1
+    Verify->>Verify: Verify old v1 tokens within allowed TTL
+    Note over Issuer,Verify: After v1 tokens expire + cache/skew handled
+    Issuer->>JWKS: Remove v1 when no dependencies remain
 ```
 
-Verifier vẫn phải kiểm tra **chữ ký, `alg` cho phép, issuer `iss`, audience `aud`, `exp`, `nbf` và quy tắc chống replay/thu hồi phiên khi cần**. Việc một JWT được ký bằng khóa deactivated **không tự khiến token hợp lệ**; chính sách chấp nhận còn phụ thuộc thời gian, danh tính và trạng thái phiên.
+Verifiers must still check **signature, allowed `alg`, issuer `iss`, audience `aud`, `exp`, `nbf`, and anti-replay/session revocation rules as needed**. A JWT signed with a deactivated key **does not make the token automatically valid**; acceptance still depends on time, identity, and session status.
 
-Với **chữ ký hồ sơ lưu dài hạn**, cần giữ public key/certificate, bằng chứng trust, thông tin về thời điểm ký đáng tin và trạng thái thu hồi theo yêu cầu nghiệp vụ. Private signing key có thể bị hủy sớm hơn thời hạn lưu chữ ký khi không còn cần ký.
+For **long-term signed records**, retain public keys/certificates, trust evidence, trusted signing time info, and revocation status per business requirements. The signing private key may be destroyed earlier than the signature retention period once no longer needed for signing.
 
-### 10.2. Certificate expiry/revocation không bằng deactivation
+### 10.2. Certificate expiry/revocation is not deactivation
 
-Một chứng chỉ X.509 có thể hết hạn hoặc bị thu hồi trong khi key material còn tồn tại. Deactivate private signing key **không tự phát hành CRL/OCSP hay cập nhật PKI**. Ngược lại, revoke chứng chỉ không xóa mọi bản sao private key.
+An X.509 certificate can expire or be revoked while key material still exists. Deactivating a signing private key **does not automatically publish CRL/OCSP or update PKI**. Conversely, revoking a certificate does not erase all copies of the private key.
 
-Với chữ ký lịch sử, kết luận tin cậy có thể phụ thuộc thời điểm ký, bằng chứng thời gian, trạng thái chứng chỉ tại thời điểm liên quan và chính sách xác minh. Không tự coi trường `signedAt` do người ký khai là timestamp đáng tin, cũng không mặc định tất cả chữ ký cũ mất giá trị ngay khi chứng chỉ bị thu hồi.
+For historical signatures, trust determinations may depend on signing time, timestamp evidence, certificate status at the relevant time, and verification policy. Neither treat a signer-declared `signedAt` field as a trusted timestamp, nor assume every old signature becomes invalid the instant a certificate is revoked.
 
-### 10.3. HMAC key deactivated: nguy cơ replay và giả mạo
+### 10.3. Deactivated HMAC key: replay and forgery risks
 
-Nếu một bên gửi webhook dùng `hmac-v2` cho yêu cầu mới, bên nhận có thể cần chấp nhận `hmac-v1` trong **cửa sổ chuyển đổi đã giới hạn**. Điều này khác với giữ public verification key: **HMAC verification cần chính secret key**.
+If a webhook sender switches to `hmac-v2` for new requests, the receiver may need to accept `hmac-v1` during a **bounded transition window**. This differs from keeping a public verification key: **HMAC verification requires the secret key itself**.
 
-- Không tạo MAC mới bằng `hmac-v1` sau cutoff.
-- Chỉ xác minh tag cũ trong chính sách thời gian/phạm vi phù hợp.
-- Kèm timestamp/nonce hoặc request ID **được MAC bảo vệ** và kiểm tra idempotency để chống replay.
-- Nếu `hmac-v1` bị lộ, chỉ cho phép verify thông thường có thể khiến attacker tạo tag giả; cần quy trình ứng phó sự cố, không chỉ định trạng thái deactivated.
-- Hết cửa sổ hợp lệ và khi không còn phụ thuộc, thu hồi secret v1 theo chính sách.
+- Do not generate new MACs with `hmac-v1` after cutoff.
+- Only verify old tags within an appropriate time/scope policy.
+- Include a **MAC-protected** timestamp/nonce or request ID and check idempotency to prevent replay.
+- If `hmac-v1` is compromised, merely allowing normal verification could let an attacker forge tags; incident response is required, not just a deactivated state.
+- Once the valid window ends and no dependencies remain, revoke secret v1 per policy.
 
-## 11. Giám sát, kiểm toán và bằng chứng deactivation
+## 11. Monitoring, auditing, and deactivation evidence
 
-Một lần chuyển trạng thái chỉ đáng tin khi hệ thống có thể chứng minh **không còn thao tác bảo vệ mới bằng khóa cũ** và **đường đọc lịch sử hoạt động đúng giới hạn**.
+A state transition is only trustworthy when the system can prove **no new protection operations occur with the old key** and **historical read paths operate within limits**.
 
-Ví dụ một event audit logic:
+Example logical audit event:
 
 ```json
 {
@@ -442,109 +442,109 @@ Ví dụ một event audit logic:
 }
 ```
 
-Đây là ví dụ metadata, không phải thông tin được lấy từ một hệ thống thực. Trong production phải bảo vệ tính xác thực, tính toàn vẹn và quyền sửa log/metadata.
+This is illustrative metadata, not taken from a live system. In production, authenticity, integrity, and edit permissions for logs/metadata must be protected.
 
-Các sự kiện đáng giám sát:
+Events worth monitoring:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| `ENCRYPT`/`SIGN`/`WRAP` được yêu cầu với key deactivated. | Có node/client cũ hoặc dấu hiệu cố ý vượt policy. |
-| `DECRYPT`/`UNWRAP` cũ tăng đột biến. | Có thể là migration hợp lệ hoặc truy cập trái phép; cần điều tra theo tenant/actor. |
-| Nhiều request bị từ chối vì key disabled. | Có thể disable KMS quá sớm, hoặc request không hợp lệ. |
-| Thay đổi policy, alias, key state ngoài change window. | Nguy cơ lạm dụng quyền quản trị. |
-| Ciphertext cũ không còn giải mã được trong DR drill. | Bằng chứng phụ thuộc key/backups chưa được xử lý. |
-| Public key cũ được chấp nhận quá lâu. | Tăng cửa sổ chấp nhận token/đối tượng không cần thiết. |
+| `ENCRYPT`/`SIGN`/`WRAP` requested with a deactivated key. | Stale node/client or intentional policy bypass attempt. |
+| Sudden spike in old `DECRYPT`/`UNWRAP`. | Could be legitimate migration or unauthorized access; investigate by tenant/actor. |
+| High volume of requests denied due to key disabled. | KMS may have been disabled too early, or invalid requests. |
+| Policy, alias, or key state modified outside change window. | Risk of administrative privilege abuse. |
+| Old ciphertexts fail decryption during DR drill. | Evidence of unhandled key/backup dependencies. |
+| Old public key accepted for too long. | Unnecessarily widens acceptance window for old tokens/objects. |
 
-**Không log:** plaintext key, private key, DEK rõ, HMAC secret, nội dung dữ liệu nhạy cảm hoặc token còn hiệu lực. Có thể lưu key ID, version, thao tác, actor, purpose, kết quả, request ID và thông tin phạm vi đã được xử lý theo chính sách dữ liệu.
+**Do not log:** plaintext keys, private keys, raw DEKs, HMAC secrets, sensitive data contents, or active tokens. Key ID, version, operation, actor, purpose, result, request ID, and sanitized scope details can be stored per data policy.
 
-### 11.1. Yêu cầu xác minh sau khi chuyển trạng thái
+### 11.1. Post-transition verification requirements
 
-Một kiểm tra kỹ thuật có thể gồm:
+Technical verification can include:
 
-1. Gửi request `Encrypt` hoặc `Sign` mới với key cũ → **từ chối**.
-2. Gửi cùng request với key mới và đúng IAM → **chấp nhận**.
-3. Đọc ciphertext/hồ sơ có key ID cũ, với quyền lịch sử đã phê duyệt → **xử lý được**.
-4. Đọc cùng đối tượng từ principal/tenant không được phép → **từ chối**.
-5. Gửi ciphertext đã bị sửa/tampered metadata → **AEAD/tag hoặc policy thất bại**.
-6. Kiểm tra không có đường bypass KMS/policy, credential cũ, cache key, region chưa được rollout.
-7. Xác nhận audit/metrics ghi chính xác trạng thái, mốc chuyển, key ID và phiên bản policy.
+1. Send a new `Encrypt` or `Sign` request with the old key → **rejected**.
+2. Send the same request with the new key and proper IAM → **accepted**.
+3. Read an old ciphertext/record with the old key ID using approved historical permissions → **succeeds**.
+4. Read the same object from an unauthorized principal/tenant → **rejected**.
+5. Send ciphertext with tampered metadata → **AEAD/tag or policy fails**.
+6. Verify no KMS/policy bypass paths, stale credentials, key caches, or unrolled-out regions remain.
+7. Confirm audits/metrics accurately record state, transition timestamp, key ID, and policy version.
 
-Kết quả phải được đo ở **nhiều instance/region** nếu hệ thống phân tán, không chỉ trên một máy thử nghiệm.
+Results must be measured across **multiple instances/regions** in distributed systems, not just on one test machine.
 
-## 12. Tình huống: hệ thống thanh toán cần vừa xoay khóa vừa giữ hồ sơ
+## 12. Scenario: a payment system needing both key rotation and record retention
 
-Một hệ thống thanh toán lưu chứng từ nhiều năm, ký lệnh giao dịch và gửi webhook đến đối tác. Ba nhóm khóa cần được deactivated theo các chính sách khác nhau:
+A payment system stores vouchers for years, signs transaction commands, and sends webhooks to partners. Three key groups must be deactivated under different policies:
 
-1. **KEK hóa đơn:** không bọc DEK mới dưới `billing-kek-v1`; các DEK cũ được rewrap sang `v2` theo batch. Trong thời gian migration, chỉ recovery worker được phép unwrap `v1` đúng đối tượng.
-2. **Signing key giao dịch:** signer chuyển sang `payments-sign-v2`; private `v1` ngừng ký. Public `v1` vẫn được giữ cùng bằng chứng để verify chứng từ lịch sử, còn token ngắn hạn có cửa sổ JWKS riêng.
-3. **HMAC webhook:** sender chuyển sang `partner-hmac-v2`; verifier hỗ trợ `v1` trong thời gian ngắn theo chính sách. Sau đó v1 bị loại bỏ để không tiếp tục tạo/chấp nhận tag.
+1. **Invoice KEK:** stop wrapping new DEKs under `billing-kek-v1`; old DEKs are rewrapped to `v2` in batches. During migration, only recovery workers can unwrap `v1` for valid objects.
+2. **Transaction signing key:** signers switch to `payments-sign-v2`; private `v1` stops signing. Public `v1` is retained with evidence to verify historical vouchers, while short-lived tokens have a separate JWKS window.
+3. **Webhook HMAC:** senders switch to `partner-hmac-v2`; verifiers support `v1` briefly per policy. Afterward, `v1` is removed so tags are neither created nor accepted.
 
-Một quy trình rollout:
+A rollout workflow:
 
 ```text
-T-7 ngày:  Tạo v2, kiểm tra quyền, công bố metadata/public key khi cần
-T-2 ngày:  Deploy readers/verifiers hiểu v1 + v2
-T0:        Chuyển writers/signers sang v2
-T0 + kiểm tra:
-           Deactivate v1 theo registry + IAM thích hợp
-           Từ chối mọi thao tác tạo bảo vệ mới bằng v1
-T+N:       Migration DEK/wrapped data, theo dõi usage v1
-Khi đủ điều kiện:
-           Hủy hoặc lưu trữ private/secret key cũ theo policy
+T-7 days:  Create v2, verify permissions, publish metadata/public key if needed
+T-2 days:  Deploy readers/verifiers understanding v1 + v2
+T0:        Switch writers/signers to v2
+T0 + verify:
+           Deactivate v1 in registry + appropriate IAM
+           Deny all new protection creation using v1
+T+N:       Migrate DEKs/wrapped data, monitor v1 usage
+When eligible:
+           Destroy or archive old private/secret key per policy
 ```
 
-Các mốc chỉ là **ví dụ kế hoạch**, không phải thời hạn bắt buộc. Với key nghi bị lộ, phải rút ngắn cửa sổ chấp nhận và đi theo **incident response**, không giữ lịch bảo trì như bình thường.
+Milestones are **planning examples**, not mandatory deadlines. For keys suspected compromised, the acceptance window must be shortened and **incident response** followed rather than keeping a routine maintenance schedule.
 
-Trong dự án thật, câu hỏi trọng tâm là: “Hệ thống nào vẫn còn cần `Decrypt/Unwrap/Verify` bằng khóa cũ, cần đến khi nào và có thể chứng minh quyền sử dụng đó hợp lệ không?”
+In real projects, the central question is: "Which systems still need `Decrypt/Unwrap/Verify` with the old key, until when, and can we prove that usage right is legitimate?"
 
-## 13. Sai lầm thường gặp
+## 13. Common mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Đánh đồng `DEACTIVATED` với KMS `DisableKey`. | Có thể mất khả năng decrypt/unwrap data cũ. | Kiểm tra API provider và thiết kế chính sách theo thao tác. |
-| Chỉ đổi trạng thái trong database, KMS vẫn cho `Encrypt`/`Sign` trực tiếp. | Khóa cũ vẫn tạo dữ liệu/chữ ký mới qua đường bypass. | Enforce IAM/KMS/key policy hoặc proxy tại điểm thực thi. |
-| Xóa key ngay khi hết protection cryptoperiod. | Dữ liệu chưa rewrap/re-encrypt không còn đọc được. | Kiểm kê phụ thuộc, giữ read path được kiểm soát hoặc migration trước khi hủy. |
-| Không gắn actual key ID vào ciphertext/signature. | Không biết dùng khóa nào để decrypt/verify sau rotation. | Lưu key ID/version/algorithm trong envelope/metadata đáng tin. |
-| Tin timestamp `createdAt` do client gửi để cho phép historical decrypt. | Attacker có thể backdate đối tượng mới. | Tin metadata bảo vệ từ server, audit và policy. |
-| Không drain queue/caches khi chuyển khóa. | Thao tác `Encrypt`/`Sign` vẫn chạy với key cũ sau cutoff. | Giới hạn TTL, drain, rollout nhiều region, kiểm tra metrics. |
-| Dùng chung credential writer/reader có quyền mọi key. | Không thể thực thi read-only deactivation đúng mức. | Tách role tạo mới và xử lý lịch sử, giảm quyền KMS. |
-| Coi private signing key bắt buộc phải giữ để verify chữ ký cũ. | Giữ secret lâu không cần thiết, tăng rủi ro lộ. | Giữ public key/trust/evidence, hủy private key khi đủ điều kiện. |
-| Giữ HMAC key cũ để verify mà không chống replay. | Thông điệp cũ có MAC hợp lệ có thể bị gửi lại. | Timestamp/nonce/request ID có MAC, kiểm tra trạng thái nghiệp vụ. |
-| Đánh dấu khóa bị lộ là deactivated định kỳ rồi coi đã an toàn. | Attacker vẫn có key material hoặc chữ ký/DEK cũ. | Incident response, đánh giá re-encrypt, revoke trust và notify khi cần. |
-| Rewrap DEK khi DEK đã lộ rồi tuyên bố bí mật được phục hồi. | Attacker có thể vẫn giải mã dữ liệu với DEK đã biết. | Tạo DEK mới, re-encrypt dữ liệu liên quan. |
-| Ngừng công bố public key cũ quá sớm trong JWKS. | Token chưa hết hạn bị từ chối. | Chuẩn bị overlap theo TTL, cache và skew. |
-| Giữ public key cũ trong trust vô thời hạn cho JWT ngắn hạn. | Token/đường xác minh cũ sống dài hơn yêu cầu. | Xác định thời hạn chấp nhận, loại bỏ sau khi hết phụ thuộc. |
-| Không kiểm tra backup trước khi destroy KEK. | Khôi phục DR thất bại, mất dữ liệu không thể sửa. | Inventory, restore drill, kế hoạch rewrap hoặc retention. |
-| Không audit việc đổi state/policy. | Không truy vết được lạm dụng quyền hoặc lỗi vận hành. | Ghi change ID, actor, approval, key ID, before/after và outcome. |
+| Equating `DEACTIVATED` with KMS `DisableKey`. | May lose ability to decrypt/unwrap old data. | Check provider API and design policy per operation. |
+| Only changing state in DB while KMS still allows direct `Encrypt`/`Sign`. | Old key keeps creating new data/signatures via bypass. | Enforce IAM/KMS/key policy or proxy at execution point. |
+| Deleting key immediately at end of protection cryptoperiod. | Un-rewrapped/un-re-encrypted data becomes unreadable. | Inventory dependencies, keep controlled read path or migrate before destruction. |
+| Not attaching actual key ID to ciphertext/signature. | Do not know which key to use for decrypt/verify after rotation. | Store key ID/version/algorithm in trusted envelope/metadata. |
+| Trusting client-supplied `createdAt` to allow historical decrypt. | Attacker can backdate new objects. | Trust server-protected metadata, auditing, and policy. |
+| Not draining queues/caches during key cutover. | `Encrypt`/`Sign` operations keep running with old key after cutoff. | Bound TTLs, drain, multi-region rollout, verify metrics. |
+| Sharing one writer/reader credential with access to all keys. | Cannot properly enforce read-only deactivation. | Split new-creation and historical-processing roles, reduce KMS permissions. |
+| Assuming signing private key must be kept to verify old signatures. | Retains secret unnecessarily, increases exposure risk. | Keep public key/trust/evidence, destroy private key when eligible. |
+| Keeping old HMAC key to verify without anti-replay. | Old messages with valid MACs can be replayed. | MAC-protected timestamp/nonce/request ID, check business state. |
+| Marking a compromised key as routine deactivated and declaring it safe. | Attacker still has key material or old signatures/DEKs. | Incident response, assess re-encrypt, revoke trust, notify if needed. |
+| Rewrapping a DEK after DEK compromise and claiming confidentiality restored. | Attacker can still decrypt data with the known DEK. | Generate new DEK, re-encrypt affected data. |
+| Removing old public key from JWKS too early. | Non-expired tokens get rejected. | Prepare overlap covering TTL, caches, and clock skew. |
+| Keeping old public key in trust indefinitely for short-lived JWTs. | Old tokens/verification paths live longer than required. | Define acceptance window, remove after dependencies end. |
+| Not checking backups before destroying KEK. | DR restore fails, unrecoverable data loss. | Inventory, restore drills, rewrap or retention plan. |
+| Not auditing state/policy changes. | Cannot trace privilege abuse or operational errors. | Log change ID, actor, approval, key ID, before/after, and outcome. |
 
-## 14. Checklist trước khi xác nhận khóa đã deactivated
+## 14. Checklist before confirming a key is deactivated
 
-1. **Policy:** đã định nghĩa rõ deactivated có nghĩa dừng những thao tác nào và còn cho phép xử lý dữ liệu cũ nào?
-2. **Replacement:** khóa mới được sinh an toàn, có key ID/version, metadata và quyền đúng mục đích?
-3. **Actual key reference:** ciphertext, wrapped DEK, chữ ký và verifier có tham chiếu đúng khóa thực tế?
-4. **Writer/Signer:** mọi đường tạo dữ liệu mới, kể cả cron/queue/region cũ, đã chuyển sang key mới?
-5. **KMS/HSM:** trạng thái provider và IAM có chặn tạo bảo vệ mới nhưng vẫn hỗ trợ read lịch sử đúng policy?
-6. **Reader/Verifier:** có kiểm soát tenant, purpose, trust, timestamp/metadata đã xác thực và chống replay?
-7. **Policy propagation:** cache, credential, alias, worker offline đã được xử lý; tránh TOCTOU và tác vụ đang chạy?
-8. **Backup/DR:** biết toàn bộ bản sao dữ liệu và wrapped keys; đã thử restore với policy sau deactivation?
-9. **Compromise:** có dấu hiệu key bị lộ không? Nếu có, đã thực hiện incident response thay vì deactivation bình thường?
-10. **Monitoring:** đã chứng minh `Encrypt`/`Sign`/`Wrap` mới bằng khóa cũ bị chặn, còn đọc hợp lệ vẫn hoạt động?
-11. **Audit:** có thay đổi trạng thái, actor, approval, cutoff, key version, và log không lộ key material?
-12. **Destruction plan:** đã xác định mốc không còn phụ thuộc, chủ sở hữu phê duyệt và cách hủy/retire an toàn?
+1. **Policy:** clearly defined which operations deactivation stops and which legacy data operations remain permitted?
+2. **Replacement:** new key securely generated, with proper key ID/version, metadata, and purpose permissions?
+3. **Actual key reference:** do ciphertexts, wrapped DEKs, signatures, and verifiers reference the exact actual key?
+4. **Writer/Signer:** have all new-data paths—including cron jobs, queues, and secondary regions—switched to the new key?
+5. **KMS/HSM:** do provider state and IAM block creating new protections while still supporting historical reads per policy?
+6. **Reader/Verifier:** are tenant, purpose, trust, authenticated timestamps/metadata, and anti-replay enforced?
+7. **Policy propagation:** have caches, credentials, aliases, and offline workers been handled; avoiding TOCTOU and in-flight tasks?
+8. **Backup/DR:** are all data copies and wrapped keys known; have restores been tested under post-deactivation policy?
+9. **Compromise:** any signs of key exposure? If yes, was incident response executed instead of routine deactivation?
+10. **Monitoring:** proven that new `Encrypt`/`Sign`/`Wrap` with the old key is blocked while valid reads still work?
+11. **Audit:** are state change, actor, approval, cutoff, and key version logged without leaking key material?
+12. **Destruction plan:** determined when no dependencies remain, owner approval, and safe destruction/retirement method?
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. Vì sao một khóa ở trạng thái `DEACTIVATED` vẫn có thể cần được giữ trong hệ thống?
-2. Khác nhau giữa **ngừng mã hóa mới**, **disable key trong KMS**, **thu hồi chứng chỉ** và **hủy vật liệu khóa** là gì?
-3. Vì sao protection cryptoperiod thường ngắn hơn thời gian cần xác minh chữ ký hoặc giải mã dữ liệu?
-4. Một KEK cũ được dùng bọc hàng triệu DEK: có thể xóa ngay khi khóa mới hoạt động không? Cần kiểm kê những gì?
-5. Vì sao private signing key cũ thường không cần thiết để xác minh chữ ký cũ? Public key cũ có tự chứng minh đáng tin không?
-6. Sau rotation, ứng dụng vẫn gửi một vài request `Encrypt` bằng key cũ từ cache. Điều này cho thấy thiếu kiểm soát gì?
-7. Nếu KMS hỗ trợ một nút `Disable` chặn toàn bộ cryptographic operations, làm thế nào thiết kế đường đọc dữ liệu lịch sử?
-8. Khi HMAC key deactivated nhưng vẫn được dùng để verify trong cửa sổ chuyển tiếp, phải chống replay như thế nào?
-9. Nếu dữ liệu có `createdAt=trước deactivation` do client tự khai, có đủ chứng minh đây là ciphertext lịch sử hợp lệ không?
-10. Nếu DEK đã bị lộ, rewrap nó dưới một KEK mới có khiến dữ liệu cũ lại bí mật không? Tại sao?
-11. Trong ví dụ Java, vì sao một boolean `historicalObjectVerified` do client gửi không thể dùng làm bằng chứng cấp quyền?
-12. Trước khi chuyển một khóa từ `DEACTIVATED` sang `DESTROYED`, bạn cần kiểm thử khả năng khôi phục dữ liệu và xác minh lịch sử ra sao?
+1. Why might a key in the `DEACTIVATED` state still need to be kept in the system?
+2. What are the differences between **stopping new encryption**, **disabling a key in KMS**, **revoking a certificate**, and **destroying key material**?
+3. Why is the protection cryptoperiod usually shorter than the timeframe needed to verify signatures or decrypt data?
+4. An old KEK was used to wrap millions of DEKs: can it be deleted immediately once the new key is active? What must be inventoried?
+5. Why is the old signing private key normally unnecessary to verify old signatures? Does an old public key prove trustworthiness on its own?
+6. After rotation, an application still sends a few `Encrypt` requests with the old key from cache. What control gap does this indicate?
+7. If a KMS offers a `Disable` button blocking all cryptographic operations, how do you design a historical data read path?
+8. When an HMAC key is deactivated yet still used to verify during a transition window, how must replay be prevented?
+9. If data has a client-declared `createdAt` before deactivation, is that enough to prove it is a valid historical ciphertext?
+10. If a DEK is compromised, does rewrapping it under a new KEK make old data confidential again? Why?
+11. In the Java example, why cannot a client-sent `historicalObjectVerified` boolean be used as authorization evidence?
+12. Before transitioning a key from `DEACTIVATED` to `DESTROYED`, how should you test data recovery and historical verification capabilities?
 
-**Ghi nhớ:** **Deactivated state là mốc kết thúc việc dùng khóa để tạo bảo vệ mật mã mới, không tự động là mốc xóa khóa hoặc mất quyền xử lý dữ liệu cũ.** Một thiết kế tốt phải thống nhất registry và KMS/HSM, tách quyền tạo mới khỏi quyền xử lý lịch sử, giữ đúng metadata/key ID, kiểm soát rotation và incident response, giám sát thực thi, kiểm toán và chỉ hủy key material khi đã giải quyết toàn bộ phụ thuộc hợp lệ.
+**Key takeaway:** **The Deactivated state marks the end of using a key to create new cryptographic protections, not automatically key deletion or loss of legacy data processing.** A sound design must align registry and KMS/HSM, separate new-creation permissions from historical-processing permissions, maintain accurate metadata/key IDs, control rotation and incident response, monitor enforcement, audit, and destroy key material only after all valid dependencies are resolved.

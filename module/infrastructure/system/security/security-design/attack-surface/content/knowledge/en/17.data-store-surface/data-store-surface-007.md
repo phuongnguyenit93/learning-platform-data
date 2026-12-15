@@ -1,28 +1,28 @@
 # Cache
 
-Cache lưu tạm dữ liệu hoặc kết quả tính toán để giảm độ trễ, giảm tải hệ thống gốc và cải thiện khả năng phục vụ. Cache có thể nằm trong trình duyệt, CDN, reverse proxy, ứng dụng, thư viện runtime, Redis, Memcached, database cache hoặc nền tảng phân tán. Vì cache thường được thêm vào để tăng hiệu năng, nhóm phát triển đôi khi xem nó như một bản sao có thể tái tạo và không áp dụng cùng mức kiểm soát như database chính. Cách nhìn này có thể dẫn tới rò rỉ dữ liệu giữa người dùng hoặc tenant, phục vụ nội dung cũ, cache poisoning, truy cập trái phép vào cache server và cạn tài nguyên.
+Caches temporarily store data or computation results to reduce latency, lower origin load, and improve availability. Caches can live in browsers, CDNs, reverse proxies, applications, runtime libraries, Redis, Memcached, database caches, or distributed platforms. Because caches are typically added for performance, development teams sometimes treat them as regenerable copies and skip controls applied to primary databases. This mindset can lead to data leaks across users or tenants, serving stale content, cache poisoning, unauthorized cache server access, and resource exhaustion.
 
-**Cache** là lớp lưu trữ tạm thời giữ dữ liệu, response hoặc kết quả xử lý để có thể tái sử dụng trong một khoảng thời gian hoặc theo một chính sách nhất định. Bề mặt tấn công của cache gồm dữ liệu được lưu, cách tạo cache key, điều kiện cache hit/miss, TTL, invalidation, quyền đọc/ghi, serialization, kết nối mạng, replication, persistence, eviction và các lớp cache trung gian.
+A **cache** is a temporary storage layer holding data, responses, or processing outputs for reuse over a defined duration or policy. The cache attack surface spans stored data, cache key construction, cache hit/miss conditions, TTLs, invalidation, read/write permissions, serialization, network connections, replication, persistence, eviction, and intermediate caching layers.
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, kiểm kê cache giúp xác định dữ liệu nào được lưu ở đâu, ai có thể ghi hoặc đọc, cache key có phân tách đúng danh tính và tenant không, nội dung nhạy cảm được giữ bao lâu, khi nào cache bị xóa và request có thể nhận dữ liệu của người khác hay không. Mục tiêu là tận dụng cache mà vẫn giữ đúng ranh giới truy cập, tính toàn vẹn dữ liệu và khả năng kiểm soát vòng đời.
+Within the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, inventorying caches helps identify what data is stored where, who can read or write it, whether cache keys properly isolate identities and tenants, how long sensitive content persists, when caches are purged, and whether requests can receive another user's data. The goal is to gain caching benefits while preserving access boundaries, data integrity, and lifecycle control.
 
-## 1. Cache nằm ở đâu trong kiến trúc?
+## 1. Where does caching sit in the architecture?
 
-Một request có thể đi qua nhiều lớp cache trước khi tới hệ thống gốc. Mỗi lớp có thể dùng key, TTL và policy khác nhau; do đó, xóa dữ liệu ở một lớp không bảo đảm dữ liệu đã biến mất ở các lớp còn lại.
+A request may pass through multiple caching layers before reaching the origin. Each layer may use different keys, TTLs, and policies; therefore, purging one layer does not guarantee data is removed from all remaining layers.
 
-Các loại cache thường gặp:
+Common cache types:
 
-- **Browser cache:** lưu response, ảnh, script, stylesheet và dữ liệu web trên thiết bị người dùng.
-- **CDN/edge cache:** lưu nội dung gần client để giảm độ trễ và tải origin.
-- **Reverse proxy cache:** lưu response HTTP tại gateway hoặc proxy.
-- **Application cache:** lưu kết quả truy vấn, object, session hoặc dữ liệu tính toán trong tiến trình ứng dụng.
-- **Distributed cache:** chia sẻ dữ liệu giữa nhiều instance, thường dùng Redis, Memcached hoặc dịch vụ tương đương.
-- **Database cache:** buffer pool, query cache hoặc lớp cache do database cung cấp.
-- **Object cache:** lưu object theo key, metadata hoặc kết quả xử lý.
-- **DNS cache:** lưu kết quả phân giải tên theo TTL.
-- **Build/package cache:** lưu dependency, artifact hoặc layer image để tăng tốc pipeline.
+- **Browser cache:** stores responses, images, scripts, stylesheets, and web data on user devices.
+- **CDN/edge cache:** stores content near clients to reduce latency and origin load.
+- **Reverse proxy cache:** stores HTTP responses at gateways or proxies.
+- **Application cache:** stores query results, objects, sessions, or computed data inside application processes.
+- **Distributed cache:** shares data across instances, commonly using Redis, Memcached, or equivalent services.
+- **Database cache:** buffer pools, query caches, or database-provided caching layers.
+- **Object cache:** stores objects by key, metadata, or processing results.
+- **DNS cache:** stores name resolution results according to TTL.
+- **Build/package cache:** stores dependencies, artifacts, or image layers to speed up pipelines.
 
-### Ví dụ đường đi của request
+### Example Request Path
 
 ~~~~mermaid
 flowchart LR
@@ -43,667 +43,667 @@ flowchart LR
     class A,DB origin
 ~~~~
 
-Sơ đồ là mô hình khái niệm. Hệ thống thực tế có thể bỏ qua một số lớp hoặc dùng cache theo chiều khác. Khi kiểm kê, cần xác định cache hit/miss, nơi tạo dữ liệu, nơi lưu và các thành phần có thể đọc hoặc sửa nội dung.
+The diagram is a conceptual model. Real systems may omit layers or apply caches differently. When inventorying, trace cache hits/misses, where data is generated, where it is stored, and which components can read or modify content.
 
-## 2. Cache hit, cache miss và ranh giới dữ liệu
+## 2. Cache hits, cache misses, and data boundaries
 
-Cache hit xảy ra khi request tìm thấy entry phù hợp với key và policy hiện tại. Cache miss xảy ra khi entry không tồn tại, hết hạn hoặc không đáp ứng điều kiện. Ứng dụng thường lấy dữ liệu từ origin, sau đó có thể ghi kết quả vào cache.
+A cache hit occurs when a request finds a matching entry under the current key and policy. A cache miss occurs when the entry is absent, expired, or fails conditions. The application usually fetches from the origin and may write the result into the cache.
 
-Luồng đơn giản:
+Simplified flow:
 
-1. Request đến với một tập thuộc tính như method, URL, user, tenant, locale và header.
-2. Cache layer tạo key từ một số thuộc tính được chọn.
-3. Nếu entry hợp lệ, cache trả dữ liệu đã lưu.
-4. Nếu miss, request được chuyển tới application hoặc origin.
-5. Kết quả được kiểm tra quyền, chuẩn hóa và có thể ghi vào cache.
-6. Entry được giữ tới khi TTL hết hạn, bị invalidated hoặc bị eviction.
+1. A request arrives with attributes such as method, URL, user, tenant, locale, and headers.
+2. The cache layer builds a key from selected attributes.
+3. If a valid entry exists, the cache returns stored data.
+4. On a miss, the request proceeds to the application or origin.
+5. The result is authorized, normalized, and optionally written to the cache.
+6. The entry remains until its TTL expires, it is invalidated, or it is evicted.
 
-Điểm bảo mật quan trọng là cache key phải đại diện đầy đủ cho những thuộc tính làm thay đổi nội dung hoặc quyền truy cập. Nếu response phụ thuộc user hoặc tenant nhưng key chỉ dựa vào URL, một người có thể nhận response đã được tạo cho người khác.
+Crucially, the cache key must accurately represent every attribute that alters content or access permissions. If a response varies by user or tenant yet the key relies solely on URL, one user can receive a response generated for another.
 
-### Cache không phải authorization layer
+### Caching Is Not an Authorization Layer
 
-Cache có thể trả dữ liệu mà không gọi lại origin. Vì vậy, việc một request có thể đọc cache entry không đồng nghĩa nó đã được authorization. Quyền phải được xác minh trước khi trả dữ liệu nhạy cảm, và cache key/policy phải giữ nguyên ranh giới đó.
+A cache can serve data without calling the origin again. Therefore, reading a cache entry does not mean the request was authorized. Permissions must be verified before returning sensitive data, and cache keys/policies must preserve those boundaries.
 
-## 3. Cache key và phân tách người dùng/tenant
+## 3. Cache keys and user/tenant isolation
 
-Cache key là định danh dùng để tìm entry. Key có thể được tạo từ URL, method, query, header, locale, tenant, user, resource version hoặc một tổ hợp các thuộc tính.
+A cache key is the identifier used to locate an entry. Keys may derive from URL, method, query, headers, locale, tenant, user, resource version, or a combination of attributes.
 
-### Rủi ro cache key thiếu thuộc tính
+### Risk of Under-Specified Cache Keys
 
-Giả sử API trả thông tin hồ sơ theo user nhưng cache key chỉ dùng đường dẫn chung. Request của user A có thể tạo entry trước; request của user B sau đó nhận lại entry đó nếu cache không phân biệt identity. Tương tự, hai tenant dùng cùng endpoint có thể bị trộn dữ liệu nếu tenant context không nằm trong key hoặc cache scope.
+Suppose an API returns user profile details, yet the cache key uses only a shared path. User A's request populates the entry first; User B's subsequent request receives User A's entry if the cache fails to distinguish identities. Similarly, two tenants hitting the same endpoint can mix data if tenant context is omitted from the key or cache scope.
 
-Các câu hỏi cần kiểm tra:
+Questions to verify:
 
-- Response có thay đổi theo user, group, role hoặc tenant không?
-- Có thuộc tính nào trong header hoặc cookie làm thay đổi nội dung không?
-- Query parameter nào ảnh hưởng kết quả hoặc quyền truy cập?
-- Locale, currency, feature flag hoặc API version có làm response khác nhau không?
-- Có cache key normalization nhất quán giữa CDN, proxy và application không?
-- Có thể có hai URL khác nhau nhưng cùng key sau normalization không?
-- Có thể có một URL cùng key nhưng trả nội dung khác theo header/session không?
+- Does the response vary by user, group, role, or tenant?
+- Do any headers or cookies alter response content?
+- Which query parameters affect results or access rights?
+- Do locale, currency, feature flags, or API versions produce different responses?
+- Is cache key normalization consistent across CDN, proxy, and application?
+- Could two distinct URLs produce the same key after normalization?
+- Could one URL produce the same key yet return different content depending on headers/session?
 
-### Nguyên tắc thiết kế key
+### Key Design Principles
 
-- Bao gồm mọi thuộc tính làm thay đổi nội dung và được phép cache.
-- Dùng tenant/user scope khi response thực sự riêng theo tenant/user.
-- Ưu tiên cache object theo ID nội bộ và version đã xác minh.
-- Chuẩn hóa key một lần theo quy tắc rõ ràng.
-- Không đưa token, cookie hoặc secret thô vào key.
-- Nếu không thể chứng minh key tách đúng dữ liệu, không cache response nhạy cảm ở lớp dùng chung.
-- Kiểm tra collision, độ dài và charset của key.
-- Tránh key do client tùy ý điều khiển tạo ra namespace không giới hạn.
+- Include every attribute that varies content and is cacheable.
+- Scope by tenant/user whenever responses are specific to a tenant/user.
+- Prefer caching objects by internal ID and verified version.
+- Normalize keys once under explicit rules.
+- Never put raw tokens, cookies, or secrets into keys.
+- If you cannot prove keys cleanly isolate data, do not cache sensitive responses in shared layers.
+- Check for collisions, length limits, and character sets.
+- Prevent client-controlled keys from creating unbounded namespaces.
 
-### Ví dụ key theo tenant
+### Tenant-Scoped Key Example
 
 ~~~~text
 catalog:v3:tenant-42:product-815
 ~~~~
 
-Ví dụ này minh họa tenant và phiên bản schema được đưa vào key. Tenant ID phải được xác định từ danh tính đã xác thực ở server, không lấy nguyên giá trị do client tự khai báo. Key có tenant ID cũng không thay thế authorization trên resource.
+This example illustrates embedding tenant and schema version in the key. Tenant ID must come from server-verified identity, never trusted directly from client claims. Including a tenant ID in the key also does not replace resource authorization.
 
-### Khi nào không nên đưa user vào key?
+### When Should User Identity Be Omitted From Keys?
 
-Không phải mọi cache đều cần key theo user. Dữ liệu công khai hoặc dữ liệu giống nhau cho mọi người có thể dùng key chung để tăng hiệu quả. Điều kiện là response thực sự không phụ thuộc quyền, session, tenant hoặc thuộc tính cá nhân. Hãy xác định rõ loại dữ liệu và chứng minh điều kiện cache trước khi chia sẻ entry.
+Not every cache needs per-user keys. Public data or content identical for everyone can share keys for efficiency, provided the response truly does not depend on permissions, sessions, tenants, or personal attributes. Clearly classify data and prove cacheability before sharing entries.
 
-## 4. Cache poisoning và response integrity
+## 4. Cache poisoning and response integrity
 
-Cache poisoning xảy ra khi dữ liệu không đáng tin cậy làm thay đổi nội dung được cache, khiến request khác nhận response sai hoặc độc hại. Nguyên nhân có thể nằm ở cache key, header handling, host routing, query normalization, origin behavior hoặc quyền ghi cache.
+Cache poisoning occurs when untrusted input alters cached content, causing other requests to receive wrong or malicious responses. Root causes include cache keys, header handling, host routing, query normalization, origin behavior, or cache write permissions.
 
-Các tình huống:
+Scenarios:
 
-- Cache key bỏ qua header ảnh hưởng nội dung.
-- Origin tạo response theo Host hoặc forwarded header chưa được xác minh.
-- CDN và origin chuẩn hóa URL khác nhau.
-- Cache lưu response lỗi hoặc redirect có dữ liệu do client điều khiển.
-- User có thể ghi object vào namespace cache mà ứng dụng khác đọc.
-- Một worker ghi cache entry mà không xác minh nguồn dữ liệu.
-- Cache key collision giữa loại object hoặc tenant.
+- Cache keys ignore headers that affect response content.
+- Origins generate responses from unverified Host or forwarded headers.
+- CDNs and origins normalize URLs differently.
+- Caches store error responses or redirects containing client-controlled data.
+- Users can write objects into a cache namespace read by another application.
+- A worker writes cache entries without verifying the data source.
+- Cache key collisions across object types or tenants.
 
-### Biện pháp
+### Mitigations
 
-- Xác định chính xác cache key và các header/query được đưa vào key.
-- Loại bỏ hoặc ghi đè forwarded header không đáng tin tại edge.
-- Chỉ cache response có semantics ổn định và đã xác định quyền.
-- Không cache response lỗi, redirect hoặc response cá nhân nếu policy không cho phép.
-- Xác minh nguồn dữ liệu trước khi ghi cache.
-- Tách namespace/prefix theo ứng dụng, tenant và môi trường.
-- Hạn chế quyền ghi cache cho producer cụ thể.
-- Kiểm thử cache hit bằng request từ danh tính khác nhau.
-- Theo dõi thay đổi bất thường của nội dung và tỷ lệ cache miss/hit.
+- Precisely define cache keys and which headers/queries participate in keys.
+- Strip or overwrite untrusted forwarded headers at the edge.
+- Cache only responses with stable semantics and verified permissions.
+- Do not cache error responses, redirects, or personal responses unless permitted by policy.
+- Verify data sources before writing to cache.
+- Separate namespaces/prefixes by application, tenant, and environment.
+- Restrict cache write access to specific producers.
+- Test cache hits using requests from different identities.
+- Monitor abnormal content shifts and cache miss/hit ratios.
 
-Cache poisoning không nhất thiết yêu cầu attacker có quyền truy cập trực tiếp cache server. Một request được xử lý qua proxy hoặc application có thể tác động tới entry dùng chung nếu cache policy thiết kế sai.
+Cache poisoning does not necessarily require direct access to the cache server. Requests passing through proxies or applications can taint shared entries if cache policies are flawed.
 
-## 5. Cache dữ liệu riêng tư và HTTP cache policy
+## 5. Caching private data and HTTP cache policies
 
-HTTP cache policy ảnh hưởng cách browser, proxy và CDN lưu response. Các directive cần được chọn theo loại dữ liệu.
+HTTP cache policies govern how browsers, proxies, and CDNs store responses. Select directives according to data classification.
 
-| Directive | Ý nghĩa tổng quát | Lưu ý |
+| Directive | General Meaning | Notes |
 |---|---|---|
-| public | Response có thể được cache bởi shared cache | Chỉ dùng khi nội dung được phép chia sẻ |
-| private | Chỉ private cache như browser được lưu | Không mặc nhiên bảo đảm mọi dữ liệu riêng tư đã được xử lý đúng |
-| no-store | Cache không được lưu response theo semantics HTTP | Phù hợp với nội dung nhạy cảm cần tránh lưu cache |
-| no-cache | Có thể lưu nhưng phải revalidate trước khi dùng lại | Không đồng nghĩa với không lưu |
-| max-age | Thời gian response còn fresh | Cần cân nhắc mức thay đổi và độ nhạy cảm |
-| s-maxage | TTL cho shared cache | Có thể khác max-age của browser |
-| must-revalidate | Khi stale, phải xác minh trước khi dùng lại | Cần origin/revalidation hoạt động |
-| stale-while-revalidate | Có thể phục vụ stale trong lúc revalidate | Chỉ dùng khi dữ liệu stale chấp nhận được |
-| Vary | Chỉ rõ request header ảnh hưởng representation | Cache key phải xử lý Vary đúng |
+| public | Response may be stored by shared caches | Use only when content may be shared |
+| private | Only private caches like browsers may store | Does not guarantee sensitive data was handled safely |
+| no-store | Caches must not store the response per HTTP semantics | Suitable for sensitive content that must avoid caching |
+| no-cache | May be stored but must revalidate before reuse | Does not mean "do not store" |
+| max-age | Duration response remains fresh | Balance volatility and sensitivity |
+| s-maxage | TTL for shared caches | Can differ from browser max-age |
+| must-revalidate | Once stale, must verify before reuse | Requires working origin/revalidation |
+| stale-while-revalidate | May serve stale while revalidating | Use only when stale data is acceptable |
+| Vary | Specifies request headers affecting representation | Cache keys must honor Vary accurately |
 
-Ví dụ response cho tài nguyên public có version:
+Example response for versioned public assets:
 
 ~~~~http
 Cache-Control: public, max-age=31536000, immutable
 ~~~~
 
-Ví dụ response cho dữ liệu cá nhân cần tránh lưu:
+Example response for personal data that must not be stored:
 
 ~~~~http
 Cache-Control: no-store
 ~~~~
 
-Ví dụ response có thể lưu trong browser nhưng không dùng chung giữa shared cache:
+Example response cacheable by browsers but not shared caches:
 
 ~~~~http
 Cache-Control: private, max-age=300
 ~~~~
 
-Các ví dụ chỉ là mẫu. Chọn directive theo yêu cầu nghiệp vụ, chuẩn HTTP, browser/CDN behavior và chính sách dữ liệu. Không giả định private đồng nghĩa với mã hóa hoặc authorization; nó chỉ điều chỉnh hành vi cache theo semantics HTTP.
+These examples are templates only. Select directives based on business requirements, HTTP standards, browser/CDN behavior, and data policy. Never assume `private` equals encryption or authorization; it strictly governs HTTP caching semantics.
 
-### Vary và nội dung theo header
+### Vary and Header-Dependent Content
 
-Nếu response thay đổi theo Accept-Language, Accept-Encoding hoặc header khác, cache cần xử lý Vary tương ứng. Nếu response phụ thuộc cookie hoặc authorization, cần đánh giá riêng thay vì thêm mọi header vào key một cách máy móc. Cache shared có thể bỏ qua hoặc xử lý khác một số header theo cấu hình; phải kiểm thử hành vi thực tế của provider.
+If responses vary by `Accept-Language`, `Accept-Encoding`, or other headers, caches must handle `Vary` accordingly. If responses depend on cookies or `Authorization`, evaluate separately instead of blindly adding all headers to the key. Shared caches may ignore or handle certain headers differently by configuration; test actual provider behavior.
 
-## 6. TTL, freshness và dữ liệu cũ
+## 6. TTL, freshness, and stale data
 
-Time-to-live (TTL) xác định thời gian một entry được xem là hợp lệ theo policy của cache. TTL quá dài có thể khiến dữ liệu cũ hoặc quyền đã thay đổi vẫn được phục vụ. TTL quá ngắn làm tăng tải origin và có thể tạo điều kiện cho cache stampede.
+Time-to-live (TTL) defines how long an entry is considered valid under cache policy. Overly long TTLs can keep serving outdated data or revoked permissions. Overly short TTLs raise origin load and risk cache stampedes.
 
-### Chọn TTL theo loại dữ liệu
+### Selecting TTL by Data Type
 
-| Dữ liệu | TTL tham khảo theo tính chất | Điều cần cân nhắc |
+| Data | Reference TTL Profile | Considerations |
 |---|---|---|
-| Asset public có content hash | Dài | URL thay đổi khi nội dung đổi |
-| Danh mục sản phẩm công khai | Ngắn đến trung bình | Giá, tồn kho và campaign có thể đổi |
-| Hồ sơ user | Ngắn hoặc không cache shared | Quyền và dữ liệu cá nhân |
-| Permission/role | Rất ngắn hoặc invalidation rõ | Thu hồi quyền phải có hiệu lực kịp thời |
-| Session | Theo session policy | Logout, revoke và idle timeout |
-| Feature flag | Ngắn hoặc push invalidation | Thay đổi có thể ảnh hưởng hành vi bảo mật |
-| DNS | Theo TTL record và resolver | Cache cũ có thể kéo dài thời gian chuyển đổi |
-| Token/revocation state | Theo yêu cầu bảo mật | Tránh dùng trạng thái thu hồi cũ |
+| Content-hashed public assets | Long | URLs change when content changes |
+| Public product catalogs | Short to medium | Prices, inventory, and campaigns change |
+| User profiles | Short or no shared caching | Permissions and personal data |
+| Permissions/roles | Very short or explicit invalidation | Revocations must take effect promptly |
+| Sessions | Per session policy | Logout, revocation, and idle timeouts |
+| Feature flags | Short or push invalidation | Changes can alter security behavior |
+| DNS | Per record and resolver TTL | Stale caches prolong cutovers |
+| Token/revocation state | Per security requirement | Avoid relying on stale revocation states |
 
-TTL phải được xem cùng cơ chế invalidation. Với quyền truy cập, logout hoặc account disable, chỉ chờ TTL có thể không đủ nếu thời gian thu hồi yêu cầu ngắn.
+TTLs must be paired with invalidation mechanisms. For access rights, logout, or account disabling, waiting on TTL alone is often insufficient when tight revocation windows are required.
 
-### Stale data
+### Stale Data
 
-Một cache entry stale có thể vẫn được phục vụ theo stale-while-revalidate hoặc policy tương đương. Điều này hữu ích cho availability, nhưng cần phân loại dữ liệu nào chấp nhận stale. Dữ liệu hiển thị công khai có thể chịu được vài phút; trạng thái tài khoản bị khóa, quyền quản trị hoặc trạng thái thanh toán có thể cần kiểm tra gần thời gian thực.
+Stale entries may still be served under `stale-while-revalidate` or similar policies. This aids availability, provided you classify which data tolerates staleness. Public display data may tolerate a few minutes; locked accounts, admin rights, or payment status often require near-real-time checks.
 
-## 7. Invalidation, purge và thu hồi quyền
+## 7. Invalidation, purging, and privilege revocation
 
-Invalidation là quá trình đánh dấu entry không còn được sử dụng hoặc xóa entry khỏi cache. Có thể thực hiện theo key, tag, namespace, version, object hoặc toàn bộ cache.
+Invalidation marks entries unusable or removes them from the cache. It can target keys, tags, namespaces, versions, objects, or entire caches.
 
-Các rủi ro:
+Risks:
 
-- Chỉ xóa ở application cache nhưng CDN/browser vẫn giữ bản cũ.
-- Invalidation bị trễ hoặc message bị mất.
-- Key mới không khớp key cũ nên entry nhạy cảm vẫn tồn tại.
-- Một invalidation rộng xóa dữ liệu của tenant khác hoặc gây tải lớn.
-- Permission cache không được xóa khi user bị thu hồi quyền.
-- Một consumer đọc stale event hoặc xử lý sự kiện sai thứ tự.
+- Purging only the application cache while CDNs/browsers keep stale copies.
+- Delayed invalidation or dropped invalidation messages.
+- New keys mismatching old keys, leaving sensitive entries behind.
+- Broad invalidations wiping other tenants' data or causing load spikes.
+- Permission caches not purged when user privileges are revoked.
+- Consumers processing stale events or out-of-order updates.
 
-### Thiết kế invalidation
+### Designing Invalidation
 
-- Xác định mọi lớp cache có thể chứa dữ liệu.
-- Gắn version hoặc tag để invalidation có thể nhắm mục tiêu.
-- Dùng event có retry, idempotency và dead-letter handling.
-- Có cơ chế reconciliation khi event bị mất.
-- Ưu tiên fail closed cho permission hoặc entitlement cache khi trạng thái không rõ.
-- Xác minh invalidation đã hoàn tất ở edge, proxy, application và distributed cache.
-- Ghi nhận người yêu cầu, lý do, key/tag và kết quả.
-- Có quy trình emergency purge cho dữ liệu nhạy cảm bị lộ.
+- Identify every cache layer that could hold the data.
+- Attach versions or tags for targeted invalidation.
+- Use events with retries, idempotency, and dead-letter handling.
+- Add reconciliation mechanisms in case events are lost.
+- Prefer failing closed for permission or entitlement caches when state is unknown.
+- Verify invalidation completes across edge, proxy, application, and distributed caches.
+- Log requester, reason, key/tag, and outcome.
+- Maintain an emergency purge procedure for exposed sensitive data.
 
-### Cache busting bằng version
+### Cache Busting via Versioning
 
-Đối với asset public, đưa content hash hoặc version vào URL thường giúp phát hành an toàn: asset mới có URL mới, asset cũ có thể hết hạn theo lifecycle. Với dữ liệu riêng tư hoặc quyền, versioning không thay thế thu hồi access; cần bảo đảm URL/object cũ không còn được truy cập trái phép.
+For public assets, embedding content hashes or versions in URLs enables safe releases: new assets get new URLs while old assets expire naturally. For private data or permissions, versioning does not replace access revocation; ensure old URLs/objects cannot be accessed without authorization.
 
-## 8. Cache stampede, thundering herd và resource exhaustion
+## 8. Cache stampede, thundering herd, and resource exhaustion
 
-Cache stampede xảy ra khi nhiều request cùng lúc gặp cache miss hoặc entry hết hạn, khiến tất cả gọi origin để tính lại cùng một dữ liệu. Thundering herd là hiện tượng nhiều request đồng thời dồn vào một tài nguyên sau một sự kiện như restart, invalidation hoặc hết hạn đồng loạt.
+A cache stampede happens when many concurrent requests hit a cache miss or expired entry and all call the origin to recompute the same data. A thundering herd occurs when many requests rush a resource simultaneously after an event such as a restart, invalidation, or synchronized expiration.
 
-Tác động:
+Impact:
 
-- Origin/database quá tải.
-- CPU, memory, connection pool hoặc worker bị cạn.
-- Request timeout và retry làm tải tăng thêm.
-- Cache server bị áp lực do lượng ghi/đọc tăng đột biến.
-- Một tenant hoặc key nóng ảnh hưởng tenant khác.
+- Origin/database overload.
+- Exhausted CPU, memory, connection pools, or workers.
+- Timeouts and retries amplifying load.
+- Cache servers pressured by write/read spikes.
+- Hot tenants or keys degrading other tenants.
 
-### Biện pháp
+### Mitigations
 
-- Dùng request coalescing/single-flight để một request tính lại, các request khác chờ kết quả.
-- Thêm TTL jitter để tránh nhiều key hết hạn cùng lúc.
-- Dùng stale-while-revalidate khi dữ liệu cho phép.
-- Giới hạn concurrency và timeout tới origin.
-- Áp dụng circuit breaker và backpressure.
-- Giới hạn kích thước object và số entry.
-- Dùng quota hoặc rate limit theo tenant/user.
-- Tạo pre-warm có kiểm soát cho key quan trọng.
-- Không retry vô hạn khi cache/origin gặp lỗi.
+- Use request coalescing/single-flight so one request recomputes while others wait.
+- Add TTL jitter so keys do not expire simultaneously.
+- Use `stale-while-revalidate` when data permits.
+- Cap concurrency and timeouts toward the origin.
+- Apply circuit breakers and backpressure.
+- Limit object sizes and entry counts.
+- Enforce per-tenant/per-user quotas or rate limits.
+- Perform controlled pre-warming for critical keys.
+- Avoid infinite retries when caches/origins fail.
 
-### Cache key cardinality
+### Cache Key Cardinality
 
-Nếu client có thể tạo vô hạn biến thể key bằng query, header hoặc identifier, cache có thể bị lấp đầy bởi entry ít được dùng. Giới hạn tham số hợp lệ, chuẩn hóa key và đặt quota theo namespace giúp giảm nguy cơ cache pollution.
+If clients can generate unbounded key variations via queries, headers, or identifiers, caches can fill with rarely used entries. Restrict valid parameters, canonicalize keys, and enforce per-namespace quotas to reduce cache pollution risks.
 
-## 9. Cache server exposure và network security
+## 9. Cache server exposure and network security
 
-Distributed cache thường được đặt trong mạng nội bộ để ứng dụng truy cập nhanh. Điều này không có nghĩa cache server có thể được mở cho mọi workload trong VPC/VNet hoặc cluster.
+Distributed caches typically sit on internal networks for low latency. That does not mean cache servers should be open to every workload in the VPC/VNet or cluster.
 
-Kiểm tra:
+Check:
 
-- Redis/Memcached hoặc cache endpoint có public IP không?
-- Port có được mở cho mọi IPv4/IPv6 hoặc subnet không cần thiết không?
-- Có workload nào ngoài ứng dụng được phép kết nối không?
-- Cache có nằm trong subnet hoặc network segment riêng không?
-- Có TLS hoặc private connectivity khi dữ liệu đi qua mạng không tin cậy không?
-- Có thể truy cập cache từ máy trạm, VPN hoặc môi trường dev không?
-- Có security group, firewall hoặc NetworkPolicy giới hạn source không?
-- Có endpoint quản trị, metrics hoặc replication port bị expose không?
+- Do Redis/Memcached or cache endpoints have public IPs?
+- Are ports open to all IPv4/IPv6 addresses or unnecessary subnets?
+- Can non-application workloads connect?
+- Does the cache reside in a dedicated subnet or network segment?
+- Is TLS or private connectivity enforced across untrusted networks?
+- Is the cache reachable from workstations, VPNs, or dev environments?
+- Do security groups, firewalls, or NetworkPolicies restrict sources?
+- Are admin, metrics, or replication ports exposed?
 
-### Nguyên tắc mạng
+### Network Principles
 
-- Không expose distributed cache trực tiếp ra Internet.
-- Chỉ cho phép application identity hoặc workload cụ thể kết nối.
-- Tách cache production khỏi development/test.
-- Dùng subnet/private endpoint và firewall policy phù hợp.
-- Giới hạn egress để workload không cần thiết không thể truy cập cache.
-- Kiểm soát cả client port, cluster bus, replication và management endpoint.
-- Ghi flow log và phát hiện nguồn kết nối mới.
+- Never expose distributed caches directly to the Internet.
+- Allow only specific application identities or workloads to connect.
+- Separate production caches from development/test.
+- Use subnets/private endpoints and proper firewall policies.
+- Restrict egress so unnecessary workloads cannot reach caches.
+- Control client ports, cluster buses, replication, and management endpoints alike.
+- Log flows and detect new connection sources.
 
-Một địa chỉ private IP không phải cơ chế authentication. Nếu nhiều workload dùng chung network, hãy kết hợp network segmentation với identity và credential riêng.
+A private IP address is not authentication. When multiple workloads share a network, combine network segmentation with distinct identities and credentials.
 
-## 10. Authentication, authorization và phân tách namespace
+## 10. Authentication, authorization, and namespace isolation
 
-Cache server cần xác thực client và giới hạn quyền thao tác. Nếu mọi ứng dụng dùng chung một password hoặc Redis ACL user toàn quyền, việc compromise một workload có thể ảnh hưởng dữ liệu của nhiều dịch vụ.
+Cache servers must authenticate clients and restrict allowed operations. If all apps share one password or an all-powerful Redis ACL user, compromising one workload exposes data across many services.
 
-Biện pháp:
+Measures:
 
-- Bật authentication theo cơ chế được nền tảng hỗ trợ.
-- Dùng user/credential riêng cho ứng dụng hoặc workload.
-- Áp dụng ACL theo command, key pattern và channel nếu có.
-- Giới hạn quyền đọc, ghi, xóa, flush, cấu hình và replication.
-- Tách namespace/prefix theo ứng dụng, tenant và môi trường.
-- Không cho ứng dụng thông thường thực hiện lệnh quản trị hoặc flush toàn cache.
-- Xoay vòng credential và thu hồi khi workload bị decommission.
-- Lưu secret trong secret manager, không hardcode vào image hoặc repository.
-- Dùng TLS/mTLS khi phù hợp và xác minh certificate.
+- Enable authentication per platform capabilities.
+- Issue separate users/credentials per application or workload.
+- Apply ACLs by command, key pattern, and channel where supported.
+- Restrict read, write, delete, flush, configuration, and replication rights.
+- Separate namespaces/prefixes by application, tenant, and environment.
+- Prevent normal applications from running admin commands or flushing the entire cache.
+- Rotate credentials and revoke upon workload decommissioning.
+- Store secrets in a secret manager, never hardcoded in images or repositories.
+- Use TLS/mTLS where appropriate and verify certificates.
 
-### Namespace không tự tạo ranh giới bảo mật
+### Namespaces Do Not Automatically Create Security Boundaries
 
-Prefix như tenant-a: giúp tổ chức key nhưng không ngăn client có quyền rộng truy cập tenant-b:. Cần ACL hoặc proxy/policy enforce key scope. Nếu cache provider không hỗ trợ isolation đủ mạnh, cân nhắc instance riêng cho workload hoặc nhóm dữ liệu nhạy cảm.
+A prefix like `tenant-a:` organizes keys, yet does not stop an over-privileged client from reading `tenant-b:`. Enforce key scopes via ACLs, proxies, or policies. If a cache provider lacks strong isolation, consider dedicated instances for sensitive workloads or datasets.
 
-## 11. Redis, Memcached và các cache store phổ biến
+## 11. Redis, Memcached, and common cache stores
 
-Mỗi cache engine có mô hình bảo mật khác nhau. Không nên áp dụng cùng một checklist cổng và lệnh cho mọi sản phẩm.
+Each cache engine has a distinct security model. Never apply a single port and command checklist across all products.
 
 ### Redis
 
-Các điểm cần kiểm tra:
+Items to check:
 
-- Network bind và protected mode.
-- Authentication và ACL user.
-- TLS, certificate và client verification nếu cấu hình.
-- Command category và key pattern được phép.
-- Quyền quản trị như CONFIG, ACL, FLUSHDB/FLUSHALL, MODULE và replication.
-- Persistence RDB/AOF và quyền đọc file.
-- Replication, cluster bus và sentinel endpoint.
-- Snapshot, backup và log chứa dữ liệu.
-- Version, module và patch level.
+- Network bind and protected mode.
+- Authentication and ACL users.
+- TLS, certificates, and client verification if configured.
+- Permitted command categories and key patterns.
+- Administrative commands such as `CONFIG`, `ACL`, `FLUSHDB`/`FLUSHALL`, `MODULE`, and replication.
+- RDB/AOF persistence and file read permissions.
+- Replication, cluster bus, and Sentinel endpoints.
+- Snapshots, backups, and logs containing data.
+- Versions, modules, and patch levels.
 
-Tránh dùng một user có quyền all-command/all-key cho toàn bộ ứng dụng nếu có thể tạo ACL user theo nhu cầu. Các lệnh quản trị và thao tác thay đổi cấu hình cần được giới hạn cho operator.
+Avoid using a single user with all-command/all-key rights across apps when scoped ACL users can be created. Restrict administrative commands and configuration changes to operators.
 
 ### Memcached
 
-Các điểm cần kiểm tra:
+Items to check:
 
-- Listener chỉ bind vào interface cần thiết.
-- Không expose UDP/TCP endpoint rộng hơn nhu cầu.
-- Network policy giới hạn client.
-- SASL/TLS nếu phiên bản và triển khai hỗ trợ.
-- Không coi việc Memcached thường được dùng trong mạng tin cậy là lý do bỏ qua segmentation.
-- Giới hạn item size, memory, connection và slab behavior theo workload.
+- Listeners bound only to required interfaces.
+- No UDP/TCP exposure broader than needed.
+- Network policies restricting clients.
+- SASL/TLS if supported by version and deployment.
+- Do not skip segmentation simply because Memcached is traditionally deployed in trusted networks.
+- Limit item size, memory, connections, and slab behavior per workload.
 
-Memcached deployment khác nhau đáng kể theo phiên bản và nền tảng; xác minh authentication và encryption thực tế thay vì giả định đã bật.
+Memcached deployments vary significantly across versions and platforms; verify actual authentication and encryption rather than assuming they are enabled.
 
-### Managed cache service
+### Managed Cache Services
 
-Với dịch vụ managed, nhà cung cấp quản lý một phần hạ tầng nhưng customer vẫn chịu trách nhiệm về network access, identity, ACL, encryption setting, data classification, backup/restore, logging và cấu hình client. Cần phân biệt control do provider vận hành và control do khách hàng cấu hình.
+With managed services, the provider manages parts of the infrastructure, while customers remain responsible for network access, identities, ACLs, encryption settings, data classification, backup/restore, logging, and client configs. Distinguish provider-operated controls from customer-configured controls.
 
-## 12. Serialization, deserialization và object integrity
+## 12. Serialization, deserialization, and object integrity
 
-Ứng dụng thường serialize object trước khi ghi cache và deserialize khi đọc lại. Nếu dữ liệu cache có thể bị sửa bởi client hoặc workload khác, quá trình deserialize có thể tạo lỗi logic hoặc rủi ro thực thi tùy định dạng và thư viện.
+Applications often serialize objects before caching and deserialize them on read. If cached data can be tampered with by clients or other workloads, deserialization can introduce logic flaws or execution risks depending on format and library.
 
-Rủi ro:
+Risks:
 
-- Deserialize dữ liệu không tin cậy bằng format có khả năng khởi tạo object hoặc gọi code.
-- Không kiểm tra schema/version khi đọc entry.
-- Object cache chứa class/type cũ sau khi ứng dụng deploy phiên bản mới.
-- Key collision khiến dữ liệu của loại object này được đọc như loại khác.
-- Cache entry bị sửa nhưng không có integrity check.
-- Compression hoặc parsing dữ liệu lớn tiêu thụ tài nguyên bất thường.
+- Deserializing untrusted data via formats capable of instantiating objects or invoking code.
+- Not validating schema/version when reading entries.
+- Cached objects holding outdated class/type definitions after new deployments.
+- Key collisions causing one object type to be read as another.
+- Cache entries altered without integrity checks.
+- Compressing or parsing oversized entries consuming excessive resources.
 
-Biện pháp:
+Mitigations:
 
-- Dùng format dữ liệu đơn giản, có schema rõ và parser an toàn.
-- Tránh native object deserialization cho dữ liệu có thể bị ghi bởi nguồn không tin cậy.
-- Xác minh type, schema version, length và field trước khi dùng.
-- Có version trong key hoặc envelope để tránh đọc entry từ phiên bản không tương thích.
-- Chỉ cho producer được phép ghi namespace tương ứng.
-- Dùng MAC/signature khi cần xác minh integrity qua trust boundary; quản lý key riêng.
-- Giới hạn kích thước, độ sâu và chi phí parse.
-- Xóa hoặc migrate entry cũ khi schema thay đổi.
+- Use simple data formats with explicit schemas and safe parsers.
+- Avoid native object deserialization for data writable by untrusted sources.
+- Verify type, schema version, length, and fields before use.
+- Include versions in keys or envelopes to avoid reading incompatible entries.
+- Allow only authorized producers to write to each namespace.
+- Use MACs/signatures when integrity must hold across trust boundaries; manage keys separately.
+- Cap sizes, nesting depth, and parsing cost.
+- Purge or migrate old entries when schemas change.
 
-Mã hóa dữ liệu khi lưu không thay thế kiểm tra integrity hoặc authorization. Nếu mọi workload dùng chung key giải mã và có quyền ghi, kẻ tấn công có thể tạo dữ liệu hợp lệ về mặt mã hóa nhưng sai về ngữ nghĩa.
+Encrypting stored data does not replace integrity checks or authorization. If multiple workloads share a decryption key and write rights, an attacker can craft cryptographically valid yet semantically invalid entries.
 
-## 13. Cache session, token và permission
+## 13. Caching sessions, tokens, and permissions
 
-Session cache có thể giữ session ID, trạng thái đăng nhập hoặc dữ liệu phiên. Token cache có thể giữ token introspection result, revocation status hoặc credential metadata. Permission cache có thể lưu role, entitlement và kết quả authorization.
+Session caches may store session IDs, login state, or session attributes. Token caches may store token introspection results, revocation statuses, or credential metadata. Permission caches may store roles, entitlements, and authorization decisions.
 
-Các rủi ro:
+Risks:
 
-- Session vẫn hợp lệ sau logout hoặc account disable.
-- Permission cache giữ quyền cũ sau khi user bị hạ quyền.
-- Revocation list hoặc token status bị cache quá lâu.
-- Cache key không gắn với issuer, audience hoặc tenant.
-- Session ID có thể đoán hoặc bị lộ trong log.
-- Một entry session bị ghi đè hoặc chia sẻ giữa user.
+- Sessions remaining valid after logout or account disabling.
+- Permission caches retaining old rights after user downgrades.
+- Revocation lists or token statuses cached too long.
+- Cache keys omitting issuer, audience, or tenant.
+- Predictable session IDs or session IDs leaked in logs.
+- Session entries overwritten or shared across users.
 
-Biện pháp:
+Mitigations:
 
-- Dùng session ID ngẫu nhiên, không chứa thông tin cá nhân.
-- Gắn session với identity và context cần thiết.
-- Xác định TTL theo idle timeout và absolute lifetime.
-- Invalidate khi logout, password reset, account disable hoặc privilege change.
-- Với quyền nhạy cảm, dùng TTL ngắn hoặc kiểm tra trạng thái authoritative.
-- Phân biệt token cache theo issuer, audience, subject và scope.
-- Không lưu raw credential nếu chỉ cần kết quả xác minh tối thiểu.
-- Ghi audit cho thay đổi session/permission cache có tác động cao.
+- Use random session IDs containing no personal data.
+- Bind sessions to identity and required context.
+- Set TTLs per idle timeout and absolute lifetime.
+- Invalidate on logout, password reset, account disabling, or privilege changes.
+- For sensitive permissions, use short TTLs or check authoritative state.
+- Differentiate token caches by issuer, audience, subject, and scope.
+- Avoid storing raw credentials if minimal verification results suffice.
+- Audit high-impact changes to session/permission caches.
 
-Không dùng cache stale làm nguồn quyết định duy nhất cho quyền quản trị, chuyển tiền hoặc thao tác có tác động cao nếu policy yêu cầu trạng thái tức thời.
+Never rely on stale caches as the sole decision source for admin rights, funds transfers, or high-impact actions when policy requires real-time state.
 
-## 14. Cache dữ liệu nhạy cảm, mã hóa và data lifecycle
+## 14. Caching sensitive data, encryption, and data lifecycle
 
-Cache có thể chứa bản sao của dữ liệu nhạy cảm dù database gốc được bảo vệ tốt. Dữ liệu có thể tồn tại trong memory, snapshot, swap, dump, backup, replica hoặc log.
+Caches can hold copies of sensitive data even when primary databases are well protected. Data may persist in memory, snapshots, swap, dumps, backups, replicas, or logs.
 
-Đánh giá:
+Evaluate:
 
-- Dữ liệu nào được phép cache?
-- Có cần cache toàn bộ record hay chỉ field tối thiểu?
-- Dữ liệu có được phân loại theo mức nhạy cảm không?
-- Cache memory có thể bị ghi ra swap hoặc dump không?
-- Persistence có bật không và file nằm ở đâu?
-- Backup có chứa cache entry hoặc session data không?
-- Ai có thể truy cập host, console hoặc managed service snapshot?
-- TTL và retention có phù hợp với mục đích không?
+- Which data is permitted to be cached?
+- Must full records be cached, or only minimal fields?
+- Is data classified by sensitivity?
+- Can cache memory be written to swap or dumps?
+- Is persistence enabled, and where do files reside?
+- Do backups contain cache entries or session data?
+- Who can access hosts, consoles, or managed service snapshots?
+- Do TTLs and retention fit the purpose?
 
-Biện pháp:
+Mitigations:
 
-- Chỉ cache dữ liệu cần thiết.
-- Giảm field và thời gian lưu đối với dữ liệu nhạy cảm.
-- Mã hóa in transit và at rest theo threat model.
-- Bảo vệ dump, snapshot, swap và backup.
-- Hạn chế quyền đọc memory/diagnostic interface của host.
-- Không ghi cache value vào application log.
-- Xóa hoặc invalidate entry khi dữ liệu bị xóa hoặc classification thay đổi.
-- Có quy trình purge và xác minh sau incident.
+- Cache only necessary data.
+- Minimize cached fields and retention durations for sensitive data.
+- Encrypt in transit and at rest per threat model.
+- Protect dumps, snapshots, swap, and backups.
+- Restrict read access to host memory/diagnostic interfaces.
+- Never write cache values into application logs.
+- Delete or invalidate entries when source data is deleted or classification changes.
+- Maintain purge and post-incident verification procedures.
 
-Encryption at rest của managed cache không bảo vệ dữ liệu khỏi principal đã được cấp quyền đọc cache. Authorization, network control và credential hygiene vẫn cần thiết.
+Encryption at rest in managed caches does not protect data from principals granted read access to the cache. Authorization, network controls, and credential hygiene remain essential.
 
-## 15. Replication, clustering và consistency
+## 15. Replication, clustering, and consistency
 
-Cache phân tán có thể dùng replication hoặc cluster để tăng availability và throughput. Cấu hình sai có thể làm mở rộng quyền truy cập, nhân bản dữ liệu nhạy cảm hoặc tạo trạng thái không nhất quán.
+Distributed caches may use replication or clustering for availability and throughput. Misconfiguration can widen access, replicate sensitive data unexpectedly, or create inconsistent state.
 
-Các điểm cần kiểm tra:
+Check:
 
-- Replication link dùng authentication và encryption nào?
-- Node/replica có cùng network boundary với client không?
-- Cluster bus hoặc gossip port có bị expose không?
-- Failover có thể đưa workload tới node không được bảo vệ tương đương không?
-- ACL và config có đồng nhất giữa primary và replica không?
-- Replication lag ảnh hưởng permission/session state ra sao?
-- Key migration hoặc reshard có giữ đúng namespace không?
-- Backup và snapshot có được bảo vệ như primary không?
+- Which authentication and encryption protect replication links?
+- Do nodes/replicas share the same network boundary as clients?
+- Are cluster buses or gossip ports exposed?
+- Can failover route workloads to nodes lacking equivalent protections?
+- Are ACLs and configs consistent across primaries and replicas?
+- How does replication lag affect permission/session states?
+- Do key migrations or resharding preserve namespaces?
+- Are backups and snapshots protected identically to primaries?
 
-### Consistency và quyền
+### Consistency and Permissions
 
-Nếu permission cache hoặc revocation state được replicate bất đồng bộ, một node có thể tiếp tục trả trạng thái cũ sau khi node khác đã nhận invalidation. Xác định consistency requirement theo loại dữ liệu và chọn cơ chế phù hợp. Với trạng thái bảo mật quan trọng, cần fail closed hoặc xác minh lại nguồn authoritative khi không chắc chắn.
+If permission caches or revocation states replicate asynchronously, one node may serve stale state after another node receives invalidation. Define consistency requirements by data type and choose appropriate mechanisms. For critical security states, fail closed or re-verify against the authoritative source when uncertain.
 
-## 16. Eviction policy và hành vi khi cache đầy
+## 16. Eviction policies and cache-full behavior
 
-Eviction là việc loại bỏ entry khi cache cần giải phóng bộ nhớ hoặc theo policy. Các thuật toán có thể dựa trên LRU, LFU, TTL hoặc policy riêng của engine.
+Eviction removes entries when caches need memory or per policy. Algorithms may rely on LRU, LFU, TTL, or engine-specific policies.
 
-Rủi ro:
+Risks:
 
-- Entry permission/session quan trọng bị eviction sớm, làm tăng tải origin hoặc thay đổi behavior.
-- Cache full khiến ghi thất bại và ứng dụng fallback không an toàn.
-- Key cardinality cao làm đẩy entry nóng ra khỏi cache.
-- Một tenant lấp đầy cache dùng chung.
-- Memory limit không phù hợp gây restart hoặc failover.
+- Critical permission/session entries evicted prematurely, spiking origin load or altering behavior.
+- Full caches causing failed writes and unsafe application fallbacks.
+- High key cardinality pushing hot entries out of the cache.
+- One tenant saturating a shared cache.
+- Misconfigured memory limits causing restarts or failovers.
 
-Biện pháp:
+Mitigations:
 
-- Xác định eviction policy và hành vi khi write fails.
-- Tách cache theo workload hoặc data class nếu cần.
-- Đặt quota và size limit theo tenant/namespace.
-- Giám sát evicted keys, memory fragmentation và rejected writes.
-- Không dùng cache làm nơi lưu duy nhất dữ liệu không thể tái tạo.
-- Với session/permission, có fallback rõ và không mặc định cho phép khi cache miss/error.
-- Kiểm tra capacity plan và load test có kiểm soát.
+- Define eviction policies and write-failure behavior.
+- Segregate caches by workload or data class where needed.
+- Enforce per-tenant/namespace quotas and size limits.
+- Monitor evicted keys, memory fragmentation, and rejected writes.
+- Never use caches as the sole store for unrecoverable data.
+- For sessions/permissions, define clear fallbacks and never default-allow on cache miss/error.
+- Validate capacity plans with controlled load testing.
 
-Cache miss không nên dẫn tới bypass authorization. Khi cache không khả dụng, ứng dụng phải truy vấn nguồn authoritative hoặc từ chối thao tác theo policy.
+Cache misses must never lead to authorization bypasses. When caches are unavailable, applications must query authoritative sources or deny operations per policy.
 
-## 17. Cache key cardinality, cache pollution và multi-tenant fairness
+## 17. Cache key cardinality, cache pollution, and multi-tenant fairness
 
-Client có thể tạo nhiều biến thể request bằng query parameter, header hoặc resource ID. Nếu mỗi biến thể tạo một entry mới, cache có thể bị pollution và tiêu tốn memory.
+Clients can generate many request variants via query parameters, headers, or resource IDs. If every variant creates a new entry, caches can suffer pollution and memory exhaustion.
 
-Kiểm soát:
+Controls:
 
-- Chỉ đưa query parameter có ý nghĩa vào key.
-- Chuẩn hóa thứ tự query và encoding theo một quy tắc thống nhất.
-- Bỏ qua tracking parameter không ảnh hưởng nội dung.
-- Giới hạn độ dài key và số biến thể trên một identity.
-- Áp dụng quota hoặc rate limit theo tenant.
-- Theo dõi số key mới, hit ratio và eviction theo namespace.
-- Tách workload có traffic hoặc độ nhạy cảm khác nhau.
-- Không cho client tự chọn cache namespace tùy ý.
+- Include only meaningful query parameters in keys.
+- Canonicalize parameter ordering and encoding consistently.
+- Ignore tracking parameters that do not alter content.
+- Limit key lengths and variants per identity.
+- Apply per-tenant quotas or rate limits.
+- Monitor new keys, hit ratios, and evictions per namespace.
+- Separate workloads with different traffic profiles or sensitivity.
+- Never let clients arbitrarily pick cache namespaces.
 
-Fairness cần được xem xét trong cache dùng chung. Một tenant có thể tiêu thụ phần lớn memory hoặc connection pool khiến tenant khác bị ảnh hưởng dù không có truy cập dữ liệu chéo.
+Consider fairness in shared caches. One tenant can consume most memory or connection pools, degrading other tenants even without cross-tenant data access.
 
-## 18. Cache poisoning qua HTTP header và URL normalization
+## 18. Cache poisoning via HTTP headers and URL normalization
 
-Các lớp cache và origin có thể diễn giải request khác nhau. Sự khác biệt trong xử lý Host, path, query, percent-encoding, header trùng lặp hoặc content negotiation có thể tạo ra hai request được cache xem là giống nhau nhưng origin xử lý khác nhau.
+Caching layers and origins may interpret requests differently. Discrepancies in Host, path, query, percent-encoding, duplicate headers, or content negotiation can cause two requests to share a cache key while the origin processes them differently.
 
-Các điểm cần rà soát:
+Review points:
 
-- Host và forwarded host có được chuẩn hóa và xác minh không?
-- Path có xử lý encoded slash, dot segment, repeated slash và case giống origin không?
-- Query parameter có được sắp xếp hoặc loại bỏ nhất quán không?
-- Header nào được đưa vào cache key?
-- Header nào bị strip, merge hoặc ghi đè ở proxy?
-- Vary có được hỗ trợ đúng ở mọi lớp không?
-- Response redirect có phụ thuộc request header không?
-- Cache có lưu response 4xx/5xx hoặc response không mong muốn không?
+- Are `Host` and forwarded host headers normalized and verified?
+- Do paths handle encoded slashes, dot segments, repeated slashes, and casing identically to the origin?
+- Are query parameters sorted or stripped consistently?
+- Which headers participate in cache keys?
+- Which headers are stripped, merged, or overwritten at proxies?
+- Is `Vary` supported accurately at every layer?
+- Do redirects depend on request headers?
+- Do caches store 4xx/5xx or unintended responses?
 
-Biện pháp là kiểm tra request normalization xuyên suốt CDN, proxy và origin; xác định canonical request representation; chỉ cache response đã được xác minh; và kiểm thử các biến thể request hợp lệ trong môi trường được phép.
+Mitigations include inspecting request normalization end to end across CDN, proxy, and origin; defining a canonical request representation; caching only verified responses; and testing valid request variants in permitted environments.
 
-## 19. Logging, monitoring và phát hiện bất thường
+## 19. Logging, monitoring, and anomaly detection
 
-Cache cần telemetry đủ để xác định dữ liệu được phục vụ từ đâu, ai truy cập và thay đổi nào đã xảy ra. Không nên log toàn bộ value vì cache có thể chứa token, session hoặc dữ liệu cá nhân.
+Caches need telemetry sufficient to trace where data was served from, who accessed it, and what changes occurred. Avoid logging full values since caches may contain tokens, sessions, or personal data.
 
-Các trường hữu ích:
+Useful fields:
 
-- Cache instance/cluster và namespace.
-- Key ID hoặc key hash đã được che, không nhất thiết log raw key.
-- Operation: get, set, delete, expire, invalidate, flush hoặc admin.
-- Hit/miss, TTL còn lại, size và eviction.
-- Application/workload identity và tenant context.
-- Source network, client version và environment.
-- Latency, timeout, retry, connection count và memory use.
-- ACL/auth failure và command bị từ chối.
-- Invalidation event ID, producer và kết quả.
-- Thay đổi config, persistence, replication và access policy.
+- Cache instance/cluster and namespace.
+- Masked key ID or key hash, rather than raw keys when sensitive.
+- Operation: get, set, delete, expire, invalidate, flush, or admin.
+- Hit/miss, remaining TTL, size, and eviction.
+- Application/workload identity and tenant context.
+- Source network, client version, and environment.
+- Latency, timeouts, retries, connection counts, and memory usage.
+- ACL/auth failures and rejected commands.
+- Invalidation event ID, producer, and outcome.
+- Configuration, persistence, replication, and access policy changes.
 
-### Cảnh báo
+### Alerts
 
-- Cache endpoint nhận kết nối từ workload hoặc subnet mới.
-- Authentication failure hoặc ACL denial tăng đột biến.
-- Command quản trị hoặc flush được gọi ngoài change window.
-- Key cardinality, write rate hoặc memory tăng bất thường.
-- Cache hit trả nội dung khác với origin hoặc sai tenant.
-- Invalidation backlog, event failure hoặc replication lag tăng.
-- Eviction/rejected write tăng nhanh.
-- Cache miss đồng loạt gây tải origin.
-- Entry session/permission tồn tại quá TTL hoặc sau revoke.
-- Persistence/snapshot được bật hoặc tạo ngoài policy.
+- Cache endpoints receiving connections from new workloads or subnets.
+- Spikes in authentication failures or ACL denials.
+- Admin or flush commands invoked outside change windows.
+- Abnormal surges in key cardinality, write rate, or memory.
+- Cache hits returning content differing from origin or wrong tenant.
+- Growing invalidation backlogs, event failures, or replication lag.
+- Rapid rises in evictions/rejected writes.
+- Mass cache misses overloading the origin.
+- Session/permission entries persisting past TTL or revocation.
+- Persistence/snapshots enabled or created out of policy.
 
-Không đưa token, cookie, session value hoặc dữ liệu nhạy cảm vào log. Dùng correlation ID và key hash để truy vết mà không phơi nội dung.
+Never log tokens, cookies, session values, or sensitive data. Use correlation IDs and key hashes to trace without exposing contents.
 
-## 20. Inventory cho cache
+## 20. Cache inventory
 
-Mỗi cache surface nên có bản ghi về dữ liệu, key policy, quyền và vòng đời.
+Every cache surface needs a record of its data, key policy, permissions, and lifecycle.
 
-| Trường | Nội dung cần ghi |
+| Field | Details to Record |
 |---|---|
-| Cache ID | Mã định danh |
-| Type/engine | Browser, CDN, proxy, application, Redis, Memcached hoặc managed service |
+| Cache ID | Identifier |
+| Type/engine | Browser, CDN, proxy, application, Redis, Memcached, or managed service |
 | Environment | Development, staging, production |
-| Network endpoint | Host, port, private/public, subnet và protocol |
-| Owner | Nhóm ứng dụng và nhóm vận hành |
-| Data class | Public, internal, confidential, personal hoặc credential-related |
-| Producers | Workload có thể ghi entry |
-| Consumers | Workload/user có thể đọc entry |
-| Key schema | Namespace, tenant/user scope, version và normalization |
-| TTL/freshness | TTL mặc định, max TTL và stale policy |
-| Invalidation | Key/tag/version/event và purge workflow |
-| Authentication | Client identity, credential và ACL |
+| Network endpoint | Host, port, private/public, subnet, and protocol |
+| Owner | Application team and operations team |
+| Data class | Public, internal, confidential, personal, or credential-related |
+| Producers | Workloads permitted to write entries |
+| Consumers | Workloads/users permitted to read entries |
+| Key schema | Namespace, tenant/user scope, version, and normalization |
+| TTL/freshness | Default TTL, max TTL, and stale policy |
+| Invalidation | Key/tag/version/event and purge workflow |
+| Authentication | Client identities, credentials, and ACLs |
 | Authorization | Command/key pattern/tenant scope |
-| Encryption | In transit, at rest và key management |
-| Persistence | RDB/AOF/snapshot/backup và retention |
-| Replication | Node, region, cluster bus và consistency |
-| Capacity | Memory, object size, quota, eviction và rate limit |
-| Monitoring | Hit/miss, latency, eviction, audit và alert |
-| Evidence | Config, access policy, test result và review date |
+| Encryption | In transit, at rest, and key management |
+| Persistence | RDB/AOF/snapshots/backups and retention |
+| Replication | Nodes, regions, cluster bus, and consistency |
+| Capacity | Memory, object size, quotas, eviction, and rate limits |
+| Monitoring | Hit/miss, latency, eviction, auditing, and alerts |
+| Evidence | Config, access policies, test results, and review date |
 
-### Nguồn khám phá
+### Discovery Sources
 
-- Application config, source code và framework cache settings.
-- CDN, reverse proxy và HTTP response header configuration.
-- Browser/client cache behavior và service worker.
-- Redis/Memcached config, ACL và network listener.
-- Cloud managed cache inventory, subnet và endpoint.
-- Kubernetes Secret/ConfigMap, workload env và Service.
-- Firewall, security group, NetworkPolicy và flow log.
-- Persistence, snapshot, backup và replication config.
-- Application log, cache metrics và audit trail.
-- Data catalog, service catalog và owner mapping.
+- Application configs, source code, and framework cache settings.
+- CDN, reverse proxy, and HTTP response header configurations.
+- Browser/client caching behavior and service workers.
+- Redis/Memcached configs, ACLs, and network listeners.
+- Cloud managed cache inventories, subnets, and endpoints.
+- Kubernetes Secrets/ConfigMaps, workload environments, and Services.
+- Firewalls, security groups, NetworkPolicies, and flow logs.
+- Persistence, snapshot, backup, and replication configs.
+- Application logs, cache metrics, and audit trails.
+- Data catalogs, service catalogs, and owner mappings.
 
-Đối chiếu desired configuration, runtime behavior và access evidence. Một cache có thể không nằm trong CMDB nhưng vẫn được tạo bởi library hoặc sidecar; một endpoint private vẫn có thể truy cập từ workload không được phép.
+Reconcile desired configurations, runtime behavior, and access evidence. A cache may be absent from the CMDB yet instantiated by a library or sidecar; a private endpoint may still be reachable from unauthorized workloads.
 
-## 21. Kiểm thử cache có kiểm soát
+## 21. Controlled cache testing
 
-Kiểm thử chỉ thực hiện trên cache instance, tenant, account, hostname và môi trường đã được phê duyệt. Dùng dữ liệu giả lập, identity thử nghiệm và key namespace riêng. Không flush cache production hoặc tạo lượng key lớn để thử tải nếu chưa có phê duyệt cụ thể.
+Testing is performed only on approved cache instances, tenants, accounts, hostnames, and environments. Use synthetic data, test identities, and dedicated key namespaces. Never flush production caches or generate large key volumes for load tests without explicit approval.
 
-Các bước xác minh:
+Verification steps:
 
-1. Đối chiếu cache engine, endpoint, owner và network scope với inventory.
-2. Xác minh authentication và ACL theo từng workload.
-3. Kiểm tra một workload không thể đọc/ghi namespace của ứng dụng khác.
-4. Dùng hai user/tenant thử để xác minh cache key không trộn dữ liệu.
-5. Kiểm tra cache hit, miss, TTL và stale behavior.
-6. Xác minh permission/session revoke tạo invalidation trong thời gian yêu cầu.
-7. Kiểm tra response public/private và Cache-Control ở browser, proxy và CDN.
-8. Xác minh invalidation event có retry, idempotency và reconciliation.
-9. Kiểm tra serialization schema và giới hạn kích thước/độ sâu.
-10. Xác minh cache miss/error không bypass authorization.
-11. Kiểm tra quota, eviction và behavior khi write fail bằng test load được giới hạn.
-12. Đối chiếu audit, metrics và alert mà không log value nhạy cảm.
+1. Reconcile cache engine, endpoints, owners, and network scopes with the inventory.
+2. Verify authentication and ACLs per workload.
+3. Confirm one workload cannot read/write another application's namespace.
+4. Use two test users/tenants to verify cache keys do not mix data.
+5. Verify cache hits, misses, TTLs, and stale behavior.
+6. Confirm permission/session revocations trigger invalidation within required windows.
+7. Check public/private responses and `Cache-Control` across browsers, proxies, and CDNs.
+8. Verify invalidation events implement retries, idempotency, and reconciliation.
+9. Test serialization schemas and size/depth limits.
+10. Verify cache misses/errors do not bypass authorization.
+11. Test quotas, eviction, and write-failure behavior under bounded test load.
+12. Cross-check audits, metrics, and alerts without logging sensitive values.
 
-### Tiêu chí hoàn tất
+### Completion Criteria
 
-- Mỗi cache có owner, data class và producer/consumer rõ ràng.
-- Cache key phân tách đúng user/tenant và representation.
-- Client chỉ truy cập đúng namespace và command được phép.
-- TTL, stale policy và invalidation đáp ứng yêu cầu dữ liệu/quyền.
-- Cache miss hoặc lỗi không làm rộng quyền.
-- Network endpoint không public và chỉ nhận nguồn cần thiết.
-- Dữ liệu nhạy cảm được bảo vệ trong memory, persistence, dump và backup.
-- Có monitoring cho hit/miss, eviction, invalidation, ACL và config change.
+- Every cache has a clear owner, data class, and producers/consumers.
+- Cache keys accurately isolate users/tenants and representations.
+- Clients access only authorized namespaces and commands.
+- TTLs, stale policies, and invalidation satisfy data/permission requirements.
+- Cache misses or errors never widen privileges.
+- Network endpoints are non-public and accept only required sources.
+- Sensitive data is protected across memory, persistence, dumps, and backups.
+- Monitoring covers hits/misses, eviction, invalidation, ACLs, and config changes.
 
-## 22. Lỗi thiết kế thường gặp
+## 22. Common design mistakes
 
-| Lỗi | Rủi ro | Biện pháp |
+| Mistake | Risk | Mitigation |
 |---|---|---|
-| Cache key chỉ dựa trên URL trong response theo user | Rò rỉ dữ liệu giữa người dùng | Phân tách theo identity/tenant hoặc không cache shared |
-| Shared cache lưu response cá nhân | Cache trả dữ liệu cho request khác | Dùng private/no-store hoặc cache scope đúng |
-| Trust header do client gửi | Cache key hoặc origin response bị điều khiển sai | Strip/overwrite header ở edge |
-| Cache server mở cho toàn VPC | Workload không liên quan có thể truy cập | Network segmentation và client identity |
-| Một credential toàn quyền dùng chung | Compromise một app ảnh hưởng toàn cache | ACL/user riêng theo workload |
-| Prefix tenant nhưng không có ACL | Client có thể đọc key tenant khác | Enforce key scope hoặc instance riêng |
-| TTL permission quá dài | Quyền cũ còn hiệu lực sau revoke | TTL ngắn và invalidation fail-safe |
-| Invalidation chỉ chạy ở một lớp | Nội dung cũ vẫn tồn tại ở lớp khác | Inventory mọi cache layer và purge có xác minh |
-| Deserialize object không tin cậy | Parser/runtime risk hoặc dữ liệu sai schema | Format an toàn, schema validation và writer isolation |
-| Không giới hạn key cardinality | Cache pollution và memory exhaustion | Normalize key, quota và rate limit |
-| Cache miss fallback cho phép truy cập | Bypass authorization khi cache lỗi | Query authoritative hoặc fail closed |
-| Dump/snapshot chứa dữ liệu nhạy cảm không bảo vệ | Rò rỉ qua backup/diagnostic path | Encryption, access control và retention |
+| Cache key uses only URL for user-specific responses | Cross-user data leakage | Scope by identity/tenant or avoid shared caching |
+| Shared cache stores personal responses | Cache serves data to wrong requests | Use `private`/`no-store` or proper cache scoping |
+| Trusting client-supplied headers | Cache keys or origin responses manipulated | Strip/overwrite headers at edge |
+| Cache server open to entire VPC | Unrelated workloads can connect | Network segmentation and client identity |
+| Single shared all-privilege credential | Compromising one app affects entire cache | Dedicated ACLs/users per workload |
+| Tenant prefixes without ACLs | Clients can read other tenants' keys | Enforce key scopes or separate instances |
+| Overly long permission TTLs | Revoked rights persist | Short TTLs and fail-safe invalidation |
+| Invalidation runs on only one layer | Stale content remains in other layers | Inventory all cache layers and verify purges |
+| Deserializing untrusted objects | Parser/runtime risk or schema mismatch | Safe formats, schema validation, writer isolation |
+| Unbounded key cardinality | Cache pollution and memory exhaustion | Key normalization, quotas, and rate limits |
+| Cache miss fallback grants access | Authorization bypass on cache errors | Query authoritative source or fail closed |
+| Unprotected dumps/snapshots with sensitive data | Leakage via backup/diagnostic paths | Encryption, access control, and retention |
 
-## 23. Ưu tiên rủi ro
+## 23. Risk prioritization
 
-Đánh giá dựa trên loại dữ liệu, khả năng truy cập, mức phân tách key, quyền client và tác động khi cache bị lạm dụng.
+Evaluate based on data type, reachability, key isolation, client privileges, and impact of cache abuse.
 
-| Tình huống | Tác động tiềm tàng | Ưu tiên |
+| Scenario | Potential Impact | Priority |
 |---|---|---|
-| Shared cache dùng URL key cho response theo user/tenant | Rò rỉ dữ liệu giữa người dùng hoặc tổ chức | Rất cao |
-| Cache server public hoặc không authentication | Đọc/sửa/xóa dữ liệu và ảnh hưởng dịch vụ | Rất cao |
-| Permission/session cache không invalidated khi revoke | Quyền đã thu hồi vẫn được chấp nhận | Cao |
-| Cache chứa token/credential nhưng dump/backup truy cập rộng | Rò rỉ credential | Cao |
-| Một workload có quyền flush hoặc quản trị toàn cache | Có thể gây gián đoạn nhiều ứng dụng | Cao |
-| Cache key cardinality không giới hạn | Cạn memory và tăng tải origin | Trung bình đến cao |
-| Asset public versioned với TTL dài | Có thể phù hợp nếu nội dung immutable | Theo dõi |
-| Cache entry stale cho dữ liệu ít nhạy cảm | Nội dung cũ trong khoảng chấp nhận | Theo policy |
+| Shared cache uses URL keys for user/tenant responses | Data leakage across users or organizations | Critical |
+| Public or unauthenticated cache server | Reading/modifying/deleting data and service disruption | Critical |
+| Permission/session cache not invalidated on revocation | Revoked privileges continue to be honored | High |
+| Cache holds tokens/credentials with broadly accessible dumps/backups | Credential leakage | High |
+| Workload holds flush or full-cache admin rights | Can disrupt multiple applications | High |
+| Unbounded cache key cardinality | Memory exhaustion and elevated origin load | Medium to High |
+| Versioned public assets with long TTL | Acceptable if content is immutable | Monitor |
+| Stale cache entries for low-sensitivity data | Stale content within acceptable bounds | Per policy |
 
-Không xếp hạng chỉ dựa trên công nghệ cache hoặc hit ratio. Cần biết dữ liệu nào được lưu, ai có thể truy cập, key được tạo ra sao và điều gì xảy ra khi entry stale, bị sửa hoặc biến mất.
+Never rank solely by cache technology or hit ratio. Understand what data is stored, who can access it, how keys are built, and what happens when entries go stale, are tampered with, or disappear.
 
-## 24. Quản lý thay đổi và vòng đời cache
+## 24. Cache change management and lifecycle
 
-Cache surface thay đổi khi thêm endpoint, đổi key schema, tăng TTL, bật persistence, thêm replica, thay ACL hoặc chuyển sang CDN/provider mới.
+The cache surface changes when adding endpoints, changing key schemas, increasing TTLs, enabling persistence, adding replicas, modifying ACLs, or switching CDNs/providers.
 
-| Giai đoạn | Việc cần làm |
+| Phase | Actions |
 |---|---|
-| Thiết kế | Xác định data class, producer/consumer, key, TTL và invalidation |
-| Review | Kiểm tra tenant isolation, ACL, network, serialization và failure mode |
-| Triển khai | Cấu hình identity, TLS, private endpoint, quota và monitoring |
-| Vận hành | Theo dõi hit/miss, eviction, latency, invalidation và access |
-| Thay đổi | Version key/schema, đánh giá cache migration và stale data |
-| Thu hồi | Purge entry, revoke credential, xóa snapshot và cập nhật inventory |
+| Design | Define data class, producers/consumers, keys, TTLs, and invalidation |
+| Review | Verify tenant isolation, ACLs, networking, serialization, and failure modes |
+| Deployment | Configure identities, TLS, private endpoints, quotas, and monitoring |
+| Operations | Track hits/misses, eviction, latency, invalidation, and access |
+| Changes | Version keys/schemas, assess cache migrations, and handle stale data |
+| Retirement | Purge entries, revoke credentials, delete snapshots, and update inventory |
 
-Mỗi ngoại lệ như cache dữ liệu nhạy cảm, tăng TTL hoặc mở command quản trị cần có owner, lý do, phạm vi và thời hạn. Khi đổi schema hoặc key, phải có kế hoạch xử lý entry cũ và tránh đọc dữ liệu không tương thích.
+Exceptions such as caching sensitive data, raising TTLs, or enabling admin commands need an owner, justification, scope, and expiration. When changing schemas or keys, plan for old entries to prevent reading incompatible data.
 
-## 25. Ví dụ áp dụng: cache hồ sơ theo tenant
+## 25. Applied example: tenant-scoped profile caching
 
-Một nền tảng SaaS có API trả thông tin hồ sơ khách hàng. Nhiều application instance dùng chung Redis để cache kết quả. Ban đầu, key chỉ gồm prefix profile và mã hồ sơ do client gửi. Nhóm phát hiện hai tenant có thể có mã hồ sơ trùng nhau; response còn chứa field chỉ dành cho role quản trị.
+A SaaS platform exposes an API returning customer profile info. Multiple application instances share Redis to cache results. Initially, keys contained only a `profile` prefix and the client-supplied profile ID. The team discovered two tenants could share profile IDs, and responses included admin-only fields.
 
-Nhóm thiết kế lại:
+The team redesigned as follows:
 
-| Thành phần | Thiết kế | Kiểm soát |
+| Component | Design | Controls |
 |---|---|---|
-| Tenant context | Xác định từ identity đã xác thực | Không tin tenant ID do client tự khai |
-| Authorization | Kiểm tra quyền trên profile trước khi đọc | Object-level authorization |
-| Cache key | Tenant, profile ID, representation version và access scope cần thiết | Canonical key schema |
-| Redis ACL | User riêng cho profile service | Chỉ đọc/ghi prefix được cấp |
-| TTL | Ngắn theo mức thay đổi dữ liệu | Invalidation khi profile hoặc quyền thay đổi |
-| Network | Private subnet và source allowlist | Chỉ profile workload kết nối |
-| Monitoring | Hit/miss, ACL denial và invalidation lag | Không log raw profile value |
+| Tenant context | Derived from verified identity | Never trust client-declared tenant IDs |
+| Authorization | Verify profile access before reading | Object-level authorization |
+| Cache key | Tenant, profile ID, representation version, and required access scope | Canonical key schema |
+| Redis ACL | Dedicated user for profile service | Read/write access restricted to granted prefix |
+| TTL | Short, matching data volatility | Invalidation on profile or permission changes |
+| Network | Private subnet and source allowlist | Only profile workloads connect |
+| Monitoring | Hits/misses, ACL denials, and invalidation lag | Never log raw profile values |
 
-Nhóm tách response public và response phụ thuộc quyền thành hai representation khác nhau. Dữ liệu quản trị không được cache trong key dùng chung cho user thông thường. Khi role của user thay đổi hoặc profile bị xóa, event invalidation được phát tới application cache và distributed cache; consumer có retry và reconciliation.
+The team separated public and permission-dependent responses into distinct representations. Admin data was excluded from keys shared with standard users. When user roles change or profiles are deleted, invalidation events propagate to both application and distributed caches with retry and reconciliation.
 
-Kiểm thử staging dùng hai tenant có cùng profile ID giả lập. Nhóm xác minh tenant A không nhận entry của tenant B, user thường không nhận representation quản trị, Redis user của dịch vụ khác không đọc được prefix profile và cache miss vẫn gọi authorization trước khi trả dữ liệu. Họ cũng kiểm tra revoke quyền trong thời gian yêu cầu và xác minh snapshot/persistence có access policy phù hợp.
+Staging tests used two tenants with identical synthetic profile IDs. The team confirmed Tenant A cannot receive Tenant B's entries, standard users cannot receive admin representations, other services' Redis users cannot read the profile prefix, and cache misses invoke authorization before returning data. They also verified timely privilege revocation and confirmed snapshots/persistence enforce matching access policies.
 
-Ví dụ cho thấy cache key, authorization, ACL và invalidation phải cùng bảo vệ một ranh giới dữ liệu. Chỉ thêm tenant ID vào key không đủ nếu client có thể tự chọn tenant hoặc cache credential có quyền đọc mọi prefix.
+This example shows that cache keys, authorization, ACLs, and invalidation must jointly protect a data boundary. Adding a tenant ID to a key alone is insufficient if clients can pick tenants or cache credentials can read every prefix.
 
-## 26. Chỉ số theo dõi
+## 26. Tracking metrics
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Số cache instance/namespace theo môi trường và data class.
-- Tỷ lệ cache có owner, producer và consumer được ghi nhận.
-- Tỷ lệ key schema có tenant/user scope khi cần.
-- Số workload có quyền all-key hoặc admin command.
-- Số cache endpoint public hoặc nhận kết nối ngoài allowlist.
-- Hit ratio, miss rate, latency và origin load.
-- Eviction, rejected write, memory usage và key cardinality.
-- Invalidation lag và số event retry/dead-letter.
-- Số trường hợp permission/session cache quá hạn.
-- Số ACL denial, authentication failure và command quản trị.
-- Số snapshot/dump/backup có chứa dữ liệu nhạy cảm.
-- Thời gian hoàn tất purge sau yêu cầu thu hồi.
+- Number of cache instances/namespaces by environment and data class.
+- Percentage of caches with documented owners, producers, and consumers.
+- Percentage of key schemas including tenant/user scope where required.
+- Count of workloads holding all-key or admin command privileges.
+- Count of public cache endpoints or endpoints accepting out-of-allowlist connections.
+- Hit ratio, miss rate, latency, and origin load.
+- Evictions, rejected writes, memory usage, and key cardinality.
+- Invalidation lag and retry/dead-letter event counts.
+- Count of stale permission/session cache incidents.
+- Count of ACL denials, authentication failures, and admin commands.
+- Count of snapshots/dumps/backups holding sensitive data.
+- Time to complete purges after revocation requests.
 
-Định nghĩa rõ mẫu số và nguồn telemetry. Hit ratio cao không chứng minh cache an toàn; cần theo dõi cả isolation, authorization, invalidation và data lifecycle.
+Clearly define denominators and telemetry sources. A high hit ratio does not prove a cache is secure; track isolation, authorization, invalidation, and data lifecycle alongside performance.
 
-## 27. Danh sách tự kiểm tra
+## 27. Self-check list
 
-Trước khi coi cache đã được quản lý, hãy kiểm tra:
+Before considering caching governed, verify:
 
-1. Đã kiểm kê browser, CDN, proxy, application, database và distributed cache chưa?
-2. Mỗi cache có owner, data class, producer và consumer rõ ràng không?
-3. Cache key có bao gồm mọi thuộc tính làm thay đổi nội dung/quyền không?
-4. Tenant/user scope có được xác định từ identity đã xác thực không?
-5. Response riêng tư có bị cache trong shared cache không?
-6. Cache poisoning qua Host, forwarded header, path, query hoặc Vary đã được xem xét chưa?
-7. TTL và stale policy có phù hợp với dữ liệu và quyền không?
-8. Logout, revoke, account disable và data deletion có invalidation đầy đủ không?
-9. Cache endpoint có private, segmentation và source restriction không?
-10. Authentication, ACL, command permission và key namespace có scope tối thiểu không?
-11. Serialization có schema validation, versioning và parser an toàn không?
-12. Session/token/permission cache có failure behavior rõ và fail closed khi cần không?
-13. Persistence, replica, dump, snapshot và backup có được bảo vệ không?
-14. Quota, key cardinality, eviction và cache stampede có được kiểm soát không?
-15. Log, audit, alert và quy trình purge có thể truy nguyên mà không lộ value nhạy cảm không?
+1. Have browser, CDN, proxy, application, database, and distributed caches been inventoried?
+2. Does every cache have a clear owner, data class, producers, and consumers?
+3. Do cache keys include every attribute that changes content/permissions?
+4. Is tenant/user scope derived from verified identity?
+5. Are private responses prevented from being stored in shared caches?
+6. Have cache poisoning vectors via `Host`, forwarded headers, paths, queries, and `Vary` been evaluated?
+7. Do TTLs and stale policies match data sensitivity and permissions?
+8. Do logout, revocation, account disabling, and data deletion trigger complete invalidation?
+9. Are cache endpoints private, segmented, and source-restricted?
+10. Are authentication, ACLs, command permissions, and key namespaces minimally scoped?
+11. Does serialization enforce schema validation, versioning, and safe parsers?
+12. Do session/token/permission caches have clear failure modes and fail closed when needed?
+13. Are persistence, replicas, dumps, snapshots, and backups protected?
+14. Are quotas, key cardinality, eviction, and cache stampedes controlled?
+15. Can logs, audits, alerts, and purge workflows trace activity without exposing sensitive values?
 
-Nếu chưa thể trả lời, hãy ghi rõ cache layer, key schema, dữ liệu, identity, TTL, invalidation path và người chịu trách nhiệm xác minh. Một cache inventory hữu ích phải cho biết dữ liệu nào được giữ ở đâu, ai có thể đọc/ghi, điều kiện nào làm các request dùng chung entry và cách hệ thống thu hồi dữ liệu hoặc quyền sau khi trạng thái nguồn thay đổi.
+If any question cannot be answered, document the cache layer, key schema, data, identities, TTLs, invalidation path, and accountable verifier. A useful cache inventory tells you what data lives where, who can read/write it, under what conditions requests share an entry, and how the system revokes data or access when source state changes.

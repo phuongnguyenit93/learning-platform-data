@@ -1,70 +1,70 @@
-# Redirect URI, Web Origins và địa chỉ client được giới hạn
+# Redirect URIs, Web Origins, and Restricted Client Addresses
 
-Một client Keycloak là một quan hệ tin cậy: hệ thống danh tính biết ứng dụng nào đang yêu cầu đăng nhập, kết quả được phép gửi tới đâu và trình duyệt ở origin nào được phép thực hiện những tương tác liên quan. Cấu hình quá rộng ở các địa chỉ này có thể chuyển kết quả đăng nhập tới nơi ngoài ý muốn hoặc làm mở rộng bề mặt tương tác từ trình duyệt.
+A Keycloak client represents a trust relationship: the identity system knows which application is requesting login, where results are allowed to be sent, and which browser origins are permitted to perform related interactions. Overly broad configurations on these addresses can send login results to unintended destinations or expand the browser interaction surface.
 
-Bài học thuộc chương **Bảo vệ sản xuất**, tập trung vào cấu hình OIDC client với allowlist cụ thể, phân biệt redirect URI với Web Origins và các trường địa chỉ khác. Các nguyên tắc áp dụng cho ứng dụng web phía máy chủ, ứng dụng chạy trong trình duyệt, ứng dụng di động và dịch vụ tích hợp Keycloak, không phụ thuộc framework.
+This lesson belongs to the **Production Hardening** chapter and focuses on configuring OIDC clients with specific allowlists, distinguishing redirect URIs from Web Origins and other address fields. The principles apply to server-side web apps, browser-based apps, mobile apps, and services integrating with Keycloak, independent of framework.
 
-## 1. Mỗi trường địa chỉ bảo vệ một quan hệ khác nhau
+## 1. Each Address Field Protects a Different Relationship
 
-Không thể dùng một URL duy nhất để suy ra rằng mọi nhóm địa chỉ khác đã an toàn.
+A single URL cannot be used to assume all other address groups are safe.
 
-| Trường/khái niệm | Mục đích chính | Không thay thế cho |
+| Field / concept | Primary purpose | Does not replace |
 |---|---|---|
-| Valid Redirect URIs | Giới hạn nơi được nhận kết quả authorization của OIDC client | Audience của API, kiểm tra state hoặc chống open redirect trong ứng dụng |
-| Web Origins | Giới hạn origin trình duyệt được phép tương tác qua CORS theo endpoint/cấu hình hỗ trợ | Redirect URI, xác thực client hoặc quyền truy cập API nghiệp vụ |
-| Root URL | Cơ sở để giải quyết một số địa chỉ tương đối trong cấu hình client | Danh sách callback được phép độc lập |
-| Home URL, có thể có tên khác ở giao diện cũ | Địa chỉ trang chủ/điểm quay về liên quan tới client | Toàn bộ chính sách redirect của client |
-| Admin URL của client | Địa chỉ quản trị/phản hồi cho một số tích hợp hỗ trợ | Hostname Admin Console hoặc địa chỉ Admin REST API của Keycloak |
-| Valid Post Logout Redirect URIs | Giới hạn đích quay về sau logout theo tính năng/giao thức tương ứng | Callback đăng nhập hoặc backchannel logout endpoint |
-| Frontchannel/Backchannel Logout URL | Địa chỉ nhận thông báo logout theo cơ chế được bật | Đích đưa trình duyệt về sau khi logout |
+| Valid Redirect URIs | Restrict where an OIDC client's authorization results may be sent | API audience, `state` validation, or open-redirect prevention in the app |
+| Web Origins | Restrict browser origins allowed to interact via CORS on supported endpoints/configs | Redirect URIs, client authentication, or business API authorization |
+| Root URL | Base used to resolve certain relative addresses in client config | An independent allowlist of callbacks |
+| Home URL (may have different name in older UIs) | Homepage / return address associated with the client | The client's overall redirect policy |
+| Client Admin URL | Admin/callback address for certain supported integrations | Keycloak's Admin Console hostname or Admin REST API address |
+| Valid Post Logout Redirect URIs | Restrict return destinations after logout per corresponding feature/protocol | Login callbacks or backchannel logout endpoints |
+| Frontchannel/Backchannel Logout URL | Address receiving logout notifications per enabled mechanism | Destination where browser returns after logout |
 
-Tên trường và tùy chọn có thể khác theo phiên bản. Cần hiểu mục đích rồi đối chiếu cấu hình thực tế, thay vì điền cùng một wildcard vào tất cả các ô để xử lý lỗi tích hợp.
+Field names and options may vary by version. Understand the purpose first and cross-check actual configuration instead of pasting the same wildcard into every field to fix integration errors.
 
-## 2. Redirect URI nằm ở đâu trong đăng nhập OIDC?
+## 2. Where Do Redirect URIs Fit in OIDC Login?
 
-Trong authorization code flow, ứng dụng chuyển người dùng tới authorization endpoint và gửi `redirect_uri`. Sau khi xác thực và các kiểm tra liên quan, Keycloak trả trình duyệt về URI được chấp nhận, thường mang authorization code.
+In the authorization code flow, the application redirects the user to the authorization endpoint with `redirect_uri`. After authentication and relevant checks, Keycloak sends the browser back to an accepted URI, usually carrying an authorization code.
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
-    participant APP as Ứng dụng
+    participant B as Browser
+    participant APP as Application
     participant KC as Keycloak
-    B->>APP: Bắt đầu đăng nhập
-    APP-->>B: Chuyển tới authorization endpoint, kèm redirect_uri
+    B->>APP: Start login
+    APP-->>B: Redirect to authorization endpoint with redirect_uri
     B->>KC: Authorization request
-    Note over KC: Kiểm tra client và redirect_uri được phép
-    KC-->>B: Chuyển về callback hợp lệ kèm code
-    B->>APP: Gọi callback
-    APP->>KC: Đổi code lấy token theo flow
-    Note over APP,KC: Kiểm tra redirect_uri và các ràng buộc của flow
+    Note over KC: Validate client and allowed redirect_uri
+    KC-->>B: Redirect to valid callback with code
+    B->>APP: Call callback
+    APP->>KC: Exchange code for token per flow
+    Note over APP,KC: Verify redirect_uri and flow constraints
 ```
 
-Allowlist redirect URI trả lời câu hỏi: **kết quả authorization của client này được phép đưa tới địa chỉ nào?** Nó không cấp quyền truy cập một API và không chứng minh địa chỉ đó không có lỗ hổng.
+The redirect URI allowlist answers the question: **to which addresses may authorization results for this client be delivered?** It does not grant access to an API and does not prove that destination has no vulnerabilities.
 
-Authorization code vẫn là dữ liệu nhạy cảm dù có thời hạn ngắn và các ràng buộc khi đổi token. Không dựa vào PKCE hoặc client secret để biện minh cho việc cho phép chuyển code tới đích không được kiểm soát.
+An authorization code remains sensitive data even with a short lifetime and token-exchange bindings. Never rely on PKCE or a client secret to justify allowing codes to be sent to uncontrolled destinations.
 
-## 3. Ưu tiên callback đầy đủ và cụ thể
+## 3. Prefer Full and Specific Callbacks
 
-Với ứng dụng production:
+For a production application:
 
 ```text
 https://learn.example.com/oidc/callback
 ```
 
-là một địa chỉ dễ đánh giá hơn một cấu hình cho phép mọi đường dẫn hoặc nhiều hostname ngoài nhu cầu thực tế.
+is easier to evaluate than a configuration permitting every path or multiple hostnames beyond actual need.
 
-Một client có thể cần nhiều callback, nhưng mỗi mục cần có lý do và chủ sở hữu. Ví dụ:
+A client may need multiple callbacks, but each entry needs a justification and an owner. For example:
 
 ```text
 https://learn.example.com/oidc/callback
 https://learn.example.com/mobile-web/oidc/callback
 ```
 
-Nếu hai ứng dụng có ranh giới tin cậy, chủ sở hữu hoặc tập quyền khác nhau, cần cân nhắc client riêng thay vì tiếp tục thêm callback vào một client dùng chung.
+If two applications have different trust boundaries, owners, or privilege sets, consider separate clients instead of continually appending callbacks to a shared client.
 
-### Những khác biệt cần giữ nguyên
+### Differences That Must Be Preserved
 
-Các URI sau có ý nghĩa khác nhau:
+The following URIs have different meanings:
 
 ```text
 https://learn.example.com/oidc/callback
@@ -74,71 +74,71 @@ https://learn.example.com/oidc/callback-v2
 https://preview.learn.example.com/oidc/callback
 ```
 
-Scheme, hostname, port và path đều cần được đánh giá. Không tự coi hostname gần giống hoặc cùng domain gốc là cùng một nơi nhận kết quả.
+Scheme, hostname, port, and path all require evaluation. Do not treat similar-looking hostnames or the same parent domain as the same result destination.
 
-Với web production, ưu tiên HTTPS. Ngoại lệ cho ứng dụng native hoặc môi trường phát triển cần được thiết kế riêng theo giao thức và khả năng được hỗ trợ, không trở thành lý do giữ HTTP và localhost trong client production.
+For production web apps, prefer HTTPS. Exceptions for native apps or development environments should be designed separately according to protocol and supported capabilities, never becoming an excuse to keep HTTP and localhost in production clients.
 
-### Không dựa vào chuỗi tiền tố hostname
+### Do Not Rely on Hostname Prefix Substrings
 
-Những địa chỉ như:
+Addresses such as:
 
 ```text
 https://learn.example.com.evil.invalid/oidc/callback
 https://learn.example.com@evil.invalid/oidc/callback
 ```
 
-không có cùng hostname với `learn.example.com`. Việc tìm chuỗi `learn.example.com` trong URL hoặc dùng so khớp tiền tố tùy ý không phải kiểm tra URI an toàn.
+do not share the same hostname as `learn.example.com`. Searching for the substring `learn.example.com` inside a URL or using arbitrary prefix matching is not safe URI validation.
 
-Hãy dùng cơ chế allowlist của Keycloak theo phiên bản hỗ trợ, kiểm thử hành vi thực tế và tránh tự thay nó bằng một đoạn kiểm tra chuỗi tại ứng dụng hoặc proxy.
+Use Keycloak's allowlist mechanism per the supported version, test actual behavior, and avoid replacing it with custom string checks in the application or proxy.
 
-## 4. Wildcard mở rộng phạm vi tin cậy như thế nào?
+## 4. How Do Wildcards Expand Trust Scope?
 
-Một số phiên bản/cấu hình hỗ trợ những dạng mẫu nhất định; những dạng khác có thể bị từ chối. Không suy rằng mọi chuỗi chứa `*` đều hợp lệ hoặc có cùng ý nghĩa giữa các phiên bản.
+Some versions/configurations support certain pattern forms; others may reject them. Do not assume every string containing `*` is valid or means the same thing across versions.
 
-Điều cần đánh giá là phạm vi địa chỉ mà mẫu thực sự cho phép. Một ý đồ cấu hình tương đương “mọi đường dẫn của ứng dụng” sẽ tin cả những route hiện tại lẫn route được thêm sau này. Một ý đồ tương đương “mọi subdomain” có thể mở rộng tới môi trường preview, hệ thống do đội khác quản lý hoặc subdomain không còn được kiểm soát đúng.
+What must be evaluated is the scope of addresses the pattern actually permits. A configuration intent equivalent to "any path on the app" trusts both current routes and routes added later. A configuration intent equivalent to "any subdomain" can expand to preview environments, systems run by other teams, or subdomains no longer properly controlled.
 
-| Phạm vi cấu hình | Rủi ro cần đánh giá |
+| Configuration scope | Risk to evaluate |
 |---|---|
-| Một callback đầy đủ | Tập đích nhỏ, dễ kiểm thử và kiểm kê |
-| Nhiều callback cụ thể | Cần chủ sở hữu và vòng đời cho từng mục |
-| Mọi path dưới một ứng dụng | Có thể bao gồm route redirect, nội dung do người dùng tạo hoặc chức năng tương lai |
-| Nhiều subdomain | Có thể bao gồm host khác ranh giới tin cậy hoặc có rủi ro chiếm subdomain |
-| Mọi URI hoặc mọi origin | Làm mất giới hạn có ý nghĩa của quan hệ client |
+| Single full callback | Small target set, easy to test and inventory |
+| Multiple specific callbacks | Requires owner and lifecycle per entry |
+| Any path under an app | May include redirect routes, user-generated content, or future features |
+| Multiple subdomains | May include hosts across different trust boundaries or subdomain takeover risk |
+| Any URI or any origin | Eliminates meaningful bounds on the client relationship |
 
-Nếu buộc phải dùng mẫu, phải biết chính xác mẫu được triển khai ra sao, ghi nhận lý do, kiểm thử cả trường hợp được phép và bị cấm, đồng thời có kế hoạch giảm phạm vi. Không chọn wildcard chỉ vì chưa biết callback thực tế của ứng dụng.
+If a pattern is unavoidable, know exactly how the pattern is implemented, document the rationale, test both allowed and forbidden cases, and plan to narrow the scope. Never pick a wildcard simply because the app's real callback is not yet known.
 
-### Open redirect tại callback vẫn nguy hiểm
+### Open Redirects at the Callback Remain Dangerous
 
-Giả sử Keycloak chỉ cho callback đúng của ứng dụng, nhưng ứng dụng nhận một tham số `next` rồi chuyển trình duyệt tới bất kỳ URL nào mà không kiểm tra. Ranh giới phía Keycloak không tự sửa lỗi này.
+Suppose Keycloak permits only the application's exact callback, yet the application accepts a `next` parameter and redirects the browser to any URL without validation. Keycloak-side boundaries do not fix that flaw.
 
-Ứng dụng cần:
+The application must:
 
-- Xử lý code/token tại callback đúng cách.
-- Kiểm tra state, nonce và PKCE theo flow/thư viện được sử dụng.
-- Giới hạn đích quay về nội bộ theo quy tắc rõ ràng.
-- Không chuyển code, token hoặc dữ liệu nhạy cảm sang một URL tiếp theo ngoài ý muốn.
+- Handle codes/tokens at the callback properly.
+- Validate state, nonce, and PKCE per flow/library used.
+- Restrict return targets internally using explicit rules.
+- Never forward codes, tokens, or sensitive data to an unintended subsequent URL.
 
-Tương tự, không để một endpoint trung gian hợp lệ chuyển tiếp toàn bộ query string sang domain khác.
+Similarly, do not let an otherwise valid intermediate endpoint forward the entire query string to another domain.
 
-## 5. Web Origins là cấu hình CORS, không phải callback allowlist
+## 5. Web Origins Is CORS Configuration, Not a Callback Allowlist
 
-Một origin của trình duyệt gồm scheme, hostname và port. Path không thuộc origin.
+A browser origin consists of scheme, hostname, and port. Path is not part of an origin.
 
-Ví dụ:
+For example:
 
 ```text
 https://learn.example.com
 ```
 
-là origin, còn:
+is an origin, whereas:
 
 ```text
 https://learn.example.com/oidc/callback
 ```
 
-là một URI đầy đủ và không phải cách biểu diễn origin để giải quyết cùng mục đích.
+is a full URI and not a representation of an origin for the same purpose.
 
-Các origin sau khác nhau:
+The following origins are distinct:
 
 ```text
 https://learn.example.com
@@ -147,40 +147,40 @@ https://learn.example.com:8443
 https://admin.learn.example.com
 ```
 
-### CORS thực hiện điều gì?
+### What Does CORS Do?
 
-Trình duyệt áp dụng CORS cho những request cross-origin thuộc phạm vi của cơ chế này. Server trả header tương ứng để trình duyệt quyết định JavaScript có được đọc response hay không và có thực hiện request sau preflight trong những trường hợp liên quan hay không.
+Browsers enforce CORS for cross-origin requests within that mechanism's scope. The server returns corresponding headers so the browser decides whether JavaScript can read the response and whether to execute the post-preflight request where applicable.
 
-CORS không phải một lớp xác thực người gọi tổng quát:
+CORS is not a general caller authentication layer:
 
-- Một chương trình ngoài trình duyệt không bị ràng buộc bởi chính sách CORS của trình duyệt.
-- CORS không tự cấp role, scope hoặc audience.
-- Một request không được JavaScript đọc response vẫn có thể có ý nghĩa bảo mật tùy kiểu request và endpoint.
-- CORS không thay thế các biện pháp CSRF của flow/ứng dụng.
+- Non-browser programs are not bound by browser CORS policies.
+- CORS does not grant roles, scopes, or audiences.
+- A request whose response JavaScript cannot read can still carry security impact depending on request type and endpoint.
+- CORS does not replace CSRF protections in flows/applications.
 
-Vì vậy, Web Origins rộng không được xem là “không sao vì token vẫn cần secret”, và Web Origins hẹp không đủ để bảo vệ một API không kiểm tra quyền.
+Therefore, wide Web Origins must not be dismissed as "fine because tokens still need a secret," and narrow Web Origins are insufficient to protect an API that fails to check authorization.
 
-### Khi nào cần Web Origins?
+### When Are Web Origins Needed?
 
-Nếu ứng dụng chạy JavaScript trong trình duyệt và gọi những endpoint Keycloak có hỗ trợ CORS, origin ứng dụng có thể cần được cấu hình. Với một backend thực hiện token request từ máy chủ, Web Origins không phải cách để cấp quyền gọi token endpoint cho backend.
+If an application runs JavaScript in the browser and calls Keycloak endpoints that support CORS, the application's origin may need to be configured. For a backend making server-side token requests, Web Origins is not the way to authorize the backend to call the token endpoint.
 
-Đừng thêm origin chỉ vì một lệnh HTTP từ server thất bại. Hãy kiểm tra lỗi thực tế: xác thực client, grant, redirect URI, TLS, mạng hay CORS của trình duyệt.
+Do not add origins merely because a server-side HTTP call failed. Check the real error: client authentication, grant, redirect URI, TLS, network, or browser CORS.
 
-### Giá trị đặc biệt và nguồn suy ra origin
+### Special Values and Origin Inference
 
-Một số cấu hình Keycloak hỗ trợ giá trị đặc biệt để suy Web Origins từ các redirect URI, thường được biểu diễn bằng `+`. Cần kiểm tra hành vi của phiên bản đang dùng.
+Some Keycloak configurations support a special value to infer Web Origins from redirect URIs, often represented as `+`. Check the behavior of the running version.
 
-Nếu dùng cơ chế suy ra, mọi thay đổi redirect URI có thể kéo theo thay đổi phạm vi CORS. Đừng xem nó là một origin cụ thể hoặc một cơ chế tự bảo đảm phạm vi hẹp.
+If using inference, any change to redirect URIs also changes CORS scope. Do not treat it as a specific origin or a guarantee of narrow scope.
 
-Giá trị wildcard cho Web Origins cần được tránh trong production khi không có lý do được đánh giá rõ. Cách nó tương tác với credential, header và endpoint còn phụ thuộc trình duyệt và cấu hình; không suy rằng chỉ một ký tự `*` có hành vi an toàn giống nhau trong mọi trường hợp.
+Wildcard values for Web Origins should be avoided in production when no clearly evaluated justification exists. How it interacts with credentials, headers, and endpoints also depends on browsers and configuration; do not assume a single `*` behaves identically and safely in all cases.
 
-## 6. Root URL, Home URL và Admin URL cần được kiểm kê
+## 6. Root URL, Home URL, and Admin URL Need Inventorying
 
 ### Root URL
 
-Root URL có thể được dùng làm cơ sở cho một số địa chỉ tương đối. Nếu nó thay đổi giữa môi trường, các URI được giải quyết từ cấu hình tương đối cũng có thể thay đổi.
+Root URL can serve as the base for certain relative addresses. If it changes across environments, URIs resolved from relative settings can also change.
 
-Ví dụ về ý tưởng:
+Conceptual example:
 
 ```text
 Root URL:       https://learn.example.com
@@ -188,217 +188,217 @@ Callback path:  /oidc/callback
 Effective URI:  https://learn.example.com/oidc/callback
 ```
 
-Phải xác minh cách phiên bản đang chạy xử lý từng trường tương đối. Không chỉ xem giá trị gốc trong giao diện rồi bỏ qua URI thực tế sau khi được giải quyết.
+Verify how the running version resolves each relative field. Do not inspect only the raw UI value and ignore the effective URI after resolution.
 
-Với những callback quan trọng, URL đầy đủ có thể giúp reviewer dễ nhìn thấy tập đích tin cậy. Nếu tổ chức dùng địa chỉ tương đối hoặc cơ chế cấu hình theo môi trường, cần có bước kiểm chứng kết quả cuối.
+For critical callbacks, full URLs make it easier for reviewers to see the trusted destination set. If an organization uses relative addresses or environment-templated configs, include a step verifying the final resolved output.
 
 ### Home URL
 
-Địa chỉ trang chủ client nên trỏ tới trang mà tổ chức kiểm soát và thực sự sử dụng. Một Home URL đúng không chứng minh Valid Redirect URIs hoặc logout URI đúng.
+The client homepage URL should point to a page controlled and genuinely used by the organization. A valid Home URL does not prove Valid Redirect URIs or logout URIs are correct.
 
-Khi ứng dụng ngừng hoạt động hoặc đổi domain, cần cập nhật/xóa địa chỉ này cùng những trường liên quan, tránh giữ liên kết tới domain hết hạn hoặc đã chuyển chủ.
+When an application is decommissioned or changes domains, update/remove this address along with related fields, avoiding leaving links to expired or transferred domains.
 
-### Admin URL của client
+### Client Admin URL
 
-Trường này liên quan tới một số cơ chế tích hợp/quản trị phản hồi cho client hỗ trợ. Nó không phải nơi đặt URL Admin Console của Keycloak.
+This field relates to certain integration/administrative callback mechanisms for supporting clients. It is not where Keycloak's Admin Console URL goes.
 
-Chỉ cấu hình khi tích hợp thực sự cần và đã hiểu giao thức liên quan. Vì có thể liên quan tới request phía máy chủ, phải đánh giá đích mạng, HTTPS và quyền kiểm soát domain, không điền tùy ý địa chỉ do người không được tin cậy cung cấp.
+Configure it only when the integration genuinely needs it and you understand the associated protocol. Because it can involve server-side requests, evaluate network targets, HTTPS, and domain control; never fill in arbitrary addresses supplied by untrusted parties.
 
-Một địa chỉ ít được dùng vẫn có thể trở thành đường gửi request ra ngoài sau khi tính năng hoặc thư viện tích hợp được bật. Không để các giá trị cũ không có chủ sở hữu.
+A rarely used address can still become an outbound request path once an integration feature or library is enabled. Do not leave ownerless legacy values behind.
 
-## 7. Logout có tập địa chỉ riêng
+## 7. Logout Has Its Own Address Set
 
-Callback đăng nhập và đích sau logout phục vụ các thời điểm khác nhau. Tùy phiên bản/giao thức, Keycloak có cơ chế cấu hình Valid Post Logout Redirect URIs và các tùy chọn liên quan.
+Login callbacks and post-logout destinations serve different points in the lifecycle. Depending on version/protocol, Keycloak supports configuring Valid Post Logout Redirect URIs and related options.
 
-Ví dụ tập đích hẹp:
+Example of a narrow target set:
 
 ```text
 https://learn.example.com/signed-out
 ```
 
-Không mặc định phải cho phép mọi URL từng dùng để đăng nhập hoặc mọi đường dẫn trên ứng dụng làm đích logout.
+Do not assume every URL ever used for login or every path on the application must be permitted as a logout target.
 
-Phân biệt:
+Distinguish:
 
-| Địa chỉ | Ai gọi/đi tới? | Mục đích |
+| Address | Who calls / navigates to it? | Purpose |
 |---|---|---|
-| Post logout redirect URI | Trình duyệt sau flow logout | Quay về trang đã được phép |
-| Frontchannel logout URL | Trình duyệt theo cơ chế frontchannel logout | Thông báo hoặc xử lý đăng xuất tại client |
-| Backchannel logout URL | Server theo cơ chế backchannel logout | Nhận thông báo logout theo giao thức |
+| Post logout redirect URI | Browser after logout flow | Return to an authorized page |
+| Frontchannel logout URL | Browser per frontchannel logout mechanism | Notify or handle client-side logout |
+| Backchannel logout URL | Server per backchannel logout mechanism | Receive protocol-level logout notifications |
 
-Backchannel logout endpoint cần kiểm tra thông báo đúng giao thức, chữ ký và các claim liên quan. Chỉ có một URL hẹp không thay thế việc xác thực nội dung thông báo.
+Backchannel logout endpoints must validate notifications per protocol, signature, and relevant claims. A narrow URL alone does not replace validating message contents.
 
-Không dùng một open redirect làm trang `signed-out`. Dù không còn authorization code, nó vẫn có thể gây nhầm lẫn, phishing hoặc làm sai kỳ vọng về nơi người dùng được đưa tới.
+Never use an open redirect as the `signed-out` page. Even without an authorization code present, it can still enable confusion, phishing, or violate expectations about where users are sent.
 
-## 8. Tách môi trường và ranh giới ứng dụng
+## 8. Environment Separation and Application Boundaries
 
-Một client production không nên chứa một danh sách tích lũy mọi domain từng dùng trong phát triển:
+A production client should not accumulate a running list of every domain ever used in development:
 
 ```text
 localhost
-máy cá nhân của lập trình viên
-preview theo từng nhánh
+developer workstations
+per-branch previews
 staging
 production
 ```
 
-Mỗi mục mở rộng tập nơi có thể nhận kết quả cho cùng client. Những môi trường ít được bảo vệ hơn có thể trở thành đường tấn công vào quan hệ tin cậy của production.
+Each entry expands the set of places able to receive results for the same client. Less-protected environments can become attack paths into production's trust relationship.
 
-Ưu tiên client/môi trường được phân tách theo kiến trúc và yêu cầu của tổ chức. Việc tách client cũng cần đi cùng issuer, quyền, scope và dữ liệu phù hợp; chỉ đổi tên client mà vẫn dùng mọi credential và domain chung chưa tạo được phân tách đầy đủ.
+Prefer clients/environments separated according to architecture and organizational requirements. Separating clients must also align with issuers, permissions, scopes, and data; merely renaming a client while sharing all credentials and domains does not achieve full isolation.
 
-### Preview deployment
+### Preview Deployments
 
-Nếu cần môi trường preview, quy trình cấp phát nên tạo cấu hình phù hợp với môi trường đó và có vòng đời dọn dẹp. Không giải quyết mọi preview bằng một wildcard rộng trong client production.
+If preview environments are needed, provisioning pipelines should create configurations matching those environments with a cleanup lifecycle. Do not handle all previews with a broad wildcard inside the production client.
 
-Khi preview bị xóa, callback, origin, logout URL và credential liên quan phải được thu hồi theo quy trình. Domain đã biến mất khỏi DNS không làm Keycloak tự xóa mục allowlist.
+When a preview is deleted, associated callbacks, origins, logout URLs, and credentials must be revoked per workflow. A domain disappearing from DNS does not cause Keycloak to delete the allowlist entry automatically.
 
-### Domain nhiều tenant
+### Multi-Tenant Domains
 
-Nếu mỗi tenant có hostname riêng, phải xác định ai kiểm soát từng domain, cách xác minh sở hữu và cách gỡ khi tenant ngừng sử dụng. Không cho một tenant tự đăng ký callback của tenant khác hoặc domain ngoài quyền kiểm soát.
+If each tenant has its own hostname, define who controls each domain, how ownership is verified, and how it is removed when a tenant ceases use. Do not let one tenant register callbacks for another tenant's domain or uncontrolled domains.
 
-Nếu nhiều tenant dùng chung client, cần phân tích hệ quả về role, scope, session và khả năng một đích bị xâm phạm ảnh hưởng tới các tenant còn lại. Client riêng theo tenant hoặc nhóm ranh giới tin cậy là một lựa chọn cần đánh giá, không phải một giá trị wildcard thay thế cho thiết kế.
+If multiple tenants share a client, analyze consequences for roles, scopes, sessions, and how compromising one destination affects remaining tenants. Separate clients per tenant or trust-boundary group is an option to evaluate, not a wildcard substituting for design.
 
-## 9. Ứng dụng trình duyệt và native cần cách xử lý phù hợp
+## 9. Browser and Native Apps Require Appropriate Handling
 
-### 9.1. Ứng dụng chạy trong trình duyệt
+### 9.1. Browser-Based Applications
 
-Một client public không thể bảo vệ client secret chỉ bằng cách nhúng nó vào JavaScript. Cần dùng flow phù hợp, thường có PKCE theo thiết kế và khả năng hỗ trợ.
+A public client cannot protect a client secret by embedding it in JavaScript. Use an appropriate flow, typically with PKCE per design and support capabilities.
 
-Redirect URI và Web Origins vẫn cần hẹp. PKCE không phải lý do chấp nhận một callback ngoài quyền kiểm soát hoặc origin tùy ý.
+Redirect URIs and Web Origins still must remain narrow. PKCE is no reason to accept an uncontrolled callback or arbitrary origin.
 
-Nếu kiến trúc dùng backend xử lý OIDC rồi cung cấp session cho trình duyệt, origin của frontend và callback của backend có thể khác nhau. Không đưa cả hai vào mọi trường theo thói quen; xác định ai gọi endpoint nào.
+If the architecture uses a backend handling OIDC and issuing a session to the browser, the frontend's origin and the backend's callback may differ. Do not copy both into every field out of habit; determine who calls which endpoint.
 
-### 9.2. Ứng dụng native
+### 9.2. Native Applications
 
-Ứng dụng native có thể dùng app link/universal link hoặc URI scheme theo nền tảng. Một số flow dùng loopback redirect với port được chọn lúc chạy theo yêu cầu giao thức và khả năng của server.
+Native apps may use app links/universal links or platform URI schemes. Some flows use loopback redirects with runtime-selected ports per protocol requirements and server support.
 
-Những ngoại lệ này cần được cấu hình riêng cho đúng loại client, kèm PKCE và các ràng buộc phù hợp. Không chuyển một ngoại lệ loopback thành việc cho phép HTTP tùy ý trên Internet hoặc wildcard hostname trong client web production.
+These exceptions must be configured specifically for the right client type, paired with PKCE and appropriate constraints. Never turn a loopback exception into allowing arbitrary HTTP on the Internet or wildcard hostnames on production web clients.
 
-Với custom URI scheme, đánh giá khả năng nhiều ứng dụng đăng ký cùng scheme trên thiết bị. Allowlist phía Keycloak là một phần của thiết kế, còn nền tảng nhận callback và PKCE là những phần khác.
+With custom URI schemes, assess the risk of multiple apps registering the same scheme on a device. Keycloak-side allowlists are one part of the design, while platform callback handling and PKCE are other parts.
 
-## 10. Ví dụ cấu hình mục tiêu
+## 10. Example Target Configuration
 
-Một nền tảng học tập có ứng dụng web phía máy chủ tại `learn.example.com`. Backend xử lý OIDC; trình duyệt không trực tiếp gọi token endpoint Keycloak.
+A learning platform has a server-side web application at `learn.example.com`. The backend handles OIDC; browsers do not call Keycloak's token endpoint directly.
 
-Bản cấu hình mục tiêu ở mức thiết kế:
+Design-level target configuration:
 
-| Nhóm | Giá trị/ý định |
+| Group | Value / intent |
 |---|---|
 | Client ID | `learning-web` |
-| Client authentication | Phù hợp confidential client và phương thức đã chọn |
-| Root/Home URL | `https://learn.example.com` nếu cần sử dụng |
+| Client authentication | Appropriate for confidential client and chosen method |
+| Root/Home URL | `https://learn.example.com` if needed |
 | Valid Redirect URIs | `https://learn.example.com/oidc/callback` |
-| Web Origins | Chỉ cấu hình origin thật sự cần cho tương tác CORS; không thêm chỉ vì backend gọi token endpoint |
+| Web Origins | Configure only origins genuinely needed for CORS interactions; do not add just because backend calls token endpoint |
 | Post logout redirect | `https://learn.example.com/signed-out` |
-| Logout notification endpoint | Chỉ bật/cấu hình khi ứng dụng triển khai đúng cơ chế tương ứng |
-| Địa chỉ phát triển | Không có trong client production |
+| Logout notification endpoint | Enable/configure only when application implements the corresponding mechanism |
+| Development addresses | Absent from production client |
 
-Một ứng dụng chạy trong trình duyệt ở `https://practice.example.com` cần client khác theo kiến trúc được chọn, callback riêng và Web Origins cụ thể khi tương tác CORS yêu cầu. Không tái sử dụng secret của web backend cho ứng dụng đó.
+A browser-running application at `https://practice.example.com` needs a separate client per chosen architecture, its own callback, and specific Web Origins when CORS interactions require them. Do not reuse the web backend's secret for that application.
 
-Các giá trị trên không phải một file import đầy đủ. Flow, PKCE, scope, mapper, session và quyền vẫn cần cấu hình theo nhu cầu thực tế.
+The values above do not constitute a complete import file. Flows, PKCE, scopes, mappers, sessions, and permissions still must be configured for actual needs.
 
-## 11. Quy trình rà soát và thu hẹp cấu hình đang tồn tại
+## 11. Workflow for Reviewing and Narrowing Existing Configurations
 
-### Bước 1: Kiểm kê địa chỉ hiệu lực
+### Step 1: Inventory Effective Addresses
 
-Thu thập các trường liên quan của đúng client, bao gồm địa chỉ tương đối sau khi giải quyết với Root URL. Gắn mỗi mục với môi trường, chủ sở hữu và lý do cần dùng.
+Collect relevant fields for the exact client, including relative addresses resolved against Root URL. Tag each entry with environment, owner, and justification.
 
-Không đưa client secret hoặc token vào tài liệu rà soát. Các URL có thể cũng tiết lộ topology nội bộ nên tài liệu vẫn cần quyền truy cập phù hợp.
+Do not place client secrets or tokens in review documents. URLs can also disclose internal topology, so review documents still need appropriate access controls.
 
-### Bước 2: Xác định lưu lượng thực tế
+### Step 2: Identify Actual Traffic
 
-Đối chiếu cấu hình ứng dụng và log ở mức đủ dùng để biết callback/origin nào còn được sử dụng. Một mục không xuất hiện trong vài giờ log chưa chắc đã không dùng, vì có ứng dụng ít hoạt động hoặc flow khôi phục hiếm gặp.
+Cross-check application configurations and logs sufficiently to know which callbacks/origins remain in use. An entry absent from a few hours of logs is not guaranteed unused, as some apps have low activity or rare recovery flows.
 
-Ngược lại, “đã dùng trong quá khứ” không phải lý do giữ một domain đã hết quyền kiểm soát.
+Conversely, "used in the past" is not a reason to retain a domain no longer under your control.
 
-### Bước 3: Tạo tập allowlist hẹp
+### Step 3: Build a Narrow Allowlist
 
-Ưu tiên URL đầy đủ, HTTPS cho web production và origin đúng scheme/host/port. Loại bỏ localhost, domain cũ, preview hết hạn và mục không có chủ sở hữu.
+Prefer full URLs, HTTPS for production web, and origins with exact scheme/host/port. Remove localhost, legacy domains, expired previews, and unowned entries.
 
-Nếu thay một wildcard bằng nhiều mục cụ thể, xác định đủ tập hợp cần thiết trước khi thay đổi để tránh gián đoạn không cần thiết.
+When replacing a wildcard with multiple specific entries, identify the complete required set before switching to avoid unnecessary outages.
 
-### Bước 4: Kiểm thử đúng flow
+### Step 4: Test Actual Flows
 
-Thử đăng nhập mới, refresh nếu có, logout, liên kết tài khoản và những đường callback đang sử dụng. Với CORS, dùng trình duyệt hoặc công cụ có thể quan sát rõ preflight/response header; một lệnh HTTP từ server không mô phỏng đầy đủ quyết định của trình duyệt.
+Test fresh logins, refreshes if used, logout, account linking, and active callback paths. For CORS, use a browser or tool capable of clearly observing preflight/response headers; a server-side HTTP command does not fully simulate browser decisions.
 
-### Bước 5: Áp dụng và theo dõi
+### Step 5: Apply and Monitor
 
-Triển khai cấu hình theo quy trình thay đổi, theo dõi lỗi redirect URI, CORS, callback và logout. Giữ phương án khắc phục có mục tiêu, tránh rollback bằng cách mở `*` cho mọi nhóm địa chỉ.
+Deploy changes via change management and watch for redirect URI, CORS, callback, and logout errors. Keep a targeted remediation plan ready, avoiding rolling back by opening `*` across all address groups.
 
-### Bước 6: Duy trì vòng đời
+### Step 6: Maintain the Lifecycle
 
-Thêm kiểm tra cấu hình khi tạo client, đổi domain hoặc kết thúc ứng dụng. Quyền sửa client cũng cần được giới hạn vì người sửa allowlist có thể thay đổi nơi nhận kết quả đăng nhập.
+Add configuration checks when creating clients, changing domains, or retiring applications. Permissions to edit clients must also be restricted because anyone able to modify allowlists can alter where login results are sent.
 
-## 12. Bộ kiểm thử được phép và bị cấm
+## 12. Allowed and Forbidden Test Suite
 
-Một bảng kiểm thử có thể bắt đầu như sau:
+A test table might start as follows:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Callback production đã đăng ký chính xác | Authorization flow hợp lệ tiếp tục |
-| Callback cùng hostname nhưng path ngoài tập đã chọn | Bị từ chối theo chính sách hẹp |
-| Hostname có hậu tố đánh lừa | Bị từ chối |
-| HTTP thay cho HTTPS của callback web production | Bị từ chối nếu không được đăng ký có chủ đích |
-| Port ngoài tập đã chọn | Bị từ chối |
-| Callback localhost của developer dùng client production | Bị từ chối |
-| Origin trình duyệt được phép gọi endpoint hỗ trợ CORS | Nhận phản hồi CORS đúng theo cấu hình/giao thức |
-| Origin ngoài tập được phép | Không được cấp khả năng đọc response cross-origin ngoài chính sách |
-| Backend gọi token endpoint với client authentication đúng | Không phụ thuộc việc thêm origin backend vào Web Origins |
-| Post logout redirect ngoài allowlist | Không được dùng làm đích quay về |
-| Callback hợp lệ có tham số đích nội bộ | Ứng dụng chỉ cho phép đích nội bộ đã chọn, không open redirect |
-| Domain preview đã thu hồi | Không còn được chấp nhận bởi cấu hình production |
+| Exact registered production callback | Valid authorization flow proceeds |
+| Callback with same hostname but path outside chosen set | Rejected per narrow policy |
+| Hostname with deceptive suffix | Rejected |
+| HTTP instead of HTTPS for production web callback | Rejected unless intentionally registered |
+| Port outside chosen set | Rejected |
+| Developer localhost callback using production client | Rejected |
+| Allowed browser origin calling CORS-enabled endpoint | Receives proper CORS headers per config/protocol |
+| Origin outside allowed set | Denied ability to read cross-origin response outside policy |
+| Backend calling token endpoint with valid client auth | Does not depend on adding backend origin to Web Origins |
+| Post-logout redirect outside allowlist | Not accepted as return destination |
+| Valid callback with internal destination parameter | App allows only chosen internal destinations, no open redirect |
+| Revoked preview domain | No longer accepted by production config |
 
-Khi một trường hợp bị từ chối, xác định đúng tầng và lý do. Lỗi mạng, flow sai hoặc client authentication thất bại không tự chứng minh redirect URI đã được kiểm tra đúng.
+When a case is rejected, identify the exact layer and reason. Network errors, wrong flows, or failed client authentication do not prove the redirect URI was checked properly.
 
-### Kiểm tra CORS không dựa vào mã HTTP đơn thuần
+### Do Not Rely Solely on HTTP Status Codes When Testing CORS
 
-Một response có thể trả `200` nhưng trình duyệt không cho JavaScript đọc vì thiếu header CORS thích hợp. Ngược lại, một preflight được chấp nhận không chứng minh người gọi có token hoặc quyền thực hiện hành động.
+A response can return `200` yet the browser forbids JavaScript from reading it due to missing CORS headers. Conversely, an accepted preflight does not prove the caller holds a token or permission to perform the action.
 
-Cần quan sát `Origin`, preflight nếu có, các response header liên quan và hành vi thực tế trong trình duyệt. Không đổi server sang origin tùy ý chỉ để loại một thông báo lỗi trên console.
+Observe `Origin`, preflight if present, relevant response headers, and actual browser behavior. Never switch the server to arbitrary origins just to silence a console error message.
 
-## 13. Khi lỗi tích hợp xuất hiện
+## 13. When Integration Errors Appear
 
-### Keycloak báo redirect URI không hợp lệ
+### Keycloak Reports Invalid Redirect URI
 
-So sánh `redirect_uri` mà ứng dụng thật sự gửi với allowlist hiệu lực. Kiểm tra scheme, host, port, prefix, path, tham số và URL encoding theo hành vi của phiên bản/giao thức.
+Compare the `redirect_uri` the application actually sends against the effective allowlist. Check scheme, host, port, prefix, path, parameters, and URL encoding according to version/protocol behavior.
 
-Một reverse proxy cấu hình sai có thể khiến ứng dụng tự dựng callback bằng hostname nội bộ hoặc HTTP. Sửa nguồn dựng URL thay vì mở rộng allowlist để tin cả địa chỉ sai.
+A misconfigured reverse proxy can cause the application to construct callbacks with an internal hostname or HTTP. Fix the source constructing the URL rather than widening the allowlist to trust wrong addresses.
 
-### Trình duyệt báo CORS
+### Browser Reports CORS Errors
 
-Xác định request tới Keycloak hay API nghiệp vụ. Web Origins của Keycloak không tự cấu hình CORS cho API của ứng dụng.
+Determine whether the request targets Keycloak or a business API. Keycloak's Web Origins does not configure CORS for your application's API.
 
-Kiểm tra origin thật sự của trang, endpoint, phương thức và response/preflight. Nếu request phát sinh do kiến trúc sai hoặc credential bị đặt trong frontend, giải quyết thiết kế đó trước khi thêm origin.
+Check the page's real origin, endpoint, method, and response/preflight. If the request arises from flawed architecture or credentials placed in the frontend, resolve that design before adding origins.
 
-### Đăng nhập đúng nhưng logout không quay lại
+### Login Works but Logout Does Not Return
 
-Kiểm tra post logout redirect, tham số và các điều kiện của logout flow. Không thêm đích logout vào callback đăng nhập rồi giả định mọi cơ chế dùng chung một allowlist.
+Check post-logout redirects, parameters, and logout flow conditions. Never add logout targets to login callbacks and assume every mechanism shares one allowlist.
 
-### Chỉ một môi trường hoạt động
+### Only One Environment Works
 
-Kiểm tra client/realm/issuer, Root URL, callback được sinh ra sau proxy và các giá trị cấu hình theo môi trường. Không dùng chung một danh sách địa chỉ rộng để che việc staging và production đang lẫn cấu hình.
+Check client/realm/issuer, Root URL, proxy-generated callbacks, and environment-specific values. Do not share one broad address list to mask staging and production mixing configurations.
 
-### Domain đã đổi nhưng vẫn có truy cập tới domain cũ
+### Domain Changed Yet Traffic Still Hits the Old Domain
 
-Rà soát toàn bộ trường URL, không chỉ Valid Redirect URIs: Home URL, origin, logout endpoint, cấu hình ứng dụng và cache/đường liên kết liên quan. Đồng thời kiểm tra quyền sở hữu domain cũ còn được duy trì phù hợp không.
+Review all URL fields, not just Valid Redirect URIs: Home URL, origins, logout endpoints, app configs, and related caches/links. Also check whether control over the old domain is still properly maintained.
 
-## 14. Phạm vi SAML cần đánh giá riêng
+## 14. SAML Scope Must Be Evaluated Separately
 
-Với client SAML, ACS, binding, recipient, audience và các endpoint logout là những khái niệm cần cấu hình theo giao thức đó. Không sao chép nguyên danh sách OIDC Redirect URIs hoặc Web Origins rồi suy rằng SAML đã được giới hạn đúng.
+For SAML clients, ACS, bindings, recipients, audiences, and logout endpoints are protocol-specific concepts. Never copy an OIDC Redirect URIs or Web Origins list verbatim and assume SAML is properly restricted.
 
-Nguyên tắc chung vẫn là xác định đúng bên nhận, URL cụ thể, quyền kiểm soát domain, chữ ký và các ràng buộc giao thức. Cấu hình cho phép một đích quá rộng vẫn mở rộng miền tin cậy dù tên trường khác OIDC.
+The general principle remains identifying the exact recipient, specific URL, domain control, signatures, and protocol constraints. A configuration allowing an overly broad destination still expands the trust domain even if the field names differ from OIDC.
 
-## 15. Tiêu chí hoàn thành
+## 15. Completion Criteria
 
-Một client được giới hạn địa chỉ phù hợp cần có bằng chứng rằng:
+A client with properly restricted addresses needs evidence that:
 
-- Mỗi redirect URI có mục đích rõ, thuộc quyền kiểm soát phù hợp và được kiểm thử.
-- Web Origins chỉ chứa phạm vi cần cho CORS thực tế, không được dùng thay cho xác thực hoặc quyền.
-- Root/Home/Admin URL và các logout URL đã được rà soát riêng.
-- Production không tích lũy địa chỉ phát triển, preview hoặc domain hết quyền kiểm soát.
-- Ứng dụng không biến callback hợp lệ thành open redirect.
-- Các flow cần thiết vẫn hoạt động sau khi thu hẹp allowlist.
-- Các URL đánh lừa, sai scheme/port/path và đích ngoài phạm vi bị xử lý đúng.
-- Quyền sửa client và vòng đời thu hồi địa chỉ được quản lý.
+- Every redirect URI has a clear purpose, appropriate ownership/control, and has been tested.
+- Web Origins contains only the scope genuinely needed for CORS and is not used in place of authentication or authorization.
+- Root/Home/Admin URLs and logout URLs have been reviewed separately.
+- Production does not accumulate development, preview, or unowned domains.
+- Applications do not turn valid callbacks into open redirects.
+- Essential flows still work after narrowing the allowlist.
+- Deceptive URLs, wrong schemes/ports/paths, and out-of-scope targets are handled properly.
+- Permissions to modify clients and address-revocation lifecycles are managed.
 
-Giới hạn địa chỉ client là giới hạn nơi mà một quan hệ tin cậy có thể dẫn tới. Một cấu hình tốt làm cho từng đích được phép trở nên cụ thể, có chủ sở hữu và có thể kiểm chứng bằng hành vi của hệ thống.
+Restricting client addresses limits where a trust relationship can lead. A sound configuration makes each permitted target specific, owned, and verifiable through system behavior.

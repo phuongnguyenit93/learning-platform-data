@@ -1,147 +1,147 @@
-# Thời điểm gửi email khôi phục tài khoản
+# Account recovery email delivery timing
 
-## 1. Recovery email delivery timing là gì?
+## 1. What is recovery email delivery timing?
 
-Trong chương **Email Delivery**, thời điểm gửi email khôi phục không chỉ là lúc ứng dụng gọi hàm gửi thư. Một email có thể chờ trong hàng đợi nội bộ, được nhà cung cấp tiếp nhận, tiếp tục bị trì hoãn ở hệ thống email đích rồi mới xuất hiện với người dùng.
+In the **Email Delivery** chapter, the timing of sending a recovery email is not just when the application calls a send function. An email can wait in an internal queue, be accepted by a provider, be further delayed at the destination mail system, and only then appear to the user.
 
-**Recovery email delivery timing** là việc thiết kế và kiểm soát những khoảng thời gian này để email còn hữu ích khi đến nơi, nhưng không kéo dài quyền khôi phục hoặc tạo thêm cơ hội chiếm đoạt tài khoản.
+**Recovery email delivery timing** is the design and control of these time intervals so that emails remain useful when they arrive, without extending recovery privileges or creating additional opportunities for account takeover.
 
-Bài học tập trung vào ba mối quan hệ:
+This lesson focuses on three relationships:
 
-- Độ trễ gửi thư và thời hạn cố định của token.
-- Retry kỹ thuật và yêu cầu gửi lại do người dùng chủ động thực hiện.
-- Trạng thái giao nhận email và trạng thái bảo mật của giao dịch khôi phục.
+- Email delivery latency and fixed token expiration.
+- Technical retries versus user-initiated resend requests.
+- Email delivery state versus security state of the recovery transaction.
 
-Một email được gửi nhanh không chứng minh người nhận sở hữu tài khoản. Một email bị chậm cũng không phải lý do để bỏ qua MFA, đổi kênh sang địa chỉ chưa xác minh hoặc tự gia hạn token.
+A quickly sent email does not prove the recipient owns the account. A delayed email is also no reason to bypass MFA, switch the channel to an unverified address, or automatically extend a token.
 
-Sau bài học, người học cần có khả năng xây dựng lịch gửi và retry có giới hạn, xử lý email đến muộn, thiết kế thông báo phù hợp và đo được các chặng trễ mà hệ thống thực sự quan sát.
+After this lesson, learners should be able to build bounded sending and retry schedules, handle late-arriving emails, design appropriate notifications, and measure the delay stages the system actually observes.
 
-## 2. Các mốc thời gian phải phân biệt
+## 2. Milestones that must be distinguished
 
-Một luồng minh họa có các mốc sau:
+An illustrative flow has the following milestones:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người yêu cầu
-    participant A as Dịch vụ khôi phục
-    participant Q as Hàng đợi và bộ gửi
-    participant P as Nhà cung cấp email
-    participant M as Hệ thống email đích
-    U->>A: Khởi tạo khôi phục
-    A->>A: Lưu giao dịch và tác vụ gửi
-    A-->>U: Phản hồi tiếp nhận chung
-    A->>Q: Tác vụ sẵn sàng xử lý
-    Q->>P: Gửi thông điệp còn đủ điều kiện
-    P-->>Q: Tiếp nhận thông điệp
-    P->>M: Chuyển email
-    Note over M,U: Có thể còn trì hoãn, lọc thư hoặc đồng bộ hộp thư
-    U->>A: Thực hiện bước khôi phục bằng token
-    A->>A: Kiểm tra hạn dùng và tiêu thụ quyền phù hợp
+    participant U as Requester
+    participant A as Recovery Service
+    participant Q as Queue and Dispatcher
+    participant P as Email Provider
+    participant M as Destination Mail System
+    U->>A: Initiate recovery
+    A->>A: Persist transaction and send job
+    A-->>U: Generic acknowledgment response
+    A->>Q: Job ready for processing
+    Q->>P: Submit still-eligible message
+    P-->>Q: Accept message
+    P->>M: Transfer email
+    Note over M,U: May still have delays, filtering, or mailbox sync
+    U->>A: Perform recovery step with token
+    A->>A: Check expiration and consume appropriate privilege
 ~~~
 
-Các tên dưới đây là quy ước minh họa để trao đổi thiết kế, không phải một chuẩn sự kiện của mọi nhà cung cấp.
+The names below are illustrative conventions for design discussion, not a standard event schema across all providers.
 
-| Mốc | Ý nghĩa | Giới hạn của thông tin |
+| Milestone | Meaning | Limitations of the information |
 |---|---|---|
-| requested_at | Hệ thống nhận yêu cầu khởi tạo | Chưa chứng minh yêu cầu đủ điều kiện |
-| committed_at | Giao dịch và ý định gửi đã được lưu bền vững | Chưa chứng minh email đã được gửi |
-| token_issued_at | Token được phát hành và có hạn dùng cụ thể | Có thể xảy ra trước hoặc tại lần chuẩn bị gửi đầu tiên |
-| dispatch_started_at | Bộ gửi bắt đầu một lần gọi nhà cung cấp | Lần gọi có thể timeout hoặc thất bại |
-| provider_accepted_at | Nhà cung cấp xác nhận tiếp nhận thông điệp | Chưa bảo đảm thư có trong hộp thư đến |
-| delivery_reported_at | Hệ thống nhận báo cáo giao thư theo nghĩa của nhà cung cấp | Có thể chỉ phản ánh máy chủ email đích đã nhận; không chứng minh người dùng thấy thư |
-| redeemed_at | Máy chủ chấp nhận sử dụng bằng chứng theo giao dịch | Là sự kiện bảo mật, khác với mở email hoặc bấm xem trước |
+| requested_at | System receives initiation request | Does not prove the request is eligible |
+| committed_at | Transaction and send intent are durably saved | Does not prove the email has been sent |
+| token_issued_at | Token is issued with a specific expiration | May occur before or during the first send preparation |
+| dispatch_started_at | Dispatcher begins a call to the provider | The call may time out or fail |
+| provider_accepted_at | Provider confirms message acceptance | Does not guarantee the message is in the inbox |
+| delivery_reported_at | System receives delivery report per provider semantics | May only reflect acceptance by destination mail server; does not prove the user saw it |
+| redeemed_at | Server accepts proof usage for the transaction | A security event, distinct from opening an email or preview click |
 
-Không mặc định rằng API gửi thành công có nghĩa “người dùng đã nhận thư”. Đồng thời, không coi việc không có webhook giao thư là bằng chứng chắc chắn rằng thư chưa đến.
+Do not assume a successful send API call means "the user received the email". Likewise, do not treat the absence of a delivery webhook as definitive proof that the message has not arrived.
 
-Những mốc như opened_at thường không đủ tin cậy để điều khiển bảo mật: tính năng bảo vệ riêng tư, bộ quét và trình xem trước có thể tải tài nguyên mà không có hành động đọc thực sự của người dùng.
+Milestones such as opened_at are generally not reliable enough for security control: privacy protection features, scanners, and previewers can fetch resources without an actual user reading action.
 
-## 3. Vì sao email chậm là vấn đề bảo mật?
+## 3. Why is slow email a security issue?
 
-### 3.1. Thư đến sau khi token đã hết hạn
+### 3.1. Email arrives after the token has expired
 
-Hương yêu cầu đặt lại mật khẩu lúc 09:00. Hệ thống phát hành token ngay, nhưng hàng đợi bị dồn việc. Email tới muộn, khi người dùng chỉ còn vài chục giây để thực hiện.
+Huong requests a password reset at 09:00. The system issues a token immediately, but the queue is backlogged. The email arrives late, leaving the user with only a few dozen seconds to act.
 
-Người dùng có thể yêu cầu gửi lại nhiều lần. Nếu mỗi lần đều tạo token mới hoặc vô hiệu hóa thư trước đó mà không có chính sách rõ, hộp thư sẽ chứa nhiều liên kết khó phân biệt. Một cơ chế xử lý độ trễ kém có thể biến thành thư rác hoặc gây từ chối dịch vụ đối với người đang cần khôi phục.
+The user may request a resend multiple times. If every attempt creates a new token or invalidates the previous email without a clear policy, the mailbox fills with indistinguishable links. Poor delay handling can turn into spam or cause denial of service for someone trying to recover their account.
 
-### 3.2. Thư tiếp tục được gửi sau khi trạng thái tài khoản thay đổi
+### 3.2. Emails continue sending after account state changes
 
-Một tác vụ đang chờ có thể không còn phù hợp nếu:
+A pending job may no longer be appropriate if:
 
-- Giao dịch đã được hoàn tất hoặc bị hủy.
-- Token đã bị thu hồi.
-- Kênh email khôi phục đã thay đổi hoặc mất hiệu lực.
-- Tài khoản bị áp dụng hạn chế bảo mật mới.
-- Phiên bản chính sách hoặc yêu cầu xác minh đã thay đổi.
+- The transaction has already completed or been canceled.
+- The token has been revoked.
+- The recovery email channel has changed or lost validity.
+- A new security restriction has been applied to the account.
+- The policy version or verification requirements have changed.
 
-Không thể chỉ kiểm tra điều kiện lúc nhận yêu cầu rồi cho phép mọi tác vụ trong hàng đợi gửi về sau.
+You cannot check conditions only when receiving the request and then allow all queued jobs to send later.
 
-### 3.3. Retry vô tình kéo dài quyền khôi phục
+### 3.3. Retries accidentally extend recovery privileges
 
-Nếu mỗi lần thử gửi đều đặt lại hạn dùng thành “15 phút kể từ bây giờ”, một sự cố email có thể khiến token sống lâu hơn dự kiến. Người giữ được bản sao token sẽ có cửa sổ tấn công dài hơn.
+If every send attempt resets expiration to "15 minutes from now", an email outage can keep a token alive far longer than intended. Anyone holding a copy of the token gains a longer attack window.
 
-**Retry là nỗ lực giao lại cùng thông điệp hợp lệ, không phải quyền tự gia hạn hoặc phát hành bằng chứng mới.**
+**A retry is an attempt to deliver the same valid message again, not authority to auto-extend or issue new proof.**
 
-## 4. Thiết kế thời hạn: không để việc giao thư quyết định hiệu lực token
+## 4. Expiration design: do not let mail delivery dictate token validity
 
-### 4.1. Cố định mốc hết hạn khi phát hành
+### 4.1. Fix the expiration timestamp at issuance
 
-Một chính sách đơn giản là:
+A simple policy is:
 
 ~~~text
 expires_at = token_issued_at + token_ttl
 ~~~
 
-Mốc hết hạn được máy chủ lưu hoặc ràng buộc vào bằng chứng theo thiết kế. Khi kiểm tra token, dùng thời gian đáng tin của hệ thống và trạng thái giao dịch.
+The expiration timestamp is stored by the server or bound to the proof by design. When validating a token, use trusted system time and transaction state.
 
-Không tính lại hạn dùng từ:
+Do not recalculate expiration from:
 
-- Thời điểm người dùng mở email.
-- Thời điểm có sự kiện click hoặc tải ảnh.
-- Ngày gửi hiển thị trong email.
-- Một timestamp do trình duyệt gửi lên.
-- Thời điểm retry gần nhất.
-- Webhook giao thư đến muộn.
+- When the user opens the email.
+- When a click or image-load event occurs.
+- The sent date displayed in the email.
+- A timestamp submitted by a browser.
+- The most recent retry time.
+- A late-arriving delivery webhook.
 
-Thời hạn 15 phút trong các ví dụ của bài chỉ là giá trị minh họa. Hệ thống phải chọn thời hạn dựa trên mức rủi ro, độ trễ thực tế, thao tác cần làm và các biện pháp bảo vệ liên quan.
+The 15-minute expiration in this lesson's examples is an illustrative value only. Systems must choose expiration based on risk level, actual latency, required actions, and related protections.
 
-### 4.2. Thời gian người dùng còn lại
+### 4.2. Time remaining for the user
 
-Ký hiệu:
+Notation:
 
-- I: thời điểm phát hành token.
-- E: thời điểm token hết hạn.
-- R: thời điểm người dùng thực sự có thể bắt đầu sử dụng liên kết.
+- I: time the token is issued.
+- E: time the token expires.
+- R: time the user can actually begin using the link.
 
-Thời gian hữu ích còn lại được mô tả bằng:
+Remaining useful time is described by:
 
 ~~~text
 U = max(0, E - R)
 ~~~
 
-Ứng dụng thường không biết chính xác R. Sự kiện giao thư hoặc mở thư chỉ cung cấp một số tín hiệu, không phải phép đo chắc chắn rằng người dùng đã sẵn sàng.
+Applications usually do not know R precisely. Delivery or open events only provide signals, not a certain measurement of when the user is ready.
 
-Ví dụ, các mốc sau được trình bày cùng một múi giờ:
+For example, the following milestones are shown in the same time zone:
 
-| Sự kiện | Thời điểm |
+| Event | Time |
 |---|---|
-| Yêu cầu được nhận | 09:00:00 |
-| Token được phát hành | 09:00:01 |
-| Token hết hạn sau 15 phút | 09:15:01 |
-| Bộ gửi xử lý tác vụ | 09:04:00 |
-| Nhà cung cấp tiếp nhận | 09:04:03 |
-| Có báo cáo giao thư | 09:07:00 |
-| Người dùng bắt đầu sử dụng | 09:14:00 |
+| Request received | 09:00:00 |
+| Token issued | 09:00:01 |
+| Token expires after 15 minutes | 09:15:01 |
+| Dispatcher processes job | 09:04:00 |
+| Provider accepts | 09:04:03 |
+| Delivery report received | 09:07:00 |
+| User starts using link | 09:14:00 |
 
-Trong ví dụ này, người dùng chỉ còn **1 phút 1 giây**. Việc nhà cung cấp tiếp nhận lúc 09:04:03 không cho phép hệ thống đổi hạn dùng thành 09:19:03.
+In this example, the user only has **1 minute 1 second** left. Provider acceptance at 09:04:03 does not allow the system to change expiration to 09:19:03.
 
-### 4.3. Hai lựa chọn về thời điểm phát hành
+### 4.3. Two options for issuance timing
 
-| Phương án | Ưu điểm | Điều cần kiểm soát |
+| Option | Pros | What needs control |
 |---|---|---|
-| Phát hành cùng lúc lưu giao dịch khôi phục | Hạn dùng gắn sớm với yêu cầu; quan hệ dữ liệu đơn giản | Thời gian chờ hàng đợi tiêu hao thời gian hữu ích |
-| Phát hành ở lần chuẩn bị gửi đầu tiên được cho phép | Tránh tiêu hao toàn bộ TTL khi công việc còn chưa được xử lý | Phải có hạn tối đa của yêu cầu; không để một yêu cầu cũ phát hành token mới vô thời hạn |
+| Issue at the same time as saving the recovery transaction | Expiration bound early to the request; simple data relationship | Queue wait time consumes useful lifetime |
+| Issue on the first permitted send preparation | Avoids burning the full TTL while the job is still waiting | Must have a maximum request deadline; never let an old request issue new tokens indefinitely |
 
-Với phương án thứ hai, có thể ràng buộc:
+With the second option, you can enforce:
 
 ~~~text
 request_deadline = requested_at + max_request_age
@@ -152,38 +152,38 @@ token_expires_at = min(
 )
 ~~~
 
-Token chỉ được phát hành một lần cho tác vụ tương ứng theo chính sách. Retry không thay first_token_issued_at.
+The token is issued only once for the corresponding job per policy. Retries do not change first_token_issued_at.
 
-Nếu yêu cầu đã quá cũ hoặc chỉ còn khoảng thời gian không đủ theo chính sách, dừng tác vụ. Không phát hành một token mới chỉ để che đi việc hệ thống xử lý chậm.
+If the request is too old or has insufficient remaining time per policy, stop the job. Do not issue a new token just to hide slow system processing.
 
-### 4.4. Ngưỡng thời gian còn lại trước khi gửi
+### 4.4. Minimum remaining time threshold before sending
 
-Có thể đặt một ngưỡng tối thiểu để quyết định có nên bắt đầu gửi hay không:
+You can set a minimum threshold to decide whether to initiate a send:
 
 ~~~text
-được thử gửi =
-    giao dịch còn đủ điều kiện
-    AND token chưa hết hạn và chưa bị thu hồi
+eligible_to_submit =
+    transaction is still eligible
+    AND token is unexpired and unrevoked
     AND expires_at - now >= min_remaining_to_submit
 ~~~
 
-Ví dụ, hệ thống chọn ngưỡng 3 phút cho một luồng cụ thể. Một tác vụ chỉ còn 20 giây thì không nên được gửi như thể người dùng vẫn có đủ thời gian.
+For example, a system chooses a 3-minute threshold for a specific flow. A job with only 20 seconds remaining should not be sent as if the user still had enough time.
 
-Ngưỡng này không bảo đảm thư sẽ tới trong 3 phút. Nó chỉ ngăn hệ thống chủ động bắt đầu gửi khi đã biết thời gian còn lại quá ngắn. Độ trễ sau khi nhà cung cấp tiếp nhận vẫn nằm ngoài khả năng kiểm soát hoàn toàn của ứng dụng.
+This threshold does not guarantee the email will arrive within 3 minutes. It only stops the system from actively initiating a send when remaining time is already known to be too short. Latency after provider acceptance remains outside the application's full control.
 
-## 5. Lưu tác vụ bền vững và kiểm tra trước khi gửi
+## 5. Durable job persistence and pre-send checks
 
-### 5.1. Tách phản hồi API khỏi việc giao email
+### 5.1. Decouple API response from email delivery
 
-Endpoint khởi tạo không nên chờ toàn bộ quá trình giao email để trả lời. Một thiết kế thường dùng giao dịch dữ liệu cùng transactional outbox hoặc cơ chế tương đương để lưu ý định gửi.
+The initiation endpoint should not wait for the entire email delivery process to respond. A common design uses a database transaction with a transactional outbox or equivalent mechanism to persist the send intent.
 
-Phản hồi công khai có thể là thông báo chung rằng hướng dẫn sẽ được gửi nếu yêu cầu đủ điều kiện. Không trả “email đã đến” chỉ vì một tác vụ đã được tạo.
+The public response can be a generic message stating that instructions will be sent if the request is eligible. Do not return "email has arrived" merely because a job was created.
 
-Xử lý bất đồng bộ còn giúp giảm sự phụ thuộc của thời gian phản hồi vào việc tài khoản có tồn tại hay không. Tuy nhiên, vẫn phải kiểm tra các chênh lệch có thể quan sát qua status code, nội dung, header và phân bố thời gian; chỉ thêm hàng đợi không tự loại bỏ mọi kênh dò tài khoản.
+Asynchronous processing also reduces how much response time depends on whether an account exists. However, observable differences via status codes, content, headers, and timing distributions must still be checked; simply adding a queue does not automatically eliminate all account enumeration channels.
 
-### 5.2. Gắn tác vụ với đúng giao dịch
+### 5.2. Bind the job to the right transaction
 
-Một tác vụ có thể tham chiếu các dữ liệu sau:
+A job can reference the following fields:
 
 ~~~text
 delivery_id
@@ -199,47 +199,47 @@ token_expires_at
 delivery_state
 ~~~
 
-Dữ liệu nhận và liên kết phải được xác định từ giao dịch cùng hồ sơ máy chủ. Không đọc lại một địa chỉ tùy ý trong payload ban đầu để quyết định nơi gửi.
+Recipient data and links must be resolved from the transaction and server profile. Do not re-read an arbitrary address from the initial payload to decide where to send.
 
-Nếu tác vụ chỉ lưu tham chiếu kênh, cần kiểm tra phiên bản của kênh trước khi dùng. Việc tự động lấy “email hiện tại” rồi chuyển một token cũ sang địa chỉ vừa thay đổi có thể phá vỡ quan hệ đã được đánh giá ban đầu.
+If the job only stores a channel reference, check the channel version before using it. Automatically fetching "current email" and redirecting an old token to a newly changed address can break the relationship originally evaluated.
 
-### 5.3. Bí mật trong tác vụ có thời gian sống riêng
+### 5.3. Secrets in jobs have their own lifetime
 
-Nếu dịch vụ lưu token ở dạng verifier một chiều, bộ gửi không thể khôi phục token gốc từ verifier để gửi lại. Cần giải quyết rõ việc dựng thông điệp ở lần đầu và retry, chẳng hạn giữ nội dung bí mật đã được mã hóa trong outbox có quyền truy cập hạn chế.
+If the service stores tokens as one-way verifiers, the dispatcher cannot recover the raw token from the verifier to resend. You must clearly solve how the message is constructed initially and on retries, such as keeping encrypted secret content in an outbox with restricted access.
 
-Không vì cần retry mà lưu token thô vào log hoặc một hàng đợi ai cũng đọc được. Giới hạn thời gian lưu payload nhạy cảm; dọn theo kết quả gửi, hạn dùng và chính sách lưu giữ.
+Do not store raw tokens in logs or a widely readable queue just for retry convenience. Limit retention time for sensitive payloads; clean up based on send outcome, expiration, and retention policy.
 
-Khi thông điệp đã được tiếp nhận và không còn cần gửi lại ở lớp ứng dụng, không giữ bản sao bí mật vô thời hạn chỉ để hỗ trợ vận hành. Phần metadata cần cho điều tra có thể có chính sách lưu riêng với payload chứa token.
+Once the message has been accepted and no longer needs application-layer retries, do not keep secret copies indefinitely just for operational convenience. Metadata needed for investigation can have a separate retention policy from token-bearing payloads.
 
-### 5.4. Kiểm tra lại gần thời điểm phát hành tác dụng phụ
+### 5.4. Re-check close to side-effect execution
 
-Trước lần gọi nhà cung cấp, kiểm tra lại hạn dùng, trạng thái giao dịch, kênh nhận và các hạn chế bảo mật có liên quan.
+Before calling the provider, re-check expiration, transaction state, recipient channel, and relevant security restrictions.
 
-Không thể có một giao dịch cơ sở dữ liệu thông thường bao phủ nguyên tử cả máy chủ của mình và một nhà cung cấp email bên ngoài. Một thay đổi có thể xảy ra ngay sau lần kiểm tra cuối hoặc thư đã được tiếp nhận từ trước.
+A regular database transaction cannot atomically span both your server and an external email provider. A change could occur right after the final check, or the email may have been accepted earlier.
 
-Do đó, việc kiểm tra trước gửi là một lớp giảm rủi ro. Điểm sử dụng token vẫn phải kiểm tra hiệu lực hiện tại và từ chối token đã hết hạn, thu hồi hoặc không còn phù hợp, kể cả khi email vừa tới.
+Therefore, pre-send checks are a risk-reduction layer. The token redemption point must still validate current validity and reject tokens that are expired, revoked, or no longer eligible, even if the email just arrived.
 
-## 6. Retry có ngân sách và có hạn chót
+## 6. Budgeted and deadline-bound retries
 
-### 6.1. Phân loại kết quả theo việc đã tiếp nhận hay chưa
+### 6.1. Classify outcomes by whether acceptance occurred
 
-| Tình huống | Cách xử lý ở lớp ứng dụng |
+| Situation | Application-layer handling |
 |---|---|
-| Nhà cung cấp xác nhận tiếp nhận | Ghi nhận ACCEPTED; không gửi lại chỉ vì chưa có báo cáo giao thư |
-| Từ chối tạm thời trước khi tiếp nhận, có thể retry theo hợp đồng | Lập lịch thử lại nếu còn ngân sách và thời gian |
-| Lỗi vĩnh viễn được xác định theo hợp đồng | Dừng retry tự động cho tác vụ đó |
-| Timeout hoặc mất kết nối, chưa biết đã tiếp nhận chưa | Ghi trạng thái chưa rõ; đối soát hoặc dùng idempotency nếu được hỗ trợ |
-| Nhà cung cấp đã tiếp nhận nhưng báo trì hoãn chuyển thư | Theo dõi tiến trình của nhà cung cấp; không mặc định nộp một thông điệp mới |
+| Provider confirms acceptance | Record ACCEPTED; do not resend merely because a delivery report has not arrived |
+| Temporary rejection before acceptance, retryable per contract | Schedule retry if budget and time remain |
+| Permanent failure defined per contract | Stop automatic retries for that job |
+| Timeout or connection drop, acceptance unknown | Record unknown state; reconcile or use idempotency if supported |
+| Provider accepted but reports delivery deferral | Monitor provider progress; do not submit a new message by default |
 
-Mã phản hồi và loại lỗi phải được diễn giải theo giao thức cùng hợp đồng của nhà cung cấp. Không gộp mọi lỗi thành “chưa gửi, thử lại ngay”.
+Response codes and error types must be interpreted per the provider's protocol and contract. Do not lump all errors into "not sent, retry immediately".
 
-Một lỗi vĩnh viễn về giao email không cho phép tự chuyển sang một email mới chưa xác minh. Nó cũng không phải lệnh tự xóa tài khoản hoặc bỏ xác thực.
+A permanent email delivery error does not permit automatically switching to a new unverified email. Nor is it an instruction to delete the account or skip authentication.
 
-### 6.2. Backoff, jitter và giới hạn số lần
+### 6.2. Backoff, jitter, and attempt limits
 
-Retry tức thì trên nhiều worker có thể tạo làn sóng gọi lại khi nhà cung cấp đang quá tải. Dùng backoff cùng jitter và giới hạn số lần hoặc tổng ngân sách thời gian.
+Immediate retries across multiple workers can create a wave of callbacks when a provider is already overloaded. Use backoff with jitter and limit either attempt count or total time budget.
 
-Một công thức minh họa:
+An illustrative formula:
 
 ~~~text
 base_delay = min(delay_cap, base * 2^retry_index)
@@ -252,34 +252,34 @@ next_attempt_at = now + max(
 )
 ~~~
 
-retry_index bắt đầu từ 0 cho lần retry đầu. provider_requested_wait là khoảng chờ có thẩm quyền được diễn giải từ phản hồi nhà cung cấp nếu có. Không cố tình rút ngắn khoảng chờ được yêu cầu.
+retry_index starts at 0 for the first retry. provider_requested_wait is the authoritative wait period parsed from the provider response if present. Do not intentionally shorten the requested wait.
 
-Sau khi tính lịch:
+After computing the schedule:
 
 ~~~text
-nếu next_attempt_at + min_remaining_to_submit > expires_at:
-    không lập lịch retry đó
+if next_attempt_at + min_remaining_to_submit > expires_at:
+    do not schedule that retry
 ~~~
 
-Đồng thời kiểm tra request_deadline và ngân sách số lần gửi. Mọi giá trị như base, delay_cap, số lần thử và ngưỡng còn lại đều là quyết định chính sách; không có một bộ số dùng đúng cho mọi sản phẩm.
+Also check request_deadline and the attempt count budget. All values such as base, delay_cap, attempt limits, and remaining thresholds are policy decisions; no single set of numbers fits every product.
 
-### 6.3. Timeout không đồng nghĩa chưa có email nào
+### 6.3. Timeout does not mean no email was sent
 
-Giả sử bộ gửi gọi nhà cung cấp, nhà cung cấp tiếp nhận nhưng phản hồi bị mất. Nếu ứng dụng tạo token mới rồi gửi lại ngay, người dùng có thể nhận hai email khác nhau dù chỉ yêu cầu một lần.
+Suppose the dispatcher calls the provider, the provider accepts, but the response is lost. If the application creates a new token and sends again immediately, the user may receive two different emails even though they only requested once.
 
-Một delivery_id ổn định có thể được dùng làm khóa idempotency khi nhà cung cấp hỗ trợ đúng phạm vi cần thiết. Mọi lần retry của cùng một lần gửi logic dùng cùng dữ liệu đã ràng buộc, không đổi token hoặc đích nhận để dùng lại cùng khóa.
+A stable delivery_id can serve as an idempotency key when the provider supports it within the needed scope. Every retry of the same logical send uses the same bound data, without changing the token or recipient to reuse the key.
 
-Nếu nhà cung cấp không có khả năng loại trùng hoặc đối soát tương ứng, không tuyên bố có bảo đảm “gửi đúng một lần”. Thiết kế cần chấp nhận khả năng có thư trùng trong một số sự cố và bảo đảm thư trùng không tạo thêm quyền khôi phục độc lập.
+If the provider lacks deduplication or matching reconciliation, do not claim an "exactly-once delivery" guarantee. The design must accept the possibility of duplicate messages during certain failures and ensure duplicates do not grant additional independent recovery privileges.
 
-### 6.4. Hàng đợi lỗi không phải kho để phát lại bí mật cũ
+### 6.4. Dead-letter queues are not archives for replaying old secrets
 
-Một tác vụ vào dead-letter queue cần có hạn dùng và quy trình xử lý rõ. Khôi phục dịch vụ sau vài giờ không có nghĩa được replay toàn bộ thư khôi phục cũ.
+A job entering a dead-letter queue needs an expiration and clear handling procedures. Recovering a service after several hours does not mean replaying all old recovery emails.
 
-Trước mọi lần phát lại, kiểm tra lại giao dịch, hạn dùng, trạng thái tài khoản và kênh. Payload hết hạn phải được loại bỏ hoặc xử lý theo chính sách bảo vệ dữ liệu; không cấp lại TTL bằng thao tác vận hành.
+Before any replay, re-check the transaction, expiration, account state, and channel. Expired payloads must be purged or handled per data-protection policy; do not re-issue TTLs through operational actions.
 
-## 7. Mã giả điều phối lịch gửi
+## 7. Delivery scheduling pseudocode
 
-Mã giả sau dùng chính sách phát hành token một lần ở lần chuẩn bị gửi hợp lệ đầu tiên. Các hàm biểu thị trách nhiệm thiết kế, không phải mã triển khai đầy đủ.
+The following pseudocode uses a policy of issuing the token once on the first valid send preparation. The functions represent design responsibilities, not complete implementation code.
 
 ~~~text
 processDelivery(deliveryId):
@@ -338,61 +338,61 @@ processDelivery(deliveryId):
         stopDelivery(job, "RETRY_WINDOW_CLOSED")
 ~~~
 
-Hàm kiểm tra gần lần gọi phải lấy thời gian hiện tại, không dùng lại một giá trị now đã cũ sau một giao dịch kéo dài. Lease giúp điều phối worker nhưng không tự cung cấp bảo đảm gửi đúng một lần nếu worker chết sau khi nhà cung cấp đã tiếp nhận.
+The pre-call check must fetch current time rather than reusing a stale now value after a long transaction. Leases help coordinate workers, but do not by themselves guarantee exactly-once sending if a worker crashes after the provider has accepted.
 
-Một lần chuẩn bị gửi mới cũng không được bỏ qua thời gian tối thiểu còn lại của request_deadline. Nếu điều kiện không đạt, dừng thay vì phát hành token có tuổi thọ gần bằng không.
+A new send preparation must also not bypass the minimum remaining time relative to request_deadline. If conditions fail, stop rather than issuing a token with near-zero lifetime.
 
-## 8. Gửi lại do người dùng khác với retry kỹ thuật
+## 8. User-initiated resend differs from technical retry
 
-**Retry kỹ thuật** xử lý lỗi của một lần gửi logic. **Resend** là yêu cầu mới từ người dùng muốn có hướng dẫn khác hoặc nhận lại hướng dẫn. Hai hành vi cần chính sách riêng.
+**Technical retry** handles failures of a single logical send. **Resend** is a new request from a user wanting fresh instructions or to receive instructions again. Both behaviors need separate policies.
 
-| Thuộc tính | Retry kỹ thuật | Người dùng yêu cầu gửi lại |
+| Attribute | Technical retry | User-requested resend |
 |---|---|---|
-| Nguồn khởi tạo | Bộ gửi hoặc cơ chế đối soát | Endpoint và giao diện khôi phục |
-| Mã gửi logic | Giữ delivery_id của lần gửi | Có thể có lần gửi logic mới theo chính sách |
-| Token | Không tự tạo mới | Chỉ phát hành hoặc dùng lại theo chính sách được thiết kế |
-| Hạn dùng | Không gia hạn | Không sửa âm thầm hạn token cũ |
-| Kiểm soát lạm dụng | Ngân sách retry và tải nhà cung cấp | Cooldown, giới hạn nguồn, đích và tài khoản |
-| Phản hồi công khai | Không nhất thiết có phản hồi trực tiếp | Không tiết lộ tài khoản tồn tại hoặc trạng thái nội bộ nhạy cảm |
+| Trigger source | Dispatcher or reconciliation mechanism | Recovery endpoint and UI |
+| Logical send ID | Keeps the send's delivery_id | May have a new logical send per policy |
+| Token | Does not auto-generate new one | Issued or reused only per designed policy |
+| Expiration | Does not extend | Does not silently alter old token expiration |
+| Abuse control | Retry budget and provider load | Cooldown, source, destination, and account rate limits |
+| Public response | Not necessarily any direct response | Does not disclose account existence or sensitive internal state |
 
-### 8.1. Cooldown để giảm thư dồn dập
+### 8.1. Cooldowns to curb email flooding
 
-Có thể hiển thị thời gian chờ gửi lại, chẳng hạn 60 giây trong một thiết kế minh họa. Máy chủ phải thực thi giới hạn; chỉ vô hiệu hóa nút trên trình duyệt không ngăn được gọi API trực tiếp.
+A resend wait time, such as 60 seconds in an illustrative design, can be displayed. The server must enforce the limit; merely disabling a button in the browser does not stop direct API calls.
 
-Nếu giao diện chưa xác minh người yêu cầu, thông tin cooldown không nên vô tình cho biết một tài khoản có thật đã nhận bao nhiêu thư. Phản hồi công khai và quy tắc hiển thị cần được thiết kế nhất quán, còn giới hạn nội bộ theo tài khoản có thể giữ kín.
+If the UI has not verified the requester, cooldown information should not inadvertently reveal how many emails a real account has received. Public responses and display rules must be designed consistently, while internal per-account limits can remain hidden.
 
-Áp dụng thêm giới hạn theo nguồn gửi, kênh nhận, tenant và hệ thống. Không để nhiều lần gửi lại liên tục chiếm hết năng lực của hàng đợi.
+Also apply limits by source, receiving channel, tenant, and system-wide. Do not let repeated resends consume all queue capacity.
 
-### 8.2. Không để gửi lại trở thành cách vô hiệu hóa nạn nhân
+### 8.2. Do not let resends become a way to lock out victims
 
-Nếu bất kỳ yêu cầu ẩn danh nào cũng làm mất hiệu lực mọi liên kết đang chờ, kẻ tấn công có thể liên tục gửi yêu cầu để khiến thư của người dùng hợp lệ không dùng được.
+If any anonymous request invalidates all pending links, an attacker can repeatedly send requests to render a legitimate user's emails unusable.
 
-Chính sách có thể giới hạn số giao dịch đang chờ, dùng cooldown hoặc chỉ thay thế giao dịch khi đạt điều kiện cụ thể. Cần cân bằng khả năng thu hồi token với việc tránh cho người chưa xác minh một công cụ gây gián đoạn.
+Policy can cap concurrent pending transactions, apply cooldowns, or only supersede transactions when specific conditions are met. Balance the ability to revoke tokens against avoiding giving unverified callers a disruption tool.
 
-Không tự khóa đăng nhập, thu hồi mọi session hoặc xóa MFA chỉ vì có nhiều yêu cầu gửi email. Những thay đổi bảo mật đó phải gắn với sự kiện và quyền phù hợp.
+Do not automatically lock sign-in, revoke all sessions, or remove MFA just because there are many email requests. Those security changes must be tied to appropriate events and authorizations.
 
-### 8.3. Thư đến không theo thứ tự
+### 8.3. Out-of-order emails
 
-Thư thứ hai có thể đến trước thư thứ nhất. Nếu chính sách thay thế token, thư cũ cần dẫn tới hướng dẫn bắt đầu lại hoặc tiếp tục an toàn; không tự khôi phục hiệu lực vì người dùng vừa bấm vào nó.
+The second email may arrive before the first. If policy supersedes tokens, the old email should lead to instructions for starting over or continuing safely; do not automatically restore its validity just because the user clicked it.
 
-Nội dung email nên cho biết thời điểm yêu cầu hoặc hạn dùng theo cách người dùng hiểu được, tránh lời hứa “liên kết còn hiệu lực 15 phút kể từ khi bạn đọc thư”. Không thể dùng thời điểm đọc làm mốc tin cậy.
+Email copy should communicate request time or expiration in a way users understand, avoiding promises like "the link is valid for 15 minutes from when you read this email". Read time cannot be used as a trusted anchor.
 
-## 9. Đồng hồ, sự kiện đến muộn và hai loại trạng thái
+## 9. Clocks, late events, and two types of state
 
-### 9.1. Dùng thời gian máy chủ có kiểm soát
+### 9.1. Use controlled server time
 
-Lưu các mốc bảo mật bằng biểu diễn thời gian thống nhất, thường là UTC. Đồng bộ đồng hồ giữa các thành phần và theo dõi độ lệch.
+Store security timestamps in a uniform time representation, typically UTC. Synchronize clocks across components and monitor skew.
 
-Đo khoảng thời gian xử lý trong một tiến trình có thể dùng đồng hồ monotonic phù hợp. Hạn dùng cần so sánh được giữa các máy nên phải có quy tắc thời gian nhất quán.
+Measuring processing durations within a single process can use an appropriate monotonic clock. Expirations need to be comparable across machines, so time rules must be consistent.
 
-Nếu chính sách quy định token không hợp lệ khi now >= expires_at, áp dụng cùng ranh giới ở điểm gửi và điểm sử dụng theo vai trò của từng bước. Không lấy timezone hiển thị trên email để thực hiện phép so sánh bảo mật.
+If policy defines a token as invalid when now >= expires_at, apply that same boundary at both send time and redemption time according to each step's role. Do not use the display time zone shown in the email for security comparisons.
 
-### 9.2. Sự kiện giao thư không thay đổi quyền khôi phục
+### 9.2. Delivery events do not alter recovery privileges
 
-Giữ riêng trạng thái giao nhận và trạng thái token:
+Keep delivery state and token state separate:
 
 ~~~text
-Giao nhận:
+Delivery:
     PENDING, SENDING, SUBMISSION_UNKNOWN, ACCEPTED,
     RETRY_SCHEDULED, STOPPED
 
@@ -400,87 +400,87 @@ Token:
     NOT_ISSUED, ISSUED, USED, REVOKED, EXPIRED
 ~~~
 
-Đây là tập trạng thái minh họa. Một hệ thống có thể lưu riêng các sự kiện giao thư như delivered, deferred hoặc bounced tùy hợp đồng nhà cung cấp.
+These are illustrative state sets. A system may store separate delivery events like delivered, deferred, or bounced depending on provider contracts.
 
-Điều cốt lõi là email ACCEPTED không làm token thành USED; sự kiện delivered không làm token hết hạn trở lại ISSUED; bounce không chứng minh chủ tài khoản đã từ bỏ yêu cầu.
+The core principle is that an ACCEPTED email does not make a token USED; a delivered event does not turn an expired token back to ISSUED; a bounce does not prove the account owner abandoned the request.
 
-### 9.3. Webhook có thể trùng và sai thứ tự đến
+### 9.3. Webhooks can arrive duplicated and out of order
 
-Xác thực nguồn webhook theo cơ chế của nhà cung cấp, xử lý trùng theo định danh sự kiện và lưu thời điểm nhận cùng thời điểm sự kiện khai báo.
+Authenticate webhook sources per the provider's mechanism, deduplicate by event identifier, and record both receipt time and reported event time.
 
-Không áp dụng mù quy tắc “webhook tới sau luôn là trạng thái mới nhất”. Thứ tự đến không nhất thiết là thứ tự xảy ra, và một số sự kiện phản ánh những giai đoạn hoặc phạm vi khác nhau.
+Do not blindly apply a "later-arriving webhook is always the latest state" rule. Arrival order is not necessarily occurrence order, and some events reflect different stages or scopes.
 
-Webhook hỗ trợ quan sát và điều phối giao nhận theo chính sách. Nó không được gia hạn token, đổi tài khoản đích hay khôi phục quyền đã bị thu hồi.
+Webhooks support observability and delivery orchestration per policy. They must not extend tokens, change target accounts, or restore revoked privileges.
 
-## 10. Quan sát độ trễ và kiểm soát tồn đọng
+## 10. Observing latency and controlling backlogs
 
-Một bộ chỉ số hữu ích cần tách những gì hệ thống đo trực tiếp và những gì chỉ được bên ngoài báo cáo.
+A useful metric set needs to separate what the system measures directly from what is only externally reported.
 
-| Chỉ số | Cách hiểu |
+| Metric | Interpretation |
 |---|---|
-| Tuổi tác vụ lâu nhất còn đủ điều kiện gửi | Phát hiện tồn đọng có thể làm thư mất giá trị |
-| Thời gian từ committed_at đến lần thử gửi đầu | Đo độ trễ hàng đợi và điều phối nội bộ |
-| Thời gian đến provider_accepted_at | Đo khả năng nộp thư thành công tới nhà cung cấp |
-| Tỷ lệ SUBMISSION_UNKNOWN | Phát hiện lỗi kết nối và nhu cầu đối soát |
-| Tỷ lệ dừng do hết hạn hoặc không đủ thời gian | Đo ảnh hưởng của độ trễ tới khả năng sử dụng |
-| Phân bố báo cáo giao thư | Tín hiệu về chặng sau khi nhà cung cấp tiếp nhận |
-| Thời gian còn lại khi token được sử dụng | Quan sát mức thời gian người dùng thực tế còn có ở các lần sử dụng hợp lệ |
-| Số lần gửi lại trên mỗi luồng được phép quan sát | Phát hiện trải nghiệm chậm hoặc lạm dụng |
+| Age of oldest eligible pending job | Detect backlogs that could render messages useless |
+| Time from committed_at to first send attempt | Measure queue and internal scheduling delay |
+| Time to provider_accepted_at | Measure ability to successfully submit messages to provider |
+| SUBMISSION_UNKNOWN rate | Detect connection errors and reconciliation needs |
+| Rate of stops due to expiration or insufficient time | Measure impact of latency on usability |
+| Distribution of delivery reports | Signal on the stage after provider acceptance |
+| Remaining time when token is redeemed | Observe how much time users actually had on valid redemptions |
+| Number of resends per observable flow | Detect slow experience or abuse |
 
-Theo dõi p50, p95 và p99 giúp thấy phần đuôi của phân bố. Đo độ trễ toàn chuỗi riêng; cộng p95 của từng chặng không tự tạo ra p95 chính xác của cả chuỗi.
+Tracking p50, p95, and p99 helps show the tail of the distribution. Measure end-to-end latency separately; adding up per-stage p95s does not automatically produce an accurate overall p95.
 
-Một mục tiêu vận hành minh họa có thể là “99% tác vụ đủ điều kiện đã được lưu bền vững được nhà cung cấp tiếp nhận trong 30 giây”. Đây là mục tiêu nộp thư, không phải cam kết người dùng thấy email trong 30 giây.
+An illustrative operational objective might be "99% of eligible persisted jobs are accepted by the provider within 30 seconds". This is a submission objective, not a promise that users see the email within 30 seconds.
 
-Mẫu số và thời điểm bắt đầu phải được định nghĩa trước. Không loại các trường hợp timeout chưa đối soát hoặc lỗi gửi khỏi thống kê chỉ để tỷ lệ trông tốt hơn.
+The denominator and start time must be defined up front. Do not exclude unreconciled timeouts or send errors from statistics just to make rates look better.
 
-Khi hàng đợi tăng:
+When the queue grows:
 
-- Giới hạn lưu lượng khởi tạo và gửi lại trước khi hệ thống quá tải.
-- Phân chia tài nguyên để một tenant hoặc nguồn gửi không chiếm mọi worker.
-- Chỉ xử lý tác vụ còn giá trị; không ưu tiên gửi bí mật đã hết hạn.
-- Kiểm soát tốc độ theo năng lực nhà cung cấp, kể cả khi thêm worker.
-- Theo dõi nguyên nhân trì hoãn thay vì tăng TTL tự động cho mọi token.
+- Rate-limit initiation and resend traffic before the system overloads.
+- Partition resources so one tenant or sending source cannot starve all workers.
+- Only process jobs that still hold value; do not prioritize sending expired secrets.
+- Pace throughput to provider capacity, even when adding workers.
+- Investigate causes of delay rather than automatically increasing TTL for all tokens.
 
-Không đưa email, token, URL khôi phục hoàn chỉnh hoặc accountId vào nhãn metric. Dùng mã tương quan nội bộ cùng quyền truy cập và thời gian lưu phù hợp để điều tra.
+Do not put email addresses, tokens, full recovery URLs, or accountIds into metric labels. Use internal correlation IDs with appropriate access controls and retention for investigation.
 
-## 11. Trải nghiệm khi thư chậm hoặc không đến
+## 11. Experience when mail is delayed or missing
 
-Giao diện có thể thông báo:
+The UI can inform the user:
 
-> Nếu yêu cầu đủ điều kiện, hướng dẫn sẽ được gửi qua phương thức đã đăng ký. Email có thể đến chậm. Bạn có thể kiểm tra thư rác và yêu cầu gửi lại sau khoảng chờ được hiển thị.
+> If the request is eligible, instructions will be sent via your registered method. Emails may be delayed. You can check your spam folder and request a resend after the displayed wait time.
 
-Không khẳng định thư đã đến hộp thư nếu hệ thống chỉ mới ghi outbox. Không hiển thị chi tiết bounce hoặc trạng thái tài khoản cho người chưa được phép biết.
+Do not claim the email has arrived in the mailbox when the system has only written to the outbox. Do not display bounce details or account state to someone not authorized to know them.
 
-Email nên diễn đạt hạn dùng rõ ràng, có thể kèm thời điểm hết hạn và múi giờ hiển thị. Nếu liên kết đã hết hạn khi người dùng mở, trang đích đưa ra lối bắt đầu yêu cầu mới và vẫn áp dụng giới hạn chống lạm dụng.
+Emails should express expiration clearly, optionally including the expiration timestamp and display time zone. If a link is already expired when the user opens it, the landing page offers a path to start a new request while still enforcing anti-abuse limits.
 
-Nếu email không sử dụng được vì người dùng mất hộp thư, họ cần phương án khôi phục thay thế đã được thiết kế trước. Sự chậm trễ không cho phép bộ phận hỗ trợ bỏ bước xác minh, gửi token đến một địa chỉ bất kỳ hoặc yêu cầu người dùng chuyển tiếp bí mật qua kênh hỗ trợ.
+If email cannot be used because the user lost access to their mailbox, they need a pre-designed alternative recovery method. Latency does not permit support staff to skip verification steps, send tokens to an arbitrary address, or ask users to forward secrets through support channels.
 
-Bộ quét email có thể mở liên kết trước người dùng. Trang đích không được tiêu thụ token hoặc hoàn tất thao tác chỉ bởi GET; đồng thời không dùng lần mở đó để quyết định rằng người dùng đã nhận thư đúng lúc.
+Email scanners may open links before the user does. The landing page must not consume tokens or complete actions via GET alone; nor should that open event be used to conclude the user received the email on time.
 
-## 12. Các tình huống cần kiểm chứng khi triển khai
+## 12. Scenarios to verify during implementation
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Hàng đợi chờ lâu hơn TTL token | Không gửi tác vụ đã hết hạn và không tự gia hạn |
-| Chọn phát hành token tại lần gửi đầu nhưng yêu cầu đã quá cũ | Dừng theo request_deadline |
-| Token chỉ còn ít hơn ngưỡng trước gửi | Không bắt đầu lần gửi đó |
-| Nhà cung cấp đã tiếp nhận nhưng phản hồi timeout | Đối soát hoặc dùng idempotency; không tự tạo token mới |
-| Nhà cung cấp tiếp nhận nhưng chưa có webhook delivered | Không tự nộp lại thư chỉ vì thiếu webhook |
-| Hai worker cùng nhận một tác vụ | Có điều phối và chống trùng phù hợp; không hứa đúng một lần chỉ nhờ lease |
-| Retry kế tiếp vượt cửa sổ thời gian | Dừng thay vì lập lịch vô ích |
-| Email thay đổi trong lúc tác vụ chờ | Không âm thầm chuyển token cũ sang địa chỉ mới |
-| Giao dịch hoàn tất trước khi worker gửi | Dừng tác vụ chưa gửi; token đã dùng vẫn bị từ chối nếu thư cũ tới |
-| Email đã được nhà cung cấp nhận rồi token bị thu hồi | Không dựa vào khả năng thu hồi email; điểm sử dụng từ chối token |
-| Người dùng bấm gửi lại liên tục | Giới hạn ở máy chủ, không gây thư dồn dập hoặc khóa đăng nhập của nạn nhân |
-| Thư cũ đến sau thư mới | Xử lý theo chính sách hiệu lực, không theo thứ tự thư đến |
-| Webhook đến trùng hoặc đảo thứ tự | Không cập nhật sai quyền hoặc gia hạn token |
-| Bộ quét tải email và mở URL | Không coi là hành vi đọc đáng tin, không tiêu thụ token qua GET |
-| Dịch vụ phục hồi sau sự cố kéo dài | Không replay toàn bộ payload khôi phục đã hết hạn |
+| Queue wait exceeds token TTL | Do not send expired job and do not auto-extend |
+| Choosing first-send issuance when request is already too old | Stop per request_deadline |
+| Token has less than pre-send threshold remaining | Do not start that send attempt |
+| Provider accepted but response timed out | Reconcile or use idempotency; do not auto-create new token |
+| Provider accepted but no delivered webhook yet | Do not automatically resubmit merely due to missing webhook |
+| Two workers pick up the same job | Proper coordination and deduplication; do not promise exactly-once via lease alone |
+| Next retry exceeds time window | Stop rather than scheduling uselessly |
+| Email changes while job is waiting | Do not silently divert old token to the new address |
+| Transaction completes before worker sends | Stop unsent job; already-used token is still rejected if old mail arrives |
+| Email accepted by provider then token is revoked | Do not rely on recalling email; redemption endpoint rejects token |
+| User clicks resend repeatedly | Server-side rate limiting, no mail flooding or victim login lockout |
+| Old email arrives after new email | Handle per validity policy, not by email arrival order |
+| Webhooks arrive duplicated or out of order | Do not misupdate privileges or extend token |
+| Scanner fetches email and opens URL | Do not treat as trusted read behavior, do not consume token via GET |
+| Service recovers after prolonged outage | Do not replay all expired recovery payloads |
 
-## 13. Vận dụng vào trường hợp của Hương
+## 13. Applying to Huong's case
 
-Với yêu cầu của Hương, hệ thống lưu giao dịch cùng tác vụ gửi bền vững và phản hồi chung. Thời điểm phát hành cùng hạn dùng được xác định theo một chính sách rõ, có hạn tối đa cho yêu cầu.
+For Huong's request, the system durably persists the transaction alongside the send job and returns a generic response. Issuance timing and expiration are determined by a clear policy with a hard request cap.
 
-Trước mỗi lần nộp thư, bộ gửi kiểm tra điều kiện hiện tại và thời gian còn lại. Lỗi tạm thời chỉ dẫn tới retry có ngân sách cho cùng lần gửi logic. Timeout được xử lý như trạng thái chưa rõ, còn thư đã được tiếp nhận thì không tự bị nộp lại chỉ vì chưa có báo cáo giao thư.
+Before each submission, the dispatcher checks current eligibility and remaining time. Temporary errors lead only to budgeted retries for the same logical send. Timeouts are treated as unknown state, while accepted messages are not automatically resubmitted simply because a delivery report has not arrived.
 
-Nếu email đến quá muộn, trang đích từ chối token đã hết hạn và hỗ trợ bắt đầu lại an toàn. Quy trình vẫn giữ nguyên yêu cầu bằng chứng, ràng buộc mục đích và kiểm soát session của thao tác khôi phục; độ trễ giao thư không tạo ra quyền vượt qua các kiểm tra đó.
+If the email arrives too late, the landing page rejects the expired token and supports starting over safely. The workflow preserves all proof requirements, purpose bindings, and session controls of recovery operations; delivery latency never creates authority to bypass those checks.

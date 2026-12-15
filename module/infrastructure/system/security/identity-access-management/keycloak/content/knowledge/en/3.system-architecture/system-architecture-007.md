@@ -1,289 +1,289 @@
-# Ranh giới tin cậy giữa mạng công khai và quản trị
+# Trust Boundaries Between Public and Administrative Networks
 
-Keycloak cần tiếp nhận đăng nhập từ người dùng và ứng dụng, nhưng các chức năng quản trị danh tính không cần có cùng phạm vi tiếp cận mạng. Ranh giới tin cậy xác định ai được kết nối đến chức năng nào, qua thành phần nào và với bằng chứng nào. Thiết kế ranh giới đúng giúp giới hạn hậu quả khi một thiết bị công khai, một ứng dụng hoặc một tài khoản bị xâm nhập.
+Keycloak must accept logins from users and applications, yet identity administration functions do not need the same network reachability. Trust boundaries define who may connect to which functions, through which components, and with what credentials. Proper boundary design limits blast radius when a public device, an application, or an account is compromised.
 
-Một triển khai an toàn phải kết hợp kiểm soát mạng với xác thực và phân quyền trong Keycloak. Mạng riêng không làm tài khoản quản trị tự trở nên đáng tin cậy; ngược lại, có màn hình đăng nhập quản trị không có nghĩa nên công khai mọi endpoint quản trị ra Internet.
+A secure deployment must combine network controls with authentication and authorization inside Keycloak. A private network does not automatically make an admin account trustworthy; conversely, having an admin login screen does not mean all administrative endpoints should be exposed to the Internet.
 
-Bài học tập trung vào kiến trúc và vận hành dùng chung cho các loại ứng dụng, không phụ thuộc ngôn ngữ hay framework của hệ thống tích hợp.
+This lesson focuses on architecture and operations shared across application types, independent of the integrating system's language or framework.
 
-## 1. Ranh giới tin cậy là gì?
+## 1. What Is a Trust Boundary?
 
-Ranh giới tin cậy là nơi một yêu cầu chuyển giữa hai vùng có giả định an toàn khác nhau. Ví dụ, request từ trình duyệt trên Internet đi vào reverse proxy của tổ chức đã đi qua một ranh giới. Từ reverse proxy vào tiến trình Keycloak là một ranh giới khác, vì Keycloak có thể tin một số thông tin do proxy cung cấp.
+A trust boundary is where a request crosses between two zones with different security assumptions. For example, a request from a browser on the Internet entering the organization's reverse proxy crosses a boundary. From the reverse proxy into the Keycloak process is another boundary, because Keycloak may trust certain information supplied by the proxy.
 
-Trong một hệ thống quản lý danh tính, cần xét ít nhất các vùng sau:
+In an identity management system, consider at least the following zones:
 
-| Vùng | Chủ thể điển hình | Dữ liệu hoặc chức năng cần bảo vệ |
+| Zone | Typical actors | Data or functions to protect |
 | --- | --- | --- |
-| Mạng công khai | Trình duyệt, ứng dụng di động, client bên ngoài | Đăng nhập, giao thức OIDC/SAML, token endpoint |
-| Vùng quản trị | Quản trị viên, công cụ vận hành được cho phép | Admin Console, Admin REST API, quản trị realm |
-| Vùng dịch vụ | Keycloak node, proxy, API và các tích hợp được xác định | Lưu lượng giữa thành phần, xác thực client |
-| Vùng dữ liệu và cụm | Database, liên lạc cache/cluster, kho secret | Danh tính, trạng thái phiên, khóa và cấu hình |
-| Vùng quan sát hệ thống | Hệ thống giám sát, bộ cân bằng tải, người vận hành | Health, readiness, metrics và nhật ký |
+| Public network | Browsers, mobile apps, external clients | Login, OIDC/SAML protocols, token endpoint |
+| Administrative zone | Administrators, authorized operational tools | Admin Console, Admin REST API, realm administration |
+| Service zone | Keycloak nodes, proxies, APIs, identified integrations | Inter-component traffic, client authentication |
+| Data and cluster zone | Database, cache/cluster communication, secret stores | Identities, session state, keys, and configuration |
+| Observability zone | Monitoring systems, load balancers, operators | Health, readiness, metrics, and logs |
 
-Đây là các vùng logic. Chúng có thể được hiện thực bằng mạng, ingress, chính sách kết nối và định danh workload khác nhau. Không bắt buộc mỗi vùng phải là một mạng vật lý riêng, nhưng cần chỉ ra cơ chế nào thực thi sự phân tách.
+These are logical zones. They may be implemented using different networks, ingresses, connection policies, and workload identities. Each zone does not strictly have to be a separate physical network, but you must specify which mechanism enforces the separation.
 
-## 2. Phân biệt mặt công khai với mặt quản trị
+## 2. Separating the Public Surface from the Administrative Surface
 
-### 2.1. Các chức năng thường cần tiếp cận công khai
+### 2.1. Functions Typically Requiring Public Reachability
 
-Tùy kiến trúc, người dùng và ứng dụng có thể cần truy cập:
+Depending on architecture, users and applications may need to access:
 
-- Endpoint đăng nhập, đăng xuất và cấp token của realm.
-- OIDC discovery, khóa công khai và các endpoint giao thức cần thiết.
-- Endpoint SAML nếu có client SAML.
-- Callback cho liên kết identity provider và các luồng xác thực tương ứng.
-- Tài nguyên giao diện đăng nhập như trang, stylesheet và script.
-- Chức năng tài khoản người dùng nếu tổ chức cho phép người dùng tự quản lý tài khoản.
+- Realm login, logout, and token issuance endpoints.
+- OIDC discovery, public keys, and required protocol endpoints.
+- SAML endpoints if SAML clients exist.
+- Callbacks for identity provider federation and corresponding authentication flows.
+- Login UI assets such as pages, stylesheets, and scripts.
+- User account features if the organization allows user self-service account management.
 
-Các endpoint này vẫn phải xác thực hoặc kiểm tra yêu cầu theo chức năng. “Công khai” ở đây nghĩa là có thể tiếp cận từ phạm vi mạng cần phục vụ, không có nghĩa người gọi được bỏ qua kiểm tra giao thức và chính sách.
+These endpoints must still authenticate or validate requests per function. "Public" here means reachable from the network scope being served, not that callers can bypass protocol and policy checks.
 
-Token endpoint thường cần ứng dụng truy cập và không phải là endpoint quản trị chỉ vì nó cấp token. Ngược lại, một access token có quyền quản trị có thể được sử dụng với Admin REST API. Vì vậy, phân vùng mạng phải phối hợp với kiểm soát danh tính và quyền của token.
+The token endpoint typically needs application access and is not an administrative endpoint merely because it issues tokens. Conversely, an access token carrying admin privileges can be used against the Admin REST API. Therefore, network segmentation must work alongside token identity and permission controls.
 
-### 2.2. Các chức năng quản trị cần hạn chế
+### 2.2. Administrative Functions Requiring Restriction
 
-Admin Console và Admin REST API có thể tạo, sửa hoặc xóa người dùng, client, role, luồng xác thực và cấu hình realm. Với quyền đủ cao, một thay đổi có thể tác động trực tiếp đến mức an toàn của mọi ứng dụng tin realm đó.
+The Admin Console and Admin REST API can create, modify, or delete users, clients, roles, authentication flows, and realm configurations. With sufficient privileges, a change can directly impact the security posture of every application trusting that realm.
 
-Các đường dẫn quản trị thường liên quan đến không gian `/admin/`, nhưng chính sách thực tế phải dựa trên phiên bản, context path và cấu hình đang triển khai. Không dùng một chuỗi ví dụ trong bài học làm danh sách đầy đủ cho mọi môi trường.
+Administrative paths typically live under `/admin/`, though actual policies must be grounded in the deployed version, context path, and configuration. Do not treat an example string in a lesson as an exhaustive list for every environment.
 
-Hai sai lầm phổ biến là:
+Two common mistakes are:
 
-- Chỉ chặn trang giao diện quản trị nhưng vẫn cho phép gọi Admin REST API trực tiếp.
-- Chặn một hostname quản trị nhưng để cùng endpoint xuất hiện qua hostname công khai hoặc địa chỉ backend.
+- Blocking only the admin UI page while still allowing direct calls to the Admin REST API.
+- Blocking an administrative hostname while leaving the same endpoints reachable via the public hostname or backend addresses.
 
-Mục tiêu là hạn chế khả năng tiếp cận chức năng quản trị qua mọi đường vào, không chỉ làm cho đường dẫn khó tìm hơn.
+The goal is restricting reachability to administrative functions across every entry path, not merely making paths harder to guess.
 
-## 3. Topology tham khảo
+## 3. Reference Topology
 
 ```mermaid
 flowchart TB
-    Internet[Người dùng và ứng dụng trên Internet]
-    Admin[Quản trị viên / Tự động hóa quản trị]
-    Access[Cổng truy cập quản trị: VPN hoặc cơ chế truy cập có kiểm soát]
-    Public[Ingress công khai: id.example.com]
-    Private[Ingress quản trị: id-admin.internal.example.com]
+    Internet[Users and apps on the Internet]
+    Admin[Administrators / Admin automation]
+    Access[Admin access gateway: VPN or controlled access mechanism]
+    Public[Public ingress: id.example.com]
+    Private[Admin ingress: id-admin.internal.example.com]
     KC[Keycloak nodes]
-    Data[(Database và kho dữ liệu)]
-    Monitor[Giám sát nội bộ]
-    Management[Health / Metrics phù hợp cấu hình]
-    Internet -->|HTTPS và các route được phép| Public
-    Admin -->|Xác thực truy cập| Access
+    Data[(Database and data stores)]
+    Monitor[Internal monitoring]
+    Management[Health / Metrics per config]
+    Internet -->|HTTPS and allowed routes| Public
+    Admin -->|Authenticated access| Access
     Access -->|HTTPS| Private
-    Public -->|Chỉ lưu lượng được phép| KC
-    Private -->|Lưu lượng quản trị đã kiểm soát| KC
+    Public -->|Permitted traffic only| KC
+    Private -->|Controlled admin traffic| KC
     KC --> Data
     Monitor --> Management
     Management --- KC
 ```
 
-Ở topology này, hai ingress có thể chuyển tiếp vào cùng cụm Keycloak. Sự phân tách được thực thi bởi chính sách của ingress và mạng backend. Việc có hai tên miền không tự tạo ra hai vùng an toàn nếu cả hai đều cho phép mọi route từ Internet.
+In this topology, both ingresses may forward to the same Keycloak cluster. Separation is enforced by ingress policies and backend networking. Having two domain names does not create two security zones if both permit every route from the Internet.
 
-Các thuộc tính cần kiểm chứng:
+Properties to verify:
 
-1. Ingress công khai phục vụ các luồng đăng nhập được yêu cầu nhưng từ chối route quản trị.
-2. Ingress quản trị chỉ có thể tiếp cận qua cơ chế truy cập đã được cho phép.
-3. Không thể gọi trực tiếp backend để bỏ qua cả hai ingress.
-4. Database, giao tiếp cluster và endpoint quan sát không được công khai theo các route thông thường.
-5. Keycloak vẫn xác thực và phân quyền quản trị ở tầng ứng dụng sau khi request đã qua cổng mạng.
+1. Public ingress serves required login flows while denying administrative routes.
+2. Admin ingress is reachable only through authorized access mechanisms.
+3. Backends cannot be called directly to bypass both ingresses.
+4. Database, cluster communication, and observability endpoints are not exposed on ordinary public routes.
+5. Keycloak still enforces administrative authentication and authorization at the application layer after requests pass the network gate.
 
-Có thể chọn mô hình khác, chẳng hạn một tầng proxy dùng chính sách theo đường dẫn hoặc một lớp truy cập quản trị theo danh tính. Dù chọn cách nào, kết quả phải được kiểm chứng từ các vùng mạng thực tế.
+Other patterns are possible, such as a proxy layer enforcing path-based policies or an identity-aware administrative access layer. Regardless of approach, outcomes must be verified from actual network locations.
 
-## 4. Hostname quản trị không phải tường lửa
+## 4. An Admin Hostname Is Not a Firewall
 
-Cấu hình một URL quản trị riêng giúp Keycloak tạo URL giao diện và định tuyến quản trị phù hợp. Tuy nhiên, URL được công bố và khả năng endpoint thực sự nhận request là hai vấn đề khác nhau.
+Configuring a separate admin URL helps Keycloak generate UI URLs and administrative routing properly. However, the advertised URL and whether an endpoint actually accepts requests are two different matters.
 
-Không được giả định rằng đặt hostname quản trị sẽ tự làm các endpoint quản trị ngừng hoạt động qua hostname công khai. Cần áp dụng hạn chế tại reverse proxy, load balancer, firewall hoặc chính sách mạng phù hợp, rồi thử truy cập thực tế.
+Do not assume setting an admin hostname automatically stops admin endpoints from working over the public hostname. Apply restrictions at the reverse proxy, load balancer, firewall, or network policy layer, and test actual reachability.
 
-Ví dụ, nếu cả hai request sau cùng được proxy chuyển tới chức năng quản trị, ranh giới chưa đạt mục tiêu:
+For example, if both of the following requests are forwarded by proxies to administrative functions, the boundary goal has not been met:
 
 ```text
 https://id-admin.internal.example.com/admin/...
 https://id.example.com/admin/...
 ```
 
-Tương tự, đổi DNS để người dùng không dễ tìm ra tên quản trị không ngăn được người biết địa chỉ IP gửi request đúng `Host`. DNS nội bộ là thành phần hỗ trợ định tuyến, không phải bằng chứng xác thực người gọi.
+Similarly, hiding DNS so users cannot easily discover the admin name does not stop someone who knows the IP address from sending a request with the matching `Host`. Internal DNS supports routing, not caller authentication.
 
-### 4.1. Context path và chuẩn hóa URL
+### 4.1. Context Paths and URL Normalization
 
-Giả sử Keycloak được đặt dưới context path `/identity`. Một rule chỉ chặn `/admin/` ở gốc có thể không chặn đường dẫn thực tế `/identity/admin/`.
+Suppose Keycloak is deployed under the `/identity` context path. A rule blocking only `/admin/` at root might fail to block the actual path `/identity/admin/`.
 
-Proxy và ứng dụng cũng có thể xử lý khác nhau với dấu gạch chéo lặp, URL encoding hoặc các dạng đường dẫn bất thường. Không cần tự viết bộ phân tích URL riêng nếu sản phẩm proxy đã cung cấp cơ chế phù hợp, nhưng phải kiểm tra rule trên cách proxy chuẩn hóa và chuyển tiếp request.
+Proxies and applications may also treat repeated slashes, URL encoding, or unusual path forms differently. You do not need to write a custom URL parser if the proxy product provides appropriate mechanisms, but you must test rules against how the proxy normalizes and forwards requests.
 
-Chính sách nên được kiểm thử cả đường đi được phép lẫn đường đi phải bị từ chối. Chặn quá rộng có thể làm hỏng đăng nhập, callback hoặc tài nguyên giao diện; chặn quá hẹp có thể để lộ chức năng quản trị.
+Policies should be tested for both allowed paths and paths that must be denied. Overly broad blocking can break logins, callbacks, or UI assets; overly narrow blocking can expose administrative functions.
 
-## 5. Thiết kế ma trận truy cập
+## 5. Designing an Access Matrix
 
-Một ma trận truy cập giúp chuyển sơ đồ kiến trúc thành chính sách có thể kiểm chứng.
+An access matrix translates an architectural diagram into verifiable policy.
 
-| Nguồn | Đích | Quyền kết nối dự kiến | Kiểm soát bổ sung |
+| Source | Target | Intended connectivity | Additional controls |
 | --- | --- | --- | --- |
-| Internet | Ingress đăng nhập công khai | Chỉ chức năng công khai cần dùng | HTTPS, giới hạn tải, xác thực giao thức |
-| Internet | Admin Console / Admin REST API | Từ chối | Chặn tại biên và không có đường backend vòng |
-| Thiết bị quản trị được cho phép | Ingress quản trị | Cho phép qua cổng truy cập quản trị | MFA, điều kiện thiết bị, phân quyền Keycloak |
-| Công cụ quản trị tự động | Endpoint quản trị cần thiết | Cho phép từ định danh và phạm vi mạng xác định | Credential riêng, quyền tối thiểu, truy vết |
-| Public ingress | Keycloak HTTP listener phù hợp | Cho phép | Nguồn kết nối được giới hạn, header proxy được kiểm soát |
-| Máy bất kỳ trong mạng nội bộ | Backend Keycloak | Từ chối mặc định ngoài các nguồn cần thiết | Chính sách mạng và định danh workload |
-| Keycloak nodes | Database | Cho phép theo cấu hình triển khai | Xác thực DB, bảo vệ đường truyền và secret |
-| Các node trong cụm | Giao tiếp cluster | Chỉ các thành viên được phép | Phân đoạn mạng, cơ chế bảo vệ cụm được hỗ trợ |
-| Hệ thống giám sát | Endpoint quan sát | Cho phép theo nhu cầu | Hạn chế nguồn và thông tin công bố |
-| Internet | Database, cluster, health, metrics nội bộ | Từ chối | Không xuất bản cổng hoặc route công khai |
+| Internet | Public login ingress | Only needed public functions | HTTPS, rate limiting, protocol validation |
+| Internet | Admin Console / Admin REST API | Deny | Edge blocking and no backend bypass paths |
+| Authorized admin devices | Admin ingress | Allow via admin access gateway | MFA, device posture, Keycloak permissions |
+| Automated admin tools | Needed admin endpoints | Allow from identified identities and network scopes | Dedicated credentials, least privilege, audit logging |
+| Public ingress | Appropriate Keycloak HTTP listener | Allow | Restricted connection sources, controlled proxy headers |
+| Arbitrary host on internal network | Keycloak backend | Deny by default outside required sources | Network policy and workload identity |
+| Keycloak nodes | Database | Allow per deployment config | DB authentication, transport protection, and secret controls |
+| Cluster nodes | Cluster communication | Only authorized members | Network segmentation, supported cluster protection |
+| Monitoring systems | Observability endpoints | Allow per need | Source restrictions and limited exposed information |
+| Internet | Database, cluster, health, internal metrics | Deny | Do not publish ports or public routes |
 
-Ma trận này là yêu cầu kiến trúc, không phải cấu hình cú pháp cho một sản phẩm mạng cụ thể. Việc hiện thực phụ thuộc môi trường triển khai và tính năng được hỗ trợ.
+This matrix states architectural requirements, not configuration syntax for a specific network product. Implementation depends on the deployment environment and supported features.
 
-## 6. Reverse proxy là một phần của chuỗi tin cậy
+## 6. Reverse Proxies Are Part of the Trust Chain
 
-Khi đặt Keycloak sau proxy, backend có thể cần biết scheme, hostname hoặc địa chỉ nguồn ban đầu. Thông tin này thường đến từ cấu hình hostname và các header chuyển tiếp mà triển khai đã chọn hỗ trợ.
+When placing Keycloak behind a proxy, the backend may need to know the original scheme, hostname, or client source address. This information typically comes from hostname configuration and forwarded headers supported by the deployment.
 
-Nếu Keycloak tin header do người gọi tùy ý cung cấp, kẻ tấn công có thể tác động đến cách hệ thống hiểu request. Hậu quả có thể liên quan đến URL được tạo, kiểm tra nguồn, cookie, log hoặc chính sách dựa trên địa chỉ IP.
+If Keycloak trusts headers supplied arbitrarily by callers, an attacker can influence how the system interprets requests. Consequences may affect generated URLs, origin checks, cookies, logs, or IP-based policies.
 
-### 6.1. Nguyên tắc xử lý header chuyển tiếp
+### 6.1. Principles for Handling Forwarded Headers
 
-- Chỉ tin thông tin chuyển tiếp từ proxy thuộc chuỗi tin cậy.
-- Proxy ở biên cần xóa, ghi đè hoặc xây dựng lại các header liên quan theo chính sách; không chuyển nguyên giá trị không đáng tin từ Internet.
-- Cấu hình Keycloak phải phù hợp với loại header thực sự được proxy sử dụng.
-- Không cho phép client kết nối thẳng backend rồi tự đóng vai proxy.
-- Khi có nhiều proxy, thống nhất proxy nào thêm thông tin nào và cách xác định địa chỉ người gọi ban đầu.
+- Trust forwarded information only from proxies inside the trust chain.
+- Edge proxies must strip, overwrite, or reconstruct relevant headers per policy; never pass untrusted raw values from the Internet straight through.
+- Keycloak configuration must match the exact header format the proxy uses.
+- Do not allow clients to connect directly to the backend and impersonate a proxy.
+- When multiple proxies exist, agree on which proxy adds which information and how the original client address is determined.
 
-Các header như `Forwarded` hoặc `X-Forwarded-*` không phải bằng chứng an toàn tự thân. Độ tin cậy đến từ việc ai có quyền gửi chúng vào backend và backend được cấu hình hiểu chúng thế nào.
+Headers such as `Forwarded` or `X-Forwarded-*` are not self-authenticating security proofs. Trust comes from who is allowed to send them to the backend and how the backend is configured to interpret them.
 
-### 6.2. HTTPS kết thúc ở đâu?
+### 6.2. Where Does HTTPS Terminate?
 
-Có thể kết thúc TLS tại reverse proxy rồi tiếp tục tới Keycloak bằng một kết nối được bảo vệ theo chính sách nội bộ. Cũng có thể mã hóa lại chặng proxy đến backend.
+TLS can be terminated at the reverse proxy and continued to Keycloak over a connection protected per internal policy. Alternatively, the proxy-to-backend leg can be re-encrypted.
 
-Điều cần làm rõ là ranh giới nào có nguy cơ nghe lén hoặc giả mạo và biện pháp nào bảo vệ chặng đó. Không dùng nhãn “mạng nội bộ” để mặc định mọi workload đều đáng tin. Khi dùng TLS tới backend, phải xác minh chứng chỉ và tên đích phù hợp thay vì tắt xác minh để bỏ qua lỗi cấu hình.
+What must be clarified is which boundaries carry eavesdropping or spoofing risks and which controls protect each hop. Do not use the label "internal network" to assume every workload is trustworthy. When using TLS to the backend, verify certificates and target names properly instead of disabling verification to silence configuration errors.
 
-Đồng thời, cấu hình hostname và scheme công khai cần nhất quán để issuer, redirect URI và cookie không trỏ về địa chỉ backend hoặc giao thức ngoài dự kiến.
+At the same time, public hostname and scheme configurations must stay consistent so issuers, redirect URIs, and cookies never point to backend addresses or unintended protocols.
 
-## 7. Đóng các đường truy cập vòng
+## 7. Closing Bypass Paths
 
-Một chính sách tại ingress sẽ không có tác dụng nếu người gọi có thể đi vòng qua nó. Các đường thường bị bỏ sót gồm:
+An ingress policy is ineffective if callers can bypass it. Commonly overlooked paths include:
 
-- Cổng backend được công khai trực tiếp trên máy chủ.
-- Một load balancer cũ vẫn trỏ đến cùng cụm.
-- Địa chỉ dịch vụ hoặc cổng node có thể tiếp cận từ vùng mạng rộng hơn dự kiến.
-- Hostname phụ, route mặc định hoặc wildcard ingress chuyển mọi đường dẫn đến Keycloak.
-- IPv6 có chính sách khác với IPv4.
-- Môi trường thử nghiệm hoặc cụm dự phòng dùng cùng dữ liệu nhạy cảm nhưng có biên bảo vệ yếu hơn.
-- Công cụ chuyển tiếp cổng hoặc tài khoản vận hành có thể mở đường truy cập ngoài quy trình đã kiểm soát.
+- Backend ports exposed directly on host machines.
+- An older load balancer still pointing at the same cluster.
+- Service addresses or node ports reachable from wider network zones than intended.
+- Secondary hostnames, default routes, or wildcard ingresses forwarding all paths to Keycloak.
+- IPv6 having different policies than IPv4.
+- Staging environments or standby clusters holding sensitive data behind weaker edge controls.
+- Port-forwarding tools or operational accounts capable of opening access outside controlled processes.
 
-Không kiểm tra duy nhất URL “chuẩn” trong tài liệu triển khai. Cần kiểm kê các địa chỉ, cổng và route thực sự dẫn vào dịch vụ.
+Do not test only the "canonical" URL from deployment docs. Inventory all addresses, ports, and routes that actually reach the service.
 
-Một bài kiểm tra có giá trị là xuất phát từ một máy chỉ có quyền như người dùng Internet, sau đó thử các đường vào đã biết. Một bài kiểm tra khác xuất phát từ workload nội bộ thông thường để xác nhận nó không tự có quyền truy cập backend hoặc quản trị.
+One valuable test originates from a host having only Internet-user privileges, probing known entry points. Another test originates from an ordinary internal workload to confirm it does not implicitly have backend or administrative access.
 
-## 8. Bảo vệ danh tính quản trị
+## 8. Protecting Administrative Identities
 
-Tách mạng làm giảm người có thể tiếp cận endpoint. Xác thực và phân quyền quản trị quyết định người đã tiếp cận được có thể làm gì.
+Network separation reduces who can reach endpoints. Administrative authentication and authorization determine what those who can reach them are allowed to do.
 
-### 8.1. Tài khoản và quyền
+### 8.1. Accounts and Permissions
 
-Dùng tài khoản quản trị có người sở hữu rõ ràng và quyền phù hợp với trách nhiệm. Không dùng một tài khoản quản trị toàn cục chung cho mọi người hoặc mọi tác vụ tự động.
+Use admin accounts with clear individual ownership and permissions aligned to responsibilities. Do not share a single global admin account across everyone or all automated tasks.
 
-Các quyền quản trị trong phạm vi realm cần được thiết kế theo nhu cầu. Quản trị danh tính của một ứng dụng không mặc nhiên cần quyền quản trị toàn bộ nền tảng. Các quyền ở phạm vi `master` và quyền có ảnh hưởng nhiều realm cần được bảo vệ đặc biệt theo mô hình triển khai.
+Realm-level administrative permissions should be scoped to actual need. Administering identities for one application does not inherently require platform-wide admin rights. `master`-realm privileges and cross-realm privileges require heightened protection per deployment model.
 
-Tài khoản quản trị riêng giúp giới hạn việc quyền cao xuất hiện trong các phiên sử dụng thông thường. MFA cho quản trị là một lớp quan trọng; khi điều kiện hỗ trợ, ưu tiên phương thức có khả năng chống giả mạo trang đăng nhập phù hợp với tổ chức.
+Separate administrative accounts help keep high privileges out of routine daily sessions. MFA for administration is a critical layer; where supported, prefer phishing-resistant methods appropriate to the organization.
 
-### 8.2. Thiết bị và phiên quản trị
+### 8.2. Administrative Devices and Sessions
 
-Nếu tổ chức có cơ chế quản lý thiết bị, cổng truy cập quản trị có thể yêu cầu thiết bị đạt điều kiện an toàn. Quyền truy cập mạng quản trị cũng cần được thu hồi khi nhân sự thay đổi vai trò.
+If the organization manages devices, the admin access gateway can require healthy device posture. Administrative network access must also be revoked when personnel change roles.
 
-Thời hạn phiên, yêu cầu xác thực lại và cách kết thúc phiên cần cân bằng giữa vận hành và rủi ro. Việc cho phép một phiên quản trị tồn tại lâu trên thiết bị không được quản lý có thể làm suy yếu lợi ích của cổng truy cập riêng.
+Session timeouts, re-authentication requirements, and session termination must balance operations and risk. Allowing long-lived admin sessions on unmanaged devices can erode the benefits of a dedicated access gateway.
 
-Một proxy xác thực bên ngoài cũng cần tương thích với redirect, callback và công cụ quản trị. Không đặt thêm lớp chặn rồi mặc định mọi API automation sẽ tiếp tục hoạt động; phải kiểm chứng luồng người dùng và luồng máy riêng.
+An external authenticating proxy must also be compatible with redirects, callbacks, and admin tools. Do not place an extra blocking layer in front and assume all API automation keeps working; test user flows and machine flows separately.
 
-### 8.3. Quản trị tự động
+### 8.3. Automated Administration
 
-Công cụ tạo người dùng hoặc cập nhật cấu hình nên có danh tính riêng, quyền tối thiểu và secret được quản lý. Không nhúng credential quản trị vào ứng dụng công khai hoặc mã chạy trong trình duyệt.
+Tools creating users or updating configurations should have dedicated identities, least privilege, and managed secrets. Never embed administrative credentials in public apps or browser-executed code.
 
-Nếu dùng access token quản trị, bảo vệ token như credential có quyền cao. Endpoint quản trị ở mạng riêng không làm token bị đánh cắp trở nên vô hại: kẻ tấn công có thể tìm cách dùng nó từ một workload đã bị xâm nhập trong vùng được phép.
+When using admin access tokens, protect them like high-privilege credentials. Placing admin endpoints on a private network does not render a stolen token harmless: an attacker may attempt to use it from a compromised workload within an allowed zone.
 
-Phải xét cả nơi lấy token và nơi sử dụng token. Chặn Admin REST API từ Internet không tự ngăn một người có credential quản trị tương tác với các endpoint xác thực công khai nếu luồng và chính sách vẫn cho phép.
+Consider both where tokens are obtained and where they are used. Blocking Admin REST API from the Internet does not prevent someone holding admin credentials from interacting with public authentication endpoints if flows and policies permit it.
 
-## 9. Tách mặt quan sát hệ thống và giao tiếp nội bộ
+## 9. Separating Observability and Internal Communication
 
-Health, readiness và metrics phục vụ mục đích vận hành. Chúng có thể làm lộ trạng thái triển khai, mẫu tải hoặc thông tin phụ thuộc. Phạm vi công bố nên được giới hạn theo người cần dùng.
+Health, readiness, and metrics serve operational purposes. They can reveal deployment state, traffic patterns, or dependency details. Exposure scope should be limited to those who need it.
 
-Tùy phiên bản và cấu hình, Keycloak có thể phục vụ các endpoint quan sát qua interface hoặc cổng quản lý riêng. Phải xác nhận cấu hình thực tế, không mặc định cổng ứng dụng công khai và cổng quan sát luôn tách biệt hoặc luôn có cùng cơ chế bảo vệ.
+Depending on version and configuration, Keycloak may serve observability endpoints via a separate management interface or port. Verify actual configuration; never assume public application ports and observability ports are always separate or always share identical protections.
 
-Các nguyên tắc thực tế:
+Practical principles:
 
-- Load balancer chỉ cần tiếp cận endpoint kiểm tra phù hợp, không cần được trao quyền quản trị danh tính.
-- Hệ thống giám sát chỉ được tiếp cận nguồn metrics cần thiết.
-- Endpoint quan sát không nên được xuất bản ra Internet chỉ để tiện kiểm tra từ máy cá nhân.
-- Giao tiếp cluster và database cần chính sách riêng, không gộp vào rule “nội bộ được phép tất cả”.
+- Load balancers only need access to appropriate health probes, not identity admin privileges.
+- Monitoring systems should access only required metrics sources.
+- Observability endpoints should not be published to the Internet merely for convenience from personal laptops.
+- Cluster and database communication need dedicated policies rather than falling under an "internal allow-all" rule.
 
-Nếu cần một trang trạng thái công khai, nên công bố thông tin đã được chọn lọc qua cơ chế phù hợp thay vì chuyển nguyên endpoint vận hành ra biên.
+If a public status page is needed, publish curated information via an appropriate mechanism instead of exposing raw operational endpoints at the edge.
 
-## 10. Tình huống: đã có VPN nhưng Admin API vẫn công khai
+## 10. Scenario: VPN Exists, Yet Admin API Remains Public
 
-Một doanh nghiệp đặt Admin Console tại `id-admin.internal.example.com` và yêu cầu quản trị viên vào VPN. Trang đăng nhập ứng dụng vẫn ở `id.example.com`. Cả hai ingress trỏ tới cùng Keycloak.
+An enterprise places the Admin Console at `id-admin.internal.example.com` and requires administrators to connect via VPN. The application login page remains at `id.example.com`. Both ingresses route to the same Keycloak.
 
-Nhóm triển khai kết luận quản trị đã được bảo vệ vì tên miền nội bộ không truy cập được từ Internet. Tuy nhiên, ingress công khai vẫn chuyển tiếp mọi đường dẫn đến Keycloak. Một request tới `/admin/realms/...` qua tên miền công khai vẫn đến được Admin REST API.
+The deployment team concludes administration is protected because the internal domain is unreachable from the Internet. However, the public ingress still forwards all paths to Keycloak. A request to `/admin/realms/...` through the public domain still reaches the Admin REST API.
 
-### 10.1. Vấn đề thực sự
+### 10.1. The Real Problem
 
-Ranh giới đang được áp dụng cho một tên miền, còn chức năng quản trị có thêm một đường vào khác. Việc API vẫn yêu cầu token quản trị là cần thiết, nhưng mục tiêu hạn chế tiếp cận mạng chưa đạt.
+The boundary was applied to a domain name, while administrative functions had a second entry path. Requiring an admin token at the API is necessary, yet the network reachability restriction goal was missed.
 
-### 10.2. Cách điều chỉnh
+### 10.2. Remediation Steps
 
-1. Xác định tập route công khai cần phục vụ cho các giao thức và tính năng đang dùng.
-2. Thực thi chính sách từ chối quản trị trên ingress công khai, bao gồm giao diện và REST API.
-3. Đảm bảo ingress quản trị chỉ tiếp nhận từ cổng truy cập được cho phép.
-4. Giới hạn kết nối backend để chỉ các nguồn hợp lệ có thể chuyển tiếp request.
-5. Kiểm tra lại public hostname, admin hostname, IP trực tiếp và các route phụ.
-6. Kiểm chứng lại đăng nhập, logout, broker callback, tài nguyên giao diện và các tích hợp tự động.
+1. Identify the set of public routes needed for active protocols and features.
+2. Enforce administrative denial rules on the public ingress, covering both the UI and REST API.
+3. Ensure the admin ingress accepts traffic only from authorized access gateways.
+4. Restrict backend connectivity so only valid sources can forward requests.
+5. Re-test the public hostname, admin hostname, direct IPs, and secondary routes.
+6. Re-verify login, logout, broker callbacks, UI assets, and automated integrations.
 
-Không cần đổi quyền ứng dụng để sửa lỗi định tuyến này, nhưng vẫn phải giữ đầy đủ xác thực và phân quyền quản trị. Hai lớp giải quyết các phần khác nhau của vấn đề.
+No application permission changes are needed to fix this routing gap, while full administrative authentication and authorization must remain intact. The two layers solve different parts of the problem.
 
-## 11. Kiểm chứng ranh giới sau triển khai
+## 11. Post-Deployment Boundary Verification
 
-Kiểm tra từ nhiều vị trí mạng là cách xác nhận sơ đồ đã trở thành hành vi thực tế.
+Testing from multiple network vantage points confirms diagrams have become real behavior.
 
-| Phép kiểm tra | Kết quả mong đợi |
+| Check | Expected outcome |
 | --- | --- |
-| Người dùng Internet mở luồng OIDC đã đăng ký | Hoàn tất đăng nhập theo chính sách |
-| Người dùng Internet gọi route Admin Console qua public hostname | Bị chặn bởi chính sách biên |
-| Người dùng Internet gọi Admin REST API trực tiếp | Không tiếp cận được chức năng quản trị qua biên công khai |
-| Người dùng Internet gửi `Host` của tên quản trị đến IP công khai | Không vượt được chính sách truy cập |
-| Client tự gửi header chuyển tiếp giả mạo | Không thay đổi được các thuộc tính đáng tin ngoài chính sách |
-| Máy ngoài vùng được phép kết nối IP và cổng backend | Bị từ chối |
-| Quản trị viên vào đúng cổng truy cập nhưng không có quyền Keycloak | Không được thực hiện thao tác quản trị |
-| Quản trị viên có quyền cần thiết và MFA phù hợp | Thực hiện được đúng thao tác được cấp |
-| Công cụ tự động có quyền quản trị hẹp | Làm được tác vụ cần thiết và bị chặn tác vụ ngoài quyền |
-| Máy Internet truy cập health, metrics, database hoặc cổng cluster | Bị từ chối |
-| Workload nội bộ không liên quan truy cập giao tiếp cụm | Bị từ chối |
-| Triển khai mới hoặc scale thêm node | Các node mới kế thừa đúng ranh giới và không mở thêm đường vòng |
+| Internet user starts registered OIDC flow | Completes login per policy |
+| Internet user calls Admin Console routes via public hostname | Blocked by edge policy |
+| Internet user calls Admin REST API directly | Cannot reach admin functions across public edge |
+| Internet user sends `Host` of admin name to public IP | Cannot bypass access policy |
+| Client sends forged forwarded headers | Cannot alter trusted attributes outside policy |
+| Host outside allowed zones connects to backend IP and port | Denied |
+| Admin enters right gateway without Keycloak privileges | Cannot perform administrative actions |
+| Admin has required permissions and appropriate MFA | Performs authorized actions |
+| Automated tool with narrow admin permissions | Performs needed tasks and is blocked outside scope |
+| Internet host accesses health, metrics, database, or cluster ports | Denied |
+| Unrelated internal workload accesses cluster communication | Denied |
+| New deployment or scaling additional nodes | New nodes inherit exact boundaries without opening bypasses |
 
-Các dạng URL bất thường và phương thức HTTP khác cũng cần được xét khi xác nhận rule proxy. Mục tiêu không phải liệt kê vô hạn biến thể mà là bảo đảm chính sách sử dụng cơ chế định tuyến và chuẩn hóa đáng tin cậy.
+Unusual URL forms and alternate HTTP methods should also be checked when validating proxy rules. The goal is not enumerating infinite variants, but ensuring policies rely on trustworthy routing and normalization mechanisms.
 
-Đối với quản trị từ mạng công khai, cần phân biệt lỗi do Keycloak trả về với việc bị chặn ở biên. Một phản hồi `401` từ Admin REST API có thể cho biết request đã đến được chức năng quản trị; đó chưa phải bằng chứng mục tiêu cô lập mạng đã đạt.
+For public-network admin probes, distinguish errors returned by Keycloak from blocks at the edge. A `401` from the Admin REST API may indicate the request reached administrative functions; that is not evidence that the network isolation goal was achieved.
 
-## 12. Theo dõi và duy trì ranh giới
+## 12. Monitoring and Maintaining Boundaries
 
-Ranh giới có thể bị thay đổi khi thêm hostname, nâng cấp ingress, bật tính năng hoặc triển khai môi trường mới. Cần lưu chính sách cùng cấu hình triển khai và xác nhận lại khi có thay đổi liên quan.
+Boundaries can drift when adding hostnames, upgrading ingress, enabling features, or deploying new environments. Store policies alongside deployment configuration and re-verify on relevant changes.
 
-Các dấu hiệu nên theo dõi gồm:
+Signals worth monitoring include:
 
-- Yêu cầu tới đường dẫn quản trị trên ingress công khai.
-- Nỗ lực truy cập backend từ nguồn không nằm trong chính sách.
-- Thay đổi bất thường của hostname, redirect, cấu hình proxy hoặc route.
-- Đăng nhập quản trị từ vị trí, thiết bị hoặc thời điểm khác thường.
-- Thay đổi quyền quản trị, client có đặc quyền và authentication flow.
-- Credential tự động hóa mới được tạo hoặc sử dụng ngoài phạm vi dự kiến.
+- Requests to administrative paths on the public ingress.
+- Attempts to access backends from sources outside policy.
+- Unexpected changes to hostnames, redirects, proxy settings, or routes.
+- Admin logins from unusual locations, devices, or times.
+- Changes to admin privileges, privileged clients, and authentication flows.
+- New automation credentials created or used outside expected scope.
 
-Log tại proxy và log sự kiện quản trị nên có khả năng liên kết bằng thời gian, chủ thể và mã truy vết phù hợp. Không đưa mật khẩu, mã OTP, authorization code hoặc token đầy đủ vào log để phục vụ điều tra.
+Proxy logs and admin event logs should be correlatable by timestamp, actor, and trace identifiers. Never log passwords, OTP codes, authorization codes, or full tokens for troubleshooting.
 
-Cần có cơ chế truy cập khẩn cấp được bảo vệ và kiểm tra định kỳ. Nếu cổng truy cập quản trị gặp lỗi, không nên phản ứng bằng cách mở toàn bộ Admin API ra Internet rồi quên đóng lại. Phương án khẩn cấp phải có phạm vi, người chịu trách nhiệm và cách thu hồi rõ ràng.
+Maintain a protected and periodically tested emergency access mechanism. If the admin access gateway fails, do not react by opening the entire Admin API to the Internet and forgetting to close it. Emergency procedures must define clear scope, accountability, and revocation steps.
 
-## 13. Các câu hỏi chốt thiết kế
+## 13. Design Sign-Off Questions
 
-Một thiết kế ranh giới có thể giải thích được bằng các câu trả lời cụ thể:
+A boundary design can be validated through concrete answers:
 
-- Những endpoint nào phải phục vụ người dùng và ứng dụng từ Internet?
-- Tất cả đường vào chức năng quản trị đã được hạn chế ở đâu?
-- Nếu biết IP backend, người gọi có vượt qua ingress được không?
-- Ai được phép cung cấp header chuyển tiếp mà Keycloak tin cậy?
-- Quyền truy cập mạng quản trị và quyền quản trị trong Keycloak được thu hồi thế nào?
-- Công cụ tự động đang giữ credential nào và có thể tác động đến những realm nào?
-- Health, metrics, database và giao tiếp cluster có đang ở đúng vùng được phép không?
-- Bằng chứng kiểm thử nào xác nhận những giới hạn này sau lần triển khai gần nhất?
+- Which endpoints must serve users and applications from the Internet?
+- Where are all entry paths to administrative functions restricted?
+- Knowing the backend IP, can a caller bypass ingress?
+- Who is allowed to supply forwarded headers that Keycloak trusts?
+- How are administrative network access and Keycloak admin permissions revoked?
+- Which credentials do automated tools hold, and which realms can they affect?
+- Are health, metrics, database, and cluster communications inside their intended zones?
+- Which test evidence verifies these boundaries after the most recent deployment?
 
-Các câu trả lời giúp biến việc “tách mạng quản trị” thành một hệ thống kiểm soát có thể vận hành: công khai đúng chức năng đăng nhập cần thiết, chỉ cho phép quản trị qua đường được kiểm soát, bảo vệ giao tiếp backend và duy trì xác thực cùng phân quyền ở mọi lớp liên quan.
+These answers turn "separating the admin network" into an operable control system: publicly exposing only necessary login functions, allowing administration only via controlled paths, protecting backend communication, and sustaining authentication and authorization across every relevant layer.

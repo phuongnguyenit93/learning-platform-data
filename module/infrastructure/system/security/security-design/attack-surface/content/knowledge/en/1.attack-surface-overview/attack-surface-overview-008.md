@@ -1,131 +1,131 @@
-# Attack surface bên trong
+# Internal Attack Surface
 
-Một hệ thống có thể được bảo vệ tốt ở cổng Internet nhưng vẫn có nhiều điểm truy cập bên trong: API giữa các dịch vụ, giao diện quản trị, máy chủ vận hành, danh tính workload, hệ thống CI/CD, kho secrets, mạng quản trị, cơ sở dữ liệu và các công cụ hỗ trợ. Khi một tài khoản, thiết bị hoặc workload nội bộ bị xâm nhập, những điểm này có thể trở thành đường đi để mở rộng quyền, di chuyển ngang, truy cập dữ liệu hoặc làm gián đoạn hệ thống.
+A system may be well protected at the Internet gateway yet still expose many internal access points: service-to-service APIs, administrative interfaces, operational servers, workload identities, CI/CD systems, secret vaults, management networks, databases, and support tools. When an internal account, device, or workload is compromised, these points can become pathways to expand privileges, move laterally, access data, or disrupt the system.
 
-**Attack surface bên trong (internal attack surface)** là tập hợp tài sản, giao diện, dịch vụ, danh tính, giao thức, cấu hình và đường truy cập có thể bị tác động từ các vùng mạng hoặc ngữ cảnh truy cập bên trong tổ chức. Phạm vi bao gồm cả thành phần không công khai trên Internet nhưng có thể truy cập từ VPN, mạng văn phòng, mạng quản trị, cloud VPC/VNet, Kubernetes cluster, service mesh hoặc một workload đã được xác thực.
+The **internal attack surface** is the collection of assets, interfaces, services, identities, protocols, configurations, and access paths that can be impacted from network zones or access contexts inside the organization. The scope includes components not public on the Internet yet reachable from VPNs, office networks, management networks, cloud VPCs/VNets, Kubernetes clusters, service meshes, or authenticated workloads.
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, việc đánh giá attack surface bên trong giúp xác định những gì có thể bị truy cập sau khi một ranh giới ban đầu bị vượt qua. Mục tiêu là lập bản đồ tài sản và luồng east-west, xác định ranh giới tin cậy, tìm quyền truy cập dư thừa, giới hạn khả năng di chuyển ngang, ưu tiên gia cố và theo dõi thay đổi trong môi trường nội bộ.
+In the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, assessing the internal attack surface determines what can be accessed once an initial boundary is crossed. The goal is to map assets and east-west flows, define trust boundaries, uncover excess access permissions, constrain lateral movement, prioritize hardening, and track changes inside the internal environment.
 
-## 1. Internal attack surface là gì?
+## 1. What Is the Internal Attack Surface?
 
-Attack surface bên trong không đồng nghĩa với “mạng riêng” hay “tài nguyên có địa chỉ IP private”. Nó mô tả các điểm mà một tác nhân có thể tương tác với hệ thống trong bối cảnh nội bộ, bao gồm:
+The internal attack surface is not synonymous with "private network" or "resources with private IP addresses." It describes the points where an actor can interact with the system in an internal context, including:
 
-- Dịch vụ ứng dụng chỉ nhận kết nối từ mạng nội bộ.
-- API giữa microservice hoặc giữa các hệ thống nghiệp vụ.
-- Giao diện quản trị, bastion, jump host và hệ thống vận hành.
-- Directory, identity provider, DNS, DHCP, PKI và dịch vụ hạ tầng dùng chung.
-- Cơ sở dữ liệu, message broker, cache, object storage và hệ thống backup.
-- Control plane của cloud, container platform, Kubernetes và service mesh.
-- CI/CD runner, artifact registry, source control và hệ thống ký phát hành.
-- Service account, workload identity, secret store và chứng thư máy-máy.
-- Công cụ giám sát, logging, EDR, vulnerability management và cấu hình bảo mật.
-- Kết nối VPN, peering, private link, kết nối đối tác và mạng chi nhánh.
+- Application services accepting connections solely from internal networks.
+- APIs between microservices or across business systems.
+- Administrative interfaces, bastions, jump hosts, and operational systems.
+- Directories, identity providers, DNS, DHCP, PKI, and shared infrastructure services.
+- Databases, message brokers, caches, object storage, and backup systems.
+- Control planes for cloud, container platforms, Kubernetes, and service meshes.
+- CI/CD runners, artifact registries, source control, and release signing systems.
+- Service accounts, workload identities, secret stores, and machine-to-machine certificates.
+- Monitoring, logging, EDR, vulnerability management tools, and security configurations.
+- VPN connections, peering, private links, partner connections, and branch office networks.
 
-Một dịch vụ không có địa chỉ public vẫn có thể bị tác động bởi người dùng VPN, thiết bị bị xâm nhập, workload khác trong cùng mạng, tài khoản kỹ thuật có quyền rộng hoặc một dịch vụ trung gian được phép gọi nó.
+A service without a public address can still be impacted by VPN users, compromised devices, other workloads on the same network, overly privileged technical accounts, or an intermediary service permitted to call it.
 
-### Phân biệt external và internal attack surface
+### Distinguishing External and Internal Attack Surfaces
 
-| Khía cạnh | External attack surface | Internal attack surface |
+| Aspect | External attack surface | Internal attack surface |
 |---|---|---|
-| Điểm xuất phát | Internet hoặc mạng bên ngoài | Mạng tổ chức, workload, VPN, cloud network hoặc tài khoản nội bộ |
-| Tài sản thường gặp | Website, public API, DNS, VPN gateway, email gateway | Internal API, admin console, database, directory, CI/CD, management plane |
-| Danh tính | Người dùng Internet, khách hàng, đối tác | Nhân viên, quản trị viên, service account, workload, vendor |
-| Ranh giới chính | Perimeter, public edge, gateway | Segmentation, identity boundary, workload boundary, management plane |
-| Rủi ro nổi bật | Truy cập ban đầu, khai thác dịch vụ công khai | Di chuyển ngang, leo thang quyền, lạm dụng tin cậy nội bộ |
-| Bằng chứng | DNS, chứng thư, scan public, gateway log | CMDB/cloud inventory, IAM, flow log, service catalog, audit log |
+| Starting point | Internet or external networks | Corporate network, workloads, VPN, cloud network, or internal accounts |
+| Common assets | Websites, public APIs, DNS, VPN gateways, email gateways | Internal APIs, admin consoles, databases, directories, CI/CD, management planes |
+| Identities | Internet users, customers, partners | Employees, administrators, service accounts, workloads, vendors |
+| Primary boundaries | Perimeter, public edge, gateways | Segmentation, identity boundaries, workload boundaries, management planes |
+| Notable risks | Initial access, exploitation of public services | Lateral movement, privilege escalation, abuse of internal trust |
+| Evidence | DNS, certificates, public scans, gateway logs | CMDB/cloud inventory, IAM, flow logs, service catalogs, audit logs |
 
-Hai phạm vi liên kết với nhau. Một điểm vào công khai có thể dẫn tới dịch vụ nội bộ; một tài khoản nội bộ bị lộ có thể mở ra nhiều giao diện quản trị. Vì vậy, cần theo dõi đường đi xuyên qua ranh giới thay vì đánh giá từng mạng riêng biệt.
+The two scopes are interconnected. A public entry point can lead to internal services; a leaked internal account can open multiple administrative interfaces. Therefore, trace paths across boundaries rather than evaluating each network in isolation.
 
-## 2. Vì sao môi trường nội bộ vẫn có rủi ro?
+## 2. Why Internal Environments Still Carry Risk
 
-Mạng nội bộ thường được xây dựng để các thành phần giao tiếp nhanh và thuận tiện. Theo thời gian, quyền truy cập có thể mở rộng do dự án mới, tích hợp tạm thời, migration hoặc thay đổi nhân sự. Khi một điểm trong mạng bị xâm nhập, mức tin cậy rộng có thể giúp tác nhân tiếp cận thêm tài sản.
+Internal networks are often built so components communicate quickly and conveniently. Over time, access rights expand due to new projects, temporary integrations, migrations, or staffing changes. When one point in the network is compromised, broad implicit trust helps an actor reach additional assets.
 
-Các nguyên nhân thường gặp:
+Common root causes include:
 
-- **Implicit trust:** cho phép kết nối chỉ vì nguồn nằm trong subnet hoặc VPN.
-- **Flat network:** nhiều hệ thống quan trọng cùng nằm trong vùng mạng có thể giao tiếp rộng.
-- **Excessive privilege:** tài khoản người dùng hoặc workload có quyền lớn hơn nhiệm vụ.
-- **Shared credentials:** nhiều máy hoặc dịch vụ dùng chung một tài khoản kỹ thuật.
-- **Unmanaged interfaces:** cổng quản trị, debug endpoint hoặc service cũ chưa được kiểm kê.
-- **Weak east-west controls:** lưu lượng giữa các máy chủ không được phân đoạn hoặc giám sát đầy đủ.
-- **Stale access:** quyền của nhân viên, nhà thầu hoặc workload cũ chưa được thu hồi.
-- **Shadow services:** dịch vụ thử nghiệm, máy ảo tạm hoặc ứng dụng tự triển khai tồn tại ngoài catalog.
-- **Control-plane exposure:** giao diện quản trị cloud, cluster hoặc backup có thể truy cập từ vùng rộng.
-- **Dependency trust:** dịch vụ nội bộ tin dữ liệu, header hoặc danh tính do dịch vụ khác chuyển tiếp mà không xác minh.
+- **Implicit trust:** permitting connections merely because the source resides in a subnet or VPN.
+- **Flat networks:** multiple critical systems sharing network zones that permit broad communication.
+- **Excessive privilege:** user or workload accounts holding permissions beyond their tasks.
+- **Shared credentials:** multiple machines or services sharing a single technical account.
+- **Unmanaged interfaces:** admin ports, debug endpoints, or legacy services missing from catalogs.
+- **Weak east-west controls:** traffic between servers insufficiently segmented or monitored.
+- **Stale access:** permissions of former employees, contractors, or retired workloads left unrevoked.
+- **Shadow services:** test services, temporary VMs, or self-deployed apps existing outside catalogs.
+- **Control-plane exposure:** cloud, cluster, or backup management interfaces reachable from broad zones.
+- **Dependency trust:** internal services trusting data, headers, or identities forwarded by other services without verification.
 
-Không phải mọi kết nối nội bộ đều nguy hiểm. Vấn đề là kết nối, quyền và luồng dữ liệu có được xác định theo mục đích, giới hạn theo nhu cầu và giám sát bằng bằng chứng hay không.
+Not every internal connection is dangerous. The question is whether connections, permissions, and data flows are purpose-defined, bounded to need, and monitored with evidence.
 
-## 3. Xác định phạm vi và góc nhìn của tác nhân
+## 3. Defining Scope and Actor Perspectives
 
-Internal attack surface thay đổi theo vị trí và danh tính của tác nhân. Một người dùng văn phòng, máy trạm quản trị, workload trong production, tài khoản vendor và tài khoản cloud administrator có thể nhìn thấy những tập tài sản khác nhau.
+The internal attack surface varies by actor position and identity. An office user, admin workstation, production workload, vendor account, and cloud administrator see different sets of assets.
 
-Khi bắt đầu đánh giá, hãy xác định:
+When starting an assessment, specify:
 
-- **Nguồn truy cập:** mạng văn phòng, VPN, bastion, cloud subnet, cluster, endpoint hoặc kết nối đối tác.
-- **Danh tính:** user, group, service account, workload identity, service principal hoặc vendor identity.
-- **Thiết bị/workload:** thiết bị được quản lý, máy chủ, container, runner hoặc thiết bị bên ngoài.
-- **Quyền hiện tại:** role, group membership, network policy, security group và resource permission.
-- **Mục tiêu:** tài sản, dữ liệu hoặc chức năng cần bảo vệ.
-- **Phạm vi thời gian:** trạng thái hiện tại, cửa sổ thay đổi hoặc môi trường cụ thể.
-- **Điều kiện kiểm thử:** hệ thống được phép quan sát, mức tải và giới hạn tác động.
+- **Access source:** office network, VPN, bastion, cloud subnet, cluster, endpoint, or partner connection.
+- **Identity:** user, group, service account, workload identity, service principal, or vendor identity.
+- **Device/workload:** managed device, server, container, runner, or external device.
+- **Current permissions:** roles, group memberships, network policies, security groups, and resource permissions.
+- **Targets:** assets, data, or functions requiring protection.
+- **Time scope:** current state, change window, or specific environment.
+- **Testing conditions:** systems authorized for observation, load levels, and impact limits.
 
-### Các góc nhìn nên mô hình hóa
+### Perspectives to Model
 
-| Góc nhìn | Câu hỏi |
+| Perspective | Question |
 |---|---|
-| Nhân viên thông thường | Có thể truy cập ứng dụng, file share, máy in, portal và API nào? |
-| Quản trị viên | Có thể quản lý directory, endpoint, cloud, network và backup nào? |
-| Workload bị xâm nhập | Identity của workload có thể gọi service, đọc secret hoặc truy cập storage nào? |
-| CI/CD runner | Runner có thể lấy source, secret, artifact và triển khai tới môi trường nào? |
-| Vendor/đối tác | Kết nối bên ngoài được giới hạn vào tài sản và thời gian nào? |
-| Tài khoản khẩn cấp | Có thể truy cập control plane nào và quy trình giám sát ra sao? |
+| Regular employee | Which applications, file shares, printers, portals, and APIs can they access? |
+| Administrator | Which directories, endpoints, clouds, networks, and backups can they manage? |
+| Compromised workload | Which services can the workload's identity call, secrets can it read, or storage can it access? |
+| CI/CD runner | Which source, secrets, and artifacts can the runner fetch, and which environments can it deploy to? |
+| Vendor/partner | To which assets and time windows are external connections restricted? |
+| Emergency account | Which control planes can it access, and what monitoring procedures apply? |
 
-Không giả định rằng một tác nhân có thể truy cập mọi thứ chỉ vì họ “ở trong mạng”. Hãy dùng policy, route, firewall, IAM và bằng chứng kết nối để xác định quyền thực tế.
+Never assume an actor can access everything simply because they are "on the network." Use policies, routes, firewalls, IAM, and connectivity evidence to determine actual permissions.
 
-## 4. Các vùng và tài sản nội bộ thường gặp
+## 4. Common Internal Zones and Assets
 
-### 4.1. Mạng người dùng và văn phòng
+### 4.1. User and Office Networks
 
-Bao gồm máy trạm, Wi-Fi doanh nghiệp, máy in, file share, ứng dụng nội bộ, DNS và các dịch vụ hỗ trợ. Các điểm cần kiểm tra là phân đoạn giữa thiết bị người dùng và máy chủ, quyền truy cập file share, giao thức quản trị từ xa và khả năng kết nối tới vùng nhạy cảm.
+Include workstations, corporate Wi-Fi, printers, file shares, internal applications, DNS, and support services. Areas to check include segmentation between user devices and servers, file share permissions, remote administration protocols, and connectivity to sensitive zones.
 
-### 4.2. Mạng máy chủ và ứng dụng
+### 4.2. Server and Application Networks
 
-Gồm web tier nội bộ, application server, API, worker, message broker, cache và database. Cần lập bản đồ giao tiếp east-west, xác định service nào được phép gọi service nào và danh tính nào được sử dụng.
+Include internal web tiers, application servers, APIs, workers, message brokers, caches, and databases. Map east-west communications, determining which services may call which services and which identities are used.
 
-### 4.3. Vùng quản trị và vận hành
+### 4.3. Administration and Operations Zones
 
-Gồm bastion, privileged access workstation, hệ thống quản lý endpoint, hypervisor, network management, backup console, logging và monitoring. Đây là vùng có tác động lớn vì có thể quản lý hoặc quan sát nhiều tài sản khác.
+Include bastions, privileged access workstations, endpoint management systems, hypervisors, network management, backup consoles, logging, and monitoring. This is a high-impact zone because it can manage or observe many other assets.
 
-### 4.4. Cloud và container platform
+### 4.4. Cloud and Container Platforms
 
-Gồm VPC/VNet, subnet, private endpoint, load balancer nội bộ, Kubernetes API, control plane, node, pod, service mesh và cloud management API. Cần kiểm tra cả network policy và IAM; một workload có thể không có đường mạng trực tiếp nhưng vẫn có thể gọi control plane qua API được cấp quyền.
+Include VPCs/VNets, subnets, private endpoints, internal load balancers, Kubernetes API, control planes, nodes, pods, service meshes, and cloud management APIs. Check both network policies and IAM; a workload might lack direct network paths yet still invoke the control plane via authorized APIs.
 
-### 4.5. Danh tính và dịch vụ nền tảng
+### 4.5. Identity and Foundational Services
 
-Gồm Active Directory hoặc directory service, SSO, MFA, federation, PKI, DNS, DHCP, NTP, secrets manager và certificate authority. Những dịch vụ này thường là điểm phụ thuộc chung của nhiều hệ thống nên cần ưu tiên bảo vệ.
+Include Active Directory or directory services, SSO, MFA, federation, PKI, DNS, DHCP, NTP, secrets managers, and certificate authorities. These services often act as shared dependencies across many systems and warrant priority protection.
 
-### 4.6. Chuỗi cung ứng và triển khai
+### 4.6. Supply Chain and Deployment
 
-Gồm source control, build runner, package registry, artifact repository, container registry, signing service, deployment controller và release management. Quyền trong các hệ thống này có thể ảnh hưởng trực tiếp đến mã chạy trong production.
+Include source control, build runners, package registries, artifact repositories, container registries, signing services, deployment controllers, and release management. Permissions in these systems can directly impact code running in production.
 
-## 5. Lập bản đồ luồng east-west
+## 5. Mapping East-West Flows
 
-East-west traffic là lưu lượng giữa các hệ thống hoặc workload bên trong môi trường. Nó khác với north-south traffic đi giữa môi trường nội bộ và bên ngoài.
+East-west traffic is traffic between systems or workloads inside an environment. It differs from north-south traffic traveling between internal and external environments.
 
-Ví dụ:
+Examples:
 
-- Web service gọi application API.
-- Application service truy cập database.
-- Worker nhận message từ broker và ghi object storage.
-- Kubernetes workload gọi internal DNS, secrets service và cloud API.
-- CI/CD runner tải artifact rồi triển khai tới cluster.
-- Monitoring agent gửi log và metric tới nền tảng tập trung.
+- Web service calling an application API.
+- Application service accessing a database.
+- Worker receiving messages from a broker and writing to object storage.
+- Kubernetes workload calling internal DNS, secrets service, and cloud APIs.
+- CI/CD runner downloading artifacts and deploying to a cluster.
+- Monitoring agent sending logs and metrics to a centralized platform.
 
-### Sơ đồ luồng nội bộ minh họa
+### Illustrative Internal Flow Diagram
 
 ~~~~mermaid
 flowchart LR
-    U["Thiết bị người dùng"] --> A["Internal application"]
+    U["User device"] --> A["Internal application"]
     A --> B["API / service layer"]
     B --> D["Database"]
     B --> Q["Message broker"]
@@ -144,408 +144,408 @@ flowchart LR
     class A,B,D,Q,W,O,J,I,C,M platform
 ~~~~
 
-Đây là sơ đồ khái niệm, không phải cấu trúc của một hệ thống cụ thể. Khi áp dụng, hãy thay bằng service, subnet, identity và dependency đã xác minh; ghi cả kết nối được phép, kết nối quan sát được và kết nối bị chặn.
+This is a conceptual diagram, not the structure of a specific system. When applying it, replace elements with verified services, subnets, identities, and dependencies; record allowed, observed, and blocked connections.
 
-### Với mỗi luồng, ghi nhận
+### Record for Each Flow
 
-- Source và destination asset.
-- Source identity và destination identity.
-- Protocol, port, API operation hoặc message topic.
-- Hướng kết nối và thành phần trung gian.
-- Network zone và trust boundary được vượt qua.
-- Loại dữ liệu và mức phân loại.
-- Authentication, authorization và encryption.
-- Mục đích nghiệp vụ và owner hai phía.
-- Log/flow record dùng để xác minh.
+- Source and destination assets.
+- Source identity and destination identity.
+- Protocol, port, API operation, or message topic.
+- Connection direction and intermediary components.
+- Network zones and trust boundaries crossed.
+- Data types and classification levels.
+- Authentication, authorization, and encryption.
+- Business purpose and owners on both sides.
+- Logs/flow records used for verification.
 
-Một sơ đồ chỉ thể hiện đường mạng là chưa đủ. Cần thêm danh tính và quyền vì cùng một đường kết nối có thể cho phép các hành động khác nhau tùy token, role hoặc resource policy.
+A diagram showing only network paths is insufficient. Add identities and permissions because the same connection path can allow different actions depending on tokens, roles, or resource policies.
 
-## 6. Ranh giới tin cậy bên trong
+## 6. Internal Trust Boundaries
 
-Trust boundary là điểm mà dữ liệu, danh tính hoặc quyền đi từ một miền tin cậy sang miền khác. Ranh giới có thể nằm giữa mạng văn phòng và server, giữa tenant, giữa namespace, giữa control plane và workload, hoặc giữa ứng dụng nội bộ và nhà cung cấp.
+A trust boundary is a point where data, identities, or permissions cross from one trust domain to another. Boundaries can lie between office and server networks, between tenants, between namespaces, between control plane and workloads, or between internal apps and vendors.
 
-Ví dụ:
+Examples:
 
-- Thiết bị người dùng sang mạng máy chủ.
-- VPN vendor sang subnet hỗ trợ.
-- Workload production sang secrets manager.
-- Kubernetes namespace này sang namespace khác.
-- Application service sang database.
-- CI/CD runner sang deployment control plane.
-- Cloud account dự án sang organization management account.
-- Hệ thống logging sang nền tảng SIEM.
+- User devices to server networks.
+- Vendor VPN to support subnets.
+- Production workloads to secrets managers.
+- One Kubernetes namespace to another namespace.
+- Application services to databases.
+- CI/CD runners to deployment control planes.
+- Project cloud accounts to organization management accounts.
+- Logging systems to SIEM platforms.
 
-### Không đồng nhất network location với trust
+### Do Not Equate Network Location with Trust
 
-Một request từ private IP không mặc nhiên đáng tin. Một workload nằm trong cùng VPC có thể bị xâm nhập; một tài khoản VPN có thể bị đánh cắp; một service account có thể bị sử dụng ngoài mục đích. Trust cần dựa trên danh tính đã xác minh, quyền tối thiểu, trạng thái thiết bị/workload và ngữ cảnh truy cập.
+A request from a private IP is not inherently trustworthy. A workload inside the same VPC can be compromised; a VPN account can be stolen; a service account can be misused. Trust must be grounded in verified identity, least privilege, device/workload posture, and access context.
 
-### Câu hỏi tại mỗi boundary
+### Questions at Each Boundary
 
-1. Danh tính nào được phép đi qua?
-2. Có xác thực lẫn nhau giữa hai phía không?
-3. Quyền được kiểm tra ở gateway hay ở dịch vụ đích?
-4. Có giới hạn protocol, port, method hoặc operation không?
-5. Dữ liệu nào được phép đi qua và có cần mã hóa không?
-6. Có kiểm tra input và schema ở phía nhận không?
-7. Có ghi nhận kết nối và hành động để điều tra không?
-8. Khi một phía bị xâm nhập, đường nào có thể bị lạm dụng tiếp?
+1. Which identities are permitted to cross?
+2. Is there mutual authentication between both sides?
+3. Are permissions checked at the gateway or at the target service?
+4. Are protocols, ports, methods, or operations restricted?
+5. What data is allowed across and does it require encryption?
+6. Are inputs and schemas validated on the receiving side?
+7. Are connections and actions logged for investigation?
+8. If one side is compromised, which paths could be abused next?
 
-## 7. Internal service và API
+## 7. Internal Services and APIs
 
-API nội bộ thường được xây dựng với giả định caller thuộc cùng tổ chức hoặc cùng mạng. Giả định này có thể tạo ra quyền quá rộng hoặc thiếu xác thực ở service-to-service.
+Internal APIs are often built assuming callers belong to the same organization or network. This assumption can create overly broad permissions or missing authentication in service-to-service calls.
 
-Các điểm cần rà soát:
+Areas to review:
 
-- API có yêu cầu authentication giữa các service không?
-- Service identity có riêng cho từng workload và môi trường không?
-- Token có audience, scope, issuer và thời hạn phù hợp không?
-- Authorization có kiểm tra resource, tenant và action ở phía đích không?
-- API debug, health, metrics hoặc admin có bị mở cho mạng rộng không?
-- Internal API có được ghi vào catalog và có owner không?
-- Gateway và backend có cùng policy không?
-- Có endpoint cũ hoặc phiên bản chưa được quản lý không?
-- Request header, metadata và dữ liệu từ service upstream có được xác minh không?
+- Do APIs require service-to-service authentication?
+- Are service identities dedicated per workload and per environment?
+- Do tokens enforce appropriate audience, scope, issuer, and lifetime?
+- Does authorization check resource, tenant, and action at the target?
+- Are debug, health, metrics, or admin APIs open to broad networks?
+- Are internal APIs cataloged and assigned owners?
+- Do gateways and backends enforce consistent policies?
+- Are there legacy endpoints or unmanaged versions?
+- Are request headers, metadata, and data from upstream services validated?
 
-### Service-to-service identity
+### Service-to-Service Identity
 
-Ưu tiên workload identity, mTLS hoặc token ngắn hạn phù hợp với nền tảng. Tránh chia sẻ một API key dài hạn cho nhiều service. Khi một workload bị xâm nhập, credential riêng giúp giới hạn phạm vi và hỗ trợ thu hồi chính xác hơn.
+Prefer workload identities, mTLS, or short-lived tokens supported by the platform. Avoid sharing one long-lived API key across multiple services. When a workload is compromised, dedicated credentials limit scope and support precise revocation.
 
-### API nội bộ vẫn cần authorization
+### Internal APIs Still Need Authorization
 
-Network policy chỉ quyết định kết nối có thể được thiết lập. Nó không chứng minh caller được phép đọc một hồ sơ, thay đổi trạng thái đơn hàng hoặc truy cập tenant cụ thể. Dịch vụ đích vẫn cần kiểm tra quyền trên chức năng, object và property.
+Network policies determine only whether a connection can be established. They do not prove the caller is permitted to read a record, alter order status, or access a specific tenant. Target services must still enforce authorization per function, object, and property.
 
-## 8. Danh tính, quyền và đường leo thang
+## 8. Identities, Permissions, and Escalation Paths
 
-Internal attack surface gắn chặt với identity attack surface. Một người dùng hoặc workload có thể có quyền trực tiếp, quyền qua nhóm, quyền kế thừa hoặc khả năng tự cấp quyền mới.
+The internal attack surface is tightly coupled with the identity attack surface. A user or workload may hold direct permissions, group permissions, inherited permissions, or the ability to grant themselves new permissions.
 
-Các điểm cần kiểm tra:
+Areas to inspect:
 
-- Nhóm quản trị và nhóm lồng nhau.
-- Quyền local administrator trên endpoint/server.
-- Service account có quyền đọc secrets hoặc truy cập nhiều database.
-- Cloud role có quyền gán role, sửa policy hoặc tạo credential.
-- Kubernetes service account có quyền truy cập API server hoặc secrets.
-- CI/CD identity có quyền sửa pipeline, artifact hoặc deployment.
-- Tài khoản vendor có quyền rộng hoặc không có ngày hết hạn.
-- Tài khoản không hoạt động nhưng vẫn có quyền.
-- Quyền break-glass và quy trình sử dụng khẩn cấp.
+- Administrative groups and nested groups.
+- Local administrator rights on endpoints/servers.
+- Service accounts with permissions to read secrets or access multiple databases.
+- Cloud roles with permissions to assign roles, edit policies, or create credentials.
+- Kubernetes service accounts with permissions to access the API server or secrets.
+- CI/CD identities with permissions to edit pipelines, artifacts, or deployments.
+- Vendor accounts with broad permissions or no expiration date.
+- Inactive accounts retaining permissions.
+- Break-glass rights and emergency usage procedures.
 
-### Xây dựng attack path
+### Constructing Attack Paths
 
-Attack path mô tả chuỗi điều kiện cho phép đi từ một điểm ban đầu tới tài sản quan trọng. Ví dụ khái niệm:
+An attack path describes the chain of conditions enabling progression from an initial point to critical assets. Conceptual example:
 
-1. Một máy trạm người dùng bị xâm nhập.
-2. Tài khoản người dùng có quyền đọc một file share chứa cấu hình.
-3. Cấu hình để lộ credential của một service account.
-4. Service account có quyền gọi internal API.
-5. API cho phép đọc dữ liệu của một hệ thống nghiệp vụ.
+1. A user workstation is compromised.
+2. The user account has permission to read a file share containing configs.
+3. The config leaks credentials of a service account.
+4. The service account has permission to call an internal API.
+5. The API permits reading data from a business system.
 
-Mỗi bước cần được xác minh bằng quyền, cấu hình và bằng chứng; không suy đoán rằng có thể truy cập chỉ vì hai tài sản cùng mạng.
+Each step must be verified with permissions, configurations, and evidence; do not assume reachability simply because two assets share a network.
 
-## 9. Management plane và giao diện quản trị
+## 9. Management Planes and Administrative Interfaces
 
-Management plane có thể điều khiển nhiều tài sản hơn data plane. Ví dụ gồm cloud console/API, Kubernetes control plane, hypervisor manager, network controller, endpoint management, backup console và hệ thống quản lý danh tính.
+The management plane can control more assets than the data plane. Examples include cloud consoles/APIs, Kubernetes control planes, hypervisor managers, network controllers, endpoint management, backup consoles, and identity management systems.
 
-Rủi ro tăng nếu:
+Risk rises if:
 
-- Giao diện quản trị truy cập được từ mạng người dùng hoặc Internet.
-- Tài khoản quản trị dùng thường xuyên cho tác vụ không đặc quyền.
-- MFA hoặc step-up authentication không được yêu cầu cho thao tác quan trọng.
-- Một danh tính có quyền quản trị trên nhiều môi trường không liên quan.
-- API quản trị không có rate limit hoặc audit.
-- Backup, EDR hoặc logging admin có thể tắt kiểm soát mà không có cảnh báo.
-- Tài khoản nhà cung cấp có quyền quản trị kéo dài.
+- Administrative interfaces are reachable from user networks or the Internet.
+- Admin accounts are used routinely for non-privileged tasks.
+- MFA or step-up authentication is not required for critical operations.
+- One identity holds admin rights across multiple unrelated environments.
+- Admin APIs lack rate limiting or auditing.
+- Backup, EDR, or logging admins can disable controls without alerting.
+- Vendor accounts hold persistent admin privileges.
 
-Biện pháp:
+Measures:
 
-- Đặt management plane trong vùng truy cập chuyên biệt.
-- Dùng privileged access workstation, bastion hoặc PAM khi phù hợp.
-- Tách danh tính quản trị và danh tính sử dụng hàng ngày.
-- Cấp quyền JIT/JEA và giới hạn theo resource.
-- Yêu cầu xác thực mạnh cho hành động nhạy cảm.
-- Ghi audit event độc lập và cảnh báo khi policy bảo vệ bị thay đổi.
-- Bảo đảm có quy trình khôi phục nếu hệ thống quản trị trung tâm gặp sự cố.
+- Place the management plane in a dedicated access zone.
+- Use privileged access workstations, bastions, or PAM where appropriate.
+- Separate admin identities from daily-use identities.
+- Grant JIT/JEA privileges scoped to resources.
+- Require strong authentication for sensitive actions.
+- Record independent audit events and alert when security policies change.
+- Ensure independent recovery procedures if central management systems fail.
 
-## 10. Hạ tầng dùng chung và điểm tập trung rủi ro
+## 10. Shared Infrastructure and Risk Concentration Points
 
-Một số dịch vụ nội bộ có vai trò nền tảng cho nhiều hệ thống. Khi chúng bị xâm nhập hoặc cấu hình sai, tác động có thể lan rộng.
+Some internal services serve foundational roles across many systems. When compromised or misconfigured, impact can spread widely.
 
-| Dịch vụ dùng chung | Tác động tiềm tàng | Kiểm soát trọng tâm |
+| Shared service | Potential impact | Priority controls |
 |---|---|---|
-| Directory/identity provider | Tài khoản, nhóm, xác thực và federation | MFA, tiering, privileged access, audit |
-| DNS | Định tuyến và phân giải tên dịch vụ | Zone access control, logging, change review |
-| PKI/certificate authority | Cấp chứng thư và danh tính máy | Bảo vệ CA key, issuance policy, revocation |
-| Secrets manager | Cung cấp credential cho workload | Identity-based access, scope, audit và rotation |
-| Backup platform | Khôi phục hoặc xóa bản sao dữ liệu | Tách quyền, immutable backup, MFA và audit |
-| Source control/CI/CD | Thay đổi mã và triển khai | Branch protection, runner isolation, secret scope |
-| Artifact/container registry | Cung cấp package và image | Access control, signing, provenance và scanning |
-| Logging/SIEM | Quan sát và điều tra | Tách quyền quản trị, bảo vệ retention và cảnh báo |
-| Endpoint management/EDR | Quản lý thiết bị và biện pháp phòng thủ | Role separation, tamper protection và audit |
-| Network controller | Thay đổi route, firewall và segmentation | Management isolation, approval và change log |
+| Directory/identity provider | Accounts, groups, authentication, and federation | MFA, tiering, privileged access, audit |
+| DNS | Routing and service name resolution | Zone access control, logging, change review |
+| PKI/certificate authority | Issuing certificates and machine identities | Protect CA keys, issuance policy, revocation |
+| Secrets manager | Supplying credentials to workloads | Identity-based access, scope, audit, and rotation |
+| Backup platform | Restoring or deleting data copies | Separation of duties, immutable backups, MFA, and audit |
+| Source control/CI/CD | Code modifications and deployments | Branch protection, runner isolation, secret scoping |
+| Artifact/container registry | Supplying packages and images | Access control, signing, provenance, and scanning |
+| Logging/SIEM | Visibility and investigation | Admin separation, retention protection, and alerting |
+| Endpoint management/EDR | Managing devices and defenses | Role separation, tamper protection, and audit |
+| Network controller | Modifying routes, firewalls, and segmentation | Management isolation, approval, and change logs |
 
-Ưu tiên các dịch vụ có quyền rộng, phụ thuộc lớn hoặc có thể làm suy giảm nhiều lớp kiểm soát cùng lúc. Cần có phương án dự phòng và khôi phục độc lập cho các thành phần nền tảng.
+Prioritize services with broad permissions, heavy dependencies, or potential to degrade multiple control layers simultaneously. Maintain independent fallback and recovery plans for foundational components.
 
-## 11. Network segmentation và giới hạn di chuyển ngang
+## 11. Network Segmentation and Limiting Lateral Movement
 
-Segmentation chia môi trường thành các vùng có policy giao tiếp khác nhau. Mục tiêu không chỉ là tổ chức subnet mà là giới hạn đường đi giữa các nhóm tài sản theo nhu cầu nghiệp vụ.
+Segmentation divides environments into zones with distinct communication policies. The goal is not merely organizing subnets, but restricting paths between asset groups to business needs.
 
-### Các cách phân đoạn
+### Ways to Segment
 
-- **Network segmentation:** VLAN, subnet, route, firewall, security group và network ACL.
-- **Microsegmentation:** policy ở mức workload, host hoặc identity.
-- **Kubernetes segmentation:** namespace, NetworkPolicy, service account và service mesh policy.
-- **Cloud segmentation:** VPC/VNet, subnet, security group, private endpoint và organization boundary.
-- **Identity segmentation:** tách tài khoản quản trị, workload identity và tenant.
-- **Data segmentation:** quyền truy cập theo database, schema, bucket, record và classification.
+- **Network segmentation:** VLANs, subnets, routes, firewalls, security groups, and network ACLs.
+- **Microsegmentation:** policies at the workload, host, or identity level.
+- **Kubernetes segmentation:** namespaces, NetworkPolicy, service accounts, and service mesh policies.
+- **Cloud segmentation:** VPCs/VNets, subnets, security groups, private endpoints, and organization boundaries.
+- **Identity segmentation:** separating admin accounts, workload identities, and tenants.
+- **Data segmentation:** access rights per database, schema, bucket, record, and classification.
 
-### Thiết kế theo luồng cần thiết
+### Designing Around Required Flows
 
-1. Xác định các service thực sự cần giao tiếp.
-2. Ghi protocol, port, method hoặc operation cần thiết.
-3. Xác định caller identity và destination resource.
-4. Từ chối luồng không có mục đích hoặc owner.
-5. Tách vùng người dùng, server, database, quản trị, backup và build/deploy.
-6. Kiểm tra cả đường IPv4, IPv6, private endpoint và kết nối qua proxy.
-7. Theo dõi flow log và policy hit để phát hiện luồng ngoài dự kiến.
-8. Rà soát ngoại lệ định kỳ và sau thay đổi kiến trúc.
+1. Identify services that genuinely need to communicate.
+2. Document required protocols, ports, methods, or operations.
+3. Identify caller identity and destination resource.
+4. Deny flows lacking purpose or owners.
+5. Separate user, server, database, management, backup, and build/deploy zones.
+6. Check IPv4, IPv6, private endpoints, and proxy paths.
+7. Monitor flow logs and policy hits to spot unintended flows.
+8. Review exceptions periodically and after architectural changes.
 
-Không nên áp dụng segmentation chỉ dựa trên nhãn “internal” hoặc “trusted”. Một service có thể cần gọi database nhưng không cần truy cập management API; một runner có thể triển khai vào namespace cụ thể nhưng không cần quyền quản trị toàn cluster.
+Do not base segmentation merely on "internal" or "trusted" labels. A service might need to call a database without needing access to management APIs; a runner might deploy into a specific namespace without needing cluster-wide admin rights.
 
-## 12. Cloud, container và service mesh
+## 12. Cloud, Containers, and Service Mesh
 
-### Cloud network
+### Cloud Networks
 
-Đánh giá VPC/VNet peering, transit gateway, route table, security group, network ACL, private endpoint và kết nối hybrid. Tìm đường kết nối chồng lấn hoặc quá rộng giữa các account/project. Xác minh tài nguyên nội bộ có bị expose qua load balancer, private link hoặc rule tạm thời không.
+Evaluate VPC/VNet peering, transit gateways, route tables, security groups, network ACLs, private endpoints, and hybrid connections. Look for overlapping or overly broad paths between accounts/projects. Verify whether internal resources are exposed via load balancers, private links, or temporary rules.
 
 ### Kubernetes
 
-Kiểm kê cluster, namespace, node, service, ingress nội bộ, API server, service account, secret và controller. Kiểm tra quyền RBAC, NetworkPolicy, admission control và khả năng workload truy cập metadata hoặc control plane. Namespace không tự động là ranh giới bảo mật nếu network và identity policy không giới hạn.
+Inventory clusters, namespaces, nodes, services, internal ingresses, API server, service accounts, secrets, and controllers. Check RBAC permissions, NetworkPolicy, admission control, and whether workloads can access metadata or the control plane. Namespaces are not automatically security boundaries unless network and identity policies constrain them.
 
-### Service mesh
+### Service Mesh
 
-Service mesh có thể cung cấp mTLS, service identity và policy giữa workload. Cần xác minh enforcement thực sự được bật trên các workload, identity mapping đúng và policy không có rule mặc định cho phép quá rộng. mTLS mã hóa và xác thực peer ở lớp kết nối nhưng không thay thế authorization ở API.
+A service mesh can provide mTLS, service identities, and inter-workload policies. Verify enforcement is genuinely enabled across workloads, identity mappings are accurate, and policies lack overly permissive default rules. mTLS encrypts and authenticates peers at the connection layer, but does not replace API-layer authorization.
 
-### Workload identity
+### Workload Identity
 
-Mỗi workload nên có identity riêng, quyền ngắn hạn và scope tối thiểu. Tránh mount một credential quản trị dùng chung vào nhiều pod hoặc container. Khi workload bị xóa, thu hồi binding và credential tương ứng.
+Each workload should have a dedicated identity, short-lived credentials, and minimal scope. Avoid mounting a shared admin credential into multiple pods or containers. When a workload is deleted, revoke corresponding bindings and credentials.
 
-## 13. CI/CD và đường từ mã nguồn tới production
+## 13. CI/CD and the Path from Source Code to Production
 
-CI/CD là một phần của internal attack surface vì runner, pipeline và deployment controller thường có quyền truy cập source, secrets, registry và môi trường production.
+CI/CD forms part of the internal attack surface because runners, pipelines, and deployment controllers typically access source code, secrets, registries, and production environments.
 
-Các điểm cần kiểm kê:
+Points to inventory:
 
-- Repository, branch protection và quyền merge.
-- Build runner, executor, image và quyền truy cập host.
-- Secret được cấp cho pipeline và phạm vi của từng job.
-- Artifact registry, container registry và package mirror.
-- Signing key, provenance và quy trình xác minh artifact.
-- Deployment identity, cluster role và cloud permission.
-- Approval gate, change record và rollback.
-- Webhook trigger và tích hợp bên ngoài.
+- Repositories, branch protections, and merge permissions.
+- Build runners, executors, images, and host access permissions.
+- Secrets supplied to pipelines and scope of individual jobs.
+- Artifact registries, container registries, and package mirrors.
+- Signing keys, provenance, and artifact verification processes.
+- Deployment identities, cluster roles, and cloud permissions.
+- Approval gates, change records, and rollbacks.
+- Webhook triggers and external integrations.
 
-Biện pháp:
+Measures:
 
-- Tách build identity và deploy identity.
-- Dùng runner ephemeral hoặc cô lập theo mức tin cậy.
-- Không cấp secret production cho job build không cần.
-- Giới hạn pipeline có thể deploy tới môi trường và resource nào.
-- Bảo vệ branch, workflow file và artifact.
-- Xác minh nguồn gốc và chữ ký artifact trước khi triển khai.
-- Ghi audit cho thay đổi pipeline, secret và deployment.
+- Separate build identities from deploy identities.
+- Use ephemeral runners or isolate runners by trust level.
+- Do not supply production secrets to build jobs that do not need them.
+- Restrict which environments and resources pipelines can deploy to.
+- Protect branches, workflow files, and artifacts.
+- Verify artifact provenance and signatures before deployment.
+- Log audit trails for pipeline, secret, and deployment changes.
 
-## 14. Remote access, VPN và nhà cung cấp
+## 14. Remote Access, VPN, and Vendors
 
-VPN thường đưa người dùng hoặc thiết bị vào một vùng mạng nội bộ. Nếu policy cấp quyền quá rộng, một credential bị lộ có thể tạo đường truy cập tới nhiều hệ thống.
+VPNs typically place users or devices inside an internal network zone. If policies grant overly broad access, a single leaked credential can open paths to many systems.
 
-Đánh giá:
+Evaluate:
 
-- VPN profile và nhóm được phép sử dụng.
-- MFA, posture check và trạng thái thiết bị.
-- Split tunnel, route và DNS được cấp.
-- Quyền truy cập theo user, role và ứng dụng.
-- Bastion hoặc jump host cho thao tác quản trị.
-- Session timeout, thiết bị được phép và logging.
-- Quyền của vendor, thời hạn, người bảo trợ nội bộ và quy trình chấm dứt.
-- Khả năng truy cập trực tiếp từ VPN tới database hoặc management plane.
+- VPN profiles and authorized groups.
+- MFA, posture checks, and device health status.
+- Split tunneling, assigned routes, and DNS.
+- Access permissions by user, role, and application.
+- Bastions or jump hosts for administrative operations.
+- Session timeouts, allowed devices, and logging.
+- Vendor rights, expiration dates, internal sponsors, and termination workflows.
+- Direct reachability from VPN to databases or management planes.
 
-Ưu tiên application-level access hoặc ZTNA khi phù hợp với kiến trúc. Dù dùng VPN hay ZTNA, mỗi dịch vụ vẫn cần xác thực, phân quyền và kiểm tra ngữ cảnh; kết nối vào mạng không đồng nghĩa với quyền truy cập mọi tài nguyên.
+Prefer application-level access or ZTNA where suited to the architecture. Whether using VPN or ZTNA, every service still needs authentication, authorization, and context checks; joining a network does not imply permission to access all resources.
 
-## 15. Discovery và kiểm kê nội bộ
+## 15. Internal Discovery and Inventorying
 
-Inventory cần kết hợp nguồn cấu hình, nguồn danh tính và bằng chứng hoạt động. Không một nguồn đơn lẻ nào phản ánh đầy đủ trạng thái.
+Inventories must combine configuration sources, identity sources, and operational evidence. No single source reflects complete state.
 
-### Nguồn dữ liệu
+### Data Sources
 
-- CMDB và service catalog.
-- Cloud asset inventory và network configuration.
-- Directory, IAM, SSO và PAM.
-- DNS, DHCP, IPAM và certificate inventory.
-- Firewall, router, load balancer và flow logs.
-- Kubernetes API, cluster inventory và service mesh.
-- EDR, endpoint management và vulnerability management.
-- CI/CD, source control, artifact registry và deployment logs.
-- Database, message broker, storage và backup catalog.
-- Application logs, tracing và service dependency map.
+- CMDBs and service catalogs.
+- Cloud asset inventories and network configurations.
+- Directories, IAM, SSO, and PAM.
+- DNS, DHCP, IPAM, and certificate inventories.
+- Firewalls, routers, load balancers, and flow logs.
+- Kubernetes APIs, cluster inventories, and service meshes.
+- EDR, endpoint management, and vulnerability management.
+- CI/CD, source control, artifact registries, and deployment logs.
+- Databases, message brokers, storage, and backup catalogs.
+- Application logs, tracing, and service dependency maps.
 
-### Đối chiếu ba góc nhìn
+### Reconciling Three Perspectives
 
-| Góc nhìn | Cho biết | Giới hạn |
+| Perspective | What it shows | Limitation |
 |---|---|---|
-| Declared/configured | Tài sản và luồng được khai báo trong cấu hình | Có thể có cấu hình cũ hoặc không còn hoạt động |
-| Observed/runtime | Tài sản và kết nối thực tế được quan sát | Có thể bỏ sót luồng ít xảy ra hoặc bị chặn |
-| Authorized/identity | Danh tính có quyền truy cập tài sản và hành động nào | Không chứng minh đường mạng hoặc service đang hoạt động |
+| Declared/configured | Assets and flows declared in configuration | May contain stale or inactive configs |
+| Observed/runtime | Actual observed assets and connections | May miss infrequent or blocked flows |
+| Authorized/identity | Which identities hold permissions to access assets and actions | Does not prove network paths or services are active |
 
-Kết hợp cả ba để tìm sai lệch: luồng được cấu hình nhưng không dùng, kết nối thực tế chưa có trong catalog, quyền tồn tại nhưng không còn owner hoặc tài sản hoạt động nhưng chưa được quản lý.
+Combine all three to spot discrepancies: configured flows never used, live connections missing from catalogs, permissions persisting without owners, or active assets unmanaged.
 
-## 16. Controlled discovery và xác minh
+## 16. Controlled Discovery and Verification
 
-Khám phá nội bộ cần có phạm vi, nguồn, thời gian và mức tác động rõ ràng. Việc một hệ thống nằm trong mạng nội bộ không có nghĩa là mọi phép kiểm tra đều được phép.
+Internal discovery requires explicit scope, sources, timing, and impact limits. Just because a system sits inside an internal network does not mean every check is permitted.
 
-Quy trình đề xuất:
+Recommended process:
 
-1. Xác nhận network range, account, subscription, cluster, tenant và ứng dụng thuộc phạm vi.
-2. Xác định nguồn discovery và danh tính dùng để quan sát.
-3. Ưu tiên đọc cấu hình, inventory, flow log và service catalog.
-4. Đối chiếu DNS, IPAM, route, firewall và asset owner.
-5. Xác minh service endpoint bằng phương pháp ít tác động được phê duyệt.
-6. Đối chiếu service-to-service identity và quyền IAM.
-7. Kiểm tra các luồng east-west có mục đích và có log.
-8. Xác định đường truy cập tới management plane, secrets và backup.
-9. Ghi lại kết quả, thời điểm, nguồn và độ tin cậy.
-10. Chuyển phát hiện cho owner và theo dõi khắc phục.
+1. Confirm in-scope network ranges, accounts, subscriptions, clusters, tenants, and applications.
+2. Identify discovery sources and identities used for observation.
+3. Prioritize reading configurations, inventories, flow logs, and service catalogs.
+4. Reconcile DNS, IPAM, routes, firewalls, and asset owners.
+5. Verify service endpoints using approved low-impact methods.
+6. Reconcile service-to-service identities and IAM permissions.
+7. Verify east-west flows have documented purposes and logs.
+8. Identify access paths to management planes, secrets, and backups.
+9. Record results, timestamps, sources, and confidence levels.
+10. Hand off findings to owners and track remediation.
 
-Với kiểm thử chủ động, dùng tài khoản thử, workload thử và cửa sổ đã thống nhất. Tránh quét rộng hoặc tạo tải cao trên hệ thống sản xuất nếu chưa có phê duyệt riêng. Không thử vượt quyền trên dữ liệu thật; có thể xác minh policy bằng cấu hình, test harness hoặc tài nguyên giả lập.
+For active testing, use test accounts, test workloads, and agreed windows. Avoid broad scanning or high-load testing on production systems without explicit approval. Never attempt privilege bypass against real data; verify policies via configurations, test harnesses, or synthetic resources.
 
-## 17. Internal attack path và cách ưu tiên
+## 17. Internal Attack Paths and Prioritization
 
-Không phải mọi tài sản nội bộ đều có mức rủi ro giống nhau. Ưu tiên dựa trên khả năng tiếp cận, mức quyền, độ nhạy cảm dữ liệu, tác động nghiệp vụ và số đường có thể dẫn tới tài sản đó.
+Not all internal assets carry identical risk. Prioritize based on reachability, privilege levels, data sensitivity, business impact, and the number of paths leading to the asset.
 
-### Các yếu tố đánh giá
+### Evaluation Factors
 
-- **Reachability:** tài sản có thể được tiếp cận từ những vùng hoặc identity nào?
-- **Privilege:** caller có thể đọc, sửa, xóa, cấp quyền hoặc thay đổi policy không?
-- **Exposure:** có giao diện quản trị, debug hoặc giao thức cũ không?
-- **Dependency:** bao nhiêu service hoặc hệ thống phụ thuộc vào tài sản?
-- **Data sensitivity:** tài sản lưu hoặc xử lý dữ liệu gì?
-- **Control strength:** authentication, segmentation, encryption và monitoring có hiệu lực không?
-- **Path length:** có bao nhiêu bước từ một điểm khởi đầu thực tế tới tài sản trọng yếu?
-- **Recovery:** backup, rollback và khả năng khôi phục có độc lập không?
+- **Reachability:** from which zones or identities can the asset be reached?
+- **Privilege:** can callers read, modify, delete, grant permissions, or alter policies?
+- **Exposure:** are there admin interfaces, debug endpoints, or legacy protocols?
+- **Dependency:** how many services or systems depend on the asset?
+- **Data sensitivity:** what data does the asset store or process?
+- **Control strength:** are authentication, segmentation, encryption, and monitoring effective?
+- **Path length:** how many steps lie between a realistic starting point and critical assets?
+- **Recovery:** are backups, rollbacks, and restoration capabilities independent?
 
-### Ví dụ xếp ưu tiên
+### Prioritization Examples
 
-| Phát hiện | Tác động tiềm tàng | Ưu tiên xử lý |
+| Finding | Potential impact | Remediation priority |
 |---|---|---|
-| Workload identity có quyền Owner trên toàn cloud project | Một workload bị xâm nhập có thể thay đổi nhiều tài nguyên | Cao |
-| Internal admin console truy cập từ mạng người dùng | Mở rộng đường tiếp cận tới control plane | Cao |
-| CI runner dùng chung secret production | Mã hoặc job không tin cậy có thể lấy credential | Cao |
-| File share cũ không có owner nhưng chứa dữ liệu nhạy cảm | Truy cập và lưu giữ ngoài kiểm soát | Trung bình đến cao tùy dữ liệu |
-| Service test không còn hoạt động nhưng vẫn có route | Điểm truy cập dư thừa và khó quản lý | Theo mức tiếp cận và quyền |
-| Flow giữa hai service đã được xác minh và có scope hẹp | Rủi ro được giới hạn theo thiết kế | Theo dõi và rà soát định kỳ |
+| Workload identity holding Owner role across an entire cloud project | A compromised workload can modify numerous resources | High |
+| Internal admin console reachable from user network | Expands access paths to the control plane | High |
+| CI runner sharing production secrets | Untrusted code or jobs can harvest credentials | High |
+| Unowned legacy file share containing sensitive data | Uncontrolled access and retention | Medium to high depending on data |
+| Inactive test service still retaining routes | Redundant access point hard to manage | Based on reachability and privileges |
+| Verified narrow-scoped flow between two services | Risk bounded by design | Monitor and review periodically |
 
-Một attack path cần có bằng chứng cho từng cạnh: quyền, route, dependency hoặc policy. Không gán mức nghiêm trọng cao chỉ vì một chuỗi có vẻ khả thi trên sơ đồ.
+An attack path requires evidence for every edge: permissions, routes, dependencies, or policies. Do not assign high severity simply because a chain looks plausible on a diagram.
 
-## 18. Biện pháp giảm thiểu theo lớp
+## 18. Layered Mitigations
 
-| Lớp | Biện pháp chính |
+| Layer | Key measures |
 |---|---|
-| Asset management | Inventory, owner, classification, lifecycle và discovery định kỳ |
-| Network | Segmentation, deny-by-default, egress control và flow monitoring |
-| Identity | Unique identity, MFA, JIT, least privilege và credential rotation |
-| Application/API | Authentication, object-level authorization, schema validation và rate limit |
-| Workload | Hardened image, patching, runtime isolation và workload identity |
-| Data | Classification, encryption, access policy, backup isolation và retention |
-| Management plane | Admin network, bastion/PAM, step-up auth và audit |
-| CI/CD | Runner isolation, secret scoping, signed artifacts và deployment approval |
-| Monitoring | Centralized logs, flow logs, EDR, alert và incident response |
-| Governance | Owner, exception expiry, change review và periodic access review |
+| Asset management | Inventory, owners, classification, lifecycle, and periodic discovery |
+| Network | Segmentation, deny-by-default, egress control, and flow monitoring |
+| Identity | Unique identities, MFA, JIT, least privilege, and credential rotation |
+| Application/API | Authentication, object-level authorization, schema validation, and rate limits |
+| Workload | Hardened images, patching, runtime isolation, and workload identities |
+| Data | Classification, encryption, access policies, backup isolation, and retention |
+| Management plane | Admin networks, bastion/PAM, step-up auth, and auditing |
+| CI/CD | Runner isolation, secret scoping, signed artifacts, and deployment approvals |
+| Monitoring | Centralized logs, flow logs, EDR, alerts, and incident response |
+| Governance | Owners, exception expiration, change reviews, and periodic access reviews |
 
-### Zero Trust như nguyên tắc thiết kế
+### Zero Trust as a Design Principle
 
-Zero Trust không có nghĩa là bỏ qua mạng hoặc không tin bất kỳ ai. Nó yêu cầu xác minh rõ danh tính, thiết bị, workload, ngữ cảnh và quyền cho từng truy cập; đồng thời giới hạn phạm vi và giả định rằng một thành phần có thể bị xâm nhập.
+Zero Trust does not mean ignoring networks or trusting no one. It requires explicitly verifying identity, device, workload, context, and permissions for every access request, while bounding scope and assuming a component can be compromised.
 
-Các nguyên tắc thực hành:
+Practical principles:
 
-- Không cấp trust chỉ dựa vào vị trí mạng.
-- Xác thực và phân quyền gần tài nguyên cần bảo vệ.
-- Cấp quyền tối thiểu và theo thời gian cần thiết.
-- Tách các vùng có mức rủi ro khác nhau.
-- Ghi nhận và đánh giá liên tục tín hiệu truy cập.
-- Giảm blast radius khi một danh tính hoặc workload bị xâm nhập.
+- Never grant trust solely based on network location.
+- Authenticate and authorize close to the protected resource.
+- Grant least privilege for only the required duration.
+- Separate zones with different risk profiles.
+- Continuously log and evaluate access signals.
+- Reduce blast radius when an identity or workload is compromised.
 
-## 19. Quản lý ngoại lệ và thay đổi nội bộ
+## 19. Managing Internal Exceptions and Changes
 
-Luồng nội bộ thường được mở vì một dự án, migration hoặc hỗ trợ sự cố. Nếu không có thời hạn, ngoại lệ tạm thời có thể trở thành đường truy cập lâu dài.
+Internal flows are often opened for a project, migration, or incident support. Without expiration dates, temporary exceptions become permanent access paths.
 
-Mỗi ngoại lệ nên có:
+Every exception should record:
 
-- Owner nghiệp vụ và owner kỹ thuật.
-- Nguồn, đích, protocol/port hoặc API operation.
-- Danh tính và phạm vi quyền.
-- Lý do và thời hạn cần thiết.
-- Biện pháp bù trừ và cách giám sát.
-- Người phê duyệt và change/ticket ID.
-- Ngày rà soát và tiêu chí thu hồi.
+- Business owner and technical owner.
+- Source, destination, protocol/port, or API operation.
+- Identity and permission scope.
+- Justification and required duration.
+- Compensating controls and monitoring method.
+- Approver and change/ticket ID.
+- Review date and revocation criteria.
 
-Khi thay đổi subnet, route, peering, IAM, cluster, service account, pipeline hoặc service endpoint, cập nhật inventory và đánh giá attack path liên quan. Không chỉ cập nhật sơ đồ; cần xác minh policy thực tế và owner.
+When modifying subnets, routes, peering, IAM, clusters, service accounts, pipelines, or service endpoints, update inventories and re-evaluate related attack paths. Do not merely update diagrams; verify actual policies and owners.
 
-## 20. Ví dụ áp dụng: đánh giá đường truy cập tới database nội bộ
+## 20. Applied Example: Assessing Access Paths to an Internal Database
 
-Một hệ thống quản lý đơn hàng có web tier, API service, worker và database trong cloud VPC. Ban đầu, nhóm cho phép toàn bộ subnet ứng dụng kết nối tới database vì các workload cùng thuộc một môi trường.
+An order management system has a web tier, API service, worker, and database inside a cloud VPC. Initially, the team permitted the entire application subnet to connect to the database because workloads shared the same environment.
 
-Khi lập bản đồ nội bộ, nhóm xác định:
+During internal mapping, the team identified:
 
-| Nguồn | Đích | Lý do hiện tại | Đánh giá |
+| Source | Destination | Current rationale | Assessment |
 |---|---|---|---|
-| Web tier | API service | Request nghiệp vụ | Cần thiết, giới hạn port và service identity |
-| API service | Database | Đọc/ghi đơn hàng | Cần thiết, scope database/schema rõ |
-| Worker | Database | Đọc trạng thái job | Chỉ cần một số bảng và thao tác |
-| CI runner | Database | Dùng trong một số lần kiểm tra | Không cần truy cập production trực tiếp |
-| Admin workstation | Database | Bảo trì có kiểm soát | Chỉ qua bastion/PAM và cửa sổ được duyệt |
-| Monitoring | Database | Thu thập metric | Chỉ quyền đọc metric, không dùng tài khoản DBA |
+| Web tier | API service | Business requests | Needed; restrict ports and service identity |
+| API service | Database | Read/write orders | Needed; explicitly scope database/schema |
+| Worker | Database | Read job status | Needs only specific tables and operations |
+| CI runner | Database | Used in certain tests | Does not need direct production access |
+| Admin workstation | Database | Controlled maintenance | Only via bastion/PAM and approved windows |
+| Monitoring | Database | Collect metrics | Metric read-only rights only; do not use DBA account |
 
-Nhóm thu hẹp security group theo nguồn/đích cụ thể, tạo danh tính riêng cho API và worker, tách quyền metric khỏi quyền dữ liệu, loại bỏ đường truy cập trực tiếp từ CI runner và yêu cầu truy cập quản trị qua bastion. Flow log được dùng để xác minh không còn kết nối ngoài thiết kế.
+The team narrowed security groups by specific source/destination, created separate identities for API and worker, separated metric permissions from data permissions, removed direct access from CI runners, and required admin access via bastion. Flow logs verified no unintended connections remained.
 
-Trong kiểm tra staging, nhóm xác minh API vẫn hoạt động, worker chỉ truy cập schema cần thiết và tài khoản monitoring không thể đọc dữ liệu nghiệp vụ. Inventory được cập nhật với owner, luồng, identity, policy, bằng chứng và ngày rà soát.
+In staging tests, the team verified the API kept working, the worker accessed only required schemas, and the monitoring account could not read business data. The inventory was updated with owners, flows, identities, policies, evidence, and review dates.
 
-Ví dụ cho thấy một subnet ứng dụng không nên được xem như một danh tính duy nhất. Mỗi workload cần có quyền và đường giao tiếp tương ứng với nhiệm vụ của nó.
+This example shows an application subnet should not be treated as a single identity. Each workload requires permissions and communication paths aligned with its task.
 
-## 21. Chỉ số quản lý internal attack surface
+## 21. Metrics for Managing the Internal Attack Surface
 
-Các chỉ số có thể dùng để theo dõi tiến độ:
+Metrics useful for tracking progress:
 
-- Số tài sản nội bộ có owner và classification.
-- Tỷ lệ service/API có trong catalog và được xác minh runtime.
-- Số luồng east-west chưa có owner hoặc business purpose.
-- Tỷ lệ workload dùng identity riêng và quyền tối thiểu.
-- Số quyền quản trị thường trực và tỷ lệ quyền JIT.
-- Số đường truy cập trực tiếp tới management plane.
-- Số tài khoản/service account không hoạt động hoặc quá hạn.
-- Tỷ lệ vùng mạng có flow logging và policy review.
-- Số ngoại lệ segmentation quá hạn.
-- Thời gian xử lý kết nối hoặc quyền không còn cần.
-- Số attack path tới tài sản trọng yếu đã được xác minh và xử lý.
+- Number of internal assets with owners and classification.
+- Percentage of services/APIs cataloged and runtime-verified.
+- Number of east-west flows lacking owners or business purpose.
+- Percentage of workloads using dedicated identities and least privilege.
+- Count of standing admin privileges vs. JIT privilege ratio.
+- Number of direct access paths to the management plane.
+- Number of inactive or expired accounts/service accounts.
+- Percentage of network zones with flow logging and policy reviews.
+- Number of overdue segmentation exceptions.
+- Time to remediate unneeded connections or permissions.
+- Number of verified and remediated attack paths to critical assets.
 
-Định nghĩa rõ mẫu số, phạm vi và thời điểm. Ví dụ, số luồng east-west chưa có owner chỉ có ý nghĩa nếu inventory và telemetry bao phủ đủ các vùng mạng quan trọng.
+Clearly define denominators, scope, and timing. For instance, the count of unowned east-west flows is meaningful only if inventories and telemetry cover critical network zones.
 
-## 22. Danh sách tự kiểm tra
+## 22. Self-Check List
 
-Trước khi coi internal attack surface đã được quản lý, hãy kiểm tra:
+Before considering the internal attack surface managed, check:
 
-1. Phạm vi có bao gồm mạng người dùng, server, quản trị, cloud, container và đối tác không?
-2. Tài sản, endpoint, service, identity và owner đã được kiểm kê chưa?
-3. Luồng east-west có source, destination, protocol, identity và mục đích không?
-4. Trust boundary có được xác định theo danh tính và quyền, không chỉ theo IP/subnet không?
-5. Internal API có authentication, authorization và schema validation phù hợp không?
-6. Management plane có được tách biệt và giám sát không?
-7. Service account và workload identity có quyền tối thiểu, owner và vòng đời rõ ràng không?
-8. CI/CD, artifact registry và deployment identity có được đưa vào attack path không?
-9. Network segmentation có giới hạn luồng theo nhu cầu và được xác minh bằng flow log không?
-10. VPN, vendor và kết nối từ xa có phạm vi, thời hạn và kiểm soát thiết bị không?
-11. DNS, directory, PKI, secrets, backup và logging có được bảo vệ như dịch vụ nền tảng trọng yếu không?
-12. Controlled discovery có phạm vi, cửa sổ, nguồn và giới hạn tác động không?
-13. Attack path tới dữ liệu hoặc control plane quan trọng có bằng chứng cho từng bước không?
-14. Ngoại lệ và thay đổi có owner, phê duyệt, thời hạn và ngày rà soát không?
-15. Có metric, alert và quy trình xử lý khi một điểm nội bộ bị xâm nhập không?
+1. Does the scope cover user, server, management, cloud, container, and partner networks?
+2. Have assets, endpoints, services, identities, and owners been inventoried?
+3. Do east-west flows specify source, destination, protocol, identity, and purpose?
+4. Are trust boundaries defined by identity and permissions, not just IP/subnet?
+5. Do internal APIs enforce proper authentication, authorization, and schema validation?
+6. Is the management plane isolated and monitored?
+7. Do service accounts and workload identities have least privilege, owners, and clear lifecycles?
+8. Are CI/CD, artifact registries, and deployment identities included in attack paths?
+9. Does network segmentation restrict flows to business need and are they verified with flow logs?
+10. Do VPN, vendor, and remote connections have defined scope, expiration, and device controls?
+11. Are DNS, directories, PKI, secrets, backups, and logging protected as critical foundational services?
+12. Does controlled discovery have defined scope, windows, sources, and impact limits?
+13. Do attack paths to critical data or control planes have evidence for each step?
+14. Do exceptions and changes have owners, approvals, expiration, and review dates?
+15. Are metrics, alerts, and response procedures in place if an internal point is compromised?
 
-Nếu chưa thể trả lời, hãy ghi rõ tài sản, vùng mạng, danh tính, luồng hoặc nguồn dữ liệu cần xác minh và người chịu trách nhiệm. Một internal attack surface inventory hữu ích phải cho biết từ một vị trí và danh tính cụ thể có thể tiếp cận tài sản nào, qua đường nào, với quyền gì và những kiểm soát nào giới hạn tác động khi một thành phần nội bộ bị xâm nhập.
+If any question cannot be answered yet, record the asset, network zone, identity, flow, or data source requiring verification and the accountable person. A useful internal attack surface inventory must show, from a specific position and identity, which assets can be reached, via which paths, with which permissions, and which controls limit impact when an internal component is compromised.

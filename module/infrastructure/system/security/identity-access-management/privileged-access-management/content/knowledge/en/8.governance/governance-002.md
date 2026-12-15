@@ -1,270 +1,270 @@
 # Privileged account standard
 
-**Privileged account standard** là bộ yêu cầu cụ thể mà tổ chức đặt ra để tạo, sử dụng, giám sát và kết thúc vòng đời tài khoản đặc quyền. Standard biến định hướng quản lý truy cập đặc quyền (Privileged Access Management — PAM) thành các điều kiện có thể triển khai và kiểm chứng: tài khoản phải có owner nào, quyền được cấp theo cách nào, credential được bảo vệ ra sao và bằng chứng nào chứng minh kiểm soát đang hoạt động.
+A **privileged account standard** is the specific set of requirements an organization establishes to create, use, monitor, and terminate the lifecycle of privileged accounts. The standard translates Privileged Access Management (PAM) direction into implementable and verifiable conditions: what owner an account must have, how privileges are granted, how credentials are protected, and what evidence proves controls are operating.
 
-Bài học thuộc chương **Governance**, áp dụng cho tài khoản quản trị, tài khoản dịch vụ và truy cập tới hạ tầng nhạy cảm. Nội dung kết nối kiểm kê quyền, least privilege, JIT/JEA, vault, luân chuyển credential, giám sát phiên, kiểm toán và ứng phó sự cố thành một bộ yêu cầu thống nhất.
+This lesson belongs to the **Governance** chapter and applies to administrative accounts, service accounts, and access to sensitive infrastructure. Its content connects entitlement inventory, least privilege, JIT/JEA, vaults, credential rotation, session monitoring, auditing, and incident response into a unified set of requirements.
 
-Các yêu cầu và mã kiểm soát dưới đây là **mẫu phục vụ học tập và thiết kế standard nội bộ**. Chúng không phải một tiêu chuẩn đã được cơ quan bên ngoài ban hành, không thay thế quy định riêng của tổ chức và không giả định một sản phẩm PAM cụ thể.
+The requirements and control IDs below are **samples for learning and internal standard design**. They are not a standard issued by an external authority, do not replace an organization’s own regulations, and do not assume a specific PAM product.
 
-## 1. Standard khác policy và procedure như thế nào?
+## 1. How does a standard differ from a policy and a procedure?
 
-| Loại tài liệu | Câu hỏi chính | Ví dụ |
+| Document type | Primary question | Example |
 | --- | --- | --- |
-| Policy | Tổ chức muốn đạt điều gì và ai có thẩm quyền? | Quyền đặc biệt phải được kiểm soát theo nhu cầu và mức rủi ro |
-| Standard | Yêu cầu tối thiểu nào phải được đáp ứng? | Mọi tài khoản đặc quyền trong phạm vi phải có owner được xác nhận và mục đích sử dụng |
-| Procedure/runbook | Thực hiện yêu cầu bằng những bước nào? | Quy trình onboarding một tài khoản database vào vault |
-| Cấu hình kỹ thuật | Hệ thống thực thi yêu cầu bằng gì? | Chính sách cấp quyền, connector, thời hạn và bộ lọc phiên |
-| Evidence | Điều gì chứng minh đã thực hiện và có hiệu lực? | Hồ sơ phê duyệt, trạng thái quyền trên đích và sự kiện thu hồi |
+| Policy | What does the organization want to achieve and who holds authority? | Special privileges must be controlled according to need and risk |
+| Standard | What minimum requirements must be met? | Every in-scope privileged account must have a confirmed owner and purpose |
+| Procedure/runbook | What steps carry out the requirement? | Process for onboarding a database account into a vault |
+| Technical configuration | How does the system enforce the requirement? | Grant policies, connectors, durations, and session filters |
+| Evidence | What proves execution and effectiveness? | Approval records, target privilege state, and revocation events |
 
-Một yêu cầu như “bảo vệ tài khoản quản trị phù hợp” khó kiểm tra vì không xác định được điều kiện đạt. Một hướng dẫn dài về nút bấm của sản phẩm cũng chưa thay thế standard, vì nó có thể không nói yêu cầu nào là bắt buộc hoặc xử lý thế nào khi không áp dụng được.
+A requirement like “appropriately protect administrative accounts” is difficult to verify because pass criteria are undefined. A lengthy guide on product UI buttons does not replace a standard either, as it may omit which requirements are mandatory or how to handle inapplicable cases.
 
-Một standard hữu ích cần mô tả rõ **phạm vi, điều kiện bắt buộc, trách nhiệm, bằng chứng và cơ chế ngoại lệ**.
+A useful standard must clearly describe **scope, mandatory conditions, accountability, evidence, and exception handling**.
 
-## 2. Xác định phạm vi theo khả năng thực tế
+## 2. Defining scope by actual capability
 
-Tài khoản đặc quyền không chỉ là tài khoản mang tên `root`, `admin` hoặc `administrator`. Đặc quyền được đánh giá theo khả năng có hiệu lực, kể cả quyền gián tiếp qua nhóm, vai trò, ủy quyền hoặc thao tác có thể làm thay đổi cơ chế bảo vệ.
+Privileged accounts are not limited to accounts named `root`, `admin`, or `administrator`. Privilege is assessed by effective capability, including indirect rights through groups, roles, delegation, or operations capable of altering protective mechanisms.
 
-Các khả năng cần xem xét gồm quản trị hệ thống, thay đổi chính sách quyền, cấp credential, cài hoặc nạp mã, đọc dữ liệu nhạy cảm vượt nhiệm vụ thông thường, thay đổi log và kiểm soát thành phần bảo mật.
+Capabilities to consider include system administration, modifying access policies, issuing credentials, installing or loading code, reading sensitive data beyond normal duties, altering logs, and controlling security components.
 
-| Loại tài khoản/danh tính | Ví dụ | Nội dung standard cần bao phủ |
+| Account/identity type | Example | What the standard must cover |
 | --- | --- | --- |
-| Tài khoản quản trị cá nhân | Tài khoản vận hành production của một người | Định danh người dùng, phê duyệt, MFA, JIT và giám sát |
-| Tài khoản cục bộ/tích hợp sẵn | Tài khoản quản trị máy chủ hoặc thiết bị | Kiểm kê, quản lý credential, đường truy cập và khôi phục |
-| Tài khoản dùng chung | Tài khoản mà hệ thống cũ chưa hỗ trợ tách cá nhân | Quy trách nhiệm mỗi lần dùng và ngoại lệ có kiểm soát |
-| Danh tính dịch vụ/workload | Tài khoản job, pipeline, agent | Phụ thuộc, gắn danh tính workload và quyền hẹp |
-| Danh tính quản trị nền tảng | Vai trò quản trị cloud, cluster hoặc ứng dụng | Phạm vi quyền, điều kiện kích hoạt và quyền kế thừa |
-| Tài khoản nhà cung cấp | Truy cập hỗ trợ hoặc bảo trì | Đầu mối bảo trợ, thời hạn và đích được duyệt |
-| Tài khoản khẩn cấp | Break-glass | Điều kiện sử dụng, khả năng khôi phục và xem xét sau dùng |
+| Personal administrative account | One person’s production operations account | Individual identification, approval, MFA, JIT, and monitoring |
+| Local/built-in account | Server or appliance administrative account | Inventory, credential management, access paths, and recovery |
+| Shared account | Account where legacy systems do not yet support individual separation | Per-use accountability and controlled exceptions |
+| Service/workload identity | Job, pipeline, or agent account | Dependencies, workload identity binding, and narrow privileges |
+| Platform admin identity | Cloud, cluster, or application admin role | Privilege scope, activation conditions, and inherited rights |
+| Vendor account | Support or maintenance access | Internal sponsor, timeframe, and approved targets |
+| Emergency account | Break-glass | Usage conditions, recovery capability, and post-use review |
 
-Credential như khóa, token hoặc chứng thư cần được quản lý cùng danh tính và phạm vi quyền liên quan. Một hệ thống không dùng mật khẩu vẫn nằm trong phạm vi nếu danh tính của nó có đặc quyền.
+Credentials such as keys, tokens, or certificates must be governed alongside their associated identity and privilege scope. A passwordless system remains in scope if its identity holds privileges.
 
-Standard phải bao phủ các đường truy cập được phép: qua PAM, API, tự động hóa, console cục bộ và kênh khẩn cấp. Đưa một tài khoản vào vault không tự làm những đường truy cập trực tiếp khác biến mất.
+The standard must cover permitted access paths: through PAM, APIs, automation, local consoles, and emergency channels. Putting an account into a vault does not make other direct access paths disappear.
 
-## 3. Quy ước viết yêu cầu có thể kiểm chứng
+## 3. Conventions for writing verifiable requirements
 
-Trong mẫu của bài học:
+In this lesson’s template:
 
-- **PHẢI:** điều kiện bắt buộc trong phạm vi áp dụng; không đáp ứng cần được xử lý hoặc có ngoại lệ hợp lệ.
-- **NÊN:** thực hành ưu tiên; lựa chọn khác cần có lý do phù hợp.
-- **CÓ THỂ:** phương án được phép nếu đáp ứng các điều kiện liên quan.
+- **MUST:** mandatory condition within scope; non-compliance requires remediation or a valid exception.
+- **SHOULD:** preferred practice; alternatives require appropriate justification.
+- **MAY:** permitted option when related conditions are met.
 
-Không dùng những từ này để che sự mơ hồ. Một yêu cầu nên nêu được đối tượng, kết quả cần đạt và cách xác minh.
+Do not use these keywords to mask ambiguity. A requirement should state the subject, target outcome, and verification method.
 
 ```text
-Mã: PA-01
-Đối tượng: mọi tài khoản đặc quyền thuộc phạm vi
-Yêu cầu: PHẢI có owner hợp lệ đã nhận trách nhiệm và mục đích sử dụng
-Trách nhiệm: account owner xác nhận; đội inventory duy trì liên kết
-Bằng chứng: định danh principal, owner, chấp nhận và thời điểm xác minh
-Xử lý thiếu: ghi trạng thái chưa xác định, điều tra và escalation theo rủi ro
+ID: PA-01
+Scope: every in-scope privileged account
+Requirement: MUST have a valid owner who has accepted responsibility and a stated purpose
+Accountability: account owner confirms; inventory team maintains linkage
+Evidence: principal ID, owner, acceptance, and verification timestamp
+Missing handling: record unknown status, investigate, and escalate by risk
 ```
 
-Những tham số như thời lượng JIT, hạn xem xét hoặc thời gian lưu bằng chứng cần nằm trong profile được phê duyệt, có phiên bản và phù hợp từng nhóm rủi ro. Standard không nên để một giá trị quan trọng là “tùy cấu hình mặc định” mà không xác định ai chịu trách nhiệm chọn và kiểm tra nó.
+Parameters such as JIT duration, review period, or evidence retention belong in approved, versioned profiles tailored to each risk tier. A standard should not leave critical values to “whatever the default configuration is” without specifying who is responsible for choosing and verifying them.
 
-## 4. Vai trò và quyền ra quyết định
+## 4. Roles and decision-making authority
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical responsibilities |
 | --- | --- |
-| Chủ sở hữu standard | Duy trì yêu cầu, phạm vi, phiên bản và lịch xem xét |
-| Account owner | Xác nhận nhu cầu tồn tại, mục đích và vòng đời tài khoản |
-| Resource owner | Phê duyệt điều kiện tác động lên tài nguyên thuộc thẩm quyền |
-| Technical owner | Hiểu phụ thuộc, thiết kế thay đổi và khôi phục |
-| Đội IAM/PAM | Triển khai các cơ chế quản lý được giao, lưu trạng thái và sự kiện |
-| Security/đội ứng phó | Đánh giá kiểm soát, theo dõi rủi ro và phối hợp sự cố |
-| Người có thẩm quyền chấp nhận rủi ro | Quyết định ngoại lệ trong phạm vi được ủy quyền |
-| Bên kiểm tra độc lập | Đánh giá bằng chứng và mức đáp ứng với độ độc lập phù hợp |
+| Standard owner | Maintain requirements, scope, versions, and review schedule |
+| Account owner | Confirm existence need, purpose, and account lifecycle |
+| Resource owner | Approve conditions affecting resources under their authority |
+| Technical owner | Understand dependencies, design changes, and recovery |
+| IAM/PAM team | Deploy assigned management mechanisms, store state and events |
+| Security/response team | Assess controls, monitor risk, and coordinate incidents |
+| Risk acceptance authority | Decide exceptions within delegated authority |
+| Independent assessor | Evaluate evidence and compliance with appropriate independence |
 
-Ownership không tự cấp quyền đăng nhập hoặc đọc secret. Người vận hành vault cũng không mặc nhiên có thẩm quyền xác nhận nhu cầu nghiệp vụ của mọi tài khoản được lưu trong đó.
+Ownership does not automatically grant permission to log in or read secrets. Vault operators likewise do not by default hold authority to validate business need for every stored account.
 
-Cần phân tách người yêu cầu, người phê duyệt và người thực thi ở các điểm có xung đột theo chính sách. Nếu một người giữ nhiều vai trò, standard phải xác định kiểm soát bổ sung thay vì để người đó tự phê duyệt toàn bộ quyền của mình.
+Requesters, approvers, and implementers must be separated at conflict points defined by policy. If one person holds multiple roles, the standard must specify compensating controls rather than allowing that person to self-approve all their own privileges.
 
-## 5. Nhóm yêu cầu về inventory và vòng đời
+## 5. Inventory and lifecycle requirements
 
-### PA-01 — Định danh, owner và tài sản liên quan
+### PA-01 — Identification, owner, and related assets
 
-Mỗi tài khoản đặc quyền PHẢI có bản ghi kiểm kê liên kết đúng principal nguồn, realm/tenant, loại tài khoản, mục đích, account owner và tài nguyên chịu tác động quyền.
+Every privileged account MUST have an inventory record linking the source principal, realm/tenant, account type, purpose, account owner, and resources affected by the privilege.
 
-Tên tài khoản hoặc IP không đủ làm định danh duy nhất. Cần phân biệt nơi định nghĩa principal, tài nguyên nơi quyền có hiệu lực và workload sử dụng credential. Owner phải hợp lệ, đã nhận trách nhiệm và có đường dự phòng/escalation.
+Account name or IP alone is insufficient as a unique identifier. Distinguish where the principal is defined, the resources where privileges take effect, and workloads using the credential. The owner must be valid, have accepted responsibility, and have a backup/escalation path.
 
-**Bằng chứng:** dữ liệu nguồn, định danh ổn định, chấp nhận ownership, liên kết asset và mốc xác minh. Chỉ có tên owner trong một bảng chưa chứng minh trách nhiệm đã được nhận.
+**Evidence:** source data, stable identifier, ownership acceptance, asset linkage, and verification timestamp. Having an owner’s name in a table alone does not prove responsibility has been accepted.
 
-### PA-02 — Tạo và thay đổi có thẩm quyền
+### PA-02 — Authorized creation and modification
 
-Tạo tài khoản, thay đổi phạm vi quyền và thay đổi điều kiện sử dụng PHẢI có yêu cầu và quyết định đúng thẩm quyền, gắn với mục đích và tài nguyên cụ thể. Tài khoản mới không được mặc nhiên nhận quyền rộng hoặc nhận lại toàn bộ quyền của tài khoản mẫu nếu chưa có lý do.
+Account creation, privilege scope changes, and usage condition changes MUST have a properly authorized request and decision tied to a specific purpose and resource. New accounts must not inherit broad rights or full rights of a template account by default without justification.
 
-Mẫu cấu hình, image và tự động hóa provisioning cũng thuộc phạm vi kiểm soát thay đổi, vì chúng có thể tạo đặc quyền hàng loạt.
+Configuration templates, images, and provisioning automation also fall under change control because they can generate privileges at scale.
 
-**Bằng chứng:** yêu cầu, người phê duyệt, phạm vi được duyệt, phiên bản cấu hình và trạng thái thực tế sau triển khai.
+**Evidence:** request, approver, approved scope, configuration version, and actual post-deployment state.
 
-### PA-03 — Xem xét và kết thúc vòng đời
+### PA-03 — Review and lifecycle termination
 
-Quyền và nhu cầu tài khoản PHẢI được xem xét theo lịch đã phê duyệt và khi có sự kiện như nghỉ việc, chuyển nhiệm vụ, đổi owner, ngừng ứng dụng hoặc thay đổi tài nguyên.
+Account privileges and need MUST be reviewed on an approved schedule and upon events such as termination, role change, owner change, application retirement, or resource modification.
 
-Khi hết nhu cầu, PHẢI có quyết định và thực hiện thu hồi các đường quyền, credential và phiên liên quan theo khả năng nền tảng. Không chỉ xóa bản ghi inventory hoặc chuyển một ticket sang trạng thái hoàn tất.
+When need ends, a decision MUST be made and revocation executed across relevant entitlement paths, credentials, and sessions according to platform capability. Do not merely delete an inventory record or mark a ticket complete.
 
-Với tài khoản phát hiện chưa rõ owner, phải ghi nhận thiếu sót và xử lý theo rủi ro cùng phụ thuộc vận hành. Không giữ mãi trạng thái “đang điều tra”, nhưng cũng không tự vô hiệu hóa mọi tài khoản production khi chưa đánh giá tác động và thẩm quyền cần thiết.
+For discovered accounts without a clear owner, record the gap and address it based on risk and operational dependencies. Do not leave them permanently “under investigation,” nor blindly disable production accounts without assessing impact and required authority.
 
-**Bằng chứng:** lần xem xét, quyết định vòng đời, xử lý phụ thuộc và xác nhận quyền không còn hiệu lực trên phạm vi đích liên quan.
+**Evidence:** review event, lifecycle decision, dependency handling, and confirmation that privileges are no longer effective across relevant targets.
 
-## 6. Nhóm yêu cầu về phạm vi và thời gian quyền
+## 6. Scope and duration requirements
 
-### PA-04 — Least privilege và JEA
+### PA-04 — Least privilege and JEA
 
-Tài khoản PHẢI chỉ có các capability và phạm vi tài nguyên cần cho nhiệm vụ được duyệt. Việc đánh giá PHẢI xét quyền hiệu lực, bao gồm nhóm, vai trò, kế thừa và khả năng mở rộng quyền gián tiếp liên quan.
+Accounts MUST possess only the capabilities and resource scope required for the approved task. Assessment MUST examine effective permissions, including groups, roles, inheritance, and relevant indirect privilege escalation paths.
 
-Nếu tác vụ chỉ cần nạp lại một dịch vụ, không nên cấp shell quản trị toàn máy như quyền thông thường. Với cơ chế giới hạn lệnh, phải kiểm soát tham số, đích, cấu hình và phụ thuộc có thể thay đổi ý nghĩa của lệnh.
+If a task only requires reloading a service, do not grant a full-machine administrative shell as normal access. With command-restriction mechanisms, control parameters, targets, configurations, and dependencies that could alter command semantics.
 
-**Bằng chứng:** hợp đồng tác vụ/quyền, chính sách trên đích và kiểm tra các biến thể ngoài phạm vi trong môi trường được phép. Tên role có chữ “limited” không phải bằng chứng quyền đã hẹp.
+**Evidence:** task/privilege contract, target policy, and verification of out-of-scope variants in an authorized environment. A role name containing “limited” is not proof that privileges are narrow.
 
-### PA-05 — JIT và quyền thường trực
+### PA-05 — JIT and standing privileges
 
-Quyền đặc biệt của người dùng NÊN được kích hoạt theo nhu cầu và có giới hạn thời gian khi nền tảng đáp ứng. Mọi quyền thường trực còn lại PHẢI có lý do, owner và cơ chế xem xét theo mức rủi ro.
+User special privileges SHOULD be activated on demand and time-bounded where platforms support it. Any remaining standing privileges MUST have justification, an owner, and a risk-based review mechanism.
 
-Standard phải phân biệt quyền eligible, quyền đang hoạt động và quyền đã thu hồi. Thời hạn JIT phải được áp dụng tại những điểm thực thi liên quan; đóng cửa sổ PAM không tự chứng minh token hoặc phiên trên đích đã hết quyền.
+The standard must distinguish eligible, active, and revoked privileges. JIT deadlines must be enforced at relevant execution points; closing a PAM window does not prove target tokens or sessions have lost privilege.
 
-**Bằng chứng:** điều kiện kích hoạt, phê duyệt khi cần, khoảng hiệu lực thực tế, kết quả thu hồi và các trường hợp tồn dư/chưa xác định.
+**Evidence:** activation conditions, approval when required, actual validity window, revocation outcome, and residual/unverified cases.
 
-### PA-06 — Danh tính sử dụng và phân tách nhiệm vụ
+### PA-06 — Execution identity and segregation of duties
 
-Người thực hiện PHẢI được nhận diện qua danh tính riêng khi nền tảng hỗ trợ. Hoạt động quản trị của con người NÊN được tách khỏi hoạt động làm việc thông thường theo thiết kế của tổ chức.
+Performers MUST be identified via individual identities where platforms support it. Human administrative activity SHOULD be separated from routine daily work according to organizational design.
 
-Không cho người yêu cầu tự thay owner, đích, nhãn môi trường hoặc người phê duyệt để vượt điều kiện cấp quyền. Danh tính dịch vụ không được dùng như một cách đăng nhập quản trị cá nhân ngoài mục đích được duyệt.
+Prevent requesters from modifying owners, targets, environment labels, or approvers to bypass authorization conditions. Service identities must not be used as personal administrative login paths outside approved purposes.
 
-**Bằng chứng:** ánh xạ danh tính, quy tắc phê duyệt, quyền sửa metadata/chính sách và sự kiện sử dụng thực tế.
+**Evidence:** identity mapping, approval rules, permissions to edit metadata/policies, and actual usage events.
 
-## 7. Nhóm yêu cầu về xác thực và credential
+## 7. Authentication and credential requirements
 
-### PA-07 — Xác thực phù hợp loại chủ thể
+### PA-07 — Subject-appropriate authentication
 
-Truy cập quản trị tương tác của con người PHẢI sử dụng cơ chế xác thực mạnh theo profile đã phê duyệt. Mẫu standard yêu cầu MFA cho đường quản trị tương tác khi nền tảng hỗ trợ; trường hợp không hỗ trợ phải được đánh giá và xử lý bằng cơ chế ngoại lệ cùng kiểm soát bù.
+Human interactive administrative access MUST use strong authentication per an approved profile. The sample standard requires MFA for interactive administrative paths where supported; unsupported cases must be evaluated and handled via exception mechanisms with compensating controls.
 
-NÊN ưu tiên phương thức chống phishing phù hợp khả năng nền tảng và yêu cầu vận hành. Không coi việc đã xác thực ở giao diện PAM là đủ nếu một đường truy cập trực tiếp tới đích vẫn chỉ cần credential yếu.
+Phishing-resistant methods SHOULD be prioritized according to platform capability and operational needs. Do not treat authentication at the PAM UI as sufficient if a direct access path to the target still requires only weak credentials.
 
-Workload không tương tác cần được xác thực bằng cơ chế dành cho máy, gắn đúng workload và ngữ cảnh tin cậy. Không áp dụng máy móc yêu cầu nhập mã MFA của con người cho job tự động; cũng không coi token có tên pipeline do phía gọi tự khai là bằng chứng danh tính.
+Non-interactive workloads must authenticate using machine-appropriate mechanisms bound to the true workload and trusted context. Do not mechanically apply human MFA prompts to automated jobs; nor treat a caller-asserted pipeline name token as proof of identity.
 
-**Bằng chứng:** cấu hình xác thực, điều kiện liên kết danh tính, các đường truy cập trong phạm vi và kiểm tra phù hợp với từng loại chủ thể.
+**Evidence:** authentication configuration, identity binding conditions, in-scope access paths, and verification appropriate to each subject type.
 
-### PA-08 — Bảo vệ và cấp phát secret
+### PA-08 — Secret protection and issuance
 
-Credential đặc quyền PHẢI được quản lý trong cơ chế được phê duyệt, như vault hoặc hệ thống cấp credential/danh tính workload tương đương. Không lưu secret trong mã nguồn, ticket, tài liệu inventory, log hoặc tệp chia sẻ không được bảo vệ.
+Privileged credentials MUST be managed in an approved mechanism, such as a vault or equivalent credential/workload identity issuer. Do not store secrets in source code, tickets, inventory documents, logs, or unprotected shared files.
 
-Quyền xem, cấp phát, thay đổi và khôi phục secret phải được phân quyền riêng. NÊN sử dụng cơ chế cấp phiên hoặc cấp credential hẹp mà không tiết lộ secret dài hạn cho người gọi khi thiết kế hỗ trợ.
+Permissions to view, issue, modify, and recover secrets must be separately authorized. Session brokering or narrowly scoped credential issuance without exposing long-lived secrets to callers SHOULD be used when supported by the design.
 
-PHẢI kiểm soát cả credential của chính connector, tài khoản quản trị vault và phương án khôi phục. Tập trung secret vào vault làm tăng tầm quan trọng của việc bảo vệ nền tảng này; nó không tự giảm quyền vốn có của tài khoản trên đích.
+Credentials of connectors themselves, vault admin accounts, and recovery mechanisms MUST also be controlled. Centralizing secrets in a vault increases the importance of protecting that platform; it does not inherently reduce the underlying privileges of accounts at the target.
 
-**Bằng chứng:** nguồn quản lý secret, chính sách truy cập, sự kiện cấp phát đã lọc dữ liệu nhạy cảm và cấu hình các bên có thể đọc hoặc thay đổi secret.
+**Evidence:** secret management source, access policies, sanitized issuance events, and configuration of who may read or change secrets.
 
-### PA-09 — Luân chuyển, hết hạn và phụ thuộc
+### PA-09 — Rotation, expiration, and dependencies
 
-Mỗi loại credential PHẢI có chính sách vòng đời phù hợp với mức rủi ro và khả năng nền tảng: cấp mới, thời hạn nếu có, điều kiện luân chuyển, thu hồi và khôi phục.
+Each credential type MUST have a lifecycle policy aligned with risk and platform capability: issuance, lifetime if applicable, rotation conditions, revocation, and recovery.
 
-Không dùng một chu kỳ đổi mật khẩu giống nhau cho mọi chủ thể rồi coi đó là toàn bộ quản lý credential. Cần xử lý theo loại credential và tình huống, đặc biệt khi có lộ lọt, thay đổi người được biết secret hoặc không còn nhu cầu sử dụng.
+Do not apply a single identical password-change interval to every subject and call it complete credential management. Handle by credential type and situation, especially upon suspected exposure, change in who knows the secret, or end of need.
 
-Với tài khoản dịch vụ, PHẢI đánh giá consumer, cache, kết nối dài hạn và khả năng cập nhật trước luân chuyển theo kế hoạch. Nếu credential cũ và mới cùng được chấp nhận trong giai đoạn chuyển đổi, phải có giới hạn, theo dõi và xác nhận kết thúc giai đoạn đó.
+For service accounts, consumers, caches, long-lived connections, and update feasibility MUST be evaluated before planned rotation. If old and new credentials are concurrently accepted during transition, impose limits, monitoring, and confirmation when the transition ends.
 
-Token hết hạn ngắn nhưng được tự động tái cấp vô hạn cho cùng một quyền vẫn có thể duy trì khả năng đặc quyền thường trực. Cần xem xét đồng thời chính sách cấp lại và quyền của danh tính nguồn.
+Short-lived tokens automatically reissued indefinitely for the same privileges can still sustain standing privileged capability. Both reissuance policy and source identity permissions must be examined.
 
-**Bằng chứng:** chính sách theo loại credential, danh sách phụ thuộc đã biết, kết quả cấp/luân chuyển/thu hồi và kiểm tra trạng thái thực tế. Sự kiện “rotation requested” không chứng minh credential cũ đã mất tác dụng.
+**Evidence:** per-credential-type policy, known dependency list, issuance/rotation/revocation outcomes, and actual state checks. A “rotation requested” event does not prove the old credential is invalidated.
 
-## 8. Nhóm yêu cầu về giám sát, bằng chứng và thu hồi
+## 8. Monitoring, evidence, and revocation requirements
 
-### PA-10 — Quy trách nhiệm và giám sát hành động
+### PA-10 — Accountability and action monitoring
 
-Hoạt động đặc quyền PHẢI tạo bằng chứng đủ để liên kết chủ thể yêu cầu, principal thực thi, tài nguyên đích, thời gian, quyền hoặc hành động và kết quả trong phạm vi hệ thống hỗ trợ.
+Privileged activity MUST generate sufficient evidence to link the requesting subject, execution principal, target resource, time, privilege or action, and outcome within system capabilities.
 
-Đối với phiên tương tác, profile cần quy định mức giám sát và ghi phiên phù hợp. Đối với API hoặc workload, sự kiện thao tác có cấu trúc và log trên đích có thể quan trọng hơn video màn hình. Không yêu cầu ghi mọi đầu vào một cách mù quáng vì có thể thu cả secret và dữ liệu không cần thiết.
+For interactive sessions, profiles must define appropriate monitoring and session recording levels. For APIs or workloads, structured operation events and target logs may matter more than screen video. Do not blindly record all inputs, as doing so may capture secrets and unnecessary data.
 
-PHẢI bảo vệ bằng chứng khỏi sửa hoặc xóa trái phép, kiểm soát người được xem, chuẩn hóa thời gian và áp dụng chính sách lưu giữ đã được tổ chức xác định. Thời gian lưu phải được chọn theo nhu cầu điều tra, vận hành và các yêu cầu áp dụng, không tự coi một con số trong ví dụ là nghĩa vụ chung.
+Evidence MUST be protected from unauthorized modification or deletion, with controlled viewer access, synchronized time, and retention per organizationally defined policies. Retention periods must be chosen based on investigation, operational, and applicable requirements, rather than treating an example number as a universal obligation.
 
-Các dấu hiệu như truy cập ngoài đích được duyệt, hành vi ngoài hợp đồng tác vụ, hoạt động bất thường của tài khoản dịch vụ hoặc sử dụng break-glass cần có nơi tiếp nhận và quy trình xử lý. Có log nhưng không có đầu mối xem xét là một khoảng trống vận hành.
+Indicators such as access outside approved targets, out-of-contract behavior, anomalous service account activity, or break-glass use require designated intake and handling processes. Having logs with no reviewer is an operational gap.
 
-**Bằng chứng:** sự kiện có mã tương quan, log tại đích, cấu hình bảo vệ/lưu giữ, cảnh báo và hồ sơ xử lý tương ứng.
+**Evidence:** correlated events, target logs, protection/retention settings, alerts, and corresponding handling records.
 
-### PA-11 — Thu hồi hiệu lực và ứng phó sự cố
+### PA-11 — Effective revocation and incident response
 
-PHẢI có cơ chế thu hồi theo thời hạn và theo sự kiện, cùng quy trình xử lý khi nghi credential bị lộ hoặc tài khoản bị lạm dụng. Cần xác định ai được quyết định, ai thực hiện và cách cân nhắc ảnh hưởng dịch vụ.
+Time-based and event-based revocation mechanisms MUST exist alongside procedures for suspected credential exposure or account misuse. Specify who decides, who executes, and how service impact is weighed.
 
-Thu hồi cần xét nhóm/role, credential thứ cấp, token đã phát hành, phiên dài hạn và các đường truy cập khác có liên quan. Không khẳng định đã chặn toàn bộ chỉ vì một tài khoản bị khóa ở nguồn quản lý.
+Revocation must examine group/role memberships, secondary credentials, issued tokens, long-lived sessions, and other related access paths. Do not claim total blockage merely because an account is locked in the management store.
 
-Nếu chưa xác nhận được kết quả, PHẢI ghi trạng thái chưa xác định và tiếp tục xử lý. Hết thời gian chờ không chứng minh thao tác chưa xảy ra; tự thử lại có thể tạo tác động lặp hoặc gián đoạn thêm.
+When outcomes cannot be confirmed, an unverified state MUST be recorded and follow-up continued. A timeout does not prove an action did not occur; blind retries may cause repeated impacts or further disruption.
 
-**Bằng chứng:** mốc yêu cầu thu hồi, mốc mất quyền được xác nhận, phạm vi kiểm tra, phần tồn dư và hồ sơ ứng phó. Chỉ số độ trễ thu hồi phải phân biệt trường hợp đã xác nhận với trường hợp chưa biết kết quả.
+**Evidence:** revocation request timestamp, confirmed loss-of-access timestamp, verification scope, residual items, and response records. Revocation latency metrics must distinguish confirmed cases from unknown outcomes.
 
-## 9. Yêu cầu bổ sung theo loại tài khoản
+## 9. Additional requirements by account type
 
-### 9.1. Tài khoản dùng chung
+### 9.1. Shared accounts
 
-NÊN thay bằng danh tính cá nhân hoặc ủy quyền theo tác vụ khi khả thi. Nếu còn phải dùng chung, PHẢI có lý do, owner, tập người được phép và cơ chế quy trách nhiệm mỗi lần dùng.
+SHOULD be replaced by individual identities or task-based delegation where feasible. Where sharing remains necessary, there MUST be a justification, owner, authorized user set, and per-use accountability mechanism.
 
-Cần xác định cách checkout/cấp phiên, quy tắc sử dụng đồng thời, điều kiện xử lý credential sau dùng và khả năng truy cập trực tiếp ngoài PAM. Một log chỉ ghi tên `admin_shared` mà không xác định được người sử dụng chưa đáp ứng mục tiêu quy trách nhiệm.
+Define checkout/session issuance, concurrency rules, post-use credential handling, and direct access possibilities outside PAM. A log recording only `admin_shared` without identifying the user does not meet accountability goals.
 
-### 9.2. Danh tính dịch vụ và tự động hóa
+### 9.2. Service and automation identities
 
-PHẢI có owner, workload liên quan, mục đích và phạm vi quyền. Không cho phép sử dụng tương tác ngoài nhiệm vụ đã duyệt; nếu nền tảng hỗ trợ, thực thi giới hạn đó bằng cấu hình thay vì chỉ ghi trong tài liệu.
+MUST have an owner, associated workload, purpose, and privilege scope. Interactive use outside approved tasks is not permitted; where platforms support it, enforce that restriction via configuration rather than documentation alone.
 
-NÊN ưu tiên danh tính workload và credential có vòng đời phù hợp, tránh phân phối secret quản trị rộng cho nhiều job. Khi nhiều workload dùng chung một tài khoản, cần đánh giá việc tách danh tính để giảm phụ thuộc và cải thiện quy trách nhiệm.
+Workload identities and appropriate credential lifecycles SHOULD be prioritized, avoiding distributing broad admin secrets to many jobs. When multiple workloads share one account, evaluate splitting identities to reduce dependencies and improve accountability.
 
-Quyền thay đổi pipeline, script, image hoặc cấu hình có thể là đường để sử dụng đặc quyền của workload. Standard cần đưa những thành phần đó vào phạm vi kiểm soát thay đổi và phân tách quyền liên quan.
+Permissions to modify pipelines, scripts, images, or configurations can serve as paths to exercise workload privileges. The standard must bring those components into change control and related privilege separation.
 
-### 9.3. Tài khoản nhà cung cấp
+### 9.3. Vendor accounts
 
-PHẢI có bên bảo trợ trong tổ chức, công việc, người dùng thực tế, phạm vi tài nguyên và điều kiện kết thúc. Thời hạn hợp tác không tự được chuyển thành quyền truy cập liên tục tới mọi hệ thống.
+MUST have an internal organizational sponsor, task, actual human users, resource scope, and termination conditions. Partnership duration does not automatically convert into continuous access to all systems.
 
-Cấp quyền theo nhiệm vụ và thời gian phù hợp, giám sát theo profile, xem xét lại khi nhân sự hoặc công việc thay đổi. Đầu mối nhà cung cấp không phải người duy nhất có thẩm quyền phê duyệt quyền trên tài nguyên của tổ chức.
+Grant access per task and appropriate timeframe, monitor per profile, and review when personnel or work changes. Vendor contacts are not the sole authority for approving access to organizational resources.
 
-### 9.4. Tài khoản break-glass
+### 9.4. Break-glass accounts
 
-PHẢI có điều kiện sử dụng, người có thẩm quyền, cơ chế lấy quyền/credential, đầu mối dự phòng, bằng chứng và xem xét sau sử dụng. Quyền khẩn cấp không được trở thành cách vận hành thường ngày để bỏ qua quy trình.
+MUST have activation conditions, authorized roles, privilege/credential retrieval mechanisms, backup contacts, evidence, and post-use review. Emergency access must not become routine operations to bypass procedures.
 
-Thiết kế cần xét tình huống IAM/PAM thông thường không khả dụng, nhưng vẫn bảo vệ secret và khả năng quy trách nhiệm. Cần kiểm tra phương án khôi phục theo kế hoạch được phép, tránh để quy trình chỉ tồn tại trên giấy.
+Design must address scenarios where normal IAM/PAM is unavailable while still protecting secrets and accountability. Test recovery plans on an authorized schedule rather than leaving procedures on paper.
 
-Sau sử dụng phải xem lại lý do, thao tác, phạm vi, kết quả và các quyền hoặc credential cần xử lý. Một tài khoản break-glass giữ quyền thường trực vẫn phải xuất hiện trong kiểm kê standing privilege, dù được phân tích riêng theo mục đích.
+Post-use review must examine rationale, actions, scope, outcomes, and credentials or privileges requiring handling. A break-glass account holding permanent rights must still appear in standing privilege inventories, even if analyzed separately by purpose.
 
-## 10. Khi thành phần kiểm soát bị lỗi
+## 10. When control components fail
 
-Standard PHẢI xác định hành vi khi IAM, vault, PAM, hệ thống phê duyệt hoặc kho kiểm toán không khả dụng. Không để hành vi mặc định không được xem xét quyết định việc cấp quyền.
+The standard MUST define behavior when IAM, vault, PAM, approval systems, or audit stores are unavailable. Do not leave unexamined default behavior to govern privilege issuance.
 
-| Tình huống | Điều cần quy định |
+| Situation | What must be specified |
 | --- | --- |
-| Không xác minh được danh tính hoặc phạm vi quyền | Không tự cấp quyền mới dựa trên dữ liệu do phía gọi tự khai |
-| Nguồn phê duyệt không truy cập được | Cách từ chối, trì hoãn hoặc sử dụng đường khẩn cấp đúng thẩm quyền |
-| Kho bằng chứng gián đoạn | Khi nào phải chặn thao tác mới, khi nào được dùng bộ đệm bền vững có kiểm soát |
-| Không xác nhận được thu hồi | Giữ trạng thái chưa xác định, tăng theo dõi và escalation |
-| Vault không cấp được credential | Dừng/trì hoãn hoặc kích hoạt phương án khôi phục đã được duyệt |
+| Identity or privilege scope unverifiable | Do not auto-grant new access based on caller-asserted data |
+| Approval source unreachable | How to deny, defer, or invoke authorized emergency paths |
+| Evidence store disrupted | When new operations must be blocked versus when controlled durable buffering is permitted |
+| Revocation unconfirmed | Retain unverified state, increase monitoring, and escalate |
+| Vault unable to issue credentials | Halt/defer or activate approved recovery plan |
 
-Nếu dùng bộ đệm bằng chứng, phải quy định bảo vệ, dung lượng, giới hạn thời gian, chống mất dữ liệu và đối soát sau khôi phục. Không coi việc bỏ log là một lựa chọn do người yêu cầu tự bật.
+If evidence buffering is used, define protection, capacity, time limits, data-loss prevention, and post-recovery reconciliation. Do not treat dropping logs as a requester-toggleable option.
 
-Đường khẩn cấp cần điều kiện riêng và được xem xét sau sự kiện. Nó không phải cờ `skip-controls` cho mọi phiên khi hệ thống gặp lỗi.
+Emergency paths require separate conditions and post-event review. They are not a `skip-controls` flag for every session during system faults.
 
-## 11. Ngoại lệ có thời hạn
+## 11. Time-bounded exceptions
 
-### PA-12 — Quản lý ngoại lệ và rủi ro còn lại
+### PA-12 — Exception and residual risk management
 
-Trường hợp chưa đáp ứng yêu cầu PHẢI được ghi nhận với mã kiểm soát, tài khoản/tài nguyên, lý do, rủi ro, kiểm soát bù, người có thẩm quyền quyết định, thời hạn và kế hoạch xử lý.
+Cases not meeting requirements MUST be documented with control IDs, accounts/resources, rationale, risk, compensating controls, authorized decision-maker, expiration, and remediation plan.
 
 ```text
-Mã ngoại lệ: EX-204
-Yêu cầu liên quan: PA-07, PA-09
-Phạm vi: tài khoản cục bộ trên một thiết bị legacy xác định
-Lý do: chưa hỗ trợ cơ chế xác thực/cấp credential theo profile mục tiêu
-Kiểm soát bù: giới hạn nguồn kết nối, cấp phiên có kiểm soát, tăng giám sát
-Owner xử lý: đầu mối được chỉ định
-Chấp nhận rủi ro: người đúng thẩm quyền theo chính sách tổ chức
-Hạn hiệu lực và mốc xem xét: được ghi trong hồ sơ đã duyệt
-Kế hoạch: nâng cấp hoặc thay thế, kèm kiểm tra lại sau thay đổi
+Exception ID: EX-204
+Related requirements: PA-07, PA-09
+Scope: local account on a specified legacy device
+Reason: does not yet support authentication/credential issuance per target profile
+Compensating controls: source connection restriction, controlled session issuance, heightened monitoring
+Remediation owner: designated contact
+Risk acceptance: authorized authority per organizational policy
+Validity and review milestone: recorded in approved record
+Plan: upgrade or replace, with re-verification after change
 ```
 
-Đây là mẫu hồ sơ, không phải một ngoại lệ đã được phê duyệt. Kiểm soát bù cần được kiểm chứng và không mặc nhiên tương đương yêu cầu bị thiếu.
+This is a record template, not an approved exception. Compensating controls must be verified and are not automatically equivalent to the missing requirement.
 
-Người vận hành không tự có quyền chấp nhận mọi rủi ro chỉ vì họ cần hệ thống tiếp tục chạy. Gia hạn ngoại lệ cần quyết định mới hoặc quy trình xem xét được định nghĩa; không tự động gia hạn vô hạn.
+Operators do not hold authority to accept arbitrary risk simply to keep systems running. Exception renewal requires a new decision or defined review process; do not auto-renew indefinitely.
 
-Khi ngoại lệ hết hạn, phải có escalation và quyết định xử lý theo rủi ro, phụ thuộc và thẩm quyền. Không âm thầm coi ngoại lệ là còn hiệu lực; cũng không tạo sự cố production bằng một hành động tự động chưa được thiết kế và phê duyệt.
+When an exception expires, escalate and decide handling based on risk, dependencies, and authority. Do not silently treat an expired exception as valid; nor trigger production outages through an undesigned, unapproved automated action.
 
-Tài khoản có ngoại lệ hợp lệ vẫn cần được báo riêng. “Được phép tạm thời không đáp ứng” khác với “đã đáp ứng yêu cầu”.
+Accounts with valid exceptions must still be reported separately. “Temporarily permitted non-compliance” differs from “requirement met.”
 
-## 12. Ví dụ profile triển khai
+## 12. Example implementation profile
 
-YAML dưới đây là cấu trúc tự định nghĩa để diễn đạt một profile quản trị tương tác production. Đây không phải cấu hình có thể nhập trực tiếp vào một sản phẩm PAM.
+The YAML below is a self-defined structure illustrating a production interactive administrative profile. It is not a configuration directly importable into any PAM product.
 
 ```yaml
 standard_id: PAM-STD-01
@@ -306,121 +306,121 @@ exceptions:
   policy_ref: time-bounded-risk-acceptance
 ```
 
-Giới hạn 30 phút chỉ là giá trị minh họa của profile này. Tổ chức cần chọn và phê duyệt giá trị theo công việc, mức rủi ro, khả năng thực thi và khả năng thu hồi; không mặc định dùng cho mọi tài khoản hoặc workload.
+The 30-minute limit is illustrative for this profile only. Organizations must choose and approve values based on work type, risk, enforceability, and revocability; do not apply it by default to all accounts or workloads.
 
-Các tham chiếu trong profile phải dẫn tới chính sách có nội dung, owner và phiên bản được quản lý. `jit_required: true` hoặc `require_effective_end_evidence: true` chỉ diễn đạt yêu cầu; chúng không chứng minh hệ thống đã thực thi được.
+References in the profile must resolve to policies with actual content, owners, and managed versions. Fields like `jit_required: true` or `require_effective_end_evidence: true` only express requirements; they do not prove the system enforces them.
 
-Khi nền tảng không thể đáp ứng một điều kiện, cần thay đổi thiết kế hoặc đi qua quy trình ngoại lệ. Không đánh dấu đáp ứng chỉ vì tệp cấu hình chứa đúng tên thuộc tính.
+When a platform cannot satisfy a condition, redesign or follow the exception process. Do not mark compliant merely because a configuration file contains the right property names.
 
-## 13. Ma trận yêu cầu, thực thi và bằng chứng
+## 13. Requirements, enforcement, and evidence matrix
 
-Bảng sau là hướng dẫn thiết kế việc kiểm chứng trong hệ thống triển khai, không phải kết quả kiểm tra một môi trường thực tế.
+The following table guides verification design in an implemented system; it is not an audit result of a live environment.
 
-| Mã | Ví dụ cơ chế thực thi | Điều cần xác minh |
+| ID | Example enforcement mechanism | What to verify |
 | --- | --- | --- |
-| PA-01 | Inventory liên kết principal, owner và asset | Principal đúng, owner còn hợp lệ và đã chấp nhận |
-| PA-02 | Workflow và provisioning có kiểm soát | Quyền sau triển khai khớp phạm vi được duyệt |
-| PA-03 | Xem xét định kỳ và xử lý sự kiện vòng đời | Quyền hết nhu cầu được thu hồi trên đích |
-| PA-04 | Role hẹp, adapter tác vụ, giới hạn tham số/đích | Tác vụ hợp lệ làm được và biến thể vượt phạm vi bị chặn |
-| PA-05 | Kích hoạt JIT và cơ chế hết hạn | Yêu cầu mới bị chặn sau hết hạn, phần quyền còn lại được xử lý |
-| PA-06 | Danh tính cá nhân và tách người phê duyệt | Không thể tự sửa metadata hoặc tự duyệt để vượt điều kiện |
-| PA-07 | Profile xác thực cho người và workload | Các đường truy cập tương ứng chịu kiểm soát đúng loại |
-| PA-08 | Vault, cấp phiên hoặc cơ chế credential được duyệt | Secret không bị trả/lưu ngoài phạm vi được phép |
-| PA-09 | Luân chuyển/cấp lại theo loại credential | Consumer hoạt động đúng, credential cũ hết tác dụng khi phải kết thúc |
-| PA-10 | Log đích, sự kiện PAM và giám sát phiên | Liên kết được chủ thể với tác động, bằng chứng được bảo vệ |
-| PA-11 | Thu hồi, xử lý phiên và quy trình ứng phó | Có kết quả theo từng đích, không che phần chưa xác định |
-| PA-12 | Hồ sơ ngoại lệ, hạn hiệu lực và escalation | Đúng thẩm quyền, đúng phạm vi và kiểm soát bù thực sự hoạt động |
+| PA-01 | Inventory linking principal, owner, and asset | Correct principal, valid owner, and documented acceptance |
+| PA-02 | Controlled workflow and provisioning | Post-deployment privileges match approved scope |
+| PA-03 | Periodic review and lifecycle event handling | Unneeded privileges revoked on targets |
+| PA-04 | Narrow roles, task adapters, parameter/target limits | Valid tasks work and out-of-scope variants are blocked |
+| PA-05 | JIT activation and expiration mechanism | New requests blocked after expiration, residual privileges handled |
+| PA-06 | Individual identities and approver separation | Cannot edit metadata or self-approve to bypass conditions |
+| PA-07 | Authentication profiles for humans and workloads | Corresponding access paths enforce appropriate controls |
+| PA-08 | Vault, session brokering, or approved credential mechanism | Secrets are not returned or stored outside permitted scope |
+| PA-09 | Rotation/reissuance per credential type | Consumers work properly, old credentials lose effect when required |
+| PA-10 | Target logs, PAM events, and session monitoring | Subject linked to impact, evidence protected |
+| PA-11 | Revocation, session handling, and response process | Per-target outcomes recorded without hiding unverified cases |
+| PA-12 | Exception records, validity bounds, and escalation | Proper authority, scope, and working compensating controls |
 
-Cần phân biệt ba mức bằng chứng:
+Distinguish three levels of evidence:
 
-1. **Ý định:** yêu cầu hoặc cấu hình cho thấy tổ chức muốn điều gì.
-2. **Triển khai:** trạng thái hệ thống cho thấy cơ chế đã được thiết lập.
-3. **Hiệu lực:** dữ liệu hoặc kiểm tra phù hợp cho thấy cơ chế thực sự tạo ra kết quả mong muốn.
+1. **Intent:** requirements or configuration showing what the organization intends.
+2. **Implementation:** system state showing the mechanism is established.
+3. **Effectiveness:** appropriate data or testing showing the mechanism achieves the intended outcome.
 
-Một yêu cầu truy cập bị từ chối ở giao diện chưa chứng minh API phía sau cũng từ chối. Một thông báo thu hồi thành công từ PAM chưa chứng minh mọi token trên đích đã mất hiệu lực. Kiểm tra cần đi tới đúng ranh giới thực thi, trong phạm vi được phép và với kế hoạch phù hợp.
+An access request denied in the UI does not prove the backing API also denies it. A successful revocation notice from PAM does not prove all target tokens have lost validity. Verification must reach the true enforcement boundary within authorized scope and planning.
 
-Bằng chứng cũng phải đủ mới và đúng phạm vi. Kết quả ở môi trường thử nghiệm hoặc một thiết bị đại diện chỉ chứng minh những gì phương pháp lấy mẫu cho phép kết luận; không tự áp dụng cho toàn bộ production.
+Evidence must also be timely and in scope. Results in a test environment or on a representative device prove only what the sampling methodology supports; they do not automatically generalize to all of production.
 
-## 14. Quản trị standard trong vận hành
+## 14. Operational governance of the standard
 
-### 14.1. Phiên bản và thay đổi
+### 14.1. Versioning and changes
 
-Standard cần có owner tài liệu, bên phê duyệt, ngày hiệu lực, phạm vi áp dụng, kỳ xem xét và lịch sử thay đổi. Khi yêu cầu thay đổi, cần đánh giá tác động tới profile, cấu hình, runbook, đào tạo, bằng chứng và các ngoại lệ đang tồn tại.
+The standard requires a document owner, approving party, effective date, scope, review cycle, and change history. When requirements change, assess impact on profiles, configurations, runbooks, training, evidence, and active exceptions.
 
-Không thay đổi nội dung tiêu chí giữa kỳ đánh giá rồi so số liệu như thể phương pháp không đổi. Báo cáo cần ghi phiên bản standard và profile được sử dụng.
+Do not alter criteria mid-assessment cycle and compare metrics as though the methodology remained unchanged. Reports must record the standard and profile versions used.
 
-### 14.2. Lộ trình áp dụng
+### 14.2. Adoption roadmap
 
-Có thể triển khai theo nhóm tài khoản và mức nhạy cảm, nhưng phải xác định rõ phần đã áp dụng, phần đang chuyển đổi và phần chưa được đánh giá. Các hệ thống mới nên dùng baseline được phê duyệt ngay từ provisioning để tránh tạo thêm quyền thường trực ngoài kế hoạch.
+Rollout can proceed by account group and sensitivity tier, provided implemented, transitioning, and unassessed portions are clearly distinguished. New systems should adopt approved baselines from provisioning onward to avoid creating unplanned standing privileges.
 
-Với hệ thống cũ, cần kế hoạch giảm khoảng trống, chủ sở hữu việc xử lý và mốc quyết định. Một lộ trình không có đầu mối hoặc thời hạn có thể biến thành ngoại lệ không giới hạn.
+For legacy systems, maintain a gap-reduction plan, remediation owner, and decision milestones. A roadmap without owners or deadlines can turn into an indefinite exception.
 
-### 14.3. Báo cáo mức đáp ứng
+### 14.3. Compliance reporting
 
-Tối thiểu cần phân biệt:
+At a minimum, distinguish:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| Đạt | Có bằng chứng phù hợp rằng yêu cầu được đáp ứng trong phạm vi đánh giá |
-| Không đạt | Có bằng chứng yêu cầu áp dụng nhưng chưa được đáp ứng |
-| Ngoại lệ hợp lệ | Có quyết định chấp nhận sai lệch trong phạm vi và thời hạn cụ thể |
-| Chưa đủ dữ liệu | Chưa thể kết luận đạt hoặc không đạt |
-| Không áp dụng | Có lý do và phạm vi được xác nhận cho yêu cầu không liên quan |
+| Compliant | Appropriate evidence shows requirement is met within assessment scope |
+| Non-compliant | Evidence shows requirement applies but is not met |
+| Valid exception | Approved decision accepting deviation within specific scope and duration |
+| Insufficient data | Cannot conclude compliant or non-compliant |
+| Not applicable | Confirmed rationale and scope for an unrelated requirement |
 
-Ví dụ, một yêu cầu áp dụng cho 100 tài khoản có 90 đạt, 5 ngoại lệ, 3 không đạt và 2 chưa đủ dữ liệu. Khi báo tỷ lệ đạt trên toàn bộ 100 tài khoản, kết quả là 90%; không cộng 5 ngoại lệ thành 95% đã đáp ứng.
+For example, if a requirement applies to 100 accounts with 90 compliant, 5 exceptions, 3 non-compliant, and 2 insufficient data, the compliance rate across all 100 accounts is 90%; do not add the 5 exceptions to report 95% compliant.
 
-Mẫu số phải rõ. Nếu loại các trường hợp không áp dụng, cần công bố số bị loại và lý do. Dữ liệu thiếu hoặc hệ thống chưa được kiểm kê không được tự coi là đạt. Khi không có đối tượng áp dụng, báo không áp dụng thay vì tự tạo tỷ lệ 100%.
+Denominators must be explicit. If excluding not-applicable cases, publish the excluded count and rationale. Missing data or uninventoried systems must not be defaulted to compliant. When no in-scope subjects exist, report not applicable rather than fabricating a 100% rate.
 
-Ngoài số lượng tài khoản đạt, nên theo dõi standing privilege còn lại, quyền mới phát sinh, độ trễ thu hồi, ngoại lệ quá hạn, độ bao phủ bằng chứng và tác động tới công việc. Thời gian chờ cấp quyền hoặc số lần phải dùng break-glass có thể chỉ ra profile đang thiếu tác vụ cần thiết.
+Beyond compliant counts, track remaining standing privileges, newly emerging privileges, revocation latency, overdue exceptions, evidence coverage, and operational impact. Grant wait times or break-glass frequency can indicate that profiles lack needed tasks.
 
-## 15. Bài thực hành áp dụng standard
+## 15. Practice exercise: applying the standard
 
-Bạn nhận được một tài khoản dịch vụ production có đặc điểm:
+You receive a production service account with these characteristics:
 
 ```text
-Owner cũ đã chuyển đội
-Credential nằm trong vault và có lịch luân chuyển
-Tài khoản giữ quyền quản trị rộng trên database
-Job chạy hằng đêm và không hỗ trợ MFA tương tác
-Log hiện chỉ ghi tên tài khoản dịch vụ
-Chưa có bằng chứng thu hồi khi job kết thúc
+Former owner moved to another team
+Credential is in the vault and has a rotation schedule
+Account holds broad administrative privileges on the database
+Job runs nightly and does not support interactive MFA
+Logs currently record only the service account name
+No revocation evidence exists when the job finishes
 ```
 
-### Yêu cầu phân tích
+### Analysis tasks
 
-- Chọn các mã PA liên quan và xác định dữ liệu còn thiếu.
-- Phân biệt những kiểm soát đã triển khai với những điều chưa chứng minh được hiệu lực.
-- Xác định account owner, resource owner và technical owner cần tham gia.
-- Đề xuất trạng thái đánh giá, kế hoạch xử lý và ngoại lệ nếu thực sự cần.
+- Select relevant PA IDs and identify missing data.
+- Distinguish already implemented controls from unproven effectiveness.
+- Identify the account owner, resource owner, and technical owner who must participate.
+- Propose assessment status, remediation plan, and exceptions if genuinely needed.
 
-### Hướng xử lý minh họa
+### Illustrative approach
 
-PA-01 và PA-03 cần xử lý ownership không còn hợp lệ và xem xét lại nhu cầu. PA-04 cần phân tích quyền job thực sự cần, kể cả khả năng gián tiếp; không coi quyền quản trị rộng là hợp lệ chỉ vì job hiện chạy được.
+PA-01 and PA-03 require resolving invalid ownership and revalidating need. PA-04 requires analyzing what privileges the job actually needs, including indirect capabilities; do not treat broad admin rights as valid merely because the job currently runs.
 
-PA-07 cần cơ chế xác thực workload phù hợp, không yêu cầu người trực nhập MFA mỗi đêm như cách khắc phục mặc định. PA-08 và PA-09 có dấu hiệu đã triển khai vault/luân chuyển, nhưng vẫn phải kiểm tra phụ thuộc, quyền lấy secret và kết quả credential cũ hết hiệu lực.
+PA-07 requires an appropriate workload authentication mechanism rather than defaulting to requiring an on-call person to enter MFA every night. PA-08 and PA-09 show signs of vault/rotation implementation, yet dependencies, secret retrieval rights, and invalidation of old credentials still require verification.
 
-PA-10 cần liên kết hoạt động với workload hoặc lần chạy cụ thể và đích thực tế. Nếu thiết kế mục tiêu dùng quyền JIT, PA-05 và PA-11 cần bằng chứng thời gian hiệu lực cùng thu hồi; nếu chưa đáp ứng, không tự điền thời điểm kết thúc bằng thời gian job dự kiến.
+PA-10 requires linking activity to the specific workload or run and actual target. If target design uses JIT privileges, PA-05 and PA-11 require validity window and revocation evidence; if unmet, do not backfill end times with scheduled job durations.
 
-Kế hoạch thay đổi phải có kiểm tra tương thích và phương án khôi phục. Không tự vô hiệu hóa tài khoản hoặc đổi credential production chỉ để nhanh chóng làm hồ sơ đạt chuẩn.
+The change plan must include compatibility testing and rollback options. Do not disable accounts or rotate production credentials unilaterally merely to make compliance records look clean quickly.
 
-## 16. Tự kiểm tra kiến thức
+## 16. Knowledge check
 
-**1. Vì sao standard không nên chỉ viết “mọi tài khoản quản trị phải an toàn”?**  
-Vì không có điều kiện rõ để triển khai và đánh giá. Cần chỉ ra phạm vi, yêu cầu, trách nhiệm, bằng chứng và xử lý sai lệch.
+**1. Why should a standard not simply state “all administrative accounts must be secure”?**  
+Because it lacks clear criteria for implementation and assessment. Scope, requirements, accountability, evidence, and deviation handling must be specified.
 
-**2. Đưa tài khoản vào vault có chứng minh đã đáp ứng standard không?**  
-Không. Vẫn phải xác minh owner, quyền, các đường truy cập, cấp phát credential, giám sát, vòng đời và các yêu cầu áp dụng khác.
+**2. Does placing an account into a vault prove the standard is met?**  
+No. Ownership, permissions, access paths, credential issuance, monitoring, lifecycle, and other applicable requirements still require verification.
 
-**3. Job không hỗ trợ MFA tương tác có tự động là tài khoản không thể quản lý an toàn không?**  
-Không. Cần cơ chế xác thực máy phù hợp, gắn danh tính workload với nguồn tin cậy và kiểm soát phạm vi quyền. Không dùng yêu cầu dành cho người tương tác để thay thế thiết kế danh tính máy.
+**3. Does a job not supporting interactive MFA automatically make the account impossible to manage securely?**  
+No. Appropriate machine authentication binding workload identity to trusted sources and scoped privileges are needed. Do not apply interactive human requirements in place of machine identity design.
 
-**4. Ngoại lệ hợp lệ có được tính như đã đáp ứng yêu cầu không?**  
-Không. Đó là sai lệch được chấp nhận trong phạm vi, điều kiện và thời hạn cụ thể, cần báo riêng.
+**4. Should a valid exception be counted as meeting the requirement?**  
+No. It is an accepted deviation within specific scope, conditions, and duration, and must be reported separately.
 
-**5. Phiên PAM đóng có nghĩa quyền trên đích đã mất chưa?**  
-Chưa chắc. Token, phiên khác hoặc đường cấp quyền còn lại có thể vẫn có hiệu lực. Phải đối chiếu theo khả năng của hệ thống đích.
+**5. Does closing a PAM session mean privileges at the target are gone?**  
+Not necessarily. Tokens, other sessions, or remaining grant paths may still be valid. Reconcile against target system capabilities.
 
-**6. Một cấu hình ghi thời lượng JIT 30 phút có đủ chứng minh hiệu lực không?**  
-Không. Cần kiểm tra cách áp dụng thời hạn, trạng thái quyền thực tế và các trường hợp thu hồi thất bại hoặc chưa xác nhận.
+**6. Is a configuration stating a 30-minute JIT duration sufficient proof of effectiveness?**  
+No. Verify how deadlines are enforced, actual privilege state, and failed or unconfirmed revocations.
 
-Privileged account standard có giá trị khi mỗi yêu cầu nối được tới cơ chế thực thi, người chịu trách nhiệm và bằng chứng đủ để kiểm chứng. Governance nhờ đó trở thành khả năng quản lý quyền đặc biệt trong vận hành, thay vì chỉ là một tài liệu đã được ký duyệt.
+A privileged account standard has value when every requirement connects to an enforcement mechanism, an accountable person, and verifiable evidence. Governance thereby becomes operational capability to control special privileges rather than merely a signed document.

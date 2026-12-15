@@ -1,56 +1,56 @@
-# Continuous verification và thay đổi mức tin cậy trong Zero Trust Network Access
+# Continuous Verification and Dynamic Trust Changes in Zero Trust Network Access
 
-## 1. Vì sao quyết định cấp quyền ban đầu chưa đủ?
+## 1. Why Initial Authorization Decisions Are Not Enough
 
-Một nhân viên đăng nhập ứng dụng quản trị Production lúc 09:00 bằng **phương thức xác thực mạnh**, trên một laptop đang đáp ứng yêu cầu bảo mật. Nếu đến 09:20 laptop bị đánh dấu nhiễm mã độc, phiên đăng nhập bị nghi chiếm đoạt hoặc vai trò quản trị của nhân viên bị thu hồi, quyết định **ALLOW lúc 09:00** không nên mặc nhiên giữ hiệu lực đến hết ngày. Đây là vấn đề trọng tâm của **continuous verification** trong **Zero Trust Network Access (ZTNA)**: **tính tin cậy là đánh giá có điều kiện, gắn với tài nguyên và thời điểm, không phải trạng thái được cấp một lần rồi giữ vĩnh viễn**.
+An employee logs into a Production administration application at 09:00 using **strong authentication** from a laptop meeting security requirements. If at 09:20 the laptop is flagged as malware-infected, the session is suspected of hijacking, or the employee's admin role is revoked, the **ALLOW decision at 09:00** should not automatically remain valid until the end of the day. This is the core problem of **continuous verification** in **Zero Trust Network Access (ZTNA)**: **trust is a conditional evaluation tied to a specific resource and point in time, not a permanent state granted once**.
 
-Trong module **SECURITY_NETWORK_SECURITY**, nội dung này kết nối **phân đoạn mạng, firewall, VPN, IDS/IPS, TLS/mTLS, DNS, bảo mật mạng cloud, threat modeling và giám sát lưu lượng**. ZTNA giúp tổ chức cấp quyền tới **ứng dụng hoặc dịch vụ cụ thể** theo **danh tính, trạng thái thiết bị, ngữ cảnh kết nối, rủi ro phiên và chính sách tài nguyên**, thay vì coi toàn bộ người dùng đã vào mạng riêng là đáng tin. Tuy nhiên ZTNA **không thay thế** authorization ở ứng dụng, quản lý lỗ hổng, network segmentation hoặc quy trình ứng phó.
+Within the **SECURITY_NETWORK_SECURITY** module, this topic connects **network segmentation, firewalls, VPNs, IDS/IPS, TLS/mTLS, DNS, cloud network security, threat modeling, and traffic monitoring**. ZTNA enables organizations to grant access to **specific applications or services** based on **identity, device posture, connection context, session risk, and resource policies**, rather than trusting everyone who has entered a private network. However, ZTNA **does not replace** application authorization, vulnerability management, network segmentation, or incident response procedures.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **verify explicitly, least privilege, assume breach** và ý nghĩa của **continuous/adaptive verification**.
-2. Phân biệt **identity authentication, device posture, session assurance, resource authorization, network trust và risk signals**.
-3. Vẽ kiến trúc **Policy Decision Point (PDP), Policy Enforcement Point (PEP), identity/device/risk signals** và đường kết nối.
-4. Thiết kế các trạng thái **ALLOW, STEP_UP, RESTRICT, QUARANTINE, REVOKE/DENY** cùng điều kiện chuyển trạng thái.
-5. Hiểu **event-driven re-evaluation, periodic checks, token/session lifetime, cache và propagation delay**.
-6. Nhận diện giới hạn khi **thu hồi quyền giữa phiên TCP, WebSocket, gRPC stream, VPN tunnel hoặc HTTP/2 connection**.
-7. Kết hợp **MFA, endpoint detection, MDM, IAM, app authorization, microsegmentation, SIEM** theo ranh giới tin cậy.
-8. Viết chính sách minh họa, thực hành **mô phỏng offline**, lập ma trận kiểm thử và runbook thay đổi mức tin cậy.
+1. Explain **verify explicitly, least privilege, assume breach**, and the meaning of **continuous/adaptive verification**.
+2. Distinguish **identity authentication, device posture, session assurance, resource authorization, network trust, and risk signals**.
+3. Diagram the architecture of **Policy Decision Point (PDP), Policy Enforcement Point (PEP), identity/device/risk signals**, and connection paths.
+4. Design **ALLOW, STEP_UP, RESTRICT, QUARANTINE, and REVOKE/DENY** states along with state-transition conditions.
+5. Understand **event-driven re-evaluation, periodic checks, token/session lifetimes, caching, and propagation delay**.
+6. Recognize limitations when **revoking permissions mid-session across TCP, WebSocket, gRPC streams, VPN tunnels, or HTTP/2 connections**.
+7. Integrate **MFA, endpoint detection, MDM, IAM, app authorization, microsegmentation, and SIEM** across trust boundaries.
+8. Author illustrative policies, practice **offline simulation**, build a testing matrix, and create trust-change runbooks.
 
-## 2. Zero trust không đồng nghĩa “không tin ai”
+## 2. Zero Trust Does Not Mean “Trust Nobody”
 
-**Zero trust** không phủ nhận mọi danh tính hay cấm tất cả kết nối. Nó yêu cầu **không cấp mức tin cậy mặc định chỉ vì nguồn ở một subnet nội bộ, kết nối qua VPN hoặc đã đăng nhập trước đó**. Quyền truy cập được quyết định theo **policy cho đối tượng/tài nguyên cụ thể**, sau đó **được giám sát và đánh giá lại** khi các điều kiện có thể thay đổi.
+**Zero trust** does not reject every identity or block all traffic. It requires **granting zero implicit trust solely because a source resides on an internal subnet, connects over a VPN, or authenticated earlier**. Access is decided by **policy for a specific subject and resource**, then **monitored and re-evaluated** whenever conditions may change.
 
-Ba ý tưởng quan trọng thường được nhắc tới từ kiến trúc zero trust:
+Three core ideas commonly referenced in Zero Trust architectures:
 
-| Nguyên tắc | Ý nghĩa vận hành | Ví dụ |
+| Principle | Operational Meaning | Example |
 | --- | --- | --- |
-| **Verify explicitly** | Kiểm chứng identity, device, context và policy tại những điểm ra quyết định | Token hợp lệ nhưng device noncompliant vẫn không vào Prod admin |
-| **Least privilege** | Chỉ cấp tài nguyên, phương thức và thời gian cần thiết | Hỗ trợ viên được xem ticket, không được đọc secrets hoặc vào DB |
-| **Assume breach** | Thiết kế giới hạn lateral movement, đo lường và thu hồi quyền | Khi account bị đánh cắp, PEP có thể cắt quyền nhạy cảm ngay khi có tín hiệu |
+| **Verify explicitly** | Verify identity, device, context, and policy at decision points | Valid token on a noncompliant device still cannot reach Prod admin |
+| **Least privilege** | Grant only the needed resources, methods, and duration | Support staff can view tickets, not read secrets or enter DB |
+| **Assume breach** | Design to limit lateral movement, measure, and revoke access | On account theft, PEP cuts sensitive access upon signal arrival |
 
-**Continuous verification** không nhất thiết có nghĩa chạy **MFA ở mọi packet** hoặc kiểm tra tất cả cảm biến mỗi millisecond. Nó là **chiến lược đánh giá lại quyết định trong suốt vòng đời truy cập**, kết hợp các trigger khi có sự kiện, kiểm tra định kỳ, giới hạn TTL và chốt chính sách tại các PEP có khả năng thực thi.
+**Continuous verification** does not necessarily mean running **MFA on every packet** or polling every sensor every millisecond. It is a **strategy for re-evaluating decisions throughout the access lifecycle**, combining event triggers, periodic checks, TTL limits, and policy enforcement at capable PEPs.
 
-### 2.1. Hai câu hỏi không thể đánh đồng
+### 2.1. Two Questions That Must Never Be Equated
 
-**“Người dùng có phải Alice?”** là bài toán xác thực danh tính. **“Alice hiện có được xuất dữ liệu khách hàng từ ứng dụng X trên thiết bị Y không?”** là quyết định authorization theo **vai trò, tài nguyên, hành động, session context và mức assurance hiện tại**. Identity đúng không đảm bảo action được phép.
+**“Is the user Alice?”** is an identity authentication problem. **“Is Alice currently allowed to export customer data from application X on device Y?”** is an authorization decision combining **role, resource, action, session context, and current assurance level**. Valid identity alone never guarantees an action is permitted.
 
-### 2.2. Tin cậy không phải một số duy nhất
+### 2.2. Trust Is Not a Single Number
 
-Một người dùng có thể:
+A user might:
 
-- Được phép mở **knowledge base công khai của công ty** từ thiết bị không quản lý.
-- Được phép truy cập **CRM đọc dữ liệu ít nhạy cảm** sau xác thực phù hợp.
-- Chỉ được phép **đổi cấu hình Prod** sau MFA mạnh, device compliant và quyền JIT được phê duyệt.
-- Bị **DENY khi truy xuất database secrets**, dù vừa qua MFA, vì không có entitlement.
+- Be allowed to open the **company public knowledge base** from an unmanaged device.
+- Be allowed to access **CRM to read low-sensitivity data** after appropriate authentication.
+- Be allowed to **modify Prod configuration** only after strong MFA, compliant device posture, and approved JIT access.
+- Receive **DENY when reading database secrets**, even right after MFA, due to missing entitlement.
 
-Vì vậy **mức tin cậy phụ thuộc vào action và tài nguyên**, không nên gán “Alice trust=90 nên được vào mọi hệ thống”. Một tín hiệu rủi ro thấp **không được tự tạo quyền** không có trong IAM/app RBAC.
+Thus, **trust depends on the action and resource**; never assign “Alice trust=90 so she enters every system”. A low risk score **must never synthesize entitlements** absent from IAM/app RBAC.
 
-## 3. Từ kiểm tra tại login tới xác minh liên tục
+## 3. From Login-Time Checks to Continuous Verification
 
-Trong mô hình đánh giá chỉ lúc đăng nhập, hệ thống xác thực khi mở phiên, phát cookie hoặc access token rồi dựa vào thời gian hết hạn. Trong ZTNA, quyền có thể được **thẩm định lại** khi nhận tín hiệu quan trọng hoặc đến mốc cần kiểm tra.
+In login-only evaluation models, systems authenticate when opening a session, issue cookies or access tokens, and rely on expiration times. In ZTNA, permissions can be **re-assessed** when critical signals arrive or check intervals elapse.
 
 ~~~mermaid
 sequenceDiagram
@@ -71,45 +71,45 @@ sequenceDiagram
     P-->>U: Stop new access / terminate affected session if supported
 ~~~
 
-**Sơ đồ logic:** Không phải mọi ZTNA sản phẩm đều có kênh push quyết định tới PEP. Một số cần **PEP polling/introspection**, ngắn TTL hoặc **kiểm tra lại ở request tiếp theo**. Khi hệ thống nhận event, việc revoke có hiệu lực **sau độ trễ thực tế** của collector, policy engine, caches và enforcement. Phải đo độ trễ này.
+**Logical diagram:** Not all ZTNA products have a push channel to the PEP. Some rely on **PEP polling/introspection**, short TTLs, or **re-checking on the next request**. When an event arrives, revocation takes effect **after the actual delay** of collectors, the policy engine, caches, and enforcement. Measure this delay.
 
-### 3.1. Các mức tần suất
+### 3.1. Evaluation Frequencies
 
-| Kiểu đánh giá | Trigger | Lợi ích | Giới hạn |
+| Evaluation Mode | Trigger | Benefit | Limitation |
 | --- | --- | --- | --- |
-| **At session establishment** | Đăng nhập/khởi tạo tunnel/connection | Bắt đầu theo điều kiện đúng | Không thấy rủi ro xuất hiện sau đó |
-| **Per request/operation** | Mỗi HTTP request, RPC hoặc thao tác quan trọng | Kiểm tra entitlement, context và operation | Tăng latency/tải PDP; app/PEP phải thấy L7 |
-| **Event-driven** | Account disabled, posture fail, token abuse, risk alert | Phản ứng nhanh với thay đổi | Event delivery/correlation có thể lỗi hoặc chậm |
-| **Periodic reevaluation** | Timer, policy TTL, heartbeat | Giới hạn cửa sổ stale khi mất event | Có khoảng trống giữa hai lần kiểm tra |
-| **Adaptive/step-up** | Hành động nhạy cảm hoặc risk tăng | Chỉ tăng friction khi cần | Có thể bị prompt fatigue, gây gián đoạn |
-| **Reevaluation at refresh** | Token/cookie/certificate renewal | Dễ gắn với lifecycle credential | Phiên cũ có thể dùng tới expiry nếu không có push/revoke |
+| **At session establishment** | Login / tunnel / connection initiation | Starts under valid conditions | Misses risks emerging afterward |
+| **Per request/operation** | Each HTTP request, RPC, or key operation | Checks entitlement, context, and operation | Adds latency/PDP load; PEP/app must see L7 |
+| **Event-driven** | Account disabled, posture fail, token abuse, risk alert | Rapid response to changes | Event delivery/correlation can fail or lag |
+| **Periodic reevaluation** | Timer, policy TTL, heartbeat | Caps staleness window if events drop | Gap remains between check intervals |
+| **Adaptive/step-up** | Sensitive actions or elevated risk | Adds friction only when needed | Prompt fatigue risk and disruption |
+| **Reevaluation at refresh** | Token/cookie/certificate renewal | Integrates cleanly with credential lifecycle | Old sessions last until expiry without push/revoke |
 
-**Đánh giá lại** và **cưỡng chế lại** là hai bước khác nhau. Một PDP có thể tính ra DENY lúc 09:10 nhưng nếu PEP không nhận hoặc không cắt kết nối, quyền thực tế có thể còn đến 09:20.
+**Re-evaluation** and **re-enforcement** are separate steps. A PDP may compute DENY at 09:10, yet if the PEP fails to receive it or close the connection, effective access can persist until 09:20.
 
-## 4. Thuật ngữ nền tảng để tránh quyết định sai
+## 4. Foundational Terminology to Prevent Wrong Decisions
 
-| Khái niệm | Định nghĩa trong bài | Không nên đánh đồng |
+| Concept | Meaning in This Lesson | Should Not Be Equated With |
 | --- | --- | --- |
-| **Subject / principal** | Người dùng, workload hoặc service identity đang xin quyền | Địa chỉ IP/NAT của kết nối |
-| **Resource** | Ứng dụng, API, dữ liệu, route hoặc operation được bảo vệ | Toàn bộ subnet/VPN mặc định |
-| **Entitlement** | Quyền có thể được cấp theo IAM/RBAC/ABAC/role | Điểm rủi ro hoặc device health |
-| **Authentication assurance** | Mức độ tin cậy về chứng minh identity ở một thời điểm | Cứ MFA là có quyền administrator |
-| **Device posture** | Trạng thái bảo mật từ MDM/EDR/attestation và timestamp | Sở hữu thiết bị hoặc nhận dạng MAC |
-| **Session** | Quan hệ đăng nhập/ủy quyền và các credentials liên quan | Một TCP connection duy nhất |
-| **Policy Decision Point (PDP)** | Thành phần đánh giá và quyết định policy | Luôn nằm trên data path của mọi packet |
-| **Policy Enforcement Point (PEP)** | Thành phần chấp hành quyết định, có thể cấp/chặn/ngắt | Tự biết mọi nguy cơ nếu không có tín hiệu |
-| **Risk engine** | Tổng hợp signal để hỗ trợ quyết định | Nguồn duy nhất tạo entitlement |
-| **Continuous verification** | Đánh giá lại khi context thay đổi/đến mốc policy | Bắt buộc reauthenticate mọi giây |
-| **Revocation** | Làm quyền/credential/session không còn được chấp nhận ở PEP/verifier | Chỉ xóa cookie ở trình duyệt |
-| **Quarantine** | Đưa thiết bị/identity vào phạm vi mạng/quyền hạn chế | Luôn cắt toàn bộ kết nối cần để khắc phục |
-| **Step-up** | Yêu cầu assurance mạnh hơn hoặc xác nhận mới | Tự tăng quyền của user |
+| **Subject / principal** | User, workload, or service identity requesting access | Source IP/NAT address |
+| **Resource** | Protected application, API, data, route, or operation | Entire default subnet/VPN |
+| **Entitlement** | Permitted rights via IAM/RBAC/ABAC/roles | Risk score or device health |
+| **Authentication assurance** | Confidence level in identity proof at a point in time | MFA equating to administrator role |
+| **Device posture** | Security state from MDM/EDR/attestation plus timestamp | Device ownership or MAC address |
+| **Session** | Login/authorization relationship and associated credentials | A single TCP connection |
+| **Policy Decision Point (PDP)** | Component evaluating and deciding policy | Always sitting inline on every packet |
+| **Policy Enforcement Point (PEP)** | Component enforcing decisions (allow/block/disconnect) | Knowing every threat without signals |
+| **Risk engine** | Aggregates signals to inform decisions | Sole source generating entitlements |
+| **Continuous verification** | Re-evaluating when context changes or policy checkpoints occur | Forcing re-authentication every second |
+| **Revocation** | Ensuring permissions/credentials/sessions are rejected by PEP/verifiers | Only deleting a browser cookie |
+| **Quarantine** | Restricting device/identity to constrained network/access scope | Always cutting connectivity needed for remediation |
+| **Step-up** | Requiring stronger assurance or fresh verification | Expanding user entitlements |
 
-### 4.1. Subject, environment và session phải có định danh rõ
+### 4.1. Subject, Environment, and Session Must Have Clear Identifiers
 
-Ví dụ:
+Example:
 
 ~~~text
-subject: alice@example.org (identity đã được IdP xác thực)
+subject: alice@example.org (IdP-authenticated identity)
 device_id: managed-device-042
 device_posture: compliant (event_time + attestation provenance)
 app: prod-admin.example.org
@@ -121,11 +121,11 @@ policy_revision: ztna-prod-v17
 decision: STEP_UP
 ~~~
 
-**Đây là dữ liệu minh họa, không phải log từ một sản phẩm cụ thể.** Email, device identifiers và IP nguồn có thể là dữ liệu cá nhân; lưu trữ/truy cập theo chính sách bảo mật và riêng tư.
+**This is illustrative data, not logs from a specific product.** Emails, device identifiers, and source IPs may constitute personal data; store and access them under security and privacy policies.
 
-## 5. Kiến trúc: PEP, PDP, policy administration và các nguồn tín hiệu
+## 5. Architecture: PEP, PDP, Policy Administration, and Signal Sources
 
-Một kiến trúc tham chiếu theo tinh thần **Zero Trust Architecture** có các chức năng: **điểm quyết định policy, thành phần quản trị/cấu hình policy và điểm thực thi**. NIST SP 800-207 thường thảo luận **Policy Engine, Policy Administrator và Policy Enforcement Point**; sản phẩm ZTNA thực tế có thể gộp những vai trò này vào một gateway/agent/controller.
+A reference architecture aligned with **Zero Trust Architecture** contains **policy decision, policy administration/configuration, and enforcement** functions. NIST SP 800-207 discusses **Policy Engine, Policy Administrator, and Policy Enforcement Point**; real-world ZTNA products may combine these roles inside a gateway, agent, or controller.
 
 ~~~mermaid
 flowchart TB
@@ -141,51 +141,51 @@ flowchart TB
     APP -. "App/resource audit + business auth" .-> SIEM
 ~~~
 
-**Sơ đồ mô tả luồng chức năng, không phải giao thức duy nhất.** Một PEP có thể quyết định từ policy cache, gọi PDP từ xa hoặc nhận sự kiện; Policy Administrator có thể phát session token, cấu hình tunnel, service identity hoặc route. Điều quan trọng là biết **ai được quyền cấp quyết định, ai thực thi tại traffic path và khi nào quyền thay đổi thực sự có hiệu lực**.
+**This diagram illustrates functional flows, not a single protocol.** A PEP can decide from cached policy, query a remote PDP, or consume events; Policy Administration can mint session tokens, configure tunnels, provision service identities, or update routes. What matters is knowing **who is authorized to issue decisions, who enforces along the traffic path, and when policy changes actually take effect**.
 
-### 5.1. Các PEP có khả năng khác nhau
+### 5.1. Different PEPs Have Different Capabilities
 
-| PEP | Có thể thực thi | Không thể tự suy ra |
+| PEP | Can Enforce | Cannot Infer Independently |
 | --- | --- | --- |
-| **ZTNA reverse proxy/L7 gateway** | HTTP host/path, auth cookie/token, per-request checks, block requests | Nội dung encrypted app-to-app TLS passthrough, quyền object nếu không tích hợp app |
-| **ZTNA TCP broker** | Access tới application host:port, kết nối, tunnel expiry | Method HTTP hoặc user ownership của object |
-| **Endpoint agent** | Device identity/posture, route/tunnel control, traffic steering | User được phép sửa dữ liệu nào trong API |
-| **Cloud/network firewall** | Source/dest IP, ports, zones, một số identity integrations | Session/user entitlement chi tiết nếu không tích hợp |
-| **Service mesh proxy** | Workload mTLS, L4/L7 rules nếu nhìn protocol | Authentication của end user và business object access mặc định |
-| **Application authorization** | User, tenant, action, resource, transaction semantics | Tất cả bypass ở network ingress nếu app không bao phủ |
+| **ZTNA reverse proxy/L7 gateway** | HTTP host/path, auth cookie/token, per-request checks, block requests | Encrypted app-to-app TLS passthrough payloads, object permissions without app integration |
+| **ZTNA TCP broker** | Access to app host:port, connections, tunnel expiry | HTTP methods or user object ownership |
+| **Endpoint agent** | Device identity/posture, route/tunnel control, traffic steering | Which API records a user may modify |
+| **Cloud/network firewall** | Source/dest IP, ports, zones, certain identity integrations | Fine-grained session/user entitlements without integration |
+| **Service mesh proxy** | Workload mTLS, L4/L7 rules where protocol-visible | End-user authentication and business object access by default |
+| **Application authorization** | User, tenant, action, resource, transaction semantics | Network-ingress bypasses outside app coverage |
 
-**Một policy chỉ có hiệu lực đối với traffic thực sự đi qua điểm thực thi.** Nếu ứng dụng còn lộ qua public IP/NodePort/alternate hostname, việc đặt chính sách mạnh tại một ZTNA gateway không bảo vệ đường bypass. Cần **firewall, private ingress, DNS/routing design và backend identity validation**.
+**A policy only applies to traffic that actually passes through the enforcement point.** If an application remains exposed via a public IP, NodePort, or alternate hostname, strict policies at a ZTNA gateway will not protect the bypass path. Apply **firewalls, private ingress, DNS/routing design, and backend identity validation**.
 
-### 5.2. Continuous verification cần cả control plane và data plane
+### 5.2. Continuous Verification Requires Both Control Plane and Data Plane
 
-PDP nhận device compromised alert nhưng **proxy chưa cập nhật** là một khoảng trống. Agent ngắt tunnel nhưng browser vẫn có **cloud access token riêng** là một khoảng trống khác. Do đó mỗi use case phải gắn:
+The PDP receiving a device compromise alert while **the proxy has not updated** is one gap. An agent dropping a tunnel while a browser holds an independent **cloud access token** is another gap. For every use case, verify:
 
-1. **Signal xuất phát ở đâu** và độ mới có thể xác minh?
-2. **Policy nào chịu ảnh hưởng**, chỉ app/resource nào?
-3. **PEP/verifier nào phải cập nhật**?
-4. **New requests, existing connections, cached tokens** sẽ bị xử lý như thế nào?
-5. **Có bằng chứng** việc chặn đã có hiệu lực trong SLA không?
+1. **Where signals originate** and whether freshness is verifiable?
+2. **Which policies are affected**, and which apps/resources?
+3. **Which PEPs/verifiers must be updated**?
+4. **How new requests, existing connections, and cached tokens** will be handled?
+5. **Whether evidence exists** proving blocking took effect within SLA?
 
-## 6. Các loại tín hiệu để đánh giá lại mức tin cậy
+## 6. Signal Types for Trust Re-Evaluation
 
-Continuous verification dựa trên nhiều **tín hiệu có độ tin cậy, độ mới và giới hạn riêng**. Nếu một hệ thống chỉ nhận IP hoặc user-agent rồi coi là bằng chứng thiết bị an toàn, nó có thể đưa ra quyết định sai dù policy được đặt tên là “zero trust”.
+Continuous verification relies on **signals with distinct trustworthiness, freshness, and limitations**. If a system accepts only an IP or user-agent and treats it as proof of a safe device, it can make wrong decisions even if the policy is named “zero trust”.
 
-| Nhóm tín hiệu | Ví dụ | Điểm phải kiểm chứng | Ngộ nhận phổ biến |
+| Signal Category | Examples | What Must Be Verified | Common Misconception |
 | --- | --- | --- | --- |
-| **User identity** | Account enabled, risk, authentication method, recent MFA | Issuer, signature/attestation, event time, session binding | Login thành công nghĩa là mọi hành động được phép |
-| **Device identity** | Device enrollment, certificate, hardware-backed key | Binding với endpoint thật, thời gian, lifecycle | Chỉ có hostname/MAC là thiết bị được quản lý |
-| **Device posture** | EDR healthy, disk encryption, screen lock, OS patch, MDM compliance | Độ mới, integrity, sensor gaps và chính sách phù hợp | Một check “compliant” vĩnh viễn |
-| **Session context** | Session age, refresh failures, token replay, risky sign-in | Session ID và event provenance, tránh false correlation | HTTP cookie còn hạn là rủi ro không đổi |
-| **Network context** | ASN, geo, IP reputation, VPN/Tor/egress proxy, private/public path | NAT/proxy/roaming, địa điểm không đồng nhất | IP nội bộ hoặc quốc gia quen thuộc là trusted |
-| **Behavioral signals** | Impossible travel, atypical bulk export, new device pattern | Baseline, permissions, app semantics, false positives | Tất cả anomalies là compromise |
-| **Workload signals** | mTLS identity, cluster, ServiceAccount, image posture, runtime alert | Issuer/trust domain, Pod UID, RBAC/IAM và runtime provenance | Pod cùng namespace nên đáng tin như nhau |
-| **Resource context** | Data sensitivity, admin API, time-limited entitlement | Application resource classification, owner, requested action | Quyền đọc CRM đồng nghĩa quyền xuất dữ liệu |
-| **Threat intelligence** | Known malicious indicators, active compromise alert | Nguồn, tuổi dữ liệu, confidence, shared IPs | Một IP trên blocklist chứng minh user độc hại |
-| **Operational status** | PDP/MDM/EDR unreachable, event queue lag | Freshness SLO, last-known data, failure mode | Thiếu tín hiệu nghĩa là mọi thứ bình thường |
+| **User identity** | Account enabled, risk, auth method, recent MFA | Issuer, signature/attestation, event time, session binding | Successful login means every action is permitted |
+| **Device identity** | Device enrollment, certificate, hardware-backed key | Binding to real endpoint, validity time, lifecycle | Hostname or MAC proves a managed device |
+| **Device posture** | EDR healthy, disk encryption, screen lock, OS patch, MDM compliance | Freshness, integrity, sensor gaps, policy alignment | A single “compliant” check lasts forever |
+| **Session context** | Session age, refresh failures, token replay, risky sign-in | Session ID and event provenance; avoid false correlation | Unexpired HTTP cookie means constant risk |
+| **Network context** | ASN, geo, IP reputation, VPN/Tor/egress proxy, private/public path | NAT/proxy/roaming; location inconsistency | Internal IP or familiar country means trusted |
+| **Behavioral signals** | Impossible travel, atypical bulk export, new device pattern | Baselines, permissions, app semantics, false positives | All anomalies equal compromise |
+| **Workload signals** | mTLS identity, cluster, ServiceAccount, image posture, runtime alert | Issuer/trust domain, Pod UID, RBAC/IAM, runtime provenance | Pods in the same namespace are equally trusted |
+| **Resource context** | Data sensitivity, admin API, time-limited entitlement | Application resource classification, owner, requested action | CRM read access equals bulk export rights |
+| **Threat intelligence** | Known malicious indicators, active compromise alert | Source, indicator age, confidence, shared IPs | An IP on a blocklist proves a malicious user |
+| **Operational status** | PDP/MDM/EDR unreachable, event queue lag | Freshness SLO, last-known data, failure mode | Missing signals mean everything is fine |
 
-### 6.1. Phân biệt sự kiện và trạng thái
+### 6.1. Distinguishing Events from State
 
-**Sự kiện:** MDM gửi “device lost” lúc 10:05; IdP gửi “account disabled” lúc 10:07. **Trạng thái:** PEP xem “account enabled = false” lúc 10:08 khi user cố gọi API. Event có thể **bị trễ, lặp hoặc đến sai thứ tự**. Một trạng thái tổng hợp cần **event ID, nguồn, observed/effective timestamp, version/sequence và thời gian hết hiệu lực** nếu có.
+**Event:** MDM emits “device lost” at 10:05; IdP emits “account disabled” at 10:07. **State:** PEP reads “account enabled = false” at 10:08 when the user calls an API. Events can be **delayed, duplicated, or out of order**. Consolidated state needs **event ID, source, observed/effective timestamp, version/sequence, and expiration time** where applicable.
 
 ~~~json
 {
@@ -201,84 +201,84 @@ Continuous verification dựa trên nhiều **tín hiệu có độ tin cậy, �
 }
 ~~~
 
-**Không dùng message body tự khai như sự kiện có thẩm quyền.** Kênh IdP/MDM/EDR→PDP cần authentication, authorization, integrity protection, replay protection và kiểm soát nguồn tin. Với webhooks, kiểm tra chữ ký/timestamp/sequence theo đặc tả vendor; không mặc định một HTTP POST từ một IP được allowlist là trusted.
+**Never treat a self-asserted message body as an authoritative event.** The IdP/MDM/EDR → PDP channel requires authentication, authorization, integrity protection, replay protection, and source validation. For webhooks, verify signatures, timestamps, and sequences per vendor specification; never trust an HTTP POST merely because it came from an allowlisted IP.
 
-### 6.2. Missing, stale và negative là ba trạng thái khác nhau
+### 6.2. Missing, Stale, and Negative Are Three Distinct States
 
-| Kết quả posture | Ý nghĩa | Policy khả thi cho tài nguyên nhạy cảm |
+| Posture Result | Meaning | Viable Policy for Sensitive Resources |
 | --- | --- | --- |
-| **Compliant, fresh** | Có dữ liệu đủ mới chứng minh điều kiện | ALLOW nếu các điều kiện khác đạt |
-| **Noncompliant, fresh** | Có bằng chứng vi phạm điều kiện | RESTRICT/QUARANTINE/DENY tùy mức |
-| **Unknown** | Chưa có dữ liệu hoặc không thể kết luận | STEP_UP/RESTRICT/DENY theo data sensitivity |
-| **Stale** | Dữ liệu cũ hơn freshness TTL | Recheck; giới hạn truy cập cho tới khi có kết quả |
-| **Conflicting** | Nguồn dữ liệu bất nhất | Áp ưu tiên rõ, điều tra signal integrity |
-| **Sensor unavailable** | Hệ thống endpoint/MDM/EDR không trả lời | Failure policy phụ thuộc tài nguyên và rủi ro |
+| **Compliant, fresh** | Sufficiently recent data proves compliance | ALLOW if other conditions pass |
+| **Noncompliant, fresh** | Evidence of policy violation | RESTRICT/QUARANTINE/DENY by severity |
+| **Unknown** | No data available or inconclusive | STEP_UP/RESTRICT/DENY based on data sensitivity |
+| **Stale** | Data older than freshness TTL | Recheck; restrict access until refreshed |
+| **Conflicting** | Sources disagree | Apply explicit precedence; investigate signal integrity |
+| **Sensor unavailable** | Endpoint/MDM/EDR system unresponsive | Failure policy depends on resource and risk |
 
-**Không biến unknown thành compliant** để giảm 403, cũng không tự biến một check lỗi thành “device compromised” khi chỉ biết sensor offline. Mỗi tình huống cần **policy riêng, telemetry và user remediation path**.
+**Never coerce unknown into compliant** just to reduce 403s, nor automatically label a failed check as “device compromised” when only sensor connectivity dropped. Each case needs **distinct policies, telemetry, and user remediation paths**.
 
-## 7. Xác minh trạng thái thiết bị: quản lý khác sở hữu
+## 7. Verifying Device Posture: Managed Is Not the Same as Owned
 
-Một thiết bị được đăng ký trong MDM chưa chắc luôn **được vá, có EDR hoạt động, ổ đĩa mã hóa hoặc không bị malware**. Device posture là **bằng chứng có thời hạn**, được điều chỉnh bởi chính sách và khả năng quan sát của hệ điều hành.
+An MDM-enrolled device is not guaranteed to remain **patched, running healthy EDR, encrypted, or malware-free**. Device posture is **time-bounded evidence**, governed by policy and OS observability.
 
-### 7.1. Các mức posture có thể dùng
+### 7.1. Posture Controls Available
 
-| Kiểm soát | Dữ liệu cần | Giới hạn |
+| Control | Required Data | Limitations |
 | --- | --- | --- |
-| Enrollment/management | Device ID, tenant, quản lý còn hiệu lực | Không chứng minh runtime không bị chiếm |
-| OS/build health | Version/patch state, allowlist được cập nhật | Update rollout có thể có ngoại lệ hợp lệ |
-| Endpoint protection | EDR running, detection severity, isolation/quarantine | EDR offline có thể do lỗi sensor/network |
-| Disk encryption | Mã hóa thiết bị và key management | Không ngăn attacker thao tác trong session đã mở |
-| Hardware identity | TPM/Secure Enclave-backed certificate khi hỗ trợ | Attestation đúng vẫn không bảo đảm app không bị RCE |
-| Firewall/host posture | Local firewall, risky configuration | Không thay cloud firewall/segment policies |
-| Session/device binding | Token ràng buộc thiết bị hoặc sender proof khi hỗ trợ | Không phải mọi OAuth token là device-bound |
+| Enrollment/management | Device ID, tenant, active management state | Does not prove runtime integrity |
+| OS/build health | Version/patch level, updated allowlists | Rollouts may have legitimate exceptions |
+| Endpoint protection | EDR running, detection severity, isolation/quarantine | Offline EDR may stem from sensor/network faults |
+| Disk encryption | Encryption status and key management | Does not stop attackers operating inside an open session |
+| Hardware identity | TPM/Secure Enclave-backed cert where supported | Valid attestation does not preclude app RCE |
+| Firewall/host posture | Local firewall, risky configuration flags | Does not replace cloud firewalls/segmentation |
+| Session/device binding | Device-bound tokens or sender proof where supported | Not all OAuth tokens are device-bound |
 
-### 7.2. BYOD và khách hàng bên ngoài
+### 7.2. BYOD and External Guests
 
-Không nên yêu cầu một nhà thầu trên thiết bị cá nhân **cài agent giám sát toàn bộ** nếu yêu cầu kinh doanh chỉ cần đọc tài liệu ít nhạy cảm. Có thể chọn **browser isolation, web-only access, download restriction, MFA step-up hoặc thiết bị VDI**, với chính sách bảo vệ riêng tư minh bạch.
+Avoid forcing contractors on personal devices to **install full monitoring agents** if the business need is merely reading low-sensitivity documents. Use **browser isolation, web-only access, download restrictions, step-up MFA, or VDI**, backed by transparent privacy policies.
 
-**Device posture là kiểm soát, không phải giấy phép thu thập vô hạn.** Chỉ thu tín hiệu cần thiết, đặt retention và access controls, không dùng vị trí chính xác, lịch sử duyệt web hoặc nội dung cá nhân ngoài mục đích đã xác định.
+**Device posture is a security control, not a license for unbounded collection.** Collect only necessary signals, enforce retention and access controls, and avoid gathering precise location, browsing history, or personal content outside defined purposes.
 
-### 7.3. Khi posture chuyển noncompliant
+### 7.3. When Posture Turns Noncompliant
 
-Một phản ứng hợp lý phụ thuộc mức độ:
+Appropriate responses scale with severity:
 
-1. **Minor patch overdue**: cảnh báo và hạn chế action nhạy cảm, cho phép self-remediation.
-2. **EDR mất heartbeat**: đánh dấu unknown/stale, yêu cầu refresh hoặc hạn chế nhạy cảm.
-3. **Verified malware detection**: quarantine, revoke quyền nhạy cảm, phối hợp SOC/IR.
-4. **Device lost/stolen**: vô hiệu hóa device trust/session và revoke credentials liên quan.
-5. **Device compliant again**: kiểm tra attestation mới, account status và entitlement; **không tự restore admin grant** nếu grant đã bị thu hồi.
+1. **Minor patch overdue**: warn and restrict sensitive actions while allowing self-remediation.
+2. **EDR heartbeat lost**: mark unknown/stale, prompt refresh or restrict sensitive resources.
+3. **Verified malware detection**: quarantine, revoke sensitive permissions, coordinate with SOC/IR.
+4. **Device lost/stolen**: disable device trust/sessions and revoke associated credentials.
+5. **Device compliant again**: check fresh attestation, account status, and entitlements; **do not auto-restore revoked admin grants**.
 
-**Không có một ánh xạ một-một bắt buộc** từ posture tới DENY. Data classification, contractual availability, offline support và false-positive cost phải được định nghĩa từ trước.
+**There is no mandatory one-to-one mapping** from posture to DENY. Data classification, availability commitments, offline needs, and false-positive costs must be defined upfront.
 
-## 8. Identity assurance, MFA step-up và quyền truy cập tạm thời
+## 8. Identity Assurance, Step-Up MFA, and Temporary Privileges
 
-ZTNA thường sử dụng **single sign-on (SSO)** và **MFA**, nhưng mức assurance của một phiên có thể thay đổi theo **tuổi xác thực**, phương thức MFA, rủi ro đăng nhập và thay đổi account.
+ZTNA commonly employs **single sign-on (SSO)** and **MFA**, yet session assurance can vary with **authentication age**, MFA method, sign-in risk, and account changes.
 
-### 8.1. Khi nào cần step-up?
+### 8.1. When Is Step-Up Needed?
 
-- Truy cập trang bình thường của CRM sau một thời gian không hoạt động.
-- Thực hiện **bulk export** dữ liệu khách hàng hoặc tải bí mật.
-- Thay đổi **firewall, security group, IAM role hoặc ZTNA policy**.
-- Bắt đầu **Privileged Access Management / Just-in-Time (JIT)** session.
-- Đăng nhập từ thiết bị mới, risk signal bất thường hoặc recovery flow.
+- Accessing standard CRM pages after prolonged inactivity.
+- Executing **bulk exports** of customer data or downloading secrets.
+- Modifying **firewalls, security groups, IAM roles, or ZTNA policies**.
+- Starting a **Privileged Access Management / Just-in-Time (JIT)** session.
+- Signing in from a new device, flagged risk signal, or recovery flow.
 
-**Step-up** chỉ giúp chứng minh lại danh tính/độ bảo đảm, không cấp thêm entitlement trái policy. Người dùng không có quyền xóa Prod database sẽ vẫn nhận **DENY sau MFA**.
+**Step-up** only re-proves identity/assurance; it grants no entitlements outside policy. A user lacking permission to delete the Prod database still receives **DENY after MFA**.
 
-### 8.2. Chọn phương thức xác thực mạnh
+### 8.2. Choosing Strong Authentication Methods
 
-Với hành động nhạy cảm, ưu tiên **phishing-resistant authentication** khi khả dụng, ví dụ **FIDO2/WebAuthn/passkey đúng chính sách**. SMS OTP hoặc push prompt có thể có rủi ro **SIM swap, social engineering hoặc MFA fatigue**; một challenge được chấp nhận không tự loại bỏ account compromise.
+For sensitive actions, prefer **phishing-resistant authentication** when available, such as policy-compliant **FIDO2/WebAuthn/passkeys**. SMS OTP or push notifications carry **SIM swap, social engineering, or MFA fatigue** risks; an accepted challenge alone does not eliminate account compromise.
 
-### 8.3. Tránh MFA prompt fatigue
+### 8.3. Preventing MFA Prompt Fatigue
 
-Nếu risk engine gửi sự kiện lặp mỗi vài giây, liên tục yêu cầu MFA có thể làm người dùng **chấp nhận tùy tiện** hoặc khiến hệ thống không sử dụng được. Nên có **rate limits, risk smoothing/hysteresis, device-bound assurance, freshness window và escalation theo loại hành động**; high-confidence compromise cần **revoke** thay vì chỉ gửi thêm prompt.
+If a risk engine emits repeated events every few seconds, constant MFA prompts train users to **approve blindly** or render the system unusable. Implement **rate limits, risk smoothing/hysteresis, device-bound assurance, freshness windows, and action-tiered escalation**; high-confidence compromises require **revocation** rather than extra prompts.
 
-### 8.4. JIT/JEA khác continuous trust
+### 8.4. JIT/JEA Differs from Continuous Trust
 
-**Just-in-Time (JIT)** giới hạn *khi nào* quyền nâng cao được cấp; **Just Enough Administration (JEA)** giới hạn *những thao tác* được phép. Continuous verification kiểm tra điều kiện trong suốt khoảng cấp quyền, nhưng **không biến TTL=1 giờ thành quyền làm tất cả trong 1 giờ**. Resource server/PEP vẫn cần kiểm tra action và object permissions.
+**Just-in-Time (JIT)** limits *when* elevated access is granted; **Just-Enough-Administration (JEA)** limits *which operations* are permitted. Continuous verification monitors conditions throughout the grant window, yet it **does not turn TTL=1 hour into permission to do anything during that hour**. Resource servers and PEPs must still check actions and object permissions.
 
-## 9. Risk-based decisions: không lấy một điểm số làm chân lý
+## 9. Risk-Based Decisions: Never Treat One Score as Absolute Truth
 
-Nhiều tổ chức sử dụng **risk scoring** để hỗ trợ policy. Ví dụ minh họa một quy tắc chấm điểm:
+Many organizations use **risk scoring** to inform policy. Below is an illustrative scoring example:
 
 ~~~text
 Baseline risk = 0
@@ -290,103 +290,103 @@ Critical admin operation = raises required assurance,
                            NOT a grant of entitlement
 ~~~
 
-Các số này **chỉ là ví dụ dạy học**, không đại diện cho tiêu chuẩn, ngưỡng phát hiện hay điểm số của vendor. Thực tế phải đánh giá **chất lượng tín hiệu, nguồn, false positives, thay đổi ngữ cảnh và độ nhạy tài nguyên**. Không thể kết luận “score < 30 là chắc chắn an toàn”.
+These numbers are **purely instructional examples**, not standards, detection thresholds, or vendor scores. Real deployments must evaluate **signal quality, provenance, false positives, context shifts, and resource sensitivity**. You cannot conclude “score < 30 guarantees safety”.
 
-### 9.1. Quyền tối thiểu và risk là hai điều kiện độc lập
+### 9.1. Least Privilege and Risk Are Independent Conditions
 
-Một policy nên kiểm tra:
+A policy should verify:
 
 \[
 \text{ALLOW} = \text{Entitled} \land \text{Authenticated} \land \text{PolicyConditionsSatisfied}
 \]
 
-Nếu **Entitled=false**, điểm rủi ro thấp hoặc MFA thành công **không thể đảo thành ALLOW**. Nếu Entitled=true nhưng posture bị đánh dấu compromised, quyền đó có thể bị **tạm giới hạn**.
+If **Entitled=false**, a low risk score or successful MFA **cannot flip the decision to ALLOW**. If Entitled=true while posture indicates compromise, access can be **temporarily restricted**.
 
-### 9.2. Tính bất định và các nguồn false positives
+### 9.2. Uncertainty and Sources of False Positives
 
-| Tín hiệu | False positive có thể gặp | Cách xử lý |
+| Signal | Common False Positive | Mitigation |
 | --- | --- | --- |
-| Impossible travel | VPN/CGNAT, chuyển region CDN, corporate egress | Kiểm chứng source/session và known proxies |
-| New device | Device replacement, browser profile mới | Enrollment/identity proof, no automatic privilege grant |
-| EDR offline | Sensor crash, network outage | Policy unknown + remediation, không tự gọi malware |
-| Bulk download | Monthly payroll/backup, data export có ticket | Business ownership, action-level risk, approval |
-| Repeated denied requests | SDK retry bug, expired credential, automation sai | Correlate identity, error semantics và client release |
-| Risk alert từ vendor | Delayed detection hoặc stale indicator | Event time/freshness, confidence, triage |
+| Impossible travel | VPN/CGNAT, CDN region switch, corporate egress | Verify source/session and known proxies |
+| New device | Hardware replacement, new browser profile | Enrollment/identity proof, no automatic privilege grant |
+| EDR offline | Sensor crash, network outage | Policy unknown + remediation, do not label malware automatically |
+| Bulk download | Monthly payroll/backups, ticketed data export | Business ownership, action-level risk, approvals |
+| Repeated denied requests | SDK retry bug, expired credential, misconfigured automation | Correlate identity, error semantics, client release |
+| Vendor risk alert | Delayed detection or stale indicator | Event time/freshness, confidence, triage |
 
-**Không dùng địa chỉ IP hoặc quốc gia làm chứng cứ xác thực identity.** IP reputation có thể hỗ trợ risk, nhưng một IP cloud/VPN/shared có nhiều người dùng và có thể thay đổi chủ theo thời gian.
+**Never use IP address or country as proof of identity authentication.** IP reputation can inform risk, yet shared/cloud/VPN IPs serve many users and change hands over time.
 
-### 9.3. Hạn chế tính toán và auditability
+### 9.3. Computation Limits and Auditability
 
-Nếu dùng mô hình ML/UEBA, cần có **explainability, versioned policy/model, test fairness/false positives, manual review cho tác động lớn**, rollback và data retention phù hợp. Không nên tạo một black-box điểm rủi ro rồi chặn mọi nhân viên mà không có **remediation, appeal và owner**.
+If using ML/UEBA models, require **explainability, versioned policies/models, fairness/false-positive testing, manual review for high-impact blocks**, rollback, and proper data retention. Never deploy an opaque risk black box that locks out employees without **remediation, appeals, and an owner**.
 
-## 10. Thiết kế trạng thái tin cậy theo tài nguyên
+## 10. Designing Resource-Specific Trust States
 
-Một **state machine** giúp đội bảo mật diễn đạt chính sách rõ, không trộn những hành động khác nhau thành một cờ “trusted/untrusted”.
+A **state machine** helps security teams express clear policies rather than collapsing disparate actions into a single “trusted/untrusted” flag.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> EVALUATING
-    EVALUATING --> ALLOW: Identity + entitlement + fresh posture đủ
-    EVALUATING --> STEP_UP: Assurance thiếu nhưng có thể bổ sung
-    EVALUATING --> RESTRICT: Posture unknown / stale, chỉ low-risk
-    EVALUATING --> DENY: Không có quyền hoặc risk không chấp nhận
-    ALLOW --> STEP_UP: Hành động nhạy cảm / auth freshness thấp
-    ALLOW --> RESTRICT: Posture yếu hoặc signal stale
+    EVALUATING --> ALLOW: Identity + entitlement + fresh posture valid
+    EVALUATING --> STEP_UP: Assurance lacking but recoverable
+    EVALUATING --> RESTRICT: Posture unknown / stale, low-risk only
+    EVALUATING --> DENY: Unentitled or unacceptable risk
+    ALLOW --> STEP_UP: Sensitive action / low auth freshness
+    ALLOW --> RESTRICT: Weak posture or stale signal
     ALLOW --> QUARANTINE: Verified endpoint compromise
     ALLOW --> REVOKED: Account disabled / session theft
-    STEP_UP --> ALLOW: Strong proof + policy vẫn đạt
-    STEP_UP --> DENY: Proof failure / không có quyền
-    RESTRICT --> EVALUATING: Signal mới + verify
+    STEP_UP --> ALLOW: Strong proof + policy still met
+    STEP_UP --> DENY: Proof failure / missing entitlement
+    RESTRICT --> EVALUATING: Fresh signal + re-verify
     QUARANTINE --> EVALUATING: Remediated + attested + approved
     REVOKED --> EVALUATING: New auth/session & explicit regrant
-    DENY --> EVALUATING: New request/context; entitlement vẫn bắt buộc
+    DENY --> EVALUATING: New request/context; entitlement still required
 ~~~
 
-**Đây là mô hình học thuật, không phải một giao thức ZTNA tiêu chuẩn.** Một sản phẩm có thể dùng **grant, challenge, session suspension, policy deny** hoặc các từ khác. Quan trọng là biết **quyết định nào chặn new request, quyết định nào chặn active session và điều kiện nào cho phép khôi phục**.
+**This is an instructional model, not a standardized ZTNA protocol.** Products may call states **grant, challenge, session suspension, policy deny**, or other terms. What matters is knowing **which decisions block new requests, which terminate active sessions, and what conditions permit recovery**.
 
-### 10.1. Hành động tương ứng
+### 10.1. Corresponding Actions
 
-| Decision | Ý nghĩa ở mức truy cập | Hành động của PEP/app |
+| Decision | Access-Level Meaning | PEP/App Action |
 | --- | --- | --- |
-| **ALLOW** | Điều kiện được đáp ứng cho action/resource hiện tại | Cấp phiên/quyền có TTL và scope, tiếp tục giám sát |
-| **STEP_UP** | Thiếu assurance để làm action nhạy cảm | Thách thức xác thực mới, không thực hiện action trước khi hoàn tất |
-| **RESTRICT** | Chỉ cho phép low-risk hoặc read-only subset | Chặn bulk export/admin writes, có thể cho phép remediation portal |
-| **QUARANTINE** | Device/workload được coi là rủi ro cao | Ngắt đường tới resources nhạy cảm, chỉ cho phép remediation có giới hạn |
-| **REVOKE** | Session/credential grant không còn được chấp nhận | Invalidate session/deny token/cắt active connection nếu hỗ trợ |
-| **DENY** | Không đáp ứng điều kiện hoặc không có entitlement | Từ chối request, không route tới app nhạy cảm |
+| **ALLOW** | Conditions met for current action/resource | Grant scoped/TTL-bounded session/access, continue monitoring |
+| **STEP_UP** | Insufficient assurance for sensitive action | Challenge for fresh authentication; block action until completed |
+| **RESTRICT** | Allow only low-risk or read-only subset | Block bulk exports/admin writes; allow remediation portal if needed |
+| **QUARANTINE** | Device/workload deemed high risk | Cut paths to sensitive resources; permit constrained remediation only |
+| **REVOKE** | Session/credential grant no longer accepted | Invalidate session/deny token/drop active connections if supported |
+| **DENY** | Conditions unmet or missing entitlement | Reject request; do not route to sensitive app |
 
-### 10.2. Quy tắc ưu tiên
+### 10.2. Precedence Rules
 
-**Account disabled, explicit deny, compromised identity và thiếu entitlement** thường phải ưu tiên hơn **risk score thấp hoặc successful MFA cũ**. Không để một sự kiện “device compliant” đến muộn **ghi đè** sự kiện “device quarantined” mới hơn; đánh giá theo **time/sequence/version** và chính sách xung đột.
+**Account disabled, explicit deny, compromised identity, and missing entitlement** must override **low risk scores or earlier successful MFA**. Never let a late-arriving “device compliant” event **overwrite** a newer “device quarantined” event; evaluate using **time/sequence/version** and conflict resolution policies.
 
-### 10.3. Chống flapping bằng hysteresis
+### 10.3. Preventing Flapping with Hysteresis
 
-Nếu posture lúc compliant lúc unknown do mất mạng, policy thay đổi **ALLOW→DENY→ALLOW** liên tục có thể khiến users đăng nhập lại liên tục hoặc đóng/mở tunnel. Cần:
+If posture oscillates between compliant and unknown due to flaky connectivity, flipping **ALLOW→DENY→ALLOW** continuously forces repeated logins or tunnel drops. Apply:
 
-- **Debounce/window** cho tín hiệu yếu/không chắc chắn; không trì hoãn high-confidence compromise.
-- **Grace period có giới hạn** cho dịch vụ ít nhạy cảm khi sensor gián đoạn.
-- **Ngưỡng vào/ra khác nhau** (hysteresis) nếu dùng risk score và policy cho phép.
-- **Minimum action TTL** đối với quarantine và yêu cầu remediation rõ trước khi khôi phục.
-- **State transition audit** để biết ai/điều gì làm thay đổi quyền, tránh vòng lặp tự động.
+- **Debounce/windows** for weak/uncertain signals; never delay high-confidence compromises.
+- **Bounded grace periods** for low-sensitivity services during sensor interruptions.
+- **Separate entry/exit thresholds** (hysteresis) when using risk scores and policy allows.
+- **Minimum action TTL** on quarantine, requiring explicit remediation before recovery.
+- **State transition audits** to trace what triggered changes and prevent automated loops.
 
-### 10.4. Risk giảm không tự tăng entitlement
+### 10.4. Lower Risk Never Re-Creates Entitlements
 
-Khi thiết bị trở lại compliant và user hoàn thành MFA, hệ thống chỉ có thể **đánh giá lại những quyền đã được cấp và còn hiệu lực**, không tự tái cấp JIT role cũ sau khi owner đã revoke. Đặc biệt với Production admin, cần **fresh approval** nếu entitlement đã hết hạn.
+When a device returns to compliant and the user completes MFA, the system may only **re-evaluate active valid grants**, never automatically restoring an old JIT role after an owner revoked it. For Production admin specifically, require **fresh approval** once an entitlement expires.
 
-## 11. Signal pipeline và tốc độ phản ứng thực tế
+## 11. Signal Pipeline and Real-World Response Speed
 
-Khi thiết bị bị nhiễm mã độc, có ít nhất **năm khoảng trễ** giữa sự kiện và việc phiên bị cắt:
+When a device becomes malware-infected, there are at least **five latency stages** between the event and session termination:
 
 ~~~mermaid
 flowchart LR
-    E["Sự kiện tại thiết bị"] --> S["Sensor/EDR phát hiện"]
-    S --> B["Bus/API nhận tín hiệu"]
-    B --> D["PDP đánh giá lại"]
-    D --> P["PEP nhận quyết định"]
-    P --> A["Connection/request bị chặn"]
+    E["Device event"] --> S["Sensor/EDR detects"]
+    S --> B["Signal bus/API delivers"]
+    B --> D["PDP re-evaluates"]
+    D --> P["PEP receives decision"]
+    P --> A["Connection/request blocked"]
 ~~~
 
-Một cách tính độ trễ quan sát:
+An idealized observable latency formula:
 
 \[
 T_{\mathrm{effective}} =
@@ -397,40 +397,40 @@ T_{\mathrm{propagate}} +
 T_{\mathrm{enforce}}
 \]
 
-Đây là **mô hình cộng thời gian lý tưởng hóa**, không tự đại diện cho hệ phân tán có xử lý song song, timeouts, cache hoặc retries. Khi đo thực tế cần **UTC event timestamp, trustworthy monotonic/sequence data khi có, clock synchronization và điểm xác nhận enforcement**.
+This is an **idealized additive model**, not accounting for parallel processing, timeouts, caches, or retries in distributed systems. When measuring in practice, require **UTC event timestamps, trustworthy monotonic/sequence metadata where available, clock synchronization, and enforcement confirmation points**.
 
-### 11.1. Freshness TTL là giới hạn tuổi dữ liệu, không phải session lifetime
+### 11.1. Freshness TTL Caps Data Age, Not Session Lifetime
 
-**Posture TTL = 5 phút** nghĩa là một quyết định không nên dựa trên dữ liệu posture cũ hơn 5 phút, nếu không có quy tắc ngoại lệ. Nó **không đồng nghĩa session phải hết sau 5 phút**, cũng không có nghĩa EDR chắc phát hiện compromise trong 5 phút.
+**Posture TTL = 5 minutes** means a decision should not rely on posture data older than 5 minutes absent an exception rule. It **does not mean sessions end after 5 minutes**, nor does it guarantee EDR detects compromises within 5 minutes.
 
-Các TTL khác nhau:
+Distinct TTLs:
 
-| TTL/timeout | Đối tượng | Vấn đề khi cấu hình sai |
+| TTL/timeout | Target | Misconfiguration Risk |
 | --- | --- | --- |
-| Posture freshness | MDM/EDR assertion | Chấp nhận thông tin quá cũ hoặc false deny do delay |
-| PDP decision cache | Kết quả ALLOW/RESTRICT/DENY theo context | ALLOW kéo dài sau khi revoke; deny cache gây ngừng sử dụng |
-| Access token expiration | Bearer token, JWT, opaque token | Quá dài tăng lạm dụng; quá ngắn thiếu refresh gây 401 |
-| Refresh token/session | Identity session và khả năng cấp access token mới | Refresh path bị lạm dụng; logout chưa chặn token cũ |
-| TCP/TLS idle timeout | Kết nối transport | Long-lived session tồn tại sau app permission change |
-| JIT admin grant TTL | Quyền đặc biệt có hạn | Hết hạn nhưng proxy/backend không thực thi lại |
-| Event deduplication window | Chống phát sự kiện trùng | Có thể bỏ nhầm event mới nếu key không đúng |
+| Posture freshness | MDM/EDR assertion | Accepting stale state or causing false denies due to lag |
+| PDP decision cache | Cached ALLOW/RESTRICT/DENY per context | ALLOW persists after revocation; deny cache causes outages |
+| Access token expiration | Bearer token, JWT, opaque token | Too long extends abuse; too short without refresh causes 401s |
+| Refresh token/session | Identity session and token-minting ability | Refresh path abused; logout leaves old tokens active |
+| TCP/TLS idle timeout | Transport connection | Long-lived connections outlive app permission changes |
+| JIT admin grant TTL | Time-bounded elevated privilege | Grant expires without proxy/backend re-enforcing |
+| Event deduplication window | Suppresses duplicate event delivery | Wrong keys may silently drop new events |
 
-### 11.2. Event integrity, replay và out-of-order
+### 11.2. Event Integrity, Replay, and Out-of-Order Delivery
 
-Một tín hiệu “đã an toàn” từ 09:00 có thể đến sau tín hiệu “phát hiện malware” lúc 09:02. Nếu policy engine xử lý theo **thứ tự nhận** mà không xét event time/sequence, nó có thể cho phép truy cập trở lại.
+A “healthy” signal from 09:00 can arrive after a “malware detected” signal from 09:02. If the policy engine processes strictly by **arrival order** rather than event time/sequence, it may wrongly restore access.
 
-Phòng vệ:
+Defenses:
 
-1. Kênh **authenticated + integrity protected** giữa nguồn và PDP.
-2. **Event ID/idempotency key, source sequence hoặc version** nếu nguồn hỗ trợ.
-3. Xác nhận **event_time vs received_time**, ngưỡng độ trễ, clock-skew tolerance.
-4. Cơ chế **merge/precedence** khi hai nguồn không đồng ý; high-confidence incident flag không bị xóa bởi low-confidence heartbeat.
-5. **Audit mọi transition** và cảnh báo những update bị drop hoặc không thể map identity.
-6. Kiểm tra **chất lượng dữ liệu** khi vendor API outage, không tin “no alerts” là device healthy.
+1. **Authenticated + integrity-protected** channels between sources and the PDP.
+2. **Event IDs/idempotency keys and source sequences or versions** where supported.
+3. Evaluate **event_time vs. received_time**, lag bounds, and clock-skew tolerance.
+4. **Merge/precedence** logic on disagreements; high-confidence incident flags must not be cleared by low-confidence heartbeats.
+5. **Audit every transition** and alert on dropped updates or unmapped identities.
+6. Monitor **data quality** during vendor API outages; never equate “no alerts” with a healthy device.
 
-### 11.3. Xác minh có hiệu lực
+### 11.3. Verifying Effective Enforcement
 
-Nếu IdP disable Alice lúc 10:00, có thể query:
+If the IdP disables Alice at 10:00, verify the timeline:
 
 ~~~text
 IdP event:           account_disabled 10:00:00Z
@@ -441,139 +441,139 @@ Next API request:    DENY 10:00:07Z
 Backend audit:       no authorized access after cutoff
 ~~~
 
-**Các mốc là ví dụ**, không phải SLA chuẩn. **PEP ACK không tự chứng minh backend từ chối mọi token còn hợp lệ**; phải kiểm tra tại resource/app nếu token có thể được sử dụng qua đường khác.
+**Timestamps are illustrative**, not a standard SLA. **PEP ACK does not prove the backend rejects all remaining valid tokens**; check the resource/app itself if tokens can arrive over another path.
 
-## 12. Phiên HTTP, TCP, WebSocket và gRPC: thu hồi giữa kết nối khó đến đâu?
+## 12. HTTP, TCP, WebSocket, and gRPC Sessions: How Hard Is Mid-Connection Revocation?
 
-Khái niệm **session** của ZTNA có thể liên quan một **identity grant**, trong khi tầng mạng có **TCP/TLS connection**, HTTP có **cookie/token**, gRPC có **stream**, ứng dụng có **business session**. Chúng có những điểm cắt khác nhau.
+A ZTNA **session** may denote an **identity grant**, while the network uses **TCP/TLS connections**, HTTP uses **cookies/tokens**, gRPC uses **streams**, and the app tracks **business sessions**. Each cuts off differently.
 
-| Loại giao tiếp | Điểm dễ đánh giá lại | Rủi ro khi cấp quyền thay đổi |
+| Communication Type | Natural Re-Evaluation Point | Risk When Permissions Change |
 | --- | --- | --- |
-| HTTP/1.1 request-response | Mỗi request tại reverse proxy/app | Keep-alive còn mở, cookie/token cache còn hợp lệ |
-| HTTP/2 | Theo request/stream ở L7 PEP | Một TCP connection chứa nhiều requests/streams |
-| gRPC unary | Trước mỗi RPC theo method/identity | Deadline, status, call retries và credential metadata |
-| gRPC streaming | Lúc stream open, refresh/recheck nếu implementation hỗ trợ | Stream dài vẫn truyền dữ liệu sau khi role bị revoke |
-| WebSocket | Lúc handshake và thông điệp nếu app hỗ trợ | Upgrade xong proxy không nhất thiết parse/auth mỗi message |
-| Raw TCP | Lúc mở connection, periodic agent/PEP recheck | Không thể thu hồi operation-level nếu chỉ thấy L4 |
-| SSH/RDP qua ZTNA | Khi connect và theo session policy | Quyền thao tác trong OS phụ thuộc host/AD/PAM riêng |
-| VPN/IPsec tunnel | Lúc tạo tunnel và security policy update | Existing flows có thể còn trong tunnel nếu không ngắt/enforce |
+| HTTP/1.1 request-response | Per request at reverse proxy/app | Keep-alive stays open; cookie/token caches stay valid |
+| HTTP/2 | Per request/stream at L7 PEP | Single TCP connection carries multiple requests/streams |
+| gRPC unary | Before each RPC by method/identity | Deadlines, status, call retries, credential metadata |
+| gRPC streaming | At stream open; refresh/recheck if supported | Long-lived streams keep sending data after role revocation |
+| WebSocket | At handshake and per message if app checks | After upgrade, proxies do not necessarily parse/authorize messages |
+| Raw TCP | At connection open; periodic agent/PEP recheck | Cannot revoke at operation level when L4-only |
+| SSH/RDP via ZTNA | At connect and per session policy | In-session OS rights depend separately on host/AD/PAM |
+| VPN/IPsec tunnel | At tunnel establishment and security policy update | Existing flows inside the tunnel can persist unless dropped/enforced |
 
-### 12.1. Chặn new requests khác đóng active sessions
+### 12.1. Blocking New Requests Differs from Closing Active Sessions
 
-Khi role bị revoke:
+When a role is revoked:
 
-- **PEP deny new connections:** không cho mở socket mới tới app.
-- **PEP deny new HTTP requests:** có thể từ chối request tiếp theo trên connection vẫn mở.
-- **PEP disconnect existing tunnel:** buộc TCP/TLS/transport đóng theo implementation.
-- **Application revoke session:** ngừng chấp nhận cookie/token hoặc business operations.
-- **Resource server policy revoke:** từ chối object action ngay cả khi kết nối vẫn tồn tại.
+- **PEP deny new connections:** blocks opening new sockets to the app.
+- **PEP deny new HTTP requests:** can reject subsequent requests on an open connection.
+- **PEP disconnect existing tunnel:** forces TCP/TLS/transport teardown per implementation.
+- **Application revoke session:** stops accepting cookies/tokens or business operations.
+- **Resource server policy revoke:** denies object actions even while connections survive.
 
-**Không phải PEP L4 nào cũng có khả năng chặn một gRPC method trong stream đang mở**. Nếu yêu cầu business là **“ngừng xuất dữ liệu trong 10 giây khi account bị disable”**, phải thiết kế **app-level subscription checks, streaming revocation hooks hoặc session termination** với test có đo.
+**Not every L4 PEP can block a single gRPC method inside an active stream.** If the business requirement states **“stop data export within 10 seconds when an account is disabled”**, design **app-level subscription checks, streaming revocation hooks, or session termination** backed by measured tests.
 
-### 12.2. Kết nối dài và reauthentication
+### 12.2. Long-Lived Connections and Re-Authentication
 
-Một RDP/SSH/DB session đã được thiết lập có thể tiếp tục chạy sau IdP logout nếu ứng dụng/host không gắn với chính sách thu hồi. Với những phiên nhạy cảm:
+An established RDP/SSH/DB session can outlive an IdP logout if the app/host lacks revocation integration. For sensitive sessions:
 
-1. Giới hạn **max session age / idle timeout / JIT TTL**.
-2. Gắn session với **user, device, resource và entitlement scope**.
-3. Thiết lập **event-driven disconnect** khi device quarantine/account disabled.
-4. Nếu cần, app kiểm tra lại **quyền từng thao tác nhạy cảm**, không chỉ tại TCP connect.
-5. Kiểm tra **reconnect** sau disconnect; không tự cấp quyền lại từ stale cookie.
+1. Enforce **max session age / idle timeout / JIT TTL**.
+2. Bind sessions to **user, device, resource, and entitlement scope**.
+3. Configure **event-driven disconnects** on device quarantine or account disablement.
+4. Where needed, require the app to recheck **permissions per sensitive operation**, not solely at TCP connect.
+5. Verify **reconnects** after disconnect so stale cookies cannot silently re-grant access.
 
-### 12.3. Bảo toàn dữ liệu khi thu hồi
+### 12.3. Data Integrity During Revocation
 
-Cắt một TCP session có thể làm **transaction chưa hoàn tất, file upload bị dở, lock chưa giải phóng hoặc client tự retry**. Một số incident yêu cầu ngắt ngay; với rủi ro thấp có thể **graceful drain trong thời hạn ngắn, cấm new writes** và ghi lại quyết định. Với **verified account compromise**, không giữ quyền ghi Prod chỉ để tránh một lỗi ứng dụng; chọn **security-first response** đã được phê duyệt.
+Terminating a TCP session mid-flight can leave **uncommitted transactions, partial file uploads, unreleased locks, or trigger client retries**. Some incidents demand immediate teardown; for lower risks, consider **brief graceful drains blocking new writes** while logging the decision. For **verified account compromises**, never preserve Prod write access merely to spare an application error; follow the approved **security-first response**.
 
-## 13. Token, cookie, certificate và giới hạn của “logout”
+## 13. Tokens, Cookies, Certificates, and the Limits of “Logout”
 
-Continuous verification thường gặp vấn đề: **IdP đã revoke session nhưng API vẫn nhận token cũ**. Nguyên nhân có thể là **JWT self-contained còn hạn, verifier cache, kết nối đã được xác thực sẵn hoặc backend không hỏi lại PDP**.
+Continuous verification often hits a snag: **the IdP revoked the session, yet the API still accepts the old token**. Causes include **unexpired self-contained JWTs, verifier caches, pre-authenticated connections, or backends that never query the PDP again**.
 
-### 13.1. Access token và refresh token
+### 13.1. Access Tokens and Refresh Tokens
 
-- **Access token** thường chứng minh authorization tại resource server trong khoảng thời gian/điều kiện nhất định. Với **JWT tự chứa**, API có thể chỉ kiểm tra chữ ký, issuer/audience/expiry và scope tại chỗ.
-- **Refresh token** giúp client xin access token mới. Thu hồi refresh token có thể **ngăn cấp mới** nhưng không mặc định làm access token đã cấp **vô hiệu ngay**.
-- **Opaque access token** có thể được introspect tại authorization server, nhưng caches và network availability ảnh hưởng độ mới.
-- **Session cookie** ở gateway/app có vòng đời riêng và có thể cho phép cấp token mới nếu không cùng bị vô hiệu hóa.
+- **Access tokens** prove authorization at resource servers for bounded durations/conditions. With **self-contained JWTs**, APIs often check only signature, issuer/audience/expiry, and scopes locally.
+- **Refresh tokens** let clients mint new access tokens. Revoking a refresh token **stops future issuance** yet does not automatically invalidate **already-issued access tokens**.
+- **Opaque access tokens** can be introspected at the authorization server, though caches and network availability affect freshness.
+- **Session cookies** at gateways/apps have independent lifecycles and can keep minting tokens unless invalidated together.
 
-### 13.2. Những cơ chế hỗ trợ continuous revocation
+### 13.2. Mechanisms Supporting Continuous Revocation
 
-| Cơ chế | Ý tưởng | Giới hạn |
+| Mechanism | Concept | Limitations |
 | --- | --- | --- |
-| Short-lived access token | Giảm cửa sổ chấp nhận sau revoke | Refresh/session vẫn cần kiểm soát |
-| Token introspection | Resource/PEP hỏi server trạng thái token | Cache, latency, IdP outage, rate limits |
-| Server-side session store | PEP/app kiểm tra grant đang active | Phải nhất quán giữa replicas/regions |
-| Revocation list/version | Resource so jti/session/grant version | Kích thước list, propagation, retention |
-| Policy event push | IdP/PDP thông báo PEP/resource server | Subscriber ACK, event loss/out-of-order, disconnect |
-| CAE/claims challenge khi hỗ trợ | Resource/client phối hợp kiểm tra sự kiện và yêu cầu challenge/refresh | Phụ thuộc hệ sinh thái, không mặc định cho mọi ứng dụng |
-| Certificate/identity revoke | Thay peer trust/identity, deny at authorization | Active TLS sessions và verifier cache có thể còn tồn tại |
+| Short-lived access tokens | Shrink acceptance window after revocation | Refresh/session paths still require control |
+| Token introspection | Resource/PEP queries server for token state | Caching, latency, IdP outages, rate limits |
+| Server-side session store | PEP/app checks active grant state | Must stay consistent across replicas/regions |
+| Revocation list/version | Resource compares jti/session/grant version | List size, propagation, retention |
+| Policy event push | IdP/PDP notifies PEP/resource servers | Subscriber ACKs, event loss/reordering, disconnects |
+| CAE/claims challenges (where supported) | Resource/client coordinate event checks and re-challenges | Ecosystem-dependent, not universal across apps |
+| Certificate/identity revoke | Change peer trust/identity; deny at authorization | Active TLS sessions and verifier caches may persist |
 
-**Continuous Access Evaluation (CAE)** là cơ chế được một số hệ sinh thái identity/resource ứng dụng hỗ trợ để phản ứng nhanh hơn với sự kiện như account disable hoặc session risk; **không phải mọi OAuth 2.0 token, JWT hoặc ZTNA gateway đều mặc định có CAE**. Cần kiểm tra **client, resource server, IdP và event support**.
+**Continuous Access Evaluation (CAE)** is supported by certain identity/resource ecosystems to react faster to events like account disablement or session risk; **not every OAuth 2.0 token, JWT, or ZTNA gateway supports CAE by default**. Verify **client, resource server, IdP, and event support**.
 
-### 13.3. Kiểm tra issuer/audience/subject và device/session binding
+### 13.3. Checking Issuer/Audience/Subject and Device/Session Binding
 
-Một token hợp lệ về chữ ký vẫn có thể:
+A cryptographically valid token can still fail authorization:
 
-- **Audience sai:** token cho service A không nên được service B chấp nhận.
-- **Tenant/subject sai:** token của một user không chứng minh người đó được gọi API của tenant khác.
-- **Scope thiếu:** authentication không đủ quyền admin/export.
-- **Replay từ thiết bị khác:** bearer token bị copy có thể dùng ở nơi khác nếu không có sender-constrained mechanism.
-- **Stale grant:** token còn hạn nhưng role đã bị xóa, cần policy chọn cách kiểm tra lại.
+- **Wrong audience:** a token for service A must not work at service B.
+- **Wrong tenant/subject:** a user's token does not grant access to another tenant's API.
+- **Insufficient scope:** authentication does not equal admin/export rights.
+- **Replay from another device:** copied bearer tokens work elsewhere without sender-constrained mechanisms.
+- **Stale grant:** unexpired token after role removal requires policy-defined rechecks.
 
-Các cơ chế như **mTLS-bound tokens hoặc proof-of-possession/DPoP khi được triển khai đúng** có thể hạn chế sử dụng token bị copy khỏi holder, nhưng **không tự chống được process compromise** có khả năng sử dụng key/đặc quyền ngay trên thiết bị. Sender constraint và continuous policy là **các lớp phòng vệ bổ sung**, không thay cho authorization.
+Mechanisms such as **mTLS-bound tokens or proof-of-possession/DPoP when properly implemented** hinder token replay off the holder device, yet **do not stop a compromised process** already running on that device from using local keys/privileges. Sender constraints and continuous policies are **complementary layers**, not replacements for authorization.
 
-### 13.4. Không rotate key ký JWT bừa bãi
+### 13.4. Do Not Rotate JWT Signing Keys Recklessly
 
-Khi một account cần revoke, **rotate global signing key** có thể làm ảnh hưởng **mọi token** và gây outage lớn. Ưu tiên **revoke đúng session/principal/grant, short TTL, verifier policy hoặc supported revocation mechanism**. Chỉ xử lý issuer signing key theo quy trình CA/IdP key compromise khi có bằng chứng liên quan.
+When revoking one account, **rotating global signing keys** invalidates **everyone's tokens** and triggers major outages. Prefer **targeted session/principal/grant revocation, short TTLs, verifier policies, or supported revocation protocols**. Follow CA/IdP key compromise procedures only when key compromise evidence exists.
 
-## 14. Network context: IP, VPN, DNS, location và trust boundary
+## 14. Network Context: IP, VPN, DNS, Location, and Trust Boundaries
 
-Một tổ chức chuyển từ VPN truyền thống sang ZTNA thường giảm **network-level implicit trust** và cấp truy cập theo app; tuy nhiên **VPN, ZTNA, firewalls và private network segmentation** có thể cùng tồn tại.
+Organizations migrating from traditional VPNs to ZTNA reduce **network-level implicit trust** and grant per-app access; however, **VPNs, ZTNA, firewalls, and private network segmentation** frequently coexist.
 
-### 14.1. IP nội bộ không phải identity
+### 14.1. Internal IPs Are Not Identities
 
-IP 10.10.1.25 có thể thuộc Pod/VM/endpoint hôm nay, nhưng được dùng lại ngày mai. IP công khai có thể là NAT của hàng nghìn users. Vì vậy:
+IP `10.10.1.25` might belong to one Pod/VM/endpoint today and another tomorrow. Public IPs often sit behind shared NAT for thousands of users. Therefore:
 
-- **Không cấp quyền Production admin chỉ vì source thuộc CIDR văn phòng**.
-- Không coi **VPN connected** đồng nghĩa device compliant hoặc user authorized.
-- Dùng **cryptographic user/workload identity** và xác định network origin như một signal hỗ trợ.
-- Join flow logs với **historical asset/device identity** theo thời điểm, không tra IP hiện tại rồi gán ngược.
+- **Never grant Production admin merely because the source is an office CIDR**.
+- Never treat **VPN connected** as compliant device or authorized user proof.
+- Rely on **cryptographic user/workload identities** and treat network origin as a supporting signal.
+- Join flow logs with **point-in-time historical asset/device records**, not current IP lookups.
 
-### 14.2. DNS và đường bypass
+### 14.2. DNS and Bypass Paths
 
-ZTNA gateway có thể bảo vệ **admin.example.org**, nhưng backend vẫn có **public IP, alternate hostname, direct private address hoặc IPv6 listener**. Kẻ tấn công/ứng dụng có thể đi thẳng tới origin nếu network ACL cho phép. **Ẩn DNS không phải access control**; muốn ZTNA có hiệu lực phải **giới hạn origin chỉ nhận từ PEP/trusted network và xác thực request ở backend** theo thiết kế.
+A ZTNA gateway may protect **admin.example.org**, while the backend still exposes a **public IP, alternate hostname, direct private IP, or IPv6 listener**. Attackers or apps can reach the origin directly if network ACLs allow it. **Hiding DNS is not access control**; effective ZTNA requires **restricting origins to accept traffic only from the PEP/trusted network and verifying requests at the backend** per design.
 
-### 14.3. Location và “impossible travel”
+### 14.3. Location and “Impossible Travel”
 
-Geo IP là **ước lượng vị trí của egress/network provider**, không phải vị trí vật lý chắc chắn của người dùng. Một user di chuyển giữa mạng mobile và VPN toàn cầu có thể sinh hai quốc gia trong vài phút. Dùng risk **kết hợp session correlation, device binding, known proxies và login pattern** thay vì cắt toàn bộ session trên một geo alert đơn lẻ.
+Geo-IP estimates the **egress/network provider's location**, not guaranteed physical user coordinates. Switching between cellular data and a global corporate VPN can produce two countries within minutes. Evaluate risk alongside **session correlation, device binding, known proxies, and login baselines** rather than killing sessions on a single geo alert.
 
-### 14.4. ZTNA so với network VPN
+### 14.4. ZTNA vs. Network-Level VPN
 
-| Thuộc tính | Network-level VPN điển hình | Application-specific ZTNA |
+| Attribute | Typical Network-Level VPN | Application-Specific ZTNA |
 | --- | --- | --- |
-| Đơn vị cấp quyền | Thường IP/subnet, routes, tunnels + ACL | Application/resource/identity/policy |
-| Định danh | VPN authentication và có thể posture/role | User/device/workload plus per-resource context |
-| Continuous check | Có thể bổ sung qua NAC/IdP/agent; không mặc định | Mục tiêu thiết kế, phụ thuộc giải pháp thực |
-| Lateral movement | Rủi ro nếu VPN cấp broad network reachability | Giảm nếu PEP+origin access chặt |
-| Protocol support | Nhiều protocol qua IP layer | Tùy sản phẩm, có thể web app/TCP client/broker |
-| Long-lived sessions | Tunnel/connection có thể tồn tại lâu | Vẫn cần revocation/disconnect và app checks |
-| Failure mode | VPN gateways/IKE/route failures | PDP/PEP/IdP/posture/event integration failures |
+| Unit of grant | Usually IP/subnet, routes, tunnels + ACL | Application/resource/identity/policy |
+| Identity | VPN auth plus optional posture/role | User/device/workload plus per-resource context |
+| Continuous checks | Addable via NAC/IdP/agents; not automatic | Core design goal, implementation-dependent |
+| Lateral movement | Higher risk if VPN gives broad reachability | Reduced when PEP + origin locking are tight |
+| Protocol support | Broad IP-layer protocols | Product-dependent (web apps/TCP clients/brokers) |
+| Long-lived sessions | Tunnels/connections stay up long | Still needs revocation/disconnect and app checks |
+| Failure modes | VPN gateway/IKE/routing faults | PDP/PEP/IdP/posture/event integration faults |
 
-**Không nên khẳng định VPN luôn không an toàn hoặc ZTNA luôn vượt trội.** VPN có thể được thiết kế mạnh với per-app access, MFA, posture và microsegmentation; ZTNA cấu hình sai vẫn có thể cấp **wildcard application access** hoặc để origin bypass.
+**Never claim VPNs are always insecure or ZTNA is always superior.** A VPN can be hardened with per-app scoping, MFA, posture, and microsegmentation; misconfigured ZTNA can still expose **wildcard applications** or origin bypasses.
 
-## 15. Service-to-service continuous verification
+## 15. Service-to-Service Continuous Verification
 
-Không chỉ người dùng cuối: **workloads trong Kubernetes/cloud** cũng có thể thay đổi mức tin cậy. Một Pod đang có mTLS certificate nhưng bị phát hiện chạy image dễ bị khai thác hoặc được cấp IAM role quá rộng có thể cần **giảm quyền kết nối**.
+Beyond end users, **workloads in Kubernetes/cloud** also experience trust shifts. A Pod holding a valid mTLS certificate whose image later proves vulnerable or whose IAM role is over-scoped may need **reduced connectivity**.
 
-### 15.1. Các tín hiệu cho workload
+### 15.1. Workload Signals
 
-- Kubernetes **ServiceAccount / SPIFFE ID / trust domain** và trạng thái certificate.
-- Image digest, signature/attestation theo supply-chain policy; không dùng image tag mutable làm bằng chứng mạnh.
-- Runtime security alert, node/Pod quarantine, admission policy violation.
-- Cloud IAM permissions, workload federation trust, resource policy changes.
-- NetworkPolicy/CNI flow anomaly, service mesh **mTLS peer ID**, gRPC method authorization.
-- App/API entitlement và dữ liệu/tenant mà workload truy cập.
+- Kubernetes **ServiceAccount / SPIFFE ID / trust domain** and certificate status.
+- Image digests and signatures/attestations under supply-chain policies; avoid mutable image tags as strong proof.
+- Runtime security alerts, node/Pod quarantines, admission policy violations.
+- Cloud IAM permissions, workload federation trust, and resource policy edits.
+- NetworkPolicy/CNI flow anomalies, service mesh **mTLS peer IDs**, gRPC method authorization.
+- App/API entitlements and tenant/data access patterns.
 
-### 15.2. Đường enforcement trong service mesh
+### 15.2. Service Mesh Enforcement Paths
 
 ~~~mermaid
 flowchart LR
@@ -585,19 +585,19 @@ flowchart LR
     A -. "Business resource authZ" .-> A
 ~~~
 
-Khi **workload identity bị revoke**, inbound mesh PEP có thể từ chối các new connections/requests theo năng lực. Nhưng **mTLS peer authentication** chỉ chứng minh danh tính của proxy/workload; để kiểm soát **orders được phép tạo payment nào**, app vẫn phải có **object/tenant-level authorization**.
+When a **workload identity is revoked**, the inbound mesh PEP can reject new connections/requests according to its capabilities. Yet **mTLS peer authentication** only proves the workload/proxy's identity; controlling **which payments orders may create** still requires **object/tenant-level authorization** inside the app.
 
-### 15.3. Rotation và scope của mTLS identity
+### 15.3. mTLS Identity Rotation and Scope
 
-Thay workload certificate có thể làm **new TLS handshakes** sử dụng key mới nhưng **active connections** vẫn tồn tại. Nếu peer identity bị compromise, cần **server-side deny policy, session draining/termination và certificate lifecycle controls** phù hợp, không chỉ xóa Pod hoặc đợi cert hết hạn.
+Rotating workload certificates forces **new TLS handshakes** to use new keys while **active connections** linger. If a peer identity is compromised, pair certificate lifecycle controls with **server-side deny policies and session draining/termination**, rather than merely deleting Pods or waiting for certificates to expire.
 
-### 15.4. Policy change propagation
+### 15.4. Policy Change Propagation
 
-Mesh control plane phát policy mới chưa chứng minh mọi proxy đã nhận. Kiểm tra **effective proxy configuration, config ACK/NACK, peer authZ decisions và CNI flow logs** theo cluster/region; test **ALLOW đúng service và DENY non-authorized workload**. Một proxy stale không nên giữ đường critical admin lâu hơn giới hạn risk được phê duyệt.
+Publishing a new policy at the mesh control plane does not prove every proxy applied it. Inspect **effective proxy configuration, config ACK/NACKs, peer authZ decisions, and CNI flow logs** per cluster/region; verify **ALLOW for valid services and DENY for unauthorized workloads**. A stale proxy must not keep critical admin paths open past approved risk windows.
 
-## 16. Thiết kế chính sách có thứ tự ưu tiên, phạm vi và trạng thái
+## 16. Designing Policies with Precedence, Scope, and State
 
-Các hệ thống ZTNA cần thể hiện **deny precedence, entitlement, device assurance, action sensitivity, freshness và obligations**. Ví dụ dưới đây là **policy-as-data giả lập** để đọc hiểu, **không phải manifest của vendor hoặc code có thể triển khai trực tiếp**.
+ZTNA systems must express **deny precedence, entitlements, device assurance, action sensitivity, freshness, and obligations**. The example below is **mock policy-as-data** for comprehension, **not a vendor manifest or directly deployable code**.
 
 ~~~yaml
 policy_id: ztna-prod-admin-example
@@ -637,91 +637,91 @@ session_controls:
 default_decision: DENY
 ~~~
 
-### 16.1. Vì sao thứ tự quan trọng?
+### 16.1. Why Evaluation Order Matters
 
-Một đánh giá đúng có thể đi qua:
+A sound evaluation pipeline proceeds as:
 
-1. **Xác minh nguồn yêu cầu**, user/device/session identifiers đã được chứng thực; nếu không, DENY/redirect auth có kiểm soát.
-2. **Hard deny:** account disabled, token revoked, confirmed compromise, không có entitlement/JIT grant.
-3. **Resource/action classification:** view hay write/export? Prod hay staging?
-4. **Signal validity:** posture/IdP/risk event có đủ mới và đáng tin?
-5. **Assurance:** step-up cho action nhạy cảm nếu đủ điều kiện.
-6. **Result:** ALLOW với scope+TTL, RESTRICT, STEP_UP hoặc DENY.
-7. **PEP obligations:** session disconnect, new request check, audit, safe user messaging.
+1. **Verify request source** and authenticated user/device/session identifiers; otherwise DENY or controlled auth redirect.
+2. **Hard denies:** account disabled, token revoked, confirmed compromise, missing entitlement/JIT grant.
+3. **Resource/action classification:** view vs. write/export? Prod vs. staging?
+4. **Signal validity:** are posture/IdP/risk events fresh and trustworthy?
+5. **Assurance:** enforce step-up for sensitive actions if eligible.
+6. **Result:** ALLOW with scope+TTL, RESTRICT, STEP_UP, or DENY.
+7. **PEP obligations:** session disconnect, new request rechecks, audit logging, safe user messaging.
 
-Một service chỉ có quyền **READ** không được nhận **WRITE** chỉ vì số điểm rủi ro thấp. Một user đang được **quarantine** không được chuyển sang ALLOW chỉ vì challenge MFA thành công nếu malware chưa được xử lý.
+A service holding **READ** access must never receive **WRITE** merely due to a low risk score. A **quarantined** user must not move to ALLOW solely after passing an MFA challenge while malware remains unresolved.
 
-### 16.2. Policy-as-code và testing
+### 16.2. Policy-as-Code and Testing
 
-Mọi thay đổi policy quan trọng cần **version control, reviewer, test fixtures, preview impact, canary, rollback và audit**. Đối chiếu **intended policy** với **effective enforcement**: cấu hình ở PDP là một mặt, kết nối ở PEP/backend mới là sự thật. Phải thử cả **permitted actions** và **forbidden actions** trên những entry points, regions và IP families phù hợp.
+Important policy changes need **version control, peer review, test fixtures, impact previews, canarying, rollback, and auditing**. Compare **intended policy** with **effective enforcement**: PDP configuration is one thing, PEP/backend behavior is ground truth. Test both **permitted actions** and **forbidden actions** across relevant entry points, regions, and IP families.
 
-### 16.3. Justification không nên là “điểm cao/thấp”
+### 16.3. Justifications Must Not Be Just “High/Low Score”
 
-Audit record nên nêu **policy ID/revision, resource/action, decision, signal type/time/freshness, subject pseudonymous ID và PEP ID**, không cần lưu mật khẩu hay raw bearer token. Người vận hành phải có khả năng trả lời **vì sao Alice bị RESTRICT lúc 10:05** mà không công bố dữ liệu nhạy cảm hoặc mô hình nội bộ vượt nhu cầu.
+Audit records should log **policy ID/revision, resource/action, decision, signal types/timestamps/freshness, subject pseudonymous ID, and PEP ID**, without storing passwords or raw bearer tokens. Operators must be able to explain **why Alice got RESTRICT at 10:05** without exposing sensitive secrets or unnecessary internal models.
 
-## 17. Failure modes: IdP/EDR/PDP/PEP không sẵn sàng thì xử lý ra sao?
+## 17. Failure Modes: Handling IdP/EDR/PDP/PEP Unavailability
 
-**Continuous verification phụ thuộc vào tín hiệu và đường thực thi.** Khi một nguồn bị lỗi, cách quyết định ảnh hưởng trực tiếp tới **availability, an toàn thông tin và quyền truy cập hợp lệ**. Không có câu trả lời “fail-open” hoặc “fail-closed” thống nhất cho mọi ứng dụng.
+**Continuous verification depends on signals and enforcement paths.** When any source fails, failure decisions directly affect **availability, information security, and legitimate access**. No single “fail-open” or “fail-closed” rule fits every application.
 
-| Sự cố | Rủi ro | Chính sách cần xác định trước |
+| Failure | Risk | Policy Needed Upfront |
 | --- | --- | --- |
-| **IdP unavailable** | Không thể xác thực/refresh, session cũ vẫn còn | Existing sessions có được grace không, tài nguyên nào phải DENY |
-| **MDM/EDR stale** | Không biết device posture mới nhất | Posture TTL, low-risk access, restricted remediation |
-| **Risk event pipeline lag** | Quyết định không theo kịp compromise | Alert freshness, max stale window, fallback PEP |
-| **PDP down** | Không có quyết định mới | Cache TTL, last-known policy, critical resources fail closed |
-| **PEP disconnected from PDP** | Old grant có thể kéo dài | Max local decision TTL, disconnect/deny behavior |
-| **Policy push rejected** | Một vùng giữ policy cũ | Config ACK/NACK, policy version health, drift alarms |
-| **Certificate/issuer rotation issue** | Auth handshake hoặc token verification lỗi | Trust overlap, key distribution, safe rollback |
-| **Identity mapping failure** | User/device/session không ghép được | Unknown/deny cho sensitive actions, ticket và remediation |
-| **False positive malware alert** | Chặn nhầm nhân viên và gây gián đoạn | Triage, appeal, measured restore và audit |
-| **Clock skew** | Token/not-before/freshness bị xử lý sai | NTP, UTC audit, bounded skew tolerance |
-| **Cross-region replication lag** | Một PEP đã revoke, PEP khác vẫn allow | Global/session version, region propagation SLA, failover tests |
+| **IdP unavailable** | Cannot authenticate/refresh while old sessions linger | Whether existing sessions get grace; which resources DENY |
+| **MDM/EDR stale** | Unknown latest device posture | Posture TTL, low-risk access, restricted remediation |
+| **Risk event pipeline lag** | Decisions trail compromise | Alert freshness, max stale window, PEP fallback |
+| **PDP down** | No new decisions issued | Cache TTL, last-known policy, critical resources fail closed |
+| **PEP disconnected from PDP** | Old grants may persist | Max local decision TTL, disconnect/deny behavior |
+| **Policy push rejected** | One region runs old policy | Config ACK/NACK, policy version health, drift alerts |
+| **Certificate/issuer rotation error** | Auth handshakes or token checks fail | Trust overlap, key distribution, safe rollback |
+| **Identity mapping failure** | User/device/session fails to correlate | Unknown/deny for sensitive actions, ticket & remediation |
+| **False-positive malware alert** | Legitimate staff locked out | Triage, appeal, measured restore, audit |
+| **Clock skew** | Token/not-before/freshness checks misfire | NTP, UTC audits, bounded skew tolerance |
+| **Cross-region replication lag** | One PEP revokes while another allows | Global/session versioning, region propagation SLA, failover tests |
 
-### 17.1. Đặt mức failure policy theo tài nguyên
+### 17.1. Setting Resource-Tiered Failure Policies
 
-Một cách thiết kế:
+One design pattern:
 
-- **Public/low sensitivity app:** có thể tiếp tục hỗ trợ user ít nhạy cảm với session TTL ngắn khi sensor unavailable, có audit.
-- **Internal HR/CRM:** cho phép **view-only** theo dữ liệu còn đủ mới, chặn export/write nếu device posture unknown.
-- **Production admin, secrets, payment approvals:** khi thiếu signal bắt buộc hoặc PDP không thể quyết định, **DENY hoặc giới hạn đã phê duyệt**, không tự dùng last-known ALLOW vô hạn.
-- **Remediation portal:** có thể cho phép thiết bị bị quarantine truy cập **tài nguyên vá lỗi/đổi mật khẩu/đăng ký lại MFA** rất hẹp.
+- **Public/low-sensitivity apps:** continue supporting low-risk users with short session TTLs and audit logging when sensors drop.
+- **Internal HR/CRM:** permit **view-only** access on sufficiently fresh data while blocking exports/writes if posture is unknown.
+- **Production admin, secrets, payment approvals:** when required signals are missing or the PDP cannot decide, **DENY or enforce approved restrictions**, never extending last-known ALLOW indefinitely.
+- **Remediation portal:** allow quarantined devices narrow access solely to **patching, password resets, or MFA re-enrollment**.
 
-Không biến các ví dụ này thành policy bắt buộc cho mọi tổ chức; cần căn cứ **data classification, yêu cầu pháp lý, business continuity, break-glass controls và khả năng kỹ thuật của PEP**.
+Do not treat these examples as universal mandates; base rules on **data classification, legal requirements, business continuity, break-glass controls, and PEP technical limits**.
 
-### 17.2. Break-glass là ngoại lệ có kiểm toán, không phải cửa hậu vĩnh viễn
+### 17.2. Break-Glass Is an Audited Exception, Not a Permanent Backdoor
 
-Tài khoản hoặc workflow **break-glass** phục vụ khôi phục khi hệ thống identity/ZTNA gặp sự cố cần **strong authentication, tài khoản/thiết bị được bảo vệ, dual approval khi phù hợp, time-boxing, logging và post-use review**. Không cho toàn bộ staff quyền VPN broad hoặc bỏ MFA vì một vendor API bị gián đoạn.
+**Break-glass** accounts/workflows for identity/ZTNA outages require **strong authentication, protected accounts/devices, dual approval where appropriate, time-boxing, audit logging, and post-use review**. Never grant staff broad VPN access or disable MFA simply because a vendor API hiccups.
 
-### 17.3. Fail-closed vẫn cần UX/remediation
+### 17.3. Fail-Closed Still Needs Remediation UX
 
-Một user bị DENY vì posture unknown cần biết **hành động khả thi tiếp theo**: cập nhật EDR, kết nối VPN/MDM theo quy trình, xác minh thiết bị, liên hệ hỗ trợ. Error message không nên lộ chi tiết **risk engine logic, credential claims hoặc mạng nội bộ** nhưng đủ để giảm ticket và tránh vòng lặp đăng nhập.
+A user denied due to unknown posture needs **actionable next steps**: update EDR, reconnect MDM/VPN per workflow, verify the device, or contact support. Error messages must avoid exposing **risk engine internals, credential claims, or internal topology** yet give enough clarity to cut support tickets and avoid login loops.
 
-## 18. Threat modeling continuous verification
+## 18. Threat Modeling Continuous Verification
 
-Một thiết kế zero trust có thể bị tấn công không chỉ ở app mà còn ở **nguồn sự kiện, đường truyền tín hiệu, bộ máy quyết định và enforcement**.
+A Zero Trust design can be attacked not only at the application, but also across **event sources, signal pipelines, decision engines, and enforcement**.
 
-### 18.1. Ma trận rủi ro
+### 18.1. Risk Matrix
 
-| Threat | Điểm yếu | Tác động | Biện pháp |
+| Threat | Weakness | Impact | Countermeasure |
 | --- | --- | --- | --- |
-| **Stolen bearer token** | Token không ràng buộc sender/device và TTL dài | Session hijack, data access | Sender-constrained token khi phù hợp, short TTL, anomaly detection, revoke |
-| **Device posture spoofing** | Tin header/client claim do endpoint tự gửi | Cho unmanaged/compromised device vào app | Signed/attested MDM/EDR signals, trustworthy device binding |
-| **Stale ALLOW after disable** | PDP/PEP cache quá lâu, thiếu event propagation | Access còn tồn tại sau thu hồi | Bound cache TTL, session version, revocation test |
-| **Event replay/out-of-order** | Không validate event ID/sequence/time | Một compliant event cũ ghi đè quarantine | Integrity, anti-replay, event precedence |
-| **PDP privilege/config tampering** | Admin rộng, policy không review | Global allow hoặc bypass nhóm nhạy cảm | RBAC/JIT/MFA, code review, audit, tamper alert |
-| **PEP/origin bypass** | Backend public direct IP/alternate path | Truy cập không qua ZTNA policy | Network segmentation, origin allowlist, backend auth |
-| **Policy downgrade on outage** | Tự chuyển fail-open khi risk engine lỗi | Toàn mạng critical exposed | Risk-based failure matrix, approve exceptions |
-| **Signal-source compromise** | Event connector bị lộ key hoặc quyền gửi event | Giả quarantine/allow, denial of access | Authenticated connectors, least-privilege event scopes, monitoring |
-| **Mis-scoped JIT grant** | Rule cấp admin cho wildcard apps | Lateral movement | Grant theo resource/action, expiry và review |
-| **Geo-based false block** | Tin IP location là nơi ở thật | Availability impact, user lockout | Context correlation và appeal/remediation |
-| **Race condition** | Role bị revoke trong lúc export đang chạy | Data tiếp tục xuất | Resource-level check, cancellation/stream termination |
-| **Cached JWT still valid** | API chỉ kiểm tra signature+exp | Revoked account vẫn access | Introspection/session version/push revocation, short TTL |
-| **Session fixation/replay** | Session ID không rotate/bind theo auth | Chiếm quyền phiên | Secure session lifecycle, rotation, sender binding |
-| **Telemetry leakage** | Log raw token, device personal data, geolocation | Rò secrets và vi phạm privacy | Redaction, minimization, retention/RBAC |
-| **Overzealous automatic revoke** | Rule confidence thấp gây hàng loạt false positives | DoS tự gây cho doanh nghiệp | Rate limits, review, staged containment |
-| **Compromised workload identity** | mTLS cert/STS credential còn dùng được | East-west access ngoài ý định | Server-side deny, mesh authZ, credential rotation và app auth |
+| **Stolen bearer token** | Unbound to sender/device with long TTL | Session hijack, data access | Sender-constrained tokens where suitable, short TTL, anomaly detection, revocation |
+| **Device posture spoofing** | Trusting self-reported client headers/claims | Unmanaged/compromised device enters app | Signed/attested MDM/EDR signals, trustworthy device binding |
+| **Stale ALLOW after disable** | Long PDP/PEP caches, missing event push | Access survives revocation | Bounded cache TTL, session versioning, revocation tests |
+| **Event replay/out-of-order** | Unvalidated event ID/sequence/time | Old compliant event overwrites quarantine | Integrity, anti-replay, event precedence |
+| **PDP privilege/config tampering** | Broad admin rights, unreviewed policy edits | Global allow or bypass on sensitive groups | RBAC/JIT/MFA, code review, audit, tamper alerts |
+| **PEP/origin bypass** | Backend direct public IP/alternate path | Unchecked access bypassing ZTNA | Network segmentation, origin allowlists, backend auth |
+| **Policy downgrade on outage** | Automatic fail-open on risk engine failure | Critical estate exposed | Risk-based failure matrix, approved exceptions |
+| **Signal-source compromise** | Leaked event connector key/permissions | Fake quarantine/allow, denial of service | Authenticated connectors, least-privilege scopes, monitoring |
+| **Mis-scoped JIT grant** | Wildcard app admin grant | Lateral movement | Per-resource/action grants, expiry, review |
+| **Geo-based false block** | Treating IP location as physical truth | Availability loss, user lockouts | Context correlation and appeals/remediation |
+| **Race condition** | Role revoked mid-export | Data export continues | Resource-level checks, cancellation/stream termination |
+| **Cached JWT still valid** | API verifies only signature + exp | Revoked account keeps calling API | Introspection/session version/push revocation, short TTL |
+| **Session fixation/replay** | Session ID unrotated/unbound to auth | Session takeover | Secure session lifecycle, rotation, sender binding |
+| **Telemetry leakage** | Logging raw tokens, personal device data, geolocation | Secret leaks and privacy violations | Redaction, minimization, retention/RBAC |
+| **Overzealous automatic revoke** | Low-confidence rules trigger mass false positives | Self-inflicted enterprise DoS | Rate limits, review, staged containment |
+| **Compromised workload identity** | Usable mTLS cert/STS credential remains valid | Unintended east–west access | Server-side deny, mesh authZ, cert rotation, app auth |
 
-### 18.2. DFD và STRIDE
+### 18.2. DFD and STRIDE
 
 ~~~mermaid
 flowchart LR
@@ -736,36 +736,36 @@ flowchart LR
     APP -. "Resource use" .-> AUD
 ~~~
 
-Các câu hỏi STRIDE:
+STRIDE questions:
 
-- **Spoofing:** Ai có thể giả device ID, user session, webhook hoặc policy sender?
-- **Tampering:** Ai có thể đổi resource labels, posture values, policy YAML, PEP cache?
-- **Repudiation:** Có audit đủ để chứng minh thời điểm đã chặn và ai cấp JIT không?
-- **Information disclosure:** Tracing/logs có chứa identity token, IP private, device telemetry và PII không?
-- **Denial of service:** Mất MDM/risk event có khiến toàn công ty bị lockout? Step-up loop?
-- **Elevation of privilege:** Một dấu “compliant” có bị dùng để cấp quyền admin khi thiếu entitlement?
+- **Spoofing:** Who could forge device IDs, user sessions, webhooks, or policy senders?
+- **Tampering:** Who could alter resource labels, posture values, policy YAML, or PEP caches?
+- **Repudiation:** Are audits sufficient to prove when blocking occurred and who approved JIT access?
+- **Information disclosure:** Do traces/logs expose identity tokens, private IPs, device telemetry, or PII?
+- **Denial of service:** Could losing MDM/risk events lock out the whole company or trigger step-up loops?
+- **Elevation of privilege:** Could a “compliant” badge elevate access to admin despite missing entitlements?
 
-### 18.3. Bảo vệ decision integrity
+### 18.3. Protecting Decision Integrity
 
-PDP output có thể chứa **decision, resource/action scope, TTL, obligations, policy version và session binding**. PEP phải xác thực quyết định đến từ nguồn có thẩm quyền, không cho client gửi header kiểu **X-ZTNA-Allow: true** rồi coi đó là grant. Nếu dùng signed decision token, cần **issuer/audience/replay/expiry** phù hợp; nếu dùng API channel phải bảo vệ **mutual authentication và cache correctness**.
+PDP output typically carries **decision, resource/action scope, TTL, obligations, policy version, and session binding**. PEPs must verify decisions come from an authoritative source—never trusting client headers like **X-ZTNA-Allow: true**. Signed decision tokens require strict **issuer/audience/replay/expiry** validation; API channels require **mutual authentication and cache correctness**.
 
-## 19. Quan sát thay đổi trust: event, decision và enforcement
+## 19. Observing Trust Changes: Events, Decisions, and Enforcement
 
-Một chương trình continuous verification có chất lượng cần phân biệt **tín hiệu được ghi nhận**, **quyết định được ban hành**, **policy được PEP nhận** và **resource đã từ chối request**.
+A mature continuous verification program separates **signal ingestion**, **decision issuance**, **PEP receipt**, and **resource refusal**.
 
-### 19.1. Telemetry nên có
+### 19.1. Recommended Telemetry
 
-| Nguồn | Trường/metric đáng quan tâm | Không mặc nhiên có |
+| Source | Fields / Metrics of Interest | Not Assumed Automatically |
 | --- | --- | --- |
-| IdP | Auth method, MFA freshness, account disabled, session revoked | Mọi API resource đã ngừng chấp nhận token |
-| MDM/EDR | Device ID, posture, event_time, sensor heartbeat, confidence | App permission hoặc tenant ownership |
-| PDP/policy engine | Decision ID, rule/revision, resource/action, signal freshness, reason category | Existing tunnel đã bị đóng |
-| PEP/gateway/agent | Enforcement state, token/session binding, disconnect time, decision ACK | App đã hủy mọi background task |
-| Resource/app | API action, user/tenant authorization, object outcome, HTTP/gRPC status | Thiết bị thực sự healthy chỉ từ request |
-| Network/firewall/flow | Connection path, source/dest, volume, deny at network point | JWT nào hoặc operation nào ở L7 |
-| SIEM/UEBA | Correlated alerts, incident severity, analyst adjudication | Bằng chứng định danh nếu chỉ có IP |
+| IdP | Auth method, MFA freshness, account disabled, session revoked | Every API stopped accepting old tokens |
+| MDM/EDR | Device ID, posture, event_time, sensor heartbeat, confidence | App permissions or tenant ownership |
+| PDP/policy engine | Decision ID, rule/revision, resource/action, signal freshness, reason category | Active tunnels actually closed |
+| PEP/gateway/agent | Enforcement state, token/session binding, disconnect time, decision ACK | App canceled background jobs |
+| Resource/app | API action, user/tenant authorization, object outcome, HTTP/gRPC status | Device health inferred from request alone |
+| Network/firewall/flow | Connection path, source/dest, volume, network-point denies | Specific L7 JWT or operation |
+| SIEM/UEBA | Correlated alerts, incident severity, analyst adjudication | Proof of identity from IP alone |
 
-### 19.2. Mẫu audit event chuẩn hóa
+### 19.2. Standardized Sample Audit Event
 
 ~~~json
 {
@@ -788,219 +788,219 @@ Một chương trình continuous verification có chất lượng cần phân bi
 }
 ~~~
 
-**Đây là schema mô phỏng.** Trường **enforcement_verified=false** nhắc rằng **PEP ACK chưa là bằng chứng mọi request đã bị chặn**. Sau khi thực hiện một phép thử hoặc đối chiếu logs, có thể bổ sung một **enforcement event** riêng; không sửa bản ghi gốc để che độ trễ.
+**This is a synthetic schema.** **enforcement_verified=false** reminds operators that **PEP ACK does not prove all requests are blocked**. After running a test or correlating logs, emit a separate **enforcement event**; never rewrite the original log entry to mask latency.
 
-### 19.3. Mốc đo quan trọng
+### 19.3. Key Metrics
 
-| Metric/SLO ứng viên | Định nghĩa |
+| Candidate Metric/SLO | Definition |
 | --- | --- |
-| **Time to detect** | Từ security event thực đến lúc nguồn/sensor xác nhận |
-| **Signal delivery lag** | Từ event_time đến PDP nhận được |
-| **Decision latency** | Thời gian PDP ra quyết định đối với một context |
-| **Policy propagation lag** | Từ quyết định đến khi PEP áp dụng |
-| **Effective revocation latency** | Từ trigger đủ tin cậy đến khi resource/PEP thật sự từ chối access |
-| **Stale ALLOW count** | Số lần một grant cũ được dùng sau cutoff theo policy |
-| **Unknown/stale posture rate** | Tỷ lệ quyết định thiếu signal đủ mới |
-| **False restrictive decision rate** | Trường hợp chặn nhầm được xác minh qua review |
-| **Step-up completion and abandonment** | Chất lượng UX và MFA fatigue |
-| **Sensitive action unauthorized success** | Sự cố nghiêm trọng khi forbidden action được chấp nhận |
+| **Time to detect** | From real security event to source/sensor confirmation |
+| **Signal delivery lag** | From event_time to PDP receipt |
+| **Decision latency** | Time for PDP to compute a decision for a context |
+| **Policy propagation lag** | From decision to PEP adoption |
+| **Effective revocation latency** | From trusted trigger until PEP/resource genuinely denies access |
+| **Stale ALLOW count** | Number of times an old grant succeeded past cutoff policy |
+| **Unknown/stale posture rate** | Percentage of decisions lacking sufficiently fresh signals |
+| **False restrictive decision rate** | Wrongful blocks verified via review |
+| **Step-up completion and abandonment** | UX quality and MFA fatigue indicator |
+| **Sensitive action unauthorized success** | Critical event where a forbidden action succeeded |
 
-**Không đặt các con số SLA tùy tiện**: lựa chọn phải phụ thuộc data sensitivity, issuer/PEP capabilities, network regions và yêu cầu tuân thủ; đo thực tế bằng permitted tests.
+**Do not invent arbitrary SLA targets**: choose bounds grounded in data sensitivity, issuer/PEP capabilities, network regions, and compliance obligations, then measure via authorized tests.
 
-### 19.4. Tránh rò dữ liệu nhạy cảm trong telemetry
+### 19.4. Avoiding Sensitive Data Leaks in Telemetry
 
-Không ghi **raw bearer tokens, session cookies, private keys, toàn bộ device inventory, full HTTP body, GPS location hoặc nội dung EDR nhạy cảm** nếu không cần và không được phép. Dùng **pseudonymous identifiers, event type, authorized principal metadata, policy revision** với retention và quyền truy cập chặt. Một request ID do client cấp không tự bảo đảm tính toàn vẹn; ingress nên normalize theo chính sách.
+Do not log **raw bearer tokens, session cookies, private keys, full device inventories, full HTTP bodies, GPS coordinates, or sensitive EDR contents** unless strictly necessary and authorized. Use **pseudonymous identifiers, event types, authorized principal metadata, and policy revisions** under tight retention and access controls. Client-supplied request IDs do not guarantee integrity; normalize at ingress per policy.
 
-## 20. Hiệu năng, chi phí và độ tin cậy của continuous checks
+## 20. Performance, Cost, and Reliability of Continuous Checks
 
-Nếu mỗi HTTP request đều gọi PDP từ xa qua mạng, việc kiểm tra có thể tạo **latency và điểm lỗi mới**. Ngược lại, nếu cache ALLOW quá dài, compromised sessions được hưởng quyền quá lâu. Đây là đánh đổi giữa **freshness, tính sẵn sàng và cost**.
+Calling a remote PDP over the network on every HTTP request introduces **latency and a new failure point**. Conversely, caching ALLOW too long leaves compromised sessions active. This creates a trade-off among **freshness, availability, and cost**.
 
-### 20.1. Các chiến lược giảm tải
+### 20.1. Offloading and Efficiency Strategies
 
-- **Local policy evaluation** tại PEP với signed/validated context khi phù hợp.
-- Cache decisions có **key đủ resource/action/user/device/session/policy revision**, không dùng một cờ “user trusted”.
-- **Short decision TTL** cho sensitive actions và khác nhau theo resource risk.
-- **Event invalidation** để xóa cache khi role/device/session bị thu hồi.
-- **Batch/context prefetch** nhưng không sử dụng dữ liệu quá cũ.
-- **Step-up only for sensitive operations**, tránh reauth mỗi packet.
-- Theo dõi **p95/p99 PDP latency, queue depth, cache hit/miss, event lag và IdP rate limits**.
+- **Local policy evaluation** at the PEP using signed/validated context where appropriate.
+- Key decision caches on **resource/action/user/device/session/policy revision**, never a bare “user trusted” flag.
+- Use **short decision TTLs** for sensitive actions, scaled by resource risk.
+- **Event invalidation** clears caches upon role/device/session revocation.
+- **Batch/context prefetching** without relying on overly stale data.
+- **Step-up only on sensitive operations**, avoiding per-packet reauth.
+- Track **p95/p99 PDP latency, queue depth, cache hit/miss, event lag, and IdP rate limits**.
 
-### 20.2. Cache key là ranh giới bảo mật
+### 20.2. Cache Keys Are Security Boundaries
 
-Một ví dụ **cache key không đủ**:
+An **insufficient cache key** example:
 
 ~~~text
 cache_key = user_id
 cache_value = ALLOW
 ~~~
 
-Khi Alice được ALLOW đọc tài liệu thường, kết quả ấy không thể được tái sử dụng để cho **Alice export Production secrets**. Key logic ít nhất phải xét **principal, device/session binding, resource, action, entitlement/policy revision, signal freshness** và những điều kiện context quan trọng. Không cần lưu raw token trong cache key hoặc log.
+When Alice receives ALLOW to read standard docs, that cached result must never let **Alice export Production secrets**. Logic keys must include at least **principal, device/session binding, resource, action, entitlement/policy revision, signal freshness**, and critical context attributes. Never store raw tokens in cache keys or logs.
 
-### 20.3. Tính toán cửa sổ revoke
+### 20.3. Computing Revocation Windows
 
-Một phiên có thể còn được dùng sau khi account disabled vì:
+A session can remain usable after account disablement due to cumulative delays:
 
 ~~~text
-Signal delivery: 15 giây
-PDP decision:    1 giây
-PEP propagation: 4 giây
-API JWT cache:   120 giây nếu không có invalidation
-Active stream:   không giới hạn nếu app không hỗ trợ disconnect
+Signal delivery: 15 seconds
+PDP decision:    1 second
+PEP propagation: 4 seconds
+API JWT cache:   120 seconds without invalidation
+Active stream:   unbounded if app lacks disconnect support
 ~~~
 
-Đây là số liệu **giả định** để nêu vấn đề. Nếu **active stream không có termination/recheck**, thời gian revoke thực tế **không được giới hạn chỉ bằng tổng TTL của PDP**. Mục tiêu thiết kế là **bound mọi đường còn quyền** và có bài test chứng minh.
+These are **hypothetical numbers** to illustrate the concept. If an **active stream has no termination/recheck**, effective revocation time is **not bounded merely by PDP TTL sums**. Design goals must **bound every surviving path** and prove it with tests.
 
-### 20.4. Capacity của PDP/PEP
+### 20.4. PDP/PEP Capacity
 
-Với hệ thống hàng trăm nghìn sessions, một sự kiện **IdP policy change** có thể buộc re-evaluate số lượng lớn người dùng, gây **thundering herd**. Cần **rate limiting, queueing, priority, backpressure, jitter, regional sharding và emergency deny paths**. Không giảm bảo mật bằng cách cho mọi request qua khi PDP quá tải; cấu hình **failure policy theo tài nguyên**, kiểm thử load và khả năng phục hồi.
+In systems with hundreds of thousands of sessions, an **IdP policy change** can force mass re-evaluation, triggering a **thundering herd**. Implement **rate limiting, queueing, prioritization, backpressure, jitter, regional sharding, and emergency deny paths**. Never degrade security by letting all requests through when the PDP saturates; configure **per-resource failure policies** and load-test recovery.
 
-### 20.5. SLO availability phải đi cùng security SLO
+### 20.5. Availability SLOs Must Pair with Security SLOs
 
-Chỉ đo **login success** có thể khiến chính sách trông tốt khi nó đang cho quá nhiều quyền. Chỉ đo **DENY rate** có thể gây ảo giác an toàn khi hợp lệ bị chặn hàng loạt. Báo cáo vận hành nên gồm:
+Measuring only **login success** makes overly permissive policies look great. Measuring only **DENY rates** creates an illusion of security while breaking valid users. Operational dashboards should report:
 
-- **Hợp lệ:** người có quyền trên thiết bị đúng trạng thái truy cập được app trong SLO.
-- **Trái quyền:** người sai quyền, device compromised, revoked session bị chặn.
-- **Độ trễ:** thay đổi trust có hiệu lực trong khung được phê duyệt.
-- **Chất lượng:** false positives, lost events, stale signals, break-glass use và support impact.
+- **Valid access:** entitled users on compliant devices access apps within SLO.
+- **Unauthorized denial:** unentitled users, compromised devices, and revoked sessions are blocked.
+- **Latency:** trust shifts take effect within approved windows.
+- **Quality:** false positives, dropped events, stale signals, break-glass frequency, and support load.
 
-## 21. Case study A: thiết bị bị cách ly giữa phiên quản trị Production
+## 21. Case Study A: Device Quarantined Mid-Production Admin Session
 
-**Bối cảnh giả định:** Một SRE đăng nhập cổng quản trị Prod bằng passkey lúc 09:00 UTC, thiết bị managed và EDR báo compliant. Một phiên web và một phiên SSH qua ZTNA broker đang mở. Lúc 09:24, EDR xác nhận hoạt động mã độc và gửi **quarantine signal**.
+**Hypothetical scenario:** An SRE logs into the Prod admin portal with a passkey at 09:00 UTC on a managed device with compliant EDR. Both a web session and an SSH session via a ZTNA broker are open. At 09:24, EDR confirms malware activity and sends a **quarantine signal**.
 
-### 21.1. Timeline cần xây dựng
+### 21.1. Timeline to Construct
 
-| Thời điểm (UTC, giả định) | Sự kiện | Điều phải xác minh |
+| Timestamp (UTC, hypothetical) | Event | What Must Be Verified |
 | --- | --- | --- |
-| 09:00:00 | User MFA thành công, device compliant | IdP, device assurance, JIT grant và resource entitlement |
-| 09:00:02 | PEP cho phép Prod-admin/SSH | Session scope, timeout, device binding, PEP ID |
-| 09:24:00 | EDR phát hiện compromise | Nguồn, confidence, device ID, event time |
-| 09:24:06 | PDP nhận event | Delivery lag, mapping đúng user/device/session |
-| 09:24:07 | PDP quyết định QUARANTINE | Decision ID, policy version, affected resources |
-| 09:24:10 | Gateway/agent xác nhận policy update | ACK chưa bảo đảm SSH đã đóng |
-| 09:24:12 | Browser bị chặn request mới | 403/deny theo chính sách; app logs |
-| 09:24:15 | SSH tunnel/session bị kết thúc | Broker/host logs, session termination |
-| 09:24:18 | Endpoint chỉ còn truy cập remediation | Không còn đường vào DB/secrets hoặc VPN bypass |
+| 09:00:00 | User MFA passes, device compliant | IdP, device assurance, JIT grant, and resource entitlement |
+| 09:00:02 | PEP allows Prod-admin/SSH | Session scope, timeout, device binding, PEP ID |
+| 09:24:00 | EDR detects compromise | Source, confidence, device ID, event time |
+| 09:24:06 | PDP receives event | Delivery lag, accurate user/device/session mapping |
+| 09:24:07 | PDP decides QUARANTINE | Decision ID, policy version, affected resources |
+| 09:24:10 | Gateway/agent ACKs policy update | ACK alone does not confirm SSH closed |
+| 09:24:12 | Browser new requests blocked | Policy 403/deny; app logs |
+| 09:24:15 | SSH tunnel/session terminated | Broker/host logs, session termination |
+| 09:24:18 | Endpoint limited to remediation only | No path to DB/secrets or VPN bypass |
 
-### 21.2. Các chỗ dễ bỏ sót
+### 21.2. Easily Missed Gaps
 
-1. Browser request mới bị DENY nhưng **terminal SSH vẫn đang mở**.
-2. ZTNA tunnel bị ngắt nhưng **API token đã copy** còn được resource server chấp nhận.
-3. User bị quarantine trên laptop, nhưng một **service account admin** của user vẫn giữ quyền ở cloud console.
-4. PEP tại region A đã áp policy, **DR region B** còn ALLOW do replication delay.
-5. **IPv6/direct origin** hoặc private IP bypass gateway vẫn tới resource.
-6. Khi EDR báo “compliant” lại sau restart, **JIT grant** đã bị thu hồi không được tự phục hồi.
+1. New browser requests get DENY while **the SSH terminal stays open**.
+2. The ZTNA tunnel drops while **a copied API token** still works at the resource server.
+3. The user is quarantined on the laptop, yet an associated **admin service account** remains active in the cloud console.
+4. Region A's PEP applies policy while **DR region B** still allows due to replication lag.
+5. **IPv6/direct origin** or private IP paths bypass the gateway.
+6. After rebooting and EDR showing “compliant” again, a revoked **JIT grant** must not auto-restore.
 
-### 21.3. Ứng phó hợp lý
+### 21.3. Reasonable Response
 
-**Ưu tiên cô lập rủi ro có chứng cứ**: disable/quarantine device identity, revoke affected sessions, chặn new requests, terminate long-lived admin connections nếu hỗ trợ, kiểm tra API/app entitlement và cloud credentials riêng. Đồng thời bảo toàn **EDR, ZTNA, IdP, bastion, cloud audit và application logs** theo quy trình incident.
+**Prioritize evidenced containment**: disable/quarantine device identity, revoke affected sessions, block new requests, terminate long-lived admin connections where supported, and audit standalone API/app entitlements and cloud credentials. Preserve **EDR, ZTNA, IdP, bastion, cloud audit, and application logs** per incident procedure.
 
-Phục hồi sau remediation cần **trusted device attestation mới, user authentication theo yêu cầu, entitlement/JIT approval mới nếu đã revoke**, không chỉ clear cờ EDR.
+Post-remediation recovery requires **fresh trusted device attestation, required user authentication, and new entitlement/JIT approval if revoked**, never simply clearing an EDR flag.
 
-**Bài học:** “ZTNA đã cập nhật policy” không tương đương “mọi đường sử dụng quyền đã chấm dứt”. **Effective revocation** phải được kiểm thử trên **new requests và active connections**, gồm cả credential ngoài broker.
+**Lesson:** “ZTNA updated policy” is not equivalent to “all privilege use ceased”. **Effective revocation** must be tested across **new requests and active connections**, including off-broker credentials.
 
-## 22. Case study B: IdP disable account nhưng API JWT vẫn trả 200
+## 22. Case Study B: IdP Disables Account Yet API JWT Keeps Returning 200
 
-**Bối cảnh giả định:** Một tài khoản đối tác bị vô hiệu hóa vì nghi compromise lúc 10:00 UTC. IdP phát event account disabled và gateway ZTNA chặn đăng nhập mới. Tuy nhiên API backend dùng **self-contained JWT access token** còn hạn 30 phút và chỉ kiểm tra **signature, iss, aud, exp**, không kiểm tra session revoked hoặc entitlement change. Requests qua một **đường API trực tiếp** vẫn trả 200.
+**Hypothetical scenario:** A partner account is disabled due to suspected compromise at 10:00 UTC. The IdP emits an account-disabled event and the ZTNA gateway blocks new logins. However, the backend API uses **self-contained JWT access tokens** valid for 30 minutes and checks only **signature, iss, aud, exp**, ignoring session revocation or entitlement changes. Requests arriving on a **direct API path** continue returning 200.
 
-### 22.1. Hai đường ra quyết định
+### 22.1. Two Decision Paths
 
 ~~~mermaid
 flowchart LR
-    C["Client có token cũ"] --> G["ZTNA Gateway: disabled -> DENY"]
+    C["Client with old token"] --> G["ZTNA Gateway: disabled -> DENY"]
     C -. "Direct API route / missing PEP" .-> A["API resource server"]
     A --> V["Verify JWT signature/expiry only"]
-    V -->|"Token vẫn còn hạn"| D["Data access có thể tiếp tục"]
+    V -->|"Token still unexpired"| D["Data access may continue"]
     I["IdP disabled event"] --> P["PDP"]
     P --> G
     P -. "No revocation integration" .-> A
 ~~~
 
-### 22.2. Tìm nguyên nhân
+### 22.2. Root Cause Analysis
 
-| Bằng chứng | Ý nghĩa |
+| Evidence | Meaning |
 | --- | --- |
-| IdP account disabled event | Identity provider đã cập nhật trạng thái |
-| Gateway decision DENY | Một PEP đã chặn đúng |
-| API logs 200 sau 10:00 | Có access tiếp tục, cần xác định đường đi và quyền |
-| Access token exp sau 10:00 | Resource server có thể coi token còn hợp lệ |
-| Missing token introspection/session-version check | Thiếu kiểm tra revocation ở resource |
-| Direct API hostname/IP còn public | Origin/gateway bypass |
-| Application object auth logs | Tài nguyên nào đã được đọc/sửa thực sự |
+| IdP account disabled event | Identity provider updated account state |
+| Gateway decision DENY | One PEP enforced correctly |
+| API logs 200 after 10:00 | Access continued; inspect path and permissions |
+| Access token exp after 10:00 | Resource server still considers token valid |
+| Missing token introspection/session-version check | Resource lacks revocation checking |
+| Direct API hostname/IP still public | Origin/gateway bypass |
+| Application object auth logs | Which records were actually read/modified |
 
-### 22.3. Khắc phục hệ thống
+### 22.3. Systemic Remediation
 
-1. Đóng **direct origin bypass** ở network boundary và yêu cầu backend xác thực identity/authorization theo chính sách.
-2. Thiết kế **revocation path tới resource server**: session/grant version, introspection, denylist hoặc event-driven update tùy nền tảng.
-3. Giảm **access-token lifetime** nơi thích hợp, đồng thời quản lý refresh tokens và caches.
-4. Đo **stale-ALLOW duration** tại cả gateway và API qua test được phép.
-5. Không global rotate **IdP signing key** cho một user chỉ để tắt token cũ nếu có cơ chế scope hẹp an toàn.
-6. Điều tra các data access sau cutoff, xác minh **user/tenant/object-level authorization** và tác động.
+1. Close the **direct origin bypass** at the network boundary and enforce backend identity/authorization validation per design.
+2. Build a **revocation path to the resource server**: session/grant versions, introspection, denylists, or event-driven updates per platform.
+3. Shorten **access-token lifetimes** appropriately alongside refresh token and cache controls.
+4. Measure **stale-ALLOW duration** at both gateway and API via authorized testing.
+5. Avoid rotating the global **IdP signing key** for a single user when narrow safe mechanisms exist.
+6. Investigate data accesses past cutoff, auditing **user/tenant/object-level authorization** and impact.
 
-**Bài học:** Identity event, policy decision và token acceptance là **ba lớp khác nhau**. Continuous verification không đầy đủ nếu **resource server** vẫn bỏ qua revocation của phiên.
+**Lesson:** Identity events, policy decisions, and token acceptance are **three distinct layers**. Continuous verification is incomplete if **resource servers** ignore session revocation.
 
-## 23. Case study C: hệ thống MDM mất kết nối gây khóa nhầm
+## 23. Case Study C: MDM Outage Causes Mass False Lockouts
 
-**Bối cảnh giả định:** Sau một sự cố dịch vụ MDM, dữ liệu compliance của thiết bị không cập nhật. Risk engine phân loại tất cả devices **unknown** thành **compromised**, khiến nhiều nhân viên bị chặn ứng dụng nội bộ. Đội hỗ trợ muốn tắt mọi posture checks để khắc phục ngay.
+**Hypothetical scenario:** Following an MDM service outage, device compliance data stops updating. The risk engine classifies all **unknown** devices as **compromised**, locking many employees out of internal apps. Support teams ask to turn off all posture checks immediately.
 
-### 23.1. Phân tích tín hiệu đúng
+### 23.1. Accurate Signal Interpretation
 
-| Quan sát | Diễn giải phù hợp |
+| Observation | Sound Interpretation |
 | --- | --- |
-| Heartbeat MDM không cập nhật | Signal stale/unknown, chưa chứng minh malware |
-| IdP hoạt động bình thường | Identity authentication vẫn có thể kiểm tra độc lập |
-| Không có EDR detection mới | Không chứng minh endpoints an toàn; có thể pipeline mất |
-| User login thành công nhưng bị DENY | Policy posture/failure mode có thể gây gián đoạn |
-| Active admin sessions vẫn tồn tại | Có thể là cached ALLOW cần kiểm tra |
+| MDM heartbeats stale | Signal is stale/unknown; malware not proven |
+| IdP operating normally | Identity authentication can still be verified independently |
+| No new EDR detections | Does not prove endpoints safe; pipeline may be down |
+| User logs in successfully then gets DENY | Posture/failure policy is driving blocks |
+| Active admin sessions still exist | May reflect cached ALLOW needing verification |
 
-### 23.2. Phương án có kiểm soát
+### 23.2. Controlled Response
 
-1. Mở **data-quality/availability incident** cho MDM pipeline, xác định phạm vi/regions/tenant.
-2. Xác định **stale signal TTL** đang áp và rule đã ép unknown thành compromised; không sửa trực tiếp Prod policy mà không có change control.
-3. Với **low sensitivity apps**, cân nhắc **restricted mode/short grace** nếu được security owner phê duyệt, theo dõi telemetry và thời hạn.
-4. Với **Production admin/secrets**, tiếp tục yêu cầu fresh posture hoặc dùng **break-glass được kiểm soát**, không fail-open toàn bộ.
-5. Sửa API/integration/IAM hoặc queue pipeline, kiểm tra **event freshness**, out-of-order và missing status.
-6. Restore quyền khi có **signal mới đáng tin + entitlement còn hợp lệ**; không tự phát admin grant.
-7. Postmortem: policy unknown/stale/compromised phải tách rõ, có **synthetic health checks và false-positive SLO**.
+1. Declare a **data-quality/availability incident** for the MDM pipeline, scoping affected regions/tenants.
+2. Identify the active **stale signal TTL** and the rule coercing unknown into compromised; never edit Prod policy directly without change control.
+3. For **low-sensitivity apps**, consider **restricted mode/short grace** if approved by security owners, with telemetry and expiry.
+4. For **Production admin/secrets**, keep requiring fresh posture or use **controlled break-glass**, avoiding blanket fail-open.
+5. Repair the API/integration/IAM or queue pipeline, checking **event freshness**, out-of-order handling, and missing statuses.
+6. Restore access once **fresh trusted signals + valid entitlements** return; never auto-mint admin grants.
+7. Postmortem: separate unknown/stale/compromised in policy, add **synthetic health checks and false-positive SLOs**.
 
-**Bài học:** Continuous verification phải phân biệt **thiếu bằng chứng** với **bằng chứng xấu**. Một phản ứng bảo mật sai có thể tạo **doanh nghiệp tự DoS** và kích thích người vận hành bỏ kiểm soát.
+**Lesson:** Continuous verification must separate **absence of evidence** from **adverse evidence**. Poor security reactions can trigger a **self-inflicted enterprise DoS** that pressures operators into disabling controls.
 
-## 24. Case study D: service mesh chưa áp kịp quyết định thu hồi workload
+## 24. Case Study D: Service Mesh Lags in Enforcing Workload Revocation
 
-**Bối cảnh giả định:** Service **orders** dùng mTLS để gọi **payments**, rồi runtime security báo một Pod Orders bị compromise. Security team cập nhật policy từ ALLOW sang DENY theo **workload principal**. Một số Payments sidecars nhận policy mới ngay, nhưng một subset ở region dự phòng vẫn chạy **effective config revision** cũ.
+**Hypothetical scenario:** Service **orders** calls **payments** via mTLS, when runtime security flags a compromised Orders Pod. Security updates policy from ALLOW to DENY by **workload principal**. Some Payments sidecars receive the update immediately, while a subset in a standby region retains an old **effective config revision**.
 
-### 24.1. Tại sao điều này quan trọng?
+### 24.1. Why This Matters
 
-**Valid mTLS certificate** xác thực Orders không phải bằng chứng Pod chưa bị chiếm. Khi principal bị revoke, **authorization policy tại bên nhận** phải đổi đủ nhanh; nếu inbound proxy còn cho phép do cache/xDS staleness, attacker có thể tiếp tục dùng danh tính hợp lệ.
+A **valid mTLS certificate** authenticating Orders does not prove the Pod is uncompromised. When a principal is revoked, **destination authorization policies** must update quickly enough; if inbound proxies still allow due to cache/xDS staleness, an attacker can keep leveraging a valid identity.
 
-### 24.2. Quy trình
+### 24.2. Response Procedure
 
-1. Đối chiếu **runtime event → PDP decision → mesh control config → effective inbound policies** trên từng cluster/region.
-2. Xác định **Pod UID, ServiceAccount/SPIFFE ID, namespace, certificate serial và cluster**; không chặn nhầm mọi Orders replicas nếu chỉ một compromised Pod có thể tách identity.
-3. Tạm thời **quarantine network/pod/node** theo incident plan, đồng thời thực thi **server-side deny**.
-4. Xác minh **new RPCs bị DENY**, existing gRPC streams được cắt/recheck theo yêu cầu.
-5. Kiểm tra **certificate rotation, STS credentials, Kubernetes RBAC/IAM và application resource access** ngoài mTLS.
-6. Khi phục hồi, chỉ cho workload từ **known-good deployment, attestation/identity và policy version** quay lại.
+1. Trace **runtime event → PDP decision → mesh control config → effective inbound policies** across every cluster/region.
+2. Identify **Pod UID, ServiceAccount/SPIFFE ID, namespace, certificate serial, and cluster**; avoid blocking healthy Orders replicas if identity isolates the single compromised Pod.
+3. Temporarily **quarantine network/pod/node** per incident plan while enforcing **server-side deny**.
+4. Verify **new RPCs receive DENY** and long-lived gRPC streams terminate/recheck as required.
+5. Check **certificate rotation, STS credentials, Kubernetes RBAC/IAM, and app resource access** beyond mTLS.
+6. During recovery, admit workloads only from **known-good deployments, attestations/identities, and policy versions**.
 
-**Bài học:** Trong hệ phân tán, **policy consistency và effective denial** là phần của continuous trust. Một rollout policy “thành công” ở control plane chưa đủ khi data plane có thể không đồng nhất.
+**Lesson:** In distributed systems, **policy consistency and effective denial** belong to continuous trust. A “successful” control-plane rollout means little if data-plane proxies diverge.
 
-## 25. Lab Python offline: mô phỏng mức tin cậy thay đổi theo sự kiện
+## 25. Offline Python Lab: Simulating Dynamic Trust Across Events
 
-Bài lab này **không mở socket, không gọi IdP/MDM/EDR/PDP/PEP, không đọc JWT, không ghi tệp và không thay chính sách thật**. Toàn bộ identity, events và timestamps là **dữ liệu tổng hợp**, dùng Python để hiểu **thứ tự ưu tiên, freshness, hard deny, step-up và quarantine**.
+This lab **opens no sockets, calls no IdP/MDM/EDR/PDP/PEP, reads no JWTs, writes no files, and changes no live policies**. All identities, events, and timestamps are **synthetic data**, using Python to demonstrate **precedence, freshness, hard denies, step-up, and quarantine**.
 
-### 25.1. Quy tắc của mô hình
+### 25.1. Model Rules
 
-1. **Account disabled hoặc session revoked** thắng mọi điều kiện khác → **REVOKE**.
-2. Không authenticated hoặc **không có entitlement** cho action → **DENY**, dù posture tốt.
-3. Với admin write, nếu chưa có JIT grant → **DENY**.
-4. Sự kiện **COMPROMISED** còn hiệu lực → **QUARANTINE**, không bị một heartbeat COMPLIANT bình thường tự xóa.
-5. Muốn thoát quarantine phải có sự kiện **CLEARED từ nguồn incident-response có thẩm quyền**, sau đó có posture COMPLIANT mới.
-6. Posture thiếu/quá **300 giây** → **RESTRICT** với action xem thông tin thấp hơn, **DENY** với admin write.
-7. Admin write có quyền và posture tốt nhưng **strong authentication quá 300 giây** → **STEP_UP**.
-8. Nếu đủ điều kiện → **ALLOW** theo action; không ngầm mở thêm các quyền khác.
+1. **Account disabled or session revoked** overrides everything else → **REVOKE**.
+2. Unauthenticated or **missing action entitlement** → **DENY**, regardless of posture.
+3. For admin writes without an active JIT grant → **DENY**.
+4. Active **COMPROMISED** event → **QUARANTINE**, never cleared by an ordinary COMPLIANT heartbeat.
+5. Exiting quarantine requires an authoritative **CLEARED event from SECURITY_IR**, followed by a newer COMPLIANT posture.
+6. Missing posture or older than **300 seconds** → **RESTRICT** for lower-risk view actions, **DENY** for admin writes.
+7. Entitled admin write with good posture but **strong authentication older than 300 seconds** → **STEP_UP**.
+8. When all checks pass → **ALLOW** for that action without implicitly granting other permissions.
 
-**Các mốc và trạng thái là giả định cho lab, không phải ngưỡng bắt buộc theo NIST hay sản phẩm ZTNA.** Trong hệ thống thực, một **verified malware signal** có thể buộc revoke khẩn theo chính sách và không được cho phép recovery dựa vào một event không được xác thực.
+**Thresholds and states are hypothetical for this lab, not mandatory NIST or ZTNA vendor limits.** In real systems, a **verified malware signal** may require urgent revocation under policy and forbid recovery based on unauthenticated events.
 
-### 25.2. Source Python 3.10+ không có tác động ngoại vi
+### 25.2. Side-Effect-Free Python 3.10+ Source
 
 ~~~python
 from dataclasses import dataclass, replace
@@ -1147,7 +1147,7 @@ assert decide(cases[5][1])[0] == "REVOKE"
 assert decide(cases[6][1])[0] == "RESTRICT"
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 before ALLOW
@@ -1159,41 +1159,41 @@ revoked REVOKE
 no_signals RESTRICT
 ~~~
 
-### 25.3. Điều lab cố tình không mô phỏng
+### 25.3. What the Lab Intentionally Does Not Simulate
 
-- **Authentication/attestation thật:** Các cờ authenticated, source và device ID được coi đã xác minh, nhưng code không kiểm tra JWT, FIDO2, EDR signature hoặc posture attestation.
-- **Event delivery thực:** Code dùng event time, không có nhận trễ/out-of-order ingestion và không có dedup/replay ở bus.
-- **PDP/PEP distribution:** Hàm trả decision, nhưng không tạo session grant, policy push, disconnect tunnel hay 403 ở ứng dụng.
-- **Network bypass:** Không có DNS, NAT, VPN, IPv6, direct origin, multi-PEP region hoặc firewall.
-- **Quyền resource cụ thể:** Entitlement tuple là mô hình giản lược, không xử lý tenant/object ownership, delegation và admin approval thật.
-- **Phục hồi thiết bị:** SECURITY_IR chỉ là tên nhãn được trust trong demo; hệ thống thật cần người/cơ chế có thẩm quyền với audit và attestation.
-- **Active transactions:** Không mô phỏng tạm dừng export, rollback transaction hay stream termination.
+- **Real authentication/attestation:** `authenticated`, `source`, and device IDs are treated as verified; the code does not validate JWTs, FIDO2, EDR signatures, or posture attestations.
+- **Real event delivery:** The code inspects event times without modeling ingestion lag, out-of-order arrivals, deduplication, or bus replay.
+- **PDP/PEP distribution:** The function returns a decision without creating session grants, pushing policy, dropping tunnels, or returning app 403s.
+- **Network bypasses:** No DNS, NAT, VPN, IPv6, direct origins, multi-region PEPs, or firewalls are modeled.
+- **Granular resource permissions:** The entitlement tuple is simplified, omitting tenant/object ownership, delegation, and real admin approvals.
+- **Device recovery:** `SECURITY_IR` is just a trusted label in the demo; production requires authorized personnel/mechanisms with audits and attestation.
+- **Active transactions:** Does not simulate pausing exports, rolling back transactions, or stream termination.
 
-**Lưu ý thiết kế:** Trong code, tại 10:14 UTC, trạng thái được phục hồi thành ALLOW cho action view vì có **CLEARED và COMPLIANT mới**. Không có nghĩa một **JIT grant đã được revoke trong incident** cũng được tái cấp tự động. Thực tế cần event/grant state bổ sung; mọi quyền elevated phải có phê duyệt còn hợp lệ.
+**Design note:** At 10:14 UTC in the code, `view` returns to ALLOW because both **CLEARED and fresh COMPLIANT** arrived. This does not imply a **JIT grant revoked during an incident** should auto-restore. Real systems require explicit grant-state tracking so elevated rights always retain valid approval.
 
-### 25.4. Bài tập mở rộng
+### 25.4. Extension Exercises
 
-1. Thêm **source credibility** và chữ ký/claim validation logic giả lập; chỉ nguồn được phê duyệt mới có thể gỡ QUARANTINE.
-2. Thêm **received_at, event_id, sequence** để xử lý duplicated và out-of-order events.
-3. Thêm **PDP decision TTL, PEP local cache TTL**, tính effective revoke time theo các giới hạn giả định.
-4. Thêm **long-lived gRPC stream** chỉ bị cắt khi PEP nhận event; phân biệt new request DENY với active stream vẫn mở.
-5. Thêm **risk score** cho tín hiệu không phải hard deny, có smoothing/hysteresis và test false positives.
-6. Phân biệt **unknown vs stale vs sensor unavailable** và policy cho low/high sensitivity resource.
-7. Thêm **JIT grant expiry và resource scope**, xác minh step-up không tự tạo entitlement.
-8. Thêm **cross-region PEP versions** và test policy update thiếu ACK làm rủi ro truy cập còn tồn tại.
-9. Thiết kế event **user revoked** thắng mọi posture update, kể cả event đến trễ.
-10. Thêm log **decision_id, policy_rev, signal_freshness, PEP ACK và enforcement check** mà không ghi raw token.
+1. Add **source credibility** and simulated signature/claim validation logic; only approved sources can clear QUARANTINE.
+2. Add **received_at, event_id, sequence** to handle duplicate and out-of-order events.
+3. Add **PDP decision TTL and PEP local cache TTL**, calculating effective revoke times under assumed bounds.
+4. Add a **long-lived gRPC stream** that terminates only when the PEP receives the event; distinguish new-request DENY from an open stream.
+5. Add **risk scoring** for non-hard-deny signals with smoothing/hysteresis and false-positive tests.
+6. Separate **unknown vs. stale vs. sensor unavailable** with policies for low/high-sensitivity resources.
+7. Add **JIT grant expiry and resource scope**, verifying step-up never synthesizes entitlements.
+8. Add **cross-region PEP versions** and test missing policy ACKs leaving residual access risks.
+9. Design a **user revoked** event that overrides every posture update, even delayed ones.
+10. Log **decision_id, policy_rev, signal_freshness, PEP ACK, and enforcement check** without storing raw tokens.
 
-## 26. Runbook: một signal làm thay đổi mức tin cậy
+## 26. Runbook: When a Signal Changes Trust Level
 
-### 26.1. Quy trình xử lý bình thường
+### 26.1. Standard Handling Flow
 
 ~~~mermaid
 flowchart TD
     A["Security / posture / IAM event"] --> B["Verify source, signature, event time and identity mapping"]
     B --> C{"High confidence hard deny?"}
-    C -- "Có" --> D["REVOKE/QUARANTINE affected identity/session"]
-    C -- "Không" --> E["Evaluate policy resource/action and signal freshness"]
+    C -- "Yes" --> D["REVOKE/QUARANTINE affected identity/session"]
+    C -- "No" --> E["Evaluate policy resource/action and signal freshness"]
     E --> F["ALLOW, STEP_UP, RESTRICT, DENY"]
     D --> G["Propagate to PEP and resource servers"]
     F --> G
@@ -1202,36 +1202,36 @@ flowchart TD
     I --> J["Remediation / re-evaluate only when conditions met"]
 ~~~
 
-1. **Nhận sự kiện:** kiểm tra owner/source, identity/device/session mapping, timestamp, confidence, integrity.
-2. **Phân loại tác động:** Critical app/operation, resource sensitivity, user population, môi trường Prod/Dev.
-3. **Chọn quyết định:** Hard DENY/QUARANTINE theo chính sách; với risk vừa, STEP_UP hoặc RESTRICT.
-4. **Chỉ rõ enforcement:** Gateway/agent, app token verifier, mesh proxy, VPN broker và network policy nào liên quan?
-5. **Đo hiệu lực:** PEP decision ACK, test new request, active session disconnect, API resource server reject.
-6. **Theo dõi rủi ro còn lại:** Token JWT chưa hết hạn, tunnel/stream còn mở, region chưa hội tụ, stale signal.
-7. **Phục hồi đúng quyền:** User/device mới được xác minh; JIT/entitlement được xét lại độc lập.
-8. **Ghi audit:** Ticket/incident ID, policy revision, actor/approver, UTC timeline, evidence, rollback/remaining gaps.
+1. **Ingest event:** verify owner/source, identity/device/session mapping, timestamp, confidence, and integrity.
+2. **Classify impact:** critical app/operation, resource sensitivity, affected user population, Prod vs. Dev.
+3. **Select decision:** hard DENY/QUARANTINE per policy; STEP_UP or RESTRICT for moderate risk.
+4. **Identify enforcement points:** which gateways/agents, app token verifiers, mesh proxies, VPN brokers, and network policies apply?
+5. **Measure enforcement:** PEP decision ACK, test new requests, disconnect active sessions, confirm API resource server rejections.
+6. **Track residual exposure:** unexpired JWTs, lingering tunnels/streams, un-converged regions, stale signals.
+7. **Restore access safely:** verify refreshed user/device checks; re-evaluate JIT/entitlements independently.
+8. **Record audit:** ticket/incident ID, policy revision, actor/approver, UTC timeline, evidence, rollback/remaining gaps.
 
-### 26.2. Runbook cho sự cố nhạy cảm
+### 26.2. Runbook for Sensitive Incidents
 
-Khi có **verified account compromise** hoặc thiết bị bị xác nhận nhiễm mã độc:
+Upon a **verified account compromise** or confirmed malware infection:
 
-- **Cô lập/thu hồi nhanh**: account/session/device grant/PEP routes/credential verifier theo scope có chứng cứ.
-- **Không bắt user chỉ làm MFA** rồi giữ nguyên quyền khi endpoint vẫn bị chiếm.
-- Kiểm tra **API tokens, cloud sessions, browser cookies, SSH/RDP, VPN, service accounts** đã tách vòng đời.
-- Correlate **IdP, EDR, PEP, SIEM, firewall/flow, application và cloud audit**; tìm các request đã hoàn thành sau cutoff.
-- Nếu có exfiltration hay truy cập dữ liệu nhạy cảm, phối hợp **data owner/privacy/legal/incident commander** theo policy.
-- **Phục hồi từ thiết bị/phiên đáng tin**, không dùng credentials nghi bị lộ, và kiểm tra ALLOW/DENY.
+- **Contain/revoke rapidly**: account/session/device grants, PEP routes, and credential verifiers within evidenced scope.
+- **Never simply prompt the user for MFA** while keeping privileges open on a compromised endpoint.
+- Inspect **API tokens, cloud sessions, browser cookies, SSH/RDP, VPN, and service accounts** with decoupled lifecycles.
+- Correlate **IdP, EDR, PEP, SIEM, firewall/flow, application, and cloud audit logs** for requests completed past cutoff.
+- If exfiltration or sensitive data access occurred, coordinate with **data owners/privacy/legal/incident commander** per policy.
+- **Recover from trusted devices/sessions**, reject suspected compromised credentials, and re-verify ALLOW/DENY.
 
-### 26.3. Runbook khi chặn nhầm hàng loạt
+### 26.3. Runbook for Mass False Blocks
 
-1. Tạo **incident về availability/data quality**, xác nhận một vendor/signal source đang lỗi.
-2. Không đổi mọi devices thành compliant; giữ trạng thái **unknown/stale** và xác định ứng dụng nào bị ảnh hưởng.
-3. Áp **policy đã được phê duyệt**: low-risk có thể limited grace, high-risk vẫn DENY, break-glass có audit.
-4. Khôi phục event bus/API, xử lý lag, stale caches, rejected policy updates.
-5. Đo false-positive count, login/step-up success, business SLI và security denies.
-6. Chấm dứt exception đúng hạn, xác minh các restrictions và postmortem.
+1. Open an **availability/data-quality incident** confirming which vendor/signal source is faulty.
+2. Never flip all devices to compliant; preserve **unknown/stale** state and identify affected apps.
+3. Apply **pre-approved policy**: low-risk apps may use bounded grace, high-risk stays DENY, break-glass remains audited.
+4. Restore the event bus/API and resolve lag, stale caches, or rejected policy updates.
+5. Track false-positive counts, login/step-up success rates, business SLIs, and security denies.
+6. Terminate temporary exceptions on schedule, verify restrictions, and run a postmortem.
 
-### 26.4. Change record
+### 26.4. Change Record
 
 ~~~text
 CHANGE/INCIDENT ID / UTC WINDOW:
@@ -1248,74 +1248,74 @@ USER REMEDIATION and BUSINESS SLI:
 APPROVAL, CANARY/ROLLBACK, POSTMORTEM:
 ~~~
 
-### 26.5. Rollback với security-first constraints
+### 26.5. Rollback with Security-First Constraints
 
-Không được gọi **khôi phục ALLOW cho compromised identity** là rollback an toàn chỉ vì giúp hết outage. Rollback nên là **đưa logic/policy về bản đã được phê duyệt không tái mở lỗ hổng**, hoặc fix forward để khôi phục nguồn signal/PEP, dùng **break-glass scope hẹp** nếu bắt buộc và được duyệt.
+Never call **restoring ALLOW for a compromised identity** a safe rollback simply to end an outage. A proper rollback **reverts logic/policy to a previously approved state without re-opening vulnerabilities**, or fixes forward to restore signal sources/PEPs, using **narrow approved break-glass access** if unavoidable.
 
-## 27. Ma trận kiểm thử continuous verification và mức tin cậy
+## 27. Testing Matrix for Continuous Verification and Trust Shifts
 
-Các test bên dưới chỉ thực hiện trên **lab, staging hoặc tài sản/hệ thống thuộc phạm vi được cấp quyền**. Không thử credential theft, scan/bypass hoặc gây gián đoạn trên hệ thống bên thứ ba. Các ca **revoke, network disconnect, account disable, compromised-device simulation, DR failover** phải có owner, approval, rollback và người giám sát SLO.
+Execute the tests below solely on **lab, staging, or explicitly authorized assets/systems**. Never attempt real credential theft, unauthorized scanning/bypassing, or disruption against third-party systems. Tests involving **revocation, network disconnects, account disablement, compromised-device simulation, and DR failover** require owners, approvals, rollback plans, and SLO monitoring.
 
-| Test ID | Tình huống | Kết quả và bằng chứng mong đợi |
+| Test ID | Scenario | Expected Outcome and Evidence |
 | --- | --- | --- |
-| ZT-01 | User có entitlement, device compliant, auth còn fresh | **ALLOW** đúng app và action; session scope/TTL chính xác |
-| ZT-02 | User xác thực được nhưng không có entitlement | **DENY** dù posture và MFA tốt |
-| ZT-03 | User có quyền view nhưng không có quyền write | View ALLOW, write DENY ở PEP/app |
-| ZT-04 | Quản trị Prod yêu cầu quyền JIT mới | Chỉ ALLOW khi grant được phê duyệt, chưa hết hạn |
-| ZT-05 | JIT grant hết hạn khi đang mở portal | New admin action DENY; existing session xử lý theo policy |
-| ZT-06 | MFA đủ mạnh nhưng quá cũ cho hành động nhạy cảm | STEP_UP, không thực hiện action trước challenge |
-| ZT-07 | Step-up thành công nhưng thiếu quyền export | Vẫn DENY vì entitlement không thay đổi |
-| ZT-08 | Device fresh compliant rồi chuyển noncompliant | Quyết định RESTRICT/DENY theo resource risk, transition có audit |
-| ZT-09 | Verified malware trong phiên đang mở | QUARANTINE/REVOKE; PEP chặn new requests và active sessions theo plan |
-| ZT-10 | Device status unknown do chưa enrollment | Không ép unknown thành compliant; remediation path rõ |
-| ZT-11 | EDR heartbeat quá freshness TTL | Stale signal dẫn tới recheck/restrict theo chính sách |
-| ZT-12 | MDM/EDR unavailable trong lab | Low/high sensitivity failure policy khác nhau, không fail-open tất cả |
-| ZT-13 | Event COMPLIANT cũ đến sau malware alert | Không ghi đè QUARANTINE trái policy |
-| ZT-14 | Duplicate event/replay trong event bus | Idempotency/sequence và audit không tạo flapping |
-| ZT-15 | Event source chưa xác thực | Không được cập nhật device/account trust |
-| ZT-16 | Device được IR clearance + posture tốt trở lại | Chỉ re-evaluate khi có attestation và approval phù hợp |
-| ZT-17 | Incident clearance nhưng entitlement đã revoked | Không tự phục hồi quyền admin/JIT |
-| ZT-18 | IdP account disabled trong session | REVOKE thắng cache ALLOW và strong MFA trước đó |
-| ZT-19 | Refresh token revoked nhưng JWT cũ còn hạn | Xác định cửa sổ còn accept; resource enforcement theo thiết kế |
-| ZT-20 | Opaque token introspection với cache stale | Deny hiệu lực trong TTL/SLO, test cache invalidation |
-| ZT-21 | CAE/resource/client hỗ trợ event revoke | Event được propagate và resource thực từ chối theo khả năng |
-| ZT-22 | API direct origin bypass ZTNA gateway | **DENY** bằng network/backend auth; không thể dùng token cũ |
-| ZT-23 | IPv4 và IPv6 backend ingress | Cùng policy, không mở listener khác ngoài ý định |
-| ZT-24 | VPN tunnel broad route vs ZTNA app scope | App-only permission không mở DB/subnet lateral access |
-| ZT-25 | WebSocket active khi user bị revoked | New handshake DENY, active stream bị cắt hoặc app-level deny theo design |
-| ZT-26 | gRPC stream dài sau role change | Stream termination/recheck đáp ứng security window |
-| ZT-27 | HTTP/2 connection còn mở nhiều RPCs | New sensitive RPC DENY dù connection được reuse |
-| ZT-28 | SSH/RDP session qua ZTNA broker | Disconnect verified, reconnect không dùng stale session |
-| ZT-29 | API object của tenant khác với token hợp lệ | App object-level authorization DENY |
-| ZT-30 | Thiết bị được quản lý nhưng source IP mới | Không tự block chỉ vì IP; correlate device/session và risk |
-| ZT-31 | Impossible travel do corporate proxy/VPN | Triage false positive, không auto-revoke thiếu chứng cứ |
-| ZT-32 | High-confidence malicious signal có chữ ký | Ưu tiên hard deny, không chờ risk score threshold |
-| ZT-33 | PDP unavailable | Local PEP cache/failure policy theo resource, alert và TTL rõ |
-| ZT-34 | PEP disconnected khỏi PDP lâu hơn TTL | Không giữ critical ALLOW vô hạn |
-| ZT-35 | Policy push NACK/không hội tụ ở một region | Drift alert, affected sessions và failover được xử lý |
-| ZT-36 | ZTNA config updated nhưng API vẫn accept token | Enforcement test phát hiện mismatch giữa PDP và resource |
-| ZT-37 | Cloud workload ServiceAccount đổi role | Mesh/IAM/app policy re-evaluate; unauthorized RPC bị chặn |
-| ZT-38 | Workload mTLS certificate bị compromise trong tabletop | Deny principal, rotation và active connections được rà soát |
-| ZT-39 | Sensor outage gây hàng loạt false deny | Data-quality incident, limited grace đã duyệt, high-risk DENY |
-| ZT-40 | Login/MFA challenge lặp nhanh | Có chống MFA fatigue, retry/backoff và UX phù hợp |
-| ZT-41 | Cache key chỉ theo user, không theo resource/action | Test bắt lỗi privilege bleed; fix key và invalidate |
-| ZT-42 | Signed decision có wrong issuer/audience/expiry | PEP từ chối, không tin client-provided ALLOW headers |
-| ZT-43 | Token cố dùng từ device khác | Sender-binding/replay detection nếu hệ thống hỗ trợ |
-| ZT-44 | Unknown risk signal trên low sensitivity app | RESTRICT/remediation đúng scope, không mở elevated actions |
-| ZT-45 | Quarantine device cần patch | Chỉ cho phép approved remediation endpoints, DB/admin DENY |
-| ZT-46 | Một workload mới scale Pod nhưng SA identity tương tự | Quyền vẫn least-privilege, không cấp cloud admin tự động |
-| ZT-47 | DR failover/quên policy ở region dự phòng | Mọi PEP ở DR có effective policy và peer trust phù hợp |
-| ZT-48 | Trace/log chứa synthetic auth token marker | Redaction qua IdP, gateway, app, SIEM/ticket, không lưu raw token |
-| ZT-49 | Bulk export trong session view được phép | Step-up/approval/app authZ trước export, monitor result |
-| ZT-50 | Device lost và user đổi mật khẩu | Kiểm tra tất cả cookies/tokens/tunnels, không giả định password reset revoke mọi thứ |
-| ZT-51 | Kết thúc một exception break-glass | Quyền hết hạn, audit được giữ, policy mặc định phục hồi |
-| ZT-52 | Security rollout rollback | Không tái mở compromised session/allow-any gateway |
-| ZT-53 | PEP báo ACK nhưng active RDP còn mở | Enforcement validation phát hiện và kích hoạt disconnect/remediation |
-| ZT-54 | Rule liên tục ALLOW/DENY do sensor flapping | Hysteresis/debounce cho low confidence, incident hard deny vẫn nhanh |
-| ZT-55 | Event pipeline mất dữ liệu/lag tăng | Quality alert, quyết định không dựa vào “không alert” là an toàn |
-| ZT-56 | User compliant lại nhưng JIT grant hết hiệu lực | Quyền admin không tự hồi sinh, JIT approval mới cần thiết |
+| ZT-01 | User has entitlement, compliant device, fresh auth | **ALLOW** exact app and action; session scope/TTL correct |
+| ZT-02 | Authenticated user lacks entitlement | **DENY** despite healthy posture and MFA |
+| ZT-03 | User has view permission without write permission | View ALLOW, write DENY at PEP/app |
+| ZT-04 | Prod admin requests new JIT access | ALLOW only while grant is approved and unexpired |
+| ZT-05 | JIT grant expires while portal is open | New admin action DENY; existing session handled per policy |
+| ZT-06 | Strong MFA present but too old for sensitive action | STEP_UP issued; action blocked until challenge completes |
+| ZT-07 | Step-up passes without export permission | Still DENY because entitlements did not change |
+| ZT-08 | Fresh compliant device turns noncompliant | RESTRICT/DENY per resource risk; audited transition |
+| ZT-09 | Verified malware mid-session | QUARANTINE/REVOKE; PEP blocks new requests and active sessions per plan |
+| ZT-10 | Device status unknown due to unenrollment | Unknown never coerced to compliant; clear remediation path |
+| ZT-11 | EDR heartbeat exceeds freshness TTL | Stale signal triggers recheck/restrict per policy |
+| ZT-12 | MDM/EDR unavailable in lab | Low/high-sensitivity failure policies differ; no blanket fail-open |
+| ZT-13 | Old COMPLIANT event arrives after malware alert | Does not overwrite QUARANTINE against policy |
+| ZT-14 | Duplicate/replayed events on event bus | Idempotency/sequence and auditing prevent flapping |
+| ZT-15 | Unauthenticated event source | Cannot update device/account trust |
+| ZT-16 | Device gets IR clearance + healthy posture returns | Re-evaluated only with proper attestation and approval |
+| ZT-17 | Incident cleared while entitlement was revoked | Admin/JIT access does not auto-restore |
+| ZT-18 | IdP account disabled mid-session | REVOKE overrides cached ALLOW and prior strong MFA |
+| ZT-19 | Refresh token revoked while old JWT remains valid | Acceptance window measured; resource enforces per design |
+| ZT-20 | Opaque token introspection with stale cache | Deny takes effect within TTL/SLO; cache invalidation tested |
+| ZT-21 | CAE-capable client/IdP/resource receives revoke event | Event propagates and resource rejects per capability |
+| ZT-22 | Direct origin API bypasses ZTNA gateway | **DENY** via network/backend auth; old token unusable |
+| ZT-23 | IPv4 and IPv6 backend ingress | Policy parity; no unintended open listeners |
+| ZT-24 | Broad VPN tunnel route vs. ZTNA app scope | App-only access prevents DB/subnet lateral reach |
+| ZT-25 | Active WebSocket when user is revoked | New handshake DENY; active stream dropped or denied at app level |
+| ZT-26 | Long-lived gRPC stream after role change | Stream termination/recheck meets security window |
+| ZT-27 | Open HTTP/2 connection carrying multiple RPCs | New sensitive RPC gets DENY despite connection reuse |
+| ZT-28 | SSH/RDP session via ZTNA broker | Disconnect verified; reconnect cannot reuse stale session |
+| ZT-29 | Cross-tenant API object with valid token | App object-level authorization returns DENY |
+| ZT-30 | Managed device appears from new source IP | Not auto-blocked on IP alone; correlates device/session and risk |
+| ZT-31 | Impossible travel due to corporate proxy/VPN | Triaged as false positive; no unverified auto-revoke |
+| ZT-32 | Signed high-confidence malicious signal | Hard deny takes priority without waiting for risk score |
+| ZT-33 | PDP unavailable | Local PEP cache/failure policy applies per resource with alerts/TTL |
+| ZT-34 | PEP disconnected from PDP past TTL | Critical ALLOW does not persist indefinitely |
+| ZT-35 | Policy push NACK/non-convergence in one region | Drift alert fires; affected sessions and failover handled |
+| ZT-36 | ZTNA config updated while API accepts old tokens | Enforcement test exposes PDP vs. resource mismatch |
+| ZT-37 | Cloud workload ServiceAccount changes role | Mesh/IAM/app policies re-evaluate; unauthorized RPCs blocked |
+| ZT-38 | Workload mTLS certificate compromised in tabletop | Principal denied, cert rotated, active connections audited |
+| ZT-39 | Sensor outage triggers mass false denies | Data-quality incident opened; approved low-risk grace, high-risk DENY |
+| ZT-40 | Rapid repeated login/MFA challenges | MFA fatigue protections, retry/backoff, and UX hold |
+| ZT-41 | Cache key uses only user, omitting resource/action | Test catches privilege bleed; key fixed and invalidated |
+| ZT-42 | Signed decision has wrong issuer/audience/expiry | PEP rejects; client-supplied ALLOW headers ignored |
+| ZT-43 | Token replayed from another device | Sender-binding/replay detection blocks if supported |
+| ZT-44 | Unknown risk signal on low-sensitivity app | Scoped RESTRICT/remediation; no elevated actions allowed |
+| ZT-45 | Quarantined device needs patching | Permitted only to approved remediation endpoints; DB/admin DENY |
+| ZT-46 | Scaled Pod replica shares SA identity | Permissions stay least-privilege; no automatic cloud admin |
+| ZT-47 | DR failover / missing policy in standby region | DR PEPs carry consistent effective policies and peer trust |
+| ZT-48 | Trace/log contains synthetic auth token marker | Redacted across IdP, gateway, app, SIEM/tickets; no raw token stored |
+| ZT-49 | Bulk export inside permitted view session | Step-up/approval/app authZ precedes export; outcome monitored |
+| ZT-50 | Lost device and user password reset | All cookies/tokens/tunnels audited; password reset never assumed sufficient |
+| ZT-51 | Break-glass exception expires | Access expires, audit preserved, baseline policy restored |
+| ZT-52 | Security rollout rollback | Does not re-open compromised sessions or allow-any gateways |
+| ZT-53 | PEP reports ACK while RDP stays open | Enforcement validation catches gap and forces disconnect/remediation |
+| ZT-54 | Policy oscillates ALLOW/DENY from sensor flapping | Hysteresis/debounce stabilizes low-confidence signals; hard denies stay fast |
+| ZT-55 | Event pipeline drops data / lag spikes | Data-quality alert fires; “no alerts” never mistaken for safety |
+| ZT-56 | User turns compliant again after JIT expiry | Admin access does not resurrect; fresh JIT approval required |
 
-### 27.1. Mẫu hồ sơ test
+### 27.1. Sample Test Record
 
 ~~~text
 TEST / CHANGE ID:
@@ -1334,148 +1334,148 @@ Security SLO / business SLI / false positive impact:
 Rollback/owner/approval/remediation/remaining gaps:
 ~~~
 
-### 27.2. Không đếm một test login là “continuous verified”
+### 27.2. Never Count a Single Login Test as “Continuously Verified”
 
-Ít nhất phải có:
+Verify at minimum:
 
-1. **Initial ALLOW** khi identity, device và action hợp lệ.
-2. **Mid-session trust decrease** với tín hiệu đã xác minh.
-3. **Enforcement ở PEP và resource** trên new request lẫn active session nếu yêu cầu.
-4. **Recovery** khi có bằng chứng mới và entitlement hợp lệ; không phục hồi grant đã revoke.
-5. **Failure mode** khi PDP/sensor/network unavailable.
-6. **Multi-region/IPv4/IPv6/origin bypass** regression khi topology có những đường này.
+1. **Initial ALLOW** when identity, device, and action are valid.
+2. **Mid-session trust decrease** driven by verified signals.
+3. **PEP and resource enforcement** across both new requests and active sessions where required.
+4. **Recovery** upon fresh evidence and valid entitlements without reviving revoked grants.
+5. **Failure modes** during PDP/sensor/network unavailability.
+6. **Multi-region/IPv4/IPv6/origin bypass** regressions where present in topology.
 
-**Những test đạt ở staging chưa chứng minh Production đã được bảo vệ**: cần effective configuration readback, telemetry, account/resource inventory và post-change checks phù hợp.
+**Passing staging tests does not prove Production is protected**: verify effective config readbacks, telemetry, account/resource inventories, and post-change checks.
 
-## 28. Những hiểu nhầm thường gặp
+## 28. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Zero trust nghĩa là không tin bất kỳ ai nên không thể làm việc.” | Quyền được cấp có điều kiện, giới hạn và được kiểm chứng lại. |
-| “Continuous verification nghĩa là MFA từng packet.” | Thường kết hợp event-driven, TTL, periodic và per-operation checks. |
-| “Đăng nhập thành công nghĩa là mọi thao tác trong session hợp lệ.” | Entitlement, resource/action, posture và assurance có thể thay đổi. |
-| “Một người có trust score cao thì được quyền admin.” | Risk score không tạo entitlement hay JIT approval. |
-| “MFA xong thì device bị malware vẫn trusted.” | Identity proof không thay endpoint security posture. |
-| “Device MDM-enrolled nghĩa là luôn compliant.” | Enrollment khác runtime posture; signal cần freshness. |
-| “EDR không gửi alert thì thiết bị chắc an toàn.” | Sensor có thể unavailable/stale hoặc bỏ sót detections. |
-| “Unknown, stale và compromised là giống nhau.” | Bằng chứng thiếu khác bằng chứng compromise; policy phải tách. |
-| “Tín hiệu đến sau là tín hiệu mới hơn.” | Event time/sequence có thể khác received time; chống out-of-order. |
-| “Một heartbeat compliant tự xóa malware quarantine.” | Cần clearance có thẩm quyền và posture mới sau remediation. |
-| “Một địa chỉ IP công ty là chứng nhận device identity.” | NAT, VPN, IP reuse khiến network origin không chứng minh identity. |
-| “Impossible travel chắc là account bị chiếm.” | Corporate VPN, proxy và geo IP có thể gây false positives. |
-| “Policy engine đã DENY thì backend không thể trả 200.” | PEP không áp kịp, token cache hoặc direct origin bypass có thể tồn tại. |
-| “PEP ACK chứng minh mọi session đã bị ngắt.” | ACK chưa chắc đồng nghĩa active stream/tunnel đã bị terminate. |
-| “Logout/xóa cookie làm mọi access token đã cấp vô hiệu.” | JWT self-contained hoặc API session khác có thể còn hạn. |
-| “Thu hồi refresh token làm access token cũ hết hạn ngay.” | Access token có lifecycle riêng, cần resource-side revocation khi cần. |
-| “JWT signature hợp lệ nghĩa là user đang được phép.” | Issuer/audience/expiry chưa đủ cho resource/tenant entitlement hiện tại. |
-| “Short-lived tokens giải quyết mọi rủi ro.” | Cửa sổ TTL còn có và attacker có thể lấy token mới khi process bị chiếm. |
-| “CAE tự hoạt động với mọi OAuth/JWT clients.” | Chỉ hiệu lực với identity/resource/client hỗ trợ và cấu hình đúng. |
-| “Ràng buộc token với device ngăn compromise trên chính device.” | Process bị chiếm có thể sử dụng credentials tại holder. |
-| “Đổi password tức thì cắt SSH, WebSocket và gRPC.” | Long-lived sessions cần disconnect/recheck riêng. |
-| “Một TCP connection chỉ có một request.” | HTTP/2 multiplexing/gRPC streams có thể có nhiều operations. |
-| “Một ZTNA gateway đủ bảo vệ mọi network route.” | Direct origin, IPv6, private ingress hoặc alternate path có thể bypass. |
-| “ZTNA luôn loại bỏ nhu cầu firewall/VPN/IDS.” | ZTNA bổ sung identity-based controls, network security vẫn cần. |
-| “VPN luôn không an toàn, ZTNA luôn an toàn.” | Cả hai phụ thuộc thiết kế, policy, segmentation và enforcement. |
-| “Step-up MFA làm user có thêm quyền.” | Assurance tăng, entitlement vẫn phải được cấp riêng. |
-| “JIT hết hạn nhưng đã kết nối nên được tiếp tục write.” | Session/app authorization phải kiểm soát expiry theo policy. |
-| “Có mTLS là mọi workload cùng CA được gọi nhau.” | Cần identity authorization và app-level resource checks. |
-| “Risk engine outage thì mở toàn bộ app để đảm bảo uptime.” | Failure policy theo resource; critical actions có thể fail closed. |
-| “Fail closed đồng nghĩa không cần remediation UX.” | Cần thông báo an toàn và đường khắc phục được giới hạn. |
-| “False positive không nguy hiểm vì chỉ chặn.” | Có thể gây gián đoạn lớn, MFA fatigue và bỏ kiểm soát. |
-| “Đổi ZTNA policy ở control plane là mọi PEP đã đổi.” | Phải đo propagation, effective config và long-lived sessions. |
-| “Một request DENY ở IPv4 chứng minh IPv6 cũng bị chặn.” | Phải kiểm tra mọi ingress/IP family/region có hỗ trợ. |
-| “Log càng nhiều token/PII thì điều tra càng chính xác.” | Raw secrets làm tăng lộ lọt; nên log metadata bảo vệ. |
-| “Risk giảm nghĩa là mọi quyền cũ được khôi phục.” | Revoked entitlement/JIT grant cần cấp lại hợp lệ. |
+| “Zero trust means trusting nobody so nothing works.” | Access is granted conditionally, narrowly, and continuously re-verified. |
+| “Continuous verification means MFA on every packet.” | Typically combines event-driven, TTL, periodic, and per-operation checks. |
+| “Login success validates every action in the session.” | Entitlements, resource/action scopes, posture, and assurance can change. |
+| “High trust score grants admin rights.” | Risk scores never mint entitlements or JIT approvals. |
+| “Passing MFA makes a malware-infected device trusted.” | Identity proof does not substitute for endpoint security posture. |
+| “MDM-enrolled means permanently compliant.” | Enrollment differs from runtime posture; signals need freshness. |
+| “No EDR alerts means the device is safe.” | Sensors may be unavailable, stale, or missing detections. |
+| “Unknown, stale, and compromised are the same.” | Missing evidence differs from bad evidence; policies must distinguish them. |
+| “Later-arriving signals are always newer.” | Event time/sequence can differ from received time; prevent out-of-order overwrites. |
+| “A compliant heartbeat clears malware quarantine.” | Authoritative clearance plus fresh post-remediation posture is required. |
+| “A corporate IP proves device identity.” | NAT, VPN, and IP reuse mean network origin does not prove identity. |
+| “Impossible travel guarantees account compromise.” | Corporate VPNs, proxies, and geo-IP cause false positives. |
+| “Once the PDP returns DENY, the backend cannot return 200.” | Stale PEPs, token caches, or direct origin bypasses may exist. |
+| “PEP ACK proves every session closed.” | ACKs do not guarantee active streams or tunnels terminated. |
+| “Logout or clearing cookies invalidates all issued access tokens.” | Self-contained JWTs or separate API sessions can remain valid until expiry. |
+| “Revoking a refresh token expires old access tokens immediately.” | Access tokens have separate lifecycles requiring resource-side revocation. |
+| “Valid JWT signature means the user is authorized.” | Issuer/audience/expiry alone ignore current resource/tenant entitlements. |
+| “Short-lived tokens solve all risk.” | A TTL window remains and compromised processes can mint new tokens. |
+| “CAE works automatically for all OAuth/JWT clients.” | Requires supporting identity/resource/client implementations and config. |
+| “Device-bound tokens stop compromise on that device.” | Compromised processes can still invoke local holder credentials. |
+| “Password changes drop SSH, WebSocket, and gRPC instantly.” | Long-lived sessions require dedicated disconnects/rechecks. |
+| “One TCP connection equals one request.” | HTTP/2 multiplexing and gRPC streams carry multiple operations. |
+| “One ZTNA gateway protects all network paths.” | Direct origins, IPv6, private ingresses, or alternate paths can bypass. |
+| “ZTNA eliminates firewalls, VPNs, and IDS.” | ZTNA adds identity-based controls; network security remains essential. |
+| “VPNs are always unsafe and ZTNA is always safe.” | Both depend on architecture, policy, segmentation, and enforcement. |
+| “Step-up MFA expands user permissions.” | It raises assurance; entitlements must still be granted separately. |
+| “Expired JIT lets existing sessions keep writing.” | Session/app authorization must enforce expiry under policy. |
+| “mTLS lets any workload with the same CA call all others.” | Requires principal authorization and app-level resource checks. |
+| “Open all apps during a risk-engine outage to preserve uptime.” | Failure policies depend on resource sensitivity; critical actions can fail closed. |
+| “Fail-closed needs no remediation UX.” | Users need safe messaging and bounded recovery paths. |
+| “False positives are harmless since they only block.” | They cause major outages, MFA fatigue, and pressure to disable controls. |
+| “Updating ZTNA policy in control plane updates all PEPs.” | Measure propagation, effective config, and long-lived sessions. |
+| “A DENY on IPv4 proves IPv6 is blocked too.” | Test every supported ingress, IP family, and region. |
+| “Logging raw tokens and PII makes forensics sharper.” | Raw secrets raise exposure; log protected metadata instead. |
+| “Lower risk restores all previous privileges.” | Revoked entitlements/JIT grants require valid re-granting. |
 
-## 29. Câu hỏi ôn tập và bài tập kiến trúc
+## 29. Review Questions and Architecture Exercises
 
-1. **Continuous verification khác xác thực một lần ở đâu?** Đánh giá quyền lại khi context thay đổi/đến mốc policy, không mặc định ALLOW mãi.
-2. **Verify explicitly có đồng nghĩa MFA mọi request?** Không, tùy action, risk, signal freshness và enforcement capacity.
-3. **PDP và PEP khác nhau ra sao?** PDP quyết định theo policy/context, PEP thực thi trên luồng truy cập.
-4. **Tại sao PEP ACK không đủ?** Có thể active tunnel/token/resource server vẫn chấp nhận quyền cũ.
-5. **Account authenticated nhưng không có entitlement thì sao?** DENY, bất kể điểm rủi ro thấp.
-6. **Device compliant từ 2 giờ trước có còn tin được không?** Phụ thuộc TTL/freshness, không mặc định.
-7. **Unknown posture khác compromised thế nào?** Thiếu bằng chứng khác có bằng chứng xấu.
-8. **Sự kiện COMPLIANT đến trễ có thể làm gì sai?** Ghi đè quarantine nếu xử lý theo received order mà không có precedence.
-9. **Step-up có tự cấp role mới không?** Không, chỉ tăng assurance; quyền cấp qua IAM/JIT riêng.
-10. **Làm sao tránh MFA fatigue?** Chỉ step-up khi cần, chống duplicate prompts, freshness window, hard deny khi confirmed compromise.
-11. **Tại sao geo IP không đủ chứng minh impossible travel?** VPN/proxy/CGNAT khiến egress ở vị trí khác.
-12. **Risk score có thay application authorization?** Không, object/tenant/function permissions cần kiểm tra riêng.
-13. **Vì sao logout không nhất thiết vô hiệu access JWT?** Self-contained token được API chấp nhận đến expiry hoặc policy check mới.
-14. **Introspection cache có rủi ro gì?** Resource có thể dùng decision cũ sau revoke.
-15. **CAE dùng trong mọi API không?** Không, cần client/IdP/resource hỗ trợ và triển khai đúng.
-16. **Một gRPC stream đang mở được xử lý khi user revoked thế nào?** Cần app/PEP stream termination hoặc recheck theo security window.
-17. **Có nên giữ SSH active nếu account bị disable?** Phụ thuộc chính sách nhưng admin sensitive thường phải chặn/ngắt, có kiểm chứng.
-18. **Vì sao direct origin nguy hiểm?** Bypass ZTNA gateway, WAF/identity policy không được áp trên đường đó.
-19. **Vì sao network segmentation vẫn cần?** Giới hạn route/bypass/lateral movement, đặc biệt khi credentials bị lộ.
-20. **Workload identity bị compromise có thể tiếp tục dùng mTLS không?** Có nếu verifier/PEP chưa deny hoặc active connection chưa cắt.
-21. **Policy freshness TTL khác token TTL như thế nào?** Một cái là tuổi dữ liệu, cái kia là thời gian token có hiệu lực.
-22. **Hysteresis giải quyết gì?** Tránh state flapping với tín hiệu yếu; không được trì hoãn hard deny nghiêm trọng.
-23. **Khi PDP unavailable, nên fail open hay closed?** Thiết kế theo sensitivity, approved failure mode và duration giới hạn.
-24. **Khôi phục device compliant có tự hoàn JIT role không?** Không nếu role đã thu hồi/hết hạn.
-25. **Quan sát nào cần để đo effective revocation?** Trigger, PDP decision, PEP state, app verifier reject, active session status.
-26. **Làm sao xử lý false positive MDM outage?** Unknown/stale policy, remediation, limited grace cho low-risk, không mở critical.
-27. **Một trust decision cache key phải xét gì?** Principal, device/session, resource, action, policy revision và context quan trọng.
-28. **Tại sao một JWT có aud hợp lệ chưa đủ?** Còn scope, grant state, user/tenant/resource entitlement và device/session policy.
+1. **How does continuous verification differ from one-time authentication?** It re-evaluates access when context changes or policy checkpoints occur, never assuming permanent ALLOW.
+2. **Does verify explicitly mean MFA on every packet?** No; it depends on action, risk, signal freshness, and enforcement capability.
+3. **How do PDP and PEP differ?** The PDP decides based on policy/context; the PEP enforces along the access path.
+4. **Why is PEP ACK insufficient?** Active tunnels, tokens, or resource servers may still accept old grants.
+5. **What happens if an account is authenticated without an entitlement?** DENY, regardless of low risk score.
+6. **Can a device marked compliant 2 hours ago still be trusted?** Depends on TTL/freshness policy, never by default.
+7. **How does unknown posture differ from compromised?** Absence of evidence differs from adverse evidence.
+8. **What harm can a late-arriving COMPLIANT event cause?** Overwriting quarantine if processed by arrival order without precedence rules.
+9. **Does step-up grant a new role?** No, it raises assurance only; privileges come from IAM/JIT.
+10. **How do you prevent MFA fatigue?** Step-up only when warranted, deduplicate prompts, enforce freshness windows, and hard-deny confirmed compromises.
+11. **Why cannot geo-IP prove impossible travel alone?** VPNs, proxies, and CGNAT shift observed egress locations.
+12. **Can risk scores replace application authorization?** No; object, tenant, and function permissions need separate checks.
+13. **Why does logout not always invalidate access JWTs?** Self-contained tokens remain accepted until expiry or explicit policy checks.
+14. **What risk does introspection caching carry?** Resources may rely on stale decisions past revocation.
+15. **Does CAE work in every API?** No; clients, IdPs, and resources must support and enable it.
+16. **How is an open gRPC stream handled when a user is revoked?** Requires app/PEP stream termination or rechecks within the security window.
+17. **Should active SSH persist if an account is disabled?** Policy-dependent, though sensitive admin sessions normally require verified blocking/termination.
+18. **Why is a direct origin dangerous?** It bypasses ZTNA gateways, skipping WAF and identity policies.
+19. **Why is network segmentation still required?** It restricts routes, bypasses, and lateral movement, especially when credentials leak.
+20. **Can a compromised workload identity keep using mTLS?** Yes, until verifiers/PEPs deny it or active connections close.
+21. **How does policy freshness TTL differ from token TTL?** One caps signal age; the other caps credential validity.
+22. **What does hysteresis solve?** Prevents state flapping on weak signals without delaying critical hard denies.
+23. **Should PDP outages fail open or closed?** Define per resource sensitivity, approved failure modes, and bounded durations.
+24. **Does returning a device to compliant restore a JIT role?** Not if the role was revoked or expired.
+25. **What telemetry measures effective revocation?** Trigger, PDP decision, PEP state, app verifier rejection, and active session status.
+26. **How should an MDM outage causing false positives be handled?** Unknown/stale policies, remediation, bounded low-risk grace, never open critical systems.
+27. **What must a trust decision cache key include?** Principal, device/session, resource, action, policy revision, and key context fields.
+28. **Why is a JWT with a valid `aud` not enough?** Scopes, grant state, user/tenant/resource entitlements, and device/session policies still apply.
 
-### Bài tập tổng hợp
+### Capstone Architecture Exercise
 
-Một công ty có **public web CRM**, ứng dụng **Production Admin** qua ZTNA, **SSH/RDP** cho nhóm SRE, các microservices chạy trên Kubernetes, API dùng **OAuth JWT access tokens** và nhân viên từ mạng gia đình/VPN. MDM/EDR phát posture alerts, IdP phát account revocation; hệ thống có **hai regions**, IPv4/IPv6 và service mesh.
+A company operates a **public web CRM**, a **Production Admin** app behind ZTNA, **SSH/RDP** for SREs, Kubernetes microservices, APIs using **OAuth JWT access tokens**, and remote staff on home networks/VPNs. MDM/EDR emits posture alerts, the IdP emits account revocations, and the system spans **two regions**, dual-stack IPv4/IPv6, and a service mesh.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Vẽ **data flow** từ user/device → PEP → app, cùng IdP/MDM/EDR → PDP → enforcement.
-2. Phân loại **tài nguyên/hành động** CRM view, CRM export, Prod policy edit và SSH admin; xác định entitlement.
-3. Chọn **tín hiệu cần thiết**, nguồn tin, TTL/freshness và false positive risk cho mỗi action.
-4. Thiết kế **policy decisions ALLOW/STEP_UP/RESTRICT/QUARANTINE/REVOKE/DENY** với hard-deny precedence.
-5. Định nghĩa **event sequence** cho compromised device mid-session và cách chặn WebSocket/gRPC/SSH active.
-6. Vạch **revocation path** tới API resource server đang dùng JWT còn hạn và các điều kiện token refresh.
-7. Thiết kế **failure policy** khi MDM, IdP, PDP và network mất khả dụng, riêng theo sensitivity.
-8. Xác định **direct-origin/IPv6/DR/VPN bypass** và network segmentation cần thiết.
-9. Thiết kế **workload trust re-evaluation** cho ServiceAccount/mTLS identity khi runtime alert xuất hiện.
-10. Lập dashboard **signal lag, decision, propagation, active session disconnection, false positives, security violations, business SLI**.
-11. Viết ít nhất **15 test ALLOW/DENY** có step-up, revoke, stale posture, multi-region, token cache và regrant.
-12. Viết **incident/runbook**, chỉ rõ ai phê duyệt cách ly và cách phục hồi không tái cấp quyền đã thu hồi.
+1. Diagram the **data flow** from user/device → PEP → app alongside IdP/MDM/EDR → PDP → enforcement.
+2. Classify **resources/actions** (CRM view, CRM export, Prod policy edit, SSH admin) and define entitlements.
+3. Choose **required signals**, sources, TTL/freshness, and false-positive risks per action.
+4. Design **policy decisions (ALLOW/STEP_UP/RESTRICT/QUARANTINE/REVOKE/DENY)** with hard-deny precedence.
+5. Define the **event sequence** for a mid-session compromised device and how active WebSocket/gRPC/SSH sessions stop.
+6. Map the **revocation path** to API resource servers holding unexpired JWTs and define token refresh conditions.
+7. Design **failure policies** for MDM, IdP, PDP, and network outages tiered by sensitivity.
+8. Identify **direct-origin/IPv6/DR/VPN bypasses** and required network segmentation.
+9. Design **workload trust re-evaluation** for ServiceAccount/mTLS identities on runtime alerts.
+10. Specify a dashboard tracking **signal lag, decision latency, propagation, active session disconnects, false positives, security violations, and business SLIs**.
+11. Author at least **15 ALLOW/DENY test cases** covering step-up, revocation, stale posture, multi-region, token caches, and re-granting.
+12. Write an **incident runbook** specifying quarantine approval authority and non-auto-restoring recovery rules.
 
-**Tiêu chí chấm:** Một kiến trúc tốt không chỉ có **một sơ đồ kiểm tra tại login**, mà còn mô tả **tín hiệu thay đổi lúc nào, ai quyết định, PEP/resource nào thật sự chặn, độ trễ bao nhiêu và cách phục hồi sau đánh giá lại**; chứng minh **truy cập hợp lệ hoạt động và đường trái quyền bị DENY**.
+**Grading criteria:** A strong architecture goes beyond **a login-time check diagram**, explaining **when signals shift, who decides, which PEP/resource enforces blocks, actual lag bounds, and post-reevaluation recovery**, while proving **legitimate access continues and unauthorized paths receive DENY**.
 
-## 30. Checklist triển khai và kiểm tra continuous verification
+## 30. Implementation and Verification Checklist for Continuous Verification
 
-- [ ] Đã xác định **subject/user/workload, device, session, resource và action** riêng biệt?
-- [ ] Mỗi tài nguyên có **sensitivity classification, entitlement owner và permission scope**?
-- [ ] Có policy rõ **verify explicitly, least privilege, assume breach** ở những trust boundaries cần thiết?
-- [ ] Biết PDP/Policy Engine, Policy Administrator và **mọi PEP thực sự trên request path**?
-- [ ] Đã kiểm tra đường **direct origin, alternate hostname, private IP, IPv4/IPv6 và DR region**?
-- [ ] Đã inventory **IdP, MDM, EDR, risk signals, IAM/JIT, app authorization và network logs**?
-- [ ] Nguồn tín hiệu được **authentication/integrity/anti-replay**, có ID/sequence/schema version?
-- [ ] **Event time, received time, freshness TTL, clock skew và out-of-order** được xử lý?
-- [ ] Phân biệt **compliant, noncompliant, stale, unknown, sensor unavailable và compromised**?
-- [ ] Hard deny như **account disabled, revoked session, missing entitlement** được ưu tiên?
-- [ ] Chính sách **ALLOW, STEP_UP, RESTRICT, QUARANTINE, REVOKE, DENY** có nghĩa vận hành rõ?
-- [ ] MFA step-up chỉ yêu cầu khi cần, tránh **MFA fatigue** và không tự tạo entitlement?
-- [ ] Có ràng buộc **fresh phishing-resistant auth** cho hành động Prod nhạy cảm theo policy?
-- [ ] JIT/JEA grants có owner, scope, expiry và **không tự khôi phục sau revoke**?
-- [ ] Posture/device signals không bị tin chỉ vì IP nội bộ, tên host hoặc client headers tự khai?
-- [ ] Đã xét privacy/consent/retention cho thiết bị BYOD và device telemetry?
-- [ ] Decision cache key có **resource/action/session/device/policy revision**, không chỉ user ID?
-- [ ] Decision TTL, token TTL, posture TTL và session lifetime được **phân biệt và kiểm thử**?
-- [ ] Có **event-driven invalidation** cho cached grants, đồng thời periodic recheck khi event mất?
-- [ ] API dùng JWT/opaque tokens có **resource-side revoke/introspection/session check** phù hợp?
-- [ ] Không giả định logout/refresh revoke làm mọi access token đã cấp hết hiệu lực ngay?
-- [ ] Existing **SSH/RDP/WebSocket/gRPC/TCP sessions** có disconnect/recheck plan rõ?
-- [ ] App tiếp tục kiểm tra **user/tenant/object-level authorization** ở các action nhạy cảm?
-- [ ] mTLS/ServiceAccount/workload identities được giới hạn scope và kiểm tra peer authZ ở service mesh?
-- [ ] ZTNA/VPN/cloud network vẫn có **firewall/NetworkPolicy/segmentation** chống lateral movement?
-- [ ] Có **risk-score quality, false positive review, hysteresis và confidence categories**?
-- [ ] Sensor/PDP/PEP/IdP unavailable có **failure policy theo data sensitivity**, không wildcard allow?
-- [ ] Có break-glass **time-boxed, strong auth, owner/approver và full audit**?
-- [ ] Control-plane policy changes đã **readback effective PEP policy** ở mọi regions?
-- [ ] Theo dõi **event lag, policy propagation, cache staleness, PEP ACK và enforcement latency**?
-- [ ] Có kiểm thử **new requests, active sessions, token reuse và resource backend rejection** sau revoke?
-- [ ] Có test **ALLOW hợp lệ và DENY sai identity/device/resource/action** khi policy cập nhật?
-- [ ] Logs chứa **policy ID/revision, principal pseudonym, source type và UTC**, không chứa raw tokens/PII không cần?
-- [ ] Có thủ tục bảo toàn evidence, incident coordination, user remediation và safe rollback?
-- [ ] Có kế hoạch sau remediation: **device trust mới + entitlement recheck + new authentication** phù hợp?
-- [ ] Đã kiểm tra **false-positive impact, availability/business SLO và emergency-revocation security SLO**?
+- [ ] **Subject/user/workload, device, session, resource, and action** are distinctly identified?
+- [ ] Every resource has **sensitivity classification, entitlement owner, and permission scope**?
+- [ ] Clear policies enforce **verify explicitly, least privilege, and assume breach** at key trust boundaries?
+- [ ] PDP/Policy Engine, Policy Administrator, and **all PEPs on actual request paths** are mapped?
+- [ ] **Direct origins, alternate hostnames, private IPs, IPv4/IPv6, and DR regions** are checked?
+- [ ] **IdP, MDM, EDR, risk signals, IAM/JIT, app authorization, and network logs** are inventoried?
+- [ ] Signal sources enforce **authentication/integrity/anti-replay** with ID/sequence/schema versioning?
+- [ ] **Event time, received time, freshness TTL, clock skew, and out-of-order arrivals** are handled?
+- [ ] **Compliant, noncompliant, stale, unknown, sensor unavailable, and compromised** states are separated?
+- [ ] Hard denies (**account disabled, revoked session, missing entitlement**) take precedence?
+- [ ] **ALLOW, STEP_UP, RESTRICT, QUARANTINE, REVOKE, DENY** carry explicit operational semantics?
+- [ ] MFA step-up triggers only when needed, avoiding **MFA fatigue** and never creating entitlements?
+- [ ] **Fresh phishing-resistant auth** is required for sensitive Prod actions per policy?
+- [ ] JIT/JEA grants have owners, scope, expiry, and **do not auto-restore after revocation**?
+- [ ] Posture/device signals are never trusted solely from internal IPs, hostnames, or self-asserted headers?
+- [ ] Privacy, consent, and retention are addressed for BYOD and device telemetry?
+- [ ] Decision cache keys include **resource/action/session/device/policy revision**, not user ID alone?
+- [ ] Decision TTL, token TTL, posture TTL, and session lifetime are **separated and tested**?
+- [ ] **Event-driven invalidation** clears cached grants alongside periodic rechecks if events drop?
+- [ ] APIs using JWT/opaque tokens implement **resource-side revocation/introspection/session checks**?
+- [ ] Logout/refresh revocation is never assumed to invalidate issued access tokens instantly?
+- [ ] Existing **SSH/RDP/WebSocket/gRPC/TCP sessions** have clear disconnect/recheck plans?
+- [ ] Apps continue verifying **user/tenant/object-level authorization** on sensitive actions?
+- [ ] mTLS/ServiceAccount/workload identities are tightly scoped with service mesh peer authZ?
+- [ ] ZTNA/VPN/cloud networks retain **firewalls/NetworkPolicies/segmentation** against lateral movement?
+- [ ] **Risk-score quality, false-positive reviews, hysteresis, and confidence tiers** exist?
+- [ ] Sensor/PDP/PEP/IdP unavailability uses **sensitivity-tiered failure policies**, never wildcard allows?
+- [ ] Break-glass mechanisms are **time-boxed, strongly authenticated, owner-approved, and audited**?
+- [ ] Control-plane policy edits undergo **effective PEP policy readback** across all regions?
+- [ ] Telemetry tracks **event lag, policy propagation, cache staleness, PEP ACK, and enforcement latency**?
+- [ ] Tests verify **new requests, active sessions, token reuse, and backend rejections** after revocation?
+- [ ] Policy updates include **valid ALLOW and invalid identity/device/resource/action DENY** tests?
+- [ ] Logs capture **policy ID/revision, principal pseudonyms, source types, and UTC** without raw tokens or unnecessary PII?
+- [ ] Procedures cover evidence preservation, incident coordination, user remediation, and safe rollback?
+- [ ] Post-remediation recovery mandates **fresh device trust + entitlement recheck + re-authentication**?
+- [ ] **False-positive impact, availability/business SLOs, and emergency-revocation security SLOs** are validated?
 
-**Kết luận:** **Continuous verification trong ZTNA** là khả năng **đánh giá và thực thi lại điều kiện truy cập khi danh tính, thiết bị, phiên, quyền và rủi ro thay đổi**, không phải một lời hứa rằng mọi packet đều được kiểm tra bằng MFA. Một thiết kế thành công cần xác định **nguồn tín hiệu đáng tin, thời hạn hiệu lực, policy theo resource/action, PDP/PEP có khả năng chặn thật, cơ chế thu hồi token/phiên dài và độ trễ hội tụ giữa các hệ thống**. Mức tin cậy giảm phải dẫn tới **STEP_UP, RESTRICT, QUARANTINE hoặc REVOKE/DENY theo rủi ro**, còn khi điều kiện được khôi phục chỉ cấp lại **quyền vẫn hợp lệ**. Chỉ khi chứng minh được **truy cập hợp lệ tiếp tục hoạt động, quyền trái phép bị chặn ở mọi đường và quyết định thay đổi có hiệu lực trong thời gian kiểm soát**, continuous verification mới thực sự góp phần bảo vệ mạng theo zero trust.
+**Conclusion:** **Continuous verification in ZTNA** is the capability to **re-evaluate and re-enforce access conditions as identity, device, session, entitlement, and risk change**, rather than a claim that every packet triggers MFA. A solid design establishes **trustworthy signal sources, freshness bounds, resource/action-scoped policies, capable PEPs, long-lived token/session revocation, and bounded cross-system convergence lag**. Decreasing trust must result in **STEP_UP, RESTRICT, QUARANTINE, or REVOKE/DENY scaled to risk**, while recovery restores only **still-valid permissions**. Only by proving that **authorized access keeps working, unauthorized access is blocked across every path, and trust shifts take effect within controlled windows** does continuous verification genuinely protect a Zero Trust network.

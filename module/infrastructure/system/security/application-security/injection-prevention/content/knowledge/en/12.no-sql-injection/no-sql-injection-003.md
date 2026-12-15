@@ -1,24 +1,24 @@
-# JSON operator injection: Khi dữ liệu JSON điều khiển cấu trúc truy vấn NoSQL
+# JSON Operator Injection: When JSON Data Controls NoSQL Query Structure
 
-## 1. Tổng quan
+## 1. Overview
 
-**JSON operator injection** là một dạng **NoSQL injection** xảy ra khi ứng dụng nhận dữ liệu JSON từ nguồn không đáng tin cậy rồi chuyển nó vào vị trí mà database hiểu là **toán tử, biểu thức hoặc cấu trúc truy vấn**. Trong hệ MongoDB, các khóa như `$ne`, `$gt`, `$in`, `$regex`, `$or` hoặc `$expr` có ý nghĩa đặc biệt nếu xuất hiện đúng vị trí trong một filter. Khi client kiểm soát những khóa này thay vì chỉ kiểm soát **giá trị cần tìm**, ngữ nghĩa truy vấn có thể thay đổi.
+**JSON operator injection** is a form of **NoSQL injection** that occurs when an application receives JSON data from an untrusted source and places it where the database interprets it as an **operator, expression, or query structure**. In MongoDB-style systems, keys such as `$ne`, `$gt`, `$in`, `$regex`, `$or`, or `$expr` carry special meaning when they appear in specific filter positions. When a client controls those keys rather than merely the **target value**, query semantics can change.
 
-Điều đặc biệt ở đây là injection **không cần dấu nháy đơn hay chuỗi SQL**. JSON phân biệt string, number, boolean, null, array và object. Một thuộc tính mà ứng dụng kỳ vọng là **string** nhưng lại nhận **object** có khóa dạng toán tử có thể vượt ranh giới từ dữ liệu sang cú pháp truy vấn NoSQL.
+What makes this distinct is that injection **needs no single quotes or SQL strings**. JSON distinguishes strings, numbers, booleans, null, arrays, and objects. A property where the application expects a **string**—but instead receives an **object** with an operator-shaped key—can cross the boundary from data into NoSQL query syntax.
 
-Bài thuộc chương **NoSQL injection** trong module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**, nghiên cứu rủi ro injection khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi, bao gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection. Trọng tâm bài là **cú pháp JSON và toán tử truy vấn NoSQL**, cùng parameterization theo nghĩa xây dựng cấu trúc truy vấn an toàn, input validation, kiểm soát quyền, phòng thủ theo ngữ cảnh và kiểm thử. Không có cú pháp placeholder SQL phổ quát áp dụng nguyên xi cho mọi NoSQL engine.
+This lesson belongs to the **NoSQL injection** chapter of module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**, which studies injection risks where untrusted data is interpreted as commands, queries, or executable syntax, including SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection. The focus here is **JSON syntax and NoSQL query operators**, along with parameterization in the sense of building safe query structures, input validation, access control, context-aware defenses, and testing. There is no universal SQL placeholder syntax that applies verbatim to every NoSQL engine.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao **object JSON** khác một **string chứa ký tự `$`**.
-- Xác định nơi JSON từ request có thể bị database hiểu thành toán tử filter, update hoặc aggregation.
-- Phân biệt **operator injection**, **mass assignment**, **authorization bypass** và **regex-based resource exhaustion**.
-- Dùng schema validation và **query shape do server kiểm soát** trong Node.js/MongoDB hoặc Python/PyMongo.
-- Thiết kế filter động có giới hạn, kiểm thử dữ liệu sai kiểu và bảo vệ quyền theo tenant.
+- Explain why a **JSON object** differs from a **string containing the `$` character**.
+- Identify where JSON from a request can be interpreted by a database as filter, update, or aggregation operators.
+- Distinguish **operator injection**, **mass assignment**, **authorization bypass**, and **regex-based resource exhaustion**.
+- Use schema validation and **server-controlled query shapes** in Node.js/MongoDB or Python/PyMongo.
+- Design bounded dynamic filters, test type-confused inputs, and enforce tenant-level permissions.
 
-## 2. JSON là dữ liệu, nhưng object có thể mang ngữ nghĩa truy vấn
+## 2. JSON Is Data, Yet Objects Can Carry Query Semantics
 
-Một payload JSON gồm nhiều kiểu dữ liệu:
+A JSON payload contains multiple data types:
 
 ~~~json
 {
@@ -31,9 +31,9 @@ Một payload JSON gồm nhiều kiểu dữ liệu:
 }
 ~~~
 
-Theo hợp đồng API, `email` có thể phải là string, `active` là boolean, `page` là integer. Những kiểu này là một phần quan trọng của **trust boundary**.
+Per the API contract, `email` might be required to be a string, `active` a boolean, and `page` an integer. Those types form an essential part of the **trust boundary**.
 
-Với MongoDB, một filter do ứng dụng dựng như:
+In MongoDB, an application-constructed filter like:
 
 ~~~javascript
 const filter = {
@@ -43,29 +43,29 @@ const filter = {
 const user = await db.collection("users").findOne(filter);
 ~~~
 
-có nghĩa là tìm bản ghi có email bằng giá trị literal và active là true. Nhưng MongoDB cũng dùng **query operators** trong object:
+means finding a record whose email equals the literal value and `active` is true. However, MongoDB also uses **query operators** inside objects:
 
 ~~~javascript
-// Do code phía server định nghĩa: tìm tuổi lớn hơn 18.
+// Defined by server code: find age greater than 18.
 const filter = { age: { $gt: 18 } };
 ~~~
 
-`$gt` là tên khóa JSON hợp lệ và có ngữ nghĩa đặc biệt khi MongoDB diễn giải object này như **query filter**. Một object có thể là dữ liệu thông thường trong ngữ cảnh này, nhưng là **ngôn ngữ truy vấn** ở ngữ cảnh khác.
+`$gt` is a valid JSON key name and carries special semantics when MongoDB interprets this object as a **query filter**. An object can be ordinary data in one context yet **query language** in another.
 
-| Biểu diễn | Kiểu JSON | Khi dùng làm giá trị email trong filter MongoDB |
+| Representation | JSON Type | When Used as the Email Value in a MongoDB Filter |
 | --- | --- | --- |
-| `"alice@example.test"` | String | So sánh với chuỗi literal. |
-| `"$ne"` | String | So sánh với chuỗi có nội dung `$ne`; không phải operator. |
-| `{"$ne": null}` | Object | Có thể được hiểu là điều kiện email khác null. |
-| `{"$in": ["a", "b"]}` | Object | Có thể được hiểu là điều kiện thuộc tập. |
-| `["alice@example.test"]` | Array | Sai kiểu nếu hợp đồng chỉ nhận string. |
-| `null` | Null | Khác string và có semantics truy vấn cần xử lý riêng. |
+| `"alice@example.test"` | String | Compares against the literal string. |
+| `"$ne"` | String | Compares against a string with content `$ne`; not an operator. |
+| `{"$ne": null}` | Object | Can be interpreted as email not equal to null. |
+| `{"$in": ["a", "b"]}` | Object | Can be interpreted as set-membership condition. |
+| `["alice@example.test"]` | Array | Wrong type if the contract expects only a string. |
+| `null` | Null | Distinct from string and carries query semantics requiring explicit handling. |
 
-**Không chống NoSQL injection bằng việc cấm mọi dấu `$` trong nội dung string.** Một username hoặc ghi chú có thể chứa ký tự đó. Cần kiểm soát **kiểu**, **vị trí cấu trúc** và **ngữ nghĩa ở sink**.
+**Do not defend against NoSQL injection by banning all `$` characters inside string values.** A username or note may legitimately contain that character. Control **type**, **structural position**, and **semantics at the sink**.
 
-## 3. Ví dụ cốt lõi: object thay thế string
+## 3. Core Example: An Object Replaces a String
 
-Giả sử API tra cứu tài khoản nhận body:
+Suppose an account-lookup API accepts the body:
 
 ~~~json
 {
@@ -73,10 +73,10 @@ Giả sử API tra cứu tài khoản nhận body:
 }
 ~~~
 
-Một triển khai thiếu kiểm tra kiểu:
+An implementation lacking type checking:
 
 ~~~javascript
-// KHÔNG AN TOÀN: chưa kiểm tra kiểu email.
+// UNSAFE: email type is not verified.
 app.post("/lookup", async (req, res) => {
   const user = await db.collection("users").findOne({
     email: req.body.email
@@ -85,7 +85,7 @@ app.post("/lookup", async (req, res) => {
 });
 ~~~
 
-Nếu JSON parser biến `req.body.email` thành object:
+If the JSON parser turns `req.body.email` into an object:
 
 ~~~json
 {
@@ -95,25 +95,25 @@ Nếu JSON parser biến `req.body.email` thành object:
 }
 ~~~
 
-thì driver có thể chuyển điều kiện từ **so sánh email với string** sang **so sánh khác null**. Nếu truy vấn hoặc logic phía sau không ràng buộc đúng quyền, tập kết quả hoặc bản ghi được chọn có thể khác ý định. Đây là **ví dụ cơ chế trên MongoDB**, không phải khẳng định mọi NoSQL driver/ODM có hành vi như nhau.
+then the driver can shift the condition from **comparing email to a string** to **comparing not-equal to null**. If the query or downstream logic lacks proper permission constraints, the result set or selected record may diverge from intent. This is an **illustrative mechanism on MongoDB**, not a claim that every NoSQL driver or ODM behaves identically.
 
-### 3.1. Ranh giới bị phá vỡ
+### 3.1. Broken Boundary
 
 ~~~mermaid
 flowchart TD
-    A["HTTP JSON: email được kỳ vọng là string"] --> B["Parser tạo JavaScript value"]
-    B --> C{"Có kiểm tra schema?"}
-    C -->|"Không"| D["Raw object được đưa vào MongoDB filter"]
-    D --> E["MongoDB diễn giải $ne / $in thành operator"]
-    E --> F["Truy vấn có nghĩa khác hợp đồng"]
-    C -->|"Có: email phải là string"| G["Từ chối object hoặc array"]
-    G --> H["Server tự dựng filter cố định"]
-    H --> I["Email chỉ là giá trị dữ liệu"]
+    A["HTTP JSON: email expected as string"] --> B["Parser creates JavaScript value"]
+    B --> C{"Schema validated?"}
+    C -->|"No"| D["Raw object passed into MongoDB filter"]
+    D --> E["MongoDB interprets $ne / $in as operators"]
+    E --> F["Query has semantics outside contract"]
+    C -->|"Yes: email must be string"| G["Reject object or array"]
+    G --> H["Server builds fixed filter"]
+    H --> I["Email remains solely a data value"]
 ~~~
 
-JSON parser đang thực hiện đúng nhiệm vụ; lỗi nằm ở **ứng dụng cho phép nguồn không tin cậy quyết định hình dạng query operator**.
+The JSON parser is doing its job properly; the bug lies in the **application letting an untrusted source decide the query operator shape**.
 
-### 3.2. Sửa bằng kiểm tra kiểu và filter cố định
+### 3.2. Fixing with Type Validation and a Fixed Filter
 
 ~~~javascript
 app.post("/lookup", async (req, res) => {
@@ -125,7 +125,7 @@ app.post("/lookup", async (req, res) => {
     return res.status(400).json({ error: "Invalid email" });
   }
 
-  // Toán tử $eq do server quyết định.
+  // $eq operator is decided by the server.
   const user = await db.collection("users").findOne({
     email: { $eq: email }
   });
@@ -134,49 +134,49 @@ app.post("/lookup", async (req, res) => {
 });
 ~~~
 
-Một string chứa `$` hoặc dấu nháy vẫn giữ vai trò dữ liệu nếu đúng hợp đồng. Một object có key `$ne` bị từ chối vì sai kiểu. Cách dùng `{ email: email }` cũng phù hợp sau khi **kiểm tra email là string**. Bọc trong `$eq` làm rõ ý định, không thay thế validation.
+A string containing `$` or quotes stays in the role of data if allowed by contract. An object with key `$ne` is rejected for type mismatch. Using `{ email: email }` is also appropriate after **verifying `email` is a string**. Wrapping in `$eq` clarifies intent, though it does not replace validation.
 
-## 4. Đường đi dữ liệu: body, query string và parser
+## 4. Data Paths: Body, Query String, and Parsers
 
-Operator injection có thể đi qua JSON body, query string, form, GraphQL variables, WebSocket message, event hoặc file import.
+Operator injection can arrive through JSON bodies, query strings, forms, GraphQL variables, WebSocket messages, events, or imported files.
 
-Ví dụ query string:
+Query string example:
 
 ~~~text
 email[$ne]=x
 ~~~
 
-Tùy **query-string parser** được cấu hình, đầu vào có thể giữ nguyên thành một key string `"email[$ne]"` hoặc trở thành object lồng nhau chứa key `$ne`. **Không phải framework nào cũng parse dấu ngoặc thành object**; phải xác minh middleware/phiên bản đang dùng.
+Depending on the configured **query-string parser**, the input may remain a literal string key `"email[$ne]"` or become a nested object containing the key `$ne`. **Not every framework parses brackets into objects**; verify the exact middleware and version in use.
 
-Do đó cần:
+Therefore, you should:
 
-1. Xác định media type và parser của từng endpoint.
-2. Định nghĩa schema **sau parse**, không dựa vào kiểu mà giao diện client dự định gửi.
-3. Từ chối object/array ở trường yêu cầu scalar.
-4. Không decode/parse lại nhiều lần nếu hợp đồng không khai báo lớp encoding lồng nhau.
-5. Kiểm soát duplicate keys, nested depth, array length và field không khai báo.
+1. Define the media types and parsers for each endpoint.
+2. Define schemas **post-parse**, without relying on the type the UI client intends to send.
+3. Reject objects/arrays in fields requiring scalars.
+4. Never decode or re-parse repeatedly unless the contract declares nested encoding layers.
+5. Control duplicate keys, nesting depth, array length, and undeclared fields.
 
-**Frontend validation không đủ** vì HTTP client khác có thể gửi request mà không chạy JavaScript validation của giao diện.
+**Frontend validation is insufficient** because other HTTP clients can send requests without executing client-side JavaScript validation.
 
-## 5. Các toán tử có thể làm thay đổi ngữ nghĩa
+## 5. Operators That Can Alter Semantics
 
-Tác động của operator phụ thuộc vị trí: filter, aggregation expression, update document hay pipeline.
+Operator impact depends on position: filter, aggregation expression, update document, or pipeline.
 
-| Operator hoặc cấu trúc | Ý nghĩa minh họa | Rủi ro nếu client kiểm soát ngoài hợp đồng |
+| Operator or Structure | Illustrative Meaning | Risk If Controlled by Client Outside Contract |
 | --- | --- | --- |
-| `$ne` | Khác một giá trị | Thay exact match bằng điều kiện khác. |
-| `$gt`, `$gte`, `$lt`, `$lte` | So sánh khoảng | Chuyển exact match sang so sánh phạm vi. |
-| `$in`, `$nin` | Thuộc hoặc không thuộc tập | Mở rộng hoặc thay đổi tập bản ghi. |
-| `$or`, `$and`, `$nor` | Ghép các điều kiện | Thay logic bộ lọc cấp cao nếu raw query được chấp nhận. |
-| `$regex`, `$options` | So khớp biểu thức chính quy | Mở rộng semantics hoặc gây tải tài nguyên. |
-| `$exists` | Kiểm tra field tồn tại | Thay kiểm tra nội dung bằng kiểm tra sự hiện diện. |
-| `$expr` | Cho phép aggregation expression trong filter | Tạo biểu thức phức tạp ngoài chức năng dự kiến. |
-| `$where` | JavaScript server-side ở phiên bản/cấu hình có hỗ trợ | Không cho client kiểm soát code/biểu thức thực thi. |
-| `$set`, `$unset`, `$inc` | Toán tử cập nhật | Thay đổi field hoặc hành động cập nhật ngoài hợp đồng. |
+| `$ne` | Not equal to a value | Replaces exact match with inequality condition. |
+| `$gt`, `$gte`, `$lt`, `$lte` | Range comparisons | Turns exact match into range comparison. |
+| `$in`, `$nin` | Set membership or exclusion | Broadens or changes the matched record set. |
+| `$or`, `$and`, `$nor` | Logical combination of conditions | Alters top-level filter logic if raw queries are accepted. |
+| `$regex`, `$options` | Regular expression matching | Broadens semantics or causes resource load. |
+| `$exists` | Checks whether a field exists | Replaces content check with presence check. |
+| `$expr` | Allows aggregation expressions in filters | Creates complex expressions beyond expected feature. |
+| `$where` | Server-side JavaScript in supported versions/configs | Never let clients control executed code or expressions. |
+| `$set`, `$unset`, `$inc` | Update operators | Modifies fields or update actions outside contract. |
 
-**Các operator không tự xấu.** MongoDB dùng chúng hợp lệ hàng ngày. Lỗi là **client được quyền quyết định những operator/field mà API không cho phép**.
+**Operators are not inherently bad.** MongoDB uses them legitimately every day. The bug is **granting clients authority to pick operators or fields the API does not allow**.
 
-Ví dụ ứng dụng có chức năng lọc tuổi tối thiểu: code tự tạo `$gte` nhưng client chỉ điều khiển số tuổi hợp lệ.
+For example, when an application offers a minimum-age filter, server code creates `$gte` while the client supplies only a valid age number:
 
 ~~~javascript
 function buildAgeFilter(minAge) {
@@ -187,18 +187,18 @@ function buildAgeFilter(minAge) {
 }
 ~~~
 
-## 6. Không truyền raw filter hoặc nguyên request body vào database
+## 6. Do Not Pass Raw Filters or Entire Request Bodies to the Database
 
 Anti-pattern:
 
 ~~~javascript
-// KHÔNG AN TOÀN: client điều khiển toàn bộ query filter.
+// UNSAFE: client controls the entire query filter.
 const records = await db.collection("orders")
   .find(req.body.filter)
   .toArray();
 ~~~
 
-API chỉ cần `status` và `createdAfter` thì nên dựng filter từ những field này:
+If the API only needs `status` and `createdAfter`, construct the filter from those fields:
 
 ~~~javascript
 function parseSearchRequest(body) {
@@ -240,11 +240,11 @@ const orders = await db.collection("orders")
   .toArray();
 ~~~
 
-Trong hệ thống thực tế, hãy dùng validation nghiêm ngặt cho **định dạng ngày**, field dư, phạm vi thời gian, pagination và quyền xem. `Object.assign({}, req.body.filter)` hay spread syntax **không phải sanitizer**, chỉ sao chép cấu trúc chưa tin cậy.
+In production systems, enforce strict validation for **date formats**, extra fields, time ranges, pagination, and read permissions. `Object.assign({}, req.body.filter)` or spread syntax **is not a sanitizer**; it merely copies untrusted structure.
 
-### 6.1. Filter động được phép qua DSL nhỏ
+### 6.1. Dynamic Filters Permitted Through a Small DSL
 
-Thay vì chấp nhận cú pháp MongoDB tùy ý, định nghĩa hợp đồng filter:
+Instead of accepting arbitrary MongoDB syntax, define a filter contract:
 
 ~~~json
 {
@@ -254,7 +254,7 @@ Thay vì chấp nhận cú pháp MongoDB tùy ý, định nghĩa hợp đồng f
 }
 ~~~
 
-Ánh xạ trường và toán tử từ allowlist do server định nghĩa:
+Map fields and operators from server-defined allowlists:
 
 ~~~javascript
 const allowedFields = new Set(["price", "quantity"]);
@@ -284,13 +284,13 @@ function buildNumericFilter(input) {
 }
 ~~~
 
-Có thể hạn chế operator **riêng theo từng field**. Trường `price` có thể chấp nhận khoảng, trong khi `quantity` chỉ cho phép so sánh bằng. Tránh để filter nested của client làm mất điều kiện tenant ở cấp cao.
+Operators can be restricted **per individual field**. The `price` field may allow range comparisons, whereas `quantity` permits only equality. Ensure nested client filters cannot drop top-level tenant conditions.
 
-## 7. MongoDB Node.js driver: lọc và cập nhật
+## 7. MongoDB Node.js Driver: Filtering and Updating
 
-Driver nhận JavaScript object như **cấu trúc truy vấn**, không biết API nghiệp vụ kỳ vọng email string nếu code không xác nhận.
+The driver accepts JavaScript objects as **query structure**; it does not know the business API expects an email string unless code verifies it.
 
-### 7.1. Tìm tài khoản theo email
+### 7.1. Looking Up an Account by Email
 
 ~~~javascript
 async function getProfileByEmail(collection, email, tenantId) {
@@ -319,19 +319,19 @@ async function getProfileByEmail(collection, email, tenantId) {
 }
 ~~~
 
-`tenantId` phải được lấy từ ngữ cảnh xác thực phía server. Projection hẹp giảm dữ liệu trả về không cần thiết, nhưng không thay thế authorization theo field.
+`tenantId` must come from a server-side authenticated context. A narrow projection reduces unnecessary data returned, though it does not replace field-level authorization.
 
-### 7.2. Cập nhật: server sở hữu operator
+### 7.2. Updating: The Server Owns the Operator
 
 ~~~javascript
-// KHÔNG AN TOÀN: update object đến trực tiếp từ client.
+// UNSAFE: update object comes directly from the client.
 await profiles.updateOne(
   { _id: requestedId },
   req.body.update
 );
 ~~~
 
-Một thiết kế phù hợp hơn:
+A better design:
 
 ~~~javascript
 async function renameProfile(profiles, profileId, tenantId, body) {
@@ -355,11 +355,11 @@ async function renameProfile(profiles, profileId, tenantId, body) {
 }
 ~~~
 
-`$set` và field `displayName` do code server xác định; client chỉ có thể chọn tên hiển thị hợp lệ. Nếu một API copy toàn bộ body vào `$set`, client có thể sửa `role`, `ownerId` hoặc `isAdmin`: đó còn có thể là **mass assignment** hoặc **broken access control**. Cần phân biệt các lỗi chứ không gộp mọi cập nhật sai vào operator injection.
+`$set` and the `displayName` field are decided by server code; the client can only choose a valid display name. If an API copies the whole body into `$set`, the client may modify `role`, `ownerId`, or `isAdmin`: that can also constitute **mass assignment** or **broken access control**. Distinguish these bugs rather than lumping every improper update under operator injection.
 
-## 8. Mongoose/ODM: schema và sanitizeFilter có giới hạn
+## 8. Mongoose/ODM: Schemas and `sanitizeFilter` Have Limits
 
-Mongoose cung cấp schema, casting, validator và tùy chọn xử lý query filter. Hành vi phụ thuộc phiên bản/cấu hình; không nên giả định mọi phiên bản tự chặn object có operator.
+Mongoose provides schemas, casting, validators, and query-filter handling options. Behavior depends on version and configuration; do not assume every version blocks objects containing operators automatically.
 
 ~~~javascript
 async function findUserByEmail(UserModel, rawEmail, tenantId) {
@@ -376,27 +376,27 @@ async function findUserByEmail(UserModel, rawEmail, tenantId) {
 }
 ~~~
 
-Những điểm cần lưu ý:
+Points to keep in mind:
 
-- **Schema casting** có thể chuyển đổi input; đừng dùng casting làm bằng chứng body JSON đúng hợp đồng. Kiểm tra scalar, object và array tại API boundary.
-- Mongoose có tính năng **`sanitizeFilter`** trong những phiên bản hỗ trợ, nhằm hạn chế một số trường hợp selector injection. Cần đọc tài liệu phiên bản/cấu hình thực tế; nó **không thay thế type validation hoặc authorization**.
-- **`strictQuery`** liên quan cách xử lý field không có trong schema, **không phải lớp chống operator injection tổng quát**; giá trị mặc định có thể thay đổi giữa các phiên bản.
-- Aggregation pipeline và update dùng APIs/semantics riêng; cơ chế filter sanitization không nhất thiết bao phủ toàn bộ.
-- Field hỗ trợ `Mixed` hoặc object tự do đòi hỏi một schema kiểm soát riêng nếu sẽ được dùng như query.
+- **Schema casting** can coerce inputs; do not treat casting as proof that a JSON body conforms to contract. Validate scalars, objects, and arrays at the API boundary.
+- Mongoose includes **`sanitizeFilter`** in supporting versions to mitigate certain selector injection cases. Consult the documentation for your actual version and configuration; it **does not replace type validation or authorization**.
+- **`strictQuery`** governs how fields absent from the schema are handled, **not general operator-injection protection**; its default can vary across versions.
+- Aggregation pipelines and updates use distinct APIs/semantics; filter sanitization does not necessarily cover all of them.
+- Fields using `Mixed` or free-form objects require their own controlled schema if they will be used in queries.
 
-ODM giúp giảm một số lỗi, nhưng trách nhiệm quyết định **ai được điều khiển cấu trúc truy vấn và ai được xem/sửa dữ liệu** vẫn thuộc ứng dụng.
+ODMs help reduce certain bugs, but responsibility for deciding **who controls query structure and who may view/edit data** remains with the application.
 
-## 9. Python/PyMongo: kiểm tra kiểu trước khi tạo dict filter
+## 9. Python/PyMongo: Type-Check Before Building Filter Dicts
 
-Khi parse JSON trong Python, object thường trở thành `dict` và array trở thành `list`. Anti-pattern:
+When parsing JSON in Python, objects typically become `dict` and arrays become `list`. Anti-pattern:
 
 ~~~python
-# KHÔNG AN TOÀN: client cung cấp cả filter.
+# UNSAFE: client supplies the entire filter.
 raw_filter = request.get_json()["filter"]
 user = db.users.find_one(raw_filter)
 ~~~
 
-Giải pháp đơn giản cho field string:
+Simple solution for a string field:
 
 ~~~python
 def find_user_by_email(users, payload, tenant_id):
@@ -407,47 +407,46 @@ def find_user_by_email(users, payload, tenant_id):
     if type(email) is not str or not (1 <= len(email) <= 254):
         raise ValueError("Invalid email")
 
-    # tenant_id đến từ phiên/token đã xác thực phía server.
+    # tenant_id comes from a server-verified session/token.
     return users.find_one(
         {"tenant_id": tenant_id, "email": {"$eq": email}},
         {"_id": 1, "email": 1, "display_name": 1}
     )
 ~~~
 
-Không cần cấm ký tự `$` trong string; cần chặn object `{"$ne": null}` ở field chỉ nhận string. Với ứng dụng lớn, dùng JSON Schema/Pydantic/Marshmallow hoặc validator tương đương có cấu hình rõ về coercion và field dư.
+You do not need to forbid `$` characters inside strings; you must block objects like `{"$ne": None}` in fields expecting only strings. For larger applications, use JSON Schema/Pydantic/Marshmallow or an equivalent validator with explicit configuration for coercion and unknown fields.
 
-### 9.1. Với số và danh sách, kiểm tra đúng kiểu
+### 9.1. For Numbers and Lists, Check Exact Types
 
 ~~~python
 def parse_page_size(payload):
     value = payload.get("limit", 20)
-    # bool là subclass của int trong Python.
+    # bool is a subclass of int in Python.
     if type(value) is not int or not (1 <= value <= 100):
         raise ValueError("Invalid limit")
     return value
 ~~~
 
-Với `$in`, server cần xác định operator; client chỉ cung cấp **danh sách giá trị** đã giới hạn kiểu, độ dài và phần tử. Trường hợp danh sách rỗng cần semantics rõ ràng. Không nhận raw object operator thay cho danh sách thông thường.
+With `$in`, the server must own the operator; the client provides only a **list of values** bounded by type, length, and element rules. Empty lists need explicit semantics. Never accept raw operator objects in place of ordinary lists.
 
+## 10. `$regex`: Altered Semantics and Resource Exhaustion
 
-## 10. $regex: thay đổi semantics và tiêu hao tài nguyên
+A search field may intentionally support regex. Yet you must distinguish:
 
-Một trường tìm kiếm có thể chủ đích hỗ trợ regex. Nhưng cần phân biệt:
+1. **Operator injection:** the client sends `{"$regex": "..."}` in a field meant to take only an exact-match string.
+2. **Regex pattern semantics:** the application accepts a string but treats it as a regex pattern, allowing metacharacters to alter search meaning.
+3. **Resource exhaustion:** complex patterns or queries unable to use suitable indexes cause high CPU/IO load.
 
-1. **Operator injection:** client gửi object `{"$regex": "..."}` trong field vốn chỉ được nhận string exact-match.
-2. **Regex pattern semantics:** ứng dụng nhận một string nhưng dùng nó như regex pattern, khiến các ký tự metacharacter đổi nghĩa tìm kiếm.
-3. **Resource exhaustion:** pattern phức tạp hoặc truy vấn không sử dụng index thích hợp khiến CPU/IO tăng cao.
-
-Nếu API chỉ yêu cầu tìm tên theo literal text, tránh dùng thẳng string đó như regex:
+If an API only requires searching names by literal text, avoid passing that string directly as a regex:
 
 ~~~javascript
-// RỦI RO khi hợp đồng chỉ định tìm substring literal.
+// RISKY when the contract specifies literal substring search.
 const result = await products.find({
   name: { $regex: req.body.keyword }
 }).toArray();
 ~~~
 
-Giải pháp tốt nhất có thể là dùng **exact match `$eq`**, full-text search hoặc một search engine phù hợp. Nếu cần substring search bằng regex, hãy escape **ký tự đặc biệt của regex** và giới hạn chiều dài:
+The best solution may be **exact match `$eq`**, full-text search, or an appropriate search engine. If substring search via regex is necessary, escape **regex special characters** and bound length:
 
 ~~~javascript
 function escapeRegExp(value) {
@@ -474,13 +473,13 @@ function buildLiteralContainsFilter(keyword) {
 }
 ~~~
 
-Hàm escape trên bảo đảm các metacharacter được hiểu là literal trong regex pattern. Tuy nhiên, **tìm substring có thể không dùng index hiệu quả**, nên cần giới hạn số kết quả, timeout/giám sát và lựa chọn index phù hợp. Nếu nghiệp vụ thật sự cho phép client cung cấp regex expression, cần một hợp đồng khác với giới hạn cú pháp và chi phí chặt chẽ.
+The escape function above ensures metacharacters are interpreted as literals inside a regex pattern. However, **substring search may not use indexes efficiently**, so cap result counts, enforce timeouts/monitoring, and choose suitable indexes. If business requirements truly allow clients to supply regex expressions, define a different contract with strict syntax and cost bounds.
 
-**Lưu ý:** Regex pattern injection khác với JSON operator injection ở tầng object: cả hai cần được giải quyết, nhưng cách phòng vệ khác nhau.
+**Note:** Regex pattern injection differs from JSON operator injection at the object layer: both must be addressed, but their defenses differ.
 
-## 11. $where, $expr và các biểu thức mạnh
+## 11. `$where`, `$expr`, and Expressive Operators
 
-Một số hệ MongoDB cho phép biểu thức phức tạp hơn so sánh giá trị. `$expr` hỗ trợ biểu thức aggregation trong query filter; `$where` liên quan JavaScript server-side ở phiên bản/cấu hình có hỗ trợ. Không nên nhận biểu thức đó nguyên vẹn từ client nếu API chỉ phục vụ nghiệp vụ giới hạn.
+Some MongoDB setups permit expressions more complex than value comparisons. `$expr` enables aggregation expressions inside query filters; `$where` involves server-side JavaScript in supported versions and configurations. Do not accept such expressions verbatim from clients when an API serves only a bounded business operation.
 
 ~~~json
 {
@@ -492,34 +491,34 @@ Một số hệ MongoDB cho phép biểu thức phức tạp hơn so sánh giá 
 }
 ~~~
 
-Đây là một query shape có thể hợp lệ **nếu server tự định nghĩa**, nhưng cho phép client tự chọn `$expr`, field path, expression và operator có thể vượt ngoài khả năng tìm kiếm được cấp. Không cho client truyền JavaScript expression vào `$where` hoặc API thực thi code phía database.
+This is a valid query shape **if defined by the server**, yet letting clients pick `$expr`, field paths, expressions, and operators freely can exceed granted search capabilities. Never let clients supply JavaScript expressions to `$where` or database-side code-execution APIs.
 
-Các lựa chọn tốt hơn:
+Better options:
 
-- Sử dụng DSL giới hạn với schema, ánh xạ field/operator thành các cấu trúc cho phép.
-- Kiểm tra quyền truy cập field, tài nguyên và tenant.
-- Giới hạn độ sâu, số điều kiện, số phần tử và kích thước truy vấn.
-- Tránh hoặc vô hiệu hóa tính năng thực thi JavaScript server-side nếu hệ thống không cần và DBMS hỗ trợ lựa chọn đó.
-- Dùng quyền database tối thiểu, giới hạn thời gian/tài nguyên và giám sát truy vấn tốn chi phí.
+- Use a bounded DSL with a schema mapping fields and operators to permitted structures.
+- Enforce field, resource, and tenant permissions.
+- Bound depth, condition count, element counts, and query size.
+- Avoid or disable server-side JavaScript execution if the system does not need it and the DBMS offers that option.
+- Use least-privilege database permissions, time/resource limits, and monitoring for expensive queries.
 
-Không nên hiểu “có `$expr`” là lỗ hổng: **lỗi phụ thuộc quyền điều khiển cấu trúc biểu thức**.
+Do not assume "using `$expr`" is itself a vulnerability: **the flaw depends on who controls the expression structure**.
 
-## 12. Aggregation pipeline và dynamic update là các sink riêng
+## 12. Aggregation Pipelines and Dynamic Updates Are Distinct Sinks
 
-NoSQL injection không chỉ xuất hiện ở `find`/`findOne`. Nhiều API nhận **mảng các pipeline stage** hoặc **update document**. Nếu nhận nguyên nội dung client, chương trình cho phép client định nghĩa cách database xử lý.
+NoSQL injection does not appear only in `find`/`findOne`. Many APIs accept an **array of pipeline stages** or an **update document**. Accepting raw client content lets clients define how the database processes data.
 
-### 12.1. Aggregation pipeline
+### 12.1. Aggregation Pipelines
 
 ~~~javascript
-// KHÔNG AN TOÀN: client định nghĩa các aggregation stages.
+// UNSAFE: client defines the aggregation stages.
 const result = await collection
   .aggregate(req.body.pipeline)
   .toArray();
 ~~~
 
-Pipeline có thể chứa `$match`, `$group`, `$project`, `$lookup` và các stage khác tùy DBMS/quyền. Đừng cho client tự chọn collection liên kết, field cần xuất, hoặc stage có tác dụng phụ.
+Pipelines can contain `$match`, `$group`, `$project`, `$lookup`, and other stages depending on DBMS and permissions. Do not let clients pick joined collections, output fields, or stages with side effects.
 
-Thay bằng pipeline cố định:
+Replace with a fixed pipeline:
 
 ~~~javascript
 async function countOrdersByStatus(orders, tenantId, status) {
@@ -544,35 +543,35 @@ async function countOrdersByStatus(orders, tenantId, status) {
 }
 ~~~
 
-Server kiểm soát stage, operator và group key. Client chỉ điều khiển status theo enum hợp lệ. Với aggregation lớn, nên có quyền, giới hạn kết quả và giới hạn tài nguyên riêng.
+The server controls stages, operators, and group keys. The client supplies only `status` from a valid enum. Large aggregations should also enforce dedicated authorization, result limits, and resource limits.
 
-### 12.2. Update operator, field và update pipeline
+### 12.2. Update Operators, Fields, and Update Pipelines
 
 ~~~javascript
-// KHÔNG AN TOÀN khi request body chứa update operator tùy ý.
+// UNSAFE when request body can contain arbitrary update operators.
 await users.updateOne(
   { _id: requestedId },
   req.body
 );
 
-// TỐT HƠN: server quyết định operator/field cần cập nhật.
+// BETTER: server decides the operator and field to update.
 await users.updateOne(
   { _id: requestedId, tenantId: authenticatedTenantId },
   { $set: { displayName: validatedDisplayName } }
 );
 ~~~
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Operator injection:** client điều khiển cấu trúc hoặc phép cập nhật.
-- **Mass assignment:** client sửa field không được cấp phép, ví dụ `isAdmin` hay `ownerId`.
-- **Broken authorization:** client tác động tới document không thuộc quyền.
+- **Operator injection:** client controls update structure or operations.
+- **Mass assignment:** client modifies unauthorized fields such as `isAdmin` or `ownerId`.
+- **Broken authorization:** client affects a document outside their permissions.
 
-Các vấn đề này có thể xuất hiện cùng nhau nhưng phải được review và khắc phục riêng. Không nên giả định filter sanitization tự áp dụng đầy đủ cho update object hoặc update pipeline.
+These issues can occur together yet must be reviewed and fixed individually. Do not assume filter sanitization automatically covers update objects or update pipelines.
 
-## 13. Bảo vệ tenant: đừng để raw filter ghi đè điều kiện quyền
+## 13. Tenant Protection: Do Not Let Raw Filters Overwrite Permission Predicates
 
-Một lỗi khi kết hợp filter:
+A bug when combining filters:
 
 ~~~javascript
 const filter = {
@@ -581,9 +580,9 @@ const filter = {
 };
 ~~~
 
-Nếu raw filter có key `tenantId`, phần spread sau cùng có thể **ghi đè giá trị tenant** do server xác định. Việc kiểm soát query shape vì vậy liên quan trực tiếp tới bảo vệ dữ liệu chéo tenant.
+If the raw filter has a `tenantId` key, the trailing spread can **overwrite the server-determined tenant value**. Controlling query shape is therefore directly tied to cross-tenant data protection.
 
-Cách tốt hơn là chỉ lấy những giá trị được phép rồi server tự dựng filter:
+A better approach is taking only permitted values and building the filter on the server:
 
 ~~~javascript
 const status = req.body?.status;
@@ -598,53 +597,53 @@ const filter = {
 };
 ~~~
 
-Với API có filter phức tạp, có thể ghép biểu thức do server tạo bằng `$and` và `$or`, nhưng phải kiểm chứng **mọi nhánh** đều giữ đúng phạm vi tenant. Đưa một raw filter của client vào `$and` chưa làm filter đó an toàn: nó vẫn có thể chọn field nhạy cảm, làm truy vấn rất đắt hoặc yêu cầu điều kiện ngoài nghiệp vụ.
+For APIs with complex filters, server-built expressions can be combined with `$and` and `$or`, while verifying **every branch** preserves tenant scope. Wrapping a client's raw filter inside `$and` does not make that filter safe: it can still select sensitive fields, make the query expensive, or express out-of-scope conditions.
 
-### 13.1. Operator injection không giống IDOR/BOLA
+### 13.1. Operator Injection Is Not Identical to IDOR/BOLA
 
-Truy vấn sau có thể hoàn toàn **không bị operator injection**, nhưng vẫn đọc dữ liệu của người khác nếu thiếu điều kiện quyền:
+The following query may have **zero operator injection**, yet still read someone else's data if permission predicates are missing:
 
 ~~~javascript
 const doc = await documents.findOne({ _id: requestedId });
 ~~~
 
-Đây có thể là **broken object-level authorization**. Ngược lại, một query có tenant filter vẫn có thể gặp operator injection ở một field khác nếu client được điều khiển object selector. Hai biện pháp **query-shape control** và **authorization** phải cùng tồn tại.
+This can be **broken object-level authorization**. Conversely, a query with a tenant filter can still suffer operator injection on another field if the client controls an object selector. Both **query-shape control** and **authorization** must coexist.
 
-## 14. Defense in depth cho JSON operator injection
+## 14. Defense in Depth for JSON Operator Injection
 
-| Lớp | Giúp bảo vệ gì? | Không thay thế được gì? |
+| Layer | What Does It Protect Against? | What Can It Not Replace? |
 | --- | --- | --- |
-| JSON parser nghiêm ngặt | Chuyển raw bytes thành giá trị có kiểu; áp giới hạn kích thước/độ sâu. | Không biết operator nào được nghiệp vụ cho phép. |
-| Schema/type validation | Từ chối object thay cho string, giới hạn enum/list và field lạ. | Không tự giới hạn quyền truy cập. |
-| Query builder do server kiểm soát | Giữ field/operator/pipeline stage trong tập cho phép. | Query hợp lệ vẫn có thể sai tenant. |
-| Cấu hình ODM/driver | Sanitization/casting và API phù hợp theo phiên bản. | Không bảo đảm mọi đường query và quyền đều đúng. |
-| Authorization | Kiểm tra actor, tenant, target, field và action. | Không biến raw selector của client thành an toàn. |
-| Least privilege | Giảm phạm vi quyền đọc/ghi ở database account. | Không ngăn mọi rò rỉ trong phạm vi quyền đã cấp. |
-| Rate/size/time limits | Giảm tác động của regex/aggregation/input tốn tài nguyên. | Không sửa nguyên nhân operator injection. |
-| Audit/monitoring | Phát hiện truy vấn/cập nhật bất thường và hỗ trợ điều tra. | Không thay thế phòng vệ ở sink. |
+| Strict JSON parser | Turns raw bytes into typed values; enforces size/depth limits. | Does not know which operators business logic permits. |
+| Schema/type validation | Rejects objects instead of strings; bounds enums/lists and extra fields. | Does not enforce access permissions on its own. |
+| Server-controlled query builder | Keeps fields/operators/pipeline stages within allowed set. | A valid query can still target the wrong tenant. |
+| ODM/driver configuration | Version-specific sanitization/casting and safe API usage. | Does not guarantee all query paths and permissions are right. |
+| Authorization | Verifies actor, tenant, target, field, and action. | Does not make raw client selectors safe. |
+| Least privilege | Reduces read/write blast radius on the database account. | Does not prevent leakage within granted privileges. |
+| Rate/size/time limits | Mitigates expensive regex/aggregation/payload impact. | Does not fix the root cause of operator injection. |
+| Audit/monitoring | Detects anomalous queries/updates and aids investigation. | Does not replace defenses at the sink. |
 
-### 14.1. Kiểm tra schema tốt hơn blacklist chung chung
+### 14.1. Schema Validation Beats Generic Blacklists
 
-Một số ứng dụng lặp qua JSON và xóa mọi key bắt đầu bằng `$`. Cách này có thể giảm rủi ro trong trường hợp cụ thể nhưng **không phải lời giải đầy đủ**: nó dễ làm hỏng object dữ liệu hợp lệ, có thể bỏ sót đường xử lý khác và không kiểm tra quyền đối với field.
+Some applications walk JSON and delete every key starting with `$`. While this can reduce risk in narrow cases, it is **not a complete solution**: it easily breaks legitimate data objects, can miss alternative processing paths, and does not enforce field-level permissions.
 
-Nếu chức năng chỉ yêu cầu email string:
+If a feature requires only an email string:
 
-1. Parse JSON theo media type với giới hạn tài nguyên.
-2. Xác nhận body là object và kiểm tra schema.
-3. Yêu cầu `email` là string, không phải object/array.
-4. Xử lý field thừa theo chính sách rõ ràng.
-5. Dựng filter cố định, không copy raw input thành query object.
-6. Thực thi với ngữ cảnh actor/tenant đã xác thực.
+1. Parse JSON per media type with resource limits.
+2. Confirm the body is an object and validate its schema.
+3. Require `email` to be a string, not an object/array.
+4. Handle extra fields according to an explicit policy.
+5. Construct a fixed filter instead of copying raw input into a query object.
+6. Execute under the authenticated actor/tenant context.
 
-Khi cần nhận object nghiệp vụ, định nghĩa schema cho **từng trường con**, thay vì cấm mọi ký tự `$` trong toàn bộ dữ liệu.
+When accepting business objects, define schemas for **each nested field**, instead of globally banning `$` characters across all data.
 
-### 14.2. Canonicalization không thay thế query-shape validation
+### 14.2. Canonicalization Does Not Replace Query-Shape Validation
 
-Trim chuỗi, normalize Unicode và URL decode chỉ có ý nghĩa khi được hợp đồng quy định. Chúng **không biến object chứa query operator thành string**. Cần thống nhất giữa proxy/framework/parser và validate đúng **giá trị đã parse mà sink sẽ dùng**.
+String trimming, Unicode normalization, and URL decoding make sense only when specified by contract. They **do not turn an object containing query operators into a string**. Align proxies, frameworks, and parsers, and validate the **actual parsed value that reaches the sink**.
 
-## 15. JSON Schema và validator ở API boundary
+## 15. JSON Schema and Boundary Validators
 
-Một schema đơn giản cho API tra cứu theo email:
+A simple schema for an email-lookup API:
 
 ~~~json
 {
@@ -661,52 +660,52 @@ Một schema đơn giản cho API tra cứu theo email:
 }
 ~~~
 
-Schema này sẽ loại bỏ `{"email":{"$ne":null}}` vì `email` không phải string, nếu validator thực thi đúng theo cấu hình. Nó cũng từ chối array và field không khai báo. Schema này **không xác minh đầy đủ cú pháp địa chỉ email** và không tự quyết định caller có quyền tra cứu user hay không.
+This schema rejects `{"email":{"$ne":null}}` because `email` is not a string, provided the validator enforces it as configured. It also rejects arrays and undeclared fields. It **does not fully validate email address syntax** and does not decide whether the caller is authorized to look up the user.
 
-Cần xem xét các tùy chọn của validator:
+Check your validator's options carefully:
 
-- Có **type coercion** tự động không?
-- Có **remove unknown fields** thay vì từ chối không?
-- Đối tượng null hoặc array ở root được xử lý thế nào?
-- Có thực sự áp dụng `additionalProperties: false` không?
-- Các kiểu số nguyên và giới hạn độ dài có được hiểu giống nhau ở các tầng không?
+- Is automatic **type coercion** enabled?
+- Does it **remove unknown fields** instead of rejecting them?
+- How are root-level `null` or array values handled?
+- Is `additionalProperties: false` actually enforced?
+- Are integer types and length limits interpreted identically across layers?
 
-Một validator được gọi nhưng cấu hình sai chưa phải bảo vệ đáng tin.
+Calling a misconfigured validator is not reliable protection.
 
-### 15.1. Duplicate keys và parser differential
+### 15.1. Duplicate Keys and Parser Differentials
 
-Các điểm nên quy định rõ:
+Clarify these behaviors explicitly:
 
-- Nếu JSON có **hai key trùng tên**, parser lấy giá trị đầu/cuối hay báo lỗi?
-- Các tầng proxy, service và consumer có nhất quán cách parse không?
-- Giới hạn độ sâu nested object, số item của array và tổng request size là bao nhiêu?
-- Có bước tự parse một string thành JSON object lần nữa dù hợp đồng không khai báo không?
-- Field chưa khai báo bị từ chối hay bỏ qua, có thể làm thay đổi quyết định quyền không?
+- If JSON has **duplicate keys**, does the parser take the first, take the last, or throw an error?
+- Do proxies, services, and consumers parse consistently?
+- What are the limits on nested object depth, array item count, and total request size?
+- Is any step re-parsing a string as a JSON object outside the declared contract?
+- Are undeclared fields rejected or ignored, and could ignoring them alter authorization decisions?
 
-Những kiểm soát này xử lý **parser mismatch và cạn kiệt tài nguyên**. Root cause của operator injection vẫn là **đưa cấu trúc object chưa tin cậy vào query language**.
+These controls address **parser mismatches and resource exhaustion**. The root cause of operator injection remains **passing untrusted object structures into a query language**.
 
-## 16. Kiểm thử JSON operator injection
+## 16. Testing JSON Operator Injection
 
-Kiểm thử trong môi trường được phép và với dữ liệu giả lập. Đánh giá cả **filter cuối cùng gửi đến driver** và **dữ liệu thực tế được truy cập/cập nhật**.
+Test in authorized environments using synthetic data. Evaluate both the **final filter sent to the driver** and the **actual data accessed or modified**.
 
-| Ca thử | Đầu vào hoặc tình huống | Kết quả mong muốn |
+| Test Case | Input or Scenario | Desired Outcome |
 | --- | --- | --- |
-| Email string hợp lệ | `{"email":"alice@example.test"}` | Tìm exact value và giữ đúng quyền. |
-| String chứa `$ne` | `{"email":"$ne"}` | Xử lý như literal string, không thành operator. |
-| Email là object | `{"email":{"$ne":null}}` | Từ chối kiểu không hợp lệ trước DB call. |
-| Email là array | `{"email":["alice@example.test"]}` | Từ chối vì sai kiểu. |
-| Raw filter | `{"filter":{"$or":[]}}` | Không chấp nhận khi hợp đồng không cho phép. |
-| Query-string nested | `email[$ne]=x` | Parser/schema xử lý nhất quán, không đến DB dưới dạng selector. |
-| Field lạ hoặc tenant do client tự khai | Body có `role`, `tenantId` | Không ghi đè ngữ cảnh đã xác thực. |
-| Regex keyword | String chứa metacharacter | Literal hoặc regex semantics đúng hợp đồng, có giới hạn tài nguyên. |
-| Sort/projection tùy ý | Client chọn field nhạy cảm | Chỉ cho phép thuộc tính đã được cấp quyền. |
-| Update object | Body có `$set`/`$inc` | Server tự dựng update, không sửa field ngoài quyền. |
-| Truy cập chéo tenant | User A chọn tài nguyên B | Không đọc hoặc sửa B trái quyền. |
-| Stored/second-order data | Object/string đi qua DB, queue, log | Sink mới vẫn kiểm tra kiểu và query shape. |
-| Duplicate JSON key | Hai trường email trùng tên | Theo chính sách parser thống nhất, không bypass schema. |
-| Body rất lớn | Array dài, object sâu, regex tốn tài nguyên | Có giới hạn/lỗi được kiểm soát, không side effect. |
+| Valid email string | `{"email":"alice@example.test"}` | Matches exact value and preserves permissions. |
+| String containing `$ne` | `{"email":"$ne"}` | Treated as a literal string, not an operator. |
+| Email as object | `{"email":{"$ne":null}}` | Rejected for invalid type before DB call. |
+| Email as array | `{"email":["alice@example.test"]}` | Rejected for type mismatch. |
+| Raw filter | `{"filter":{"$or":[]}}` | Rejected when disallowed by contract. |
+| Nested query-string | `email[$ne]=x` | Parser/schema handles consistently; never reaches DB as selector. |
+| Unknown field or self-declared tenant | Body contains `role`, `tenantId` | Does not override authenticated context. |
+| Regex keyword | String with metacharacters | Literal or regex semantics per contract, with resource bounds. |
+| Arbitrary sort/projection | Client chooses sensitive field | Only authorized properties permitted. |
+| Update object | Body contains `$set`/`$inc` | Server builds update; unauthorized fields stay untouched. |
+| Cross-tenant access | User A targets resource B | Cannot read or modify B without authorization. |
+| Stored/second-order data | Object/string passes through DB, queue, log | Subsequent sink still validates types and query shape. |
+| Duplicate JSON key | Two duplicate email fields | Consistent parser policy; cannot bypass schema. |
+| Oversized body | Long array, deep object, heavy regex | Bounded/controlled failure with no side effects. |
 
-### 16.1. Unit test quan sát filter thực tế
+### 16.1. Unit Test Observing the Actual Filter
 
 ~~~javascript
 const calls = [];
@@ -749,137 +748,137 @@ async function runChecks() {
 }
 ~~~
 
-Đây là **unit-test illustration**; trong test suite thật cần gọi `runChecks()` hoặc dùng assertion framework tương ứng. Mock test không thay thế integration test với MongoDB/ODM phiên bản triển khai thật.
+This is an **illustrative unit test**; in a real suite, invoke `runChecks()` or use an appropriate assertion framework. Mock tests do not replace integration tests against the deployed MongoDB/ODM version.
 
-### 16.2. Integration test đo side effect
+### 16.2. Integration Tests Measuring Side Effects
 
 ~~~text
 Arrange:
-  - Tạo tenant A và B, mỗi tenant có tài khoản riêng.
-  - Tạo giá trị string hợp lệ chứa ký tự "$" và dấu nháy.
+  - Create tenants A and B, each with separate accounts.
+  - Create a valid string value containing "$" and quotes.
 Act:
-  - Tra cứu bằng email string đúng schema.
-  - Gửi email object có key "$ne" và email array.
-  - Thử đọc/sửa tài nguyên tenant B dưới phiên user A.
+  - Look up using a schema-valid email string.
+  - Send an email object with key "$ne" and an email array.
+  - Attempt to read/modify tenant B's resource under user A's session.
 Assert:
-  - String hợp lệ được tìm dưới dạng literal.
-  - Object/array sai kiểu bị từ chối trước database.
-  - Không đọc/ghi dữ liệu tenant B trái quyền.
-  - Audit và trạng thái database phản ánh đúng thao tác hợp lệ.
+  - Valid string is matched literally.
+  - Type-mismatched object/array is rejected before hitting the database.
+  - No unauthorized reads or writes occur on tenant B's data.
+  - Audit logs and database state reflect only valid operations.
 ~~~
 
-Một HTTP 400/403 không chứng minh không có thay đổi nếu DB đã ghi trước khi trả lỗi. Cần kiểm tra **trạng thái sau request**, phạm vi quyền và đường code đã được gọi.
+An HTTP 400/403 does not prove no change occurred if the DB was written before returning the error. Verify **post-request state**, permission scope, and invoked code paths.
 
-## 17. Tình huống đăng nhập và tra cứu tài khoản
+## 17. Login and Account Lookup Scenarios
 
-Một số hệ thống cũ có thể dựng filter đăng nhập trực tiếp từ JSON body. Nếu email/password được kỳ vọng string nhưng lại nhận object operator, ý nghĩa query có thể thay đổi. Tuy nhiên, **không khẳng định rằng một object đơn giản tự động vượt được mọi hệ thống đăng nhập**: tác động còn phụ thuộc logic password verification, session và ODM.
+Some legacy systems build login filters directly from JSON bodies. If email/password are expected to be strings yet receive operator objects, query meaning can change. However, **do not claim that a simple object automatically bypasses every login system**: impact also depends on password verification logic, sessions, and the ODM.
 
-Thiết kế tốt hơn:
+Better design:
 
-1. Yêu cầu email/password đúng kiểu string và giới hạn tài nguyên.
-2. Tìm tài khoản bằng filter cố định, với giá trị đã kiểm tra kiểu.
-3. Xác minh mật khẩu bằng thuật toán hash phù hợp phía server, không dùng raw query object làm phép kiểm tra thay cho password hashing.
-4. Chỉ phát session/token sau khi toàn bộ điều kiện xác thực hoàn tất.
-5. Áp dụng rate limits và audit mà không tiết lộ dữ liệu nhạy cảm qua lỗi.
+1. Require email/password to be strings with resource limits.
+2. Find the account using a fixed filter with type-checked values.
+3. Verify the password server-side using a proper hashing algorithm, never substituting a raw query object for password hashing.
+4. Issue a session/token only after all authentication checks succeed.
+5. Apply rate limits and auditing without leaking sensitive data in errors.
 
-Một query `findOne` có selector bị mở rộng có thể lấy document khác dự kiến; vì vậy phải phối hợp **chống operator injection với quy trình xác thực và authorization độc lập**.
+A `findOne` query with a broadened selector can fetch an unintended document; therefore combine **operator-injection prevention with independent authentication and authorization flows**.
 
-## 18. Code review, phát hiện và khắc phục
+## 18. Code Review, Detection, and Remediation
 
-### 18.1. Dấu hiệu cần tìm
+### 18.1. Signals to Look For
 
-- `find(req.body)` hoặc `findOne(req.body.filter)`.
-- `aggregate(req.body.pipeline)`, raw update document hoặc update pipeline do client cung cấp.
-- Object spread/`Object.assign` đưa raw field từ client vào filter đã có điều kiện tenant.
-- Field kỳ vọng scalar nhưng không có type check trước khi chuyển đến driver.
-- Dùng `Mixed`, object/array tùy ý khi không phải yêu cầu nghiệp vụ.
-- Chọn field, dotted path, operator, sort hoặc projection bằng raw input.
-- Chuyển toàn bộ body vào `$set` và chấp nhận field nhạy cảm.
-- `$regex` hoặc `$expr` nhận dữ liệu chưa giới hạn.
-- Parser/middleware ở các endpoint có cấu hình nested object khác nhau.
-- Worker dùng lại dữ liệu lưu trong DB/queue/log làm query object mà không kiểm tra.
+- `find(req.body)` or `findOne(req.body.filter)`.
+- `aggregate(req.body.pipeline)`, raw update documents, or client-supplied update pipelines.
+- Object spread/`Object.assign` merging raw client fields into a filter that already contains a tenant predicate.
+- Fields expected to be scalars without a type check before reaching the driver.
+- Using `Mixed` or arbitrary objects/arrays when not required by business logic.
+- Choosing fields, dotted paths, operators, sorts, or projections from raw input.
+- Passing the entire body into `$set` and accepting sensitive fields.
+- `$regex` or `$expr` receiving unbounded user data.
+- Parsers/middleware across endpoints with inconsistent nested-object configurations.
+- Workers reusing data stored in DB/queues/logs as query objects without validation.
 
-Với ODM, đọc code path thực tế và cấu hình/phiên bản, không suy luận từ tên một tính năng sanitization.
+With ODMs, inspect the actual code paths, configuration, and version rather than inferring safety from the name of a sanitization feature.
 
-### 18.2. Khi phát hiện lỗ hổng
+### 18.2. When a Vulnerability Is Found
 
-1. Xác định endpoint, source, parser, sink và query cuối cùng.
-2. Đánh giá tác động đọc/ghi, quyền database account và phạm vi dữ liệu liên quan.
-3. Sửa root cause bằng **typed schema và server-owned query shape**, không chỉ blacklist vài operator.
-4. Rà soát authorization tenant/field/action, cập nhật và aggregation.
-5. Thêm regression tests cho object operator, array, nested query, tenant chéo và stored data.
-6. Kiểm tra audit, dữ liệu bị thay đổi, truy vấn bất thường và khả năng đối soát.
-7. Đảm bảo lỗi không tiết lộ thông tin nội bộ của database.
+1. Identify the endpoint, source, parser, sink, and final query.
+2. Assess read/write impact, database account privileges, and affected data scope.
+3. Fix the root cause with **typed schemas and server-owned query shapes**, not merely a blacklist of a few operators.
+4. Review tenant/field/action authorization, updates, and aggregations.
+5. Add regression tests for operator objects, arrays, nested queries, cross-tenant access, and stored data.
+6. Check audit trails, altered records, anomalous queries, and reconciliation needs.
+7. Ensure errors do not disclose internal database information.
 
-Lọc tạm ở gateway có thể hữu ích để giảm rủi ro ngay, nhưng **không thay thế việc sửa tại code tạo query**.
+Temporary gateway filtering can help reduce immediate risk, yet **does not replace fixing the query-construction code**.
 
-## 19. Những ngộ nhận thường gặp
+## 19. Common Misconceptions
 
-**“NoSQL không có SQL nên không thể injection.”** NoSQL vẫn có query language và interpreter. Injection nằm ở ranh giới dữ liệu–cú pháp, không phụ thuộc tên SQL.
+**"NoSQL has no SQL, so injection is impossible."** NoSQL still has query languages and interpreters. Injection sits at the data–syntax boundary, regardless of the name SQL.
 
-**“Escape dấu nháy đơn là đủ.”** JSON operator injection thường khai thác **object key và type**, không cần dấu nháy SQL.
+**"Escaping single quotes is enough."** JSON operator injection typically exploits **object keys and types**, needing no SQL quotes.
 
-**“Chặn mọi ký tự $ là an toàn.”** Ký tự `$` trong string là dữ liệu. Phải kiểm tra **kiểu, vị trí và quyền dùng operator**.
+**"Blocking all `$` characters makes it safe."** A `$` inside a string is data. Check **types, positions, and operator authorization**.
 
-**“Có Mongoose schema là miễn nhiễm.”** Schema/casting giúp giảm lỗi nhưng cần kiểm tra config, version, query/filter/update/aggregate APIs và authorization.
+**"Having a Mongoose schema makes us immune."** Schemas/casting reduce bugs, but you still must verify config, version, query/filter/update/aggregate APIs, and authorization.
 
-**“Sử dụng $eq là có thể tin toàn bộ body.”** `$eq` chỉ hữu ích khi giá trị đúng kiểu và không có đường khác nhận raw object hoặc pipeline.
+**"Using `$eq` means we can trust the whole body."** `$eq` helps only when the value is properly typed and no other path accepts raw objects or pipelines.
 
-**“Object không có key bắt đầu bằng $ thì luôn an toàn.”** Field vẫn có thể nhạy cảm, dotted path và nested structure cần chính sách; raw object vẫn có thể ghi đè điều kiện quyền.
+**"An object with no keys starting with `$` is always safe."** Fields can still be sensitive, dotted paths and nested structures require policy, and raw objects can still overwrite permission predicates.
 
-**“Một trường options hợp lệ là object thì mọi object đều hợp lệ.”** Object nghiệp vụ cần schema nested riêng. Không được coi nó là MongoDB query object tùy ý.
+**"Because an `options` field is validly an object, any object is fine."** Business objects need dedicated nested schemas. They must not be treated as arbitrary MongoDB query objects.
 
-**“Operator injection cũng chính là mọi lỗi phân quyền.”** Query có thể không bị operator injection nhưng vẫn đọc document ngoài tenant; cần authorization độc lập.
+**"Operator injection encompasses all authorization bugs."** A query can be free of operator injection yet still read documents outside the tenant; independent authorization is required.
 
-**“Regex được truyền dưới dạng dữ liệu thì không thể gây DoS.”** Pattern có ngữ nghĩa và chi phí riêng, cần giới hạn và tìm kiếm phù hợp.
+**"A regex passed as data cannot cause DoS."** Patterns carry semantics and execution costs, requiring limits and suitable search designs.
 
-**“Dữ liệu đọc từ database là nguồn tin cậy.”** Dữ liệu đã lưu có thể vẫn do client kiểm soát, cần được xử lý an toàn ở mỗi sink mới.
+**"Data read from the database is a trusted source."** Stored data may still be client-controlled and must be handled safely at each new sink.
 
-## 20. Checklist trước khi merge
+## 20. Pre-Merge Checklist
 
-1. **Source:** Có nhận JSON từ HTTP, query string, event, file, queue hoặc DB không?
-2. **Parser:** Xử lý nested object, duplicate keys, size/depth limits và encoding ra sao?
-3. **Schema:** Scalar thật sự là scalar, không nhận object/array ngoài hợp đồng?
-4. **Field dư:** Có chính sách từ chối/bỏ qua nhất quán?
-5. **Filter:** Server có tự dựng filter thay vì truyền raw object?
-6. **Operator:** Tên field/operator được chọn từ allowlist có giới hạn?
-7. **Complex query:** `$regex`, `$expr`, `$or` và pipeline có kiểm tra quyền và giới hạn tài nguyên?
-8. **Update:** Operator/field cập nhật do server kiểm soát, ngăn mass assignment?
-9. **Authorization:** Actor/tenant/target/field/action được kiểm tra tại ranh giới đáng tin?
-10. **Driver/ODM:** Cấu hình theo phiên bản và đường raw API có được rà soát?
-11. **Least privilege:** DB account chỉ có quyền cần thiết, tách quyền đọc/ghi nếu phù hợp?
-12. **Second-order:** Dữ liệu từ DB/queue/log có bị diễn giải thành query object ở worker?
-13. **Tests:** Có test object operator, array, nested field, tenant chéo và side effect thực tế?
-14. **Monitoring:** Có audit/giám sát mà không log secrets hoặc render log thiếu an toàn?
+1. **Source:** Is JSON accepted from HTTP, query strings, events, files, queues, or DB?
+2. **Parser:** How are nested objects, duplicate keys, size/depth limits, and encodings handled?
+3. **Schema:** Are scalars genuinely scalars, rejecting out-of-contract objects/arrays?
+4. **Extra fields:** Is there a consistent reject/ignore policy?
+5. **Filter:** Does the server construct filters rather than passing raw objects?
+6. **Operators:** Are field and operator names chosen from a bounded allowlist?
+7. **Complex queries:** Are `$regex`, `$expr`, `$or`, and pipelines checked for permissions and resource limits?
+8. **Updates:** Are update operators and fields server-controlled, preventing mass assignment?
+9. **Authorization:** Are actor, tenant, target, field, and action verified at a trusted boundary?
+10. **Driver/ODM:** Have version-specific settings and raw API paths been audited?
+11. **Least privilege:** Does the DB account have only needed rights, separating read/write roles where appropriate?
+12. **Second-order:** Can data from DB/queues/logs be interpreted as query objects in workers?
+13. **Tests:** Do tests cover operator objects, arrays, nested fields, cross-tenant access, and actual side effects?
+14. **Monitoring:** Is auditing/monitoring in place without logging secrets or rendering logs unsafely?
 
-## 21. Câu hỏi ôn tập
+## 21. Review Questions
 
-**Câu 1.** Vì sao `{"email":{"$ne":null}}` có thể nguy hiểm nếu API chỉ yêu cầu email string?
+**Question 1.** Why can `{"email":{"$ne":null}}` be dangerous if the API expects only an email string?
 
-**Trả lời:** Vì email trở thành object chứa query operator, có thể thay exact match bằng điều kiện khác khi MongoDB diễn giải filter. Cần từ chối kiểu object và tự xây query shape tại server.
+**Answer:** Because `email` becomes an object containing a query operator, which can replace an exact match with a different condition when MongoDB interprets the filter. Reject object types and construct the query shape on the server.
 
-**Câu 2.** Chuỗi `"$ne"` có tự gây operator injection không?
+**Question 2.** Does the string `"$ne"` cause operator injection on its own?
 
-**Trả lời:** Không. Đó là string literal. Nguy cơ chỉ xuất hiện khi cấu trúc object có khóa `$ne` đi vào vị trí MongoDB hiểu như query operator.
+**Answer:** No. It is a literal string. Risk appears only when an object structure with key `$ne` enters a slot MongoDB interprets as a query operator.
 
-**Câu 3.** Có nên nhận raw `{"filter":{"$or":[...]}}` từ client để tăng tính linh hoạt?
+**Question 3.** Should an API accept raw `{"filter":{"$or":[...]}}` from clients for flexibility?
 
-**Trả lời:** Không nên với API nghiệp vụ thông thường. Hãy định nghĩa schema/DSL nhỏ, allowlist field/operator, ánh xạ tại server và kiểm tra quyền.
+**Answer:** Not for typical business APIs. Define a small schema/DSL, allowlist fields and operators, map them on the server, and enforce permissions.
 
-**Câu 4.** Nếu Mongoose hỗ trợ `sanitizeFilter`, còn cần kiểm tra email là string và tenant scope không?
+**Question 4.** If Mongoose supports `sanitizeFilter`, do we still need to verify `email` is a string and enforce tenant scope?
 
-**Trả lời:** Có. Sanitization có giới hạn theo phiên bản/API và không thay thế type validation hoặc authorization.
+**Answer:** Yes. Sanitization has version/API limits and does not replace type validation or authorization.
 
-**Câu 5.** Vì sao truyền nguyên `req.body` vào `updateOne` có thể gây nhiều loại lỗi?
+**Question 5.** Why can passing raw `req.body` into `updateOne` cause multiple bug classes?
 
-**Trả lời:** Client có thể điều khiển update operator, field được thay đổi và tài nguyên bị tác động. Đó có thể là operator injection, mass assignment và broken access control; cần DTO, field allowlist và server-side authorization.
+**Answer:** Clients may control update operators, modified fields, and targeted resources. That can combine operator injection, mass assignment, and broken access control; use DTOs, field allowlists, and server-side authorization.
 
-**Câu 6.** Server cố định `$regex` nhưng pattern do client gửi. Có còn rủi ro không?
+**Question 6.** The server fixes `$regex`, while the client supplies the pattern. Is there still risk?
 
-**Trả lời:** Có thể còn rủi ro về semantics tìm kiếm và tiêu hao tài nguyên. Cần chọn rõ literal/regex search, escape đúng ngữ cảnh, giới hạn kích thước/chi phí và dùng search index phù hợp.
+**Answer:** Risks around search semantics and resource exhaustion can remain. Explicitly choose literal vs. regex search, escape for the exact context, cap size/cost, and use appropriate search indexes.
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-**JSON operator injection phát sinh khi object từ nguồn không tin cậy được trao vai trò tạo cú pháp NoSQL.** MongoDB dùng các operator như `$ne`, `$in`, `$or`, `$regex` hoặc `$expr` trong những ngữ cảnh cụ thể; bản thân ký tự `$` trong string không phải injection. Nguyên nhân gốc là ứng dụng **không giữ ranh giới giữa dữ liệu và cấu trúc truy vấn**.
+**JSON operator injection occurs when objects from untrusted sources are granted the role of constructing NoSQL syntax.** MongoDB uses operators like `$ne`, `$in`, `$or`, `$regex`, or `$expr` in specific contexts; the `$` character inside a string is not injection itself. The root cause is an application **failing to preserve the boundary between data and query structure**.
 
-Phòng vệ chính là **xác thực kiểu/schema sau parse, tự dựng filter/update/aggregation do server kiểm soát, allowlist field/operator và kiểm tra quyền actor/tenant/target**. Kết hợp giới hạn tài nguyên, least privilege, monitoring và kiểm thử direct/second-order injection để bảo vệ toàn bộ vòng đời dữ liệu. Tư duy này cũng áp dụng rộng hơn cho injection: mỗi interpreter phải nhận dữ liệu qua API đúng ngữ cảnh, không để nguồn thấp tin cậy tự quyết định cú pháp thực thi.
+Primary defenses are **post-parse type/schema validation, server-controlled construction of filters/updates/aggregations, field/operator allowlists, and actor/tenant/target authorization**. Combine resource limits, least privilege, monitoring, and tests for both direct and second-order injection across the entire data lifecycle. The same mindset applies broadly to injection: every interpreter must receive data through a context-appropriate API, never letting low-trust sources dictate execution syntax.

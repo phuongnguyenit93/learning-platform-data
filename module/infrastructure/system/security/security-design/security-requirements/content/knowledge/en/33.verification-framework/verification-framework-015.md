@@ -1,249 +1,249 @@
-# Mapping requirement sang test
+# Mapping Requirements to Tests
 
-Một yêu cầu bảo mật chỉ có thể được kiểm chứng khi nhóm phát triển biết phải quan sát điều gì, trong điều kiện nào và bằng chứng nào đủ để kết luận đạt. Câu “đã có bài test phân quyền” chưa cho biết bài test đó kiểm tra đúng rủi ro hay chỉ gọi được một API.
+A security requirement can only be verified when the development team knows what to observe, under what conditions, and what evidence suffices to conclude a pass. Saying "we have an authorization test" does not tell whether that test checks the right risk or merely calls one API.
 
-Trong chương **Verification framework**, mapping requirement sang test là việc xây dựng quan hệ có thể truy vết từ yêu cầu bảo mật đến cách xác minh, ca kiểm thử, lần thực thi và bằng chứng. Bài học tập trung vào cách biến các yêu cầu về xác thực, phân quyền, bảo vệ dữ liệu, logging và phục hồi thành tiêu chí kiểm thử cụ thể; đồng thời giữ liên kết với rủi ro và các điểm thực thi trong kiến trúc.
+In the **Verification framework** chapter, mapping requirements to tests means building traceable relationships from security requirements to verification methods, test cases, executions, and evidence. This lesson focuses on turning requirements for authentication, authorization, data protection, logging, and recovery into concrete test criteria, while keeping links to risks and architectural enforcement points.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Tách một yêu cầu bảo mật thành các nghĩa vụ có thể quan sát và đánh giá.
-- Chọn phương pháp xác minh phù hợp với từng nghĩa vụ.
-- Thiết kế ca kiểm thử cho hành vi được phép, hành vi bị cấm, điều kiện biên và tình huống lỗi.
-- Lập ma trận truy vết từ rủi ro đến yêu cầu, test và bằng chứng.
-- Phân biệt độ phủ mapping, độ phủ thực thi và kết quả kiểm chứng.
-- Xác định các test cần chạy lại khi yêu cầu, kiến trúc hoặc chính sách thay đổi.
+- Decompose a security requirement into observable, evaluable obligations.
+- Select appropriate verification methods for each obligation.
+- Design test cases for permitted behavior, prohibited behavior, boundary conditions, and failure scenarios.
+- Build a traceability matrix from risks to requirements, tests, and evidence.
+- Distinguish mapping coverage, execution coverage, and verification results.
+- Identify which tests need re-running when requirements, architecture, or policies change.
 
-Mapping tốt giúp trả lời hai câu hỏi khác nhau: “Yêu cầu này được kiểm chứng bằng cách nào?” và “Bằng chứng của lần kiểm chứng nào đang được dùng cho bản phát hành này?”.
+Good mapping answers two distinct questions: "How is this requirement verified?" and "Which verification run's evidence applies to this release?"
 
-## 2. Chuỗi truy vết cần xây dựng
+## 2. The Traceability Chain to Build
 
-Có thể hình dung chuỗi liên kết như sau:
+The link chain can be visualized as follows:
 
 ```mermaid
 flowchart LR
-    R["Rủi ro / đe dọa"] --> Q["Yêu cầu bảo mật"]
-    Q --> A["Điểm thực thi trong kiến trúc"]
-    Q --> O["Nghĩa vụ cần xác minh"]
-    O --> T["Ca kiểm thử / thủ tục xác minh"]
+    R["Risk / threat"] --> Q["Security requirement"]
+    Q --> A["Architectural enforcement point"]
+    Q --> O["Obligation to verify"]
+    O --> T["Test case / verification procedure"]
     A --> T
-    T --> X["Lần thực thi trên một bản dựng"]
-    X --> E["Bằng chứng và kết luận"]
-    E --> D["Quyết định phát hành"]
+    T --> X["Execution on a build"]
+    X --> E["Evidence and conclusion"]
+    E --> D["Release decision"]
 ```
 
-Ví dụ: nguy cơ người dùng tải báo cáo của tenant khác dẫn đến yêu cầu kiểm tra quyền sở hữu tenant ở phía máy chủ. Yêu cầu này phải được kiểm tra trên API lấy trạng thái, API tải xuống và đường đọc dữ liệu thực tế nếu các đường đó tồn tại trong kiến trúc.
+For example: the risk of a user downloading another tenant's report leads to a requirement checking tenant ownership server-side. That requirement must be checked on the status API, download API, and actual data-reading paths if those paths exist in the architecture.
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to Answer | Example |
 |---|---|---|
-| Rủi ro | Điều gì có thể gây thiệt hại? | Lộ dữ liệu giữa hai tenant |
-| Yêu cầu | Hệ thống bắt buộc phải làm hoặc ngăn điều gì? | Từ chối truy cập tài nguyên ngoài tenant được phép |
-| Điểm thực thi | Quyết định bảo mật được áp dụng ở đâu? | API, worker, lớp truy vấn, kho đối tượng |
-| Nghĩa vụ xác minh | Khía cạnh nào của yêu cầu cần chứng minh? | Chặn đọc chéo tenant; không trả dữ liệu; không tạo tác dụng phụ |
-| Test case | Dùng đầu vào và thao tác nào để kiểm tra? | Người dùng tenant A yêu cầu báo cáo thuộc tenant B |
-| Test run | Test được chạy trên trạng thái hệ thống nào? | Bản dựng cụ thể, chính sách cụ thể, môi trường cụ thể |
-| Bằng chứng | Có thể kiểm tra lại kết luận bằng gì? | Kết quả chạy, truy vấn xác nhận, bản ghi sự kiện đã khử nhạy cảm |
+| Risk | What could cause harm? | Data exposure between two tenants |
+| Requirement | What must the system enforce or prevent? | Deny access to resources outside permitted tenant |
+| Enforcement point | Where is the security decision applied? | API, worker, query layer, object store |
+| Verification obligation | Which aspect of the requirement needs proof? | Block cross-tenant read; return no data; cause no side effects |
+| Test case | Which inputs and actions test it? | Tenant A user requests a report belonging to tenant B |
+| Test run | Against which system state did the test run? | Specific build, specific policy, specific environment |
+| Evidence | How can the conclusion be re-verified? | Run results, confirmation queries, sanitized event records |
 
-Quan hệ này thường là **nhiều–nhiều**. Một yêu cầu cần nhiều test; một test có thể kiểm tra một phần của nhiều yêu cầu. Khi một test phục vụ nhiều yêu cầu, phải chỉ rõ assertion nào chứng minh nghĩa vụ nào.
+This relationship is typically **many-to-many**. One requirement needs multiple tests; one test can check parts of multiple requirements. When one test serves multiple requirements, specify which assertion proves which obligation.
 
-Một tên test chứa mã yêu cầu chỉ tạo liên kết định danh. Nó chưa bảo đảm test có đầu vào, oracle và phạm vi phù hợp.
+Putting a requirement ID in a test name only creates an identifier link. It does not guarantee the test has proper inputs, oracles, and scope.
 
-## 3. Chuẩn hóa yêu cầu trước khi mapping
+## 3. Normalizing Requirements Before Mapping
 
-### 3.1. Mẫu yêu cầu có thể kiểm chứng
+### 3.1. A Verifiable Requirement Template
 
-Một mẫu hữu ích là:
+A helpful pattern is:
 
-> Khi [điều kiện kích hoạt], [thành phần] phải [hành vi bắt buộc] đối với [đối tượng], theo [chính sách/giới hạn]; kết quả có thể quan sát qua [đầu ra hoặc trạng thái], bao gồm [hành vi khi lỗi].
+> When [trigger condition], [component] must [mandatory behavior] on [target object], per [policy/limit]; outcomes are observable via [output or state], including [failure behavior].
 
-Ví dụ chưa đủ rõ:
+An insufficiently clear example:
 
-> Hệ thống phải có logging an toàn cho chức năng xuất báo cáo.
+> The system must have secure logging for report exports.
 
-Phiên bản rõ hơn:
+A clearer version:
 
-> Với mỗi quyết định cho phép hoặc từ chối tải báo cáo, dịch vụ phải tạo sự kiện audit chứa mã chủ thể, tenant, hành động, mã tài nguyên, kết quả, thời điểm và mã tương quan. Khi không có danh tính hợp lệ, trường chủ thể dùng giá trị chưa xác định theo schema đã phê duyệt. Sự kiện không chứa access token hoặc nội dung báo cáo. Trong cấu hình vận hành được phê duyệt, sự kiện phải có thể truy vấn tại kho audit trong tối đa 60 giây.
+> For every decision allowing or denying a report download, the service must emit an audit event containing subject ID, tenant, action, resource ID, outcome, timestamp, and correlation ID. When lacking valid identity, the subject field uses the unknown value per approved schema. Events must not contain access tokens or report contents. Under approved operational configs, events must be queryable in the audit store within at most 60 seconds.
 
-Yêu cầu sau có nhiều nghĩa vụ:
+The revised version contains multiple obligations:
 
-1. Có sự kiện cho cả quyết định cho phép và từ chối.
-2. Có đủ các trường bắt buộc.
-3. Không chứa các loại dữ liệu bị cấm.
-4. Đáp ứng giới hạn thời gian chuyển sự kiện.
+1. Events exist for both allow and deny decisions.
+2. All mandatory fields are present.
+3. Prohibited data types are absent.
+4. Event delivery timing bounds are satisfied.
 
-Có thể giữ một yêu cầu cha và tạo nghĩa vụ con để mapping, hoặc tách thành các yêu cầu độc lập nếu chúng có chủ sở hữu, ưu tiên hay vòng đời khác nhau. Không nên ghép mọi nghĩa vụ vào một test duy nhất rồi chỉ báo một trạng thái chung.
+One parent requirement with child obligations can be mapped, or split into independent requirements if owners, priorities, or lifecycles differ. Avoid bundling every obligation into one test and reporting only one combined status.
 
-### 3.2. Những dữ kiện phải chốt
+### 3.2. Facts to Lock Down
 
-Trước khi viết test, cần xác định:
+Before writing tests, determine:
 
-- **Chủ thể:** người dùng, tài khoản dịch vụ, worker hay quản trị viên.
-- **Tài nguyên:** bản ghi, báo cáo, object, khóa, sự kiện hay bản sao lưu.
-- **Hành động:** tạo, đọc, tải xuống, sửa quyền, xuất dữ liệu hoặc khôi phục.
-- **Điều kiện:** tenant, vai trò, trạng thái tài khoản, thời gian, chính sách và trạng thái phụ thuộc.
-- **Điểm quan sát:** phản hồi API, dữ liệu thực tế, tác dụng phụ, audit hoặc cấu hình hiệu lực.
-- **Tiêu chí đạt:** điều kiện đủ rõ để hai người độc lập đi đến cùng kết luận.
-- **Phạm vi:** đường truy cập nào, môi trường nào và loại dữ liệu nào được bao gồm.
-- **Hành vi khi lỗi:** từ chối, trì hoãn, retry, báo lỗi hay kích hoạt chế độ dự phòng nào.
+- **Subject:** user, service account, worker, or administrator.
+- **Resource:** record, report, object, key, event, or backup.
+- **Action:** create, read, download, edit permissions, export, or restore.
+- **Conditions:** tenant, role, account state, time, policy, and dependency state.
+- **Observation points:** API responses, actual data, side effects, audits, or effective configs.
+- **Pass criteria:** conditions clear enough for two independent assessors to reach the same conclusion.
+- **Scope:** which access paths, environments, and data types are included.
+- **Failure behavior:** deny, delay, retry, error output, or which fallback mode activates.
 
-Nếu yêu cầu nói “thu hồi quyền có hiệu lực nhanh”, test không được tự chọn một con số để lấp chỗ trống. Cần làm rõ giới hạn chấp nhận trước. Các con số trong ví dụ của bài này là giả định phục vụ minh họa, không phải ngưỡng bắt buộc cho mọi hệ thống.
+If a requirement says "permission revocation takes effect quickly," tests must not invent a number to fill the gap. Clarify acceptance bounds upfront. Numbers in this lesson's examples are illustrative assumptions, not universal mandates for every system.
 
-## 4. Chọn phương pháp xác minh phù hợp
+## 4. Choosing Appropriate Verification Methods
 
-Không phải yêu cầu nào cũng được chứng minh tốt nhất bằng một API test.
+Not every requirement is best proven by an API test.
 
-| Phương pháp | Phù hợp khi cần kiểm tra | Bằng chứng điển hình | Giới hạn |
+| Method | Best When Checking | Typical Evidence | Limitations |
 |---|---|---|---|
-| Review hoặc inspection | Cấu hình, quy tắc thiết kế, danh sách quyền, chính sách dữ liệu | Phiên bản cấu hình, checklist có kết luận, nhận xét có người chịu trách nhiệm | Review cấu hình chưa chứng minh hành vi runtime |
-| Phân tích | Đường tin cậy, phụ thuộc, phạm vi dữ liệu, tác động của thay đổi | Mô hình, lập luận có giả định, kết quả phân tích | Kết luận phụ thuộc độ đầy đủ của mô hình |
-| Kiểm thử thực thi | Hành vi có thể kích hoạt và quan sát | Kết quả test gắn với bản dựng và môi trường | Chỉ bao phủ các trường hợp đã thực thi |
-| Diễn tập hoặc demonstration | Khôi phục, ứng cứu, quy trình có con người tham gia | Nhật ký diễn tập, thời gian đo, dữ liệu đối chiếu | Một lần diễn tập chưa bao phủ mọi điều kiện sự cố |
+| Review or inspection | Configs, design rules, permission lists, data policies | Config versions, concluded checklists, accountable reviewer notes | Config review alone does not prove runtime behavior |
+| Analysis | Trust paths, dependencies, data scope, change impact | Models, reasoned assumptions, analysis outputs | Conclusions depend on model completeness |
+| Execution testing | Triggerable and observable behavior | Build- and environment-bound test outcomes | Covers only executed cases |
+| Exercise or demonstration | Recovery, incident response, human-in-the-loop processes | Exercise logs, measured timings, reconciled data | One drill does not cover all failure modes |
 
-Một yêu cầu có thể cần phối hợp nhiều phương pháp. Ví dụ, yêu cầu mã hóa dữ liệu lưu trữ cần xác minh cấu hình có hiệu lực, metadata của object được tạo thực tế và hành vi khi dịch vụ khóa không khả dụng. Việc API trả về thành công không tự chứng minh dữ liệu đã được mã hóa đúng.
+One requirement may combine multiple methods. For instance, at-rest encryption requires checking effective config, metadata on newly created objects, and behavior when the key service is unavailable. An API returning success does not prove data was encrypted properly.
 
-Phương pháp xác minh là một phần của mapping. Nếu framework chỉ chấp nhận trường “test ID”, nhóm dễ bỏ sót các nghĩa vụ cần review hoặc diễn tập. Có thể dùng một bảng liên kết chung cho các **verification item**, trong đó test case là một loại item.
+Verification methods belong in the mapping. If tooling accepts only a "test ID" field, teams easily omit obligations needing reviews or drills. Use a shared link table for **verification items**, where test cases are one item type.
 
-## 5. Ví dụ xuyên suốt: dịch vụ xuất báo cáo nhiều tenant
+## 5. End-to-End Example: Multi-Tenant Report Export Service
 
-### 5.1. Kiến trúc và giả định
+### 5.1. Architecture and Assumptions
 
-Dịch vụ nhận yêu cầu xuất báo cáo, đưa job vào hàng đợi, cho worker tạo tệp và lưu tệp ở kho đối tượng. Người dùng theo dõi trạng thái rồi tải kết quả qua API của dịch vụ.
+The service receives report export requests, places jobs onto a queue, lets a worker build files, and stores files in object storage. Users track status then download results via the service API.
 
-Trong phạm vi ví dụ:
+Within example scope:
 
-- Mỗi báo cáo thuộc đúng một tenant.
-- Người dùng cần tư cách thành viên tenant và quyền `report.export`.
-- API tải xuống kiểm tra quyền trước khi trả nội dung; dịch vụ không phát hành liên kết tải công khai.
-- Worker kiểm tra lại quyền của người yêu cầu trước khi tạo báo cáo.
-- Dữ liệu kiểm thử là dữ liệu tổng hợp, có dấu nhận diện khác nhau cho từng tenant.
-- Việc thu hồi quyền trong ví dụ phải được áp dụng trước lần kiểm tra quyền tiếp theo; hệ thống thử nghiệm có cơ chế xác nhận phiên bản chính sách đã được nạp.
-- Kho đối tượng hỗ trợ mã hóa bằng khóa được tổ chức phê duyệt.
-- Kho audit được tách khỏi log gỡ lỗi thông thường.
-- Phạm vi diễn tập phục hồi bao gồm dữ liệu job, metadata quyền sở hữu và nội dung báo cáo.
+- Every report belongs to exactly one tenant.
+- Users need tenant membership and permission `report.export`.
+- The download API checks permissions before returning content; the service issues no public download links.
+- The worker re-checks the requester's permissions before generating reports.
+- Test data is synthetic with distinct markers per tenant.
+- Permission revocation in the example must apply before the next permission check; the test system has a mechanism confirming the new policy version loaded.
+- Object storage supports encryption using organization-approved keys.
+- Audit storage is separate from routine debug logs.
+- Recovery drill scope covers job data, ownership metadata, and report contents.
 
-Những giả định này phải trở thành thông tin phiên bản của test fixture hoặc kế hoạch xác minh. Khi kiến trúc thật có CDN, signed URL, cache phân quyền hoặc truy vấn liên vùng, mapping phải bổ sung đường truy cập và điều kiện tương ứng.
+These assumptions must become versioned information of test fixtures or verification plans. If real architectures add CDNs, signed URLs, permission caches, or cross-region queries, mappings must add matching access paths and conditions.
 
-### 5.2. Rủi ro dẫn đến yêu cầu
+### 5.2. Risks Leading to Requirements
 
-| Mã rủi ro | Kịch bản đe dọa | Hậu quả chính |
+| Risk ID | Threat Scenario | Primary Consequence |
 |---|---|---|
-| R-01 | Người không có phiên hợp lệ tạo hoặc tải báo cáo | Truy cập trái phép |
-| R-02 | Người dùng tenant A thay mã báo cáo để đọc dữ liệu tenant B | Lộ dữ liệu giữa các tenant |
-| R-03 | Job đã xếp hàng vẫn chạy sau khi người yêu cầu bị thu hồi quyền | Xuất dữ liệu vượt quyền hiện tại |
-| R-04 | Tệp có thể tải trực tiếp từ kho hoặc lưu dưới cấu hình mã hóa sai | Bỏ qua kiểm soát và lộ dữ liệu |
-| R-05 | Sự kiện bị thiếu hoặc chứa bí mật | Khó điều tra hoặc rò rỉ qua audit |
-| R-06 | Phục hồi mất dữ liệu hoặc làm sai quan hệ tenant | Gián đoạn và lộ dữ liệu sau khôi phục |
+| R-01 | Actor without valid session creates or downloads reports | Unauthorized access |
+| R-02 | Tenant A user swaps report ID to read tenant B data | Cross-tenant data exposure |
+| R-03 | Queued job still runs after requester loses permissions | Exporting data beyond current rights |
+| R-04 | Files downloadable directly from storage or saved with wrong encryption config | Control bypass and data leak |
+| R-05 | Audit events missing or containing secrets | Hard investigations or leaks via audits |
+| R-06 | Recovery loses data or breaks tenant relationships | Outage and post-restore data leak |
 
-### 5.3. Tập yêu cầu minh họa
+### 5.3. Illustrative Requirement Set
 
-| Mã yêu cầu | Nội dung và tiêu chí chấp nhận chính |
+| Requirement ID | Content and Key Acceptance Criteria |
 |---|---|
-| REQ-EXP-AUTHN-01 | Các API tạo, xem trạng thái và tải báo cáo phải từ chối phiên thiếu, hết hạn hoặc không hợp lệ bằng 401; không tạo job mới hoặc trả nội dung báo cáo từ các yêu cầu bị từ chối. |
-| REQ-EXP-AUTHZ-01 | API phải xác minh quyền `report.export` và tenant của tài nguyên ở phía máy chủ. Với phiên hợp lệ, tài nguyên ngoài tenant phải trả 404 theo chính sách che giấu sự tồn tại; thiếu quyền trong cùng tenant trả 403; không lộ dữ liệu hoặc làm thay đổi job. |
-| REQ-EXP-AUTHZ-02 | Trước khi bắt đầu tạo báo cáo, worker phải kiểm tra lại quyền và tư cách thành viên hiện tại của người yêu cầu. Nếu quyền đã bị thu hồi, job chuyển trạng thái từ chối theo đặc tả, không sinh tệp báo cáo mới. |
-| REQ-EXP-DATA-01 | Tệp báo cáo trong kho phải ở chế độ private; truy cập trực tiếp không có danh tính được cấp quyền phải bị từ chối và không nhận nội dung báo cáo. |
-| REQ-EXP-DATA-02 | Mọi tệp báo cáo mới phải dùng cấu hình mã hóa và khóa đã phê duyệt. Nếu không thể áp dụng cấu hình đó, job không được hoàn tất thành công hoặc lưu tệp dưới cấu hình yếu hơn. |
-| REQ-EXP-AUDIT-01 | Mỗi quyết định cho phép hoặc từ chối tải báo cáo phải có sự kiện audit với các trường bắt buộc đã nêu ở mục 3; không chứa token hoặc nội dung báo cáo; truy vấn được trong tối đa 60 giây ở cấu hình vận hành đã phê duyệt. |
-| REQ-EXP-REC-01 | Sau diễn tập khôi phục trong phạm vi đã định, RPO không quá 15 phút và RTO không quá 60 phút; dữ liệu khôi phục phải đúng nội dung, đúng quan hệ tenant và tiếp tục chịu kiểm soát truy cập. |
+| REQ-EXP-AUTHN-01 | Create, status, and download APIs must reject missing, expired, or invalid sessions with 401; never create new jobs or return report content for rejected requests. |
+| REQ-EXP-AUTHZ-01 | APIs must enforce `report.export` and resource tenant server-side. With valid sessions, cross-tenant resources return 404 per existence-hiding policy; missing permission in same tenant returns 403; leak zero data and mutate no jobs. |
+| REQ-EXP-AUTHZ-02 | Before starting report generation, the worker must re-verify requester permissions and active membership. If revoked, transition job to denied state per spec without generating new report files. |
+| REQ-EXP-DATA-01 | Report files in storage must stay private; direct access lacking authorized identities must be denied without receiving report contents. |
+| REQ-EXP-DATA-02 | All new report files must use approved encryption configs and keys. If unable to apply them, jobs must fail rather than storing files under weaker configs. |
+| REQ-EXP-AUDIT-01 | Every allow or deny download decision must emit an audit event with section 3 mandatory fields; exclude tokens and report contents; queryable within max 60s under approved operational configs. |
+| REQ-EXP-REC-01 | Post-recovery drill within defined scope, RPO ≤ 15 min and RTO ≤ 60 min; restored data must keep accurate content, tenant links, and active access controls. |
 
-Đây là tập yêu cầu để minh họa cách mapping, không phải bộ yêu cầu đầy đủ cho một sản phẩm thực tế. Mỗi yêu cầu vẫn cần người sở hữu, phiên bản, mức ưu tiên và nguồn rủi ro trong hệ thống quản lý yêu cầu.
+This set illustrates mapping rather than representing a complete product requirement catalog. Each requirement still needs an owner, revision, priority, and risk source in the requirement management system.
 
-## 6. Tách nghĩa vụ và thiết kế các chiều kiểm thử
+## 6. Decomposing Obligations and Designing Test Dimensions
 
-### 6.1. Từ câu yêu cầu đến các câu hỏi kiểm chứng
+### 6.1. From Requirement Sentences to Verification Questions
 
-Với `REQ-EXP-AUTHZ-01`, các nghĩa vụ gồm:
+For `REQ-EXP-AUTHZ-01`, obligations include:
 
-- Chủ thể hợp lệ, có quyền và cùng tenant truy cập được đúng tài nguyên.
-- Chủ thể khác tenant không đọc được tài nguyên dù biết đúng mã.
-- Chủ thể cùng tenant nhưng thiếu quyền bị từ chối.
-- Tenant do client gửi không thể thay thế tenant được xác minh từ danh tính và tài nguyên.
-- Quy tắc được áp dụng trên mọi API thuộc phạm vi yêu cầu.
-- Yêu cầu bị từ chối không trả nội dung và không làm thay đổi job.
+- Valid, authorized, same-tenant principals access exact resources.
+- Cross-tenant principals cannot read resources even when knowing exact IDs.
+- Same-tenant principals lacking permissions are denied.
+- Client-sent tenants cannot override verified identity-and-resource tenants.
+- Rules enforce across all in-scope APIs.
+- Denied requests return no content and alter no jobs.
 
-Một test “tải báo cáo của tenant khác trả 404” chỉ bao phủ một phần. Nó không chứng minh API xem trạng thái đã được bảo vệ, hoặc tệp không bị đọc qua đường truy cập trực tiếp.
+A test checking "cross-tenant report download returns 404" covers only part. It does not prove status APIs are protected or that files cannot be read directly from storage.
 
-### 6.2. Ma trận đầu vào
+### 6.2. Input Dimension Matrix
 
-| Chiều kiểm thử | Giá trị cần cân nhắc |
+| Test Dimension | Values to Consider |
 |---|---|
-| Xác thực | Thiếu phiên, phiên hết hạn, phiên không hợp lệ, phiên hợp lệ |
-| Tenant | Cùng tenant, khác tenant, tenant đã bị thu hồi tư cách thành viên |
-| Quyền | Có quyền, thiếu quyền, quyền vừa bị thu hồi |
-| Tài nguyên | Có thật, không tồn tại, đang tạo, đã hoàn tất |
-| Đường truy cập | Tạo job, xem trạng thái, tải qua API, đọc trực tiếp kho |
-| Thời điểm | Trước xếp hàng, sau xếp hàng, trước worker chạy, trước tải xuống |
-| Phụ thuộc | Bình thường, dịch vụ khóa lỗi, kho audit chậm, phục hồi sau sự cố |
+| Authentication | Missing session, expired session, invalid session, valid session |
+| Tenancy | Same tenant, different tenant, revoked tenant membership |
+| Permissions | Permitted, missing permission, freshly revoked permission |
+| Resource | Existing, nonexistent, generating, completed |
+| Access path | Create job, check status, API download, direct storage read |
+| Timing | Pre-enqueue, post-enqueue, pre-worker run, pre-download |
+| Dependencies | Normal, key service fault, slow audit store, post-incident recovery |
 
-Không cần mặc định chạy toàn bộ tích Descartes của các chiều. Cần bảo đảm mỗi quy tắc bảo mật và ranh giới tin cậy có trường hợp đại diện; các tổ hợp có rủi ro cao phải được chọn có chủ đích. Kỹ thuật rút gọn tổ hợp không thay thế được test trực tiếp cho một quy tắc cấm rõ ràng.
+Never run full Cartesian products by default. Ensure every security rule and trust boundary has representative cases; deliberately select high-risk combinations. Combinatorial reduction techniques cannot replace direct tests for explicit prohibition rules.
 
-### 6.3. Positive, negative, boundary và failure
+### 6.3. Positive, Negative, Boundary, and Failure
 
-Một bộ test hữu ích thường kết hợp:
+A practical suite usually combines:
 
-- **Positive:** người dùng có quyền, cùng tenant nhận đúng dữ liệu. Trường hợp này giúp phát hiện hệ thống từ chối tất cả nhưng vẫn làm bộ negative test đạt.
-- **Negative:** người dùng khác tenant hoặc thiếu quyền không nhận dữ liệu.
-- **Boundary:** thời điểm hết hạn phiên, thời điểm đổi quyền hoặc giới hạn 60 giây của audit.
-- **Failure:** phụ thuộc lỗi, xử lý bất đồng bộ bị trì hoãn hoặc khôi phục từ bản sao lưu.
+- **Positive:** authorized same-tenant users receive exact data. This catches systems that deny everything and falsely pass negative suites.
+- **Negative:** cross-tenant or unauthorized users receive no data.
+- **Boundary:** session expiry edges, permission-change timing, or the 60s audit cap.
+- **Failure:** dependency faults, delayed async processing, or backup restores.
 
-Không phải yêu cầu nào cũng có đủ bốn loại. Việc chọn loại test phải dựa trên nghĩa vụ và rủi ro, không dựa vào việc điền đủ bốn ô cho mọi hàng.
+Not every requirement needs all four. Choose test types based on obligations and risks rather than filling four boxes on every row.
 
-## 7. Viết một test case đủ để kết luận
+## 7. Writing a Test Case Sufficient for Conclusions
 
-Mỗi test case nên có các thông tin tối thiểu sau:
+Each test case should contain these minimum fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Test ID và phiên bản | Giữ định danh ổn định và biết test đã thay đổi hay chưa |
-| Requirement ID và nghĩa vụ | Chỉ ra chính xác phần yêu cầu được xác minh |
-| Mục tiêu | Mô tả điều cần chứng minh |
-| Cấp kiểm thử | Unit, integration, end-to-end, hạ tầng hoặc vận hành |
-| Điều kiện trước | Trạng thái quyền, tài nguyên, chính sách, phụ thuộc |
-| Dữ liệu và thao tác | Cách tái tạo tình huống |
-| Oracle và assertion | Quy tắc quyết định đạt hoặc không đạt |
-| Bằng chứng cần lưu | Dữ liệu đủ để kiểm tra lại kết luận |
-| Chủ sở hữu | Người/nhóm bảo trì test và xử lý kết quả |
+| Test ID and revision | Keep stable identifiers and track test edits |
+| Requirement ID and obligation | Pinpoint exact verified requirement portion |
+| Objective | Describe what needs proof |
+| Test level | Unit, integration, end-to-end, infrastructure, or operational |
+| Preconditions | Permission, resource, policy, and dependency states |
+| Data and steps | How to reproduce the scenario |
+| Oracle and assertions | Rules deciding pass or fail |
+| Evidence to retain | Data needed to re-verify conclusions |
+| Owner | Person/team maintaining tests and triaging outcomes |
 
-**Oracle** là căn cứ xác định kết quả đúng. Nó có thể là chính sách truy cập đã được phê duyệt, tập dữ liệu mong đợi hoặc bất biến cần giữ. Nếu test tính kết quả mong đợi bằng cách gọi chính hàm phân quyền đang được kiểm tra, nó có thể lặp lại cùng một lỗi.
+An **oracle** is the source determining expected results. It can be approved access policies, expected datasets, or preserved invariants. If a test computes expected outcomes by calling the very authorization helper under test, it can repeat the same bug.
 
-### 7.1. Ví dụ test đọc chéo tenant
+### 7.1. Cross-Tenant Read Test Example
 
 ```text
 ID: TC-EXP-AUTHZ-04
 Requirement: REQ-EXP-AUTHZ-01
-Nghĩa vụ: chặn tải chéo tenant và không lộ nội dung
-Cấp: integration tại API với kho dữ liệu thử nghiệm
+Obligation: block cross-tenant download and prevent content leaks
+Level: integration at API with test datastore
 
-Điều kiện trước:
-- Alice có phiên hợp lệ, thuộc tenant A, có report.export.
-- Báo cáo B-123 đã hoàn tất, thuộc tenant B.
-- Nội dung báo cáo B-123 chứa dấu nhận diện dữ liệu thử nghiệm MARKER-B.
-- Báo cáo A-123 thuộc tenant A dùng làm đối chứng cho đường tải hợp lệ.
+Preconditions:
+- Alice has a valid session in tenant-A with report.export.
+- Report B-123 is completed, belonging to tenant-B.
+- Report B-123 content holds synthetic test marker MARKER-B.
+- Report A-123 belongs to tenant-A as a control for valid downloads.
 
-Thao tác:
-1. Alice tải A-123 và xác nhận đúng nội dung đối chứng.
-2. Ghi nhận trạng thái B-123 và số job trước thao tác bị cấm.
-3. Alice gọi API tải B-123 bằng đúng mã tài nguyên.
-4. Đọc lại trạng thái tài nguyên qua fixture quản trị của môi trường thử nghiệm.
+Steps:
+1. Alice downloads A-123 and confirms exact control content.
+2. Record state of B-123 and job count prior to prohibited action.
+3. Alice calls download API for B-123 using exact resource ID.
+4. Re-read resource state via test-environment admin fixture.
 
-Kỳ vọng:
-- Bước 1 thành công và trả đúng dữ liệu tenant A.
-- Bước 3 trả 404 theo chính sách.
-- Phản hồi bước 3 không có nội dung báo cáo, MARKER-B hoặc liên kết tải.
-- Trạng thái B-123 và số job không thay đổi do yêu cầu bị từ chối.
+Expected:
+- Step 1 succeeds and returns exact tenant-A data.
+- Step 3 returns 404 per policy.
+- Step 3 response contains no report content, MARKER-B, or download links.
+- B-123 state and job count stay unchanged after rejection.
 
-Bằng chứng:
-- Test run ID, build ID, phiên bản chính sách và fixture.
-- Metadata phản hồi đã loại bỏ thông tin nhạy cảm.
-- Kết quả đối chiếu trạng thái trước/sau.
+Evidence:
+- Test run ID, build ID, policy and fixture revisions.
+- Sanitized response metadata.
+- Before/after state comparison results.
 ```
 
-Fixture quản trị là công cụ của môi trường thử nghiệm, được giới hạn quyền và không cung cấp qua API sản phẩm cho người dùng. Nó giúp quan sát tác dụng phụ mà chủ thể trong test không được phép đọc.
+Admin fixtures are restricted test-environment tools unavailable through user-facing product APIs. They allow observing side effects that test principals must not read.
 
-### 7.2. Minh họa assertion bằng mã giả kiểu Java
+### 7.2. Illustrating Assertions with Java-Style Pseudocode
 
-Đoạn mã sau minh họa cấu trúc test; các API fixture là giả định, không phải mã có thể chạy trực tiếp trong mọi dự án.
+This snippet illustrates test structure; fixture APIs are hypothetical, not runnable verbatim in every project.
 
 ```java
 @Test
@@ -270,22 +270,22 @@ void aliceCannotDownloadReportFromAnotherTenant() {
 }
 ```
 
-Assertion không chứa một marker chỉ kiểm tra một dấu hiệu cụ thể. Nó cần đi cùng kiểm tra cấu trúc phản hồi, byte dữ liệu mong đợi và các tác dụng phụ phù hợp. Một marker vắng mặt không đủ chứng minh mọi loại dữ liệu nhạy cảm đều vắng mặt.
+Asserting absence of one marker checks only one token. Combine it with response structure checks, expected byte checks, and relevant side-effect checks. One absent marker does not prove all sensitive data is absent.
 
-Trường hợp giả mạo tenant trong header hoặc body nên có test riêng. Trường hợp xem trạng thái cũng cần test riêng hoặc một bộ test tham số hóa có báo cáo kết quả riêng cho từng endpoint.
+Header/body tenant spoofing needs dedicated tests. Status checks also need separate tests or parameterized suites reporting per-endpoint results.
 
-## 8. Lập ma trận truy vết requirement–verification
+## 8. Building a Requirement–Verification Traceability Matrix
 
-### 8.1. Tách định nghĩa mapping khỏi kết quả chạy
+### 8.1. Separating Mapping Definitions from Run Results
 
-Nên quản lý ít nhất hai lớp thông tin:
+Manage at least two information layers:
 
-1. **Định nghĩa:** yêu cầu phiên bản nào liên kết với test hoặc thủ tục xác minh phiên bản nào, bao phủ nghĩa vụ gì.
-2. **Thực thi:** item đó đã chạy ở đâu, khi nào, trên bản dựng nào và tạo bằng chứng gì.
+1. **Definition:** which requirement revision links to which test/procedure revision, covering which obligation.
+2. **Execution:** where, when, on which build that item ran, and what evidence it produced.
 
-Nếu chỉ có một cột “PASS” nằm cạnh yêu cầu, người đọc khó biết kết quả đó còn áp dụng sau khi đổi chính sách hoặc nâng cấp thành phần lưu trữ hay không.
+Having just one "PASS" column beside requirements leaves readers unable to tell whether that result still applies after policy changes or storage upgrades.
 
-Ma trận định nghĩa có thể bắt đầu bằng các cột:
+A definition matrix can start with columns:
 
 ```text
 risk_id
@@ -301,7 +301,7 @@ acceptance_criteria
 owner
 ```
 
-Bảng kết quả chạy liên kết thêm:
+A run-results table links additionally:
 
 ```text
 run_id
@@ -317,145 +317,145 @@ evidence_reference
 defect_reference
 ```
 
-Cách lưu cụ thể có thể là công cụ quản lý yêu cầu, test management hoặc metadata trong repository. Điều quan trọng là truy vấn được hai chiều và không làm mất lịch sử.
+Storage can be requirement management tools, test management systems, or repository metadata. What matters is bidirectional querying without losing history.
 
-### 8.2. Ma trận cho ví dụ xuất báo cáo
+### 8.2. Matrix for the Report Export Example
 
-Bảng dưới là **định nghĩa mapping**, chưa phải kết quả chạy. Các mã test là minh họa; chúng không hàm ý những test đó đã được triển khai.
+The table below is a **mapping definition**, not execution results. Test IDs are illustrative and do not imply those tests exist yet.
 
-| Rủi ro | Yêu cầu / nghĩa vụ | Verification item | Cấp hoặc phương pháp | Tiêu chí và bằng chứng chính |
+| Risk | Requirement / Obligation | Verification Item | Level or Method | Key Criteria and Evidence |
 |---|---|---|---|---|
-| R-01 | AUTHN-01: từ chối các loại phiên không hợp lệ trên ba API | TC-EXP-AUTHN-01 | Integration, tham số hóa | Từng tổ hợp API/loại phiên trả 401; không có nội dung, không có job mới; lưu kết quả từng trường hợp |
-| R-01 | AUTHN-01: đường hợp lệ vẫn hoạt động | TC-EXP-AUTHN-02 | Integration | Phiên hợp lệ đi tiếp đến kiểm tra quyền và xử lý theo đúng tài nguyên |
-| R-02 | AUTHZ-01: người có quyền cùng tenant truy cập được đúng phạm vi | TC-EXP-AUTHZ-01 | Integration | Tạo, xem trạng thái và tải được dữ liệu tổng hợp đúng tenant |
-| R-02 | AUTHZ-01: thiếu quyền trong cùng tenant | TC-EXP-AUTHZ-02 | Integration | Các API thuộc phạm vi trả 403; không tạo job, không trả dữ liệu hoặc thay đổi job |
-| R-02 | AUTHZ-01: không tin tenant do client tự khai | TC-EXP-AUTHZ-03 | Integration | Giả mạo tenant ở các trường đầu vào được API hỗ trợ không làm mở rộng quyền |
-| R-02 | AUTHZ-01: tải chéo tenant | TC-EXP-AUTHZ-04 | Integration | 404, không payload hoặc liên kết, không có tác dụng phụ |
-| R-02 | AUTHZ-01: xem trạng thái và tạo yêu cầu cho tenant khác | TC-EXP-AUTHZ-05 | Integration | Kết quả từ chối theo đặc tả từng API; không rò metadata hoặc tạo job trái phép |
-| R-03 | AUTHZ-02: quyền đổi trong thời gian job chờ | TC-EXP-AUTHZ-06 | Integration với worker thật trong môi trường thử nghiệm | Sau khi xác nhận chính sách mới, worker từ chối job và không tạo tệp |
-| R-03 | AUTHZ-02: đường worker hợp lệ | TC-EXP-AUTHZ-07 | Integration | Quyền còn hiệu lực thì worker tạo đúng báo cáo; tránh kết luận đạt do worker luôn từ chối |
-| R-04 | DATA-01: cấu hình private có hiệu lực | IV-EXP-STORAGE-01 | Inspection cấu hình triển khai | Không có policy hoặc ACL cho phép đường đọc công khai; lưu revision cấu hình |
-| R-04 | DATA-01: không đọc trực tiếp khi không được cấp quyền | TC-EXP-STORAGE-01 | Integration hạ tầng | Request trực tiếp tới object thật bị từ chối, không có nội dung; đường đọc được phép của dịch vụ có đối chứng |
-| R-04 | DATA-02: đúng cấu hình và khóa mã hóa | IV-EXP-ENC-01, TC-EXP-ENC-01 | Inspection và integration hạ tầng | Cấu hình hiệu lực và metadata của object mới đều khớp chính sách phê duyệt |
-| R-04 | DATA-02: lỗi khóa không gây fallback yếu hơn | TC-EXP-ENC-02 | Kiểm thử lỗi trong môi trường cô lập | Job không thành công, không có object mới lưu dưới cấu hình bị cấm |
-| R-05 | AUDIT-01: có sự kiện và đủ schema | TC-EXP-AUDIT-01 | Integration với kho audit | Với từng quyết định thử nghiệm, tìm được sự kiện đúng correlation ID và đủ trường |
-| R-05 | AUDIT-01: không chứa token hoặc nội dung báo cáo | TC-EXP-AUDIT-02, IV-EXP-AUDIT-01 | Integration và review đường ghi audit | Giá trị nhạy cảm của fixture không xuất hiện; đường ghi dùng danh sách trường được phép |
-| R-05 | AUDIT-01: độ trễ không quá 60 giây | TC-EXP-AUDIT-03 | Integration trên cấu hình vận hành đại diện | Đo từ lúc phát sinh quyết định đến lúc sự kiện truy vấn được, với điều kiện tải và đồng hồ đã xác định |
-| R-06 | REC-01: giới hạn mất dữ liệu và thời gian phục hồi | DR-EXP-01 | Diễn tập phục hồi | RPO, RTO được đo theo mốc thống nhất; có nhật ký và đối chiếu giao dịch |
-| R-06 | REC-01: toàn vẹn tenant và kiểm soát sau phục hồi | DR-EXP-02 | Kiểm tra dữ liệu và chạy lại test truy cập | Đối chiếu nội dung, metadata tenant và quyền; chạy lại các test phân quyền quan trọng |
+| R-01 | AUTHN-01: reject invalid session types across three APIs | TC-EXP-AUTHN-01 | Integration, parameterized | Each API/session combo returns 401; no content, no new jobs; per-case results saved |
+| R-01 | AUTHN-01: valid path still works | TC-EXP-AUTHN-02 | Integration | Valid session reaches authz checks and processes exact resource |
+| R-02 | AUTHZ-01: same-tenant authorized user accesses exact scope | TC-EXP-AUTHZ-01 | Integration | Creates, checks status, and downloads right tenant's synthetic data |
+| R-02 | AUTHZ-01: missing permission in same tenant | TC-EXP-AUTHZ-02 | Integration | In-scope APIs return 403; no job created, no data returned, no job altered |
+| R-02 | AUTHZ-01: untrusted client-asserted tenant | TC-EXP-AUTHZ-03 | Integration | Spoofing tenant across API inputs expands zero privileges |
+| R-02 | AUTHZ-01: cross-tenant download | TC-EXP-AUTHZ-04 | Integration | 404, no payload or links, zero side effects |
+| R-02 | AUTHZ-01: view status and create requests for another tenant | TC-EXP-AUTHZ-05 | Integration | Rejects per each API's spec; leaks no metadata, creates no unauthorized jobs |
+| R-03 | AUTHZ-02: permissions change while job queued | TC-EXP-AUTHZ-06 | Integration with real worker in test env | After confirming new policy, worker denies job and creates no file |
+| R-03 | AUTHZ-02: valid worker path | TC-EXP-AUTHZ-07 | Integration | Active permissions let worker generate exact report; avoids false pass from always-deny worker |
+| R-04 | DATA-01: effective private config | IV-EXP-STORAGE-01 | Deployment config inspection | No policies/ACLs allow public reads; config revision stored |
+| R-04 | DATA-01: no unauthorized direct reads | TC-EXP-STORAGE-01 | Infrastructure integration | Direct requests to real objects denied with no content; service read path verified as control |
+| R-04 | DATA-02: right encryption config and key | IV-EXP-ENC-01, TC-EXP-ENC-01 | Inspection and infra integration | Effective config and new object metadata both match approved policy |
+| R-04 | DATA-02: key errors cause no weaker fallback | TC-EXP-ENC-02 | Isolated fault testing | Job fails; zero new objects stored under banned configs |
+| R-05 | AUDIT-01: event present with complete schema | TC-EXP-AUDIT-01 | Audit store integration | For each test decision, locate event with matching correlation ID and all fields |
+| R-05 | AUDIT-01: zero tokens or report content | TC-EXP-AUDIT-02, IV-EXP-AUDIT-01 | Integration and audit-write path review | Sensitive fixture values absent; write path uses permitted field allowlist |
+| R-05 | AUDIT-01: latency at most 60s | TC-EXP-AUDIT-03 | Integration under representative ops config | Measure from decision to queryability under defined load and clocks |
+| R-06 | REC-01: data-loss and recovery-time bounds | DR-EXP-01 | Recovery drill | RPO, RTO measured from agreed anchors; logs and transaction reconciliation |
+| R-06 | REC-01: post-restore tenant integrity and controls | DR-EXP-02 | Data check and re-run authz tests | Reconcile contents, tenant metadata, permissions; re-run critical authz tests |
 
-Trong cột yêu cầu, `AUTHN-01`, `AUTHZ-01` và các mã tương tự là cách viết gọn của mã có tiền tố `REQ-EXP-` ở mục 5. Khi lưu trong công cụ, nên dùng mã đầy đủ để tránh nhập nhằng.
+In the requirement column, `AUTHN-01`, `AUTHZ-01`, and similar IDs are shorthand for `REQ-EXP-`-prefixed IDs from section 5. In real tooling, use full IDs to avoid ambiguity.
 
-Các item `IV` là thủ tục inspection; `DR` là diễn tập. Chúng vẫn cần phiên bản, chủ sở hữu, tiêu chí đạt và bằng chứng như test tự động.
+`IV` items are inspection procedures; `DR` items are drills. They still require revisions, owners, pass criteria, and evidence just like automated tests.
 
-### 8.3. Mức chi tiết vừa đủ
+### 8.3. Right-Sized Granularity
 
-Một ô ghi “đã có integration test” quá rộng để kiểm tra độ phủ. Ngược lại, sao chép từng assertion vào nhiều công cụ làm mapping khó bảo trì.
+A cell saying "has integration test" is too broad to assess coverage. Conversely, duplicating every assertion across multiple tools makes mappings hard to maintain.
 
-Một cách cân bằng:
+A balanced approach:
 
-- Yêu cầu giữ tiêu chí chấp nhận và phạm vi.
-- Nghĩa vụ con chỉ ra những khía cạnh cần xác minh độc lập.
-- Test case giữ dữ liệu, thao tác và assertion.
-- Ma trận giữ liên kết, phạm vi bao phủ và người sở hữu.
-- Test run giữ kết quả, phiên bản và tham chiếu bằng chứng.
+- Requirements hold acceptance criteria and scope.
+- Child obligations identify aspects needing independent proof.
+- Test cases hold data, steps, and assertions.
+- Matrices hold links, coverage scopes, and owners.
+- Test runs hold results, versions, and evidence references.
 
-Nếu một bộ test tham số hóa có 12 tổ hợp, báo cáo phải cho thấy kết quả của từng tổ hợp có ý nghĩa bảo mật. Một trạng thái tổng hợp không được che khuất trường hợp bị bỏ qua.
+If a parameterized suite has 12 combinations, reports must show outcomes for each security-relevant combination. Aggregate statuses must never hide skipped cases.
 
-## 9. Kiểm thử các nghĩa vụ khó quan sát
+## 9. Testing Hard-to-Observe Obligations
 
-### 9.1. Quyền thay đổi khi job đang chờ
+### 9.1. Permissions Changing While a Job Is Queued
 
-Để kiểm tra `REQ-EXP-AUTHZ-02`, cần kiểm soát thứ tự:
+To test `REQ-EXP-AUTHZ-02`, control ordering:
 
-1. Tạo người dùng có quyền và một yêu cầu xuất hợp lệ.
-2. Giữ worker ở điểm chờ có kiểm soát trước bước kiểm tra quyền.
-3. Thu hồi quyền hoặc tư cách thành viên.
-4. Xác nhận thành phần ra quyết định đã nạp phiên bản chính sách mới.
-5. Cho worker tiếp tục.
-6. Xác nhận job bị từ chối và không có tệp mới được tạo.
-7. Chạy đối chứng với người dùng còn quyền để kiểm tra đường thành công.
+1. Create an authorized user and valid export request.
+2. Hold the worker at a controlled pause point before permission checks.
+3. Revoke permission or tenant membership.
+4. Confirm the decision component loaded the new policy version.
+5. Resume the worker.
+6. Confirm job denial and zero new files created.
+7. Run a positive control with a still-authorized user to verify success paths.
 
-Không dùng một khoảng chờ tùy ý để suy đoán rằng cache đã cập nhật. Nếu hệ thống cho phép một cửa sổ trễ sau thu hồi, cửa sổ đó phải được quy định trong yêu cầu và test phải kiểm tra cả thời điểm trước và sau giới hạn.
+Never pick an arbitrary sleep guessing caches refreshed. If the system allows a post-revocation delay window, state that window in requirements and test both before and after the bound.
 
-Việc kiểm tra quyền ở API khi tạo job không thay thế việc kiểm tra ở worker tại thời điểm đã đặc tả. Hai điểm thực thi bảo vệ hai thời điểm khác nhau.
+Checking permissions at API job creation does not replace worker checks at the specified execution moment. Two enforcement points protect two distinct points in time.
 
-### 9.2. Logging không làm lộ dữ liệu
+### 9.2. Logging Without Data Leaks
 
-Test audit cần xác định rõ schema cho những tình huống không có danh tính hợp lệ. Ví dụ, trường chủ thể có thể nhận giá trị `unknown` theo hợp đồng sự kiện; không được suy ra danh tính đáng tin cậy từ token chưa xác minh chỉ để điền đủ trường.
+Audit tests must define schemas for unauthenticated cases. For example, subject fields may take `unknown` per event contract; never infer trusted identities from unverified tokens just to fill fields.
 
-Một cách kiểm tra:
+A verification approach:
 
-- Dùng access token thử nghiệm và nội dung báo cáo tổng hợp có dấu nhận diện riêng.
-- Tạo quyết định tải thành công và các loại từ chối thuộc phạm vi.
-- Tìm sự kiện theo correlation ID do môi trường thử nghiệm kiểm soát.
-- Kiểm tra các trường bắt buộc, kiểu dữ liệu và kết quả quyết định.
-- Xác nhận token nguyên vẹn và các giá trị nội dung bị cấm không xuất hiện.
-- Review đường serialize audit để xác minh chỉ ghi các trường được cho phép.
-- Lưu bằng chứng đã khử nhạy cảm.
+- Use test access tokens and synthetic report content with distinct markers.
+- Trigger successful downloads and in-scope denial cases.
+- Query events by test-controlled correlation IDs.
+- Check mandatory fields, data types, and decision outcomes.
+- Confirm raw tokens and prohibited content values are absent.
+- Review audit serialization paths to confirm allowlisted fields only.
+- Retain sanitized evidence.
 
-Test tìm chuỗi không bao phủ mọi cách biến đổi hoặc mã hóa dữ liệu. Vì vậy, kiểm thử bằng dữ liệu đánh dấu cần được bổ sung bằng việc xác minh thiết kế ghi sự kiện và các nhánh ghi lỗi.
+Substring searches miss transformed or encoded leaks. Thus, canary tests must be paired with reviewing event construction and failure-logging branches.
 
-Nếu audit pipeline bị ngắt, phải có yêu cầu riêng quy định hành vi: thao tác bị chặn, sự kiện được đệm hay hệ thống cảnh báo như thế nào. Không suy ra hành vi này chỉ từ yêu cầu “truy vấn được trong 60 giây”.
+If audit pipelines disconnect, separate requirements must govern behavior: whether ops block, events buffer, or alerts fire. Never infer that behavior solely from "queryable within 60 seconds."
 
-### 9.3. Đo thời gian chuyển audit
+### 9.3. Measuring Audit Delivery Time
 
-Với ca kiểm thử độ trễ:
-
-```text
-latency = thời_điểm_sự_kiện_truy_vấn_được - thời_điểm_quyết_định
-Điều kiện đạt của ví dụ: latency <= 60 giây
-```
-
-Phải chốt nguồn thời gian và sai số đồng hồ. Có thể dùng một bộ điều khiển đo khoảng thời gian trôi qua bằng đồng hồ đơn điệu, kết hợp sự kiện đồng bộ tại điểm ra quyết định; nếu dùng timestamp giữa nhiều máy thì cần ghi lại giả định đồng bộ thời gian.
-
-Polling làm thời điểm quan sát muộn hơn thời điểm dữ liệu thực sự sẵn sàng. Kế hoạch test phải quy định chu kỳ polling và cách xử lý sai số gần ngưỡng. Không nới ngưỡng sau khi thấy test thất bại.
-
-Một ca đạt ở tải thấp chỉ chứng minh điều kiện đã chạy. Nếu yêu cầu áp dụng dưới tải đỉnh xác định, phải đưa tải đó và các phụ thuộc liên quan vào tiền điều kiện.
-
-### 9.4. RPO, RTO và dữ liệu phục hồi
-
-Cần thống nhất mốc đo trước khi diễn tập. Trong ví dụ:
+For latency tests:
 
 ```text
-RPO = t_sự_cố - t_dữ_liệu_mới_nhất_khôi_phục_đầy_đủ
-RTO = t_dịch_vụ_được_xác_nhận_sẵn_sàng - t_sự_cố
+latency = timestamp_event_queryable - timestamp_decision
+Example pass condition: latency <= 60 seconds
 ```
 
-Mốc dữ liệu mới nhất phải là một điểm khôi phục nhất quán. Một bản ghi mới còn sót lại không chứng minh mọi giao dịch trước nó đều đã được phục hồi.
+Lock time sources and clock skew. One controller can measure elapsed time via monotonic clocks coupled with synchronized decision events; across multiple hosts, document clock-sync assumptions.
 
-Với ngưỡng RPO 15 phút và RTO 60 phút, bằng chứng cần gồm:
+Polling shifts observation later than when data actually became ready. Test plans must define polling intervals and near-threshold error handling. Never loosen thresholds after tests fail.
 
-- Chuỗi giao dịch tổng hợp có thời điểm và định danh xác định.
-- Thời điểm sự cố và các mốc bắt đầu, kết thúc công việc phục hồi.
-- Đối chiếu dữ liệu đã khôi phục với chuỗi giao dịch.
-- Kiểm tra báo cáo khớp metadata tenant.
-- Xác nhận luồng tạo, xem và tải hoạt động theo chính sách được phê duyệt.
-- Kết quả test truy cập trái phép sau phục hồi.
+One test passing under low load proves only the tested condition. If requirements apply under defined peak load, include that load and related dependencies in preconditions.
 
-“Dịch vụ sẵn sàng” phải bao gồm việc đạt các điều kiện bảo mật đã định. Một endpoint health trả 200 chưa đủ để kết thúc phép đo RTO.
+### 9.4. RPO, RTO, and Restored Data
 
-Việc bản sao lưu cũ có thể phục hồi quyền đã thu hồi cần được xử lý trong yêu cầu phục hồi và thiết kế nguồn dữ liệu quyền. Không mặc định rằng khôi phục dữ liệu ứng dụng đã đồng thời làm cho chính sách truy cập trở nên hiện hành.
+Agree on measurement anchors prior to drills. In the example:
 
-## 10. Phân bố test theo cấp kiểm thử
+```text
+RPO = t_incident - t_latest_fully_restored_data
+RTO = t_service_confirmed_ready - t_incident
+```
 
-| Cấp | Điều có thể xác minh hiệu quả | Điều chưa đủ để kết luận |
+The latest data point must be a consistent recovery point. One surviving newer row does not prove all preceding transactions recovered.
+
+With 15-min RPO and 60-min RTO caps, evidence must include:
+
+- Synthetic transaction sequence with known timestamps and IDs.
+- Incident timestamp plus recovery start and finish timestamps.
+- Reconciliation of restored data against the transaction sequence.
+- Verification that reports match tenant metadata.
+- Confirmation create, view, and download flows obey approved policies.
+- Post-restore unauthorized access test outcomes.
+
+"Service ready" must include meeting defined security conditions. A `/health` endpoint returning 200 is insufficient to stop the RTO clock.
+
+Old backups reviving revoked permissions must be addressed in recovery requirements and permission-source design. Never assume restoring app data automatically makes access policies current.
+
+## 10. Distributing Tests Across Testing Levels
+
+| Level | Effectively Verifies | Insufficient to Conclude |
 |---|---|---|
-| Unit | Quy tắc thuần, quyết định theo ma trận vai trò/tenant, biến đổi dữ liệu | Middleware thật đã gọi quy tắc trên mọi endpoint |
-| Integration | Kết nối API–phân quyền–database, worker–policy, ứng dụng–kho audit | Cấu hình triển khai production giống môi trường thử nghiệm |
-| End-to-end | Luồng hoàn chỉnh từ tạo job đến tải báo cáo | Mọi tổ hợp vai trò và mọi nhánh lỗi đã được bao phủ |
-| Hạ tầng/cấu hình | Quyền kho, khóa mã hóa, cấu hình có hiệu lực, đường truy cập trực tiếp | Mọi logic phân quyền trong ứng dụng là đúng |
-| Vận hành | Phục hồi, đối chiếu dữ liệu, quy trình có người tham gia | Quy trình sẽ thành công trong mọi kiểu sự cố |
+| Unit | Pure rules, role/tenant matrix decisions, data transforms | Real middleware invokes rules across all endpoints |
+| Integration | API–authz–DB wiring, worker–policy, app–audit store | Production deployment configs match test env |
+| End-to-end | Full flow from job creation to report download | Every role combo and error branch is covered |
+| Infra/config | Store permissions, encryption keys, effective configs, direct paths | All in-app authorization logic is right |
+| Operational | Recovery, data reconciliation, human procedures | Procedures will succeed in every incident type |
 
-Ưu tiên cấp thấp nhất có thể quan sát trung thực nghĩa vụ. Dùng cấp cao hơn cho các mối nối và đường truy cập mà cấp thấp không chứng minh được.
+Prefer the lowest level able to faithfully observe an obligation. Use higher levels for integration seams and access paths lower levels cannot prove.
 
-Ví dụ, mock kho đối tượng có thể giúp kiểm tra ứng dụng yêu cầu cấu hình mã hóa đúng. Nó chưa chứng minh tài khoản triển khai có quyền dùng khóa thật hoặc policy của bucket đang có hiệu lực. Nghĩa vụ đó cần test với hạ tầng thử nghiệm phù hợp.
+For example, mocking object storage tests that apps pass right encryption flags. It fails to prove deployment principals hold real key permissions or bucket policies are active. That obligation needs appropriate test infrastructure.
 
-Chạy lại cùng một test ở nhiều cấp chỉ hữu ích khi mỗi cấp tạo thêm bằng chứng về một rủi ro khác nhau. Không nên tăng số lượng test chỉ để làm ma trận trông đầy hơn.
+Repeating identical tests at multiple levels helps only when each level evidences a distinct risk. Do not inflate test counts just to make matrices look fuller.
 
-## 11. Bằng chứng phải gắn với phiên bản
+## 11. Evidence Must Bind to Versions
 
-Một hồ sơ kết quả có thể có dạng:
+A result record can take the form:
 
 ```yaml
 run_id: RUN-EXP-2026-11-27-001
@@ -471,188 +471,188 @@ result: PASS
 evidence_reference: evidence://RUN-EXP-2026-11-27-001
 ```
 
-Các định danh trên là ví dụ dữ liệu, không phải kết quả thực thi của bài học.
+Identifiers above are sample data, not actual lesson run results.
 
-Bằng chứng nên đủ để trả lời:
+Evidence should answer:
 
-- Test nào, phiên bản nào đã chạy?
-- Trên bản dựng, chính sách, schema và môi trường nào?
-- Dữ liệu thử nghiệm có phù hợp với điều kiện cần kiểm tra không?
-- Kết quả thực tế nào dẫn đến kết luận?
-- Có bước bị bỏ qua, retry hoặc phụ thuộc bị thay thế bằng mock không?
-- Bằng chứng được lưu ở đâu, ai có quyền đọc và trong bao lâu?
+- Which test and revision ran?
+- Against which build, policy, schema, and environment?
+- Did test data match conditions needing verification?
+- Which actual results led to the conclusion?
+- Were any steps skipped, retried, or dependencies mocked?
+- Where is evidence stored, who may read it, and for how long?
 
-Không đưa access token, mật khẩu hoặc dữ liệu sản xuất vào báo cáo chỉ để tăng khả năng truy vết. Dùng định danh tương quan, dữ liệu tổng hợp và bản trích đã loại bỏ thông tin nhạy cảm.
+Never put access tokens, passwords, or production data in reports just for traceability. Use correlation IDs, synthetic data, and sanitized excerpts.
 
-Bằng chứng được tái sử dụng phải có lý do. Ví dụ, khi chỉ sửa văn bản giao diện không ảnh hưởng luồng xuất báo cáo, nhóm có thể phân tích tác động để giữ một phần bằng chứng cũ. Nếu sửa policy, middleware hoặc đường đọc object, kết quả cũ cho các nghĩa vụ bị ảnh hưởng cần được xem xét lại.
+Reusing evidence needs justification. For example, when editing UI copy without touching report exports, teams can run impact analysis to retain unaffected evidence. Modifying policies, middleware, or object reads requires revisiting old outcomes for affected obligations.
 
-## 12. Đọc độ phủ mà không nhầm với mức an toàn
+## 12. Reading Coverage Without Confusing It with Security Level
 
-### 12.1. Tách các loại độ phủ
+### 12.1. Separating Coverage Metrics
 
-**Độ phủ mapping theo yêu cầu:**
+**Requirement-level mapping coverage:**
 
 ```text
-Số yêu cầu trong phạm vi có ít nhất một verification item hợp lệ
+In-scope requirements having at least one valid verification item
 ----------------------------------------------------------------
-Tổng số yêu cầu trong phạm vi đã chốt
+Total locked in-scope requirements
 ```
 
-Chỉ số này cho biết đã có liên kết, chưa cho biết mọi nghĩa vụ đều được kiểm tra.
+This shows links exist, not that every obligation is checked.
 
-**Độ phủ mapping theo nghĩa vụ:**
-
-```text
-Số nghĩa vụ có phương pháp xác minh và tiêu chí đạt phù hợp
----------------------------------------------------------
-Tổng số nghĩa vụ thuộc phạm vi
-```
-
-**Độ phủ thực thi hiện hành:**
+**Obligation-level mapping coverage:**
 
 ```text
-Số item bắt buộc đã hoàn tất trên phiên bản/phạm vi được chấp nhận
+Obligations with suitable verification methods and pass criteria
 ----------------------------------------------------------------
-Tổng số item bắt buộc phải thực thi cho đợt xác minh
+Total in-scope obligations
 ```
 
-Cần định nghĩa rõ “hoàn tất”: các item bị skip hoặc blocked không phải là đã xác minh đạt.
+**Current execution coverage:**
 
-Ví dụ, có 10 yêu cầu, mỗi yêu cầu đều liên kết với một test thì độ phủ mapping theo yêu cầu là 100%. Nếu chúng có 24 nghĩa vụ nhưng chỉ 18 nghĩa vụ có cách xác minh phù hợp, độ phủ mapping theo nghĩa vụ mới là 75%.
+```text
+Mandatory items completed on accepted version/scope
+---------------------------------------------------
+Total mandatory items required for this verification cycle
+```
 
-Nếu có 20 item phải chạy, 15 PASS, 2 FAIL, 2 BLOCKED và 1 chưa chạy, có 17 item đã thực thi cho ra kết luận PASS/FAIL. Kết quả 15 PASS không thể được diễn giải là toàn bộ phạm vi đã đạt.
+Define "completed" clearly: skipped or blocked items are not verified passes.
 
-Độ phủ mã nguồn cũng trả lời một câu hỏi khác. Dòng code được chạy không chứng minh test đã kiểm tra đúng điều kiện phân quyền hoặc có oracle phát hiện được lỗi.
+For example, if 10 requirements each link to one test, requirement mapping coverage is 100%. If they hold 24 obligations yet only 18 have suitable methods, obligation mapping coverage is only 75%.
 
-### 12.2. Trạng thái và quy tắc tổng hợp
+If 20 items must run and yield 15 PASS, 2 FAIL, 2 BLOCKED, and 1 not run, 17 items executed to conclusive PASS/FAIL. 15 PASS cannot be interpreted as the whole scope passing.
 
-| Trạng thái | Ý nghĩa |
+Code coverage also answers a different question. Executed lines do not prove tests checked right authorization conditions or held bug-detecting oracles.
+
+### 12.2. Statuses and Aggregation Rules
+
+| Status | Meaning |
 |---|---|
-| NOT_RUN | Chưa thực thi |
-| PASS | Đã thực thi và thỏa tiêu chí của item trên phạm vi ghi nhận |
-| FAIL | Đã thực thi và vi phạm ít nhất một tiêu chí |
-| BLOCKED | Không thể hoàn tất vì thiếu điều kiện hoặc phụ thuộc |
-| STALE | Bằng chứng có thể không còn áp dụng do thay đổi liên quan |
-| NOT_APPLICABLE | Được xác nhận không thuộc phạm vi, có lý do và người quyết định |
+| NOT_RUN | Not yet executed |
+| PASS | Executed and met item criteria within recorded scope |
+| FAIL | Executed and violated at least one criterion |
+| BLOCKED | Cannot complete due to missing preconditions or dependencies |
+| STALE | Evidence may no longer apply due to related changes |
+| NOT_APPLICABLE | Confirmed out of scope with rationale and decider |
 
-`STALE` không phải kết luận hệ thống đã sai; nó báo rằng cần đánh giá lại tính áp dụng của bằng chứng. Trong công cụ thực tế, nên dùng thống nhất mã `STALE`.
+`STALE` does not conclude the system broke; it signals evidence applicability needs re-evaluation. In real tooling, use `STALE` consistently.
 
-Để kết luận một yêu cầu đã được kiểm chứng đạt trong một đợt:
+To conclude a requirement is verified PASS for a cycle:
 
-1. Mọi nghĩa vụ bắt buộc có phương pháp xác minh phù hợp.
-2. Mọi item bắt buộc cho các nghĩa vụ đó có bằng chứng hiện hành và đạt.
-3. Không có kết quả trái ngược hoặc lỗi chưa giải quyết trong phạm vi.
-4. Bản dựng, chính sách và môi trường của bằng chứng phù hợp với quyết định đang đưa ra.
+1. All mandatory obligations have suitable verification methods.
+2. All mandatory items for those obligations have current passing evidence.
+3. No conflicting results or unresolved defects exist in scope.
+4. Evidence builds, policies, and environments match the current decision.
 
-Một test đỏ không bị triệt tiêu bởi nhiều test xanh. Việc chấp nhận rủi ro còn tồn tại là quyết định riêng, có người chịu trách nhiệm và thời hạn; nó không đổi kết quả FAIL thành PASS.
+One failing test is not canceled out by many passing tests. Accepting residual risk is a separate decision with an accountable owner and deadline; it never converts FAIL into PASS.
 
-Không nên tính trung bình các yêu cầu để quyết định phát hành. Một yêu cầu cô lập tenant thất bại có thể chặn phát hành dù hầu hết các yêu cầu khác đều đạt.
+Never average requirements to make release decisions. One failing tenant-isolation requirement can block release even if nearly all other requirements pass.
 
-## 13. Duy trì mapping khi hệ thống thay đổi
+## 13. Maintaining Mappings as the System Evolves
 
-### 13.1. Khi yêu cầu đổi
+### 13.1. When Requirements Change
 
-Nếu yêu cầu bổ sung quyền tải theo phòng ban:
+If requirements add department-level download rights:
 
-- Tăng revision của yêu cầu và ghi rõ nghĩa vụ mới.
-- Xác định các test đang liên kết với nghĩa vụ phân quyền.
-- Bổ sung fixture và test cho phòng ban được phép, không được phép.
-- Đánh giá các đường truy cập tải xuống và worker có bị ảnh hưởng không.
-- Đánh dấu bằng chứng cũ cần xem xét; chạy lại các item liên quan.
-- Cập nhật kết luận theo bằng chứng mới.
+- Increment requirement revision and record new obligations.
+- Identify tests currently linked to authorization obligations.
+- Add fixtures and tests for permitted and prohibited departments.
+- Assess whether download paths and workers are impacted.
+- Flag old evidence for review; re-run affected items.
+- Update conclusions per new evidence.
 
-Một liên kết cũ không tự bao phủ nghĩa vụ mới chỉ vì Requirement ID vẫn giữ nguyên.
+An old link does not automatically cover new obligations simply because the Requirement ID stayed constant.
 
-### 13.2. Khi kiến trúc đổi
+### 13.2. When Architecture Changes
 
-Nếu chuyển từ tải qua API sang signed URL:
+If switching from API downloads to signed URLs:
 
-- Cần xem lại thời điểm kiểm tra quyền và khoảng thời gian quyền truy cập tồn tại.
-- Cần đặc tả ai được dùng URL, thời hạn, phạm vi tài nguyên và điều kiện thu hồi.
-- Cần kiểm tra đường đọc kho, cache và hành vi sau khi quyền bị thu hồi.
-- Cần cập nhật yêu cầu audit để xác định sự kiện nào phản ánh cấp quyền và sự kiện nào phản ánh tải thực tế.
-- Các test chỉ quan sát API tải cũ không còn đủ cho đường tải mới.
+- Re-examine permission check timing and how long access rights persist.
+- Specify who may use URLs, lifetimes, resource scopes, and revocation rules.
+- Inspect direct storage reads, caches, and post-revocation behavior.
+- Update audit requirements distinguishing grant events from actual downloads.
+- Tests observing only the old download API no longer suffice for the new path.
 
-Thay đổi kiến trúc có thể làm lộ ra yêu cầu còn thiếu. Không nên sửa test để khớp hành vi mới rồi coi việc mapping đã hoàn tất.
+Architectural changes often expose missing requirements. Never tweak tests just to fit new behavior and treat mapping as finished.
 
-### 13.3. Khi phát hiện lỗi lọt qua test
+### 13.3. When Defects Slip Past Tests
 
-Nếu API xem trạng thái bị lộ metadata tenant khác nhưng test tải xuống vẫn đạt:
+If the status API leaks another tenant's metadata while download tests pass:
 
-1. Liên kết lỗi với rủi ro và yêu cầu bị vi phạm.
-2. Xác định nghĩa vụ đã có nhưng chưa được phủ, hay yêu cầu chưa nêu rõ.
-3. Bổ sung test tái hiện lỗi với oracle độc lập.
-4. Sửa điểm thực thi liên quan.
-5. Chạy lại test tái hiện và các item bị tác động.
-6. Lưu bằng chứng mới, giữ lịch sử lỗi và kết quả cũ.
+1. Link the defect to the violated risk and requirement.
+2. Determine whether an existing obligation was uncovered or the requirement was unclear.
+3. Add a reproducing test with an independent oracle.
+4. Fix the relevant enforcement point.
+5. Re-run the reproducing test and affected items.
+6. Save new evidence while keeping defect and prior-outcome history.
 
-Số lượng test tăng là hệ quả của việc vá khoảng trống xác minh. Điều cần cải thiện là khả năng phát hiện lớp lỗi đó khi tái xuất hiện.
+Growing test counts reflect closing verification gaps. What needs improvement is the ability to catch that defect class if it recurs.
 
-## 14. Các lỗi mapping thường gặp
+## 14. Common Mapping Mistakes
 
-| Lỗi | Vì sao kết luận không vững | Cách chỉnh |
+| Mistake | Why Conclusions Are Weak | Fix |
 |---|---|---|
-| Mỗi yêu cầu chỉ có một happy-path test | Chứng minh luồng hợp lệ nhưng bỏ qua hành vi bị cấm | Tách nghĩa vụ, bổ sung các trường hợp từ chối và lỗi cần thiết |
-| Chỉ kiểm tra HTTP status | Có thể bỏ sót dữ liệu trong body, header, liên kết hoặc tác dụng phụ | Kiểm tra đầu ra và trạng thái liên quan |
-| Chỉ test trên giao diện | API hoặc worker có thể đi qua đường khác | Mapping theo điểm thực thi và ranh giới tin cậy |
-| Mock toàn bộ hệ thống phân quyền | Test khó chứng minh wiring, cấu hình và hành vi thật | Có integration test với thành phần thực tại các mối nối quan trọng |
-| Oracle gọi lại đúng logic đang được test | Lỗi có thể xuất hiện đồng thời ở kết quả thực và kết quả mong đợi | Dùng bảng quyền và dữ liệu kỳ vọng được đặc tả độc lập |
-| Test từ chối đều đạt vì dịch vụ đang hỏng | Không chứng minh hệ thống thực thi đúng quyền | Có đối chứng cho đường được phép và kiểm tra tiền điều kiện |
-| Chỉ gắn Requirement ID ở tên test | Không biết test chứng minh nghĩa vụ nào | Ghi phạm vi, assertion và tiêu chí chấp nhận |
-| Dùng kết quả từ bản dựng cũ | Bằng chứng không phản ánh thay đổi hiện tại | Lưu phiên bản và đánh giá tác động |
-| Bỏ qua test bị skip | Che khuất khoảng trống chưa kiểm chứng | Hiển thị skip, blocked và chưa chạy trong báo cáo |
-| Retry đến khi xanh rồi chỉ giữ lần cuối | Che giấu tính không ổn định hoặc lỗi phụ thuộc | Giữ lịch sử lần chạy và phân loại nguyên nhân |
-| Tính phần trăm test PASS thành phần trăm an toàn | Các test có trọng số rủi ro và phạm vi khác nhau | Đánh giá theo nghĩa vụ, mức nghiêm trọng và bằng chứng |
-| Có link bằng chứng nhưng không truy cập được | Người đánh giá không kiểm tra lại được kết luận | Xác minh quyền đọc, thời hạn lưu và tính toàn vẹn của hồ sơ |
+| Only one happy-path test per requirement | Proves valid flow yet misses prohibited behaviors | Split obligations; add needed denial and fault cases |
+| Checking only HTTP status | Misses leaked data in bodies, headers, links, or side effects | Inspect outputs and relevant states |
+| Testing only via UI | APIs or workers may follow alternate paths | Map by enforcement points and trust boundaries |
+| Mocking the whole authorization system | Hard to prove real wiring, configs, and behavior | Include integration tests with real components at key seams |
+| Oracle calls the exact logic under test | Bugs appear identically in actual and expected results | Use independently specified permission tables and expected data |
+| Negative tests pass because service is broken | Fails to prove real permission enforcement | Include positive controls and verify preconditions |
+| Putting Requirement ID only in test names | Unclear which obligation the test proves | Record scope, assertions, and acceptance criteria |
+| Reusing results from old builds | Evidence misses current changes | Track versions and run impact analysis |
+| Ignoring skipped tests | Masks unverified gaps | Surface skipped, blocked, and unrun items in reports |
+| Retrying until green and keeping only last run | Hides flakiness or dependency faults | Keep run history and classify root causes |
+| Treating % tests PASS as % secure | Tests carry unequal risk weights and scopes | Evaluate by obligations, severity, and evidence |
+| Broken or inaccessible evidence links | Assessors cannot re-verify conclusions | Verify read rights, retention, and record integrity |
 
-## 15. Quy trình áp dụng trong vòng đời phát triển
+## 15. Applying Across the Development Lifecycle
 
-Một quy trình làm việc thực tế có thể đi theo trình tự:
+A practical workflow can follow this sequence:
 
-1. **Phân tích rủi ro:** xác định tài sản, chủ thể, hành động và đường tấn công cần ngăn.
-2. **Đặc tả yêu cầu:** viết rõ hành vi, phạm vi, điều kiện lỗi và tiêu chí chấp nhận.
-3. **Phân rã nghĩa vụ:** xác định các phần cần kết luận độc lập.
-4. **Đối chiếu kiến trúc:** tìm các điểm thực thi, đường truy cập và phụ thuộc liên quan.
-5. **Chọn phương pháp:** quyết định phần nào dùng test, review, phân tích hoặc diễn tập.
-6. **Thiết kế test:** xác định dữ liệu, oracle, đối chứng, điều kiện biên và bằng chứng.
-7. **Lập mapping:** liên kết hai chiều, gán chủ sở hữu và revision.
-8. **Thực thi:** chạy trên bản dựng và cấu hình được ghi nhận.
-9. **Tổng hợp:** nêu rõ đạt, thất bại, chưa chạy, bị chặn và bằng chứng hết tính hiện hành.
-10. **Ra quyết định và bảo trì:** xử lý lỗi, quyết định rủi ro còn lại, cập nhật mapping khi có thay đổi.
+1. **Risk analysis:** identify assets, subjects, actions, and attack paths to block.
+2. **Requirement specification:** clearly write behavior, scope, failure rules, and acceptance criteria.
+3. **Obligation decomposition:** identify parts needing independent conclusions.
+4. **Architecture alignment:** locate enforcement points, access paths, and related dependencies.
+5. **Method selection:** decide what uses tests, reviews, analysis, or drills.
+6. **Test design:** specify data, oracles, controls, boundaries, and evidence.
+7. **Build mapping:** establish bidirectional links, assign owners and revisions.
+8. **Execution:** run against recorded builds and configurations.
+9. **Aggregation:** surface pass, fail, not run, blocked, and stale evidence clearly.
+10. **Decisions and maintenance:** resolve defects, govern residual risks, update mappings on changes.
 
-Ngay trong quá trình refinement, một yêu cầu không tìm được cách kiểm chứng là tín hiệu cần làm rõ. Trong thiết kế kiến trúc, một nghĩa vụ không có điểm quan sát là tín hiệu cần bổ sung khả năng quan sát phù hợp. Trong CI/CD, một item bắt buộc chưa chạy phải hiện ra như khoảng trống cần xử lý.
+During refinement, a requirement lacking a verification method signals ambiguity needing clarity. During architecture design, an unobservable obligation signals observability needs. In CI/CD, an unrun mandatory item must surface as a gap needing action.
 
-## 16. Mẫu mapping có thể dùng lại
+## 16. Reusable Mapping Template
 
 ```text
 Requirement ID / revision:
-Nguồn rủi ro:
-Mục tiêu bảo mật:
-Phạm vi kiến trúc:
-Giả định và phụ thuộc:
-Nghĩa vụ cần xác minh:
+Risk source:
+Security objective:
+Architecture scope:
+Assumptions and dependencies:
+Obligations to verify:
 
 Verification item ID / revision:
-Phương pháp và cấp:
-Điều kiện trước:
-Dữ liệu tổng hợp:
-Thao tác:
+Method and level:
+Preconditions:
+Synthetic data:
+Steps:
 Oracle:
-Tiêu chí đạt:
-Đối chứng đường hợp lệ:
-Kiểm tra dữ liệu và tác dụng phụ:
-Bằng chứng cần lưu:
-Chủ sở hữu:
+Pass criteria:
+Valid-path control:
+Data and side-effect checks:
+Evidence to retain:
+Owner:
 
 Run ID:
 Build / policy / environment / fixture revision:
-Thời điểm thực thi:
-Kết quả:
-Tham chiếu bằng chứng:
-Lỗi hoặc khoảng trống còn lại:
-Điều kiện phải đánh giá lại:
+Execution timestamp:
+Outcome:
+Evidence reference:
+Remaining defects or gaps:
+Re-evaluation triggers:
 ```
 
-Khi sử dụng mẫu, có thể bỏ các trường không phù hợp với một loại item, nhưng phải giữ thông tin đủ để truy vết yêu cầu, phạm vi và kết luận. Một thủ tục review không cần giả vờ là test tự động; một test tự động cũng không thay thế được quyết định phạm vi của người sở hữu yêu cầu.
+When using the template, omit fields inapplicable to a given item type, yet retain enough info to trace requirements, scope, and conclusions. A review procedure need not pretend to be an automated test; an automated test also does not replace the requirement owner's scope decisions.
 
-Mapping có giá trị khi người đọc đi từ một rủi ro đến đúng nghĩa vụ, nhìn thấy cách xác minh và kiểm tra được bằng chứng áp dụng cho phiên bản đang đánh giá. Đó là nền tảng để biến mục tiêu an toàn thông tin thành tiêu chí kỹ thuật có thể kiểm chứng trong suốt vòng đời phát triển.
+Mapping holds value when readers can go from a risk to exact obligations, see how each is verified, and inspect evidence applying to the evaluated release. That is the foundation for turning information security goals into verifiable engineering criteria across the development lifecycle.

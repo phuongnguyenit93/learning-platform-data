@@ -1,255 +1,255 @@
-# Directory dependency trong kiến trúc PAM có tính sẵn sàng cao
+# Directory Dependency in High-Availability PAM Architectures
 
-## 1. Vì sao directory là một phần của thiết kế HA
+## 1. Why Is the Directory Part of HA Design?
 
-Một cụm Privileged Access Management (PAM) có hai máy chủ, bộ cân bằng tải và vault dự phòng vẫn có thể ngừng cấp quyền khi dịch vụ thư mục không hoạt động. Nguyên nhân là PAM thường cần directory để xác thực người dùng, tra cứu nhóm, xác định vai trò, tìm tài khoản dịch vụ hoặc kiểm tra điều kiện truy cập.
+A Privileged Access Management (PAM) cluster with two application servers, a load balancer, and a redundant vault can still stop granting access when the directory service goes down. The reason is that PAM typically needs the directory to authenticate users, look up groups, determine roles, locate service accounts, or check access conditions.
 
-Directory dependency là sự phụ thuộc của một chức năng PAM vào dịch vụ thư mục và các thành phần cần thiết để sử dụng dịch vụ đó. Directory ở đây có thể là một thư mục doanh nghiệp hỗ trợ LDAP, một hệ thống quản lý miền hoặc nguồn danh tính được một nhà cung cấp định danh sử dụng ở phía sau. Không nên coi mọi hệ thống này có cùng giao thức, cùng cơ chế đồng bộ hay cùng hành vi khi mất kết nối.
+Directory dependency is the reliance of a PAM function on a directory service and the components required to use that service. The directory here may be an enterprise LDAP-capable directory, a domain management system, or an identity source used behind an identity provider. One must not assume all such systems share the same protocol, synchronization mechanism, or behavior when disconnected.
 
-Trong bài này, ta dùng một doanh nghiệp giả định có PAM, vault, cổng phiên quản trị và directory doanh nghiệp. Các tên thành phần, thời gian và chính sách minh họa nhằm giúp phân tích thiết kế; chúng không phải cấu hình của một sản phẩm cụ thể.
+In this lesson, we use a hypothetical enterprise with PAM, a vault, a privileged session gateway, and an enterprise directory. Component names, timings, and policies are illustrative to aid design analysis; they are not configurations of a specific product.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Lập bản đồ những thao tác PAM thực sự cần directory và những thao tác có thể tiếp tục mà không cần truy vấn trực tiếp.
-- Phân biệt directory sẵn sàng, đường kết nối sẵn sàng và quyết định phân quyền còn đủ độ mới.
-- Thiết kế chế độ suy giảm có giới hạn, bảo toàn least privilege và khả năng thu hồi quyền.
-- Đặt tiêu chí kiểm thử, quan sát và phục hồi cho sự cố directory trong môi trường PAM.
+- Map which PAM operations truly require the directory and which can continue without live queries.
+- Distinguish directory availability, connection path availability, and sufficient freshness of authorization decisions.
+- Design a bounded degraded mode that preserves least privilege and revocation capability.
+- Define testing, observability, and recovery criteria for directory outages in PAM environments.
 
-## 2. Phân biệt các nguồn thông tin trong đường cấp quyền
+## 2. Separating Information Sources in the Authorization Path
 
-### 2.1. Xác thực không đồng nghĩa với được cấp đặc quyền
+### 2.1. Authentication Does Not Equal Privileged Authorization
 
-Xác thực trả lời câu hỏi: “Đây có phải người hoặc dịch vụ đang khai báo danh tính đó không?”. Phân quyền trả lời câu hỏi: “Danh tính này được thực hiện thao tác nào, trên tài nguyên nào, trong thời gian nào?”.
+Authentication answers: "Is this the human or service claiming that identity?" Authorization answers: "Which actions may this identity perform, on which resources, and for how long?"
 
-Một người dùng đã đăng nhập thành công vẫn có thể không đủ điều kiện nhận đặc quyền. Quyết định cuối cùng có thể còn phụ thuộc vào nhóm directory, vai trò PAM, MFA, trạng thái thiết bị, lịch trực, yêu cầu JIT, người phê duyệt và chính sách trên tài khoản đích.
+A user who has logged in successfully may still be ineligible for privileges. The final decision may also depend on directory groups, PAM roles, MFA, device posture, on-call schedules, JIT requests, approvers, and policies on the target account.
 
-Ngược lại, một phiên quản trị đang chạy không nhất thiết phải truy vấn directory cho từng lệnh. Việc phiên tiếp tục hay bị chấm dứt khi directory mất kết nối phụ thuộc vào kiến trúc và chính sách đã được xác định. Không thể suy ra hành vi đó chỉ từ trạng thái “đã đăng nhập”.
+Conversely, a running administrative session does not necessarily query the directory on every command. Whether a session continues or terminates when directory connectivity drops depends on architecture and defined policy. That behavior cannot be inferred solely from the "logged in" state.
 
-### 2.2. Các nguồn không thể thay thế tùy tiện cho nhau
+### 2.2. Sources Cannot Be Arbitrarily Substituted for One Another
 
-| Thành phần | Thông tin hoặc chức năng thường cung cấp | Điều không nên suy diễn |
+| Component | Information or Function Typically Provided | What Must Not Be Inferred |
 |---|---|---|
-| Directory | Danh tính, trạng thái tài khoản, nhóm, quan hệ tổ chức | Có nhóm hợp lệ không có nghĩa yêu cầu JIT đã được duyệt |
-| Nhà cung cấp định danh, nếu có | Xác thực liên kết, MFA, phát hành assertion hoặc token | Token còn hạn không chứng minh mọi nhóm ở nguồn vừa được cập nhật |
-| Kho chính sách PAM | Vai trò PAM, điều kiện cấp quyền, hạn mức, ánh xạ tài nguyên | Chính sách PAM không tự biết tài khoản ở directory vừa bị vô hiệu hóa |
-| Vault | Lưu và cung cấp bí mật theo quyền, bảo vệ khóa và lịch sử | Vault khỏe không chứng minh người xin bí mật còn đủ quyền |
-| Cổng phiên | Thiết lập, giám sát và ghi nhận phiên quản trị | Phiên đang chạy không chứng minh quyền mới được tái xác thực |
-| Hệ thống đích | Thực thi quyền thực tế trên máy chủ, cơ sở dữ liệu hoặc ứng dụng | PAM từ chối yêu cầu mới không tự động thu hồi mọi quyền đã tồn tại tại đích |
+| Directory | Identity, account status, groups, organizational relationships | Having a valid group does not mean a JIT request was approved |
+| Identity provider, if present | Federated authentication, MFA, issuing assertions or tokens | An unexpired token does not prove source groups were just updated |
+| PAM policy store | PAM roles, grant conditions, limits, resource mappings | PAM policy does not automatically know a directory account was just disabled |
+| Vault | Stores and serves secrets per policy, protects keys and history | A healthy vault does not prove the secret requester still holds permission |
+| Session gateway | Establishes, monitors, and records administrative sessions | A running session does not prove new privileges were re-evaluated |
+| Target system | Enforces actual privileges on server, database, or app | PAM denying new requests does not auto-revoke all privileges existing on targets |
 
-Vì vậy, HA phải được đánh giá theo từng thao tác nghiệp vụ: đăng nhập PAM, xin quyền JIT, lấy credential, mở phiên, gia hạn phiên, luân chuyển credential và thu hồi quyền.
+Therefore, HA must be evaluated per business operation: PAM login, JIT request, secret retrieval, session opening, session extension, credential rotation, and privilege revocation.
 
-## 3. Lập bản đồ phụ thuộc thay vì chỉ đếm replica
+## 3. Mapping Dependencies Instead of Just Counting Replicas
 
-### 3.1. Phụ thuộc trực tiếp và gián tiếp
+### 3.1. Direct and Indirect Dependencies
 
-Một luồng truy cập đặc quyền điển hình có thể đi qua các thành phần sau:
+A typical privileged access flow may traverse the following components:
 
 ```mermaid
 flowchart TD
-    U[Quản trị viên] --> P[Cổng PAM]
-    P --> I[Đường xác thực danh tính]
+    U[Administrator] --> P[PAM Portal]
+    P --> I[Identity authentication path]
     I --> D[Directory]
-    P --> A[Đánh giá chính sách và JIT]
-    A --> G[Thông tin tài khoản và nhóm]
+    P --> A[Policy and JIT evaluation]
+    A --> G[Account and group info]
     G --> D
     A --> V[Vault]
-    V --> S[Cổng phiên]
-    S --> T[Hệ thống đích]
-    D --> N[DNS và kết nối mạng]
-    I --> C[Thời gian và trust cần thiết]
-    V --> R[Directory nếu tài khoản đích thuộc miền]
+    V --> S[Session gateway]
+    S --> T[Target system]
+    D --> N[DNS and network connectivity]
+    I --> C[Required time and trust]
+    V --> R[Directory if target account is domain-joined]
 ```
 
-Sơ đồ minh họa các quan hệ có thể tồn tại, không khẳng định mọi PAM đều triển khai đúng chuỗi này. Mục tiêu là tìm ra đường phụ thuộc của hệ thống thực tế.
+The diagram illustrates relationships that may exist; it does not claim every PAM implements this exact chain. The goal is discovering the dependency paths of the real system.
 
-Phụ thuộc trực tiếp dễ thấy: PAM gọi directory để kiểm tra nhóm. Phụ thuộc gián tiếp thường bị bỏ sót: nhà cung cấp định danh cần directory, tiến trình luân chuyển cần thay đổi mật khẩu tài khoản miền, hoặc bộ phân giải DNS cần hoạt động để tìm máy chủ directory.
+Direct dependencies are obvious: PAM calls the directory to check groups. Indirect dependencies are often missed: the identity provider needs the directory, rotation processes need to change domain account passwords, or DNS resolvers must work to locate directory servers.
 
-### 3.2. Những thành phần cần ghi vào bản đồ
+### 3.2. Elements to Record in the Map
 
-Với mỗi cạnh phụ thuộc, cần ghi rõ:
+For each dependency edge, specify:
 
-- Bên gọi và thao tác mà nó đang thực hiện.
-- Nguồn danh tính, miền hoặc tenant được phép sử dụng.
-- Tên dịch vụ, cơ chế tìm endpoint và đường mạng.
-- Giao thức, yêu cầu mã hóa và điều kiện xác thực máy chủ.
-- Danh tính máy hoặc tài khoản dịch vụ dùng để kết nối.
-- Thông tin đọc hoặc thay đổi, cùng yêu cầu về độ mới.
-- Timeout, số lần thử lại, giới hạn đồng thời và hành vi khi thất bại.
-- Chủ sở hữu vận hành, bằng chứng và cách kiểm thử.
+- Caller and the operation it performs.
+- Permitted identity source, domain, or tenant.
+- Service name, endpoint discovery mechanism, and network path.
+- Protocol, encryption requirements, and server authentication conditions.
+- Machine identity or service account used to connect.
+- Information read or modified, along with freshness requirements.
+- Timeouts, retry counts, concurrency limits, and failure behavior.
+- Operational owner, evidence, and testing method.
 
-Ví dụ, dòng “PAM phụ thuộc LDAP” quá chung. Dòng hữu ích hơn là: “Bộ đánh giá quyền của PAM tra cứu nhóm của người yêu cầu JIT tại directory doanh nghiệp; lỗi truy vấn làm yêu cầu mới bị từ chối với mã lỗi phụ thuộc; không được coi là người dùng có nhóm rỗng hoặc có quyền mặc định”.
+For example, the line "PAM depends on LDAP" is too vague. A more useful entry is: "PAM authorization evaluator looks up the JIT requester's groups in the enterprise directory; query failure causes new requests to be denied with a dependency error code; the user must not be treated as having empty groups or default permissions."
 
-### 3.3. Tìm điểm lỗi chung
+### 3.3. Finding Common Points of Failure
 
-Hai directory replica có thể cùng mất khả dụng nếu chúng phụ thuộc vào cùng DNS, cùng đường mạng, cùng vùng hạ tầng hoặc cùng quy trình quản lý chứng thư. Hai node PAM cũng có thể cùng lỗi vì sử dụng một tài khoản bind vừa hết hạn.
+Two directory replicas can become unavailable together if they share the same DNS, network path, infrastructure zone, or certificate management workflow. Two PAM nodes can also fail together from using a single bind account that just expired.
 
-Do đó, việc có nhiều replica chỉ giải quyết một số loại lỗi. Cần xem xét riêng:
+Therefore, having multiple replicas solves only certain failure modes. Evaluate separately:
 
-| Miền lỗi | Ví dụ | Câu hỏi thiết kế |
+| Failure Domain | Example | Design Question |
 |---|---|---|
-| Máy chủ | Một directory node ngừng hoạt động | PAM có phát hiện và chọn endpoint khác trong thời gian cho phép không? |
-| Mạng | Site PAM bị cô lập khỏi directory | Có đường thay thế được phép và đủ năng lực không? |
-| DNS | Không phân giải được tên dịch vụ | Việc dự phòng có còn hoạt động nếu DNS gặp lỗi không? |
-| Danh tính kết nối | Tài khoản bind bị khóa hoặc đổi bí mật | Mọi node có cùng thất bại dù directory vẫn khỏe không? |
-| Trust | Chứng thư hoặc vật liệu xác minh không còn được tin cậy | Cơ chế cập nhật trust có hoạt động và giữ kiểm tra danh tính máy chủ không? |
-| Dữ liệu | Nhóm hoặc trạng thái tài khoản chưa đồng bộ | Replica còn trả lời nhưng có đủ dữ liệu để cấp quyền không? |
-| Quản trị | Thay đổi cấu hình sai được triển khai đồng loạt | Có canary, rollback cấu hình và quyền quản trị độc lập không? |
+| Server | One directory node stops | Does PAM detect and select another endpoint within acceptable time? |
+| Network | PAM site isolated from directory | Is an alternate path permitted and adequately sized? |
+| DNS | Service name fails to resolve | Does redundancy still work if DNS fails? |
+| Connection identity | Bind account locked or secret changed | Do all nodes fail together even while the directory is healthy? |
+| Trust | Certificate or verification material untrusted | Do trust updates work while preserving server identity verification? |
+| Data | Groups or account status not yet synced | Replica still answers, yet lacks sufficient data to authorize? |
+| Administration | Bad config change deployed everywhere | Are there canaries, config rollback, and independent admin access? |
 
-## 4. Xây dựng ma trận phụ thuộc theo thao tác PAM
+## 4. Building a Dependency Matrix by PAM Operation
 
-Không nên quy định một câu chung như “directory lỗi thì PAM vẫn chạy”. Cần mô tả chức năng nào chạy, dưới điều kiện nào và bằng chứng nào chứng minh điều đó.
+Do not write a blanket statement like "if directory fails, PAM keeps running." Describe which functions run, under what conditions, and what evidence proves it.
 
-| Thao tác | Cách có thể phụ thuộc directory | Hành vi cần xác định khi directory mất kết nối |
+| Operation | How It May Depend on Directory | Behavior to Define When Directory Disconnects |
 |---|---|---|
-| Đăng nhập mới | Xác thực trực tiếp hoặc xác thực qua hệ thống có dùng directory | Từ chối luồng không có đủ bằng chứng; chỉ cho phép đường khẩn cấp được thiết kế riêng |
-| Yêu cầu JIT mới | Kiểm tra tài khoản, nhóm và điều kiện cấp quyền | Không cấp mới khi thiếu thông tin bắt buộc; cache chỉ dùng trong giới hạn được cho phép rõ ràng |
-| Lấy credential | Xác thực và phân quyền người lấy, kiểm tra phạm vi tài khoản | Vault hoạt động không đủ để bỏ qua bước phân quyền |
-| Mở phiên mới | Dùng danh tính yêu cầu và credential của tài khoản đích | Xem xét cả quyền mở phiên lẫn khả năng xác thực vào đích |
-| Phiên đang chạy | Có thể không cần truy vấn directory liên tục | Giữ, giới hạn hoặc kết thúc theo chính sách phiên và yêu cầu tái đánh giá |
-| Gia hạn đặc quyền | Kiểm tra lại điều kiện và thời hạn | Không tự gia hạn chỉ vì yêu cầu ban đầu đã được chấp nhận |
-| Luân chuyển credential miền | Thay đổi bí mật tại directory và cập nhật vault | Hoãn hoặc xử lý lỗi có kiểm soát, tránh lệch trạng thái giữa vault và tài khoản thật |
-| Thu hồi quyền | Đổi trạng thái, xóa cấp quyền, đóng phiên hoặc thay bí mật | Theo dõi riêng từng kênh thu hồi; xác nhận tác động thực tế tại đích |
-| Tra cứu inventory | Đọc tài khoản, nhóm, chủ sở hữu | Có thể hiển thị snapshot với thời điểm dữ liệu rõ ràng, không dùng làm bằng chứng cấp quyền mới ngoài chính sách |
-| Truy cập của workload | Dùng danh tính máy, tài khoản dịch vụ hoặc bí mật liên quan miền | Đánh giá riêng, không áp dụng tự động chính sách dành cho người dùng |
+| New login | Direct auth or auth via directory-backed system | Reject flows lacking sufficient evidence; allow only dedicated emergency paths |
+| New JIT request | Account, group, and grant condition checks | Do not grant newly when mandatory info is missing; use cache only within explicit bounds |
+| Credential checkout | Requester auth/authz, account scope check | A healthy vault is insufficient to bypass authorization checks |
+| Open new session | Requester identity and target account credential | Check both session permission and target authentication capability |
+| Running session | May not require continuous directory queries | Keep, restrict, or terminate per session policy and re-evaluation rules |
+| Extend privilege | Re-evaluate conditions and lifetime | Do not auto-extend merely because the initial request was accepted |
+| Domain credential rotation | Modify secret in directory and update vault | Defer or fail cleanly, avoiding skew between vault and real account |
+| Access revocation | Change status, delete grants, close sessions, or rotate secrets | Track each revocation channel separately; confirm actual impact on target |
+| Inventory lookup | Read accounts, groups, owners | May show snapshot with explicit data timestamp; do not use as out-of-policy grant evidence |
+| Workload access | Uses machine identity, service account, or domain-linked secret | Evaluate separately; do not automatically apply human-user policies |
 
-Ma trận cần phản ánh triển khai thực tế. Nếu một chức năng chưa được kiểm thử trong điều kiện directory lỗi, hãy ghi “chưa xác minh” thay vì coi nó là không phụ thuộc.
+The matrix must reflect actual implementation. If a function has not been tested under directory failure, mark it "unverified" rather than assuming independence.
 
-## 5. Thiết kế kết nối và chuyển đổi endpoint
+## 5. Connection and Endpoint Failover Design
 
-### 5.1. Ưu tiên endpoint theo topology
+### 5.1. Topology-Based Endpoint Preference
 
-Một thiết kế có thể ưu tiên directory gần site PAM để giảm độ trễ, sau đó chuyển sang endpoint ở site khác khi cần. Tuy nhiên, tuyến dự phòng chỉ có ý nghĩa nếu đã được kiểm tra về firewall, tên dịch vụ, trust, năng lực tải và quyền của danh tính kết nối.
+A design may prefer directory endpoints near the PAM site to reduce latency, falling back to another site when needed. However, a fallback route is meaningful only if verified for firewalls, service names, trust, load capacity, and connection identity permissions.
 
-Không chọn máy chủ bất kỳ chỉ vì nó trả lời cùng một giao thức. Endpoint dự phòng phải thuộc đúng nguồn danh tính đã cấu hình. Tên đăng nhập giống nhau ở hai miền hoặc hai tenant không bảo đảm đó là cùng một danh tính.
+Do not pick an arbitrary server just because it speaks the same protocol. The standby endpoint must belong to the exact configured identity source. Matching usernames across two domains or two tenants do not guarantee they are the same identity.
 
-Khi ánh xạ danh tính, nên dựa trên định danh ổn định của nguồn cùng ngữ cảnh miền hoặc tenant. Nếu hệ thống có hỗ trợ tái tạo tài khoản, đổi tên hoặc di chuyển danh tính, quy trình ánh xạ cần phân biệt tài khoản mới với tài khoản cũ để tránh kế thừa đặc quyền sai.
+When mapping identities, rely on immutable source identifiers together with domain or tenant context. If the system supports account recreation, renaming, or migration, mapping logic must distinguish new accounts from old ones to prevent wrong privilege inheritance.
 
-### 5.2. Kiểm tra sức khỏe theo nhiều mức
+### 5.2. Multi-Level Health Checks
 
-TCP kết nối thành công chỉ cho biết có dịch vụ đang lắng nghe. Nó không chứng minh đường xác thực và phân quyền còn sử dụng được.
+A successful TCP connection only indicates a service is listening. It does not prove authentication and authorization paths remain usable.
 
-Một mô hình kiểm tra sức khỏe có thể phân thành:
+A health checking model can be divided into:
 
-1. Phân giải tên và thiết lập kết nối.
-2. Hoàn tất bảo vệ kênh và xác minh danh tính máy chủ theo cấu hình.
-3. Xác thực danh tính dịch vụ cần thiết.
-4. Thực hiện một truy vấn đọc nhỏ, có quyền tối thiểu.
-5. Đánh giá khả năng hoàn thành luồng nghiệp vụ bằng kiểm thử tổng hợp riêng.
+1. Name resolution and connection establishment.
+2. Channel protection handshake and server identity verification per config.
+3. Authentication of the required service identity.
+4. Execution of a small, least-privilege read query.
+5. Assessment of end-to-end business capability via separate synthetic tests.
 
-Kiểm tra đọc phải tránh thu thập quá mức dữ liệu cá nhân và tránh dùng tài khoản quản trị miền. Kiểm thử tổng hợp không nên thực hiện đổi mật khẩu thật hoặc mở phiên quản trị sản xuất theo chu kỳ chỉ để kiểm tra sức khỏe.
+Read checks must avoid collecting excessive personal data and avoid using domain administrator accounts. Synthetic tests must not periodically change real passwords or open production admin sessions solely as health probes.
 
-### 5.3. Phân biệt lỗi xác thực với lỗi phụ thuộc
+### 5.3. Distinguishing Auth Errors from Dependency Errors
 
-Những trường hợp sau cần được tách biệt trong xử lý nội bộ:
+Separate these cases in internal handling:
 
-- Bằng chứng xác thực bị nguồn danh tính từ chối.
-- Directory không thể kết nối hoặc không phản hồi trong hạn.
-- Danh tính dịch vụ không thể bind hoặc không đủ quyền truy vấn.
-- Không thể xác minh endpoint.
-- Truy vấn thành công nhưng không tìm thấy đối tượng phù hợp.
-- Truy vấn nhóm trả về dữ liệu thiếu hoặc không đáp ứng yêu cầu của quyết định.
+- Authentication evidence rejected by the identity source.
+- Directory unreachable or timing out.
+- Service identity unable to bind or lacking query permissions.
+- Unable to verify endpoint identity.
+- Query succeeded, yet no matching object found.
+- Group query returned incomplete data insufficient for the decision.
 
-Lỗi mạng không phải bằng chứng rằng mật khẩu người dùng sai. Việc lặp lại xác thực người dùng trên mọi endpoint một cách mù quáng có thể làm tăng tải và gây khóa tài khoản tùy cơ chế của directory.
+A network error is not proof that the user's password is wrong. Blindly retrying user authentication against every endpoint can amplify load and trigger account lockouts depending on directory mechanisms.
 
-Thông báo bên ngoài có thể được giới hạn để tránh lộ thông tin tài khoản, nhưng log nội bộ và mã tương quan phải giúp vận hành phân biệt lỗi người dùng với lỗi phụ thuộc. Không ghi mật khẩu, token, bind secret hoặc nội dung nhạy cảm của assertion vào log.
+External messages may be restricted to avoid leaking account information, yet internal logs and correlation codes must help operations distinguish user mistakes from dependency outages. Never log passwords, tokens, bind secrets, or sensitive assertion contents.
 
-### 5.4. Timeout và retry phải nằm trong ngân sách của thao tác
+### 5.4. Timeouts and Retries Must Fit Within the Operation Budget
 
-Giả sử một yêu cầu JIT có ngân sách phản hồi 5 giây. Nếu mỗi endpoint được chờ 4 giây và PAM thử tuần tự ba endpoint, người dùng có thể phải chờ hơn ngân sách ngay cả trước khi các bước còn lại bắt đầu.
+Suppose a JIT request has a 5-second response budget. If each endpoint waits 4 seconds and PAM tries three endpoints sequentially, the user waits past the budget before later steps even start.
 
-Với ví dụ này, nhóm vận hành có thể phân bổ một phần ngân sách cho directory, phần còn lại cho đánh giá chính sách, MFA hoặc phản hồi. Các con số cụ thể phải được đo bằng kiểm thử; không lấy ví dụ này làm cấu hình mặc định.
+In this example, operations might allocate part of the budget to the directory and the remainder to policy evaluation, MFA, or response handling. Concrete figures must be measured through testing; do not take this example as a default configuration.
 
-Nguyên tắc cần áp dụng là:
+Principles to apply:
 
-- Có deadline chung cho toàn thao tác và giới hạn riêng cho từng lần gọi.
-- Chỉ retry những lỗi được xác định là có thể thử lại.
-- Dùng backoff, jitter và giới hạn đồng thời để tránh dồn tải khi phục hồi.
-- Không để mỗi lớp trong chuỗi phụ thuộc tự retry nhiều lần mà không xét tổng số lần gọi.
-- Không dùng kết quả từ endpoint sai nguồn danh tính để “cứu” một yêu cầu.
-- Với thao tác thay đổi trạng thái, xác định kết quả lần trước trước khi thử lại.
+- Set an overall operation deadline and per-call bounds.
+- Retry only errors classified as retryable.
+- Use backoff, jitter, and concurrency limits to avoid recovery thundering herds.
+- Do not let every layer in the call chain retry independently without considering total call multiplication.
+- Never use results from an endpoint belonging to the wrong identity source to "save" a request.
+- For state-mutating operations, determine the previous attempt's outcome before retrying.
 
-Circuit breaker có thể giảm tải lên phụ thuộc đang lỗi, nhưng trạng thái breaker mở phải dẫn đến quyết định suy giảm đã được quy định. Nó không phải tín hiệu cho phép bỏ qua xác thực hoặc cấp quyền mặc định.
+A circuit breaker can shed load off a failing dependency, yet an open breaker must lead to a defined degraded decision. It is not a signal to skip authentication or grant default permissions.
 
-## 6. Directory đang trả lời nhưng dữ liệu đã cũ
+## 6. Directory Responds, Yet Data Is Stale
 
-### 6.1. Sẵn sàng và độ mới là hai thuộc tính khác nhau
+### 6.1. Availability and Freshness Are Distinct Properties
 
-Một replica có thể trả lời nhanh nhưng chưa nhận được thay đổi vô hiệu hóa tài khoản. Một cache trong PAM cũng có thể chứa nhóm quản trị vừa bị thu hồi.
+A replica may answer quickly yet not have received an account disablement change. A cache inside PAM may also contain a recently revoked admin group.
 
-Ví dụ:
+Example:
 
 ```text
-09:00  Snapshot trong PAM ghi nhận tài khoản A thuộc nhóm vận hành.
-09:02  A bị loại khỏi nhóm tại nguồn có thẩm quyền.
-09:03  Site PAM mất đường truy cập nguồn và chỉ còn snapshot cũ.
-09:04  A yêu cầu quyền quản trị mới.
+09:00  PAM snapshot records account A in the operations group.
+09:02  A is removed from the group at the authoritative source.
+09:03  PAM site loses source reachability and retains only the old snapshot.
+09:04  A requests new administrative privileges.
 ```
 
-Nếu PAM dùng snapshot mà không kiểm tra độ mới và chính sách, quyền đã bị thu hồi có thể được cấp lại. Rủi ro này không được giải quyết chỉ bằng cách thêm node PAM.
+If PAM uses the snapshot without checking freshness and policy, revoked access can be re-granted. This risk is not solved merely by adding PAM nodes.
 
-Cần phân biệt ít nhất ba mốc thời gian:
+Distinguish at least three timestamps:
 
-- Thời điểm thay đổi tại nguồn có thẩm quyền.
-- Thời điểm replica hoặc bộ đồng bộ quan sát được thay đổi.
-- Thời điểm PAM dùng thông tin đó để quyết định.
+- Time of change at the authoritative source.
+- Time the replica or synchronizer observed the change.
+- Time PAM used that information to make a decision.
 
-Thời điểm truy vấn thành công chỉ chứng minh PAM vừa đọc replica. Nó không tự chứng minh replica đã nhận tất cả thay đổi từ nguồn. Nếu không có cách đo độ mới đáng tin cậy, phải ghi rõ giới hạn đó trong chính sách và kịch bản kiểm thử.
+A successful query timestamp proves only when PAM read the replica. It does not prove the replica received all changes from the source. If reliable freshness cannot be measured, state that limitation explicitly in policies and test plans.
 
-### 6.2. Cache cần hợp đồng sử dụng
+### 6.2. Caches Need a Usage Contract
 
-Cache nên có định danh nguồn, phiên bản hoặc dấu mốc quan sát phù hợp, thời điểm lấy dữ liệu, thời hạn sử dụng và mục đích được phép dùng. Không dùng một cờ `directoryAvailable` duy nhất để quyết định mọi tình huống.
+Caches should carry source identifier, appropriate version or observation marker, fetch timestamp, validity window, and permitted usage purpose. Do not use a single `directoryAvailable` flag to decide every case.
 
-Một hợp đồng cache phải trả lời:
+A cache contract must answer:
 
-- Dữ liệu nào được cache: hồ sơ, nhóm, kết quả phân quyền hay trạng thái tài khoản?
-- Cache dùng để hiển thị hay được dùng cho quyết định cấp quyền?
-- Thời hạn tính từ lúc đọc nguồn, lúc phát hành quyết định hay lúc truy cập gần nhất?
-- Có được dùng cache khi nguồn không thể truy cập không?
-- Thao tác nào bị cấm khi chỉ còn dữ liệu cache?
-- Sự kiện thu hồi có thể vô hiệu cache bằng kênh nào?
-- Nếu kênh vô hiệu hóa cũng mất kết nối thì hệ thống làm gì?
+- Which data is cached: profile, groups, authorization result, or account status?
+- Is the cache for display only, or used for grant decisions?
+- Is expiration measured from source read time, decision issuance time, or last access?
+- Is cache usage allowed when the source is unreachable?
+- Which operations are forbidden when only cached data remains?
+- Over which channel can revocation events invalidate the cache?
+- What does the system do if the invalidation channel is also disconnected?
 
-Đặc biệt, không kéo dài hạn dùng của bằng chứng chỉ vì một lần đọc cache vừa thành công. Nếu gia hạn như vậy, snapshot cũ có thể sống vô thời hạn trong thời gian mất kết nối.
+In particular, never extend evidence lifetime simply because a cache read succeeded. Extending on access lets stale snapshots live indefinitely during an outage.
 
-### 6.3. Đặt giới hạn cho cửa sổ quyền cũ
+### 6.3. Bounding the Stale-Privilege Window
 
-Để đánh giá rủi ro, cần theo dõi riêng độ trễ đồng bộ directory, độ trễ đồng bộ sang PAM, thời hạn cache, thời hạn assertion hoặc token, chu kỳ tái đánh giá quyền và khả năng chấm dứt phiên.
+To assess risk, track directory sync lag, PAM sync lag, cache TTL, assertion/token lifetime, re-evaluation intervals, and session termination capability separately.
 
-Không nên cộng cơ học tất cả các giá trị thành một công thức duy nhất. Một số bước chạy song song, một số phụ thuộc nối tiếp, và một số loại token hoặc phiên không được kiểm tra lại bằng cùng cơ chế. Hãy dựng timeline cụ thể cho từng đường truy cập và đo thời điểm quyền cũ thực sự hết tác dụng.
+Do not mechanically add all values into a single formula. Some steps run in parallel, some depend sequentially, and some token or session types are not rechecked by the same mechanism. Build a concrete timeline per access path and measure when stale privilege actually loses effect.
 
-Yêu cầu thực tế có thể là: “Sau khi tài khoản thử nghiệm bị vô hiệu hóa, không còn yêu cầu JIT mới nào được chấp nhận sau giới hạn đã duyệt; phiên đang tồn tại được xử lý theo chính sách phiên đã công bố”. Cách diễn đạt này cho phép kiểm thử thay vì chỉ kiểm tra một giá trị TTL.
+A practical requirement might be: "After a test account is disabled, no new JIT request is accepted past the approved bound; existing sessions are handled per published session policy." This phrasing enables real testing rather than checking only a single TTL setting.
 
-## 7. Chế độ suy giảm và đường truy cập khẩn cấp
+## 7. Degraded Mode and Emergency Access Paths
 
-### 7.1. Thiết kế theo mức rủi ro của thao tác
+### 7.1. Design by Operation Risk Level
 
-Với thao tác cấp quyền mới có rủi ro cao, nếu thiếu bằng chứng bắt buộc thì quyết định nên là từ chối. Đây là fail closed ở đúng điểm cấp quyền.
+For high-risk new privilege grants, if mandatory evidence is missing, the decision should be deny. That is fail-closed at the exact authorization point.
 
-Tuy nhiên, fail closed không tự có nghĩa mọi phiên đang hoạt động phải bị đóng tức thì. Việc xử lý phiên cần xét hạn quyền, khả năng quan sát, yêu cầu thu hồi và tác động vận hành. Nếu kiểm soát bắt buộc của một phiên không còn đáp ứng được, hành vi kết thúc hoặc hạn chế phiên phải được xác định trước.
+However, fail-closed does not automatically mean every running session must drop instantly. Session handling must weigh grant lifetime, observability, revocation requirements, and operational impact. If a session's mandatory control can no longer be met, termination or restriction behavior must be predefined.
 
-Có thể cho phép một số chức năng ít rủi ro tiếp tục, chẳng hạn xem trạng thái hệ thống hoặc đọc inventory snapshot có nhãn thời điểm. Không suy rộng quyền này sang lấy bí mật, mở phiên hay gia hạn đặc quyền.
+Low-risk functions may be permitted to continue, such as viewing system status or reading timestamped inventory snapshots. Do not extrapolate this permission to retrieving secrets, opening sessions, or extending privileges.
 
-### 7.2. Break-glass phải tránh phụ thuộc vòng
+### 7.2. Break-Glass Must Avoid Circular Dependencies
 
-Một thiết kế khẩn cấp không hữu ích nếu mọi bước của nó đều cần directory đang lỗi. Ví dụ, tài khoản khẩn cấp lưu trong vault nhưng người lấy tài khoản và cả người phê duyệt đều chỉ đăng nhập qua cùng directory.
+An emergency design is useless if every step relies on the failed directory. For instance, emergency accounts sit in the vault, yet both the requester and approver can only log in via that same directory.
 
-Đường break-glass cần được thiết kế và kiểm thử như một luồng độc lập trong phạm vi sự cố đã xác định. Nó có thể sử dụng một nguồn xác thực khẩn cấp hoặc cơ chế truy cập cục bộ được sản phẩm hỗ trợ, nhưng vẫn cần bảo vệ credential, xác minh người sử dụng, giới hạn tài nguyên và lưu bằng chứng.
+Break-glass paths must be designed and tested as independent flows within a defined incident scope. They may use an emergency auth source or product-supported local access mechanism, while still protecting credentials, verifying users, scoping resources, and capturing evidence.
 
-Độc lập với directory không có nghĩa độc lập với mọi thành phần. Nếu đường khẩn cấp vẫn cần vault, khóa giải mã, MFA, hệ thống phê duyệt hoặc mạng quản trị, các phụ thuộc đó phải xuất hiện trong bản đồ và kịch bản kiểm thử.
+Independence from the directory does not mean independence from all components. If the emergency path still needs the vault, decryption keys, MFA, approval system, or management network, those dependencies must appear in the map and test scenarios.
 
-Một hợp đồng break-glass cần quy định rõ:
+A break-glass contract must specify:
 
-- Ai được kích hoạt và điều kiện sự cố nào cho phép kích hoạt.
-- Cách xác minh danh tính và phê duyệt khi các kênh bình thường bị lỗi.
-- Tài nguyên, quyền và thời hạn tối đa của lần sử dụng.
-- Cách bảo vệ, ghi nhận và chuyển tiếp bằng chứng khi hệ thống log trung tâm chưa truy cập được.
-- Cách thu hồi phiên, thay credential và kiểm tra lại tài khoản sau sự cố.
+- Who may activate it and what incident conditions permit activation.
+- How identity and approval are verified when normal channels fail.
+- Resources, permissions, and maximum duration per use.
+- How evidence is protected, recorded, and forwarded when central logging is unreachable.
+- How sessions are revoked, credentials rotated, and accounts audited post-incident.
 
-Nếu dùng lưu log cục bộ tạm thời, cần giới hạn dung lượng, bảo vệ khỏi sửa đổi trong phạm vi khả năng của hệ thống và theo dõi thất thoát. Việc có file log không tự chứng minh bằng chứng toàn vẹn hoặc đầy đủ; phải xác minh chuỗi thu thập và đồng bộ sau phục hồi.
+If temporary local logging is used, bound capacity, protect against tampering within system capabilities, and track losses. Having a local log file does not by itself prove intact or complete evidence; verify the collection and post-recovery sync chain.
 
-### 7.3. Ví dụ chính sách diễn đạt được bằng máy
+### 7.3. Example Machine-Readable Policy
 
-Đoạn YAML dưới đây chỉ là mô hình học tập để mô tả ý định, không phải schema cấu hình của một sản phẩm PAM:
+The YAML below is solely a learning model expressing intent, not a configuration schema for any specific PAM product:
 
 ```yaml
 directoryDependencyPolicy:
@@ -271,159 +271,159 @@ directoryDependencyPolicy:
     requireAuditEvidence: true
 ```
 
-Điểm quan trọng là các quyết định được chia theo thao tác. Trường `allowCachedEvidenceDuringOutage: false` trong ví dụ không khẳng định mọi tổ chức phải dùng cùng chính sách; nó mô tả rõ lựa chọn của tình huống học tập này.
+The key point is that decisions are split per operation. The field `allowCachedEvidenceDuringOutage: false` in the example does not assert every organization must use the same policy; it explicitly states the choice in this learning scenario.
 
-## 8. Tài khoản dịch vụ và luân chuyển credential
+## 8. Service Accounts and Credential Rotation
 
-### 8.1. Tài khoản kết nối directory cũng là một phụ thuộc
+### 8.1. The Directory Connection Account Is Also a Dependency
 
-Nếu PAM dùng tài khoản dịch vụ để đọc directory, tài khoản đó cần quyền tối thiểu và phạm vi đọc phù hợp. Không cấp quyền quản trị miền chỉ để tránh lỗi truy vấn.
+If PAM uses a service account to read the directory, that account needs least privilege and appropriate read scope. Never grant domain admin rights merely to avoid query errors.
 
-Những sự cố cần đưa vào thiết kế gồm tài khoản bị khóa, bí mật hết hiệu lực, bí mật tại node PAM chưa được cập nhật hoặc chính sách directory thay đổi. Một lần kiểm tra TCP thành công sẽ không phát hiện các lỗi này.
+Failures to design for include locked accounts, expired secrets, outdated secrets on a PAM node, or directory policy changes. A successful TCP check will not detect these errors.
 
-Luân chuyển credential của tài khoản kết nối cần phối hợp giữa nguồn có thẩm quyền và các nơi sử dụng. Việc hỗ trợ hai credential, khoảng chuyển tiếp hoặc cập nhật nguyên tử phụ thuộc vào sản phẩm; nếu không hỗ trợ, cần một quy trình chuyển đổi có kiểm thử và phương án phục hồi rõ ràng.
+Rotating the connection account's credential requires coordination between the authoritative source and all consumers. Dual-credential support, transition windows, or atomic updates depend on the product; if unsupported, define a tested cutover procedure and clear recovery plan.
 
-Không tạo vòng phụ thuộc trong đó PAM chỉ có thể đọc credential kết nối directory sau khi đã dùng chính credential đó để xác thực thao tác đọc. Cách tháo vòng phải dựa trên cơ chế bootstrap và bảo vệ khóa mà hệ thống hỗ trợ, với quyền truy cập vận hành được giới hạn.
+Avoid creating a circular dependency where PAM can only read the directory connection credential after using that very credential to authenticate the read. Breaking the cycle requires system-supported bootstrap and key protection mechanisms with restricted operational access.
 
-### 8.2. Xử lý kết quả không xác định của thao tác đổi mật khẩu
+### 8.2. Handling Uncertain Outcomes of Password Changes
 
-Luân chuyển tài khoản miền là một ví dụ có thay đổi trạng thái tại hệ thống bên ngoài vault:
+Domain account rotation is an example that mutates state outside the vault:
 
 ```text
-1. PAM yêu cầu directory đổi credential.
-2. Directory có thể đã áp dụng thay đổi.
-3. Kết nối bị ngắt trước khi PAM nhận kết quả.
-4. Vault chưa biết credential mới đã có hiệu lực hay chưa.
+1. PAM asks the directory to change the credential.
+2. The directory may have already applied the change.
+3. The connection drops before PAM receives the result.
+4. The vault does not yet know whether the new credential took effect.
 ```
 
-Nếu retry mù hoặc ghi lại giá trị cũ vào vault, hệ thống có thể làm tăng mức lệch trạng thái. Cần phân biệt “thao tác thất bại chắc chắn” với “kết quả chưa xác định”.
+Blindly retrying or writing the old value back to the vault can worsen state skew. Distinguish "confirmed failed operation" from "uncertain outcome."
 
-Quy trình nên đánh dấu job cần đối soát, ngăn các lần luân chuyển xung đột và xác minh trạng thái bằng cơ chế được hỗ trợ. Credential chỉ được cung cấp trở lại theo kết quả đối soát đáng tin cậy và chính sách của hệ thống.
+Workflows should mark the job for reconciliation, prevent conflicting rotations, and verify state through supported mechanisms. Credentials should be served again only per trustworthy reconciliation outcomes and system policy.
 
-Khi phục hồi từ outage, không đồng loạt chạy lại mọi job bị trì hoãn. Cần giới hạn tốc độ, ưu tiên tài khoản quan trọng, tránh nhiều node cùng xử lý một tài khoản và theo dõi khóa tài khoản hoặc lỗi xác thực phát sinh.
+When recovering from an outage, do not launch all delayed jobs simultaneously. Rate-limit execution, prioritize critical accounts, avoid multiple nodes touching the same account, and monitor for account lockouts or auth errors.
 
-## 9. Quan sát để nhận biết sự cố đúng nguyên nhân
+## 9. Observability to Diagnose Root Cause Accurately
 
-### 9.1. Chỉ số theo từng lớp
+### 9.1. Metrics per Layer
 
-| Lớp quan sát | Ví dụ chỉ số | Giá trị chẩn đoán |
+| Observation Layer | Example Metrics | Diagnostic Value |
 |---|---|---|
-| Tên dịch vụ và kết nối | Tỷ lệ phân giải tên thành công, lỗi kết nối, độ trễ thiết lập | Phân biệt lỗi tìm endpoint và lỗi directory ứng dụng |
-| Xác thực dịch vụ | Tỷ lệ bind thành công, mã lỗi theo loại đã làm sạch | Phát hiện credential dịch vụ hoặc quyền kết nối có vấn đề |
-| Truy vấn | Độ trễ và tỷ lệ thành công theo thao tác, nguồn, site | Nhận biết lỗi tập trung tại một endpoint hoặc tuyến |
-| Dữ liệu | Tuổi snapshot và độ trễ đồng bộ có thể đo được | Phân biệt dữ liệu cũ với mất kết nối |
-| Quyết định PAM | Yêu cầu bị từ chối do thiếu phụ thuộc, grant mới, gia hạn | Đo tác động lên thao tác đặc quyền thực tế |
-| Phiên và vault | Phiên bị hạn chế, job rotation chờ đối soát | Phát hiện hậu quả kéo dài sau khi directory đã phục hồi |
-| Khẩn cấp | Lần kích hoạt break-glass, thời hạn, bằng chứng thiếu | Kiểm soát việc sử dụng đường phục hồi |
+| Naming and connectivity | Name resolution success rate, connect errors, handshake latency | Distinguish endpoint discovery from directory app errors |
+| Service auth | Bind success rate, sanitized error codes by category | Spot service credential or bind permission issues |
+| Queries | Latency and success rate by operation, source, site | Identify issues isolated to one endpoint or route |
+| Data | Snapshot age and measurable sync lag | Distinguish stale data from lost connectivity |
+| PAM decisions | Requests denied due to missing dependency, new grants, renewals | Measure impact on real privileged operations |
+| Sessions and vault | Restricted sessions, rotation jobs awaiting reconciliation | Spot lingering consequences after directory recovers |
+| Emergency | Break-glass activations, durations, missing evidence | Control usage of recovery paths |
 
-Đừng đánh đồng tỷ lệ đăng nhập thành công với độ sẵn sàng directory. Người dùng nhập sai mật khẩu có thể làm giảm tỷ lệ đó dù directory hoạt động bình thường. Ngược lại, cache có thể làm nhiều đăng nhập thành công trong khi directory đã mất kết nối.
+Do not equate login success rate with directory availability. Users mistyping passwords lower that rate even when the directory works normally. Conversely, caches may keep logins succeeding even after directory connectivity has dropped.
 
-Ví dụ một chỉ số nghiệp vụ có thể là tỷ lệ yêu cầu JIT hợp lệ về đầu vào hoàn thành bước kiểm tra directory trong deadline. Mẫu số, cách nhận diện yêu cầu hợp lệ và cách loại trừ yêu cầu giả lập phải được định nghĩa trước; nếu không, số liệu giữa các đợt kiểm thử sẽ không so sánh được.
+An example business SLI could be the fraction of input-valid JIT requests completing the directory check within deadline. The denominator, how valid requests are identified, and exclusion of synthetic probes must be predefined; otherwise metrics across test runs are incomparable.
 
-### 9.2. Log cần hỗ trợ tương quan
+### 9.2. Logs Must Support Correlation
 
-Mỗi quyết định nên có correlation ID để nối log ở cổng PAM, bộ đánh giá quyền, connector và cổng phiên. Những trường hữu ích có thể gồm nguồn danh tính, loại thao tác, endpoint hoặc site, lớp lỗi, thời gian quan sát dữ liệu, việc dùng cache và quyết định cuối cùng.
+Each decision should carry a correlation ID linking logs across the PAM portal, authorization evaluator, connectors, and session gateways. Useful fields include identity source, operation type, endpoint or site, error class, data observation timestamp, cache usage, and final outcome.
 
-Chỉ lưu thông tin cần thiết, kiểm soát quyền đọc và hạn lưu log. Có thể dùng định danh nội bộ hoặc giá trị đã được xử lý thay cho dữ liệu nhận dạng trực tiếp khi phù hợp. Không dùng nhãn metric có số lượng giá trị không giới hạn như mỗi username hoặc mỗi session ID.
+Store only necessary details, control read access, and enforce log retention. Use internal identifiers or sanitized values rather than raw PII where appropriate. Never use unbounded-cardinality labels such as every username or session ID as metric dimensions.
 
-### 9.3. Cảnh báo theo ảnh hưởng
+### 9.3. Alerting by Impact
 
-Cảnh báo “một replica mất kết nối” có thể là cảnh báo dự phòng. Cảnh báo “mọi đường kiểm tra quyền tại site A đã thất bại” có mức tác động khác. Cảnh báo “quyết định cấp mới đang dùng dữ liệu quá hạn” là vấn đề kiểm soát quyền ngay cả khi người dùng chưa báo lỗi.
+An alert that "one replica lost connection" may be a redundancy warning. An alert that "all authorization paths at site A failed" carries a different impact. An alert that "new grant decisions are using expired data" is an access-control issue even if users have not filed tickets yet.
 
-Một dashboard HA của PAM nên cho thấy đồng thời trạng thái directory, tuổi dữ liệu, quyết định suy giảm và tác động lên phiên hoặc rotation. Chỉ hiển thị số node PAM đang chạy sẽ che mất phần lớn rủi ro phụ thuộc.
+A PAM HA dashboard should display directory status, data age, degraded decisions, and impact on sessions or rotations simultaneously. Displaying only running PAM node counts hides most dependency risk.
 
-## 10. Kiểm thử lỗi trong môi trường cô lập
+## 10. Fault Testing in an Isolated Environment
 
-### 10.1. Điều kiện chuẩn bị
+### 10.1. Preparation Conditions
 
-Chuẩn bị tài khoản thử nghiệm, tài nguyên đích không có dữ liệu thật, nhóm directory riêng và đường thu thập bằng chứng. Ghi nhận chính sách đang áp dụng trước khi thử. Chỉ gây lỗi ở phạm vi được cấp quyền; các bài tập dưới đây không yêu cầu tắt directory sản xuất.
+Prepare test accounts, target resources without real data, a dedicated directory group, and evidence collection paths. Record active policies before testing. Inject faults only within authorized scope; the exercises below do not require shutting down production directories.
 
-Mỗi kịch bản cần có trạng thái ban đầu, cách mô phỏng lỗi, hành vi mong đợi, deadline, bằng chứng và điều kiện hoàn tác. Đồng hồ giữa các thành phần cần đủ nhất quán để so sánh timeline.
+Each scenario needs initial state, fault simulation method, expected behavior, deadline, evidence, and rollback conditions. Clocks across components must stay sufficiently synchronized to compare timelines.
 
-### 10.2. Ma trận kiểm thử gợi ý
+### 10.2. Suggested Test Matrix
 
-| Kịch bản | Điều cần quan sát | Tiêu chí đạt trong tình huống mẫu |
+| Scenario | What to Observe | Pass Criteria in Sample Scenario |
 |---|---|---|
-| Một endpoint ngừng phản hồi | Chuyển endpoint và tổng thời gian thao tác | Dùng đúng nguồn danh tính, hoàn thành hoặc từ chối trong deadline |
-| Site PAM mất mọi đường đến directory | Quyết định cho đăng nhập, JIT và gia hạn | Không cấp mới khi thiếu bằng chứng bắt buộc; trả lỗi phụ thuộc có tương quan |
-| Directory phản hồi chậm | Hàng đợi, timeout, retry và tài nguyên PAM | Tải được giới hạn, yêu cầu không treo vô hạn |
-| Tài khoản bind mất hiệu lực | Kết quả kiểm tra TCP so với truy vấn thực | Phát hiện lớp lỗi dịch vụ, không quy lỗi hàng loạt cho mật khẩu người dùng |
-| Endpoint có trust không hợp lệ | Quyết định kết nối và log | Không tự hạ mức xác minh để tiếp tục |
-| Một replica chưa nhận thay đổi nhóm | Quyền mới sau thu hồi tại nguồn | Hành vi đúng giới hạn độ mới và cửa sổ thu hồi đã công bố |
-| Cache quá hạn khi mất mạng | Thời hạn bằng chứng và quyết định JIT | Cache không tự được gia hạn do có truy cập |
-| Phiên đang chạy khi directory lỗi | Tái đánh giá, gia hạn và khả năng giám sát | Tuân thủ chính sách phiên đã duyệt, không tự mở rộng quyền |
-| Ngắt kết nối giữa job rotation | Trạng thái vault, đích và job | Nhận diện kết quả chưa xác định, đối soát trước khi xử lý tiếp |
-| Directory phục hồi | Tải dồn, đối soát, quyền đã thu hồi | Không chạy ồ ạt backlog, không khôi phục quyền cũ ngoài ý muốn |
-| Break-glass khi mất directory | Độc lập phụ thuộc, hạn quyền và audit | Truy cập trong phạm vi được duyệt và có đủ bằng chứng, hậu kiểm |
+| One endpoint stops responding | Endpoint switchover and total op time | Uses right identity source; completes or denies within deadline |
+| PAM site loses all paths to directory | Login, JIT, and renewal decisions | No new grants without mandatory evidence; returns correlated dependency error |
+| Directory responds slowly | Queues, timeouts, retries, PAM resources | Load bounded; requests do not hang indefinitely |
+| Bind account becomes invalid | TCP check vs actual query results | Detects service-layer failure; does not blame user passwords en masse |
+| Endpoint has invalid trust | Connection decision and logs | Does not downgrade verification to proceed |
+| Replica has not received group change | New privileges after source revocation | Behavior within published freshness bounds and revocation window |
+| Cache expires during network outage | Evidence lifetime and JIT decision | Cache does not auto-extend on reads |
+| Running session during directory outage | Re-evaluation, renewal, monitoring | Complies with approved session policy; no privilege expansion |
+| Disconnect mid-rotation job | Vault, target, and job state | Recognizes uncertain outcome; reconciles before proceeding |
+| Directory recovers | Surge load, reconciliation, revoked access | No backlog stampede; no unintended restoration of old access |
+| Break-glass during directory loss | Dependency independence, scoped rights, audit | Access within approved bounds with complete evidence and post-review |
 
-Kiểm thử lỗi phải bao gồm cả lỗi trả về ngay và lỗi không phản hồi. Hai kiểu này có thể tạo kết quả rất khác về timeout, hàng đợi và chuyển endpoint.
+Fault testing must include both immediate errors (connection refused) and non-responsive hangs (packet drop). These two failure modes can yield very different timeout, queuing, and endpoint-switching behavior.
 
-### 10.3. Bài tập đo cửa sổ thu hồi
+### 10.3. Revocation Window Measurement Exercise
 
-Thực hiện với danh tính thử nghiệm và một quyền có thể kiểm chứng:
+Execute with a test identity and a verifiable privilege:
 
-1. Cấp nhóm thử nghiệm đủ điều kiện yêu cầu JIT, xác nhận luồng bình thường.
-2. Ghi các mốc lấy dữ liệu và cấp quyền ở PAM.
-3. Loại tài khoản khỏi nhóm tại nguồn có thẩm quyền, ghi thời điểm và bằng chứng.
-4. Lần lượt kiểm tra yêu cầu mới qua các node hoặc site PAM theo kế hoạch.
-5. Mô phỏng việc một site chỉ đọc được replica hoặc cache cũ.
-6. Đo lần cuối quyền mới còn được cấp và lần đầu nó bị từ chối ổn định.
-7. Kiểm tra riêng phiên tồn tại trước thu hồi, không dùng kết quả phiên để thay thế phép đo cấp quyền mới.
-8. Hoàn tác dữ liệu thử nghiệm và lưu kết quả đã làm sạch thông tin nhạy cảm.
+1. Assign the test group eligible for a JIT request and confirm normal flow.
+2. Record data fetch and authorization timestamps in PAM.
+3. Remove the account from the group at the authoritative source, recording time and evidence.
+4. Test new requests sequentially across planned PAM nodes or sites.
+5. Simulate one site reading only an old replica or stale cache.
+6. Measure the last time the new privilege was still granted and the first time it was consistently denied.
+7. Check sessions existing prior to revocation separately; do not use session results as a substitute for measuring new grant issuance.
+8. Revert test data and save sanitized results.
 
-Nếu không đo được độ mới của replica, kết quả phải nêu rõ điều đó. Không kết luận “thu hồi tức thì” từ một lần thử thành công trên một node.
+If replica freshness cannot be measured, state that clearly in the results. Do not conclude "instant revocation" from one successful test on a single node.
 
-## 11. Runbook xử lý sự cố directory ảnh hưởng PAM
+## 11. Runbook for Directory Incidents Affecting PAM
 
-### Giai đoạn 1: Xác định phạm vi
+### Phase 1: Determine Scope
 
-Xác định site, loại danh tính và thao tác bị ảnh hưởng. Kiểm tra xem directory, nhà cung cấp định danh, đường mạng, DNS, tài khoản bind hay trust là lớp lỗi đầu tiên. So sánh luồng người dùng mới, phiên hiện có, JIT và rotation để tránh gom mọi lỗi vào một nguyên nhân.
+Identify affected sites, identity types, and operations. Determine whether the directory, identity provider, network path, DNS, bind account, or trust was the first failing layer. Compare new user logins, existing sessions, JIT requests, and rotations to avoid lumping every symptom into one cause.
 
-Ưu tiên dùng các kiểm tra đọc ít tác động. Không liên tục thử credential người dùng thật để kiểm tra dịch vụ và không ghi secret vào công cụ chẩn đoán.
+Prefer low-impact read checks. Never repeatedly test real user credentials to probe service health, and never record secrets in diagnostic tools.
 
-### Giai đoạn 2: Duy trì chế độ đã được duyệt
+### Phase 2: Maintain Approved Operating Mode
 
-Kích hoạt chế độ suy giảm nếu có điều kiện áp dụng. Giữ các giới hạn cấp quyền mới, thời hạn bằng chứng và phiên. Nếu cần break-glass, dùng quy trình chuyên biệt đã kiểm thử với người chịu trách nhiệm và bằng chứng tương ứng.
+Activate degraded mode if entry conditions apply. Uphold limits on new grants, evidence lifetimes, and sessions. If break-glass is required, use the dedicated tested procedure with accountable owners and corresponding evidence.
 
-Việc sửa sự cố không bao gồm tự ý tắt MFA, bỏ kiểm tra chứng thư, cho phép mọi nhóm hoặc kéo dài token để giảm lỗi. Những thay đổi đó làm thay đổi cơ chế cấp quyền và cần được xử lý như một thay đổi chính sách có thẩm quyền.
+Incident remediation does not include arbitrarily disabling MFA, skipping certificate checks, allowing all groups, or extending tokens to reduce errors. Such changes alter the authorization model and must be handled as authorized policy changes.
 
-### Giai đoạn 3: Phục hồi kết nối và xác minh dữ liệu
+### Phase 3: Restore Connectivity and Verify Data
 
-Khôi phục đường dịch vụ, kiểm tra đúng nguồn danh tính, quyền truy vấn và các điều kiện trust. Sau đó xác minh dữ liệu nhóm, trạng thái tài khoản và các thay đổi thu hồi phát sinh trong thời gian gián đoạn.
+Restore service paths, verify correct identity source, query permissions, and trust conditions. Then verify group data, account status, and revocation changes that occurred during the outage.
 
-Một health check xanh chưa đủ để mở lại mọi luồng. Cần kiểm thử một thao tác nghiệp vụ đại diện và kiểm tra các bằng chứng đang được dùng có đúng độ mới.
+A green health check is not enough to reopen all flows. Test a representative business operation and check that evidence being used meets freshness bounds.
 
-### Giai đoạn 4: Đối soát phần tồn đọng
+### Phase 4: Reconcile Backlog
 
-Đối soát job rotation có kết quả chưa xác định, yêu cầu JIT hết hạn, các quyền đã cấp, phiên đang chạy và log cục bộ. Không tự khôi phục một snapshot vault cũ để sửa lỗi xác thực nếu chưa biết credential thực tế ở directory.
+Reconcile rotation jobs with uncertain outcomes, expired JIT requests, issued grants, running sessions, and local logs. Never restore an old vault snapshot to fix auth errors without knowing actual credentials in the directory.
 
-Chạy backlog theo tốc độ giới hạn, kiểm soát một chủ sở hữu cho mỗi job thay đổi trạng thái và giám sát lỗi khóa tài khoản. Thu hồi đường break-glass sau khi luồng thông thường đã được xác minh, thay credential theo quy trình và hoàn tất hậu kiểm.
+Drain backlogs at a rate-limited pace, enforce a single owner per state-mutating job, and watch for account lockouts. Revoke break-glass paths after normal flows are verified, rotate credentials per procedure, and complete post-incident review.
 
-### Giai đoạn 5: Ghi nhận bằng chứng cải tiến
+### Phase 5: Record Evidence for Improvement
 
-Lưu timeline gồm thời điểm lỗi bắt đầu, phát hiện, chuyển chế độ, phục hồi kết nối, phục hồi dữ liệu và hoàn tất đối soát. Ghi riêng thời gian hệ thống có thể trả lời với thời gian hệ thống đủ bằng chứng để cấp quyền an toàn.
+Save a timeline covering outage start, detection, mode transition, connectivity recovery, data recovery, and reconciliation completion. Record the time the system could respond separately from the time it had sufficient evidence to authorize safely.
 
-## 12. Tình huống tổng hợp
+## 12. Comprehensive Scenario
 
-Một tổ chức giả định có hai node PAM tại site A, một node tại site B và directory replica ở cả hai site. Chính sách mẫu yêu cầu kiểm tra trạng thái tài khoản và điều kiện nhóm cho mọi lần cấp JIT mới; không dùng cache trong outage để cấp đặc quyền mới.
+A hypothetical organization has two PAM nodes at site A, one node at site B, and directory replicas at both sites. Sample policy requires checking account status and group conditions for every new JIT grant; no cache usage during outages for new privileged grants.
 
-Trong sự cố, site A mất kết nối đến directory. Cổng PAM vẫn hiển thị trang đăng nhập vì các node ứng dụng còn hoạt động. Inventory snapshot vẫn xem được và có thời điểm quan sát. Các yêu cầu JIT mới tại A bị từ chối với mã lỗi phụ thuộc. Phiên đã tồn tại được xử lý theo chính sách phiên, còn yêu cầu gia hạn cần tái đánh giá nên không được tự chấp nhận.
+During an incident, site A loses connectivity to the directory. The PAM portal still renders the login page because application nodes remain up. Inventory snapshots remain viewable with observation timestamps. New JIT requests at A are denied with a dependency error code. Existing sessions are handled per session policy, while extension requests require re-evaluation and are not automatically accepted.
 
-Site B vẫn truy cập được directory, nhưng trước khi chuyển người dùng sang B, nhóm vận hành xác minh tuyến truy cập, năng lực, cùng nguồn danh tính và việc các thay đổi thu hồi đã được phản ánh đúng. Chuyển site không được biến thành cách dùng replica cũ để vượt qua việc tài khoản đã bị vô hiệu hóa.
+Site B can still reach the directory, yet before shifting users to B, the operations team verifies routing, capacity, matching identity source, and that revocations are accurately reflected. Switching sites must not turn into using a stale replica to bypass a disabled account.
 
-Một job luân chuyển tài khoản miền tại A bị ngắt sau khi gửi yêu cầu thay đổi. Job được đánh dấu cần đối soát thay vì retry ngay. Sau khi directory phục hồi, hệ thống xác minh credential thực tế, cập nhật trạng thái qua cơ chế được hỗ trợ, rồi mới tiếp tục lịch rotation.
+A domain-account rotation job at A is interrupted after sending the change request. The job is flagged for reconciliation instead of immediate retry. After directory recovery, the system verifies the actual credential, updates state via supported mechanisms, and only then resumes the rotation schedule.
 
-Bài học từ tình huống này là HA của PAM có ít nhất ba kết quả cần đo riêng: giao diện còn truy cập được, thao tác quản trị còn thực hiện được và quyết định đặc quyền còn đáp ứng yêu cầu kiểm soát. Chúng không luôn xảy ra đồng thời.
+The lesson from this scenario is that PAM HA has at least three outcomes to measure separately: interface still reachable, administrative operations still executable, and privileged decisions still meeting control requirements. They do not always happen together.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Vì sao thêm node PAM không xử lý được lỗi tài khoản bind dùng chung?
-2. Một truy vấn nhóm vừa thành công có chứng minh nhóm đã cập nhật tại mọi replica không?
-3. Vì sao lỗi directory không nên được ghi nhận nội bộ như mật khẩu người dùng sai?
-4. Cần biết những gì trước khi cho phép dùng cache để cấp JIT trong outage?
-5. Tại sao giữ phiên hiện có và cấp quyền mới phải có hai chính sách riêng?
-6. Đường break-glass nào vẫn thất bại nếu người phê duyệt chỉ đăng nhập qua directory đang lỗi?
-7. Khi yêu cầu đổi mật khẩu không có phản hồi, vì sao chưa thể kết luận thay đổi chưa xảy ra?
-8. Sau khi mọi endpoint đã xanh, những dữ liệu và trạng thái nào còn cần đối soát?
+1. Why does adding PAM nodes not fix a shared bind account failure?
+2. Does a single successful group query prove the group has updated across every replica?
+3. Why must a directory error not be logged internally as a wrong user password?
+4. What must be known before permitting cache usage to grant JIT during an outage?
+5. Why must preserving existing sessions and issuing new grants have two separate policies?
+6. Which break-glass path still fails if the approver can only log in through the failed directory?
+7. When a password change request gets no response, why can you not conclude the change did not happen?
+8. After all endpoints turn green, which data and states still require reconciliation?
 
-Để trả lời tốt, hãy dùng một thao tác PAM cụ thể, nêu nguồn bằng chứng, giới hạn độ mới, quyết định khi thiếu dữ liệu và cách xác minh tại hệ thống đích. Đó là nền tảng để biến directory dependency từ một giả định ẩn thành một phần có thể kiểm thử của kiến trúc HA.
+To answer well, pick a concrete PAM operation, state its evidence sources, freshness bounds, decision when data is missing, and verification method on the target system. That is the foundation for turning directory dependency from a hidden assumption into a testable part of HA architecture.

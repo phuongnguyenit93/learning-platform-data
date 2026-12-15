@@ -1,132 +1,132 @@
-# Password manager support: thiết kế luồng đăng nhập tương thích và an toàn
+# Password manager support: designing compatible and secure sign-in flows
 
-Password manager là công cụ giúp người dùng tạo, lưu, điền và đồng bộ thông tin đăng nhập. Công cụ có thể tích hợp trong trình duyệt, hệ điều hành, thiết bị di động hoặc hoạt động dưới dạng ứng dụng và tiện ích mở rộng độc lập. Khi được hỗ trợ tốt, password manager giúp người dùng sử dụng mật khẩu dài, duy nhất cho từng dịch vụ, giảm việc tái sử dụng mật khẩu và hạn chế lỗi nhập liệu.
+A password manager is a tool that helps users generate, store, fill, and sync sign-in credentials. It may be built into a browser, operating system, or mobile device, or run as a standalone application or extension. When properly supported, password managers help users adopt long, unique passwords per service, reduce password reuse, and minimize typing errors.
 
-Với hệ thống xác thực, hỗ trợ password manager là một phần của trải nghiệm đăng nhập an toàn. Một biểu mẫu không có nhãn rõ ràng, trường nhập liệu bị tạo động, autocomplete bị tắt, nút paste bị chặn hoặc luồng đăng nhập nhiều bước thiếu ngữ nghĩa có thể khiến công cụ không nhận diện được trường thông tin. Người dùng khi đó có xu hướng đặt mật khẩu dễ nhớ hơn, dùng lại mật khẩu hoặc lưu bí mật ở nơi kém an toàn.
+For authentication systems, supporting password managers is part of a secure sign-in experience. A form without clear labels, dynamically recreated inputs, disabled autocomplete, blocked paste, or multi-step sign-in flows lacking semantics can prevent the tool from recognizing fields. Users then tend to pick easier-to-remember passwords, reuse passwords, or store secrets in less secure places.
 
-Bài học này giải thích cách thiết kế biểu mẫu, luồng đăng ký, đăng nhập, đổi mật khẩu, MFA và passkey để các password manager phổ biến có thể hoạt động thuận lợi. Trọng tâm là giữ cho trình duyệt và công cụ quản lý mật khẩu nhận biết đúng ngữ cảnh, đồng thời bảo vệ ranh giới tin cậy, credential và phiên của hệ thống SECURITY_AUTHENTICATION_FUNDAMENTALS.
+This lesson explains how to design forms and flows for registration, sign-in, password change, MFA, and passkeys so common password managers work smoothly. The focus is on helping browsers and credential managers recognize context accurately while protecting trust boundaries, credentials, and sessions in **SECURITY_AUTHENTICATION_FUNDAMENTALS**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vai trò và giới hạn của password manager trong vòng đời credential.
-- Thiết kế biểu mẫu đăng nhập, đăng ký, đổi mật khẩu và khôi phục với ngữ nghĩa HTML phù hợp.
-- Sử dụng thuộc tính autocomplete, name, type và label đúng mục đích.
-- Cho phép tạo, dán, điền tự động và sử dụng mật khẩu dài, phức tạp hoặc có Unicode.
-- Tích hợp trải nghiệm password manager với MFA, OTP và passkey.
-- Nhận diện các thiết kế làm hỏng autofill hoặc khiến người dùng tiết lộ bí mật.
-- Kiểm thử khả năng tương thích trên trình duyệt, thiết bị di động và các luồng xác thực khác nhau.
-- Đánh giá trải nghiệm dựa trên khả năng hoàn thành tác vụ và bảo vệ người dùng, không dựa vào việc phát hiện họ đang dùng công cụ nào.
+- Explain the role and limitations of password managers in the credential lifecycle.
+- Design sign-in, registration, password change, and recovery forms with proper HTML semantics.
+- Use `autocomplete`, `name`, `type`, and `label` attributes for their intended purposes.
+- Allow generating, pasting, autofilling, and using long, complex, or Unicode passwords.
+- Integrate password manager experiences with MFA, OTP, and passkeys.
+- Identify designs that break autofill or cause users to expose secrets.
+- Test compatibility across browsers, mobile devices, and different authentication flows.
+- Evaluate the experience based on task completion and user protection rather than detecting which tool users run.
 
-## 1. Password manager là gì?
+## 1. What is a password manager?
 
-Password manager là phần mềm quản lý bí mật xác thực thay cho trí nhớ của người dùng. Tùy sản phẩm, nó có thể:
+A password manager is software that manages authentication secrets instead of relying on user memory. Depending on the product, it can:
 
-- Tạo mật khẩu ngẫu nhiên có độ dài và tập ký tự phù hợp.
-- Lưu username, password, địa chỉ website và metadata tài khoản.
-- Điền thông tin đăng nhập vào biểu mẫu.
-- Đồng bộ kho mật khẩu giữa các thiết bị.
-- Cảnh báo mật khẩu yếu, trùng lặp hoặc xuất hiện trong dữ liệu rò rỉ.
-- Lưu passkey, mã OTP, recovery code hoặc ghi chú bảo mật.
-- Hỗ trợ chia sẻ credential có kiểm soát trong nhóm hoặc gia đình.
+- Generate random passwords of appropriate length and character sets.
+- Store usernames, passwords, website addresses, and account metadata.
+- Fill sign-in credentials into forms.
+- Sync password vaults across devices.
+- Warn about weak, reused, or breached passwords.
+- Store passkeys, OTP codes, recovery codes, or secure notes.
+- Support controlled credential sharing within teams or families.
 
-Password manager có thể là tính năng tích hợp của trình duyệt, hệ điều hành, thiết bị di động hoặc ứng dụng của bên thứ ba. Một số công cụ dùng extension để nhận diện trường biểu mẫu; một số dựa vào cơ chế autofill của nền tảng. Cách hoạt động khác nhau, vì vậy website nên cung cấp ngữ nghĩa tiêu chuẩn thay vì phụ thuộc vào hành vi riêng của một nhà cung cấp.
+A password manager can be a built-in feature of a browser, OS, or mobile device, or a third-party application. Some tools use extensions to recognize form fields; others rely on platform autofill mechanisms. Implementations vary, so websites should provide standard semantics rather than depending on vendor-specific behaviors.
 
-### 1.1. Password manager nằm ở đâu trong ranh giới tin cậy?
+### 1.1. Where do password managers sit in the trust boundary?
 
-Một luồng điển hình:
+A typical flow:
 
-1. Người dùng mở website hoặc ứng dụng chính thức.
-2. Trình duyệt hoặc hệ điều hành nhận diện origin và biểu mẫu.
-3. Password manager chọn credential phù hợp với website và điền vào trường.
-4. Người dùng xác nhận đăng nhập.
-5. Ứng dụng gửi thông tin xác thực qua kênh TLS đến máy chủ.
-6. Máy chủ xác minh credential và tạo phiên hoặc trả kết quả xác thực.
+1. The user opens the official website or application.
+2. The browser or OS identifies the origin and the form.
+3. The password manager selects credentials matching the website and fills the fields.
+4. The user confirms sign-in.
+5. The app sends credentials over TLS to the server.
+6. The server verifies the credentials and creates a session or returns the authentication result.
 
-Password manager thường lưu bí mật ở kho riêng của người dùng hoặc dịch vụ đồng bộ của nhà cung cấp. Website không cần biết người dùng đang dùng sản phẩm nào và không được yêu cầu quyền truy cập vào kho đó.
+Password managers generally store secrets in the user’s private vault or the provider’s sync service. The website does not need to know which product the user uses and must never request access to that vault.
 
-Ranh giới quan trọng:
+Key boundaries:
 
-- Password manager kiểm soát việc lưu và điền credential ở phía người dùng.
-- Website kiểm soát origin, biểu mẫu, truyền dữ liệu, xác minh credential và tạo phiên.
-- Identity provider có thể thực hiện xác thực trong một origin riêng.
-- Trình duyệt và hệ điều hành quyết định cách hiển thị, gợi ý và điền thông tin.
-- Máy chủ phải giả định rằng mọi dữ liệu gửi lên đều không đáng tin cậy cho đến khi được xác minh.
+- The password manager controls saving and filling credentials on the user side.
+- The website controls the origin, forms, transport, credential verification, and session creation.
+- An identity provider may perform authentication on a separate origin.
+- The browser and OS decide how to display, suggest, and fill information.
+- The server must assume all submitted data is untrusted until verified.
 
-Không có cơ chế chuẩn đáng tin cậy để website xác định chính xác người dùng đang dùng password manager nào. Đừng xây dựng chính sách bảo mật dựa trên việc phát hiện extension, user-agent hoặc hành vi autofill.
+There is no reliable standard mechanism for a website to accurately identify which password manager a user uses. Do not build security policies based on extension detection, user-agent sniffing, or autofill behavior.
 
-### 1.2. Password manager giúp giảm rủi ro nào?
+### 1.2. Which risks do password managers reduce?
 
-| Rủi ro | Password manager hỗ trợ như thế nào | Giới hạn cần hiểu |
+| Risk | How password managers help | Limitations to understand |
 |---|---|---|
-| Tái sử dụng mật khẩu | Tạo và lưu mật khẩu riêng cho từng dịch vụ | Người dùng vẫn có thể tự chọn mật khẩu trùng hoặc không dùng công cụ |
-| Mật khẩu yếu | Tạo chuỗi ngẫu nhiên dài | Chính sách server vẫn phải chấp nhận mật khẩu tốt và không cắt ngắn |
-| Quên mật khẩu | Lưu và tìm lại credential | Mất quyền truy cập kho mật khẩu vẫn cần quy trình recovery của dịch vụ |
-| Phishing | Có thể gắn credential với website/origin và từ chối điền ở origin khác | Không phải công cụ nào cũng có cùng mức bảo vệ; người dùng vẫn có thể tự nhập vào trang giả |
-| Lỗi nhập liệu | Điền tự động và hỗ trợ paste | Biểu mẫu không có ngữ nghĩa hoặc luồng bất thường có thể làm autofill thất bại |
-| Rò rỉ mật khẩu | Một số công cụ cảnh báo mật khẩu bị lộ hoặc trùng | Không thay thế giám sát rò rỉ, MFA, bảo vệ server hoặc ứng phó sự cố |
+| Password reuse | Generate and store unique passwords per service | Users may still pick duplicate passwords manually or skip the tool |
+| Weak passwords | Generate long random strings | Server policy must still accept good passwords without truncation |
+| Forgotten passwords | Store and retrieve credentials | Losing vault access still requires the service’s recovery flow |
+| Phishing | Can bind credentials to website/origin and refuse to fill elsewhere | Not all tools offer equal protection; users can still type into fake pages |
+| Entry errors | Autofill and paste support | Non-semantic forms or unusual flows can break autofill |
+| Password breaches | Some tools warn about exposed or duplicate passwords | Does not replace breach monitoring, MFA, server hardening, or incident response |
 
-### 1.3. Password manager không thay thế xác thực phía máy chủ
+### 1.3. Password managers do not replace server-side authentication
 
-Máy chủ vẫn phải:
+The server must still:
 
-- Bảo vệ mật khẩu đã lưu bằng password hashing chuyên dụng, salt riêng và tham số phù hợp.
-- Giới hạn tốc độ đăng nhập và chống credential stuffing.
-- Xác minh MFA hoặc passkey theo policy.
-- Bảo vệ session cookie, token và CSRF.
-- Hỗ trợ đổi mật khẩu, thu hồi phiên và khôi phục tài khoản an toàn.
-- Không ghi mật khẩu hoặc token thô vào log.
+- Protect stored passwords using dedicated password hashing, unique salts, and appropriate parameters.
+- Rate-limit login attempts and defend against credential stuffing.
+- Verify MFA or passkeys according to policy.
+- Protect session cookies, tokens, and CSRF defenses.
+- Support secure password changes, session revocation, and account recovery.
+- Never write raw passwords or tokens to logs.
 
-Việc trình duyệt tự động điền một mật khẩu không làm cho mật khẩu đó đáng tin cậy hơn. Mọi credential đều phải được xác minh theo cùng chính sách ở phía server.
+Having a browser autofill a password does not make that password more trustworthy. Every credential must be verified under the same server-side policy.
 
-## 2. Nguyên tắc thiết kế để tương thích
+## 2. Design principles for compatibility
 
-Một website hỗ trợ password manager tốt thường có những đặc điểm sau:
+Websites that support password managers well typically share these traits:
 
-1. Dùng phần tử HTML chuẩn cho username và password.
-2. Đặt label hiển thị, name ổn định và autocomplete đúng ngữ cảnh.
-3. Giữ trường nhập liệu trong form có cấu trúc rõ ràng.
-4. Cho phép paste, autofill và mật khẩu dài.
-5. Không thay đổi giá trị người dùng nhập bằng cách trim, cắt chuỗi hoặc đổi ký tự ngoài policy đã công bố.
-6. Không dùng JavaScript để che giấu trường hoặc làm giả một input khác.
-7. Giữ origin đăng nhập ổn định và dễ nhận diện.
-8. Cho phép password manager hoạt động cùng MFA và passkey.
-9. Cung cấp thông báo lỗi hữu ích mà không tiết lộ tài khoản có tồn tại hay không.
-10. Kiểm thử với công cụ và nền tảng thực tế.
+1. Use standard HTML elements for username and password.
+2. Provide visible labels, stable `name` attributes, and context-accurate `autocomplete`.
+3. Keep inputs inside clearly structured forms.
+4. Allow pasting, autofill, and long passwords.
+5. Do not alter user-entered values by trimming, truncating, or changing characters outside published policy.
+6. Do not use JavaScript to hide fields or masquerade another input type.
+7. Keep the sign-in origin stable and recognizable.
+8. Allow password managers to work alongside MFA and passkeys.
+9. Provide helpful error messages without revealing whether an account exists.
+10. Test with real tools and platforms.
 
-### 2.1. Ngữ nghĩa quan trọng hơn mẹo riêng của từng công cụ
+### 2.1. Semantics matter more than tool-specific tricks
 
-Password manager có thể dùng nhiều tín hiệu để nhận diện trường:
+Password managers may use several signals to recognize fields:
 
-- Thuộc tính type.
-- Thuộc tính name và id.
-- Label liên kết với input.
-- Placeholder và nội dung xung quanh.
-- Thuộc tính autocomplete.
-- Vị trí trường trong form.
-- Origin, action và ngữ cảnh điều hướng.
-- Lịch sử credential đã lưu cho website.
+- The `type` attribute.
+- The `name` and `id` attributes.
+- Labels bound to the input.
+- Placeholders and surrounding text.
+- The `autocomplete` attribute.
+- Field position within the form.
+- Origin, action, and navigation context.
+- History of saved credentials for the website.
 
-Không nên phụ thuộc vào một tín hiệu đơn lẻ. Ví dụ, chỉ đặt placeholder “Password” nhưng không có label sẽ làm trải nghiệm truy cập kém và có thể khiến autofill khó nhận diện. Một trường có tên chung chung như field1 cũng không giúp trình duyệt hiểu vai trò.
+Never rely on a single signal. For example, setting only a “Password” placeholder without a label hurts accessibility and can confuse autofill. A generic field name like `field1` likewise fails to convey role to the browser.
 
-## 3. Thiết kế biểu mẫu đăng nhập
+## 3. Designing sign-in forms
 
-### 3.1. Dùng autocomplete đúng ngữ cảnh
+### 3.1. Use context-accurate autocomplete
 
-Với biểu mẫu đăng nhập, các giá trị phổ biến:
+Common values for sign-in forms:
 
-| Trường | Thuộc tính gợi ý | Mục đích |
+| Field | Suggested attribute | Purpose |
 |---|---|---|
-| Username hoặc email | autocomplete="username" | Cho biết đây là định danh dùng để đăng nhập |
-| Mật khẩu hiện tại | autocomplete="current-password" | Cho biết trường nhận mật khẩu đã có |
-| Mã OTP | autocomplete="one-time-code" | Cho phép nền tảng hỗ trợ gợi ý mã dùng một lần |
+| Username or email | `autocomplete="username"` | Indicates this is the identifier used to sign in |
+| Current password | `autocomplete="current-password"` | Indicates the field accepts an existing password |
+| OTP code | `autocomplete="one-time-code"` | Allows the platform to suggest one-time codes |
 
-Ví dụ:
+Example:
 
 ~~~html
 <form action="/login" method="post">
-  <label for="login-username">Email hoặc tên đăng nhập</label>
+  <label for="login-username">Email or username</label>
   <input
     id="login-username"
     name="username"
@@ -135,7 +135,7 @@ Ví dụ:
     required
   >
 
-  <label for="login-password">Mật khẩu</label>
+  <label for="login-password">Password</label>
   <input
     id="login-password"
     name="password"
@@ -144,64 +144,64 @@ Ví dụ:
     required
   >
 
-  <button type="submit">Đăng nhập</button>
+  <button type="submit">Sign in</button>
 </form>
 ~~~
 
-Nếu định danh bắt buộc là email, có thể dùng type="email" cùng autocomplete="username". Nếu người dùng có thể đăng nhập bằng username hoặc email, type="text" thường phù hợp hơn để không áp đặt định dạng email.
+If the identifier must be an email, `type="email"` with `autocomplete="username"` can be used. If users can sign in with either a username or an email, `type="text"` is usually more appropriate so email formatting is not enforced unnecessarily.
 
-### 3.2. Giữ form và trường nhập liệu ổn định
+### 3.2. Keep forms and input fields stable
 
-- Mỗi input cần id và name ổn định, có ý nghĩa.
-- Label phải liên kết với input bằng for và id.
-- Dùng type="password" cho trường mật khẩu.
-- Dùng một form đăng nhập rõ ràng, có nút submit thật.
-- Không đổi name hoặc id liên tục sau mỗi lần render.
-- Không tạo nhiều trường mật khẩu giả để đánh lừa autofill.
-- Không dùng hidden input chứa bản sao mật khẩu.
-- Không tách input khỏi form bằng JavaScript nếu không cần thiết.
-- Không thay giá trị input bằng một chuỗi đã mã hóa ở phía client rồi gửi lên, trừ khi đó là giao thức xác thực được thiết kế và phân tích riêng.
+- Each input needs a stable, meaningful `id` and `name`.
+- Labels must bind to inputs via `for` and `id`.
+- Use `type="password"` for password fields.
+- Use a clear sign-in form with a real submit button.
+- Do not rotate `name` or `id` on every render.
+- Do not create decoy password fields to trick autofill.
+- Do not store password copies in hidden inputs.
+- Do not detach inputs from the form via JavaScript unnecessarily.
+- Do not replace the input value with a client-encoded string before submission, unless part of a specifically designed and analyzed authentication protocol.
 
-Biểu mẫu có cấu trúc nhất quán giúp công cụ nhận biết trường và giảm lỗi khi người dùng đăng nhập bằng bàn phím, trình đọc màn hình hoặc autofill.
+Consistent form structure helps tools identify fields and reduces errors when users sign in with keyboards, screen readers, or autofill.
 
-### 3.3. Không chặn paste hoặc autofill
+### 3.3. Do not block paste or autofill
 
-Không vô hiệu hóa các hành vi sau:
+Do not disable the following behaviors:
 
-- Dán mật khẩu từ password manager.
-- Dán mật khẩu từ clipboard.
-- Chọn và điền credential do trình duyệt gợi ý.
-- Sử dụng bàn phím hoặc cơ chế autofill của hệ điều hành.
+- Pasting a password from a password manager.
+- Pasting a password from the clipboard.
+- Selecting and filling credentials suggested by the browser.
+- Using OS keyboards or autofill mechanisms.
 
-Không dùng sự kiện JavaScript để chặn paste, xóa giá trị vừa được autofill hoặc bắt người dùng gõ lại từng ký tự. Các hành vi này không làm password mạnh hơn và có thể khuyến khích người dùng chọn mật khẩu dễ nhớ.
+Do not use JavaScript events to block paste, clear autofilled values, or force character-by-character typing. These behaviors do not make passwords stronger and may push users toward memorable, weaker passwords.
 
-### 3.4. Tránh tắt autocomplete
+### 3.4. Avoid disabling autocomplete
 
-Không đặt autocomplete="off" cho trường username và password với mục đích ngăn password manager. Trình duyệt có thể vẫn cho phép lưu hoặc điền mật khẩu, nhưng cấu hình này làm mất tín hiệu ngữ nghĩa và có thể ảnh hưởng đến hỗ trợ truy cập.
+Do not set `autocomplete="off"` on username and password fields to block password managers. Browsers may still allow saving or filling passwords, but that configuration strips semantic signals and can harm accessibility.
 
-Hãy dùng giá trị cụ thể như username, current-password, new-password hoặc one-time-code tùy trường. Chỉ tắt autocomplete cho dữ liệu thực sự không nên được tự động gợi ý, sau khi đánh giá nhu cầu và hành vi trình duyệt.
+Use specific values such as `username`, `current-password`, `new-password`, or `one-time-code` depending on the field. Disable autocomplete only for data that genuinely should not be autosuggested, after evaluating requirements and browser behavior.
 
-### 3.5. Không cắt ngắn mật khẩu
+### 3.5. Do not truncate passwords
 
-Một số lỗi phổ biến:
+Common mistakes:
 
-- Đặt maxlength quá thấp.
-- Cắt chuỗi ở server theo giới hạn cũ.
-- Chỉ cho phép một nhóm ký tự nhỏ.
-- Loại bỏ khoảng trắng ở đầu hoặc cuối một cách âm thầm.
-- Chuyển chữ hoa thành chữ thường.
-- Tự chuẩn hóa Unicode không nhất quán.
-- Chặn ký tự được password manager tạo ra.
+- Setting `maxlength` too low.
+- Truncating strings on the server under legacy limits.
+- Allowing only a small character subset.
+- Silently stripping leading or trailing whitespace.
+- Converting uppercase to lowercase.
+- Inconsistently normalizing Unicode.
+- Blocking characters generated by password managers.
 
-Nếu giới hạn độ dài để bảo vệ tài nguyên, hãy chọn giới hạn đủ lớn, công bố rõ ràng và áp dụng nhất quán ở client lẫn server. Không được âm thầm cắt mật khẩu; người dùng có thể tưởng rằng hệ thống đã lưu đúng chuỗi trong khi server xác minh một chuỗi khác.
+If a length limit is needed to protect resources, choose a sufficiently generous limit, publish it clearly, and enforce it consistently on client and server. Never silently truncate passwords; users may assume the system stored the full string while the server verifies a different one.
 
-## 4. Thiết kế đăng ký và tạo mật khẩu mới
+## 4. Designing registration and new password creation
 
-Khi người dùng đăng ký hoặc đổi mật khẩu, password manager cần nhận ra đây là trường tạo credential mới để có thể đề xuất mật khẩu mạnh và lưu nó sau khi gửi form.
+When users register or change passwords, password managers must recognize that the fields create a new credential so they can suggest a strong password and save it upon submission.
 
-### 4.1. Dùng autocomplete="new-password"
+### 4.1. Use autocomplete="new-password"
 
-Ví dụ:
+Example:
 
 ~~~html
 <form action="/register" method="post">
@@ -214,7 +214,7 @@ Ví dụ:
     required
   >
 
-  <label for="new-password">Tạo mật khẩu</label>
+  <label for="new-password">Create password</label>
   <input
     id="new-password"
     name="password"
@@ -223,7 +223,7 @@ Ví dụ:
     required
   >
 
-  <label for="confirm-password">Nhập lại mật khẩu</label>
+  <label for="confirm-password">Confirm password</label>
   <input
     id="confirm-password"
     name="passwordConfirmation"
@@ -232,53 +232,53 @@ Ví dụ:
     required
   >
 
-  <button type="submit">Tạo tài khoản</button>
+  <button type="submit">Create account</button>
 </form>
 ~~~
 
-autocomplete="new-password" cho trình duyệt biết đây là trường tạo hoặc đặt mật khẩu mới. Nó giúp password manager phân biệt mật khẩu mới với mật khẩu hiện tại.
+`autocomplete="new-password"` tells the browser that this field is for creating or setting a new password. It helps password managers distinguish a new password from an existing one.
 
-### 4.2. Tránh quy tắc mật khẩu gây cản trở
+### 4.2. Avoid obstructive password rules
 
-Một chính sách tốt nên:
+A good policy should:
 
-- Chấp nhận mật khẩu dài và passphrase.
-- Cho phép các ký tự in được và khoảng trắng theo cách xử lý nhất quán.
-- Không bắt buộc các quy tắc tổ hợp ký tự tùy tiện nếu không có cơ sở rủi ro rõ ràng.
-- Kiểm tra mật khẩu phổ biến hoặc đã bị lộ bằng blocklist phù hợp.
-- Không yêu cầu đổi mật khẩu định kỳ nếu không có bằng chứng xâm phạm hoặc yêu cầu chính sách cụ thể.
-- Không đặt giới hạn tối đa quá thấp.
-- Không âm thầm thay đổi chuỗi người dùng nhập.
+- Accept long passwords and passphrases.
+- Allow printable characters and spaces with consistent handling.
+- Avoid arbitrary character-composition rules without a clear risk basis.
+- Check against common or breached passwords using an appropriate blocklist.
+- Avoid periodic password rotation without evidence of compromise or specific policy requirements.
+- Not set an overly low maximum length.
+- Not silently modify user-entered strings.
 
-Nếu hệ thống xử lý Unicode, cần định nghĩa rõ cách đo độ dài và cách xử lý encoding. Không tự ý normalize ở một tầng nhưng không normalize ở tầng khác. Cùng một chuỗi người dùng nhập phải được xử lý nhất quán trong đăng ký, đăng nhập, đổi mật khẩu và xác minh lại.
+If the system handles Unicode, clearly define how length is measured and how encoding is processed. Do not normalize in one layer and skip normalization in another. The exact user-entered string must be processed consistently across registration, sign-in, password change, and re-verification.
 
-### 4.3. Hiển thị yêu cầu trước khi người dùng tạo mật khẩu
+### 4.3. Show requirements before the user creates a password
 
-Cho người dùng biết yêu cầu trước khi password manager tạo mật khẩu. Nếu hệ thống có giới hạn ký tự hoặc độ dài đặc biệt, công bố ngay cạnh trường. Đừng chỉ hiển thị lỗi sau khi form gửi đi.
+Inform users of requirements before the password manager generates a password. If the system has special character or length limits, state them right next to the field. Do not wait until after form submission to display errors.
 
-Tốt nhất là tránh các giới hạn không cần thiết để password manager có thể tạo chuỗi mạnh theo cấu hình thông thường. Nếu có lý do kỹ thuật phải giới hạn, cần thử với các mật khẩu rất dài và các ký tự đặc biệt để chắc chắn client và server xử lý giống nhau.
+Ideally, avoid unnecessary restrictions so password managers can generate strong strings using standard defaults. If technical constraints force limits, test with very long passwords and special characters to ensure client and server behave identically.
 
-### 4.4. Trường xác nhận mật khẩu
+### 4.4. Password confirmation fields
 
-Một số password manager có thể điền cùng mật khẩu mới vào cả hai trường nếu chúng có ngữ nghĩa phù hợp. Trường xác nhận không nên là một bài kiểm tra chống bot hoặc buộc người dùng nhập lại bằng tay.
+Some password managers can fill the same new password into both fields when they have proper semantics. A confirmation field should not act as an anti-bot test or force manual re-entry.
 
-Nếu dùng trường xác nhận:
+If using a confirmation field:
 
-- Dùng autocomplete="new-password" cho cả hai trường.
-- Đặt label riêng và thông báo rõ khi hai giá trị không khớp.
-- Không hiển thị mật khẩu trong thông báo lỗi.
-- Không gửi hoặc lưu riêng bản xác nhận.
-- Không dùng JavaScript để cản trở việc điền tự động.
+- Use `autocomplete="new-password"` on both fields.
+- Provide a separate label and a clear error when values do not match.
+- Never echo the password in error messages.
+- Do not submit or store the confirmation separately.
+- Do not use JavaScript to block autofill.
 
-Có thể bỏ trường xác nhận nếu trải nghiệm, khả năng hiển thị mật khẩu và cơ chế sửa lỗi đã đủ tốt.
+A confirmation field can be omitted if the UX, password visibility toggle, and error recovery are already solid.
 
-## 5. Đổi mật khẩu và cập nhật credential
+## 5. Password changes and credential updates
 
-Luồng đổi mật khẩu thường có cả mật khẩu hiện tại và mật khẩu mới. Ngữ nghĩa autocomplete cần phản ánh chính xác:
+Password change flows usually include both the current password and a new password. Autocomplete semantics must reflect this accurately:
 
 ~~~html
 <form action="/account/password" method="post">
-  <label for="current-password">Mật khẩu hiện tại</label>
+  <label for="current-password">Current password</label>
   <input
     id="current-password"
     name="currentPassword"
@@ -287,7 +287,7 @@ Luồng đổi mật khẩu thường có cả mật khẩu hiện tại và m�
     required
   >
 
-  <label for="replacement-password">Mật khẩu mới</label>
+  <label for="replacement-password">New password</label>
   <input
     id="replacement-password"
     name="newPassword"
@@ -296,60 +296,60 @@ Luồng đổi mật khẩu thường có cả mật khẩu hiện tại và m�
     required
   >
 
-  <button type="submit">Cập nhật mật khẩu</button>
+  <button type="submit">Update password</button>
 </form>
 ~~~
 
-Máy chủ nên xác minh lại mật khẩu hiện tại hoặc yêu cầu step-up authentication theo mức rủi ro. Sau khi đổi mật khẩu:
+The server should re-verify the current password or require step-up authentication based on risk. After changing the password:
 
-- Cập nhật password verifier theo cơ chế an toàn.
-- Xem xét thu hồi các phiên và refresh token khác theo policy.
-- Gửi thông báo bảo mật qua kênh đã xác minh.
-- Không gửi mật khẩu mới trong email hoặc thông báo.
-- Cho người dùng kiểm tra thiết bị và phiên đang hoạt động.
-- Giữ recovery path khả dụng nếu người dùng mất password manager.
+- Update the password verifier securely.
+- Consider revoking other sessions and refresh tokens per policy.
+- Send a security notification via a verified channel.
+- Never include the new password in emails or notifications.
+- Let users review active devices and sessions.
+- Keep recovery paths available if the user loses their password manager.
 
-Đổi mật khẩu không tự động đảm bảo mọi phiên đã bị hủy. Session store và token service cần thực hiện hành động thu hồi tương ứng.
+Changing a password does not automatically guarantee all sessions are terminated. The session store and token service must perform the corresponding revocation.
 
-## 6. Khôi phục tài khoản và password manager
+## 6. Account recovery and password managers
 
-Password manager giúp người dùng tránh quên mật khẩu, nhưng dịch vụ vẫn phải hỗ trợ trường hợp người dùng mất thiết bị, quên master password, mất quyền truy cập kho đồng bộ hoặc không còn credential đã lưu.
+Password managers help prevent forgotten passwords, yet services must still support users who lose devices, forget their master password, lose access to synced vaults, or no longer have stored credentials.
 
-### 6.1. Phân biệt mất mật khẩu với mất kho mật khẩu
+### 6.1. Distinguish lost account passwords from lost password vaults
 
-Đây là hai sự cố khác nhau:
+These are two separate incidents:
 
-- **Mất mật khẩu của tài khoản:** người dùng cần xác minh quyền kiểm soát tài khoản theo recovery policy của dịch vụ.
-- **Mất quyền truy cập password manager:** người dùng cần khôi phục kho theo cơ chế của nhà cung cấp password manager.
+- **Lost account password:** the user must verify account control under the service’s recovery policy.
+- **Lost password manager access:** the user must recover their vault using the password manager provider’s mechanism.
 
-Website không thể khôi phục master password của một password manager bên ngoài. Website cũng không nên yêu cầu người dùng gửi master password, export vault hoặc chia sẻ toàn bộ kho credential để chứng minh danh tính.
+A website cannot recover an external password manager’s master password. Nor should a website ask users to submit their master password, export their vault, or share their entire credential store to prove identity.
 
-### 6.2. Thiết kế recovery không phụ thuộc một nhà cung cấp
+### 6.2. Design vendor-independent recovery
 
-- Cho phép người dùng dùng phương thức xác minh đã đăng ký và được policy chấp nhận.
-- Cung cấp recovery code hoặc phương thức dự phòng có thể lưu an toàn.
-- Không bắt buộc một password manager cụ thể.
-- Không dùng câu hỏi bảo mật dễ đoán làm yếu tố duy nhất.
-- Có thời gian chờ hoặc thông báo khi thay đổi yếu tố có rủi ro cao.
-- Thu hồi token khôi phục sau khi sử dụng.
-- Ghi audit event và thông báo cho chủ tài khoản.
-- Kiểm tra các phiên và yếu tố MFA sau khi recovery hoàn tất.
+- Let users authenticate with registered, policy-accepted verification methods.
+- Provide recovery codes or backup methods that can be stored safely.
+- Do not require a specific password manager.
+- Do not use guessable security questions as the sole factor.
+- Apply a waiting period or notifications for high-risk factor changes.
+- Revoke recovery tokens after use.
+- Log audit events and notify the account owner.
+- Review sessions and MFA factors after recovery completes.
 
-### 6.3. Recovery code và password manager
+### 6.3. Recovery codes and password managers
 
-Người dùng có thể lưu recovery code trong password manager, nhưng hệ thống nên cung cấp lựa chọn tải xuống hoặc ghi lại an toàn theo policy. Recovery code phải có entropy đủ lớn, hiển thị một lần khi tạo, lưu verifier an toàn ở server và vô hiệu hóa sau khi sử dụng.
+Users can save recovery codes in a password manager, but the system should offer safe download or recording options per policy. Recovery codes must have high entropy, be shown once at creation, have verifiers stored securely on the server, and be invalidated upon use.
 
-Không nên buộc người dùng lưu recovery code trong một sản phẩm cụ thể. Hãy giải thích rằng mã khôi phục là bí mật có quyền cao, cần bảo vệ như credential.
+Do not force users to store recovery codes in a specific product. Explain that recovery codes are high-privilege secrets requiring protection like credentials.
 
-## 7. Hỗ trợ MFA và OTP autofill
+## 7. Supporting MFA and OTP autofill
 
-Password manager và hệ điều hành có thể lưu hoặc gợi ý mã OTP. Trên nền tảng hỗ trợ, thuộc tính autocomplete="one-time-code" giúp nhận diện trường mã dùng một lần.
+Password managers and operating systems can store or suggest OTP codes. On supported platforms, `autocomplete="one-time-code"` helps identify one-time code fields.
 
-Ví dụ:
+Example:
 
 ~~~html
 <form action="/mfa/verify" method="post">
-  <label for="otp-code">Mã xác minh</label>
+  <label for="otp-code">Verification code</label>
   <input
     id="otp-code"
     name="oneTimeCode"
@@ -359,158 +359,158 @@ Ví dụ:
     pattern="[0-9]{6}"
     required
   >
-  <button type="submit">Xác minh</button>
+  <button type="submit">Verify</button>
 </form>
 ~~~
 
-Ví dụ trên minh họa mã sáu chữ số; độ dài và alphabet phải khớp với phương thức OTP thực tế. Không ép mọi loại mã MFA thành số sáu chữ số nếu giao thức hoặc nhà cung cấp dùng định dạng khác.
+The example illustrates a six-digit code; length and alphabet must match the actual OTP method. Do not force every MFA code type into six numeric digits if the protocol or provider uses a different format.
 
-### 7.1. Tránh giao diện OTP gây lỗi autofill
+### 7.1. Avoid OTP UIs that break autofill
 
-- Nếu mã gồm nhiều chữ số, ưu tiên một trường nhập liệu thay vì sáu ô tách rời.
-- Nếu thiết kế nhiều ô vì lý do UX, phải hỗ trợ paste toàn bộ mã và phân phối ký tự đúng thứ tự.
-- Không tự động submit ngay khi autofill đang điền từng ký tự nếu có nguy cơ gửi mã chưa đầy đủ.
-- Không xóa giá trị khi focus hoặc khi trình duyệt điền.
-- Không chặn bàn phím hoặc paste.
-- Cho phép nhập mã bằng bàn phím, paste và autofill.
-- Hiển thị thời hạn mã và cách yêu cầu mã mới.
-- Không ghi OTP vào log, analytics hoặc thông báo lỗi.
+- For multi-digit codes, prefer a single input field over six separate boxes.
+- If using multiple boxes for UX reasons, support pasting the whole code and distributing characters in order.
+- Do not auto-submit as autofill populates characters one by one if partial submission could occur.
+- Do not clear values on focus or during browser fill.
+- Do not block keyboard input or paste.
+- Allow entering codes via keyboard, paste, and autofill.
+- Display code expiration and how to request a new code.
+- Never write OTPs to logs, analytics, or error messages.
 
-### 7.2. MFA vẫn phải được xác minh ở server
+### 7.2. MFA must still be verified on the server
 
-Autofill chỉ là tiện ích nhập liệu. Server vẫn phải kiểm tra:
+Autofill is merely an input convenience. The server must still verify:
 
-- Mã đúng với tài khoản và giao dịch.
-- Mã còn hiệu lực theo cửa sổ thời gian.
-- Mã chưa được sử dụng nếu policy yêu cầu one-time.
-- Số lần thử và tốc độ gửi lại được giới hạn.
-- Trạng thái enrollment và recovery phù hợp.
-- Challenge gắn với đúng phiên hoặc giao dịch.
+- The code matches the account and transaction.
+- The code is valid within the time window.
+- The code has not been used if policy requires one-time use.
+- Attempt counts and resend rates are limited.
+- Enrollment and recovery states are valid.
+- The challenge is bound to the right session or transaction.
 
-Không xem việc password manager điền OTP là bằng chứng người dùng đã vượt qua MFA. Chỉ kết quả xác minh phía server mới có giá trị.
+Do not treat the fact that a password manager filled an OTP as proof the user passed MFA. Only server-side verification results count.
 
-## 8. Password manager và passkey
+## 8. Password managers and passkeys
 
-Passkey là credential mật mã khóa công khai, thường được tạo và lưu trong authenticator hoặc credential manager của nền tảng. Passkey có thể đồng bộ giữa các thiết bị theo cơ chế của nhà cung cấp hoặc được giữ trong security key.
+Passkeys are public-key cryptographic credentials typically created and stored in a platform authenticator or credential manager. Passkeys can sync across devices via provider mechanisms or reside on security keys.
 
-Password manager hiện đại có thể hỗ trợ cả mật khẩu và passkey. Website nên cho phép các phương thức này cùng tồn tại khi policy hỗ trợ.
+Modern password managers may support both passwords and passkeys. Websites should let these methods coexist when supported by policy.
 
-### 8.1. Thiết kế lựa chọn phương thức đăng nhập
+### 8.1. Designing sign-in method selection
 
-- Hiển thị rõ lựa chọn dùng passkey hoặc mật khẩu.
-- Dùng WebAuthn API và xử lý kết quả theo chuẩn.
-- Cho phép authenticator nền tảng, security key và cross-device authentication nếu được hỗ trợ.
-- Không buộc người dùng dùng một thương hiệu password manager hoặc một hệ điều hành.
-- Cung cấp fallback phù hợp với assurance policy.
-- Không hạ cấp âm thầm sang mật khẩu yếu hơn khi passkey thất bại.
-- Giải thích lỗi theo hướng dẫn người dùng có thể thực hiện.
+- Clearly display choices to use a passkey or a password.
+- Use the WebAuthn API and handle results per the standard.
+- Allow platform authenticators, security keys, and cross-device authentication if supported.
+- Do not lock users into a specific password manager brand or operating system.
+- Provide fallbacks aligned with the assurance policy.
+- Do not silently downgrade to a weaker password when a passkey fails.
+- Explain errors with actionable user guidance.
 
-### 8.2. Ngữ nghĩa và trải nghiệm passkey
+### 8.2. Passkey semantics and experience
 
-Passkey không phải trường mật khẩu. Không đặt passkey vào input password hoặc yêu cầu người dùng copy private key. Trình duyệt và hệ điều hành quản lý thao tác chọn authenticator, xác minh người dùng và trả về assertion.
+Passkeys are not password fields. Never put a passkey inside a password input or ask users to copy a private key. Browsers and operating systems manage authenticator selection, user verification, and returning assertions.
 
-Website cần:
+Websites must:
 
-- Gọi đúng WebAuthn flow và xác minh challenge.
-- Kiểm tra origin, RP ID, chữ ký và user verification theo policy.
-- Ràng buộc credential với đúng tài khoản trong enrollment.
-- Cho phép người dùng quản lý và thu hồi passkey.
-- Hỗ trợ nhiều authenticator hoặc phương thức recovery phù hợp.
-- Không coi một nhãn “đã dùng passkey” là bằng chứng đủ nếu assertion không được xác minh.
+- Invoke the proper WebAuthn flow and verify the challenge.
+- Validate origin, RP ID, signature, and user verification per policy.
+- Bind the credential to the right account during enrollment.
+- Allow users to manage and revoke passkeys.
+- Support multiple authenticators or suitable recovery methods.
+- Never treat a “used passkey” UI label as proof if the assertion is not verified.
 
-### 8.3. Password manager không đồng nghĩa passkey provider
+### 8.3. Password manager does not equal passkey provider
 
-Một password manager có thể lưu passkey, nhưng không phải mọi công cụ đều hỗ trợ mọi nền tảng hoặc cách đồng bộ. Trải nghiệm phải dựa trên khả năng của browser/platform API và thông báo lỗi rõ ràng, không giả định người dùng có một sản phẩm nhất định.
+A password manager might store passkeys, yet not every tool supports all platforms or sync mechanisms. The experience must rely on browser/platform API capabilities and clear error messaging rather than assuming users have a specific product.
 
-## 9. Origin, phishing và nhận diện website
+## 9. Origin, phishing, and website identification
 
-Một lợi ích của autofill theo origin là password manager có thể gợi ý credential cho website đã lưu. Điều này có thể giúp người dùng nhận ra trang đăng nhập giả mạo nếu công cụ không điền thông tin ở origin khác.
+One benefit of origin-scoped autofill is that password managers suggest credentials only for saved websites. This helps users spot phishing pages when the tool refuses to fill on a different origin.
 
-Tuy nhiên, website cần thiết kế để người dùng dễ xác định đúng origin:
+Still, websites should be designed so users can easily confirm the right origin:
 
-- Dùng domain đăng nhập ổn định và được công bố rõ.
-- Tránh chuyển qua nhiều domain không cần thiết.
-- Không nhúng biểu mẫu mật khẩu vào iframe từ origin không rõ.
-- Nếu dùng identity provider bên ngoài, giải thích rõ người dùng sẽ được chuyển đến domain nào.
-- Giữ TLS và hostname verification đúng.
-- Không yêu cầu người dùng nhập mật khẩu của website A vào form của website B.
-- Không yêu cầu copy credential sang trang khác để tiếp tục đăng nhập.
+- Use a stable, clearly published sign-in domain.
+- Avoid hopping across multiple unnecessary domains.
+- Do not embed password forms inside iframes from unclear origins.
+- If using an external identity provider, clearly explain which domain the user is being sent to.
+- Maintain proper TLS and hostname verification.
+- Never ask users to enter Website A’s password into a form on Website B.
+- Never ask users to copy credentials across pages to continue signing in.
 
-### 9.1. Luồng liên kết danh tính và domain của IdP
+### 9.1. Federated identity flows and IdP domains
 
-Với đăng nhập liên kết, người dùng có thể đi qua origin của ứng dụng, identity provider và callback. Password manager thường gắn credential với origin nơi người dùng nhập nó. Vì vậy:
+In federated login, users may traverse the application origin, identity provider, and callback. Password managers usually bind credentials to the origin where the user enters them. Therefore:
 
-- Nếu người dùng tạo credential trên domain IdP, họ có thể thấy credential được lưu dưới domain IdP.
-- Không nên cố ép password manager lưu cùng credential dưới nhiều origin bằng JavaScript.
-- Hướng dẫn domain phải chính xác và tránh gây nhầm lẫn.
-- Không nhận credential trực tiếp ở RP nếu thiết kế yêu cầu IdP xác thực.
-- Xác minh state, nonce, redirect URI và issuer trong callback.
+- If users create credentials on the IdP domain, they may see credentials saved under the IdP domain.
+- Do not try to force password managers to store the same credential across multiple origins with JavaScript.
+- Domain instructions must be accurate and avoid confusion.
+- Never accept credentials directly at the RP when the design requires IdP authentication.
+- Verify `state`, `nonce`, `redirect_uri`, and `issuer` in the callback.
 
-### 9.2. Tránh iframe chứa form đăng nhập
+### 9.2. Avoid iframes containing sign-in forms
 
-Autofill trong iframe có thể bị giới hạn theo trình duyệt, chính sách quyền hoặc origin. Iframe cross-origin còn làm ranh giới tin cậy phức tạp hơn.
+Autofill inside iframes may be restricted by browsers, permissions policies, or origins. Cross-origin iframes further complicate trust boundaries.
 
-Nếu có thể, dùng chuyển hướng đến trang đăng nhập chính thức của IdP thay vì nhúng trường mật khẩu từ domain khác. Nếu kiến trúc buộc phải dùng iframe, cần đánh giá origin, sandbox, permissions policy, clickjacking, autofill behavior và kiểm thử trên các nền tảng mục tiêu.
+Whenever possible, redirect to the IdP’s official sign-in page instead of embedding password fields from another domain. If architecture forces iframe usage, evaluate origin, sandbox, permissions policy, clickjacking, and autofill behavior, and test on target platforms.
 
-## 10. Tương thích trên thiết bị di động và ứng dụng native
+## 10. Compatibility on mobile devices and native apps
 
-Trên thiết bị di động, autofill có thể do hệ điều hành, trình duyệt hoặc password manager cung cấp. Trải nghiệm tốt cần tận dụng API chuẩn của nền tảng.
+On mobile devices, autofill may be provided by the OS, browser, or a password manager. Good experiences leverage standard platform APIs.
 
-### 10.1. Website trên trình duyệt di động
+### 10.1. Websites on mobile browsers
 
-- Giữ label và autocomplete chuẩn.
-- Dùng input type phù hợp để hiện bàn phím đúng.
-- Tránh layout làm trường bị che khi bàn phím hoặc autofill suggestion xuất hiện.
-- Đảm bảo nút submit không bị che hoặc quá nhỏ.
-- Không xóa focus khi người dùng chọn suggestion.
-- Kiểm thử ở chế độ xoay màn hình, zoom và kích thước chữ lớn.
-- Không phụ thuộc vào hover hoặc thao tác chuột.
+- Keep standard labels and autocomplete attributes.
+- Use appropriate input types so the right virtual keyboard appears.
+- Avoid layouts where fields are obscured when the keyboard or autofill suggestions open.
+- Ensure the submit button is neither covered nor too small.
+- Do not drop focus when the user selects a suggestion.
+- Test across screen rotations, zoom, and large font sizes.
+- Do not rely on hover or mouse interactions.
 
-### 10.2. Ứng dụng native
+### 10.2. Native applications
 
-Ứng dụng native cần khai báo semantic content type hoặc autofill hint tương ứng cho username, password, new password và one-time code. Tên API cụ thể tùy hệ điều hành và framework.
+Native apps must declare semantic content types or autofill hints for username, password, new password, and one-time codes. Exact API names depend on the OS and framework.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng API autofill chính thức của nền tảng.
-- Đánh dấu trường đúng loại thay vì chỉ đổi placeholder.
-- Không chặn paste hoặc accessibility action.
-- Không dùng WebView tự chế để thay thế trình quản lý credential của nền tảng nếu không có lý do rõ ràng.
-- Kiểm thử trên thiết bị thật và phiên bản OS được hỗ trợ.
-- Bảo vệ dữ liệu nhạy cảm trong log, crash report và analytics.
+- Use official platform autofill APIs.
+- Tag fields with the proper type rather than only changing placeholder text.
+- Do not block paste or accessibility actions.
+- Do not build custom WebViews to replace platform credential managers without clear justification.
+- Test on real devices and supported OS versions.
+- Protect sensitive data in logs, crash reports, and analytics.
 
-### 10.3. Ứng dụng hybrid và WebView
+### 10.3. Hybrid apps and WebViews
 
-WebView có thể không có cùng hành vi autofill với trình duyệt đầy đủ. Trước khi chọn giải pháp:
+WebViews may not share the same autofill behavior as full browsers. Before choosing a solution:
 
-- Kiểm tra khả năng autofill của phiên bản nền tảng mục tiêu.
-- Xác định credential được nhập ở origin nào.
-- Kiểm tra bridge JavaScript/native có vô tình đọc hoặc log mật khẩu không.
-- Không chuyển password qua deep link, query string hoặc clipboard để nối các màn hình.
-- Ưu tiên cơ chế đăng nhập hệ thống hoặc browser-based flow được nền tảng hỗ trợ khi phù hợp.
+- Check autofill capabilities on target platform versions.
+- Determine which origin receives the credentials.
+- Audit JavaScript/native bridges to ensure passwords are not inadvertently read or logged.
+- Never pass passwords through deep links, query strings, or the clipboard to bridge screens.
+- Prefer platform-supported system sign-in or browser-based flows when appropriate.
 
-## 11. Khả năng truy cập và trải nghiệm sử dụng
+## 11. Accessibility and user experience
 
-Hỗ trợ password manager cần đi cùng accessibility. Người dùng có thể dùng bàn phím, trình đọc màn hình, zoom, switch control hoặc công nghệ hỗ trợ khác.
+Password manager support must go hand in hand with accessibility. Users may rely on keyboards, screen readers, zoom, switch controls, or other assistive technologies.
 
-### 11.1. Label và thông báo
+### 11.1. Labels and announcements
 
-- Dùng label hiển thị cho mỗi trường.
-- Không chỉ dùng placeholder làm label.
-- Gắn lỗi với trường liên quan qua cơ chế hỗ trợ truy cập như aria-describedby.
-- Giữ focus hợp lý khi có lỗi.
-- Không thông báo mật khẩu hoặc OTP trong nội dung live region.
-- Dùng ngôn ngữ rõ ràng, ngắn gọn và có hướng dẫn sửa lỗi.
-- Đảm bảo trạng thái show/hide password có tên truy cập được.
+- Use visible labels for every field.
+- Never use placeholders alone as labels.
+- Bind errors to fields using accessibility mechanisms such as `aria-describedby`.
+- Maintain logical focus when errors occur.
+- Never announce passwords or OTPs inside live regions.
+- Use clear, concise language with instructions for fixing errors.
+- Ensure the show/hide password state has an accessible name.
 
-### 11.2. Nút hiển thị mật khẩu
+### 11.2. Password reveal button
 
-Nút show/hide có thể giúp người dùng kiểm tra giá trị vừa nhập. Hãy dùng button thật, có label rõ và không submit form ngoài ý muốn.
+A show/hide button helps users verify what they typed. Use a real `<button>`, give it a clear label, and prevent accidental form submission.
 
-Ví dụ:
+Example:
 
 ~~~html
-<label for="password">Mật khẩu</label>
+<label for="password">Password</label>
 <div class="password-field">
   <input
     id="password"
@@ -519,151 +519,151 @@ Ví dụ:
     autocomplete="current-password"
   >
   <button type="button" aria-pressed="false">
-    Hiện mật khẩu
+    Show password
   </button>
 </div>
 ~~~
 
-Ví dụ chỉ minh họa cấu trúc. Logic chuyển type phải giữ nguyên giá trị, focus và trạng thái trợ năng. Không gửi giá trị mật khẩu đến analytics khi người dùng bật hoặc tắt chế độ hiển thị.
+This example illustrates structure only. Type-switching logic must preserve input value, focus, and accessibility state. Never send password values to analytics when users toggle visibility.
 
-### 11.3. Không gây bất ngờ khi autofill
+### 11.3. Avoid surprises on autofill
 
-Một số biểu mẫu dùng màu nền hoặc style riêng cho trường autofill. Đảm bảo text vẫn đọc được và không che nút, label hoặc thông báo. Không dùng script xóa giá trị chỉ vì trường có trạng thái autofill.
+Some forms apply custom background colors or styles to autofilled fields. Ensure text remains legible and does not cover buttons, labels, or messages. Never use scripts that clear values simply because a field is in an autofilled state.
 
-## 12. Bảo vệ clipboard và dữ liệu nhập
+## 12. Protecting the clipboard and entered data
 
-Clipboard là một kênh thuận tiện nhưng cũng có rủi ro. Hệ thống nên cho phép người dùng dán credential, đồng thời không tự sao chép hoặc lưu bí mật ngoài ý muốn.
+The clipboard is a convenient channel but carries risks. Systems should allow users to paste credentials while avoiding unintended copying or retention of secrets.
 
-- Không chặn paste password, OTP hoặc recovery code.
-- Không tự động copy mật khẩu sang clipboard khi người dùng không yêu cầu.
-- Nếu có nút copy recovery code, giải thích rõ và cho người dùng chủ động kích hoạt.
-- Không ghi nội dung clipboard vào log hoặc telemetry.
-- Không giữ bản sao credential trong biến toàn cục hoặc local storage không cần thiết.
-- Xóa dữ liệu nhạy cảm khỏi state/UI khi kết thúc tác vụ nếu phù hợp với kiến trúc.
-- Không yêu cầu người dùng paste mật khẩu vào chat hỗ trợ hoặc biểu mẫu bên ngoài origin chính thức.
+- Do not block pasting passwords, OTPs, or recovery codes.
+- Do not automatically copy passwords to the clipboard without user action.
+- If offering a copy button for recovery codes, explain it clearly and require explicit activation.
+- Never log clipboard contents or send them to telemetry.
+- Do not keep credential copies in global variables or local storage unnecessarily.
+- Clear sensitive data from state/UI when a task finishes if appropriate for the architecture.
+- Never ask users to paste passwords into support chat or forms outside the official origin.
 
-Đối với ứng dụng native, hành vi clipboard có thể khác nhau theo OS. Nếu sản phẩm cung cấp tính năng copy, cần đánh giá thời gian lưu clipboard, cảnh báo hệ điều hành và khả năng ứng dụng khác đọc dữ liệu.
+For native apps, clipboard behavior varies by OS. If providing copy features, evaluate clipboard retention, OS notifications, and whether other apps can read clipboard data.
 
-## 13. Bảo vệ server và giao thức khi hỗ trợ autofill
+## 13. Server and protocol protection when supporting autofill
 
-Hỗ trợ password manager không làm giảm yêu cầu bảo mật server. Một số nguyên tắc:
+Supporting password managers does not relax server-side security requirements. Key principles:
 
-### 13.1. Truyền dữ liệu
+### 13.1. Data transport
 
-- Chỉ gửi credential qua HTTPS/TLS.
-- Dùng POST cho form đăng nhập và không đặt mật khẩu trong URL.
-- Không đưa password, OTP, recovery code hoặc token vào query string.
-- Không gửi credential đến origin không được xác minh.
-- Bảo vệ CSRF theo kiến trúc session và cookie.
-- Không để redirect chuyển header Authorization hoặc dữ liệu nhạy cảm đến host ngoài dự kiến.
+- Send credentials only over HTTPS/TLS.
+- Use POST for login forms and never place passwords in URLs.
+- Never place passwords, OTPs, recovery codes, or tokens in query strings.
+- Never send credentials to unverified origins.
+- Enforce CSRF protection suited to the session and cookie architecture.
+- Never let redirects forward Authorization headers or sensitive data to unintended hosts.
 
-### 13.2. Xác minh và lưu trữ
+### 13.2. Verification and storage
 
-- Dùng password hashing chuyên dụng và tham số được quản lý.
-- Giới hạn tốc độ, phát hiện credential stuffing và bảo vệ thông tin đăng nhập.
-- Xử lý lỗi chung để tránh account enumeration.
-- Không log request body đăng nhập.
-- Không trả password hash, salt hoặc secret trong API.
-- Quản lý session rotation, idle timeout, absolute lifetime và logout.
-- Hỗ trợ thu hồi token/phiên khi credential bị thay đổi hoặc tài khoản có dấu hiệu bị chiếm.
+- Use dedicated password hashing with managed parameters.
+- Apply rate limiting, credential stuffing detection, and credential protection.
+- Handle errors generically to prevent account enumeration.
+- Never log login request bodies.
+- Never return password hashes, salts, or secrets in APIs.
+- Manage session rotation, idle timeout, absolute lifetime, and logout.
+- Support token/session revocation when credentials change or compromise is suspected.
 
-### 13.3. Chống brute force và credential stuffing
+### 13.3. Brute-force and credential stuffing defense
 
-Không dùng việc chặn paste, autofill hoặc password manager như biện pháp chống bot. Các biện pháp phù hợp nằm ở phía server và lớp chống lạm dụng:
+Do not use blocking paste, autofill, or password managers as an anti-bot measure. Appropriate defenses belong on the server and abuse-prevention layer:
 
-- Rate limit theo tài khoản, nguồn, thiết bị hoặc tín hiệu rủi ro.
-- Phát hiện nhiều lần thử credential trên nhiều tài khoản.
-- Theo dõi IP/ASN và hành vi mà không dựa vào một tín hiệu đơn lẻ.
-- Dùng MFA hoặc step-up theo rủi ro.
-- Giới hạn thông tin trong phản hồi lỗi.
-- Có quy trình xử lý tài khoản bị tấn công và thu hồi phiên.
+- Rate limit by account, source, device, or risk signals.
+- Detect high-volume credential attempts across multiple accounts.
+- Monitor IP/ASN and behavioral signals without relying on a single signal.
+- Apply risk-based MFA or step-up.
+- Limit information in error responses.
+- Maintain procedures for handling compromised accounts and revoking sessions.
 
-Không khóa tài khoản vĩnh viễn chỉ dựa vào số lần nhập sai dễ bị kẻ tấn công lợi dụng để gây từ chối dịch vụ.
+Never lock accounts permanently based solely on failed attempt counts, as attackers can exploit this to cause denial of service.
 
-## 14. Các lỗi UX thường làm password manager thất bại
+## 14. UX flaws that commonly break password managers
 
-| Lỗi thiết kế | Hệ quả | Cách sửa |
+| Design flaw | Consequence | Fix |
 |---|---|---|
-| autocomplete="off" trên password | Mất gợi ý ngữ nghĩa, có thể cản autofill ở một số môi trường | Dùng current-password hoặc new-password |
-| Chặn paste | Người dùng không thể dán mật khẩu mạnh | Cho phép paste và autofill |
-| maxlength quá thấp | Mật khẩu do manager tạo có thể bị cắt hoặc từ chối | Đặt giới hạn đủ lớn, nhất quán và được công bố |
-| Không có label | Khó truy cập và khó nhận diện trường | Thêm label liên kết với input |
-| name/id thay đổi liên tục | Công cụ khó nhận diện trường qua các lần render | Dùng name/id ổn định, có ý nghĩa |
-| Input tạo động hoặc bị thay thế sau autofill | Giá trị đã điền bị mất | Giữ input ổn định và không ghi đè state vô cớ |
-| Chia OTP thành nhiều ô không hỗ trợ paste | Mã tự điền không hoàn chỉnh | Dùng một trường hoặc xử lý paste toàn mã |
-| Dùng iframe cross-origin cho form mật khẩu | Autofill bị giới hạn, ranh giới tin cậy phức tạp | Dùng redirect đến origin xác thực chính thức nếu phù hợp |
-| Buộc nhập từng ký tự | Tăng lỗi và giảm khả năng dùng manager | Cho phép paste và autofill |
-| Tự trim hoặc biến đổi password | Mật khẩu được lưu khác với chuỗi người dùng dự kiến | Xử lý chuỗi nhất quán, không âm thầm biến đổi |
-| Chỉ hỗ trợ một password manager | Loại trừ người dùng trên nền tảng khác | Dựa trên HTML và API tiêu chuẩn |
-| Không hỗ trợ mật khẩu dài | Làm giảm lợi ích của mật khẩu ngẫu nhiên | Chấp nhận độ dài lớn và kiểm thử giới hạn |
+| `autocomplete="off"` on password | Loses semantic hints, may hinder autofill in some environments | Use `current-password` or `new-password` |
+| Blocking paste | Users cannot paste strong passwords | Allow paste and autofill |
+| Too-low `maxlength` | Manager-generated passwords get truncated or rejected | Set a generous, consistent, published limit |
+| Missing labels | Poor accessibility and poor field detection | Add labels bound to inputs |
+| Constantly changing `name`/`id` | Tools struggle to recognize fields across renders | Use stable, meaningful `name`/`id` |
+| Dynamically created or replaced inputs after autofill | Filled values are wiped | Keep inputs stable and avoid overwriting state arbitrarily |
+| Multi-box OTP without paste support | Incomplete autofilled codes | Use a single field or distribute full pasted codes |
+| Cross-origin iframe for password form | Restricted autofill, complex trust boundaries | Redirect to official auth origin when appropriate |
+| Forcing character-by-character typing | Increases errors and hinders managers | Allow paste and autofill |
+| Auto-trimming or altering passwords | Stored password differs from user-intended string | Process strings consistently without silent mutation |
+| Supporting only one password manager | Excludes users on other platforms | Rely on standard HTML and platform APIs |
+| Not supporting long passwords | Diminishes value of random passwords | Accept large lengths and test limits |
 
-## 15. Kiểm thử password manager support
+## 15. Testing password manager support
 
-Kiểm thử phải xác nhận hành vi thực tế, không chỉ xác nhận HTML có thuộc tính autocomplete.
+Testing must verify real behavior, not merely inspect whether HTML contains `autocomplete` attributes.
 
-### 15.1. Ma trận nền tảng
+### 15.1. Platform matrix
 
-Tối thiểu nên kiểm tra:
+At minimum, test:
 
-- Các trình duyệt desktop chính trong phạm vi hỗ trợ.
-- Trình duyệt di động trên iOS và Android.
-- Password manager tích hợp của trình duyệt hoặc hệ điều hành.
-- Ít nhất một password manager độc lập phổ biến nếu nhóm có điều kiện.
-- Ứng dụng native hoặc hybrid nếu sản phẩm có phiên bản tương ứng.
-- Trình duyệt ở chế độ riêng tư hoặc profile mới nếu đó là môi trường được hỗ trợ.
+- Major desktop browsers within your support scope.
+- Mobile browsers on iOS and Android.
+- Built-in browser or OS password managers.
+- At least one popular standalone password manager if the team has access.
+- Native or hybrid apps if the product ships them.
+- Private browsing or fresh profiles if those environments are supported.
 
-Không cần kiểm thử mọi sản phẩm trên thị trường. Hãy chọn ma trận đại diện theo nhóm người dùng và ghi rõ giới hạn tương thích.
+You do not need to test every product on the market. Pick a representative matrix matching your user base and document compatibility limits.
 
-### 15.2. Các luồng phải kiểm thử
+### 15.2. Flows that must be tested
 
-1. Đăng nhập bằng credential đã lưu.
-2. Đăng nhập bằng username/email và password được điền tự động.
-3. Tạo tài khoản và đề xuất mật khẩu mới.
-4. Đổi mật khẩu với current-password và new-password.
-5. Khôi phục mật khẩu và lưu credential mới.
-6. Điền mã OTP hoặc TOTP.
-7. Đăng nhập bằng passkey.
-8. Đăng nhập qua IdP bên ngoài và quay về callback.
-9. Chuyển đổi giữa nhiều tài khoản trên cùng origin.
-10. Đăng xuất và đăng nhập lại sau khi credential thay đổi.
-11. Paste mật khẩu dài, Unicode và ký tự đặc biệt.
-12. Hoàn thành luồng bằng bàn phím và công nghệ hỗ trợ.
+1. Sign in with saved credentials.
+2. Sign in with autofilled username/email and password.
+3. Create an account and suggest a new password.
+4. Change password with `current-password` and `new-password`.
+5. Recover password and save new credentials.
+6. Fill OTP or TOTP codes.
+7. Sign in with a passkey.
+8. Sign in via an external IdP and return to callback.
+9. Switch between multiple accounts on the same origin.
+10. Sign out and sign back in after credentials change.
+11. Paste long, Unicode, and special-character passwords.
+12. Complete flows via keyboard and assistive technologies.
 
-### 15.3. Test case và kết quả mong đợi
+### 15.3. Test cases and expected results
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected result |
 |---|---|---|
-| PM-01 | Trường username có autocomplete đúng | Trình duyệt nhận diện được trường định danh |
-| PM-02 | Trường đăng nhập có current-password | Manager có thể đề xuất credential đã lưu |
-| PM-03 | Form đăng ký có new-password | Manager có thể đề xuất mật khẩu mới |
-| PM-04 | Mật khẩu được paste | Giá trị không bị chặn hoặc xóa |
-| PM-05 | Mật khẩu dài hơn 64 ký tự | Không bị cắt nếu nằm trong giới hạn policy đã công bố |
-| PM-06 | Mật khẩu có Unicode hoặc khoảng trắng | Client/server xử lý nhất quán |
-| PM-07 | OTP được autofill | Giá trị được giữ nguyên và server xác minh đúng |
-| PM-08 | OTP được paste toàn bộ | Mã được nhập đúng thứ tự, không mất ký tự |
-| PM-09 | Password manager điền trước khi JS hydrate | Ứng dụng không ghi đè giá trị đã điền |
-| PM-10 | Có nhiều tài khoản cùng origin | Người dùng chọn được credential phù hợp |
-| PM-11 | Đăng nhập qua IdP khác origin | Người dùng hiểu domain nhận credential |
-| PM-12 | Người dùng bật/tắt show password | Focus, giá trị và accessibility được giữ đúng |
-| PM-13 | Đổi mật khẩu thành công | Manager có cơ hội cập nhật credential mới |
-| PM-14 | Đăng xuất sau khi đổi mật khẩu | Phiên cũ bị xử lý theo policy server |
-| PM-15 | Autofill không có sẵn | Người dùng vẫn có thể nhập thủ công và paste |
+| PM-01 | Username field has proper autocomplete | Browser recognizes identifier field |
+| PM-02 | Login field has `current-password` | Manager can suggest saved credentials |
+| PM-03 | Registration form has `new-password` | Manager can suggest a new password |
+| PM-04 | Password is pasted | Value is neither blocked nor cleared |
+| PM-05 | Password longer than 64 chars | Not truncated if within published policy limit |
+| PM-06 | Password with Unicode or spaces | Client/server handle consistently |
+| PM-07 | OTP is autofilled | Value preserved and verified properly by server |
+| PM-08 | Full OTP is pasted | Code entered in exact order without losing characters |
+| PM-09 | Manager fills before JS hydration | App does not overwrite filled values |
+| PM-10 | Multiple accounts on same origin | User can pick the intended credential |
+| PM-11 | Sign in via cross-origin IdP | User understands which domain receives credentials |
+| PM-12 | User toggles show password | Focus, value, and accessibility preserved |
+| PM-13 | Password change succeeds | Manager gets a chance to update the credential |
+| PM-14 | Sign out after password change | Old sessions handled per server policy |
+| PM-15 | Autofill unavailable | User can still enter manually and paste |
 
-### 15.4. Kiểm thử bảo mật bổ sung
+### 15.4. Additional security testing
 
-- Xác nhận form chỉ gửi credential đến origin chính thức.
-- Kiểm tra không có password/OTP trong URL, referrer, log hoặc analytics.
-- Kiểm tra XSS không thể đọc credential ngoài phạm vi thiết kế.
-- Kiểm tra CSRF và session fixation.
-- Kiểm tra rate limit không phụ thuộc vào việc người dùng gõ hay autofill.
-- Kiểm tra account enumeration và thông báo lỗi.
-- Kiểm tra token, cookie và recovery code không bị đưa vào telemetry.
-- Kiểm tra autofill không làm bỏ qua bước MFA hoặc step-up.
-- Kiểm tra redirect và iframe không làm rò rỉ credential.
+- Confirm forms submit credentials only to the official origin.
+- Verify no passwords/OTPs appear in URLs, referrers, logs, or analytics.
+- Test that XSS cannot read credentials outside design boundaries.
+- Test CSRF and session fixation.
+- Verify rate limiting does not depend on typing vs. autofill.
+- Test account enumeration and error messages.
+- Verify tokens, cookies, and recovery codes are excluded from telemetry.
+- Test that autofill does not bypass MFA or step-up steps.
+- Verify redirects and iframes do not leak credentials.
 
-## 16. Ví dụ kiểm tra tự động cho biểu mẫu
+## 16. Automated form check example
 
-Có thể dùng test DOM hoặc browser automation để kiểm tra các thuộc tính cơ bản. Ví dụ dưới đây minh họa một kiểm tra đơn giản bằng JavaScript trong môi trường test:
+DOM tests or browser automation can verify basic attributes. The JavaScript example below illustrates a simple check in a test environment:
 
 ~~~javascript
 const username = document.querySelector('input[name="username"]');
@@ -679,188 +679,187 @@ if (!password || password.type !== "password" ||
 }
 ~~~
 
-Đối với form đăng ký, kiểm tra trường password có autocomplete="new-password". Đối với MFA, kiểm tra one-time-code nếu đó là loại mã phù hợp.
+For registration forms, verify the password field has `autocomplete="new-password"`. For MFA, check `one-time-code` when appropriate.
 
-Test DOM không thể chứng minh rằng mọi password manager đều hoạt động. Cần kết hợp kiểm thử trình duyệt thật, thiết bị thật và các luồng end-to-end. Không tự động nhập một secret thật vào môi trường test; dùng tài khoản và credential giả lập.
+DOM tests alone cannot prove all password managers work. Combine them with real browsers, real devices, and end-to-end flows. Never hardcode real secrets into test environments; use mock accounts and credentials.
 
-## 17. Theo dõi chất lượng mà không xâm phạm quyền riêng tư
+## 17. Monitoring quality without invading privacy
 
-Có thể theo dõi chất lượng luồng đăng nhập qua các chỉ số tổng hợp:
+Sign-in quality can be monitored via aggregate metrics:
 
-- Tỷ lệ hoàn tất đăng nhập.
-- Tỷ lệ lỗi validation theo loại lỗi.
-- Tỷ lệ người dùng phải nhập lại do form reset.
-- Tỷ lệ hoàn tất đăng ký và đổi mật khẩu.
-- Tỷ lệ lỗi OTP hoặc timeout.
-- Tỷ lệ chuyển sang phương thức fallback.
-- Số lượng sự cố do credential bị gửi sai origin hoặc bị log.
-- Kết quả kiểm thử tương thích theo browser/version.
+- Login completion rate.
+- Validation error rate by error type.
+- Rate of users forced to re-enter due to form resets.
+- Registration and password change completion rates.
+- OTP error or timeout rates.
+- Fallback method switch rates.
+- Incident counts of credentials sent to wrong origins or logged.
+- Compatibility test outcomes by browser/version.
 
-Không cần ghi nhận người dùng đang dùng password manager nào. Tránh fingerprint extension, đọc danh sách extension hoặc thu thập thông tin kho mật khẩu. Không ghi giá trị password, OTP, recovery code hay token để phân tích UX.
+Do not record which password manager a user uses. Avoid extension fingerprinting, enumerating installed extensions, or collecting vault information. Never record password, OTP, recovery code, or token values for UX analysis.
 
-Nếu cần điều tra một lỗi autofill, hãy thu thập metadata không nhạy cảm như browser version, OS version, loại form, trạng thái lỗi và request ID. Chỉ thu thập dữ liệu cần thiết và tuân theo chính sách quyền riêng tư.
+If investigating an autofill bug, collect only non-sensitive metadata such as browser version, OS version, form type, error state, and request ID. Collect only necessary data in compliance with privacy policies.
 
-## 18. Quy trình review hỗ trợ password manager
+## 18. Password manager support review process
 
-### Bước 1 — Kiểm kê luồng credential
+### Step 1 — Inventory credential flows
 
-Liệt kê các trang và màn hình nhận username, password, OTP, recovery code hoặc passkey. Ghi rõ origin, loại client, phương thức xác thực và owner.
+List all pages and screens accepting usernames, passwords, OTPs, recovery codes, or passkeys. Record origin, client type, authentication method, and owner.
 
-### Bước 2 — Kiểm tra ngữ nghĩa biểu mẫu
+### Step 2 — Inspect form semantics
 
-Đối chiếu type, name, id, label, autocomplete, form action và phương thức gửi. Xác định trường nào bị tạo động, nằm trong iframe hoặc thay đổi sau khi autofill.
+Verify `type`, `name`, `id`, `label`, `autocomplete`, form `action`, and submission method. Identify dynamically created fields, iframe usage, or fields modified after autofill.
 
-### Bước 3 — Kiểm tra chính sách mật khẩu
+### Step 3 — Audit password policy
 
-Xem giới hạn độ dài, ký tự, Unicode, khoảng trắng, paste, password blocklist và cách xử lý chuỗi ở client/server. Xác nhận không có truncation hoặc normalization không nhất quán.
+Check length limits, character sets, Unicode, whitespace, paste, password blocklists, and client/server string handling. Confirm there is no silent truncation or inconsistent normalization.
 
-### Bước 4 — Kiểm tra luồng MFA, passkey và recovery
+### Step 4 — Inspect MFA, passkey, and recovery flows
 
-Đảm bảo OTP có autocomplete phù hợp, passkey dùng WebAuthn đúng chuẩn và recovery không phụ thuộc một nhà cung cấp password manager.
+Ensure OTPs use suitable autocomplete, passkeys follow standard WebAuthn, and recovery does not depend on one password manager vendor.
 
-### Bước 5 — Kiểm thử trên nền tảng mục tiêu
+### Step 5 — Test on target platforms
 
-Thực hiện ma trận browser, OS, native app và password manager. Ghi lại bước tái hiện, kết quả mong đợi, kết quả thực tế và giới hạn.
+Execute the matrix of browsers, OSes, native apps, and password managers. Record reproduction steps, expected results, actual results, and limitations.
 
-### Bước 6 — Kiểm tra bảo mật và quyền riêng tư
+### Step 6 — Check security and privacy
 
-Xác minh origin, TLS, CSRF, session, log redaction, rate limit, redirect và xử lý lỗi. Đảm bảo dữ liệu autofill không bị gửi sang telemetry.
+Verify origin, TLS, CSRF, sessions, log redaction, rate limits, redirects, and error handling. Confirm autofill data is not sent to telemetry.
 
-### Bước 7 — Khắc phục và xác minh lại
+### Step 7 — Remediate and re-verify
 
-Ưu tiên sửa ngữ nghĩa HTML, ổn định trường, cho phép paste/autofill và sửa giới hạn mật khẩu. Sau thay đổi, chạy lại test end-to-end và security regression test.
+Prioritize fixing HTML semantics, stabilizing fields, enabling paste/autofill, and fixing password limits. After changes, re-run end-to-end tests and security regression tests.
 
-## 19. Ví dụ tình huống: form đăng nhập không nhận password manager
+## 19. Scenario example: login form fails to trigger password manager
 
-Một nhóm triển khai form đăng nhập bằng JavaScript. Mỗi lần trang render, ứng dụng tạo lại input, đặt autocomplete="off" và chặn sự kiện paste để tránh người dùng nhập nhầm. Một số người dùng báo rằng password manager không đề xuất credential; người dùng khác thấy mật khẩu được điền rồi biến mất khi giao diện cập nhật.
+A team builds a login form in JavaScript. On every render, the app recreates the inputs, sets `autocomplete="off"`, and blocks paste events to prevent typos. Users report that password managers do not suggest credentials; others see passwords filled and then vanish when the UI updates.
 
-Cách review:
+How to review:
 
-1. Kiểm tra DOM sau khi trang hoàn tất render, không chỉ source template.
-2. Xác minh input có id, name và label ổn định không.
-3. Xác minh username dùng autocomplete="username".
-4. Xác minh password dùng autocomplete="current-password".
-5. Kiểm tra ứng dụng có thay input hoặc ghi đè state sau autofill không.
-6. Kiểm tra paste handler có chặn dữ liệu không.
-7. Kiểm tra giới hạn độ dài và xử lý Unicode.
-8. Kiểm thử lại với browser autofill và password manager độc lập.
-9. Xác minh credential chỉ gửi đến origin đăng nhập chính thức.
-10. Kiểm tra server vẫn xác minh mật khẩu, rate limit và session như trước.
+1. Inspect the DOM after full page render, not just the source template.
+2. Verify inputs have stable `id`, `name`, and bound labels.
+3. Verify username uses `autocomplete="username"`.
+4. Verify password uses `autocomplete="current-password"`.
+5. Check whether the app replaces inputs or overwrites state after autofill.
+6. Check whether paste handlers block input data.
+7. Check length limits and Unicode handling.
+8. Retest with browser autofill and a standalone password manager.
+9. Verify credentials are sent only to the official sign-in origin.
+10. Confirm the server still enforces password verification, rate limits, and session rules.
 
-Hướng khắc phục là giữ input ổn định, dùng ngữ nghĩa HTML đúng, bỏ chặn paste và không tắt autocomplete. Sau đó xác minh bằng các luồng đăng nhập, đổi mật khẩu và MFA. Không cần phát hiện tên password manager để giải quyết lỗi.
+The fix is to keep inputs stable, use proper HTML semantics, remove paste blocks, and avoid disabling autocomplete. Then verify across login, password change, and MFA flows. Detecting password manager names is unnecessary to resolve the issue.
 
-## 20. Ví dụ tình huống: password manager điền sai domain
+## 20. Scenario example: password manager fills on the wrong domain
 
-Người dùng được chuyển từ ứng dụng sang identity provider trên một domain khác. Họ thấy password manager không gợi ý credential đã lưu cho ứng dụng ban đầu và nghĩ rằng autofill bị lỗi.
+Users are redirected from an application to an identity provider on a different domain. They notice their password manager does not suggest credentials saved for the original application and think autofill is broken.
 
-Điều tra cần làm rõ:
+Investigation points:
 
-- Credential được tạo và lưu trên origin nào?
-- Trang hiện tại có phải origin chính thức của identity provider không?
-- Người dùng có đang nhập mật khẩu vào đúng bên phát hành credential không?
-- Có redirect ngoài dự kiến hoặc trang giả mạo không?
-- Luồng liên kết có thông báo rõ domain và tên nhà cung cấp không?
+- On which origin were the credentials created and saved?
+- Is the current page the official origin of the identity provider?
+- Is the user entering the password on the actual credential-issuing party?
+- Is there an unexpected redirect or a phishing page?
+- Does the federated flow clearly communicate the domain and provider name?
 
-Nếu IdP là bên xác thực, credential thường thuộc origin của IdP. Hướng dẫn người dùng phải giải thích đúng điều này. Không yêu cầu họ copy mật khẩu của ứng dụng vào form khác để “đồng bộ” password manager.
+If the IdP is the authenticating party, credentials usually belong to the IdP’s origin. User instructions must explain this accurately. Never tell users to copy the application’s password into another form to “sync” their password manager.
 
-## 21. Những anti-pattern cần loại bỏ
+## 21. Anti-patterns to eliminate
 
-- Chặn paste hoặc autofill vì muốn người dùng nhập mật khẩu bằng tay.
-- Tắt autocomplete trên mọi trường đăng nhập.
-- Dùng placeholder thay cho label.
-- Đặt giới hạn độ dài quá thấp hoặc cắt chuỗi âm thầm.
-- Ép mật khẩu chỉ gồm chữ và số.
-- Tự động trim hoặc đổi hoa/thường của mật khẩu.
-- Dùng JavaScript để chuyển password sang hidden field trước khi submit.
-- Thay input liên tục khiến giá trị autofill biến mất.
-- Chia OTP thành nhiều ô nhưng không hỗ trợ paste toàn mã.
-- Yêu cầu người dùng tiết lộ master password hoặc export vault.
-- Phát hiện extension hoặc fingerprint người dùng để cho phép đăng nhập.
-- Nhúng form credential vào iframe cross-origin không có mô hình tin cậy rõ.
-- Gửi credential trong URL, referrer, analytics hoặc log.
-- Coi autofill thành công là bằng chứng MFA hoặc xác thực đã hoàn tất.
-- Chỉ hỗ trợ một sản phẩm password manager.
+- Blocking paste or autofill to force manual password entry.
+- Setting `autocomplete="off"` on all login fields.
+- Using placeholders instead of labels.
+- Setting low length limits or silently truncating strings.
+- Forcing passwords to be alphanumeric only.
+- Automatically trimming or changing password casing.
+- Using JavaScript to copy passwords into hidden fields before submit.
+- Replacing inputs continuously so autofilled values disappear.
+- Splitting OTPs into multiple boxes without full-code paste support.
+- Asking users to reveal master passwords or export vaults.
+- Detecting extensions or fingerprinting users to permit sign-in.
+- Embedding credential forms in cross-origin iframes without a clear trust model.
+- Sending credentials in URLs, referrers, analytics, or logs.
+- Treating successful autofill as proof of MFA or completed authentication.
+- Supporting only a single password manager product.
 
-## 22. Checklist cho reviewer
+## 22. Reviewer checklist
 
-### Biểu mẫu và ngữ nghĩa
+### Forms and semantics
 
-- [ ] Username có label, name/id ổn định và autocomplete="username".
-- [ ] Mật khẩu đăng nhập có type="password" và autocomplete="current-password".
-- [ ] Mật khẩu mới có autocomplete="new-password".
-- [ ] OTP có autocomplete="one-time-code" khi phù hợp.
-- [ ] Form action và origin gửi credential là chính thức.
-- [ ] Input không bị thay thế hoặc xóa sau autofill.
-- [ ] Không dùng placeholder thay cho label.
+- [ ] Username has a label, stable `name`/`id`, and `autocomplete="username"`.
+- [ ] Login password has `type="password"` and `autocomplete="current-password"`.
+- [ ] New password has `autocomplete="new-password"`.
+- [ ] OTP has `autocomplete="one-time-code"` when appropriate.
+- [ ] Form `action` and credential submission origin are official.
+- [ ] Inputs are not replaced or cleared after autofill.
+- [ ] Placeholders are not used instead of labels.
 
-### Chính sách và nhập liệu
+### Policy and input handling
 
-- [ ] Paste và autofill được cho phép.
-- [ ] Không có maxlength quá thấp hoặc truncation âm thầm.
-- [ ] Mật khẩu dài, Unicode, ký tự đặc biệt và khoảng trắng được xử lý nhất quán.
-- [ ] Không tự trim, đổi hoa/thường hoặc normalize không nhất quán.
-- [ ] Yêu cầu mật khẩu được hiển thị trước khi tạo.
-- [ ] Nút show/hide có accessibility và không làm lộ dữ liệu qua telemetry.
+- [ ] Paste and autofill are allowed.
+- [ ] No overly low `maxlength` or silent truncation.
+- [ ] Long passwords, Unicode, special characters, and spaces are handled consistently.
+- [ ] No arbitrary trimming, case folding, or inconsistent normalization.
+- [ ] Password requirements are shown prior to creation.
+- [ ] Show/hide button is accessible and leaks no data to telemetry.
 
-### MFA, passkey và recovery
+### MFA, passkeys, and recovery
 
-- [ ] OTP autofill và paste hoạt động.
-- [ ] OTP vẫn được xác minh và giới hạn replay ở server.
-- [ ] Passkey dùng WebAuthn và xác minh challenge/origin/RP ID.
-- [ ] Người dùng có thể quản lý và thu hồi authenticator.
-- [ ] Recovery không phụ thuộc một password manager cụ thể.
-- [ ] Recovery code được bảo vệ và chỉ dùng theo policy.
-- [ ] Đổi mật khẩu xử lý phiên và refresh token theo chính sách.
+- [ ] OTP autofill and paste work.
+- [ ] OTPs remain verified and replay-protected on the server.
+- [ ] Passkeys use WebAuthn and validate challenge/origin/RP ID.
+- [ ] Users can manage and revoke authenticators.
+- [ ] Recovery does not depend on a specific password manager.
+- [ ] Recovery codes are protected and used per policy.
+- [ ] Password changes handle sessions and refresh tokens per policy.
 
-### Bảo mật và kiểm thử
+### Security and testing
 
-- [ ] Credential chỉ truyền qua TLS và không xuất hiện trong URL.
-- [ ] Log, tracing và analytics không chứa password, OTP hoặc recovery code.
-- [ ] Có kiểm thử browser, mobile, native/hybrid và công cụ đại diện.
-- [ ] Có test nhiều tài khoản, mật khẩu dài, Unicode và autofill trước/sau JavaScript hydration.
-- [ ] Có test CSRF, XSS, session fixation, rate limit và account enumeration.
-- [ ] Có ghi nhận giới hạn tương thích và bằng chứng kiểm thử.
+- [ ] Credentials travel only over TLS and never appear in URLs.
+- [ ] Logs, tracing, and analytics exclude passwords, OTPs, and recovery codes.
+- [ ] Tested across browsers, mobile, native/hybrid, and representative tools.
+- [ ] Tested with multiple accounts, long passwords, Unicode, and autofill before/after JS hydration.
+- [ ] Tested for CSRF, XSS, session fixation, rate limits, and account enumeration.
+- [ ] Compatibility limits and test evidence are documented.
 
-## 23. Tự kiểm tra kiến thức
+## 23. Knowledge self-check
 
-**Câu 1.** Vì sao trường mật khẩu đăng nhập nên dùng autocomplete="current-password"?
+**Q1.** Why should a login password field use `autocomplete="current-password"`?
 
-**Gợi ý:** Thuộc tính này cho trình duyệt biết đây là mật khẩu hiện tại đã có, giúp password manager phân biệt với trường tạo mật khẩu mới.
+**Hint:** This attribute tells the browser it is an existing password, helping password managers distinguish it from new-password creation fields.
 
-**Câu 2.** Vì sao chặn paste không phải là biện pháp tăng bảo mật?
+**Q2.** Why is blocking paste not a security improvement?
 
-**Gợi ý:** Nó làm người dùng khó sử dụng mật khẩu dài, ngẫu nhiên và duy nhất. Chống brute force và credential stuffing phải được thực hiện ở server.
+**Hint:** It makes it harder for users to adopt long, random, unique passwords. Brute-force and credential stuffing defenses belong on the server.
 
-**Câu 3.** Trường tạo mật khẩu mới nên dùng autocomplete nào?
+**Q3.** Which `autocomplete` should new-password creation fields use?
 
-**Gợi ý:** Dùng new-password để trình duyệt có thể đề xuất mật khẩu mới và cập nhật credential sau khi đăng ký hoặc đổi mật khẩu.
+**Hint:** Use `new-password` so browsers can suggest new passwords and update credentials after registration or password changes.
 
-**Câu 4.** Vì sao không nên âm thầm cắt mật khẩu ở server?
+**Q4.** Why should the server never silently truncate passwords?
 
-**Gợi ý:** Password manager có thể lưu chuỗi đầy đủ trong khi server chỉ xác minh phần bị cắt, gây lỗi đăng nhập và làm suy yếu tính nhất quán của credential.
+**Hint:** Password managers may save the full string while the server verifies only the truncated portion, causing sign-in failures and breaking credential consistency.
 
-**Câu 5.** Password manager điền OTP có thay thế bước xác minh MFA không?
+**Q5.** Does password manager OTP autofill replace MFA verification?
 
-**Gợi ý:** Không. Autofill chỉ hỗ trợ nhập liệu. Server vẫn phải xác minh mã, thời hạn, giao dịch và trạng thái replay.
+**Hint:** No. Autofill only assists data entry. The server must still verify the code, expiration, transaction, and replay state.
 
-**Câu 6.** Khi đăng nhập qua IdP ở domain khác, credential nên được lưu cho origin nào?
+**Q6.** When signing in via an IdP on a different domain, which origin should store the credentials?
 
-**Gợi ý:** Credential thuộc origin nơi người dùng thực sự xác thực. Website RP cần giải thích rõ domain IdP và không yêu cầu copy credential sang origin khác.
+**Hint:** Credentials belong to the origin where the user actually authenticates. The RP site should explain the IdP domain clearly and never ask users to copy credentials to another origin.
 
-**Câu 7.** Vì sao không nên phát hiện password manager bằng cách kiểm tra extension?
+**Q7.** Why should you avoid detecting password managers by probing extensions?
 
-**Gợi ý:** Không có cơ chế chuẩn đáng tin cậy; việc fingerprint extension xâm phạm quyền riêng tư và tạo lỗi tương thích. Hãy hỗ trợ chuẩn HTML và API nền tảng.
+**Hint:** There is no reliable standard mechanism; extension fingerprinting violates privacy and causes compatibility failures. Support standard HTML and platform APIs instead.
 
-## 24. Nguyên tắc cần ghi nhớ
+## 24. Key principles to remember
 
-1. Password manager là một phần của trải nghiệm xác thực an toàn vì nó giúp dùng credential mạnh và duy nhất.
-2. Dùng HTML semantics, label và autocomplete đúng ngữ cảnh để trình duyệt nhận diện biểu mẫu.
-3. Cho phép paste, autofill và mật khẩu dài; không âm thầm biến đổi hoặc cắt chuỗi.
-4. Hỗ trợ OTP và passkey theo chuẩn nền tảng, nhưng luôn xác minh ở server.
-5. Giữ origin đăng nhập rõ ràng để giảm nhầm lẫn và hỗ trợ chống phishing.
-6. Recovery phải hoạt động ngay cả khi người dùng mất password manager.
-7. Không phát hiện hoặc fingerprint password manager; không thu thập bí mật để đo UX.
-8. Kiểm thử luồng thực tế trên browser, mobile và các phương thức xác thực được hỗ trợ.
+1. Password managers are part of a secure authentication experience because they enable strong, unique credentials.
+2. Use HTML semantics, labels, and context-accurate autocomplete so browsers recognize forms.
+3. Allow paste, autofill, and long passwords; never silently alter or truncate strings.
+4. Support OTPs and passkeys via platform standards, while always verifying on the server.
+5. Keep sign-in origins clear to reduce confusion and help counter phishing.
+6. Recovery must work even when users lose access to their password manager.
+7. Do not detect or fingerprint password managers; never collect secrets to measure UX.
+8. Test real flows across browsers, mobile devices, and supported authentication methods.
 
-Một hệ thống hỗ trợ password manager tốt giúp người dùng đăng nhập dễ dàng bằng credential mạnh, cho phép họ kiểm soát kho bí mật của mình và giữ nguyên các kiểm tra xác thực ở phía server. Trải nghiệm thuận tiện và ranh giới tin cậy rõ ràng phải được thiết kế cùng nhau.
-
+A system with strong password manager support helps users sign in easily with strong credentials, keeps them in control of their secret vault, and preserves server-side authentication checks. Convenient UX and clear trust boundaries must be designed together.

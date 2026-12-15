@@ -1,65 +1,65 @@
-# IPv6 address management: quản lý địa chỉ, prefix và danh tính thiết bị
+# IPv6 Address Management: Managing Addresses, Prefixes, and Device Identity
 
-**IPv6 address management** là quá trình quy hoạch, cấp phát, ghi nhận, giám sát và thu hồi địa chỉ IPv6 cùng các **network prefix** trong suốt vòng đời hệ thống. So với IPv4, IPv6 không đơn giản chỉ là địa chỉ dài hơn: một interface có thể đồng thời sở hữu **link-local address, global unicast address, địa chỉ ULA, địa chỉ tạm thời**, và các địa chỉ ấy có thể được tạo theo nhiều cơ chế khác nhau.
+**IPv6 address management** is the process of planning, allocating, recording, monitoring, and reclaiming IPv6 addresses and **network prefixes** across a system's lifecycle. Compared to IPv4, IPv6 is not merely a longer address: a single interface can simultaneously hold a **link-local address, global unicast addresses, ULA addresses, and temporary addresses**, and those addresses can be generated through several distinct mechanisms.
 
-Vì vậy, khi một quản trị viên hỏi “thiết bị nào đang dùng địa chỉ này?”, câu trả lời không nhất thiết nằm trong **DHCP lease table**. Thiết bị có thể tự tạo địa chỉ bằng **Stateless Address Autoconfiguration (SLAAC)**; hệ điều hành có thể dùng nhiều địa chỉ nguồn theo thời gian; hoặc một router được **DHCPv6 Prefix Delegation** cấp nguyên một prefix để phân phối tiếp xuống mạng con.
+Consequently, when an administrator asks "which device is using this address?", the answer does not necessarily reside in a **DHCP lease table**. Devices can self-configure addresses using **Stateless Address Autoconfiguration (SLAAC)**; operating systems can rotate multiple source addresses over time; or a router can receive an entire delegated prefix via **DHCPv6 Prefix Delegation** to distribute downstream to subnetworks.
 
-Trong mô-đun **SECURITY_NETWORK_SECURITY**, quản lý địa chỉ IPv6 gắn trực tiếp với phân đoạn mạng, firewall, NAC, VPN, bảo vệ DNS, IDS/IPS và cloud networking. Một thiết kế tốt phải bảo đảm ba mục tiêu đồng thời: **đủ địa chỉ và định tuyến ổn định; chính sách truy cập đúng vùng; khả năng liên hệ địa chỉ với tài sản, người dùng và sự kiện bảo mật khi cần**.
+Within the **SECURITY_NETWORK_SECURITY** module, IPv6 address management ties directly into network segmentation, firewalls, NAC, VPNs, DNS protection, IDS/IPS, and cloud networking. A sound design must satisfy three goals concurrently: **sufficient addresses and stable routing; zone-accurate access policies; and the ability to correlate addresses with assets, users, and security events when needed**.
 
-> **Phạm vi:** Bài sử dụng các prefix dành cho tài liệu và mạng nội bộ giả định, không phải thông tin một hệ thống đang vận hành. Các lệnh kiểm tra chỉ được dùng trên thiết bị/lab có quyền quản trị. IPv6 có nhiều lựa chọn triển khai; không áp dụng một công thức DHCPv6/SLAAC duy nhất cho mọi hệ điều hành, thiết bị và nền tảng cloud.
+> **Scope:** This lesson uses documentation prefixes and hypothetical internal networks, not details of any live production system. Inspection commands apply solely to devices/labs you are authorized to administer. IPv6 offers multiple deployment choices; never force a single DHCPv6/SLAAC formula onto every OS, device, and cloud platform.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **link-local, global unicast, unique local, multicast và địa chỉ IPv6 tạm thời** theo phạm vi sử dụng.
-2. Thiết kế cây cấp phát **/48 → /56 → /64** cho tổ chức, chi nhánh và VLAN mà không nhầm ranh giới prefix.
-3. Giải thích **Router Solicitation (RS), Router Advertisement (RA), SLAAC, Duplicate Address Detection (DAD)** và trạng thái vòng đời địa chỉ.
-4. So sánh **SLAAC, DHCPv6 stateful, DHCPv6 stateless, DHCPv6 Prefix Delegation (PD)** và cấu hình tĩnh.
-5. Xây dựng mô hình **IP Address Management (IPAM)** kết hợp DNS, DHCPv6, switch, NAC, router và endpoint telemetry.
-6. Nhận diện nguy cơ **rogue RA, rogue DHCPv6, Neighbor Discovery spoofing, thay đổi prefix và chính sách IPv6 bị bỏ quên**.
-7. Kiểm thử từ phía client, gateway và hệ thống giám sát để xác minh **kết nối, phân giải DNS, cấp phát và quy trách nhiệm**.
+1. Distinguish **link-local, global unicast, unique local, multicast, and temporary IPv6 addresses** by scope of use.
+2. Design a **/48 → /56 → /64** allocation tree for an enterprise, branches, and VLANs without violating prefix boundaries.
+3. Explain **Router Solicitation (RS), Router Advertisement (RA), SLAAC, Duplicate Address Detection (DAD)**, and address lifecycle states.
+4. Compare **SLAAC, stateful DHCPv6, stateless DHCPv6, DHCPv6 Prefix Delegation (PD)**, and static configuration.
+5. Build an **IP Address Management (IPAM)** model integrating DNS, DHCPv6, switches, NAC, routers, and endpoint telemetry.
+6. Identify threats from **rogue RA, rogue DHCPv6, Neighbor Discovery spoofing, prefix changes, and overlooked IPv6 policies**.
+7. Test from client, gateway, and monitoring perspectives to verify **connectivity, DNS resolution, allocation, and attribution**.
 
-## 2. Những loại địa chỉ IPv6 cần biết
+## 2. IPv6 Address Types You Must Know
 
-IPv6 dùng địa chỉ **128 bit**, thường viết bằng tám nhóm hexa 16 bit phân cách bằng dấu hai chấm. Có thể rút gọn các nhóm 0 theo quy tắc chuẩn, nhưng không được tùy ý thay đổi giá trị prefix.
+IPv6 uses **128-bit** addresses, typically written as eight 16-bit hexadecimal groups separated by colons. Leading zeros and contiguous zero groups may be compressed per standard rules, without arbitrarily altering prefix boundaries.
 
-| Loại địa chỉ | Prefix hoặc cách nhận diện | Vai trò và lưu ý |
+| Address Type | Prefix or Identification | Role and Notes |
 |---|---|---|
-| **Link-local unicast** | Trong **fe80::/10**; phổ biến dùng prefix **fe80::/64** trên interface | Liên lạc trong một link, dùng cho Neighbor Discovery và next-hop; không định tuyến qua các router |
-| **Global Unicast Address (GUA)** | Phần lớn cấp phát Internet hiện nay nằm trong **2000::/3** | Dùng cho mạng được định tuyến theo chính sách; có GUA không đồng nghĩa được firewall cho truy cập Internet |
-| **Unique Local Address (ULA)** | **fc00::/7**, trong thực tế triển khai thường dùng nhánh **fd00::/8** với Global ID tự tạo theo quy tắc phù hợp | Dùng cho mạng nội bộ; không dành cho định tuyến công khai trên Internet |
-| **Multicast** | **ff00::/8** | Trao đổi một tới nhiều, bao gồm nhóm được ND và DHCPv6 dùng; IPv6 không dùng broadcast như IPv4 |
-| **Loopback** | **::1/128** | Giao tiếp với chính host |
-| **Unspecified** | **::/128** | Chỉ trạng thái chưa xác định địa chỉ trong những ngữ cảnh phù hợp; không phải địa chỉ cấp cho thiết bị |
-| **Documentation** | **2001:db8::/32** | Dùng trong ví dụ, sơ đồ và tài liệu; không dùng như prefix Internet vận hành |
+| **Link-local unicast** | Within **`fe80::/10`**; commonly uses **`fe80::/64`** on interfaces | On-link communication, used for Neighbor Discovery and next-hops; never routed across routers |
+| **Global Unicast Address (GUA)** | Most current Internet allocations lie in **`2000::/3`** | Routable per policy; holding a GUA does not mean firewalls allow Internet access |
+| **Unique Local Address (ULA)** | **`fc00::/7`**; deployments typically use **`fd00::/8`** with self-generated Global ID per rules | For internal networks; not intended for public Internet routing |
+| **Multicast** | **`ff00::/8`** | One-to-many delivery, including groups used by ND and DHCPv6; IPv6 has no IPv4-style broadcast |
+| **Loopback** | **`::1/128`** | Communication with the host itself |
+| **Unspecified** | **`::/128`** | Indicates absence of an assigned address in specific contexts; never assigned to a device |
+| **Documentation** | **`2001:db8::/32`** | Reserved for examples, diagrams, and docs; never used on operational Internet |
 
-**Không nên dùng “địa chỉ public” làm đồng nghĩa với “Internet có thể kết nối đến”.** GUA có thể là địa chỉ định tuyến được trong hệ thống, nhưng **firewall, security group, ACL, route, NAT64/proxy hoặc chính sách ứng dụng** vẫn quyết định khả năng truy cập.
+**Never treat "public address" as synonymous with "reachable from the Internet."** GUAs may be routable inside a system, yet **firewalls, security groups, ACLs, routes, NAT64/proxies, or application policies** still govern actual reachability.
 
-### Interface có thể sở hữu nhiều địa chỉ
+### An Interface Can Hold Multiple Addresses
 
 ~~~text
-Laptop (một interface Wi-Fi)
+Laptop (single Wi-Fi interface)
     |
     +-- fe80::...                   Link-local
     |
-    +-- 2001:db8:1200:100a::...    GUA ổn định trong prefix lab
+    +-- 2001:db8:1200:100a::...    Stable GUA in lab prefix
     |
-    +-- 2001:db8:1200:100a::...    GUA tạm thời khác
+    +-- 2001:db8:1200:100a::...    Separate temporary GUA
     |
-    +-- fd12:3456:789a:10::...     ULA nếu mạng công bố prefix ULA
+    +-- fd12:3456:789a:10::...     ULA if network advertises a ULA prefix
 ~~~
 
-Các địa chỉ có thể cùng tồn tại và có **preferred lifetime**, **valid lifetime** khác nhau. Một địa chỉ có thể còn hợp lệ cho kết nối cũ nhưng không còn được ưu tiên tạo kết nối mới. Vì vậy, hệ thống IPAM cần mô hình hóa quan hệ **một tài sản – nhiều địa chỉ – nhiều thời điểm**, không cố gán một máy với đúng một IPv6 vĩnh viễn.
+Addresses coexist with distinct **preferred lifetimes** and **valid lifetimes**. An address may remain valid for existing sessions while no longer preferred for new outbound connections. Therefore, IPAM must model a **one asset – many addresses – many timestamps** relationship instead of pinning one host to one permanent IPv6 address.
 
-## 3. Quy hoạch prefix: quản lý mạng thay vì đếm từng địa chỉ
+## 3. Prefix Planning: Managing Networks Instead of Counting Single Addresses
 
-Trong IPv6, đơn vị cần quản lý trước tiên thường là **prefix** chứ không phải từng địa chỉ host. Điều này giúp tách các vùng, cấp quyền định tuyến, lập bảng firewall, cấp phát cho chi nhánh và tự động hóa.
+In IPv6, the primary unit of governance is normally the **prefix** rather than individual host addresses. This simplifies zone separation, routing permissions, firewall tables, branch allocations, and automation.
 
-Một mô hình hay gặp:
+A common hierarchical model:
 
 ~~~text
-Tổ chức:       2001:db8:1200::/48
+Organization:  2001:db8:1200::/48
                    |
          +---------+---------+
          |                   |
@@ -71,152 +71,152 @@ Site B:  2001:db8:1200:2000::/56
          +-- 2001:db8:1200:1032::/64   Guest VLAN
 ~~~
 
-**Các địa chỉ 2001:db8 ở trên chỉ dùng cho ví dụ.** Trong mạng thực, prefix GUA phải đến từ nguồn cấp phát hợp lệ (nhà cung cấp, RIR theo điều kiện, cloud provider...) và được định tuyến tương ứng.
+**The `2001:db8` addresses above are strictly examples.** In live networks, GUA prefixes must come from legitimate allocations (ISP, RIR under policy, cloud provider, etc.) and be routed accordingly.
 
-### Vì sao /64 thường là đơn vị mạng host?
+### Why Is /64 Typically the Host Network Unit?
 
-SLAAC truyền thống cho địa chỉ unicast thường dùng prefix **/64** để host tạo Interface Identifier (IID) 64 bit. Rút subnet thành **/80, /112 hoặc /120** tùy tiện rồi kỳ vọng mọi hệ điều hành vẫn SLAAC bình thường là lỗi thiết kế thường gặp.
+Traditional SLAAC for unicast addresses relies on a **/64** prefix so hosts form a 64-bit Interface Identifier (IID). Arbitrarily shrinking subnets to **/80, /112, or /120** while expecting every OS to run SLAAC normally is a frequent design mistake.
 
-Một số trường hợp chuyên biệt có quy ước riêng, ví dụ **/127 trên liên kết router-to-router** theo các hướng dẫn kỹ thuật tương ứng. Đó **không phải mẫu mặc định** cho LAN có host SLAAC.
+Certain specialized cases have their own conventions—for instance, **/127 on router-to-router links** per relevant technical guidance. That is **not a default template** for LANs hosting SLAAC endpoints.
 
-### Kiểm tra ranh giới bit: /48, /56, /64
+### Checking Bit Boundaries: /48, /56, /64
 
-| Mức | Prefix mẫu | Phần nào đã cố định? | Cách dùng minh họa |
+| Level | Sample Prefix | Which Bits Are Fixed? | Illustrative Use |
 |---|---|---|---|
-| Tổ chức | **2001:db8:1200::/48** | Ba hextet đầu | Phân bổ toàn bộ không gian site |
-| Site A | **2001:db8:1200:1000::/56** | Ba hextet đầu + 8 bit cao của hextet thứ tư | Site A chứa các /64 có hextet thứ tư từ **1000 đến 10ff** |
-| VLAN Employee | **2001:db8:1200:100a::/64** | Bốn hextet đầu | Prefix mạng host |
-| VLAN Server | **2001:db8:1200:1014::/64** | Bốn hextet đầu | Prefix mạng host khác |
-| Site B | **2001:db8:1200:2000::/56** | Ba hextet đầu + 8 bit cao khác của hextet thứ tư | Site B không trùng Site A |
+| Organization | **`2001:db8:1200::/48`** | First three hextets | Allocates entire site space |
+| Site A | **`2001:db8:1200:1000::/56`** | First three hextets + high 8 bits of fourth hextet | Site A holds `/64`s with fourth hextet **`1000` to `10ff`** |
+| Employee VLAN | **`2001:db8:1200:100a::/64`** | First four hextets | Host network prefix |
+| Server VLAN | **`2001:db8:1200:1014::/64`** | First four hextets | Separate host network prefix |
+| Site B | **`2001:db8:1200:2000::/56`** | First three hextets + different high 8 bits of fourth hextet | Site B does not overlap Site A |
 
-Một **/48** có **65.536 prefix /64** về mặt toán học; mỗi **/56** có **256 prefix /64**. Đây là sức chứa phân đoạn lý thuyết, không có nghĩa mọi đơn vị đều cần dùng hết. Cách cấp phát thực tế phải dự trù **site, môi trường dev/test/prod, mạng khách, mạng IoT, DMZ, quản trị và tăng trưởng**.
+Mathematically, one **/48** holds **65,536 `/64` prefixes**; each **/56** holds **256 `/64` prefixes**. That is theoretical segmentation capacity, not a mandate to consume them all. Real allocations must leave headroom for **sites, dev/test/prod, guest networks, IoT, DMZ, management, and growth**.
 
-**Không tự suy diễn prefix từ VLAN ID:** Có thể chọn cách ánh xạ dễ nhớ, nhưng VLAN là khái niệm Layer 2 còn prefix IPv6 là Layer 3. Bảng quy hoạch phải là **nguồn sự thật** khi tạo route, RA, firewall và DNS.
+**Never infer prefixes blindly from VLAN IDs:** you may choose mnemonic mappings, yet VLAN is Layer 2 while IPv6 prefix is Layer 3. Your planning table must serve as the **source of truth** for routes, RAs, firewalls, and DNS.
 
-## 4. Các cơ chế cấu hình địa chỉ và phân phối prefix
+## 4. Address Configuration and Prefix Distribution Mechanisms
 
-| Cơ chế | Ai cấp hoặc tạo địa chỉ? | Vai trò của RA | Khi nào dùng? |
+| Mechanism | Who Assigns or Generates Address? | Role of RA | When Used? |
 |---|---|---|---|
-| **SLAAC** | Host tự sinh địa chỉ từ prefix được quảng bá trên link | Cần RA có Prefix Information Option phù hợp và cho phép tự cấu hình | LAN người dùng, mạng thiết bị hỗ trợ SLAAC |
-| **DHCPv6 stateful** | DHCPv6 server cấp địa chỉ theo yêu cầu và trạng thái lease | RA thường vẫn cung cấp thông tin default router/khả năng on-link | Mạng muốn quản lý cấp phát qua server, nếu client hỗ trợ |
-| **DHCPv6 stateless** | Địa chỉ thường từ SLAAC, DHCPv6 chỉ trả thông tin bổ trợ (như DNS) | RA và cờ điều khiển có thể báo host dùng dịch vụ bổ trợ | Mạng SLAAC cần cấu hình bổ sung |
-| **Static / cấu hình quản lý** | Quản trị viên hoặc automation đặt địa chỉ/prefix | Có thể nhận default route từ RA hoặc cấu hình riêng | Gateway, appliance, dịch vụ hạ tầng cần định danh ổn định |
-| **DHCPv6 Prefix Delegation** | Server ủy quyền một **prefix** cho router/client yêu cầu | Router nhận prefix có thể tự quảng bá các /64 xuống LAN riêng | CPE, nhánh văn phòng, router phân phối xuống mạng con |
+| **SLAAC** | Host self-generates from on-link advertised prefix | Requires RA with suitable Prefix Information Option allowing autoconfig | User LANs, SLAAC-capable device networks |
+| **Stateful DHCPv6** | DHCPv6 server assigns addresses on request with lease state | RA still normally supplies default router / on-link info | Networks seeking server-managed allocations where clients support it |
+| **Stateless DHCPv6** | Address usually from SLAAC; DHCPv6 supplies supplemental info (e.g., DNS) | RA and control flags signal host to query supplemental service | SLAAC networks needing extra options |
+| **Static / managed config** | Administrator or automation sets address/prefix | May learn default route from RA or configure explicitly | Gateways, appliances, infrastructure services needing stable IDs |
+| **DHCPv6 Prefix Delegation** | Server delegates a **prefix** to a requesting router/client | Receiving router can advertise `/64`s downstream onto its own LANs | CPEs, branch offices, downstream distribution routers |
 
-**Không phải mọi hệ điều hành hỗ trợ DHCPv6 stateful như nhau.** Ví dụ, một số nhóm thiết bị di động ưu tiên SLAAC và không nhận địa chỉ qua DHCPv6 stateful. Khi thiết kế Wi-Fi/BYOD, nên kiểm tra tập thiết bị thật thay vì cho rằng bật cờ M trong RA sẽ bắt tất cả host dùng DHCPv6.
+**Not all operating systems support stateful DHCPv6 equally.** For example, certain mobile platforms favor SLAAC and will not acquire addresses via stateful DHCPv6. When designing Wi-Fi/BYOD, test actual device fleets rather than assuming setting the RA `M` flag forces every host into DHCPv6.
 
-### Các khái niệm dễ bị nhầm
+### Commonly Confused Concepts
 
-- **DHCPv6 không cấp default gateway như DHCPv4 Option 3.** Thông tin router mặc định thường đến từ **IPv6 Router Advertisement (RA)** hoặc cấu hình khác.
-- **SLAAC không đồng nghĩa không có DNS.** Một host có thể nhận resolver qua **RA RDNSS (RFC 8106)** hoặc cơ chế khác tùy OS.
-- **DHCPv6 stateless không đồng nghĩa “không có lưu lượng DHCP”.** Nó vẫn sử dụng giao thức DHCPv6, nhưng không cần server duy trì lease cho địa chỉ tự tạo của host.
-- **DHCPv6 stateful cũng không tự xác thực người dùng.** Lease hoặc DUID chỉ là dữ liệu vận hành, không thay thế NAC/802.1X, IAM hay chứng thực thiết bị.
+- **DHCPv6 does not deliver a default gateway like DHCPv4 Option 3.** Default router info normally arrives via **IPv6 Router Advertisements (RAs)** or static config.
+- **SLAAC does not mean "no DNS."** Hosts can learn resolvers via **RA RDNSS (RFC 8106)** or another mechanism depending on OS.
+- **Stateless DHCPv6 does not mean "no DHCP traffic."** It still runs the DHCPv6 protocol, merely without maintaining server-side address leases.
+- **Stateful DHCPv6 also does not authenticate users.** Leases and DUIDs are operational data, never substitutes for NAC/802.1X, IAM, or device certificates.
 
-## 5. SLAAC và Router Advertisement hoạt động như thế nào?
+## 5. How Do SLAAC and Router Advertisements Work?
 
-IPv6 Neighbor Discovery (ND) dùng các thông điệp **ICMPv6**. Host có thể nghe RA định kỳ hoặc chủ động gửi **Router Solicitation (RS)** để nhận thông tin cấu hình sớm hơn.
+IPv6 Neighbor Discovery (ND) uses **ICMPv6** messages. Hosts can listen for periodic RAs or proactively transmit a **Router Solicitation (RS)** to fetch parameters sooner.
 
 ~~~text
-Host                         Router trong VLAN
+Host                         Router in VLAN
  |                                  |
  | --- Router Solicitation (133) -->|
  |                                  |
  |<-- Router Advertisement (134) ---|
  |    Prefix 2001:db8:1200:100a::/64
  |    Default router lifetime
- |    Các cờ A/L, M/O tùy thiết kế
- |    DNS RDNSS/DNSSL nếu hỗ trợ
+ |    A/L, M/O flags per design
+ |    DNS RDNSS/DNSSL if supported
  |                                  |
- | Tạo địa chỉ IID phù hợp           |
+ | Generate suitable IID address    |
  |                                  |
- | -- Neighbor Solicitation (135) ->|  DAD/ND trong phạm vi link
- |<-- Neighbor Advertisement (136) -|  Có thể xảy ra khi đã có địa chỉ
+ | -- Neighbor Solicitation (135) ->|  DAD/ND within link scope
+ |<-- Neighbor Advertisement (136) -|  Occurs if address already taken
  |                                  |
- | Hoàn tất kiểm tra địa chỉ         |
- | Lựa chọn địa chỉ và default route |
+ | Complete address verification    |
+ | Select source address & route    |
 ~~~
 
-Sơ đồ chỉ mô tả luồng khái niệm; trong DAD, host phát Neighbor Solicitation cho địa chỉ dự định sử dụng để kiểm tra trùng lặp và **không nhất thiết có Neighbor Advertisement phản hồi**. Nếu không có phản hồi hoặc tín hiệu xung đột theo quy trình phù hợp, địa chỉ có thể được đưa vào sử dụng.
+This diagram shows conceptual flow; during DAD, a host transmits a Neighbor Solicitation for its tentative address to check uniqueness and **expects no Neighbor Advertisement reply** if free. If no conflict reply arrives within the protocol window, the address enters normal use.
 
-### Các thông tin trong RA cần kiểm tra
+### RA Fields to Inspect
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| **Router Lifetime** | Cho biết router quảng bá có thể được dùng làm default router trong bao lâu |
-| **Prefix Information Option (PIO)** | Prefix và các thuộc tính cho host |
-| **A flag trong PIO** | Cho biết prefix có thể sử dụng cho SLAAC theo quy tắc hỗ trợ |
-| **L flag trong PIO** | Gợi ý prefix được xem là on-link; không đồng nghĩa firewall mở quyền |
-| **M flag trong RA** | Gợi ý sử dụng DHCPv6 để lấy địa chỉ stateful khi host hỗ trợ |
-| **O flag trong RA** | Gợi ý dùng DHCPv6 để lấy các thông tin cấu hình khác |
-| **RDNSS/DNSSL** | Thông tin DNS resolver và search domain qua RA nếu thiết bị hỗ trợ |
-| **Preferred/Valid Lifetime** | Quản lý thời gian ưu tiên và thời gian địa chỉ còn hiệu lực |
+| **Router Lifetime** | How long the advertising router may serve as default router |
+| **Prefix Information Option (PIO)** | Advertised prefix and attributes for hosts |
+| **A flag in PIO** | Indicates prefix may be used for SLAAC per supported rules |
+| **L flag in PIO** | Indicates prefix is on-link; does not imply firewall access |
+| **M flag in RA** | Signals to use DHCPv6 for stateful addresses when supported |
+| **O flag in RA** | Signals to use DHCPv6 for other configuration parameters |
+| **RDNSS/DNSSL** | DNS resolver and search domain options via RA if supported |
+| **Preferred/Valid Lifetime** | Governs address preference window and overall validity window |
 
-**M và O không phải “lệnh bắt buộc” tuyệt đối cho mọi hệ điều hành.** Hành vi chọn SLAAC, DHCPv6, DNS và giữ địa chỉ phụ thuộc nền tảng và cấu hình client. Một host cũng có thể có nhiều địa chỉ đến từ cơ chế khác nhau.
+**M and O flags are not universal hard mandates for every OS.** Selection among SLAAC, DHCPv6, DNS, and address retention depends on platform and client settings. A single host can also accumulate addresses from multiple mechanisms simultaneously.
 
-### Default route không phải DNS server
+### Default Route Is Not a DNS Server
 
-Một máy có thể nhận **IPv6 GUA hợp lệ nhưng không có default route** nếu RA bị chặn hoặc router lifetime không phù hợp. Ngược lại, có thể có default route nhưng **không phân giải được tên** vì RDNSS/DHCPv6 DNS sai hoặc resolver không truy cập được. Đây là hai sự cố khác nhau, phải kiểm tra riêng.
+A machine can hold a **valid IPv6 GUA without a default route** if RAs are dropped or router lifetime is zero/stale. Conversely, it can hold a default route yet **fail name resolution** if RDNSS/DHCPv6 DNS is wrong or resolvers are unreachable. These are two distinct faults requiring separate checks.
 
-## 6. DAD, Neighbor Discovery và vòng đời địa chỉ
+## 6. DAD, Neighbor Discovery, and Address Lifecycles
 
-**Duplicate Address Detection (DAD)** giúp host phát hiện xung đột trước khi sử dụng một địa chỉ unicast theo ngữ cảnh phù hợp. ND còn hỗ trợ tìm địa chỉ liên kết Layer 2 của neighbor, phát hiện neighbor không còn tới được và các chức năng IPv6 khác.
+**Duplicate Address Detection (DAD)** helps hosts spot collisions before activating a unicast address in the relevant scope. ND also resolves neighbors' Layer-2 addresses, performs Neighbor Unreachability Detection, and handles core IPv6 link mechanics.
 
-### Địa chỉ tentative, preferred và deprecated
+### Tentative, Preferred, and Deprecated Addresses
 
-| Trạng thái/khái niệm | Ý nghĩa thực tế |
+| State / Concept | Practical Meaning |
 |---|---|
-| **Tentative** | Địa chỉ đang trải qua DAD hoặc chưa được phép dùng như địa chỉ thông thường |
-| **Preferred** | Địa chỉ có thể được ưu tiên để tạo kết nối mới tùy thuật toán chọn nguồn |
-| **Deprecated** | Địa chỉ không còn được ưu tiên cho kết nối mới, nhưng có thể còn hợp lệ cho kết nối đã tồn tại |
-| **Valid lifetime** | Thời gian địa chỉ còn được xem là hợp lệ; hết hạn thì phải ngừng sử dụng theo quy tắc |
-| **Temporary address** | Địa chỉ được tạo với cơ chế riêng tư, có vòng đời riêng so với địa chỉ ổn định |
+| **Tentative** | Address undergoing DAD and not yet usable for normal communication |
+| **Preferred** | Address eligible to be chosen for new outbound connections per source-selection rules |
+| **Deprecated** | Address no longer preferred for new connections, yet still valid for established sessions |
+| **Valid lifetime** | Duration the address remains valid; once expired, it must stop being used per rules |
+| **Temporary address** | Privacy-generated address with its own shorter lifecycle alongside stable addresses |
 
-RA thay đổi **Preferred Lifetime** hoặc **Valid Lifetime** có thể ảnh hưởng nhiều host cùng lúc. Đặc biệt trong **renumbering**, không thể giả định giảm ngay valid lifetime trong RA là mọi host sẽ xóa địa chỉ tức thì: chuẩn SLAAC có các quy tắc xử lý lifetime nhằm hạn chế hành vi RA giả mạo rút ngắn thời gian. Cần kiểm thử hệ điều hành thật và lên kế hoạch thời gian chuyển đổi.
+Changing **Preferred Lifetime** or **Valid Lifetime** in RAs affects all hosts on the link. Specifically during **renumbering**, never assume dropping valid lifetime in an RA immediately purges old addresses on every host: SLAAC standards enforce lifetime rules preventing spoofed RAs from abruptly invalidating active addresses. Test target operating systems and plan transition windows.
 
-### Những điều ND không bảo đảm
+### What ND Does Not Guarantee
 
-- ND/RA mặc định không phải chứng cứ **xác thực nguồn đáng tin** nếu không có các kiểm soát bổ sung.
-- Neighbor cache chỉ phản ánh **quan sát tạm thời**, không phải danh sách tài sản đầy đủ.
-- Một địa chỉ GUA có thể biến mất khỏi interface hoặc đổi theo thời gian mà không có DHCP lease.
-- DAD không tự thay thế **định danh thiết bị, NAC hoặc bảo vệ chống giả mạo**.
+- ND/RA alone provides **no proof of trusted source authenticity** without added defenses.
+- Neighbor caches reflect **transient observations**, not a complete asset catalog.
+- A GUA can vanish from an interface or rotate over time without any DHCP lease event.
+- DAD never replaces **device identification, NAC, or anti-spoofing protections**.
 
-## 7. DHCPv6 stateful: địa chỉ, lease và DUID
+## 7. Stateful DHCPv6: Addresses, Leases, and DUID
 
-**DHCPv6** có thể cấp địa chỉ và thông tin cấu hình cho những client hỗ trợ. Nó thường dùng **UDP cổng 546 ở client** và **UDP cổng 547 ở server/relay**. Khác DHCPv4, giao thức dùng **multicast phù hợp**, không dựa trên broadcast IPv4.
+**DHCPv6** assigns addresses and parameters to supporting clients. It typically uses **UDP port 546 on clients** and **UDP port 547 on servers/relays**. Unlike DHCPv4, it relies on **appropriate multicast addresses** rather than IPv4 broadcast.
 
-Một luồng stateful DHCPv6 thường gặp:
+A common stateful DHCPv6 exchange:
 
 ~~~text
-DHCPv6 Client               Relay (nếu có)              DHCPv6 Server
+DHCPv6 Client               Relay (if present)              DHCPv6 Server
       |                            |                           |
       |  SOLICIT ----------------->|-------------------------->|
       |<--------------------------|<----------------- ADVERTISE|
       |  REQUEST ---------------->|-------------------------->|
       |<--------------------------|<-------------------- REPLY|
       |                            |                           |
-      |  RENEW / REBIND theo thời hạn và điều kiện              |
+      |  RENEW / REBIND per lifetimes and conditions           |
       |                            |                           |
 ~~~
 
-Cơ chế **Rapid Commit** có thể rút ngắn một số trao đổi khi cả client/server hỗ trợ và cấu hình cho phép. Vì thế không nên tuyên bố mọi phiên DHCPv6 đều có đúng bốn bản tin.
+**Rapid Commit** can shorten exchanges to two messages when both client and server support and enable it. Never claim every DHCPv6 exchange always uses four messages.
 
-### Các định danh quan trọng
+### Key Identifiers
 
-- **DUID (DHCP Unique Identifier):** định danh client/server theo thiết kế DHCPv6. DUID không nhất thiết bằng MAC và có thể thay đổi khi hệ điều hành hoặc cấu hình được cài lại.
-- **IA_NA:** Identity Association for Non-temporary Addresses, thường liên quan tới địa chỉ cấp qua DHCPv6 stateful.
-- **IA_PD:** Identity Association for Prefix Delegation, dùng khi router/client xin cấp nguyên prefix.
-- **Lease lifetimes:** thời hạn ưu tiên/hợp lệ của địa chỉ, cùng những mốc trao đổi renewal; cần phân biệt với lifetime từ RA.
-- **Relay metadata:** hỗ trợ chuyển tiếp yêu cầu qua các mạng, có thể giúp gắn với giao diện/link khi được cấu hình.
+- **DUID (DHCP Unique Identifier):** protocol-level client/server identifier. DUID does not necessarily equal MAC and can change on OS reinstall or config reset.
+- **`IA_NA`:** Identity Association for Non-temporary Addresses, typically used for stateful DHCPv6 host addresses.
+- **`IA_PD`:** Identity Association for Prefix Delegation, used when routers/clients request delegated prefixes.
+- **Lease lifetimes:** preferred/valid lifetimes and renewal milestones; distinguish these from RA lifetimes.
+- **Relay metadata:** forwards requests across networks and can bind interface/link context when configured.
 
-**DUID không phải chứng thực mật mã rằng một người dùng là chủ của địa chỉ**. IPAM cần gắn với thời gian, switch port, VLAN, NAC/RADIUS, asset inventory và log endpoint để điều tra chính xác.
+**A DUID is not cryptographic proof that a user owns an address.** IPAM must join timestamps, switch ports, VLANs, NAC/RADIUS, asset inventory, and endpoint logs for accurate investigations.
 
-### DHCPv6 relay khi server nằm ngoài VLAN
+### DHCPv6 Relay When the Server Sits Outside the VLAN
 
-Thông điệp multicast DHCPv6 liên kết cục bộ không tự đi qua router như một kết nối unicast bất kỳ. Trong kiến trúc server tập trung, cần một **DHCPv6 relay** thích hợp tại router/gateway hoặc thiết bị hỗ trợ, cấu hình tuyến và firewall tương ứng. Nếu relay sai, client vẫn có thể nhận RA/SLAAC bình thường nhưng **không nhận được thông tin DHCPv6**, dễ khiến sự cố bị chẩn đoán nhầm là lỗi routing chung.
+Link-local multicast DHCPv6 messages do not cross routers like arbitrary unicast packets. In centralized-server designs, configure a **DHCPv6 relay** on routers/gateways or supporting devices with matching routes and firewall rules. If the relay fails, clients may still receive RA/SLAAC normally while **failing to get DHCPv6 parameters**, easily mistaken for general routing failure.
 
-## 8. DHCPv6 Prefix Delegation (PD): cấp phát cho router, không chỉ host
+## 8. DHCPv6 Prefix Delegation (PD): Allocating to Routers, Not Just Hosts
 
-DHCPv6 PD dùng khi một router cần nhận một **prefix được ủy quyền** để phục vụ các mạng ở phía sau. Trường hợp thường gặp là router tại chi nhánh, thiết bị CPE hoặc một gateway phân phối tiếp các /64 cho LAN.
+DHCPv6 PD is used when a router needs a **delegated prefix** to serve networks behind it—commonly branch routers, CPEs, or gateways distributing `/64`s across internal LANs.
 
 ~~~text
             [Upstream / DHCPv6 PD Server]
@@ -236,28 +236,28 @@ DHCPv6 PD dùng khi một router cần nhận một **prefix được ủy quy�
        IPv6 hosts                    IPv6 devices
 ~~~
 
-**Prefix Delegation là cấp quyền sử dụng một khối địa chỉ cho router; không tự tạo firewall rules hoặc chính sách phân đoạn.** Khi router nhận prefix khác do đổi ISP, lease hết hạn hoặc thay đổi hạ tầng, những LAN phía sau phải được **renumber**, cập nhật RA, route, DNS và chính sách mạng. Thiết kế không nên gắn cứng toàn bộ quyền truy cập vào một prefix động mà không có cơ chế đồng bộ.
+**Prefix Delegation grants usage rights over an address block to a router; it does not create firewall rules or segmentation policies.** When a router receives a new prefix due to ISP change, lease expiry, or infrastructure renumbering, downstream LANs must **renumber**, updating RAs, routes, DNS, and network policies. Avoid hardcoding all access rules to a dynamic prefix without synchronization.
 
-### Phân biệt prefix WAN và prefix delegated
+### Distinguish WAN Prefix from Delegated Prefix
 
-Router có thể có một địa chỉ IPv6 trên uplink WAN và một prefix PD dành cho các LAN bên trong; đó là **hai đối tượng khác nhau**. Có địa chỉ WAN không đảm bảo router đã được cấp PD, và có PD không đồng nghĩa mọi LAN đã nhận RA hoặc route đúng.
+A router can hold an IPv6 address on its WAN uplink alongside a separate PD prefix for internal LANs; they are **two distinct objects**. Holding a WAN address does not guarantee PD succeeded, and holding PD does not guarantee every LAN received RAs or routes properly.
 
-**IPAM phải lưu được quan hệ “prefix được cấp → router sở hữu → subnet phía sau → thời hạn cấp phát → trạng thái triển khai”.**
+**IPAM must track "delegated prefix → owning router → downstream subnets → delegation lifetime → deployment state."**
 
-## 9. Stable address, privacy extension và khả năng quy trách nhiệm
+## 9. Stable Addresses, Privacy Extensions, and Attribution
 
-Trong IPv6, một interface có thể tạo IID bằng nhiều cách. Không nên mặc định **IID luôn được suy từ MAC theo EUI-64**. Nhiều hệ điều hành hiện đại dùng cơ chế tạo địa chỉ ổn định nhưng không phơi bày MAC, đồng thời có thể tạo địa chỉ tạm.
+In IPv6, interfaces generate IIDs in multiple ways. Never assume **IIDs always embed MACs via EUI-64**. Modern operating systems generate stable opaque addresses that hide MACs while also generating temporary addresses.
 
-| Cơ chế | Mục tiêu | Hệ quả đối với IPAM |
+| Mechanism | Purpose | Implication for IPAM |
 |---|---|---|
-| **Địa chỉ cấu hình tĩnh** | Tên và endpoint dễ dự đoán cho server/hạ tầng | Cần quản trị trùng lặp, route, DNS và thay đổi thủ công/tự động |
-| **DHCPv6 address lease** | Server ghi lịch sử cấp phát nếu client hỗ trợ | Có lease nhưng cần đối chiếu DUID với tài sản, thời gian và danh tính thật |
-| **Stable SLAAC IID (ví dụ RFC 7217)** | Ổn định trong một ngữ cảnh prefix/interface mà không bắt buộc lộ MAC | Không nhất thiết có lease; prefix thay đổi có thể làm địa chỉ thay đổi |
-| **Temporary/privacy address (ví dụ RFC 8981)** | Giảm liên kết hoạt động mạng qua các lần kết nối | Một thiết bị có nhiều địa chỉ, thay đổi theo thời gian, cần telemetry theo phiên |
+| **Static configuration** | Predictable names and endpoints for servers/infrastructure | Manage duplicates, routes, DNS, and manual/automated edits |
+| **DHCPv6 address lease** | Server logs allocations when client supports it | Lease exists, yet still correlate DUID with asset, time, and identity |
+| **Stable SLAAC IID (e.g., RFC 7217)** | Stable within a prefix/interface context without exposing MAC | No DHCP lease required; prefix changes alter the address |
+| **Temporary/privacy address (e.g., RFC 8981)** | Reduces cross-session network tracking | One device holds multiple changing addresses; requires session telemetry |
 
-### Nên ghi lại những gì?
+### What Should Be Recorded?
 
-Trong mạng người dùng, nên ưu tiên **định danh tài sản và ngữ cảnh kết nối**, sau đó mới liên hệ với các địa chỉ IPv6:
+In user networks, anchor on **asset identity and connection context**, then attach observed IPv6 addresses:
 
 ~~~text
 Asset ID / Owner / Device identity
@@ -271,152 +271,152 @@ Asset ID / Owner / Device identity
    First seen / last seen / flow session
 ~~~
 
-**Không xây toàn bộ nhận diện thiết bị chỉ từ một địa chỉ IPv6.** Address privacy, DHCPv6 DUID, VM/container lifecycle và cấu hình VPN có thể làm địa chỉ xuất hiện/biến mất nhanh. Khi truy vết một sự cố, phải biết **địa chỉ đó thuộc tài sản nào vào thời điểm cụ thể**, không chỉ chủ sở hữu hiện tại của prefix.
+**Never build device identification solely from a single IPv6 address.** Privacy addresses, DHCPv6 DUIDs, VM/container lifecycles, and VPNs cause rapid address turnover. Tracing an incident requires knowing **which asset held that address at that exact time**, not merely who owns the prefix today.
 
-## 10. IPAM: nguồn sự thật cho prefix và tài sản
+## 10. IPAM: Source of Truth for Prefixes and Assets
 
-**IP Address Management (IPAM)** là tập hợp quy trình và hệ thống quản lý không gian địa chỉ, phân quyền cấp phát, hiện trạng sử dụng và mối quan hệ với DNS/DHCP. Với IPv6, IPAM không thể chỉ là một spreadsheet liệt kê địa chỉ server.
+**IP Address Management (IPAM)** governs address space, allocation permissions, live utilization, and DNS/DHCP linkages. For IPv6, IPAM cannot be a static spreadsheet of server IPs.
 
-### Mô hình dữ liệu nên có
+### Recommended Data Model
 
-| Thực thể | Trường thông tin hữu ích |
+| Entity | Useful Fields |
 |---|---|
-| **Address block / prefix** | IPv6 prefix, prefix length, cấp cha, tình trạng, nguồn cấp phát, owner, khu vực |
-| **Site / security zone** | Site, VLAN/VRF, subnet, mục đích, mức tin cậy và chính sách |
-| **Gateway / RA config** | Interface, prefix advertised, A/L/M/O, router lifetime, RDNSS và nguồn thay đổi |
-| **DHCPv6 scope / pool** | Pool, server/relay, DUID/IA_NA, cấp phát PD, lease và lịch sử |
-| **Address observation** | IPv6, hostname/asset, interface, nguồn bằng chứng, first/last seen |
-| **DNS association** | Tên AAAA/PTR phù hợp, quản trị zone, người phê duyệt, TTL |
-| **Routing/security policy** | Route, VRF, firewall zone, ACL, chủ quản lý và ID thay đổi |
+| **Address block / prefix** | IPv6 prefix, prefix length, parent, status, allocation source, owner, region |
+| **Site / security zone** | Site, VLAN/VRF, subnet, purpose, trust tier, and policy |
+| **Gateway / RA config** | Interface, advertised prefix, A/L/M/O, router lifetime, RDNSS, and change source |
+| **DHCPv6 scope / pool** | Pool, server/relay, DUID/`IA_NA`, PD delegations, leases, and history |
+| **Address observation** | IPv6, hostname/asset, interface, evidence source, first/last seen |
+| **DNS association** | AAAA/PTR names, zone admin, approver, TTL |
+| **Routing/security policy** | Routes, VRF, firewall zone, ACLs, owner, and change ID |
 | **Lifecycle** | Reserved, assigned, deprecated, released, quarantined, pending validation |
 
-Một hệ thống IPAM thường kết hợp dữ liệu **đã quy hoạch (desired state)** với dữ liệu **đã quan sát (observed state)**. Hai loại không luôn trùng nhau:
+IPAM commonly blends **planned (desired state)** and **observed (runtime state)** data. They do not always match:
 
-- Desired: “VLAN Employee tại Site A dùng prefix 2001:db8:1200:100a::/64.”
-- Observed: “Một host vẫn có địa chỉ trong prefix cũ sau khi đổi RA.”
-- Desired: “Server cố định nhận AAAA từ hệ thống DNS nội bộ.”
-- Observed: “Một máy đã đổi địa chỉ nhưng DNS vẫn trỏ đến địa chỉ cũ.”
+- Desired: "Employee VLAN at Site A uses `2001:db8:1200:100a::/64`."
+- Observed: "A host still holds an address in the old prefix after an RA change."
+- Desired: "Static server receives AAAA from internal DNS."
+- Observed: "A host changed addresses while DNS still points to the old one."
 
-Sự chênh lệch cần được phát hiện và giải quyết theo change management; **không tự xóa mọi địa chỉ lạ** nếu chưa biết chúng thuộc privacy address, thiết bị hợp lệ hay luồng định tuyến khác.
+Reconcile discrepancies via change management; **never auto-purge unfamiliar addresses** before verifying whether they are privacy addresses, legitimate hosts, or valid routing paths.
 
-### Quy trình phê duyệt prefix
+### Prefix Approval Workflow
 
-1. Xác định site và nhóm nhu cầu: employee, server, IoT, guest, management, DMZ, VPN.
-2. Chọn prefix cha có quyền sở hữu rõ ràng.
-3. Cấp phát prefix con **không trùng ranh giới bit**; giữ phần dự phòng mở rộng.
-4. Gắn prefix với VRF/VLAN, gateway, RA/DHCPv6 và DNS theo mẫu cấu hình được quản lý.
-5. Xem firewall policy ở cả **IPv6 và IPv4** nếu môi trường dual-stack.
-6. Kiểm thử client/gateway trước khi đưa vào production.
-7. Ghi phiên bản thay đổi, thời điểm, owner và phương án rollback.
+1. Identify site and demand group: employee, server, IoT, guest, management, DMZ, VPN.
+2. Select a parent prefix with clear ownership.
+3. Carve child prefixes **without overlapping bit boundaries**, reserving growth space.
+4. Bind prefix to VRF/VLAN, gateway, RA/DHCPv6, and DNS using managed templates.
+5. Review firewall policies for both **IPv6 and IPv4** in dual-stack environments.
+6. Test clients and gateways before production rollout.
+7. Record change version, timestamp, owner, and rollback plan.
 
-## 11. Kết hợp IPAM với DNS và DHCPv6: DDI
+## 11. Integrating IPAM with DNS and DHCPv6: DDI
 
-**DDI** thường là cách gọi nhóm chức năng **DNS, DHCP và IPAM**. Các hệ thống này có liên hệ chặt nhưng không hoàn toàn đồng nhất.
+**DDI** groups **DNS, DHCP, and IPAM** functions. These systems interlock closely yet remain distinct.
 
-| Thành phần | Dữ liệu chính | Vì sao phải đối chiếu? |
+| Component | Primary Data | Why Reconcile? |
 |---|---|---|
-| **IPAM** | Prefix, tài sản, phạm vi cấp phát, owner và trạng thái | Đảm bảo không trùng, có phân đoạn, có lịch sử |
-| **DHCPv6** | Lease địa chỉ/PD và cấu hình bổ trợ cho client dùng DHCPv6 | Không bao phủ mọi SLAAC host |
-| **DNS AAAA** | Tên → IPv6 address | Có thể lỗi thời khi host đổi địa chỉ |
-| **Reverse DNS PTR** | IPv6 address → tên trong vùng reverse **ip6.arpa** | Không phải chứng cứ chủ sở hữu hay định danh an toàn |
-| **RA/RDNSS** | Prefix, default router, tùy chọn DNS trong link | Có thể cấp thông tin cho host không dùng DHCPv6 |
+| **IPAM** | Prefixes, assets, allocation ranges, owners, states | Prevents overlaps, enforces segmentation, retains history |
+| **DHCPv6** | Address/PD leases and options for DHCPv6 clients | Misses SLAAC-only hosts |
+| **DNS AAAA** | Name → IPv6 address | Goes stale when host addresses rotate |
+| **Reverse DNS PTR** | IPv6 address → name under **`ip6.arpa`** | Not proof of ownership or secure identity |
+| **RA/RDNSS** | Prefixes, default router, on-link DNS options | Supplies settings to non-DHCPv6 hosts |
 
-### AAAA và PTR không phải nguồn danh tính cuối cùng
+### AAAA and PTR Are Not Authoritative Identity Sources
 
-Ví dụ một server lab:
+Example lab server:
 
 ~~~text
 app01.lab.example.test.     AAAA     2001:db8:1200:1014::10
 
 Reverse DNS:
-  PTR dưới nhánh ip6.arpa phù hợp
-  có thể trỏ về app01.lab.example.test.
+  PTR under matching ip6.arpa branch
+  may point back to app01.lab.example.test.
 ~~~
 
-**AAAA** và **PTR** dùng cho phân giải và vận hành, nhưng record có thể được cấu hình sai, stale hoặc không có. PTR không tự chứng minh máy đang giữ địa chỉ là máy được nêu trong tên. Điều tra bảo mật cần thêm **NAC, asset inventory, log hệ điều hành, kết nối và thời gian**.
+**AAAA** and **PTR** support resolution and operations, yet records can be misconfigured, stale, or missing. PTR never proves the host holding an IP matches the hostname returned. Security investigations require **NAC, asset inventory, OS logs, connections, and timestamps**.
 
-### DNS động và quyền cập nhật
+### Dynamic DNS and Update Permissions
 
-Nếu tổ chức dùng **Dynamic DNS update**, cần phân quyền rõ ai được tạo/sửa bản ghi, dùng kênh xác thực thích hợp và có cơ chế dọn bản ghi không còn hợp lệ. Không nên cho mọi client tùy ý sửa AAAA/PTR của tài sản khác. SLAAC temporary address cũng không nhất thiết được cập nhật vào DNS; việc ghi tất cả địa chỉ tạm có thể gây bùng nổ bản ghi và ảnh hưởng quyền riêng tư.
+When using **Dynamic DNS updates**, restrict who can create/edit records, use authenticated channels, and scavenge stale entries. Never let arbitrary clients overwrite AAAA/PTR records of other assets. SLAAC temporary addresses should generally not be registered into DNS; registering every privacy address bloats zones and erodes privacy.
 
-### RA RDNSS và DHCPv6 DNS
+### RA RDNSS and DHCPv6 DNS
 
-Một mạng có thể công bố DNS resolver qua **RA RDNSS**, **DHCPv6** hoặc cấu hình endpoint. Client có thể dùng một hay nhiều nguồn theo hệ điều hành. Khi điều tra “có IPv6 nhưng không duyệt web được”, cần tách:
+Networks can advertise DNS resolvers via **RA RDNSS**, **DHCPv6**, or endpoint config. Clients prioritize sources differently across OSes. When diagnosing "has IPv6 yet cannot browse," isolate:
 
-1. Có IPv6 address phù hợp và không bị DAD failure không?
-2. Có default route không?
-3. Có DNS resolver IPv6 hoặc resolver IPv4 truy cập được không?
-4. DNS server đã nhận cấu hình từ **đâu**?
-5. Có firewall chặn DNS, ICMPv6 hoặc đường IPv6 tới đích không?
+1. Does the host have a valid IPv6 address with zero DAD failures?
+2. Is a default route present?
+3. Is an IPv6 DNS resolver (or reachable IPv4 resolver) configured?
+4. **Where** did the DNS configuration come from?
+5. Is a firewall blocking DNS, ICMPv6, or the IPv6 path to the target?
 
-## 12. Bảo mật RA và Neighbor Discovery
+## 12. Securing RA and Neighbor Discovery
 
-IPv6 RA và ND chạy trong phạm vi link, vì vậy thiết bị không được tin cậy trên cùng VLAN có thể gây rủi ro nếu switch/endpoint chấp nhận thông điệp giả hoặc cấu hình sai.
+IPv6 RA and ND operate at link scope, meaning untrusted devices on the same VLAN pose risks if switches/endpoints accept spoofed or misconfigured messages.
 
-### 12.1. Rogue Router Advertisement
+### 12.1. Rogue Router Advertisements
 
-Một thiết bị phát **RA không được phép** có thể khiến host học default route hoặc prefix không mong muốn, từ đó mất kết nối, chọn đường đi sai hoặc đưa lưu lượng qua một thiết bị không được tin cậy. Phạm vi tác động phụ thuộc VLAN, khả năng của switch, cấu hình host và các kiểm soát đã triển khai.
+A device emitting **unauthorized RAs** can push unintended default routes or prefixes to hosts, causing outages, suboptimal routing, or traffic interception via an untrusted device. Blast radius depends on VLAN, switch features, host OS, and deployed protections.
 
-**Biện pháp phòng thủ:**
+**Defenses:**
 
-- **RA Guard** trên switch hỗ trợ, chỉ cho RA từ cổng kết nối router tin cậy.
-- Phân chia user/guest/IoT VLAN để giảm miền ảnh hưởng và đường lateral movement.
-- Xác định interface/trunk đáng tin, kiểm tra đường uplink và kết nối dự phòng.
-- Giám sát nguồn RA, thay đổi router lifetime, prefix và DNS RDNSS bất thường.
-- Kiểm thử tương thích RA Guard với **IPv6 extension headers/fragmentation** và phiên bản thiết bị; không giả định mọi triển khai cũ chặn mọi biến thể.
+- **RA Guard** on supporting switches, permitting RAs only from trusted router ports.
+- Separate user/guest/IoT VLANs to shrink blast radius and lateral movement paths.
+- Define trusted interfaces/trunks and audit uplinks and redundant links.
+- Monitor RA sources, unexpected router lifetimes, prefixes, and RDNSS options.
+- Test RA Guard handling of **IPv6 extension headers/fragmentation** and hardware revisions; never assume legacy implementations block all evasion variants.
 
-### 12.2. Rogue DHCPv6 và cấu hình DNS không tin cậy
+### 12.2. Rogue DHCPv6 and Untrusted DNS Settings
 
-Một DHCPv6 server trái phép có thể cung cấp thông tin cấu hình không phù hợp, ví dụ địa chỉ hoặc resolver không được quản lý, nếu client chấp nhận. **DHCPv6 Guard/Snooping** trên switch hoặc giải pháp tương đương giúp giới hạn cổng có quyền trả lời DHCPv6. Tuy nhiên, DHCPv6 **không phải nguồn default gateway chuẩn**, nên bảo vệ DHCPv6 không thay thế RA Guard.
+An unauthorized DHCPv6 server can inject unapproved addresses or rogue DNS resolvers if accepted by clients. **DHCPv6 Guard/Snooping** on supporting switches restricts which ports may transmit DHCPv6 server replies. Remember DHCPv6 **is not the standard default-gateway source**, so DHCPv6 defenses never replace RA Guard.
 
-### 12.3. ND spoofing và Neighbor cache
+### 12.3. ND Spoofing and Neighbor Caches
 
-Neighbor Solicitation/Advertisement hỗ trợ xác định neighbor trên link. Nếu bị lạm dụng hoặc cấu hình sai, host có thể học thông tin neighbor không phù hợp. Biện pháp giảm rủi ro gồm bảo vệ switch phù hợp, phân đoạn, giám sát bất thường và thiết bị NAC/endpoint. Những giải pháp như **SEND (Secure Neighbor Discovery)** tồn tại trong tiêu chuẩn nhưng không phổ biến đồng đều trên mọi môi trường; phải kiểm chứng hỗ trợ thực tế.
+Neighbor Solicitation/Advertisement messages resolve on-link neighbors. Abuse or misconfiguration can poison neighbor tables. Mitigate via appropriate switch protections, segmentation, anomaly monitoring, and NAC/endpoint controls. Standards like **SEND (Secure Neighbor Discovery)** exist yet lack uniform real-world deployment; verify actual support before relying on them.
 
-### 12.4. Không chặn toàn bộ ICMPv6
+### 12.4. Do Not Block All ICMPv6
 
-ICMPv6 là phần **thiết yếu** của IPv6: RA/RS, NS/NA, Packet Too Big cho Path MTU Discovery và các thông báo lỗi cần thiết. Một firewall chặn mọi ICMPv6 có thể làm hỏng IPv6 dù TCP/UDP policy cho phép.
+ICMPv6 is **essential** to IPv6: RA/RS, NS/NA, Packet Too Big for Path MTU Discovery, and critical error messages. A firewall dropping all ICMPv6 breaks IPv6 even when TCP/UDP rules allow traffic.
 
-**Chính sách đúng là giới hạn theo loại thông điệp, phạm vi, interface và nguồn tin cậy**, đồng thời cho các luồng ICMPv6 thiết yếu hoạt động theo thiết kế. RA/ND link-local không có cùng mô hình cần cho phép xuyên router như ICMPv6 lỗi giữa các host/đường truyền.
+**Proper policy filters by message type, scope, interface, and trusted source**, permitting essential ICMPv6 flows per design. Link-local RA/ND messages do not follow the same cross-router forwarding model as end-to-end ICMPv6 error messages.
 
-## 13. IPv6 firewall, phân đoạn và NAC
+## 13. IPv6 Firewalls, Segmentation, and NAC
 
-Một tổ chức có mạng IPv4 được bảo vệ tốt vẫn có thể để quên đường IPv6 nếu router, client hoặc cloud service hỗ trợ dual-stack nhưng bộ quy tắc IPv6 chưa tương ứng.
+An organization with a tightly secured IPv4 network can inadvertently leave IPv6 open if routers, clients, or cloud services run dual-stack without equivalent IPv6 rulesets.
 
-| Nguy cơ | Ví dụ | Biện pháp |
+| Risk | Example | Mitigation |
 |---|---|---|
-| **IPv6 policy gap** | IPv4 chặn guest → server, IPv6 lại cho route trực tiếp | Ma trận truy cập áp dụng độc lập cho IPv6; kiểm thử dual-stack |
-| **Không gắn IP với role** | Firewall chỉ biết GUA, thiếu thông tin user/thiết bị | Tương quan NAC/RADIUS/802.1X, VLAN, EDR và IPAM |
-| **Địa chỉ nguồn đổi** | Privacy address đổi trong khi một rule cố định theo /128 | Ưu tiên chính sách theo zone/role/identity; đánh giá quy tắc theo prefix |
-| **Luồng east–west** | Hai máy cùng VLAN giao tiếp không qua firewall biên | Host firewall, microsegmentation hoặc kiểm soát nội bộ |
-| **Mạng khách/IoT** | Thiết bị có IPv6 tự cấu hình nhưng truy cập được tài sản nội bộ | Tách zone, kiểm soát RA, DNS và quyền kết nối |
-| **VPN dual-stack** | VPN giới hạn IPv4 nhưng IPv6 ra ngoài trực tiếp | Xác minh route, DNS, split tunnel và firewall trên thiết bị |
+| **IPv6 policy gap** | IPv4 blocks guest → server, while IPv6 routes directly | Maintain independent IPv6 access matrix; test dual-stack |
+| **IP unlinked from role** | Firewall sees only GUA, lacking user/device context | Correlate NAC/RADIUS/802.1X, VLAN, EDR, and IPAM |
+| **Rotating source addresses** | Privacy address changes while rule pins a `/128` | Prefer zone/role/identity policies; evaluate prefix rules carefully |
+| **East–west flows** | Same-VLAN hosts talk without hitting perimeter firewall | Host firewalls, microsegmentation, or internal controls |
+| **Guest/IoT networks** | Devices self-configure IPv6 and reach internal assets | Separate zones, enforce RA, DNS, and connectivity controls |
+| **Dual-stack VPN** | VPN restricts IPv4 while IPv6 leaks directly outside tunnel | Verify routes, DNS, split-tunnel, and host firewalls |
 
-**IPv6 không cần NAT để trở nên an toàn.** Firewall stateful có thể áp chính sách **deny unsolicited inbound**, chỉ cho phép những kết nối mới cần thiết và xử lý phản hồi theo state. Không có NAT không đồng nghĩa host phải chấp nhận mọi kết nối đến. Ngược lại, NAT cũng không thay thế xác thực hoặc phân quyền ứng dụng.
+**IPv6 does not need NAT to be secure.** Stateful firewalls enforce **deny unsolicited inbound**, allowing only required new connections and stateful return traffic. Lacking NAT does not mean hosts must accept arbitrary inbound connections—and NAT never replaces authentication or application authorization.
 
-## 14. IPv6 trong cloud, container và hạ tầng ảo
+## 14. IPv6 in Cloud, Containers, and Virtual Infrastructure
 
-Nhiều nhà cung cấp cloud cho phép gắn IPv6 prefix/address vào VPC/VNet, subnet, NIC, load balancer hoặc workload; khả năng SLAAC/DHCPv6, phân phối route và DNS **không nhất thiết giống mạng Ethernet vật lý**.
+Cloud providers support attaching IPv6 prefixes/addresses to VPCs/VNets, subnets, NICs, load balancers, and workloads; SLAAC/DHCPv6 behavior, route distribution, and DNS **do not necessarily mirror physical Ethernet LANs**.
 
-### Những điểm cần quản lý
+### Items to Manage
 
-- **Nguồn prefix:** được cloud provider cấp, được đưa vào theo phương án được hỗ trợ, hay do tổ chức quản lý?
-- **Subnet boundary:** kích thước prefix và ràng buộc cụ thể của nền tảng; không áp máy móc mô hình campus LAN.
-- **Route table:** IPv6 default route, peering/transit, VPN và kết nối nội bộ có thể khác IPv4.
-- **Security group/NSG/NACL:** phải có rule phù hợp cho IPv6; quy tắc IPv4 không tự áp dụng cho IPv6.
-- **DNS AAAA và service discovery:** quyết định dịch vụ nào công bố IPv6; kiểm thử certificate/TLS và app.
-- **Egress:** kiểm soát kết nối ra ngoài và khả năng giám sát flow logs cho workload có GUA.
-- **Lifecycle:** IP/address association có thể thay đổi khi VM/pod được tạo lại hoặc auto scale.
+- **Prefix source:** provider-assigned, BYOIP via supported mechanism, or organizationally managed?
+- **Subnet boundaries:** platform-specific prefix sizes and limits; do not blindly apply campus LAN templates.
+- **Route tables:** IPv6 default routes, peering/transit, VPNs, and internal links can diverge from IPv4.
+- **Security groups/NSGs/NACLs:** write explicit IPv6 rules; IPv4 rules never apply automatically to IPv6.
+- **DNS AAAA and service discovery:** decide which services advertise IPv6; test TLS/certificates and apps.
+- **Egress:** govern outbound connections and flow-log visibility for GUA-bearing workloads.
+- **Lifecycle:** IP/address attachments shift upon VM/pod recreation or autoscaling.
 
-### Container/Kubernetes
+### Containers / Kubernetes
 
-Kubernetes có các cách triển khai IPv4, IPv6 hoặc dual-stack tùy phiên bản và CNI. **Pod CIDR, Service CIDR, node addressing, DNS và NetworkPolicy** cần được thiết kế đồng bộ. Không được giả định đổi cluster sang dual-stack là mọi NetworkPolicy IPv4 cũ đã bảo vệ IPv6.
+Kubernetes supports IPv4-only, IPv6-only, or dual-stack depending on version and CNI. **Pod CIDRs, Service CIDRs, node addressing, DNS, and NetworkPolicies** must align. Never assume switching a cluster to dual-stack means legacy IPv4 NetworkPolicies cover IPv6.
 
-IPAM trong cluster có thể thuộc **CNI hoặc nền tảng** chứ không được quản lý bằng một DHCPv6 lease table truyền thống. Khi truy vết, cần tương quan pod/namespace/node/service account với IP và **khung thời gian**, vì IP có thể nhanh chóng được cấp lại.
+Cluster IPAM typically belongs to the **CNI or platform** rather than a traditional DHCPv6 lease table. Attribution requires joining pod/namespace/node/service account with IP and **time window**, since IPs recycle quickly.
 
-## 15. Giám sát và quy trách nhiệm địa chỉ IPv6
+## 15. Monitoring and Attributing IPv6 Addresses
 
-Trong một sự cố bảo mật, đội SOC có thể nhận được log:
+During an incident, SOC analysts may see a log entry:
 
 ~~~text
 timestamp: 2026-11-28T10:15:00+07:00
@@ -428,50 +428,50 @@ action:    allow
 zone:      employee-to-application
 ~~~
 
-Đây là **log lab giả định**. Địa chỉ IPv6 nguồn trong log **không đủ** để xác định cá nhân hoặc tiến trình. Quy trình xác minh:
+This is a **hypothetical lab log**. The source IPv6 address alone is **insufficient** to identify a person or process. Verification steps:
 
-1. **IPAM:** prefix thuộc site, VLAN/VRF và policy nào?
-2. **NAC/Wi-Fi/switch:** endpoint nào kết nối trong khoảng thời gian đó, tại port/AP và session nào?
-3. **DHCPv6:** có lease phù hợp không? Nếu không, host có thể dùng SLAAC hoặc cấu hình khác.
-4. **Neighbor cache và router logs:** có quan sát IPv6–link-layer association ở thời điểm phù hợp không? Cache có thể đã hết hạn.
-5. **EDR/host:** interface và tiến trình nào sở hữu/đã dùng địa chỉ khi tạo phiên?
-6. **Flow/NAT/proxy/VPN:** có đường nào thay đổi nguồn hoặc ngữ cảnh địa chỉ không?
-7. **Ứng dụng/IAM:** tài khoản nào thực hiện request? Một IP không chứng minh user đã được ứng dụng xác thực.
+1. **IPAM:** which site, VLAN/VRF, and policy own that prefix?
+2. **NAC/Wi-Fi/switch:** which endpoint was attached during that window, on which port/AP and session?
+3. **DHCPv6:** is there a matching lease? If not, the host may use SLAAC or static config.
+4. **Neighbor caches and router logs:** was an IPv6–link-layer mapping observed in that timeframe? Caches may have expired.
+5. **EDR/host:** which interface and process owned/used that address when opening the session?
+6. **Flows/NAT/proxies/VPNs:** did any intermediary translate source or network context?
+7. **Application/IAM:** which account sent the request? An IP never proves application-layer user authentication.
 
-### Mẫu dữ liệu tương quan
+### Correlation Data Template
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| Timestamp + timezone | Tránh ghép nhầm địa chỉ đã được tái sử dụng ở thời điểm khác |
-| Prefix, VRF, VLAN, interface | Xác định ranh giới và điểm đặt policy |
-| IPv6 /128 được quan sát | Địa chỉ trong sự kiện cụ thể |
-| Source of observation | EDR, flow log, DHCPv6, ND cache, Wi-Fi AP hoặc router |
-| Asset/device ID | Định danh máy theo hệ thống quản lý |
-| NAC/RADIUS session | Bằng chứng truy cập mạng và quyền ở thời điểm sự kiện |
-| Application identity | Tài khoản, service account hoặc token được xác minh ở app |
-| First/last seen | Giới hạn khả năng quy thuộc một địa chỉ tạm |
-| Confidence / reviewer | Mức chắc chắn và người kiểm tra |
+| Timestamp + timezone | Prevents misattributing addresses reused at other times |
+| Prefix, VRF, VLAN, interface | Establishes policy boundaries and enforcement points |
+| Observed `/128` IPv6 | Exact address in the event |
+| Source of observation | EDR, flow log, DHCPv6, ND cache, Wi-Fi AP, or router |
+| Asset/device ID | Managed device identifier |
+| NAC/RADIUS session | Network access and entitlement proof at event time |
+| Application identity | Verified user account, service account, or token |
+| First/last seen | Bounds attribution window for temporary addresses |
+| Confidence / reviewer | Certainty tier and analyst review |
 
-**Lưu ý quyền riêng tư:** Không nhất thiết lưu mọi temporary IPv6 address vô thời hạn. Log cần tuân theo phân quyền, thời gian lưu, mục đích điều tra và chính sách bảo vệ dữ liệu. Địa chỉ IP cũng có thể là dữ liệu cá nhân trong những bối cảnh pháp lý nhất định.
+**Privacy note:** avoid storing all temporary IPv6 addresses indefinitely. Logs must follow RBAC, retention limits, investigative necessity, and data-protection policies. IP addresses can constitute personal data in certain legal jurisdictions.
 
-## 16. Một thiết kế IPv6 address management có thể kiểm chứng
+## 16. A Verifiable IPv6 Address Management Design
 
-**Bài toán giả định:** Doanh nghiệp có Site A với nhân viên, máy chủ, khách và thiết bị IoT. Tổ chức đã được phân một khối IPv6 đủ lớn; ở đây minh họa bằng **2001:db8:1200::/48**. Mạng sử dụng SLAAC cho laptop, địa chỉ được quản lý cho server và firewall kiểm soát giữa các zone.
+**Hypothetical scenario:** an enterprise operates Site A with employees, servers, guests, and IoT devices. The organization holds a sizable IPv6 block, illustrated here as **`2001:db8:1200::/48`**. Laptops use SLAAC, servers use managed addresses, and a firewall enforces boundaries between zones.
 
-### 16.1. Bảng quy hoạch
+### 16.1. Allocation Table
 
-| Thành phần | IPv6 prefix lab | Cơ chế | Yêu cầu bảo mật |
+| Component | Lab IPv6 Prefix | Mechanism | Security Requirements |
 |---|---|---|---|
-| Site A | **2001:db8:1200:1000::/56** | Cấp từ IPAM cho site | Không cấp trùng Site B |
-| Employee VLAN 10 | **2001:db8:1200:100a::/64** | SLAAC + RA DNS hoặc cấu hình phù hợp | NAC/802.1X, host firewall, chỉ truy cập app được duyệt |
-| Server VLAN 20 | **2001:db8:1200:1014::/64** | Static hoặc automation/IPAM | DNS AAAA ổn định, chỉ luồng cần thiết |
-| Guest VLAN 50 | **2001:db8:1200:1032::/64** | SLAAC | Chặn truy cập tài sản nội bộ, Internet theo policy |
-| IoT VLAN 30 | **2001:db8:1200:101e::/64** | Phù hợp khả năng thiết bị | Chỉ kết nối dịch vụ quản lý thiết bị được phê duyệt |
-| Site B | **2001:db8:1200:2000::/56** | Khối khác Site A | Định tuyến và IPAM độc lập |
+| Site A | **`2001:db8:1200:1000::/56`** | Allocated from IPAM for site | No overlap with Site B |
+| Employee VLAN 10 | **`2001:db8:1200:100a::/64`** | SLAAC + RA DNS or matching config | NAC/802.1X, host firewall, access approved apps only |
+| Server VLAN 20 | **`2001:db8:1200:1014::/64`** | Static or automation/IPAM | Stable DNS AAAA, strictly needed flows only |
+| Guest VLAN 50 | **`2001:db8:1200:1032::/64`** | SLAAC | Block access to internal assets; Internet per policy |
+| IoT VLAN 30 | **`2001:db8:1200:101e::/64`** | Matched to device capabilities | Connect solely to approved management services |
+| Site B | **`2001:db8:1200:2000::/56`** | Separate block from Site A | Independent routing and IPAM |
 
-Các giá trị hexa **100a, 1014, 101e, 1032** đều thuộc dải /64 trong **2001:db8:1200:1000::/56**. Bảng này giúp liên kết VLAN ID với prefix một cách dễ nhớ, nhưng chỉ là **quy ước của ví dụ**.
+Hex values **`100a`, `1014`, `101e`, `1032`** all lie within `/64` slices of **`2001:db8:1200:1000::/56`**. Mapping VLAN IDs to hex nibbles aids memorability, strictly as an **illustrative convention**.
 
-### 16.2. Luồng truy cập mong muốn
+### 16.2. Intended Access Flows
 
 ~~~text
          [Employee VLAN 10 /64]
@@ -483,35 +483,35 @@ Các giá trị hexa **100a, 1014, 101e, 1032** đều thuộc dải /64 trong *
       [Server]   [Guest]    [IoT]
        VLAN 20   VLAN 50   VLAN 30
 
- Employee -> App HTTPS/443:           ALLOW theo policy
- Employee -> DB trực tiếp:            DENY
- Guest -> các zone nội bộ:            DENY
- IoT -> hệ thống quản lý được duyệt:  ALLOW có giới hạn
- Các luồng khác:                      DENY theo chính sách
+ Employee -> App HTTPS/443:           ALLOW per policy
+ Employee -> DB directly:             DENY
+ Guest -> internal zones:             DENY
+ IoT -> approved management system:   Restricted ALLOW
+ Other flows:                         DENY per policy
 ~~~
 
-**Quan trọng:** Nếu routing trực tiếp trên L3 switch cho traffic đi giữa VLAN mà không qua firewall, các rule tại firewall sẽ không tự áp dụng cho những luồng đó. Phải xác định **điểm thực thi thực tế** bằng route, interface và kiểm thử.
+**Critical note:** if direct routing on an L3 switch forwards inter-VLAN traffic without traversing the firewall, firewall rules will never apply to those flows. Confirm the **actual enforcement point** via routes, interfaces, and live tests.
 
-### 16.3. Ma trận cấp phát và truy cập
+### 16.3. Allocation and Access Matrix
 
-| Test | Nguồn | Đích / hành động | Kỳ vọng |
+| Test | Source | Target / Action | Expectation |
 |---|---|---|---|
-| IP6-01 | Laptop Employee | Nhận RA và tạo GUA trong prefix 100a::/64 | Có địa chỉ hợp lệ và không xung đột |
-| IP6-02 | Laptop Employee | Có default route và DNS resolver phù hợp | Kết nối/tra cứu tên thành công |
-| IP6-03 | Host Guest | Truy cập ứng dụng nội bộ qua IPv6 | Bị chặn tại đúng policy |
-| IP6-04 | Host Employee | Kết nối HTTPS tới app được phê duyệt | Cho phép; log có IPv6 và đúng zone |
-| IP6-05 | Server VLAN 20 | DNS AAAA/PTR đúng với địa chỉ quản lý | Đúng DNS và inventory |
-| IP6-06 | DHCPv6 PD router trong lab | Nhận prefix con và công bố /64 xuống LAN | Không chồng lấn, route chính xác |
-| IP6-07 | Thiết bị không phải router | Cố gửi RA trong lab được phép | Bị kiểm soát tại cổng/zone theo policy |
-| IP6-08 | Laptop có temporary IPv6 | Tạo một kết nối ra app | SOC có thể tương quan với asset và thời gian |
+| IP6-01 | Employee laptop | Receives RA and forms GUA in `100a::/64` | Valid address with zero conflicts |
+| IP6-02 | Employee laptop | Acquires default route and valid DNS resolver | Connectivity and name lookup succeed |
+| IP6-03 | Guest host | Accesses internal app over IPv6 | Blocked at expected policy |
+| IP6-04 | Employee host | Connects HTTPS to approved app | Allowed; logs show IPv6 and accurate zone |
+| IP6-05 | Server VLAN 20 | DNS AAAA/PTR matches managed IP | DNS and inventory align |
+| IP6-06 | Lab DHCPv6 PD router | Receives child prefix and advertises `/64` to LAN | No overlap, accurate routing |
+| IP6-07 | Non-router device | Attempts RA transmission in authorized lab | Enforced at port/zone per policy |
+| IP6-08 | Laptop with temporary IPv6 | Opens connection to app | SOC can correlate with asset and timestamp |
 
-Test **IP6-07** chỉ thực hiện trong lab được ủy quyền với công cụ/sự kiện đã được đội quản trị phê duyệt; không tự phát RA giả trên mạng chung đang vận hành.
+Perform **IP6-07** solely inside an authorized lab with admin-approved tools/events; never inject rogue RAs onto shared operational networks.
 
-## 17. Thực hành quan sát an toàn trên endpoint
+## 17. Safe Endpoint Observation Practice
 
-Mục tiêu là **đọc cấu hình IPv6**, không can thiệp cấp phát hoặc phát gói quảng bá sai chính sách.
+The objective is **reading IPv6 configuration**, not altering allocations or transmitting out-of-policy advertisements.
 
-### Trên Linux được phép quản trị
+### On Administered Linux Hosts
 
 ~~~bash
 ip -6 addr show
@@ -520,9 +520,9 @@ ip -6 neigh show
 ip -br link
 ~~~
 
-Những lệnh này chủ yếu đọc trạng thái interface, route và neighbor cache. Cần chú ý **scope**, **temporary**, **dynamic**, **tentative**, **deprecated**, **valid_lft/preferred_lft** nếu công cụ/hệ điều hành hiển thị. Nếu không có thông tin RA/DHCPv6 trong output, không nên suy ngay thiết bị không dùng chúng.
+These commands read interface, route, and neighbor cache states. Pay attention to **`scope`**, **`temporary`**, **`dynamic`**, **`tentative`**, **`deprecated`**, and **`valid_lft`/`preferred_lft`** where displayed. Absence of RA/DHCPv6 details in output does not prove the host is not using them.
 
-### Trên Windows được phép quản trị
+### On Administered Windows Hosts
 
 ~~~powershell
 ipconfig /all
@@ -532,11 +532,11 @@ Get-NetRoute -AddressFamily IPv6
 Get-DnsClientServerAddress -AddressFamily IPv6
 ~~~
 
-Những lệnh PowerShell yêu cầu môi trường có module/cmdlet tương ứng. Một DNS resolver IPv4 vẫn có thể xử lý AAAA query, nên **không có DNS server IPv6 trong một danh sách** không tự chứng minh máy không thể phân giải tên IPv6.
+PowerShell cmdlets require the corresponding modules. Remember an IPv4 DNS resolver can still serve AAAA queries, so **having no IPv6 DNS server listed does not prove the host cannot resolve IPv6 names**.
 
-### Quan sát gói trong PCAP được phép
+### Observing Packets in Authorized PCAPs
 
-Các bộ lọc hiển thị Wireshark tham khảo:
+Reference Wireshark display filters:
 
 ~~~text
 icmpv6.type == 133
@@ -547,120 +547,120 @@ udp.port == 546 || udp.port == 547
 ipv6
 ~~~
 
-Các ICMPv6 type tương ứng:
+Corresponding ICMPv6 types:
 
 - **133:** Router Solicitation.
 - **134:** Router Advertisement.
 - **135:** Neighbor Solicitation.
 - **136:** Neighbor Advertisement.
 
-Chỉ dùng PCAP thu thập hợp pháp từ network interface/điểm quan sát được cấp quyền. Tùy switch, SPAN, Wi-Fi và hệ điều hành, một sensor có thể không thấy mọi multicast hoặc gói giữa các host; **không thấy RA trong PCAP chưa đủ để kết luận router không gửi RA**.
+Analyze only lawfully collected PCAPs from authorized interfaces/sensors. Depending on switches, SPAN, Wi-Fi, and OS behavior, a sensor may miss multicast or peer-to-peer frames; **absence of RAs in a PCAP does not prove the router isn't sending RAs**.
 
-### Phiếu kiểm tra cho mỗi VLAN
+### Per-VLAN Verification Sheet
 
 ~~~text
 Test ID:                 IPV6-IPAM-01
-Timestamp/timezone:      [đã xác minh]
-Site/VLAN/VRF:           [vị trí thật]
-Expected prefix:        [prefix do IPAM cấp]
-Observed IPv6:          [địa chỉ và scope]
-Source of address:      [SLAAC / DHCPv6 / static / chưa rõ]
-RA source and options:  [router, PIO, M/O, DNS nếu có]
-Default route:          [next hop + interface]
-DNS resolver:           [nguồn cấu hình + kết quả kiểm tra]
-DAD/lifetimes:          [thông tin quan sát]
-Security policy:        [rule, zone, allow/deny]
-Evidence:               [client state, router logs, capture]
-Owner:                  [người chịu trách nhiệm]
-Result:                 [PASS / FAIL / INCONCLUSIVE]
+Timestamp/timezone:      [verified]
+Site/VLAN/VRF:           [actual location]
+Expected prefix:         [IPAM-assigned prefix]
+Observed IPv6:           [address and scope]
+Source of address:       [SLAAC / DHCPv6 / static / unknown]
+RA source and options:   [router, PIO, M/O, DNS if present]
+Default route:           [next hop + interface]
+DNS resolver:            [config source + test result]
+DAD/lifetimes:           [observed values]
+Security policy:         [rules, zone, allow/deny]
+Evidence:                [client state, router logs, captures]
+Owner:                   [responsible party]
+Result:                  [PASS / FAIL / INCONCLUSIVE]
 ~~~
 
-## 18. Xử lý sự cố IPv6 address management
+## 18. Troubleshooting IPv6 Address Management
 
-### 18.1. Host có IPv6 nhưng không truy cập Internet
+### 18.1. Host Has IPv6 Yet Cannot Reach the Internet
 
-Có thể do:
+Possible causes:
 
-1. Chỉ có **link-local**, không nhận GUA/ULA cần thiết.
-2. Có GUA nhưng **không có default route** phù hợp vì RA thiếu hoặc bị chặn.
-3. Default route tồn tại nhưng upstream không có tuyến trả về hoặc policy firewall chặn.
-4. DNS resolver không hoạt động hoặc trả kết quả không phù hợp.
-5. ICMPv6 Packet Too Big bị chặn khiến **Path MTU Discovery** thất bại ở một số đường truyền.
-6. IPv6 VPN/split tunnel hoặc security group cloud khác chính sách IPv4.
+1. Holds only **link-local**, missing needed GUA/ULA.
+2. Holds GUA yet **lacks a default route** because RAs are missing or blocked.
+3. Default route exists, yet upstream lacks a return route or firewall blocks traffic.
+4. DNS resolver is broken or returns unusable answers.
+5. ICMPv6 Packet Too Big is blocked, breaking **Path MTU Discovery** on certain paths.
+6. IPv6 VPN/split-tunnel or cloud security group diverges from IPv4 policy.
 
-Quy trình: đọc địa chỉ → route → RA/DNS → firewall/flow → ứng dụng. Không đổi DHCPv6 server trước khi xác nhận vấn đề nằm ở khâu nào.
+Sequence: inspect addresses → routes → RA/DNS → firewall/flows → application. Do not reconfigure DHCPv6 servers before pinpointing which stage failed.
 
-### 18.2. Host không nhận địa chỉ DHCPv6
+### 18.2. Host Does Not Receive a DHCPv6 Address
 
-Kiểm tra lần lượt:
+Check sequentially:
 
-- Host và OS có hỗ trợ **DHCPv6 stateful** không?
-- Router gửi RA với các thông tin phù hợp và client có nhận được không?
-- DHCPv6 relay, server, scope và policy có hoạt động đúng không?
-- UDP 546/547 được phép đi qua những điểm cần thiết không?
-- DUID/IA_NA, pool và lifetime có bị lỗi hoặc cạn địa chỉ theo cấu hình không?
-- Host có thể vẫn có **SLAAC GUA** và truy cập mạng bình thường dù không có DHCPv6 lease.
+- Does the host OS support **stateful DHCPv6**?
+- Is the router sending RAs with expected flags, and does the client receive them?
+- Are DHCPv6 relay, server, scope, and policy functioning?
+- Are UDP 546/547 permitted at all required choke points?
+- Are DUID/`IA_NA`, pools, or lifetimes misconfigured or exhausted?
+- Can the host still obtain a **SLAAC GUA** and operate normally without a DHCPv6 lease?
 
-Không nên buộc mọi thiết bị dùng DHCPv6 stateful nếu hệ sinh thái client không hỗ trợ. Mô hình hỗn hợp SLAAC + DNS RA hoặc DHCPv6 stateless có thể phù hợp hơn tùy nền tảng.
+Do not force every host onto stateful DHCPv6 if your client ecosystem does not support it. Hybrid SLAAC + RA DNS or stateless DHCPv6 may fit better depending on platforms.
 
-### 18.3. Host có hai default router hoặc prefix lạ
+### 18.3. Host Sees Two Default Routers or Unfamiliar Prefixes
 
-Đây có thể là thiết kế dự phòng có chủ đích, cấu hình còn sót hoặc **rogue RA**. Cần xem router source, interface, router lifetime, prefix, chính sách RA Guard và change log. **Không kết luận đang bị tấn công chỉ vì có nhiều RA**; trong một mạng có nhiều router, điều này có thể hợp lệ.
+This could be intentional redundancy, leftover config, or a **rogue RA**. Inspect router sources, interfaces, router lifetimes, prefixes, RA Guard policies, and change logs. **Never declare an attack solely because multiple RAs appear**; multi-router designs legitimately emit multiple RAs.
 
-Nếu xác minh RA không được phép, thực hiện containment qua cổng/zone thích hợp theo quy trình, theo dõi ảnh hưởng tới host và xác nhận cấu hình phục hồi. Tránh chặn toàn bộ ICMPv6.
+If an unauthorized RA is confirmed, contain at the appropriate port/zone per runbook, monitor host impact, and confirm recovery. Avoid dropping all ICMPv6.
 
-### 18.4. Renumbering sau đổi prefix
+### 18.4. Renumbering After a Prefix Change
 
-Khi prefix từ ISP hoặc PD đổi:
+When an ISP or PD prefix changes:
 
-1. Lấy prefix mới vào IPAM, xác minh không trùng và có route.
-2. Cập nhật RA/PD downstream, default route và firewall prefix objects.
-3. Đồng bộ AAAA/PTR, service discovery và kiểm tra app/TLS endpoint nếu cần.
-4. Đánh giá **preferred/valid lifetime** của prefix cũ; có thể cần giai đoạn cùng tồn tại hai prefix.
-5. Kiểm tra VPN/cloud peering, ACL, DNS và monitoring.
-6. Thu hồi prefix cũ có kiểm soát sau khi xác minh kết nối và phiên đang sử dụng.
+1. Register the new prefix in IPAM; verify zero overlap and valid routing.
+2. Update downstream RA/PD, default routes, and firewall prefix objects.
+3. Sync AAAA/PTR, service discovery, and verify apps/TLS endpoints as needed.
+4. Account for **preferred/valid lifetimes** of the old prefix; an overlap window with both prefixes may be required.
+5. Check VPN/cloud peering, ACLs, DNS, and monitoring.
+6. Retire the old prefix safely after confirming active connections and sessions migrated.
 
-**Không tự động coi thông báo RA mới là host sẽ tức khắc bỏ mọi địa chỉ cũ.** Hệ điều hành có thể giữ địa chỉ theo lifetime và cơ chế bảo vệ. Một kế hoạch renumbering phải có cửa sổ chuyển đổi và bằng chứng từ client thật.
+**Never assume announcing a new RA makes hosts immediately drop all old addresses.** Operating systems retain addresses per lifetimes and anti-spoofing safeguards. Plan transition windows and validate on real clients.
 
-## 19. Những sai lầm cần tránh
+## 19. Mistakes to Avoid
 
-| Nhận định sai | Hậu quả | Cách hiểu đúng |
+| Misconception | Consequence | Accurate Understanding |
 |---|---|---|
-| “IPv6 chỉ là IPv4 dài hơn” | Bỏ qua SLAAC, RA/ND, nhiều địa chỉ và privacy extension | Quản lý prefix, lifecycle và danh tính |
-| “DHCPv6 cấp default gateway” | Máy có lease nhưng không biết đường đi | Xác minh RA/default route riêng |
-| “Mọi host đều hỗ trợ DHCPv6 stateful” | Wi-Fi/BYOD và các OS khác có thể không nhận địa chỉ | Thử thiết bị thật, chọn SLAAC/DHCPv6 phù hợp |
-| “Có DHCP lease thì biết chắc người dùng” | DUID/IPv6 không chứng minh danh tính | Kết hợp NAC, EDR, Wi-Fi/session và thời gian |
-| “Không có lease nghĩa là host trái phép” | SLAAC tạo địa chỉ không cần DHCPv6 lease | Kiểm tra RA, asset và telemetry |
-| “IPv6 IID chắc chắn chứa MAC” | Cơ chế stable/privacy address có thể không dựa EUI-64 | Không suy MAC từ IID |
-| “Một interface có đúng một IPv6” | Thiếu temporary, ULA, link-local và nhiều prefix | IPAM hỗ trợ nhiều địa chỉ/tài sản |
-| “Dùng /120 cho mọi VLAN để dễ quản lý” | SLAAC host có thể không hoạt động | Dùng /64 thông thường cho host LAN |
-| “Chặn hết ICMPv6 an toàn hơn” | Hỏng ND, RA và Path MTU Discovery | Lọc theo loại/zone/nguồn, giữ thông điệp thiết yếu |
-| “RA Guard luôn đủ bảo vệ” | Hiệu quả phụ thuộc thiết bị và cấu hình | Kết hợp port trust, ND/DHCPv6 guard và giám sát |
-| “IPv4 firewall đã bảo vệ cả IPv6” | Dual-stack có thể mở đường khác | Thiết kế/test chính sách IPv6 riêng |
-| “NAT là điều kiện bắt buộc để bảo mật” | Dễ bỏ qua firewall stateful và least privilege | Áp chính sách quyền trực tiếp cho IPv6 |
-| “PTR record xác định chắc chủ máy” | DNS có thể stale hoặc bị cấu hình sai | Dùng nhiều nguồn bằng chứng |
-| “Prefix được cấp không bao giờ đổi” | ISP/PD và cloud có thể renumber | Kế hoạch lifecycle, automation, DNS và rollback |
+| "IPv6 is just longer IPv4" | Ignores SLAAC, RA/ND, multiple addresses, privacy extensions | Manage prefixes, lifecycles, and identity |
+| "DHCPv6 assigns the default gateway" | Host gets lease yet lacks forwarding path | Verify RA/default routes separately |
+| "Every host supports stateful DHCPv6" | Wi-Fi/BYOD and some OSes get no addresses | Test real devices; choose SLAAC/DHCPv6 accordingly |
+| "Having a DHCP lease proves the user" | DUID/IPv6 does not prove user identity | Combine NAC, EDR, Wi-Fi/sessions, and timestamps |
+| "No lease means unauthorized host" | SLAAC builds addresses without DHCPv6 leases | Check RAs, assets, and telemetry |
+| "IPv6 IID always embeds the MAC" | Stable/privacy addresses avoid EUI-64 | Never derive MACs from IIDs |
+| "One interface holds one IPv6" | Misses temporary, ULA, link-local, multi-prefix | IPAM must support many addresses per asset |
+| "Use `/120` on all VLANs for control" | SLAAC hosts fail to autoconfigure | Use standard `/64` on host LANs |
+| "Blocking all ICMPv6 is safer" | Breaks ND, RA, and Path MTU Discovery | Filter by type/zone/source; allow essentials |
+| "RA Guard alone is full defense" | Coverage varies by hardware and config | Pair port trust, ND/DHCPv6 guard, and monitoring |
+| "IPv4 firewall protects IPv6 too" | Dual-stack opens unmonitored bypass paths | Design and test dedicated IPv6 policies |
+| "NAT is mandatory for security" | Neglects stateful firewalls and least privilege | Enforce stateful access policies directly on IPv6 |
+| "PTR records prove machine ownership" | DNS can be stale or misconfigured | Corroborate across multiple evidence sources |
+| "Allocated prefixes never change" | ISPs/PD and clouds can renumber | Plan lifecycle, automation, DNS, and rollback |
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Vì sao một interface có thể có đồng thời link-local, GUA và temporary IPv6?
-2. Prefix **2001:db8:1200:1000::/56** chứa bao nhiêu mạng **/64**? Liệt kê hai /64 hợp lệ trong đó.
-3. Vì sao **/64** thường được dùng cho LAN cần SLAAC? Có phải mọi đường kết nối IPv6 đều phải là /64 không?
-4. Phân biệt **SLAAC**, **DHCPv6 stateful**, **DHCPv6 stateless** và **DHCPv6 PD**.
-5. DHCPv6 có tự cung cấp default router cho một host như DHCPv4 Option 3 không? Nếu không, host thường học từ đâu?
-6. RA chứa những thông tin nào liên quan tới prefix, đường đi và DNS?
-7. **A/L trong PIO** khác **M/O trong RA** ở điểm nào? Vì sao M/O không bắt mọi OS phải dùng DHCPv6?
-8. **DAD** làm gì và vì sao không thể coi Neighbor cache là asset inventory đầy đủ?
-9. DUID khác MAC như thế nào và vì sao DUID không đủ để chứng minh danh tính người dùng?
-10. Vì sao một router nhận IPv6 WAN address chưa chắc đã nhận được delegated prefix cho LAN?
-11. Khi điều tra địa chỉ temporary trong firewall log, cần ghép những nguồn thông tin nào?
-12. RA Guard và DHCPv6 Guard có vai trò khác nhau ra sao?
-13. Vì sao chặn toàn bộ ICMPv6 có thể làm hỏng kết nối mặc dù TCP/443 vẫn được phép?
-14. Một mạng dùng cloud IPv6 và IPv4 dual-stack cần kiểm thử những rule/path nào riêng?
-15. Sau khi prefix ISP đổi, phải cập nhật RA, DNS, firewall và IPAM theo những bước nào để tránh gián đoạn?
+1. Why can a single interface hold link-local, GUA, and temporary IPv6 addresses simultaneously?
+2. How many **`/64`** networks fit inside **`2001:db8:1200:1000::/56`**? List two valid `/64`s within it.
+3. Why is **`/64`** normally used for SLAAC-enabled LANs? Must every IPv6 link use `/64`?
+4. Distinguish **SLAAC**, **stateful DHCPv6**, **stateless DHCPv6**, and **DHCPv6 PD**.
+5. Does DHCPv6 natively provide a default router like DHCPv4 Option 3? If not, where do hosts usually learn it?
+6. What information does an RA carry regarding prefixes, routing, and DNS?
+7. How do **A/L in PIO** differ from **M/O in RA**? Why don't M/O force all OSes to use DHCPv6?
+8. What does **DAD** do, and why can't a Neighbor cache act as a complete asset inventory?
+9. How does a DUID differ from a MAC, and why is DUID insufficient to prove user identity?
+10. Why might a router holding an IPv6 WAN address still lack a delegated prefix for its LANs?
+11. When investigating a temporary address in firewall logs, which sources must be correlated?
+12. How do RA Guard and DHCPv6 Guard differ in purpose?
+13. Why can dropping all ICMPv6 break connectivity even when TCP/443 is permitted?
+14. On a cloud dual-stack IPv4/IPv6 deployment, which rules and paths require separate testing?
+15. After an ISP prefix changes, in what order should RA, DNS, firewalls, and IPAM be updated to avoid outages?
 
-## 21. Ghi nhớ trọng tâm
+## 21. Key Takeaways
 
-**IPv6 address management là quản lý prefix, cơ chế cấp phát, trạng thái địa chỉ và danh tính tài sản theo thời gian.** SLAAC dựa vào **RA**, DHCPv6 có thể cấp địa chỉ hoặc thông tin bổ trợ, **DHCPv6 PD** cấp prefix cho router; còn **default router thường được học qua RA**, không phải một tùy chọn gateway kiểu DHCPv4. Một máy có thể dùng đồng thời GUA, ULA, link-local, stable address và temporary address, nên **không thể dùng DHCPv6 lease table làm nguồn danh tính duy nhất**.
+**IPv6 address management governs prefixes, allocation mechanisms, address states, and asset identities over time.** SLAAC relies on **RA**, DHCPv6 supplies addresses or supplemental options, and **DHCPv6 PD** delegates prefixes to routers; **default routers are normally learned via RA**, not a DHCPv4-style gateway option. A single machine can simultaneously use GUA, ULA, link-local, stable addresses, and temporary addresses, meaning **a DHCPv6 lease table can never be the sole identity source**.
 
-Thiết kế vững chắc bắt đầu từ **quy hoạch /48–/56–/64 có kiểm soát**, ghi nhận trong **IPAM/DDI**, rồi đồng bộ gateway, RA/DHCPv6, DNS, routing và firewall cho cả IPv4/IPv6 khi dual-stack. Cần kết hợp **NAC, RA Guard, DHCPv6 Guard, ND monitoring, EDR, flow logs và quyền tối thiểu**, đồng thời giữ ICMPv6 thiết yếu. Chỉ tuyên bố hệ thống hoạt động đúng khi đã kiểm chứng **địa chỉ, default route, DNS, phân đoạn, truy cập hợp lệ, truy cập bị chặn và khả năng quy thuộc thiết bị trong khoảng thời gian cụ thể**.
+Sound design starts with **controlled `/48–/56–/64` planning** recorded in **IPAM/DDI**, followed by synchronized gateways, RA/DHCPv6, DNS, routing, and firewalls across both IPv4 and IPv6 in dual-stack networks. Combine **NAC, RA Guard, DHCPv6 Guard, ND monitoring, EDR, flow logs, and least privilege**, while keeping essential ICMPv6 operational. Declare success only after verifying **addresses, default routes, DNS, segmentation, permitted flows, denied flows, and time-bounded device attribution**.

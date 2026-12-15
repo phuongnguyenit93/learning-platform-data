@@ -1,39 +1,39 @@
-# Credential revocation: Thu hồi credential HMAC đúng lúc, đúng phạm vi và có thể kiểm chứng
+# Credential Revocation: Revoking HMAC Credentials on Time, in Scope, and Verifiably
 
-Một đối tác gọi API bằng header `X-Key-Id: partner-a-202611` và chữ ký HMAC-SHA256. Hôm nay đội vận hành phát hiện shared secret của credential ấy xuất hiện trong một log không được phép. Dù server vẫn kiểm tra timestamp và nonce, người biết secret có thể tạo **request hoàn toàn mới** với timestamp hiện tại, nonce mới và HMAC hợp lệ. Để chặn lạm dụng, hệ thống phải **thu hồi credential** — không chỉ xóa log, giảm thời hạn nonce hoặc đổi tên Key ID.
+A partner calls an API using `X-Key-Id: partner-a-202611` and an HMAC-SHA256 signature. Today operations discovers that credential's shared secret appeared in an unauthorized log. Even though the server checks timestamps and nonces, anyone holding that secret can craft **brand-new requests** with a current timestamp, fresh nonce, and valid HMAC. To stop abuse, the system must **revoke the credential** — not merely delete logs, shorten nonce TTLs, or rename the Key ID.
 
-**Credential revocation** (*thu hồi thông tin xác thực*) là quyết định của bên cấp phát khiến **một credential không còn được phép xác thực request** từ thời điểm hiệu lực đã công bố, kể cả khi MAC của request đúng về mặt mật mã. Vấn đề khó không chỉ là đổi trạng thái từ `ACTIVE` sang `REVOKED`: còn có **cache ở gateway**, nhiều region, request đang xử lý dở, registry outage, rotation overlap, audit và việc client chuyển sang credential mới.
+**Credential revocation** is an issuer's decision rendering **a credential permanently disallowed from authenticating requests** as of its published effective time, even when a request's MAC is cryptographically valid. The hard part is not just flipping status from `ACTIVE` to `REVOKED`: there are also **gateway caches**, multiple regions, in-flight requests, registry outages, rotation overlaps, audits, and migrating clients to new credentials.
 
-Bài **Credential revocation** thuộc chương **Credential lifecycle** trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Phạm vi module là thiết kế xác thực HTTP request bằng **HMAC với shared secret** và canonical request bảo vệ method, URI, header hoặc body; thực hành xác minh chữ ký, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và phân biệt **authentication** với **authorization**. Bài tập trung vào quy tắc thu hồi, ranh giới nhất quán phân tán và các phép kiểm chứng cần thiết để một credential bị thu hồi **thật sự ngừng được chấp nhận**.
+The **Credential revocation** lesson belongs to the **Credential lifecycle** chapter of the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. The module scope covers designing HTTP request authentication using **HMAC with a shared secret** and canonical requests protecting method, URI, headers, or body; practicing signature verification, timestamp/nonce replay protection, key rotation management, proxy/gateway testing, and distinguishing **authentication** from **authorization**. This lesson focuses on revocation rules, distributed consistency boundaries, and verification checks needed so a revoked credential **genuinely stops being accepted**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **credential revocation**, secret rotation, credential expiry, client suspension, thu hồi quyền (**authorization**) và xóa dữ liệu audit.
-2. Thiết kế vòng đời `PROVISIONED → ACTIVE → REVOKED` với trạng thái **REVOKED là terminal**, key ID mới khi cấp secret mới.
-3. Mô tả chính xác tiêu chí eligibility: **trusted audience, exact Key ID, trạng thái, thời hạn, protocol version và principal state**.
-4. Giải thích vì sao MAC đúng, timestamp fresh và nonce mới **không thể vượt qua lệnh revoke**; ngược lại, vì sao nonce store không khắc phục secret lộ.
-5. Phân tích **revocation effective time**, revoke propagation SLA, cache stale, invalidation, failover, region partition và race với request đang xử lý.
-6. Triển khai ví dụ **Java 17** dùng HMAC-SHA256, signed Key ID, timestamp/nonce, registry có revision, revoke key, kiểm tra lại trạng thái trước khi trả principal và kiểm thử âm.
-7. Xây test cho **key rotation overlap**, revoke một key, disable cả client, error paths, concurrent replay và gateway/proxy.
-8. Đưa ra runbook thu hồi an toàn, cách điều tra request sau revoke và các metric/audit không lộ secret.
+1. Distinguish **credential revocation**, secret rotation, credential expiry, client suspension, permission revocation (**authorization**), and audit data deletion.
+2. Design a `PROVISIONED → ACTIVE → REVOKED` lifecycle where **`REVOKED` is terminal**, issuing a new key ID whenever issuing a new secret.
+3. Describe exact eligibility criteria: **trusted audience, exact Key ID, state, validity window, protocol version, and principal status**.
+4. Explain why a valid MAC, fresh timestamp, and unused nonce **cannot override a revocation order**; conversely, why a nonce store cannot remediate a leaked secret.
+5. Analyze **revocation effective time**, revocation propagation SLA, stale caches, invalidations, failovers, region partitions, and races with in-flight requests.
+6. Implement a **Java 17** example using HMAC-SHA256, signed Key ID, timestamp/nonce, a revisioned registry, key revocation, final state rechecking before returning a principal, and negative tests.
+7. Build tests for **key rotation overlap**, revoking one key, disabling an entire client, error paths, concurrent replays, and gateways/proxies.
+8. Establish a safe revocation runbook, post-revocation request investigation procedures, and secret-free metrics/audits.
 
-## 2. Revocation thực sự có nghĩa gì?
+## 2. What Does Revocation Actually Mean?
 
-Một hệ thống HMAC có thể cấp nhiều credential cho cùng một client:
+An HMAC system may issue multiple credentials to the same client:
 
 ```text
 clientId = partner-a, tenantId = tenant-42
 audience = orders-api-prod
 
-Key ID                  Secret            Trạng thái
+Key ID                  Secret            State
 partner-a-202611        Secret A          ACTIVE
 partner-a-202702        Secret B          ACTIVE (rotation overlap)
 partner-a-202608        Secret Z          REVOKED
 ```
 
-Giả sử verifier nhận:
+Suppose the verifier receives:
 
 ```http
 POST /v1/orders?channel=partner HTTP/1.1
@@ -47,29 +47,29 @@ X-Signature: v1=<BASE64_FULL_HMAC_SHA256>
 {"sku":"BK-42","quantity":2}
 ```
 
-Dấu `<...>` là placeholder. Dù requester biết **Secret Z** và ký chính xác canonical bytes, verifier vẫn phải **từ chối tại credential eligibility** vì `partner-a-202608` đã `REVOKED`.
+`<...>` is a placeholder. Even though the requester knows **Secret Z** and signs the exact canonical bytes, the verifier must **reject at credential eligibility** because `partner-a-202608` is `REVOKED`.
 
-| Thuộc tính | MAC đúng có chứng minh được? | Revocation bổ sung điều gì? |
+| Property | Does a valid MAC prove it? | What does revocation add? |
 | --- | --- | --- |
-| Caller biết secret tương ứng với Key ID | Có thể chứng minh possession của secret qua MAC. | Secret đó **còn được phép dùng hay không** là quyết định policy riêng. |
-| Các trường method/URI/body đã ký không bị đổi | Có, nếu hợp đồng canonical đủ trường. | Không cấp quyền xác thực khi credential bị thu hồi. |
-| Timestamp còn mới | Không; cần freshness check. | Credential có thể bị revoke **trong khi timestamp vẫn fresh**. |
-| Nonce chưa dùng | Không; cần atomic nonce claim. | Một nonce mới không hợp thức hóa key đã revoke. |
-| Client được quyền tạo order | Không; cần authorization. | Revoke có thể chặn cả authentication của credential, còn quyền resource kiểm riêng. |
+| Caller knows the secret for the Key ID | Can prove possession of the secret via MAC. | Whether that secret **is still permitted for use** is a separate policy decision. |
+| Signed method/URI/body fields are intact | Yes, if the canonical contract covers enough fields. | Does not grant authentication when the credential is revoked. |
+| Timestamp is fresh | No; requires freshness check. | A credential can be revoked **while timestamps remain fresh**. |
+| Nonce is unused | No; requires atomic nonce claim. | A fresh nonce does not legitimize a revoked key. |
+| Client is allowed to create orders | No; requires authorization. | Revocation blocks credential authentication altogether, while resource permissions are checked separately. |
 
-**Revocation là quyết định tin cậy ở server**, không phải một bit client có thể tự gửi. Không nhận các header như `X-Credential-State: active`, `X-Revoke: false` hoặc `X-Client-Role: admin` làm sự thật.
+**Revocation is a server-side trusted decision**, not a bit the client can send. Never accept headers like `X-Credential-State: active`, `X-Revoke: false`, or `X-Client-Role: admin` as truth.
 
-### Thu hồi credential khác tạm khóa client
+### Revoking a Credential vs. Disabling a Client
 
-- **Revoke một credential:** chỉ key ID/secret version bị thu hồi. Một key mới **được cấp riêng và còn ACTIVE** cho cùng client có thể tiếp tục xác thực.
-- **Disable/suspend toàn client:** mọi credential đang ánh xạ về client đó phải bị chặn theo chính sách, kể cả key mới nếu client-level ban vẫn còn hiệu lực.
-- **Thu hồi scope/quyền:** client vẫn có thể được xác thực nhưng authorization từ chối method/resource/tenant không còn được phép. Nếu scopes lưu cùng credential, thay đổi entitlement cũng cần cache invalidation.
-- **Expire key:** policy từ chối theo `validUntil` mà không cần sự kiện quản trị revoke thủ công; thường dùng thời điểm **exclusive**.
-- **Rotation:** thay secret theo kế hoạch bằng key ID mới; overlap là khoảng **hai credential đều được phép**, không tương đương một key đã bị revoke.
+- **Revoke one credential:** only that key ID/secret version is revoked. Another **separately issued and `ACTIVE`** key for the same client may continue authenticating.
+- **Disable/suspend the entire client:** all credentials mapping to that client must be blocked per policy, including new keys while the client-level ban remains active.
+- **Revoke scope/permissions:** the client may still authenticate, yet authorization denies disallowed methods/resources/tenants. If scopes live alongside credential data, entitlement changes also require cache invalidation.
+- **Expire key:** policy rejects based on `validUntil` without a manual administrative revocation event; typically uses an **exclusive** upper bound.
+- **Rotation:** scheduled secret replacement via a new key ID; overlap is a window where **both credentials are allowed**, not equivalent to keeping a revoked key alive.
 
-## 3. Credential lifecycle: trạng thái và bất biến
+## 3. Credential Lifecycle: States and Invariants
 
-Một state machine minh họa:
+An illustrative state machine:
 
 ```mermaid
 stateDiagram-v2
@@ -83,85 +83,85 @@ stateDiagram-v2
     REVOKED --> [*]: retire after audit/retention
 
     note right of REVOKED
-        Terminal đối với key ID này.
-        Muốn tiếp tục: cấp key ID mới và secret mới.
+        Terminal for this key ID.
+        To continue: issue a new key ID and new secret.
     end note
 ```
 
-Không có một enum state machine chung cho mọi HMAC API. Hệ thống có thể tính `EXPIRED` từ thời gian thay vì lưu hẳn enum, hoặc có trạng thái `SUSPENDED` phục hồi theo quy trình riêng. **Revocation của secret đã bị compromise nên được xem là không thể đảo ngược với cùng key ID và secret**.
+There is no single universal state machine enum across all HMAC APIs. Systems may compute `EXPIRED` from time rather than storing an enum value, or include a `SUSPENDED` state recoverable through a dedicated workflow. **Revocation of a compromised secret should be treated as irreversible for that key ID and secret.**
 
-| Bất biến | Ý nghĩa |
+| Invariant | Meaning |
 | --- | --- |
-| `ACTIVE` là điều kiện cần, **không đủ** để authentication thành công. | Còn phải verify full HMAC, freshness và nonce. |
-| `REVOKED` không được chuyển trở lại `ACTIVE` với cùng key ID. | Tránh tái dùng secret đã lộ và làm sai audit/nonce namespace. |
-| Không **recycle Key ID** cho secret khác. | Giữ nguyên lịch sử, cache consistency và semantics của replay key. |
-| Registry phải có **monotonic revision/event sequence** cho thay đổi trạng thái. | Phát hiện snapshot cũ và đối soát rollout/failover. |
-| Credential có **audience, scheme, clientId/tenantId và validity** rõ. | Tránh cross-service/cross-tenant và downgrade. |
-| Revoke event do **đầu mối được ủy quyền** phát hành. | Tránh attacker vô quyền tự vô hiệu hóa credential của người khác. |
-| Không xóa bằng chứng đã được phép lưu chỉ để “làm biến mất key”. | Phục vụ điều tra, đối soát và tuân retention. |
+| `ACTIVE` is necessary, **not sufficient**, for authentication to succeed. | Must still verify full HMAC, freshness, and nonce. |
+| `REVOKED` must never transition back to `ACTIVE` with the same key ID. | Prevents reusing leaked secrets and corrupting audit/nonce namespaces. |
+| Never **recycle a Key ID** for a different secret. | Preserves history, cache consistency, and replay key semantics. |
+| Registry must maintain **monotonic revisions/event sequences** for state changes. | Detects stale snapshots and reconciles rollouts/failovers. |
+| Credentials bind **audience, scheme, `clientId`/`tenantId`, and validity**. | Prevents cross-service/cross-tenant misuse and downgrades. |
+| Revocation events must be issued by an **authorized authority**. | Prevents unauthorized attackers from disabling someone else's credentials. |
+| Never delete legitimately retained evidence just to "make the key disappear." | Needed for investigation, reconciliation, and retention compliance. |
 
-### Revoke có cần xóa secret ngay?
+### Does Revoking Require Immediately Deleting the Secret?
 
-Khi credential bị revoke, lý tưởng là khóa không còn được sử dụng để xác minh và **key material được retire/xóa theo chính sách**, nhưng việc xóa secret khỏi vault **không đồng nghĩa** mọi bản sao trong cache/JVM/HSM đã biến mất. Ngược lại, chỉ đổi `state=REVOKED` trong DB mà cache verifier vẫn giữ `ACTIVE` cũng chưa bảo đảm chặn được request.
+When a credential is revoked, ideally the key stops verifying requests and **key material is retired/deleted per policy**, yet deleting the secret from a vault **does not guarantee** copies in caches/JVMs/HSMs vanished. Conversely, flipping `state=REVOKED` in the DB while verifier caches keep serving `ACTIVE` still fails to block requests.
 
-Cần phối hợp **state enforcement, cache invalidation, propagation, memory lifetime và secret destruction**. Audit thường giữ **metadata** về key ID/revocation, không giữ raw secret.
+You must coordinate **state enforcement, cache invalidation, propagation, memory lifetimes, and secret destruction**. Audits typically retain **metadata** about the key ID/revocation, never the raw secret.
 
-## 4. Các nguyên nhân phải thu hồi credential
+## 4. Reasons a Credential Must Be Revoked
 
-| Tình huống | Nguy cơ | Hành động khuyến nghị theo mức độ |
+| Situation | Risk | Recommended Action by Severity |
 | --- | --- | --- |
-| Shared secret xuất hiện trong log/APM/ticket không được phép. | Attacker có thể ký **request mới**. | Contain log, **revoke/rotate**, rà soát truy cập và business impact. |
-| Thiết bị client hoặc CI runner bị chiếm. | Secret và signing capability có thể bị sử dụng trái phép. | Revoke credential ảnh hưởng, điều tra các request đã ký. |
-| Cấp credential cho nhầm client/tenant/audience. | Cross-tenant hoặc privilege confusion. | Revoke ngay ID sai và sửa registry/ACL. |
-| Hết hợp đồng/offboarding đối tác. | Client không còn phải được xác thực. | Revoke toàn bộ credentials liên quan, xét client disable. |
-| Key rotation hoàn tất. | Secret cũ không còn cần dùng; tăng blast radius nếu giữ ACTIVE. | Revoke key cũ theo mốc chuyển đã thỏa thuận. |
-| Key hết hạn. | Chính sách validity đã hết. | Từ chối theo `validUntil`; dọn/lưu metadata phù hợp. |
-| Phát hiện credential signing behavior bất thường. | Có thể là misuse hoặc attacker đã lấy secret. | Xác minh bằng chứng, contain/revoke theo incident runbook. |
-| Một scope không còn phù hợp. | Caller có thể dùng quyền quá rộng. | Revoke/điều chỉnh authorization theo mô hình, không nhất thiết xóa mọi credential. |
+| Shared secret appears in unauthorized logs/APM/tickets. | Attacker can sign **new requests**. | Contain logs, **revoke/rotate**, audit access and business impact. |
+| Client host or CI runner is compromised. | Secret and signing capability may be abused. | Revoke affected credentials, investigate signed requests. |
+| Credential issued to wrong client/tenant/audience. | Cross-tenant leakage or privilege confusion. | Immediately revoke wrong ID and fix registry/ACL. |
+| Contract ends / partner offboarding. | Client should no longer authenticate. | Revoke all associated credentials; consider client disable. |
+| Key rotation complete. | Old secret no longer needed; widens blast radius if left `ACTIVE`. | Revoke old key at agreed cutover milestone. |
+| Key expired. | Validity policy ended. | Reject per `validUntil`; clean up/archive metadata appropriately. |
+| Anomalous credential signing behavior detected. | Possible misuse or stolen secret. | Verify evidence, contain/revoke per incident runbook. |
+| A scope is no longer appropriate. | Caller holds overly broad privileges. | Revoke/adjust authorization per model; not always necessary to delete all credentials. |
 
-**Không cần biết ai đánh cắp secret mới được phép revoke.** Trong incident response, có thể cần quyết định khẩn cấp dựa trên độ tin cậy của bằng chứng và rủi ro, nhưng phải ghi audit về người ra quyết định, nguyên nhân, ảnh hưởng và thời gian hiệu lực.
+**You do not need to prove who stole the secret before revoking.** During incident response, urgent decisions may rely on credible risk signals, while logging the decision-maker, reason, impact, and effective time in the audit trail.
 
-### Attacker có secret vẫn tạo nonce mới
+### An Attacker Holding the Secret Still Generates Fresh Nonces
 
 ```text
-Secret đã lộ = biết K
+Secret leaked = knows K
 
-Attacker chọn:
+Attacker picks:
   method = POST
   target = /v1/orders?channel=partner
-  timestamp = thời điểm hiện tại
-  nonce = 16 random bytes mới
-  body = payload họ muốn
+  timestamp = current time
+  nonce = 16 fresh random bytes
+  body = payload of their choice
 
 signature = HMAC-SHA256(K, canonicalRequest)
 ```
 
-Timestamp window và atomic nonce store chỉ bảo vệ **request replay theo nonce**, không ngăn tạo request mới khi người gửi đã biết secret. Revoke credential được đánh giá **trước khi chấp nhận MAC đúng như một điều kiện authentication**. Khi đã revoke, **mọi attempt** dưới key ID ấy bị từ chối, kể cả request chưa từng xuất hiện.
+Timestamp windows and atomic nonce stores only stop **nonce-based request replays**, not crafting brand-new requests once the sender knows the secret. Credential revocation is evaluated **before accepting a valid MAC as authentication**. Once revoked, **every attempt** under that key ID is rejected, even requests never seen before.
 
-## 5. Hợp đồng credential registry cần có để revoke chính xác
+## 5. Credential Registry Contract Needed for Accurate Revocation
 
-Đặt một schema minh họa:
+Define an illustrative schema:
 
-| Trường | Ví dụ | Vai trò |
+| Field | Example | Role |
 | --- | --- | --- |
-| `keyId` | `partner-a-202611` | ID duy nhất của **một credential version**. |
-| `audience` | `orders-api-prod` | Chỉ hợp lệ ở service/environment cụ thể. |
-| `clientId` | `partner-a` | Identity ánh xạ sau khi verify thành công. |
-| `tenantId` | `tenant-42` | Đầu vào chính sách tenant/resource. |
-| `scheme` | `HMAC-SHA256-V1` | Protocol/canonicalization đã được phép. |
-| `state` | `ACTIVE / REVOKED` | Quyết định eligibility. |
-| `validFrom` | `2026-11-01T00:00:00Z` | Chưa dùng trước thời điểm này. |
-| `validUntil` | `2027-03-01T00:00:00Z` | Hết hiệu lực tại **biên exclusive**. |
-| `revokedAt` | `2026-11-28T02:01:00Z` | Thời điểm quyết định thu hồi có hiệu lực theo policy. |
-| `revision` | `1459` | Tăng đơn điệu cho record để đối chiếu cache. |
-| `secretRef` | `vault://opaque-id` | Tham chiếu **nội bộ**, không phát lên HTTP/log. |
-| `revocationReason` | `EXPOSURE_CONFIRMED` | Mã lý do **đã lọc**, không kèm raw incident evidence. |
+| `keyId` | `partner-a-202611` | Unique ID of **one credential version**. |
+| `audience` | `orders-api-prod` | Valid only for a specific service/environment. |
+| `clientId` | `partner-a` | Identity mapped after successful verification. |
+| `tenantId` | `tenant-42` | Input to tenant/resource policy. |
+| `scheme` | `HMAC-SHA256-V1` | Permitted protocol/canonicalization. |
+| `state` | `ACTIVE / REVOKED` | Determines eligibility. |
+| `validFrom` | `2026-11-01T00:00:00Z` | Disallowed prior to this instant. |
+| `validUntil` | `2027-03-01T00:00:00Z` | Expires at **exclusive boundary**. |
+| `revokedAt` | `2026-11-28T02:01:00Z` | Effective time of revocation decision per policy. |
+| `revision` | `1459` | Monotonically incremented on record for cache comparison. |
+| `secretRef` | `vault://opaque-id` | **Internal** reference, never emitted to HTTP/logs. |
+| `revocationReason` | `EXPOSURE_CONFIRMED` | **Filtered** reason code, without raw incident evidence. |
 
-Đây là mô hình giảng dạy, không phải schema bắt buộc của HTTP hoặc một sản phẩm vault. Có hệ thống đặt `clientState` trong kho khác hoặc dùng allowlist/denylist bổ sung. Điều quan trọng là **verifier không chỉ đọc secret** mà phải đọc **quyết định còn được phép dùng** từ nguồn tin cậy với mức nhất quán phù hợp.
+This is a teaching model, not a mandatory HTTP or vault vendor schema. Some systems keep `clientState` in a separate store or layer additional allowlists/denylists. The critical requirement is that **the verifier reads not just the secret**, but **the current eligibility decision** from a trusted source with appropriate consistency.
 
-### Điều kiện eligible
+### Eligibility Condition
 
-Với request nhận tại thời điểm server `now`, credential `c` minh họa có thể xác thực chỉ khi:
+For a request received at server time `now`, illustrative credential `c` can authenticate only when:
 
 \[
 \begin{aligned}
@@ -174,15 +174,15 @@ Với request nhận tại thời điểm server `now`, credential `c` minh họ
 \end{aligned}
 \]
 
-**Key ID là input chưa xác minh.** Verifier chỉ dùng nó làm lookup hint trong namespace `(trustedAudience,keyId)`; không suy client/tenant từ tên ID, không tin `X-Audience` hoặc `X-Role` do client tự khai.
+**Key ID is an unverified input.** The verifier uses it strictly as a lookup hint within `(trustedAudience,keyId)`; never infer client/tenant from ID naming, and never trust client-asserted `X-Audience` or `X-Role`.
 
-### Revoke một key hay một client?
+### Revoke One Key or One Client?
 
-Nếu chỉ revoke `partner-a-202611` trong khi `partner-a-202702` vẫn ACTIVE, key B vẫn có thể authenticate và cùng tạo principal `partner-a`. Nếu yêu cầu **đình chỉ đối tác hoàn toàn**, cần **client-level deny/suspend** hoặc revoke tất cả credentials đang liên kết, kèm kiểm tra race khi có key mới provision trong lúc xử lý. Test phải thể hiện rõ phạm vi quyết định.
+If you revoke only `partner-a-202611` while `partner-a-202702` stays `ACTIVE`, key B can still authenticate and produce principal `partner-a`. When **suspending the partner completely**, enforce a **client-level deny/suspend** or revoke all associated credentials, guarding against races where a new key is provisioned mid-operation. Tests must explicitly cover the decision scope.
 
-## 6. Revocation trong chuỗi xác minh HMAC request
+## 6. Revocation in the HMAC Request Verification Pipeline
 
-Một trình tự minh họa:
+An illustrative sequence:
 
 ```mermaid
 sequenceDiagram
@@ -213,24 +213,24 @@ sequenceDiagram
     end
 ```
 
-**Các điểm cần chốt:**
+**Points to lock down:**
 
-1. **Ingress:** chặn duplicate `X-Key-Id`, `X-Timestamp`, `X-Nonce`, `X-Signature`, request smuggling, raw target ambiguity trước khi có request view đáng tin.
-2. **Trusted audience:** xác định qua route/authority tin cậy, **không** do `X-Audience` Internet đưa vào.
-3. **Exact key lookup:** chọn **một secret/version** theo key ID; không thử secret cũ nếu HMAC với key đã chọn sai.
-4. **Eligibility trước khi chấp nhận:** REVOKED/EXPIRED/disabled client bị từ chối **dù MAC tính được**.
-5. **HMAC:** server tự dựng canonical bytes, so **raw full tag** bằng `MessageDigest.isEqual`, không log secret/expected MAC.
-6. **Freshness:** signed timestamp phải nằm trong cửa sổ; nonce là signed value và claim atomically **sau MAC hợp lệ**.
-7. **Final policy check** có thể giảm rủi ro revoke trong lúc tính HMAC; **không tự đảm bảo zero race** khi revoke diễn ra ngay sau check.
-8. **Principal** chỉ được tạo khi mọi kiểm tra đạt. **Authorization** vẫn xét resource/tenant/scope và trạng thái account.
+1. **Ingress:** block duplicate `X-Key-Id`, `X-Timestamp`, `X-Nonce`, `X-Signature`, request smuggling, and raw target ambiguity before building a trusted request view.
+2. **Trusted audience:** determined by trusted route/authority, **never** injected from Internet `X-Audience`.
+3. **Exact key lookup:** select **one secret/version** by key ID; never try an old secret if HMAC with the selected key fails.
+4. **Eligibility before acceptance:** `REVOKED`/`EXPIRED`/disabled client is rejected **even if the MAC computes cleanly**.
+5. **HMAC:** server builds canonical bytes itself, compares **raw full tag** via `MessageDigest.isEqual`, and never logs secrets or expected MACs.
+6. **Freshness:** signed timestamp must fall in window; nonce is a signed value claimed atomically **after valid MAC**.
+7. **Final policy check** reduces the risk of revocation occurring mid-HMAC computation; **it does not guarantee zero race** if revocation commits right after the check.
+8. **Principal** is instantiated only once all checks pass. **Authorization** still evaluates resource/tenant/scope and account state.
 
-### Tại sao không thử lại secret cũ sau revoke?
+### Why Never Retry an Old Secret After Revocation?
 
-Sai:
+Wrong:
 
 ```java
-// SAI: revoked key A không khớp hoặc bị đánh dấu không dùng;
-// verifier thử key khác B để "giúp client tiếp tục".
+// WRONG: revoked key A fails or is marked unusable;
+// verifier tries another key B to "keep the client working."
 for (Credential credential : registry.allKeysForClient(clientId)) {
     if (verifyHmac(credential.secret(), canonicalRequest)) {
         return authenticatedAs(clientId);
@@ -238,15 +238,15 @@ for (Credential credential : registry.allKeysForClient(clientId)) {
 }
 ```
 
-Nếu server làm vậy, **Key ID không còn ràng buộc phiên bản credential** và có thể vô tình chấp nhận secret bị revoke. Khi rotation, client phải **chuyển sang Key ID B và secret B**, ký lại request. Không cho verifier “hồi sinh” secret A để sửa lỗi SDK.
+Doing so means **Key ID no longer binds credential version** and risks accidentally accepting a revoked secret. During rotation, the client must **switch to Key ID B and secret B** and re-sign the request. Never let the verifier "resurrect" secret A to work around SDK bugs.
 
-### Revoke phải thắng cả timestamp và nonce
+### Revocation Must Beat Both Timestamp and Nonce
 
-Request đã ký bởi A tại `02:00:00Z`, server policy freshness ±300 giây. Credential A bị revoke tại `02:01:00Z`. Request đến lúc `02:01:05Z`, MAC đúng và timestamp còn fresh, nonce chưa từng dùng. Nếu policy áp dụng revoke **tức thời tại verifier**, request vẫn **phải bị từ chối**. Không miễn trừ “request đã ký trước revoke” trừ khi một hợp đồng có yêu cầu riêng rất đặc biệt được thiết kế và chấp thuận.
+A request is signed by A at `02:00:00Z` with a ±300-second server freshness policy. Credential A is revoked at `02:01:00Z`. The request arrives at `02:01:05Z` with a valid MAC, fresh timestamp, and unused nonce. Under a policy of **immediate verifier enforcement**, the request must still **be rejected**. Never exempt "requests signed before revocation" unless a highly specific, explicitly designed and approved contract demands it.
 
-## 7. Vấn đề phân tán: revoke đã ghi DB nhưng gateway còn cache ACTIVE
+## 7. Distributed Challenge: Revocation Committed to DB While Gateways Cache `ACTIVE`
 
-Trong hệ thống nhiều node:
+In a multi-node system:
 
 ```text
                     Registry primary (REVOKED, revision 1460)
@@ -260,39 +260,39 @@ Trong hệ thống nhiều node:
        May accept MAC                    Reject request
 ```
 
-**Đây là rủi ro revocation propagation.** Việc update registry thành công **không tự chứng minh** mọi verifier đều ngừng chấp nhận key.
+**This is the revocation propagation risk.** A successful registry update **does not itself prove** all verifiers have stopped accepting the key.
 
-### Các chiến lược và đánh đổi
+### Strategies and Trade-Offs
 
-| Chiến lược | Lợi ích | Giới hạn cần ghi thành policy |
+| Strategy | Benefit | Limit That Must Be Policy-Documented |
 | --- | --- | --- |
-| **Lookup live tới nguồn mạnh nhất quán** ở mỗi request | Giảm stale state. | Latency, availability, chi phí; vẫn có race sau check. |
-| **Bounded positive cache TTL** | Giảm tải registry. | Revoke có thể trễ đến TTL (và lỗi invalidation). |
-| **Push invalidation với version** | Giảm delay sau revoke. | Mất event, subscriber offline, out-of-order; cần reconcile. |
-| **Version watermark / epoch** | Node phát hiện snapshot cũ so với revision tối thiểu. | Cần nguồn watermark tin cậy và xử lý khi không thể đọc. |
-| **Central revocation denylist** được kiểm với consistency rõ | Chặn key cũ dù credential metadata còn cached. | Denylist cũng cần availability, replication và retention. |
-| **Short-lived credentials** | Giảm lifetime key khi không revoke được tức thì. | Không thay revoke khẩn cấp cho key còn hạn. |
-| **Gateway chỉ một điểm xác minh** | Dễ thống nhất state và provenance. | Phải ngăn backend bypass và bảo vệ trusted identity assertion. |
-| **Pause/quarantine credential** khi nghi compromise | Giảm rủi ro khi điều tra. | Tác động availability client hợp lệ; cần runbook thông báo. |
+| **Live lookup to strongly consistent source** on every request | Minimizes stale state. | Latency, availability, cost; post-check race still exists. |
+| **Bounded positive cache TTL** | Reduces registry load. | Revocation may lag up to TTL (plus invalidation failures). |
+| **Versioned push invalidation** | Cuts post-revoke delay. | Dropped events, offline subscribers, out-of-order delivery; needs reconciliation. |
+| **Version watermark / epoch** | Nodes detect snapshots older than minimum revision. | Requires trusted watermark source and handling when unreadable. |
+| **Central revocation denylist** checked with explicit consistency | Blocks old key even if credential metadata stays cached. | Denylist also needs availability, replication, and retention. |
+| **Short-lived credentials** | Limits key lifetime when instant revocation is infeasible. | Does not replace emergency revocation for still-valid keys. |
+| **Single gateway verification point** | Simplifies state consistency and provenance. | Must prevent backend bypass and protect trusted identity assertions. |
+| **Pause/quarantine credential** on suspected compromise | Reduces risk during investigation. | Impacts legitimate client availability; requires notification runbook. |
 
-Không thể gọi hệ thống là “revoke immediate” nếu gateway dùng cache ACTIVE 15 phút không invalidation. Phải công bố và đo **revocation enforcement SLA**, ví dụ mọi verifier ngừng nhận key trong một khoảng tối đa sau commit (con số do yêu cầu rủi ro quyết định, **không** tự mặc định).
+You cannot call a system "immediate revoke" if gateways hold a 15-minute `ACTIVE` cache without invalidation. Publish and measure a **revocation enforcement SLA**, defining the maximum interval post-commit before all verifiers stop accepting the key (driven by risk requirements, **never** picked arbitrarily).
 
-### Định nghĩa thời điểm cho kiểm thử
+### Defining Timestamps for Testing
 
 ```text
-T0  Incident/operator quyết định revoke key A
-T1  Registry commit REVOKED(revision=1460)
-T2  Event invalidation được phát
-T3  Gateway A nhận event và xóa cache
-T4  Gateway B nhận event và xóa cache
-T5  Điểm xác minh cuối cùng ngừng chấp nhận key A
+T0  Incident/operator decides to revoke key A
+T1  Registry commits REVOKED(revision=1460)
+T2  Invalidation event emitted
+T3  Gateway A receives event and purges cache
+T4  Gateway B receives event and purges cache
+T5  Last verification point stops accepting key A
 ```
 
-Revocation propagation đo từ **mốc mà contract định nghĩa** (ví dụ registry commit `T1`) đến mốc kiểm tra cuối `T5`, không đo từ lúc nhân viên mở ticket. Nếu policy yêu cầu **không chấp nhận bất kỳ request nào sau T1**, chỉ push invalidation bất đồng bộ **không đủ**; cần một thiết kế đồng bộ/consistency có thể chứng minh hoặc chấp nhận hạn chế availability.
+Revocation propagation is measured from **the contract-defined milestone** (e.g., registry commit `T1`) to the last verification check `T5`, not from when a staff member opened a ticket. If policy demands **zero acceptance after `T1`**, asynchronous push invalidation alone **is insufficient**; you need a provably consistent synchronous design or accepted availability trade-offs.
 
-## 8. Race với request đang xử lý: “revoke ngay” nghĩa là đến đâu?
+## 8. Race with In-Flight Requests: How Far Does "Revoke Now" Reach?
 
-Giả sử:
+Suppose:
 
 ```text
 02:00:00.100Z  Gateway A lookup -> credential ACTIVE
@@ -303,40 +303,40 @@ Giả sử:
 02:00:00.130Z  Backend creates order
 ```
 
-Nếu verifier chỉ check ACTIVE tại `02:00:00.100Z`, nó **có thể cho qua** sau khi revoke commit. Có hai loại hợp đồng cần phân biệt:
+If the verifier only checked `ACTIVE` at `02:00:00.100Z`, it **may admit the request** after revocation committed. Two contracts must be distinguished:
 
-| Phạm vi thu hồi | Mô tả | Hệ quả triển khai |
+| Revocation Scope | Description | Implementation Implication |
 | --- | --- | --- |
-| **Revoke cho authentication attempts bắt đầu sau thời điểm commit** | Request đã vượt checkpoint trước commit có thể tiếp tục. | Cần audit chính xác mốc checkpoint và cache SLA; vẫn kiểm business authorization. |
-| **Revoke chặn cả in-flight operations chưa commit** | Không side effect nào sau commit được dùng credential cũ. | Phải phối hợp với authorization/business point-of-use, cancellation/transaction barrier hoặc giao thức nhất quán mạnh; một recheck đơn lẻ **không đủ**. |
-| **Bounded propagation** | Chấp nhận độ trễ có SLA, đo trên gateway/region. | Không được quảng bá thành zero-delay; có mitigation cho key compromise khẩn cấp. |
+| **Revoke for authentication attempts starting post-commit** | Requests already past the checkpoint prior to commit may continue. | Requires auditing exact checkpoint timing and cache SLAs; still check business authorization. |
+| **Revoke blocks even uncommitted in-flight operations** | No side effect after commit may rely on the old credential. | Must coordinate with authorization/business point-of-use, cancellation/transaction barriers, or strong consistency; a single recheck **is insufficient**. |
+| **Bounded propagation** | Accepts an SLA-bounded delay, measured across gateways/regions. | Must not be advertised as zero-delay; pair with emergency compromise mitigations. |
 
-**Không thể dùng `Clock.now()` đơn lẻ để quyết định một cuộc đua phân tán.** Server timestamps giữa các vùng có clock skew; cần log registry revision, request IDs, quyết định policy tại checkpoint, phiên bản deployment và nguồn thời gian tin cậy. Nếu nghiệp vụ rất nhạy cảm, cân nhắc **authorization check tại point of use** và transactional/central gate cho trạng thái principal, không chỉ check lần đầu ở edge.
+**`Clock.now()` alone cannot adjudicate a distributed race.** Server clocks across regions have skew; log registry revisions, request IDs, policy decisions at checkpoints, deployment versions, and trusted time sources. For highly sensitive operations, consider **point-of-use authorization checks** and transactional/central gates on principal state rather than checking once at the edge.
 
-### Final recheck có ích nhưng không thần kỳ
+### Final Rechecks Help, Yet Are Not Magic
 
-Đọc lại state sau HMAC/nonce và trước khi phát hành principal có thể bắt được nhiều sự kiện revoke xảy ra giữa chừng. Nhưng một revoke có thể commit **ngay sau recheck**. Bảo đảm mạnh hơn cần định nghĩa **linearization point** và phối hợp trạng thái/side effect theo cùng cơ chế nhất quán.
+Re-reading state after HMAC/nonce and before emitting a principal catches many interleaved revocations. Yet a revocation can commit **immediately after the recheck**. Stronger guarantees require defining a **linearization point** and coordinating state/side effects under the same consistency mechanism.
 
-Việc nonce đã claim rồi phát hiện revoked ở final recheck **không phải lý do xóa nonce**: làm vậy có thể mở race/replay. Request muốn thử lại với key B phải dùng **nonce/timestamp/signature mới**; idempotency key (nếu có) theo cùng business intent vẫn giữ nguyên theo contract.
+Discovering revocation at the final recheck after already claiming the nonce **is no reason to delete the nonce**: doing so opens race/replay windows. Retries switching to key B must use a **fresh nonce/timestamp/signature**; business idempotency keys (if used) stay constant per contract for the same business intent.
 
-## 9. Canonical HMAC contract có signed Key ID, timestamp và nonce
+## 9. Canonical HMAC Contract with Signed Key ID, Timestamp, and Nonce
 
-Bài dùng một **hợp đồng minh họa `HMAC-SHA256-V1`**, không phải chuẩn mặc định mọi API:
+This lesson uses an **illustrative contract `HMAC-SHA256-V1`**, not a default standard for every API:
 
-| Thành phần | Quy tắc |
+| Component | Rule |
 | --- | --- |
 | Algorithm | `HmacSHA256`; full 32-byte tag. |
-| Signature wire | `X-Signature: v1=` + Base64 chuẩn padded 44 ký tự. |
-| Audience | `orders-api-prod`, lấy từ trusted route và đưa vào canonical string. |
-| Method | Chính xác `POST`. |
-| Request target | Chính xác `/v1/orders?channel=partner`. |
-| Header có ký | `Content-Type`, `X-Key-Id`, `X-Timestamp`, `X-Nonce`. |
-| Content-Type | Chính xác một `application/json`. |
-| Content-Encoding | Không được hiện diện trong V1. |
-| Body | SHA-256 của **raw HTTP content bytes**, không serialize lại JSON. |
-| Timestamp | UTC `YYYY-MM-DDTHH:mm:ssZ`; cửa sổ ±300 giây. |
-| Nonce | 16 byte từ CSPRNG, Base64URL unpadded 22 ký tự. |
-| Canonical bytes | UTF-8, LF giữa dòng, không LF cuối. |
+| Signature wire format | `X-Signature: v1=` + standard 44-char padded Base64. |
+| Audience | `orders-api-prod`, derived from trusted route and included in canonical string. |
+| Method | Exact `POST`. |
+| Request target | Exact `/v1/orders?channel=partner`. |
+| Signed headers | `Content-Type`, `X-Key-Id`, `X-Timestamp`, `X-Nonce`. |
+| Content-Type | Exactly one `application/json`. |
+| Content-Encoding | Must not be present in V1. |
+| Body | SHA-256 of **raw HTTP content bytes**, never re-serialized JSON. |
+| Timestamp | UTC `YYYY-MM-DDTHH:mm:ssZ`; `±300s` window. |
+| Nonce | 16 CSPRNG bytes, 22-char unpadded Base64URL. |
+| Canonical bytes | UTF-8, LF between lines, no trailing LF. |
 
 ```text
 HMAC-SHA256-V1
@@ -350,7 +350,7 @@ x-nonce:Zq8DxKtUokcwPGNj3d_yvQ
 sha256:<LOWERCASE_HEX_SHA256_RAW_BODY>
 ```
 
-Giá trị `<LOWERCASE_HEX_SHA256_RAW_BODY>` là placeholder; client phải thay bằng **64 ký tự hex lowercase** của SHA-256 trên raw body thực gửi.
+`<LOWERCASE_HEX_SHA256_RAW_BODY>` is a placeholder; the client must substitute the **64 lowercase hex characters** of SHA-256 over the actual sent raw body.
 
 \[
 \begin{aligned}
@@ -361,46 +361,46 @@ S &= \texttt{v1=} \Vert \operatorname{Base64}_{\mathrm{padded}}(T).
 \end{aligned}
 \]
 
-**Key ID và audience phải được ràng buộc trong dữ liệu ký.** Nếu attacker đổi Key ID A → B nhưng giữ MAC A, verifier tra B và tính canonical có Key ID B nên từ chối. Verifier **không thử A** nếu HMAC dưới B không khớp.
+**Key ID and audience must be bound inside the signed data.** If an attacker swaps Key ID A → B while keeping MAC A, the verifier looks up B and builds canonical bytes containing Key ID B, rejecting it. The verifier **never tries A** if the HMAC under B fails.
 
-### Nonce và revocation hoạt động độc lập
+### Nonces and Revocation Operate Independently
 
-Replay key V1 có thể là:
+V1 replay key can be:
 
 ```text
 replay:v1:<trustedAudience>:<keyId>:<nonce>
 ```
 
-Đây là namespace **theo credential**, không chứa timestamp. Nonce claim phải atomic ở **shared store**. Với cửa sổ `now - 300s ≤ signedTimestamp ≤ now + 300s`, entry cần giữ đến ít nhất:
+This is a **per-credential** namespace without timestamp embedded. Nonce claiming must be atomic in a **shared store**. With window `now - 300s ≤ signedTimestamp ≤ now + 300s`, entries must be retained until at least:
 
 ```text
 nonceExpiresAt = signedTimestamp + allowedPast + safetyMargin
 ```
 
-Vì signed timestamp ở tương lai có thể được chấp nhận **sớm hơn 300 giây**, TTL chỉ 300 giây kể từ lần nhận đầu có thể làm nonce biến mất **trước khi request hết hạn**.
+Because a future-dated signed timestamp can be accepted **300 seconds early**, a 300-second TTL counted from first receipt would allow the nonce to vanish **before the request expires**.
 
-**Revoke không có nghĩa xóa toàn bộ nonce store.** Xóa replay state có thể khiến request cũ của các credential **khác còn ACTIVE** lại được nhận. Một key đã REVOKED bị chặn bởi eligibility; anti-replay của những key còn dùng vẫn phải giữ nguyên.
+**Revocation never means wiping the entire nonce store.** Clearing replay state could allow old requests for **other still-`ACTIVE`** credentials to replay. A `REVOKED` key is already blocked by eligibility; anti-replay for active keys must remain intact.
 
 
-## 10. Java 17: Registry hỗ trợ revoke và verifier fail closed
+## 10. Java 17: Revocation-Supporting Registry and Fail-Closed Verifier
 
-Ví dụ sau là **chương trình Java 17 tự chứa** (không cần thư viện bên ngoài). Nó không mở HTTP socket hay truy cập Redis/KMS thật. Thay vào đó, `RequestView` biểu diễn request đã đi qua ingress tin cậy, và một `CredentialRegistry` trong memory mô phỏng **commit trạng thái revoke và revision**.
+The following is a **self-contained Java 17 program** (no external libraries). It opens no HTTP sockets and connects to no real Redis/KMS. Instead, `RequestView` represents a request emerging from a trusted ingress, and an in-memory `CredentialRegistry` simulates **committing revocation states and revisions**.
 
-Mục tiêu test:
+Test goals:
 
-- Registry lưu credential theo **`(trustedAudience, keyId)`** và không cho **recycle ID**.
-- `Credential.state=REVOKED` là terminal; record revoked **không cung cấp secret** trong registry.
-- HMAC chỉ dùng **một** secret từ key ID đã chọn; canonical bytes bao gồm signed Key ID/audience/method/target/body digest.
-- Không tạo principal khi credential revoked, expired, sai audience, MAC sai, timestamp quá hạn, nonce đã dùng hoặc dependency lỗi.
-- Revoke key A **không tự revoke** key B đang ACTIVE của cùng client; disable client riêng mới chặn toàn client.
-- `verifyWithProbe` chỉ để test: mô phỏng **revocation ngay sau nonce claim nhưng trước final policy check**; verifier phải từ chối.
-- Dùng `SecureRandom` sinh nonce 16 byte và `MessageDigest.isEqual` so full HMAC tag.
-- Có test hai luồng cùng signed nonce; `LocalNonceStore` chỉ atomic **trong một JVM**.
-- Không log raw secret, full signature, canonical bytes hoặc body.
+- Registry indexes credentials by **`(trustedAudience, keyId)`** and forbids **ID recycling**.
+- `Credential.state=REVOKED` is terminal; revoked records **provide no secret** from the registry.
+- HMAC uses **one** secret from the selected key ID; canonical bytes bind signed Key ID/audience/method/target/body digest.
+- Never create a principal when credential is revoked, expired, wrong audience, bad MAC, expired timestamp, reused nonce, or dependency fails.
+- Revoking key A **does not auto-revoke** `ACTIVE` key B of the same client; separate client disabling blocks the whole client.
+- `verifyWithProbe` is test-only: simulates **revocation right after nonce claim yet before final policy check**; verifier must reject.
+- Uses `SecureRandom` for 16-byte nonces and `MessageDigest.isEqual` for full HMAC tag comparison.
+- Tests two threads racing the same signed nonce; `LocalNonceStore` is atomic **only within one JVM**.
+- Never logs raw secrets, full signatures, canonical bytes, or bodies.
 
-### Mã nguồn
+### Source Code
 
-Lưu vào `CredentialRevocationHmacDemo.java` và chạy với JDK 17:
+Save as `CredentialRevocationHmacDemo.java` and run with JDK 17:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -1085,7 +1085,7 @@ public final class CredentialRevocationHmacDemo {
 }
 ```
 
-### Kết quả và ý nghĩa
+### Results and Significance
 
 ```text
 javac CredentialRevocationHmacDemo.java
@@ -1094,34 +1094,34 @@ java CredentialRevocationHmacDemo
 Credential revoke, rotation, in-flight policy, fail-closed and replay checks passed.
 ```
 
-Dòng cuối là **kết quả dự kiến** nếu mọi assertion đạt; trong STEP 4, mã được soạn và đọc lại nhưng **chưa biên dịch/chạy**, và còn cần kiểm thử tích hợp/QA sau này.
+The final line is **expected output** if all assertions pass; in STEP 4, the code was authored and reviewed **without compiling/running**, and still requires downstream integration testing/QA.
 
-Đặc biệt chú ý:
+Pay close attention to:
 
-- `InMemoryRegistry.revoke` tạo **tombstone REVOKED** với revision tăng và `secret=null`; Key ID cũ không được đăng ký lại. Đây là mô hình đơn giản của registry; **các snapshot cũ ở client hoặc heap vẫn có thể giữ secret**, nên không thể khẳng định mọi byte bí mật đã được xóa.
-- `verifyWithProbe` là **test-only hook** mô phỏng revoke đúng giữa các checkpoint. Không đưa hook đó ra HTTP API.
-- Final recheck dùng `revision` để phát hiện policy thay đổi trong lúc verify; nó **không đảm bảo** không có revoke sau check và trước commit ở backend.
-- `clientEnabled` là kiểm tra riêng, giúp thể hiện **revoke một key** khác **disable cả client**.
-- Mỗi request chọn một credential qua `(trustedAudience,keyId)`. `sandboxVerifier` có registry riêng theo audience, nên request ký cho PROD không được phát lại nguyên trạng vào SANDBOX.
-- `LocalNonceStore` được `synchronized` nên concurrency test đúng trong một JVM. Muốn chống replay qua nhiều gateway cần shared atomic store và đánh giá durability.
-- `secret`, body và full signature **không xuất hiện trong log**. Trong production phải còn bảo vệ vault/HSM, caches, log exporters và incident artifacts.
-- `requestA` đã được authenticated trước revoke; việc thu hồi sau đó **không thể tự hoàn tác** một business commit đã thực hiện. Với giao dịch nhạy cảm cần point-of-use policy và đối soát.
+- `InMemoryRegistry.revoke` writes a **`REVOKED` tombstone** with incremented revision and `secret=null`; the old Key ID cannot be re-registered. This is a simplified registry model; **old snapshots in clients or heap memory may still retain the secret**, so you cannot assert all secret bytes were erased.
+- `verifyWithProbe` is a **test-only hook** simulating revocation right between checkpoints. Never expose such hooks on an HTTP API.
+- The final recheck uses `revision` to catch mid-verification policy changes; it **does not guarantee** revocation won't happen after the check and before backend commit.
+- `clientEnabled` is a separate check illustrating **revoking one key** vs. **disabling an entire client**.
+- Each request selects one credential via `(trustedAudience,keyId)`. `sandboxVerifier` shares an audience-scoped registry, so requests signed for `PROD` cannot be replayed verbatim against `SANDBOX`.
+- `LocalNonceStore` is `synchronized`, making concurrency tests accurate inside one JVM. Stopping replay across multiple gateways requires a shared atomic store with evaluated durability.
+- `secret`, body, and full signature **never appear in logs**. Production must also protect vault/HSM, caches, log exporters, and incident artifacts.
+- `requestA` authenticated prior to revocation; revoking afterward **cannot automatically undo** an already-committed business action. Sensitive operations need point-of-use policies and reconciliation.
 
 
-## 11. Key rotation, overlap và revocation khi nghi lộ secret
+## 11. Key Rotation, Overlap, and Revocation Under Suspected Secret Leakage
 
-**Rotation** và **revocation** thường đi cùng nhau nhưng giải quyết hai tình huống khác nhau:
+**Rotation** and **revocation** often go hand in hand, yet address two different scenarios:
 
-| Khía cạnh | Rotation theo lịch | Revocation khẩn cấp |
+| Aspect | Scheduled Rotation | Emergency Revocation |
 | --- | --- | --- |
-| Động cơ | Giảm tuổi khóa, hoàn thiện lifecycle. | Secret có thể đã bị compromise, cấp sai hoặc không còn được phép. |
-| Chuẩn bị | Provision secret B + key ID B, thử SDK/gateway. | Có thể phải chặn A ngay, dù client chưa có B. |
-| Overlap | Có thể cho A/B cùng ACTIVE trong thời gian có kiểm soát. | Không tự giữ A ACTIVE nếu đã xác nhận compromise chỉ để tránh downtime. |
-| Mốc kết thúc | Client chuyển hẳn sang B. | A bị REVOKED và enforcement đạt SLA; incident response tiếp tục. |
-| Audit | Key create, activation, migration, deprecation. | Actor, incident ID, reason, revision, commit, propagation. |
-| Rollback | Có thể quay về A **nếu A chưa bị compromise và còn ACTIVE** theo policy. | **Không re-enable** cùng key ID/secret đã revoke vì compromise. |
+| Driver | Shorten key age, complete lifecycle. | Secret may be compromised, mis-issued, or disallowed. |
+| Preparation | Provision secret B + key ID B, test SDK/gateway. | May have to block A immediately even before client has B. |
+| Overlap | May keep A/B both `ACTIVE` for a controlled window. | Never keep A `ACTIVE` if compromise confirmed merely to avoid downtime. |
+| End milestone | Client migrates fully to B. | A is `REVOKED` and enforcement meets SLA; incident response continues. |
+| Audit | Key creation, activation, migration, deprecation. | Actor, incident ID, reason, revision, commit, propagation. |
+| Rollback | May revert to A **if A is uncompromised and still `ACTIVE`** per policy. | **Never re-enable** a key ID/secret revoked due to compromise. |
 
-### Chuỗi chuyển từ A sang B
+### Transition Sequence from A to B
 
 ```mermaid
 sequenceDiagram
@@ -1137,26 +1137,26 @@ sequenceDiagram
     C->>G: HTTP request signed by B
     G->>R: Lookup B => ACTIVE and correct audience/version
     G-->>C: Authenticated request
-    Note over O,G: Overlap chỉ khi policy cho phép
+    Note over O,G: Overlap only when policy permits
     O->>R: Revoke A; revision n+1
     R-->>G: Invalidate A / propagate revocation
     C->>G: Old signed request under A
     G-->>C: Authentication rejected
 ```
 
-**Client SDK phải lấy cặp `(keyId, secret)` từ một snapshot nhất quán.** Nếu hot reload đọc key ID B nhưng secret A, verifier lookup B rồi tính MAC bằng B và từ chối. Không biến lỗi SDK thành lý do bật “try-all-keys” ở server.
+**Client SDKs must load the `(keyId, secret)` pair from one consistent snapshot.** If hot reload reads key ID B with secret A, the verifier looks up B, computes MAC with B, and rejects. Never turn an SDK bug into an excuse to enable "try-all-keys" on the server.
 
-### Retry POST sau revoke
+### `POST` Retries After Revocation
 
-Request POST ký bằng A đã commit đơn hàng, nhưng response bị mất. Client có thể chuyển B và retry dưới **timestamp/nonce/signature mới**. Nếu endpoint hỗ trợ **Idempotency-Key**, client giữ nguyên key cho cùng business intent, và store nên được scope theo **authenticated principal/tenant**, không chỉ key ID, để rotation không tạo đơn trùng.
+A `POST` request signed by A committed an order, yet its response was lost. The client can switch to B and retry using a **fresh timestamp/nonce/signature**. If the endpoint supports **`Idempotency-Key`**, the client keeps the same key for the same business intent, and the store should be scoped by **authenticated principal/tenant**, not just key ID, so rotation does not create duplicate orders.
 
-Không vì key A từng tạo đơn mà cho A đã REVOKED đọc lại kết quả cached. Mỗi attempt, kể cả retry, cần xác thực credential ACTIVE và phân quyền trước khi truy cập idempotency result.
+Never let a `REVOKED` key A read cached results merely because A originally created the order. Every attempt, including retries, must authenticate an `ACTIVE` credential and pass authorization before accessing idempotency results.
 
-## 12. Quản trị revocation: API, RBAC và audit
+## 12. Revocation Governance: API, RBAC, and Auditing
 
-Revocation là **control-plane operation** được bảo vệ riêng, không phải một header do client HMAC tự khai.
+Revocation is a separately protected **control-plane operation**, never a client-asserted HMAC header.
 
-Một contract **chỉ để minh họa**:
+An **illustrative-only** contract:
 
 ```http
 POST /internal/credentials/partner-a-202611/revoke HTTP/1.1
@@ -1167,43 +1167,43 @@ If-Match: "<EXPECTED_RECORD_VERSION>"
 {"reasonCode":"SECRET_EXPOSURE","incidentRef":"INC-2026-142"}
 ```
 
-Endpoint nội bộ phải có authenticated administrator, RBAC/ABAC, approval theo mức độ và audit. Không dùng secret bị revoke để tự cấp quyền thu hồi credential khác.
+Internal endpoints must enforce authenticated administrators, RBAC/ABAC, tiered approvals, and auditing. Never allow a revoked secret to grant authority to revoke other credentials.
 
-### Bất biến của control-plane revoke
+### Invariants of Control-Plane Revocation
 
-1. **Authorized actor:** chỉ operator/service được phép trong đúng audience và tổ chức mới revoke được credential.
-2. **Exact ID targeting:** thao tác chỉ đến ID đã chỉ rõ; không match prefix mơ hồ hoặc tự mở rộng sang tenant khác.
-3. **Idempotency:** revoke một ID hai lần không được re-activate key hoặc sinh secret mới.
-4. **Monotonic revision:** commit state transition có concurrency control/compare-and-set; event cũ không được đảo ngược `REVOKED`.
-5. **State + event:** nếu invalidate cache qua queue, nên dùng transactional outbox/retry/reconciliation để tránh commit DB nhưng mất thông báo.
-6. **No secrets in events:** audit không chứa raw shared secret, full signature, canonical request hoặc secret manager token.
-7. **Explicit control-plane result:** phân biệt committed, already revoked, not found, unavailable **nội bộ**.
-8. **Enforcement evidence:** registry commit **không đồng nghĩa** mọi gateway đã áp revoke; report trạng thái propagation đúng thực tế.
+1. **Authorized actor:** only authorized operators/services within the right audience and organization may revoke a credential.
+2. **Exact ID targeting:** operates strictly on the specified ID; no ambiguous prefix matching or leaking across tenants.
+3. **Idempotency:** revoking an ID twice must never reactivate the key or generate new secrets.
+4. **Monotonic revision:** commit state transitions with concurrency control/compare-and-set; stale events must never undo `REVOKED`.
+5. **State + event:** if invalidating caches via queue, use transactional outbox/retry/reconciliation to avoid committing DB state without emitting the notice.
+6. **No secrets in events:** audits never contain raw shared secrets, full signatures, canonical requests, or secret manager tokens.
+7. **Explicit control-plane outcomes:** distinguish committed, already revoked, not found, and unavailable **internally**.
+8. **Enforcement evidence:** registry commit **does not equal** every gateway enforcing revocation; report actual propagation status accurately.
 
-Nếu control-plane request timeout sau khi registry đã commit, caller không nên suy “revoke thất bại”. Có thể truy vấn theo operation ID/revision và retry **idempotently**.
+If a control-plane request times out after the registry committed, the caller must not assume "revocation failed." Query by operation ID/revision and retry **idempotently**.
 
-### Revoke một key và disable client cùng lúc
+### Revoking One Key and Disabling the Client Concurrently
 
-Operator disable client A trong lúc một workflow khác provision key B. Chỉ revoke key A đã biết có thể để sót B mới được activate. Cần **client-level disable gate** áp cho mọi credential hiện tại và mới, phối hợp với authorization của control-plane provision/activation.
+An operator disables client A while another workflow provisions key B. Revoking only the already-known key A could leave newly activated B open. You need a **client-level disable gate** covering both existing and new credentials, integrated with control-plane provisioning/activation authorization.
 
-## 13. Trả lỗi và observability: không nhập nhằng policy với outage
+## 13. Error Responses and Observability: Never Conflate Policy with Outages
 
-| Tình huống | Internal result | HTTP behavior minh họa |
+| Scenario | Internal Result | Illustrative HTTP Behavior |
 | --- | --- | --- |
-| Key ID unknown/sai audience | `INVALID_CREDENTIAL` | Authentication failed, thường `401`. |
-| Key ID `REVOKED` | `CREDENTIAL_REVOKED` hoặc generic internal credential error | Authentication failed, không tiết lộ trạng thái cho attacker. |
-| Key ID `EXPIRED`/chưa đến validity | `INVALID_CREDENTIAL` | Reject, không thử secret khác. |
-| Header ID B nhưng ký bằng secret A | `INVALID_SIGNATURE` | Reject MAC, không fallback. |
-| MAC valid, timestamp quá cũ | `NOT_FRESH` | Reject freshness. |
-| MAC valid, nonce đã claim | `NONCE_REPLAY` | Reject replay. |
-| Registry revision thay đổi khi đang verify | `POLICY_CHANGED` | Reject, không publish principal. |
-| Registry/secret manager/nonce store timeout | `UNAVAILABLE` | **Fail closed**, thường `503` và alert. |
-| Principal đã authenticated nhưng thiếu quyền tenant/resource | `AUTHORIZATION_DENIED` | Thường `403`; không phải lỗi revoke. |
-| Admin revoke lại ID đã revoked | `ALREADY_REVOKED` | Kết quả control-plane idempotent theo policy. |
+| Unknown key ID / wrong audience | `INVALID_CREDENTIAL` | Authentication failed, typically `401`. |
+| Key ID `REVOKED` | `CREDENTIAL_REVOKED` or generic internal credential error | Authentication failed, avoid disclosing state to attackers. |
+| Key ID `EXPIRED` / before validity | `INVALID_CREDENTIAL` | Reject, never try another secret. |
+| Header ID B signed with secret A | `INVALID_SIGNATURE` | Reject MAC, no fallback. |
+| Valid MAC, stale timestamp | `NOT_FRESH` | Reject freshness. |
+| Valid MAC, already-claimed nonce | `NONCE_REPLAY` | Reject replay. |
+| Registry revision changed mid-verify | `POLICY_CHANGED` | Reject, emit no principal. |
+| Registry/secret manager/nonce store timeout | `UNAVAILABLE` | **Fail closed**, typically `503` and alert. |
+| Authenticated principal lacks tenant/resource grant | `AUTHORIZATION_DENIED` | Typically `403`; not a revocation error. |
+| Admin re-revokes already-revoked ID | `ALREADY_REVOKED` | Idempotent control-plane result per policy. |
 
-Status HTTP chỉ là ví dụ, không phải quy tắc cho mọi HMAC scheme. Nếu dùng `401 Unauthorized`, contract cần tuân thủ `WWW-Authenticate`/challenge semantics phù hợp. Response Internet không nên nói `"key partner-a-202611 vừa bị revoke lúc..."`: chi tiết đó hỗ trợ key enumeration.
+HTTP statuses are examples, not universal rules across all HMAC schemes. When returning `401 Unauthorized`, the contract must follow appropriate `WWW-Authenticate`/challenge semantics. Internet responses must never say `"key partner-a-202611 was revoked at..."`: such detail aids key enumeration.
 
-### Audit event an toàn
+### Safe Audit Event
 
 ```json
 {
@@ -1219,203 +1219,203 @@ Status HTTP chỉ là ví dụ, không phải quy tắc cho mọi HMAC scheme. N
 }
 ```
 
-Log chỉ nên chứa mã định danh/metadata đã lọc. Nếu cần link events theo credential, dùng pseudonym hoặc HMAC fingerprint với **audit key riêng** và chính sách ACL/retention; không log shared secret, full MAC, raw body/PII hay canonical request.
+Logs should contain only filtered identifiers/metadata. To correlate events by credential, use pseudonyms or HMAC fingerprints keyed with a **separate audit key** under ACL/retention policies; never log shared secrets, full MACs, raw bodies/PII, or canonical requests.
 
-### Metrics để đo hiệu quả thực tế
+### Metrics to Measure Real-World Effectiveness
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `credential_revoke_commits_total` | Các transition đã commit theo audience/reason bucket được phép. |
-| `credential_revocation_enforcement_lag_ms` | Khoảng từ registry commit tới verifier cuối có bằng chứng ngừng chấp nhận. |
-| `credential_cache_invalidation_failures_total` | Lỗi phát event, queue, subscriber hoặc cache. |
-| `credential_stale_revision_rejections_total` | Các request bị chặn vì snapshot policy đã lỗi thời. |
-| `authentication_rejected_total{reason}` | Internal reason enum, không đưa raw key ID thành label. |
-| `registry_unavailable_total` | Lỗi hạ tầng riêng với credential unknown. |
-| `auth_attempts_after_revoke_total` | Cần điều tra; không tự khẳng định attacker. |
-| `inflight_policy_rechecks_total` | Mức bao phủ final check cho endpoint nhạy cảm. |
+| `credential_revoke_commits_total` | Committed transitions by audience and allowed reason buckets. |
+| `credential_revocation_enforcement_lag_ms` | Elapsed time from registry commit until the last verifier confirms rejection. |
+| `credential_cache_invalidation_failures_total` | Failures emitting events, queues, subscribers, or caches. |
+| `credential_stale_revision_rejections_total` | Requests blocked due to outdated policy snapshots. |
+| `authentication_rejected_total{reason}` | Internal reason enum; never put raw key IDs in labels. |
+| `registry_unavailable_total` | Infrastructure outages distinct from unknown credentials. |
+| `auth_attempts_after_revoke_total` | Needs investigation; do not auto-assume attacker. |
+| `inflight_policy_rechecks_total` | Coverage of final policy checks on sensitive endpoints. |
 
-## 14. Proxy/gateway và ranh giới tin cậy sau revocation
+## 14. Proxies/Gateways and Trust Boundaries After Revocation
 
-Một request có thể đi qua:
+A request may traverse:
 
 ```text
 Client → TLS terminator/CDN → API Gateway → Service Mesh → Backend
 ```
 
-Nếu gateway chặn key đã revoke nhưng backend vẫn cho phép đường vào trực tiếp hoặc tin `X-Authenticated-Client` do Internet gửi, attacker có thể bypass toàn bộ authentication.
+If the gateway blocks a revoked key yet the backend allows direct access or trusts Internet-sent `X-Authenticated-Client`, an attacker can bypass authentication entirely.
 
-| Tình huống | Rủi ro | Biện pháp |
+| Scenario | Risk | Mitigation |
 | --- | --- | --- |
-| Gateway A nhận revoke, B còn cache ACTIVE. | Request dưới key cũ còn được xác thực tại B. | Enforcement SLA, invalidation/watermark/strong check, test đa node. |
-| Backend có network route bypass gateway. | Không kiểm credential và nonce. | Chặn ingress bypass, mTLS, trusted identity assertion. |
-| Client tự gửi `X-Authenticated-Client: partner-a`. | Header giả mạo principal. | Strip untrusted headers và bảo vệ kênh metadata nội bộ. |
-| Gateway verify `POST /v1/orders` nhưng rewrite sang route khác. | Business action không còn khớp signed target. | Ràng buộc effective route và context tin cậy. |
-| Hai `X-Key-Id` khác casing trong cùng request. | Các tầng chọn ID khác nhau. | Reject duplicate trước khi merge. |
-| HTTP/1.1 → HTTP/2 đổi tên `X-Key-Id` thành `x-key-id`. | Tên header thay đổi case là hợp lệ. | Canonical lowercase **tên**, không sửa **value**. |
-| Proxy retry request cũ từ queue sau revoke. | Request có MAC đúng được phát lại sau lệnh revoke. | Kiểm policy tại lúc xử lý, không grandfather request. |
-| Key A bị revoke khi backend xử lý job đã nhận. | Side effect có thể hoàn tất sau revoke. | In-flight contract, point-of-use authorization/cancel nếu cần. |
-| Proxy/Backend dùng audience khác với gateway. | Wrong key selection/principal confusion. | Trusted audience, versioned routing/config và integration test. |
+| Gateway A receives revoke, B keeps `ACTIVE` cache. | Requests with old key still authenticate at B. | Enforcement SLA, invalidation/watermark/strong checks, multi-node tests. |
+| Backend has network route bypassing gateway. | Credential and nonce checks skipped. | Block ingress bypass, mTLS, trusted identity assertions. |
+| Client sends `X-Authenticated-Client: partner-a`. | Spoofed principal header. | Strip untrusted headers and protect internal metadata channels. |
+| Gateway verifies `POST /v1/orders` yet rewrites to another route. | Business action no longer matches signed target. | Bind effective route and trusted context. |
+| Two `X-Key-Id` headers with different casing in one request. | Different layers select different IDs. | Reject duplicates before merging. |
+| HTTP/1.1 → HTTP/2 lowercases `X-Key-Id` to `x-key-id`. | Header name casing change is valid. | Canonicalize lowercase **names**, never alter **values**. |
+| Proxy retries old queued request post-revocation. | Valid-MAC request replayed after revoke order. | Evaluate policy at processing time; never grandfather requests. |
+| Key A revoked while backend processes admitted job. | Side effect may finish post-revocation. | In-flight contract, point-of-use authorization/cancel if required. |
+| Proxy/backend uses different audience than gateway. | Wrong key selection/principal confusion. | Trusted audience, versioned routing/config, and integration tests. |
 
-**Edge verify một lần hay backend recheck?** Cả hai có thể hợp lệ tùy kiến trúc, nhưng phải rõ **ai sở hữu nonce claim** và backend có được bypass gateway không. Defense-in-depth recheck policy tại point-of-use không có nghĩa claim cùng nonce lần hai một cách vô thức.
+**Verify once at the edge or recheck at the backend?** Either can be valid depending on architecture, provided it is clear **who owns nonce claiming** and whether the backend can bypass the gateway. Defense-in-depth policy rechecks at point-of-use must not blindly claim the same nonce a second time.
 
-## 15. Runbook thu hồi credential khi secret bị lộ
+## 15. Credential Revocation Runbook When a Secret Leaks
 
-### Giai đoạn A — Xác minh sự cố và bảo toàn bằng chứng
+### Phase A — Verify Incident and Preserve Evidence
 
-1. Phân biệt **shared secret thật** với Key ID, signature, giả lập/test canary; không paste secret vào ticket.
-2. Xác định audience, credential ID, client/tenant, phạm vi quyền và thời gian có thể bị lạm dụng.
-3. Giới hạn người truy cập log/CI/APM nơi lộ, bảo toàn evidence tối thiểu có ACL theo quy trình.
-4. Kiểm tra secret có trong logger, tracing, backup, crash dump, cache, SDK, ticket hoặc support export không.
-5. Xác định incident authority, SLA revoke, điểm quyết định và rủi ro downtime.
+1. Distinguish a **real shared secret** from a Key ID, signature, or mock/test canary; never paste secrets into tickets.
+2. Identify audience, credential ID, client/tenant, scope of permissions, and potential window of abuse.
+3. Restrict access to logs/CI/APM where exposure occurred, preserving minimal evidence under ACLs per procedure.
+4. Check whether the secret entered loggers, tracing, backups, crash dumps, caches, SDKs, tickets, or support exports.
+5. Identify incident authority, revocation SLA, decision point, and downtime trade-offs.
 
-### Giai đoạn B — Contain và revoke
+### Phase B — Contain and Revoke
 
-1. Áp biện pháp tạm phù hợp phạm vi (credential block, traffic shedding hoặc feature restriction) theo người có thẩm quyền.
-2. Provision **key ID B + secret B độc lập** nếu cần giữ client hợp lệ; không mặc định overlap dài khi A đã compromise.
-3. Commit revoke A với **operation ID, registry revision và commit timestamp**.
-4. Propagate invalidation/denylist tới mọi gateway/region và đo enforcement theo SLA.
-5. Kiểm tra key A **không được xác thực** dù MAC đúng, timestamp fresh, nonce mới; dùng sandbox/test credential hoặc quy trình an toàn được duyệt.
-6. Không xóa nonce store production: điều đó có thể mở lại replay của các key vẫn ACTIVE.
+1. Apply scoped temporary controls (credential block, traffic shedding, or feature restriction) via authorized personnel.
+2. Provision **independent key ID B + secret B** if keeping legitimate clients running is required; never default to long overlap when A is compromised.
+3. Commit revocation of A with **operation ID, registry revision, and commit timestamp**.
+4. Propagate invalidation/denylist to all gateways/regions and measure enforcement against SLA.
+5. Confirm key A **cannot authenticate** even with valid MAC, fresh timestamp, and unused nonce; use sandbox/test credentials or approved safe validation steps.
+6. Never wipe the production nonce store: doing so can reopen replays for keys still `ACTIVE`.
 
-### Giai đoạn C — Đánh giá ảnh hưởng
+### Phase C — Assess Impact
 
-1. Đối chiếu request đã authenticated bằng key ảnh hưởng trong khoảng nguy cơ và **sau revoke commit**.
-2. Dùng evidence từ verifier decision, revision, nonce store, client SDK, route, mTLS/network và business traces.
-3. Kiểm số business effects ở order/payment ledger, DB/outbox; không dựa chỉ `201` từ gateway.
-4. Xác minh key B vẫn mapping đúng principal/tenant và authorization; key A không được fallback.
-5. Điều tra node cache stale, failover, registry outages và attempts sau revoke.
-6. Lập RCA: timeline, trigger, root cause, mức chắc chắn, side effects, remediation và test evidence.
+1. Correlate requests authenticated by the affected key during the exposure window and **after revocation commit**.
+2. Gather evidence from verifier decisions, revisions, nonce stores, client SDKs, routes, mTLS/network logs, and business traces.
+3. Check actual business effects in order/payment ledgers, DBs, and outboxes rather than relying solely on gateway `201`s.
+4. Confirm key B still maps to the right principal/tenant and authorization; key A has no fallback.
+5. Investigate stale node caches, failovers, registry outages, and post-revocation attempts.
+6. Draft RCA: timeline, trigger, root cause, confidence level, side effects, remediation, and test evidence.
 
-### Giai đoạn D — Hardening
+### Phase D — Hardening
 
-- Khắc phục đường log leak, thêm canary scan và least-privilege vault access.
-- Kiểm thử invalidate out-of-order, stale cache và node restart trong nhiều region.
-- Alert khi verifier chấp nhận revision thấp hơn watermark bắt buộc.
-- Diễn tập revoke khẩn cấp bằng **fake credential** và đo SLA thực tế.
-- Điều chỉnh offboarding, expiry/retention và secret destruction policy.
+- Fix log leak paths, add canary scanning, and tighten least-privilege vault access.
+- Test out-of-order invalidations, stale caches, and node restarts across multiple regions.
+- Alert if any verifier accepts a revision below the required watermark.
+- Drill emergency revocations using **fake credentials** and measure real SLA.
+- Tune offboarding, expiry/retention, and secret destruction policies.
 
-Một báo cáo đúng cần phân biệt **registry committed**, **cache informed**, **request enforcement** và **business effects stopped**: đây có thể là **bốn thời điểm khác nhau**.
+An accurate report distinguishes **registry committed**, **cache informed**, **request enforcement**, and **business effects stopped**: these can be **four separate timestamps**.
 
-## 16. Ma trận kiểm thử credential revocation
+## 16. Credential Revocation Test Matrix
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Outcome |
 | --- | --- | --- |
-| `REV-01` | Key ACTIVE, đúng audience/validity, full MAC và nonce mới. | Authenticated với principal registry. |
-| `REV-02` | Key REVOKED, caller còn secret. | Reject dù MAC hợp lệ. |
-| `REV-03` | Request đã ký trước revoke, tới sau revoke. | Reject theo contract enforcement. |
-| `REV-04` | Revoke ngay sau nonce claim trước final check. | `POLICY_CHANGED`, không cấp principal. |
-| `REV-05` | Revoke ngay **sau** final check. | Test in-flight contract; không khẳng định zero-race. |
-| `REV-06` | Revoke key A, key B ACTIVE cùng client. | A rejected; B vẫn có thể accepted. |
-| `REV-07` | Client-level disable với B ACTIVE. | B bị chặn theo client policy. |
-| `REV-08` | Client C độc lập. | Không bị disable cùng A. |
-| `REV-09` | Key hết hạn đúng `validUntil` exclusive. | Reject. |
-| `REV-10` | Key chưa đến `validFrom`. | Reject. |
-| `REV-11` | Thay Key ID A→B giữ signature A. | HMAC mismatch, không fallback. |
-| `REV-12` | Client khai B nhưng ký bằng secret A. | Reject, sửa SDK snapshot. |
-| `REV-13` | Gửi control-plane revoke lặp. | Idempotent no-op, không re-activate. |
-| `REV-14` | Cố register secret mới dưới ID đã REVOKED. | Registry từ chối ID recycling. |
-| `REV-15` | Registry timeout tại initial lookup. | `UNAVAILABLE`, fail closed. |
-| `REV-16` | Registry timeout sau nonce claim tại final recheck. | Fail closed, không hoàn lại nonce. |
-| `REV-17` | Nonce store unavailable. | Fail closed, không business handler. |
-| `REV-18` | Hai request song song cùng nonce. | Tối đa một claim trên shared atomic store. |
-| `REV-19` | Gateway A/B nhận invalidate trễ khác nhau. | Đo enforcement lag và kiểm SLA. |
-| `REV-20` | Gateway restart với cache stale. | Reconcile/watermark trước khi accept. |
-| `REV-21` | Event invalidation tới duplicate/out-of-order. | Monotonic revision; không resurrect key. |
-| `REV-22` | Redis failover/cache eviction. | Không fail open; đánh giá replay TTL riêng. |
-| `REV-23` | Request ký cho PROD gửi sang SANDBOX. | Audience/MAC/credential policy từ chối. |
-| `REV-24` | Proxy rewrite signed URI/header value. | MAC mismatch hoặc policy reject. |
-| `REV-25` | Duplicate `X-Key-Id`/`X-Signature` khác case. | Reject trước merge. |
-| `REV-26` | Key ID value đổi uppercase. | Reject grammar/lookup/MAC theo contract. |
-| `REV-27` | Secret bị lộ được dùng ký timestamp/nonce **mới**. | Key REVOKED vẫn bị từ chối. |
-| `REV-28` | Request authenticated rồi revoke trước backend commit. | Tuân **in-flight business policy**. |
-| `REV-29` | Retry intent bằng B sau khi A revoked. | Auth B + authorization + idempotency đúng. |
-| `REV-30` | HMAC đúng nhưng thiếu quyền tenant/scope. | Authorization reject, thường `403`. |
-| `REV-31` | Caller vô quyền gửi lệnh revoke. | Control-plane authorization reject/audit. |
-| `REV-32` | Revoke commit nhưng admin response mất. | Idempotent retry không khôi phục ACTIVE. |
-| `REV-33` | Audit revoke chứa secret hoặc full signature. | Fail data-leak test, sửa allowlist. |
-| `REV-34` | Cache ACTIVE tồn tại quá revocation SLA. | Test fail, alert và invalidation/reconciliation. |
-| `REV-35` | Registry primary/replica khác revision. | Đúng consistency policy; không silently accept stale state. |
+| `REV-01` | Key `ACTIVE`, valid audience/validity, full MAC and fresh nonce. | Authenticates with registry principal. |
+| `REV-02` | Key `REVOKED`, caller still holds secret. | Reject even with valid MAC. |
+| `REV-03` | Request signed prior to revocation, arrives afterward. | Reject per enforcement contract. |
+| `REV-04` | Revoked right after nonce claim before final check. | `POLICY_CHANGED`, no principal issued. |
+| `REV-05` | Revoked right **after** final check. | Tests in-flight contract; never claim zero-race. |
+| `REV-06` | Revoke key A while key B stays `ACTIVE` for same client. | A rejected; B can still be accepted. |
+| `REV-07` | Client-level disable with B `ACTIVE`. | B blocked per client policy. |
+| `REV-08` | Independent client C. | Unaffected when disabling A. |
+| `REV-09` | Key expired at exact exclusive `validUntil`. | Reject. |
+| `REV-10` | Key before `validFrom`. | Reject. |
+| `REV-11` | Swap Key ID A→B keeping signature A. | HMAC mismatch, no fallback. |
+| `REV-12` | Client claims B yet signs with secret A. | Reject, fix SDK snapshot. |
+| `REV-13` | Send repeated control-plane revoke calls. | Idempotent no-op, never reactivate. |
+| `REV-14` | Attempt registering a new secret under a `REVOKED` ID. | Registry blocks ID recycling. |
+| `REV-15` | Registry timeout on initial lookup. | `UNAVAILABLE`, fail closed. |
+| `REV-16` | Registry timeout after nonce claim on final recheck. | Fail closed, do not refund nonce. |
+| `REV-17` | Nonce store unavailable. | Fail closed, no business handler. |
+| `REV-18` | Two concurrent requests with same nonce. | At most one claim succeeds in shared atomic store. |
+| `REV-19` | Gateways A/B receive invalidation at different delays. | Measure enforcement lag and check SLA. |
+| `REV-20` | Gateway restarts with stale cache. | Reconcile/watermark before admitting. |
+| `REV-21` | Invalidation events arrive duplicate/out-of-order. | Monotonic revision; never resurrect key. |
+| `REV-22` | Redis failover / cache eviction. | Never fail open; evaluate replay TTL gap separately. |
+| `REV-23` | Request signed for `PROD` sent to `SANDBOX`. | Audience/MAC/credential policy rejects. |
+| `REV-24` | Proxy rewrites signed URI/header value. | MAC mismatch or policy rejection. |
+| `REV-25` | Duplicate `X-Key-Id`/`X-Signature` differing in case. | Reject prior to merging. |
+| `REV-26` | Key ID value uppercased. | Reject per grammar/lookup/MAC contract. |
+| `REV-27` | Exposed secret used to sign **fresh** timestamp/nonce. | `REVOKED` key still rejected. |
+| `REV-28` | Request authenticated then revoked before backend commit. | Follows **in-flight business policy**. |
+| `REV-29` | Retry intent with B after A revoked. | Auth B + authorization + idempotency succeed. |
+| `REV-30` | Valid HMAC yet lacks tenant/scope permission. | Authorization rejects, typically `403`. |
+| `REV-31` | Unauthorized caller issues revoke command. | Control-plane authorization rejects/audits. |
+| `REV-32` | Revoke commits yet admin response drops. | Idempotent retry never restores `ACTIVE`. |
+| `REV-33` | Revoke audit log contains secret or full signature. | Data-leak test fails, fix allowlist. |
+| `REV-34` | `ACTIVE` cache persists past revocation SLA. | Test fails, alert and fix invalidation/reconciliation. |
+| `REV-35` | Registry primary/replica show different revisions. | Matches consistency policy; never silently accept stale state. |
 
-### Thử nghiệm nhiều instance
+### Multi-Instance Testing
 
-1. Triển khai **hai gateway**, một registry có revision, shared nonce store và backend thử nghiệm vô hại.
-2. Provision credential fixture, ký fresh requests với nonce mới; xác minh baseline ACTIVE ở tất cả điểm.
-3. Commit revoke, ghi `T1` và revision, đồng thời gửi requests test qua từng gateway/region.
-4. Xác định **last observed acceptance** và **first verified denial** từng gateway; đối chiếu policy SLA.
-5. Inject invalidation lost/out-of-order, stale cache, node restart, registry outage, failover và clock skew.
-6. Assert authentication và **business effect count** theo in-flight contract; kiểm DB/outbox chứ không chỉ HTTP status.
-7. Lặp lại cho rotation A/B và client-level disable để bảo đảm thu hồi đúng phạm vi.
+1. Deploy **two gateways**, a revisioned registry, a shared nonce store, and a harmless test backend.
+2. Provision fixture credentials, sign fresh requests with fresh nonces; verify baseline `ACTIVE` across all paths.
+3. Commit revocation, record `T1` and revision, while continuously sending test requests across every gateway/region.
+4. Record **last observed acceptance** and **first verified denial** per gateway; compare against policy SLA.
+5. Inject lost/out-of-order invalidations, stale caches, node restarts, registry outages, failovers, and clock skew.
+6. Assert both authentication and **business effect counts** per the in-flight contract; inspect DB/outbox rather than HTTP status alone.
+7. Repeat for A/B rotation and client-level disable to confirm scoped enforcement.
 
-Không gửi loạt POST có side effect vào production chỉ để thử revoke. Dùng sandbox/fixture và quyền vận hành phù hợp.
+Never fire side-effecting `POST` bursts into production just to test revocation. Use sandboxes/fixtures and authorized operational procedures.
 
-## 17. Bài tập thực hành
+## 17. Practical Exercises
 
-### Bài 1 — MAC hợp lệ sau revoke
+### Exercise 1 — Valid MAC After Revocation
 
-Key A bị REVOKED lúc `02:01:00Z`. Request ký lúc `02:00:00Z` đến `02:01:10Z` có MAC đúng, nonce chưa dùng, timestamp fresh. Có được chấp nhận?
+Key A is `REVOKED` at `02:01:00Z`. A request signed at `02:00:00Z` arrives at `02:01:10Z` with a valid MAC, unused nonce, and fresh timestamp. Should it be accepted?
 
-**Gợi ý:** Không theo contract revoke có hiệu lực tại verifier. Request ký trước revoke không được tự miễn trừ; nếu gateway cache ACTIVE còn nhận thì đó là propagation issue.
+**Hint:** No, under a contract where revocation takes effect at the verifier. Requests signed pre-revocation are not auto-exempted; if a gateway with an `ACTIVE` cache still accepts it, that is a propagation issue.
 
-### Bài 2 — Hai key cùng client
+### Exercise 2 — Two Keys for the Same Client
 
-Client A có key cũ `a-202611` và key mới `a-202702` cùng principal; operator revoke key cũ, key mới vẫn hoạt động. Đây là lỗi không?
+Client A holds old key `a-202611` and new key `a-202702` under the same principal; an operator revokes the old key, and the new key keeps working. Is this a bug?
 
-**Gợi ý:** Không nếu chỉ định revoke **một credential**. Muốn chặn toàn client cần client-level disable hoặc thu hồi toàn bộ credentials.
+**Hint:** No, if targeting **a single credential** for revocation. Blocking the entire client requires client-level disable or revoking all credentials.
 
-### Bài 3 — Stale cache 10 phút
+### Exercise 3 — 10-Minute Stale Cache
 
-Registry commit revoke lúc `12:00Z`, gateway cache ACTIVE đến `12:10Z` mà không invalidation. Hệ thống quảng bá “revoke instant”. Nhận định nào sai?
+The registry commits revocation at `12:00Z`, while a gateway caches `ACTIVE` until `12:10Z` without invalidation. The system markets "instant revocation." What claim is false?
 
-**Gợi ý:** Tuyên bố instant không được chứng minh; cần consistency/propagation SLA và cơ chế invalidate/strong check tương xứng.
+**Hint:** The instant claim is unsubstantiated; it needs a defined consistency/propagation SLA and matching invalidation/strong checks.
 
-### Bài 4 — Race khi đang verify
+### Exercise 4 — Mid-Verification Race
 
-Gateway đã lookup ACTIVE rồi operator revoke, nhưng gateway vẫn gửi principal xuống backend. Thêm một final read có bảo đảm không race không?
+The gateway looked up `ACTIVE`, then an operator revokes, yet the gateway still forwards the principal to the backend. Does adding one final read guarantee no race?
 
-**Gợi ý:** Không. Revoke có thể commit ngay sau final read. Cần quy định in-flight và point-of-use/transactional coordination nếu phải chặn mọi effect.
+**Hint:** No. Revocation can commit immediately after the final read. In-flight contracts and point-of-use/transactional coordination are required to stop all effects.
 
-### Bài 5 — Secret lộ nhưng nonce dài hơn
+### Exercise 5 — Leaked Secret vs. Longer Nonces
 
-Secret A xuất hiện trong log. Team đề xuất tăng nonce TTL lên 24 giờ thay vì revoke. Có giải quyết vấn đề không?
+Secret A appears in a log. The team proposes raising the nonce TTL to 24 hours instead of revoking. Does that solve the problem?
 
-**Gợi ý:** Không. Attacker có secret có thể ký nonce/timestamp mới. Cần revoke/rotate và điều tra sử dụng trái phép.
+**Hint:** No. Anyone holding the secret can sign fresh nonces and timestamps. You must revoke/rotate and investigate unauthorized usage.
 
-### Bài 6 — Quay lại A khi B lỗi
+### Exercise 6 — Falling Back to A When B Breaks
 
-A đã REVOKED vì nghi compromise, B bị `INVALID_SIGNATURE` do SDK ghép ID B với secret A. Có nên re-activate A?
+A was `REVOKED` due to suspected compromise, and B fails with `INVALID_SIGNATURE` because the SDK paired ID B with secret A. Should you re-activate A?
 
-**Gợi ý:** Không. Sửa SDK snapshot/provision B hoặc cấp key mới; không hồi sinh credential đã compromise.
+**Hint:** No. Fix the SDK snapshot/provisioning for B or issue a brand-new key; never resurrect a compromised credential.
 
-### Bài 7 — Retry idempotency sau revoke
+### Exercise 7 — Idempotent Retry After Revocation
 
-POST A đã commit nhưng response mất; client dùng B và nonce mới, giữ business Idempotency-Key. Backend có được tạo order thứ hai?
+A `POST` under A committed yet its response dropped; the client uses B and a fresh nonce while keeping the business `Idempotency-Key`. Should the backend create a second order?
 
-**Gợi ý:** Không nếu cùng intent và idempotency contract bảo đảm dedupe. Authentication B/authorization phải pass, idempotency phải scope theo authenticated client/tenant/intent.
+**Hint:** No, if it represents the same intent and the idempotency contract guarantees deduplication. B's authn/authz must pass, and idempotency must be scoped by authenticated client/tenant/intent.
 
-### Bài 8 — Registry timeout
+### Exercise 8 — Registry Timeout
 
-Gateway trả `401 unknown_key` cho mọi request khi registry timeout. Đây có phải fail open? Có vấn đề gì?
+The gateway returns `401 unknown_key` for every request during a registry timeout. Is this fail-open? What is wrong with it?
 
-**Gợi ý:** Nếu không cho qua thì không fail open về quyền, nhưng phân loại lỗi sai và che dependency outage. Cần `UNAVAILABLE` nội bộ, HTTP 5xx phù hợp, alert và không fallback.
+**Hint:** If requests are blocked, it isn't fail-open on access, yet it misclassifies the error and hides a dependency outage. Return internal `UNAVAILABLE`, an appropriate HTTP 5xx, alert, and never fall back.
 
-### Bài 9 — Duplicate headers
+### Exercise 9 — Duplicate Headers
 
-Proxy nhận `X-Key-Id: A` và `x-key-id: B` trong cùng request; gateway chọn A còn backend chọn B. Cách sửa?
+A proxy receives `X-Key-Id: A` and `x-key-id: B` in the same request; the gateway picks A while the backend picks B. How do you fix it?
 
-**Gợi ý:** Chặn duplicate security header ở ingress trước merge, vì tên HTTP field không phân biệt case.
+**Hint:** Reject duplicate security headers at ingress before merging, because HTTP field names are case-insensitive.
 
-### Bài 10 — Event đảo thứ tự
+### Exercise 10 — Out-of-Order Events
 
-Gateway nhận revision 101=REVOKED trước revision 100=ACTIVE. Nếu luôn apply last-arrived, nguy cơ gì?
+A gateway receives revision `101=REVOKED` before revision `100=ACTIVE`. If it always applies last-arrived, what is the risk?
 
-**Gợi ý:** Revoked key bị hồi sinh do stale event. Chỉ accept monotonic revision cao hơn và reconcile với nguồn truth.
+**Hint:** The revoked key gets resurrected by the stale event. Only apply strictly higher monotonic revisions and reconcile against the source of truth.
 
-## 18. Mẫu báo cáo kiểm thử và điều tra
+## 18. Testing and Investigation Report Template
 
 ```text
 Scenario: Emergency revoke for synthetic credential A
 Audience: orders-api-prod
-Credential: <AUDIT_FINGERPRINT> (không ghi raw secret)
+Credential: <AUDIT_FINGERPRINT> (never log raw secret)
 Registry commit: 2026-11-28T02:01:00Z, revision 1460
 Propagation contract: <POLICY_SLA>
 Gateway instances: gw-a, gw-b
@@ -1429,35 +1429,35 @@ Fail-closed on registry outage: PASS / FAIL
 Overall: PASS / FAIL / NOT_COVERED
 ```
 
-Dấu `<...>` là placeholders. Không tự báo `PASS` cho môi trường chưa kiểm. Phải tách **revocation committed** khỏi **revocation enforced**. Với multi-region, lưu policy version, dependency status và thời gian propagation thực tế.
+`<...>` are placeholders. Never report `PASS` for untested environments. Separate **revocation committed** from **revocation enforced**. For multi-region deployments, capture policy versions, dependency health, and actual propagation times.
 
-### Kiểm chứng hậu quả nghiệp vụ
+### Verifying Business Impact
 
-Request đã authenticated trước revoke có thể tạo side effect sau revoke. Cần đối chiếu **registry commit, verifier policy checkpoint, request ID và transaction commit time** để kết luận theo hợp đồng in-flight. Khi cần chặn cả business effect đang chạy, bài test phải bao phủ **authorization/transaction**, không chỉ HMAC middleware.
+Requests authenticated prior to revocation can still produce side effects afterward. Correlate **registry commit, verifier policy checkpoints, request IDs, and transaction commit times** to evaluate against the in-flight contract. Whenever ongoing business effects must also be halted, tests must cover **authorization/transactions**, not just HMAC middleware.
 
-## 19. Checklist triển khai và kết luận
+## 19. Implementation Checklist and Conclusion
 
-- [ ] Phân biệt revoke một key, disable client, thu hồi scope, expiry, rotation và audit retention.
-- [ ] Registry định danh một credential version bằng Key ID duy nhất, có secret độc lập, audience, scheme, principal/tenant, status, validity và revision.
-- [ ] `REVOKED` terminal; không re-enable hay recycle ID đã compromise.
-- [ ] Control-plane revoke có admin authentication/authorization, exact targeting, idempotent operation, revision và audit.
-- [ ] Verifier từ chối credential REVOKED **dù MAC đúng, timestamp fresh và nonce chưa dùng**.
-- [ ] Signed canonical request ràng buộc Key ID, audience, method/raw URI, headers, body digest, timestamp và nonce.
-- [ ] Verifier chọn **chính xác một secret** theo `(trustedAudience,keyId)`, không thử secret khác hoặc downgrade scheme.
-- [ ] Registry/secret manager/nonce store unavailable → **fail closed**, không tạo principal hoặc xử lý business.
-- [ ] Positive cache có TTL/invalidation/version/watermark, reconcile sau restart, đo **revocation enforcement SLA**.
-- [ ] Event out-of-order, duplicate hoặc stale replica không được làm credential REVOKED thành ACTIVE lại.
-- [ ] Khi cần bảo đảm mạnh về in-flight, có point-of-use/transactional checks; một final recheck không loại bỏ mọi race.
-- [ ] Nonce claim chỉ sau MAC; shared atomic store với TTL giữ qua signed timestamp freshness window.
-- [ ] Không xóa toàn bộ nonce store khi revoke vì có thể mở lại replay của các key khác.
-- [ ] Rotation cấp **ID mới + secret mới**, client dùng atomic pair snapshot, overlap chỉ khi policy cho phép.
-- [ ] Khi secret đã lộ, không dùng timestamp/nonce làm lý do trì hoãn revoke; thực hiện containment, rotation và impact assessment.
-- [ ] Revoke A không tự disable B; client-level disable phải áp đúng cho mọi credential của client.
-- [ ] Gateway/backend không bị bypass, trusted principal context được bảo vệ và signed resource route không bị tráo.
-- [ ] Authorization method/resource/tenant/scope luôn chạy riêng sau authentication.
-- [ ] Retry POST với B sau revoke A cần nonce/signature mới, Idempotency-Key ổn định theo business intent.
-- [ ] Logs/audit/metrics không ghi secret/full signature/canonical request hay PII không cần thiết.
-- [ ] Test bao phủ revoked/expired/unknown, mid-flight revoke, cache stale, wrong audience, duplicate header, outage, rotation, replay concurrency và business effects.
-- [ ] Báo cáo tách commit, propagation, observed enforcement và side effects; phần chưa thử ghi `NOT_COVERED`.
+- [ ] Distinguish single-key revocation, client disablement, scope revocation, expiry, rotation, and audit retention.
+- [ ] Registry identifies a credential version with a unique Key ID, independent secret, audience, scheme, principal/tenant, status, validity, and revision.
+- [ ] `REVOKED` is terminal; never re-enable or recycle compromised IDs.
+- [ ] Control-plane revocation enforces admin authentication/authorization, exact targeting, idempotent operations, revisions, and auditing.
+- [ ] Verifier rejects `REVOKED` credentials **even with valid MAC, fresh timestamp, and unused nonce**.
+- [ ] Signed canonical requests bind Key ID, audience, method/raw URI, headers, body digest, timestamp, and nonce.
+- [ ] Verifier picks **exactly one secret** via `(trustedAudience,keyId)`, never trying other secrets or downgrading schemes.
+- [ ] Registry/secret manager/nonce store unavailable → **fail closed**, never creating principals or executing business logic.
+- [ ] Positive caches enforce TTLs/invalidations/versions/watermarks, reconcile after restarts, and measure **revocation enforcement SLA**.
+- [ ] Out-of-order events, duplicates, or stale replicas can never flip a `REVOKED` credential back to `ACTIVE`.
+- [ ] When strong in-flight guarantees are required, enforce point-of-use/transactional checks; a single final recheck does not eliminate all races.
+- [ ] Nonce claim occurs only after MAC; shared atomic store with TTL spans the signed timestamp freshness window.
+- [ ] Never wipe the entire nonce store upon revocation, as doing so can reopen replays for other keys.
+- [ ] Rotation issues **new ID + new secret**; clients load atomic pair snapshots, and overlap applies only when policy allows.
+- [ ] When a secret leaks, never use timestamps/nonces as excuses to delay revocation; execute containment, rotation, and impact assessment.
+- [ ] Revoking A does not automatically disable B; client-level disable applies cleanly to all client credentials.
+- [ ] Gateways/backends cannot be bypassed, trusted principal context is protected, and signed resource routes cannot be swapped.
+- [ ] Method/resource/tenant/scope authorization always runs independently after authentication.
+- [ ] `POST` retries under B after revoking A use fresh nonce/signature and stable `Idempotency-Key` per business intent.
+- [ ] Logs/audits/metrics omit secrets/full signatures/canonical requests and unnecessary PII.
+- [ ] Tests cover revoked/expired/unknown keys, mid-flight revocation, stale caches, wrong audiences, duplicate headers, outages, rotation, concurrent replays, and business effects.
+- [ ] Reports separate commit, propagation, observed enforcement, and side effects; mark untested areas `NOT_COVERED`.
 
-**Kết luận:** **Credential revocation là quyết định policy phải được thực thi nhất quán, không chỉ là một cờ trong database.** Request dùng key đã revoke phải bị từ chối **ngay cả khi full HMAC đúng, timestamp còn mới và nonce chưa dùng**. Để bảo đảm điều đó trong hệ phân tán, cần **registry có status/revision tin cậy, không recycle Key ID, cache invalidation và SLA đo được, fail-closed, chính sách in-flight, audit và test đa instance**. Key rotation thay credential, nonce chống replay, idempotency chống trùng business intent, còn **authorization** giới hạn resource/tenant/scope. Không biện pháp nào thay thế thu hồi secret đã bị compromise.
+**Conclusion:** **Credential revocation is a policy decision that must be consistently enforced, not merely a database flag.** Requests using a revoked key must be rejected **even when the full HMAC is valid, the timestamp is fresh, and the nonce is unused**. Achieving that in distributed systems requires a **registry with trusted status/revisions, no Key ID recycling, cache invalidation with measurable SLAs, fail-closed handling, explicit in-flight policies, auditing, and multi-instance testing**. Key rotation swaps credentials, nonces stop replays, idempotency stops duplicate business intent, and **authorization** constrains resources/tenants/scopes. No substitute replaces revoking a compromised secret.

@@ -1,170 +1,170 @@
 # Key backup
 
-## 1. Mục tiêu là khôi phục đúng quyền sử dụng khóa
+## 1. The goal is restoring valid key usage capability
 
-Key backup là tạo và bảo vệ thông tin cần thiết để phục hồi khả năng sử dụng khóa khi bản đang hoạt động hoặc môi trường hiện tại không còn sẵn có. Nó không chỉ là sao chép một file chứa byte khóa sang nơi khác.
+Key backup is creating and protecting the information needed to recover key usage capability when active copies or the current environment are no longer available. It is not merely copying a file of key bytes elsewhere.
 
-Một backup có giá trị khi hệ thống có thể khôi phục đúng key version, đúng mục đích và đúng trạng thái được phép trong thời gian yêu cầu. Đồng thời, người chỉ có quyền đọc bản backup không được tự có quyền giải mã dữ liệu hoặc ký tài liệu trái phép.
+A backup has value when the system can restore the right key version, purpose, and permitted state within the required time. Simultaneously, anyone authorized solely to read the backup must not automatically gain permission to decrypt data or sign documents unauthorizedly.
 
-Ví dụ trong nền tảng học tập: database backup vẫn còn đầy đủ báo cáo đã mã hóa, nhưng KEK dùng mở các DEK đã mất. Khôi phục database thành công chưa giúp đọc được báo cáo. Ngược lại, nếu backup chứa raw key cạnh ciphertext với cùng quyền truy cập, khả năng phục hồi có thể đạt nhưng mục tiêu bảo mật ban đầu bị phá vỡ.
+Example in the learning platform: the database backup still holds all encrypted reports, yet the KEK used to unwrap DEKs is lost. Successfully restoring the database does not make reports readable. Conversely, if the backup holds raw keys beside ciphertexts under identical access rights, availability may be achieved while the original security objective is defeated.
 
-NIST mô tả key recovery như quá trình lấy lại keying material khi cần phục hồi. Trong thiết kế hệ thống, quy trình đó phải gắn với chính sách quản lý khóa và quyền sử dụng, không phải một đường bỏ qua kiểm soát production. [NIST: key recovery](https://csrc.nist.gov/glossary/term/key_recovery).
+NIST describes key recovery as retrieving keying material when needed for recovery. In system design, that procedure must bind to key management policies and usage permissions rather than serving as a bypass around production controls. [NIST: key recovery](https://csrc.nist.gov/glossary/term/key_recovery).
 
-Bài học tập trung vào yêu cầu bảo mật và bằng chứng kiểm chứng cho backup/restore khóa. Các mốc thời gian, định danh và profile minh họa không phải thao tác backup, import hay restore đã được thực hiện trên hạ tầng thật.
+This lesson focuses on security requirements and verification evidence for key backup/restore. Illustrative timelines, identifiers, and profiles are not executed backup, import, or restore operations on real infrastructure.
 
-## 2. Phân biệt backup, replication, archive và escrow
+## 2. Distinguish backup, replication, archive, and escrow
 
-| Khái niệm | Mục tiêu chính | Điều cần lưu ý |
+| Concept | Primary goal | Key considerations |
 | --- | --- | --- |
-| Backup | Phục hồi từ một bản sao hoặc snapshot đã bảo vệ | Có thể có độ trễ, phiên bản và điều kiện restore riêng |
-| Replication | Duy trì bản sao phục vụ availability/failover | Một thay đổi sai hoặc hành động quản trị có thể lan theo cơ chế replication |
-| Archive | Giữ key/thông tin cần thiết cho dữ liệu lịch sử trong thời hạn đã chốt | Không đồng nghĩa khóa được phép dùng cho dữ liệu mới |
-| Escrow | Một mô hình giữ khả năng phục hồi theo thẩm quyền đã định | Tạo thêm bên/quy trình có khả năng tiếp cận hoặc sử dụng key |
-| Export/import | Chuyển key material hoặc biểu diễn provider giữa boundary | Không tự tạo lịch sử backup, integrity hoặc quyền restore |
+| Backup | Recover from a protected copy or snapshot | May carry separate lag, versioning, and restore conditions |
+| Replication | Maintain copies for availability/failover | Erroneous changes or admin actions may propagate via replication |
+| Archive | Retain keys/info needed for historical data within locked retention | Does not imply the key is permitted for new data |
+| Escrow | A model retaining recovery capability under defined authority | Introduces an additional party/process able to access or use keys |
+| Export/import | Transfer key material or provider representations across boundaries | Does not automatically provide backup history, integrity, or restore rights |
 
-Một cụm KMS có nhiều node không tự là bản backup chống xóa nhầm hoặc tài khoản quản trị bị chiếm. Một backup cũng không tự là cơ chế failover tức thời. Phải chọn thiết kế theo từng sự cố cần chịu được.
+A multi-node KMS cluster is not automatically a backup against accidental deletion or compromised admin accounts. Likewise, a backup is not automatically an instant failover mechanism. Designs must match the specific failures to survive.
 
-Với archive, có thể cần giữ quyền giải mã lịch sử nhưng cấm encryption/signing mới. Với escrow, cần xác định ai có quyền phục hồi, bằng chứng phê duyệt, điều kiện truy cập và cách audit. Không thêm escrow vào mọi use case mà chưa đánh giá tác động của bên giữ quyền phục hồi.
+Archiving may retain historical decryption rights while prohibiting new encryption/signing. Escrow requires defining who holds recovery authority, approval evidence, access conditions, and auditing. Never add escrow across all use cases without assessing the impact of a party holding recovery rights.
 
-## 3. Khóa nào cần backup và để làm gì?
+## 3. Which keys need backups and why?
 
-Không có quy tắc hợp lý rằng phải lưu lại mọi key material của hệ thống. Mục tiêu phụ thuộc loại khóa và thời hạn dữ liệu:
+There is no sensible rule requiring saving every piece of key material in the system. Needs depend on key type and data lifetime:
 
-| Loại khóa/thông tin | Nhu cầu phục hồi cần xét | Rủi ro khi giữ bản sao |
+| Key/information type | Recovery need to assess | Risk of keeping copies |
 | --- | --- | --- |
-| DEK bảo vệ báo cáo dài hạn | Cần đọc ciphertext trong thời gian lưu dữ liệu | Lộ DEK làm mất bí mật của phạm vi dữ liệu tương ứng |
-| KEK bảo vệ nhiều DEK | Cần mở wrapped DEK còn phụ thuộc | Lộ KEK có thể ảnh hưởng một tập dữ liệu lớn |
-| Signing private key | Có thể cần tiếp tục phát hành theo kế hoạch DR | Bản sao có thể tạo chữ ký mới dưới cùng danh tính |
-| Verification public key và trust metadata | Cần kiểm tra tài liệu lịch sử theo policy | Tính toàn vẹn và liên kết issuer/purpose quan trọng hơn bí mật |
-| MAC key | Có thể cần xác minh thông điệp cũ hoặc tiếp tục tích hợp | Bên có key cũng có khả năng tạo MAC |
-| Ephemeral/session key | Thường không có nhu cầu archive như key dài hạn | Giữ thêm có thể làm mất mục tiêu giới hạn lifetime/forward secrecy |
+| DEKs protecting long-lived reports | Needed to read ciphertexts within data retention | Exposed DEKs compromise confidentiality of that data scope |
+| KEKs protecting many DEKs | Needed to unwrap dependent wrapped keys | Exposed KEKs can impact a large dataset |
+| Signing private key | May be needed to continue issuance per DR plan | Copies can create new signatures under the same identity |
+| Verification public keys and trust metadata | Needed to check historical documents per policy | Integrity and issuer/purpose binding matter more than secrecy |
+| MAC keys | May be needed to verify old messages or continue integrations | Anyone holding the key can also generate MACs |
+| Ephemeral/session keys | Typically have no archive need like long-lived keys | Retaining them can defeat lifetime limits/forward secrecy |
 
-Nếu signing key không cần được phục hồi để ký tiếp, có thể phát hành bằng key mới và giữ public key cùng trạng thái cần thiết để verify lịch sử. Không lưu private key vô thời hạn chỉ vì chứng chỉ cũ vẫn cần được kiểm tra.
+If a signing key does not need restoration for continued signing, you can issue with a new key while retaining public keys and status needed for historical verification. Never retain private keys indefinitely merely because old certificates still need checking.
 
-Với envelope encryption, wrapped DEK thường đi cùng ciphertext. Nhưng một bản wrapped DEK không tự giải quyết việc mất KEK hoặc trust/configuration cần để unwrap. Inventory backup phải đi theo dependency của dữ liệu, không chỉ theo danh sách key đang active.
+In envelope encryption, wrapped DEKs usually accompany ciphertexts. Yet a wrapped DEK does not solve losing the KEK or trust/configuration needed to unwrap. Backup inventories must follow data dependencies, not merely active key lists.
 
-## 4. Threat model của kho backup
+## 4. Threat model of the backup store
 
-Backup phải giữ cả confidentiality, integrity, availability và tính đúng nguồn gốc. Một số tình huống cần phân tích:
+Backups must maintain confidentiality, integrity, availability, and provenance. Scenarios to analyze:
 
-| Khả năng của đối thủ/sự cố | Yêu cầu cần hình thành |
+| Adversary capability/incident | Requirement to establish |
 | --- | --- |
-| Đọc được kho backup | Không thu được raw secret/private key hoặc quyền dùng key chỉ từ bản đọc đó |
-| Sửa hoặc tráo một backup | Xác thực format, manifest và material theo cơ chế tin cậy |
-| Xóa hoặc mã hóa kho vận hành | Có failure domain/bản sao phục hồi phù hợp với sự cố đã chọn |
-| Chiếm một tài khoản backup operator | Không tự có đầy đủ quyền export, restore, activate và dùng key trái scope |
-| Mất một vùng/thiết bị/provider endpoint | Restore được vào đích tương thích trong RTO đã cam kết |
-| Lấy snapshot cũ trước một lần thu hồi | Không hồi sinh trạng thái active của khóa đã bị hạn chế/compromise |
-| Lộ recovery credential hoặc wrapping key | Có kế hoạch xác định phạm vi, thay cơ chế bảo vệ và xử lý bản sao liên quan |
+| Reads backup store | Obtains neither raw secret/private keys nor key usage rights solely from that read |
+| Alters or swaps a backup | Authenticate format, manifest, and material via trusted mechanisms |
+| Deletes or encrypts operational store | Maintain failure domains/recovery copies suited to selected incidents |
+| Compromises a backup operator account | Does not automatically hold full rights to export, restore, activate, and use keys out of scope |
+| Loses a region/device/provider endpoint | Restores to a compatible target within committed RTO |
+| Grabs an old snapshot predating revocation | Does not resurrect active state of restricted/compromised keys |
+| Exposes recovery credential or wrapping key | Plan to scope impact, rotate protection mechanisms, and handle related copies |
 
-OWASP yêu cầu quản lý cả vòng đời, khả năng recovery và bảo vệ các bản sao key material; bản backup không được trở thành nơi bỏ qua chính sách dùng khóa. [OWASP: Key Management](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html).
+OWASP requires managing the full lifecycle, recovery capability, and protection of key material copies; backups must never become a place bypassing key usage policies. [OWASP: Key Management](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html).
 
-Từ “tách biệt” phải gắn với một giả định cụ thể. Hai bucket ở hai vị trí nhưng cùng một identity có toàn quyền xóa cả hai có thể chưa chống được sự cố chiếm identity đó. Một offline copy không có recovery credential sẵn sàng cũng có thể không đáp ứng RTO.
+"Isolated" must attach to a concrete assumption. Two buckets in two locations where one identity holds full delete rights over both may not survive compromise of that identity. An offline copy lacking ready recovery credentials may also fail RTO.
 
-## 5. Lập dependency graph từ ciphertext tới recovery root
+## 5. Map the dependency graph from ciphertext to recovery root
 
-Với báo cáo học tập, một chuỗi phục hồi có thể là:
+For learning reports, a recovery chain may look like:
 
 ```text
-Data snapshot chứa báo cáo mã hóa
-└── Envelope: ciphertext, nonce/tag, context và wrapped DEK
-    └── KEK version được tham chiếu
-        └── Provider backup/security domain hoặc cơ chế phục hồi được duyệt
-            └── Recovery identity/credential và thẩm quyền cần thiết
+Data snapshot containing encrypted reports
+└── Envelope: ciphertext, nonce/tag, context, and wrapped DEK
+    └── Referenced KEK version
+        └── Provider backup/security domain or approved recovery mechanism
+            └── Required recovery identity/credential and authority
 
-Đi kèm: key registry, crypto profile, format version,
-mapping tenant/purpose và trạng thái hạn chế/thu hồi có thẩm quyền.
+Accompanying: key registry, crypto profile, format version,
+tenant/purpose mappings, and authoritative restriction/revocation states.
 ```
 
-Nếu một mắt xích không còn, dữ liệu có thể không phục hồi được dù các bước khác đều có bản sao. Các phần cần bảo vệ cũng không có cùng yêu cầu: raw private key cần bí mật; public key cần authenticity; manifest cần integrity và liên kết với đúng backup.
+If one link is missing, data may be unrecoverable even when other pieces have copies. Protection needs also differ across components: raw private keys need secrecy; public keys need authenticity; manifests need integrity and binding to the right backup.
 
-### 5.1. Tránh vòng phụ thuộc không có gốc phục hồi
+### 5.1. Avoid circular dependencies lacking a recovery root
 
-Ví dụ, backup key A được mã hóa bằng B, còn bản sao duy nhất của B lại được mã hóa bằng A. Nếu không có một đường mở độc lập, hai file còn nguyên vẫn không tạo khả năng recovery.
+For instance, backup key A is encrypted with B, while the only copy of B is encrypted with A. Without an independent opening path, two intact files provide zero recoverability.
 
-Cần xác định recovery root nằm ở đâu: cơ chế provider/HSM, một key được bảo vệ riêng hoặc một cơ chế khác được thiết kế và duyệt. Không giải quyết vòng phụ thuộc bằng cách ghi một master password vào cùng script restore.
+Identify where the recovery root resides: a provider/HSM mechanism, a separately protected key, or another designed and approved mechanism. Never resolve circular dependencies by putting a master password inside the restore script itself.
 
-Recovery credential cũng cần owner, khả năng truy cập khi identity provider hoặc vùng production hỏng, và quy trình kiểm soát. Tài liệu restore chỉ nói “đăng nhập bằng tài khoản đang dùng” có thể thất bại đúng lúc hệ thống nhận diện đó không còn sẵn có.
+Recovery credentials also need owners, accessibility when the primary identity provider or production region is down, and controlled procedures. Restore docs saying merely "log in with your active account" can fail right when that identity system is unavailable.
 
-### 5.2. Phải giữ đủ key version, không chỉ alias hiện tại
+### 5.2. Retain needed key versions, not just current aliases
 
-Alias `current-report-key` có thể đã chuyển nhiều lần. Dữ liệu lịch sử vẫn có thể tham chiếu các key version khác nhau. Backup chỉ có current alias không bảo đảm đọc được mọi data snapshot thuộc retention.
+An alias `current-report-key` may have shifted many times. Historical data can still reference different key versions. Backups holding only the current alias do not guarantee reading all data snapshots within retention.
 
-Inventory cần liên kết snapshot dữ liệu với các version thực sự cần dùng, gồm cả metadata/profile và đích restore phù hợp. Trước khi ngừng hoặc hủy một key version, phải đối soát ciphertext, wrapped DEK, archive và backup còn phụ thuộc.
+Inventories must link data snapshots to the exact versions needed, including metadata/profiles and suitable restore targets. Before retiring or destroying a key version, reconcile dependent ciphertexts, wrapped DEKs, archives, and backups.
 
-Nếu một provider quản lý rotation nội bộ dưới một key resource, phải hiểu đúng semantics của provider đó. Không suy từ tên một resource rằng mọi material version đã được đưa vào một export/backup độc lập theo cách ứng dụng tưởng.
+If a provider manages rotation internally under one key resource, understand that provider's exact semantics. Never infer from a resource name that every material version was included in an independent export/backup the way the application assumes.
 
-## 6. RPO/RTO phải xét cả dữ liệu lẫn khóa
+## 6. RPO/RTO must cover both data and keys
 
-Recovery Point Objective (RPO) mô tả mức mất dữ liệu/trạng thái chấp nhận được theo mục tiêu đã chốt; Recovery Time Objective (RTO) mô tả thời gian mục tiêu để phục hồi khả năng cần thiết. Hai mục tiêu này phải bao gồm các dependency mật mã.
+Recovery Point Objective (RPO) defines acceptable data/state loss per committed target; Recovery Time Objective (RTO) defines target time to restore required capability. Both targets must incorporate cryptographic dependencies.
 
-Giả sử data backup được chụp sau khi khóa v4 bắt đầu bảo vệ báo cáo mới, nhưng key backup chỉ có tới v3. Khôi phục data snapshot mới nhất sẽ để lại một tập ciphertext không đọc được. Không thể chỉ báo RPO của database mà bỏ khoảng trống key coverage.
+Suppose a data backup was taken after key `v4` started protecting new reports, yet the key backup goes only up to `v3`. Restoring the latest data snapshot leaves a set of unreadable ciphertexts. You cannot report database RPO while ignoring key coverage gaps.
 
-### 6.1. Coverage theo version quan trọng hơn timestamp đơn thuần
+### 6.1. Version coverage matters more than raw timestamps
 
-Một backup mới về thời gian chưa chắc chứa key version đúng nếu thao tác backup thất bại một phần hoặc không bao phủ đúng đối tượng. Cần kiểm tra tập version cần cho data snapshot là tập con của khả năng phục hồi đã được xác nhận.
+A newer backup by timestamp is not guaranteed to hold the right key version if the backup partially failed or missed the right objects. Verify the version set required by the data snapshot is a subset of verified recovery capability.
 
-Ngược lại, backup cũ vẫn có thể chứa đủ key material cho một snapshot dữ liệu nếu chưa phát sinh version mới. Việc chấp nhận còn phụ thuộc tuổi backup, trạng thái hiện tại và policy; không dùng một phép so sánh ngày thay toàn bộ coverage check.
+Conversely, an older key backup may still contain sufficient key material for a data snapshot if no new version was created. Acceptance still depends on backup age, current state, and policy; never replace full coverage checks with a date comparison.
 
-Với use case yêu cầu khả năng phục hồi trước khi ghi dữ liệu mới, gate kích hoạt key cần xác nhận cơ chế recovery đã sẵn sàng. Điều này có thể là backup đã kiểm tra, provider durability/replication được chấp nhận trong threat model hoặc một thiết kế khác đã được duyệt.
+For use cases requiring recoverability before writing new data, key activation gates must confirm the recovery mechanism is ready. This could be a verified backup, provider durability/replication accepted under the threat model, or another approved design.
 
-### 6.2. Đo RTO tới khả năng sử dụng, không chỉ tới lúc import xong
+### 6.2. Measure RTO to usability, not import completion
 
-Thời gian phục hồi có thể gồm lấy approval, truy cập recovery credential, chuẩn bị đích, restore/import, đối chiếu trạng thái và kiểm thử dữ liệu. Một API trả `restore complete` chưa chứng minh ứng dụng có thể đọc báo cáo hợp lệ theo quyền.
+Recovery time may include obtaining approvals, accessing recovery credentials, preparing targets, restoring/importing, reconciling state, and testing data. An API returning `restore complete` does not prove the application can read valid reports under authorization.
 
-RTO/RPO cụ thể phải được owner dữ liệu và vận hành chốt theo tác động nghiệp vụ. Không có một lịch “backup mỗi ngày” đủ cho mọi loại key và tốc độ thay đổi dữ liệu.
+Concrete RTO/RPO targets must be locked down by data owners and operations based on business impact. No single "daily backup" schedule suffices for every key type and rate of data change.
 
-## 7. Cơ chế backup phải phù hợp provider và boundary
+## 7. Backup mechanisms must fit provider and boundary
 
-### 7.1. Non-exportable không có nghĩa bỏ qua kế hoạch recovery
+### 7.1. Non-exportable does not mean skipping a recovery plan
 
-Một private key không được xuất plaintext có thể có cơ chế backup hoặc replication được provider hỗ trợ trong boundary của nó. Không cố gọi `getEncoded()` hoặc sửa policy để lấy raw material chỉ vì checklist ghi “phải có file backup”.
+A private key disallowing plaintext export may have provider-supported backup or replication within its boundary. Never try calling `getEncoded()` or altering policies to extract raw material solely because a checklist reads "must have a backup file."
 
-Ví dụ, AWS CloudHSM mô tả backup của users, keys và policies trong cluster, với dữ liệu được mã hóa trước khi rời HSM. Đây là một mô hình backup theo provider, không phải plaintext export tùy ý cho ứng dụng. [AWS CloudHSM: cluster backups](https://docs.aws.amazon.com/cloudhsm/latest/userguide/backups.html).
+For instance, AWS CloudHSM describes backing up users, keys, and policies within a cluster, with data encrypted before leaving the HSM. This is a provider-native backup model, not arbitrary plaintext export to applications. [AWS CloudHSM: cluster backups](https://docs.aws.amazon.com/cloudhsm/latest/userguide/backups.html).
 
-### 7.2. Backup blob không tự có tính portable
+### 7.2. Backup blobs are not automatically portable
 
-Azure Key Vault mô tả backup từng object thành encrypted blob và điều kiện restore liên quan tới cùng subscription và Azure geography. Do đó có file blob không đồng nghĩa có thể mang sang mọi tài khoản, region hoặc provider để phục hồi. [Microsoft Learn: Key Vault backup and restore](https://learn.microsoft.com/en-us/azure/key-vault/general/backup).
+Azure Key Vault describes backing up individual objects into encrypted blobs with restore conditions tied to the same subscription and Azure geography. Having a blob file therefore does not mean it can be restored across arbitrary accounts, regions, or providers. [Microsoft Learn: Key Vault backup and restore](https://learn.microsoft.com/en-us/azure/key-vault/general/backup).
 
-Nếu dự án cần một failure domain ngoài giới hạn của định dạng provider, phải chọn kiến trúc recovery đáp ứng trước khi đưa key vào sử dụng. Không hứa khả năng cross-provider restore chỉ dựa vào việc artifact đã được tải xuống thành công.
+If a project requires a failure domain beyond a provider format's limits, choose an architecture satisfying recovery before putting keys into service. Never promise cross-provider restore solely because an artifact downloaded cleanly.
 
-### 7.3. Resilience dịch vụ và xóa key là các trường hợp khác nhau
+### 7.3. Service resilience and key deletion are separate cases
 
-AWS KMS cung cấp các đặc tính resilience và tùy chọn multi-Region key cho chiến lược availability phù hợp. Cần phân biệt các đặc tính đó với một cơ chế khôi phục sau khi key bị xóa hoặc material nguồn không còn. [AWS KMS: resilience](https://docs.aws.amazon.com/kms/latest/developerguide/disaster-recovery-resiliency.html).
+AWS KMS offers resilience properties and multi-Region key options for appropriate availability strategies. Distinguish those properties from recovery after a key is deleted or source material disappears. [AWS KMS: resilience](https://docs.aws.amazon.com/kms/latest/developerguide/disaster-recovery-resiliency.html).
 
-Tài liệu AWS KMS nêu việc xóa key là thao tác không thể đảo ngược và có thể khiến dữ liệu không còn giải mã được, với những trường hợp ngoại lệ/điều kiện riêng được mô tả theo loại key. Không xem backup database hay một key ID đã lưu là cách phục hồi mọi KMS key đã bị xóa. [AWS KMS: deleting keys](https://docs.aws.amazon.com/kms/latest/developerguide/deleting-keys.html).
+AWS KMS documentation states key deletion is irreversible and can make data undecryptable, with specific exceptions/conditions documented per key type. Never treat a database backup or saved key ID as a way to recover permanently deleted KMS keys. [AWS KMS: deleting keys](https://docs.aws.amazon.com/kms/latest/developerguide/deleting-keys.html).
 
-Những ví dụ provider trên dùng để chỉ ra giới hạn cần xác minh, không phải đề xuất đổi hạ tầng của nền tảng. Triển khai thật phải dựa đúng loại key, origin, API và khả năng restore đang được sử dụng.
+These provider examples highlight limits to verify rather than recommending infrastructure changes. Real implementations must match the exact key type, origin, API, and restore capability in use.
 
-## 8. Bảo vệ artifact và quyền backup/restore
+## 8. Protecting backup/restore artifacts and permissions
 
-### 8.1. Bảo vệ bí mật và tính toàn vẹn
+### 8.1. Protecting confidentiality and integrity
 
-Key material có thể xuất phải được bảo vệ bằng cơ chế wrapping/backup được duyệt trước khi ra khỏi boundary cho phép. Cần xác thực cả material và metadata quan trọng như version, owner, purpose và format để phát hiện sửa đổi hoặc tráo bản.
+Exportable key material must be protected via an approved wrapping/backup mechanism before leaving its allowed boundary. Authenticate both material and critical metadata such as version, owner, purpose, and format to detect tampering or swapping.
 
-Một checksum lưu cạnh file không tự chống được kẻ có quyền thay cả file lẫn checksum. Manifest cần cơ chế integrity/authenticity phù hợp hoặc được đối soát qua một nguồn tin cậy độc lập. Metadata chưa được xác thực không được dùng để tự chọn target, key URL hoặc scope restore.
+A checksum stored next to a file does not stop anyone able to alter both file and checksum. Manifests require appropriate integrity/authenticity mechanisms or reconciliation via an independent trusted source. Unauthenticated metadata must never dictate target, key URL, or restore scope.
 
-Wrapped backup cũng có thể tiết lộ metadata. Tên tenant, loại dữ liệu hoặc cấu trúc key inventory cần được giảm và bảo vệ theo policy, không mặc định mọi field ngoài ciphertext đều được công bố.
+Wrapped backups can also leak metadata. Tenant names, data types, or key inventory structures should be minimized and protected per policy—never assume non-ciphertext fields are automatically public.
 
-### 8.2. Tách quyền theo thao tác
+### 8.2. Separate permissions by operation
 
-Backup operator không tự cần quyền dùng key để decrypt/sign. Restore operator không tự cần quyền kích hoạt key cho production. Người phê duyệt recovery không nhất thiết là người được phép đọc plaintext đã phục hồi.
+Backup operators do not automatically need rights to use keys for decrypt/sign. Restore operators do not automatically need rights to activate keys for production. Recovery approvers do not necessarily get to read recovered plaintext.
 
-Với key quan trọng, có thể áp dụng dual control/quorum theo rủi ro. Nếu dùng chia sẻ bí mật hoặc recovery share, phải dùng cơ chế đã được duyệt và bảo vệ từng phần theo mô hình đó; không tự sáng tác cách chia file hay XOR rồi gọi là threshold scheme.
+For critical keys, apply dual control/quorum per risk. Where secret sharing or recovery shares are used, use an approved scheme and protect each share accordingly; never invent ad-hoc file splitting or XOR and call it a threshold scheme.
 
-Quorum không có giá trị mong muốn nếu một người hoặc một tài khoản có thể đọc mọi share, reset mọi credential và tự phê duyệt. Phải kiểm tra cả quyền kỹ thuật và đường phục hồi danh tính.
+A quorum loses its intended value if one person or account can read all shares, reset all credentials, and self-approve. Evaluate both technical permissions and identity recovery paths.
 
-### 8.3. Tách failure domain và giới hạn xóa
+### 8.3. Separate failure domains and deletion limits
 
-Thiết kế cần nêu sự cố nào một bản sao phải chịu được: mất thiết bị, mất vùng, ransomware, xóa nhầm hoặc chiếm tài khoản quản trị. Chọn quyền ghi/xóa, retention protection và bản sao phù hợp theo threat model đó.
+Designs must specify which failures a copy must survive: device loss, region loss, ransomware, accidental deletion, or admin account takeover. Select write/delete rights, retention protection, and copies aligned to that threat model.
 
-Không gọi một bản backup là immutable chỉ vì ứng dụng không có nút xóa. Cần kiểm tra ai có thể đổi retention, purge, thay khóa bảo vệ backup hoặc vô hiệu hóa toàn bộ đường recovery.
+Never call a backup immutable merely because the UI lacks a delete button. Verify who can alter retention, purge, swap backup protection keys, or disable the entire recovery path.
 
-Một backup nhạy cảm cũng không nên được sao chép vô hạn để tăng cảm giác an toàn. Mỗi bản sao tạo thêm nơi cần kiểm soát và xử lý khi khóa hoặc credential bị compromise.
+Sensitive backups should not be copied endlessly for a false sense of security. Each copy creates another place requiring control and remediation if keys or credentials are compromised.
 
-## 9. Ví dụ Java: kiểm tra coverage trước khi restore
+## 9. Java example: preflight coverage checks prior to restore
 
-Ví dụ Java 17 sau kiểm tra một số điều kiện của recovery plan đã được phê duyệt đối với manifest đã được xác thực. Nó không export/import raw key và không tự thực hiện restore trên provider.
+The Java 17 example below checks select conditions of an approved recovery plan against an authenticated manifest. It does not export/import raw keys or perform provider restores itself.
 
 ```java
 import java.time.Instant;
@@ -193,8 +193,8 @@ public final class KeyBackupPreflight {
         }
     }
 
-    // Chỉ tạo sau khi artifact/manifest đã qua xác thực của cơ chế backup.
-    // Không deserialize type này trực tiếp từ request rồi coi là tin cậy.
+    // Construct only after the backup mechanism has authenticated the artifact/manifest.
+    // Never deserialize this type directly from a request and treat it as trusted.
     public record VerifiedManifest(
             String backupId,
             String sourceEnvironment,
@@ -255,200 +255,200 @@ public final class KeyBackupPreflight {
 }
 ```
 
-`requiredKeyVersions` phải được tính từ data snapshot và inventory có thẩm quyền, không phải một danh sách client tự đề nghị để vượt policy. `targetReference` và tập format cho phép cũng xuất phát từ recovery plan đã được kiểm tra tương thích/quyền, không từ metadata chưa tin cậy.
+`requiredKeyVersions` must be derived from data snapshots and authoritative inventories—not a client-suggested list to bypass policy. `targetReference` and allowed formats likewise come from a compatibility- and permission-verified recovery plan, never untrusted metadata.
 
-`minimumBackupTime` là một điều kiện tuổi backup của policy mẫu, độc lập với coverage. Không bỏ coverage check chỉ vì timestamp mới. Đồng thời, việc một manifest nói có version chưa chứng minh material trong provider restore sẽ đúng; vẫn cần gate kiểm tra sau restore.
+`minimumBackupTime` is a sample policy age constraint, independent of coverage. Never skip coverage checks merely because the timestamp is recent. Likewise, a manifest claiming a version exists does not prove restored provider material will match; post-restore verification gates are still needed.
 
-`RestoreSelection` không phải quyết định activate. Nó chỉ trả tập version đã được plan yêu cầu. Nếu provider chỉ restore cả một bundle, adapter cần giữ các key ngoài tập ở trạng thái và quyền bị hạn chế phù hợp hoặc dùng một kế hoạch khác; không tự active toàn bộ vì manifest có thêm version.
+`RestoreSelection` is not an activation decision. It returns only the versions requested by the plan. If a provider restores an entire bundle at once, adapters must keep extra versions in appropriately restricted states and permissions or use another plan—never auto-activate everything simply because the manifest included additional versions.
 
-Tên type `VerifiedManifest` không tự cung cấp mật mã. Implementation đọc backup phải xác thực artifact/manifest trước khi tạo descriptor này, và lớp điều phối vẫn phải kiểm tra thẩm quyền actor, target, trạng thái thu hồi cùng các điều kiện ngoài ví dụ.
+The type name `VerifiedManifest` does not provide cryptography by itself. Backup-reading implementations must authenticate the artifact/manifest before instantiating this descriptor, and orchestration layers must still verify actor authority, targets, revocation state, and conditions outside this snippet.
 
-## 10. Quy trình restore có gate rõ ràng
+## 10. Restore procedures with explicit gates
 
-Một runbook cần đủ cụ thể để thực hiện trong sự cố nhưng không biến thành công cụ bypass. Có thể chia thành các bước sau:
+A runbook must be concrete enough to execute during incidents without becoming a bypass tool. It can be broken into the following steps:
 
-### 10.1. Xác định sự cố và thẩm quyền
+### 10.1. Identify incident and authority
 
-Chốt mục tiêu phục hồi: đọc dữ liệu lịch sử, khôi phục workload hay tiếp tục ký. Xác định data snapshot, key versions cần thiết, source/target và người/workload được phép thực hiện. Kiểm tra approval/quorum hoặc break-glass theo policy của loại khóa.
+Lock down the recovery objective: reading historical data, restoring workloads, or continuing signing. Identify data snapshots, required key versions, source/target, and authorized participants. Check approval/quorum or break-glass per key-type policy.
 
-Không dùng cùng một lệnh restore tổng quát cho mọi sự cố. Mất thiết bị khác với nghi ngờ private key bị compromise; trong trường hợp sau, khôi phục rồi cho ký mới có thể làm tiếp tục dùng một danh tính đã không còn an toàn.
+Never use one generic restore command for every incident. Device loss differs from suspected private key compromise; in the latter case, restoring and resuming new signing can perpetuate use of an untrusted identity.
 
-### 10.2. Chuẩn bị đích phục hồi có giới hạn
+### 10.2. Prepare a constrained recovery target
 
-Đích phải đúng boundary, capability, trust và mạng được phép. Một máy thử nghiệm thông thường không tự được cấp plaintext key production chỉ vì thao tác đang được gọi là diễn tập.
+Targets must satisfy permitted boundaries, capabilities, trust, and networks. A regular test machine does not automatically gain production plaintext keys merely because an exercise is called a drill.
 
-Staging nên hạn chế quyền sử dụng đến khi hoàn tất kiểm tra. Nếu provider không có trạng thái disabled/import tương ứng, phải có lớp cô lập và policy thay thế đáp ứng mục tiêu, được thiết kế trước khi vận hành.
+Staging should restrict usage rights until verification completes. If a provider lacks matching disabled/import states, compensating isolation layers and policies meeting the goal must be designed prior to operations.
 
-### 10.3. Xác thực artifact và dependency
+### 10.3. Authenticate artifacts and dependencies
 
-Kiểm tra format/version, authenticity/integrity, scope, thời điểm và coverage. Xác nhận wrapping/recovery root, credential/quorum và các resource cần thiết thực sự sẵn có ở đích.
+Verify format/version, authenticity/integrity, scope, timestamps, and coverage. Confirm wrapping/recovery roots, credentials/quorum, and required resources genuinely exist at the target.
 
-Không đọc một path hoặc URL tùy ý từ backup manifest rồi tải key ngoài policy. Vị trí backup và provider reference cần được resolve trong tập resource của kế hoạch đã duyệt.
+Never read an arbitrary path or URL from a backup manifest to load out-of-policy keys. Backup locations and provider references must resolve within resources of the approved plan.
 
-### 10.4. Restore và kiểm tra đúng material, binding
+### 10.4. Restore and verify accurate material and bindings
 
-Sau bước provider restore/import, đối chiếu logical key version, owner, purpose, thuật toán/capability và khả năng mở dữ liệu canary đã được chuẩn bị. Với symmetric key không xuất, có thể kiểm tra qua phép giải mã/xác thực kiểm soát thay vì kéo raw bytes ra để so sánh.
+After provider restore/import, reconcile logical key versions, owners, purposes, algorithms/capabilities, and ability to open prepared canary data. For non-exportable symmetric keys, verify via controlled decryption/authentication rather than extracting raw bytes to compare.
 
-Physical provider handle ở đích có thể khác reference ban đầu. Cần mapping có thẩm quyền từ logical version sang resource đích theo format/kiến trúc; tạo một key mới với tên cũ không phục hồi được ciphertext dùng material cũ.
+Physical provider handles at the target may differ from original references. Maintain authoritative mappings from logical versions to target resources per format/architecture; creating a new key with the old name cannot recover ciphertexts encrypted with old material.
 
-Nếu context hoặc envelope ràng buộc key reference, migration/remapping phải giữ đúng hợp đồng xác thực. Không sửa field metadata đến khi decrypt được rồi coi đó là quy trình phục hồi an toàn.
+Where context or envelopes bind key references, migration/remapping must preserve exact authentication contracts. Never edit metadata fields until decryption succeeds and call that a safe recovery workflow.
 
-### 10.5. Đối soát trạng thái bảo mật hiện tại
+### 10.5. Reconcile current security state
 
-Đọc nguồn trạng thái có thẩm quyền về khóa bị hạn chế, thu hồi hoặc compromise. Không lấy một snapshot cũ của registry làm lý do re-enable khóa đã bị cấm sau thời điểm snapshot.
+Consult authoritative state sources for restricted, revoked, or compromised keys. Never use an old registry snapshot as justification to re-enable a key prohibited after the snapshot timestamp.
 
-Khi chưa xác định được trạng thái hiện tại, runbook phải có hành vi rõ. Có thể cần giữ khóa phục hồi ở vùng cô lập và chỉ cho thao tác điều tra được phê duyệt, thay vì tự quay lại active để giảm downtime.
+When current state cannot be determined, runbooks must define explicit behavior. It may be necessary to keep restored keys in an isolated zone allowing only approved investigation operations, rather than reverting to active to cut downtime.
 
-### 10.6. Kiểm tra ứng dụng rồi mới mở quyền cần thiết
+### 10.6. Test the application before opening required permissions
 
-Thử đọc dữ liệu canary và một tập bản ghi kiểm soát theo quyền tenant/purpose. Kiểm tra tag/context, reader version, khả năng quan sát và các luồng lỗi. Chỉ mở quyền theo mục tiêu đã chốt: ví dụ decrypt lịch sử, không mặc định encrypt/sign mới.
+Attempt reading canary data and a controlled set of records per tenant/purpose permissions. Verify tags/context, reader versions, observability, and error flows. Open permissions strictly to the locked-down goal: e.g., historical decryption, not default new encryption/signing.
 
-Đo thời gian tới khi ứng dụng phục hồi khả năng yêu cầu và đối soát dữ liệu không phục hồi được theo RPO. Ghi nhận những khoảng trống và owner xử lý; không báo DR PASS chỉ vì import API trả thành công.
+Measure elapsed time until the application restores required capability and reconcile unrecoverable data against RPO. Record gaps and action owners; never report DR PASS solely because an import API returned success.
 
-## 11. Restore không được quay lui vòng đời khóa
+## 11. Restores must not roll back the key lifecycle
 
-### 11.1. Khóa lịch sử không tự trở lại active for write
+### 11.1. Historical keys do not revert to active for writes
 
-Một key version đã ngừng mã hóa mới có thể vẫn cần để đọc archive. Restore phải giữ giới hạn mục đích đó, kể cả khi bản backup ghi state active ở thời điểm chụp.
+A key version stopped from new encryption may still be needed to read archives. Restores must preserve that purpose restriction even if the backup recorded `active` at snapshot time.
 
-Với signing key, việc cần verify tài liệu cũ thường chỉ đòi public key và trust/status phù hợp. Không đưa private key cũ trở lại luồng ký mới chỉ vì nó được phục hồi thành công.
+For signing keys, verifying old documents typically requires only public keys and appropriate trust/status. Never bring old private keys back into new signing flows merely because they restored cleanly.
 
-### 11.2. Xét cả trạng thái nonce/counter nếu tiếp tục mã hóa
+### 11.2. Account for nonce/counter state if encryption resumes
 
-Nếu một scheme dùng nonce được cấp từ bộ đếm hoặc trạng thái có thể bị rollback, restore key cùng snapshot cũ có thể làm lặp nonce dưới cùng key khi ghi mới. Cần bảo toàn nguồn uniqueness có thẩm quyền hoặc chuyển sang key/profile mới theo kế hoạch phù hợp.
+If a scheme allocates nonces from a counter or state prone to rollback, restoring a key alongside an old snapshot can repeat nonces under the same key on new writes. Preserve authoritative uniqueness sources or transition to a new key/profile per plan.
 
-Một phép decrypt thành công không chứng minh an toàn để tiếp tục encrypt. Gate sử dụng sau restore phải kiểm tra đúng thao tác được mở và các invariant của scheme.
+A successful decryption does not prove safety to resume encryption. Post-restore usage gates must verify exact permitted operations and scheme invariants.
 
-### 11.3. Recovery sau compromise có phạm vi khác
+### 11.3. Recovery after compromise has a different scope
 
-Backup có thể giúp tiếp cận dữ liệu hợp lệ trong một quy trình điều tra được kiểm soát, nhưng không làm khóa đã lộ trở thành bí mật lại. Cần đánh giá dữ liệu, artifact và backup bị ảnh hưởng, đồng thời triển khai re-key/migration hoặc cập nhật trust theo use case.
+Backups can assist accessing valid data inside a controlled investigation workflow, yet never make an exposed key secret again. Assess impacted data, artifacts, and backups, and execute re-keying/migration or trust updates per use case.
 
-Nếu wrapping/recovery key bị lộ, các backup được bảo vệ dưới khóa đó cũng thuộc phạm vi cần xem xét. Việc đổi khóa active production không tự bảo vệ lại mọi file backup cũ đang nằm ngoài hệ thống.
+If a wrapping/recovery key was exposed, backups protected under that key also fall inside the assessment scope. Rotating active production keys does not re-protect old backup files sitting outside the system.
 
-## 12. Retention và hủy bản backup theo dependency
+## 12. Retention and destroying backup copies by dependency
 
-Giữ backup đủ lâu để đáp ứng dữ liệu và recovery policy, nhưng không giữ mọi secret vô thời hạn. Trước khi xóa một bản key backup hoặc hủy key bảo vệ nó, phải đối soát các data snapshot/archive còn phụ thuộc và các thẩm quyền giữ dữ liệu đã chốt.
+Retain backups long enough to satisfy data and recovery policies, without holding every secret indefinitely. Before deleting a key backup or destroying its protecting key, reconcile dependent data snapshots/archives and locked-down data retention authorities.
 
-| Điều kiện | Quyết định cần có |
+| Condition | Decision required |
 | --- | --- |
-| Dữ liệu lịch sử còn phải đọc | Giữ đường recovery phù hợp cho các version cần thiết |
-| Key ngừng ghi mới nhưng dữ liệu cũ còn tồn tại | Giữ quyền đọc giới hạn, không tự xóa mọi bản sao |
-| Một backup đã được thay thế | Kiểm tra coverage, retention và khả năng restore của bản thay trước khi dọn |
-| Private key ký không còn mục tiêu giữ | Xét public verification và policy hủy private material riêng |
-| Recovery key/wrapping key bị compromise | Xác định backup bị ảnh hưởng và phương án thay cơ chế bảo vệ |
-| Hết thời hạn giữ theo policy | Hủy đúng scope, gồm replica/share/cache cần xử lý và bằng chứng tương ứng |
+| Historical data still must be read | Maintain appropriate recovery paths for needed versions |
+| Key stopped new writes while old data persists | Retain restricted read capability; do not blindly delete all copies |
+| A backup was superseded | Verify coverage, retention, and restorability of the replacement before cleanup |
+| Signing private key has no retention goal | Separate public verification retention from private material destruction policy |
+| Recovery/wrapping key compromised | Scope affected backups and plan protection replacement |
+| Policy retention period expires | Destroy exact scope, including in-scope replicas/shares/caches and matching evidence |
 
-Key deletion/cryptographic erasure phải xét các bản backup, archive, escrow và material trong boundary khác. Nếu một bản sao còn mở được dữ liệu, không công bố rằng việc xóa một resource active đã làm mọi bản ciphertext không thể đọc.
+Key deletion/cryptographic erasure must consider backups, archives, escrow, and material in other boundaries. If any copy can still open the data, do not announce that deleting an active resource made all ciphertexts unreadable.
 
-Ngược lại, không tự xóa key production để “kiểm tra backup” khi chưa có quy trình và thẩm quyền thích hợp. Diễn tập phục hồi cần được cô lập và thiết kế để không gây mất dữ liệu hoặc vô tình tạo thêm plaintext không được quản lý.
+Conversely, never delete production keys to "test backups" without proper procedures and authority. Recovery drills must be isolated and designed to avoid data loss or creating unmanaged plaintext copies.
 
-## 13. Audit và quan sát quá trình phục hồi
+## 13. Auditing and observing recovery processes
 
-Một sự kiện backup/restore cần liên kết operation ID, actor/workload, backup reference, logical key version, source/target, approval reference và kết quả gate. Không ghi raw key, recovery share, password hoặc response provider chưa giảm dữ liệu.
+A backup/restore event must link operation ID, actor/workload, backup reference, logical key version, source/target, approval reference, and gate outcomes. Never log raw keys, recovery shares, passwords, or unredacted provider responses.
 
-Các trạng thái nên được phân biệt: backup artifact đã tạo, integrity đã xác nhận, bản sao đã chuyển, restore đã hoàn tất ở provider, kiểm tra ứng dụng đạt và quyền sử dụng đã được mở. Một nhãn `SUCCESS` không rõ cấp độ dễ che mất khoảng trống giữa lưu file và phục hồi dịch vụ.
+States should be distinguished: backup artifact created, integrity verified, copy transferred, provider restore completed, application checks passed, and usage permissions opened. An ambiguous `SUCCESS` label easily hides the gap between saving a file and restoring service.
 
-Theo dõi backup quá tuổi, coverage thiếu, credential gần hết hiệu lực, thao tác bị từ chối, restore thất bại và các key chưa có kết quả diễn tập phù hợp. Metrics dùng nhóm/profile/state được kiểm soát, không đưa material hoặc toàn bộ metadata nhạy cảm vào label.
+Monitor overdue backups, missing coverage, expiring credentials, denied operations, failed restores, and keys lacking recent drill results. Metrics use controlled groups/profiles/states—never place key material or full sensitive metadata into labels.
 
-Audit và runbook cũng cần khả năng truy cập khi môi trường production hỏng. Nếu bằng chứng phê duyệt duy nhất nằm trong cùng hệ thống đã mất, quy trình có thể không vận hành được theo RTO hoặc tạo áp lực bỏ kiểm soát trong sự cố.
+Audits and runbooks also need accessibility when production is down. If the sole approval evidence sits inside the lost system itself, workflows may fail RTO or create pressure to bypass controls during incidents.
 
-## 14. Bộ yêu cầu bảo mật có thể nghiệm thu
+## 14. Verifiable security requirements set
 
-| ID | Yêu cầu mẫu | Bằng chứng nghiệm thu |
+| ID | Sample requirement | Acceptance evidence |
 | --- | --- | --- |
-| SR-KB-01 | Mỗi loại key có quyết định backup/archive/không giữ cùng mục tiêu và owner | Inventory theo purpose và thời hạn dữ liệu |
-| SR-KB-02 | Mỗi data snapshot phục hồi có coverage key version và dependency cần thiết | Đối soát snapshot–envelope–key–recovery root |
-| SR-KB-03 | Backup bảo vệ bí mật material và xác thực metadata/artifact theo format đã duyệt | Kiểm tra cơ chế wrapping/integrity cùng ca tráo/sửa |
-| SR-KB-04 | RPO/RTO bao gồm key, credential, registry, target và kiểm tra ứng dụng | Kết quả diễn tập có timeline và phạm vi dữ liệu |
-| SR-KB-05 | Boundary và khả năng restore phù hợp provider; không xuất plaintext trái policy để tạo backup | Readback capability/origin/format và ca export bị từ chối |
-| SR-KB-06 | Backup, restore, activate và dùng key có quyền/thẩm quyền tách theo rủi ro | Ma trận IAM/quorum và ca một operator không tự hoàn tất mọi bước |
-| SR-KB-07 | Recovery root không có vòng phụ thuộc không thể mở; credential/quorum sẵn trong failure scenario | Dependency graph và thử đường bootstrap được kiểm soát |
-| SR-KB-08 | Restore không tự kích hoạt khóa đã hạn chế, thu hồi hoặc compromise | Ca snapshot cũ đối chiếu trạng thái hiện tại |
-| SR-KB-09 | Sau restore chỉ mở thao tác được phê duyệt và giữ invariant nonce/counter khi có ghi mới | Ca historical decrypt-only và ca tiếp tục encrypt sau restore |
-| SR-KB-10 | Bản sao chịu được failure domain đã chọn và quyền xóa/retention được kiểm tra | Diễn tập mất vùng/identity hoặc kịch bản tương ứng |
-| SR-KB-11 | Retry/partial restore có trạng thái và reconcile; không báo ứng dụng đã phục hồi chỉ từ API success | Ca timeout, import một phần và đọc lại registry/provider |
-| SR-KB-12 | Backup/restore được kiểm tra định kỳ và sau thay đổi ảnh hưởng theo kế hoạch dự án | Lịch/bằng chứng diễn tập, owner và action khắc phục |
-| SR-KB-13 | Hủy backup/key chỉ sau khi kiểm tra dependency và retention của đúng scope | Hồ sơ đối soát, phê duyệt và readback kết quả |
-| SR-KB-14 | Audit đủ liên kết operation và gate, không chứa material/recovery secret | Kiểm tra log, capture middleware và quyền truy cập audit |
+| SR-KB-01 | Each key type has a backup/archive/no-retention decision with purpose and owner | Inventory by purpose and data lifetime |
+| SR-KB-02 | Each recoverable data snapshot has required key version coverage and dependencies | Reconciliation of snapshot–envelope–key–recovery root |
+| SR-KB-03 | Backups protect material confidentiality and authenticate metadata/artifacts per approved format | Inspection of wrapping/integrity mechanisms plus tampering/swap cases |
+| SR-KB-04 | RPO/RTO incorporate keys, credentials, registry, targets, and application checks | Drill reports with timelines and data scope |
+| SR-KB-05 | Boundaries and restore capabilities match provider; no out-of-policy plaintext export to make backups | Capability/origin/format readback and rejected export cases |
+| SR-KB-06 | Backup, restore, activate, and key usage have permissions/authorities separated by risk | IAM/quorum matrix and cases showing one operator cannot complete all steps alone |
+| SR-KB-07 | Recovery roots have no unbreakable circular dependencies; credentials/quorum available in failure scenarios | Dependency graph and controlled bootstrap path tests |
+| SR-KB-08 | Restores never auto-activate restricted, revoked, or compromised keys | Stale snapshot cases reconciled against current state |
+| SR-KB-09 | Post-restore opens only approved operations and preserves nonce/counter invariants if new writes resume | Historical decrypt-only and post-restore resumed encryption cases |
+| SR-KB-10 | Copies survive selected failure domains; delete/retention rights verified | Region/identity loss drills or corresponding scenarios |
+| SR-KB-11 | Retries/partial restores track state and reconcile; never report application readiness solely from API success | Timeout, partial import, and registry/provider readback cases |
+| SR-KB-12 | Backup/restore tested periodically and after impactful changes per project plan | Drill schedule/evidence, owners, and remediation actions |
+| SR-KB-13 | Backups/keys destroyed only after checking dependencies and retention in exact scope | Reconciliation records, approvals, and result readbacks |
+| SR-KB-14 | Audits sufficiently link operations and gates without containing material/recovery secrets | Log, middleware capture, and audit access control checks |
 
-Tần suất backup, thời gian diễn tập và RPO/RTO cụ thể phải do dự án chốt. Các yêu cầu trên cần được bổ sung trị số hoặc gate phù hợp, không để những từ “định kỳ” hay “khôi phục nhanh” là tiêu chí duy nhất.
+Specific backup frequencies, drill cadences, and RPO/RTO targets must be set by the project. Requirements above must add concrete metrics or gates rather than leaving "periodically" or "fast recovery" as sole criteria.
 
-Với key không có mục tiêu recovery, SR-KB-01 có thể chốt không backup và một chiến lược thay key hợp lệ. Không cố tạo bản sao ngoài boundary chỉ để mọi dòng trong inventory đều có file.
+For keys without recovery goals, SR-KB-01 may specify no backup alongside a valid key-replacement strategy. Never create out-of-boundary copies merely so every inventory row has a backup file.
 
-## 15. Thiết kế bằng chứng kiểm chứng
+## 15. Verification evidence design
 
-Phần này mô tả cách xác minh một triển khai sản phẩm; không khẳng định các kiểm thử dưới đây đã được thực hiện trong bài học.
+This section describes how to verify a product implementation; it does not assert the tests below were executed in this lesson.
 
-### 15.1. Ma trận ca kiểm thử
+### 15.1. Test case matrix
 
-| Ca | Tình huống | Kỳ vọng |
+| Case | Scenario | Expectation |
 | --- | --- | --- |
-| B1 | Data snapshot cần v3/v4, backup chỉ có v3 | Preflight hoặc gate coverage từ chối; không báo restore đầy đủ |
-| B2 | Backup mới về thời gian nhưng thiếu một key version | Timestamp không che mất lỗi coverage |
-| B3 | Sửa artifact hoặc manifest, tráo owner/purpose | Phát hiện trước khi chấp nhận scope/material để sử dụng |
-| B4 | Operator chỉ có quyền đọc backup | Không tự có quyền unwrap/decrypt/sign hoặc activate |
-| B5 | Restore vào target không tương thích hoặc ngoài plan | Từ chối, không xuất material ra boundary khác để lách |
-| B6 | Lấy snapshot trước lúc một key bị compromise | Không tự khôi phục state active từ snapshot |
-| B7 | Restore historical key chỉ để đọc dữ liệu cũ | Decrypt đúng quyền; encryption/signing mới vẫn bị hạn chế theo policy |
-| B8 | Mất một recovery credential/share hoặc vùng đã chốt | Hành vi và RTO đúng thiết kế; không tự bỏ quorum |
-| B9 | Provider timeout hoặc restore chỉ hoàn tất một phần | State pending/failed rõ và reconcile đúng; không báo ứng dụng đã sẵn sàng |
-| B10 | Restore key cùng counter snapshot cũ rồi chuẩn bị ghi | Gate ngăn nonce reuse hoặc dùng kế hoạch key/state mới đã duyệt |
-| B11 | Chuẩn bị hủy một key backup còn ciphertext phụ thuộc | Bị chặn theo dependency/retention policy |
-| B12 | Restore đủ dependency và policy hợp lệ | Ứng dụng đọc dữ liệu canary đúng quyền; đo được RPO/RTO |
+| B1 | Data snapshot needs v3/v4, backup holds only v3 | Preflight or coverage gate rejects; does not report full restore |
+| B2 | Timestamp-recent backup missing one key version | Timestamp never masks coverage failure |
+| B3 | Alter artifact or manifest, swap owner/purpose | Detected before accepting scope/material for use |
+| B4 | Operator holds backup read rights only | Gains no unwrap/decrypt/sign or activation rights |
+| B5 | Restore to incompatible or out-of-plan target | Rejected; never exports material to another boundary to bypass |
+| B6 | Grab snapshot predating a key compromise | Does not restore active state from snapshot |
+| B7 | Restore historical key solely to read old data | Decrypts per permissions; new encryption/signing stays restricted per policy |
+| B8 | Lose one recovery credential/share or locked-down region | Behavior and RTO match design; never silently skips quorum |
+| B9 | Provider timeout or partial restore | Clear pending/failed state and clean reconciliation; never reports app ready |
+| B10 | Restore key alongside stale counter snapshot then prepare write | Gate prevents nonce reuse or follows approved new key/state plan |
+| B11 | Attempt destroying a key backup with dependent ciphertexts | Blocked per dependency/retention policy |
+| B12 | Restore with complete dependencies and valid policy | Application reads canary data under permissions; RPO/RTO measured |
 
-### 15.2. Canary phải kiểm tra cả ngữ cảnh và quyền
+### 15.2. Canaries must test both context and permissions
 
-Dùng dữ liệu canary không nhạy cảm nhưng được bảo vệ bằng đúng profile, context và version của môi trường diễn tập. Kiểm tra nội dung khôi phục, integrity tag, tenant/purpose và đường chọn logical key version.
+Use non-sensitive canary data protected with the drill environment's exact profile, context, and versions. Verify recovered content, integrity tags, tenant/purpose, and logical key version selection paths.
 
-Một canary đơn lẻ không đại diện mọi key version hay format. Chọn mẫu theo coverage cần thiết và bổ sung đối soát inventory. Cần ca quyền âm: identity không được phép vẫn không đọc được dữ liệu sau restore.
+One lone canary does not represent all key versions or formats. Sample according to required coverage and supplement with full dependency inventory reconciliation. Include negative permission cases: unauthorized identities still cannot read data post-restore.
 
-### 15.3. Không đánh đồng file tồn tại với khả năng phục hồi
+### 15.3. Never equate file existence with recoverability
 
-Backup upload thành công chỉ chứng minh artifact đã được ghi theo phản hồi của kho. Cần thử tính toàn vẹn, compatibility, bootstrap credential và khả năng sử dụng ở target theo kế hoạch.
+A successful backup upload proves only that the artifact was written per store response. Test integrity, compatibility, bootstrap credentials, and usability at the planned target.
 
-Một blob provider không mở được ngoài boundary có thể là hành vi đúng. Ca kiểm thử phải restore bằng API/đích được hỗ trợ, không kết luận backup hỏng vì không thể tự decrypt file trên laptop.
+A provider blob unreadable outside its boundary may be intended behavior. Test cases must restore using supported APIs/targets—never conclude a backup is corrupt because a file cannot be decrypted on a laptop.
 
-### 15.4. Kiểm tra lỗi và trạng thái sau lỗi
+### 15.4. Inspect failures and post-failure state
 
-Sau timeout, kiểm tra provider đã tạo resource nào, key nào còn pending, policy nào đã được gắn và có quyền nào bị mở ngoài ý muốn không. Retry phải dựa vào operation/reconcile đã chốt, không import lặp rồi ghi đè mapping cho tới khi thành công.
+After a timeout, inspect which resources the provider created, which keys remain pending, which policies attached, and whether unintended permissions opened. Retries must follow locked-down operation/reconcile rules rather than re-importing repeatedly and overwriting mappings until succeeding.
 
-Nếu một bước kiểm tra thất bại, cần giữ khóa/material trong trạng thái phù hợp cho điều tra và cleanup theo thẩm quyền. Không có quy tắc chung “lỗi thì xóa hết key target”, vì một resource có thể đã được dùng hoặc thuộc operation khác.
+If a check fails, keep keys/material in a state suitable for investigation and authorized cleanup. There is no blanket rule "on error delete all target keys," because a resource may already be in use or belong to another operation.
 
-### 15.5. Đo cả khả năng thực hiện của con người và control plane
+### 15.5. Measure human and control-plane execution capability
 
-Diễn tập cần kiểm tra người được chỉ định có thể lấy runbook, hoàn tất approval/quorum, truy cập credential và sử dụng target đúng scope. Đủ file và API nhưng thiếu người có thẩm quyền trong cửa sổ RTO vẫn là một khoảng trống của thiết kế recovery.
+Drills must verify designated personnel can retrieve runbooks, complete approvals/quorum, access credentials, and operate targets within scope. Having files and APIs while lacking authorized personnel within the RTO window remains a recovery design gap.
 
-Sau diễn tập, ghi các dependency chưa đủ, thời gian từng bước, dữ liệu không phục hồi được và action owner. Không chỉ chụp màn hình một thông báo restore thành công rồi đóng toàn bộ yêu cầu.
+Post-drill, document missing dependencies, step timings, unrecoverable data, and action owners. Never merely screenshot a "restore succeeded" message and close the entire requirement.
 
-## 16. Những giả định cần loại bỏ
+## 16. Assumptions to discard
 
-**“Database đã backup thì key cũng được backup.”** Ciphertext, wrapped DEK, KEK và registry có thể ở các hệ thống khác nhau với lịch khác nhau. Phải đối soát dependency.
+**"Since the database is backed up, keys are backed up too."** Ciphertexts, wrapped DEKs, KEKs, and registries may live in different systems on different schedules. Reconcile dependencies.
 
-**“Có replication thì chống được mọi lần xóa nhầm.”** Replication có thể phục vụ availability nhưng không tự tách khỏi quyền quản trị hoặc sự kiện thay đổi sai.
+**"Replication protects against all accidental deletions."** Replication aids availability yet does not isolate against admin rights or erroneous modification events.
 
-**“Non-exportable key không cần kế hoạch DR.”** Cần cơ chế recovery/failover hợp lệ theo provider và threat model; không giải quyết bằng raw export trái policy.
+**"Non-exportable keys need no DR plan."** Valid provider- and threat-model-aligned recovery/failover mechanisms are needed; never solve via out-of-policy raw export.
 
-**“Có file encrypted blob thì restore ở đâu cũng được.”** Format có thể bị ràng buộc với provider, account, region/geography, boundary hoặc security domain.
+**"Having an encrypted blob file means it restores anywhere."** Formats may bind to providers, accounts, regions/geographies, boundaries, or security domains.
 
-**“Restore snapshot là đưa mọi key trở lại active.”** Phải đối chiếu trạng thái bảo mật hiện tại và chỉ mở thao tác đã được duyệt.
+**"Restoring a snapshot puts all keys back to active."** Reconcile against current security state and enable only approved operations.
 
-**“Đổi một key mới cùng tên sẽ mở được dữ liệu cũ.”** Tên/reference không thay material. Logical version mapping và context phải được giữ đúng.
+**"Creating a new key with the same name opens old data."** Names/references do not replace material. Logical version mappings and context must be preserved accurately.
 
-**“Giữ càng nhiều bản sao càng an toàn.”** Mỗi bản sao thêm quyền recovery và nghĩa vụ bảo vệ; cần số bản/failure domain/retention có mục tiêu.
+**"Keeping more copies is always safer."** Every copy adds recovery privileges and protection obligations; select targeted copy counts, failure domains, and retention.
 
-**“Hủy key active đã xóa mọi khả năng đọc ciphertext.”** Backup, archive, wrapped material và các boundary khác có thể còn giữ đường phục hồi.
+**"Destroying an active key removes all ability to read ciphertexts."** Backups, archives, wrapped material, and other boundaries may retain recovery paths.
 
-## 17. Bài tập vận dụng
+## 17. Practice exercise
 
-Một nền tảng lưu báo cáo mã hóa theo envelope encryption. Data snapshot mới nhất dùng KEK v5, nhưng lịch backup key chưa xác nhận v5. Một snapshot registry cũ còn ghi signing key đã compromise là active. Kế hoạch DR hiện chỉ yêu cầu tải các file backup về một máy quản trị rồi thử import.
+A platform stores reports encrypted via envelope encryption. The latest data snapshot uses KEK `v5`, yet the key backup schedule has not confirmed `v5`. An old registry snapshot still lists a compromised signing key as active. The current DR plan merely instructs downloading backup files to an admin workstation and attempting import.
 
-Hãy thiết kế quy trình thay thế:
+Design a replacement workflow:
 
-1. Lập dependency graph cho data snapshot, wrapped DEK, KEK, registry và recovery credential.
-2. Chốt coverage cùng RPO/RTO, chỉ ra gate trước khi dùng key version mới nếu policy yêu cầu.
-3. Chọn target và cơ chế restore đúng boundary/provider, không mặc định raw material được xuất.
-4. Thiết kế bước đối soát trạng thái hiện tại để không re-enable signing key đã compromise.
-5. Tách quyền backup, restore, activate và sử dụng; mô tả approval/quorum phù hợp.
-6. Viết ba ca nghiệm thu chứng minh dữ liệu đọc được đúng quyền, key thiếu bị phát hiện và lỗi một phần không tạo trạng thái thành công giả.
+1. Build the dependency graph for data snapshots, wrapped DEKs, KEKs, registry, and recovery credentials.
+2. Lock down coverage alongside RPO/RTO, specifying gates before using new key versions where policy requires.
+3. Select restore targets and mechanisms matching boundaries/providers, without assuming raw material export.
+4. Design current-state reconciliation so the compromised signing key is not re-enabled.
+5. Separate backup, restore, activate, and usage rights; describe appropriate approvals/quorum.
+6. Write three acceptance cases proving data reads cleanly under permissions, missing keys are caught, and partial failures produce no false success state.
 
-Kết quả cần chứng minh không chỉ rằng một bản sao tồn tại, mà rằng khả năng mật mã được phục hồi đúng dữ liệu, đúng boundary và đúng thẩm quyền. Key backup có giá trị khi đường recovery vận hành được trong sự cố mà vẫn giữ nguyên các giới hạn bảo mật cần thiết.
+Results must prove not merely that a copy exists, but that cryptographic capability recovers for the right data, inside the right boundary, and under proper authority. Key backup delivers value when recovery paths work during incidents while preserving all required security limits.

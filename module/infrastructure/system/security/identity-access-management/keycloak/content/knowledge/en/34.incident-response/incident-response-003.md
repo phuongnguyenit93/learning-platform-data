@@ -1,155 +1,155 @@
-# Thu hồi phiên, vô hiệu hóa client và xoay vật liệu bí mật
+# Revoking Sessions, Disabling Clients, and Rotating Secret Material
 
-Khi một tài khoản, token hoặc credential bị lộ, mục tiêu đầu tiên là chặn khả năng tiếp tục truy cập và ngăn tạo thêm quyền truy cập mới. Trong Keycloak, thu hồi phiên, vô hiệu hóa client và thay vật liệu bí mật tác động đến những phần khác nhau của hệ thống. Chỉ làm một thao tác rồi thấy Console báo thành công chưa đủ để kết luận sự cố đã được ngăn chặn.
+When an account, token, or credential is compromised, the first objective is to block continued access and prevent new access privileges from being created. In Keycloak, revoking sessions, disabling clients, and rotating secret material affect different parts of the system. Performing a single action and seeing the Console report success is insufficient to conclude the incident has been stopped.
 
-Trong chương **Ứng phó sự cố** của module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_KEYCLOAK`, bài này trình bày cách chọn biện pháp theo loại vật liệu bị lộ, thực hiện đúng phạm vi và kiểm chứng kết quả ở cả Keycloak lẫn bên tiêu thụ token. Nội dung áp dụng cho hệ thống IAM chung, gồm OIDC, SAML, service account và identity broker, không phụ thuộc ngôn ngữ hoặc framework.
+In the **Incident Response** chapter of the `SECURITY_IDENTITY_ACCESS_MANAGEMENT_KEYCLOAK` module, this lesson presents how to select measures by type of exposed material, execute at the right scope, and verify outcomes in both Keycloak and token consumers. The content applies to general IAM systems, including OIDC, SAML, service accounts, and identity brokering, independent of programming language or framework.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt kết thúc phiên, chặn cấp token mới và ngăn sử dụng token đã phát hành.
-- Chọn phạm vi xử lý theo một session, user, client hoặc realm.
-- Kiểm kê và thu hồi cả đường online lẫn offline có liên quan.
-- Xoay client secret mà không bỏ sót secret cũ còn được chấp nhận.
-- Phân biệt lộ token với lộ private key ký token và chọn cách kết thúc tin cậy phù hợp.
-- Xác nhận đường truy cập bị lạm dụng đã bị chặn trước khi mở lại dịch vụ.
+- Distinguish terminating sessions, blocking new token issuance, and preventing use of already-issued tokens.
+- Choose a remediation scope by single session, user, client, or realm.
+- Inventory and revoke both relevant online and offline access paths.
+- Rotate client secrets without leaving old secrets still accepted.
+- Distinguish token exposure from signing private key exposure and choose an appropriate trust-termination approach.
+- Confirm the abused access path is blocked before reopening service.
 
-Các ví dụ API và cấu hình tham chiếu Keycloak 26.8.1. Cần đối chiếu phiên bản, feature và các thành phần tích hợp đang sử dụng trước khi đưa vào runbook.
+API and configuration examples reference Keycloak 26.8.1. Cross-check your exact version, features, and integrated components before incorporating them into a runbook.
 
-## 2. Ba lớp cần được kiểm soát
+## 2. Three Layers That Must Be Controlled
 
 ```mermaid
 flowchart LR
-    A[Credential hoặc vật liệu bí mật] --> B[Xác thực và cấp token mới]
-    B --> C[Phiên và quyền refresh]
-    B --> D[Access token đã cấp]
+    A[Credential or secret material] --> B[Authentication and new token issuance]
+    B --> C[Sessions and refresh privileges]
+    B --> D[Issued access tokens]
     C --> D
-    D --> E[Gateway, API hoặc phiên ứng dụng]
+    D --> E[Gateway, API, or application session]
 ```
 
-Trong một sự cố, phải trả lời ba câu hỏi độc lập:
+During an incident, three independent questions must be answered:
 
-| Lớp | Câu hỏi | Ví dụ biện pháp |
+| Layer | Question | Example Measures |
 | --- | --- | --- |
-| Nguồn tạo truy cập | Kẻ tấn công còn xác thực hoặc nhận token mới được không? | Khóa tài khoản, disable client, thay credential bị lộ |
-| Phiên và grant | Còn quyền dùng phiên, refresh hoặc offline access không? | Kết thúc phiên, thu hồi grant hoặc offline session liên quan |
-| Bên nhận | Token hoặc phiên ứng dụng đã có còn truy cập được tài nguyên không? | Áp dụng kiểm soát thu hồi mà API hỗ trợ, kết thúc phiên ứng dụng, chặn phạm vi liên quan |
+| Access creation source | Can the attacker still authenticate or obtain new tokens? | Lock account, disable client, rotate exposed credential |
+| Sessions and grants | Are session, refresh, or offline access rights still active? | Terminate sessions, revoke relevant grants or offline sessions |
+| Recipient | Can existing tokens or application sessions still access resources? | Apply API-supported revocation controls, terminate app sessions, block relevant scopes |
 
-Ví dụ, đổi client secret có thể ngăn dùng secret cũ để xin token mới, nhưng một access token đã cấp bằng secret đó vẫn có thể được API xác minh cục bộ chấp nhận đến khi hết hạn. Kết thúc phiên cũng không tự thông báo cho mọi API trên thế giới rằng một JWT không còn được dùng.
+For example, rotating a client secret may prevent using the old secret to request new tokens, yet an access token already issued with that secret may still be accepted by a locally validating API until expiration. Terminating a session also does not automatically notify every API in the world that a JWT is no longer usable.
 
-Runbook phải ghi hiệu lực mong đợi và độ trễ của từng lớp. Không dùng cùng từ “revoke” cho mọi thao tác rồi bỏ qua khác biệt này.
+Runbooks must document the expected effect and latency of each layer. Do not use the same word “revoke” for every operation and ignore this distinction.
 
-## 3. Phân loại vật liệu bị lộ trước khi chọn biện pháp
+## 3. Classifying Exposed Material Before Choosing Measures
 
-| Vật liệu hoặc đối tượng bị ảnh hưởng | Rủi ro chính | Nhóm xử lý cần xem xét |
+| Affected Material or Object | Primary Risk | Remediation Group to Consider |
 | --- | --- | --- |
-| Access token | Dùng quyền trong thời gian token còn được bên nhận chấp nhận | Chặn token/phạm vi tại bên nhận, đánh giá nguồn làm lộ và khả năng cấp lại |
-| Refresh hoặc offline token | Tiếp tục nhận access token mới | Thu hồi phiên/grant liên quan, xử lý access token đã cấp |
-| Password, yếu tố xác thực hoặc recovery credential của user | Đăng nhập lại và tạo phiên mới | Cô lập tài khoản, thay yếu tố bị lộ, xử lý phiên và đường khôi phục |
-| Client secret của confidential client | Giả mạo client trong các luồng được cho phép | Disable client khi cần, thay secret, loại secret cũ, rà soát token đã cấp |
-| Private key dùng cho client authentication | Tạo assertion xác thực client | Thay khóa và trust của đúng client, kiểm chứng khóa cũ bị loại |
-| Private key ký realm | Giả mạo token/thông điệp trong phạm vi tin cậy của khóa | Thay khóa khẩn cấp, chấm dứt tin khóa cũ ở các bên xác minh, đánh giá phạm vi realm |
-| Credential database, IdP, email hoặc hạ tầng | Truy cập thành phần phụ thuộc hoặc tiếp tục lấy bí mật mới | Xoay tại hệ thống có thẩm quyền và cập nhật mọi bên sử dụng |
+| Access token | Exercise of permissions while still accepted by recipients | Block token/scope at recipients, assess leak source and re-issuance capability |
+| Refresh or offline token | Continued acquisition of new access tokens | Revoke related sessions/grants, handle issued access tokens |
+| User password, auth factor, or recovery credential | Re-login and creation of new sessions | Isolate account, replace exposed factors, handle sessions and recovery paths |
+| Client secret of a confidential client | Client impersonation in permitted flows | Disable client if needed, rotate secret, remove old secret, review issued tokens |
+| Private key for client authentication | Forging client authentication assertions | Rotate keys and trust for that specific client, verify old key is rejected |
+| Realm signing private key | Forging tokens/messages within the key's trust scope | Emergency key rotation, end trust in old key at verifiers, assess realm scope |
+| Database, IdP, email, or infrastructure credential | Access to dependencies or continued reading of new secrets | Rotate at the authoritative system and update all consumers |
 
-Public key và certificate công khai không phải secret. Ngược lại, một private key dùng để ký token có phạm vi ảnh hưởng khác hẳn một bearer token đơn lẻ. Không xoay khóa ký toàn realm chỉ vì phát hiện một access token bị ghi vào log nếu chưa có bằng chứng hoặc lý do phù hợp về việc khóa bị lộ.
+Public keys and public certificates are not secrets. Conversely, a private key used to sign tokens has a vastly different blast radius than a single bearer token. Do not rotate the realm-wide signing key simply because an access token was logged unless there is evidence or valid justification of key compromise.
 
-Với public client như ứng dụng trình duyệt, một chuỗi đặt trong mã frontend không thể được xem là client secret được giữ bí mật. Khi frontend hoặc thiết bị bị xâm nhập, cần xử lý mã triển khai, token, phiên và nguồn lấy lại token; tạo thêm một secret rồi đưa vào frontend không giải quyết nguyên nhân.
+For a public client such as a browser app, a string placed in frontend code cannot be treated as a confidential client secret. When a frontend or device is compromised, address the deployed code, tokens, sessions, and token-reacquisition paths; creating another secret and embedding it in the frontend does not solve the root cause.
 
-## 4. Xác định phạm vi và ghi mốc containment
+## 4. Determining Scope and Recording Containment Milestones
 
-Trong giai đoạn đầu, xác định tối thiểu:
+In the initial phase, determine at minimum:
 
-- Realm, user ID, session ID hoặc client liên quan.
-- Credential/token loại gì, thời điểm nghi bị lộ và quyền có thể sử dụng.
-- Client phát hành token, audience và API/SP hoặc ứng dụng bị tác động.
-- Có online session, offline access, service account hoặc token exchange liên quan không?
-- Có một hay nhiều workload dùng chung credential không?
-- Kênh quản trị sự cố có độc lập với client hoặc tài khoản sắp bị vô hiệu hóa không?
+- Affected realm, user ID, session ID, or client.
+- Type of credential/token, suspected exposure time, and usable permissions.
+- Issuing client, audience, and affected APIs/SPs or applications.
+- Whether online sessions, offline access, service accounts, or token exchange are involved.
+- Whether one or multiple workloads share the credential.
+- Whether the incident-management channel is independent of the client or account about to be disabled.
 
-Giữ bằng chứng cần thiết như timestamp, định danh phiên, `kid`, client ID, sự kiện quản trị và request ID. Không đưa secret mới, private key hoặc bearer token còn hiệu lực vào biên bản chung.
+Preserve essential evidence such as timestamps, session identifiers, `kid`, client ID, admin events, and request IDs. Do not place new secrets, private keys, or still-valid bearer tokens into general incident logs.
 
-Khi đang có lạm dụng, việc thu thập thông tin cần hỗ trợ containment, không trì hoãn hành động chặn đã đủ căn cứ chỉ để có một hồ sơ hoàn hảo. Ghi mốc từng thao tác để sau đó đối chiếu xem token hoặc request xuất hiện trước hay sau khi biện pháp có hiệu lực.
+When abuse is active, information gathering must support containment rather than delaying justified blocking actions just for a perfect record. Timestamp every operation so you can later correlate whether a token or request appeared before or after a measure took effect.
 
-Phạm vi hẹp thường giúp giảm tác động, nhưng phải đủ để chặn đường tấn công. Nếu credential bị dùng chung bởi nhiều client hoặc nhiều môi trường, chỉ xử lý một client có thể không đủ. Ngược lại, logout toàn realm tạo ảnh hưởng rộng nếu sự cố chỉ giới hạn ở một tài khoản.
+A narrow scope reduces disruption, but must still be sufficient to block the attack path. If a credential is shared across multiple clients or environments, handling only one client may be insufficient. Conversely, a realm-wide logout causes broad impact if the incident is limited to a single account.
 
-## 5. Thu hồi phiên: chọn đúng đối tượng và kiểm tra lại
+## 5. Session Revocation: Targeting the Right Object and Re-verifying
 
-### 5.1. Một session, một user và toàn realm
+### 5.1. Single Session, Single User, and Entire Realm
 
-Keycloak có công cụ Console và Admin REST API để xử lý phiên. Một số endpoint cần đối chiếu trong runbook:
+Keycloak provides Console and Admin REST API tools for managing sessions. Some endpoints to cross-check in a runbook:
 
-| Mục tiêu | Endpoint minh họa |
+| Target | Illustrative Endpoint |
 | --- | --- |
-| Đọc phiên của user | `GET /admin/realms/{realm}/users/{user-id}/sessions` |
-| Kết thúc một session | `DELETE /admin/realms/{realm}/sessions/{session}` |
-| Logout các phiên của user qua thao tác quản trị | `POST /admin/realms/{realm}/users/{user-id}/logout` |
-| Logout toàn realm | `POST /admin/realms/{realm}/logout-all` |
+| Read user sessions | `GET /admin/realms/{realm}/users/{user-id}/sessions` |
+| Terminate a single session | `DELETE /admin/realms/{realm}/sessions/{session}` |
+| Admin logout of a user's sessions | `POST /admin/realms/{realm}/users/{user-id}/logout` |
+| Realm-wide logout | `POST /admin/realms/{realm}/logout-all` |
 
-Các giá trị trong `{...}` là định danh phải được lấy và xác nhận ở đúng realm. Không dùng username thay cho user ID hoặc xóa một session chỉ vì nó có thông tin hiển thị gần giống với session cần xử lý.
+Values inside `{...}` are identifiers that must be retrieved and confirmed in the exact realm. Do not substitute username for user ID, or delete a session simply because its display details look similar to the target session.
 
-Sau thao tác, đọc lại trạng thái phiên và thử đường refresh/SSO tương ứng bằng công cụ được kiểm soát. Với tác động toàn realm, xem cả kết quả gửi thông báo tới các client và hành vi thực tế tại các ứng dụng. Tài liệu phiên bản nêu giới hạn của việc sign out đối với access token đã cấp; xem [quản lý phiên và revocation](https://www.keycloak.org/docs/26.8.1/server_admin/#_user_session_management).
+After the operation, re-read session state and test the corresponding refresh/SSO path with controlled tools. For realm-wide impact, inspect both notification delivery to clients and actual behavior at applications. Version documentation specifies the limits of sign-out with respect to already-issued access tokens; see [session management and revocation](https://www.keycloak.org/docs/26.8.1/server_admin/#_user_session_management).
 
-### 5.2. Không bỏ qua offline access
+### 5.2. Do Not Overlook Offline Access
 
-Offline access được thiết kế để hoạt động ngoài vòng đời phiên trình duyệt thông thường. Không suy ra rằng người dùng đã logout ở trình duyệt thì mọi offline token cũng mất hiệu lực.
+Offline access is designed to operate beyond normal browser session lifecycles. Do not infer that logging a user out of the browser invalidates all offline tokens.
 
-Kiểm kê offline sessions/grants của đúng user và client. Admin API có endpoint đọc:
+Inventory offline sessions/grants for the exact user and client. The Admin API provides a read endpoint:
 
 ```http
 GET /admin/realms/{realm}/users/{user-id}/offline-sessions/{clientUuid}
 ```
 
-Endpoint xóa một session có tham số `isOffline`; với phiên bản hỗ trợ, phải chỉ định đúng loại session khi xử lý offline session. Console cũng có đường quản lý consent/offline access tương ứng. Hãy đối chiếu tác dụng của đúng thao tác quản trị trong bản sử dụng và kiểm chứng việc dùng offline token cũ để refresh đã bị chặn.
+The endpoint for deleting a session has an `isOffline` parameter; in supported versions, the exact session type must be specified when handling offline sessions. The Console also provides corresponding consent/offline access controls. Verify the effect of the exact administrative action in your deployed version and prove that using the old offline token to refresh is blocked.
 
-Không khẳng định mọi đường logout có cùng hiệu lực lên offline tokens. Phiên bản, thao tác cụ thể và revocation policy có thể tạo khác biệt. Mục tiêu là chứng minh offline grant trong phạm vi sự cố đã không còn dùng được, không chỉ làm danh sách online session trống.
+Do not assert that all logout paths have identical effect on offline tokens. Version, specific action, and revocation policies can create differences. The goal is to prove offline grants within incident scope are no longer usable, not merely that the online session list is empty.
 
-### 5.3. Khi thu hồi token qua endpoint OAuth
+### 5.3. When Revoking Tokens via the OAuth Endpoint
 
-Keycloak cung cấp revocation endpoint trong nhóm endpoint OIDC. Khi ứng dụng dùng endpoint này, phải tuân theo xác thực client và những token type được phiên bản hỗ trợ; xem [các endpoint OIDC](https://www.keycloak.org/securing-apps/oidc-layers).
+Keycloak provides a revocation endpoint in the OIDC endpoint group. When applications call this endpoint, they must adhere to client authentication and the token types supported by the version; see [OIDC endpoints](https://www.keycloak.org/securing-apps/oidc-layers).
 
-Theo RFC 7009, response thành công không nhất thiết phân biệt token hợp lệ đã bị thu hồi với một token không hợp lệ được gửi tới. Vì vậy, HTTP 200 không phải bằng chứng duy nhất rằng bạn đã nhắm đúng token hoặc chặn được truy cập. Cần kiểm tra refresh và bên nhận tài nguyên; xem [OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009.html#section-2.2).
+Per RFC 7009, a successful response does not necessarily distinguish a valid revoked token from an invalid token submitted. Therefore, HTTP 200 alone is not proof that you targeted the right token or blocked access. Verify refresh behavior and resource recipients; see [OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009.html#section-2.2).
 
-## 6. Chặn khả năng sử dụng access token đã phát hành
+## 6. Blocking Use of Already-Issued Access Tokens
 
-### 6.1. Hiểu bộ xác minh của từng bên nhận
+### 6.1. Understand Each Recipient's Verifier
 
-| Cách bên nhận hoạt động | Điều cần kiểm chứng khi ứng phó |
+| How the Recipient Operates | What Must Be Verified During Response |
 | --- | --- |
-| Xác minh JWT cục bộ | Có kiểm tra trạng thái thu hồi ngoài chữ ký/thời hạn không? |
-| Dùng introspection hoặc kiểm tra trạng thái backend | Dữ liệu thu hồi được phản ánh sau bao lâu, có cache không? |
-| Gateway áp dụng policy tập trung | Tất cả đường vào tài nguyên có đi qua gateway đó không? |
-| Ứng dụng giữ phiên riêng | Có kết thúc hoặc đánh dấu phiên ứng dụng không còn hiệu lực không? |
-| SAML SP giữ session | Logout/thao tác kết thúc phiên thực sự được SP hỗ trợ và xử lý thế nào? |
+| Local JWT verification | Does it check revocation state beyond signature/expiration? |
+| Introspection or backend state lookup | How quickly is revocation reflected, and is caching used? |
+| Gateway applying centralized policy | Do all paths to the resource traverse that gateway? |
+| Application maintaining its own session | Is the app session terminated or marked invalid? |
+| SAML SP maintaining session | How are logout/session-termination operations actually supported and handled by the SP? |
 
-Với API chỉ kiểm tra JWT cục bộ, một access token đúng chữ ký và còn hạn có thể tiếp tục được chấp nhận dù session ở Keycloak đã kết thúc. Nếu phải chặn trước thời điểm hết hạn, cần cơ chế mà chính đường truy cập hỗ trợ: deny policy theo đối tượng phù hợp, trạng thái thu hồi được tra cứu, hoặc chặn tài nguyên/nguồn truy cập trong phạm vi sự cố.
+With an API performing only local JWT checks, an access token with a valid signature and unexpired lifetime may continue to be accepted even after the Keycloak session ends. If blocking prior to expiration is required, a mechanism actually supported by the access path is needed: an appropriately scoped deny policy, queried revocation state, or blocking the resource/access source within incident scope.
 
-Không tự giả định claim `sid`, `jti` hoặc một mốc thời gian sẽ được API đọc. Chính sách thu hồi phải được triển khai, phân phối và kiểm thử ở bên thực thi. Nếu không có cơ chế chặn sớm, ghi rõ cửa sổ tồn tại còn lại của token và biện pháp bù phù hợp với mức nghiêm trọng.
+Do not assume claims like `sid`, `jti`, or a timestamp will automatically be read by the API. Revocation policies must be implemented, distributed, and tested on the enforcing side. Where early blocking is unavailable, document the remaining token lifetime window and compensating controls commensurate with severity.
 
-### 6.2. Not-before và push revocation có giới hạn tích hợp
+### 6.2. Not-Before and Push Revocation Have Integration Limits
 
-Keycloak có revocation policy theo mốc thời gian cho các phạm vi được hỗ trợ. Nhưng một API chỉ đọc JWT bằng thư viện chung không tự biết mốc not-before được lưu trong Keycloak.
+Keycloak supports timestamp-based revocation policies for supported scopes. However, an API reading JWTs via a generic library does not automatically learn a not-before timestamp stored in Keycloak.
 
-Tương tự, thao tác Push chỉ có hiệu lực với tích hợp hiểu và xử lý cơ chế đó. Không lấy response thành công từ Console làm bằng chứng mọi API OIDC/SAML đã nhận và áp dụng một lệnh thu hồi.
+Similarly, the Push operation only takes effect for integrations that understand and handle that mechanism. Do not take a successful Console response as proof that every OIDC/SAML API received and enforced a revocation command.
 
-Đo hiệu lực từ góc nhìn truy cập:
+Measure effectiveness from an access perspective:
 
 ```text
-T0: phát hiện sự cố
-T1: chặn nguồn nhận token mới
-T2: phiên/grant liên quan đã được xử lý
-T3: token cũ không còn truy cập được API trong phạm vi yêu cầu
+T0: incident detected
+T1: source of new token acquisition blocked
+T2: relevant sessions/grants handled
+T3: old tokens can no longer access APIs within required scope
 ```
 
-Containment chưa hoàn tất nếu đã đạt T1/T2 nhưng API quan trọng vẫn chấp nhận token bị lộ ngoài cửa sổ rủi ro được chấp nhận.
+Containment is incomplete if T1/T2 are achieved while critical APIs continue accepting exposed tokens beyond an acceptable risk window.
 
-## 7. Vô hiệu hóa client đúng mục đích
+## 7. Disabling Clients for the Right Purpose
 
-### 7.1. Disable khác delete
+### 7.1. Disable Differs from Delete
 
-Khi một confidential client hoặc workload bị xâm nhập, có thể cần tạm disable client để ngăn tiếp tục dùng các luồng của nó trong lúc sửa. Giữ cấu hình và bằng chứng để điều tra; xóa client không phải cách thay thế mặc định cho containment.
+When a confidential client or workload is compromised, temporarily disabling the client may be necessary to block continued use of its flows during remediation. Preserve configuration and evidence for investigation; deleting the client is not the default replacement for containment.
 
-Ví dụ cấu trúc cập nhật một client trong môi trường đã chọn:
+Example structure for updating a client in a chosen environment:
 
 ```http
 PUT /admin/realms/{realm}/clients/{client-uuid}
@@ -159,154 +159,154 @@ Content-Type: application/json
 {"enabled": false}
 ```
 
-Đây là thao tác thay đổi cấu hình, cần dùng với đúng quyền và định danh đã xác nhận trong phạm vi sự cố. `client-uuid` ở đường dẫn là ID nội bộ, không phải chuỗi Client ID hiển thị. Dùng [Admin REST API đúng phiên bản](https://www.keycloak.org/docs-api/26.8.1/rest-api/index.html#_clients) để xác nhận schema và tác dụng.
+This is a configuration-modifying operation and must be executed using confirmed permissions and identifiers within incident scope. `client-uuid` in the path is the internal ID, not the displayed Client ID string. Use the [exact version's Admin REST API](https://www.keycloak.org/docs-api/26.8.1/rest-api/index.html#_clients) to confirm schema and effects.
 
-Đọc lại client sau cập nhật và thử các luồng liên quan: authorization, client credentials, refresh hoặc exchange theo khả năng của client. Không dừng ở HTTP 204 của thao tác quản trị.
+Re-read the client after the update and test relevant flows: authorization, client credentials, refresh, or exchange according to the client's capabilities. Do not stop at an HTTP 204 from the management operation.
 
-### 7.2. Disable client không thay thế thu hồi tại API
+### 7.2. Disabling a Client Does Not Replace API-Side Revocation
 
-Phân biệt client nhận token với resource server được biểu diễn bằng một client khác:
-
-```text
-portal-web nhận access token để gọi orders-api.
-```
-
-Disable `portal-web` không tự làm mọi API quên token cũ đã cấp cho nó. Disable client biểu diễn `orders-api` cũng không tự tắt tiến trình API hoặc mọi đường mạng vào API đó.
-
-Nếu token đã lan sang nhiều hệ thống, phối hợp chặn tại những bên nhận có liên quan. Nếu một ứng dụng dùng SSO qua nhiều client, đánh giá các đường khác vẫn có thể tạo truy cập mới cho cùng danh tính.
-
-Trong mô hình nhiều tenant, một client dùng chung có thể phục vụ nhiều tổ chức. Ghi rõ tác động khi disable và chọn phạm vi containment đủ mạnh mà không nhầm tenant nghiệp vụ với ranh giới client.
-
-## 8. Xoay client secret trong tình huống bị lộ
-
-### 8.1. Loại bỏ nguồn tiếp tục lấy secret
-
-Trước khi mở lại client với secret mới, xác định nơi secret bị lấy: repository, CI log, artifact, file cấu hình, secret store hoặc máy chạy ứng dụng. Nếu workload vẫn bị kiểm soát, nó có thể đọc cả secret mới.
-
-Triển khai credential mới qua kênh phân phối bí mật phù hợp, cập nhật các workload và kiểm tra quyền đọc. Ghi phiên bản secret hoặc định danh thay đổi vào hồ sơ, không ghi giá trị secret.
-
-### 8.2. Chú ý cửa sổ hai secret
-
-Keycloak hỗ trợ chính sách client secret rotation có thể cho hai secret cùng được chấp nhận trong một khoảng chuyển tiếp. Rotation được kích hoạt qua thao tác cập nhật/regenerate theo cấu hình, không phải chỉ đợi một lịch nền tự chạy. Xem [Client Secret Rotation](https://www.keycloak.org/docs/26.8.1/server_admin/#_client_secret_rotation).
-
-Trong triển khai bình thường, khoảng chồng lấp giúp chuyển workload mà giảm gián đoạn. Trong sự cố lộ secret, chính khoảng này có thể tiếp tục cho kẻ tấn công xác thực bằng secret cũ.
-
-Runbook cần xác định:
-
-1. Tạo secret mới cho đúng client.
-2. Cập nhật workload đã được xử lý và xác nhận secret mới hoạt động.
-3. Vô hiệu hóa secret cũ, kể cả rotated/secondary secret nếu nó vẫn tồn tại.
-4. Kiểm thử riêng secret cũ và mới từ một môi trường kiểm soát.
-5. Xử lý token/phiên đã được tạo trước containment.
-
-Trong ứng phó khẩn cấp, có thể cần loại secret cũ ngay và chấp nhận gián đoạn trong khi cập nhật workload. Thứ tự cụ thể phụ thuộc mức lạm dụng và kiến trúc; điều bắt buộc là không để secret đã xác định bị lộ còn dùng được ngoài quyết định containment.
-
-Nếu client đang disable, phép thử secret mới thành công phải chờ giai đoạn bật lại có kiểm soát. Khi client còn tắt, cả secret cũ và mới đều bị từ chối chưa chứng minh riêng secret cũ đã bị loại khỏi cấu hình xác thực.
-
-### 8.3. Các thao tác API cần phân biệt
-
-| Thao tác | Endpoint |
-| --- | --- |
-| Tạo secret mới | `POST /admin/realms/{realm}/clients/{client-uuid}/client-secret` |
-| Vô hiệu hóa rotated secret | `DELETE /admin/realms/{realm}/clients/{client-uuid}/client-secret/rotated` |
-
-Endpoint tạo secret trả về dữ liệu nhạy cảm. Không bật log response hoặc để công cụ triển khai in nguyên giá trị vào lịch sử công việc. Nếu phải kiểm thử secret cũ còn bị chấp nhận không, thực hiện trong kênh hạn chế và không lưu credential trong câu lệnh lịch sử hay báo cáo.
-
-Đổi client secret không xoay khóa ký realm. Token Keycloak đã cấp được ký bởi vật liệu ký của realm theo cấu hình, không bởi chính client secret vừa thay.
-
-## 9. Những loại vật liệu khác cần quy trình riêng
-
-### 9.1. Credential người dùng và danh tính liên kết
-
-Với tài khoản bị chiếm, đánh giá password, MFA, passkey, recovery codes, email khôi phục và liên kết IdP. Reset password không tự chứng minh mọi phiên/token đã bị loại hoặc yếu tố khôi phục còn an toàn.
-
-Nếu credential thuộc LDAP hoặc IdP bên ngoài, thay nó tại nguồn có thẩm quyền. Logout tại Keycloak không tự bảo đảm phiên upstream đã kết thúc; người dùng hoặc kẻ tấn công có thể quay lại qua broker nếu nguồn đó vẫn chấp nhận danh tính.
-
-Không xóa liên kết broker chỉ để người dùng buộc nhập mật khẩu mới khi chưa có kế hoạch khôi phục và xác minh sở hữu. Có thể đó là phương thức đăng nhập duy nhất của tài khoản hợp lệ.
-
-### 9.2. Khóa xác thực client
-
-Nếu client dùng signed assertion hoặc một cơ chế xác thực bằng khóa, regenerate client secret không chặn được private key đó. Cần tạo cặp khóa mới, cập nhật nguồn public key/trust mà Keycloak sử dụng và ngừng chấp nhận khóa cũ theo cơ chế của client.
-
-Kiểm tra cache khóa và khả năng xác thực bằng assertion ký với khóa cũ. Đổi một file JWKS ở nơi nguồn chưa chứng minh mọi bên xác minh đã nạp lại.
-
-### 9.3. Khóa ký realm bị lộ
-
-Đây là sự cố ở ranh giới tin cậy của token/thông điệp, có thể vượt xa một user hoặc client. Kẻ có private key có thể tạo nội dung giả; không thể chỉ dựa vào `sub`, `iat` hoặc `jti` trong token đó để tin rằng chúng phản ánh dữ liệu do Keycloak phát hành hợp lệ.
-
-Tạo khóa mới trong môi trường tin cậy và chấm dứt sử dụng/tin cậy khóa bị lộ theo quy trình khẩn cấp. Không giữ khóa bị lộ ở trạng thái passive chỉ vì đó là bước quen thuộc của rotation định kỳ. Tham chiếu [Compromised keys](https://www.keycloak.org/docs/26.8.1/server_admin/#_compromised_keys).
-
-Đồng thời xử lý phía bên nhận: API có cache public key cũ, SP ghim certificate và những tích hợp khác. Gỡ khóa khỏi JWKS không tự xóa public key đã cache. Not-before đơn thuần cũng không giải quyết đầy đủ khả năng giả mạo nội dung bằng private key còn được tin.
-
-Phải kiểm chứng token ký bằng khóa bị lộ bị từ chối ở các đường quan trọng, khóa mới hoạt động và credential/phiên liên quan được xử lý theo phạm vi sự cố. Đây là quy trình khác với rotation êm thuận để token cũ tiếp tục sống trong giai đoạn chuyển tiếp.
-
-## 10. Phối hợp với ứng dụng và hạ tầng
-
-Một containment plan đầy đủ cần chỉ ra ai thực hiện từng kiểm soát, không chỉ liệt kê thao tác trong Keycloak:
-
-| Bên thực thi | Công việc có thể cần |
-| --- | --- |
-| Keycloak | Phiên, grant, client, credential và cấu hình trust |
-| Gateway/API | Chặn truy cập đã cấp, kiểm tra trạng thái, policy và cache |
-| Ứng dụng web/SP | Kết thúc phiên riêng và xử lý đăng nhập lại |
-| IdP/LDAP | Credential và phiên thuộc nguồn ngoài |
-| Secret store/CI/workload | Phân phối bí mật mới và loại đường làm lộ |
-| Hạ tầng mạng | Hạn chế đường lạm dụng trong phạm vi cần thiết |
-
-Thông báo logout gửi được chưa chứng minh ứng dụng đã xóa phiên. Cần kiểm tra việc dùng cookie hoặc phiên ứng dụng cũ để truy cập lại. Với SAML và các cơ chế logout khác nhau, kiểm thử đúng khả năng của SP đang dùng.
-
-Trong cluster hoặc nhiều vùng, quan sát mọi đường routing quan trọng. Một node đã nhận thay đổi nhưng gateway ở vùng khác vẫn dùng cache policy cũ có thể làm containment không đồng đều.
-
-Nếu có thao tác restore dữ liệu trong quá trình phục hồi, đối soát để không đưa lại secret, khóa ký, quyền hoặc phiên đã bị loại vì sự cố. Backup sạch về tính toàn vẹn chưa chắc sạch về trạng thái an toàn hiện tại.
-
-## 11. Ca ứng phó: client secret của dịch vụ xuất báo cáo bị lộ
-
-Giả sử `report-exporter` dùng client credentials, secret xuất hiện trong artifact công khai và đã có dấu hiệu gọi API ngoài dự kiến. Kịch bản xử lý có thể gồm:
-
-1. Ghi realm, client UUID, service account, API audience và mốc lộ; giữ bằng chứng đủ điều tra.
-2. Disable đúng client để chặn tiếp tục dùng các luồng của nó trong lúc khắc phục.
-3. Hạn chế truy cập tại API/gateway đối với phạm vi bị lạm dụng bằng cơ chế được hệ thống hỗ trợ.
-4. Kiểm kê token, grant và offline access nếu cấu hình có cho phép; xử lý các trạng thái liên quan.
-5. Loại artifact/cấu hình làm lộ và xử lý workload trước khi cấp bí mật mới.
-6. Tạo secret mới, phân phối tới workload tin cậy và vô hiệu hóa secret cũ/rotated secret.
-7. Khi nguồn lộ đã được xử lý và credential cũ đã được loại, bật lại client dưới giới hạn truy cập thử đã thiết kế; xác nhận secret cũ bị từ chối, secret mới hoạt động và token cũ vẫn bị chặn tại API.
-8. Chỉ gỡ dần các giới hạn containment sau khi đạt tiêu chí, rồi theo dõi hành vi cấp token và sử dụng API.
-
-Nếu chỉ tạo secret mới nhưng bỏ qua secondary secret còn hiệu lực, kẻ tấn công có thể tiếp tục xin token. Nếu chỉ disable client mà bỏ qua access token đã cấp, API xác minh cục bộ có thể tiếp tục nhận truy cập. Kịch bản cần kiểm chứng cả hai phía.
-
-## 12. Ma trận kiểm chứng trước khi kết thúc containment
-
-| Phép kiểm tra | Kết quả cần đạt |
-| --- | --- |
-| Credential cũ | Không còn xác thực được ở các đường liên quan |
-| Client bị disable | Các luồng nằm trong phạm vi không còn cấp token thành công |
-| Refresh token cũ | Không còn nhận access token theo quyết định thu hồi |
-| Offline token trong phạm vi | Không còn dùng được hoặc được xử lý theo chính sách cụ thể đã xác nhận |
-| Access token bị lộ | Bị từ chối tại API quan trọng trong thời hạn containment yêu cầu |
-| Phiên ứng dụng cũ | Không còn truy cập được ngoài quyết định ứng phó |
-| Secret/key mới | Chỉ workload hoặc danh tính hợp lệ dùng được |
-| Khóa ký bị lộ nếu có | Không còn được bên xác minh tin cậy |
-| User/client không liên quan | Không bị ảnh hưởng ngoài phạm vi đã đánh giá |
-| Các vùng/node/route | Kết quả containment nhất quán theo kiến trúc |
-
-Nếu một phép kiểm tra không thể thực hiện, ghi giới hạn đó cùng biện pháp bù và thời điểm đánh giá lại. Không đổi trạng thái sự cố thành “đã thu hồi toàn bộ” chỉ vì thao tác quản trị trả về 2xx.
-
-## 13. Phục hồi có kiểm soát và hồ sơ sau hành động
-
-Chỉ mở lại đường truy cập sau khi nguồn tiếp tục xâm nhập đã được xử lý, bí mật mới được phân phối đúng và đường cũ đã bị chặn. Việc khôi phục một ứng dụng không bao gồm việc chấp nhận lại credential đã xác định bị lộ để giảm lỗi tạm thời.
-
-Hồ sơ nên ghi:
+Distinguish a client receiving tokens from a resource server represented by another client:
 
 ```text
-Sự cố và phạm vi: realm / user / client / session / API
-Vật liệu bị ảnh hưởng: loại và định danh, không ghi giá trị bí mật
-Mốc phát hiện và các mốc containment
-Thao tác: ai thực hiện, mục tiêu nào, kết quả và request/event liên quan
-Kiểm chứng: cấp token mới / refresh / offline / truy cập API / phiên ứng dụng
-Vật liệu mới: phiên bản hoặc định danh đã triển khai
-Điều kiện mở lại và giới hạn còn tồn tại
+portal-web receives an access token to call orders-api.
 ```
 
-Sau phục hồi, rà soát vì sao vật liệu bị lộ, quyền của danh tính liên quan có rộng hơn nhu cầu không và cách giảm cửa sổ lạm dụng cho lần sau. Các cải tiến có thể là quyền client hẹp hơn, quản lý bí mật tốt hơn, vòng đời token phù hợp và cơ chế thu hồi tại API được kiểm thử sẵn.
+Disabling `portal-web` does not automatically make APIs forget old tokens issued to it. Disabling the client representing `orders-api` also does not stop the API process or block network paths into that API.
 
-Một quy trình ứng phó hoàn chỉnh phải chặn được nguồn tạo truy cập, xử lý phiên/grant liên quan và chứng minh bên nhận không còn chấp nhận đường truy cập bị lạm dụng. Thu hồi, disable và rotation chỉ có ý nghĩa khi hiệu lực của chúng được xác nhận trên toàn đường đi thực tế.
+If tokens have spread across multiple systems, coordinate blocking at relevant recipients. If an application uses SSO across multiple clients, evaluate other paths that could still mint new access for the same identity.
+
+In a multi-tenant model, a shared client may serve multiple organizations. Document the impact of disabling it and pick a containment scope strong enough without confusing business tenant boundaries with client boundaries.
+
+## 8. Rotating Client Secrets in an Exposure Scenario
+
+### 8.1. Eliminate the Source Continuing to Leak the Secret
+
+Before re-enabling a client with a new secret, determine where the secret was taken: repositories, CI logs, artifacts, config files, secret stores, or application hosts. If the workload remains under attacker control, it can read the new secret as well.
+
+Deploy the new credential via an appropriate secret distribution channel, update workloads, and verify read permissions. Record the secret version or change identifier in the incident record—never the secret value.
+
+### 8.2. Watch Out for the Two-Secret Window
+
+Keycloak supports a client secret rotation policy that can allow two secrets to be accepted simultaneously during a transition window. Rotation is triggered via update/regenerate actions according to configuration, not merely by waiting for an automatic background schedule. See [Client Secret Rotation](https://www.keycloak.org/docs/26.8.1/server_admin/#_client_secret_rotation).
+
+In normal deployments, the overlap window helps transition workloads with minimal disruption. In a secret-exposure incident, that very window allows the attacker to continue authenticating with the old secret.
+
+The runbook must specify:
+
+1. Generate a new secret for the exact client.
+2. Update remediated workloads and confirm the new secret works.
+3. Invalidate the old secret, including any rotated/secondary secret if present.
+4. Separately test the old and new secrets from a controlled environment.
+5. Handle tokens/sessions created prior to containment.
+
+In an emergency response, it may be necessary to remove the old secret immediately and accept disruption while updating workloads. The exact sequence depends on abuse severity and architecture; the requirement is never to leave an identified exposed secret usable outside containment decisions.
+
+If the client is disabled, testing that the new secret succeeds must wait until controlled re-enablement. While the client remains disabled, both old and new secrets being rejected does not prove specifically that the old secret has been removed from authentication configuration.
+
+### 8.3. API Operations to Distinguish
+
+| Operation | Endpoint |
+| --- | --- |
+| Generate new secret | `POST /admin/realms/{realm}/clients/{client-uuid}/client-secret` |
+| Invalidate rotated secret | `DELETE /admin/realms/{realm}/clients/{client-uuid}/client-secret/rotated` |
+
+The secret-generation endpoint returns sensitive data. Do not enable response logging or allow deployment tools to print raw values into job histories. If you must test whether the old secret is still accepted, do so in a restricted channel and do not store credentials in command history or reports.
+
+Rotating a client secret does not rotate the realm signing key. Tokens issued by Keycloak are signed by the realm's configured signing material, not by the client secret just replaced.
+
+## 9. Other Material Types Requiring Distinct Workflows
+
+### 9.1. User Credentials and Federated Identities
+
+For a compromised account, assess password, MFA, passkeys, recovery codes, recovery email, and IdP links. Resetting a password does not prove all sessions/tokens were eliminated or that recovery factors remain safe.
+
+If credentials reside in LDAP or an external IdP, replace them at the authoritative source. Logging out in Keycloak does not guarantee the upstream session ended; the user or attacker may return through the broker if that source still accepts the identity.
+
+Do not delete broker links merely to force users to enter a new password without a recovery and ownership-verification plan. That may be the legitimate account's sole login method.
+
+### 9.2. Client Authentication Keys
+
+If a client uses signed assertions or a key-based authentication mechanism, regenerating a client secret will not block that private key. Generate a new key pair, update the public key/trust source Keycloak uses, and stop accepting the old key per the client's mechanism.
+
+Check key caches and test authentication using an assertion signed with the old key. Updating a JWKS file at the source does not prove every verifier has reloaded it.
+
+### 9.3. Exposed Realm Signing Key
+
+This is a token/message trust-boundary incident that can extend well beyond a single user or client. Anyone holding the private key can forge content; you cannot rely solely on `sub`, `iat`, or `jti` inside such tokens to assume they reflect data legitimately issued by Keycloak.
+
+Generate a new key in a trusted environment and cease using/trusting the exposed key per emergency procedures. Do not keep the exposed key in a passive state merely because that is the familiar step in routine rotation. Reference [Compromised keys](https://www.keycloak.org/docs/26.8.1/server_admin/#_compromised_keys).
+
+Simultaneously act on the recipient side: APIs caching the old public key, SPs pinning certificates, and other integrations. Removing a key from JWKS does not purge cached public keys. Not-before alone also does not fully address forgery using a private key that remains trusted.
+
+Verify that tokens signed with the exposed key are rejected on critical paths, the new key works, and affected credentials/sessions are handled within incident scope. This workflow differs from graceful rotation where old tokens remain alive throughout a transition period.
+
+## 10. Coordinating with Applications and Infrastructure
+
+A complete containment plan must designate who implements each control, not just list Keycloak actions:
+
+| Executing Party | Work Potentially Needed |
+| --- | --- |
+| Keycloak | Sessions, grants, clients, credentials, and trust configuration |
+| Gateway/API | Blocking issued access, state checks, policies, and caches |
+| Web app/SP | Terminating local sessions and handling re-authentication |
+| IdP/LDAP | Upstream credentials and sessions |
+| Secret store/CI/workload | Distributing new secrets and eliminating leak paths |
+| Network infrastructure | Restricting abused paths within necessary scope |
+
+Successfully delivering a logout notification does not prove the application deleted its session. Test re-accessing using old cookies or application sessions. For SAML and different logout mechanisms, test the exact capabilities of the deployed SP.
+
+In a cluster or multi-region setup, observe every critical routing path. One node receiving changes while a gateway in another region uses a stale policy cache leaves containment uneven.
+
+If data restore operations occur during recovery, cross-check to avoid reintroducing secrets, signing keys, permissions, or sessions removed due to the incident. A backup that is clean in integrity is not necessarily clean regarding current security state.
+
+## 11. Response Case: Exposed Client Secret of a Report-Export Service
+
+Suppose `report-exporter` uses client credentials, its secret appears in a public artifact, and there are signs of unexpected API calls. A handling sequence may include:
+
+1. Record realm, client UUID, service account, API audience, and exposure timestamp; preserve sufficient investigative evidence.
+2. Disable the exact client to block continued use of its flows during remediation.
+3. Restrict access at the API/gateway for the abused scope using mechanisms supported by the system.
+4. Inventory tokens, grants, and offline access if configuration permits; handle associated states.
+5. Remove the leaking artifact/configuration and remediate the workload before issuing a new secret.
+6. Generate a new secret, distribute it to trusted workloads, and invalidate the old/rotated secret.
+7. Once the leak source is remediated and old credentials are removed, re-enable the client under designed trial access limits; verify the old secret is rejected, the new secret works, and old tokens remain blocked at APIs.
+8. Lift containment limits gradually only after criteria are met, then monitor token issuance and API usage behavior.
+
+If you only generate a new secret while overlooking a still-valid secondary secret, the attacker can continue requesting tokens. If you only disable the client while ignoring already-issued access tokens, locally validating APIs may continue accepting access. The scenario requires verifying both sides.
+
+## 12. Verification Matrix Before Closing Containment
+
+| Verification Check | Required Outcome |
+| --- | --- |
+| Old credentials | Can no longer authenticate on relevant paths |
+| Disabled client | Flows in scope no longer issue tokens successfully |
+| Old refresh tokens | Can no longer obtain access tokens per revocation decision |
+| Offline tokens in scope | No longer usable or handled per confirmed specific policy |
+| Exposed access tokens | Rejected at critical APIs within required containment timeframe |
+| Old application sessions | Can no longer access outside response decisions |
+| New secrets/keys | Usable only by legitimate workloads or identities |
+| Exposed signing key, if applicable | No longer trusted by verifiers |
+| Unrelated users/clients | Unaffected outside the assessed scope |
+| Regions/nodes/routes | Containment outcomes consistent with architecture |
+
+If a check cannot be executed, document the limitation, compensating control, and re-evaluation time. Do not change incident status to “fully revoked” simply because a management operation returned 2xx.
+
+## 13. Controlled Recovery and Post-Action Record
+
+Reopen access paths only after continued intrusion sources are resolved, new secrets are properly distributed, and old paths are blocked. Restoring an application does not include re-accepting a credential identified as exposed just to reduce temporary errors.
+
+The record should capture:
+
+```text
+Incident and scope: realm / user / client / session / API
+Affected material: type and identifier, without recording secret values
+Detection milestone and containment milestones
+Actions: who executed, which target, result, and related request/event
+Verification: new token issuance / refresh / offline / API access / app session
+New material: deployed version or identifier
+Reopening conditions and remaining limitations
+```
+
+After recovery, review why the material was exposed, whether associated identity permissions were broader than needed, and how to shrink the abuse window next time. Improvements may include narrower client permissions, better secret management, appropriate token lifespans, and pre-tested API revocation mechanisms.
+
+A complete response workflow must block the access-creation source, handle related sessions/grants, and prove recipients no longer accept the abused access path. Revocation, disabling, and rotation only have value when their effectiveness is confirmed across the entire actual execution path.

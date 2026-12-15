@@ -1,111 +1,111 @@
-# In progress recovery session — Duy trì phiên khôi phục đang thực hiện
+# In progress recovery session — Maintaining an ongoing recovery session
 
-## 1. Giữ tiến độ nhưng phải kiểm tra quyền hiện tại
+## 1. Preserving progress while checking current authority
 
-Người dùng đã xác minh một kênh khôi phục, gửi thêm bằng chứng và đang chờ xét duyệt. Họ tải lại trang, mất mạng hoặc quay lại sau vài giờ. Nếu hệ thống bắt đầu lại toàn bộ, trải nghiệm trở nên khó khăn và người dùng có thể tạo nhiều yêu cầu trùng nhau. Nếu hệ thống tin mọi bước đã làm mãi mãi, một phiên bị đánh cắp hoặc bằng chứng đã hết hạn có thể dẫn tới chiếm đoạt tài khoản.
+A user has verified one recovery channel, submitted additional evidence, and is waiting for review. They reload the page, lose network connectivity, or return a few hours later. If the system restarts everything from scratch, the experience becomes difficult and users may create duplicate requests. If the system trusts every completed step forever, a stolen session or expired evidence can lead to account takeover.
 
-**In progress recovery session** là ngữ cảnh được bảo vệ giúp người dùng tiếp tục một quy trình khôi phục chưa hoàn tất. Nó liên kết trình duyệt hiện tại với hồ sơ phía máy chủ, cho phép những hành động phù hợp tại thời điểm xử lý. Phiên này không tự trở thành phiên đăng nhập có quyền sử dụng tài khoản.
+An **in progress recovery session** is a protected context that lets the user resume an incomplete recovery workflow. It binds the current browser to the server-side case, permitting actions appropriate at the time of processing. This session does not automatically become a signed-in application session with account usage privileges.
 
-Trong chương **Session Continuity** của dịch vụ `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, bài học này tập trung vào khoảng thời gian giữa lúc bắt đầu và lúc hoàn tất recovery. Người dùng có thể đang khôi phục mật khẩu, MFA, passkey hoặc thiết bị xác thực; cơ chế duy trì tiến độ cần bảo vệ cả bằng chứng, token dùng một lần và quyền thao tác.
+Within the **Session Continuity** chapter of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` service, this lesson focuses on the interval between starting and completing recovery. The user may be recovering a password, MFA, passkey, or authentication device; the progress-continuity mechanism must protect evidence, one-time tokens, and execution authority.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Tách hồ sơ recovery, phiên trình duyệt, bằng chứng và quyền thực hiện thao tác.
-- Tiếp tục an toàn sau tải lại trang, timeout, mất phản hồi hoặc chờ xét duyệt.
-- Quản lý thời hạn và độ mới của từng loại dữ liệu, kể cả khi phiên vẫn hoạt động.
-- Xử lý nhiều tab, request gửi lặp, thay trình duyệt và thay đổi cấu hình bảo mật.
-- Kết thúc quyền recovery nhất quán, đồng thời cho phép đọc lại kết quả cần thiết.
+- Separate the recovery case, browser session, evidence, and action execution authority.
+- Resume safely after page reloads, timeouts, lost responses, or pending reviews.
+- Manage lifetimes and freshness for each data type, even while the session remains active.
+- Handle multiple tabs, duplicate requests, browser changes, and security configuration changes.
+- Terminate recovery authority consistently while still allowing necessary results to be read back.
 
-Các trạng thái, API, cấu trúc dữ liệu và thời hạn trong bài là **thiết kế tham khảo của ứng dụng**. Chúng cần được điều chỉnh theo mô hình đe dọa, loại bằng chứng và yêu cầu bảo đảm của hệ thống.
+The states, APIs, data structures, and lifetimes in this lesson are an **application reference design**. They must be tailored to the threat model, evidence types, and assurance requirements of the system.
 
-## 2. Bốn đối tượng có vòng đời khác nhau
+## 2. Four objects with distinct lifecycles
 
-| Đối tượng | Câu hỏi nó trả lời | Điều nó không tự chứng minh |
+| Object | Question it answers | What it does not prove on its own |
 |---|---|---|
-| Recovery case | Quy trình nào đang xử lý cho tài khoản đích? | Người cầm mã hồ sơ có quyền tiếp tục |
-| Recovery session | Request này đến từ ngữ cảnh tiếp tục nào đã được máy chủ chấp nhận? | Chủ thể đã đủ điều kiện đổi credential |
-| Verified evidence | Bằng chứng nào đã được kiểm tra, cho mục đích gì và đến bao giờ? | Bằng chứng còn mới hoặc dùng được cho mọi hành động |
-| Action grant | Hành động nhạy cảm cụ thể nào được phép thực hiện một lần? | Quyền truy cập ứng dụng hoặc quyền recovery không giới hạn |
+| Recovery case | Which workflow is in progress for the target account? | That the holder of the case ID is authorized to continue |
+| Recovery session | Which server-accepted continuation context did this request come from? | That the subject is already eligible to change credentials |
+| Verified evidence | Which evidence was checked, for what purpose, and until when? | That the evidence is still fresh or valid for all actions |
+| Action grant | Which specific sensitive action is permitted once? | Application access or unlimited recovery privileges |
 
-Có thể thêm các đối tượng như challenge, yêu cầu chuyển trình duyệt, quyết định xét duyệt và biên nhận hoàn tất. Không gộp chúng vào một token mang ý nghĩa “đã xác minh tất cả”.
+Additional objects such as challenges, browser-transfer requests, review decisions, and completion receipts may be included. Do not collapse them into a single token meaning “everything verified”.
 
-Ví dụ, hồ sơ `rc_204` tồn tại một ngày để chờ xử lý. Phiên của trình duyệt chỉ có hạn trong thời gian ngắn. Bằng chứng email có hạn riêng, còn grant đổi passkey chỉ được cấp khi đủ điều kiện thực hiện. Hồ sơ còn tồn tại không làm ba đối tượng còn lại tự còn hiệu lực.
+For example, case `rc_204` exists for one day while awaiting processing. The browser session has only a short lifetime. Email evidence has its own expiry, while a passkey replacement grant is issued only when execution conditions are met. The fact that the case still exists does not keep the other three objects valid automatically.
 
-### 2.1. Mã hồ sơ chỉ là định danh
+### 2.1. A case ID is only an identifier
 
-Một đường dẫn như `/recovery/cases/rc_204` giúp tìm hồ sơ, nhưng không phải bí mật cấp quyền. Backend phải xác thực phiên và kiểm tra quan hệ với hồ sơ trước khi trả trạng thái hoặc nhận bằng chứng.
+A path such as `/recovery/cases/rc_204` locates a case, but it is not an authorization secret. The backend must authenticate the session and verify its binding to the case before returning status or accepting evidence.
 
-Không cho phép truy cập dựa trên tổ hợp email cộng mã hồ sơ. Không lấy `accountId`, `tenantId`, mức tin cậy hoặc trạng thái từ dữ liệu frontend để xác định chủ thể được thay đổi.
+Do not allow access based on a combination of email plus case ID. Do not take `accountId`, `tenantId`, trust level, or state from frontend data to determine which subject is modified.
 
-### 2.2. Recovery session không phải application session
+### 2.2. A recovery session is not an application session
 
-Trong thiết kế này, một phiên recovery chỉ có thể được phép đọc trạng thái tối thiểu, nộp bằng chứng hoặc thực hiện thao tác recovery đã được cấp quyền. Nó không được dùng để đọc hồ sơ cá nhân, xuất dữ liệu, tạo API key hay gọi endpoint yêu cầu đăng nhập bình thường.
+In this design, a recovery session may only be permitted to read minimal status, submit evidence, or execute an authorized recovery operation. It must not be used to read personal profiles, export data, create API keys, or call endpoints requiring normal sign-in.
 
-NIST yêu cầu session không có mức bảo đảm cao hơn sự kiện xác thực đã tạo ra nó. Việc giữ được một cookie không tự bổ sung yếu tố xác thực còn thiếu. Xem [NIST SP 800-63B-4 — Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/).
+NIST requires that a session not have a higher assurance level than the authentication event that created it. Holding a cookie does not supply a missing authentication factor. See [NIST SP 800-63B-4 — Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/).
 
-## 3. Trạng thái của hồ sơ và quyền của trình duyệt
+## 3. Case state and browser authority
 
-### 3.1. Hồ sơ có tiến độ nghiệp vụ
+### 3.1. A case has business progress
 
 ```mermaid
 stateDiagram-v2
     [*] --> WAITING_EVIDENCE
-    WAITING_EVIDENCE --> VERIFYING: Nộp bằng chứng
-    VERIFYING --> WAITING_EVIDENCE: Cần bổ sung
-    VERIFYING --> WAITING_REVIEW: Cần xét duyệt
-    VERIFYING --> READY_TO_COMPLETE: Đủ điều kiện hiện tại
-    WAITING_REVIEW --> READY_TO_COMPLETE: Quyết định đạt và điều kiện còn hiệu lực
-    WAITING_REVIEW --> WAITING_EVIDENCE: Cần xác minh thêm
-    READY_TO_COMPLETE --> WAITING_EVIDENCE: Bằng chứng hết hạn hoặc ngữ cảnh đổi
-    READY_TO_COMPLETE --> COMPLETED: Kiểm tra cuối và commit
-    WAITING_EVIDENCE --> CANCELLED: Hủy hợp lệ
-    WAITING_REVIEW --> CANCELLED: Hủy hợp lệ
-    READY_TO_COMPLETE --> CANCELLED: Hủy hợp lệ
-    WAITING_EVIDENCE --> EXPIRED: Hết thời hạn hồ sơ
-    WAITING_REVIEW --> EXPIRED: Hết thời hạn hồ sơ
-    READY_TO_COMPLETE --> EXPIRED: Hết thời hạn hồ sơ
+    WAITING_EVIDENCE --> VERIFYING: Submit evidence
+    VERIFYING --> WAITING_EVIDENCE: More needed
+    VERIFYING --> WAITING_REVIEW: Review needed
+    VERIFYING --> READY_TO_COMPLETE: Current conditions met
+    WAITING_REVIEW --> READY_TO_COMPLETE: Decision approved and conditions still valid
+    WAITING_REVIEW --> WAITING_EVIDENCE: Further verification needed
+    READY_TO_COMPLETE --> WAITING_EVIDENCE: Evidence expired or context changed
+    READY_TO_COMPLETE --> COMPLETED: Final check and commit
+    WAITING_EVIDENCE --> CANCELLED: Valid cancellation
+    WAITING_REVIEW --> CANCELLED: Valid cancellation
+    READY_TO_COMPLETE --> CANCELLED: Valid cancellation
+    WAITING_EVIDENCE --> EXPIRED: Case lifetime elapsed
+    WAITING_REVIEW --> EXPIRED: Case lifetime elapsed
+    READY_TO_COMPLETE --> EXPIRED: Case lifetime elapsed
     COMPLETED --> [*]
     CANCELLED --> [*]
     EXPIRED --> [*]
 ```
 
-Sơ đồ thể hiện các chuyển trạng thái chính. Request đang xác minh cũng phải kiểm tra hủy hoặc hết hạn trước khi lưu kết quả; không được commit chỉ vì lúc bắt đầu request hồ sơ còn hợp lệ.
+The diagram shows the primary state transitions. A verifying request must also check for cancellation or expiration before persisting results; it must not commit merely because the case was valid when the request began.
 
-`READY_TO_COMPLETE` là kết luận dựa trên điều kiện tại một thời điểm. Backend phải đánh giá lại trước hành động nhạy cảm. Nếu bằng chứng hết hạn nhưng job nền chưa cập nhật trạng thái lưu, kiểm tra quyền vẫn phải từ chối hoàn tất.
+`READY_TO_COMPLETE` is a conclusion based on conditions at a point in time. The backend must re-evaluate before any sensitive action. If evidence expired while a background job has not yet updated the stored state, authorization checks must still deny completion.
 
-### 3.2. Phiên có phạm vi quyền riêng
+### 3.2. Sessions have separate permission scopes
 
-| Phạm vi quyền tham khảo | Khi nào có thể được cấp? | Chỉ cho phép |
+| Reference permission scope | When may it be granted? | Permits only |
 |---|---|---|
-| `CASE_VIEW` | Đã thiết lập được quyền xem hồ sơ | Trạng thái tối thiểu và hướng dẫn bước tiếp theo |
-| `EVIDENCE_SUBMIT` | Đủ điều kiện nộp loại bằng chứng tương ứng | Gửi và kiểm tra bằng chứng của chính hồ sơ |
-| `ACTION_EXECUTE` | Policy hiện tại đạt và có grant cụ thể | Đúng hành động, tài khoản và dữ liệu được phê duyệt |
-| `RECEIPT_ONLY` | Hồ sơ vừa kết thúc, còn quyền đọc biên nhận ngắn hạn | Kết quả không chứa bí mật; không thực hiện lại recovery |
+| `CASE_VIEW` | Authority to view the case has been established | Minimal status and next-step guidance |
+| `EVIDENCE_SUBMIT` | Eligible to submit the corresponding evidence type | Submitting and verifying evidence for that case |
+| `ACTION_EXECUTE` | Current policy passes and a specific grant exists | The exact approved action, account, and data |
+| `RECEIPT_ONLY` | Case just ended, short-lived receipt reading remains | Result without secrets; cannot re-execute recovery |
 
-Một hồ sơ sẵn sàng hoàn tất không làm mọi phiên đang xem hồ sơ tự có quyền `ACTION_EXECUTE`. Quyền đó cần được cấp cho đúng phiên, với kiểm tra độ mới và ràng buộc cần thiết.
+A case being ready to complete does not give every session viewing the case `ACTION_EXECUTE` authority. That authority must be granted to the specific session, with freshness checks and required bindings.
 
-Khi hiển thị trạng thái, có thể trả `effectiveState` và `allowedActions` được tính từ dữ liệu hiện tại. Danh sách này hỗ trợ giao diện; backend vẫn kiểm tra lại tại endpoint thực thi. Không tin request chỉ vì frontend từng được trả `allowedActions: ["COMPLETE"]`.
+When displaying status, `effectiveState` and `allowedActions` computed from current data can be returned. This list assists the UI; the backend still re-checks at the execution endpoint. Do not trust a request merely because the frontend previously received `allowedActions: ["COMPLETE"]`.
 
-## 4. Quản lý nhiều đồng hồ cùng lúc
+## 4. Managing multiple clocks simultaneously
 
-### 4.1. Thời hạn không thay thế cho nhau
+### 4.1. Lifetimes do not substitute for one another
 
-| Đồng hồ | Ý nghĩa | Ví dụ minh họa |
+| Clock | Meaning | Illustrative example |
 |---|---|---|
-| Case lifetime | Khoảng thời gian còn xử lý hồ sơ | 24 giờ |
-| Session idle timeout | Hạn khi không có hoạt động người dùng đủ điều kiện | 15 phút |
-| Session absolute timeout | Trần tuổi thọ phiên trước khi cần thiết lập lại quyền tiếp tục | 60 phút |
-| Evidence freshness | Khoảng thời gian bằng chứng được chấp nhận cho một mục đích | 10 phút cho một bước xác minh |
-| Action grant lifetime | Khoảng thời gian cho phép hành động nhạy cảm | 2 phút |
-| Challenge lifetime | Thời gian nhận phản hồi của một lần thử | Theo giao thức và policy của bước đó |
+| Case lifetime | Duration the case remains open for processing | 24 hours |
+| Session idle timeout | Limit without qualifying user activity | 15 minutes |
+| Session absolute timeout | Ceiling on session lifetime before continuation authority must be re-established | 60 minutes |
+| Evidence freshness | Duration evidence is accepted for a specific purpose | 10 minutes for a verification step |
+| Action grant lifetime | Window permitting a sensitive action | 2 minutes |
+| Challenge lifetime | Window to receive a response for a single attempt | Per that step's protocol and policy |
 
-Các con số chỉ nhằm minh họa quan hệ giữa các đồng hồ, không phải thời hạn bắt buộc của tiêu chuẩn. Độ mới của một bằng chứng phải xét phương thức, rủi ro và hành động đích.
+The numbers illustrate the relationship between clocks, not mandatory standard timeouts. Evidence freshness must account for the method, risk, and target action.
 
-OWASP mô tả idle timeout, absolute timeout và yêu cầu thực thi thời hạn phía máy chủ trong [Session Management Cheat Sheet — Session Expiration](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#session-expiration).
+OWASP describes idle timeout, absolute timeout, and server-side expiration enforcement in [Session Management Cheat Sheet — Session Expiration](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#session-expiration).
 
-### 4.2. Quyền thực thi không sống lâu hơn điều kiện cấp nó
+### 4.2. Execution authority must not outlive the conditions that granted it
 
-Trong thiết kế tham khảo, thời điểm hết hạn của một grant không được vượt quá điều kiện gần nhất:
+In the reference design, a grant's expiration timestamp must not exceed the earliest governing condition:
 
 ```text
 actionGrant.expiresAt <= min(
@@ -116,53 +116,53 @@ actionGrant.expiresAt <= min(
 )
 ```
 
-Nếu có nhiều bằng chứng bắt buộc, lấy thời hạn giới hạn của tổ hợp được policy chấp nhận. Bằng chứng chưa đủ tổ hợp không được dùng để tính ra một grant hợp lệ.
+If multiple pieces of evidence are required, take the bounding lifetime of the policy-accepted combination. An incomplete combination of evidence must not be used to compute a valid grant.
 
-Idle timeout và quyền bị thu hồi vẫn phải kiểm tra riêng tại request. Công thức thời hạn không bảo đảm phiên chưa bị hủy, tài khoản chưa bị khóa hay policy chưa thay đổi.
+Idle timeout and revoked authority must still be checked separately per request. A lifetime formula does not guarantee the session has not been cancelled, the account has not been locked, or policy has not changed.
 
-### 4.3. Polling không phải xác thực lại
+### 4.3. Polling is not reauthentication
 
-Trang chờ xét duyệt có thể hỏi trạng thái định kỳ. Trong mô hình này, polling tự động không làm mới độ tin cậy của bằng chứng và không kéo dài tuổi thọ tuyệt đối của phiên. Có thể chỉ tính những hoạt động người dùng được xác định rõ cho idle timeout, tránh để tab mở vô thời hạn giữ quyền nhạy cảm.
+A review-waiting page may poll status periodically. In this model, automatic polling does not refresh evidence trust and does not extend the session's absolute lifetime. Only clearly defined user activities should count toward idle timeout, avoiding open tabs keeping sensitive authority indefinitely.
 
-Đổi session ID cũng không tự đặt lại tuổi thọ tuyệt đối của cùng ngữ cảnh quyền. Muốn có thời hạn mới sau khi hết trần, cần một quy trình thiết lập lại phiên được chính sách cho phép, với bằng chứng phù hợp.
+Rotating the session ID also does not automatically reset the absolute lifetime of the same authorization context. Obtaining a new lifetime after hitting the ceiling requires a policy-permitted session re-establishment flow with appropriate evidence.
 
-## 5. Lưu tiến độ phía máy chủ
+## 5. Persisting progress server-side
 
-### 5.1. Mô hình dữ liệu tham khảo
+### 5.1. Reference data model
 
-| Thực thể | Dữ liệu chính |
+| Entity | Key fields |
 |---|---|
-| RecoveryCase | `caseId`, tài khoản và tenant đích, loại recovery, trạng thái, thời hạn, `caseVersion`, policy và phiên bản bảo mật kỳ vọng |
-| RecoverySession | Hash bí mật phiên, `caseId`, liên kết người khởi tạo, phạm vi quyền, thời gian tạo, idle/absolute expiry, thế hệ phiên, trạng thái thu hồi |
-| EvidenceRecord | Loại bằng chứng, mục đích, kết quả, thời gian xác minh, thời hạn, ràng buộc phiên/thiết bị nếu có, nguồn và phiên bản verifier |
-| ActionGrant | Hash bí mật, hồ sơ, phiên được cấp, hành động, dấu vết dữ liệu được duyệt, thời hạn, trạng thái dùng/thu hồi |
-| OperationRecord | Chủ thể được phép, hồ sơ, loại thao tác, idempotency key, dấu vết request và kết quả tối thiểu |
-| ReviewDecision | Chủ thể xét duyệt, phạm vi quyết định, điều kiện, thời gian, bằng chứng và phiên bản đã dựa vào |
-| CompletionReceipt | Kết quả, thời gian và tham chiếu không chứa bí mật |
+| RecoveryCase | `caseId`, target account and tenant, recovery type, status, lifetimes, `caseVersion`, policy, and expected security version |
+| RecoverySession | Hash of session secret, `caseId`, initiator binding, permission scope, creation time, idle/absolute expiry, session generation, revocation status |
+| EvidenceRecord | Evidence type, purpose, outcome, verification time, lifetime, session/device binding if any, verifier source and version |
+| ActionGrant | Secret hash, case, issued session, action, digest of approved data, lifetime, used/revoked status |
+| OperationRecord | Authorized principal, case, operation type, idempotency key, request fingerprint, and minimal result |
+| ReviewDecision | Reviewer principal, decision scope, conditions, time, evidence and versions relied upon |
+| CompletionReceipt | Result, timestamp, and reference containing no secrets |
 
-Không đặt toàn bộ tiến độ tin cậy vào hidden field, query string hay local storage. Frontend có thể giữ bước giao diện đang mở, nhưng máy chủ quyết định bước nào thực sự được phép.
+Do not put trusted progress into hidden fields, query strings, or local storage. The frontend can keep track of which UI step is open, but the server decides which steps are actually permitted.
 
-`EvidenceRecord` phải phân biệt “đã từng xác minh” và “còn đủ điều kiện dùng cho hành động này”. Lịch sử được giữ để điều tra; quyền hiện tại được tính theo policy và thời gian.
+`EvidenceRecord` must distinguish “was verified in the past” from “is still eligible for this action”. History is retained for investigation; current authority is computed from policy and time.
 
-### 5.2. Những phiên bản có nhiệm vụ khác nhau
+### 5.2. Versions have distinct responsibilities
 
-`caseVersion` giúp phát hiện tiến độ hồ sơ đã bị thay đổi bởi request hoặc tab khác. `securityVersion` của tài khoản giúp phát hiện cấu hình xác thực, kênh recovery hoặc quyết định sự cố liên quan đã đổi. `sessionGeneration` giúp phân biệt các thế hệ bí mật phiên và quyền đang được chấp nhận.
+`caseVersion` detects when case progress has been modified by another request or tab. The account's `securityVersion` detects when authentication configuration, recovery channels, or related incident decisions have changed. `sessionGeneration` distinguishes generations of session secrets and currently accepted authority.
 
-Không tăng `caseVersion` chỉ vì một request đọc trạng thái cập nhật `lastSeenAt`, nếu điều đó làm mọi tab liên tục xung đột. Tách cập nhật hoạt động vận hành khỏi phiên bản quyết định nghiệp vụ. Ngược lại, thêm bằng chứng, đổi phương thức đích, hủy hồ sơ hay cấp grant cần có quy tắc cập nhật phiên bản nhất quán.
+Do not increment `caseVersion` merely because a status-read request updates `lastSeenAt`, if doing so causes tabs to constantly collide. Separate operational activity updates from business-decision versioning. Conversely, adding evidence, changing the target method, cancelling the case, or issuing a grant requires consistent version updates.
 
-Các endpoint khác có thể thay đổi bảo mật của tài khoản cũng phải cập nhật phiên bản theo cùng quy ước. Nếu chỉ recovery làm điều này, kiểm tra phiên bản sẽ bỏ sót xung đột từ các đường quản trị hoặc tự phục vụ khác.
+Other endpoints capable of altering account security must also update the version under the same convention. If only recovery updates it, version checks will miss conflicts from administrative or other self-service paths.
 
-### 5.3. Không lưu lại bí mật để tiện tiếp tục
+### 5.3. Do not store secrets just for convenient resumption
 
-Không lưu password, OTP, raw recovery code hoặc private key trong dữ liệu tiến độ. Những bí mật cần lưu cho một giao thức riêng phải theo mô hình bảo vệ tương ứng, chẳng hạn seed TOTP được mã hóa ở hệ thống verifier; chúng không trở thành dữ liệu tùy ý của recovery session.
+Do not store passwords, OTPs, raw recovery codes, or private keys in progress data. Secrets that must be stored for a specific protocol must follow their corresponding protection model—for example, encrypted TOTP seeds in the verifier system; they do not become arbitrary data of a recovery session.
 
-Audit và dữ liệu idempotency cũng cần được giới hạn. Một request fingerprint có thể dùng cơ chế chuẩn hóa và bảo vệ bằng khóa phía máy chủ khi thích hợp; không lưu nguyên payload chứa code chỉ để so sánh retry.
+Audit and idempotency data must also be minimized. A request fingerprint may use canonicalization and server-side keyed protection where appropriate; do not store raw payloads containing codes merely for retry comparison.
 
-## 6. Bảo vệ cookie và điểm vào quy trình
+## 6. Protecting cookies and workflow entry points
 
-### 6.1. Cookie chỉ chứa bí mật tham chiếu
+### 6.1. Cookies carry only a reference secret
 
-Ví dụ header, với giá trị chỉ là chỗ giữ chỗ:
+Example headers, with placeholder values:
 
 ```http
 Set-Cookie: __Host-recovery=<opaque-random-secret>; Path=/; Secure; HttpOnly; SameSite=Lax
@@ -170,27 +170,27 @@ Cache-Control: no-store
 Referrer-Policy: no-referrer
 ```
 
-Máy chủ phát bí mật ngẫu nhiên đủ mạnh, lưu tham chiếu được bảo vệ và kiểm tra trạng thái phiên ở mỗi request. Với cookie dùng tiền tố `__Host-`, cấu hình ví dụ dùng `Secure`, `Path=/` và không có `Domain`.
+The server generates a sufficiently strong random secret, stores a protected reference, and validates session state on every request. For cookies using the `__Host-` prefix, the example configuration uses `Secure`, `Path=/`, and omits `Domain`.
 
-`Path=/` không cấp quyền gọi mọi API. Backend vẫn tách recovery session khỏi application session. `HttpOnly` hạn chế đọc cookie bằng JavaScript nhưng không ngăn mã độc cùng origin thực hiện hành động qua trình duyệt đã bị xâm phạm.
+`Path=/` does not grant permission to call every API. The backend still separates recovery sessions from application sessions. `HttpOnly` restricts reading the cookie via JavaScript, but does not prevent same-origin malicious code from performing actions through a compromised browser.
 
-Khi nâng quyền sau một bước xác minh, thay session ID và hủy hiệu lực thế hệ cũ theo thiết kế. OWASP trình bày nguyên tắc này tại [Renew the Session ID After Any Privilege Level Change](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#renew-the-session-id-after-any-privilege-level-change).
+When privileges elevate after a verification step, rotate the session ID and invalidate the old generation as designed. OWASP describes this principle at [Renew the Session ID After Any Privilege Level Change](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#renew-the-session-id-after-any-privilege-level-change).
 
-Không cho trình duyệt tự chỉ định ID phiên mà máy chủ sẽ tin. Nếu response đổi cookie bị mất, cách tiếp tục phải đi qua quyền hiện còn hoặc quy trình tái thiết lập phiên; không tự cho phép cookie cũ lấy lại quyền mới.
+Do not allow the browser to specify a session ID that the server will trust. If a cookie-rotation response is lost, continuation must go through remaining valid authority or a session re-establishment flow; never let an old cookie reclaim new privileges.
 
-### 6.2. Bảo vệ các thao tác thay đổi trạng thái
+### 6.2. Protecting state-changing operations
 
-Nộp bằng chứng, đổi candidate, chuyển trình duyệt, cấp grant và hủy hồ sơ đều cần bảo vệ CSRF cùng kiểm tra quyền nghiệp vụ. `SameSite` là một lớp hỗ trợ, không thay cho toàn bộ cơ chế. Dùng cơ chế của framework nếu phù hợp và kiểm tra origin theo thiết kế triển khai. Xem [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
+Submitting evidence, changing a candidate, transferring browsers, issuing grants, and cancelling a case all require CSRF protection alongside business authorization checks. `SameSite` is a defense-in-depth layer, not a complete replacement. Use framework protections where appropriate and verify origin according to deployment design. See [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
 
-GET đọc trạng thái không được tiêu thụ code, cấp quyền nhạy cảm hoặc hoàn tất recovery. Nếu email có link chứa bí mật, trang mở đầu chỉ nên dẫn tới bước xác nhận phù hợp; không để một lần tải trang của bộ quét thư tự hoàn tất hành động.
+Status-reading GETs must not consume codes, issue sensitive grants, or complete recovery. If an email contains a link with a secret, the landing page should only lead to an appropriate confirmation step; never allow a mail scanner's page load to automatically complete an action.
 
-Link có chứa token vẫn có thể là bearer secret. Giảm rò rỉ qua log, referrer, analytics, tài nguyên bên thứ ba và history; sau khi trao đổi token hợp lệ, chuyển về URL sạch theo thiết kế. Không mô tả việc dùng POST là biện pháp tự chống được phishing hoặc mọi kiểu lấy cắp token.
+A link containing a token can still act as a bearer secret. Minimize leakage via logs, referrers, analytics, third-party resources, and browser history; after exchanging a valid token, redirect to a clean URL as designed. Do not describe POST alone as an automatic defense against phishing or every kind of token theft.
 
-## 7. Tiếp tục sau tải lại trang hoặc mất mạng
+## 7. Resuming after page reload or network loss
 
-### 7.1. Tải lại trang dùng trạng thái máy chủ
+### 7.1. Page reloads rely on server state
 
-Khi tải lại trang, trình duyệt gửi cookie còn hợp lệ và đọc trạng thái của hồ sơ được phép. Máy chủ trả thông tin tối thiểu, ví dụ:
+Upon reloading the page, the browser sends its still-valid cookie and reads the permitted case status. The server returns minimal information, for example:
 
 ```json
 {
@@ -204,117 +204,117 @@ Khi tải lại trang, trình duyệt gửi cookie còn hợp lệ và đọc tr
 }
 ```
 
-Không trả code đã dùng, raw token, seed, toàn bộ giấy tờ hoặc lý do chấm điểm rủi ro. Thời hạn hiển thị giúp người dùng hiểu trạng thái; thời hạn thực thi vẫn nằm ở máy chủ.
+Do not return used codes, raw tokens, seeds, full identity documents, or risk-scoring reasons. Displayed deadlines help users understand status; enforced deadlines remain on the server.
 
-Frontend khôi phục giao diện từ response đó. Không lấy `step=complete` trên URL làm bằng chứng rằng hồ sơ đã qua các bước trước.
+The frontend reconstructs the UI from that response. Do not treat `step=complete` in the URL as proof that the case has passed earlier steps.
 
-### 7.2. Timeout không cho biết thao tác có commit hay chưa
+### 7.2. A timeout does not reveal whether an operation committed
 
-Cần phân biệt ba tình huống:
+Three situations must be distinguished:
 
-| Điều đã xảy ra | Điều client quan sát | Cách tiếp tục |
+| What happened | What the client observes | How to resume |
 |---|---|---|
-| Request chưa đến máy chủ | Timeout hoặc lỗi mạng | Có thể retry theo hợp đồng thao tác |
-| Máy chủ kiểm tra nhưng chưa commit | Timeout | Đọc trạng thái hoặc retry có kiểm soát |
-| Máy chủ đã commit nhưng response bị mất | Timeout giống hai trường hợp trên | Đọc kết quả đã lưu; không tự tạo tác động lần hai |
+| Request never reached the server | Timeout or network error | May retry per operation contract |
+| Server checked but did not commit | Timeout | Read status or perform controlled retry |
+| Server committed but response was lost | Timeout indistinguishable from the two cases above | Read stored result; do not cause a second side effect |
 
-Ví dụ một recovery code đã được tiêu thụ thành công nhưng response bị mất. Giao diện không nên tự yêu cầu nhập một code khác ngay. Trước hết kiểm tra tiến độ bằng phiên còn được phép, hoặc gửi lại cùng thao tác theo cơ chế idempotency đã định nghĩa.
+For example, a recovery code was successfully consumed, but the response was lost. The UI should not immediately prompt the user to enter another code. First check progress via a permitted session, or resend the same operation under the defined idempotency mechanism.
 
-Nếu cookie cũng không còn hợp lệ, không hạ mức kiểm tra để tiện đọc hồ sơ. Người dùng cần đi qua nhánh tái thiết lập quyền tiếp tục phù hợp.
+If the cookie is also no longer valid, do not downgrade checks for convenient case reading. The user must go through the appropriate continuation re-establishment branch.
 
-### 7.3. Phân biệt khôi phục giao diện và khôi phục quyền
+### 7.3. Distinguishing UI restoration from authority restoration
 
-Giao diện có thể nhớ người dùng đang ở màn hình “chờ xét duyệt”, nhưng điều này chỉ giúp điều hướng. Backend quyết định xem phiên hiện tại có được đọc hồ sơ, nộp thêm bằng chứng hay thực hiện thay đổi không.
+The UI may remember that the user was on the “awaiting review” screen, but that is solely for navigation. The backend decides whether the current session may read the case, submit more evidence, or apply changes.
 
-Một thông báo hữu ích là: “Hồ sơ vẫn được giữ. Phiên tiếp tục đã hết hạn; cần xác minh lại để xem hoặc tiếp tục.” Thông báo không nên khẳng định hồ sơ đã bị xóa khi chỉ có phiên trình duyệt hết hạn.
+A helpful message is: “Your case is still open. Your continuation session has expired; please verify again to view or continue.” The message should not claim the case was deleted when only the browser session expired.
 
-## 8. Bằng chứng và xét duyệt trong quy trình kéo dài
+## 8. Evidence and review in long-running workflows
 
-### 8.1. Lưu lịch sử, đánh giá lại khả năng sử dụng
+### 8.1. Retain history, re-evaluate usability
 
-Một bằng chứng đã được xác minh cần có mục đích và giới hạn. Ví dụ, bằng chứng cho phép xem tiến độ không mặc nhiên cho phép đổi số điện thoại; bằng chứng gắn với phiên A không tự trở thành bằng chứng hợp lệ của phiên B.
+Verified evidence must have a defined purpose and limits. For example, evidence permitting progress viewing does not implicitly permit changing a phone number; evidence bound to session A does not automatically become valid evidence for session B.
 
-Mỗi hành động nhạy cảm cần xác định tập bằng chứng bắt buộc, độ mới, mức tin cậy, điều kiện ràng buộc và khả năng bị thu hồi. Khi một bằng chứng hết hạn, có thể yêu cầu xác minh lại đúng phần đó thay vì xóa lịch sử hồ sơ. Tuy nhiên, nếu thay đổi làm mất hiệu lực cả tổ hợp, cần đánh giá lại tổ hợp đầy đủ.
+Each sensitive action must define the required evidence set, freshness, confidence level, binding conditions, and revocability. When one piece of evidence expires, re-verification of only that piece may be requested rather than wiping case history. However, if changes invalidate the entire combination, the full combination must be re-evaluated.
 
-Không đánh dấu `identityVerified=true` rồi sử dụng cờ đó cho mọi request trong suốt đời hồ sơ. Điều kiện quyết định phải có ngữ cảnh và thời gian.
+Do not set `identityVerified=true` and reuse that flag for every request across the case's lifetime. Decision criteria must be contextual and time-bound.
 
-### 8.2. Quyết định xét duyệt cũng có phạm vi
+### 8.2. Review decisions are also scoped
 
-Một nhân viên có thể phê duyệt việc tiếp tục dựa trên bằng chứng và cấu hình tại thời điểm xét duyệt. Quyết định cần lưu ai duyệt, mục đích, điều kiện và phiên bản dữ liệu đã sử dụng.
+An operator may approve continuation based on evidence and configuration at the time of review. The decision must record who approved it, the purpose, conditions, and the evidence and versions relied upon.
 
-Nếu tài khoản đổi kênh recovery, phát hiện sự cố hoặc bị khóa trong lúc chờ, một callback “đã duyệt” không được ghi đè trạng thái mới. Callback phải được xác thực là từ thành phần được phép và được đối chiếu với hồ sơ hiện tại.
+If the account changes recovery channels, detects an incident, or gets locked while waiting, an “approved” callback must not overwrite the new state. The callback must be authenticated as coming from an authorized component and reconciled against the current case.
 
-Phê duyệt nghiệp vụ không tự làm mới mã email cũ hay biến mọi phiên đang polling thành phiên được đổi credential. Người dùng có thể được thông báo đã có kết quả, sau đó cần xác minh mới để nhận grant thực thi.
+Business approval does not automatically refresh an old email code or turn every polling session into a session authorized to change credentials. The user may be notified of the outcome and then required to perform fresh verification to obtain an execution grant.
 
-### 8.3. Kiểm tra cuối gắn với đúng thay đổi
+### 8.3. Final checks bind to the exact change
 
-Trước khi hoàn tất, xác minh tài khoản đích, loại thay đổi, credential hoặc phương thức liên quan và dữ liệu đã được phê duyệt. Nếu người dùng đổi phương thức đích hoặc candidate sau khi được cấp quyền, grant cũ phải bị vô hiệu hóa hoặc được đánh giá lại.
+Before completion, verify the target account, change type, associated credential or method, and approved data. If the user changes the target method or candidate after receiving a grant, the old grant must be invalidated or re-evaluated.
 
-OWASP khuyến nghị thực thi đúng thứ tự, kiểm soát dữ liệu giao dịch và có cổng kiểm tra quyền ngay trước thực thi. Các nguyên tắc đó được áp dụng vào recovery trong thiết kế này. Xem [Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+OWASP recommends enforcing proper ordering, controlling transaction data, and having an authorization check gate immediately before execution. Those principles apply to recovery in this design. See [Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-## 9. Retry, nhiều tab và request đến muộn
+## 9. Retries, multiple tabs, and late-arriving requests
 
-### 9.1. Idempotency không phải quyền truy cập
+### 9.1. Idempotency is not access authority
 
-Idempotency giúp cùng một thao tác được gửi lại mà không tạo tác động lần hai. Khóa idempotency phải gắn với hồ sơ, chủ thể hoặc liên kết tiếp tục đã được xác thực, loại thao tác và nội dung request.
+Idempotency allows the same operation to be retried without creating a second side effect. The idempotency key must be bound to the case, the authenticated principal or continuation link, the operation type, and the request payload.
 
-Hai request có cùng key nhưng payload khác phải bị từ chối. Việc biết key không cho phép xem kết quả nếu session đã bị thu hồi hoặc người gọi không còn quyền với hồ sơ.
+Two requests with the same key but different payloads must be rejected. Knowing the key does not permit viewing the result if the session has been revoked or the caller no longer has access to the case.
 
-Kiểm tra kết quả đã lưu sau khi xác thực quyền hiện tại, trước khi lặp lại việc tiêu thụ bí mật dùng một lần. Khi có hai request đồng thời, vẫn cần ràng buộc duy nhất hoặc khóa để chỉ một transaction tạo quyết định. Không dựa riêng vào thao tác “đọc chưa thấy kết quả” rồi cùng ghi.
+Check stored results after verifying current authority, before repeating consumption of a one-time secret. With concurrent requests, unique constraints or locking are still required so only one transaction produces a decision. Do not rely solely on “read nothing yet” followed by concurrent writes.
 
-Chỉ lưu kết quả phù hợp để trả lại, như trạng thái hoặc biên nhận không chứa bí mật. Không phát lại seed provisioning, raw grant hay application session token qua một cache idempotency chung.
+Store only appropriate results to return, such as non-secret status or receipts. Do not replay provisioning seeds, raw grants, or application session tokens from a shared idempotency cache.
 
-### 9.2. Hai tab cùng tiến lên
+### 9.2. Two tabs progressing together
 
-Giả sử tab A và tab B cùng đọc `caseVersion=7`. Tab A nộp bằng chứng và làm phiên bản tăng thành 8. Tab B gửi thao tác dựa trên phiên bản 7 phải được kiểm tra xung đột.
+Suppose tab A and tab B both read `caseVersion=7`. Tab A submits evidence, bumping the version to 8. Tab B sending an operation based on version 7 must be conflict-checked.
 
-Có thể dùng `If-Match` với ETag hoặc trường phiên bản trong hợp đồng API. Khi không khớp, client đọc lại trạng thái và hiển thị bước hiện tại. Không tự ghi đè trạng thái mới bằng toàn bộ bản sao cũ từ tab B.
+`If-Match` with ETag or a version field in the API contract can be used. On mismatch, the client re-reads status and displays the current step. Do not let tab B overwrite the new state with its stale full copy.
 
-Nếu việc nâng quyền làm đổi cookie dùng chung giữa các tab, tab cũ cần lấy lại trạng thái và token CSRF hiện tại trước thao tác tiếp theo. Không để một cache frontend cũ quyết định thế hệ phiên nào được máy chủ chấp nhận.
+If privilege elevation rotates a cookie shared across tabs, the older tab must fetch current status and CSRF token before its next action. Do not let a stale frontend cache dictate which session generation the server accepts.
 
-### 9.3. Request hoàn tất đang chạy thì hồ sơ bị hủy
+### 9.3. A completion request in flight while the case is cancelled
 
-Một chữ ký hoặc code có thể được xác minh ngoài transaction để tránh giữ khóa lâu. Trước khi commit, phải đọc lại trạng thái hồ sơ, session, grant và bằng chứng liên quan.
+A signature or code may be verified outside the transaction to avoid holding locks too long. Before committing, re-read the state of the case, session, grant, and related evidence.
 
-Nếu request hủy hợp lệ commit trước, request hoàn tất đến sau phải bị từ chối. Nếu hoàn tất commit trước, thao tác hủy không được âm thầm đảo ngược credential mới hoặc làm sống lại khóa cũ. Nó cần trả trạng thái đã hoàn tất hoặc chuyển sang quy trình ứng phó phù hợp.
+If a valid cancellation commits first, the later completion request must be rejected. If completion commits first, the cancellation operation must not silently revert the new credential or revive an old lock. It should return the already-completed state or transition to an appropriate incident-response flow.
 
-Trong hệ thống nhiều instance, mutex trong một tiến trình không bảo vệ được toàn bộ request. Dùng transaction, khóa hàng, compare-and-swap hoặc cơ chế nhất quán tương đương ở nơi lưu quyết định.
+In multi-instance systems, an in-process mutex does not protect the entire request. Use transactions, row locks, compare-and-swap, or equivalent consistency mechanisms where decisions are stored.
 
-## 10. Mất cookie, đóng trình duyệt hoặc chuyển thiết bị
+## 10. Lost cookies, closed browsers, or device switching
 
-### 10.1. Cùng trình duyệt, phiên còn hợp lệ
+### 10.1. Same browser, session still valid
 
-Đọc trạng thái và tiếp tục những bước hiện được phép. Dù cookie còn hợp lệ, mỗi hành động nhạy cảm vẫn phải đạt yêu cầu bằng chứng hiện tại.
+Read status and continue the currently permitted steps. Even if the cookie remains valid, every sensitive action must still meet current evidence requirements.
 
-Không hứa rằng cookie không có `Max-Age` sẽ luôn biến mất khi người dùng đóng cửa sổ; cách khôi phục phiên của trình duyệt có thể khác nhau. Máy chủ phải thực thi thời hạn và trạng thái thu hồi.
+Do not promise that a cookie without `Max-Age` will always vanish when the user closes the window; browser session-restore behaviors vary. The server must enforce expiration and revocation state.
 
-### 10.2. Không còn phiên hợp lệ
+### 10.2. No valid session remains
 
-Máy chủ không được khôi phục quyền chỉ từ `caseId`, email, IP quen thuộc hoặc câu trả lời “tôi đã xác minh trước đó”. Cần một quy trình resume có bằng chứng được policy chấp nhận.
+The server must not restore authority solely from `caseId`, email, a familiar IP, or an answer claiming “I already verified earlier”. A resume flow with policy-accepted evidence is required.
 
-Một resume token có thể được gửi qua kênh đã xác lập, có mục đích, thời hạn và trạng thái dùng một lần. Trong thiết kế này, quyền ban đầu có thể chỉ là xem trạng thái tối thiểu hoặc mở lại bước xác minh; nó không mặc nhiên kế thừa quyền thay credential.
+A resume token may be sent via an established channel, with defined purpose, lifetime, and one-time use state. In this design, initial privileges may be limited to reading minimal status or reopening a verification step; it does not implicitly inherit authority to replace credentials.
 
-OWASP nêu nguyên tắc token ngẫu nhiên, lưu an toàn, dùng một lần và có hạn trong [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html). Khi dùng cho resume, vẫn phải định nghĩa riêng quyền mà token được phép khôi phục.
+OWASP outlines random, securely stored, single-use, expiring tokens in [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html). When used for resume, the specific authority the token is allowed to restore must still be defined separately.
 
-Không tự tái sử dụng bằng chứng cũ nếu bằng chứng đã hết hạn, gắn với session khác hoặc mục đích không phù hợp. Trường hợp policy cho phép kế thừa một phần, cần ghi rõ phần nào được kế thừa và căn cứ nào hỗ trợ.
+Do not automatically reuse old evidence if it has expired, was bound to a different session, or had an incompatible purpose. Where policy permits partial inheritance, document explicitly what is inherited and what justifies it.
 
-### 10.3. Chuyển có chủ đích từ trình duyệt A sang B
+### 10.3. Intentional transfer from browser A to browser B
 
-Một luồng chuyển giao tham khảo cần xác lập cả quyền cho phép chuyển và sự tham gia của trình duyệt nhận:
+A reference handoff flow must establish both permission to transfer and participation of the receiving browser:
 
-1. B tạo một yêu cầu nhận với bí mật tạm thời do máy chủ cấp, chưa có quyền với hồ sơ.
-2. A, nếu còn quyền chuyển giao theo policy, xem và xác nhận mục đích cùng thông tin yêu cầu nhận.
-3. Máy chủ kiểm tra yêu cầu ghép đôi, thời hạn, bằng chứng và rủi ro; yêu cầu xác minh thêm nếu cần.
-4. Việc chuyển được tiêu thụ nguyên tử, cấp phiên mới cho đúng B và chấm dứt quyền thực thi của phiên cũ theo chính sách.
-5. B đọc lại trạng thái; grant và challenge gắn với phiên cũ không tự được sử dụng ở B.
+1. B creates a receive request with a temporary server-issued secret, without case authority yet.
+2. A, if still permitted to transfer per policy, views and confirms the purpose and receive-request details.
+3. The server checks the pairing request, lifetime, evidence, and risk; requiring additional verification if needed.
+4. The transfer is atomically consumed, issuing a new session to B specifically and ending execution authority of the old session per policy.
+5. B re-reads status; grants and challenges bound to the old session are not automatically usable on B.
 
-Đây là mô hình nghiệp vụ, không phải mô tả đầy đủ một giao thức ghép đôi. Mã hiển thị hoặc QR có thể bị chuyển tiếp cho người khác. Cần giới hạn thử, hiển thị đúng tài khoản và mục đích, đồng thời chống việc attacker dụ nạn nhân phê duyệt yêu cầu do attacker khởi tạo.
+This is a business model, not a complete specification of a pairing protocol. Displayed codes or QRs can be forwarded to someone else. Attempt limits, displaying the exact account and purpose, and defenses against an attacker tricking a victim into approving an attacker-initiated request are required.
 
-Nếu A không còn được phép chuyển giao, quay về nhánh thiết lập lại quyền bằng bằng chứng phù hợp. Không giải quyết bằng cách bỏ ràng buộc session của grant.
+If A is no longer permitted to transfer, fall back to re-establishing authority via appropriate evidence. Do not solve this by removing session binding from grants.
 
-## 11. Kiểm tra trước khi hoàn tất: mã giả Java
+## 11. Pre-completion checks: Java pseudocode
 
-Đoạn dưới minh họa phần kiểm tra cuối cho một hồ sơ đã có kế hoạch thay đổi được phê duyệt. Nó không triển khai toàn bộ xác minh danh tính hay giao thức đăng ký credential. Các helper là mã giả, cần được thực hiện đúng ranh giới transaction và quyền truy cập của ứng dụng.
+The snippet below illustrates final checks for a case that already has an approved change plan. It does not implement full identity verification or credential enrollment protocols. The helpers are pseudocode and must be implemented with proper transaction boundaries and application access controls.
 
 ```java
 CompletionReceipt completeRecovery(
@@ -325,8 +325,8 @@ CompletionReceipt completeRecovery(
     attemptLimiter.checkAndRecord(context, caseId, COMPLETE_RECOVERY);
 
     return transactions.required(() -> {
-        // Account đã được máy chủ xác định từ ngữ cảnh/hồ sơ được phép.
-        // Các đường cập nhật liên quan dùng cùng thứ tự khóa.
+        // Account is server-resolved from the authorized context/case.
+        // Related update paths use the same lock ordering.
         Account account = accounts.lock(context.serverResolvedAccountId());
         RecoveryCase recoveryCase = cases.lock(caseId);
         RecoverySession session = recoverySessions.lockPresentedSession(context);
@@ -349,7 +349,7 @@ CompletionReceipt completeRecovery(
                 grant, recoveryCase, session, command.approvedIntentReference());
         requireApprovedChangeUnchangedAndConfirmed(recoveryCase);
 
-        // Tác động chỉ theo kế hoạch phía máy chủ đã được đối chiếu.
+        // Mutations follow only the reconciled server-side plan.
         recoveryChanges.applyApprovedPlan(account, recoveryCase, now);
         grant.consume(now);
         recoveryGrants.revokeOtherMutationGrants(caseId, now);
@@ -360,7 +360,7 @@ CompletionReceipt completeRecovery(
         CompletionReceipt receipt = recoveryCase.complete(now);
         receipts.save(receipt);
 
-        // Chỉ còn đọc kết quả tối thiểu, không kéo dài trần phiên.
+        // Retain only minimal result reading, without extending session ceiling.
         Instant receiptUntil = min(
                 session.absoluteExpiresAt(),
                 now.plus(receiptReadPolicyLifetime));
@@ -373,27 +373,27 @@ CompletionReceipt completeRecovery(
 }
 ```
 
-`approvedIntentReference` trong command chỉ là tham chiếu để đối chiếu; không cấp quyền tự chọn tài khoản, credential hoặc kế hoạch thu hồi. Các bản ghi bằng chứng, candidate và grant phải được khóa hoặc kiểm tra phiên bản theo cách ngăn thay đổi giữa kiểm tra và ghi.
+`approvedIntentReference` in the command is only a reference for reconciliation; it grants no authority to choose the account, credential, or revocation plan. Evidence records, candidates, and grants must be locked or version-checked in a way that prevents changes between check and write.
 
-Nếu kiểm tra mật mã được thực hiện trước transaction, kết quả phải gắn với snapshot cụ thể; trong transaction kiểm tra lại dữ liệu và thời hạn đó. Không nhận các cờ `verified=true` hoặc `approved=true` do client gửi.
+If cryptographic verification runs before the transaction, the result must be bound to a specific snapshot; inside the transaction, re-verify that data and lifetime. Do not accept `verified=true` or `approved=true` flags sent by the client.
 
-Ví dụ giả định quyết định quan trọng có thể được ghi nhất quán. Nếu session nằm ở Redis, credential ở SQL và quyền ở nhiều resource server, một annotation Java không tự tạo transaction chung. Cần nơi lưu quyết định authoritative, cơ chế truyền trạng thái và giới hạn độ trễ đã được xác định.
+The example assumes critical decisions can be written consistently. If sessions live in Redis, credentials in SQL, and permissions across multiple resource servers, a single Java annotation does not automatically create a distributed transaction. An authoritative decision store, state propagation mechanism, and defined latency bounds are required.
 
-## 12. Hợp đồng API cho việc tiếp tục
+## 12. API contract for continuation
 
-| Endpoint minh họa | Vai trò và giới hạn |
+| Illustrative endpoint | Role and constraints |
 |---|---|
-| `GET /recovery/cases/{id}/status` | Đọc trạng thái được phép; không chuyển bước nhạy cảm |
-| `POST /recovery/cases/{id}/evidence` | Nộp bằng chứng, kiểm tra phiên bản và chống gửi lặp |
-| `POST /recovery/cases/{id}/action-grants` | Cấp quyền cụ thể sau khi kiểm tra điều kiện hiện tại |
-| `POST /recovery/cases/{id}/complete` | Kiểm tra cuối và commit đúng một lần |
-| `POST /recovery/cases/{id}/resume-requests` | Khởi tạo resume có giới hạn; chưa trả quyền cũ |
-| `POST /recovery/resume/exchange` | Trao đổi bằng chứng resume theo mục đích đã định |
-| `POST /recovery/cases/{id}/cancel` | Hủy hợp lệ và thu hồi quyền liên quan |
+| `GET /recovery/cases/{id}/status` | Read permitted status; does not advance sensitive steps |
+| `POST /recovery/cases/{id}/evidence` | Submit evidence, check version, and prevent duplicate submission |
+| `POST /recovery/cases/{id}/action-grants` | Issue specific grant after checking current conditions |
+| `POST /recovery/cases/{id}/complete` | Final check and commit exactly once |
+| `POST /recovery/cases/{id}/resume-requests` | Initiate bounded resume; does not yet return old authority |
+| `POST /recovery/resume/exchange` | Exchange resume evidence for its intended purpose |
+| `POST /recovery/cases/{id}/cancel` | Valid cancellation and revocation of related authority |
 
-Endpoint khởi tạo công khai và endpoint đã xác thực có mức tiết lộ khác nhau. Nếu việc resume bắt đầu bằng email hoặc tên tài khoản, trả phản hồi nhất quán để tránh dò tài khoản hoặc trạng thái hồ sơ của người khác.
+Public initiation endpoints and authenticated endpoints have different disclosure levels. If resume starts from an email or username, return a consistent response to avoid enumerating accounts or revealing someone else's case status.
 
-Một số kết quả nghiệp vụ có ích cho client đã đủ quyền:
+Useful business outcomes for an authorized client:
 
 ```text
 SESSION_REESTABLISHMENT_REQUIRED
@@ -405,72 +405,72 @@ CASE_ALREADY_COMPLETED
 CASE_CANCELLED
 ```
 
-Ánh xạ HTTP status cần được thống nhất trong API. Chỉ trả chi tiết khi người gọi có quyền biết; không dùng lỗi “bạn đã có 3 passkey” cho một request chưa được xác thực.
+HTTP status mapping must be consistent across the API. Return details only when the caller is authorized to know; do not return an error like “you already have 3 passkeys” to an unauthenticated request.
 
-Giao diện nên phân biệt trường hợp cần xác minh lại với trường hợp chỉ cần đọc lại trạng thái. Không tự lặp POST nhạy cảm vô hạn khi nhận lỗi quyền hoặc xung đột.
+The UI should distinguish cases requiring re-verification from cases requiring only a status refresh. Do not endlessly retry sensitive POSTs upon receiving authorization or conflict errors.
 
-## 13. Kết thúc quyền và xử lý hồ sơ bị bỏ dở
+## 13. Ending authority and handling abandoned cases
 
-### 13.1. Hoàn tất nhưng response bị mất
+### 13.1. Completed but response was lost
 
-Trong mô hình tham khảo, transaction hoàn tất chấm dứt mọi quyền thay đổi của recovery và có thể để phiên thực hiện giữ quyền `RECEIPT_ONLY` trong thời gian ngắn. Quyền này chỉ trả kết quả tối thiểu, không trả credential secret và không tạo application session.
+In the reference model, the completion transaction terminates all recovery mutation authority and may leave the executing session with `RECEIPT_ONLY` authority for a short period. This authority returns only minimal results, returns no credential secrets, and creates no application session.
 
-Nhờ đó, client còn cookie hợp lệ có thể xác định thao tác đã thành công sau timeout. Request ghi tiếp theo vẫn bị từ chối. Nếu receipt session cũng hết hạn hoặc bị thu hồi vì nghi lộ, người dùng cần đi qua kênh đã được cho phép để kiểm tra kết quả, chẳng hạn đăng nhập thông thường hoặc thiết lập lại quyền đọc phù hợp.
+As a result, a client still holding a valid cookie can determine that the operation succeeded after a timeout. Subsequent write requests are still denied. If the receipt session also expires or is revoked due to suspected exposure, the user must go through an authorized channel to check the result, such as normal sign-in or re-establishing appropriate read authority.
 
-Thiết kế chọn hủy mọi phiên ngay khi hoàn tất cũng có thể phù hợp, nhưng phải có đường đọc kết quả được cấp quyền riêng. Không vừa tuyên bố hủy mọi token vừa cho token cũ đọc dữ liệu mà không kiểm tra.
+A design that revokes all sessions immediately upon completion can also be appropriate, provided there is a separately authorized path to read the result. Do not claim all tokens are revoked while still allowing old tokens to read data unchecked.
 
-### 13.2. Hủy và hết hạn
+### 13.2. Cancellation and expiration
 
-Hủy hồ sơ cần thu hồi action grants, challenge và quyền tiếp tục liên quan. Candidate chưa hoàn tất bị đánh dấu bỏ dở hoặc dọn theo quy tắc dữ liệu. Không tự phục hồi credential từng bị đình chỉ do sự cố.
+Cancelling a case must revoke related action grants, challenges, and continuation authority. Incomplete candidates are marked abandoned or cleaned up per data rules. Never automatically restore credentials that were suspended due to an incident.
 
-Phiên trình duyệt hết hạn không nhất thiết làm hồ sơ nghiệp vụ hết hạn. Hồ sơ có thể tiếp tục chờ xét duyệt; người dùng phải thiết lập lại quyền khi quay lại. Ngược lại, hồ sơ đã hết hạn thì một cookie còn trong trình duyệt cũng không cho phép tiếp tục thay đổi.
+An expired browser session does not necessarily expire the business case. The case may continue awaiting review; the user must re-establish authority when returning. Conversely, once the case has expired, a cookie remaining in the browser must not allow further mutations.
 
-Job dọn dẹp xóa hoặc giảm dữ liệu theo thời hạn lưu, nhưng không quyết định hiệu lực quyền trong thời gian chờ chạy. Kiểm tra expiry và thu hồi phải có trên đường xử lý request.
+Cleanup jobs delete or minimize data per retention schedules, but do not govern authority validity while waiting to run. Expiry and revocation checks must run on the request-handling path.
 
-### 13.3. Xử lý nghi bị chiếm trong lúc recovery
+### 13.3. Handling suspected compromise during recovery
 
-Nếu phát hiện session bị lộ, ngừng quyền thực thi của session đó và các grant liên quan; giữ lịch sử để điều tra. Việc mở lại hồ sơ cần căn cứ mới theo policy, không chỉ một lần nhấn “thử lại”.
+If a session is found to be compromised, terminate execution authority for that session and related grants; retain history for investigation. Reopening a case requires new grounds under policy, not just clicking “try again”.
 
-Một request mở hồ sơ hoặc yêu cầu resume chưa đủ bằng chứng không được tự thu hồi mọi phiên hợp lệ của nạn nhân. Tách tiếp nhận yêu cầu khỏi quyết định bảo vệ tài khoản có cấp quyền và đánh giá rủi ro.
+A case-open or resume request lacking sufficient evidence must not automatically revoke all legitimate sessions of the victim. Separate request intake from account protection decisions that carry authority and risk evaluation.
 
-## 14. Ví dụ theo dòng thời gian
+## 14. Timeline example
 
-Giả sử Mai mất thiết bị MFA, đã nhập đúng phương thức còn lại và đang đi qua policy khôi phục. Các thời hạn dưới đây chỉ minh họa cách hệ thống ra quyết định.
+Suppose Mai loses her MFA device, has entered a valid remaining factor, and is going through the recovery policy. The timestamps below only illustrate how the system makes decisions.
 
-| Thời điểm | Sự kiện | Trạng thái và quyền cần hiểu |
+| Time | Event | State and authority to understand |
 |---|---|---|
-| 09:00 | Mở hồ sơ và tạo phiên recovery | Chỉ có quyền thực hiện các bước ban đầu đã cho phép |
-| 09:02 | Một bằng chứng được kiểm tra, có hạn đến 09:12 | Lưu lịch sử và mục đích; chưa đủ quyền ứng dụng |
-| 09:05 | Hồ sơ chuyển chờ xét duyệt | Có thể đọc trạng thái tối thiểu |
-| 09:08 | Mai tải lại trang | Cookie còn hợp lệ; giao diện được dựng từ máy chủ |
-| 09:10 | Mạng ngắt sau một POST | Không suy luận thất bại; đọc trạng thái hoặc retry đúng hợp đồng |
-| 09:30 | Mai đóng máy, phiên không còn đủ điều kiện dùng | Hồ sơ vẫn tồn tại; bằng chứng ngắn hạn đã hết hiệu lực |
-| 11:00 | Có quyết định xét duyệt | Không tự làm bằng chứng 09:02 mới trở lại |
-| 11:05 | Mai quay lại bằng trình duyệt khác | Thiết lập quyền resume; không chỉ nhập mã hồ sơ |
-| 11:08 | Hoàn tất bằng chứng mới cần thiết | Kiểm tra policy hiện tại, cấp grant cho đúng phiên |
-| 11:09 | Hoàn tất recovery nhưng response bị mất | Transaction đã kết thúc quyền ghi; đọc biên nhận nếu còn được phép |
-| 11:10 | Mai đăng nhập bằng phương thức đã khôi phục | Luồng đăng nhập bình thường kiểm tra chính sách và hạn chế còn hiệu lực |
+| 09:00 | Open case and create recovery session | Permitted only to perform allowed initial steps |
+| 09:02 | One piece of evidence verified, valid until 09:12 | History and purpose saved; not yet application authority |
+| 09:05 | Case moves to awaiting review | May read minimal status |
+| 09:08 | Mai reloads the page | Cookie still valid; UI rebuilt from server |
+| 09:10 | Network drops after a POST | Do not assume failure; read status or retry per contract |
+| 09:30 | Mai closes laptop, session no longer eligible | Case still exists; short-lived evidence has expired |
+| 11:00 | Review decision arrives | Does not automatically make 09:02 evidence fresh again |
+| 11:05 | Mai returns from a different browser | Establish resume authority; not just entering case ID |
+| 11:08 | Complete required fresh evidence | Check current policy, issue grant to the exact session |
+| 11:09 | Recovery completes but response is lost | Transaction ended write authority; read receipt if still permitted |
+| 11:10 | Mai signs in with recovered method | Normal sign-in flow checks current policies and active restrictions |
 
-Điểm chính là mỗi lần quay lại chỉ khôi phục phần quyền mà bằng chứng hiện tại cho phép. Tiến độ hợp lệ được giữ, còn quyền đã hết hạn phải được thiết lập lại.
+The key point is that each return restores only the authority that current evidence permits. Valid progress is preserved, while expired authority must be re-established.
 
-### 14.1. Ma trận các tình huống dễ xử lý sai
+### 14.1. Matrix of error-prone scenarios
 
-| Tình huống | Phản ứng cần có |
+| Scenario | Required response |
 |---|---|
-| Còn cookie nhưng proof hết hạn | Cho đọc trạng thái trong phạm vi còn quyền; yêu cầu proof mới cho hành động cần nó |
-| Mất cookie nhưng nhớ case ID | Không cấp lại quyền chỉ từ ID; dùng quy trình resume |
-| Code đã dùng, response thất lạc | Tra kết quả có cấp quyền; không làm code sống lại |
-| Callback xét duyệt đến sau khi hủy | Không mở lại hồ sơ hoặc cấp grant |
-| Hai tab đổi candidate khác nhau | Phát hiện xung đột phiên bản; grant cho dữ liệu cũ không dùng được |
-| Đổi cookie nhưng response không tới client | Thiết lập lại quyền qua nhánh phù hợp; không mặc định tin ID cũ |
-| Máy chủ cache chưa nhận trạng thái thu hồi | Hạn chế hoặc kiểm tra authoritative tại thao tác nhạy cảm |
-| Cảnh báo gửi lỗi sau commit | Retry thông báo; giữ nguyên quyết định hoàn tất |
+| Cookie present but proof expired | Allow reading status within remaining authority; require fresh proof for actions needing it |
+| Lost cookie but remembers case ID | Do not re-grant authority from ID alone; use resume workflow |
+| Code consumed, response lost | Look up result with authorization; do not resurrect the code |
+| Review callback arrives after cancellation | Do not reopen the case or issue a grant |
+| Two tabs change different candidates | Detect version conflict; grants for stale data cannot be used |
+| Cookie rotated but response missed client | Re-establish authority via appropriate branch; do not blindly trust old ID |
+| Cache server has not received revocation state | Restrict or perform authoritative check on sensitive operations |
+| Notification fails to send after commit | Retry notification; keep completion decision intact |
 
-## 15. Audit và tiêu chí thiết kế đạt yêu cầu
+## 15. Audit and criteria for a sound design
 
-### 15.1. Sự kiện cần theo dõi
+### 15.1. Events to track
 
-Một chuỗi sự kiện có thể gồm:
+An event sequence may include:
 
 ```text
 RECOVERY_SESSION_CREATED
@@ -487,22 +487,22 @@ RECOVERY_SESSION_RESTRICTED_TO_RECEIPT
 RECOVERY_SESSION_REVOKED
 ```
 
-Không nhất thiết ghi mỗi lần polling thành một sự kiện audit dung lượng lớn. Có thể tách log truy cập, metric và sự kiện quyết định bảo mật, bảo đảm vẫn điều tra được việc ai nhận quyền nào và vì sao.
+It is not necessary to write a heavy audit event for every single poll. Access logs, metrics, and security decision events can be separated, while ensuring investigations can still determine who received what authority and why.
 
-Ghi mã tương quan, hồ sơ, chủ thể nội bộ, phiên bản, phương thức, kết quả và thời gian. Không ghi raw cookie, grant, resume token, OTP hoặc payload giấy tờ. Tham chiếu session phục vụ điều tra cần là giá trị phù hợp, không phải bí mật có thể dùng lại để truy cập.
+Record correlation ID, case, internal principal, version, method, outcome, and timestamp. Do not log raw cookies, grants, resume tokens, OTPs, or document payloads. Investigative session references must be safe correlation values, not secrets reusable for access.
 
-Các chỉ số hữu ích gồm tỷ lệ phải xác minh lại khi quay lại, xung đột giữa tab, retry được xử lý không tạo tác động mới, số resume bị từ chối và số hồ sơ bị bỏ dở trong lúc xét duyệt. Độ trễ truyền quyết định thu hồi cũng cần được quan sát nếu hệ thống phân tán.
+Useful metrics include the rate of re-verification required upon return, cross-tab conflicts, retries handled without side effects, denied resumes, and cases abandoned during review. Propagation delay for revocation decisions should also be monitored if the system is distributed.
 
-### 15.2. Câu hỏi tự kiểm tra
+### 15.2. Self-check questions
 
-| Câu hỏi | Lập luận cần đạt |
+| Question | Required reasoning |
 |---|---|
-| Vì sao hồ sơ còn tồn tại nhưng phiên đã hết quyền? | Hồ sơ và session phục vụ mục đích khác nhau, có đồng hồ riêng |
-| Vì sao cookie còn hợp lệ chưa đủ hoàn tất? | Policy, bằng chứng, grant và cấu hình hiện tại vẫn phải đạt |
-| Vì sao chờ xét duyệt không được kéo dài proof tự động? | Quyết định xét duyệt không tái xác minh bằng chứng đã cũ |
-| Vì sao case ID không dùng làm resume secret? | Nó chỉ định danh hồ sơ, không chứng minh người gọi được tiếp tục |
-| Vì sao idempotency không thay kiểm tra quyền? | Kết quả cũ cũng chỉ được trả cho chủ thể hiện còn quyền phù hợp |
-| Vì sao cần kiểm tra lại trước commit? | Trạng thái có thể bị hủy, hết hạn hoặc thay đổi trong lúc xử lý |
-| Vì sao hoàn tất rồi vẫn có thể đọc biên nhận? | Quyền đọc tối thiểu được định nghĩa riêng, ngắn hạn và không cho thực thi |
+| Why can the case still exist while the session lost authority? | Case and session serve different purposes and have separate clocks |
+| Why is a valid cookie insufficient for completion? | Policy, evidence, grant, and current configuration must still pass |
+| Why must waiting for review not auto-extend proof lifetime? | A review decision does not re-verify stale evidence |
+| Why must a case ID not serve as a resume secret? | It only identifies the case; it does not prove the caller is authorized to continue |
+| Why does idempotency not replace authorization checks? | Prior results may be returned only to a principal who currently retains appropriate authority |
+| Why re-check before commit? | State may have been cancelled, expired, or changed during processing |
+| Why can a receipt still be read after completion? | Minimal read authority is separately defined, short-lived, and permits no execution |
 
-Một phiên khôi phục đang thực hiện cần giúp người dùng tiếp tục công việc mà không phải lưu lại các bí mật đã dùng. Máy chủ giữ tiến độ, đánh giá điều kiện hiện tại và chỉ cấp đúng quyền cho bước tiếp theo; đó là cơ sở để duy trì tính liên tục mà vẫn kiểm soát nguy cơ chiếm đoạt tài khoản.
+An in-progress recovery session must help users continue their work without storing previously used secrets. The server retains progress, evaluates current conditions, and grants only the exact authority needed for the next step; that is the basis for maintaining continuity while controlling account takeover risk.

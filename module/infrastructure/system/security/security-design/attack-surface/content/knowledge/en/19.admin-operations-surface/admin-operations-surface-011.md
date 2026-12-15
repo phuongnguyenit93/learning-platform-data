@@ -1,58 +1,58 @@
-# Batch trigger
+# Batch Triggers
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích Batch trigger và phân biệt API khởi chạy batch với API thực thi nghiệp vụ từng request.
-- Xác định attack surface của bulk operation, scheduler, job queue, worker, batch runner và các hệ thống đích.
-- Thiết kế authentication, authorization theo action/resource/tenant và approval cho batch có tác động lớn.
-- Kiểm soát danh sách target, phạm vi, kích thước batch, thời gian chạy và quyền fan-out.
-- Áp dụng idempotency, deduplication, concurrency limit, retry budget và cancellation an toàn.
-- Xử lý partial failure, checkpoint, resume và compensation mà không tạo side effect trùng lặp.
-- Bảo vệ payload, file import, secret, job parameter và dữ liệu trong queue/log.
-- Giám sát batch trigger, job execution, privileged change và dấu hiệu lạm dụng.
-- Kiểm thử Batch trigger trong phạm vi được phê duyệt và xác minh toàn bộ vòng đời job.
+- Explain batch triggers and distinguish batch-launching APIs from per-request business APIs.
+- Identify the attack surface across bulk operations, schedulers, job queues, workers, batch runners, and target systems.
+- Design authentication, action/resource/tenant authorization, and approvals for high-impact batches.
+- Control target lists, scopes, batch sizes, runtimes, and fan-out permissions.
+- Apply idempotency, deduplication, concurrency limits, retry budgets, and safe cancellation.
+- Handle partial failures, checkpoints, resumes, and compensation without creating duplicate side effects.
+- Protect payloads, file imports, secrets, job parameters, and data inside queues/logs.
+- Monitor batch triggers, job executions, privileged changes, and signs of abuse.
+- Test batch triggers within approved scope and verify the entire job lifecycle.
 
-## 1. Batch trigger là gì?
+## 1. What is a batch trigger?
 
-**Batch trigger** là API, sự kiện hoặc cơ chế vận hành dùng để khởi chạy một tác vụ xử lý theo lô trên một tập hợp bản ghi, tài nguyên, tenant hoặc workload. Thay vì thực hiện một thao tác cho một đối tượng, trigger tạo một job có thể xử lý hàng trăm, hàng nghìn hoặc nhiều đối tượng theo từng batch.
+A **batch trigger** is an API, event, or operational mechanism used to launch a batch processing task over a set of records, resources, tenants, or workloads. Instead of performing an operation on a single object, the trigger creates a job capable of processing hundreds, thousands, or more objects in batches.
 
-Ví dụ:
+Examples:
 
-- Kích hoạt tính toán báo cáo cuối ngày cho một nhóm tenant.
-- Đồng bộ dữ liệu từ hệ thống nguồn sang hệ thống đích.
-- Chạy lại các event bị lỗi hoặc tái lập chỉ mục search.
-- Gửi thông báo theo danh sách người nhận.
-- Thu hồi session hoặc credential theo một tập resource.
-- Thực hiện cleanup, archive hoặc retention job.
-- Chạy migration hoặc maintenance task theo namespace/region.
-- Khởi chạy một đợt rollout hoặc xử lý lại dữ liệu theo partition.
+- Triggering end-of-day report calculations for a group of tenants.
+- Synchronizing data from a source system to a target system.
+- Replaying failed events or reindexing search indices.
+- Sending notifications to a recipient list.
+- Revoking sessions or credentials across a set of resources.
+- Executing cleanup, archive, or retention jobs.
+- Running migrations or maintenance tasks by namespace/region.
+- Launching a rollout wave or reprocessing data by partition.
 
-Batch trigger thường chỉ tiếp nhận yêu cầu và tạo job. Worker hoặc job runner thực hiện công việc bất đồng bộ. Do đó, attack surface bao gồm cả API khởi chạy, bộ lập lịch, queue, job metadata, worker identity, dữ liệu đầu vào, hệ thống đích và chức năng cancel/retry/resume.
+Batch triggers typically only accept the request and enqueue a job. Workers or job runners execute the work asynchronously. Consequently, the attack surface spans the launching API, scheduler, queue, job metadata, worker identity, input data, target systems, and cancel/retry/resume controls.
 
-Batch trigger có thể tạo ra tác động lớn hơn nhiều so với một request thông thường. Một request được xác thực nhưng không kiểm tra đúng phạm vi có thể kích hoạt thao tác trên nhiều tenant hoặc tài nguyên. Một lỗi retry hoặc fan-out có thể gây tải lớn, gửi thông báo trùng lặp hoặc thay đổi trạng thái hàng loạt.
+Batch triggers can generate far greater impact than an ordinary request. An authenticated request missing proper scope validation can trigger actions across multiple tenants or resources. A retry or fan-out flaw can cause massive load, send duplicate notifications, or mutate state at scale.
 
-### 1.1. Batch trigger khác bulk API như thế nào?
+### 1.1. How do batch triggers differ from bulk APIs?
 
-Bulk API thường thực hiện nhiều thao tác ngay trong request hoặc trả kết quả đồng bộ. Batch trigger thường tạo job và xử lý sau đó. Một hệ thống có thể kết hợp cả hai: API nhận danh sách ID, xác thực phạm vi rồi tạo job để worker xử lý.
+Bulk APIs typically execute multiple operations immediately within the request or return synchronous results. Batch triggers typically create jobs processed afterward. A system may combine both: an API accepts an ID list, validates scope, and spawns a job for workers to process.
 
-Điểm khác biệt quan trọng là thời điểm authorization và execution. Quyền của người gọi có thể thay đổi giữa lúc tạo job và lúc worker chạy. Hệ thống cần xác định policy được đánh giá ở thời điểm nào, quyền có được kiểm tra lại khi thực thi không và job có tiếp tục khi người khởi tạo mất quyền hay không.
+The critical distinction lies in the timing of authorization and execution. A caller's permissions may change between job creation and worker execution. Systems must define when policies are evaluated, whether permissions are rechecked at execution time, and whether jobs continue if the initiator loses privileges.
 
-### 1.2. Tác động của batch operation
+### 1.2. Impact of batch operations
 
-- Thay đổi nhiều record hoặc resource ngoài dự kiến.
-- Tạo lượng lớn email, notification, payment hoặc webhook.
-- Làm cạn worker, queue, database connection hoặc API quota.
-- Trộn dữ liệu giữa tenant hoặc môi trường.
-- Lặp side effect khi retry hoặc resume.
-- Xóa, archive hoặc export dữ liệu với phạm vi quá rộng.
-- Tạo đường thực thi đặc quyền thông qua scheduler hoặc job runner.
-- Làm khó điều tra nếu không lưu actor, target và kết quả từng phần.
+- Modifying unintended records or resources at scale.
+- Generating floods of emails, notifications, payments, or webhooks.
+- Exhausting workers, queues, database connections, or API quotas.
+- Mixing data across tenants or environments.
+- Repeating side effects on retries or resumes.
+- Deleting, archiving, or exporting data with overly broad scope.
+- Creating privileged execution paths through schedulers or job runners.
+- Complicating investigations if actors, targets, and per-item outcomes are not recorded.
 
-## 2. Batch trigger flow và trust boundary
+## 2. Batch trigger flow and trust boundaries
 
-Một kiến trúc điển hình:
+A typical architecture:
 
 ~~~text
 Operator / Application / Scheduler
@@ -84,570 +84,570 @@ Operator / Application / Scheduler
        Results + audit trail
 ~~~
 
-### 2.1. Ranh giới cần bảo vệ
+### 2.1. Boundaries to protect
 
-- Human operator, client service và scheduler.
-- API gateway và Batch trigger endpoint.
-- Identity provider, authorization và approval service.
-- Job store, queue, event bus và scheduler metadata.
-- Orchestrator và worker runtime.
-- Worker tới database, cloud API hoặc downstream service.
-- Kết quả job, log, export và dashboard.
-- Cancel, retry, resume và redrive interface.
+- Human operators, client services, and schedulers.
+- API gateways and batch trigger endpoints.
+- Identity providers, authorization, and approval services.
+- Job stores, queues, event buses, and scheduler metadata.
+- Orchestrators and worker runtimes.
+- Workers to databases, cloud APIs, or downstream services.
+- Job results, logs, exports, and dashboards.
+- Cancel, retry, resume, and redrive interfaces.
 
-Mỗi ranh giới cần xác định principal, quyền, dữ liệu, network path và audit. Không mặc định worker có cùng quyền với người đã tạo job.
+Each boundary must define principals, permissions, data, network paths, and auditing. Never assume workers share the same privileges as the person who created the job.
 
 ### 2.2. Threat modeling
 
-Với mỗi trigger, trả lời:
+For each trigger, answer:
 
-- Ai có thể khởi chạy job?
-- Có thể chọn tenant, resource, region hoặc environment nào?
-- Danh sách target được xác minh từ đâu?
-- Job có thể tác động tối đa bao nhiêu đối tượng?
-- Hành động có cần approval hoặc change window không?
-- Job chạy bằng identity nào?
-- Quyền được kiểm tra lúc tạo hay lúc thực thi?
-- Có thể tạo job trùng hoặc chạy đồng thời không?
-- Nếu job lỗi giữa chừng, resume sẽ tiếp tục từ đâu?
-- Ai có thể xem output, cancel, retry hoặc xóa job?
+- Who can launch the job?
+- Which tenants, resources, regions, or environments can be selected?
+- How is the target list verified?
+- What is the maximum number of targets the job can affect?
+- Does the action require approval or a change window?
+- Under which identity does the job run?
+- Are permissions checked at creation time or execution time?
+- Can duplicate jobs be created or run concurrently?
+- If a job fails midway, where does resume continue from?
+- Who can view outputs, cancel, retry, or delete jobs?
 
-### 2.3. Tài sản cần bảo vệ
+### 2.3. Assets to protect
 
-- Batch trigger API và policy.
-- Job definition, payload và parameter.
-- Queue, scheduler, checkpoint và job metadata.
-- Worker image, runtime identity và secret.
-- Target data/resource và downstream service.
-- Approval record, execution log và audit evidence.
-- Availability, quota và tính toàn vẹn của kết quả.
+- Batch trigger APIs and policies.
+- Job definitions, payloads, and parameters.
+- Queues, schedulers, checkpoints, and job metadata.
+- Worker images, runtime identities, and secrets.
+- Target data/resources and downstream services.
+- Approval records, execution logs, and audit evidence.
+- Availability, quotas, and result integrity.
 
-## 3. Inventory batch trigger và job type
+## 3. Inventorying batch triggers and job types
 
-Không phải mọi batch job đều có mức rủi ro giống nhau. Cần kiểm kê từng trigger và phân loại theo hành động, phạm vi và khả năng đảo ngược.
+Not all batch jobs carry identical risk. Inventory every trigger and classify by action, scope, and reversibility.
 
-### 3.1. Nhóm batch job
+### 3.1. Batch job categories
 
-| Nhóm | Ví dụ | Rủi ro cần xem xét |
+| Category | Examples | Risks to consider |
 |---|---|---|
-| Read/aggregate | Báo cáo, thống kê, reconciliation | Lộ dữ liệu, query quá tải |
-| Data transform | ETL, normalize, reindex | Sai mapping, dữ liệu sai |
-| Notification | Email, SMS, webhook | Spam, duplicate, lộ recipient |
-| State change | Update status, assign owner | Thay đổi hàng loạt ngoài quyền |
-| Destructive | Purge, delete, archive | Mất dữ liệu, khó phục hồi |
-| Security action | Revoke token, rotate key | Gián đoạn dịch vụ, mất quyền |
-| Infrastructure | Restart, scale, rollout | Availability và blast radius |
-| Recovery | Retry, replay, backfill | Side effect trùng, tải tăng đột biến |
+| Read/aggregate | Reports, analytics, reconciliation | Data exposure, query overload |
+| Data transform | ETL, normalization, reindexing | Mis-mapping, corrupted data |
+| Notification | Email, SMS, webhooks | Spam, duplicates, recipient leakage |
+| State change | Status updates, owner assignment | Mass unauthorized modifications |
+| Destructive | Purge, delete, archive | Data loss, hard recovery |
+| Security action | Token revocation, key rotation | Service disruption, loss of access |
+| Infrastructure | Restart, scale, rollout | Availability and blast radius |
+| Recovery | Retry, replay, backfill | Duplicate side effects, load spikes |
 
-### 3.2. Inventory tối thiểu
+### 3.2. Minimum inventory
 
-Với mỗi batch trigger, ghi:
+For each batch trigger, record:
 
-- API method/path hoặc event name.
-- Job type, version và owner.
-- Actor, service principal và scheduler identity.
-- Allowed target resource và tenant scope.
-- Maximum batch size và fan-out.
-- Execution window, timeout và concurrency.
-- Retry, checkpoint, idempotency và cancellation behavior.
-- Approval requirement và change reference.
-- Worker image, secret và downstream dependency.
-- Output location, retention và access policy.
-- Audit event, alert và runbook.
+- API method/path or event name.
+- Job type, version, and owner.
+- Actors, service principals, and scheduler identities.
+- Allowed target resources and tenant scope.
+- Maximum batch size and fan-out.
+- Execution windows, timeouts, and concurrency.
+- Retry, checkpoint, idempotency, and cancellation behaviors.
+- Approval requirements and change references.
+- Worker images, secrets, and downstream dependencies.
+- Output locations, retention, and access policies.
+- Audit events, alerts, and runbooks.
 
-### 3.3. Phát hiện trigger ẩn
+### 3.3. Discovering hidden triggers
 
-Batch có thể được khởi chạy bởi cron, event rule, webhook, message consumer, admin dashboard hoặc script nội bộ. Kiểm kê cả trigger không đi qua public API. Một scheduler có quyền production vẫn là principal đặc quyền dù không có người tương tác.
+Batches may be launched by cron, event rules, webhooks, message consumers, admin dashboards, or internal scripts. Inventory triggers that do not traverse public APIs as well. A scheduler holding production permissions remains a privileged principal even without human interaction.
 
-## 4. Authentication cho người và automation
+## 4. Authentication for humans and automation
 
-Batch trigger thường được gọi bởi operator, service hoặc scheduler. Mỗi caller cần identity riêng.
+Batch triggers are typically invoked by operators, services, or schedulers. Each caller requires a distinct identity.
 
-### 4.1. Human operator
+### 4.1. Human operators
 
-- Dùng identity provider tập trung.
-- Yêu cầu MFA phù hợp với impact.
-- Dùng step-up authentication cho destructive hoặc cross-tenant job.
-- Session có lifetime và revocation policy.
-- Gắn actor với request và approval.
-- Không dùng tài khoản dùng chung cho vận hành.
+- Use a centralized identity provider.
+- Require MFA aligned with impact.
+- Use step-up authentication for destructive or cross-tenant jobs.
+- Enforce session lifetimes and revocation policies.
+- Bind actors to requests and approvals.
+- Never use shared operational accounts.
 
-### 4.2. Service và scheduler identity
+### 4.2. Service and scheduler identities
 
-Mỗi scheduler hoặc service chỉ được phép gọi các job type cần thiết. Không dùng token admin chung cho mọi cron job. Ưu tiên workload identity hoặc credential ngắn hạn; ràng buộc issuer, subject, audience và environment.
+Each scheduler or service should only be permitted to invoke needed job types. Never share a single admin token across all cron jobs. Prefer workload identities or short-lived credentials; bind issuer, subject, audience, and environment.
 
 ### 4.3. Token validation
 
-Kiểm tra issuer, signature, audience, expiry, scope và principal. Không tin role hoặc tenant header do client gửi nếu gateway chưa xác minh và ràng buộc. Token của staging không được chấp nhận cho production.
+Validate issuer, signature, audience, expiry, scope, and principal. Never trust role or tenant headers sent by clients unless verified and bound by a gateway. Staging tokens must never be accepted in production.
 
-### 4.4. Identity của worker
+### 4.4. Worker identity
 
-Worker có identity riêng để truy cập target service. Nó không nên kế thừa toàn bộ quyền của operator. Cấp quyền theo job type, resource scope và thời gian; nếu worker xử lý nhiều tenant, cần kiểm soát tenant context rõ ràng.
+Workers hold dedicated identities to access target services. They should not inherit all of the operator's privileges. Scope permissions by job type, resource scope, and time; if a worker processes multiple tenants, enforce explicit tenant context controls.
 
-## 5. Authorization theo action, resource và tenant
+## 5. Authorization by action, resource, and tenant
 
-Batch trigger cần authorization ở nhiều cấp.
+Batch triggers require multi-layered authorization.
 
 ### 5.1. Action-level authorization
 
-Một principal có thể được phép chạy báo cáo nhưng không được phép purge dữ liệu. Role cần phân biệt job type và hành động thực tế, không chỉ quyền chung như `operator`.
+A principal permitted to run reports may not be permitted to purge data. Roles must distinguish job types and actual actions, not merely generic privileges like `operator`.
 
 ### 5.2. Resource-level authorization
 
-Kiểm tra quyền trên từng resource hoặc tập resource được yêu cầu. Không chỉ xác thực quyền với endpoint rồi tin danh sách ID do client gửi. Một request có thể chứa ID thuộc nhiều project hoặc tenant khác nhau.
+Verify permissions on every requested resource or resource set. Do not merely authorize endpoint access and blindly trust a client-sent ID list. A single request may mix IDs across multiple projects or tenants.
 
 ### 5.3. Tenant isolation
 
-Tenant context phải đến từ identity hoặc server-side context đáng tin cậy. Không lấy tenant ID trong request làm bằng chứng quyền. Với batch đa tenant, cần một policy đặc biệt, owner và approval rõ ràng.
+Tenant context must come from verified identity or trusted server-side context. Never treat a request's tenant ID as proof of authorization. Multi-tenant batches require explicit policies, owners, and approvals.
 
-### 5.4. Authorization lúc tạo và lúc chạy
+### 5.4. Creation-time vs. execution-time authorization
 
-Có hai cách tiếp cận chính:
+There are two main approaches:
 
-- **Snapshot authorization:** ghi lại quyền và phạm vi đã được phê duyệt khi tạo job. Cần bảo đảm snapshot không thể bị sửa và có expiry.
-- **Execution-time authorization:** worker kiểm tra lại quyền khi thực thi. Điều này phản ánh thay đổi quyền mới nhất nhưng có thể khiến job chỉ hoàn tất một phần nếu quyền bị thu hồi giữa chừng.
+- **Snapshot authorization:** records approved permissions and scope at job creation time. Ensure snapshots are tamper-proof and expire.
+- **Execution-time authorization:** workers recheck permissions during execution. This reflects the latest privilege changes, though it can leave jobs partially complete if privileges are revoked mid-run.
 
-Một số hệ thống kết hợp cả hai: kiểm tra và approval lúc tạo, sau đó kiểm tra lại các điều kiện quan trọng ở thời điểm chạy. Cần định nghĩa rõ behavior khi quyền thay đổi.
+Some systems combine both: checking and approving at creation time, then rechecking critical conditions at runtime. Explicitly define behavior when privileges change.
 
 ### 5.5. Deny by default
 
-Job type mới, resource mới hoặc tenant mới không tự động được phép. Mặc định từ chối và yêu cầu policy cụ thể.
+New job types, new resources, or new tenants are not automatically permitted. Deny by default and require explicit policies.
 
-## 6. Target selection và phạm vi batch
+## 6. Target selection and batch scope
 
-Sai phạm vi là một trong những nguyên nhân nguy hiểm nhất của batch operation.
+Incorrect scoping is one of the most dangerous failure modes of batch operations.
 
-### 6.1. Không tin danh sách target từ client
+### 6.1. Do not trust client-supplied target lists
 
-Client có thể gửi danh sách ID, filter, query hoặc file import. Server cần xác minh từng target hoặc dùng một selector được giới hạn theo policy. Không để một filter tùy ý quyết định resource ngoài scope.
+Clients may supply ID lists, filters, queries, or import files. The server must validate every target or enforce a policy-bounded selector. Never let arbitrary filters determine out-of-scope resources.
 
-### 6.2. Canonicalize target
+### 6.2. Canonicalizing targets
 
-Trước khi tạo job:
+Before creating a job:
 
-- Resolve ID sang resource có thẩm quyền.
-- Kiểm tra account/project/region/environment.
-- Kiểm tra tenant và owner.
-- Loại bỏ duplicate theo quy tắc rõ.
-- Kiểm tra resource đã xóa hoặc đổi trạng thái.
-- Xác định số lượng target thực tế.
-- Lưu snapshot hoặc query criteria đã canonicalize.
+- Resolve IDs to authoritative resources.
+- Verify account/project/region/environment.
+- Verify tenant and owner.
+- Deduplicate according to explicit rules.
+- Check whether resources were deleted or changed state.
+- Compute the actual target count.
+- Save canonicalized snapshots or query criteria.
 
-Không chỉ dựa vào tên hiển thị hoặc tag do người gọi có thể tự sửa.
+Never rely solely on display names or mutable caller-editable tags.
 
 ### 6.3. Maximum scope
 
-Đặt giới hạn tối đa theo job type, principal, tenant và environment. Job vượt ngưỡng cần chia nhỏ, approval bổ sung hoặc quy trình riêng. Không cho phép giá trị “all” hoặc wildcard nếu không có guardrail đặc biệt.
+Enforce maximum limits per job type, principal, tenant, and environment. Jobs exceeding thresholds require splitting, extra approvals, or separate workflows. Prohibit `all` or wildcard values without special guardrails.
 
-### 6.4. Preview và dry run
+### 6.4. Preview and dry run
 
-Cung cấp preview gồm số lượng, phạm vi và tác động dự kiến trước khi thực thi. Dry run phải dùng cùng target resolution và policy logic như execution. Kết quả preview cần có thời hạn; nếu tài nguyên thay đổi trước khi chạy, cần xác minh lại.
+Provide previews showing target counts, scopes, and expected impact before execution. Dry runs must execute the exact same target resolution and policy logic as actual execution. Preview results must expire; if resources change before execution, re-verify.
 
-### 6.5. Snapshot versus dynamic selection
+### 6.5. Snapshot vs. dynamic selection
 
-Danh sách target có thể được chụp tại thời điểm tạo job hoặc query lại khi worker chạy. Snapshot giúp xác định chính xác phạm vi đã duyệt; dynamic selection có thể bao gồm resource mới xuất hiện sau approval. Với hành động rủi ro cao, ưu tiên phạm vi bất biến hoặc yêu cầu re-approval nếu kết quả thay đổi.
+Target lists can be captured at job creation or queried again when workers run. Snapshots pinpoint the exact approved scope; dynamic selection may pick up new resources created after approval. For high-risk operations, prefer immutable scopes or require re-approval if resolved targets change.
 
-## 7. Input validation và job definition
+## 7. Input validation and job definitions
 
-Batch request thường có nhiều tham số và có thể ảnh hưởng lớn tới execution.
+Batch requests often carry many parameters capable of heavily influencing execution.
 
 ### 7.1. Schema validation
 
-- Validate job type và version.
-- Kiểm tra kiểu, range, enum và format.
-- Giới hạn payload size, số target và độ sâu object.
-- Reject field không hỗ trợ.
-- Không bind request trực tiếp vào internal job model.
-- Chuẩn hóa timezone, timestamp và duration.
-- Xác minh file/import format nếu có.
+- Validate job types and versions.
+- Check types, ranges, enums, and formats.
+- Bound payload sizes, target counts, and object nesting depth.
+- Reject unsupported fields.
+- Never bind requests directly into internal job models.
+- Normalize timezones, timestamps, and durations.
+- Validate file/import formats where applicable.
 
-### 7.2. Job template allowlist
+### 7.2. Job template allowlists
 
-Nếu API nhận tên job hoặc task, chọn từ registry phía server. Không cho client truyền tên executable, container image, shell command, module hoặc plugin tùy ý.
+If the API accepts a job or task name, select from a server-side registry. Never let clients pass arbitrary executables, container images, shell commands, modules, or plugins.
 
 ### 7.3. Parameter injection
 
-Không ghép input vào shell, SQL, template hoặc query expression. Dùng argument binding và parameterized API. Với identifier như table, column, namespace hoặc operation, dùng allowlist và kiểm tra quyền.
+Never concatenate inputs into shells, SQL, templates, or query expressions. Use argument binding and parameterized APIs. For identifiers like tables, columns, namespaces, or operations, enforce allowlists and check permissions.
 
-### 7.4. Versioned job schema
+### 7.4. Versioned job schemas
 
-Gắn schema version với job. Worker chỉ xử lý version đã hỗ trợ. Khi deploy worker mới, cần compatibility window hoặc migration strategy cho job đang nằm trong queue.
+Attach schema versions to jobs. Workers process only supported versions. When deploying new workers, maintain compatibility windows or migration strategies for queued jobs.
 
-### 7.5. Immutable job specification
+### 7.5. Immutable job specifications
 
-Sau khi job được phê duyệt và enqueue, action, target, parameter và approval reference không nên bị sửa tùy ý. Nếu cần thay đổi, tạo job mới hoặc version mới có audit và authorization tương ứng.
+Once approved and enqueued, actions, targets, parameters, and approval references should not be arbitrarily mutable. If changes are needed, create a new job or version with corresponding auditing and authorization.
 
-## 8. Approval và privileged batch workflow
+## 8. Approvals and privileged batch workflows
 
-Batch có thể ảnh hưởng hàng loạt tài nguyên, vì vậy một số job cần approval hoặc separation of duties.
+Batches can affect resources at scale, so certain jobs require approvals or separation of duties.
 
-### 8.1. Khi nào cần approval?
+### 8.1. When is approval required?
 
-Cân nhắc approval cho:
+Consider requiring approvals for:
 
-- Production hoặc cross-region operation.
-- Cross-tenant batch.
-- Export dữ liệu nhạy cảm.
-- Delete, purge, archive hoặc overwrite.
-- Credential revocation/rotation diện rộng.
-- Notification tới số lượng người nhận lớn.
-- Job vượt ngưỡng target hoặc cost.
-- Thay đổi security policy hoặc infrastructure.
+- Production or cross-region operations.
+- Cross-tenant batches.
+- Sensitive data exports.
+- Deletes, purges, archives, or overwrites.
+- Large-scale credential revocation/rotation.
+- Notifications to large recipient counts.
+- Jobs exceeding target or cost thresholds.
+- Security policy or infrastructure modifications.
 
-### 8.2. Approval phải gắn với nội dung cụ thể
+### 8.2. Approvals must bind to specific contents
 
-Approval cần gắn với:
+Approvals must bind to:
 
-- Actor yêu cầu.
-- Job type và version.
-- Target scope hoặc snapshot hash.
-- Parameter và số lượng target.
-- Environment và thời hạn.
-- Lý do, ticket hoặc incident reference.
-- Approver và thời điểm.
+- Requesting actor.
+- Job type and version.
+- Target scope or snapshot hash.
+- Parameters and target counts.
+- Environment and expiration window.
+- Justification, ticket, or incident reference.
+- Approver and timestamp.
 
-Nếu payload, target hoặc tham số thay đổi, approval cũ không tự động áp dụng.
+If payloads, targets, or parameters change, prior approvals no longer apply automatically.
 
 ### 8.3. Separation of duties
 
-Với job tác động lớn, người tạo không nên tự duyệt. Có thể yêu cầu hai approver hoặc hai principal độc lập. Không để cùng một automation token vừa tạo vừa tự phê duyệt job.
+For high-impact jobs, creators should not self-approve. Two approvers or two independent principals may be required. Never allow the same automation token to both create and self-approve jobs.
 
-### 8.4. Emergency batch
+### 8.4. Emergency batches
 
-Emergency operation cần quy trình break-glass riêng, scope nhỏ nhất, thời hạn ngắn, alert tức thời và review sau sự kiện. Khẩn cấp không phải lý do để bỏ audit.
+Emergency operations require separate break-glass workflows with minimal scope, short lifetimes, immediate alerts, and post-event reviews. Emergencies never justify skipping audits.
 
-## 9. Job queue, scheduler và orchestrator
+## 9. Job queues, schedulers, and orchestrators
 
-Sau khi trigger được chấp nhận, job thường đi qua queue hoặc scheduler. Những thành phần này cần được bảo vệ như control plane.
+Once a trigger is accepted, jobs typically traverse queues or schedulers. These components must be protected as control planes.
 
 ### 9.1. Queue access
 
-- Producer chỉ publish job type được phép.
-- Worker chỉ consume queue phù hợp.
-- Operator read, cancel và retry có quyền riêng.
-- Không cho service thông thường sửa job message.
-- Bảo vệ dead-letter queue và retry queue.
-- Dùng TLS và encryption at rest khi broker hỗ trợ.
-- Kiểm soát cross-account/namespace access.
+- Producers publish only permitted job types.
+- Workers consume only appropriate queues.
+- Operator read, cancel, and retry operations have separate permissions.
+- Ordinary services cannot alter queued job messages.
+- Protect dead-letter queues and retry queues.
+- Use TLS and encryption at rest where supported by brokers.
+- Control cross-account/namespace access.
 
-### 9.2. Scheduler
+### 9.2. Schedulers
 
-Scheduler có thể khởi chạy job theo cron, event hoặc lịch một lần. Bảo vệ quyền tạo/sửa schedule, timezone, recurrence và target. Một schedule bị sửa trái phép có thể tạo job liên tục hoặc ngoài change window.
+Schedulers can launch jobs via cron, events, or one-time schedules. Protect permissions to create/edit schedules, timezones, recurrences, and targets. Unauthorized schedule edits can trigger continuous jobs or run outside change windows.
 
-### 9.3. Orchestrator
+### 9.3. Orchestrators
 
-Orchestrator quản lý dependency, fan-out, checkpoint và trạng thái. Cần RBAC, network isolation, versioned workflow definition và audit. Không expose management API hoặc dashboard rộng hơn nhu cầu.
+Orchestrators manage dependencies, fan-out, checkpoints, and state. Require RBAC, network isolation, versioned workflow definitions, and auditing. Never expose management APIs or dashboards broader than needed.
 
 ### 9.4. Job message integrity
 
-Job payload cần được tạo bởi API/orchestrator đáng tin và không thể sửa bởi producer ngoài policy. Nếu message đi qua nhiều broker hoặc account, xác minh nguồn, schema và correlation. Không coi metadata do producer tự khai là actor đã xác thực.
+Job payloads must be generated by trusted APIs/orchestrators and unmodifiable by out-of-policy producers. If messages cross brokers or accounts, verify source, schema, and correlation. Never treat producer-asserted metadata as an authenticated actor.
 
-## 10. Fan-out, concurrency và quota
+## 10. Fan-out, concurrency, and quotas
 
-Fan-out chia một job thành nhiều task hoặc request. Đây là cơ chế hữu ích nhưng có thể khuếch đại tải và tác động.
+Fan-out splits one job into many tasks or requests. This is useful but can amplify load and impact.
 
-### 10.1. Fan-out budget
+### 10.1. Fan-out budgets
 
-Đặt giới hạn:
+Enforce limits on:
 
-- Tổng số target mỗi job.
-- Số task đồng thời.
-- Request rate tới downstream.
-- Số job active theo principal/tenant.
-- Tổng CPU/memory và thời gian worker.
-- Tổng dữ liệu đọc/ghi hoặc export.
-- Số retry và tổng retry duration.
+- Total targets per job.
+- Concurrent tasks.
+- Request rates to downstream services.
+- Active jobs per principal/tenant.
+- Total worker CPU/memory and runtime.
+- Total data read/written or exported.
+- Retry counts and total retry duration.
 
 ### 10.2. Tenant fairness
 
-Một tenant không nên chiếm toàn bộ worker pool hoặc queue capacity. Dùng quota, fair scheduling, per-tenant concurrency và backpressure.
+One tenant must not monopolize worker pools or queue capacity. Use quotas, fair scheduling, per-tenant concurrency limits, and backpressure.
 
 ### 10.3. Downstream protection
 
-Batch cần tôn trọng rate limit và capacity của hệ thống đích. Dùng token bucket, adaptive concurrency hoặc batch size phù hợp. Tránh tạo retry storm khi downstream đã quá tải.
+Batches must respect target system rate limits and capacity. Use token buckets, adaptive concurrency, or appropriate batch sizes. Avoid causing retry storms when downstream services are already overloaded.
 
 ### 10.4. Cost control
 
-Một job đọc hàng triệu record hoặc gọi API bên ngoài có thể tạo chi phí lớn. Ước lượng cost trước khi chạy với job nặng; giới hạn thời gian, số record và output size. Cảnh báo khi vượt budget.
+A job reading millions of records or calling external APIs can incur major costs. Estimate costs before running heavy jobs; cap durations, record counts, and output sizes. Alert when budgets are exceeded.
 
-## 11. Idempotency, deduplication và exactly-once assumptions
+## 11. Idempotency, deduplication, and exactly-once assumptions
 
-Batch job thường chạy qua nhiều worker và có thể bị retry sau crash hoặc timeout. Không nên giả định mỗi task chỉ thực hiện đúng một lần.
+Batch jobs often span multiple workers and may retry after crashes or timeouts. Never assume every task executes exactly once.
 
-### 11.1. Idempotency key
+### 11.1. Idempotency keys
 
-Dùng key ổn định theo job, target và operation. Server lưu trạng thái để retry không tạo side effect trùng. Key cần có scope theo principal/tenant và retention phù hợp.
+Use stable keys scoped by job, target, and operation. The server stores state so retries do not duplicate side effects. Keys must be scoped by principal/tenant with appropriate retention.
 
 ### 11.2. Deduplication
 
-Queue có thể giao message nhiều lần. Worker cần kiểm tra task đã hoàn tất hay chưa trước khi thực hiện side effect. Deduplication store cần atomic operation và không được chia sẻ sai tenant.
+Queues may deliver messages multiple times. Workers must check whether a task is already completed before performing side effects. Deduplication stores require atomic operations and must never leak across tenants.
 
 ### 11.3. Exactly-once
 
-“Exactly-once” thường phụ thuộc phạm vi transaction và semantics của broker/consumer. Một message được xử lý một lần trong broker không tự bảo đảm external API, email hoặc database side effect chỉ xảy ra một lần. Thiết kế dựa trên idempotency và reconciliation thay vì giả định delivery guarantee bao phủ mọi hệ thống.
+"Exactly-once" usually depends on transaction boundaries and broker/consumer semantics. Processing a message once inside a broker does not guarantee external API, email, or database side effects happen only once. Design around idempotency and reconciliation rather than assuming delivery guarantees cover all systems.
 
-### 11.4. Side-effect boundary
+### 11.4. Side-effect boundaries
 
-Tách bước chuẩn bị, ghi nhận intent và commit side effect khi có thể. Với payment, notification hoặc provisioning, dùng idempotency key ở hệ thống đích nếu hỗ trợ.
+Separate preparation, intent recording, and side-effect commits where possible. For payments, notifications, or provisioning, use idempotency keys at target systems if supported.
 
-## 12. Partial failure, checkpoint và resume
+## 12. Partial failures, checkpoints, and resumes
 
-Batch thường xử lý nhiều target. Một phần thành công và phần khác thất bại là trạng thái bình thường cần được mô hình hóa.
+Batches typically process many targets. Partial success and partial failure are normal states that must be modeled.
 
-### 12.1. Trạng thái theo item
+### 12.1. Per-item status
 
-Lưu kết quả từng target: pending, running, succeeded, failed, skipped hoặc cancelled. Không chỉ lưu một trạng thái chung cho cả job.
+Store per-target outcomes: `pending`, `running`, `succeeded`, `failed`, `skipped`, or `cancelled`. Do not track only one overall status for the entire job.
 
-### 12.2. Checkpoint
+### 12.2. Checkpoints
 
-Checkpoint cần ghi vị trí hoặc tập task đã hoàn thành một cách bền vững. Khi worker restart, chỉ tiếp tục phần chưa hoàn tất theo semantics đã xác định. Bảo vệ checkpoint khỏi sửa trái phép.
+Checkpoints must durably record positions or completed task sets. On worker restarts, resume only unfinished items per defined semantics. Protect checkpoints from unauthorized tampering.
 
 ### 12.3. Resume
 
-Trước resume:
+Before resuming:
 
-- Xác minh job và target scope.
-- Xác định item đã có side effect.
-- Kiểm tra quyền hiện tại và approval còn hiệu lực.
-- Xác minh dependency đã phục hồi.
-- Chọn retryable item.
-- Giới hạn concurrency và batch size.
-- Ghi actor, lý do và thời điểm resume.
+- Verify job and target scope.
+- Identify items that already incurred side effects.
+- Verify current permissions and whether approvals remain valid.
+- Verify dependencies have recovered.
+- Select retryable items.
+- Bound concurrency and batch sizes.
+- Record actor, reason, and resume timestamp.
 
 ### 12.4. Compensation
 
-Không phải mọi thao tác đều rollback được. Với workflow nhiều bước, có thể cần compensating action như hủy reservation hoặc đánh dấu giao dịch cần xử lý. Compensation phải có policy riêng và không tự động giả định có thể đảo ngược mọi side effect.
+Not every operation can be rolled back. Multi-step workflows may require compensating actions such as cancelling reservations or flagging transactions for review. Compensation requires explicit policies rather than assuming all side effects are reversible.
 
-## 13. Retry, cancellation và timeout
+## 13. Retries, cancellation, and timeouts
 
-### 13.1. Retry policy
+### 13.1. Retry policies
 
-Phân biệt transient failure với permanent failure. Dùng exponential backoff, jitter, retry budget và giới hạn tổng thời gian. Không retry vô hạn validation error hoặc authorization denial.
+Distinguish transient failures from permanent failures. Use exponential backoff, jitter, retry budgets, and total duration caps. Never infinitely retry validation errors or authorization denials.
 
 ### 13.2. Cancellation
 
-Cancel có thể ngăn task chưa chạy nhưng không thể đảo ngược task đã hoàn tất. API cần trả trạng thái cancellation chính xác và hỗ trợ graceful stop. Worker phải kiểm tra cancellation giữa các batch hoặc tại checkpoint an toàn.
+Cancelling can stop unstarted tasks but cannot undo completed tasks. APIs must accurately report cancellation state and support graceful stopping. Workers must check for cancellation between batches or at safe checkpoints.
 
-### 13.3. Timeout
+### 13.3. Timeouts
 
-Đặt timeout cho toàn job, từng task và từng downstream call. Timeout ở client không có nghĩa job đã dừng; API cần cung cấp trạng thái và cơ chế truy vấn job ID.
+Enforce timeouts for the overall job, individual tasks, and downstream calls. Client-side timeouts do not mean jobs stopped; APIs must provide status and job ID query mechanisms.
 
-### 13.4. Retry sau kết quả không rõ
+### 13.4. Retries after uncertain outcomes
 
-Nếu worker mất kết nối sau khi hệ thống đích đã commit nhưng trước khi ghi checkpoint, kết quả có thể không rõ. Dùng idempotency và reconciliation trước khi thực hiện lại.
+If a worker loses connectivity after the target system committed but before recording a checkpoint, the outcome is uncertain. Use idempotency and reconciliation before re-executing.
 
-## 14. Scheduling, recurrence và time boundary
+## 14. Scheduling, recurrence, and time boundaries
 
-Scheduled batch có thể chạy ngoài giờ, lặp không mong muốn hoặc bị thay đổi lịch trái phép.
+Scheduled batches can run off-hours, loop unintentionally, or have schedules tampered with.
 
 ### 14.1. Schedule validation
 
-- Validate cron expression và timezone.
-- Giới hạn recurrence và ngày hết hạn.
-- Kiểm tra job type và target scope.
-- Giới hạn số schedule active.
-- Ghi owner và mục đích.
-- Review thay đổi schedule production.
+- Validate cron expressions and timezones.
+- Bound recurrences and expiration dates.
+- Check job types and target scopes.
+- Limit active schedule counts.
+- Record owners and purposes.
+- Review production schedule modifications.
 
-### 14.2. Timezone và daylight saving
+### 14.2. Timezones and daylight saving
 
-Xác định timezone rõ ràng; không dựa vào timezone mặc định của worker. Với hệ thống đa vùng, ghi timestamp theo chuẩn nhất quán và hiển thị local time rõ ràng.
+Specify timezones explicitly; never rely on worker default timezones. In multi-region systems, record timestamps in a consistent standard and display local times clearly.
 
-### 14.3. Duplicate schedule
+### 14.3. Duplicate schedules
 
-Một job có thể được kích hoạt đồng thời bởi scheduler, event và operator. Dùng deduplication key theo schedule window và job scope. Không giả định cron scheduler luôn chỉ phát một lần.
+A job may be fired simultaneously by schedulers, events, and operators. Use deduplication keys scoped to schedule windows and job scopes. Never assume cron schedulers fire strictly once.
 
-### 14.4. Change window
+### 14.4. Change windows
 
-Với maintenance hoặc production batch, kiểm tra change freeze, business window và dependency. Schedule cần bị vô hiệu hóa hoặc cập nhật khi resource owner hoặc policy thay đổi.
+For maintenance or production batches, enforce change freezes, business windows, and dependencies. Schedules must be disabled or updated when resource owners or policies change.
 
-## 15. Payload, file import và data privacy
+## 15. Payloads, file imports, and data privacy
 
-Batch trigger có thể nhận payload lớn hoặc tham chiếu tới file chứa hàng loạt record.
+Batch triggers may accept large payloads or references to files containing huge record sets.
 
 ### 15.1. Data minimization
 
-Chỉ gửi field cần thiết. Tránh nhúng password, token, private key hoặc dữ liệu cá nhân đầy đủ vào job payload. Ưu tiên reference tới object được kiểm soát và worker lấy dữ liệu qua identity riêng.
+Send only required fields. Avoid embedding passwords, tokens, private keys, or full personal data in job payloads. Prefer references to controlled objects fetched by workers using dedicated identities.
 
-### 15.2. File import
+### 15.2. File imports
 
-Nếu trigger nhận CSV, JSON, spreadsheet hoặc archive:
+If triggers accept CSV, JSON, spreadsheets, or archives:
 
-- Kiểm tra format và schema.
-- Giới hạn file size, row count và column count.
-- Validate encoding, delimiter, formula và nested structure.
-- Không tin filename, extension hoặc MIME do client gửi.
-- Quét và phân tích file trong môi trường phù hợp.
-- Lưu file trong quarantine/private storage.
-- Kiểm tra tenant và owner của từng record.
-- Không thực thi macro, formula hoặc embedded content.
+- Validate formats and schemas.
+- Bound file sizes, row counts, and column counts.
+- Validate encodings, delimiters, formulas, and nested structures.
+- Never trust client-sent filenames, extensions, or MIME types.
+- Scan and parse files in appropriate sandboxes.
+- Store files in quarantine/private storage.
+- Verify tenant and ownership of every record.
+- Never execute macros, formulas, or embedded content.
 
 ### 15.3. Job payload encryption
 
-Dùng TLS cho API/broker và encryption at rest cho job store khi phù hợp. Giới hạn ai có thể peek hoặc export payload. Encryption không thay thế authorization sau khi worker nhận plaintext.
+Use TLS for APIs/brokers and encryption at rest for job stores where appropriate. Restrict who can peek at or export payloads. Encryption does not replace authorization once workers receive plaintext.
 
 ### 15.4. Retention
 
-Job payload, result và error detail có thể chứa dữ liệu nhạy cảm. Đặt retention, redaction và deletion policy. Không lưu payload vô hạn chỉ để thuận tiện debug.
+Job payloads, results, and error details may contain sensitive data. Enforce retention, redaction, and deletion policies. Never store payloads indefinitely merely for debugging convenience.
 
-## 16. Worker isolation và execution security
+## 16. Worker isolation and execution security
 
-Worker thực thi job có thể có quyền đọc/ghi nhiều tài nguyên. Cần harden runtime và giới hạn blast radius.
+Workers executing jobs may hold read/write permissions across many resources. Harden runtimes and bound blast radius.
 
-### 16.1. Identity theo job type
+### 16.1. Per-job-type identities
 
-Tách worker identity theo loại tác vụ và môi trường. Worker gửi email không cần quyền xóa database; worker export không cần quyền thay đổi network policy.
+Separate worker identities by task type and environment. An email-sending worker needs no database delete permissions; an export worker needs no permission to modify network policies.
 
 ### 16.2. Runtime isolation
 
-- Chạy non-root khi có thể.
-- Giới hạn filesystem và writable path.
-- Drop capability không cần.
-- Dùng container/image được phê duyệt.
-- Giới hạn CPU, memory, process và thời gian.
-- Không mount host path, Docker socket hoặc secret không cần.
-- Tách worker production khỏi job untrusted.
+- Run non-root wherever possible.
+- Restrict filesystems and writable paths.
+- Drop unnecessary capabilities.
+- Use approved containers/images.
+- Cap CPU, memory, processes, and runtimes.
+- Never mount host paths, Docker sockets, or unnecessary secrets.
+- Separate production workers from untrusted jobs.
 
 ### 16.3. Network egress
 
-Worker chỉ kết nối tới downstream cần thiết. Hạn chế truy cập metadata endpoint, control plane và mạng nội bộ không liên quan. Dùng egress allowlist hoặc private endpoint theo kiến trúc.
+Workers should connect only to required downstream services. Restrict access to metadata endpoints, control planes, and unrelated internal networks. Use egress allowlists or private endpoints per architecture.
 
-### 16.4. Dynamic code và plugin
+### 16.4. Dynamic code and plugins
 
-Không cho job payload chọn code, script, plugin hoặc image tùy ý. Dùng registry job type và artifact đã ký/được phê duyệt. Nếu hỗ trợ user-defined task, cần sandbox và threat model riêng.
+Never let job payloads choose arbitrary code, scripts, plugins, or images. Use job-type registries and signed/approved artifacts. If supporting user-defined tasks, apply dedicated sandboxes and threat models.
 
-## 17. Observability, audit và job result
+## 17. Observability, auditing, and job results
 
-### 17.1. Audit event
+### 17.1. Audit events
 
-Ghi:
+Record:
 
-- Actor và principal.
-- Trigger source: API, scheduler, event hay manual.
-- Job ID, job type và version.
-- Target scope, tenant và environment.
+- Actor and principal.
+- Trigger source: API, scheduler, event, or manual.
+- Job ID, job type, and version.
+- Target scope, tenant, and environment.
 - Approval/change reference.
-- Payload hash hoặc reference, không nhất thiết lưu payload.
-- Thời điểm tạo, start, finish, cancel và resume.
-- Worker identity và artifact version.
-- Số item thành công/thất bại/skipped.
-- Retry, checkpoint và kết quả cuối.
+- Payload hash or reference, without necessarily storing raw payloads.
+- Creation, start, finish, cancel, and resume timestamps.
+- Worker identity and artifact version.
+- Counts of succeeded/failed/skipped items.
+- Retries, checkpoints, and final outcomes.
 
-### 17.2. Không log secret hoặc dữ liệu đầy đủ
+### 17.2. Do not log secrets or full data
 
-Redact token, password, PII và payload không cần thiết. Job error có thể chứa connection string, request body hoặc record. Không trả raw stack trace hoặc raw exception tới người gọi.
+Redact tokens, passwords, PII, and unnecessary payloads. Job errors may contain connection strings, request bodies, or records. Never return raw stack traces or raw exceptions to callers.
 
 ### 17.3. Monitoring
 
-Theo dõi:
+Monitor:
 
-- Số job trigger theo actor/type/tenant.
-- Queue depth và oldest job age.
-- Job duration, failure ratio và partial failure.
-- Fan-out, concurrency và downstream rate.
-- Retry count và dead-letter count.
-- Cancel/resume/redrive frequency.
-- Resource consumption và cost.
-- Schedule changes và trigger ngoài change window.
+- Triggered job counts by actor/type/tenant.
+- Queue depth and oldest job age.
+- Job durations, failure ratios, and partial failures.
+- Fan-out, concurrency, and downstream rates.
+- Retry counts and dead-letter counts.
+- Cancel/resume/redrive frequencies.
+- Resource consumption and costs.
+- Schedule changes and triggers outside change windows.
 
-### 17.4. Alert
+### 17.4. Alerts
 
-Cảnh báo khi batch vượt scope, job type mới được kích hoạt, số target tăng đột biến, nhiều job cùng tenant, destructive action không có approval hoặc worker identity truy cập resource ngoài baseline.
+Alert when batches exceed scopes, new job types fire, target counts surge, many jobs hit one tenant, destructive actions lack approvals, or worker identities touch out-of-baseline resources.
 
-## 18. Incident response cho Batch trigger
+## 18. Incident response for batch triggers
 
-Khi phát hiện batch bị lạm dụng hoặc chạy sai:
+When batch abuse or erroneous execution is detected:
 
-1. Xác định job ID, trigger actor, scheduler và worker identity.
-2. Tạm dừng schedule hoặc ngăn tạo job mới nếu cần.
-3. Cancel task chưa thực hiện ở checkpoint an toàn.
-4. Bảo toàn audit, job metadata, payload reference và worker log đã redacted.
-5. Xác định target, tenant, record và side effect đã hoàn tất.
-6. Thu hồi token hoặc credential có khả năng bị lộ.
-7. Kiểm tra downstream service, database, queue và external provider.
-8. Đối soát duplicate, partial update và dữ liệu đã export.
-9. Thực hiện compensation hoặc recovery theo runbook.
-10. Xác minh job không còn tiếp tục qua retry/scheduler.
-11. Sửa authorization, target selection, quota hoặc workflow.
-12. Chạy lại kiểm thử trong môi trường kiểm soát và cập nhật alert.
+1. Identify job ID, trigger actor, scheduler, and worker identity.
+2. Pause schedules or block new job creation if needed.
+3. Cancel unstarted tasks at safe checkpoints.
+4. Preserve audits, job metadata, payload references, and redacted worker logs.
+5. Identify affected targets, tenants, records, and completed side effects.
+6. Revoke potentially compromised tokens or credentials.
+7. Inspect downstream services, databases, queues, and external providers.
+8. Reconcile duplicates, partial updates, and exported data.
+9. Execute compensation or recovery per runbooks.
+10. Verify jobs cannot continue via retries/schedulers.
+11. Fix authorization, target selection, quotas, or workflows.
+12. Re-run tests in controlled environments and update alerts.
 
-Không xóa job record hoặc purge queue trước khi giữ đủ bằng chứng cần thiết.
+Never delete job records or purge queues before preserving sufficient evidence.
 
-## 19. Kiểm thử Batch trigger có phạm vi
+## 19. Scoped batch trigger testing
 
-Kiểm thử cần xác định API, job type, tenant, environment, target dataset, worker và giới hạn tải. Dùng dữ liệu thử nghiệm; không tạo batch lớn, gửi thông báo thật hoặc thực hiện destructive action trên production ngoài kế hoạch được phê duyệt.
+Testing must define APIs, job types, tenants, environments, target datasets, workers, and load limits. Use test data; never generate large batches, send real notifications, or execute destructive production actions outside approved plans.
 
-| Nhóm | Trường hợp cần xác minh | Kết quả mong đợi |
+| Category | Scenarios to verify | Expected outcome |
 |---|---|---|
-| Authentication | Caller thiếu/sai token hoặc audience | Bị từ chối |
-| Job authorization | Role không được trigger job type | Bị từ chối |
-| Resource scope | Target ngoài project/tenant/environment | Bị từ chối |
-| Target selection | ID trùng, không tồn tại hoặc đổi owner | Được canonicalize/loại bỏ theo policy |
-| Batch size | Số target vượt ngưỡng | Bị giới hạn hoặc yêu cầu approval |
-| Approval | Destructive/cross-tenant job không có approval | Không được enqueue |
-| Approval binding | Target/parameter thay sau khi duyệt | Approval mất hiệu lực |
-| Job integrity | Sửa job spec sau enqueue | Bị phát hiện hoặc không thể sửa |
-| Queue ACL | Principal không được consume/peek | Bị từ chối |
-| Worker identity | Worker gọi service ngoài scope | Bị chặn |
-| Idempotency | Gửi lại cùng trigger | Không tạo side effect trùng |
-| Concurrency | Nhiều batch chạy đồng thời | Quota/fairness được áp dụng |
-| Retry | Lỗi transient và permanent | Retry đúng policy |
-| Partial failure | Một phần target lỗi | Trạng thái từng item chính xác |
-| Resume | Tiếp tục job sau crash | Không lặp side effect đã hoàn tất |
-| Cancel | Hủy job đang chạy | Dừng tại điểm an toàn, trạng thái rõ |
-| Schedule | Cron/timezone/duplicate trigger | Lịch đúng, không kích hoạt trùng |
-| File import | File sai schema/size/tenant | Bị cách ly hoặc từ chối |
-| Logging | Payload có PII/secret | Được redacted |
-| Audit | Trigger, approve, run, cancel, resume | Actor và kết quả được truy vết |
-| Abuse | Trigger spike hoặc fan-out lớn | Rate/quota/alert hoạt động |
+| Authentication | Caller missing/invalid token or wrong audience | Denied |
+| Job authorization | Role unauthorized to trigger job type | Denied |
+| Resource scope | Targets outside project/tenant/environment | Denied |
+| Target selection | Duplicate, nonexistent, or transferred-owner IDs | Canonicalized/filtered per policy |
+| Batch size | Target count exceeds threshold | Bounded or requires approval |
+| Approval | Destructive/cross-tenant job lacking approval | Not enqueued |
+| Approval binding | Targets/parameters altered after approval | Approval invalidated |
+| Job integrity | Modifying job spec after enqueue | Detected or prevented |
+| Queue ACL | Unauthorized principal consuming/peeking | Denied |
+| Worker identity | Worker calling out-of-scope services | Blocked |
+| Idempotency | Resubmitting identical trigger | No duplicate side effects |
+| Concurrency | Multiple concurrent batches | Quotas/fairness enforced |
+| Retries | Transient vs. permanent errors | Retried per policy |
+| Partial failures | Subset of targets fail | Accurate per-item statuses |
+| Resume | Resuming job after crash | Completed side effects not repeated |
+| Cancel | Cancelling running job | Stops safely with clear status |
+| Schedules | Cron/timezone/duplicate triggers | Accurate timing, no duplicate fires |
+| File imports | Invalid schema/size/tenant file | Quarantined or rejected |
+| Logging | Payloads with PII/secrets | Redacted |
+| Auditing | Trigger, approve, run, cancel, resume | Actor and outcomes traceable |
+| Abuse | Trigger spikes or large fan-outs | Rate/quota/alerts engage |
 
-### 19.1. Kiểm thử sau thay đổi
+### 19.1. Post-change testing
 
-Đánh giá lại khi:
+Re-evaluate when:
 
-- Thêm job type hoặc batch trigger endpoint.
-- Thay target selector, filter hoặc tenant model.
-- Thay worker identity, image hoặc permission.
-- Thay queue, scheduler, orchestrator hoặc retry policy.
-- Thay maximum batch size, concurrency hoặc quota.
-- Thay approval, break-glass hoặc change window.
-- Thay file import, schema hoặc payload format.
-- Thay idempotency, checkpoint, resume hoặc compensation logic.
-- Thay audit, retention, monitoring hoặc alert.
+- Adding job types or batch trigger endpoints.
+- Changing target selectors, filters, or tenant models.
+- Changing worker identities, images, or permissions.
+- Changing queues, schedulers, orchestrators, or retry policies.
+- Changing maximum batch sizes, concurrency, or quotas.
+- Changing approval, break-glass, or change windows.
+- Changing file imports, schemas, or payload formats.
+- Changing idempotency, checkpoints, resumes, or compensation logic.
+- Changing auditing, retention, monitoring, or alerts.
 
-Mỗi phát hiện cần gắn job type, endpoint, actor, target scope, worker identity, policy, bằng chứng và kết quả xác minh lại.
+Link every finding to job type, endpoint, actor, target scope, worker identity, policy, evidence, and re-verification results.
 
-## 20. Ví dụ: Batch trigger cho việc thu hồi session hết hạn
+## 20. Example: batch trigger for revoking expired sessions
 
-Một nền tảng cần thu hồi session của người dùng theo chính sách bảo mật. Operations API nhận yêu cầu, tạo job và worker thực hiện revoke trên session store.
+A platform must revoke user sessions per security policy. An Operations API accepts requests, creates a job, and workers execute revocations against the session store.
 
-### 20.1. Thiết kế có rủi ro
+### 20.1. Risky design
 
-- API cho caller gửi `all=true` hoặc danh sách user ID tùy ý.
-- Chỉ kiểm tra role chung `operator`.
-- Job runner dùng credential quản trị session store.
-- Không có preview số lượng session.
-- Trigger có thể gửi lặp và tạo nhiều job.
-- Worker retry sau timeout mà không kiểm tra trạng thái đã revoke.
-- Không lưu trạng thái từng item.
-- Log chứa token/session identifier đầy đủ.
+- API lets callers pass `all=true` or arbitrary user ID lists.
+- Checks only the generic `operator` role.
+- Job runner uses session store admin credentials.
+- No preview of affected session counts.
+- Retrying triggers spawns duplicate jobs.
+- Workers retry after timeouts without checking revocation state.
+- No per-item status tracking.
+- Logs record full tokens/session identifiers.
 
-Các lỗi này có thể thu hồi session của tenant khác, tạo tải lớn hoặc làm lộ credential.
+These flaws can revoke other tenants' sessions, cause heavy load, or leak credentials.
 
-### 20.2. Thiết kế an toàn hơn
+### 20.2. Safer design
 
-- Caller được xác thực mạnh và có quyền trên tenant/service cụ thể.
-- Server resolve target theo policy, không tin tenant ID từ request.
-- Job có scope snapshot, số lượng target và expiry.
-- Batch vượt ngưỡng hoặc ảnh hưởng nhiều tenant cần approval.
-- Job spec bất biến sau khi được phê duyệt.
-- Worker identity chỉ có quyền revoke session trong phạm vi cần thiết.
-- Dùng idempotency key theo session và job.
-- Worker lưu trạng thái từng item và checkpoint.
-- Concurrency, rate và retry budget được giới hạn.
-- Audit ghi actor, target count, worker identity và kết quả; session token được redacted.
+- Callers authenticate strongly and hold permissions for specific tenants/services.
+- Server resolves targets per policy, never trusting request-supplied tenant IDs.
+- Jobs capture scope snapshots, target counts, and expirations.
+- Batches exceeding thresholds or spanning multiple tenants require approval.
+- Job specs are immutable once approved.
+- Worker identities hold permissions strictly to revoke sessions within required scope.
+- Idempotency keys bind to session and job.
+- Workers record per-item statuses and checkpoints.
+- Concurrency, rates, and retry budgets are capped.
+- Audits record actor, target count, worker identity, and outcome; session tokens are redacted.
 
-### 20.3. Luồng tham khảo
+### 20.3. Reference flow
 
 ~~~text
 Operator request
@@ -677,67 +677,66 @@ Revoke + record per-item result
 Audit + reconcile + report
 ~~~
 
-### 20.4. Kiểm soát theo lớp
+### 20.4. Layered controls
 
-| Lớp | Kiểm soát |
+| Layer | Controls |
 |---|---|
-| Identity | Operator MFA và scheduler identity riêng |
-| API | Schema validation và job type allowlist |
-| Authorization | Tenant/resource scope và action permission |
-| Approval | Threshold, target snapshot và expiry |
-| Queue | ACL, encryption và message integrity |
-| Worker | Identity tối thiểu và runtime isolation |
-| Execution | Idempotency, checkpoint, quota và cancellation |
-| Operations | Audit, alert, reconciliation và incident response |
+| Identity | Operator MFA and dedicated scheduler identities |
+| API | Schema validation and job-type allowlists |
+| Authorization | Tenant/resource scoping and action permissions |
+| Approval | Thresholds, target snapshots, and expirations |
+| Queue | ACLs, encryption, and message integrity |
+| Worker | Minimal identities and runtime isolation |
+| Execution | Idempotency, checkpoints, quotas, and cancellation |
+| Operations | Auditing, alerts, reconciliation, and incident response |
 
-## 21. Sai lầm thường gặp
+## 21. Common mistakes
 
-- **Chỉ xác thực quyền gọi endpoint:** không kiểm tra quyền trên từng target.
-- **Tin danh sách ID hoặc tenant do client gửi:** có thể tạo cross-tenant operation.
-- **Cho phép wildcard/all:** một request có thể ảnh hưởng toàn hệ thống.
-- **Không preview phạm vi:** operator không thấy số lượng và tác động thực tế.
-- **Approval chỉ gắn job ID:** payload hoặc target có thể bị đổi sau khi duyệt.
-- **Dùng identity của operator cho worker:** quyền người gọi bị kéo dài và mở rộng.
-- **Không tách scheduler identity:** lịch tự động có thể tạo job với quyền quá rộng.
-- **Retry không idempotent:** side effect có thể lặp.
-- **Không lưu trạng thái từng item:** khó resume và đối soát partial failure.
-- **Cancel được hiểu là rollback:** task đã hoàn tất có thể không thể đảo ngược.
-- **Không giới hạn fan-out:** downstream có thể quá tải.
-- **Không có tenant fairness:** một tenant chiếm worker pool.
-- **Tin exactly-once của broker:** external side effect vẫn có thể bị lặp.
-- **Cho job chọn script/image tùy ý:** tạo đường thực thi code không kiểm soát.
-- **Log payload đầy đủ:** có thể lộ PII, token và dữ liệu nghiệp vụ.
-- **Không bảo vệ schedule:** trigger có thể bị sửa để chạy ngoài dự kiến.
-- **Không xác minh quyền lúc thực thi:** job có thể tiếp tục sau khi quyền bị thu hồi.
+- **Authorizing only endpoint access:** skipping per-target authorization checks.
+- **Trusting client-sent ID lists or tenants:** enables cross-tenant operations.
+- **Permitting wildcard/`all`:** one request can impact the entire system.
+- **Skipping scope previews:** operators cannot see actual target counts and impacts.
+- **Binding approvals solely to job IDs:** payloads or targets can swap post-approval.
+- **Running workers under operator identities:** prolongs and widens caller privileges.
+- **Not separating scheduler identities:** automated schedules create overly privileged jobs.
+- **Non-idempotent retries:** duplicate side effects occur.
+- **Not storing per-item statuses:** hinders resuming and reconciling partial failures.
+- **Treating cancellation as rollback:** completed tasks may be irreversible.
+- **Not bounding fan-out:** downstream services get overloaded.
+- **Lacking tenant fairness:** one tenant starves worker pools.
+- **Trusting broker exactly-once delivery:** external side effects can still repeat.
+- **Letting jobs pick arbitrary scripts/images:** creates uncontrolled code execution paths.
+- **Logging full payloads:** leaks PII, tokens, and business data.
+- **Not protecting schedules:** triggers can be altered to fire unexpectedly.
+- **Not rechecking permissions at execution:** jobs may proceed after privilege revocation.
 
-## 22. Checklist rà soát Batch trigger
+## 22. Batch trigger review checklist
 
-- [ ] Tất cả batch trigger API, scheduler, event rule và manual trigger được inventory.
-- [ ] Mỗi job type có owner, purpose, version và data classification.
-- [ ] Human, service và scheduler identity được tách riêng.
-- [ ] Authentication kiểm tra issuer, audience, expiry và scope.
-- [ ] Authorization kiểm tra action, resource, tenant và environment.
-- [ ] Target được resolve/canonicalize phía server; không tin wildcard hoặc ID từ client.
-- [ ] Có maximum batch size, fan-out, concurrency, runtime và cost limit.
-- [ ] Preview/dry run hiển thị target count và impact.
-- [ ] Approval gắn với job type, target snapshot, parameter và expiry.
-- [ ] Job spec bất biến sau approval/enqueue.
-- [ ] Queue, scheduler và orchestrator có ACL/RBAC và audit.
-- [ ] Worker identity least privilege theo job type và target scope.
-- [ ] Worker runtime, image, filesystem và egress được harden.
-- [ ] Job payload được validate, giới hạn size và không chứa secret không cần thiết.
-- [ ] File import có quarantine, schema validation và tenant check.
-- [ ] Idempotency/deduplication bảo vệ side effect khỏi duplicate.
-- [ ] Checkpoint và per-item status hỗ trợ resume/partial failure.
-- [ ] Retry, timeout, cancellation và compensation có semantics rõ.
-- [ ] Schedule có owner, timezone, expiry và duplicate protection.
-- [ ] Job output, log và export có redaction, access control và retention.
-- [ ] Có alert cho trigger spike, fan-out, backlog, retry và privileged action.
-- [ ] Audit ghi actor, job, target, approval, worker và kết quả.
-- [ ] Có runbook dừng job, revoke credential, reconcile và recover.
-- [ ] Kiểm thử được thực hiện trong phạm vi phê duyệt và sau thay đổi.
+- [ ] All batch trigger APIs, schedulers, event rules, and manual triggers are inventoried.
+- [ ] Every job type has an owner, purpose, version, and data classification.
+- [ ] Human, service, and scheduler identities are separated.
+- [ ] Authentication checks issuer, audience, expiry, and scope.
+- [ ] Authorization checks action, resource, tenant, and environment.
+- [ ] Targets are resolved/canonicalized server-side; wildcards or unverified client IDs are rejected.
+- [ ] Maximum batch size, fan-out, concurrency, runtime, and cost limits exist.
+- [ ] Previews/dry runs display target counts and impact.
+- [ ] Approvals bind to job type, target snapshot, parameters, and expiry.
+- [ ] Job specs are immutable after approval/enqueueing.
+- [ ] Queues, schedulers, and orchestrators enforce ACLs/RBAC and auditing.
+- [ ] Worker identities follow least privilege by job type and target scope.
+- [ ] Worker runtimes, images, filesystems, and egress are hardened.
+- [ ] Job payloads are validated, size-bounded, and free of unnecessary secrets.
+- [ ] File imports enforce quarantine, schema validation, and tenant checks.
+- [ ] Idempotency/deduplication protects side effects from duplicates.
+- [ ] Checkpoints and per-item statuses support resume/partial failures.
+- [ ] Retries, timeouts, cancellations, and compensation have clear semantics.
+- [ ] Schedules have owners, timezones, expirations, and duplicate protection.
+- [ ] Job outputs, logs, and exports enforce redaction, access controls, and retention.
+- [ ] Alerts exist for trigger spikes, fan-outs, backlogs, retries, and privileged actions.
+- [ ] Audits record actor, job, target, approval, worker, and outcome.
+- [ ] Runbooks exist to halt jobs, revoke credentials, reconcile, and recover.
+- [ ] Testing runs within approved scope and after changes.
 
-## Kết luận
+## Conclusion
 
-Batch trigger mở ra khả năng thực hiện tác vụ trên nhiều tài nguyên bằng một yêu cầu, vì vậy sai sót về authorization, target selection hoặc execution control có thể khuếch đại thành sự cố diện rộng. Bảo vệ cần bắt đầu từ inventory job type, identity riêng cho người và automation, kiểm tra quyền trên từng target, preview phạm vi và approval gắn với job spec bất biến. Queue, scheduler và worker phải có ACL, least privilege, quota, idempotency, checkpoint và audit. Khi partial failure, retry, cancel và resume được thiết kế rõ, tổ chức có thể vận hành batch an toàn mà vẫn kiểm soát được tác động, dữ liệu và khả năng phục hồi.
-
+Batch triggers unlock the ability to operate on many resources from a single request, meaning errors in authorization, target selection, or execution control can amplify into widespread incidents. Protection starts with inventorying job types, separate identities for humans and automation, per-target permission checks, scope previews, and approvals bound to immutable job specs. Queues, schedulers, and workers require ACLs, least privilege, quotas, idempotency, checkpoints, and auditing. When partial failures, retries, cancellations, and resumes are cleanly designed, organizations can run batches safely while maintaining control over impact, data, and recoverability.

@@ -1,73 +1,73 @@
-# Quy tắc reuse trong chính sách mật khẩu
+# Reuse rules in password policy
 
-## 1. Reuse là gì và vì sao cần chính sách?
+## 1. What is reuse and why is a policy needed?
 
-**Password reuse** là việc dùng lại một mật khẩu đã sử dụng trước đó, hoặc sử dụng cùng một mật khẩu cho nhiều tài khoản/dịch vụ. Trong chương **Chính sách mật khẩu** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, bài này tập trung vào cách nhận diện và xử lý reuse mà **không lưu mật khẩu rõ**, không biến lịch sử mật khẩu thành kho dữ liệu dễ bị khai thác.
+**Password reuse** is the practice of reusing a previously used password, or using the same password across multiple accounts/services. Within the **Password Policy** chapter of module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, this lesson focuses on how to detect and handle reuse **without storing plaintext passwords** and without turning password history into an easily exploitable data store.
 
-Mục tiêu chung của module là nắm cách lưu và xác minh mật khẩu trước nguy cơ **dò đoán ngoại tuyến**, phân biệt password hashing với mã hóa thông thường, so sánh Argon2id, bcrypt, scrypt, PBKDF2; thực hành salt, chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập. Quy tắc reuse bổ sung một lớp **chính sách vòng đời mật khẩu**: mật khẩu được lưu an toàn vẫn có thể gây rủi ro nếu đã từng bị lộ hoặc đã được dùng ở nhiều nơi.
+The overall goal of the module is to master storing and verifying passwords against **offline guessing**, distinguishing password hashing from general-purpose encryption, comparing Argon2id, bcrypt, scrypt, and PBKDF2; practicing salts, computation cost, hash upgrades, and protecting sign-in flows. Reuse rules add a **password lifecycle policy** layer: even a securely stored password poses risk if it was previously exposed or shared across multiple sites.
 
-Ví dụ:
+Examples:
 
-- Người dùng có mật khẩu cũ `Demo-phrase-2025!`, đổi sang `Demo-phrase-2026!`, rồi muốn đổi về đúng `Demo-phrase-2025!`. Nếu tổ chức có chính sách không dùng lại **5 mật khẩu gần nhất**, hệ thống cần xác định mật khẩu mới **khớp một verifier lịch sử** hay không.
-- Một người dùng chọn cùng một mật khẩu cho email cá nhân và tài khoản làm việc. Nếu dịch vụ email bị lộ, kẻ tấn công có thể thử cặp tên đăng nhập/mật khẩu đó vào ứng dụng khác (*credential stuffing*). **Máy chủ của ứng dụng làm việc không có quyền đọc mật khẩu ở dịch vụ email**, nên không thể chứng minh tính duy nhất xuyên dịch vụ chỉ bằng lịch sử nội bộ.
-- Hai lần hash cùng một mật khẩu với salt ngẫu nhiên sẽ cho **chuỗi verifier khác nhau**. Vì vậy, câu lệnh `new_hash == old_hash` không phải phép kiểm tra reuse đáng tin.
+- A user had an old password `Demo-phrase-2025!`, changed to `Demo-phrase-2026!`, and later wants to revert to `Demo-phrase-2025!`. If the organization's policy disallows reusing the **last 5 passwords**, the system needs to determine whether the new password **matches a historical verifier**.
+- A user picks the same password for personal email and a work account. If the email service suffers a breach, attackers can try that username/password pair against other apps (*credential stuffing*). **The work application's server has no right to read passwords at the email service**, so cross-service uniqueness cannot be proved from internal history alone.
+- Hashing the same password twice with random salts produces **different verifier strings**. Therefore, checking `new_hash == old_hash` is not a reliable reuse check.
 
-> **Nguyên tắc trung tâm:** Để kiểm tra một mật khẩu mới có trùng mật khẩu cũ hay không, hãy dùng **API verify của password KDF trên bản hash cũ** với mật khẩu ứng viên, thay vì lưu mật khẩu rõ, bỏ salt hoặc tạo hash mới rồi so chuỗi.
+> **Core principle:** To check whether a new password matches an old password, use the **password KDF's verify API on stored historical hashes** with the candidate password, rather than storing plaintext, omitting salts, or hashing anew and comparing strings.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **reuse trong cùng tài khoản**, **reuse giữa tài khoản/dịch vụ**, và **mật khẩu có trong corpus bị lộ**.
-2. Giải thích vì sao password hash có salt không thể được so sánh trực tiếp để xác định hai mật khẩu giống nhau.
-3. Thiết kế **password history** có giới hạn, lưu trọn verifier kèm thuật toán/salt/cost và kiểm tra bằng KDF thích hợp.
-4. Tích hợp quy tắc reuse vào **đổi mật khẩu**, **reset mật khẩu**, **tạo tài khoản** và xử lý sự cố thông tin xác thực.
-5. Nhận diện trade-off giữa lịch sử, bảo mật dữ liệu, độ trễ KDF, Unicode, bcrypt legacy, giao dịch đồng thời và tài khoản bị khóa.
-6. Viết và kiểm thử một policy không cho dùng lại mật khẩu cũ, đồng thời bảo vệ thông báo lỗi, audit và tính riêng tư.
+1. Distinguish **same-account reuse**, **cross-account/cross-service reuse**, and **passwords present in breached corpora**.
+2. Explain why salted password hashes cannot be compared directly to determine whether two passwords are equal.
+3. Design a bounded **password history**, storing complete verifiers with algorithm/salt/cost and verifying with the appropriate KDF.
+4. Integrate reuse rules into **password change**, **password reset**, **account creation**, and credential incident handling.
+5. Identify trade-offs across history depth, data security, KDF latency, Unicode, legacy bcrypt, concurrent transactions, and locked accounts.
+6. Implement and test a policy preventing reuse of old passwords while protecting error messages, auditing, and privacy.
 
-## 2. Ba khái niệm thường bị gộp làm một
+## 2. Three concepts often conflated into one
 
-| Khái niệm | Ví dụ | Có thể xác minh bằng dữ liệu gì? | Kết luận nên có |
+| Concept | Example | What data can verify it? | Appropriate conclusion |
 | --- | --- | --- | --- |
-| **Reuse hiện tại** | Người dùng đổi mật khẩu thành **đúng mật khẩu đang dùng** | Current password verifier của tài khoản | Có thể từ chối và yêu cầu lựa chọn khác |
-| **Reuse lịch sử trong cùng tài khoản** | Mật khẩu ứng viên trùng một mật khẩu đã từng dùng | Những password verifier trước đây được giữ theo chính sách | Có thể từ chối trong phạm vi lịch sử còn lưu |
-| **Reuse xuyên dịch vụ/tài khoản** | Mật khẩu ngân hàng giống mật khẩu email | Không thể kiểm tra phổ quát chỉ bằng DB của một dịch vụ | Hướng dẫn dùng password manager và mật khẩu duy nhất cho mỗi dịch vụ |
-| **Mật khẩu đã bị lộ** | Mật khẩu xuất hiện trong một tập dữ liệu rò rỉ công khai | Breached-password corpus / blocklist theo cơ chế riêng tư | Nên chặn khi chọn mật khẩu mới |
-| **Mật khẩu giống nhau về mẫu** | `P@ss-2025` rồi `P@ss-2026` | Cần thông tin bổ sung; không suy chắc từ salted verifier | Tránh giải pháp dựa trên lưu mật khẩu rõ hoặc heuristic gây hại |
+| **Current reuse** | User changes password to the **exact current password** | Account's current password verifier | Can reject and ask for a different choice |
+| **Same-account historical reuse** | Candidate password matches a previously used password | Retained previous password verifiers per policy | Can reject within the scope of retained history |
+| **Cross-service/account reuse** | Banking password matches email password | Cannot be universally checked using only one service's DB | Encourage using a password manager and a unique password per service |
+| **Breached password** | Password appears in a public data leak | Breached-password corpus / blocklist via privacy-preserving lookup | Should block when choosing new passwords |
+| **Pattern-similar passwords** | `P@ss-2025` then `P@ss-2026` | Requires additional info; cannot be reliably inferred from salted verifiers | Avoid solutions relying on plaintext storage or harmful heuristics |
 
-**Password history** giải quyết **một phần của bài toán reuse**: nó có thể chứng minh một ứng viên trùng password đã lưu trong lịch sử được giữ lại, nhưng **không chứng minh** ứng viên chưa từng được dùng trước đó nếu bản ghi đã hết retention, hoặc ứng viên chưa từng được dùng ở dịch vụ khác.
+**Password history** solves **one part of the reuse problem**: it can prove a candidate matches a password retained in history, but **cannot prove** a candidate was never used before if older records passed retention, or was never used at another service.
 
-Tương tự, kiểm tra mật khẩu có nằm trong danh sách bị lộ chỉ cho biết **mật khẩu đó đã xuất hiện trong tập dữ liệu đang tra**. Một mật khẩu không nằm trong corpus vẫn có thể đã bị lộ nơi khác, dùng ở dịch vụ khác hoặc quá dễ đoán.
+Similarly, checking whether a password appears in a breached list only shows **whether that password appeared in the queried dataset**. A password absent from the corpus may still have leaked elsewhere, been reused on another site, or be too guessable.
 
-## 3. Quy tắc reuse tốt cần đạt mục tiêu nào?
+## 3. What goals should a good reuse rule achieve?
 
-Một chính sách hữu ích phải **giảm rủi ro** nhưng không ép người dùng vào hành vi tệ hơn như chọn mật khẩu ngắn, thêm số cuối hoặc ghi mật khẩu ra giấy vì bị bắt thay đổi liên tục.
+A useful policy must **reduce risk** without pushing users toward worse behavior—such as choosing short passwords, appending trailing digits, or writing passwords on paper due to constant forced changes.
 
-### 3.1. Mục tiêu bảo mật
+### 3.1. Security objectives
 
-- Ngăn người dùng **đổi về mật khẩu hiện tại hoặc một số mật khẩu đã dùng gần đây**, nếu chính sách/threat model cần.
-- Khi mật khẩu có khả năng bị lộ, yêu cầu **mật khẩu mới thực sự khác** và không thuộc blocklist mật khẩu bị xâm phạm.
-- Tránh việc người dùng lách chính sách qua **đổi qua đổi lại nhiều lần** trong thời gian ngắn, nhưng không xây chu kỳ bắt đổi mật khẩu vô lý.
-- Bảo đảm dữ liệu lịch sử **không dễ đoán ngoại tuyến hơn** dữ liệu password hash hiện tại chỉ vì thiết kế lưu trữ.
-- Không tiết lộ mật khẩu cũ, vị trí trong lịch sử hoặc trạng thái tài khoản qua giao diện công khai.
+- Prevent users from **changing back to the current or recently used passwords**, where required by policy/threat model.
+- When a password is likely compromised, require a **genuinely different new password** that is not on the breached-password blocklist.
+- Prevent bypassing policy through **rapid back-and-forth changes** in a short window, without building senseless forced-rotation schedules.
+- Ensure historical data is **no easier to guess offline than current password hashes** due to storage design.
+- Never expose old passwords, history positions, or account existence via public interfaces.
 
-### 3.2. Điều gì không nên bị xem là quy tắc bắt buộc?
+### 3.2. What should not be treated as a mandatory rule?
 
-Không có một số `N` mật khẩu lịch sử hay thời gian đổi mật khẩu áp dụng đúng cho mọi sản phẩm. Ví dụ tổ chức chọn **5 mật khẩu trước đó** là một **tham số chính sách minh họa**; việc dùng 5, 10, số khác hoặc không lưu password history phải dựa trên threat model, yêu cầu tổ chức, chi phí bảo vệ dữ liệu và trải nghiệm.
+There is no single history count `N` or rotation period that fits every product. An example where an organization keeps **5 previous passwords** is an **illustrative policy parameter**; choosing 5, 10, another number, or no password history must be based on threat model, organizational requirements, data protection cost, and UX.
 
-Đặc biệt, **không nên bắt người dùng đổi mật khẩu theo chu kỳ cố định khi không có bằng chứng mật khẩu đã bị xâm phạm**, trừ khi có ràng buộc đặc thù thực sự áp dụng. Hướng dẫn xác thực hiện đại ưu tiên mật khẩu/passphrase đủ dài, blocklist mật khẩu lộ, bảo vệ đăng nhập và **đổi mật khẩu khi có dấu hiệu compromise**, thay vì ép đổi định kỳ rồi khiến người dùng chọn các biến thể dễ đoán.
+In particular, **do not force users to change passwords on a fixed schedule without evidence of compromise**, unless a specific binding constraint genuinely applies. Modern authentication guidance prioritizes sufficiently long passwords/passphrases, breached-password blocklists, login protections, and **changing passwords upon signs of compromise**, rather than scheduled rotation that drives predictable variations.
 
-### 3.3. Password history không đồng nghĩa password rotation
+### 3.3. Password history does not mean password rotation
 
-**History rule:** “Khi một người dùng **đã cần đổi** mật khẩu, mật khẩu mới không được trùng với những mật khẩu gần đây theo chính sách.”
+**History rule:** "When a user **already needs to change** a password, the new password must not match recent ones per policy."
 
-**Periodic rotation:** “Cứ sau 30/60/90 ngày phải đổi mật khẩu dù không có rủi ro.”
+**Periodic rotation:** "Passwords must be changed every 30/60/90 days regardless of risk."
 
-Đây là **hai quyết định độc lập**. Có thể có password history để bảo vệ quá trình reset sau sự cố mà **không** ép người dùng thay mật khẩu theo lịch. Đừng lấy lý do có history rồi suy ra phải có periodic rotation.
+These are **two independent decisions**. You can maintain password history to protect post-incident resets **without** forcing scheduled password changes. Never infer that having history requires periodic rotation.
 
-## 4. Vì sao không được so sánh hai password hash bằng chuỗi?
+## 4. Why must two password hashes not be compared as strings?
 
-Giả sử tạo hai bản hash từ cùng mật khẩu `example-passphrase` với Argon2id:
+Suppose two hashes are generated from the same password `example-passphrase` using Argon2id:
 
 ```text
 Password A: "example-passphrase"
@@ -78,52 +78,52 @@ Password B: "example-passphrase"
 salt_B:      random_bytes_B
 hash_B:      Argon2id(password_B, salt_B, m/t/p)
 
-salt_A != salt_B  =>  hash_A thường != hash_B
+salt_A != salt_B  =>  hash_A normally != hash_B
 ```
 
-Đây là đặc tính **mong muốn** của salt. Nếu hai tài khoản có cùng mật khẩu hoặc người dùng vô tình đặt lại một mật khẩu y hệt, các bản hash được sinh bằng salt khác nhau nên thường **không có chuỗi giống nhau**. Việc nhìn hai chuỗi `$argon2id$...` khác nhau không chứng minh mật khẩu khác nhau.
+This is a **desired** property of salting. If two accounts share a password or a user happens to set an identical password again, hashes generated with distinct salts will normally **have different strings**. Seeing two different `$argon2id$...` strings does not prove the passwords differ.
 
-**Cách kiểm tra đúng:**
+**The right way to check:**
 
-1. Lấy **mật khẩu ứng viên đang được người dùng nhập** trong một thao tác đổi/reset hợp lệ.
-2. Đọc bản verifier của mật khẩu hiện tại và một số verifier lịch sử (nếu chính sách giữ).
-3. Với **từng verifier**, dùng đúng thư viện password KDF để `verify(stored_hash, candidate)`; thư viện đọc salt và tham số trong verifier.
-4. Nếu **bất kỳ** phép verify nào thành công, ứng viên **trùng mật khẩu đã dùng** trong tập lịch sử đang kiểm tra.
-5. Nếu không trùng và vượt các kiểm tra khác, tạo **password hash mới với salt ngẫu nhiên mới**, cập nhật DB theo giao dịch có kiểm soát.
+1. Take the **candidate password entered by the user** during an authorized change/reset operation.
+2. Read the current password verifier and retained historical verifiers (if policy keeps history).
+3. For **each verifier**, invoke the matching password KDF library's `verify(stored_hash, candidate)`; the library parses the salt and parameters embedded in the verifier.
+4. If **any** verification succeeds, the candidate **reuses a previously used password** within the checked history window.
+5. If there is no match and other checks pass, generate a **new password hash with a fresh random salt**, and update the DB under a controlled transaction.
 
-Không chuyển bản hash cũ thành bản hash mới chỉ bằng cách sửa số vòng, sửa `m/t/p`, thay prefix hoặc “băm tiếp hash”. Muốn tạo verifier của mật khẩu mới, phải hash chính **mật khẩu ứng viên** bằng policy hiện hành. Muốn chứng minh trùng mật khẩu cũ, dùng **verify theo thông số cũ**.
+Never convert an old hash into a new hash simply by editing round counts, modifying `m/t/p`, swapping prefixes, or "re-hashing the hash". To create a new password's verifier, hash the **candidate password** under current policy. To check against an old password, use **verification with the old parameters**.
 
-### 4.1. Ví dụ các định dạng lịch sử khác nhau
+### 4.1. Examples of differing historical formats
 
-| Verifier đã lưu | Metadata phải đọc | Cách xác minh ứng viên | Lưu ý |
+| Stored verifier | Metadata to read | How to verify candidate | Notes |
 | --- | --- | --- | --- |
-| Argon2id PHC string | Version, `m` (KiB), `t`, `p`, salt, digest | API `verify` Argon2id | Không áp cost mới vào hash cũ |
-| bcrypt `$2b$...` | Prefix, cost, salt, digest | `bcrypt.checkpw` với byte đầu vào đúng chuẩn lịch sử | Legacy giới hạn **72 byte**, cần kiểm thử |
-| scrypt | `N`, `r`, `p`, salt, derived key, encoding theo format | Verifier scrypt đúng thư viện | `N` và `log2(N)` là hai cách biểu diễn khác |
-| PBKDF2-HMAC-SHA-256 | PRF, iterations, salt, derived key | Dẫn xuất đúng tham số rồi so bằng primitive an toàn | Không dùng iterations mặc định mới để verify bản cũ |
+| Argon2id PHC string | Version, `m` (KiB), `t`, `p`, salt, digest | Argon2id `verify` API | Do not apply new costs to old hashes |
+| bcrypt `$2b$...` | Prefix, cost, salt, digest | `bcrypt.checkpw` with historically accurate input bytes | Legacy **72-byte** limit; requires testing |
+| scrypt | `N`, `r`, `p`, salt, derived key, format encoding | Matching scrypt library verifier | `N` and `log2(N)` are two different representations |
+| PBKDF2-HMAC-SHA-256 | PRF, iterations, salt, derived key | Derive with exact stored params and compare via constant-time primitive | Do not use new default iterations to verify old records |
 
-Với một history trộn nhiều thuật toán, phải có **registry verifier legacy được duyệt**; không tự đoán thuật toán chỉ từ độ dài chuỗi hoặc thử hàng loạt hàm hash nhanh. Nếu gặp verifier lỗi hoặc không hỗ trợ, không được âm thầm coi như “không trùng” rồi cho qua quy tắc; cần có chính sách fail-closed, hỗ trợ hoặc recovery phù hợp.
+For histories mixing multiple algorithms, maintain an **approved legacy verifier registry**; do not guess algorithms solely from string length or try fast hashes sequentially. When encountering corrupted or unsupported verifiers, do not silently treat them as "not reused" and bypass the rule; define fail-closed, support, or recovery handling.
 
-## 5. Lưu những gì trong password history?
+## 5. What should be stored in password history?
 
-Nếu tổ chức chọn lưu lịch sử, **đơn vị lưu trữ là verifier đã được hash an toàn**, không phải mật khẩu rõ và không phải mã hóa Base64 của mật khẩu. Có thể thiết kế đơn giản như:
+If an organization chooses to retain history, **the storage unit is the securely hashed verifier**, never plaintext or Base64-encoded passwords. A straightforward design looks like:
 
 ```text
 users
   id
-  password_hash              <-- verifier hiện tại
+  password_hash              <-- current verifier
   credential_version
   password_changed_at
 
 password_history
   user_id
   sequence_no
-  encoded_verifier           <-- verifier trước đây, gồm salt/cost/algorithm
+  encoded_verifier           <-- previous verifier, including salt/cost/algorithm
   superseded_at
   policy_version
 ```
 
-### 5.1. Schema SQL minh họa
+### 5.1. Illustrative SQL schema
 
 ```sql
 CREATE TABLE users (
@@ -144,74 +144,74 @@ CREATE TABLE password_history (
 );
 ```
 
-Đây là **schema tham khảo**, không phải migration chạy sẵn. Loại timestamp, khóa ngoại, index, transaction isolation, mã hóa lưu trữ và cách giữ lịch sử sẽ khác giữa các DB. Một ứng dụng có thể chọn bảng lịch sử riêng hoặc cấu trúc khác, nhưng phải giữ **thuật toán, salt, cost, digest** đủ để verify lại.
+This is a **reference schema**, not a ready-to-run migration. Timestamp types, foreign keys, indexes, transaction isolation, encryption at rest, and retention mechanisms vary across databases. An application may choose a separate history table or another structure, but must retain **algorithm, salt, cost, and digest** sufficient for verification.
 
-### 5.2. Quy tắc quản lý vòng đời history
+### 5.2. History lifecycle management rules
 
-- **Bản ghi hiện tại** luôn được kiểm tra cùng history; nếu chỉ kiểm tra 5 bản cũ mà bỏ current verifier, người dùng vẫn có thể gửi mật khẩu đang dùng làm “mật khẩu mới”.
-- Nếu chọn `HISTORY_LIMIT = 5`, hãy ghi rõ đây là **5 verifier cũ cộng 1 verifier hiện tại** hay tổng cộng 5; tránh lệch một (*off-by-one*).
-- Khi đổi thành công, đưa verifier cũ vào history, ghi verifier mới là current và **cắt lịch sử vượt giới hạn** theo cùng quy tắc giao dịch.
-- Không giữ mọi mật khẩu cũ **vô thời hạn** nếu chính sách chỉ cần số lượng/retention giới hạn.
-- Mỗi verifier lịch sử là dữ liệu nhạy cảm: nó có thể bị đánh cắp và bị thử offline. Dù đã hết hiệu lực tại hệ thống này, mật khẩu đó có thể **vẫn được người dùng tái sử dụng ở nơi khác**.
-- Bảo vệ history bằng quyền đọc tối thiểu, mã hóa at rest khi phù hợp, sao lưu/retention rõ ràng, audit truy cập và không in verifier vào log.
-- Không cung cấp endpoint cho người dùng hoặc quản trị viên xem **danh sách các mật khẩu cũ**; chỉ có thể thông báo một ứng viên không đạt chính sách.
+- The **current record** is always checked alongside history; checking only 5 older records while skipping the current verifier lets a user submit their active password as the "new password".
+- If `HISTORY_LIMIT = 5` is chosen, document clearly whether that means **5 old verifiers plus 1 current verifier** or 5 total, avoiding *off-by-one* bugs.
+- Upon a successful change, move the old verifier into history, store the new verifier as current, and **prune excess history** under the same transactional rules.
+- Do not retain all old passwords **indefinitely** when policy only requires a bounded count or retention window.
+- Every historical verifier is sensitive data: it can be stolen and guessed offline. Even though retired on this system, the password may **still be reused elsewhere by the user**.
+- Protect history with least-privilege read access, encryption at rest where appropriate, explicit backup/retention policies, access auditing, and never print verifiers in logs.
+- Never provide an endpoint allowing users or admins to view **lists of old passwords**; only report that a candidate fails policy.
 
-**Trade-off quan trọng:** lưu nhiều verifier lịch sử làm tăng lượng vật liệu mật mã mà kẻ tấn công có thể lấy được nếu DB bị lộ. **Chính sách chống reuse phải cân bằng lợi ích kiểm tra với nguy cơ lưu trữ và chi phí vận hành**, không giả định “càng giữ nhiều hash càng an toàn”.
+**Critical trade-off:** storing many historical verifiers increases the cryptographic material attackers gain if the DB leaks. **Anti-reuse policies must balance verification benefits against storage exposure and operational cost**, rather than assuming "keeping more hashes is always safer".
 
-### 5.3. History có thể dùng KDF/cost đời cũ
+### 5.3. History may contain legacy KDFs/costs
 
-Một tài khoản có thể hiện dùng Argon2id tốt, nhưng history vẫn chứa bcrypt cost thấp hoặc PBKDF2 ít vòng. Dù những mật khẩu đó không còn dùng ở hệ thống, chúng **vẫn là bề mặt dò đoán ngoại tuyến** nếu DB bị sao chép.
+An account may currently use strong Argon2id while its history still holds low-cost bcrypt or low-iteration PBKDF2. Even though no longer used for login, those records **remain an offline guessing surface** if the DB is copied.
 
-Khi thiết kế retention, cần đánh giá mức độ yếu của các verifier cũ. **Không tự sửa cost trong chuỗi** để “nâng cấp”; muốn rehash một mật khẩu cũ phải biết mật khẩu cũ, điều mà hệ thống không nên lưu. Nếu không thể nâng cấp an toàn, cân nhắc hạn chế thời gian lưu hoặc yêu cầu recovery theo quy định, không nới rộng lịch sử tùy tiện.
+When designing retention, assess the weakness of older verifiers. **Never edit costs in the hash string** to "upgrade" them; rehashing an old password requires knowing the old password, which the system should not retain. If safe upgrading is impossible, consider limiting retention duration or requiring recovery per policy instead of arbitrarily expanding history.
 
-## 6. Quy trình đổi mật khẩu có kiểm tra reuse
+## 6. Password change workflow with reuse checks
 
-Điểm cốt lõi là kiểm tra reuse khi **ứng dụng có một mật khẩu ứng viên mới** thông qua một luồng đã được xác thực. Đừng thiết kế endpoint công khai “mật khẩu này đã từng được dùng bởi user X chưa?” vì nó có thể lộ hành vi mật khẩu hoặc trở thành dịch vụ kiểm tra ứng viên cho kẻ tấn công.
+The core rule is checking reuse when **the application receives a candidate new password** through an authenticated/authorized flow. Never design a public endpoint asking "has user X ever used this password?" as it leaks password history or turns into a candidate-testing oracle for attackers.
 
 ```mermaid
 flowchart TD
-    A["Người dùng yêu cầu đổi mật khẩu"] --> B["Xác minh quyền đổi: session/re-auth/MFA hoặc reset token"]
-    B --> C{"Được phép đổi?"}
-    C -- "Không" --> D["Từ chối an toàn, audit không có password"]
-    C -- "Có" --> E["Kiểm tra độ dài và blocklist mật khẩu bị lộ"]
-    E --> F{"Ứng viên vượt chính sách chung?"}
-    F -- "Không" --> G["Yêu cầu chọn mật khẩu khác; chưa consume reset token"]
-    F -- "Có" --> H["Đọc current verifier + history + credential_version"]
-    H --> I["Verify ứng viên với từng verifier đã lưu"]
-    I --> J{"Ứng viên trùng bất kỳ verifier?"}
-    J -- "Có" --> K["Từ chối reuse với thông báo chung"]
-    J -- "Không" --> L["Tạo hash mới: KDF hiện hành + salt mới"]
-    L --> M["Transaction/CAS: recheck version, update current/history, consume reset token, ghi outbox"]
-    M --> N{"Commit thành công?"}
-    N -- "Không" --> O["Reload và đánh giá lại, không ghi đè mù quáng"]
-    N -- "Có" --> P["Thực thi ý định session/outbox đã commit"]
-    P --> Q["Thông báo thay đổi và audit đúng trạng thái sau commit"]
+    A["User requests password change"] --> B["Verify change authority: session/re-auth/MFA or reset token"]
+    B --> C{"Authorized to change?"}
+    C -- "No" --> D["Reject safely, audit without password"]
+    C -- "Yes" --> E["Check length and breached-password blocklist"]
+    E --> F{"Candidate passes general policy?"}
+    F -- "No" --> G["Ask for another password; do not consume reset token yet"]
+    F -- "Yes" --> H["Read current verifier + history + credential_version"]
+    H --> I["Verify candidate against each stored verifier"]
+    I --> J{"Candidate matches any verifier?"}
+    J -- "Yes" --> K["Reject reuse with generic message"]
+    J -- "No" --> L["Compute new hash: current KDF + fresh salt"]
+    L --> M["Transaction/CAS: recheck version, update current/history, consume reset token, write outbox"]
+    M --> N{"Commit succeeded?"}
+    N -- "No" --> O["Reload and re-evaluate, never overwrite blindly"]
+    N -- "Yes" --> P["Execute committed session/outbox intents"]
+    P --> Q["Notify of change and audit post-commit state accurately"]
 ```
 
-Sơ đồ mô tả logic; trong triển khai thật, thao tác **consume reset token, thay current hash, cập nhật history, ghi ý định thu hồi phiên/thông báo** phải có ranh giới giao dịch và quy tắc khôi phục rõ ràng. Không coi việc gửi email thành công là bằng chứng DB đã đổi mật khẩu.
+The diagram depicts logic; in production, **consuming the reset token, replacing current hash, updating history, and recording session revocation/notification intents** require clear transactional boundaries and recovery rules. Never treat sending an email as proof that the DB committed the password change.
 
-### 6.1. Khác nhau giữa đổi mật khẩu và reset mật khẩu
+### 6.1. Differences between password change and password reset
 
-**Đổi mật khẩu khi đang đăng nhập:** người dùng thường đã có session; tùy chính sách có thể phải nhập mật khẩu hiện tại hoặc thực hiện reauthentication/MFA trước khi đổi. Kiểm tra reuse đối với **mật khẩu mới**, không gửi mật khẩu hiện tại đến dịch vụ ngoài để “kiểm tra”.
+**Authenticated password change:** the user typically has an active session; depending on policy, they may need to enter the current password or complete reauthentication/MFA before changing. Check reuse on the **new password**, and never send the current password to external services for "checking".
 
-**Reset khi quên mật khẩu:** người dùng không cần nhớ mật khẩu cũ; họ chứng minh quyền qua **reset token một lần, TTL ngắn, kênh khôi phục và kiểm soát rủi ro**. Sau khi xác minh quyền reset, mật khẩu mới vẫn phải qua policy và password history. Nếu bị từ chối vì reuse, token reset **không nên bị tiêu thụ** trước khi thay đổi mật khẩu thành công; nhưng phải tiếp tục áp dụng hạn dùng và giới hạn số lần thử để tránh abuse.
+**Forgot-password reset:** the user may not remember the old password; they prove authority via a **single-use, short-TTL reset token, recovery channel, and risk controls**. Once reset authority is verified, the new password must still pass general policy and password history. If rejected for reuse, the reset token **should not be consumed** before a successful change—while still enforcing expiration and attempt limits against abuse.
 
-**Sự cố compromise:** khi có dấu hiệu mật khẩu bị lộ, buộc đổi sang một mật khẩu khác và chặn mật khẩu trong breached corpus theo chính sách. Một hash lịch sử khớp không chứng minh mật khẩu cũ còn nằm trong vụ lộ mới; **không nên hạ thấp policy vì người dùng “không nhớ mật khẩu khác”**.
+**Compromise incident:** when signs indicate password compromise, force a change to a different password and block breached-corpus passwords per policy. A matching historical hash does not prove the old password was absent from newer leaks; **do not weaken policy just because a user "cannot remember another password"**.
 
-### 6.2. Không được ép đổi liên tục để “vượt lịch sử”
+### 6.2. Preventing rapid cycling to "flush history"
 
-Nếu history chỉ giữ 5 bản, một người có thể cố đổi mật khẩu 6 lần để dùng lại một mật khẩu rất cũ. Hãy cân nhắc:
+If history retains only 5 entries, someone might change their password 6 times to cycle back to a very old password. Consider:
 
-- Giới hạn số lần **thay đổi thông tin xác thực** bất thường theo flow/tài khoản để chống abuse.
-- Phát hiện đổi qua đổi lại liên tục và đánh giá rủi ro, không khóa cứng nạn nhân vì request từ người khác.
-- Ghi chính sách retention và cơ chế vượt qua có kiểm soát nếu có yêu cầu đặc thù.
-- Quan trọng nhất: khuyến khích **mật khẩu duy nhất, mạnh và được quản lý**, không xây các chu kỳ ép thay đổi dễ đoán.
+- Rate-limiting abnormal bursts of **credential changes** per flow/account to prevent abuse.
+- Detecting rapid cycling and evaluating risk, without permanently locking victims due to third-party requests.
+- Documenting retention policy and controlled overrides if special requirements exist.
+- Most importantly: encouraging **unique, strong, manager-backed passwords** instead of building predictable forced-change cycles.
 
-Không có thuật toán nào chứng minh “mật khẩu chưa từng được dùng trong suốt đời tài khoản” nếu hệ thống **không giữ toàn bộ lịch sử**, và giữ vô hạn thường không phải lựa chọn tối ưu.
+No algorithm can prove "this password was never used during the account's lifetime" if the system **does not retain full history**, and retaining unbounded history is rarely optimal.
 
-## 7. Thực hành Python: kiểm tra reuse bằng Argon2id verifier
+## 7. Python practice: checking reuse with Argon2id verifiers
 
-Ví dụ minh họa cho tài khoản có toàn bộ current/history ở dạng **Argon2id PHC string**, dùng thư viện `argon2-cffi`. Với bcrypt/PBKDF2/scrypt legacy, cần **verifier riêng được kiểm thử**, không thay bằng `PasswordHasher.verify` của Argon2id.
+Illustrative example for accounts whose current/history records are all **Argon2id PHC strings**, using `argon2-cffi`. For legacy bcrypt/PBKDF2/scrypt records, use **dedicated tested verifiers**, never Argon2id's `PasswordHasher.verify`.
 
 ```bash
 pip install argon2-cffi
@@ -227,7 +227,7 @@ from argon2.exceptions import (
 )
 from argon2.low_level import Type
 
-# Cấu hình HỌC TẬP; benchmark để quyết định cost production.
+# LEARNING configuration; benchmark to determine production costs.
 NEW_HASHER = PasswordHasher(
     type=Type.ID,
     memory_cost=65536,  # KiB = 64 MiB
@@ -236,11 +236,11 @@ NEW_HASHER = PasswordHasher(
     salt_len=16,
     hash_len=32,
 )
-HISTORY_LIMIT = 5  # Tối đa 5 verifier trước đây, ngoài current.
+HISTORY_LIMIT = 5  # Maximum 5 prior verifiers, excluding current.
 
 
 class PasswordHistoryUnavailable(Exception):
-    """History thiếu/hỏng/không được hỗ trợ: không được tự cho qua."""
+    """Missing/corrupted/unsupported history: must not silently pass."""
 
 
 @dataclass(frozen=True)
@@ -251,8 +251,8 @@ class PasswordState:
 
 
 def candidate_matches_stored_argon2id(candidate: str, encoded: str) -> bool:
-    # Giả định lớp lưu trữ đã giới hạn format, phiên bản, m/t/p và
-    # kích thước verifier để tránh KDF DoS do metadata hỏng.
+    # Assumes storage layer has bounded format, version, m/t/p, and
+    # verifier length to prevent KDF DoS from malformed metadata.
     if not isinstance(encoded, str) or not encoded.startswith("$argon2id$"):
         raise PasswordHistoryUnavailable("unsupported_verifier")
     try:
@@ -260,18 +260,18 @@ def candidate_matches_stored_argon2id(candidate: str, encoded: str) -> bool:
     except VerifyMismatchError:
         return False
     except (InvalidHashError, VerificationError):
-        # Không biến hash hỏng thành "không trùng" rồi chấp nhận.
-        # Không ghi raw verifier/candidate vào log.
+        # Never turn a corrupted hash into "no match" and allow through.
+        # Never log raw verifiers or candidates.
         raise PasswordHistoryUnavailable("invalid_verifier") from None
 
 
 def is_reused_password(candidate: str, state: PasswordState) -> bool:
     if not isinstance(candidate, str):
-        raise TypeError("Ứng viên phải là chuỗi")
+        raise TypeError("Candidate must be a string")
     if len(state.previous_hashes) > HISTORY_LIMIT:
         raise PasswordHistoryUnavailable("history_over_limit")
 
-    # Bao gồm current trước, sau đó các verifier lịch sử.
+    # Include current first, then historical verifiers.
     all_hashes = (state.current_hash, *state.previous_hashes)
     for encoded in all_hashes:
         if candidate_matches_stored_argon2id(candidate, encoded):
@@ -280,18 +280,18 @@ def is_reused_password(candidate: str, state: PasswordState) -> bool:
 
 
 def prepare_new_verifier(candidate: str, state: PasswordState) -> str:
-    # Bước kiểm tra blocklist/độ dài/chính sách khác nằm phía trước.
+    # Blocklist/length/other policy checks happen earlier.
     if is_reused_password(candidate, state):
         raise ValueError("password_reuse_denied")
-    # Thư viện tạo salt mới; không dùng salt của verifier lịch sử.
+    # Library generates a fresh salt; never reuse a historical verifier's salt.
     return NEW_HASHER.hash(candidate)
 ```
 
-**Điều gì đã được chứng minh?** Với một ứng viên trong bộ nhớ, API `verify` của thư viện có thể kiểm tra xem nó khớp **bất kỳ** verifier đã lưu nào, ngay cả khi những verifier đó có salt và cost khác nhau nhưng đều là Argon2id được hỗ trợ.
+**What is demonstrated?** For an in-memory candidate, the library's `verify` API can check whether it matches **any** stored verifier, even when those verifiers have different salts and costs, provided they are supported Argon2id records.
 
-**Điều gì chưa được triển khai?** Ví dụ chưa có DB, transaction, kiểm tra quyền đổi mật khẩu, rate limiter, metadata validator đầy đủ, breached-password policy, quản lý MFA/session hay audit pipeline. **Không chạy đoạn này như một API công khai**, và không dùng nó như bằng chứng kiểm tra được các hash bcrypt/PBKDF2/scrypt lịch sử.
+**What is not yet implemented?** This example lacks a DB, transactions, change-authority checks, rate limiting, full metadata validation, breached-password policy, MFA/session management, and an audit pipeline. **Do not expose this snippet as a public API**, and do not treat it as proof of checking legacy bcrypt/PBKDF2/scrypt hashes.
 
-### 7.1. Kiểm thử thuần cục bộ bằng mật khẩu giả
+### 7.1. Purely local testing with dummy passwords
 
 ```python
 current = NEW_HASHER.hash("demo-current-only-not-real")
@@ -314,68 +314,68 @@ assert prepared.startswith("$argon2id$")
 assert candidate_matches_stored_argon2id("completely-new-demo-only", prepared)
 ```
 
-Trong thực tế, test nên dùng mật khẩu **giả**, không in hash thật hoặc mật khẩu người dùng ra console/log. Lệnh tạo hash nhiều lần cố ý tốn CPU/RAM; đây cũng là lý do phải đặt **giới hạn số verifier được kiểm tra trong một request**.
+In practice, tests must use **dummy** passwords and never print real hashes or user passwords to consoles/logs. Generating multiple hashes intentionally consumes CPU/RAM—another reason to **cap how many verifiers are checked per request**.
 
-### 7.2. Về hiệu năng: kiểm tra nhiều verifier tốn tài nguyên
+### 7.2. Performance: checking multiple verifiers is resource-intensive
 
-Nếu chọn 5 bản cũ cộng bản hiện tại, một yêu cầu đổi mật khẩu có thể phải chạy tới **6 phép KDF verify**, sau đó thêm 1 phép KDF để tạo hash mới. Giả sử **thời gian minh họa** của mỗi verify là 80 ms trên môi trường thử nghiệm:
+With 5 old entries plus the current one, a single password change request may run up to **6 KDF verifications**, plus 1 more KDF to compute the new hash. Assuming an **illustrative time** of 80 ms per verify in a test environment:
 
 ```text
-1 verifier hiện tại + 5 verifier cũ = 6 phép kiểm chứng
-6 × 80 ms = 480 ms cho phần verify, CHƯA tính tạo hash mới,
-DB, kiểm tra blocklist, xử lý session và hàng đợi.
+1 current verifier + 5 historical verifiers = 6 verification calls
+6 × 80 ms = 480 ms for verification alone, EXCLUDING new hash creation,
+DB work, blocklist checks, session handling, and queueing.
 ```
 
-Đây là phép tính minh họa, **không phải benchmark phổ quát**. Với Argon2id, bộ nhớ của mỗi tác vụ quan trọng không kém thời gian; với bcrypt cost khác nhau hoặc PBKDF2 iterations khác nhau, độ trễ verify mỗi bản ghi cũng khác. Dùng **bounded concurrency, quota và giới hạn metadata cost**, tránh để người dùng chưa xác thực biến endpoint thành công cụ đốt CPU/RAM.
+This is an illustrative calculation, **not a universal benchmark**. With Argon2id, per-task memory matters as much as time; with varying bcrypt costs or PBKDF2 iterations, per-record verify latency also varies. Use **bounded concurrency, quotas, and metadata cost limits** so unauthenticated callers cannot turn the endpoint into a CPU/RAM burn vector.
 
-Một số thư viện có API kiểm tra trùng mật khẩu qua history riêng; nếu dùng, phải xác minh **contract bảo mật** và khả năng tương thích legacy thay vì mặc định mọi library đều làm đúng.
+Some libraries provide history-matching helpers; if used, verify their **security contract** and legacy compatibility rather than assuming every library implements them safely.
 
-## 8. Giao dịch đồng thời và nhất quán lịch sử
+## 8. Concurrent transactions and history consistency
 
-Giả sử hai request đổi mật khẩu chạy song song:
+Suppose two password change requests run concurrently:
 
-1. A đọc current password hash và history ở `credential_version=7`.
-2. B cũng đọc `version=7`; B đổi thành công và lưu `version=8`.
-3. A dùng **snapshot cũ** kiểm tra reuse, rồi ghi đè bằng mật khẩu khác.
+1. A reads the current password hash and history at `credential_version=7`.
+2. B also reads `version=7`; B succeeds and writes `version=8`.
+3. A checks reuse against the **stale snapshot**, then overwrites with a different password.
 
-Nếu A ghi bất chấp version, history có thể mất bản ghi vừa được B tạo và A có thể **vượt qua chính sách reuse** đối với mật khẩu mới trong lần đổi của B.
+If A writes regardless of version, history may lose the record B just created and A may **bypass the reuse policy** with respect to B's newly set password.
 
-### 8.1. Đọc snapshot để verify, cập nhật có điều kiện
+### 8.1. Snapshot verification with conditional update
 
-Một cách tổ chức:
+One way to structure this:
 
-1. Kiểm tra quyền đổi/reset **trước** khi đọc history.
-2. Đọc `current_hash`, `previous_hashes`, `credential_version` và dữ liệu chính sách cần thiết tại một snapshot nhất quán.
-3. Thực hiện các phép KDF verify **ngoài transaction khóa DB dài** nếu kiến trúc cho phép, và tạo hash mới.
-4. Bắt đầu transaction; **khóa bản ghi tài khoản hoặc CAS** theo `credential_version`; nếu version đã thay đổi thì **rollback**, tải lại history và kiểm tra reuse lại từ đầu.
-5. Trong **cùng transaction**, chuyển hash cũ vào history, cập nhật current, tăng version, cắt history vượt giới hạn, đánh dấu reset token đã dùng nếu áp dụng và ghi outbox intent cần thiết.
-6. Commit; chỉ sau commit mới báo “đổi mật khẩu thành công” và gửi thông báo.
+1. Verify change/reset authority **before** reading history.
+2. Read `current_hash`, `previous_hashes`, `credential_version`, and required policy data at a consistent snapshot.
+3. Run KDF verifications **outside long-lived DB lock transactions** if architecture permits, and compute the new hash.
+4. Start the transaction; **lock the account row or use CAS** on `credential_version`; if the version changed, **roll back**, reload history, and re-run the reuse check from scratch.
+5. In the **same transaction**, push the old hash into history, update current, increment version, prune excess history, mark the reset token consumed if applicable, and record any required outbox intent.
+6. Commit; only after commit report "password changed successfully" and send notifications.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant A as Auth service
     participant DB as Database
-    U->>A: Đổi/reset mật khẩu
-    Note over A: Xác minh quyền đổi trước
-    A->>DB: Đọc current, history, version = 7
-    DB-->>A: Snapshot phiên bản 7
-    Note over A: Verify ứng viên với history; tạo hash mới
-    A->>DB: Transaction: kiểm tra version = 7
-    alt Version chưa đổi
-        DB-->>A: Version hợp lệ
-        A->>DB: Lưu hash cũ vào history + hash mới + version 8
-        A->>DB: Consume reset token/outbox theo policy, commit
+    U->>A: Change/reset password
+    Note over A: Verify change authority first
+    A->>DB: Read current, history, version = 7
+    DB-->>A: Snapshot at version 7
+    Note over A: Verify candidate against history; compute new hash
+    A->>DB: Transaction: check version = 7
+    alt Version unchanged
+        DB-->>A: Version valid
+        A->>DB: Save old hash to history + new hash + version 8
+        A->>DB: Consume reset token/outbox per policy, commit
         DB-->>A: Commit OK
-        A-->>U: Đổi mật khẩu thành công
-    else Version đã đổi
-        DB-->>A: Conflict, không commit
-        Note over A: Reload và kiểm tra lại; không ghi đè mù quáng
-        A-->>U: Thử lại an toàn / yêu cầu mới
+        A-->>U: Password changed successfully
+    else Version changed
+        DB-->>A: Conflict, no commit
+        Note over A: Reload and re-check; never overwrite blindly
+        A-->>U: Retry safely / new request
     end
 ```
 
-### 8.2. Mã giả transaction
+### 8.2. Transaction pseudocode
 
 ```text
 candidate_hash = prepare_new_verifier(new_password, snapshot)
@@ -407,118 +407,118 @@ BEGIN TRANSACTION
 COMMIT
 ```
 
-Đây là **mã giả**, không phải SQL chạy trực tiếp: cách bảo đảm commit nguyên tử của bảng history và token phụ thuộc công nghệ. Nếu session store nằm ngoài DB, cần cơ chế **outbox/reconciliation** và không được khẳng định “mọi phiên đã thu hồi” trước khi hoàn tất.
+This is **pseudocode**, not runnable SQL: how atomic commits across history and tokens are guaranteed depends on the technology stack. If the session store is external to the DB, use an **outbox/reconciliation** mechanism and do not claim "all sessions revoked" until completion.
 
-**Không dùng `SELECT` rồi `UPDATE` không có khóa/version như một bảo đảm concurrency.** Đồng thời, không giữ khóa DB trong nhiều lần verify Argon2id tốn bộ nhớ/thời gian nếu có thể tránh; dùng snapshot + optimistic concurrency là một cách cân bằng.
+**Do not rely on an unlocked/unversioned `SELECT` followed by `UPDATE` for concurrency safety.** At the same time, avoid holding DB locks across multiple memory/time-heavy Argon2id verifications whenever possible; snapshot + optimistic concurrency provides a clean balance.
 
-## 9. Reuse xuyên dịch vụ: những giới hạn không được tự vượt qua
+## 9. Cross-service reuse: boundaries that must not be crossed
 
-### 9.1. Tại sao ứng dụng không thể biết mật khẩu ở dịch vụ khác?
+### 9.1. Why cannot an application know passwords on other services?
 
-Trong thiết kế chuẩn, mỗi dịch vụ chỉ có password verifier của chính nó, được tạo bằng salt riêng. Hai dịch vụ **không có lý do hợp lệ để chia sẻ mật khẩu rõ hoặc danh sách mật khẩu của khách hàng** nhằm kiểm tra reuse. Một nhà cung cấp không thể “tra trực tiếp mật khẩu người dùng ở Gmail/ngân hàng” nếu không có quyền truy cập và hợp đồng dữ liệu — việc cố làm như vậy sẽ xâm phạm bảo mật.
+In a proper design, each service holds only its own password verifiers generated with unique salts. Two services **have no legitimate reason to share customer plaintext passwords or password lists** to check reuse. A provider cannot "query a user's password at Gmail or their bank" without access rights and data agreements—attempting to do so would breach security.
 
-Biện pháp giảm reuse xuyên dịch vụ hiệu quả hơn:
+More effective ways to reduce cross-service reuse:
 
-- Khuyến khích dùng **password manager** để tạo một mật khẩu ngẫu nhiên, khác nhau cho mỗi dịch vụ.
-- Khuyến khích **passkeys** hoặc xác thực chống phishing khi khả thi.
-- Chặn **mật khẩu nằm trong corpus bị lộ** bằng cơ chế hạn chế tiết lộ, không gửi mật khẩu rõ đến bên thứ ba.
-- Hỗ trợ MFA, rate limiting và phát hiện credential stuffing để giảm hậu quả khi mật khẩu ở dịch vụ khác bị lộ.
+- Encourage **password managers** to generate a unique random password for each service.
+- Encourage **passkeys** or phishing-resistant authentication where feasible.
+- Block **passwords present in breached corpora** via disclosure-minimizing lookups, without sending plaintext passwords to third parties.
+- Support MFA, rate limiting, and credential-stuffing detection to limit impact when passwords leak elsewhere.
 
-### 9.2. Không xây “chỉ mục hash nhanh dùng chung” để dò trùng
+### 9.2. Do not build a "shared fast-hash index" to detect duplicates
 
-Một ý tưởng dễ gây hại là lưu:
+A harmful idea is storing:
 
 ```text
 account_A -> SHA256(password)
 account_B -> SHA256(password)
 ```
 
-hoặc dùng cùng một salt cố định cho mọi tài khoản rồi so hash. Cách này tạo **dấu vân tay mật khẩu có thể liên kết** giữa người dùng và có thể kiểm tra ứng viên ngoại tuyến rất nhanh nếu dữ liệu bị lộ. Dùng SHA-1/SHA-256 trực tiếp **không phải password storage an toàn**; **không tạo cột fingerprint nhanh công khai để áp dụng reuse policy**.
+or using a single static salt across all accounts and comparing hashes. That creates **linkable password fingerprints** across users and enables rapid offline candidate guessing if the data leaks. Direct SHA-1/SHA-256 **is not safe password storage**; **never create an unkeyed fast-fingerprint column to enforce reuse policy**.
 
-#### HMAC fingerprint có khóa — một trade-off chuyên sâu, không phải mặc định
+#### Keyed HMAC fingerprints — an advanced trade-off, not a default
 
-Một tổ chức đôi khi cân nhắc dùng HMAC có **khóa bí mật server-side** làm chỉ mục để so sánh bằng nhau mà không lặp nhiều KDF. Biện pháp này có rủi ro và giới hạn:
+An organization might occasionally consider a **server-side secret-keyed** HMAC index for equality checks without repeating many KDF calls. This carries substantial risks and limits:
 
-1. Nếu **DB và khóa HMAC cùng bị lộ**, kẻ tấn công có thể thử mật khẩu ứng viên **rất nhanh**, làm mất lợi ích của KDF nếu fingerprint được giữ cạnh verifier.
-2. Dấu vân tay ổn định có thể liên kết cùng một mật khẩu **giữa nhiều tài khoản** và tạo dữ liệu nhạy cảm mới.
-3. Key rotation, lịch sử, xóa dữ liệu và phân quyền làm vận hành phức tạp.
-4. Không được dùng fingerprint này **thay thế password KDF** làm cơ chế lưu hoặc verify mật khẩu.
-5. Việc triển khai chỉ phù hợp khi đã có **đánh giá bảo mật riêng**, quản lý khóa tách khỏi DB, threat model rõ và chấp nhận rủi ro.
+1. If **both the DB and HMAC key leak**, attackers can test candidate passwords **very rapidly**, negating KDF benefits if the fingerprint sits alongside verifiers.
+2. Stable fingerprints can link identical passwords **across multiple accounts**, creating newly sensitive correlation data.
+3. Key rotation, history pruning, data deletion, and access separation complicate operations.
+4. Such fingerprints must **never replace a password KDF** for storing or verifying passwords.
+5. Adoption is only appropriate after a **dedicated security review**, key management isolated from the DB, a clear threat model, and formal risk acceptance.
 
-**Khuyến nghị cơ bản cho history trong cùng tài khoản:** giữ verifier KDF được bảo vệ, giới hạn số bản và dùng **API verify**. Không chọn giải pháp HMAC nhanh chỉ vì muốn tiết kiệm vài phép verify mà bỏ qua hậu quả khi lộ dữ liệu.
+**Baseline recommendation for same-account history:** keep protected KDF verifiers, cap the retained count, and use the **verify API**. Never choose a fast HMAC shortcut just to save a few verifications while ignoring breach consequences.
 
-### 9.3. Breached-password lookup khác password history
+### 9.3. Breached-password lookup vs. password history
 
-**Breached-password lookup** có thể sử dụng corpus chứa hash của những mật khẩu từng lộ. Với một mô hình như HIBP Pwned Passwords, ứng dụng tính SHA-1 **cục bộ**, gửi **5 ký tự hex đầu** và so **35 ký tự cuối** với danh sách trả về. Đây là **tra cứu tập dữ liệu công khai**, không phải lưu verifier mật khẩu.
+**Breached-password lookup** queries a corpus of previously leaked password hashes. In a model like HIBP Pwned Passwords, the app computes SHA-1 **locally**, sends only the **first 5 hex characters**, and compares the **remaining 35 characters** locally against the returned list. This is **querying a public dataset**, not storing password verifiers.
 
-- Password history: kiểm tra **ứng viên trùng mật khẩu đã dùng trong cùng tài khoản** theo lịch sử còn lưu.
-- Breached-password lookup: kiểm tra **ứng viên có trong tập dữ liệu mật khẩu đã lộ**.
-- Hai kết quả có thể khác nhau; một mật khẩu từng dùng ở tài khoản này **có thể chưa có trong corpus**, và một mật khẩu có trong corpus **có thể chưa từng dùng ở tài khoản này**.
+- Password history: checks whether a **candidate matches a password previously used on the same account** within retained history.
+- Breached-password lookup: checks whether a **candidate appears in a breached-password corpus**.
+- Both outcomes differ; a password previously used on this account **might not be in the corpus**, and a password in the corpus **might never have been used on this account**.
 
-Không gửi mật khẩu, full SHA-1 hoặc history verifier sang một dịch vụ ngoài để nhờ so sánh.
+Never send plaintext passwords, full SHA-1 digests, or historical verifiers to an external service for comparison.
 
-## 10. Các tình huống legacy, Unicode và hành vi khác nhau giữa thư viện
+## 10. Legacy scenarios, Unicode, and cross-library behavior differences
 
-### 10.1. bcrypt và giới hạn 72 byte
+### 10.1. bcrypt and the 72-byte limit
 
-Nhiều triển khai bcrypt lịch sử chỉ xử lý **72 byte đầu** của mật khẩu, còn một số thư viện mới từ chối đầu vào dài hơn. Vì thế hai passphrase khác nhau sau byte 72 có thể từng được bcrypt legacy coi như tương đương.
+Many historical bcrypt implementations process only the **first 72 bytes** of a password, while some newer libraries reject longer inputs. Consequently, two passphrases differing after byte 72 may have been treated as identical by legacy bcrypt.
 
-Giả sử hai chuỗi Unicode giống nhau ở 72 byte đầu nhưng có phần hậu tố khác. Nếu verifier cũ đã được tạo bằng bcrypt có hành vi **cắt 72 byte**, `checkpw` trên thư viện/thời điểm cũ có thể cho kết quả khác với một triển khai bcrypt mới. Quy tắc reuse cần dựa vào **hành vi legacy thực sự được áp dụng khi tạo verifier**, không tự cắt byte hoặc chuyển đổi chuỗi trong runtime mới để “vá” tương thích.
+Suppose two Unicode strings share their first 72 bytes but have different suffixes. If the old verifier was created under **72-byte truncation**, `checkpw` on older vs. newer library versions can produce different results. Reuse checks must follow the **actual legacy semantics used when the verifier was created**, without silently truncating bytes or altering strings in the new runtime to "patch" compatibility.
 
-Nếu migration có rủi ro không xác minh được lịch sử vì giới hạn đầu vào, phải có kế hoạch **hỗ trợ/kiểm thử/khôi phục** được kiểm soát. Với ứng dụng mới, dùng Argon2id phù hợp thường giúp xử lý passphrase dài thuận lợi hơn. Không giải quyết bằng cách cắt mọi mật khẩu mới về 72 byte.
+If migration risks unverifiable history due to input limits, prepare a controlled **support/testing/recovery plan**. For new apps, suitable Argon2id configurations generally handle long passphrases cleanly. Never "solve" this by truncating all new passwords to 72 bytes.
 
-### 10.2. Unicode, khoảng trắng và byte representation
+### 10.2. Unicode, whitespace, and byte representation
 
-Ví dụ:
+Examples:
 
 ```text
-"mat khau"     khác "mat khau "
-"Password"     khác "password"
-hai chuỗi hiển thị giống nhau có thể có byte Unicode khác nhau
+"mat khau"     differs from "mat khau "
+"Password"     differs from "password"
+two visually identical strings can have different Unicode bytes
 ```
 
-Quy tắc reuse thường là kiểm tra **cùng dữ liệu bí mật theo contract input đã chọn**. Nếu hệ thống lưu/verify theo UTF-8 nguyên văn thì không tự `trim()`, `lower()`, thay dấu hay chuẩn hóa theo một quy tắc mới chỉ trong bước kiểm tra history.
+Reuse rules generally check **the exact secret under the chosen input contract**. If the system stores/verifies raw UTF-8 bytes, do not implicitly call `trim()`, `lower()`, strip diacritics, or apply new normalization solely during history checks.
 
-Nếu tổ chức có chính sách Unicode normalization được xác định và kiểm thử, phải áp dụng **nhất quán** ở giai đoạn tạo verifier, verify login, đổi/reset và kiểm tra reuse. Đổi quy tắc giữa chừng có thể làm người dùng không đăng nhập được hoặc gây nhập nhằng về “cùng mật khẩu”.
+If the organization has a defined, tested Unicode normalization policy, apply it **consistently** across verifier creation, login verification, change/reset, and reuse checks. Changing rules mid-stream can lock users out or create ambiguity about what counts as "the same password".
 
-### 10.3. Từ chối mật khẩu “quá giống” mật khẩu cũ
+### 10.3. Rejecting passwords "too similar" to an old password
 
-Một số chính sách muốn cấm `MauKhau2025!` → `MauKhau2026!`. **Không thể tính edit distance của hai plaintext** khi server chỉ giữ các verifier salted, trừ khi yêu cầu người dùng cung cấp mật khẩu cũ trong một luồng phù hợp và đã được xác minh.
+Some policies want to forbid `MauKhau2025!` → `MauKhau2026!`. **Edit distance between two plaintexts cannot be computed** when the server stores only salted verifiers, unless the user supplies the old password in an appropriate verified flow.
 
-Không nên vì nhu cầu “cấm khác một ký tự” mà lưu mật khẩu rõ, bản phục hồi được mật khẩu hoặc dấu vết plaintext của mọi lịch sử. Heuristic bắt thay đổi theo mẫu còn có thể thúc đẩy người dùng chọn mật khẩu **dễ dự đoán**, không tăng an toàn thực chất. Ưu tiên kiểm tra chính xác password history, blocklist bị lộ và hướng dẫn dùng passphrase/password manager.
+Do not store plaintext passwords, recoverable passwords, or plaintext traces across history just to enforce "must differ by more than one character". Pattern-based alteration rules can also nudge users toward **predictable** passwords without adding real security. Prefer exact password history checks, breached blocklists, and guidance toward passphrases/password managers.
 
-## 11. Tương tác với account lockout, rate limiting và reset token
+## 11. Interaction with account lockout, rate limiting, and reset tokens
 
-Chính sách reuse có thể làm tăng số phép KDF, nên những endpoint liên quan cần được bảo vệ:
+Reuse policies can multiply KDF calls, so related endpoints require protection:
 
-| Vấn đề | Rủi ro | Phòng vệ |
+| Issue | Risk | Defense |
 | --- | --- | --- |
-| Nhiều lượt đổi mật khẩu tự động | Mỗi request cần kiểm tra 5–6 verifier tốn CPU/RAM | Xác minh quyền trước, rate limit, giới hạn KDF concurrency |
-| Nhiều tài khoản có history dài | Latency, RAM tăng và ảnh hưởng SLO | Giới hạn `HISTORY_LIMIT`, benchmark theo p95/p99 |
-| History có cost bất thường | Metadata bị lỗi/cố ý sửa gây DoS | Parser và cost bounds trước khi verify |
-| Kẻ tấn công cố tình kích hoạt reset | Gây spam, khóa tài khoản hoặc tiêu thụ token | Cooldown, rate limit, một lần dùng/TTL, audit |
-| Phân biệt lỗi “mật khẩu đã từng dùng” trên form công khai | Lộ thông tin lịch sử mật khẩu | Chỉ kiểm tra sau khi quyền đổi/reset đã được chứng minh |
-| Lỗi đọc DB/history | Cho qua policy khi không có đủ dữ liệu | Fail closed hoặc recovery theo chính sách, không coi history lỗi là rỗng |
-| Hai đổi mật khẩu song song | Mất history hoặc bỏ qua mật khẩu vừa dùng | Transaction, version/CAS và revalidate khi xung đột |
+| Automated password change bursts | Each request may verify 5–6 verifiers consuming CPU/RAM | Verify authorization first, rate limit, bound KDF concurrency |
+| Many accounts with deep history | Higher latency, RAM, and SLO impact | Cap `HISTORY_LIMIT`, benchmark p95/p99 |
+| History with abnormal cost | Corrupted/tampered metadata causes DoS | Parser and cost bounds before verifying |
+| Attacker spamming reset requests | Spam, lockouts, or token exhaustion | Cooldowns, rate limits, single-use/TTL, auditing |
+| Distinct "password already used" error on public forms | Leaks password history details | Check reuse only after change/reset authority is proven |
+| DB/history read errors | Bypassing policy when data is unavailable | Fail closed or recover per policy; never treat failed history reads as empty |
+| Two concurrent password changes | Lost history or bypassing newly set password | Transactions, version/CAS, and re-validation on conflict |
 
-**Không nên khóa tài khoản chỉ vì có nhiều lần thử đổi mật khẩu không thành công** nếu người dùng không được xác minh có thể kích hoạt những lần thử đó. Thay vào đó, phân biệt request chưa xác thực với flow hợp lệ, áp dụng quota và tín hiệu rủi ro hợp lý, đồng thời tránh account enumeration.
+**Do not lock an account solely because of repeated failed password change attempts** if unauthenticated callers can trigger them. Instead, distinguish unauthenticated requests from authorized flows, apply reasonable quotas and risk signals, and prevent account enumeration.
 
-### 11.1. Khi mật khẩu khớp lịch sử, phản hồi thế nào?
+### 11.1. How to respond when a password matches history?
 
-Một thông báo hướng người dùng có thể là:
+A helpful user-facing message can say:
 
 ```text
-Mật khẩu mới không đáp ứng chính sách vì đã được sử dụng gần đây.
-Vui lòng chọn một mật khẩu khác, duy nhất và đủ dài.
+Your new password does not meet policy because it was used recently.
+Please choose a different, unique, and sufficiently long password.
 
-Bạn có thể sử dụng trình quản lý mật khẩu để tạo và lưu mật khẩu mới.
+You can use a password manager to generate and store a new password.
 ```
 
-Thông báo trên chỉ phù hợp trong **flow đổi/reset đã chứng minh quyền**. Đừng liệt kê “trùng mật khẩu dùng cách đây 3 tháng” hoặc hiển thị một phần mật khẩu cũ. Không cung cấp API để ai cũng thử xem một chuỗi đã từng được dùng trên tài khoản của người khác hay chưa.
+This message is only appropriate inside an **authorized change/reset flow**. Never reveal "matches password used 3 months ago" or display part of an old password. Never expose an API letting arbitrary callers probe whether a string was ever used on someone else's account.
 
-### 11.2. Audit và thông báo bảo mật
+### 11.2. Auditing and security notifications
 
-Audit có thể chứa:
+Audit logs may contain:
 
 ```text
 event_type   = auth.password.change_denied
@@ -528,181 +528,181 @@ flow_id      = server_generated_flow_id
 policy_ver   = password-policy-vN
 ```
 
-**Không ghi:** mật khẩu ứng viên/cũ, encoded verifier, salt, pepper, HMAC fingerprint, full SHA-1 lookup, raw reset token hay cookie. Khi đổi mật khẩu thực sự commit thành công, phát sự kiện `auth.credentials.changed`, thực thi chính sách thu hồi phiên và gửi **cảnh báo sau commit** — không báo “mật khẩu đã đổi” khi chỉ mới từ chối vì reuse.
+**Never log:** candidate/old passwords, encoded verifiers, salts, peppers, HMAC fingerprints, full SHA-1 lookups, raw reset tokens, or cookies. Only when a password change actually commits should the system emit `auth.credentials.changed`, execute session revocation policy, and send a **post-commit alert**—never notify "password changed" when a request was only rejected for reuse.
 
-## 12. Kiểm thử quy tắc reuse end-to-end
+## 12. End-to-end testing of reuse rules
 
-### 12.1. Test chức năng
+### 12.1. Functional tests
 
-| Kịch bản | Kết quả mong đợi | Bất biến quan trọng |
+| Scenario | Expected result | Critical invariant |
 | --- | --- | --- |
-| Mật khẩu mới trùng **current** | Từ chối | Current hash/history không đổi |
-| Mật khẩu mới trùng bản cũ **gần nhất** | Từ chối | Không sinh/mất history vì yêu cầu bị từ chối |
-| Mật khẩu mới trùng bản cũ **cuối cùng trong phạm vi** | Từ chối | Không lệch `HISTORY_LIMIT` |
-| Mật khẩu mới khác current và mọi history | Tiếp tục các policy khác, có thể commit | Tạo salt mới và update history atomically |
-| Mật khẩu trùng bản **đã hết retention** | Có thể không phát hiện qua history | Không tuyên bố “chưa từng dùng trong lịch sử” |
-| Mật khẩu mới thuộc breached corpus | Từ chối theo blocklist policy | Không được xem history không trùng là đủ |
-| Legacy bcrypt/Argon2id/PBKDF2 xen kẽ | Registry verify đúng mỗi format | Không tự đổi cost hoặc bỏ bản legacy |
-| Verifier lịch sử bị hỏng/không hỗ trợ | Xử lý lỗi an toàn, không tiếp tục âm thầm | Không coi hash hỏng là “không trùng” |
-| Candidate Unicode hoặc có dấu cách | So theo byte/normalization contract | Không trim/casefold ngầm |
-| bcrypt legacy với mật khẩu dài | Theo kết quả đã được kiểm chứng với legacy | Không cắt mới tùy tiện hoặc gây khóa hàng loạt |
-| Reset token hợp lệ, ứng viên bị reuse | Yêu cầu nhập lại, còn TTL và quota | Token **không bị consume** trước commit |
-| Hai request đổi cùng lúc | Chỉ ghi thay đổi hợp lệ theo version | Không mất lịch sử, không bỏ qua phiên bản mới |
-| Lỗi DB trước commit | Không báo đổi thành công | Trạng thái current/history/token nhất quán |
-| Session/email service lỗi sau commit | Outbox/reconciliation theo chính sách | Không làm sai kết quả DB và không log mật khẩu |
-| API chưa xác thực thử kiểm tra reuse | Từ chối theo quyền, không lộ kết quả | Không trở thành oracle về mật khẩu người khác |
-| 100 request đổi mật khẩu đồng thời | Được kiểm soát bằng quota/concurrency | Không cạn RAM/CPU và không ghi đè dữ liệu |
+| New password matches **current** | Rejected | Current hash/history unchanged |
+| New password matches **most recent** old entry | Rejected | No history added/lost on rejected request |
+| New password matches **oldest entry within limit** | Rejected | No off-by-one error on `HISTORY_LIMIT` |
+| New password differs from current and all history | Proceeds to remaining policies, may commit | Fresh salt generated and history updated atomically |
+| Password matches entry **past retention** | May not be detected via history | Do not claim "never used in account history" |
+| New password in breached corpus | Rejected per blocklist policy | Absence from history is not sufficient |
+| Mixed legacy bcrypt/Argon2id/PBKDF2 | Registry verifies each format properly | Do not rewrite costs or skip legacy records |
+| Corrupted/unsupported historical verifier | Safe error handling, no silent pass | Do not treat corrupted hash as "no match" |
+| Unicode or whitespace candidate | Matched per byte/normalization contract | No implicit trimming/casefolding |
+| Legacy bcrypt with long password | Matches verified legacy behavior | No arbitrary new truncation or mass lockouts |
+| Valid reset token, reused candidate | Prompt to re-enter, preserves TTL and quota | Token **not consumed** before commit |
+| Two concurrent change requests | Only valid versioned change commits | No lost history, no bypassing newer version |
+| DB failure before commit | Do not report change success | Current/history/token state stays consistent |
+| Session/email service error after commit | Outbox/reconciliation per policy | Does not corrupt DB result or log passwords |
+| Unauthenticated API probes reuse check | Rejected for lack of auth, no result leaked | Does not become an oracle for others' passwords |
+| 100 concurrent password change requests | Bounded by quotas/concurrency | No RAM/CPU exhaustion or lost updates |
 
-### 12.2. Test lịch sử theo thứ tự
+### 12.2. Testing ordered history
 
-Với `HISTORY_LIMIT=3` (giả định minh họa), đặt mật khẩu qua các lần:
+With `HISTORY_LIMIT=3` (illustrative assumption), set passwords sequentially:
 
 ```text
 P1 -> P2 -> P3 -> P4
 
 Current: P4
-History được giữ: P3, P2, P1
-Không thể chọn lại: P4, P3, P2, P1
+Retained history: P3, P2, P1
+Disallowed choices: P4, P3, P2, P1
 ```
 
-Nếu tiếp tục đổi thành công sang `P5`, history sẽ là `P4, P3, P2` và `P1` đã hết phạm vi lưu. Hệ thống **không còn chứng cứ bằng history** rằng P1 đã từng được dùng. Nếu P1 là mật khẩu bị lộ, **breached-password blocklist** vẫn có thể từ chối độc lập.
+If successfully changed again to `P5`, history becomes `P4, P3, P2` and `P1` drops out of retention. The system **no longer has historical evidence** that P1 was used. If P1 is a breached password, the **breached-password blocklist** can still independently reject it.
 
-Đây là ví dụ để phát hiện lỗi off-by-one, không phải chính sách “phải giữ đúng 3 bản”.
+This example checks for off-by-one bugs, not a policy prescribing "must retain exactly 3 entries".
 
-### 12.3. Test an toàn tài nguyên và privacy
+### 12.3. Resource safety and privacy tests
 
-- Giả lập một history dài bất thường, cost Argon2id `m` rất lớn, bcrypt cost không được duyệt hoặc PBKDF2 iterations vô lý; phải từ chối **trước** khi chạy KDF tốn tài nguyên.
-- Kiểm tra nhiều pod/node cùng đổi mật khẩu cho một tài khoản; snapshot/version phải tạo **một lịch sử nhất quán**.
-- Kiểm tra trường hợp provider breached-password lookup unavailable: không coi lỗi dịch vụ là mật khẩu không có trong corpus.
-- Kiểm tra audit, access log, APM, queue/DLQ, test fixture và thông báo email; không nơi nào chứa plaintext password, encoded history verifier hoặc reset token.
-- Đo **p50/p95/p99**, CPU/RAM và số KDF verify cho một lần đổi mật khẩu; chọn quota và giới hạn history dựa trên môi trường thật.
-- Kiểm thử nhóm người dùng cần recovery vì không nhớ mật khẩu cũ, người dùng có passkey/SSO, và rollback khi chính sách thay đổi.
+- Simulate an abnormally deep history, huge Argon2id `m`, unapproved bcrypt cost, or absurd PBKDF2 iterations; must reject **before** running expensive KDFs.
+- Test multiple pods/nodes changing the same account's password simultaneously; snapshot/version checks must yield **one consistent history**.
+- Test breached-password provider outages: never treat service errors as "password absent from corpus".
+- Inspect audit logs, access logs, APM, queues/DLQs, test fixtures, and notification emails; none may contain plaintext passwords, encoded historical verifiers, or reset tokens.
+- Measure **p50/p95/p99**, CPU/RAM, and KDF verify counts per password change; set quotas and history bounds from real environment measurements.
+- Test recovery for users who forgot old passwords, passkey/SSO users, and policy rollback compatibility.
 
-## 13. Những hiểu lầm thường gặp
+## 13. Common misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Hai hash khác nhau nghĩa hai mật khẩu khác nhau.” | Salt ngẫu nhiên tạo hash khác dù mật khẩu giống; dùng `verify` trên verifier cũ. |
-| “Để kiểm tra reuse thì lưu một bản plaintext của mật khẩu cũ.” | Không bao giờ lưu plaintext history; lưu verifier KDF có giới hạn nếu cần. |
-| “Tính SHA-256 cho mọi password rồi so là nhanh và an toàn.” | Hash nhanh là fingerprint dễ thử offline, không thay password KDF. |
-| “Lưu HMAC(password) có khóa thì hết mọi nguy cơ.” | Lộ DB và khóa làm thử ngoại tuyến rất nhanh; còn rủi ro liên kết giữa tài khoản. |
-| “Password history tự phát hiện trùng mật khẩu với các dịch vụ khác.” | Không có quyền truy cập hoặc bằng chứng xuyên dịch vụ; dùng mật khẩu duy nhất/password manager. |
-| “Cứ có history thì phải đổi mật khẩu mỗi 90 ngày.” | Không; quy tắc reuse khác hẳn ép rotation định kỳ không có căn cứ. |
-| “Giữ mọi verifier cũ mãi mãi thì an toàn hơn.” | Tăng bề mặt mật khẩu có thể bị thử offline và chi phí lưu trữ/kiểm chứng. |
-| “Chỉ kiểm tra 5 history, không cần current.” | Phải kiểm tra **cả current** để không cho dùng lại mật khẩu đang dùng. |
-| “Verifer lỗi thì bỏ qua vì user không thể trùng.” | Không; lỗi dữ liệu không phải mismatch. Cần fail closed/recovery theo policy. |
-| “Tăng cost của lịch sử bằng cách sửa số trong chuỗi hash.” | Không; chỉ tạo được hash mới từ mật khẩu tương ứng và salt mới. |
-| “bcrypt luôn so khớp mọi byte của passphrase dài.” | Hành vi legacy có giới hạn 72 byte; cần kiểm chứng từng phiên bản. |
-| “Không trùng history nghĩa mật khẩu an toàn.” | Vẫn cần blocklist mật khẩu lộ, kiểm soát độ dài, MFA và chống thử đoán. |
-| “Đổi mật khẩu bị từ chối vẫn nên dùng hết reset token.” | Thường không consume token trước commit; vẫn phải áp TTL/quota. |
-| “Chỉ cần đọc history một lần, không cần CAS.” | Hai thao tác đồng thời có thể ghi đè và bỏ qua history mới. |
-| “Hiển thị vị trí mật khẩu cũ giúp UX.” | Có thể tiết lộ hành vi mật khẩu; dùng phản hồi chung trong flow đã xác minh. |
-| “CAPTCHA và rate limit là đủ để chống reuse.” | Chúng cản bot trực tuyến; không thay chính sách lịch sử hoặc MFA/passkeys. |
+| "Two different hashes mean two different passwords." | Random salts produce distinct hashes even for identical passwords; call `verify` against old verifiers. |
+| "Store plaintext copies of old passwords to check reuse." | Never store plaintext history; store bounded KDF verifiers if needed. |
+| "Compute SHA-256 of every password and compare—it's fast and safe." | Fast hashes act as offline-guessable fingerprints and never replace password KDFs. |
+| "Storing keyed `HMAC(password)` removes all risk." | Leaking DB + key allows rapid offline guessing; also introduces cross-account linkage risks. |
+| "Password history automatically catches cross-service reuse." | No cross-service access or proof exists; use unique passwords/password managers. |
+| "Having history means passwords must rotate every 90 days." | False; reuse rules are separate from unwarranted periodic rotation. |
+| "Keeping all old verifiers forever is safer." | Expands the offline-guessable surface and storage/verification cost. |
+| "Check only the 5 historical entries, skip current." | Must check **current too**, or users can submit their active password. |
+| "Skip corrupted verifiers since the user probably didn't reuse them." | False; data errors are not mismatches. Fail closed or recover per policy. |
+| "Upgrade historical cost by editing numbers in the hash string." | False; new hashes require the corresponding password and a fresh salt. |
+| "bcrypt always compares every byte of long passphrases." | Legacy behavior caps at 72 bytes; verify per library version. |
+| "Not matching history means the password is safe." | Still need breached blocklists, length controls, MFA, and anti-guessing. |
+| "Rejected password changes should still burn the reset token." | Usually do not consume tokens before commit; still enforce TTL/quotas. |
+| "Reading history once is enough—no CAS needed." | Concurrent operations can overwrite updates and bypass recent history. |
+| "Showing which old password matched helps UX." | Leaks password history behavior; return generic messages in verified flows. |
+| "CAPTCHA and rate limiting suffice against reuse." | They slow online bots; they do not replace history rules or MFA/passkeys. |
 
-## 14. Bài tập tình huống và lời giải
+## 14. Case exercises and solutions
 
-### Bài 1 — Hai salted hash khác nhau
+### Exercise 1 — Two distinct salted hashes
 
-**Đề:** Cùng mật khẩu được Argon2id hash hai lần với salt ngẫu nhiên khác nhau, cho hai PHC string không giống. Có thể kết luận mật khẩu khác nhau không?
+**Prompt:** The same password is hashed twice with Argon2id using different random salts, yielding two distinct PHC strings. Can we conclude the passwords differ?
 
-**Lời giải:** **Không.** Salt khác làm digest khác; phải verify **ứng viên rõ do người dùng vừa cung cấp** với bản PHC cũ. Không so bằng `==` giữa hai hash mới/cũ.
+**Solution:** **No.** Different salts produce different digests; you must verify the **user-supplied plaintext candidate** against the old PHC record. Never compare new and old hashes using `==`.
 
-### Bài 2 — Định nghĩa HISTORY_LIMIT
+### Exercise 2 — Defining HISTORY_LIMIT
 
-**Đề:** Policy nói “không dùng lại 5 mật khẩu trước đây”. DB giữ 5 verifier cũ. Hệ thống chỉ check 5 bản cũ và cho phép người dùng nhập lại mật khẩu đang dùng. Lỗi gì?
+**Prompt:** Policy says "do not reuse the previous 5 passwords". The DB stores 5 old verifiers. The app checks only those 5 old entries and lets a user submit their active password. What is the bug?
 
-**Lời giải:** Bỏ quên **current verifier**. Cần kiểm tra current **cộng 5 lịch sử** hoặc mô tả chính sách thống nhất nếu tổng 5 bao gồm current. Kiểm thử trường hợp current và bản xa nhất trong phạm vi.
+**Solution:** Missing the **current verifier**. Check current **plus 5 historical entries**, or clarify policy if 5 total includes current. Test both the current password and the oldest in-scope entry.
 
-### Bài 3 — Reuse xuyên dịch vụ
+### Exercise 3 — Cross-service reuse
 
-**Đề:** Sản phẩm muốn kiểm tra xem mật khẩu mới có giống mật khẩu tại email cá nhân của khách hàng không và định yêu cầu họ cung cấp mật khẩu email. Có nên làm vậy?
+**Prompt:** A product wants to check if a new password matches the customer's personal email password and plans to ask for their email password. Should it?
 
-**Lời giải:** **Không.** Ứng dụng không nên thu thập mật khẩu của dịch vụ khác. Khuyến khích password manager tạo mật khẩu riêng, MFA/passkeys và dùng breached-password blocklist theo phương pháp giảm tiết lộ.
+**Solution:** **No.** Applications must never collect passwords for external services. Encourage password managers for unique passwords, MFA/passkeys, and disclosure-minimizing breached-password blocklists.
 
-### Bài 4 — Cột SHA-256 để tăng tốc
+### Exercise 4 — SHA-256 column for speed
 
-**Đề:** Để tránh 6 lần verify Argon2id, nhóm lưu `sha256(candidate_password)` trong một cột cho mọi user. Rủi ro?
+**Prompt:** To avoid 6 Argon2id verifications, a team stores `sha256(candidate_password)` in a column for every user. What are the risks?
 
-**Lời giải:** Đây là một fingerprint **nhanh và không có salt riêng**, có thể bị thử ngoại tuyến và liên kết password trùng giữa tài khoản nếu lộ DB. Không dùng làm verifier hoặc chỉ mục reuse mặc định; benchmark và cân nhắc giới hạn history, quota/KDF concurrency thay vì đánh đổi bảo mật.
+**Solution:** It creates a **fast, unsalted fingerprint** vulnerable to offline guessing and cross-account password correlation if the DB leaks. Never use it as a verifier or default reuse index; benchmark and bound history, quotas, and KDF concurrency instead of trading away security.
 
-### Bài 5 — Force rotation định kỳ
+### Exercise 5 — Forced periodic rotation
 
-**Đề:** Nhóm cho rằng có lịch sử mật khẩu thì nhất định phải ép đổi mỗi tháng. Đúng không?
+**Prompt:** A team claims having password history requires forcing monthly password changes. Is that true?
 
-**Lời giải:** Không. **History** chỉ kiểm soát lựa chọn khi đổi; **rotation** là quyết định tách biệt. Không nên ép đổi mật khẩu định kỳ tùy tiện khi không có bằng chứng compromise hoặc ràng buộc cụ thể, vì dễ thúc đẩy mẫu mật khẩu dự đoán được.
+**Solution:** No. **History** governs choices during a change; **rotation** is a separate decision. Do not force arbitrary periodic changes without evidence of compromise or specific mandates, as doing so encourages predictable patterns.
 
-### Bài 6 — Hash bcrypt lịch sử
+### Exercise 6 — Historical bcrypt hashes
 
-**Đề:** Current là Argon2id, history có bcrypt legacy. Dev chỉ chạy `argon2.verify` cho tất cả, gặp hash bcrypt thì coi là không trùng. Hậu quả?
+**Prompt:** Current hashes are Argon2id, while history holds legacy bcrypt. Developers pass everything to `argon2.verify` and treat bcrypt errors as "no match". What happens?
 
-**Lời giải:** Có thể **bỏ qua reuse** với mật khẩu cũ. Cần registry verifier đúng từng thuật toán/format, kiểm tra phiên bản và hành vi 72-byte legacy; nếu không hỗ trợ phải có chính sách xử lý an toàn, không coi lỗi là mismatch.
+**Solution:** It can **silently bypass reuse** for older passwords. Maintain a verifier registry matching each algorithm/format, check versions and 72-byte legacy behavior; handle unsupported records safely instead of treating errors as mismatches.
 
-### Bài 7 — Concurrent password change
+### Exercise 7 — Concurrent password changes
 
-**Đề:** Hai thao tác đổi mật khẩu đọc cùng current hash rồi cùng cập nhật bảng current/history. Một request ghi đè request kia. Sửa thế nào?
+**Prompt:** Two password change requests read the same current hash and update current/history tables. One overwrites the other. How do you fix it?
 
-**Lời giải:** Đọc snapshot/version, verify ngoài transaction dài nếu phù hợp, cập nhật current/history/phiên bản **nguyên tử** qua lock/CAS. Nếu version đã thay đổi, rollback và đánh giá lại history mới; không ghi đè mù quáng.
+**Solution:** Read a versioned snapshot, verify outside long transactions if appropriate, and update current/history/version **atomically** via locks or CAS. If version changed, roll back and re-evaluate fresh history rather than overwriting blindly.
 
-### Bài 8 — Reset bị từ chối vì reuse
+### Exercise 8 — Reset rejected due to reuse
 
-**Đề:** Người dùng mở reset link hợp lệ, nhập mật khẩu nằm trong history. Hệ thống từ chối nhưng đánh dấu token đã dùng. Có đúng không?
+**Prompt:** A user opens a valid reset link and enters a password present in history. The system rejects it yet marks the token consumed. Is that right?
 
-**Lời giải:** Không hợp lý trong nhiều thiết kế. Chỉ consume token reset khi **thay đổi mật khẩu thành công** trong transaction; khi ứng viên không đạt policy cho nhập lại trong TTL và quota. Cần bảo vệ token khỏi thử nhiều lần có chủ ý.
+**Solution:** Unreasonable in most designs. Consume the reset token only when the **password change commits successfully** in the transaction; let the user retry within TTL and attempt quotas when a candidate fails policy. Protect tokens from intentional brute-forcing.
 
-### Bài 9 — Thời gian kiểm tra lịch sử
+### Exercise 9 — History check latency
 
-**Đề:** Có 1 verifier hiện tại và 5 verifier cũ, mỗi lần verify trung bình 80 ms trong một phép đo minh họa. Phần verify tối đa khoảng bao lâu nếu làm tuần tự?
+**Prompt:** With 1 current verifier and 5 old verifiers averaging 80 ms each in an illustrative measurement, roughly how long does sequential verification take?
 
-**Lời giải:** `(1 + 5) × 80 ms = 480 ms`, **chưa tính** tạo hash mới, blocklist, DB và MFA. Đây chỉ là ước lượng minh họa; benchmark p95/p99, CPU/RAM và giới hạn concurrency trên hệ thống thật.
+**Solution:** `(1 + 5) × 80 ms = 480 ms`, **excluding** computing the new hash, blocklists, DB I/O, and MFA. This is an illustrative estimate only; benchmark p95/p99, CPU/RAM, and concurrency limits on real infrastructure.
 
-### Bài 10 — Chứng cứ phạm vi history
+### Exercise 10 — Scope of history evidence
 
-**Đề:** Policy giữ 3 hash trước đây, đã chuyển P1→P2→P3→P4→P5, giờ P1 không còn trong DB. Hệ thống có được trả “P1 chưa từng được dùng” không?
+**Prompt:** Policy keeps 3 prior hashes; after `P1→P2→P3→P4→P5`, `P1` is pruned from the DB. Can the system report "`P1` was never used"?
 
-**Lời giải:** Không. Chỉ có thể nói **không tìm thấy trong lịch sử còn giữ**. Đó không phải bằng chứng rằng P1 chưa từng được dùng hoặc chưa lộ. Breached-password blocklist, chính sách chiều dài và MFA vẫn là các lớp độc lập.
+**Solution:** No. It can only state **not found within retained history**. That is not proof `P1` was never used or never breached. Breached-password blocklists, length policies, and MFA remain independent layers.
 
-### Bài 11 — Password history sau DB breach
+### Exercise 11 — Password history after a DB breach
 
-**Đề:** Tài khoản hiện dùng Argon2id cost cao nhưng history có PBKDF2 ít vòng và bcrypt cost thấp. Vì history không còn dùng để login, có thể để nguyên mãi không?
+**Prompt:** An account now uses high-cost Argon2id, while history holds low-iteration PBKDF2 and low-cost bcrypt. Since history is not used for login, can it stay untouched forever?
 
-**Lời giải:** Không nên mặc định như vậy. Nếu bị lấy cắp, các verifier cũ **vẫn có thể bị dò ngoại tuyến** và mật khẩu đó có thể dùng ở nơi khác. Cần retention giới hạn, bảo vệ DB/backup và chính sách di trú/loại bỏ history yếu; không thể tăng cost chỉ bằng sửa metadata.
+**Solution:** Not as a default. If stolen, old verifiers **can still be guessed offline** and those passwords may still be reused elsewhere. Enforce bounded retention, DB/backup protection, and policies to prune/migrate weak history; cost cannot be raised by editing metadata.
 
-### Bài 12 — Unicode và khoảng trắng
+### Exercise 12 — Unicode and whitespace
 
-**Đề:** Mật khẩu mới có dấu cách ở cuối; ứng dụng login lưu/verify nguyên byte nhưng history-check lại gọi `strip()`. Vấn đề gì?
+**Prompt:** A new password has a trailing space; login stores/verifies raw bytes, but the history check calls `strip()`. What is wrong?
 
-**Lời giải:** Hai bước đang đánh giá **hai chuỗi khác nhau**, tạo sai lệch reuse và có thể khiến người dùng khó hiểu. Dùng một contract xử lý mật khẩu nhất quán; không trim/lowercase/chuẩn hóa ngầm khi policy không yêu cầu.
+**Solution:** The two steps evaluate **two different strings**, skewing reuse checks and confusing users. Enforce one consistent password-handling contract; never implicitly trim, lowercase, or normalize unless policy specifies it across all flows.
 
-## 15. Checklist triển khai và tiêu chí hoàn thành
+## 15. Implementation checklist and completion criteria
 
-- [ ] Đã xác định rõ phạm vi chính sách reuse: **current**, bao nhiêu verifier cũ, thời hạn lưu và lý do lựa chọn.
-- [ ] Không nhầm reuse trong cùng tài khoản với reuse xuyên dịch vụ hoặc kiểm tra mật khẩu nằm trong corpus bị lộ.
-- [ ] Không lưu plaintext, SHA-1/SHA-256 nhanh hoặc Base64 của mật khẩu làm history.
-- [ ] History dùng **encoded verifier** đầy đủ thuật toán, version, cost, salt và digest, có quyền truy cập tối thiểu.
-- [ ] Kiểm tra ứng viên bằng **password KDF verify** theo từng verifier đã lưu, không so chuỗi hash mới/cũ.
-- [ ] Có registry đã kiểm thử cho Argon2id, bcrypt, scrypt, PBKDF2 legacy; xác định đúng giới hạn bcrypt 72 byte.
-- [ ] History sai/hỏng hoặc verifier không được hỗ trợ **không bị diễn giải như mismatch**.
-- [ ] Đã giới hạn số bản history và số lần KDF verify, kiểm soát m/t/p/iterations/cost, CPU/RAM và concurrency.
-- [ ] Đã cân bằng rủi ro lưu hash lịch sử với lợi ích chống reuse; có retention, xóa dữ liệu và kiểm soát backup.
-- [ ] Đã kiểm tra quyền đổi/reset (session/re-auth/MFA/reset token), tránh endpoint công khai lộ lịch sử mật khẩu.
-- [ ] Khi đổi/reset thành công, history/current/version/token/outbox được cập nhật theo transaction hoặc quy trình khôi phục được duyệt.
-- [ ] Có **CAS/version recheck** để không bỏ qua history khi hai request đổi mật khẩu đồng thời.
-- [ ] Không consume reset token hoặc báo đổi mật khẩu thành công khi ứng viên bị từ chối/transaction thất bại.
-- [ ] Có kiểm tra riêng về mật khẩu bị lộ, độ dài/khả năng đoán, hướng dẫn password manager và MFA/passkeys.
-- [ ] Không áp đặt periodic rotation chỉ vì có password history, trừ khi có ràng buộc thực sự.
-- [ ] Unicode/UTF-8 normalization được xử lý nhất quán ở login, history verify, đổi và reset.
-- [ ] Không đưa password, hash, fingerprint, token, salt/pepper vào log, audit, metrics, exception, email hoặc trace.
-- [ ] Có test reuse current/history cuối phạm vi, legacy, lỗi history, concurrent update, reset, provider outage và tải cao.
-- [ ] Đã đo p50/p95/p99 cùng CPU/RAM để tránh tạo điểm DoS ở endpoint đổi/reset mật khẩu.
+- [ ] Clearly define reuse scope: **current**, number of prior verifiers, retention duration, and rationale.
+- [ ] Do not confuse same-account reuse with cross-service reuse or breached-corpus checks.
+- [ ] Never store plaintext, fast SHA-1/SHA-256, or Base64 passwords as history.
+- [ ] History stores full **encoded verifiers** (algorithm, version, cost, salt, digest) with least-privilege access.
+- [ ] Check candidates with **password KDF verify** per stored verifier, never by comparing old/new hash strings.
+- [ ] Maintain a tested verifier registry for legacy Argon2id, bcrypt, scrypt, and PBKDF2; handle bcrypt's 72-byte limit properly.
+- [ ] Missing/corrupted history or unsupported verifiers are **never treated as mismatches**.
+- [ ] Bound history depth and KDF verification counts, validating `m/t/p`/iterations/cost, CPU/RAM, and concurrency.
+- [ ] Balance historical storage exposure against anti-reuse value; enforce retention, deletion, and backup controls.
+- [ ] Verify change/reset authority (session/re-auth/MFA/reset token), avoiding public endpoints that leak password history.
+- [ ] On successful change/reset, update history/current/version/token/outbox transactionally or via approved recovery.
+- [ ] Use **CAS/version rechecks** so concurrent password change requests cannot bypass recent history.
+- [ ] Never consume reset tokens or report success when a candidate is rejected or a transaction fails.
+- [ ] Run separate checks for breached passwords, length/guessability, password-manager support, and MFA/passkeys.
+- [ ] Never enforce periodic rotation merely because password history exists, unless genuinely mandated.
+- [ ] Handle Unicode/UTF-8 normalization consistently across login, history verification, change, and reset.
+- [ ] Keep passwords, hashes, fingerprints, tokens, salts, and peppers out of logs, audits, metrics, exceptions, emails, and traces.
+- [ ] Test reuse against current/oldest in-scope entries, legacy formats, history errors, concurrent updates, resets, provider outages, and high load.
+- [ ] Measure p50/p95/p99 alongside CPU/RAM to avoid creating DoS vectors on password change/reset endpoints.
 
-**Tiêu chí hoàn thành:** Bạn giải thích được vì sao **quy tắc reuse** là một chính sách vòng đời mật khẩu chứ không phải thuật toán hash, dùng **verifier có salt để kiểm tra ứng viên với từng mật khẩu lịch sử**, không lưu plaintext/fingerprint nhanh và không ép rotation vô lý; đồng thời thiết kế được cập nhật current/history an toàn trước lỗi, tấn công trực tuyến, di trú thuật toán và giao dịch đồng thời.
+**Completion criteria:** You can explain why **reuse rules** are a password lifecycle policy rather than a hashing algorithm, use **salted verifiers to test candidates against historical passwords** without storing plaintext or fast fingerprints or forcing arbitrary rotation, and design current/history updates resilient to errors, online attacks, algorithm migrations, and concurrent transactions.
 
-### Tài liệu tham khảo
+### References
 
-- [NIST SP 800-63B — Authentication and Lifecycle Management](https://pages.nist.gov/800-63-4/sp800-63b.html): hướng dẫn về mật khẩu do người dùng chọn, blocklist và thay đổi khi có dấu hiệu compromise.
-- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): thay đổi mật khẩu, reauthentication, chống account enumeration và bảo vệ phiên.
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): Argon2id, bcrypt, scrypt, PBKDF2, salt, cost, pepper và nâng cấp hash.
-- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): token reset, giới hạn dùng một lần, TTL và đổi mật khẩu an toàn.
-- [OWASP Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html): bảo vệ khi mật khẩu bị tái sử dụng hoặc lộ ở dịch vụ khác.
-- [argon2-cffi documentation](https://argon2-cffi.readthedocs.io/): `PasswordHasher.verify`, cấu hình Argon2id, salt và cost.
-- [Python bcrypt (pyca/bcrypt)](https://github.com/pyca/bcrypt): hành vi phiên bản bcrypt và giới hạn đầu vào.
+- [NIST SP 800-63B — Authentication and Lifecycle Management](https://pages.nist.gov/800-63-4/sp800-63b.html): guidance on user-chosen passwords, blocklists, and changing upon signs of compromise.
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): password changes, reauthentication, anti-enumeration, and session protection.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): Argon2id, bcrypt, scrypt, PBKDF2, salts, costs, peppers, and hash upgrades.
+- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): reset tokens, single-use bounds, TTL, and safe password changes.
+- [OWASP Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html): defenses when passwords are reused or exposed at other services.
+- [argon2-cffi documentation](https://argon2-cffi.readthedocs.io/): `PasswordHasher.verify`, Argon2id configuration, salts, and costs.
+- [Python bcrypt (pyca/bcrypt)](https://github.com/pyca/bcrypt): bcrypt version behavior and input limits.

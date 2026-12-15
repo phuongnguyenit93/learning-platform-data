@@ -1,53 +1,53 @@
-# DLP trend: theo dõi xu hướng rủi ro thất thoát dữ liệu và hiệu quả kiểm soát
+# DLP Trend: Tracking Data Loss Risk Trends and Control Effectiveness
 
-## 1. DLP trend là gì?
+## 1. What Is a DLP Trend?
 
-**DLP trend (Data Loss Prevention trend)** là việc quan sát, phân tích và giải thích **diễn biến các tín hiệu liên quan đến nguy cơ chia sẻ, truy cập, di chuyển hoặc rò rỉ dữ liệu không phù hợp** theo thời gian. Một hệ DLP có thể phát hiện email chứa định danh cá nhân, file Restricted được tải lên nơi không được duyệt, dữ liệu source code chứa khóa bí mật, bản ghi bị xuất hàng loạt hoặc prompt gửi dịch vụ AI có thông tin nhạy cảm. **Trend analysis** đi xa hơn việc liệt kê từng sự kiện: nó xác định tỷ lệ, mức nghiêm trọng, mẫu hành vi, khu vực mất kiểm soát, thời gian xử lý và mức tiến bộ sau khi thay đổi biện pháp bảo vệ.
+A **DLP trend (Data Loss Prevention trend)** is the continuous observation, analysis, and interpretation of **how signals related to improper data sharing, access, movement, or leakage evolve over time**. A DLP system may detect emails carrying personal identifiers, Restricted files uploaded to unapproved destinations, source code holding secret keys, bulk record exports, or AI prompts containing sensitive information. **Trend analysis** goes beyond listing individual events: it quantifies rates, severities, behavioral patterns, control failures, response times, and measurable improvement following safeguard changes.
 
-Trong chương **Monitoring** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, nội dung này nối tiếp toàn bộ mục tiêu học tập: **phân loại và gắn nhãn nhạy cảm, hạn chế dữ liệu thu thập và chia sẻ theo mục đích, masking/redaction, giới hạn log và bản sao, retention/xóa dữ liệu, kiểm soát dữ liệu thử nghiệm và đối tác**. DLP trend phải trả lời không chỉ *có bao nhiêu cảnh báo*, mà còn *dữ liệu nào đáng lẽ không được chia sẻ, đi qua kênh nào, do cơ chế nào, tác động lên chủ thể nào, biện pháp nào thực sự giảm rủi ro và còn vùng mù nào*.
+In the **Monitoring** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, this builds directly on all preceding objectives: **classification and sensitivity labeling, purpose-bound collection and sharing limits, masking/redaction, log and copy minimization, retention/deletion, and test-data/partner governance**. A DLP trend must answer not only *how many alerts fired*, but also *which data should not have been shared, through which channel, via which mechanism, affecting which subjects, which controls genuinely lowered risk, and which blind spots persist*.
 
-**Ví dụ:** một tuần hệ thống DLP ghi 2.000 alerts thay vì 500. Có thể rủi ro tăng; nhưng cũng có thể nhóm bảo mật vừa triển khai detector mới lên toàn bộ SaaS, mở rộng từ kiểm tra email sang cả upload và bật rule trùng lặp. Ngược lại, alert count giảm về 0 khi collector lỗi hoặc một kênh bị bỏ giám sát **không phải cải thiện**.
+**Example:** In a given week, DLP records 2,000 alerts instead of 500. Risk may have risen—or security may have just deployed a new detector across all SaaS apps, expanded from email scanning to file uploads, and enabled an overlapping rule. Conversely, alerts dropping to zero when a collector crashes or a channel loses monitoring **is never an improvement**.
 
-> **Luận điểm trọng tâm:** DLP alerts là **tín hiệu có độ bao phủ và độ chính xác hữu hạn**, không phải số vụ rò rỉ đã được chứng minh. Phân tích xu hướng đáng tin cần **event semantics, mẫu số phù hợp, phân khúc, policy/detector version, telemetry health, triage labels, thời gian và evidence**.
+> **Core Thesis:** DLP alerts are **signals with bounded coverage and precision**, not proven counts of confirmed leaks. Reliable trend analysis requires **event semantics, valid denominators, segmentation, policy/detector versions, telemetry health, triage labels, timestamps, and evidence**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-1. Phân biệt **sự kiện quan sát, detector match, policy violation, blocked transfer, confirmed incident, exposure và potential exposure**.
-2. Xây dựng **metrics có tử số/mẫu số**, tránh kết luận dựa alert count thô.
-3. Phân tích trend theo **channel, classification, label, data type, tenant, destination, actor/workload, policy version và thời gian**.
-4. Xử lý **baseline, seasonality, policy changes, missing telemetry, false positives/false negatives, dedup và delayed ingestion**.
-5. Thiết kế **pipeline, event schema, PostgreSQL SQL, Java/Spring Boot, YAML policy và JSON examples** cho DLP monitoring.
-6. Phân biệt **cảnh báo phát hiện**, **hành động chặn**, **tác động thực** và **kết quả remediation**.
-7. Quản lý **privacy của chính DLP logs**, không tạo thêm kho dữ liệu cá nhân và secrets.
-8. Thực hiện **triage, investigation, dashboard, alert thresholds, incident response, retention/deletion và audit**.
-9. Xây **test matrix, Gherkin, tình huống và bài tập** để thẩm định cả tín hiệu có và những vùng không quan sát được.
+1. Distinguish **observed events, detector matches, policy violations, blocked transfers, confirmed incidents, verified exposure, and potential exposure**.
+2. Construct **numerator/denominator metrics**, avoiding conclusions drawn from raw alert counts.
+3. Segment trends by **channel, classification, label, data category, tenant, destination, actor/workload, policy version, and time**.
+4. Handle **baselines, seasonality, policy changes, missing telemetry, false positives/false negatives, deduplication, and delayed ingestion**.
+5. Design **pipelines, event schemas, PostgreSQL SQL, Java/Spring Boot, YAML policies, and JSON examples** for DLP monitoring.
+6. Separate **detection alerts**, **blocking actions**, **real-world impact**, and **remediation outcomes**.
+7. Protect the **privacy of DLP logs themselves**, preventing secondary personal-data or secret warehouses.
+8. Operate **triage, investigations, dashboards, alert thresholds, incident response, retention/deletion, and audits**.
+9. Build **test matrices, Gherkin acceptance criteria, scenarios, and exercises** validating both observed signals and blind spots.
 
-## 2. Vì sao phải theo dõi xu hướng thay vì đếm alerts?
+## 2. Why Track Trends Instead of Counting Alerts?
 
-Một **alert** thường biểu thị rule khớp hoặc engine đánh dấu hành vi. Chưa chắc có dữ liệu nhạy cảm thật, chưa chắc thao tác hoàn thành và cũng chưa chắc chính sách đã bị vi phạm. Một email hợp lệ có file định danh nhưng được gửi tới recipient có quyền cũng có thể kích hoạt detector; một export trái quyền có thể bị chặn trước khi dữ liệu rời hệ; một kênh upload chưa cài agent lại không tạo alert nào dù dữ liệu đã bị gửi đi.
+An **alert** usually signifies a rule match or flagged behavior—not necessarily real sensitive data, a completed transfer, or an actual policy breach. A legitimate email carrying identifiers sent to an authorized recipient can still fire a detector; an unauthorized export might be blocked before bytes leave the boundary; an uninstrumented upload channel produces zero alerts even as data flows out.
 
-| Câu hỏi | Đếm alert thô trả lời được? | Phải bổ sung |
+| Question | Can Raw Alert Counts Answer It? | What Must Be Added |
 | --- | --- | --- |
-| **Có nhiều suspicious matches hơn không?** | Có, trong phạm vi nguồn quan sát. | Source coverage, dedup, policy/detector version. |
-| **Có nhiều người cố gửi dữ liệu nhạy cảm hơn không?** | Không chắc. | Distinct actor/workload, session, intent, false positive review. |
-| **Có nhiều dữ liệu thực sự bị lộ hơn không?** | Không. | Transfer outcome, recipient, delivery evidence, sensitivity, incident findings. |
-| **Chính sách chặn có hiệu quả hơn không?** | Không trực tiếp. | Block/allow/quarantine outcomes, test bypass, policy exceptions. |
-| **Dữ liệu có đang được tối thiểu hóa hơn không?** | Không trực tiếp. | Purpose-to-field violations, over-sharing findings, schema contract coverage. |
-| **Rủi ro giảm vì ít cảnh báo hơn?** | Không đủ căn cứ. | Denominator, coverage, channel mix, data volume, detection recall. |
-| **Vấn đề nào cần sửa trước?** | Không. | Severity, blast radius, recurrence, owner, exposure paths, controls. |
+| **Are suspicious matches rising?** | Yes, strictly within observed sources. | Source coverage, deduplication, policy/detector versions. |
+| **Are more users trying to send sensitive data?** | Uncertain. | Distinct actors/workloads, sessions, intent, FP reviews. |
+| **Is more sensitive data actually leaking?** | No. | Transfer outcomes, recipients, delivery evidence, sensitivity, incident findings. |
+| **Are blocking controls more effective?** | Not directly. | Block/allow/quarantine outcomes, bypass tests, policy exceptions. |
+| **Is data becoming better minimized?** | Not directly. | Purpose-to-field violations, over-sharing findings, schema contract coverage. |
+| **Did risk drop because alerts fell?** | Insufficient basis. | Denominators, coverage, channel mix, data volume, detection recall. |
+| **Which issue demands fixing first?** | No. | Severity, blast radius, recurrence, owner, exposure paths, controls. |
 
-### Hai ví dụ phản trực giác
+### Two Counterintuitive Examples
 
-- **Số alerts tăng, mức bảo vệ tốt hơn:** đưa một kênh trước đây không được quan sát vào DLP, phát hiện và chặn các upload vốn không được phát hiện. Số match tăng có thể đi cùng **coverage và prevented attempts tăng**.
-- **Số alerts giảm, nguy cơ cao hơn:** nhân viên chuyển gửi file sang một SaaS không được giám sát, hoặc hệ thống mất nguồn log. Dashboard phải báo **coverage gap/UNKNOWN**, không vẽ đường trend như thành tích.
+- **Alerts rise while protection improves:** Onboarding an unmonitored channel into DLP catches and blocks previously invisible uploads. Rising match counts can accompany **higher coverage and more prevented leaks**.
+- **Alerts fall while danger rises:** Staff shift file sharing to an unmonitored SaaS app, or a log feed drops. Dashboards must display **coverage gap / UNKNOWN**, never a triumphant downward trend line.
 
-### Điều cần đo song hành
+### Measure Multiple Dimensions Together
 
-Theo dõi đồng thời **volume of inspected activity**, **matches**, **unique incidents**, **blocked/released outcomes**, **confirmed findings**, **data classes/field scope**, **coverage và sensor health**, **investigation quality**, **mitigation time**. Phân tích đa chiều mới cho phép diễn giải thay đổi.
+Track simultaneously **inspected activity volume**, **matches**, **unique incidents**, **blocked/released outcomes**, **confirmed findings**, **data classes/field scopes**, **coverage and sensor health**, **investigation quality**, and **mitigation lag**. Only multi-dimensional views make changes interpretable.
 
-## 3. Các sự kiện và trạng thái không được đánh đồng
+## 3. Events and States Must Never Be Conflated
 
-Một quy trình gửi dữ liệu có thể đi qua nhiều trạng thái:
+A data transmission workflow moves across distinct stages:
 
 ~~~text
 USER_OR_WORKLOAD_ACTION
@@ -61,114 +61,114 @@ USER_OR_WORKLOAD_ACTION
     -> REMEDIATION (FIXED / MITIGATED / PENDING / ACCEPTED_WITH_SCOPE)
 ~~~
 
-| Thuật ngữ | Ý nghĩa | Không được suy |
+| Term | Meaning | Do Not Infer |
 | --- | --- | --- |
-| **Activity/attempt** | Một thao tác đọc, upload, chia sẻ hoặc gửi. | Đã tới recipient. |
-| **Eligible event** | Theo policy nằm trong scope kiểm tra. | Sensor thực kiểm tra thành công. |
-| **Inspected** | Engine quan sát và áp một số rule. | Mọi field, payload type đã được kiểm tra. |
-| **Detector match** | Rule/model nhận diện pattern/class theo cấu hình. | Vi phạm hoặc thông tin thật 100%. |
-| **Policy violation candidate** | Match có thể trái allowlist/purpose. | Đã được điều tra và kết luận. |
-| **Blocked** | Control từ chối thao tác theo phạm vi bảo vệ. | Không có bản sao nào ở queue/cache hoặc kênh khác. |
-| **Allowed** | Một hành động được policy cho qua. | Dữ liệu sử dụng đúng mục đích sau khi rời hệ. |
-| **Quarantined** | Nội dung bị giữ để review hoặc xử lý. | Được xóa hay chưa; ai có quyền truy cập quarantine? |
-| **Confirmed incident** | Sự kiện có evidence và kết luận theo incident process. | Đã biết tuyệt đối mọi recipient/copy. |
-| **Potential exposure** | Quyền/đường đi/volume có thể bị tác động. | Tất cả dữ liệu đó đã bị đọc/xuất. |
-| **Remediated** | Biện pháp đã thực hiện và xác minh trong scope. | Không còn copies/backups/vùng mù nào. |
+| **Activity/attempt** | An attempted read, upload, share, or send. | Reached recipient. |
+| **Eligible event** | Falls within inspection scope by policy. | Sensor actually inspected it. |
+| **Inspected** | Engine observed and applied rules. | Every field or payload format was scanned. |
+| **Detector match** | Rule/model matched a configured pattern/class. | Guaranteed breach or 100% real PII. |
+| **Policy violation candidate** | Match potentially breaches allowlist/purpose. | Already investigated and confirmed. |
+| **Blocked** | Control denied the action within its boundary. | No copies exist in queues, caches, or alternate channels. |
+| **Allowed** | Action permitted by policy. | Data was used lawfully after leaving the system. |
+| **Quarantined** | Payload held for review or disposition. | Already deleted; unrestricted quarantine access. |
+| **Confirmed incident** | Evidence-backed conclusion under incident process. | Every recipient and copy is exhaustively known. |
+| **Potential exposure** | Permissions, path, or volume could expose data. | Every record was read or exported. |
+| **Remediated** | Fixes applied and verified within scope. | Zero backups, copies, or blind spots linger. |
 
-### Vị trí của detector trong quyết định
+### Role of the Detector in Enforcement
 
-DLP có thể đóng vai trò **preventive PEP (Policy Enforcement Point)** khi chặn giao dịch, hoặc **detective control** khi chỉ tạo signal; một số sản phẩm làm cả hai trên những channels nhất định. Dashboard phải biết **mode=MONITOR_ONLY, WARN, BLOCK, QUARANTINE** cho từng rule/channel/version. Nếu rule ở MONITOR_ONLY, chỉ số **blocked_attempt_rate** không được tính như thể đã chặn được data.
+DLP can serve as a **preventive PEP (Policy Enforcement Point)** blocking transfers, or a **detective control** emitting signals; some products alternate modes per channel. Dashboards must track `mode = MONITOR_ONLY, WARN, BLOCK, QUARANTINE` per rule, channel, and version. Under `MONITOR_ONLY`, never compute `blocked_attempt_rate` as though transfers were stopped.
 
-### HTTP success không chứng minh recipient delivery
+### HTTP Success Does Not Prove Recipient Delivery
 
-Ví dụ một API upload ghi nhận 202 Accepted, sau đó worker bị lỗi trước khi tạo object; hoặc một email provider chấp nhận message nhưng không deliver được. Để kết luận **observed delivery**, cần **artifact/outbound receipt, recipient delivery state và coverage** phù hợp. Ngược lại, một action bị chặn ở proxy có thể vẫn tạo **preview/temporary upload chunk**, cần xem failure boundary thực.
+An upload API returning `202 Accepted` may still fail in an async worker before writing any object; a mail relay accepting a message may still bounce before delivery. Confirming **observed delivery** demands **artifact/outbound receipts, recipient delivery states, and coverage**. Conversely, a proxy blocking mid-upload may leave **partial temporary chunks**, requiring careful boundary inspection.
 
-## 4. Phạm vi quan sát và threat model
+## 4. Observation Scope and Threat Model
 
-DLP trend có ích khi biết **những con đường data egress hoặc over-sharing** mà tổ chức thực sự muốn kiểm soát. Không thể đo toàn doanh nghiệp từ một endpoint agent hoặc một dashboard email.
+DLP trends succeed only when anchored to the **data egress and over-sharing paths** the organization genuinely aims to control—never from one endpoint agent or an email-only dashboard.
 
-| Bề mặt/actor | Kịch bản | Sensor/kiểm soát có thể dùng | Vùng mù |
+| Surface / Actor | Scenario | Applicable Sensor / Control | Blind Spots |
 | --- | --- | --- | --- |
-| **Email outbound** | Gửi file Customer Confidential ra địa chỉ ngoài quyền. | Mail DLP, attachment analysis, approved recipient controls. | Client khác, encrypted archive, forwarding ngoài phạm vi. |
-| **Cloud drive/SaaS** | Public link cho tài liệu nội bộ. | SaaS audit/CASB/SSPM, ACL monitoring, DLP. | File đã được tải trước revoke, nội bộ vendor copies. |
-| **Endpoint USB/clipboard/print** | Nhân viên copy records ra thiết bị hoặc ứng dụng. | Endpoint DLP nơi hỗ trợ, device controls. | Unmanaged device, camera/screenshot, agent offline. |
-| **Web/API upload** | Upload dữ liệu vào app không được duyệt. | API gateway, egress proxy, field allowlist, DLP. | TLS traffic không inspect được, direct cloud-to-cloud. |
-| **Database/export** | Bulk SELECT/COPY customer records. | DB audit, export approval, row/field controls. | Read replica/backup/snapshot ngoài DB SQL audit. |
-| **Logging/observability** | Raw personal data vào APM/traces. | Structured logging contract, log DLP scanning. | Vendor internal telemetry và backup logs. |
-| **Data warehouse/ETL** | Full data product sync sang đối tác. | Data contract, pipeline/CDC monitoring, DLP. | Background jobs không đi qua egress proxy. |
-| **AI prompting** | PII/secret paste vào external AI tool. | Pre-send redaction, AI gateway, SaaS settings. | Personal accounts/unmanaged devices, vendor data-use. |
-| **Developer/CI** | Token/file chứa dữ liệu thật trong commit/artifacts. | Secret scanning, repo DLP, artifact controls. | History/other forks, logs đã được tải. |
-| **Partner/subprocessor** | Vendor tạo copies/search/AI summaries ngoài mục đích. | Field-to-recipient contracts, account audit, vendor evidence. | SaaS internals và unobservable onward transfers. |
+| **Email outbound** | Confidential customer CSV sent outside authorized scope. | Mail DLP, attachment inspection, recipient controls. | Alternate clients, encrypted archives, external forwarding. |
+| **Cloud drive / SaaS** | Internal document gets a public link. | SaaS audit/CASB/SSPM, ACL monitoring, DLP. | Downloads prior to revocation, vendor-internal copies. |
+| **Endpoint USB/clipboard/print** | User copies records to removable media or apps. | Endpoint DLP where supported, device controls. | Unmanaged devices, cameras/screenshots, offline agents. |
+| **Web / API upload** | Data pushed into unapproved web apps. | API gateway, egress proxy, field allowlist, DLP. | Uninspected TLS traffic, direct cloud-to-cloud links. |
+| **Database / export** | Bulk `SELECT`/`COPY` of customer records. | DB auditing, export approvals, row/field controls. | Read replicas/backups/snapshots outside SQL audit. |
+| **Logging / observability** | Raw personal data hits APM/traces. | Structured logging contracts, log DLP scans. | Vendor telemetry internals and log backups. |
+| **Data warehouse / ETL** | Full data product synced to partner. | Data contracts, CDC/pipeline monitors, DLP. | Background jobs bypassing egress proxies. |
+| **AI prompting** | PII/secrets pasted into external AI tools. | Pre-send redaction, AI gateways, SaaS policies. | Personal accounts, unmanaged devices, vendor data use. |
+| **Developer / CI** | Tokens or real fixtures committed/uploaded. | Secret scanning, repo DLP, artifact policies. | Git history/forks, previously downloaded logs. |
+| **Partner / subprocessor** | Vendor generates out-of-purpose copies/AI summaries. | Field-to-recipient contracts, account audits, vendor proof. | Vendor internals and hidden onward transfers. |
 
-### Threat model phải có adversary và lỗi vận hành
+### Threat Models Cover Both Adversaries and Operational Errors
 
-Không chỉ nhân viên cố ý lấy dữ liệu. Các nguyên nhân thường gặp gồm **misconfigured role, stale share link, feature mới bật, đồng bộ toàn bộ record thay vì projection, debug logging, test fixture chứa PII, vendor API thay semantics, detector disabled, compromised credential, cache/DLQ restore**. Mỗi loại để lại tín hiệu khác nhau; absence of alert không đồng nghĩa absence of risk.
+Leaks stem from far more than malicious insiders: **misconfigured roles, stale share links, newly toggled features, full-entity serialization replacing projections, debug logging, PII-laden test fixtures, vendor API semantic shifts, disabled detectors, compromised keys, and cache/DLQ restores**. Each leaves distinct footprints; zero alerts never equals zero risk.
 
-### Không bỏ qua data minimization
+### Do Not Ignore Data Minimization
 
-Nếu một service gửi 40 fields cho recipient cần 3 fields nhưng tất cả fields vẫn đúng regex/format, detector PII có thể chỉ tạo một cảnh báo chung hoặc không có cảnh báo. **Purpose-to-field contract mismatch** và **over-collection/over-sharing by design** cần trở thành loại tín hiệu giám sát riêng, không phụ thuộc scan string.
+If a service ships 40 fields to a partner needing 3—all passing standard regexes—traditional PII string matching misses the **design-level over-sharing**. **Purpose-to-field contract mismatches** and **excessive schema payloads** belong in dedicated monitoring signals alongside string matching.
 
-## 5. Phân loại DLP signals để phân tích đúng rủi ro
+## 5. Classifying DLP Signals for Accurate Risk Analysis
 
-| Nhóm | Ví dụ tín hiệu | Quyết định thường cần |
+| Category | Example Signal | Typical Required Action |
 | --- | --- | --- |
-| **Direct PII** | Email, phone, address, personal ID trong unapproved transfer. | Check legitimacy, field minimization và recipient. |
-| **Secrets/authentication** | API token/private key trong commit, logs, prompt. | Block/rotate, investigate actual access. |
-| **Financial/regulated content** | Payment/bank info, payroll, transaction details. | High-sensitivity routing, scoped processing. |
-| **Confidential business data** | Customer list, internal contracts, unreleased source/data. | Classification/purpose/recipient review. |
-| **Unstructured/sensitive attachments** | Free text, PDF text/OCR, images/audio metadata. | Format-aware inspection, quarantine or replace. |
-| **Quasi-identifiers/aggregate leakage** | Small cohort, rare location/time combination. | Linkability review, disclosure controls. |
-| **Cross-tenant violations** | Tenant A export record của B. | Authorization incident/negative test. |
-| **Policy/label drift** | New field missing label, outdated detector or rule. | Coverage remediation, not necessarily leaked bytes. |
-| **Unapproved recipient** | Unknown SaaS, public link, personal mailbox. | Recipient approval, export restriction. |
-| **Excess volume** | Large transfer, full sync, bulk download anomaly. | Contextual thresholds, case/approved-job review. |
-| **Retention/copy** | Stale backup, expired export, queue holding payload. | Lifecycle/delete reconciliation. |
-| **Sensor health** | Agent offline, lost events, rule disabled. | Monitoring coverage incident. |
+| **Direct PII** | Email, phone, address, or gov ID in unapproved egress. | Verify legitimacy, field minimization, and recipient. |
+| **Secrets / authentication** | API token/private key in commits, logs, or prompts. | Block/rotate immediately; investigate actual access. |
+| **Financial / regulated content** | Payment/bank details, payroll, transaction histories. | Route high-priority; confirm scoped processing. |
+| **Confidential business data** | Customer lists, contracts, unreleased source/data. | Review classification, purpose, and recipients. |
+| **Unstructured / sensitive attachments** | Free text, PDF text/OCR, image/audio metadata. | Inspect format-aware; quarantine or replace. |
+| **Quasi-identifiers / aggregate leaks** | Small cohorts, rare time/location combos. | Assess linkability and disclosure safeguards. |
+| **Cross-tenant violations** | Tenant A exports Tenant B records. | Treat as authorization incident + negative test. |
+| **Policy / label drift** | New unlabeled field, stale rules/detectors. | Fix coverage—not necessarily leaked bytes. |
+| **Unapproved recipients** | Unknown SaaS, public links, webmail. | Verify recipient approvals; restrict exports. |
+| **Excess volume** | Large transfers, full syncs, bulk pulls. | Apply contextual thresholds and job/case checks. |
+| **Retention / copies** | Stale backups, expired exports, bloated DLQs. | Run lifecycle/deletion reconciliation. |
+| **Sensor health** | Agents offline, dropped logs, disabled rules. | Treat as monitoring-coverage incident. |
 
-**Một tín hiệu có thể thuộc nhiều nhóm**: upload một CSV chứa phone + bank ID đến AI SaaS không được phép vừa là **PII + financial + recipient + potential bulk**. Dedup tránh đếm thành bốn incidents; category-level metrics có thể **non-additive**. Dashboard phải ghi rõ đang hiển thị **rule hits, distinct actions, cases hay data categories matched**.
+**One action can span multiple categories:** uploading a CSV with phones and bank IDs to an unapproved AI SaaS triggers **PII + financial + recipient + bulk**. Deduplicate to avoid counting four incidents; remember category metrics are **non-additive**. Dashboards must clearly label whether they display **rule hits, distinct actions, cases, or matched data categories**.
 
-### Severity theo impact, không theo số regex
+### Severity Reflects Impact, Not Regex Match Counts
 
-Một key production có quyền toàn database bị lộ trong một log entry có thể nghiêm trọng hơn hàng trăm test fixture emails. Severity xét **classification, validity/privilege của secret, volume, exposure mode, recipient, recoverability, evidence và business context**, không đơn giản bằng số match.
+One live production database key exposed in a log outweighs hundreds of synthetic test emails. Score severity using **classification, secret validity/privilege, volume, exposure path, recipient, recoverability, evidence, and business context**—never match volume alone.
 
-## 6. Các nhóm KPI phải theo dõi song song
+## 6. KPI Families to Track Together
 
-| Metric family | Mục tiêu | Ví dụ |
+| Metric Family | Objective | Example |
 | --- | --- | --- |
-| **Activity/coverage** | Biết mẫu số và kênh có giám sát không. | Eligible vs inspected transactions, active agents, source heartbeat. |
-| **Detection** | Nhận diện signals thay đổi thế nào. | Distinct matched actions per 1.000 inspected actions. |
-| **Prevention** | Xác định policy có chặn được thao tác trong scope. | Blocked matched actions per 1.000 eligible egress attempts. |
-| **Investigation quality** | Hiểu true positives/false positives và unknowns. | Confirmed-policy-violation fraction among conclusive cases. |
-| **Exposure/outcome** | Biết observed delivery/affected subjects. | Verified external export cases, impact tiers. |
-| **Minimization** | Giảm gửi field/row không cần. | Field-contract violations per 10.000 checked messages. |
-| **Classification quality** | Nhãn/mapping dữ liệu có đầy đủ không. | Unknown-label field percentage, drift by source. |
-| **Operational response** | Giảm thời gian nhận diện, xác minh, khắc phục. | Triage backlog, p95 acknowledge time, remediation age. |
-| **Control health** | Tránh trend đẹp vì sensor mất. | Coverage gaps, dropped events, policy disabled duration. |
-| **Monitoring privacy** | Không tạo shadow PII store trong DLP logs. | Safe-event schema compliance, raw-payload spill count. |
-| **Lifecycle** | Bảo vệ copies và xóa đúng hạn. | DLP evidence TTL, quarantined data expiry. |
+| **Activity / coverage** | Verify denominators and channel visibility. | Eligible vs. inspected transactions, active agents, source heartbeats. |
+| **Detection** | Track shifts in signal rates. | Distinct matched actions per 1,000 inspected actions. |
+| **Prevention** | Confirm policies block scoped transfers. | Blocked matched actions per 1,000 eligible egress attempts. |
+| **Investigation quality** | Track precision, false positives, and unknowns. | Confirmed violations / conclusive reviewed cases. |
+| **Exposure / outcome** | Track confirmed delivery and affected subjects. | Verified external export cases and impact tiers. |
+| **Minimization** | Shrink unnecessary fields and rows sent. | Field-contract breaches per 10,000 validated messages. |
+| **Classification quality** | Check label completeness and accuracy. | Unknown-label field rate, source drift rate. |
+| **Operational response** | Speed up triage and remediation. | Triage backlog, p95 acknowledge time, remediation age. |
+| **Control health** | Stop blind spots from mimicking green trends. | Coverage gaps, dropped events, rule-disabled hours. |
+| **Monitoring privacy** | Prevent DLP logs from creating shadow PII. | Safe-event compliance, raw-payload spill incidents. |
+| **Lifecycle** | Govern copies and enforce expiries. | DLP evidence TTLs, expired quarantine artifacts. |
 
-### Không dùng một điểm rủi ro tổng hợp để che chi tiết
+### Never Mask Breakdown Details Behind One Composite Score
 
-Một score có thể giúp xếp hàng công việc nếu phương pháp công bố, nhưng không thay **metric breakdown và hard gates**. Môi trường A có ít alerts nhưng 20% endpoints không được giám sát; môi trường B nhiều alerts vì coverage 99%. So sánh chỉ bằng score dễ sai.
+A composite score can sort triage queues when its formula is transparent, yet never replaces **metric breakdowns and hard gates**. Environment A boasting low alerts across 80% coverage differs fundamentally from Environment B catching more matches across 99% coverage.
 
-### Cần định nghĩa baseline trước khi đặt mục tiêu
+### Define Baselines Before Setting Reduction Targets
 
-Trước target “giảm 30% cảnh báo”, xác định **source, window, version, scope, denominator và triage method**. Không thể chứng minh thành công nếu đồng thời thay sensor, detector threshold, user population, logging và data categories mà không điều chỉnh.
+Ahead of targets like "cut alerts 30%," lock down **source, window, version, scope, denominator, and triage criteria**. Claims fail when sensors, thresholds, user cohorts, logging, and categories change simultaneously without controls.
 
-## 7. Tử số, mẫu số và đơn vị phân tích
+## 7. Numerators, Denominators, and Units of Analysis
 
-### Chọn đơn vị đo
+### Choosing Units Carefully
 
-- **Action/attempt:** một thao tác gửi/chia sẻ/download định danh bằng **action_ref**, kể cả nhiều detector hits.
-- **Match/event:** một rule match trên action; một action có thể nhiều matches.
-- **Case/incident:** điều tra kết hợp nhiều actions và evidence, có decision lifecycle.
-- **Object/file:** một data asset/copy bị chia sẻ; một object có thể nhiều versions.
-- **Subject/tenant:** số chủ thể/tenants có thể bị ảnh hưởng, chỉ khi mapping và evidence đáng tin.
-- **Bytes/rows:** volume ước lượng/quan sát; cần biết counted stage và duplicates.
-- **Inspected transaction:** action thực sự được sensor kiểm tra theo phạm vi.
-- **Eligible transaction:** action cần kiểm tra, kể cả lần sensor không xử lý được.
+- **Action / attempt:** One read, upload, share, or send identified by `action_ref`, regardless of how many rules match.
+- **Match / event:** One rule firing on an action; one action can yield many matches.
+- **Case / incident:** An investigation grouping linked actions and evidence through a decision lifecycle.
+- **Object / file:** A shared data asset/copy (which may have multiple versions).
+- **Subject / tenant:** Affected people or tenants, reported strictly when mappings and evidence hold.
+- **Bytes / rows:** Observed/estimated volume tracking exact counting boundary and duplicates.
+- **Inspected transaction:** An action genuinely scanned within policy bounds.
+- **Eligible transaction:** Every action requiring inspection, including missed/skipped ones.
 
-### Công thức cơ bản
+### Core Formulas
 
 ~~~text
 inspection_coverage =
@@ -200,63 +200,63 @@ sla_triage_compliance =
   / eligible_high_priority_cases_due_for_response
 ~~~
 
-### Cẩn trọng khi mẫu số không cùng phạm vi
+### Guard Against Mismatched Numerators and Denominators
 
-Nếu numerator lấy **email + SaaS + endpoint**, denominator chỉ **email**, rate sai. Nếu tỷ lệ lấy **matched actions** nhưng số nguồn chỉ có **rule hits**, double count. Gắn **scope dimensions, time semantics, dedup rule và eligibility** vào định nghĩa. Thiếu mẫu số thì báo **NO_DATA/UNKNOWN**, không mặc định 0% hoặc 100%.
+Combining **email + SaaS + endpoint** in the numerator over an **email-only** denominator invalidates rates. Dividing **rule hits** by **actions** inflates rates above 100%. Bind **scope dimensions, time semantics, deduplication rules, and eligibility** tightly; missing denominators yield **NO_DATA / UNKNOWN**, never 0% or 100%.
 
-### Block rate khác tỷ lệ rò rỉ được ngăn
+### Block Rate Is Not Total Leakage Prevented
 
-**Blocked / eligible** là rate của hành động bị chặn ở những nơi control quan sát và enforce. Không chứng minh mọi data egress đều bị chặn, cũng không tính các đường shadow SaaS/unmanaged device. Dùng coverage kèm block rate, và không coi blocked transfer là confirmed exfiltration.
+`Blocked / eligible` reflects enforcement solely across observed, enforced controls—never shadow SaaS or unmanaged devices. Always present coverage alongside block rates, and never count blocked attempts as confirmed leaks.
 
-## 8. Phân khúc để so sánh trend công bằng
+## 8. Segmenting Trends for Fair Comparisons
 
-| Dimension | Vì sao cần | Lưu ý |
+| Dimension | Why Segment | Caveat |
 | --- | --- | --- |
-| **Channel** | Email, endpoint, SaaS, DB export, API, AI prompt có coverage khác nhau. | Không gộp denominators không tương đương. |
-| **Policy/rule/detector version** | Rule mới làm match rate đổi dù hành vi chưa đổi. | Effective timestamps và migration cohorts. |
-| **Classification/label** | Restricted khác Internal, unknown labels riêng. | Label có thể stale hoặc confidence thấp. |
-| **Data category** | Secret, PII, financial, unstructured, derived. | Multi-label counts không cộng thành total events. |
-| **Recipient class** | Approved partner, personal mailbox, public link, unknown SaaS. | Không log raw recipient email rộng nếu không cần. |
-| **Business purpose** | Support, notification, analytics, test. | Purpose_ref chỉ đáng tin khi được verify. |
-| **Actor/workload** | Human/service, scheduled job/ad-hoc export. | Pseudonymous IDs vẫn có privacy/employee-monitoring obligations. |
-| **Tenant/cohort** | Multi-tenant blast radius và risk concentration. | Small-cell protection để không lộ cá nhân/tenant. |
-| **Organization/team** | Owner/action và chính sách khác nhau. | Team size và activity volume cần normalize. |
-| **Location/environment** | Production vs test, region, managed device. | Region unknown không tự gán từ vendor headquarters. |
-| **Action outcome** | Blocked, allowed, warned, failed, unknown. | Actual delivery khác policy decision. |
-| **Evidence quality** | Observed, tested, declared, inferred, unknown. | Không đếm inferred incident như confirmed. |
+| **Channel** | Email, endpoints, SaaS, DB exports, APIs, and AI vary widely. | Never pool incompatible denominators. |
+| **Policy/rule/detector version** | New rules shift rates even when behavior is steady. | Mark effective timestamps and cohorts. |
+| **Classification / label** | Restricted differs from Internal; isolate unknown labels. | Labels can go stale or carry low confidence. |
+| **Data category** | Secrets, PII, financial, unstructured, derived. | Multi-label sums exceed distinct action counts. |
+| **Recipient class** | Approved partner, webmail, public link, unknown SaaS. | Avoid broadly logging raw recipient emails. |
+| **Business purpose** | Support, notifications, analytics, testing. | Trust `purpose_ref` only when verified. |
+| **Actor / workload** | Human vs. service, scheduled ETL vs. ad-hoc. | Pseudonymous IDs still trigger employee privacy duties. |
+| **Tenant / cohort** | Blast radius and risk concentration. | Protect small cells from tenant/user identification. |
+| **Organization / team** | Ownership and policy differences. | Normalize by team size and activity volume. |
+| **Location / environment** | Prod vs. test, region, managed vs. unmanaged device. | Do not assume region from vendor HQ. |
+| **Action outcome** | Blocked, allowed, warned, failed, unknown. | Delivery differs from policy decision. |
+| **Evidence quality** | Observed, tested, attested, inferred, unknown. | Never merge inferred alerts with confirmed leaks. |
 
-### Cohort ổn định và Simpson's paradox
+### Cohort Stability and Simpson's Paradox
 
-Một metric tổng toàn công ty có thể giảm dù **từng team có risk rate tăng**, chỉ vì tỷ trọng traffic chuyển sang một kênh vốn ít alerts. Khi đo tác động rule mới, so sánh **cùng channel, policy target, label và loại hoạt động**, hoặc dùng **stratified rates/cohort-fixed weights** có phương pháp công bố. Không báo cải thiện aggregate khi các kênh mới chưa được sensor bao phủ.
+An enterprise-wide rate can drop even as **every single team's risk rises**, purely because traffic shifted toward a low-alert channel. When measuring control impact, compare **fixed channels, targets, labels, and operations**, or use explicitly weighted **stratified rates**. Never celebrate an aggregate drop caused by unmonitored new channels.
 
-### Small-cell protection
+### Small-Cell Protection
 
-Dashboard không nên nêu “một nhân viên thuộc nhóm hai người thường gửi hồ sơ sức khỏe” chỉ vì breakdown chi tiết. Dùng **kích thước nhóm tối thiểu, role-based drill-down, coarse bins và investigation access**; mục đích monitoring không tự cấp quyền mở rộng employee surveillance.
+Dashboards must not say "one member of a two-person team frequently emails health records." Enforce **minimum cohort thresholds, role-gated drill-downs, coarse buckets, and authorized investigative lookups** so monitoring never becomes intrusive workforce surveillance.
 
-## 9. Dữ liệu nền để phân tích DLP trend
+## 9. Foundational Data Needed for DLP Trend Analysis
 
-Một hệ xu hướng cần nhận ít nhất ba loại dữ liệu: **hoạt động đủ điều kiện (eligibility/denominator)**, **sự kiện kiểm tra và matches** và **quyết định điều tra/incident**. Nếu chỉ có logs của những lần match, hệ **không biết tỷ lệ match so với tổng hoạt động được inspect**.
+Trend engines need at least three independent feeds: **eligible activity totals (denominators)**, **inspection/match events**, and **triage/incident outcomes**. Relying solely on match logs hides rates completely.
 
-| Dataset | Ví dụ field | Nguồn |
+| Dataset | Example Fields | Source |
 | --- | --- | --- |
-| **Eligible activity summary** | Time bucket, channel, discovered attempts, source version, coverage estimate. | Email/SaaS/API/endpoint counters và inventory. |
-| **Inspection event** | Action_ref, inspected result, policy_ref, detector version, matched categories. | DLP engine/agent/gateway. |
-| **Enforcement outcome** | Block/warn/allow/quarantine, transfer result, timing. | PEP/connector/endpoint. |
-| **Triage case** | Case_ref, false positive/inconclusive/confirmed, reviewer, reason category. | Security/privacy case management. |
-| **Business context** | Verified purpose, authorized recipient class, approved bulk job/change ref. | PDP/contract/approved workflow registry. |
-| **Classification catalog** | Source asset, field label, unknown fields, effective version. | Data inventory/catalog/labeling service. |
-| **Control health** | Agent heartbeat, queue lag, drops, skipped types, disabled rules. | Platform and monitoring infrastructure. |
-| **Incident/egress evidence** | Object transfer result, recipient receipt/copy ref, impact band. | Export systems, cloud/SaaS audit, investigation. |
+| **Eligible activity summary** | Time bucket, channel, discovered attempts, source version, coverage estimate. | Email/SaaS/API/endpoint counters and catalogs. |
+| **Inspection event** | `action_ref`, inspected outcome, `policy_ref`, detector version, matched categories. | DLP engine, agent, or gateway. |
+| **Enforcement outcome** | Block/warn/allow/quarantine, transfer outcome, timings. | PEP, connector, or endpoint. |
+| **Triage case** | `case_ref`, FP/inconclusive/confirmed, reviewer, reason category. | Security/privacy case management. |
+| **Business context** | Verified purpose, authorized recipient class, approved bulk job/change ref. | PDP, contracts, or workflow registries. |
+| **Classification catalog** | Source asset, field label, unknown fields, effective version. | Data inventory, catalog, or labeling service. |
+| **Control health** | Heartbeats, queue lag, drops, skipped types, disabled rules. | Platform and monitoring telemetry. |
+| **Incident / egress evidence** | Transfer confirmations, recipient receipt/copy refs, impact tiers. | Export pipelines, cloud/SaaS audits, triage. |
 
-### Metadata đủ cho xu hướng, không cần raw payload
+### Metadata Suffices for Trends—Keep Raw Payloads Out
 
-Để đếm matched actions, thường chỉ cần **action_ref, channel, policy/detector version, category, outcome, time bucket và verified scope**. Lưu **entire customer record, attachment body, prompt text hoặc raw secret** trong analytics warehouse thường gây thêm rủi ro. Khi điều tra cần content, dùng **restricted forensic store với evidence ref**, không copy raw vào dashboard.
+Counting trends requires only **action_ref, channel, policy/detector version, categories, outcomes, time buckets, and verified scope**. Storing **raw customer records, attachments, prompts, or secrets** inside trend warehouses multiplies risk. Isolate raw forensics inside **restricted vaults accessed via `evidence_ref`**.
 
-### Metric lineage và độ tin cậy
+### Metric Lineage and Reliability
 
-Mỗi chart cần biết **counter source, ingestion/sampling, transformation version, dedup rule, coverage, refresh watermark, query definition và evidence method**. Khi nguồn đổi schema, metric pipeline phải phát hiện drift, không tự điền missing thành NO_MATCH/ALLOW.
+Every chart must document **counter source, sampling, transformation version, deduplication logic, coverage, watermarks, query definitions, and evidence methods**. Detect schema drift upstream instead of filling nulls with `NO_MATCH` or `ALLOW`.
 
-## 10. Kiến trúc monitoring từ sự kiện đến quyết định
+## 10. Monitoring Architecture: From Events to Decisions
 
 ~~~mermaid
 flowchart TD
@@ -277,17 +277,17 @@ flowchart TD
     S --> L["Retention, access review and deletion"]
 ~~~
 
-### Các điểm tin cậy
+### Establishing Trust Anchors
 
-Endpoint bị compromise có thể phát metadata sai; actor/tenant/purpose do client gửi không tự đáng tin. **Verified identity** đến từ authenticated source, policy decision hoặc correlation được kiểm tra. **Policy metadata** phải có effective version; **triage results** phải ghi reviewer, scope và confidence.
+Compromised endpoints can spoof telemetry; client-asserted actor, tenant, or purpose claims are untrusted. Derive **verified identities** from authenticated gateways, policy engines, or checked correlations. Tag **policy metadata** with effective versions and **triage outcomes** with reviewer, scope, and confidence.
 
-### Không xóa mẫu số khi mất sensor
+### Never Shrink Denominators When Sensors Drop
 
-Nếu discovery cho thấy **10.000 eligible actions**, engine chỉ inspect **8.000**, ghi **eligible=10.000, inspected=8.000, uninspected=2.000** và điều tra vì sao. Nếu không đủ discovery, denominator và coverage phải ghi **UNKNOWN**; không dùng 8.000 làm mẫu số để công bố 100%.
+If discovery records **10,000 eligible actions** while the scanner processes **8,000**, record **eligible=10,000, inspected=8,000, uninspected=2,000** and investigate. Where discovery fails, report **UNKNOWN**—never substitute 8,000 as the denominator to claim 100% coverage.
 
-## 11. Event normalization và deduplication
+## 11. Event Normalization and Deduplication
 
-Một upload có thể sinh nhiều dòng:
+One upload can emit multiple rows:
 
 ~~~text
 logical_action_ref = upload-demo-042
@@ -299,145 +299,145 @@ logical_action_ref = upload-demo-042
   retry-attempt: not necessarily a new logical action
 ~~~
 
-| Khóa | Đơn vị | Mục đích |
+| Key | Unit | Purpose |
 | --- | --- | --- |
-| **Authenticated source + source_event_ref** | Một event phát sinh. | Ingest idempotency và dedup retries. |
-| **Channel + action_ref + workload scope** | Một thao tác logic. | Distinct actions và match/block rates. |
-| **Case_ref + investigation version** | Nhóm actions điều tra. | Confirmed cases, remediation, recurrence. |
+| **Authenticated source + `source_event_ref`** | Single emitted event. | Ingestion idempotency and retry deduplication. |
+| **Channel + `action_ref` + workload scope** | One logical action. | Distinct actions and match/block rates. |
+| **`case_ref` + investigation version** | Correlated case cluster. | Confirmed cases, remediation, recurrence. |
 
-Không dedup theo **timestamp hoặc raw email**: clocks lệch, aliases, shared inbox hoặc nhiều actions cùng giây gây false merges. Thiếu action_ref thì dùng candidate correlation với documented uncertainty, không suy perfect identity.
+Never deduplicate solely by **timestamp or raw email**: clock skew, aliases, shared inboxes, and concurrent requests cause collisions. Lacking `action_ref`, correlate probabilistically and mark uncertainty transparently.
 
-### Retries và partial uploads
+### Retries and Partial Uploads
 
-Một client retry có thể là hai attempts của một business action hoặc hai uploads thực tùy idempotency semantics. Nên có cả **request_attempt_ref** và **logical_action_ref**. Metric workload trên control khác metric số business actions hoặc số delivered copies. Phải ghi mức nào được đếm.
+Client retries represent either two attempts of one logical operation or two real uploads depending on idempotency guarantees. Separate **`request_attempt_ref`** from **`logical_action_ref`**, labeling whether charts count control attempts, business actions, or delivered artifacts.
 
-### Late arrivals và case corrections
+### Late Arrivals and Case Revisions
 
-Case được đóng FALSE_POSITIVE hôm nay có thể thuộc action tuần trước; vendor gửi logs trễ ba ngày. Trend theo event time cần **watermark, backfill, versioned revisions**; công bố **preliminary vs finalized windows** thay vì sửa lịch sử không chú thích.
+A case adjudicated `FALSE_POSITIVE` today may belong to last week's transfer, or vendor logs may lag by three days. Event-time trends need **watermarks, backfills, and versioned revisions**, displaying **preliminary vs. finalized windows** instead of rewriting past figures silently.
 
-## 12. Các loại thời gian và cửa sổ trend
+## 12. Timestamp Semantics and Trend Windows
 
-| Timestamp | Câu hỏi trả lời | Lưu ý |
+| Timestamp | Question Answered | Caveat |
 | --- | --- | --- |
-| **action_time** | Hành vi xảy ra lúc nào theo nguồn? | Clock skew/timezone. |
-| **detector_event_time** | Rule match lúc nào? | Real-time hoặc batch. |
-| **collector_received_at** | Pipeline nhận khi nào? | Đo ingestion lag và outage. |
-| **policy_effective_at** | Rule/version nào khi action? | Cần cho before/after. |
-| **decision_time** | PEP quyết định khi nào? | Có thể trước final delivery. |
-| **triage_updated_at** | Điều tra cập nhật lúc nào? | SLA và backlog. |
-| **incident_confirmed_at** | Incident được xác nhận lúc nào? | Không đồng nhất action_time. |
-| **remediation_verified_at** | Biện pháp nào đã được kiểm chứng? | Cần scope/method. |
+| **`action_time`** | When did the action occur at the source? | Clock skew and time zones. |
+| **`detector_event_time`** | When did the rule match run? | Real-time vs. batch scanning. |
+| **`collector_received_at`** | When did the pipeline ingest it? | Measures lag and outages. |
+| **`policy_effective_at`** | Which rule/version governed the action? | Essential for before/after comparisons. |
+| **`decision_time`** | When did the PEP decide? | Precedes async delivery outcomes. |
+| **`triage_updated_at`** | When did triage change? | Measures SLAs and backlogs. |
+| **`incident_confirmed_at`** | When was an incident confirmed? | Distinct from `action_time`. |
+| **`remediation_verified_at`** | When were fixes verified? | Must specify scope and method. |
 
-### Event-time khác ingest-time
+### Event Time vs. Ingestion Time
 
-Một outage khiến 1.000 events gửi bù trong một giờ; chart theo collector time tạo spike giả. Chart theo action_time cần **watermark/backfill**; chart **ingest backlog** vẫn hữu ích để đo pipeline health. Không đổi hai trục mà không đổi nhãn.
+Recovering from a collector outage dumps 1,000 old events into one hour—producing a fake spike on ingestion-time charts. Plot operational risk by **`action_time` with watermarks/backfills**, reserving **ingestion-time backlog** charts for pipeline health. Never swap axes silently.
 
-### Timezone và tính thứ tự
+### Time Zones and Ordering
 
-Lưu UTC hoặc timestamps có offset, aggregate theo quy tắc cố định; chú thích timezone hiển thị. Với các systems độc lập, không suy causal order chỉ từ timestamps; dùng **sequence, transaction/version, correlation** khi có. Cần test windows ở boundaries: cuối ngày/tuần, clock skew, DST và replay.
+Store UTC or explicit offsets with deterministic aggregation rules, noting display time zones clearly. Across distributed systems, never deduce causal order strictly from wall clocks; use **sequence numbers, versions, and correlation IDs**. Test window edges across midnight/week boundaries, clock skew, DST, and replays.
 
-## 13. Baseline, seasonality và biến động bình thường
+## 13. Baselines, Seasonality, and Normal Variance
 
-Lượng email, upload, API egress, payroll, finance close và ETL thay đổi theo **ngày trong tuần, ca làm việc, mùa bán hàng, holidays và release**. Threshold cố định theo số events/ngày sẽ có nhiều false alerts.
+Email, uploads, API egress, payroll runs, month-end close, and ETL fluctuate by **day of week, shifts, seasonal spikes, holidays, and releases**. Flat daily count thresholds inevitably generate noise.
 
-### Quy trình xây baseline
+### Baseline Construction Process
 
-1. Chọn **cohort/channel ổn định**, cùng eligibility/rule semantics.
-2. Lấy lịch sử bao phủ các **business cycles** liên quan; không mặc định 7 ngày đủ.
-3. Chuẩn hóa theo **inspected hoặc discovered eligible activity**.
-4. Phân biệt **weekday/weekend, scheduled jobs, approved bulk campaigns** khi có giá trị.
-5. Ghi **excluded outages, schema changes, agent onboarding và known incidents**.
-6. Với phân bố lệch, cân nhắc **median, IQR/MAD hoặc quantile**, test trên dữ liệu lịch sử.
-7. Đặt **minimum denominator** để tránh tỷ lệ dao động cực đoan trên cohort nhỏ.
-8. Version baseline và yêu cầu review khi update trong incident/change point.
+1. Select a **stable cohort/channel** sharing identical eligibility and rule semantics.
+2. Gather history spanning relevant **business cycles**—never assume 7 days suffices.
+3. Normalize against **inspected or discovered eligible volume**.
+4. Separate **weekdays/weekends, scheduled jobs, and approved bulk campaigns** where relevant.
+5. Exclude or annotate **outages, schema shifts, agent rollouts, and past incidents**.
+6. For skewed distributions, prefer **median, IQR/MAD, or quantiles** validated on historical backtests.
+7. Require a **minimum denominator** to stop tiny cohorts from producing wild rate swings.
+8. Version baselines and mandate human review around incidents and major changes.
 
-### Ví dụ baseline giả lập
+### Illustrative Synthetic Baseline
 
-| Tuần | Inspected email actions | Distinct matched actions | Matches/1.000 | Coverage |
+| Week | Inspected Email Actions | Distinct Matched Actions | Matches / 1,000 | Coverage |
 | --- | ---: | ---: | ---: | ---: |
-| W1 | 40.000 | 200 | 5,00 | 95% |
-| W2 | 42.000 | 231 | 5,50 | 96% |
-| W3 | 37.000 | 185 | 5,00 | 96% |
-| W4 | 45.000 | 270 | 6,00 | 97% |
+| W1 | 40,000 | 200 | 5.00 | 95% |
+| W2 | 42,000 | 231 | 5.50 | 96% |
+| W3 | 37,000 | 185 | 5.00 | 96% |
+| W4 | 45,000 | 270 | 6.00 | 97% |
 
-Các con số chỉ là **synthetic example**. Match rate 5–6/1.000 trong cùng kênh có thể làm baseline ban đầu, nhưng **không phải observed leak rate** và không áp trực tiếp cho AI prompts, DB exports hoặc kênh mất coverage.
+These figures are strictly **synthetic illustrations**. A 5–6 per 1,000 match rate serves as a starting channel baseline, **not an observed leak rate**, and never transfers directly to AI prompts, DB exports, or degraded channels.
 
-### Không để incident tự trở thành “bình thường”
+### Never Let an Active Incident Become the "New Normal"
 
-Khi leak kéo dài, thuật toán rolling baseline chỉ học 7 ngày gần nhất có thể tăng threshold và ngừng alert. Baseline update nên có **guardrails, hold-out/reference period, exclusion window và human review**; một rule high-severity độc lập cần tiếp tục phát tín hiệu.
+During prolonged leakage, naive rolling 7-day baselines adapt upward and stop alerting. Protect baselines with **guardrails, hold-out reference windows, exclusion periods, and reviews**, keeping independent high-severity rules firing continuously.
 
-## 14. Phương pháp nhận diện trend
+## 14. Trend Analysis Methods
 
-| Phương pháp | Khi hữu ích | Giới hạn |
+| Method | Best Use Case | Limitations |
 | --- | --- | --- |
-| **Raw count** | Capacity/triage planning. | Bị ảnh hưởng volume/coverage, không phải risk rate. |
-| **Rate per 1.000 actions** | So sánh kênh có eligibility semantics tương đương. | Mẫu số phải đáng tin. |
-| **Rolling mean/median** | Giảm nhiễu. | Làm chậm phát hiện spike. |
-| **Week-over-week/month-over-month** | So business cycles. | Holidays, seasonality, policy changes. |
-| **Percent change** | Tăng/giảm tương đối trên baseline khác 0. | Chia 0, cohort quá nhỏ. |
-| **Change-point analysis** | Tìm mốc thời gian distribution đổi. | Không chứng minh nguyên nhân. |
-| **Segmented or cohort-fixed rates** | Tránh channel mix/Simpson's paradox. | Phải công bố weights và small-cell risk. |
-| **Control charts** | Vượt vùng biến động đã định. | Giả định/method cần kiểm thử. |
-| **Forecast intervals** | Ước lượng expected detections/workload. | Regime changes làm model lạc hậu. |
-| **Controlled policy experiment** | Đo hiệu quả khi phù hợp và an toàn. | Không cố tình tắt protection high-risk để randomize. |
+| **Raw counts** | Capacity and triage staffing. | Driven by volume/coverage shifts, not risk rate. |
+| **Rates per 1,000 actions** | Comparing channels with matching eligibility. | Demands reliable denominators. |
+| **Rolling means / medians** | Smoothing daily noise. | Delays spotting abrupt spikes. |
+| **Week-over-week / month-over-month** | Comparing cyclical business intervals. | Distorted by holidays, seasonality, and rule edits. |
+| **Percent change** | Relative shifts over non-zero baselines. | Fails on zero denominators and tiny cohorts. |
+| **Change-point detection** | Pinpointing timestamps where distributions shift. | Shows *when*, not *why*. |
+| **Segmented / cohort-fixed rates** | Neutralizing channel-mix Simpson's paradox. | Demands transparent weights and small-cell checks. |
+| **Control charts** | Spotting out-of-bounds variance. | Statistical assumptions need validation. |
+| **Forecast intervals** | Sizing expected detections and workloads. | Regime changes break old models. |
+| **Controlled policy evaluations** | Measuring control shifts safely. | Never disable high-risk controls to randomize. |
 
-### Quan sát không phải nguyên nhân
+### Observation Is Not Causation
 
-Nếu match rate giảm sau rollout, có thể do **block tốt hơn**, hoặc **detector ít nhạy hơn, agent offline, người dùng đổi channel, policy đánh dấu nhầm exemptions, dữ liệu đã được loại khỏi source**. Cần corroboration qua **sensor health, policy tests, recipient/transfer outcomes, business volume và incident review**.
+Falling match rates post-rollout could reflect **stronger blocking**—or **weaker detectors, offline agents, channel migration, misconfigured exemptions, or source scrubbing**. Corroborate via **sensor health, synthetic policy tests, transfer outcomes, business volume, and incident findings**.
 
-### Chú thích mốc thay đổi trên chart
+### Annotate Change Milestones Directly on Charts
 
-Bao gồm **new detector, policy deployment, label schema, SaaS integration, vendor settings, egress control, planned bulk export, outage, backfill, business calendar**. Không tô xanh xu hướng giảm nếu cùng ngày source ngừng gửi logs.
+Mark **new detectors, policy deploys, label schema updates, SaaS integrations, vendor config shifts, egress changes, approved bulk jobs, outages, backfills, and business calendars**. Never color a downward slope green on the day a collector stopped shipping logs.
 
-## 15. Policy drift và detector versions gây nhiễu
+## 15. Policy Drift and Detector Version Noise
 
-| Thay đổi | Hiện tượng trên chart | Cách phân tích |
+| Change | Visual Effect on Charts | Proper Analysis |
 | --- | --- | --- |
-| **Bật thêm regex/classifier** | Số matches tăng dù behavior chưa đổi. | Cohort với rules trước đó vs mới, version marker. |
-| **Giảm detector sensitivity** | Alerts giảm nhưng missed cases có thể tăng. | Synthetic regression, detection coverage gate. |
-| **MONITOR_ONLY → BLOCK** | Blocked actions tăng, observed deliveries có thể giảm. | Mode timeline và outcomes. |
-| **Thêm endpoints** | Inspected/eligible tăng và phân bố khác. | Coverage cohorts trước–sau. |
-| **SaaS connector mới** | Dữ liệu chuyển sang channel mới. | Inventory, denominator và risk review. |
-| **Internal → Confidential label** | Thêm label-based violations. | Classification version-aware trend. |
-| **Đổi dedup rule** | Unique alert count đổi vì logic. | Metric-definition version, backfill comparables. |
-| **Schema mới trong ETL** | Unknown fields hoặc full payload xuất hiện. | Contract drift alert/prevention. |
-| **Collector outage** | Flatline hoặc ingestion-time spike. | Gap overlay, event-time reconstruction. |
+| **Regex/classifier added** | Matches jump without behavioral shift. | Split cohorts before vs. after with version tags. |
+| **Detector sensitivity lowered** | Alerts drop while misses rise. | Run synthetic regressions and coverage checks. |
+| **`MONITOR_ONLY` → `BLOCK`** | Blocks rise; observed deliveries fall. | Track enforcement-mode timelines and outcomes. |
+| **More endpoints onboarded** | Inspected/eligible counts rise, mix changes. | Compare fixed pre/post cohorts. |
+| **New SaaS connector** | Traffic moves into new channels. | Update inventories, denominators, and risk reviews. |
+| **`Internal` → `Confidential` label** | Label-triggered findings surge. | Track classification-versioned trends. |
+| **Deduplication rule altered** | Distinct counts jump purely from logic. | Bump metric-definition version; note discontinuities. |
+| **New ETL schema** | Unknown fields or full payloads appear. | Trigger contract-drift alerts and preventive blocks. |
+| **Collector outage** | Flatline followed by ingest-time spike. | Overlay gaps; reconstruct via event time. |
 
-### Version cả metric definition
+### Version Metric Definitions Too
 
-Lưu **metric_definition_ref/version, source schema, rule/detector version và policy effective time**. Khi phải so sánh các phiên bản, sử dụng **reprocessing of eligible safe metadata trong restricted zone** hoặc bridge test trên synthetic cohort nếu phù hợp; không trộn hai tử số semantic khác nhau mà không chú thích.
+Record **`metric_definition_ref`/version, source schemas, rule/detector versions, and policy effective times**. When comparing across versions, **reprocess eligible safe metadata inside restricted zones** or run synthetic bridge tests—never splice incompatible numerators seamlessly.
 
-### Không tối ưu KPI bằng cách tắt detector
+### Never Hit KPI Targets by Weakening Detectors
 
-Target “giảm 50% alerts” có thể tạo động cơ hạ threshold hoặc vô hiệu hóa source. Dashboard nên cân bằng **coverage, true-positive investigations, false-negative tests, prevention outcomes, incident severity và field minimization**.
+Mandating a "50% alert cut" incentivizes raising thresholds or disabling feeds. Balanced scorecards pair **coverage, true-positive investigation rates, synthetic recall tests, prevention outcomes, incident severity, and field minimization**.
 
-## 16. False positives, false negatives và review bias
+## 16. False Positives, False Negatives, and Review Bias
 
-**False positive (FP)**: detector match hoặc policy finding được kết luận không phải vi phạm mục tiêu theo protocol review. **False negative (FN)**: có tình huống đáng phát hiện nhưng control bỏ sót; FN production thường chỉ biết khi có **ground-truth, synthetic canary, independent source hoặc incident discovery**.
+**False positive (FP):** A match or finding confirmed harmless under protocol review. **False negative (FN):** An issue missed by controls—often discovered only via **ground-truth audits, synthetic canaries, independent telemetry, or incidents**.
 
-| Rủi ro | Ví dụ | Kiểm soát |
+| Risk | Example | Mitigation |
 | --- | --- | --- |
-| **Regex FP** | Order code trùng pattern định danh. | Contextual validation, reviewed exception. |
-| **Legitimate purpose** | Approved recipient nhận file có PII đúng scope. | Verified purpose/authorization, tránh suppress all matches. |
-| **OCR FN** | PII trong scanned image. | Format test corpus, unsupported flags, review. |
-| **Encoded/homoglyph FN** | Trộn Unicode, separated digits, encoded strings. | Safe canonicalization, synthetic adversarial tests. |
-| **Unknown-label FN** | New sensitive column chưa gắn nhãn. | Schema drift/data discovery và fail-closed contracts. |
-| **Selection bias** | Chỉ review high-severity alerts. | Stratified review và công bố sampling. |
-| **Backlog bias** | Nhiều case chưa review bị đếm là confirmed. | PENDING/INCONCLUSIVE tách riêng. |
-| **Reviewer disagreement** | Analysts khác nhau kết luận khác nhau. | Rubric, calibration, peer review high-impact. |
-| **Behavioral adaptation** | Người dùng đổi từ email sang unmonitored SaaS. | Multichannel discovery, không suy 0 alerts = 0 loss. |
+| **Regex FP** | Order ID mimics a government ID. | Contextual validation and reviewed exceptions. |
+| **Legitimate purpose** | Authorized partner receives scoped PII. | Verified purpose/authz; avoid muting rules globally. |
+| **OCR FN** | PII hidden inside scanned images. | Format test corpora, unsupported flags, reviews. |
+| **Encoded / homoglyph FN** | Mixed Unicode, split digits, encodings. | Safe canonicalization and synthetic adversarial tests. |
+| **Unknown-label FN** | Unlabeled new sensitive column. | Schema-drift discovery and fail-closed contracts. |
+| **Selection bias** | Analysts review only High-severity alerts. | Stratified sampling with disclosed methodology. |
+| **Backlog bias** | Unreviewed backlog counted as confirmed. | Isolate `PENDING` and `INCONCLUSIVE` clearly. |
+| **Reviewer disagreement** | Analysts score identical cases differently. | Clear rubrics, calibration, peer reviews on high risk. |
+| **Channel shifting** | Users leave email for unmonitored SaaS. | Multi-channel discovery; never assume 0 alerts = 0 loss. |
 
-### Precision/recall cần ground truth và cohort rõ
+### Precision and Recall Require Clear Ground Truth and Cohorts
 
-Có thể đo **precision trên tập được review** với sampling protocol, nhưng không gọi tỷ lệ TP/reviewed là precision của toàn môi trường nếu review selection bias. Có thể đo **recall trên curated/synthetic test corpus**, không suy recall production tuyệt đối từ vài fixtures. Khi file format unscannable, ghi **UNINSPECTED/UNSUPPORTED**, không gán NO_MATCH.
+Precision from reviewed samples applies strictly to the reviewed strata unless randomized; recall over synthetic corpora does not guarantee identical production recall. Unscannable files must stay **`UNINSPECTED` / `UNSUPPORTED`**, never `NO_MATCH`.
 
-### Signal quality theo category
+### Track Signal Quality per Category
 
-Rule **secret detection** khác email format detector về precision và impact. Cần theo dõi **FP, inconclusive, review time, missed cases và control changes** theo category/sensor, không hạ severity của production secret do email FP nhiều.
+**Secret detection** exhibits fundamentally different precision and blast radius from email patterns. Monitor **FPs, inconclusives, triage times, misses, and rule updates** per category—never downgrade production secret severity because email rules were noisy.
 
-## 17. Correlation từ DLP match đến case và confirmed incident
+## 17. Correlating DLP Matches into Cases and Confirmed Incidents
 
-Một DLP match là **đầu mối**, không nhất thiết là một case duy nhất. Cùng một file có thể bị chặn qua email, sau đó người dùng tạo share link hoặc dùng SaaS khác; nhiều matches thuộc **một cố gắng chia sẻ** hoặc nhiều hành động riêng. Correlation phải nêu tiêu chí và giới hạn.
+A DLP match is a **lead**, not automatically an isolated case. One file blocked via email may prompt the user to try a share link or SaaS upload; multiple hits may reflect **one sharing attempt** or distinct events. Correlation criteria and uncertainties must stay explicit.
 
 ~~~mermaid
 sequenceDiagram
@@ -460,91 +460,91 @@ sequenceDiagram
     R-->>C: Verified remediation/versioned result
 ~~~
 
-### Triaging theo bằng chứng
+### Evidence-Driven Triage Steps
 
-1. Xác nhận **event source, scope, channel, label và detector version**.
-2. Đối chiếu **verified business purpose, recipient, actor/workload và approved export**.
-3. Tách **matched content category** khỏi full payload; chỉ reviewer đủ quyền mới xem evidence hạn chế.
-4. Xác định **control result** (blocked/allowed/quarantined), **delivery/copy outcome** và nguồn kiểm chứng.
-5. Tìm **related attempts/versions/copies** bằng safe IDs, không merge tất cả vì giống user.
-6. Đánh giá **sensitivity, volume, tenants/subjects, actual vs potential scope**.
-7. Ghi **TP/FP/INCONCLUSIVE/UNKNOWN** và reason codes, reviewer, evidence reference.
-8. Chọn **remediation**: shrink DTO, masking, permission change, rotate secret, revoke link, notify, investigate vendor.
-9. Theo dõi **verification, per-target copy cleanup, follow-up**.
+1. Confirm **event source, scope, channel, labels, and detector version**.
+2. Cross-check **verified business purpose, recipient, actor/workload, and export approvals**.
+3. Keep **matched content categories** separate from raw payloads; allow restricted content inspection strictly for authorized reviewers.
+4. Determine **control decisions** (blocked/allowed/quarantined), **delivery/copy outcomes**, and verification sources.
+5. Link **related attempts, versions, and copies** using safe IDs—never blindly merge solely by username.
+6. Assess **sensitivity, volume, tenants/subjects, and observed vs. potential scope**.
+7. Record **`TP`/`FP`/`INCONCLUSIVE`/`UNKNOWN`** with reason codes, reviewer, and evidence refs.
+8. Select **remediation**: narrow DTOs, masking, ACL tightening, secret rotation, link revocation, notifications, or vendor follow-ups.
+9. Track **verification, per-target copy cleanup, and closure follow-ups**.
 
-### Investigation state không phải nhãn bất biến
+### Investigation States Are Never Immutable Static Labels
 
-Case có thể từ **PENDING → INCONCLUSIVE → CONFIRMED** sau khi nhận vendor logs, hoặc confirmed ban đầu được sửa lại do source clock sai. Giữ **versioned decisions, who/when/why, evidence method**, cập nhật historical charts theo quy tắc công bố và không xóa audit trail.
+Cases evolve from **PENDING → INCONCLUSIVE → CONFIRMED** once vendor logs arrive, or get revised if source clocks erred. Maintain **versioned decisions noting who, when, why, and evidence methods**, updating historical trend charts transparently without wiping audit trails.
 
-## 18. Severity, exposure và incident boundaries
+## 18. Severity, Exposure, and Incident Boundaries
 
-Để ưu tiên xử lý, có thể dùng một ma trận với các chiều:
+Prioritize triage across explicit dimensions:
 
-| Dimension | Mức tác động | Câu hỏi |
+| Dimension | Impact Spectrum | Guiding Question |
 | --- | --- | --- |
-| **Sensitivity** | Internal → Confidential → Restricted. | Có secrets, personal IDs, payroll, health hoặc security keys? |
-| **Volume** | Một record → cohort → bulk toàn tenant. | Actual delivered hay chỉ attempted? |
-| **Recipient** | Approved internal → known partner → unknown/public. | Người nhận có quyền và retention/contract? |
-| **Exposure stage** | Blocked → partial/unknown → delivered. | PEP chặn trước/ sau object creation? |
-| **Linkability** | Aggregated/coarsened → raw identifying. | Có quasi-identifiers, rare cohort, stable IDs? |
-| **Control effectiveness** | Authenticated verified → bypass/sensor offline. | Có evidence và deletion/restore guard? |
-| **Duration** | Share link phút → long-lived export. | Bao lâu và ai có thể truy cập? |
-| **Recoverability** | Revoke prevented access → offline/backup unknown. | Đã xóa/copy nào vẫn tồn tại? |
+| **Sensitivity** | Internal → Confidential → Restricted. | Secrets, gov IDs, payroll, health, or security keys present? |
+| **Volume** | Single record → cohort → full tenant. | Confirmed delivered or merely attempted? |
+| **Recipient** | Approved internal → known partner → public/unknown. | Does recipient hold authority, contracts, and retention? |
+| **Exposure stage** | Blocked → partial/unknown → delivered. | Did PEP stop it before or after object creation? |
+| **Linkability** | Aggregated/coarsened → raw identifying. | Quasi-identifiers, tiny cohorts, or stable IDs included? |
+| **Control effectiveness** | Verified authz → bypass / offline sensor. | Verified deletion and restore safeguards present? |
+| **Duration** | Minute-long share link → lingering export. | How long remained reachable and by whom? |
+| **Recoverability** | Revocation blocked reads → offline/backups unknown. | Which copies or downloads persist? |
 
-**Risk score** là cách sắp hàng sau **hard-policy decisions**, không thay điều kiện cấm. Một hành động gửi Restricted data tới recipient không được duyệt có thể cần incident handling ngay cả khi count nhỏ. Một secret còn hiệu lực cần **rotate/revoke** chứ không chỉ “mask log”.
+**Risk scores** sort prioritized queues *after* **hard-policy rules**—never replacing mandatory prohibitions. Sending Restricted records to unapproved recipients demands incident action even for tiny counts; exposed live secrets require **rotation/revocation** rather than "masking logs."
 
-### Observed vs potential
+### Observed vs. Potential Exposure
 
-Ví dụ connector có quyền **SELECT toàn bộ khách hàng**, nhưng log chỉ xác minh một request tải 100 records. Báo **observed 100 records** trong phạm vi evidence, **potential exposure** theo effective privilege/dataset size và **log gaps**; không tự nói toàn bộ đã xuất, cũng không kết luận tối đa chỉ 100 khi coverage thiếu.
+If a connector holds `SELECT` across the entire customer table while logs confirm only 100 rows transferred, report **100 observed records** within logged bounds, **potential exposure** spanning the connector's effective access, and **explicit log gaps**—claiming neither that the whole DB leaked nor that 100 is the guaranteed ceiling.
 
-### Không đo severity bằng số lượng matches thuần túy
+### Never Gauge Severity by Raw Match Counts
 
-Một file có 30 email giả có thể tạo nhiều regex hits nhưng không phải privacy incident; một ZIP encrypted không scan được nhưng được gửi ra public có thể nghiêm trọng. Classification, business justification và coverage phải thắng “count rule hits”.
+30 matches on fake synthetic emails do not make a privacy incident; a single uninspected encrypted ZIP uploaded publicly can be critical. Classification, business context, and coverage override hit counts.
 
-## 19. Sensor health, coverage drift và missing telemetry
+## 19. Sensor Health, Coverage Drift, and Missing Telemetry
 
-Một biểu đồ DLP chỉ có ý nghĩa nếu tầng quan sát hoạt động. Vì vậy monitoring phải giám sát **monitoring infrastructure** như một control độc lập.
+DLP trends stay meaningful only while observation pipelines work. Monitor the **monitoring layer itself** independently.
 
-| Health signal | Ý nghĩa | Khi bất thường |
+| Health Signal | Meaning | On Anomaly |
 | --- | --- | --- |
-| **Agent/source heartbeat** | Endpoint, gateway, SaaS connector còn hoạt động. | Source missing alert, không báo 0 risk. |
-| **Eligible vs inspected** | Tỷ lệ hoạt động được kiểm tra. | Coverage gap, classify SKIPPED/UNSUPPORTED. |
-| **Unscannable file count** | Encrypted/password archive hoặc format không hỗ trợ. | Quarantine/risk review, không gán no-match. |
-| **Collector lag/backlog** | Thời gian gửi nhận và pending events. | Watermark delay, alert, backlog replay. |
-| **Dropped events/dead letters** | Loss do queue/validator failures. | Incident, repair, retroactive trend correction. |
-| **Policy loaded/active version** | Rule đúng/đủ trên nguồn. | Drift alert, safety rollback/redeploy. |
-| **Disabled/monitor-only duration** | Coverage có enforce không. | Preventive gap, owner review. |
-| **Schema parse failure** | New vendor event format. | Quarantine raw restricted source, update parser. |
-| **Source denominator availability** | Có tổng eligible traffic không. | Rates NO_DATA nếu thiếu. |
-| **Time synchronization** | Clock skew/source timestamp. | Mark unreliable event ordering/window. |
-| **API/export evidence availability** | Xác minh delivery/copy được không. | Mark UNKNOWN, do not assert prevented leak. |
+| **Agent / source heartbeat** | Endpoints, gateways, and SaaS connectors live. | Fire missing-source alert; never report 0 risk. |
+| **Eligible vs. inspected** | Share of traffic actually checked. | Flag coverage gap; tag `SKIPPED`/`UNSUPPORTED`. |
+| **Unscannable file count** | Encrypted/password ZIPs or unsupported formats. | Quarantine/review per policy; never tag `NO_MATCH`. |
+| **Collector lag / backlog** | Delivery delay and pending queues. | Delay watermarks, alert, trigger replay. |
+| **Dropped events / DLQs** | Drops from queue caps or parse errors. | Incident, pipeline fix, backfill trends. |
+| **Active policy version** | Expected rules loaded at enforcement points. | Alert on drift; rollback/redeploy safely. |
+| **Disabled / monitor-only hours** | Whether enforcement actually prevented transfers. | Surface preventive gaps to owners. |
+| **Schema parse failures** | Altered vendor payloads. | Quarantine safely, update parser. |
+| **Denominator availability** | Eligible traffic counters intact. | Mark rates `NO_DATA` when missing. |
+| **Clock synchronization** | Skew across source timestamps. | Flag unreliable ordering/windows. |
+| **Delivery/copy log health** | Can post-transfer receipts be checked? | Mark `UNKNOWN`; withhold "prevented leak" claims. |
 
-### Không fail-open ở silent telemetry loss
+### Never Fail-Open Silently on Telemetry Loss
 
-Nếu một policy yêu cầu **blocked-on-scan-failure** cho một hoạt động high-risk, pipeline phải tuân thủ policy khi detector unavailable, hoặc có compensating control đã phê duyệt. Không tự chuyển **allow** vì scan timeout để giữ throughput. Ngược lại, chặn toàn bộ business traffic vô hạn có thể là availability risk; cần risk-based **failure policy, buffer, fallback, retry và incident runbook**.
+Where policy mandates **block-on-scan-failure** for high-risk flows, enforce it when detectors go offline—or route through an approved compensating control. Never flip silently to `ALLOW` just to protect throughput. Conversely, balance indefinite outage risk with explicit **fail policies, durable buffers, fallbacks, retries, and incident runbooks**.
 
-### Healthy dashboard không đồng nghĩa thực sự có coverage
+### Healthy Collector Heartbeats Do Not Prove End-to-End Coverage
 
-Collector nhận heartbeat từ một integration nhưng có thể **không nhận được DB export mới**, vendor support internal copies hoặc người dùng trên unmanaged devices. Cần **channel inventory and synthetic end-to-end canaries**, không chỉ tính tỷ lệ HTTP 200 của collector.
+A heartbeat proves one integration is online—not that it sees new DB exports, vendor support copies, or unmanaged devices. Combine **channel inventories and synthetic end-to-end canaries** rather than trusting collector `HTTP 200` health endpoints alone.
 
-## 20. Privacy và data minimization của chính DLP telemetry
+## 20. Privacy and Data Minimization of DLP Telemetry Itself
 
-DLP rất dễ biến thành **shadow database** vì detector thường nhìn thấy raw PII, attachments, prompt text và security secrets. Trong chương Monitoring, cần bảo vệ **người bị phát hiện và cả dữ liệu được quét**.
+DLP naturally sees raw PII, attachments, prompts, and secrets, making it uniquely vulnerable to turning into a **shadow PII database**. Monitoring must safeguard **subjects and scanned payloads alike**.
 
-### Nguyên tắc
+### Core Rules
 
-1. **Inspect where justified, log minimally:** DLP scanner có thể xử lý nội dung trong boundary nhưng analytics store không cần full payload.
-2. **Không ghi giá trị match mặc định:** event chỉ cần category, rule ref, count band, approximate sensitivity, safe correlation.
-3. **Không lưu raw secrets, tokens, credential material, contact details, full SQL, file bodies hoặc full prompts** trong general SIEM.
-4. **Actor/tenant IDs có thể là personal data:** dùng scoped opaque refs, access control và purpose/retention.
-5. **Sample/forensic exception phải có approval**, case, restricted storage, TTL, chain of custody.
-6. **Hash low-entropy PII không tự anonymous:** dictionary attack/linkability vẫn còn.
-7. **Quarantine copy** là một asset có classification, expiry, ownership và independent deletion path.
-8. **Alert notifications/tickets** chỉ chứa safe metadata; tránh gửi raw match text qua email/chat.
-9. **Small-cell dashboard privacy:** aggregation và role-restricted drills, hạn chế employee monitoring.
-10. **Audit-of-audit:** theo dõi ai query/export DLP event store hoặc thay detector/retention.
+1. **Inspect where justified, log minimally:** Scanners read content inside secure boundaries; analytics stores need zero raw payloads.
+2. **Never log matched values by default:** Emit categories, rule refs, count bands, approximate sensitivity, and safe correlation IDs.
+3. **Exclude raw secrets, tokens, credentials, contact details, full SQL, file bodies, and full prompts** from shared SIEMs.
+4. **Treat actor/tenant IDs as personal data:** Use scoped opaque refs, RBAC, purpose limits, and retention.
+5. **Gate forensic samples strictly:** Require approvals, cases, isolated vaults, short TTLs, and chain of custody.
+6. **Remember low-entropy hashes are not anonymous:** Dictionary attacks and linkage remain trivial.
+7. **Manage quarantine copies as full data assets:** Assign classification, expiry, owners, and deletion paths.
+8. **Keep notifications/tickets metadata-only:** Never paste matched snippets into email or chat.
+9. **Enforce small-cell dashboard privacy:** Aggregate and gate individual drill-downs to protect employees.
+10. **Audit the auditors:** Log queries against DLP stores plus rule/retention edits.
 
-### Ví dụ safe event
+### Safe Event Example
 
 ~~~text
 event_ref: dlp-demo-028
@@ -559,54 +559,54 @@ outcome: PREVENTED_AT_APPROVED_GATE
 evidence_ref: protected-receipt-demo
 ~~~
 
-### DLP logs cũng có backup, queue, retention
+### DLP Logs Also Have Backups, Queues, and Retention
 
-Quy định retention của DLP event khác raw forensic payload; cả hai phải có **copy registry và expiration**. Nếu một source data bị xóa, DLP evidence có thể vẫn cần giữ theo purpose/security schedule trong phạm vi hợp lệ; **không dùng audit giữ raw deleted customer value** làm bản sao phục vụ. Khi restore logs, kiểm tra **current access/retention restrictions** và không tự mở lại raw evidence hết hạn.
+DLP metadata and raw forensic samples follow distinct schedules—both needing **copy registries and expiries**. If source business records expire, security audit metadata may persist within lawful schedules, yet **audit warehouses must never retain raw deleted values as a shadow store**. Restoring old logs must reapply **current access and retention limits**, never reviving expired raw evidence.
 
-## 21. Coverage của label-based DLP và classification
+## 21. Coverage of Label-Based DLP and Classification
 
-Một rule dựa nhãn **Confidential** có thể hiệu quả với tài liệu có metadata nhưng bỏ sót **CSV xuất từ DB, JSON không có nhãn, ảnh scan, field mới, derived AI outputs và test data**. Cần theo dõi cả **label coverage** và **label accuracy**.
+Rules keying on `Confidential` work on labeled documents yet miss **DB CSV exports, unlabeled JSON, scanned images, newly added fields, AI outputs, and test fixtures**. Track both **label coverage** and **label accuracy**.
 
-| Control | Phép đo | Pitfall |
+| Control | Metric | Pitfall |
 | --- | --- | --- |
-| **Known data assets labeled** | Discovered assets with current accepted classification / discovered assets. | Inventory incomplete làm mẫu số thấp giả. |
-| **Field mapping** | Classified fields / inspected schema fields. | JSON free text chưa được khám phá. |
-| **Propagation** | Derivative/export records mang label đúng. | Label bị mất qua CSV/email/AI summary. |
-| **Unknown field gate** | New fields rejected/reviewed before sharing. | SELECT * tự copy field mới. |
-| **Manual overrides** | Overrides by owner/purpose/expiry. | Users tự hạ Restricted xuống Public để gửi. |
-| **Policy label version** | Match against effective policy. | Reclassification làm trend nhảy. |
-| **Quality sample** | Wrong-label and missed-label findings. | Không chỉ kiểm tra độ đầy đủ, bỏ qua accuracy. |
+| **Known data assets labeled** | Discovered assets carrying accepted labels / discovered assets. | Incomplete inventory understates gaps. |
+| **Field mapping** | Classified fields / inspected schema fields. | Unparsed JSON free-text fields stay hidden. |
+| **Propagation** | Exports/derivatives preserve source labels. | Labels strip off across CSV/email/AI summaries. |
+| **Unknown-field gates** | New fields blocked/reviewed pre-egress. | `SELECT *` silently drags new columns out. |
+| **Manual overrides** | Owner-approved overrides with expiry. | Users downgrade `Restricted` to `Public` to share. |
+| **Policy label versioning** | Matches against effective rules. | Reclassification creates artificial trend jumps. |
+| **Quality sampling** | Mislabeled and missed-label audit findings. | Measuring completeness alone hides inaccuracy. |
 
-### Label inheritance không thay content inspection
+### Label Inheritance Does Not Replace Content Inspection
 
-File có label Confidential cần đúng recipient/purpose ngay cả khi regex không match; file không label nhưng chứa secret vẫn cần secret detection. Dùng **label, content classification, field contract và recipient policy** bổ sung nhau. Không được hạ nhãn vì dữ liệu đã bị mask mà chưa đánh giá **linkability/residual risk**.
+A `Confidential` file requires authorized recipients even if regexes miss; an unlabeled file containing secrets still requires secret scanning. Layer **labels, content scanning, field contracts, and recipient policies**. Never downgrade a dataset's label solely because masking ran without testing **linkability and residual risk**.
 
-## 22. DLP trend và giám sát data minimization
+## 22. DLP Trends and Data Minimization Monitoring
 
-DLP không nên chỉ phát hiện “dữ liệu nhạy cảm có trong payload”, mà còn giúp nhận diện **dữ liệu không cần thiết bị giữ hoặc chuyển tiếp**.
+DLP should expose not merely "sensitive strings inside payloads," but **unnecessary data retained or forwarded anywhere**.
 
-| Vi phạm minimization | Ví dụ | Metric/action |
+| Minimization Violation | Example | Metric / Action |
 | --- | --- | --- |
-| **Over-collection** | API signup yêu cầu DOB không dùng. | Unnecessary required fields per form/version; product review. |
-| **Over-sharing** | Support webhook gửi 30 fields thay 5 approved. | Contract violations / validated messages; shrink DTO. |
-| **Unnecessary raw logs** | Exception ghi toàn request JSON. | Raw-payload spill events; logger allowlist. |
-| **Test data** | CI artifact chứa real customer rows. | Nonprod PII findings, synthetic test profiles. |
-| **Subprocessor copies** | Vendor AI giữ prompt/full transcript không theo purpose. | Flow/copy risk findings, contract/feature review. |
-| **Retention overdue** | Quarantine hoặc export quá TTL. | Overdue copy groups, cleanup evidence. |
-| **Unneeded secret exposure** | Token trong config bundle upload. | Secrets matches, rotate/least privilege. |
-| **Broad public link** | Restricted document cho ANYONE_WITH_LINK. | Share-link violations, revocation/recipient tracing. |
+| **Over-collection** | Signup API gathers unused DOB. | Unused fields per form/version; product review. |
+| **Over-sharing** | Support webhook sends 30 fields instead of 5 approved. | Contract violations / checked messages; narrow DTO. |
+| **Unnecessary raw logs** | Exception handler logs full request JSON. | Raw-payload spill events; enforce logger allowlist. |
+| **Test data misuse** | CI artifact holds real customer rows. | Nonprod PII findings; swap to synthetic fixtures. |
+| **Subprocessor copies** | AI vendor retains prompts/transcripts off-purpose. | Flow/copy risk findings; contract/feature review. |
+| **Retention overdue** | Quarantines or exports exceed TTL. | Overdue copy counts; purge evidence. |
+| **Unneeded secret exposure** | Token bundled inside uploaded config archive. | Secret matches; rotate keys and narrow privileges. |
+| **Broad public links** | Restricted file set `ANYONE_WITH_LINK`. | Share-link violations; revoke and trace recipients. |
 
-### Phải gắn với mục đích nghiệp vụ
+### Tie Checks to Business Purpose
 
-Một field **email** có thể hợp lệ cho transactional email nhưng không cần trong report tổng hợp. Policy enforcement phải biết **purpose + recipient + allowed field set**, không chỉ thấy pattern email rồi chặn mọi email. Dashboard nên tách **legitimate detected sensitive use** và **unnecessary data processing**, có verified business context.
+An `email` field is valid in transactional emails yet excessive inside aggregate analytics. Enforcement must resolve **purpose + recipient + allowed field sets** rather than blocking every `@` string blindly. Dashboards separate **authorized sensitive use** from **unnecessary transfers** via verified business context.
 
-### Root cause là phần quan trọng của trend
+### Track Root Causes as First-Class Trend Dimensions
 
-Nếu 80% incident candidates đến từ một connector tự serialize full DTO, sửa **source projection/contract** có thể giảm rủi ro thật hơn tạo 1.000 exemptions cho regex. Trend nên có **top root-cause categories, recurring source assets, remediation owners và verified before/after risk reduction**.
+If 80% of incidents trace to one connector serializing full DTOs, fixing **source projections/contracts** reduces real risk far better than adding 1,000 regex exceptions. Surface **top root-cause categories, repeat source assets, remediation owners, and verified before/after risk reductions**.
 
-## 23. PostgreSQL: schema DLP monitoring metadata tối thiểu
+## 23. PostgreSQL: Minimal Metadata Schema for DLP Monitoring
 
-Ví dụ SQL dưới đây sử dụng **PostgreSQL-like syntax**, minh họa cách tách **actions, rule matches, source coverage và triage cases**. Không phải database migration production hoàn chỉnh. Mỗi source phải có **authenticated identity, version, semantic mapping và ingestion contract** đã kiểm tra; event đến từ client không tin cậy không được tự nâng thành authenticated actor.
+The PostgreSQL-like DDL below separates **actions, rule matches, source coverage, and triage cases**—not a turnkey production migration. Every source requires **server-verified identity, versioning, semantic mapping, and validated ingestion contracts**; never let untrusted clients assert authenticated actors.
 
 ~~~sql
 CREATE SCHEMA IF NOT EXISTS dlp_monitor;
@@ -708,27 +708,27 @@ CREATE TABLE dlp_monitor.case_actions (
 );
 ~~~
 
-### Ý nghĩa schema
+### Schema Rationale
 
-**actions** giữ một dòng theo logical action trong mỗi source; **rule_matches** giữ nhiều categories/rules cho action đó, vì vậy query muốn đếm distinct action không được dùng COUNT(*) sau join vào matches. **coverage_windows** lưu **eligible actions** từ một nguồn discovery đủ tin cậy, kể cả khi không phát action event; **review_cases** có thể gộp nhiều actions. Để đo thay đổi theo thời gian, case outcome phải có lịch sử versions, không nên overwrite kết luận cũ mà không audit.
+**`actions`** stores one row per logical action per source; **`rule_matches`** stores many rules/categories per action, so queries counting distinct actions must never run `COUNT(*)` after joining `rule_matches`. **`coverage_windows`** tracks **eligible actions** from trusted discovery independently of emitted events; **`review_cases`** groups linked actions. Record versioned case histories rather than overwriting adjudicated outcomes silently.
 
-### Những phần production phải bổ sung
+### Production Additions Required
 
-- **Authentication and source identity**: source_ref được xác minh server-side, không lấy từ JSON client.
-- **Idempotent event ingestion và collisions**: primary key trên logical action không đủ lưu mọi attempt; cần raw/source-event ID riêng nếu audit yêu cầu.
-- **Schema partitioning, indexing, retention and secure backups** theo quy mô.
-- **Column/role access**: reviewer thường chỉ thấy aggregated metrics, không tùy ý query actor-level events.
-- **Restricted identity mapping**: actor/tenant refs có thể nhận diện, không coi UUID là public.
-- **Integrity/correctness checks** cho action state, triage timeline và coverage counter consistency.
-- **Metric freshness**: event-time windows có watermark, source gaps/backfill và reprocessing records.
+- **Source authentication and identity:** Verify `source_ref` server-side, never from untrusted JSON fields.
+- **Idempotent ingestion and collision resistance:** Pair logical keys with unique raw source-event IDs where retries need attempt logs.
+- **Partitioning, indexing, retention, and encrypted backups** sized to volume.
+- **Column/role access control:** Restrict ordinary viewers to aggregate dashboards rather than actor-level rows.
+- **Protected identity mappings:** Actor and tenant refs stay linkable; never expose UUIDs as public.
+- **State/counter consistency checks** across actions, triage timelines, and coverage windows.
+- **Metric freshness:** Event-time watermarks, gap/backfill annotations, and reprocessing records.
 
-### Không đưa raw content vào bảng
+### Never Put Raw Content in These Tables
 
-Không có các cột **matched_value, raw_email, phone, file_bytes, raw_secret, prompt_body, full_sql, bearer_token**. Trường **evidence_ref** dẫn tới restricted incident evidence khi thật cần và có authority. Field như actor_ref/recipient_class vẫn có thể nhạy cảm; xem access/retention riêng.
+Notice zero columns for **`matched_value`, `raw_email`, `phone`, `file_bytes`, `raw_secret`, `prompt_body`, `full_sql`, or `bearer_token`**. `evidence_ref` links to restricted vaults only when authorized. Fields like `actor_ref` and `recipient_class` remain sensitive metadata requiring dedicated access and retention controls.
 
-## 24. SQL: tỷ lệ DLP match và block theo ngày/kênh
+## 24. SQL: Daily Match and Block Rates by Channel
 
-Query này nhóm **một action một dòng** và dùng EXISTS để tránh nhân số actions vì nhiều matched rules. Kết quả là trend **trong tập actions đã có event**; không tự thay mẫu số eligible nguồn discovery khi các nguồn không gửi hết actions.
+This query aggregates **one row per action**, using `EXISTS` so multi-rule hits never inflate counts. It measures trends **across logged events** rather than substituting for discovery-derived `eligible` denominators when feeds drop events.
 
 ~~~sql
 WITH daily AS (
@@ -779,17 +779,17 @@ FROM daily
 ORDER BY day_utc, channel, policy_ref;
 ~~~
 
-### Giới hạn
+### Limitations
 
-Nếu một channel có **inspection_state=UNINSPECTED** nhưng không có action record vì sensor không báo, các actions đó vắng trong query. Để đo **coverage**, kết hợp bảng **coverage_windows** và so sánh discovered eligible/inspected. **Block decisions** chưa phải exact count prevented egress nếu enforcement stage có race; muốn có prevention metric phải đối soát outcome PREVENTED và semantics source.
+If an uninstrumented channel omits `UNINSPECTED` rows completely, those events disappear here. Pair this with **`coverage_windows`** to reconcile discovered eligible vs. inspected counts. **Block decisions** do not equal prevented egress if enforcement races occur; validate against `PREVENTED` outcomes and source semantics.
 
-### Không đếm block rate trên matched actions trừ khi định nghĩa rõ
+### Define Block-Rate Denominators Explicitly
 
-**Blocked / matched** trả câu hỏi trong những actions detector match bao nhiêu bị chặn; **blocked / eligible** trả mức block occurrence trên toàn hoạt động cần kiểm tra; hai tỷ lệ có mẫu số và ý nghĩa khác nhau, không đặt chung label “DLP rate”.
+**`Blocked / matched`** answers how many detector matches triggered blocks; **`blocked / eligible`** reflects blocking frequency across all traffic needing inspection. Keep denominators distinct—never combine them under one vague "DLP rate."
 
-## 25. SQL: coverage, weekly deltas và policy-version breaks
+## 25. SQL: Coverage, Weekly Deltas, and Policy-Version Breaks
 
-### 25.1. Tỷ lệ inspect từ coverage windows
+### 25.1. Inspection Coverage from Coverage Windows
 
 ~~~sql
 SELECT
@@ -808,9 +808,9 @@ WHERE window_start >= :window_start
 ORDER BY window_start, source_ref, channel;
 ~~~
 
-**NULL inspected_pct** khi denominator không có/0 là thông tin có nghĩa: không ép 0% hoặc 100%. Nếu **eligible_actions/inspected_actions** được tính khác unit hoặc source heartbeat thất bại, đánh dấu **INVALID/NO_DATA**, không để chart tự tính. Có thể thêm constraint **inspected ≤ eligible** khi chắc counters cùng scope, nhưng nhiều vendor counters khác semantics cần normalization trước.
+**`NULL` `inspected_pct`** on missing/zero denominators conveys critical uncertainty—never coerce to 0% or 100%. Flag `INVALID` / `NO_DATA` if units mismatch or heartbeats fail. Enforce `inspected <= eligible` only once vendor counters are normalized to matching scopes.
 
-### 25.2. Weekly trend trong cùng policy version
+### 25.2. Weekly Trends Partitioned by Policy Version
 
 ~~~sql
 WITH w AS (
@@ -853,9 +853,9 @@ FROM rates
 ORDER BY source_ref, channel, policy_ref, week_start_utc;
 ~~~
 
-**LAG** so sánh với tuần **có dữ liệu** trước đó, không tự nhận biết tuần bị mất. Nếu yêu cầu so đúng các tuần liên tục, cần **calendar series/gap fill với NO_DATA status**, không điền 0 alerts khi source offline. Việc partition theo policy version ngăn trộn rule khác semantics, nhưng còn **channel mix, agent coverage, denominator mismatch, triage changes**; đánh giá thêm.
+**`LAG`** compares against the previous *present* week rather than detecting missing weeks automatically. Use a **calendar series/gap-fill returning `NO_DATA`** for true consecutive comparisons rather than filling outages with zero alerts. Partitioning by `policy_version` prevents mixing changed rules, though channel mix, agent coverage, denominator drift, and triage shifts still require review.
 
-### 25.3. Audit backlog và p95 investigation SLA
+### 25.3. Audit Backlog and Case Triage Health
 
 ~~~sql
 SELECT
@@ -874,13 +874,13 @@ GROUP BY owner_ref, severity_ref
 ORDER BY open_cases DESC;
 ~~~
 
-Để tính **time-to-acknowledge hoặc p95 remediation**, cần các timestamps chuyên biệt **first_alerted_at, acknowledged_at, resolved_at, verified_at** và metric policy về eligibility. **case_updated_at** không đủ để suy SLA; không phát minh precision từ những cột không có.
+Computing **time-to-acknowledge or p95 remediation** requires dedicated timestamps (`first_alerted_at`, `acknowledged_at`, `resolved_at`, `verified_at`) and explicit eligibility definitions. Never fabricate SLA metrics from `case_updated_at`.
 
-## 26. Java/Spring Boot: DTO và service chuẩn hóa signal an toàn
+## 26. Java/Spring Boot: Safe Signal Normalization DTO and Service
 
-Ứng dụng Spring Boot có thể chuyển adapter-specific events thành **safe normalized metadata**, sau đó dùng idempotent store và metrics aggregator. Phải tách nguồn tin cậy server-side khỏi dữ liệu client-controlled. Mã sau minh họa interface/contract, **không biên dịch độc lập** nếu chưa triển khai các abstractions.
+Spring Boot services normalize adapter-specific events into **safe metadata**, feeding idempotent storage and metrics while strictly isolating trusted server-side identities from client-supplied payloads. Interfaces below illustrate contracts rather than compiling standalone.
 
-### DTO event đầu ra
+### Output Event DTO
 
 ~~~java
 package com.example.dlpmonitoring;
@@ -911,7 +911,7 @@ public record SafeDlpActionEvent(
 ) {}
 ~~~
 
-### Service nhận event theo source identity
+### Authenticated Source Ingestion Service
 
 ~~~java
 package com.example.dlpmonitoring;
@@ -969,19 +969,19 @@ public class DlpSignalIngestionService {
 }
 ~~~
 
-**Các abstractions chưa có implementation:** TrustedDlpSourceAuthenticator, DlpEventContractValidator, DlpEventNormalizer, IdempotentSafeEventRepository, SourceCoverageLedger, SafeDlpAuditWriter và source types. Production cần **authenticated transport, signature verification khi phù hợp, event schema/version handling, quarantine bad input, rate/capacity limits, retry/dedup, aggregation watermarks, access policy, metrics correctness và delivery observability**.
+**Unimplemented abstractions:** `TrustedDlpSourceAuthenticator`, `DlpEventContractValidator`, `DlpEventNormalizer`, `IdempotentSafeEventRepository`, `SourceCoverageLedger`, `SafeDlpAuditWriter`, and domain types. Production systems must supply **authenticated transport, signature validation where applicable, schema versioning, dead-letter quarantining of invalid payloads, rate/capacity limits, deduplication/retries, event-time watermarks, RBAC, metric accuracy, and pipeline observability**.
 
-### Hai điều không nên làm
+### Two Mistakes to Avoid
 
-**Không log VendorDlpEvent raw** khi validation fail, vì payload có thể chứa secret/PII. **Không dùng presence của a DLP hit** để đổi authorization của một business object; DLP decision và actual access control phải có trusted PDP/PEP riêng. Source events có thể hỗ trợ detection nhưng không được tự cấp quyền.
+**Never log raw `VendorDlpEvent` payloads** on validation failure, as they may carry secrets or PII. **Never let a DLP hit alter object authorization dynamically**—enforce real permissions via trusted PDPs/PEPs independently.
 
-### Aggregation tách event receipt và outcome
+### Ingestion Differs from Investigation Outcome
 
-Hệ ingest nhận event thành công không có nghĩa đã **tạo case, xử lý false positive hoặc xác nhận transfer delivered**. Các bước này phải có state/evidence riêng để metrics không tính success quá sớm.
+Successfully ingesting an event does not mean **a case was triaged, false positives filtered, or transfer delivery verified**. Keep each lifecycle step independent so metrics never overclaim.
 
-## 27. YAML: policy cho DLP trend monitoring
+## 27. YAML: Policy for DLP Trend Monitoring
 
-Đây là **policy-as-data minh họa**, không phải cấu hình tự chạy cho bất kỳ sản phẩm DLP nào. Một policy muốn enforce cần mapping sang **agent/gateway/SaaS/DB/AI gateway, collector, event schema, IAM, case workflow, dashboard và lifecycle** tương ứng; nếu sensor không hỗ trợ một chức năng, phải ghi **UNSUPPORTED/UNKNOWN**.
+This **illustrative policy-as-data spec** is not native vendor syntax for any DLP engine. Enforcing it requires wiring to **agents, gateways, SaaS/DB/AI proxies, collectors, schemas, IAM, triage workflows, dashboards, and retention policies**, reporting **`UNSUPPORTED` / `UNKNOWN`** wherever sensors lack coverage.
 
 ~~~yaml
 policy_ref: dlp_trend_monitoring_demo
@@ -1123,17 +1123,17 @@ change_review_triggers:
   - retention_or_evidence_access_change
 ~~~
 
-### Chính sách không thay nguồn quan sát
+### Policy Declarations Do Not Replace Telemetry
 
-Nếu YAML nói **coverage=required** mà endpoint unmanaged không có agent, báo **coverage gap** chứ không điền inspected. Nếu metrics không có numerator hoặc denominator đáng tin, **rate=NO_DATA**. Nếu vendor không cung cấp per-record export outcome, không tự nói **zero delivery** vì các request đã block ở kênh khác.
+Even if YAML requires full coverage, an unmanaged laptop without an agent remains a **coverage gap**, never `inspected`. Missing reliable numerators or denominators yield `rate = NO_DATA`. Never assume zero vendor deliveries solely because blocks succeeded elsewhere.
 
-### Mục đích kiểm soát cần gắn chủ sở hữu
+### Controls Require Separation of Duties
 
-Người quản trị policy, nhóm phát triển, data owner và incident responder có trách nhiệm khác nhau. Không cho cùng một tài khoản **tự sửa threshold, xóa logs và phê duyệt risk acceptance** mà không có audit/SoD phù hợp.
+Policy admins, developers, data owners, and responders hold distinct duties—prevent any single account from **raising thresholds, purging audit logs, and approving risk acceptance** without independent oversight.
 
-## 28. JSON: safe DLP event và metric fact
+## 28. JSON: Safe DLP Events and Metric Facts
 
-Ví dụ sự kiện với **định danh giả**, dùng để giải thích schema, không chứa PII thật:
+Illustrative schema payloads carrying **synthetic identifiers** and zero real PII:
 
 ~~~json
 {
@@ -1164,7 +1164,7 @@ Ví dụ sự kiện với **định danh giả**, dùng để giải thích sch
 }
 ~~~
 
-Một báo cáo tuần có thể dùng **metric facts**:
+A weekly reporting summary uses structured **metric facts**:
 
 ~~~json
 {
@@ -1193,230 +1193,230 @@ Một báo cáo tuần có thể dùng **metric facts**:
 }
 ~~~
 
-### Ví dụ phải được đọc đúng
+### Interpreting This Sample Correctly
 
-**84 matches/12.000 inspected** cho rate 7/1.000, không có nghĩa **84 rò rỉ**, cũng không có nghĩa tất cả **12.600 eligible** đã được scan. Metric **PRELIMINARY** còn cập nhật bởi late events. Trường recipient/actor có thể là sensitive metadata và không được dùng như **public directory**.
+**84 matches / 12,000 inspected** yields 7.0 per 1,000—never **84 confirmed leaks**, nor full coverage of all **12,600 eligible** calls. `PRELIMINARY` notes pending late arrivals, and recipient/actor metadata remain sensitive rather than a public directory.
 
-### Một event có thể có nhiều categories
+### Multi-Category Overlap
 
-Mảng matched_categories hữu ích cho drill-down nhưng tổng counts theo từng category sẽ lớn hơn số distinct matched actions. Giao diện nên hiển thị **actions, rule hits, cases** thành các series khác nhau và nêu rõ khi các category series có overlap.
+`matched_categories` powers drill-downs, yet per-category totals exceed distinct matched actions. Keep **actions, rule hits, and cases** as distinct series and disclose overlaps clearly.
 
-## 29. Thiết kế dashboard theo từng người dùng
+## 29. Role-Based Dashboard Design
 
-| Người xem | Cần thấy | Không nên mặc định thấy |
+| Audience | What They Must See | What Must Stay Hidden by Default |
 | --- | --- | --- |
-| **Executive/risk owner** | Trend risk tiers, coverage, severe cases, remediation aging và known unknowns. | Tên nhân viên, raw event bodies, customer contacts. |
-| **Security operations** | Event cohorts, source/rule health, triage, policy incidents, evidence refs. | Bulk raw PII không có case. |
-| **Privacy/data governance** | Sensitive categories, purpose-to-field breaches, retention/copy and third-party gaps. | Credentials, full customer-level events không cần. |
-| **Data/product owner** | Flow-specific violations, root causes, approved contract drift. | Incidents của tenant/team khác không thuộc quyền. |
-| **Platform/SRE** | Collector lag, agent health, parsing errors, delivery/dedup. | Sensitive match content. |
-| **Compliance/internal audit** | Policy version, control coverage, evidence traceability, exceptions. | Tự có quyền đổi policy hoặc xem raw incident data. |
+| **Executive / risk owner** | Risk-tier trends, coverage, severe cases, remediation aging, known unknowns. | Employee names, raw event bodies, customer contacts. |
+| **Security operations** | Event cohorts, source/rule health, triage, policy incidents, evidence refs. | Bulk raw PII lacking active case scope. |
+| **Privacy / data governance** | Sensitive categories, purpose-to-field breaches, retention/copy and vendor gaps. | Credentials, unneeded customer-level events. |
+| **Data / product owner** | Flow-specific breaches, root causes, approved contract drift. | Incidents from other tenants/teams outside authority. |
+| **Platform / SRE** | Collector lag, agent health, parse failures, ingestion/dedup rates. | Sensitive match details. |
+| **Compliance / internal audit** | Policy versions, control coverage, evidence traceability, exceptions. | Self-service policy edit rights or raw incident data. |
 
-### Layout dashboard đề xuất
+### Recommended Layout
 
-1. **Header:** assessment window, timezone, watermark, source/metric definition versions, data quality status.
-2. **Coverage strip:** discovered eligible, inspected, skipped/unsupported, dropped, unknown sources.
-3. **Normalized risk signals:** matched-action rate/1.000 theo channel và classification, with baseline/bands.
-4. **Outcomes:** blocked/prevented vs allowed/observed delivered vs unknown; không gộp.
-5. **Triage:** pending, false positive, confirmed, inconclusive, severe backlog và SLA.
-6. **Root causes:** top field contracts, connector versions, mislabels, unapproved destinations, raw logging.
-7. **Policy timeline:** version changes, new sensors, feature/tenant rollout, outages và backfills.
-8. **Lifecycle:** quarantine TTL, forensic evidence expiry, copied data deletion/restore outcomes.
-9. **Review gaps:** unknown/unsupported with owner/due date, không biến mất khỏi summary.
+1. **Header:** Window, time zone, watermark, metric/source definition versions, and data-quality flag.
+2. **Coverage strip:** Discovered eligible, inspected, skipped/unsupported, dropped, and unknown feeds.
+3. **Normalized risk signals:** Matched-action rate / 1,000 by channel and classification with baselines.
+4. **Outcomes:** Blocked/prevented vs. allowed/observed delivered vs. unknown—never merged.
+5. **Triage:** Pending, false positive, confirmed, inconclusive, severe backlog, and SLA status.
+6. **Root causes:** Top contract drifts, connector versions, mislabels, unapproved sinks, and raw logs.
+7. **Policy timeline:** Rule releases, new sensors, rollouts, outages, and backfills.
+8. **Lifecycle:** Quarantine TTLs, forensic evidence expiry, and deletion/restore reconciliation.
+9. **Review gaps:** Unknown/unsupported areas with owners and deadlines kept visible.
 
-### Không dùng màu sắc che bất định
+### Never Mask Uncertainty Under Green Colors
 
-Một trend có thể giảm nhưng quality trạng thái **PARTIAL** do mất telemetry; dashboard không nên chỉ hiển thị “green improving”. Gắn status **OBSERVED, PRELIMINARY, NO_DATA, COVERAGE_GAP, UNKNOWN** và tooltip giải thích numerator/denominator. Với một số nhạy cảm bị hạn hiển thị, dùng **small-cell suppression** và drill-down qua điều tra có quyền.
+A falling line labeled `PARTIAL` from telemetry loss must never turn green. Pair **`OBSERVED`, `PRELIMINARY`, `NO_DATA`, `COVERAGE_GAP`, `UNKNOWN`** badges with clear numerator/denominator tooltips, applying **small-cell suppression** and authorized drill-downs.
 
-### Bảng số liệu minh họa
+### Illustrative Metrics Table
 
-| Channel | Eligible | Inspected | Matched distinct | Match/1.000 inspected | Confirmed cases | Quality |
+| Channel | Eligible | Inspected | Matched Distinct | Match / 1,000 Inspected | Confirmed Cases | Quality |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| Email | 60.000 | 59.000 | 295 | 5,00 | 4 | Coverage reviewed |
-| Cloud SaaS | 18.000 | 14.400 | 144 | 10,00 | 3 | Coverage gap |
-| API egress | 12.600 | 12.000 | 84 | 7,00 | 1 | Preliminary |
+| Email | 60,000 | 59,000 | 295 | 5.00 | 4 | Coverage reviewed |
+| Cloud SaaS | 18,000 | 14,400 | 144 | 10.00 | 3 | Coverage gap |
+| API egress | 12,600 | 12,000 | 84 | 7.00 | 1 | Preliminary |
 | Unmanaged device | Unknown | Unknown | 0 observed | N/A | Unknown | NO_DATA |
 
-**Không thể kết luận** unmanaged device là an toàn hơn chỉ vì observed alerts=0. Các số liệu giả định này không phải benchmark ngành hay trạng thái hệ thống thật.
+**Never conclude** unmanaged devices are safer because 0 alerts fired. These synthetic numbers are instructional examples, never industry benchmarks or live metrics.
 
-## 30. Thiết kế cảnh báo dựa vào trend và risk
+## 30. Designing Trend- and Risk-Driven Alerts
 
-Alerting nên tách **security critical hard rules** khỏi **statistical anomaly**, để tránh bỏ sót hành vi nghiêm trọng chỉ vì baseline chưa đủ.
+Separate **critical deterministic security rules** from **statistical anomalies** so severe events never wait for sufficient baseline history.
 
-| Loại alert | Trigger gợi ý theo risk | Điều kiện chống báo sai |
+| Alert Type | Risk Trigger | Anti-Noise Guard |
 | --- | --- | --- |
-| **Critical restricted exposure** | Confirmed/strong evidence of high-risk unapproved transfer. | Source identity, recipient/permission và outcome review. |
-| **Active secret detected** | Production credential/token appears in unapproved log/export/commit. | Validate test fixture vs active secret, rotate/revoke securely. |
-| **Rate anomaly** | Matched-action rate vượt baseline band trên cohort ổn định. | Minimum inspected denominator, policy/version and coverage checks. |
-| **Inspection coverage drop** | Inspected/eligible giảm bất thường. | Distinguish legitimate quiet hours vs sensor failure. |
-| **Source heartbeat missing** | Critical collector/agent không report theo heartbeat policy. | Do not infer zero events; owner incident. |
-| **Field-contract drift** | New/unknown field sent through approved connector. | Schema version, verified allowed field set, release gate. |
-| **Public share spike** | Restricted files externally shared beyond expected. | Dedup links, planned approved campaign review. |
-| **Quarantine expiry overdue** | Sensitive retained artifacts past permitted date. | Check valid hold and actual storage lifecycle. |
-| **Backlog/SLA breach** | Severe cases chưa triage hoặc remediation quá hạn. | Priority/ownership/version correctly assigned. |
-| **Detector/rule disabled** | Rule intentionally or unexpectedly changes enforcement mode. | Change approval/effective window and compensating control. |
+| **Critical restricted exposure** | Strong evidence of unapproved high-risk transfer. | Verify source, recipient/permissions, and outcome. |
+| **Active secret detected** | Prod credential appears in logs, exports, or commits. | Filter synthetic fixtures; rotate/revoke cleanly. |
+| **Rate anomaly** | Matched-action rate breaks cohort baseline band. | Minimum denominator, version, and coverage gates. |
+| **Inspection coverage drop** | `Inspected / eligible` falls sharply. | Separate quiet off-hours from agent outages. |
+| **Missing source heartbeat** | Collector or agent misses heartbeat SLA. | Trigger health incident—never infer zero events. |
+| **Field-contract drift** | Unknown/new field crosses approved connector. | Cross-check schema versions, allowlists, release gates. |
+| **Public share spike** | Restricted shares jump unexpectedly. | Deduplicate links; check approved campaign calendars. |
+| **Overdue quarantine** | Retained artifacts pass expiry. | Validate holds and real storage lifecycle. |
+| **Backlog / SLA breach** | Severe triage or remediation exceeds due date. | Validate ownership, priorities, and versions. |
+| **Rule/detector disabled** | Enforcement downgraded unexpectedly. | Cross-check approved windows and compensating controls. |
 
-### Quy tắc cảnh báo hai giai đoạn
+### Two-Stage Alert Logic
 
-Đầu tiên xác định **threshold candidate**, rồi kiểm tra **data quality, denominator, stable cohort, policy change và recent incident**. Nếu thiếu telemetry, tạo **health/gap alert riêng** thay vì dập tất cả alerts. Với critical issues (valid production secret, cross-tenant leak), không yêu cầu số lượng lớn mới alert.
+Evaluate **candidate thresholds**, then check **telemetry health, denominators, stable cohorts, policy changes, and open incidents**. Missing telemetry triggers a **separate health alert** rather than masking risks. High-severity rules (live secrets, cross-tenant leaks) fire immediately regardless of volume.
 
-### Risk-based routing
+### Risk-Based Routing
 
-Critical unauthorized export → **security incident on-call**; unknown-label fields → **data owner/classification team**; missing agent/collector → **platform/SRE**; expired quarantine → **storage/privacy owner**. Mọi alert có **owner, severity, evidence_ref, rule version, triage due**; không gửi raw PII hoặc secret vào email/pager body.
+Route critical unapproved exports to **security on-call**, unknown fields to **data owners/stewards**, dropped agents to **platform/SRE**, and expired quarantines to **storage/privacy owners**. Attach **owner, severity, `evidence_ref`, rule version, and SLA deadline** without leaking raw PII or secrets in notifications.
 
-## 31. Runbook: phát hiện xu hướng DLP bất thường
+## 31. Runbook: Responding to Abnormal DLP Trends
 
-Ví dụ một alert cho biết **API_EGRESS matched-action rate** tăng từ 6 lên 25/1.000. Đây là **tín hiệu cần điều tra**, không phải kết luận rò rỉ bốn lần.
+Consider an alert flagging **API_EGRESS matched-action rate** climbing from 6 to 25 per 1,000—a **signal to investigate**, not proof leaks quadrupled.
 
-### Giai đoạn A: xác thực dữ liệu và phạm vi
+### Stage A: Verify Data Quality and Scope
 
-1. **Đóng khung thời gian:** action_time window, ingest watermark, timezone, completeness.
-2. **Kiểm tra denominator:** eligible, inspected, skipped, unscannable, new devices/channels.
-3. **Kiểm tra collector health:** heartbeat, lag, dropped/duplicate events, backfill, schema failures.
-4. **Xác định metric definition/version:** rule/detector/policy changes và enforcement mode.
-5. **Phân khúc:** channel, classification, recipient class, tenant/workload, approved bulk activity.
-6. **Đối chiếu baseline cùng cohort:** seasonality, minimum volume, expected business schedule.
+1. **Pin down timeframe:** `action_time` window, ingest watermark, time zone, completeness.
+2. **Audit denominators:** Eligible, inspected, skipped, unscannable, new devices/channels.
+3. **Check collector health:** Heartbeats, lag, drops/duplicates, backfills, schema parse failures.
+4. **Verify metric versions:** Rule, detector, policy, and enforcement mode shifts.
+5. **Segment:** Channel, classification, recipient class, tenant/workload, approved batches.
+6. **Check cohort baselines:** Seasonality, minimum sample size, scheduled campaigns.
 
-### Giai đoạn B: xác minh security facts
+### Stage B: Verify Security Facts
 
-7. **Lấy sample theo quyền và cách chọn mẫu được duyệt:** không dump raw PII vào dashboard.
-8. **Correlate labels/purpose/recipient:** field contract, actor, authorization và business reason.
-9. **Phân biệt TP/FP/UNKNOWN:** detector match chưa tự là incident.
-10. **Kiểm tra action outcome:** blocked, quarantined, delivered observed, failed hoặc unknown.
-11. **Tra actual copy/recipient evidence:** file share/download, SaaS/partner, DB export, backup, queue.
-12. **Ước lượng observed/potential impact:** chủ thể/tenants/categories và blind spots.
+7. **Pull authorized scoped samples:** Never dump raw PII onto dashboards.
+8. **Correlate labels, purpose, and recipients:** Field contracts, actors, authz, business task.
+9. **Classify `TP` / `FP` / `UNKNOWN`:** Never equate matches with confirmed breaches.
+10. **Verify action outcomes:** Blocked, quarantined, observed delivered, failed, or unknown.
+11. **Check actual copy and recipient evidence:** Share downloads, SaaS/partner receipts, DB exports, backups, DLQs.
+12. **Estimate observed vs. potential impact:** Affected subjects, tenants, categories, and blind spots.
 
-### Giai đoạn C: containment và remediation
+### Stage C: Containment and Remediation
 
-13. Khi có bằng chứng nghiêm trọng, **contain theo authority**: revoke link/scope, block recipient, disable unsafe flow, rotate compromised secrets và preserve evidence.
-14. **Sửa nguyên nhân gốc:** field projection, masking/redaction, label policy, egress approval, logging/config.
-15. **Xử lý bản sao:** quarantine/expire/export deletion/partner follow-up có per-target outcomes; không giả xóa mọi nơi.
-16. **Retest synthetic canaries:** positive/negative controls, integration and regression, performance impact.
-17. **Phát hành evidence-linked incident/triage outcome:** source versions, reason, owner, residual risk.
-18. **Theo dõi trend sau fix:** comparable cohort, coverage retained, no channel displacement.
+13. For confirmed severe risk, **contain within authority:** revoke links/scopes, block recipients, halt unsafe flows, rotate exposed keys, preserve evidence.
+14. **Fix root causes:** Field projections, masking/redaction, label rules, egress policies, logging configs.
+15. **Clean up copies:** Per-target quarantine, expiry, deletion, and vendor follow-ups—never claim blanket erasure.
+16. **Re-test synthetic canaries:** Positive/negative integration tests and performance checks.
+17. **Publish evidence-linked outcomes:** Versions, reasons, owners, and residual uncertainty.
+18. **Watch post-fix trends:** Fixed cohorts, sustained coverage, and zero channel leakage shifts.
 
-### Khi thực sự là telemetry failure
+### When It Is Truly a Telemetry Failure
 
-Nếu toàn bộ detector ngừng report, vấn đề chính là **loss of detection and preventive capability**. Ghi **NO_DATA/COVERAGE_GAP**, kích hoạt health incident và theo failure policy; không gọi 0 alert là “đã giảm rủi ro”. Sau khi phục hồi, backfill và chú thích historical chart.
+If detectors go dark, the immediate issue is **loss of detection and prevention**. Flag **`NO_DATA` / `COVERAGE_GAP`**, open a health incident, and enforce outage fallbacks—never call zero alerts "lower risk." Backfill and annotate charts once restored.
 
-### Incident facts và dữ liệu nhân viên
+### Separating Incident Facts from Employee Blame
 
-Không tự quy trách nhiệm cá nhân chỉ vì họ xuất hiện trong match trend. Shared device, delegated workflow, automation, context missing và false positives đều có thể làm attribution sai. Việc dùng dữ liệu hành vi nhân viên cần **appropriate role, purpose, controls, documented evidence và review**, tránh public leaderboard gắn nhãn rủi ro cá nhân.
+Never accuse employees solely from trend counts. Shared accounts, delegated automation, missing context, and FPs distort raw attributions. Workforce investigations demand **authorized roles, valid purposes, documented evidence, and fair review**—banning public individual "risk leaderboards."
 
-## 32. Retention, legal hold, DSAR và phục hồi DLP monitoring data
+## 32. Retention, Legal Holds, DSARs, and Recovery of DLP Data
 
-DLP monitoring ghi metadata có thể nhận diện **người dùng, thiết bị, tài liệu, tenant, hành vi truy cập và incident**. Đây là dữ liệu cần phân loại/retention riêng, kể cả khi không lưu giá trị được quét.
+DLP stores record metadata linking **users, devices, documents, tenants, actions, and incidents**, demanding dedicated classification and retention even without raw matched text.
 
-| Loại tài sản | Nội dung có thể chứa | Quản trị vòng đời |
+| Asset Class | Potential Contents | Lifecycle Governance |
 | --- | --- | --- |
-| **Normalized safe action events** | Actor/workload/correlation refs, classification, time. | Purpose-based retention, IAM và aggregation/tiering. |
-| **Rule match metadata** | Categories, rule names, potential resource IDs. | Restricted query, no raw match value, expire by schedule. |
-| **Quarantine artifacts** | Nội dung file/attachment/prompt bị chặn có thể còn raw. | Strong isolation, short TTL, hold exceptions, delete receipts. |
-| **Forensic evidence** | Nội dung nhạy cảm nếu đã được duyệt lưu phục vụ case. | Separate high-restriction store, chain of custody, case retention. |
-| **Case management notes** | Reviewer identity, root cause, incident findings. | Safe narrative/refs; tránh copy record/secret vào comments. |
-| **Aggregation facts** | Counts/bands, cohorts, trend versions. | Small-cell controls và retention by analysis purpose. |
-| **Exports/screenshots** | Reports, dashboards, downloaded CSVs. | Recipient/access inventory, no unrestricted sharing. |
-| **Queues, DLQ and logs** | In-flight DLP event payloads. | TTL, error redaction, replay guards, cleanup. |
-| **Backups and replicas** | Historical events/quarantine states. | Restricted restore, immutable expiry, retention/deletion reconciliation. |
+| **Normalized safe action events** | Actor/workload refs, classification, timestamps. | Purpose-bound retention, IAM, tiered aggregation. |
+| **Rule match metadata** | Categories, rule IDs, resource refs. | Restricted queries, zero raw matches, scheduled expiry. |
+| **Quarantine artifacts** | Blocked attachments/prompts potentially holding raw PII. | Strict isolation, short TTL, holds, purge receipts. |
+| **Forensic evidence** | Sensitive payloads approved for case retention. | Restricted vault, chain of custody, case retention. |
+| **Case notes** | Reviewer IDs, root causes, findings. | Safe summaries/refs; ban pasting secrets/records. |
+| **Aggregate trend facts** | Counts, size bands, cohorts, versions. | Small-cell guards and analysis-scoped retention. |
+| **Exports / screenshots** | Reports, dashboards, downloaded CSVs. | Recipient/access inventory; ban broad sharing. |
+| **Queues, DLQs, and logs** | In-flight DLP event messages. | TTLs, error redaction, replay guards, cleanup. |
+| **Backups and replicas** | Historical telemetry/quarantine states. | Isolated restores, immutable expiry, ledger sync. |
 
-### Một quyết định xóa dữ liệu nguồn không đồng nghĩa xóa hết audit
+### Source Erasure Differs from Security Audit Retention
 
-Data subject request hoặc hết retention ở business table có thể dẫn đến **giới hạn hoặc xóa dữ liệu nghiệp vụ**, trong khi **safe security audit metadata** có thể còn cần giữ theo mục đích hợp lệ, obligations, incident evidence và retention khác. Nhưng điều đó **không cho phép DLP warehouse giữ full source record** vô thời hạn; phải đánh giá **purpose, identity linkage, limitation, target-by-target disposition**.
+Business deletion or DSAR fulfillment may require erasing operational records while **minimal security audit metadata** stays under legitimate security/legal obligations—yet this **never authorizes DLP warehouses to keep full raw customer payloads endlessly**. Assess **purpose, linkability, minimization, and per-target disposition**.
 
-### Legal hold không phải quyền xem rộng
+### Legal Holds Do Not Authorize Broad Viewing
 
-Nếu một case có hold hợp lệ, tập events/forensic artifacts được giữ **theo scope**, với owner, reason/ref, review/release date và access restrictions. Các dashboards không tự được quyền đọc toàn incident store vì data đang under hold. Khi hold kết thúc, **recompute expiry** và có cleanup evidence.
+Valid holds preserve relevant telemetry/artifacts **within strict scope** carrying owners, case refs, review dates, and restricted IAM—never granting dashboards open access to held incidents. Upon release, **recompute expiry** and verify cleanup.
 
-### Backup và restore
+### Backups and Restores
 
-Một backup DLP logs cũ có thể có **raw match values** từ trước khi policy redaction được cải thiện. Restore vào analytics/search environment phải **kiểm tra current retention, expired evidence, revoked permissions, data classification, schema deprecation và key controls** trước khi mở access. Không tự “hồi sinh” raw PII logs hết thời hạn để debug.
+Legacy DLP log backups may hold **raw match snippets** captured prior to modern redaction. Restoring them for investigation requires reapplying **current retention, expired-evidence blocks, revoked grants, classifications, and key controls** before opening access—never resurrect expired raw PII logs for casual debugging.
 
-### Redaction và correction của case history
+### Correcting Case Histories
 
-Nếu một event bị gắn nhãn sai, có thể **append correction/reclassified event** với reviewer/evidence thay vì âm thầm sửa mọi dấu vết gốc. Nếu raw content không cần giữ, loại khỏi forensic store theo approved lifecycle; event metadata có thể giữ **code cho loại correction**, không lưu raw source để chứng minh.
+Use **append-only correction/reclassification events** citing reviewer and evidence instead of rewriting raw history silently. When forensic raw payloads expire, drop the raw bytes cleanly while retaining **metadata correction codes**.
 
-### Vendor logging và copy inventory
+### Auditing DLP Vendors Themselves
 
-Một DLP platform bên thứ ba có thể lưu **matched content samples, quarantined email/files, diagnostic logs, backups hoặc threat intelligence features**. Cần review **subprocessor/region/data-use settings, retention và deletion capabilities** cho chính hệ thống DLP; không coi dữ liệu DLP tự động an toàn hơn data business.
+Third-party DLP SaaS tools store **matched excerpts, quarantined files, diagnostics, backups, and threat-intel feeds**. Review **subprocessors, regions, data-use settings, retention, and deletion guarantees**—never assume security vendors automatically protect data better than core systems.
 
-## 33. Ma trận kiểm thử DLP trend từ nguồn tới dashboard
+## 33. End-to-End DLP Trend Test Matrix: From Source to Dashboard
 
-Bộ test phải kiểm tra **numerator, denominator, dedup, time, control behavior, privacy, policy drift, operational outcomes**. Dùng **synthetic fixtures** và event simulator được phê duyệt; không phát tán real PII hoặc active credentials để test detector.
+Validate **numerators, denominators, deduplication, time windows, controls, privacy, policy drift, and outcomes** using **synthetic fixtures** and approved event generators—never test with live customer PII or active secrets.
 
-| Nhóm | Kịch bản | Kết quả mong đợi |
+| Category | Scenario | Expected Result |
 | --- | --- | --- |
-| **Unit of count** | Một action khớp email + phone + label. | 3 rule/category matches, 1 distinct matched action. |
-| **Repeated vendor event** | Nguồn gửi lại cùng source_event_ref sau timeout. | Idempotent ingest, không double count. |
-| **Same action IDs across source** | Hai sources cùng dùng action_ref=42. | Scope bằng verified source; không gộp nhầm. |
-| **Same business action multiple attempts** | Retry upload có attempt refs khác. | Metric logical action và attempt tách riêng. |
-| **Case merging** | Ba actions được review trong cùng case. | 1 case, 3 actions; case counts không bằng action counts. |
-| **Case split/correction** | Một case bị split sau triage. | Revision và metric backfill có audit/evidence. |
-| **Eligible vs inspected** | 100 eligible, 80 inspected. | Coverage 80%, 20 uninspected theo đúng scope. |
-| **Missing denominator** | Chỉ có 20 match alerts, không có eligible traffic. | Match rate unavailable/NO_DATA, không tự 20/20. |
-| **Zero denominator** | Kênh không có eligible events trong window. | Rate N/A/NOT_APPLICABLE, không 0 hoặc 100% bịa. |
-| **Very small denominator** | 1 match trên 2 actions. | Báo low-sample/confidence, không xếp hạng nguy hiểm đơn giản. |
-| **Unscannable file** | File encrypted ZIP chưa có hỗ trợ scan. | UNSUPPORTED/QUARANTINE per policy, không NO_MATCH. |
-| **Agent offline** | Endpoint không heartbeat và alerts=0. | COVERAGE_GAP, sensor health alert. |
-| **Collector lag** | 1.000 events tới trễ. | Ingest backlog spike, event-time trend đúng khi backfill. |
-| **Lost events** | Queue full làm drop counter tăng. | Gap/loss visible, metric coverage downgraded. |
-| **Schema mismatch** | Vendor event thêm field/mới định dạng. | Quarantine safely, parser alert, không silent discard. |
-| **Policy disabled** | Rule BLOCK chuyển MONITOR_ONLY. | Mode timeline và preventive coverage loss alert. |
-| **Rule new version** | Regex mới match thêm false positives. | Policy-version split + review precision. |
-| **Rule sensitivity relaxed** | Alerts giảm, synthetic secret marker bị bỏ sót. | Regression fail, không báo risk improved. |
-| **Source onboarding** | Bật DLP cho SaaS mới, matches tăng. | Coverage/new cohort annotated, no causal leak claim. |
-| **Source offboarding** | Endpoint agent bị gỡ khỏi 10% máy. | Denominator/asset inventory và gap visible. |
-| **Channel shift** | Exports giảm ở email, tăng ở cloud link. | Segmented trend phát hiện redistribution. |
-| **Simpson's paradox** | Tổng rate giảm nhưng mỗi channel tăng. | Cohort-fixed/segmented comparison cảnh báo mix effect. |
-| **Seasonality** | Payroll làm secure email traffic tăng. | Baseline weekday/campaign context, not auto incident. |
-| **Approved bulk export** | Job hợp lệ theo change ref. | Match được context review; outcome/recipient verified. |
-| **Unauthorized export** | Unknown destination với Confidential rows. | Risk triage ngay cả khi chỉ một action. |
-| **Blocked request** | PEP từ chối trước egress. | PREVENTED stage, không ghi DELIVERED. |
-| **Async accepted** | Provider 202 nhưng job fail. | ACCEPTED vs DELIVERY_FAILED, không overclaim. |
-| **Partial upload** | Proxy block sau khi chunk đã lưu tạm. | Temp copy/cleanup impact review; not blindly prevented everywhere. |
-| **True positive review** | Investigator có bằng chứng gửi ngoài quyền. | Triage TP/incident decision versioned và evidence-ref. |
-| **False positive** | Synthetic test code giống secret. | FP reason, detector tuning test không tắt toàn rule. |
-| **Inconclusive** | Thiếu destination logs. | INCONCLUSIVE/UNKNOWN, không TP/FP tùy ý. |
-| **Triage sample bias** | Chỉ high-severity được review. | Precision label nêu cohort, không suy toàn production. |
-| **False negative canary** | Test document chứa synthetic phone ở nested JSON. | Detector bắt hoặc regression gap documented. |
-| **OCR support** | Scanned PDF chứa synthetic marker. | Supported coverage measured; unsupported explicit. |
-| **Unicode variants** | Email/secret encoded/mixed script. | Corpus-specific detection results, no blanket recall claim. |
-| **Unknown label** | DB thêm customer_private_note. | Label/field contract drift alert. |
-| **Wrong label** | Restricted file bị hạ Public. | Label-override governance và detection test. |
-| **Derived data** | AI summary chứa data category nhạy cảm. | Classification/risk xét output, không bỏ qua derived content. |
-| **Purpose mismatch** | Support partner nhận full profile ngoài contract. | Over-sharing event even when regex misses. |
-| **Tenant isolation** | Caller tenant A upload record tenant B. | Authz denial before transfer, high-severity incident candidate. |
-| **Client spoofed tenant** | Event mang tenant_ref do client sửa. | Không tin như verified scope; reject/correlate auth source. |
-| **Data volume** | Full-sync tăng 50 lần số hàng. | Normalized volume anomaly + contract review. |
-| **Multiple match categories** | Một action có PII + financial match. | Category counts may overlap; distinct total correct. |
-| **Time window boundary** | Action 23:59 UTC, received next day. | Event-time grouping, watermark/backfill status. |
-| **Clock skew** | Client clock đi trước 10 phút. | Time quality warning/collector time, no false ordering. |
-| **Metric version change** | Dedup logic v2 thay v1. | Metadata/version, bridge/backfill or incomparable marking. |
-| **Rule exception expires** | Exemption không còn hợp lệ. | New action bị policy theo current version, no stale allowance. |
-| **Confirmed vs potential** | DB role có broad SELECT nhưng chỉ 100 rows observed. | Observed vs potential separately, no invented transferred total. |
-| **DLP log leak** | Scanner exception in nguyên fake token. | Safe logs/alerts, event privacy gate fail. |
-| **Alert email** | Notification template chèn raw PII. | Notification redaction test, no real contact. |
-| **Small cohort** | Một nhân viên thuộc team size=1. | Suppress/authorized drill-down, no public naming. |
-| **Quarantine TTL** | File bị chặn tồn tại quá expiry. | Retention/hold review and cleanup alert. |
-| **Forensic access** | Analyst export raw restricted evidence. | Case-scoped IAM và audit-of-audit. |
-| **Valid hold** | Incident evidence có approved hold. | Scoped defer, no unrelated reuse. |
-| **Historical restore** | Backup logs cũ chứa raw match text. | Isolated restore and current retention/access checks. |
-| **DLP vendor data-use** | Provider thay cloud diagnostics subprocessor. | Copy/recipient/region review; metric privacy risk updated. |
-| **High volume alert storm** | Bug tạo hàng nghìn duplicate matches. | Dedup, backpressure, separate loss counters. |
-| **Incident during baseline update** | Spike kéo dài một tuần. | Baseline guard tránh normalizing active incident. |
-| **Post-fix improvement** | DTO thu từ 40 xuống 5 fields. | Field contract and incident rate improve with healthy coverage. |
-| **Unknown external copy** | Share link revoke sau khi download. | Managed link vs offline copy outcome distinct. |
-| **Deleted source data** | DLP event references previously deleted customer. | Legitimate audit retention reviewed, no raw shadow record. |
-| **Test environment** | Security test upload fake PII. | Test marker identified as synthetic, no production incident inflation. |
+| **Unit of count** | Single upload matches email, phone, and label. | 3 rule/category hits; 1 distinct matched action. |
+| **Repeat vendor event** | Timeout resends identical `source_event_ref`. | Idempotent ingestion; zero double counts. |
+| **ID collision across sources** | Two feeds emit `action_ref=42`. | Scoped by verified source; never merged. |
+| **Multi-attempt action** | Retried upload carries unique attempt refs. | Logical actions separated from retry attempts. |
+| **Case consolidation** | Three actions rolled into one case. | 1 case, 3 actions; counts kept distinct. |
+| **Case split / revision** | Case split post-triage. | Versioned revision + audited metric backfill. |
+| **Eligible vs. inspected** | 100 eligible, 80 inspected. | 80% coverage, 20 uninspected tracked accurately. |
+| **Missing denominator** | 20 match alerts without eligible traffic feed. | Rate marked `NO_DATA`, never fabricated 20/20. |
+| **Zero denominator** | Zero eligible events in window. | Marked `N/A` / `NOT_APPLICABLE`, never 0% or 100%. |
+| **Tiny denominator** | 1 match across 2 actions. | Low-sample/confidence tag; avoid dramatic ranking. |
+| **Unscannable archive** | Encrypted ZIP lacking scan support. | Tagged `UNSUPPORTED`/`QUARANTINE`, never `NO_MATCH`. |
+| **Offline agent** | Zero heartbeats and zero alerts. | `COVERAGE_GAP` + sensor-health alert. |
+| **Collector lag** | 1,000 events arrive late. | Ingest backlog spikes; event-time trend backfills accurately. |
+| **Dropped events** | Full queue increments drop counter. | Gap surfaced; coverage rating downgraded. |
+| **Schema change** | Vendor event adds/changes fields. | Quarantined safely, parser alerted, zero silent drops. |
+| **Enforcement downgraded** | `BLOCK` switched to `MONITOR_ONLY`. | Mode timeline flagged + preventive-gap alert. |
+| **New rule noise** | Tight regex triggers extra FPs. | Version-split charts + precision review. |
+| **Relaxed sensitivity** | Alerts fall while synthetic secret canary slips past. | Regression fails; blocks claiming "lower risk." |
+| **Channel onboarding** | New SaaS enabled; matches rise. | Annotated new coverage cohort; no false leak spike. |
+| **Channel offboarding** | Agent uninstalled from 10% hosts. | Inventory denominator and gap surface visibly. |
+| **Channel migration** | Email drops as cloud shares climb. | Segmented charts expose migration cleanly. |
+| **Simpson's paradox** | Overall rate falls while every channel rises. | Cohort-weighted charts prevent misinterpretation. |
+| **Seasonality** | Payroll boosts encrypted mail traffic. | Calendar/baseline context avoids false incidents. |
+| **Approved bulk job** | Authorized export referencing ticket. | Verified purpose context and recipient outcome. |
+| **Unauthorized export** | Confidential rows sent to unknown sink. | High-priority triage even on 1 event. |
+| **Blocked transfer** | PEP stops egress before transmission. | Recorded `PREVENTED`, never `DELIVERED`. |
+| **Async accepted** | Provider ACKs 202 before failing. | `ACCEPTED` separated from `DELIVERY_FAILED`. |
+| **Partial upload** | Proxy cuts transfer after temp chunk saved. | Temp-copy cleanup tracked; not claimed fully prevented. |
+| **True positive review** | Out-of-scope delivery confirmed. | Versioned `TP`/incident outcome + `evidence_ref`. |
+| **False positive** | Synthetic code triggers secret regex. | Adjudicated FP without shutting off entire rule. |
+| **Inconclusive** | Destination logs missing. | Marked `INCONCLUSIVE`/`UNKNOWN`, not guessed TP/FP. |
+| **Sample selection bias** | Only high-severity alerts reviewed. | Precision tagged to reviewed cohort only. |
+| **False negative canary** | Nested JSON holds synthetic phone. | Caught or documented as known gap. |
+| **OCR inspection** | Scanned PDF carries synthetic marker. | Supported coverage measured; gaps surfaced. |
+| **Encoded / Unicode text** | Obfuscated email/secret strings. | Corpus-specific detection without blanket recall claims. |
+| **Unknown label** | DB adds `customer_private_note`. | Triggers label/contract drift alert. |
+| **Wrong label** | Restricted file downgraded to Public. | Label-override alert and governance check. |
+| **Derived AI output** | AI summary echoes sensitive category. | Classified and tracked as derived output. |
+| **Purpose violation** | Partner receives full profile instead of 5 fields. | Over-sharing flagged even if regex misses. |
+| **Tenant isolation** | Tenant A pushes Tenant B row. | Denied pre-transfer + high-severity candidate. |
+| **Client-spoofed tenant** | Untrusted event sets `tenant_ref`. | Rejected / reconciled against auth context. |
+| **Volume spike** | Sync emits 50x row volume. | Normalized volume anomaly + contract audit. |
+| **Multi-category hit** | Event hits PII + financial rules. | Per-category totals overlap; action count stays 1. |
+| **Window boundary** | Event at 23:59 UTC ingested next morning. | Grouped by event time with backfill tags. |
+| **Clock skew** | Client timestamp jumps +10m ahead. | Skew warning raised; safe ordering preserved. |
+| **Metric version bump** | Deduplication logic updated v1 → v2. | Marked version break / bridge adjustments. |
+| **Expired exemption** | Exception lapses. | Enforcement resumes immediately on new events. |
+| **Observed vs. potential** | Broad DB role observed pulling 100 rows. | Reported separately; never invents full dump. |
+| **Telemetry leak** | Exception logs raw synthetic token. | Privacy gate fails immediately. |
+| **Alert notification leak** | Alert template prints raw PII. | Fails redaction tests cleanly. |
+| **Small cohort** | Single employee forms unique team bucket. | Masked or access-gated; zero public naming. |
+| **Quarantine overdue** | Held blocked file passes TTL. | Hold/cleanup alert triggers. |
+| **Forensic vault access** | Analyst downloads restricted sample. | Requires case grant + fires audit-of-audit. |
+| **Valid legal hold** | Incident artifact under hold. | Scoped retention without permitting normal reuse. |
+| **Historical restore** | Legacy backup contains raw matched text. | Isolated restore reapplies current redaction/retention. |
+| **Vendor subprocessor shift** | DLP SaaS adds remote diagnostics subprocessor. | Triggers copy/residency/contract review. |
+| **Duplicate storm** | Bug emits thousands of repeated hits. | Deduplication, backpressure, intact loss counters. |
+| **Baseline freeze** | Week-long incident underway. | Freeze prevents baseline poisoning. |
+| **Post-fix verification** | Connector shrunk from 40 to 5 fields. | Contract/incident rates drop with steady coverage. |
+| **Offline external copy** | Link revoked post-download. | Revoked link tracked alongside pending/unknown offline copy. |
+| **Post-deletion audit** | DLP references erased customer. | Valid minimal audit retention without raw shadow data. |
+| **Test isolation** | Security suite fires synthetic PII markers. | Isolated from prod incident counts automatically. |
 
-### Thiết kế expected outcomes ở ba tầng
+### Validate Three Layers on Negative Actions
 
-Với một action trái quyền, kiểm tra **(a) authorization/egress decision**, **(b) event/metric phản ánh quyết định**, **(c) absence of unauthorized downstream side effects**. Đừng chỉ khẳng định API trả 403; kiểm tra vendor object, queue/DLQ và copy audit trong phạm vi test nếu có.
+Verify **(a) egress/authz decision**, **(b) emitted safe event/metric**, and **(c) zero unintended downstream writes**. Confirm not just `HTTP 403`, but also empty vendor sinks, queues/DLQs, and copy ledgers.
 
-### Không kiểm chứng bằng dữ liệu thật
+### Never Validate with Live Data
 
-Test detector có thể dùng **synthetic email/phone/secret patterns được gắn canary**, test tenant hoặc môi trường sandbox. Không tạo real customer export hoặc gửi active production API key ra một SaaS chỉ để xem rule có match.
+Test strictly with **canary-tagged synthetic values**, test tenants, and isolated sandboxes—never export real customers or paste active keys to verify detection.
 
-## 34. Gherkin: tiêu chí nghiệm thu DLP trend đáng tin
+## 34. Gherkin: Acceptance Criteria for Trustworthy DLP Trends
 
 ~~~gherkin
 Feature: Reliable and privacy-preserving DLP trend monitoring
@@ -1559,27 +1559,27 @@ Feature: Reliable and privacy-preserving DLP trend monitoring
     And the monitoring coverage and cohort changes are explicitly checked
 ~~~
 
-**Các scenarios là acceptance criteria mẫu, chưa phải tests đã chạy.** Khi triển khai cần map **synthetic fixtures, expected source events, release/coverage evidence, policy version, time windows, privacy side effects và owner**. Một tính năng vendor không có API kiểm chứng không được đánh PASS bằng event tự tạo.
+**These scenarios are sample acceptance criteria, not executed test runs.** Production verification requires binding **synthetic fixtures, source events, release/coverage evidence, policy versions, time windows, privacy side-effect assertions, and owners**—never mark unobservable vendor paths PASS using synthetic placeholders alone.
 
-## 35. Tình huống xuyên suốt: DLP alerts tăng sau triển khai SaaS mới
+## 35. End-to-End Walkthrough: DLP Alerts Spike After Launching a New SaaS Integration
 
-### 35.1. Bối cảnh
+### 35.1. Background
 
-Một nền tảng bán hàng đa tenant có:
+A multi-tenant commerce platform runs:
 
-- **Customer API** lưu contact, address, order status và support ticket.
-- **Support SaaS** dùng cloud search, AI summarizer tùy chọn và diagnostic logs.
-- **Email provider** gửi thông báo giao dịch.
-- **Reporting Worker** xuất aggregate tới đối tác được duyệt.
-- **Developer CI** chạy synthetic fixtures và secret scanning.
-- **DLP sensors** trên email, managed endpoints, cloud SaaS sharing, API outbound và AI gateway.
-- **Incident/copy ledger** ghi access/export, quarantine, link revoke và downstream outcomes.
+- **Customer API** managing contacts, addresses, order statuses, and support tickets.
+- **Support SaaS** featuring cloud search, an optional AI summarizer, and diagnostic logs.
+- **Email provider** sending transactional notices.
+- **Reporting Worker** shipping approved aggregates to partners.
+- **Developer CI** running synthetic fixtures and secret scanning.
+- **DLP sensors** across email, managed endpoints, cloud SaaS shares, outbound APIs, and the AI gateway.
+- **Incident/copy ledger** logging access/exports, quarantines, revocations, and downstream actions.
 
-Data classes gồm **Internal status, Confidential contact/address, Restricted credentials/tokens, free-text ticket notes và derived AI summaries**. Business contract quy định AI chỉ cần **redacted issue text + scoped case reference**, không cần customer profile.
+Data classes cover **Internal status, Confidential contacts/addresses, Restricted credentials/tokens, free-text ticket notes, and derived AI summaries**. Business contracts restrict the AI summarizer to **redacted issue text + scoped case ref**, omitting customer profiles.
 
-### 35.2. Tín hiệu ban đầu
+### 35.2. Initial Signal
 
-SOC nhận cảnh báo: “Raw DLP rule hits tuần này tăng 85%”. Một nhóm kết luận nhân viên chia sẻ quá nhiều dữ liệu; nhóm khác cho là false positives. Cả hai kết luận đều chưa đủ căn cứ.
+SOC reports: "Raw DLP rule hits rose 85% this week." One group blames reckless staff sharing; another dismisses it as noise. Both lack evidence.
 
 ~~~text
 Week A: 1,000 raw rule hits
@@ -1587,36 +1587,36 @@ Week B: 1,850 raw rule hits
 Claim: Risk worsened by 85 percent (NOT YET SUPPORTED)
 ~~~
 
-Thực tế có nhiều thay đổi: SaaS connector mới bật giữa tuần B, detector thêm rule cho JSON/note, một integration chuyển từ **5 approved fields sang full DTO 32 fields**, endpoint coverage tăng, một phần event tuần A backfill muộn và nhiều matches nằm trong cùng action.
+Several shifts occurred concurrently: a new SaaS connector launched mid-Week B, JSON/note detection rules rolled out, an integration expanded from **5 approved fields to a full 32-field DTO**, endpoint coverage widened, delayed Week A logs arrived late, and single actions triggered overlapping hits.
 
-### 35.3. Chuẩn hóa dữ liệu và hiện tượng Simpson
+### 35.3. Normalization and Simpson's Paradox
 
-Sau khi loại duplicate rules, phân tích trong **cohorts có metrics cùng định nghĩa**:
+After deduplicating overlapping rule hits across **definition-consistent cohorts**:
 
-| Channel | A inspected | A matched actions | A rate/1.000 | B inspected | B matched actions | B rate/1.000 |
+| Channel | A Inspected | A Matched Actions | A Rate / 1,000 | B Inspected | B Matched Actions | B Rate / 1,000 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Email** | 90.000 | 900 | 10,0 | 10.000 | 110 | 11,0 |
-| **SaaS sharing** | 10.000 | 10 | 1,0 | 90.000 | 180 | 2,0 |
-| **Aggregate** | 100.000 | 910 | 9,1 | 100.000 | 290 | 2,9 |
+| **Email** | 90,000 | 900 | 10.0 | 10,000 | 110 | 11.0 |
+| **SaaS sharing** | 10,000 | 10 | 1.0 | 90,000 | 180 | 2.0 |
+| **Aggregate** | 100,000 | 910 | 9.1 | 100,000 | 290 | 2.9 |
 
-**Đây là số liệu giả lập độc lập để minh họa Simpson's paradox**, không phải raw rule hits ở bảng đầu. **Cả hai channel đều tăng tỷ lệ** (email 10→11; SaaS 1→2) nhưng **aggregate giảm 9,1→2,9** do tỷ trọng traffic đổi. Không thể nói rủi ro giảm từ aggregate. Cần đánh giá **cohort mix, sensor coverage, policy versions, approval context và seasonality**.
+**This independent synthetic illustration demonstrates Simpson's paradox**, distinct from the raw rule hits above. **Both individual channels worsened** (email 10 → 11; SaaS 1 → 2), yet the **enterprise aggregate fell 9.1 → 2.9** because traffic shifted heavily toward SaaS. Aggregate drops prove zero improvement—check **cohort mix, sensor coverage, policy versions, approvals, and seasonality**.
 
-### 35.4. Coverage mới cũng có thể tăng match count
+### 35.4. Wider Coverage Also Raises Raw Match Counts
 
-| Metric giả lập | Trước rollout | Sau rollout | Diễn giải |
+| Synthetic Metric | Pre-Rollout | Post-Rollout | Interpretation |
 | --- | ---: | ---: | --- |
-| **Discovered eligible actions** | 10.000 | 10.000 | Cùng scope giả định. |
-| **Inspected** | 5.000 | 8.000 | Coverage 50%→80%. |
-| **Distinct matched actions** | 100 | 240 | Count tăng 140. |
-| **Matches per 1.000 inspected** | 20,0 | 30,0 | Rate cũng tăng trong observed cohorts. |
-| **Confirmed incidents** | 2 | 3 | Cần kiểm tra review/incident method. |
-| **Uninspected** | 5.000 | 2.000 | Vùng mù giảm, chưa biến mất. |
+| **Discovered eligible actions** | 10,000 | 10,000 | Constant illustrative scope. |
+| **Inspected** | 5,000 | 8,000 | Coverage climbed 50% → 80%. |
+| **Distinct matched actions** | 100 | 240 | Count rose by 140. |
+| **Matches per 1,000 inspected** | 20.0 | 30.0 | Observed-cohort rate also climbed. |
+| **Confirmed incidents** | 2 | 3 | Check triage methods and volume shifts. |
+| **Uninspected** | 5,000 | 2,000 | Blind spot shrank yet remains nonzero. |
 
-Không quy toàn bộ tăng match cho **hành vi xấu hơn** khi inspected population thay đổi; nhưng cũng không được bỏ qua match rate tăng. Cần so cohort sensor cũ, agent health và thực tế field over-sharing.
+Do not attribute the entire match jump to worse behavior while coverage expanded, yet never ignore the normalized rate climb (20 → 30). Inspect legacy cohorts, agent health, and field-contract breaches.
 
-### 35.5. Điều tra root cause
+### 35.5. Root Cause Investigation
 
-Triage phát hiện một connector gửi **full customer object** cho AI summary endpoint khi developer thêm chức năng mới.
+Triage pinpoints a newly released feature causing a connector to ship **full customer objects** to the AI summarizer endpoint:
 
 ~~~text
 Contract approved:
@@ -1634,9 +1634,9 @@ Actual payload after release:
   24 other fields not required by AI summarizer
 ~~~
 
-Đây là **purpose-to-field violation** dù DLP count có thể đổi theo rule. SOC cần xác minh **flow active ở tenants/accounts nào, số requests, recipients, PEP block/allow, vendor accepted, vendor prompts/logs/copies và unknowns**. Không đưa raw JSON vào general incident ticket.
+This is a **purpose-to-field contract breach** regardless of how regex hit counts behave. SOC identifies **affected tenants/accounts, request counts, recipients, PEP allow/block decisions, vendor acceptances, vendor prompt/log copies, and unknowns**—without pasting raw JSON into broad tickets.
 
-### 35.6. Correlation giữa quyết định và copy outcomes
+### 35.6. Correlating Policy Decisions with Copy Outcomes
 
 ~~~mermaid
 sequenceDiagram
@@ -1658,28 +1658,28 @@ sequenceDiagram
     S->>APP: Field projection and regression changes
 ~~~
 
-Nếu gateway chặn **trước external transfer**, ghi **PREVENTED trong phạm vi được chứng minh**; nếu request đã tới vendor, cần **copy/data-use reconciliation**, không tự coi sửa code là xóa bản cũ. Các logs thiếu được ghi **POTENTIAL/UNKNOWN**.
+Requests blocked **prior to external transfer** are marked **`PREVENTED` within verified bounds**; requests delivered to the vendor enter **copy/data-use reconciliation** (deploying a fix never erases previously accepted vendor copies). Missing log intervals stay **`POTENTIAL` / `UNKNOWN`**.
 
-### 35.7. Remediation đo được
+### 35.7. Measurable Remediation
 
-1. Sửa source projection chỉ xuất 5 approved fields.
-2. Thêm **unknown-field reject và schema contract CI test**.
-3. Chạy DLP gateway với synthetic canaries trên AI egress.
-4. Rà soát **vendor data-use, prompt/log retention, subprocessor copies** theo account/plan.
-5. Gỡ raw JSON logging, hạn quyền forensic case store.
-6. Tìm những requests có thể đã accepted trước fix và actual recipients/copies.
-7. Xử lý deletion/quarantine/vendor follow-up theo policy với per-target outcomes.
-8. So before/after trên cohort và sensor version tương đồng; giữ coverage và investigation metrics.
+1. Narrow source projections strictly to the 5 approved fields.
+2. Add **unknown-field rejection and CI schema-contract tests**.
+3. Verify the AI egress DLP gateway with synthetic canaries.
+4. Review **vendor data-use, prompt/log retention, and subprocessor copies** per plan/account.
+5. Disable raw JSON logging and tighten forensic vault permissions.
+6. Quantify pre-fix accepted requests, actual recipients, and copies.
+7. Execute policy-aligned deletion/quarantine/vendor follow-ups tracking per-target outcomes.
+8. Compare post-fix metrics across identical cohorts and sensor versions while confirming coverage stability.
 
-### 35.8. Kết luận báo cáo điều hành
+### 35.8. Executive Report Conclusion
 
-Một báo cáo có thể nêu: “Sau mở rộng sensor, raw hits tăng; đã xác nhận một connector gửi fields vượt purpose contract; trạng thái delivery/vendor copy đang được đối soát theo nguồn; đã sửa DTO và thêm regression. Không thể suy tổng số data leaks từ số alerts.” Không cần raw PII hoặc chắc chắn giả về downstream copies. Tách **CONFIRMED ROOT CAUSE, OBSERVED ACTIONS, POTENTIAL EXPOSURE, CONTROL IMPROVEMENT và UNKNOWN/PENDING**.
+An accurate summary reads: "Following sensor expansion, raw hits increased; triage identified a connector transmitting fields beyond its purpose contract; external delivery and vendor copy states are undergoing per-source reconciliation; DTO projections and CI regressions are fixed. Confirmed leak totals cannot be extrapolated directly from raw alerts." Keep **`CONFIRMED ROOT CAUSE`, `OBSERVED ACTIONS`, `POTENTIAL EXPOSURE`, `CONTROL IMPROVEMENT`, and `UNKNOWN / PENDING`** cleanly separated without raw PII or unverified downstream assurances.
 
-## 36. Bài tập thực hành: DLP trend cho nền tảng tài chính đa kênh
+## 36. Practice Exercise: Multi-Channel Financial Platform DLP Trends
 
-### 36.1. Đề bài
+### 36.1. Scenario
 
-Một hệ tài chính nội bộ có **customer API, support SaaS, partner exports, DB reporting, managed endpoints, email gateway, CI/CD và AI assistant**. Những loại dữ liệu:
+An internal financial platform operates a **customer API, support SaaS, partner exports, DB reporting, managed endpoints, email gateway, CI/CD, and an AI assistant**, handling:
 
 ~~~text
 tenant_ref, customer_ref, account_reference,
@@ -1690,18 +1690,18 @@ device_ip, assigned_support_agent_ref,
 retention_ref, deletion_version, updated_at
 ~~~
 
-Hệ trước đây chủ yếu bật email DLP; API egress và partner reports thiếu coverage. Detector mới tìm **PII, confidential financial references, secrets và unknown-label fields**. Một số SaaS chỉ cung cấp alert events, không có eligible-action counters. Ban quản lý muốn chứng minh tiến bộ trong ba tháng mà không mở rộng quyền xem raw customer data.
+Previously focused on email DLP, API egress and partner reports lacked full coverage. New detectors check **PII, confidential financial refs, secrets, and unknown-label fields**. Some SaaS connectors emit alert webhooks without eligible-action denominators. Leadership wants verifiable progress over three months without expanding raw customer-data access.
 
-### 36.2. Dữ liệu synthetic để tính
+### 36.2. Synthetic Dataset to Compute
 
-| Nguồn | Eligible tuần X | Inspected tuần X | Distinct matched | Block decisions | Confirmed cases |
+| Source | Eligible Week X | Inspected Week X | Distinct Matched | Block Decisions | Confirmed Cases |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Email | 20.000 | 19.000 | 95 | 40 | 2 |
-| Managed endpoint | 5.000 | 4.000 | 80 | 30 | 1 |
-| API gateway | 12.000 | 12.000 | 36 | 10 | 1 |
+| Email | 20,000 | 19,000 | 95 | 40 | 2 |
+| Managed endpoint | 5,000 | 4,000 | 80 | 30 | 1 |
+| API gateway | 12,000 | 12,000 | 36 | 10 | 1 |
 | Partner SaaS | Unknown | Unknown | 12 observed alerts | Unknown | Unknown |
 
-Từ đó tính:
+Calculations:
 
 ~~~text
 Email:
@@ -1721,193 +1721,193 @@ Partner SaaS:
   matches_per_1000 = NO_DATA
 ~~~
 
-**Block decisions** chưa tự là số prevented leaks; **confirmed cases** không phải số people exposed. Không cộng 12 SaaS alerts vào matched distinct actions toàn doanh nghiệp khi chưa biết rule/dedup semantics.
+**Block decisions** are not prevented leaks; **confirmed cases** are not affected subject totals. Never merge the 12 SaaS alerts into enterprise distinct matched actions lacking deduplication and rule semantics.
 
-### 36.3. Yêu cầu thiết kế
+### 36.3. Design Requirements
 
-1. Lập inventory các data classes trên API, support, partner, DB, CI và AI egress.
-2. Vẽ channel/recipient/purpose map và đánh dấu gaps.
-3. Định nghĩa **attempted, inspected, matched, blocked, delivered, confirmed**.
-4. Chọn **source event, logical action và case keys** cùng dedup/retry semantics.
-5. Xây metric dictionary gồm unit, numerator, denominator, status, window, scope, version.
-6. Tính coverage và matches-per-1.000; ghi nơi **NO_DATA**.
-7. Lập dashboard risk, control coverage và operations theo vai trò.
-8. Thiết kế baseline theo channel/rule version, có seasonality payroll.
-9. Tạo ví dụ **channel-mix Simpson's paradox** và cách báo comparable trends.
-10. Viết SQL schema/query cho source coverage, actions và matches.
-11. Tạo YAML monitoring policy và JSON normalized safe-event/metric fact.
-12. Thiết kế Java/Spring Boot event intake với source authentication và privacy-safe logging.
-13. Tạo synthetic canary suite cho email, JSON, file, OCR, secret, unknown field.
-14. Phân loại **FP/FN/INCONCLUSIVE** với sampling protocol tránh selection bias.
-15. Phát hiện field-contract violation khi partner cần 4 fields nhưng nhận 20.
-16. Đặt alert rule riêng cho active secret, cross-tenant export, rate anomaly, source offline, rule disabled.
-17. Phân biệt policy BLOCK với actual observed recipient delivery.
-18. Lập incident runbook cho partner export chứa Restricted financial info.
-19. Đề xuất root cause remediation thay vì mở rộng regex exceptions hàng loạt.
-20. Thiết kế retention và audit-of-audit cho DLP events, quarantine, evidence và backups.
-21. Thiết kế deletion/DSAR impact khi DLP event còn opaque record_ref nhưng business record hết vòng đời.
-22. Viết tối thiểu 20 test cases gồm source gap, late event, policy drift và no raw PII logs.
-23. Tạo KPI scorecard không bị “cải thiện” bằng cách tắt detector.
-24. Nêu những điều **không thể khẳng định** về leak nếu thiếu partner/copy/recipient evidence.
+1. Inventory data classes across API, support, partner, DB, CI, and AI egress.
+2. Map channels, recipients, and purposes, flagging gaps explicitly.
+3. Define **attempted, inspected, matched, blocked, delivered, and confirmed**.
+4. Choose **source event, logical action, and case keys** alongside retry/dedup semantics.
+5. Build a metric dictionary detailing units, numerators, denominators, statuses, windows, scopes, and versions.
+6. Compute coverage and matches/1,000, flagging `NO_DATA` cleanly.
+7. Design role-scoped risk, coverage, and operational dashboards.
+8. Construct channel/rule-version baselines incorporating payroll seasonality.
+9. Build a **channel-mix Simpson's paradox** example with comparable reporting rules.
+10. Write SQL schemas and queries tracking coverage, actions, and matches.
+11. Draft YAML monitoring policy alongside normalized JSON event and metric facts.
+12. Design Java/Spring Boot authenticated ingestion with privacy-safe logging.
+13. Create a synthetic canary suite spanning email, JSON, files, OCR, secrets, and unknown fields.
+14. Establish **`FP` / `FN` / `INCONCLUSIVE`** triage protocols minimizing selection bias.
+15. Flag field-contract violations where partners approved for 4 fields receive 20.
+16. Define distinct rules for active secrets, cross-tenant exports, rate spikes, missing sources, and disabled detectors.
+17. Separate policy `BLOCK` decisions from observed recipient deliveries.
+18. Draft an incident runbook for partner exports carrying Restricted financial records.
+19. Propose root-cause fixes replacing broad regex exceptions.
+20. Specify retention and audit-of-audit across DLP events, quarantines, evidence, and backups.
+21. Address DSAR/source deletion obligations when DLP logs hold opaque `record_ref` values past business retention.
+22. Author at least 20 tests spanning gaps, late batches, policy drift, and zero raw PII logs.
+23. Build a tamper-resistant KPI scorecard immune to muting detectors.
+24. List assertions that **cannot be defended** without partner/copy/recipient delivery evidence.
 
-### 36.4. Rubric
+### 36.4. Grading Rubric
 
-| Tiêu chí | Điểm kiểm tra |
+| Criterion | Passing Checkpoint |
 | --- | --- |
-| **Metric semantics** | Rule hits khác actions/cases/incidents. |
-| **Coverage and quality** | Có eligible/inspected/dropped/gap/NO_DATA/time/version. |
-| **Security/privacy** | Minimized logs, risk semantics và impact scope chính xác. |
-| **Operations** | Alert owner, triage, root cause và post-fix evaluation. |
-| **Technical examples** | SQL/Java/YAML/JSON thống nhất với định nghĩa. |
-| **Transparency** | Không khẳng định delivery khi mới có accepted/attempted. |
+| **Metric semantics** | Rule hits clearly distinct from actions, cases, and incidents. |
+| **Coverage and quality** | Surfaces eligible, inspected, dropped, gaps, `NO_DATA`, event time, versions. |
+| **Security / privacy** | Minimized logs, calibrated risk tiers, accurate impact bounds. |
+| **Operations** | Clear alert ownership, triage, root causes, and post-fix verification. |
+| **Technical artifacts** | SQL, Java, YAML, and JSON match metric definitions consistently. |
+| **Transparency** | Never reports confirmed delivery solely from accepted/attempted records. |
 
-Sản phẩm nộp gồm **metric dictionary, data-flow diagram, SQL queries, normalized event schema, executive/SOC dashboards, test matrix, investigation runbook và known-limitations register**. Một bài làm không đạt nếu coi **12 Partner SaaS alerts với unknown activity** là tỷ lệ phát hiện 100% hoặc sử dụng raw customer data để minh họa.
+Deliverables include a **metric dictionary, dataflow diagram, SQL queries, normalized event schema, role dashboards, test matrix, triage runbook, and known-limitations register**. Submissions fail if **12 Partner SaaS alerts with unknown activity** are claimed as 100% detection or if raw customer records appear in illustrations.
 
-## 37. Anti-pattern phổ biến khi phân tích DLP trend
+## 37. Common Anti-Patterns in DLP Trend Analysis
 
-| Anti-pattern | Hậu quả | Cách khắc phục |
+| Anti-Pattern | Consequence | Fix |
 | --- | --- | --- |
-| **Ít alerts = ít rủi ro.** | Sensor mất hoặc kênh không giám sát vẫn có thể rò. | Coverage, health, incident outcomes và denominator. |
-| **Alerts = confirmed leaks.** | FP, blocked và legitimate transfers bị đếm sai. | Match, case, incident, exposure states tách riêng. |
-| **Mỗi rule hit là một incident.** | Một upload 5 rules thành 5 vụ việc. | Dedup logical action/case theo source/correlation. |
-| **Một case luôn bằng một action.** | Gộp/split sai những hành động liên quan. | Case-action mapping và versioned triage. |
-| **COUNT(*) trên join rule_matches.** | Nhân số events khi nhiều rule matches. | EXISTS hoặc DISTINCT action refs theo scope. |
-| **Denominator lấy từ alert table.** | Những lần NO_MATCH không tồn tại nên rate sai. | Independent eligible/inspected counts. |
-| **0/0=0% hoặc 100%.** | Biến thiếu dữ liệu thành certainty. | NO_DATA/NOT_APPLICABLE và source quality. |
-| **Gộp email, endpoint, SaaS rates không chuẩn hóa.** | Mẫu số khác semantics, tổng vô nghĩa. | Segmented/cohort-aware metrics. |
-| **Không biết cohort mix.** | Simpson's paradox bị hiểu sai. | Stable cohorts, fixed weights khi phù hợp. |
-| **Rule version mới vẫn vẽ chung không chú thích.** | Changes do detector bị coi là behavior. | Version-aware chart, change markers. |
-| **Giảm sensitivity để đạt KPI alerts thấp.** | False negatives tăng, risk bị che. | Canary regression, control health. |
-| **Bật monitor-only nhưng báo số files đã chặn.** | Nói quá preventive control. | Enforcement mode và action outcome riêng. |
-| **HTTP 202 Accepted = dữ liệu delivered.** | Không biết async job thực gửi được chưa. | Delivery/artifact/recipient evidence. |
-| **BLOCK = không có bản copy nào.** | Temp/chunks/cache và kênh khác có thể còn. | Failure boundary và downstream copy checks. |
-| **Source no heartbeat = zero activity.** | Mất detection coverage. | Health/gap alert, unavailable rate. |
-| **Unscannable archive = clean.** | Unsupported input bị coi safe. | UNSUPPORTED/QUARANTINE/fail policy. |
-| **DLP tool thấy mọi cloud-to-cloud flow.** | Vendor internal và unmanaged paths bỏ sót. | Discovery và source/channel coverage matrix. |
-| **Event-time và ingest-time dùng lẫn.** | Backfill tạo spike hoặc trend sai ngày. | Dual time fields, watermarks và revisions. |
-| **Clock đồng bộ hoàn hảo mặc định.** | Incident ordering sai. | Source/collector times, correlation/sequence. |
-| **Tất cả events mới đều cùng thời điểm.** | Late vendor events bị gán sai tuần. | Event-time grouping và completeness state. |
-| **Policy disabled và trend giảm = improvement.** | Control bị suy yếu. | Enforce-mode monitoring, rule drift alerts. |
-| **Regex match luôn là personal data thật.** | False positives, operations noise. | Ground truth, purpose and contextual review. |
-| **Regex miss = không có PII.** | OCR, nested JSON, alias/encoded/multimedia blind spots. | Format/label/contract tests và limitations. |
-| **Precision chỉ lấy các high-severity cases đã review.** | Selection bias khi khái quát toàn population. | Sampling protocol/strata và cohort reporting. |
-| **Không đo false negatives.** | Detector miss không bị nhận ra. | Synthetic canaries, independent discoveries. |
-| **Mọi FP đều được auto allow forever.** | Exception rộng và stale. | Narrow purpose/recipient/time-bound exception review. |
-| **Confirmed TP = delivered to unauthorized recipient.** | Attempt blocked cũng có thể là TP policy violation. | Incident and delivery semantics riêng. |
-| **Một Secret hit giống một Email hit.** | Không phản ánh blast radius. | Severity, secret validity/privilege và incident urgency. |
-| **Volume leak = số matched-value occurrences.** | Duplicate values/events không đồng nghĩa affected subjects. | Verified object/recipient and subject impact analysis. |
-| **Client-declared tenant/purpose coi là verified.** | Spoofing, wrong attribution. | Server-side trusted policy/source correlation. |
-| **Quá ít nguồn nhưng tính enterprise coverage 100%.** | Asset inventory và eligible denominator thiếu. | Source discovery/unknowns và coverage gaps. |
-| **Thêm nguồn telemetry mà không đổi metric version.** | Historical comparisons sai. | Metric/schema/source version annotations. |
-| **Chỉ xem chart tổng công ty.** | Một team/channel nguy hiểm bị trộn mất. | Segmentation và small-cell protections. |
-| **Public leaderboard DLP theo nhân viên.** | Intrusive privacy, misattribution và FP. | Legitimate role/purpose, restricted investigation. |
-| **Lưu raw match text trong dashboard.** | DLP analytics thành shadow PII/secret store. | Category-level safe metadata. |
-| **Chép full prompt/email vào incident ticket.** | Tạo một recipient/copy mới. | Restricted evidence refs và scoped review. |
-| **Hash email/phone = anonymous.** | Dictionary attack và cross-dataset linkability. | Opaque scoped refs và data minimization. |
-| **Chỉ xử lý DLP alert, không sửa source.** | Connector tiếp tục serialize full DTO. | Root-cause field/purpose contract fix. |
-| **Có DLP nên không cần data classification.** | Unknown/derived labels và wrong fields. | Classification + content/contract controls. |
-| **Có label nên không cần DLP content scan.** | Unlabeled secrets/embedded text vẫn đi ra ngoài. | Multiple independent controls. |
-| **DLP không cần biết approved recipient.** | Chặn legitimate flows hoặc cho qua wrong vendor. | Recipient/purpose allowlists và conditions. |
-| **Anomaly có nghĩa nguyên nhân đã rõ.** | Change point không chứng minh leak. | Correlation, triage và cause verification. |
-| **Rolling baseline tự học trong incident.** | Incident kéo dài thành mức bình thường mới. | Freeze/review baseline, separate high-severity rules. |
-| **Tự tắt critical alert vì quá nhiều noise.** | Miss real severe cases. | Rule tuning, grouping và protected priority. |
-| **Chặn mọi traffic khi audit sink lag không review.** | Outage và workaround shadow paths. | Approved failure policy, durable buffer, capacity. |
-| **Quarantine không phải data copy.** | Sensitive files giữ lâu, dễ xem lại. | Classified quarantine asset, TTL/access/audit. |
-| **API delete DLP event = mọi backup đã xóa.** | Restore có thể đem raw samples trở lại. | Backup lifecycle và current restore guard. |
-| **Log audit vô thời hạn vì security.** | Over-retention, privacy và cost. | Purpose-specific schedules và valid holds. |
-| **Không audit người xem event store.** | Insider bulk query/export không dấu vết. | Audit-of-audit, JIT, case scope. |
-| **Vendor DLP tự quản lý mọi subprocessors.** | Có thể có log/AI/backup chains khác. | Vendor data-use/location/retention review. |
-| **Không có incident confirmed = không có exposure.** | Triage backlog/gaps, missing delivery evidence. | Pending/unknown, confidence và investigation SLA. |
-| **Cộng categories thành tổng actions.** | Multi-label overlap làm total phình. | Non-additive category note, distinct action total. |
-| **Đánh dấu GREEN dù coverage gap.** | Mất khả năng đánh giá control. | Chart quality state và explicit unknowns. |
-| **Dùng production secret để test detector.** | Chính bài test gây leak. | Synthetic secret canary và sandbox. |
+| **Fewer alerts = lower risk.** | Blind channels and dead sensors still leak. | Track coverage, health, outcomes, denominators. |
+| **Alerts = confirmed leaks.** | Miscounts FPs, blocks, and valid shares. | Separate matches, cases, incidents, and exposure. |
+| **Every rule hit = one incident.** | One upload matching 5 rules creates 5 cases. | Deduplicate by logical action/case correlation. |
+| **One case always equals one action.** | Mis-groups related transfer attempts. | Explicit case-action joins and versioned triage. |
+| **`COUNT(*)` over joined `rule_matches`.** | Multiplies actions by overlapping rule hits. | Use `EXISTS` or `DISTINCT` scoped action refs. |
+| **Pulling denominators from alert tables.** | `NO_MATCH` traffic vanishes, skewing rates. | Maintain independent eligible/inspected counters. |
+| **`0 / 0 = 0%` or `100%`.** | Converts missing telemetry into certainty. | Surface `NO_DATA`/`NOT_APPLICABLE` and quality tags. |
+| **Pooling unnormalized email, endpoint, and SaaS rates.** | Incompatible denominators yield nonsense sums. | Segment rates by channel/cohort. |
+| **Ignoring channel-mix shifts.** | Misreads Simpson's paradox. | Present fixed-cohort/stratified metrics. |
+| **Merging rule versions without markers.** | Detector edits look like behavioral spikes. | Partition/annotate policy and detector versions. |
+| **Lowering sensitivity to hit alert KPIs.** | False negatives rise silently. | Enforce canary regressions and control health. |
+| **Reporting monitor-only hits as blocked files.** | Overstates prevention. | Track enforcement modes and outcomes separately. |
+| **`HTTP 202 Accepted` = delivered.** | Async job may fail pre-egress. | Require delivery/artifact/recipient proof. |
+| **`BLOCK` = zero surviving copies.** | Temp chunks, caches, and side paths remain. | Audit failure boundaries and downstream copies. |
+| **Missing heartbeat = zero activity.** | Blinds detectors quietly. | Trigger health/gap alerts and unavailable status. |
+| **Unscannable archive = clean.** | Unsupported formats escape review. | Tag `UNSUPPORTED`/`QUARANTINE` per fail policy. |
+| **Assuming DLP sees all cloud-to-cloud flows.** | Vendor internals and shadow apps stay hidden. | Maintain channel coverage matrices. |
+| **Mixing event time and ingest time.** | Backfills distort historical trends. | Separate dual timestamps, watermarks, and revisions. |
+| **Assuming perfect clock sync.** | Distorts incident timelines. | Capture source/collector times and sequence IDs. |
+| **Assigning late batches to today's bucket.** | Misattributes old vendor events. | Group by event time with completeness flags. |
+| **Disabled policy + fewer alerts = improvement.** | Masks broken controls. | Monitor enforcement modes and rule drift. |
+| **Regex match = real personal data.** | Wastes ops bandwidth on FPs. | Calibrate against ground truth, purpose, context. |
+| **Zero regex hits = zero PII.** | OCR, nested JSON, encodings, and media slip past. | Enforce labels, field contracts, and gap tracking. |
+| **Measuring precision on high-severity alerts only.** | Selection bias skews global accuracy. | Stratified sampling disclosing cohort scope. |
+| **Never testing false negatives.** | Silent misses grow unnoticed. | Run synthetic canaries and independent audits. |
+| **Auto-allowing every FP forever.** | Broad stale exemptions accumulate. | Scoped purpose/recipient/time-bound exceptions. |
+| **Confirmed TP = externally delivered.** | Blocked attempts can still be TP violations. | Separate policy verdicts from delivery state. |
+| **Treating secret hits like email hits.** | Underestimates blast radius. | Weight severity by secret privilege and urgency. |
+| **Leak volume = raw regex occurrences.** | Repeated fields exaggerate impact. | Count verified objects, recipients, and subjects. |
+| **Trusting client-supplied tenant/purpose.** | Enables spoofing and misattribution. | Anchor to server-verified policy/auth context. |
+| **Claiming 100% coverage over few sources.** | Ignores missing asset/traffic inventories. | Track unknown inventories and coverage gaps. |
+| **Onboarding sources without bumping metric version.** | Corrupts longitudinal comparisons. | Version metric definitions and cohorts. |
+| **Watching enterprise rollups only.** | Hides high-risk outlier teams/channels. | Segment with small-cell safeguards. |
+| **Publishing public employee DLP leaderboards.** | Violates workforce privacy on noisy data. | Restrict access; require authorized reviews. |
+| **Saving raw match snippets on dashboards.** | Turns DLP into a shadow PII/secret store. | Keep analytics strictly category/metadata-only. |
+| **Pasting full prompts/emails into tickets.** | Adds unapproved recipients and copies. | Reference restricted evidence vaults safely. |
+| **Treating hashed emails/phones as anonymous.** | Exposed to dictionary/linkage attacks. | Use opaque scoped refs and minimization. |
+| **Closing alerts without fixing sources.** | Connectors keep shipping full DTOs. | Enforce source field/purpose contract fixes. |
+| **Relying on DLP instead of classification.** | Misses unlabeled fields and derived data. | Pair classification with content/contract rules. |
+| **Relying on labels instead of content checks.** | Unlabeled secrets slip out. | Layer independent controls. |
+| **Ignoring approved recipient registries.** | Blocks lawful sharing or misses bad vendors. | Enforce recipient/purpose allowlists. |
+| **Equating statistical anomalies with root causes.** | Change points do not prove leaks. | Investigate via correlation and evidence. |
+| **Updating rolling baselines mid-incident.** | Normalizes sustained exfiltration. | Freeze baselines; isolate high-severity rules. |
+| **Muting critical alerts for noise.** | Drops catastrophic misses. | Tune rules, deduplicate, protect criticals. |
+| **Hard-blocking all traffic on audit lag unreviewed.** | Causes outages and shadow workarounds. | Set reviewed fail policies, buffers, capacity. |
+| **Ignoring quarantine storage governance.** | Blocked files sit exposed past TTL. | Govern quarantine with TTL, IAM, and audits. |
+| **Deleting DLP events = erasing backups.** | Restores revive old raw samples. | Govern backup lifecycles and restore filters. |
+| **Keeping audit logs forever "for security."** | Breaks privacy and retention bounds. | Apply purpose-bound schedules and holds. |
+| **Unmonitored access to DLP event stores.** | Insiders bulk-dump telemetry unseen. | Audit-of-audit, JIT access, case scoping. |
+| **Assuming DLP vendors manage subprocessors silently.** | Extra logs, AI, and backups proliferate. | Review vendor data-use, regions, and terms. |
+| **"No confirmed incidents" = zero exposure.** | Backlogs and blind spots hide losses. | Track pending/unknown, confidence, and SLAs. |
+| **Summing multi-category hits into total actions.** | Overlaps inflate action totals. | Label category series clearly non-additive. |
+| **Turning charts GREEN despite gaps.** | Masks blind spots. | Enforce quality badges and explicit unknowns. |
+| **Testing detectors with live prod secrets.** | Creates real breaches during QA. | Use synthetic secret canaries in sandboxes. |
 
-## 38. Checklist triển khai và vận hành DLP trend
+## 38. DLP Trend Implementation and Operations Checklist
 
-### A. Phạm vi, mục đích và owner
+### A. Scope, Purpose, and Ownership
 
-1. **Đã định nghĩa DLP trend dùng để đo risk, detection, prevention hay operations chưa?**
-2. **Data owner, security, privacy, platform và reviewer responsibilities đã rõ chưa?**
-3. **Đã kiểm kê email, endpoint, cloud SaaS, API, DB/export, CI, logs, AI và vendor channels chưa?**
-4. **Có ghi enabled/unsupported/unmanaged sources và unknown traffic không?**
-5. **Có purpose-to-field, recipient và tenant scope cho các business flows không?**
-6. **Có classification labels và unknown-field handling cho structured/unstructured/derived data không?**
-7. **Có threat model cho insider, compromised credential, misconfig, copy restore và unobserved channels không?**
-8. **Không dùng metric đơn lẻ để thay hard deny cho unauthorized Restricted transfer chứ?**
+1. **Have we defined whether DLP trends track risk, detection, prevention, or operations?**
+2. **Are data owners, security, privacy, platform, and reviewer responsibilities clear?**
+3. **Have we inventoried email, endpoints, cloud SaaS, APIs, DB/exports, CI, logs, AI, and vendor paths?**
+4. **Are enabled, unsupported, unmanaged sources, and unknown traffic surfaced explicitly?**
+5. **Do flows enforce purpose-to-field, recipient, and tenant scopes?**
+6. **Are classification labels and unknown-field gates applied to structured, unstructured, and derived data?**
+7. **Does the threat model address insiders, stolen keys, misconfigs, backup restores, and blind channels?**
+8. **Are single aggregate metrics prevented from replacing hard denies on Restricted egress?**
 
-### B. Event semantics và công thức
+### B. Event Semantics and Formulas
 
-9. **Có định nghĩa riêng action, attempt, rule hit, case, incident và copy không?**
-10. **Có tách eligible, inspected, skipped, unsupported và lost events không?**
-11. **Có nguồn denominator đáng tin và đúng unit/scope không?**
-12. **Có distinct action dedup theo authenticated source/logical key không?**
-13. **Multi-rule matches có không làm double count total actions không?**
-14. **Có tách BLOCK/WARN/ALLOW/QUARANTINE khỏi DELIVERED/PREVENTED/UNKNOWN không?**
-15. **Một case có thể gộp nhiều actions và có versioned decisions không?**
-16. **Có metric_definition_version và document numerator/denominator/scope/window không?**
-17. **Khi denominator=0 hoặc unknown có báo N/A/NO_DATA thay bịa phần trăm không?**
-18. **Có công bố overlapping categories và non-additive counts không?**
-19. **Metric incidents có dựa conclusive triage chứ không đếm every hit không?**
-20. **Severity có xem data class, volume, recipient, key privilege và evidence không?**
+9. **Are actions, attempts, rule hits, cases, incidents, and copies defined distinctly?**
+10. **Are eligible, inspected, skipped, unsupported, and dropped events separated?**
+11. **Do denominators come from trusted discovery matching unit and scope?**
+12. **Are actions deduplicated by authenticated source and logical keys?**
+13. **Do multi-rule matches avoid inflating distinct matched action counts?**
+14. **Are `BLOCK`/`WARN`/`ALLOW`/`QUARANTINE` separated from `DELIVERED`/`PREVENTED`/`UNKNOWN`?**
+15. **Can one case consolidate multiple actions with versioned adjudications?**
+16. **Are numerators, denominators, scopes, windows, and `metric_definition_version` documented?**
+17. **Do missing/zero denominators emit `N/A`/`NO_DATA` rather than invented percentages?**
+18. **Are overlapping multi-label category totals disclosed as non-additive?**
+19. **Do incident metrics count conclusive triage outcomes rather than raw rule hits?**
+20. **Does severity weigh data class, volume, recipient, key privilege, and evidence?**
 
-### C. Trend validity và chất lượng sensor
+### C. Trend Validity and Sensor Health
 
-21. **Có event time và collector time riêng, timezone/watermark/backfill handling không?**
-22. **Có kiểm tra heartbeat, collector lag, drop counts và parser failures không?**
-23. **Có theo dõi agent/sensor coverage, unsupported formats và rule-disable windows không?**
-24. **Có baseline seasonality/cohort, minimum denominator và review rule không?**
-25. **Có chú thích policy/detector/schema/source version changes trên chart không?**
-26. **Đã xét Simpson's paradox và shifts giữa channels trước khi nói giảm rủi ro chưa?**
-27. **Có đánh giá FP/FN trên sample/corpus với selection bias disclosed không?**
-28. **Có synthetic secret/PII/file tests cho detector regression không?**
-29. **Không tự learning baseline khi unresolved high-severity incident đang xảy ra chứ?**
-30. **Không coi missing telemetry hoặc failed scan là no-match chứ?**
-31. **Có audit change-to-policy, thresholds, exceptions và sensor configuration không?**
+21. **Are `action_time` and `collector_received_at` separated with time zone, watermark, and backfill rules?**
+22. **Are heartbeats, collector lag, drop counters, and parse errors monitored?**
+23. **Are agent coverage, unsupported formats, and disabled-rule windows tracked?**
+24. **Do baselines incorporate seasonality, stable cohorts, minimum denominators, and reviews?**
+25. **Are policy, detector, schema, and source version changes annotated on charts?**
+26. **Do reviews guard against Simpson's paradox and channel-mix shifts before claiming progress?**
+27. **Are FP/FN evaluations conducted with selection biases transparently disclosed?**
+28. **Do synthetic secret/PII/file tests catch detector regressions?**
+29. **Are baselines frozen/protected during unresolved high-severity incidents?**
+30. **Are missing telemetry and failed scans blocked from appearing as `no-match`?**
+31. **Are edits to policies, thresholds, exceptions, and sensor configs audited?**
 
-### D. Vận hành, investigation và actions
+### D. Operations, Investigations, and Actions
 
-32. **Alert high-risk có owner, route, response SLA, evidence và reason code không?**
-33. **Coverage/gap alerts độc lập với content/behavior alerts không?**
-34. **Có incident runbook tìm actual delivery, potential scope và vendor copies không?**
-35. **Có link với approved recipient/case/purpose và deny unauthorized fields không?**
-36. **Có tracking root causes thay vì chỉ đóng từng cảnh báo không?**
-37. **Remediation có verify source-side minimization, masking, label hoặc IAM fix không?**
-38. **Có kiểm tra copy/quarantine/backup retention và stale replay không?**
-39. **Có post-fix comparable trend và coverage quality checks không?**
-40. **Có pending/unknown cases, unreviewed backlog và owner/next-review date không?**
+32. **Do high-risk alerts include owners, routing, SLAs, evidence, and reason codes?**
+33. **Are coverage/gap alerts separated from content/behavior alerts?**
+34. **Do incident runbooks verify real delivery, potential scope, and vendor copies?**
+35. **Do workflows reconcile approved recipients/cases/purposes and block extra fields?**
+36. **Are root causes tracked rather than merely closing one-off alerts?**
+37. **Does remediation verify source minimization, masking, labeling, and IAM fixes?**
+38. **Are copy/quarantine/backup retention and stale-replay guards verified?**
+39. **Do post-fix checks verify comparable cohorts and sustained coverage?**
+40. **Do pending/unknown cases and overdue triage backlogs maintain owners and review dates?**
 
-### E. Privacy, retention và assurance
+### E. Privacy, Retention, and Assurance
 
-41. **Safe DLP event có field allowlist và không lưu raw PII/secret/payload trong general analytics không?**
-42. **Có case-scoped restricted forensic evidence store với TTL và chain-of-custody không?**
-43. **Actor/tenant/device refs được coi có thể liên kết cá nhân và có IAM không?**
-44. **Có small-cell suppression và access controls cho employee/team drill-down không?**
-45. **Có audit-of-audit cho analyst access, event export và policy/retention change không?**
-46. **Có retention schedules riêng cho metrics, event metadata, quarantine, case và backups không?**
-47. **Legal/incident hold có scope, owner, review và release process không?**
-48. **DSAR/source deletion impact được xem theo purpose thay vì giữ raw audit mãi mãi không?**
-49. **Restore DLP logs cũ có áp current access/expiry và không hồi sinh raw evidence không?**
-50. **DLP vendor/subprocessor/data-use/region/diagnostics copies đã được review không?**
+41. **Do safe DLP events enforce field allowlists omitting raw PII, secrets, and payloads from general analytics?**
+42. **Do restricted forensic vaults isolate raw samples with TTLs and chain of custody?**
+43. **Are actor, tenant, and device refs protected as linkable data under strict IAM?**
+44. **Do dashboards enforce small-cell protection and gated employee drill-downs?**
+45. **Is audit-of-audit enabled on analyst lookups, exports, and policy/retention edits?**
+46. **Are separate retention schedules enforced across metrics, safe metadata, quarantines, cases, and backups?**
+47. **Do legal/incident holds enforce strict scope, owners, reviews, and release cleanup?**
+48. **Is DSAR/source-erasure alignment evaluated per purpose instead of keeping raw audit clones forever?**
+49. **Do old log restores reapply current access/expiry rules rather than resurrecting raw samples?**
+50. **Have DLP vendor subprocessors, data-use settings, regions, and diagnostic copies been audited?**
 
-### F. Kiểm thử và quyết định quản trị
+### F. Testing and Governance Decisions
 
-51. **Có negative test missing denominators, duplicate events và mixed units không?**
-52. **Có tests event-time boundary, late batch, clock skew và metric correction không?**
-53. **Có tests rule/label change, monitor-only mode và false-negative regression không?**
-54. **Có test blocked vs delivered semantics và absence of unauthorized side effects không?**
-55. **Có test nested JSON, OCR/PDF, unscannable content và unknown fields không?**
-56. **Có test stale queue/backup restore và quarantine cleanup không?**
-57. **Có dashboard data-quality labels OBSERVED/PRELIMINARY/UNKNOWN/NO_DATA không?**
-58. **Có test KPI chống game bằng disabled sensors hoặc relaxed thresholds không?**
-59. **Có benchmark event volume, queue capacity, dedup và privacy-safe alerting không?**
-60. **Có kế hoạch xử lý unknown coverage với owner, due date và risk treatment không?**
+51. **Do negative tests verify missing denominators, duplicates, and mismatched units?**
+52. **Do tests verify event-time boundaries, late batches, clock skew, and revisions?**
+53. **Do tests cover rule/label edits, `MONITOR_ONLY` behavior, and FN regressions?**
+54. **Do tests distinguish `blocked` from `delivered` and confirm zero side effects?**
+55. **Do tests exercise nested JSON, OCR/PDFs, unscannable archives, and unknown fields?**
+56. **Do tests cover stale queue/backup restores and quarantine expiries?**
+57. **Do dashboards surface `OBSERVED`/`PRELIMINARY`/`UNKNOWN`/`NO_DATA` badges?**
+58. **Are KPI scorecards protected against gaming via muted sensors or loosened caps?**
+59. **Are ingestion throughput, queue capacity, deduplication, and alert privacy benchmarked?**
+60. **Do unknown-coverage paths carry owners, deadlines, and explicit risk treatments?**
 
-## 39. Tổng kết
+## 39. Summary
 
-**DLP trend** là phép phân tích **xu hướng tín hiệu, hành vi và khả năng kiểm soát rủi ro thất thoát dữ liệu**, không chỉ là một biểu đồ số cảnh báo. Nó phải tách **eligible traffic, inspected actions, rule matches, blocked/allowed decisions, observed delivery, investigated cases, confirmed incidents và unknown exposure**. Một lượng alerts tăng có thể phản ánh **coverage tốt hơn**, còn alerts giảm có thể phản ánh **sensor mất, rule thay đổi hoặc channel displacement**.
+**DLP trend analysis** interprets **how leakage signals, sharing behavior, and control effectiveness shift over time**, never merely plotting alert counts. It separates **eligible traffic, inspected actions, rule matches, allow/block decisions, observed deliveries, triaged cases, confirmed incidents, and unknown exposures**. Rising alerts can accompany **expanded coverage**, just as falling alerts can stem from **broken sensors, loosened rules, or channel migration**.
 
-Để so sánh công bằng cần **metric dictionary với numerator/denominator, dedup unit, version, event time/window/watermark, phân khúc theo channel/classification/purpose, baseline, seasonality, FP/FN và source health**. **Simpson's paradox**, backfill và policy drift đều có thể đảo chiều ý nghĩa aggregate chart. Không biết mẫu số thì báo **NO_DATA**, không thể scan file thì **UNSUPPORTED**, chưa có vendor delivery evidence thì **UNKNOWN/POTENTIAL**, không biến các trạng thái này thành zero incidents.
+Fair comparisons require a **metric dictionary defining numerators, denominators, deduplication units, versions, event-time watermarks, channel/class/purpose segments, baselines, seasonality, FP/FN rates, and sensor health**. **Simpson's paradox**, late backfills, and policy drift frequently reverse surface-level trends. Missing denominators yield **`NO_DATA`**, unscannable archives yield **`UNSUPPORTED`**, and unverified vendor deliveries stay **`UNKNOWN` / `POTENTIAL`**—never coerced into zero incidents.
 
-Với module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, công dụng quan trọng nhất của monitoring là thúc đẩy **biện pháp giảm dữ liệu tại nguồn**: bỏ field không cần, masking/redaction trước onward sharing, hạn đối tác/recipient, sửa authorization, gắn nhãn chính xác, giảm raw logging và quản lý retention/copies. DLP telemetry cũng cần **data classification, least privilege, minimization, protected investigation evidence, audit-of-audit và deletion/restore controls**.
+Within **`SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`**, monitoring delivers its highest impact when driving **source-side minimization**: stripping unneeded fields, masking/redacting pre-egress, restricting recipients, hardening authorization, labeling accurately, curbing raw logs, and governing copies and retention. DLP telemetry itself requires **classification, least privilege, minimization, isolated forensic vaults, audit-of-audit, and deletion/restore safeguards**.
 
-Mục tiêu cuối cùng là có thể nói một cách **kiểm chứng được**: hoạt động nào đã được quan sát, tỷ lệ phát hiện thay đổi dưới điều kiện nào, trường dữ liệu/mục đích/recipient nào có vấn đề, sự cố nào đã được chứng minh, biện pháp khắc phục nào đã giảm risk trong phạm vi nào và **những đường dữ liệu nào vẫn chưa thể quan sát**. Khi còn thiếu evidence, ghi **PARTIAL/UNKNOWN với owner và kế hoạch xử lý**, không tuyên bố một dashboard đẹp đồng nghĩa toàn bộ dữ liệu đã an toàn.
+The ultimate goal is stating **verifiably**: which flows were inspected, why rates shifted under known parameters, which fields/purposes/recipients misbehaved, which incidents were confirmed, how far fixes shrank risk, and **which data paths stay unmonitored**. Whenever evidence falls short, record **`PARTIAL` / `UNKNOWN` alongside active owners and remediation plans**—never mistaking a clean dashboard for guaranteed data safety.

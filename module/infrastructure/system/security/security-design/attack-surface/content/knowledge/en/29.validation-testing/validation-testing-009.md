@@ -1,162 +1,162 @@
-# Dependency scan: phát hiện và quản lý rủi ro từ thành phần phụ thuộc
+# Dependency Scan: Detecting and Managing Risks from Dependent Components
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích dependency scanning và vai trò của nó trong bảo vệ chuỗi cung ứng phần mềm.
-- Phân biệt quét lỗ hổng thành phần, phân tích thành phần phần mềm, SBOM và kiểm tra giấy phép.
-- Kiểm kê dependency trực tiếp, dependency bắc cầu, package hệ điều hành, base image và thành phần được đóng gói.
-- Đánh giá phát hiện theo mức độ nghiêm trọng, khả năng khai thác, khả năng tiếp cận từ ứng dụng và tác động nghiệp vụ.
-- Tích hợp quét dependency vào quy trình phát triển, CI/CD, phát hành và vận hành.
-- Xử lý phát hiện, nâng cấp hoặc thay thế thành phần, ghi nhận ngoại lệ và theo dõi rủi ro liên tục.
+- Explain dependency scanning and its role in protecting the software supply chain.
+- Distinguish component vulnerability scanning, software composition analysis, SBOM, and license checking.
+- Inventory direct dependencies, transitive dependencies, OS packages, base images, and bundled components.
+- Evaluate findings by severity, exploitability, reachability from the application, and business impact.
+- Integrate dependency scanning into development, CI/CD, release, and operations workflows.
+- Remediate findings, upgrade or replace components, document exceptions, and monitor risks continuously.
 
-## 2. Dependency scan là gì?
+## 2. What is a dependency scan?
 
-**Dependency scan (quét thành phần phụ thuộc)** là hoạt động kiểm tra các thư viện, package, framework, module, base image và thành phần phần mềm mà ứng dụng sử dụng để phát hiện rủi ro đã biết hoặc vấn đề về nguồn gốc, giấy phép và tính toàn vẹn.
+A **dependency scan** inspects the libraries, packages, frameworks, modules, base images, and software components used by an application to uncover known risks or issues related to provenance, licensing, and integrity.
 
-Một ứng dụng hiếm khi chỉ gồm mã do đội phát triển tự viết. Nó thường sử dụng thư viện trực tiếp, package được kéo theo, runtime, thành phần hệ điều hành, container image, plugin build và công cụ triển khai. Một lỗ hổng trong dependency có thể ảnh hưởng tới ứng dụng ngay cả khi mã nghiệp vụ không chứa lỗi tương ứng.
+An application rarely consists solely of code written by its own development team. It typically relies on direct libraries, pulled-in packages, runtimes, OS components, container images, build plugins, and deployment tools. A vulnerability in a dependency can impact the application even when first-party business code contains no matching bug.
 
-Dependency scan giúp trả lời:
+Dependency scanning helps answer:
 
-- Ứng dụng đang sử dụng thành phần nào và phiên bản nào?
-- Thành phần nào có lỗ hổng đã công bố hoặc dấu hiệu bị xâm phạm?
-- Thành phần được sử dụng trực tiếp hay chỉ được kéo theo bởi dependency khác?
-- Thành phần có thực sự nằm trong artifact được triển khai không?
-- Chức năng dễ bị ảnh hưởng có được ứng dụng gọi hoặc phơi bày không?
-- Có bản sửa lỗi hoặc phiên bản thay thế an toàn không?
-- Thành phần có nguồn gốc, giấy phép và nhà cung cấp đáng tin cậy không?
+- Which components and versions is the application using?
+- Which components have published vulnerabilities or signs of compromise?
+- Is a component used directly or pulled in transitively by another dependency?
+- Is the component actually present in the deployed artifact?
+- Is the vulnerable functionality invoked or exposed by the application?
+- Are fixes or safe replacement versions available?
+- Do components come from trustworthy origins, licenses, and suppliers?
 
-Quét dependency là một hoạt động của quản lý rủi ro chuỗi cung ứng. Nó cần kết hợp với kiểm kê tài sản, quản lý phiên bản, kiểm tra artifact, quy trình phát hành và giám sát sau triển khai.
+Dependency scanning is a supply chain risk management activity. It must be paired with asset inventory, version management, artifact inspection, release governance, and post-deployment monitoring.
 
-### 2.1. Phân biệt các hoạt động liên quan
+### 2.1. Distinguishing related activities
 
-| Hoạt động | Mục tiêu | Đầu ra tiêu biểu |
+| Activity | Objective | Typical Output |
 |---|---|---|
-| Dependency vulnerability scan | Tìm package có phiên bản bị ảnh hưởng bởi lỗ hổng | Danh sách package, advisory, CVE và mức rủi ro |
-| SCA (Software Composition Analysis) | Phân tích thành phần, phiên bản, quan hệ và giấy phép | Component inventory, dependency graph, license findings |
-| SBOM (Software Bill of Materials) | Liệt kê thành phần có trong một sản phẩm hoặc artifact | Danh mục thành phần có định danh và phiên bản |
-| Container image scan | Kiểm tra package và lớp trong image | Lỗ hổng package hệ điều hành, runtime và thư viện |
-| License compliance | Xác định nghĩa vụ giấy phép và rủi ro sử dụng | License inventory, nghĩa vụ và trường hợp cần review |
-| Malware / package integrity check | Tìm package độc hại hoặc dấu hiệu giả mạo | Cảnh báo package, hash, nguồn và bằng chứng toàn vẹn |
+| Dependency vulnerability scan | Find packages with versions affected by vulnerabilities | Package list, advisories, CVEs, and risk levels |
+| SCA (Software Composition Analysis) | Analyze components, versions, relationships, and licenses | Component inventory, dependency graph, license findings |
+| SBOM (Software Bill of Materials) | Enumerate components present in a product or artifact | Component catalog with identifiers and versions |
+| Container image scan | Inspect packages and layers inside an image | Vulnerabilities in OS packages, runtimes, and libraries |
+| License compliance | Identify license obligations and usage risks | License inventory, obligations, and cases needing review |
+| Malware / package integrity check | Detect malicious packages or tampering signs | Package alerts, hashes, sources, and integrity evidence |
 
-Các hoạt động có thể dùng chung dữ liệu đầu vào nhưng không thay thế nhau. SBOM cho biết thành phần nào có mặt; nó không tự chứng minh rằng thành phần không có lỗ hổng. Một scanner tìm CVE cũng không tự xác nhận nguồn gốc package đáng tin cậy.
+These activities may share input data but do not replace one another. An SBOM shows which components are present; it does not prove they are vulnerability-free. A scanner detecting CVEs does not automatically verify package provenance is trustworthy.
 
-### 2.2. Dependency trực tiếp và bắc cầu
+### 2.2. Direct and transitive dependencies
 
-- **Dependency trực tiếp:** package được khai báo trực tiếp trong manifest hoặc cấu hình dự án.
-- **Dependency bắc cầu (transitive):** package được một dependency khác kéo vào.
-- **Optional hoặc development dependency:** package chỉ dùng ở một tính năng, môi trường hoặc giai đoạn build.
-- **Vendored dependency:** mã thư viện được sao chép vào repository hoặc source tree thay vì cài từ package registry.
-- **Runtime / OS dependency:** runtime, package hệ điều hành hoặc thành phần nền có trong môi trường triển khai.
-- **Build-time dependency:** plugin, compiler, action hoặc công cụ được dùng trong pipeline và có thể ảnh hưởng tới artifact.
+- **Direct dependency:** a package explicitly declared in project manifests or configs.
+- **Transitive dependency:** a package pulled in by another dependency.
+- **Optional or development dependency:** a package used only for a specific feature, environment, or build phase.
+- **Vendored dependency:** library code copied directly into the repository or source tree rather than installed from a package registry.
+- **Runtime / OS dependency:** runtimes, OS packages, or base components present in the deployment environment.
+- **Build-time dependency:** plugins, compilers, actions, or tools used in pipelines that can affect build artifacts.
 
-Một package bắc cầu có thể tạo rủi ro lớn nếu nằm trên đường thực thi quan trọng. Không nên chỉ quét danh sách dependency trực tiếp.
+A transitive package can pose major risk if it sits on a critical execution path. Never scan only direct dependency lists.
 
-## 3. Nguồn thành phần cần kiểm kê
+## 3. Component sources to inventory
 
-### 3.1. Manifest và lockfile
+### 3.1. Manifests and lockfiles
 
-Manifest mô tả các package mà dự án khai báo. Lockfile thường ghi lại phiên bản đã giải quyết và quan hệ dependency cụ thể hơn. Tùy hệ sinh thái, cần tìm các loại tệp như:
+Manifests declare the packages a project requests. Lockfiles typically capture resolved versions and concrete dependency relationships. Depending on the ecosystem, look for files such as:
 
-| Hệ sinh thái | Manifest hoặc cấu hình | Lockfile hoặc dữ liệu khóa |
+| Ecosystem | Manifest or Config | Lockfile or Lock Data |
 |---|---|---|
 | JavaScript / TypeScript | package.json | package-lock.json, yarn.lock, pnpm-lock.yaml |
 | Python | pyproject.toml, requirements*.txt | poetry.lock, uv.lock, pip-tools output |
-| Java / Kotlin | pom.xml, build.gradle | Gradle lockfile hoặc dependency lock |
+| Java / Kotlin | pom.xml, build.gradle | Gradle lockfile or dependency lock |
 | .NET | *.csproj, Directory.Packages.props | packages.lock.json |
 | Go | go.mod | go.sum |
 | Rust | Cargo.toml | Cargo.lock |
 | Ruby | Gemfile | Gemfile.lock |
 | PHP | composer.json | composer.lock |
 
-Tên tệp chỉ là gợi ý. Một repository có thể dùng nhiều package manager hoặc lưu dependency trong thư mục con, workspace và module riêng. Cần xác định cấu hình build thực tế để tránh quét thiếu.
+Filenames are indicative only. A repository may use multiple package managers or store dependencies in subdirectories, workspaces, and separate modules. Identify the actual build setup to avoid incomplete scans.
 
-### 3.2. Thành phần trong artifact và môi trường triển khai
+### 3.2. Components in artifacts and deployment environments
 
-Quét source repository có thể bỏ sót package được thêm trong quá trình build hoặc tồn tại trong runtime. Cần kiểm tra:
+Scanning a source repository can miss packages added during the build or present at runtime. Inspect:
 
-- Container image và các lớp base image.
-- Package hệ điều hành được cài trong image hoặc máy ảo.
-- Runtime, JDK, .NET runtime, Python runtime, Node.js và thư viện hệ thống.
-- Binary được tải từ nguồn ngoài hoặc đóng gói thủ công.
-- Plugin, action, build extension và công cụ release.
-- Artifact được sao chép từ pipeline hoặc registry khác.
-- Thành phần được tải động khi ứng dụng khởi chạy.
+- Container images and base image layers.
+- OS packages installed inside images or virtual machines.
+- Runtimes: JDK, .NET runtime, Python runtime, Node.js, and system libraries.
+- Binaries fetched externally or packaged manually.
+- Plugins, actions, build extensions, and release tools.
+- Artifacts copied from other pipelines or registries.
+- Components loaded dynamically at application startup.
 
-Quét artifact đã build giúp xác nhận những thành phần thực sự được đóng gói. Quét source và lockfile vẫn cần thiết vì chúng giúp phát hiện sớm trong quá trình phát triển và giải thích nguồn dependency.
+Scanning built artifacts confirms which components are actually packaged. Scanning source and lockfiles remains necessary to catch issues early in development and trace dependency origins.
 
-### 3.3. Vendored và dependency không có định danh rõ
+### 3.3. Vendored and poorly identified dependencies
 
-Một thư viện được sao chép vào repository có thể không xuất hiện trong manifest. Cần dùng file inventory, hash, metadata, tên module, thông tin bản quyền và đối chiếu với nguồn phát hành để nhận diện.
+Libraries copied into a repository may not appear in manifests. Use file inventories, hashes, metadata, module names, copyright notices, and cross-checks against upstream releases to identify them.
 
-Nếu không xác định được tên hoặc phiên bản, ghi nhận là thành phần chưa định danh. Không tự gán phiên bản chỉ từ tên thư mục. Với thành phần quan trọng, cần xác minh nguồn, commit, checksum hoặc provenance.
+If name or version cannot be determined, record the component as unidentified. Never guess versions solely from folder names. For critical components, verify origin, commit, checksum, or provenance.
 
-### 3.4. Mẫu kiểm kê dependency
+### 3.4. Dependency inventory template
 
-| Trường | Nội dung cần ghi |
+| Field | Information to Record |
 |---|---|
-| Component ID | Định danh package, module hoặc image |
-| Tên và phiên bản | Tên package, version và hệ sinh thái |
-| Nguồn | Registry, repository, vendor hoặc nguồn nội bộ |
-| Quan hệ | Direct, transitive, vendored, runtime hoặc build-time |
-| Parent dependency | Package trực tiếp kéo thành phần vào |
-| Vị trí | Repository, manifest, image hoặc artifact |
-| Mục đích | Chức năng nghiệp vụ hoặc vận hành |
-| Chủ sở hữu | Nhóm ứng dụng hoặc nền tảng chịu trách nhiệm |
-| Phát hành | Artifact, môi trường và phiên bản sản phẩm có thành phần |
-| Giấy phép | License identifier và trạng thái review |
-| Bằng chứng | Lockfile, SBOM, scanner result, hash hoặc provenance |
+| Component ID | Package, module, or image identifier |
+| Name and version | Package name, version, and ecosystem |
+| Source | Registry, repository, vendor, or internal source |
+| Relationship | Direct, transitive, vendored, runtime, or build-time |
+| Parent dependency | Direct package that pulled the component in |
+| Location | Repository, manifest, image, or artifact |
+| Purpose | Business or operational function |
+| Owner | Accountable application or platform team |
+| Release | Artifact, environment, and product version containing the component |
+| License | License identifier and review status |
+| Evidence | Lockfile, SBOM, scanner output, hash, or provenance |
 
-## 4. Phát hiện và đối chiếu lỗ hổng
+## 4. Vulnerability detection and matching
 
-### 4.1. Nguồn dữ liệu lỗ hổng
+### 4.1. Vulnerability data sources
 
-Scanner thường đối chiếu component inventory với các nguồn advisory và cơ sở dữ liệu lỗ hổng. Một phát hiện có thể đến từ:
+Scanners typically match component inventories against advisory feeds and vulnerability databases. Findings can originate from:
 
-- CVE và mô tả lỗ hổng đã công bố.
-- Advisory của nhà cung cấp hoặc dự án mã nguồn mở.
-- Cơ sở dữ liệu package registry.
-- Security bulletin của hệ điều hành hoặc nhà phân phối.
-- Cảnh báo về package bị thu hồi, package độc hại hoặc phiên bản bị thay thế.
-- Thông tin về bản vá, phiên bản bị ảnh hưởng và phiên bản đã sửa.
+- Published CVEs and vulnerability descriptions.
+- Vendor or open-source project advisories.
+- Package registry security databases.
+- OS or distribution security bulletins.
+- Alerts on yanked, malicious, or superseded packages.
+- Patch metadata, affected version ranges, and fixed versions.
 
-Dữ liệu có thể cập nhật theo thời gian và đôi khi có khác biệt về tên package, hệ sinh thái, phiên bản hoặc điều kiện bị ảnh hưởng. Cần giữ lại nguồn advisory, ngày đối chiếu và phiên bản scanner/database để kết quả có thể tái lập.
+Data updates over time and may occasionally vary across package names, ecosystems, versions, or affected conditions. Preserve the advisory source, matching date, and scanner/database version for reproducibility.
 
-### 4.2. Định danh thành phần
+### 4.2. Component identification
 
-Tên package đơn thuần có thể không đủ để xác định chính xác thành phần. Cần đối chiếu hệ sinh thái, namespace, publisher, version, package URL hoặc định danh tương đương.
+A package name alone may be insufficient to identify a component accurately. Match ecosystem, namespace, publisher, version, package URL, or equivalent identifiers.
 
-Ví dụ, cùng một tên có thể xuất hiện ở nhiều registry hoặc tổ chức khác nhau. Một package nội bộ có thể trùng tên với package công khai. Cấu hình registry và namespace cần được kiểm tra để tránh nhầm lẫn.
+For instance, the same name may appear across different registries or organizations. An internal package may collide with a public package name. Registry and namespace configurations must be checked to avoid confusion.
 
-### 4.3. Phạm vi phiên bản và điều kiện bị ảnh hưởng
+### 4.3. Version ranges and affected conditions
 
-Không phải mọi phiên bản của package đều bị ảnh hưởng bởi một CVE. Advisory có thể chỉ ra:
+Not every version of a package is affected by a given CVE. Advisories may specify:
 
-- Dải phiên bản bị ảnh hưởng.
-- Phiên bản bắt đầu được sửa.
-- Phiên bản bị ảnh hưởng khi bật một tính năng cụ thể.
-- Điều kiện cấu hình hoặc nền tảng cần có.
-- Trạng thái disputed, withdrawn hoặc chưa có bản sửa.
-- Workaround hoặc biện pháp giảm thiểu tạm thời.
+- Affected version ranges.
+- First fixed version.
+- Versions affected only when a specific feature is enabled.
+- Required configuration or platform conditions.
+- Disputed, withdrawn, or unpatched statuses.
+- Workarounds or temporary mitigations.
 
-Không kết luận chỉ dựa trên so sánh chuỗi phiên bản. Một số hệ sinh thái dùng quy tắc version đặc biệt, backport bản vá hoặc phát hành nhánh bảo trì riêng. Dùng cơ chế so sánh phiên bản phù hợp với package manager và xác minh với advisory của nhà cung cấp.
+Do not rely on naive string comparison of versions. Some ecosystems apply special versioning rules, backport patches, or maintain separate release branches. Use ecosystem-appropriate version comparators and verify against vendor advisories.
 
-### 4.4. SBOM và định dạng thành phần
+### 4.4. SBOM and component formats
 
-SBOM là bản kê thành phần trong một sản phẩm hoặc artifact. Nó có thể chứa:
+An SBOM lists the components inside a product or artifact. It may contain:
 
-- Tên, phiên bản và supplier.
-- Package URL hoặc định danh component.
-- Quan hệ giữa các thành phần.
-- Checksum hoặc hash.
-- License.
-- Metadata về công cụ và thời điểm tạo.
-- Thông tin provenance hoặc nguồn gốc khi được hỗ trợ.
+- Name, version, and supplier.
+- Package URL or component identifier.
+- Relationships between components.
+- Checksums or hashes.
+- Licenses.
+- Tool and generation timestamp metadata.
+- Provenance or origin metadata when supported.
 
-SBOM cần gắn với artifact cụ thể, chẳng hạn image digest hoặc release version. Nếu chỉ gắn với tên repository, có thể không biết SBOM tương ứng với build nào.
+An SBOM must bind to a specific artifact, such as an image digest or release version. Attaching it only to a repository name leaves ambiguity about which build it represents.
 
-Ví dụ cấu trúc SBOM ở mức khái niệm:
+Conceptual SBOM structure example:
 
 ~~~yaml
 artifact:
@@ -177,86 +177,86 @@ generated:
   tool: sbom-generator
 ~~~
 
-Đây là ví dụ minh họa, không phải SBOM theo chuẩn định dạng hoàn chỉnh. Trong triển khai, chọn định dạng SBOM phù hợp như SPDX hoặc CycloneDX và bảo đảm metadata liên kết tới artifact thực tế.
+This is an illustrative example, not a full standards-compliant SBOM format. In practice, select an appropriate standard such as SPDX or CycloneDX and ensure metadata links to the actual artifact.
 
-## 5. Đánh giá mức độ rủi ro
+## 5. Risk assessment
 
-Không nên ưu tiên chỉ theo điểm CVSS. Một dependency có điểm cao nhưng không nằm trong đường thực thi hoặc không được triển khai có thể cần cách xử lý khác với một package có điểm thấp hơn nhưng phơi bày trực tiếp trên endpoint quan trọng.
+Prioritization should not rely on CVSS scores alone. A high-scoring dependency that is neither on an execution path nor deployed requires different handling than a lower-scoring package directly exposed on a critical endpoint.
 
-### 5.1. Các yếu tố cần xem xét
+### 5.1. Factors to consider
 
-- **Severity:** mức độ nghiêm trọng theo advisory và CVSS.
-- **Exploitability:** có mã khai thác, khai thác thực tế hoặc khả năng khai thác cao không?
-- **Exposure:** thành phần có nằm trong ứng dụng Internet-facing, dịch vụ nội bộ hay chỉ ở build environment?
-- **Reachability:** code dễ bị ảnh hưởng có thể được gọi trong cấu hình thực tế không?
-- **Privilege and impact:** lỗ hổng có thể ảnh hưởng tới dữ liệu, quyền thực thi, tenant hoặc hệ thống quan trọng nào?
-- **Compensating controls:** có sandbox, network restriction, feature disable hoặc biện pháp giảm thiểu nào?
-- **Fix availability:** có bản sửa, workaround hoặc phiên bản thay thế không?
-- **Operational impact:** nâng cấp có thể phá vỡ tương thích hoặc gây gián đoạn không?
+- **Severity:** severity per advisory and CVSS.
+- **Exploitability:** availability of exploits, active exploitation, or high exploitability likelihood.
+- **Exposure:** whether the component sits in an Internet-facing app, internal service, or only the build environment.
+- **Reachability:** whether vulnerable code can be invoked under actual configuration.
+- **Privilege and impact:** which data, execution privileges, tenants, or critical systems could be affected.
+- **Compensating controls:** sandboxes, network restrictions, disabled features, or existing mitigations.
+- **Fix availability:** whether patches, workarounds, or replacement versions exist.
+- **Operational impact:** whether upgrading could break compatibility or cause outages.
 
-Reachability analysis có thể giảm nhiễu nhưng không phải lúc nào cũng chính xác. Một công cụ có thể không phát hiện đường gọi động, reflection, plugin hoặc cấu hình runtime. Không coi kết quả “không reachable” là bằng chứng tuyệt đối rằng không có rủi ro.
+Reachability analysis reduces noise but is not always exact. Tools can miss dynamic call paths, reflection, plugins, or runtime configurations. Never treat "unreachable" as absolute proof of zero risk.
 
-### 5.2. Kết hợp CVSS, EPSS và thông tin khai thác
+### 5.2. Combining CVSS, EPSS, and exploitation intelligence
 
-- CVSS mô tả mức độ nghiêm trọng theo đặc tính lỗ hổng.
-- EPSS ước lượng xác suất khai thác trong thực tế trong một khoảng thời gian dự báo.
-- Cảnh báo khai thác thực tế hoặc danh sách lỗ hổng đang bị khai thác có thể làm thay đổi ưu tiên.
-- Bối cảnh tài sản, khả năng tiếp cận và dữ liệu bị ảnh hưởng quyết định tác động đối với tổ chức.
+- CVSS characterizes intrinsic vulnerability severity.
+- EPSS estimates the probability of real-world exploitation within a forecast window.
+- Active exploitation alerts or known exploited vulnerability catalogs can shift priorities.
+- Asset context, reachability, and affected data determine organizational impact.
 
-Các chỉ số có ý nghĩa khác nhau và có thể thay đổi. Lưu ngày lấy dữ liệu và nguồn tham chiếu. Không cộng hoặc nhân các điểm một cách tùy tiện nếu tổ chức chưa định nghĩa phương pháp xếp hạng.
+These metrics mean different things and evolve over time. Record retrieval dates and reference sources. Never arbitrarily add or multiply scores unless the organization has defined a formal scoring methodology.
 
-### 5.3. Ma trận ưu tiên xử lý
+### 5.3. Remediation priority matrix
 
-| Ưu tiên | Dấu hiệu | Hành động |
+| Priority | Indicators | Action |
 |---|---|---|
-| Khẩn cấp | Đang bị khai thác hoặc có khả năng ảnh hưởng trực tiếp tới tài sản trọng yếu, có đường tiếp cận rõ | Cô lập hoặc giảm thiểu ngay, lập kế hoạch vá khẩn cấp |
-| Cao | Severity cao, ứng dụng phơi bày, có đường thực thi phù hợp hoặc dữ liệu nhạy cảm | Ưu tiên nâng cấp trong SLA ngắn |
-| Trung bình | Có lỗ hổng nhưng mức phơi bày hoặc khả năng khai thác hạn chế | Lên lịch cập nhật, xác minh workaround và theo dõi |
-| Thấp | Tác động thấp, thành phần không được triển khai hoặc có kiểm soát giảm thiểu đã xác minh | Ghi nhận lý do, giám sát và xem xét lại khi thay đổi |
+| Urgent | Actively exploited or directly threatens crown jewels with clear reachability | Isolate or mitigate immediately; plan emergency patching |
+| High | High severity, exposed application, feasible execution path, or sensitive data | Prioritize upgrade within short SLA |
+| Medium | Vulnerable component with limited exposure or exploitability | Schedule update, verify workarounds, and monitor |
+| Low | Low impact, undeployed component, or verified mitigating controls | Document rationale, monitor, and re-evaluate on changes |
 
-Ma trận chỉ là cách phân loại vận hành ban đầu. Tổ chức cần định nghĩa SLA, người phê duyệt và cách xử lý theo chính sách rủi ro của mình.
+This matrix is an initial operational triage guide. Organizations must define SLAs, approvers, and workflows aligned with their risk policy.
 
-## 6. Tích hợp dependency scan vào quy trình phát triển
+## 6. Integrating dependency scanning into development
 
-### 6.1. Khi tạo pull request
+### 6.1. On pull requests
 
-- Quét manifest và lockfile khi có thay đổi dependency.
-- So sánh kết quả mới với baseline của nhánh chính.
-- Hiển thị package, advisory, phiên bản bị ảnh hưởng và đề xuất phiên bản sửa.
-- Chặn merge theo policy đã công bố, ví dụ lỗ hổng khẩn cấp hoặc package độc hại.
-- Cho phép developer yêu cầu review ngoại lệ có căn cứ.
+- Scan manifests and lockfiles when dependencies change.
+- Diff new results against the main branch baseline.
+- Display package, advisory, affected version, and suggested fixed version.
+- Block merges per published policy, such as urgent vulnerabilities or malicious packages.
+- Allow developers to request justified exception reviews.
 
-Quét ở pull request giúp xử lý sớm khi phạm vi thay đổi còn nhỏ. Không nên chặn mọi phát hiện mới mà không có quy tắc rõ, vì cảnh báo trùng lặp hoặc không liên quan có thể làm giảm hiệu quả của quy trình.
+Scanning at pull request time catches issues early while changes are small. Avoid blocking every new finding without clear rules, as noisy or irrelevant alerts undermine workflow adoption.
 
-### 6.2. Khi build và đóng gói
+### 6.2. During build and packaging
 
-- Quét toàn bộ dependency đã resolve.
-- Tạo SBOM cho artifact hoặc image.
-- Quét package hệ điều hành và base image.
-- Ghi nhận digest, version, commit và build identity.
-- Kiểm tra nguồn package và artifact.
-- Lưu kết quả scan cùng metadata của release.
+- Scan all resolved dependencies.
+- Generate an SBOM for the artifact or image.
+- Scan OS packages and base images.
+- Record digest, version, commit, and build identity.
+- Verify package and artifact origins.
+- Store scan results alongside release metadata.
 
-### 6.3. Trước khi phát hành
+### 6.3. Before release
 
-- Quét lại artifact cuối cùng.
-- Xác minh kết quả tương ứng với đúng digest được triển khai.
-- Kiểm tra lỗ hổng mới được công bố kể từ lần build trước.
-- Đánh giá ngoại lệ còn hiệu lực.
-- Xác nhận thành phần có nguồn gốc và giấy phép phù hợp.
-- Yêu cầu phê duyệt cho rủi ro vượt ngưỡng.
+- Re-scan the final artifact.
+- Verify results correspond to the exact digest being deployed.
+- Check for newly disclosed vulnerabilities since the previous build.
+- Review active exceptions.
+- Confirm component provenance and license compliance.
+- Require approval for risks exceeding thresholds.
 
-### 6.4. Sau khi triển khai
+### 6.4. Post-deployment
 
-- Duy trì inventory của các artifact đang chạy.
-- Đối chiếu advisory mới với SBOM hiện có.
-- Xác định release, service và môi trường có component bị ảnh hưởng.
-- Tạo ticket remediation gắn với owner và SLA.
-- Theo dõi trạng thái vá và xác minh lại sau cập nhật.
+- Maintain an inventory of running artifacts.
+- Match new advisories against existing SBOMs.
+- Identify releases, services, and environments containing affected components.
+- Create remediation tickets assigned to owners with SLAs.
+- Track patching status and re-verify after updates.
 
-Một dependency có thể trở thành lỗ hổng mới sau khi ứng dụng đã phát hành. Vì vậy, quét tại build time cần kết hợp với theo dõi liên tục dựa trên SBOM và inventory runtime.
+A dependency can become newly vulnerable after an application ships. Therefore, build-time scanning must pair with continuous monitoring anchored on SBOMs and runtime inventories.
 
-### 6.5. Ví dụ pipeline ở mức khái niệm
+### 6.5. Conceptual pipeline example
 
 ~~~yaml
 stages:
@@ -295,209 +295,209 @@ policy_check:
     - require_approval_if_policy_demands
 ~~~
 
-Đây là sơ đồ pipeline minh họa, không phải cú pháp trực tiếp của một nền tảng CI cụ thể. Khi triển khai, cần dùng runner, scanner và lệnh tương ứng với hệ sinh thái của tổ chức.
+This is an illustrative pipeline diagram, not direct syntax for a specific CI platform. In implementation, use runners, scanners, and commands suited to your organization's ecosystem.
 
-## 7. Xử lý phát hiện và nâng cấp dependency
+## 7. Handling findings and upgrading dependencies
 
-### 7.1. Xác nhận phát hiện
+### 7.1. Validating findings
 
-Trước khi sửa, xác minh:
+Before fixing, verify:
 
-- Package và phiên bản có thực sự tồn tại trong artifact hoặc runtime không?
-- Advisory có đúng hệ sinh thái và namespace không?
-- Phiên bản có nằm trong dải bị ảnh hưởng không?
-- Package có được gọi hoặc kích hoạt trong cấu hình hiện tại không?
-- Nhà cung cấp có backport hoặc bản vá riêng không?
-- Có bản sửa hoặc workaround chính thức không?
+- Are the package and version actually present in the artifact or runtime?
+- Does the advisory match the right ecosystem and namespace?
+- Does the version fall inside the affected range?
+- Is the package invoked or enabled under current configurations?
+- Has the vendor backported a patch?
+- Are official fixes or workarounds available?
 
-Nếu scanner báo package nhưng artifact không chứa thành phần đó, kiểm tra SBOM, build log và image digest trước khi đóng phát hiện.
+If a scanner reports a package absent from the artifact, inspect the SBOM, build logs, and image digest before closing the finding.
 
-### 7.2. Chọn phương án khắc phục
+### 7.2. Choosing a remediation option
 
-Các phương án thường gồm:
+Common options include:
 
-- Nâng cấp lên phiên bản đã sửa.
-- Nâng cấp package cha để kéo phiên bản bắc cầu an toàn.
-- Dùng phiên bản bảo trì hoặc bản vá do nhà cung cấp cung cấp.
-- Thay thế dependency bằng thành phần được duy trì.
-- Gỡ dependency không còn sử dụng.
-- Tắt tính năng bị ảnh hưởng hoặc áp dụng workaround tạm thời.
-- Cô lập chức năng hoặc giới hạn đường truy cập trong khi chờ bản sửa.
+- Upgrading to a patched version.
+- Upgrading a parent package to pull in a safe transitive version.
+- Applying a maintenance release or vendor-supplied patch.
+- Replacing the dependency with an actively maintained component.
+- Removing unused dependencies.
+- Disabling the affected feature or applying a temporary workaround.
+- Isolating the function or restricting access paths while awaiting a patch.
 
-Không nên ép một phiên bản trực tiếp vào lockfile nếu package cha yêu cầu API hoặc phiên bản không tương thích. Cần kiểm tra dependency graph và khả năng cập nhật theo đúng hệ sinh thái.
+Do not force an override directly in a lockfile if parent packages require incompatible APIs or versions. Inspect the dependency graph and update cleanly within ecosystem rules.
 
-### 7.3. Kiểm thử sau nâng cấp
+### 7.3. Post-upgrade testing
 
-- Chạy unit test và integration test liên quan.
-- Kiểm tra API hoặc hành vi có thay đổi.
-- Kiểm tra hiệu năng, memory và lỗi runtime.
-- Kiểm tra migration hoặc schema nếu dependency ảnh hưởng dữ liệu.
-- Quét lại lockfile và artifact.
-- Xác minh phát hiện đã biến mất ở đúng release.
-- Kiểm tra package không bị thêm lại bởi dependency khác.
+- Run relevant unit and integration tests.
+- Check for API or behavioral changes.
+- Check performance, memory, and runtime errors.
+- Check migrations or schemas if the dependency affects data.
+- Re-scan lockfiles and artifacts.
+- Confirm the finding disappears in the target release.
+- Verify the package is not pulled back in by another dependency.
 
-Một phát hiện chỉ được đóng khi có bằng chứng từ artifact hoặc môi trường đích sau khi sửa. Việc tạo pull request hoặc thay đổi manifest chưa đủ để chứng minh bản vá đã được triển khai.
+Close a finding only with evidence from the target artifact or environment after fixing. Opening a pull request or editing a manifest alone does not prove the fix is deployed.
 
-## 8. Quản lý package độc hại và nguồn cung ứng
+## 8. Managing malicious packages and supply origins
 
-Dependency scan không chỉ tìm CVE. Package có thể nguy hiểm do nguồn gốc, hành vi hoặc cách phân phối.
+Dependency scanning is not only about CVEs. Packages can pose threats through origin, behavior, or distribution.
 
-### 8.1. Dấu hiệu cần chú ý
+### 8.1. Indicators to watch for
 
-- Package có tên gần giống package phổ biến nhưng publisher khác.
-- Package mới được phát hành với thay đổi bất thường hoặc quyền truy cập rộng.
-- Package bị thu hồi, đánh dấu malware hoặc có advisory từ registry.
-- Maintainer hoặc repository thay đổi bất thường.
-- Artifact không khớp checksum hoặc provenance đã công bố.
-- Dependency tải mã hoặc binary từ nguồn không được kiểm soát.
-- Build script hoặc post-install hook thực hiện hành động ngoài mục đích.
-- Package nội bộ bị nhầm với package công khai do cấu hình registry.
+- Packages with names closely mimicking popular packages from different publishers.
+- Newly published packages with unusual changes or broad permissions.
+- Packages yanked, flagged as malware, or carrying registry advisories.
+- Unexpected maintainer or repository changes.
+- Artifacts mismatching published checksums or provenance.
+- Dependencies downloading code or binaries from uncontrolled sources.
+- Build scripts or post-install hooks performing out-of-scope actions.
+- Internal packages colliding with public packages due to registry misconfiguration.
 
-### 8.2. Kiểm soát nguồn package
+### 8.2. Controlling package sources
 
-- Dùng registry nội bộ hoặc proxy cache có kiểm soát khi phù hợp.
-- Xác minh publisher, namespace và nguồn tải.
-- Pin phiên bản và giữ lockfile trong source control.
-- Xác minh checksum, chữ ký hoặc provenance khi nhà cung cấp hỗ trợ.
-- Giới hạn quyền ghi vào package registry nội bộ.
-- Rà soát dependency mới và package có script cài đặt.
-- Có quy trình thu hồi package và làm sạch cache khi phát hiện thành phần độc hại.
+- Use controlled internal registries or proxy caches where appropriate.
+- Verify publishers, namespaces, and download origins.
+- Pin versions and commit lockfiles to source control.
+- Verify checksums, signatures, or provenance where supported by providers.
+- Restrict write permissions to internal package registries.
+- Review new dependencies and packages with install scripts.
+- Maintain procedures to yank packages and purge caches if malicious components are found.
 
-Pin phiên bản giúp build tái lập nhưng không tự bảo đảm package an toàn. Nếu phiên bản đã pin bị phát hiện độc hại, cần có quy trình thay thế và tái tạo artifact.
+Version pinning makes builds reproducible but does not guarantee a package is safe. If a pinned version proves malicious, have a workflow to replace it and rebuild artifacts.
 
-### 8.3. Bảo vệ chuỗi build
+### 8.3. Securing the build chain
 
-Build runner và plugin cũng là dependency của sản phẩm. Cần:
+Build runners and plugins are also product dependencies. You should:
 
-- Kiểm kê action, plugin, image và tool được pipeline sử dụng.
-- Pin theo version hoặc immutable reference khi phù hợp.
-- Giới hạn quyền token của runner.
-- Tách build, test, ký artifact và deploy theo vai trò.
-- Bảo vệ cache và artifact store.
-- Ghi nhận build identity, commit và nguồn đầu vào.
-- Theo dõi thay đổi pipeline và nguồn plugin.
+- Inventory actions, plugins, images, and tools used by pipelines.
+- Pin by version or immutable reference where appropriate.
+- Restrict runner token permissions.
+- Separate build, test, artifact signing, and deploy by role.
+- Protect caches and artifact stores.
+- Record build identity, commit, and input sources.
+- Monitor pipeline and plugin source changes.
 
-## 9. Giấy phép và nghĩa vụ sử dụng
+## 9. Licenses and usage obligations
 
-Một package có thể không có CVE nhưng vẫn tạo rủi ro nếu giấy phép không phù hợp với cách phân phối sản phẩm.
+A package without CVEs can still create risk if its license conflicts with how the product is distributed.
 
-Cần:
+You should:
 
-- Xác định license identifier của thành phần.
-- Kiểm tra file LICENSE, NOTICE và yêu cầu attribution.
-- Xem xét nghĩa vụ phân phối source hoặc thông báo khi áp dụng.
-- Kiểm tra tương thích giữa các giấy phép trong cùng sản phẩm.
-- Ghi nhận thành phần không rõ giấy phép.
-- Đưa trường hợp cần diễn giải pháp lý tới bộ phận có trách nhiệm.
+- Identify component license identifiers.
+- Inspect LICENSE, NOTICE, and attribution requirements.
+- Review source-distribution or notice obligations where applicable.
+- Check license compatibility across components in the same product.
+- Document components with unknown licenses.
+- Escalate cases needing legal interpretation to the responsible team.
 
-Scanner có thể nhận diện license từ metadata hoặc file trong package nhưng kết quả có thể sai hoặc thiếu. Không coi nhãn tự động là kết luận pháp lý. Giữ bằng chứng nguồn và quy trình review.
+Scanners can detect licenses from metadata or package files, but results may be inaccurate or incomplete. Never treat automated labels as legal conclusions. Preserve source evidence and a review workflow.
 
-## 10. Quản lý ngoại lệ và chất lượng dữ liệu scan
+## 10. Managing exceptions and scan data quality
 
-### 10.1. Phân loại false positive và trạng thái chưa xác định
+### 10.1. Classifying false positives and undetermined states
 
-Một phát hiện có thể cần review nếu:
+A finding may need review if:
 
-- Package không nằm trong artifact được triển khai.
-- Advisory nhận diện sai package hoặc version.
-- Phiên bản nhà phân phối có backport bản vá.
-- Điều kiện khai thác không tồn tại trong cấu hình thực tế.
-- Scanner không hiểu đầy đủ version scheme hoặc package metadata.
+- The package is absent from deployed artifacts.
+- The advisory misidentifies the package or version.
+- The vendor release includes a backported patch.
+- Exploitation preconditions do not exist in live configurations.
+- The scanner misunderstands version schemes or package metadata.
 
-Ghi lý do, bằng chứng, người review và ngày xem xét. Không dùng trạng thái false positive chung chung mà không có dữ liệu hỗ trợ.
+Document rationale, evidence, reviewer, and review date. Never mark generic false positives without supporting evidence.
 
-### 10.2. Ngoại lệ có thời hạn
+### 10.2. Time-bound exceptions
 
-Mỗi ngoại lệ nên ghi:
+Each exception should record:
 
-- Component và advisory liên quan.
-- Release, artifact và môi trường bị ảnh hưởng.
-- Lý do chưa thể nâng cấp.
-- Tác động và khả năng khai thác đã đánh giá.
-- Biện pháp giảm thiểu tạm thời.
-- Chủ sở hữu và người phê duyệt.
-- Ngày hết hạn và điều kiện đóng ngoại lệ.
+- Affected component and advisory.
+- Affected releases, artifacts, and environments.
+- Reason why upgrading is not yet possible.
+- Assessed impact and exploitability.
+- Temporary compensating mitigations.
+- Owner and approver.
+- Expiration date and closure criteria.
 
-Ngoại lệ cần được xem xét lại khi có exploit mới, bản vá mới, thay đổi cấu hình hoặc khi thành phần được triển khai ở phạm vi rộng hơn.
+Exceptions must be re-evaluated when new exploits emerge, patches ship, configurations change, or the component expands in scope.
 
-### 10.3. Chất lượng và độ bao phủ scan
+### 10.3. Scan quality and coverage
 
-Theo dõi các vấn đề:
+Monitor these issues:
 
-- Repository hoặc module không được scanner nhận diện.
-- Lockfile không đồng bộ với manifest.
-- Image được triển khai nhưng không có SBOM.
-- Dependency vendored hoặc binary chưa được định danh.
-- Scanner database quá cũ hoặc pipeline không chạy.
-- Kết quả không gắn với artifact digest.
-- Job scan thất bại nhưng pipeline vẫn phát hành mà không có quyết định rõ ràng.
+- Repositories or modules unrecognized by scanners.
+- Lockfiles out of sync with manifests.
+- Deployed images lacking SBOMs.
+- Unidentified vendored dependencies or binaries.
+- Outdated scanner databases or non-running pipelines.
+- Results not linked to artifact digests.
+- Failed scan jobs ignored silently while pipelines still release.
 
-Một báo cáo không có phát hiện không đồng nghĩa với không có rủi ro nếu scan không bao phủ đủ source, artifact và runtime.
+A zero-finding report does not mean zero risk if scanning fails to cover source, artifacts, and runtime.
 
-## 11. Giám sát liên tục và chỉ số quản trị
+## 11. Continuous monitoring and governance metrics
 
-### 11.1. Theo dõi sau phát hành
+### 11.1. Post-release tracking
 
-- Đối chiếu advisory mới với SBOM và inventory runtime.
-- Theo dõi phiên bản package đang chạy trong production.
-- Liên kết component với service owner và business criticality.
-- Phát hiện artifact cũ còn được triển khai sau khi bản mới đã sửa.
-- Theo dõi thời gian từ khi advisory công bố tới khi đánh giá và khắc phục.
-- Xác minh kết quả sau mỗi lần nâng cấp.
+- Match new advisories against SBOMs and runtime inventories.
+- Track package versions running in production.
+- Link components to service owners and business criticality.
+- Detect older artifacts still running after patched releases ship.
+- Track time from advisory publication to assessment and remediation.
+- Re-verify results after every upgrade.
 
-### 11.2. Chỉ số theo dõi
+### 11.2. Tracking metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ repository được quét | Đo độ bao phủ source |
-| Tỷ lệ artifact có SBOM | Đo độ bao phủ inventory phát hành |
-| Tỷ lệ dependency có owner | Đo khả năng chịu trách nhiệm |
-| Số lỗ hổng theo mức ưu tiên | Theo dõi tồn đọng theo rủi ro |
-| Thời gian xác nhận phát hiện | Đo tốc độ triage |
-| Thời gian khắc phục theo SLA | Đo hiệu quả remediation |
-| Số ngoại lệ quá hạn | Phát hiện rủi ro tạm thời chưa xử lý |
-| Tỷ lệ phát hiện tái xuất hiện | Tìm nguyên nhân dependency bị kéo lại |
-| Tỷ lệ artifact gắn được với SBOM | Đánh giá khả năng truy xuất nguồn gốc |
+| Percentage of repositories scanned | Measures source coverage |
+| Percentage of artifacts with SBOMs | Measures release inventory coverage |
+| Percentage of dependencies with owners | Measures accountability |
+| Vulnerabilities by priority level | Tracks risk-weighted backlog |
+| Time to triage findings | Measures triage speed |
+| SLA remediation compliance | Measures remediation execution |
+| Number of overdue exceptions | Exposes unaddressed temporary risks |
+| Reappearance rate | Identifies dependencies being pulled back in |
+| Percentage of artifacts traceable to SBOMs | Measures supply chain traceability |
 
-Đo lường theo artifact đang triển khai và mức độ quan trọng của service. Tổng số CVE trong repository không phản ánh đầy đủ mức rủi ro nếu package chưa được đóng gói hoặc không có đường thực thi.
+Measure by deployed artifacts and service criticality. Total CVEs across a repository do not accurately reflect risk if packages are unbundled or lack execution paths.
 
-### 11.3. Checklist dependency scan
+### 11.3. Dependency scan checklist
 
-- [ ] Đã kiểm kê manifest, lockfile, dependency trực tiếp và bắc cầu.
-- [ ] Đã xem xét vendored code, binary, runtime, OS package và base image.
-- [ ] Đã quét source, artifact cuối và image được triển khai.
-- [ ] Kết quả gắn với package identity, version, nguồn và thời điểm scan.
-- [ ] Có SBOM cho artifact quan trọng và SBOM gắn với digest.
-- [ ] Advisory được xác minh theo hệ sinh thái, dải phiên bản và nhà cung cấp.
-- [ ] Rủi ro được ưu tiên theo severity, exploitability, reachability và tác động.
-- [ ] Quét được tích hợp vào pull request, build, release và vận hành.
-- [ ] Có quy trình nâng cấp, kiểm thử hồi quy và xác minh sau triển khai.
-- [ ] Package độc hại, nguồn registry và provenance được xem xét.
-- [ ] License được nhận diện và trường hợp cần review được chuyển đúng nơi.
-- [ ] Ngoại lệ có bằng chứng, chủ sở hữu, biện pháp giảm thiểu và ngày hết hạn.
-- [ ] Có giám sát advisory mới và inventory runtime.
-- [ ] Kết quả scan thất bại hoặc thiếu bao phủ được xử lý theo policy rõ ràng.
+- [ ] Inventoried manifests, lockfiles, direct, and transitive dependencies.
+- [ ] Accounted for vendored code, binaries, runtimes, OS packages, and base images.
+- [ ] Scanned source, final artifacts, and deployed images.
+- [ ] Results linked to package identity, version, source, and scan timestamp.
+- [ ] SBOMs exist for critical artifacts and bind to digests.
+- [ ] Advisories verified by ecosystem, version range, and vendor.
+- [ ] Risks prioritized by severity, exploitability, reachability, and impact.
+- [ ] Scanning integrated into pull requests, builds, releases, and operations.
+- [ ] Upgrade, regression testing, and post-deployment verification workflows exist.
+- [ ] Malicious packages, registry sources, and provenance are inspected.
+- [ ] Licenses identified and review-needed cases routed appropriately.
+- [ ] Exceptions include evidence, owners, mitigations, and expiration dates.
+- [ ] Continuous monitoring matches new advisories against runtime inventories.
+- [ ] Failed scans or coverage gaps are handled per explicit policy.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-check exercises
 
-**Bài tập 1 — Dependency bắc cầu**
+**Exercise 1 — Transitive dependencies**
 
-Một ứng dụng khai báo framework trực tiếp. Scanner phát hiện một thư viện bắc cầu có CVE nghiêm trọng. Hãy xác định thông tin cần thu thập trước khi quyết định nâng cấp.
+An application declares a framework directly. The scanner flags a transitive library with a critical CVE. Identify what information to gather before deciding how to upgrade.
 
-**Gợi ý:** xác định package cha, phiên bản đã resolve, dải bị ảnh hưởng, đường thực thi, artifact chứa package, advisory, bản sửa và khả năng tương thích khi nâng cấp.
+**Hint:** identify the parent package, resolved version, affected range, execution path, artifacts containing the package, advisory, fixed version, and upgrade compatibility.
 
-**Bài tập 2 — SBOM và artifact**
+**Exercise 2 — SBOMs and artifacts**
 
-Một repository có SBOM nhưng image production được build từ một pipeline khác. Hãy phân tích vì sao SBOM hiện tại chưa đủ để chứng minh image đang chạy có cùng thành phần và đề xuất cách liên kết bằng chứng.
+A repository has an SBOM, yet the production image is built by a separate pipeline. Analyze why the existing SBOM is insufficient to prove the running image shares the same components, and propose how to link evidence.
 
-**Gợi ý:** gắn SBOM với image digest, build identity, commit, thời gian tạo và registry artifact. Quét lại image cuối và đối chiếu inventory runtime.
+**Hint:** bind the SBOM to the image digest, build identity, commit, timestamp, and registry artifact. Re-scan the final image and reconcile against runtime inventory.
 
-**Bài tập 3 — Ưu tiên remediation**
+**Exercise 3 — Remediation prioritization**
 
-Một package có CVSS cao nhưng không được đóng gói vào production. Một package khác có CVSS trung bình nhưng nằm trong endpoint Internet-facing và đang có khai thác thực tế. Hãy đề xuất cách xếp thứ tự xử lý và bằng chứng cần ghi lại.
+One package has a high CVSS score but is not bundled into production. Another has a medium CVSS score but sits on an Internet-facing endpoint and is actively exploited. Propose how to prioritize remediation and what evidence to record.
 
-**Gợi ý:** kết hợp exploitability, exposure, reachability, tác động tài sản, bản vá và biện pháp giảm thiểu. Lưu ngày và nguồn dữ liệu đánh giá.
+**Hint:** combine exploitability, exposure, reachability, asset impact, available patches, and mitigating controls. Record evaluation date and data sources.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Dependency scan giúp tổ chức biết thành phần nào đang được sử dụng, lỗ hổng nào có thể ảnh hưởng và artifact nào cần được cập nhật. Để giảm rủi ro chuỗi cung ứng, cần kiểm kê cả dependency trực tiếp, bắc cầu, vendored, runtime và package trong container; đối chiếu với advisory đáng tin cậy; ưu tiên theo khả năng khai thác và bối cảnh triển khai; tích hợp scan vào pipeline; tạo SBOM gắn với artifact; đồng thời duy trì remediation và giám sát sau phát hành.
+Dependency scanning shows organizations which components are in use, which vulnerabilities can affect them, and which artifacts need updates. To reduce supply chain risk, inventory direct, transitive, vendored, runtime, and container dependencies; match against reliable advisories; prioritize by exploitability and deployment context; integrate scanning into pipelines; generate artifact-bound SBOMs; and maintain remediation alongside post-release monitoring.

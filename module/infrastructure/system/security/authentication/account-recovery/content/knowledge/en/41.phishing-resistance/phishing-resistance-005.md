@@ -1,154 +1,154 @@
 # Out of band confirmation
 
-## 1. Xác nhận ngoài băng trong khôi phục tài khoản
+## 1. Out-of-band confirmation in account recovery
 
-**Out of band confirmation** là việc xác nhận một thao tác qua kênh tách khỏi kênh đang khởi tạo thao tác đó. Trong khôi phục tài khoản, trình duyệt có thể gửi yêu cầu thay MFA, còn một ứng dụng đã đăng ký trên thiết bị tin cậy nhận yêu cầu và cho chủ tài khoản xem xét.
+**Out of band confirmation** is confirming an operation through a channel separate from the channel initiating that operation. In account recovery, a browser may submit an MFA replacement request, while a registered app on a trusted device receives the request and lets the account owner review it.
 
-Mục đích là tạo thêm một điểm kiểm soát: chiếm được trình duyệt, mật khẩu hoặc đường dẫn bắt đầu recovery chưa đủ để hoàn thành thay đổi nhạy cảm. Giá trị bảo vệ phụ thuộc vào kênh phụ có còn nằm dưới quyền kiểm soát của chủ tài khoản, dữ liệu phê duyệt có đúng với thao tác sẽ thực hiện và kết quả phê duyệt được trao cho ai.
+The purpose is to add a control point: compromising the browser, password, or recovery-initiation link is not enough to complete a sensitive change. Its protective value depends on whether the secondary channel remains under the account owner's control, whether the approval data matches the operation to be executed, and who receives the approval result.
 
-Ví dụ: Lan mất điện thoại chứa ứng dụng TOTP nhưng vẫn còn máy tính bảng đã đăng ký. Một yêu cầu khôi phục có thể cần xác nhận trên máy tính bảng trước khi hệ thống cho đăng ký lại MFA. Nếu Lan mất cả hai thiết bị, hệ thống phải chuyển sang phương thức recovery khác đáp ứng chính sách của tài khoản; gửi thêm thông báo đến điện thoại đã mất không tạo ra bằng chứng mới.
+For example: Lan loses the phone with her TOTP app but still has a registered tablet. A recovery request may require confirmation on the tablet before the system allows re-enrolling MFA. If Lan loses both devices, the system must switch to another recovery method meeting the account's policy; sending more notifications to the lost phone creates no new evidence.
 
-Cần phân biệt ba loại thông điệp:
+Three message types must be distinguished:
 
-| Loại | Ý nghĩa | Có tự cấp quyền recovery không? |
+| Type | Meaning | Does it grant recovery permission by itself? |
 | --- | --- | --- |
-| Thông báo | Cho biết một yêu cầu hoặc thay đổi đã xảy ra | Không |
-| Xác nhận giao dịch recovery | Người dùng chấp thuận một thay đổi được mô tả cụ thể | Chỉ là một điều kiện trong chính sách |
-| Bằng chứng xác thực | Chứng minh quyền kiểm soát một authenticator hoặc bí mật | Phải được kiểm tra theo cơ chế và mức bảo đảm tương ứng |
+| Notification | Indicates a request or change has occurred | No |
+| Recovery transaction confirmation | User approves a specifically described change | Only one condition within policy |
+| Authentication evidence | Proves control over an authenticator or secret | Must be verified per the corresponding mechanism and assurance level |
 
-Một email “MFA vừa được thay đổi” giúp phát hiện sự cố, nhưng không phải bước chặn thay đổi. Một nút “Tôi đồng ý” trên push cũng chưa chứng minh rằng chủ tài khoản đang kiểm soát trình duyệt sẽ nhận quyền truy cập.
+An email saying "MFA was just changed" helps detect incidents, not block changes. An "I approve" button on a push notification also does not prove that the account owner controls the browser that will receive access.
 
-## 2. Vì sao ngoài băng chưa đồng nghĩa chống phishing?
+## 2. Why out-of-band does not automatically mean phishing-resistant
 
-NIST SP 800-63B-4 không coi xác thực out-of-band là phishing-resistant. Mã nhập tay có thể bị chuyển tiếp qua trang giả; hai kênh truyền không tự tạo ràng buộc với đúng bên xác minh. NIST cũng phân biệt việc gửi mã recovery hoặc xác nhận địa chỉ email với out-of-band authentication: email không được dùng làm authenticator ngoài băng theo định nghĩa đó, dù vẫn có thể tham gia quy trình recovery. Xem [NIST — Authenticator and Verifier Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/).
+NIST SP 800-63B-4 does not consider out-of-band authentication to be phishing-resistant. Manually entered codes can be relayed through a fake page; two transmission channels do not automatically bind to the right verifier. NIST also distinguishes sending recovery codes or confirming an email address from out-of-band authentication: email is not used as an out-of-band authenticator under that definition, though it may participate in recovery workflows. See [NIST — Authenticator and Verifier Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/).
 
-Một tình huống điển hình:
+A typical scenario:
 
-1. Kẻ tấn công mở recovery trên dịch vụ thật bằng tên tài khoản của nạn nhân.
-2. Trang giả yêu cầu nạn nhân nhập mã vừa nhận qua SMS.
-3. Mã được chuyển ngay sang yêu cầu recovery do kẻ tấn công khởi tạo.
-4. Máy chủ chấp nhận đúng mã, nhưng người được hưởng kết quả lại là kẻ tấn công.
+1. The attacker opens recovery on the real service using the victim's account identifier.
+2. The fake site asks the victim to enter the code just received via SMS.
+3. The code is immediately forwarded to the recovery request initiated by the attacker.
+4. The server accepts the valid code, but the beneficiary of the outcome is the attacker.
 
-Token dùng một lần và thời hạn ngắn có thể chặn phát lại sau đó, nhưng vẫn có thể bị sử dụng lần đầu bởi kẻ chuyển tiếp. Vì vậy phải tách các thuộc tính:
+Single-use tokens and short lifetimes can block later replay, but can still be used on the first attempt by a relayer. Therefore, these properties must be separated:
 
-- **Chống phát lại:** bằng chứng đã dùng không dùng lại được.
-- **Ràng buộc giao dịch:** bằng chứng chỉ có giá trị cho một yêu cầu và một tập thay đổi cụ thể.
-- **Chống phishing:** cơ chế ngăn bên giả mạo thu thập rồi sử dụng bằng chứng ở bên xác minh thật.
-- **Kiểm soát người nhận kết quả:** quyền vừa khôi phục được trao cho đúng chủ thể đã được xác minh.
+- **Replay resistance:** already-used evidence cannot be reused.
+- **Transaction binding:** evidence is valid only for a specific request and set of changes.
+- **Phishing resistance:** a mechanism preventing a fake party from collecting and using evidence at the real verifier.
+- **Result recipient control:** newly recovered privileges are granted to the verified subject.
 
-Các thuộc tính này bổ sung cho nhau. Một chữ ký hợp lệ từ ứng dụng tin cậy có thể ràng buộc dữ liệu giao dịch, nhưng không tự ngăn người dùng bị lừa phê duyệt một giao dịch bất lợi.
+These properties complement one another. A valid signature from a trusted app can bind transaction data, yet does not by itself prevent a user from being tricked into approving an adverse transaction.
 
-## 3. Đánh giá tính độc lập của kênh
+## 3. Evaluating channel independence
 
-Đừng chỉ đếm số địa chỉ hoặc ứng dụng. Hãy xét đường đi mà kẻ tấn công có thể dùng để kiểm soát từng kênh.
+Do not just count addresses or apps. Examine the paths an attacker could use to control each channel.
 
-| Kênh hoặc bằng chứng | Lợi ích có thể có | Giới hạn cần xét trong recovery |
+| Channel or evidence | Potential benefit | Limitations to consider in recovery |
 | --- | --- | --- |
-| Email đã đăng ký trước | Liên lạc khi mất một thiết bị, cảnh báo thay đổi | Hộp thư có thể bị chiếm; liên kết có thể bị chuyển tiếp |
-| SMS/cuộc gọi đến số có sẵn | Có thể tiếp cận người dùng ngoài trình duyệt | Đổi SIM, chuyển mạng, số tái cấp và lừa lấy mã |
-| Ứng dụng có khóa thiết bị đã liên kết | Có thể xác thực thiết bị và phê duyệt dữ liệu cụ thể | Thiết bị có thể bị mất hoặc nhiễm mã độc; người dùng có thể bị dụ bấm đồng ý |
-| Mã recovery đã lưu riêng | Không cần thiết bị đang mất | Là bí mật có thể bị lấy cắp hoặc chia sẻ |
-| Passkey hoặc security key dự phòng | Có thể xác thực bằng cơ chế chống phishing được triển khai đúng | Phải còn sử dụng được; không phải cứ là “kênh thứ hai” thì tự thành out-of-band authentication |
+| Pre-registered email | Reachable when losing a device; alerts on changes | Mailbox may be compromised; links may be forwarded |
+| SMS/call to existing number | Can reach the user outside the browser | SIM swap, porting, recycled numbers, and code phishing |
+| App with bound device key | Can authenticate the device and approve specific data | Device may be lost or malware-infected; user may be tricked into tapping approve |
+| Separately stored recovery codes | Does not require the lost device | A secret that can be stolen or shared |
+| Backup passkey or security key | Can authenticate via properly implemented phishing-resistant mechanisms | Must still be usable; being a "second channel" does not automatically make it out-of-band authentication |
 
-Ba câu hỏi thiết kế quan trọng:
+Three important design questions:
 
-1. **Kênh có được thiết lập từ trước không?** Địa chỉ do người yêu cầu vừa nhập chưa phải kênh tin cậy để cho phép thay MFA.
-2. **Có cùng điểm thất bại không?** Email và ứng dụng cùng nằm trên điện thoại bị mất có thể không còn độc lập trong tình huống cần khôi phục.
-3. **Có vòng phụ thuộc không?** Nếu email được khôi phục bằng chính số điện thoại đang nghi bị chiếm, dùng cả hai không nhất thiết tạo thêm bằng chứng độc lập.
+1. **Was the channel established beforehand?** An address newly entered by the requester is not yet a trusted channel to authorize MFA replacement.
+2. **Is there a shared point of failure?** Email and an app sitting on the same lost phone may no longer be independent in a recovery scenario.
+3. **Is there a circular dependency?** If the email is recovered using the very phone number suspected of compromise, using both does not necessarily create independent evidence.
 
-Một tài khoản đồng bộ đám mây có thể là điểm kiểm soát chung của email, passkey đồng bộ và thông báo. Hai thiết bị vật lý khác nhau vẫn có thể chịu cùng một sự cố tài khoản.
+A cloud-sync account can be a shared control point for email, synced passkeys, and notifications. Two physically separate devices can still suffer from the same account compromise.
 
-Kênh cũ cũng không luôn an toàn. Nếu chủ tài khoản đã thay số vì số cũ bị chiếm, không tự đưa số cũ trở lại quy trình chỉ vì nó có lịch sử lâu hơn. Hệ thống cần trạng thái hiện hành, lý do thay đổi và bằng chứng về việc kênh còn đáng tin.
+Old channels are not always safe either. If the account owner changed their phone number because the old number was compromised, do not automatically bring the old number back into the flow merely because it has a longer history. The system needs current state, change reason, and evidence that the channel remains trustworthy.
 
-## 4. Xác nhận đúng thao tác mà người dùng sẽ cho phép
+## 4. Confirming the exact operation the user will authorize
 
-Đề xuất thiết kế trong bài này xem recovery như một giao dịch nhạy cảm. Ứng dụng xác nhận phải lấy nội dung từ máy chủ, thay vì tin mô tả do trình duyệt đang yêu cầu recovery gửi sang.
+This lesson's design proposal treats recovery as a sensitive transaction. The confirmation app must fetch content from the server rather than trusting descriptions sent from the browser requesting recovery.
 
-Một màn hình phê duyệt nên thể hiện:
+An approval screen should show:
 
-- Tài khoản hoặc dịch vụ liên quan, với dữ liệu được che phù hợp.
-- Thao tác chính xác: đặt lại mật khẩu, thay TOTP, thêm passkey hay đổi email recovery.
-- Authenticator hoặc kênh nào bị thay, cái gì được thêm và hậu quả đối với phiên đăng nhập.
-- Thời điểm yêu cầu, mã tham chiếu dễ đối chiếu và hạn xác nhận.
-- Lựa chọn từ chối hoặc báo yêu cầu không do mình khởi tạo.
+- The relevant account or service, appropriately masked.
+- The exact operation: reset password, replace TOTP, add passkey, or change recovery email.
+- Which authenticator or channel is replaced, what is added, and consequences for login sessions.
+- Request timestamp, an easy-to-compare reference code, and confirmation deadline.
+- An option to deny or report a request not initiated by the user.
 
-Ví dụ nội dung:
+Example copy:
 
-> Yêu cầu thay phương thức MFA của tài khoản l•••@example.com.
+> MFA replacement request for account l•••@example.com.
 >
-> Nếu được hoàn tất, TOTP trên thiết bị đã báo mất sẽ bị thu hồi. Việc đăng ký phương thức mới sẽ tiếp tục trong ứng dụng này.
+> If completed, TOTP on the device reported lost will be revoked. Enrolling the new method will continue in this app.
 >
-> Chỉ xác nhận nếu bạn đang thực hiện yêu cầu này. Bộ phận hỗ trợ không yêu cầu bạn đọc mã hoặc phê duyệt thay họ.
+> Only confirm if you are making this request. Support staff will not ask you to read codes or approve on their behalf.
 
-Tên trình duyệt, IP và vị trí suy đoán chỉ là ngữ cảnh. Kẻ tấn công có thể bắt chước thiết bị hoặc dùng hạ tầng gần nạn nhân; không dùng những nhãn đó làm bằng chứng danh tính.
+Browser names, IPs, and guessed locations are only context. Attackers can mimic devices or use infrastructure near the victim; do not use those labels as identity proof.
 
-OWASP hướng dẫn việc phê duyệt giao dịch phải cho người dùng nhận biết dữ liệu quan trọng, và máy chủ phải bảo vệ dữ liệu đó khỏi thay đổi giữa lúc xác nhận và thực thi. Áp dụng nguyên tắc này vào recovery là lựa chọn thiết kế của bài: nếu tập thay đổi khác đi, phải tạo một giao dịch cần xác nhận mới. Xem [OWASP — Transaction Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+OWASP guides that transaction authorization must let users see critical data, and the server must protect that data from modification between confirmation and execution. Applying this principle to recovery is a design choice of this lesson: if the change set changes, a new transaction requiring confirmation must be created. See [OWASP — Transaction Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-## 5. Luồng tham chiếu khi còn một thiết bị tin cậy
+## 5. Reference flow when a trusted device remains
 
-Luồng sau là mô hình minh họa cho hệ thống có ứng dụng đã liên kết khóa thiết bị. Nó không phải tuyên bố rằng một giao thức push tùy biến đáp ứng đầy đủ yêu cầu của NIST hoặc một mức AAL cụ thể.
+The following flow is an illustrative model for a system with an app bound to a device key. It is not a claim that a custom push protocol satisfies all NIST requirements or a specific AAL level.
 
 ~~~mermaid
 sequenceDiagram
-    participant B as Trình duyệt yêu cầu
+    participant B as Requesting Browser
     participant R as Recovery Service
-    participant A as Ứng dụng đã liên kết
+    participant A as Bound App
     participant P as Policy Engine
-    B->>R: Bắt đầu recovery
-    R->>P: Kiểm tra phương thức được phép
-    R-->>B: Phản hồi chung, không cấp session
-    R-->>A: Thông báo có yêu cầu đang chờ
-    A->>R: Xác thực thiết bị, lấy nội dung từ máy chủ
-    R-->>A: Challenge và tập thay đổi cố định
-    A->>R: Chấp thuận hoặc từ chối, kèm bằng chứng
-    R->>P: Kiểm tra lại rủi ro và điều kiện recovery
-    R-->>A: Tiếp tục trong ngữ cảnh đã xác minh
-    A->>R: Đăng ký authenticator mới theo quy trình riêng
-    R->>R: Hoàn tất một lần, thu hồi quyền cũ theo chính sách
-    R-->>B: Chỉ thông báo trạng thái phù hợp
+    B->>R: Start recovery
+    R->>P: Check allowed methods
+    R-->>B: Generic response, no session granted
+    R-->>A: Notify pending request
+    A->>R: Authenticate device, fetch content from server
+    R-->>A: Challenge and fixed change set
+    A->>R: Approve or deny, with evidence
+    R->>P: Re-check risk and recovery conditions
+    R-->>A: Continue in verified context
+    A->>R: Register new authenticator via separate flow
+    R->>R: Complete once, revoke old privileges per policy
+    R-->>B: Only show appropriate status
 ~~~
 
-### Bước 1 — Tiếp nhận nhưng chưa tin cậy
+### Step 1 — Intake without trusting yet
 
-Endpoint bắt đầu recovery trả thông điệp chung, chẳng hạn “Nếu yêu cầu hợp lệ, hướng dẫn sẽ được gửi đến kênh đã đăng ký”. Không lộ việc tài khoản tồn tại, danh sách thiết bị, số điện thoại đầy đủ hoặc email recovery.
+The recovery-start endpoint returns a generic message, such as "If the request is valid, instructions will be sent to the registered channel." Do not leak account existence, device lists, full phone numbers, or recovery emails.
 
-Một mã theo dõi yêu cầu không được tự trở thành vé hoàn tất recovery. Endpoint theo dõi cũng cần kiểm soát truy cập hoặc hạn chế thông tin để tránh tạo đường dò dữ liệu mới.
+A request tracking code must not become a ticket to complete recovery by itself. Tracking endpoints also need access control or restricted information to avoid creating a new data-probing vector.
 
-### Bước 2 — Chọn kênh theo chính sách
+### Step 2 — Selecting channels by policy
 
-Máy chủ chọn từ những kênh đã được xác minh và còn hợp lệ. Người yêu cầu không được thay địa chỉ đích ngay trong cùng giao dịch rồi dùng địa chỉ mới để tự xác nhận.
+The server selects from verified and still-valid channels. The requester must not change the destination address within the same transaction and then use the new address to self-confirm.
 
-Nếu thiết bị được khai báo mất, không gửi phê duyệt đến thiết bị đó như bằng chứng quyết định. Nếu kênh vừa thay đổi hoặc có tín hiệu chiếm đoạt, yêu cầu bằng chứng bổ sung hoặc chuyển quy trình khác.
+If a device is reported lost, do not send approval requests to that device as decisive evidence. If a channel recently changed or shows compromise signals, require additional evidence or route to another flow.
 
-### Bước 3 — Push chỉ là tín hiệu đánh thức
+### Step 3 — Push is only a wake-up signal
 
-Payload push chỉ cần thông báo có yêu cầu. Ứng dụng mở kết nối được bảo vệ đến backend, xác thực bằng cơ chế đã liên kết và tải nội dung đang chờ.
+The push payload only needs to indicate a request exists. The app opens a protected connection to the backend, authenticates with the bound mechanism, and downloads the pending content.
 
-Push token là địa chỉ phân phối thông báo, không phải bằng chứng sở hữu tài khoản. Không đặt recovery token, dữ liệu đầy đủ của tài khoản hay quyền phê duyệt vào thông báo trên màn hình khóa.
+A push token is a notification delivery address, not proof of account ownership. Do not put recovery tokens, full account data, or approval authority into lock-screen notifications.
 
-### Bước 4 — Phê duyệt có ràng buộc
+### Step 4 — Bound approval
 
-Bằng chứng cần gắn với ít nhất yêu cầu, hành động, tập thay đổi, challenge ngẫu nhiên, thời hạn và thiết bị được phép xác nhận.
+Evidence needs to bind at least the request, action, change set, random challenge, expiration, and authorized confirming device.
 
-Mở khóa ứng dụng bằng PIN hoặc sinh trắc học có thể giúp bảo vệ thao tác cục bộ. Backend chỉ biết điều mà giao thức và authenticator thực sự chứng minh; không tin một trường JSON do client tự khai là “đã kiểm tra sinh trắc học”.
+Unlocking the app with a PIN or biometrics can help protect local operations. The backend only knows what the protocol and authenticator actually prove; do not trust a client-asserted JSON field saying `"biometricChecked": true`.
 
-### Bước 5 — Kiểm tra lại trước khi hoàn tất
+### Step 5 — Re-checking before completion
 
-Phê duyệt không thay thế chính sách recovery. Backend vẫn phải kiểm tra bằng chứng khác, trạng thái kênh, các cảnh báo mới và việc yêu cầu đã bị hủy hay chưa.
+Approval does not replace recovery policy. The backend must still check other evidence, channel status, new alerts, and whether the request was cancelled.
 
-Khoảng chờ nếu có phải được định nghĩa theo rủi ro. Nó tạo cơ hội phát hiện và phản đối, nhưng im lặng trong khoảng chờ không được tự chuyển thành sự đồng ý.
+Any waiting period must be defined by risk. It creates an opportunity to detect and object, but silence during a waiting period must not automatically turn into consent.
 
-### Bước 6 — Trao kết quả cho đúng người
+### Step 6 — Delivering the result to the right party
 
-Trong ví dụ, người dùng tiếp tục đăng ký authenticator mới trong ứng dụng đã xác minh. Trình duyệt đã khởi tạo yêu cầu không tự nhận session đầy đủ.
+In the example, the user continues enrolling the new authenticator inside the verified app. The browser that initiated the request does not automatically receive a full session.
 
-Đây là điểm thường bị bỏ sót: một kẻ tấn công có thể sở hữu trình duyệt khởi tạo trong khi chính chủ vô tình phê duyệt trên thiết bị khác. Nếu chỉ thấy trạng thái APPROVED rồi cấp session cho trình duyệt đó, hệ thống đã trao tài khoản cho kẻ tấn công.
+This is a commonly missed point: an attacker may control the initiating browser while the legitimate owner accidentally approves on another device. If the system merely sees `APPROVED` and issues a session to that browser, it has handed the account to the attacker.
 
-Nếu cần chuyển sang một thiết bị mới, thiết kế phải có bước chuyển giao được xác thực và bằng chứng kiểm soát khóa đích. Không phát bearer token có toàn quyền chỉ cho bên biết request ID. Ràng buộc với khóa đích giúp ngăn thay khóa sau phê duyệt, nhưng tự nó chưa chứng minh rằng khóa đích thuộc chủ tài khoản; quy trình chuyển giao vẫn phải giải quyết điều này.
+If handing off to a new device is required, the design must have an authenticated handoff step and proof of possession of the target key. Do not issue a full-privilege bearer token to anyone merely knowing the request ID. Binding to the target key prevents key substitution after approval, but does not by itself prove the target key belongs to the account owner; the handoff flow must still resolve that.
 
-## 6. Trạng thái và dữ liệu của yêu cầu
+## 6. Request states and data
 
-Một mô hình trạng thái minh họa:
+An illustrative state model:
 
 ~~~text
 PENDING_CONFIRMATION
@@ -156,36 +156,36 @@ PENDING_CONFIRMATION
     -> READY_TO_COMPLETE
     -> COMPLETED
 
-Từ trạng thái chưa kết thúc:
+From non-terminal states:
     -> DENIED
     -> CANCELLED
     -> EXPIRED
 ~~~
 
-CONFIRMED nghĩa là một điều kiện đã được đáp ứng. READY_TO_COMPLETE nghĩa là toàn bộ điều kiện hiện tại đã đạt, bao gồm khoảng chờ nếu chính sách có yêu cầu. COMPLETED là thay đổi đã được áp dụng.
+`CONFIRMED` means one condition was satisfied. `READY_TO_COMPLETE` means all current conditions are met, including any waiting period required by policy. `COMPLETED` means the change has been applied.
 
-| Trường | Vai trò trong mô hình |
+| Field | Role in the model |
 | --- | --- |
-| requestId | Định danh ngẫu nhiên của giao dịch |
-| accountId | Chủ tài khoản mà máy chủ đã ánh xạ |
-| action | Loại thao tác được cho phép |
-| changeSetDigest | Dấu băm của tập thay đổi có định dạng chuẩn |
-| challenge | Giá trị ngẫu nhiên mới cho lần xác nhận |
-| eligibleDeviceId | Thiết bị được phép xác nhận |
-| channelVersion | Phiên bản thông tin kênh tại lúc lập yêu cầu |
-| createdAt / expiresAt | Giới hạn thời gian |
-| confirmationConsumedAt | Thời điểm bằng chứng xác nhận đã được dùng |
-| state / version | Trạng thái và kiểm soát cập nhật đồng thời |
+| `requestId` | Random identifier of the transaction |
+| `accountId` | Account owner mapped by the server |
+| `action` | Permitted operation type |
+| `changeSetDigest` | Hash of the canonically formatted change set |
+| `challenge` | Fresh random value for this confirmation |
+| `eligibleDeviceId` | Device permitted to confirm |
+| `channelVersion` | Channel info version at request creation |
+| `createdAt` / `expiresAt` | Time bounds |
+| `confirmationConsumedAt` | Timestamp when confirmation evidence was used |
+| `state` / `version` | State and optimistic concurrency control |
 
-Nếu có nhiều thiết bị hợp lệ, lưu danh sách và chính sách phê duyệt rõ ràng; không coi việc một thiết bị bất kỳ trả lời là đủ trong mọi trường hợp.
+If multiple eligible devices exist, store the list and explicit approval policy; do not assume any random device replying is sufficient in all cases.
 
-Máy chủ phải tự lấy accountId và tập thay đổi từ bản ghi chuẩn. Digest do client gửi chỉ dùng để đối chiếu, không làm nguồn dữ liệu thực thi. Dữ liệu ký cần có quy tắc chuẩn hóa, phiên bản và miền sử dụng riêng, chẳng hạn ACCOUNT_RECOVERY_CONFIRM_V1, để tránh nhầm với chữ ký dùng cho mục đích khác.
+The server must pull `accountId` and the change set from the canonical record itself. Client-sent digests are only for comparison, never as the execution data source. Signed data needs canonicalization rules, versioning, and a dedicated domain separator such as `ACCOUNT_RECOVERY_CONFIRM_V1` to avoid confusion with signatures used for other purposes.
 
-Không dùng một cờ account.recoveryApproved có hiệu lực cho mọi yêu cầu. Hai giao dịch cùng tài khoản vẫn là hai quyền khác nhau.
+Do not use a blanket `account.recoveryApproved` flag valid across all requests. Two transactions on the same account remain two distinct authorizations.
 
-## 7. Minh họa xử lý phê duyệt phía Java
+## 7. Java illustration of server-side approval handling
 
-Đoạn mã dưới đây mô tả ranh giới trách nhiệm; các repository, policy và verifier là thành phần giả định. Phần xác thực thiết bị, xác minh mật mã và quản lý giao dịch cần được triển khai bằng cơ chế phù hợp của hệ thống.
+The code below illustrates responsibility boundaries; repositories, policy, and verifier are hypothetical components. Device authentication, cryptographic verification, and transaction management must be implemented using the system's appropriate mechanisms.
 
 ~~~java
 record Confirmation(
@@ -210,7 +210,7 @@ void confirmRecovery(
             throw new InvalidRecoveryRequest();
         }
 
-        // device được tạo từ lớp xác thực, không từ deviceId trong body.
+        // device comes from the authentication layer, not a deviceId in the body.
         devices.requireEligibleAndNotRevoked(
             device, request.accountId(), request.eligibleDeviceId()
         );
@@ -223,7 +223,7 @@ void confirmRecovery(
             throw new InvalidRecoveryRequest();
         }
 
-        // Dữ liệu xác minh do server tái tạo từ bản ghi chuẩn.
+        // Verification data is reconstructed by the server from the canonical record.
         deviceProofVerifier.verify(
             device,
             request.canonicalConfirmationBytes(),
@@ -233,65 +233,65 @@ void confirmRecovery(
         request.confirmOnce(device.id(), now);
         requests.saveWithVersionCheck(request);
 
-        // Sự kiện được lưu cùng transaction để xử lý tin cậy sau commit.
+        // Event is saved in the same transaction for reliable post-commit processing.
         outbox.add(RecoveryConfirmed.from(request));
     });
 }
 ~~~
 
-Phương thức trên chỉ ghi nhận xác nhận, chưa thêm authenticator và chưa cấp session. Tác vụ hoàn tất cần một giao dịch riêng để kiểm tra lại trạng thái, điều kiện chính sách, bằng chứng đăng ký khóa mới và quyền của ngữ cảnh đang tiếp tục.
+The method above only records confirmation; it neither adds an authenticator nor grants a session. Completion requires a separate transaction to re-verify state, policy conditions, new key registration evidence, and permissions of the continuing context.
 
-Khóa hàng hoặc compare-and-set với version phải bảo đảm hai phản hồi đồng thời không tạo hai kết quả. Khi mạng lỗi và client gửi lại cùng phản hồi, backend có thể trả kết quả đã ghi theo quy tắc idempotency; không phát hành thêm quyền recovery.
+Row locking or compare-and-set with versioning must ensure two concurrent responses do not yield two outcomes. When network errors occur and the client resends the same response, the backend may return the recorded result per idempotency rules; it must not issue additional recovery permissions.
 
-Nếu thay đổi authenticator và thu hồi session thuộc nhiều dịch vụ, cần cơ chế thực thi tin cậy. Trong khi việc thu hồi chưa đạt điều kiện bắt buộc, không báo recovery hoàn tất hoặc cấp quyền nhạy cảm vượt chính sách.
+If authenticator changes and session revocations span multiple services, a reliable execution mechanism is needed. While mandatory revocations have not met required conditions, do not report recovery as complete or grant sensitive privileges beyond policy.
 
-## 8. Chống lạm dụng và thao túng người dùng
+## 8. Abuse resistance and user manipulation defenses
 
-### Giới hạn yêu cầu và thông báo
+### Rate-limiting requests and notifications
 
-Áp dụng ngân sách theo tài khoản, thiết bị, nguồn yêu cầu và hệ thống phân phối. Chỉ giới hạn theo IP là chưa đủ khi yêu cầu đến từ nhiều nguồn.
+Apply budgets per account, device, request source, and delivery system. IP-only rate limiting is insufficient when requests arrive from multiple sources.
 
-Các yêu cầu giống nhau đang chờ có thể được gộp theo chính sách để tránh dội thông báo. Gửi lại thông báo không được âm thầm kéo dài thời hạn giao dịch hoặc làm sống lại challenge cũ.
+Identical pending requests can be coalesced per policy to prevent notification flooding. Resending a notification must not silently extend the transaction expiration or revive an old challenge.
 
-Không khóa tài khoản chỉ vì có nhiều yêu cầu recovery từ bên ngoài. Biện pháp chống spam phải bảo vệ chủ tài khoản khỏi việc bị kẻ khác gây từ chối dịch vụ.
+Do not lock an account solely because many recovery requests arrive from outside. Anti-spam measures must protect the account owner from being subjected to denial of service by others.
 
-### Tránh phê duyệt mù
+### Avoiding blind approval
 
-Thông điệp “Có phải bạn đang đăng nhập?” không đủ khi thao tác thật là thay MFA. Trình bày hành động recovery cụ thể, tránh tạo cảm giác đây chỉ là kiểm tra vô hại.
+A prompt saying "Are you trying to sign in?" is insufficient when the actual operation is replacing MFA. Present the specific recovery action, avoiding making it look like a harmless check.
 
-Nhập một giá trị liên kết phiên hoặc đối chiếu ngữ cảnh có thể tăng sự tham gia của người dùng, nhưng vẫn có thể bị hướng dẫn từ xa. Không quảng bá number matching, QR hay chữ ký ứng dụng tùy biến như bảo đảm chống phishing cho toàn luồng.
+Entering a session-linking value or matching context can increase user attention, yet can still be coached remotely. Do not market number matching, QR codes, or custom app signatures as a phishing guarantee for the whole flow.
 
-### Không biến hỗ trợ thành đường tắt
+### Do not turn support into a shortcut
 
-Người hỗ trợ không được yêu cầu đọc mã, chuyển tiếp link hoặc nhấn chấp thuận để “hủy” một yêu cầu. Việc từ chối phải là thao tác riêng, không cần trao bí mật recovery.
+Support staff must not ask users to read codes, forward links, or tap approve to "cancel" a request. Denying a request must be a separate action requiring no exchange of recovery secrets.
 
-Nếu không còn kênh tin cậy, chọn phương thức recovery khác đã được thiết kế trước, thay vì hạ xuống câu hỏi cá nhân chỉ để đi tiếp. OWASP lưu ý rằng khôi phục MFA là phần cần được thiết kế từ đầu và có thể làm suy yếu toàn bộ MFA nếu xử lý sai. Xem [OWASP — Multifactor Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa).
+If no trusted channel remains, choose another pre-designed recovery method instead of downgrading to personal questions just to keep going. OWASP notes that MFA recovery must be designed from the start and can weaken all MFA if mishandled. See [OWASP — Multifactor Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa).
 
-## 9. Hoàn tất và kiểm soát quyền truy cập
+## 9. Completion and access control
 
-Chính sách cần phân biệt việc quên mật khẩu với nghi ngờ chiếm đoạt tài khoản. Trong trường hợp nghi chiếm đoạt, cần xử lý cả phiên còn hiệu lực, authenticator trái phép và các thông tin recovery bị sửa; đổi mật khẩu đơn thuần có thể chưa đủ. OWASP cũng khuyến nghị thông báo cho người dùng qua những địa chỉ đã đăng ký còn phù hợp. Xem [OWASP — Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise).
+Policy must distinguish forgetting a password from suspected account takeover. In suspected takeover cases, active sessions, unauthorized authenticators, and altered recovery info must all be addressed; changing the password alone may be insufficient. OWASP also recommends notifying the user via appropriate still-registered addresses. See [OWASP — Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise).
 
-Trong mô hình của bài, bước hoàn tất phải quyết định rõ:
+In this lesson's model, the completion step must clearly decide:
 
-- Authenticator nào bị thu hồi, authenticator nào còn được giữ.
-- Session và refresh token nào phải vô hiệu hóa theo tình huống.
-- Các yêu cầu recovery đang chờ và quyền tạm nào cần hủy.
-- Thông tin recovery nào cần chủ tài khoản xem lại.
-- Người dùng phải đăng nhập lại bằng phương thức nào.
-- Có hạn chế tạm thời đối với đổi kênh recovery hoặc thao tác nhạy cảm hay không.
+- Which authenticators are revoked and which remain kept.
+- Which sessions and refresh tokens must be invalidated for the situation.
+- Which pending recovery requests and temporary privileges need cancellation.
+- Which recovery details the account owner must review.
+- Which method the user must use to sign in again.
+- Whether temporary restrictions apply to changing recovery channels or sensitive actions.
 
-Nếu dùng session tạm cho recovery, chỉ cấp các thao tác cần thiết, đặt thời hạn ngắn và kiểm tra quyền ở backend. Không cho session đó đọc toàn bộ dữ liệu hoặc dùng các API quản trị tài khoản như một session đăng nhập bình thường.
+If a temporary recovery session is used, grant only necessary operations, set a short lifetime, and enforce permissions on the backend. Do not allow that session to read all data or call account management APIs like a normal authenticated session.
 
-Thông báo sau hoàn tất cần cho biết thay đổi đã xảy ra và cách phản ánh nếu trái phép. Link báo sự cố không nên trở thành cơ chế tự động trao quyền khôi phục ngược cho bất kỳ ai đọc được email cũ.
+Post-completion notifications must state the change that occurred and how to report if unauthorized. Incident-reporting links should not become a mechanism that automatically grants reverse recovery privileges to anyone who can read old emails.
 
-Nhật ký có thể ghi request ID, loại thao tác, định danh thiết bị nội bộ, chuyển trạng thái, quyết định chính sách và thời gian. Không ghi OTP, recovery token, chữ ký/bằng chứng nhạy cảm hoặc URL chứa bí mật vào log, analytics và hệ thống theo dõi lỗi.
+Logs can record request IDs, operation types, internal device identifiers, state transitions, policy decisions, and timestamps. Do not write OTPs, recovery tokens, sensitive signatures/evidence, or URLs containing secrets into logs, analytics, and error-tracking systems.
 
-## 10. Ba tình huống để áp dụng mô hình
+## 10. Three scenarios for applying the model
 
-**Mất TOTP nhưng còn thiết bị tin cậy:** người dùng xem thao tác thay TOTP trong ứng dụng đã liên kết. Sau xác nhận và các điều kiện khác, đăng ký phương thức mới trong ngữ cảnh đã xác minh. Trình duyệt khởi tạo không tự được đăng nhập.
+**Lost TOTP but still have a trusted device:** the user reviews the TOTP replacement operation in the bound app. After confirmation and other conditions, they enroll the new method in the verified context. The initiating browser is not automatically signed in.
 
-**Hộp thư có thể đã bị chiếm:** email xác nhận không còn là bằng chứng đủ cho thay MFA. Hệ thống dùng bằng chứng độc lập được thiết lập trước hoặc quy trình xác minh khác. Không coi việc trả lời được email là đã giải quyết rủi ro hộp thư.
+**Mailbox may be compromised:** email confirmation is no longer sufficient evidence for replacing MFA. The system uses pre-established independent evidence or another verification process. Do not treat being able to reply to an email as resolving mailbox risk.
 
-**Không còn bất kỳ authenticator hay kênh an toàn nào:** không thể hoàn thành bước xác nhận ngoài băng bằng cách gửi lặp lại đến các kênh đã mất. Hệ thống cần quy trình khác phù hợp mức bảo đảm, có thể gồm mã recovery đã lưu riêng, xác minh danh tính hoặc hỗ trợ có kiểm soát. Một số trường hợp không thể tự phục vụ an toàn.
+**No authenticators or safe channels remain:** out-of-band confirmation cannot be completed by repeatedly sending to lost channels. The system needs another workflow suited to the assurance level, which may include separately stored recovery codes, identity verification, or controlled support. Some cases cannot be safely self-served.
 
-Khi thiết kế, hãy luôn nối bốn câu hỏi: **ai đang yêu cầu, ai đang xác nhận, chính xác điều gì được cho phép và ai sẽ nhận quyền sau cùng?** Out of band confirmation chỉ có ý nghĩa bảo vệ khi cả bốn câu trả lời nhất quán.
+When designing, always connect four questions: **who is requesting, who is confirming, exactly what is being permitted, and who receives privileges at the end?** Out-of-band confirmation provides meaningful protection only when all four answers align.
